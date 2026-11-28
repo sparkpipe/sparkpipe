@@ -44,6 +44,8 @@
    "rows_max": 16,
    "shared_bytes": "(D41_HIDDEN + 8u) * sizeof(float)",
    "dependent_launch": true,
+   "skl2": {"launcher": "D41Skl2Launch", "id": "D41SKL2_d41_fused_mix_norm_256", "size": 104, "label": "d41 fused mix norm args layout",
+    "extra": ["(float)D41_EPS", "(uint32_t)D41_HC_ITERATIONS", "(float)D41_HC_EPS"]},
    "replaces": ["LmHcSinkhornPartialKernel<4u>", "LmHcSinkhornKernel<4u>", "D41RmsNormQdqKernel<256u>"],
    "arguments": [
     {"name": "streams", "type": "const uint16_t *", "elements": "rows * D41K_HC * D41_HIDDEN", "fill": "bf16"},
@@ -97,6 +99,8 @@
    "rows_max": 16,
    "shared_bytes": "32u * sizeof(float) + D41K_LATENT * sizeof(uint16_t)",
    "dependent_launch": true,
+   "skl2": {"launcher": "D41Skl2Launch", "id": "D41SKL2_d41_fused_output_256", "size": 112, "label": "d41 fused output args layout",
+    "extra": ["(uint32_t)D41_LOCAL_HEADS", "(uint32_t)(D41_GROUP_WIDTH / D41_HEAD_DIM)", "(uint32_t)D41_RING_ROWS", "(uint32_t)D41_WINDOW"]},
    "replaces": ["D41WindowRingStoreKernel", "D41MergeSinkKernel", "D41RopeRowsKernel", "D41ColumnsKernel", "SparkDsv41FlashFp8QdqKernel"],
    "arguments": [
     {"name": "records", "type": "const float *", "elements": "rows * D41_LOCAL_HEADS * D41K_RECORD", "fill": "index",
@@ -158,6 +162,8 @@
    "rows_max": 16,
    "shared_bytes": "0u",
    "dependent_launch": true,
+   "skl2": {"launcher": "D41Skl2Launch", "id": "D41SKL2_d41_fused_route_256", "size": 128, "label": "d41 fused route args layout", "grid": "rows",
+    "extra": ["(uint32_t)D41_LOCAL_EXPERTS", "(float)D41_ROUTE_SCALE"]},
    "replaces": ["LmTopkWarpKernel", "D41RouteLocalKernel", "LmRouteBuildKernel", "LmPackedRouteWeightKernel"],
    "arguments": [
     {"name": "scores", "type": "const float *", "elements": "rows * D41_EXPERTS", "fill": "f32"},

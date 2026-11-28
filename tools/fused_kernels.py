@@ -226,68 +226,55 @@ def render(template, bind, shared):
 
 
 def emit_header(plan):
-    ops = plan['catalogue']
-    lines = ['#pragma once', '']
-    lines += [f'#include "{path}"' for path in plan['includes']]
-    lines.append('')
+    ops, lines = plan['catalogue'], ['#pragma once', ''] + [f'#include "{path}"' for path in plan['includes']] + ['']
     for kernel in plan['kernels']:
-        name, threads, shared = kernel['name'], kernel['threads'], f'{kernel["name"]}Shared'
-        lines.append(f'#define {kernel["rows_constant"]} {kernel["rows_max"]}u')
-        lines.append('')
-        lines.append(f'typedef struct {kernel["arguments_type"]}')
-        lines.append('{')
-        for argument in kernel['arguments']:
-            lines.append(f'\t{declaration(argument)};')
-        lines.append(f'}} {kernel["arguments_type"]};')
-        lines.append('')
-        lines.append(f'__global__ __launch_bounds__({threads}) void {name}(const __grid_constant__ {kernel["arguments_type"]} arguments, uint32_t rows)')
-        lines.append('{')
-        lines.append(f'\textern __shared__ float {shared}[];')
-        lines.append('\tuint32_t block = blockIdx.x;')
-        if kernel.get('dependent_launch'):
-            lines.append('\tLmDependentWait();')
-            lines.append('\tLmDependentRelease();')
-        for role in kernel['roles']:
-            per_row = role['blocks_per_row']
-            values = dict(role['bind'], threads=f'{threads}u', blocks_per_row=f'({per_row})')
-            call = render(ops[role['op']]['call'], values, shared)
-            tail = role.get('tail')
-            tail_call = render(ops[tail['op']]['call'], dict(tail['bind'], threads=f'{threads}u', blocks_per_row=f'({per_row})'), shared) if tail else ''
-            lines.append(f'\tif ( block < rows * ({per_row}) )')
-            lines.append('\t{')
-            if re.search(r'\bitem\b', call + tail_call):
-                lines.append(f'\t\tconst uint32_t row = block / ({per_row}), item = block % ({per_row});')
-            else:
-                lines.append(f'\t\tconst uint32_t row = block / ({per_row});')
-            lines.append('\t\t' + call)
-            if tail:
-                lanes = ops[tail['op']]['lanes']
-                guard = f' && threadIdx.x < {lanes}u' if lanes else ''
-                if tail['scope'] == 'row':
-                    lines.append(f'\t\tif ( LmFusedLastArrival(arguments.counters + row, {per_row}){guard} )')
-                else:
-                    lines.append(f'\t\tif ( LmFusedLastArrival(arguments.counters, rows * ({per_row})){guard} )')
-                lines.append('\t\t\t' + tail_call)
-            lines.append('\t\treturn;')
-            lines.append('\t}')
-            if role is not kernel['roles'][-1]:
-                lines.append(f'\tblock -= rows * ({per_row});')
-        lines.append('}')
-        lines.append('')
+        name, threads, shared, skl2 = kernel['name'], kernel['threads'], f'{kernel["name"]}Shared', kernel.get('skl2')
+        arg_t = kernel['arguments_type']
+        lines += [f'#define {kernel["rows_constant"]} {kernel["rows_max"]}u', '', f'typedef struct {arg_t}', '{']
+        lines += [f'\t{declaration(argument)};' for argument in kernel['arguments']] + [f'}} {arg_t};', '']
         total = ' + '.join(f'({role["blocks_per_row"]})' for role in kernel['roles'])
-        lines.append(f'static inline int32_t {kernel["launcher"]}(const {kernel["arguments_type"]} *arguments, uint32_t rows, SparkGpuStream stream)')
-        lines.append('{')
-        lines.append(f'\tif ( arguments == 0 || rows == 0u || rows > {kernel["rows_constant"]} )')
-        lines.append('\t\treturn LM_LAUNCH_ERR_SHAPE;')
+        if skl2:
+            lines += [f'static_assert(sizeof({arg_t}) == {skl2["size"]}u && alignof({arg_t}) == 8u, "{skl2["label"]}");', '']
+        else:
+            lines += [f'__global__ __launch_bounds__({threads}) void {name}(const __grid_constant__ {arg_t} arguments, uint32_t rows)', '{',
+                      f'\textern __shared__ float {shared}[];', '\tuint32_t block = blockIdx.x;']
+            if kernel.get('dependent_launch'):
+                lines += ['\tLmDependentWait();', '\tLmDependentRelease();']
+            for role in kernel['roles']:
+                per_row = role['blocks_per_row']
+                values = dict(role['bind'], threads=f'{threads}u', blocks_per_row=f'({per_row})')
+                call = render(ops[role['op']]['call'], values, shared)
+                tail = role.get('tail')
+                tail_call = render(ops[tail['op']]['call'], dict(tail['bind'], threads=f'{threads}u', blocks_per_row=f'({per_row})'), shared) if tail else ''
+                lines += [f'\tif ( block < rows * ({per_row}) )', '\t{']
+                if re.search(r'\bitem\b', call + tail_call):
+                    lines.append(f'\t\tconst uint32_t row = block / ({per_row}), item = block % ({per_row});')
+                else:
+                    lines.append(f'\t\tconst uint32_t row = block / ({per_row});')
+                lines.append('\t\t' + call)
+                if tail:
+                    guard = f' && threadIdx.x < {ops[tail["op"]]["lanes"]}u' if ops[tail['op']]['lanes'] else ''
+                    arr = f'arguments.counters + row, {per_row}' if tail['scope'] == 'row' else f'arguments.counters, rows * ({per_row})'
+                    lines += [f'\t\tif ( LmFusedLastArrival({arr}){guard} )', '\t\t\t' + tail_call]
+                lines += ['\t\treturn;', '\t}']
+                if role is not kernel['roles'][-1]:
+                    lines.append(f'\tblock -= rows * ({per_row});')
+            lines += ['}', '']
+        lines += [f'static inline int32_t {kernel["launcher"]}(const {arg_t} *arguments, uint32_t rows, SparkGpuStream stream)', '{',
+                  f'\tif ( arguments == 0 || rows == 0u || rows > {kernel["rows_constant"]} )', '\t\treturn LM_LAUNCH_ERR_SHAPE;']
         derived = [argument for argument in kernel['arguments'] if 'derived' in argument]
         if derived:
-            lines.append(f'\t{kernel["arguments_type"]} launch = *arguments;')
-            lines += [f'\tlaunch.{argument["name"]} = ({argument["type"]})({argument["derived"]});' for argument in derived]
-        launch_macro = 'LM_LAUNCH_DEPENDENT' if kernel.get('dependent_launch') else 'LM_LAUNCH'
-        lines.append(f'\t{launch_macro}(({name}), rows * ({total}), {threads}u, {kernel["shared_bytes"]}, stream, {"launch" if derived else "*arguments"}, rows);')
-        lines.append('\treturn SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;')
-        lines.append('}')
-        lines.append('')
+            lines += [f'\t{arg_t} launch = *arguments;'] + [f'\tlaunch.{a["name"]} = ({a["type"]})({a["derived"]});' for a in derived]
+        arg_expr = 'launch' if derived else '*arguments'
+        if skl2:
+            grid = skl2.get('grid', f'rows * ({total})')
+            lines += [f'\tconst SparkGpuError error = {skl2["launcher"]}({skl2["id"]}, {grid}, {threads}u, 0, stream,',
+                      f'\t\t{arg_expr}, rows, {", ".join(skl2["extra"])});',
+                      '\treturn error == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;', '}', '']
+        else:
+            launch_macro = 'LM_LAUNCH_DEPENDENT' if kernel.get('dependent_launch') else 'LM_LAUNCH'
+            lines += [f'\t{launch_macro}(({name}), rows * ({total}), {threads}u, {kernel["shared_bytes"]}, stream, {arg_expr}, rows);',
+                      '\treturn SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;', '}', '']
     return '\n'.join(lines).rstrip('\n') + '\n'
 
 
