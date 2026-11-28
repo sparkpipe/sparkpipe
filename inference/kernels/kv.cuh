@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #define LM_KV_PAGE_UNMAPPED 0xffffffffu
+#define LM_KV_POSITION_UNUSED 0xffffffffu
 
 template<uint32_t SLOT_BYTES, uint32_t PAGE_SLOTS, bool GROWS>
 struct LmKvGeometry

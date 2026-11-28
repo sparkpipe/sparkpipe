@@ -677,7 +677,7 @@ static uint32_t EngramCase(uint32_t rows, uint32_t own, uint64_t table_rows, uin
 			capacity, send_d[rank]);
 		CUDA(cudaGetLastError());
 		CUDA(cudaMalloc(&dense_d[rank], (size_t)rows * columns * dim * sizeof(uint16_t)));
-		LmNgramGatherE8m0Kernel<<<dim3(rows, columns), 256u>>>(ids_d, payload_d[rank], scale_d[rank], dense_d[rank], (uint64_t)rank * part,
+		D41NgramGatherE8m0Launch(dim3(rows, columns), 256u, (SparkGpuStream)0, ids_d, payload_d[rank], scale_d[rank], dense_d[rank], (uint64_t)rank * part,
 			local_rows[rank], columns, dim);
 		CUDA(cudaGetLastError());
 	}

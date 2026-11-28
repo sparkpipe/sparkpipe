@@ -9,8 +9,6 @@
 #include "model-families/dsv41_flash/source/dsv41_flash_attend.cuh"
 #include "tests/cuda/dsv41_flash_hc_reference.cuh"
 #include "inference/kernels/index_score.cuh"
-#include "inference/kernels/mx_gemm.cuh"
-#include "inference/kernels/ngram_hash.cuh"
 
 #define DEGREE 16u
 #define LATENT 512u
@@ -264,7 +262,7 @@ static uint32_t RunWave(const Wave &w, uint32_t perturb)
 	D41RopeRowsLaunch(dim3(rows, heads), D41K_ROPE_PAIRS, (SparkGpuStream)0, roped_d, heads, LATENT, LATENT - 2u * D41K_ROPE_PAIRS, positions_d, 0, frequency_d, 1u,
 		(const uint32_t *)0);
 	for ( uint32_t group = 0u; group < 2u; ++group )
-		REQUIRE(LmMxQuantizeRows(roped_d + (size_t)group * width, (uint64_t)heads * LATENT, reference_d + (size_t)group * rows * width,
+		REQUIRE(D41MxQuantizeRows(roped_d + (size_t)group * width, (uint64_t)heads * LATENT, reference_d + (size_t)group * rows * width,
 			reference_d + (size_t)2u * rows * width + (size_t)group * rows * (width / 32u), rows, width, 0) == LM_LAUNCH_OK);
 	CUDA(cudaGetLastError());
 	CUDA(cudaDeviceSynchronize());
@@ -496,9 +494,9 @@ static uint32_t RunTreeNgramCase(uint32_t anchor)
 			const uint32_t pr = path[step];
 			CUDA(cudaMemcpy(seq_tok_d, &tokens[pr], sizeof(uint32_t), cudaMemcpyHostToDevice));
 			CUDA(cudaMemcpy(seq_pos_d, &tree.positions[pr], sizeof(uint32_t), cudaMemcpyHostToDevice));
-			LmNgramHashKernel<<<1, 64>>>(seq_tok_d, map_d, seq_pos_d, seq_lane_d, seq_ord_d, seq_beg_d, seq_idx_d, slot_d, seq_hist_d, 4u, mult_d, prime_d, off_d,
+			D41NgramHashLaunch(1, 64, 0, seq_tok_d, map_d, seq_pos_d, seq_lane_d, seq_ord_d, seq_beg_d, seq_idx_d, slot_d, seq_hist_d, 4u, mult_d, prime_d, off_d,
 				seq_ids_d, 1u, orders, heads, pad, -1, 0u);
-			LmNgramHistoryKernel<<<1, 64>>>(seq_tok_d, map_d, seq_beg_d, seq_idx_d, slot_d, seq_hist_d, 4u, 1u, orders, 1u, (const uint32_t *)0);
+			D41NgramHistoryLaunch(1, 64, 0, seq_tok_d, map_d, seq_beg_d, seq_idx_d, slot_d, seq_hist_d, 4u, 1u, orders, 1u, (const uint32_t *)0);
 		}
 		CUDA(cudaDeviceSynchronize());
 		CUDA(cudaMemcpy(last_ids.data(), seq_ids_d, cols * sizeof(int64_t), cudaMemcpyDeviceToHost));
@@ -513,24 +511,24 @@ static uint32_t RunTreeNgramCase(uint32_t anchor)
 		std::vector<uint32_t> pb = { 0u, kept }, kv = { kept };
 		uint32_t *pb_d = Device(pb), *pr_d = Device(acc), *kv_d = Device(kv);
 		CUDA(cudaMemcpy(hist_d, init_hist.data(), 4u * sizeof(int32_t), cudaMemcpyHostToDevice));
-		LmNgramHistoryKernel<<<1, 64>>>(tok_d, map_d, pb_d, pr_d, slot_d, hist_d, 4u, 1u, orders, 1u, kv_d);
+		D41NgramHistoryLaunch(1, 64, 0, tok_d, map_d, pb_d, pr_d, slot_d, hist_d, 4u, 1u, orders, 1u, kv_d);
 		CUDA(cudaMemcpy(seq_hist_d, init_hist.data(), 4u * sizeof(int32_t), cudaMemcpyHostToDevice));
 		for ( uint32_t pr : acc )
 		{
 			CUDA(cudaMemcpy(seq_tok_d, &tokens[pr], sizeof(uint32_t), cudaMemcpyHostToDevice));
-			LmNgramHistoryKernel<<<1, 64>>>(seq_tok_d, map_d, seq_beg_d, seq_idx_d, slot_d, seq_hist_d, 4u, 1u, orders, 1u, (const uint32_t *)0);
+			D41NgramHistoryLaunch(1, 64, 0, seq_tok_d, map_d, seq_beg_d, seq_idx_d, slot_d, seq_hist_d, 4u, 1u, orders, 1u, (const uint32_t *)0);
 		}
 		for ( uint32_t extra = 0u; extra < 2u; ++extra )
 		{
 			const uint32_t p = anchor + kept + extra;
 			CUDA(cudaMemcpy(seq_tok_d, &post_tokens[extra], sizeof(uint32_t), cudaMemcpyHostToDevice));
 			CUDA(cudaMemcpy(seq_pos_d, &p, sizeof(uint32_t), cudaMemcpyHostToDevice));
-			LmNgramHashKernel<<<1, 64>>>(seq_tok_d, map_d, seq_pos_d, seq_lane_d, seq_ord_d, seq_beg_d, seq_idx_d, slot_d, hist_d, 4u, mult_d, prime_d, off_d,
+			D41NgramHashLaunch(1, 64, 0, seq_tok_d, map_d, seq_pos_d, seq_lane_d, seq_ord_d, seq_beg_d, seq_idx_d, slot_d, hist_d, 4u, mult_d, prime_d, off_d,
 				tree_ids_d, 1u, orders, heads, pad, -1, 0u);
-			LmNgramHistoryKernel<<<1, 64>>>(seq_tok_d, map_d, seq_beg_d, seq_idx_d, slot_d, hist_d, 4u, 1u, orders, 1u, (const uint32_t *)0);
-			LmNgramHashKernel<<<1, 64>>>(seq_tok_d, map_d, seq_pos_d, seq_lane_d, seq_ord_d, seq_beg_d, seq_idx_d, slot_d, seq_hist_d, 4u, mult_d, prime_d, off_d,
+			D41NgramHistoryLaunch(1, 64, 0, seq_tok_d, map_d, seq_beg_d, seq_idx_d, slot_d, hist_d, 4u, 1u, orders, 1u, (const uint32_t *)0);
+			D41NgramHashLaunch(1, 64, 0, seq_tok_d, map_d, seq_pos_d, seq_lane_d, seq_ord_d, seq_beg_d, seq_idx_d, slot_d, seq_hist_d, 4u, mult_d, prime_d, off_d,
 				seq_ids_d, 1u, orders, heads, pad, -1, 0u);
-			LmNgramHistoryKernel<<<1, 64>>>(seq_tok_d, map_d, seq_beg_d, seq_idx_d, slot_d, seq_hist_d, 4u, 1u, orders, 1u, (const uint32_t *)0);
+			D41NgramHistoryLaunch(1, 64, 0, seq_tok_d, map_d, seq_beg_d, seq_idx_d, slot_d, seq_hist_d, 4u, 1u, orders, 1u, (const uint32_t *)0);
 			CUDA(cudaDeviceSynchronize());
 			std::vector<int64_t> a(cols), b(cols);
 			CUDA(cudaMemcpy(a.data(), tree_ids_d, cols * sizeof(int64_t), cudaMemcpyDeviceToHost));
@@ -915,7 +913,7 @@ static uint32_t RunTreeGraphCase(void)
 			D41TreeNgramHashLaunch(1, 64, stream, tok_d, (const int32_t *)0, pos_d, par_d, seq0_d, hist_d, 4u, mult_d, primes_d, offs_d, ids_d, ROWS, ORDERS, EHEADS, 7);
 		}
 		else
-			LmNgramHashKernel<<<1, 64, 0, stream>>>(tok_d, (const int32_t *)0, pos_d, lane_d, ord_d, beg_d, idx_d, seq0_d, hist_d, 4u, mult_d, primes_d, offs_d, ids_d, ROWS, ORDERS, EHEADS, 7, -1, 0u);
+			D41NgramHashLaunch(1, 64, stream, tok_d, (const int32_t *)0, pos_d, lane_d, ord_d, beg_d, idx_d, seq0_d, hist_d, 4u, mult_d, primes_d, offs_d, ids_d, ROWS, ORDERS, EHEADS, 7, -1, 0u);
 		D41CompressorRowsLaunch(ROWS, D41K_THREADS, stream, ckv_d, cscore_d, pooled_d, emit_d, cstate_d, pos_d, lane_d, ord_d, beg_d, idx_d, seq0_d, 2u, 2u * LATENT, LATENT,
 			is_tree ? slots_d : (const uint32_t *)0, is_tree ? par_d : (const uint32_t *)0);
 		D41StoreCompressedLaunch<Kv>(ROWS, D41K_THREADS, stream, view, pooled_d, ikey_d, emit_d, lane_d, INDEX_DIM);

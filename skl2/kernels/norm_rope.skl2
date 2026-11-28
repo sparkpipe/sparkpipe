@@ -1752,21 +1752,25 @@ kernel[32, 40] motif_query_rope_store_32(
     preexit();
 }
 
-macro poly_norm_eval_elem(gv, uv, clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, out_f) {
+macro poly_norm_eval_elem(IS_ROUTED, gv, uv, clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, out_f) {
     reg f32 g_ = minf(maxf(gv, 0.0f - clamp), clamp);
     reg f32 u_ = minf(maxf(uv, 0.0f - clamp), clamp);
     reg f32 g2_ = g_ * g_;
     reg f32 p_ = fma(w0, (g2_ * g_) * id3, fma(w1, g2_ * id2, fma(w2, g_ * id1, bias))) * u_;
-    out_f = minf(maxf(p_, 0.0f - clamp), clamp) * out_scale;
+    if constexpr (IS_ROUTED == 1) {
+        out_f = minf(maxf(p_, 0.0f - clamp), clamp) * out_scale;
+    } else {
+        out_f = bf16_lo(f32_to_bf16(p_)) * out_scale;
+    }
 }
 
-macro poly_norm_store8(g0, up, off, clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, dst_row) {
+macro poly_norm_store8(IS_ROUTED, g0, up, off, clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, dst_row) {
     reg u32x4 uv = ldg128_persist(ptr_add(up, off, 2));
     reg u32x4 ov;
     unroll (k = 0..4) {
         reg f32 o0 = 0.0f; reg f32 o1 = 0.0f;
-        poly_norm_eval_elem(bf16_lo(g0[k]), bf16_lo(uv[k]), clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, o0);
-        poly_norm_eval_elem(bf16_hi(g0[k]), bf16_hi(uv[k]), clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, o1);
+        poly_norm_eval_elem(IS_ROUTED, bf16_lo(g0[k]), bf16_lo(uv[k]), clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, o0);
+        poly_norm_eval_elem(IS_ROUTED, bf16_hi(g0[k]), bf16_hi(uv[k]), clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, o1);
         ov[k] = pack_bf16x2(o0, o1);
     }
     stg128(ptr_add(dst_row, off, 2), ov);
@@ -1779,44 +1783,70 @@ macro poly_norm_reduce3_rsqrt(sq, fo, sx, red, wid, lane, width, eps, id1, id2, 
     reg f32 t3_ = 0.0f; block_reduce_sum_exact(sx, red, wid, lane, t3_); rsqrt_exact_div(t3_, wf_, eps, id3);
 }
 
+macro poly_norm_wave_acc(gate, raw_wave, wb, tid, width, clamp, g0, sq, fo, sx) {
+    reg u32 off_ = wb + (tid << 3);
+    if (off_ < width) { g0 = ldg128_persist(ptr_add(gate, off_, 2)); sts128(raw_wave, tid << 2, g0); }
+    barrier();
+    unroll (s = 0..8) {
+        reg u32 ei_ = (s << 8) + tid;
+        if (wb + ei_ < width) {
+            reg u32 wrd_ = lds32(raw_wave, ei_ >> 1);
+            reg f32 gv_ = minf(maxf(((ei_ & 1) == 0) ? bf16_lo(wrd_) : bf16_hi(wrd_), 0.0f - clamp), clamp);
+            reg f32 g2_ = gv_ * gv_; reg f32 g3_ = g2_ * gv_;
+            sq = sq + g2_; fo = fo + g2_ * g2_; sx = sx + g3_ * g3_;
+        }
+    }
+}
+
 @pdl
 @concept(norm_rope)
-kernel[BLOCK, 64] motif_polynorm_active_256(
+template kernel[BLOCK, 64] motif_polynorm_tpl<IS_ACTIVE>(
     global u32* gate_up_bf16, global f32* params_f32, global u32* param_of_row, global u32* group_row_offset,
-    u32 local_experts, global u32* out_bf16, u32 width, f32 clamp, f32 bias_clamp, f32 out_scale, f32 eps
+    u32 limit_or_experts, global u32* out_bf16, u32 width, f32 clamp, f32 bias_clamp, f32 out_scale, f32 eps
 ) {
     shared f32 red[24];
     shared u32 raw_wave[1024];
     acqbulk();
     reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
-    if (row >= ldg32_persist(ptr_add(group_row_offset, local_experts, 4))) { preexit(); return; }
-    reg u64 gate = ptr_add(gate_up_bf16, row * (width << 1), 2);
+    reg u32 row_lim = limit_or_experts;
+    if constexpr (IS_ACTIVE == 1) { row_lim = ldg32_persist(ptr_add(group_row_offset, limit_or_experts, 4)); }
+    if (row >= row_lim) { preexit(); return; }
+    reg u64 gate = ptr_add(gate_up_bf16, row, width << 2);
     reg u64 up = ptr_add(gate, width, 2);
-    reg u64 pp = ptr_add(params_f32, ldg32_persist(ptr_add(param_of_row, row, 4)) << 2, 4);
+    reg u64 pp = params_f32;
+    if constexpr (IS_ACTIVE == 1) { pp = ptr_add(params_f32, ldg32_persist(ptr_add(param_of_row, row, 4)) << 2, 4); }
     reg f32 w0 = 0.0f; reg f32 w1 = 0.0f; reg f32 w2 = 0.0f;
     sigmoid_exact_f32(u32_as_f32(ldg32_persist(pp)), w0);
     sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(pp, 1, 4))), w1);
     sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(pp, 2, 4))), w2);
-    reg f32 bias = minf(maxf(u32_as_f32(ldg32_persist(ptr_add(pp, 3, 4))), 0.0f - bias_clamp), bias_clamp);
-    reg u32 off = tid << 3;
-    reg u32x4 g0 = pack_u32x4(0, 0, 0, 0);
-    if (off < width) { g0 = ldg128_persist(ptr_add(gate, off, 2)); sts128(raw_wave, tid << 2, g0); }
-    barrier();
+    reg f32 p3 = u32_as_f32(ldg32_persist(ptr_add(pp, 3, 4)));
+    reg f32 bias = p3;
+    if constexpr (IS_ACTIVE == 1) { bias = minf(maxf(p3, 0.0f - bias_clamp), bias_clamp); }
     reg f32 sq = 0.0f; reg f32 fo = 0.0f; reg f32 sx = 0.0f;
-    unroll (s = 0..8) {
-        reg u32 ei = (s << 8) + tid;
-        if (ei < width) {
-            reg u32 wrd = lds32(raw_wave, ei >> 1);
-            reg f32 gv = minf(maxf(((ei & 1) == 0) ? bf16_lo(wrd) : bf16_hi(wrd), 0.0f - clamp), clamp);
-            reg f32 g2 = gv * gv; reg f32 g3 = g2 * gv;
-            sq = sq + g2; fo = fo + g2 * g2; sx = sx + g3 * g3;
+    reg u32x4 g0 = pack_u32x4(0, 0, 0, 0);
+    if constexpr (IS_ACTIVE == 1) {
+        poly_norm_wave_acc(gate, raw_wave, 0, tid, width, clamp, g0, sq, fo, sx);
+    } else {
+        for (reg u32 wb = 0; wb < width; wb += 2048) {
+            poly_norm_wave_acc(gate, raw_wave, wb, tid, width, clamp, g0, sq, fo, sx);
+            if (wb + 2048 < width) { barrier(); }
         }
     }
     reg f32 id1 = 0.0f; reg f32 id2 = 0.0f; reg f32 id3 = 0.0f;
     poly_norm_reduce3_rsqrt(sq, fo, sx, red, wid, lane, width, eps, id1, id2, id3);
-    if (off < width) { poly_norm_store8(g0, up, off, clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, ptr_add(out_bf16, row, width << 1)); }
+    reg u64 dst_row = ptr_add(out_bf16, row, width << 1);
+    if constexpr (IS_ACTIVE == 1) {
+        if ((tid << 3) < width) { poly_norm_store8(1, g0, up, tid << 3, clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, dst_row); }
+    } else {
+        for (reg u32 off = tid << 3; off < width; off += 2048) {
+            poly_norm_store8(0, ldg128_persist(ptr_add(gate, off, 2)), up, off, clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, dst_row);
+        }
+    }
     preexit();
 }
+
+instantiate motif_polynorm_tpl<1> as motif_polynorm_active_256;
+instantiate motif_polynorm_tpl<0> as motif_polynorm_dense_256;
 
 macro mimo_rank_major_load(gathered, rows, row, local_v, logical_v, out_v) {
     reg u32 rk_ = 0; reg u32 el_ = 0;

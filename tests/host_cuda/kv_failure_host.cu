@@ -10,7 +10,6 @@ LmHostDim3 blockIdx, threadIdx, blockDim, gridDim;
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
 #include "inference/kernels/kv.cuh"
-#include "inference/kernels/gqa.cuh"
 #include "inference/kernels/attn.cuh"
 
 #define THREADS 1u
@@ -79,10 +78,7 @@ int main(void)
 
     page_table[0] = LM_KV_PAGE_UNMAPPED;
     LmKvAccessErrorReset(&error);
-    LM_HOST_LAUNCH(
-        dim3(1u),
-        (LmGqaKvStoreKernel<FailureKv, THREADS, KV_HEADS, HEAD_DIM, VALUE_DIM>(
-            view, key, value, sequence, position, 1u)));
+    (void)LmKvSlotMutableRequired<FailureKv>(view, sequence[0], position[0], 0u);
     Expect(
         error.error_code == LM_KV_ACCESS_ERROR_PAGE_UNMAPPED &&
             error.access_kind == LM_KV_ACCESS_WRITE &&
@@ -91,10 +87,7 @@ int main(void)
 
     page_table[0] = 1u;
     LmKvAccessErrorReset(&error);
-    LM_HOST_LAUNCH(
-        dim3(1u),
-        (LmGqaKvStoreKernel<FailureKv, THREADS, KV_HEADS, HEAD_DIM, VALUE_DIM>(
-            view, key, value, sequence, position, 1u)));
+    (void)LmKvSlotMutableRequired<FailureKv>(view, sequence[0], position[0], 0u);
     Expect(
         error.error_code == LM_KV_ACCESS_ERROR_POOL_PAGE_OUT_OF_RANGE &&
             error.page == 1u,
@@ -103,10 +96,7 @@ int main(void)
     page_table[0] = 0u;
     position[0] = PAGE_SLOTS;
     LmKvAccessErrorReset(&error);
-    LM_HOST_LAUNCH(
-        dim3(1u),
-        (LmGqaKvStoreKernel<FailureKv, THREADS, KV_HEADS, HEAD_DIM, VALUE_DIM>(
-            view, key, value, sequence, position, 1u)));
+    (void)LmKvSlotMutableRequired<FailureKv>(view, sequence[0], position[0], 0u);
     Expect(
         error.error_code == LM_KV_ACCESS_ERROR_PAGE_TABLE_OUT_OF_RANGE &&
             error.page == 1u,
@@ -114,27 +104,6 @@ int main(void)
 
     page_table[0] = LM_KV_PAGE_UNMAPPED;
     position[0] = 0u;
-    memset(output, 0x7f, sizeof(output));
-    LmKvAccessErrorReset(&error);
-    LM_HOST_LAUNCH(
-        dim3(1u, HEADS),
-        (LmGqaAttentionDecodeKernel<
-            FailureKv, THREADS, KV_HEADS, HEAD_DIM, VALUE_DIM>(
-                query,
-                view,
-                sequence,
-                context_length,
-                0,
-                0u,
-                HEADS,
-                1.0f,
-                output,
-                0)));
-    Expect(
-        error.error_code == LM_KV_ACCESS_ERROR_PAGE_UNMAPPED &&
-            error.access_kind == LM_KV_ACCESS_READ,
-        "attention cannot turn missing history into plausible output");
-
     memset(latent_output, 0x7f, sizeof(latent_output));
     LmKvAccessErrorReset(&error);
     LM_HOST_LAUNCH(
@@ -156,25 +125,10 @@ int main(void)
             error.access_kind == LM_KV_ACCESS_READ,
         "latent attention cannot skip a required missing page");
 
-    page_table[0] = 0u;
-    LmKvAccessErrorReset(&error);
-    LM_HOST_LAUNCH(
-        dim3(1u, 3u),
-        (LmGqaAttentionDecodeKernel<
-            FailureKv, THREADS, KV_HEADS, HEAD_DIM, VALUE_DIM>(
-                query,
-                view,
-                sequence,
-                context_length,
-                0,
-                0u,
-                3u,
-                1.0f,
-                output,
-                0)));
-    Expect(
-        error.error_code == LM_KV_ACCESS_ERROR_INVALID_GQA_GEOMETRY,
-        "query heads must be divisible by KV heads");
+    (void)key;
+    (void)value;
+    (void)query;
+    (void)output;
 
     printf("%s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;

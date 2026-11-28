@@ -14,7 +14,6 @@
 #include "inference/kernels/dependent_launch.cuh"
 #include "inference/kernels/formats/bf16.cuh"
 #include "inference/kernels/hc.cuh"
-#include "inference/kernels/hc_site.cuh"
 #include "inference/kernels/kv.cuh"
 #include "inference/kernels/kv_shard.cuh"
 #include "inference/kernels/linear_attn.cuh"
@@ -100,8 +99,8 @@ static inline SparkGpuError Glm5NextSkl2Launch(uint32_t id, dim3 grid, dim3 bloc
 #define G5N_NO_ORDINAL 0xffffffffu
 
 static_assert(SPARK_GLM5_NEXT_MODEL_MLA_QK_ROPE_HEAD_DIMENSION == 0u, "the latent slot carries no rope part");
-static_assert(G5N_HC == LM_HC_SITE_STREAMS && G5N_HC_MIX == LM_HC_SITE_MIX, "the HC site is specialised for four streams");
-static_assert(G5N_THREADS == LM_HC_SITE_THREADS, "the HC site runs the stage block size");
+static_assert(G5N_HC == 4u && G5N_HC_MIX == 24u, "the HC site is specialised for four streams");
+static_assert(G5N_THREADS == 256u, "the HC site runs the stage block size");
 static_assert(G5N_HIDDEN % LmBf16Format::kTileK == 0u && G5N_QA % LmBf16Format::kTileK == 0u, "projections cover whole BF16 K tiles");
 static_assert(G5N_KDA_KEY == G5N_KDA_VALUE, "the convolution windows and replay slabs hold q, k and v rows of one width");
 
@@ -437,123 +436,57 @@ static int32_t Glm5NextPoolScoreMmaLaunch(const uint16_t *query_bf16, const uint
 	return LM_LAUNCH_OK;
 }
 
-struct Glm5NextHcPolicy
-{
-	static constexpr float kNormEpsilon = G5N_EPS;
-
-	static __device__ void Gates(const float *mixes, const float *scale3, const float *base, float *pre, float *post)
-	{
-		const uint32_t lane = threadIdx.x % LM_WARP_LANES;
-		if ( lane < G5N_HC )
-		{
-			pre[lane] = SparkMathSigmoidFast(mixes[lane] * scale3[0] + base[lane]) + G5N_HC_EPS;
-			post[lane] = SparkMathScaledSigmoidFast(2.0f,mixes[G5N_HC + lane] * scale3[1] + base[G5N_HC + lane]);
-		}
-	}
-
-	static __device__ void Comb(const float *mixes, const float *scale3, const float *base, float *comb_out)
-	{
-		const uint32_t lane = threadIdx.x % LM_WARP_LANES, cell = lane & 15u;
-		float value, total;
-		value = mixes[2u * G5N_HC + cell] * scale3[2] + base[2u * G5N_HC + cell];
-		value = __expf(value - LmHcRowMax(value, lane));
-		total = LmHcRowSum(value, lane);
-		value = value / total + G5N_HC_EPS;
-		for ( uint32_t iteration = 0u; iteration < G5N_HC_ITERATIONS; ++iteration )
-		{
-			if ( iteration != 0u )
-			{
-				total = LmHcRowSum(value, lane);
-				value /= total + G5N_HC_EPS;
-			}
-			total = LmHcColumnSum(value, lane);
-			value /= total + G5N_HC_EPS;
-		}
-		if ( lane < G5N_HC * G5N_HC )
-			comb_out[cell] = value;
-	}
-};
-
-static int32_t Glm5NextHcSite(const Glm5NextLayerBuffers *b, const void *fn, const void *base, const void *scale, uint32_t rows, SparkGpuStream stream)
-{
-	if ( fn == 0 || base == 0 || scale == 0 || ((uintptr_t)fn % 16u) != 0u )
-		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-	if ( LmHcSite<G5N_HIDDEN, Glm5NextHcPolicy>((const uint16_t *)b->hidden_bf16, (const float *)fn, (const float *)scale, (const float *)base,
-			b->hc_mixes_f32, b->hc_pre_f32, b->hc_post_f32, b->hc_comb_f32, b->hc_collapsed_bf16, b->hc_snapshot_bf16, rows, stream) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-	return LM_LAUNCH_OK;
-}
-
-static int32_t Glm5NextHcSiteNorm(const Glm5NextLayerBuffers *b, const void *fn, const void *base, const void *scale, const void *norm_weight,
-	uint32_t rows, SparkGpuStream stream)
-{
-	if ( fn == 0 || base == 0 || scale == 0 || norm_weight == 0 || ((uintptr_t)fn % 16u) != 0u )
-		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-	if ( LmHcSiteNorm<G5N_HIDDEN, Glm5NextHcPolicy>((const uint16_t *)b->hidden_bf16, (const float *)fn, (const float *)scale, (const float *)base,
-			b->hc_mixes_f32, b->hc_pre_f32, b->hc_post_f32, b->hc_comb_f32, b->hc_collapsed_bf16, b->hc_snapshot_bf16, (const uint16_t *)norm_weight,
-			b->normed_bf16, rows, stream) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-	return LM_LAUNCH_OK;
-}
-
 static int32_t Glm5NextHcPostNorm(const Glm5NextLayerBuffers *b, const uint16_t *streams_in, const uint16_t *post_out, uint16_t *streams_out,
 	const void *fn, const void *base, const void *scale, const void *norm_weight, uint32_t rows, SparkGpuStream stream)
 {
 	if ( fn == 0 || base == 0 || scale == 0 || norm_weight == 0 || ((uintptr_t)fn % 16u) != 0u )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-	if ( (rows >= 5u || b->prefill_unified != 0u) && LmIsAligned16(streams_in) && LmIsAligned16(b->hc_collapsed_bf16) && LmIsAligned16(norm_weight) && LmIsAligned16(b->normed_bf16) &&
-		(post_out == 0 || (streams_out != streams_in && LmIsAligned16(post_out) && LmIsAligned16(streams_out))) )
+	if ( !LmIsAligned16(streams_in) || !LmIsAligned16(b->hc_collapsed_bf16) || !LmIsAligned16(norm_weight) || !LmIsAligned16(b->normed_bf16) ||
+		(post_out != 0 && (streams_out == streams_in || !LmIsAligned16(post_out) || !LmIsAligned16(streams_out))) )
+		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
+	const uint32_t chunk_max = rows > 512u ? 512u : rows;
+	for ( uint32_t r0 = 0u; r0 < rows; r0 += chunk_max )
 	{
-		const uint32_t chunk_max = rows > 512u ? 512u : rows;
-		for ( uint32_t r0 = 0u; r0 < rows; r0 += chunk_max )
+		const uint32_t chunk = rows - r0 < chunk_max ? rows - r0 : chunk_max;
+		const uint16_t *s_in = streams_in + (uint64_t)r0 * G5N_HC_FLAT;
+		uint16_t *s_out = streams_out + (uint64_t)r0 * G5N_HC_FLAT;
+		const uint16_t *active = post_out != 0 ? s_out : s_in;
+		float *post_p = b->hc_post_f32 + (uint64_t)r0 * G5N_HC;
+		float *comb_p = b->hc_comb_f32 + (uint64_t)r0 * (G5N_HC * G5N_HC);
+		const uint32_t row_tiles = chunk >= 16u ? 6u : (chunk >= 8u ? 4u : (chunk >= 4u ? 2u : chunk));
+		if ( post_out != 0 && chunk < 16u )
 		{
-			const uint32_t chunk = rows - r0 < chunk_max ? rows - r0 : chunk_max;
-			const uint16_t *s_in = streams_in + (uint64_t)r0 * G5N_HC_FLAT;
-			uint16_t *s_out = streams_out + (uint64_t)r0 * G5N_HC_FLAT;
-			const uint16_t *active = post_out != 0 ? s_out : s_in;
-			float *post_p = b->hc_post_f32 + (uint64_t)r0 * G5N_HC;
-			float *comb_p = b->hc_comb_f32 + (uint64_t)r0 * (G5N_HC * G5N_HC);
-			const uint32_t row_tiles = chunk >= 16u ? 6u : (chunk >= 8u ? 4u : (chunk >= 4u ? 2u : chunk));
-			if ( post_out != 0 && chunk < 16u )
-			{
-				if ( Glm5NextSkl2Launch(GLM5NEXTSKL2_g5n_hc_multi_dot24_fuse_post, dim3(LM_HC_SITE_CLUSTER, row_tiles), 768u, 0u, stream,
-					s_in, post_out + (uint64_t)r0 * G5N_HIDDEN, post_p, comb_p, s_out, (const float *)fn, (float *)b->hc_collapsed_bf16, chunk) != SPARK_GPU_SUCCESS )
-					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-			}
-			else
-			{
-				if ( post_out != 0 )
-				{
-					LM_LAUNCH_DEPENDENT((LmHcPostBf16VecKernel<G5N_HIDDEN>), chunk, G5N_THREADS, 0, stream, post_out + (uint64_t)r0 * G5N_HIDDEN,
-						s_in, post_p, comb_p, s_out);
-					if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
-						SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-				}
-				if ( Glm5NextSkl2Launch(GLM5NEXTSKL2_g5n_hc_multi_dot24_plain, dim3(LM_HC_SITE_CLUSTER, row_tiles), 768u, 0u, stream,
-					active, (const uint16_t *)0, (const float *)0, (const float *)0, (uint16_t *)0, (const float *)fn, (float *)b->hc_collapsed_bf16, chunk) != SPARK_GPU_SUCCESS )
-					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-			}
-			LM_LAUNCH_DEPENDENT((LmHcSiteMultiFinishKernel<G5N_HIDDEN, Glm5NextHcPolicy, true, false, false>), chunk, G5N_THREADS, 0, stream,
-				(float *)b->hc_collapsed_bf16, active, (const float *)scale, (const float *)base, (float *)0, (float *)0, post_p, comb_p,
-				(uint16_t *)0, (uint16_t *)0, (const uint16_t *)norm_weight, b->normed_bf16 + (uint64_t)r0 * G5N_HIDDEN);
-			if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+			if ( Glm5NextSkl2Launch(GLM5NEXTSKL2_g5n_hc_multi_dot24_fuse_post, dim3(8u, row_tiles), 768u, 0u, stream,
+				s_in, post_out + (uint64_t)r0 * G5N_HIDDEN, post_p, comb_p, s_out, (const float *)fn, (float *)b->hc_collapsed_bf16, chunk) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		}
-		return Glm5NextLaunched();
+		else
+		{
+			if ( post_out != 0 )
+			{
+				if ( Glm5NextSkl2Launch(GLM5NEXTSKL2_g5n_hc_post_vec_256, chunk, G5N_THREADS, 0u, stream, post_out + (uint64_t)r0 * G5N_HIDDEN,
+					s_in, post_p, comb_p, s_out, chunk) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+			}
+			if ( Glm5NextSkl2Launch(GLM5NEXTSKL2_g5n_hc_multi_dot24_plain, dim3(8u, row_tiles), 768u, 0u, stream,
+				active, (const uint16_t *)0, (const float *)0, (const float *)0, (uint16_t *)0, (const float *)fn, (float *)b->hc_collapsed_bf16, chunk) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+		}
+		if ( Glm5NextSkl2Launch(GLM5NEXTSKL2_g5n_hc_finish_norm_256, chunk, G5N_THREADS, 0u, stream,
+			(float *)b->hc_collapsed_bf16, active, (const float *)scale, (const float *)base, post_p, comb_p,
+			(const uint16_t *)norm_weight, b->normed_bf16 + (uint64_t)r0 * G5N_HIDDEN, chunk) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
-	if ( LmHcSitePostNorm<G5N_HIDDEN, Glm5NextHcPolicy>(streams_in, post_out, b->hc_post_f32, b->hc_comb_f32, streams_out, (const float *)fn,
-			(const float *)scale, (const float *)base, (float *)b->hc_collapsed_bf16, b->hc_post_f32, b->hc_comb_f32, (const uint16_t *)norm_weight,
-			b->normed_bf16, rows, stream) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-	return LM_LAUNCH_OK;
+	return Glm5NextLaunched();
 }
 
 static int32_t Glm5NextHcPostFrom(const Glm5NextLayerBuffers *b, const uint16_t *src_streams, uint16_t *dst_streams, uint32_t rows, SparkGpuStream stream)
 {
 	if ( LmIsAligned16(b->attention_out_bf16) && LmIsAligned16(src_streams) && LmIsAligned16(dst_streams) )
 	{
-		LM_LAUNCH_DEPENDENT((LmHcPostBf16VecKernel<G5N_HIDDEN>), rows, G5N_THREADS, 0, stream, b->attention_out_bf16, src_streams,
-			b->hc_post_f32, b->hc_comb_f32, dst_streams);
+		if ( Glm5NextSkl2Launch(GLM5NEXTSKL2_g5n_hc_post_vec_256, rows, G5N_THREADS, 0u, stream, b->attention_out_bf16, src_streams,
+			b->hc_post_f32, b->hc_comb_f32, dst_streams, rows) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		return Glm5NextLaunched();
 	}
 	LM_LAUNCH((LmHcPostBf16Kernel<G5N_HC>), dim3(rows, G5N_HIDDEN / G5N_THREADS), G5N_THREADS, 0, stream, b->attention_out_bf16, src_streams,

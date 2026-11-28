@@ -806,6 +806,18 @@ macro fp8_e4m3_quant8_pow2(v, out_c0, out_c1, out_sbits) {
 }
 
 @export
+macro fp8_e4m3_quant_bf16x8_store(raw, code_row, scale_row, col, live) {
+    reg f32 qv_[8];
+    unroll (qe_ = 0..4) { qv_[qe_ * 2] = bf16_lo(raw[qe_]); qv_[qe_ * 2 + 1] = bf16_hi(raw[qe_]); }
+    reg u32 qc0_ = 0; reg u32 qc1_ = 0; reg u32 qsb_ = 0;
+    fp8_e4m3_quant8_pow2(qv_, qc0_, qc1_, qsb_);
+    if (live != 0) {
+        stg64(ptr_add(code_row, col, 8), pack_u32x2(qc0_, qc1_));
+        if ((col & 3) == 0) { stg8(ptr_add(scale_row, col >> 2, 1), (qsb_ >> 23) & 0xFF); }
+    }
+}
+
+@export
 macro fp8_e4m3_dequant8_bf16(c0, c1, sbits, out_u4) {
     reg f32 sc = u32_as_f32(sbits);
     reg f32x4 d0 = cvt_e4m3x4_f32x4(c0); reg f32x4 d1 = cvt_e4m3x4_f32x4(c1);
@@ -1282,4 +1294,43 @@ macro draft_subwarp16_sample(val, cand, lane, seed, pos, nucleus, top_k, out_cho
         if (or_ == win_rank_) { out_choice = o_; }
         if (or_ == run_rank_) { out_runner = o_; out_rprob = op_; }
     }
+}
+
+@export
+macro i64_rem_pos(n_lo, n_hi, p_lo, p_hi, out_lo, out_hi) {
+    reg u32 neg = (n_hi >> 31) & 1;
+    reg u32 al = n_lo; reg u32 ah = n_hi;
+    if (neg != 0) { al = 0 - n_lo; ah = (0 - n_hi) - ((n_lo != 0) ? 1 : 0); }
+    reg u32 rl = 0; reg u32 rh = 0;
+    for (reg u32 bit = 0; bit < 64; bit += 1) {
+        rh = (rh << 1) | (rl >> 31);
+        rl = (rl << 1) | (ah >> 31);
+        ah = (ah << 1) | (al >> 31);
+        al = al << 1;
+        reg u32 ge = (rh > p_hi) ? 1 : ((rh == p_hi && rl >= p_lo) ? 1 : 0);
+        if (ge != 0) {
+            reg u32 borrow = (rl < p_lo) ? 1 : 0;
+            rl = rl - p_lo; rh = rh - p_hi - borrow;
+        }
+    }
+    if (neg != 0 && (rl | rh) != 0) { rl = 0 - rl; rh = (0 - rh) - ((rl != 0) ? 1 : 0); }
+    out_lo = rl; out_hi = rh;
+}
+
+@export
+macro u64_mul_lo_parts(a_lo, a_hi, b_lo, b_hi, out_lo, out_hi) {
+    reg u64 p_ = mul_wide_u32(a_lo, b_lo);
+    out_lo = p_[0];
+    out_hi = p_[1] + a_lo * b_hi + a_hi * b_lo;
+}
+
+@export
+macro seq_lane_bounds_or_exit(seq_row_begin, row_count, seq, out_beg, out_cnt) {
+    out_beg = ldg32_persist(ptr_add(seq_row_begin, seq, 4));
+    if ((row_count[0] | row_count[1]) != 0) {
+        out_cnt = ldg32_persist(ptr_add(row_count, seq, 4));
+    } else {
+        out_cnt = ldg32_persist(ptr_add(seq_row_begin, seq + 1, 4)) - out_beg;
+    }
+    if (out_cnt == 0) { preexit(); return; }
 }

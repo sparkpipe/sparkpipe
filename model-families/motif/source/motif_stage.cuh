@@ -12,16 +12,13 @@
 #include "inference/kernels/attn_shard_prefill.cuh"
 #include "inference/kernels/dense_rows.cuh"
 #include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/diff_attn.cuh"
 #include "inference/kernels/formats/bf16.cuh"
 #include "inference/kernels/hc.cuh"
-#include "inference/kernels/hc_site.cuh"
 #include "inference/kernels/kv.cuh"
 #include "inference/kernels/kv_shard.cuh"
 #include "inference/kernels/moe_experts.cuh"
 #include "inference/kernels/moe_local.cuh"
 #include "inference/kernels/norm.cuh"
-#include "inference/kernels/poly_norm.cuh"
 #include "inference/kernels/project.cuh"
 #include "inference/kernels/project_chain.cuh"
 #include "inference/kernels/route.cuh"
@@ -69,8 +66,8 @@ static inline SparkGpuError MotifSkl2Launch(uint32_t id, dim3 grid, dim3 block, 
 #define MO_PREFILL_KV_TILE 32u
 
 static_assert(MO_HEAD == MO_NOPE + MO_ROPE && MO_SLOT == MO_LATENT + MO_ROPE, "a query head is nope | rope and a latent slot is latent | rope");
-static_assert(SPARK_MOTIF_MODEL_HC_STREAMS == LM_HC_SITE_STREAMS && SPARK_MOTIF_MODEL_HC_MIX_DIMENSION == LM_HC_SITE_MIX, "four mHC streams");
-static_assert(MO_THREADS == LM_HC_SITE_THREADS, "the HC site runs the stage block size");
+static_assert(SPARK_MOTIF_MODEL_HC_STREAMS == SPARK_MOTIF_MODEL_HC_STREAMS && SPARK_MOTIF_MODEL_HC_MIX_DIMENSION == SPARK_MOTIF_MODEL_HC_MIX_DIMENSION, "four mHC streams");
+static_assert(MO_THREADS == 256u, "the HC site runs the stage block size");
 
 using MotifKv = LmKvGeometry<SPARK_MOTIF_MODEL_LATENT_ROW_BYTES, SPARK_MOTIF_MODEL_KV_PAGE_SLOTS, true>;
 
@@ -215,8 +212,9 @@ struct MotifStage : CudaStage<MotifStage<G>>
 
 	static SparkStatus HyperBegin(State *state, Frame &frame)
 	{
-		(void)LM_LAUNCH_DEPENDENT((LmHcExpandStreamsKernel<MO_HIDDEN>), dim3((MO_HIDDEN + MO_THREADS - 1u) / MO_THREADS, frame.step->rows), MO_THREADS, 0, frame.stream,
-			frame.step->hidden_bf16, state->streams, frame.step->rows);
+		if ( MotifSkl2Launch(MOTIFSKL2_hc_expand_streams_256, dim3(((MO_HIDDEN >> 3u) + MO_THREADS - 1u) / MO_THREADS, frame.step->rows), MO_THREADS, 0u, frame.stream,
+			frame.step->hidden_bf16, state->streams, (uint32_t)SPARK_MOTIF_MODEL_HC_STREAMS, (uint32_t)MO_HIDDEN, frame.step->rows) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		return CudaStageLaunched();
 	}
 
@@ -236,14 +234,9 @@ struct MotifStage : CudaStage<MotifStage<G>>
 		const float *base = attention ? w->hc_attn_base : w->hc_ffn_base;
 		const float *nw = attention ? w->attn_norm : w->ffn_norm;
 		float *partials = (float *)state->snapshot;
-		const uint32_t row_tiles = rows >= 512u ? 8u : (rows >= 128u ? 4u : (rows >= 32u ? 2u : 1u));
-		if ( rows <= 4u )
-			(void)LM_LAUNCH_DEPENDENT((LmHcSiteMultiDotKernel<MO_HIDDEN, 6u, false>), dim3(LM_HC_SITE_CLUSTER, 6u, 1u), MO_THREADS, 0, frame.stream,
-				state->streams, (const uint16_t *)0, (const float *)0, (const float *)0, (uint16_t *)0, fn, partials, rows);
-		else
-			(void)LM_LAUNCH_DEPENDENT((LmHcSiteMultiDotKernel<MO_HIDDEN, 3u, false>), dim3(LM_HC_SITE_CLUSTER, 3u, row_tiles), MO_THREADS, 0, frame.stream,
-				state->streams, (const uint16_t *)0, (const float *)0, (const float *)0, (uint16_t *)0, fn, partials, rows);
-		if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+		const uint32_t row_tiles = rows >= 16u ? 6u : (rows >= 8u ? 4u : (rows >= 4u ? 2u : rows));
+		if ( MotifSkl2Launch(MOTIFSKL2_g5n_hc_multi_dot24_plain, dim3(8u, row_tiles), 768u, 0u, frame.stream,
+			state->streams, (const uint16_t *)0, (const float *)0, (const float *)0, (uint16_t *)0, fn, partials, rows) != SPARK_GPU_SUCCESS )
 			return Check(LM_LAUNCH_ERR_LAUNCH, "hc dot", layer);
 		if ( MotifSkl2Launch(MOTIFSKL2_motif_hc_finish_norm_256, rows, MO_THREADS, 0u, frame.stream,
 			partials, state->streams, scale, base, state->hc_post, state->hc_comb, nw, state->normed, rows) != SPARK_GPU_SUCCESS )
@@ -427,8 +420,9 @@ struct MotifStage : CudaStage<MotifStage<G>>
 		}
 		if ( LmPerHeadProjectChainLaunch<MO_THREADS, MO_LATENT, MO_VALUE>(state->merged, w->uv, state->values, kHeads, rows, stream,
 				exact, prefill_unified ? 1u : 0u) != SPARK_GPU_SUCCESS ||
-			LmDifferentialGateLaunch(state->values, state->lambda + (uint64_t)state->tp_rank * kSignal, MO_GROUPS * MO_SIGNAL, state->gate, state->diff,
-				rows, kGroups, MO_SIGNAL, MO_VALUE, stream) != SPARK_GPU_SUCCESS )
+			MotifSkl2Launch(MOTIFSKL2_motif_diff_gate_64, dim3((kGroups * MO_SIGNAL * (MO_VALUE >> 3u) + 63u) / 64u, rows), 64u, 0u, stream,
+				state->values, state->lambda + (uint64_t)state->tp_rank * kSignal, (uint32_t)(MO_GROUPS * MO_SIGNAL), state->gate, state->diff,
+				rows, (uint32_t)kGroups, (uint32_t)MO_SIGNAL, (uint32_t)MO_VALUE) != SPARK_GPU_SUCCESS )
 			return Check(LM_LAUNCH_ERR_LAUNCH, "attention out prep", layer);
 		return Check(Linear(w->out, state->diff, state->partial, rows, kSignal * MO_VALUE, MO_HIDDEN, step, stream), "attention out", layer);
 	}
@@ -462,9 +456,10 @@ struct MotifStage : CudaStage<MotifStage<G>>
 		const SparkStageRunnerStep *step = frame.step;
 		const uint32_t rows = step->rows;
 		SparkStatus status = Check(Linear(gate_up, state->normed, state->mlp_gate_up, rows, MO_HIDDEN, 2u * inter, step, frame.stream), "mlp gate_up", layer);
-		if ( status == SPARK_STATUS_OK && LmPolyNormMulLaunch<false>(state->mlp_gate_up, poly, (const uint32_t *)0, state->mlp_act, rows, inter,
-				SPARK_MOTIF_MODEL_HIDDEN_CLAMP, SPARK_MOTIF_MODEL_POLYNORM_ROUTED_BIAS_CLAMP, SPARK_MOTIF_MODEL_POLYNORM_OUTPUT_SCALE,
-				SPARK_MOTIF_MODEL_POLYNORM_EPSILON, frame.stream) != SPARK_GPU_SUCCESS )
+		if ( status == SPARK_STATUS_OK && MotifSkl2Launch(MOTIFSKL2_motif_polynorm_dense_256, rows, MO_THREADS, 0u, frame.stream,
+				state->mlp_gate_up, poly, (const uint32_t *)0, (const uint32_t *)0, rows, state->mlp_act, inter,
+				(float)SPARK_MOTIF_MODEL_HIDDEN_CLAMP, (float)SPARK_MOTIF_MODEL_POLYNORM_ROUTED_BIAS_CLAMP,
+				(float)SPARK_MOTIF_MODEL_POLYNORM_OUTPUT_SCALE, (float)SPARK_MOTIF_MODEL_POLYNORM_EPSILON) != SPARK_GPU_SUCCESS )
 			status = Check(LM_LAUNCH_ERR_LAUNCH, "mlp polynorm", layer);
 		if ( status == SPARK_STATUS_OK )
 			status = Check(Linear(down, state->mlp_act, output, rows, inter, MO_HIDDEN, step, frame.stream), "mlp down", layer);
@@ -552,8 +547,7 @@ struct MotifStage : CudaStage<MotifStage<G>>
 	static SparkStatus HyperEnd(State *state, Frame &frame)
 	{
 		const uint32_t rows = frame.step->rows;
-		(void)LM_LAUNCH_DEPENDENT((LmHcStreamsMeanKernel<MO_HIDDEN>), rows, MO_THREADS, 0, frame.stream, state->streams, frame.step->hidden_bf16, rows);
-		if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+		if ( MotifSkl2Launch(MOTIFSKL2_hc_streams_mean_256, rows, MO_THREADS, 0u, frame.stream, state->streams, frame.step->hidden_bf16, (uint32_t)MO_HIDDEN, rows) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		state->steps++;
 		if ( rows > frame.step->sequences )
@@ -566,14 +560,14 @@ struct MotifStage : CudaStage<MotifStage<G>>
 		const uint64_t rows = state->max_rows, routes = rows * MO_TOP_K, groups = kLocalExperts + 2u, degree = state->tp_degree, b = sizeof(uint16_t);
 		const CudaStageSlice plan[] =
 		{
-			{ (void **)&state->streams, rows * LM_HC_SITE_STREAMS * MO_HIDDEN * b },
-			{ (void **)&state->snapshot, rows * LM_HC_SITE_STREAMS * MO_HIDDEN * b },
+			{ (void **)&state->streams, rows * SPARK_MOTIF_MODEL_HC_STREAMS * MO_HIDDEN * b },
+			{ (void **)&state->snapshot, rows * SPARK_MOTIF_MODEL_HC_STREAMS * MO_HIDDEN * b },
 			{ (void **)&state->collapsed, rows * MO_HIDDEN * b },
 			{ (void **)&state->normed, rows * MO_HIDDEN * b },
-			{ (void **)&state->hc_mixes, rows * LM_HC_SITE_MIX * sizeof(float) },
-			{ (void **)&state->hc_pre, rows * LM_HC_SITE_STREAMS * sizeof(float) },
-			{ (void **)&state->hc_post, rows * LM_HC_SITE_STREAMS * sizeof(float) },
-			{ (void **)&state->hc_comb, rows * LM_HC_SITE_STREAMS * LM_HC_SITE_STREAMS * sizeof(float) },
+			{ (void **)&state->hc_mixes, rows * SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * sizeof(float) },
+			{ (void **)&state->hc_pre, rows * SPARK_MOTIF_MODEL_HC_STREAMS * sizeof(float) },
+			{ (void **)&state->hc_post, rows * SPARK_MOTIF_MODEL_HC_STREAMS * sizeof(float) },
+			{ (void **)&state->hc_comb, rows * SPARK_MOTIF_MODEL_HC_STREAMS * SPARK_MOTIF_MODEL_HC_STREAMS * sizeof(float) },
 			{ (void **)&state->q_c, rows * MO_QA * b },
 			{ (void **)&state->q, rows * kHeads * MO_HEAD * b },
 			{ (void **)&state->q_latent, rows * kHeads * MO_LATENT * b },
@@ -649,7 +643,7 @@ struct MotifStage : CudaStage<MotifStage<G>>
 
 	static SparkStatus LayerTensors(State *state, uint32_t index, CudaStageTensors *t)
 	{
-		const uint64_t h = MO_HIDDEN, b = sizeof(uint16_t), f = sizeof(float), mix = LM_HC_SITE_MIX * LM_HC_SITE_STREAMS * h;
+		const uint64_t h = MO_HIDDEN, b = sizeof(uint16_t), f = sizeof(float), mix = SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * SPARK_MOTIF_MODEL_HC_STREAMS * h;
 		MotifLayer *w = &state->layers[index];
 		w->window = MotifLayout::Window(index) ? 1u : 0u;
 		w->owner = index % state->tp_degree == state->tp_rank ? 1u : 0u;
@@ -657,10 +651,10 @@ struct MotifStage : CudaStage<MotifStage<G>>
 		Tensor(t, "ffn_norm", "f32", &w->ffn_norm, h * f);
 		Tensor(t, "hc_attn_fn", "f32", &w->hc_attn_fn, mix * f);
 		Tensor(t, "hc_attn_scale", "f32", &w->hc_attn_scale, 3u * f);
-		Tensor(t, "hc_attn_base", "f32", &w->hc_attn_base, LM_HC_SITE_MIX * f);
+		Tensor(t, "hc_attn_base", "f32", &w->hc_attn_base, SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * f);
 		Tensor(t, "hc_ffn_fn", "f32", &w->hc_ffn_fn, mix * f);
 		Tensor(t, "hc_ffn_scale", "f32", &w->hc_ffn_scale, 3u * f);
-		Tensor(t, "hc_ffn_base", "f32", &w->hc_ffn_base, LM_HC_SITE_MIX * f);
+		Tensor(t, "hc_ffn_base", "f32", &w->hc_ffn_base, SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * f);
 		Tensor(t, "attn_q_a", "bf16", &w->q_a, (uint64_t)MO_QA * h * b);
 		Tensor(t, "attn_q_norm", "f32", &w->q_norm, (uint64_t)MO_QA * f);
 		Tensor(t, "attn_kv_a", "bf16", &w->kv_a, (uint64_t)MO_SLOT * h * b);
@@ -675,7 +669,7 @@ struct MotifStage : CudaStage<MotifStage<G>>
 		{
 			Tensor(t, "ffn_gate_up", "bf16", &w->ffn_gate_up, 2ull * MO_DENSE_INTER * h * b);
 			Tensor(t, "ffn_down", "bf16", &w->ffn_down, h * MO_DENSE_INTER * b);
-			Tensor(t, "ffn_poly", "f32", &w->ffn_poly, LM_POLY_NORM_PARAMS * f);
+			Tensor(t, "ffn_poly", "f32", &w->ffn_poly, 4u * f);
 		}
 		if ( MotifLayout::Routed(index) )
 		{
@@ -683,12 +677,12 @@ struct MotifStage : CudaStage<MotifStage<G>>
 			Tensor(t, "expert_bias", "f32", &w->expert_bias, (uint64_t)MO_EXPERTS * f);
 			Tensor(t, "moe_w13", "bf16", &w->moe_w13, (uint64_t)kLocalExperts * 2u * MO_EXPERT_INTER * h * b);
 			Tensor(t, "moe_w2", "bf16", &w->moe_w2, (uint64_t)kLocalExperts * h * MO_EXPERT_INTER * b);
-			Tensor(t, "moe_poly", "f32", &w->moe_poly, (uint64_t)kLocalExperts * LM_POLY_NORM_PARAMS * f);
+			Tensor(t, "moe_poly", "f32", &w->moe_poly, (uint64_t)kLocalExperts * 4u * f);
 			if ( w->owner != 0u )
 			{
 				Tensor(t, "shared_gate_up", "bf16", &w->shared_gate_up, 2ull * MO_EXPERT_INTER * h * b);
 				Tensor(t, "shared_down", "bf16", &w->shared_down, h * MO_EXPERT_INTER * b);
-				Tensor(t, "shared_poly", "f32", &w->shared_poly, LM_POLY_NORM_PARAMS * f);
+				Tensor(t, "shared_poly", "f32", &w->shared_poly, 4u * f);
 			}
 		}
 		return SPARK_STATUS_OK;

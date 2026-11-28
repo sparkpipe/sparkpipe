@@ -554,7 +554,6 @@ PYTHON_TESTS := \
 	tests/test_glm52_stage_pack.py \
 	tests/test_glm52_validate_pack_mirror.py \
 	tests/test_glm52_validate_pack_stage.py \
-	tests/test_gqa_host.py \
 	tests/test_grouped_moe_source_contracts.py \
 	tests/test_hardware_topology.py \
 	tests/test_hardware_assumption_bindings.py \
@@ -681,8 +680,6 @@ PYTHON_TESTS := \
 	tests/test_expanded_gather_prefill_cuda.py \
 	tests/test_latent_shard_decode_cuda.py \
 	tests/test_causal_conv_tiled_cuda.py \
-	tests/test_glm5_next_hc_site_cuda.py \
-	tests/test_poly_norm_diff_cuda.py \
 	tests/test_glm5_next_pool_score_cuda.py \
 	tests/test_latent_shard_sparse_cuda.py \
 	tests/test_latent_shard_prefill_bits_cuda.py \
@@ -704,7 +701,6 @@ PYTHON_TESTS := \
 	tests/test_pack_window_loopback.py \
 	tests/test_index_shard_cuda.py \
 	tests/test_index_score_slots_cuda.py \
-	tests/test_latent_rope_heads_cuda.py \
 	tests/test_latent_attention_kernel_cuda.py \
 	tests/test_project_chain_cuda.py \
 	tests/test_topk_warp_cuda.py \
@@ -735,7 +731,6 @@ PYTHON_TESTS := \
 	tests/test_glm_row_shard_host.py \
 	tests/test_topk_exact_cuda.py \
 	tests/test_sample_threads_cuda.py \
-	tests/test_hyper_inject_cuda.py \
 	tests/test_layer_norm_cuda.py \
 	tests/test_hidden_transport_host_rdma_load.py \
 	tests/test_skinny_dependent_cuda.py \
@@ -748,8 +743,6 @@ PYTHON_TESTS := \
 	tests/test_k3_projection_shapes_cuda.py \
 	tests/test_stream_k_tail_cuda.py \
 	tests/test_arch_guards_cuda.py \
-	tests/test_mx_gemm_cuda.py \
-	tests/test_cell_mx_cuda.py \
 	tests/test_shared_prefill_gemm.py \
 	tests/test_attn_prefill_cuda.py \
 	tests/test_attn_prefill_sparse_cuda.py \
@@ -1266,15 +1259,6 @@ EXPERT_GEMM_BENCH_SHAPE := -DBENCH_EXPERTS=320u -DBENCH_TOP_K=8u -DBENCH_HIDDEN=
 
 build/expert_gemm_bench: tools/expert_gemm_bench.cu inference/kernels/moe_experts.cuh inference/kernels/skinny.cuh inference/kernels/gemm.cuh inference/kernels/tile.cuh inference/kernels/tma.cuh runtime/gemm.cuh runtime/launch.h inference/kernels/route.cuh | build
 	$(KERNEL_TEST_NVCC) $(EXPERT_GEMM_BENCH_SHAPE) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
-WORKING_SET_NVCC = $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude
-
-build/test_working_set_rollback: tests/test_working_set_rollback.cu runtime/spark_expert_working_set.c include/sparkpipe/spark_expert_working_set.h include/sparkpipe/spark_step_verdict.h inference/kernels/expert_cover.cuh inference/kernels/state_snapshot.cuh include/sparkpipe/spark_state_span.h | build
-	$(WORKING_SET_NVCC) tests/test_working_set_rollback.cu runtime/spark_expert_working_set.c -L$(CUDA_HOME)/lib64 -lcudart -o $@
-
-.PHONY: test-working-set-rollback
-test-working-set-rollback: build/test_working_set_rollback
-	./build/test_working_set_rollback
 
 .PHONY: bench-glm5-next-batch
 
@@ -2627,7 +2611,7 @@ build/test_dsv41_flash_layer: tests/test_dsv41_flash_layer.cu $(SKL2_DSV41_EMBED
 build/test_dsv41_flash_kernels: tests/test_dsv41_flash_kernels.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_kernels.cuh inference/kernels/dtype.cuh inference/kernels/topk_exact.cuh inference/kernels/index_shard.cuh include/sparkpipe/spark_kv_shard.h $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_flash_kernels (no nvcc on this host)"; fi
 
-build/test_dsv41_flash_moe_slices: tests/test_dsv41_flash_moe_slices.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh model-families/dsv41_flash/source/dsv41_flash_kernels.cuh inference/kernels/moe_local.cuh inference/kernels/route.cuh inference/kernels/skinny.cuh inference/kernels/cell_mma.cuh inference/kernels/cell_pack.cuh $(CUDA_HEADER_DEPS) | build
+build/test_dsv41_flash_moe_slices: tests/test_dsv41_flash_moe_slices.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh model-families/dsv41_flash/source/dsv41_flash_kernels.cuh inference/kernels/moe_local.cuh inference/kernels/route.cuh inference/kernels/skinny.cuh inference/kernels/cell_mma.cuh $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_flash_moe_slices (no nvcc on this host)"; fi
 
 build/test_dsv41_flash_landing: tests/test_dsv41_flash_landing.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh model-families/dsv41_flash/source/dsv41_flash_kernels.cuh inference/kernels/attn_shard.cuh inference/kernels/kv_shard.cuh $(CUDA_HEADER_DEPS) | build

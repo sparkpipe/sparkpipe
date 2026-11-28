@@ -10,15 +10,12 @@
 #include "inference/runner/stage_model_cuda.cuh"
 #include "inference/kernels/attn.cuh"
 #include "inference/kernels/dense_rows.cuh"
-#include "inference/kernels/gqa.cuh"
 #include "inference/kernels/gqa_shard.cuh"
-#include "inference/kernels/hyper_mix.cuh"
 #include "inference/kernels/kv.cuh"
 #include "inference/kernels/kv_shard.cuh"
 #include "inference/kernels/linear_attn.cuh"
 #include "inference/kernels/moe_experts.cuh"
 #include "inference/kernels/moe_local.cuh"
-#include "inference/kernels/ngram_hash.cuh"
 #include "inference/kernels/norm.cuh"
 #include "inference/kernels/project.cuh"
 #include "inference/kernels/route.cuh"
@@ -1333,8 +1330,13 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			}
 			else
-				LM_LAUNCH((LmGroupRmsNormKernel<QH_THREADS>), dim3(G::kStreams, rows), QH_THREADS, 0, stream, state->residual, norm, state->hc_normed,
-					G::kStreams, G::kHidden, QH_EPSILON);
+			{
+				constexpr uint32_t gn_id = G::kHidden <= 2048u ? QWENSKL2_hc_group_rmsnorm_256_w2048 :
+					(G::kHidden <= 4096u ? QWENSKL2_hc_group_rmsnorm_256_w4096 : QWENSKL2_hc_group_rmsnorm_256_w8192);
+				if ( QwenSkl2Launch(gn_id, dim3(G::kStreams, rows), QH_THREADS, 0u, stream, state->residual, norm, state->hc_normed,
+					(uint32_t)G::kStreams, (uint32_t)G::kHidden, QH_EPSILON) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			}
 			if ( skinny )
 			{
 				constexpr uint32_t HC_THREADS = S::kResidual >= 2048u ? 256u : (S::kResidual >= 1024u ? 128u : 32u);
@@ -1386,8 +1388,9 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 			{
 				if ( Project<LmBf16Format>(down, 0, state->hc_normed, state->hc_low, rows, S::kResidual, G::kHcLowRank, exact, sms, stream, prefill_unified) != LM_LAUNCH_OK )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-				LM_LAUNCH((LmHyperGateKernel<QH_THREADS>), LmGridBlocks<QH_THREADS>((uint64_t)rows * G::kHcLowRank), QH_THREADS, 0, stream, state->hc_low,
-					(uint64_t)rows * G::kHcLowRank, (float)G::kStreams);
+				if ( QwenSkl2Launch(QWENSKL2_hc_gate_256, LmVecBlocks<QH_THREADS>((uint64_t)rows * G::kHcLowRank), QH_THREADS, 0u, stream, state->hc_low,
+					(uint64_t)rows * G::kHcLowRank, (float)G::kStreams) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				if ( Project<LmBf16Format>(up, 0, state->hc_low, state->hc_up, rows, G::kHcLowRank, S::kResidual, exact, sms, stream, prefill_unified) != LM_LAUNCH_OK )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				if ( QwenSkl2Launch(QWENSKL2_hc_mix_vec_256, rows, QH_THREADS, 0, stream,
@@ -1403,8 +1406,9 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 
 	static SparkStatus HcInject(State *state, uint32_t rows, SparkGpuStream stream)
 	{
-		LM_LAUNCH((LmHyperInjectKernel<QH_THREADS>), dim3(LmGridBlocks<QH_THREADS>(S::kResidual), rows), QH_THREADS, 0, stream, state->residual, state->partial,
-			state->hc_inject, G::kStreams, G::kHidden);
+		if ( QwenSkl2Launch(QWENSKL2_hc_inject_256, dim3(LmVecBlocks<QH_THREADS>(S::kResidual), rows), QH_THREADS, 0u, stream, state->residual, state->partial,
+			state->hc_inject, (uint32_t)G::kStreams, (uint32_t)G::kHidden) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		return CudaStageLaunched();
 	}
 
@@ -1415,8 +1419,9 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 			kept, conv_in, state->ple_conv_weight, state->ple_conv_out, S::kResidual, step->sequences, commit, step->sequence_row_indices, step->rows,
 			stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		LM_LAUNCH((LmNgramHistoryKernel), (step->sequences + 63u) / 64u, 64u, 0, stream, step->token_ids, (const int32_t *)0, step->sequence_row_begin,
-			step->sequence_row_indices, step->recurrent_index, state->ple_history, S::kPleHistory, step->sequences, G::kPleOrders, commit, kept);
+		if ( QwenSkl2Launch(QWENSKL2_ngram_history_64, (step->sequences + 63u) / 64u, 64u, 0u, stream, step->token_ids, (const int32_t *)0, step->sequence_row_begin,
+			step->sequence_row_indices, step->recurrent_index, state->ple_history, (uint32_t)S::kPleHistory, step->sequences, (uint32_t)G::kPleOrders, commit, kept) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		return CudaStageLaunched();
 	}
 
@@ -1437,16 +1442,20 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 				return status;
 		}
 		CudaStageRowState(state, G::kPleLayer, SPARK_STAGE_RUNNER_ROW_STATE_READ);
-		LM_LAUNCH((LmNgramHashKernel), (rows + 63u) / 64u, 64u, 0, stream, step->token_ids, (const int32_t *)0, step->positions, state->row_lane,
-			state->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, state->ple_history, S::kPleHistory,
-			state->ple_multipliers, state->ple_vocab_sizes, state->ple_offsets, state->ple_ids, rows, G::kPleOrders, G::kPleHeadsPerOrder,
-			(int32_t)G::kPleEos, (int32_t)G::kPleEos, 1u);
+		if ( QwenSkl2Launch(QWENSKL2_ngram_hash_64, (rows + 63u) / 64u, 64u, 0u, stream, step->token_ids, (const int32_t *)0, step->positions, state->row_lane,
+			state->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, state->ple_history, (uint32_t)S::kPleHistory,
+			state->ple_multipliers, state->ple_vocab_sizes, state->ple_offsets, state->ple_ids, rows, (uint32_t)G::kPleOrders, (uint32_t)G::kPleHeadsPerOrder,
+			(uint32_t)G::kPleEos, (uint32_t)G::kPleEos, 1u) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if constexpr ( G::kPleTableCodec == SPARK_WEIGHT_CODEC_BF16 )
-			LM_LAUNCH((LmNgramGatherBf16Kernel), dim3(rows, S::kPleColumns), G::kPleHeadDim, 0, stream, state->ple_ids, (const uint16_t *)state->ple_table,
-				state->ple_embed, state->ple_table_first, state->ple_table_rows, S::kPleColumns, G::kPleHeadDim);
-		else
-			LM_LAUNCH((LmNgramGatherScaledKernel), dim3(rows, S::kPleColumns), G::kPleHeadDim, 0, stream, state->ple_ids, state->ple_table, state->ple_table_scale,
-				state->ple_embed, state->ple_table_first, state->ple_table_rows, S::kPleColumns, G::kPleHeadDim);
+		{
+			if ( QwenSkl2Launch(QWENSKL2_ngram_gather_bf16_256, dim3(rows, S::kPleColumns), 256u, 0u, stream, state->ple_ids, (const uint8_t *)state->ple_table,
+				(const uint8_t *)0, state->ple_embed, state->ple_table_first, state->ple_table_rows, (uint32_t)S::kPleColumns, (uint32_t)G::kPleHeadDim) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		}
+		else if ( QwenSkl2Launch(QWENSKL2_ngram_gather_scaled_256, dim3(rows, S::kPleColumns), 256u, 0u, stream, state->ple_ids, state->ple_table,
+			(const uint8_t *)state->ple_table_scale, state->ple_embed, state->ple_table_first, state->ple_table_rows, (uint32_t)S::kPleColumns, (uint32_t)G::kPleHeadDim) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		status = CudaStageLaunched();
 		if ( status == SPARK_STATUS_OK )
 			status = CudaStageRound(state, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16, rows, 0u, state->ple_embed, state->ple_embed);
@@ -1478,14 +1487,17 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 		}
 		else
 		{
-			LM_LAUNCH((LmGroupRmsNormKernel<QH_THREADS>), dim3(G::kStreams, rows), QH_THREADS, 0, stream, state->ple_key, state->ple_norm_key, state->ple_key,
-				G::kStreams, G::kHidden, QH_EPSILON);
-			LM_LAUNCH((LmGroupRmsNormKernel<QH_THREADS>), dim3(G::kStreams, rows), QH_THREADS, 0, stream, state->residual, state->ple_norm_query, state->ple_query,
-				G::kStreams, G::kHidden, QH_EPSILON);
-			LM_LAUNCH((LmHyperKeyGateKernel<QH_THREADS>), dim3(G::kStreams, rows), QH_THREADS, 0, stream, state->ple_key, state->ple_query, state->ple_value,
-				state->ple_gated, G::kStreams, G::kHidden);
-			LM_LAUNCH((LmGroupRmsNormKernel<QH_THREADS>), dim3(G::kStreams, rows), QH_THREADS, 0, stream, state->ple_gated, state->ple_norm_conv, state->ple_conv_in,
-				G::kStreams, G::kHidden, QH_EPSILON);
+			constexpr uint32_t gn_id = G::kHidden <= 2048u ? QWENSKL2_hc_group_rmsnorm_256_w2048 :
+				(G::kHidden <= 4096u ? QWENSKL2_hc_group_rmsnorm_256_w4096 : QWENSKL2_hc_group_rmsnorm_256_w8192);
+			if ( QwenSkl2Launch(gn_id, dim3(G::kStreams, rows), QH_THREADS, 0u, stream, state->ple_key, state->ple_norm_key, state->ple_key,
+				(uint32_t)G::kStreams, (uint32_t)G::kHidden, QH_EPSILON) != SPARK_GPU_SUCCESS ||
+				QwenSkl2Launch(gn_id, dim3(G::kStreams, rows), QH_THREADS, 0u, stream, state->residual, state->ple_norm_query, state->ple_query,
+				(uint32_t)G::kStreams, (uint32_t)G::kHidden, QH_EPSILON) != SPARK_GPU_SUCCESS ||
+				QwenSkl2Launch(QWENSKL2_hc_key_gate_256, dim3(G::kStreams, rows), QH_THREADS, 0u, stream, state->ple_key, state->ple_query, state->ple_value,
+				state->ple_gated, (uint32_t)G::kStreams, (uint32_t)G::kHidden) != SPARK_GPU_SUCCESS ||
+				QwenSkl2Launch(gn_id, dim3(G::kStreams, rows), QH_THREADS, 0u, stream, state->ple_gated, state->ple_norm_conv, state->ple_conv_in,
+				(uint32_t)G::kStreams, (uint32_t)G::kHidden, QH_EPSILON) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 		if ( step->commit == 0u && SparkGpuMemcpyAsync(state->replay_ple, state->ple_conv_in, elements * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) !=
 			SPARK_GPU_SUCCESS )
@@ -1493,7 +1505,8 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 		status = PleRecur(state, step, state->ple_conv_in, (const uint32_t *)0, step->commit, stream);
 		if ( status != SPARK_STATUS_OK )
 			return status;
-		LM_LAUNCH((LmHyperAddKernel<QH_THREADS>), LmGridBlocks<QH_THREADS>(elements), QH_THREADS, 0, stream, state->residual, state->ple_gated, state->ple_conv_out, elements);
+		if ( QwenSkl2Launch(QWENSKL2_hc_add_256, LmVecBlocks<QH_THREADS>(elements), QH_THREADS, 0u, stream, state->residual, state->ple_gated, state->ple_conv_out, elements) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		CudaStageRowState(state, G::kPleLayer, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 		return CudaStageLaunched();
 	}
@@ -1584,11 +1597,13 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 	static SparkStatus HyperBegin(State *state, const Frame &frame)
 	{
 		const SparkStageRunnerStep *step = frame.step;
-		LM_LAUNCH((LmHyperExpandKernel<QH_THREADS>), dim3(LmGridBlocks<QH_THREADS>(S::kResidual), step->rows), QH_THREADS, 0, frame.stream, step->hidden_bf16, state->residual,
-			G::kStreams, G::kHidden);
+		if ( QwenSkl2Launch(QWENSKL2_hc_expand_streams_256, dim3(LmVecBlocks<QH_THREADS>(G::kHidden), step->rows), QH_THREADS, 0u, frame.stream, step->hidden_bf16, state->residual,
+			(uint32_t)G::kStreams, (uint32_t)G::kHidden, step->rows) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if constexpr ( S::kPle || S::kIndexer )
-			LM_LAUNCH((LmRowLanesKernel), step->sequences, QH_THREADS, 0, frame.stream, step->sequence_row_begin, step->sequence_row_indices, state->row_lane,
-				state->row_ordinal);
+			if ( QwenSkl2Launch(QWENSKL2_ngram_row_lanes_256, step->sequences, QH_THREADS, 0u, frame.stream, step->sequence_row_begin, step->sequence_row_indices, state->row_lane,
+				state->row_ordinal) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		return CudaStageLaunched();
 	}
 

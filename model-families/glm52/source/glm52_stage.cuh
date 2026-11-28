@@ -23,7 +23,6 @@
 #include "sparkpipe/spark_glm52_stagepack.h"
 #include "inference/kernels/attn.cuh"
 #include "inference/kernels/attn_prefill.cuh"
-#include "inference/kernels/attn_rope_heads.cuh"
 #include "inference/kernels/attn_shard.cuh"
 #include "inference/kernels/attn_shard_prefill.cuh"
 #include "inference/kernels/attn_split.h"
@@ -38,7 +37,6 @@
 #include "inference/kernels/project.cuh"
 #include "inference/kernels/project_chain.cuh"
 #include "inference/kernels/route.cuh"
-#include "inference/kernels/row_digest.cuh"
 #include "inference/kernels/skinny.cuh"
 #include "inference/kernels/stream_gemm.cuh"
 #include "inference/kernels/topk.cuh"
@@ -1254,7 +1252,7 @@ static int32_t GlmShardGatherPre(const GlmBuffers *b, uint32_t rows, uint32_t co
 	if ( status != LM_LAUNCH_OK )
 		return status;
 	if ( SparkGpuMemcpyAsync(b->kv_gather_latent_tail, b->kv_slot_bf16, (size_t)rows * S::kSlotBytes, SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
-		LmRowDigestLaunch<GLM_THREADS>(b->kv_slot_bf16, S::kSlot, b->positions, rows, layer, b->kv_gather_digest, stream) != SPARK_GPU_SUCCESS )
+		Glm52Skl2Launch(GLM52SKL2_glm52_row_digest_256, rows, GLM_THREADS, 0u, stream, b->kv_slot_bf16, (uint32_t)S::kSlot, b->positions, rows, (uint64_t)layer, b->kv_gather_digest) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	if ( indexing != 0u )
 	{
@@ -2822,13 +2820,13 @@ struct GlmModel : CudaStage<GlmModel<G>>
 		SparkStatus status;
 		if ( wave->gather != 0u )
 		{
-			if ( LmRowDigestFinishLaunch(state->digest, GLM_DIGESTS, state->digest + GLM_DIGESTS, stream) != SPARK_GPU_SUCCESS )
+			if ( Glm52Skl2Launch(GLM52SKL2_glm52_row_digest_finish_32, 1u, 32u, 0u, stream, state->digest, (uint32_t)GLM_DIGESTS, state->digest + GLM_DIGESTS) != SPARK_GPU_SUCCESS )
 				return Fail("kv digest", S::kLayers, LM_LAUNCH_ERR_LAUNCH);
 			status = CudaStageRound(state, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64, 2u * GLM_DIGESTS, 0u, state->digest + GLM_DIGESTS,
 				state->digest + GLM_DIGESTS);
 			if ( status != SPARK_STATUS_OK )
 				return status;
-			if ( LmRowDigestCheckLaunch(state->digest + GLM_DIGESTS, GLM_DIGESTS, state->kv_error, stream) != SPARK_GPU_SUCCESS )
+			if ( Glm52Skl2Launch(GLM52SKL2_glm52_row_digest_check_32, 1u, 32u, 0u, stream, state->digest + GLM_DIGESTS, (uint32_t)GLM_DIGESTS, state->kv_error) != SPARK_GPU_SUCCESS )
 				return Fail("kv digest check", S::kLayers, LM_LAUNCH_ERR_LAUNCH);
 		}
 		if ( RowSharded(wave) == 0u )

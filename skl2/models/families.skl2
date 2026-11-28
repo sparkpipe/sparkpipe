@@ -12,7 +12,7 @@ model qwen38_27b extends ReferenceHybridTransformer@latest {
     tp_degree = 4;
     gdn_key_dim = 128;
     gdn_val_dim = 128;
-    bundle_select = ["qwen_*", "!qwen_*_tp1", "!qwen_*_4_256*", "!qwen_*_24_4_256", "hc_*", "ple_*", "moe_*", "index_*", "gdn_conv_split_tiled_4_128_pdl", "head_rmsnorm_*_128_bf16", "*rmsnorm*exact*", "swiglu_pdl_exact_bf16x8", "stage_row_dot_pdl_bf16x8"];
+    bundle_select = ["qwen_*", "!qwen_*_tp1", "!qwen_*_4_256*", "!qwen_*_24_4_256", "hc_*", "ple_*", "moe_*", "index_*", "ngram_*", "gdn_conv_split_tiled_4_128_pdl", "head_rmsnorm_*_128_bf16", "*rmsnorm*exact*", "swiglu_pdl_exact_bf16x8", "stage_row_dot_pdl_bf16x8"];
 }
 
 model qwen38_flash extends ReferenceHybridTransformer@latest {
@@ -58,7 +58,7 @@ model deepseek_v41_flash extends ReferenceMlaTransformer@latest {
     rms_eps = 1e-20;
     index_heads = 32;
     index_topk = 512;
-    bundle_select = ["d41_*"];
+    bundle_select = ["d41_*", "ngram_*", "hc_expand_streams_256"];
 }
 
 model kimi_k31_pro extends ReferenceHybridTransformer@latest {
@@ -107,7 +107,7 @@ model glm53_flash extends ReferenceMlaTransformer@latest {
     dense_layers = 3;
     kda_layers = 34;
     rms_eps = 1e-5;
-    bundle_select = ["g5n_*"];
+    bundle_select = ["g5n_*", "hc_expand_streams_256", "hc_streams_mean_256"];
 }
 
 model gemma4_31b extends ReferenceTransformer@latest {
@@ -192,7 +192,7 @@ model motif extends ReferenceMlaTransformer@latest {
     moe_topk = 8;
     moe_intermediate = 1280;
     rms_eps = 1e-5;
-    bundle_select = ["motif_*"];
+    bundle_select = ["motif_*", "hc_expand_streams_256", "hc_streams_mean_256", "g5n_hc_multi_dot24_plain"];
 }
 
 model hy4 extends ReferenceMlaTransformer@latest {

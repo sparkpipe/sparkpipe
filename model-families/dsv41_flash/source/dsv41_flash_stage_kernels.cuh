@@ -5,7 +5,6 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "inference/kernels/cell_mx.cuh"
 #include "inference/kernels/dependent_launch.cuh"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/fused/arrival.cuh"
@@ -15,7 +14,6 @@
 #include "inference/kernels/kv_shard.cuh"
 #include "inference/kernels/mma.cuh"
 #include "inference/kernels/moe_local.cuh"
-#include "inference/kernels/ngram_hash.cuh"
 #include "inference/kernels/norm.cuh"
 #include "inference/kernels/route.cuh"
 #include "inference/kernels/stream_gemm.cuh"
@@ -143,6 +141,42 @@ static inline SparkGpuError D41TreeNgramHashLaunch(dim3 grid, dim3 block, SparkG
 {
 	return D41Skl2Launch(D41SKL2_d41_tree_ngram_hash_64, grid, block, 0, stream, token_ids, token_map, positions, parent_rows, recurrent_slot,
 		history, history_stride, multipliers, primes, offsets, ids, rows, orders, heads, (uint32_t)pad);
+}
+
+static inline SparkGpuError D41RowLanesLaunch(dim3 grid, dim3 block, SparkGpuStream stream, const uint32_t *seq_row_begin,
+	const uint32_t *seq_row_indices, uint32_t *row_lane, uint32_t *row_ordinal)
+{
+	return D41Skl2Launch(D41SKL2_ngram_row_lanes_256, grid, block, 0, stream, seq_row_begin, seq_row_indices, row_lane, row_ordinal);
+}
+
+static inline SparkGpuError D41NgramHashLaunch(dim3 grid, dim3 block, SparkGpuStream stream, const uint32_t *token_ids, const int32_t *token_map,
+	const uint32_t *positions, const uint32_t *row_lane, const uint32_t *row_ordinal, const uint32_t *seq_row_begin, const uint32_t *seq_row_indices,
+	const uint32_t *recurrent_slot, const int32_t *history, uint32_t history_stride, const int64_t *multipliers, const int64_t *primes,
+	const int64_t *offsets, int64_t *ids, uint32_t rows, uint32_t orders, uint32_t heads, int32_t pad, int32_t block_token, uint32_t block_from)
+{
+	return D41Skl2Launch(D41SKL2_ngram_hash_64, grid, block, 0, stream, token_ids, token_map, positions, row_lane, row_ordinal, seq_row_begin,
+		seq_row_indices, recurrent_slot, history, history_stride, multipliers, primes, offsets, ids, rows, orders, heads, (uint32_t)pad,
+		(uint32_t)block_token, block_from);
+}
+
+static inline SparkGpuError D41NgramHistoryLaunch(dim3 grid, dim3 block, SparkGpuStream stream, const uint32_t *token_ids, const int32_t *token_map,
+	const uint32_t *seq_row_begin, const uint32_t *seq_row_indices, const uint32_t *recurrent_slot, int32_t *history, uint32_t history_stride,
+	uint32_t sequences, uint32_t orders, uint32_t commit, const uint32_t *lane_count)
+{
+	return D41Skl2Launch(D41SKL2_ngram_history_64, grid, block, 0, stream, token_ids, token_map, seq_row_begin, seq_row_indices, recurrent_slot,
+		history, history_stride, sequences, orders, commit, lane_count);
+}
+
+static inline SparkGpuError D41NgramGatherE8m0Launch(dim3 grid, dim3 block, SparkGpuStream stream, const int64_t *ids, const uint8_t *payload,
+	const uint8_t *scale, uint16_t *embed, uint64_t first_row, uint64_t local_rows, uint32_t columns, uint32_t head_dim)
+{
+	return D41Skl2Launch(D41SKL2_ngram_gather_e8m0_256, grid, block, 0, stream, ids, payload, scale, embed, first_row, local_rows, columns, head_dim);
+}
+
+static inline SparkGpuError D41NgramGatherFetchedE8m0Launch(dim3 grid, dim3 block, SparkGpuStream stream, const int64_t *ids, const uint8_t *fetched,
+	const uint8_t *scale, uint16_t *embed, uint64_t first_row, uint64_t local_rows, uint32_t columns, uint32_t head_dim)
+{
+	return D41Skl2Launch(D41SKL2_ngram_gather_fetched_e8m0_256, grid, block, 0, stream, ids, fetched, scale, embed, first_row, local_rows, columns, head_dim);
 }
 
 static inline SparkGpuError D41CompressedEmitPositionLaunch(dim3 grid, dim3 block, SparkGpuStream stream, const uint32_t *positions,
@@ -1053,4 +1087,227 @@ static inline SparkGpuError D41CellFp4GemvLaunch(dim3 grid, dim3 block, SparkGpu
 		: (MODE_RECV == 0u ? (uint32_t)D41SKL2_d41_cell_fp4_gemv_c8_m0 : (uint32_t)D41SKL2_d41_cell_fp4_gemv_c8_m1);
 	return D41Skl2Launch(id, grid, block, 0, stream, cells, act_bf16, recv_base, output_bf16, group_row_offset, route_source_token,
 		active_experts, routes, recv_stride, EXPERTS, IN_DIM, OUT_DIM, SLICE);
+}
+
+#define D41_MX_TILE_K 128u
+#define D41_MX_BLOCK 32u
+#define D41_MX_QUANTIZE_GRID 4096u
+#define D41_MX_MAX_GROUPS 8u
+#define D41_CELL_MX_MAPPED 0x80000000u
+
+static inline uint64_t D41CellPackBytes(uint32_t groups, uint32_t output_dimension, uint32_t input_dimension)
+{
+	return (uint64_t)groups * (input_dimension / 32u) * (output_dimension / 16u) * 17u * 16u;
+}
+
+static inline int32_t D41CellPackMxfp4(const void *payload, const void *scales, void *cells, uint32_t groups, uint32_t output_dimension,
+	uint32_t input_dimension, SparkGpuStream stream)
+{
+	if ( payload == 0 || scales == 0 || cells == 0 || groups == 0u || output_dimension == 0u || input_dimension == 0u ||
+		(output_dimension % 16u) != 0u || (input_dimension % 32u) != 0u || (((uintptr_t)cells) & 15u) != 0u )
+		return LM_LAUNCH_ERR_SHAPE;
+	const uint64_t chunks = D41CellPackBytes(groups, output_dimension, input_dimension) / 16u;
+	return D41Skl2Launch(D41SKL2_d41_cell_pack_mxfp4_256, (uint32_t)((chunks + 255u) / 256u), 256u, 0, stream, (const uint8_t *)payload,
+		(const uint8_t *)scales, (uint8_t *)cells, output_dimension, input_dimension, (uint32_t)chunks) == SPARK_GPU_SUCCESS
+		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+
+static inline int32_t D41MxQuantize(const uint16_t *source, uint8_t *codes, uint8_t *scales, uint64_t elements, SparkGpuStream stream)
+{
+	if ( source == 0 || codes == 0 || scales == 0 || elements == 0u || (elements % D41_MX_BLOCK) != 0u ||
+		(((uintptr_t)source) & 15u) != 0u || (((uintptr_t)codes) & 7u) != 0u )
+		return LM_LAUNCH_ERR_SHAPE;
+	const uint64_t octets = elements / 8u, blocks = (octets + 255u) / 256u;
+	return D41Skl2Launch(D41SKL2_d41_mx_quantize_rows_256, (uint32_t)(blocks < D41_MX_QUANTIZE_GRID ? blocks : D41_MX_QUANTIZE_GRID), 256u, 0,
+		stream, source, codes, scales, 1u, (uint32_t)octets, 0u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+
+static inline int32_t D41MxQuantizeRows(const uint16_t *source, uint64_t row_stride, uint8_t *codes, uint8_t *scales, uint32_t rows,
+	uint32_t width, SparkGpuStream stream)
+{
+	if ( source == 0 || codes == 0 || scales == 0 || rows == 0u || width == 0u || (width % D41_MX_BLOCK) != 0u || row_stride < width ||
+		(row_stride % 8u) != 0u || (((uintptr_t)source) & 15u) != 0u || (((uintptr_t)codes) & 7u) != 0u )
+		return LM_LAUNCH_ERR_SHAPE;
+	if ( row_stride == width )
+		return D41MxQuantize(source, codes, scales, (uint64_t)rows * width, stream);
+	const uint32_t row_octets = width / 8u, blocks_x = (row_octets + 255u) / 256u;
+	return D41Skl2Launch(D41SKL2_d41_mx_quantize_rows_256, dim3(blocks_x, LmLaunchGridRows(rows)), 256u, 0, stream, source, codes, scales,
+		rows, row_octets, (uint32_t)(row_stride * 2u)) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+
+struct D41MxGemmDesc
+{
+	const uint8_t *activation[D41_MX_MAX_GROUPS];
+	const uint8_t *activation_scale[D41_MX_MAX_GROUPS];
+	const uint8_t *weight[D41_MX_MAX_GROUPS];
+	const uint8_t *weight_scale[D41_MX_MAX_GROUPS];
+	uint32_t output_column_offset[D41_MX_MAX_GROUPS];
+	uint32_t count;
+	uint32_t pad;
+};
+
+static_assert(sizeof(D41MxGemmDesc) == 296u && alignof(D41MxGemmDesc) == 8u, "d41 mx gemm desc layout");
+
+static inline int32_t D41MxGemmValidate(const uint8_t *act, const uint8_t *act_s, const uint8_t *w, const uint8_t *ws, uint16_t *out,
+	uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t out_stride, uint32_t out_col, uint32_t sms)
+{
+	if ( act == 0 || act_s == 0 || w == 0 || ws == 0 || out == 0 || sms == 0u )
+		return LM_LAUNCH_ERR_SHAPE;
+	if ( rows == 0u || in_dim == 0u || (in_dim % D41_MX_TILE_K) != 0u || out_dim == 0u || (out_dim & 1u) != 0u ||
+		(out_col & 1u) != 0u || (out_stride & 1u) != 0u || out_stride < out_col + out_dim )
+		return LM_LAUNCH_ERR_SHAPE;
+	if ( ((((uintptr_t)act | (uintptr_t)w) & 15u) != 0u) || ((((uintptr_t)act_s | (uintptr_t)ws) & 3u) != 0u) ||
+		(((uintptr_t)out & 3u) != 0u) )
+		return LM_LAUNCH_ERR_SHAPE;
+	return LM_LAUNCH_OK;
+}
+
+static inline int32_t D41MxGemmLaunchTile(uint32_t id, uint32_t tile_m, uint32_t tile_n, uint32_t threads, const D41MxGemmDesc &desc,
+	uint16_t *out, uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t out_stride, uint32_t grid_cap, SparkGpuStream stream)
+{
+	const uint64_t tiles = (uint64_t)((rows + tile_m - 1u) / tile_m) * ((out_dim + tile_n - 1u) / tile_n) * desc.count;
+	const size_t shared = (size_t)(3u * ((tile_m + tile_n) * 128u + (tile_m + tile_n) * 4u));
+	return D41Skl2Launch(id, (uint32_t)(tiles < grid_cap ? tiles : grid_cap), threads, shared, stream, desc, out, rows, in_dim, out_dim,
+		out_stride) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+
+static inline int32_t D41MxGemmDispatch(const D41MxGemmDesc &desc, uint16_t *out, uint32_t rows, uint32_t in_dim, uint32_t out_dim,
+	uint32_t out_stride, uint32_t sms, uint32_t grid, SparkGpuStream stream)
+{
+	const uint64_t n128 = (uint64_t)((out_dim + 127u) / 128u) * desc.count;
+	const uint64_t n64 = (uint64_t)((out_dim + 63u) / 64u) * desc.count;
+	if ( rows <= 16u )
+		return n64 < 2u * sms
+			? D41MxGemmLaunchTile(D41SKL2_d41_mx_gemm_dense_16x32, 16u, 32u, 128u, desc, out, rows, in_dim, out_dim, out_stride, grid, stream)
+			: D41MxGemmLaunchTile(D41SKL2_d41_mx_gemm_dense_16x64, 16u, 64u, 128u, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);
+	if ( rows <= 32u )
+		return n64 < 2u * sms
+			? D41MxGemmLaunchTile(D41SKL2_d41_mx_gemm_dense_32x32, 32u, 32u, 128u, desc, out, rows, in_dim, out_dim, out_stride, grid, stream)
+			: D41MxGemmLaunchTile(D41SKL2_d41_mx_gemm_dense_32x64, 32u, 64u, 256u, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);
+	if ( (uint64_t)((rows + 127u) / 128u) * n128 >= 2u * sms )
+		return D41MxGemmLaunchTile(D41SKL2_d41_mx_gemm_dense_128x128, 128u, 128u, 256u, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);
+	if ( (uint64_t)((rows + 63u) / 64u) * n128 >= 2u * sms )
+		return D41MxGemmLaunchTile(D41SKL2_d41_mx_gemm_dense_64x128, 64u, 128u, 256u, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);
+	if ( (uint64_t)((rows + 63u) / 64u) * n64 >= sms )
+		return D41MxGemmLaunchTile(D41SKL2_d41_mx_gemm_dense_64x64, 64u, 64u, 256u, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);
+	if ( rows <= 64u )
+		return D41MxGemmLaunchTile(D41SKL2_d41_mx_gemm_dense_32x32, 32u, 32u, 128u, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);
+	return D41MxGemmLaunchTile(D41SKL2_d41_mx_gemm_dense_64x64, 64u, 64u, 256u, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);
+}
+
+static inline int32_t D41MxGemmDenseGrid(const uint8_t *activation, const uint8_t *activation_scale, const uint8_t *weight,
+	const uint8_t *weight_scale, uint16_t *output_bf16, uint32_t rows, uint32_t input_dimension, uint32_t output_dimension,
+	uint32_t output_row_stride, uint32_t output_column_offset, uint32_t multiprocessors, uint32_t grid_limit, SparkGpuStream stream)
+{
+	const uint32_t stride = output_row_stride != 0u ? output_row_stride : output_dimension;
+	const int32_t status = D41MxGemmValidate(activation, activation_scale, weight, weight_scale, output_bf16, rows, input_dimension,
+		output_dimension, stride, output_column_offset, multiprocessors);
+	if ( status != LM_LAUNCH_OK || grid_limit == 0u )
+		return status != LM_LAUNCH_OK ? status : LM_LAUNCH_ERR_SHAPE;
+	D41MxGemmDesc desc;
+	memset(&desc, 0, sizeof(desc));
+	desc.activation[0] = activation; desc.activation_scale[0] = activation_scale;
+	desc.weight[0] = weight; desc.weight_scale[0] = weight_scale;
+	desc.output_column_offset[0] = output_column_offset; desc.count = 1u;
+	return D41MxGemmDispatch(desc, output_bf16, rows, input_dimension, output_dimension, stride, multiprocessors,
+		grid_limit < multiprocessors ? grid_limit : UINT32_MAX, stream);
+}
+
+static inline int32_t D41MxGemmDense(const uint8_t *activation, const uint8_t *activation_scale, const uint8_t *weight,
+	const uint8_t *weight_scale, uint16_t *output_bf16, uint32_t rows, uint32_t input_dimension, uint32_t output_dimension,
+	uint32_t output_row_stride, uint32_t output_column_offset, uint32_t multiprocessors, SparkGpuStream stream)
+{
+	return D41MxGemmDenseGrid(activation, activation_scale, weight, weight_scale, output_bf16, rows, input_dimension, output_dimension,
+		output_row_stride, output_column_offset, multiprocessors, multiprocessors, stream);
+}
+
+static inline int32_t D41MxGemmGrouped(const uint8_t *const *activation, const uint8_t *const *activation_scale, const uint8_t *const *weight,
+	const uint8_t *const *weight_scale, const uint32_t *output_column_offset, uint32_t count, uint16_t *output_bf16, uint32_t rows,
+	uint32_t input_dimension, uint32_t output_dimension, uint32_t output_row_stride, uint32_t multiprocessors, SparkGpuStream stream)
+{
+	if ( count == 0u || count > D41_MX_MAX_GROUPS || activation == 0 || activation_scale == 0 || weight == 0 || weight_scale == 0 ||
+		output_column_offset == 0 )
+		return LM_LAUNCH_ERR_SHAPE;
+	const uint32_t stride = output_row_stride != 0u ? output_row_stride : output_dimension;
+	D41MxGemmDesc desc;
+	memset(&desc, 0, sizeof(desc));
+	for ( uint32_t m = 0u; m < count; ++m )
+	{
+		const int32_t st = D41MxGemmValidate(activation[m], activation_scale[m], weight[m], weight_scale[m], output_bf16, rows, input_dimension,
+			output_dimension, stride, output_column_offset[m], multiprocessors);
+		if ( st != LM_LAUNCH_OK )
+			return st;
+		desc.activation[m] = activation[m]; desc.activation_scale[m] = activation_scale[m];
+		desc.weight[m] = weight[m]; desc.weight_scale[m] = weight_scale[m];
+		desc.output_column_offset[m] = output_column_offset[m];
+	}
+	desc.count = count;
+	return D41MxGemmDispatch(desc, output_bf16, rows, input_dimension, output_dimension, stride, multiprocessors, UINT32_MAX, stream);
+}
+
+struct D41CellMxCodes
+{
+	const uint8_t *codes;
+	const uint8_t *scales;
+	uint64_t code_stride;
+	uint64_t scale_stride;
+	const uint32_t *output_rows;
+	uint16_t *mapped_output;
+};
+
+static inline D41CellMxCodes D41CellMxPacked(const uint8_t *codes, const uint8_t *code_scales, uint32_t input_dimension)
+{
+	D41CellMxCodes mx;
+	mx.codes = codes; mx.scales = code_scales;
+	mx.code_stride = input_dimension; mx.scale_stride = input_dimension / 32u;
+	mx.output_rows = 0; mx.mapped_output = 0;
+	return mx;
+}
+
+static inline int32_t D41CellMxExpertsSplit(const void *weight, const void *upper, uint32_t split, const D41CellMxCodes &mx,
+	uint16_t *output_bf16, const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows,
+	uint32_t activation_packed, uint32_t input_dimension, uint32_t output_dimension, SparkGpuStream stream)
+{
+	if ( weight == 0 || (((uintptr_t)weight) & 15u) != 0u || mx.codes == 0 || mx.scales == 0 || (((uintptr_t)mx.codes) & 15u) != 0u ||
+		(((uintptr_t)mx.scales) & 3u) != 0u || output_bf16 == 0 || group_row_offset == 0 ||
+		(activation_packed == 0u && route_source_token == 0) || groups == 0u || packed_rows == 0u || input_dimension == 0u ||
+		(input_dimension % 128u) != 0u || output_dimension == 0u || (output_dimension % 32u) != 0u || mx.code_stride < input_dimension ||
+		(mx.code_stride % 16u) != 0u || mx.scale_stride < input_dimension / 32u || (mx.scale_stride % 4u) != 0u ||
+		(mx.output_rows != 0 && mx.mapped_output == 0) ||
+		(upper != 0 && ((((uintptr_t)upper) & 15u) != 0u || split == 0u || split >= groups)) )
+		return LM_LAUNCH_ERR_SHAPE;
+	const uint32_t cells = output_dimension / 16u, k_tiles = input_dimension / 32u;
+	const uint64_t wide_blocks = (uint64_t)groups * (cells / 16u);
+	if ( (cells % 16u) == 0u &&
+		((uint64_t)packed_rows <= (uint64_t)groups * 4u || ((uint64_t)packed_rows <= (uint64_t)groups * 20u && wide_blocks >= 48u)) )
+	{
+		const bool small = (uint64_t)packed_rows <= (uint64_t)groups * 16u;
+		const uint32_t id = small ? (uint32_t)D41SKL2_d41_cell_mx_exp_wide_c1 : (uint32_t)D41SKL2_d41_cell_mx_exp_wide_c2;
+		const size_t shared = small ? 58496u : 64768u;
+		return D41Skl2Launch(id, (uint32_t)wide_blocks, 256u, shared, stream, (const uint8_t *)weight, (const uint8_t *)upper,
+			upper != 0 ? split : 0u, mx.codes, mx.scales, (uint32_t)mx.code_stride, (uint32_t)mx.scale_stride, output_bf16, mx.output_rows,
+			mx.mapped_output, group_row_offset, route_source_token, groups, activation_packed, input_dimension, output_dimension) == SPARK_GPU_SUCCESS
+			? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	}
+	uint32_t tile_m = 128u, id = (uint32_t)D41SKL2_d41_cell_mx_exp_c4;
+	size_t shared = 76288u;
+	if ( (uint64_t)packed_rows <= (uint64_t)groups * 32u ) { tile_m = 32u; id = (uint32_t)D41SKL2_d41_cell_mx_exp_c1; shared = 38656u; }
+	else if ( (uint64_t)packed_rows <= (uint64_t)groups * 64u ) { tile_m = 64u; id = (uint32_t)D41SKL2_d41_cell_mx_exp_c2; shared = 51200u; }
+	uint64_t slots = ((uint64_t)packed_rows + (uint64_t)groups * tile_m - 1u) / ((uint64_t)groups * tile_m);
+	if ( k_tiles >= 32u && tile_m == 128u && (uint64_t)packed_rows >= (uint64_t)groups * (slots * 128u - 64u) )
+		slots++;
+	slots = k_tiles < 32u ? 1u : slots < 8u ? slots : 8u;
+	const uint64_t blocks = (uint64_t)groups * slots * ((cells / 2u + 3u) / 4u);
+	return D41Skl2Launch(id, (uint32_t)blocks, 256u, shared, stream, (const uint8_t *)weight, (const uint8_t *)upper, upper != 0 ? split : 0u,
+		mx.codes, mx.scales, (uint32_t)mx.code_stride, (uint32_t)mx.scale_stride, output_bf16, mx.output_rows, mx.mapped_output,
+		group_row_offset, route_source_token, groups, activation_packed, input_dimension, output_dimension) == SPARK_GPU_SUCCESS
+		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+
+static inline int32_t D41CellMxExperts(const void *weight, const uint8_t *codes, const uint8_t *code_scales, uint16_t *output_bf16,
+	const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows, uint32_t activation_packed,
+	uint32_t input_dimension, uint32_t output_dimension, SparkGpuStream stream)
+{
+	return D41CellMxExpertsSplit(weight, 0, 0u, D41CellMxPacked(codes, code_scales, input_dimension), output_bf16, group_row_offset,
+		route_source_token, groups, packed_rows, activation_packed, input_dimension, output_dimension, stream);
 }

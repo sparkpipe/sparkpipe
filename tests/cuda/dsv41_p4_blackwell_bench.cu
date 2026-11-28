@@ -8,10 +8,8 @@
 #include <vector>
 
 #include "runtime/launch.h"
-#include "inference/kernels/cell_mx.cuh"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/mx_gemm.cuh"
 #include "model-families/dsv41_flash/source/dsv41_flash_kernels.cuh"
 #include "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
 #include "model-families/dsv41_flash/source/dsv41_flash_attend.cuh"
@@ -307,7 +305,7 @@ static void BenchTp4AndRows16Moe(void)
 				w_tp4, act_codes, act_scales, out_a, doff, dsrc, dact, routes);
 		};
 		auto run_cellmx = [&]() {
-			BENCH_REQ(LmCellMxExperts(w_tp4, act_codes, act_scales, out_b, doff, dsrc, tp4_experts, routes, 0u, in_dim, tp4_w13_out, 0) == LM_LAUNCH_OK, "tp4 cellmx");
+			BENCH_REQ(D41CellMxExperts(w_tp4, act_codes, act_scales, out_b, doff, dsrc, tp4_experts, routes, 0u, in_dim, tp4_w13_out, 0) == LM_LAUNCH_OK, "tp4 cellmx");
 		};
 		double dir_us = 0.0, cmx_us = 0.0;
 		BenchPairedMedianUs(run_direct, run_cellmx, 3, 21, &dir_us, &cmx_us);
@@ -327,12 +325,12 @@ static void BenchTp4AndRows16Moe(void)
 		for ( uint32_t i = 0u; i < local_routes; ++i ) hsrc[i] = (i * 37u) % rows;
 		BENCH_CHECK(cudaMemcpy(doff, hoff.data(), (r16_groups + 1u) * 4u, cudaMemcpyHostToDevice));
 		BENCH_CHECK(cudaMemcpy(dsrc, hsrc.data(), local_routes * 4u, cudaMemcpyHostToDevice));
-		const LmCellMxCodes mx = LmCellMxPacked(act_codes, act_scales, in_dim);
+		const D41CellMxCodes mx = D41CellMxPacked(act_codes, act_scales, in_dim);
 		auto run_base = [&]() {
-			BENCH_REQ(LmCellMxExpertsSplit(w_r16, 0, 0u, mx, out_a, doff, dsrc, r16_groups, total_routes, 0u, in_dim, r16_w13_out, 0) == LM_LAUNCH_OK, "r16 moe base");
+			BENCH_REQ(D41CellMxExpertsSplit(w_r16, 0, 0u, mx, out_a, doff, dsrc, r16_groups, total_routes, 0u, in_dim, r16_w13_out, 0) == LM_LAUNCH_OK, "r16 moe base");
 		};
 		auto run_new = [&]() {
-			BENCH_REQ(LmCellMxExpertsSplit(w_r16, 0, 0u, mx, out_b, doff, dsrc, r16_groups, local_routes, 0u, in_dim, r16_w13_out, 0) == LM_LAUNCH_OK, "r16 moe new");
+			BENCH_REQ(D41CellMxExpertsSplit(w_r16, 0, 0u, mx, out_b, doff, dsrc, r16_groups, local_routes, 0u, in_dim, r16_w13_out, 0) == LM_LAUNCH_OK, "r16 moe new");
 		};
 		run_base();
 		run_new();

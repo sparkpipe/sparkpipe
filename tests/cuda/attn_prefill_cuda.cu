@@ -7,7 +7,6 @@
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/attn.cuh"
-#include "inference/kernels/attn_rope_heads.cuh"
 #include "inference/kernels/attn_prefill.cuh"
 
 #define PROBE_PAGE 64u
@@ -159,7 +158,7 @@ static void ProbeCase(uint32_t rows,uint32_t prefix,uint32_t sequence,uint32_t t
 		printf("FAIL %s: blocks of 16 queries give different bits than blocks of 32, though both see the same 32-key tiles\n",label);
 		probe_failures++;
 	}
-	PROBE_CUDA((LmLatentRopeHeadsSplitLaunch<ProbeKv,256u,PROBE_LATENT,PROBE_ROPE,true>(latent_device,rope_device,view,sequences_device,contexts_device,0,0u,PROBE_HEADS,scale,out_device,positions_device,rows,context,PROBE_THRESHOLD,split_device,partial_blocks,multiprocessors,0)));
+	PROBE_CUDA((LmLatentAttentionDecodeSplitLaunch<ProbeKv,256u,PROBE_LATENT,PROBE_ROPE,true>(latent_device,rope_device,view,sequences_device,contexts_device,0,0u,PROBE_HEADS,scale,out_device,positions_device,rows,context,PROBE_THRESHOLD,split_device,partial_blocks,multiprocessors,0)));
 	PROBE_CUDA(cudaDeviceSynchronize());
 	PROBE_CUDA(cudaMemcpy(split.data(),out_device,split.size() * 2u,cudaMemcpyDeviceToHost));
 	if ( half != 0u )
@@ -316,7 +315,7 @@ static void ProbeCase(uint32_t rows,uint32_t prefix,uint32_t sequence,uint32_t t
 		PROBE_CUDA(cudaEventElapsedTime(&elapsed[0],begin,end));
 		PROBE_CUDA(cudaEventRecord(begin));
 		for (index=0u; index<PROBE_REPEATS; index++)
-			PROBE_CUDA((LmLatentRopeHeadsSplitLaunch<ProbeKv,256u,PROBE_LATENT,PROBE_ROPE,true>(latent_device,rope_device,view,sequences_device,contexts_device,0,0u,PROBE_HEADS,scale,out_device,positions_device,rows,context,PROBE_THRESHOLD,split_device,partial_blocks,multiprocessors,0)));
+			PROBE_CUDA((LmLatentAttentionDecodeSplitLaunch<ProbeKv,256u,PROBE_LATENT,PROBE_ROPE,true>(latent_device,rope_device,view,sequences_device,contexts_device,0,0u,PROBE_HEADS,scale,out_device,positions_device,rows,context,PROBE_THRESHOLD,split_device,partial_blocks,multiprocessors,0)));
 		PROBE_CUDA(cudaEventRecord(end));
 		PROBE_CUDA(cudaEventSynchronize(end));
 		PROBE_CUDA(cudaEventElapsedTime(&elapsed[1],begin,end));

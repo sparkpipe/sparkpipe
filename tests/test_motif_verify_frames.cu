@@ -64,9 +64,9 @@ struct MotifTestRig
 		if ( M::Size(state) != SPARK_STATUS_OK )
 			return 0;
 		const float *w_norm = Norm(MO_HIDDEN);
-		const float *w_hc_fn = Tensor<float>((uint64_t)LM_HC_SITE_MIX * LM_HC_SITE_STREAMS * MO_HIDDEN, 0.02f, 0.0f);
+		const float *w_hc_fn = Tensor<float>((uint64_t)SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * SPARK_MOTIF_MODEL_HC_STREAMS * MO_HIDDEN, 0.02f, 0.0f);
 		const float *w_hc_sc = Tensor<float>(3u, 0.1f, 0.05f);
-		const float *w_hc_ba = Tensor<float>(LM_HC_SITE_MIX, 0.1f, 0.0f);
+		const float *w_hc_ba = Tensor<float>(SPARK_MOTIF_MODEL_HC_MIX_DIMENSION, 0.1f, 0.0f);
 		const uint16_t *w_qa = Matrix(MO_QA, MO_HIDDEN);
 		const float *w_qn = Norm(MO_QA);
 		const uint16_t *w_kva = Matrix(MO_SLOT, MO_HIDDEN);
@@ -79,15 +79,15 @@ struct MotifTestRig
 		const uint16_t *w_uv = Matrix((uint64_t)State::kHeads * MO_VALUE, MO_LATENT);
 		const uint16_t *w_dgu = Matrix(2u * MO_DENSE_INTER, MO_HIDDEN);
 		const uint16_t *w_ddn = Matrix(MO_HIDDEN, MO_DENSE_INTER);
-		const float *w_dpoly = Tensor<float>(LM_POLY_NORM_PARAMS, 0.2f, 0.1f);
+		const float *w_dpoly = Tensor<float>(4u, 0.2f, 0.1f);
 		const uint16_t *w_router = Matrix(MO_EXPERTS, MO_HIDDEN);
 		const float *w_ebias = Tensor<float>(MO_EXPERTS, 0.05f, 0.0f);
 		const uint16_t *w_m13 = Matrix((uint64_t)State::kLocalExperts * 2u * MO_EXPERT_INTER, MO_HIDDEN);
 		const uint16_t *w_m2 = Matrix((uint64_t)State::kLocalExperts * MO_HIDDEN, MO_EXPERT_INTER);
-		const float *w_mpoly = Tensor<float>((uint64_t)State::kLocalExperts * LM_POLY_NORM_PARAMS, 0.2f, 0.1f);
+		const float *w_mpoly = Tensor<float>((uint64_t)State::kLocalExperts * 4u, 0.2f, 0.1f);
 		const uint16_t *w_sgu = Matrix(2u * MO_EXPERT_INTER, MO_HIDDEN);
 		const uint16_t *w_sdn = Matrix(MO_HIDDEN, MO_EXPERT_INTER);
-		const float *w_spoly = Tensor<float>(LM_POLY_NORM_PARAMS, 0.2f, 0.1f);
+		const float *w_spoly = Tensor<float>(4u, 0.2f, 0.1f);
 		for ( uint32_t i = 0u; i < MO_LAYERS; ++i )
 		{
 			MotifLayer *l = &state->layers[i];

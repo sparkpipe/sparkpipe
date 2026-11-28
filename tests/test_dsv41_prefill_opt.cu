@@ -10,7 +10,6 @@
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/index_shard.cuh"
 #include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/mx_gemm.cuh"
 #include "inference/kernels/index_score.cuh"
 #include "inference/kernels/skinny.cuh"
 #include "inference/kernels/topk_exact.cuh"
@@ -378,7 +377,7 @@ static void TestFusedMxKernels(uint32_t *rng)
 		TEST_CHECK(cudaMemcpy(d_w, h_w.data(), hidden * 2u, cudaMemcpyHostToDevice));
 		TEST_CHECK(cudaMemcpy(d_pre, h_pre.data(), h_pre.size() * 4u, cudaMemcpyHostToDevice));
 		TestRmsNormMxKernel<256u><<<rows, 256u, (hidden + 8u) * 4u>>>(0, d_in, d_pre, d_w, d_out1, d_q, hidden, 1e-6f, 0, 0);
-		if ( LmMxQuantize(d_q, d_c1, d_s1, (uint64_t)rows * hidden, 0) != LM_LAUNCH_OK ) exit(1);
+		if ( D41MxQuantize(d_q, d_c1, d_s1, (uint64_t)rows * hidden, 0) != LM_LAUNCH_OK ) exit(1);
 		TestRmsNormMxKernel<256u><<<rows, 256u, (hidden + 8u) * 4u>>>(0, d_in, d_pre, d_w, d_out2, 0, hidden, 1e-6f, d_c2, d_s2);
 		TEST_CHECK(cudaDeviceSynchronize());
 		std::vector<uint8_t> c1((size_t)rows * hidden), c2((size_t)rows * hidden), s1((size_t)rows * hidden / 32u), s2((size_t)rows * hidden / 32u);
@@ -392,7 +391,7 @@ static void TestFusedMxKernels(uint32_t *rng)
 		if ( memcmp(o1.data(), o2.data(), o1.size() * 2u) != 0 || memcmp(c1.data(), c2.data(), c1.size()) != 0 || memcmp(s1.data(), s2.data(), s1.size()) != 0 )
 		{ fprintf(stderr, "MISMATCH CollapseNormMx\n"); exit(1); }
 		TestRmsNormMxKernel<256u><<<rows, 256u, (qlora + 8u) * 4u>>>(d_in, 0, 0, d_w, 0, d_q, qlora, 1e-6f, 0, 0);
-		if ( LmMxQuantize(d_q, d_c1, d_s1, (uint64_t)rows * qlora, 0) != LM_LAUNCH_OK ) exit(1);
+		if ( D41MxQuantize(d_q, d_c1, d_s1, (uint64_t)rows * qlora, 0) != LM_LAUNCH_OK ) exit(1);
 		TestRmsNormMxKernel<256u><<<rows, 256u, (qlora + 8u) * 4u>>>(d_in, 0, 0, d_w, 0, 0, qlora, 1e-6f, d_c2, d_s2);
 		TEST_CHECK(cudaDeviceSynchronize());
 		TEST_CHECK(cudaMemcpy(c1.data(), d_c1, (size_t)rows * qlora, cudaMemcpyDeviceToHost));
@@ -419,7 +418,7 @@ static void TestFusedMxKernels(uint32_t *rng)
 			TEST_CHECK(cudaMemcpy(dg, hg.data(), hg.size() * 2u, cudaMemcpyHostToDevice));
 			TEST_CHECK(cudaMemcpy(du, hu.data(), hu.size() * 2u, cudaMemcpyHostToDevice));
 			D41SwigluRowsLaunch(dim3((w + 255u) / 256u, rows), 256u, (SparkGpuStream)0, dg, du, da, w, 7.0f);
-			if ( LmMxQuantize(da, dc1, ds1, (uint64_t)rows * w, 0) != LM_LAUNCH_OK ) exit(1);
+			if ( D41MxQuantize(da, dc1, ds1, (uint64_t)rows * w, 0) != LM_LAUNCH_OK ) exit(1);
 			D41SwigluMxLaunch(dim3(((w / 8u) + 255u) / 256u, rows), 256u, (SparkGpuStream)0, dg, du, dc2, ds2, w, 7.0f);
 			TEST_CHECK(cudaDeviceSynchronize());
 			std::vector<uint8_t> c1(hg.size()), c2(hg.size()), s1(hg.size() / 32u), s2(hg.size() / 32u);
@@ -446,7 +445,7 @@ static void TestFusedMxKernels(uint32_t *rng)
 		TEST_CHECK(cudaMalloc(&dc2, (size_t)rows * 2u * lw)); TEST_CHECK(cudaMalloc(&ds2, (size_t)rows * 2u * lw / 32u));
 		TEST_CHECK(cudaMemcpy(dg, h_g.data(), h_g.size() * 2u, cudaMemcpyHostToDevice));
 		LmRankMajorRowsKernel<256u><<<dim3(((2u * lw / 8u) + 255u) / 256u, rows), 256u>>>(dg, drm, rows, lw, 2u, 4u);
-		if ( LmMxQuantize(drm, dc1, ds1, (uint64_t)rows * 2u * lw, 0) != LM_LAUNCH_OK ) exit(1);
+		if ( D41MxQuantize(drm, dc1, ds1, (uint64_t)rows * 2u * lw, 0) != LM_LAUNCH_OK ) exit(1);
 		D41RankMajorMxLaunch(dim3(((2u * lw / 8u) + 255u) / 256u, rows), 256u, (SparkGpuStream)0, dg, dc2, ds2, rows, lw, 2u, 4u);
 		TEST_CHECK(cudaDeviceSynchronize());
 		std::vector<uint8_t> c1((size_t)rows * 2u * lw), c2((size_t)rows * 2u * lw), s1((size_t)rows * 2u * lw / 32u), s2((size_t)rows * 2u * lw / 32u);
@@ -551,10 +550,10 @@ static void TestFusedMxKernels(uint32_t *rng)
 		for ( uint32_t s = 0u; s < 4u; ++s )
 		{
 			uint8_t *blk = drec + s * bbytes;
-			if ( LmMxQuantize(dx + (uint64_t)s * own * hidden, blk, blk + (uint64_t)own * hidden, (uint64_t)own * hidden, 0) != LM_LAUNCH_OK ) exit(1);
+			if ( D41MxQuantize(dx + (uint64_t)s * own * hidden, blk, blk + (uint64_t)own * hidden, (uint64_t)own * hidden, 0) != LM_LAUNCH_OK ) exit(1);
 			D41FfnPackLaunch((own * topk + 255u) / 256u, 256u, (SparkGpuStream)0, dre_in + s * own * topk, drw_in + s * own * topk, blk, own, own, hidden, topk);
 		}
-		if ( LmMxQuantize(dx, dc1, ds1, (uint64_t)rows * hidden, 0) != LM_LAUNCH_OK ) exit(1);
+		if ( D41MxQuantize(dx, dc1, ds1, (uint64_t)rows * hidden, 0) != LM_LAUNCH_OK ) exit(1);
 		D41FfnUnpackLaunch(dim3((hidden / 8u + 255u) / 256u, rows), 256u, (SparkGpuStream)0, drec, dxq, 0, 0, dre1, drw1, own, hidden, topk, bbytes);
 		D41FfnUnpackLaunch(dim3((hidden / 16u + 255u) / 256u, rows), 256u, (SparkGpuStream)0, drec, 0, dc2, ds2, dre2, drw2, own, hidden, topk, bbytes);
 		TEST_CHECK(cudaDeviceSynchronize());
@@ -586,7 +585,7 @@ static void TestFusedMxKernels(uint32_t *rng)
 		TEST_CHECK(cudaMemcpy(dg, hg.data(), hg.size() * 2u, cudaMemcpyHostToDevice));
 		TEST_CHECK(cudaMemcpy(du, hu.data(), hu.size() * 2u, cudaMemcpyHostToDevice));
 		D41SwigluRowsLaunch(dim3((sw + 255u) / 256u, rows), 256u, (SparkGpuStream)0, dg, du, da, sw, 7.0f);
-		if ( LmMxQuantize(da, dc, dsc, (uint64_t)rows * sw, 0) != LM_LAUNCH_OK ) exit(1);
+		if ( D41MxQuantize(da, dc, dsc, (uint64_t)rows * sw, 0) != LM_LAUNCH_OK ) exit(1);
 		D41SharedSendLaunch(dim3(((sw / 8u) + 255u) / 256u, rows), 256u, (SparkGpuStream)0, dg, du, ds, rows, sw, deg, stride, 7.0f);
 		TEST_CHECK(cudaDeviceSynchronize());
 		std::vector<uint8_t> rc(hg.size()), rs(hg.size() / 32u), got((size_t)deg * stride * 2u);
@@ -980,9 +979,9 @@ static void TestRows16HillclimbParity(uint32_t *rng)
 		TEST_CHECK(cudaMemcpy(da, ha.data(), ha.size() * 2u, cudaMemcpyHostToDevice));
 		TEST_CHECK(cudaMemcpy(dw0, hw0.data(), hw0.size(), cudaMemcpyHostToDevice)); TEST_CHECK(cudaMemcpy(ds0, hs0.data(), hs0.size(), cudaMemcpyHostToDevice));
 		TEST_CHECK(cudaMemcpy(dw1, hw1.data(), hw1.size(), cudaMemcpyHostToDevice)); TEST_CHECK(cudaMemcpy(ds1, hs1.data(), hs1.size(), cudaMemcpyHostToDevice));
-		if ( LmMxQuantize(da, dac, das, (uint64_t)rows * kdim, 0) != LM_LAUNCH_OK ||
-			LmMxGemmDense(dac, das, dw0, ds0, dr0, rows, kdim, n0, 0u, 0u, 48u, 0) != LM_LAUNCH_OK ||
-			LmMxGemmDense(dac, das, dw1, ds1, dr1, rows, kdim, n1, 0u, 0u, 48u, 0) != LM_LAUNCH_OK ) exit(1);
+		if ( D41MxQuantize(da, dac, das, (uint64_t)rows * kdim, 0) != LM_LAUNCH_OK ||
+			D41MxGemmDense(dac, das, dw0, ds0, dr0, rows, kdim, n0, 0u, 0u, 48u, 0) != LM_LAUNCH_OK ||
+			D41MxGemmDense(dac, das, dw1, ds1, dr1, rows, kdim, n1, 0u, 0u, 48u, 0) != LM_LAUNCH_OK ) exit(1);
 		D41MxGemmSmallLaunch<16u, 32u, 1u, 2u, 4u, false>(dim3(n0 / 32u + n1 / 32u, rows / 16u), 64u, (SparkGpuStream)0, dac, das, dw0, ds0, dg0, n0, dw1, ds1, dg1, n1, rows, kdim);
 		D41MxGemmSmallLaunch<32u, 64u, 2u, 2u, 3u, true>(dim3(n0 / 64u, rows / 32u), 128u, (SparkGpuStream)0, dac, das, dw0, ds0, df32, n0, 0, 0, 0, 0u, rows, kdim);
 		TEST_CHECK(cudaDeviceSynchronize());
@@ -1319,7 +1318,7 @@ static void TestDirectIndexScoreAndFastTopk(uint32_t *rng)
 				else hsc[i] = (x & 31u) == 0u ? -INFINITY : ((float)(x & 0xffffu) / 1024.0f - 16.0f);
 			}
 			float *dsc = 0, *dtv = 0; uint32_t *dtp = 0, *do1 = 0, *do2 = 0;
-			const uint64_t entries = (uint64_t)c.rows * LmTopkExactCandidateEntries(c.n, c.k, LM_TOPK_EXACT_CHUNK);
+			const uint64_t entries = 2u * (uint64_t)c.rows * LmTopkExactCandidateEntries(c.n, c.k, LM_TOPK_EXACT_CHUNK);
 			TEST_CHECK(cudaMalloc(&dsc, hsc.size() * 4u));
 			TEST_CHECK(cudaMalloc(&dtv, (size_t)entries * 4u)); TEST_CHECK(cudaMalloc(&dtp, (size_t)entries * 4u));
 			TEST_CHECK(cudaMalloc(&do1, (size_t)c.rows * c.k * 4u)); TEST_CHECK(cudaMalloc(&do2, (size_t)c.rows * c.k * 4u));
@@ -1990,7 +1989,7 @@ static void TestTp4W2DirectParity(uint32_t *rng)
 		TEST_CHECK(cudaMemcpy(drecv, hrecv.data(), hrecv.size(), cudaMemcpyHostToDevice));
 		TEST_CHECK(cudaMemcpy(doff, off.data(), off.size() * 4u, cudaMemcpyHostToDevice));
 		D41ActAssembleCodesLaunch(D41ItemGrid((inter / 16u + inter / 64u + 255u) / 256u, routes), 256u, (SparkGpuStream)0, drecv, dact, slice, inter, rstride, routes);
-		if ( LmCellMxExperts(dw, dact, dact + (uint64_t)routes * inter, dr, doff, (const uint32_t *)0, experts, routes, 1u, inter, out_dim, 0) != LM_LAUNCH_OK )
+		if ( D41CellMxExperts(dw, dact, dact + (uint64_t)routes * inter, dr, doff, (const uint32_t *)0, experts, routes, 1u, inter, out_dim, 0) != LM_LAUNCH_OK )
 			exit(1);
 		D41CompactActiveExpertsLaunch<384u>(1u, 256u, (SparkGpuStream)0, doff, dact_e);
 		if ( routes <= 32u )
@@ -2051,7 +2050,7 @@ static void TestTp4W13DirectParity(uint32_t *rng)
 		TEST_CHECK(cudaMalloc(&dact_e, (experts + 1u) * 4u));
 		TEST_CHECK(cudaMemcpy(doff, off.data(), off.size() * 4u, cudaMemcpyHostToDevice));
 		TEST_CHECK(cudaMemcpy(dsrc, src.data(), src.size() * 4u, cudaMemcpyHostToDevice));
-		if ( LmCellMxExperts(dw, da, das, dr, doff, dsrc, experts, routes, 0u, in_dim, out_dim, 0) != LM_LAUNCH_OK )
+		if ( D41CellMxExperts(dw, da, das, dr, doff, dsrc, experts, routes, 0u, in_dim, out_dim, 0) != LM_LAUNCH_OK )
 			exit(1);
 		D41CompactActiveExpertsLaunch<384u>(1u, 256u, (SparkGpuStream)0, doff, dact_e);
 		if ( routes <= 48u )
