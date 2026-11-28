@@ -123,6 +123,7 @@ model gemma4_31b extends ReferenceTransformer@latest {
     attention_period = 6;
     ffn = geglu;
     logit_softcap = 30.0;
+    bundle_select = ["g4_*", "glm52_build_tile_prefix_32", "moe_route_build_packed_256", "glm52_moe_mma_w2_k128_bf16_m*"];
 }
 
 model gemma4_26b_a4b extends ReferenceMoeTransformer@latest {
@@ -141,6 +142,7 @@ model gemma4_26b_a4b extends ReferenceMoeTransformer@latest {
     moe_intermediate = 704;
     ffn = geglu;
     logit_softcap = 30.0;
+    bundle_select = ["g4_*", "glm52_build_tile_prefix_32", "moe_route_build_packed_256", "glm52_moe_mma_w2_k128_bf16_m*"];
 }
 
 model ling_30_flash extends ReferenceHybridTransformer@latest {

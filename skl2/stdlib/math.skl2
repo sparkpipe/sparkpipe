@@ -923,3 +923,97 @@ macro mxfp4_dot32_acc(acc, sc, wv, a0, a1, a2, a3) {
     mxfp4_dot16_half(wv[2], wv[3], a2, a3, dh_);
     acc = fma(sc, dl_ + dh_, acc);
 }
+
+@export
+macro gelu_tanh_exact_f32(SCALE_FIRST, x, out_v) {
+    reg f32 inner_ = 0.0f;
+    if constexpr (SCALE_FIRST == 1) {
+        inner_ = 0.7978845608028654f * (x + ((0.044715f * x) * x) * x);
+    } else {
+        inner_ = 0.7978845608028654f * fma(0.044715f, (x * x) * x, x);
+    }
+    reg f32 tv_ = 0.0f;
+    tanh_exact_f32(inner_, tv_);
+    out_v = (0.5f * x) * (1.0f + tv_);
+}
+
+@export
+macro g4_dense_act_f32(act_mode, g_acc, u_acc, limit, out_v) {
+    reg f32 g_ = bf16_lo(f32_to_bf16(g_acc));
+    reg f32 u_ = bf16_lo(f32_to_bf16(u_acc));
+    if (act_mode == 0) {
+        reg f32 gv_ = 0.0f;
+        gelu_tanh_exact_f32(0, g_, gv_);
+        out_v = bf16_lo(f32_to_bf16(gv_)) * u_;
+    } else if (act_mode == 1) {
+        reg f32 sv_ = 0.0f;
+        silu_exact_f32(g_, sv_);
+        out_v = bf16_lo(f32_to_bf16(sv_)) * u_;
+    } else {
+        reg f32 sv_ = 0.0f;
+        silu_exact_f32(minf(g_, limit), sv_);
+        out_v = sv_ * minf(maxf(u_, 0.0f - limit), limit);
+    }
+}
+
+@export
+macro g4_moe_act_f32(is_gelu, g_acc, u_acc, wt, limit, out_v) {
+    reg f32 g_ = bf16_lo(f32_to_bf16(g_acc));
+    reg f32 u_ = bf16_lo(f32_to_bf16(u_acc));
+    if (is_gelu != 0) {
+        reg f32 gv_ = 0.0f;
+        gelu_tanh_exact_f32(1, g_, gv_);
+        out_v = (bf16_lo(f32_to_bf16(gv_)) * u_) * wt;
+    } else {
+        reg f32 sv_ = 0.0f;
+        silu_exact_f32(minf(g_, limit), sv_);
+        out_v = (sv_ * minf(maxf(u_, 0.0f - limit), limit)) * wt;
+    }
+}
+
+@export
+macro g4_softplus_gate_f32(x, out_v) {
+    reg f32 sp_ = 0.0f;
+    softplus_exact_f32(x, sp_);
+    out_v = bf16_lo(f32_to_bf16(sp_));
+}
+
+@export
+macro g4_sigmoid_round_f32(g, out_s) {
+    reg f32 sv_ = 0.0f;
+    sigmoid_exact_f32(g, sv_);
+    out_s = bf16_lo(f32_to_bf16(sv_));
+}
+
+@export
+macro g4_rope_pair_scaled_f32(lo, hi, angle, rope_scale, out_lo, out_hi) {
+    reg f32 sn_ = 0.0f; reg f32 cs_ = 0.0f;
+    sincos_pos_f32(angle, sn_, cs_);
+    reg f32 cr_ = bf16_lo(f32_to_bf16(cs_ * rope_scale));
+    reg f32 sr_ = bf16_lo(f32_to_bf16(sn_ * rope_scale));
+    out_lo = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(lo * cr_)) + bf16_lo(f32_to_bf16((0.0f - hi) * sr_))));
+    out_hi = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(hi * cr_)) + bf16_lo(f32_to_bf16(lo * sr_))));
+}
+
+@export
+macro g4_norm_gain_rt(round_first, x, scale, w, out_v) {
+    reg f32 xs_ = x * scale;
+    if (round_first != 0) { xs_ = bf16_lo(f32_to_bf16(xs_)); }
+    out_v = xs_ * w;
+}
+
+@export
+macro g4_half_warp_sum_down(val) {
+    val = val + shfl_down(val, 8);
+    val = val + shfl_down(val, 4);
+    val = val + shfl_down(val, 2);
+    val = val + shfl_down(val, 1);
+}
+
+@export
+macro prior_kv_sharded_pos(b0, rank, degree, grain, idx, out_pos) {
+    reg u32 bq_ = 0; reg u32 br_ = 0; u32_divmod(b0, degree, bq_, br_);
+    reg u32 dq_ = 0; reg u32 dr_ = 0; u32_divmod(rank + degree - br_, degree, dq_, dr_);
+    reg u32 ig_ = 0; reg u32 ir_ = 0; u32_divmod(idx, grain, ig_, ir_);
+    out_pos = (b0 + dr_ + ig_ * degree) * grain + ir_;
+}

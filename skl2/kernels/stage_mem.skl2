@@ -2545,13 +2545,6 @@ kernel[BLOCK, 32] motif_window_list_256(
     preexit();
 }
 
-macro prior_kv_sharded_pos(b0, rank, degree, grain, idx, out_pos) {
-    reg u32 bq_ = 0; reg u32 br_ = 0; u32_divmod(b0, degree, bq_, br_);
-    reg u32 dq_ = 0; reg u32 dr_ = 0; u32_divmod(rank + degree - br_, degree, dq_, dr_);
-    reg u32 ig_ = 0; reg u32 ir_ = 0; u32_divmod(idx, grain, ig_, ir_);
-    out_pos = (b0 + dr_ + ig_ * degree) * grain + ir_;
-}
-
 macro prior_kv_copy_gqa_head(slot, kh, k_v, dst_head, lane) {
     if (lane < 24) { stg128(ptr_add(dst_head, lane, 16), ldg128_persist(ptr_add(slot, kh * 24 + lane, 16))); }
     if (lane < 16) { stg128(ptr_add(dst_head, 24 + lane, 16), ldg128_persist(ptr_add(slot, k_v + kh * 16 + lane, 16))); }
