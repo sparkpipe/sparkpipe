@@ -25,35 +25,16 @@ typedef struct D41FusedMixNormArguments
 	uint16_t *xq;
 } D41FusedMixNormArguments;
 
-__global__ __launch_bounds__(256) void D41FusedMixNormKernel(const __grid_constant__ D41FusedMixNormArguments arguments, uint32_t rows)
-{
-	extern __shared__ float D41FusedMixNormKernelShared[];
-	uint32_t block = blockIdx.x;
-	LmDependentWait();
-	LmDependentRelease();
-	if ( block < rows * (LmHcSinkhornShape<D41K_HC>::kTasks) )
-	{
-		const uint32_t row = block / (LmHcSinkhornShape<D41K_HC>::kTasks), item = block % (LmHcSinkhornShape<D41K_HC>::kTasks);
-		LmHcSinkhornPartialTask<D41K_HC>(arguments.streams, arguments.fn, arguments.partials, D41_HIDDEN, item, row);
-		if ( LmFusedLastArrival(arguments.counters + row, LmHcSinkhornShape<D41K_HC>::kTasks) && threadIdx.x < 32u )
-			LmHcSinkhornRow<D41K_HC>(arguments.partials, arguments.scale, arguments.base, arguments.pre, arguments.post, arguments.comb, D41_HIDDEN, D41_EPS, D41_HC_ITERATIONS, D41_HC_EPS, row, threadIdx.x, D41FusedMixNormKernelShared);
-		return;
-	}
-	block -= rows * (LmHcSinkhornShape<D41K_HC>::kTasks);
-	if ( block < rows * (D41_HIDDEN / D41_THREADS) )
-	{
-		const uint32_t row = block / (D41_HIDDEN / D41_THREADS), item = block % (D41_HIDDEN / D41_THREADS);
-		LmHcCollapseNormRow<256u, D41K_HC, SparkDsv41FlashFp8QdqLaneOp>((const uint16_t *)0, arguments.streams, arguments.collapse_pre, arguments.norm, arguments.x, arguments.xq, row, D41_HIDDEN, item, (D41_HIDDEN / D41_THREADS), D41_EPS, D41FusedMixNormKernelShared);
-		return;
-	}
-}
+static_assert(sizeof(D41FusedMixNormArguments) == 104u && alignof(D41FusedMixNormArguments) == 8u, "d41 fused mix norm args layout");
 
 static inline int32_t D41FusedMixNormLaunch(const D41FusedMixNormArguments *arguments, uint32_t rows, SparkGpuStream stream)
 {
 	if ( arguments == 0 || rows == 0u || rows > D41FusedMixNormRows )
 		return LM_LAUNCH_ERR_SHAPE;
-	LM_LAUNCH_DEPENDENT((D41FusedMixNormKernel), rows * ((LmHcSinkhornShape<D41K_HC>::kTasks) + (D41_HIDDEN / D41_THREADS)), 256u, (D41_HIDDEN + 8u) * sizeof(float), stream, *arguments, rows);
-	return SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	const SparkGpuError error = D41Skl2Launch(D41SKL2_d41_fused_mix_norm_256,
+		rows * ((LmHcSinkhornShape<D41K_HC>::kTasks) + (D41_HIDDEN / D41_THREADS)), 256u, 0, stream,
+		*arguments, rows, (float)D41_EPS, (uint32_t)D41_HC_ITERATIONS, (float)D41_HC_EPS);
+	return error == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 #define D41FusedOutputRows 16u
@@ -76,33 +57,15 @@ typedef struct D41FusedOutputArguments
 	uint32_t commit;
 } D41FusedOutputArguments;
 
-__global__ __launch_bounds__(256) void D41FusedOutputKernel(const __grid_constant__ D41FusedOutputArguments arguments, uint32_t rows)
-{
-	extern __shared__ float D41FusedOutputKernelShared[];
-	uint32_t block = blockIdx.x;
-	LmDependentWait();
-	LmDependentRelease();
-	if ( block < rows * (D41_LOCAL_HEADS) )
-	{
-		const uint32_t row = block / (D41_LOCAL_HEADS), item = block % (D41_LOCAL_HEADS);
-		D41OutputHead<256u>(arguments.records, arguments.source_stride, D41_LOCAL_HEADS, arguments.sink, arguments.positions, arguments.frequency, arguments.group_input, D41_GROUP_WIDTH / D41_HEAD_DIM, rows, row, item, D41FusedOutputKernelShared);
-		return;
-	}
-	block -= rows * (D41_LOCAL_HEADS);
-	if ( block < rows * (1u) )
-	{
-		const uint32_t row = block / (1u);
-		D41WindowRingStoreRow(arguments.window_kv, arguments.ring, arguments.positions, arguments.row_lane, arguments.row_ordinal, arguments.sequence_row_begin, arguments.recurrent_index, arguments.ring_slot_stride, D41_RING_ROWS, D41_WINDOW, 1u, 0u, rows, arguments.commit, (const uint32_t *)0, row);
-		return;
-	}
-}
+static_assert(sizeof(D41FusedOutputArguments) == 112u && alignof(D41FusedOutputArguments) == 8u, "d41 fused output args layout");
 
 static inline int32_t D41FusedOutputLaunch(const D41FusedOutputArguments *arguments, uint32_t rows, SparkGpuStream stream)
 {
 	if ( arguments == 0 || rows == 0u || rows > D41FusedOutputRows )
 		return LM_LAUNCH_ERR_SHAPE;
-	LM_LAUNCH_DEPENDENT((D41FusedOutputKernel), rows * ((D41_LOCAL_HEADS) + (1u)), 256u, 32u * sizeof(float) + D41K_LATENT * sizeof(uint16_t), stream, *arguments, rows);
-	return SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	const SparkGpuError error = D41Skl2Launch(D41SKL2_d41_fused_output_256, rows * ((D41_LOCAL_HEADS) + 1u), 256u, 0, stream,
+		*arguments, rows, (uint32_t)D41_LOCAL_HEADS, (uint32_t)(D41_GROUP_WIDTH / D41_HEAD_DIM), (uint32_t)D41_RING_ROWS, (uint32_t)D41_WINDOW);
+	return error == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 #define D41FusedRouteRows 16u
@@ -128,21 +91,7 @@ typedef struct D41FusedRouteArguments
 	uint32_t neuron_tiles_down;
 } D41FusedRouteArguments;
 
-__global__ __launch_bounds__(256) void D41FusedRouteKernel(const __grid_constant__ D41FusedRouteArguments arguments, uint32_t rows)
-{
-	extern __shared__ float D41FusedRouteKernelShared[];
-	uint32_t block = blockIdx.x;
-	LmDependentWait();
-	LmDependentRelease();
-	if ( block < rows * (1u) )
-	{
-		const uint32_t row = block / (1u);
-		LmTopkWarpsRow<D41_TOPK, true, LM_TOPK_SCORE_SQRT_SOFTPLUS>(arguments.scores, D41_EXPERTS, arguments.route_expert, arguments.route_weight, arguments.bias, (const uint16_t *)0, D41_ROUTE_SCALE, arguments.fault, row);
-		if ( LmFusedLastArrival(arguments.counters, rows * (1u)) )
-			D41RouteTail<256u, D41_LOCAL_EXPERTS + 1u>(arguments.route_expert, arguments.route_weight, arguments.route_global, rows * D41_TOPK, arguments.group, D41_LOCAL_EXPERTS, D41_EXPERTS, D41_TOPK, arguments.group_row_offset, arguments.route_packed_row, arguments.route_source_token, arguments.tile_m, arguments.neuron_tiles_up, arguments.tile_prefix_up, arguments.neuron_tiles_down, arguments.tile_prefix_down, arguments.packed_weight);
-		return;
-	}
-}
+static_assert(sizeof(D41FusedRouteArguments) == 128u && alignof(D41FusedRouteArguments) == 8u, "d41 fused route args layout");
 
 static inline int32_t D41FusedRouteLaunch(const D41FusedRouteArguments *arguments, uint32_t rows, SparkGpuStream stream)
 {
@@ -150,6 +99,7 @@ static inline int32_t D41FusedRouteLaunch(const D41FusedRouteArguments *argument
 		return LM_LAUNCH_ERR_SHAPE;
 	D41FusedRouteArguments launch = *arguments;
 	launch.tile_m = (uint32_t)(LmLaunchGroupedTileM(rows, D41_TOPK, D41_LOCAL_EXPERTS + 1u));
-	LM_LAUNCH_DEPENDENT((D41FusedRouteKernel), rows * ((1u)), 256u, 0u, stream, launch, rows);
-	return SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	const SparkGpuError error = D41Skl2Launch(D41SKL2_d41_fused_route_256, rows, 256u, 0, stream,
+		launch, rows, (uint32_t)D41_LOCAL_EXPERTS, (float)D41_ROUTE_SCALE);
+	return error == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }

@@ -39,7 +39,7 @@ STG_SPEC = {
     "stg16": (isa.STG_W_U16, isa.STG_CACHE_DEFAULT), "stg16_sys": (isa.STG_W_U16, isa.STG_CACHE_STRONG_SYS),
     "stg8": (isa.STG_W_U8, isa.STG_CACHE_DEFAULT), "stg8_sys": (isa.STG_W_U8, isa.STG_CACHE_STRONG_SYS),
 }
-STORE_CALLS = set(STG_SPEC) | {"stg256", "stg256_sys", "sts32", "sts64", "sts128", "dyn_sts32", "dyn_sts128"}
+STORE_CALLS = set(STG_SPEC) | {"stg256", "stg256_sys", "sts32", "sts64", "sts128", "sts32_addr", "sts128_addr", "dyn_sts32", "dyn_sts128"}
 SR_CALLS = ("ctaid_x", "ctaid_y", "ctaid_z", "tid_x", "lane_id", "ntid_x", "ntid_y", "grid_x", "grid_y", "warp_id")
 SR_S2R = {"ctaid_x": isa.SR_CTAID_X, "ctaid_y": isa.SR_CTAID_Y, "ctaid_z": isa.SR_CTAID_Z, "tid_x": isa.SR_TID_X, "lane_id": isa.SR_LANEID}
 SR_LDC = {"ntid_x": isa.C0_NTID_X, "ntid_y": isa.C0_NTID_Y, "grid_x": isa.C0_NCTAID_X, "grid_y": isa.C0_NCTAID_Y}
@@ -121,10 +121,13 @@ class RegAlloc:
 class KernelCompiler:
     def __init__(self, kdef, consts, strict_reg_budget=False):
         self.kdef, self.consts, self.strict_reg_budget = kdef, dict(consts), strict_reg_budget
-        self.alloc, self.ops, self.scopes, self.smem, self.smem_bytes = RegAlloc(), [], [{}], {}, 0
+        self.cluster_dims = kdef.get("cluster")
+        self.alloc, self.ops, self.scopes, self.smem, self.smem_bytes = RegAlloc(), [], [{}], {}, (0x400 if self.cluster_dims else 0)
         self.barriers = self.bssy_depth = self.label_counter = self.batch_counter = self._zpred = 0
         self.has_preexit = False
         self.ur_desc = 4
+        self.ur_mma_sel = 6
+        self.ur_cga = 8 if self.cluster_dims else isa.URZ
         self.cached_sr, self.param_offsets, self.param_meta, self.param_loaded = {}, {}, [], {}
         self.temp_stack, self.recent_mem_addr, self.assigned_vars, self.loop_end_stack = [], set(), set(), []
         off = 0
@@ -258,6 +261,9 @@ class KernelCompiler:
 
     def compile(self):
         self.emit(Op(lambda wr, rd, wait, stall, u=self.ur_desc: isa.encode_ldcu(u, isa.C0_GLOBAL_DESC, width=64, wr=wr, stall=stall, wait=wait), uwrites=(self.ur_desc, self.ur_desc + 1), var_lat=True))
+        if self.cluster_dims:
+            self.emit(Op(lambda wr, rd, wait, stall, u=self.ur_cga: isa.encode_s2ur(u, isa.SR_CGA_CTAID, wr=wr, stall=stall, wait=wait), uwrites=(self.ur_cga,), var_lat=True))
+            self.emit(Op(lambda wr, rd, wait, stall, u=self.ur_cga: isa.encode_ulea_shl(u, u, isa.URZ, 24, stall=stall, wait=wait), ureads=(self.ur_cga,), uwrites=(self.ur_cga,), fixed_lat=6))
         body = self.kdef["body"]
         self.assigned_vars = set()
         self.collect_assigned(body, self.assigned_vars)
@@ -295,7 +301,7 @@ class KernelCompiler:
         if self.strict_reg_budget and needed_regs > self.kdef["regs"]:
             raise RuntimeError(f"E_REG_SPILL: kernel {self.kdef['name']} requires {needed_regs} registers (peak R{max_r}), exceeding declared budget {self.kdef['regs']}")
         reg_count = (max(self.kdef["regs"], needed_regs) + 1) & ~1
-        return KernelImage(name=self.kdef["name"], insns=insns, params=self.param_meta, registers=reg_count, max_threads=self.kdef["block"], barriers=self.barriers, smem_bytes=self.smem_bytes, stack_bytes=0)
+        return KernelImage(name=self.kdef["name"], insns=insns, params=self.param_meta, registers=reg_count, max_threads=self.kdef["block"], barriers=self.barriers, smem_bytes=self.smem_bytes, stack_bytes=0, cluster_dims=self.cluster_dims)
 
     def compile_stmts(self, stmts):
         for st in stmts: self.compile_stmt(st)
@@ -390,7 +396,7 @@ class KernelCompiler:
     def _expr_has_load(self, e):
         if isinstance(e, list): return any(self._expr_has_load(x) for x in e)
         if not isinstance(e, tuple): return False
-        if e[0] == "call" and (e[1] in LOAD_CALLS or e[1] in ("lds32", "lds64", "lds128", "dyn_lds32", "dyn_lds128", "atomg_add_u32", "atomg_exch_u32", "atomg_add_u64", "atomg_max_u64", "atomg_cas_u64")): return True
+        if e[0] == "call" and (e[1] in LOAD_CALLS or e[1] in ("lds32", "lds64", "lds128", "lds32_addr", "lds8_addr", "lds128_addr", "ldsm_x4", "ldsm_x4_t", "ldsm_x2", "cluster_lds32", "dyn_lds32", "dyn_lds128", "atomg_add_u32", "atomg_max_u32", "atomg_exch_u32", "atomg_add_u64", "atomg_max_u64", "atomg_cas_u64")): return True
         return any(self._expr_has_load(x) for x in e[1:])
 
     def compile_runtime_if(self, cond, then_body, else_body):
@@ -428,34 +434,42 @@ class KernelCompiler:
 
     def _emit_smem_store(self, base_off, elem_bytes, idx_e, val_e, pred=isa.PT, is_128=False, is_64=False):
         base_e, c_off = self._split_smem_idx(idx_e, elem_bytes)
-        val, off = self.eval_expr(val_e), base_off + c_off
+        val, off, ub = self.eval_expr(val_e), base_off + c_off, self.ur_cga
+        ur_r = (ub,) if ub != isa.URZ else ()
         if is_64 and len(val.regs) == 1: val = self._as_u64(val)
         if base_e is None:
-            self.emit(Op(lambda wr, rd, wait, stall, rv=val.r0, o=off, p=pred, w=is_128, w6=is_64: isa.encode_sts(isa.RZ, rv, offset=o, pred=p, neg=False, w128=w, w64=w6, rd_bar=rd, stall=stall, wait=wait), reads=val.regs, preads=(pred,), mem_addr_reads=val.regs, is_store=True))
+            self.emit(Op(lambda wr, rd, wait, stall, rv=val.r0, o=off, p=pred, w=is_128, w6=is_64, u=ub: isa.encode_sts(isa.RZ, rv, offset=o, pred=p, neg=False, w128=w, w64=w6, ur_base=u, rd_bar=rd, stall=stall, wait=wait), reads=val.regs, ureads=ur_r, preads=(pred,), mem_addr_reads=val.regs, is_store=True))
         else:
             idx_v = self.eval_expr(base_e)
             if elem_bytes == 1: raddr = idx_v
             else:
                 raddr = self.alloc_val("u32", temp=True)
                 self.emit(Op(lambda wr, rd, wait, stall, d=raddr.r0, a=idx_v.r0, eb=elem_bytes: isa.encode_imad_i(d, a, eb, stall=stall, wait=wait), reads=(idx_v.r0,), writes=(raddr.r0,)))
-            self.emit(Op(lambda wr, rd, wait, stall, ra=raddr.r0, rv=val.r0, o=off, p=pred, w=is_128, w6=is_64: isa.encode_sts(ra, rv, offset=o, pred=p, neg=False, w128=w, w64=w6, rd_bar=rd, stall=stall, wait=wait), reads=(raddr.r0, *val.regs), preads=(pred,), mem_addr_reads=(raddr.r0, *val.regs), is_store=True))
+            self.emit(Op(lambda wr, rd, wait, stall, ra=raddr.r0, rv=val.r0, o=off, p=pred, w=is_128, w6=is_64, u=ub: isa.encode_sts(ra, rv, offset=o, pred=p, neg=False, w128=w, w64=w6, ur_base=u, rd_bar=rd, stall=stall, wait=wait), reads=(raddr.r0, *val.regs), ureads=ur_r, preads=(pred,), mem_addr_reads=(raddr.r0, *val.regs), is_store=True))
 
     def _emit_smem_load(self, base_off, elem_bytes, idx_e, dst, is_128=False, is_64=False):
         enc = isa.encode_lds128 if is_128 else (isa.encode_lds64 if is_64 else isa.encode_lds)
         base_e, c_off = self._split_smem_idx(idx_e, elem_bytes)
-        off = base_off + c_off
+        off, ub = base_off + c_off, self.ur_cga
+        ur_r = (ub,) if ub != isa.URZ else ()
         if base_e is None:
-            self.emit(Op(lambda wr, rd, wait, stall, r=dst.r0, o=off, fn=enc: fn(r, isa.RZ, offset=o, wr=wr, rd_bar=rd, stall=stall, wait=wait), writes=dst.regs, var_lat=True))
+            self.emit(Op(lambda wr, rd, wait, stall, r=dst.r0, o=off, fn=enc, u=ub: fn(r, isa.RZ, ur_base=u, offset=o, wr=wr, rd_bar=rd, stall=stall, wait=wait), ureads=ur_r, writes=dst.regs, var_lat=True))
         else:
             idx_v = self.eval_expr(base_e)
             if elem_bytes == 1: raddr = idx_v
             else:
                 raddr = self.alloc_val("u32", temp=True)
                 self.emit(Op(lambda wr, rd, wait, stall, r=raddr.r0, a=idx_v.r0, eb=elem_bytes: isa.encode_imad_i(r, a, eb, stall=stall, wait=wait), reads=(idx_v.r0,), writes=(raddr.r0,)))
-            self.emit(Op(lambda wr, rd, wait, stall, r=dst.r0, ra=raddr.r0, o=off, fn=enc: fn(r, ra, offset=o, wr=wr, rd_bar=rd, stall=stall, wait=wait), reads=(raddr.r0,), mem_addr_reads=(raddr.r0,), writes=dst.regs, var_lat=True))
+            self.emit(Op(lambda wr, rd, wait, stall, r=dst.r0, ra=raddr.r0, o=off, fn=enc, u=ub: fn(r, ra, ur_base=u, offset=o, wr=wr, rd_bar=rd, stall=stall, wait=wait), reads=(raddr.r0,), ureads=ur_r, mem_addr_reads=(raddr.r0,), writes=dst.regs, var_lat=True))
         return dst
 
     def emit_store(self, name, args, pred=isa.PT):
+        if name in ("sts32_addr", "sts128_addr"):
+            ra, val, ub = self.eval_expr(args[0]), self.eval_expr(args[1]), self.ur_cga
+            ur_r = (ub,) if ub != isa.URZ else ()
+            w128 = name == "sts128_addr"
+            self.emit(Op(lambda wr, rd, wait, stall, r=ra.r0, rv=val.r0, p=pred, w=w128, u=ub: isa.encode_sts(r, rv, offset=0, pred=p, neg=False, w128=w, ur_base=u, rd_bar=rd, stall=stall, wait=wait), reads=(ra.r0, *val.regs), ureads=ur_r, preads=(pred,), mem_addr_reads=(ra.r0, *val.regs), is_store=True))
+            return
         if name in ("dyn_sts32", "dyn_sts128"):
             self._emit_smem_store((self.smem_bytes + 15) & ~15, 4, args[0], args[1], pred=pred, is_128=(name == "dyn_sts128"))
             return
@@ -1147,9 +1161,31 @@ class KernelCompiler:
             self.recent_mem_addr = set(addr_reads)
             self.emit(Op(lambda wr, rd, wait, stall, sm=rsm.r0, pa=ptr.regs[0], u=ur, o=goff, z=zp: isa.encode_ldgsts128(sm, pa, u, offset=o, zfill_pred=z, rd_bar=rd, stall=stall, wait=wait), reads=addr_reads, preads=(zp,) if zp != isa.PT else (), mem_addr_reads=addr_reads, ureads=(ur, ur + 1), is_store=True))
             return Val("u32", (isa.RZ,))
+        if name == "ldgsts32":
+            rsm, (ptr, goff) = self.eval_expr(args[0]), self.eval_addr_offset(args[1])
+            ur = self.ur_desc
+            addr_reads = (ptr.regs[0], ptr.regs[1], rsm.r0)
+            self.recent_mem_addr = set(addr_reads)
+            self.emit(Op(lambda wr, rd, wait, stall, sm=rsm.r0, pa=ptr.regs[0], u=ur, o=goff: isa.encode_ldgsts32(sm, pa, u, offset=o, rd_bar=rd, stall=stall, wait=wait), reads=addr_reads, mem_addr_reads=addr_reads, ureads=(ur, ur + 1), is_store=True))
+            return Val("u32", (isa.RZ,))
         if name in ("ldsm_x4", "ldsm_x4_t"):
             ra, d, tr = self.eval_expr(args[0]), self.dst_for("u32x4", hint_dst), (name == "ldsm_x4_t")
             self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=ra.r0, t=tr: isa.encode_ldsm_x4(r, a, trans=t, wr=wr, rd_bar=rd, stall=stall, wait=wait), reads=(ra.r0,), mem_addr_reads=(ra.r0,), writes=d.regs, var_lat=True))
+            return d
+        if name == "ldsm_x2":
+            ra, d = self.eval_expr(args[0]), self.dst_for("u32x2", hint_dst)
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=ra.r0: isa.encode_ldsm_x2(r, a, wr=wr, rd_bar=rd, stall=stall, wait=wait), reads=(ra.r0,), mem_addr_reads=(ra.r0,), writes=d.regs, var_lat=True))
+            return d
+        if name in ("lds32_addr", "lds8_addr", "lds128_addr"):
+            ra = self.eval_expr(args[0])
+            d = self.dst_for("u32x4" if name == "lds128_addr" else "u32", hint_dst, any_scalar=(name != "lds128_addr"))
+            fn = {"lds8_addr": isa.encode_lds_u8, "lds32_addr": isa.encode_lds, "lds128_addr": isa.encode_lds128}[name]
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=ra.r0, enc=fn: enc(r, a, wr=wr, rd_bar=rd, stall=stall, wait=wait), reads=(ra.r0,), mem_addr_reads=(ra.r0,), writes=d.regs, var_lat=True))
+            return d
+        if name == "prmt_i":
+            lo_v, hi_v, sel = self.eval_expr(args[0]), self.eval_expr(args[1]), int(try_eval_const(args[2], self.consts)) & 0xFFFF
+            d = self.dst_for("u32", hint_dst, any_scalar=True)
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=lo_v.r0, c=hi_v.r0, s=sel: isa.encode_prmt_i(r, a, s, c, stall=stall, wait=wait), reads=(lo_v.r0, hi_v.r0), writes=(d.r0,)))
             return d
         if name == "ldgdepbar":
             self.emit(Op(lambda wr, rd, wait, stall: isa.encode_ldgdepbar(wr=0, stall=stall, wait=wait), is_bar=True, forced_wr=0))
@@ -1162,6 +1198,50 @@ class KernelCompiler:
             a, b, c, tf = self.eval_expr(args[0]), self.eval_expr(args[1]), self.eval_expr(args[2]), (name == "hmma1688_tf32")
             d = self.dst_for("f32x4", hint_dst)
             self.emit(Op(lambda wr, rd, wait, stall, dr=d.r0, ar=a.r0, br=b.r0, cr=c.r0, t=tf: isa.encode_hmma_16816_f32_bf16(dr, ar, br, cr, tf32=t, stall=stall, wait=wait), reads=a.regs + b.regs + c.regs, writes=d.regs, fixed_lat=28, pipe="mma"))
+            return d
+        if name in ("qmma_mxf8_e4m3", "qmma_mxf8_e2m1", "omma_mxf4"):
+            a, b = self.eval_expr(args[0]), self.eval_expr(args[1])
+            c_zero = try_eval_const(args[2], self.consts) == 0
+            c = None if c_zero else self.eval_expr(args[2])
+            sa, sb = self.eval_expr(args[3]), self.eval_expr(args[4])
+            ba = int(try_eval_const(args[5], self.consts)) if len(args) > 5 else 0
+            bb = int(try_eval_const(args[6], self.consts)) if len(args) > 6 else 0
+            sel_imm = ((bb & 3) << 3) | (ba & 3)
+            ur_s, ureads = isa.URZ, ()
+            if sel_imm != 0:
+                ur_s, ureads = self.ur_mma_sel, (self.ur_mma_sel,)
+                self.emit(Op(lambda wr, rd, wait, stall, u=ur_s, im=sel_imm: isa.encode_umov_i(u, im, stall=stall, wait=wait), uwrites=(ur_s,), fixed_lat=6))
+            d = self.dst_for("f32x4", hint_dst)
+            cr = isa.RZ if c is None else c.r0
+            reads = a.regs + b.regs + (() if c is None else c.regs) + (sa.r0, sb.r0)
+            if name == "omma_mxf4":
+                self.emit(Op(lambda wr, rd, wait, stall, dr=d.r0, ar=a.r0, br=b.r0, cr_=cr, sar=sa.r0, sbr=sb.r0, us=ur_s: isa.encode_omma_sf_mxf4(dr, ar, br, cr_, sar, sbr, ur_sel=us, stall=stall, wait=wait), reads=reads, ureads=ureads, writes=d.regs, fixed_lat=28, pipe="mma"))
+            else:
+                is_fp4 = name == "qmma_mxf8_e2m1"
+                self.emit(Op(lambda wr, rd, wait, stall, dr=d.r0, ar=a.r0, br=b.r0, cr_=cr, sar=sa.r0, sbr=sb.r0, us=ur_s, fp4=is_fp4: isa.encode_qmma_sf(dr, ar, br, cr_, sar, sbr, ur_sel=us, e2m1_b=fp4, stall=stall, wait=wait), reads=reads, ureads=ureads, writes=d.regs, fixed_lat=28, pipe="mma"))
+            return d
+        if name == "cluster_sync":
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_warpsync_all(stall=stall, wait=wait), is_bar=True))
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_membar(isa.MEMBAR_ALL_GPU, stall=max(stall, 6), wait=wait), is_bar=True))
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_errbar(stall=max(stall, 6), wait=wait), is_bar=True))
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_cgaerrbar(stall=max(stall, 6), wait=wait), is_bar=True))
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_ucgabar_arv(stall=max(stall, 6), wait=wait), is_bar=True))
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_ucgabar_wait(stall=max(stall, 6), wait=wait), is_bar=True))
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_cctl_ivall(stall=max(stall, 6), wait=wait), is_bar=True))
+            return Val("u32", (isa.RZ,))
+        if name == "cluster_lds32":
+            base_off, vtype, elem_bytes, _ = self.smem[args[0][1]]
+            rk, idx_v = self.eval_expr(args[1]), self.eval_expr(args[2])
+            addr, r_off, d, ur, ur_sw = self.alloc_val("u64", temp=True), self.alloc_val("u32", temp=True), self.dst_for(vtype, hint_dst, any_scalar=True), self.ur_desc, 7
+            self.emit(Op(lambda wr, rd, wait, stall, r=r_off.r0, a=idx_v.r0, eb=elem_bytes: isa.encode_imad_i(r, a, eb, stall=stall, wait=wait), reads=(idx_v.r0,), writes=(r_off.r0,)))
+            self.emit(Op(lambda wr, rd, wait, stall, r=r_off.r0, a=r_off.r0, bo=base_off: isa.encode_iadd3_i(r, a, bo, stall=stall, wait=wait), reads=(r_off.r0,), writes=(r_off.r0,)))
+            self.emit(Op(lambda wr, rd, wait, stall, r=addr.regs[0], a=rk.r0: isa.encode_shf_l_i(r, a, 24, stall=stall, wait=wait), reads=(rk.r0,), writes=(addr.regs[0],)))
+            self.emit(Op(lambda wr, rd, wait, stall, r=addr.regs[0], a=addr.regs[0], b=r_off.r0: isa.encode_iadd3_r(r, a, b, stall=stall, wait=wait), reads=(addr.regs[0], r_off.r0), writes=(addr.regs[0],)))
+            self.emit(Op(lambda wr, rd, wait, stall, u=ur_sw: isa.encode_s2ur(u, isa.SR_SWINHI, wr=wr, stall=stall, wait=wait), uwrites=(ur_sw,), var_lat=True))
+            self.emit(Op(lambda wr, rd, wait, stall, r=addr.regs[1], u=ur_sw: isa.encode_mov_u(r, u, stall=stall, wait=wait), ureads=(ur_sw,), writes=(addr.regs[1],)))
+            addr_reads = (addr.regs[0], addr.regs[1])
+            self.recent_mem_addr = set(addr_reads)
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, pa=addr.regs[0], u=ur: isa.encode_ld_generic_32(r, pa, u, wr=wr, rd_bar=rd, stall=stall, wait=wait), reads=addr_reads, mem_addr_reads=addr_reads, ureads=(ur, ur + 1), writes=d.regs, var_lat=True))
             return d
         if name == "barrier":
             self.barriers = max(self.barriers, 1)
@@ -1218,6 +1298,9 @@ class KernelCompiler:
             return Val("u32x2", v.regs[:2] if name[0] == "l" else v.regs[2:])
         if name == "smem_base":
             d, bo = self.dst_for("u32", hint_dst, non_f32=True), self.smem[args[0][1]][0]
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, im=bo: isa.encode_mov_i(r, im, stall=stall, wait=wait), writes=(d.r0,))); return d
+        if name == "dyn_smem_base":
+            d, bo = self.dst_for("u32", hint_dst, non_f32=True), (self.smem_bytes + 15) & ~15
             self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, im=bo: isa.encode_mov_i(r, im, stall=stall, wait=wait), writes=(d.r0,))); return d
         if name in ("lds128", "lds64", "lds32"):
             base_off, vtype, elem_bytes, _ = self.smem[args[0][1]]

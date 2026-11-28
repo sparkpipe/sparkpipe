@@ -46,6 +46,34 @@ static uint16_t TestRandBf16(uint32_t *state, float scale)
 	return (uint16_t)(bits >> 16u);
 }
 
+static __device__ __forceinline__ uint8_t D41QuantFp8Block(uint16_t value, uint8_t *exponent)
+{
+	const float activation = LmBf16ToFloat(value);
+	float amax = fabsf(activation);
+	for ( uint32_t offset = SPARK_DSV41_FLASH_FP8_BLOCK / 2u; offset != 0u; offset >>= 1u )
+		amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, offset));
+	const float scale = SparkMathFp8QdqScale(fmaxf(0.0f, amax));
+	*exponent = (uint8_t)(__float_as_uint(scale) >> 23u);
+	return LmFloatToE4m3(fminf(fmaxf(activation / scale, -LM_E4M3_MAX), LM_E4M3_MAX));
+}
+
+static __device__ __forceinline__ void D41Fp8Quant8(const float vals[8], uint2 *codes, uint8_t *exponent)
+{
+	const unsigned mask = __activemask();
+	float amax = 0.0f;
+	#pragma unroll
+	for ( uint32_t k = 0u; k < 8u; ++k ) amax = fmaxf(amax, fabsf(vals[k]));
+	amax = fmaxf(amax, __shfl_xor_sync(mask, amax, 1u));
+	amax = fmaxf(amax, __shfl_xor_sync(mask, amax, 2u));
+	const float scale = SparkMathFp8QdqScale(fmaxf(0.0f, amax));
+	const uint32_t sbits = __float_as_uint(scale);
+	const float inv = __uint_as_float(0x7f000000u - sbits);
+	const uint32_t p0 = LmFloatPairToE4m3(vals[0] * inv, vals[1] * inv), p1 = LmFloatPairToE4m3(vals[2] * inv, vals[3] * inv);
+	const uint32_t p2 = LmFloatPairToE4m3(vals[4] * inv, vals[5] * inv), p3 = LmFloatPairToE4m3(vals[6] * inv, vals[7] * inv);
+	*codes = make_uint2(p0 | (p1 << 16u), p2 | (p3 << 16u));
+	*exponent = (uint8_t)(sbits >> 23u);
+}
+
 static __global__ void TestExpertActRefKernel(const uint16_t *__restrict__ gate_up, const float *__restrict__ packed_weight,
 	const uint32_t *__restrict__ group_offset, uint32_t groups, uint8_t *__restrict__ codes, uint16_t *__restrict__ act,
 	uint32_t routes, uint32_t width, float limit)
@@ -216,7 +244,7 @@ static void TestIndexMxfp4Case(uint32_t rows, uint32_t stride, uint32_t degree, 
 	D41PackIndexKeysMxfp4Launch<TestKvGeo>((uint32_t)(((uint64_t)stride * 16u + 255u) / 256u), 256u, (SparkGpuStream)0, view, d_seq, d_len, stride, d_kc, d_ks);
 	const uint64_t q_octets = (uint64_t)rows * heads * (dim / 8u);
 	D41PackIndexQueriesMxfp4Launch((uint32_t)((q_octets + 255u) / 256u), 256u, (SparkGpuStream)0, d_q, d_qc, d_qs, q_octets);
-	D41IndexScoreMxfp4Kernel<ROUND_BF16><<<dim3((stride + 255u) / 256u, (rows + 7u) / 8u), 256u>>>(
+	D41IndexScoreMxfp4Launch<ROUND_BF16>(dim3((stride + 255u) / 256u, (rows + 7u) / 8u), 256u, (SparkGpuStream)0,
 		d_qc, (const uint32_t *)d_qs, d_w, d_kc, d_ks, view.shard, d_seq, d_len, d_bound, d_mask, block_stride, rows, stride, d_got);
 	TEST_CHECK(cudaDeviceSynchronize());
 	std::vector<uint32_t> hr((size_t)rows * stride), hg((size_t)rows * stride);
@@ -848,7 +876,7 @@ static void TestRows16HillclimbParity(uint32_t *rng)
 					D41SpreadOutputRingLaunch<256u>(rows * (heads + 1u), 256u, (SparkGpuStream)0, drec1, (uint64_t)rows * heads * D41K_RECORD, heads, dsink, dpos, dfreq, dout1, qdq,
 						dwkv, dring1, dlane, dord, dbeg, dslot, rstride, window, window, rows, 1u);
 					if ( rows <= 8u )
-						D41WindowFoldSpreadClusterKernel<4u><<<dim3(D41K_WINDOW_PARTS, rows), D41K_THREADS>>>(drec2, has_c, dq, dwkv, dring2, dpos, dlane, dord,
+						D41WindowFoldSpreadClusterLaunch<4u>(dim3(D41K_WINDOW_PARTS, rows), D41K_THREADS, (SparkGpuStream)0, drec2, has_c, dq, dwkv, dring2, dpos, dlane, dord,
 							dbeg, didx, dslot, rstride, window, window, qk_scale, dsink, drsc, dout2, qdq, rows, 1u);
 					else
 						D41WindowFoldSpreadLaunch<4u, 2u>(dim3(rows, 2u), D41K_THREADS, (SparkGpuStream)0, drec2, has_c, dq, dwkv, dring2, dpos, dlane, dord,
@@ -955,8 +983,8 @@ static void TestRows16HillclimbParity(uint32_t *rng)
 		if ( LmMxQuantize(da, dac, das, (uint64_t)rows * kdim, 0) != LM_LAUNCH_OK ||
 			LmMxGemmDense(dac, das, dw0, ds0, dr0, rows, kdim, n0, 0u, 0u, 48u, 0) != LM_LAUNCH_OK ||
 			LmMxGemmDense(dac, das, dw1, ds1, dr1, rows, kdim, n1, 0u, 0u, 48u, 0) != LM_LAUNCH_OK ) exit(1);
-		D41MxGemmSmallKernel<16u, 32u, 1u, 2u, 4u, false><<<dim3(n0 / 32u + n1 / 32u, rows / 16u), 64u>>>(dac, das, dw0, ds0, dg0, n0, dw1, ds1, dg1, n1, rows, kdim);
-		D41MxGemmSmallKernel<32u, 64u, 2u, 2u, 3u, true><<<dim3(n0 / 64u, rows / 32u), 128u>>>(dac, das, dw0, ds0, df32, n0, 0, 0, 0, 0u, rows, kdim);
+		D41MxGemmSmallLaunch<16u, 32u, 1u, 2u, 4u, false>(dim3(n0 / 32u + n1 / 32u, rows / 16u), 64u, (SparkGpuStream)0, dac, das, dw0, ds0, dg0, n0, dw1, ds1, dg1, n1, rows, kdim);
+		D41MxGemmSmallLaunch<32u, 64u, 2u, 2u, 3u, true>(dim3(n0 / 64u, rows / 32u), 128u, (SparkGpuStream)0, dac, das, dw0, ds0, df32, n0, 0, 0, 0, 0u, rows, kdim);
 		TEST_CHECK(cudaDeviceSynchronize());
 		std::vector<uint16_t> r0((size_t)rows * n0), g0((size_t)rows * n0), r1((size_t)rows * n1), g1((size_t)rows * n1);
 		std::vector<float> gf((size_t)rows * n0);
@@ -1840,8 +1868,8 @@ static void TestTp4Batch16AndSkip(uint32_t *rng)
 	TEST_CHECK(cudaMemcpy(dws0, hws0.data(), hws0.size(), cudaMemcpyHostToDevice));
 	TEST_CHECK(cudaMemcpy(dw1, hw1.data(), hw1.size(), cudaMemcpyHostToDevice));
 	TEST_CHECK(cudaMemcpy(dws1, hws1.data(), hws1.size(), cudaMemcpyHostToDevice));
-	D41MxGemmSmallKernel<16u, 32u, 1u, 2u, 4u, false><<<dim3(n0 / 32u, 1u), 64u>>>(da0, das0, dw0, dws0, dr, n0, 0, 0, 0, 0u, rows, k0, stride, 0u);
-	D41MxGemmSmallKernel<16u, 32u, 1u, 2u, 4u, false><<<dim3(n1 / 32u, 1u), 64u>>>(da1, das1, dw1, dws1, dr, n1, 0, 0, 0, 0u, rows, k1, stride, n0);
+	D41MxGemmSmallLaunch<16u, 32u, 1u, 2u, 4u, false>(dim3(n0 / 32u, 1u), 64u, (SparkGpuStream)0, da0, das0, dw0, dws0, dr, n0, 0, 0, 0, 0u, rows, k0, stride, 0u);
+	D41MxGemmSmallLaunch<16u, 32u, 1u, 2u, 4u, false>(dim3(n1 / 32u, 1u), 64u, (SparkGpuStream)0, da1, das1, dw1, dws1, dr, n1, 0, 0, 0, 0u, rows, k1, stride, n0);
 	D41MxBatchDesc desc;
 	memset(&desc, 0, sizeof(desc));
 	desc.act[0] = da0; desc.act_scale[0] = das0; desc.w[0] = dw0; desc.ws[0] = dws0; desc.out[0] = dg;
@@ -1849,7 +1877,7 @@ static void TestTp4Batch16AndSkip(uint32_t *rng)
 	desc.act[1] = da1; desc.act_scale[1] = das1; desc.w[1] = dw1; desc.ws[1] = dws1; desc.out[1] = dg;
 	desc.in_dim[1] = k1; desc.out_dim[1] = n1; desc.out_stride[1] = stride; desc.out_col[1] = n0; desc.tile_end[1] = (n0 + n1) / 16u;
 	desc.tile_end[2] = desc.tile_end[1]; desc.tile_end[3] = desc.tile_end[1];
-	D41MxGemmBatch16Kernel<4u, 16u><<<dim3(desc.tile_end[1], 1u, 1u), 128u>>>(desc, rows);
+	D41MxGemmBatch16Launch<4u, 16u>(dim3(desc.tile_end[1], 1u, 1u), 128u, (SparkGpuStream)0, desc, rows);
 	uint16_t *dg8 = 0;
 	TEST_CHECK(cudaMalloc(&dg8, (size_t)rows * stride * 2u));
 	D41MxBatchDesc desc8 = desc;
@@ -1857,7 +1885,7 @@ static void TestTp4Batch16AndSkip(uint32_t *rng)
 	desc8.tile_end[0] = n0 / 8u;
 	desc8.tile_end[1] = (n0 + n1) / 8u;
 	desc8.tile_end[2] = desc8.tile_end[1]; desc8.tile_end[3] = desc8.tile_end[1];
-	D41MxGemmBatch16Kernel<4u, 8u><<<dim3(desc8.tile_end[1], 1u, 1u), 128u>>>(desc8, rows);
+	D41MxGemmBatch16Launch<4u, 8u>(dim3(desc8.tile_end[1], 1u, 1u), 128u, (SparkGpuStream)0, desc8, rows);
 	TEST_CHECK(cudaDeviceSynchronize());
 	std::vector<uint16_t> vr((size_t)rows * stride), vg((size_t)rows * stride), vg8((size_t)rows * stride);
 	TEST_CHECK(cudaMemcpy(vr.data(), dr, vr.size() * 2u, cudaMemcpyDeviceToHost));
@@ -1885,14 +1913,14 @@ static void TestTp4Batch16AndSkip(uint32_t *rng)
 	TEST_CHECK(cudaMemcpy(dseq, hseq, 32u, cudaMemcpyHostToDevice));
 	TEST_CHECK(cudaMemcpy(dlen, hlen_lo, 32u, cudaMemcpyHostToDevice));
 	TEST_CHECK(cudaMemset(dout1, 0x5a, (size_t)rows * n1 * 2u));
-	D41MxGemmSmallKernel<16u, 32u, 1u, 2u, 4u, false><<<dim3(n0 / 32u + n1 / 32u, 1u), 64u>>>(da0, das0, dw0, dws0, dout0, n0, dw0, dws0, dout1, n1,
+	D41MxGemmSmallLaunch<16u, 32u, 1u, 2u, 4u, false>(dim3(n0 / 32u + n1 / 32u, 1u), 64u, (SparkGpuStream)0, da0, das0, dw0, dws0, dout0, n0, dw0, dws0, dout1, n1,
 		rows, k0, 0u, 0u, dseq, dlen, (const uint32_t *)0, 2048u);
 	TEST_CHECK(cudaDeviceSynchronize());
 	std::vector<uint16_t> sk((size_t)rows * n1);
 	TEST_CHECK(cudaMemcpy(sk.data(), dout1, sk.size() * 2u, cudaMemcpyDeviceToHost));
 	for ( auto v : sk ) if ( v != 0x5a5au ) { fprintf(stderr, "MISMATCH idx_skip did not skip\n"); exit(1); }
 	TEST_CHECK(cudaMemcpy(dlen, hlen_hi, 32u, cudaMemcpyHostToDevice));
-	D41MxGemmSmallKernel<16u, 32u, 1u, 2u, 4u, false><<<dim3(n0 / 32u + n1 / 32u, 1u), 64u>>>(da0, das0, dw0, dws0, dout0, n0, dw0, dws0, dout1, n1,
+	D41MxGemmSmallLaunch<16u, 32u, 1u, 2u, 4u, false>(dim3(n0 / 32u + n1 / 32u, 1u), 64u, (SparkGpuStream)0, da0, das0, dw0, dws0, dout0, n0, dw0, dws0, dout1, n1,
 		rows, k0, 0u, 0u, dseq, dlen, (const uint32_t *)0, 2048u);
 	TEST_CHECK(cudaDeviceSynchronize());
 	TEST_CHECK(cudaMemcpy(sk.data(), dout1, sk.size() * 2u, cudaMemcpyDeviceToHost));
@@ -1905,12 +1933,12 @@ static void TestTp4Batch16AndSkip(uint32_t *rng)
 	dsk.skip_seq = dseq; dsk.skip_len = dlen; dsk.skip_bound = 0; dsk.skip_max = 2048u; dsk.skip_grp = 1u;
 	TEST_CHECK(cudaMemcpy(dlen, hlen_lo, 32u, cudaMemcpyHostToDevice));
 	TEST_CHECK(cudaMemset(dout1, 0x5a, (size_t)rows * n1 * 2u));
-	D41MxGemmBatch16Kernel<4u, 16u><<<dim3(dsk.tile_end[1], 1u, 1u), 128u>>>(dsk, rows);
+	D41MxGemmBatch16Launch<4u, 16u>(dim3(dsk.tile_end[1], 1u, 1u), 128u, (SparkGpuStream)0, dsk, rows);
 	TEST_CHECK(cudaDeviceSynchronize());
 	TEST_CHECK(cudaMemcpy(sk.data(), dout1, sk.size() * 2u, cudaMemcpyDeviceToHost));
 	for ( auto v : sk ) if ( v != 0x5a5au ) { fprintf(stderr, "MISMATCH Batch16 skip did not skip\n"); exit(1); }
 	TEST_CHECK(cudaMemcpy(dlen, hlen_hi, 32u, cudaMemcpyHostToDevice));
-	D41MxGemmBatch16Kernel<4u, 16u><<<dim3(dsk.tile_end[1], 1u, 1u), 128u>>>(dsk, rows);
+	D41MxGemmBatch16Launch<4u, 16u>(dim3(dsk.tile_end[1], 1u, 1u), 128u, (SparkGpuStream)0, dsk, rows);
 	TEST_CHECK(cudaDeviceSynchronize());
 	TEST_CHECK(cudaMemcpy(sk.data(), dout1, sk.size() * 2u, cudaMemcpyDeviceToHost));
 	changed = 0u;
@@ -1966,9 +1994,9 @@ static void TestTp4W2DirectParity(uint32_t *rng)
 			exit(1);
 		D41CompactActiveExpertsLaunch<384u>(1u, 256u, (SparkGpuStream)0, doff, dact_e);
 		if ( routes <= 32u )
-			D41CellMxW2DirectKernel<1u, 3u, 384u, 576u, 2304u, 1280u><<<routes * (out_dim / 128u), 256u>>>(dw, drecv, dg, doff, dact_e, routes, rstride);
+			D41CellMxW2DirectLaunch<1u, 3u, 384u, 576u, 2304u, 1280u>(routes * (out_dim / 128u), 256u, (SparkGpuStream)0, dw, drecv, dg, doff, dact_e, routes, rstride);
 		else
-			D41CellMxW2DirectKernel<2u, 2u, 384u, 576u, 2304u, 1280u><<<routes * (out_dim / 128u), 256u>>>(dw, drecv, dg, doff, dact_e, routes, rstride);
+			D41CellMxW2DirectLaunch<2u, 2u, 384u, 576u, 2304u, 1280u>(routes * (out_dim / 128u), 256u, (SparkGpuStream)0, dw, drecv, dg, doff, dact_e, routes, rstride);
 		TEST_CHECK(cudaDeviceSynchronize());
 		std::vector<uint16_t> vr((size_t)routes * out_dim), vg((size_t)routes * out_dim);
 		TEST_CHECK(cudaMemcpy(vr.data(), dr, vr.size() * 2u, cudaMemcpyDeviceToHost));
@@ -2027,9 +2055,9 @@ static void TestTp4W13DirectParity(uint32_t *rng)
 			exit(1);
 		D41CompactActiveExpertsLaunch<384u>(1u, 256u, (SparkGpuStream)0, doff, dact_e);
 		if ( routes <= 48u )
-			D41CellMxW13DirectKernel<1u, 3u, 384u, 5120u, 1152u><<<routes * (out_dim / 128u), 256u>>>(dw, da, das, dg, doff, dsrc, dact_e, routes);
+			D41CellMxW13DirectLaunch<1u, 3u, 384u, 5120u, 1152u>(routes * (out_dim / 128u), 256u, (SparkGpuStream)0, dw, da, das, dg, doff, dsrc, dact_e, routes);
 		else
-			D41CellMxW13DirectKernel<2u, 2u, 384u, 5120u, 1152u><<<routes * (out_dim / 128u), 256u>>>(dw, da, das, dg, doff, dsrc, dact_e, routes);
+			D41CellMxW13DirectLaunch<2u, 2u, 384u, 5120u, 1152u>(routes * (out_dim / 128u), 256u, (SparkGpuStream)0, dw, da, das, dg, doff, dsrc, dact_e, routes);
 		TEST_CHECK(cudaDeviceSynchronize());
 		std::vector<uint16_t> vr((size_t)routes * out_dim), vg((size_t)routes * out_dim);
 		TEST_CHECK(cudaMemcpy(vr.data(), dr, vr.size() * 2u, cudaMemcpyDeviceToHost));

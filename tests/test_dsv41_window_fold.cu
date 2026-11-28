@@ -160,7 +160,7 @@ static uint32_t RunCase(const Case &c, uint32_t perturb)
 		D41WindowFoldWholeLaunch(dim3(c.rows, c.heads), D41K_THREADS, (SparkGpuStream)0, candidate_d, c.heads, query_d, wave_d, ring_d, positions_d, lanes_d,
 			ordinals_d, begin_d, indices_d, slot_d, c.ring_stride, WINDOW, scale);
 	else if ( c.whole == 3u )
-		D41WindowFoldClusterKernel<<<dim3(D41K_WINDOW_PARTS, c.heads, c.rows), D41K_THREADS>>>(candidate_d, c.heads, query_d, wave_d, ring_d, positions_d,
+		D41WindowFoldClusterLaunch(dim3(D41K_WINDOW_PARTS, c.heads, c.rows), D41K_THREADS, (SparkGpuStream)0, candidate_d, c.heads, query_d, wave_d, ring_d, positions_d,
 			lanes_d, ordinals_d, begin_d, indices_d, slot_d, c.ring_stride, WINDOW, scale);
 	else
 		D41WindowFoldLaunch(dim3(c.rows, c.heads), D41K_THREADS, (SparkGpuStream)0, candidate_d, destination_stride, c.heads_per_destination, query_d,
@@ -477,7 +477,7 @@ static uint32_t RunTreeNgramCase(uint32_t anchor)
 	std::vector<uint32_t> slot_v = { 0u };
 	uint32_t *slot_d = Device(slot_v);
 	int64_t *tree_ids_d = Scratch<int64_t>((size_t)tree.rows * cols);
-	D41TreeNgramHashKernel<<<1, 64>>>(tok_d, map_d, pos_d, par_d, slot_d, hist_d, 4u, mult_d, prime_d, off_d, tree_ids_d, tree.rows, orders, heads, pad);
+	D41TreeNgramHashLaunch(1, 64, (SparkGpuStream)0, tok_d, map_d, pos_d, par_d, slot_d, hist_d, 4u, mult_d, prime_d, off_d, tree_ids_d, tree.rows, orders, heads, pad);
 	CUDA(cudaDeviceSynchronize());
 	std::vector<int64_t> tree_ids((size_t)tree.rows * cols);
 	CUDA(cudaMemcpy(tree_ids.data(), tree_ids_d, tree_ids.size() * sizeof(int64_t), cudaMemcpyDeviceToHost));
@@ -912,7 +912,7 @@ static uint32_t RunTreeGraphCase(void)
 		if ( is_tree )
 		{
 			D41CompressedTreeMapLaunch(1, 256, stream, fork_d, off_d, cfork_d, coff_d, ROWS, 2u);
-			D41TreeNgramHashKernel<<<1, 64, 0, stream>>>(tok_d, (const int32_t *)0, pos_d, par_d, seq0_d, hist_d, 4u, mult_d, primes_d, offs_d, ids_d, ROWS, ORDERS, EHEADS, 7);
+			D41TreeNgramHashLaunch(1, 64, stream, tok_d, (const int32_t *)0, pos_d, par_d, seq0_d, hist_d, 4u, mult_d, primes_d, offs_d, ids_d, ROWS, ORDERS, EHEADS, 7);
 		}
 		else
 			LmNgramHashKernel<<<1, 64, 0, stream>>>(tok_d, (const int32_t *)0, pos_d, lane_d, ord_d, beg_d, idx_d, seq0_d, hist_d, 4u, mult_d, primes_d, offs_d, ids_d, ROWS, ORDERS, EHEADS, 7, -1, 0u);

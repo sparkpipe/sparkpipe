@@ -185,7 +185,9 @@ def _lower_kernel(kdef, name, env, macros):
             params.append({"name": p["name"], "type": "blob", "is_ptr": False, "blob_bytes": int(eval_meta_expr(p["blob_bytes"], env)), "blob_align": int(eval_meta_expr(p["blob_align"], env))})
         else:
             params.append({"name": p["name"], "type": p["type"], "is_ptr": p["is_ptr"]})
-    return {"name": name, "block": int(eval_meta_expr(kdef["block"], env)), "regs": int(eval_meta_expr(kdef["regs"], env)), "params": params, "body": Expander(macros, env).expand_stmts(kdef["body"], {})}
+    cl = kdef.get("attrs", {}).get("cluster")
+    cluster_dims = tuple(int(x) for x in cl) if isinstance(cl, list) and len(cl) == 3 else None
+    return {"name": name, "block": int(eval_meta_expr(kdef["block"], env)), "regs": int(eval_meta_expr(kdef["regs"], env)), "params": params, "body": Expander(macros, env).expand_stmts(kdef["body"], {}), "cluster": cluster_dims}
 
 
 def lower_unit(unit, only_set=None, renames=None, allow_unused_lib=False):

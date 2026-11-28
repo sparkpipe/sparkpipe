@@ -339,6 +339,60 @@ def verify_new_builtins():
         )
         assert res.returncode == 0, f"atomg_smoke failed: {res.stderr}"
 
+    src4 = """@pdl
+@cluster(8, 1, 1)
+kernel[32, 32] cluster_smoke(global f32* out) {
+    shared f32 s[16];
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 rk = ctaid_x();
+    if (tid < 16) { sts32(s, tid, u32_to_f32(rk)); }
+    barrier();
+    cluster_sync();
+    reg f32 v = cluster_lds32(s, (rk + 1) & 7, tid & 15);
+    cluster_sync();
+    stg32(ptr_add(out, rk * 32 + tid, 4), f32_as_u32(v));
+    preexit();
+}
+@pdl
+kernel[32, 64] mx_smoke(global u32* inp, global f32* out) {
+    shared u32 sm[256];
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 sb = smem_base(sm);
+    ldgsts32(sb + tid * 4, ptr_add(inp, tid, 4));
+    ldgdepbar();
+    depbar_le(0);
+    barrier();
+    reg u32x4 a = ldsm_x4(sb);
+    reg u32x2 b = ldsm_x2(sb);
+    reg u32 s8 = lds8_addr(sb + tid);
+    reg u32 s32 = lds32_addr(sb + (tid << 2));
+    reg u32 pm = prmt_i(s32, s8, 0x5410);
+    reg f32x4 d = qmma_mxf8_e4m3(a, b, 0, s32, s32, 0, 0);
+    d = qmma_mxf8_e4m3(a, b, d, s32, s32, 2, 3);
+    d = qmma_mxf8_e2m1(a, b, d, s32, s32);
+    d = omma_mxf4(a, b, d, s32, s32);
+    if (tid == 0) { stg32(out, f32_as_u32(d[0] + u32_to_f32(pm & 1))); }
+    preexit();
+}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        skl_path = pathlib.Path(tmp) / "mxcl.skl"
+        cubin_path = pathlib.Path(tmp) / "mxcl.cubin"
+        manifest_path = pathlib.Path(tmp) / "mxcl.manifest"
+        skl_path.write_text(src4, encoding="utf-8")
+        res = subprocess.run(
+            [sys.executable, str(SKLC), "--arch", "sm121", str(skl_path), "-o", str(cubin_path), "--manifest", str(manifest_path)],
+            capture_output=True, text=True, check=False,
+        )
+        assert res.returncode == 0, f"mxcl_smoke failed: {res.stderr}"
+        blob = cubin_path.read_bytes()
+        assert struct.pack("<BBH", 1, 0x3E, 0) in blob, "expected EIATTR_EXPLICIT_CLUSTER in cluster cubin"
+        assert struct.pack("<BBHIII", 4, 0x3D, 12, 8, 1, 1) in blob, "expected EIATTR_CTA_PER_CLUSTER(8,1,1)"
+        mtxt = manifest_path.read_text(encoding="utf-8")
+        assert "bound cluster_smoke explicitcluster" in mtxt and "bound cluster_smoke reqnctapercluster 8 1 1" in mtxt, mtxt
+
 
 def verify_rename_and_only():
     with tempfile.TemporaryDirectory() as tmp:
