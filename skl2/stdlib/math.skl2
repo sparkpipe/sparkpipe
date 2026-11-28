@@ -1020,3 +1020,266 @@ macro prior_kv_sharded_pos(b0, rank, degree, grain, idx, out_pos) {
     reg u32 ig_ = 0; reg u32 ir_ = 0; u32_divmod(idx, grain, ig_, ir_);
     out_pos = (b0 + dr_ + ig_ * degree) * grain + ir_;
 }
+
+@export
+macro log_exact_f32(x, out_l) {
+    reg u32 xb_ = f32_as_u32(x);
+    reg u32 eb_ = (xb_ >> 23) & 0xFF;
+    reg f32 m_ = u32_as_f32((xb_ & 0x007FFFFF) | 0x3F800000);
+    if (m_ > 1.4142135623730951f) { m_ = m_ * 0.5f; eb_ = eb_ + 1; }
+    reg f32 ef_ = u32_to_f32(eb_) - 127.0f;
+    reg f32 inv_mp_ = 0.0f; rcp_nr1_f32(m_ + 1.0f, inv_mp_);
+    reg f32 z_ = (m_ - 1.0f) * inv_mp_;
+    reg f32 z2_ = z_ * z_;
+    reg f32 p_ = fma(0.1428571492433548f, z2_, 0.20000000298023224f);
+    p_ = fma(p_, z2_, 0.3333333432674408f);
+    p_ = fma(p_, z2_, 1.0f);
+    out_l = fma(ef_, 0.6931471805599453f, (z_ + z_) * p_);
+}
+
+@export
+macro log1p_exact_f32(x, out_l) {
+    reg f32 y_ = 1.0f + x;
+    if (y_ == 1.0f) {
+        out_l = x;
+    } else {
+        reg f32 ly_ = 0.0f; log_exact_f32(y_, ly_);
+        reg f32 d_ = y_ - 1.0f;
+        reg f32 inv_d_ = 0.0f; rcp_nr1_f32(d_, inv_d_);
+        reg f32 q_ = 0.0f; div_nr1_f32(x, d_, inv_d_, q_);
+        out_l = ly_ * q_;
+    }
+}
+
+@export
+macro logaddexp_f32(a, b, out_v) {
+    reg f32 hi_ = maxf(a, b);
+    reg f32 lo_ = minf(a, b);
+    if (hi_ == u32_as_f32(0xFF800000)) {
+        out_v = hi_;
+    } else {
+        reg f32 ex_ = 0.0f; exp_exact_f32(lo_ - hi_, ex_);
+        reg f32 lp_ = 0.0f; log1p_exact_f32(ex_, lp_);
+        out_v = hi_ + lp_;
+    }
+}
+
+@export
+macro u64_mul(a, b, out_p) {
+    reg u32 al_ = u64_lo(a); reg u32 ah_ = u64_hi(a);
+    reg u32 bl_ = u64_lo(b); reg u32 bh_ = u64_hi(b);
+    reg u64 p0_ = mul_wide_u32(al_, bl_);
+    out_p = u64_pack(u64_lo(p0_), u64_hi(p0_) + al_ * bh_ + ah_ * bl_);
+}
+
+@export
+macro splitmix64_step(val, out_h) {
+    reg u64 z_ = val + 0x9E3779B97F4A7C15;
+    reg u64 t_ = z_ ^ (z_ >> 30);
+    u64_mul(t_, 0xBF58476D1CE4E5B9, z_);
+    t_ = z_ ^ (z_ >> 27);
+    u64_mul(t_, 0x94D049BB133111EB, z_);
+    out_h = z_ ^ (z_ >> 31);
+}
+
+@export
+macro gumbel_noise_f32(seed, pos, tok, out_g) {
+    reg u64 h0_ = 0;
+    splitmix64_step(u64_pack(tok, pos), h0_);
+    reg u64 bits_ = 0;
+    splitmix64_step(seed ^ h0_, bits_);
+    reg f32 u_ = (u32_to_f32(u64_hi(bits_) >> 8) + 0.5f) * 5.9604644775390625e-8f;
+    reg f32 lu_ = 0.0f; log_exact_f32(u_, lu_);
+    reg f32 llu_ = 0.0f; log_exact_f32(0.0f - lu_, llu_);
+    out_g = 0.0f - llu_;
+}
+
+@export
+macro bf16_key16(raw16, out_k) {
+    reg u32 mask_ = ((raw16 & 0x8000) != 0) ? 0xFFFF : 0x8000;
+    out_k = (raw16 & 0xFFFF) ^ mask_;
+}
+
+@export
+macro draft_sample_key(val_f, slot, out_key) {
+    reg u32 ord_ = 0;
+    route_f32_sort_key(val_f, ord_);
+    out_key = u64_pack(0xFFFFFFFF - slot, ord_);
+}
+
+@export
+macro draft_key_f32(key, out_f) {
+    reg u32 ord_ = u64_hi(key);
+    reg u32 m_ = ((ord_ & 0x80000000) != 0) ? 0x80000000 : 0xFFFFFFFF;
+    out_f = u32_as_f32(ord_ ^ m_);
+}
+
+@export
+macro draft_top2_insert(cand, first, second) {
+    if (cand > first) {
+        second = first;
+        first = cand;
+    } else if (cand > second && cand != first) {
+        second = cand;
+    }
+}
+
+@export
+macro subwarp_max_u64(LANES, val) {
+    if constexpr (LANES == 32) { reg u64 o16_ = shfl_xor_u64(val, 16); val = (o16_ > val) ? o16_ : val; }
+    reg u64 o8_ = shfl_xor_u64(val, 8); val = (o8_ > val) ? o8_ : val;
+    reg u64 o4_ = shfl_xor_u64(val, 4); val = (o4_ > val) ? o4_ : val;
+    reg u64 o2_ = shfl_xor_u64(val, 2); val = (o2_ > val) ? o2_ : val;
+    reg u64 o1_ = shfl_xor_u64(val, 1); val = (o1_ > val) ? o1_ : val;
+}
+
+@export
+macro subwarp16_max_f32(val) {
+    val = maxf(val, shfl_xor(val, 8));
+    val = maxf(val, shfl_xor(val, 4));
+    val = maxf(val, shfl_xor(val, 2));
+    val = maxf(val, shfl_xor(val, 1));
+}
+
+@export
+macro subwarp16_sum_f32(val) {
+    val = val + shfl_xor(val, 8);
+    val = val + shfl_xor(val, 4);
+    val = val + shfl_xor(val, 2);
+    val = val + shfl_xor(val, 1);
+}
+
+@export
+macro draft_rot_sincos(pos, inv_f, gain, USE_GAIN, out_cs, out_sn) {
+    reg f32 sn_ = 0.0f; reg f32 cs_ = 0.0f;
+    sincos_exact_f32(u32_to_f32(pos) * inv_f, sn_, cs_);
+    if constexpr (USE_GAIN == 1) {
+        out_cs = cs_ * gain;
+        out_sn = sn_ * gain;
+    } else {
+        out_cs = cs_;
+        out_sn = sn_;
+    }
+}
+
+@export
+macro draft_paged_key_row(pages, layer_head_off, run_first, run_pos, runs, index, end, page_pos, row_stride, out_ptr, out_ok) {
+    out_ptr = 0;
+    out_ok = 0;
+    if (index < end) {
+        reg u32 lo_ = 0; reg u32 hi_ = runs;
+        while (hi_ - lo_ > 1) {
+            reg u32 mid_ = (lo_ + hi_) >> 1;
+            if (ldg32_persist(ptr_add(run_first, mid_, 4)) <= index) { lo_ = mid_; } else { hi_ = mid_; }
+        }
+        reg u32 pos_ = ldg32_persist(ptr_add(run_pos, lo_, 4)) + (index - ldg32_persist(ptr_add(run_first, lo_, 4)));
+        reg u32 pg_ = 0; reg u32 slot_ = 0;
+        u32_divmod(pos_, page_pos, pg_, slot_);
+        reg u64 pg_ptr_ = ldg64_u64(ptr_add(pages, pg_, 8));
+        out_ptr = ptr_add(pg_ptr_, layer_head_off + u32_to_u64(slot_ * row_stride), 2);
+        out_ok = 1;
+    }
+}
+
+@export
+macro draft_softmax_merge(top, sum, o_top, o_sum) {
+    if (o_top != u32_as_f32(0xFF800000)) {
+        if (top == u32_as_f32(0xFF800000)) {
+            top = o_top; sum = o_sum;
+        } else if (o_top <= top) {
+            reg f32 ex_ = 0.0f; exp_exact_f32(o_top - top, ex_);
+            sum = fma(o_sum, ex_, sum);
+        } else {
+            reg f32 ex_ = 0.0f; exp_exact_f32(top - o_top, ex_);
+            sum = fma(sum, ex_, o_sum);
+            top = o_top;
+        }
+    }
+}
+
+@export
+macro draft_map_token(d2t, vocab, draft_id, out_tok) {
+    if ((d2t[0] | d2t[1]) != 0) {
+        reg u64 delta_ = ldg64_u64(ptr_add(d2t, draft_id, 8));
+        reg u64 mapped_ = u32_to_u64(draft_id) + delta_;
+        if ((u64_hi(mapped_) == 0) && (u64_lo(mapped_) < vocab)) {
+            out_tok = u64_lo(mapped_);
+        } else {
+            out_tok = 0;
+        }
+    } else {
+        out_tok = draft_id;
+    }
+}
+
+@export
+macro block_reduce_sum_1024(val, s_red, wid, lane, out_sum) {
+    warp_sum_down(val);
+    if (lane == 0) { sts32(s_red, wid, val); }
+    barrier();
+    if (wid == 0) {
+        reg f32 b_ = lds32(s_red, lane);
+        warp_sum_down(b_);
+        if (lane == 0) { sts32(s_red, 0, b_); }
+    }
+    barrier();
+    out_sum = lds32(s_red, 0);
+}
+
+@export
+macro block_reduce_sum_small(WARPS, val, s_red, wid, lane, out_sum) {
+    reg f32 ws_ = warp_sum(val);
+    if (lane == 0) { sts32(s_red, wid, ws_); }
+    barrier();
+    reg f32 acc_ = lds32(s_red, 0) + lds32(s_red, 1);
+    if constexpr (WARPS == 4) { acc_ = acc_ + lds32(s_red, 2) + lds32(s_red, 3); }
+    out_sum = acc_;
+}
+
+@export
+macro draft_subwarp16_rank_prob(val, lane, out_rank, out_pnorm, out_before) {
+    reg u32 rank_ = 0;
+    for (reg u32 o_ = 0; o_ < 16; o_ += 1) {
+        reg f32 ov_ = shfl_idx(val, o_);
+        if (ov_ > val) { rank_ = rank_ + 1; }
+        else if (ov_ == val && o_ < lane) { rank_ = rank_ + 1; }
+    }
+    reg f32 top_ = val; subwarp16_max_f32(top_);
+    reg f32 prob_ = 0.0f; exp_exact_f32(val - top_, prob_);
+    reg f32 sum_ = prob_; subwarp16_sum_f32(sum_);
+    reg f32 inv_s_ = 0.0f; rcp_nr1_f32(sum_, inv_s_);
+    div_nr1_f32(prob_, sum_, inv_s_, out_pnorm);
+    reg f32 before_ = 0.0f;
+    for (reg u32 o_ = 0; o_ < 16; o_ += 1) {
+        reg f32 op_ = shfl_idx(out_pnorm, o_);
+        reg f32 ov_ = shfl_idx(val, o_);
+        if (ov_ > val) { before_ = before_ + op_; }
+        else if (ov_ == val && o_ < lane) { before_ = before_ + op_; }
+    }
+    out_rank = rank_; out_before = before_;
+}
+
+@export
+macro draft_subwarp16_sample(val, cand, lane, seed, pos, nucleus, top_k, out_choice, out_runner, out_rprob) {
+    reg u32 rank_ = 0; reg f32 pnorm_ = 0.0f; reg f32 before_ = 0.0f;
+    draft_subwarp16_rank_prob(val, lane, rank_, pnorm_, before_);
+    reg u32 keep_ = (rank_ == 0) ? 1 : 0;
+    reg u32 nuc_ok_ = (nucleus <= 0.0f) ? 1 : ((before_ < nucleus) ? 1 : 0);
+    reg u32 tk_ok_ = (top_k == 0) ? 1 : ((rank_ < top_k) ? 1 : 0);
+    if ((nuc_ok_ & tk_ok_) != 0) { keep_ = 1; }
+    reg u64 key_ = 0;
+    if (keep_ != 0) {
+        reg f32 gn_ = 0.0f; gumbel_noise_f32(seed, pos, cand, gn_);
+        draft_sample_key(val + gn_, rank_, key_);
+    }
+    subwarp_max_u64(16, key_);
+    reg u32 win_rank_ = 0xFFFFFFFF - u64_lo(key_);
+    reg u32 run_rank_ = (win_rank_ == 0) ? 1 : 0;
+    out_choice = 0; out_runner = 0; out_rprob = 0.0f;
+    for (reg u32 o_ = 0; o_ < 16; o_ += 1) {
+        reg u32 or_ = shfl_idx(rank_, o_);
+        reg f32 op_ = shfl_idx(pnorm_, o_);
+        if (or_ == win_rank_) { out_choice = o_; }
+        if (or_ == run_rank_) { out_runner = o_; out_rprob = op_; }
+    }
+}

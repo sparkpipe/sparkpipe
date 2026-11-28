@@ -11,10 +11,8 @@
 #include "sparkpipe/spark_weightd.h"
 #include "sparkpipe/spark_weightd_lazy_pack.h"
 #include "inference/kernels/dense_rows.cuh"
-#include "inference/kernels/drafter_blackwell.cuh"
-#include "inference/kernels/kernel_math.cuh"
-#include "inference/kernels/norm.cuh"
 #include "runtime/launch.h"
+#include "skl2_drafters_embedded.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -23,6 +21,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <type_traits>
+
+#define SPARK_DRAFTER_GRAPH_SLOTS 16u
+#define SPARK_DRAFTER_TOPK_CHUNKS 16u
+#define SPARK_DRAFTER_TOPK_BUCKETS 2048u
+#define SPARK_DRAFTER_TOPK_LSB 32u
+#define SPARK_DRAFTER_TOPK_THREADS 256u
+#define SPARK_DRAFTER_TOPK_WARPS (SPARK_DRAFTER_TOPK_THREADS / 32u)
 
 #define DSPARK_PACK_MAGIC 0x4B505244u
 #define DSPARK_PACK_VERSION 1u
@@ -35,6 +40,180 @@
 #define DSPARK_PICK_THREADS 1024u
 
 #define DSPARK_DEVICE(field, count) (SparkGpuMalloc((void **)&(field), (size_t)(count) * sizeof(*(field))) == SPARK_GPU_SUCCESS)
+
+struct DraftersSkl2BundleTag {};
+
+template<typename... Args>
+static inline SparkGpuError DraftersSkl2Launch(uint32_t id, dim3 grid, dim3 block, size_t shared, SparkGpuStream stream, Args... args)
+{
+	return LmLaunchEmbedded<DraftersSkl2BundleTag>(kDraftersSkl2Cubin, sizeof(kDraftersSkl2Cubin), (const char *)kDraftersSkl2Manifest,
+		sizeof(kDraftersSkl2Manifest) - 1u, kDraftersSkl2Names, (uint32_t)DRAFTERSSKL2_COUNT, id, grid, block, shared, stream, args...);
+}
+
+template<typename T, typename StructT>
+static inline const T *DsparkFieldPtr(const StructT *base, size_t offset)
+{
+	return (const T *)((const uint8_t *)base + offset);
+}
+
+template<typename T, typename StructT>
+static inline T *DsparkFieldMutPtr(StructT *base, size_t offset)
+{
+	return (T *)((uint8_t *)base + offset);
+}
+
+typedef struct SparkDrafterGraphSlot
+{
+	uint64_t key;
+	uint64_t last_used;
+	SparkGpuGraphExec exec;
+	uint32_t valid;
+	uint32_t warmed;
+} SparkDrafterGraphSlot;
+
+typedef struct SparkDrafterGraphCache
+{
+	uint64_t clock;
+	uint32_t disabled;
+	uint32_t reserved;
+	SparkDrafterGraphSlot slots[SPARK_DRAFTER_GRAPH_SLOTS];
+} SparkDrafterGraphCache;
+
+static inline void SparkDrafterGraphCacheDestroy(SparkDrafterGraphCache *cache)
+{
+	if ( cache == 0 )
+		return;
+	for ( uint32_t index = 0u; index < SPARK_DRAFTER_GRAPH_SLOTS; index++ )
+	{
+		if ( cache->slots[index].valid != 0u && cache->slots[index].exec != 0 )
+			(void)SparkGpuGraphExecDestroy(cache->slots[index].exec);
+		memset(&cache->slots[index], 0, sizeof(cache->slots[index]));
+	}
+}
+
+template<class ReplayFn>
+static inline SparkStatus SparkDrafterGraphRun(SparkDrafterGraphCache *cache, SparkGpuStream stream, uint64_t key, ReplayFn &&replay)
+{
+	if ( cache == 0 || cache->disabled != 0u )
+		return replay();
+	SparkDrafterGraphSlot *slot = 0;
+	for ( uint32_t index = 0u; index < SPARK_DRAFTER_GRAPH_SLOTS; index++ )
+	{
+		if ( (cache->slots[index].valid != 0u || cache->slots[index].warmed != 0u) && cache->slots[index].key == key )
+		{
+			slot = &cache->slots[index];
+			break;
+		}
+	}
+	if ( slot != 0 && slot->valid != 0u )
+	{
+		slot->last_used = ++cache->clock;
+		return SparkGpuGraphLaunch(slot->exec, stream) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	}
+	if ( slot == 0 )
+	{
+		for ( uint32_t index = 0u; index < SPARK_DRAFTER_GRAPH_SLOTS; index++ )
+			if ( cache->slots[index].valid == 0u && cache->slots[index].warmed == 0u )
+			{
+				slot = &cache->slots[index];
+				break;
+			}
+		if ( slot == 0 )
+		{
+			slot = &cache->slots[0];
+			for ( uint32_t index = 1u; index < SPARK_DRAFTER_GRAPH_SLOTS; index++ )
+				if ( cache->slots[index].last_used < slot->last_used )
+					slot = &cache->slots[index];
+			if ( slot->valid != 0u && slot->exec != 0 )
+				(void)SparkGpuGraphExecDestroy(slot->exec);
+			memset(slot, 0, sizeof(*slot));
+		}
+		slot->key = key;
+		slot->warmed = 1u;
+		slot->last_used = ++cache->clock;
+		return replay();
+	}
+	slot->last_used = ++cache->clock;
+	if ( SparkGpuStreamBeginCapture(stream, SPARK_GPU_CAPTURE_MODE_THREAD_LOCAL) != SPARK_GPU_SUCCESS )
+	{
+		cache->disabled = 1u;
+		return replay();
+	}
+	SparkStatus status = replay();
+	SparkGpuGraph graph = 0;
+	if ( SparkGpuStreamEndCapture(stream, &graph) != SPARK_GPU_SUCCESS || status != SPARK_STATUS_OK || graph == 0 )
+	{
+		if ( graph != 0 )
+			(void)SparkGpuGraphDestroy(graph);
+		cache->disabled = 1u;
+		return replay();
+	}
+	SparkGpuGraphExec exec = 0;
+	if ( SparkGpuGraphInstantiate(&exec, graph, 0ull) != SPARK_GPU_SUCCESS || exec == 0 )
+	{
+		(void)SparkGpuGraphDestroy(graph);
+		cache->disabled = 1u;
+		return replay();
+	}
+	(void)SparkGpuGraphDestroy(graph);
+	if ( SparkGpuGraphUpload(exec, stream) != SPARK_GPU_SUCCESS || SparkGpuGraphLaunch(exec, stream) != SPARK_GPU_SUCCESS )
+	{
+		(void)SparkGpuGraphExecDestroy(exec);
+		cache->disabled = 1u;
+		return replay();
+	}
+	slot->exec = exec;
+	slot->valid = 1u;
+	return SPARK_STATUS_OK;
+}
+
+typedef struct SparkDrafterTopkBf16Workspace
+{
+	uint32_t *hist;
+	uint32_t *chunk_gt;
+	uint32_t *chunk_lsb;
+	uint32_t max_rows;
+} SparkDrafterTopkBf16Workspace;
+
+static inline SparkStatus SparkDrafterTopkBf16Alloc(SparkDrafterTopkBf16Workspace *ws, uint32_t max_rows)
+{
+	memset(ws, 0, sizeof(*ws));
+	ws->max_rows = max_rows;
+	if ( SparkGpuMalloc((void **)&ws->hist, (size_t)max_rows * SPARK_DRAFTER_TOPK_BUCKETS * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&ws->chunk_gt, (size_t)max_rows * SPARK_DRAFTER_TOPK_CHUNKS * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&ws->chunk_lsb, (size_t)max_rows * SPARK_DRAFTER_TOPK_CHUNKS * SPARK_DRAFTER_TOPK_LSB * sizeof(uint32_t)) != SPARK_GPU_SUCCESS )
+		return SPARK_STATUS_CAPACITY_EXCEEDED;
+	return SPARK_STATUS_OK;
+}
+
+static inline void SparkDrafterTopkBf16Free(SparkDrafterTopkBf16Workspace *ws)
+{
+	if ( ws == 0 )
+		return;
+	(void)SparkGpuFree(ws->hist);
+	(void)SparkGpuFree(ws->chunk_gt);
+	(void)SparkGpuFree(ws->chunk_lsb);
+	memset(ws, 0, sizeof(*ws));
+}
+
+static inline SparkStatus SparkDrafterTopkBf16Launch(const uint16_t *logits, uint32_t rows, uint32_t vocab, uint32_t k,
+	const SparkDrafterTopkBf16Workspace *ws, uint32_t *out, SparkGpuStream stream)
+{
+	if ( rows == 0u || rows > ws->max_rows || k == 0u || k > vocab )
+		return SPARK_STATUS_INVALID_ARGUMENT;
+	if ( SparkGpuMemsetAsync(ws->hist, 0, (size_t)rows * SPARK_DRAFTER_TOPK_BUCKETS * sizeof(uint32_t), stream) != SPARK_GPU_SUCCESS ||
+		SparkGpuMemsetAsync(ws->chunk_lsb, 0, (size_t)rows * SPARK_DRAFTER_TOPK_CHUNKS * SPARK_DRAFTER_TOPK_LSB * sizeof(uint32_t), stream) !=
+			SPARK_GPU_SUCCESS )
+		return SPARK_STATUS_IO_ERROR;
+	if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_topk_bf16_pass1_256, dim3(SPARK_DRAFTER_TOPK_CHUNKS, rows), SPARK_DRAFTER_TOPK_THREADS, 0u, stream,
+			logits, ws->hist, (uint32_t)vocab) != SPARK_GPU_SUCCESS ||
+		DraftersSkl2Launch(DRAFTERSSKL2_draft_topk_bf16_pass2_256, dim3(SPARK_DRAFTER_TOPK_CHUNKS, rows), SPARK_DRAFTER_TOPK_THREADS, 0u, stream,
+			logits, ws->hist, ws->chunk_gt, ws->chunk_lsb, (uint32_t)vocab, (uint32_t)k) != SPARK_GPU_SUCCESS ||
+		DraftersSkl2Launch(DRAFTERSSKL2_draft_topk_bf16_pass3_256, dim3(SPARK_DRAFTER_TOPK_CHUNKS, rows), SPARK_DRAFTER_TOPK_THREADS, 0u, stream,
+			logits, ws->hist, ws->chunk_gt, ws->chunk_lsb, out, (uint32_t)vocab, (uint32_t)k) != SPARK_GPU_SUCCESS )
+		return SPARK_STATUS_INTERNAL_ERROR;
+	return SPARK_STATUS_OK;
+}
 
 enum DsparkNormMode
 {
@@ -348,444 +527,140 @@ static inline SparkStatus DsparkDrafterOpen(const SparkDrafterModuleLane *lane, 
 	return SPARK_STATUS_OK;
 }
 
-static __device__ __forceinline__ uint32_t DsparkSwizzle(uint32_t row, uint32_t chunk)
+static inline SparkStatus DsparkUploadRopeTable(float *device_inverse, uint32_t half, uint32_t dim, float theta, SparkGpuStream stream)
 {
-	return chunk ^ (row & 7u);
+	float host[64];
+	if ( half > 64u )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	for ( uint32_t pair = 0u; pair < half; pair++ )
+		host[pair] = 1.0f / powf(theta, (float)(2u * pair) / (float)dim);
+	if ( SparkGpuMemcpyAsync(device_inverse, host, (size_t)half * sizeof(float), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
+		SparkGpuStreamSynchronize(stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	return SPARK_STATUS_OK;
 }
 
-static __device__ __forceinline__ void DsparkLoadX4(uint32_t address, uint32_t r[4])
+static inline SparkStatus DsparkUploadYarnTable(float *device_inverse, uint32_t half, uint32_t dim, double base, double factor, double original,
+	double beta_fast, double beta_slow, SparkGpuStream stream)
 {
-	asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n"
-		: "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]) : "r"(address));
-}
-
-static __device__ __forceinline__ void DsparkLoadX4Trans(uint32_t address, uint32_t r[4])
-{
-	asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];\n"
-		: "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]) : "r"(address));
-}
-
-static __device__ __forceinline__ void DsparkStage16Cg(uint32_t destination, const void *source, uint32_t bytes)
-{
-	asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" :: "r"(destination), "l"(source), "r"(bytes) : "memory");
-}
-
-template<uint32_t LANES>
-static __device__ __forceinline__ void DsparkWarpSampleSubwarp(float value, uint32_t candidate, uint32_t lane, uint32_t seed, uint32_t position,
-	float nucleus, uint32_t top_k, uint32_t *choice_out, uint32_t *runner_out, float *runner_prob_out)
-{
-	const uint32_t active = (1u << LANES) - 1u;
-	float top = value, probability, sum, before = 0.0f;
-	uint32_t rank = 0u, winner_rank, runner_rank, choice = 0u, runner = 0u;
-	float runner_prob = 0.0f;
-	unsigned long long key;
-	for ( uint32_t other = 0u; other < LANES; other++ )
+	float host[64];
+	const double dimension = (double)dim;
+	double low = floor(dimension * log(original / (beta_fast * 2.0 * DSPARK_PI)) / (2.0 * log(base)));
+	double high = ceil(dimension * log(original / (beta_slow * 2.0 * DSPARK_PI)) / (2.0 * log(base)));
+	if ( half > 64u )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	low = low < 0.0 ? 0.0 : low;
+	high = high > dimension - 1.0 ? dimension - 1.0 : high;
+	if ( low == high )
+		high += 0.001;
+	for ( uint32_t pair = 0u; pair < half; pair++ )
 	{
-		const float ov = __shfl_sync(active, value, other);
-		rank += ov > value || (ov == value && other < lane) ? 1u : 0u;
-	}
-	for ( uint32_t mask = LANES / 2u; mask > 0u; mask >>= 1u )
-		top = fmaxf(top, __shfl_xor_sync(active, top, mask));
-	probability = expf(value - top);
-	sum = probability;
-	for ( uint32_t mask = LANES / 2u; mask > 0u; mask >>= 1u )
-		sum += __shfl_xor_sync(active, sum, mask);
-	probability /= sum;
-	for ( uint32_t other = 0u; other < LANES; other++ )
-	{
-		const float op = __shfl_sync(active, probability, other);
-		const float ov = __shfl_sync(active, value, other);
-		if ( ov > value || (ov == value && other < lane) )
-			before += op;
-	}
-	key = (((nucleus <= 0.0f) || (before < nucleus)) && (top_k == 0u || rank < top_k)) || rank == 0u
-		? ((unsigned long long)SparkMathSampleOrdered(value + SparkMathGumbelNoise(seed, position, candidate)) << 32u) |
-			(unsigned long long)(0xffffffffu - rank)
-		: 0ull;
-	for ( uint32_t mask = LANES / 2u; mask > 0u; mask >>= 1u )
-	{
-		const unsigned long long other = __shfl_xor_sync(active, key, mask);
-		key = other > key ? other : key;
-	}
-	winner_rank = 0xffffffffu - (uint32_t)key;
-	runner_rank = winner_rank == 0u ? 1u : 0u;
-	for ( uint32_t other = 0u; other < LANES; other++ )
-	{
-		const uint32_t other_rank = __shfl_sync(active, rank, other);
-		const float other_prob = __shfl_sync(active, probability, other);
-		if ( other_rank == winner_rank )
-			choice = other;
-		if ( other_rank == runner_rank )
-		{
-			runner = other;
-			runner_prob = other_prob;
-		}
-	}
-	*choice_out = choice;
-	if ( runner_out != 0 )
-		*runner_out = runner;
-	if ( runner_prob_out != 0 )
-		*runner_prob_out = runner_prob;
-}
-
-static __device__ __forceinline__ void DsparkRotation(uint32_t position, float inverse, float gain, float *cosine, float *sine)
-{
-	const float angle = (float)position * inverse;
-	const double half_turns = (double)angle * DSPARK_INVERSE_PI;
-	const float reduced = (float)(half_turns - 2.0 * rint(0.5 * half_turns));
-	float s, c;
-	sincospif(reduced, &s, &c);
-	*cosine = c * gain;
-	*sine = s * gain;
-}
-
-static __device__ __forceinline__ void DsparkRotationUnit(uint32_t position, float inverse, float *cosine, float *sine)
-{
-	const float angle = (float)position * inverse;
-	const double half_turns = (double)angle * DSPARK_INVERSE_PI;
-	const float reduced = (float)(half_turns - 2.0 * rint(0.5 * half_turns));
-	sincospif(reduced, sine, cosine);
-}
-
-static __device__ __forceinline__ float DsparkWarpSum(float value)
-{
-	for ( uint32_t mask = DSPARK_WARP / 2u; mask > 0u; mask >>= 1u )
-		value += __shfl_xor_sync(0xffffffffu, value, mask);
-	return value;
-}
-
-static __device__ __forceinline__ float DsparkWarpMax(float value)
-{
-	for ( uint32_t mask = DSPARK_WARP / 2u; mask > 0u; mask >>= 1u )
-		value = fmaxf(value, __shfl_xor_sync(0xffffffffu, value, mask));
-	return value;
-}
-
-static __device__ __forceinline__ unsigned long long DsparkWarpKey(unsigned long long key)
-{
-	for ( uint32_t mask = DSPARK_WARP / 2u; mask > 0u; mask >>= 1u )
-	{
-		const unsigned long long other = __shfl_xor_sync(0xffffffffu, key, mask);
-		key = other > key ? other : key;
-	}
-	return key;
-}
-
-static __device__ __forceinline__ unsigned long long DsparkRowKey(const float *row, uint32_t slot)
-{
-	return ((unsigned long long)SparkMathSampleOrdered(row[slot]) << 32u) | (unsigned long long)(0xffffffffu - slot);
-}
-
-static __device__ __forceinline__ uint32_t DsparkKeySlot(unsigned long long key)
-{
-	return 0xffffffffu - (uint32_t)key;
-}
-
-static __device__ __forceinline__ void DsparkTop2Insert(unsigned long long candidate, unsigned long long *first, unsigned long long *second)
-{
-	if ( candidate > *first )
-	{
-		*second = *first;
-		*first = candidate;
-	}
-	else if ( candidate > *second && candidate != *first )
-		*second = candidate;
-}
-
-template<uint32_t VOCAB, bool HAS_D2T>
-static __device__ __forceinline__ uint32_t DsparkMapDraftToken(const int64_t *__restrict__ d2t, uint32_t draft_id)
-{
-	if constexpr ( HAS_D2T )
-	{
-		const int64_t mapped = (int64_t)draft_id + d2t[draft_id];
-		return mapped >= 0 && mapped < (int64_t)VOCAB ? (uint32_t)mapped : 0u;
-	}
-	else
-		return draft_id;
-}
-
-template<uint32_t HALF, uint32_t DIM>
-__global__ __launch_bounds__(DSPARK_THREADS, 1)
-void DsparkRopeTableKernel(float *__restrict__ inverse, float theta)
-{
-	if ( threadIdx.x < HALF )
-		inverse[threadIdx.x] = 1.0f / powf(theta, (float)(2u * threadIdx.x) / (float)DIM);
-}
-
-template<uint32_t HALF, uint32_t DIM>
-__global__ __launch_bounds__(DSPARK_THREADS, 1)
-void DsparkYarnTableKernel(float *__restrict__ inverse, double base, double factor, double original, double beta_fast, double beta_slow)
-{
-	if ( threadIdx.x < HALF )
-	{
-		const double dimension = (double)DIM;
-		double low = floor(dimension * log(original / (beta_fast * 2.0 * DSPARK_PI)) / (2.0 * log(base)));
-		double high = ceil(dimension * log(original / (beta_slow * 2.0 * DSPARK_PI)) / (2.0 * log(base)));
-		const double base_inv = 1.0 / pow(base, (2.0 * (double)threadIdx.x) / dimension);
-		double ramp;
-		low = low < 0.0 ? 0.0 : low;
-		high = high > dimension - 1.0 ? dimension - 1.0 : high;
-		if ( low == high )
-			high += 0.001;
-		ramp = ((double)threadIdx.x - low) / (high - low);
+		const double base_inv = 1.0 / pow(base, (2.0 * (double)pair) / dimension);
+		double ramp = ((double)pair - low) / (high - low);
 		ramp = ramp < 0.0 ? 0.0 : ramp > 1.0 ? 1.0 : ramp;
-		inverse[threadIdx.x] = (float)(base_inv / factor * ramp + base_inv * (1.0 - ramp));
+		host[pair] = (float)(base_inv / factor * ramp + base_inv * (1.0 - ramp));
 	}
+	if ( SparkGpuMemcpyAsync(device_inverse, host, (size_t)half * sizeof(float), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
+		SparkGpuStreamSynchronize(stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	return SPARK_STATUS_OK;
 }
 
-template<bool ROUND_NORM, bool DEP_WAIT = false, typename SrcT = uint16_t>
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-void DsparkRmsKernel(const SrcT *__restrict__ input, const uint16_t *__restrict__ weight, uint16_t *__restrict__ output, uint32_t dimension,
-	float epsilon)
+static inline SparkGpuError DsparkLaunchRmsBf16(bool round_norm, const uint16_t *input, const uint16_t *weight, uint16_t *output, uint32_t rows,
+	uint32_t dimension, float epsilon, SparkGpuStream stream)
 {
-	if constexpr ( DEP_WAIT )
-		LmDependentWait();
-	__shared__ float reduction[DSPARK_WARPS];
-	const uint64_t row = blockIdx.x;
-	const SrcT *src = input + row * dimension;
-	uint16_t *dst = output + row * dimension;
-	float total = 0.0f, scale;
-	for ( uint32_t index = threadIdx.x; index < dimension; index += DSPARK_THREADS )
-	{
-		float value;
-		if constexpr ( std::is_same_v<SrcT, float> )
-			value = src[index];
-		else
-			value = LmBf16ToFloat(__ldg(src + index));
-		total += value * value;
-	}
-	total = LmBlockSum<DSPARK_THREADS>(total, reduction);
-	scale = rsqrtf(total / (float)dimension + epsilon);
-	for ( uint32_t index = threadIdx.x; index < dimension; index += DSPARK_THREADS )
-	{
-		float raw;
-		if constexpr ( std::is_same_v<SrcT, float> )
-			raw = src[index];
-		else
-			raw = LmBf16ToFloat(__ldg(src + index));
-		const float scaled = raw * scale;
-		const float normalized = ROUND_NORM ? LmBf16ToFloat(LmFloatToBf16(scaled)) : scaled;
-		dst[index] = LmFloatToBf16(normalized * LmBf16ToFloat(__ldg(weight + index)));
-	}
-	LmDependentRelease();
+	if ( round_norm )
+		return DraftersSkl2Launch(DRAFTERSSKL2_bf16_rmsnorm_pdl_bf16x8, rows, DSPARK_THREADS, 0u, stream, input, weight, output, dimension,
+			dimension, epsilon);
+	return DraftersSkl2Launch(DRAFTERSSKL2_fused_residual_rmsnorm_bf16_pdl_bf16x8, rows, DSPARK_THREADS, 0u, stream, input, (const uint16_t *)0,
+		weight, (uint16_t *)0, output, dimension, dimension, epsilon);
 }
 
-template<bool ROUND_NORM>
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-void DsparkResidualRmsKernel(const uint16_t *__restrict__ base, const uint16_t *__restrict__ addend, const uint16_t *__restrict__ weight,
-	uint16_t *__restrict__ residual, uint16_t *__restrict__ output, uint32_t dimension, float epsilon)
+static inline SparkGpuError DsparkLaunchResidualRmsBf16(bool round_norm, const uint16_t *base, const uint16_t *addend, const uint16_t *weight,
+	uint16_t *residual, uint16_t *output, uint32_t rows, uint32_t dimension, float epsilon, SparkGpuStream stream)
 {
-	__shared__ float reduction[DSPARK_WARPS];
-	const uint64_t row = blockIdx.x;
-	const uint64_t base_offset = row * dimension;
-	float total = 0.0f, scale;
-	for ( uint32_t index = threadIdx.x; index < dimension; index += DSPARK_THREADS )
-	{
-		const uint16_t sum_bf16 = LmFloatToBf16(LmBf16ToFloat(__ldg(base + base_offset + index)) + LmBf16ToFloat(__ldg(addend + base_offset + index)));
-		const float value = LmBf16ToFloat(sum_bf16);
-		residual[base_offset + index] = sum_bf16;
-		total += value * value;
-	}
-	total = LmBlockSum<DSPARK_THREADS>(total, reduction);
-	scale = rsqrtf(total / (float)dimension + epsilon);
-	for ( uint32_t index = threadIdx.x; index < dimension; index += DSPARK_THREADS )
-	{
-		const float scaled = LmBf16ToFloat(residual[base_offset + index]) * scale;
-		const float normalized = ROUND_NORM ? LmBf16ToFloat(LmFloatToBf16(scaled)) : scaled;
-		output[base_offset + index] = LmFloatToBf16(normalized * LmBf16ToFloat(__ldg(weight + index)));
-	}
-	LmDependentRelease();
+	const uint32_t id = round_norm ? DRAFTERSSKL2_fused_residual_rmsnorm_bf16_round_pdl_bf16x8 : DRAFTERSSKL2_fused_residual_rmsnorm_bf16_pdl_bf16x8;
+	return DraftersSkl2Launch(id, rows, DSPARK_THREADS, 0u, stream, base, addend, weight, residual, output, dimension, dimension, epsilon);
 }
 
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-static void DsparkResidualKernel(const uint16_t *__restrict__ base, const uint16_t *__restrict__ addend, uint16_t *__restrict__ output, uint32_t count)
+static inline SparkGpuError DsparkLaunchRmsF32(const float *input_f32, const uint16_t *addend, const uint16_t *weight, uint16_t *output,
+	uint32_t rows, uint32_t dimension, float epsilon, SparkGpuStream stream)
 {
-	for ( uint32_t index = blockIdx.x * DSPARK_THREADS + threadIdx.x; index < count; index += gridDim.x * DSPARK_THREADS )
-		output[index] = LmFloatToBf16(LmBf16ToFloat(__ldg(base + index)) + LmBf16ToFloat(__ldg(addend + index)));
-	LmDependentRelease();
+	return DraftersSkl2Launch(DRAFTERSSKL2_draft_rms_f32_in_256, rows, DSPARK_THREADS, 0u, stream, input_f32, addend, (const uint16_t *)0, weight,
+		output, (uint16_t *)0, dimension, epsilon);
 }
 
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-static void DsparkSwigluKernel(const uint16_t *__restrict__ gate, const uint16_t *__restrict__ up, uint16_t *__restrict__ output, uint32_t count)
+static inline SparkGpuError DsparkLaunchResidual(const uint16_t *base, const uint16_t *addend, uint16_t *output, uint32_t blocks, uint32_t count,
+	SparkGpuStream stream)
 {
-	const uint4 *g4 = (const uint4 *)gate;
-	const uint4 *u4 = (const uint4 *)up;
-	uint4 *o4 = (uint4 *)output;
-	for ( uint32_t vec = blockIdx.x * DSPARK_THREADS + threadIdx.x; vec < count / 8u; vec += gridDim.x * DSPARK_THREADS )
-	{
-		const uint4 gv = __ldg(g4 + vec), uv = __ldg(u4 + vec);
-		const uint32_t ga[4] = {gv.x, gv.y, gv.z, gv.w};
-		const uint32_t ua[4] = {uv.x, uv.y, uv.z, uv.w};
-		uint32_t oa[4];
-		for ( uint32_t i = 0u; i < 4u; i++ )
-		{
-			const float g0 = LmBf16ToFloat((uint16_t)(ga[i] & 0xffffu));
-			const float g1 = LmBf16ToFloat((uint16_t)(ga[i] >> 16u));
-			const uint16_t r0 = LmFloatToBf16(g0 / (1.0f + expf(-g0)) * LmBf16ToFloat((uint16_t)(ua[i] & 0xffffu)));
-			const uint16_t r1 = LmFloatToBf16(g1 / (1.0f + expf(-g1)) * LmBf16ToFloat((uint16_t)(ua[i] >> 16u)));
-			oa[i] = (uint32_t)r0 | ((uint32_t)r1 << 16u);
-		}
-		o4[vec] = make_uint4(oa[0], oa[1], oa[2], oa[3]);
-	}
-	LmDependentRelease();
+	return DraftersSkl2Launch(DRAFTERSSKL2_draft_residual_out_256, blocks, DSPARK_THREADS, 0u, stream, base, addend, (const uint16_t *)0, output,
+		0u, count, 0.0f);
 }
 
-template<uint32_t HIDDEN, typename DraftT>
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-void DsparkEmbedBf16Kernel(const uint16_t *__restrict__ embed, const DraftT *__restrict__ draft, uint16_t *__restrict__ hidden)
+static inline SparkGpuError DsparkLaunchSwiglu(const uint16_t *gate, const uint16_t *up, uint16_t *output, uint32_t blocks, uint32_t count,
+	SparkGpuStream stream)
 {
-	const uint32_t row = blockIdx.x, token = row == 0u ? draft->anchor : draft->mask;
-	const uint4 *src = (const uint4 *)(embed + (uint64_t)token * HIDDEN);
-	uint4 *dst = (uint4 *)(hidden + (uint64_t)row * HIDDEN);
-	for ( uint32_t vec = threadIdx.x; vec < HIDDEN / 8u; vec += DSPARK_THREADS )
-		dst[vec] = __ldg(src + vec);
-	LmDependentRelease();
+	return DraftersSkl2Launch(DRAFTERSSKL2_draft_swiglu_sep_256, blocks, DSPARK_THREADS, 0u, stream, gate, up, (const uint16_t *)0, output,
+		0u, count, 0.0f);
 }
 
-template<uint32_t HIDDEN, typename DraftT>
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-void DsparkEmbedF32Kernel(const uint16_t *__restrict__ embed, const DraftT *__restrict__ draft, float *__restrict__ hidden)
+template<typename DraftT>
+static inline SparkGpuError DsparkLaunchEmbedBf16(const uint16_t *embed, const DraftT *draft, uint16_t *hidden, uint32_t rows, uint32_t hidden_dim,
+	SparkGpuStream stream)
 {
-	const uint32_t row = blockIdx.x, token = row == 0u ? draft->anchor : draft->mask;
-	const uint4 *src = (const uint4 *)(embed + (uint64_t)token * HIDDEN);
-	float4 *dst = (float4 *)(hidden + (uint64_t)row * HIDDEN);
-	for ( uint32_t index = threadIdx.x; index < HIDDEN / 8u; index += DSPARK_THREADS )
-	{
-		const uint4 p = __ldg(src + index);
-		dst[2u * index] = make_float4(__uint_as_float(p.x << 16u), __uint_as_float(p.x & 0xffff0000u),
-			__uint_as_float(p.y << 16u), __uint_as_float(p.y & 0xffff0000u));
-		dst[2u * index + 1u] = make_float4(__uint_as_float(p.z << 16u), __uint_as_float(p.z & 0xffff0000u),
-			__uint_as_float(p.w << 16u), __uint_as_float(p.w & 0xffff0000u));
-	}
-	LmDependentRelease();
+	return DraftersSkl2Launch(DRAFTERSSKL2_draft_embed_bf16_256, rows, DSPARK_THREADS, 0u, stream, embed,
+		DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, anchor)), DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, mask)), hidden, hidden_dim);
 }
 
-template<uint32_t HEAD_DIM, uint32_t HEAD_THREADS, uint32_t WINDOW, uint32_t COLUMNS, DsparkNormMode NORM_MODE, bool USE_GAIN, typename DraftT>
-__global__ __launch_bounds__(HEAD_THREADS, 4)
-void DsparkHeadNormRopeRingKernel(const uint16_t *__restrict__ input, const uint16_t *__restrict__ weight, const float *__restrict__ inverse,
-	float rope_gain, const uint32_t *__restrict__ positions, uint32_t heads, float epsilon, uint16_t *__restrict__ output,
-	uint16_t *__restrict__ cache_keys, const DraftT *__restrict__ draft, uint64_t layer_offset, uint32_t use_ring)
+template<typename DraftT>
+static inline SparkGpuError DsparkLaunchEmbedF32(const uint16_t *embed, const DraftT *draft, float *hidden, uint32_t rows, uint32_t hidden_dim,
+	SparkGpuStream stream)
 {
-	if ( draft != 0 && output == 0 )
-		LmDependentWait();
-	constexpr uint32_t HALF = HEAD_DIM / 2u;
-	__shared__ float reduction[HEAD_THREADS / DSPARK_WARP];
-	__shared__ float normed[HEAD_DIM];
-	const uint32_t row = blockIdx.x / heads, head = blockIdx.x % heads, lane = threadIdx.x;
-	const uint32_t position = positions[row];
-	const float value = lane < HEAD_DIM ? LmBf16ToFloat(__ldg(input + ((uint64_t)row * heads + head) * HEAD_DIM + lane)) : 0.0f;
-	const float scale = rsqrtf(LmBlockSum<HEAD_THREADS>(value * value, reduction) / (float)HEAD_DIM + epsilon);
-	if ( lane < HEAD_DIM )
-	{
-		const float w = LmBf16ToFloat(__ldg(weight + lane));
-		if constexpr ( NORM_MODE == DSPARK_NORM_BF16_BOTH )
-			normed[lane] = LmBf16ToFloat(LmFloatToBf16(LmBf16ToFloat(LmFloatToBf16(value * scale)) * w));
-		else if constexpr ( NORM_MODE == DSPARK_NORM_BF16_OUT )
-			normed[lane] = LmBf16ToFloat(LmFloatToBf16(value * scale * w));
-		else
-			normed[lane] = value * scale * w;
-	}
-	__syncthreads();
-	if ( lane < HEAD_DIM )
-	{
-		float cosine, sine, rotated;
-		if constexpr ( USE_GAIN )
-			DsparkRotation(position, __ldg(inverse + (lane % HALF)), rope_gain, &cosine, &sine);
-		else
-			DsparkRotationUnit(position, __ldg(inverse + (lane % HALF)), &cosine, &sine);
-		rotated = lane < HALF ? normed[lane] * cosine - normed[lane + HALF] * sine : normed[lane] * cosine + normed[lane - HALF] * sine;
-		if ( output != 0 )
-			output[((uint64_t)row * heads + head) * HEAD_DIM + lane] = LmFloatToBf16(rotated);
-		else
-		{
-			uint16_t *dst_keys = cache_keys != 0 ? cache_keys : draft->cache + layer_offset;
-			const uint32_t column = use_ring != 0u ? position % WINDOW : draft->block_at + row;
-			dst_keys[((uint64_t)head * COLUMNS + column) * HEAD_DIM + lane] = LmFloatToBf16(rotated);
-		}
-	}
-	LmDependentRelease();
+	return DraftersSkl2Launch(DRAFTERSSKL2_draft_embed_f32_256, rows, DSPARK_THREADS, 0u, stream, embed,
+		DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, anchor)), DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, mask)), hidden, hidden_dim);
 }
 
-template<uint32_t KV_WIDTH, uint32_t HEAD_DIM, uint32_t WINDOW, uint32_t COLUMNS, typename DraftT>
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-void DsparkStoreValuesRingKernel(const uint16_t *__restrict__ values, const uint32_t *__restrict__ positions, const DraftT *__restrict__ draft,
-	uint64_t layer_offset, uint16_t *__restrict__ cache)
+template<typename DraftT>
+static inline SparkGpuError DsparkLaunchHeadNormRopeRing(uint32_t head_threads, uint32_t head_dim, uint32_t window, uint32_t columns,
+	DsparkNormMode norm_mode, const uint16_t *input, const uint16_t *weight, const float *inverse, float rope_gain, const uint32_t *positions,
+	uint32_t rows, uint32_t heads, float epsilon, uint16_t *output, uint16_t *cache_keys, const DraftT *draft, uint64_t layer_offset,
+	uint32_t use_ring, SparkGpuStream stream)
 {
-	if ( draft != 0 )
-		LmDependentWait();
-	const uint32_t row = blockIdx.x;
-	const uint32_t column = positions != 0 ? positions[row] % WINDOW : draft->block_at + row;
-	uint16_t *dst = cache != 0 ? cache : draft->cache + layer_offset;
-	const uint4 *vsrc = (const uint4 *)(values + (uint64_t)row * KV_WIDTH);
-	for ( uint32_t vec = threadIdx.x; vec < KV_WIDTH / 8u; vec += DSPARK_THREADS )
-	{
-		const uint32_t index = vec * 8u;
-		const uint32_t head = index / HEAD_DIM;
-		const uint32_t col = index % HEAD_DIM;
-		*(uint4 *)(dst + ((uint64_t)head * COLUMNS + column) * HEAD_DIM + col) = __ldg(vsrc + vec);
-	}
-	LmDependentRelease();
+	const uint32_t id = head_threads == 64u ? DRAFTERSSKL2_draft_head_norm_rope_ring_64 : DRAFTERSSKL2_draft_head_norm_rope_ring_128;
+	const uint64_t *cache_ptr = draft != 0 ? DsparkFieldPtr<uint64_t>(draft, offsetof(DraftT, cache)) : (const uint64_t *)0;
+	const uint32_t *block_at_ptr = draft != 0 ? DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, block_at)) : (const uint32_t *)0;
+	return DraftersSkl2Launch(id, rows * heads, head_threads, 0u, stream, input, weight, inverse, positions, output, cache_keys, cache_ptr,
+		block_at_ptr, layer_offset, heads, head_dim, window, columns, (uint32_t)norm_mode, use_ring, rope_gain, epsilon);
+}
+
+template<typename DraftT>
+static inline SparkGpuError DsparkLaunchStoreValuesRing(uint32_t kv_width, uint32_t head_dim, uint32_t window, uint32_t columns,
+	const uint16_t *values, const uint32_t *positions, const DraftT *draft, uint64_t layer_offset, uint16_t *cache, uint32_t rows,
+	SparkGpuStream stream)
+{
+	const uint64_t *cache_ptr = draft != 0 ? DsparkFieldPtr<uint64_t>(draft, offsetof(DraftT, cache)) : (const uint64_t *)0;
+	const uint32_t *block_at_ptr = draft != 0 ? DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, block_at)) : (const uint32_t *)0;
+	return DraftersSkl2Launch(DRAFTERSSKL2_draft_store_values_ring_256, rows, DSPARK_THREADS, 0u, stream, values, positions, cache_ptr, block_at_ptr,
+		cache, layer_offset, kv_width, head_dim, window, columns);
 }
 
 template<uint32_t HEADS, uint32_t KV_HEADS, uint32_t BLOCK, uint32_t COLUMNS, uint32_t HEAD_DIM, uint32_t SPLITS, bool CAUSAL, bool PAGED,
 	bool GROUP_PARTIALS, typename DraftT>
-__global__ __launch_bounds__(HEAD_DIM, 4)
-void DsparkAttentionMergeKernel(const uint16_t *__restrict__ q, const uint16_t *__restrict__ block_k, const uint16_t *__restrict__ block_v,
-	uint64_t keys_offset, uint64_t values_offset, const DraftT *__restrict__ draft, float scale, const float *__restrict__ partials,
-	uint16_t *__restrict__ output)
+static inline SparkGpuError DsparkLaunchAttentionMerge(const uint16_t *q, const uint16_t *block_k, const uint16_t *block_v, uint64_t keys_offset,
+	uint64_t values_offset, const DraftT *draft, float scale, const float *partials, uint16_t *output, SparkGpuStream stream)
 {
-	LmDependentWait();
-	constexpr uint32_t GROUP = HEADS / KV_HEADS;
-	constexpr uint32_t Q_WIDTH = HEADS * HEAD_DIM;
-	__shared__ float reduction[HEAD_DIM / DSPARK_WARP];
-	const uint32_t row = blockIdx.x / HEADS, head = blockIdx.x % HEADS, kv_head = head / GROUP, lane = threadIdx.x;
-	const uint32_t splits = draft->splits;
-	const float own = LmBf16ToFloat(__ldg(q + ((uint64_t)row * HEADS + head) * HEAD_DIM + lane));
-	float top = -INFINITY, sum = 0.0f, accumulated = 0.0f;
-	for ( uint32_t split = 0u; split < splits; split++ )
+	const uint32_t id = PAGED ? DRAFTERSSKL2_draft_attn_merge_paged_128
+		: (HEAD_DIM == 64u ? DRAFTERSSKL2_draft_attn_merge_ring_64 : DRAFTERSSKL2_draft_attn_merge_ring_128);
+	const uint64_t *cache_ptr = (const uint64_t *)0;
+	const uint32_t *block_at_ptr = (const uint32_t *)0;
+	if constexpr ( !PAGED )
 	{
-		const float *part;
-		if constexpr ( GROUP_PARTIALS )
-		{
-			const uint32_t query_index = (head % GROUP) * BLOCK + row;
-			part = partials + (((uint64_t)kv_head * SPLITS + split) * (GROUP * BLOCK) + query_index) * (HEAD_DIM + 2u);
-		}
-		else
-			part = partials + (((uint64_t)head * SPLITS + split) * BLOCK + row) * (HEAD_DIM + 2u);
-		const float part_top = part[HEAD_DIM], next = fmaxf(top, part_top);
-		float carry, weight;
-		if ( part_top == -INFINITY )
-			continue;
-		carry = top == -INFINITY ? 0.0f : expf(top - next);
-		weight = expf(part_top - next);
-		sum = sum * carry + part[HEAD_DIM + 1u] * weight;
-		accumulated = accumulated * carry + part[lane] * weight;
-		top = next;
+		cache_ptr = DsparkFieldPtr<uint64_t>(draft, offsetof(DraftT, cache));
+		block_at_ptr = DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, block_at));
 	}
-	const uint32_t key_end = CAUSAL ? (row + 1u) : BLOCK;
-	for ( uint32_t key = 0u; key < key_end; key++ )
-	{
-		float k_val, v_val;
-		if constexpr ( PAGED )
-		{
-			const uint64_t kv_at = ((uint64_t)key * KV_HEADS + kv_head) * HEAD_DIM + lane;
-			k_val = LmBf16ToFloat(block_k[kv_at]);
-			v_val = LmBf16ToFloat(block_v[kv_at]);
-		}
-		else
-		{
-			const uint64_t kv_at = ((uint64_t)kv_head * COLUMNS + draft->block_at + key) * HEAD_DIM + lane;
-			k_val = LmBf16ToFloat(__ldg(draft->cache + keys_offset + kv_at));
-			v_val = LmBf16ToFloat(__ldg(draft->cache + values_offset + kv_at));
-		}
-		const float score = LmBlockSum<HEAD_DIM>(own * k_val, reduction) * scale;
-		const float next = fmaxf(top, score), carry = top == -INFINITY ? 0.0f : expf(top - next), weight = expf(score - next);
-		sum = sum * carry + weight;
-		accumulated = accumulated * carry + weight * v_val;
-		top = next;
-	}
-	output[(uint64_t)row * Q_WIDTH + head * HEAD_DIM + lane] = LmFloatToBf16(accumulated / sum);
-	LmDependentRelease();
+	return DraftersSkl2Launch(id, BLOCK * HEADS, HEAD_DIM, 0u, stream, q, block_k, block_v, cache_ptr, block_at_ptr,
+		DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, splits)), partials, output, keys_offset, values_offset, (uint32_t)HEADS,
+		(uint32_t)KV_HEADS, (uint32_t)BLOCK, (uint32_t)COLUMNS, (uint32_t)SPLITS, CAUSAL ? 1u : 0u, GROUP_PARTIALS ? 1u : 0u, scale);
 }
 
 template<uint32_t WINDOW>
@@ -1463,290 +1338,6 @@ struct DsparkMarkovPicks
 	float branch_scores[BRANCHES][BRANCH_LEN];
 };
 
-template<uint32_t DRAFT_VOCAB, uint32_t MARKOV, uint32_t CANDIDATES, typename DraftT>
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-void DsparkMarkovRowKernel(uint32_t step, const DraftT *__restrict__ draft, const uint32_t *__restrict__ tokens,
-	const uint32_t *__restrict__ candidates, const uint16_t *__restrict__ logits, const uint16_t *__restrict__ markov_previous,
-	const uint16_t *__restrict__ markov_next, float *__restrict__ row)
-{
-	LmDependentWait();
-	__shared__ float vector[MARKOV];
-	const uint32_t previous = step == 0u ? draft->anchor : tokens[step - 1u];
-	const uint32_t warp = threadIdx.x / DSPARK_WARP, lane = threadIdx.x % DSPARK_WARP;
-	for ( uint32_t index = threadIdx.x; index < MARKOV; index += DSPARK_THREADS )
-		vector[index] = LmBf16ToFloat(__ldg(markov_previous + (uint64_t)previous * MARKOV + index));
-	__syncthreads();
-	for ( uint32_t slot = blockIdx.x * DSPARK_WARPS + warp; slot < CANDIDATES; slot += gridDim.x * DSPARK_WARPS )
-	{
-		const uint32_t candidate = candidates[step * CANDIDATES + slot];
-		const uint16_t *edge = markov_next + (uint64_t)candidate * MARKOV;
-		float sum = 0.0f;
-		for ( uint32_t element = lane; element < MARKOV; element += DSPARK_WARP )
-			sum += LmBf16ToFloat(__ldg(edge + element)) * vector[element];
-		sum = DsparkWarpSum(sum);
-		if ( lane == 0u )
-			row[slot] = LmBf16ToFloat(__ldg(logits + (uint64_t)step * DRAFT_VOCAB + candidate)) + sum;
-	}
-	LmDependentRelease();
-}
-
-template<uint32_t HIDDEN, uint32_t VOCAB, uint32_t MARKOV, uint32_t CANDIDATES, uint32_t SAMPLED, bool HAS_D2T, typename DraftT, typename PicksT>
-__global__ __launch_bounds__(DSPARK_PICK_THREADS, 1)
-void DsparkMarkovPickKernel(uint32_t step, const DraftT *__restrict__ draft, const float *__restrict__ row, const uint32_t *__restrict__ candidates,
-	const int64_t *__restrict__ d2t, const uint16_t *__restrict__ y, const uint16_t *__restrict__ markov_previous,
-	const uint16_t *__restrict__ confidence_weight, const uint16_t *__restrict__ confidence_bias, PicksT *__restrict__ picks)
-{
-	LmDependentWait();
-	constexpr uint32_t CONFIDENCE = HIDDEN + MARKOV;
-	__shared__ unsigned long long keys[CANDIDATES];
-	__shared__ unsigned long long best[DSPARK_PICK_THREADS / DSPARK_WARP];
-	__shared__ unsigned long long second_best[DSPARK_PICK_THREADS / DSPARK_WARP];
-	__shared__ float reduction[DSPARK_PICK_THREADS / DSPARK_WARP];
-	__shared__ uint32_t chosen;
-	__shared__ uint32_t alt_chosen;
-	__shared__ float peak_scaled;
-	const uint32_t anchor = draft->anchor, position = draft->position, top_k = draft->top_k;
-	const unsigned long long seed = (unsigned long long)draft->seed;
-	const float inverse_temperature = draft->inverse_temperature, nucleus = draft->nucleus;
-	const uint32_t previous = step == 0u ? anchor : picks->tokens[step - 1u];
-	const uint32_t warp = threadIdx.x / DSPARK_WARP, lane = threadIdx.x % DSPARK_WARP;
-	const float scale = inverse_temperature > 0.0f ? inverse_temperature : 1.0f;
-	float dot = 0.0f, denom = 0.0f;
-	if ( inverse_temperature > 0.0f )
-	{
-		for ( uint32_t index = threadIdx.x; index < CANDIDATES; index += DSPARK_PICK_THREADS )
-			keys[index] = DsparkRowKey(row, index);
-		__syncthreads();
-		for ( uint32_t size = 2u; size <= CANDIDATES; size <<= 1u )
-			for ( uint32_t stride = size >> 1u; stride > 0u; stride >>= 1u )
-			{
-				for ( uint32_t index = threadIdx.x; index < CANDIDATES; index += DSPARK_PICK_THREADS )
-				{
-					const uint32_t other = index ^ stride;
-					if ( other > index )
-					{
-						const unsigned long long a = keys[index], b = keys[other];
-						if ( ((index & size) == 0u) ? a < b : a > b )
-						{
-							keys[index] = b;
-							keys[other] = a;
-						}
-					}
-				}
-				__syncthreads();
-			}
-		if ( warp == 0u )
-		{
-			const uint32_t slot = DsparkKeySlot(keys[lane]);
-			const uint32_t token = DsparkMapDraftToken<VOCAB, HAS_D2T>(d2t, candidates[step * CANDIDATES + slot]);
-			const float scaled = row[slot] * inverse_temperature;
-			float peak = DsparkWarpMax(scaled), probability = expf(scaled - peak), total = DsparkWarpSum(probability), running, keyed;
-			uint32_t winner, runner;
-			unsigned long long key;
-			probability /= total;
-			running = probability;
-			for ( uint32_t offset = 1u; offset < SAMPLED; offset <<= 1u )
-			{
-				const float earlier = __shfl_up_sync(0xffffffffu, running, offset);
-				if ( lane >= offset )
-					running += earlier;
-			}
-			keyed = (((nucleus <= 0.0f) || (running - probability < nucleus)) && (top_k == 0u || lane < top_k)) || lane == 0u
-				? scaled + SparkMathGumbelNoise(seed, position + step, token) : -INFINITY;
-			key = DsparkWarpKey(((unsigned long long)SparkMathSampleOrdered(keyed) << 32u) | (unsigned long long)(0xffffffffu - lane));
-			winner = 0xffffffffu - (uint32_t)key;
-			runner = winner == 0u ? 1u : 0u;
-			if ( lane == winner )
-				chosen = slot;
-			if ( lane == runner )
-				alt_chosen = slot;
-			if ( lane == 0u )
-				peak_scaled = peak;
-		}
-	}
-	else
-	{
-		unsigned long long first = 0ull, second = 0ull;
-		for ( uint32_t index = threadIdx.x; index < CANDIDATES; index += DSPARK_PICK_THREADS )
-			DsparkTop2Insert(DsparkRowKey(row, index), &first, &second);
-		for ( uint32_t mask = DSPARK_WARP / 2u; mask > 0u; mask >>= 1u )
-		{
-			const unsigned long long other_first = __shfl_xor_sync(0xffffffffu, first, mask);
-			const unsigned long long other_second = __shfl_xor_sync(0xffffffffu, second, mask);
-			DsparkTop2Insert(other_first, &first, &second);
-			DsparkTop2Insert(other_second, &first, &second);
-		}
-		if ( lane == 0u )
-		{
-			best[warp] = first;
-			second_best[warp] = second;
-		}
-		__syncthreads();
-		if ( threadIdx.x == 0u )
-		{
-			first = best[0];
-			second = second_best[0];
-			for ( uint32_t index = 1u; index < DSPARK_PICK_THREADS / DSPARK_WARP; index++ )
-			{
-				DsparkTop2Insert(best[index], &first, &second);
-				DsparkTop2Insert(second_best[index], &first, &second);
-			}
-			chosen = DsparkKeySlot(first);
-			alt_chosen = DsparkKeySlot(second);
-			peak_scaled = row[chosen];
-		}
-	}
-	__syncthreads();
-	for ( uint32_t index = threadIdx.x; index < CANDIDATES; index += DSPARK_PICK_THREADS )
-		denom += expf(row[index] * scale - peak_scaled);
-	denom = LmBlockSum<DSPARK_PICK_THREADS>(denom, reduction);
-	for ( uint32_t index = threadIdx.x; index < CONFIDENCE; index += DSPARK_PICK_THREADS )
-	{
-		const float feature = index < HIDDEN ? LmBf16ToFloat(__ldg(y + (uint64_t)step * HIDDEN + index))
-			: LmBf16ToFloat(__ldg(markov_previous + (uint64_t)previous * MARKOV + index - HIDDEN));
-		dot += LmBf16ToFloat(__ldg(confidence_weight + index)) * feature;
-	}
-	dot = LmBlockSum<DSPARK_PICK_THREADS>(dot, reduction);
-	if ( threadIdx.x == 0u )
-	{
-		picks->tokens[step] = DsparkMapDraftToken<VOCAB, HAS_D2T>(d2t, candidates[step * CANDIDATES + chosen]);
-		picks->scores[step] = 1.0f / (1.0f + expf(-(dot + LmBf16ToFloat(confidence_bias[0]))));
-		picks->alt_tokens[step] = DsparkMapDraftToken<VOCAB, HAS_D2T>(d2t, candidates[step * CANDIDATES + alt_chosen]);
-		picks->alt_scores[step] = denom > 0.0f ? expf(row[alt_chosen] * scale - peak_scaled) / denom : 0.0f;
-	}
-	LmDependentRelease();
-}
-
-template<uint32_t BLOCK, uint32_t BRANCHES, typename DraftT, typename PicksT>
-__global__ __launch_bounds__(DSPARK_WARP, 1)
-void DsparkBranchSelectKernel(PicksT *__restrict__ picks, const DraftT *__restrict__ draft, float min_score)
-{
-	LmDependentWait();
-	uint32_t used = 0u;
-	if ( threadIdx.x == 0u )
-	{
-		const uint32_t drafts = draft->drafts;
-		for ( uint32_t branch = 0u; branch < BRANCHES; branch++ )
-		{
-			picks->branch_fork[branch] = BLOCK;
-			picks->branch_len[branch] = 0u;
-		}
-		for ( uint32_t step = 0u; step + 1u < drafts; step++ )
-		{
-			const float score = picks->alt_scores[step];
-			uint32_t pos = used;
-			if ( picks->alt_tokens[step] == picks->tokens[step] || !(score >= min_score) )
-				continue;
-			while ( pos > 0u && score > picks->branch_scores[pos - 1u][0] )
-			{
-				if ( pos < BRANCHES )
-				{
-					picks->branch_fork[pos] = picks->branch_fork[pos - 1u];
-					picks->branch_len[pos] = picks->branch_len[pos - 1u];
-					picks->branch_tokens[pos][0] = picks->branch_tokens[pos - 1u][0];
-					picks->branch_scores[pos][0] = picks->branch_scores[pos - 1u][0];
-				}
-				pos--;
-			}
-			if ( pos < BRANCHES )
-			{
-				picks->branch_fork[pos] = step;
-				picks->branch_len[pos] = 1u;
-				picks->branch_tokens[pos][0] = picks->alt_tokens[step];
-				picks->branch_scores[pos][0] = score;
-				if ( used < BRANCHES )
-					used++;
-			}
-		}
-	}
-	LmDependentRelease();
-}
-
-template<uint32_t DRAFT_VOCAB, uint32_t MARKOV, uint32_t CANDIDATES, typename DraftT, typename PicksT>
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-void DsparkBranchRowKernel(uint32_t offset, const DraftT *__restrict__ draft, const PicksT *__restrict__ picks,
-	const uint32_t *__restrict__ candidates, const uint16_t *__restrict__ logits, const uint16_t *__restrict__ markov_previous,
-	const uint16_t *__restrict__ markov_next, float *__restrict__ rows)
-{
-	LmDependentWait();
-	__shared__ float vector[MARKOV];
-	const uint32_t drafts = draft->drafts;
-	const uint32_t branch = blockIdx.y, fork = picks->branch_fork[branch], step = fork + offset;
-	const uint32_t warp = threadIdx.x / DSPARK_WARP, lane = threadIdx.x % DSPARK_WARP;
-	if ( fork < drafts && step < drafts )
-	{
-		const uint32_t previous = picks->branch_tokens[branch][offset - 1u];
-		float *row = rows + (uint64_t)branch * CANDIDATES;
-		for ( uint32_t index = threadIdx.x; index < MARKOV; index += DSPARK_THREADS )
-			vector[index] = LmBf16ToFloat(__ldg(markov_previous + (uint64_t)previous * MARKOV + index));
-		__syncthreads();
-		for ( uint32_t slot = blockIdx.x * DSPARK_WARPS + warp; slot < CANDIDATES; slot += gridDim.x * DSPARK_WARPS )
-		{
-			const uint32_t candidate = candidates[step * CANDIDATES + slot];
-			const uint16_t *edge = markov_next + (uint64_t)candidate * MARKOV;
-			float sum = 0.0f;
-			for ( uint32_t element = lane; element < MARKOV; element += DSPARK_WARP )
-				sum += LmBf16ToFloat(__ldg(edge + element)) * vector[element];
-			sum = DsparkWarpSum(sum);
-			if ( lane == 0u )
-				row[slot] = LmBf16ToFloat(__ldg(logits + (uint64_t)step * DRAFT_VOCAB + candidate)) + sum;
-		}
-	}
-	LmDependentRelease();
-}
-
-template<uint32_t VOCAB, uint32_t CANDIDATES, bool HAS_D2T, typename DraftT, typename PicksT>
-__global__ __launch_bounds__(DSPARK_PICK_THREADS, 1)
-void DsparkBranchPickKernel(uint32_t offset, const DraftT *__restrict__ draft, const float *__restrict__ rows,
-	const uint32_t *__restrict__ candidates, const int64_t *__restrict__ d2t, PicksT *__restrict__ picks)
-{
-	LmDependentWait();
-	__shared__ unsigned long long best[DSPARK_PICK_THREADS / DSPARK_WARP];
-	__shared__ float reduction[DSPARK_PICK_THREADS / DSPARK_WARP];
-	__shared__ uint32_t chosen;
-	__shared__ float peak_scaled;
-	const uint32_t drafts = draft->drafts;
-	const float scale = draft->scale;
-	const uint32_t branch = blockIdx.x, fork = picks->branch_fork[branch], step = fork + offset;
-	const uint32_t warp = threadIdx.x / DSPARK_WARP, lane = threadIdx.x % DSPARK_WARP;
-	if ( fork < drafts && step < drafts )
-	{
-		const float *row = rows + (uint64_t)branch * CANDIDATES;
-		unsigned long long first = 0ull;
-		float denom = 0.0f;
-		for ( uint32_t index = threadIdx.x; index < CANDIDATES; index += DSPARK_PICK_THREADS )
-		{
-			const unsigned long long key = DsparkRowKey(row, index);
-			if ( key > first )
-				first = key;
-		}
-		first = DsparkWarpKey(first);
-		if ( lane == 0u )
-			best[warp] = first;
-		__syncthreads();
-		if ( threadIdx.x == 0u )
-		{
-			first = best[0];
-			for ( uint32_t index = 1u; index < DSPARK_PICK_THREADS / DSPARK_WARP; index++ )
-				if ( best[index] > first )
-					first = best[index];
-			chosen = DsparkKeySlot(first);
-			peak_scaled = row[chosen] * scale;
-		}
-		__syncthreads();
-		for ( uint32_t index = threadIdx.x; index < CANDIDATES; index += DSPARK_PICK_THREADS )
-			denom += expf(row[index] * scale - peak_scaled);
-		denom = LmBlockSum<DSPARK_PICK_THREADS>(denom, reduction);
-		if ( threadIdx.x == 0u )
-		{
-			picks->branch_tokens[branch][offset] = DsparkMapDraftToken<VOCAB, HAS_D2T>(d2t, candidates[step * CANDIDATES + chosen]);
-			picks->branch_scores[branch][offset] = denom > 0.0f ? 1.0f / denom : 0.0f;
-			picks->branch_len[branch] = offset + 1u;
-		}
-	}
-	LmDependentRelease();
-}
-
 template<uint32_t BLOCK, uint32_t HIDDEN, uint32_t VOCAB, uint32_t DRAFT_VOCAB, uint32_t MARKOV, uint32_t CANDIDATES, uint32_t SAMPLED,
 	uint32_t BRANCHES, bool HAS_D2T, typename DraftT, typename PicksT>
 static inline SparkStatus DsparkLaunchMarkovHeads(const uint16_t *head, const uint16_t *y, uint16_t *logits, SparkDrafterTopkBf16Workspace *topk_ws,
@@ -1754,6 +1345,24 @@ static inline SparkStatus DsparkLaunchMarkovHeads(const uint16_t *head, const ui
 	const uint16_t *confidence_weight, const uint16_t *confidence_bias, const DraftT *draft, PicksT *picks, PicksT *host_picks,
 	uint32_t branch_steps, uint32_t tree_enabled, uint32_t multiprocessors, SparkGpuStream stream)
 {
+	static constexpr uint32_t kBranchLen = (uint32_t)(sizeof(picks->branch_tokens[0]) / sizeof(picks->branch_tokens[0][0]));
+	const uint64_t *seed_ptr = DsparkFieldPtr<uint64_t>(draft, offsetof(DraftT, seed));
+	const uint32_t *anchor_ptr = DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, anchor));
+	const uint32_t *pos_ptr = DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, position));
+	const uint32_t *topk_ptr = DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, top_k));
+	const float *invt_ptr = DsparkFieldPtr<float>(draft, offsetof(DraftT, inverse_temperature));
+	const float *nuc_ptr = DsparkFieldPtr<float>(draft, offsetof(DraftT, nucleus));
+	const uint32_t *drafts_ptr = DsparkFieldPtr<uint32_t>(draft, offsetof(DraftT, drafts));
+	const float *scale_ptr = DsparkFieldPtr<float>(draft, offsetof(DraftT, scale));
+	uint32_t *toks = DsparkFieldMutPtr<uint32_t>(picks, offsetof(PicksT, tokens));
+	float *scores = DsparkFieldMutPtr<float>(picks, offsetof(PicksT, scores));
+	uint32_t *alt_toks = DsparkFieldMutPtr<uint32_t>(picks, offsetof(PicksT, alt_tokens));
+	float *alt_scores = DsparkFieldMutPtr<float>(picks, offsetof(PicksT, alt_scores));
+	uint32_t *bfork = DsparkFieldMutPtr<uint32_t>(picks, offsetof(PicksT, branch_fork));
+	uint32_t *blen = DsparkFieldMutPtr<uint32_t>(picks, offsetof(PicksT, branch_len));
+	uint32_t *btoks = DsparkFieldMutPtr<uint32_t>(picks, offsetof(PicksT, branch_tokens));
+	float *bscores = DsparkFieldMutPtr<float>(picks, offsetof(PicksT, branch_scores));
+	const int64_t *d2t_ptr = HAS_D2T ? d2t : (const int64_t *)0;
 	SparkStatus status = DsparkGemm(head, y, logits, BLOCK, HIDDEN, DRAFT_VOCAB, multiprocessors, stream);
 	if ( status != SPARK_STATUS_OK )
 		return status;
@@ -1761,25 +1370,26 @@ static inline SparkStatus DsparkLaunchMarkovHeads(const uint16_t *head, const ui
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	for ( uint32_t step = 0u; step < BLOCK; step++ )
 	{
-		if ( LM_LAUNCH_DEPENDENT((DsparkMarkovRowKernel<DRAFT_VOCAB, MARKOV, CANDIDATES, DraftT>), CANDIDATES / DSPARK_WARPS, DSPARK_THREADS, 0,
-				stream, step, draft, picks->tokens, candidates, logits, markov_previous, markov_next, markov_row) != SPARK_GPU_SUCCESS ||
-			LM_LAUNCH_DEPENDENT((DsparkMarkovPickKernel<HIDDEN, VOCAB, MARKOV, CANDIDATES, SAMPLED, HAS_D2T, DraftT, PicksT>), 1u,
-				DSPARK_PICK_THREADS, 0, stream, step, draft, markov_row, candidates, d2t, y, markov_previous, confidence_weight, confidence_bias,
-				picks) != SPARK_GPU_SUCCESS )
+		if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_markov_row_256, CANDIDATES / DSPARK_WARPS, DSPARK_THREADS, 0u, stream, anchor_ptr, toks,
+				(const uint32_t *)0, candidates, logits, markov_previous, markov_next, markov_row, step, (uint32_t)DRAFT_VOCAB, (uint32_t)MARKOV,
+				(uint32_t)CANDIDATES, 0u) != SPARK_GPU_SUCCESS ||
+			DraftersSkl2Launch(DRAFTERSSKL2_draft_markov_pick_1024, 1u, DSPARK_PICK_THREADS, 0u, stream, seed_ptr, anchor_ptr, pos_ptr, topk_ptr,
+				invt_ptr, nuc_ptr, markov_row, candidates, d2t_ptr, y, markov_previous, confidence_weight, confidence_bias, toks, scores, alt_toks,
+				alt_scores, step, (uint32_t)HIDDEN, (uint32_t)VOCAB, (uint32_t)MARKOV, (uint32_t)CANDIDATES) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( tree_enabled != 0u )
 	{
-		if ( LM_LAUNCH_DEPENDENT((DsparkBranchSelectKernel<BLOCK, BRANCHES, DraftT, PicksT>), 1u, DSPARK_WARP, 0, stream, picks, draft,
-				SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE) != SPARK_GPU_SUCCESS )
+		if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_branch_select_32, 1u, DSPARK_WARP, 0u, stream, drafts_ptr, toks, alt_toks, alt_scores, bfork, blen,
+				btoks, bscores, (uint32_t)BLOCK, (uint32_t)BRANCHES, kBranchLen, (float)SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		for ( uint32_t offset = 1u; offset < branch_steps; offset++ )
 		{
-			if ( LM_LAUNCH_DEPENDENT((DsparkBranchRowKernel<DRAFT_VOCAB, MARKOV, CANDIDATES, DraftT, PicksT>),
-					dim3(CANDIDATES / DSPARK_WARPS, BRANCHES), DSPARK_THREADS, 0, stream, offset, draft, picks, candidates, logits, markov_previous,
-					markov_next, markov_row) != SPARK_GPU_SUCCESS ||
-				LM_LAUNCH_DEPENDENT((DsparkBranchPickKernel<VOCAB, CANDIDATES, HAS_D2T, DraftT, PicksT>), BRANCHES, DSPARK_PICK_THREADS, 0, stream,
-					offset, draft, markov_row, candidates, d2t, picks) != SPARK_GPU_SUCCESS )
+			if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_branch_row_256, dim3(CANDIDATES / DSPARK_WARPS, BRANCHES), DSPARK_THREADS, 0u, stream,
+					drafts_ptr, bfork, btoks, candidates, logits, markov_previous, markov_next, markov_row, offset, (uint32_t)DRAFT_VOCAB,
+					(uint32_t)MARKOV, (uint32_t)CANDIDATES, kBranchLen) != SPARK_GPU_SUCCESS ||
+				DraftersSkl2Launch(DRAFTERSSKL2_draft_branch_pick_1024, BRANCHES, DSPARK_PICK_THREADS, 0u, stream, drafts_ptr, scale_ptr, markov_row,
+					candidates, d2t_ptr, bfork, blen, btoks, bscores, offset, (uint32_t)VOCAB, (uint32_t)CANDIDATES, kBranchLen) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 	}

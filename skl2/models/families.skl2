@@ -237,3 +237,14 @@ model hy4 extends ReferenceMlaTransformer@latest {
         "ling_moe_local_finalize_256"
     ];
 }
+
+model drafters extends ReferenceTransformer@latest {
+    hidden = 4096;
+    layers = 5;
+    vocab = 151936;
+    heads = 32;
+    kv_heads = 8;
+    head_dim = 128;
+    rms_eps = 1e-6;
+    bundle_select = ["draft_*", "bf16_rmsnorm_pdl_bf16x8", "fused_residual_rmsnorm_bf16_pdl_bf16x8", "fused_residual_rmsnorm_bf16_round_pdl_bf16x8"];
+}

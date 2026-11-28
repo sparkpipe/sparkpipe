@@ -1,5 +1,4 @@
 #include "inference/kernels/dspark_draft_stage_common.cuh"
-#include "inference/kernels/mma.cuh"
 
 #define K31_HIDDEN 7168u
 #define K31_TAPS 5u
@@ -152,458 +151,6 @@ typedef struct K31State
 	uint64_t rows;
 } K31State;
 
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-void K31LatentRowsKernel(const uint16_t *__restrict__ latent, const uint16_t *__restrict__ norm, const float *__restrict__ inverse, float gain,
-	const uint32_t *__restrict__ positions, uint16_t *const *__restrict__ destinations, float epsilon)
-{
-	LmDependentWait();
-	__shared__ float reduction[DSPARK_WARPS];
-	const uint16_t *row = latent + (uint64_t)blockIdx.x * K31_LATENT;
-	uint16_t *out = destinations[blockIdx.x];
-	float total = 0.0f, scale;
-	for ( uint32_t index = threadIdx.x; index < K31_KV_RANK; index += DSPARK_THREADS )
-	{
-		const float value = LmBf16ToFloat(__ldg(row + index));
-		total += value * value;
-	}
-	total = LmBlockSum<DSPARK_THREADS>(total, reduction);
-	scale = rsqrtf(total / (float)K31_KV_RANK + epsilon);
-	for ( uint32_t index = threadIdx.x; index < K31_KV_RANK; index += DSPARK_THREADS )
-		out[index] = LmFloatToBf16(LmBf16ToFloat(__ldg(row + index)) * scale * LmBf16ToFloat(__ldg(norm + index)));
-	if ( threadIdx.x < K31_ROPE / 2u )
-	{
-		const uint32_t pair = threadIdx.x;
-		float cosine, sine;
-		DsparkRotation(positions[blockIdx.x], inverse[pair], gain, &cosine, &sine);
-		const float even = LmBf16ToFloat(__ldg(row + K31_KV_RANK + 2u * pair)), odd = LmBf16ToFloat(__ldg(row + K31_KV_RANK + 2u * pair + 1u));
-		out[K31_KV_RANK + 2u * pair] = LmFloatToBf16(even * cosine - odd * sine);
-		out[K31_KV_RANK + 2u * pair + 1u] = LmFloatToBf16(even * sine + odd * cosine);
-	}
-	LmDependentRelease();
-}
-
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-void K31ResidualNormKernel(float *__restrict__ residual, const uint16_t *__restrict__ addend, const uint16_t *__restrict__ weight,
-	uint16_t *__restrict__ output, float epsilon)
-{
-	__shared__ float reduction[DSPARK_WARPS];
-	float *row = residual + (uint64_t)blockIdx.x * K31_HIDDEN;
-	const uint16_t *add = addend != 0 ? addend + (uint64_t)blockIdx.x * K31_HIDDEN : (const uint16_t *)0;
-	uint16_t *out = output + (uint64_t)blockIdx.x * K31_HIDDEN;
-	float total = 0.0f, scale;
-	for ( uint32_t index = threadIdx.x; index < K31_HIDDEN; index += DSPARK_THREADS )
-	{
-		float value = row[index];
-		if ( add != 0 )
-		{
-			value += LmBf16ToFloat(__ldg(add + index));
-			row[index] = value;
-		}
-		total += value * value;
-	}
-	total = LmBlockSum<DSPARK_THREADS>(total, reduction);
-	scale = rsqrtf(total / (float)K31_HIDDEN + epsilon);
-	for ( uint32_t index = threadIdx.x; index < K31_HIDDEN; index += DSPARK_THREADS )
-		out[index] = LmFloatToBf16(row[index] * scale * LmBf16ToFloat(__ldg(weight + index)));
-	LmDependentRelease();
-}
-
-__global__ __launch_bounds__(64u, 4)
-void K31QueryKernel(const uint16_t *__restrict__ q, const uint16_t *__restrict__ kv_b, const float *__restrict__ inverse, float gain,
-	const uint32_t *__restrict__ positions, uint16_t *__restrict__ queries, float *__restrict__ queries_f32)
-{
-	__shared__ float nope[K31_BLOCK][K31_NOPE];
-	const uint32_t head = blockIdx.x >> 2u, part = blockIdx.x & 3u;
-	const uint32_t col0 = part * 128u + 2u * threadIdx.x;
-	float acc0[K31_BLOCK], acc1[K31_BLOCK];
-	for ( uint32_t index = threadIdx.x; index < K31_BLOCK * K31_NOPE; index += 64u )
-		nope[index / K31_NOPE][index % K31_NOPE] = LmBf16ToFloat(__ldg(q + (uint64_t)(index / K31_NOPE) * K31_HEADS * K31_QK + head * K31_QK + index % K31_NOPE));
-#pragma unroll
-	for ( uint32_t row = 0u; row < K31_BLOCK; row++ )
-		acc0[row] = acc1[row] = 0.0f;
-	__syncthreads();
-	const uint16_t *base_w = kv_b + (uint64_t)head * (K31_NOPE + K31_VALUE) * K31_KV_RANK + col0;
-	uint32_t next_pair = __ldg((const uint32_t *)base_w);
-	for ( uint32_t n = 0u; n < K31_NOPE; n++ )
-	{
-		const uint32_t pair = next_pair;
-		if ( n + 1u < K31_NOPE )
-			next_pair = __ldg((const uint32_t *)(base_w + (uint64_t)(n + 1u) * K31_KV_RANK));
-		const float w0 = __uint_as_float(pair << 16u);
-		const float w1 = __uint_as_float(pair & 0xffff0000u);
-#pragma unroll
-		for ( uint32_t row = 0u; row < K31_BLOCK; row++ )
-		{
-			const float x = nope[row][n];
-			acc0[row] += x * w0;
-			acc1[row] += x * w1;
-		}
-	}
-#pragma unroll
-	for ( uint32_t row = 0u; row < K31_BLOCK; row++ )
-	{
-		const uint64_t at = ((uint64_t)row * K31_HEADS + head) * K31_LATENT + col0;
-		*(float2 *)(queries_f32 + at) = make_float2(acc0[row], acc1[row]);
-		*(uint32_t *)(queries + at) = (uint32_t)LmFloatToBf16(acc0[row]) | ((uint32_t)LmFloatToBf16(acc1[row]) << 16u);
-	}
-	{
-		const uint32_t idx = part * 64u + threadIdx.x;
-		const uint32_t row = idx / (K31_ROPE / 2u), pair = idx % (K31_ROPE / 2u);
-		const uint16_t *rope = q + (uint64_t)row * K31_HEADS * K31_QK + head * K31_QK + K31_NOPE;
-		float cosine, sine;
-		DsparkRotation(positions[row], inverse[pair], gain, &cosine, &sine);
-		const float even = LmBf16ToFloat(__ldg(rope + 2u * pair)), odd = LmBf16ToFloat(__ldg(rope + 2u * pair + 1u));
-		const float first = even * cosine - odd * sine, second = even * sine + odd * cosine;
-		const uint64_t at = ((uint64_t)row * K31_HEADS + head) * K31_LATENT + K31_KV_RANK + 2u * pair;
-		*(float2 *)(queries_f32 + at) = make_float2(first, second);
-		*(uint32_t *)(queries + at) = (uint32_t)LmFloatToBf16(first) | ((uint32_t)LmFloatToBf16(second) << 16u);
-	}
-	LmDependentRelease();
-}
-
-static __device__ __forceinline__ const uint16_t *K31KeyRow(const uint16_t *const *__restrict__ pages, uint64_t layer_offset,
-	const uint32_t *__restrict__ run_first, const uint32_t *__restrict__ run_position, uint32_t runs, uint32_t index, uint32_t end)
-{
-	uint32_t low = 0u, high = runs, position;
-	if ( index >= end )
-		return 0;
-	while ( high - low > 1u )
-	{
-		const uint32_t middle = (low + high) >> 1u;
-		if ( run_first[middle] <= index )
-			low = middle;
-		else
-			high = middle;
-	}
-	position = run_position[low] + (index - run_first[low]);
-	return pages[position / K31_PAGE_POSITIONS] + layer_offset + (uint64_t)(position % K31_PAGE_POSITIONS) * K31_LATENT;
-}
-
-__global__ __launch_bounds__(K31_ATTN_THREADS, 1)
-void K31ContextAttentionKernel(const uint16_t *__restrict__ queries, const uint16_t *const *__restrict__ pages, uint64_t layer_offset,
-	const K31Draft *__restrict__ draft, float scale, float *__restrict__ partials, float *__restrict__ stats)
-{
-	LmDependentWait();
-	const uint32_t *run_first = draft->run_first;
-	const uint32_t *run_position = draft->run_position;
-	const uint32_t runs = draft->runs, held = draft->held, split_rows = draft->split_rows;
-	constexpr uint32_t CHUNKS = K31_LATENT / K31_CHUNK_ELEMENTS;
-	constexpr uint32_t TILE = K31_ATTN_TILE;
-	constexpr uint32_t QUERIES = K31_ATTN_QUERIES;
-	constexpr uint32_t QUERY_TILES = QUERIES / 16u;
-	constexpr uint32_t KEY_FRAGS = 2u;
-	constexpr uint32_t KEY_GROUPS = TILE / 8u / KEY_FRAGS;
-	constexpr uint32_t QUERY_KEYS = QUERIES * TILE / K31_ATTN_THREADS;
-	constexpr uint32_t QUERY_THREADS = TILE / QUERY_KEYS;
-	constexpr uint32_t HALF_STEPS = K31_LATENT / 32u;
-	constexpr uint32_t WARP_COLUMNS = K31_KV_RANK / (K31_ATTN_THREADS / DSPARK_WARP);
-	constexpr uint32_t COLUMN_FRAGS = WARP_COLUMNS / 8u;
-	extern __shared__ __align__(128) uint8_t k31_attention_shared[];
-	uint8_t *keys = k31_attention_shared;
-	float *score_parts = (float *)(keys + 2u * TILE * K31_ROW_BYTES);
-	uint16_t *weights = (uint16_t *)(score_parts + 2u * QUERIES * K31_ATTN_STRIDE);
-	float *running_max = (float *)(weights + QUERIES * K31_ATTN_STRIDE);
-	float *running_sum = running_max + QUERIES;
-	float *rescale = running_sum + QUERIES;
-	const uint16_t **slots = (const uint16_t **)(rescale + QUERIES);
-	const uint32_t warp = threadIdx.x / DSPARK_WARP, lane = threadIdx.x % DSPARK_WARP, matrix = lane >> 3u, within = lane & 7u;
-	const uint32_t query_tile = warp / (2u * KEY_GROUPS), half = (warp / KEY_GROUPS) & 1u, key_group = warp % KEY_GROUPS;
-	const uint32_t first_query = blockIdx.x * QUERIES, split = blockIdx.y;
-	const uint32_t begin = split * split_rows, end = begin + split_rows < held ? begin + split_rows : held;
-	const uint32_t tiles = (end - begin + TILE - 1u) / TILE;
-	const uint32_t key_base = (uint32_t)__cvta_generic_to_shared(keys), query_base = key_base + TILE * K31_ROW_BYTES;
-	uint32_t query_frag[HALF_STEPS][4];
-	float output[QUERY_TILES][COLUMN_FRAGS][4];
-
-	auto stage = [&](uint32_t which)
-	{
-		const uint32_t buffer = which & 1u;
-		for ( uint32_t item = threadIdx.x; item < TILE * CHUNKS; item += K31_ATTN_THREADS )
-		{
-			const uint32_t slot_index = item / CHUNKS, piece = item % CHUNKS;
-			const uint16_t *slot = slots[buffer * TILE + slot_index];
-			const void *source = slot != 0 ? (const void *)(slot + piece * K31_CHUNK_ELEMENTS) : (const void *)queries;
-			const uint32_t destination = key_base + (buffer * TILE + slot_index) * K31_ROW_BYTES + DsparkSwizzle(slot_index, piece) * K31_CHUNK_BYTES;
-			DsparkStage16Cg(destination, source, slot != 0 ? K31_CHUNK_BYTES : 0u);
-		}
-		asm volatile("cp.async.commit_group;\n" ::: "memory");
-	};
-
-	for ( uint32_t index = threadIdx.x; index < QUERIES * CHUNKS; index += K31_ATTN_THREADS )
-	{
-		const uint32_t q = index / CHUNKS, chunk = index % CHUNKS;
-		const uint16_t *source = queries + (uint64_t)(first_query + q) * K31_LATENT + chunk * K31_CHUNK_ELEMENTS;
-		DsparkStage16Cg(query_base + q * K31_ROW_BYTES + DsparkSwizzle(q, chunk) * K31_CHUNK_BYTES, source, K31_CHUNK_BYTES);
-	}
-	asm volatile("cp.async.commit_group;\n" ::: "memory");
-	if ( threadIdx.x < TILE )
-	{
-		slots[threadIdx.x] = K31KeyRow(pages, layer_offset, run_first, run_position, runs, begin + threadIdx.x, end);
-		slots[TILE + threadIdx.x] = K31KeyRow(pages, layer_offset, run_first, run_position, runs, begin + TILE + threadIdx.x, end);
-	}
-	__syncthreads();
-	stage(0u);
-	asm volatile("cp.async.wait_group 1;\n" ::: "memory");
-	__syncthreads();
-	{
-		const uint32_t a_row = query_tile * 16u + (matrix & 1u) * 8u + within;
-#pragma unroll
-		for ( uint32_t step = 0u; step < HALF_STEPS; step++ )
-			DsparkLoadX4(query_base + a_row * K31_ROW_BYTES + DsparkSwizzle(a_row, (half * HALF_STEPS + step) * 2u + (matrix >> 1u)) * K31_CHUNK_BYTES,
-				query_frag[step]);
-	}
-	if ( threadIdx.x < QUERIES )
-	{
-		running_max[threadIdx.x] = -INFINITY;
-		running_sum[threadIdx.x] = 0.0f;
-	}
-#pragma unroll
-	for ( uint32_t m = 0u; m < QUERY_TILES; m++ )
-#pragma unroll
-		for ( uint32_t frag = 0u; frag < COLUMN_FRAGS; frag++ )
-			output[m][frag][0] = output[m][frag][1] = output[m][frag][2] = output[m][frag][3] = 0.0f;
-	__syncthreads();
-
-	for ( uint32_t tile = 0u; tile < tiles; tile++ )
-	{
-		const uint32_t buffer = tile & 1u, tile_base = key_base + buffer * TILE * K31_ROW_BYTES, tile_first = begin + tile * TILE;
-		if ( tile + 1u < tiles )
-		{
-			stage(tile + 1u);
-			asm volatile("cp.async.wait_group 1;\n" ::: "memory");
-		}
-		else
-			asm volatile("cp.async.wait_group 0;\n" ::: "memory");
-		__syncthreads();
-		{
-			float score[KEY_FRAGS][4];
-			uint32_t b[4], first[2], second[2];
-			const uint32_t b_row = (key_group * KEY_FRAGS + (matrix >> 1u)) * 8u + within;
-#pragma unroll
-			for ( uint32_t frag = 0u; frag < KEY_FRAGS; frag++ )
-				score[frag][0] = score[frag][1] = score[frag][2] = score[frag][3] = 0.0f;
-#pragma unroll
-			for ( uint32_t step = 0u; step < HALF_STEPS; step++ )
-			{
-				const uint32_t b_chunk = (half * HALF_STEPS + step) * 2u + (matrix & 1u);
-				DsparkLoadX4(tile_base + b_row * K31_ROW_BYTES + DsparkSwizzle(b_row, b_chunk) * K31_CHUNK_BYTES, b);
-				first[0] = b[0];
-				first[1] = b[1];
-				second[0] = b[2];
-				second[1] = b[3];
-				LmMmaBf16(score[0], query_frag[step], first);
-				LmMmaBf16(score[1], query_frag[step], second);
-			}
-#pragma unroll
-			for ( uint32_t frag = 0u; frag < KEY_FRAGS; frag++ )
-#pragma unroll
-				for ( uint32_t index = 0u; index < 4u; index++ )
-					score_parts[(half * QUERIES + query_tile * 16u + (lane >> 2u) + (index >> 1u) * 8u) * K31_ATTN_STRIDE +
-						(key_group * KEY_FRAGS + frag) * 8u + (lane & 3u) * 2u + (index & 1u)] = score[frag][index];
-		}
-		__syncthreads();
-		{
-			const uint32_t own = threadIdx.x / QUERY_THREADS, part = threadIdx.x % QUERY_THREADS;
-			float value[QUERY_KEYS], peak = -INFINITY, total = 0.0f, previous, next, carry;
-#pragma unroll
-			for ( uint32_t index = 0u; index < QUERY_KEYS; index++ )
-			{
-				const uint32_t key = part + index * QUERY_THREADS;
-				value[index] = tile_first + key < end
-					? (score_parts[own * K31_ATTN_STRIDE + key] + score_parts[(QUERIES + own) * K31_ATTN_STRIDE + key]) * scale : -INFINITY;
-				peak = fmaxf(peak, value[index]);
-			}
-#pragma unroll
-			for ( uint32_t shift = QUERY_THREADS / 2u; shift > 0u; shift >>= 1u )
-				peak = fmaxf(peak, __shfl_xor_sync(0xffffffffu, peak, shift));
-			previous = running_max[own];
-			next = fmaxf(previous, peak);
-			carry = previous == -INFINITY ? 0.0f : exp2f(previous - next);
-#pragma unroll
-			for ( uint32_t index = 0u; index < QUERY_KEYS; index++ )
-			{
-				const float weight = value[index] == -INFINITY ? 0.0f : exp2f(value[index] - next);
-				weights[own * K31_ATTN_STRIDE + part + index * QUERY_THREADS] = LmFloatToBf16(weight);
-				total += weight;
-			}
-#pragma unroll
-			for ( uint32_t shift = QUERY_THREADS / 2u; shift > 0u; shift >>= 1u )
-				total += __shfl_xor_sync(0xffffffffu, total, shift);
-			__syncwarp();
-			if ( part == 0u )
-			{
-				running_sum[own] = running_sum[own] * carry + total;
-				running_max[own] = next;
-				rescale[own] = carry;
-			}
-		}
-		__syncthreads();
-		{
-			uint32_t a[QUERY_TILES][4], b[4], first[2], second[2];
-#pragma unroll
-			for ( uint32_t m = 0u; m < QUERY_TILES; m++ )
-			{
-				const float low = rescale[m * 16u + (lane >> 2u)], high = rescale[m * 16u + (lane >> 2u) + 8u];
-#pragma unroll
-				for ( uint32_t frag = 0u; frag < COLUMN_FRAGS; frag++ )
-				{
-					output[m][frag][0] *= low;
-					output[m][frag][1] *= low;
-					output[m][frag][2] *= high;
-					output[m][frag][3] *= high;
-				}
-			}
-#pragma unroll
-			for ( uint32_t step = 0u; step < TILE / 16u; step++ )
-			{
-#pragma unroll
-				for ( uint32_t m = 0u; m < QUERY_TILES; m++ )
-				{
-					const uint32_t a_row = m * 16u + (matrix & 1u) * 8u + within, a_column = step * 16u + (matrix >> 1u) * 8u;
-					DsparkLoadX4((uint32_t)__cvta_generic_to_shared(weights + a_row * K31_ATTN_STRIDE + a_column), a[m]);
-				}
-#pragma unroll
-				for ( uint32_t frag = 0u; frag < COLUMN_FRAGS; frag += 2u )
-				{
-					const uint32_t b_row = step * 16u + (matrix & 1u) * 8u + within;
-					const uint32_t b_chunk = (warp * WARP_COLUMNS + frag * 8u) / 8u + (matrix >> 1u);
-					DsparkLoadX4Trans(tile_base + b_row * K31_ROW_BYTES + DsparkSwizzle(b_row, b_chunk) * K31_CHUNK_BYTES, b);
-					first[0] = b[0];
-					first[1] = b[1];
-					second[0] = b[2];
-					second[1] = b[3];
-#pragma unroll
-					for ( uint32_t m = 0u; m < QUERY_TILES; m++ )
-					{
-						LmMmaBf16(output[m][frag], a[m], first);
-						LmMmaBf16(output[m][frag + 1u], a[m], second);
-					}
-				}
-			}
-		}
-		if ( threadIdx.x < TILE && tile + 2u < tiles )
-			slots[buffer * TILE + threadIdx.x] = K31KeyRow(pages, layer_offset, run_first, run_position, runs, tile_first + 2u * TILE + threadIdx.x, end);
-		__syncthreads();
-	}
-#pragma unroll
-	for ( uint32_t m = 0u; m < QUERY_TILES; m++ )
-#pragma unroll
-		for ( uint32_t frag = 0u; frag < COLUMN_FRAGS; frag++ )
-#pragma unroll
-			for ( uint32_t index = 0u; index < 4u; index += 2u )
-			{
-				const uint32_t q = m * 16u + (lane >> 2u) + (index >> 1u) * 8u;
-				const uint32_t column = warp * WARP_COLUMNS + frag * 8u + (lane & 3u) * 2u;
-				*(float2 *)(partials + ((uint64_t)split * K31_QUERIES + first_query + q) * K31_KV_RANK + column) =
-					make_float2(output[m][frag][index], output[m][frag][index + 1u]);
-			}
-	if ( threadIdx.x < QUERIES )
-	{
-		stats[((uint64_t)split * K31_QUERIES + first_query + threadIdx.x) * 2u] = running_max[threadIdx.x];
-		stats[((uint64_t)split * K31_QUERIES + first_query + threadIdx.x) * 2u + 1u] = running_sum[threadIdx.x];
-	}
-	LmDependentRelease();
-}
-
-__global__ __launch_bounds__(K31_MERGE_THREADS, 2)
-void K31AttentionMergeKernel(const float *__restrict__ partials, const float *__restrict__ stats, const K31Draft *__restrict__ draft,
-	const float *__restrict__ queries, const uint16_t *__restrict__ block_rows, float scale, float *__restrict__ latent)
-{
-	LmDependentWait();
-	constexpr uint32_t PER = K31_KV_RANK / K31_MERGE_THREADS;
-	__shared__ float reduction[K31_MERGE_THREADS / DSPARK_WARP];
-	const uint32_t splits = draft->splits;
-	const uint32_t query = blockIdx.x, row = query / K31_HEADS;
-	const float *own = queries + (uint64_t)query * K31_LATENT;
-	float accumulated[PER], scores[K31_BLOCK], best = -INFINITY, total = 0.0f, peak = -INFINITY, next, keep, denominator;
-#pragma unroll
-	for ( uint32_t column = 0u; column < PER; column++ )
-		accumulated[column] = 0.0f;
-	for ( uint32_t split = 0u; split < splits; split++ )
-		best = fmaxf(best, stats[((uint64_t)split * K31_QUERIES + query) * 2u]);
-	for ( uint32_t split = 0u; split < splits; split++ )
-	{
-		const float *part = stats + ((uint64_t)split * K31_QUERIES + query) * 2u;
-		const float weight = exp2f(part[0] - best);
-		total += weight * part[1];
-#pragma unroll
-		for ( uint32_t column = 0u; column < PER; column++ )
-			accumulated[column] += weight * partials[((uint64_t)split * K31_QUERIES + query) * K31_KV_RANK + column * K31_MERGE_THREADS + threadIdx.x];
-	}
-#pragma unroll
-	for ( uint32_t key = 0u; key < K31_BLOCK; key++ )
-	{
-		float dot = 0.0f;
-		scores[key] = -INFINITY;
-		if ( key > row )
-			continue;
-		for ( uint32_t element = threadIdx.x; element < K31_LATENT; element += K31_MERGE_THREADS )
-			dot += own[element] * LmBf16ToFloat(__ldg(block_rows + (uint64_t)key * K31_LATENT + element));
-		scores[key] = LmBlockSum<K31_MERGE_THREADS>(dot, reduction) * scale;
-		peak = fmaxf(peak, scores[key]);
-	}
-	next = fmaxf(best, peak);
-	keep = exp2f(best - next);
-	denominator = total * keep;
-#pragma unroll
-	for ( uint32_t column = 0u; column < PER; column++ )
-		accumulated[column] *= keep;
-#pragma unroll
-	for ( uint32_t key = 0u; key < K31_BLOCK; key++ )
-	{
-		if ( key > row )
-			continue;
-		const float weight = exp2f(scores[key] - next);
-		denominator += weight;
-#pragma unroll
-		for ( uint32_t column = 0u; column < PER; column++ )
-			accumulated[column] += weight * LmBf16ToFloat(__ldg(block_rows + (uint64_t)key * K31_LATENT + column * K31_MERGE_THREADS + threadIdx.x));
-	}
-#pragma unroll
-	for ( uint32_t column = 0u; column < PER; column++ )
-		latent[(uint64_t)query * K31_KV_RANK + column * K31_MERGE_THREADS + threadIdx.x] = accumulated[column] / denominator;
-	LmDependentRelease();
-}
-
-__global__ __launch_bounds__(128u, 2)
-void K31ValueKernel(const float *__restrict__ latent, const uint16_t *__restrict__ kv_b, uint16_t *__restrict__ values)
-{
-	LmDependentWait();
-	__shared__ float rows[K31_BLOCK][K31_KV_RANK];
-	const uint32_t head = blockIdx.x >> 2u, part = blockIdx.x & 3u;
-	const uint32_t warp = threadIdx.x / DSPARK_WARP, lane = threadIdx.x % DSPARK_WARP;
-	for ( uint32_t index = threadIdx.x; index < K31_BLOCK * (K31_KV_RANK / 4u); index += 128u )
-	{
-		const uint32_t r = index / (K31_KV_RANK / 4u), c = (index % (K31_KV_RANK / 4u)) * 4u;
-		*(float4 *)(rows[r] + c) = __ldg((const float4 *)(latent + ((uint64_t)r * K31_HEADS + head) * K31_KV_RANK + c));
-	}
-	__syncthreads();
-	const uint32_t val_begin = part * (K31_VALUE / 4u), val_end = val_begin + (K31_VALUE / 4u);
-	for ( uint32_t value = val_begin + warp; value < val_end; value += 4u )
-	{
-		const uint16_t *weight = kv_b + ((uint64_t)head * (K31_NOPE + K31_VALUE) + K31_NOPE + value) * K31_KV_RANK;
-		float sum[K31_BLOCK];
-#pragma unroll
-		for ( uint32_t row = 0u; row < K31_BLOCK; row++ )
-			sum[row] = 0.0f;
-		for ( uint32_t element = lane; element < K31_KV_RANK; element += DSPARK_WARP )
-		{
-			const float w = LmBf16ToFloat(__ldg(weight + element));
-#pragma unroll
-			for ( uint32_t row = 0u; row < K31_BLOCK; row++ )
-				sum[row] += rows[row][element] * w;
-		}
-#pragma unroll
-		for ( uint32_t row = 0u; row < K31_BLOCK; row++ )
-			sum[row] = DsparkWarpSum(sum[row]);
-		if ( lane == 0u )
-#pragma unroll
-			for ( uint32_t row = 0u; row < K31_BLOCK; row++ )
-				values[(uint64_t)row * K31_HEADS * K31_VALUE + head * K31_VALUE + value] = LmFloatToBf16(sum[row]);
-	}
-	LmDependentRelease();
-}
-
 static float K31ConfigFloat(const SparkJsonDocument *document, int32_t object, const char *name, float fallback)
 {
 	const int32_t token = DsparkMember(document, object, name);
@@ -717,8 +264,6 @@ static SparkStatus K31Scratch(K31State *state)
 	uint16_t *destinations[K31_BLOCK];
 	int multiprocessors = 0;
 	if ( SparkGpuDeviceGetAttribute(&multiprocessors, SPARK_GPU_ATTRIBUTE_MULTIPROCESSOR_COUNT, 0) != SPARK_GPU_SUCCESS ||
-		SparkGpuFuncSetAttribute(K31ContextAttentionKernel, SPARK_GPU_FUNCTION_ATTRIBUTE_MAX_DYNAMIC_SHARED_BYTES, (int)K31_ATTN_SHARED_BYTES) !=
-			SPARK_GPU_SUCCESS ||
 		!DsparkAllocHost(&state->host_taps, (size_t)K31_INGEST_ROWS * K31_TAP_WIDTH) ||
 		!DsparkAllocHost(&state->host_positions, K31_INGEST_ROWS) || !DsparkAllocHost(&f->host_draft, 1u) ||
 		!DsparkAllocHost(&f->host_pages, K31_PAGES_MAX) || !DsparkAllocHost(&f->host_picks, 1u) ||
@@ -770,15 +315,18 @@ static SparkStatus K31WriteRows(K31State *state, DsparkPagedSequence *sequence, 
 	status = DsparkGemm(state->context_proj, state->taps, state->features_raw, rows, K31_TAP_WIDTH, K31_HIDDEN, state->multiprocessors, state->stream);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	LM_LAUNCH((DsparkRmsKernel<false>), rows, DSPARK_THREADS, 0, state->stream, state->features_raw, state->context_norm, state->features, K31_HIDDEN,
-		state->epsilon);
+	if ( DsparkLaunchRmsBf16(false, state->features_raw, state->context_norm, state->features, rows, K31_HIDDEN, state->epsilon, state->stream) !=
+		SPARK_GPU_SUCCESS )
+		return SPARK_STATUS_INTERNAL_ERROR;
 	for ( uint32_t layer = 0u; layer < K31_LAYERS && status == SPARK_STATUS_OK; layer++ )
 	{
 		status = DsparkGemm(state->layers[layer].kv_a, state->features, state->latent_raw, rows, K31_HIDDEN, K31_LATENT, state->multiprocessors,
 			state->stream);
-		if ( status == SPARK_STATUS_OK )
-			LM_LAUNCH((K31LatentRowsKernel), rows, DSPARK_THREADS, 0, state->stream, state->latent_raw, state->layers[layer].kv_a_norm,
-				state->rope_inverse, state->rope_gain, state->positions, state->ingest_rows + (uint64_t)layer * rows, state->epsilon);
+		if ( status == SPARK_STATUS_OK &&
+			DraftersSkl2Launch(DRAFTERSSKL2_draft_k31_latent_rows_256, rows, DSPARK_THREADS, 0u, state->stream, state->latent_raw,
+				state->layers[layer].kv_a_norm, state->rope_inverse, state->positions, state->ingest_rows + (uint64_t)layer * rows, (uint16_t *)0,
+				(uint32_t)K31_KV_RANK, (uint32_t)K31_ROPE, state->rope_gain, state->epsilon) != SPARK_GPU_SUCCESS )
+			status = SPARK_STATUS_INTERNAL_ERROR;
 	}
 	return DsparkSettle(state->stream, status);
 }
@@ -796,44 +344,52 @@ static SparkStatus K31LayerForward(K31State *state, uint32_t layer, uint32_t spl
 {
 	K31Forward *f = &state->forward;
 	const K31Layer *w = &state->layers[layer];
-	const uint32_t *positions = (const uint32_t *)((const uint8_t *)f->draft + offsetof(K31Draft, positions));
+	const uint32_t *positions = DsparkFieldPtr<uint32_t>(f->draft, offsetof(K31Draft, positions));
 	const SparkGpuStream stream = state->stream;
 	SparkStatus status;
-	LM_LAUNCH((K31ResidualNormKernel), K31_BLOCK, DSPARK_THREADS, 0, stream, f->residual, layer == 0u ? (const uint16_t *)0 : f->mlp, w->input_norm,
-		f->x, state->epsilon);
+	if ( DsparkLaunchRmsF32(f->residual, layer == 0u ? (const uint16_t *)0 : f->mlp, w->input_norm, f->x, K31_BLOCK, K31_HIDDEN, state->epsilon,
+			stream) != SPARK_GPU_SUCCESS )
+		return SPARK_STATUS_INTERNAL_ERROR;
 	status = DsparkGemm(w->q_a, f->x, f->q_a_raw, K31_BLOCK, K31_HIDDEN, K31_QUERY_RANK, state->multiprocessors, stream);
 	if ( status == SPARK_STATUS_OK )
 		status = DsparkGemm(w->kv_a, f->x, f->latent_raw, K31_BLOCK, K31_HIDDEN, K31_LATENT, state->multiprocessors, stream);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	LM_LAUNCH((DsparkRmsKernel<false>), K31_BLOCK, DSPARK_THREADS, 0, stream, f->q_a_raw, w->q_a_norm, f->q_a, K31_QUERY_RANK, state->epsilon);
+	if ( DsparkLaunchRmsBf16(false, f->q_a_raw, w->q_a_norm, f->q_a, K31_BLOCK, K31_QUERY_RANK, state->epsilon, stream) != SPARK_GPU_SUCCESS )
+		return SPARK_STATUS_INTERNAL_ERROR;
 	status = DsparkGemm(w->q_b, f->q_a, f->q, K31_BLOCK, K31_QUERY_RANK, K31_HEADS * K31_QK, state->multiprocessors, stream);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	LM_LAUNCH((K31QueryKernel), K31_HEADS * 4u, 64u, 0, stream, f->q, w->kv_b, state->rope_inverse, state->rope_gain, positions, f->queries,
-		f->queries_f32);
-	if ( LM_LAUNCH_DEPENDENT((K31LatentRowsKernel), K31_BLOCK, DSPARK_THREADS, 0, stream, f->latent_raw, w->kv_a_norm, state->rope_inverse,
-			state->rope_gain, positions, f->block_destinations, state->epsilon) != SPARK_GPU_SUCCESS )
+	if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_k31_query_64, K31_HEADS * 4u, 64u, 0u, stream, f->q, w->kv_b, state->rope_inverse, positions,
+			f->queries, f->queries_f32, state->rope_gain) != SPARK_GPU_SUCCESS ||
+		DraftersSkl2Launch(DRAFTERSSKL2_draft_k31_latent_rows_256, K31_BLOCK, DSPARK_THREADS, 0u, stream, f->latent_raw, w->kv_a_norm,
+			state->rope_inverse, positions, f->block_destinations, (uint16_t *)0, (uint32_t)K31_KV_RANK, (uint32_t)K31_ROPE, state->rope_gain,
+			state->epsilon) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
 	if ( splits != 0u &&
-		LM_LAUNCH_DEPENDENT((K31ContextAttentionKernel), dim3(K31_ATTN_TILES, splits), K31_ATTN_THREADS, K31_ATTN_SHARED_BYTES, stream, f->queries,
-			f->pages, (uint64_t)layer * K31_PAGE_POSITIONS * K31_LATENT, f->draft, state->attention_scale, f->partials, f->stats) !=
-			SPARK_GPU_SUCCESS )
+		DraftersSkl2Launch(DRAFTERSSKL2_draft_k31_ctx_attn_256, dim3(K31_ATTN_TILES, splits), K31_ATTN_THREADS, K31_ATTN_SHARED_BYTES, stream,
+			f->queries, f->pages, DsparkFieldPtr<uint32_t>(f->draft, offsetof(K31Draft, held)),
+			DsparkFieldPtr<uint32_t>(f->draft, offsetof(K31Draft, split_rows)), DsparkFieldPtr<uint32_t>(f->draft, offsetof(K31Draft, runs)),
+			DsparkFieldPtr<uint32_t>(f->draft, offsetof(K31Draft, run_first)), DsparkFieldPtr<uint32_t>(f->draft, offsetof(K31Draft, run_position)),
+			f->partials, f->stats, (uint64_t)layer * K31_PAGE_POSITIONS * K31_LATENT, state->attention_scale) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
-	if ( LM_LAUNCH_DEPENDENT((K31AttentionMergeKernel), K31_QUERIES, K31_MERGE_THREADS, 0, stream, f->partials, f->stats, f->draft, f->queries_f32,
-			f->block_rows, state->attention_scale, f->latent) != SPARK_GPU_SUCCESS ||
-		LM_LAUNCH_DEPENDENT((K31ValueKernel), K31_HEADS * 4u, 128u, 0, stream, f->latent, w->kv_b, f->values) != SPARK_GPU_SUCCESS )
+	if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_k31_attn_merge_128, K31_QUERIES, K31_MERGE_THREADS, 0u, stream, f->partials, f->stats,
+			DsparkFieldPtr<uint32_t>(f->draft, offsetof(K31Draft, splits)), f->queries_f32, f->block_rows, f->latent, state->attention_scale) !=
+			SPARK_GPU_SUCCESS ||
+		DraftersSkl2Launch(DRAFTERSSKL2_draft_k31_value_128, K31_HEADS * 4u, 128u, 0u, stream, f->latent, w->kv_b, f->values) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
 	status = DsparkGemm(w->o_proj, f->values, f->attention, K31_BLOCK, K31_HEADS * K31_VALUE, K31_HIDDEN, state->multiprocessors, stream);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	LM_LAUNCH((K31ResidualNormKernel), K31_BLOCK, DSPARK_THREADS, 0, stream, f->residual, f->attention, w->post_norm, f->x, state->epsilon);
+	if ( DsparkLaunchRmsF32(f->residual, f->attention, w->post_norm, f->x, K31_BLOCK, K31_HIDDEN, state->epsilon, stream) != SPARK_GPU_SUCCESS )
+		return SPARK_STATUS_INTERNAL_ERROR;
 	status = DsparkGemm(w->gate, f->x, f->gate, K31_BLOCK, K31_HIDDEN, K31_MLP, state->multiprocessors, stream);
 	if ( status == SPARK_STATUS_OK )
 		status = DsparkGemm(w->up, f->x, f->up, K31_BLOCK, K31_HIDDEN, K31_MLP, state->multiprocessors, stream);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	LM_LAUNCH((DsparkSwigluKernel), state->multiprocessors, DSPARK_THREADS, 0, stream, f->gate, f->up, f->act, K31_BLOCK * K31_MLP);
+	if ( DsparkLaunchSwiglu(f->gate, f->up, f->act, state->multiprocessors, K31_BLOCK * K31_MLP, stream) != SPARK_GPU_SUCCESS )
+		return SPARK_STATUS_INTERNAL_ERROR;
 	return DsparkGemm(w->down, f->act, f->mlp, K31_BLOCK, K31_MLP, K31_HIDDEN, state->multiprocessors, stream);
 }
 
@@ -841,13 +397,15 @@ static SparkStatus K31ForwardReplay(K31State *state, uint32_t layers, uint32_t s
 {
 	K31Forward *f = &state->forward;
 	SparkStatus status = SPARK_STATUS_OK;
-	LM_LAUNCH((DsparkEmbedF32Kernel<K31_HIDDEN, K31Draft>), K31_BLOCK, DSPARK_THREADS, 0, state->stream, state->embed, f->draft, f->residual);
+	if ( DsparkLaunchEmbedF32(state->embed, f->draft, f->residual, K31_BLOCK, K31_HIDDEN, state->stream) != SPARK_GPU_SUCCESS )
+		return SPARK_STATUS_INTERNAL_ERROR;
 	for ( uint32_t layer = 0u; layer < layers && status == SPARK_STATUS_OK; layer++ )
 		status = K31LayerForward(state, layer, splits);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	if ( layers == K31_LAYERS )
-		LM_LAUNCH((K31ResidualNormKernel), K31_BLOCK, DSPARK_THREADS, 0, state->stream, f->residual, f->mlp, state->final_norm, f->y, state->epsilon);
+	if ( layers == K31_LAYERS &&
+		DsparkLaunchRmsF32(f->residual, f->mlp, state->final_norm, f->y, K31_BLOCK, K31_HIDDEN, state->epsilon, state->stream) != SPARK_GPU_SUCCESS )
+		return SPARK_STATUS_INTERNAL_ERROR;
 	return SPARK_STATUS_OK;
 }
 

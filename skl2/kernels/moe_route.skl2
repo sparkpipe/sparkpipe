@@ -2313,3 +2313,98 @@ kernel[MOE_BLK256, 128] hy4_sigmoid_route_small_256(
     moe_small_build_body(1, s_exp, s_wt, tile_inc, rows << 3, 8, local_experts + 1, tile_m, n_up, n_down, group_row_offset, route_packed_row, route_source_token, packed_expert, packed_weight, tile_prefix_up, tile_prefix_down, tid);
     preexit();
 }
+
+@concept(moe_route)
+@pdl
+kernel[MOE_BLK256, 64] draft_ds41_gate_score_256(
+    global u32* x, global u32* gate, global f32* scores
+) {
+    acqbulk();
+    reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 expert = ctaid_x() * 8 + wid;
+    reg u64 w_ptr = ptr_add(gate, expert * 5120, 2);
+    reg f32 dot[5];
+    unroll (r = 0..5) { dot[r] = 0.0f; }
+    for (reg u32 st = 0; st < 20; st += 1) {
+        reg u32 at = ((st << 5) + lane) << 3;
+        reg u32x4 wp = ldg128_persist(ptr_add(w_ptr, at, 2));
+        unroll (r = 0..5) {
+            reg u32x4 xp = ldg128_persist(ptr_add(x, r * 5120 + at, 2));
+            bf16_dot8_acc(dot[r], wp, xp);
+        }
+    }
+    unroll (r = 0..5) {
+        reg f32 tot = warp_sum(dot[r]);
+        if (lane == 0) {
+            reg f32 sv = 0.0f; sqrt_softplus_f32(tot, sv);
+            stg32(ptr_add(scores, (r << 7) + expert, 4), f32_as_u32(sv));
+        }
+    }
+    preexit();
+}
+
+macro draft_ds41_top3_warp(sc, bias, lane, e0, e1, e2) {
+    e0 = 0; e1 = 0; e2 = 0;
+    for (reg u32 slot_ = 0; slot_ < 3; slot_ += 1) {
+        reg u64 best_ = 0;
+        for (reg u32 e_ = lane; e_ < 128; e_ += 32) {
+            reg u32 skip_ = (slot_ > 0 && e_ == e0) ? 1 : 0;
+            if (slot_ > 1 && e_ == e1) { skip_ = 1; }
+            if (skip_ == 0) {
+                reg f32 s_ = u32_as_f32(ldg32_persist(ptr_add(sc, e_, 4))) + u32_as_f32(ldg32_persist(ptr_add(bias, e_, 4)));
+                reg u64 ck_ = 0; draft_sample_key(s_, e_, ck_);
+                best_ = (ck_ > best_) ? ck_ : best_;
+            }
+        }
+        subwarp_max_u64(32, best_);
+        reg u32 pk_ = 0xFFFFFFFF - u64_lo(best_);
+        if (slot_ == 0) { e0 = pk_; } else if (slot_ == 1) { e1 = pk_; } else { e2 = pk_; }
+    }
+}
+
+macro draft_ds41_build_plan(sh_exp, tid, plan_expert, plan_count, plan_pairs) {
+    reg u32 uniq_ = 0; reg u32 cnt_ = 0; reg u32 ex_ = 0xFFFFFFFF;
+    for (reg u32 p_ = 0; p_ < 15; p_ += 1) {
+        reg u32 ep_ = lds32(sh_exp, p_); reg u32 seen_ = 0;
+        for (reg u32 q_ = 0; q_ < p_; q_ += 1) { if (lds32(sh_exp, q_) == ep_) { seen_ = 1; } }
+        if (seen_ == 0) { if (uniq_ == tid) { ex_ = ep_; } uniq_ = uniq_ + 1; }
+    }
+    if (ex_ != 0xFFFFFFFF) {
+        for (reg u32 p_ = 0; p_ < 15; p_ += 1) {
+            if (lds32(sh_exp, p_) == ex_) { stg32(ptr_add(plan_pairs, tid * 5 + cnt_, 4), p_); cnt_ = cnt_ + 1; }
+        }
+    }
+    stg32(ptr_add(plan_expert, tid, 4), ex_);
+    stg32(ptr_add(plan_count, tid, 4), cnt_);
+}
+
+@concept(moe_route)
+@pdl
+kernel[160, 64] draft_ds41_gate_top_160(
+    global f32* scores_rows, global f32* bias, f32 route_scale,
+    global u32* route_expert, global f32* route_weight, global u32* plan_expert, global u32* plan_count, global u32* plan_pairs
+) {
+    shared u32 sh_exp[15];
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 row = warp_id(); reg u32 lane = lane_id();
+    reg u64 sc = ptr_add(scores_rows, row << 7, 4);
+    reg u32 e0 = 0; reg u32 e1 = 0; reg u32 e2 = 0;
+    draft_ds41_top3_warp(sc, bias, lane, e0, e1, e2);
+    if (lane < 3) {
+        reg f32 a = u32_as_f32(ldg32_persist(ptr_add(sc, e0, 4)));
+        reg f32 b = u32_as_f32(ldg32_persist(ptr_add(sc, e1, 4)));
+        reg f32 c = u32_as_f32(ldg32_persist(ptr_add(sc, e2, 4)));
+        reg u32 exp = (lane == 0) ? e0 : ((lane == 1) ? e1 : e2);
+        reg f32 pk = (lane == 0) ? a : ((lane == 1) ? b : c);
+        reg u32 idx = row * 3 + lane;
+        stg32(ptr_add(route_expert, idx, 4), exp);
+        sts32(sh_exp, idx, exp);
+        reg f32 den = a + b + c + 1.0e-20f;
+        reg f32 inv_d = 0.0f; rcp_nr1_f32(den, inv_d);
+        reg f32 q = 0.0f; div_nr1_f32(pk, den, inv_d, q);
+        stg32(ptr_add(route_weight, idx, 4), f32_as_u32(q * route_scale));
+    }
+    barrier();
+    if (tid < 15) { draft_ds41_build_plan(sh_exp, tid, plan_expert, plan_count, plan_pairs); }
+    preexit();
+}

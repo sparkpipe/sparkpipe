@@ -1298,3 +1298,77 @@ template kernel[HC_BLK256, 112] hy4_hc_fused_single_pass_tpl<HAS_POST>(
 
 instantiate hy4_hc_fused_single_pass_tpl<0> as hy4_hc_fused_single_pass_p0;
 instantiate hy4_hc_fused_single_pass_tpl<1> as hy4_hc_fused_single_pass_p1;
+
+@concept(hyperconn)
+@pdl
+template kernel[256, 64] draft_ds41_collapse_rms_tpl<IS_QDQ>(
+    global u32* streams, global f32* pre_rows, global u32* weight, global u32* out0, global u32* out1, u32 hidden, f32 eps
+) {
+    shared f32 red[8];
+    shared f32 pre[4];
+    acqbulk();
+    reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u64 src = ptr_add(streams, row * (hidden << 2), 2);
+    if (tid < 4) { sts32(pre, tid, u32_as_f32(ldg32_persist(ptr_add(pre_rows, (row << 2) + tid, 4)))); }
+    barrier();
+    reg f32 p0 = lds32(pre, 0); reg f32 p1 = lds32(pre, 1); reg f32 p2 = lds32(pre, 2); reg f32 p3 = lds32(pre, 3);
+    reg f32 tot = 0.0f;
+    for (reg u32 i = tid; i < hidden; i += 256) {
+        reg f32 c = p0 * bf16_lo(ldg16_persist(ptr_add(src, i, 2)));
+        c = fma(p1, bf16_lo(ldg16_persist(ptr_add(src, hidden + i, 2))), c);
+        c = fma(p2, bf16_lo(ldg16_persist(ptr_add(src, (hidden << 1) + i, 2))), c);
+        c = fma(p3, bf16_lo(ldg16_persist(ptr_add(src, hidden * 3 + i, 2))), c);
+        reg u32 c16 = f32_to_bf16(c);
+        if constexpr (IS_QDQ == 0) { stg16(ptr_add(out0, row * hidden + i, 2), c16); }
+        reg f32 cf = bf16_lo(c16);
+        tot = fma(cf, cf, tot);
+    }
+    reg f32 ssq = 0.0f; block_reduce_sum_exact(tot, red, wid, lane, ssq);
+    reg f32 sc = 0.0f; rsqrt_exact_div(ssq, u32_to_f32(hidden), eps, sc);
+    reg u32 has_o0 = out0[0] | out0[1]; reg u32 has_o1 = out1[0] | out1[1];
+    for (reg u32 i = tid; i < hidden; i += 256) {
+        reg f32 cf = 0.0f;
+        if constexpr (IS_QDQ == 0) {
+            cf = bf16_lo(ldg16_stream(ptr_add(out0, row * hidden + i, 2)));
+            stg16(ptr_add(out1, row * hidden + i, 2), f32_to_bf16(cf * sc * bf16_lo(ldg16_persist(ptr_add(weight, i, 2)))));
+        } else {
+            reg f32 c = p0 * bf16_lo(ldg16_persist(ptr_add(src, i, 2)));
+            c = fma(p1, bf16_lo(ldg16_persist(ptr_add(src, hidden + i, 2))), c);
+            c = fma(p2, bf16_lo(ldg16_persist(ptr_add(src, (hidden << 1) + i, 2))), c);
+            c = fma(p3, bf16_lo(ldg16_persist(ptr_add(src, hidden * 3 + i, 2))), c);
+            reg u32 nm16 = f32_to_bf16(bf16_lo(f32_to_bf16(c)) * sc * bf16_lo(ldg16_persist(ptr_add(weight, i, 2))));
+            if (has_o0 != 0) { stg16(ptr_add(out0, row * hidden + i, 2), nm16); }
+            if (has_o1 != 0) { reg u32 q16 = 0; fp8_e4m3_qdq_lane_bf16(bf16_lo(nm16), q16); stg16(ptr_add(out1, row * hidden + i, 2), q16); }
+        }
+    }
+    preexit();
+}
+
+instantiate draft_ds41_collapse_rms_tpl<1> as draft_ds41_collapse_rms_qdq_256;
+instantiate draft_ds41_collapse_rms_tpl<0> as draft_ds41_collapse_rms_256;
+
+@concept(hyperconn)
+@pdl
+kernel[256, 64] draft_ds41_hc_post_256(
+    global u32* output, global u32* residual, global f32* post_rows, global f32* comb_rows, global u32* streams, u32 hidden
+) {
+    shared f32 post[4];
+    shared f32 comb[16];
+    acqbulk();
+    reg u32 row = ctaid_y(); reg u32 tid = tid_x();
+    if (tid < 4) { sts32(post, tid, u32_as_f32(ldg32_persist(ptr_add(post_rows, (row << 2) + tid, 4)))); }
+    if (tid < 16) { sts32(comb, tid, u32_as_f32(ldg32_persist(ptr_add(comb_rows, (row << 4) + tid, 4)))); }
+    barrier();
+    for (reg u32 el = ctaid_x() * 256 + tid; el < hidden; el += grid_x() * 256) {
+        reg f32 y = bf16_lo(ldg16_persist(ptr_add(output, row * hidden + el, 2)));
+        reg f32 s0 = bf16_lo(ldg16_persist(ptr_add(residual, (row * 4 + 0) * hidden + el, 2)));
+        reg f32 s1 = bf16_lo(ldg16_persist(ptr_add(residual, (row * 4 + 1) * hidden + el, 2)));
+        reg f32 s2 = bf16_lo(ldg16_persist(ptr_add(residual, (row * 4 + 2) * hidden + el, 2)));
+        reg f32 s3 = bf16_lo(ldg16_persist(ptr_add(residual, (row * 4 + 3) * hidden + el, 2)));
+        unroll (st = 0..4) {
+            reg f32 m = lds32(comb, 0 + st) * s0 + lds32(comb, 4 + st) * s1 + lds32(comb, 8 + st) * s2 + lds32(comb, 12 + st) * s3;
+            stg16(ptr_add(streams, (row * 4 + st) * hidden + el, 2), f32_to_bf16(fma(lds32(post, st), y, m)));
+        }
+    }
+    preexit();
+}
