@@ -78,6 +78,12 @@ def encode_bar_sync(bar=0, stall=1, wait=0):
     return (lo, hi)
 
 
+def encode_warpsync_all(stall=5, wait=0):
+    lo = 0x7948
+    hi = 0x0000000003800000 | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
+    return (lo, hi)
+
+
 def encode_bssy(delta_bytes, bar=0, stall=1, wait=0):
     lo = 0x7945 | ((bar & 0xF) << 16) | ((delta_bytes & 0xFFFFFFFF) << 32)
     hi = 0x0000000003800200 | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
@@ -146,6 +152,42 @@ def encode_mov_i(rd, imm32, pred=PT, neg=False, stall=1, wait=0):
 def encode_mov_u(rd, urb, pred=PT, neg=False, stall=1, wait=0):
     lo = 0xC02 | (pred_bits(pred, neg) << 12) | ((rd & 0xFF) << 16) | ((urb & 0xFF) << 32)
     hi = 0x0000000008000F00 | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
+    return (lo, hi)
+
+
+def encode_cs2r_globaltimer(rd, stall=1, wait=0):
+    lo = 0x7805 | ((rd & 0xFF) << 16)
+    hi = 0x00015200 | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
+    return (lo, hi)
+
+
+def encode_vote_any(rd, pp, neg_p=False, stall=1, wait=0):
+    lo = 0x7806 | ((rd & 0xFF) << 16)
+    hi = 0x000E0100 | ((1 if neg_p else 0) << 26) | ((pp & 0x7) << 23) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
+    return (lo, hi)
+
+
+def encode_popc(rd, rb, wr=0, stall=1, wait=0):
+    lo = 0x7309 | ((rd & 0xFF) << 16) | ((rb & 0xFF) << 32)
+    hi = ctrl_bits(stall=stall, yield_=False, wr=wr, rd=7, wait=wait)
+    return (lo, hi)
+
+
+def encode_brev(rd, rb, wr=0, stall=1, wait=0):
+    lo = 0x7301 | ((rd & 0xFF) << 16) | ((rb & 0xFF) << 32)
+    hi = ctrl_bits(stall=stall, yield_=False, wr=wr, rd=7, wait=wait)
+    return (lo, hi)
+
+
+def encode_flo_u32_sh(rd, rb, wr=0, stall=1, wait=0):
+    lo = 0x7300 | ((rd & 0xFF) << 16) | ((rb & 0xFF) << 32)
+    hi = 0x000E0400 | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=7, wait=wait)
+    return (lo, hi)
+
+
+def encode_nanosleep(imm32, stall=5, wait=0):
+    lo = 0x795D | ((imm32 & 0xFFFFFFFF) << 32)
+    hi = 0x03800000 | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
     return (lo, hi)
 
 
@@ -279,10 +321,11 @@ CMP_NE = 5
 CMP_GE = 6
 
 
-def encode_isetp_r(pd, ra, rb, cmp_op=CMP_GE, unsigned=True, stall=1, wait=0):
+def encode_isetp_r(pd, ra, rb, cmp_op=CMP_GE, unsigned=True, is64=False, stall=1, wait=0):
     lo = 0x720C | ((ra & 0xFF) << 24) | ((rb & 0xFF) << 32)
     hi = (
         0x03F00070
+        | ((1 if is64 else 0) << 16)
         | ((pd & 0x7) << 17)
         | ((cmp_op & 0x7) << 12)
         | ((0 if unsigned else 1) << 9)
@@ -493,6 +536,8 @@ LDG_W_128 = 0x1D00
 CACHE_DEFAULT = 0x0C1E0000
 CACHE_EF = 0x0C0E0000
 CACHE_CONSTANT = 0x0C1E8000
+CACHE_STRONG_GPU = 0x0C1EE000
+CACHE_STRONG_SYS = 0x0C1F4000
 
 
 def encode_ldg(rd, raddr, ur_desc, width_bits=LDG_W_128, cache=CACHE_DEFAULT, offset=0, pred=PT, neg=False, wr=0, rd_bar=7, stall=1, wait=0):
@@ -509,7 +554,7 @@ def encode_ldg(rd, raddr, ur_desc, width_bits=LDG_W_128, cache=CACHE_DEFAULT, of
 
 
 def encode_ldg256(rd_lo, rd_hi, raddr, ur_desc, policy="default", pred=PT, neg=False, wr=0, rd_bar=7, stall=1, wait=0):
-    pol_bits = {"ef": 0x08021900, "default": 0x08121900, "el": 0x08221900}[policy]
+    pol_bits = {"ef": 0x08021900, "default": 0x08121900, "el": 0x08221900, "strong_sys": 0x08135900}[policy]
     lo = (
         0x97E
         | (pred_bits(pred, neg) << 12)
@@ -523,7 +568,7 @@ def encode_ldg256(rd_lo, rd_hi, raddr, ur_desc, policy="default", pred=PT, neg=F
 
 
 STG_W_U8, STG_W_U16, STG_W_32, STG_W_64, STG_W_128 = 0x1100, 0x1500, 0x1900, 0x1B00, 0x1D00
-STG_CACHE_DEFAULT, STG_CACHE_EF, STG_CACHE_STRONG_SYS = 0x0C100000, 0x0C000000, 0x0C114000
+STG_CACHE_DEFAULT, STG_CACHE_EF, STG_CACHE_STRONG_GPU, STG_CACHE_STRONG_SYS = 0x0C100000, 0x0C000000, 0x0C10E000, 0x0C114000
 
 
 def encode_stg(raddr, rval, ur_desc, width_bits=STG_W_128, cache=STG_CACHE_DEFAULT, offset=0, pred=PT, neg=False, rd=7, stall=1, wait=0):
@@ -531,9 +576,9 @@ def encode_stg(raddr, rval, ur_desc, width_bits=STG_W_128, cache=STG_CACHE_DEFAU
     return (lo, cache | width_bits | (ur_desc & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=rd, wait=wait))
 
 
-def encode_stg256(raddr, rval_lo, rval_hi, ur_desc, pred=PT, neg=False, rd=7, stall=1, wait=0):
+def encode_stg256(raddr, rval_lo, rval_hi, ur_desc, strong_sys=False, pred=PT, neg=False, rd=7, stall=1, wait=0):
     lo = 0x97F | (pred_bits(pred, neg) << 12) | ((rval_hi & 0xFF) << 16) | ((raddr & 0xFF) << 24) | ((rval_lo & 0xFF) << 32) | (0xF8 << 56)
-    return (lo, 0x0F121800 | (ur_desc & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=rd, wait=wait))
+    return (lo, (0x0F135800 if strong_sys else 0x0F121800) | (ur_desc & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=rd, wait=wait))
 
 
 def encode_lds(rd, raddr, ur_base=URZ, offset=0, wr=0, rd_bar=7, stall=1, wait=0):
@@ -541,14 +586,20 @@ def encode_lds(rd, raddr, ur_base=URZ, offset=0, wr=0, rd_bar=7, stall=1, wait=0
     return (lo, 0x08000800 | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait))
 
 
+def encode_lds64(rd, raddr, ur_base=URZ, offset=0, wr=0, rd_bar=7, stall=1, wait=0):
+    lo = 0x7984 | ((rd & 0xFF) << 16) | ((raddr & 0xFF) << 24) | ((ur_base & 0xFF) << 32) | ((offset & 0xFFFFFF) << 40)
+    return (lo, 0x08000A00 | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait))
+
+
 def encode_lds128(rd, raddr, ur_base=URZ, offset=0, wr=0, rd_bar=7, stall=1, wait=0):
     lo = 0x7984 | ((rd & 0xFF) << 16) | ((raddr & 0xFF) << 24) | ((ur_base & 0xFF) << 32) | ((offset & 0xFFFFFF) << 40)
     return (lo, 0x08000C00 | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait))
 
 
-def encode_sts(raddr, rval, offset=0, pred=PT, neg=False, w128=False, rd_bar=7, stall=1, wait=0):
+def encode_sts(raddr, rval, offset=0, pred=PT, neg=False, w128=False, w64=False, rd_bar=7, stall=1, wait=0):
     lo = 0x388 | (pred_bits(pred, neg) << 12) | ((raddr & 0xFF) << 24) | ((rval & 0xFF) << 32) | ((offset & 0xFFFFFF) << 40)
-    return (lo, (0x00000C00 if w128 else 0x00000800) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=rd_bar, wait=wait))
+    sz = 0x00000C00 if w128 else (0x00000A00 if w64 else 0x00000800)
+    return (lo, sz | ctrl_bits(stall=stall, yield_=False, wr=7, rd=rd_bar, wait=wait))
 
 
 def encode_ldsm_x4(rd, ra, trans=False, offset=0, wr=0, rd_bar=7, stall=1, wait=0):
@@ -586,12 +637,25 @@ def encode_depbar_le(count=0, stall=7, wait=0):
 
 MEMBAR_SC_GPU = 0x00002000
 MEMBAR_SC_SYS = 0x00003000
+MEMBAR_ALL_GPU = 0x0000A000
 MEMBAR_ALL_SYS = 0x0000B000
 
 
 def encode_membar(mode=MEMBAR_SC_SYS, stall=6, wait=0):
     lo = 0x7992
     hi = mode | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
+    return (lo, hi)
+
+
+def encode_errbar(stall=6, wait=0):
+    lo = 0x79AB
+    hi = ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
+    return (lo, hi)
+
+
+def encode_cgaerrbar(stall=6, wait=0):
+    lo = 0x75AB
+    hi = ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
     return (lo, hi)
 
 
@@ -603,6 +667,8 @@ def encode_cctl_ivall(stall=6, wait=0):
 
 ATOMG_ADD_GPU = 0x081EF100
 ATOMG_EXCH_GPU = 0x0C1EF100
+ATOMG_ADD_64_GPU = 0x081EF500
+ATOMG_MAX_64_GPU = 0x091EF500
 
 
 def encode_atomg_u32(rd, raddr, rval, ur_desc, op_bits=ATOMG_ADD_GPU, pred=PT, neg=False, wr=0, rd_bar=7, stall=1, wait=0):
@@ -615,4 +681,17 @@ def encode_atomg_u32(rd, raddr, rval, ur_desc, op_bits=ATOMG_ADD_GPU, pred=PT, n
         | (1 << 63)
     )
     hi = op_bits | (ur_desc & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait)
+    return (lo, hi)
+
+
+def encode_atomg_cas_u64(rd, raddr, rcmp, rval, offset=0, pred=PT, neg=False, wr=0, rd_bar=7, stall=1, wait=0):
+    lo = (
+        0x03A9
+        | (pred_bits(pred, neg) << 12)
+        | ((rd & 0xFF) << 16)
+        | ((raddr & 0xFF) << 24)
+        | ((rcmp & 0xFF) << 32)
+        | ((offset & 0xFFFF) << 40)
+    )
+    hi = 0x001EE500 | (rval & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait)
     return (lo, hi)

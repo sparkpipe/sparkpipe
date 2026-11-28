@@ -3,6 +3,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NVCC = os.environ.get("NVCC", "nvcc")
@@ -25,6 +26,10 @@ if REQUIRED_COMPUTE_CAPABILITY not in capabilities:
 if shutil.which(NVCC) is None:
     raise SystemExit("FAIL test_tp_mesh_fast_b1_cuda: an sm_121 device is present but nvcc is unavailable")
 
+(ROOT / "build").mkdir(parents=True, exist_ok=True)
+subprocess.run([sys.executable, "-I", str(ROOT / "skl2/compiler/skl2c/skl2c.py"), "--emit-policy-h", str(ROOT / "build/skl2_allreduce_policy.h"), str(ROOT / "skl2/stdlib/allreduce.skl2")], cwd=ROOT, check=True)
+subprocess.run([sys.executable, "-I", str(ROOT / "skl2/compiler/skl2c/skl2c.py"), "--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "AllReduceSkl2", "--emit-header", str(ROOT / "build/skl2_allreduce_embedded.h")], cwd=ROOT, check=True)
+
 for target in ("tp_mesh_fast_b1_cuda", "tp_mesh_prefill_collective_cuda", "tp_mesh_mxfp8_wire_cuda", "tp_mesh_fast_disable_cuda"):
     binary = ROOT / "build" / target
     binary.parent.mkdir(parents=True, exist_ok=True)
@@ -39,6 +44,7 @@ for target in ("tp_mesh_fast_b1_cuda", "tp_mesh_prefill_collective_cuda", "tp_me
             "-I" + str(ROOT / "src"),
             "-I" + str(ROOT / "model-families" / "common" / "include"),
             str(ROOT / "tests" / "cuda" / f"{target}.cu"),
+            "-lcuda",
             "-lpthread",
             "-o",
             str(binary),

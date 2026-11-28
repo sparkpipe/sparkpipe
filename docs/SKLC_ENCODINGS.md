@@ -70,6 +70,7 @@ and its verified `sm_121a` SASS disassembly under `cuobjdump --dump-sass` and
 | `encode_exit` | `0x094D \| pred<<12` | `hi \|= 0x03800000` | `[@Pg] EXIT` |
 | `encode_bra` | `0x0947 \| pred<<12` | `off4 = delta_bytes >> 2`; `lo[23:16] = off4[7:0]`, `lo[63:34] = off4[37:8]`, `hi[17:0] = off4[55:38]`, `hi \|= 0x03800000` | `[@Pg] BRA target` |
 | `encode_bar_sync` | `0x7B1D` | `lo[27:24] = bar`, `yield_=True` | `BAR.SYNC 0x<bar>` |
+| `encode_warpsync_all` | `0x7948` | `hi \|= 0x03800000` | `WARPSYNC.ALL` |
 | `encode_bssy` | `0x7945` | `lo[19:16] = bar`, `lo[63:32] = delta_bytes`, `hi \|= 0x03800200` | `BSSY.RECONVERGENT B<bar>, target` |
 | `encode_bsync` | `0x7941` | `lo[19:16] = bar`, `hi \|= 0x03800200` | `BSYNC.RECONVERGENT B<bar>` |
 | `encode_acqbulk` | `0x782E` | `ctrl_bits` only | `ACQBULK` |
@@ -96,6 +97,12 @@ widths; 128-bit constant loads use `LDCU.128` (`encode_ldcu`). Passing
 | `encode_mov_r` | `0x0202 \| pred<<12` | `rd`, `rb` in `lo[39:32]`, `hi \|= 0x0F00` | `MOV Rd, Rb` |
 | `encode_mov_i` | `0x0802 \| pred<<12` | `rd`, `imm32` in `lo[63:32]`, `hi \|= 0x0F00` | `MOV Rd, imm32` |
 | `encode_mov_u` | `0x0C02 \| pred<<12` | `rd`, `urb` in `lo[39:32]`, `hi \|= 0x08000F00` | `MOV Rd, URb` |
+| `encode_cs2r_globaltimer` | `0x7805` | `lo[23:16] = rd`, `hi \|= 0x00015200` | `CS2R Rd, SR_GLOBALTIMERLO` |
+| `encode_vote_any` | `0x7806` | `lo[23:16] = rd`, `hi \|= 0x000E0100 \| neg_p<<26 \| pp<<23` | `VOTE.ANY Rd, PT, [!]Pp` |
+| `encode_popc` | `0x7309` | `rd`, `rb` in `lo[39:32]`, `wr=0..5` | `POPC Rd, Rb` |
+| `encode_brev` | `0x7301` | `rd`, `rb` in `lo[39:32]`, `wr=0..5` | `BREV Rd, Rb` |
+| `encode_flo_u32_sh` | `0x7300` | `rd`, `rb` in `lo[39:32]`, `hi \|= 0x000E0400`, `wr=0..5` | `FLO.U32.SH Rd, Rb` |
+| `encode_nanosleep` | `0x795D` | `imm32` in `lo[63:32]`, `hi \|= 0x03800000` | `NANOSLEEP imm32` |
 | `encode_umov_i` | `0x7882` | `urd`, `imm32` in `lo[63:32]` | `UMOV URd, imm32` |
 
 ### Integer ALU, Bitwise, Shift, Permute, Compare, and Select
@@ -178,8 +185,13 @@ Cache policy bits (`hi[31:15]`): `CACHE_DEFAULT = 0x0C1E0000`,
 | `encode_ldgsts128` | `0x0FAE \| pred<<12` | `lo[23:16]=r_smem`, `lo[31:24]=r_gaddr`, `lo[63:32]=offset`, `hi \|= 0x0B981800 \| ur_desc` | `LDGSTS.E.BYPASS.128 [Rsm], desc[UR][Rgaddr.64+off]` |
 | `encode_ldgdepbar` | `0x79AF` | `wr=0` (`SB0`) | `LDGDEPBAR` |
 | `encode_depbar_le` | `0x791A` | `lo \|= (0x8000 << 32) \| ((count & 0x3F) << 38)` | `DEPBAR.LE SB0, count` |
-| `encode_stg` (`STG_CACHE_STRONG_SYS`) | `0x0986 \| pred<<12` | `cache=0x0C114000`, `width_bits=STG_W_128\|STG_W_32` | `STG.E[.<width>].STRONG.SYS desc[UR][Raddr.64+off], Rval` |
-| `encode_membar` | `0x7992` | `hi \|= {SC_SYS: 0x3000, ALL_SYS: 0xB000}` | `MEMBAR.{SC\|ALL}.SYS` |
+| `encode_stg` (`STG_CACHE_STRONG_SYS`) | `0x0986 \| pred<<12` | `cache=0x0C114000` (sys) or `0x0C10E000` (gpu), `width_bits=STG_W_*` | `STG.E[.<width>].STRONG.{SYS\|GPU} desc[UR][Raddr.64+off], Rval` |
+| `encode_ldg` (`CACHE_STRONG_SYS`/`GPU`) | `0x0981 \| pred<<12` | `cache=0x0C1F4000` (sys) or `0x0C1EE000` (gpu), `width_bits=LDG_W_*` | `LDG.E[.<width>].STRONG.{SYS\|GPU} Rd, desc[UR][Raddr.64+off]` |
+| `encode_lds64` / `encode_sts` (`w64`) | `0x7984` / `0x0388` | `hi \|= 0x08000A00` / `0x00000A00` | `LDS.64` / `STS.64` |
+| `encode_membar` | `0x7992` | `hi \|= {SC_GPU: 0x2000, SC_SYS: 0x3000, ALL_GPU: 0xA000, ALL_SYS: 0xB000}` | `MEMBAR.{SC\|ALL}.{GPU\|SYS}` |
+| `encode_errbar` / `encode_cgaerrbar` | `0x79AB` / `0x75AB` | `ctrl_bits` only | `ERRBAR` / `CGAERRBAR` |
+| `encode_atomg_u32` (64-bit) | `0x09A8 \| pred<<12` | `op_bits={ADD_64: 0x081EF500, MAX_64: 0x091EF500}` | `ATOMG.E.{ADD\|MAX}.64.STRONG.GPU Rd, desc[UR][Raddr.64], Rval` |
+| `encode_atomg_cas_u64` | `0x03A9 \| pred<<12` | `rd`, `raddr`, `rcmp` in `lo[39:32]`, `hi \|= 0x001EE500 \| rval` | `ATOMG.E.CAS.64.STRONG.GPU PT, Rd, [Raddr.64+off], Rcmp, Rval` |
 
 ## 4. CUBIN ELF64 Container Format (`skl2/compiler/sklc/cubin_elf.py`)
 

@@ -23,7 +23,7 @@ KEYWORDS = {
     "variant", "policy", "when", "default", "macro", "template",
     "instantiate", "as", "model", "extends", "override", "fuse", "kernel",
     "private", "global", "shared", "ureg", "reg", "if", "else", "constexpr",
-    "for", "pipeline", "unroll", "return", "true", "false",
+    "for", "while", "break", "pipeline", "unroll", "return", "true", "false",
 }
 TYPES = {"u8", "u16", "u32", "i32", "u64", "f32", "f32x2", "f32x4", "u32x2", "u32x4", "u32x8"}
 
@@ -363,6 +363,14 @@ class Parser:
         if self.match("KW", "return"):
             self.eat("OP1", ";")
             return ("return", ln)
+        if self.match("KW", "break"):
+            self.eat("OP1", ";")
+            return ("break", ln)
+        if self.match("KW", "while"):
+            self.eat("OP1", "(")
+            cond = self.parse_expr()
+            self.eat("OP1", ")")
+            return ("while", cond, self.parse_block(), ln)
         if self.is_tok("KW", "if"): return self.parse_if()
         if self.match("KW", "unroll"):
             self.eat("OP1", "(")

@@ -5,9 +5,10 @@ from skl2_frontend import Parser, Skl2CompileError, tokenize
 MAX_CCN, MAX_NESTING, MAX_KERNEL_STMTS, DUP_WINDOW, REPO_DUP_WINDOW = 16, 4, 80, 8, 8
 MODEL_PREFIXES = ("dsv41_", "k3_", "glm5next_", "glm52_", "ling_", "gemma4_", "hy4_", "mimo26_", "motif_")
 STORE_CALLS = {
-    "stg256", "stg128", "stg128_stream", "stg128_sys",
-    "stg64", "stg32", "stg32_stream", "stg32_sys", "stg16", "stg8",
-    "atomg_add_u32", "atomg_exch_u32",
+    "stg256", "stg256_sys", "stg128", "stg128_stream", "stg128_sys",
+    "stg64", "stg64_sys", "stg64_gpu", "stg64_rel_sys", "stg64_rel_gpu",
+    "stg32", "stg32_stream", "stg32_sys", "stg32_rel_sys", "stg16", "stg16_sys", "stg8", "stg8_sys",
+    "atomg_add_u32", "atomg_exch_u32", "atomg_add_u64", "atomg_max_u64", "atomg_cas_u64",
 }
 PDL_WAIT_CALLS, PDL_RELEASE_CALLS = {"pdl_wait", "acqbulk"}, {"pdl_release", "preexit"}
 
@@ -15,6 +16,7 @@ PDL_WAIT_CALLS, PDL_RELEASE_CALLS = {"pdl_wait", "acqbulk"}, {"pdl_release", "pr
 def _sub_blocks(st):
     k = st[0]
     if k in ("if", "if_constexpr"): return (st[2], st[3])
+    if k == "while": return (st[2],)
     if k == "unroll": return (st[4],)
     if k in ("for", "pipeline_for"): return (st[7],)
     return ()
@@ -52,6 +54,10 @@ def _ccn_and_depth(stmts, depth=0):
             c1, d1 = _ccn_and_depth(st[7], depth + 1)
             ccn += 1 + _expr_ccn(st[5]) + c1
             max_d = max(max_d, d1)
+        elif k == "while":
+            c1, d1 = _ccn_and_depth(st[2], depth + 1)
+            ccn += 1 + _expr_ccn(st[1]) + c1
+            max_d = max(max_d, d1)
         elif k == "unroll":
             c1, d1 = _ccn_and_depth(st[4], depth + 1)
             ccn += c1
@@ -84,6 +90,8 @@ def _norm_stmt(st, vmap, norm_consts=False):
         init = _norm_expr(st[4], vmap, norm_consts) if st[4] is not None else ""
         return f"{st[1]} {st[2]} {vmap.setdefault(st[3], f'${len(vmap)}')}={init}"
     if k == "return": return "ret"
+    if k == "break": return "brk"
+    if k == "while": return f"while({_norm_expr(st[1], vmap, norm_consts)}){{{';'.join(_norm_stmt(x, vmap, norm_consts) for x in st[2])}}}"
     if k == "assign": return f"{_norm_expr(st[2], vmap, norm_consts)}{st[1]}{_norm_expr(st[3], vmap, norm_consts)}"
     if k == "expr": return _norm_expr(st[1], vmap, norm_consts)
     if k in ("if", "if_constexpr"):
@@ -176,6 +184,8 @@ def _collect_refs_and_calls(stmts, refs, calls):
         elif k == "expr": _walk_expr(st[1], refs, calls)
         elif k in ("if", "if_constexpr"):
             _walk_expr(st[1], refs, calls); _collect_refs_and_calls(st[2], refs, calls); _collect_refs_and_calls(st[3], refs, calls)
+        elif k == "while":
+            _walk_expr(st[1], refs, calls); _collect_refs_and_calls(st[2], refs, calls)
         elif k == "unroll":
             _walk_expr(st[2], refs, calls); _walk_expr(st[3], refs, calls); _collect_refs_and_calls(st[4], refs, calls)
         elif k in ("for", "pipeline_for"):
@@ -198,8 +208,8 @@ def _check_dead_locals(stmts, owner, file, macro_params=()):
                 raise Skl2CompileError("E_DEAD_CODE", f"unused local register {st[3]!r} in {owner}", file, ln)
             elif k in ("if", "if_constexpr"):
                 if walk(st[2]) and (walk(st[3]) if st[3] else False): terminated = True
-            elif k in ("unroll", "for", "pipeline_for"):
-                walk(st[4 if k == "unroll" else 7])
+            elif k in ("unroll", "for", "pipeline_for", "while"):
+                walk(st[2] if k == "while" else st[4 if k == "unroll" else 7])
         return terminated
 
     walk(stmts)
@@ -242,8 +252,8 @@ def _check_pdl(kernel, macros):
             elif k == "unroll":
                 acq, rel, exited = step(st[4], acq, rel)
                 if exited: return acq, rel, True
-            elif k in ("for", "pipeline_for"):
-                step(st[7], acq, rel)
+            elif k in ("for", "pipeline_for", "while"):
+                step(st[2] if k == "while" else st[7], acq, rel)
         return acq, rel, False
 
     _, rel_end, exited = step(kernel["body"], False, False)

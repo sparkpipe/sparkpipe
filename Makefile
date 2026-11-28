@@ -1127,12 +1127,17 @@ rm -rf $@.kernels && mkdir -p $@.kernels && { $(NVCC) $(NVCCFLAGS)$(if $(ADAPTER
 endef
 SKL2_BUILD_DIR := build
 SKL2_ALLREDUCE_POLICY_H := $(SKL2_BUILD_DIR)/skl2_allreduce_policy.h
+SKL2_ALLREDUCE_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_allreduce_embedded.h
+SKL2_COMPILER_DEPS := $(wildcard skl2/compiler/skl2c/*.py skl2/compiler/sklc/*.py skl2/stdlib/*.skl2 skl2/models/*.skl2 skl2/kernels/*.skl2)
 
 $(SKL2_ALLREDUCE_POLICY_H): skl2/stdlib/allreduce.skl2 $(wildcard skl2/compiler/skl2c/*.py skl2/stdlib/*.skl2) | build
 	python3 -I skl2/compiler/skl2c/skl2c.py --emit-policy-h $@ skl2/stdlib/allreduce.skl2
 
+$(SKL2_ALLREDUCE_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
+	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.allreduce@latest --prefix AllReduceSkl2 --emit-header $@
+
 KERNEL_TEST_NVCC = $(NVCC) -std=c++17 $(NVCCFLAGS) -MMD -MP -MF $@.d -I. -Iinclude -Imodel-families/common/include
-CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(wildcard inference/kernels/*.cuh inference/kernels/*.h inference/kernels/formats/*.cuh inference/kernels/formats/*.h inference/kernels/fused/*.cuh \
+CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(wildcard inference/kernels/*.cuh inference/kernels/*.h inference/kernels/formats/*.cuh inference/kernels/formats/*.h inference/kernels/fused/*.cuh \
 	inference/runner/*.cuh inference/runner/*.h runtime/*.cuh runtime/*.h runtime/device/*.h runtime/device/cuda/*.h \
 	model-families/common/include/sparkpipe/*.h model-families/common/include/sparkpipe/*.cuh \
 	include/sparkpipe/*.h include/sparkpipe/family/*.h include/sparkpipe/family/*/*.h)
@@ -2337,30 +2342,8 @@ build/stage_runner_single_gpu_cuda: tests/cuda/stage_runner_single_gpu_cuda.cu i
 	$(NVCC) $(NVCCFLAGS) -I. -Iinclude -Isrc -Imodel-families/common/include tests/cuda/stage_runner_single_gpu_cuda.cu runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(ADAPTER_DEVICE_LINK) -o $@
 
 SKL2_K3_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_k3_embedded.h
-SKL2_K3_SOURCES := skl2/kernels/moe_mma.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/linear.skl2 skl2/kernels/indexer.skl2 skl2/kernels/attention.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
-SKL2_K3_KERNELS := k3_splitk_mma_32x32 k3_splitk_mma_64x32 k3_splitk_reduce_256 k3_splitk_reduce_situ_256 \
-	k3_wide_mma_32x32 k3_wide_mma_64x32 k3_kda_proj_mma_32x32 k3_kda_proj_mma_64x32 \
-	k3_index_head_mma_skip_32x32 k3_index_q_mma_wide_skip_64x128 k3_index_q_mma_wide_skip_128x128 \
-	k3_kda_proj_prefill_mma_128x128 k3_moe_down_route_prefill_mma_64x64 \
-	k3_shared_w1_situ_prefill_mma_64x128 k3_shared_w1_situ_prefill_mma_128x128 k3_routed_up_add_prefill_mma_128x128 \
-	k3_topk_route_build_row1_256 k3_route_build_fast_256 \
-	k3_attnres_score_add_256 k3_attnres_mix_norm_256 k3_partial_add_attnres_norm_256 k3_partial_add_attnres_slice_256 \
-	k3_moe_finalize_warp_slice_128 k3_moe_finalize_token224_224 k3_index_head_skip_128 k3_index_q_exact_skip_128 \
-	k3_shared_w1_situ_skinny_r1 k3_shared_w1_situ_skinny_r4 k3_shared_w1_situ_skinny_r8 k3_shared_w1_situ_skinny_r12 \
-	k3_kda_norm_gate_out_r1 k3_kda_norm_gate_out_r4 k3_kda_norm_gate_out_r8 k3_kda_norm_gate_out_r12 \
-	k3_mla_gate_out_r1 k3_mla_gate_out_r4 k3_mla_gate_out_r8 k3_mla_gate_out_r12 \
-	k3_cell_mma_w1_situ_c2 k3_cell_mma_w1_situ_c4 k3_cell_mma_w2_slice_c2 k3_cell_mma_w2_slice_c4 k3_cell_mma_w2_slice_c4_stream \
-	k3_cell_skinny_w1_situ_b1 k3_cell_skinny_w1_situ_b4 k3_cell_skinny_w2_finalize_row1 k3_cell_skinny_w2_b4 \
-	k3_runner_fused_pack_256 k3_runner_mla_down_rows_256 k3_runner_latent_logits_256 k3_identity_pages_256 k3_fold_l2_norm_128 \
-	k3_streamed_state_identity_256 k3_streamed_state_compose_256 k3_streamed_conv_seed_256 k3_streamed_conv_tail_256 k3_streamed_conv_end_256 \
-	k3_streamed_pad_rows_128 k3_streamed_fold_records_256 \
-	k3_exact_split_8x4_256 k3_split_fused_proj_256 k3_kda_prep_finish_128 k3_kda_norm_gate_128 \
-	k3_rms_norm_slice_256 k3_unpack_prior_kv_128 k3_fill_dense_selected_256 \
-	k3_rms_norm_kv_shard_store_64 k3_layer_norm_kv_shard_store_32 k3_sparse_score_slots_256 \
-	k3_mla_gather_prefill_sparse_256 k3_mla_gather_prefill_6head_256
-
-$(SKL2_K3_EMBEDDED): $(SKL2_K3_SOURCES) $(wildcard skl2/compiler/skl2c/*.py skl2/compiler/sklc/*.py skl2/stdlib/*.skl2) | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) $(foreach k,$(SKL2_K3_KERNELS),--only $(k)) --prefix K3Skl2 --emit-embedded-h $@ $(SKL2_K3_SOURCES)
+$(SKL2_K3_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
+	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model kimi_k31_pro --prefix K3Skl2 --emit-header $@
 
 build/k3_tp_context_cuda: tests/cuda/k3_tp_context_cuda.cu modules/k3_resident_decode_stage/source/spark_k3_stage_model.cu model-families/k3/source/k3_stage.cuh model-families/k3/source/k3_streamed_prefill.cuh model-families/k3/source/k3_resident_decode_stage_cuda.cu model-families/k3/source/bind.cu model-families/k3/source/unity.cu $(SKL2_K3_EMBEDDED) $(K3_PACK_BIND_SOURCES) ring/transport/weight_stream.c ring/transport/pack_window.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(DEVICE_CUDA_LIBRARY) $(CUDA_HEADER_DEPS) | build
 	$(NVCC) $(NVCCFLAGS) -DSPARK_K3_SERVING_INDEXER=0 -I. -Ibuild -Iinclude -Isrc -Imodules/k3_resident_decode_stage/include -Imodel-families/common/include -Imodel-families/k3/include tests/cuda/k3_tp_context_cuda.cu model-families/k3/source/k3_resident_decode_stage_cuda.cu model-families/k3/source/bind.cu model-families/k3/source/unity.cu model-families/k3/src/spark_k3_pack_load.c model-families/k3/src/spark_k3_bind.c model-families/k3/src/spark_k3_resident_decode_stage_module.c runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(SPARKPIPE_CUDA_RUNTIME_LINK) -lcuda ring/transport/weight_stream.c ring/transport/pack_window.c -libverbs $(DEVICE_CUDA_NVCC_LINK) -o $@
@@ -2375,131 +2358,16 @@ $(K31_PRO_TP16_SERVING_ADAPTER) $(call NVRM_TWIN,$(K31_PRO_TP16_SERVING_ADAPTER)
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(call nvcc_module,-DSPARK_K3_SERVING_INDEXER=1 -DK31_PRO_CONTRACT_SHA256=\"$(K31_PRO_TP16_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/k3_resident_decode_stage/include -Imodel-families/common/include -Imodel-families/k3/include -Xcompiler -fPIC $(SHARED_LIBRARY_FLAGS) modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c inference/runner/stage_runner.cu modules/k3_resident_decode_stage/source/spark_k3_stage_model.cu model-families/k3/source/k3_resident_decode_stage_cuda.cu model-families/k3/source/bind.cu model-families/k3/source/unity.cu model-families/k3/src/spark_k3_pack_load.c model-families/k3/src/spark_k3_bind.c model-families/k3/src/spark_k3_resident_decode_stage_module.c runtime/json.c runtime/filesystem.c src/spark_status.c ring/transport/weight_stream.c ring/transport/pack_window.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(ADAPTER_DEVICE_LINK) -libverbs); else echo "SKIP $@ (nvcc unavailable on this host; spark-gated artifact)"; fi
 
 SKL2_QWEN38_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_qwen38_embedded.h
-SKL2_QWEN38_SOURCES := skl2/kernels/mma_gemm.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/attention.skl2 skl2/kernels/stage_mem.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/indexer.skl2
-SKL2_QWEN38_KERNELS := qwen_exact_bf16_multi_w1x4_r4_n4 qwen_exact_bf16_multi_w2x4_r4_n4 qwen_exact_bf16_multi_w4x2_r4_n4 qwen_exact_bf16_multi_w4x2_r8_n2 \
-	qwen_exact_bf16_gate_up_swiglu_w1x4_r4_n4 qwen_exact_bf16_gate_up_swiglu_w2x4_r4_n4 qwen_exact_bf16_gate_up_swiglu_w4x2_r4_n4 qwen_exact_bf16_gate_up_swiglu_w4x2_r8_n2 \
-	qwen_bf16_dense_mma_16x64 qwen_bf16_dense_mma_32x64 qwen_bf16_dense_mma_64x64 qwen_bf16_dense_mma_128x64 \
-	qwen_bf16_fused_swiglu_mma_16x64 qwen_bf16_fused_swiglu_mma_32x64 qwen_bf16_fused_swiglu_mma_64x32 qwen_bf16_fused_swiglu_mma_128x64 \
-	qwen_bf16_smalln_mma_16 qwen_bf16_smalln_mma_wide_32 qwen_shared_gate_up_swiglu_wide_16 qwen_shared_gate_up_swiglu_wide_32 \
-	qwen_hc_down_gate_mma_32x32 qwen_hc_down_gate_inject_mma_32x32 qwen_hc_down_gate_mma_64x64 qwen_hc_down_gate_inject_mma_64x64 \
-	qwen_hc_up_mix_mma_16 qwen_hc_up_mix_mma_32 qwen_hc_up_mix_mma_64 qwen_hc_up_mix_mma_128 \
-	qwen_gdn_conv_split_serial_4_128_pdl gdn_conv_split_tiled_4_128_pdl qwen_gdn_conv_prefill_2d_4_128_pdl qwen_gdn_conv_window_commit_4_pdl \
-	qwen_gdn_gate_only_128_pdl qwen_gdn_split_expand_gate_256_128_pdl \
-	head_rmsnorm_silu_gate_pdl_exact_128_bf16 head_rmsnorm_sigmoid_gate_pdl_exact_128_bf16 \
-	qwen_gdn_exact_edge_pre_128_128_pdl qwen_gdn_exact_edge_post_128_128_pdl qwen_gdn_scalar_chunk_128_128_128_pdl \
-	rmsnorm_pdl_exact_5120_bf16x8 fused_residual_rmsnorm_pdl_exact_5120_bf16x8 fused_residual_rmsnorm_f32_generic_pdl_exact_bf16x8 \
-	swiglu_pdl_exact_bf16x8 stage_row_dot_pdl_bf16x8 \
-	qwen_pack_local_kv_256 qwen_pack_local_qkv_no_gate_256 qwen_hybrid_attn_prep_gen qwen_attn_prep_local_gen \
-	qwen_prior_kv_direct_gen qwen_prior_kv_pack_gen qwen_prior_kv_unpack_gen qwen_local_prefill_attn_gen_256 \
-	qwen_gqa_split_decode_gen_128 qwen_gqa_split_decode_gen_192 qwen_gqa_split_decode_gen_512 \
-	qwen_gqa_direct_decode_gate_gen_128 qwen_gqa_direct_decode_gate_gen_192 qwen_gqa_direct_decode_gate_gen_512 \
-	qwen_gqa_split_reduce_gate_gen qwen_hybrid_tp1_merge_gate_gen qwen_hybrid_multi_merge_gate_gen \
-	hc_inject_norm_256_w2048 hc_inject_norm_256_w4096 hc_inject_norm_256_w8192 \
-	ple_key_query_gate_norm_256_w2048 ple_key_query_gate_norm_256_w4096 ple_key_query_gate_norm_256_w8192 \
-	hc_down_gate_inject_skinny_t256_r1 hc_down_gate_inject_skinny_t256_r4 hc_down_gate_inject_skinny_t256_r8 \
-	hc_down_gate_inject_skinny_t128_r1 hc_down_gate_inject_skinny_t128_r4 hc_down_gate_inject_skinny_t128_r8 \
-	hc_down_gate_inject_skinny_t32_r1 hc_down_gate_inject_skinny_t32_r4 hc_down_gate_inject_skinny_t32_r8 \
-	hc_up_mix_skinny_r1_l8 hc_up_mix_skinny_r1_l16 hc_up_mix_skinny_r1_l32 \
-	hc_up_mix_skinny_r4_l8 hc_up_mix_skinny_r4_l16 hc_up_mix_skinny_r4_l32 \
-	hc_mix_vec_256 hc_inject_weights_vec_256 \
-	moe_route_small_256 moe_softmax_topk_local_256 moe_route_build_packed_256 \
-	moe_swiglu_packed_256 moe_local_finalize_gated_256 moe_shared_down_finalize_l8 moe_shared_down_finalize_l16 \
-	moe_bf16_skinny_w1w3_single moe_bf16_skinny_w1w3_batched \
-	moe_bf16_skinny_w2_single_l8 moe_bf16_skinny_w2_single_l16 moe_bf16_skinny_w2_single_l32 \
-	moe_bf16_skinny_w2_batched_l8 moe_bf16_skinny_w2_batched_l16 moe_bf16_skinny_w2_batched_l32 \
-	moe_nvfp4_skinny_w1w3_single_l8 moe_nvfp4_skinny_w1w3_single_l16 moe_nvfp4_skinny_w1w3_single_l32 \
-	moe_nvfp4_skinny_w1w3_batched_l8 moe_nvfp4_skinny_w1w3_batched_l16 moe_nvfp4_skinny_w1w3_batched_l32 \
-	moe_nvfp4_skinny_w2_single_l8 moe_nvfp4_skinny_w2_single_l16 moe_nvfp4_skinny_w2_single_l32 \
-	moe_nvfp4_skinny_w2_batched_l8 moe_nvfp4_skinny_w2_batched_l16 moe_nvfp4_skinny_w2_batched_l32 \
-	moe_bf16_mma_w1w3_16x64 moe_bf16_mma_w1w3_32x64 moe_bf16_mma_w1w3_64x64 \
-	moe_bf16_mma_w2_16x64 moe_bf16_mma_w2_32x64 moe_bf16_mma_w2_64x128 \
-	moe_nvfp4_w1w3_m16 moe_nvfp4_w2_m16 moe_nvfp4_w1w3_m32 moe_nvfp4_w2_m32 moe_nvfp4_w1w3_m48 moe_nvfp4_w2_m48 \
-	index_qk_exact_skip_128 index_q_mma_skip_32x64 index_q_mma_skip_64x64 \
-	index_q_prep_qonly_128 index_q_prep_qonly_256 index_q_prep_256 \
-	index_block_store_128 index_block_store_64 index_tail_128 index_pack_local_keys_256 \
-	index_score_sharded_h4_256 index_score_sharded_gen_256 index_gathered_score_h4_256 index_gathered_score_gen_256 \
-	index_local_topk_pack_256 index_local_mask_from_scores_256 index_gathered_select_mask_256
-
-$(SKL2_QWEN38_EMBEDDED): $(SKL2_QWEN38_SOURCES) $(wildcard skl2/compiler/skl2c/*.py skl2/compiler/sklc/*.py skl2/stdlib/*.skl2) | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) $(foreach k,$(SKL2_QWEN38_KERNELS),--only $(k)) --prefix QwenSkl2 --emit-embedded-h $@ $(SKL2_QWEN38_SOURCES)
+$(SKL2_QWEN38_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
+	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model qwen38_27b --prefix QwenSkl2 --emit-header $@
 
 SKL2_DSV41_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_dsv41_embedded.h
-SKL2_DSV41_SOURCES := skl2/kernels/moe_route.skl2 skl2/kernels/route_quant.skl2 skl2/kernels/linear.skl2 skl2/kernels/indexer.skl2 \
-	skl2/kernels/hyperconn.skl2 skl2/kernels/attention.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
-SKL2_DSV41_KERNELS := d41_exchange_pack_256 d41_exchange_unpack_r4 d41_exchange_unpack_r16 \
-	d41_record_place_r4 d41_record_place_r16 d41_exchange_finalize_r4 d41_exchange_finalize_r16 \
-	d41_finalize_map_r4 d41_finalize_map_r16 d41_shuffle_pack_256 d41_shuffle_unpack_r4 d41_shuffle_unpack_r16 \
-	d41_shuffle_sum_r4 d41_shuffle_sum_r16 d41_shuffle_finish_256 d41_direct_finish_r4 d41_direct_finish_r16 \
-	d41_window_assemble_256 d41_tail_pack_256 d41_tail_unpack_256 d41_tail_rows_pack_256 d41_tail_rows_unpack_256 \
-	d41_exchange_totals_r4_e384 d41_exchange_totals_r16_e384 \
-	d41_swiglu_rows_256 d41_swiglu_qdq_rows_256 d41_swiglu_mx_256 d41_rank_major_qdq_256 d41_rank_major_mx_256 \
-	d41_hc_post_fused_m1_256 d41_hc_post_fused_m2_256 d41_hc_post_fused_m3_256 \
-	d41_index_pack_256 d41_index_unpack_256 d41_moe_send_256 d41_moe_send_vec_256 \
-	d41_act_assemble_mx_256 d41_act_assemble_qdq_256 d41_act_assemble_qdq_vec_256 d41_act_assemble_codes_256 \
-	d41_shared_send_256 d41_shared_dequant_all_256 d41_shared_dequant_256 \
-	d41_ffn_pack_256 d41_ffn_unpack_256 d41_unpack_q_codes_128 \
-	d41_finalize_slice_256 d41_slice_gather_256 d41_expert_act_256 \
-	d41_moe_finalize_f32_256 d41_moe_finalize_f32_bf16_256 d41_sum_sources_f32_256 d41_sum_gathered_256 \
-	d41_fp8_slice_256 d41_compressor_save_256 d41_compressed_tree_map_256 d41_compressed_emit_position_256 \
-	d41_compressed_length_256 d41_gather_plan_32 d41_ring_pack_256 d41_init_records_256 \
-	d41_whole_block_max_256 d41_whole_block_apply_256 d41_whole_block_mask_256 d41_compact_active_experts_256 \
-	d41_compressor_rows_256 d41_compressed_path_move_256 d41_store_compressed_256 \
-	d41_window_fold_256 d41_window_fold_whole_256 d41_window_fold_whole_tiled4_256 d41_window_fold_spread_256 \
-	d41_l2_prefetch_64 d41_wave_row_indices_256 d41_rms_norm_qdq_256 d41_qkv_norm_rope_qdq_256 \
-	d41_exchange_counts_r4_e384 d41_exchange_counts_r16_e384 d41_exchange_slots_r4_e384 d41_exchange_slots_r16_e384 \
-	d41_engram_slots_r4 d41_engram_slots_r16 d41_engram_pack_256 d41_engram_unpack_256 \
-	d41_pack_index_queries_mxfp4_256 d41_pack_index_keys_mxfp4_256 d41_index_score_direct_256 \
-	d41_shared_partials_r1_256 d41_shared_partials_r8_256 \
-	d41_cell_fp4_gemv_c4_m0 d41_cell_fp4_gemv_c4_m1 d41_cell_fp4_gemv_c8_m0 d41_cell_fp4_gemv_c8_m1 \
-	d41_topk_exact_fast_256 d41_topk_exact_chunk_reg_256 d41_topk_exact_gather_reg_256 \
-	d41_kv_fp4_qdq_vec_256 d41_kv_fp4_qdq_256 d41_engram_gate_256 d41_candidate_mask_256 \
-	d41_shard_block_max_256 d41_shard_block_mask_256 d41_shard_block_apply_256 \
-	d41_act_quant_256 d41_fp8_block_linear_256 d41_rms_norm_256 d41_rope_op_256 d41_fp8_qdq_256 \
-	d41_sink_attention_256 d41_grouped_fp8_linear_256 d41_gate_256 d41_mxfp4_linear_256 \
-	d41_swiglu_256 d41_accumulate_256 d41_narrow_256 d41_bf16_linear_256 d41_compress_pool_256 \
-	d41_fp4_pow2_qdq_vec_256 d41_fp4_pow2_qdq_256 d41_index_score_ref_256 \
-	d41_compress_finish_store_256 d41_index_query_prep_64 d41_window_ring_store_256 d41_merge_sink_256 \
-	d41_columns_256 d41_route_local_256 d41_rope_table_32 d41_rope_rows_32 \
-	d41_spread_output_256 d41_spread_output_ring_256 \
-	d41_balance_route_256 d41_topk_balance_route_256 d41_topk_route_packed_256 \
-	d41_fused_router_balance_r1_256 d41_fused_router_balance_r4_256 d41_fused_router_balance_r8_256 d41_fused_router_balance_r12_256 \
-	d41_fused_router_packed_r1_256 d41_fused_router_packed_r4_256 d41_fused_router_packed_r8_256 \
-	d41_hc_mix_norm_r1_128 d41_hc_mix_norm_r8_128 \
-	d41_hc_mix_norm_staged_r4_256 d41_hc_mix_norm_staged_r8_256 d41_hc_mix_norm_staged_r16_256 \
-	d41_hc_mix_norm_ksplit_r1_256 d41_hc_mix_norm_ksplit_r4_256 d41_hc_mix_norm_ksplit_r8_256 d41_hc_mix_norm_ksplit_r16_256
-
-$(SKL2_DSV41_EMBEDDED): $(SKL2_DSV41_SOURCES) $(wildcard skl2/compiler/skl2c/*.py skl2/compiler/sklc/*.py skl2/stdlib/*.skl2) | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) $(foreach k,$(SKL2_DSV41_KERNELS),--only $(k)) --prefix D41Skl2 --emit-embedded-h $@ $(SKL2_DSV41_SOURCES)
+$(SKL2_DSV41_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
+	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model deepseek_v41_flash --prefix D41Skl2 --emit-header $@
 
 SKL2_GLM5NEXT_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_glm5next_embedded.h
-SKL2_GLM5NEXT_SOURCES := skl2/kernels/moe_route.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 skl2/kernels/linear.skl2 skl2/kernels/indexer.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/attention.skl2 skl2/kernels/recurrent.skl2
-SKL2_GLM5NEXT_KERNELS := g5n_build_tile_prefix_32 \
-	g5n_moe_exact_w1_act_fp8 g5n_moe_exact_w1_act_bf16 g5n_moe_exact_w2_fp8 g5n_moe_exact_w2_bf16 \
-	g5n_shared_w1_act_tile_r4 g5n_shared_w1_act_tile_r8 \
-	g5n_moe_small_w2_finalize_fp8 g5n_moe_small_w2_finalize_bf16 g5n_shared_down_finalize_exact_r8 \
-	g5n_moe_b1_w1_act_fp8 g5n_moe_b1_w1_act_bf16 g5n_moe_b1_w2_finalize_fp8 g5n_moe_b1_w2_finalize_bf16 \
-	g5n_clamped_up_gate_packed128_256 g5n_moe_finalize_add_256 \
-	g5n_moe_mma_w1_act_fp8_m16 g5n_moe_mma_w1_act_fp8_m32 g5n_moe_mma_w1_act_fp8_m64 \
-	g5n_moe_mma_w1_act_bf16_m16 g5n_moe_mma_w1_act_bf16_m32 g5n_moe_mma_w1_act_bf16_m64 \
-	g5n_moe_mma_w2_k128_fp8_m16 g5n_moe_mma_w2_k128_fp8_m32 g5n_moe_mma_w2_k128_fp8_m64 g5n_moe_mma_w2_k128_fp8_m128 \
-	g5n_moe_mma_w2_k128_bf16_m16 g5n_moe_mma_w2_k128_bf16_m32 g5n_moe_mma_w2_k128_bf16_m64 g5n_moe_mma_w2_k128_bf16_m128 \
-	g5n_shared_mma_w1_act_m16 g5n_shared_mma_w1_act_m32 \
-	g5n_shared_down_finalize_add_mma_m32 g5n_shared_down_finalize_add_mma_m64 \
-	g5n_exact_linear_l32_r8 g5n_exact_linear_l16_r4 g5n_exact_split_linear_256 \
-	g5n_index_pack_256 g5n_pool_permute_256 g5n_pool_expand_256 \
-	g5n_kda_causal_conv_prefill_128 g5n_kda_conv_window_commit_128 g5n_kda_decay_beta_256 \
-	g5n_copy_new_kv_256 g5n_gather_meta_32 g5n_unpack_prior_kv_64 g5n_pad_floats_256 g5n_pad_candidates_256 \
-	g5n_kda_norm_gate_prefill_256 g5n_dsa_pre_store_256 \
-	g5n_kda_norm_gate_out_r1 g5n_kda_norm_gate_out_r4 g5n_kda_norm_gate_out_r8 g5n_kda_up_decay_beta_128 \
-	g5n_index_head_skip_32 g5n_index_q_exact_skip_128 g5n_index_q_mma_skip_32x64 g5n_index_q_mma_skip_64x128 \
-	g5n_pool_key_build_128 g5n_pool_score_256 g5n_pool_score_stride_256 g5n_pool_score_rows_256 g5n_pool_score_cached_256 g5n_pool_score_mma_256 \
-	g5n_multipart_mma_32x64 g5n_multipart_mma_64x64 g5n_multipart_mma_64x128 g5n_kda_up_decay_beta_mma_256 \
-	g5n_hc_multi_dot24_plain g5n_hc_multi_dot24_fuse_post \
-	g5n_mla_gather_prefill_dense_256 g5n_mla_gather_prefill_sparse_256 \
-	g5n_kda_wy_prepare_256 g5n_kda_wy_state_256
-
-$(SKL2_GLM5NEXT_EMBEDDED): $(SKL2_GLM5NEXT_SOURCES) $(wildcard skl2/compiler/skl2c/*.py skl2/compiler/sklc/*.py skl2/stdlib/*.skl2) | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) $(foreach k,$(SKL2_GLM5NEXT_KERNELS),--only $(k)) --prefix Glm5NextSkl2 --emit-embedded-h $@ $(SKL2_GLM5NEXT_SOURCES)
+$(SKL2_GLM5NEXT_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
+	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model glm53_flash --prefix Glm5NextSkl2 --emit-header $@
 
 QWEN38_27B_ADAPTER_DEPS := $(QWEN38_27B_TP16_SOURCES) $(QWEN38_27B_TP16_CONTRACT) $(SKL2_QWEN38_EMBEDDED) modules/qwen38_27b_resident_decode_stage/include/sparkpipe/spark_qwen38_27b_stage_model.h model-families/qwen38/source/qwen38_hybrid_stage.cuh model-families/qwen38/include/sparkpipe/spark_qwen38_family.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 
