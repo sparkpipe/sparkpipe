@@ -417,7 +417,7 @@ def test_full_cubin_emission_and_cli():
             assert "//" not in htxt and "/*" not in htxt, "generated C99 header must be comment-free"
             for tok in (
                 "#define SKL2_QWEN38_27B_HIDDEN 5120u",
-                "SKL2_ORD_COUNT = 555",
+                "SKL2_ORD_COUNT = 562",
                 "Skl2ModuleLoad",
                 "Skl2KernelLayout",
                 "Skl2Launch_qwen_bf16_dense_mma_16x64",
@@ -512,7 +512,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
     assert res_aud.returncode == 0, res_aud.stderr
     audit = json.loads(res_aud.stdout)
     assert not audit["model_files"], f"FORBIDDEN model-prefixed .skl2 files (use parameterized stdlib instead): {audit['model_files']}"
-    assert audit["total_lines"] <= 20600, f".skl2 line budget exceeded: {audit['total_lines']} > 20600"
+    assert audit["total_lines"] <= 20460, f".skl2 line budget exceeded: {audit['total_lines']} > 20460"
     assert audit["dup_cross"] == 0, f"cross-file 8-stmt structural duplicates must be 0, got {audit['dup_cross']} ({audit['top_dup_pairs'][:5]})"
     assert audit["dup_total"] == 0, f"repo-wide 8-stmt structural duplicates must be 0, got {audit['dup_total']} ({audit['top_dup_pairs'][:5]})"
     with tempfile.TemporaryDirectory() as tmp:
@@ -554,7 +554,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         res_ar = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "AllReduceTest", "--emit-header", str(ar_hdr)], capture_output=True, text=True, check=False)
         assert res_ar.returncode == 0, res_ar.stderr
         artxt = ar_hdr.read_text(encoding="utf-8")
-        for tok in ("ALLREDUCETEST_mesh_fast_publish", "ALLREDUCETEST_mesh_fast_rsag_fused", "ALLREDUCETEST_mesh_fast_2d_gather", "kAllReduceTestNames[34]"):
+        for tok in ("ALLREDUCETEST_mesh_fast_publish", "ALLREDUCETEST_mesh_fast_rsag_fused", "ALLREDUCETEST_mesh_fast_2d_gather", "ALLREDUCETEST_runner_combine_tp4_tree_bf16", "ALLREDUCETEST_runner_pass_older_keys_u128", "ALLREDUCETEST_stage_chain_advance_u32", "kAllReduceTestNames[46]"):
             assert tok in artxt, f"missing {tok!r} in std.allreduce@latest embedded header"
         cc_ar = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(ar_hdr)], capture_output=True, text=True, check=False)
         assert cc_ar.returncode == 0, cc_ar.stderr
@@ -571,7 +571,7 @@ def main():
     test_full_cubin_emission_and_cli()
     test_pdl_preexit_and_mio_war_invariants()
     test_repo_wide_dry_policy_and_model_cubin()
-    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 555 sm_121a/sm_120a kernels")
+    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 562 sm_121a/sm_120a kernels")
     return 0
 
 

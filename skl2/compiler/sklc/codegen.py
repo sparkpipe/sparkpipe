@@ -1114,10 +1114,10 @@ class KernelCompiler:
             self.emit(Op(lambda wr, rd, wait, stall: isa.encode_membar(isa.MEMBAR_SC_GPU, stall=max(stall, 6), wait=wait), is_bar=True))
             self.emit(Op(lambda wr, rd, wait, stall: isa.encode_cctl_ivall(stall=max(stall, 6), wait=wait), is_bar=True))
             return Val("u32", (isa.RZ,))
-        if name in ("atomg_add_u32", "atomg_exch_u32"):
+        if name in ("atomg_add_u32", "atomg_max_u32", "atomg_exch_u32"):
             ptr, val = self.eval_expr(args[0]), self.eval_expr(args[1])
             ur, d = self.ur_desc, self.dst_for("u32", hint_dst)
-            ob = isa.ATOMG_ADD_GPU if name == "atomg_add_u32" else isa.ATOMG_EXCH_GPU
+            ob = {"atomg_add_u32": isa.ATOMG_ADD_GPU, "atomg_max_u32": isa.ATOMG_MAX_GPU, "atomg_exch_u32": isa.ATOMG_EXCH_GPU}[name]
             addr_reads = (ptr.regs[0], ptr.regs[1], val.r0)
             self.recent_mem_addr = set(addr_reads)
             self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, pa=ptr.regs[0], rv=val.r0, u=ur, o=ob: isa.encode_atomg_u32(r, pa, rv, u, op_bits=o, wr=wr, rd_bar=rd, stall=stall, wait=wait), reads=addr_reads, writes=(d.r0,), mem_addr_reads=addr_reads, ureads=(ur, ur + 1), var_lat=True, is_store=True))
