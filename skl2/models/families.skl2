@@ -157,4 +157,5 @@ model ling_30_flash extends ReferenceHybridTransformer@latest {
     moe_topk = 8;
     moe_intermediate = 768;
     dense_layers = 2;
+    bundle_select = ["ling_*", "glm52_build_tile_prefix_32", "fused_residual_rmsnorm_f32_generic_pdl_exact_bf16x8", "fused_residual_rmsnorm_f32_round_pdl_bf16x8"];
 }

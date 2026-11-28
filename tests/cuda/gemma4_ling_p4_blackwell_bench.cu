@@ -429,8 +429,7 @@ static void BenchLing3Prefill(uint32_t rows, uint32_t sms, cudaStream_t stream)
 	plan.weight[0] = d_w_qkv; plan.out_bf16[0] = d_qkv_n; plan.out_dim[0] = CH; plan.tile_prefix[1] = CH / 128u;
 	plan.weight[1] = d_w_f; plan.out_bf16[1] = d_f_n; plan.out_dim[1] = W; plan.tile_prefix[2] = plan.tile_prefix[1] + W / 128u;
 	plan.weight[2] = d_w_g; plan.out_bf16[2] = d_g_n; plan.out_dim[2] = W; plan.tile_prefix[3] = plan.tile_prefix[2] + W / 128u;
-	constexpr uint32_t md_smem = 4u * (64u + 128u) * 128u;
-	BENCH_CHECK(cudaFuncSetAttribute(LingMultiDenseMmaKernel<64u, 128u, 2u, 4u>, cudaFuncAttributeMaxDynamicSharedMemorySize, md_smem));
+	constexpr uint32_t md_smem = 3u * (64u + 128u) * 128u;
 
 	auto run_kda_proj_b = [&]()
 	{
@@ -440,7 +439,7 @@ static void BenchLing3Prefill(uint32_t rows, uint32_t sms, cudaStream_t stream)
 	};
 	auto run_kda_proj_n = [&]()
 	{
-		LingMultiDenseMmaKernel<64u, 128u, 2u, 4u><<<sms, 256u, md_smem, stream>>>(plan, d_normed, rows, K);
+		(void)LingSkl2Launch(LINGSKL2_ling_multi_dense_mma_64x128, sms, 256u, md_smem, (SparkGpuStream)stream, plan, d_normed, rows, K);
 	};
 	run_kda_proj_b();
 	run_kda_proj_n();
@@ -485,17 +484,23 @@ static void BenchLing3Prefill(uint32_t rows, uint32_t sms, cudaStream_t stream)
 
 	auto run_conv_b = [&]()
 	{
-		LingKdaConvSplitTiledKernel<G, false><<<dim3(1u, (CH + LM_CAUSAL_CONV_TILE_CHANNELS - 1u) / LM_CAUSAL_CONV_TILE_CHANNELS), LM_CAUSAL_CONV_TILE_THREADS, 0, stream>>>(
-			d_win_b, d_sidx, d_srb, (const uint32_t *)0, d_qkv_b, d_conv_w, d_q_b, d_k_b, d_v_b, (uint16_t *)0, 1u, 1u, (const uint32_t *)0);
-		LingKdaGatesKernel<G, false, false><<<rows, 64u, 0, stream>>>(
-			d_f_b, d_dt_bias, d_a_log, d_beta, (const uint16_t *)0, d_normed, d_ret_b, d_wg_b, (float *)0, (float *)0, rows);
+		(void)LingSkl2Launch(LINGSKL2_ling_kda_conv_split_tiled_256,
+			dim3(1u, (CH + LM_CAUSAL_CONV_TILE_CHANNELS - 1u) / LM_CAUSAL_CONV_TILE_CHANNELS), LM_CAUSAL_CONV_TILE_THREADS, 0u, (SparkGpuStream)stream,
+			d_win_b, d_sidx, d_srb, (const uint32_t *)0, d_qkv_b, d_conv_w, d_q_b, d_k_b, d_v_b, (uint16_t *)0,
+			CH, W, 1u, 1u, (uint32_t)(G::kKdaConvRoundedSum ? 1u : 0u), (const uint32_t *)0);
+		(void)LingSkl2Launch(LINGSKL2_ling_kda_gates_64, rows, 64u, 0u, (SparkGpuStream)stream,
+			d_f_b, d_dt_bias, d_a_log, d_beta, (const uint16_t *)0, d_normed, d_ret_b, d_wg_b, (float *)0, (float *)0,
+			W, H, K, rows, (uint32_t)(G::kKdaDoubledBeta ? 1u : 0u), G::kKdaLowerBound);
 	};
 	auto run_conv_n = [&]()
 	{
 		constexpr uint32_t CONV_BLKS = (CH + LG_THREADS - 1u) / LG_THREADS;
-		LingKdaConvGatesPrefillKernel<G><<<dim3((rows + 31u) / 32u, CONV_BLKS + 1u), LG_THREADS, 0, stream>>>(
-			d_win_n, d_sidx, d_qkv_b, d_conv_w, d_f_b, d_dt_bias, d_a_log, d_beta, d_q_n, d_k_n, d_v_n, d_ret_n, d_wg_n, rows);
-		LingKdaWindowCommitKernel<G><<<CONV_BLKS, LG_THREADS, 0, stream>>>(d_win_n, d_sidx, d_qkv_b, rows);
+		constexpr uint32_t FLAGS = (G::kKdaConvRoundedSum ? 1u : 0u) | (G::kKdaDoubledBeta ? 2u : 0u);
+		(void)LingSkl2Launch(LINGSKL2_ling_kda_conv_gates_prefill_256, dim3((rows + 31u) / 32u, CONV_BLKS + 1u), LG_THREADS, 0u, (SparkGpuStream)stream,
+			d_win_n, d_sidx, d_qkv_b, d_conv_w, d_f_b, d_dt_bias, d_a_log, d_beta, d_q_n, d_k_n, d_v_n, d_ret_n, d_wg_n,
+			CH, W, H, rows, FLAGS, G::kKdaLowerBound);
+		(void)LingSkl2Launch(LINGSKL2_ling_kda_window_commit_256, CONV_BLKS, LG_THREADS, 0u, (SparkGpuStream)stream,
+			d_win_n, d_sidx, d_qkv_b, CH, rows);
 	};
 	run_conv_b();
 	run_conv_n();
@@ -516,16 +521,17 @@ static void BenchLing3Prefill(uint32_t rows, uint32_t sms, cudaStream_t stream)
 	BENCH_CHECK(cudaMalloc(&d_mix_n, (uint64_t)rows * W * sizeof(uint16_t)));
 	BENCH_CHECK(cudaMemcpy(d_mix_b, d_q_b, (uint64_t)rows * W * sizeof(uint16_t), cudaMemcpyDeviceToDevice));
 	BENCH_CHECK(cudaMemcpy(d_mix_n, d_q_b, (uint64_t)rows * W * sizeof(uint16_t), cudaMemcpyDeviceToDevice));
-	LingKdaHeadNormGateKernel<G::kKdaDim, G::kKdaNormRoundOnce><<<dim3(H, rows), 128u, 0, stream>>>(d_mix_b, d_g_b, d_knorm_w, H, G::kNormEpsilon);
-	LingKdaHeadNormGateWarpKernel<G::kKdaDim, G::kKdaNormRoundOnce><<<(rows * H + 3u) / 4u, 128u, 0, stream>>>(d_mix_n, d_g_b, d_knorm_w, rows * H, G::kNormEpsilon);
+	constexpr uint32_t kda_ng_id = G::kKdaNormRoundOnce ? LINGSKL2_ling_kda_norm_gate_once_128 : LINGSKL2_ling_kda_norm_gate_128;
+	(void)LingSkl2Launch(kda_ng_id, (rows * H + 3u) / 4u, 128u, 0u, (SparkGpuStream)stream, d_mix_b, d_g_b, d_knorm_w, H, G::kNormEpsilon, rows);
+	(void)LingSkl2Launch(kda_ng_id, (rows * H + 3u) / 4u, 128u, 0u, (SparkGpuStream)stream, d_mix_n, d_g_b, d_knorm_w, H, G::kNormEpsilon, rows);
 	BENCH_CHECK(cudaStreamSynchronize(stream));
 	CheckBf16("Ling3 KDA HeadNorm+Gate 0-ULP", d_mix_b, d_mix_n, (uint64_t)rows * W, 0u, 0.0f);
 	snprintf(label, sizeof(label), "Ling3 KDA HeadNorm+Gate rows=%u", rows);
 	const float ms_hn_b = TimeMs(stream, [&]() {
-		LingKdaHeadNormGateKernel<G::kKdaDim, G::kKdaNormRoundOnce><<<dim3(H, rows), 128u, 0, stream>>>(d_mix_b, d_g_b, d_knorm_w, H, G::kNormEpsilon);
+		(void)LingSkl2Launch(kda_ng_id, (rows * H + 3u) / 4u, 128u, 0u, (SparkGpuStream)stream, d_mix_b, d_g_b, d_knorm_w, H, G::kNormEpsilon, rows);
 	});
 	const float ms_hn_n = TimeMs(stream, [&]() {
-		LingKdaHeadNormGateWarpKernel<G::kKdaDim, G::kKdaNormRoundOnce><<<(rows * H + 3u) / 4u, 128u, 0, stream>>>(d_mix_n, d_g_b, d_knorm_w, rows * H, G::kNormEpsilon);
+		(void)LingSkl2Launch(kda_ng_id, (rows * H + 3u) / 4u, 128u, 0u, (SparkGpuStream)stream, d_mix_n, d_g_b, d_knorm_w, H, G::kNormEpsilon, rows);
 	});
 	printf("[ling3 kda  ] %-38s BASE=%.3f ms NEW=%.3f ms speedup=%.2fx\n", label, ms_hn_b, ms_hn_n, ms_hn_b / ms_hn_n);
 
@@ -536,16 +542,16 @@ static void BenchLing3Prefill(uint32_t rows, uint32_t sms, cudaStream_t stream)
 	BENCH_CHECK(cudaMalloc(&d_mla_n, (uint64_t)rows * MH * VD * sizeof(uint16_t)));
 	BENCH_CHECK(cudaMemcpy(d_mla_b, d_mla_init, (uint64_t)rows * MH * VD * sizeof(uint16_t), cudaMemcpyDeviceToDevice));
 	BENCH_CHECK(cudaMemcpy(d_mla_n, d_mla_init, (uint64_t)rows * MH * VD * sizeof(uint16_t), cudaMemcpyDeviceToDevice));
-	LingMlaHeadGateKernel<VD><<<dim3(rows, MH), 128u, 0, stream>>>(d_mla_b, d_mla_gate, MH);
-	LingMlaHeadGateFastKernel<VD><<<(rows * MH + 7u) / 8u, 128u, 0, stream>>>(d_mla_n, d_mla_gate, rows * MH);
+	(void)LingSkl2Launch(LINGSKL2_ling_mla_head_gate_128, (rows * MH + 7u) / 8u, 128u, 0u, (SparkGpuStream)stream, d_mla_b, d_mla_gate, rows * MH, VD);
+	(void)LingSkl2Launch(LINGSKL2_ling_mla_head_gate_128, (rows * MH + 7u) / 8u, 128u, 0u, (SparkGpuStream)stream, d_mla_n, d_mla_gate, rows * MH, VD);
 	BENCH_CHECK(cudaStreamSynchronize(stream));
 	CheckBf16("Ling3 MLA HeadGate 0-ULP", d_mla_b, d_mla_n, (uint64_t)rows * MH * VD, 0u, 0.0f);
 	snprintf(label, sizeof(label), "Ling3 MLA HeadGate rows=%u", rows);
 	const float ms_mg_b = TimeMs(stream, [&]() {
-		LingMlaHeadGateKernel<VD><<<dim3(rows, MH), 128u, 0, stream>>>(d_mla_b, d_mla_gate, MH);
+		(void)LingSkl2Launch(LINGSKL2_ling_mla_head_gate_128, (rows * MH + 7u) / 8u, 128u, 0u, (SparkGpuStream)stream, d_mla_b, d_mla_gate, rows * MH, VD);
 	});
 	const float ms_mg_n = TimeMs(stream, [&]() {
-		LingMlaHeadGateFastKernel<VD><<<(rows * MH + 7u) / 8u, 128u, 0, stream>>>(d_mla_n, d_mla_gate, rows * MH);
+		(void)LingSkl2Launch(LINGSKL2_ling_mla_head_gate_128, (rows * MH + 7u) / 8u, 128u, 0u, (SparkGpuStream)stream, d_mla_n, d_mla_gate, rows * MH, VD);
 	});
 	printf("[ling3 mla  ] %-38s BASE=%.3f ms NEW=%.3f ms speedup=%.2fx\n", label, ms_mg_b, ms_mg_n, ms_mg_b / ms_mg_n);
 

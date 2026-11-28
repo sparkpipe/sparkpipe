@@ -282,6 +282,20 @@ macro lanes_reduce_sum(LANES, val) {
 }
 
 @export
+macro reduce_store_bf16_rows(RG, LANES, CPG, output, base_row, cnt, n_dim, col0, vc, has1, sub, a0, a1) {
+    unroll (r_ = 0..RG) {
+        if (r_ < cnt) {
+            lanes_reduce_sum(LANES, a0[r_]);
+            if constexpr (CPG == 2) { lanes_reduce_sum(LANES, a1[r_]); }
+            if (sub == 0 && vc != 0) {
+                reg u64 op_ = ptr_add(output, (base_row + r_) * n_dim + col0, 2);
+                if (has1 != 0) { stg32(op_, pack_bf16x2(a0[r_], a1[r_])); } else { stg16(op_, f32_to_bf16(a0[r_])); }
+            }
+        }
+    }
+}
+
+@export
 macro nvfp4_ue4m3_decode(byte_val, gscale, out_sc) {
     reg u32 m = byte_val & 0x7F;
     m = m - (((m + 1) >> 7) & 1);
