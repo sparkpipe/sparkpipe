@@ -3516,3 +3516,76 @@ instantiate hy4_moe_mma_tpl<0, 1, 16, 128, 1, 8, 2, 112> as hy4_moe_mma_w2_fp8_m
 instantiate hy4_moe_mma_tpl<0, 1, 32, 128, 2, 4, 2, 144> as hy4_moe_mma_w2_fp8_m32;
 instantiate hy4_moe_mma_tpl<0, 1, 64, 128, 2, 4, 3, 208> as hy4_moe_mma_w2_fp8_m64;
 instantiate hy4_moe_mma_tpl<0, 1, 96, 64, 2, 4, 3, 208> as hy4_moe_mma_w2_fp8_m96;
+
+macro draft_ds41_expert_neuron(IS_DOWN, input, s_act, s_pairs, wt, sc, out_p, chunks, out_dim, cnt, neuron, lane) {
+    reg f32 dot_[5];
+    unroll (r = 0..5) { dot_[r] = 0.0f; }
+    for (reg u32 ch_ = lane; ch_ < chunks; ch_ += 32) {
+        reg u32x4 wv_ = ldg128_persist(ptr_add(wt, ch_, 16));
+        reg f32 fac_ = ue8m0_to_f32(ldg8_persist(ptr_add(sc, ch_, 1)));
+        unroll (r = 0..5) {
+            if (r < cnt) {
+                reg u32x4 a0_; reg u32x4 a1_; reg u32x4 a2_; reg u32x4 a3_;
+                if constexpr (IS_DOWN == 1) {
+                    reg u32 soff_ = r * 1152 + (ch_ << 4);
+                    a0_ = lds128(s_act, soff_); a1_ = lds128(s_act, soff_ + 4);
+                    a2_ = lds128(s_act, soff_ + 8); a3_ = lds128(s_act, soff_ + 12);
+                } else {
+                    reg u32 ridx_ = 0; reg u32 rem_ = 0; u32_divmod(lds32(s_pairs, r), 3, ridx_, rem_);
+                    reg u64 ap_ = ptr_add(input, ridx_ * 5120 + (ch_ << 5), 2);
+                    a0_ = ldg128_persist(ap_); a1_ = ldg128_persist(ptr_add(ap_, 1, 16));
+                    a2_ = ldg128_persist(ptr_add(ap_, 2, 16)); a3_ = ldg128_persist(ptr_add(ap_, 3, 16));
+                }
+                mxfp4_dot32_acc(dot_[r], fac_, wv_, a0_, a1_, a2_, a3_);
+            }
+        }
+    }
+    unroll (r = 0..5) {
+        if (r < cnt) {
+            reg f32 tot_ = warp_sum(dot_[r]);
+            if (lane == 0) { stg16(ptr_add(out_p, lds32(s_pairs, r) * out_dim + neuron, 2), f32_to_bf16(tot_)); }
+        }
+    }
+}
+
+@concept(moe_mma)
+@pdl
+template kernel[MMOE_BLK256, 96] draft_ds41_expert_rows_tpl<IS_DOWN>(
+    global u32* input, global u64* table, global u32* plan_expert, global u32* plan_count, global u32* plan_pairs,
+    global u32* out0, global u32* out1
+) {
+    shared u32 s_act[5760];
+    shared u32 s_pairs[5];
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 cnt = ldg32_persist(ptr_add(plan_count, ctaid_x(), 4));
+    if (cnt == 0) { preexit(); return; }
+    reg u32 expert = ldg32_persist(ptr_add(plan_expert, ctaid_x(), 4));
+    if (tid < cnt) { sts32(s_pairs, tid, ldg32_persist(ptr_add(plan_pairs, ctaid_x() * 5 + tid, 4))); }
+    barrier();
+    if constexpr (IS_DOWN == 1) {
+        reg u32 tot_v = cnt * 288;
+        for (reg u32 idx = tid; idx < tot_v; idx += MMOE_BLK256) {
+            reg u32 r = 0; reg u32 col = 0; u32_divmod(idx, 288, r, col);
+            sts128(s_act, idx << 2, ldg128_persist(ptr_add(input, lds32(s_pairs, r) * 288 + col, 16)));
+        }
+        barrier();
+    }
+    reg u32 outputs = (IS_DOWN == 1) ? 1 : 2;
+    reg u32 chunks = (IS_DOWN == 1) ? 72 : 160;
+    reg u32 out_dim = (IS_DOWN == 1) ? 5120 : 2304;
+    for (reg u32 item = wid; item < outputs * 64; item += 8) {
+        reg u32 which = item >> 6; reg u32 neuron = (ctaid_y() << 6) + (item & 63);
+        reg u32 part = (IS_DOWN == 1) ? 2 : ((which == 0) ? 0 : 4);
+        reg u64 sc_base = ldg64_u64(ptr_add(table, expert * 6 + part, 8));
+        reg u64 wt_base = ldg64_u64(ptr_add(table, expert * 6 + part + 1, 8));
+        reg u64 wt = ptr_add(wt_base, neuron * (chunks << 4), 1);
+        reg u64 sc = ptr_add(sc_base, neuron * chunks, 1);
+        reg u64 out_p = (which == 0) ? out0 : out1;
+        draft_ds41_expert_neuron(IS_DOWN, input, s_act, s_pairs, wt, sc, out_p, chunks, out_dim, cnt, neuron, lane);
+    }
+    preexit();
+}
+
+instantiate draft_ds41_expert_rows_tpl<0> as draft_ds41_expert_up_256;
+instantiate draft_ds41_expert_rows_tpl<1> as draft_ds41_expert_down_256;

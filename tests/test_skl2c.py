@@ -277,7 +277,7 @@ def test_differential_models_and_dedup():
         "deepseek_v41_flash", "kimi_k31_pro",
         "glm53", "glm53_flash",
         "gemma4_31b", "gemma4_26b_a4b", "ling_30_flash",
-        "mimo26", "motif", "hy4",
+        "mimo26", "motif", "hy4", "drafters",
     }
     assert set(plan["models"].keys()) == expected_models, plan["models"].keys()
     assert plan["models"]["deepseek_v41_flash"]["inheritance"] == [
@@ -297,13 +297,14 @@ def test_differential_models_and_dedup():
     assert plan["models"]["mimo26"]["spec"]["moe_experts"] == 384
     assert plan["models"]["motif"]["spec"]["layers"] == 53
     assert plan["models"]["hy4"]["spec"]["moe_experts"] == 256
+    assert plan["models"]["drafters"]["spec"]["layers"] == 5
     for m in expected_models:
         assert plan["models"][m]["resolved_primitives"]["std.allreduce"] == "v4:hybrid_epilogue_fused_1cta_128", (m, plan["models"][m])
-    assert plan["dedup_ratio"] >= 0.65, f"expected >=65% cross-model dedup across 13 models, got {plan['dedup_ratio']}"
+    assert plan["dedup_ratio"] >= 0.65, f"expected >=65% cross-model dedup across 14 models, got {plan['dedup_ratio']}"
     assert "allreduce.hybrid_epilogue_fused_1cta_128_fused_rmsnorm" in plan["shared_kernels"]
 
     families_lines = len((SKL2_DIR / "models" / "families.skl2").read_text(encoding="utf-8").splitlines())
-    assert families_lines <= 239, f"expected all 13 differential models in <=239 lines, got {families_lines}"
+    assert families_lines <= 250, f"expected all 14 differential models in <=250 lines, got {families_lines}"
 
 
 def test_full_cubin_emission_and_cli():
@@ -409,6 +410,9 @@ def test_full_cubin_emission_and_cli():
                 "mimo_gqa_decode_g16_tree_512", "mimo_moe_fast_w1w3_silu_128", "mimo_mxfp4_experts_m4_w13_256",
                 "hy4_hc_fused_single_pass_p1", "hy4_gather_prefill_sparse_256",
                 "hy4_multi_linear_mxfp8_128x128", "hy4_moe_mma_w1w3_mxfp8_m64", "hy4_moe_mma_w2_fp8_m96",
+                "draft_topk_bf16_pass1_256", "draft_markov_row_256", "draft_split_gqa128_ring_256",
+                "draft_ring_single_pass_160", "draft_k31_ctx_attn_256", "draft_q38_attn_split_128",
+                "draft_ds41_expert_down_256", "draft_g53f_conv_fin_rms_256",
             ):
                 assert f"kernel {required} " in mtxt, f"missing {required} in {arch} manifest"
             assert "spill_stores 0 spill_loads 0" in mtxt
@@ -432,7 +436,7 @@ def test_full_cubin_emission_and_cli():
             assert "//" not in htxt and "/*" not in htxt, "generated C99 header must be comment-free"
             for tok in (
                 "#define SKL2_QWEN38_27B_HIDDEN 5120u",
-                "SKL2_ORD_COUNT = 948",
+                "SKL2_ORD_COUNT = 1020",
                 "Skl2ModuleLoad",
                 "Skl2KernelLayout",
                 "Skl2Launch_qwen_bf16_dense_mma_16x64",
@@ -527,7 +531,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
     assert res_aud.returncode == 0, res_aud.stderr
     audit = json.loads(res_aud.stdout)
     assert not audit["model_files"], f"FORBIDDEN model-prefixed .skl2 files (use parameterized stdlib instead): {audit['model_files']}"
-    assert audit["total_lines"] <= 31381, f".skl2 line budget exceeded: {audit['total_lines']} > 31381"
+    assert audit["total_lines"] <= 34595, f".skl2 line budget exceeded: {audit['total_lines']} > 34595"
     assert audit["dup_cross"] == 0, f"cross-file 8-stmt structural duplicates must be 0, got {audit['dup_cross']} ({audit['top_dup_pairs'][:5]})"
     assert audit["dup_total"] == 0, f"repo-wide 8-stmt structural duplicates must be 0, got {audit['dup_total']} ({audit['top_dup_pairs'][:5]})"
     with tempfile.TemporaryDirectory() as tmp:
@@ -587,6 +591,10 @@ def test_repo_wide_dry_policy_and_model_cubin():
         res_motif = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--model", "motif", "--prefix", "MotifAuto", "--emit-header", str(motif_hdr)], capture_output=True, text=True, check=False)
         assert res_motif.returncode == 0, res_motif.stderr
         assert "MOTIFAUTO_motif_mla_local_prefill_256" in motif_hdr.read_text(encoding="utf-8")
+        draft_hdr = pathlib.Path(tmp) / "drafters_auto.h"
+        res_draft = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--model", "drafters", "--prefix", "DraftersAuto", "--emit-header", str(draft_hdr)], capture_output=True, text=True, check=False)
+        assert res_draft.returncode == 0, res_draft.stderr
+        assert "DRAFTERSAUTO_draft_ds41_expert_down_256" in draft_hdr.read_text(encoding="utf-8")
 
 
 def main():
@@ -596,7 +604,7 @@ def main():
     test_full_cubin_emission_and_cli()
     test_pdl_preexit_and_mio_war_invariants()
     test_repo_wide_dry_policy_and_model_cubin()
-    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 948 sm_121a/sm_120a kernels")
+    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1020 sm_121a/sm_120a kernels")
     return 0
 
 

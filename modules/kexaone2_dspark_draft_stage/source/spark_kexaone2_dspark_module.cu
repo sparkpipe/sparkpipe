@@ -100,10 +100,7 @@ struct KX2Config
 		state->softmax_scale = (float)(1.0 / sqrt((double)HEAD_DIM));
 		if ( SparkGpuMalloc((void **)&state->rope_inverse, (HEAD_DIM / 2u) * sizeof(float)) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-		LM_LAUNCH((DsparkRopeTableKernel<HEAD_DIM / 2u, HEAD_DIM>), 1u, DSPARK_THREADS, 0, state->stream, state->rope_inverse, theta);
-		if ( SparkGpuGetLastError() != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		return SPARK_STATUS_OK;
+		return DsparkUploadRopeTable(state->rope_inverse, HEAD_DIM / 2u, HEAD_DIM, theta, state->stream);
 	}
 };
 

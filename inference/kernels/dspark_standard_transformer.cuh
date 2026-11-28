@@ -68,561 +68,6 @@ struct DsparkPagedDraft
 	uint32_t run_position[RUNS_MAX];
 };
 
-template<uint32_t HEADS, uint32_t BLOCK, uint32_t COLUMNS, uint32_t HEAD_DIM, uint32_t SPLIT_KEYS, uint32_t SPLITS, uint32_t ATTN_TILE,
-	typename DraftT>
-__global__ __launch_bounds__(BLOCK * DSPARK_WARP, 2)
-void DsparkRingSplitMha64Kernel(const uint16_t *__restrict__ q, uint64_t keys_offset, uint64_t values_offset, const DraftT *__restrict__ draft,
-	float scale, float *__restrict__ partials)
-{
-	LmDependentWait();
-	constexpr uint32_t HALF = HEAD_DIM / 2u;
-	constexpr uint32_t STRIDE = HALF + 4u;
-	__shared__ __align__(16) uint32_t s_k[2][ATTN_TILE][STRIDE];
-	__shared__ __align__(16) uint32_t s_v[2][ATTN_TILE][STRIDE];
-	__shared__ float s_scores[BLOCK][ATTN_TILE];
-	__shared__ uint8_t s_vis[2][ATTN_TILE];
-	const uint32_t head = blockIdx.x, split = blockIdx.y;
-	const uint32_t warp = threadIdx.x / DSPARK_WARP, lane = threadIdx.x % DSPARK_WARP;
-	const uint32_t first = draft->start + split * SPLIT_KEYS, end = draft->block_at;
-	const uint32_t stop = first + SPLIT_KEYS < end ? first + SPLIT_KEYS : end;
-	const uint32_t tiles = first < stop ? (stop - first + ATTN_TILE - 1u) / ATTN_TILE : 0u;
-	const uint32_t masked = draft->masked;
-	const uint16_t *head_keys = draft->cache + keys_offset + (uint64_t)head * COLUMNS * HEAD_DIM;
-	const uint16_t *head_values = draft->cache + values_offset + (uint64_t)head * COLUMNS * HEAD_DIM;
-	const uint32_t q_pair = __ldg((const uint32_t *)(q + ((uint64_t)warp * HEADS + head) * HEAD_DIM + 2u * lane));
-	const float q0 = LmBf16ToFloat((uint16_t)(q_pair & 0xffffu));
-	const float q1 = LmBf16ToFloat((uint16_t)(q_pair >> 16u));
-	float running_max = -INFINITY, running_sum = 0.0f, acc0 = 0.0f, acc1 = 0.0f;
-	float *out = partials + (((uint64_t)head * SPLITS + split) * BLOCK + warp) * (HEAD_DIM + 2u);
-	const uint32_t load_key = threadIdx.x >> 3u, load_chunk = threadIdx.x & 7u;
-	auto stage = [&](uint32_t tile_idx, uint32_t buf)
-	{
-		const uint32_t tile_first = first + tile_idx * ATTN_TILE;
-		const uint32_t col = tile_first + load_key;
-		const uint32_t bytes = col < stop ? 16u : 0u;
-		const uint32_t safe_col = col < stop ? col : 0u;
-		SparkDrafterStage16((uint32_t)__cvta_generic_to_shared(&s_k[buf][load_key][load_chunk * 4u]),
-			head_keys + (uint64_t)safe_col * HEAD_DIM + load_chunk * 8u, bytes);
-		SparkDrafterStage16((uint32_t)__cvta_generic_to_shared(&s_v[buf][load_key][load_chunk * 4u]),
-			head_values + (uint64_t)safe_col * HEAD_DIM + load_chunk * 8u, bytes);
-		SparkDrafterCommitGroup();
-		if ( threadIdx.x < ATTN_TILE )
-			s_vis[buf][threadIdx.x] = tile_first + threadIdx.x < stop && (masked == 0u || draft->valid[tile_first + threadIdx.x] != 0u) ? 1u : 0u;
-	};
-	if ( tiles != 0u )
-		stage(0u, 0u);
-	for ( uint32_t tile = 0u; tile < tiles; tile++ )
-	{
-		const uint32_t buf = tile & 1u;
-		if ( tile + 1u < tiles )
-		{
-			stage(tile + 1u, buf ^ 1u);
-			SparkDrafterWaitGroup<1u>();
-		}
-		else
-			SparkDrafterWaitGroup<0u>();
-		__syncthreads();
-		for ( uint32_t t = 0u; t < ATTN_TILE; t++ )
-		{
-			const uint32_t kp = s_k[buf][t][lane];
-			const float k0 = LmBf16ToFloat((uint16_t)(kp & 0xffffu));
-			const float k1 = LmBf16ToFloat((uint16_t)(kp >> 16u));
-			const float dot = DsparkWarpSum(fmaf(q0, k0, q1 * k1));
-			if ( lane == 0u )
-				s_scores[warp][t] = s_vis[buf][t] != 0u ? dot * scale : -INFINITY;
-		}
-		__syncwarp();
-		{
-			const float sc = s_scores[warp][lane];
-			const float tile_max = DsparkWarpMax(sc);
-			const float next_max = fmaxf(running_max, tile_max);
-			const float rescale = running_max == -INFINITY ? 0.0f : expf(running_max - next_max);
-			const float weight = sc == -INFINITY ? 0.0f : expf(sc - next_max);
-			const float tile_sum = DsparkWarpSum(weight);
-			running_sum = running_sum * rescale + tile_sum;
-			running_max = next_max;
-			acc0 *= rescale;
-			acc1 *= rescale;
-			s_scores[warp][lane] = weight;
-		}
-		__syncwarp();
-		for ( uint32_t t = 0u; t < ATTN_TILE; t++ )
-		{
-			const float wt = s_scores[warp][t];
-			const uint32_t vp = s_v[buf][t][lane];
-			acc0 = fmaf(wt, LmBf16ToFloat((uint16_t)(vp & 0xffffu)), acc0);
-			acc1 = fmaf(wt, LmBf16ToFloat((uint16_t)(vp >> 16u)), acc1);
-		}
-		__syncthreads();
-	}
-	out[2u * lane] = acc0;
-	out[2u * lane + 1u] = acc1;
-	if ( lane == 0u )
-	{
-		out[HEAD_DIM] = running_max;
-		out[HEAD_DIM + 1u] = running_sum;
-	}
-	LmDependentRelease();
-}
-
-template<uint32_t PAGE_POSITIONS, uint32_t HEAD_DIM>
-static __device__ __forceinline__ const uint16_t *DsparkPagedKeyRow(uint16_t *const *__restrict__ pages, uint64_t layer_head_offset,
-	const uint32_t *__restrict__ run_first, const uint32_t *__restrict__ run_position, uint32_t runs, uint32_t index, uint32_t end)
-{
-	uint32_t low = 0u, high = runs, position;
-	if ( index >= end )
-		return 0;
-	while ( high - low > 1u )
-	{
-		const uint32_t middle = (low + high) >> 1u;
-		if ( run_first[middle] <= index )
-			low = middle;
-		else
-			high = middle;
-	}
-	position = run_position[low] + (index - run_first[low]);
-	return pages[position / PAGE_POSITIONS] + layer_head_offset + (uint64_t)(position % PAGE_POSITIONS) * HEAD_DIM;
-}
-
-template<uint32_t HEADS, uint32_t KV_HEADS, uint32_t ATTN_Q_GROUP, uint32_t BLOCK, uint32_t COLUMNS, uint32_t HEAD_DIM, uint64_t LAYER_KV,
-	uint32_t SPLIT_KEYS, uint32_t SPLITS, uint32_t ATTN_TILE, uint32_t PAGE_POSITIONS, uint64_t PAGE_LAYER, uint64_t PAGE_HALF_LAYER, bool PAGED,
-	typename DraftT>
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-void DsparkSplitGqa128Kernel(const uint16_t *__restrict__ q, uint16_t *const *__restrict__ pages, uint32_t layer, const DraftT *__restrict__ draft,
-	float scale, float *__restrict__ partials)
-{
-	constexpr uint32_t HALF = HEAD_DIM / 2u;
-	constexpr uint32_t GROUP = HEADS / KV_HEADS;
-	constexpr uint32_t ATTN_Q_GROUPS = GROUP / ATTN_Q_GROUP;
-	__shared__ __align__(16) uint32_t s_k[2][ATTN_TILE][HALF];
-	__shared__ __align__(16) uint32_t s_v[2][ATTN_TILE][HALF];
-	__shared__ float s_scores[BLOCK][ATTN_TILE];
-	__shared__ uint8_t s_vis[ATTN_TILE];
-	LmDependentWait();
-	const uint32_t kv_head = blockIdx.x / ATTN_Q_GROUPS, q_group = blockIdx.x % ATTN_Q_GROUPS, split = blockIdx.y;
-	const uint32_t warp = threadIdx.x / DSPARK_WARP, lane = threadIdx.x % DSPARK_WARP;
-	const uint32_t q_head_base = kv_head * GROUP + q_group * ATTN_Q_GROUP;
-	const uint32_t load_key = threadIdx.x >> 3u, load_chunk = threadIdx.x & 7u;
-	uint32_t first, stop, masked = 0u;
-	uint64_t layer_head_offset = 0u;
-	const uint16_t *head_keys = 0, *head_values = 0;
-	if constexpr ( PAGED )
-	{
-		const uint32_t held = draft->held, split_rows = draft->split_rows;
-		layer_head_offset = (uint64_t)layer * PAGE_LAYER + (uint64_t)kv_head * PAGE_POSITIONS * HEAD_DIM;
-		first = split * split_rows;
-		stop = first + split_rows < held ? first + split_rows : held;
-	}
-	else
-	{
-		first = draft->start + split * SPLIT_KEYS;
-		stop = first + SPLIT_KEYS < draft->block_at ? first + SPLIT_KEYS : draft->block_at;
-		masked = draft->masked;
-		head_keys = draft->cache + (uint64_t)(2u * layer) * LAYER_KV + (uint64_t)kv_head * COLUMNS * HEAD_DIM;
-		head_values = head_keys + LAYER_KV;
-	}
-	const uint32_t tiles = first < stop ? (stop - first + ATTN_TILE - 1u) / ATTN_TILE : 0u;
-	float q0[ATTN_Q_GROUP], q1[ATTN_Q_GROUP], q2[ATTN_Q_GROUP], q3[ATTN_Q_GROUP];
-	float running_max[ATTN_Q_GROUP], running_sum[ATTN_Q_GROUP];
-	float acc0[ATTN_Q_GROUP], acc1[ATTN_Q_GROUP], acc2[ATTN_Q_GROUP], acc3[ATTN_Q_GROUP];
-	if ( warp < BLOCK )
-	{
-#pragma unroll
-		for ( uint32_t g = 0u; g < ATTN_Q_GROUP; g++ )
-		{
-			const uint16_t *q_row = q + ((uint64_t)warp * HEADS + q_head_base + g) * HEAD_DIM;
-			if constexpr ( PAGED )
-			{
-				const uint2 q_quad = *(const uint2 *)(q_row + 4u * lane);
-				q0[g] = LmBf16ToFloat((uint16_t)(q_quad.x & 0xffffu));
-				q1[g] = LmBf16ToFloat((uint16_t)(q_quad.x >> 16u));
-				q2[g] = LmBf16ToFloat((uint16_t)(q_quad.y & 0xffffu));
-				q3[g] = LmBf16ToFloat((uint16_t)(q_quad.y >> 16u));
-			}
-			else
-			{
-				const uint32_t qp0 = *(const uint32_t *)(q_row + 2u * lane);
-				const uint32_t qp1 = *(const uint32_t *)(q_row + HALF + 2u * lane);
-				q0[g] = LmBf16ToFloat((uint16_t)(qp0 & 0xffffu));
-				q1[g] = LmBf16ToFloat((uint16_t)(qp0 >> 16u));
-				q2[g] = LmBf16ToFloat((uint16_t)(qp1 & 0xffffu));
-				q3[g] = LmBf16ToFloat((uint16_t)(qp1 >> 16u));
-			}
-			running_max[g] = -INFINITY;
-			running_sum[g] = 0.0f;
-			acc0[g] = acc1[g] = acc2[g] = acc3[g] = 0.0f;
-		}
-	}
-	auto stage_tile = [&](uint32_t buf, uint32_t tile_first)
-	{
-		const uint16_t *src_k = 0, *src_v = 0;
-		if constexpr ( PAGED )
-		{
-			src_k = DsparkPagedKeyRow<PAGE_POSITIONS, HEAD_DIM>(pages, layer_head_offset, draft->run_first, draft->run_position, draft->runs,
-				tile_first + load_key, stop);
-			if ( src_k != 0 )
-				src_v = src_k + PAGE_HALF_LAYER;
-		}
-		else
-		{
-			const uint32_t col = tile_first + load_key;
-			if ( col < stop )
-			{
-				src_k = head_keys + (uint64_t)col * HEAD_DIM;
-				src_v = head_values + (uint64_t)col * HEAD_DIM;
-			}
-		}
-		if ( src_k != 0 )
-		{
-			SparkDrafterStage16((uint32_t)__cvta_generic_to_shared(&s_k[buf][load_key][load_chunk * 8u]), src_k + load_chunk * 16u, 16u);
-			SparkDrafterStage16((uint32_t)__cvta_generic_to_shared(&s_k[buf][load_key][load_chunk * 8u + 4u]), src_k + load_chunk * 16u + 8u, 16u);
-			SparkDrafterStage16((uint32_t)__cvta_generic_to_shared(&s_v[buf][load_key][load_chunk * 8u]), src_v + load_chunk * 16u, 16u);
-			SparkDrafterStage16((uint32_t)__cvta_generic_to_shared(&s_v[buf][load_key][load_chunk * 8u + 4u]), src_v + load_chunk * 16u + 8u, 16u);
-		}
-		SparkDrafterCommitGroup();
-	};
-	if ( tiles > 0u )
-	{
-		stage_tile(0u, first);
-		for ( uint32_t tile = 0u; tile < tiles; tile++ )
-		{
-			const uint32_t cur = tile & 1u, nxt = cur ^ 1u;
-			const uint32_t tile_first = first + tile * ATTN_TILE;
-			const uint32_t tile_keys = stop - tile_first < ATTN_TILE ? stop - tile_first : ATTN_TILE;
-			if ( tile + 1u < tiles )
-			{
-				stage_tile(nxt, tile_first + ATTN_TILE);
-				SparkDrafterWaitGroup<1>();
-			}
-			else
-				SparkDrafterWaitGroup<0>();
-			if constexpr ( !PAGED )
-				if ( threadIdx.x < ATTN_TILE )
-					s_vis[threadIdx.x] = threadIdx.x < tile_keys && (masked == 0u || draft->valid[tile_first + threadIdx.x] != 0u) ? 1u : 0u;
-			__syncthreads();
-			if ( warp < BLOCK )
-			{
-#pragma unroll
-				for ( uint32_t g = 0u; g < ATTN_Q_GROUP; g++ )
-				{
-					for ( uint32_t t = 0u; t < tile_keys; t++ )
-					{
-						float dot;
-						if constexpr ( PAGED )
-						{
-							const uint2 kp = *(const uint2 *)&s_k[cur][t][2u * lane];
-							dot = fmaf(q0[g], LmBf16ToFloat((uint16_t)(kp.x & 0xffffu)),
-								fmaf(q1[g], LmBf16ToFloat((uint16_t)(kp.x >> 16u)),
-									fmaf(q2[g], LmBf16ToFloat((uint16_t)(kp.y & 0xffffu)), q3[g] * LmBf16ToFloat((uint16_t)(kp.y >> 16u)))));
-						}
-						else
-						{
-							const uint32_t kp0 = s_k[cur][t][lane];
-							const uint32_t kp1 = s_k[cur][t][DSPARK_WARP + lane];
-							const float d0 = fmaf(q0[g], LmBf16ToFloat((uint16_t)(kp0 & 0xffffu)), q1[g] * LmBf16ToFloat((uint16_t)(kp0 >> 16u)));
-							const float d1 = fmaf(q2[g], LmBf16ToFloat((uint16_t)(kp1 & 0xffffu)), q3[g] * LmBf16ToFloat((uint16_t)(kp1 >> 16u)));
-							dot = d0 + d1;
-						}
-						dot = DsparkWarpSum(dot);
-						if ( lane == 0u )
-						{
-							if constexpr ( PAGED )
-								s_scores[warp][t] = dot * scale;
-							else
-								s_scores[warp][t] = s_vis[t] != 0u ? dot * scale : -INFINITY;
-						}
-					}
-					__syncwarp();
-					{
-						const float sc = lane < tile_keys ? s_scores[warp][lane] : -INFINITY;
-						const float tile_max = DsparkWarpMax(sc);
-						const float next_max = fmaxf(running_max[g], tile_max);
-						const float rescale = running_max[g] == -INFINITY ? 0.0f : expf(running_max[g] - next_max);
-						const float weight = sc == -INFINITY ? 0.0f : expf(sc - next_max);
-						const float tile_sum = DsparkWarpSum(weight);
-						running_sum[g] = running_sum[g] * rescale + tile_sum;
-						running_max[g] = next_max;
-						acc0[g] *= rescale;
-						acc1[g] *= rescale;
-						acc2[g] *= rescale;
-						acc3[g] *= rescale;
-						s_scores[warp][lane] = weight;
-					}
-					__syncwarp();
-					for ( uint32_t t = 0u; t < tile_keys; t++ )
-					{
-						const float wt = s_scores[warp][t];
-						if constexpr ( PAGED )
-						{
-							const uint2 vp = *(const uint2 *)&s_v[cur][t][2u * lane];
-							acc0[g] = fmaf(wt, LmBf16ToFloat((uint16_t)(vp.x & 0xffffu)), acc0[g]);
-							acc1[g] = fmaf(wt, LmBf16ToFloat((uint16_t)(vp.x >> 16u)), acc1[g]);
-							acc2[g] = fmaf(wt, LmBf16ToFloat((uint16_t)(vp.y & 0xffffu)), acc2[g]);
-							acc3[g] = fmaf(wt, LmBf16ToFloat((uint16_t)(vp.y >> 16u)), acc3[g]);
-						}
-						else
-						{
-							const uint32_t vp0 = s_v[cur][t][lane];
-							const uint32_t vp1 = s_v[cur][t][DSPARK_WARP + lane];
-							acc0[g] = fmaf(wt, LmBf16ToFloat((uint16_t)(vp0 & 0xffffu)), acc0[g]);
-							acc1[g] = fmaf(wt, LmBf16ToFloat((uint16_t)(vp0 >> 16u)), acc1[g]);
-							acc2[g] = fmaf(wt, LmBf16ToFloat((uint16_t)(vp1 & 0xffffu)), acc2[g]);
-							acc3[g] = fmaf(wt, LmBf16ToFloat((uint16_t)(vp1 >> 16u)), acc3[g]);
-						}
-					}
-				}
-			}
-			__syncthreads();
-		}
-	}
-	if ( warp < BLOCK )
-	{
-#pragma unroll
-		for ( uint32_t g = 0u; g < ATTN_Q_GROUP; g++ )
-		{
-			float *out = partials + (((uint64_t)(q_head_base + g) * SPLITS + split) * BLOCK + warp) * (HEAD_DIM + 2u);
-			if constexpr ( PAGED )
-			{
-				out[4u * lane + 0u] = acc0[g];
-				out[4u * lane + 1u] = acc1[g];
-				out[4u * lane + 2u] = acc2[g];
-				out[4u * lane + 3u] = acc3[g];
-			}
-			else
-			{
-				out[2u * lane] = acc0[g];
-				out[2u * lane + 1u] = acc1[g];
-				out[HALF + 2u * lane] = acc2[g];
-				out[HALF + 2u * lane + 1u] = acc3[g];
-			}
-			if ( lane == 0u )
-			{
-				out[HEAD_DIM] = running_max[g];
-				out[HEAD_DIM + 1u] = running_sum[g];
-			}
-		}
-	}
-	LmDependentRelease();
-}
-
-template<uint32_t HEADS, uint32_t HEAD_DIM, uint32_t BLOCK, uint32_t COLUMNS, uint64_t LAYER_KV, uint32_t ATTN_TILE, typename DraftT>
-__global__ __launch_bounds__(BLOCK * DSPARK_WARP, 2)
-void DsparkRingSinglePassAttentionKernel(const uint16_t *__restrict__ q, const DraftT *__restrict__ draft, uint32_t layer, float scale,
-	uint16_t *__restrict__ output)
-{
-	constexpr uint32_t HALF = HEAD_DIM / 2u;
-	constexpr uint32_t Q_WIDTH = HEADS * HEAD_DIM;
-	constexpr uint32_t ATTN_THREADS = BLOCK * DSPARK_WARP;
-	constexpr uint32_t ATTN_VEC4S = HEAD_DIM / 8u;
-	__shared__ __align__(16) uint32_t s_k[2][ATTN_TILE][HALF];
-	__shared__ __align__(16) uint32_t s_v[2][ATTN_TILE][HALF];
-	__shared__ float s_scores[BLOCK][ATTN_TILE];
-	__shared__ uint8_t s_vis[ATTN_TILE];
-	LmDependentWait();
-	const uint32_t head = blockIdx.x;
-	const uint32_t warp = threadIdx.x / DSPARK_WARP, lane = threadIdx.x % DSPARK_WARP;
-	const uint32_t start = draft->start, block_at = draft->block_at, masked = draft->masked;
-	const uint32_t tiles = start < block_at ? (block_at - start + ATTN_TILE - 1u) / ATTN_TILE : 0u;
-	const uint16_t *head_keys = draft->cache + (uint64_t)(2u * layer) * LAYER_KV + (uint64_t)head * COLUMNS * HEAD_DIM;
-	const uint16_t *head_values = head_keys + LAYER_KV;
-	const uint16_t *q_row = q + ((uint64_t)warp * HEADS + head) * HEAD_DIM;
-	const uint32_t qp0 = *(const uint32_t *)(q_row + 2u * lane);
-	const float q0 = LmBf16ToFloat((uint16_t)(qp0 & 0xffffu));
-	const float q1 = LmBf16ToFloat((uint16_t)(qp0 >> 16u));
-	float q2 = 0.0f, q3 = 0.0f;
-	float running_max = -INFINITY, running_sum = 0.0f, acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
-	uint16_t *out_row = output + (uint64_t)warp * Q_WIDTH + (uint64_t)head * HEAD_DIM;
-	const uint32_t blk_stage = tiles & 1u;
-	if ( lane < HALF - DSPARK_WARP )
-	{
-		const uint32_t qp1 = *(const uint32_t *)(q_row + 2u * (DSPARK_WARP + lane));
-		q2 = LmBf16ToFloat((uint16_t)(qp1 & 0xffffu));
-		q3 = LmBf16ToFloat((uint16_t)(qp1 >> 16u));
-	}
-	auto stage_keys = [&](uint32_t buf, uint32_t base_col, uint32_t nkeys)
-	{
-		for ( uint32_t idx = threadIdx.x; idx < nkeys * ATTN_VEC4S; idx += ATTN_THREADS )
-		{
-			const uint32_t load_key = idx / ATTN_VEC4S, load_chunk = idx % ATTN_VEC4S;
-			const uint64_t off = (uint64_t)(base_col + load_key) * HEAD_DIM + load_chunk * 8u;
-			SparkDrafterStage16((uint32_t)__cvta_generic_to_shared(&s_k[buf][load_key][load_chunk * 4u]), head_keys + off, 16u);
-			SparkDrafterStage16((uint32_t)__cvta_generic_to_shared(&s_v[buf][load_key][load_chunk * 4u]), head_values + off, 16u);
-		}
-		SparkDrafterCommitGroup();
-	};
-	if ( tiles > 0u )
-	{
-		stage_keys(0u, start, block_at - start < ATTN_TILE ? block_at - start : ATTN_TILE);
-		for ( uint32_t tile = 0u; tile < tiles; tile++ )
-		{
-			const uint32_t cur = tile & 1u, nxt = cur ^ 1u;
-			const uint32_t tile_first = start + tile * ATTN_TILE;
-			const uint32_t tile_keys = block_at - tile_first < ATTN_TILE ? block_at - tile_first : ATTN_TILE;
-			if ( tile + 1u < tiles )
-			{
-				const uint32_t next_first = tile_first + ATTN_TILE;
-				stage_keys(nxt, next_first, block_at - next_first < ATTN_TILE ? block_at - next_first : ATTN_TILE);
-			}
-			else
-				stage_keys(nxt, block_at, BLOCK);
-			SparkDrafterWaitGroup<1>();
-			if ( threadIdx.x < ATTN_TILE )
-				s_vis[threadIdx.x] = threadIdx.x < tile_keys && (masked == 0u || draft->valid[tile_first + threadIdx.x] != 0u) ? 1u : 0u;
-			__syncthreads();
-			for ( uint32_t t = 0u; t < tile_keys; t++ )
-			{
-				const uint32_t kp0 = s_k[cur][t][lane];
-				float dot = fmaf(q0, LmBf16ToFloat((uint16_t)(kp0 & 0xffffu)), q1 * LmBf16ToFloat((uint16_t)(kp0 >> 16u)));
-				if ( lane < HALF - DSPARK_WARP )
-				{
-					const uint32_t kp1 = s_k[cur][t][DSPARK_WARP + lane];
-					dot = fmaf(q2, LmBf16ToFloat((uint16_t)(kp1 & 0xffffu)), fmaf(q3, LmBf16ToFloat((uint16_t)(kp1 >> 16u)), dot));
-				}
-				dot = DsparkWarpSum(dot);
-				if ( lane == 0u )
-					s_scores[warp][t] = s_vis[t] != 0u ? dot * scale : -INFINITY;
-			}
-			__syncwarp();
-			{
-				const float sc = lane < tile_keys ? s_scores[warp][lane] : -INFINITY;
-				const float tile_max = DsparkWarpMax(sc);
-				const float next_max = fmaxf(running_max, tile_max);
-				const float rescale = running_max == -INFINITY ? 0.0f : expf(running_max - next_max);
-				const float weight = sc == -INFINITY ? 0.0f : expf(sc - next_max);
-				const float tile_sum = DsparkWarpSum(weight);
-				running_sum = running_sum * rescale + tile_sum;
-				running_max = next_max;
-				acc0 *= rescale;
-				acc1 *= rescale;
-				acc2 *= rescale;
-				acc3 *= rescale;
-				s_scores[warp][lane] = weight;
-			}
-			__syncwarp();
-			for ( uint32_t t = 0u; t < tile_keys; t++ )
-			{
-				const float wt = s_scores[warp][t];
-				const uint32_t vp0 = s_v[cur][t][lane];
-				acc0 = fmaf(wt, LmBf16ToFloat((uint16_t)(vp0 & 0xffffu)), acc0);
-				acc1 = fmaf(wt, LmBf16ToFloat((uint16_t)(vp0 >> 16u)), acc1);
-				if ( lane < HALF - DSPARK_WARP )
-				{
-					const uint32_t vp1 = s_v[cur][t][DSPARK_WARP + lane];
-					acc2 = fmaf(wt, LmBf16ToFloat((uint16_t)(vp1 & 0xffffu)), acc2);
-					acc3 = fmaf(wt, LmBf16ToFloat((uint16_t)(vp1 >> 16u)), acc3);
-				}
-			}
-			__syncthreads();
-		}
-		SparkDrafterWaitGroup<0>();
-		__syncthreads();
-	}
-	else
-	{
-		stage_keys(0u, block_at, BLOCK);
-		SparkDrafterWaitGroup<0>();
-		__syncthreads();
-	}
-	for ( uint32_t t = 0u; t <= warp; t++ )
-	{
-		const uint32_t kp0 = s_k[blk_stage][t][lane];
-		float dot = fmaf(q0, LmBf16ToFloat((uint16_t)(kp0 & 0xffffu)), q1 * LmBf16ToFloat((uint16_t)(kp0 >> 16u)));
-		if ( lane < HALF - DSPARK_WARP )
-		{
-			const uint32_t kp1 = s_k[blk_stage][t][DSPARK_WARP + lane];
-			dot = fmaf(q2, LmBf16ToFloat((uint16_t)(kp1 & 0xffffu)), fmaf(q3, LmBf16ToFloat((uint16_t)(kp1 >> 16u)), dot));
-		}
-		dot = DsparkWarpSum(dot);
-		if ( lane == 0u )
-			s_scores[warp][t] = dot * scale;
-	}
-	__syncwarp();
-	{
-		const float sc = lane <= warp ? s_scores[warp][lane] : -INFINITY;
-		const float tile_max = DsparkWarpMax(sc);
-		const float next_max = fmaxf(running_max, tile_max);
-		const float rescale = running_max == -INFINITY ? 0.0f : expf(running_max - next_max);
-		const float weight = sc == -INFINITY ? 0.0f : expf(sc - next_max);
-		const float tile_sum = DsparkWarpSum(weight);
-		running_sum = running_sum * rescale + tile_sum;
-		running_max = next_max;
-		acc0 *= rescale;
-		acc1 *= rescale;
-		acc2 *= rescale;
-		acc3 *= rescale;
-		s_scores[warp][lane] = weight;
-	}
-	__syncwarp();
-	for ( uint32_t t = 0u; t <= warp; t++ )
-	{
-		const float wt = s_scores[warp][t];
-		const uint32_t vp0 = s_v[blk_stage][t][lane];
-		acc0 = fmaf(wt, LmBf16ToFloat((uint16_t)(vp0 & 0xffffu)), acc0);
-		acc1 = fmaf(wt, LmBf16ToFloat((uint16_t)(vp0 >> 16u)), acc1);
-		if ( lane < HALF - DSPARK_WARP )
-		{
-			const uint32_t vp1 = s_v[blk_stage][t][DSPARK_WARP + lane];
-			acc2 = fmaf(wt, LmBf16ToFloat((uint16_t)(vp1 & 0xffffu)), acc2);
-			acc3 = fmaf(wt, LmBf16ToFloat((uint16_t)(vp1 >> 16u)), acc3);
-		}
-	}
-	out_row[2u * lane] = LmFloatToBf16(acc0 / running_sum);
-	out_row[2u * lane + 1u] = LmFloatToBf16(acc1 / running_sum);
-	if ( lane < HALF - DSPARK_WARP )
-	{
-		out_row[2u * (DSPARK_WARP + lane)] = LmFloatToBf16(acc2 / running_sum);
-		out_row[2u * (DSPARK_WARP + lane) + 1u] = LmFloatToBf16(acc3 / running_sum);
-	}
-	LmDependentRelease();
-}
-
-template<uint32_t HEAD_DIM, uint32_t PAGE_POSITIONS, uint64_t PAGE_LAYER, bool TO_PAGES>
-__global__ __launch_bounds__(HEAD_DIM, 4)
-void DsparkPagedHeadNormRopeKernel(const uint16_t *__restrict__ input, const uint16_t *__restrict__ weight, const float *__restrict__ inverse,
-	const uint32_t *__restrict__ positions, uint32_t heads, float epsilon, uint16_t *__restrict__ output, uint16_t *const *__restrict__ pages,
-	uint32_t layer)
-{
-	constexpr uint32_t HALF = HEAD_DIM / 2u;
-	__shared__ float reduction[HEAD_DIM / DSPARK_WARP];
-	__shared__ float normed[HEAD_DIM];
-	const uint32_t row = blockIdx.x / heads, head = blockIdx.x % heads, lane = threadIdx.x;
-	const uint32_t position = positions[row];
-	const float value = LmBf16ToFloat(input[((uint64_t)row * heads + head) * HEAD_DIM + lane]);
-	float scale, cosine, sine, rotated;
-	scale = rsqrtf(LmBlockSum<HEAD_DIM>(value * value, reduction) / (float)HEAD_DIM + epsilon);
-	normed[lane] = LmBf16ToFloat(LmFloatToBf16(value * scale * LmBf16ToFloat(weight[lane])));
-	__syncthreads();
-	DsparkRotationUnit(position, inverse[lane % HALF], &cosine, &sine);
-	rotated = lane < HALF ? normed[lane] * cosine - normed[lane + HALF] * sine : normed[lane] * cosine + normed[lane - HALF] * sine;
-	if constexpr ( TO_PAGES )
-	{
-		uint16_t *page = pages[position / PAGE_POSITIONS];
-		page[(uint64_t)layer * PAGE_LAYER + ((uint64_t)head * PAGE_POSITIONS + (position % PAGE_POSITIONS)) * HEAD_DIM + lane] =
-			LmFloatToBf16(rotated);
-	}
-	else
-		output[((uint64_t)row * heads + head) * HEAD_DIM + lane] = LmFloatToBf16(rotated);
-	LmDependentRelease();
-}
-
-template<uint32_t KV_WIDTH, uint32_t HEAD_DIM, uint32_t PAGE_POSITIONS, uint64_t PAGE_LAYER, uint64_t PAGE_HALF_LAYER>
-__global__ __launch_bounds__(DSPARK_THREADS, 2)
-void DsparkPagedIngestStoreValuesKernel(const uint16_t *__restrict__ values, const uint32_t *__restrict__ positions,
-	uint16_t *const *__restrict__ pages, uint32_t layer)
-{
-	const uint32_t row = blockIdx.x, position = positions[row];
-	uint16_t *dst = pages[position / PAGE_POSITIONS] + (uint64_t)layer * PAGE_LAYER + PAGE_HALF_LAYER;
-	const uint32_t slot = position % PAGE_POSITIONS;
-	for ( uint32_t vec = threadIdx.x; vec < KV_WIDTH / 8u; vec += DSPARK_THREADS )
-	{
-		const uint32_t index = vec * 8u;
-		const uint32_t head = index / HEAD_DIM;
-		const uint32_t col = index % HEAD_DIM;
-		*(uint4 *)(dst + ((uint64_t)head * PAGE_POSITIONS + slot) * HEAD_DIM + col) = *(const uint4 *)(values + (uint64_t)row * KV_WIDTH + index);
-	}
-	LmDependentRelease();
-}
-
 template<typename Cfg>
 struct DsparkStandardEngine
 {
@@ -843,11 +288,13 @@ struct DsparkStandardEngine
 
 	static SparkStatus IngestRows(State *state, RingSeq *sequence, uint32_t rows)
 	{
+		const float gain = Cfg::USE_ROPE_GAIN ? state->rope_gain : 1.0f;
 		SparkStatus status = DsparkGemm(state->fc, state->taps, state->features_raw, rows, TAP_WIDTH, Cfg::HIDDEN, state->multiprocessors,
 			state->stream);
-		if ( status == SPARK_STATUS_OK )
-			LM_LAUNCH((DsparkRmsKernel<Cfg::ROUND_RMS>), rows, DSPARK_THREADS, 0, state->stream, state->features_raw, state->hidden_norm,
-				state->features, Cfg::HIDDEN, state->epsilon);
+		if ( status == SPARK_STATUS_OK &&
+			DsparkLaunchRmsBf16(Cfg::ROUND_RMS, state->features_raw, state->hidden_norm, state->features, rows, Cfg::HIDDEN, state->epsilon,
+				state->stream) != SPARK_GPU_SUCCESS )
+			status = SPARK_STATUS_INTERNAL_ERROR;
 		for ( uint32_t layer = 0u; layer < Cfg::LAYERS && status == SPARK_STATUS_OK; layer++ )
 		{
 			status = DsparkGemm(state->layers[layer].k, state->features, state->keys_raw, rows, Cfg::HIDDEN, KV_WIDTH, state->multiprocessors,
@@ -859,20 +306,25 @@ struct DsparkStandardEngine
 				break;
 			if constexpr ( !Cfg::PAGED )
 			{
-				LM_LAUNCH((DsparkHeadNormRopeRingKernel<Cfg::HEAD_DIM, Cfg::HEAD_THREADS, Cfg::WINDOW, COLUMNS, Cfg::HEAD_NORM_MODE, Cfg::USE_ROPE_GAIN,
-						Draft>),
-					rows * Cfg::KV_HEADS, Cfg::HEAD_THREADS, 0, state->stream, state->keys_raw, state->layers[layer].k_norm, state->rope_inverse,
-					state->rope_gain, state->positions, Cfg::KV_HEADS, state->epsilon, (uint16_t *)0, RingKeys(sequence, layer), (const Draft *)0, 0u, 1u);
-				LM_LAUNCH((DsparkStoreValuesRingKernel<KV_WIDTH, Cfg::HEAD_DIM, Cfg::WINDOW, COLUMNS, Draft>), rows, DSPARK_THREADS, 0, state->stream,
-					state->values_raw, state->positions, (const Draft *)0, 0u, RingValues(sequence, layer));
+				if ( DsparkLaunchHeadNormRopeRing<Draft>(Cfg::HEAD_THREADS, Cfg::HEAD_DIM, Cfg::WINDOW, COLUMNS, Cfg::HEAD_NORM_MODE, state->keys_raw,
+						state->layers[layer].k_norm, state->rope_inverse, gain, state->positions, rows, Cfg::KV_HEADS, state->epsilon, (uint16_t *)0,
+						RingKeys(sequence, layer), (const Draft *)0, 0ull, 1u, state->stream) != SPARK_GPU_SUCCESS ||
+					DsparkLaunchStoreValuesRing<Draft>(KV_WIDTH, Cfg::HEAD_DIM, Cfg::WINDOW, COLUMNS, state->values_raw, state->positions,
+						(const Draft *)0, 0ull, RingValues(sequence, layer), rows, state->stream) != SPARK_GPU_SUCCESS )
+					status = SPARK_STATUS_INTERNAL_ERROR;
 			}
 			else
 			{
-				LM_LAUNCH((DsparkPagedHeadNormRopeKernel<Cfg::HEAD_DIM, Cfg::PAGE_POSITIONS, PAGE_LAYER, true>), rows * Cfg::KV_HEADS, Cfg::HEAD_DIM,
-					0, state->stream, state->keys_raw, state->layers[layer].k_norm, state->rope_inverse, state->positions, Cfg::KV_HEADS,
-					state->epsilon, (uint16_t *)0, state->forward.pages, layer);
-				LM_LAUNCH((DsparkPagedIngestStoreValuesKernel<KV_WIDTH, Cfg::HEAD_DIM, Cfg::PAGE_POSITIONS, PAGE_LAYER, PAGE_HALF_LAYER>), rows,
-					DSPARK_THREADS, 0, state->stream, state->values_raw, state->positions, state->forward.pages, layer);
+				if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_head_norm_rope_paged_128, rows * Cfg::KV_HEADS, Cfg::HEAD_DIM, 0u, state->stream,
+						state->keys_raw, state->layers[layer].k_norm, state->rope_inverse, state->positions, (uint16_t *)0, state->forward.pages,
+						(const uint64_t *)0, (const uint32_t *)0, (uint64_t)layer * PAGE_LAYER, (uint32_t)Cfg::KV_HEADS, (uint32_t)Cfg::HEAD_DIM,
+						(uint32_t)Cfg::PAGE_POSITIONS, (uint32_t)Cfg::PAGE_POSITIONS, (uint32_t)DSPARK_NORM_BF16_OUT, 0u, 1.0f, state->epsilon) !=
+						SPARK_GPU_SUCCESS ||
+					DraftersSkl2Launch(DRAFTERSSKL2_draft_store_values_paged_256, rows, DSPARK_THREADS, 0u, state->stream, state->values_raw,
+						state->positions, (const uint64_t *)0, (const uint32_t *)0, state->forward.pages,
+						(uint64_t)layer * PAGE_LAYER + PAGE_HALF_LAYER, (uint32_t)KV_WIDTH, (uint32_t)Cfg::HEAD_DIM, (uint32_t)Cfg::PAGE_POSITIONS,
+						(uint32_t)Cfg::PAGE_POSITIONS) != SPARK_GPU_SUCCESS )
+					status = SPARK_STATUS_INTERNAL_ERROR;
 			}
 		}
 		if ( status == SPARK_STATUS_OK && SparkGpuGetLastError() != SPARK_GPU_SUCCESS )
@@ -993,11 +445,13 @@ struct DsparkStandardEngine
 	{
 		Forward *forward = &state->forward;
 		const SparkGpuStream stream = state->stream;
-		const uint32_t *positions = (const uint32_t *)((const uint8_t *)forward->draft + offsetof(Draft, positions));
+		const float gain = Cfg::USE_ROPE_GAIN ? state->rope_gain : 1.0f;
+		const uint32_t *positions = DsparkFieldPtr<uint32_t>(forward->draft, offsetof(Draft, positions));
 		SparkStatus status = SPARK_STATUS_OK;
-		LM_LAUNCH((DsparkEmbedBf16Kernel<Cfg::HIDDEN, Draft>), Cfg::BLOCK, DSPARK_THREADS, 0, stream, state->embed, forward->draft, forward->hidden);
-		LM_LAUNCH((DsparkRmsKernel<Cfg::ROUND_RMS>), Cfg::BLOCK, DSPARK_THREADS, 0, stream, forward->hidden, state->layers[0].input_norm, forward->x,
-			Cfg::HIDDEN, state->epsilon);
+		if ( DsparkLaunchEmbedBf16(state->embed, forward->draft, forward->hidden, Cfg::BLOCK, Cfg::HIDDEN, stream) != SPARK_GPU_SUCCESS ||
+			DsparkLaunchRmsBf16(Cfg::ROUND_RMS, forward->hidden, state->layers[0].input_norm, forward->x, Cfg::BLOCK, Cfg::HIDDEN, state->epsilon,
+				stream) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		for ( uint32_t layer = 0u; layer < layers && status == SPARK_STATUS_OK; layer++ )
 		{
 			const DsparkStandardLayer *weights = &state->layers[layer];
@@ -1012,102 +466,113 @@ struct DsparkStandardEngine
 			{
 				const uint64_t keys_offset = (uint64_t)(2u * layer) * LAYER_KV;
 				const uint64_t values_offset = (uint64_t)(2u * layer + 1u) * LAYER_KV;
-				LM_LAUNCH((DsparkHeadNormRopeRingKernel<Cfg::HEAD_DIM, Cfg::HEAD_THREADS, Cfg::WINDOW, COLUMNS, Cfg::HEAD_NORM_MODE,
-						Cfg::USE_ROPE_GAIN, Draft>),
-					Cfg::BLOCK * Cfg::HEADS, Cfg::HEAD_THREADS, 0, stream, forward->q, weights->q_norm, state->rope_inverse, state->rope_gain,
-					positions, Cfg::HEADS, state->epsilon, forward->q_roped, (uint16_t *)0, forward->draft, 0u, 0u);
-				if ( LM_LAUNCH_DEPENDENT((DsparkHeadNormRopeRingKernel<Cfg::HEAD_DIM, Cfg::HEAD_THREADS, Cfg::WINDOW, COLUMNS, Cfg::HEAD_NORM_MODE,
-							Cfg::USE_ROPE_GAIN, Draft>),
-						Cfg::BLOCK * Cfg::KV_HEADS, Cfg::HEAD_THREADS, 0, stream, forward->k, weights->k_norm, state->rope_inverse, state->rope_gain,
-						positions, Cfg::KV_HEADS, state->epsilon, (uint16_t *)0, (uint16_t *)0, forward->draft, keys_offset, 0u) !=
-						SPARK_GPU_SUCCESS ||
-					LM_LAUNCH_DEPENDENT((DsparkStoreValuesRingKernel<KV_WIDTH, Cfg::HEAD_DIM, Cfg::WINDOW, COLUMNS, Draft>), Cfg::BLOCK,
-						DSPARK_THREADS, 0, stream, forward->v, (const uint32_t *)0, forward->draft, values_offset, (uint16_t *)0) !=
-						SPARK_GPU_SUCCESS )
+				const uint64_t *cache_ptr = DsparkFieldPtr<uint64_t>(forward->draft, offsetof(Draft, cache));
+				const uint32_t *start_ptr = DsparkFieldPtr<uint32_t>(forward->draft, offsetof(Draft, start));
+				const uint32_t *block_at_ptr = DsparkFieldPtr<uint32_t>(forward->draft, offsetof(Draft, block_at));
+				const uint32_t *masked_ptr = DsparkFieldPtr<uint32_t>(forward->draft, offsetof(Draft, masked));
+				const uint8_t *valid_ptr = DsparkFieldPtr<uint8_t>(forward->draft, offsetof(Draft, valid));
+				if ( DsparkLaunchHeadNormRopeRing<Draft>(Cfg::HEAD_THREADS, Cfg::HEAD_DIM, Cfg::WINDOW, COLUMNS, Cfg::HEAD_NORM_MODE, forward->q,
+						weights->q_norm, state->rope_inverse, gain, positions, Cfg::BLOCK, Cfg::HEADS, state->epsilon, forward->q_roped,
+						(uint16_t *)0, forward->draft, 0ull, 0u, stream) != SPARK_GPU_SUCCESS ||
+					DsparkLaunchHeadNormRopeRing<Draft>(Cfg::HEAD_THREADS, Cfg::HEAD_DIM, Cfg::WINDOW, COLUMNS, Cfg::HEAD_NORM_MODE, forward->k,
+						weights->k_norm, state->rope_inverse, gain, positions, Cfg::BLOCK, Cfg::KV_HEADS, state->epsilon, (uint16_t *)0,
+						(uint16_t *)0, forward->draft, keys_offset, 0u, stream) != SPARK_GPU_SUCCESS ||
+					DsparkLaunchStoreValuesRing<Draft>(KV_WIDTH, Cfg::HEAD_DIM, Cfg::WINDOW, COLUMNS, forward->v, (const uint32_t *)0, forward->draft,
+						values_offset, (uint16_t *)0, Cfg::BLOCK, stream) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				if constexpr ( Cfg::ATTN_KIND == DSPARK_ATTN_RING_SPLIT_MHA64 )
 				{
 					if ( splits != 0u &&
-						LM_LAUNCH_DEPENDENT((DsparkRingSplitMha64Kernel<Cfg::HEADS, Cfg::BLOCK, COLUMNS, Cfg::HEAD_DIM, Cfg::SPLIT_KEYS,
-								PARTIAL_SPLITS, Cfg::ATTN_TILE, Draft>),
-							dim3(Cfg::HEADS, splits), Cfg::BLOCK * DSPARK_WARP, 0, stream, forward->q_roped, keys_offset, values_offset,
-							forward->draft, state->softmax_scale, forward->partials) != SPARK_GPU_SUCCESS )
+						DraftersSkl2Launch(DRAFTERSSKL2_draft_ring_split_mha64_256, dim3(Cfg::HEADS, splits), Cfg::BLOCK * DSPARK_WARP, 0u, stream,
+							forward->q_roped, cache_ptr, start_ptr, block_at_ptr, masked_ptr, valid_ptr, forward->partials, keys_offset,
+							values_offset, (uint32_t)Cfg::HEADS, (uint32_t)COLUMNS, (uint32_t)Cfg::SPLIT_KEYS, (uint32_t)PARTIAL_SPLITS,
+							state->softmax_scale) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-					if ( LM_LAUNCH_DEPENDENT((DsparkAttentionMergeKernel<Cfg::HEADS, Cfg::KV_HEADS, Cfg::BLOCK, COLUMNS, Cfg::HEAD_DIM,
-								PARTIAL_SPLITS, Cfg::CAUSAL, false, false, Draft>),
-							Cfg::BLOCK * Cfg::HEADS, Cfg::HEAD_DIM, 0, stream, forward->q_roped, (const uint16_t *)0, (const uint16_t *)0,
-							keys_offset, values_offset, forward->draft, state->softmax_scale, forward->partials, forward->attended) !=
-						SPARK_GPU_SUCCESS )
+					if ( DsparkLaunchAttentionMerge<Cfg::HEADS, Cfg::KV_HEADS, Cfg::BLOCK, COLUMNS, Cfg::HEAD_DIM, PARTIAL_SPLITS, Cfg::CAUSAL, false,
+							false, Draft>(forward->q_roped, (const uint16_t *)0, (const uint16_t *)0, keys_offset, values_offset, forward->draft,
+							state->softmax_scale, forward->partials, forward->attended, stream) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				}
 				else if constexpr ( Cfg::ATTN_KIND == DSPARK_ATTN_RING_SPLIT_GQA128 )
 				{
 					if ( splits != 0u &&
-						LM_LAUNCH_DEPENDENT((DsparkSplitGqa128Kernel<Cfg::HEADS, Cfg::KV_HEADS, Cfg::ATTN_Q_GROUP, Cfg::BLOCK, COLUMNS, Cfg::HEAD_DIM,
-								LAYER_KV, Cfg::SPLIT_KEYS, PARTIAL_SPLITS, Cfg::ATTN_TILE, 1u, 0u, 0u, false, Draft>),
-							dim3(Cfg::KV_HEADS * ATTN_Q_GROUPS, splits), DSPARK_THREADS, 0, stream, forward->q_roped, (uint16_t *const *)0, layer,
-							forward->draft, state->softmax_scale, forward->partials) != SPARK_GPU_SUCCESS )
+						DraftersSkl2Launch(DRAFTERSSKL2_draft_split_gqa128_ring_256, dim3(Cfg::KV_HEADS * ATTN_Q_GROUPS, splits), DSPARK_THREADS, 0u,
+							stream, forward->q_roped, cache_ptr, start_ptr, block_at_ptr, masked_ptr, valid_ptr, (const uint32_t *)0,
+							forward->partials, keys_offset, (uint64_t)LAYER_KV, (uint32_t)Cfg::HEADS, (uint32_t)Cfg::KV_HEADS,
+							(uint32_t)ATTN_Q_GROUPS, (uint32_t)Cfg::BLOCK, (uint32_t)COLUMNS, (uint32_t)Cfg::SPLIT_KEYS, (uint32_t)PARTIAL_SPLITS,
+							state->softmax_scale) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-					if ( LM_LAUNCH_DEPENDENT((DsparkAttentionMergeKernel<Cfg::HEADS, Cfg::KV_HEADS, Cfg::BLOCK, COLUMNS, Cfg::HEAD_DIM,
-								PARTIAL_SPLITS, Cfg::CAUSAL, false, false, Draft>),
-							Cfg::BLOCK * Cfg::HEADS, Cfg::HEAD_DIM, 0, stream, forward->q_roped, (const uint16_t *)0, (const uint16_t *)0,
-							keys_offset, values_offset, forward->draft, state->softmax_scale, forward->partials, forward->attended) !=
-						SPARK_GPU_SUCCESS )
+					if ( DsparkLaunchAttentionMerge<Cfg::HEADS, Cfg::KV_HEADS, Cfg::BLOCK, COLUMNS, Cfg::HEAD_DIM, PARTIAL_SPLITS, Cfg::CAUSAL, false,
+							false, Draft>(forward->q_roped, (const uint16_t *)0, (const uint16_t *)0, keys_offset, values_offset, forward->draft,
+							state->softmax_scale, forward->partials, forward->attended, stream) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				}
 				else if constexpr ( Cfg::ATTN_KIND == DSPARK_ATTN_RING_SINGLE_PASS )
 				{
-					if ( LM_LAUNCH_DEPENDENT((DsparkRingSinglePassAttentionKernel<Cfg::HEADS, Cfg::HEAD_DIM, Cfg::BLOCK, COLUMNS, LAYER_KV,
-								Cfg::ATTN_TILE, Draft>),
-							Cfg::HEADS, Cfg::BLOCK * DSPARK_WARP, 0, stream, forward->q_roped, forward->draft, layer, state->softmax_scale,
-							forward->attended) != SPARK_GPU_SUCCESS )
+					if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_ring_single_pass_160, Cfg::HEADS, Cfg::BLOCK * DSPARK_WARP, 0u, stream,
+							forward->q_roped, cache_ptr, start_ptr, block_at_ptr, masked_ptr, valid_ptr, forward->attended, keys_offset,
+							(uint64_t)LAYER_KV, (uint32_t)Cfg::HEADS, (uint32_t)COLUMNS, state->softmax_scale) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				}
 			}
 			else
 			{
-				LM_LAUNCH((DsparkPagedHeadNormRopeKernel<Cfg::HEAD_DIM, Cfg::PAGE_POSITIONS, PAGE_LAYER, false>), Cfg::BLOCK * Cfg::HEADS,
-					Cfg::HEAD_DIM, 0, stream, forward->q, weights->q_norm, state->rope_inverse, positions, Cfg::HEADS, state->epsilon,
-					forward->q_roped, (uint16_t *const *)0, 0u);
-				LM_LAUNCH((DsparkPagedHeadNormRopeKernel<Cfg::HEAD_DIM, Cfg::PAGE_POSITIONS, PAGE_LAYER, false>), Cfg::BLOCK * Cfg::KV_HEADS,
-					Cfg::HEAD_DIM, 0, stream, forward->k, weights->k_norm, state->rope_inverse, positions, Cfg::KV_HEADS, state->epsilon,
-					forward->k_roped, (uint16_t *const *)0, 0u);
-				if ( splits != 0u &&
-					LM_LAUNCH_DEPENDENT((DsparkSplitGqa128Kernel<Cfg::HEADS, Cfg::KV_HEADS, Cfg::ATTN_Q_GROUP, Cfg::BLOCK, 0u, Cfg::HEAD_DIM, 0u, 0u,
-							Cfg::SPLITS_MAX, Cfg::ATTN_TILE, Cfg::PAGE_POSITIONS, PAGE_LAYER, PAGE_HALF_LAYER, true, Draft>),
-						dim3(Cfg::KV_HEADS * ATTN_Q_GROUPS, splits), DSPARK_THREADS, 0, stream, forward->q_roped, forward->pages, layer,
-						forward->draft, state->softmax_scale, forward->partials) != SPARK_GPU_SUCCESS )
+				if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_head_norm_rope_paged_128, Cfg::BLOCK * Cfg::HEADS, Cfg::HEAD_DIM, 0u, stream, forward->q,
+						weights->q_norm, state->rope_inverse, positions, forward->q_roped, (uint16_t *const *)0, (const uint64_t *)0,
+						(const uint32_t *)0, 0ull, (uint32_t)Cfg::HEADS, (uint32_t)Cfg::HEAD_DIM, (uint32_t)Cfg::PAGE_POSITIONS,
+						(uint32_t)Cfg::PAGE_POSITIONS, (uint32_t)DSPARK_NORM_BF16_OUT, 0u, 1.0f, state->epsilon) != SPARK_GPU_SUCCESS ||
+					DraftersSkl2Launch(DRAFTERSSKL2_draft_head_norm_rope_paged_128, Cfg::BLOCK * Cfg::KV_HEADS, Cfg::HEAD_DIM, 0u, stream, forward->k,
+						weights->k_norm, state->rope_inverse, positions, forward->k_roped, (uint16_t *const *)0, (const uint64_t *)0,
+						(const uint32_t *)0, 0ull, (uint32_t)Cfg::KV_HEADS, (uint32_t)Cfg::HEAD_DIM, (uint32_t)Cfg::PAGE_POSITIONS,
+						(uint32_t)Cfg::PAGE_POSITIONS, (uint32_t)DSPARK_NORM_BF16_OUT, 0u, 1.0f, state->epsilon) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-				if ( LM_LAUNCH_DEPENDENT((DsparkAttentionMergeKernel<Cfg::HEADS, Cfg::KV_HEADS, Cfg::BLOCK, 0u, Cfg::HEAD_DIM, Cfg::SPLITS_MAX, false,
-							true, false, Draft>),
-						Cfg::BLOCK * Cfg::HEADS, Cfg::HEAD_DIM, 0, stream, forward->q_roped, forward->k_roped, forward->v, 0u, 0u, forward->draft,
-						state->softmax_scale, forward->partials, forward->attended) != SPARK_GPU_SUCCESS )
+				if ( splits != 0u &&
+					DraftersSkl2Launch(DRAFTERSSKL2_draft_split_gqa128_paged_256, dim3(Cfg::KV_HEADS * ATTN_Q_GROUPS, splits), DSPARK_THREADS, 0u,
+						stream, forward->q_roped, forward->pages, DsparkFieldPtr<uint32_t>(forward->draft, offsetof(Draft, held)),
+						DsparkFieldPtr<uint32_t>(forward->draft, offsetof(Draft, split_rows)),
+						DsparkFieldPtr<uint32_t>(forward->draft, offsetof(Draft, runs)),
+						DsparkFieldPtr<uint32_t>(forward->draft, offsetof(Draft, run_first)),
+						DsparkFieldPtr<uint32_t>(forward->draft, offsetof(Draft, run_position)), forward->partials, (uint64_t)layer * PAGE_LAYER,
+						(uint64_t)PAGE_HALF_LAYER, (uint32_t)Cfg::HEADS, (uint32_t)Cfg::KV_HEADS, (uint32_t)ATTN_Q_GROUPS, (uint32_t)Cfg::BLOCK,
+						(uint32_t)Cfg::PAGE_POSITIONS, 0u, (uint32_t)Cfg::SPLITS_MAX, state->softmax_scale) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+				if ( DsparkLaunchAttentionMerge<Cfg::HEADS, Cfg::KV_HEADS, Cfg::BLOCK, 0u, Cfg::HEAD_DIM, Cfg::SPLITS_MAX, false, true, false, Draft>(
+						forward->q_roped, forward->k_roped, forward->v, 0ull, 0ull, forward->draft, state->softmax_scale, forward->partials,
+						forward->attended, stream) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			}
 			status = DsparkGemm(weights->o, forward->attended, forward->projected, Cfg::BLOCK, Q_WIDTH, Cfg::HIDDEN, state->multiprocessors, stream);
 			if ( status != SPARK_STATUS_OK )
 				break;
-			LM_LAUNCH((DsparkResidualRmsKernel<Cfg::ROUND_RMS>), Cfg::BLOCK, DSPARK_THREADS, 0, stream, forward->hidden, forward->projected,
-				weights->post_norm, forward->residual, forward->x, Cfg::HIDDEN, state->epsilon);
+			if ( DsparkLaunchResidualRmsBf16(Cfg::ROUND_RMS, forward->hidden, forward->projected, weights->post_norm, forward->residual, forward->x,
+					Cfg::BLOCK, Cfg::HIDDEN, state->epsilon, stream) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			status = DsparkGemm(weights->gate, forward->x, forward->gate, Cfg::BLOCK, Cfg::HIDDEN, Cfg::MLP, state->multiprocessors, stream);
 			if ( status == SPARK_STATUS_OK )
 				status = DsparkGemm(weights->up, forward->x, forward->up, Cfg::BLOCK, Cfg::HIDDEN, Cfg::MLP, state->multiprocessors, stream);
 			if ( status != SPARK_STATUS_OK )
 				break;
-			LM_LAUNCH((DsparkSwigluKernel), 2u * state->multiprocessors, DSPARK_THREADS, 0, stream, forward->gate, forward->up, forward->act,
-				Cfg::BLOCK * Cfg::MLP);
+			if ( DsparkLaunchSwiglu(forward->gate, forward->up, forward->act, 2u * state->multiprocessors, Cfg::BLOCK * Cfg::MLP, stream) !=
+				SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			status = DsparkGemm(weights->down, forward->act, forward->mlp, Cfg::BLOCK, Cfg::MLP, Cfg::HIDDEN, state->multiprocessors, stream);
 			if ( status != SPARK_STATUS_OK )
 				break;
 			if ( layer + 1u < layers )
-				LM_LAUNCH((DsparkResidualRmsKernel<Cfg::ROUND_RMS>), Cfg::BLOCK, DSPARK_THREADS, 0, stream, forward->residual, forward->mlp,
-					state->layers[layer + 1u].input_norm, forward->hidden, forward->x, Cfg::HIDDEN, state->epsilon);
+			{
+				if ( DsparkLaunchResidualRmsBf16(Cfg::ROUND_RMS, forward->residual, forward->mlp, state->layers[layer + 1u].input_norm,
+						forward->hidden, forward->x, Cfg::BLOCK, Cfg::HIDDEN, state->epsilon, stream) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			}
 			else if ( layers == Cfg::LAYERS )
-				LM_LAUNCH((DsparkResidualRmsKernel<Cfg::ROUND_RMS>), Cfg::BLOCK, DSPARK_THREADS, 0, stream, forward->residual, forward->mlp,
-					state->norm, forward->hidden, forward->y, Cfg::HIDDEN, state->epsilon);
-			else
-				LM_LAUNCH((DsparkResidualKernel), 2u * state->multiprocessors, DSPARK_THREADS, 0, stream, forward->residual, forward->mlp,
-					forward->hidden, Cfg::BLOCK * Cfg::HIDDEN);
+			{
+				if ( DsparkLaunchResidualRmsBf16(Cfg::ROUND_RMS, forward->residual, forward->mlp, state->norm, forward->hidden, forward->y,
+						Cfg::BLOCK, Cfg::HIDDEN, state->epsilon, stream) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			}
+			else if ( DsparkLaunchResidual(forward->residual, forward->mlp, forward->hidden, 2u * state->multiprocessors, Cfg::BLOCK * Cfg::HIDDEN,
+					stream) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 		if ( status != SPARK_STATUS_OK )
 			return status;

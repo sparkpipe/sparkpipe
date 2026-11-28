@@ -1770,3 +1770,36 @@ template kernel[64, REGS] hy4_shared_gate_up_silu_tpl<CODEC, REGS>(
 instantiate hy4_shared_gate_up_silu_tpl<0, 80> as hy4_shared_gate_up_silu_bf16_64;
 instantiate hy4_shared_gate_up_silu_tpl<1, 128> as hy4_shared_gate_up_silu_fp8_64;
 instantiate hy4_shared_gate_up_silu_tpl<2, 128> as hy4_shared_gate_up_silu_mxfp8_64;
+
+@concept(linear)
+@pdl
+kernel[BLOCK256, 80] draft_ds41_wo_a_256(
+    global u8* weight, global u8* rows_scale, global u32* grouped, global u32* projected
+) {
+    acqbulk();
+    reg u32 grp = ctaid_y(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 lrow = ctaid_x() * 8 + wid;
+    reg u32 grow = (grp << 10) + lrow;
+    reg u64 w_row = ptr_add(weight, u32_to_u64(grow) << 12, 1);
+    reg u64 s_row = ptr_add(rows_scale, u32_to_u64(grow) << 7, 1);
+    reg u64 in_grp = ptr_add(grouped, grp * 20480, 2);
+    reg f32 dot[5];
+    unroll (r = 0..5) { dot[r] = 0.0f; }
+    for (reg u32 st = 0; st < 8; st += 1) {
+        reg u32 ch = lane + (st << 5);
+        reg u32x4 pk = ldg128_persist(ptr_add(w_row, ch, 16));
+        reg f32 fac = ue8m0_to_f32(ldg8_persist(ptr_add(s_row, ch >> 1, 1)));
+        reg f32x4 d0 = cvt_e4m3x4_f32x4(pk[0]); reg f32x4 d1 = cvt_e4m3x4_f32x4(pk[1]);
+        reg f32x4 d2 = cvt_e4m3x4_f32x4(pk[2]); reg f32x4 d3 = cvt_e4m3x4_f32x4(pk[3]);
+        unroll (r = 0..5) {
+            reg u64 ap = ptr_add(in_grp, (r << 12) + (ch << 4), 2);
+            reg u32x4 alo = ldg128_persist(ap); reg u32x4 ahi = ldg128_persist(ptr_add(ap, 1, 16));
+            fp8_e4m3_dot16_dec_acc(dot[r], fac, d0, d1, d2, d3, alo, ahi);
+        }
+    }
+    unroll (r = 0..5) {
+        reg f32 tot = warp_sum(dot[r]);
+        if (lane == 0) { stg16(ptr_add(projected, ((grp * 5 + r) << 10) + lrow, 2), f32_to_bf16(tot)); }
+    }
+    preexit();
+}
