@@ -1,4 +1,5 @@
 import copy
+import fnmatch
 import hashlib
 import json
 import os
@@ -104,6 +105,9 @@ class Expander:
                 init = _sub_expr(st[4], self.env, rename, ra) if st[4] is not None else None
                 out.append(("decl", st[1], st[2], self._ren_name(rename, st[3]), init))
             elif k == "return": out.append(("return",))
+            elif k == "break": out.append(("break",))
+            elif k == "while":
+                out.append(("while", _sub_expr(st[1], self.env, rename, ra), self.expand_stmts(st[2], rename)))
             elif k == "assign": out.append(("assign", st[1], _sub_expr(st[2], self.env, rename, ra), _sub_expr(st[3], self.env, rename, ra)))
             elif k == "expr": out.append(("expr", _sub_expr(st[1], self.env, rename, ra)))
             elif k in ("if", "if_constexpr"):
@@ -117,9 +121,10 @@ class Expander:
                 s_v, e_v = try_eval_meta(s_e, self.env), try_eval_meta(e_e, self.env)
                 if s_v is not None and e_v is not None and (self._has_macro_or_constexpr(st[4]) or self.reg_arrays):
                     had, old = var in self.env, self.env.get(var)
+                    sub_ren = dict(rename); sub_ren.pop(var, None)
                     for iv in range(int(s_v), int(e_v)):
                         self.env[var] = iv
-                        ib = self.expand_stmts(st[4], rename)
+                        ib = self.expand_stmts(st[4], sub_ren)
                         out.append(("if", ("int", 1), ib, [])) if any(x[0] == "decl" for x in ib) else out.extend(ib)
                     if had: self.env[var] = old
                     else: self.env.pop(var, None)
@@ -133,11 +138,22 @@ class Expander:
                 out.append((k, st[1], st[2], vname, _sub_expr(st[4], self.env, rename, ra), _sub_expr(st[5], self.env, sub_ren, ra), ("assign", step[1], _sub_expr(step[2], self.env, sub_ren, ra), _sub_expr(step[3], self.env, sub_ren, ra)), self.expand_stmts(st[7], sub_ren)))
         return out
 
+    def _lower_short_circuit_flag(self, cond, flag_name):
+        if cond[0] == "bin" and cond[1] == "&&":
+            return self._lower_cond_if(cond[2], self._lower_short_circuit_flag(cond[3], flag_name), [])
+        if cond[0] == "bin" and cond[1] == "||":
+            return self._lower_short_circuit_flag(cond[2], flag_name) + self._lower_cond_if(("bin", "==", ("ident", flag_name), ("int", 0)), self._lower_short_circuit_flag(cond[3], flag_name), [])
+        return [("if", cond, [("assign", "=", ("ident", flag_name), ("int", 1))], [])]
+
     def _lower_cond_if(self, cond, t_b, e_b):
         if cond[0] == "bin" and cond[1] == "&&" and not e_b:
             return self._lower_cond_if(cond[2], self._lower_cond_if(cond[3], t_b, []), [])
         if cond[0] == "bin" and cond[1] == "||" and not e_b and t_b and t_b[-1][0] == "return" and len(t_b) <= 3:
             return self._lower_cond_if(cond[2], t_b, []) + self._lower_cond_if(cond[3], t_b, [])
+        if cond[0] == "bin" and cond[1] in ("&&", "||"):
+            self.uid += 1
+            fn = f"__sc_{self.uid}"
+            return [("decl", "reg", "u32", fn, ("int", 0))] + self._lower_short_circuit_flag(cond, fn) + [("if", ("bin", "!=", ("ident", fn), ("int", 0)), t_b, e_b)]
         return [("if", cond, t_b, e_b)]
 
     def _collect_locals(self, stmts, out):
@@ -146,6 +162,7 @@ class Expander:
             if k in ("decl", "reg_array"): out.add(st[3])
             elif k == "shared": out.add(st[2])
             elif k in ("if", "if_constexpr"): self._collect_locals(st[2], out); self._collect_locals(st[3], out)
+            elif k == "while": self._collect_locals(st[2], out)
             elif k in ("unroll", "for", "pipeline_for"):
                 if k != "unroll": out.add(st[3])
                 self._collect_locals(st[4 if k == "unroll" else 7], out)
@@ -155,6 +172,7 @@ class Expander:
             k = st[0]
             if k == "if_constexpr" or (k == "expr" and st[1][0] == "call" and st[1][1] in self.macros): return True
             if k in ("if", "if_constexpr") and (self._has_macro_or_constexpr(st[2]) or self._has_macro_or_constexpr(st[3])): return True
+            if k == "while" and self._has_macro_or_constexpr(st[2]): return True
             if k in ("unroll", "for", "pipeline_for") and self._has_macro_or_constexpr(st[4 if k == "unroll" else 7]): return True
         return False
 
@@ -278,6 +296,27 @@ def _deep_merge(base, delta):
 
 def _count_leaf_fields(d):
     return sum(len(v) if k in ("fusions", "uses") else (_count_leaf_fields(v) if isinstance(v, dict) else 1) for k, v in d.items())
+
+
+def match_bundle_patterns(names, patterns):
+    inc = [p for p in patterns if not p.startswith("!")]
+    exc = [p[1:] for p in patterns if p.startswith("!")]
+    return {n for n in names if any(fnmatch.fnmatchcase(n, p) for p in inc) and not any(fnmatch.fnmatchcase(n, p) for p in exc)}
+
+
+def select_primitive_kernels(unit, prim_refs, avail):
+    picked = set()
+    for ref in prim_refs:
+        pname, pver = ref.split("@", 1) if "@" in ref else (ref, "latest")
+        _, obj = resolve_version(unit["primitives"], pname, pver, kind="primitive")
+        spec = obj["spec"]
+        if isinstance(spec.get("bundle_select"), list):
+            picked |= match_bundle_patterns(avail, spec["bundle_select"])
+        for vs in spec.get("variants", {}).values():
+            if not isinstance(vs, dict): continue
+            if isinstance(vs.get("kernel"), str) and vs["kernel"] in avail: picked.add(vs["kernel"])
+            if isinstance(vs.get("kernels"), list): picked.update(k for k in vs["kernels"] if isinstance(k, str) and k in avail)
+    return picked
 
 
 def resolve_models(unit, model_names=None):

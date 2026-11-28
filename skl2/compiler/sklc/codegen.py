@@ -13,27 +13,33 @@ TYPE_REGS = {"u8": 1, "u16": 1, "u32": 1, "i32": 1, "f32": 1, "u64": 2, "u32x2":
 TYPE_ALIGN = {"u8": 1, "u16": 1, "u32": 1, "i32": 1, "f32": 1, "u64": 2, "u32x2": 2, "f32x2": 2, "u32x4": 4, "f32x4": 4, "u32x8": 4}
 PARAM_SPEC = {"u8": ("u8", 1, 1), "u16": ("u16", 2, 2), "u32": ("u32", 4, 4), "i32": ("i32", 4, 4), "f32": ("f32", 4, 4), "u64": ("u64", 8, 8)}
 LOAD_CALLS = {
-    "ldg256_stream": ("u32x8", "256_ef"), "ldg256_persist": ("u32x8", "256_el"), "ldg256_default": ("u32x8", "256_def"),
-    "ldg128_stream": ("u32x4", "128_ef"), "ldg128_persist": ("u32x4", "128_const"),
+    "ldg256_stream": ("u32x8", "256_ef"), "ldg256_persist": ("u32x8", "256_el"), "ldg256_default": ("u32x8", "256_def"), "ldg256_sys": ("u32x8", "256_sys"),
+    "ldg128_stream": ("u32x4", "128_ef"), "ldg128_persist": ("u32x4", "128_const"), "ldg128_sys": ("u32x4", "128_sys"),
     "ldg64_stream": ("u32x2", "64_ef"), "ldg64_persist": ("u32x2", "64_const"),
-    "ldg32_stream": ("u32", "32_ef"), "ldg32_persist": ("u32", "32_const"),
-    "ldg16_stream": ("u32", "16_ef"), "ldg16_persist": ("u32", "16_const"),
-    "ldg8_stream": ("u32", "8_ef"), "ldg8_persist": ("u32", "8_const"),
+    "ldg64_u64": ("u64", "64_ef"), "ldg64_sys": ("u64", "64_sys"), "ldg64_gpu": ("u64", "64_gpu"),
+    "ldg64_acq_sys": ("u64", "64_acq_sys"), "ldg64_acq_gpu": ("u64", "64_acq_gpu"),
+    "ldg32_stream": ("u32", "32_ef"), "ldg32_persist": ("u32", "32_const"), "ldg32_sys": ("u32", "32_sys"), "ldg32_acq_sys": ("u32", "32_acq_sys"),
+    "ldg16_stream": ("u32", "16_ef"), "ldg16_persist": ("u32", "16_const"), "ldg16_sys": ("u32", "16_sys"),
+    "ldg8_stream": ("u32", "8_ef"), "ldg8_persist": ("u32", "8_const"), "ldg8_sys": ("u32", "8_sys"),
 }
 LDG_SPEC = {
-    "128_ef": (isa.LDG_W_128, isa.CACHE_EF), "128_const": (isa.LDG_W_128, isa.CACHE_CONSTANT),
+    "128_ef": (isa.LDG_W_128, isa.CACHE_EF), "128_const": (isa.LDG_W_128, isa.CACHE_CONSTANT), "128_sys": (isa.LDG_W_128, isa.CACHE_STRONG_SYS),
     "64_ef": (isa.LDG_W_64, isa.CACHE_EF), "64_const": (isa.LDG_W_64, isa.CACHE_CONSTANT),
+    "64_sys": (isa.LDG_W_64, isa.CACHE_STRONG_SYS), "64_gpu": (isa.LDG_W_64, isa.CACHE_STRONG_GPU),
+    "64_acq_sys": (isa.LDG_W_64, isa.CACHE_STRONG_SYS), "64_acq_gpu": (isa.LDG_W_64, isa.CACHE_STRONG_GPU),
     "32_ef": (isa.LDG_W_32, isa.CACHE_EF), "32_const": (isa.LDG_W_32, isa.CACHE_CONSTANT),
-    "16_ef": (isa.LDG_W_U16, isa.CACHE_EF), "16_const": (isa.LDG_W_U16, isa.CACHE_CONSTANT),
-    "8_ef": (isa.LDG_W_U8, isa.CACHE_EF), "8_const": (isa.LDG_W_U8, isa.CACHE_CONSTANT),
+    "32_sys": (isa.LDG_W_32, isa.CACHE_STRONG_SYS), "32_acq_sys": (isa.LDG_W_32, isa.CACHE_STRONG_SYS),
+    "16_ef": (isa.LDG_W_U16, isa.CACHE_EF), "16_const": (isa.LDG_W_U16, isa.CACHE_CONSTANT), "16_sys": (isa.LDG_W_U16, isa.CACHE_STRONG_SYS),
+    "8_ef": (isa.LDG_W_U8, isa.CACHE_EF), "8_const": (isa.LDG_W_U8, isa.CACHE_CONSTANT), "8_sys": (isa.LDG_W_U8, isa.CACHE_STRONG_SYS),
 }
 STG_SPEC = {
     "stg128": (isa.STG_W_128, isa.STG_CACHE_DEFAULT), "stg128_stream": (isa.STG_W_128, isa.STG_CACHE_EF), "stg128_sys": (isa.STG_W_128, isa.STG_CACHE_STRONG_SYS),
-    "stg64": (isa.STG_W_64, isa.STG_CACHE_DEFAULT), "stg32": (isa.STG_W_32, isa.STG_CACHE_DEFAULT),
-    "stg32_stream": (isa.STG_W_32, isa.STG_CACHE_EF), "stg32_sys": (isa.STG_W_32, isa.STG_CACHE_STRONG_SYS),
-    "stg16": (isa.STG_W_U16, isa.STG_CACHE_DEFAULT), "stg8": (isa.STG_W_U8, isa.STG_CACHE_DEFAULT),
+    "stg64": (isa.STG_W_64, isa.STG_CACHE_DEFAULT), "stg64_sys": (isa.STG_W_64, isa.STG_CACHE_STRONG_SYS), "stg64_gpu": (isa.STG_W_64, isa.STG_CACHE_STRONG_GPU),
+    "stg32": (isa.STG_W_32, isa.STG_CACHE_DEFAULT), "stg32_stream": (isa.STG_W_32, isa.STG_CACHE_EF), "stg32_sys": (isa.STG_W_32, isa.STG_CACHE_STRONG_SYS),
+    "stg16": (isa.STG_W_U16, isa.STG_CACHE_DEFAULT), "stg16_sys": (isa.STG_W_U16, isa.STG_CACHE_STRONG_SYS),
+    "stg8": (isa.STG_W_U8, isa.STG_CACHE_DEFAULT), "stg8_sys": (isa.STG_W_U8, isa.STG_CACHE_STRONG_SYS),
 }
-STORE_CALLS = set(STG_SPEC) | {"stg256", "sts32", "sts128", "dyn_sts32", "dyn_sts128"}
+STORE_CALLS = set(STG_SPEC) | {"stg256", "stg256_sys", "sts32", "sts64", "sts128", "dyn_sts32", "dyn_sts128"}
 SR_CALLS = ("ctaid_x", "ctaid_y", "ctaid_z", "tid_x", "lane_id", "ntid_x", "ntid_y", "grid_x", "grid_y", "warp_id")
 SR_S2R = {"ctaid_x": isa.SR_CTAID_X, "ctaid_y": isa.SR_CTAID_Y, "ctaid_z": isa.SR_CTAID_Z, "tid_x": isa.SR_TID_X, "lane_id": isa.SR_LANEID}
 SR_LDC = {"ntid_x": isa.C0_NTID_X, "ntid_y": isa.C0_NTID_Y, "grid_x": isa.C0_NCTAID_X, "grid_y": isa.C0_NCTAID_Y}
@@ -120,7 +126,7 @@ class KernelCompiler:
         self.has_preexit = False
         self.ur_desc = 4
         self.cached_sr, self.param_offsets, self.param_meta, self.param_loaded = {}, {}, [], {}
-        self.temp_stack, self.recent_mem_addr, self.assigned_vars = [], set(), set()
+        self.temp_stack, self.recent_mem_addr, self.assigned_vars, self.loop_end_stack = [], set(), set(), []
         off = 0
         for p in kdef["params"]:
             if p["type"] == "blob":
@@ -354,16 +360,22 @@ class KernelCompiler:
             cval = try_eval_const(cond, self.consts)
             if cval is not None:
                 self.push_scope()
-                self.compile_stmts(then_body if cval else else_body)
+                self.compile_scoped_stmts(then_body if cval else else_body)
                 self.pop_scope()
             else:
                 self.compile_runtime_if(cond, then_body, else_body)
         elif kind in ("for", "pipeline_for"):
             self.compile_for(st, pipelined=(kind == "pipeline_for"))
+        elif kind == "while":
+            self.compile_while(st[1], st[2])
+        elif kind == "break":
+            self.emit(Op(lambda delta, wr, rd, wait, stall: isa.encode_bra(delta, stall=stall, wait=wait), is_branch=True, target_label=self.loop_end_stack[-1]))
         else:
             raise ValueError(f"unsupported stmt: {kind}")
 
     def _begin_bssy(self):
+        if self.bssy_depth >= 16:
+            return None, None
         lbl, bar = self.new_label("RECONV"), self.bssy_depth
         self.bssy_depth += 1
         self.emit(Op(lambda delta, wr, rd, wait, stall, b=bar: isa.encode_bssy(delta, bar=b, stall=stall, wait=wait), is_branch=True, target_label=lbl))
@@ -371,19 +383,24 @@ class KernelCompiler:
 
     def _end_bssy(self, lbl_end, bar, lbl_reconv):
         self.emit_label(lbl_end)
-        self.emit(Op(lambda wr, rd, wait, stall, b=bar: isa.encode_bsync(bar=b, stall=stall, wait=wait), is_bar=True))
-        self.emit_label(lbl_reconv); self.bssy_depth -= 1
+        if bar is not None:
+            self.emit(Op(lambda wr, rd, wait, stall, b=bar: isa.encode_bsync(bar=b, stall=stall, wait=wait), is_bar=True))
+            self.emit_label(lbl_reconv); self.bssy_depth -= 1
 
     def _expr_has_load(self, e):
         if isinstance(e, list): return any(self._expr_has_load(x) for x in e)
         if not isinstance(e, tuple): return False
-        if e[0] == "call" and (e[1] in LOAD_CALLS or e[1] in ("lds32", "lds128", "dyn_lds32", "dyn_lds128", "atomg_add_u32", "atomg_exch_u32")): return True
+        if e[0] == "call" and (e[1] in LOAD_CALLS or e[1] in ("lds32", "lds64", "lds128", "dyn_lds32", "dyn_lds128", "atomg_add_u32", "atomg_exch_u32", "atomg_add_u64", "atomg_max_u64", "atomg_cas_u64")): return True
         return any(self._expr_has_load(x) for x in e[1:])
 
     def compile_runtime_if(self, cond, then_body, else_body):
         if len(then_body) == 1 and then_body[0][0] == "return" and not else_body:
             self.push_temps(); pred = self.eval_cond(cond, pred=0)
             self.emit(Op(lambda wr, rd, wait, stall, p=pred: isa.encode_exit(pred=p, neg=False, stall=stall, wait=wait), preads=(pred,), is_exit=True))
+            self.pop_temps(); return
+        if len(then_body) == 1 and then_body[0][0] == "break" and not else_body:
+            self.push_temps(); pred = self.eval_cond(cond, pred=0)
+            self.emit(Op(lambda delta, wr, rd, wait, stall, p=pred: isa.encode_bra(delta, pred=p, neg=False, stall=stall, wait=wait), preads=(pred,), is_branch=True, target_label=self.loop_end_stack[-1]))
             self.pop_temps(); return
         if not else_body and len(then_body) <= 8 and all(st[0] == "expr" and st[1][0] == "call" and st[1][1] in STORE_CALLS and not self._expr_has_load(st[1]) for st in then_body):
             self.push_temps(); pred = self.eval_cond(cond, pred=0); self.pop_temps()
@@ -394,10 +411,10 @@ class KernelCompiler:
         conv_bar, lbl_reconv = self._begin_bssy()
         self.push_temps(); pred = self.eval_cond(cond, pred=0)
         self.emit(Op(lambda delta, wr, rd, wait, stall, p=pred: isa.encode_bra(delta, pred=p, neg=True, stall=stall, wait=wait), preads=(pred,), is_branch=True, target_label=lbl_else if else_body else lbl_end))
-        self.pop_temps(); self.push_scope(); self.compile_stmts(then_body); self.pop_scope()
+        self.pop_temps(); self.push_scope(); self.compile_scoped_stmts(then_body); self.pop_scope()
         if else_body:
             self.emit(Op(lambda delta, wr, rd, wait, stall: isa.encode_bra(delta, stall=stall, wait=wait), is_branch=True, target_label=lbl_end))
-            self.emit_label(lbl_else); self.push_scope(); self.compile_stmts(else_body); self.pop_scope()
+            self.emit_label(lbl_else); self.push_scope(); self.compile_scoped_stmts(else_body); self.pop_scope()
         self._end_bssy(lbl_end, conv_bar, lbl_reconv)
 
     def _split_smem_idx(self, idx_e, elem_bytes):
@@ -409,21 +426,23 @@ class KernelCompiler:
             if lc is not None: b, o = self._split_smem_idx(idx_e[3], elem_bytes); return b, o + int(lc) * elem_bytes
         return idx_e, 0
 
-    def _emit_smem_store(self, base_off, elem_bytes, idx_e, val_e, pred=isa.PT, is_128=False):
+    def _emit_smem_store(self, base_off, elem_bytes, idx_e, val_e, pred=isa.PT, is_128=False, is_64=False):
         base_e, c_off = self._split_smem_idx(idx_e, elem_bytes)
         val, off = self.eval_expr(val_e), base_off + c_off
+        if is_64 and len(val.regs) == 1: val = self._as_u64(val)
         if base_e is None:
-            self.emit(Op(lambda wr, rd, wait, stall, rv=val.r0, o=off, p=pred, w=is_128: isa.encode_sts(isa.RZ, rv, offset=o, pred=p, neg=False, w128=w, rd_bar=rd, stall=stall, wait=wait), reads=val.regs, preads=(pred,), mem_addr_reads=val.regs, is_store=True))
+            self.emit(Op(lambda wr, rd, wait, stall, rv=val.r0, o=off, p=pred, w=is_128, w6=is_64: isa.encode_sts(isa.RZ, rv, offset=o, pred=p, neg=False, w128=w, w64=w6, rd_bar=rd, stall=stall, wait=wait), reads=val.regs, preads=(pred,), mem_addr_reads=val.regs, is_store=True))
         else:
             idx_v = self.eval_expr(base_e)
             if elem_bytes == 1: raddr = idx_v
             else:
                 raddr = self.alloc_val("u32", temp=True)
                 self.emit(Op(lambda wr, rd, wait, stall, d=raddr.r0, a=idx_v.r0, eb=elem_bytes: isa.encode_imad_i(d, a, eb, stall=stall, wait=wait), reads=(idx_v.r0,), writes=(raddr.r0,)))
-            self.emit(Op(lambda wr, rd, wait, stall, ra=raddr.r0, rv=val.r0, o=off, p=pred, w=is_128: isa.encode_sts(ra, rv, offset=o, pred=p, neg=False, w128=w, rd_bar=rd, stall=stall, wait=wait), reads=(raddr.r0, *val.regs), preads=(pred,), mem_addr_reads=(raddr.r0, *val.regs), is_store=True))
+            self.emit(Op(lambda wr, rd, wait, stall, ra=raddr.r0, rv=val.r0, o=off, p=pred, w=is_128, w6=is_64: isa.encode_sts(ra, rv, offset=o, pred=p, neg=False, w128=w, w64=w6, rd_bar=rd, stall=stall, wait=wait), reads=(raddr.r0, *val.regs), preads=(pred,), mem_addr_reads=(raddr.r0, *val.regs), is_store=True))
 
-    def _emit_smem_load(self, base_off, elem_bytes, idx_e, dst, is_128=False):
-        enc, (base_e, c_off) = (isa.encode_lds128 if is_128 else isa.encode_lds), self._split_smem_idx(idx_e, elem_bytes)
+    def _emit_smem_load(self, base_off, elem_bytes, idx_e, dst, is_128=False, is_64=False):
+        enc = isa.encode_lds128 if is_128 else (isa.encode_lds64 if is_64 else isa.encode_lds)
+        base_e, c_off = self._split_smem_idx(idx_e, elem_bytes)
         off = base_off + c_off
         if base_e is None:
             self.emit(Op(lambda wr, rd, wait, stall, r=dst.r0, o=off, fn=enc: fn(r, isa.RZ, offset=o, wr=wr, rd_bar=rd, stall=stall, wait=wait), writes=dst.regs, var_lat=True))
@@ -440,22 +459,24 @@ class KernelCompiler:
         if name in ("dyn_sts32", "dyn_sts128"):
             self._emit_smem_store((self.smem_bytes + 15) & ~15, 4, args[0], args[1], pred=pred, is_128=(name == "dyn_sts128"))
             return
-        if name in ("sts32", "sts128"):
+        if name in ("sts32", "sts64", "sts128"):
             base_off, _, elem_bytes, _ = self.smem[args[0][1]]
-            self._emit_smem_store(base_off, elem_bytes, args[1], args[2], pred=pred, is_128=(name == "sts128"))
+            self._emit_smem_store(base_off, elem_bytes, args[1], args[2], pred=pred, is_128=(name == "sts128"), is_64=(name == "sts64"))
             return
         ur = self.ur_desc
-        if name == "stg256":
+        if name in ("stg256", "stg256_sys"):
             ptr, val = self.eval_expr(args[0]), self.eval_expr(args[1])
             addr_reads = (ptr.regs[0], ptr.regs[1])
             self.recent_mem_addr = set(addr_reads)
-            self.emit(Op(lambda wr, rd, wait, stall, pa=ptr.regs[0], vlo=val.regs[0], vhi=val.regs[4], u=ur, p=pred: isa.encode_stg256(pa, vlo, vhi, u, pred=p, neg=False, rd=rd, stall=stall, wait=wait), reads=addr_reads + val.regs, preads=(pred,), mem_addr_reads=addr_reads + val.regs, ureads=(ur, ur + 1), is_store=True))
+            ss = name == "stg256_sys"
+            self.emit(Op(lambda wr, rd, wait, stall, pa=ptr.regs[0], vlo=val.regs[0], vhi=val.regs[4], u=ur, p=pred, s=ss: isa.encode_stg256(pa, vlo, vhi, u, strong_sys=s, pred=p, neg=False, rd=rd, stall=stall, wait=wait), reads=addr_reads + val.regs, preads=(pred,), mem_addr_reads=addr_reads + val.regs, ureads=(ur, ur + 1), is_store=True))
             return
         ptr, off = self.eval_addr_offset(args[0])
+        wbits, cbits = STG_SPEC[name]
         val = self.eval_expr(args[1])
+        if wbits == isa.STG_W_64 and len(val.regs) == 1: val = self._as_u64(val)
         addr_reads = (ptr.regs[0], ptr.regs[1])
         self.recent_mem_addr = set(addr_reads)
-        wbits, cbits = STG_SPEC[name]
         self.emit(Op(lambda wr, rd, wait, stall, pa=ptr.regs[0], rv=val.regs[0], u=ur, wb=wbits, cb=cbits, o=off, p=pred: isa.encode_stg(pa, rv, u, width_bits=wb, cache=cb, offset=o, pred=p, neg=False, rd=rd, stall=stall, wait=wait), reads=addr_reads + val.regs, preads=(pred,), mem_addr_reads=addr_reads + val.regs, ureads=(ur, ur + 1), is_store=True))
 
     def can_pipeline_loop(self, var, cond, step, body):
@@ -485,9 +506,11 @@ class KernelCompiler:
         self.emit(Op(lambda delta, wr, rd, wait, stall, p=pred: isa.encode_bra(delta, pred=p, neg=True, stall=stall, wait=wait), preads=(pred,), is_branch=True, target_label=lbl_end))
         self.pop_temps()
         self.emit_label(lbl_head)
+        self.loop_end_stack.append(lbl_end)
         self.push_scope()
         self.compile_scoped_stmts(body)
         self.pop_scope()
+        self.loop_end_stack.pop()
         self.push_temps()
         self.compile_stmt(step_st)
         pred2 = self.eval_cond(cond_e, pred=0)
@@ -495,6 +518,33 @@ class KernelCompiler:
         self.pop_temps()
         self._end_bssy(lbl_end, conv_bar, lbl_reconv)
         self.pop_scope()
+
+    def compile_while(self, cond_e, body):
+        lbl_head, lbl_end = self.new_label("WLOOP"), self.new_label("WEND")
+        conv_bar, lbl_reconv = self._begin_bssy()
+        cv = try_eval_const(cond_e, self.consts)
+        if cv is None:
+            self.push_temps()
+            pred = self.eval_cond(cond_e, pred=0)
+            self.emit(Op(lambda delta, wr, rd, wait, stall, p=pred: isa.encode_bra(delta, pred=p, neg=True, stall=stall, wait=wait), preads=(pred,), is_branch=True, target_label=lbl_end))
+            self.pop_temps()
+        elif not cv:
+            self._end_bssy(lbl_end, conv_bar, lbl_reconv)
+            return
+        self.emit_label(lbl_head)
+        self.loop_end_stack.append(lbl_end)
+        self.push_scope()
+        self.compile_scoped_stmts(body)
+        self.pop_scope()
+        self.loop_end_stack.pop()
+        if cv is not None:
+            self.emit(Op(lambda delta, wr, rd, wait, stall: isa.encode_bra(delta, stall=stall, wait=wait), is_branch=True, target_label=lbl_head))
+        else:
+            self.push_temps()
+            pred2 = self.eval_cond(cond_e, pred=0)
+            self.emit(Op(lambda delta, wr, rd, wait, stall, p=pred2: isa.encode_bra(delta, pred=p, neg=False, stall=stall, wait=wait), preads=(pred2,), is_branch=True, target_label=lbl_head))
+            self.pop_temps()
+        self._end_bssy(lbl_end, conv_bar, lbl_reconv)
 
     def compile_pipelined_for(self, vtype, var, init_e, cond_e, step_st, body):
         load_stmts = []
@@ -591,9 +641,77 @@ class KernelCompiler:
             return Val("f32" if base.vtype.startswith("f32") else "u32", (base.regs[idx],))
         raise ValueError(f"invalid lvalue: {expr}")
 
+    def _as_u64(self, v):
+        if v.vtype == "u64" or len(v.regs) == 2: return v
+        d = self.alloc_val("u64", temp=True)
+        self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[0], s=v.r0: isa.encode_mov_r(r, s, stall=stall, wait=wait), reads=(v.r0,), writes=(d.regs[0],)))
+        self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1]: isa.encode_mov_i(r, 0, stall=stall, wait=wait), writes=(d.regs[1],)))
+        return d
+
+    def _const_u64(self, val):
+        d = self.alloc_val("u64", temp=True)
+        self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[0], im=int(val) & 0xFFFFFFFF: isa.encode_mov_i(r, im, stall=stall, wait=wait), writes=(d.regs[0],)))
+        self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1], im=(int(val) >> 32) & 0xFFFFFFFF: isa.encode_mov_i(r, im, stall=stall, wait=wait), writes=(d.regs[1],)))
+        return d
+
+    def _emit_cmp_u64(self, lv64, rhs_expr, rc, op_str, pred, rhs_v=None):
+        cmp_op = CMP_MAP[op_str]
+        alo, ahi = lv64.regs[0], lv64.regs[1]
+        if op_str in ("==", "!="):
+            t = self.alloc_val("u32", temp=True)
+            if rc is not None:
+                blo, bhi = int(rc) & 0xFFFFFFFF, (int(rc) >> 32) & 0xFFFFFFFF
+                if blo == 0 and bhi == 0:
+                    self.emit(Op(lambda wr, rd, wait, stall, r=t.r0, a=alo, b=ahi: isa.encode_lop3_r(r, a, b, lut=0xFC, stall=stall, wait=wait), reads=(alo, ahi), writes=(t.r0,)))
+                else:
+                    t0, t1 = self.alloc_val("u32", temp=True), self.alloc_val("u32", temp=True)
+                    if blo == 0:
+                        self.emit(Op(lambda wr, rd, wait, stall, r=t0.r0, s=alo: isa.encode_mov_r(r, s, stall=stall, wait=wait), reads=(alo,), writes=(t0.r0,)))
+                    else:
+                        self.emit(Op(lambda wr, rd, wait, stall, r=t0.r0, a=alo, im=blo: isa.encode_lop3_i(r, a, im, lut=0x3C, stall=stall, wait=wait), reads=(alo,), writes=(t0.r0,)))
+                    if bhi == 0:
+                        self.emit(Op(lambda wr, rd, wait, stall, r=t1.r0, s=ahi: isa.encode_mov_r(r, s, stall=stall, wait=wait), reads=(ahi,), writes=(t1.r0,)))
+                    else:
+                        self.emit(Op(lambda wr, rd, wait, stall, r=t1.r0, a=ahi, im=bhi: isa.encode_lop3_i(r, a, im, lut=0x3C, stall=stall, wait=wait), reads=(ahi,), writes=(t1.r0,)))
+                    self.emit(Op(lambda wr, rd, wait, stall, r=t.r0, a=t0.r0, b=t1.r0: isa.encode_lop3_r(r, a, b, lut=0xFC, stall=stall, wait=wait), reads=(t0.r0, t1.r0), writes=(t.r0,)))
+            else:
+                rv64 = self._as_u64(rhs_v if rhs_v is not None else self.eval_expr(rhs_expr))
+                t0, t1 = self.alloc_val("u32", temp=True), self.alloc_val("u32", temp=True)
+                self.emit(Op(lambda wr, rd, wait, stall, r=t0.r0, a=alo, b=rv64.regs[0]: isa.encode_lop3_r(r, a, b, lut=0x3C, stall=stall, wait=wait), reads=(alo, rv64.regs[0]), writes=(t0.r0,)))
+                self.emit(Op(lambda wr, rd, wait, stall, r=t1.r0, a=ahi, b=rv64.regs[1]: isa.encode_lop3_r(r, a, b, lut=0x3C, stall=stall, wait=wait), reads=(ahi, rv64.regs[1]), writes=(t1.r0,)))
+                self.emit(Op(lambda wr, rd, wait, stall, r=t.r0, a=t0.r0, b=t1.r0: isa.encode_lop3_r(r, a, b, lut=0xFC, stall=stall, wait=wait), reads=(t0.r0, t1.r0), writes=(t.r0,)))
+            self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=t.r0, c=cmp_op: isa.encode_isetp_i(p, a, 0, cmp_op=c, unsigned=True, stall=stall, wait=wait), reads=(t.r0,), pwrites=(pred,), fixed_lat=13))
+            return pred
+        strict_op = isa.CMP_LT if op_str in ("<", "<=") else isa.CMP_GT
+        one, r_lo, r_eq, r_st = (self.alloc_val("u32", temp=True) for _ in range(4))
+        self.emit(Op(lambda wr, rd, wait, stall, r=one.r0: isa.encode_mov_i(r, 1, stall=stall, wait=wait), writes=(one.r0,)))
+        if rc is not None:
+            blo, bhi = int(rc) & 0xFFFFFFFF, (int(rc) >> 32) & 0xFFFFFFFF
+            self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=alo, im=blo, c=cmp_op: isa.encode_isetp_i(p, a, im, cmp_op=c, unsigned=True, stall=stall, wait=wait), reads=(alo,), pwrites=(pred,), fixed_lat=13))
+            self.emit(Op(lambda wr, rd, wait, stall, r=r_lo.r0, a=one.r0, p=pred: isa.encode_sel_i(r, a, 0, p, stall=stall, wait=wait), reads=(one.r0,), preads=(pred,), writes=(r_lo.r0,)))
+            self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=ahi, im=bhi: isa.encode_isetp_i(p, a, im, cmp_op=isa.CMP_EQ, unsigned=True, stall=stall, wait=wait), reads=(ahi,), pwrites=(pred,), fixed_lat=13))
+            self.emit(Op(lambda wr, rd, wait, stall, r=r_eq.r0, a=one.r0, p=pred: isa.encode_sel_i(r, a, 0, p, stall=stall, wait=wait), reads=(one.r0,), preads=(pred,), writes=(r_eq.r0,)))
+            self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=ahi, im=bhi, c=strict_op: isa.encode_isetp_i(p, a, im, cmp_op=c, unsigned=True, stall=stall, wait=wait), reads=(ahi,), pwrites=(pred,), fixed_lat=13))
+            self.emit(Op(lambda wr, rd, wait, stall, r=r_st.r0, a=one.r0, p=pred: isa.encode_sel_i(r, a, 0, p, stall=stall, wait=wait), reads=(one.r0,), preads=(pred,), writes=(r_st.r0,)))
+        else:
+            rv64 = self._as_u64(rhs_v if rhs_v is not None else self.eval_expr(rhs_expr))
+            blo, bhi = rv64.regs[0], rv64.regs[1]
+            self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=alo, b=blo, c=cmp_op: isa.encode_isetp_r(p, a, b, cmp_op=c, unsigned=True, stall=stall, wait=wait), reads=(alo, blo), pwrites=(pred,), fixed_lat=13))
+            self.emit(Op(lambda wr, rd, wait, stall, r=r_lo.r0, a=one.r0, p=pred: isa.encode_sel_i(r, a, 0, p, stall=stall, wait=wait), reads=(one.r0,), preads=(pred,), writes=(r_lo.r0,)))
+            self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=ahi, b=bhi: isa.encode_isetp_r(p, a, b, cmp_op=isa.CMP_EQ, unsigned=True, stall=stall, wait=wait), reads=(ahi, bhi), pwrites=(pred,), fixed_lat=13))
+            self.emit(Op(lambda wr, rd, wait, stall, r=r_eq.r0, a=one.r0, p=pred: isa.encode_sel_i(r, a, 0, p, stall=stall, wait=wait), reads=(one.r0,), preads=(pred,), writes=(r_eq.r0,)))
+            self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=ahi, b=bhi, c=strict_op: isa.encode_isetp_r(p, a, b, cmp_op=c, unsigned=True, stall=stall, wait=wait), reads=(ahi, bhi), pwrites=(pred,), fixed_lat=13))
+            self.emit(Op(lambda wr, rd, wait, stall, r=r_st.r0, a=one.r0, p=pred: isa.encode_sel_i(r, a, 0, p, stall=stall, wait=wait), reads=(one.r0,), preads=(pred,), writes=(r_st.r0,)))
+        self.emit(Op(lambda wr, rd, wait, stall, r=r_st.r0, a=r_st.r0, b=r_eq.r0, c=r_lo.r0: isa.encode_lop3_r(r, a, b, rc=c, lut=0xF8, stall=stall, wait=wait), reads=(r_st.r0, r_eq.r0, r_lo.r0), writes=(r_st.r0,)))
+        self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=r_st.r0: isa.encode_isetp_i(p, a, 0, cmp_op=isa.CMP_NE, unsigned=True, stall=stall, wait=wait), reads=(r_st.r0,), pwrites=(pred,), fixed_lat=13))
+        return pred
+
     def eval_cmp_val(self, lhs_v, rhs_expr, op_str, pred=0):
         cmp_op, is_float, is_signed = CMP_MAP[op_str], lhs_v.vtype == "f32", lhs_v.vtype == "i32"
         rc = try_eval_const(rhs_expr, self.consts)
+        rc64 = isinstance(rc, int) and (rc > 0xFFFFFFFF or rc < -0x80000000)
+        if lhs_v.vtype == "u64" or rc64:
+            return self._emit_cmp_u64(self._as_u64(lhs_v), rhs_expr, rc, op_str, pred)
         if rc is not None:
             if is_float:
                 self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=lhs_v.r0, f=float(rc), c=cmp_op: isa.encode_fsetp_i(p, a, f, cmp_op=c, stall=stall, wait=wait), reads=(lhs_v.r0,), pwrites=(pred,), fixed_lat=13))
@@ -601,6 +719,8 @@ class KernelCompiler:
                 self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=lhs_v.r0, im=int(rc) & 0xFFFFFFFF, c=cmp_op, u=not is_signed: isa.encode_isetp_i(p, a, im, cmp_op=c, unsigned=u, stall=stall, wait=wait), reads=(lhs_v.r0,), pwrites=(pred,), fixed_lat=13))
             return pred
         rhs_v = self.eval_expr(rhs_expr)
+        if rhs_v.vtype == "u64":
+            return self._emit_cmp_u64(self._as_u64(lhs_v), rhs_expr, None, op_str, pred, rhs_v=rhs_v)
         if is_float or rhs_v.vtype == "f32":
             self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=lhs_v.r0, b=rhs_v.r0, c=cmp_op: isa.encode_fsetp_r(p, a, b, cmp_op=c, stall=stall, wait=wait), reads=(lhs_v.r0, rhs_v.r0), pwrites=(pred,), fixed_lat=13))
         else:
@@ -611,6 +731,11 @@ class KernelCompiler:
         if expr[0] == "bin" and expr[1] in CMP_MAP:
             return self.eval_cmp_val(self.eval_expr(expr[2]), expr[3], expr[1], pred=pred)
         v = self.eval_expr(expr)
+        if v.vtype == "u64":
+            tmp = self.alloc_val("u32", temp=True)
+            self.emit(Op(lambda wr, rd, wait, stall, r=tmp.r0, a=v.regs[0], b=v.regs[1]: isa.encode_lop3_r(r, a, b, lut=0xFC, stall=stall, wait=wait), reads=v.regs, writes=(tmp.r0,)))
+            self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=tmp.r0: isa.encode_isetp_i(p, a, 0, cmp_op=isa.CMP_NE, unsigned=True, stall=stall, wait=wait), reads=(tmp.r0,), pwrites=(pred,), fixed_lat=13))
+            return pred
         self.emit(Op(lambda wr, rd, wait, stall, p=pred, a=v.r0: isa.encode_isetp_i(p, a, 0, cmp_op=isa.CMP_NE, unsigned=True, stall=stall, wait=wait), reads=(v.r0,), pwrites=(pred,), fixed_lat=13))
         return pred
 
@@ -660,7 +785,7 @@ class KernelCompiler:
             ptr = self.eval_expr(args[0])
             addr_reads = (ptr.regs[0], ptr.regs[1])
             self.recent_mem_addr = set(addr_reads)
-            pol = {"256_ef": "ef", "256_el": "el", "256_def": "default"}[mode]
+            pol = {"256_ef": "ef", "256_el": "el", "256_def": "default", "256_sys": "strong_sys"}[mode]
             self.emit(Op(lambda wr, rd, wait, stall, rlo=dst.regs[0], rhi=dst.regs[4], pa=ptr.regs[0], u=ur, p=pol: isa.encode_ldg256(rlo, rhi, pa, u, policy=p, wr=wr, rd_bar=rd, stall=stall, wait=wait), reads=addr_reads, mem_addr_reads=addr_reads, ureads=(ur, ur + 1), writes=dst.regs, var_lat=True, forced_wr=forced_wr, batch_id=batch_id))
             return
         ptr, off = self.eval_addr_offset(args[0])
@@ -668,6 +793,8 @@ class KernelCompiler:
         self.recent_mem_addr = set(addr_reads)
         wbits, cbits = LDG_SPEC[mode]
         self.emit(Op(lambda wr, rd, wait, stall, r=dst.regs[0], pa=ptr.regs[0], u=ur, wb=wbits, cb=cbits, o=off: isa.encode_ldg(r, pa, u, width_bits=wb, cache=cb, offset=o, wr=wr, rd_bar=rd, stall=stall, wait=wait), reads=addr_reads, mem_addr_reads=addr_reads, ureads=(ur, ur + 1), writes=dst.regs, var_lat=True, forced_wr=forced_wr, batch_id=batch_id))
+        if "_acq_" in mode:
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_cctl_ivall(stall=max(stall, 6), wait=wait), is_bar=True))
 
     def eval_expr(self, expr, hint_dst=None):
         cval = try_eval_const(expr, self.consts)
@@ -676,10 +803,12 @@ class KernelCompiler:
                 d = self.dst_for("f32", hint_dst)
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, im=isa.f32_bits(cval): isa.encode_mov_i(r, im, stall=stall, wait=wait), writes=(d.r0,)))
                 return d
-            d = hint_dst if (hint_dst is not None and hint_dst.vtype == "u64") else self.dst_for("u32", hint_dst, non_f32=True)
-            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, im=int(cval) & 0xFFFFFFFF: isa.encode_mov_i(r, im, stall=stall, wait=wait), writes=(d.r0,)))
+            iv = int(cval)
+            need64 = (hint_dst is not None and hint_dst.vtype == "u64") or iv > 0xFFFFFFFF or iv < -0x80000000
+            d = self.dst_for("u64", hint_dst) if need64 else self.dst_for("u32", hint_dst, non_f32=True)
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, im=iv & 0xFFFFFFFF: isa.encode_mov_i(r, im, stall=stall, wait=wait), writes=(d.r0,)))
             if len(d.regs) == 2:
-                self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1], im=(int(cval) >> 32) & 0xFFFFFFFF: isa.encode_mov_i(r, im, stall=stall, wait=wait), writes=(d.regs[1],)))
+                self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1], im=(iv >> 32) & 0xFFFFFFFF: isa.encode_mov_i(r, im, stall=stall, wait=wait), writes=(d.regs[1],)))
             return d
         kind = expr[0]
         if kind == "ident":
@@ -696,12 +825,19 @@ class KernelCompiler:
             cv = try_eval_const(cond, self.consts)
             if cv is not None: return self.eval_expr(t_e if cv else f_e, hint_dst=hint_dst)
             tv, fc = self.eval_expr(t_e), try_eval_const(f_e, self.consts)
-            d = self.dst_for(tv.vtype, hint_dst)
-            if fc is not None and len(d.regs) == 1:
+            fc64 = isinstance(fc, int) and (fc > 0xFFFFFFFF or fc < -0x80000000)
+            if fc is not None and tv.vtype != "u64" and not fc64 and len(tv.regs) == 1:
+                d = self.dst_for(tv.vtype, hint_dst)
                 pred, imm = self.eval_cond(cond, pred=1), (isa.f32_bits(fc) if tv.vtype == "f32" else (int(fc) & 0xFFFFFFFF))
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=tv.r0, im=imm, p=pred: isa.encode_sel_i(r, a, im, p, stall=stall, wait=wait), reads=(tv.r0,), preads=(pred,), writes=(d.r0,)))
                 return d
-            fv, pred = self.eval_expr(f_e), self.eval_cond(cond, pred=1)
+            fv = self._const_u64(int(fc)) if (fc is not None and (tv.vtype == "u64" or fc64)) else self.eval_expr(f_e)
+            if tv.vtype == "u64" or fv.vtype == "u64":
+                tv, fv = self._as_u64(tv), self._as_u64(fv)
+                d = self.dst_for("u64", hint_dst)
+            else:
+                d = self.dst_for(tv.vtype, hint_dst)
+            pred = self.eval_cond(cond, pred=1)
             for dr, tr, fr in zip(d.regs, tv.regs, fv.regs):
                 self.emit(Op(lambda wr, rd, wait, stall, r=dr, a=tr, b=fr, p=pred: isa.encode_sel_r(r, a, b, p, stall=stall, wait=wait), reads=(tr, fr), preads=(pred,), writes=(dr,)))
             return d
@@ -714,7 +850,8 @@ class KernelCompiler:
                 else:
                     self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, b=v.r0: isa.encode_iadd3_r(r, isa.RZ, b, neg_b=True, stall=stall, wait=wait), reads=(v.r0,), writes=(d.r0,)))
             elif op == "~":
-                self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=v.r0: isa.encode_lop3_i(r, a, 0, lut=0x0F, stall=stall, wait=wait), reads=(v.r0,), writes=(d.r0,)))
+                for dr, vr in zip(d.regs, v.regs):
+                    self.emit(Op(lambda wr, rd, wait, stall, r=dr, a=vr: isa.encode_lop3_i(r, a, 0, lut=0x0F, stall=stall, wait=wait), reads=(vr,), writes=(dr,)))
             else:
                 raise ValueError(f"unsupported unary op: {op}")
             return d
@@ -723,6 +860,25 @@ class KernelCompiler:
         raise ValueError(f"unsupported expr: {expr}")
 
     def eval_bin(self, op, lhs_e, rhs_e, hint_dst=None):
+        if op in CMP_MAP:
+            d = self.dst_for("u32", hint_dst, non_f32=True)
+            pred = self.eval_cmp_val(self.eval_expr(lhs_e), rhs_e, op, pred=1)
+            one = self.alloc_val("u32", temp=True)
+            self.emit(Op(lambda wr, rd, wait, stall, r=one.r0: isa.encode_mov_i(r, 1, stall=stall, wait=wait), writes=(one.r0,)))
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=one.r0, p=pred: isa.encode_sel_i(r, a, 0, p, stall=stall, wait=wait), reads=(one.r0,), preads=(pred,), writes=(d.r0,)))
+            return d
+        if op in ("&&", "||"):
+            d = self.dst_for("u32", hint_dst, non_f32=True)
+            p1 = self.eval_cond(lhs_e, pred=1)
+            t1, one = self.alloc_val("u32", temp=True), self.alloc_val("u32", temp=True)
+            self.emit(Op(lambda wr, rd, wait, stall, r=one.r0: isa.encode_mov_i(r, 1, stall=stall, wait=wait), writes=(one.r0,)))
+            self.emit(Op(lambda wr, rd, wait, stall, r=t1.r0, a=one.r0, p=p1: isa.encode_sel_i(r, a, 0, p, stall=stall, wait=wait), reads=(one.r0,), preads=(p1,), writes=(t1.r0,)))
+            p2 = self.eval_cond(rhs_e, pred=1)
+            t2 = self.alloc_val("u32", temp=True)
+            self.emit(Op(lambda wr, rd, wait, stall, r=t2.r0, a=one.r0, p=p2: isa.encode_sel_i(r, a, 0, p, stall=stall, wait=wait), reads=(one.r0,), preads=(p2,), writes=(t2.r0,)))
+            lut = 0xC0 if op == "&&" else 0xFC
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=t1.r0, b=t2.r0, l=lut: isa.encode_lop3_r(r, a, b, lut=l, stall=stall, wait=wait), reads=(t1.r0, t2.r0), writes=(d.r0,)))
+            return d
         lhs, rc = self.eval_expr(lhs_e), try_eval_const(rhs_e, self.consts)
         if lhs.vtype == "f32":
             d = self.dst_for("f32", hint_dst)
@@ -744,6 +900,54 @@ class KernelCompiler:
                 fn = isa.encode_fmul_r if op == "*" else isa.encode_fadd_r
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=lhs.r0, b=rhs.r0, enc=fn: enc(r, a, b, stall=stall, wait=wait), reads=(lhs.r0, rhs.r0), writes=(d.r0,), pipe="fp32"))
             return d
+        rhs_eval = None
+        rc64 = isinstance(rc, int) and (rc > 0xFFFFFFFF or rc < -0x80000000)
+        if lhs.vtype != "u64" and rc is None:
+            rhs_eval = self.eval_expr(rhs_e)
+        if lhs.vtype == "u64" or rc64 or (rhs_eval is not None and rhs_eval.vtype == "u64"):
+            lhs = self._as_u64(lhs)
+            d = self.dst_for("u64", hint_dst)
+            if op in ("+", "-"):
+                rhs = self._const_u64(int(rc)) if rc is not None else self._as_u64(rhs_eval if rhs_eval is not None else self.eval_expr(rhs_e))
+                self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=lhs.r0, b=rhs.r0, nb=(op == "-"): isa.encode_iadd64(r, a, b, neg_b=nb, stall=stall, wait=wait), reads=lhs.regs + rhs.regs, writes=d.regs, fixed_lat=8, pipe="int64"))
+                return d
+            if op in ("&", "|", "^"):
+                lut = {"&": 0xC0, "|": 0xFC, "^": 0x3C}[op]
+                if rc is not None:
+                    self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[0], a=lhs.regs[0], i=int(rc) & 0xFFFFFFFF, l=lut: isa.encode_lop3_i(r, a, i, lut=l, stall=stall, wait=wait), reads=(lhs.regs[0],), writes=(d.regs[0],)))
+                    self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1], a=lhs.regs[1], i=(int(rc) >> 32) & 0xFFFFFFFF, l=lut: isa.encode_lop3_i(r, a, i, lut=l, stall=stall, wait=wait), reads=(lhs.regs[1],), writes=(d.regs[1],)))
+                else:
+                    rhs = self._as_u64(rhs_eval if rhs_eval is not None else self.eval_expr(rhs_e))
+                    for dr, lr, rr in zip(d.regs, lhs.regs, rhs.regs):
+                        self.emit(Op(lambda wr, rd, wait, stall, r=dr, a=lr, b=rr, l=lut: isa.encode_lop3_r(r, a, b, lut=l, stall=stall, wait=wait), reads=(lr, rr), writes=(dr,)))
+                return d
+            if op in ("<<", ">>") and rc is not None:
+                sh = int(rc) & 63
+                if sh == 0: return lhs
+                if op == "<<":
+                    if sh >= 32:
+                        if sh == 32: self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1], s=lhs.regs[0]: isa.encode_mov_r(r, s, stall=stall, wait=wait), reads=(lhs.regs[0],), writes=(d.regs[1],)))
+                        else: self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1], a=lhs.regs[0], s=sh - 32: isa.encode_shf_l_i(r, a, s, stall=stall, wait=wait), reads=(lhs.regs[0],), writes=(d.regs[1],)))
+                        self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[0]: isa.encode_mov_i(r, 0, stall=stall, wait=wait), writes=(d.regs[0],)))
+                    else:
+                        t0, t1 = self.alloc_val("u32", temp=True), self.alloc_val("u32", temp=True)
+                        self.emit(Op(lambda wr, rd, wait, stall, r=t0.r0, s=32 - sh, c=lhs.regs[0]: isa.encode_shf_r_u32_hi_i(r, s, c, stall=stall, wait=wait), reads=(lhs.regs[0],), writes=(t0.r0,)))
+                        self.emit(Op(lambda wr, rd, wait, stall, r=t1.r0, a=lhs.regs[1], s=sh: isa.encode_shf_l_i(r, a, s, stall=stall, wait=wait), reads=(lhs.regs[1],), writes=(t1.r0,)))
+                        self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1], a=t1.r0, b=t0.r0: isa.encode_lop3_r(r, a, b, lut=0xFC, stall=stall, wait=wait), reads=(t1.r0, t0.r0), writes=(d.regs[1],)))
+                        self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[0], a=lhs.regs[0], s=sh: isa.encode_shf_l_i(r, a, s, stall=stall, wait=wait), reads=(lhs.regs[0],), writes=(d.regs[0],)))
+                else:
+                    if sh >= 32:
+                        if sh == 32: self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[0], s=lhs.regs[1]: isa.encode_mov_r(r, s, stall=stall, wait=wait), reads=(lhs.regs[1],), writes=(d.regs[0],)))
+                        else: self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[0], s=sh - 32, c=lhs.regs[1]: isa.encode_shf_r_u32_hi_i(r, s, c, stall=stall, wait=wait), reads=(lhs.regs[1],), writes=(d.regs[0],)))
+                        self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1]: isa.encode_mov_i(r, 0, stall=stall, wait=wait), writes=(d.regs[1],)))
+                    else:
+                        t0, t1 = self.alloc_val("u32", temp=True), self.alloc_val("u32", temp=True)
+                        self.emit(Op(lambda wr, rd, wait, stall, r=t0.r0, s=sh, c=lhs.regs[0]: isa.encode_shf_r_u32_hi_i(r, s, c, stall=stall, wait=wait), reads=(lhs.regs[0],), writes=(t0.r0,)))
+                        self.emit(Op(lambda wr, rd, wait, stall, r=t1.r0, a=lhs.regs[1], s=32 - sh: isa.encode_shf_l_i(r, a, s, stall=stall, wait=wait), reads=(lhs.regs[1],), writes=(t1.r0,)))
+                        self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[0], a=t0.r0, b=t1.r0: isa.encode_lop3_r(r, a, b, lut=0xFC, stall=stall, wait=wait), reads=(t0.r0, t1.r0), writes=(d.regs[0],)))
+                        self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1], s=sh, c=lhs.regs[1]: isa.encode_shf_r_u32_hi_i(r, s, c, stall=stall, wait=wait), reads=(lhs.regs[1],), writes=(d.regs[1],)))
+                return d
+            raise ValueError(f"unsupported u64 op: {op}")
         d = self.dst_for("u32", hint_dst, non_f32=True)
         if op in ("+", "-", "*"):
             if rc is not None:
@@ -751,7 +955,7 @@ class KernelCompiler:
                 fn = isa.encode_imad_i if op == "*" else isa.encode_iadd3_i
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=lhs.r0, i=im, enc=fn: enc(r, a, i, stall=stall, wait=wait), reads=(lhs.r0,), writes=(d.r0,)))
                 return d
-            rhs = self.eval_expr(rhs_e)
+            rhs = rhs_eval if rhs_eval is not None else self.eval_expr(rhs_e)
             if op == "-":
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=lhs.r0, b=rhs.r0: isa.encode_iadd3_r(r, a, b, neg_b=True, stall=stall, wait=wait), reads=(lhs.r0, rhs.r0), writes=(d.r0,)))
             else:
@@ -767,7 +971,7 @@ class KernelCompiler:
                 else:
                     self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, s=sh, c=lhs.r0: isa.encode_shf_r_u32_hi_i(r, s, c, stall=stall, wait=wait), reads=(lhs.r0,), writes=(d.r0,)))
                 return d
-            rhs = self.eval_expr(rhs_e)
+            rhs = rhs_eval if rhs_eval is not None else self.eval_expr(rhs_e)
             if op == "<<":
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=lhs.r0, b=rhs.r0: isa.encode_shf_l_r(r, a, b, stall=stall, wait=wait), reads=(lhs.r0, rhs.r0), writes=(d.r0,)))
             else:
@@ -778,7 +982,7 @@ class KernelCompiler:
             if rc is not None:
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=lhs.r0, i=int(rc) & 0xFFFFFFFF, l=lut: isa.encode_lop3_i(r, a, i, lut=l, stall=stall, wait=wait), reads=(lhs.r0,), writes=(d.r0,)))
             else:
-                rhs = self.eval_expr(rhs_e)
+                rhs = rhs_eval if rhs_eval is not None else self.eval_expr(rhs_e)
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=lhs.r0, b=rhs.r0, l=lut: isa.encode_lop3_r(r, a, b, lut=l, stall=stall, wait=wait), reads=(lhs.r0, rhs.r0), writes=(d.r0,)))
             return d
         raise ValueError(f"unsupported u32 op: {op}")
@@ -795,10 +999,117 @@ class KernelCompiler:
         if name in ("pdl_release", "preexit"):
             self.has_preexit = True
             return Val("u32", (isa.RZ,))
-        if name in ("membar_sys", "membar_all_sys"):
-            mb = isa.MEMBAR_SC_SYS if name == "membar_sys" else isa.MEMBAR_ALL_SYS
+        if name in ("membar_sys", "membar_all_sys", "membar_all_gpu"):
+            mb = {"membar_sys": isa.MEMBAR_SC_SYS, "membar_all_sys": isa.MEMBAR_ALL_SYS, "membar_all_gpu": isa.MEMBAR_ALL_GPU}[name]
             self.emit(Op(lambda wr, rd, wait, stall, m=mb: isa.encode_membar(m, stall=max(stall, 6), wait=wait), is_bar=True))
             return Val("u32", (isa.RZ,))
+        if name == "errbar":
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_errbar(stall=max(stall, 6), wait=wait), is_bar=True))
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_cgaerrbar(stall=max(stall, 6), wait=wait), is_bar=True))
+            return Val("u32", (isa.RZ,))
+        if name == "cctl_ivall":
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_cctl_ivall(stall=max(stall, 6), wait=wait), is_bar=True))
+            return Val("u32", (isa.RZ,))
+        if name in ("stg64_rel_sys", "stg64_rel_gpu", "stg32_rel_sys"):
+            ptr, off = self.eval_addr_offset(args[0])
+            val = self.eval_expr(args[1])
+            is64 = name.startswith("stg64_")
+            if is64 and len(val.regs) == 1: val = self._as_u64(val)
+            is_sys = name.endswith("_sys")
+            mb = isa.MEMBAR_ALL_SYS if is_sys else isa.MEMBAR_ALL_GPU
+            wb = isa.STG_W_64 if is64 else isa.STG_W_32
+            cb = isa.STG_CACHE_STRONG_SYS if is_sys else isa.STG_CACHE_STRONG_GPU
+            ur, addr_reads = self.ur_desc, (ptr.regs[0], ptr.regs[1])
+            self.recent_mem_addr = set(addr_reads)
+            self.emit(Op(lambda wr, rd, wait, stall, m=mb: isa.encode_membar(m, stall=max(stall, 6), wait=wait), is_bar=True))
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_errbar(stall=max(stall, 6), wait=wait), is_bar=True))
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_cgaerrbar(stall=max(stall, 6), wait=wait), is_bar=True))
+            self.emit(Op(lambda wr, rd, wait, stall, pa=ptr.regs[0], rv=val.regs[0], u=ur, w=wb, c=cb, o=off: isa.encode_stg(pa, rv, u, width_bits=w, cache=c, offset=o, rd=rd, stall=stall, wait=wait), reads=addr_reads + val.regs, mem_addr_reads=addr_reads + val.regs, ureads=(ur, ur + 1), is_store=True, is_bar=True))
+            return Val("u32", (isa.RZ,))
+        if name == "globaltimer_u64":
+            d = self.dst_for("u64", hint_dst)
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0: isa.encode_cs2r_globaltimer(r, stall=stall, wait=wait), writes=d.regs, fixed_lat=15))
+            return d
+        if name in ("atomg_add_u64", "atomg_max_u64"):
+            ptr, val = self.eval_expr(args[0]), self._as_u64(self.eval_expr(args[1]))
+            ur, d = self.ur_desc, self.dst_for("u64", hint_dst)
+            ob = isa.ATOMG_ADD_64_GPU if name == "atomg_add_u64" else isa.ATOMG_MAX_64_GPU
+            addr_reads = ptr.regs + val.regs
+            self.recent_mem_addr = set(addr_reads)
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, pa=ptr.regs[0], rv=val.regs[0], u=ur, o=ob: isa.encode_atomg_u32(r, pa, rv, u, op_bits=o, wr=wr, rd_bar=rd, stall=stall, wait=wait), reads=addr_reads, writes=d.regs, mem_addr_reads=addr_reads, ureads=(ur, ur + 1), var_lat=True, is_store=True))
+            return d
+        if name == "atomg_cas_u64":
+            ptr, off = self.eval_addr_offset(args[0])
+            cmpv, val = self._as_u64(self.eval_expr(args[1])), self._as_u64(self.eval_expr(args[2]))
+            d = self.dst_for("u64", hint_dst)
+            addr_reads = ptr.regs + cmpv.regs + val.regs
+            self.recent_mem_addr = set(addr_reads)
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, pa=ptr.regs[0], rc=cmpv.regs[0], rv=val.regs[0], o=off: isa.encode_atomg_cas_u64(r, pa, rc, rv, offset=o, wr=wr, rd_bar=rd, stall=stall, wait=wait), reads=addr_reads, writes=d.regs, mem_addr_reads=addr_reads, var_lat=True, is_store=True))
+            return d
+        if name == "ballot":
+            pred = self.eval_cond(args[0], pred=2)
+            d = self.dst_for("u32", hint_dst, non_f32=True)
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_warpsync_all(stall=stall, wait=wait), is_bar=True))
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, p=pred: isa.encode_vote_any(r, p, stall=stall, wait=wait), preads=(pred,), writes=(d.r0,), fixed_lat=13))
+            return d
+        if name in ("popc", "brev", "ctz", "bswap32"):
+            a, d = self.eval_expr(args[0]), self.dst_for("u32", hint_dst, non_f32=True)
+            if name == "popc": self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, b=a.r0: isa.encode_popc(r, b, wr=wr, stall=stall, wait=wait), reads=(a.r0,), writes=(d.r0,), var_lat=True))
+            elif name == "brev": self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, b=a.r0: isa.encode_brev(r, b, wr=wr, stall=stall, wait=wait), reads=(a.r0,), writes=(d.r0,), var_lat=True))
+            elif name == "ctz":
+                tmp = self.alloc_val("u32", temp=True)
+                self.emit(Op(lambda wr, rd, wait, stall, r=tmp.r0, b=a.r0: isa.encode_brev(r, b, wr=wr, stall=stall, wait=wait), reads=(a.r0,), writes=(tmp.r0,), var_lat=True))
+                self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, b=tmp.r0: isa.encode_flo_u32_sh(r, b, wr=wr, stall=stall, wait=wait), reads=(tmp.r0,), writes=(d.r0,), var_lat=True))
+            else: self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, x=a.r0: isa.encode_prmt_i(r, x, 0x0123, isa.RZ, stall=stall, wait=wait), reads=(a.r0,), writes=(d.r0,)))
+            return d
+        if name == "bswap64":
+            a, d = self._as_u64(self.eval_expr(args[0])), self.dst_for("u64", hint_dst)
+            t0 = self.alloc_val("u32", temp=True)
+            self.emit(Op(lambda wr, rd, wait, stall, r=t0.r0, x=a.regs[1]: isa.encode_prmt_i(r, x, 0x0123, isa.RZ, stall=stall, wait=wait), reads=(a.regs[1],), writes=(t0.r0,)))
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1], x=a.regs[0]: isa.encode_prmt_i(r, x, 0x0123, isa.RZ, stall=stall, wait=wait), reads=(a.regs[0],), writes=(d.regs[1],)))
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[0], s=t0.r0: isa.encode_mov_r(r, s, stall=stall, wait=wait), reads=(t0.r0,), writes=(d.regs[0],)))
+            return d
+        if name == "nanosleep":
+            ns = int(try_eval_const(args[0], self.consts))
+            self.emit(Op(lambda wr, rd, wait, stall, im=ns: isa.encode_nanosleep(im, stall=max(stall, 5), wait=wait), is_bar=True))
+            return Val("u32", (isa.RZ,))
+        if name == "u64_pack":
+            lo, hi, d = self.eval_expr(args[0]), self.eval_expr(args[1]), self.dst_for("u64", hint_dst)
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[0], s=lo.r0: isa.encode_mov_r(r, s, stall=stall, wait=wait), reads=(lo.r0,), writes=(d.regs[0],)))
+            self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1], s=hi.r0: isa.encode_mov_r(r, s, stall=stall, wait=wait), reads=(hi.r0,), writes=(d.regs[1],)))
+            return d
+        if name in ("u64_lo", "u64_hi"):
+            v = self._as_u64(self.eval_expr(args[0]))
+            return Val("u32", (v.regs[0 if name == "u64_lo" else 1],))
+        if name == "u32_to_u64":
+            return self._as_u64(self.eval_expr(args[0]))
+        if name == "mul_wide_u32":
+            a, bc, d = self.eval_expr(args[0]), try_eval_const(args[1], self.consts), self.dst_for("u64", hint_dst)
+            if bc is not None:
+                self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, ra=a.r0, im=int(bc) & 0xFFFFFFFF: isa.encode_imad_wide_i(r, ra, im, isa.RZ, stall=stall, wait=wait), reads=(a.r0,), writes=d.regs))
+            else:
+                b = self.eval_expr(args[1])
+                self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, ra=a.r0, rb=b.r0: isa.encode_imad_wide_r(r, ra, rb, isa.RZ, stall=stall, wait=wait), reads=(a.r0, b.r0), writes=d.regs))
+            return d
+        if name == "shfl_idx_u64":
+            v, lane_c = self._as_u64(self.eval_expr(args[0])), try_eval_const(args[1], self.consts)
+            d = self.dst_for("u64", hint_dst)
+            if lane_c is not None and int(lane_c) == 0:
+                self.emit(Op(lambda wr, rd, wait, stall: isa.encode_warpsync_all(stall=stall, wait=wait), is_bar=True))
+                for dr, sr in zip(d.regs, v.regs):
+                    self.emit(Op(lambda wr, rd, wait, stall, r=dr, a=sr: isa.encode_shfl_idx(r, a, isa.RZ, wr=wr, stall=stall, wait=wait), reads=(sr,), writes=(dr,), var_lat=True))
+            else:
+                lv = self.eval_expr(args[1])
+                self.emit(Op(lambda wr, rd, wait, stall: isa.encode_warpsync_all(stall=stall, wait=wait), is_bar=True))
+                for dr, sr in zip(d.regs, v.regs):
+                    self.emit(Op(lambda wr, rd, wait, stall, r=dr, a=sr, l=lv.r0: isa.encode_shfl_idx(r, a, l, wr=wr, stall=stall, wait=wait), reads=(sr, lv.r0), writes=(dr,), var_lat=True))
+            return d
+        if name == "shfl_xor_u64":
+            v, mask, d = self._as_u64(self.eval_expr(args[0])), int(try_eval_const(args[1], self.consts)), self.dst_for("u64", hint_dst)
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_warpsync_all(stall=stall, wait=wait), is_bar=True))
+            for dr, sr in zip(d.regs, v.regs):
+                self.emit(Op(lambda wr, rd, wait, stall, r=dr, a=sr, m=mask: isa.encode_shfl_bfly(r, a, m, wr=wr, stall=stall, wait=wait), reads=(sr,), writes=(dr,), var_lat=True))
+            return d
         if name == "membar_gpu":
             self.emit(Op(lambda wr, rd, wait, stall: isa.encode_membar(isa.MEMBAR_SC_GPU, stall=max(stall, 6), wait=wait), is_bar=True))
             self.emit(Op(lambda wr, rd, wait, stall: isa.encode_cctl_ivall(stall=max(stall, 6), wait=wait), is_bar=True))
@@ -854,6 +1165,7 @@ class KernelCompiler:
             return d
         if name == "barrier":
             self.barriers = max(self.barriers, 1)
+            self.emit(Op(lambda wr, rd, wait, stall: isa.encode_warpsync_all(stall=stall, wait=wait), is_bar=True))
             self.emit(Op(lambda wr, rd, wait, stall: isa.encode_bar_sync(0, stall=stall, wait=wait), is_bar=True))
             self.emit(Op(lambda wr, rd, wait, stall: isa.encode_nop(stall=max(stall, 1), yield_=True, wait=wait), is_bar=True))
             return Val("u32", (isa.RZ,))
@@ -871,6 +1183,9 @@ class KernelCompiler:
                 return d
             idx_v = self.eval_expr(args[1])
             d = hint_dst if (hint_dst is not None and hint_dst.vtype == "u64") else self.alloc_val("u64", temp=True, avoid=self.recent_mem_addr)
+            if idx_v.vtype == "u64" and str_c == 1:
+                self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=base.r0, b=idx_v.r0: isa.encode_iadd64(r, a, b, stall=stall, wait=wait), reads=base.regs + idx_v.regs, writes=d.regs, fixed_lat=8, pipe="int64"))
+                return d
             if str_c is not None:
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=idx_v.r0, im=int(str_c) & 0xFFFFFFFF, c=base.r0: isa.encode_imad_wide_i(r, a, im, c, stall=stall, wait=wait), reads=(idx_v.r0, base.regs[0], base.regs[1]), writes=d.regs))
             else:
@@ -904,10 +1219,12 @@ class KernelCompiler:
         if name == "smem_base":
             d, bo = self.dst_for("u32", hint_dst, non_f32=True), self.smem[args[0][1]][0]
             self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, im=bo: isa.encode_mov_i(r, im, stall=stall, wait=wait), writes=(d.r0,))); return d
-        if name in ("lds128", "lds32"):
+        if name in ("lds128", "lds64", "lds32"):
             base_off, vtype, elem_bytes, _ = self.smem[args[0][1]]
             if name == "lds128":
                 return self._emit_smem_load(base_off, elem_bytes, args[1], self.dst_for("f32x4" if vtype == "f32" else "u32x4", hint_dst), is_128=True)
+            if name == "lds64":
+                return self._emit_smem_load(base_off, elem_bytes, args[1], self.dst_for("u64" if vtype == "u64" else "u32x2", hint_dst), is_64=True)
             return self._emit_smem_load(base_off, elem_bytes, args[1], self.dst_for(vtype, hint_dst, any_scalar=True))
         if name == "fma":
             d, a, bc, c = self.dst_for("f32", hint_dst), self.eval_expr(args[0]), try_eval_const(args[1], self.consts), self.eval_expr(args[2])
@@ -1070,9 +1387,11 @@ class KernelCompiler:
             v, lane_c = self.eval_expr(args[0]), try_eval_const(args[1], self.consts)
             d = self.dst_for(v.vtype, hint_dst)
             if lane_c is not None and int(lane_c) == 0:
+                self.emit(Op(lambda wr, rd, wait, stall: isa.encode_warpsync_all(stall=stall, wait=wait), is_bar=True))
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=v.r0: isa.encode_shfl_idx(r, a, isa.RZ, wr=wr, stall=stall, wait=wait), reads=(v.r0,), writes=(d.r0,), var_lat=True))
             else:
                 lv = self.eval_expr(args[1])
+                self.emit(Op(lambda wr, rd, wait, stall: isa.encode_warpsync_all(stall=stall, wait=wait), is_bar=True))
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=v.r0, l=lv.r0: isa.encode_shfl_idx(r, a, l, wr=wr, stall=stall, wait=wait), reads=(v.r0, lv.r0), writes=(d.r0,), var_lat=True))
             return d
         if name in ("warp_sum", "warp_max", "oct_sum", "oct_max", "quad_max", "quad_sum"):
@@ -1105,7 +1424,7 @@ class KernelCompiler:
                     elif oi.pipe == "fp32" and oj.pipe == "fp32": lat = 4
                     elif oj.mem_addr_reads & oi.writes: lat = oi.fixed_lat + 1
                     else: lat = oi.fixed_lat
-                if oi.pwrites & oj.preads: lat = max(lat, 13 if oj.mem_addr_reads else 5)
+                if oi.pwrites & oj.preads: lat = max(lat, 13)
                 if (oi.reads & oj.writes) or (oi.ureads & oj.uwrites) or (oi.preads & oj.pwrites):
                     lat = max(lat, 6 if ((oi.mem_addr_reads & oj.writes) or (oi.var_lat and (oi.reads & oj.writes))) else 1)
                 if (oi.writes & oj.writes) or (oi.uwrites & oj.uwrites) or (oi.pwrites & oj.pwrites): lat = max(lat, 1)
@@ -1254,15 +1573,15 @@ class KernelCompiler:
             for r in op.reads:
                 if r in ready_r:
                     p_cyc, p_pipe, p_lat = ready_r[r]
-                    need = max(need, p_cyc + (4 if p_pipe == "fp32" and op.pipe == "fp32" else p_lat))
+                    extra = 3 if op.pipe == "int64" else 0
+                    need = max(need, p_cyc + (4 if p_pipe == "fp32" and op.pipe == "fp32" else p_lat + extra))
             for r in op.writes:
                 if r in war_ready_r: need = max(need, war_ready_r[r])
             for r in op.mem_addr_reads:
                 if r in ready_r: need = max(need, ready_r[r][0] + ready_r[r][2] + 1)
             for p in op.preads:
                 if p in ready_p:
-                    req = ready_p[p]
-                    need = max(need, req + 8 if (op.is_branch or op.is_exit or op.mem_addr_reads) else req)
+                    need = max(need, ready_p[p])
             if op.wait:
                 for b in range(6):
                     if (op.wait & (1 << b)) and b in bar_issue_cycle: need = max(need, bar_issue_cycle[b] + 5)
@@ -1278,7 +1597,7 @@ class KernelCompiler:
             for r in op.mem_addr_reads: war_ready_r[r] = max(war_ready_r.get(r, 0), cur_cycle + 6)
             if op.var_lat or op.pipe == "mma":
                 for r in op.reads: war_ready_r[r] = max(war_ready_r.get(r, 0), cur_cycle + (18 if op.pipe == "mma" else 6))
-            for p in op.pwrites: ready_p[p] = cur_cycle + 5
+            for p in op.pwrites: ready_p[p] = cur_cycle + 13
             if op.var_lat: bar_issue_cycle[op.wr] = cur_cycle
             if op.mem_addr_reads: bar_issue_cycle[op.rd] = cur_cycle
             cur_cycle += op.stall

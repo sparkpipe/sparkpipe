@@ -295,14 +295,36 @@ def verify_new_builtins():
         blob = cubin_path.read_bytes()
         assert struct.pack("<IHHI", 0, 0, 0, (216 << 18) | (0x1F << 12)) in blob, "expected exact 216-byte EIATTR_KPARAM_INFO blob encoding"
 
-    src3 = """kernel[32, 32] atomg_smoke(global u32* counter, global u32* out) {
+    src3 = """kernel[32, 32] atomg_smoke(global u32* counter, global u32* out, global u64* g64) {
     acqbulk();
     membar_gpu();
+    membar_all_gpu();
+    errbar();
+    shared u64 sm64[4];
     reg u32 tid = tid_x();
+    reg u64 t0 = globaltimer_u64();
+    reg u32 mask = ballot(tid < 16);
+    reg u32 bits = popc(mask) + ctz(mask) + bswap32(mask);
+    reg u64 sw = bswap64(t0);
+    sts64(sm64, tid & 3, sw);
+    barrier();
+    reg u64 back = lds64(sm64, 0);
+    reg u32 spin = 0;
+    while (spin < 2) {
+        reg u64 v = ldg64_acq_sys(g64);
+        if (v >= back) { break; }
+        nanosleep(64);
+        spin += 1;
+    }
     if (tid == 0) {
         reg u32 prev = atomg_add_u32(counter, 1);
         reg u32 old = atomg_exch_u32(counter, 0);
-        stg32(out, prev + old);
+        reg u64 a64 = atomg_add_u64(g64, 1);
+        reg u64 m64 = atomg_max_u64(g64, a64 + 1);
+        reg u64 c64 = atomg_cas_u64(g64, m64, u64_pack(bits, u64_hi(m64)));
+        stg64_rel_sys(g64, c64);
+        stg64_rel_gpu(g64, c64);
+        stg32_rel_sys(out, prev + old + u64_lo(c64));
     }
     preexit();
 }

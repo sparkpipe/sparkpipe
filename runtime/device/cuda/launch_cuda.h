@@ -101,43 +101,67 @@ static int32_t LmKernelSharedMemoryOptIn(const void *kernel, uint32_t shared_byt
 	return(status == cudaSuccess ? LM_LAUNCH_OK : LM_LAUNCH_ERR_ATTRIBUTE);
 }
 
+template<typename BundleTag>
+struct LmEmbeddedCache
+{
+	static inline cudaError_t Resolve(const uint8_t *cubin, const char *const *names, uint32_t count, uint32_t id, size_t shared, CUfunction *out)
+	{
+		static std::mutex lock;
+		static CUcontext cached_ctx = 0;
+		static CUmodule mod = 0;
+		static std::vector<CUfunction> fns;
+		static std::vector<uint32_t> max_dyn;
+		CUcontext ctx = 0;
+		if ( id >= count )
+			return cudaErrorInvalidValue;
+		if ( (cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) && (cudaFree(0) != cudaSuccess || cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) )
+			return cudaErrorInvalidValue;
+		std::lock_guard<std::mutex> guard(lock);
+		if ( ctx != cached_ctx || mod == 0 )
+		{
+			CUstreamCaptureMode cm = CU_STREAM_CAPTURE_MODE_RELAXED;
+			cuThreadExchangeStreamCaptureMode(&cm);
+			CUresult mr = cuModuleLoadData(&mod, cubin);
+			if ( mr == CUDA_SUCCESS )
+			{
+				fns.assign(count, 0);
+				max_dyn.assign(count, 49152u);
+				for ( uint32_t i = 0u; i < count; ++i )
+					if ( (mr = cuModuleGetFunction(&fns[i], mod, names[i])) != CUDA_SUCCESS )
+						break;
+				if ( mr == CUDA_SUCCESS )
+					cached_ctx = ctx;
+				else
+					mod = 0;
+			}
+			cuThreadExchangeStreamCaptureMode(&cm);
+			if ( mr != CUDA_SUCCESS )
+				return cudaErrorInvalidDeviceFunction;
+		}
+		if ( shared > max_dyn[id] )
+		{
+			CUstreamCaptureMode cm = CU_STREAM_CAPTURE_MODE_RELAXED;
+			cuThreadExchangeStreamCaptureMode(&cm);
+			CUresult ar = cuFuncSetAttribute(fns[id], CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, (int)shared);
+			cuThreadExchangeStreamCaptureMode(&cm);
+			if ( ar != CUDA_SUCCESS )
+				return cudaErrorInvalidValue;
+			max_dyn[id] = (uint32_t)shared;
+		}
+		*out = fns[id];
+		return cudaSuccess;
+	}
+};
+
 template<typename BundleTag, typename... Args>
 static inline cudaError_t LmLaunchEmbedded(const uint8_t *cubin, uint64_t cubin_bytes, const char *manifest, uint64_t manifest_bytes,
 	const char *const *names, uint32_t count, uint32_t id, dim3 grid, dim3 block, size_t shared, cudaStream_t stream, Args... args)
 {
 	(void)cubin_bytes; (void)manifest; (void)manifest_bytes;
-	static std::mutex lock;
-	static CUcontext cached_ctx = 0;
-	static CUmodule mod = 0;
-	static std::vector<CUfunction> fns;
-	static std::vector<uint32_t> max_dyn;
-	CUcontext ctx = 0;
-	if ( id >= count )
-		return cudaErrorInvalidValue;
-	if ( (cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) && (cudaFree(0) != cudaSuccess || cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) )
-		return cudaErrorInvalidValue;
 	CUfunction fn = 0;
-	{
-		std::lock_guard<std::mutex> guard(lock);
-		if ( ctx != cached_ctx || mod == 0 )
-		{
-			if ( cuModuleLoadData(&mod, cubin) != CUDA_SUCCESS )
-				return cudaErrorInvalidValue;
-			fns.assign(count, 0);
-			max_dyn.assign(count, 49152u);
-			for ( uint32_t i = 0u; i < count; ++i )
-				if ( cuModuleGetFunction(&fns[i], mod, names[i]) != CUDA_SUCCESS )
-					return cudaErrorInvalidDeviceFunction;
-			cached_ctx = ctx;
-		}
-		fn = fns[id];
-		if ( shared > max_dyn[id] )
-		{
-			if ( cuFuncSetAttribute(fn, CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, (int)shared) != CUDA_SUCCESS )
-				return cudaErrorInvalidValue;
-			max_dyn[id] = (uint32_t)shared;
-		}
-	}
+	cudaError_t st = LmEmbeddedCache<BundleTag>::Resolve(cubin, names, count, id, shared, &fn);
+	if ( st != cudaSuccess )
+		return st;
 	void *ptrs[] = { (void *)&args... };
 	CUlaunchAttribute attr = {};
 	attr.id = CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION;
