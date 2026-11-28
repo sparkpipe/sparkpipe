@@ -5,7 +5,7 @@
 #include <string.h>
 #include <vector>
 
-#include "inference/kernels/tp_reduce.cuh"
+#include "tests/host_cuda/tp_reduce_ref.cuh"
 #include "model-families/k3/source/streamed.cuh"
 #include "tests/cuda/node_collective_emulation.cuh"
 
@@ -196,8 +196,8 @@ static void SlCollective(void *context,void *stream_word,uint32_t layer,uint32_t
 		else if ( base == 1u && layer == 0u )
 			SL_CUDA(cudaMemcpyAsync(self->fused,b->hidden_bf16,(uint64_t)SL_ROWS * K3_HIDDEN * 2u,cudaMemcpyDeviceToDevice,self->stream));
 		else if ( base == 1u )
-			LM_LAUNCH((LmAddRowsKernel<K3_LAYER_THREADS>),dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS,SL_ROWS),K3_LAYER_THREADS,0,self->stream,
-				b->hidden_bf16,b->shared_out_bf16,self->fused,SL_ROWS,K3_HIDDEN);
+			(void)LmAddRows(dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, SL_ROWS), self->stream,
+				b->hidden_bf16, b->shared_out_bf16, self->fused, SL_ROWS, K3_HIDDEN);
 		SL_CUDA(cudaEventRecord(self->contributed,self->stream));
 		return;
 	}

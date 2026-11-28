@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--kernel', type=Path, default=ROOT/'inference/kernels/tp_reduce.cuh')
+    parser.add_argument('--kernel', type=Path, default=ROOT/'tests/host_cuda/tp_reduce_ref.cuh')
     args = parser.parse_args()
     source = r'''
 #include "tests/host_cuda/lm_host_cuda.cuh"

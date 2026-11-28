@@ -85,13 +85,11 @@ int main(void)
 	GRID_CUDA(cudaMalloc(&dout,(uint64_t)GRID_ROWS * GRID_STRIDE * sizeof(uint16_t)));
 
 	GRID_CUDA(cudaMemset(dout,0,cells * sizeof(uint16_t)));
-	LM_LAUNCH((LmCopyRowsKernel<GRID_THREADS>),dim3(GridBlocks(GRID_DIM),LmLaunchGridRows(GRID_ROWS)),GRID_THREADS,0,0,da,dout,GRID_ROWS,GRID_DIM);
-	GRID_CUDA(cudaPeekAtLastError());
+	GRID_CUDA(LmCopyRows(dim3(GridBlocks(GRID_DIM), LmLaunchGridRows(GRID_ROWS)), 0, da, dout, GRID_ROWS, GRID_DIM));
 	out = GridDownload(dout,cells);
 	GridCheck(memcmp(out.data(),a.data(),cells * sizeof(uint16_t)) == 0,"copy rows covers all 70000 rows");
 
-	LM_LAUNCH((LmAddRowsKernel<GRID_THREADS>),dim3(GridBlocks(GRID_DIM),LmLaunchGridRows(GRID_ROWS)),GRID_THREADS,0,0,dout,db,dout,GRID_ROWS,GRID_DIM);
-	GRID_CUDA(cudaPeekAtLastError());
+	GRID_CUDA(LmAddRows(dim3(GridBlocks(GRID_DIM), LmLaunchGridRows(GRID_ROWS)), 0, dout, db, dout, GRID_ROWS, GRID_DIM));
 	out = GridDownload(dout,cells);
 	for (index = 0u, bad = 0u; index < cells; index++)
 	{
@@ -101,9 +99,7 @@ int main(void)
 	GridCheck(bad == 0u,"add rows in place covers all 70000 rows");
 
 	GRID_CUDA(cudaMemset(dout,0,(uint64_t)GRID_ROWS * GRID_STRIDE * sizeof(uint16_t)));
-	LM_LAUNCH((LmCopyRowsStridedKernel<GRID_THREADS>),dim3(GridBlocks(GRID_DIM),LmLaunchGridRows(GRID_ROWS)),GRID_THREADS,0,0,da,dout,GRID_ROWS,GRID_DIM,
-		(uint64_t)GRID_STRIDE);
-	GRID_CUDA(cudaPeekAtLastError());
+	GRID_CUDA(LmCopyRowsStrided(dim3(GridBlocks(GRID_DIM), LmLaunchGridRows(GRID_ROWS)), 0, da, dout, GRID_ROWS, GRID_DIM, (uint64_t)GRID_STRIDE));
 	out = GridDownload(dout,(uint64_t)GRID_ROWS * GRID_STRIDE);
 	for (index = 0u, bad = 0u; index < (uint64_t)GRID_ROWS * GRID_STRIDE; index++)
 	{
@@ -125,9 +121,7 @@ int main(void)
 		uint16_t *dpacked = GridUpload(packed);
 		uint32_t *drow = GridUpload(packed_row);
 		float *dweight = GridUpload(weight);
-		LM_LAUNCH((LmMoeFinalizeKernel<GRID_THREADS>),dim3(GridBlocks(GRID_DIM),LmLaunchGridRows(GRID_ROWS)),GRID_THREADS,0,0,dpacked,drow,dweight,dout,GRID_ROWS,
-			GRID_TOP_K,GRID_DIM);
-		GRID_CUDA(cudaPeekAtLastError());
+		GRID_CUDA(LmMoeFinalize(dim3(GridBlocks(GRID_DIM), LmLaunchGridRows(GRID_ROWS)), 0, dpacked, drow, dweight, dout, GRID_ROWS, GRID_TOP_K, GRID_DIM));
 		out = GridDownload(dout,cells);
 		for (index = 0u, bad = 0u; index < cells; index++)
 		{
@@ -149,9 +143,7 @@ int main(void)
 		uint16_t *dgathered = GridUpload(gathered), *drows;
 		GRID_CUDA(cudaMalloc(&drows,count * sizeof(uint16_t)));
 		GRID_CUDA(cudaMemset(drows,0,count * sizeof(uint16_t)));
-		LM_LAUNCH((LmRankMajorRowsKernel<GRID_THREADS>),dim3(GridBlocks(GRID_WIDTH * GRID_RANKS),LmLaunchGridRows(GRID_ROWS)),GRID_THREADS,0,0,dgathered,drows,
-			GRID_ROWS,GRID_WIDTH,GRID_RANKS);
-		GRID_CUDA(cudaPeekAtLastError());
+		GRID_CUDA(LmRankMajorRows(dim3(GridBlocks(GRID_WIDTH * GRID_RANKS), LmLaunchGridRows(GRID_ROWS)), 0, dgathered, drows, GRID_ROWS, GRID_WIDTH, GRID_RANKS));
 		out = GridDownload(drows,count);
 		for (index = 0u, bad = 0u; index < count; index++)
 		{

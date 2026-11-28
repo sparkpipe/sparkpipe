@@ -53,8 +53,8 @@ static int32_t K3StreamedMoeBegin(K3LayerBuffers *b, const K3LayerWeights *shard
 		if ( shards[shard].routed_down_weight == 0 || shards[shard].shared_w1_weight == 0 || shards[shard].shared_w2_weight == 0 || shards[shard].shared_w1_scale != 0 )
 			return(LM_LAUNCH_ERR_SHAPE);
 	K3BindLayer(&shards[0],b);
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-		b->hidden_bf16,0,(const uint16_t *)b->mlp_norm_weight, 0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->mlp_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 	status = LmStreamGemmDense<LmBf16Format>(b->router_weight,LmScaleTensorNone(),b->normed_bf16,(uint16_t *)0,b->router_logits,rows,K3_HIDDEN,K3_EXPERTS,
 		0u,0u,multiprocessors,stream);
 	for (shard = 0u; shard < shard_count && status == LM_LAUNCH_OK; shard++)
@@ -70,8 +70,8 @@ static int32_t K3StreamedMoeBegin(K3LayerBuffers *b, const K3LayerWeights *shard
 		status = K3Project<LmBf16Format>(b,b->normed_bf16,join->weight,0,b->gate_up_bf16,rows,K3_HIDDEN,2u * shard_count * shared,multiprocessors,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmSituMulKernel<K3_LAYER_THREADS>), rows * shard_count, K3_LAYER_THREADS, 0, stream,
-		b->gate_up_bf16,join->activation,shared,(uint64_t)shared,K3_SITU_BETA,K3_SITU_LINEAR_BETA,1u);
+	(void)LmSituMul(rows * shard_count, stream,
+		b->gate_up_bf16, join->activation, shared, (uint64_t)shared, K3_SITU_BETA, K3_SITU_LINEAR_BETA, 1u);
 	for (shard = 0u; shard < shard_count && status == LM_LAUNCH_OK; shard++)
 		status = K3StreamedJoinColumns(join->weight,shard_count * shared,shard * shared,shards[shard].shared_w2_weight,shared,K3_HIDDEN,stream);
 	return(status);
@@ -101,8 +101,8 @@ static int32_t K3StreamedMoeUp(K3LayerBuffers *b, const void *const *up_weights,
 		status = LmCellMmaExpertsColumns(up_weights + first,batch,b->latent_full_bf16,b->gate_up_bf16,b->group_row_offset,b->route_source_token,K3_EXPERTS,packed_rows,0u,
 			K3_ROUTED_EXPERT_HIDDEN,batch * width,b->expert_tile_k,stream);
 		if ( status == LM_LAUNCH_OK )
-			LM_LAUNCH((LmSituMulKernel<K3_LAYER_THREADS>), packed_rows * batch, K3_LAYER_THREADS, 0, stream,
-				b->gate_up_bf16,b->intermediate_bf16 + (uint64_t)first * channels,channels,(uint64_t)members * channels,K3_SITU_BETA,K3_SITU_LINEAR_BETA,batch);
+			(void)LmSituMul(packed_rows * batch, stream,
+				b->gate_up_bf16, b->intermediate_bf16 + (uint64_t)first * channels, channels, (uint64_t)members * channels, K3_SITU_BETA, K3_SITU_LINEAR_BETA, batch);
 	}
 	return(status);
 }
@@ -117,8 +117,8 @@ static int32_t K3StreamedMoeDown(K3LayerBuffers *b, const void *const *down_weig
 		members * b->expert_w2_input,K3_ROUTED_EXPERT_HIDDEN,b->expert_tile_k,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmMoeFinalizeKernel<K3_LAYER_THREADS>), dim3(K3VecGrid(K3_ROUTED_EXPERT_HIDDEN,b->gate_up_bf16,b->latent_bf16),LmLaunchGridRows(rows)), K3_LAYER_THREADS, 0, stream,
-		b->gate_up_bf16,b->route_packed_row,b->route_weight,b->latent_bf16,rows,K3_TOP_K,K3_ROUTED_EXPERT_HIDDEN);
+	(void)LmMoeFinalize(dim3(K3VecGrid(K3_ROUTED_EXPERT_HIDDEN, b->gate_up_bf16, b->latent_bf16), LmLaunchGridRows(rows)), stream,
+		b->gate_up_bf16, b->route_packed_row, b->route_weight, b->latent_bf16, rows, K3_TOP_K, K3_ROUTED_EXPERT_HIDDEN);
 	return(K3StreamedAccumulate(latent_accumulator,b->latent_bf16,(uint64_t)rows * K3_ROUTED_EXPERT_HIDDEN,first,stream));
 }
 
@@ -135,16 +135,16 @@ static int32_t K3StreamedMoeEnd(K3LayerBuffers *b, const K3LayerWeights *shards,
 		status = K3StreamedRound(b->latent_full_bf16,latent_accumulator,(uint64_t)rows * K3_ROUTED_EXPERT_HIDDEN,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_ROUTED_EXPERT_HIDDEN + 8u) * sizeof(float), stream,
-		b->latent_full_bf16,0,(const uint16_t *)b->routed_norm_weight, 0,b->latent_full_bf16,K3_ROUTED_EXPERT_HIDDEN,K3_ROUTED_EXPERT_HIDDEN,K3_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->latent_full_bf16, (const uint16_t *)0, (const uint16_t *)b->routed_norm_weight, (uint16_t *)0, b->latent_full_bf16, K3_ROUTED_EXPERT_HIDDEN, K3_ROUTED_EXPERT_HIDDEN, K3_RMS_EPSILON);
 	for (shard = 0u; shard < shard_count && status == LM_LAUNCH_OK; shard++)
 		status = K3StreamedJoinColumns(join->weight,K3_ROUTED_EXPERT_HIDDEN,shard * slice,shards[shard].routed_up_weight,slice,K3_HIDDEN,stream);
 	if ( status == LM_LAUNCH_OK )
 		status = K3Project<LmBf16Format>(b,b->latent_full_bf16,join->weight,0,b->hidden_bf16,rows,K3_ROUTED_EXPERT_HIDDEN,K3_HIDDEN,multiprocessors,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmAddRowsKernel<K3_LAYER_THREADS>),dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS,LmLaunchGridRows(rows)),K3_LAYER_THREADS,0,stream,
-		b->hidden_bf16,b->shared_out_bf16,b->hidden_bf16,rows,K3_HIDDEN);
+	(void)LmAddRows(dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows)), stream,
+		b->hidden_bf16, b->shared_out_bf16, b->hidden_bf16, rows, K3_HIDDEN);
 	K3PartialAdd(b,b->hidden_bf16,rows,stream);
 	return(LM_LAUNCH_OK);
 }
@@ -193,8 +193,8 @@ static int32_t K3StreamedKda(K3LayerBuffers *b, const K3LayerWeights *shards, co
 		K3_RANK_DIM(b,kda_heads_rank,K3_KDA_HEADS) * shard_count != K3_KDA_HEADS )
 		return(LM_LAUNCH_ERR_SHAPE);
 	K3BindLayer(&shards[0],b);
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-		b->hidden_bf16,0,(const uint16_t *)b->attn_norm_weight, 0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->attn_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 	for (shard = 0u; shard < shard_count && status == LM_LAUNCH_OK; shard++)
 	{
 		K3BindLayer(&shards[shard],b);
@@ -228,8 +228,8 @@ static int32_t K3StreamedDenseMlp(K3LayerBuffers *b, const K3LayerWeights *shard
 	if ( shards == 0 || shard_count == 0u || partial == 0 || hidden_accumulator == 0 || b->tp_sharded == 0u )
 		return(LM_LAUNCH_ERR_SHAPE);
 	K3BindLayer(&shards[0],b);
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-		b->hidden_bf16,0,(const uint16_t *)b->mlp_norm_weight, 0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->mlp_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 	for (shard = 0u; shard < shard_count && status == LM_LAUNCH_OK; shard++)
 	{
 		K3BindLayer(&shards[shard],b);
@@ -283,10 +283,10 @@ static int32_t K3StreamedMla(K3LayerBuffers *b, const K3LayerWeights *shards, ui
 	status = K3LayerMlaDown<Format>(b,rows,multiprocessors,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_Q_LORA_RANK + 8u) * sizeof(float), stream,
-		b->latent_bf16,0,(const uint16_t *)b->mla_q_norm_weight, 0,b->latent_bf16,K3_Q_LORA_RANK,K3_Q_LORA_RANK,K3_LORA_RMS_EPSILON);
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_KV_LORA_RANK + 8u) * sizeof(float), stream,
-		b->kv_slot_bf16,0,(const uint16_t *)b->mla_kv_a_norm_weight, 0,b->kv_slot_bf16,K3_KV_LORA_RANK,K3_MLA_KV_A_DIM,K3_LORA_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->latent_bf16, (const uint16_t *)0, (const uint16_t *)b->mla_q_norm_weight, (uint16_t *)0, b->latent_bf16, K3_Q_LORA_RANK, K3_Q_LORA_RANK, K3_LORA_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->kv_slot_bf16, (const uint16_t *)0, (const uint16_t *)b->mla_kv_a_norm_weight, (uint16_t *)0, b->kv_slot_bf16, K3_KV_LORA_RANK, K3_MLA_KV_A_DIM, K3_LORA_RMS_EPSILON);
 	LM_LAUNCH((LmKvShardStoreKernel<Geometry,K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, stream,
 		b->cache_shard,b->kv_slot_bf16,b->sequence_of_row,b->positions,rows, Geometry::kSlotBytes / 2u);
 	if ( LmKvShardGatherPackLaunch<Geometry,K3_LAYER_THREADS>(b->cache_shard,b->shard_gather_list,b->shard_gather_offset,b->shard_gather_context,1u,
@@ -410,8 +410,8 @@ static int32_t K3StreamedKdaNode(K3LayerBuffers *b, const K3LayerWeights *shards
 		join->weight_capacity < (uint64_t)K3_HIDDEN * shard_count * channels[2] || join->activation_capacity < (uint64_t)rows * shard_count * channels[2] )
 		return(LM_LAUNCH_ERR_SHAPE);
 	K3BindLayer(&shards[0],b);
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-		b->hidden_bf16,0,(const uint16_t *)b->attn_norm_weight, 0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->attn_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 	for (shard = 0u; shard < shard_count && status == LM_LAUNCH_OK; shard++)
 	{
 		uint16_t *const windows[3] = {x->q_windows,x->k_windows,x->v_windows};
@@ -633,8 +633,8 @@ static int32_t K3StreamedMlaIndexKeys(K3LayerBuffers *b, const K3StreamedMlaExch
 		status = K3Project<LmBf16Format>(b,b->normed_bf16,b->mla_index_head_weight,0,x->index_heads_local,rows,K3_HIDDEN,K3_INDEX_HEADS,multiprocessors,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmLayerNormKernel<K3_LAYER_THREADS,uint16_t>), rows, K3_LAYER_THREADS, (K3_INDEX_DIM + 8u) * sizeof(float), stream,
-		x->index_local,(const uint16_t *)b->mla_index_norm_weight,(const uint16_t *)b->mla_index_norm_bias,x->index_local,K3_INDEX_DIM,K3_INDEX_DIM,K3_INDEX_EPSILON);
+	(void)LmLayerNorm(rows, stream,
+		x->index_local, (const uint16_t *)b->mla_index_norm_weight, (const uint16_t *)b->mla_index_norm_bias, x->index_local, K3_INDEX_DIM, K3_INDEX_DIM, K3_INDEX_EPSILON);
 	x->collective(x->context,(void *)(uintptr_t)stream,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER,rows,K3_INDEX_DIM,x->index_local,
 		x->index_full + (uint64_t)x->first_key * K3IndexKv::kSlotBytes);
 	x->collective(x->context,(void *)(uintptr_t)stream,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER,rows,K3_INDEX_HEADS,x->index_heads_local,x->index_heads);
@@ -795,10 +795,10 @@ static int32_t K3StreamedMlaNode(K3LayerBuffers *b, const K3LayerWeights *shards
 	status = K3LayerMlaDown<Format>(b,rows,multiprocessors,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_Q_LORA_RANK + 8u) * sizeof(float), stream,
-		b->latent_bf16,0,(const uint16_t *)b->mla_q_norm_weight, 0,b->latent_bf16,K3_Q_LORA_RANK,K3_Q_LORA_RANK,K3_LORA_RMS_EPSILON);
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_KV_LORA_RANK + 8u) * sizeof(float), stream,
-		b->kv_slot_bf16,0,(const uint16_t *)b->mla_kv_a_norm_weight, 0,b->kv_slot_bf16,K3_KV_LORA_RANK,K3_MLA_KV_A_DIM,K3_LORA_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->latent_bf16, (const uint16_t *)0, (const uint16_t *)b->mla_q_norm_weight, (uint16_t *)0, b->latent_bf16, K3_Q_LORA_RANK, K3_Q_LORA_RANK, K3_LORA_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->kv_slot_bf16, (const uint16_t *)0, (const uint16_t *)b->mla_kv_a_norm_weight, (uint16_t *)0, b->kv_slot_bf16, K3_KV_LORA_RANK, K3_MLA_KV_A_DIM, K3_LORA_RMS_EPSILON);
 	x->collective(x->context,(void *)(uintptr_t)stream,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER,rows,K3_Q_LORA_RANK,b->latent_bf16,x->q_latents);
 	x->collective(x->context,(void *)(uintptr_t)stream,SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER,rows,Geometry::kSlotBytes / 2u,b->kv_slot_bf16,
 		x->latent_keys + (uint64_t)x->first_key * Geometry::kSlotBytes);
@@ -1006,9 +1006,7 @@ static int32_t K3StreamedSlice(K3LayerBuffers *b, const K3LayerWeights *weights,
 		K3AttnRes(b,b->attnres_out_weight,((K3_LAYERS - 1u) / K3_ATTNRES_BLOCK_SIZE) + 2u,rows,stream);
 		return(LM_LAUNCH_OK);
 	}
-	LM_LAUNCH((LmCopyRowsKernel<K3_LAYER_THREADS>),
-		dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS,LmLaunchGridRows(rows)),
-		K3_LAYER_THREADS, 0, stream,
-		b->attnres_partial_bf16,b->hidden_bf16,rows,K3_HIDDEN);
+	(void)LmCopyRows(dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows)), stream,
+		b->attnres_partial_bf16, b->hidden_bf16, rows, K3_HIDDEN);
 	return(LM_LAUNCH_OK);
 }

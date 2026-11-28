@@ -64,6 +64,29 @@ template __global__ void SparkNvrmLongTemplate<SparkNvrmFixtureValue, SparkNvrmF
 	SparkNvrmFixtureValue value);
 }
 
+template<uint32_t THREADS>
+__global__ void LmBf16RmsNormKernel(const uint16_t *input, const uint16_t *weight, uint16_t *output, uint32_t dimension,
+	uint32_t row_stride, float epsilon)
+{
+	const uint32_t index = blockIdx.x * blockDim.x + threadIdx.x;
+	if ( index < dimension )
+		output[index] = input[index] ^ weight[index] ^ (uint16_t)(row_stride + (uint32_t)epsilon);
+}
+
+template<uint32_t THREADS, class Weight, bool ROUND_FIRST = false>
+__global__ void LmFusedResidualRmsNormKernel(const uint16_t *__restrict__ input_bf16,
+	const uint16_t *__restrict__ residual_bf16, const Weight *__restrict__ weight, uint16_t *__restrict__ residual_out_bf16,
+	uint16_t *__restrict__ output_bf16, uint32_t dimension, uint32_t row_stride, float epsilon)
+{
+	const uint32_t index = blockIdx.x * blockDim.x + threadIdx.x;
+	if ( index < dimension )
+	{
+		if ( residual_out_bf16 != 0 && residual_bf16 != 0 )
+			residual_out_bf16[index] = residual_bf16[index];
+		output_bf16[index] = input_bf16[index] ^ (uint16_t)weight[index] ^ (uint16_t)(row_stride + (uint32_t)epsilon + (ROUND_FIRST ? 1u : 0u));
+	}
+}
+
 template __global__ void LmBf16RmsNormKernel<256u>(const uint16_t *input, const uint16_t *weight, uint16_t *output, uint32_t dimension,
 	uint32_t row_stride, float epsilon);
 template __global__ void LmFusedResidualRmsNormKernel<256u, uint16_t, false>(const uint16_t *__restrict__ input_bf16,

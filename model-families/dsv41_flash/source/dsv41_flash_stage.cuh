@@ -662,8 +662,8 @@ static int32_t D41LinearPair(const D41Fp8Linear *first, const D41Fp8Linear *seco
 
 static void D41RmsNorm(const uint16_t *input, const uint16_t *weight, uint16_t *output, uint32_t rows, uint32_t width, SparkGpuStream stream)
 {
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<D41_THREADS,uint16_t>), rows, D41_THREADS, (width + 8u) * sizeof(float), stream,
-		(uint16_t *)input, (const uint16_t *)0, weight, (uint16_t *)0, output, width, width, D41_EPS);
+	(void)LmFusedResidualRmsNorm<uint16_t, false>(rows, stream,
+		input, (const uint16_t *)0, weight, (uint16_t *)0, output, width, width, D41_EPS);
 }
 
 static void D41Fp8Qdq(uint16_t *data, uint64_t elements, SparkGpuStream stream)
@@ -994,7 +994,7 @@ static SparkStatus D41EngramApply(D41ModelState *state, uint32_t which, const Sp
 		D41_ENGRAM_KV_LOCAL / D41_ENGRAM_KV_PARTS, state->engram_kv_local, state->engram_kv_gathered);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	LM_LAUNCH((LmRankMajorRowsKernel<D41_THREADS>), dim3(D41Blocks(D41_ENGRAM_KV_ROWS / 8u), rows), D41_THREADS, 0, stream, state->engram_kv_gathered,
+	(void)LmRankMajorRows(dim3(D41Blocks(D41_ENGRAM_KV_ROWS / 8u), rows), stream, state->engram_kv_gathered,
 		state->engram_kv, rows, D41_ENGRAM_KV_LOCAL, D41_TP);
 	if ( state->own_pad != 0u )
 		SparkGpuMemsetAsync(state->engram_kv + (uint64_t)rows * D41_ENGRAM_KV_ROWS, 0, (uint64_t)state->own_pad * D41_ENGRAM_KV_ROWS * sizeof(uint16_t), stream);
@@ -1438,7 +1438,7 @@ static SparkStatus D41SpreadGather(D41ModelState *state, SparkGpuStream stream, 
 	else if ( qdq != 0u )
 		D41RankMajorQdqLaunch(dim3(D41Blocks((uint64_t)ranks * width / 8u), rows), D41_THREADS, stream, state->moe_gathered, target, rows, width, ranks, first_rank);
 	else
-		LM_LAUNCH((LmRankMajorRowsKernel<D41_THREADS>), dim3(D41Blocks((uint64_t)ranks * width / 8u), rows), D41_THREADS, 0, stream, state->moe_gathered, target,
+		(void)LmRankMajorRows(dim3(D41Blocks((uint64_t)ranks * width / 8u), rows), stream, state->moe_gathered, target,
 			rows, width, ranks, first_rank);
 	return D41Launched();
 }
@@ -1955,12 +1955,12 @@ static SparkStatus D41AttentionWhole(D41ModelState *state, const D41Layer *layer
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			continue;
 		}
-		LM_LAUNCH((LmSliceColumnsKernel<D41_THREADS>), dim3(D41Blocks(D41_GROUP_WIDTH / 8u), rows), D41_THREADS, 0, stream, state->attn_merged,
+		(void)LmSliceColumns(dim3(D41Blocks(D41_GROUP_WIDTH / 8u), rows), stream, state->attn_merged,
 			state->group_input, local_width, group * D41_GROUP_WIDTH, D41_GROUP_WIDTH);
 		if ( D41QdqLinear(&layer->o_a[group], state->group_input, state->wo_a_group, rows, D41_GROUP_WIDTH, D41_GROUP_ROWS, sms, state->row_invariant,
 			&state->mx, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		LM_LAUNCH((LmSliceColumnsKernel<D41_THREADS>), dim3(D41Blocks(D41_GROUP_ROWS / 8u), rows), D41_THREADS, 0, stream, state->wo_a_group,
+		(void)LmSliceColumns(dim3(D41Blocks(D41_GROUP_ROWS / 8u), rows), stream, state->wo_a_group,
 			state->wo_a_out + (uint64_t)group * D41_GROUP_ROWS, D41_GROUP_ROWS, 0u, D41_GROUP_ROWS, D41_WO_A_ROWS);
 	}
 	status = D41OutputProject(state, layer, index, rows, sms, stream);
@@ -2027,7 +2027,7 @@ static SparkStatus D41AttentionRows(D41ModelState *state, const D41Layer *layer,
 		D41Rope(state->idx_pack_local, own, D41_LOCAL_INDEX_HEADS, D41_INDEX_DIM, D41_INDEX_DIM - D41_ROPE, step->positions + first, 0,
 			state->compress_frequency, 0u, 0, stream, state->rope_sc_compress + (uint64_t)first * D41K_ROPE_PAIRS);
 		SparkDsv41FlashLaunchFp4Pow2Qdq(stream, state->idx_pack_local, (uint64_t)own * (index_width / 32u), 32u);
-		LM_LAUNCH((LmScaleElementsKernel<uint16_t>), D41Blocks(((uint64_t)own * D41_LOCAL_INDEX_HEADS + 7u) >> 3u), D41_THREADS, 0, stream, state->idx_w_full,
+		(void)LmScaleElements<uint16_t>(D41Blocks(((uint64_t)own * D41_LOCAL_INDEX_HEADS + 7u) >> 3u), stream, state->idx_w_full,
 			(uint64_t)own * D41_LOCAL_INDEX_HEADS, (float)(1.0 / sqrt((double)D41_INDEX_DIM) / sqrt((double)D41_INDEX_HEADS)));
 		if ( !D41_ROWS )
 			D41IndexPackLaunch(own, D41_THREADS, stream, state->idx_pack_local, state->idx_w_full, state->q_gathered, index_width, D41_LOCAL_INDEX_HEADS, D41_INDEX_PACK);
@@ -2244,7 +2244,7 @@ static SparkStatus D41Attention(D41ModelState *state, const D41Layer *layer, uin
 			if ( oa_mx != 0u )
 				D41RankMajorMxLaunch(dim3(D41Blocks((2u * local_width) / 8u), rows), D41_THREADS, stream, state->attn_gathered, state->mx.codes, state->mx.scales, rows, local_width, 2u, (state->tp_rank / 2u) * 2u);
 			else
-				LM_LAUNCH((LmRankMajorRowsKernel<D41_THREADS>), dim3(D41Blocks((2u * local_width) / 8u), rows), D41_THREADS, 0, stream, state->attn_gathered,
+				(void)LmRankMajorRows(dim3(D41Blocks((2u * local_width) / 8u), rows), stream, state->attn_gathered,
 					state->group_input, rows, local_width, 2u, (state->tp_rank / 2u) * 2u);
 			status = D41Launched();
 		}
@@ -2959,7 +2959,7 @@ static SparkStatus D41Moe(D41ModelState *state, const D41Layer *layer, const Spa
 			state->post_mode = 1u;
 			return SPARK_STATUS_OK;
 		}
-		LM_LAUNCH((LmRankMajorRowsKernel<D41_THREADS>), dim3(D41Blocks(D41_HIDDEN / 8u), state->own_rows), D41_THREADS, 0, stream, state->moe_gathered,
+		(void)LmRankMajorRows(dim3(D41Blocks(D41_HIDDEN / 8u), state->own_rows), stream, state->moe_gathered,
 			state->own_out, state->own_rows, D41_HIDDEN_SLICE, D41_TP);
 		return D41Launched();
 	}
@@ -2968,7 +2968,7 @@ static SparkStatus D41Moe(D41ModelState *state, const D41Layer *layer, const Spa
 			rows == 1u ? state->partial : state->moe_gathered, 1u, state->dump == 0 && rows > 1u ? 1u : 0u);
 	if ( status != SPARK_STATUS_OK || rows == 1u || state->post_mode == 1u || state->post_mode == 4u )
 		return status;
-	LM_LAUNCH((LmRankMajorRowsKernel<D41_THREADS>), dim3(D41Blocks(D41_HIDDEN / 8u), rows), D41_THREADS, 0, stream, state->moe_gathered, state->partial, rows,
+	(void)LmRankMajorRows(dim3(D41Blocks(D41_HIDDEN / 8u), rows), stream, state->moe_gathered, state->partial, rows,
 		D41_HIDDEN_SLICE, D41_TP);
 	return D41Launched();
 }
@@ -3372,7 +3372,7 @@ static uint32_t D41TailOwnable(const D41ModelState *state, const SparkStageRunne
 static SparkStatus D41TailCompress(D41ModelState *state, const SparkStageRunnerStep *step, SparkGpuStream stream)
 {
 	const D41Layer *layer = &state->layers[D41_CANDIDATE_SOURCE];
-	LM_LAUNCH((LmHcCollapseKernel<D41K_HC>), dim3(D41Blocks(D41_HIDDEN), step->rows), D41_THREADS, 0, stream, state->streams, state->pre_head, state->x, D41_HIDDEN);
+	(void)LmHcCollapse<D41K_HC>(D41Blocks(D41_HIDDEN), step->rows, stream, state->streams, state->pre_head, state->x, D41_HIDDEN);
 	D41RmsNorm(state->x, layer->attn_norm, state->x, step->rows, D41_HIDDEN, stream);
 	return D41Compress(state, layer, D41_CANDIDATE_SOURCE, step, stream);
 }
@@ -3790,7 +3790,7 @@ struct D41Cuda : CudaStage<D41Cuda>
 		const uint32_t own = state->own_rows;
 		if ( status == SPARK_STATUS_OK && own != 0u )
 		{
-			LM_LAUNCH((LmHcCollapseKernel<D41K_HC>), dim3(D41Blocks(D41_HIDDEN), own), D41_THREADS, 0, stream,
+			(void)LmHcCollapse<D41K_HC>(D41Blocks(D41_HIDDEN), own, stream,
 				state->streams + (uint64_t)state->own_first * D41K_HC * D41_HIDDEN, state->pre_head + (uint64_t)state->own_first * D41K_HC, state->own_x,
 				D41_HIDDEN);
 			status = D41Launched();
@@ -3801,7 +3801,7 @@ struct D41Cuda : CudaStage<D41Cuda>
 				status = SPARK_STATUS_INTERNAL_ERROR;
 		}
 		else if ( status == SPARK_STATUS_OK && frame.current->rows != 0u )
-			LM_LAUNCH((LmHcCollapseKernel<D41K_HC>), dim3(D41Blocks(D41_HIDDEN), frame.current->rows), D41_THREADS, 0, stream, state->streams, state->pre_head,
+			(void)LmHcCollapse<D41K_HC>(D41Blocks(D41_HIDDEN), frame.current->rows, stream, state->streams, state->pre_head,
 				frame.current->hidden_bf16, D41_HIDDEN);
 		state->own_rows = 0u;
 		state->own_first = 0u;
@@ -4014,7 +4014,7 @@ struct D41Cuda : CudaStage<D41Cuda>
 		else if ( mode == 3u )
 			D41HcPostFusedLaunch<D41K_HC, 3u>(dim3(D41Blocks(D41_HIDDEN / 8u), rows), D41_THREADS, frame.stream, state->moe_gathered, post_p, comb_p, st, rows, D41_HIDDEN, D41_TP, 0u);
 		else
-			LM_LAUNCH_DEPENDENT((LmHcPostF32SourceMajorKernel<D41K_HC>), dim3(D41Blocks(D41_HIDDEN / 8u), rows), D41_THREADS, 0, frame.stream,
+			(void)LmHcPostF32SourceMajor<D41K_HC>(rows, frame.stream,
 				own != 0u ? state->own_out : state->partial, post_p, comb_p, st, D41_HIDDEN);
 		return SPARK_STATUS_OK;
 	}
@@ -4041,11 +4041,11 @@ struct D41Cuda : CudaStage<D41Cuda>
 		if ( own == 0u )
 		{
 			if ( state->tap_slab != 0 )
-				LM_LAUNCH((LmStreamMeanRowsKernel<D41_THREADS>), grid, D41_THREADS, 0, frame.stream, state->streams, state->tap_slab + offset, rows, D41K_HC,
+				(void)LmStreamMeanRows(grid, frame.stream, state->streams, state->tap_slab + offset, rows, D41K_HC,
 					D41_HIDDEN, state->tap_stride);
 			return D41Launched();
 		}
-		LM_LAUNCH((LmStreamMeanRowsKernel<D41_THREADS>), grid, D41_THREADS, 0, frame.stream, state->streams + (uint64_t)state->own_first * D41K_HC * D41_HIDDEN,
+		(void)LmStreamMeanRows(grid, frame.stream, state->streams + (uint64_t)state->own_first * D41K_HC * D41_HIDDEN,
 			state->moe_send, own, D41K_HC, D41_HIDDEN, D41_HIDDEN);
 		status = D41Launched();
 		if ( status == SPARK_STATUS_OK )

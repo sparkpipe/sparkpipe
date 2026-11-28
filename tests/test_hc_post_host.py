@@ -42,10 +42,7 @@ int main(void)
 	if ( fread(out,sizeof(uint16_t),rows*width,stdin) != rows*width || fread(snapshot,sizeof(uint16_t),rows*hc*width,stdin) != rows*hc*width || fread(post,sizeof(float),rows*hc,stdin) != rows*hc || fread(comb,sizeof(float),rows*hc*hc,stdin) != rows*hc*hc )
 		return(3);
 	destination = alias != 0 ? snapshot : result;
-	threadIdx.x = 0; blockDim.x = 1; gridDim.y = 3;
-	for (blockIdx.y=0; blockIdx.y<gridDim.y; blockIdx.y++)
-		for (blockIdx.x=0; blockIdx.x<=rows; blockIdx.x++)
-			LmHcPostBf16Kernel<4u>(out,snapshot,post,comb,destination,rows,hc,width);
+	LmHcPostBf16<4u>(rows, 3u, 0, out, snapshot, post, comb, destination, width);
 	return(fwrite(destination,sizeof(uint16_t),rows*hc*width,stdout) == rows*hc*width ? 0 : 4);
 }
 '''.replace('HC_KERNEL', str(args.kernel.resolve()))
@@ -54,9 +51,9 @@ int main(void)
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
         (path/'probe.cu').write_text(source)
-        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-I'+str(ROOT/'inference/kernels'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
+        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT/'tests/host_cuda/shim'), '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-I'+str(ROOT/'inference/kernels'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
         for rows in (1, 3, 17):
-            for hc in (1, 2, 4):
+            for hc in (4,):
                 for width in (7, 257, 4096):
                     out = bf16(rng.integers(-128,129,(rows,width))/64)
                     snapshot = bf16(rng.integers(-128,129,(rows,hc,width))/64)

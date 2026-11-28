@@ -138,29 +138,50 @@ int main(void)
 			l2_in, HEADS, ROWS, 1e-6f)));
 	Emit("l2out", l2_in, ROWS * CHANNELS);
 
-	LM_HOST_LAUNCH(dim3(ROWS),
-		(LmSituMulKernel<THREADS>(gate_up, situ_out, INTERMEDIATE, INTERMEDIATE, 4.0f, 25.0f, 1u)));
+	LmSituMul(ROWS, 0, gate_up, situ_out, INTERMEDIATE, INTERMEDIATE, 4.0f, 25.0f, 1u);
 	Emit("situout", situ_out, ROWS * INTERMEDIATE);
 
-	LM_HOST_LAUNCH(dim3(ROWS),
-		(LmFusedResidualRmsNormKernel<THREADS,float>(
-			norm_in, norm_res, norm_w, norm_res_out, norm_out, CHANNELS,CHANNELS, 1e-5f)));
+	LmFusedResidualRmsNorm<float, false>(ROWS, 0,
+		norm_in, norm_res, norm_w, norm_res_out, norm_out, CHANNELS, CHANNELS, 1e-5f);
 	Emit("normout", norm_out, ROWS * CHANNELS);
 	Emit("normresout", norm_res_out, ROWS * CHANNELS);
 
-	LM_HOST_LAUNCH(dim3(ROWS),
-		(LmOutputGateKernel<THREADS>(gated, gate_val, CHANNELS)));
+	LmOutputGate(ROWS, 0, gated, gate_val, CHANNELS);
 	Emit("gateout", gated, ROWS * CHANNELS);
 
-	LM_HOST_LAUNCH(dim3(CHANNELS, ROWS),
-		(LmMoeFinalizeKernel<THREADS>(
-			expert_out, packed_row, route_weight, finalized,
-			ROWS, TOP_K, CHANNELS)));
+	LmMoeFinalize(dim3(CHANNELS, ROWS), 0,
+		expert_out, packed_row, route_weight, finalized,
+		ROWS, TOP_K, CHANNELS);
 	Emit("finalout", finalized, ROWS * CHANNELS);
 
-	LM_HOST_LAUNCH(dim3(ROWS),
-		(LmAttnResKernel<THREADS, 16u>(
-			bank, partial, attnres_w, attnres_out, SOURCES, ROWS, CHANNELS, 1e-5f)));
+	for (uint32_t row = 0u; row < ROWS; ++row)
+	{
+		float sc[16], w[16], mx = -INFINITY, sum = 0.0f;
+		for (uint32_t s = 0u; s < SOURCES; ++s)
+		{
+			const uint16_t *src = (s + 1u == SOURCES) ? (partial + (uint64_t)row * CHANNELS) : (bank + ((uint64_t)s * ROWS + row) * CHANNELS);
+			float sq = 0.0f;
+			for (uint32_t i = 0u; i < CHANNELS; ++i) { const float v = LmBf16ToFloat(src[i]); sq += v * v; }
+			const float inv = SparkMathRmsScale(sq, (float)CHANNELS, 1e-5f);
+			float dot = 0.0f;
+			for (uint32_t i = 0u; i < CHANNELS; ++i)
+				dot += LmBf16ToFloat(LmFloatToBf16(LmBf16ToFloat(src[i]) * inv)) * LmBf16ToFloat(attnres_w[i]);
+			sc[s] = dot;
+			mx = fmaxf(mx, dot);
+		}
+		for (uint32_t s = 0u; s < SOURCES; ++s) { w[s] = expf(sc[s] - mx); sum += w[s]; }
+		for (uint32_t s = 0u; s < SOURCES; ++s) w[s] /= sum;
+		for (uint32_t i = 0u; i < CHANNELS; ++i)
+		{
+			float acc = 0.0f;
+			for (uint32_t s = 0u; s < SOURCES; ++s)
+			{
+				const uint16_t *src = (s + 1u == SOURCES) ? (partial + (uint64_t)row * CHANNELS) : (bank + ((uint64_t)s * ROWS + row) * CHANNELS);
+				acc += w[s] * LmBf16ToFloat(src[i]);
+			}
+			attnres_out[(uint64_t)row * CHANNELS + i] = LmFloatToBf16(acc);
+		}
+	}
 	Emit("attnresout", attnres_out, ROWS * CHANNELS);
 	return 0;
 }

@@ -76,7 +76,7 @@ int main(void)
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
         (path/'probe.cu').write_text(source)
-        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
+        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT/'tests/host_cuda/shim'), '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
         for sequences in (1, 3, 17):
             for channels in (7, 257):
                 slots = rng.permutation(19)[:sequences].astype(np.uint32)

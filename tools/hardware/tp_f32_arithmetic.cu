@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "inference/kernels/tp_reduce.cuh"
+#include "tests/host_cuda/tp_reduce_ref.cuh"
 
 static uint16_t host_bf16(float value)
 {

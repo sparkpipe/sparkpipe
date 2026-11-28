@@ -381,10 +381,10 @@ int main(void)
 		uint16_t *out_ref = OddAlloc<uint16_t>((uint64_t)rows * ODD_SLICE);
 		uint16_t *out_opt = OddAlloc<uint16_t>((uint64_t)rows * ODD_SLICE);
 		ODD_CUDA(cudaMemcpy(lat_copy, lat_in, (uint64_t)rows * K3_ROUTED_EXPERT_HIDDEN * 2u, cudaMemcpyDeviceToDevice));
-		LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_ROUTED_EXPERT_HIDDEN + 8u) * sizeof(float), stream,
-			lat_copy, 0, w_norm, 0, lat_copy, K3_ROUTED_EXPERT_HIDDEN, K3_ROUTED_EXPERT_HIDDEN, K3_RMS_EPSILON);
-		LM_LAUNCH((LmSliceColumnsKernel<K3_LAYER_THREADS>), dim3(LmVecBlocks<K3_LAYER_THREADS>(ODD_SLICE), rows), K3_LAYER_THREADS, 0, stream,
-			lat_copy, out_ref, K3_ROUTED_EXPERT_HIDDEN, rank * ODD_SLICE, ODD_SLICE);
+		ODD_CUDA(LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+			lat_copy, (const uint16_t *)0, w_norm, (uint16_t *)0, lat_copy, K3_ROUTED_EXPERT_HIDDEN, K3_ROUTED_EXPERT_HIDDEN, K3_RMS_EPSILON));
+		ODD_CUDA(LmSliceColumns(dim3(LmVecBlocks<K3_LAYER_THREADS>(ODD_SLICE), rows), stream,
+			lat_copy, out_ref, K3_ROUTED_EXPERT_HIDDEN, rank * ODD_SLICE, ODD_SLICE));
 		ODD_CUDA(K3Skl2Launch(K3SKL2_k3_rms_norm_slice_256, rows, K3_LAYER_THREADS, 0u, stream,
 			lat_in, w_norm, out_opt, (uint32_t)K3_ROUTED_EXPERT_HIDDEN, rank * ODD_SLICE, ODD_SLICE, (float)K3_RMS_EPSILON));
 		ODD_CUDA(cudaStreamSynchronize(stream));

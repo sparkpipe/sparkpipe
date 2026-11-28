@@ -594,8 +594,8 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 			{
 				LmSplit2RowsLaunch(state->index_qk, state->index_query, state->index_key, rows,
 					G::kIndexHeads * G::kIndexDim, G::kIndexDim, stream);
-				LM_LAUNCH((LmHeadRmsNormKernel<QH_THREADS,float>), dim3(G::kIndexHeads,rows), QH_THREADS, 0, stream,
-					state->index_query, layer->index_q_norm, state->index_query, rows, G::kIndexHeads, G::kIndexDim, QH_EPSILON, 1.0f);
+				(void)LmHeadRmsNorm<float>(rows, G::kIndexHeads, stream,
+					state->index_query, layer->index_q_norm, state->index_query, G::kIndexDim, QH_EPSILON, 1.0f);
 				LmRopePerHeadLaunch(state->index_query, step->positions, G::kIndexHeads, G::kIndexDim, G::kRopeDim, G::kRopeTheta,
 					(const float *)0, 1.0f, 0u, rows, stream);
 			}
@@ -1576,10 +1576,10 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 		}
 		if ( status == SPARK_STATUS_OK && state->tap_slab != 0 && state->tap_output[index] >= 0 )
 		{
-			LM_LAUNCH((LmAddRowsStridedKernel<QH_THREADS>), dim3(LmGridBlocks<QH_THREADS>(G::kHidden), frame.step->rows), QH_THREADS, 0, frame.stream,
+			status = LmAddRowsStrided(dim3(LmGridBlocks<QH_THREADS>(G::kHidden), frame.step->rows), frame.stream,
 				frame.step->hidden_bf16, state->partial, state->tap_slab + (uint64_t)frame.step->dispatch_row_offset * state->tap_stride +
-				(uint64_t)state->tap_output[index] * G::kHidden, frame.step->rows, G::kHidden, state->tap_stride);
-			status = CudaStageLaunched();
+				(uint64_t)state->tap_output[index] * G::kHidden, frame.step->rows, G::kHidden, state->tap_stride) == SPARK_GPU_SUCCESS
+				? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 		}
 		if ( status == SPARK_STATUS_OK && state->services->layer_done != 0 )
 			state->services->layer_done(state->services->context, index);
@@ -1589,7 +1589,7 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 	static SparkStatus AddRows(State *state, const Frame &frame)
 	{
 		const uint64_t width = (uint64_t)frame.step->rows * G::kHidden;
-		LM_LAUNCH((LmAddElementsKernel), LmVecBlocks<QH_THREADS>(width), QH_THREADS, 0, frame.stream, frame.step->hidden_bf16, state->partial, width);
+		(void)LmAddElements(LmVecBlocks<QH_THREADS>(width), frame.stream, frame.step->hidden_bf16, state->partial, width);
 		return SPARK_STATUS_OK;
 	}
 

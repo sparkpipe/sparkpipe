@@ -63,11 +63,8 @@ static void Case(uint32_t rows,uint32_t dimension,uint32_t row_stride,float ampl
 	CUDA(cudaMemcpy(device_weight,weight.data(),weight.size()*2u,cudaMemcpyHostToDevice));
 	CUDA(cudaMemset(device_staged,0,input.size()*2u)); CUDA(cudaMemset(device_reference,0,input.size()*2u));
 	if (shared > 48u*1024u)
-	{
-		CUDA(cudaFuncSetAttribute((const void *)LmBf16RmsNormKernel<NORM_THREADS>,cudaFuncAttributeMaxDynamicSharedMemorySize,(int)shared));
 		CUDA(cudaFuncSetAttribute((const void *)ReferenceRmsNormKernel<NORM_THREADS>,cudaFuncAttributeMaxDynamicSharedMemorySize,(int)shared));
-	}
-	LmBf16RmsNormKernel<NORM_THREADS><<<rows,NORM_THREADS,shared,stream>>>(device_input,device_weight,device_staged,dimension,row_stride,1e-5f);
+	REQUIRE(LmBf16RmsNorm(rows, (SparkGpuStream)stream, device_input, device_weight, device_staged, dimension, row_stride, 1e-5f) == SPARK_GPU_SUCCESS);
 	ReferenceRmsNormKernel<NORM_THREADS><<<rows,NORM_THREADS,shared,stream>>>(device_input,device_weight,device_reference,dimension,row_stride,1e-5f);
 	CUDA(cudaPeekAtLastError());
 	CUDA(cudaStreamSynchronize(stream));

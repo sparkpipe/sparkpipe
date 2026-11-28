@@ -59,11 +59,9 @@ static void HostHeadRun(uint32_t rows_kernel,const uint16_t *normed,const uint16
 {
 	static float candidate_score[HOST_MAX_ROWS * HOST_TILES];
 	static uint32_t candidate_token[HOST_MAX_ROWS * HOST_TILES];
-	if (rows_kernel != 0u)
-		LM_LAUNCH((LmHeadCandidateRowsKernel<256u,HOST_TILE,16u>),dim3(HOST_TILES,(rows + 15u) / 16u),256u,0,0,normed,weight,(const uint32_t *)0,candidate_score,candidate_token,rows,HOST_HIDDEN,HOST_VOCABULARY);
-	else
-		LM_LAUNCH((LmHeadCandidateKernel<256u,HOST_TILE>),dim3(HOST_TILES,rows),256u,0,0,normed,weight,(const uint32_t *)0,candidate_score,candidate_token,rows,HOST_HIDDEN,HOST_VOCABULARY);
-	LM_LAUNCH((LmHeadCommitKernel<256u>),dim3(rows),256u,0,0,candidate_score,candidate_token,HOST_TILES,token,score,rows);
+	(void)rows_kernel;
+	LmHeadCandidate(HOST_TILES, rows, 0, normed, weight, (const uint32_t *)0, candidate_score, candidate_token, HOST_HIDDEN, HOST_VOCABULARY);
+	LmHeadCommit(rows, 0, candidate_score, candidate_token, HOST_TILES, token, score);
 }
 
 static void HostHeadCase(uint32_t rows)

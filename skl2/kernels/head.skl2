@@ -1000,12 +1000,11 @@ macro head_cand_store_stage(stage, base_off, w_off, st) {
     }
 }
 
-macro head_cand_fast_sub(
+macro head_sub_dot_128(
     tid, base_index, vocabulary, chunks, has_tok, token_ids, head_weight_bf16,
-    act_row, row_bytes, stage, input_s, best, best_tok
+    act_row, row_bytes, stage, input_s, out_total
 ) {
-    reg u32 index = base_index + tid;
-    reg f32 total = 0.0f;
+    out_total = 0.0f;
     reg u32x4 st0; reg u32x4 st1; reg u32x4 st2; reg u32x4 st3;
     reg u32 sl0 = tid; reg u32 sl1 = tid + 256; reg u32 sl2 = tid + 512; reg u32 sl3 = tid + 768;
     reg u32 i0 = base_index + (sl0 >> 3); reg u32 i1 = base_index + (sl1 >> 3);
@@ -1039,8 +1038,8 @@ macro head_cand_fast_sub(
             reg u32 ibase = buf << 6;
             for (reg u32 el = 0; el < 32; el += 1) {
                 reg u32 word = lds32(stage, sbase + el);
-                total = fma(lds32(input_s, ibase + (el << 1)), bf16_lo(word), total);
-                total = fma(lds32(input_s, ibase + (el << 1) + 1), bf16_hi(word), total);
+                out_total = fma(lds32(input_s, ibase + (el << 1)), bf16_lo(word), out_total);
+                out_total = fma(lds32(input_s, ibase + (el << 1) + 1), bf16_hi(word), out_total);
             }
         }
         if (chunk + 1 < chunks) {
@@ -1055,6 +1054,15 @@ macro head_cand_fast_sub(
         }
         barrier();
     }
+}
+
+macro head_cand_fast_sub(
+    tid, base_index, vocabulary, chunks, has_tok, token_ids, head_weight_bf16,
+    act_row, row_bytes, stage, input_s, best, best_tok
+) {
+    reg u32 index = base_index + tid;
+    reg f32 total = 0.0f;
+    head_sub_dot_128(tid, base_index, vocabulary, chunks, has_tok, token_ids, head_weight_bf16, act_row, row_bytes, stage, input_s, total);
     if (tid < 128 && index < vocabulary && total > best) {
         best = total;
         best_tok = index;
@@ -1140,6 +1148,35 @@ kernel[BLOCK, 72] head_candidate_256_1024_pdl_bf16(
         }
     }
     head_cand_reduce_gt(best, best_tok, shared_score, shared_token, wid, lane, row * gx + tile, candidate_score, candidate_token);
+    preexit();
+}
+
+@pdl
+@concept(head)
+kernel[BLOCK, 72] head_logits_rows_pdl_bf16(
+    global u32* normed_bf16, global u32* head_weight_bf16, global f32* logits,
+    u32 rows, u32 hidden, u32 vocabulary, u32 logit_stride
+) {
+    shared u32 stage[8448];
+    shared f32 input_s[128];
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 base_index = ctaid_x() << 7; reg u32 row = ctaid_y();
+    if (row >= rows || base_index >= vocabulary) { preexit(); return; }
+    reg u32 row_bytes = hidden << 1;
+    ureg u64 act_row = ptr_add(normed_bf16, row, row_bytes);
+    reg u32 index = base_index + tid;
+    if (((hidden & 63) | (head_weight_bf16[0] & 15)) == 0) {
+        reg f32 total = 0.0f;
+        head_sub_dot_128(tid, base_index, vocabulary, hidden >> 6, 0, normed_bf16, head_weight_bf16, act_row, row_bytes, stage, input_s, total);
+        if (tid < 128 && index < vocabulary) { stg32(ptr_add(logits, row * logit_stride + index, 4), f32_as_u32(total)); }
+    } else if (tid < 128 && index < vocabulary) {
+        ureg u64 w_row = ptr_add(head_weight_bf16, index, row_bytes);
+        reg f32 total = 0.0f;
+        for (reg u32 el = 0; el < hidden; el += 1) {
+            total = fma(bf16_lo(ldg16_persist(ptr_add(act_row, el, 2))), bf16_lo(ldg16_stream(ptr_add(w_row, el, 2))), total);
+        }
+        stg32(ptr_add(logits, row * logit_stride + index, 4), f32_as_u32(total));
+    }
     preexit();
 }
 

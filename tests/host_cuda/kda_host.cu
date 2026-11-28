@@ -49,7 +49,7 @@ static int32_t TestGatedNorm(void)
 		value = f32(input[index]);
 		sum += value * value;
 	}
-	LM_HOST_LAUNCH(dim3(1u),(LmRmsNormSigmoidGateKernel<THREADS>(input,gate,weight,output,4u,1e-5f)));
+	LmRmsNormSigmoidGate(1u, 1u, 0, input, gate, weight, output, 4u, 1e-5f);
 	for (index=0u; index<4u; index++)
 	{
 		value = f32(input[index]) / sqrt(sum / 4.0 + 1e-5);

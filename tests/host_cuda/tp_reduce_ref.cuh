@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dtype.cuh"
+#include "inference/kernels/dtype.cuh"
 
 template<uint32_t MaxRanks>
 struct LmTpF32Contributions

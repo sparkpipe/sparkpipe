@@ -52,7 +52,7 @@ static void ProbeCase(uint32_t rows,uint32_t dimension,uint32_t in_place,uint32_
 		ProbeFillKernel<<<64,256>>>(device_input,count,1u,dimension);
 		if ( launch == 0u )
 			PROBE_CUDA(cudaMemcpy(input.data(),device_input,count * 2u,cudaMemcpyDeviceToHost));
-		LmLayerNormKernel<256u,uint16_t><<<rows,256u,(dimension + 8u) * sizeof(float)>>>(device_input,device_weight,device_bias,in_place != 0u ? device_input : device_output,dimension,dimension,1.0e-6f);
+		(void)LmLayerNorm(rows, 0, device_input, device_weight, device_bias, in_place != 0u ? device_input : device_output, dimension, dimension, 1.0e-6f);
 		PROBE_CUDA(cudaDeviceSynchronize());
 		PROBE_CUDA(cudaMemcpy(launch == 0u ? first.data() : again.data(),in_place != 0u ? device_input : device_output,count * 2u,cudaMemcpyDeviceToHost));
 		if ( launch != 0u && memcmp(first.data(),again.data(),count * 2u) != 0 )

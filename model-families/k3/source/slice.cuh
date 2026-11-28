@@ -667,7 +667,7 @@ struct K3Cuda
 		const K3LayerBuffers *b = Lane(c, lane);
 		const uint32_t rows = c.rows[lane];
 		if ( state->tap_slab != 0 && state->tap_output[layer] >= 0 )
-			LM_LAUNCH((LmCopyRowsStridedKernel<K3_LAYER_THREADS>), dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS,LmLaunchGridRows(rows)), K3_LAYER_THREADS, 0,
+			(void)LmCopyRowsStrided(dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows)),
 				Stream(c, stream), b->attnres_partial_bf16, state->tap_slab + (uint64_t)row_offset * state->tap_row_stride +
 				((uint64_t)state->tap_output[layer] * K3_HIDDEN), rows, K3_HIDDEN, state->tap_row_stride);
 	}
@@ -676,7 +676,7 @@ struct K3Cuda
 	{
 		const K3LayerBuffers *b = Lane(c, lane);
 		const uint32_t rows = c.rows[lane];
-		LM_LAUNCH((LmCopyRowsKernel<K3_LAYER_THREADS>), dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS,LmLaunchGridRows(rows)), K3_LAYER_THREADS, 0,
+		(void)LmCopyRows(dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows)),
 			Stream(c, stream), b->attnres_partial_bf16, b->hidden_bf16, rows, K3_HIDDEN);
 	}
 };

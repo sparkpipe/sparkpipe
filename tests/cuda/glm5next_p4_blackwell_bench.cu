@@ -243,7 +243,7 @@ static void BenchKdaFusedAndWy(cudaStream_t stream)
 	FillF32(kda_norm_w, G5N_KDA_VALUE, 207u, 1.0f, 0.1f, stream);
 	auto run_ng_ref = [&]()
 	{
-		LM_LAUNCH((LmRmsNormSigmoidGateKernel<G5N_THREADS>), dim3((uint64_t)rows * heads), G5N_THREADS, 0, (SparkGpuStream)stream,
+		(void)LmRmsNormSigmoidGate(rows, heads, (SparkGpuStream)stream,
 			q_tmp, gate_ref, kda_norm_w, ng_ref, G5N_KDA_VALUE, G5N_EPS);
 	};
 	auto run_ng_opt = [&]()

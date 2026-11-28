@@ -13,6 +13,65 @@ LmHostDim3 blockIdx, threadIdx, blockDim, gridDim;
 
 #include "inference/kernels/head.cuh"
 
+template<uint32_t TILE, uint32_t K>
+static inline uint32_t LmHeadTopkCandidatePairs(uint32_t rows, uint32_t vocabulary)
+{
+	return rows * ((vocabulary + TILE - 1u) / TILE) * K;
+}
+
+template<uint32_t THREADS, uint32_t TILE, uint32_t K>
+static int32_t LmHeadTopk(const uint16_t *normed_bf16, const uint16_t *head_weight_bf16, const uint32_t *token_ids,
+	float *candidate_score, uint32_t *candidate_token, uint32_t *token_out, float *score_out,
+	uint32_t rows, uint32_t hidden, uint32_t vocabulary, SparkGpuStream stream)
+{
+	(void)THREADS; (void)stream;
+	const uint32_t tiles = (vocabulary + TILE - 1u) / TILE;
+	for (uint32_t row = 0u; row < rows; ++row)
+	{
+		for (uint32_t tile = 0u; tile < tiles; ++tile)
+		{
+			const uint32_t begin = tile * TILE, end = (begin + TILE) < vocabulary ? (begin + TILE) : vocabulary;
+			uint32_t taken[K];
+			for (uint32_t r = 0u; r < K; ++r)
+			{
+				float best = -INFINITY; uint32_t best_tok = 0xffffffffu;
+				for (uint32_t idx = begin; idx < end; ++idx)
+				{
+					const uint32_t tok = token_ids != 0 ? token_ids[idx] : idx;
+					bool skip = false;
+					for (uint32_t p = 0u; p < r; ++p) if ( taken[p] == tok ) skip = true;
+					if ( skip ) continue;
+					float tot = 0.0f;
+					for (uint32_t h = 0u; h < hidden; ++h)
+						tot += LmBf16ToFloat(normed_bf16[(uint64_t)row * hidden + h]) * LmBf16ToFloat(head_weight_bf16[(uint64_t)tok * hidden + h]);
+					if ( tot > best || (tot == best && tok < best_tok) ) { best = tot; best_tok = tok; }
+				}
+				candidate_score[((row * tiles) + tile) * K + r] = best;
+				candidate_token[((row * tiles) + tile) * K + r] = best_tok;
+				taken[r] = best_tok;
+			}
+		}
+		uint32_t taken[K];
+		for (uint32_t r = 0u; r < K; ++r)
+		{
+			float best = -INFINITY; uint32_t best_tok = 0xffffffffu;
+			for (uint32_t idx = 0u; idx < tiles * K; ++idx)
+			{
+				const float sc = candidate_score[(row * tiles * K) + idx];
+				const uint32_t tok = candidate_token[(row * tiles * K) + idx];
+				bool skip = false;
+				for (uint32_t p = 0u; p < r; ++p) if ( taken[p] == tok ) skip = true;
+				if ( skip ) continue;
+				if ( sc > best || (sc == best && tok < best_tok) ) { best = sc; best_tok = tok; }
+			}
+			token_out[(row * K) + r] = best_tok;
+			if ( score_out != 0 ) score_out[(row * K) + r] = best;
+			taken[r] = best_tok;
+		}
+	}
+	return LM_LAUNCH_OK;
+}
+
 #define THREADS 1u
 #define TILE 8u
 #define TOPK 3u

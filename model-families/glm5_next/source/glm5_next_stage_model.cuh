@@ -903,9 +903,9 @@ struct Glm5NextStage : CudaStage<Glm5NextStage<G>>
 			return SPARK_STATUS_OK;
 		const uint32_t rows = frame.step->rows;
 		const uint64_t offset = (uint64_t)frame.step->dispatch_row_offset * state->tap_stride + (uint64_t)state->tap_output[layer] * G5N_HIDDEN;
-		LM_LAUNCH((LmStreamMeanRowsKernel<G5N_THREADS>), dim3(LmGridBlocks<G5N_THREADS>(G5N_HIDDEN), rows), G5N_THREADS, 0, frame.stream,
-			streams, state->tap_slab + offset, rows, G5N_HC, G5N_HIDDEN, state->tap_stride);
-		return CudaStageLaunched();
+		return LmStreamMeanRows(dim3(LmGridBlocks<G5N_THREADS>(G5N_HIDDEN), rows), frame.stream,
+			streams, state->tap_slab + offset, rows, G5N_HC, G5N_HIDDEN, state->tap_stride) == SPARK_GPU_SUCCESS
+			? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 	}
 
 	static SparkStatus HyperNorm(Glm5NextModelState *state, Frame &frame, uint32_t layer, Glm5NextPart part)
@@ -1006,9 +1006,9 @@ struct Glm5NextStage : CudaStage<Glm5NextStage<G>>
 		const uint32_t rows = step->rows;
 		if ( Glm5NextSkl2Launch(GLM5NEXTSKL2_hc_streams_mean_256, rows, G5N_THREADS, 0u, frame.stream, state->streams, state->streams_mean, (uint32_t)G5N_HIDDEN, rows) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		LM_LAUNCH((LmBf16RmsNormKernel<G5N_THREADS>), rows, G5N_THREADS, (G5N_HIDDEN + 8u) * sizeof(float), frame.stream, state->streams_mean,
-			(const uint16_t *)state->final_norm, step->hidden_bf16, G5N_HIDDEN, G5N_HIDDEN, G5N_EPS);
-		if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+		if ( LmBf16RmsNorm(rows, frame.stream, state->streams_mean,
+				(const uint16_t *)state->final_norm, step->hidden_bf16, G5N_HIDDEN, G5N_HIDDEN, G5N_EPS) != SPARK_GPU_SUCCESS ||
+			SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		state->steps++;
 		if ( rows > step->sequences )

@@ -674,7 +674,7 @@ static int32_t GlmIndexerKeys(const GlmBuffers *b, uint32_t rows, uint32_t sms, 
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			return LM_LAUNCH_OK;
 		}
-	LM_LAUNCH((LmLayerNormKernel<GLM_THREADS,uint16_t>), rows, GLM_THREADS, (S::kIndexDim + 8u) * sizeof(float), stream,
+	(void)LmLayerNorm(rows, stream,
 		b->index_key_bf16, b->weights->index_norm_weight, b->weights->index_norm_bias, b->index_key_bf16, S::kIndexDim, S::kIndexDim, S::kIndexEpsilon);
 	LM_LAUNCH((LmRopeKernel<GLM_THREADS,S::kIndexPairing,S::kRopeTable,S::kRopeRoundedTerms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32>), rows, GLM_THREADS, 0, stream,
 		b->index_key_bf16, b->positions, S::kIndexDim, 0u, S::kRope, S::kRopeTheta, b->rope_table);
@@ -883,9 +883,8 @@ static int32_t GlmNormGate(uint16_t *rows_bf16, const uint16_t *down, const uint
 						SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 					return LM_LAUNCH_OK;
 				}
-			LM_LAUNCH((LmLowRankGateDownKernel<GLM_THREADS,S::kNormGateRank>), dim3(S::kNormGateRank, rows), GLM_THREADS, 0, stream, rows_bf16, down, bottleneck, S::kHidden);
-			LM_LAUNCH((LmLowRankGateApplyKernel<GLM_THREADS,S::kNormGateRank>), dim3((S::kHidden + GLM_THREADS - 1u) / GLM_THREADS, rows), GLM_THREADS, 0, stream,
-				rows_bf16, bottleneck, up, S::kHidden);
+			(void)LmLowRankGateDown(S::kNormGateRank, rows, stream, rows_bf16, down, bottleneck, S::kHidden);
+			(void)LmLowRankGateApply(S::kNormGateRank, rows, stream, rows_bf16, bottleneck, up, S::kHidden);
 		}
 	return GlmLaunched();
 }
@@ -899,7 +898,7 @@ static int32_t GlmAttentionProject(const GlmBuffers *b, uint32_t rows, uint32_t 
 		*index_k_done = 0u;
 	if ( b->prenormed == 0u )
 	{
-		LM_LAUNCH_DEPENDENT((LmFusedResidualRmsNormKernel<GLM_THREADS,uint16_t,S::kNormRoundFirst>), rows, GLM_THREADS, (S::kHidden + 8u) * sizeof(float), stream,
+		(void)LmFusedResidualRmsNorm<uint16_t, S::kNormRoundFirst>(rows, stream,
 			b->hidden_bf16, b->residual_bf16, b->weights->attn_norm, b->residual_bf16, b->normed_bf16, S::kHidden, S::kHidden, S::kRmsEpsilon);
 		if ( GlmNormGate<S>(b->normed_bf16, b->weights->attn_gate_down, b->weights->attn_gate_up, b->gate_bottleneck, rows, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
@@ -1169,8 +1168,8 @@ static int32_t GlmAttentionOutput(const GlmBuffers *b, uint32_t rows, uint32_t s
 				b->attn_heads, rows, stream, b->row_exact, b->single_sequence_rows) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		if constexpr ( S::kQueryGate != 0u )
-			LM_LAUNCH_DEPENDENT((LmHeadSigmoidGateKernel<GLM_THREADS>), dim3(rows,b->attn_heads), GLM_THREADS, 0, stream,
-				b->attention_value_bf16, b->q_bf16, b->attn_heads, S::kValue, S::kQueryHead, S::kNope + S::kRope);
+			(void)LmHeadSigmoidGate(rows, b->attn_heads, stream,
+				b->attention_value_bf16, b->q_bf16, S::kValue, S::kQueryHead, S::kNope + S::kRope);
 	}
 	return GlmLinear<S>(b->attention_value_bf16, b->weights->o_proj, b->attention_out_bf16, rows, b->attn_output_columns, S::kHidden, S::kHidden, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 }
@@ -1289,7 +1288,7 @@ static int32_t GlmDenseMlp(const GlmBuffers *b, uint32_t rows, uint32_t sms, Spa
 	int32_t status;
 	if ( b->prenormed == 0u )
 	{
-		LM_LAUNCH_DEPENDENT((LmFusedResidualRmsNormKernel<GLM_THREADS,uint16_t,S::kNormRoundFirst>), rows, GLM_THREADS, (S::kHidden + 8u) * sizeof(float), stream,
+		(void)LmFusedResidualRmsNorm<uint16_t, S::kNormRoundFirst>(rows, stream,
 			b->attention_out_bf16, b->residual_bf16, b->weights->post_norm, b->residual_bf16, b->normed_bf16, S::kHidden, S::kHidden, S::kRmsEpsilon);
 		if ( GlmNormGate<S>(b->normed_bf16, b->weights->post_gate_down, b->weights->post_gate_up, b->gate_bottleneck, rows, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
@@ -1297,7 +1296,7 @@ static int32_t GlmDenseMlp(const GlmBuffers *b, uint32_t rows, uint32_t sms, Spa
 	status = GlmLinear<S>(b->normed_bf16, b->weights->dense_gate_up, b->gate_up_bf16, rows, S::kHidden, b->dense_gate_up_rows, b->dense_gate_up_rows, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 	if ( status != LM_LAUNCH_OK )
 		return status;
-	LM_LAUNCH_DEPENDENT((LmSiluMulKernel<GLM_THREADS>), rows, GLM_THREADS, 0, stream, b->gate_up_bf16, b->intermediate_bf16, b->dense_intermediate, false);
+	(void)LmSiluMul(rows, stream, b->gate_up_bf16, b->intermediate_bf16, b->dense_intermediate, false);
 	return GlmLinear<S>(b->intermediate_bf16, b->weights->dense_down, b->hidden_bf16, rows, b->dense_intermediate, S::kHidden, S::kHidden, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 }
 
@@ -1307,7 +1306,7 @@ static int32_t GlmMoeRoute(const GlmBuffers *b, uint32_t rows, uint32_t packed_r
 	int32_t status;
 	if ( b->prenormed == 0u )
 	{
-		LM_LAUNCH_DEPENDENT((LmFusedResidualRmsNormKernel<GLM_THREADS,uint16_t,S::kNormRoundFirst>), rows, GLM_THREADS, (S::kHidden + 8u) * sizeof(float), stream,
+		(void)LmFusedResidualRmsNorm<uint16_t, S::kNormRoundFirst>(rows, stream,
 			b->attention_out_bf16, b->residual_bf16, b->weights->post_norm, b->residual_bf16, b->normed_bf16, S::kHidden, S::kHidden, S::kRmsEpsilon);
 		if ( GlmNormGate<S>(b->normed_bf16, b->weights->post_gate_down, b->weights->post_gate_up, b->gate_bottleneck, rows, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
@@ -1436,7 +1435,7 @@ static int32_t GlmMoeSharedProject(const GlmBuffers *b, uint32_t rows, uint32_t 
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	else
-		LM_LAUNCH_DEPENDENT((LmSiluMulKernel<GLM_THREADS>), rows, GLM_THREADS, 0, stream, b->gate_up_bf16, b->intermediate_bf16, b->shared_intermediate, false);
+		(void)LmSiluMul(rows, stream, b->gate_up_bf16, b->intermediate_bf16, b->shared_intermediate, false);
 	return GlmLinear<S>(b->intermediate_bf16, b->weights->shared_down, b->shared_out_bf16, rows, b->shared_intermediate, S::kHidden, S::kHidden, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 }
 
@@ -1559,7 +1558,7 @@ static int32_t GlmMoeExperts(const GlmBuffers *b, uint32_t rows, uint32_t packed
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	else
-		LM_LAUNCH_DEPENDENT((LmSiluMulKernel<GLM_THREADS>), packed_rows, GLM_THREADS, 0, stream, b->gate_up_bf16, b->intermediate_bf16, b->expert_intermediate, false);
+		(void)LmSiluMul(packed_rows, stream, b->gate_up_bf16, b->intermediate_bf16, b->expert_intermediate, false);
 	status = GlmExpertsDown<S>(b, rows, packed_rows, sms, stream);
 	if ( status != LM_LAUNCH_OK )
 		return status;
@@ -2713,7 +2712,7 @@ struct GlmModel : CudaStage<GlmModel<G>>
 						(uint64_t)state->tap_stride) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 				else
 				{
-					LM_LAUNCH((LmAddRowsStridedKernel<GLM_THREADS>), dim3(LmGridBlocks<GLM_THREADS>(S::kHidden), wave->rows), GLM_THREADS, 0, frame.stream,
+					(void)LmAddRowsStrided(dim3(LmGridBlocks<GLM_THREADS>(S::kHidden), wave->rows), frame.stream,
 						state->residual, frame.hidden,
 						state->tap_slab + (uint64_t)(frame.step->dispatch_row_offset + wave->first) * state->tap_stride + entry_offset, wave->rows,
 						S::kHidden, state->tap_stride);
@@ -2761,7 +2760,7 @@ struct GlmModel : CudaStage<GlmModel<G>>
 			hidden = state->hidden;
 			positions = state->positions + wave->first;
 			slots = state->wave_slots + wave->first;
-			LM_LAUNCH((LmGatherRowsKernel<GLM_THREADS>), dim3(1u, rows), GLM_THREADS, 0, stream, step->hidden_bf16, state->order + wave->first, hidden, rows, S::kHidden);
+			(void)LmGatherRows(dim3(1u, rows), stream, step->hidden_bf16, state->order + wave->first, hidden, rows, S::kHidden);
 		}
 		else
 		{
@@ -2828,10 +2827,10 @@ struct GlmModel : CudaStage<GlmModel<G>>
 				return Fail("kv digest check", S::kLayers, LM_LAUNCH_ERR_LAUNCH);
 		}
 		if ( RowSharded(wave) == 0u )
-			LM_LAUNCH_DEPENDENT((LmFusedResidualRmsNormKernel<GLM_THREADS,uint16_t,S::kNormRoundFirst>), rows, GLM_THREADS, (S::kHidden + 8u) * sizeof(float), stream,
+			(void)LmFusedResidualRmsNorm<uint16_t, S::kNormRoundFirst>(rows, stream,
 				hidden, state->residual, state->final_norm, (uint16_t *)0, state->normed, S::kHidden, S::kHidden, S::kRmsEpsilon);
 		if ( wave->ordered != 0u )
-			LM_LAUNCH((LmScatterRowsKernel<GLM_THREADS>), dim3(1u, rows), GLM_THREADS, 0, stream, state->normed, state->order + wave->first, step->hidden_bf16, rows, S::kHidden);
+			(void)LmScatterRows(dim3(1u, rows), stream, state->normed, state->order + wave->first, step->hidden_bf16, rows, S::kHidden);
 		else if ( SparkGpuMemcpyAsync(hidden, state->normed, (size_t)rows * S::kHidden * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
