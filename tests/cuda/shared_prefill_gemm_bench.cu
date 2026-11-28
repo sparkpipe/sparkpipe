@@ -7,7 +7,8 @@
 
 #include "runtime/gemm.cuh"
 #include "inference/kernels/cell_mx.cuh"
-#include "inference/kernels/attn_expanded_prefill.cuh"
+#include "inference/kernels/attn_shard_prefill.cuh"
+#include "model-families/k3/source/k3_fast.cuh"
 
 #define BENCH_WARMUP 5u
 #define BENCH_ITERS 20u
@@ -532,7 +533,7 @@ static void VerifyAndBenchExpandedPrefill(cudaStream_t stream)
 		}
 	};
 
-	CHECK_GPU(LmLatentValueExpandLaunch<LATENT, WIDTH, VALUE>(d_keys, key_stride, DEGREE, most, d_weight, HEADS, d_values, value_stride, stream));
+	CHECK_GPU(K3LatentValueExpandLaunch(d_keys, key_stride, DEGREE, most, d_weight, HEADS, d_values, value_stride, stream));
 	{
 		const uint32_t eq_rows = 128u;
 		const uint64_t eq_stride = (uint64_t)eq_rows * HEADS * record_floats;
@@ -542,13 +543,13 @@ static void VerifyAndBenchExpandedPrefill(cudaStream_t stream)
 		CHECK_CUDA(cudaMemcpyAsync(d_pos, pos.data(), eq_rows * 4u, cudaMemcpyHostToDevice, stream));
 		LmKvShardGatherView base_view;
 		make_view(0u, &base_view);
-		CHECK_GPU(LmExpandedGatherPrefillSourcesLaunch<BenchExpandKv, LATENT, ROPE, VALUE>(
+		CHECK_GPU(K3ExpandedGatherPrefillSourcesLaunch<BenchExpandKv>(
 			base_view, DEGREE, key_stride, d_values, value_stride, d_query, HEADS, d_seqs, d_ctxs, d_pos, qk_scale, d_part_fused, eq_stride, eq_rows, stream));
 		for ( uint32_t rank = 0u; rank < DEGREE; rank++ )
 		{
 			LmKvShardGatherView one;
 			make_view(rank, &one);
-			CHECK_GPU(LmExpandedGatherPrefillLaunch<BenchExpandKv, LATENT, ROPE, VALUE>(
+			CHECK_GPU(K3ExpandedGatherPrefillLaunch<BenchExpandKv>(
 				one, d_values + (uint64_t)rank * value_stride, d_query, HEADS, d_seqs, d_ctxs, d_pos, qk_scale, d_part_single + (uint64_t)rank * eq_stride, eq_rows, stream));
 		}
 		const uint64_t diff = DiffCountF32(d_part_fused, d_part_single, (uint64_t)DEGREE * eq_stride, stream);
@@ -564,10 +565,10 @@ static void VerifyAndBenchExpandedPrefill(cudaStream_t stream)
 	CHECK_CUDA(cudaEventCreate(&ev0));
 	CHECK_CUDA(cudaEventCreate(&ev1));
 	for ( uint32_t w = 0u; w < BENCH_WARMUP; w++ )
-		CHECK_GPU(LmLatentValueExpandLaunch<LATENT, WIDTH, VALUE>(d_keys, key_stride, DEGREE, most, d_weight, HEADS, d_values, value_stride, stream));
+		CHECK_GPU(K3LatentValueExpandLaunch(d_keys, key_stride, DEGREE, most, d_weight, HEADS, d_values, value_stride, stream));
 	CHECK_CUDA(cudaEventRecord(ev0, stream));
 	for ( uint32_t it = 0u; it < BENCH_ITERS; it++ )
-		CHECK_GPU(LmLatentValueExpandLaunch<LATENT, WIDTH, VALUE>(d_keys, key_stride, DEGREE, most, d_weight, HEADS, d_values, value_stride, stream));
+		CHECK_GPU(K3LatentValueExpandLaunch(d_keys, key_stride, DEGREE, most, d_weight, HEADS, d_values, value_stride, stream));
 	CHECK_CUDA(cudaEventRecord(ev1, stream));
 	CHECK_CUDA(cudaEventSynchronize(ev1));
 	float expand_ms = 0.0f;
@@ -586,11 +587,11 @@ static void VerifyAndBenchExpandedPrefill(cudaStream_t stream)
 			pos[r] = CONTEXT - rows + r;
 		CHECK_CUDA(cudaMemcpyAsync(d_pos, pos.data(), rows * 4u, cudaMemcpyHostToDevice, stream));
 		for ( uint32_t w = 0u; w < BENCH_WARMUP; w++ )
-			CHECK_GPU(LmExpandedGatherPrefillSourcesLaunch<BenchExpandKv, LATENT, ROPE, VALUE>(
+			CHECK_GPU(K3ExpandedGatherPrefillSourcesLaunch<BenchExpandKv>(
 				base_view, DEGREE, key_stride, d_values, value_stride, d_query, HEADS, d_seqs, d_ctxs, d_pos, qk_scale, d_part_fused, p_stride, rows, stream));
 		CHECK_CUDA(cudaEventRecord(ev0, stream));
 		for ( uint32_t it = 0u; it < BENCH_ITERS; it++ )
-			CHECK_GPU(LmExpandedGatherPrefillSourcesLaunch<BenchExpandKv, LATENT, ROPE, VALUE>(
+			CHECK_GPU(K3ExpandedGatherPrefillSourcesLaunch<BenchExpandKv>(
 				base_view, DEGREE, key_stride, d_values, value_stride, d_query, HEADS, d_seqs, d_ctxs, d_pos, qk_scale, d_part_fused, p_stride, rows, stream));
 		CHECK_CUDA(cudaEventRecord(ev1, stream));
 		CHECK_CUDA(cudaEventSynchronize(ev1));

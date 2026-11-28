@@ -1,8 +1,6 @@
 #pragma once
 
 #include "sparkpipe/spark_tp_device_collective.h"
-#include "inference/kernels/attention_block.cuh"
-#include "inference/kernels/tp_reduce.cuh"
 #include "model-families/k3/source/slice.cuh"
 #include "inference/runner/pass_keys.cuh"
 #include "runtime/launch.h"
@@ -12,16 +10,16 @@ static int32_t K3StreamedAccumulate(float *accumulator, const uint16_t *value, u
 {
 	if ( elements == 0u )
 		return(LM_LAUNCH_OK);
-	LM_LAUNCH((LmTpAccumulateBf16Kernel), (uint32_t)((elements + 255u) / 256u), 256u, 0, stream, accumulator,value,elements,first);
-	return(SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH);
+	return(K3Skl2Launch(K3SKL2_k3_streamed_accum_bf16_256, (uint32_t)((elements + 255u) / 256u), 256u, 0u, stream,
+		accumulator, value, elements, first) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH);
 }
 
 static int32_t K3StreamedRound(uint16_t *destination, const float *accumulator, uint64_t elements, SparkGpuStream stream)
 {
 	if ( elements == 0u || elements > UINT32_MAX )
 		return(elements == 0u ? LM_LAUNCH_OK : LM_LAUNCH_ERR_SHAPE);
-	LM_LAUNCH((LmTpF32ToBf16Kernel), (uint32_t)((elements + 255u) / 256u), 256u, 0, stream, destination,accumulator,(uint32_t)elements);
-	return(SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH);
+	return(K3Skl2Launch(K3SKL2_k3_streamed_f32_to_bf16_256, (uint32_t)((elements + 255u) / 256u), 256u, 0u, stream,
+		destination, accumulator, (uint32_t)elements) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH);
 }
 
 struct K3StreamedJoin
@@ -303,10 +301,10 @@ static int32_t K3StreamedMla(K3LayerBuffers *b, const K3LayerWeights *shards, ui
 		status = K3Project<LmBf16Format>(b,b->latent_bf16,b->mla_q_b_weight,0,b->query_bf16,rows,K3_Q_LORA_RANK,HEADS * K3_MHA_QK,multiprocessors,stream);
 		if ( status != LM_LAUNCH_OK )
 			break;
-		if ( LmLatentExpandPitchedLaunch<K3_KV_LORA_RANK,K3_MLA_KV_A_DIM,K3_QK_NOPE_DIM>(scratch->latent_keys,key_count,
+		if ( K3LatentExpandPitchedLaunch(scratch->latent_keys,key_count,
 				(const uint16_t *)shards[0].mla_kv_b_key_full_weight + key_rows * K3_KV_LORA_RANK,HEADS,scratch->expanded,key_pitch,K3_MHA_QK,stream) != SPARK_GPU_SUCCESS ||
-			LmLatentRopeBroadcastLaunch<K3_KV_LORA_RANK,K3_MLA_KV_A_DIM>(scratch->latent_keys,key_count,HEADS,scratch->expanded,key_pitch,K3_MHA_QK,K3_QK_NOPE_DIM,stream) != SPARK_GPU_SUCCESS ||
-			LmLatentExpandPitchedLaunch<K3_KV_LORA_RANK,K3_MLA_KV_A_DIM,K3_V_HEAD_DIM>(scratch->latent_keys,key_count,
+			K3LatentRopeBroadcastLaunch(scratch->latent_keys,key_count,HEADS,scratch->expanded,key_pitch,K3_MHA_QK,K3_QK_NOPE_DIM,stream) != SPARK_GPU_SUCCESS ||
+			K3LatentExpandPitchedLaunch(scratch->latent_keys,key_count,
 				(const uint16_t *)shards[0].mla_kv_b_value_full_weight + value_rows * K3_KV_LORA_RANK,HEADS,scratch->expanded + (uint64_t)HEADS * K3_MHA_QK * 2u,
 				key_pitch,K3_V_HEAD_DIM,stream) != SPARK_GPU_SUCCESS )
 			status = LM_LAUNCH_ERR_LAUNCH;
@@ -602,10 +600,10 @@ static int32_t K3StreamedMlaExpand(const K3StreamedMlaExchange *x, const K3Layer
 	const uint64_t key_pitch = (uint64_t)HEADS * (K3_MHA_QK + K3_V_HEAD_DIM);
 	const uint64_t key_rows = (uint64_t)shard * HEADS * K3_QK_NOPE_DIM, value_rows = (uint64_t)shard * HEADS * K3_V_HEAD_DIM;
 	const uint8_t *latent = x->latent_keys + key_first * Geometry::kSlotBytes;
-	return(LmLatentExpandPitchedLaunch<K3_KV_LORA_RANK,K3_MLA_KV_A_DIM,K3_QK_NOPE_DIM>(latent,keys,(const uint16_t *)own->mla_kv_b_key_full_weight + key_rows * K3_KV_LORA_RANK,
+	return(K3LatentExpandPitchedLaunch(latent,keys,(const uint16_t *)own->mla_kv_b_key_full_weight + key_rows * K3_KV_LORA_RANK,
 			HEADS,x->expanded,key_pitch,K3_MHA_QK,stream) == SPARK_GPU_SUCCESS &&
-		LmLatentRopeBroadcastLaunch<K3_KV_LORA_RANK,K3_MLA_KV_A_DIM>(latent,keys,HEADS,x->expanded,key_pitch,K3_MHA_QK,K3_QK_NOPE_DIM,stream) == SPARK_GPU_SUCCESS &&
-		LmLatentExpandPitchedLaunch<K3_KV_LORA_RANK,K3_MLA_KV_A_DIM,K3_V_HEAD_DIM>(latent,keys,(const uint16_t *)own->mla_kv_b_value_full_weight + value_rows * K3_KV_LORA_RANK,
+		K3LatentRopeBroadcastLaunch(latent,keys,HEADS,x->expanded,key_pitch,K3_MHA_QK,K3_QK_NOPE_DIM,stream) == SPARK_GPU_SUCCESS &&
+		K3LatentExpandPitchedLaunch(latent,keys,(const uint16_t *)own->mla_kv_b_value_full_weight + value_rows * K3_KV_LORA_RANK,
 			HEADS,x->expanded + (uint64_t)HEADS * K3_MHA_QK * 2u,key_pitch,K3_V_HEAD_DIM,stream) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH);
 }
 
@@ -838,7 +836,7 @@ static int32_t K3StreamedMlaNode(K3LayerBuffers *b, const K3LayerWeights *shards
 			for (node = 0u; node < x->nodes && status == LM_LAUNCH_OK; node++)
 			{
 				const uint64_t first = (uint64_t)node * rows, count = x->help != 0 ? rows - K3StreamedMlaHelp(x,x->node,node) : x->pass_rows;
-				if ( count != 0u && LmAttentionBlockPartialLaunch<K3_MHA_QK,K3_V_HEAD_DIM>(x->query + first * HEADS * K3_MHA_QK,HEADS,x->pass_positions + first,(uint32_t)count,
+				if ( count != 0u && K3AttentionBlockPartialLaunch(x->query + first * HEADS * K3_MHA_QK,HEADS,x->pass_positions + first,(uint32_t)count,
 						(const uint16_t *)x->expanded,key_pitch,(uint32_t)key_first,keys,K3_MLA_QK_SCALE,x->partials + first * record,stride,stream) != SPARK_GPU_SUCCESS )
 					status = LM_LAUNCH_ERR_LAUNCH;
 				if ( x->help == 0 )
@@ -883,7 +881,7 @@ static int32_t K3StreamedMlaNode(K3LayerBuffers *b, const K3LayerWeights *shards
 			{
 				const uint32_t keys = (uint32_t)(take_keys - key_first < block ? take_keys - key_first : block);
 				status = K3StreamedMlaExpand<Geometry,HEADS>(x,&shards[x->node],shard,key_first,keys,stream);
-				if ( status == LM_LAUNCH_OK && LmAttentionBlockPartialLaunch<K3_MHA_QK,K3_V_HEAD_DIM>(x->query + (uint64_t)(rows - help) * HEADS * K3_MHA_QK,HEADS,
+				if ( status == LM_LAUNCH_OK && K3AttentionBlockPartialLaunch(x->query + (uint64_t)(rows - help) * HEADS * K3_MHA_QK,HEADS,
 						x->pass_positions + first,help,(const uint16_t *)x->expanded,key_pitch,(uint32_t)key_first,keys,K3_MLA_QK_SCALE,x->partials,take_stride,stream) != SPARK_GPU_SUCCESS )
 					status = LM_LAUNCH_ERR_LAUNCH;
 				if ( status == LM_LAUNCH_OK && blocks > 1u &&

@@ -767,9 +767,9 @@ static void BenchSuite4MlaPrefill(cudaStream_t stream)
 				d_out_ref, d_wv, d_val_ref, HEADS, rows, (SparkGpuStream)stream, 0u));
 		};
 		auto new_exp = [&]() {
-			CHECK_GPU(LmLatentValueExpandLaunch<K3_KV_LORA_RANK, K3_MLA_KV_A_DIM, K3_V_HEAD_DIM>(
+			CHECK_GPU(K3LatentValueExpandLaunch(
 				(const uint8_t *)d_kv, 0u, 1u, ctx, d_wv, HEADS, d_exp_v, 0u, (SparkGpuStream)stream));
-			CHECK_GPU(LmExpandedGatherPrefillLaunch<K3GlobalKv, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM, K3_V_HEAD_DIM>(
+			CHECK_GPU(K3ExpandedGatherPrefillLaunch<K3GlobalKv>(
 				flat_view, d_exp_v, d_q, HEADS, d_seq, d_ctx, d_pos, K3_MLA_QK_SCALE, d_part, rows, (SparkGpuStream)stream));
 			CHECK_GPU(LmLatentShardMergeLaunch<K3_V_HEAD_DIM>(d_part, part_stride, 1u, HEADS, d_val_new, rows, (SparkGpuStream)stream));
 		};

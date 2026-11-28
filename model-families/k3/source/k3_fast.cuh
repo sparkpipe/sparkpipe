@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include "inference/kernels/cell_mma.cuh"
 #include "inference/kernels/dependent_launch.cuh"
+#include "inference/kernels/gqa_shard.cuh"
+#include "inference/kernels/kv_shard.cuh"
 #include "inference/kernels/norm.cuh"
 #include "inference/kernels/skinny.cuh"
 #include "inference/kernels/stream_gemm.cuh"
@@ -13,6 +15,15 @@
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_k3_embedded.h"
+
+#define K3_EXPANDED_PREFILL_ROWS 64u
+#define K3_EXPANDED_PREFILL_HEADS 2u
+#define K3_EXPANDED_PREFILL_TILE 16u
+#define K3_EXPANDED_PREFILL_SHARED 96000u
+#define K3_LATENT_EXPAND_KEYS 128u
+#define K3_LATENT_EXPAND_SHARED 49152u
+#define K3_ATTN_BLOCK_QUERIES 128u
+#define K3_ATTN_BLOCK_SHARED 81920u
 
 struct K3Skl2BundleTag {};
 
@@ -302,4 +313,102 @@ static int32_t K3RoutedUpAddPrefillMmaLaunch(const void *weight, const uint16_t 
 		tiles, LM_STREAM_THREADS, SHARED, stream, (const uint8_t *)weight, activation, addend_bf16,
 		output_bf16, rows, input_dim, output_dim);
 	return err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+
+static inline SparkGpuError K3LatentValueExpandLaunch(
+	const uint8_t *keys, uint64_t key_source_stride, uint32_t sources, uint32_t keys_per_source,
+	const uint16_t *weight_bf16, uint32_t heads, uint8_t *values, uint64_t value_source_stride, SparkGpuStream stream)
+{
+	if ( keys == 0 || weight_bf16 == 0 || values == 0 || sources == 0u || heads == 0u ||
+		(key_source_stride % 16u) != 0u || (value_source_stride % 16u) != 0u ||
+		(sources > 1u && (key_source_stride < (uint64_t)keys_per_source * 576u * 2u ||
+			value_source_stride < (uint64_t)keys_per_source * heads * 128u * 2u)) )
+		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
+	if ( keys_per_source == 0u )
+		return SPARK_GPU_SUCCESS;
+	const uint32_t key_blocks = (keys_per_source + K3_LATENT_EXPAND_KEYS - 1u) / K3_LATENT_EXPAND_KEYS;
+	if ( key_blocks > 65535u )
+		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
+	return K3Skl2Launch(K3SKL2_k3_latent_value_expand_256, dim3(heads, key_blocks, sources), 256u,
+		K3_LATENT_EXPAND_SHARED, stream, keys, key_source_stride, keys_per_source, weight_bf16, heads,
+		values, value_source_stride, (uint64_t)heads * 128u, (uint64_t)128u);
+}
+
+static inline SparkGpuError K3LatentExpandPitchedLaunch(
+	const uint8_t *keys, uint32_t key_count, const uint16_t *weight_bf16, uint32_t heads,
+	uint8_t *output, uint64_t key_pitch, uint64_t head_pitch, SparkGpuStream stream)
+{
+	if ( keys == 0 || weight_bf16 == 0 || output == 0 || heads == 0u || (uintptr_t)output % 4u != 0u || head_pitch < 128u ||
+		key_pitch < (uint64_t)(heads - 1u) * head_pitch + 128u || key_pitch % 2u != 0u || head_pitch % 2u != 0u )
+		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
+	if ( key_count == 0u )
+		return SPARK_GPU_SUCCESS;
+	const uint32_t key_blocks = (key_count + K3_LATENT_EXPAND_KEYS - 1u) / K3_LATENT_EXPAND_KEYS;
+	if ( key_blocks > 65535u )
+		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
+	return K3Skl2Launch(K3SKL2_k3_latent_value_expand_256, dim3(heads, key_blocks, 1u), 256u,
+		K3_LATENT_EXPAND_SHARED, stream, keys, (uint64_t)0u, key_count, weight_bf16, heads,
+		output, (uint64_t)0u, key_pitch, head_pitch);
+}
+
+static inline SparkGpuError K3LatentRopeBroadcastLaunch(
+	const uint8_t *keys, uint32_t key_count, uint32_t heads, uint8_t *output,
+	uint64_t key_pitch, uint64_t head_pitch, uint64_t rope_offset, SparkGpuStream stream)
+{
+	if ( keys == 0 || output == 0 || heads == 0u || (uintptr_t)output % 4u != 0u || rope_offset % 2u != 0u ||
+		head_pitch % 2u != 0u || key_pitch % 2u != 0u || head_pitch < rope_offset + 64u ||
+		key_pitch < (uint64_t)(heads - 1u) * head_pitch + rope_offset + 64u )
+		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
+	if ( key_count == 0u )
+		return SPARK_GPU_SUCCESS;
+	return K3Skl2Launch(K3SKL2_k3_latent_rope_broadcast_256, key_count, 256u, 0u, stream,
+		keys, key_count, heads, output, key_pitch, head_pitch, rope_offset);
+}
+
+template<class Geometry>
+static inline SparkGpuError K3ExpandedGatherPrefillSourcesLaunch(
+	LmKvShardGatherView cache, uint32_t sources, uint64_t key_source_stride,
+	const uint8_t *values, uint64_t value_source_stride, const uint16_t *query_bf16, uint32_t heads_per_rank,
+	const uint32_t *sequence_of_row, const uint32_t *context_length, const uint32_t *row_position,
+	float qk_scale, float *partials, uint64_t partial_source_stride, uint32_t rows, SparkGpuStream stream)
+{
+	static_assert(sizeof(LmKvShardGatherView) == 88u && alignof(LmKvShardGatherView) == 8u, "expanded gather view ABI");
+	static_assert(Geometry::kSlotBytes == 1152u && Geometry::kPageSlots == 64u, "expanded gather KV geometry");
+	if ( rows == 0u || heads_per_rank == 0u || (heads_per_rank % K3_EXPANDED_PREFILL_HEADS) != 0u || values == 0 ||
+		query_bf16 == 0 || partials == 0 || row_position == 0 || cache.keys == 0 || cache.key_offset == 0 ||
+		cache.key_context == 0 || SparkKvShardValid(cache.shard, Geometry::kPageSlots) == 0u ||
+		(cache.key_begin % K3_EXPANDED_PREFILL_TILE) != 0u || sources == 0u || sources > 65535u ||
+		(uint64_t)cache.shard.rank + sources > cache.shard.degree ||
+		(sources > 1u && (key_source_stride == 0u || value_source_stride == 0u ||
+			partial_source_stride < (uint64_t)rows * heads_per_rank * 130u)) ||
+		(key_source_stride % 16u) != 0u || (value_source_stride % 16u) != 0u || (partial_source_stride % 2u) != 0u )
+		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
+	return K3Skl2Launch(K3SKL2_k3_expanded_gather_prefill_256,
+		dim3((rows + K3_EXPANDED_PREFILL_ROWS - 1u) / K3_EXPANDED_PREFILL_ROWS, heads_per_rank / K3_EXPANDED_PREFILL_HEADS, sources),
+		256u, K3_EXPANDED_PREFILL_SHARED, stream, cache, values, query_bf16, heads_per_rank,
+		sequence_of_row, context_length, row_position, qk_scale, partials, rows,
+		key_source_stride, value_source_stride, partial_source_stride);
+}
+
+template<class Geometry>
+static inline SparkGpuError K3ExpandedGatherPrefillLaunch(
+	LmKvShardGatherView cache, const uint8_t *values, const uint16_t *query_bf16, uint32_t heads_per_rank,
+	const uint32_t *sequence_of_row, const uint32_t *context_length, const uint32_t *row_position,
+	float qk_scale, float *partials, uint32_t rows, SparkGpuStream stream)
+{
+	return K3ExpandedGatherPrefillSourcesLaunch<Geometry>(cache, 1u, 0u, values, 0u, query_bf16, heads_per_rank,
+		sequence_of_row, context_length, row_position, qk_scale, partials, 0u, rows, stream);
+}
+
+static inline SparkGpuError K3AttentionBlockPartialLaunch(
+	const uint16_t *query_bf16, uint32_t heads, const uint32_t *row_position, uint32_t rows,
+	const uint16_t *slots, uint64_t slot_pitch, uint32_t key_first, uint32_t key_count,
+	float qk_scale, float *send, uint64_t send_stride, SparkGpuStream stream)
+{
+	if ( rows == 0u || heads == 0u || query_bf16 == 0 || row_position == 0 || slots == 0 || send == 0 || key_count == 0u ||
+		slot_pitch < (uint64_t)heads * 320u || send_stride < (uint64_t)rows * LmGqaShardRecordFloats(heads, 128u, 1u) )
+		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
+	return K3Skl2Launch(K3SKL2_k3_attn_block_partial_192_128_256,
+		dim3((rows + K3_ATTN_BLOCK_QUERIES - 1u) / K3_ATTN_BLOCK_QUERIES, heads), 256u, K3_ATTN_BLOCK_SHARED, stream,
+		query_bf16, heads, row_position, rows, slots, slot_pitch, key_first, key_count, qk_scale, send);
 }

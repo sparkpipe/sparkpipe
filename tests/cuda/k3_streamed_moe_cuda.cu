@@ -5,6 +5,7 @@
 #include <string.h>
 #include <vector>
 
+#include "inference/kernels/tp_reduce.cuh"
 #include "model-families/k3/source/streamed.cuh"
 
 #define MOE_SHARDS 16u

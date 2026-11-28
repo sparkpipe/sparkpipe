@@ -7,7 +7,7 @@
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/project.cuh"
-#include "inference/kernels/attn_expanded_prefill.cuh"
+#include "model-families/k3/source/k3_fast.cuh"
 #include "inference/kernels/gqa_shard.cuh"
 
 #define MHA_PAGE 64u
@@ -208,11 +208,11 @@ static void MhaCase(uint32_t rows,uint32_t context,uint32_t degree)
 		MHA_CUDA(cudaGetLastError());
 		MhaCheck(LmKvShardGatherPackLaunch<MhaLatentKv,256u>(local,plan_device,plan_device + 1u,plan_device + 2u,1u,most,
 			latent_keys_device + (uint64_t)rank * latent_stride,0) == cudaSuccess,"pack the local latent keys",label);
-		MhaCheck(LmLatentExpandPitchedLaunch<MHA_LATENT,MHA_WIDTH,MHA_NOPE>(latent_keys_device + (uint64_t)rank * latent_stride,local_keys,key_weight_device,HEADS,
+		MhaCheck(K3LatentExpandPitchedLaunch(latent_keys_device + (uint64_t)rank * latent_stride,local_keys,key_weight_device,HEADS,
 			expanded,key_pitch,MHA_QK,0) == cudaSuccess,"expand the keys",label);
-		MhaCheck(LmLatentRopeBroadcastLaunch<MHA_LATENT,MHA_WIDTH>(latent_keys_device + (uint64_t)rank * latent_stride,local_keys,HEADS,expanded,key_pitch,MHA_QK,MHA_NOPE,0) == cudaSuccess,
+		MhaCheck(K3LatentRopeBroadcastLaunch(latent_keys_device + (uint64_t)rank * latent_stride,local_keys,HEADS,expanded,key_pitch,MHA_QK,MHA_NOPE,0) == cudaSuccess,
 			"broadcast the rope part",label);
-		MhaCheck(LmLatentExpandPitchedLaunch<MHA_LATENT,MHA_WIDTH,MHA_VALUE>(latent_keys_device + (uint64_t)rank * latent_stride,local_keys,value_weight_device,HEADS,
+		MhaCheck(K3LatentExpandPitchedLaunch(latent_keys_device + (uint64_t)rank * latent_stride,local_keys,value_weight_device,HEADS,
 			expanded + value_offset * 2u,key_pitch,MHA_VALUE,0) == cudaSuccess,"expand the values",label);
 		MhaCheck(LmKvShardGatherViewInitialize<Expanded>(&view,local.pages,shard,expanded,plan_device + 1u,plan_device + 2u) == 0,"expanded view",label);
 		MhaCheck(LmGqaShardPartialLaunch<Expanded,LmKvShardGatherView,HEADS,MHA_QK,MHA_VALUE>(view,query_device,HEADS,sequences_device,contexts_device,positions_device,

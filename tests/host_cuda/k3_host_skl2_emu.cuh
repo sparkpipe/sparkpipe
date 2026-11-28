@@ -6,6 +6,9 @@
 #include "inference/kernels/kernel_math.cuh"
 #include "sparkpipe/spark_gpu.h"
 
+#define K3_EXPANDED_PREFILL_HEADS 2u
+#define K3_EXPANDED_PREFILL_TILE 16u
+
 enum K3HostSkl2Ids
 {
 	K3SKL2_k3_split_fused_proj_256 = 1u,
@@ -14,8 +17,37 @@ enum K3HostSkl2Ids
 	K3SKL2_k3_rms_norm_slice_256 = 4u,
 	K3SKL2_k3_fold_l2_norm_128 = 5u,
 	K3SKL2_k3_rms_norm_kv_shard_store_64 = 6u,
-	K3SKL2_k3_layer_norm_kv_shard_store_32 = 7u
+	K3SKL2_k3_layer_norm_kv_shard_store_32 = 7u,
+	K3SKL2_k3_l2_load_256 = 8u
 };
+
+static inline SparkGpuError K3LatentValueExpandLaunch(
+	const uint8_t *, uint64_t, uint32_t, uint32_t, const uint16_t *, uint32_t, uint8_t *, uint64_t, SparkGpuStream)
+{ return SPARK_GPU_SUCCESS; }
+
+static inline SparkGpuError K3LatentExpandPitchedLaunch(
+	const uint8_t *, uint32_t, const uint16_t *, uint32_t, uint8_t *, uint64_t, uint64_t, SparkGpuStream)
+{ return SPARK_GPU_SUCCESS; }
+
+static inline SparkGpuError K3LatentRopeBroadcastLaunch(
+	const uint8_t *, uint32_t, uint32_t, uint8_t *, uint64_t, uint64_t, uint64_t, SparkGpuStream)
+{ return SPARK_GPU_SUCCESS; }
+
+template<class Geometry>
+static inline SparkGpuError K3ExpandedGatherPrefillSourcesLaunch(
+	LmKvShardGatherView, uint32_t, uint64_t, const uint8_t *, uint64_t, const uint16_t *, uint32_t,
+	const uint32_t *, const uint32_t *, const uint32_t *, float, float *, uint64_t, uint32_t, SparkGpuStream)
+{ return SPARK_GPU_SUCCESS; }
+
+template<class Geometry>
+static inline SparkGpuError K3ExpandedGatherPrefillLaunch(
+	LmKvShardGatherView, const uint8_t *, const uint16_t *, uint32_t,
+	const uint32_t *, const uint32_t *, const uint32_t *, float, float *, uint32_t, SparkGpuStream)
+{ return SPARK_GPU_SUCCESS; }
+
+template<class Plan>
+static inline SparkGpuError K3Skl2Launch(uint32_t, dim3, dim3, size_t, SparkGpuStream, const Plan &)
+{ return SPARK_GPU_SUCCESS; }
 
 static inline SparkGpuError K3Skl2Launch(uint32_t id, dim3 grid, dim3 block, size_t shared, SparkGpuStream stream,
 	const uint16_t *qkvb, uint16_t *q, uint16_t *k, uint16_t *v, uint16_t *beta,

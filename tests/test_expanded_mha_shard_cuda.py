@@ -28,7 +28,9 @@ if shutil.which(NVCC) is None:
     raise SystemExit("FAIL test_expanded_mha_shard_cuda: an sm_121 device is present but nvcc is unavailable")
 with tempfile.TemporaryDirectory(prefix="expanded-mha-shard-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
+    skl2_hdr = str(pathlib.Path(directory) / "skl2_k3_embedded.h")
+    subprocess.run(["python3", "-I", "skl2/compiler/skl2c/skl2c.py", "--arch", "sm_121a", "--model", "kimi_k31_pro", "--prefix", "K3Skl2", "--emit-header", skl2_hdr], cwd=ROOT, check=True)
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
-                    "-I.", "-Iinclude", "-Imodel-families/common/include",
-                    "tests/cuda/expanded_mha_shard_cuda.cu", "-o", binary], cwd=ROOT, check=True)
+                    "-I.", "-I" + directory, "-Iinclude", "-Imodel-families/common/include",
+                    "tests/cuda/expanded_mha_shard_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)
     subprocess.run([binary], check=True, timeout=900)

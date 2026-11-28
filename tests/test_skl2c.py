@@ -386,6 +386,10 @@ def test_full_cubin_emission_and_cli():
                 "k3_rms_norm_slice_256", "k3_unpack_prior_kv_128", "k3_fill_dense_selected_256",
                 "k3_rms_norm_kv_shard_store_64", "k3_layer_norm_kv_shard_store_32", "k3_sparse_score_slots_256",
                 "k3_mla_gather_prefill_sparse_256", "k3_mla_gather_prefill_6head_256",
+                "k3_dispatch_gather_plan_32", "k3_dispatch_pair_256", "k3_l2_load_256",
+                "k3_streamed_accum_bf16_256", "k3_streamed_f32_to_bf16_256",
+                "k3_latent_rope_broadcast_256", "k3_latent_value_expand_256",
+                "k3_attn_block_partial_192_128_256", "k3_expanded_gather_prefill_256",
                 "g5n_build_tile_prefix_32", "g5n_moe_exact_w1_act_fp8", "g5n_moe_exact_w2_bf16",
                 "g5n_moe_b1_w1_act_fp8", "g5n_moe_b1_w2_finalize_fp8", "g5n_shared_down_finalize_exact_r8",
                 "g5n_moe_mma_w1_act_fp8_m64", "g5n_moe_mma_w2_k128_fp8_m128", "g5n_shared_down_finalize_add_mma_m64",
@@ -428,7 +432,7 @@ def test_full_cubin_emission_and_cli():
             assert "//" not in htxt and "/*" not in htxt, "generated C99 header must be comment-free"
             for tok in (
                 "#define SKL2_QWEN38_27B_HIDDEN 5120u",
-                "SKL2_ORD_COUNT = 939",
+                "SKL2_ORD_COUNT = 948",
                 "Skl2ModuleLoad",
                 "Skl2KernelLayout",
                 "Skl2Launch_qwen_bf16_dense_mma_16x64",
@@ -523,7 +527,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
     assert res_aud.returncode == 0, res_aud.stderr
     audit = json.loads(res_aud.stdout)
     assert not audit["model_files"], f"FORBIDDEN model-prefixed .skl2 files (use parameterized stdlib instead): {audit['model_files']}"
-    assert audit["total_lines"] <= 30762, f".skl2 line budget exceeded: {audit['total_lines']} > 30762"
+    assert audit["total_lines"] <= 31381, f".skl2 line budget exceeded: {audit['total_lines']} > 31381"
     assert audit["dup_cross"] == 0, f"cross-file 8-stmt structural duplicates must be 0, got {audit['dup_cross']} ({audit['top_dup_pairs'][:5]})"
     assert audit["dup_total"] == 0, f"repo-wide 8-stmt structural duplicates must be 0, got {audit['dup_total']} ({audit['top_dup_pairs'][:5]})"
     with tempfile.TemporaryDirectory() as tmp:
@@ -572,7 +576,9 @@ def test_repo_wide_dry_policy_and_model_cubin():
         k3_hdr = pathlib.Path(tmp) / "k3_auto.h"
         res_k3 = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--model", "kimi_k31_pro", "--prefix", "K3Auto", "--emit-header", str(k3_hdr)], capture_output=True, text=True, check=False)
         assert res_k3.returncode == 0, res_k3.stderr
-        assert "K3AUTO_k3_splitk_mma_32x32" in k3_hdr.read_text(encoding="utf-8")
+        k3_txt = k3_hdr.read_text(encoding="utf-8")
+        for tok in ("K3AUTO_k3_splitk_mma_32x32", "K3AUTO_k3_attn_block_partial_192_128_256", "K3AUTO_k3_expanded_gather_prefill_256", "K3AUTO_k3_dispatch_pair_256"):
+            assert tok in k3_txt, f"missing {tok!r} in kimi_k31_pro embedded header"
         mimo_hdr = pathlib.Path(tmp) / "mimo26_auto.h"
         res_mimo = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--model", "mimo26", "--prefix", "Mimo26Auto", "--emit-header", str(mimo_hdr)], capture_output=True, text=True, check=False)
         assert res_mimo.returncode == 0, res_mimo.stderr
@@ -590,7 +596,7 @@ def main():
     test_full_cubin_emission_and_cli()
     test_pdl_preexit_and_mio_war_invariants()
     test_repo_wide_dry_policy_and_model_cubin()
-    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 939 sm_121a/sm_120a kernels")
+    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 948 sm_121a/sm_120a kernels")
     return 0
 
 
