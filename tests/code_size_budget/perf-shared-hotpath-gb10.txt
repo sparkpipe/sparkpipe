@@ -1,2 +1,0 @@
-+198
-GB10 (sm_121a) shared hot-path kernel optimizations remaining after retiring stage_head.cuh, sample.cuh, and spark_lm_kernels.cuh onto skl2: norm.cuh, route.cuh, kv.cuh, kv_shard.cuh, cell_mma.cuh, shard_reduce.cuh, scale.cuh.

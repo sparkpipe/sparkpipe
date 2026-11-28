@@ -621,10 +621,10 @@ macro stg_copy_dual_bf16(VEC_MODE, src, dst, dst2, has_d2, elems, tid) {
 
 @pdl
 @concept(stage_mem)
-kernel[BLOCK, 64] k3_split_fused_proj_256(
+template kernel[BLOCK, 64] split_fused_proj_tpl<HAS_REPLAY>(
     global u16* qkvb_bf16, global u16* query_bf16, global u16* key_bf16,
     global u16* value_bf16, global u16* beta_bf16,
-    global u16* replay_q, global u16* replay_k, global u16* replay_v,
+    if (HAS_REPLAY == 1) global u16* replay_q, if (HAS_REPLAY == 1) global u16* replay_k, if (HAS_REPLAY == 1) global u16* replay_v,
     u32 rows, u32 qk_dim, u32 v_dim, u32 heads, u32 fused_rows
 ) {
     acqbulk();
@@ -633,8 +633,12 @@ kernel[BLOCK, 64] k3_split_fused_proj_256(
     reg u32 tid = tid_x();
     reg u64 src = ptr_add(qkvb_bf16, row, fused_rows << 1);
     reg u64 q_dst = ptr_add(query_bf16, row, qk_dim << 1); reg u64 k_dst = ptr_add(key_bf16, row, qk_dim << 1); reg u64 v_dst = ptr_add(value_bf16, row, v_dim << 1);
-    reg u32 has_rq = ((replay_q[0] | replay_q[1]) != 0) ? 1 : 0; reg u32 has_rk = ((replay_k[0] | replay_k[1]) != 0) ? 1 : 0; reg u32 has_rv = ((replay_v[0] | replay_v[1]) != 0) ? 1 : 0;
-    reg u64 rq_dst = ptr_add(replay_q, row, qk_dim << 1); reg u64 rk_dst = ptr_add(replay_k, row, qk_dim << 1); reg u64 rv_dst = ptr_add(replay_v, row, v_dim << 1);
+    reg u32 has_rq = 0; reg u32 has_rk = 0; reg u32 has_rv = 0;
+    reg u64 rq_dst = 0; reg u64 rk_dst = 0; reg u64 rv_dst = 0;
+    if constexpr (HAS_REPLAY == 1) {
+        has_rq = ((replay_q[0] | replay_q[1]) != 0) ? 1 : 0; has_rk = ((replay_k[0] | replay_k[1]) != 0) ? 1 : 0; has_rv = ((replay_v[0] | replay_v[1]) != 0) ? 1 : 0;
+        rq_dst = ptr_add(replay_q, row, qk_dim << 1); rk_dst = ptr_add(replay_k, row, qk_dim << 1); rv_dst = ptr_add(replay_v, row, v_dim << 1);
+    }
     reg u32 bad = (qk_dim & 7) | (v_dim & 7) | (fused_rows & 1) | (src[0] & 3) | ((q_dst[0] | k_dst[0] | v_dst[0]) & 15)
         | ((has_rq != 0) ? (rq_dst[0] & 15) : 0) | ((has_rk != 0) ? (rk_dst[0] & 15) : 0) | ((has_rv != 0) ? (rv_dst[0] & 15) : 0);
     if (bad == 0) {
@@ -650,6 +654,9 @@ kernel[BLOCK, 64] k3_split_fused_proj_256(
     for (reg u32 i = tid; i < heads; i += BLOCK) { stg16(ptr_add(b_dst, i, 2), ldg16_stream(ptr_add(b_src, i, 2))); }
     preexit();
 }
+
+instantiate split_fused_proj_tpl<1> as k3_split_fused_proj_256;
+instantiate split_fused_proj_tpl<0> as std_proj_split_qkvb_256;
 
 @pdl
 @concept(stage_mem)
@@ -3312,3 +3319,19 @@ instantiate ngram_gather_tpl<0> as ngram_gather_bf16_256;
 instantiate ngram_gather_tpl<1> as ngram_gather_scaled_256;
 instantiate ngram_gather_tpl<2> as ngram_gather_e8m0_256;
 instantiate ngram_gather_tpl<3> as ngram_gather_fetched_e8m0_256;
+
+@pdl
+@concept(linear)
+kernel[BLOCK, 40] std_proj_split2_256(
+    global u16* fused, global u16* first, global u16* second, u32 rows, u32 w1, u32 w2
+) {
+    acqbulk();
+    reg u32 row = ctaid_x();
+    if (row < rows) {
+        reg u32 tid = tid_x();
+        reg u64 src = ptr_add(fused, row, (w1 + w2) << 1);
+        copy_bf16_1d(src, ptr_add(first, row, w1 << 1), w1, tid, BLOCK);
+        copy_bf16_1d(ptr_add(src, w1, 2), ptr_add(second, row, w2 << 1), w2, tid, BLOCK);
+    }
+    preexit();
+}

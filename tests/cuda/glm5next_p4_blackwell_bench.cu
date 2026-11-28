@@ -213,12 +213,11 @@ static void BenchKdaFusedAndWy(cudaStream_t stream)
 	uint16_t *k_tmp = (uint16_t *)DevAlloc((uint64_t)max_rows * rank_qk * 2u);
 	uint16_t *v_tmp = (uint16_t *)DevAlloc((uint64_t)max_rows * rank_qk * 2u);
 	const uint32_t rows = 1024u;
-	LM_LAUNCH((LmSplitQkvbKernel<G5N_THREADS>), rows, G5N_THREADS, 0, (SparkGpuStream)stream,
-		fused_qkvb, q_tmp, k_tmp, v_tmp, beta_only, rows, rank_qk, rank_qk, heads, fused);
+	LmSplitQkvbLaunch(fused_qkvb, q_tmp, k_tmp, v_tmp, beta_only, rows, rank_qk, rank_qk, heads, fused, (SparkGpuStream)stream);
 
 	auto run_up_ref = [&]()
 	{
-		LM_LAUNCH((LmSplit2RowsKernel<G5N_THREADS>), rows, G5N_THREADS, 0, (SparkGpuStream)stream, fused_dg, decay_lat, gate_lat, rows, G5N_KDA_LOW_RANK);
+		LmSplit2RowsLaunch(fused_dg, decay_lat, gate_lat, rows, G5N_KDA_LOW_RANK, 0u, (SparkGpuStream)stream);
 		CHECK_OK(LmStreamGemmDense<LmBf16Format>(decay_up_w, LmScaleTensorNone(), decay_lat, decay_logit, (float *)0, rows, G5N_KDA_LOW_RANK, rank_qk, 0u, 0u, g_sms, (SparkGpuStream)stream));
 		CHECK_OK(LmStreamGemmDense<LmBf16Format>(gate_up_w, LmScaleTensorNone(), gate_lat, gate_ref, (float *)0, rows, G5N_KDA_LOW_RANK, rank_qk, 0u, 0u, g_sms, (SparkGpuStream)stream));
 		CHECK_GPU(Glm5NextSkl2Launch(GLM5NEXTSKL2_g5n_kda_decay_beta_256, rows, G5N_THREADS, 0u, (SparkGpuStream)stream,

@@ -3589,3 +3589,74 @@ template kernel[MMOE_BLK256, 96] draft_ds41_expert_rows_tpl<IS_DOWN>(
 
 instantiate draft_ds41_expert_rows_tpl<0> as draft_ds41_expert_up_256;
 instantiate draft_ds41_expert_rows_tpl<1> as draft_ds41_expert_down_256;
+
+macro std_cell_pick_seg(seg_ptrs, seg_idx, out_ptr) {
+    out_ptr = param_u64(seg_ptrs, 0);
+    unroll (s_ = 1..16) { if (seg_idx == s_) { out_ptr = param_u64(seg_ptrs, s_ * 8); } }
+}
+
+macro std_cell_load_b_tile(s_b, seg_ptrs, grp_off, col_seg, col_cell0, seg_cells, seg_tiles, cell_k, nbase, out_dim, kt, tid) {
+    if (tid < 64) {
+        reg u32 gn_ = nbase + tid;
+        if (gn_ < out_dim) {
+            reg u32 local_cell_ = col_cell0 + (tid >> 4); reg u32 r16_ = tid & 15;
+            reg u32 seg_i_ = col_seg; reg u32 seg_t_ = kt;
+            if (cell_k == 32) {
+                if (seg_tiles > 0) { u32_divmod(kt, seg_tiles, seg_i_, seg_t_); seg_i_ = col_seg + seg_i_; }
+                reg u64 base_ = 0; std_cell_pick_seg(seg_ptrs, seg_i_, base_);
+                reg u64 ct_ = ptr_add(ptr_add(ptr_add(base_, grp_off, 1), seg_t_, seg_cells * 272), local_cell_, 272);
+                reg u32x4 wv_ = ldg128_stream(ptr_add(ct_, r16_, 16));
+                reg f32 sc_ = ue8m0_to_f32(ldg8_stream(ptr_add(ct_, 256 + r16_, 1)));
+                std_mma_pack_e2m1_row32(wv_, sc_, sc_, s_b, tid);
+            } else {
+                reg u32 k128_ = kt >> 2; reg u32 ksub_ = kt & 3;
+                reg u64 base_ = param_u64(seg_ptrs, 0);
+                reg u64 ct_ = ptr_add(ptr_add(ptr_add(base_, grp_off, 1), k128_, seg_cells * 1088), local_cell_, 1088);
+                reg u32x4 wv_ = ldg128_stream(ptr_add(ct_, (r16_ << 2) + ksub_, 16));
+                reg f32 sc_ = ue8m0_to_f32(ldg8_stream(ptr_add(ct_, 1024 + (r16_ << 2) + ksub_, 1)));
+                std_mma_pack_e2m1_row32(wv_, sc_, sc_, s_b, tid);
+            }
+        } else {
+            reg u32x4 zv_ = pack_u32x4(0, 0, 0, 0);
+            unroll (q_ = 0..4) { sts128(s_b, (tid << 4) + (q_ << 2), zv_); }
+        }
+    }
+}
+
+@pdl
+@concept(linear)
+kernel[128, 128] std_cell_mma_128(
+    blob[128, 8] seg_ptrs, global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16,
+    global u32* group_row_offset, global u32* src_map, global u32* frame_error,
+    u64 group_bytes, u64 upper_offset, u32 split_grp, u32 seg_tiles, u32 col_cells, u32 cell_k,
+    u32 mode_flags, u32 groups_or_rows, u32 src_row_count,
+    u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off
+) {
+    shared u32 s_a[1024];
+    shared u32 s_b[1024];
+    acqbulk();
+    reg u32 k_tiles = in_dim >> 5;
+    reg u32 st[12];
+    std_mma_tile_setup(group_row_offset, src_map, mode_flags, groups_or_rows, out_dim, st[11], st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7], st[8], st[9], st[10]);
+    if (st[10] == 0) { preexit(); return; }
+    reg u32 seg_cells = (col_cells != 0) ? col_cells : (out_dim >> 4);
+    reg u32 col_seg = 0; reg u32 col_cell0 = 0;
+    u32_divmod(st[11] >> 4, seg_cells, col_seg, col_cell0);
+    reg u32 grp_chunks = (group_bytes[0] >> 4) | (group_bytes[1] << 28);
+    reg u64 grp_off = 0;
+    if (split_grp != 0 && st[6] >= split_grp) { grp_off = ptr_add(upper_offset, (st[6] - split_grp) << 4, grp_chunks); }
+    else { grp_off = ptr_add(grp_off, st[6] << 4, grp_chunks); }
+    reg u32 rb = st[7];
+    while (rb < st[8]) {
+        reg f32x4 acc[8]; std_mma_zero_acc(acc);
+        for (reg u32 kt = 0; kt < k_tiles; kt += 1) {
+            std_mma_load_a_tile(s_a, act, src_map, frame_error, st[5], src_row_count, rb, st[8], kt << 5, in_dim, st[0]);
+            std_cell_load_b_tile(s_b, seg_ptrs, grp_off, col_seg, col_cell0, seg_cells, seg_tiles, cell_k, st[11], out_dim, kt, st[0]);
+            std_mma_k32_exec(s_a, s_b, st[3], st[4], st[2], acc);
+        }
+        std_mma_store_tile(out_bf16, out_f32, accum_bf16, rb, st[8], st[3], st[11], st[4], out_dim, out_row_stride, out_col_off, st[2], acc);
+        rb = rb + st[9];
+        if (rb < st[8]) { barrier(); }
+    }
+    preexit();
+}
