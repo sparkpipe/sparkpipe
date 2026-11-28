@@ -99,6 +99,21 @@ macro moe_router_softmax_row(logits, row, experts, tid, wid, lane, s_probs, redu
     if (tid + 256 < experts) { reg f32 p1 = 0.0f; div_nr1_f32(e1, sum, inv_s, p1); sts32(s_probs, tid + 256, p1); }
 }
 
+macro moe_topk_warp_pick_k(SLOTS, ck, top_k, lane, fault, out_chosen) {
+    reg u32 chosen_ = 0; reg u32 last_k_ = 0;
+    for (reg u32 rd = 0; rd < top_k; rd += 1) {
+        reg u32 bk = 0; reg u32 bi = 0;
+        unroll (sl = 0..SLOTS) { u32_argmax_step(ck[sl], 0xFFFFFFFF - (lane + (sl << 5)), bk, bi); }
+        warp_argmax_u32(bk, bi);
+        last_k_ = bk;
+        reg u32 win_idx = 0xFFFFFFFF - bi;
+        if (lane == rd) { chosen_ = win_idx; }
+        unroll (sl = 0..SLOTS) { ck[sl] = (lane + (sl << 5) == win_idx) ? 0 : ck[sl]; }
+    }
+    if (lane == 0 && last_k_ == 0) { stg32(fault, 1); }
+    out_chosen = chosen_;
+}
+
 macro moe_topk_warp_select(s_probs, experts, top_k, lane, fault, out_chosen, out_weight) {
     reg u32 ck[16];
     unroll (sl = 0..16) {
@@ -106,20 +121,41 @@ macro moe_topk_warp_select(s_probs, experts, top_k, lane, fault, out_chosen, out
         ck[sl] = 0;
         if (idx < experts) { route_f32_sort_key(lds32(s_probs, idx), ck[sl]); }
     }
-    reg u32 chosen = 0; reg u32 last_k = 0;
-    for (reg u32 rd = 0; rd < top_k; rd += 1) {
-        reg u32 bk = 0; reg u32 bi = 0;
-        unroll (sl = 0..16) { u32_argmax_step(ck[sl], 0xFFFFFFFF - (lane + (sl << 5)), bk, bi); }
-        warp_argmax_u32(bk, bi);
-        last_k = bk;
-        reg u32 win_idx = 0xFFFFFFFF - bi;
-        if (lane == rd) { chosen = win_idx; }
-        unroll (sl = 0..16) { ck[sl] = (lane + (sl << 5) == win_idx) ? 0 : ck[sl]; }
-    }
-    if (lane == 0 && last_k == 0) { stg32(fault, 1); }
-    reg f32 val = 0.0f; if (lane < top_k) { val = lds32(s_probs, chosen); }
-    out_chosen = chosen;
+    moe_topk_warp_pick_k(16, ck, top_k, lane, fault, out_chosen);
+    reg f32 val = 0.0f; if (lane < top_k) { val = lds32(s_probs, out_chosen); }
     warp_norm_sum_f32(val, lane, out_weight);
+}
+
+macro moe_small_build_body(WRITE_EW, s_exp, s_wt, tile_inc, routes, top_k, limit_e, tile_m, n_up, n_down, group_row_offset, route_packed_row, route_source_token, packed_expert, packed_weight, tile_prefix_up, tile_prefix_down, tid) {
+    if (tid < routes) {
+        reg u32 mine = lds32(s_exp, tid);
+        reg u32 packed = 0; reg u32 first = 1; reg u32 eq_cnt = 0;
+        for (reg u32 j = 0; j < routes; j += 1) {
+            reg u32 other = lds32(s_exp, j);
+            if (other < mine) { packed = packed + 1; }
+            else if (other == mine) { eq_cnt = eq_cnt + 1; if (j < tid) { packed = packed + 1; first = 0; } }
+        }
+        stg32(ptr_add(route_packed_row, tid, 4), packed);
+        reg u32 src_tok = 0; reg u32 sr = 0; u32_divmod(tid, top_k, src_tok, sr);
+        stg32(ptr_add(route_source_token, packed, 4), src_tok);
+        if constexpr (WRITE_EW == 1) {
+            stg32(ptr_add(packed_weight, packed, 4), f32_as_u32(lds32(s_wt, tid)));
+            stg32(ptr_add(packed_expert, packed, 4), mine);
+        }
+        reg u32 tinc = 0;
+        if (first != 0) { moe_tile_count_div(eq_cnt, tile_m, tinc); }
+        sts32(tile_inc, tid, tinc);
+    }
+    barrier();
+    reg u32 has_tp = 0;
+    moe_has_tile_prefix(tile_prefix_up, tile_prefix_down, has_tp);
+    for (reg u32 e = tid; e <= limit_e; e += MOE_BLK256) {
+        reg u32 before = 0; reg u32 tiles = 0;
+        for (reg u32 j = 0; j < routes; j += 1) {
+            if (lds32(s_exp, j) < e) { before = before + 1; tiles = tiles + lds32(tile_inc, j); }
+        }
+        moe_emit_tile_prefixes(group_row_offset, tile_prefix_up, tile_prefix_down, e, before, tiles * n_up, tiles * n_down, has_tp);
+    }
 }
 
 @pdl
@@ -160,30 +196,86 @@ kernel[MOE_BLK256, 96] moe_route_small_256(
         stg32(ptr_add(route_weight, tid, 4), f32_as_u32(out_w));
     }
     barrier();
-    if (tid < routes) {
-        reg u32 mine = lds32(s_exp, tid);
-        reg u32 packed = 0; reg u32 first = 1; reg u32 eq_cnt = 0;
-        for (reg u32 j = 0; j < routes; j += 1) {
-            reg u32 other = lds32(s_exp, j);
-            if (other < mine) { packed = packed + 1; }
-            else if (other == mine) { eq_cnt = eq_cnt + 1; if (j < tid) { packed = packed + 1; first = 0; } }
+    moe_small_build_body(1, s_exp, s_wt, tile_inc, routes, top_k, local_experts + 1, tile_m, n_up, n_down, group_row_offset, route_packed_row, route_source_token, packed_expert, packed_weight, tile_prefix_up, tile_prefix_down, tid);
+    preexit();
+}
+
+macro moe_grouped_rank_groups(groups, top_groups, per_g, tid, s_keys, s_gkey) {
+    if (tid < groups) {
+        reg u32 b0 = 0; reg u32 b1 = 0;
+        for (reg u32 m = 0; m < per_g; m += 1) {
+            reg u32 v = lds32(s_keys, tid * per_g + m);
+            if (v > b0) { b1 = b0; b0 = v; } else if (v > b1) { b1 = v; }
         }
-        moe_emit_packed_route_entry(route_packed_row, route_source_token, packed_weight, tid, top_k, packed, f32_as_u32(lds32(s_wt, tid)));
-        stg32(ptr_add(packed_expert, packed, 4), mine);
-        reg u32 tinc = 0;
-        if (first != 0) { moe_tile_count_div(eq_cnt, tile_m, tinc); }
-        sts32(tile_inc, tid, tinc);
+        reg f32 f0 = u32_as_f32(b0 ^ (((b0 >> 31) != 0) ? 0x80000000 : 0xFFFFFFFF));
+        reg f32 f1 = u32_as_f32(b1 ^ (((b1 >> 31) != 0) ? 0x80000000 : 0xFFFFFFFF));
+        reg u32 gk = 0; route_f32_sort_key(f0 + f1, gk);
+        sts32(s_gkey, tid, gk);
     }
     barrier();
-    reg u32 has_tp = 0;
-    moe_has_tile_prefix(tile_prefix_up, tile_prefix_down, has_tp);
-    for (reg u32 e = tid; e <= local_experts + 1; e += MOE_BLK256) {
-        reg u32 before = 0; reg u32 tiles = 0;
-        for (reg u32 j = 0; j < routes; j += 1) {
-            if (lds32(s_exp, j) < e) { before = before + 1; tiles = tiles + lds32(tile_inc, j); }
+    if (tid < groups) {
+        reg u32 mine = lds32(s_gkey, tid); reg u32 better = 0;
+        for (reg u32 o = 0; o < groups; o += 1) {
+            reg u32 ov = lds32(s_gkey, o);
+            if (ov > mine) { better = better + 1; } else if (ov == mine && o < tid) { better = better + 1; }
         }
-        moe_emit_tile_prefixes(group_row_offset, tile_prefix_up, tile_prefix_down, e, before, tiles * n_up, tiles * n_down, has_tp);
+        if (better >= top_groups) { sts32(s_gkey, tid, 0xFFFFFFFF); }
     }
+    barrier();
+}
+
+macro moe_grouped_mask_row(scores, selection_bias, has_bias, base, experts, groups, top_groups, per_g, tid, s_keys, s_gkey) {
+    reg u32 kv = 0;
+    if (tid < experts) {
+        reg f32 sg = 0.0f; sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(scores, base + tid, 4))), sg);
+        reg f32 bv = 0.0f; if (has_bias != 0) { bv = u32_as_f32(ldg32_persist(ptr_add(selection_bias, tid, 4))); }
+        route_f32_sort_key(sg + bv, kv);
+    }
+    sts32(s_keys, tid, kv);
+    barrier();
+    moe_grouped_rank_groups(groups, top_groups, per_g, tid, s_keys, s_gkey);
+    if (tid < experts) {
+        reg u32 g_id = 0; reg u32 g_rm = 0; u32_divmod(tid, per_g, g_id, g_rm);
+        if (lds32(s_gkey, g_id) == 0xFFFFFFFF) { sts32(s_keys, tid, 0); }
+    }
+    barrier();
+}
+
+@pdl
+@concept(route_topk)
+kernel[MOE_BLK256, 80] glm52_grouped_topk_route_small_256(
+    global f32* scores, global f32* selection_bias, f32 mixture_scale, global u32* fault,
+    u32 rows, u32 experts, u32 groups, u32 top_groups,
+    global u32* route_expert, global f32* route_weight, global u32* group_row_offset,
+    global u32* route_packed_row, global u32* route_source_token,
+    u32 tile_m, u32 n_up, global u32* tile_prefix_up, u32 n_down, global u32* tile_prefix_down
+) {
+    shared u32 s_keys[256];
+    shared u32 s_gkey[32];
+    shared u32 s_exp[32];
+    shared u32 tile_inc[32];
+    acqbulk();
+    reg u32 has_bias = selection_bias[0] | selection_bias[1];
+    reg u32 per_g = 0; reg u32 gr = 0; u32_divmod(experts, groups, per_g, gr);
+    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    for (reg u32 row = 0; row < rows; row += 1) {
+        reg u32 base = row * experts;
+        moe_grouped_mask_row(scores, selection_bias, has_bias, base, experts, groups, top_groups, per_g, tid, s_keys, s_gkey);
+        if (wid == 0) {
+            reg u32 ck[8]; unroll (sl = 0..8) { ck[sl] = lds32(s_keys, lane + (sl << 5)); }
+            reg u32 chosen = 0; moe_topk_warp_pick_k(8, ck, 8, lane, fault, chosen);
+            reg f32 val = 0.0f; reg f32 wv = 0.0f;
+            if (lane < 8) {
+                sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(scores, base + chosen, 4))), val);
+                stg32(ptr_add(route_expert, (row << 3) + lane, 4), chosen);
+                sts32(s_exp, (row << 3) + lane, chosen);
+            }
+            warp_norm_sum_f32(val, lane, wv);
+            if (lane < 8) { stg32(ptr_add(route_weight, (row << 3) + lane, 4), f32_as_u32(wv * mixture_scale)); }
+        }
+        barrier();
+    }
+    moe_small_build_body(0, s_exp, s_exp, tile_inc, rows << 3, 8, experts, tile_m, n_up, n_down, group_row_offset, route_packed_row, route_source_token, route_expert, route_weight, tile_prefix_up, tile_prefix_down, tid);
     preexit();
 }
 
@@ -278,17 +370,20 @@ kernel[MOE_BLK256, 80] moe_route_build_packed_256(
 
 @pdl
 @concept(moe)
-kernel[MOE_BLK32, 32] g5n_build_tile_prefix_32(
-    global u32* group_row_offset, global u32* tile_prefix, u32 tile_m_shift, u32 n_tiles
+template kernel[MOE_BLK32, 32] moe_build_tile_prefix_tpl<FIXED_288>(
+    global u32* group_row_offset, global u32* tile_prefix, u32 tile_m_shift, u32 n_tiles,
+    if (FIXED_288 == 0) u32 experts_in
 ) {
     acqbulk();
     reg u32 tid = tid_x();
-    reg u32 base = tid * 9;
+    reg u32 n_exp = 288; reg u32 per = 9;
+    if constexpr (FIXED_288 == 0) { n_exp = experts_in; per = (experts_in + 31) >> 5; }
+    reg u32 base = tid * per;
     reg u32 mask = (1 << tile_m_shift) - 1;
     reg u32 own = 0;
-    for (reg u32 i = 0; i < 9; i += 1) {
+    for (reg u32 i = 0; i < per; i += 1) {
         reg u32 g = base + i;
-        if (g < 288) {
+        if (g < n_exp) {
             reg u32 r = ldg32_persist(ptr_add(group_row_offset, g + 1, 4)) - ldg32_persist(ptr_add(group_row_offset, g, 4));
             own = own + (((r + mask) >> tile_m_shift) * n_tiles);
         }
@@ -296,17 +391,20 @@ kernel[MOE_BLK32, 32] g5n_build_tile_prefix_32(
     reg u32 run = own;
     warp_prefix_u32(run, tid);
     reg u32 off = run - own;
-    for (reg u32 i = 0; i < 9; i += 1) {
+    for (reg u32 i = 0; i < per; i += 1) {
         reg u32 g = base + i;
-        if (g < 288) {
+        if (g < n_exp) {
             stg32(ptr_add(tile_prefix, g, 4), off);
             reg u32 r = ldg32_persist(ptr_add(group_row_offset, g + 1, 4)) - ldg32_persist(ptr_add(group_row_offset, g, 4));
             off = off + (((r + mask) >> tile_m_shift) * n_tiles);
         }
     }
-    if (tid == 31) { stg32(ptr_add(tile_prefix, 288, 4), run); }
+    if (tid == 31) { stg32(ptr_add(tile_prefix, n_exp, 4), run); }
     preexit();
 }
+
+instantiate moe_build_tile_prefix_tpl<1> as g5n_build_tile_prefix_32;
+instantiate moe_build_tile_prefix_tpl<0> as glm52_build_tile_prefix_32;
 
 macro moe_check_route_dead(has_rv, row_valid, idx, top_k, out_dead) {
     out_dead = 0;
@@ -914,7 +1012,7 @@ instantiate moe_swiglu_rows_tpl<0, 64> as d41_swiglu_rows_256;
 
 @pdl
 @concept(moe)
-kernel[MOE_BLK256, 64] g5n_clamped_up_gate_packed128_256(
+template kernel[MOE_BLK256, 64] moe_up_gate_packed128_tpl<CLAMP>(
     global u32* up_gate_bf16, global u32* output_bf16, u32 rows
 ) {
     acqbulk();
@@ -926,11 +1024,14 @@ kernel[MOE_BLK256, 64] g5n_clamped_up_gate_packed128_256(
         reg u32x4 vu = ldg128_stream(ptr_add(in_base, chunk, 16));
         reg u32x4 vg = ldg128_stream(ptr_add(ptr_add(in_base, 128, 2), chunk, 16));
         reg u32x4 ov; reg f32 f[8];
-        moe_swiglu8_vec(1, vg, vu, 1.0f, 10.0f, ov, f);
+        moe_swiglu8_vec(CLAMP, vg, vu, 1.0f, 10.0f, ov, f);
         stg128(ptr_add(ptr_add(output_bf16, row, 256), chunk, 16), ov);
     }
     preexit();
 }
+
+instantiate moe_up_gate_packed128_tpl<1> as g5n_clamped_up_gate_packed128_256;
+instantiate moe_up_gate_packed128_tpl<0> as glm52_silu_mul_packed128_256;
 
 @pdl
 @concept(moe)
@@ -1381,17 +1482,47 @@ instantiate moe_local_finalize_tpl<0, 64> as moe_local_finalize_gated_256;
 instantiate moe_local_finalize_tpl<1, 80> as d41_moe_finalize_f32_256;
 instantiate moe_local_finalize_tpl<2, 80> as d41_moe_finalize_f32_bf16_256;
 
+macro moe_fin_k8_add_store(tot, addend_bf16, output_bf16, tok, out_bytes, out_elem) {
+    reg u32x4 addv = ldg128_stream(ptr_add(ptr_add(addend_bf16, tok, out_bytes), out_elem, 2));
+    reg u32x4 outv;
+    unroll (k = 0..4) {
+        outv[k] = pack_bf16x2(bf16_lo(f32_to_bf16(tot[k * 2])) + bf16_lo(addv[k]), bf16_lo(f32_to_bf16(tot[k * 2 + 1])) + bf16_hi(addv[k]));
+    }
+    stg128(ptr_add(ptr_add(output_bf16, tok, out_bytes), out_elem, 2), outv);
+}
+
 @pdl
 @concept(moe)
-kernel[MOE_BLK256, 48] g5n_moe_finalize_add_256(
+template kernel[BLK, 48] moe_finalize_add_k8_tpl<MODE, BLK>(
     global u32* packed_bf16, global u32* packed_row_of_token_route, global f32* route_weight,
-    global u32* addend_bf16, global u32* output_bf16, u32 tokens
+    global u32* addend_bf16, global u32* output_bf16, u32 tokens,
+    if (MODE == 1) u32 dim_in,
+    if (MODE == 2) u32 col_offset,
+    if (MODE == 2) u32 slice_cols,
+    if (MODE == 2) u32 total_cols
 ) {
-    shared u32 s_row[8];
-    shared f32 s_weight[8];
+    shared u32 s_row[8]; shared f32 s_weight[8];
     acqbulk();
+    if constexpr (MODE == 2) {
+        reg u32 lane = lane_id(); reg u32 tok = (ctaid_x() << 2) + warp_id();
+        if (tok >= tokens) { preexit(); return; }
+        reg u32 my_pr = 0; reg f32 my_wt = 0.0f;
+        if (lane < 8) {
+            my_pr = ldg32_persist(ptr_add(packed_row_of_token_route, (tok << 3) + lane, 4));
+            my_wt = u32_as_f32(ldg32_persist(ptr_add(route_weight, (tok << 3) + lane, 4)));
+        }
+        for (reg u32 elem = lane << 3; elem < slice_cols; elem += 256) {
+            reg f32 tot[8]; unroll (k = 0..8) { tot[k] = 0.0f; }
+            unroll (rt = 0..8) {
+                bf16x8_fma_scalar(tot, ldg128_stream(ptr_add(ptr_add(packed_bf16, shfl_idx(my_pr, rt), slice_cols << 1), elem, 2)), shfl_idx(my_wt, rt));
+            }
+            moe_fin_k8_add_store(tot, addend_bf16, output_bf16, tok, total_cols << 1, col_offset + elem);
+        }
+        preexit(); return;
+    }
     reg u32 tid = tid_x();
-    reg u32 elem = ((ctaid_x() << 8) + tid) << 3;
+    reg u32 elem = (ctaid_x() * BLK + tid) << 3;
+    reg u32 dim = 4096; if constexpr (MODE == 1) { dim = dim_in; }
     for (reg u32 tok = ctaid_y(); tok < tokens; tok += grid_y()) {
         if (tid < 8) {
             reg u32 sl = (tok << 3) + tid;
@@ -1399,28 +1530,21 @@ kernel[MOE_BLK256, 48] g5n_moe_finalize_add_256(
             sts32(s_weight, tid, u32_as_f32(ldg32_persist(ptr_add(route_weight, sl, 4))));
         }
         barrier();
-        if (elem < 4096) {
-            reg f32 tot[8];
-            unroll (k = 0..8) { tot[k] = 0.0f; }
+        if (elem < dim) {
+            reg f32 tot[8]; unroll (k = 0..8) { tot[k] = 0.0f; }
             unroll (rt = 0..8) {
-                reg u32x4 v = ldg128_stream(ptr_add(ptr_add(packed_bf16, lds32(s_row, rt), 8192), elem, 2));
-                reg f32 rw = lds32(s_weight, rt);
-                unroll (k = 0..4) {
-                    tot[k * 2] = fma(bf16_lo(v[k]), rw, tot[k * 2]);
-                    tot[k * 2 + 1] = fma(bf16_hi(v[k]), rw, tot[k * 2 + 1]);
-                }
+                bf16x8_fma_scalar(tot, ldg128_stream(ptr_add(ptr_add(packed_bf16, lds32(s_row, rt), dim << 1), elem, 2)), lds32(s_weight, rt));
             }
-            reg u32x4 addv = ldg128_stream(ptr_add(ptr_add(addend_bf16, tok, 8192), elem, 2));
-            reg u32x4 outv;
-            unroll (k = 0..4) {
-                outv[k] = pack_bf16x2(bf16_lo(f32_to_bf16(tot[k * 2])) + bf16_lo(addv[k]), bf16_lo(f32_to_bf16(tot[k * 2 + 1])) + bf16_hi(addv[k]));
-            }
-            stg128(ptr_add(ptr_add(output_bf16, tok, 8192), elem, 2), outv);
+            moe_fin_k8_add_store(tot, addend_bf16, output_bf16, tok, dim << 1, elem);
         }
         barrier();
     }
     preexit();
 }
+
+instantiate moe_finalize_add_k8_tpl<0, 256> as g5n_moe_finalize_add_256;
+instantiate moe_finalize_add_k8_tpl<1, 128> as glm52_moe_finalize_add_128;
+instantiate moe_finalize_add_k8_tpl<2, 128> as glm52_moe_finalize_add_slice_128;
 
 macro moe_d41_route_src_rank(e, total_experts, local_experts, sentinel, out_src) {
     out_src = sentinel;

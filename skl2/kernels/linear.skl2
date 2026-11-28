@@ -865,3 +865,250 @@ instantiate d41_cell_fp4_gemv_tpl<4, 0> as d41_cell_fp4_gemv_c4_m0;
 instantiate d41_cell_fp4_gemv_tpl<4, 1> as d41_cell_fp4_gemv_c4_m1;
 instantiate d41_cell_fp4_gemv_tpl<8, 0> as d41_cell_fp4_gemv_c8_m0;
 instantiate d41_cell_fp4_gemv_tpl<8, 1> as d41_cell_fp4_gemv_c8_m1;
+
+@pdl
+@concept(linear)
+template kernel[BLOCK256, REGS] glm52_low_rank_gate_down_tpl<TILE_R, REGS>(
+    global u32* rows_bf16, global u32* down_bf16, global f32* bottleneck, u32 rows, u32 dim
+) {
+    shared f32 partial[8];
+    acqbulk();
+    reg u32 rk = ctaid_x(); reg u32 r0 = ctaid_y() * TILE_R;
+    reg u32 cnt = (r0 < rows) ? ((rows - r0 < TILE_R) ? (rows - r0) : TILE_R) : 0;
+    if (cnt != 0 && rk < 16) {
+        reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+        reg u32 vecs = dim >> 3;
+        reg u64 dw_p = ptr_add(down_bf16, rk * vecs, 16);
+        reg f32 tot[TILE_R]; unroll (r = 0..TILE_R) { tot[r] = 0.0f; }
+        for (reg u32 v = tid; v < vecs; v += BLOCK256) {
+            reg u32x4 dw = ldg128_persist(ptr_add(dw_p, v, 16));
+            unroll (r = 0..TILE_R) {
+                if (r < cnt) {
+                    reg u32x4 xv = ldg128_persist(ptr_add(rows_bf16, (r0 + r) * vecs + v, 16));
+                    bf16_dot8_seq_acc(tot[r], xv, dw);
+                }
+            }
+        }
+        unroll (r = 0..TILE_R) {
+            if (r < cnt) {
+                reg f32 sm = 0.0f; block_reduce_sum_exact(tot[r], partial, wid, lane, sm);
+                if (tid == 0) {
+                    reg f32 sv = 0.0f; silu_exact_f32(bf16_lo(f32_to_bf16(sm)), sv);
+                    stg32(ptr_add(bottleneck, ((r0 + r) << 4) + rk, 4), f32_as_u32(bf16_lo(f32_to_bf16(sv))));
+                }
+                if constexpr (TILE_R > 1) { barrier(); }
+            }
+        }
+    }
+    preexit();
+}
+
+instantiate glm52_low_rank_gate_down_tpl<1, 48> as glm52_low_rank_gate_down_r1;
+instantiate glm52_low_rank_gate_down_tpl<4, 64> as glm52_low_rank_gate_down_r4;
+instantiate glm52_low_rank_gate_down_tpl<8, 80> as glm52_low_rank_gate_down_r8;
+
+@pdl
+@concept(linear)
+template kernel[BLOCK256, REGS] glm52_low_rank_gate_apply_tpl<TILE_R, REGS>(
+    global u16* rows_bf16, global f32* bottleneck, global u32* up_bf16, u32 rows, u32 dim
+) {
+    shared f32 s_fac[TILE_R * 16];
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 idx = ctaid_x() * BLOCK256 + tid; reg u32 r0 = ctaid_y() * TILE_R;
+    reg u32 cnt = (r0 < rows) ? ((rows - r0 < TILE_R) ? (rows - r0) : TILE_R) : 0;
+    if (cnt == 0) { preexit(); return; }
+    if (tid < (cnt << 4)) {
+        sts32(s_fac, tid, u32_as_f32(ldg32_persist(ptr_add(bottleneck, ((r0 + (tid >> 4)) << 4) + (tid & 15), 4))));
+    }
+    barrier();
+    if (idx < dim) {
+        reg u32x4 u0 = ldg128_persist(ptr_add(up_bf16, idx << 1, 16));
+        reg u32x4 u1 = ldg128_persist(ptr_add(up_bf16, (idx << 1) + 1, 16));
+        unroll (r = 0..TILE_R) {
+            if (r < cnt) {
+                reg f32 g = 0.0f;
+                unroll (k = 0..4) {
+                    g = fma(lds32(s_fac, (r << 4) + k * 2), bf16_lo(u0[k]), g);
+                    g = fma(lds32(s_fac, (r << 4) + k * 2 + 1), bf16_hi(u0[k]), g);
+                }
+                unroll (k = 0..4) {
+                    g = fma(lds32(s_fac, (r << 4) + 8 + k * 2), bf16_lo(u1[k]), g);
+                    g = fma(lds32(s_fac, (r << 4) + 8 + k * 2 + 1), bf16_hi(u1[k]), g);
+                }
+                reg f32 sg = 0.0f; sigmoid_exact_f32(bf16_lo(f32_to_bf16(g)), sg);
+                reg u64 pos = ptr_add(rows_bf16, (r0 + r) * dim + idx, 2);
+                stg16(pos, f32_to_bf16(bf16_lo(ldg16_stream(pos)) * sg));
+            }
+        }
+    }
+    preexit();
+}
+
+instantiate glm52_low_rank_gate_apply_tpl<1, 48> as glm52_low_rank_gate_apply_r1;
+instantiate glm52_low_rank_gate_apply_tpl<4, 64> as glm52_low_rank_gate_apply_r4;
+instantiate glm52_low_rank_gate_apply_tpl<8, 80> as glm52_low_rank_gate_apply_r8;
+
+macro glm52_kvb_b1_issue(w_tile, st, k0, in_dim, w_base, tid) {
+    unroll (it = 0..4) {
+        reg u32 idx = tid + (it << 5);
+        reg u32 r = idx >> 3; reg u32 c = idx & 7;
+        ldgsts128_z(smem_base(w_tile) + (st * 16 + r) * 144 + (c << 4), ptr_add(ptr_add(w_base, r, in_dim << 1), k0 + (c << 3), 2), 1);
+    }
+    ldgdepbar();
+}
+
+macro glm52_kvb_b1_loop(in_tile, w_tile, w_base, in_dim, tid, out_tot) {
+    barrier();
+    glm52_kvb_b1_issue(w_tile, 0, 0, in_dim, w_base, tid);
+    out_tot = 0.0f;
+    reg u32 st = 0;
+    for (reg u32 k0 = 0; k0 < in_dim; k0 += 64) {
+        reg u32 hn = (k0 + 64 < in_dim) ? 1 : 0;
+        if (hn != 0) { glm52_kvb_b1_issue(w_tile, st ^ 1, k0 + 64, in_dim, w_base, tid); depbar_le(1); }
+        else { depbar_le(0); }
+        barrier();
+        if (tid < 16) {
+            unroll (kk = 0..8) {
+                reg u32x4 iv = lds128(in_tile, (k0 >> 1) + (kk << 2));
+                reg u32x4 wv = lds128(w_tile, (st * 16 + tid) * 36 + (kk << 2));
+                bf16_dot8_seq_acc(out_tot, iv, wv);
+            }
+        }
+        st = st ^ 1;
+        if (hn != 0) { barrier(); }
+    }
+}
+
+@pdl
+@concept(linear)
+template kernel[32, 64] glm52_kvb_b1_tpl<IS_VAL>(
+    global u32* in_bf16, global u32* w_bf16,
+    if (IS_VAL == 0) global u32* positions, if (IS_VAL == 0) global f32* rope_table,
+    if (IS_VAL == 1) global u16* q_bf16,
+    global u16* out_bf16, u32 in_dim, u32 out_dim, u32 q_head_dim,
+    if (IS_VAL == 0) u32 use_table, if (IS_VAL == 0) u32 rounded_terms, if (IS_VAL == 0) f32 log2_theta,
+    if (IS_VAL == 1) u32 gate_off, if (IS_VAL == 1) u32 has_gate
+) {
+    shared u32 in_tile[(IS_VAL == 1) ? 256 : 128];
+    shared u32 w_tile[2 * 16 * 36];
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 fo = ctaid_x() << 4; reg u32 head = ctaid_y();
+    reg u64 w_base = ptr_add(w_bf16, (head * out_dim + fo) * in_dim, 2);
+    if constexpr (IS_VAL == 0) {
+        if (ctaid_x() == 0) {
+            reg u64 ip = ptr_add(in_bf16, head * q_head_dim + in_dim + (tid << 1), 2);
+            reg u32 pair = ldg32_persist(ip);
+            reg f32 ang = 0.0f; rope_angle_f32(u32_to_f32(ldg32_persist(positions)), tid, use_table, rope_table, log2_theta, ang);
+            reg f32 lo = 0.0f; reg f32 hi = 0.0f; rope_rotate_pair_f32(bf16_lo(pair), bf16_hi(pair), ang, rounded_terms, lo, hi);
+            stg32(ptr_add(out_bf16, head * (out_dim + 64) + out_dim + (tid << 1), 2), pack_bf16x2(lo, hi));
+        }
+        reg u32 vecs = in_dim >> 3;
+        for (reg u32 i = tid; i < vecs; i += 32) { sts128(in_tile, i << 2, ldg128_persist(ptr_add(ptr_add(in_bf16, head, q_head_dim << 1), i, 16))); }
+    } else {
+        reg u32 vecs = in_dim >> 3;
+        for (reg u32 i = tid; i < vecs; i += 32) { sts128(in_tile, i << 2, ldg128_persist(ptr_add(ptr_add(in_bf16, head, in_dim << 1), i, 16))); }
+    }
+    reg f32 tot = 0.0f;
+    glm52_kvb_b1_loop(in_tile, w_tile, w_base, in_dim, tid, tot);
+    if (tid < 16) {
+        if constexpr (IS_VAL == 0) {
+            stg16(ptr_add(out_bf16, head * (out_dim + 64) + fo + tid, 2), f32_to_bf16(tot));
+        } else {
+            reg f32 val = bf16_lo(f32_to_bf16(tot));
+            if (has_gate != 0) {
+                reg f32 sg = 0.0f; sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(q_bf16, head * q_head_dim + gate_off + fo + tid, 2))), sg);
+                val = val * sg;
+            }
+            stg16(ptr_add(out_bf16, head * out_dim + fo + tid, 2), f32_to_bf16(val));
+        }
+    }
+    preexit();
+}
+
+instantiate glm52_kvb_b1_tpl<0> as glm52_kv_b_key_rope_b1_32;
+instantiate glm52_kvb_b1_tpl<1> as glm52_kv_b_value_b1_gate_32;
+
+macro glm52_kvb_chain_rope(THREADS, in_bf16, positions, rope_table, out_bf16, heads, rows, head, in_dim, out_dim, q_head_dim, use_table, rounded_terms, log2_theta, tid) {
+    if (ctaid_x() == 0) {
+        for (reg u32 idx = tid; idx < (rows << 5); idx += THREADS) {
+            reg u32 r = idx >> 5; reg u32 pr = idx & 31;
+            reg u64 ip = ptr_add(in_bf16, (r * heads + head) * q_head_dim + in_dim + (pr << 1), 2);
+            reg u32 pv = ldg32_persist(ip);
+            reg f32 ang = 0.0f; rope_angle_f32(u32_to_f32(ldg32_persist(ptr_add(positions, r, 4))), pr, use_table, rope_table, log2_theta, ang);
+            reg f32 lo = 0.0f; reg f32 hi = 0.0f; rope_rotate_pair_f32(bf16_lo(pv), bf16_hi(pv), ang, rounded_terms, lo, hi);
+            stg32(ptr_add(out_bf16, (r * heads + head) * (out_dim + 64) + out_dim + (pr << 1), 2), pack_bf16x2(lo, hi));
+        }
+    }
+}
+
+macro glm52_kvb_chain_store(IS_VAL, q_bf16, out_bf16, gr, heads, head, out_dim, q_head_dim, fo, out_i, gate_off, has_gate, tot) {
+    if constexpr (IS_VAL == 0) {
+        stg16(ptr_add(out_bf16, (gr * heads + head) * (out_dim + 64) + fo + out_i, 2), f32_to_bf16(tot));
+    } else {
+        reg f32 val = bf16_lo(f32_to_bf16(tot));
+        if (has_gate != 0) {
+            reg f32 sg = 0.0f; sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(q_bf16, (gr * heads + head) * q_head_dim + gate_off + fo + out_i, 2))), sg);
+            val = val * sg;
+        }
+        stg16(ptr_add(out_bf16, (gr * heads + head) * out_dim + fo + out_i, 2), f32_to_bf16(val));
+    }
+}
+
+@pdl
+@concept(linear)
+template kernel[THREADS, 64] glm52_kvb_chain_tpl<IS_VAL, MAX_ROWS, THREADS, MULTI>(
+    global u32* in_bf16, global u32* w_bf16,
+    if (IS_VAL == 0) global u32* positions, if (IS_VAL == 0) global f32* rope_table,
+    if (IS_VAL == 1) global u16* q_bf16,
+    global u16* out_bf16, u32 heads, u32 rows, u32 in_dim, u32 out_dim, u32 q_head_dim,
+    if (IS_VAL == 0) u32 use_table, if (IS_VAL == 0) u32 rounded_terms, if (IS_VAL == 0) f32 log2_theta,
+    if (IS_VAL == 1) u32 gate_off, if (IS_VAL == 1) u32 has_gate
+) {
+    shared u32 w_tile[16 * ((IS_VAL == 1) ? 260 : 100)];
+    shared u32 in_tile[MAX_ROWS * ((IS_VAL == 1) ? 260 : 100)];
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 fo = ctaid_x() << 4; reg u32 head = ctaid_y();
+    reg u32 vecs = in_dim >> 3; reg u32 str32 = (IS_VAL == 1) ? 260 : 100;
+    reg u64 w_base = ptr_add(w_bf16, (head * out_dim + fo) * in_dim, 2);
+    for (reg u32 i = tid; i < (vecs << 4); i += THREADS) {
+        reg u32 r = 0; reg u32 c = 0; u32_divmod(i, vecs, r, c);
+        sts128(w_tile, r * str32 + (c << 2), ldg128_persist(ptr_add(w_base, i, 16)));
+    }
+    if constexpr (IS_VAL == 0) {
+        glm52_kvb_chain_rope(THREADS, in_bf16, positions, rope_table, out_bf16, heads, rows, head, in_dim, out_dim, q_head_dim, use_table, rounded_terms, log2_theta, tid);
+    }
+    reg u32 out_i = tid & 15; reg u32 r_i = tid >> 4;
+    reg u32 in_stride = (IS_VAL == 1) ? in_dim : q_head_dim;
+    reg u32 r_end = (MULTI == 1) ? rows : ((rows < MAX_ROWS) ? rows : MAX_ROWS);
+    for (reg u32 r0 = 0; r0 < r_end; r0 += MAX_ROWS) {
+        reg u32 cnt = (rows - r0 < MAX_ROWS) ? (rows - r0) : MAX_ROWS;
+        for (reg u32 i = tid; i < cnt * vecs; i += THREADS) {
+            reg u32 r = 0; reg u32 c = 0; u32_divmod(i, vecs, r, c);
+            sts128(in_tile, r * str32 + (c << 2), ldg128_persist(ptr_add(ptr_add(in_bf16, (r0 + r) * heads + head, in_stride << 1), c, 16)));
+        }
+        barrier();
+        if (r_i < cnt && r_i < MAX_ROWS) {
+            reg f32 tot = 0.0f;
+            for (reg u32 kk = 0; kk < vecs; kk += 1) {
+                reg u32x4 iv = lds128(in_tile, r_i * str32 + (kk << 2));
+                reg u32x4 wv = lds128(w_tile, out_i * str32 + (kk << 2));
+                bf16_dot8_seq_acc(tot, iv, wv);
+            }
+            if constexpr (IS_VAL == 0) {
+                glm52_kvb_chain_store(0, in_bf16, out_bf16, r0 + r_i, heads, head, out_dim, q_head_dim, fo, out_i, 0, 0, tot);
+            } else {
+                glm52_kvb_chain_store(1, q_bf16, out_bf16, r0 + r_i, heads, head, out_dim, q_head_dim, fo, out_i, gate_off, has_gate, tot);
+            }
+        }
+        if constexpr (MULTI == 1) { if (r0 + MAX_ROWS < rows) { barrier(); } }
+    }
+    preexit();
+}
+
+instantiate glm52_kvb_chain_tpl<0, 2, 32, 0> as glm52_kv_b_key_rope_chain_r2;
+instantiate glm52_kvb_chain_tpl<0, 4, 64, 0> as glm52_kv_b_key_rope_chain_r4;
+instantiate glm52_kvb_chain_tpl<0, 8, 128, 0> as glm52_kv_b_key_rope_chain_r8;
+instantiate glm52_kvb_chain_tpl<0, 8, 128, 1> as glm52_kv_b_key_rope_chain_multi;
+instantiate glm52_kvb_chain_tpl<1, 2, 64, 1> as glm52_kv_b_value_chain_r2;
+instantiate glm52_kvb_chain_tpl<1, 4, 128, 1> as glm52_kv_b_value_chain_r4;
+instantiate glm52_kvb_chain_tpl<1, 8, 128, 1> as glm52_kv_b_value_chain_r8;
