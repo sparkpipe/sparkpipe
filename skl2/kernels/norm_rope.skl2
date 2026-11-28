@@ -1559,7 +1559,7 @@ kernel[BLOCK, 48] glm52_prefill_extract_rope_256(
     if (r < rows) {
         reg u32 pv = ldg32_stream(ptr_add(q_bf16, ((r << 2) + head) * q_head_dim + nope_dim + (lane << 1), 2));
         reg f32 ang = 0.0f; rope_angle_f32(u32_to_f32(ldg32_persist(ptr_add(positions, r, 4))), lane, flags & 1, rope_table, log2_theta, ang);
-        reg f32 lo = 0.0f; reg f32 hi = 0.0f; rope_rotate_pair_f32(bf16_lo(pv), bf16_hi(pv), ang, (flags >> 1) & 1, lo, hi);
+        reg f32 lo = 0.0f; reg f32 hi = 0.0f; rope_rotate_pair_f32(bf16_lo(pv), bf16_hi(pv), ang, flags >> 1, lo, hi);
         stg32(ptr_add(out_bf16, ((r << 2) + head) * out_head_stride + out_off + (lane << 1), 2), pack_bf16x2(lo, hi));
     }
     preexit();
@@ -2234,4 +2234,106 @@ kernel[BLOCK, 80] g4_moe_combine_next_256(
     reg f32 psc = 0.0f; rsqrt_exact_div(csum, u32_to_f32(width), post_eps, psc);
     reg f32 mult = u32_as_f32(ldg32_persist(scalar));
     g4_post_add_and_next(2, ds, res_row, post_w, psc, 1, mult, next_w, next_out, next_w, next_out, next_w, next_out, width, norm_eps, 1.0f, round_first, 0, reduction, st);
+}
+
+macro hy4_rope_pack_pair(pk, pos_f, pair, ref_p, log2_theta, out_po) {
+    reg f32 ang = 0.0f; rope_angle_f32(pos_f, pair, 0, ref_p, log2_theta, ang);
+    reg f32 lo = 0.0f; reg f32 hi = 0.0f; rope_rotate_pair_f32(bf16_lo(pk), bf16_hi(pk), ang, 3, lo, hi);
+    out_po = pack_bf16x2(lo, hi);
+}
+
+macro hy4_index_k_ln_rope_store(index_k, k_norm, k_bias, positions, slot, row, norm_eps, log2_theta, s_k, red, tid) {
+    reg f32 vs[8]; unroll (k = 0..8) { vs[k] = 0.0f; }
+    reg f32 tot = 0.0f;
+    if (tid < 16) {
+        reg u32x4 kv = ldg128_persist(ptr_add(index_k, (row << 4) + tid, 16));
+        unroll (k = 0..4) { vs[k * 2] = bf16_lo(kv[k]); vs[k * 2 + 1] = bf16_hi(kv[k]); tot = tot + vs[k * 2] + vs[k * 2 + 1]; }
+    }
+    tot = warp_sum(tot); if (tid == 0) { sts32(red, 0, tot); } barrier();
+    reg f32 mean = lds32(red, 0) * 0.0078125f;
+    reg f32 sq = 0.0f;
+    if (tid < 16) { unroll (k = 0..8) { reg f32 df = vs[k] - mean; sq = fma(df, df, sq); } }
+    sq = warp_sum(sq); if (tid == 0) { sts32(red, 0, sq); } barrier();
+    reg f32 inv = 0.0f; rsqrt_exact_div(lds32(red, 0), 128.0f, norm_eps, inv);
+    if (tid < 16) {
+        reg u32x4 w0 = ldg128_persist(ptr_add(k_norm, tid << 1, 16));
+        reg u32x4 w1 = ldg128_persist(ptr_add(k_norm, (tid << 1) + 1, 16));
+        reg u32x4 b0 = ldg128_persist(ptr_add(k_bias, tid << 1, 16));
+        reg u32x4 b1 = ldg128_persist(ptr_add(k_bias, (tid << 1) + 1, 16));
+        sts128(s_k, tid << 2, pack_u32x4(
+            pack_bf16x2(fma((vs[0] - mean) * inv, u32_as_f32(w0[0]), u32_as_f32(b0[0])), fma((vs[1] - mean) * inv, u32_as_f32(w0[1]), u32_as_f32(b0[1]))),
+            pack_bf16x2(fma((vs[2] - mean) * inv, u32_as_f32(w0[2]), u32_as_f32(b0[2])), fma((vs[3] - mean) * inv, u32_as_f32(w0[3]), u32_as_f32(b0[3]))),
+            pack_bf16x2(fma((vs[4] - mean) * inv, u32_as_f32(w1[0]), u32_as_f32(b1[0])), fma((vs[5] - mean) * inv, u32_as_f32(w1[1]), u32_as_f32(b1[1]))),
+            pack_bf16x2(fma((vs[6] - mean) * inv, u32_as_f32(w1[2]), u32_as_f32(b1[2])), fma((vs[7] - mean) * inv, u32_as_f32(w1[3]), u32_as_f32(b1[3])))
+        ));
+    }
+    barrier();
+    if (tid < 32) {
+        reg u32 po = 0; hy4_rope_pack_pair(lds32(s_k, 32 + tid), u32_to_f32(ldg32_persist(ptr_add(positions, row, 4))), tid, slot, log2_theta, po);
+        sts32(s_k, 32 + tid, po);
+    }
+    barrier();
+    if (tid < 16) { stg128(ptr_add(slot, tid, 16), lds128(s_k, tid << 2)); }
+}
+
+@pdl
+@concept(norm_rope)
+kernel[BLOCK, 56] hy4_kv_prep_store_256(
+    global u16* kv_in, global u16* kv_norm, global u32* positions, global u32* store_positions,
+    global u32* seq_of_row, blob[56, 8] kv_view, u32 write_cur, f32 eps, f32 log2_theta
+) {
+    shared f32 red[8];
+    acqbulk();
+    reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u64 slot = 0; reg u32 has_slot = 0;
+    kv_shard_slot_addr(kv_view, ldg32_persist(ptr_add(seq_of_row, row, 4)), ldg32_persist(ptr_add(store_positions, row, 4)), 1152, slot, has_slot);
+    if ((has_slot | write_cur) != 0) {
+        reg u64 src = ptr_add(kv_in, row * 576, 2);
+        reg f32 v0 = bf16_lo(ldg16_persist(ptr_add(src, tid, 2)));
+        reg f32 v1 = bf16_lo(ldg16_persist(ptr_add(src, tid + 256, 2)));
+        reg f32 sq = fma(v1, v1, v0 * v0);
+        reg f32 sum_sq = 0.0f; reg f32 sc = 0.0f;
+        block_reduce_sum_exact(sq, red, wid, lane, sum_sq);
+        rsqrt_exact_div(sum_sq, 512.0f, eps, sc);
+        kv_dual_stg16(slot, src, has_slot, write_cur, tid, f32_to_bf16(bf16_lo(f32_to_bf16(v0 * sc)) * bf16_lo(ldg16_persist(ptr_add(kv_norm, tid, 2)))));
+        kv_dual_stg16(slot, src, has_slot, write_cur, tid + 256, f32_to_bf16(bf16_lo(f32_to_bf16(v1 * sc)) * bf16_lo(ldg16_persist(ptr_add(kv_norm, tid + 256, 2)))));
+        if (tid < 32) {
+            reg u32 po = 0; hy4_rope_pack_pair(ldg32_persist(ptr_add(src, 512 + (tid << 1), 2)), u32_to_f32(ldg32_persist(ptr_add(positions, row, 4))), tid, src, log2_theta, po);
+            if (has_slot != 0) { stg32(ptr_add(slot, 512 + (tid << 1), 2), po); }
+            if (write_cur != 0) { stg32(ptr_add(src, 512 + (tid << 1), 2), po); }
+        }
+    }
+    preexit();
+}
+
+@pdl
+@concept(norm_rope)
+kernel[128, 80] hy4_index_prep_store_128(
+    global u16* index_q, global u32* index_k, global f32* k_norm, global f32* k_bias,
+    global f32* index_weights, global u32* positions, global u32* store_positions,
+    global u32* seq_of_row, global u32* ctx_len, blob[56, 8] index_view,
+    u32 key_only, u32 index_heads, u32 index_topk, f32 weight_scale, f32 norm_eps, f32 log2_theta
+) {
+    shared u32 s_k[64]; shared f32 red[4];
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 task = (key_only != 0) ? index_heads : ctaid_x();
+    reg u32 row = (key_only != 0) ? ctaid_x() : ctaid_y();
+    if (key_only == 0 && task < index_heads) {
+        reg u32 bound = 0; row_active_keys(row, seq_of_row, ctx_len, positions, bound);
+        if (bound > index_topk && tid < 32) {
+            reg u64 bp = ptr_add(index_q, (row * index_heads + task) * 128 + 64 + (tid << 1), 2);
+            reg u32 po = 0; hy4_rope_pack_pair(ldg32_persist(bp), u32_to_f32(ldg32_persist(ptr_add(positions, row, 4))), tid, bp, log2_theta, po);
+            stg32(bp, po);
+        }
+        preexit(); return;
+    }
+    if (key_only == 0 && tid < index_heads) {
+        reg u64 wp = ptr_add(index_weights, row * index_heads + tid, 4);
+        stg32(wp, f32_as_u32(u32_as_f32(ldg32_persist(wp)) * weight_scale));
+    }
+    reg u64 slot = 0; reg u32 has_slot = 0;
+    kv_shard_slot_addr(index_view, ldg32_persist(ptr_add(seq_of_row, row, 4)), ldg32_persist(ptr_add(store_positions, row, 4)), 256, slot, has_slot);
+    if (has_slot != 0) { hy4_index_k_ln_rope_store(index_k, k_norm, k_bias, positions, slot, row, norm_eps, log2_theta, s_k, red, tid); }
+    preexit();
 }

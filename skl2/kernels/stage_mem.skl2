@@ -2349,8 +2349,10 @@ template kernel[BLOCK, 40] ling_silu_clamp_tpl<IS_PACKED>(
     for (reg u32 c = c0; c < vecs; c += step) {
         reg u32x4 gv = ldg128_stream(ptr_add(gp, c, 16)); reg u32x4 uv = ldg128_stream(ptr_add(up, c, 16));
         unroll (i = 0..4) {
+            reg f32 g0 = bf16_lo(gv[i]); reg f32 g1 = bf16_hi(gv[i]);
+            if (((flags >> 2) & 1) != 0) { g0 = minf(g0, limit); g1 = minf(g1, limit); }
             reg f32 s0 = 0.0f; reg f32 s1 = 0.0f;
-            silu_exact_f32(bf16_lo(gv[i]), s0); silu_exact_f32(bf16_hi(gv[i]), s1);
+            silu_exact_f32(g0, s0); silu_exact_f32(g1, s1);
             if ((flags & 1) != 0) { s0 = bf16_lo(f32_to_bf16(s0)); s1 = bf16_lo(f32_to_bf16(s1)); }
             reg f32 o0 = minf(s0, limit) * minf(maxf(bf16_lo(uv[i]), 0.0f - limit), limit);
             reg f32 o1 = minf(s1, limit) * minf(maxf(bf16_hi(uv[i]), 0.0f - limit), limit);
@@ -2652,3 +2654,54 @@ template kernel[BLK, 40] prior_kv_unpack_tpl<IS_GQA, BLK>(
 
 instantiate prior_kv_unpack_tpl<0, 128> as motif_prior_kv_unpack_128;
 instantiate prior_kv_unpack_tpl<1, 256> as mimo_prior_kv_unpack_256;
+
+macro hy4_shard_owns_pos(degree, rank, grain, val, pos, out_keep) {
+    out_keep = 0;
+    if (val <= pos) {
+        if (degree <= 1) { out_keep = 1; }
+        else {
+            reg u32 qg = 0; reg u32 rg = 0; u32_divmod(val, grain, qg, rg);
+            reg u32 qd = 0; reg u32 own = 0; u32_divmod(qg, degree, qd, own);
+            if (own == rank) { out_keep = 1; }
+        }
+    }
+}
+
+@pdl
+@concept(stage_mem)
+kernel[BLOCK, 48] hy4_split_selected_256(
+    u32 degree, u32 rank, u32 grain, global u32* selected, global u32* sequence_of_row,
+    global u32* context_length, global u32* positions, u32 topk,
+    global u32* split_positions, global u32* split_offsets
+) {
+    shared u32 tally[8];
+    acqbulk();
+    reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 below = (1 << lane) - 1;
+    reg u32 pos = ldg32_persist(ptr_add(positions, row, 4));
+    reg u32 bound = 0; row_active_keys(row, sequence_of_row, context_length, positions, bound);
+    reg u32 count = 0;
+    if (bound > topk) {
+        reg u64 src = ptr_add(selected, row * topk, 4);
+        reg u64 dst = ptr_add(split_positions, row * topk, 4);
+        for (reg u32 base = 0; base < topk; base += BLOCK) {
+            reg u32 idx = base + tid;
+            reg u32 val = STG_NO_ROW; if (idx < topk) { val = ldg32_persist(ptr_add(src, idx, 4)); }
+            reg u32 keep = 0;
+            if (idx < topk) { hy4_shard_owns_pos(degree, rank, grain, val, pos, keep); }
+            reg u32 mask = ballot(keep != 0);
+            if (lane == 0) { sts32(tally, wid, popc(mask)); }
+            barrier();
+            reg u32 before = 0; reg u32 tot = 0;
+            unroll (w = 0..8) { reg u32 tv = lds32(tally, w); if (w < wid) { before = before + tv; } tot = tot + tv; }
+            if (keep != 0) { stg32(ptr_add(dst, count + before + popc(mask & below), 4), val); }
+            count = count + tot;
+            if (base + BLOCK < topk) { barrier(); }
+        }
+    }
+    if (tid == 0) {
+        reg u64 off = ptr_add(split_offsets, row * (degree + 1) + rank, 4);
+        stg32(off, 0); stg32(ptr_add(off, 1, 4), count);
+    }
+    preexit();
+}

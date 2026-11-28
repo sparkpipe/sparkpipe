@@ -464,14 +464,6 @@ static void RunHyMoeTests(uint32_t sms, cudaStream_t stream)
 	const LmScaleTensor t3_f8 = LmScaleTensorBuild(s3_f8, LM_SCALE_ENCODING_F32, E, I, H, 1u, 128u);
 	const LmScaleTensor t2_f8 = LmScaleTensorBuild(s2_f8, LM_SCALE_ENCODING_F32, E, H, I, 1u, 128u);
 
-	auto set_smem = [](const void *fn, uint32_t bytes) -> uint32_t {
-		if ( bytes > 49152u )
-			cudaFuncSetAttribute(fn, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)bytes);
-		int occ = 1;
-		if ( cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, fn, 256, (int)bytes) != cudaSuccess || occ < 1 )
-			occ = 1;
-		return (uint32_t)occ;
-	};
 	constexpr uint32_t smem_u16 = 2u * (16u * 256u + 2u * 64u * 128u) + (E + 1u) * 4u;
 	constexpr uint32_t smem_u32 = 2u * (32u * 256u + 2u * 64u * 128u) + (E + 1u) * 4u;
 	constexpr uint32_t smem_u64 = 3u * (64u * 256u + 2u * 64u * 128u) + (E + 1u) * 4u;
@@ -480,22 +472,26 @@ static void RunHyMoeTests(uint32_t sms, cudaStream_t stream)
 	constexpr uint32_t smem_d32 = 2u * (32u * 256u + 128u * 128u) + (E + 1u) * 4u;
 	constexpr uint32_t smem_d64 = 3u * (64u * 256u + 128u * 128u) + (E + 1u) * 4u;
 	constexpr uint32_t smem_d96 = 3u * (96u * 256u + 64u * 128u) + (E + 1u) * 4u;
-	const uint32_t occ_u16 = set_smem((const void *)HyMoeMmaW1W3SwigluKernel<G, LmMxfp8, 16u, 1u, 8u, 2u>, smem_u16);
-	const uint32_t occ_u32 = set_smem((const void *)HyMoeMmaW1W3SwigluKernel<G, LmMxfp8, 32u, 2u, 4u, 2u>, smem_u32);
-	const uint32_t occ_u64 = set_smem((const void *)HyMoeMmaW1W3SwigluKernel<G, LmMxfp8, 64u, 2u, 4u, 3u>, smem_u64);
-	const uint32_t occ_u96 = set_smem((const void *)HyMoeMmaW1W3SwigluKernel<G, LmMxfp8, 96u, 2u, 4u, 2u>, smem_u96);
-	const uint32_t occ_d16 = set_smem((const void *)HyMoeMmaW2Kernel<G, LmMxfp8, 16u, 128u, 1u, 8u, 2u>, smem_d16);
-	const uint32_t occ_d32 = set_smem((const void *)HyMoeMmaW2Kernel<G, LmMxfp8, 32u, 128u, 2u, 4u, 2u>, smem_d32);
-	const uint32_t occ_d64 = set_smem((const void *)HyMoeMmaW2Kernel<G, LmMxfp8, 64u, 128u, 2u, 4u, 3u>, smem_d64);
-	const uint32_t occ_d96 = set_smem((const void *)HyMoeMmaW2Kernel<G, LmMxfp8, 96u, 64u, 2u, 4u, 3u>, smem_d96);
-	const uint32_t occ_fu16 = set_smem((const void *)HyMoeMmaW1W3SwigluKernel<G, LmFp8, 16u, 1u, 8u, 2u>, smem_u16);
-	const uint32_t occ_fu32 = set_smem((const void *)HyMoeMmaW1W3SwigluKernel<G, LmFp8, 32u, 2u, 4u, 2u>, smem_u32);
-	const uint32_t occ_fu64 = set_smem((const void *)HyMoeMmaW1W3SwigluKernel<G, LmFp8, 64u, 2u, 4u, 3u>, smem_u64);
-	const uint32_t occ_fu96 = set_smem((const void *)HyMoeMmaW1W3SwigluKernel<G, LmFp8, 96u, 2u, 4u, 2u>, smem_u96);
-	const uint32_t occ_fd16 = set_smem((const void *)HyMoeMmaW2Kernel<G, LmFp8, 16u, 128u, 1u, 8u, 2u>, smem_d16);
-	const uint32_t occ_fd32 = set_smem((const void *)HyMoeMmaW2Kernel<G, LmFp8, 32u, 128u, 2u, 4u, 2u>, smem_d32);
-	const uint32_t occ_fd64 = set_smem((const void *)HyMoeMmaW2Kernel<G, LmFp8, 64u, 128u, 2u, 4u, 3u>, smem_d64);
-	const uint32_t occ_fd96 = set_smem((const void *)HyMoeMmaW2Kernel<G, LmFp8, 96u, 64u, 2u, 4u, 3u>, smem_d96);
+	const uint32_t occ_u16 = smem_u16 <= 49152u ? 2u : 1u;
+	const uint32_t occ_u32 = smem_u32 <= 49152u ? 2u : 1u;
+	const uint32_t occ_u64 = smem_u64 <= 49152u ? 2u : 1u;
+	const uint32_t occ_u96 = smem_u96 <= 49152u ? 2u : 1u;
+	const uint32_t occ_d16 = smem_d16 <= 49152u ? 2u : 1u;
+	const uint32_t occ_d32 = smem_d32 <= 49152u ? 2u : 1u;
+	const uint32_t occ_d64 = smem_d64 <= 49152u ? 2u : 1u;
+	const uint32_t occ_d96 = smem_d96 <= 49152u ? 2u : 1u;
+	const uint32_t occ_fu16 = occ_u16, occ_fu32 = occ_u32, occ_fu64 = occ_u64, occ_fu96 = occ_u96;
+	const uint32_t occ_fd16 = occ_d16, occ_fd32 = occ_d32, occ_fd64 = occ_d64, occ_fd96 = occ_d96;
+	auto launch_up = [&](uint32_t id, uint32_t blks, uint32_t smem, const void *s1p, const void *s3p, uint16_t *dst) {
+		Hy4Skl2Launch(id, blks, 256u, smem, stream, w1, s1p, w3, s3p, act, d_pwt, d_src, d_off, dst, E, H, I, G::kSwigluLimit);
+	};
+	auto launch_dn = [&](uint32_t id, uint32_t blks, uint32_t smem, const void *s2p, const uint16_t *src_a, uint16_t *dst) {
+		Hy4Skl2Launch(id, blks, 256u, smem, stream, w2, s2p, src_a, d_off, dst, E, I, H);
+	};
+	auto launch_swiglu = [&](uint32_t packed_rows) {
+		Hy4Skl2Launch(HY4SKL2_ling_silu_clamp_packed_256, dim3(LmVecBlocks<HY_THREADS>(I), packed_rows), HY_THREADS, 0u, stream,
+			gate_ref, up_ref, d_pwt, d_off, E, act_ref, I, 6u, G::kSwigluLimit);
+	};
 
 	printf("\n=== 1. Hy4 MoE W1W3+SwiGLU & W2 (MXFP8 & FP8, occ: u16=%u u32=%u u64=%u u96=%u d16=%u d32=%u d64=%u d96=%u) ===\n",
 		occ_u16, occ_u32, occ_u64, occ_u96, occ_d16, occ_d32, occ_d64, occ_d96);
@@ -510,18 +506,17 @@ static void RunHyMoeTests(uint32_t sms, cudaStream_t stream)
 
 		LmStreamGemmGrouped<LmMxfp8>(w1, t1_mx, act, gate_ref, d_off, d_src, E, packed, H, I, sms, stream);
 		LmStreamGemmGrouped<LmMxfp8>(w3, t3_mx, act, up_ref, d_off, d_src, E, packed, H, I, sms, stream);
-		HyMoeSwigluPackedKernel<<<dim3(LmVecBlocks<HY_THREADS>(I), packed), HY_THREADS, 0, stream>>>(
-			gate_ref, up_ref, d_pwt, d_off, E, act_ref, I, G::kSwigluLimit);
+		launch_swiglu(packed);
 		LmStreamGemmGrouped<LmMxfp8>(w2, t2_mx, act_ref, out_ref, d_off, (const uint32_t *)0, E, packed, I, H, sms, stream);
 
-		HyMoeMmaW1W3SwigluKernel<G, LmMxfp8, 16u, 1u, 8u, 2u><<<sms * occ_u16, 256u, smem_u16, stream>>>(w1, t1_mx, w3, t3_mx, act, d_pwt, d_src, d_off, act_16);
-		HyMoeMmaW1W3SwigluKernel<G, LmMxfp8, 32u, 2u, 4u, 2u><<<sms * occ_u32, 256u, smem_u32, stream>>>(w1, t1_mx, w3, t3_mx, act, d_pwt, d_src, d_off, act_32);
-		HyMoeMmaW1W3SwigluKernel<G, LmMxfp8, 64u, 2u, 4u, 3u><<<sms * occ_u64, 256u, smem_u64, stream>>>(w1, t1_mx, w3, t3_mx, act, d_pwt, d_src, d_off, act_64);
-		HyMoeMmaW1W3SwigluKernel<G, LmMxfp8, 96u, 2u, 4u, 2u><<<sms * occ_u96, 256u, smem_u96, stream>>>(w1, t1_mx, w3, t3_mx, act, d_pwt, d_src, d_off, act_96);
-		HyMoeMmaW2Kernel<G, LmMxfp8, 16u, 128u, 1u, 8u, 2u><<<sms * occ_d16, 256u, smem_d16, stream>>>(w2, t2_mx, act_16, d_off, out_16);
-		HyMoeMmaW2Kernel<G, LmMxfp8, 32u, 128u, 2u, 4u, 2u><<<sms * occ_d32, 256u, smem_d32, stream>>>(w2, t2_mx, act_32, d_off, out_32);
-		HyMoeMmaW2Kernel<G, LmMxfp8, 64u, 128u, 2u, 4u, 3u><<<sms * occ_d64, 256u, smem_d64, stream>>>(w2, t2_mx, act_64, d_off, out_64);
-		HyMoeMmaW2Kernel<G, LmMxfp8, 96u, 64u, 2u, 4u, 3u><<<sms * occ_d96, 256u, smem_d96, stream>>>(w2, t2_mx, act_96, d_off, out_96);
+		launch_up(HY4SKL2_hy4_moe_mma_w1w3_mxfp8_m16, sms * occ_u16, smem_u16, t1_mx.data, t3_mx.data, act_16);
+		launch_up(HY4SKL2_hy4_moe_mma_w1w3_mxfp8_m32, sms * occ_u32, smem_u32, t1_mx.data, t3_mx.data, act_32);
+		launch_up(HY4SKL2_hy4_moe_mma_w1w3_mxfp8_m64, sms * occ_u64, smem_u64, t1_mx.data, t3_mx.data, act_64);
+		launch_up(HY4SKL2_hy4_moe_mma_w1w3_mxfp8_m96, sms * occ_u96, smem_u96, t1_mx.data, t3_mx.data, act_96);
+		launch_dn(HY4SKL2_hy4_moe_mma_w2_mxfp8_m16, sms * occ_d16, smem_d16, t2_mx.data, act_16, out_16);
+		launch_dn(HY4SKL2_hy4_moe_mma_w2_mxfp8_m32, sms * occ_d32, smem_d32, t2_mx.data, act_32, out_32);
+		launch_dn(HY4SKL2_hy4_moe_mma_w2_mxfp8_m64, sms * occ_d64, smem_d64, t2_mx.data, act_64, out_64);
+		launch_dn(HY4SKL2_hy4_moe_mma_w2_mxfp8_m96, sms * occ_d96, smem_d96, t2_mx.data, act_96, out_96);
 		cudaStreamSynchronize(stream);
 
 		std::vector<uint16_t> ha_ref((uint64_t)packed * I), ha16((uint64_t)packed * I), ha32((uint64_t)packed * I), ha64((uint64_t)packed * I), ha96((uint64_t)packed * I);
@@ -547,14 +542,13 @@ static void RunHyMoeTests(uint32_t sms, cudaStream_t stream)
 
 		LmStreamGemmGrouped<LmFp8>(w1, t1_f8, act, gate_ref, d_off, d_src, E, packed, H, I, sms, stream);
 		LmStreamGemmGrouped<LmFp8>(w3, t3_f8, act, up_ref, d_off, d_src, E, packed, H, I, sms, stream);
-		HyMoeSwigluPackedKernel<<<dim3(LmVecBlocks<HY_THREADS>(I), packed), HY_THREADS, 0, stream>>>(
-			gate_ref, up_ref, d_pwt, d_off, E, act_ref, I, G::kSwigluLimit);
+		launch_swiglu(packed);
 		LmStreamGemmGrouped<LmFp8>(w2, t2_f8, act_ref, out_ref, d_off, (const uint32_t *)0, E, packed, I, H, sms, stream);
 
-		HyMoeMmaW1W3SwigluKernel<G, LmFp8, 16u, 1u, 8u, 2u><<<sms * occ_fu16, 256u, smem_u16, stream>>>(w1, t1_f8, w3, t3_f8, act, d_pwt, d_src, d_off, act_16);
-		HyMoeMmaW1W3SwigluKernel<G, LmFp8, 96u, 2u, 4u, 2u><<<sms * occ_fu96, 256u, smem_u96, stream>>>(w1, t1_f8, w3, t3_f8, act, d_pwt, d_src, d_off, act_96);
-		HyMoeMmaW2Kernel<G, LmFp8, 16u, 128u, 1u, 8u, 2u><<<sms * occ_fd16, 256u, smem_d16, stream>>>(w2, t2_f8, act_16, d_off, out_16);
-		HyMoeMmaW2Kernel<G, LmFp8, 96u, 64u, 2u, 4u, 3u><<<sms * occ_fd96, 256u, smem_d96, stream>>>(w2, t2_f8, act_96, d_off, out_96);
+		launch_up(HY4SKL2_hy4_moe_mma_w1w3_fp8_m16, sms * occ_fu16, smem_u16, t1_f8.data, t3_f8.data, act_16);
+		launch_up(HY4SKL2_hy4_moe_mma_w1w3_fp8_m96, sms * occ_fu96, smem_u96, t1_f8.data, t3_f8.data, act_96);
+		launch_dn(HY4SKL2_hy4_moe_mma_w2_fp8_m16, sms * occ_fd16, smem_d16, t2_f8.data, act_16, out_16);
+		launch_dn(HY4SKL2_hy4_moe_mma_w2_fp8_m96, sms * occ_fd96, smem_d96, t2_f8.data, act_96, out_96);
 		cudaStreamSynchronize(stream);
 		cudaMemcpy(ha_ref.data(), act_ref, ha_ref.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost);
 		cudaMemcpy(ha16.data(), act_16, ha16.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost);
@@ -580,42 +574,41 @@ static void RunHyMoeTests(uint32_t sms, cudaStream_t stream)
 		const double t_ref_mx = TimeUs(stream, 2, 10, [&]() {
 			LmStreamGemmGrouped<LmMxfp8>(w1, t1_mx, act, gate_ref, d_off, d_src, E, rows * G::kTopK, H, I, sms, stream);
 			LmStreamGemmGrouped<LmMxfp8>(w3, t3_mx, act, up_ref, d_off, d_src, E, rows * G::kTopK, H, I, sms, stream);
-			HyMoeSwigluPackedKernel<<<dim3(LmVecBlocks<HY_THREADS>(I), packed), HY_THREADS, 0, stream>>>(
-				gate_ref, up_ref, d_pwt, d_off, E, act_ref, I, G::kSwigluLimit);
+			launch_swiglu(packed);
 			LmStreamGemmGrouped<LmMxfp8>(w2, t2_mx, act_ref, out_ref, d_off, (const uint32_t *)0, E, rows * G::kTopK, I, H, sms, stream);
 		});
 		const double t_new_mx = TimeUs(stream, 2, 10, [&]() {
 			if ( mean > 40u )
 			{
-				HyMoeMmaW1W3SwigluKernel<G, LmMxfp8, 96u, 2u, 4u, 2u><<<sms * occ_u96, 256u, smem_u96, stream>>>(w1, t1_mx, w3, t3_mx, act, d_pwt, d_src, d_off, act_96);
-				HyMoeMmaW2Kernel<G, LmMxfp8, 96u, 64u, 2u, 4u, 3u><<<sms * occ_d96, 256u, smem_d96, stream>>>(w2, t2_mx, act_96, d_off, out_96);
+				launch_up(HY4SKL2_hy4_moe_mma_w1w3_mxfp8_m96, sms * occ_u96, smem_u96, t1_mx.data, t3_mx.data, act_96);
+				launch_dn(HY4SKL2_hy4_moe_mma_w2_mxfp8_m96, sms * occ_d96, smem_d96, t2_mx.data, act_96, out_96);
 			}
 			else if ( mean > 24u )
 			{
-				HyMoeMmaW1W3SwigluKernel<G, LmMxfp8, 64u, 2u, 4u, 3u><<<sms * occ_u64, 256u, smem_u64, stream>>>(w1, t1_mx, w3, t3_mx, act, d_pwt, d_src, d_off, act_64);
-				HyMoeMmaW2Kernel<G, LmMxfp8, 64u, 128u, 2u, 4u, 3u><<<sms * occ_d64, 256u, smem_d64, stream>>>(w2, t2_mx, act_64, d_off, out_64);
+				launch_up(HY4SKL2_hy4_moe_mma_w1w3_mxfp8_m64, sms * occ_u64, smem_u64, t1_mx.data, t3_mx.data, act_64);
+				launch_dn(HY4SKL2_hy4_moe_mma_w2_mxfp8_m64, sms * occ_d64, smem_d64, t2_mx.data, act_64, out_64);
 			}
 			else
 			{
-				HyMoeMmaW1W3SwigluKernel<G, LmMxfp8, 32u, 2u, 4u, 2u><<<sms * occ_u32, 256u, smem_u32, stream>>>(w1, t1_mx, w3, t3_mx, act, d_pwt, d_src, d_off, act_32);
-				HyMoeMmaW2Kernel<G, LmMxfp8, 32u, 128u, 2u, 4u, 2u><<<sms * occ_d32, 256u, smem_d32, stream>>>(w2, t2_mx, act_32, d_off, out_32);
+				launch_up(HY4SKL2_hy4_moe_mma_w1w3_mxfp8_m32, sms * occ_u32, smem_u32, t1_mx.data, t3_mx.data, act_32);
+				launch_dn(HY4SKL2_hy4_moe_mma_w2_mxfp8_m32, sms * occ_d32, smem_d32, t2_mx.data, act_32, out_32);
 			}
 		});
 		const double t_new_f8 = TimeUs(stream, 2, 10, [&]() {
 			if ( mean > 40u )
 			{
-				HyMoeMmaW1W3SwigluKernel<G, LmFp8, 96u, 2u, 4u, 2u><<<sms * occ_fu96, 256u, smem_u96, stream>>>(w1, t1_f8, w3, t3_f8, act, d_pwt, d_src, d_off, act_96);
-				HyMoeMmaW2Kernel<G, LmFp8, 96u, 64u, 2u, 4u, 3u><<<sms * occ_fd96, 256u, smem_d96, stream>>>(w2, t2_f8, act_96, d_off, out_96);
+				launch_up(HY4SKL2_hy4_moe_mma_w1w3_fp8_m96, sms * occ_fu96, smem_u96, t1_f8.data, t3_f8.data, act_96);
+				launch_dn(HY4SKL2_hy4_moe_mma_w2_fp8_m96, sms * occ_fd96, smem_d96, t2_f8.data, act_96, out_96);
 			}
 			else if ( mean > 24u )
 			{
-				HyMoeMmaW1W3SwigluKernel<G, LmFp8, 64u, 2u, 4u, 3u><<<sms * occ_fu64, 256u, smem_u64, stream>>>(w1, t1_f8, w3, t3_f8, act, d_pwt, d_src, d_off, act_64);
-				HyMoeMmaW2Kernel<G, LmFp8, 64u, 128u, 2u, 4u, 3u><<<sms * occ_fd64, 256u, smem_d64, stream>>>(w2, t2_f8, act_64, d_off, out_64);
+				launch_up(HY4SKL2_hy4_moe_mma_w1w3_fp8_m64, sms * occ_fu64, smem_u64, t1_f8.data, t3_f8.data, act_64);
+				launch_dn(HY4SKL2_hy4_moe_mma_w2_fp8_m64, sms * occ_fd64, smem_d64, t2_f8.data, act_64, out_64);
 			}
 			else
 			{
-				HyMoeMmaW1W3SwigluKernel<G, LmFp8, 32u, 2u, 4u, 2u><<<sms * occ_fu32, 256u, smem_u32, stream>>>(w1, t1_f8, w3, t3_f8, act, d_pwt, d_src, d_off, act_32);
-				HyMoeMmaW2Kernel<G, LmFp8, 32u, 128u, 2u, 4u, 2u><<<sms * occ_fd32, 256u, smem_d32, stream>>>(w2, t2_f8, act_32, d_off, out_32);
+				launch_up(HY4SKL2_hy4_moe_mma_w1w3_fp8_m32, sms * occ_fu32, smem_u32, t1_f8.data, t3_f8.data, act_32);
+				launch_dn(HY4SKL2_hy4_moe_mma_w2_fp8_m32, sms * occ_fd32, smem_d32, t2_f8.data, act_32, out_32);
 			}
 		});
 		printf("  hy4_moe        M=%4u (packed=%4u, mean=%2u) | MXFP8: ref=%7.1f us  new=%7.1f us (%5.2fx) | FP8 new=%7.1f us\n",

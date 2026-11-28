@@ -1017,6 +1017,7 @@ template kernel[32, 64] glm52_kvb_b1_tpl<IS_VAL>(
             reg f32 val = bf16_lo(f32_to_bf16(tot));
             if (has_gate != 0) {
                 reg f32 sg = 0.0f; sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(q_bf16, head * q_head_dim + gate_off + fo + tid, 2))), sg);
+                if (has_gate == 2) { sg = bf16_lo(f32_to_bf16(sg)); }
                 val = val * sg;
             }
             stg16(ptr_add(out_bf16, head * out_dim + fo + tid, 2), f32_to_bf16(val));
@@ -1048,6 +1049,7 @@ macro glm52_kvb_chain_store(IS_VAL, q_bf16, out_bf16, gr, heads, head, out_dim, 
         reg f32 val = bf16_lo(f32_to_bf16(tot));
         if (has_gate != 0) {
             reg f32 sg = 0.0f; sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(q_bf16, (gr * heads + head) * q_head_dim + gate_off + fo + out_i, 2))), sg);
+            if (has_gate == 2) { sg = bf16_lo(f32_to_bf16(sg)); }
             val = val * sg;
         }
         stg16(ptr_add(out_bf16, (gr * heads + head) * out_dim + fo + out_i, 2), f32_to_bf16(val));
@@ -1698,3 +1700,73 @@ template kernel[128, REGS] g4_exact_gate_out_tpl<RG, REGS>(
 
 instantiate g4_exact_gate_out_tpl<1, 64> as g4_exact_gate_out_r1;
 instantiate g4_exact_gate_out_tpl<4, 96> as g4_exact_gate_out_r4;
+
+macro hy4_shared_dot_rows4(CODEC, wg, wu, scg, scu, activation, rb, cnt, chunks, lane, ag, au) {
+    for (reg u32 c = lane; c < chunks; c += 32) {
+        reg u32x4 vwg = ldg128_stream(ptr_add(wg, c, 16));
+        reg u32x4 vwu = ldg128_stream(ptr_add(wu, c, 16));
+        if constexpr (CODEC == 0) {
+            unroll (r = 0..4) {
+                if (r < cnt) {
+                    reg u32x4 av = ldg128_persist(ptr_add(activation, (rb + r) * chunks + c, 16));
+                    bf16_dot8_acc(ag[r], vwg, av); bf16_dot8_acc(au[r], vwu, av);
+                }
+            }
+        } else {
+            reg f32 sg = 0.0f; if constexpr (CODEC == 1) { sg = u32_as_f32(ldg32_persist(ptr_add(scg, c >> 3, 4))); } else { sg = ue8m0_to_f32(ldg8_persist(ptr_add(scg, c >> 1, 1))); }
+            reg f32 su = 0.0f; if constexpr (CODEC == 1) { su = u32_as_f32(ldg32_persist(ptr_add(scu, c >> 3, 4))); } else { su = ue8m0_to_f32(ldg8_persist(ptr_add(scu, c >> 1, 1))); }
+            reg f32x4 dg[4]; reg f32x4 du[4];
+            unroll (k = 0..4) { dg[k] = cvt_e4m3x4_f32x4(vwg[k]); du[k] = cvt_e4m3x4_f32x4(vwu[k]); }
+            unroll (r = 0..4) {
+                if (r < cnt) {
+                    reg u32 ao = ((rb + r) * chunks + c) << 1;
+                    reg u32x4 alo = ldg128_persist(ptr_add(activation, ao, 16));
+                    reg u32x4 ahi = ldg128_persist(ptr_add(activation, ao + 1, 16));
+                    fp8_e4m3_dot16_dec_acc(ag[r], sg, dg[0], dg[1], dg[2], dg[3], alo, ahi);
+                    fp8_e4m3_dot16_dec_acc(au[r], su, du[0], du[1], du[2], du[3], alo, ahi);
+                }
+            }
+        }
+    }
+}
+
+@pdl
+@concept(linear)
+template kernel[64, REGS] hy4_shared_gate_up_silu_tpl<CODEC, REGS>(
+    global u32* weight, if (CODEC != 0) global u8* scales, global u32* activation,
+    global u16* output, u32 k_dim, u32 shared_rows, u32 rows
+) {
+    acqbulk();
+    reg u32 col = (ctaid_x() << 1) + warp_id(); reg u32 lane = lane_id();
+    if (col >= shared_rows) { preexit(); return; }
+    reg u32 chunks = (CODEC == 0) ? (k_dim >> 3) : (k_dim >> 4);
+    reg u64 wg = ptr_add(weight, col * chunks, 16);
+    reg u64 wu = ptr_add(weight, (col + shared_rows) * chunks, 16);
+    reg u32 sc_str = (CODEC == 1) ? (k_dim >> 7) : (k_dim >> 5);
+    reg u64 scg = 0; reg u64 scu = 0;
+    if constexpr (CODEC != 0) {
+        scg = ptr_add(scales, col * sc_str, (CODEC == 1) ? 4 : 1);
+        scu = ptr_add(scales, (col + shared_rows) * sc_str, (CODEC == 1) ? 4 : 1);
+    }
+    for (reg u32 rb = 0; rb < rows; rb += 4) {
+        reg u32 cnt = (rows - rb < 4) ? (rows - rb) : 4;
+        reg f32 ag[4]; reg f32 au[4];
+        unroll (r = 0..4) { ag[r] = 0.0f; au[r] = 0.0f; }
+        hy4_shared_dot_rows4(CODEC, wg, wu, scg, scu, activation, rb, cnt, chunks, lane, ag, au);
+        unroll (r = 0..4) {
+            if (r < cnt) {
+                warp_sum_down(ag[r]); warp_sum_down(au[r]);
+                if (lane == 0) {
+                    reg f32 g = bf16_lo(f32_to_bf16(ag[r])); reg f32 u = bf16_lo(f32_to_bf16(au[r]));
+                    reg f32 sv = 0.0f; silu_exact_f32(g, sv);
+                    stg16(ptr_add(output, (rb + r) * shared_rows + col, 2), f32_to_bf16(sv * u));
+                }
+            }
+        }
+    }
+    preexit();
+}
+
+instantiate hy4_shared_gate_up_silu_tpl<0, 80> as hy4_shared_gate_up_silu_bf16_64;
+instantiate hy4_shared_gate_up_silu_tpl<1, 128> as hy4_shared_gate_up_silu_fp8_64;
+instantiate hy4_shared_gate_up_silu_tpl<2, 128> as hy4_shared_gate_up_silu_mxfp8_64;
