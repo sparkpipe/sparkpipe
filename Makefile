@@ -2472,7 +2472,7 @@ $(SKL2_DSV41_EMBEDDED): $(SKL2_DSV41_SOURCES) $(wildcard skl2/compiler/skl2c/*.p
 	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) $(foreach k,$(SKL2_DSV41_KERNELS),--only $(k)) --prefix D41Skl2 --emit-embedded-h $@ $(SKL2_DSV41_SOURCES)
 
 SKL2_GLM5NEXT_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_glm5next_embedded.h
-SKL2_GLM5NEXT_SOURCES := skl2/kernels/moe_route.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
+SKL2_GLM5NEXT_SOURCES := skl2/kernels/moe_route.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 skl2/kernels/linear.skl2 skl2/kernels/indexer.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/attention.skl2 skl2/kernels/recurrent.skl2
 SKL2_GLM5NEXT_KERNELS := g5n_build_tile_prefix_32 \
 	g5n_moe_exact_w1_act_fp8 g5n_moe_exact_w1_act_bf16 g5n_moe_exact_w2_fp8 g5n_moe_exact_w2_bf16 \
 	g5n_shared_w1_act_tile_r4 g5n_shared_w1_act_tile_r8 \
@@ -2488,7 +2488,15 @@ SKL2_GLM5NEXT_KERNELS := g5n_build_tile_prefix_32 \
 	g5n_exact_linear_l32_r8 g5n_exact_linear_l16_r4 g5n_exact_split_linear_256 \
 	g5n_index_pack_256 g5n_pool_permute_256 g5n_pool_expand_256 \
 	g5n_kda_causal_conv_prefill_128 g5n_kda_conv_window_commit_128 g5n_kda_decay_beta_256 \
-	g5n_copy_new_kv_256 g5n_gather_meta_32 g5n_unpack_prior_kv_64 g5n_pad_floats_256 g5n_pad_candidates_256
+	g5n_copy_new_kv_256 g5n_gather_meta_32 g5n_unpack_prior_kv_64 g5n_pad_floats_256 g5n_pad_candidates_256 \
+	g5n_kda_norm_gate_prefill_256 g5n_dsa_pre_store_256 \
+	g5n_kda_norm_gate_out_r1 g5n_kda_norm_gate_out_r4 g5n_kda_norm_gate_out_r8 g5n_kda_up_decay_beta_128 \
+	g5n_index_head_skip_32 g5n_index_q_exact_skip_128 g5n_index_q_mma_skip_32x64 g5n_index_q_mma_skip_64x128 \
+	g5n_pool_key_build_128 g5n_pool_score_256 g5n_pool_score_stride_256 g5n_pool_score_rows_256 g5n_pool_score_cached_256 g5n_pool_score_mma_256 \
+	g5n_multipart_mma_32x64 g5n_multipart_mma_64x64 g5n_multipart_mma_64x128 g5n_kda_up_decay_beta_mma_256 \
+	g5n_hc_multi_dot24_plain g5n_hc_multi_dot24_fuse_post \
+	g5n_mla_gather_prefill_dense_256 g5n_mla_gather_prefill_sparse_256 \
+	g5n_kda_wy_prepare_256 g5n_kda_wy_state_256
 
 $(SKL2_GLM5NEXT_EMBEDDED): $(SKL2_GLM5NEXT_SOURCES) $(wildcard skl2/compiler/skl2c/*.py skl2/compiler/sklc/*.py skl2/stdlib/*.skl2) | build
 	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) $(foreach k,$(SKL2_GLM5NEXT_KERNELS),--only $(k)) --prefix Glm5NextSkl2 --emit-embedded-h $@ $(SKL2_GLM5NEXT_SOURCES)

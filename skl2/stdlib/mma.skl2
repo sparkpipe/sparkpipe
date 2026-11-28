@@ -172,3 +172,28 @@ macro qmma_setup_and_run(STAGES, FUSED, TILE_M, TILE_N, THREADS, WARPS_M, DYN_SM
     if constexpr (DYN_SMEM == 0) { sbase = smem_base(smem); }
     qmma_run_pipeline(STAGES, FUSED, (TILE_M / WARPS_M) / 16, (TILE_N / ((THREADS / 32) / WARPS_M)) / 16, (TILE_M * 8) / THREADS, ((1 + FUSED) * TILE_N * 8) / THREADS, (TILE_M + (1 + FUSED) * TILE_N) * 128, k_dim >> 6, sbase, a_sm, b_sm, a_src, b_src, a_mask, b_mask, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc_g, acc_u);
 }
+
+@export
+macro tf32_split(x, out_h, out_l) {
+    reg f32 xv = x;
+    out_h = f32_as_u32(xv) & 0xFFFFE000;
+    out_l = f32_as_u32(xv - u32_as_f32(out_h));
+}
+
+@export
+macro tf32_mma_fp32(d, ah, al, bh, bl) {
+    d = hmma1688_tf32(ah, bh, d);
+    d = hmma1688_tf32(ah, bl, d);
+    d = hmma1688_tf32(al, bh, d);
+}
+
+@export
+macro tf32_split_a4(x0, x1, x2, x3, out_ah, out_al) {
+    tf32_split(x0, out_ah[0], out_al[0]); tf32_split(x1, out_ah[1], out_al[1]);
+    tf32_split(x2, out_ah[2], out_al[2]); tf32_split(x3, out_ah[3], out_al[3]);
+}
+
+@export
+macro tf32_split_b2(x0, x1, out_bh, out_bl) {
+    tf32_split(x0, out_bh[0], out_bl[0]); tf32_split(x1, out_bh[1], out_bl[1]);
+}
