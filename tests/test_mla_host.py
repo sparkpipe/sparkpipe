@@ -34,7 +34,7 @@ SCALE = 0.25
 
 def build_and_run():
     result = subprocess.run(
-        [host_cuda_cxx(), "-std=c++17", "-O0", f"-I{ROOT}/tests/host_cuda/shim", f"-I{ROOT}", f"-I{ROOT}/tests/host_cuda",
+        [host_cuda_cxx(), "-std=c++17", "-O0", f"-I{ROOT}/tests/host_cuda/shim", f"-I{ROOT}/tests/host_cuda", f"-I{ROOT}", f"-I{ROOT}/include",
          "-x", "c++", str(SOURCE), "-o", str(BINARY)],
         capture_output=True, text=True)
     if result.returncode != 0:

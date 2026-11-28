@@ -1353,13 +1353,15 @@ static SparkStatus K3ModelKeepRows(void *model, const SparkStageRunnerStep *step
 		for ( uint32_t layer = 0u; layer < state->dispatch.mla_count; ++layer )
 		{
 			const LmKvShardView mla_view = { state->dispatch.mla_cache[layer], shard };
-			LM_LAUNCH((LmKvShardPathMoveKernel<K3GlobalKv,K3_LAYER_THREADS>), step->rows, K3_LAYER_THREADS, 0, gpu_stream,
-				mla_view, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, K3GlobalKv::kSlotBytes / 2u);
+			if ( LmKvShardPathMoveLaunch<K3GlobalKv,K3_LAYER_THREADS>(
+					mla_view, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows, K3GlobalKv::kSlotBytes / 2u, gpu_stream) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 			if ( state->dispatch.indexed != 0u && state->dispatch.index_cache != 0 )
 			{
 				const LmKvShardView index_view = { state->dispatch.index_cache[layer], shard };
-				LM_LAUNCH((LmKvShardPathMoveKernel<K3IndexKv,K3_LAYER_THREADS>), step->rows, K3_LAYER_THREADS, 0, gpu_stream,
-					index_view, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, K3_INDEX_DIM);
+				if ( LmKvShardPathMoveLaunch<K3IndexKv,K3_LAYER_THREADS>(
+						index_view, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows, K3_INDEX_DIM, gpu_stream) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 			}
 		}
 		if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )

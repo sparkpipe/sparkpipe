@@ -217,7 +217,7 @@ static void ProbeCase(uint32_t context,uint32_t degree)
 	PROBE_CUDA(cudaMalloc((void **)&d_reference,(uint64_t)rows * PROBE_SELECTED * sizeof(uint32_t)));
 	PROBE_CUDA(cudaMalloc((void **)&d_result,(uint64_t)rows * PROBE_SELECTED * sizeof(uint32_t)));
 	ProbeCheck(LmKvViewInitialize(&full,d_full,d_table,pages,1u,pages,error) == 0,"full view");
-	LmKvStoreKernel<ProbeIndexKv,128u><<<context,128u>>>(full,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM);
+	LmKvStoreLaunch<ProbeIndexKv,128u>(full,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM, 0);
 	PROBE_CUDA((LmWeightedSparseScoreLaunch<ProbeIndexKv,PROBE_HEADS,PROBE_DIM>(d_query,d_weight,full,d_sequence,d_context,d_position,rows,context,scale,d_dense,0)));
 	ProbeTopk(d_dense,rows,context,PROBE_SELECTED,d_reference);
 	PROBE_CUDA(cudaDeviceSynchronize());
@@ -281,7 +281,7 @@ static void ProbeCase(uint32_t context,uint32_t degree)
 		PROBE_CUDA(cudaMalloc((void **)&d_local,(uint64_t)rows * stride * sizeof(float)));
 		PROBE_CUDA(cudaMalloc((void **)&d_local_selected,(uint64_t)rows * keep * sizeof(uint32_t)));
 		ProbeCheck(LmKvShardViewInitialize<ProbeIndexKv>(&local,d_pool,d_table,pages,1u,pages,error,shard) == 0,"shard view");
-		LmKvShardStoreKernel<ProbeIndexKv,128u><<<context,128u>>>(local,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM);
+		LmKvShardStoreLaunch<ProbeIndexKv,128u>(local,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM, 0);
 		PROBE_CUDA((LmWeightedSparseScoreLaunch<ProbeIndexKv,PROBE_HEADS,PROBE_DIM>(d_query,d_weight,local,d_sequence,d_context,d_position,rows,stride,scale,d_local,0)));
 		ProbeTopk(d_local,rows,stride,keep,d_local_selected);
 		PROBE_CUDA(cudaDeviceSynchronize());
@@ -379,7 +379,7 @@ static void ProbeRemapCase(uint32_t context,uint32_t rows,uint32_t timing)
 	PROBE_CUDA(cudaMalloc((void **)&d_dense,(uint64_t)rows * context * sizeof(float)));
 	PROBE_CUDA(cudaMalloc((void **)&d_remapped,(uint64_t)rows * context * sizeof(float)));
 	ProbeCheck(LmKvViewInitialize(&full,d_full,d_table,pages,1u,pages,error) == 0,"remap full view");
-	LmKvStoreKernel<ProbeIndexKv,128u><<<context,128u>>>(full,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM);
+	LmKvStoreLaunch<ProbeIndexKv,128u>(full,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM, 0);
 	for (rank=0u; rank<degree; rank++)
 	{
 		uint8_t *d_pool = 0;
@@ -387,7 +387,7 @@ static void ProbeRemapCase(uint32_t context,uint32_t rows,uint32_t timing)
 		shard.rank = rank;
 		PROBE_CUDA(cudaMalloc((void **)&d_pool,SparkKvShardPoolBytes(shard,PROBE_PAGE,ProbeIndexKv::kSlotBytes,pages)));
 		ProbeCheck(LmKvShardViewInitialize<ProbeIndexKv>(&local,d_pool,d_table,pages,1u,pages,error,shard) == 0,"remap shard view");
-		LmKvShardStoreKernel<ProbeIndexKv,128u><<<context,128u>>>(local,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM);
+		LmKvShardStoreLaunch<ProbeIndexKv,128u>(local,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM, 0);
 		PROBE_CUDA((LmKvShardGatherPackLaunch<ProbeIndexKv,128u>(local,d_list,d_offset,d_old,1u,old_keys,d_pack,0)));
 		for (uint64_t chunk=0u; chunk<layout.chunks; chunk++)
 			PROBE_CUDA(cudaMemcpy(d_received + (chunk * degree + rank) * layout.chunk_bytes,d_pack + chunk * layout.chunk_bytes,layout.chunk_bytes,cudaMemcpyDeviceToDevice));
@@ -481,7 +481,7 @@ static void ProbeStage2Case(uint32_t context)
 	PROBE_CUDA(cudaMalloc((void **)&d_merged,(uint64_t)slice * PROBE_SELECTED * sizeof(uint32_t)));
 	PROBE_CUDA(cudaMalloc((void **)&d_candidates,(uint64_t)degree * slice * keep * sizeof(uint2)));
 	ProbeCheck(LmKvViewInitialize(&full,d_full,d_table,pages,1u,pages,error) == 0,"stage2 full view");
-	LmKvStoreKernel<ProbeIndexKv,128u><<<context,128u>>>(full,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM);
+	LmKvStoreLaunch<ProbeIndexKv,128u>(full,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM, 0);
 	PROBE_CUDA(cudaDeviceSynchronize());
 	PROBE_CUDA(cudaEventCreate(&begin));
 	PROBE_CUDA(cudaEventCreate(&end));
@@ -501,7 +501,7 @@ static void ProbeStage2Case(uint32_t context)
 		shard.rank = rank;
 		PROBE_CUDA(cudaMalloc((void **)&d_pool,SparkKvShardPoolBytes(shard,PROBE_PAGE,ProbeIndexKv::kSlotBytes,pages)));
 		ProbeCheck(LmKvShardViewInitialize<ProbeIndexKv>(&shard_view,d_pool,d_table,pages,1u,pages,error,shard) == 0,"stage2 shard view");
-		LmKvShardStoreKernel<ProbeIndexKv,128u><<<context,128u>>>(shard_view,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM);
+		LmKvShardStoreLaunch<ProbeIndexKv,128u>(shard_view,d_keys,d_token_sequence,d_token_position,context,PROBE_DIM, 0);
 		PROBE_CUDA(cudaDeviceSynchronize());
 		if ( rank == 0u )
 			PROBE_CUDA(cudaEventRecord(begin));

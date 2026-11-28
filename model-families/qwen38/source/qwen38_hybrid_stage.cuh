@@ -2119,8 +2119,8 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 				else if ( step->tree != 0u )
 				{
 					CudaStageRowState(state, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
-					LM_LAUNCH((LmKvShardPathMoveKernel<typename S::Kv,QH_THREADS>), G::kVerifyRows, QH_THREADS, 0, stream,
-						state->kv_views[layer->kv_index], step->sequence_of_row, step->sequence_row_indices, kept, step->slots, 2u * S::kKvWidth);
+					(void)LmKvShardPathMoveLaunch<typename S::Kv,QH_THREADS>(
+						state->kv_views[layer->kv_index], step->sequence_of_row, step->sequence_row_indices, kept, step->slots, G::kVerifyRows, 2u * S::kKvWidth, stream);
 					CudaStageRowState(state, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 					status = CudaStageLaunched();
 				}

@@ -8,6 +8,59 @@
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/attn_shard_prefill.cuh"
 
+static __device__ __forceinline__ uint32_t LmPrefillSwizzle(uint32_t row, uint32_t chunk)
+{
+	return chunk ^ (row & 7u);
+}
+
+static __device__ __forceinline__ void LmPrefillLoadX4(uint32_t address, uint32_t r[4])
+{
+	asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n"
+		: "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]) : "r"(address));
+}
+
+static __device__ __forceinline__ void LmPrefillLoadX4Trans(uint32_t address, uint32_t r[4])
+{
+	asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];\n"
+		: "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]) : "r"(address));
+}
+
+static __device__ __forceinline__ void LmPrefillCopy(uint32_t destination, const void *source, uint32_t bytes)
+{
+	asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" :: "r"(destination), "l"(source), "r"(bytes) : "memory");
+}
+
+template<uint32_t THREADS>
+static __device__ __forceinline__ uint32_t LmLatentShardCompactBlock(
+	SparkKvShard shard, const uint32_t *__restrict__ selected, uint32_t selected_count, uint32_t bound, uint32_t *list, uint32_t *tally)
+{
+	constexpr uint32_t WARPS = THREADS / 32u, ROUNDS = (LM_LATENT_SHARD_LIST_CAPACITY + THREADS - 1u) / THREADS;
+	const uint32_t warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u, below = (1u << lane) - 1u;
+	uint32_t round, count = 0u, keep, mask, before, total, other;
+	for (round = 0u; round < ROUNDS; round++)
+	{
+		if (round * THREADS >= selected_count)
+			break;
+		const uint32_t val = round * THREADS + threadIdx.x < selected_count ? __ldg(selected + round * THREADS + threadIdx.x) : 0xffffffffu;
+		keep = round * THREADS + threadIdx.x < selected_count && val <= bound && SparkKvShardOwns(shard, val) != 0u ? 1u : 0u;
+		mask = __ballot_sync(0xffffffffu, keep != 0u);
+		if (lane == 0u)
+			tally[(round & 1u) * WARPS + warp] = (uint32_t)__popc(mask);
+		__syncthreads();
+		before = 0u;
+		total = 0u;
+		for (other = 0u; other < WARPS; other++)
+		{
+			before += other < warp ? tally[(round & 1u) * WARPS + other] : 0u;
+			total += tally[(round & 1u) * WARPS + other];
+		}
+		if (keep != 0u)
+			list[count + before + (uint32_t)__popc(mask & below)] = val;
+		count += total;
+	}
+	return count;
+}
+
 template<uint32_t DIM>
 static __host__ __device__ constexpr uint32_t ShardBitsReferenceSharedBytes(void)
 {
@@ -456,9 +509,9 @@ static inline cudaError_t ShardBitsReferenceSplitLaunch(
 			sequence_of_row + first, context_length, row_position + first, qk_scale, split_partials, split_rank_stride, count, splits, split_stride, stream, LmLatentShardDense(heads_per_rank));
 		if (error != cudaSuccess)
 			return error;
-		LmLatentShardSplitMergeKernel<LATENT><<<dim3(count, total_heads), LM_LATENT_SHARD_THREADS, 0, stream>>>(split_partials, split_rank_stride, split_stride, splits,
-			partials + records * LM_LATENT_SHARD_RECORD_FLOATS(LATENT), partial_rank_stride, heads_per_rank);
-		error = cudaPeekAtLastError();
+		error = (cudaError_t)AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_attn_latent_split_merge_256, dim3(count, total_heads, 1u), 256u, 0u, stream,
+			split_partials, split_rank_stride, split_stride, splits,
+			partials + records * LM_LATENT_SHARD_RECORD_FLOATS(LATENT), partial_rank_stride, heads_per_rank, LATENT);
 		if (error != cudaSuccess)
 			return error;
 	}

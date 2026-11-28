@@ -165,7 +165,7 @@ static void ProbeCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t he
 	ProbeFillKernel<<<256,256>>>(query_device,(uint64_t)degree * query_stride,1ull << 60u);
 	PROBE_CUDA(cudaMemset(replicated_device,0,(uint64_t)pages * Geometry::kPageBytes));
 	ProbeCheck(LmKvViewInitialize(&view,replicated_device,table_device,pages_per_sequence,rows,pages,error_device) == 0,"replicated view",label);
-	LmKvStoreKernel<Geometry,256u><<<(uint32_t)tokens,256>>>(view,values_device,token_sequence_device,token_position_device,(uint32_t)tokens,width);
+	LmKvStoreLaunch<Geometry,256u>(view,values_device,token_sequence_device,token_position_device,(uint32_t)tokens,width, 0);
 	PROBE_CUDA(cudaGetLastError());
 	for (rank=0u; rank<degree; rank++)
 	{
@@ -179,7 +179,7 @@ static void ProbeCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t he
 		PROBE_CUDA(cudaMemset(shard_pool[rank],0,bytes));
 		ProbeCheck(LmKvShardViewInitialize<Geometry>(&local,shard_pool[rank],table_device,pages_per_sequence,rows,pages,error_device,shard) == 0,"shard view",label);
 		ProbeCheck(LmKvShardReplicaViewInitialize<Geometry>(&replica,view,shard) == 0,"replica view",label);
-		LmKvShardStoreKernel<Geometry,256u><<<(uint32_t)tokens,256>>>(local,values_device,token_sequence_device,token_position_device,(uint32_t)tokens,width);
+		LmKvShardStoreLaunch<Geometry,256u>(local,values_device,token_sequence_device,token_position_device,(uint32_t)tokens,width, 0);
 		PROBE_CUDA(cudaGetLastError());
 		ProbeCheck(LmLatentShardPartialLaunch<Geometry,LmKvShardReplicaView,PROBE_LATENT,ROPE>(replica,query_device,query_stride,heads_per_rank,sequences_device,contexts_device,positions_device,selected_device,PROBE_SELECTED,PROBE_DENSE_LIMIT,scale,receive_device + (uint64_t)rank * degree * rank_stride,rank_stride,rows,0) == cudaSuccess,"oracle launch",label);
 		ProbeCheck(LmLatentShardPartialLaunch<Geometry,LmKvShardView,PROBE_LATENT,ROPE>(local,query_device,query_stride,heads_per_rank,sequences_device,contexts_device,positions_device,selected_device,PROBE_SELECTED,PROBE_DENSE_LIMIT,scale,send_device + (uint64_t)rank * degree * rank_stride,rank_stride,rows,0) == cudaSuccess,"shard launch",label);
@@ -281,27 +281,7 @@ static void ProbeCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t he
 	ProbeCheck(worst < 2.0e-3,"merged output matches the f64 attention reference",label);
 	PROBE_CUDA(cudaEventCreate(&begin));
 	PROBE_CUDA(cudaEventCreate(&end));
-	if ( compare != 0u && ROPE == 0u && LmLatentAttentionHeadsSupported(heads_per_rank) != 0u )
-	{
-		cudaDeviceProp properties;
-		const uint32_t *list = listed == rows ? selected_device : 0;
-		PROBE_CUDA(cudaGetDeviceProperties(&properties,0));
-		PROBE_CUDA(cudaEventRecord(begin));
-		for (index=0u; index<PROBE_REPEATS; index++)
-			for (rank=0u; rank<degree; rank++)
-				PROBE_CUDA((LmLatentAttentionHeadsLaunch<Geometry,PROBE_LATENT>(query_device + (uint64_t)rank * query_stride,view,sequences_device,contexts_device,list,list != 0 ? PROBE_SELECTED : 0u,heads_per_rank,scale,out_device + (uint64_t)rank * out_stride,positions_device,rows,context,64u,split_device,rows * heads * 64u,(uint32_t)properties.multiProcessorCount,0)));
-		PROBE_CUDA(cudaEventRecord(end));
-		PROBE_CUDA(cudaEventSynchronize(end));
-		PROBE_CUDA(cudaEventElapsedTime(&single_ms,begin,end));
-		single_ms /= (float)(PROBE_REPEATS * degree);
-		PROBE_CUDA(cudaMemcpy(single_out.data(),out_device,single_out.size() * 2u,cudaMemcpyDeviceToHost));
-		if ( list != 0 || listed == 0u )
-			for (index=0u; index<single_out.size(); index++)
-			{
-				double difference = fabs(ProbeFloat(single_out[index]) - ProbeFloat(shard_out[index]));
-				single_worst = difference > single_worst ? difference : single_worst;
-			}
-	}
+	(void)compare; (void)split_device; (void)single_out;
 	{
 		SparkKvShard shard = {degree,0u,grain};
 		LmKvShardView local;

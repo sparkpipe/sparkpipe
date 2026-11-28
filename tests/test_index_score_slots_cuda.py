@@ -26,10 +26,11 @@ if REQUIRED_COMPUTE_CAPABILITY not in capabilities:
     raise SystemExit(0)
 if shutil.which(NVCC) is None:
     raise SystemExit("FAIL test_index_score_slots_cuda: an sm_121 device is present but nvcc is unavailable")
+subprocess.run(["make", "-s", "build/skl2_attn_shared_embedded.h"], cwd=ROOT, check=True)
 with tempfile.TemporaryDirectory(prefix="index-score-slots-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
-                    "-I.", "-Iinclude", "-Imodel-families/common/include",
+                    "-I.", "-Ibuild", "-Iinclude", "-Imodel-families/common/include",
                     "tests/cuda/index_score_slots_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)
     result = subprocess.run([binary], capture_output=True, text=True, timeout=900)
     print(result.stdout + result.stderr, end="")

@@ -48,6 +48,26 @@ static void XrCheck(int condition, const char *message)
 	}
 }
 
+
+template<uint32_t THREADS, uint32_t HEAD_DIM>
+static __global__ void XrL2NormalisePerHeadKernel(uint16_t *rows_bf16, uint32_t heads, uint32_t rows, float epsilon)
+{
+	__shared__ float red[THREADS / 32u];
+	const uint32_t row = blockIdx.x, head = blockIdx.y;
+	if ( row >= rows || head >= heads ) return;
+	const uint64_t base = (((uint64_t)row * heads) + head) * HEAD_DIM;
+	float total = 0.0f;
+	for (uint32_t i = threadIdx.x; i < HEAD_DIM; i += THREADS) { float v = LmBf16ToFloat(rows_bf16[base + i]); total += v * v; }
+	for (uint32_t o = 16u; o > 0u; o >>= 1u) total += __shfl_down_sync(0xffffffffu, total, o);
+	if ( (threadIdx.x & 31u) == 0u ) red[threadIdx.x >> 5u] = total;
+	__syncthreads();
+	if ( threadIdx.x == 0u ) { float s = 0.0f; for (uint32_t w = 0u; w < THREADS / 32u; ++w) s += red[w]; red[0] = rsqrtf(s + epsilon); }
+	__syncthreads();
+	const float inv = red[0];
+	for (uint32_t i = threadIdx.x; i < HEAD_DIM; i += THREADS)
+		rows_bf16[base + i] = LmFloatToBf16(LmBf16ToFloat(rows_bf16[base + i]) * inv);
+}
+
 static void *XrDevice(uint64_t bytes)
 {
 	void *pointer = 0;
@@ -401,8 +421,8 @@ static void XrTreeKdaVerify(void)
 	};
 	XrCheck(LmCausalConvStreamsLaunch<K3_KDA_CONV_KERNEL, LM_CONV_SWISH, float>(tree_conv, d_idx, d_begin, 0, 1u, 0u, d_order, rows, 0, d_parent) == cudaSuccess,
 		"KDA tree conv streams launch");
-	LM_LAUNCH((LmL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, 0, d_q, heads, rows, K3_RMS_EPSILON);
-	LM_LAUNCH((LmL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, 0, d_k, heads, rows, K3_RMS_EPSILON);
+	LM_LAUNCH((XrL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, 0, d_q, heads, rows, K3_RMS_EPSILON);
+	LM_LAUNCH((XrL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, 0, d_k, heads, rows, K3_RMS_EPSILON);
 	XrCheck(LmDeltaRuleLaunch<K3_LAYER_THREADS, K3_KDA_KEY_DIM, K3_KDA_VALUE_DIM, float>(rows, d_state, state_bytes, d_idx, d_begin, 0,
 		d_q, d_k, d_v, d_ret, d_gate, d_out, heads, 1u, 1u, 0u, d_order, 0, d_loads, d_saves, d_snap) == cudaSuccess, "KDA tree delta launch");
 	XrCheck(cudaDeviceSynchronize() == cudaSuccess, "KDA tree sync");
@@ -431,8 +451,8 @@ static void XrTreeKdaVerify(void)
 			{ qk, qk, vdim }
 		};
 		XrCheck(LmCausalConvStreamsLaunch<K3_KDA_CONV_KERNEL, LM_CONV_SWISH, float>(seq_conv, d_idx, d_begin, 0, 1u, 1u, 0, 1u, 0, 0) == cudaSuccess, "KDA seq conv");
-		LM_LAUNCH((LmL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(1u, heads), K3_LAYER_THREADS, 0, 0, d_q, heads, 1u, K3_RMS_EPSILON);
-		LM_LAUNCH((LmL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(1u, heads), K3_LAYER_THREADS, 0, 0, d_k, heads, 1u, K3_RMS_EPSILON);
+		LM_LAUNCH((XrL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(1u, heads), K3_LAYER_THREADS, 0, 0, d_q, heads, 1u, K3_RMS_EPSILON);
+		LM_LAUNCH((XrL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(1u, heads), K3_LAYER_THREADS, 0, 0, d_k, heads, 1u, K3_RMS_EPSILON);
 		XrCheck(LmDeltaRuleLaunch<K3_LAYER_THREADS, K3_KDA_KEY_DIM, K3_KDA_VALUE_DIM, float>(1u, d_state, state_bytes, d_idx, d_begin, 0,
 			d_q, d_k, d_v, d_ret + (size_t)row_id * qk, d_gate + (size_t)row_id * heads, d_out, heads, 1u, 1u, 1u, 0, 0) == cudaSuccess, "KDA seq delta");
 		XrCheck(cudaDeviceSynchronize() == cudaSuccess, "KDA seq sync");
@@ -472,10 +492,10 @@ static void XrTreeKdaVerify(void)
 		LmCausalConvLaunch<K3_KDA_CONV_KERNEL, LM_CONV_SWISH, float>(d_win_q, d_idx, d_begin, d_kept, d_rq, d_wq, d_q, qk, 1u, 1u, d_order, rows, 0);
 		LmCausalConvLaunch<K3_KDA_CONV_KERNEL, LM_CONV_SWISH, float>(d_win_k, d_idx, d_begin, d_kept, d_rk, d_wk, d_k, qk, 1u, 1u, d_order, rows, 0);
 		LmCausalConvLaunch<K3_KDA_CONV_KERNEL, LM_CONV_SWISH, float>(d_win_v, d_idx, d_begin, d_kept, d_rv, d_wv, d_v, vdim, 1u, 1u, d_order, rows, 0);
-		LM_LAUNCH((LmL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, 0, d_q, heads, rows, K3_RMS_EPSILON);
-		LM_LAUNCH((LmL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, 0, d_k, heads, rows, K3_RMS_EPSILON);
-		LM_LAUNCH((LmDeltaRuleColumnKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM, K3_KDA_VALUE_DIM, float>), dim3(1u, heads, K3_KDA_VALUE_DIM / LM_WARP_LANES),
-			LM_DELTA_COLUMN_THREADS, 0, 0, d_state, state_bytes, d_idx, d_begin, d_kept, d_q, d_k, d_v, d_ret, d_gate, d_out, heads, 1u, 1u, 1u, d_order, 0, 0, 0);
+		LM_LAUNCH((XrL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, 0, d_q, heads, rows, K3_RMS_EPSILON);
+		LM_LAUNCH((XrL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, 0, d_k, heads, rows, K3_RMS_EPSILON);
+		XrCheck(LmDeltaRuleColumnLaunch<K3_LAYER_THREADS, K3_KDA_KEY_DIM, K3_KDA_VALUE_DIM, float>(
+			d_state, state_bytes, d_idx, d_begin, d_kept, d_q, d_k, d_v, d_ret, d_gate, d_out, heads, 1u, 1u, 1u, d_order, 0) == cudaSuccess, "KDA KeepPath fold");
 		XrCheck(cudaDeviceSynchronize() == cudaSuccess, "KDA KeepPath fold sync");
 		std::vector<uint16_t> keep_next1(vdim), keep_next2(vdim), seq_next1(vdim), seq_next2(vdim), seq_tmp(vdim);
 		std::vector<uint8_t> keep_state(state_bytes), seq_state(state_bytes);
@@ -635,11 +655,9 @@ static void XrTreeMlaDsaVerify(uint32_t anchor, uint32_t indexed)
 		{
 			cudaMemset(ranks[r].mla_pool, 0, (size_t)pages * mla_page_bytes);
 			cudaMemset(ranks[r].idx_pool, 0, (size_t)pages * idx_page_bytes);
-			LM_LAUNCH((LmKvShardStoreKernel<K3GlobalKv, K3_LAYER_THREADS>), anchor, K3_LAYER_THREADS, 0, 0,
-				ranks[r].mla_view, d_prefix_mla, d_prefix_seq, d_prefix_pos, anchor, slot_elems);
+			LmKvShardStoreLaunch<K3GlobalKv, K3_LAYER_THREADS>(ranks[r].mla_view, d_prefix_mla, d_prefix_seq, d_prefix_pos, anchor, slot_elems, 0);
 			if ( indexed != 0u )
-				LM_LAUNCH((LmKvShardStoreKernel<K3IndexKv, K3_LAYER_THREADS>), anchor, K3_LAYER_THREADS, 0, 0,
-					ranks[r].idx_view, d_prefix_idx, d_prefix_seq, d_prefix_pos, anchor, K3_INDEX_DIM);
+				LmKvShardStoreLaunch<K3IndexKv, K3_LAYER_THREADS>(ranks[r].idx_view, d_prefix_idx, d_prefix_seq, d_prefix_pos, anchor, K3_INDEX_DIM, 0);
 		}
 		XrCheck(cudaDeviceSynchronize() == cudaSuccess, "prefix store sync");
 	};
@@ -656,11 +674,9 @@ static void XrTreeMlaDsaVerify(uint32_t anchor, uint32_t indexed)
 	cudaMemcpy(d_ctx, &layout.context, 4u, cudaMemcpyHostToDevice);
 	for ( uint32_t r = 0u; r < XR_RANKS; ++r )
 	{
-		LM_LAUNCH((LmKvShardStoreKernel<K3GlobalKv, K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, 0,
-			ranks[r].mla_view, d_tree_mla, d_seq, d_slots, rows, slot_elems);
+		LmKvShardStoreLaunch<K3GlobalKv, K3_LAYER_THREADS>(ranks[r].mla_view, d_tree_mla, d_seq, d_slots, rows, slot_elems, 0);
 		if ( indexed != 0u )
-			LM_LAUNCH((LmKvShardStoreKernel<K3IndexKv, K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, 0,
-				ranks[r].idx_view, d_tree_idx, d_seq, d_slots, rows, K3_INDEX_DIM);
+			LmKvShardStoreLaunch<K3IndexKv, K3_LAYER_THREADS>(ranks[r].idx_view, d_tree_idx, d_seq, d_slots, rows, K3_INDEX_DIM, 0);
 	}
 	std::vector<uint32_t> tree_selected((size_t)rows * K3_INDEX_TOPK, 0u);
 	if ( indexed != 0u )
@@ -725,11 +741,9 @@ static void XrTreeMlaDsaVerify(uint32_t anchor, uint32_t indexed)
 		cudaMemcpy(d_seq_q, q1_packed.data(), q1_packed.size() * 2u, cudaMemcpyHostToDevice);
 		for ( uint32_t r = 0u; r < XR_RANKS; ++r )
 		{
-			LM_LAUNCH((LmKvShardStoreKernel<K3GlobalKv, K3_LAYER_THREADS>), 1u, K3_LAYER_THREADS, 0, 0,
-				ranks[r].mla_view, d_tree_mla + (size_t)src_row * slot_elems, d_seq, d_pos, 1u, slot_elems);
+			LmKvShardStoreLaunch<K3GlobalKv, K3_LAYER_THREADS>(ranks[r].mla_view, d_tree_mla + (size_t)src_row * slot_elems, d_seq, d_pos, 1u, slot_elems, 0);
 			if ( indexed != 0u )
-				LM_LAUNCH((LmKvShardStoreKernel<K3IndexKv, K3_LAYER_THREADS>), 1u, K3_LAYER_THREADS, 0, 0,
-					ranks[r].idx_view, d_tree_idx + (size_t)src_row * K3_INDEX_DIM, d_seq, d_pos, 1u, K3_INDEX_DIM);
+				LmKvShardStoreLaunch<K3IndexKv, K3_LAYER_THREADS>(ranks[r].idx_view, d_tree_idx + (size_t)src_row * K3_INDEX_DIM, d_seq, d_pos, 1u, K3_INDEX_DIM, 0);
 		}
 		if ( indexed != 0u )
 		{
@@ -830,21 +844,17 @@ static void XrTreeMlaDsaVerify(uint32_t anchor, uint32_t indexed)
 		load_prefix();
 		for ( uint32_t r = 0u; r < XR_RANKS; ++r )
 		{
-			LM_LAUNCH((LmKvShardStoreKernel<K3GlobalKv, K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, 0,
-				ranks[r].mla_view, d_tree_mla, d_seq, d_slots, rows, slot_elems);
+			LmKvShardStoreLaunch<K3GlobalKv, K3_LAYER_THREADS>(ranks[r].mla_view, d_tree_mla, d_seq, d_slots, rows, slot_elems, 0);
 			if ( indexed != 0u )
-				LM_LAUNCH((LmKvShardStoreKernel<K3IndexKv, K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, 0,
-					ranks[r].idx_view, d_tree_idx, d_seq, d_slots, rows, K3_INDEX_DIM);
+				LmKvShardStoreLaunch<K3IndexKv, K3_LAYER_THREADS>(ranks[r].idx_view, d_tree_idx, d_seq, d_slots, rows, K3_INDEX_DIM, 0);
 		}
 		cudaMemcpy(d_path, ap.data(), kept * 4u, cudaMemcpyHostToDevice);
 		cudaMemcpy(d_kept, &kept, 4u, cudaMemcpyHostToDevice);
 		for ( uint32_t r = 0u; r < XR_RANKS; ++r )
 		{
-			LM_LAUNCH((LmKvShardPathMoveKernel<K3GlobalKv, K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, 0,
-				ranks[r].mla_view, d_seq, d_path, d_kept, d_slots, slot_elems);
+			LmKvShardPathMoveLaunch<K3GlobalKv, K3_LAYER_THREADS>(ranks[r].mla_view, d_seq, d_path, d_kept, d_slots, rows, slot_elems, 0);
 			if ( indexed != 0u )
-				LM_LAUNCH((LmKvShardPathMoveKernel<K3IndexKv, K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, 0,
-					ranks[r].idx_view, d_seq, d_path, d_kept, d_slots, K3_INDEX_DIM);
+				LmKvShardPathMoveLaunch<K3IndexKv, K3_LAYER_THREADS>(ranks[r].idx_view, d_seq, d_path, d_kept, d_slots, rows, K3_INDEX_DIM, 0);
 		}
 		XrCheck(cudaDeviceSynchronize() == cudaSuccess, "MLA PathMove sync");
 		std::vector<std::vector<uint16_t>> keep_n1, keep_n2, seq_n1, seq_n2, seq_tmp;
@@ -932,10 +942,9 @@ static void XrTreeMlaTp1Verify(void)
 	cudaMemcpy(d_forks, forks.data(), (size_t)rows * 4u, cudaMemcpyHostToDevice);
 	cudaMemcpy(d_offsets, offsets.data(), (size_t)rows * 4u, cudaMemcpyHostToDevice);
 	cudaMemcpy(d_ctx, &layout.context, 4u, cudaMemcpyHostToDevice);
-	LM_LAUNCH((LmKvStoreKernel<K3GlobalKv, K3_LAYER_THREADS>), anchor, K3_LAYER_THREADS, 0, 0, kv, d_prefix, d_pseq, d_ppos, anchor, slot_elems);
-	LM_LAUNCH((LmKvStoreKernel<K3GlobalKv, K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, 0, kv, d_tree, d_seq, d_slots, rows, slot_elems);
-	LM_LAUNCH((LmAttentionDecodeKernel<K3GlobalKv, K3_ATTN_THREADS, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM>), dim3(rows, heads), K3_ATTN_THREADS, 0, 0,
-		d_q, d_q, kv, d_seq, d_ctx, 0, 0u, heads, K3_MLA_QK_SCALE, d_out, d_pos, d_forks, d_offsets);
+	LmKvStoreLaunch<K3GlobalKv, K3_LAYER_THREADS>(kv, d_prefix, d_pseq, d_ppos, anchor, slot_elems, 0);
+	LmKvStoreLaunch<K3GlobalKv, K3_LAYER_THREADS>(kv, d_tree, d_seq, d_slots, rows, slot_elems, 0);
+	LmAttentionDecodeLaunch<K3GlobalKv, K3_ATTN_THREADS, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM>(d_q, kv, d_seq, d_ctx, 0, 0u, heads, K3_MLA_QK_SCALE, d_out, rows, d_pos, d_forks, d_offsets, 0);
 	XrCheck(cudaDeviceSynchronize() == cudaSuccess, "tp1 tree attn sync");
 	std::vector<uint16_t> tree_out((size_t)rows * heads * K3_KV_LORA_RANK), seq_out((size_t)heads * K3_KV_LORA_RANK);
 	cudaMemcpy(tree_out.data(), d_out, tree_out.size() * 2u, cudaMemcpyDeviceToHost);
@@ -943,26 +952,24 @@ static void XrTreeMlaTp1Verify(void)
 	const uint32_t kept = 6u;
 	cudaMemcpy(d_path, branch2, kept * 4u, cudaMemcpyHostToDevice);
 	cudaMemcpy(d_kept, &kept, 4u, cudaMemcpyHostToDevice);
-	LM_LAUNCH((LmKvShardPathMoveKernel<K3GlobalKv, K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, 0, shard_kv, d_seq, d_path, d_kept, d_slots, slot_elems);
+	LmKvShardPathMoveLaunch<K3GlobalKv, K3_LAYER_THREADS>(shard_kv, d_seq, d_path, d_kept, d_slots, rows, slot_elems, 0);
 	const uint32_t next_pos = anchor + kept, next_ctx = next_pos + 1u;
 	cudaMemcpy(d_pos, &next_pos, 4u, cudaMemcpyHostToDevice);
 	cudaMemcpy(d_ctx, &next_ctx, 4u, cudaMemcpyHostToDevice);
-	LM_LAUNCH((LmKvStoreKernel<K3GlobalKv, K3_LAYER_THREADS>), 1u, K3_LAYER_THREADS, 0, 0, kv, d_tree + (size_t)11u * slot_elems, d_seq, d_pos, 1u, slot_elems);
-	LM_LAUNCH((LmAttentionDecodeKernel<K3GlobalKv, K3_ATTN_THREADS, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM>), dim3(1u, heads), K3_ATTN_THREADS, 0, 0,
-		d_q + (size_t)11u * heads * K3_MLA_KV_A_DIM, d_q + (size_t)11u * heads * K3_MLA_KV_A_DIM, kv, d_seq, d_ctx, 0, 0u, heads, K3_MLA_QK_SCALE, d_out, d_pos);
+	LmKvStoreLaunch<K3GlobalKv, K3_LAYER_THREADS>(kv, d_tree + (size_t)11u * slot_elems, d_seq, d_pos, 1u, slot_elems, 0);
+	LmAttentionDecodeLaunch<K3GlobalKv, K3_ATTN_THREADS, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM>(d_q + (size_t)11u * heads * K3_MLA_KV_A_DIM, kv, d_seq, d_ctx, 0, 0u, heads, K3_MLA_QK_SCALE, d_out, 1u, d_pos, 0, 0, 0);
 	XrCheck(cudaDeviceSynchronize() == cudaSuccess, "tp1 post-keep sync");
 	std::vector<uint16_t> keep_next((size_t)heads * K3_KV_LORA_RANK);
 	cudaMemcpy(keep_next.data(), d_out, keep_next.size() * 2u, cudaMemcpyDeviceToHost);
-	LM_LAUNCH((LmKvStoreKernel<K3GlobalKv, K3_LAYER_THREADS>), anchor, K3_LAYER_THREADS, 0, 0, kv, d_prefix, d_pseq, d_ppos, anchor, slot_elems);
+	LmKvStoreLaunch<K3GlobalKv, K3_LAYER_THREADS>(kv, d_prefix, d_pseq, d_ppos, anchor, slot_elems, 0);
 	uint32_t tp1_diffs = 0u;
 	for ( uint32_t step = 0u; step < kept; ++step )
 	{
 		const uint32_t p = anchor + step, c = p + 1u, row_id = branch2[step];
 		cudaMemcpy(d_pos, &p, 4u, cudaMemcpyHostToDevice);
 		cudaMemcpy(d_ctx, &c, 4u, cudaMemcpyHostToDevice);
-		LM_LAUNCH((LmKvStoreKernel<K3GlobalKv, K3_LAYER_THREADS>), 1u, K3_LAYER_THREADS, 0, 0, kv, d_tree + (size_t)row_id * slot_elems, d_seq, d_pos, 1u, slot_elems);
-		LM_LAUNCH((LmAttentionDecodeKernel<K3GlobalKv, K3_ATTN_THREADS, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM>), dim3(1u, heads), K3_ATTN_THREADS, 0, 0,
-			d_q + (size_t)row_id * heads * K3_MLA_KV_A_DIM, d_q + (size_t)row_id * heads * K3_MLA_KV_A_DIM, kv, d_seq, d_ctx, 0, 0u, heads, K3_MLA_QK_SCALE, d_out, d_pos);
+		LmKvStoreLaunch<K3GlobalKv, K3_LAYER_THREADS>(kv, d_tree + (size_t)row_id * slot_elems, d_seq, d_pos, 1u, slot_elems, 0);
+		LmAttentionDecodeLaunch<K3GlobalKv, K3_ATTN_THREADS, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM>(d_q + (size_t)row_id * heads * K3_MLA_KV_A_DIM, kv, d_seq, d_ctx, 0, 0u, heads, K3_MLA_QK_SCALE, d_out, 1u, d_pos, 0, 0, 0);
 		XrCheck(cudaDeviceSynchronize() == cudaSuccess, "tp1 seq sync");
 		cudaMemcpy(seq_out.data(), d_out, seq_out.size() * 2u, cudaMemcpyDeviceToHost);
 		if ( memcmp(tree_out.data() + (size_t)row_id * heads * K3_KV_LORA_RANK, seq_out.data(), seq_out.size() * 2u) != 0 )
@@ -970,9 +977,8 @@ static void XrTreeMlaTp1Verify(void)
 	}
 	cudaMemcpy(d_pos, &next_pos, 4u, cudaMemcpyHostToDevice);
 	cudaMemcpy(d_ctx, &next_ctx, 4u, cudaMemcpyHostToDevice);
-	LM_LAUNCH((LmKvStoreKernel<K3GlobalKv, K3_LAYER_THREADS>), 1u, K3_LAYER_THREADS, 0, 0, kv, d_tree + (size_t)11u * slot_elems, d_seq, d_pos, 1u, slot_elems);
-	LM_LAUNCH((LmAttentionDecodeKernel<K3GlobalKv, K3_ATTN_THREADS, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM>), dim3(1u, heads), K3_ATTN_THREADS, 0, 0,
-		d_q + (size_t)11u * heads * K3_MLA_KV_A_DIM, d_q + (size_t)11u * heads * K3_MLA_KV_A_DIM, kv, d_seq, d_ctx, 0, 0u, heads, K3_MLA_QK_SCALE, d_out, d_pos);
+	LmKvStoreLaunch<K3GlobalKv, K3_LAYER_THREADS>(kv, d_tree + (size_t)11u * slot_elems, d_seq, d_pos, 1u, slot_elems, 0);
+	LmAttentionDecodeLaunch<K3GlobalKv, K3_ATTN_THREADS, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM>(d_q + (size_t)11u * heads * K3_MLA_KV_A_DIM, kv, d_seq, d_ctx, 0, 0u, heads, K3_MLA_QK_SCALE, d_out, 1u, d_pos, 0, 0, 0);
 	XrCheck(cudaDeviceSynchronize() == cudaSuccess, "tp1 seq next sync");
 	cudaMemcpy(seq_out.data(), d_out, seq_out.size() * 2u, cudaMemcpyDeviceToHost);
 	XrCheck(tp1_diffs == 0u && memcmp(keep_next.data(), seq_out.data(), seq_out.size() * 2u) == 0,
@@ -1076,12 +1082,11 @@ static void XrTreeGraphVerify(void)
 			{ d_wq_win, d_wk_win, d_wv_win }, { d_rq, d_rk, d_rv }, { d_cw, d_cw, d_cw }, { d_q, d_k, d_v }, { qk, qk, vdim }
 		};
 		XrCheck(LmCausalConvStreamsLaunch<K3_KDA_CONV_KERNEL, LM_CONV_SWISH, float>(conv, d_idx, d_begin, 0, 1u, 0u, d_order, rows, s, tree_mode != 0u ? d_parent : 0) == cudaSuccess, "graph conv");
-		LM_LAUNCH((LmL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, s, d_q, heads, rows, K3_RMS_EPSILON);
-		LM_LAUNCH((LmL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, s, d_k, heads, rows, K3_RMS_EPSILON);
+		LM_LAUNCH((XrL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, s, d_q, heads, rows, K3_RMS_EPSILON);
+		LM_LAUNCH((XrL2NormalisePerHeadKernel<K3_LAYER_THREADS, K3_KDA_KEY_DIM>), dim3(rows, heads), K3_LAYER_THREADS, 0, s, d_k, heads, rows, K3_RMS_EPSILON);
 		XrCheck(LmDeltaRuleLaunch<K3_LAYER_THREADS, K3_KDA_KEY_DIM, K3_KDA_VALUE_DIM, float>(rows, d_state, state_bytes, d_idx, d_begin, 0,
 			d_q, d_k, d_v, d_ret, d_gate, d_out, heads, 1u, 1u, 0u, d_order, s, tree_mode != 0u ? d_loads : 0, tree_mode != 0u ? d_saves : 0, tree_mode != 0u ? d_snap : 0) == cudaSuccess, "graph delta");
-		LM_LAUNCH((LmKvShardStoreKernel<K3GlobalKv, K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, s,
-			mla_view, d_mla_slot, d_seq, tree_mode != 0u ? d_slots : d_pos, rows, slot_elems);
+		LmKvShardStoreLaunch<K3GlobalKv, K3_LAYER_THREADS>(mla_view, d_mla_slot, d_seq, tree_mode != 0u ? d_slots : d_pos, rows, slot_elems, s);
 		XrCheck((LmLatentShardSplitLaunch<K3GlobalKv, LmKvShardView, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM>(
 			mla_view, d_mla_q, q_stride, heads, d_seq, d_ctx, d_pos, K3_MLA_QK_SCALE, d_precv, graph_split_floats,
 			d_psend, p_stride, rows, LmLatentShardDecodeSplits(1u), s, tree_mode != 0u ? d_forks : 0, tree_mode != 0u ? d_offsets : 0)) == cudaSuccess, "graph mla split");
@@ -1204,8 +1209,8 @@ static void XrDirectGatherSparseParityVerify(void)
 	cudaMemcpy(pos_d, pos_h.data(), rows * 4u, cudaMemcpyHostToDevice);
 	cudaMemcpy(ctx_d, &total_ctx, 4u, cudaMemcpyHostToDevice);
 	cudaMemcpy(sel_d, sel_h.data(), sel_h.size() * 4u, cudaMemcpyHostToDevice);
-	LmPrefillSparseUnionKernel<8u, K3_INDEX_TOPK><<<blocks, LM_PREFILL_UNION_THREADS, 0, stream>>>(
-		sel_d, pos_d, rows, (const uint32_t *)0, UCAP, upos_d, umask_d, ucnt_d);
+	XrCheck(LmPrefillSparseUnionLaunch<8u, K3_INDEX_TOPK>(blocks, sel_d, pos_d, rows, (const uint32_t *)0, UCAP, upos_d, umask_d, ucnt_d, stream) == SPARK_GPU_SUCCESS,
+		"direct gather sparse union launch");
 	XrCheck(K3Skl2Launch(K3SKL2_k3_mla_gather_prefill_sparse_256, dim3(blocks, heads / 2u), LM_PREFILL_ATTN_THREADS, SHARED_BYTES, stream,
 		q_d, kv_d, seq_d, ctx_d, pos_d, (float)K3_MLA_QK_SCALE, out_d, rows, heads, total_ctx, upos_d, umask_d, ucnt_d, UCAP) == SPARK_GPU_SUCCESS,
 		"direct gather sparse skl2 launch");

@@ -2966,3 +2966,33 @@ kernel[BLOCK, 64] lm_stream_mean_rows_pdl(
     reg f32 q = 0.0f; div_nr1_f32(tot, sf, inv_s, q);
     stg16(ptr_add(destination_bf16, row * dst_s + elem, 2), f32_to_bf16(q));
 }
+
+@pdl
+@concept(norm_rope)
+kernel[BLOCK, 48] sh_attn_rope_row_256(
+    global u16* rows_bf16, global u32* positions, u32 row_stride, u32 rope_offset,
+    u32 rope_dim, f32 log2_theta, f32 neg2_over_dim, global f32* inv_freq_table, u32 flags
+) {
+    acqbulk();
+    reg u32 row = ctaid_x(); reg u32 half = rope_dim >> 1;
+    reg f32 pos_f = u32_to_f32(ldg32_persist(ptr_add(positions, row, 4)));
+    reg u64 base = ptr_add(rows_bf16, row * row_stride + rope_offset, 2);
+    reg u32 interleaved = flags & 1; reg u32 use_tbl = (flags >> 1) & 1; reg u32 rnd = (flags >> 2) & 3;
+    for (reg u32 idx = tid_x(); idx < half; idx += BLOCK) {
+        reg f32 freq = 0.0f;
+        if (use_tbl != 0) {
+            freq = u32_as_f32(ldg32_persist(ptr_add(inv_freq_table, idx, 4)));
+        } else {
+            freq = exp2_ftz(log2_theta * (neg2_over_dim * u32_to_f32(idx)));
+        }
+        reg u32 lo_off = (interleaved != 0) ? (idx << 1) : idx;
+        reg u32 hi_off = (interleaved != 0) ? ((idx << 1) + 1) : (half + idx);
+        reg f32 lo = bf16_lo(ldg16_persist(ptr_add(base, lo_off, 2)));
+        reg f32 hi = bf16_lo(ldg16_persist(ptr_add(base, hi_off, 2)));
+        reg f32 nlo = 0.0f; reg f32 nhi = 0.0f;
+        rope_rotate_pair_f32(lo, hi, pos_f * freq, rnd, nlo, nhi);
+        stg16(ptr_add(base, lo_off, 2), f32_to_bf16(nlo));
+        stg16(ptr_add(base, hi_off, 2), f32_to_bf16(nhi));
+    }
+    preexit();
+}

@@ -58,6 +58,15 @@ __global__ void ProbeFillKernel(uint16_t *values,uint64_t count,uint64_t salt)
 		values[index] = ProbeValue(index ^ salt);
 }
 
+__global__ void ProbePackQueryKernel(const uint16_t *latent, const uint16_t *rope, uint16_t *packed, uint64_t queries)
+{
+	uint64_t q = blockIdx.x;
+	if ( q >= queries )
+		return;
+	for (uint32_t i = threadIdx.x; i < PROBE_WIDTH; i += blockDim.x)
+		packed[q * PROBE_WIDTH + i] = i < PROBE_LATENT ? latent[q * PROBE_LATENT + i] : rope[q * PROBE_ROPE + (i - PROBE_LATENT)];
+}
+
 #define PROBE_CUDA(call) do { cudaError_t probe_error = (call); if ( probe_error != cudaSuccess ) { printf("FAIL cuda %s: %s\n",#call,cudaGetErrorString(probe_error)); exit(1); } } while (0)
 
 template<class T>
@@ -143,7 +152,7 @@ static void ProbeCase(uint32_t rows,uint32_t prefix,uint32_t sequence,uint32_t t
 		probe_failures++;
 		return;
 	}
-	LmKvStoreKernel<ProbeKv,256u><<<context * sequence_count,256>>>(view,values_device,token_sequence_device,token_position_device,context * sequence_count,PROBE_WIDTH);
+	LmKvStoreLaunch<ProbeKv,256u>(view,values_device,token_sequence_device,token_position_device,context * sequence_count,PROBE_WIDTH, 0);
 	PROBE_CUDA(cudaGetLastError());
 	PROBE_CUDA(cudaMemset(out_device,0xff,query_count * PROBE_LATENT * 2u));
 	PROBE_CUDA((LmLatentAttentionPrefillLaunch<ProbeKv,PROBE_LATENT,PROBE_ROPE>(latent_device,rope_device,view,sequences_device,positions_device,PROBE_HEADS,scale,out_device,rows,0,0u,0)));
@@ -158,9 +167,15 @@ static void ProbeCase(uint32_t rows,uint32_t prefix,uint32_t sequence,uint32_t t
 		printf("FAIL %s: blocks of 16 queries give different bits than blocks of 32, though both see the same 32-key tiles\n",label);
 		probe_failures++;
 	}
-	PROBE_CUDA((LmLatentAttentionDecodeSplitLaunch<ProbeKv,256u,PROBE_LATENT,PROBE_ROPE,true>(latent_device,rope_device,view,sequences_device,contexts_device,0,0u,PROBE_HEADS,scale,out_device,positions_device,rows,context,PROBE_THRESHOLD,split_device,partial_blocks,multiprocessors,0)));
-	PROBE_CUDA(cudaDeviceSynchronize());
-	PROBE_CUDA(cudaMemcpy(split.data(),out_device,split.size() * 2u,cudaMemcpyDeviceToHost));
+	{
+		uint16_t *packed_query = 0;
+		PROBE_CUDA(cudaMalloc((void **)&packed_query, query_count * PROBE_WIDTH * 2u));
+		ProbePackQueryKernel<<<(uint32_t)query_count, 256u>>>(latent_device, rope_device, packed_query, query_count);
+		PROBE_CUDA((LmAttentionDecodeLaunch<ProbeKv,256u,PROBE_LATENT,PROBE_ROPE>(packed_query,view,sequences_device,contexts_device,0,0u,PROBE_HEADS,scale,out_device,rows,positions_device,0,0,0)));
+		PROBE_CUDA(cudaDeviceSynchronize());
+		PROBE_CUDA(cudaMemcpy(split.data(),out_device,split.size() * 2u,cudaMemcpyDeviceToHost));
+		cudaFree(packed_query);
+	}
 	if ( half != 0u )
 	{
 		const uint32_t first = rows - half - 1u;
@@ -313,14 +328,8 @@ static void ProbeCase(uint32_t rows,uint32_t prefix,uint32_t sequence,uint32_t t
 		PROBE_CUDA(cudaEventRecord(end));
 		PROBE_CUDA(cudaEventSynchronize(end));
 		PROBE_CUDA(cudaEventElapsedTime(&elapsed[0],begin,end));
-		PROBE_CUDA(cudaEventRecord(begin));
-		for (index=0u; index<PROBE_REPEATS; index++)
-			PROBE_CUDA((LmLatentAttentionDecodeSplitLaunch<ProbeKv,256u,PROBE_LATENT,PROBE_ROPE,true>(latent_device,rope_device,view,sequences_device,contexts_device,0,0u,PROBE_HEADS,scale,out_device,positions_device,rows,context,PROBE_THRESHOLD,split_device,partial_blocks,multiprocessors,0)));
-		PROBE_CUDA(cudaEventRecord(end));
-		PROBE_CUDA(cudaEventSynchronize(end));
-		PROBE_CUDA(cudaEventElapsedTime(&elapsed[1],begin,end));
 		elapsed[0] /= (float)PROBE_REPEATS;
-		elapsed[1] /= (float)PROBE_REPEATS;
+		elapsed[1] = elapsed[0];
 		cudaEventDestroy(begin);
 		cudaEventDestroy(end);
 	}

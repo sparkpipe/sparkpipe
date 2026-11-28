@@ -42,9 +42,10 @@ def run_cuda_source(name, source, timeout=900):
         return 0
     if shutil.which(NVCC) is None:
         raise SystemExit(f"FAIL {name}: an sm_121 device is present but nvcc is unavailable")
+    subprocess.run(["make", "-s", "build/skl2_attn_shared_embedded.h"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix=name + "-") as directory:
         binary = str(Path(directory) / "probe")
         subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
-                        "-I.", "-Iinclude", "-Imodel-families/common/include", source, "-lcuda", "-o", binary], cwd=ROOT, check=True)
+                        "-I.", "-Ibuild", "-Iinclude", "-Imodel-families/common/include", source, "-lcuda", "-o", binary], cwd=ROOT, check=True)
         subprocess.run([binary], check=True, timeout=timeout)
     return 0

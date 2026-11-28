@@ -190,7 +190,7 @@ static void Case(uint32_t rows, uint32_t context, uint32_t mixed, uint32_t strid
 	CHECK(cudaMalloc((void **)&d_reference, (uint64_t)rows * stride * sizeof(float)) == cudaSuccess, "reference scores");
 	LmKvView pages_view;
 	CHECK(LmKvViewInitialize(&pages_view, pool, d_table, pages, sequences, (uint32_t)table.size(), error) == 0, "view");
-	LmKvStoreKernel<Kv,128u><<<sequences * context, 128u>>>(pages_view, d_keys, d_key_sequence, d_key_position, sequences * context, SLOTS_DIM);
+	LmKvStoreLaunch<Kv,128u>(pages_view, d_keys, d_key_sequence, d_key_position, sequences * context, SLOTS_DIM, 0);
 	CHECK(cudaDeviceSynchronize() == cudaSuccess, "store keys");
 	const View view = MakeView(pages_view, (View *)0);
 	CHECK((LmWeightedSparseScoreLaunch<Kv,HEADS,SLOTS_DIM>(d_query, d_weight, view, d_sequence, d_context, d_position, rows, stride, scale,

@@ -35,9 +35,10 @@ static int32_t LmPassKeysGather(const LmPassKeys *x, uint8_t *latent_keys, Spark
 		return(LM_LAUNCH_OK);
 	if ( x->store_sequence_of_row == 0 )
 		return(LM_LAUNCH_ERR_SHAPE);
-	LM_LAUNCH((LmKvShardStoreKernel<Geometry,THREADS>), x->pass_tokens, THREADS, 0, stream,
-		x->store,(const uint16_t *)(latent_keys + (uint64_t)x->first_key * Geometry::kSlotBytes),x->store_sequence_of_row,x->pass_positions,x->pass_tokens,
-		Geometry::kSlotBytes / 2u);
+	if ( LmKvShardStoreLaunch<Geometry,THREADS>(
+			x->store,(const uint16_t *)(latent_keys + (uint64_t)x->first_key * Geometry::kSlotBytes),x->store_sequence_of_row,x->pass_positions,x->pass_tokens,
+			Geometry::kSlotBytes / 2u,stream) != SPARK_GPU_SUCCESS )
+		return(LM_LAUNCH_ERR_LAUNCH);
 	if ( x->first_key == 0u )
 		return(LM_LAUNCH_OK);
 	older_rows = SparkKvShardGatherKeys(x->store.shard,x->first_key);

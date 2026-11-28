@@ -282,196 +282,79 @@ static __device__ __forceinline__ const uint8_t *LmKvShardSlotRequired(
 	return(view.keys + (uint64_t)owner * view.rank_stride + ((uint64_t)view.key_offset[sequence] + local - view.key_begin) * Geometry::kSlotBytes);
 }
 
-#ifdef __CUDACC__
-template<class Geometry, uint32_t THREADS>
-__global__ __launch_bounds__(THREADS, 1)
-void LmKvShardStoreKernel(LmKvShardView view, const uint16_t *__restrict__ rows_bf16, const uint32_t *__restrict__ sequence_of_row, const uint32_t *__restrict__ position_of_row, uint32_t row_count, uint32_t elements)
+struct LmKvAnyView
 {
-	uint32_t row = blockIdx.x, index;
-	uint8_t *slot;
-	LmDependentWait();
-	LmDependentRelease();
-	if ( row >= row_count || SparkKvShardOwns(view.shard,position_of_row[row]) == 0u )
-		return;
-	slot = (uint8_t *)LmKvShardSlotRequired<Geometry>(
-		view,sequence_of_row[row],position_of_row[row],row,LM_KV_ACCESS_WRITE);
-	if ( slot == 0 )
-		return;
-	const uint16_t *src = rows_bf16 + (uint64_t)row * elements;
-	if ( ((elements & 7u) == 0u) && (((uintptr_t)slot & 15u) == 0u) && (((uintptr_t)src & 15u) == 0u) )
-	{
-		const uint32_t vecs = elements >> 3u;
-		uint4 *dst4 = (uint4 *)slot;
-		const uint4 *src4 = (const uint4 *)src;
-		for (index = threadIdx.x; index < vecs; index += THREADS)
-			dst4[index] = src4[index];
-		return;
-	}
-	for (index = threadIdx.x; index < elements; index += THREADS)
-		((uint16_t *)slot)[index] = src[index];
+	LmKvView pages;
+	SparkKvShard shard;
+	SparkKvShard owner_shard;
+	uint32_t mode;
+	const uint8_t *keys;
+	uint64_t rank_stride;
+	const uint32_t *key_offset;
+	const uint32_t *key_context;
+	uint32_t key_begin;
+	uint32_t key_end;
+};
+
+static __host__ __forceinline__ LmKvAnyView LmKvToAnyView(const LmKvShardView &view)
+{
+	const LmKvAnyView out = { view.pages, view.shard, view.shard, 0u, 0, 0u, 0, 0, 0u, LM_KV_SHARD_KEYS_ALL };
+	return out;
 }
 
-template<class Geometry, uint32_t THREADS>
-__global__ __launch_bounds__(THREADS, 1)
-void LmKvShardPathMoveKernel(LmKvShardView view, const uint32_t *__restrict__ sequence_of_row, const uint32_t *__restrict__ path_rows, const uint32_t *__restrict__ path_count, const uint32_t *__restrict__ slots, uint32_t elements)
+static __host__ __forceinline__ LmKvAnyView LmKvToAnyView(const LmKvShardGatherView &view)
 {
-	const uint32_t index = blockIdx.x;
-	uint32_t source, destination, element;
-	const uint8_t *from;
-	uint8_t *to;
-	LmDependentWait();
-	LmDependentRelease();
-	if ( index == 0u || index >= path_count[0] )
-		return;
-	source = slots[path_rows[index]];
-	destination = slots[path_rows[0]] + index;
-	if ( source == destination || SparkKvShardOwns(view.shard,destination) == 0u )
-		return;
-	from = LmKvShardSlotRequired<Geometry>(view,sequence_of_row[path_rows[index]],source,path_rows[index],LM_KV_ACCESS_READ);
-	to = (uint8_t *)LmKvShardSlotRequired<Geometry>(view,sequence_of_row[path_rows[0]],destination,path_rows[0],LM_KV_ACCESS_WRITE);
-	if ( from == 0 || to == 0 )
-		return;
-	if ( ((elements & 7u) == 0u) && (((uintptr_t)from & 15u) == 0u) && (((uintptr_t)to & 15u) == 0u) )
-	{
-		const uint32_t vecs = elements >> 3u;
-		uint4 *dst4 = (uint4 *)to;
-		const uint4 *src4 = (const uint4 *)from;
-		for (element = threadIdx.x; element < vecs; element += THREADS)
-			dst4[element] = src4[element];
-		return;
-	}
-	for (element = threadIdx.x; element < elements; element += THREADS)
-		((uint16_t *)to)[element] = ((const uint16_t *)from)[element];
+	const LmKvAnyView out = { view.pages, view.shard, view.shard, 1u, view.keys, 0u, view.key_offset, view.key_context, view.key_begin, view.key_end };
+	return out;
 }
 
-template<class Geometry, uint32_t THREADS>
-__global__ __launch_bounds__(THREADS, 1)
-void LmKvShardGatherPackKernel(LmKvShardView view, const uint32_t *__restrict__ sequences, const uint32_t *__restrict__ key_offset, const uint32_t *__restrict__ key_context, uint32_t key_begin, uint32_t key_end, uint8_t *__restrict__ keys)
+static __host__ __forceinline__ LmKvAnyView LmKvToAnyView(const LmKvShardGatherAllView &view)
 {
-	static_assert(Geometry::kSlotBytes % 16u == 0u, "a gathered key moves as whole 16-byte words");
-	LmDependentWait();
-	LmDependentRelease();
-	const uint32_t entry = blockIdx.y, sequence = sequences[entry], context = key_context[sequence], seq_offset = key_offset[sequence];
-	uint32_t count, local, position, index;
-	const uint8_t *slot;
-	uint4 *target, zero = {0u, 0u, 0u, 0u};
-	count = SparkKvShardGatherKeys(view.shard, context);
-	count = count < key_end ? count : key_end;
-	for (local = key_begin + blockIdx.x; local < count; local += gridDim.x)
-	{
-		position = SparkKvShardLocalPosition(view.shard, local);
-		slot = position < context ? LmKvShardSlotRequired<Geometry>(view, sequence, position, entry, LM_KV_ACCESS_READ) : 0;
-		target = (uint4 *)(keys + ((uint64_t)seq_offset + local) * Geometry::kSlotBytes);
-		const uint4 *src4 = (const uint4 *)slot;
-		for (index = threadIdx.x; index < Geometry::kSlotBytes / 16u; index += THREADS)
-			target[index] = src4 != 0 ? __ldcs(src4 + index) : zero;
-	}
+	const LmKvAnyView out = { view.pages, view.shard, view.owner_shard, 2u, view.keys, view.rank_stride, view.key_offset, view.key_context, view.key_begin, view.key_end };
+	return out;
 }
 
-template<uint32_t SLOT_BYTES, uint32_t PAGE_SLOTS, uint32_t THREADS>
-__global__ __launch_bounds__(THREADS, 1)
-void LmKvShardGatherUnpackKernel(SparkKvShard shard, const uint8_t *__restrict__ gathered, uint64_t chunk_bytes, uint64_t section_offset, const uint32_t *__restrict__ sequences, const uint32_t *__restrict__ key_offset, const uint32_t *__restrict__ key_context, const uint32_t *__restrict__ page_base, uint8_t *__restrict__ pages)
+static __host__ __forceinline__ LmKvAnyView LmKvToAnyView(const LmKvShardReplicaView &view)
 {
-	static_assert(SLOT_BYTES % 16u == 0u, "a gathered key moves as whole 16-byte words");
-	LmDependentWait();
-	LmDependentRelease();
-	const uint32_t entry = blockIdx.y, sequence = sequences[entry], context = key_context[sequence];
-	const uint64_t seq_offset = key_offset[sequence], seq_page_base = page_base[sequence];
-	const uint64_t chunk_slots = chunk_bytes / SLOT_BYTES;
-	const uint64_t base_slot = section_offset / SLOT_BYTES + seq_offset;
-	const bool cs_pow2 = chunk_slots != 0u && (chunk_slots & (chunk_slots - 1u)) == 0u;
-#if defined(__CUDA_ARCH__)
-	const uint32_t cs_shift = cs_pow2 ? (63u - (uint32_t)__clzll((long long)chunk_slots)) : 0u;
-#else
-	const uint32_t cs_shift = cs_pow2 ? (63u - (uint32_t)__builtin_clzll(chunk_slots)) : 0u;
-#endif
-	const uint64_t cs_mask = chunk_slots - 1u;
-	uint32_t position, index;
-	const uint4 *source;
-	uint4 *target;
-	for (position = blockIdx.x; position < context; position += gridDim.x)
-	{
-		const uint64_t slot_idx = base_slot + SparkKvShardLocalIndex(shard, position);
-		const uint64_t chunk = cs_pow2 ? (slot_idx >> cs_shift) : (slot_idx / chunk_slots);
-		const uint64_t rem = cs_pow2 ? (slot_idx & cs_mask) : (slot_idx - chunk * chunk_slots);
-		source = (const uint4 *)(gathered + (chunk * shard.degree + SparkKvShardOwner(shard, position)) * chunk_bytes + rem * SLOT_BYTES);
-		target = (uint4 *)(pages + ((seq_page_base + position / PAGE_SLOTS) * PAGE_SLOTS + position % PAGE_SLOTS) * SLOT_BYTES);
-		for (index = threadIdx.x; index < SLOT_BYTES / 16u; index += THREADS)
-			target[index] = __ldcs(source + index);
-	}
+	const LmKvAnyView out = { view.pages, view.shard, view.shard, 3u, 0, 0u, 0, 0, 0u, LM_KV_SHARD_KEYS_ALL };
+	return out;
 }
 
-template<uint32_t PAGE_SLOTS, uint32_t THREADS>
-__global__ __launch_bounds__(THREADS, 1)
-void LmKvShardGatherTableKernel(const uint32_t *__restrict__ sequences, const uint32_t *__restrict__ key_context, const uint32_t *__restrict__ page_base, uint32_t page_table_stride, uint32_t *__restrict__ page_table)
-{
-	LmDependentWait();
-	LmDependentRelease();
-	uint32_t entry = blockIdx.x, sequence = sequences[entry], pages = (key_context[sequence] + PAGE_SLOTS - 1u) / PAGE_SLOTS, page;
-	const uint32_t base = page_base[sequence];
-	for (page = threadIdx.x; page < pages && page < page_table_stride; page += THREADS)
-		page_table[(uint64_t)sequence * page_table_stride + page] = base + page;
-}
+#if defined(__CUDACC__) || defined(LM_HOST_CUDA_PRELUDE)
+#include "inference/kernels/attn_shared_skl2.h"
 
-template<uint32_t SLOT_BYTES, uint32_t PAGE_SLOTS, uint32_t THREADS>
-static inline SparkGpuError LmKvShardGatherUnpackLaunch(
-	SparkKvShard shard,
-	const uint8_t *gathered,
-	uint64_t chunk_bytes,
-	uint64_t section_offset,
-	const uint32_t *sequences,
-	const uint32_t *key_offset,
-	const uint32_t *key_context,
-	const uint32_t *page_base,
-	uint32_t sequence_count,
-	uint32_t most_context,
-	uint32_t page_table_stride,
-	uint32_t *page_table,
-	uint8_t *pages,
+template<class Geometry, uint32_t THREADS = 256u>
+static inline SparkGpuError LmKvShardStoreLaunch(
+	LmKvShardView view,
+	const uint16_t *rows_bf16,
+	const uint32_t *sequence_of_row,
+	const uint32_t *position_of_row,
+	uint32_t row_count,
+	uint32_t elements,
 	SparkGpuStream stream)
 {
-	if ( gathered == 0 || sequences == 0 || key_offset == 0 || key_context == 0 || page_base == 0 || pages == 0 ||
-		sequence_count == 0u || most_context == 0u || page_table_stride == 0u || SparkKvShardValid(shard,PAGE_SLOTS) == 0u ||
-		chunk_bytes == 0u || chunk_bytes % SLOT_BYTES != 0u || section_offset % SLOT_BYTES != 0u )
-		return(SPARK_GPU_ERROR_INVALID_VALUE);
-	if ( page_table != 0 )
-		LM_LAUNCH_DEPENDENT((LmKvShardGatherTableKernel<PAGE_SLOTS, THREADS>), sequence_count, THREADS, 0, stream, sequences, key_context, page_base, page_table_stride, page_table);
-	LM_LAUNCH_DEPENDENT((LmKvShardGatherUnpackKernel<SLOT_BYTES, PAGE_SLOTS, THREADS>), dim3(most_context < LM_KV_SHARD_UNPACK_BLOCKS ? most_context : LM_KV_SHARD_UNPACK_BLOCKS, sequence_count), THREADS, 0, stream, shard, gathered, chunk_bytes, section_offset, sequences, key_offset, key_context, page_base, pages);
-	return(SparkGpuPeekAtLastError());
+	(void)THREADS;
+	return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_shard_store_256, dim3(row_count, 1u, 1u), 256u, 0u, stream,
+		view, rows_bf16, sequence_of_row, position_of_row, row_count, elements, Geometry::kPageSlots, Geometry::kPageBytes, Geometry::kSlotBytes);
 }
 
-template<uint32_t THREADS>
-__global__ __launch_bounds__(THREADS, 1)
-void LmKvShardRemapKernel(SparkKvShard shard, SparkKvShardSectionLayout layout, const uint32_t *__restrict__ old_bound, uint32_t capacity, uint32_t *__restrict__ table)
+template<class Geometry, uint32_t THREADS = 256u>
+static inline SparkGpuError LmKvShardPathMoveLaunch(
+	LmKvShardView view,
+	const uint32_t *sequence_of_row,
+	const uint32_t *path_rows,
+	const uint32_t *path_count,
+	const uint32_t *slots,
+	uint32_t rows,
+	uint32_t elements,
+	SparkGpuStream stream)
 {
-	LmDependentWait();
-	LmDependentRelease();
-	uint32_t position, old = *old_bound;
-	for (position = blockIdx.x * THREADS + threadIdx.x; position < capacity; position += gridDim.x * THREADS)
-		table[position] = position < old ? (uint32_t)SparkKvShardSectionSlot(shard, layout, position) : LM_KV_PAGE_UNMAPPED;
+	(void)THREADS;
+	return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_shard_path_move_256, dim3(rows, 1u, 1u), 256u, 0u, stream,
+		view, sequence_of_row, path_rows, path_count, slots, elements, Geometry::kPageSlots, Geometry::kPageBytes, Geometry::kSlotBytes);
 }
 
-template<uint32_t THREADS>
-__global__ __launch_bounds__(THREADS, 1)
-void LmKvRowsRemapKernel(const uint32_t *__restrict__ position_of_row, uint32_t row_count, uint32_t tail_slot, uint32_t capacity, uint32_t *__restrict__ table, LmKvAccessError *error)
-{
-	LmDependentWait();
-	LmDependentRelease();
-	uint32_t row, position;
-	for (row = blockIdx.x * THREADS + threadIdx.x; row < row_count; row += gridDim.x * THREADS)
-	{
-		position = position_of_row[row];
-		if ( position >= capacity )
-		{
-			LmFrameErrorReport(error, LM_FRAME_ERROR_PAGE_TABLE_OUT_OF_RANGE, LM_KV_ACCESS_WRITE, row, 0u, position, capacity);
-			continue;
-		}
-		if ( row == 0u || position_of_row[row - 1u] != position )
-			table[position] = tail_slot + row;
-	}
-}
-
-template<uint32_t THREADS>
+template<uint32_t THREADS = 256u>
 static inline SparkGpuError LmKvShardRemapLaunch(
 	SparkKvShard shard,
 	SparkKvShardSectionLayout layout,
@@ -480,17 +363,18 @@ static inline SparkGpuError LmKvShardRemapLaunch(
 	uint32_t *table,
 	SparkGpuStream stream)
 {
-	uint32_t blocks = (capacity + THREADS - 1u) / THREADS;
+	const uint32_t blocks = (capacity + 255u) / 256u;
+	(void)THREADS;
 	if ( old_bound == 0 || table == 0 || capacity == 0u || shard.degree == 0u || shard.grain == 0u ||
 		(layout.keys != 0u && (layout.chunk_bytes == 0u || layout.slot_bytes == 0u || layout.chunk_bytes % layout.slot_bytes != 0u)) )
 		return(SPARK_GPU_ERROR_INVALID_VALUE);
-	if ( layout.keys == 0u )
-		layout.chunk_bytes = layout.slot_bytes = 1u;
-	LM_LAUNCH_DEPENDENT((LmKvShardRemapKernel<THREADS>), blocks < LM_KV_SHARD_UNPACK_BLOCKS ? blocks : LM_KV_SHARD_UNPACK_BLOCKS, THREADS, 0, stream, shard, layout, old_bound, capacity, table);
-	return(SparkGpuPeekAtLastError());
+	const uint32_t chunk_slots = layout.keys == 0u ? 1u : (uint32_t)(layout.chunk_bytes / layout.slot_bytes);
+	return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_shard_remap_256,
+		dim3(blocks < LM_KV_SHARD_UNPACK_BLOCKS ? blocks : LM_KV_SHARD_UNPACK_BLOCKS, 1u, 1u), 256u, 0u, stream,
+		shard.degree, shard.grain, chunk_slots, old_bound, capacity, table);
 }
 
-template<uint32_t THREADS>
+template<uint32_t THREADS = 256u>
 static inline SparkGpuError LmKvRowsRemapLaunch(
 	const uint32_t *position_of_row,
 	uint32_t row_count,
@@ -500,13 +384,15 @@ static inline SparkGpuError LmKvRowsRemapLaunch(
 	LmKvAccessError *error,
 	SparkGpuStream stream)
 {
+	(void)THREADS;
 	if ( position_of_row == 0 || table == 0 || row_count == 0u || capacity == 0u )
 		return(SPARK_GPU_ERROR_INVALID_VALUE);
-	LM_LAUNCH_DEPENDENT((LmKvRowsRemapKernel<THREADS>), (row_count + THREADS - 1u) / THREADS, THREADS, 0, stream, position_of_row, row_count, tail_slot, capacity, table, error);
-	return(SparkGpuPeekAtLastError());
+	return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_rows_remap_256,
+		dim3((row_count + 255u) / 256u, 1u, 1u), 256u, 0u, stream,
+		position_of_row, row_count, tail_slot, capacity, table, error);
 }
 
-template<class Geometry, uint32_t THREADS>
+template<class Geometry, uint32_t THREADS = 256u>
 static inline SparkGpuError LmKvShardGatherPackLaunch(
 	LmKvShardView view,
 	const uint32_t *sequences,
@@ -517,14 +403,16 @@ static inline SparkGpuError LmKvShardGatherPackLaunch(
 	uint8_t *keys,
 	SparkGpuStream stream)
 {
+	(void)THREADS;
 	if ( sequences == 0 || key_offset == 0 || key_context == 0 || keys == 0 || sequence_count == 0u || most_keys == 0u ||
 		SparkKvShardValid(view.shard,Geometry::kPageSlots) == 0u || !LmKvViewIsConfigured(view.pages) )
 		return(SPARK_GPU_ERROR_INVALID_VALUE);
-	LM_LAUNCH_DEPENDENT((LmKvShardGatherPackKernel<Geometry, THREADS>), dim3(most_keys, sequence_count), THREADS, 0, stream, view, sequences, key_offset, key_context, 0u, LM_KV_SHARD_KEYS_ALL, keys);
-	return(SparkGpuPeekAtLastError());
+	return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_shard_gather_pack_256,
+		dim3(most_keys, sequence_count, 1u), 256u, 0u, stream,
+		view, sequences, key_offset, key_context, 0u, LM_KV_SHARD_KEYS_ALL, keys, Geometry::kPageSlots, Geometry::kPageBytes, Geometry::kSlotBytes);
 }
 
-template<class Geometry, uint32_t THREADS>
+template<class Geometry, uint32_t THREADS = 256u>
 static inline SparkGpuError LmKvShardGatherPackRangeLaunch(
 	LmKvShardView view,
 	const uint32_t *sequences,
@@ -536,10 +424,12 @@ static inline SparkGpuError LmKvShardGatherPackRangeLaunch(
 	uint8_t *keys,
 	SparkGpuStream stream)
 {
+	(void)THREADS;
 	if ( sequences == 0 || key_offset == 0 || key_context == 0 || keys == 0 || sequence_count == 0u || key_end <= key_begin ||
 		SparkKvShardValid(view.shard,Geometry::kPageSlots) == 0u || !LmKvViewIsConfigured(view.pages) )
 		return(SPARK_GPU_ERROR_INVALID_VALUE);
-	LM_LAUNCH_DEPENDENT((LmKvShardGatherPackKernel<Geometry, THREADS>), dim3(key_end - key_begin, sequence_count), THREADS, 0, stream, view, sequences, key_offset, key_context, key_begin, key_end, keys);
-	return(SparkGpuPeekAtLastError());
+	return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_shard_gather_pack_256,
+		dim3(key_end - key_begin, sequence_count, 1u), 256u, 0u, stream,
+		view, sequences, key_offset, key_context, key_begin, key_end, keys, Geometry::kPageSlots, Geometry::kPageBytes, Geometry::kSlotBytes);
 }
 #endif

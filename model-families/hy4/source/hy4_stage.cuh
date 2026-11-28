@@ -774,9 +774,8 @@ struct HyModel : CudaStage<HyModel<G>>
 						if ( Hy4Skl2Launch(HY4SKL2_k3_fill_dense_selected_256, rows, HY_THREADS, 0u, stream,
 								step->sequence_of_row, step->context_length, step->positions, state->selected, (uint32_t)G::kIndexTopk) != SPARK_GPU_SUCCESS )
 							SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-						(void)LM_LAUNCH_DEPENDENT((LmPrefillSparseUnionKernel<4u, G::kIndexTopk>), sparse_blocks, LM_PREFILL_UNION_THREADS, 0, stream,
-							state->selected, step->positions, rows, (const uint32_t *)0, union_cap, u_pos, u_mask, u_cnt);
-						if ( CudaStageLaunched() != SPARK_STATUS_OK )
+						if ( LmPrefillSparseUnionLaunch<4u, G::kIndexTopk>(sparse_blocks,
+								state->selected, step->positions, rows, (const uint32_t *)0, union_cap, u_pos, u_mask, u_cnt, stream) != SPARK_GPU_SUCCESS )
 							SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 					}
 					if ( Hy4Skl2Launch(HY4SKL2_hy4_gather_prefill_sparse_256, sparse_blocks, LM_PREFILL_ATTN_THREADS, sp_shared, stream,

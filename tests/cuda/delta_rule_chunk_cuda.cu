@@ -39,7 +39,7 @@ static void Case(const char *label, uint32_t sequences, uint32_t length, uint32_
 	CK(cudaMalloc((void **)&o1,oe * 2)); CK(cudaMalloc((void **)&o2,oe * 2));
 	cudaEvent_t e[3]; for (int i = 0; i < 3; i++) cudaEventCreate(&e[i]);
 	cudaEventRecord(e[0]);
-	LmDeltaRuleColumnKernel<RT,K_DIM,V_DIM,float><<<dim3(sequences,heads,V_DIM / 32u),LM_DELTA_COLUMN_THREADS>>>((uint8_t *)s1,(uint32_t)slot_bytes,sd,bd,0,qd,kd,vd,fd,btd,o1,heads,1u,sequences,1u,0);
+	CK((LmDeltaRuleColumnLaunch<RT,K_DIM,V_DIM,float>((uint8_t *)s1,(uint32_t)slot_bytes,sd,bd,0,qd,kd,vd,fd,btd,o1,heads,1u,sequences,1u,0,0)));
 	cudaEventRecord(e[1]);
 	CK((LmDeltaRuleChunkLaunch<RT,K_DIM,V_DIM,float>((uint8_t *)s2,(uint32_t)slot_bytes,sd,bd,0,qd,kd,vd,fd,btd,o2,heads,1u,sequences,1u,0,0)));
 	cudaEventRecord(e[2]);
