@@ -1,13 +1,51 @@
 #pragma once
 #include <stdio.h>
 #include "model-families/k3/source/layer.cuh"
-#include "inference/kernels/l2_load.cuh"
 #include "sparkpipe/spark_k3_family.h"
 #include "sparkpipe/spark_k3_resident_decode_stage_cuda.h"
 #include "sparkpipe/spark_gpu.h"
 
+#define K3_L2_LOAD_RANGES 8u
 #define K3_L2_LOAD_BYTES (12u << 20)
 #define K3_L2_LOAD_BLOCKS 48u
+
+typedef struct LmL2LoadPlan
+{
+	const uint8_t *base[K3_L2_LOAD_RANGES];
+	uint32_t bytes[K3_L2_LOAD_RANGES];
+	uint32_t count;
+	uint32_t total;
+	uint32_t cap;
+} LmL2LoadPlan;
+
+static_assert(sizeof(LmL2LoadPlan) == 112u && alignof(LmL2LoadPlan) == 8u, "L2 load plan ABI");
+
+static inline void LmL2LoadBegin(LmL2LoadPlan *plan, uint32_t cap)
+{
+	for (uint32_t r = 0u; r < K3_L2_LOAD_RANGES; r++) { plan->base[r] = 0; plan->bytes[r] = 0u; }
+	plan->count = 0u; plan->total = 0u; plan->cap = cap;
+}
+
+static inline void LmL2LoadAdd(LmL2LoadPlan *plan, const void *base, uint64_t bytes)
+{
+	if ( base == 0 || ((uintptr_t)base % 16u) != 0u || plan->count == K3_L2_LOAD_RANGES || plan->total >= plan->cap )
+		return;
+	const uint64_t room = plan->cap - plan->total;
+	bytes = (bytes < room ? bytes : room) & ~(uint64_t)15u;
+	if ( bytes == 0u )
+		return;
+	plan->base[plan->count] = (const uint8_t *)base;
+	plan->bytes[plan->count] = (uint32_t)bytes;
+	plan->count++;
+	plan->total += (uint32_t)bytes;
+}
+
+static inline SparkGpuError LmL2LoadLaunch(const LmL2LoadPlan *plan, uint32_t blocks, SparkGpuStream stream)
+{
+	if ( plan->count == 0u )
+		return SPARK_GPU_SUCCESS;
+	return K3Skl2Launch(K3SKL2_k3_l2_load_256, blocks, 256u, 0u, stream, *plan);
+}
 
 struct K3SliceState
 {

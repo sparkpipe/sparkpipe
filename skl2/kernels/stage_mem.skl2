@@ -315,18 +315,25 @@ instantiate kv_unpack_prior_tpl<64, 1024, 1> as g5n_unpack_prior_kv_64;
 @pdl
 @concept(stage_mem)
 template kernel[32, 32] stage_gather_meta_tpl<PACKED>(
-    if (PACKED == 1) global u32* plan, if (PACKED == 1) u32 capacity, global u32* sequence_of_row,
+    if (PACKED != 0) global u32* plan, if (PACKED != 0) u32 capacity,
+    if (PACKED != 2) global u32* sequence_of_row,
     if (PACKED == 1) global u32* length, if (PACKED == 0) u32 old_ctx,
-    if (PACKED == 0) global u32* gather_seq, if (PACKED == 0) global u32* gather_offset, if (PACKED == 0) global u32* gather_prior_ctx
+    if (PACKED == 0) global u32* gather_seq, if (PACKED == 0) global u32* gather_offset, if (PACKED == 0) global u32* gather_prior_ctx,
+    if (PACKED == 2) u32 seq_imm, if (PACKED == 2) u32 ctx_imm
 ) {
     acqbulk();
     if (tid_x() == 0) {
-        reg u32 seq = ldg32_stream(sequence_of_row);
-        if constexpr (PACKED == 1) {
-            stg32(plan, seq); stg32(ptr_add(plan, capacity + seq, 4), 0);
-            stg32(ptr_add(plan, (capacity << 1) + seq, 4), ldg32_stream(ptr_add(length, seq, 4)));
+        if constexpr (PACKED == 2) {
+            stg32(plan, seq_imm); stg32(ptr_add(plan, capacity + seq_imm, 4), 0);
+            stg32(ptr_add(plan, (capacity << 1) + seq_imm, 4), ctx_imm);
         } else {
-            stg32(gather_seq, seq); stg32(ptr_add(gather_offset, seq, 4), 0); stg32(ptr_add(gather_prior_ctx, seq, 4), old_ctx);
+            reg u32 seq = ldg32_stream(sequence_of_row);
+            if constexpr (PACKED == 1) {
+                stg32(plan, seq); stg32(ptr_add(plan, capacity + seq, 4), 0);
+                stg32(ptr_add(plan, (capacity << 1) + seq, 4), ldg32_stream(ptr_add(length, seq, 4)));
+            } else {
+                stg32(gather_seq, seq); stg32(ptr_add(gather_offset, seq, 4), 0); stg32(ptr_add(gather_prior_ctx, seq, 4), old_ctx);
+            }
         }
     }
     preexit();
@@ -334,6 +341,7 @@ template kernel[32, 32] stage_gather_meta_tpl<PACKED>(
 
 instantiate stage_gather_meta_tpl<1> as d41_gather_plan_32;
 instantiate stage_gather_meta_tpl<0> as g5n_gather_meta_32;
+instantiate stage_gather_meta_tpl<2> as k3_dispatch_gather_plan_32;
 
 @pdl
 @concept(stage_mem)
@@ -2705,3 +2713,89 @@ kernel[BLOCK, 48] hy4_split_selected_256(
     }
     preexit();
 }
+
+@pdl
+@concept(stage_mem)
+kernel[BLOCK, 32] k3_dispatch_pair_256(global u32* arrays, u32 rows_a, u32 rows_b) {
+    acqbulk();
+    reg u32 idx = ctaid_x() * BLOCK + tid_x();
+    if (idx == 0) {
+        reg u32x4 hdr = pack_u32x4(0, rows_a, 0, rows_b);
+        stg128(arrays, hdr);
+        stg128(ptr_add(arrays, 4, 4), hdr);
+    }
+    if (idx < rows_a + rows_b) { stg32(ptr_add(arrays, 16 + idx, 4), idx); }
+    preexit();
+}
+
+@pdl
+@concept(stage_mem)
+kernel[BLOCK, 32] k3_l2_load_256(blob[112, 8] plan) {
+    acqbulk();
+    reg u32 first = ctaid_x() * BLOCK + tid_x();
+    reg u32 stride = grid_x() * BLOCK;
+    reg u32 count = param_u32(plan, 96);
+    reg u32 folded = 0;
+    unroll (r = 0..8) {
+        if (r < count) {
+            reg u64 base = param_u64(plan, r * 8);
+            reg u32 vecs = param_u32(plan, 64 + r * 4) >> 4;
+            for (reg u32 i = first; i < vecs; i += stride) {
+                reg u32x4 v = ldg128_persist(ptr_add(base, i, 16));
+                folded = folded ^ v[0] ^ v[1] ^ v[2] ^ v[3];
+            }
+        }
+    }
+    if (folded == 0x9E3779B9 && count > 8) { stg32(param_u64(plan, 0), folded); }
+    preexit();
+}
+
+@pdl
+@concept(allreduce)
+template kernel[BLOCK, 48] k3_streamed_cast_tpl<IS_TO_BF16>(
+    global u32* dst, global u32* src,
+    if (IS_TO_BF16 == 0) u64 elems64, if (IS_TO_BF16 == 0) u32 first,
+    if (IS_TO_BF16 == 1) u32 elems32
+) {
+    acqbulk();
+    reg u32 idx = ctaid_x() * BLOCK + tid_x();
+    if constexpr (IS_TO_BF16 == 0) {
+        reg u32 n = elems64[0];
+        if (((dst[0] & 15) | (src[0] & 7) | (n & 3)) == 0) {
+            if (idx < (n >> 2)) {
+                reg u32x2 pk = ldg64_stream(ptr_add(src, idx, 8));
+                reg f32 v0 = bf16_lo(pk[0]); reg f32 v1 = bf16_hi(pk[0]);
+                reg f32 v2 = bf16_lo(pk[1]); reg f32 v3 = bf16_hi(pk[1]);
+                if (first == 0) {
+                    reg u32x4 c = ldg128_stream(ptr_add(dst, idx, 16));
+                    v0 = v0 + u32_as_f32(c[0]); v1 = v1 + u32_as_f32(c[1]);
+                    v2 = v2 + u32_as_f32(c[2]); v3 = v3 + u32_as_f32(c[3]);
+                }
+                stg128(ptr_add(dst, idx, 16), pack_u32x4(f32_as_u32(v0), f32_as_u32(v1), f32_as_u32(v2), f32_as_u32(v3)));
+            }
+        } else if (idx < n) {
+            reg f32 v = bf16_lo(ldg16_stream(ptr_add(src, idx, 2)));
+            if (first == 0) { v = v + u32_as_f32(ldg32_stream(ptr_add(dst, idx, 4))); }
+            stg32(ptr_add(dst, idx, 4), f32_as_u32(v));
+        }
+    } else {
+        if ((((dst[0] | src[0]) & 15) | (elems32 & 7)) == 0) {
+            if (idx < (elems32 >> 3)) {
+                reg u32x4 lo = ldg128_stream(ptr_add(src, idx << 1, 16));
+                reg u32x4 hi = ldg128_stream(ptr_add(src, (idx << 1) + 1, 16));
+                stg128(ptr_add(dst, idx, 16), pack_u32x4(
+                    pack_bf16x2(u32_as_f32(lo[0]), u32_as_f32(lo[1])),
+                    pack_bf16x2(u32_as_f32(lo[2]), u32_as_f32(lo[3])),
+                    pack_bf16x2(u32_as_f32(hi[0]), u32_as_f32(hi[1])),
+                    pack_bf16x2(u32_as_f32(hi[2]), u32_as_f32(hi[3]))
+                ));
+            }
+        } else if (idx < elems32) {
+            stg16(ptr_add(dst, idx, 2), f32_to_bf16(u32_as_f32(ldg32_stream(ptr_add(src, idx, 4)))));
+        }
+    }
+    preexit();
+}
+
+instantiate k3_streamed_cast_tpl<0> as k3_streamed_accum_bf16_256;
+instantiate k3_streamed_cast_tpl<1> as k3_streamed_f32_to_bf16_256;

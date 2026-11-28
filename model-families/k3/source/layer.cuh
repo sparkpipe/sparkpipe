@@ -19,7 +19,6 @@
 #include "inference/kernels/attn_shard_prefill.cuh"
 #include "inference/kernels/index_score.cuh"
 #include "inference/kernels/index_select.cuh"
-#include "inference/kernels/attn_expanded_prefill.cuh"
 #include "inference/kernels/gqa_shard.cuh"
 #include "inference/kernels/dependent_launch.cuh"
 #include "model-families/k3/source/config.h"
@@ -1403,10 +1402,10 @@ static uint32_t K3LayerMlaExpandedReady(const K3LayerBuffers *b, uint32_t rows)
 	const uint32_t passes = b->shard_gather_passes, keys = b->shard_gather_value_keys;
 	if ( b->shard_gather_direct != 0u )
 		return(K3LayerMlaGatherReady(b,rows) != 0u && b->shard_gather_expanded != 0u && b->shard_gather_values != 0 &&
-			b->mla_kv_b_value_weight != 0 && heads % LM_EXPANDED_PREFILL_HEADS == 0u && b->shard_gather_total_ctx != 0u &&
+			b->mla_kv_b_value_weight != 0 && heads % K3_EXPANDED_PREFILL_HEADS == 0u && b->shard_gather_total_ctx != 0u &&
 			passes == 1u && b->shard_gather_values_bytes >= (uint64_t)b->shard_gather_total_ctx * heads * K3_V_HEAD_DIM * sizeof(uint16_t) ? 1u : 0u);
 	return(K3LayerMlaGatherReady(b,rows) != 0u && b->shard_gather_expanded != 0u && b->shard_gather_values != 0 &&
-		b->mla_kv_b_value_weight != 0 && heads % LM_EXPANDED_PREFILL_HEADS == 0u && keys != 0u && keys % LM_EXPANDED_PREFILL_TILE == 0u &&
+		b->mla_kv_b_value_weight != 0 && heads % K3_EXPANDED_PREFILL_HEADS == 0u && keys != 0u && keys % K3_EXPANDED_PREFILL_TILE == 0u &&
 		b->shard_gather_values_bytes >= (uint64_t)b->kv_shard.degree * K3LayerMlaValueStride(b) &&
 		passes != 0u && (uint64_t)(passes - 1u) * keys < b->shard_gather_most_keys && (uint64_t)passes * keys >= b->shard_gather_most_keys &&
 		(passes == 1u || b->shard_gather_running != 0) &&
@@ -1470,13 +1469,13 @@ static int32_t K3LayerMlaExpandValues(const K3LayerBuffers *b, uint32_t rows, ui
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		}
 #endif
-		if ( !(LmLatentValueExpandLaunch<K3_KV_LORA_RANK,K3_MLA_KV_A_DIM,K3_V_HEAD_DIM>((const uint8_t *)kv_all, 0u, 1u,
+		if ( K3LatentValueExpandLaunch((const uint8_t *)kv_all, 0u, 1u,
 				b->shard_gather_total_ctx, (const uint16_t *)b->mla_kv_b_value_weight,
-				K3_RANK_DIM(b,mla_heads_rank,K3_MLA_HEADS), b->shard_gather_values, 0u, stream) == SPARK_GPU_SUCCESS) )
+				K3_RANK_DIM(b,mla_heads_rank,K3_MLA_HEADS), b->shard_gather_values, 0u, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		return(LM_LAUNCH_OK);
 	}
-	if ( !(LmLatentValueExpandLaunch<K3_KV_LORA_RANK,K3_MLA_KV_A_DIM,K3_V_HEAD_DIM>(K3LayerMlaPassLanding(b,pass),K3LayerMlaWindowStride(b,pass), b->kv_shard.degree,keys,(const uint16_t *)b->mla_kv_b_value_weight,K3_RANK_DIM(b,mla_heads_rank,K3_MLA_HEADS), b->shard_gather_values,K3LayerMlaValueStride(b),stream) == SPARK_GPU_SUCCESS) )
+	if ( K3LatentValueExpandLaunch(K3LayerMlaPassLanding(b,pass),K3LayerMlaWindowStride(b,pass), b->kv_shard.degree,keys,(const uint16_t *)b->mla_kv_b_value_weight,K3_RANK_DIM(b,mla_heads_rank,K3_MLA_HEADS), b->shard_gather_values,K3LayerMlaValueStride(b),stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return(LM_LAUNCH_OK);
 }
@@ -1507,7 +1506,7 @@ static int32_t K3LayerMlaGatherPartials(const K3LayerBuffers *b, uint32_t rows, 
 			if ( LmKvShardGatherViewInitialize<Geometry>(&flat_view, b->cache_shard.pages, flat_owner,
 					(const uint8_t *)kv_all, b->shard_gather_offset, b->context_length) != 0 )
 				SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-			if ( LmExpandedGatherPrefillLaunch<Geometry,K3_KV_LORA_RANK,K3_QK_UNROTATED_DIM,K3_V_HEAD_DIM>(
+			if ( K3ExpandedGatherPrefillLaunch<Geometry>(
 					flat_view, b->shard_gather_values, b->query_bf16, heads, b->sequence_of_row,
 					b->context_length, b->positions, K3_MLA_QK_SCALE, b->shard_partials_received_f32, rows, stream) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
@@ -1594,7 +1593,7 @@ static int32_t K3LayerMlaGatherPartials(const K3LayerBuffers *b, uint32_t rows, 
 		if ( LmKvShardGatherViewInitialize<Geometry>(&view,b->cache_shard.pages,source,landing,b->shard_gather_offset,b->shard_gather_context) != 0 ||
 			(K3LayerMlaPasses(b) > 1u && LmKvShardGatherViewWindow(&view,begin,begin + keys) != 0) )
 			SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-		if ( !(LmExpandedGatherPrefillSourcesLaunch<Geometry,K3_KV_LORA_RANK,K3_QK_UNROTATED_DIM,K3_V_HEAD_DIM>(view,b->kv_shard.degree,stride, b->shard_gather_values,K3LayerMlaValueStride(b),b->query_bf16,heads,b->sequence_of_row,b->context_length,b->positions, K3_MLA_QK_SCALE,b->shard_partials_received_f32,b->shard_partial_rank_stride,rows,stream) == SPARK_GPU_SUCCESS) )
+		if ( K3ExpandedGatherPrefillSourcesLaunch<Geometry>(view,b->kv_shard.degree,stride, b->shard_gather_values,K3LayerMlaValueStride(b),b->query_bf16,heads,b->sequence_of_row,b->context_length,b->positions, K3_MLA_QK_SCALE,b->shard_partials_received_f32,b->shard_partial_rank_stride,rows,stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		return(LM_LAUNCH_OK);
 	}
@@ -1701,11 +1700,11 @@ static int32_t K3LayerMhaPartials(const K3LayerBuffers *b, uint32_t rows, SparkG
 		b->shard_query_gathered_bf16,b->shard_mha_query_bf16,rows,heads * K3_MHA_QK,b->kv_shard.degree);
 	if ( LmKvShardGatherPackLaunch<Geometry,K3_LAYER_THREADS>(b->cache_shard,b->shard_gather_list,b->shard_gather_offset,b->shard_gather_context,1u,
 			b->shard_gather_most_keys,b->shard_gather_send,stream) != SPARK_GPU_SUCCESS ||
-		LmLatentExpandPitchedLaunch<K3_KV_LORA_RANK,K3_MLA_KV_A_DIM,K3_QK_NOPE_DIM>(b->shard_gather_send,b->shard_gather_most_keys,
+		K3LatentExpandPitchedLaunch(b->shard_gather_send,b->shard_gather_most_keys,
 			(const uint16_t *)b->mla_kv_b_key_full_weight,K3_MLA_HEADS,b->shard_mha_keys,key_pitch,K3_MHA_QK,stream) != SPARK_GPU_SUCCESS ||
-		LmLatentRopeBroadcastLaunch<K3_KV_LORA_RANK,K3_MLA_KV_A_DIM>(b->shard_gather_send,b->shard_gather_most_keys,K3_MLA_HEADS,b->shard_mha_keys,
+		K3LatentRopeBroadcastLaunch(b->shard_gather_send,b->shard_gather_most_keys,K3_MLA_HEADS,b->shard_mha_keys,
 			key_pitch,K3_MHA_QK,K3_QK_NOPE_DIM,stream) != SPARK_GPU_SUCCESS ||
-		LmLatentExpandPitchedLaunch<K3_KV_LORA_RANK,K3_MLA_KV_A_DIM,K3_V_HEAD_DIM>(b->shard_gather_send,b->shard_gather_most_keys,
+		K3LatentExpandPitchedLaunch(b->shard_gather_send,b->shard_gather_most_keys,
 			(const uint16_t *)b->mla_kv_b_value_full_weight,K3_MLA_HEADS,b->shard_mha_keys + (uint64_t)K3_MLA_HEADS * K3_MHA_QK * 2u,key_pitch,K3_V_HEAD_DIM,stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	if ( LmKvShardGatherViewInitialize<Expanded>(&view,b->cache_shard.pages,b->kv_shard,b->shard_mha_keys,b->shard_gather_offset,b->shard_gather_context) != 0 )

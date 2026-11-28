@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "runtime/launch.h"
-#include "inference/kernels/attention_block.cuh"
+#include "model-families/k3/source/k3_fast.cuh"
 #include "inference/kernels/gqa_shard.cuh"
 
 #define AB_HEADS 6u
@@ -120,7 +120,7 @@ static void AbCase(const char *label, uint32_t rows, uint32_t first_position, ui
 	}
 	AB_CUDA((LmGqaShardPartialLaunch<AbExpandedKv,LmKvShardGatherView,AB_HEADS,AB_HEAD,AB_VALUE>(view,query_device,AB_HEADS,sequences_device,context_device,positions_device,
 		AB_SCALE,send_want,(uint64_t)rows * record,rows,0)));
-	AB_CUDA((LmAttentionBlockPartialLaunch<AB_HEAD,AB_VALUE>(query_device,AB_HEADS,positions_device,rows,slots_device,AB_PITCH,key_first,keys,AB_SCALE,send_got,
+	AB_CUDA((K3AttentionBlockPartialLaunch(query_device,AB_HEADS,positions_device,rows,slots_device,AB_PITCH,key_first,keys,AB_SCALE,send_got,
 		(uint64_t)rows * record,0)));
 	AB_CUDA(cudaDeviceSynchronize());
 	AB_CUDA(cudaMemcpy(want.data(),send_want,want.size() * sizeof(float),cudaMemcpyDeviceToHost));

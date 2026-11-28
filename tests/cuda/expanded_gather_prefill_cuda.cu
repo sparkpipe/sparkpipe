@@ -7,7 +7,8 @@
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/project.cuh"
-#include "inference/kernels/attn_expanded_prefill.cuh"
+#include "inference/kernels/attn_shard_prefill.cuh"
+#include "model-families/k3/source/k3_fast.cuh"
 
 #define EXPAND_PAGE 64u
 #define EXPAND_LATENT 512u
@@ -212,16 +213,16 @@ static void ExpandCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t h
 	for (window = 0u; window < windows; window++)
 	{
 		const uint32_t begin = window * pass_keys,keys = most - begin < pass_keys ? most - begin : pass_keys;
-		ExpandCheck(LmLatentValueExpandLaunch<EXPAND_LATENT,EXPAND_WIDTH,EXPAND_VALUE>(keys_device + (uint64_t)begin * ExpandKv::kSlotBytes,key_stride,degree,keys,
+		ExpandCheck(K3LatentValueExpandLaunch(keys_device + (uint64_t)begin * ExpandKv::kSlotBytes,key_stride,degree,keys,
 			weight_device,heads_per_rank,values_device,value_stride,0) == cudaSuccess,"value expansion launch",label);
 		{
 			LmKvShardGatherView view;
 			std::vector<float> fused((uint64_t)degree * value_stride_records),single(fused.size());
 			ExpandCheck(view_of(0u,begin,keys,&view) == 0,"expanded base view",label);
-			ExpandCheck(LmExpandedGatherPrefillSourcesLaunch<ExpandKv,EXPAND_LATENT,EXPAND_ROPE,EXPAND_VALUE>(view,degree,key_stride,values_device,value_stride,query_device,
+			ExpandCheck(K3ExpandedGatherPrefillSourcesLaunch<ExpandKv>(view,degree,key_stride,values_device,value_stride,query_device,
 				heads_per_rank,sequences_device,contexts_device,positions_device,scale,value_partials,value_stride_records,rows,0) == cudaSuccess,
 				"expanded launch over every source",label);
-			ExpandCheck(LmExpandedGatherPrefillSourcesLaunch<ExpandKv,EXPAND_LATENT,EXPAND_ROPE,EXPAND_VALUE>(view,degree + 1u,key_stride,values_device,value_stride,query_device,
+			ExpandCheck(K3ExpandedGatherPrefillSourcesLaunch<ExpandKv>(view,degree + 1u,key_stride,values_device,value_stride,query_device,
 				heads_per_rank,sequences_device,contexts_device,positions_device,scale,value_partials,value_stride_records,rows,0) == cudaErrorInvalidValue,
 				"a launch over more sources than the shard degree is refused",label);
 			EXPAND_CUDA(cudaDeviceSynchronize());
@@ -230,7 +231,7 @@ static void ExpandCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t h
 			{
 				LmKvShardGatherView one;
 				ExpandCheck(view_of(rank,begin,keys,&one) == 0,"expanded view",label);
-				ExpandCheck(LmExpandedGatherPrefillLaunch<ExpandKv,EXPAND_LATENT,EXPAND_ROPE,EXPAND_VALUE>(one,values_device + (uint64_t)rank * value_stride,query_device,
+				ExpandCheck(K3ExpandedGatherPrefillLaunch<ExpandKv>(one,values_device + (uint64_t)rank * value_stride,query_device,
 					heads_per_rank,sequences_device,contexts_device,positions_device,scale,value_partials + (uint64_t)rank * value_stride_records,rows,0) == cudaSuccess,
 					"expanded launch",label);
 			}
@@ -302,7 +303,7 @@ static void ExpandCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t h
 		EXPAND_CUDA(cudaMemcpy(error_device,&error_host,sizeof(error_host),cudaMemcpyHostToDevice));
 		ExpandCheck(LmKvShardViewInitialize<ExpandKv>(&pages_view,pools[0],table_device,pages,2u,pages,error_device,shard) == 0,"two-sequence pages",label);
 		ExpandCheck(LmKvShardGatherViewInitialize<ExpandKv>(&view,pages_view.pages,shard,keys_device,plan_device + 1u,plan_device + 2u) == 0,"two-sequence view",label);
-		ExpandCheck(LmExpandedGatherPrefillLaunch<ExpandKv,EXPAND_LATENT,EXPAND_ROPE,EXPAND_VALUE>(view,values_device,query_device,heads_per_rank,mixed_device,contexts_device,
+		ExpandCheck(K3ExpandedGatherPrefillLaunch<ExpandKv>(view,values_device,query_device,heads_per_rank,mixed_device,contexts_device,
 			positions_device,scale,value_partials,rows,0) == cudaSuccess,"two-sequence launch",label);
 		EXPAND_CUDA(cudaDeviceSynchronize());
 		EXPAND_CUDA(cudaMemcpy(&error_host,error_device,sizeof(error_host),cudaMemcpyDeviceToHost));
@@ -321,7 +322,7 @@ static void ExpandCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t h
 		view.key_context = short_device + 2u;
 		view.key_begin = 0u;
 		view.key_end = LM_KV_SHARD_KEYS_ALL;
-		ExpandCheck(LmExpandedGatherPrefillLaunch<ExpandKv,EXPAND_LATENT,EXPAND_ROPE,EXPAND_VALUE>(view,values_device,query_device,heads_per_rank,sequences_device,contexts_device,
+		ExpandCheck(K3ExpandedGatherPrefillLaunch<ExpandKv>(view,values_device,query_device,heads_per_rank,sequences_device,contexts_device,
 			positions_device,scale,value_partials,rows,0) == cudaSuccess,"short-gather launch",label);
 		EXPAND_CUDA(cudaDeviceSynchronize());
 		EXPAND_CUDA(cudaMemcpy(&error_host,error_device,sizeof(error_host),cudaMemcpyDeviceToHost));
@@ -333,13 +334,13 @@ static void ExpandCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t h
 		ExpandCheck(view_of(0u,0u,most,&view) == 0,"unaligned view",label);
 		view.key_begin = 8u;
 		view.key_end = most > 8u ? most : 9u;
-		ExpandCheck(LmExpandedGatherPrefillLaunch<ExpandKv,EXPAND_LATENT,EXPAND_ROPE,EXPAND_VALUE>(view,values_device,query_device,heads_per_rank,sequences_device,contexts_device,
+		ExpandCheck(K3ExpandedGatherPrefillLaunch<ExpandKv>(view,values_device,query_device,heads_per_rank,sequences_device,contexts_device,
 			positions_device,scale,value_partials,rows,0) == cudaErrorInvalidValue,"a key window that does not start on a key tile is refused",label);
 		view.key_begin = 0u;
 		view.key_end = LM_KV_SHARD_KEYS_ALL;
-		ExpandCheck(LmExpandedGatherPrefillLaunch<ExpandKv,EXPAND_LATENT,EXPAND_ROPE,EXPAND_VALUE>(view,values_device,query_device,heads_per_rank,sequences_device,contexts_device,
+		ExpandCheck(K3ExpandedGatherPrefillLaunch<ExpandKv>(view,values_device,query_device,heads_per_rank,sequences_device,contexts_device,
 			positions_device,scale,value_partials,rows,0) == cudaSuccess,"the same view with an aligned window and an even head count launches",label);
-		ExpandCheck(LmExpandedGatherPrefillLaunch<ExpandKv,EXPAND_LATENT,EXPAND_ROPE,EXPAND_VALUE>(view,values_device,query_device,heads_per_rank | 1u,sequences_device,contexts_device,
+		ExpandCheck(K3ExpandedGatherPrefillLaunch<ExpandKv>(view,values_device,query_device,heads_per_rank | 1u,sequences_device,contexts_device,
 			positions_device,scale,value_partials,rows,0) == cudaErrorInvalidValue,"an odd head count per rank is refused",label);
 	}
 	for (rank = 0u; rank < degree; rank++)
