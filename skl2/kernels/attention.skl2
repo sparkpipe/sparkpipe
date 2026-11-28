@@ -1213,24 +1213,28 @@ macro k3p_softmax4_finish(USE_XOR4, own, part, wbase, rmax_w, rsum_w, resc_w, sc
     }
 }
 
+macro k3p_softmax2_finish(own, part, wbase, rmax_w, rsum_w, resc_w, scale_log2, v0, v1) {
+    reg f32 peak = maxf(v0, v1); unroll (sh_i = 0..4) { peak = maxf(peak, shfl_xor(peak, 1 << sh_i)); }
+    reg f32 pmax = dyn_lds32_f32(rmax_w + own); reg f32 nmax = maxf(pmax, peak);
+    reg f32 sc = (f32_as_u32(pmax) == ATTN_NEG_INF) ? 0.0f : exp2_ftz((pmax - nmax) * scale_log2);
+    reg f32 sh = (f32_as_u32(nmax) == ATTN_NEG_INF) ? 0.0f : (nmax * scale_log2);
+    reg f32 w0 = 0.0f; reg f32 w1 = 0.0f;
+    k3p_softmax_exp(v0, nmax, scale_log2, sh, w0); k3p_softmax_exp(v1, nmax, scale_log2, sh, w1);
+    dyn_sts32(wbase, pack_bf16x2(w0, w1));
+    reg f32 tot = w0 + w1; unroll (sh_i = 0..4) { tot = tot + shfl_xor(tot, 1 << sh_i); }
+    if (part == 0) {
+        dyn_sts32(rsum_w + own, f32_as_u32(fma(dyn_lds32_f32(rsum_w + own), sc, tot)));
+        dyn_sts32(rmax_w + own, f32_as_u32(nmax)); dyn_sts32(resc_w + own, f32_as_u32(sc));
+    }
+}
+
 macro k3p_softmax_update(IS_6H, buf, scale_log2, tid) {
     if constexpr (IS_6H == 0) {
         reg u32 own = tid >> 4; reg u32 part = tid & 15; reg u32 kb = part << 1; reg u32 own_row = own >> 1;
         reg u32 s0 = K3P2_SCORE_W + own * 40 + kb; reg u32 s1 = K3P2_SCORE_W + (16 + own) * 40 + kb;
         reg f32 v0 = (((dyn_lds32(K3P2_KROW_W + (buf << 5) + kb) >> own_row) & 1) != 0) ? (dyn_lds32_f32(s0) + dyn_lds32_f32(s1)) : u32_as_f32(ATTN_NEG_INF);
         reg f32 v1 = (((dyn_lds32(K3P2_KROW_W + (buf << 5) + kb + 1) >> own_row) & 1) != 0) ? (dyn_lds32_f32(s0 + 1) + dyn_lds32_f32(s1 + 1)) : u32_as_f32(ATTN_NEG_INF);
-        reg f32 peak = maxf(v0, v1); unroll (sh_i = 0..4) { peak = maxf(peak, shfl_xor(peak, 1 << sh_i)); }
-        reg f32 pmax = dyn_lds32_f32(K3P2_RMAX_W + own); reg f32 nmax = maxf(pmax, peak);
-        reg f32 sc = (f32_as_u32(pmax) == ATTN_NEG_INF) ? 0.0f : exp2_ftz((pmax - nmax) * scale_log2);
-        reg f32 sh = (f32_as_u32(nmax) == ATTN_NEG_INF) ? 0.0f : (nmax * scale_log2);
-        reg f32 w0 = 0.0f; reg f32 w1 = 0.0f;
-        k3p_softmax_exp(v0, nmax, scale_log2, sh, w0); k3p_softmax_exp(v1, nmax, scale_log2, sh, w1);
-        dyn_sts32(K3P2_WEIGHT_W + own * 20 + part, pack_bf16x2(w0, w1));
-        reg f32 tot = w0 + w1; unroll (sh_i = 0..4) { tot = tot + shfl_xor(tot, 1 << sh_i); }
-        if (part == 0) {
-            dyn_sts32(K3P2_RSUM_W + own, f32_as_u32(fma(dyn_lds32_f32(K3P2_RSUM_W + own), sc, tot)));
-            dyn_sts32(K3P2_RMAX_W + own, f32_as_u32(nmax)); dyn_sts32(K3P2_RESC_W + own, f32_as_u32(sc));
-        }
+        k3p_softmax2_finish(own, part, K3P2_WEIGHT_W + own * 20 + part, K3P2_RMAX_W, K3P2_RSUM_W, K3P2_RESC_W, scale_log2, v0, v1);
     } else {
         reg u32 own = tid >> 2; reg u32 part = tid & 3;
         if (own < 48) {
@@ -4173,3 +4177,182 @@ instantiate g4_gqa_decode_tpl<128, 8, 64> as g4_gqa_decode_128_g8;
 instantiate g4_gqa_decode_tpl<256, 2, 80> as g4_gqa_decode_256_g2;
 instantiate g4_gqa_decode_tpl<512, 4, 128> as g4_gqa_decode_512_g4;
 instantiate g4_gqa_decode_tpl<512, 8, 128> as g4_gqa_decode_512_g8;
+
+const HYP_ROW_B = 1152;
+const HYP_SCORE_W = 18432;
+const HYP_WEIGHT_B = 78848;
+const HYP_WEIGHT_W = 19712;
+const HYP_RMAX_W = 20032;
+const HYP_RSUM_W = 20048;
+const HYP_RESC_W = 20064;
+const HYP_POS_W = 20080;
+const HYP_KROW_W = 20144;
+const HYP_RLIM_W = 20208;
+
+macro hyp_resolve_addr(cache, kv_cur, old_ctx, rows, seq, pos, out_addr, out_ok) {
+    out_ok = 0; out_addr = kv_cur;
+    if (pos != ATTN_NO_ROW) {
+        if ((kv_cur[0] | kv_cur[1]) != 0 && pos >= old_ctx && pos - old_ctx < rows) {
+            out_addr = ptr_add(kv_cur, pos - old_ctx, HYP_ROW_B); out_ok = 1;
+        } else {
+            reg u32 o_deg = param_u32(cache, 52); reg u32 o_gr = param_u32(cache, 60);
+            reg u32 owner = 0; reg u32 local = pos;
+            if (o_deg > 1) {
+                reg u32 qg = 0; reg u32 rg = 0; u32_divmod(pos, o_gr, qg, rg);
+                reg u32 qd = 0; u32_divmod(qg, o_deg, qd, owner);
+                local = qd * o_gr + rg;
+            }
+            reg u32 scnt = param_u32(cache, 20);
+            reg u32 kbeg = param_u32(cache, 96); reg u32 kend = param_u32(cache, 100);
+            if (seq < scnt && local >= kbeg && local < kend) {
+                reg u32 kctx = ldg32_persist(ptr_add(param_u64(cache, 88), seq, 4));
+                if (pos < kctx) {
+                    reg u32 koff = ldg32_persist(ptr_add(param_u64(cache, 80), seq, 4));
+                    reg u64 rstr = param_u64(cache, 72);
+                    out_addr = ptr_add(ptr_add(param_u64(cache, 64), owner, rstr[0]), koff + local - kbeg, HYP_ROW_B);
+                    out_ok = 1;
+                }
+            }
+        }
+    }
+}
+
+macro hyp_resolve_store(pos, members, first_row, row_end, last_pos, rlim_w, slot_idx) {
+    reg u32 valid = 0;
+    unroll (r = 0..4) {
+        if (first_row + r < row_end && ((members >> r) & 1) != 0 && pos <= dyn_lds32(rlim_w + r)) { valid = valid | (1 << r); }
+    }
+    dyn_sts32(HYP_POS_W + slot_idx, (pos <= last_pos) ? pos : ATTN_NO_ROW);
+    dyn_sts32(HYP_KROW_W + slot_idx, valid);
+}
+
+macro hyp_copy_keys(cache, kv_cur, query_bf16, old_ctx, rows, seq, which, wid, lane) {
+    reg u32 buf = which & 1; reg u32 sbase = wid << 2; reg u32 kb = ((buf << 5) + sbase) * HYP_ROW_B;
+    reg u64 aa[4]; reg u32 ok[4];
+    unroll (s = 0..4) {
+        hyp_resolve_addr(cache, kv_cur, old_ctx, rows, seq, dyn_lds32(HYP_POS_W + (buf << 5) + sbase + s), aa[s], ok[s]);
+        reg u32 sw = (sbase + s) & 7;
+        ldgsts128_z(kb + s * HYP_ROW_B + ((lane ^ sw) << 4), (ok[s] != 0) ? ptr_add(aa[s], lane, 16) : query_bf16, ok[s]);
+        ldgsts128_z(kb + s * HYP_ROW_B + (((lane + 32) ^ sw) << 4), (ok[s] != 0) ? ptr_add(aa[s], lane + 32, 16) : query_bf16, ok[s]);
+    }
+    reg u32 ts = lane >> 3; reg u32 tp = 64 + (lane & 7);
+    reg u64 at = (ts == 0) ? aa[0] : ((ts == 1) ? aa[1] : ((ts == 2) ? aa[2] : aa[3]));
+    reg u32 okt = (ts == 0) ? ok[0] : ((ts == 1) ? ok[1] : ((ts == 2) ? ok[2] : ok[3]));
+    ldgsts128_z(kb + ts * HYP_ROW_B + ((tp ^ ((sbase + ts) & 7)) << 4), (okt != 0) ? ptr_add(at, tp, 16) : query_bf16, okt);
+    ldgdepbar();
+}
+
+macro hyp_softmax_step(SPARSE, buf, tile, first_row, row_end, first_pos_min, scale_log2, tid) {
+    reg u32 own = tid >> 4; reg u32 part = tid & 15; reg u32 kb = part << 1; reg u32 own_row = own >> 2;
+    reg u32 s0 = HYP_SCORE_W + own * 40 + kb; reg u32 s1 = HYP_SCORE_W + (16 + own) * 40 + kb;
+    reg u32 kw = HYP_KROW_W + (buf << 5) + kb;
+    reg u32 full_d = (SPARSE == 0 && first_row + own_row < row_end && (tile << 5) + 31 <= first_pos_min) ? 1 : 0;
+    reg f32 v0 = dyn_lds32_f32(s0) + dyn_lds32_f32(s1); reg f32 v1 = dyn_lds32_f32(s0 + 1) + dyn_lds32_f32(s1 + 1);
+    if (full_d == 0) {
+        if (((dyn_lds32(kw) >> own_row) & 1) == 0) { v0 = u32_as_f32(ATTN_NEG_INF); }
+        if (((dyn_lds32(kw + 1) >> own_row) & 1) == 0) { v1 = u32_as_f32(ATTN_NEG_INF); }
+    }
+    k3p_softmax2_finish(own, part, HYP_WEIGHT_W + own * 20 + part, HYP_RMAX_W, HYP_RSUM_W, HYP_RESC_W, scale_log2, v0, v1);
+}
+
+macro hyp_prologue(SPARSE, query_bf16, cache, kv_cur, old_ctx, seq_of_row, row_pos, rows, upos, umasks, ucnt, ucap, tid, wid, lane, out_tpos, out_tmasks, lim) {
+    reg u32 tbl = grid_x() - 1 - ctaid_x();
+    out_tpos = ptr_add(upos, tbl, ucap << 2); out_tmasks = ptr_add(umasks, tbl, ucap);
+    lim[0] = tbl << 2; lim[1] = (lim[0] + 4 < rows) ? (lim[0] + 4) : rows;
+    lim[2] = ldg32_persist(ptr_add(seq_of_row, lim[0], 4)); lim[3] = ATTN_NO_ROW; lim[4] = 0;
+    for (reg u32 r = lim[0]; r < lim[1]; r += 1) {
+        reg u32 rp = ldg32_persist(ptr_add(row_pos, r, 4));
+        if (rp < lim[3]) { lim[3] = rp; }
+        if (rp > lim[4]) { lim[4] = rp; }
+        if (tid == 0) { dyn_sts32(HYP_RLIM_W + (r - lim[0]), rp); }
+    }
+    barrier();
+    if constexpr (SPARSE == 1) { lim[5] = ldg32_persist(ptr_add(ucnt, tbl, 4)); } else { lim[5] = lim[4] + 1; }
+    lim[6] = (lim[5] + 31) >> 5;
+    for (reg u32 idx = tid; idx < 1152; idx += 256) {
+        reg u32 q = ((idx >> 3) * 7282) >> 16; reg u32 ch = idx - q * 72;
+        reg u32 rr = lim[0] + (q >> 2); reg u32 ok = (rr < lim[1]) ? 1 : 0;
+        ldgsts128_z(32 * HYP_ROW_B + q * HYP_ROW_B + ((ch ^ (q & 7)) << 4), (ok != 0) ? ptr_add(ptr_add(query_bf16, (rr << 2) + (q & 3), HYP_ROW_B), ch, 16) : query_bf16, ok);
+    }
+    ldgdepbar();
+    lim[7] = ATTN_NO_ROW; lim[8] = 0;
+    if (tid < 32) {
+        reg u32 p0 = ATTN_NO_ROW; reg u32 m0 = 0; reg u32 p1 = ATTN_NO_ROW; reg u32 m1 = 0;
+        if (lim[6] > 0) { g5p_listing(SPARSE, out_tpos, out_tmasks, lim[5], 0, tid, p0, m0); hyp_resolve_store(p0, m0, lim[0], lim[1], lim[4], HYP_RLIM_W, tid); }
+        if (lim[6] > 1) { g5p_listing(SPARSE, out_tpos, out_tmasks, lim[5], 1, tid, p1, m1); hyp_resolve_store(p1, m1, lim[0], lim[1], lim[4], HYP_RLIM_W, 32 + tid); }
+        if (lim[6] > 2) { g5p_listing(SPARSE, out_tpos, out_tmasks, lim[5], 2, tid, lim[7], lim[8]); }
+    }
+    if (tid < 16) { dyn_sts32(HYP_RMAX_W + tid, ATTN_NEG_INF); dyn_sts32(HYP_RSUM_W + tid, 0); }
+    barrier();
+    if (lim[6] > 0) { hyp_copy_keys(cache, kv_cur, query_bf16, old_ctx, rows, lim[2], 0, wid, lane); depbar_le(1); } else { depbar_le(0); }
+    barrier();
+}
+
+macro hyp_epilogue_store(sinks, out_bf16, qk_scale, first_row, row_end, wid, lane, out) {
+    reg u32 q_lo = lane >> 2; reg u32 q_hi = q_lo + 8;
+    reg u32 r_lo = first_row + (q_lo >> 2); reg u32 r_hi = first_row + (q_hi >> 2);
+    reg f32 rm_lo = dyn_lds32_f32(HYP_RMAX_W + q_lo); reg f32 rm_hi = dyn_lds32_f32(HYP_RMAX_W + q_hi);
+    reg f32 m_lo = (f32_as_u32(rm_lo) == ATTN_NEG_INF) ? rm_lo : (rm_lo * qk_scale);
+    reg f32 m_hi = (f32_as_u32(rm_hi) == ATTN_NEG_INF) ? rm_hi : (rm_hi * qk_scale);
+    reg f32 sk_lo = u32_as_f32(ldg32_persist(ptr_add(sinks, q_lo & 3, 4)));
+    reg f32 sk_hi = u32_as_f32(ldg32_persist(ptr_add(sinks, q_hi & 3, 4)));
+    reg f32 gm_lo = maxf(m_lo, sk_lo); reg f32 gm_hi = maxf(m_hi, sk_hi);
+    reg f32 s_lo = (f32_as_u32(m_lo) == ATTN_NEG_INF) ? 0.0f : exp2_ftz((m_lo - gm_lo) * 1.4426950408889634f);
+    reg f32 s_hi = (f32_as_u32(m_hi) == ATTN_NEG_INF) ? 0.0f : exp2_ftz((m_hi - gm_hi) * 1.4426950408889634f);
+    reg f32 d_lo = maxf(fma(dyn_lds32_f32(HYP_RSUM_W + q_lo), s_lo, exp2_ftz((sk_lo - gm_lo) * 1.4426950408889634f)), 1.0e-20f);
+    reg f32 d_hi = maxf(fma(dyn_lds32_f32(HYP_RSUM_W + q_hi), s_hi, exp2_ftz((sk_hi - gm_hi) * 1.4426950408889634f)), 1.0e-20f);
+    reg f32 rcp_lo = 0.0f; reg f32 rcp_hi = 0.0f; rcp_nr1_f32(d_lo, rcp_lo); rcp_nr1_f32(d_hi, rcp_hi);
+    reg f32 inv_lo = 0.0f; reg f32 inv_hi = 0.0f;
+    if (r_lo < row_end) { div_nr1_f32(s_lo, d_lo, rcp_lo, inv_lo); }
+    if (r_hi < row_end) { div_nr1_f32(s_hi, d_hi, rcp_hi, inv_hi); }
+    unroll (f = 0..8) {
+        reg u32 col = (wid << 6) + (f << 3) + ((lane & 3) << 1);
+        if (r_lo < row_end) { stg32_stream(ptr_add(out_bf16, (((r_lo << 2) + (q_lo & 3)) << 9) + col, 2), pack_bf16x2(out[f][0] * inv_lo, out[f][1] * inv_lo)); }
+        if (r_hi < row_end) { stg32_stream(ptr_add(out_bf16, (((r_hi << 2) + (q_hi & 3)) << 9) + col, 2), pack_bf16x2(out[f][2] * inv_hi, out[f][3] * inv_hi)); }
+    }
+}
+
+@pdl
+@concept(attention)
+template kernel[256, 192] hy4_gather_prefill_tpl<SPARSE>(
+    global u16* query_bf16, blob[104, 8] cache, global u16* kv_cur, u32 old_ctx,
+    global u32* seq_of_row, global u32* row_pos, global f32* sinks,
+    f32 qk_scale, global u16* out_bf16, u32 rows,
+    global u32* upos, global u8* umasks, global u32* ucnt, u32 ucap
+) {
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 mat = lane >> 3; reg u32 wit = lane & 7; reg u32 half = (wid >> 2) & 1; reg u32 kgrp = wid & 3;
+    reg u32 lim[9]; reg u64 tpos = 0; reg u64 tmasks = 0;
+    hyp_prologue(SPARSE, query_bf16, cache, kv_cur, old_ctx, seq_of_row, row_pos, rows, upos, umasks, ucnt, ucap, tid, wid, lane, tpos, tmasks, lim);
+    reg u32x4 q_frag[18]; reg f32x4 out[8];
+    reg u32 a_row = ((mat & 1) << 3) + wit; reg u32 q_rb = 32 * HYP_ROW_B + a_row * HYP_ROW_B;
+    unroll (st = 0..18) { q_frag[st] = ldsm_x4(q_rb + (((((half * 18 + st) << 1) + (mat >> 1)) ^ (a_row & 7)) << 4)); }
+    unroll (f = 0..8) { out[f] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+    barrier();
+    reg f32 scale_log2 = qk_scale * 1.4426950408889634f;
+    for (reg u32 tile = 0; tile < lim[6]; tile += 1) {
+        reg u32 buf = tile & 1; reg u32 tbase = (buf << 5) * HYP_ROW_B; reg u32 ap = ATTN_NO_ROW; reg u32 am = 0;
+        if (tile + 1 < lim[6]) { hyp_copy_keys(cache, kv_cur, query_bf16, old_ctx, rows, lim[2], tile + 1, wid, lane); depbar_le(1); } else { depbar_le(0); }
+        if (tid < 32 && tile + 3 < lim[6]) { g5p_listing(SPARSE, tpos, tmasks, lim[5], tile + 3, tid, ap, am); }
+        barrier();
+        reg f32x4 sc = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+        reg u32 b_row = (kgrp << 3) + wit; reg u32 rb_k = tbase + b_row * HYP_ROW_B;
+        unroll (st = 0..18) { sc = hmma16816_bf16(q_frag[st], ldsm_x2(rb_k + (((((half * 18 + st) << 1) + (mat & 1)) ^ (b_row & 7)) << 4)), sc); }
+        k3p_score_store4(0, HYP_SCORE_W + ((half << 4) + (lane >> 2)) * 40 + (kgrp << 3) + ((lane & 3) << 1), 320, sc);
+        barrier(); hyp_softmax_step(SPARSE, buf, tile, lim[0], lim[1], lim[3], scale_log2, tid); barrier();
+        k3p_rescale_acc(HYP_RESC_W, lane, out);
+        unroll (st = 0..2) {
+            reg u32x4 ah = ldsm_x4(HYP_WEIGHT_B + a_row * 80 + (((st << 1) + (mat >> 1)) << 4));
+            reg u32 br = (st << 4) + a_row; reg u32 rb = tbase + br * HYP_ROW_B;
+            unroll (fp = 0..4) { k3p_pv_pair(ah, ldsm_x4_t(rb + ((((wid << 3) + (fp << 1) + (mat >> 1)) ^ (br & 7)) << 4)), out[fp * 2], out[fp * 2 + 1]); }
+        }
+        if (tid < 32 && tile + 2 < lim[6]) { hyp_resolve_store(lim[7], lim[8], lim[0], lim[1], lim[4], HYP_RLIM_W, (buf << 5) + tid); }
+        lim[7] = ap; lim[8] = am; barrier();
+    }
+    hyp_epilogue_store(sinks, out_bf16, qk_scale, lim[0], lim[1], wid, lane, out);
+    preexit();
+}
+
+instantiate hy4_gather_prefill_tpl<0> as hy4_gather_prefill_dense_256;
+instantiate hy4_gather_prefill_tpl<1> as hy4_gather_prefill_sparse_256;

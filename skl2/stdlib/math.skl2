@@ -895,6 +895,9 @@ macro rope_rotate_pair_f32(lo, hi, angle, rounded_terms, out_lo, out_hi) {
         reg f32 sr_ = bf16_lo(f32_to_bf16(sn_));
         out_lo = fma(lo, cr_, 0.0f - hi * sr_);
         out_hi = fma(lo, sr_, hi * cr_);
+    } else if (rounded_terms == 3) {
+        out_lo = bf16_lo(f32_to_bf16(lo * cs_)) - bf16_lo(f32_to_bf16(hi * sn_));
+        out_hi = bf16_lo(f32_to_bf16(hi * cs_)) + bf16_lo(f32_to_bf16(lo * sn_));
     } else {
         out_lo = fma(lo, cs_, 0.0f - hi * sn_);
         out_hi = fma(lo, sn_, hi * cs_);
