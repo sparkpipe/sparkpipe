@@ -159,3 +159,36 @@ model ling_30_flash extends ReferenceHybridTransformer@latest {
     dense_layers = 2;
     bundle_select = ["ling_*", "glm52_build_tile_prefix_32", "fused_residual_rmsnorm_f32_generic_pdl_exact_bf16x8", "fused_residual_rmsnorm_f32_round_pdl_bf16x8"];
 }
+
+model mimo26 extends ReferenceMoeTransformer@latest {
+    hidden = 6144;
+    layers = 48;
+    vocab = 151936;
+    heads = 128;
+    kv_heads = 8;
+    head_dim = 192;
+    sliding_window = 128;
+    moe_experts = 384;
+    moe_topk = 8;
+    moe_intermediate = 2048;
+    moe_codec = MXFP4_UE8M0;
+    rms_eps = 1e-5;
+    bundle_select = ["mimo_*", "fused_residual_rmsnorm_bf16_round_pdl_bf16x8", "bf16_rmsnorm_pdl_bf16x8", "add_elements_pdl_exact_bf16x8"];
+}
+
+model motif extends ReferenceMlaTransformer@latest {
+    hidden = 4096;
+    layers = 53;
+    vocab = 151936;
+    heads = 80;
+    q_lora_rank = 1024;
+    kv_lora_rank = 512;
+    qk_rope_dim = 64;
+    sliding_window = 129;
+    hc_streams = 4;
+    moe_experts = 384;
+    moe_topk = 8;
+    moe_intermediate = 1280;
+    rms_eps = 1e-5;
+    bundle_select = ["motif_*"];
+}

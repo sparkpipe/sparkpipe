@@ -10,13 +10,11 @@
 #include "sparkpipe/spark_tp_device_collective.h"
 #include "sparkpipe/spark_weight_codec.h"
 #include "inference/runner/stage_model_cuda.cuh"
-#include "inference/kernels/attn_prefill.cuh"
 #include "inference/kernels/dense_rows.cuh"
 #include "inference/kernels/dependent_launch.cuh"
 #include "inference/kernels/gqa_shard.cuh"
 #include "inference/kernels/kv.cuh"
 #include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/mma.cuh"
 #include "inference/kernels/moe_experts.cuh"
 #include "inference/kernels/moe_local.cuh"
 #include "inference/kernels/norm.cuh"
@@ -30,6 +28,16 @@
 #include "runtime/gemm.cuh"
 #include "sparkpipe/spark_mimo26_family.h"
 #include "sparkpipe/spark_gpu.h"
+#include "skl2_mimo26_embedded.h"
+
+struct Mimo26Skl2BundleTag {};
+
+template<typename... Args>
+static inline SparkGpuError Mimo26Skl2Launch(uint32_t id, dim3 grid, dim3 block, size_t shared, SparkGpuStream stream, Args... args)
+{
+	return LmLaunchEmbedded<Mimo26Skl2BundleTag>(kMimo26Skl2Cubin, sizeof(kMimo26Skl2Cubin), (const char *)kMimo26Skl2Manifest,
+		sizeof(kMimo26Skl2Manifest) - 1u, kMimo26Skl2Names, (uint32_t)MIMO26SKL2_COUNT, id, grid, block, shared, stream, args...);
+}
 
 #define MM_THREADS 256u
 #define MM_FP8_GROUP 128u
@@ -105,1967 +113,13 @@ struct MimoState : CudaStagePackState
 	LmKvShardView full_views[G::kFullLayers];
 };
 
-template<uint32_t LOCAL_V>
-static __device__ __forceinline__ uint4 MimoLoadRankMajor8Const(const uint4 *__restrict__ gathered4, uint32_t rows, uint32_t row, uint32_t logical_v)
-{
-	const uint32_t rank = logical_v / LOCAL_V;
-	const uint32_t elem = logical_v % LOCAL_V;
-	return __ldg(gathered4 + (((uint64_t)rank * rows) + row) * LOCAL_V + elem);
-}
-
-template<uint32_t THREADS, uint32_t WIDTH, bool HAS_ADD>
-__global__ __launch_bounds__(THREADS, 4)
-static void MimoAddRmsNormKernel(uint16_t *__restrict__ hidden_bf16, const uint16_t *__restrict__ partial_bf16,
-	const uint16_t *__restrict__ weight_bf16, uint16_t *__restrict__ output_bf16, float epsilon)
-{
-	static_assert((WIDTH & 7u) == 0u && WIDTH <= THREADS * LM_RMS_NORM_STAGED, "hidden width fits in staged vectorized waves");
-	constexpr uint32_t VEC_SLOTS = (WIDTH + THREADS * 8u - 1u) / (THREADS * 8u);
-	__shared__ float reduction[LmBlockWarps<THREADS>()], sq_wave[THREADS * 8u];
-	const uint64_t base = (uint64_t)blockIdx.x * WIDTH;
-	uint16_t *hid_row = hidden_bf16 + base;
-	const uint16_t *part_row = HAS_ADD ? partial_bf16 + base : (const uint16_t *)0;
-	uint16_t *out_row = output_bf16 + base;
-	uint4 staged[VEC_SLOTS];
-	float total = 0.0f;
-	LmDependentWait();
-	#pragma unroll
-	for ( uint32_t slot = 0u; slot < VEC_SLOTS; ++slot )
-	{
-		const uint32_t wave_base = slot * THREADS * 8u;
-		const uint32_t offset = wave_base + threadIdx.x * 8u;
-		if ( offset < WIDTH )
-		{
-			float vals[8], sq[8];
-			uint4 v = *(const uint4 *)(hid_row + offset);
-			LmLoadBf16x8AsFloat(v, vals);
-			if constexpr ( HAS_ADD )
-			{
-				float p[8];
-				LmLoadBf16x8AsFloat(*(const uint4 *)(part_row + offset), p);
-				#pragma unroll
-				for ( uint32_t k = 0u; k < 8u; ++k )
-					vals[k] += p[k];
-				v = LmPackUint4FloatToBf16(vals);
-				*(uint4 *)(hid_row + offset) = v;
-				LmLoadBf16x8AsFloat(v, vals);
-			}
-			staged[slot] = v;
-			#pragma unroll
-			for ( uint32_t k = 0u; k < 8u; ++k )
-				sq[k] = vals[k] * vals[k];
-			LmStoreFloat8(sq_wave + threadIdx.x * 8u, sq);
-		}
-		else
-			staged[slot] = make_uint4(0u, 0u, 0u, 0u);
-		__syncthreads();
-		#pragma unroll
-		for ( uint32_t s = 0u; s < 8u; ++s )
-			if ( wave_base + s * THREADS + threadIdx.x < WIDTH )
-				total += sq_wave[s * THREADS + threadIdx.x];
-		if ( slot + 1u < VEC_SLOTS )
-			__syncthreads();
-	}
-	const float scale = SparkMathRmsScale(LmBlockSumOnce<THREADS>(total, reduction), (float)WIDTH, epsilon);
-	#pragma unroll
-	for ( uint32_t slot = 0u; slot < VEC_SLOTS; ++slot )
-	{
-		const uint32_t offset = (slot * THREADS + threadIdx.x) * 8u;
-		if ( offset < WIDTH )
-		{
-			float x[8], w[8], out[8];
-			LmLoadBf16x8AsFloat(staged[slot], x);
-			LmLoadWeight8(weight_bf16, offset, w);
-			#pragma unroll
-			for ( uint32_t k = 0u; k < 8u; ++k )
-				out[k] = SparkMathNormGainRounded(x[k] * scale, w[k]);
-			*(uint4 *)(out_row + offset) = LmPackUint4FloatToBf16(out);
-		}
-	}
-	LmDependentRelease();
-}
-
-template<class G, bool FULL>
-__global__ __launch_bounds__(MM_THREADS, 2)
-static void MimoAttnPrepStoreKernel(const uint16_t *__restrict__ gathered, const uint32_t *__restrict__ positions,
-	const uint32_t *__restrict__ store_positions, const uint32_t *__restrict__ sequence_of_row, const float *__restrict__ inv_freq,
-	LmKvShardView kv_view, uint16_t *__restrict__ query_out, uint32_t rows)
-{
-	using S = MimoShape<G>;
-	using Kv = typename std::conditional<FULL, typename S::FullKv, typename S::SlidingKv>::type;
-	constexpr uint32_t KVH = FULL ? G::kFullKvHeads : G::kSlidingKvHeads;
-	constexpr uint32_t FUSED = FULL ? S::kFullFused : S::kSlidingFused;
-	constexpr uint32_t LOCAL_V = FUSED / (G::kTpDegree * 8u);
-	constexpr uint32_t HD_V = G::kHeadDim >> 3u;
-	constexpr uint32_t VD_V = G::kValueDim >> 3u;
-	constexpr uint32_t ROPE_V = G::kRopeDim >> 3u;
-	constexpr uint32_t HALF = G::kRopeDim / 2u;
-	constexpr uint32_t Q_V = S::kQuery >> 3u;
-	constexpr uint32_t K_V = (FULL ? S::kFullKey : S::kSlidingKey) >> 3u;
-	constexpr uint32_t WARPS = MM_THREADS / LM_WARP_LANES;
-	constexpr uint32_t TASKS = G::kHeads + 2u * KVH;
-	static_assert(HD_V <= 32u && VD_V <= 32u && (G::kHeadDim & 7u) == 0u && (G::kValueDim & 7u) == 0u && (G::kRopeDim & 7u) == 0u,
-		"one warp covers a full query, key or value head in 16-byte vectors");
-	__shared__ __align__(16) uint16_t rope_smem[WARPS][G::kRopeDim];
-	__shared__ float s_sin[HALF], s_cos[HALF];
-	const uint32_t warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u;
-	const uint32_t row = blockIdx.y;
-	LmDependentWait();
-	if ( row < rows )
-	{
-		const float pos = (float)positions[row];
-		if ( threadIdx.x < HALF )
-		{
-			const float angle = pos * __ldg(inv_freq + threadIdx.x);
-			s_sin[threadIdx.x] = SparkMathRopeSin(angle, 1.0f);
-			s_cos[threadIdx.x] = SparkMathRopeCos(angle, 1.0f);
-		}
-		__syncthreads();
-		const uint4 *gathered4 = (const uint4 *)gathered;
-		const uint32_t store_pos = store_positions[row];
-		const bool owns = SparkKvShardOwns(kv_view.shard, store_pos) != 0u;
-		uint16_t *slot = 0;
-		bool slot_resolved = false;
-		const uint32_t step = gridDim.x * WARPS;
-		for ( uint32_t task = blockIdx.x * WARPS + warp; task < TASKS; task += step )
-		{
-			if ( task < G::kHeads )
-			{
-				const uint32_t h = task;
-				uint4 v = make_uint4(0u, 0u, 0u, 0u);
-				if ( lane < HD_V )
-				{
-					v = MimoLoadRankMajor8Const<LOCAL_V>(gathered4, rows, row, h * HD_V + lane);
-					if ( lane < ROPE_V )
-						*(uint4 *)(rope_smem[warp] + (lane << 3u)) = v;
-				}
-				__syncwarp();
-				for ( uint32_t pair = lane; pair < HALF; pair += 32u )
-				{
-					const float sv = s_sin[pair], cv = s_cos[pair];
-					const float x0 = LmBf16ToFloat(rope_smem[warp][pair]);
-					const float x1 = LmBf16ToFloat(rope_smem[warp][pair + HALF]);
-					rope_smem[warp][pair] = LmFloatToBf16(SparkMathRopeRoundedTerm(x0, -x1, cv, sv));
-					rope_smem[warp][pair + HALF] = LmFloatToBf16(SparkMathRopeRoundedTerm(x1, x0, cv, sv));
-				}
-				__syncwarp();
-				if ( lane < HD_V )
-				{
-					if ( lane < ROPE_V )
-						v = *(const uint4 *)(rope_smem[warp] + (lane << 3u));
-					((uint4 *)query_out)[((uint64_t)row * G::kHeads + h) * HD_V + lane] = v;
-				}
-			}
-			else if ( owns )
-			{
-				if ( !slot_resolved )
-				{
-					slot = (uint16_t *)LmKvShardSlotRequired<Kv>(kv_view, sequence_of_row[row], store_pos, row, LM_KV_ACCESS_WRITE);
-					slot_resolved = true;
-				}
-				if ( slot != 0 )
-				{
-					if ( task < G::kHeads + KVH )
-					{
-						const uint32_t kh = task - G::kHeads;
-						uint4 v = make_uint4(0u, 0u, 0u, 0u);
-						if ( lane < HD_V )
-						{
-							v = MimoLoadRankMajor8Const<LOCAL_V>(gathered4, rows, row, Q_V + kh * HD_V + lane);
-							if ( lane < ROPE_V )
-								*(uint4 *)(rope_smem[warp] + (lane << 3u)) = v;
-						}
-						__syncwarp();
-						for ( uint32_t pair = lane; pair < HALF; pair += 32u )
-						{
-							const float sv = s_sin[pair], cv = s_cos[pair];
-							const float x0 = LmBf16ToFloat(rope_smem[warp][pair]);
-							const float x1 = LmBf16ToFloat(rope_smem[warp][pair + HALF]);
-							rope_smem[warp][pair] = LmFloatToBf16(SparkMathRopeRoundedTerm(x0, -x1, cv, sv));
-							rope_smem[warp][pair + HALF] = LmFloatToBf16(SparkMathRopeRoundedTerm(x1, x0, cv, sv));
-						}
-						__syncwarp();
-						if ( lane < HD_V )
-						{
-							if ( lane < ROPE_V )
-								v = *(const uint4 *)(rope_smem[warp] + (lane << 3u));
-							((uint4 *)slot)[kh * HD_V + lane] = v;
-						}
-					}
-					else
-					{
-						const uint32_t vh = task - G::kHeads - KVH;
-						if ( lane < VD_V )
-						{
-							const uint4 raw = MimoLoadRankMajor8Const<LOCAL_V>(gathered4, rows, row, Q_V + K_V + vh * VD_V + lane);
-							float vf[8];
-							LmLoadBf16x8AsFloat(raw, vf);
-							#pragma unroll
-							for ( uint32_t k = 0u; k < 8u; ++k )
-								vf[k] *= G::kValueScale;
-							((uint4 *)slot)[K_V + vh * VD_V + lane] = LmPackUint4FloatToBf16(vf);
-						}
-					}
-				}
-			}
-		}
-	}
-	LmDependentRelease();
-}
-
-template<class G, bool FULL>
-__global__ __launch_bounds__(MM_THREADS, 2)
-static void MimoAttnPrepStoreLocalKernel(const uint16_t *__restrict__ gathered, const uint32_t *__restrict__ positions,
-	const uint32_t *__restrict__ store_positions, const uint32_t *__restrict__ sequence_of_row, const float *__restrict__ inv_freq,
-	LmKvShardView kv_view, uint16_t *__restrict__ query_out, uint16_t *__restrict__ kv_cur, uint32_t rows, uint32_t q_first,
-	uint32_t rank_heads, uint32_t kv_first, uint32_t local_kvh)
-{
-	using S = MimoShape<G>;
-	using Kv = typename std::conditional<FULL, typename S::FullKv, typename S::SlidingKv>::type;
-	constexpr uint32_t KVH = FULL ? G::kFullKvHeads : G::kSlidingKvHeads;
-	constexpr uint32_t FUSED = FULL ? S::kFullFused : S::kSlidingFused;
-	constexpr uint32_t LOCAL_V = FUSED / (G::kTpDegree * 8u);
-	constexpr uint32_t HD_V = G::kHeadDim >> 3u;
-	constexpr uint32_t VD_V = G::kValueDim >> 3u;
-	constexpr uint32_t SLOT_V = HD_V + VD_V;
-	constexpr uint32_t ROPE_V = G::kRopeDim >> 3u;
-	constexpr uint32_t HALF = G::kRopeDim / 2u;
-	constexpr uint32_t Q_V = S::kQuery >> 3u;
-	constexpr uint32_t K_V = (FULL ? S::kFullKey : S::kSlidingKey) >> 3u;
-	constexpr uint32_t WARPS = MM_THREADS / LM_WARP_LANES;
-	const uint32_t tasks = rank_heads + 2u * KVH;
-	__shared__ __align__(16) uint16_t rope_smem[WARPS][G::kRopeDim];
-	__shared__ float s_sin[HALF], s_cos[HALF];
-	const uint32_t warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u;
-	const uint32_t row = blockIdx.y;
-	LmDependentWait();
-	if ( row < rows )
-	{
-		const float pos = (float)__ldg(positions + row);
-		if ( threadIdx.x < HALF )
-		{
-			const float angle = pos * __ldg(inv_freq + threadIdx.x);
-			s_sin[threadIdx.x] = SparkMathRopeSin(angle, 1.0f);
-			s_cos[threadIdx.x] = SparkMathRopeCos(angle, 1.0f);
-		}
-		__syncthreads();
-		const uint4 *gathered4 = (const uint4 *)gathered;
-		const uint32_t store_pos = __ldg(store_positions + row);
-		const bool owns = SparkKvShardOwns(kv_view.shard, store_pos) != 0u;
-		uint16_t *slot = 0;
-		bool slot_resolved = false;
-		const uint32_t step = gridDim.x * WARPS;
-		for ( uint32_t task = blockIdx.x * WARPS + warp; task < tasks; task += step )
-		{
-			if ( task < rank_heads )
-			{
-				const uint32_t h = q_first + task;
-				uint4 v = make_uint4(0u, 0u, 0u, 0u);
-				if ( lane < HD_V )
-				{
-					v = MimoLoadRankMajor8Const<LOCAL_V>(gathered4, rows, row, h * HD_V + lane);
-					if ( lane < ROPE_V )
-						*(uint4 *)(rope_smem[warp] + (lane << 3u)) = v;
-				}
-				__syncwarp();
-				for ( uint32_t pair = lane; pair < HALF; pair += 32u )
-				{
-					const float sv = s_sin[pair], cv = s_cos[pair];
-					const float x0 = LmBf16ToFloat(rope_smem[warp][pair]);
-					const float x1 = LmBf16ToFloat(rope_smem[warp][pair + HALF]);
-					rope_smem[warp][pair] = LmFloatToBf16(SparkMathRopeRoundedTerm(x0, -x1, cv, sv));
-					rope_smem[warp][pair + HALF] = LmFloatToBf16(SparkMathRopeRoundedTerm(x1, x0, cv, sv));
-				}
-				__syncwarp();
-				if ( lane < HD_V )
-				{
-					if ( lane < ROPE_V )
-						v = *(const uint4 *)(rope_smem[warp] + (lane << 3u));
-					((uint4 *)query_out)[((uint64_t)row * rank_heads + task) * HD_V + lane] = v;
-				}
-			}
-			else if ( task < rank_heads + KVH )
-			{
-				const uint32_t kh = task - rank_heads;
-				const bool need = kh >= kv_first && kh < kv_first + local_kvh;
-				if ( owns || need )
-				{
-					if ( owns && !slot_resolved )
-					{
-						slot = (uint16_t *)LmKvShardSlotRequired<Kv>(kv_view, __ldg(sequence_of_row + row), store_pos, row, LM_KV_ACCESS_WRITE);
-						slot_resolved = true;
-					}
-					uint4 v = make_uint4(0u, 0u, 0u, 0u);
-					if ( lane < HD_V )
-					{
-						v = MimoLoadRankMajor8Const<LOCAL_V>(gathered4, rows, row, Q_V + kh * HD_V + lane);
-						if ( lane < ROPE_V )
-							*(uint4 *)(rope_smem[warp] + (lane << 3u)) = v;
-					}
-					__syncwarp();
-					for ( uint32_t pair = lane; pair < HALF; pair += 32u )
-					{
-						const float sv = s_sin[pair], cv = s_cos[pair];
-						const float x0 = LmBf16ToFloat(rope_smem[warp][pair]);
-						const float x1 = LmBf16ToFloat(rope_smem[warp][pair + HALF]);
-						rope_smem[warp][pair] = LmFloatToBf16(SparkMathRopeRoundedTerm(x0, -x1, cv, sv));
-						rope_smem[warp][pair + HALF] = LmFloatToBf16(SparkMathRopeRoundedTerm(x1, x0, cv, sv));
-					}
-					__syncwarp();
-					if ( lane < HD_V )
-					{
-						if ( lane < ROPE_V )
-							v = *(const uint4 *)(rope_smem[warp] + (lane << 3u));
-						if ( slot != 0 )
-							((uint4 *)slot)[kh * HD_V + lane] = v;
-						if ( need )
-							((uint4 *)kv_cur)[((uint64_t)(kh - kv_first) * rows + row) * SLOT_V + lane] = v;
-					}
-				}
-			}
-			else
-			{
-				const uint32_t vh = task - rank_heads - KVH;
-				const bool need = vh >= kv_first && vh < kv_first + local_kvh;
-				if ( owns || need )
-				{
-					if ( owns && !slot_resolved )
-					{
-						slot = (uint16_t *)LmKvShardSlotRequired<Kv>(kv_view, __ldg(sequence_of_row + row), store_pos, row, LM_KV_ACCESS_WRITE);
-						slot_resolved = true;
-					}
-					if ( lane < VD_V )
-					{
-						const uint4 raw = MimoLoadRankMajor8Const<LOCAL_V>(gathered4, rows, row, Q_V + K_V + vh * VD_V + lane);
-						float vf[8];
-						LmLoadBf16x8AsFloat(raw, vf);
-						#pragma unroll
-						for ( uint32_t k = 0u; k < 8u; ++k )
-							vf[k] *= G::kValueScale;
-						const uint4 packed = LmPackUint4FloatToBf16(vf);
-						if ( slot != 0 )
-							((uint4 *)slot)[K_V + vh * VD_V + lane] = packed;
-						if ( need )
-							((uint4 *)kv_cur)[((uint64_t)(vh - kv_first) * rows + row) * SLOT_V + HD_V + lane] = packed;
-					}
-				}
-			}
-		}
-	}
-	LmDependentRelease();
-}
-
-template<class Kv, uint32_t KVH, uint32_t HD, uint32_t VD>
-__global__ __launch_bounds__(MM_THREADS, 4)
-static void MimoPriorKvDirectKernel(LmKvShardView kv_view, const uint32_t *__restrict__ sequence_of_row, uint32_t win_begin, uint32_t prior_keys,
-	uint32_t kv_first, uint32_t local_kvh, uint16_t *__restrict__ kv_prior)
-{
-	constexpr uint32_t HD_V = HD >> 3u, VD_V = VD >> 3u, SLOT_V = HD_V + VD_V, K_V = KVH * HD_V;
-	constexpr uint32_t WARPS = MM_THREADS / LM_WARP_LANES;
-	const uint32_t warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u;
-	const uint32_t k_idx = blockIdx.x * WARPS + warp, lh = blockIdx.y;
-	LmDependentWait();
-	if ( k_idx < prior_keys && lh < local_kvh )
-	{
-		const uint32_t seq = __ldg(sequence_of_row);
-		const uint32_t pos = win_begin + k_idx;
-		const uint16_t *slot = (const uint16_t *)LmKvShardSlotRequired<Kv>(kv_view, seq, pos, 0u, LM_KV_ACCESS_READ);
-		if ( slot != 0 )
-		{
-			const uint32_t kh = kv_first + lh;
-			const uint4 *ks = (const uint4 *)slot + kh * HD_V;
-			const uint4 *vs = (const uint4 *)slot + K_V + kh * VD_V;
-			uint4 *kd = (uint4 *)kv_prior + ((uint64_t)lh * prior_keys + k_idx) * SLOT_V;
-			uint4 *vd = kd + HD_V;
-			for ( uint32_t c = lane; c < HD_V; c += 32u )
-				kd[c] = __ldg(ks + c);
-			for ( uint32_t c = lane; c < VD_V; c += 32u )
-				vd[c] = __ldg(vs + c);
-		}
-	}
-	LmDependentRelease();
-}
-
-template<class Kv, uint32_t KVH, uint32_t HD, uint32_t VD>
-__global__ __launch_bounds__(MM_THREADS, 4)
-static void MimoPriorKvPackKernel(LmKvShardView kv_view, const uint32_t *__restrict__ sequence_of_row, uint32_t win_begin, uint32_t old_ctx,
-	uint32_t b0, uint32_t max_peer_keys, uint32_t rank_heads, uint32_t group, uint32_t local_kvh, uint64_t a2a_stride_bytes, uint8_t *__restrict__ send_bytes)
-{
-	constexpr uint32_t HD_V = HD >> 3u, VD_V = VD >> 3u, SLOT_V = HD_V + VD_V, K_V = KVH * HD_V;
-	constexpr uint32_t WARPS = MM_THREADS / LM_WARP_LANES;
-	const uint32_t warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u;
-	const uint32_t idx = blockIdx.x * WARPS + warp, peer = blockIdx.y;
-	const uint32_t degree = kv_view.shard.degree, grain = kv_view.shard.grain, my_rank = kv_view.shard.rank;
-	const uint32_t first_b = b0 + ((my_rank + degree - (b0 % degree)) % degree);
-	const uint32_t pos = (first_b + (idx / grain) * degree) * grain + (idx % grain);
-	LmDependentWait();
-	if ( idx < max_peer_keys && peer < degree && pos >= win_begin && pos < old_ctx )
-	{
-		const uint32_t seq = __ldg(sequence_of_row);
-		const uint16_t *slot = (const uint16_t *)LmKvShardSlotRequired<Kv>(kv_view, seq, pos, 0u, LM_KV_ACCESS_READ);
-		if ( slot != 0 )
-		{
-			const uint32_t peer_kv_first = (peer * rank_heads) / group;
-			uint4 *peer_dst = (uint4 *)(send_bytes + (uint64_t)peer * a2a_stride_bytes);
-			for ( uint32_t lh = 0u; lh < local_kvh; ++lh )
-			{
-				const uint32_t kh = peer_kv_first + lh;
-				const uint4 *ks = (const uint4 *)slot + kh * HD_V;
-				const uint4 *vs = (const uint4 *)slot + K_V + kh * VD_V;
-				uint4 *kd = peer_dst + ((uint64_t)lh * max_peer_keys + idx) * SLOT_V;
-				uint4 *vd = kd + HD_V;
-				for ( uint32_t c = lane; c < HD_V; c += 32u )
-					kd[c] = __ldg(ks + c);
-				for ( uint32_t c = lane; c < VD_V; c += 32u )
-					vd[c] = __ldg(vs + c);
-			}
-		}
-	}
-	LmDependentRelease();
-}
-
-template<uint32_t HD, uint32_t VD>
-__global__ __launch_bounds__(MM_THREADS, 4)
-static void MimoPriorKvUnpackKernel(SparkKvShard shard, const uint8_t *__restrict__ recv_bytes, uint64_t a2a_stride_bytes, uint32_t win_begin,
-	uint32_t old_ctx, uint32_t b0, uint32_t max_peer_keys, uint32_t prior_keys, uint32_t local_kvh, uint16_t *__restrict__ kv_prior)
-{
-	constexpr uint32_t SLOT_V = (HD + VD) >> 3u;
-	constexpr uint32_t WARPS = MM_THREADS / LM_WARP_LANES;
-	const uint32_t warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u;
-	const uint32_t idx = blockIdx.x * WARPS + warp, src_rank = blockIdx.y;
-	const uint32_t degree = shard.degree, grain = shard.grain;
-	const uint32_t first_b = b0 + ((src_rank + degree - (b0 % degree)) % degree);
-	const uint32_t pos = (first_b + (idx / grain) * degree) * grain + (idx % grain);
-	LmDependentWait();
-	if ( idx < max_peer_keys && src_rank < degree && pos >= win_begin && pos < old_ctx )
-	{
-		const uint32_t k_idx = pos - win_begin;
-		const uint4 *src_base = (const uint4 *)(recv_bytes + (uint64_t)src_rank * a2a_stride_bytes);
-		for ( uint32_t lh = 0u; lh < local_kvh; ++lh )
-		{
-			const uint4 *s4 = src_base + ((uint64_t)lh * max_peer_keys + idx) * SLOT_V;
-			uint4 *d4 = (uint4 *)kv_prior + ((uint64_t)lh * prior_keys + k_idx) * SLOT_V;
-			for ( uint32_t c = lane; c < SLOT_V; c += 32u )
-				d4[c] = __ldg(s4 + c);
-		}
-	}
-	LmDependentRelease();
-}
-
-static __device__ __forceinline__ void MimoPrefillCopyL2(uint32_t destination, const void *source, uint32_t bytes)
-{
-	asm volatile("cp.async.cg.shared.global.L2::256B [%0], [%1], 16, %2;\n" :: "r"(destination), "l"(source), "r"(bytes) : "memory");
-}
-
-template<uint32_t HD, uint32_t VD, bool HAS_SINKS>
-__global__ __launch_bounds__(128u, 2)
-static void MimoLocalPrefillAttnKernel(const uint16_t *__restrict__ query_bf16, const uint16_t *__restrict__ kv_prior,
-	const uint16_t *__restrict__ kv_cur, const uint32_t *__restrict__ positions, const float *__restrict__ sinks, uint32_t rows,
-	uint32_t rank_heads, uint32_t q_first, uint32_t group, uint32_t kv_first, uint32_t win_begin, uint32_t prior_keys, uint32_t window,
-	float qk_scale, uint16_t *__restrict__ merged_out)
-{
-	constexpr uint32_t KV_TILE = 64u;
-	constexpr uint32_t Q_WARPS = 4u;
-	constexpr uint32_t THREADS = Q_WARPS * 32u;
-	constexpr uint32_t Q_TILE = Q_WARPS * 16u;
-	constexpr uint32_t K_STEPS = HD / 16u;
-	constexpr uint32_t VALUE_FRAGS = VD / 8u;
-	constexpr uint32_t KEY_FRAGS = KV_TILE / 8u;
-	constexpr uint32_t P_STEPS = KV_TILE / 16u;
-	constexpr uint32_t K_CHUNKS = HD / 8u;
-	constexpr uint32_t V_CHUNKS = VD / 8u;
-	constexpr uint32_t SLOT_ELEMS = HD + VD;
-	constexpr uint32_t K_ROW_BYTES = HD * 2u;
-	constexpr uint32_t V_ROW_BYTES = VD * 2u;
-	constexpr uint32_t K_TILE_BYTES = KV_TILE * K_ROW_BYTES;
-	constexpr uint32_t V_TILE_BYTES = KV_TILE * V_ROW_BYTES;
-	static_assert(HD % 64u == 0u && VD == 128u && Q_TILE * K_ROW_BYTES <= K_TILE_BYTES + V_TILE_BYTES, "valid MiMo local prefill MMA geometry");
-	__shared__ __align__(128) uint8_t mm_prefill_smem[K_TILE_BYTES + V_TILE_BYTES];
-	const uint32_t k_base = (uint32_t)__cvta_generic_to_shared(mm_prefill_smem);
-	const uint32_t v_base = (uint32_t)__cvta_generic_to_shared(mm_prefill_smem + K_TILE_BYTES);
-	const uint32_t local_h = blockIdx.x, q_block = gridDim.y - 1u - blockIdx.y;
-	const uint32_t warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u;
-	const uint32_t matrix = lane >> 3u, within = lane & 7u;
-	const uint32_t row_first = q_block * Q_TILE;
-	const uint32_t row_end = row_first + Q_TILE < rows ? row_first + Q_TILE : rows;
-	const uint32_t lkvh = ((q_first + local_h) / group) - kv_first;
-	const uint32_t total_kv = prior_keys + rows;
-	const float scale_log2 = qk_scale * 1.4426950408889634f;
-	const float sink_log2 = HAS_SINKS ? __ldg(sinks + q_first + local_h) * 1.4426950408889634f : -INFINITY;
-	LmDependentWait();
-	if ( row_first >= rows )
-	{
-		LmDependentRelease();
-		return;
-	}
-	for ( uint32_t idx = threadIdx.x; idx < Q_TILE * K_CHUNKS; idx += THREADS )
-	{
-		const uint32_t r = idx / K_CHUNKS, c = idx % K_CHUNKS;
-		const bool vr = row_first + r < row_end;
-		const uint16_t *src = vr ? query_bf16 + ((uint64_t)(row_first + r) * rank_heads + local_h) * HD + c * 8u : query_bf16;
-		MimoPrefillCopyL2(k_base + r * K_ROW_BYTES + LmPrefillSwizzle(r, c) * 16u, src, vr ? 16u : 0u);
-	}
-	asm volatile("cp.async.commit_group;\n" ::: "memory");
-	asm volatile("cp.async.wait_group 0;\n" ::: "memory");
-	__syncthreads();
-	uint32_t q_frag[K_STEPS][4];
-	{
-		const uint32_t a_row = warp * 16u + (matrix & 1u) * 8u + within;
-		#pragma unroll
-		for ( uint32_t ks = 0u; ks < K_STEPS; ++ks )
-		{
-			const uint32_t a_chunk = 2u * ks + (matrix >> 1u);
-			LmPrefillLoadX4(k_base + a_row * K_ROW_BYTES + LmPrefillSwizzle(a_row, a_chunk) * 16u, q_frag[ks]);
-		}
-	}
-	__syncthreads();
-	const uint32_t min_pos = __ldg(positions + row_first);
-	const uint32_t max_pos = __ldg(positions + row_end - 1u);
-	const uint32_t cta_start = (window != 0u && min_pos + 1u > window) ? (min_pos + 1u - window) : 0u;
-	const uint32_t cta_end = max_pos + 1u;
-	const uint32_t tile_first = cta_start > win_begin ? (cta_start - win_begin) / KV_TILE : 0u;
-	const uint32_t tile_end = cta_end > win_begin ? (cta_end - win_begin + KV_TILE - 1u) / KV_TILE : 0u;
-	const uint32_t row_lo = row_first + warp * 16u + (lane >> 2u);
-	const uint32_t row_hi = row_lo + 8u;
-	const bool valid_row[2] = { row_lo < row_end, row_hi < row_end };
-	const uint32_t rpos[2] = { valid_row[0] ? __ldg(positions + row_lo) : 0u, valid_row[1] ? __ldg(positions + row_hi) : 0u };
-	const uint32_t rstart[2] = {
-		(window != 0u && rpos[0] + 1u > window) ? (rpos[0] + 1u - window) : 0u,
-		(window != 0u && rpos[1] + 1u > window) ? (rpos[1] + 1u - window) : 0u
-	};
-	auto copy_k = [&](uint32_t tile)
-	{
-		for ( uint32_t idx = threadIdx.x; idx < KV_TILE * K_CHUNKS; idx += THREADS )
-		{
-			const uint32_t s = idx / K_CHUNKS, c = idx % K_CHUNKS;
-			const uint32_t k_idx = tile * KV_TILE + s;
-			const bool valid = k_idx < total_kv;
-			const uint16_t *src = valid ?
-				(k_idx < prior_keys ?
-					kv_prior + ((uint64_t)lkvh * prior_keys + k_idx) * SLOT_ELEMS + c * 8u :
-					kv_cur + ((uint64_t)lkvh * rows + (k_idx - prior_keys)) * SLOT_ELEMS + c * 8u) :
-				query_bf16;
-			MimoPrefillCopyL2(k_base + s * K_ROW_BYTES + LmPrefillSwizzle(s, c) * 16u, src, valid ? 16u : 0u);
-		}
-		asm volatile("cp.async.commit_group;\n" ::: "memory");
-	};
-	auto copy_v = [&](uint32_t tile)
-	{
-		for ( uint32_t idx = threadIdx.x; idx < KV_TILE * V_CHUNKS; idx += THREADS )
-		{
-			const uint32_t s = idx / V_CHUNKS, c = idx % V_CHUNKS;
-			const uint32_t k_idx = tile * KV_TILE + s;
-			const bool valid = k_idx < total_kv;
-			const uint16_t *src = valid ?
-				(k_idx < prior_keys ?
-					kv_prior + ((uint64_t)lkvh * prior_keys + k_idx) * SLOT_ELEMS + HD + c * 8u :
-					kv_cur + ((uint64_t)lkvh * rows + (k_idx - prior_keys)) * SLOT_ELEMS + HD + c * 8u) :
-				query_bf16;
-			MimoPrefillCopyL2(v_base + s * V_ROW_BYTES + LmPrefillSwizzle(s, c) * 16u, src, valid ? 16u : 0u);
-		}
-		asm volatile("cp.async.commit_group;\n" ::: "memory");
-	};
-	float output[VALUE_FRAGS][4];
-	#pragma unroll
-	for ( uint32_t f = 0u; f < VALUE_FRAGS; ++f )
-		output[f][0] = output[f][1] = output[f][2] = output[f][3] = 0.0f;
-	float running_max[2] = { -INFINITY, -INFINITY };
-	float running_sum[2] = { 0.0f, 0.0f };
-	if ( tile_first < tile_end )
-		copy_k(tile_first);
-	for ( uint32_t tile = tile_first; tile < tile_end; ++tile )
-	{
-		copy_v(tile);
-		asm volatile("cp.async.wait_group 1;\n" ::: "memory");
-		__syncthreads();
-		float score[KEY_FRAGS][4];
-		#pragma unroll
-		for ( uint32_t f = 0u; f < KEY_FRAGS; ++f )
-			score[f][0] = score[f][1] = score[f][2] = score[f][3] = 0.0f;
-		#pragma unroll
-		for ( uint32_t ks = 0u; ks < K_STEPS; ++ks )
-		{
-			#pragma unroll
-			for ( uint32_t f = 0u; f < KEY_FRAGS; f += 2u )
-			{
-				uint32_t b[4], first[2], second[2];
-				const uint32_t b_row = (f + (matrix >> 1u)) * 8u + within;
-				const uint32_t b_chunk = 2u * ks + (matrix & 1u);
-				LmPrefillLoadX4(k_base + b_row * K_ROW_BYTES + LmPrefillSwizzle(b_row, b_chunk) * 16u, b);
-				first[0] = b[0]; first[1] = b[1];
-				second[0] = b[2]; second[1] = b[3];
-				LmMmaBf16(score[f], q_frag[ks], first);
-				LmMmaBf16(score[f + 1u], q_frag[ks], second);
-			}
-		}
-		asm volatile("cp.async.wait_group 0;\n" ::: "memory");
-		__syncthreads();
-		if ( tile + 1u < tile_end )
-			copy_k(tile + 1u);
-		const uint32_t tile_pos0 = win_begin + tile * KV_TILE;
-		const uint32_t tile_pos1 = tile_pos0 + KV_TILE - 1u;
-		const bool whole = __all_sync(0xffffffffu, valid_row[0] && valid_row[1] &&
-			tile_pos0 >= rstart[0] && tile_pos1 <= rpos[0] && tile_pos0 >= rstart[1] && tile_pos1 <= rpos[1]);
-		float peak[2] = { -INFINITY, -INFINITY };
-		if ( whole )
-		{
-			#pragma unroll
-			for ( uint32_t f = 0u; f < KEY_FRAGS; ++f )
-				#pragma unroll
-				for ( uint32_t e = 0u; e < 4u; ++e )
-					peak[e >> 1u] = fmaxf(peak[e >> 1u], score[f][e]);
-		}
-		else
-		{
-			#pragma unroll
-			for ( uint32_t f = 0u; f < KEY_FRAGS; ++f )
-				#pragma unroll
-				for ( uint32_t e = 0u; e < 4u; ++e )
-				{
-					const uint32_t key_pos = tile_pos0 + f * 8u + 2u * (lane & 3u) + (e & 1u);
-					const uint32_t side = e >> 1u;
-					const bool vis = valid_row[side] && key_pos >= rstart[side] && key_pos <= rpos[side];
-					score[f][e] = vis ? score[f][e] : -INFINITY;
-					peak[side] = fmaxf(peak[side], score[f][e]);
-				}
-		}
-		float rescale[2], shift[2];
-		#pragma unroll
-		for ( uint32_t side = 0u; side < 2u; ++side )
-		{
-			peak[side] = fmaxf(peak[side], __shfl_xor_sync(0xffffffffu, peak[side], 1u));
-			peak[side] = fmaxf(peak[side], __shfl_xor_sync(0xffffffffu, peak[side], 2u));
-			const float next_max = fmaxf(running_max[side], peak[side]);
-			rescale[side] = running_max[side] == -INFINITY ? 0.0f : SparkMathExp2Fast((running_max[side] - next_max) * scale_log2);
-			running_max[side] = next_max;
-			shift[side] = next_max == -INFINITY ? 0.0f : next_max * scale_log2;
-			running_sum[side] *= rescale[side];
-		}
-		if ( rescale[0] != 1.0f || rescale[1] != 1.0f )
-		{
-			#pragma unroll
-			for ( uint32_t f = 0u; f < VALUE_FRAGS; ++f )
-			{
-				output[f][0] *= rescale[0];
-				output[f][1] *= rescale[0];
-				output[f][2] *= rescale[1];
-				output[f][3] *= rescale[1];
-			}
-		}
-		#pragma unroll
-		for ( uint32_t f = 0u; f < KEY_FRAGS; ++f )
-			#pragma unroll
-			for ( uint32_t e = 0u; e < 4u; ++e )
-			{
-				const uint32_t side = e >> 1u;
-				const float wt = (running_max[side] == -INFINITY || score[f][e] == -INFINITY) ? 0.0f :
-					SparkMathExp2Fast(fmaf(score[f][e], scale_log2, -shift[side]));
-				running_sum[side] += wt;
-				score[f][e] = wt;
-			}
-		#pragma unroll
-		for ( uint32_t step = 0u; step < P_STEPS; ++step )
-		{
-			uint32_t weights[4];
-			#pragma unroll
-			for ( uint32_t i = 0u; i < 4u; ++i )
-			{
-				const float *pair = &score[2u * step + (i >> 1u)][2u * (i & 1u)];
-				weights[i] = LmPackBf16Pair(pair[0], pair[1]);
-			}
-			#pragma unroll
-			for ( uint32_t f = 0u; f < VALUE_FRAGS; f += 2u )
-			{
-				uint32_t b[4], first[2], second[2];
-				const uint32_t b_row = step * 16u + (matrix & 1u) * 8u + within;
-				const uint32_t b_chunk = f + (matrix >> 1u);
-				LmPrefillLoadX4Trans(v_base + b_row * V_ROW_BYTES + LmPrefillSwizzle(b_row, b_chunk) * 16u, b);
-				first[0] = b[0]; first[1] = b[1];
-				second[0] = b[2]; second[1] = b[3];
-				LmMmaBf16(output[f], weights, first);
-				LmMmaBf16(output[f + 1u], weights, second);
-			}
-		}
-		if ( tile + 1u < tile_end )
-			__syncthreads();
-	}
-	float inv_scale[2];
-	#pragma unroll
-	for ( uint32_t side = 0u; side < 2u; ++side )
-	{
-		running_sum[side] += __shfl_xor_sync(0xffffffffu, running_sum[side], 1u);
-		running_sum[side] += __shfl_xor_sync(0xffffffffu, running_sum[side], 2u);
-		if constexpr ( HAS_SINKS )
-		{
-			const float m_log2 = running_max[side] == -INFINITY ? -INFINITY : running_max[side] * scale_log2;
-			const float f_max = fmaxf(m_log2, sink_log2);
-			const float r_sc = running_max[side] == -INFINITY ? 0.0f : SparkMathExp2Fast(m_log2 - f_max);
-			const float denom = running_sum[side] * r_sc + SparkMathExp2Fast(sink_log2 - f_max);
-			inv_scale[side] = valid_row[side] && denom > 0.0f ? (r_sc / denom) : 0.0f;
-		}
-		else
-			inv_scale[side] = valid_row[side] && running_sum[side] > 0.0f ? (1.0f / running_sum[side]) : 0.0f;
-	}
-	#pragma unroll
-	for ( uint32_t f = 0u; f < VALUE_FRAGS; ++f )
-	{
-		const uint32_t col = f * 8u + (lane & 3u) * 2u;
-		if ( valid_row[0] )
-			__stcs((uint32_t *)(merged_out + ((uint64_t)row_lo * rank_heads + local_h) * VD + col),
-				LmPackBf16Pair(output[f][0] * inv_scale[0], output[f][1] * inv_scale[0]));
-		if ( valid_row[1] )
-			__stcs((uint32_t *)(merged_out + ((uint64_t)row_hi * rank_heads + local_h) * VD + col),
-				LmPackBf16Pair(output[f][2] * inv_scale[1], output[f][3] * inv_scale[1]));
-	}
-	LmDependentRelease();
-}
-
-template<class Kv, uint32_t KVH, uint32_t HD, uint32_t VD, uint32_t HEADS, uint32_t TP_DEGREE, bool TREE>
-__global__ __launch_bounds__((HEADS / KVH) * 32u, 2)
-static void MimoGqaDecodeKernel(LmKvShardView cache, const uint16_t *__restrict__ query_bf16, const uint32_t *__restrict__ sequence_of_row,
-	const uint32_t *__restrict__ context_length, const uint32_t *__restrict__ row_position, float qk_scale, float *__restrict__ send,
-	uint64_t destination_stride, uint32_t rows, uint32_t window, const uint32_t *__restrict__ fork_positions,
-	const uint32_t *__restrict__ slot_offsets)
-{
-	constexpr uint32_t GRP = HEADS / KVH;
-	constexpr uint32_t KEYS = HD / 32u;
-	constexpr uint32_t VALS = VD / 32u;
-	constexpr uint32_t RANK_HEADS = HEADS / TP_DEGREE;
-	constexpr uint32_t WIDTH = RANK_HEADS * VD;
-	constexpr uint32_t RECORD = WIDTH + 2u * (RANK_HEADS + 1u);
-	static_assert(HD == 192u && VD == 128u && (HEADS % KVH) == 0u && (HEADS % TP_DEGREE) == 0u,
-		"supported MiMo GQA decode geometry");
-	const uint32_t row = blockIdx.x, kv_head = blockIdx.y;
-	const uint32_t warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u;
-	const uint32_t head = kv_head * GRP + warp;
-	LmDependentWait();
-	if ( row >= rows || warp >= GRP )
-	{
-		LmDependentRelease();
-		return;
-	}
-	const uint32_t sequence = __ldg(sequence_of_row + row);
-	if ( !LmKvCheckSequence(cache.pages, row, sequence) )
-	{
-		LmDependentRelease();
-		return;
-	}
-	uint32_t limit = __ldg(context_length + sequence);
-	if ( row_position != 0 )
-	{
-		const uint32_t rp = __ldg(row_position + row);
-		if ( rp != LM_KV_POSITION_UNUSED && rp + 1u < limit )
-			limit = rp + 1u;
-	}
-	float query[KEYS], acc[VALS];
-	{
-		const uint32_t *qs = (const uint32_t *)(query_bf16 + ((uint64_t)row * HEADS + head) * HD + lane * KEYS);
-		#pragma unroll
-		for ( uint32_t i = 0u; i < 3u; ++i )
-		{
-			const uint32_t w = __ldg(qs + i);
-			query[2u * i] = __uint_as_float(w << 16u);
-			query[2u * i + 1u] = __uint_as_float(w & 0xffff0000u);
-		}
-	}
-	#pragma unroll
-	for ( uint32_t i = 0u; i < VALS; ++i )
-		acc[i] = 0.0f;
-	const float log2e = 1.4426950408889634f;
-	float running_max = -INFINITY, running_sum = 0.0f;
-	const uint32_t start = (window != 0u && limit > window) ? (limit - window) : 0u;
-	const uint32_t fork = TREE && fork_positions != 0 && __ldg(fork_positions + row) < limit ? __ldg(fork_positions + row) : limit;
-	const uint32_t offset = TREE && slot_offsets != 0 ? __ldg(slot_offsets + row) : 0u;
-	const uint32_t phases = (TREE && fork < limit) ? 2u : 1u;
-	for ( uint32_t phase = 0u; phase < phases; ++phase )
-	{
-		const uint32_t begin_key = phase == 0u ? (start < fork ? start : fork) : (start > fork ? start : fork) + offset;
-		const uint32_t end_key = phase == 0u ? fork : limit + offset;
-		const uint32_t l_begin = SparkKvShardLocalKeys(cache.shard, begin_key);
-		const uint32_t l_end = SparkKvShardLocalKeys(cache.shard, end_key);
-		for ( uint32_t local = l_begin; local < l_end; ++local )
-		{
-			const uint32_t position = SparkKvShardLocalPosition(cache.shard, local);
-			const uint8_t *slot = LmKvShardSlotRequired<Kv>(cache, sequence, position, row, LM_KV_ACCESS_READ);
-			if ( slot == 0 )
-			{
-				LmDependentRelease();
-				return;
-			}
-			const uint32_t *ks = (const uint32_t *)((const uint16_t *)slot + kv_head * HD + lane * KEYS);
-			const uint2 vw = __ldg((const uint2 *)((const uint16_t *)slot + KVH * HD + kv_head * VD) + lane);
-			const uint32_t k0 = __ldg(ks + 0u), k1 = __ldg(ks + 1u), k2 = __ldg(ks + 2u);
-			float score = query[0] * __uint_as_float(k0 << 16u);
-			score = fmaf(query[1], __uint_as_float(k0 & 0xffff0000u), score);
-			score = fmaf(query[2], __uint_as_float(k1 << 16u), score);
-			score = fmaf(query[3], __uint_as_float(k1 & 0xffff0000u), score);
-			score = fmaf(query[4], __uint_as_float(k2 << 16u), score);
-			score = fmaf(query[5], __uint_as_float(k2 & 0xffff0000u), score);
-			#pragma unroll
-			for ( uint32_t off = 16u; off > 0u; off >>= 1u )
-				score += __shfl_xor_sync(0xffffffffu, score, off);
-			const float scaled = score * qk_scale;
-			const float prev = running_max;
-			running_max = fmaxf(prev, scaled);
-			const float rescale = prev == -INFINITY ? 0.0f : SparkMathExp2Fast((prev - running_max) * log2e);
-			const float wt = SparkMathExp2Fast((scaled - running_max) * log2e);
-			running_sum = fmaf(running_sum, rescale, wt);
-			const float vwt = SparkMathAttentionValueWeight(wt);
-			acc[0] = fmaf(acc[0], rescale, vwt * __uint_as_float(vw.x << 16u));
-			acc[1] = fmaf(acc[1], rescale, vwt * __uint_as_float(vw.x & 0xffff0000u));
-			acc[2] = fmaf(acc[2], rescale, vwt * __uint_as_float(vw.y << 16u));
-			acc[3] = fmaf(acc[3], rescale, vwt * __uint_as_float(vw.y & 0xffff0000u));
-		}
-	}
-	const uint32_t destination = head / RANK_HEADS;
-	const uint32_t slot_index = head - destination * RANK_HEADS;
-	float *base = send + (uint64_t)destination * destination_stride + (uint64_t)row * RECORD;
-	if ( lane == 0u )
-	{
-		base[WIDTH + 2u * slot_index] = running_max;
-		base[WIDTH + 2u * slot_index + 1u] = running_sum;
-	}
-	float2 *dst2 = (float2 *)(base + slot_index * VD + lane * 4u);
-	dst2[0] = make_float2(acc[0], acc[1]);
-	dst2[1] = make_float2(acc[2], acc[3]);
-	LmDependentRelease();
-}
-
-template<class G>
-__global__ __launch_bounds__((G::kHeads / G::kTpDegree) * 32u, 4)
-static void MimoGqaShardMergeKernel(const float *__restrict__ received, uint64_t source_stride, uint32_t rank, uint16_t *__restrict__ output_bf16,
-	const float *__restrict__ sinks)
-{
-	constexpr uint32_t SOURCES = G::kTpDegree;
-	constexpr uint32_t RANK_HEADS = G::kHeads / SOURCES;
-	constexpr uint32_t VD = G::kValueDim;
-	constexpr uint32_t WIDTH = RANK_HEADS * VD;
-	constexpr uint32_t RECORD = WIDTH + 2u * (RANK_HEADS + 1u);
-	static_assert(VD == 128u, "one warp covers one 128-wide head with 4 floats per lane");
-	__shared__ float scales[RANK_HEADS][SOURCES];
-	__shared__ float denom_shared[RANK_HEADS];
-	const uint32_t row = blockIdx.x, warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u;
-	const uint32_t origin = rank * RANK_HEADS;
-	const float *row_base = received + (uint64_t)row * RECORD;
-	uint16_t *out_row = output_bf16 + (uint64_t)row * WIDTH;
-	LmDependentWait();
-	{
-		const float sink = sinks != 0 ? __ldg(sinks + origin + warp) : -INFINITY;
-		float gm = -INFINITY;
-		float den = LmWarpMergeScales(row_base + WIDTH + 2u * warp, source_stride, SOURCES, scales[warp], &gm, sink);
-		if ( lane == 0u )
-		{
-			if ( sinks != 0 )
-				den += __expf(sink - gm);
-			denom_shared[warp] = fmaxf(den, 1.0e-20f);
-		}
-	}
-	__syncthreads();
-	{
-		const uint32_t v2 = (warp * 64u) + lane * 2u;
-		const float d = denom_shared[warp];
-		float m0 = 0.0f, m1 = 0.0f, m2 = 0.0f, m3 = 0.0f;
-		#pragma unroll 4
-		for ( uint32_t s = 0u; s < SOURCES; ++s )
-		{
-			const float w = scales[warp][s];
-			const float2 *src2 = (const float2 *)(row_base + (uint64_t)s * source_stride);
-			const float2 x0 = __ldg(src2 + v2);
-			const float2 x1 = __ldg(src2 + v2 + 1u);
-			m0 = fmaf(x0.x, w, m0);
-			m1 = fmaf(x0.y, w, m1);
-			m2 = fmaf(x1.x, w, m2);
-			m3 = fmaf(x1.y, w, m3);
-		}
-		((uint2 *)out_row)[threadIdx.x] = make_uint2(LmPackBf16Pair(m0 / d, m1 / d), LmPackBf16Pair(m2 / d, m3 / d));
-	}
-	LmDependentRelease();
-}
-
-template<uint32_t THREADS>
-__global__ __launch_bounds__(THREADS, 2)
-static void MimoDenseSiluMulKernel(const uint16_t *__restrict__ gate_up, uint16_t *__restrict__ output, uint32_t width)
-{
-	const uint64_t base = (uint64_t)blockIdx.y * 2u * width;
-	LmDependentWait();
-	LmBinaryBf16GridBody<THREADS>(gate_up + base, gate_up + base + width, output + (uint64_t)blockIdx.y * width, width, LmStridedGateUpOp<true>{});
-	LmDependentRelease();
-}
-
-template<uint32_t EXPERTS, uint32_t TOPK>
-static __device__ __forceinline__ void MimoSigmoidTopkWarp(const float *__restrict__ logits, const float *__restrict__ bias, uint32_t row,
-	uint32_t expert_first, uint32_t local_experts, uint32_t *__restrict__ fault, uint32_t *__restrict__ out_exp, float *__restrict__ out_wt,
-	uint32_t lane)
-{
-	constexpr uint32_t PER_LANE = (EXPERTS + 31u) / 32u;
-	float sc[PER_LANE];
-	unsigned long long key[PER_LANE];
-	const uint64_t row_base = (uint64_t)row * EXPERTS;
-	#pragma unroll
-	for ( uint32_t j = 0u; j < PER_LANE; ++j )
-	{
-		const uint32_t e = lane + j * 32u;
-		if ( e < EXPERTS )
-		{
-			const float s = SparkMathSigmoid(logits[row_base + e]);
-			const float sel = s + (bias != 0 ? bias[e] : 0.0f);
-			sc[j] = s;
-			key[j] = ((unsigned long long)LmTopkRouteKey(sel + 0.0f) << 32u) | (0xffffffffu - e);
-		}
-		else
-		{
-			sc[j] = 0.0f;
-			key[j] = 0ull;
-		}
-	}
-	float total = 0.0f;
-	#pragma unroll
-	for ( uint32_t pick = 0u; pick < TOPK; ++pick )
-	{
-		unsigned long long best = 0ull;
-		#pragma unroll
-		for ( uint32_t j = 0u; j < PER_LANE; ++j )
-			best = key[j] > best ? key[j] : best;
-		#pragma unroll
-		for ( uint32_t offset = 16u; offset > 0u; offset >>= 1u )
-		{
-			const unsigned long long other = __shfl_xor_sync(0xffffffffu, best, offset);
-			best = other > best ? other : best;
-		}
-		const uint32_t e = 0xffffffffu - (uint32_t)best;
-		const uint32_t owner_lane = e & 31u;
-		float picked_s = 0.0f;
-		#pragma unroll
-		for ( uint32_t j = 0u; j < PER_LANE; ++j )
-			if ( lane + j * 32u == e )
-			{
-				picked_s = sc[j];
-				key[j] = 0ull;
-			}
-		picked_s = __shfl_sync(0xffffffffu, picked_s, (int)owner_lane);
-		total += picked_s;
-		if ( lane == 0u )
-		{
-			out_exp[pick] = e;
-			out_wt[pick] = picked_s;
-			LmTopkRouteFault(fault, (uint32_t)(best >> 32u));
-		}
-	}
-	if ( lane == 0u )
-	{
-		const float denom = total + 1e-20f;
-		#pragma unroll
-		for ( uint32_t pick = 0u; pick < TOPK; ++pick )
-		{
-			const uint32_t ge = out_exp[pick];
-			if ( ge >= expert_first && ge < expert_first + local_experts )
-			{
-				out_exp[pick] = ge - expert_first;
-				out_wt[pick] = out_wt[pick] / denom;
-			}
-			else
-			{
-				out_exp[pick] = local_experts;
-				out_wt[pick] = 0.0f;
-			}
-		}
-	}
-}
-
-template<class G>
-__global__ __launch_bounds__(MM_THREADS, 1)
-static void MimoSigmoidRouteSmallKernel(const float *__restrict__ logits, const float *__restrict__ bias, uint32_t rows, uint32_t expert_first,
-	uint32_t *__restrict__ fault, uint32_t *__restrict__ route_expert, float *__restrict__ route_weight, uint32_t *__restrict__ packed_expert,
-	uint32_t *__restrict__ group_row_offset, uint32_t *__restrict__ route_packed_row, uint32_t *__restrict__ route_source_token, uint32_t tile_m,
-	uint32_t n_up, uint32_t *__restrict__ tile_prefix_up, uint32_t n_down, uint32_t *__restrict__ tile_prefix_down)
-{
-	__shared__ uint32_t s_exp[32];
-	__shared__ float s_wt[32];
-	const uint32_t warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u, routes = rows * G::kTopK;
-	LmDependentWait();
-	if ( warp < rows )
-		MimoSigmoidTopkWarp<G::kExperts, G::kTopK>(logits, bias, warp, expert_first, G::kLocalExperts, fault, s_exp + warp * G::kTopK,
-			s_wt + warp * G::kTopK, lane);
-	__syncthreads();
-	if ( threadIdx.x < routes )
-	{
-		route_expert[threadIdx.x] = s_exp[threadIdx.x];
-		route_weight[threadIdx.x] = s_wt[threadIdx.x];
-	}
-	LmRouteBuildSmallBody<MM_THREADS, G::kLocalExperts + 1u>(s_exp, routes, G::kTopK, group_row_offset, route_packed_row, route_source_token,
-		tile_m, n_up, tile_prefix_up, n_down, tile_prefix_down);
-	__syncthreads();
-	if ( threadIdx.x < routes )
-		packed_expert[route_packed_row[threadIdx.x]] = s_exp[threadIdx.x];
-	LmDependentRelease();
-}
-
-template<class G>
-__global__ __launch_bounds__(MM_THREADS, 2)
-static void MimoSigmoidTopkLocalKernel(const float *__restrict__ logits, const float *__restrict__ bias, uint32_t rows, uint32_t expert_first,
-	uint32_t *__restrict__ fault, uint32_t *__restrict__ route_expert, float *__restrict__ route_weight)
-{
-	constexpr uint32_t WARPS = MM_THREADS / LM_WARP_LANES;
-	const uint32_t warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u;
-	const uint32_t row = blockIdx.x * WARPS + warp;
-	LmDependentWait();
-	if ( row < rows )
-		MimoSigmoidTopkWarp<G::kExperts, G::kTopK>(logits, bias, row, expert_first, G::kLocalExperts, fault,
-			route_expert + (uint64_t)row * G::kTopK, route_weight + (uint64_t)row * G::kTopK, lane);
-	LmDependentRelease();
-}
-
-template<uint32_t THREADS, uint32_t EXPERTS>
-__global__ __launch_bounds__(THREADS, 1)
-static void MimoRouteBuildPackedKernel(const uint32_t *__restrict__ route_expert, uint32_t routes, uint32_t top_k,
-	uint32_t *__restrict__ group_row_offset, uint32_t *__restrict__ route_packed_row, uint32_t *__restrict__ route_source_token,
-	uint32_t *__restrict__ packed_expert, uint32_t tile_m, uint32_t neuron_tiles_up, uint32_t *__restrict__ tile_prefix_up,
-	uint32_t neuron_tiles_down, uint32_t *__restrict__ tile_prefix_down)
-{
-	LmDependentWait();
-	LmRouteBuildBlock<THREADS, EXPERTS>(route_expert, routes, top_k, group_row_offset, route_packed_row, route_source_token, tile_m,
-		neuron_tiles_up, tile_prefix_up, neuron_tiles_down, tile_prefix_down);
-	__syncthreads();
-	for ( uint32_t route = threadIdx.x; route < routes; route += THREADS )
-		packed_expert[route_packed_row[route]] = route_expert[route];
-	LmDependentRelease();
-}
-
-__global__ __launch_bounds__(MM_THREADS, 2)
-static void MimoMoeSiluPackedKernel(const uint16_t *__restrict__ gate, const uint16_t *__restrict__ up,
-	const uint32_t *__restrict__ group_row_offset, uint32_t local_experts, uint16_t *__restrict__ output, uint32_t width)
-{
-	const uint32_t pr = blockIdx.y;
-	LmDependentWait();
-	if ( pr < group_row_offset[local_experts] )
-	{
-		const uint64_t row_base = (uint64_t)pr * width;
-		LmBinaryBf16GridBody<MM_THREADS>(gate + row_base, up + row_base, output + row_base, width, LmStridedGateUpOp<true>{});
-	}
-	LmDependentRelease();
-}
-
-template<uint32_t RG>
-static __device__ __forceinline__ void MimoMxfp4AccumRows(uint4 weight, float scale, const uint16_t *const *act_ptr, uint32_t c_off,
-	uint32_t cnt, float *acc)
-{
-	float lo_dot[RG];
-	{
-		const LmSkinnyE2m1HalfDecoded low = LmSkinnyDecodeE2m1Half(weight.x, weight.y);
-		#pragma unroll
-		for ( uint32_t r = 0u; r < RG; ++r )
-		{
-			if ( r < cnt )
-			{
-				const uint4 *a4 = (const uint4 *)(act_ptr[r] + c_off);
-				lo_dot[r] = LmSkinnyAccumE2m1Half(low, __ldg(a4), __ldg(a4 + 1u));
-			}
-			else
-				lo_dot[r] = 0.0f;
-		}
-	}
-	{
-		const LmSkinnyE2m1HalfDecoded high = LmSkinnyDecodeE2m1Half(weight.z, weight.w);
-		#pragma unroll
-		for ( uint32_t r = 0u; r < RG; ++r )
-		{
-			if ( r < cnt )
-			{
-				const uint4 *a4 = (const uint4 *)(act_ptr[r] + c_off);
-				const float d = lo_dot[r] + LmSkinnyAccumE2m1Half(high, __ldg(a4 + 2u), __ldg(a4 + 3u));
-				acc[r] = fmaf(scale, d, acc[r]);
-			}
-		}
-	}
-}
-
-template<class G>
-__global__ __launch_bounds__(128u, 4)
-static void MimoMoeFastW1W3SiluKernel(const uint8_t *__restrict__ w1, const uint8_t *__restrict__ s1, const uint8_t *__restrict__ w3,
-	const uint8_t *__restrict__ s3, const uint16_t *__restrict__ activation, const uint32_t *__restrict__ route_source_token,
-	const uint32_t *__restrict__ group_row_offset, uint16_t *__restrict__ output, uint32_t rows)
-{
-	constexpr uint32_t THREADS = 128u;
-	constexpr uint32_t CHUNKS = G::kHidden / 32u;
-	constexpr uint32_t LANES = CHUNKS >= 32u ? 32u : (CHUNKS >= 16u ? 16u : 8u);
-	constexpr uint32_t GROUPS = THREADS / LANES;
-	constexpr uint32_t N = G::kMoeInter;
-	constexpr uint32_t COLS = GROUPS * 2u;
-	constexpr uint32_t N_BLOCKS = (N + COLS - 1u) / COLS;
-	constexpr uint32_t RG = 4u;
-	__shared__ uint32_t s_prefix[G::kLocalExperts + 1u];
-	LmDependentWait();
-	if ( threadIdx.x == 0u )
-	{
-		uint32_t sum = 0u;
-		s_prefix[0] = 0u;
-		for ( uint32_t e = 0u; e < G::kLocalExperts; ++e )
-		{
-			const uint32_t cnt = __ldg(group_row_offset + e + 1u) - __ldg(group_row_offset + e);
-			sum += (cnt + RG - 1u) / RG;
-			s_prefix[e + 1u] = sum;
-		}
-	}
-	__syncthreads();
-	const uint32_t total_tiles = s_prefix[G::kLocalExperts] * N_BLOCKS;
-	const uint32_t group = threadIdx.x / LANES, sub = threadIdx.x & (LANES - 1u);
-	for ( uint32_t tile = blockIdx.x; tile < total_tiles; tile += gridDim.x )
-	{
-		const uint32_t chunk_id = tile / N_BLOCKS;
-		const uint32_t nb = tile - chunk_id * N_BLOCKS;
-		const uint32_t col0 = (nb * GROUPS + group) * 2u;
-		if ( col0 < N )
-		{
-			uint32_t lo = 0u, hi = G::kLocalExperts;
-			while ( lo + 1u < hi )
-			{
-				const uint32_t mid = (lo + hi) >> 1u;
-				if ( s_prefix[mid] <= chunk_id )
-					lo = mid;
-				else
-					hi = mid;
-			}
-			const uint32_t exp = lo;
-			const uint32_t exp_first = __ldg(group_row_offset + exp);
-			const uint32_t exp_end = __ldg(group_row_offset + exp + 1u);
-			const uint32_t r0 = exp_first + (chunk_id - s_prefix[exp]) * RG;
-			const uint32_t cnt = exp_end - r0 < RG ? exp_end - r0 : RG;
-			const uint16_t *act_ptr[RG];
-			#pragma unroll
-			for ( uint32_t r = 0u; r < RG; ++r )
-			{
-				const uint32_t src_row = (r < cnt && rows > 1u) ? __ldg(route_source_token + r0 + r) : 0u;
-				act_ptr[r] = activation + (uint64_t)src_row * G::kHidden;
-			}
-			const bool has1 = col0 + 1u < N;
-			const uint64_t row_base = (uint64_t)exp * N + col0;
-			const uint4 *w1_0 = (const uint4 *)w1 + row_base * CHUNKS;
-			const uint4 *w3_0 = (const uint4 *)w3 + row_base * CHUNKS;
-			const uint4 *w1_1 = has1 ? w1_0 + CHUNKS : w1_0;
-			const uint4 *w3_1 = has1 ? w3_0 + CHUNKS : w3_0;
-			const uint8_t *sc1_0 = s1 + row_base * CHUNKS;
-			const uint8_t *sc3_0 = s3 + row_base * CHUNKS;
-			const uint8_t *sc1_1 = has1 ? sc1_0 + CHUNKS : sc1_0;
-			const uint8_t *sc3_1 = has1 ? sc3_0 + CHUNKS : sc3_0;
-			if ( cnt == 1u )
-			{
-				const uint16_t *act0 = act_ptr[0];
-				float lg0 = 0.0f, lu0 = 0.0f, lg1 = 0.0f, lu1 = 0.0f;
-				for ( uint32_t c = sub; c < CHUNKS; c += LANES )
-				{
-					const LmSkinnyQuad act = LmSkinnyFormat<LmMxfp4>::Load(act0 + c * 32u);
-					const uint4 vw1_0 = __ldcs(w1_0 + c);
-					const uint4 vw3_0 = __ldcs(w3_0 + c);
-					const uint4 vw1_1 = __ldcs(w1_1 + c);
-					const uint4 vw3_1 = __ldcs(w3_1 + c);
-					lg0 = fmaf(LmUe8m0ToFloat(__ldg(sc1_0 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw1_0, act), lg0);
-					lu0 = fmaf(LmUe8m0ToFloat(__ldg(sc3_0 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw3_0, act), lu0);
-					lg1 = fmaf(LmUe8m0ToFloat(__ldg(sc1_1 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw1_1, act), lg1);
-					lu1 = fmaf(LmUe8m0ToFloat(__ldg(sc3_1 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw3_1, act), lu1);
-				}
-				#pragma unroll
-				for ( uint32_t offset = LANES >> 1u; offset > 0u; offset >>= 1u )
-				{
-					lg0 += __shfl_down_sync(0xffffffffu, lg0, offset);
-					lu0 += __shfl_down_sync(0xffffffffu, lu0, offset);
-					lg1 += __shfl_down_sync(0xffffffffu, lg1, offset);
-					lu1 += __shfl_down_sync(0xffffffffu, lu1, offset);
-				}
-				if ( sub == 0u )
-				{
-					const float v0 = SparkMathRoundBf16(SparkMathSilu(SparkMathRoundBf16(lg0))) * SparkMathRoundBf16(lu0);
-					if ( has1 )
-					{
-						const float v1 = SparkMathRoundBf16(SparkMathSilu(SparkMathRoundBf16(lg1))) * SparkMathRoundBf16(lu1);
-						*(uint32_t *)(output + (uint64_t)r0 * N + col0) = LmPackBf16Pair(v0, v1);
-					}
-					else
-						output[(uint64_t)r0 * N + col0] = LmFloatToBf16(v0);
-				}
-			}
-			else if ( cnt == 2u )
-			{
-				const uint16_t *a0 = act_ptr[0], *a1 = act_ptr[1];
-				float g00 = 0.0f, g01 = 0.0f, u00 = 0.0f, u01 = 0.0f, g10 = 0.0f, g11 = 0.0f, u10 = 0.0f, u11 = 0.0f;
-				for ( uint32_t c = sub; c < CHUNKS; c += LANES )
-				{
-					const LmSkinnyQuad q0 = LmSkinnyFormat<LmMxfp4>::Load(a0 + c * 32u);
-					const LmSkinnyQuad q1 = LmSkinnyFormat<LmMxfp4>::Load(a1 + c * 32u);
-					auto accum2 = [&](uint4 vw, float sc, float &r0a, float &r1a)
-					{
-						const LmSkinnyE2m1HalfDecoded lo = LmSkinnyDecodeE2m1Half(vw.x, vw.y);
-						const float l0 = LmSkinnyAccumE2m1Half(lo, q0.part[0], q0.part[1]);
-						const float l1 = LmSkinnyAccumE2m1Half(lo, q1.part[0], q1.part[1]);
-						const LmSkinnyE2m1HalfDecoded hi = LmSkinnyDecodeE2m1Half(vw.z, vw.w);
-						r0a = fmaf(sc, l0 + LmSkinnyAccumE2m1Half(hi, q0.part[2], q0.part[3]), r0a);
-						r1a = fmaf(sc, l1 + LmSkinnyAccumE2m1Half(hi, q1.part[2], q1.part[3]), r1a);
-					};
-					accum2(__ldcs(w1_0 + c), LmUe8m0ToFloat(__ldg(sc1_0 + c)), g00, g01);
-					accum2(__ldcs(w3_0 + c), LmUe8m0ToFloat(__ldg(sc3_0 + c)), u00, u01);
-					accum2(__ldcs(w1_1 + c), LmUe8m0ToFloat(__ldg(sc1_1 + c)), g10, g11);
-					accum2(__ldcs(w3_1 + c), LmUe8m0ToFloat(__ldg(sc3_1 + c)), u10, u11);
-				}
-				#pragma unroll
-				for ( uint32_t offset = LANES >> 1u; offset > 0u; offset >>= 1u )
-				{
-					g00 += __shfl_down_sync(0xffffffffu, g00, offset);
-					g01 += __shfl_down_sync(0xffffffffu, g01, offset);
-					u00 += __shfl_down_sync(0xffffffffu, u00, offset);
-					u01 += __shfl_down_sync(0xffffffffu, u01, offset);
-					g10 += __shfl_down_sync(0xffffffffu, g10, offset);
-					g11 += __shfl_down_sync(0xffffffffu, g11, offset);
-					u10 += __shfl_down_sync(0xffffffffu, u10, offset);
-					u11 += __shfl_down_sync(0xffffffffu, u11, offset);
-				}
-				if ( sub == 0u )
-				{
-					const float v00 = SparkMathRoundBf16(SparkMathSilu(SparkMathRoundBf16(g00))) * SparkMathRoundBf16(u00);
-					const float v01 = SparkMathRoundBf16(SparkMathSilu(SparkMathRoundBf16(g01))) * SparkMathRoundBf16(u01);
-					if ( has1 )
-					{
-						const float v10 = SparkMathRoundBf16(SparkMathSilu(SparkMathRoundBf16(g10))) * SparkMathRoundBf16(u10);
-						const float v11 = SparkMathRoundBf16(SparkMathSilu(SparkMathRoundBf16(g11))) * SparkMathRoundBf16(u11);
-						*(uint32_t *)(output + (uint64_t)r0 * N + col0) = LmPackBf16Pair(v00, v10);
-						*(uint32_t *)(output + (uint64_t)(r0 + 1u) * N + col0) = LmPackBf16Pair(v01, v11);
-					}
-					else
-					{
-						output[(uint64_t)r0 * N + col0] = LmFloatToBf16(v00);
-						output[(uint64_t)(r0 + 1u) * N + col0] = LmFloatToBf16(v01);
-					}
-				}
-			}
-			else
-			{
-				float g0[RG], u0[RG], g1[RG], u1[RG];
-				#pragma unroll
-				for ( uint32_t r = 0u; r < RG; ++r )
-					g0[r] = u0[r] = g1[r] = u1[r] = 0.0f;
-				for ( uint32_t c = sub; c < CHUNKS; c += LANES )
-				{
-					const uint32_t c_off = c * 32u;
-					MimoMxfp4AccumRows<RG>(__ldcs(w1_0 + c), LmUe8m0ToFloat(__ldg(sc1_0 + c)), act_ptr, c_off, cnt, g0);
-					MimoMxfp4AccumRows<RG>(__ldcs(w3_0 + c), LmUe8m0ToFloat(__ldg(sc3_0 + c)), act_ptr, c_off, cnt, u0);
-					MimoMxfp4AccumRows<RG>(__ldcs(w1_1 + c), LmUe8m0ToFloat(__ldg(sc1_1 + c)), act_ptr, c_off, cnt, g1);
-					MimoMxfp4AccumRows<RG>(__ldcs(w3_1 + c), LmUe8m0ToFloat(__ldg(sc3_1 + c)), act_ptr, c_off, cnt, u1);
-				}
-				#pragma unroll
-				for ( uint32_t r = 0u; r < RG; ++r )
-				{
-					if ( r < cnt )
-					{
-						#pragma unroll
-						for ( uint32_t offset = LANES >> 1u; offset > 0u; offset >>= 1u )
-						{
-							g0[r] += __shfl_down_sync(0xffffffffu, g0[r], offset);
-							u0[r] += __shfl_down_sync(0xffffffffu, u0[r], offset);
-							g1[r] += __shfl_down_sync(0xffffffffu, g1[r], offset);
-							u1[r] += __shfl_down_sync(0xffffffffu, u1[r], offset);
-						}
-						if ( sub == 0u )
-						{
-							const float v0 = SparkMathRoundBf16(SparkMathSilu(SparkMathRoundBf16(g0[r]))) * SparkMathRoundBf16(u0[r]);
-							if ( has1 )
-							{
-								const float v1 = SparkMathRoundBf16(SparkMathSilu(SparkMathRoundBf16(g1[r]))) * SparkMathRoundBf16(u1[r]);
-								*(uint32_t *)(output + (uint64_t)(r0 + r) * N + col0) = LmPackBf16Pair(v0, v1);
-							}
-							else
-								output[(uint64_t)(r0 + r) * N + col0] = LmFloatToBf16(v0);
-						}
-					}
-				}
-			}
-		}
-	}
-	LmDependentRelease();
-}
-
-template<class G>
-__global__ __launch_bounds__(128u, 4)
-static void MimoMoeFastW2Kernel(const uint8_t *__restrict__ w2, const uint8_t *__restrict__ s2, const uint16_t *__restrict__ expert_act,
-	const uint32_t *__restrict__ group_row_offset, uint16_t *__restrict__ output)
-{
-	constexpr uint32_t THREADS = 128u;
-	constexpr uint32_t K = G::kMoeInter;
-	constexpr uint32_t CHUNKS = K / 32u;
-	constexpr uint32_t LANES = CHUNKS >= 32u ? 32u : (CHUNKS >= 16u ? 16u : 8u);
-	constexpr uint32_t GROUPS = THREADS / LANES;
-	constexpr uint32_t N = G::kHidden;
-	constexpr uint32_t COLS = GROUPS * 4u;
-	constexpr uint32_t N_BLOCKS = (N + COLS - 1u) / COLS;
-	constexpr uint32_t RG = 4u;
-	__shared__ uint32_t s_prefix[G::kLocalExperts + 1u];
-	LmDependentWait();
-	if ( threadIdx.x == 0u )
-	{
-		uint32_t sum = 0u;
-		s_prefix[0] = 0u;
-		for ( uint32_t e = 0u; e < G::kLocalExperts; ++e )
-		{
-			const uint32_t cnt = __ldg(group_row_offset + e + 1u) - __ldg(group_row_offset + e);
-			sum += (cnt + RG - 1u) / RG;
-			s_prefix[e + 1u] = sum;
-		}
-	}
-	__syncthreads();
-	const uint32_t total_tiles = s_prefix[G::kLocalExperts] * N_BLOCKS;
-	const uint32_t group = threadIdx.x / LANES, sub = threadIdx.x & (LANES - 1u);
-	for ( uint32_t tile = blockIdx.x; tile < total_tiles; tile += gridDim.x )
-	{
-		const uint32_t chunk_id = tile / N_BLOCKS;
-		const uint32_t nb = tile - chunk_id * N_BLOCKS;
-		const uint32_t col0 = (nb * GROUPS + group) * 4u;
-		if ( col0 < N )
-		{
-			uint32_t lo = 0u, hi = G::kLocalExperts;
-			while ( lo + 1u < hi )
-			{
-				const uint32_t mid = (lo + hi) >> 1u;
-				if ( s_prefix[mid] <= chunk_id )
-					lo = mid;
-				else
-					hi = mid;
-			}
-			const uint32_t exp = lo;
-			const uint32_t exp_first = __ldg(group_row_offset + exp);
-			const uint32_t exp_end = __ldg(group_row_offset + exp + 1u);
-			const uint32_t r0 = exp_first + (chunk_id - s_prefix[exp]) * RG;
-			const uint32_t cnt = exp_end - r0 < RG ? exp_end - r0 : RG;
-			const uint16_t *act_ptr[RG];
-			#pragma unroll
-			for ( uint32_t r = 0u; r < RG; ++r )
-				act_ptr[r] = expert_act + (uint64_t)(r0 + (r < cnt ? r : 0u)) * K;
-			const bool has1 = col0 + 1u < N, has2 = col0 + 2u < N, has3 = col0 + 3u < N;
-			const uint64_t row_base = (uint64_t)exp * N + col0;
-			const uint4 *w0 = (const uint4 *)w2 + row_base * CHUNKS;
-			const uint4 *w1p = has1 ? w0 + CHUNKS : w0;
-			const uint4 *w2p = has2 ? w0 + 2u * CHUNKS : w0;
-			const uint4 *w3p = has3 ? w0 + 3u * CHUNKS : w0;
-			const uint8_t *sc0 = s2 + row_base * CHUNKS;
-			const uint8_t *sc1 = has1 ? sc0 + CHUNKS : sc0;
-			const uint8_t *sc2 = has2 ? sc0 + 2u * CHUNKS : sc0;
-			const uint8_t *sc3 = has3 ? sc0 + 3u * CHUNKS : sc0;
-			if ( cnt == 1u )
-			{
-				const uint16_t *act0 = act_ptr[0];
-				float la0 = 0.0f, la1 = 0.0f, la2 = 0.0f, la3 = 0.0f;
-				for ( uint32_t c = sub; c < CHUNKS; c += LANES )
-				{
-					const LmSkinnyQuad act = LmSkinnyFormat<LmMxfp4>::Load(act0 + c * 32u);
-					const uint4 vw0 = __ldcs(w0 + c);
-					const uint4 vw1 = __ldcs(w1p + c);
-					const uint4 vw2 = __ldcs(w2p + c);
-					const uint4 vw3 = __ldcs(w3p + c);
-					la0 = fmaf(LmUe8m0ToFloat(__ldg(sc0 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw0, act), la0);
-					la1 = fmaf(LmUe8m0ToFloat(__ldg(sc1 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw1, act), la1);
-					la2 = fmaf(LmUe8m0ToFloat(__ldg(sc2 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw2, act), la2);
-					la3 = fmaf(LmUe8m0ToFloat(__ldg(sc3 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw3, act), la3);
-				}
-				#pragma unroll
-				for ( uint32_t offset = LANES >> 1u; offset > 0u; offset >>= 1u )
-				{
-					la0 += __shfl_down_sync(0xffffffffu, la0, offset);
-					la1 += __shfl_down_sync(0xffffffffu, la1, offset);
-					la2 += __shfl_down_sync(0xffffffffu, la2, offset);
-					la3 += __shfl_down_sync(0xffffffffu, la3, offset);
-				}
-				if ( sub == 0u )
-				{
-					uint16_t *dst = output + (uint64_t)r0 * N + col0;
-					if ( has3 )
-						*(uint2 *)dst = make_uint2(LmPackBf16Pair(la0, la1), LmPackBf16Pair(la2, la3));
-					else
-					{
-						dst[0] = LmFloatToBf16(la0);
-						if ( has1 ) dst[1] = LmFloatToBf16(la1);
-						if ( has2 ) dst[2] = LmFloatToBf16(la2);
-					}
-				}
-			}
-			else if ( cnt == 2u )
-			{
-				const uint16_t *a0p = act_ptr[0], *a1p = act_ptr[1];
-				float a00 = 0.0f, a01 = 0.0f, a10 = 0.0f, a11 = 0.0f, a20 = 0.0f, a21 = 0.0f, a30 = 0.0f, a31 = 0.0f;
-				for ( uint32_t c = sub; c < CHUNKS; c += LANES )
-				{
-					const LmSkinnyQuad q0 = LmSkinnyFormat<LmMxfp4>::Load(a0p + c * 32u);
-					const LmSkinnyQuad q1 = LmSkinnyFormat<LmMxfp4>::Load(a1p + c * 32u);
-					auto accum2 = [&](uint4 vw, float sc, float &r0a, float &r1a)
-					{
-						const LmSkinnyE2m1HalfDecoded lo = LmSkinnyDecodeE2m1Half(vw.x, vw.y);
-						const float l0 = LmSkinnyAccumE2m1Half(lo, q0.part[0], q0.part[1]);
-						const float l1 = LmSkinnyAccumE2m1Half(lo, q1.part[0], q1.part[1]);
-						const LmSkinnyE2m1HalfDecoded hi = LmSkinnyDecodeE2m1Half(vw.z, vw.w);
-						r0a = fmaf(sc, l0 + LmSkinnyAccumE2m1Half(hi, q0.part[2], q0.part[3]), r0a);
-						r1a = fmaf(sc, l1 + LmSkinnyAccumE2m1Half(hi, q1.part[2], q1.part[3]), r1a);
-					};
-					accum2(__ldcs(w0 + c), LmUe8m0ToFloat(__ldg(sc0 + c)), a00, a01);
-					accum2(__ldcs(w1p + c), LmUe8m0ToFloat(__ldg(sc1 + c)), a10, a11);
-					accum2(__ldcs(w2p + c), LmUe8m0ToFloat(__ldg(sc2 + c)), a20, a21);
-					accum2(__ldcs(w3p + c), LmUe8m0ToFloat(__ldg(sc3 + c)), a30, a31);
-				}
-				#pragma unroll
-				for ( uint32_t offset = LANES >> 1u; offset > 0u; offset >>= 1u )
-				{
-					a00 += __shfl_down_sync(0xffffffffu, a00, offset);
-					a01 += __shfl_down_sync(0xffffffffu, a01, offset);
-					a10 += __shfl_down_sync(0xffffffffu, a10, offset);
-					a11 += __shfl_down_sync(0xffffffffu, a11, offset);
-					a20 += __shfl_down_sync(0xffffffffu, a20, offset);
-					a21 += __shfl_down_sync(0xffffffffu, a21, offset);
-					a30 += __shfl_down_sync(0xffffffffu, a30, offset);
-					a31 += __shfl_down_sync(0xffffffffu, a31, offset);
-				}
-				if ( sub == 0u )
-				{
-					uint16_t *dst0 = output + (uint64_t)r0 * N + col0;
-					uint16_t *dst1 = output + (uint64_t)(r0 + 1u) * N + col0;
-					if ( has3 )
-					{
-						*(uint2 *)dst0 = make_uint2(LmPackBf16Pair(a00, a10), LmPackBf16Pair(a20, a30));
-						*(uint2 *)dst1 = make_uint2(LmPackBf16Pair(a01, a11), LmPackBf16Pair(a21, a31));
-					}
-					else
-					{
-						dst0[0] = LmFloatToBf16(a00);
-						dst1[0] = LmFloatToBf16(a01);
-						if ( has1 ) { dst0[1] = LmFloatToBf16(a10); dst1[1] = LmFloatToBf16(a11); }
-						if ( has2 ) { dst0[2] = LmFloatToBf16(a20); dst1[2] = LmFloatToBf16(a21); }
-					}
-				}
-			}
-			else
-			{
-				float a0[RG], a1[RG], a2[RG], a3[RG];
-				#pragma unroll
-				for ( uint32_t r = 0u; r < RG; ++r )
-					a0[r] = a1[r] = a2[r] = a3[r] = 0.0f;
-				for ( uint32_t c = sub; c < CHUNKS; c += LANES )
-				{
-					const uint32_t c_off = c * 32u;
-					MimoMxfp4AccumRows<RG>(__ldcs(w0 + c), LmUe8m0ToFloat(__ldg(sc0 + c)), act_ptr, c_off, cnt, a0);
-					MimoMxfp4AccumRows<RG>(__ldcs(w1p + c), LmUe8m0ToFloat(__ldg(sc1 + c)), act_ptr, c_off, cnt, a1);
-					MimoMxfp4AccumRows<RG>(__ldcs(w2p + c), LmUe8m0ToFloat(__ldg(sc2 + c)), act_ptr, c_off, cnt, a2);
-					MimoMxfp4AccumRows<RG>(__ldcs(w3p + c), LmUe8m0ToFloat(__ldg(sc3 + c)), act_ptr, c_off, cnt, a3);
-				}
-				#pragma unroll
-				for ( uint32_t r = 0u; r < RG; ++r )
-				{
-					if ( r < cnt )
-					{
-						#pragma unroll
-						for ( uint32_t offset = LANES >> 1u; offset > 0u; offset >>= 1u )
-						{
-							a0[r] += __shfl_down_sync(0xffffffffu, a0[r], offset);
-							a1[r] += __shfl_down_sync(0xffffffffu, a1[r], offset);
-							a2[r] += __shfl_down_sync(0xffffffffu, a2[r], offset);
-							a3[r] += __shfl_down_sync(0xffffffffu, a3[r], offset);
-						}
-						if ( sub == 0u )
-						{
-							uint16_t *dst = output + (uint64_t)(r0 + r) * N + col0;
-							if ( has3 )
-								*(uint2 *)dst = make_uint2(LmPackBf16Pair(a0[r], a1[r]), LmPackBf16Pair(a2[r], a3[r]));
-							else
-							{
-								dst[0] = LmFloatToBf16(a0[r]);
-								if ( has1 ) dst[1] = LmFloatToBf16(a1[r]);
-								if ( has2 ) dst[2] = LmFloatToBf16(a2[r]);
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-	LmDependentRelease();
-}
-
-template<class G>
-__global__ __launch_bounds__(128u, 4)
-static void MimoMoeSmallW2FinalizeKernel(const uint8_t *__restrict__ w2, const uint8_t *__restrict__ s2, const uint16_t *__restrict__ expert_act,
-	const uint32_t *__restrict__ route_packed_row, const uint32_t *__restrict__ route_expert, const float *__restrict__ route_weight,
-	uint16_t *__restrict__ output)
-{
-	constexpr uint32_t THREADS = 128u;
-	constexpr uint32_t K = G::kMoeInter;
-	constexpr uint32_t CHUNKS = K / 32u;
-	constexpr uint32_t LANES = CHUNKS >= 32u ? 32u : (CHUNKS >= 16u ? 16u : 8u);
-	constexpr uint32_t GROUPS = THREADS / LANES;
-	constexpr uint32_t N = G::kHidden;
-	__shared__ uint32_t s_exp[G::kTopK], s_pr[G::kTopK], s_count;
-	__shared__ float s_wt[G::kTopK];
-	const uint32_t row = blockIdx.y;
-	uint16_t *out_row = output + (uint64_t)row * N;
-	LmDependentWait();
-	if ( threadIdx.x == 0u )
-	{
-		const uint32_t rbase = row * G::kTopK;
-		uint32_t cnt = 0u;
-		for ( uint32_t k = 0u; k < G::kTopK; ++k )
-		{
-			const uint32_t e = route_expert[rbase + k];
-			if ( e < G::kLocalExperts )
-			{
-				s_exp[cnt] = e;
-				s_pr[cnt] = route_packed_row[rbase + k];
-				s_wt[cnt] = route_weight[rbase + k];
-				cnt++;
-			}
-		}
-		s_count = cnt;
-	}
-	__syncthreads();
-	const uint32_t col0 = (blockIdx.x * GROUPS + (threadIdx.x / LANES)) * 4u;
-	const uint32_t sub = threadIdx.x & (LANES - 1u);
-	if ( col0 < N )
-	{
-		const uint32_t count = s_count;
-		const bool has1 = col0 + 1u < N, has2 = col0 + 2u < N, has3 = col0 + 3u < N;
-		if ( count == 0u )
-		{
-			if ( sub == 0u )
-			{
-				if ( has3 )
-					*(uint2 *)(out_row + col0) = make_uint2(0u, 0u);
-				else
-				{
-					out_row[col0] = 0u;
-					if ( has1 ) out_row[col0 + 1u] = 0u;
-					if ( has2 ) out_row[col0 + 2u] = 0u;
-				}
-			}
-		}
-		else
-		{
-			float total0 = 0.0f, total1 = 0.0f, total2 = 0.0f, total3 = 0.0f;
-			for ( uint32_t k = 0u; k < count; ++k )
-			{
-				const uint16_t *a_row = expert_act + (uint64_t)s_pr[k] * K;
-				const uint64_t row_base = (uint64_t)s_exp[k] * N + col0;
-				const uint4 *w0 = (const uint4 *)w2 + row_base * CHUNKS;
-				const uint4 *w1 = has1 ? w0 + CHUNKS : w0;
-				const uint4 *w2p = has2 ? w0 + 2u * CHUNKS : w0;
-				const uint4 *w3p = has3 ? w0 + 3u * CHUNKS : w0;
-				const uint8_t *sc0 = s2 + row_base * CHUNKS;
-				const uint8_t *sc1 = has1 ? sc0 + CHUNKS : sc0;
-				const uint8_t *sc2 = has2 ? sc0 + 2u * CHUNKS : sc0;
-				const uint8_t *sc3 = has3 ? sc0 + 3u * CHUNKS : sc0;
-				float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
-				for ( uint32_t c = sub; c < CHUNKS; c += LANES )
-				{
-					const LmSkinnyQuad act = LmSkinnyFormat<LmMxfp4>::Load(a_row + c * 32u);
-					const uint4 vw0 = __ldcs(w0 + c);
-					const uint4 vw1 = __ldcs(w1 + c);
-					const uint4 vw2 = __ldcs(w2p + c);
-					const uint4 vw3 = __ldcs(w3p + c);
-					acc0 = fmaf(LmUe8m0ToFloat(__ldg(sc0 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw0, act), acc0);
-					acc1 = fmaf(LmUe8m0ToFloat(__ldg(sc1 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw1, act), acc1);
-					acc2 = fmaf(LmUe8m0ToFloat(__ldg(sc2 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw2, act), acc2);
-					acc3 = fmaf(LmUe8m0ToFloat(__ldg(sc3 + c)), LmSkinnyFormat<LmMxfp4>::Chunk(vw3, act), acc3);
-				}
-				#pragma unroll
-				for ( uint32_t offset = LANES >> 1u; offset > 0u; offset >>= 1u )
-				{
-					acc0 += __shfl_down_sync(0xffffffffu, acc0, offset);
-					acc1 += __shfl_down_sync(0xffffffffu, acc1, offset);
-					acc2 += __shfl_down_sync(0xffffffffu, acc2, offset);
-					acc3 += __shfl_down_sync(0xffffffffu, acc3, offset);
-				}
-				if ( sub == 0u )
-				{
-					const float wt = s_wt[k];
-					total0 = fmaf(SparkMathRoundBf16(acc0), wt, total0);
-					total1 = fmaf(SparkMathRoundBf16(acc1), wt, total1);
-					total2 = fmaf(SparkMathRoundBf16(acc2), wt, total2);
-					total3 = fmaf(SparkMathRoundBf16(acc3), wt, total3);
-				}
-			}
-			if ( sub == 0u )
-			{
-				if ( has3 )
-					*(uint2 *)(out_row + col0) = make_uint2(LmPackBf16Pair(total0, total1), LmPackBf16Pair(total2, total3));
-				else
-				{
-					out_row[col0] = LmFloatToBf16(total0);
-					if ( has1 ) out_row[col0 + 1u] = LmFloatToBf16(total1);
-					if ( has2 ) out_row[col0 + 2u] = LmFloatToBf16(total2);
-				}
-			}
-		}
-	}
-	LmDependentRelease();
-}
-
-__global__ __launch_bounds__(MM_THREADS, 4)
-static void MimoMoeWeightedFinalizeKernel(const uint16_t *__restrict__ packed, const uint32_t *__restrict__ route_packed_row,
-	const uint32_t *__restrict__ route_expert, const float *__restrict__ route_weight, uint16_t *__restrict__ output, uint32_t top_k,
-	uint32_t local_experts, uint32_t width)
-{
-	LmMoeLocalFinalizeBody<true>(packed, route_packed_row, route_expert, route_weight, (const uint16_t *)0, output, top_k, local_experts, width);
-}
-
-__global__ __launch_bounds__(MM_THREADS, 4)
-static void MimoAddResidualKernel(uint16_t *__restrict__ hidden, const uint16_t *__restrict__ partial, uint64_t count)
-{
-	const uint64_t vecs = count >> 3u;
-	uint4 *h4 = (uint4 *)hidden;
-	const uint4 *p4 = (const uint4 *)partial;
-	LmDependentWait();
-	for ( uint64_t i = (uint64_t)blockIdx.x * MM_THREADS + threadIdx.x; i < vecs; i += (uint64_t)gridDim.x * MM_THREADS )
-	{
-		float hv[8], pv[8];
-		LmLoadBf16x8AsFloat(h4[i], hv);
-		LmLoadBf16x8AsFloat(p4[i], pv);
-		#pragma unroll
-		for ( uint32_t k = 0u; k < 8u; ++k )
-			hv[k] += pv[k];
-		h4[i] = LmPackUint4FloatToBf16(hv);
-	}
-	LmDependentRelease();
-}
-
-static __device__ __forceinline__ uint32_t MimoE8m0ToBf16x2(uint8_t sc)
-{
-	const uint32_t s = (uint32_t)sc;
-	if ( s >= 2u && s <= 142u )
-	{
-		const uint32_t b = (s + 112u) << 7u;
-		return b | (b << 16u);
-	}
-	return 0u;
-}
-
-static __device__ __forceinline__ uint32_t MimoE2m1ByteFast(uint32_t shifted, uint32_t scale_bf16x2)
-{
-	uint32_t widened, bits, out;
-	asm("{\n\t.reg .b8 narrow;\n\tcvt.u8.u32 narrow, %1;\n\tcvt.rn.f16x2.e2m1x2 %0, narrow;\n\t}\n"
-		: "=r"(widened) : "r"(shifted));
-	bits = ((widened >> 3u) & 0x0fff0fffu) | (widened & 0x80008000u);
-	asm("mul.rn.bf16x2 %0, %1, %2;\n" : "=r"(out) : "r"(bits), "r"(scale_bf16x2));
-	return out;
-}
-
-static __device__ __forceinline__ void MimoE2m1Word4(uint32_t word, uint8_t sc, uint32_t scale_bf16x2, uint32_t lo[2], uint32_t hi[2])
-{
-	if ( __builtin_expect(scale_bf16x2 != 0u, 1) )
-	{
-		lo[0] = MimoE2m1ByteFast(word, scale_bf16x2);
-		lo[1] = MimoE2m1ByteFast(word >> 8u, scale_bf16x2);
-		hi[0] = MimoE2m1ByteFast(word >> 16u, scale_bf16x2);
-		hi[1] = MimoE2m1ByteFast(word >> 24u, scale_bf16x2);
-	}
-	else
-	{
-		const float scale = LmUe8m0ToFloat(sc);
-		const float2 p0 = LmSkinnyE2m1Pair(word, 0u);
-		const float2 p1 = LmSkinnyE2m1Pair(word, 1u);
-		const float2 p2 = LmSkinnyE2m1Pair(word, 2u);
-		const float2 p3 = LmSkinnyE2m1Pair(word, 3u);
-		lo[0] = LmPackBf16Pair(p0.x * scale, p0.y * scale);
-		lo[1] = LmPackBf16Pair(p1.x * scale, p1.y * scale);
-		hi[0] = LmPackBf16Pair(p2.x * scale, p2.y * scale);
-		hi[1] = LmPackBf16Pair(p3.x * scale, p3.y * scale);
-	}
-}
-
-static __device__ __forceinline__ void MimoCpAsync16(uint32_t smem, const void *src, uint32_t bytes)
-{
-	asm volatile("cp.async.cg.shared.global.L2::256B [%0], [%1], 16, %2;\n" :: "r"(smem), "l"(src), "r"(bytes) : "memory");
-}
-
-template<uint32_t MAX_M_TILES, uint32_t STAGES, uint32_t WARPS, bool ACTIVATION_PACKED, bool FUSED_GATE_UP>
-static __host__ __device__ constexpr uint32_t MimoMxfp4SharedBytes(uint32_t groups)
+template<uint32_t MAX_M_TILES, uint32_t STAGES>
+static constexpr uint32_t MimoMxfp4SharedBytes(uint32_t groups)
 {
 	constexpr uint32_t TILE_M = MAX_M_TILES * 16u;
 	constexpr uint32_t A_BYTES = STAGES * TILE_M * 256u;
 	constexpr uint32_t B_BYTES = STAGES * 128u * 64u;
 	return A_BYTES + B_BYTES + (groups + 1u) * (uint32_t)sizeof(uint32_t);
-}
-
-template<uint32_t MAX_M_TILES, uint32_t STAGES, uint32_t WARPS, bool ACTIVATION_PACKED, bool FUSED_GATE_UP>
-__global__ __launch_bounds__(WARPS * 32u, (STAGES * (MAX_M_TILES * 16u * 256u + 8192u) <= 49152u) ? 2 : 1)
-static void MimoMxfp4ExpertsKernel(const uint8_t *__restrict__ w1, const uint8_t *__restrict__ s1, const uint8_t *__restrict__ w3,
-	const uint8_t *__restrict__ s3, const uint16_t *__restrict__ activation, uint16_t *__restrict__ output,
-	const uint32_t *__restrict__ group_row_offset, const uint32_t *__restrict__ route_source_token, uint32_t groups, uint32_t input_dim,
-	uint32_t output_dim)
-{
-	constexpr uint32_t THREADS = WARPS * 32u;
-	constexpr uint32_t TILE_M = MAX_M_TILES * 16u;
-	constexpr uint32_t TILE_K = 128u;
-	constexpr uint32_t TILE_N = FUSED_GATE_UP ? 64u : 128u;
-	constexpr uint32_t WARPS_M = MAX_M_TILES >= 2u ? 2u : 1u;
-	constexpr uint32_t WARPS_N = WARPS / WARPS_M;
-	constexpr uint32_t WARP_M = TILE_M / WARPS_M, WARP_N = TILE_N / WARPS_N;
-	constexpr uint32_t MF = WARP_M / 16u, NF = WARP_N / 8u;
-	constexpr uint32_t A_ROW_BYTES = 256u, A_ROW_CHUNKS = 16u;
-	constexpr uint32_t B_ROW_BYTES = 64u, B_ROW_CHUNKS = 4u;
-	constexpr uint32_t A_BYTES = TILE_M * A_ROW_BYTES, B_BYTES = 128u * B_ROW_BYTES;
-	constexpr uint32_t STAGE_BYTES = A_BYTES + B_BYTES;
-	constexpr uint32_t A_PER_THREAD = (TILE_M * A_ROW_CHUNKS) / THREADS;
-	extern __shared__ __align__(128) uint8_t mimo_mx4_smem[];
-	uint32_t *prefix = (uint32_t *)(mimo_mx4_smem + STAGES * STAGE_BYTES);
-	const uint32_t shared_base = (uint32_t)__cvta_generic_to_shared(mimo_mx4_smem);
-	const uint32_t n_blocks = (output_dim + TILE_N - 1u) / TILE_N;
-	const uint32_t warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u, g = lane >> 2u, c = lane & 3u;
-	const uint32_t warp_m = warp / WARPS_N, warp_n = warp % WARPS_N;
-	const uint32_t k_tiles = input_dim / TILE_K;
-	const uint64_t payload_pitch = (uint64_t)(input_dim >> 1u);
-	const uint64_t scale_pitch = (uint64_t)(input_dim >> 5u);
-	const uint64_t scale_group_stride = (uint64_t)output_dim * scale_pitch;
-	const uint32_t b_row0 = threadIdx.x / B_ROW_CHUNKS, b_col0 = threadIdx.x % B_ROW_CHUNKS;
-	LmStreamGemmArguments targs;
-	targs.group_row_offset = group_row_offset;
-	targs.groups = groups;
-	targs.rows = 0u;
-	LmDependentWait();
-	LmStreamTilePrefix(targs, prefix, groups, TILE_M, n_blocks);
-	const uint32_t total_tiles = prefix[groups];
-	for ( uint32_t tile = blockIdx.x; tile < total_tiles; tile += gridDim.x )
-	{
-		const LmStreamTile work = LmStreamTileAt(targs, prefix, groups, TILE_M, TILE_N, n_blocks, tile);
-		const uint32_t group = work.group, first = work.row_base, row_end = work.row_limit, n_base = work.neuron_base;
-		const uint16_t *a_src[A_PER_THREAD];
-		uint32_t a_mask = 0u;
-		#pragma unroll
-		for ( uint32_t q = 0u; q < A_PER_THREAD; ++q )
-		{
-			const uint32_t chunk = threadIdx.x + q * THREADS, r = chunk / A_ROW_CHUNKS, col = chunk % A_ROW_CHUNKS;
-			const uint32_t pr = first + r;
-			const uint32_t valid = pr < row_end ? 1u : 0u;
-			const uint32_t src_row = valid != 0u ? (ACTIVATION_PACKED ? pr : __ldg(route_source_token + pr)) : 0u;
-			a_src[q] = activation + (uint64_t)src_row * input_dim + (uint64_t)col * 8u;
-			a_mask |= valid << q;
-		}
-		const uint8_t *b_src[2];
-		uint32_t b_mask = 0u;
-		#pragma unroll
-		for ( uint32_t q = 0u; q < 2u; ++q )
-		{
-			const uint32_t wr = b_row0 + q * 64u;
-			const uint32_t neuron = n_base + (FUSED_GATE_UP ? (wr & 63u) : wr);
-			const bool ok = neuron < output_dim;
-			const uint8_t *wb = (FUSED_GATE_UP && wr >= 64u) ? w3 : w1;
-			b_src[q] = ok ? wb + ((uint64_t)group * output_dim + neuron) * payload_pitch + (uint64_t)b_col0 * 16u : wb;
-			if ( ok )
-				b_mask |= 1u << q;
-		}
-		auto issue_k = [&](uint32_t st_off)
-		{
-			const uint32_t stage = shared_base + st_off;
-			#pragma unroll
-			for ( uint32_t q = 0u; q < A_PER_THREAD; ++q )
-			{
-				const uint32_t chunk = threadIdx.x + q * THREADS, r = chunk / A_ROW_CHUNKS, col = chunk % A_ROW_CHUNKS;
-				const uint32_t sw_a = col ^ (((r & 1u) << 2u) | ((r >> 1u) & 3u));
-				MimoCpAsync16(stage + r * A_ROW_BYTES + sw_a * 16u, a_src[q], ((a_mask >> q) & 1u) << 4u);
-				a_src[q] += TILE_K;
-			}
-			#pragma unroll
-			for ( uint32_t q = 0u; q < 2u; ++q )
-			{
-				const uint32_t wr = b_row0 + q * 64u;
-				const uint32_t sw = b_col0 ^ ((wr >> 1u) & 3u);
-				MimoCpAsync16(stage + A_BYTES + wr * B_ROW_BYTES + sw * 16u, b_src[q], ((b_mask >> q) & 1u) << 4u);
-				b_src[q] += B_ROW_BYTES;
-			}
-			asm volatile("cp.async.commit_group;\n" ::: "memory");
-		};
-		const uint8_t *sc1_ptr[NF];
-		const uint8_t *sc3_ptr[FUSED_GATE_UP ? NF : 1u];
-		uint32_t n_ok = 0u;
-		#pragma unroll
-		for ( uint32_t j = 0u; j < NF; ++j )
-		{
-			const uint32_t neuron = n_base + warp_n * WARP_N + j * 8u + g;
-			const bool ok = neuron < output_dim;
-			if ( ok )
-				n_ok |= 1u << j;
-			const uint64_t off = (uint64_t)group * scale_group_stride + (uint64_t)(ok ? neuron : 0u) * scale_pitch;
-			sc1_ptr[j] = s1 + off;
-			if constexpr ( FUSED_GATE_UP )
-				sc3_ptr[j] = s3 + off;
-		}
-		constexpr bool PREFETCH_SC4 = MAX_M_TILES <= 2u;
-		uint4 sc1_cur[PREFETCH_SC4 ? NF : 1u], sc1_nxt[PREFETCH_SC4 ? NF : 1u];
-		uint4 sc3_cur[(PREFETCH_SC4 && FUSED_GATE_UP) ? NF : 1u], sc3_nxt[(PREFETCH_SC4 && FUSED_GATE_UP) ? NF : 1u];
-		if constexpr ( PREFETCH_SC4 )
-		{
-			#pragma unroll
-			for ( uint32_t j = 0u; j < NF; ++j )
-			{
-				const bool ok = ((n_ok >> j) & 1u) != 0u;
-				sc1_cur[j] = ok ? __ldg((const uint4 *)sc1_ptr[j]) : make_uint4(0u, 0u, 0u, 0u);
-				if constexpr ( FUSED_GATE_UP )
-					sc3_cur[j] = ok ? __ldg((const uint4 *)sc3_ptr[j]) : make_uint4(0u, 0u, 0u, 0u);
-			}
-		}
-		float acc0[MF][NF][4];
-		float acc1[MF][FUSED_GATE_UP ? NF : 1u][4];
-		#pragma unroll
-		for ( uint32_t i = 0u; i < MF; ++i )
-			#pragma unroll
-			for ( uint32_t j = 0u; j < NF; ++j )
-			{
-				acc0[i][j][0] = acc0[i][j][1] = acc0[i][j][2] = acc0[i][j][3] = 0.0f;
-				if constexpr ( FUSED_GATE_UP )
-					acc1[i][j][0] = acc1[i][j][1] = acc1[i][j][2] = acc1[i][j][3] = 0.0f;
-			}
-		uint32_t kp = 0u, sp_off = 0u, sc_off = 0u;
-		#pragma unroll
-		for ( uint32_t s = 0u; s + 1u < STAGES; ++s )
-		{
-			if ( kp < k_tiles )
-				issue_k(sp_off);
-			else
-				asm volatile("cp.async.commit_group;\n" ::: "memory");
-			kp++;
-			sp_off = (sp_off + STAGE_BYTES == STAGES * STAGE_BYTES) ? 0u : (sp_off + STAGE_BYTES);
-		}
-		const uint32_t a_sw_mask = ((g & 1u) << 2u) | ((g >> 1u) & 3u);
-		for ( uint32_t kt = 0u; kt < k_tiles; ++kt )
-		{
-			if constexpr ( STAGES == 4u )
-				asm volatile("cp.async.wait_group 2;\n" ::: "memory");
-			else if constexpr ( STAGES == 3u )
-				asm volatile("cp.async.wait_group 1;\n" ::: "memory");
-			else
-				asm volatile("cp.async.wait_group 0;\n" ::: "memory");
-			__syncthreads();
-			if ( kp < k_tiles )
-			{
-				issue_k(sp_off);
-				kp++;
-				sp_off = (sp_off + STAGE_BYTES == STAGES * STAGE_BYTES) ? 0u : (sp_off + STAGE_BYTES);
-			}
-			else
-				asm volatile("cp.async.commit_group;\n" ::: "memory");
-			const uint32_t sub_k = kt & 3u;
-			if constexpr ( PREFETCH_SC4 )
-			{
-				if ( sub_k == 0u && kt + 4u < k_tiles )
-				{
-					const uint32_t off4 = (kt + 4u) * 4u;
-					#pragma unroll
-					for ( uint32_t j = 0u; j < NF; ++j )
-					{
-						const bool ok = ((n_ok >> j) & 1u) != 0u;
-						sc1_nxt[j] = ok ? __ldg((const uint4 *)(sc1_ptr[j] + off4)) : make_uint4(0u, 0u, 0u, 0u);
-						if constexpr ( FUSED_GATE_UP )
-							sc3_nxt[j] = ok ? __ldg((const uint4 *)(sc3_ptr[j] + off4)) : make_uint4(0u, 0u, 0u, 0u);
-					}
-				}
-			}
-			const uint8_t *stage_a_ptr = mimo_mx4_smem + sc_off;
-			uint32_t sc1_all[NF];
-			uint32_t sc3_all[FUSED_GATE_UP ? NF : 1u];
-			#pragma unroll
-			for ( uint32_t j = 0u; j < NF; ++j )
-			{
-				if constexpr ( PREFETCH_SC4 )
-				{
-					sc1_all[j] = sub_k == 0u ? sc1_cur[j].x : (sub_k == 1u ? sc1_cur[j].y : (sub_k == 2u ? sc1_cur[j].z : sc1_cur[j].w));
-					if constexpr ( FUSED_GATE_UP )
-						sc3_all[j] = sub_k == 0u ? sc3_cur[j].x : (sub_k == 1u ? sc3_cur[j].y : (sub_k == 2u ? sc3_cur[j].z : sc3_cur[j].w));
-				}
-				else
-				{
-					const bool ok = ((n_ok >> j) & 1u) != 0u;
-					sc1_all[j] = ok ? __ldg((const uint32_t *)(sc1_ptr[j] + kt * 4u)) : 0u;
-					if constexpr ( FUSED_GATE_UP )
-						sc3_all[j] = ok ? __ldg((const uint32_t *)(sc3_ptr[j] + kt * 4u)) : 0u;
-				}
-			}
-			#pragma unroll
-			for ( uint32_t sg = 0u; sg < 4u; ++sg )
-			{
-				uint32_t b0_lo[NF][2], b0_hi[NF][2];
-				uint32_t b1_lo[FUSED_GATE_UP ? NF : 1u][2], b1_hi[FUSED_GATE_UP ? NF : 1u][2];
-				#pragma unroll
-				for ( uint32_t j = 0u; j < NF; ++j )
-				{
-					const uint32_t wr0 = warp_n * WARP_N + j * 8u + g;
-					const uint32_t sw0 = sg ^ ((wr0 >> 1u) & 3u);
-					const uint32_t w0 = *(const uint32_t *)(stage_a_ptr + A_BYTES + wr0 * B_ROW_BYTES + sw0 * 16u + c * 4u);
-					const uint8_t raw0 = (uint8_t)(sc1_all[j] >> (sg * 8u));
-					MimoE2m1Word4(w0, raw0, MimoE8m0ToBf16x2(raw0), b0_lo[j], b0_hi[j]);
-					if constexpr ( FUSED_GATE_UP )
-					{
-						const uint32_t wr1 = 64u + wr0;
-						const uint32_t sw1 = sg ^ ((wr1 >> 1u) & 3u);
-						const uint32_t w1_w = *(const uint32_t *)(stage_a_ptr + A_BYTES + wr1 * B_ROW_BYTES + sw1 * 16u + c * 4u);
-						const uint8_t raw1 = (uint8_t)(sc3_all[j] >> (sg * 8u));
-						MimoE2m1Word4(w1_w, raw1, MimoE8m0ToBf16x2(raw1), b1_lo[j], b1_hi[j]);
-					}
-				}
-				const uint32_t a_col_off = ((sg * 4u + c) ^ a_sw_mask) * 16u;
-				#pragma unroll
-				for ( uint32_t i = 0u; i < MF; ++i )
-				{
-					const uint32_t r_lo = warp_m * WARP_M + i * 16u + g;
-					const uint4 low = *(const uint4 *)(stage_a_ptr + r_lo * A_ROW_BYTES + a_col_off);
-					const uint4 high = *(const uint4 *)(stage_a_ptr + (r_lo + 8u) * A_ROW_BYTES + a_col_off);
-					const uint32_t a0[4] = { low.x, high.x, low.y, high.y };
-					const uint32_t a1[4] = { low.z, high.z, low.w, high.w };
-					#pragma unroll
-					for ( uint32_t j = 0u; j < NF; ++j )
-					{
-						LmMmaBf16(acc0[i][j], a0, b0_lo[j]);
-						LmMmaBf16(acc0[i][j], a1, b0_hi[j]);
-						if constexpr ( FUSED_GATE_UP )
-						{
-							LmMmaBf16(acc1[i][j], a0, b1_lo[j]);
-							LmMmaBf16(acc1[i][j], a1, b1_hi[j]);
-						}
-					}
-				}
-			}
-			if constexpr ( PREFETCH_SC4 )
-			{
-				if ( sub_k == 3u && kt + 1u < k_tiles )
-				{
-					#pragma unroll
-					for ( uint32_t j = 0u; j < NF; ++j )
-					{
-						sc1_cur[j] = sc1_nxt[j];
-						if constexpr ( FUSED_GATE_UP )
-							sc3_cur[j] = sc3_nxt[j];
-					}
-				}
-			}
-			sc_off = (sc_off + STAGE_BYTES == STAGES * STAGE_BYTES) ? 0u : (sc_off + STAGE_BYTES);
-		}
-		asm volatile("cp.async.wait_group 0;\n" ::: "memory");
-		#pragma unroll
-		for ( uint32_t i = 0u; i < MF; ++i )
-			#pragma unroll
-			for ( uint32_t j = 0u; j < NF; ++j )
-			{
-				const uint32_t col = n_base + warp_n * WARP_N + j * 8u + c * 2u;
-				if ( col < output_dim )
-				{
-					#pragma unroll
-					for ( uint32_t h = 0u; h < 2u; ++h )
-					{
-						const uint32_t pr = first + warp_m * WARP_M + i * 16u + g + h * 8u;
-						if ( pr < row_end )
-						{
-							if constexpr ( FUSED_GATE_UP )
-							{
-								const float v0 = SparkMathRoundBf16(SparkMathSilu(SparkMathRoundBf16(acc0[i][j][h * 2u]))) * SparkMathRoundBf16(acc1[i][j][h * 2u]);
-								const float v1 = SparkMathRoundBf16(SparkMathSilu(SparkMathRoundBf16(acc0[i][j][h * 2u + 1u]))) * SparkMathRoundBf16(acc1[i][j][h * 2u + 1u]);
-								*(uint32_t *)(output + (uint64_t)pr * output_dim + col) = LmPackBf16Pair(v0, v1);
-							}
-							else
-								*(uint32_t *)(output + (uint64_t)pr * output_dim + col) = LmPackBf16Pair(acc0[i][j][h * 2u], acc0[i][j][h * 2u + 1u]);
-						}
-					}
-				}
-			}
-		if ( tile + gridDim.x < total_tiles )
-			__syncthreads();
-	}
-	LmDependentRelease();
 }
 
 template<class G>
@@ -2143,8 +197,8 @@ struct MimoModel : CudaStage<MimoModel<G>>
 
 	static void Norm(const uint16_t *input, const uint16_t *weight, uint16_t *output, uint32_t rows, SparkGpuStream stream)
 	{
-		(void)LM_LAUNCH_DEPENDENT((MimoAddRmsNormKernel<MM_THREADS, G::kHidden, false>), rows, MM_THREADS, 0, stream,
-			const_cast<uint16_t *>(input), (const uint16_t *)0, weight, output, G::kEpsilon);
+		(void)Mimo26Skl2Launch(MIMO26SKL2_bf16_rmsnorm_pdl_bf16x8, rows, MM_THREADS, 0u, stream,
+			input, weight, output, (uint32_t)G::kHidden, (uint32_t)G::kHidden, (float)G::kEpsilon);
 	}
 
 	template<bool FULL>
@@ -2156,6 +210,9 @@ struct MimoModel : CudaStage<MimoModel<G>>
 		using Kv = typename std::conditional<FULL, typename S::FullKv, typename S::SlidingKv>::type;
 		constexpr uint32_t KVH = FULL ? G::kFullKvHeads : G::kSlidingKvHeads;
 		constexpr uint32_t FUSED = FULL ? S::kFullFused : S::kSlidingFused;
+		constexpr uint32_t LOCAL_V = FUSED / (G::kTpDegree * 8u);
+		constexpr uint32_t Q_V = S::kQuery >> 3u;
+		constexpr uint32_t K_V = (FULL ? S::kFullKey : S::kSlidingKey) >> 3u;
 		constexpr uint32_t WARPS = MM_THREADS / LM_WARP_LANES;
 		constexpr uint32_t TASKS = G::kHeads + 2u * KVH;
 		const uint32_t rows = step->rows, degree = state->tp_degree, local_rows = FUSED / degree;
@@ -2211,81 +268,81 @@ struct MimoModel : CudaStage<MimoModel<G>>
 			uint16_t *kv_cur = state->query + q_local_elems;
 			uint16_t *kv_prior = (uint16_t *)state->send;
 			CudaStageRowState(state, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
-			(void)LM_LAUNCH_DEPENDENT((MimoAttnPrepStoreLocalKernel<G, FULL>), dim3(prep_blocks, rows), MM_THREADS, 0, stream,
+			if ( Mimo26Skl2Launch(MIMO26SKL2_mimo_attn_prep_store_local_256, dim3(prep_blocks, rows), MM_THREADS, 0u, stream,
 				state->attn_gathered, step->positions, step->positions, step->sequence_of_row,
-				FULL ? state->full_inv_freq : state->sliding_inv_freq, *view, state->query, kv_cur, rows, q_first, rank_heads, kv_first, local_kvh);
-			CudaStageRowState(state, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
-			if ( CudaStageLaunched() != SPARK_STATUS_OK )
+				FULL ? state->full_inv_freq : state->sliding_inv_freq, *view, state->query, kv_cur, rows, rank_heads, (uint32_t)KVH,
+				(uint32_t)LOCAL_V, (uint32_t)Q_V, (uint32_t)K_V, (uint32_t)Kv::kSlotBytes, (float)G::kValueScale,
+				q_first, kv_first, local_kvh) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			CudaStageRowState(state, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 			if ( prior_keys != 0u )
 			{
 				if ( degree > 1u )
 				{
 					const uint32_t pack_blocks = (max_peer_keys + WARPS - 1u) / WARPS;
-					(void)LM_LAUNCH_DEPENDENT((MimoPriorKvPackKernel<Kv, KVH, G::kHeadDim, G::kValueDim>), dim3(pack_blocks, degree), MM_THREADS, 0, stream,
-						*view, step->sequence_of_row, win_begin, old_ctx, b0, max_peer_keys, rank_heads, group, local_kvh, a2a_stride_bytes,
-						(uint8_t *)state->send);
-					if ( CudaStageLaunched() != SPARK_STATUS_OK )
+					if ( Mimo26Skl2Launch(MIMO26SKL2_mimo_prior_kv_pack_256, dim3(pack_blocks, degree), MM_THREADS, 0u, stream,
+						*view, step->sequence_of_row, win_begin, old_ctx, b0, max_peer_keys, (uint32_t)K_V, (uint32_t)Kv::kSlotBytes,
+						rank_heads, group, local_kvh, a2a_stride_bytes, (uint8_t *)state->send) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 					status = CudaStageRound(state, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, a2a_units, 0u, state->send, state->received);
 					if ( status != SPARK_STATUS_OK )
 						return status;
-					(void)LM_LAUNCH_DEPENDENT((MimoPriorKvUnpackKernel<G::kHeadDim, G::kValueDim>), dim3(pack_blocks, degree), MM_THREADS, 0, stream,
-						view->shard, (const uint8_t *)state->received, a2a_stride_bytes, win_begin, old_ctx, b0, max_peer_keys, prior_keys,
-						local_kvh, kv_prior);
-					if ( CudaStageLaunched() != SPARK_STATUS_OK )
+					if ( Mimo26Skl2Launch(MIMO26SKL2_mimo_prior_kv_unpack_256, dim3(pack_blocks, degree), MM_THREADS, 0u, stream,
+						view->shard.degree, view->shard.grain, (const uint8_t *)state->received, a2a_stride_bytes, win_begin, old_ctx, b0,
+						max_peer_keys, prior_keys, local_kvh, kv_prior) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				}
 				else
 				{
 					const uint32_t direct_blocks = (prior_keys + WARPS - 1u) / WARPS;
-					(void)LM_LAUNCH_DEPENDENT((MimoPriorKvDirectKernel<Kv, KVH, G::kHeadDim, G::kValueDim>), dim3(direct_blocks, local_kvh), MM_THREADS, 0, stream,
-						*view, step->sequence_of_row, win_begin, prior_keys, kv_first, local_kvh, kv_prior);
-					if ( CudaStageLaunched() != SPARK_STATUS_OK )
+					if ( Mimo26Skl2Launch(MIMO26SKL2_mimo_prior_kv_direct_256, dim3(direct_blocks, local_kvh), MM_THREADS, 0u, stream,
+						*view, step->sequence_of_row, win_begin, prior_keys, (uint32_t)K_V, (uint32_t)Kv::kSlotBytes,
+						kv_first, local_kvh, kv_prior) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				}
 			}
 			constexpr uint32_t Q_TILE = 64u;
-			if constexpr ( !FULL )
-				(void)LM_LAUNCH_DEPENDENT((MimoLocalPrefillAttnKernel<G::kHeadDim, G::kValueDim, true>),
-					dim3(rank_heads, (rows + Q_TILE - 1u) / Q_TILE), 128u, 0, stream, state->query, kv_prior, kv_cur, step->positions,
-					layer->sinks, rows, rank_heads, q_first, group, kv_first, win_begin, prior_keys, window, G::kAttentionScale, state->merged);
-			else
-				(void)LM_LAUNCH_DEPENDENT((MimoLocalPrefillAttnKernel<G::kHeadDim, G::kValueDim, false>),
-					dim3(rank_heads, (rows + Q_TILE - 1u) / Q_TILE), 128u, 0, stream, state->query, kv_prior, kv_cur, step->positions,
-					(const float *)0, rows, rank_heads, q_first, group, kv_first, win_begin, prior_keys, window, G::kAttentionScale, state->merged);
-			if ( CudaStageLaunched() != SPARK_STATUS_OK )
+			const uint32_t prefill_id = FULL ? (uint32_t)MIMO26SKL2_mimo_local_prefill_attn_128 : (uint32_t)MIMO26SKL2_mimo_local_prefill_attn_sinks_128;
+			if ( Mimo26Skl2Launch(prefill_id, dim3(rank_heads, (rows + Q_TILE - 1u) / Q_TILE), 128u, 0u, stream,
+				state->query, kv_prior, kv_cur, step->positions, FULL ? (const float *)0 : layer->sinks, rows, rank_heads, q_first, group,
+				kv_first, win_begin, prior_keys, window, (float)G::kAttentionScale, state->merged) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 		else
 		{
 			CudaStageRowState(state, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
 			const uint32_t prep_blocks = rows >= 32u ? 2u : (rows >= 8u ? 4u : (TASKS + WARPS - 1u) / WARPS);
-			(void)LM_LAUNCH_DEPENDENT((MimoAttnPrepStoreKernel<G, FULL>), dim3(prep_blocks, rows), MM_THREADS, 0, stream,
+			if ( Mimo26Skl2Launch(MIMO26SKL2_mimo_attn_prep_store_256, dim3(prep_blocks, rows), MM_THREADS, 0u, stream,
 				state->attn_gathered, step->positions, step->tree != 0u ? step->slots : step->positions, step->sequence_of_row,
-				FULL ? state->full_inv_freq : state->sliding_inv_freq, *view, state->query, rows);
-			CudaStageRowState(state, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
-			if ( CudaStageLaunched() != SPARK_STATUS_OK )
+				FULL ? state->full_inv_freq : state->sliding_inv_freq, *view, state->query, rows, (uint32_t)G::kHeads, (uint32_t)KVH,
+				(uint32_t)LOCAL_V, (uint32_t)Q_V, (uint32_t)K_V, (uint32_t)Kv::kSlotBytes, (float)G::kValueScale) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			CudaStageRowState(state, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 			bool fast_gqa = false;
 			if constexpr ( !FULL && G::kHeadDim == 192u && G::kValueDim == 128u && (G::kHeads % KVH) == 0u && (G::kHeads % G::kTpDegree) == 0u &&
-				(G::kHeads / KVH) <= 32u )
+				((G::kHeads / KVH) == 8u || (G::kHeads / KVH) == 16u) )
 			{
 				if ( degree == G::kTpDegree )
 				{
-					constexpr uint32_t DEC_THREADS = (G::kHeads / KVH) * 32u;
+					constexpr uint32_t GRP = G::kHeads / KVH;
+					constexpr uint32_t DEC_THREADS = GRP * 32u;
 					if ( step->tree != 0u )
-						(void)LM_LAUNCH_DEPENDENT((MimoGqaDecodeKernel<Kv, KVH, G::kHeadDim, G::kValueDim, G::kHeads, G::kTpDegree, true>),
-							dim3(rows, KVH), DEC_THREADS, 0, stream, *view, state->query, step->sequence_of_row, step->context_length,
-							step->positions, G::kAttentionScale, state->send, stride, rows, FULL ? 0u : G::kWindow, step->fork_positions,
-							step->slot_offsets);
+					{
+						const uint32_t id = (GRP == 8u) ? (uint32_t)MIMO26SKL2_mimo_gqa_decode_g8_tree_256 : (uint32_t)MIMO26SKL2_mimo_gqa_decode_g16_tree_512;
+						if ( Mimo26Skl2Launch(id, dim3(rows, KVH), DEC_THREADS, 0u, stream, *view, state->query, step->sequence_of_row,
+							step->context_length, step->positions, (float)G::kAttentionScale, state->send, stride, rows, window,
+							(uint32_t)KVH, (uint32_t)G::kHeads, rank_heads, (uint32_t)Kv::kSlotBytes,
+							step->fork_positions, step->slot_offsets) != SPARK_GPU_SUCCESS )
+							SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+					}
 					else
-						(void)LM_LAUNCH_DEPENDENT((MimoGqaDecodeKernel<Kv, KVH, G::kHeadDim, G::kValueDim, G::kHeads, G::kTpDegree, false>),
-							dim3(rows, KVH), DEC_THREADS, 0, stream, *view, state->query, step->sequence_of_row, step->context_length,
-							step->positions, G::kAttentionScale, state->send, stride, rows, FULL ? 0u : G::kWindow, (const uint32_t *)0,
-							(const uint32_t *)0);
-					if ( CudaStageLaunched() != SPARK_STATUS_OK )
-						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+					{
+						const uint32_t id = (GRP == 8u) ? (uint32_t)MIMO26SKL2_mimo_gqa_decode_g8_256 : (uint32_t)MIMO26SKL2_mimo_gqa_decode_g16_512;
+						if ( Mimo26Skl2Launch(id, dim3(rows, KVH), DEC_THREADS, 0u, stream, *view, state->query, step->sequence_of_row,
+							step->context_length, step->positions, (float)G::kAttentionScale, state->send, stride, rows, window,
+							(uint32_t)KVH, (uint32_t)G::kHeads, rank_heads, (uint32_t)Kv::kSlotBytes) != SPARK_GPU_SUCCESS )
+							SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+					}
 					fast_gqa = true;
 				}
 			}
@@ -2298,11 +355,13 @@ struct MimoModel : CudaStage<MimoModel<G>>
 			status = CudaStageRound(state, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)units, 0u, state->send, state->received);
 			if ( status != SPARK_STATUS_OK )
 				return status;
-			if constexpr ( G::kTpDegree > 1u && (G::kHeads % G::kTpDegree) == 0u && G::kHeads / G::kTpDegree <= 8u && G::kValueDim == 128u )
+			if constexpr ( G::kTpDegree > 1u && (G::kHeads % G::kTpDegree) == 0u &&
+				((G::kHeads / G::kTpDegree) == 4u || (G::kHeads / G::kTpDegree) == 8u) && G::kValueDim == 128u )
 			{
-				(void)LM_LAUNCH_DEPENDENT((MimoGqaShardMergeKernel<G>), rows, (G::kHeads / G::kTpDegree) * 32u, 0, stream, state->received, stride,
-					state->tp_rank, state->merged, FULL ? (const float *)0 : layer->sinks);
-				if ( CudaStageLaunched() != SPARK_STATUS_OK )
+				constexpr uint32_t RH = G::kHeads / G::kTpDegree;
+				const uint32_t mid = (RH == 4u) ? (uint32_t)MIMO26SKL2_mimo_gqa_shard_merge_h4_128 : (uint32_t)MIMO26SKL2_mimo_gqa_shard_merge_h8_256;
+				if ( Mimo26Skl2Launch(mid, rows, RH * 32u, 0u, stream, state->received, stride, degree,
+					state->tp_rank, state->merged, FULL ? (const float *)0 : layer->sinks) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			}
 			else if ( LmGqaShardMergeLaunch<G::kValueDim>(state->received, stride, degree, G::kHeads, state->tp_rank, state->merged, rows, stream,
@@ -2319,20 +378,20 @@ struct MimoModel : CudaStage<MimoModel<G>>
 		const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t routes, uint32_t input_dim, uint32_t output_dim,
 		uint32_t multiprocessors, SparkGpuStream stream)
 	{
-		static CudaStageSmemGrant grant;
 		constexpr uint32_t TILE_M = MAX_M_TILES * 16u;
 		constexpr uint32_t TILE_N = FUSED_GATE_UP ? 64u : 128u;
-		constexpr uint32_t shared = MimoMxfp4SharedBytes<MAX_M_TILES, STAGES, 8u, ACTIVATION_PACKED, FUSED_GATE_UP>(G::kLocalExperts);
-		uint32_t blocks = 0u;
-		if ( !grant.GrantBlocks((const void *)MimoMxfp4ExpertsKernel<MAX_M_TILES, STAGES, 8u, ACTIVATION_PACKED, FUSED_GATE_UP>,
-				shared, 256u, multiprocessors, &blocks) )
-			SPARK_FAIL(LM_LAUNCH_ERR_ATTRIBUTE);
+		constexpr uint32_t shared = MimoMxfp4SharedBytes<MAX_M_TILES, STAGES>(G::kLocalExperts);
+		const uint32_t sms = multiprocessors != 0u ? multiprocessors : 48u;
+		uint32_t blocks = shared <= 49152u ? sms * 2u : sms;
 		const uint64_t tile_bound = ((uint64_t)routes / TILE_M + G::kLocalExperts) * ((output_dim + TILE_N - 1u) / TILE_N);
 		if ( tile_bound < blocks )
 			blocks = (uint32_t)tile_bound;
-		(void)LM_LAUNCH_DEPENDENT((MimoMxfp4ExpertsKernel<MAX_M_TILES, STAGES, 8u, ACTIVATION_PACKED, FUSED_GATE_UP>), blocks, 256u, shared, stream,
-			w1, s1, w3, s3, activation, output, group_row_offset, route_source_token, G::kLocalExperts, input_dim, output_dim);
-		return SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		const uint32_t id = (MAX_M_TILES == 1u)
+			? (FUSED_GATE_UP ? (uint32_t)MIMO26SKL2_mimo_mxfp4_experts_m1_w13_256 : (uint32_t)MIMO26SKL2_mimo_mxfp4_experts_m1_w2_256)
+			: (FUSED_GATE_UP ? (uint32_t)MIMO26SKL2_mimo_mxfp4_experts_m4_w13_256 : (uint32_t)MIMO26SKL2_mimo_mxfp4_experts_m4_w2_256);
+		return Mimo26Skl2Launch(id, blocks, 256u, shared, stream,
+			w1, s1, w3, s3, activation, output, group_row_offset, route_source_token, (uint32_t)G::kLocalExperts, input_dim, output_dim) == SPARK_GPU_SUCCESS
+			? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 
 	template<uint32_t MAX_M_TILES>
@@ -2354,9 +413,8 @@ struct MimoModel : CudaStage<MimoModel<G>>
 		const uint32_t rows = step->rows;
 		if ( Fp8(layer->ffn_gate_up, state->normed, state->gate_up, rows, G::kHidden, 2u * S::kDenseRows, step, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		(void)LM_LAUNCH_DEPENDENT((MimoDenseSiluMulKernel<MM_THREADS>), dim3(LmVecBlocks<MM_THREADS>(S::kDenseRows), rows), MM_THREADS, 0, stream,
-			state->gate_up, state->intermediate, S::kDenseRows);
-		if ( CudaStageLaunched() != SPARK_STATUS_OK ||
+		if ( Mimo26Skl2Launch(MIMO26SKL2_mimo_dense_silu_mul_256, dim3(LmVecBlocks<MM_THREADS>(S::kDenseRows), rows), MM_THREADS, 0u, stream,
+			state->gate_up, state->intermediate, (uint32_t)S::kDenseRows) != SPARK_GPU_SUCCESS ||
 			Fp8(layer->ffn_down, state->intermediate, state->partial, rows, S::kDenseRows, G::kHidden, step, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		return SPARK_STATUS_OK;
@@ -2373,46 +431,53 @@ struct MimoModel : CudaStage<MimoModel<G>>
 		const uint32_t n_up = (G::kMoeInter + LM_MOE_GEMM_TILE_N - 1u) / LM_MOE_GEMM_TILE_N;
 		const uint32_t n_down = (G::kHidden + LM_MOE_GEMM_TILE_N - 1u) / LM_MOE_GEMM_TILE_N;
 		if ( routes <= 32u )
-			(void)LM_LAUNCH_DEPENDENT((MimoSigmoidRouteSmallKernel<G>), 1u, MM_THREADS, 0, stream, state->router_logits, layer->router_bias, rows,
-				state->expert_first, step->route_fault, state->route_expert, state->route_weight, state->route_global, state->group_row_offset,
-				state->route_packed_row, state->route_source_token, tile_m, n_up, state->tile_prefix_up, n_down, state->tile_prefix_down);
+		{
+			const uint32_t rid = (G::kExperts <= 256u) ? (uint32_t)MIMO26SKL2_mimo_sigmoid_route_small_e256_256 : (uint32_t)MIMO26SKL2_mimo_sigmoid_route_small_e384_256;
+			if ( Mimo26Skl2Launch(rid, 1u, MM_THREADS, 0u, stream, state->router_logits, layer->router_bias, rows, (uint32_t)G::kExperts,
+				state->expert_first, (uint32_t)G::kLocalExperts, step->route_fault, state->route_expert, state->route_weight, state->route_global,
+				state->group_row_offset, state->route_packed_row, state->route_source_token, tile_m, n_up, state->tile_prefix_up, n_down,
+				state->tile_prefix_down) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		}
 		else
 		{
 			constexpr uint32_t WARPS = MM_THREADS / LM_WARP_LANES;
-			(void)LM_LAUNCH_DEPENDENT((MimoSigmoidTopkLocalKernel<G>), (rows + WARPS - 1u) / WARPS, MM_THREADS, 0, stream, state->router_logits,
-				layer->router_bias, rows, state->expert_first, step->route_fault, state->route_expert, state->route_weight);
-			(void)LM_LAUNCH_DEPENDENT((MimoRouteBuildPackedKernel<MM_THREADS, G::kLocalExperts + 1u>), 1u, MM_THREADS, 0, stream,
-				state->route_expert, routes, G::kTopK, state->group_row_offset, state->route_packed_row, state->route_source_token,
-				state->route_global, tile_m, n_up, state->tile_prefix_up, n_down, state->tile_prefix_down);
+			const uint32_t tid = (G::kExperts <= 256u) ? (uint32_t)MIMO26SKL2_mimo_sigmoid_topk_local_e256_256 : (uint32_t)MIMO26SKL2_mimo_sigmoid_topk_local_e384_256;
+			if ( Mimo26Skl2Launch(tid, (rows + WARPS - 1u) / WARPS, MM_THREADS, 0u, stream, state->router_logits, layer->router_bias, rows,
+				(uint32_t)G::kExperts, state->expert_first, (uint32_t)G::kLocalExperts, step->route_fault, state->route_expert, state->route_weight) != SPARK_GPU_SUCCESS ||
+				Mimo26Skl2Launch(MIMO26SKL2_mimo_route_build_packed_256, 1u, MM_THREADS, 0u, stream, state->route_expert, routes, (uint32_t)G::kTopK,
+				(uint32_t)G::kLocalExperts, state->group_row_offset, state->route_packed_row, state->route_source_token, state->route_global,
+				tile_m, n_up, state->tile_prefix_up, n_down, state->tile_prefix_down) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
-		if ( CudaStageLaunched() != SPARK_STATUS_OK )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		const bool prefill_unified = PrefillUnified(step);
 		const uint32_t expected_local = (uint32_t)(((uint64_t)routes * G::kLocalExperts + G::kExperts - 1u) / G::kExperts);
 		if ( !prefill_unified && (exact != 0u || rows <= 64u || expected_local <= 4u * G::kLocalExperts) )
 		{
 			const uint32_t sms = step->multiprocessors != 0u ? step->multiprocessors : 48u;
 			const uint32_t persistent_blocks = sms * 4u;
-			(void)LM_LAUNCH_DEPENDENT((MimoMoeFastW1W3SiluKernel<G>), persistent_blocks, 128u, 0, stream,
+			if ( Mimo26Skl2Launch(MIMO26SKL2_mimo_moe_fast_w1w3_silu_128, persistent_blocks, 128u, 0u, stream,
 				layer->moe_w1.weight, (const uint8_t *)layer->moe_w1.scale, layer->moe_w3.weight, (const uint8_t *)layer->moe_w3.scale,
-				normed, state->route_source_token, state->group_row_offset, state->expert_act, rows);
+				normed, state->route_source_token, state->group_row_offset, state->expert_act, rows,
+				(uint32_t)G::kHidden, (uint32_t)G::kMoeInter, (uint32_t)G::kLocalExperts) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			if ( rows == 1u )
 			{
-				constexpr uint32_t DN_CHUNKS = G::kMoeInter / 32u;
-				constexpr uint32_t DN_LANES = DN_CHUNKS >= 32u ? 32u : (DN_CHUNKS >= 16u ? 16u : 8u);
-				constexpr uint32_t DN_COLS = (128u / DN_LANES) * 4u;
-				const uint32_t dn_blocks = (G::kHidden + DN_COLS - 1u) / DN_COLS;
-				(void)LM_LAUNCH_DEPENDENT((MimoMoeSmallW2FinalizeKernel<G>), dim3(dn_blocks, 1u), 128u, 0, stream,
+				const uint32_t dn_blocks = (G::kHidden + 15u) / 16u;
+				if ( Mimo26Skl2Launch(MIMO26SKL2_mimo_moe_small_w2_finalize_128, dim3(dn_blocks, 1u), 128u, 0u, stream,
 					layer->moe_w2.weight, (const uint8_t *)layer->moe_w2.scale, state->expert_act, state->route_packed_row, state->route_expert,
-					state->route_weight, partial_out);
+					state->route_weight, partial_out, (uint32_t)G::kMoeInter, (uint32_t)G::kHidden, (uint32_t)G::kLocalExperts, (uint32_t)G::kTopK) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			}
 			else
 			{
-				(void)LM_LAUNCH_DEPENDENT((MimoMoeFastW2Kernel<G>), persistent_blocks, 128u, 0, stream,
-					layer->moe_w2.weight, (const uint8_t *)layer->moe_w2.scale, state->expert_act, state->group_row_offset, state->expert_out);
-				(void)LM_LAUNCH_DEPENDENT((MimoMoeWeightedFinalizeKernel), dim3(LmVecBlocks<MM_THREADS>(G::kHidden), rows), MM_THREADS, 0, stream,
-					state->expert_out, state->route_packed_row, state->route_expert, state->route_weight, partial_out, G::kTopK, G::kLocalExperts,
-					G::kHidden);
+				if ( Mimo26Skl2Launch(MIMO26SKL2_mimo_moe_fast_w2_128, persistent_blocks, 128u, 0u, stream,
+					layer->moe_w2.weight, (const uint8_t *)layer->moe_w2.scale, state->expert_act, state->group_row_offset, state->expert_out,
+					(uint32_t)G::kMoeInter, (uint32_t)G::kHidden, (uint32_t)G::kLocalExperts) != SPARK_GPU_SUCCESS ||
+					Mimo26Skl2Launch(MIMO26SKL2_mimo_moe_weighted_finalize_256, dim3(LmVecBlocks<MM_THREADS>(G::kHidden), rows), MM_THREADS, 0u, stream,
+					state->expert_out, state->route_packed_row, state->route_expert, state->route_weight, partial_out, (uint32_t)G::kTopK,
+					(uint32_t)G::kLocalExperts, (uint32_t)G::kHidden) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			}
 			return CudaStageLaunched();
 		}
@@ -2423,11 +488,11 @@ struct MimoModel : CudaStage<MimoModel<G>>
 				const uint32_t mean_rows = (expected_local + G::kLocalExperts - 1u) / G::kLocalExperts;
 				const int32_t st_dn = mean_rows > 40u ? Mxfp4Pair<4u>(state, layer, normed, routes, step->multiprocessors, stream) :
 					Mxfp4Pair<1u>(state, layer, normed, routes, step->multiprocessors, stream);
-				if ( st_dn != LM_LAUNCH_OK )
+				if ( st_dn != LM_LAUNCH_OK ||
+					Mimo26Skl2Launch(MIMO26SKL2_mimo_moe_weighted_finalize_256, dim3(LmVecBlocks<MM_THREADS>(G::kHidden), rows), MM_THREADS, 0u, stream,
+					state->expert_out, state->route_packed_row, state->route_expert, state->route_weight, partial_out, (uint32_t)G::kTopK,
+					(uint32_t)G::kLocalExperts, (uint32_t)G::kHidden) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-				(void)LM_LAUNCH_DEPENDENT((MimoMoeWeightedFinalizeKernel), dim3(LmVecBlocks<MM_THREADS>(G::kHidden), rows), MM_THREADS, 0, stream,
-					state->expert_out, state->route_packed_row, state->route_expert, state->route_weight, partial_out, G::kTopK, G::kLocalExperts,
-					G::kHidden);
 				return CudaStageLaunched();
 			}
 		}
@@ -2435,13 +500,13 @@ struct MimoModel : CudaStage<MimoModel<G>>
 		if ( ExpertProjection(expert_routes, layer->moe_w1, normed, state->expert_gate, 0u, G::kHidden, G::kMoeInter, step, stream) != LM_LAUNCH_OK ||
 			ExpertProjection(expert_routes, layer->moe_w3, normed, state->expert_up, 0u, G::kHidden, G::kMoeInter, step, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		(void)LM_LAUNCH_DEPENDENT((MimoMoeSiluPackedKernel), dim3(LmVecBlocks<MM_THREADS>(G::kMoeInter), routes), MM_THREADS, 0, stream,
-			state->expert_gate, state->expert_up, state->group_row_offset, G::kLocalExperts, state->expert_act, G::kMoeInter);
-		if ( CudaStageLaunched() != SPARK_STATUS_OK ||
-			ExpertProjection(expert_routes, layer->moe_w2, state->expert_act, state->expert_out, 1u, G::kMoeInter, G::kHidden, step, stream) != LM_LAUNCH_OK )
+		if ( Mimo26Skl2Launch(MIMO26SKL2_mimo_moe_silu_packed_256, dim3(LmVecBlocks<MM_THREADS>(G::kMoeInter), routes), MM_THREADS, 0u, stream,
+			state->expert_gate, state->expert_up, state->group_row_offset, (uint32_t)G::kLocalExperts, state->expert_act, (uint32_t)G::kMoeInter) != SPARK_GPU_SUCCESS ||
+			ExpertProjection(expert_routes, layer->moe_w2, state->expert_act, state->expert_out, 1u, G::kMoeInter, G::kHidden, step, stream) != LM_LAUNCH_OK ||
+			Mimo26Skl2Launch(MIMO26SKL2_mimo_moe_weighted_finalize_256, dim3(LmVecBlocks<MM_THREADS>(G::kHidden), rows), MM_THREADS, 0u, stream,
+			state->expert_out, state->route_packed_row, state->route_expert, state->route_weight, partial_out, (uint32_t)G::kTopK,
+			(uint32_t)G::kLocalExperts, (uint32_t)G::kHidden) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		(void)LM_LAUNCH_DEPENDENT((MimoMoeWeightedFinalizeKernel), dim3(LmVecBlocks<MM_THREADS>(G::kHidden), rows), MM_THREADS, 0, stream,
-			state->expert_out, state->route_packed_row, state->route_expert, state->route_weight, partial_out, G::kTopK, G::kLocalExperts, G::kHidden);
 		return CudaStageLaunched();
 	}
 
@@ -2470,16 +535,19 @@ struct MimoModel : CudaStage<MimoModel<G>>
 
 	static SparkStatus Residual(State *state, uint16_t *hidden, uint32_t rows, SparkGpuStream stream)
 	{
-		(void)LM_LAUNCH_DEPENDENT((MimoAddResidualKernel), LmVecBlocks<MM_THREADS>((uint64_t)rows * G::kHidden), MM_THREADS, 0, stream,
-			hidden, state->partial, (uint64_t)rows * G::kHidden);
+		if ( Mimo26Skl2Launch(MIMO26SKL2_add_elements_pdl_exact_bf16x8, LmVecBlocks<MM_THREADS>((uint64_t)rows * G::kHidden), MM_THREADS, 0u, stream,
+			hidden, state->partial, (uint64_t)rows * G::kHidden) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		return CudaStageLaunched();
 	}
 
 	static SparkStatus RmsNorm(State *state, const Frame &frame, const uint16_t *weight) { Norm(frame.step->hidden_bf16, weight, state->normed, frame.step->rows, frame.stream); return CudaStageLaunched(); }
 	static SparkStatus AddRmsNorm(State *state, const Frame &frame, const uint16_t *weight)
 	{
-		(void)LM_LAUNCH_DEPENDENT((MimoAddRmsNormKernel<MM_THREADS, G::kHidden, true>), frame.step->rows, MM_THREADS, 0, frame.stream,
-			frame.step->hidden_bf16, state->partial, weight, state->normed, G::kEpsilon);
+		if ( Mimo26Skl2Launch(MIMO26SKL2_fused_residual_rmsnorm_bf16_round_pdl_bf16x8, frame.step->rows, MM_THREADS, 0u, frame.stream,
+			frame.step->hidden_bf16, state->partial, weight, frame.step->hidden_bf16, state->normed,
+			(uint32_t)G::kHidden, (uint32_t)G::kHidden, (float)G::kEpsilon) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		return CudaStageLaunched();
 	}
 	static SparkStatus AllReduce(State *state, const Frame &frame) { return CudaStageAllReduceSum(state, frame.stream, state->partial, frame.step->rows); }

@@ -419,14 +419,12 @@ int main(void)
 			LmKvShardView rv;
 			LmKvShardViewInitialize<MotifKv>(&rv, pools[r], rig.page_table, MVF_PAGES, MVF_SLOTS, MVF_SLOTS * MVF_PAGES, rig.state->kv_error, sh);
 			cudaMemsetAsync(d_send, 0, ag_stride_bytes, rig.stream);
-			(void)LM_LAUNCH_DEPENDENT((MotifPriorKvPackKernel), max_peer_keys, 128u, 0, rig.stream, rv, seq0, win_begin, old_ctx, b0, max_peer_keys, d_send);
+			(void)MotifLaunchPriorKvPack(rv, seq0, win_begin, old_ctx, b0, max_peer_keys, d_send, rig.stream);
 			cudaMemcpyAsync(d_gathered + (uint64_t)r * ag_stride_bytes, d_send, ag_stride_bytes, cudaMemcpyDeviceToDevice, rig.stream);
 		}
 		const SparkKvShard sh0 = { degree, 0u, grain };
-		(void)LM_LAUNCH_DEPENDENT((MotifPriorKvUnpackKernel), dim3(max_peer_keys, degree), 128u, 0, rig.stream,
-			sh0, d_gathered, ag_stride_bytes, win_begin, old_ctx, b0, max_peer_keys, d_unpacked);
-		(void)LM_LAUNCH_DEPENDENT((MotifPriorKvDirectKernel), prior_keys, 128u, 0, rig.stream,
-			rig.state->views[0], seq0, win_begin, prior_keys, d_direct);
+		(void)MotifLaunchPriorKvUnpack(sh0, d_gathered, ag_stride_bytes, win_begin, old_ctx, b0, max_peer_keys, d_unpacked, rig.stream);
+		(void)MotifLaunchPriorKvDirect(rig.state->views[0], seq0, win_begin, prior_keys, d_direct, rig.stream);
 		cudaStreamSynchronize(rig.stream);
 		std::vector<uint8_t> h_dir(prior_keys * slot_bytes), h_unp(prior_keys * slot_bytes);
 		cudaMemcpy(h_dir.data(), d_direct, h_dir.size(), cudaMemcpyDeviceToHost);
