@@ -632,7 +632,7 @@ int main(void)
 		L.sh_w1_split = layer_idx == 0u ? sh_w1_s[0] : sh2_w1_s[0];
 		L.sh_w3_split = layer_idx == 0u ? sh_w3_s[0] : sh2_w3_s[0];
 		L.sh_w2_split = layer_idx == 0u ? sh_w2_s[0] : sh2_w2_s[0];
-		LM_LAUNCH((LmRowLanesKernel), step.sequences, 256u, 0, (SparkGpuStream)0, step.sequence_row_begin, step.sequence_row_indices, st->row_lane, st->row_ordinal);
+		D41RowLanesLaunch(step.sequences, 256u, (SparkGpuStream)0, step.sequence_row_begin, step.sequence_row_indices, st->row_lane, st->row_ordinal);
 		D41CompressedEmitPositionLaunch(1u, 256u, (SparkGpuStream)0, step.positions, st->bound_ratio2, nr, 2u);
 		D41CompressedEmitPositionLaunch(1u, 256u, (SparkGpuStream)0, step.positions, st->bound_ratio1, nr, 1u);
 		D41CompressedLengthLaunch(1u, 256u, (SparkGpuStream)0, step.context_length, st->length_ratio2, 8u, 2u);

@@ -11,7 +11,6 @@ LmHostDim3 blockIdx, threadIdx, blockDim, gridDim;
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
 #include "inference/kernels/kv.cuh"
-#include "inference/kernels/gqa.cuh"
 #include "inference/kernels/attn.cuh"
 
 #define THREADS 1u

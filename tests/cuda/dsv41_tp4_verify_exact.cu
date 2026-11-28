@@ -355,7 +355,7 @@ int main(void)
 		st->own_rows = 0u;
 		st->step_score_stride = 512u;
 		st->step_ratio2_stride = 512u;
-		LM_LAUNCH((LmRowLanesKernel), 1u, 256u, 0, (SparkGpuStream)0, step.sequence_row_begin, step.sequence_row_indices, st->row_lane, st->row_ordinal);
+		D41RowLanesLaunch(1u, 256u, (SparkGpuStream)0, step.sequence_row_begin, step.sequence_row_indices, st->row_lane, st->row_ordinal);
 		D41CompressedEmitPositionLaunch(1u, 256u, (SparkGpuStream)0, step.positions, st->bound_ratio2, nr, 2u);
 		D41CompressedEmitPositionLaunch(1u, 256u, (SparkGpuStream)0, step.positions, st->bound_ratio1, nr, 1u);
 		D41CompressedLengthLaunch(1u, 256u, (SparkGpuStream)0, step.context_length, st->length_ratio2, 8u, 2u);
@@ -393,7 +393,7 @@ int main(void)
 		st->own_rows = 0u;
 		st->step_score_stride = 512u;
 		st->step_ratio2_stride = 512u;
-		LM_LAUNCH((LmRowLanesKernel), nr, 256u, 0, (SparkGpuStream)0, step.sequence_row_begin, step.sequence_row_indices, st->row_lane, st->row_ordinal);
+		D41RowLanesLaunch(nr, 256u, (SparkGpuStream)0, step.sequence_row_begin, step.sequence_row_indices, st->row_lane, st->row_ordinal);
 		D41CompressedEmitPositionLaunch(1u, 256u, (SparkGpuStream)0, step.positions, st->bound_ratio2, nr, 2u);
 		D41CompressedEmitPositionLaunch(1u, 256u, (SparkGpuStream)0, step.positions, st->bound_ratio1, nr, 1u);
 		D41CompressedLengthLaunch(1u, 256u, (SparkGpuStream)0, step.context_length, st->length_ratio2, 8u, 2u);

@@ -48,7 +48,7 @@
       "production_required": true,
       "consumers": [
         "runtime/gemm.cuh",
-        "inference/kernels/gqa.cuh"
+        "inference/kernels/gqa_shard.cuh"
       ],
       "decision": {
         "policy_path": "hardware.gb10.reuse",
@@ -66,7 +66,7 @@
       "probe": "cuda_characterize",
       "production_required": true,
       "consumers": [
-        "inference/kernels/gqa.cuh"
+        "inference/kernels/gqa_shard.cuh"
       ],
       "decision": {
         "policy_path": "hardware.gb10.sparse_memory",
@@ -285,7 +285,7 @@
       "production_required": true,
       "consumers": [
         "runtime/gemm.cuh",
-        "inference/kernels/gqa.cuh",
+        "inference/kernels/gqa_shard.cuh",
         "model-families/k3/source/layer.cuh"
       ],
       "decision": {
@@ -325,7 +325,7 @@
       "probe": "model_kernel_characterize",
       "production_required": true,
       "consumers": [
-        "inference/kernels/gqa.cuh"
+        "inference/kernels/gqa_shard.cuh"
       ],
       "decision": {
         "policy_path": "kernels.gqa",

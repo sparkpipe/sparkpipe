@@ -5,7 +5,6 @@
 #include <string.h>
 #include <vector>
 #include "runtime/launch.h"
-#include "inference/kernels/cell_pack.cuh"
 #include "inference/kernels/cell_mma.cuh"
 #include "inference/kernels/route.cuh"
 #include "inference/kernels/skinny.cuh"
@@ -96,12 +95,12 @@ static uint64_t Run(void)
 		uint8_t *down_payload = (uint8_t *)Device(EXPERTS * HIDDEN_SLICE * (INTER / 2u)), *down_scale = (uint8_t *)Device(EXPERTS * HIDDEN_SLICE * (INTER / 32u));
 		for ( uint32_t rank = 0u; rank < DEGREE; ++rank )
 		{
-			local_gate[rank] = (uint8_t *)Device(LmCellPackBytes(LOCAL, INTER, HIDDEN));
-			local_up[rank] = (uint8_t *)Device(LmCellPackBytes(LOCAL, INTER, HIDDEN));
-			local_down[rank] = (uint8_t *)Device(LmCellPackBytes(LOCAL, HIDDEN, INTER));
-			REQUIRE(LmCellPackMxfp4(w1 + rank * LOCAL * up_bytes, s1 + rank * LOCAL * up_scales, local_gate[rank], LOCAL, INTER, HIDDEN, 0) == LM_LAUNCH_OK);
-			REQUIRE(LmCellPackMxfp4(w3 + rank * LOCAL * up_bytes, s3 + rank * LOCAL * up_scales, local_up[rank], LOCAL, INTER, HIDDEN, 0) == LM_LAUNCH_OK);
-			REQUIRE(LmCellPackMxfp4(w2 + rank * LOCAL * down_bytes, s2 + rank * LOCAL * down_scales, local_down[rank], LOCAL, HIDDEN, INTER, 0) == LM_LAUNCH_OK);
+			local_gate[rank] = (uint8_t *)Device(D41CellPackBytes(LOCAL, INTER, HIDDEN));
+			local_up[rank] = (uint8_t *)Device(D41CellPackBytes(LOCAL, INTER, HIDDEN));
+			local_down[rank] = (uint8_t *)Device(D41CellPackBytes(LOCAL, HIDDEN, INTER));
+			REQUIRE(D41CellPackMxfp4(w1 + rank * LOCAL * up_bytes, s1 + rank * LOCAL * up_scales, local_gate[rank], LOCAL, INTER, HIDDEN, 0) == LM_LAUNCH_OK);
+			REQUIRE(D41CellPackMxfp4(w3 + rank * LOCAL * up_bytes, s3 + rank * LOCAL * up_scales, local_up[rank], LOCAL, INTER, HIDDEN, 0) == LM_LAUNCH_OK);
+			REQUIRE(D41CellPackMxfp4(w2 + rank * LOCAL * down_bytes, s2 + rank * LOCAL * down_scales, local_down[rank], LOCAL, HIDDEN, INTER, 0) == LM_LAUNCH_OK);
 			for ( uint32_t part = 0u; part < 2u; ++part )
 			{
 				const uint8_t *weights = part == 0u ? w1 : w3, *weight_scales = part == 0u ? s1 : s3;
@@ -114,10 +113,10 @@ static uint64_t Run(void)
 				EXPERTS, cudaMemcpyDeviceToDevice));
 			CUDA(cudaMemcpy2D(down_scale, HIDDEN_SLICE * (INTER / 32u), s2 + rank * HIDDEN_SLICE * (INTER / 32u), down_scales, HIDDEN_SLICE * (INTER / 32u),
 				EXPERTS, cudaMemcpyDeviceToDevice));
-			slice_up[rank] = (uint8_t *)Device(LmCellPackBytes(EXPERTS, 2u * SLICE, HIDDEN));
-			slice_down[rank] = (uint8_t *)Device(LmCellPackBytes(EXPERTS, HIDDEN_SLICE, INTER));
-			REQUIRE(LmCellPackMxfp4(payload, scales, slice_up[rank], EXPERTS, 2u * SLICE, HIDDEN, 0) == LM_LAUNCH_OK);
-			REQUIRE(LmCellPackMxfp4(down_payload, down_scale, slice_down[rank], EXPERTS, HIDDEN_SLICE, INTER, 0) == LM_LAUNCH_OK);
+			slice_up[rank] = (uint8_t *)Device(D41CellPackBytes(EXPERTS, 2u * SLICE, HIDDEN));
+			slice_down[rank] = (uint8_t *)Device(D41CellPackBytes(EXPERTS, HIDDEN_SLICE, INTER));
+			REQUIRE(D41CellPackMxfp4(payload, scales, slice_up[rank], EXPERTS, 2u * SLICE, HIDDEN, 0) == LM_LAUNCH_OK);
+			REQUIRE(D41CellPackMxfp4(down_payload, down_scale, slice_down[rank], EXPERTS, HIDDEN_SLICE, INTER, 0) == LM_LAUNCH_OK);
 			CUDA(cudaDeviceSynchronize());
 		}
 		CUDA(cudaFree(payload)); CUDA(cudaFree(scales)); CUDA(cudaFree(down_payload)); CUDA(cudaFree(down_scale));

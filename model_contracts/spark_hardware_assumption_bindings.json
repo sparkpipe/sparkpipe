@@ -45,7 +45,7 @@
         },
         {
           "binding_mode": "generated_policy",
-          "path": "inference/kernels/gqa.cuh"
+          "path": "inference/kernels/gqa_shard.cuh"
         }
       ],
       "fallback": "forbidden",
@@ -59,7 +59,7 @@
       "consumers": [
         {
           "binding_mode": "generated_policy",
-          "path": "inference/kernels/gqa.cuh"
+          "path": "inference/kernels/gqa_shard.cuh"
         }
       ],
       "fallback": "forbidden",
@@ -253,7 +253,7 @@
         },
         {
           "binding_mode": "generated_policy",
-          "path": "inference/kernels/gqa.cuh"
+          "path": "inference/kernels/gqa_shard.cuh"
         },
         {
           "binding_mode": "generated_policy",
@@ -289,7 +289,7 @@
       "consumers": [
         {
           "binding_mode": "generated_policy",
-          "path": "inference/kernels/gqa.cuh"
+          "path": "inference/kernels/gqa_shard.cuh"
         }
       ],
       "fallback": "forbidden",

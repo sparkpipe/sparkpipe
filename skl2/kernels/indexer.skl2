@@ -637,14 +637,8 @@ kernel[IDX_BLK128, 64] index_tail_128(
     acqbulk();
     reg u32 rl = ctaid_x(); reg u32 d = tid_x();
     if (commit == 0 || d >= d_dim) { preexit(); return; }
-    reg u32 beg = ldg32_persist(ptr_add(seq_row_begin, rl, 4));
-    reg u32 count = 0;
-    if ((row_count[0] | row_count[1]) != 0) {
-        count = ldg32_persist(ptr_add(row_count, rl, 4));
-    } else {
-        count = ldg32_persist(ptr_add(seq_row_begin, rl + 1, 4)) - beg;
-    }
-    if (count == 0) { preexit(); return; }
+    reg u32 beg = 0; reg u32 count = 0;
+    seq_lane_bounds_or_exit(seq_row_begin, row_count, rl, beg, count);
     reg u32 r_first = ldg32_persist(ptr_add(seq_row_indices, beg, 4));
     reg u32 r_last = ldg32_persist(ptr_add(seq_row_indices, beg + count - 1, 4));
     reg u32 first = ldg32_persist(ptr_add(positions, r_first, 4));

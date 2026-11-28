@@ -21,15 +21,11 @@
 #include "inference/kernels/attn_shard.cuh"
 #include "inference/kernels/attn_shard_prefill.cuh"
 #include "inference/kernels/cell_mma.cuh"
-#include "inference/kernels/cell_pack.cuh"
 #include "inference/kernels/hc.cuh"
-#include "inference/kernels/hc_site.cuh"
 #include "inference/kernels/fused/collapse_norm.cuh"
 #include "inference/kernels/index_score.cuh"
 #include "inference/kernels/index_shard.cuh"
 #include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/mx_gemm.cuh"
-#include "inference/kernels/cell_mx.cuh"
 #include "inference/kernels/norm.cuh"
 #include "inference/kernels/route.cuh"
 #include "inference/kernels/skinny.cuh"
@@ -200,7 +196,7 @@ static_assert(D41_MOE_CODES == 0u || (D41_EXPERT_SLICE % 16u == 0u && (D41_EXPER
 	"the down projection's fp8 rows assemble from 16-byte code vectors and 2-byte scale pairs of one source each and split into 128-wide tiles");
 static_assert(!D41_WHOLE || (D41_HIDDEN % D41_FP8_BLOCK == 0u && D41_FFN_GATHER_ELEMENTS <= D41_HIDDEN && 2u * D41_FFN_GATHER_ELEMENTS <= D41_TP * D41_MOE_ROW_ELEMENTS),
 	"an owner's expert input rows cross as fp8 codes, scales and routes inside the MoE exchange buffers");
-static_assert(!D41_WHOLE || (D41_WO_A_ROWS % LM_MX_TILE_K == 0u && D41_OWNER_OUTPUT_ELEMENTS % 8u == 0u && D41_OWNER_OUTPUT_ELEMENTS <= D41_HIDDEN &&
+static_assert(!D41_WHOLE || (D41_WO_A_ROWS % D41_MX_TILE_K == 0u && D41_OWNER_OUTPUT_ELEMENTS % 8u == 0u && D41_OWNER_OUTPUT_ELEMENTS <= D41_HIDDEN &&
 	D41_OWNER_OUTPUT_ELEMENTS <= D41_TP * D41_MOE_ROW_ELEMENTS && D41_WO_A_ROWS / 2u <= D41_HIDDEN),
 	"an owner's attention output rows cross as fp8 codes with their scales inside the MoE exchange buffers, and every rank's o_b rows gather as collective rows");
 static_assert(!D41_WHOLE || D41_HIDDEN <= D41_TP * D41_MOE_ROW_ELEMENTS,
@@ -216,7 +212,7 @@ static_assert(D41_ENGRAM_KV_ROWS == SPARK_DSV41_FLASH_ENGRAM_KV_ROWS && D41_ENGR
 static_assert(!D41_ROWS || D41_MOE_INTER / D41_SHARED_GRANULE >= D41_TP, "every rank takes at least one granule of the shared expert");
 static_assert(D41_MOE_INTER % D41_SHARED_GRANULE == 0u && D41_SHARED_GRANULE % D41_FP8_BLOCK == 0u,
 	"the shared expert width splits into whole fp8 blocks and whole dense GEMM k tiles");
-static_assert(D41K_HC == LM_HC_SITE_STREAMS, "the stream expansion writes every hyper-connection stream");
+static_assert(D41K_HC == 4u, "the stream expansion writes every hyper-connection stream");
 
 #include "dsv41_flash_fused.cuh"
 
@@ -453,14 +449,14 @@ static uint32_t D41AttentionSplitOwn(const D41ModelState *state, const SparkStag
 static uint32_t D41MxReady(const D41Mx *mx, uint32_t rows, uint32_t input_dimension, uint32_t row_invariant)
 {
 	return mx != 0 && mx->codes != 0 && rows >= D41_MX_MIN_ROWS &&
-		(row_invariant == 0u || (D41_WHOLE && rows <= 128u)) && input_dimension % LM_MX_TILE_K == 0u &&
+		(row_invariant == 0u || (D41_WHOLE && rows <= 128u)) && input_dimension % D41_MX_TILE_K == 0u &&
 		input_dimension <= D41_MX_WIDTH ? 1u : 0u;
 }
 
 static uint32_t D41MxSmallReady(const D41Mx *mx, const D41Fp8Linear *linear, const void *destination, uint32_t rows, uint32_t input_dimension,
 	uint32_t output_dimension)
 {
-	return rows != 0u && rows <= 256u && input_dimension % LM_MX_TILE_K == 0u && output_dimension != 0u && (output_dimension & 1u) == 0u &&
+	return rows != 0u && rows <= 256u && input_dimension % D41_MX_TILE_K == 0u && output_dimension != 0u && (output_dimension & 1u) == 0u &&
 		(((uintptr_t)mx->codes | (uintptr_t)linear->weight) & 15u) == 0u && (((uintptr_t)mx->scales | (uintptr_t)linear->scale | (uintptr_t)destination) & 3u) == 0u ? 1u : 0u;
 }
 
@@ -533,7 +529,7 @@ static int32_t D41LinearMx(const D41Fp8Linear *linear, const D41Mx *mx, uint16_t
 		return D41LaunchMxSmall<false>(rows > 16u && ((rows + 31u) / 32u) * ((output_dimension + 63u) / 64u) >= multiprocessors,
 			mx, linear, destination, output_dimension, (const D41Fp8Linear *)0, (void *)0, 0u, rows, input_dimension, out_stride, out_col,
 			skip_sequence, skip_context, skip_position, skip_max_context, stream);
-	return LmMxGemmDenseGrid(mx->codes, mx->scales, linear->weight, linear->scale, destination, rows, input_dimension, output_dimension, out_stride, out_col,
+	return D41MxGemmDenseGrid(mx->codes, mx->scales, linear->weight, linear->scale, destination, rows, input_dimension, output_dimension, out_stride, out_col,
 		multiprocessors, mx->grid != 0u ? mx->grid : multiprocessors, stream);
 }
 
@@ -569,7 +565,7 @@ static int32_t D41Linear(const D41Fp8Linear *linear, const uint16_t *source, uin
 {
 	if ( D41MxReady(mx, rows, input_dimension, row_invariant) != 0u )
 	{
-		const int32_t status = LmMxQuantize(source, mx->codes, mx->scales, (uint64_t)rows * input_dimension, stream);
+		const int32_t status = D41MxQuantize(source, mx->codes, mx->scales, (uint64_t)rows * input_dimension, stream);
 		return status != LM_LAUNCH_OK ? status : D41LinearMx(linear, mx, destination, rows, input_dimension, output_dimension, multiprocessors, stream,
 			0u, 0u, (const uint32_t *)0, (const uint32_t *)0, (const uint32_t *)0, 0u, row_invariant);
 	}
@@ -641,7 +637,7 @@ static int32_t D41LinearPair(const D41Fp8Linear *first, const D41Fp8Linear *seco
 {
 	if ( D41MxReady(mx, rows, input_dimension, row_invariant) != 0u )
 	{
-		const int32_t status = LmMxQuantize(source, mx->codes, mx->scales, (uint64_t)rows * input_dimension, stream);
+		const int32_t status = D41MxQuantize(source, mx->codes, mx->scales, (uint64_t)rows * input_dimension, stream);
 		return status != LM_LAUNCH_OK ? status : D41LinearPairMx(first, second, mx, first_destination, second_destination, rows, input_dimension,
 			first_dimension, second_dimension, multiprocessors, stream, second_skip_sequence, second_skip_context, second_skip_position,
 			second_skip_max_context, row_invariant);
@@ -845,7 +841,7 @@ static void D41EngramHash(D41ModelState *state, uint32_t which, const SparkStage
 			(uint32_t)(state->recurrent_bytes / sizeof(int32_t)), engram->multipliers, engram->primes, engram->offsets, ids, step->rows,
 			D41_ENGRAM_ORDERS, D41_ENGRAM_HEADS, state->engram_pad);
 	else
-		LM_LAUNCH((LmNgramHashKernel), (step->rows + 63u) / 64u, 64u, 0, stream, step->token_ids, state->token_map, step->positions,
+		D41NgramHashLaunch((step->rows + 63u) / 64u, 64u, stream, step->token_ids, state->token_map, step->positions,
 			state->row_lane, state->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index,
 			(const int32_t *)(state->recurrent + state->ring_bytes + state->compressor_bytes), (uint32_t)(state->recurrent_bytes / sizeof(int32_t)),
 			engram->multipliers, engram->primes, engram->offsets, ids, step->rows, D41_ENGRAM_ORDERS, D41_ENGRAM_HEADS, state->engram_pad, -1, 0u);
@@ -875,7 +871,7 @@ static SparkStatus D41EngramAheadBegin(D41ModelState *state, const SparkStageRun
 
 static void D41NgramHistory(D41ModelState *state, const SparkStageRunnerStep *step, SparkGpuStream stream)
 {
-	LM_LAUNCH((LmNgramHistoryKernel), (step->sequences + 63u) / 64u, 64u, 0, stream, step->token_ids, state->token_map, step->sequence_row_begin,
+	D41NgramHistoryLaunch((step->sequences + 63u) / 64u, 64u, stream, step->token_ids, state->token_map, step->sequence_row_begin,
 		step->sequence_row_indices, step->recurrent_index,
 		(int32_t *)(state->recurrent + state->ring_bytes + state->compressor_bytes), (uint32_t)(state->recurrent_bytes / sizeof(int32_t)),
 		step->sequences, D41_ENGRAM_ORDERS, step->commit, (const uint32_t *)0);
@@ -958,7 +954,7 @@ static SparkStatus D41EngramApply(D41ModelState *state, uint32_t which, const Sp
 	{
 		if ( SparkGpuLaunchHostFunc(stream, D41EngramAheadJoin, D41EngramCallOf(state, which, rows)) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		LM_LAUNCH((LmNgramGatherFetchedE8m0Kernel), dim3(rows, D41_ENGRAM_COLUMNS), D41_THREADS, 0, stream, state->engram_ahead_ids[which],
+		D41NgramGatherFetchedE8m0Launch(dim3(rows, D41_ENGRAM_COLUMNS), D41_THREADS, stream, state->engram_ahead_ids[which],
 			state->engram_ahead_rows[which], engram->scale, state->engram_embed, engram->first_row, engram->local_rows, D41_ENGRAM_COLUMNS,
 			D41_ENGRAM_HEAD_DIM);
 	}
@@ -966,11 +962,11 @@ static SparkStatus D41EngramApply(D41ModelState *state, uint32_t which, const Sp
 	{
 		if ( SparkGpuLaunchHostFunc(stream, D41EngramFetch, D41EngramCallOf(state, which, rows)) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		LM_LAUNCH((LmNgramGatherFetchedE8m0Kernel), dim3(rows, D41_ENGRAM_COLUMNS), D41_THREADS, 0, stream, state->engram_ids, state->engram_rows, engram->scale,
+		D41NgramGatherFetchedE8m0Launch(dim3(rows, D41_ENGRAM_COLUMNS), D41_THREADS, stream, state->engram_ids, state->engram_rows, engram->scale,
 			state->engram_embed, engram->first_row, engram->local_rows, D41_ENGRAM_COLUMNS, D41_ENGRAM_HEAD_DIM);
 	}
 	else
-		LM_LAUNCH((LmNgramGatherE8m0Kernel), dim3(rows, D41_ENGRAM_COLUMNS), D41_THREADS, 0, stream, ids, engram->payload, engram->scale,
+		D41NgramGatherE8m0Launch(dim3(rows, D41_ENGRAM_COLUMNS), D41_THREADS, stream, ids, engram->payload, engram->scale,
 			state->engram_embed, engram->first_row, engram->local_rows, D41_ENGRAM_COLUMNS, D41_ENGRAM_HEAD_DIM);
 	status = D41Launched();
 	if ( status == SPARK_STATUS_OK && own != 0u )
@@ -1364,7 +1360,7 @@ static SparkStatus D41OutputToOwners(D41ModelState *state, uint32_t index, uint3
 	if ( state->own_pad != 0u )
 		SparkGpuMemsetAsync(state->wo_a_out + (uint64_t)rows * D41_WO_A_ROWS, 0, (uint64_t)state->own_pad * D41_WO_A_ROWS * sizeof(uint16_t), stream);
 	for ( uint32_t owner = 0u; owner < D41_TP; ++owner )
-		if ( LmMxQuantize(state->wo_a_out + (uint64_t)owner * own * D41_WO_A_ROWS, send + owner * block, send + owner * block + codes_bytes, codes_bytes,
+		if ( D41MxQuantize(state->wo_a_out + (uint64_t)owner * own * D41_WO_A_ROWS, send + owner * block, send + owner * block + codes_bytes, codes_bytes,
 			stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	status = D41Launched();
@@ -1376,7 +1372,7 @@ static SparkStatus D41OutputToOwners(D41ModelState *state, uint32_t index, uint3
 	for ( uint32_t source = 0u; source < D41_TP; ++source )
 	{
 		const uint64_t at = (uint64_t)index * D41_TP + source;
-		if ( LmMxGemmDense(received + source * block, received + source * block + codes_bytes, state->o_b_all + at * slice,
+		if ( D41MxGemmDense(received + source * block, received + source * block + codes_bytes, state->o_b_all + at * slice,
 			state->o_b_all_scale + at * slice_scale, state->partial + (uint64_t)source * own * D41_HIDDEN, own, D41_WO_A_ROWS, D41_HIDDEN, 0u, 0u, sms,
 			stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -1952,7 +1948,7 @@ static SparkStatus D41AttentionWhole(D41ModelState *state, const D41Layer *layer
 	{
 		if ( D41MxReady(&state->mx, rows, D41_GROUP_WIDTH, state->row_invariant) != 0u )
 		{
-			if ( LmMxQuantizeRows(state->attn_merged + (uint64_t)group * D41_GROUP_WIDTH, local_width, state->mx.codes, state->mx.scales, rows, D41_GROUP_WIDTH,
+			if ( D41MxQuantizeRows(state->attn_merged + (uint64_t)group * D41_GROUP_WIDTH, local_width, state->mx.codes, state->mx.scales, rows, D41_GROUP_WIDTH,
 				stream) != LM_LAUNCH_OK ||
 				D41LinearMx(&layer->o_a[group], &state->mx, state->wo_a_out, rows, D41_GROUP_WIDTH, D41_GROUP_ROWS, sms, stream,
 				D41_WO_A_ROWS, group * D41_GROUP_ROWS) != LM_LAUNCH_OK )
@@ -2011,7 +2007,7 @@ static SparkStatus D41AttentionRows(D41ModelState *state, const D41Layer *layer,
 	for ( uint32_t part = 0u; part < parts; ++part )
 	{
 		uint16_t *query = state->q_local + (uint64_t)part * own * part_width;
-		if ( LmMxGemmDense(qcodes, qscales, layer->q_b.weight + (uint64_t)part * part_width * D41_QLORA,
+		if ( D41MxGemmDense(qcodes, qscales, layer->q_b.weight + (uint64_t)part * part_width * D41_QLORA,
 			layer->q_b.scale + (uint64_t)part * part_width * (D41_QLORA / D41_FP8_BLOCK), query, own, D41_QLORA, part_width, 0u, 0u,
 			sms, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -2023,7 +2019,7 @@ static SparkStatus D41AttentionRows(D41ModelState *state, const D41Layer *layer,
 		status = D41Compress(state, layer, index, step, stream);
 	if ( status == SPARK_STATUS_OK && indexed != 0u )
 	{
-		if ( LmMxGemmDense(qcodes, qscales, layer->idx_q_b.weight, layer->idx_q_b.scale, state->idx_pack_local, own, D41_QLORA, index_width, 0u, 0u, sms,
+		if ( D41MxGemmDense(qcodes, qscales, layer->idx_q_b.weight, layer->idx_q_b.scale, state->idx_pack_local, own, D41_QLORA, index_width, 0u, 0u, sms,
 				stream) != LM_LAUNCH_OK ||
 			D41Project(layer->idx_wp, state->x_complete != 0u ? state->x + (uint64_t)first * D41_HIDDEN : state->own_x, state->idx_w_full, 0, own,
 				D41_HIDDEN, D41_LOCAL_INDEX_HEADS, sms, state->row_invariant, stream) != LM_LAUNCH_OK )
@@ -2078,7 +2074,7 @@ static SparkStatus D41AttentionRows(D41ModelState *state, const D41Layer *layer,
 	{
 		const uint8_t *group_codes[D41_LOCAL_GROUPS], *group_scales[D41_LOCAL_GROUPS], *group_weights[D41_LOCAL_GROUPS], *group_weight_scales[D41_LOCAL_GROUPS];
 		uint32_t group_columns[D41_LOCAL_GROUPS];
-		static_assert(D41_LOCAL_GROUPS <= LM_MX_MAX_GROUPS, "one launch multiplies every output group");
+		static_assert(D41_LOCAL_GROUPS <= D41_MX_MAX_GROUPS, "one launch multiplies every output group");
 		for ( uint32_t group = 0u; group < D41_LOCAL_GROUPS; ++group )
 		{
 			const uint8_t *part_out = codes + (uint64_t)(group / 2u) * part_bytes;
@@ -2089,12 +2085,12 @@ static SparkStatus D41AttentionRows(D41ModelState *state, const D41Layer *layer,
 			group_weight_scales[group] = layer->o_a[group].scale;
 			group_columns[group] = group * D41_GROUP_ROWS;
 		}
-		if ( LmMxGemmGrouped(group_codes, group_scales, group_weights, group_weight_scales, group_columns, D41_LOCAL_GROUPS, state->wo_a_out, own,
+		if ( D41MxGemmGrouped(group_codes, group_scales, group_weights, group_weight_scales, group_columns, D41_LOCAL_GROUPS, state->wo_a_out, own,
 			D41_GROUP_WIDTH, D41_GROUP_ROWS, D41_WO_A_ROWS, sms, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	if ( LmMxQuantize(state->wo_a_out, state->mx.codes, state->mx.scales, (uint64_t)own * D41_WO_A_ROWS, stream) != LM_LAUNCH_OK ||
-		LmMxGemmDense(state->mx.codes, state->mx.scales, layer->o_b.weight, layer->o_b.scale, state->own_out, own, D41_WO_A_ROWS, D41_HIDDEN, 0u, 0u, sms,
+	if ( D41MxQuantize(state->wo_a_out, state->mx.codes, state->mx.scales, (uint64_t)own * D41_WO_A_ROWS, stream) != LM_LAUNCH_OK ||
+		D41MxGemmDense(state->mx.codes, state->mx.scales, layer->o_b.weight, layer->o_b.scale, state->own_out, own, D41_WO_A_ROWS, D41_HIDDEN, 0u, 0u, sms,
 			stream) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	state->owner_reduced = 1u;
@@ -2411,9 +2407,9 @@ static int32_t D41SharedUp(D41ModelState *state, const D41Layer *layer, uint32_t
 		{
 			const uint8_t *codes = (const uint8_t *)state->moe_received + source * segment;
 			const uint64_t first = (uint64_t)source * own * state->shared_width;
-			if ( LmMxGemmDense(codes, codes + (uint64_t)own * D41_HIDDEN, layer->sh_w1.weight, layer->sh_w1.scale, state->shared_gate + first, own,
+			if ( D41MxGemmDense(codes, codes + (uint64_t)own * D41_HIDDEN, layer->sh_w1.weight, layer->sh_w1.scale, state->shared_gate + first, own,
 				D41_HIDDEN, state->shared_width, 0u, 0u, sms, stream) != LM_LAUNCH_OK ||
-				LmMxGemmDense(codes, codes + (uint64_t)own * D41_HIDDEN, layer->sh_w3.weight, layer->sh_w3.scale, state->shared_up + first, own,
+				D41MxGemmDense(codes, codes + (uint64_t)own * D41_HIDDEN, layer->sh_w3.weight, layer->sh_w3.scale, state->shared_up + first, own,
 				D41_HIDDEN, state->shared_width, 0u, 0u, sms, stream) != LM_LAUNCH_OK )
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		}
@@ -2470,21 +2466,21 @@ static SparkStatus D41MoeExchanged(D41ModelState *state, const D41Layer *layer, 
 			state->route_source_token, 2u * D41_MOE_INTER, D41_HIDDEN, D41_GEMM_TILE_N, state->tile_prefix_up, state->tile_prefix_down, stream)) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	LM_LAUNCH((LmPackedRouteWeightKernel), (routes + 255u) / 256u, 256u, 0, stream, state->route_packed_row, state->route_weight, state->packed_weight, routes);
-	D41FinalizeMapLaunch<D41_TP>((rows + 255u) / 256u, 256u, stream, state->route_expert, state->route_packed_row, state->exchange_received, state->exchange_rows, D41_TOPK, groups, rows, LM_CELL_MX_MAPPED, state->route_output_row);
+	D41FinalizeMapLaunch<D41_TP>((rows + 255u) / 256u, 256u, stream, state->route_expert, state->route_packed_row, state->exchange_received, state->exchange_rows, D41_TOPK, groups, rows, D41_CELL_MX_MAPPED, state->route_output_row);
 	D41RecordPlaceLaunch<D41_TP>((routes + 255u) / 256u, 256u, stream, state->route_source_token, routes, state->exchange_received, state->exchange_rows);
-	LmCellMxCodes received = LmCellMxPacked((const uint8_t *)state->moe_received, (const uint8_t *)state->moe_received + D41_HIDDEN, D41_HIDDEN);
+	D41CellMxCodes received = D41CellMxPacked((const uint8_t *)state->moe_received, (const uint8_t *)state->moe_received + D41_HIDDEN, D41_HIDDEN);
 	received.code_stride = (uint64_t)D41_FFN_GATHER_ELEMENTS * sizeof(uint16_t);
 	received.scale_stride = received.code_stride;
-	LmCellMxCodes down = LmCellMxPacked(codes, codes + (uint64_t)routes * D41_MOE_INTER, D41_MOE_INTER);
+	D41CellMxCodes down = D41CellMxPacked(codes, codes + (uint64_t)routes * D41_MOE_INTER, D41_MOE_INTER);
 	down.output_rows = state->route_output_row;
 	down.mapped_output = state->moe_final;
 	if ( D41Launched() != SPARK_STATUS_OK ||
-		LmCellMxExpertsSplit(layer->e_w13_cells, held != 0u ? layer->e_w13_backup : (const uint8_t *)0, held != 0u ? D41_LOCAL_EXPERTS : 0u,
+		D41CellMxExpertsSplit(layer->e_w13_cells, held != 0u ? layer->e_w13_backup : (const uint8_t *)0, held != 0u ? D41_LOCAL_EXPERTS : 0u,
 		received, gate_up, state->group_row_offset, state->route_source_token, groups, routes, 0u, D41_HIDDEN, 2u * D41_MOE_INTER, stream) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	D41ExpertActLaunch(dim3(D41Blocks(D41_MOE_INTER / 8u), routes < D41_ACT_BLOCKS ? routes : D41_ACT_BLOCKS), D41_THREADS, stream, gate_up, state->packed_weight, state->group_row_offset, groups, codes, (uint16_t *)0, routes, D41_MOE_INTER, D41_SWIGLU_LIMIT);
 	if ( D41Launched() != SPARK_STATUS_OK ||
-		LmCellMxExpertsSplit(layer->e_w2_cells, held != 0u ? layer->e_w2_backup : (const uint8_t *)0, held != 0u ? D41_LOCAL_EXPERTS : 0u, down,
+		D41CellMxExpertsSplit(layer->e_w2_cells, held != 0u ? layer->e_w2_backup : (const uint8_t *)0, held != 0u ? D41_LOCAL_EXPERTS : 0u, down,
 			state->expert_slice, state->group_row_offset, (const uint32_t *)0, groups, routes, 1u, D41_MOE_INTER, D41_HIDDEN, stream) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	D41ExchangeFinalizeLaunch<D41_TP>(dim3(D41Blocks(D41_HIDDEN / 8u), rows), D41_THREADS, stream, state->expert_slice, state->route_packed_row, state->route_expert, state->exchange_received, state->exchange_rows, D41_TOPK, groups, D41_HIDDEN, 1u, state->moe_final);
@@ -2549,8 +2545,8 @@ static int32_t D41MoeWholeSplitW13(D41ModelState *state, const D41Layer *layer, 
 #endif
 	(void)fast_direct;
 	const uint32_t local_routes = (routes + D41_TP - 1u) / D41_TP;
-	return LmCellMxExpertsSplit(layer->e_w13_cells, balanced != 0u ? layer->e_w13_backup : (const uint8_t *)0, balanced != 0u ? D41_LOCAL_EXPERTS : 0u,
-		LmCellMxPacked(state->mx.codes, state->mx.scales, D41_HIDDEN), gate_up, state->group_row_offset, state->route_source_token, groups, local_routes, 0u,
+	return D41CellMxExpertsSplit(layer->e_w13_cells, balanced != 0u ? layer->e_w13_backup : (const uint8_t *)0, balanced != 0u ? D41_LOCAL_EXPERTS : 0u,
+		D41CellMxPacked(state->mx.codes, state->mx.scales, D41_HIDDEN), gate_up, state->group_row_offset, state->route_source_token, groups, local_routes, 0u,
 		D41_HIDDEN, 2u * D41_MOE_INTER, stream);
 }
 
@@ -2569,8 +2565,8 @@ static int32_t D41MoeWholeSplitW2(D41ModelState *state, const D41Layer *layer, c
 #endif
 	(void)fast_direct;
 	const uint32_t local_routes = (routes + D41_TP - 1u) / D41_TP;
-	return LmCellMxExpertsSplit(layer->e_w2_cells, balanced != 0u ? layer->e_w2_backup : (const uint8_t *)0, balanced != 0u ? D41_LOCAL_EXPERTS : 0u,
-		LmCellMxPacked(codes, codes + (uint64_t)routes * D41_MOE_INTER, D41_MOE_INTER), state->expert_slice, state->group_row_offset,
+	return D41CellMxExpertsSplit(layer->e_w2_cells, balanced != 0u ? layer->e_w2_backup : (const uint8_t *)0, balanced != 0u ? D41_LOCAL_EXPERTS : 0u,
+		D41CellMxPacked(codes, codes + (uint64_t)routes * D41_MOE_INTER, D41_MOE_INTER), state->expert_slice, state->group_row_offset,
 		(const uint32_t *)0, groups, local_routes, 1u, D41_MOE_INTER, D41_HIDDEN, stream);
 }
 
@@ -2869,7 +2865,7 @@ static SparkStatus D41Moe(D41ModelState *state, const D41Layer *layer, const Spa
 #endif
 	}
 	else if ( (mx_up != 0u ?
-		LmCellMxExperts(layer->e_w13_cells, state->mx.codes, state->mx.scales, state->expert_gate_up, state->group_row_offset,
+		D41CellMxExperts(layer->e_w13_cells, state->mx.codes, state->mx.scales, state->expert_gate_up, state->group_row_offset,
 			state->route_source_token, D41_EXPERTS, routes, 0u, D41_HIDDEN, 2u * D41_EXPERT_SLICE, stream) :
 		D41Experts(layer->e_w13_cells, state->xq, state->expert_gate_up, state, rows, routes, 0u, D41_HIDDEN, 2u * D41_EXPERT_SLICE, D41_EXPERTS, stream)) !=
 		LM_LAUNCH_OK ||
@@ -2924,7 +2920,7 @@ static SparkStatus D41Moe(D41ModelState *state, const D41Layer *layer, const Spa
 		else
 			D41ActAssembleQdqLaunch(D41ItemGrid(D41_MOE_INTER / D41_THREADS, routes), D41_THREADS, stream, state->moe_received + route_base, state->expert_act, D41_EXPERT_SLICE, D41_MOE_INTER, stride, routes, D41_MOE_CODES);
 		if ( (mx_down != 0u ?
-			LmCellMxExperts(layer->e_w2_cells, down_codes, down_codes + (uint64_t)routes * D41_MOE_INTER, state->expert_slice, state->group_row_offset,
+			D41CellMxExperts(layer->e_w2_cells, down_codes, down_codes + (uint64_t)routes * D41_MOE_INTER, state->expert_slice, state->group_row_offset,
 				(const uint32_t *)0, D41_EXPERTS, routes, 1u, D41_MOE_INTER, D41_HIDDEN_SLICE, stream) :
 			D41Experts(layer->e_w2_cells, state->expert_act, state->expert_slice, state, rows, routes, 1u, D41_MOE_INTER, D41_HIDDEN_SLICE, D41_EXPERTS, stream)) !=
 			LM_LAUNCH_OK )
@@ -2994,7 +2990,7 @@ static SparkStatus D41FfnGather(D41ModelState *state, const D41Layer *layer, con
 			state->route_expert + (uint64_t)first * D41_TOPK, state->route_weight + (uint64_t)first * D41_TOPK, layer->router_bias, 0, D41_ROUTE_SCALE,
 			step->route_fault, stream) != SPARK_GPU_SUCCESS) )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( pre_coded == 0u && LmMxQuantize(state->own_x, block, block + (uint64_t)own * D41_HIDDEN, (uint64_t)own * D41_HIDDEN, stream) != LM_LAUNCH_OK )
+	if ( pre_coded == 0u && D41MxQuantize(state->own_x, block, block + (uint64_t)own * D41_HIDDEN, (uint64_t)own * D41_HIDDEN, stream) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( routed != 0u )
 		D41FfnPackLaunch((routed * D41_TOPK + D41_THREADS - 1u) / D41_THREADS, D41_THREADS, stream, state->route_expert + (uint64_t)first * D41_TOPK, state->route_weight + (uint64_t)first * D41_TOPK, block, own, routed, D41_HIDDEN, D41_TOPK);
@@ -3092,7 +3088,7 @@ static SparkStatus D41FfnExchange(D41ModelState *state, const D41Layer *layer, c
 		LmTopkRouteLaunch<D41_THREADS,D41_TOPK,true,LM_TOPK_SCORE_SQRT_SOFTPLUS>(routed, state->router_logits, D41_EXPERTS, state->route_expert,
 			state->route_weight, layer->router_bias, 0, D41_ROUTE_SCALE, step->route_fault, stream) != SPARK_GPU_SUCCESS) )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( (pre_coded == 0u && LmMxQuantize(state->own_x, codes, scales, (uint64_t)own * D41_HIDDEN, stream) != LM_LAUNCH_OK) ||
+	if ( (pre_coded == 0u && D41MxQuantize(state->own_x, codes, scales, (uint64_t)own * D41_HIDDEN, stream) != LM_LAUNCH_OK) ||
 		SparkGpuEventRecord(state->shared_fork, stream) != SPARK_GPU_SUCCESS || SparkGpuStreamWaitEvent(state->shared_stream, state->shared_fork, 0u) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( routed != 0u &&
@@ -3358,7 +3354,7 @@ static SparkStatus D41TailStep(D41ModelState *state, const SparkStageRunnerStep 
 	LM_LAUNCH((LmDenseRowOffsetsKernel), 1u, 1u, 0, stream, state->tail_row_begin, tail->rows);
 	D41CompressedEmitPositionLaunch((tail->rows + 255u) / 256u, 256u, stream, tail->positions, state->bound_ratio2, tail->rows, 2u);
 	D41CompressedEmitPositionLaunch((tail->rows + 255u) / 256u, 256u, stream, tail->positions, state->bound_ratio1, tail->rows, 1u);
-	LM_LAUNCH((LmRowLanesKernel), 1u, 256u, 0, stream, tail->sequence_row_begin, tail->sequence_row_indices, state->row_lane, state->row_ordinal);
+	D41RowLanesLaunch(1u, 256u, stream, tail->sequence_row_begin, tail->sequence_row_indices, state->row_lane, state->row_ordinal);
 	return D41Launched();
 }
 
@@ -3535,14 +3531,15 @@ struct D41Cuda : CudaStage<D41Cuda>
 		D41RopeTableLaunch(rows, D41K_ROPE_PAIRS, stream, step->positions, state->full_frequency, state->rope_sc_full, state->rope_sc_compress, rows);
 		if ( step->tree != 0u )
 			D41CompressedTreeMapLaunch((rows + 255u) / 256u, 256u, stream, step->fork_positions, step->slot_offsets, state->fork_ratio2, state->offset_ratio2, rows, 2u);
-		LM_LAUNCH((LmRowLanesKernel), step->sequences, 256u, 0, stream, step->sequence_row_begin, step->sequence_row_indices, state->row_lane,
+		D41RowLanesLaunch(step->sequences, 256u, stream, step->sequence_row_begin, step->sequence_row_indices, state->row_lane,
 			state->row_ordinal);
 		status = D41EngramAheadBegin(state, step, stream);
 		if ( status != SPARK_STATUS_OK )
 			return status;
 		D41CompressedLengthLaunch((state->context_slots + 255u) / 256u, 256u, stream, step->context_length, state->length_ratio2, state->context_slots, 2u);
 		D41CompressedLengthLaunch((state->context_slots + 255u) / 256u, 256u, stream, step->context_length, state->length_ratio1, state->context_slots, 1u);
-		LM_LAUNCH((LmHcExpandStreamsKernel<D41_HIDDEN>), dim3(D41Blocks(D41_HIDDEN), rows), D41_THREADS, 0, stream, step->hidden_bf16, state->streams, rows);
+		D41Skl2Launch(D41SKL2_hc_expand_streams_256, dim3(((D41_HIDDEN >> 3u) + D41_THREADS - 1u) / D41_THREADS, rows), D41_THREADS, 0u, stream,
+			step->hidden_bf16, state->streams, (uint32_t)D41K_HC, (uint32_t)D41_HIDDEN, rows);
 		state->own_rows = (rows + D41_OWN_ROWS_STEP - 1u) / D41_OWN_ROWS_STEP * (D41_OWN_ROWS_STEP / D41_TP);
 		if ( step->commit == 0u || rows < D41_OWN_ROWS_MIN || state->own_rows * D41_TP > state->max_rows || state->dump != 0 )
 			state->own_rows = 0u;
@@ -4099,7 +4096,7 @@ inline SparkStatus D41Cuda::KeepRows(void *model, const SparkStageRunnerStep *st
 			D41_KV_RANK(state), rows, 1u, kept, path_rows);
 	for ( uint32_t cache = 0u; cache < D41_PAIR_CACHES; ++cache )
 		D41CompressorSaveLaunch(rows, D41_THREADS, stream, state->verify_c_kv + (uint64_t)cache * D41_VERIFY_ROWS * D41_HEAD_DIM, state->verify_c_score + (uint64_t)cache * D41_VERIFY_ROWS * D41_HEAD_DIM, (float *)(state->recurrent + state->ring_bytes) + (uint64_t)cache * 2u * D41_HEAD_DIM, step->positions, state->row_lane, state->row_ordinal, step->sequence_row_begin, step->recurrent_index, rows, 2u, state_stride, D41_HEAD_DIM, 1u, kept, path_rows);
-	LM_LAUNCH((LmNgramHistoryKernel), (step->sequences + 63u) / 64u, 64u, 0, stream, step->token_ids, state->token_map, step->sequence_row_begin,
+	D41NgramHistoryLaunch((step->sequences + 63u) / 64u, 64u, stream, step->token_ids, state->token_map, step->sequence_row_begin,
 		step->sequence_row_indices, step->recurrent_index,
 		(int32_t *)(state->recurrent + state->ring_bytes + state->compressor_bytes), (uint32_t)(state->recurrent_bytes / sizeof(int32_t)),
 		step->sequences, D41_ENGRAM_ORDERS, 1u, kept);
@@ -4781,7 +4778,7 @@ static SparkStatus D41Fp8SliceAt(D41ModelState *state, const D41PackEntry *entry
 {
 	const uint32_t whole_rows = column_first == 0u && entry != 0 && columns == entry->columns ? 1u : 0u;
 	const uint32_t need_wide = widen != 0u &&
-		!(columns % LM_MX_TILE_K == 0u && columns <= D41_MX_WIDTH && D41_MX_MIN_ROWS <= LM_SKINNY_ROWS_WIDE) ? 1u : 0u;
+		!(columns % D41_MX_TILE_K == 0u && columns <= D41_MX_WIDTH && D41_MX_MIN_ROWS <= LM_SKINNY_ROWS_WIDE) ? 1u : 0u;
 	if ( entry == 0 || entry->weight_codec != SPARK_WEIGHT_CODEC_FP8_E4M3 || entry->rows % D41_FP8_BLOCK != 0u ||
 		entry->columns % D41_FP8_BLOCK != 0u || rows == 0u || columns == 0u || row_first % D41_FP8_BLOCK != 0u ||
 		column_first % D41_FP8_BLOCK != 0u || columns % D41_FP8_BLOCK != 0u || row_first > entry->rows || rows > entry->rows - row_first ||
@@ -5076,7 +5073,7 @@ static SparkStatus D41PackCells(D41ModelState *state, SparkWeightdLazyPack *lazy
 	const uint32_t whole = state->moe_whole, groups = whole != 0u ? D41_LOCAL_EXPERTS : D41_EXPERTS;
 	const uint32_t rows[2] = {2u * (whole != 0u ? D41_MOE_INTER : D41_EXPERT_SLICE), whole != 0u ? D41_HIDDEN : D41_HIDDEN_SLICE};
 	const uint32_t columns[2] = {D41_HIDDEN, D41_MOE_INTER};
-	const uint64_t bytes[2] = {LmCellPackBytes(groups, rows[0], columns[0]), LmCellPackBytes(groups, rows[1], columns[1])};
+	const uint64_t bytes[2] = {D41CellPackBytes(groups, rows[0], columns[0]), D41CellPackBytes(groups, rows[1], columns[1])};
 	uint8_t *place[D41_LAYERS][2];
 	uint64_t separate = 0u, in_place = 0u;
 	uint8_t *scratch = 0;
@@ -5122,14 +5119,14 @@ static SparkStatus D41PackCells(D41ModelState *state, SparkWeightdLazyPack *lazy
 			{
 				const uint64_t payload_bytes = (uint64_t)groups * rows[m] * columns[m] / 2u;
 				if ( SparkGpuMemcpy(scratch, target, bytes[m], SPARK_GPU_COPY_DEVICE_TO_DEVICE) != SPARK_GPU_SUCCESS ||
-					LmCellPackMxfp4(scratch, scratch + payload_bytes, target, groups, rows[m], columns[m], 0) != LM_LAUNCH_OK )
+					D41CellPackMxfp4(scratch, scratch + payload_bytes, target, groups, rows[m], columns[m], 0) != LM_LAUNCH_OK )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			}
 			else
 			{
 				target = state->cells + separate;
 				separate += bytes[m];
-				if ( LmCellPackMxfp4(payload[m], scale[m], target, groups, rows[m], columns[m], 0) != LM_LAUNCH_OK )
+				if ( D41CellPackMxfp4(payload[m], scale[m], target, groups, rows[m], columns[m], 0) != LM_LAUNCH_OK )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			}
 			*cells[m] = target;

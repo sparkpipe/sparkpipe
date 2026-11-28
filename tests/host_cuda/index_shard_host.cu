@@ -14,7 +14,6 @@ LmHostDim3 blockDim,gridDim;
 #include "inference/kernels/topk_exact.cuh"
 #include "inference/kernels/index_shard.cuh"
 #include "inference/kernels/attn_shard.cuh"
-#include "inference/kernels/row_digest.cuh"
 
 #define HOST_THREADS 64u
 #define HOST_PAGE 64u
@@ -354,47 +353,6 @@ static void HostRemapCase(uint32_t degree,uint32_t first,uint32_t rows,uint32_t 
 	printf("%s remap %s: %u old keys per rank in %u chunk(s) of %llu bytes\n",host_failures == 0 ? "PASS" : "FAIL",label,keys,layout.chunks,(unsigned long long)layout.chunk_bytes);
 }
 
-static void HostRowDigest(void)
-{
-	const uint32_t rows = 96u,elements = 576u;
-	std::vector<uint16_t> data((uint64_t)(rows + 1u) * elements),reversed((uint64_t)rows * elements);
-	std::vector<uint32_t> position(rows + 1u),reversed_position(rows);
-	unsigned long long forward = 0u,backward = 0u,changed = 0u,duplicated = 0u,salted = 0u,words[4],digests[2];
-	LmFrameError error;
-	uint32_t index;
-	for (index=0u; index<data.size(); index++)
-		data[index] = (uint16_t)HostNext();
-	for (index=0u; index<rows; index++)
-		position[index] = 5000u + index;
-	position[rows] = position[rows - 1u];
-	memcpy(data.data() + (uint64_t)rows * elements,data.data() + (uint64_t)(rows - 1u) * elements,elements * 2u);
-	for (index=0u; index<rows; index++)
-	{
-		reversed_position[index] = position[rows - 1u - index];
-		memcpy(reversed.data() + (uint64_t)index * elements,data.data() + (uint64_t)(rows - 1u - index) * elements,elements * 2u);
-	}
-	HostCheck((LmRowDigestLaunch<HOST_THREADS>(data.data(),elements,position.data(),rows,7u,&forward,0)) == cudaSuccess &&
-		(LmRowDigestLaunch<HOST_THREADS>(reversed.data(),elements,reversed_position.data(),rows,7u,&backward,0)) == cudaSuccess &&
-		forward == backward,"the row digest does not depend on row order");
-	HostCheck((LmRowDigestLaunch<HOST_THREADS>(data.data(),elements,position.data(),rows + 1u,7u,&duplicated,0)) == cudaSuccess &&
-		duplicated != forward,"a duplicated padded row adds to the digest instead of cancelling");
-	HostCheck((LmRowDigestLaunch<HOST_THREADS>(data.data(),elements,position.data(),rows,8u,&salted,0)) == cudaSuccess &&
-		salted != forward,"the salt separates layers");
-	reversed[(uint64_t)(rows / 2u) * elements + 3u] ^= 0x10u;
-	HostCheck((LmRowDigestLaunch<HOST_THREADS>(reversed.data(),elements,reversed_position.data(),rows,7u,&changed,0)) == cudaSuccess &&
-		changed != forward,"one changed bit changes the digest");
-	digests[0] = forward;
-	digests[1] = salted;
-	HostCheck(LmRowDigestFinishLaunch(digests,2u,words,0) == cudaSuccess && words[0] == forward && words[1] == ~forward,"finish writes each digest and its complement");
-	LmFrameErrorReset(&error);
-	HostCheck(LmRowDigestCheckLaunch(words,2u,&error,0) == cudaSuccess && error.error_code == LM_FRAME_ERROR_NONE,"equal digests on every rank pass the check");
-	words[0] = forward > changed ? forward : changed;
-	words[1] = ~(forward < changed ? forward : changed);
-	HostCheck(LmRowDigestCheckLaunch(words,2u,&error,0) == cudaSuccess && error.error_code == LM_FRAME_ERROR_ROW_DIGEST_MISMATCH,
-		"a rank with different bytes fails the check loudly");
-	printf("%s row digest\n",host_failures == 0 ? "PASS" : "FAIL");
-}
-
 static void HostQueryPack(void)
 {
 	const uint32_t rows = 3u,heads = 4u;
@@ -446,7 +404,6 @@ int main(void)
 	HostRemapCase<576u>(16u,175000u,64u,1023u,0u,0u);
 	HostRemapCase<128u>(16u,70001u,1024u,1008u,0u,0u);
 	HostRemapCase<576u>(16u,5000u,300u,1023u,17u,2u);
-	HostRowDigest();
 	HostQueryPack();
 	if ( host_failures != 0 )
 	{

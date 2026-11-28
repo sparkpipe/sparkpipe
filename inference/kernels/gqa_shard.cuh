@@ -3,7 +3,6 @@
 #include "inference/kernels/attn_prefill.cuh"
 #include "inference/kernels/dependent_launch.cuh"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/gqa.cuh"
 #include "inference/kernels/kv_shard.cuh"
 #include "inference/kernels/shard_reduce.cuh"
 #include "runtime/launch.h"

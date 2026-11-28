@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "runtime/launch.h"
-#include "inference/kernels/gqa.cuh"
 #include "inference/kernels/gqa_shard.cuh"
 
 #define PROBE_PAGE 64u
@@ -226,7 +225,17 @@ static void ProbeCase(uint32_t heads,uint32_t sequences,uint32_t rows_per_sequen
 		cudaFree(alone_send);
 		cudaFree(alone_receive);
 	}
-	LmGqaAttentionDecodeKernel<Geometry,256u,KV_HEADS,HEAD_DIM,VALUE_DIM><<<dim3(rows,heads),256>>>(query_device,view,sequences_device,contexts_device,0,0u,heads,scale,single_device,positions_device);
+	{
+		const uint32_t single_record = LmGqaShardRecordFloats(heads,VALUE_DIM,1u);
+		const uint64_t single_stride = (uint64_t)rows * single_record;
+		float *single_partial;
+		SparkKvShard single_shard = {1u,0u,1u};
+		LmKvShardReplicaView single_view = {view,single_shard};
+		PROBE_CUDA(cudaMalloc((void **)&single_partial,single_stride * sizeof(float)));
+		ProbeCheck(LmGqaShardPartialLaunch<Geometry,LmKvShardReplicaView,KV_HEADS,HEAD_DIM,VALUE_DIM>(single_view,query_device,heads,sequences_device,contexts_device,positions_device,scale,single_partial,single_stride,rows,0,0,0u,1u,window) == cudaSuccess,"single partial launch",label);
+		ProbeCheck(LmGqaShardMergeLaunch<VALUE_DIM>(single_partial,single_stride,1u,heads,0u,single_device,rows,0,sinks_device) == cudaSuccess,"single merge launch",label);
+		cudaFree(single_partial);
+	}
 	PROBE_CUDA(cudaDeviceSynchronize());
 	PROBE_CUDA(cudaMemcpy(single_out.data(),single_device,single_out.size() * 2u,cudaMemcpyDeviceToHost));
 	for (index=0u; index<single_out.size(); index++)

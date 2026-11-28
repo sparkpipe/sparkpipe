@@ -2162,75 +2162,6 @@ template kernel[256, REGS] window_fold_cluster_tpl<SPREAD, NH, REGS>(
 instantiate window_fold_cluster_tpl<0, 1, 64> as d41_window_fold_cluster_256;
 instantiate window_fold_cluster_tpl<1, 4, 96> as d41_window_fold_spread_cluster_256;
 
-macro d41_i64_rem_pos(n_lo, n_hi, p_lo, p_hi, out_lo, out_hi) {
-    reg u32 neg = (n_hi >> 31) & 1;
-    reg u32 al = n_lo; reg u32 ah = n_hi;
-    if (neg != 0) { al = 0 - n_lo; ah = (0 - n_hi) - ((n_lo != 0) ? 1 : 0); }
-    reg u32 rl = 0; reg u32 rh = 0;
-    for (reg u32 bit = 0; bit < 64; bit += 1) {
-        rh = (rh << 1) | (rl >> 31);
-        rl = (rl << 1) | (ah >> 31);
-        ah = (ah << 1) | (al >> 31);
-        al = al << 1;
-        reg u32 ge = (rh > p_hi) ? 1 : ((rh == p_hi && rl >= p_lo) ? 1 : 0);
-        if (ge != 0) {
-            reg u32 borrow = (rl < p_lo) ? 1 : 0;
-            rl = rl - p_lo; rh = rh - p_hi - borrow;
-        }
-    }
-    if (neg != 0 && (rl | rh) != 0) { rl = 0 - rl; rh = (0 - rh) - ((rl != 0) ? 1 : 0); }
-    out_lo = rl; out_hi = rh;
-}
-
-@pdl
-@concept(stage_mem)
-kernel[64, 64] d41_tree_ngram_hash_64(
-    global u32* token_ids, global u32* token_map, global u32* positions, global u32* parent_rows,
-    global u32* recurrent_slot, global u32* history, u32 history_stride,
-    global u64* multipliers, global u64* primes, global u64* offsets, global u64* ids,
-    u32 rows, u32 orders, u32 heads, u32 pad
-) {
-    acqbulk();
-    reg u32 row = ctaid_x() * ntid_x() + tid_x();
-    if (row >= rows) { preexit(); return; }
-    reg u32 pos = ldg32_persist(ptr_add(positions, row, 4));
-    reg u64 carried = ptr_add(history, ldg32_persist(recurrent_slot) * history_stride, 4);
-    reg u32 has_map = ((token_map[0] | token_map[1]) != 0) ? 1 : 0;
-    reg u32 blocked = 0; reg u32 cur = row; reg u32 past = 0;
-    reg u32 roll_lo = 0; reg u32 roll_hi = 0;
-    for (reg u32 shift = 0; shift <= orders; shift += 1) {
-        reg u32 src = 0xFFFFFFFF;
-        if (pos >= shift) {
-            if (cur != ATTN_NO_ROW) {
-                reg u32 tok = ldg32_persist(ptr_add(token_ids, cur, 4));
-                src = tok;
-                if (has_map != 0) { src = ldg32_persist(ptr_add(token_map, tok, 4)); }
-                cur = ldg32_persist(ptr_add(parent_rows, cur, 4));
-            } else { src = ldg32_persist(ptr_add(carried, past, 4)); past = past + 1; }
-        }
-        if (pos < shift || src == 0xFFFFFFFF) { blocked = 1; }
-        reg u32 vlo = (blocked != 0) ? pad : src;
-        reg u32 vhi = ((vlo >> 31) != 0) ? 0xFFFFFFFF : 0;
-        reg u64 mv = ldg64_persist(ptr_add(multipliers, shift, 8));
-        reg u64 zero64 = 0;
-        reg u64 prod = ptr_add(zero64, vlo, mv[0]);
-        reg u32 phi = prod[1] + vlo * mv[1] + vhi * mv[0];
-        if (shift == 0) { roll_lo = prod[0]; roll_hi = phi; }
-        else {
-            roll_lo = roll_lo ^ prod[0]; roll_hi = roll_hi ^ phi;
-            for (reg u32 h = 0; h < heads; h += 1) {
-                reg u32 col = (shift - 1) * heads + h;
-                reg u64 pv = ldg64_persist(ptr_add(primes, col, 8));
-                reg u32 rl = 0; reg u32 rh = 0;
-                d41_i64_rem_pos(roll_lo, roll_hi, pv[0], pv[1], rl, rh);
-                reg u64 rv; rv[0] = rl; rv[1] = rh;
-                stg64(ptr_add(ids, row * orders * heads + col, 8), ptr_add(rv, ldg64_persist(ptr_add(offsets, col, 8)), 1));
-            }
-        }
-    }
-    preexit();
-}
-
 @pdl
 @concept(attention)
 kernel[256, 64] d41_fused_output_256(
@@ -2839,12 +2770,7 @@ macro d41s_merge_head_store(MODE, smem, sh_off, h, row, g_row, rows, out_rows, l
         unroll (p = 0..2) {
             reg u32 q = (p << 5) + lane;
             reg u32x4 b4 = lds128(smem, sh_off + (q << 2));
-            reg f32 vv[8];
-            unroll (k = 0..4) { vv[k * 2] = bf16_lo(b4[k]); vv[k * 2 + 1] = bf16_hi(b4[k]); }
-            reg u32 c0 = 0; reg u32 c1 = 0; reg u32 sbits = 0;
-            fp8_e4m3_quant8_pow2(vv, c0, c1, sbits);
-            stg64(ptr_add(gc, q, 8), pack_u32x2(c0, c1));
-            if ((q & 3) == 0) { stg8(ptr_add(gs, q >> 2, 1), sbits >> 23); }
+            fp8_e4m3_quant_bf16x8_store(b4, gc, gs, q, 1);
         }
     }
 }
@@ -5813,5 +5739,48 @@ kernel[256, 64] draft_ds41_attn_256(
     reg u64 dst = ptr_add(output, ((row << 6) + head) << 9, 2);
     stg16(ptr_add(dst, tid, 2), f32_to_bf16(r0));
     stg16(ptr_add(dst, tid + 256, 2), f32_to_bf16(r1));
+    preexit();
+}
+
+macro motif_diff_gate_elem(sig, noi, sl, gv, out_v) {
+    reg f32 comb_ = bf16_lo(f32_to_bf16(sig - bf16_lo(f32_to_bf16(sl * noi))));
+    reg f32 sg_ = 0.0f;
+    sigmoid_exact_f32(gv, sg_);
+    out_v = comb_ * bf16_lo(f32_to_bf16(sg_));
+}
+
+@pdl
+@concept(attention)
+kernel[64, 48] motif_diff_gate_64(
+    global u32* heads_bf16, global u16* lambda_bf16, u32 lambda_stride,
+    global u32* gate_bf16, global u32* out_bf16, u32 rows, u32 groups, u32 signal, u32 dim
+) {
+    acqbulk();
+    reg u32 row = ctaid_y();
+    if (row >= rows) { preexit(); return; }
+    reg u32 dim_v = dim >> 3;
+    reg u32 total_v = groups * signal * dim_v;
+    reg u64 rh_base = ptr_add(heads_bf16, row * groups * (signal + 1) * dim, 2);
+    reg u64 ro_base = ptr_add(out_bf16, row * groups * signal * dim, 2);
+    reg u64 rg_base = ptr_add(gate_bf16, row * groups * signal * dim, 2);
+    for (reg u32 v = ctaid_x() * 64 + tid_x(); v < total_v; v += grid_x() * 64) {
+        reg u32 head = 0; reg u32 dv = 0; u32_divmod(v, dim_v, head, dv);
+        reg u32 grp = 0; reg u32 mem = 0; u32_divmod(head, signal, grp, mem);
+        reg u64 hp = ptr_add(rh_base, grp * (signal + 1) * dim, 2);
+        reg f32 sl = 0.0f;
+        sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(lambda_bf16, row * lambda_stride + head, 2))), sl);
+        sl = bf16_lo(f32_to_bf16(sl));
+        reg u32x4 sv = ldg128_persist(ptr_add(hp, mem * dim + (dv << 3), 2));
+        reg u32x4 nv = ldg128_persist(ptr_add(hp, signal * dim + (dv << 3), 2));
+        reg u32x4 gv = ldg128_persist(ptr_add(rg_base, v, 16));
+        reg u32x4 ov;
+        unroll (k = 0..4) {
+            reg f32 o0 = 0.0f; reg f32 o1 = 0.0f;
+            motif_diff_gate_elem(bf16_lo(sv[k]), bf16_lo(nv[k]), sl, bf16_lo(gv[k]), o0);
+            motif_diff_gate_elem(bf16_hi(sv[k]), bf16_hi(nv[k]), sl, bf16_hi(gv[k]), o1);
+            ov[k] = pack_bf16x2(o0, o1);
+        }
+        stg128(ptr_add(ro_base, v, 16), ov);
+    }
     preexit();
 }

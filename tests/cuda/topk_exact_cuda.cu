@@ -45,7 +45,7 @@ static void ProbeCase(uint32_t rows,uint32_t n,uint32_t k,uint32_t levels,uint32
 	float *scores;
 	uint32_t *out;
 	char label[128];
-	snprintf(label,sizeof(label),"rows%u n%u k%u levels%u masked_every%u cluster%u",rows,n,k,levels,masked_every,LmTopkExactClusterFits(rows,n,k));
+	snprintf(label,sizeof(label),"rows%u n%u k%u levels%u masked_every%u",rows,n,k,levels,masked_every);
 	PROBE_CUDA(cudaMalloc((void **)&scores,count * sizeof(float)));
 	PROBE_CUDA(cudaMalloc((void **)&out,(uint64_t)rows * k * sizeof(uint32_t)));
 	ProbeScoresKernel<<<128,256>>>(scores,count,(uint64_t)n * 131u + k + levels,levels == 1u ? 0u : levels,masked_every);
