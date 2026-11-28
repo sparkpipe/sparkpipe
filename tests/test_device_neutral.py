@@ -76,7 +76,6 @@ RULE = re.compile(r"^([^\t#=:][^=:]*?)\s*:(?![=])\s*(.*)$")
 VARIABLE_REFERENCE = re.compile(r"\$\(([A-Za-z0-9_]+)\)")
 
 PENDING = {
-    "include/sparkpipe/family/glm/spark_glm_head_maxloc.cuh": {"placement": 1},
     "include/sparkpipe/family/module/spark_module_combine.h": {"handle": 4},
     "include/sparkpipe/spark_hidden_transport.h": {"handle": 3},
     "include/sparkpipe/spark_kv_shard.h": {"token": 3},
