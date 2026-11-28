@@ -1,137 +1,157 @@
 #pragma once
 
-#include "inference/kernels/dependent_launch.cuh"
 #include "inference/kernels/topk.cuh"
-#include "sparkpipe/spark_gpu.h"
 
 #define LM_TOPK_WARP_PER_LANE 16u
-
-template<uint32_t SCORE_TRANSFORM>
-static __device__ __forceinline__ uint64_t LmTopkWarpCandidate(const float *scores, const uint16_t *logits_bf16, const float *selection_bias, uint64_t base, uint32_t index, uint32_t n)
-{
-	float value;
-	if ( index >= n )
-		return(0ull);
-	value = LmTopkScore<SCORE_TRANSFORM>(scores,logits_bf16,base + index) + (selection_bias != 0 ? selection_bias[index] : 0.0f);
-	return(((uint64_t)LmTopkRouteKey(value) << 32u) | (uint64_t)(0xffffffffu - index));
-}
-
-template<uint32_t K, bool RENORMALISE, uint32_t SCORE_TRANSFORM, uint32_t PER_LANE = LM_TOPK_WARP_PER_LANE>
-static __device__ __forceinline__ void LmTopkWarpRow(const float *__restrict__ scores, uint32_t n, uint32_t *__restrict__ out_indices, float *__restrict__ out_values, const float *__restrict__ selection_bias, const uint16_t *__restrict__ logits_bf16, float mixture_scale, uint32_t *__restrict__ fault, uint32_t row, uint32_t lane)
-{
-	constexpr uint32_t width = K <= 1u ? 1u : K <= 2u ? 2u : K <= 4u ? 4u : K <= 8u ? 8u : K <= 16u ? 16u : 32u;
-	static_assert(K <= LM_WARP_LANES, "one lane holds each chosen expert");
-	const uint64_t base = (uint64_t)row * n;
-	uint64_t candidate[PER_LANE], best, winner;
-	uint32_t slot, round, high = 0u, low, step, chosen = 0u;
-	float value = 0.0f, tree, total;
-	#pragma unroll
-	for ( slot = 0u; slot < PER_LANE; slot++ )
-		candidate[slot] = LmTopkWarpCandidate<SCORE_TRANSFORM>(scores,logits_bf16,selection_bias,base,lane + slot * LM_WARP_LANES,n);
-	for ( round = 0u; round < K; round++ )
-	{
-		best = 0ull;
-		#pragma unroll
-		for ( slot = 0u; slot < PER_LANE; slot++ )
-			best = candidate[slot] > best ? candidate[slot] : best;
-		high = __reduce_max_sync(0xffffffffu,(uint32_t)(best >> 32u));
-		low = __reduce_max_sync(0xffffffffu,(uint32_t)(best >> 32u) == high ? (uint32_t)best : 0u);
-		winner = ((uint64_t)high << 32u) | (uint64_t)low;
-		chosen = lane == round ? 0xffffffffu - low : chosen;
-		#pragma unroll
-		for ( slot = 0u; slot < PER_LANE; slot++ )
-			candidate[slot] = candidate[slot] == winner ? 0ull : candidate[slot];
-	}
-	if ( lane == 0u )
-		LmTopkRouteFault(fault,high);
-	if ( lane < K )
-	{
-		out_indices[(uint64_t)row * K + lane] = chosen;
-		value = LmTopkScore<SCORE_TRANSFORM>(scores,logits_bf16,base + chosen);
-	}
-	if ( out_values == 0 )
-		return;
-	tree = lane < K ? value : 0.0f;
-	#pragma unroll
-	for ( step = width / 2u; step > 0u; step >>= 1u )
-	{
-		float other = __shfl_down_sync(0xffffffffu,tree,step);
-		tree = lane < step ? tree + other : tree;
-	}
-	total = __shfl_sync(0xffffffffu,tree,0) + 1e-20f;
-	if ( lane < K )
-		out_values[(uint64_t)row * K + lane] = RENORMALISE ? (value / total) * mixture_scale : value * mixture_scale;
-}
-
-template<uint32_t K, bool RENORMALISE, uint32_t SCORE_TRANSFORM, uint32_t PER_LANE = LM_TOPK_WARP_PER_LANE>
-__global__ __launch_bounds__(LM_WARP_LANES) void LmTopkWarpKernel(const float *__restrict__ scores, uint32_t n, uint32_t *__restrict__ out_indices, float *__restrict__ out_values, const float *__restrict__ selection_bias, const uint16_t *__restrict__ logits_bf16, float mixture_scale, uint32_t *__restrict__ fault)
-{
-	LmDependentWait();
-	LmTopkWarpRow<K,RENORMALISE,SCORE_TRANSFORM,PER_LANE>(scores,n,out_indices,out_values,selection_bias,logits_bf16,mixture_scale,fault,blockIdx.x,threadIdx.x);
-	LmDependentRelease();
-}
-
 #define LM_TOPK_WARPS 8u
 #define LM_TOPK_WARPS_PER_LANE 4u
 
 template<uint32_t K, bool RENORMALISE, uint32_t SCORE_TRANSFORM>
 static __device__ __forceinline__ void LmTopkWarpsRow(const float *__restrict__ scores, uint32_t n, uint32_t *__restrict__ out_indices, float *__restrict__ out_values, const float *__restrict__ selection_bias, const uint16_t *__restrict__ logits_bf16, float mixture_scale, uint32_t *__restrict__ fault, uint32_t row)
 {
-	constexpr uint32_t width = K <= 1u ? 1u : K <= 2u ? 2u : K <= 4u ? 4u : K <= 8u ? 8u : K <= 16u ? 16u : 32u;
-	constexpr uint32_t merged = (LM_TOPK_WARPS * K + LM_WARP_LANES - 1u) / LM_WARP_LANES;
-	static_assert(K <= LM_WARP_LANES, "one lane holds each chosen expert");
-	__shared__ uint64_t local[LM_TOPK_WARPS * K];
-	const uint32_t lane = threadIdx.x % LM_WARP_LANES, warp = threadIdx.x / LM_WARP_LANES;
+	static_assert(K > 0u && K <= LM_WARP_LANES, "top-k must fit within one warp");
+	constexpr uint32_t width = LM_WARP_LANES;
+	const uint32_t lane = threadIdx.x % width,warp = threadIdx.x / width;
 	const uint64_t base = (uint64_t)row * n;
-	uint64_t candidate[LM_TOPK_WARPS_PER_LANE], pool[merged], best, winner;
-	uint32_t slot, round, high, low, step, chosen = 0u;
-	float value = 0.0f, tree, total;
+	__shared__ uint32_t warp_keys[LM_TOPK_WARPS][K],warp_slots[LM_TOPK_WARPS][K];
+	__shared__ float warp_values[LM_TOPK_WARPS][K];
+	uint32_t keys[LM_TOPK_WARPS_PER_LANE];
+	float raw[LM_TOPK_WARPS_PER_LANE];
+	uint32_t item,round,slot,step,best_key,best_slot,chosen = 0u,last_key = 0u;
+	float value = 0.0f,tree,total;
 	#pragma unroll
-	for ( slot = 0u; slot < LM_TOPK_WARPS_PER_LANE; slot++ )
-		candidate[slot] = LmTopkWarpCandidate<SCORE_TRANSFORM>(scores,logits_bf16,selection_bias,base,
-			warp * LM_WARP_LANES * LM_TOPK_WARPS_PER_LANE + lane + slot * LM_WARP_LANES,n);
+	for ( item = 0u; item < LM_TOPK_WARPS_PER_LANE; item++ )
+	{
+		const uint32_t index = (warp * LM_TOPK_WARPS_PER_LANE + item) * width + lane;
+		if ( index < n )
+		{
+			raw[item] = LmTopkScore<SCORE_TRANSFORM>(scores,logits_bf16,base + index);
+			keys[item] = LmTopkRouteKey(raw[item] + (selection_bias != 0 ? selection_bias[index] : 0.0f));
+		}
+		else
+		{
+			raw[item] = 0.0f;
+			keys[item] = 0u;
+		}
+	}
 	for ( round = 0u; round < K; round++ )
 	{
-		best = 0ull;
+		best_key = 0u;
+		best_slot = n;
 		#pragma unroll
-		for ( slot = 0u; slot < LM_TOPK_WARPS_PER_LANE; slot++ )
-			best = candidate[slot] > best ? candidate[slot] : best;
-		high = __reduce_max_sync(0xffffffffu,(uint32_t)(best >> 32u));
-		low = __reduce_max_sync(0xffffffffu,(uint32_t)(best >> 32u) == high ? (uint32_t)best : 0u);
-		winner = ((uint64_t)high << 32u) | (uint64_t)low;
-		if ( lane == 0u )
-			local[warp * K + round] = winner;
+		for ( item = 0u; item < LM_TOPK_WARPS_PER_LANE; item++ )
+		{
+			const uint32_t index = (warp * LM_TOPK_WARPS_PER_LANE + item) * width + lane;
+			if ( keys[item] > best_key || (keys[item] == best_key && index < best_slot) )
+			{
+				best_key = keys[item];
+				best_slot = index;
+			}
+		}
 		#pragma unroll
-		for ( slot = 0u; slot < LM_TOPK_WARPS_PER_LANE; slot++ )
-			candidate[slot] = candidate[slot] == winner ? 0ull : candidate[slot];
+		for ( step = width / 2u; step > 0u; step >>= 1u )
+		{
+			const uint32_t other_key = __shfl_xor_sync(0xffffffffu,best_key,step);
+			const uint32_t other_slot = __shfl_xor_sync(0xffffffffu,best_slot,step);
+			if ( other_key > best_key || (other_key == best_key && other_slot < best_slot) )
+			{
+				best_key = other_key;
+				best_slot = other_slot;
+			}
+		}
+		if ( best_slot < n )
+		{
+			const uint32_t winner_item = best_slot / width - warp * LM_TOPK_WARPS_PER_LANE;
+			const uint32_t winner_lane = best_slot % width;
+			float winner_value = 0.0f;
+			if ( lane == winner_lane )
+			{
+				winner_value = raw[winner_item];
+				keys[winner_item] = 0u;
+			}
+			winner_value = __shfl_sync(0xffffffffu,winner_value,winner_lane);
+			if ( lane == 0u )
+			{
+				warp_keys[warp][round] = best_key;
+				warp_slots[warp][round] = best_slot;
+				warp_values[warp][round] = winner_value;
+			}
+		}
+		else if ( lane == 0u )
+		{
+			warp_keys[warp][round] = 0u;
+			warp_slots[warp][round] = n;
+			warp_values[warp][round] = 0.0f;
+		}
 	}
 	__syncthreads();
 	if ( warp != 0u )
 		return;
+	constexpr uint32_t merged = (LM_TOPK_WARPS * K + width - 1u) / width;
+	uint32_t mkeys[merged],mslots[merged];
+	float mraw[merged];
 	#pragma unroll
-	for ( slot = 0u; slot < merged; slot++ )
-		pool[slot] = lane + slot * LM_WARP_LANES < LM_TOPK_WARPS * K ? local[lane + slot * LM_WARP_LANES] : 0ull;
+	for ( item = 0u; item < merged; item++ )
+	{
+		const uint32_t flat = item * width + lane;
+		if ( flat < LM_TOPK_WARPS * K )
+		{
+			mkeys[item] = warp_keys[flat / K][flat % K];
+			mslots[item] = warp_slots[flat / K][flat % K];
+			mraw[item] = warp_values[flat / K][flat % K];
+		}
+		else
+		{
+			mkeys[item] = 0u;
+			mslots[item] = n;
+			mraw[item] = 0.0f;
+		}
+	}
 	for ( round = 0u; round < K; round++ )
 	{
-		best = 0ull;
+		best_key = 0u;
+		best_slot = n;
+		slot = merged;
 		#pragma unroll
-		for ( slot = 0u; slot < merged; slot++ )
-			best = pool[slot] > best ? pool[slot] : best;
-		high = __reduce_max_sync(0xffffffffu,(uint32_t)(best >> 32u));
-		low = __reduce_max_sync(0xffffffffu,(uint32_t)(best >> 32u) == high ? (uint32_t)best : 0u);
-		winner = ((uint64_t)high << 32u) | (uint64_t)low;
-		chosen = lane == round ? 0xffffffffu - low : chosen;
+		for ( item = 0u; item < merged; item++ )
+			if ( mkeys[item] > best_key || (mkeys[item] == best_key && mslots[item] < best_slot) )
+			{
+				best_key = mkeys[item];
+				best_slot = mslots[item];
+				slot = item;
+			}
 		#pragma unroll
-		for ( slot = 0u; slot < merged; slot++ )
-			pool[slot] = pool[slot] == winner ? 0ull : pool[slot];
+		for ( step = width / 2u; step > 0u; step >>= 1u )
+		{
+			const uint32_t other_key = __shfl_xor_sync(0xffffffffu,best_key,step);
+			const uint32_t other_slot = __shfl_xor_sync(0xffffffffu,best_slot,step);
+			if ( other_key > best_key || (other_key == best_key && other_slot < best_slot) )
+			{
+				best_key = other_key;
+				best_slot = other_slot;
+			}
+		}
+		last_key = best_key;
+		const uint32_t mask = __ballot_sync(0xffffffffu,slot < merged && mslots[slot] == best_slot);
+		const uint32_t winner_lane = mask != 0u ? (uint32_t)__ffs((int)mask) - 1u : 0u;
+		float winner_value = 0.0f;
+		if ( lane == winner_lane && slot < merged )
+		{
+			winner_value = mraw[slot];
+			mkeys[slot] = 0u;
+			mslots[slot] = n;
+		}
+		winner_value = __shfl_sync(0xffffffffu,winner_value,winner_lane);
+		if ( lane == round )
+		{
+			chosen = best_slot;
+			value = winner_value;
+		}
 	}
 	if ( lane == 0u )
-		LmTopkRouteFault(fault,high);
+		LmTopkRouteFault(fault,last_key);
 	if ( lane < K )
-	{
 		out_indices[(uint64_t)row * K + lane] = chosen;
-		value = LmTopkScore<SCORE_TRANSFORM>(scores,logits_bf16,base + chosen);
-	}
 	if ( out_values == 0 )
 		return;
 	tree = lane < K ? value : 0.0f;
@@ -146,28 +166,19 @@ static __device__ __forceinline__ void LmTopkWarpsRow(const float *__restrict__ 
 		out_values[(uint64_t)row * K + lane] = RENORMALISE ? (value / total) * mixture_scale : value * mixture_scale;
 }
 
-template<uint32_t K, bool RENORMALISE, uint32_t SCORE_TRANSFORM>
-__global__ __launch_bounds__(LM_TOPK_WARPS * LM_WARP_LANES) void LmTopkWarpsKernel(const float *__restrict__ scores, uint32_t n, uint32_t *__restrict__ out_indices, float *__restrict__ out_values, const float *__restrict__ selection_bias, const uint16_t *__restrict__ logits_bf16, float mixture_scale, uint32_t *__restrict__ fault)
-{
-	LmDependentWait();
-	LmTopkWarpsRow<K,RENORMALISE,SCORE_TRANSFORM>(scores,n,out_indices,out_values,selection_bias,logits_bf16,mixture_scale,fault,blockIdx.x);
-	LmDependentRelease();
-}
-
 template<uint32_t THREADS, uint32_t K, bool RENORMALISE, uint32_t SCORE_TRANSFORM>
 static SparkGpuError LmTopkRouteLaunch(uint32_t rows, const float *scores, uint32_t n, uint32_t *out_indices, float *out_values, const float *selection_bias, const uint16_t *logits_bf16, float mixture_scale, uint32_t *fault, SparkGpuStream stream)
 {
-	if ( fault == 0 || n < K )
+	if ( fault == 0 || n < K || n > LM_TOPK_SMALL_LIMIT )
 		return(SPARK_GPU_ERROR_INVALID_VALUE);
-	if ( n <= 4u * LM_WARP_LANES )
-		LM_LAUNCH_DEPENDENT((LmTopkWarpKernel<K,RENORMALISE,SCORE_TRANSFORM,4u>),rows,LM_WARP_LANES,0u,stream,scores,n,out_indices,out_values,selection_bias,logits_bf16,mixture_scale,fault);
-	else if ( n <= 8u * LM_WARP_LANES )
-		LM_LAUNCH_DEPENDENT((LmTopkWarpKernel<K,RENORMALISE,SCORE_TRANSFORM,8u>),rows,LM_WARP_LANES,0u,stream,scores,n,out_indices,out_values,selection_bias,logits_bf16,mixture_scale,fault);
-	else if ( n <= LM_TOPK_WARP_PER_LANE * LM_WARP_LANES )
-		LM_LAUNCH_DEPENDENT((LmTopkWarpKernel<K,RENORMALISE,SCORE_TRANSFORM,LM_TOPK_WARP_PER_LANE>),rows,LM_WARP_LANES,0u,stream,scores,n,out_indices,out_values,selection_bias,logits_bf16,mixture_scale,fault);
-	else if ( n <= LM_TOPK_WARPS * LM_TOPK_WARPS_PER_LANE * LM_WARP_LANES )
-		LM_LAUNCH_DEPENDENT((LmTopkWarpsKernel<K,RENORMALISE,SCORE_TRANSFORM>),rows,LM_TOPK_WARPS * LM_WARP_LANES,0u,stream,scores,n,out_indices,out_values,selection_bias,logits_bf16,mixture_scale,fault);
-	else
-		LM_LAUNCH_DEPENDENT((LmTopkSmallKernel<THREADS,K,RENORMALISE,1u,1u,SCORE_TRANSFORM>),rows,THREADS,2u * LM_TOPK_SMALL_LIMIT * sizeof(uint32_t),stream,scores,n,out_indices,out_values,selection_bias,logits_bf16,mixture_scale,fault);
-	return(SparkGpuPeekAtLastError());
+	if ( rows == 0u )
+		return(SPARK_GPU_SUCCESS);
+#if defined(__CUDACC__) && !defined(LM_HOST_CUDA_PRELUDE)
+	return RouteSkl2Launch(ROUTESKL2_route_topk_select_256, dim3(rows), 256u, stream,
+		scores, logits_bf16, selection_bias, n, K, 1u, 1u, SCORE_TRANSFORM,
+		RENORMALISE ? 1u : 0u, mixture_scale, out_indices, out_values, fault);
+#else
+	(void)scores; (void)out_indices; (void)out_values; (void)selection_bias; (void)logits_bf16; (void)mixture_scale; (void)stream;
+	return(SPARK_GPU_ERROR_NOT_SUPPORTED);
+#endif
 }

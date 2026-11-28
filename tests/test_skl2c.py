@@ -423,6 +423,9 @@ def test_full_cubin_emission_and_cli():
                 "std_gemm_mma_bf16_128", "std_gemm_mma_mxfp4_128", "std_cell_mma_128",
                 "std_proj_head_gemv_128", "std_proj_head_mma_128", "std_proj_split2_256",
                 "std_proj_rope_half_fp32_256", "std_proj_rope_inter_rt_256",
+                "route_topk_select_256", "route_build_generic_256", "route_moe_finalize_256",
+                "idx_select_local_256", "idx_select_merge_256", "idx_shard_topk_256",
+                "idx_score_bf16_paged_f32_w16", "idx_score_bf16_packed_f32_w16", "idx_score_fp8_256",
             ):
                 assert f"kernel {required} " in mtxt, f"missing {required} in {arch} manifest"
             assert "spill_stores 0 spill_loads 0" in mtxt
@@ -446,7 +449,7 @@ def test_full_cubin_emission_and_cli():
             assert "//" not in htxt and "/*" not in htxt, "generated C99 header must be comment-free"
             for tok in (
                 "#define SKL2_QWEN38_27B_HIDDEN 5120u",
-                "SKL2_ORD_COUNT = 1125",
+                "SKL2_ORD_COUNT = 1149",
                 "Skl2ModuleLoad",
                 "Skl2KernelLayout",
                 "Skl2Launch_qwen_bf16_dense_mma_16x64",
@@ -541,7 +544,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
     assert res_aud.returncode == 0, res_aud.stderr
     audit = json.loads(res_aud.stdout)
     assert not audit["model_files"], f"FORBIDDEN model-prefixed .skl2 files (use parameterized stdlib instead): {audit['model_files']}"
-    assert audit["total_lines"] <= 38279, f".skl2 line budget exceeded: {audit['total_lines']} > 38279"
+    assert audit["total_lines"] <= 39042, f".skl2 line budget exceeded: {audit['total_lines']} > 39042"
     assert audit["dup_cross"] == 0, f"cross-file 8-stmt structural duplicates must be 0, got {audit['dup_cross']} ({audit['top_dup_pairs'][:5]})"
     assert audit["dup_total"] == 0, f"repo-wide 8-stmt structural duplicates must be 0, got {audit['dup_total']} ({audit['top_dup_pairs'][:5]})"
     with tempfile.TemporaryDirectory() as tmp:
@@ -621,6 +624,14 @@ def test_repo_wide_dry_policy_and_model_cubin():
             assert tok in lintxt, f"missing {tok!r} in std.linear@latest embedded header"
         cc_lin = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(lin_hdr)], capture_output=True, text=True, check=False)
         assert cc_lin.returncode == 0, cc_lin.stderr
+        rt_hdr = pathlib.Path(tmp) / "route_emb.h"
+        res_rt = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.route_topk@latest", "--prefix", "RouteTest", "--emit-header", str(rt_hdr)], capture_output=True, text=True, check=False)
+        assert res_rt.returncode == 0, res_rt.stderr
+        rttxt = rt_hdr.read_text(encoding="utf-8")
+        for tok in ("ROUTETEST_route_topk_select_256", "ROUTETEST_route_build_generic_256", "ROUTETEST_idx_select_local_256", "ROUTETEST_idx_select_merge_256", "ROUTETEST_idx_score_bf16_paged_f32_w16", "ROUTETEST_idx_score_fp8_256", "kRouteTestNames[28]"):
+            assert tok in rttxt, f"missing {tok!r} in std.route_topk@latest embedded header"
+        cc_rt = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(rt_hdr)], capture_output=True, text=True, check=False)
+        assert cc_rt.returncode == 0, cc_rt.stderr
 
 
 def main():
@@ -630,7 +641,7 @@ def main():
     test_full_cubin_emission_and_cli()
     test_pdl_preexit_and_mio_war_invariants()
     test_repo_wide_dry_policy_and_model_cubin()
-    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1125 sm_121a/sm_120a kernels")
+    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1149 sm_121a/sm_120a kernels")
     return 0
 
 

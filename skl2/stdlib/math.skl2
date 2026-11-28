@@ -1272,6 +1272,31 @@ macro draft_subwarp16_rank_prob(val, lane, out_rank, out_pnorm, out_before) {
 }
 
 @export
+macro radix16_hist_reduce(s_hist, dst_base, tid) {
+    barrier();
+    reg u32 bk_ = tid >> 4; reg u32 sub_ = tid & 15; reg u32 sm_ = 0;
+    unroll (di_ = 0..16) { sm_ = sm_ + lds32(s_hist, (bk_ << 8) + (di_ << 4) + sub_); }
+    sm_ = sm_ + shfl_xor(sm_, 8); sm_ = sm_ + shfl_xor(sm_, 4); sm_ = sm_ + shfl_xor(sm_, 2); sm_ = sm_ + shfl_xor(sm_, 1);
+    if (sub_ == 0) { sts32(s_hist, dst_base + bk_, sm_); }
+    barrier();
+}
+
+@export
+macro radix16_pick_bucket(DESC, s_hist, hist_base, s_st, st_base, shift, lane, tid, prefix, mask, need, done) {
+    if (tid < 32) {
+        reg u32 bi_ = (DESC != 0) ? (15 - tid) : tid;
+        reg u32 cnt_ = 0; if (tid < 16) { cnt_ = lds32(s_hist, hist_base + bi_); }
+        reg u32 inc_ = cnt_; warp_prefix_u32(inc_, lane);
+        if (tid < 16 && inc_ >= need && inc_ - cnt_ < need) {
+            sts32(s_st, st_base, bi_); sts32(s_st, st_base + 1, inc_ - cnt_); sts32(s_st, st_base + 2, cnt_);
+        }
+    }
+    barrier();
+    prefix = prefix | (lds32(s_st, st_base) << shift); mask = mask | (15 << shift);
+    need = need - lds32(s_st, st_base + 1); if (lds32(s_st, st_base + 2) == need) { done = 1; }
+}
+
+@export
 macro draft_subwarp16_sample(val, cand, lane, seed, pos, nucleus, top_k, out_choice, out_runner, out_rprob) {
     reg u32 rank_ = 0; reg f32 pnorm_ = 0.0f; reg f32 before_ = 0.0f;
     draft_subwarp16_rank_prob(val, lane, rank_, pnorm_, before_);

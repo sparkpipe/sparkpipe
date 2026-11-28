@@ -97,7 +97,7 @@ static void Run(const char *name, uint32_t experts_total, uint32_t local, uint32
 	CHECK(cudaMemcpy(d_act, act.data(), act.size() * 2u, cudaMemcpyHostToDevice));
 	CHECK(cudaMemcpy(d_mid, mid.data(), mid.size() * 2u, cudaMemcpyHostToDevice));
 	CHECK(cudaMemset(route_weight, 0, routes * 4u));
-	LmRouteLocalKernel<<<(routes + 255u) / 256u, 256u>>>(route_expert, route_weight, route_global, routes, 0u, local);
+	CHECK((cudaError_t)LmRouteLocalLaunch(route_expert, route_weight, route_global, routes, 0u, local, 0));
 	LAUNCH((LmRouteBuild<256u, 1025u>(route_expert, tokens, routes, top_k, offsets, packed_row, source, inter, hidden, 128u, prefix_up, prefix_down, 0)));
 	CHECK(cudaDeviceSynchronize());
 	std::vector<uint32_t> off(local + 1u);

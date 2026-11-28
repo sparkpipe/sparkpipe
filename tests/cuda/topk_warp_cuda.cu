@@ -51,6 +51,18 @@ static __device__ __forceinline__ void ProbeReferenceFinish(const float *scores,
 		out_values[index] = RENORMALISE ? (values[index] / total) * mixture_scale : values[index] * mixture_scale;
 }
 
+template<uint32_t SCORE_TRANSFORM>
+static __device__ __forceinline__ uint64_t ProbeWarpCandidate(const float *scores, const uint16_t *logits_bf16, const float *selection_bias, uint64_t base, uint32_t expert, uint32_t n)
+{
+	if ( expert >= n )
+		return(0ull);
+	const float score = LmTopkScore<SCORE_TRANSFORM>(scores,logits_bf16,base + expert);
+	const float selection = selection_bias != 0 ? score + selection_bias[expert] : score;
+	const uint32_t bits = __float_as_uint(selection);
+	const uint32_t rank = (bits & 0x7f800000u) == 0x7f800000u ? 0u : (bits ^ ((bits >> 31u) != 0u ? 0xffffffffu : 0x80000000u));
+	return(rank == 0u ? 0ull : (((uint64_t)rank << 32u) | (uint64_t)(0xffffffffu - expert)));
+}
+
 template<uint32_t K, bool RENORMALISE, uint32_t SCORE_TRANSFORM>
 __global__ __launch_bounds__(LM_WARP_LANES) void ProbeReferenceWarpKernel(const float *__restrict__ scores, uint32_t n, uint32_t *__restrict__ out_indices, float *__restrict__ out_values, const float *__restrict__ selection_bias, const uint16_t *__restrict__ logits_bf16, float mixture_scale)
 {
@@ -59,7 +71,7 @@ __global__ __launch_bounds__(LM_WARP_LANES) void ProbeReferenceWarpKernel(const 
 	uint64_t candidate[LM_TOPK_WARP_PER_LANE], best, winner;
 	uint32_t slot, round, chosen[K];
 	for ( slot = 0u; slot < LM_TOPK_WARP_PER_LANE; slot++ )
-		candidate[slot] = LmTopkWarpCandidate<SCORE_TRANSFORM>(scores,logits_bf16,selection_bias,base,lane + slot * LM_WARP_LANES,n);
+		candidate[slot] = ProbeWarpCandidate<SCORE_TRANSFORM>(scores,logits_bf16,selection_bias,base,lane + slot * LM_WARP_LANES,n);
 	for ( round = 0u; round < K; round++ )
 	{
 		best = 0ull;

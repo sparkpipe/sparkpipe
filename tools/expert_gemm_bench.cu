@@ -141,7 +141,7 @@ int main(int argc, char **argv)
 	CHECK(cudaMalloc(&tile_prefix_down, (BENCH_EXPERTS + 2u) * sizeof(uint32_t)));
 	CHECK(cudaMemcpy(route_expert, expert.data(), routes * sizeof(uint32_t), cudaMemcpyHostToDevice));
 	CHECK(cudaMemcpy(route_weight, weight.data(), routes * sizeof(float), cudaMemcpyHostToDevice));
-	LmRouteLocalKernel<<<(routes + 255u) / 256u, 256u, 0, s>>>(route_expert, route_weight, route_global, routes, 0u, BENCH_EXPERTS);
+	CHECK((cudaError_t)LmRouteLocalLaunch(route_expert, route_weight, route_global, routes, 0u, BENCH_EXPERTS, s));
 	LAUNCH((LmRouteBuild<256u, BENCH_EXPERTS + 1u>(route_expert, rows, routes, BENCH_TOP_K, group_row_offset, route_packed_row,
 		route_source_token, BENCH_INTER, BENCH_HIDDEN, LM_MOE_GEMM_TILE_N, tile_prefix_up, tile_prefix_down, s)));
 	uint16_t *w_up = Filled(weight_elements, 1u, 0.05f), *w_down = Filled(weight_elements, 2u, 0.05f);

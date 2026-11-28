@@ -534,9 +534,8 @@ struct MotifStage : CudaStage<MotifStage<G>>
 			status = OwnedMlp(state, frame, layer, w->shared_gate_up, w->shared_down, w->shared_poly, MO_EXPERT_INTER, state->shared_out);
 		if ( status == SPARK_STATUS_OK )
 		{
-			(void)LM_LAUNCH_DEPENDENT((LmMoeLocalWeightedFinalizeKernel), dim3(LmVecBlocks<MO_THREADS>(MO_HIDDEN), rows), MO_THREADS, 0, stream,
-				state->expert_out, state->route_packed_row, state->route_expert, state->route_weight, w->owner != 0u ? state->shared_out : (const uint16_t *)0,
-				state->partial, MO_TOP_K, kLocalExperts, MO_HIDDEN);
+			(void)LmMoeLocalWeightedFinalizeLaunch(state->expert_out, state->route_packed_row, state->route_expert, state->route_weight,
+				w->owner != 0u ? state->shared_out : (const uint16_t *)0, state->partial, rows, MO_TOP_K, kLocalExperts, MO_HIDDEN, stream);
 			status = Check(LM_LAUNCH_OK, "experts finalize", layer);
 		}
 		if ( state->services->layer_done != 0 )

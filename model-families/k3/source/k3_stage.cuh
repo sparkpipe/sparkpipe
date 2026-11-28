@@ -1241,7 +1241,7 @@ static SparkStatus K3ModelStep(void *model, const SparkStageRunnerStep *step, vo
 	in.dense_tile_prefix = state->dense_tile_prefix;
 	state->rows = step->rows;
 	state->head_last_rows = step->last_rows_only;
-	LM_LAUNCH((LmDenseRowOffsetsKernel), 1u, 1u, 0, stream, state->dense_row_offset, step->rows);
+	LmDenseRowOffsetsLaunch(state->dense_row_offset, step->rows, stream);
 	in.pair_rows = state->head_last_rows != 0u && step->sequences == 1u && step->rows >= 2u * K3_RUNNER_PAIR_MIN_ROWS &&
 		state->has_collective != 0u && state->deferred != 0u ? K3RunnerPairRows(step->rows, state->tp_degree, state->dispatch.attention_rows) : 0u;
 	in.prefill_wave = step->last_rows_only != 0u && step->commit != 0u ? 1u : 0u;

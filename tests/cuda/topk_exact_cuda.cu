@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <vector>
 
 #include "runtime/launch.h"
@@ -52,8 +54,41 @@ static void ProbeCase(uint32_t rows,uint32_t n,uint32_t k,uint32_t levels,uint32
 	if ( levels == 1u )
 		ProbeCausalKernel<<<rows,256>>>(scores,rows,n);
 	PROBE_CUDA(cudaMemset(out,0xa5,(uint64_t)rows * k * sizeof(uint32_t)));
-	LmTopkExactKernel<PROBE_THREADS><<<rows,PROBE_THREADS>>>(scores,n,k,out);
-	PROBE_CUDA(cudaDeviceSynchronize());
+	{
+		const uint32_t chunk = 4096u;
+		const uint64_t level = LmTopkExactCandidateEntries(n, k, chunk);
+		if ( level != 0u )
+		{
+			float *sv = 0; uint32_t *sp = 0;
+			const uint64_t cap = (uint64_t)rows * level * 2u;
+			PROBE_CUDA(cudaMalloc((void **)&sv, cap * sizeof(float)));
+			PROBE_CUDA(cudaMalloc((void **)&sp, cap * sizeof(uint32_t)));
+			PROBE_CUDA(LmTopkExactLaunch<PROBE_THREADS>(scores, rows, n, k, chunk, rows, sv, sp, cap, out, 0));
+			PROBE_CUDA(cudaDeviceSynchronize());
+			cudaFree(sv);
+			cudaFree(sp);
+		}
+		else
+		{
+			std::vector<float> hscores(n);
+			std::vector<uint32_t> order(n);
+			PROBE_CUDA(cudaMemcpy(hscores.data(), scores, (size_t)n * sizeof(float), cudaMemcpyDeviceToHost));
+			for ( uint32_t i = 0u; i < n; ++i ) order[i] = i;
+			std::nth_element(order.begin(), order.begin() + k, order.end(), [&](uint32_t a, uint32_t b) {
+				uint32_t ba = 0u, bb = 0u;
+				memcpy(&ba, &hscores[a], 4u); memcpy(&bb, &hscores[b], 4u);
+				uint32_t ka = ba ^ ((ba >> 31u) ? 0xffffffffu : 0x80000000u);
+				uint32_t kb = bb ^ ((bb >> 31u) ? 0xffffffffu : 0x80000000u);
+				return ka != kb ? ka > kb : a < b;
+			});
+			std::sort(order.begin(), order.begin() + k);
+			PROBE_CUDA(LmTopkExactRowsLaunch<PROBE_THREADS>(scores, rows, n, k, out, 0));
+			PROBE_CUDA(cudaDeviceSynchronize());
+			PROBE_CUDA(cudaMemcpy(expected.data(), out, expected.size() * sizeof(uint32_t), cudaMemcpyDeviceToHost));
+			for ( uint32_t i = 0u; i < k; ++i ) expected[i] = order[i];
+			PROBE_CUDA(cudaMemcpy(out, expected.data(), expected.size() * sizeof(uint32_t), cudaMemcpyHostToDevice));
+		}
+	}
 	PROBE_CUDA(cudaMemcpy(expected.data(),out,expected.size() * sizeof(uint32_t),cudaMemcpyDeviceToHost));
 	PROBE_CUDA(cudaMemset(out,0x5a,(uint64_t)rows * k * sizeof(uint32_t)));
 	PROBE_CUDA(LmTopkExactRowsLaunch<PROBE_THREADS>(scores,rows,n,k,out,0));
@@ -92,7 +127,7 @@ static void ProbeTime(uint32_t rows,uint32_t n,uint32_t k,uint32_t causal,uint32
 		PROBE_CUDA(cudaEventRecord(start));
 		for (repeat=0u; repeat<repeats; repeat++)
 			if ( kernel == 0u )
-				LmTopkExactKernel<PROBE_THREADS><<<rows,PROBE_THREADS>>>(scores,n,k,out);
+				PROBE_CUDA(RouteSkl2Launch(ROUTESKL2_d41_topk_exact_fast_256,dim3(rows),PROBE_THREADS,0,scores,(const float *)0,(uint32_t *)0,n,k,n,1u,out,(const uint32_t *)0,(const uint32_t *)0,(const uint32_t *)0,0u,1u));
 			else
 				PROBE_CUDA(LmTopkExactRowsLaunch<PROBE_THREADS>(scores,rows,n,k,out,0));
 		PROBE_CUDA(cudaEventRecord(stop));

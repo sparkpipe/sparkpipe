@@ -187,7 +187,7 @@ static void BuildRoutes(RouteSet *set, uint32_t first_token, uint32_t tokens, cu
 	CHECK(cudaMalloc(&set->tile_prefix_down, 4096u));
 	CHECK(cudaMemcpy(set->route_expert, expert.data(), set->routes * 4u, cudaMemcpyHostToDevice));
 	CHECK(cudaMemcpy(set->route_weight, weight.data(), set->routes * 4u, cudaMemcpyHostToDevice));
-	LmRouteLocalKernel<<<(set->routes + 255u) / 256u, 256u, 0, s>>>(set->route_expert, set->route_weight, set->route_global, set->routes, 0u, BENCH_LOCAL);
+	CHECK((cudaError_t)LmRouteLocalLaunch(set->route_expert, set->route_weight, set->route_global, set->routes, 0u, BENCH_LOCAL, s));
 	LAUNCH((LmRouteBuild<256u, BENCH_LOCAL + 1u>(set->route_expert, tokens, set->routes, BENCH_TOP_K, set->group_row_offset, set->route_packed_row,
 		set->route_source_token, BENCH_EXPERT_INTER, BENCH_EXPERT_HIDDEN, LM_MOE_GEMM_TILE_N, set->tile_prefix_up, set->tile_prefix_down, s)));
 	CHECK(cudaStreamSynchronize(s));

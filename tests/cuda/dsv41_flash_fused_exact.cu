@@ -958,7 +958,7 @@ static void D41FusedRouteKernelReference(const D41FusedRouteArguments *set, uint
 	FUSED_REQUIRE((LmTopkRouteLaunch<D41_THREADS, D41_TOPK, true, LM_TOPK_SCORE_SQRT_SOFTPLUS>(rows, scores, D41_EXPERTS, route_expert, route_weight, bias, 0, D41_ROUTE_SCALE, fault, stream)) == SPARK_GPU_SUCCESS);
 	D41RouteLocalLaunch((rows * D41_TOPK + 255u) / 256u, 256u, stream, route_expert, route_weight, route_global, rows * D41_TOPK, group, D41_LOCAL_EXPERTS, D41_LOCAL_EXPERTS, D41_EXPERTS);
 	FUSED_REQUIRE((LmRouteBuild<D41_THREADS, D41_LOCAL_EXPERTS + 1u>(route_expert, rows, rows * D41_TOPK, D41_TOPK, group_row_offset, route_packed_row, route_source_token, 2u * D41_MOE_INTER, D41_HIDDEN, D41_GEMM_TILE_N, tile_prefix_up, tile_prefix_down, stream)) == LM_LAUNCH_OK);
-	LM_LAUNCH((LmPackedRouteWeightKernel), (rows * D41_TOPK + 255u) / 256u, 256u, 0, stream, route_packed_row, route_weight, packed_weight, rows * D41_TOPK);
+	FUSED_REQUIRE(LmPackedRouteWeightLaunch(route_packed_row, route_weight, packed_weight, rows * D41_TOPK, stream) == SPARK_GPU_SUCCESS);
 	FUSED_CUDA(cudaGetLastError());
 }
 

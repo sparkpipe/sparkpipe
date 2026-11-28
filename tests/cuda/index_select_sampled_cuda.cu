@@ -6,6 +6,8 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/index_select.cuh"
+#include "inference/kernels/topk_exact.cuh"
+#include "inference/kernels/index_shard.cuh"
 
 #define PROBE_KEEP 2048u
 
@@ -24,6 +26,22 @@ __global__ void ProbeFillScores(float *scores, uint64_t count, uint32_t salt, ui
 			value = floorf(value * (float)levels) / (float)levels;
 		scores[index] = value > 0.0f || levels == 0u ? value : 0.0f;
 	}
+}
+
+__global__ void ProbeMaskScores(const float *scores, float *masked, uint32_t rows, uint32_t keys, SparkKvShard shard,
+	const uint32_t *sequence, const uint32_t *context_length, const uint32_t *position)
+{
+	const uint32_t row = blockIdx.y;
+	if ( row >= rows )
+		return;
+	const uint32_t seq = sequence[row];
+	uint32_t bound = context_length[seq];
+	if ( position[row] + 1u < bound )
+		bound = position[row] + 1u;
+	const uint32_t local_bound = SparkKvShardLocalKeys(shard, bound);
+	const uint64_t base = (uint64_t)row * keys;
+	for ( uint32_t idx = blockIdx.x * blockDim.x + threadIdx.x; idx < keys; idx += gridDim.x * blockDim.x )
+		masked[base + idx] = idx < local_bound ? scores[base + idx] : -INFINITY;
 }
 
 struct ProbeCase
@@ -53,9 +71,9 @@ static void ProbeRun(const ProbeCase &probe)
 	const uint32_t context = keys * degree;
 	std::vector<uint32_t> positions(rows);
 	std::vector<uint2> reference((size_t)rows * PROBE_KEEP),candidate((size_t)rows * PROBE_KEEP);
-	float *scores,best_reference = 1e30f,best_candidate = 1e30f,elapsed;
+	float *scores,*masked_scores,best_reference = 1e30f,best_candidate = 1e30f,elapsed;
 	uint2 *reference_candidates,*candidate_candidates;
-	uint32_t *sequence,*context_length,*position;
+	uint32_t *sequence,*context_length,*position,*ref_indices;
 	LmFrameError *error,error_host;
 	cudaEvent_t start,stop;
 	for (uint32_t row = 0u; row < rows; ++row)
@@ -65,6 +83,8 @@ static void ProbeRun(const ProbeCase &probe)
 			positions[row] = PROBE_KEEP * degree - 1u + row % 3u * degree * probe.shard.grain;
 	}
 	PROBE_CUDA(cudaMalloc((void **)&scores,(size_t)rows * keys * sizeof(float)));
+	PROBE_CUDA(cudaMalloc((void **)&masked_scores,(size_t)rows * keys * sizeof(float)));
+	PROBE_CUDA(cudaMalloc((void **)&ref_indices,(size_t)rows * PROBE_KEEP * sizeof(uint32_t)));
 	PROBE_CUDA(cudaMalloc((void **)&reference_candidates,(size_t)rows * PROBE_KEEP * sizeof(uint2)));
 	PROBE_CUDA(cudaMalloc((void **)&candidate_candidates,(size_t)rows * PROBE_KEEP * sizeof(uint2)));
 	PROBE_CUDA(cudaMalloc((void **)&sequence,rows * sizeof(uint32_t)));
@@ -80,14 +100,15 @@ static void ProbeRun(const ProbeCase &probe)
 	PROBE_CUDA(cudaMemset(candidate_candidates,0x5a,(size_t)rows * PROBE_KEEP * sizeof(uint2)));
 	ProbeFillScores<<<1024,256>>>(scores,(uint64_t)rows * keys,keys + probe.levels + degree,probe.levels);
 	PROBE_CUDA(cudaGetLastError());
+	ProbeMaskScores<<<dim3(256u,rows),256u>>>(scores,masked_scores,rows,keys,probe.shard,sequence,context_length,position);
+	PROBE_CUDA(cudaGetLastError());
 	PROBE_CUDA(cudaEventCreate(&start));
 	PROBE_CUDA(cudaEventCreate(&stop));
 	for (uint32_t pass = 0u; pass < 3u; ++pass)
 	{
 		PROBE_CUDA(cudaEventRecord(start));
-		LmIndexSelectLocalKernel<LM_INDEX_SELECT_THREADS><<<rows,LM_INDEX_SELECT_THREADS>>>(probe.shard,scores,keys,sequence,context_length,position,PROBE_KEEP,
-			PROBE_KEEP,reference_candidates,error);
-		PROBE_CUDA(cudaPeekAtLastError());
+		PROBE_CUDA(LmTopkExactRowsLaunch<256u>(masked_scores,rows,keys,PROBE_KEEP,ref_indices,0));
+		PROBE_CUDA(LmIndexShardCandidatePackLaunch<256u>(probe.shard,masked_scores,keys,ref_indices,PROBE_KEEP,rows,reference_candidates,0));
 		PROBE_CUDA(cudaEventRecord(stop));
 		PROBE_CUDA(cudaEventSynchronize(stop));
 		PROBE_CUDA(cudaEventElapsedTime(&elapsed,start,stop));
@@ -129,6 +150,8 @@ static void ProbeRun(const ProbeCase &probe)
 	PROBE_CUDA(cudaEventDestroy(start));
 	PROBE_CUDA(cudaEventDestroy(stop));
 	PROBE_CUDA(cudaFree(scores));
+	PROBE_CUDA(cudaFree(masked_scores));
+	PROBE_CUDA(cudaFree(ref_indices));
 	PROBE_CUDA(cudaFree(reference_candidates));
 	PROBE_CUDA(cudaFree(candidate_candidates));
 	PROBE_CUDA(cudaFree(sequence));

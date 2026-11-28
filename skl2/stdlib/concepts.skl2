@@ -129,6 +129,28 @@ primitive std.norm_rope @v1 {
 primitive std.route_topk @v1 {
     concept = route_topk;
     arch = sm_121a;
+    bundle_select = [
+        "route_local_256",
+        "route_packed_weight_256",
+        "route_dense_offsets_32",
+        "route_act_packed_256",
+        "route_softmax_bf16_256",
+        "route_moe_finalize_256",
+        "route_build_generic_256",
+        "route_topk_select_256",
+        "d41_topk_exact_fast_256",
+        "d41_topk_exact_chunk_reg_256",
+        "d41_topk_exact_gather_reg_256",
+        "idx_select_local_256",
+        "idx_shard_pack_256",
+        "idx_shard_scatter_256",
+        "idx_shard_topk_256",
+        "idx_select_merge_256",
+        "idx_score_bf16_*",
+        "idx_keys_fp8_256",
+        "idx_query_fp8_256",
+        "idx_score_fp8_256"
+    ];
     variant warp_exact_topk {
         kernel = router_softmax_256;
         tie_break = lowest_index;

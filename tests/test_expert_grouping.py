@@ -57,14 +57,13 @@ def kernel_uses_top_two():
     maximum agrees with the reference on most random inputs and differs exactly
     where a group has one strong expert and no second - which is the case the
     grouping exists to penalise."""
-    text = (ROOT / "inference" / "kernels" / "topk.cuh").read_text()
-    body = re.search(r"if \( GROUPS > 1u && GROUPS > TOP_GROUPS \).*?\n\t\}",
-                     text, re.S)
+    text = (ROOT / "skl2" / "kernels" / "moe_route.skl2").read_text()
+    body = re.search(r"macro moe_grouped_rank_groups\(.*?\n\}", text, re.S)
     if not body:
         return "the grouped branch is gone"
-    if "second" not in body.group(0):
+    if "b1" not in body.group(0):
         return "the group score no longer tracks a second member"
-    if "LmTopkValue(best) + LmTopkValue(second)" not in body.group(0):
+    if "f0 + f1" not in body.group(0):
         return "the group score is not the sum of the top two values"
     return None
 

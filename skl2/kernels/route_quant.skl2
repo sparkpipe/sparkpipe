@@ -731,19 +731,21 @@ macro rq_topk_hist4(kv, bidx, eff_n, mask, prefix, shift, tid, s_mem) {
 }
 
 macro rq_topk_pass_finish(s_mem, shift, lane, tid, prefix, mask, need, done) {
-    barrier();
-    reg u32 b_ = tid >> 4; reg u32 sub_ = tid & 15; reg u32 sum_ = 0;
-    unroll (di_ = 0..16) { sum_ = sum_ + lds32(s_mem, (b_ << 8) + (di_ << 4) + sub_); }
-    sum_ = sum_ + shfl_xor(sum_, 8); sum_ = sum_ + shfl_xor(sum_, 4); sum_ = sum_ + shfl_xor(sum_, 2); sum_ = sum_ + shfl_xor(sum_, 1);
-    if (sub_ == 0) { sts32(s_mem, 4096 + b_, sum_); }
-    barrier();
-    if (tid < 32) {
-        reg u32 cnt_ = 0; if (tid < 16) { cnt_ = lds32(s_mem, 4096 + (15 - tid)); } reg u32 inc_ = cnt_; warp_prefix_u32(inc_, lane);
-        if (tid < 16 && inc_ >= need) { if (inc_ - cnt_ < need) { sts32(s_mem, 4112, 15 - tid); sts32(s_mem, 4113, inc_ - cnt_); sts32(s_mem, 4114, cnt_); } }
-    }
-    barrier();
-    prefix = prefix | (lds32(s_mem, 4112) << shift); mask = mask | (15 << shift);
-    need = need - lds32(s_mem, 4113); if (lds32(s_mem, 4114) == need) { done = 1; }
+    radix16_hist_reduce(s_mem, 4096, tid);
+    radix16_pick_bucket(1, s_mem, 4096, s_mem, 4112, shift, lane, tid, prefix, mask, need, done);
+}
+
+macro rq_topk_emit_item(MODE, kv_i, pos_i, sl, first, out, val_out, row_pos, s_mem) {
+    if constexpr (MODE == 0) { stg32(ptr_add(out, sl, 4), pos_i); }
+    else if constexpr (MODE == 1) {
+        reg u32 vb_ = ((kv_i & 0x80000000) != 0) ? (kv_i ^ 0x80000000) : (kv_i ^ 0xFFFFFFFF);
+        stg32(ptr_add(val_out, sl, 4), vb_); stg32(ptr_add(out, sl, 4), first + pos_i);
+    } else if constexpr (MODE == 3) {
+        reg u32 vb_ = ((kv_i & 0x80000000) != 0) ? (kv_i ^ 0x80000000) : (kv_i ^ 0xFFFFFFFF);
+        reg u32 pp_ = RQ_NO_ROW;
+        if (u32_as_f32(vb_) > u32_as_f32(RQ_NEG_INF)) { kv_shard_local_pos(lds32(s_mem, 4132), lds32(s_mem, 4133), lds32(s_mem, 4134), pos_i, pp_); }
+        stg64(ptr_add(out, sl, 8), pack_u32x2(vb_, pp_));
+    } else { stg32(ptr_add(out, sl, 4), ldg32_persist(ptr_add(row_pos, pos_i, 4))); }
 }
 
 macro rq_topk_emit4(MODE, kv, base_idx, eff_n, mask, prefix, need, first, wid, lane, s_mem, out, val_out, row_pos, emitted, seen_eq) {
@@ -765,14 +767,8 @@ macro rq_topk_emit4(MODE, kv, base_idx, eff_n, mask, prefix, need, first, wid, l
     unroll (ti_ = 0..4) {
         reg u32 do_w_ = 0; reg u32 sl_ = 0;
         if (gv_[ti_] != 0) { do_w_ = 1; sl_ = em_ + gb_ + ((eb_ < rem_) ? eb_ : rem_); }
-        else { if (ev_[ti_] != 0 && eb_ < rem_) { do_w_ = 1; sl_ = em_ + gb_ + eb_; } }
-        if (do_w_ != 0) {
-            if constexpr (MODE == 0) { stg32(ptr_add(out, sl_, 4), base_idx + ti_); }
-            else if constexpr (MODE == 1) {
-                reg u32 vb_ = ((kv[ti_] & 0x80000000) != 0) ? (kv[ti_] ^ 0x80000000) : (kv[ti_] ^ 0xFFFFFFFF);
-                stg32(ptr_add(val_out, sl_, 4), vb_); stg32(ptr_add(out, sl_, 4), first + base_idx + ti_);
-            } else { stg32(ptr_add(out, sl_, 4), ldg32_persist(ptr_add(row_pos, base_idx + ti_, 4))); }
-        }
+        else if (ev_[ti_] != 0 && eb_ < rem_) { do_w_ = 1; sl_ = em_ + gb_ + eb_; }
+        if (do_w_ != 0) { rq_topk_emit_item(MODE, kv[ti_], base_idx + ti_, sl_, first, out, val_out, row_pos, s_mem); }
         gb_ = gb_ + gv_[ti_]; eb_ = eb_ + ev_[ti_];
     }
     emitted = em_ + gtot_ + ((etot_ < rem_) ? etot_ : rem_); seen_eq = seen_eq + etot_;
@@ -862,3 +858,45 @@ template kernel[BLOCK, 104] d41_topk_exact_tpl<MODE>(
 instantiate d41_topk_exact_tpl<0> as d41_topk_exact_fast_256;
 instantiate d41_topk_exact_tpl<1> as d41_topk_exact_chunk_reg_256;
 instantiate d41_topk_exact_tpl<2> as d41_topk_exact_gather_reg_256;
+
+@pdl
+@concept(route_topk)
+kernel[BLOCK, 104] idx_select_local_256(
+    global f32* scores, global u32* seq_of_row, global u32* ctx_len, global u32* row_pos,
+    global u32* candidates, global u32* error,
+    u32 deg, u32 rk, u32 gr, u32 score_stride, u32 keep, u32 dense_limit
+) {
+    shared u32 s_mem[4136];
+    acqbulk();
+    reg u32 row = ctaid_x(); reg u32 tid = tid_x();
+    reg u32 bound = 0; row_active_keys(row, seq_of_row, ctx_len, row_pos, bound);
+    if (bound <= dense_limit) { preexit(); return; }
+    reg u32 local = 0; kv_shard_local_keys(deg, rk, gr, bound, local);
+    reg u64 row_scores = ptr_add(scores, row, score_stride << 2);
+    reg u64 out = ptr_add(candidates, row, keep << 3);
+    if (local > score_stride) {
+        if (tid == 0 && (error[0] | error[1]) != 0 && ldg32_stream(error) == 0) {
+            stg32(ptr_add(error, 1, 4), 0); stg32(ptr_add(error, 2, 4), row);
+            stg32(ptr_add(error, 3, 4), ldg32_persist(ptr_add(seq_of_row, row, 4)));
+            stg32(ptr_add(error, 4, 4), local); stg32(ptr_add(error, 5, 4), score_stride);
+            membar_gpu(); reg u32 dm = atomg_exch_u32(error, 8); if (dm == dm) { tid = tid; }
+        }
+        for (reg u32 e = tid; e < keep; e += BLOCK) { stg64(ptr_add(out, e, 8), pack_u32x2(RQ_NEG_INF, RQ_NO_ROW)); }
+        preexit(); return;
+    }
+    if (local <= keep) {
+        for (reg u32 e = tid; e < keep; e += BLOCK) {
+            reg u32 sb = RQ_NEG_INF; reg u32 pos = RQ_NO_ROW;
+            if (e < local) {
+                sb = ldg32_persist(ptr_add(row_scores, e, 4));
+                if (u32_as_f32(sb) > u32_as_f32(RQ_NEG_INF)) { kv_shard_local_pos(deg, rk, gr, e, pos); }
+            }
+            stg64(ptr_add(out, e, 8), pack_u32x2(sb, pos));
+        }
+        preexit(); return;
+    }
+    if (tid == 0) { sts32(s_mem, 4132, deg); sts32(s_mem, 4133, rk); sts32(s_mem, 4134, gr); }
+    barrier();
+    rq_topk_select(3, row_scores, local, keep, 0, out, out, out, warp_id(), lane_id(), tid, s_mem);
+    preexit();
+}
