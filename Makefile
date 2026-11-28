@@ -1128,6 +1128,7 @@ endef
 SKL2_BUILD_DIR := build
 SKL2_ALLREDUCE_POLICY_H := $(SKL2_BUILD_DIR)/skl2_allreduce_policy.h
 SKL2_ALLREDUCE_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_allreduce_embedded.h
+SKL2_HEAD_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_head_embedded.h
 SKL2_COMPILER_DEPS := $(wildcard skl2/compiler/skl2c/*.py skl2/compiler/sklc/*.py skl2/stdlib/*.skl2 skl2/models/*.skl2 skl2/kernels/*.skl2)
 
 $(SKL2_ALLREDUCE_POLICY_H): skl2/stdlib/allreduce.skl2 $(wildcard skl2/compiler/skl2c/*.py skl2/stdlib/*.skl2) | build
@@ -1136,8 +1137,11 @@ $(SKL2_ALLREDUCE_POLICY_H): skl2/stdlib/allreduce.skl2 $(wildcard skl2/compiler/
 $(SKL2_ALLREDUCE_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
 	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.allreduce@latest --prefix AllReduceSkl2 --emit-header $@
 
+$(SKL2_HEAD_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
+	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.head@latest --prefix HeadSkl2 --emit-header $@
+
 KERNEL_TEST_NVCC = $(NVCC) -std=c++17 $(NVCCFLAGS) -MMD -MP -MF $@.d -I. -Iinclude -Imodel-families/common/include
-CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(wildcard inference/kernels/*.cuh inference/kernels/*.h inference/kernels/formats/*.cuh inference/kernels/formats/*.h inference/kernels/fused/*.cuh \
+CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(wildcard inference/kernels/*.cuh inference/kernels/*.h inference/kernels/formats/*.cuh inference/kernels/formats/*.h inference/kernels/fused/*.cuh \
 	inference/runner/*.cuh inference/runner/*.h runtime/*.cuh runtime/*.h runtime/device/*.h runtime/device/cuda/*.h \
 	model-families/common/include/sparkpipe/*.h model-families/common/include/sparkpipe/*.cuh \
 	include/sparkpipe/*.h include/sparkpipe/family/*.h include/sparkpipe/family/*/*.h)
@@ -1700,11 +1704,9 @@ $(DEVICE_TENSOR_MAP_IMAGE): runtime/device/nvrm/tensor_map_build.cu runtime/devi
 	$(NVCC) $(NVCCFLAGS) -cudart none $(CORE_INCLUDE_FLAGS) -Xptxas -v -keep -keep-dir build/tensor_map_build.keep -cubin $< -o $@ > build/tensor_map_build.ptxas.log 2>&1 || { cat build/tensor_map_build.ptxas.log; exit 1; }
 	python3 -I tools/nvrm_kernel_manifest.py --cubin $@ --ptx build/tensor_map_build.keep/tensor_map_build.ptx --ptxas-log build/tensor_map_build.ptxas.log --nvcc $(NVCC) --flags "$(NVCCFLAGS)" --source $< --arch $(CUDA_ARCH) --output $(DEVICE_KERNEL_DIR)/tensor_map_build.manifest
 
-$(DEVICE_PROGRAM_OPS_IMAGE): runtime/device/nvrm/program_ops.cu tools/nvrm_kernel_manifest.py | build
-	@command -v $(NVCC) > /dev/null || { echo "FAIL $@ needs $(NVCC): nvrm programs run their copies and fills with these kernels"; exit 1; }
-	@mkdir -p $(dir $@) build/program_ops.keep
-	$(NVCC) $(NVCCFLAGS) -cudart none $(CORE_INCLUDE_FLAGS) -Xptxas -v -keep -keep-dir build/program_ops.keep -cubin $< -o $@ > build/program_ops.ptxas.log 2>&1 || { cat build/program_ops.ptxas.log; exit 1; }
-	python3 -I tools/nvrm_kernel_manifest.py --cubin $@ --ptx build/program_ops.keep/program_ops.ptx --ptxas-log build/program_ops.ptxas.log --nvcc $(NVCC) --flags "$(NVCCFLAGS)" --source $< --arch $(CUDA_ARCH) --output $(DEVICE_KERNEL_DIR)/program_ops.manifest
+$(DEVICE_PROGRAM_OPS_IMAGE): skl2/kernels/stage_mem.skl2 $(SKL2_COMPILER_DEPS) | build
+	@mkdir -p $(dir $@)
+	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --only device_program_copy_exact --only device_program_fill_exact --rename device_program_copy_exact=SparkDeviceProgramCopy --rename device_program_fill_exact=SparkDeviceProgramFill -o $@ --manifest $(DEVICE_KERNEL_DIR)/program_ops.manifest skl2/kernels/stage_mem.skl2
 
 NVRM_FLAVOUR_GOALS += nvrm-device-kernels
 .PHONY: nvrm-device-kernels
@@ -1914,15 +1916,15 @@ build/test_nvrm_shared_coherence: tests/nvrm/shared_coherence.cu tools/nvrm_kern
 build/test_nvrm_queue_channels: tests/nvrm/queue_channels.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
 	$(NVRM_HOSTED_MODULE)
 
-MESH_RECORDS_HEADERS := model-families/common/include/sparkpipe/spark_tp_mesh_kernels.cuh model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h
+MESH_RECORDS_HEADERS := model-families/common/include/sparkpipe/spark_tp_mesh_kernels.cuh model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h $(SKL2_ALLREDUCE_EMBEDDED)
 MESH_RECORDS_EXPECTED := MESH-ROUNDLOOP-TIMEOUT rank=0 phase=ship-ack want=4660 got=4608|MESH-ROUNDLOOP-TIMEOUT rank=0 hits=2|MESH-GUARD-POISON rank=0|MESH-GUARD-POISON rank=0 hits=2
 
 build/test_nvrm_mesh_records: CORE_INCLUDE_FLAGS += -Imodel-families/common/include
-build/test_nvrm_mesh_records: tests/nvrm/mesh_records.cu $(MESH_RECORDS_HEADERS) tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
+build/test_nvrm_mesh_records: tests/nvrm/mesh_records.cu $(MESH_RECORDS_HEADERS) $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
+	$(NVCC) -std=c++17 $(NVCCFLAGS) -cudart none -DSPARKPIPE_DEVICE_NVRM $(CORE_INCLUDE_FLAGS) -c $< -o $@.o && $(CXX) $@.o -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@
 
 build/cuda_mesh_records: tests/nvrm/mesh_records.cu $(MESH_RECORDS_HEADERS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include $< -o $@
+	$(NVCC) -std=c++17 $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcuda -o $@
 
 NVRM_FLAVOUR_GOALS += nvrm-mesh-records
 .PHONY: nvrm-mesh-records

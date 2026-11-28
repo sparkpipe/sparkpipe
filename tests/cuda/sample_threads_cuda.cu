@@ -79,11 +79,7 @@ static size_t ProbeIndex(uint32_t row, uint32_t token)
 
 static void ProbeLaunch(uint32_t threads, const LmSampleVocab &vocab, const LmSampleRows &rows)
 {
-	if ( threads == 1u )
-		LM_LAUNCH((LmSampleRowsKernel<1u>), rows.rows, 1u, 0, 0, vocab, rows);
-	else
-		LM_LAUNCH((LmSampleRowsKernel<PROBE_THREADS>), rows.rows, PROBE_THREADS, 0, 0, vocab, rows);
-	PROBE_CUDA(cudaGetLastError());
+	PROBE_CUDA(LmSampleRowsLaunch(vocab, rows, threads, 0));
 	PROBE_CUDA(cudaDeviceSynchronize());
 }
 

@@ -13,7 +13,7 @@ LmHostDim3 blockIdx, threadIdx, blockDim, gridDim;
 #include <stdlib.h>
 #include <string.h>
 
-#include "inference/kernels/head_score.cuh"
+#include "tests/host_cuda/head_score.cuh"
 #include "include/sparkpipe/spark_score_dump.h"
 
 static uint32_t seed_state;

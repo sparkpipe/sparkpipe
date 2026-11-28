@@ -3,6 +3,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -26,9 +27,11 @@ if REQUIRED_COMPUTE_CAPABILITY not in capabilities:
     raise SystemExit(0)
 if shutil.which(NVCC) is None:
     raise SystemExit("FAIL test_head_certified_cuda: an sm_121 device is present but nvcc is unavailable")
+(ROOT / "build").mkdir(parents=True, exist_ok=True)
+subprocess.run([sys.executable, "-I", str(ROOT / "skl2/compiler/skl2c/skl2c.py"), "--arch", "sm_121a", "--primitive", "std.head@latest", "--prefix", "HeadSkl2", "--emit-header", str(ROOT / "build/skl2_head_embedded.h")], cwd=ROOT, check=True)
 with tempfile.TemporaryDirectory(prefix="head-certified-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
                     "-I.", "-Iinclude", "-Imodel-families/common/include",
-                    "tests/cuda/head_certified_cuda.cu", "-o", binary], cwd=ROOT, check=True)
+                    "tests/cuda/head_certified_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)
     subprocess.run([binary], check=True, timeout=900)

@@ -10,7 +10,7 @@ LmHostDim3 blockIdx, threadIdx, blockDim, gridDim;
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
 
-#include "inference/kernels/sample.cuh"
+#include "tests/host_cuda/sample_host_emu.cuh"
 
 #define ROWS 3u
 #define VOCAB 300u

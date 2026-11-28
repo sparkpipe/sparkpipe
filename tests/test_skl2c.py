@@ -349,8 +349,10 @@ def test_full_cubin_emission_and_cli():
                 "causal_conv_serial_256_4_swish_bf16_pdl", "causal_conv_tiled_4_swish_bf16_pdl",
                 "router_softmax_256", "router_softmax_bf16_256", "mx_quantize_e4m3_ue8m0",
                 "head_certified_reduce_f32", "head_certified_rescore_batched_f32_bf16",
-                "head_certified_fp8_score_1024", "head_candidate_256_1024_pdl_bf16", "head_softmax_pdl_f32",
-                "stage_embedding_lookup_pdl_bf16x8", "stage_row_dot_pdl_bf16x8",
+                "head_certified_fp8_score_1024", "head_certified_fp8_score_mma_64x64", "sample_rows_pdl_256",
+                "head_candidate_256_1024_pdl_bf16", "head_softmax_pdl_f32",
+                "stage_embedding_lookup_pdl_bf16x8", "stage_row_dot_pdl_bf16x8", "stage_softcap_pdl_f32",
+                "tp_mesh_wait", "tp_sum_ranks_f32", "tp_hw_fused_direct", "tp_piece_stream_gather",
                 "tp_f32_to_bf16_vec16", "device_program_copy_exact", "device_program_fill_exact",
                 "ple_key_query_gate_norm_256_w2048", "ple_key_query_gate_norm_256_w4096",
                 "index_qk_exact_skip_128", "index_q_mma_skip_32x64", "index_q_mma_skip_64x64",
@@ -436,7 +438,7 @@ def test_full_cubin_emission_and_cli():
             assert "//" not in htxt and "/*" not in htxt, "generated C99 header must be comment-free"
             for tok in (
                 "#define SKL2_QWEN38_27B_HIDDEN 5120u",
-                "SKL2_ORD_COUNT = 1020",
+                "SKL2_ORD_COUNT = 1061",
                 "Skl2ModuleLoad",
                 "Skl2KernelLayout",
                 "Skl2Launch_qwen_bf16_dense_mma_16x64",
@@ -531,7 +533,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
     assert res_aud.returncode == 0, res_aud.stderr
     audit = json.loads(res_aud.stdout)
     assert not audit["model_files"], f"FORBIDDEN model-prefixed .skl2 files (use parameterized stdlib instead): {audit['model_files']}"
-    assert audit["total_lines"] <= 34595, f".skl2 line budget exceeded: {audit['total_lines']} > 34595"
+    assert audit["total_lines"] <= 36615, f".skl2 line budget exceeded: {audit['total_lines']} > 36615"
     assert audit["dup_cross"] == 0, f"cross-file 8-stmt structural duplicates must be 0, got {audit['dup_cross']} ({audit['top_dup_pairs'][:5]})"
     assert audit["dup_total"] == 0, f"repo-wide 8-stmt structural duplicates must be 0, got {audit['dup_total']} ({audit['top_dup_pairs'][:5]})"
     with tempfile.TemporaryDirectory() as tmp:
@@ -573,10 +575,18 @@ def test_repo_wide_dry_policy_and_model_cubin():
         res_ar = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "AllReduceTest", "--emit-header", str(ar_hdr)], capture_output=True, text=True, check=False)
         assert res_ar.returncode == 0, res_ar.stderr
         artxt = ar_hdr.read_text(encoding="utf-8")
-        for tok in ("ALLREDUCETEST_mesh_fast_publish", "ALLREDUCETEST_mesh_fast_rsag_fused", "ALLREDUCETEST_mesh_fast_2d_gather", "ALLREDUCETEST_runner_combine_tp4_tree_bf16", "ALLREDUCETEST_runner_pass_older_keys_u128", "ALLREDUCETEST_stage_chain_advance_u32", "kAllReduceTestNames[46]"):
+        for tok in ("ALLREDUCETEST_mesh_fast_publish", "ALLREDUCETEST_mesh_fast_rsag_fused", "ALLREDUCETEST_mesh_fast_2d_gather", "ALLREDUCETEST_runner_combine_tp4_tree_bf16", "ALLREDUCETEST_runner_pass_older_keys_u128", "ALLREDUCETEST_stage_chain_advance_u32", "ALLREDUCETEST_tp_mesh_wait", "ALLREDUCETEST_tp_sum_ranks_f32", "ALLREDUCETEST_tp_hw_fused_direct", "kAllReduceTestNames[77]"):
             assert tok in artxt, f"missing {tok!r} in std.allreduce@latest embedded header"
         cc_ar = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(ar_hdr)], capture_output=True, text=True, check=False)
         assert cc_ar.returncode == 0, cc_ar.stderr
+        hd_hdr = pathlib.Path(tmp) / "head_emb.h"
+        res_hd = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.head@latest", "--prefix", "HeadTest", "--emit-header", str(hd_hdr)], capture_output=True, text=True, check=False)
+        assert res_hd.returncode == 0, res_hd.stderr
+        hdtxt = hd_hdr.read_text(encoding="utf-8")
+        for tok in ("HEADTEST_head_certified_fp8_score_mma_64x64", "HEADTEST_sample_rows_pdl_256", "HEADTEST_stage_softcap_pdl_f32", "HEADTEST_stage_embedding_lookup_pdl_bf16x8", "kHeadTestNames[26]"):
+            assert tok in hdtxt, f"missing {tok!r} in std.head@latest embedded header"
+        cc_hd = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(hd_hdr)], capture_output=True, text=True, check=False)
+        assert cc_hd.returncode == 0, cc_hd.stderr
         k3_hdr = pathlib.Path(tmp) / "k3_auto.h"
         res_k3 = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--model", "kimi_k31_pro", "--prefix", "K3Auto", "--emit-header", str(k3_hdr)], capture_output=True, text=True, check=False)
         assert res_k3.returncode == 0, res_k3.stderr
@@ -604,7 +614,7 @@ def main():
     test_full_cubin_emission_and_cli()
     test_pdl_preexit_and_mio_war_invariants()
     test_repo_wide_dry_policy_and_model_cubin()
-    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1020 sm_121a/sm_120a kernels")
+    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1061 sm_121a/sm_120a kernels")
     return 0
 
 

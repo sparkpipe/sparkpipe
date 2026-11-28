@@ -141,6 +141,7 @@ primitive std.route_topk @v1 {
 primitive std.head @v1 {
     concept = head;
     arch = sm_121a;
+    bundle_select = ["head_certified_*", "stage_embedding_*", "stage_head_rank_token_pdl_u32", "stage_softcap_pdl_f32", "stage_maxloc_*", "stage_last_rows_*", "stage_rows_gather_pdl_bf16x8", "sample_rows_*"];
     variant certified_fp8_rescore {
         kernel = head_certified_fp8_score_1024;
         screen_codec = FP8_E4M3;

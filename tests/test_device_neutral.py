@@ -61,7 +61,7 @@ TOKEN = re.compile(
 DEVICE_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"][^>"]+\.(?:cu|cuh|metal)[>"]', re.MULTILINE)
 HANDLE = re.compile(r"\bvoid\s*\*+\s*(?:const\s*\**\s*)?(?:\w*_)?(?:stream|streams|graph|graphs|event|events)\b(?!\s*\()", re.IGNORECASE)
 DEVICE_CODE = re.compile(
-    r"__global__|__device__|__host__|__forceinline__|__shared__|<<<|\bLM_LAUNCH|\basm\s*(?:volatile\s*)?\(|"
+    r"__global__|__device__|__host__|__forceinline__|__shared__|<<<|\bLM_LAUNCH|\b\w*Skl2Launch\b|\bLmLaunchEmbedded\b|\basm\s*(?:volatile\s*)?\(|"
     r"threadIdx|blockIdx|__syncthreads|__shfl|\bcuda[A-Z]|\bCU[a-zA-Z_]|\b(?:u?int|float|half|bfloat)[24]\b|__nv_|"
     r"\bkernel\s+void\b|\[\[\s*kernel\s*\]\]"
 )

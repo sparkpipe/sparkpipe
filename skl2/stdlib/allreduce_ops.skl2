@@ -118,7 +118,7 @@ macro mesh_gate_submit_ship(gate_p, ctrl_p, timeout_ns, ok_sub) {
     }
 }
 
-macro mesh_gate_await_guard(gate_p, ctrl_p) {
+macro mesh_gate_await(gate_p, ctrl_p) {
     reg u64 glim_ = ldg64_sys(ptr_add(gate_p, 40, 1)); reg u64 aw_lim_ = glim_ > MESH_U64_HALF ? MESH_U64_MAX : (glim_ << 1);
     reg u64 aw_st_ = globaltimer_u64();
     while (ldg64_acq_sys(ptr_add(gate_p, 64, 1)) != 1) {
@@ -130,6 +130,10 @@ macro mesh_gate_await_guard(gate_p, ctrl_p) {
             break;
         }
     }
+}
+
+macro mesh_gate_await_guard(gate_p, ctrl_p) {
+    mesh_gate_await(gate_p, ctrl_p);
     reg u64 gerr_ = ldg64_sys(ptr_add(gate_p, 72, 1));
     if (ldg64_sys(ptr_add(ctrl_p, 64, 1)) == 0) {
         reg u64 el_ = globaltimer_u64() - ldg64_sys(ptr_add(ctrl_p, 112, 1));
