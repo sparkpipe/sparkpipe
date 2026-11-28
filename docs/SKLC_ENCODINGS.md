@@ -190,7 +190,7 @@ Cache policy bits (`hi[31:15]`): `CACHE_DEFAULT = 0x0C1E0000`,
 | `encode_lds64` / `encode_sts` (`w64`) | `0x7984` / `0x0388` | `hi \|= 0x08000A00` / `0x00000A00` | `LDS.64` / `STS.64` |
 | `encode_membar` | `0x7992` | `hi \|= {SC_GPU: 0x2000, SC_SYS: 0x3000, ALL_GPU: 0xA000, ALL_SYS: 0xB000}` | `MEMBAR.{SC\|ALL}.{GPU\|SYS}` |
 | `encode_errbar` / `encode_cgaerrbar` | `0x79AB` / `0x75AB` | `ctrl_bits` only | `ERRBAR` / `CGAERRBAR` |
-| `encode_atomg_u32` (64-bit) | `0x09A8 \| pred<<12` | `op_bits={ADD_64: 0x081EF500, MAX_64: 0x091EF500}` | `ATOMG.E.{ADD\|MAX}.64.STRONG.GPU Rd, desc[UR][Raddr.64], Rval` |
+| `encode_atomg_u32` (32/64-bit) | `0x09A8 \| pred<<12` | `op_bits={ADD: 0x081EF100, MAX: 0x091EF100, EXCH: 0x0C1EF100, ADD_64: 0x081EF500, MAX_64: 0x091EF500}` | `ATOMG.E.{ADD\|MAX\|EXCH}[.64].STRONG.GPU Rd, desc[UR][Raddr.64], Rval` |
 | `encode_atomg_cas_u64` | `0x03A9 \| pred<<12` | `rd`, `raddr`, `rcmp` in `lo[39:32]`, `hi \|= 0x001EE500 \| rval` | `ATOMG.E.CAS.64.STRONG.GPU PT, Rd, [Raddr.64+off], Rcmp, Rval` |
 
 ## 4. CUBIN ELF64 Container Format (`skl2/compiler/sklc/cubin_elf.py`)

@@ -11,7 +11,7 @@
 #include <mutex>
 #include "sparkpipe/spark_weightd_mesh_hybrid.h"
 #include "build/skl2_allreduce_policy.h"
-#include "build/skl2_allreduce_embedded.h"
+#include "inference/runner/allreduce_skl2.h"
 
 #define SPARK_TP_MESH_FAST_STREAM_REDUCE_MAX_ELEMENTS SKL2_ALLREDUCE_STREAM_REDUCE_MAX_ELEMENTS
 #define SPARK_TP_MESH_FAST_RSAG_STREAM_SPAN_MAX SKL2_ALLREDUCE_RSAG_STREAM_SPAN_MAX
@@ -121,17 +121,6 @@ static_assert(offsetof(SparkTpMeshRoundControl,round_seq_prior) == 312u,"round_s
 static_assert(offsetof(SparkWeightdMeshWaitRequest,capabilities) == 88u,"gate capabilities");
 static_assert(offsetof(SparkWeightdMeshHybridCtrl,cpu_issued_seq) == 1792u,"hybrid cpu_issued_seq");
 static_assert(offsetof(LmWeightPrefetchGroup,progress) == 104u,"prefetch progress");
-
-struct AllReduceSkl2BundleTag {};
-
-template<typename... Args>
-static inline SparkGpuError SparkTpAllReduceSkl2Launch(uint32_t id,dim3 grid,uint32_t block,SparkGpuStream stream,Args... args)
-{
-    return LmLaunchEmbedded<AllReduceSkl2BundleTag>(
-        kAllReduceSkl2Cubin,(uint64_t)sizeof(kAllReduceSkl2Cubin),
-        (const char *)kAllReduceSkl2Manifest,(uint64_t)sizeof(kAllReduceSkl2Manifest),
-        kAllReduceSkl2Names,(uint32_t)ALLREDUCESKL2_COUNT,id,grid,dim3(block,1u,1u),0u,stream,args...);
-}
 
 static inline void *SparkTpMeshHybridDevCachePtr(void)
 {

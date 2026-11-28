@@ -153,7 +153,7 @@ struct LmEmbeddedCache
 	}
 };
 
-template<typename BundleTag, typename... Args>
+template<typename BundleTag, bool Dependent = true, typename... Args>
 static inline cudaError_t LmLaunchEmbedded(const uint8_t *cubin, uint64_t cubin_bytes, const char *manifest, uint64_t manifest_bytes,
 	const char *const *names, uint32_t count, uint32_t id, dim3 grid, dim3 block, size_t shared, cudaStream_t stream, Args... args)
 {
@@ -166,7 +166,7 @@ static inline cudaError_t LmLaunchEmbedded(const uint8_t *cubin, uint64_t cubin_
 	CUlaunchAttribute attr = {};
 	attr.id = CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION;
 	attr.value.programmaticStreamSerializationAllowed = 1;
-	CUlaunchConfig cfg = { grid.x, grid.y, grid.z, block.x, block.y, block.z, (unsigned int)shared, (CUstream)stream, &attr, 1u };
+	CUlaunchConfig cfg = { grid.x, grid.y, grid.z, block.x, block.y, block.z, (unsigned int)shared, (CUstream)stream, Dependent ? &attr : 0, Dependent ? 1u : 0u };
 	return cuLaunchKernelEx(&cfg, fn, ptrs, 0) == CUDA_SUCCESS ? cudaSuccess : cudaErrorLaunchFailure;
 }
 #else

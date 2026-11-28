@@ -114,7 +114,7 @@ primitive std.allreduce @v3 {
 primitive std.allreduce @v4 {
     concept = allreduce;
     arch = sm_121a;
-    bundle_select = ["allreduce_*", "mesh_*"];
+    bundle_select = ["allreduce_*", "mesh_*", "runner_*", "stage_store_outputs_u32_f32", "stage_chain_advance_u32", "stage_combine_pair_bf16", "stage_combine_u64_max", "stage_tap_copy_bf16"];
     variant hybrid_epilogue_fused_1cta_128 {
         kernel = allreduce_wqe_stg128;
         transport = rdma_fused_1cta_rs_ag;

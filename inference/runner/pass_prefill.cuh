@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "runtime/launch.h"
+#include "inference/runner/allreduce_skl2.h"
 #include "inference/kernels/dtype.cuh"
 #include "sparkpipe/spark_huge_pages.h"
 #include "sparkpipe/spark_pack_window.h"
@@ -39,42 +40,14 @@
 #define LM_PASS_SPENT 7u
 #define LM_PASS_THREADS 256u
 
-static_assert(LM_PASS_RANKS <= SPARK_WEIGHT_STREAM_MAX_RANKS && LM_PASS_RANKS <= SPARK_TP_DEVICE_COLLECTIVE_MAX_DEGREE, "every pass rank is a stream and collective rank");
+static_assert(LM_PASS_RANKS == 16u && LM_PASS_RANKS <= SPARK_WEIGHT_STREAM_MAX_RANKS && LM_PASS_RANKS <= SPARK_TP_DEVICE_COLLECTIVE_MAX_DEGREE, "every pass rank is a stream and collective rank");
 
-__global__ static void LmPassSumKernel(const uint8_t *blocks, uint64_t block_bytes, uint64_t pitch, uint64_t *sums)
+struct LmPassVocabSlices
 {
-	__shared__ unsigned long long partial[256];
-	const uint32_t *words = (const uint32_t *)(blocks + (uint64_t)blockIdx.x * pitch);
-	unsigned long long sum = 0ull;
-	for (uint64_t index = threadIdx.x; index < block_bytes / 4u; index += blockDim.x)
-		sum += (unsigned long long)words[index] * (2u * (uint32_t)index + 1u);
-	partial[threadIdx.x] = sum;
-	__syncthreads();
-	for (uint32_t half = blockDim.x / 2u; half != 0u; half /= 2u)
-	{
-		if ( threadIdx.x < half )
-			partial[threadIdx.x] += partial[threadIdx.x + half];
-		__syncthreads();
-	}
-	if ( threadIdx.x == 0u )
-		sums[blockIdx.x] = partial[0];
-}
+	const uint16_t *slice[LM_PASS_RANKS];
+};
 
-__global__ static void LmPassHealthKernel(const uint16_t *hidden, uint64_t elements, uint32_t *health)
-{
-	uint32_t nonfinite = 0u, top = 0u;
-	for (uint64_t index = (uint64_t)blockIdx.x * blockDim.x + threadIdx.x; index < elements; index += (uint64_t)gridDim.x * blockDim.x)
-	{
-		const uint32_t bits = (uint32_t)hidden[index] & 0x7fffu;
-		if ( bits >= 0x7f80u )
-			nonfinite++;
-		else
-			top = bits > top ? bits : top;
-	}
-	if ( nonfinite != 0u )
-		atomicAdd(&health[0], nonfinite);
-	atomicMax(&health[1], top);
-}
+static_assert(sizeof(LmPassVocabSlices) == 128u && alignof(LmPassVocabSlices) == 8u, "vocab slices blob ABI");
 
 struct LmPassVocab
 {
@@ -84,24 +57,15 @@ struct LmPassVocab
 	uint32_t width;
 };
 
-__global__ static void LmPassEmbedKernel(LmPassVocab vocab, const uint32_t *tokens, uint16_t *hidden, uint32_t rows)
-{
-	const uint32_t row = blockIdx.x, token = row < rows ? tokens[row] : 0u, slice = token / vocab.slice_rows;
-	const uint4 *source = slice < vocab.slices ? (const uint4 *)(vocab.slice[slice] + (uint64_t)(token % vocab.slice_rows) * vocab.width) : 0;
-	uint4 *target = (uint4 *)(hidden + (uint64_t)row * vocab.width), zero = {0u,0u,0u,0u};
-	if ( row >= rows )
-		return;
-	for (uint32_t index = threadIdx.x; index < vocab.width * sizeof(uint16_t) / 16u; index += blockDim.x)
-		target[index] = source != 0 ? source[index] : zero;
-}
-
 static int32_t LmPassEmbed(const LmPassVocab *vocab, const uint32_t *tokens, uint16_t *hidden, uint32_t rows, SparkGpuStream stream)
 {
+	LmPassVocabSlices slices;
 	if ( vocab == 0 || vocab->slice_rows == 0u || vocab->slices == 0u || vocab->slices > LM_PASS_RANKS || vocab->width == 0u || (vocab->width * sizeof(uint16_t)) % 16u != 0u ||
 		tokens == 0 || hidden == 0 || rows == 0u )
 		return(LM_LAUNCH_ERR_SHAPE);
-	LM_LAUNCH((LmPassEmbedKernel), rows, LM_PASS_THREADS, 0, stream, *vocab,tokens,hidden,rows);
-	return(LM_LAUNCH_OK);
+	memcpy(slices.slice, vocab->slice, sizeof(slices.slice));
+	return(SparkTpAllReduceSkl2Launch(ALLREDUCESKL2_runner_pass_embed_bf16, dim3(rows, 1u, 1u), LM_PASS_THREADS, stream,
+		slices, (uint32_t)vocab->slice_rows, (uint32_t)vocab->slices, (uint32_t)vocab->width, tokens, hidden, (uint32_t)rows) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH);
 }
 
 typedef struct LmPassRoundContext
@@ -163,7 +127,12 @@ static void LmPassRound(void *context, void *stream, uint32_t operation, uint32_
 				round->status = SPARK_STATUS_IO_ERROR;
 				return;
 			}
-			LM_LAUNCH((LmPassSumKernel), peers, 256u, 0, (SparkGpuStream)stream, stage, width, width, round->sums);
+			if ( SparkTpAllReduceSkl2Launch(ALLREDUCESKL2_runner_pass_sum_u64, dim3(peers, 1u, 1u), 256u, (SparkGpuStream)stream,
+					(const uint8_t *)stage, (uint64_t)width, (uint64_t)width, round->sums) != SPARK_GPU_SUCCESS )
+			{
+				round->status = SPARK_STATUS_INTERNAL_ERROR;
+				return;
+			}
 			status = round->services->round(round->services->context, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_ALL, 1u, 4u * LM_PASS_RANKS,
 				round->sums, round->sums + LM_PASS_RANKS);
 			if ( status == SPARK_STATUS_OK )
@@ -171,7 +140,12 @@ static void LmPassRound(void *context, void *stream, uint32_t operation, uint32_
 			for (uint32_t attempt = 0u; status == SPARK_STATUS_OK; attempt++)
 			{
 				uint32_t peer, bad = UINT32_MAX;
-				LM_LAUNCH((LmPassSumKernel), LM_PASS_RANKS, 256u, 0, (SparkGpuStream)stream, landing, width, width, round->sums + LM_PASS_RANKS + LM_PASS_RANKS * LM_PASS_RANKS);
+				if ( SparkTpAllReduceSkl2Launch(ALLREDUCESKL2_runner_pass_sum_u64, dim3(LM_PASS_RANKS, 1u, 1u), 256u, (SparkGpuStream)stream,
+						(const uint8_t *)landing, (uint64_t)width, (uint64_t)width, round->sums + LM_PASS_RANKS + LM_PASS_RANKS * LM_PASS_RANKS) != SPARK_GPU_SUCCESS )
+				{
+					status = SPARK_STATUS_INTERNAL_ERROR;
+					break;
+				}
 				if ( SparkGpuMemcpyAsync(round->sums_host, round->sums, (size_t)(2u * LM_PASS_RANKS + LM_PASS_RANKS * LM_PASS_RANKS) * sizeof(uint64_t),
 						SPARK_GPU_COPY_DEVICE_TO_HOST, (SparkGpuStream)stream) != SPARK_GPU_SUCCESS || SparkGpuStreamSynchronize((SparkGpuStream)stream) != SPARK_GPU_SUCCESS )
 				{
@@ -943,27 +917,13 @@ static SparkStatus LmPassRowsExchange(LmPass *p, uint64_t bytes, SparkGpuStream 
 	return status;
 }
 
-__global__ static void LmPassSumBlocksKernel(const uint16_t *blocks, uint64_t block_elements, uint64_t elements, uint16_t *out_bf16, float *out_f32, uint32_t accumulate)
-{
-	for (uint64_t index = (uint64_t)blockIdx.x * blockDim.x + threadIdx.x; index < elements; index += (uint64_t)gridDim.x * blockDim.x)
-	{
-		float sum = out_f32 != 0 && accumulate != 0u ? out_f32[index] : 0.0f;
-		for (uint32_t block = 0u; block < LM_PASS_RANKS; block++)
-			sum += LmBf16ToFloat(blocks[(uint64_t)block * block_elements + index]);
-		if ( out_f32 != 0 )
-			out_f32[index] = sum;
-		if ( out_bf16 != 0 )
-			out_bf16[index] = LmFloatToBf16(sum);
-	}
-}
-
 static int32_t LmPassSumBlocks(const LmPass *p, uint64_t elements, uint16_t *out_bf16, float *out_f32, uint32_t accumulate, SparkGpuStream stream)
 {
 	if ( p->rows_region == 0 || elements == 0u || elements > p->rows_block_bytes / sizeof(uint16_t) || (out_bf16 == 0 && out_f32 == 0) )
 		return(LM_LAUNCH_ERR_SHAPE);
-	LM_LAUNCH((LmPassSumBlocksKernel), 512u, LM_PASS_THREADS, 0, stream, (const uint16_t *)LmPassRowsLanding(p, 0u, elements * sizeof(uint16_t)), elements, elements, out_bf16, out_f32,
-		accumulate);
-	return(SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH);
+	return(SparkTpAllReduceSkl2Launch(ALLREDUCESKL2_runner_pass_sum_blocks_bf16, dim3(512u, 1u, 1u), LM_PASS_THREADS, stream,
+		(const uint16_t *)LmPassRowsLanding(p, 0u, elements * sizeof(uint16_t)), (uint64_t)elements, (uint64_t)elements,
+		out_bf16, out_f32, (uint32_t)accumulate) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH);
 }
 
 static SparkStatus LmPassCheck(LmPass *p, int32_t launched, const char *what, uint32_t layer)
@@ -1393,8 +1353,9 @@ static SparkStatus LmPassRun(LmPass *p, Model *model, const SparkStageRunnerStre
 		vocab.width = p->hidden;
 		memset(p->health, 0, (size_t)(p->layers + 1u) * 2u * sizeof(uint32_t));
 		status = LmPassCheck(p, LmPassEmbed(&vocab, p->tokens, model->Hidden(), rows, stream), "embedding", 0u);
-		if ( status == SPARK_STATUS_OK )
-			LM_LAUNCH((LmPassHealthKernel), 256u, 256u, 0, stream, model->Hidden(), (uint64_t)rows * p->hidden, p->health);
+		if ( status == SPARK_STATUS_OK && SparkTpAllReduceSkl2Launch(ALLREDUCESKL2_runner_pass_health_bf16, dim3(256u, 1u, 1u), 256u, stream,
+				(const uint16_t *)model->Hidden(), (uint64_t)rows * p->hidden, p->health) != SPARK_GPU_SUCCESS )
+			status = SPARK_STATUS_INTERNAL_ERROR;
 		if ( status == SPARK_STATUS_OK )
 			status = LmPassReleaseDense(p, dense_item, stream);
 		dense_item++;
@@ -1410,8 +1371,9 @@ static SparkStatus LmPassRun(LmPass *p, Model *model, const SparkStageRunnerStre
 					break;
 			}
 			status = model->Layer(p, layer, dense_item++, &expert_item, rows, request->multiprocessors, stream);
-			if ( status == SPARK_STATUS_OK )
-				LM_LAUNCH((LmPassHealthKernel), 256u, 256u, 0, stream, model->Hidden(), (uint64_t)rows * p->hidden, p->health + 2u * (layer + 1u));
+			if ( status == SPARK_STATUS_OK && SparkTpAllReduceSkl2Launch(ALLREDUCESKL2_runner_pass_health_bf16, dim3(256u, 1u, 1u), 256u, stream,
+					(const uint16_t *)model->Hidden(), (uint64_t)rows * p->hidden, p->health + 2u * (layer + 1u)) != SPARK_GPU_SUCCESS )
+				status = SPARK_STATUS_INTERNAL_ERROR;
 			if ( status == SPARK_STATUS_OK )
 				status = LmPassReleaseDense(p, dense_item - 1u, stream);
 			balanced += p->balances[layer] != 0u ? 1u : 0u;
