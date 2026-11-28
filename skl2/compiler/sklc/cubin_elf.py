@@ -65,7 +65,7 @@ class StringTable:
 
 
 class KernelImage:
-    def __init__(self, name, insns, params, registers, max_threads=256, barriers=0, smem_bytes=0, stack_bytes=0):
+    def __init__(self, name, insns, params, registers, max_threads=256, barriers=0, smem_bytes=0, stack_bytes=0, cluster_dims=None):
         self.name = name
         self.insns = list(insns)
         self.params = list(params)
@@ -74,6 +74,7 @@ class KernelImage:
         self.barriers = int(barriers)
         self.smem_bytes = int(smem_bytes)
         self.stack_bytes = int(stack_bytes)
+        self.cluster_dims = tuple(int(x) for x in cluster_dims) if cluster_dims else None
 
     def param_layout(self):
         layout = []
@@ -276,6 +277,9 @@ def build_cubin(kernels, arch="sm121"):
             space = 5 if pkind == "ptr" else 0
             flags_word = ((pbytes & 0x3FFF) << 18) | (0x1F << 12) | ((space & 0xF) << 8)
             info_k.extend(nvinfo_attr_val(0x17, struct.pack("<IHHI", 0, ordinal, poff, flags_word)))
+        if k.cluster_dims is not None:
+            info_k.extend(struct.pack("<BBH", 1, 0x3E, 0))
+            info_k.extend(nvinfo_attr_val(0x3D, struct.pack("<III", *k.cluster_dims)))
         info_k.extend(nvinfo_attr_hword(0x50, 0))
         info_k.extend(nvinfo_attr_hword(0x1B, 0x00FF))
         if k.barriers > 0:
@@ -405,4 +409,7 @@ def build_manifest(kernels, cubin_bytes, source_path, source_bytes, arch="sm121"
         for idx, (_, pkind, palign, pbytes, poff) in enumerate(layout):
             lines.append(f"param {k.name} {idx} {pkind} align {palign} bytes {pbytes} offset {poff}")
         lines.append(f"bound {k.name} maxntid {k.max_threads} 1 1")
+        if k.cluster_dims is not None:
+            lines.append(f"bound {k.name} explicitcluster")
+            lines.append(f"bound {k.name} reqnctapercluster {k.cluster_dims[0]} {k.cluster_dims[1]} {k.cluster_dims[2]}")
     return "\n".join(lines) + "\n"

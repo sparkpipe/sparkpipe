@@ -862,3 +862,72 @@ template kernel[768, 64] hc_multi_dot24_tpl<HIDDEN, FUSE_POST>(
 
 instantiate hc_multi_dot24_tpl<4096, 0> as g5n_hc_multi_dot24_plain;
 instantiate hc_multi_dot24_tpl<4096, 1> as g5n_hc_multi_dot24_fuse_post;
+
+macro hc_fused_partial_task(streams, fn, partials, row, task, tid, wid, lane) {
+    reg u64 src = ptr_add(streams, row * HC_D41_FLAT, 2);
+    reg u64 wt = ptr_add(fn, task * HC_D41_FLAT, 4);
+    reg u32 is_mix = (task < HC_D41_KMIX) ? 1 : 0;
+    reg f32 total = 0.0f;
+    for (reg u32 base = tid; base < HC_D41_FLAT; base += 4096) {
+        unroll (step = 0..16) {
+            reg u32 el = base + (step << 8);
+            reg f32 v = bf16_lo(ldg16_persist(ptr_add(src, el, 2)));
+            reg f32 f = v;
+            if (is_mix != 0) { f = u32_as_f32(ldg32_persist(ptr_add(wt, el, 4))); }
+            total = fma(f, v, total);
+        }
+    }
+    warp_sum_down(total);
+    if (lane == 0) { stg32(ptr_add(partials, (row * HC_D41_KTASKS + task) * 8 + wid, 4), f32_as_u32(total)); }
+}
+
+macro hc_fused_collapse_part(streams, collapse_pre, norm, x, xq, row, item, rms_eps, s_val, s_red, tid, wid, lane) {
+    reg f32 p[4]; reg u64 st[4];
+    unroll (si = 0..4) {
+        p[si] = u32_as_f32(ldg32_persist(ptr_add(collapse_pre, row * 4 + si, 4)));
+        st[si] = ptr_add(streams, row * HC_D41_FLAT + si * HC_D41_HIDDEN, 2);
+    }
+    reg f32 total = 0.0f;
+    for (reg u32 idx = tid; idx < HC_D41_HIDDEN; idx += HC_BLK256) {
+        reg f32 v0 = p[0] * bf16_lo(ldg16_persist(ptr_add(st[0], idx, 2)));
+        v0 = fma(p[1], bf16_lo(ldg16_persist(ptr_add(st[1], idx, 2))), v0);
+        v0 = fma(p[2], bf16_lo(ldg16_persist(ptr_add(st[2], idx, 2))), v0);
+        v0 = fma(p[3], bf16_lo(ldg16_persist(ptr_add(st[3], idx, 2))), v0);
+        reg f32 val = bf16_lo(f32_to_bf16(v0));
+        sts32(s_val, idx, val);
+        total = fma(val, val, total);
+    }
+    reg f32 sm = 0.0f; reg f32 rscale = 0.0f;
+    block_reduce_sum_exact(total, s_red, wid, lane, sm);
+    rsqrt_exact_div(sm, 5120.0f, rms_eps, rscale);
+    reg u32 el = (item << 8) + tid;
+    reg u32 nm = f32_to_bf16(lds32(s_val, el) * rscale * bf16_lo(ldg16_persist(ptr_add(norm, el, 2))));
+    if ((x[0] | x[1]) != 0) { stg16(ptr_add(x, row * HC_D41_HIDDEN + el, 2), nm); }
+    reg u32 qv = 0; fp8_e4m3_qdq_lane_bf16(bf16_lo(nm), qv);
+    stg16(ptr_add(xq, row * HC_D41_HIDDEN + el, 2), qv);
+}
+
+@pdl
+@concept(norm)
+kernel[HC_BLK256, 80] d41_fused_mix_norm_256(
+    blob[104, 8] args, u32 rows, f32 rms_eps, u32 hc_iters, f32 hc_eps
+) {
+    shared f32 s_val[5120];
+    shared f32 s_red[8];
+    shared u32 s_last[1];
+    acqbulk();
+    preexit();
+    reg u32 bx = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 sink_blks = rows * HC_D41_KTASKS;
+    if (bx < sink_blks) {
+        reg u32 row = 0; reg u32 item = 0; u32_divmod(bx, HC_D41_KTASKS, row, item);
+        hc_fused_partial_task(param_u64(args, 0), param_u64(args, 8), param_u64(args, 32), row, item, tid, wid, lane);
+        hc_sinkhorn_finish_chunk(param_u64(args, 64), row, HC_D41_KTASKS, 8, param_u64(args, 32), param_u64(args, 16), param_u64(args, 24), param_u64(args, 40), param_u64(args, 48), param_u64(args, 56), row, 1, rms_eps, hc_iters, hc_eps, 8, tid, wid, lane, s_last);
+        return;
+    }
+    reg u32 b2 = bx - sink_blks;
+    if (b2 < rows * 20) {
+        reg u32 row = 0; reg u32 item = 0; u32_divmod(b2, 20, row, item);
+        hc_fused_collapse_part(param_u64(args, 0), param_u64(args, 72), param_u64(args, 80), param_u64(args, 88), param_u64(args, 96), row, item, rms_eps, s_val, s_red, tid, wid, lane);
+    }
+}

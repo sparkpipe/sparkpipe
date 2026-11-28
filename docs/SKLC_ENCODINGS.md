@@ -51,6 +51,8 @@ Constants defined in `skl2/compiler/sklc/isa_sm121.py`:
 | `SR_LANEID` | `0x00` | Special register `SR_LANEID` |
 | `SR_TID_X` / `SR_TID_Y` | `0x21` / `0x22` | `SR_TID.X` / `SR_TID.Y` |
 | `SR_CTAID_X` / `Y` / `Z` | `0x25` / `0x26` / `0x27` | `SR_CTAID.X` / `SR_CTAID.Y` / `SR_CTAID.Z` |
+| `SR_SWINHI` | `0x2F` | Shared-memory window upper 32 bits (used for generic DSMEM reads) |
+| `SR_CGA_CTAID` | `0x88` | Cluster rank `SR_CgaCtaId` (for `@cluster(cx,cy,cz)` DSMEM) |
 | `C0_GLOBAL_DESC` | `0x358` | Constant-bank 0 global memory descriptor (`desc[URx]`) |
 | `C0_NTID_X` / `C0_NTID_Y` | `0x360` / `0x364` | CTA dimensions (`blockDim.x`, `blockDim.y`) |
 | `C0_NCTAID_X` / `C0_NCTAID_Y` | `0x370` / `0x374` | Grid dimensions (`gridDim.x`, `gridDim.y`) |
@@ -192,6 +194,15 @@ Cache policy bits (`hi[31:15]`): `CACHE_DEFAULT = 0x0C1E0000`,
 | `encode_errbar` / `encode_cgaerrbar` | `0x79AB` / `0x75AB` | `ctrl_bits` only | `ERRBAR` / `CGAERRBAR` |
 | `encode_atomg_u32` (32/64-bit) | `0x09A8 \| pred<<12` | `op_bits={ADD: 0x081EF100, MAX: 0x091EF100, EXCH: 0x0C1EF100, ADD_64: 0x081EF500, MAX_64: 0x091EF500}` | `ATOMG.E.{ADD\|MAX\|EXCH}[.64].STRONG.GPU Rd, desc[UR][Raddr.64], Rval` |
 | `encode_atomg_cas_u64` | `0x03A9 \| pred<<12` | `rd`, `raddr`, `rcmp` in `lo[39:32]`, `hi \|= 0x001EE500 \| rval` | `ATOMG.E.CAS.64.STRONG.GPU PT, Rd, [Raddr.64+off], Rcmp, Rval` |
+| `encode_ulea_shl` | `0x7888` | `urd`, `ura`, `lo[47:43]=shift`, `lo[63:56]=0xFF`, `hi[7:0]=0xFF` | `ULEA URd, URa, URZ, shift` |
+| `encode_lds_u8` | `0x7984` | `rd`, `raddr`, `lo[39:32]=ur_base`, `lo[63:40]=offset`, `hi \|= 0x08000000` | `LDS.U8 Rd, [Raddr+URbase+off]` |
+| `encode_ldsm_x2` | `0x79AB` | `rd`, `raddr`, `lo[39:32]=ur_base`, `hi \|= 0x08000A00` | `LDSM.16.M88.2 Rd, [Raddr+URbase]` |
+| `encode_ldgsts32` | `0x0FAE \| pred<<12` | `r_smem`, `r_gaddr`, `offset`, `hi \|= 0x0B981000 \| ur_desc` | `LDGSTS.E.32 [Rsm], desc[UR][Rgaddr.64+off]` |
+| `encode_ld_generic_32` | `0x0980 \| pred<<12` | `rd`, `raddr`, `lo[39:32]=ur_desc`, `hi \|= 0x0C1E1900` | `LD.E Rd, desc[UR][Raddr.64]` |
+| `encode_ucgabar_arv` | `0x79C2` | `hi \|= 0x00008000` | `UCGABAR_ARV` |
+| `encode_ucgabar_wait` | `0x79C2` | `hi \|= 0x00004000` | `UCGABAR_WAIT` |
+| `encode_qmma_sf` | `0x7259` | `rd`, `ra`, `rb`, `hi[7:0]=rc`, `hi \|= (0x20000000 for E2M1) \| (ur_sel<<17)` | `QMMA.SF.16832.F32.E4M3.{E4M3\|E2M1}.E8 Rd, Ra, Rb, Rc, UR_sel` |
+| `encode_omma_sf_mxf4` | `0x7258` | `rd`, `ra`, `rb`, `hi[7:0]=rc`, `hi \|= 0x08004000 \| (ur_sel<<17)` | `OMMA.SF.16864.F32.E2M1.E2M1.E8 Rd, Ra, Rb, Rc, UR_sel` |
 
 ## 4. CUBIN ELF64 Container Format (`skl2/compiler/sklc/cubin_elf.py`)
 

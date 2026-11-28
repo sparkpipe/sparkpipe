@@ -10,6 +10,8 @@ SR_TID_Y = 0x22
 SR_CTAID_X = 0x25
 SR_CTAID_Y = 0x26
 SR_CTAID_Z = 0x27
+SR_SWINHI = 0x2F
+SR_CGA_CTAID = 0x88
 
 C0_GLOBAL_DESC = 0x358
 C0_NTID_X = 0x360
@@ -195,6 +197,11 @@ def encode_umov_i(urd, imm32, stall=1, wait=0):
     lo = 0x7882 | ((urd & 0xFF) << 16) | ((imm32 & 0xFFFFFFFF) << 32)
     hi = ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
     return (lo, hi)
+
+
+def encode_ulea_shl(urd, ura, urb=URZ, shift=24, stall=1, wait=0):
+    lo = 0x7291 | ((urd & 0xFF) << 16) | ((ura & 0xFF) << 24) | ((urb & 0xFF) << 32)
+    return (lo, 0x0F8E00FF | ((shift & 0x1F) << 11) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait))
 
 
 def encode_iadd3_r(rd, ra, rb, rc=RZ, neg_a=False, neg_b=False, pred=PT, neg=False, stall=1, wait=0):
@@ -596,15 +603,28 @@ def encode_lds128(rd, raddr, ur_base=URZ, offset=0, wr=0, rd_bar=7, stall=1, wai
     return (lo, 0x08000C00 | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait))
 
 
-def encode_sts(raddr, rval, offset=0, pred=PT, neg=False, w128=False, w64=False, rd_bar=7, stall=1, wait=0):
-    lo = 0x388 | (pred_bits(pred, neg) << 12) | ((raddr & 0xFF) << 24) | ((rval & 0xFF) << 32) | ((offset & 0xFFFFFF) << 40)
+def encode_lds_u8(rd, raddr, ur_base=URZ, offset=0, wr=0, rd_bar=7, stall=1, wait=0):
+    lo = 0x7984 | ((rd & 0xFF) << 16) | ((raddr & 0xFF) << 24) | ((ur_base & 0xFF) << 32) | ((offset & 0xFFFFFF) << 40)
+    return (lo, 0x08000000 | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait))
+
+
+def encode_sts(raddr, rval, offset=0, pred=PT, neg=False, w128=False, w64=False, ur_base=URZ, rd_bar=7, stall=1, wait=0):
     sz = 0x00000C00 if w128 else (0x00000A00 if w64 else 0x00000800)
+    if ur_base != URZ:
+        lo = 0x988 | (pred_bits(pred, neg) << 12) | ((raddr & 0xFF) << 24) | ((rval & 0xFF) << 32) | ((offset & 0xFFFFFF) << 40)
+        return (lo, 0x08000000 | sz | (ur_base & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=rd_bar, wait=wait))
+    lo = 0x388 | (pred_bits(pred, neg) << 12) | ((raddr & 0xFF) << 24) | ((rval & 0xFF) << 32) | ((offset & 0xFFFFFF) << 40)
     return (lo, sz | ctrl_bits(stall=stall, yield_=False, wr=7, rd=rd_bar, wait=wait))
 
 
 def encode_ldsm_x4(rd, ra, trans=False, offset=0, wr=0, rd_bar=7, stall=1, wait=0):
     lo = 0x783B | ((rd & 0xFF) << 16) | ((ra & 0xFF) << 24) | ((offset & 0xFFFFFF) << 40)
     return (lo, (0x00004200 if trans else 0x00000200) | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait))
+
+
+def encode_ldsm_x2(rd, ra, offset=0, wr=0, rd_bar=7, stall=1, wait=0):
+    lo = 0x783B | ((rd & 0xFF) << 16) | ((ra & 0xFF) << 24) | ((offset & 0xFFFFFF) << 40)
+    return (lo, 0x00000100 | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait))
 
 
 def encode_ublkpf_l2(ur_addr, ur_bytes, stall=1, wait=0):
@@ -618,9 +638,26 @@ def encode_hmma_16816_f32_bf16(rd, ra, rb, rc=RZ, tf32=False, stall=1, wait=0):
     return (lo, (0x00081000 if tf32 else 0x00041800) | (rc & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait))
 
 
+def encode_qmma_sf(rd, ra, rb, rc, rsa, rsb, ur_sel=URZ, e2m1_b=False, stall=1, wait=0):
+    lo = 0x747A | ((rd & 0xFF) << 16) | ((ra & 0xFF) << 24) | ((rb & 0xFF) << 32) | ((rsa & 0xFF) << 40) | ((rsb & 0xFF) << 52) | ((ur_sel & 0x7) << 60)
+    hi = (0x00208000 if e2m1_b else 0x00000000) | (((ur_sel >> 3) & 0x1F) << 9) | (rc & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
+    return (lo, hi)
+
+
+def encode_omma_sf_mxf4(rd, ra, rb, rc, rsa, rsb, ur_sel=URZ, stall=1, wait=0):
+    lo = 0x747F | ((rd & 0xFF) << 16) | ((ra & 0xFF) << 24) | ((rb & 0xFF) << 32) | ((rsa & 0xFF) << 40) | ((rsb & 0xFF) << 52) | ((ur_sel & 0x7) << 60)
+    hi = 0x00080000 | (((ur_sel >> 3) & 0x1F) << 9) | (rc & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
+    return (lo, hi)
+
+
 def encode_ldgsts128(r_smem, r_gaddr, ur_desc, offset=0, pred=PT, neg=False, zfill_pred=PT, rd_bar=7, stall=1, wait=0):
     lo = 0x0FAE | (pred_bits(pred, neg) << 12) | ((r_smem & 0xFF) << 16) | ((r_gaddr & 0xFF) << 24) | ((offset & 0xFFFFFFFF) << 32)
     return (lo, (0x08181800 | ((zfill_pred & 7) << 23)) | (ur_desc & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=rd_bar, wait=wait))
+
+
+def encode_ldgsts32(r_smem, r_gaddr, ur_desc, offset=0, pred=PT, neg=False, zfill_pred=PT, rd_bar=7, stall=1, wait=0):
+    lo = 0x0FAE | (pred_bits(pred, neg) << 12) | ((r_smem & 0xFF) << 16) | ((r_gaddr & 0xFF) << 24) | ((offset & 0xFFFFFFFF) << 32)
+    return (lo, (0x081A1000 | ((zfill_pred & 7) << 23)) | (ur_desc & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=7, rd=rd_bar, wait=wait))
 
 
 def encode_ldgdepbar(wr=0, stall=1, wait=0):
@@ -651,6 +688,23 @@ def encode_errbar(stall=6, wait=0):
     lo = 0x79AB
     hi = ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait)
     return (lo, hi)
+
+
+def encode_cgaerrbar(stall=6, wait=0):
+    return (0x75AB, ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait))
+
+
+def encode_ucgabar_arv(stall=6, wait=0):
+    return (0x79C7, 0x08000000 | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait))
+
+
+def encode_ucgabar_wait(stall=6, wait=0):
+    return (0x7DC7, 0x08000000 | ctrl_bits(stall=stall, yield_=False, wr=7, rd=7, wait=wait))
+
+
+def encode_ld_generic_32(rd, raddr, ur_desc, wr=0, rd_bar=7, stall=1, wait=0):
+    lo = 0x7980 | ((rd & 0xFF) << 16) | ((raddr & 0xFF) << 24) | ((ur_desc & 0xFF) << 32)
+    return (lo, 0x0C101900 | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait))
 
 
 def encode_cgaerrbar(stall=6, wait=0):
