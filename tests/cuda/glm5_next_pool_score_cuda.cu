@@ -80,8 +80,8 @@ static void Case(uint32_t context, uint32_t rows, uint32_t degree, uint32_t rank
 	uint16_t *d_packed = Upload(packed), *d_query = Upload(query), *d_weight = Upload(weight);
 	float *d_ape = Upload(ape);
 	REQUIRE(LmKvShardViewInitialize<Glm5NextIndexKv>(&view, pool_bytes, d_table, pages, 1u, pages, error, shard) == 0);
-	LmKvShardStoreKernel<Glm5NextIndexKv, G5N_THREADS><<<context, G5N_THREADS>>>(view, d_packed, d_token_sequence, d_token_position, context,
-		G5N_INDEX_PACKED);
+	LmKvShardStoreLaunch<Glm5NextIndexKv, G5N_THREADS>(view, d_packed, d_token_sequence, d_token_position, context,
+		G5N_INDEX_PACKED, 0);
 	CUDA(cudaMalloc((void **)&single, (uint64_t)rows * local_stride * sizeof(float)));
 	CUDA(cudaMalloc((void **)&grouped, (uint64_t)rows * local_stride * sizeof(float)));
 	CUDA(cudaMemset(single, 0xa5, (uint64_t)rows * local_stride * sizeof(float)));

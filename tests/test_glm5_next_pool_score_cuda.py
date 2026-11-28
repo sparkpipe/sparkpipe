@@ -28,6 +28,7 @@ if REQUIRED_COMPUTE_CAPABILITY not in capabilities:
     raise SystemExit(0)
 if shutil.which(NVCC) is None:
     raise SystemExit("FAIL test_glm5_next_pool_score_cuda: an sm_121 device is present but nvcc is unavailable")
+subprocess.run(["make", "-s", "build/skl2_attn_shared_embedded.h"], cwd=ROOT, check=True)
 with tempfile.TemporaryDirectory(prefix="glm5-next-pool-score-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run(["make", "-s", "build/skl2_glm5next_embedded.h"], cwd=ROOT, check=True)

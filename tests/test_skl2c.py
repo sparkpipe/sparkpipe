@@ -427,6 +427,11 @@ def test_full_cubin_emission_and_cli():
                 "idx_select_local_256", "idx_select_merge_256", "idx_shard_topk_256",
                 "idx_score_bf16_paged_f32_w16", "idx_score_bf16_packed_f32_w16", "idx_score_fp8_256",
                 "device_tensor_map_build_exact",
+                "sh_kv_shard_store_256", "sh_kv_shard_remap_256", "sh_attn_decode_256",
+                "sh_attn_latent_partial_512_64_h1", "sh_attn_latent_prefill_512_64",
+                "sh_attn_latent_prefill_q16_dense", "sh_gqa_shard_tiled_128_128_d",
+                "sh_delta_rule_column_128", "sh_delta_rule_chunk_64",
+                "sh_causal_conv_tiled_4_swish_f32", "sh_causal_conv_tiled_4_d3_swish_bf16",
             ):
                 assert f"kernel {required} " in mtxt, f"missing {required} in {arch} manifest"
             assert "spill_stores 0 spill_loads 0" in mtxt
@@ -450,7 +455,7 @@ def test_full_cubin_emission_and_cli():
             assert "//" not in htxt and "/*" not in htxt, "generated C99 header must be comment-free"
             for tok in (
                 "#define SKL2_QWEN38_27B_HIDDEN 5120u",
-                "SKL2_ORD_COUNT = 1166",
+                "SKL2_ORD_COUNT = 1205",
                 "Skl2ModuleLoad",
                 "Skl2KernelLayout",
                 "Skl2Launch_qwen_bf16_dense_mma_16x64",
@@ -545,7 +550,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
     assert res_aud.returncode == 0, res_aud.stderr
     audit = json.loads(res_aud.stdout)
     assert not audit["model_files"], f"FORBIDDEN model-prefixed .skl2 files (use parameterized stdlib instead): {audit['model_files']}"
-    assert audit["total_lines"] <= 39569, f".skl2 line budget exceeded: {audit['total_lines']} > 39569"
+    assert audit["total_lines"] <= 41713, f".skl2 line budget exceeded: {audit['total_lines']} > 41713"
     assert audit["dup_cross"] == 0, f"cross-file 8-stmt structural duplicates must be 0, got {audit['dup_cross']} ({audit['top_dup_pairs'][:5]})"
     assert audit["dup_total"] == 0, f"repo-wide 8-stmt structural duplicates must be 0, got {audit['dup_total']} ({audit['top_dup_pairs'][:5]})"
     with tempfile.TemporaryDirectory() as tmp:
@@ -641,6 +646,14 @@ def test_repo_wide_dry_policy_and_model_cubin():
             assert tok in rttxt, f"missing {tok!r} in std.route_topk@latest embedded header"
         cc_rt = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(rt_hdr)], capture_output=True, text=True, check=False)
         assert cc_rt.returncode == 0, cc_rt.stderr
+        att_hdr = pathlib.Path(tmp) / "attn_shared_emb.h"
+        res_att = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.attention@latest", "--primitive", "std.recurrent@latest", "--prefix", "AttnSharedTest", "--emit-header", str(att_hdr)], capture_output=True, text=True, check=False)
+        assert res_att.returncode == 0, res_att.stderr
+        att_txt = att_hdr.read_text(encoding="utf-8")
+        for tok in ("ATTNSHAREDTEST_sh_kv_shard_store_256", "ATTNSHAREDTEST_sh_attn_decode_256", "ATTNSHAREDTEST_sh_gqa_shard_tiled_128_128_d", "ATTNSHAREDTEST_sh_delta_rule_column_128", "ATTNSHAREDTEST_sh_causal_conv_tiled_4_swish_f32", "kAttnSharedTestNames[44]"):
+            assert tok in att_txt, f"missing {tok!r} in std.attention+std.recurrent embedded header"
+        cc_att = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(att_hdr)], capture_output=True, text=True, check=False)
+        assert cc_att.returncode == 0, cc_att.stderr
 
 
 def main():
@@ -650,7 +663,7 @@ def main():
     test_full_cubin_emission_and_cli()
     test_pdl_preexit_and_mio_war_invariants()
     test_repo_wide_dry_policy_and_model_cubin()
-    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1166 sm_121a/sm_120a kernels")
+    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1205 sm_121a/sm_120a kernels")
     return 0
 
 

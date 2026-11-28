@@ -204,7 +204,7 @@ static void MhaCase(uint32_t rows,uint32_t context,uint32_t degree)
 		MHA_CUDA(cudaMalloc((void **)&pools[rank],bytes));
 		MHA_CUDA(cudaMemset(pools[rank],0,bytes));
 		MhaCheck(LmKvShardViewInitialize<MhaLatentKv>(&local,pools[rank],table_device,pages,1u,pages,error_device,shard) == 0,"latent shard view",label);
-		LmKvShardStoreKernel<MhaLatentKv,256u><<<context,256>>>(local,latent_device,token_sequence_device,token_position_device,context,MHA_WIDTH);
+		LmKvShardStoreLaunch<MhaLatentKv,256u>(local,latent_device,token_sequence_device,token_position_device,context,MHA_WIDTH, 0);
 		MHA_CUDA(cudaGetLastError());
 		MhaCheck(LmKvShardGatherPackLaunch<MhaLatentKv,256u>(local,plan_device,plan_device + 1u,plan_device + 2u,1u,most,
 			latent_keys_device + (uint64_t)rank * latent_stride,0) == cudaSuccess,"pack the local latent keys",label);

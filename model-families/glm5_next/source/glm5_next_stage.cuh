@@ -586,11 +586,10 @@ static int32_t Glm5NextKdaRecur(const Glm5NextLayerBuffers *b, uint32_t rows, ui
 				commit == 0u ? b->state_saves : (const uint32_t *)0, commit == 0u ? b->kda_snapshots : (float *)0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
-	else
-		LM_LAUNCH((LmDeltaRuleKernel<G5N_THREADS, G5N_KDA_KEY, G5N_KDA_VALUE, float, G5N_KDA_DELTA_COLUMNS>),
-			dim3(sequences, heads, G5N_KDA_VALUE / G5N_KDA_DELTA_COLUMNS), G5N_THREADS, G5N_KDA_KEY * G5N_KDA_DELTA_COLUMNS * sizeof(float), stream,
+	else if ( LmDeltaRuleColumnLaunch<G5N_THREADS, G5N_KDA_KEY, G5N_KDA_VALUE, float>(
 			b->kda_state_pool, b->kda_state_slot_bytes, b->kda_state_index, b->sequence_row_begin, kept, b->q_bf16, b->kv_slot_bf16,
-			b->gate_up_bf16, b->kda_retention, b->kda_write_gate, b->attention_out_bf16, heads, 1u, sequences, commit, b->sequence_row_indices);
+			b->gate_up_bf16, b->kda_retention, b->kda_write_gate, b->attention_out_bf16, heads, 1u, sequences, commit, b->sequence_row_indices, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return Glm5NextLaunched();
 }
 
@@ -838,8 +837,9 @@ static int32_t Glm5NextIndexScore(const Glm5NextLayerBuffers *b, uint32_t rows, 
 		if ( Glm5NextSkl2Launch(GLM5NEXTSKL2_g5n_index_pack_256, rows, G5N_THREADS, 0u, stream, b->index_key_bf16, b->index_gate_bf16,
 			b->index_packed_bf16, (uint32_t)G5N_INDEX_DIM) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-		LM_LAUNCH((LmKvShardStoreKernel<Glm5NextIndexKv, G5N_THREADS>), rows, G5N_THREADS, 0, stream, b->index_cache, b->index_packed_bf16,
-			b->sequence_of_row, b->slots != 0 ? b->slots : b->positions, rows, G5N_INDEX_PACKED);
+		if ( LmKvShardStoreLaunch<Glm5NextIndexKv, G5N_THREADS>(b->index_cache, b->index_packed_bf16,
+			b->sequence_of_row, b->slots != 0 ? b->slots : b->positions, rows, G5N_INDEX_PACKED, stream) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	if ( skip_dense != 0u )
 		return Glm5NextLaunched();
@@ -1017,8 +1017,9 @@ static int32_t Glm5NextAttentionHead(const Glm5NextLayerBuffers *b, uint32_t row
 			(const uint16_t *)w->q_a_norm, b->q_compressed_bf16, G5N_QA, G5N_QA, G5N_EPS);
 		(void)LmBf16RmsNorm(rows, stream, b->kv_slot_bf16,
 			(const uint16_t *)w->kv_a_norm, b->kv_slot_bf16, G5N_LATENT, G5N_LATENT, G5N_EPS);
-		LM_LAUNCH((LmKvShardStoreKernel<Glm5NextKv, G5N_THREADS>), rows, G5N_THREADS, 0, stream, b->cache, b->kv_slot_bf16, b->sequence_of_row,
-			b->slots != 0 ? b->slots : b->positions, rows, G5N_LATENT);
+		if ( LmKvShardStoreLaunch<Glm5NextKv, G5N_THREADS>(b->cache, b->kv_slot_bf16, b->sequence_of_row,
+			b->slots != 0 ? b->slots : b->positions, rows, G5N_LATENT, stream) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		if ( kv_all != 0 && total_ctx != 0u )
 			if ( Glm5NextSkl2Launch(GLM5NEXTSKL2_g5n_copy_new_kv_256, rows, G5N_THREADS, 0u, stream, b->kv_slot_bf16,
 				b->slots != 0 ? b->slots : b->positions, kv_all, rows, total_ctx) != SPARK_GPU_SUCCESS )
@@ -1091,8 +1092,9 @@ static int32_t Glm5NextMlaGatherPrefillLaunch(const Glm5NextLayerBuffers *b, con
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	if ( sparse != 0u )
 	{
-		LM_LAUNCH_DEPENDENT((LmPrefillSparseUnionKernel<ROWS_PER_BLOCK, G5N_INDEX_WIDTH>), blocks, LM_PREFILL_UNION_THREADS, 0, stream,
-			b->selected_positions, b->positions, rows, (const uint32_t *)0, union_capacity, union_positions, union_masks, union_counts);
+		if ( LmPrefillSparseUnionLaunch<ROWS_PER_BLOCK, G5N_INDEX_WIDTH>(blocks,
+			b->selected_positions, b->positions, rows, (const uint32_t *)0, union_capacity, union_positions, union_masks, union_counts, stream) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		if ( Glm5NextSkl2Launch(GLM5NEXTSKL2_g5n_mla_gather_prefill_sparse_256, blocks, LM_PREFILL_ATTN_THREADS, SHARED_BYTES, stream,
 			b->query_latent_bf16, kv_all, b->sequence_of_row, b->context_length, b->positions, (float)G5N_QK_SCALE, b->attention_latent_bf16,
 			rows, total_ctx, union_positions, union_masks, union_counts, union_capacity) != SPARK_GPU_SUCCESS )

@@ -1404,10 +1404,10 @@ struct LingModel : CudaStage<LingModel<G>>
 					LM_CAUSAL_CONV_TILE_THREADS, 0u, stream, window, step->recurrent_index, step->sequence_row_begin, kept, ReplayQkv(state, layer),
 					layer->kda_conv, state->query, state->key, state->value, (uint16_t *)0, (uint32_t)S::kKdaChannels, (uint32_t)S::kKdaWidth,
 					sequences, 1u, (uint32_t)(G::kKdaConvRoundedSum ? 1u : 0u), step->sequence_row_indices);
-			LM_LAUNCH((LmDeltaRuleColumnKernel<LG_THREADS,G::kKdaDim,G::kKdaDim,float>), dim3(sequences,S::kKdaRankHeads,G::kKdaDim / LM_WARP_LANES),
-				LM_DELTA_COLUMN_THREADS, 0, stream, state_pool, (uint32_t)state->kda_state_bytes, step->recurrent_index, step->sequence_row_begin,
+			if ( LmDeltaRuleColumnLaunch<LG_THREADS,G::kKdaDim,G::kKdaDim,float>(state_pool, (uint32_t)state->kda_state_bytes, step->recurrent_index, step->sequence_row_begin,
 				kept, state->query, state->key, state->value, ReplayRetention(state, layer), ReplayWriteGate(state, layer), state->kda_mixed,
-				S::kKdaRankHeads, 1u, sequences, 1u, step->sequence_row_indices, 0, 0, 0);
+				S::kKdaRankHeads, 1u, sequences, 1u, step->sequence_row_indices, stream, 0, 0, 0) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 		if ( step->tree != 0u )
 		{

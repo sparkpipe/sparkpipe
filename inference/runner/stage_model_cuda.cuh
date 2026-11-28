@@ -428,8 +428,8 @@ static inline void CudaStageKeepMoveViews(const CudaStageState *state, const LmK
 	{
 		if ( track_row_state )
 			CudaStageRowState(state, index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
-		LM_LAUNCH((LmKvShardPathMoveKernel<Kv, THREADS>), rows, THREADS, 0, stream,
-			views[index], step->sequence_of_row, step->sequence_row_indices, kept, step->slots, slot_elements);
+		(void)LmKvShardPathMoveLaunch<Kv, THREADS>(
+			views[index], step->sequence_of_row, step->sequence_row_indices, kept, step->slots, rows, slot_elements, stream);
 		if ( track_row_state )
 			CudaStageRowState(state, index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 	}

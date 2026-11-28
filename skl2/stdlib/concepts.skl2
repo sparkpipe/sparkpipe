@@ -52,6 +52,7 @@ primitive std.moe @v1 {
 primitive std.attention @v1 {
     concept = attention;
     arch = sm_121a;
+    bundle_select = ["sh_kv_*", "sh_attn_*", "sh_gqa_*"];
     variant gqa_flash {
         kernel = gqa_split_reduce_sigmoid_gate_pdl_exact_bf16;
         online_softmax = true;
@@ -79,6 +80,7 @@ primitive std.attention @v1 {
 primitive std.recurrent @v1 {
     concept = recurrent;
     arch = sm_121a;
+    bundle_select = ["sh_delta_*", "sh_causal_conv_*", "causal_conv_tiled_4_swish_bf16_pdl", "delta_rule_decode1_256_128_128_4_pdl"];
     variant gdn_decode {
         kernels = [delta_rule_decode1_256_128_128_4_pdl, causal_conv_serial_256_4_swish_bf16_pdl];
         state_dtype = f32;

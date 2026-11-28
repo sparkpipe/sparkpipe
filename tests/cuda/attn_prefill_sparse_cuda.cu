@@ -323,8 +323,8 @@ static void ProbeCase(const ProbeSparseCase &probe)
 		probe_failures++;
 		return;
 	}
-	LmKvStoreKernel<ProbeKv,256u><<<(uint32_t)tokens,256>>>(view,values_device,token_sequence_device,token_position_device,(uint32_t)tokens,PROBE_WIDTH);
-	LmKvStoreKernel<ProbeRemap,256u><<<(uint32_t)tokens,256>>>(remap_view,values_device,token_sequence_device,token_position_device,(uint32_t)tokens,PROBE_WIDTH);
+	LmKvStoreLaunch<ProbeKv,256u>(view,values_device,token_sequence_device,token_position_device,(uint32_t)tokens,PROBE_WIDTH, 0);
+	LmKvStoreLaunch<ProbeRemap,256u>(remap_view,values_device,token_sequence_device,token_position_device,(uint32_t)tokens,PROBE_WIDTH, 0);
 	PROBE_CUDA(cudaDeviceSynchronize());
 	for (index = 0u; index < tokens * PROBE_WIDTH; index++)
 		keys[index] = (float)ProbeFloat(ProbeValue(index));

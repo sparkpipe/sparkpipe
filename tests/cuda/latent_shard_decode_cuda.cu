@@ -125,7 +125,7 @@ static void DecodeCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t h
 		DECODE_CUDA(cudaMemset(pools[rank],0,bytes));
 		DecodeCheck(LmKvShardViewInitialize<DecodeKv>(&local,pools[rank],table_device,pages,1u,pages,error_device,shard) == 0,"shard view",label);
 		last_view = local;
-		LmKvShardStoreKernel<DecodeKv,256u><<<context,256>>>(local,values_device,token_sequence_device,token_position_device,context,DECODE_WIDTH);
+		LmKvShardStoreLaunch<DecodeKv,256u>(local,values_device,token_sequence_device,token_position_device,context,DECODE_WIDTH, 0);
 		DECODE_CUDA(cudaGetLastError());
 		DecodeCheck(LmLatentShardDecodeLaunch<DecodeKv,LmKvShardView,DECODE_LATENT,DECODE_ROPE>(local,query_device,query_stride,heads_per_rank,sequences_device,
 			contexts_device,positions_device,scale,split_device,split_floats,decode_device + (uint64_t)rank * degree * rank_stride,rank_stride,rows,0) == cudaSuccess,
@@ -259,7 +259,7 @@ static void RowInvariantCase(uint32_t rows,uint32_t context,uint32_t degree,uint
 		DECODE_CUDA(cudaMalloc((void **)&pools[rank],bytes));
 		DECODE_CUDA(cudaMemset(pools[rank],0,bytes));
 		DecodeCheck(LmKvShardViewInitialize<DecodeKv>(&local,pools[rank],table_device,pages,1u,pages,error_device,shard) == 0,"shard view",label);
-		LmKvShardStoreKernel<DecodeKv,256u><<<context,256>>>(local,values_device,token_sequence_device,token_position_device,context,DECODE_WIDTH);
+		LmKvShardStoreLaunch<DecodeKv,256u>(local,values_device,token_sequence_device,token_position_device,context,DECODE_WIDTH, 0);
 		DECODE_CUDA(cudaGetLastError());
 		DecodeCheck(LmLatentShardSplitLaunch<DecodeKv,LmKvShardView,DECODE_LATENT,DECODE_ROPE>(local,query_device,query_stride,heads_per_rank,sequences_device,
 			contexts_device,positions_device,scale,split_device,capacity,frame_device + (uint64_t)rank * degree * rank_stride,rank_stride,rows,splits,0) == cudaSuccess,

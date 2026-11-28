@@ -1369,3 +1369,117 @@ macro seq_lane_bounds_or_exit(seq_row_begin, row_count, seq, out_beg, out_cnt) {
     }
     if (out_cnt == 0) { preexit(); return; }
 }
+
+@export
+macro frame_err_report(err_ptr, code, kind, row, seq, pos, page) {
+    if ((err_ptr[0] | err_ptr[1]) != 0) {
+        if (ldg32_stream(err_ptr) == 0) {
+            stg32(ptr_add(err_ptr, 1, 4), kind); stg32(ptr_add(err_ptr, 2, 4), row);
+            stg32(ptr_add(err_ptr, 3, 4), seq); stg32(ptr_add(err_ptr, 4, 4), pos);
+            stg32(ptr_add(err_ptr, 5, 4), page);
+            membar_gpu();
+            reg u32 dm_ = atomg_exch_u32(err_ptr, code);
+            if (dm_ == 0xFFFFFFFF) { stg32(ptr_add(err_ptr, 1, 4), kind); }
+        }
+    }
+}
+
+@export
+macro kv_shard_owner(degree, grain, pos, out_owner) {
+    reg u32 qg_ = 0; reg u32 rg_ = 0; u32_divmod(pos, grain, qg_, rg_);
+    reg u32 qd_ = 0; u32_divmod(qg_, degree, qd_, out_owner);
+}
+
+@export
+macro kv_shard_local_idx(degree, grain, pos, out_local) {
+    reg u32 sq_ = 0; reg u32 sr_ = 0; u32_divmod(pos, grain * degree, sq_, sr_);
+    reg u32 gq_ = 0; reg u32 gr_ = 0; u32_divmod(pos, grain, gq_, gr_);
+    out_local = sq_ * grain + gr_;
+}
+
+@export
+macro kv_view_check_seq(view, row, seq, out_ok) {
+    out_ok = 0;
+    reg u64 pool_ = param_u64(view, 0); reg u64 pt_ = param_u64(view, 8);
+    reg u32 pts_ = param_u32(view, 16); reg u32 seqc_ = param_u32(view, 20);
+    reg u32 ppc_ = param_u32(view, 24); reg u64 err_ = param_u64(view, 32);
+    reg u32 cfg_ = ((pool_[0] | pool_[1]) != 0 && (pt_[0] | pt_[1]) != 0 && pts_ != 0 && seqc_ != 0 && ppc_ != 0 && (err_[0] | err_[1]) != 0) ? 1 : 0;
+    if (cfg_ == 0) {
+        frame_err_report(err_, 1, 1, row, seq, 0xFFFFFFFF, 0xFFFFFFFF);
+    } else if (seq >= seqc_) {
+        frame_err_report(err_, 2, 1, row, seq, 0xFFFFFFFF, 0xFFFFFFFF);
+    } else {
+        out_ok = 1;
+    }
+}
+
+@export
+macro kv_paged_slot_checked(IS_REPLICA, view, seq, pos, row, kind, page_slots, page_bytes, slot_bytes, out_addr, out_ok) {
+    out_ok = 0; out_addr = 0;
+    reg u32 deg_ = param_u32(view, 40); reg u32 rk_ = param_u32(view, 44); reg u32 gr_ = param_u32(view, 48);
+    reg u32 page_ = 0; reg u32 sip_ = 0; u32_divmod(pos, page_slots, page_, sip_);
+    reg u32 own_ = rk_; if (deg_ > 1) { kv_shard_owner(deg_, gr_, pos, own_); }
+    reg u32 seqc_ = param_u32(view, 20); reg u32 pts_ = param_u32(view, 16); reg u32 ppc_ = param_u32(view, 24);
+    if (own_ != rk_ || seq >= seqc_ || page_ >= pts_) {
+        reg u32 ec_ = (own_ != rk_) ? 10 : ((seq >= seqc_) ? 2 : 3);
+        frame_err_report(param_u64(view, 32), ec_, kind, row, seq, pos, (seq >= seqc_ && own_ == rk_) ? 0xFFFFFFFF : page_);
+    } else {
+        reg u32 phys_ = ldg32_persist(ptr_add(param_u64(view, 8), seq * pts_ + page_, 4));
+        if (phys_ >= ppc_) {
+            frame_err_report(param_u64(view, 32), (phys_ == 0xFFFFFFFF) ? 4 : 5, kind, row, seq, pos, (phys_ == 0xFFFFFFFF) ? page_ : phys_);
+        } else {
+            reg u32 pstr_ = page_bytes; reg u32 lsip_ = sip_;
+            if constexpr (IS_REPLICA == 0) {
+                if (deg_ > 1) {
+                    reg u32 rem_ = 0; u32_divmod(page_bytes, deg_, pstr_, rem_);
+                    kv_shard_local_idx(deg_, gr_, sip_, lsip_);
+                }
+            }
+            out_addr = ptr_add(ptr_add(param_u64(view, 0), phys_, pstr_), lsip_, slot_bytes);
+            out_ok = 1;
+        }
+    }
+}
+
+@export
+macro kv_shard_slot_checked(view, seq, pos, row, kind, page_slots, page_bytes, slot_bytes, out_addr, out_ok) {
+    kv_paged_slot_checked(0, view, seq, pos, row, kind, page_slots, page_bytes, slot_bytes, out_addr, out_ok);
+}
+
+@export
+macro kv_gather_slot_impl(IS_ALL, view, seq, pos, row, kind, page_slots, slot_bytes, out_addr, out_ok) {
+    reg u32 deg_ = (IS_ALL == 1) ? param_u32(view, 52) : param_u32(view, 40);
+    reg u32 rk_ = param_u32(view, 44);
+    reg u32 gr_ = (IS_ALL == 1) ? param_u32(view, 60) : param_u32(view, 48);
+    reg u32 own_ = (IS_ALL == 1) ? 0 : rk_; reg u32 loc_ = pos;
+    if (deg_ > 1) { kv_shard_owner(deg_, gr_, pos, own_); kv_shard_local_idx(deg_, gr_, pos, loc_); }
+    reg u32 seqc_ = param_u32(view, 20); reg u32 kb_ = param_u32(view, 104); reg u32 ke_ = param_u32(view, 108);
+    reg u32 kctx_ = 0; if (seq < seqc_) { kctx_ = ldg32_persist(ptr_add(param_u64(view, 96), seq, 4)); }
+    reg u32 own_ok_ = (IS_ALL == 1 || own_ == rk_) ? 1 : 0;
+    if (own_ok_ != 0 && seq < seqc_ && pos < kctx_ && loc_ >= kb_ && loc_ < ke_) {
+        reg u32 off_ = ldg32_persist(ptr_add(param_u64(view, 88), seq, 4));
+        reg u64 base_ = param_u64(view, 72);
+        if constexpr (IS_ALL == 1) { reg u64 rs_ = param_u64(view, 80); base_ = ptr_add(base_, own_, rs_[0]); }
+        out_addr = ptr_add(base_, off_ + loc_ - kb_, slot_bytes);
+        out_ok = 1;
+    } else {
+        reg u32 page_ = 0; reg u32 rem_ = 0; u32_divmod(pos, page_slots, page_, rem_);
+        reg u32 ec_ = (own_ok_ == 0) ? 10 : ((seq >= seqc_) ? 2 : 3);
+        frame_err_report(param_u64(view, 32), ec_, kind, row, seq, pos, page_);
+    }
+}
+
+@export
+macro kv_any_slot_checked(view, seq, pos, row, kind, page_slots, page_bytes, slot_bytes, out_addr, out_ok) {
+    out_ok = 0; out_addr = 0;
+    reg u32 mode_ = param_u32(view, 64);
+    if (mode_ == 0) {
+        kv_paged_slot_checked(0, view, seq, pos, row, kind, page_slots, page_bytes, slot_bytes, out_addr, out_ok);
+    } else if (mode_ == 1) {
+        kv_gather_slot_impl(0, view, seq, pos, row, kind, page_slots, slot_bytes, out_addr, out_ok);
+    } else if (mode_ == 2) {
+        kv_gather_slot_impl(1, view, seq, pos, row, kind, page_slots, slot_bytes, out_addr, out_ok);
+    } else {
+        kv_paged_slot_checked(1, view, seq, pos, row, kind, page_slots, page_bytes, slot_bytes, out_addr, out_ok);
+    }
+}

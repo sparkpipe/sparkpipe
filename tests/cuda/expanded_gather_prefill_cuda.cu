@@ -165,7 +165,7 @@ static void ExpandCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t h
 		EXPAND_CUDA(cudaMalloc((void **)&pools[rank],bytes));
 		EXPAND_CUDA(cudaMemset(pools[rank],0,bytes));
 		ExpandCheck(LmKvShardViewInitialize<ExpandKv>(&local,pools[rank],table_device,pages,1u,pages,error_device,shard) == 0,"shard view",label);
-		LmKvShardStoreKernel<ExpandKv,256u><<<context,256>>>(local,latent_device,token_sequence_device,token_position_device,context,EXPAND_WIDTH);
+		LmKvShardStoreLaunch<ExpandKv,256u>(local,latent_device,token_sequence_device,token_position_device,context,EXPAND_WIDTH, 0);
 		EXPAND_CUDA(cudaGetLastError());
 		ExpandCheck(LmKvShardGatherPackLaunch<ExpandKv,256u>(local,plan_device,plan_device + 1u,plan_device + 2u,1u,most,
 			keys_device + (uint64_t)rank * key_stride,0) == cudaSuccess,"gather pack launch",label);

@@ -287,8 +287,9 @@ static int32_t K3StreamedMla(K3LayerBuffers *b, const K3LayerWeights *shards, ui
 		b->latent_bf16, (const uint16_t *)0, (const uint16_t *)b->mla_q_norm_weight, (uint16_t *)0, b->latent_bf16, K3_Q_LORA_RANK, K3_Q_LORA_RANK, K3_LORA_RMS_EPSILON);
 	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
 		b->kv_slot_bf16, (const uint16_t *)0, (const uint16_t *)b->mla_kv_a_norm_weight, (uint16_t *)0, b->kv_slot_bf16, K3_KV_LORA_RANK, K3_MLA_KV_A_DIM, K3_LORA_RMS_EPSILON);
-	LM_LAUNCH((LmKvShardStoreKernel<Geometry,K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, stream,
-		b->cache_shard,b->kv_slot_bf16,b->sequence_of_row,b->positions,rows, Geometry::kSlotBytes / 2u);
+	if ( LmKvShardStoreLaunch<Geometry,K3_LAYER_THREADS>(
+			b->cache_shard,b->kv_slot_bf16,b->sequence_of_row,b->positions,rows, Geometry::kSlotBytes / 2u,stream) != SPARK_GPU_SUCCESS )
+		return(LM_LAUNCH_ERR_LAUNCH);
 	if ( LmKvShardGatherPackLaunch<Geometry,K3_LAYER_THREADS>(b->cache_shard,b->shard_gather_list,b->shard_gather_offset,b->shard_gather_context,1u,
 			key_count,scratch->latent_keys,stream) != SPARK_GPU_SUCCESS )
 		return(LM_LAUNCH_ERR_LAUNCH);

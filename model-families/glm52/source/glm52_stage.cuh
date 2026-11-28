@@ -676,10 +676,12 @@ static int32_t GlmIndexerKeys(const GlmBuffers *b, uint32_t rows, uint32_t sms, 
 		}
 	(void)LmLayerNorm(rows, stream,
 		b->index_key_bf16, b->weights->index_norm_weight, b->weights->index_norm_bias, b->index_key_bf16, S::kIndexDim, S::kIndexDim, S::kIndexEpsilon);
-	LM_LAUNCH((LmRopeKernel<GLM_THREADS,S::kIndexPairing,S::kRopeTable,S::kRopeRoundedTerms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32>), rows, GLM_THREADS, 0, stream,
-		b->index_key_bf16, b->positions, S::kIndexDim, 0u, S::kRope, S::kRopeTheta, b->rope_table);
-	LM_LAUNCH((LmKvShardStoreKernel<GlmIndexKv<S>,GLM_THREADS>), rows, GLM_THREADS, 0, stream,
-		b->index_shard, b->index_key_bf16, b->sequence_of_row, b->slots != 0 ? b->slots : b->positions, rows, S::kIndexDim);
+	if ( LmRopeLaunch<GLM_THREADS,S::kIndexPairing,S::kRopeTable,S::kRopeRoundedTerms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32>(
+			b->index_key_bf16, b->positions, rows, S::kIndexDim, 0u, S::kRope, S::kRopeTheta, b->rope_table, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	if ( LmKvShardStoreLaunch<GlmIndexKv<S>,GLM_THREADS>(
+			b->index_shard, b->index_key_bf16, b->sequence_of_row, b->slots != 0 ? b->slots : b->positions, rows, S::kIndexDim, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return GlmLaunched();
 }
 
@@ -1097,8 +1099,9 @@ static int32_t GlmAttentionPrologue(const GlmBuffers *b, uint32_t rows, uint32_t
 template<class S>
 static int32_t GlmLatentStore(const GlmBuffers *b, uint32_t rows, SparkGpuStream stream)
 {
-	LM_LAUNCH((LmKvShardStoreKernel<GlmKv<S>,GLM_THREADS>), rows, GLM_THREADS, 0, stream,
-		b->cache_shard, b->kv_slot_bf16, b->sequence_of_row, b->slots != 0 ? b->slots : b->positions, rows, S::kSlot);
+	if ( LmKvShardStoreLaunch<GlmKv<S>,GLM_THREADS>(
+			b->cache_shard, b->kv_slot_bf16, b->sequence_of_row, b->slots != 0 ? b->slots : b->positions, rows, S::kSlot, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return GlmLaunched();
 }
 
@@ -2958,13 +2961,15 @@ struct GlmModel : CudaStage<GlmModel<G>>
 		{
 			LmKvShardView view = { {}, state->shard };
 			View(state, &view.pages, state->kv_pool + (uint64_t)layer * state->kv_layer_stride);
-			LM_LAUNCH((LmKvShardPathMoveKernel<GlmKv<S>,GLM_THREADS>), step->rows, GLM_THREADS, 0, stream,
-				view, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, S::kSlot);
+			if ( LmKvShardPathMoveLaunch<GlmKv<S>,GLM_THREADS>(
+					view, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows, S::kSlot, stream) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 			if ( state->layers[layer].index_ordinal != UINT32_MAX )
 			{
 				View(state, &view.pages, state->index_pool + (uint64_t)state->layers[layer].index_ordinal * state->index_layer_stride);
-				LM_LAUNCH((LmKvShardPathMoveKernel<GlmIndexKv<S>,GLM_THREADS>), step->rows, GLM_THREADS, 0, stream,
-					view, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, S::kIndexDim);
+				if ( LmKvShardPathMoveLaunch<GlmIndexKv<S>,GLM_THREADS>(
+						view, step->sequence_of_row, step->sequence_row_indices, kept, step->slots, step->rows, S::kIndexDim, stream) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 			}
 		}
 		if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )

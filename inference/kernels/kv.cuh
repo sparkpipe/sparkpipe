@@ -275,32 +275,22 @@ using LmKvHeads = LmKvGeometry<((KV_HEADS * HEAD_DIM * 2u * ELEMENT_BITS) / 8u),
 template<uint32_t STATE_BYTES>
 using LmKvState = LmKvGeometry<STATE_BYTES, 1u, false>;
 
-#ifdef __CUDACC__
-template<class Geometry, uint32_t THREADS>
-__global__ __launch_bounds__(THREADS, 1)
-void LmKvStoreKernel(LmKvView view, const uint16_t *__restrict__ rows_bf16, const uint32_t *__restrict__ sequence_of_row, const uint32_t *__restrict__ position_of_row, uint32_t row_count, uint32_t elements)
+#if defined(__CUDACC__) || defined(LM_HOST_CUDA_PRELUDE)
+#include "inference/kernels/attn_shared_skl2.h"
+
+template<class Geometry, uint32_t THREADS = 256u>
+static inline SparkGpuError LmKvStoreLaunch(LmKvView view, const uint16_t *rows_bf16, const uint32_t *sequence_of_row, const uint32_t *position_of_row, uint32_t row_count, uint32_t elements, SparkGpuStream stream)
 {
-	uint32_t row = blockIdx.x, index;
-	uint8_t *slot;
-	LmDependentWait();
-	LmDependentRelease();
-	if ( row >= row_count )
-		return;
-	slot = LmKvSlotMutableRequired<Geometry>(
-		view,sequence_of_row[row],position_of_row[row],row);
-	if ( slot == 0 )
-		return;
-	const uint16_t *src = rows_bf16 + (uint64_t)row * elements;
-	if ( ((elements & 7u) == 0u) && (((uintptr_t)slot & 15u) == 0u) && (((uintptr_t)src & 15u) == 0u) )
+	struct LmKvStoreSingleView
 	{
-		const uint32_t vecs = elements >> 3u;
-		uint4 *dst4 = (uint4 *)slot;
-		const uint4 *src4 = (const uint4 *)src;
-		for (index = threadIdx.x; index < vecs; index += THREADS)
-			dst4[index] = src4[index];
-		return;
-	}
-	for (index = threadIdx.x; index < elements; index += THREADS)
-		((uint16_t *)slot)[index] = src[index];
+		LmKvView pages;
+		uint32_t degree;
+		uint32_t rank;
+		uint32_t grain;
+	};
+	const LmKvStoreSingleView single = { view, 1u, 0u, 1u };
+	(void)THREADS;
+	return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_shard_store_256, dim3(row_count, 1u, 1u), 256u, 0u, stream,
+		single, rows_bf16, sequence_of_row, position_of_row, row_count, elements, Geometry::kPageSlots, Geometry::kPageBytes, Geometry::kSlotBytes);
 }
 #endif

@@ -26,9 +26,10 @@ if REQUIRED_COMPUTE_CAPABILITY not in capabilities:
     raise SystemExit(0)
 if shutil.which(NVCC) is None:
     raise SystemExit("FAIL test_attn_prefill_sparse_cuda: an sm_121 device is present but nvcc is unavailable")
+subprocess.run(["make", "-s", "build/skl2_attn_shared_embedded.h"], cwd=ROOT, check=True)
 with tempfile.TemporaryDirectory(prefix="attn-prefill-sparse-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
-                    "-I.", "-Iinclude", "-Imodel-families/common/include",
-                    "tests/cuda/attn_prefill_sparse_cuda.cu", "-o", binary], cwd=ROOT, check=True)
+                    "-I.", "-Ibuild", "-Iinclude", "-Imodel-families/common/include",
+                    "tests/cuda/attn_prefill_sparse_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)
     subprocess.run([binary], check=True, timeout=900)

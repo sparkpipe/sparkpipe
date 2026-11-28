@@ -232,7 +232,7 @@ static void SparseCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t h
 		SPARSE_CUDA(cudaMalloc((void **)&pool,bytes));
 		SPARSE_CUDA(cudaMemset(pool,0,bytes));
 		SparseCheck(LmKvShardViewInitialize<Kv>(&local,pool,table_device,pages,1u,pages,error_device,shard) == 0,"shard view",label);
-		LmKvShardStoreKernel<Kv,256u><<<context,256>>>(local,values_device,token_sequence_device,token_position_device,context,WIDTH);
+		LmKvShardStoreLaunch<Kv,256u>(local,values_device,token_sequence_device,token_position_device,context,WIDTH, 0);
 		SPARSE_CUDA(cudaGetLastError());
 		cudaEvent_t begin,end;
 		SPARSE_CUDA(cudaEventCreate(&begin));

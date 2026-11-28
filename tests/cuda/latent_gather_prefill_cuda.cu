@@ -145,7 +145,7 @@ static void GatherCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t h
 		GATHER_CUDA(cudaMalloc((void **)&pools[rank],bytes));
 		GATHER_CUDA(cudaMemset(pools[rank],0,bytes));
 		GatherCheck(LmKvShardViewInitialize<GatherKv>(&local,pools[rank],table_device,pages,1u,pages,error_device,shard) == 0,"shard view",label);
-		LmKvShardStoreKernel<GatherKv,256u><<<context,256>>>(local,values_device,token_sequence_device,token_position_device,context,GATHER_WIDTH);
+		LmKvShardStoreLaunch<GatherKv,256u>(local,values_device,token_sequence_device,token_position_device,context,GATHER_WIDTH, 0);
 		GATHER_CUDA(cudaGetLastError());
 		GatherCheck(LmLatentShardPrefillLaunch<GatherKv,LmKvShardView,GATHER_LATENT,GATHER_ROPE>(local,query_device,query_stride,heads_per_rank,
 			sequences_device,contexts_device,positions_device,scale,scatter_device + (uint64_t)rank * degree * rank_stride,rank_stride,rows,0) == cudaSuccess,
@@ -363,7 +363,7 @@ static void GatherSparseCase(uint32_t rows,uint32_t context,uint32_t degree,uint
 		GATHER_CUDA(cudaMalloc((void **)&pools[rank],bytes));
 		GATHER_CUDA(cudaMemset(pools[rank],0,bytes));
 		GatherCheck(LmKvShardViewInitialize<GatherKv>(&local,pools[rank],table_device,pages,1u,pages,error_device,shard) == 0,"shard view",label);
-		LmKvShardStoreKernel<GatherKv,256u><<<context,256>>>(local,values_device,token_sequence_device,token_position_device,context,GATHER_WIDTH);
+		LmKvShardStoreLaunch<GatherKv,256u>(local,values_device,token_sequence_device,token_position_device,context,GATHER_WIDTH, 0);
 		GATHER_CUDA(cudaGetLastError());
 		GatherCheck(LmLatentShardAttendLaunch<GatherKv,LmKvShardView,GATHER_LATENT,GATHER_ROPE>(local,query_device,query_stride,heads_per_rank,
 			sequences_device,contexts_device,positions_device,chosen_device,selected,selected,scale,scatter_device + (uint64_t)rank * degree * rank_stride,rank_stride,
