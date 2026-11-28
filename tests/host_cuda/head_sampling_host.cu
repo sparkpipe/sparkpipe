@@ -14,7 +14,7 @@ LmHostDim3 blockDim,gridDim;
 #include "include/sparkpipe/spark_sampling.h"
 #include "inference/kernels/head.cuh"
 #define SPARK_FAMILY(name) HostSampling##name
-#include "sparkpipe/family/glm/spark_glm_head_maxloc.cuh"
+#include "tests/host_cuda/spark_glm_head_maxloc.cuh"
 
 #define HOST_HIDDEN 64u
 #define HOST_VOCABULARY 1000u
