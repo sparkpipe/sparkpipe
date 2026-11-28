@@ -1122,6 +1122,7 @@ SKL2_BUILD_DIR := build
 SKL2_ALLREDUCE_POLICY_H := $(SKL2_BUILD_DIR)/skl2_allreduce_policy.h
 SKL2_ALLREDUCE_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_allreduce_embedded.h
 SKL2_HEAD_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_head_embedded.h
+SKL2_LINEAR_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_linear_embedded.h
 SKL2_COMPILER_DEPS := $(wildcard skl2/compiler/skl2c/*.py skl2/compiler/sklc/*.py skl2/stdlib/*.skl2 skl2/models/*.skl2 skl2/kernels/*.skl2)
 
 $(SKL2_ALLREDUCE_POLICY_H): skl2/stdlib/allreduce.skl2 $(wildcard skl2/compiler/skl2c/*.py skl2/stdlib/*.skl2) | build
@@ -1133,8 +1134,11 @@ $(SKL2_ALLREDUCE_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
 $(SKL2_HEAD_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
 	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.head@latest --prefix HeadSkl2 --emit-header $@
 
+$(SKL2_LINEAR_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
+	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.linear@latest --prefix LinearSkl2 --emit-header $@
+
 KERNEL_TEST_NVCC = $(NVCC) -std=c++17 $(NVCCFLAGS) -MMD -MP -MF $@.d -I. -Iinclude -Imodel-families/common/include
-CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(wildcard inference/kernels/*.cuh inference/kernels/*.h inference/kernels/formats/*.cuh inference/kernels/formats/*.h inference/kernels/fused/*.cuh \
+CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(wildcard inference/kernels/*.cuh inference/kernels/*.h inference/kernels/formats/*.cuh inference/kernels/formats/*.h inference/kernels/fused/*.cuh \
 	inference/runner/*.cuh inference/runner/*.h runtime/*.cuh runtime/*.h runtime/device/*.h runtime/device/cuda/*.h \
 	model-families/common/include/sparkpipe/*.h model-families/common/include/sparkpipe/*.cuh \
 	include/sparkpipe/*.h include/sparkpipe/family/*.h include/sparkpipe/family/*/*.h)
@@ -1199,7 +1203,7 @@ build/test_route_build_scan: tests/test_route_build_scan.cu inference/kernels/ro
 test-route-build-scan: build/test_route_build_scan
 	./build/test_route_build_scan --run
 
-build/test_skinny_cell: tests/test_skinny_cell.cu inference/kernels/skinny.cuh | build
+build/test_skinny_cell: tests/test_skinny_cell.cu inference/kernels/skinny.cuh $(SKL2_LINEAR_EMBEDDED) | build
 	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
 
 .PHONY: test-skinny-cell
@@ -1222,14 +1226,14 @@ build/test_causal_conv_streams: tests/test_causal_conv_streams.cu inference/kern
 test-causal-conv-streams: build/test_causal_conv_streams
 	./build/test_causal_conv_streams --run
 
-build/test_skinny_dense_multi: tests/test_skinny_dense_multi.cu inference/kernels/skinny.cuh | build
+build/test_skinny_dense_multi: tests/test_skinny_dense_multi.cu inference/kernels/skinny.cuh $(SKL2_LINEAR_EMBEDDED) | build
 	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
 
 .PHONY: test-skinny-dense-multi
 test-skinny-dense-multi: build/test_skinny_dense_multi
 	./build/test_skinny_dense_multi --run
 
-build/test_skinny_rows_reference: tests/test_skinny_rows_reference.cu inference/kernels/skinny.cuh | build
+build/test_skinny_rows_reference: tests/test_skinny_rows_reference.cu inference/kernels/skinny.cuh $(SKL2_LINEAR_EMBEDDED) | build
 	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
 
 .PHONY: test-skinny-rows-reference
@@ -1237,18 +1241,18 @@ test-skinny-rows-reference: build/test_skinny_rows_reference
 	./build/test_skinny_rows_reference --run
 
 build/test_skinny_split: tests/test_skinny_split.cu inference/kernels/skinny.cuh $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -o $@; else echo "SKIP test_skinny_split (no nvcc on this host)"; fi
+	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@; else echo "SKIP test_skinny_split (no nvcc on this host)"; fi
 build/test_skinny_cell_rows: tests/test_skinny_cell_rows.cu inference/kernels/skinny.cuh $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -o $@; else echo "SKIP test_skinny_cell_rows (no nvcc on this host)"; fi
+	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@; else echo "SKIP test_skinny_cell_rows (no nvcc on this host)"; fi
 
-build/test_skinny_grouped_reference: tests/test_skinny_grouped_reference.cu inference/kernels/skinny.cuh inference/kernels/route.cuh | build
+build/test_skinny_grouped_reference: tests/test_skinny_grouped_reference.cu inference/kernels/skinny.cuh inference/kernels/route.cuh $(SKL2_LINEAR_EMBEDDED) | build
 	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
 
 .PHONY: test-skinny-grouped-reference
 test-skinny-grouped-reference: build/test_skinny_grouped_reference
 	./build/test_skinny_grouped_reference --run
 
-build/test_expert_tail_reference: tests/test_expert_tail_reference.cu inference/kernels/moe_experts.cuh inference/kernels/skinny.cuh inference/kernels/gemm.cuh runtime/gemm.cuh runtime/launch.h inference/kernels/route.cuh | build
+build/test_expert_tail_reference: tests/test_expert_tail_reference.cu inference/kernels/moe_experts.cuh inference/kernels/skinny.cuh inference/kernels/gemm.cuh runtime/gemm.cuh runtime/launch.h inference/kernels/route.cuh $(SKL2_LINEAR_EMBEDDED) | build
 	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
 
 .PHONY: test-expert-tail-reference
@@ -2627,7 +2631,7 @@ build/test_dsv41_exchange: tests/test_dsv41_exchange.cu $(SKL2_DSV41_EMBEDDED) m
 build/test_dsv41_hc_mix: tests/test_dsv41_hc_mix.cu $(SKL2_DSV41_EMBEDDED) inference/kernels/hc.cuh model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh model-families/dsv41_flash/source/dsv41_flash_kernels.cuh $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_hc_mix (no nvcc on this host)"; fi
 build/test_skinny_rows: tests/test_skinny_rows.cu inference/kernels/skinny.cuh $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -o $@; else echo "SKIP test_skinny_rows (no nvcc on this host)"; fi
+	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@; else echo "SKIP test_skinny_rows (no nvcc on this host)"; fi
 build/test_gemma4_verify_frames: tests/test_gemma4_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_GEMMA4_EMBEDDED) model-families/gemma4/source/gemma4_stage.cuh $(wildcard modules/gemma4_31b_resident_decode_stage/source/*.cu modules/gemma4_26b_resident_decode_stage/source/*.cu modules/muse_glimmer_tp16_resident_decode_stage/source/*.cu modules/laguna_tp16_resident_decode_stage/source/*.cu modules/kexaone2_tp16_resident_decode_stage/source/*.cu) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include -Imodel-families/gemma4/include -Imodel-families/gemma4/source -Imodules/gemma4_31b_resident_decode_stage/include -Imodules/gemma4_26b_resident_decode_stage/include -Imodules/muse_glimmer_tp16_resident_decode_stage/include -Imodules/laguna_tp16_resident_decode_stage/include -Imodules/kexaone2_tp16_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(DEVICE_CUDA_NVCC_LINK) $(SPARKPIPE_CUDA_RUNTIME_LINK) -lcuda -o $@; else echo "SKIP test_gemma4_verify_frames (no nvcc on this host)"; fi
 build/test_ling_verify_frames: tests/test_ling_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_LING_EMBEDDED) model-families/ling/source/ling_stage.cuh $(wildcard modules/solar_open2_tp16_resident_decode_stage/source/*.cu modules/ling3_resident_decode_stage/source/*.cu) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
@@ -2645,13 +2649,13 @@ build/test_four_family_tap_plan: tests/test_four_family_tap_plan.cu tests/cuda/v
 build/test_hy4_verify_frames: tests/test_hy4_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_HY4_EMBEDDED) model-families/hy4/source/hy4_stage.cuh $(wildcard modules/hy4_tp16_resident_decode_stage/source/*.cu) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include -Imodel-families/hy4/include -Imodel-families/hy4/source -Imodules/hy4_tp16_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(DEVICE_CUDA_NVCC_LINK) $(SPARKPIPE_CUDA_RUNTIME_LINK) -lcuda -o $@; else echo "SKIP test_hy4_verify_frames (no nvcc on this host)"; fi
 build/test_exact_grouped_experts: tests/test_exact_grouped_experts.cu tests/cuda/verify_frames_common.cuh inference/kernels/skinny.cuh inference/kernels/weight_codec.cuh $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -o $@; else echo "SKIP test_exact_grouped_experts (no nvcc on this host)"; fi
+	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@; else echo "SKIP test_exact_grouped_experts (no nvcc on this host)"; fi
 build/test_exact_dense_rows: tests/test_exact_dense_rows.cu tests/cuda/verify_frames_common.cuh inference/kernels/skinny.cuh inference/kernels/weight_codec.cuh $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -o $@; else echo "SKIP test_exact_dense_rows (no nvcc on this host)"; fi
+	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@; else echo "SKIP test_exact_dense_rows (no nvcc on this host)"; fi
 build/exact_dense_rows_bench: tools/exact_dense_rows_bench.cu inference/kernels/skinny.cuh inference/kernels/weight_codec.cuh model-families/glm52/include/sparkpipe/spark_glm52_model.h modules/hy4_tp16_resident_decode_stage/include/sparkpipe/spark_hy4_tp16_stage_model.h $(CUDA_HEADER_DEPS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Imodel-families/glm52/include -Imodel-families/hy4/include -Imodules/hy4_tp16_resident_decode_stage/include $< -L$(CUDA_HOME)/lib64 -lcudart -o $@
+	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Imodel-families/glm52/include -Imodel-families/hy4/include -Imodules/hy4_tp16_resident_decode_stage/include $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@
 build/exact_grouped_experts_bench: tools/exact_grouped_experts_bench.cu inference/kernels/skinny.cuh inference/kernels/weight_codec.cuh model-families/glm52/include/sparkpipe/spark_glm52_model.h $(CUDA_HEADER_DEPS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Imodel-families/glm52/include $< -L$(CUDA_HOME)/lib64 -lcudart -o $@
+	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Imodel-families/glm52/include $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@
 build/test_mimo26_verify_frames: tests/test_mimo26_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_MIMO26_EMBEDDED) model-families/mimo26/source/mimo26_stage.cuh $(wildcard modules/mimo26_flash_tp16_resident_decode_stage/source/*.cu modules/mimo26_pro_tp16_resident_decode_stage/source/*.cu) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include -Imodel-families/mimo26/include -Imodel-families/mimo26/source -Imodules/mimo26_flash_tp16_resident_decode_stage/include -Imodules/mimo26_pro_tp16_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(DEVICE_CUDA_NVCC_LINK) $(SPARKPIPE_CUDA_RUNTIME_LINK) -lcuda -o $@; else echo "SKIP test_mimo26_verify_frames (no nvcc on this host)"; fi
 

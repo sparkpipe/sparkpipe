@@ -683,8 +683,8 @@ static int32_t Glm5NextKda(const Glm5NextLayerBuffers *b, uint32_t rows, uint32_
 		kda_b.kda_beta_logit = b->fused_qkvb_bf16 + 2u * rank_qk + rank_v;
 	}
 	else
-		LM_LAUNCH((LmSplitQkvbKernel<G5N_THREADS>), rows, G5N_THREADS, 0, stream, b->fused_qkvb_bf16, b->kda_q_input, b->kda_k_input,
-			b->kda_v_input, b->kda_beta_logit, rows, rank_qk, rank_v, heads, fused);
+		LmSplitQkvbLaunch(b->fused_qkvb_bf16, b->kda_q_input, b->kda_k_input,
+			b->kda_v_input, b->kda_beta_logit, rows, rank_qk, rank_v, heads, fused, stream);
 	const uint16_t *beta_src = fused_kda_proj != 0u ? b->kda_beta_logit : b->fused_qkvb_bf16;
 	const uint32_t beta_stride = fused_kda_proj != 0u ? heads : fused;
 	const uint32_t beta_offset = fused_kda_proj != 0u ? 0u : (2u * rank_qk + rank_v);
@@ -708,8 +708,7 @@ static int32_t Glm5NextKda(const Glm5NextLayerBuffers *b, uint32_t rows, uint32_
 	}
 	else
 	{
-		LM_LAUNCH((LmSplit2RowsKernel<G5N_THREADS>), rows, G5N_THREADS, 0, stream, b->fused_decay_gate_bf16,
-			b->kda_decay_latent_bf16, b->kda_gate_latent_bf16, rows, G5N_KDA_LOW_RANK);
+		LmSplit2RowsLaunch(b->fused_decay_gate_bf16, b->kda_decay_latent_bf16, b->kda_gate_latent_bf16, rows, G5N_KDA_LOW_RANK, 0u, stream);
 		status = Glm5NextLinear(b, b->kda_decay_latent_bf16, w->kda_decay_up, b->kda_decay_logit_bf16, rows, G5N_KDA_LOW_RANK, rank_qk, sms, stream);
 		if ( status == LM_LAUNCH_OK )
 			status = Glm5NextLinear(b, b->kda_gate_latent_bf16, w->kda_gate_up, b->kda_gate_bf16, rows, G5N_KDA_LOW_RANK, rank_v, sms, stream);

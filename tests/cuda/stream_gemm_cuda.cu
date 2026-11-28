@@ -436,8 +436,7 @@ static void ProbeDense(const ProbeDenseShape *shape,uint32_t rows,uint32_t timin
 template<uint32_t TILE_M, uint32_t TILE_N, uint32_t TILE_K, uint32_t WARP_ROWS>
 static int32_t ProbeTile(const LmStreamGemmArguments *args,cudaStream_t stream)
 {
-	const uint32_t groups = args->group_row_offset == 0 ? 1u : args->groups;
-	return(LmStreamGemmLaunchTile<LmFp8,TILE_M,TILE_N,TILE_K,WARP_ROWS>(args,((uint64_t)args->rows / TILE_M + groups) * ((args->output_dimension + TILE_N - 1u) / TILE_N),PROBE_TILE_SMS,stream));
+	return(LmStreamGemmLaunch<LmFp8>(args,PROBE_TILE_SMS,stream));
 }
 
 static int32_t ProbeTileRun(const LmStreamGemmArguments *args,uint32_t variant,cudaStream_t stream)
@@ -515,7 +514,7 @@ static void ProbeTileInvariance(const ProbeMatrix *matrix,uint32_t rows,uint32_t
 template<uint32_t TILE_M, uint32_t TILE_N, uint32_t TILE_K, uint32_t WARP_ROWS>
 static int32_t ProbeMxTile(const LmStreamGemmArguments *args,cudaStream_t stream)
 {
-	return(LmStreamGemmLaunchTile<LmMxfp8,TILE_M,TILE_N,TILE_K,WARP_ROWS>(args,((uint64_t)args->rows / TILE_M + 1u) * ((args->output_dimension + TILE_N - 1u) / TILE_N),PROBE_TILE_SMS,stream));
+	return(LmStreamGemmLaunch<LmMxfp8>(args,PROBE_TILE_SMS,stream));
 }
 
 static int32_t ProbeMxTileRun(const LmStreamGemmArguments *args,uint32_t variant,cudaStream_t stream)
@@ -525,7 +524,7 @@ static int32_t ProbeMxTileRun(const LmStreamGemmArguments *args,uint32_t variant
 		case 0u: return(ProbeMxTile<16u,128u,128u,32u>(args,stream));
 		case 1u: return(LmStreamGemmLaunch<LmMxfp8>(args,PROBE_TILE_SMS,stream));
 		case 2u: return(ProbeMxTile<32u,128u,128u,32u>(args,stream));
-		default: return(ProbeMxTile<64u,128u,128u,LmStreamWarpRows<LmMxfp8,64u>()>(args,stream));
+		default: return(ProbeMxTile<64u,128u,128u,64u>(args,stream));
 	}
 }
 

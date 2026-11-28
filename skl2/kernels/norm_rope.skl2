@@ -2674,3 +2674,50 @@ instantiate draft_latent_norm_rope_tpl<0> as draft_k31_latent_rows_256;
 instantiate draft_latent_norm_rope_tpl<1> as draft_ds41_key_rows_256;
 instantiate draft_latent_norm_rope_tpl<2> as draft_ds41_rope_256;
 instantiate draft_latent_norm_rope_tpl<3> as draft_q38_bridge_codes_256;
+
+@pdl
+@concept(linear)
+template kernel[BLOCK, 48] std_proj_rope_head_tpl<PAIRING, ROUNDING>(
+    global u16* in_bf16, global u16* out_bf16, global u32* positions, global f32* inv_freq,
+    u32 heads, u32 in_head_dim, u32 in_off, u32 out_head_stride, u32 out_off,
+    u32 rope_dim, f32 log2_theta, f32 inv_half_f, f32 attn_scale
+) {
+    acqbulk();
+    reg u32 row = ctaid_x(); reg u32 head = ctaid_y();
+    if (head < heads && in_off <= in_head_dim && rope_dim <= in_head_dim - in_off) {
+        reg u32 half = rope_dim >> 1;
+        reg u64 ib = ptr_add(ptr_add(in_bf16, row * heads + head, in_head_dim << 1), in_off, 2);
+        reg u64 ob = ptr_add(ptr_add(out_bf16, row * heads + head, out_head_stride << 1), out_off, 2);
+        reg f32 pos_f = u32_to_f32(ldg32_persist(ptr_add(positions, row, 4)));
+        reg u32 has_tbl = ((inv_freq[0] | inv_freq[1]) != 0) ? 1 : 0;
+        for (reg u32 idx = tid_x(); idx < half; idx += BLOCK) {
+            reg u32 lo_o = (PAIRING == 1) ? (idx << 1) : idx;
+            reg u32 hi_o = (PAIRING == 1) ? (lo_o + 1) : (half + idx);
+            reg f32 lo = bf16_lo(ldg16_persist(ptr_add(ib, lo_o, 2)));
+            reg f32 hi = bf16_lo(ldg16_persist(ptr_add(ib, hi_o, 2)));
+            reg f32 freq = 0.0f;
+            if (has_tbl != 0) { freq = u32_as_f32(ldg32_persist(ptr_add(inv_freq, idx, 4))); }
+            else { freq = exp2_ftz(log2_theta * ((0.0f - u32_to_f32(idx)) * inv_half_f)); }
+            reg f32 sn = 0.0f; reg f32 cs = 0.0f;
+            sincos_pos_f32(pos_f * freq, sn, cs);
+            cs = cs * attn_scale; sn = sn * attn_scale;
+            reg f32 rlo = 0.0f; reg f32 rhi = 0.0f;
+            if constexpr (ROUNDING == 1) {
+                reg f32 cr = bf16_lo(f32_to_bf16(cs)); reg f32 sr = bf16_lo(f32_to_bf16(sn));
+                rlo = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(lo * cr)) + bf16_lo(f32_to_bf16((0.0f - hi) * sr))));
+                rhi = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(hi * cr)) + bf16_lo(f32_to_bf16(lo * sr))));
+            } else {
+                rlo = fma(lo, cs, 0.0f - hi * sn);
+                rhi = fma(lo, sn, hi * cs);
+            }
+            stg16(ptr_add(ob, lo_o, 2), f32_to_bf16(rlo));
+            stg16(ptr_add(ob, hi_o, 2), f32_to_bf16(rhi));
+        }
+    }
+    preexit();
+}
+
+instantiate std_proj_rope_head_tpl<0, 0> as std_proj_rope_half_fp32_256;
+instantiate std_proj_rope_head_tpl<0, 1> as std_proj_rope_half_rt_256;
+instantiate std_proj_rope_head_tpl<1, 0> as std_proj_rope_inter_fp32_256;
+instantiate std_proj_rope_head_tpl<1, 1> as std_proj_rope_inter_rt_256;

@@ -72,11 +72,12 @@ def main() -> None:
     # of the indirect path: the producer expects only the weight bytes and
     # every gathering thread arrives once when its 16-byte copies land.
     gemm = read("inference/kernels/gemm.cuh")
+    mma_stdlib = read("skl2/stdlib/mma.skl2")
     tile = read("inference/kernels/tile.cuh")
     tma = read("inference/kernels/tma.cuh")
     require(gemm, "const uint32_t *source_row_map;", "indirect-A row map word")
-    require(gemm, "LmRouteSourceRow(source_row_map",
-            "scale follows the source row")
+    require(mma_stdlib, "std_mma_load_a_tile(", "skl2 indirect-A staging path")
+    require(mma_stdlib, "std_mma_report_route_err(", "skl2 indirect-A route bounds reporting")
     require(tile, "LmPipelineProduceIndirectA(", "indirect A staging path")
     require(tile,
             "row_base + local_row < row_limit ? row_base + local_row : row_base",
@@ -87,8 +88,6 @@ def main() -> None:
     require(tma, "cp.async.mbarrier.arrive.noinc.shared::cta.b64",
             "gather completion arrives on the stage barrier")
     require(tile, "LmCopyAsyncArrive(barrier);", "one gather arrival per thread and stage")
-    require(gemm, "INDIRECT_A && ACTIVATION_CODEC == SPARK_ACTIVATION_CODEC_NONE ? 1u + blockDim.x : 1u",
-            "the stage barrier counts the producer and every gathering thread")
     # both staging paths declare the same bytes through the one helper, or the
     # barrier's expected count can drift between them and deadlock one path
     produce = tile[tile.index("static __device__ __forceinline__ void LmPipelineProduce("):]

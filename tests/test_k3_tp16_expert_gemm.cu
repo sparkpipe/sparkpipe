@@ -20,10 +20,6 @@
 #define TP16_MAP_ALL 1u
 #define TP16_MAP_ROUTED_AND_BASE 2u
 
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 16u, TP16_TILE_N, TP16_TILE_K, TP16_STAGES, TP16_WARPS, false, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 32u, TP16_TILE_N, TP16_TILE_K, TP16_STAGES, TP16_WARPS, false, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 64u, TP16_TILE_N, TP16_TILE_K, TP16_STAGES, TP16_WARPS, false, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-
 static uint16_t HostFloatToBf16(float f)
 {
 	uint32_t u;

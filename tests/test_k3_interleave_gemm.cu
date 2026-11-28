@@ -37,19 +37,6 @@ static float HostBf16ToFloat(uint16_t h)
 #define TEST_STAGES 2u
 #define TEST_WARPS 8u
 
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 16u, TEST_TILE_N, 128u, TEST_STAGES, TEST_WARPS, false, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 32u, TEST_TILE_N, 128u, TEST_STAGES, TEST_WARPS, false, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 64u, TEST_TILE_N, 128u, TEST_STAGES, TEST_WARPS, false, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 16u, TEST_TILE_N, 128u, TEST_STAGES, TEST_WARPS, true, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 16u, TEST_TILE_N, 32u, TEST_STAGES, TEST_WARPS, false, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 32u, TEST_TILE_N, 32u, TEST_STAGES, TEST_WARPS, false, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 64u, TEST_TILE_N, 32u, TEST_STAGES, TEST_WARPS, false, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 16u, TEST_TILE_N, 32u, TEST_STAGES, TEST_WARPS, true, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 32u, TEST_TILE_N, 32u, TEST_STAGES, TEST_WARPS, true, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 64u, TEST_TILE_N, 32u, TEST_STAGES, TEST_WARPS, true, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 32u, TEST_TILE_N, 128u, TEST_STAGES, TEST_WARPS, true, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-template __global__ void LmGemmKernel<LmBf16Format, LmMxfp4, 64u, TEST_TILE_N, 128u, TEST_STAGES, TEST_WARPS, true, SPARK_ACTIVATION_CODEC_NONE, true>(__grid_constant__ const LmGemmArguments, __grid_constant__ const CUtensorMap, __grid_constant__ const CUtensorMap, LmTileGeometry, LmTileGeometry, bool);
-
 static void BuildInterleavedWeights(uint8_t *bytes)
 {
 	for ( uint32_t e = 0u; e < TEST_EXPERTS; ++e )
@@ -207,15 +194,6 @@ int main(void)
 	}
 
 	{
-		alignas(64) CUtensorMap act_map, wgt_map;
-		int32_t s1 = LmGemmEncodeActivationMap(&act_map, d_packed, TEST_PACKED,
-			TEST_IN, 16u, 64u, LmBf16Format::kStoredBits);
-		int32_t s2 = LmGemmEncodeWeightMapInterleaved(&wgt_map, d_weight,
-			TEST_IN, TEST_OUT, TEST_EXPERTS, TEST_TILE_N, 128u);
-		printf("encode act=%d interleaved-weight=%d\n", s1, s2);
-	}
-
-	{
 		LmGemmArguments gemm;
 		memset(&gemm, 0, sizeof(gemm));
 		gemm.scale_a = LmScaleTensorNone();
@@ -301,12 +279,6 @@ int main(void)
 		cudaMalloc(&d_weight32, TEST_EXPERT_BYTES_32 * TEST_EXPERTS);
 		cudaMemcpy(d_weight32, h_weight32, TEST_EXPERT_BYTES_32 * TEST_EXPERTS,
 			cudaMemcpyHostToDevice);
-		{
-			alignas(64) CUtensorMap wgt_map32;
-			int32_t s3 = LmGemmEncodeWeightMapInterleaved(&wgt_map32, d_weight32,
-				TEST_IN, TEST_OUT, TEST_EXPERTS, TEST_TILE_N, 32u);
-			printf("encode interleaved-weight-32=%d\n", s3);
-		}
 		LmGemmArguments gemm;
 		memset(&gemm, 0, sizeof(gemm));
 		gemm.scale_a = LmScaleTensorNone();

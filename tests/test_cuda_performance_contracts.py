@@ -182,13 +182,9 @@ def validate_tma_contract() -> None:
     tma_code = strip_comments_and_literals(tma)
     forbid(tma_code, "elect.sync", "TMA producer election")
     require(tile, "threadIdx.x == 0u", "CTA-wide producer selection")
-    require(gemm, "LmPipelineInitialise<STAGES>(barrier, INDIRECT_A && ACTIVATION_CODEC == SPARK_ACTIVATION_CODEC_NONE ? 1u + blockDim.x : 1u)",
-            "single TMA producer, plus one gather arrival per thread on the indirect path")
-    require(gemm, "__grid_constant__ const CUtensorMap tensor_map_a", "by-value activation tensor map")
-    require(gemm, "__grid_constant__ const CUtensorMap tensor_map_b", "by-value weight tensor map")
-    require(runtime, "alignas(64) CUtensorMap activation_map;", "activation tensor-map lifetime")
-    require(runtime, "alignas(64) CUtensorMap weight_map;", "weight tensor-map lifetime")
-    forbid(gemm, "const CUtensorMap *tensor_map", "device pointer to host tensor map")
+    require(gemm, "LmLinearSkl2Launch(", "skl2 linear/GEMM dispatcher")
+    require(runtime, "LINEARSKL2_std_cell_mma_128", "skl2 interleaved cell MMA dispatch")
+    forbid(gemm, "__global__", "retired CUDA GEMM kernel")
 
 
 def validate_quantizer_writes() -> None:
@@ -269,14 +265,15 @@ def validate_grouped_moe_contract() -> None:
     route = read("inference/kernels/route.cuh")
     gemm = read("inference/kernels/gemm.cuh")
     runtime = read("runtime/gemm.cuh")
+    mma_stdlib = read("skl2/stdlib/mma.skl2")
 
     require(route, "packed_rows != expected_packed_rows", "route cardinality validation")
     require(route, "LmLaunchGroupedTileM(rows,top_k,EXPERTS)", "token-priced grouped tile")
     require(route, "LmRouteSourceRow", "named route indirection mapping")
     require(gemm, "const uint32_t *source_row_map;", "GEMM source-row map")
-    require(gemm, "LmPipelineProduceManualA<FormatA", "GEMM indexed/codec activation stage")
+    require(mma_stdlib, "std_mma_load_a_tile(", "skl2 indirect activation stage")
     require(runtime, "LmGemmWeightOnlyIndirectLaunch(", "weight-only indirect launcher")
-    require(runtime, "if constexpr ( !INDIRECT_A && ACTIVATION_CODEC == SPARK_ACTIVATION_CODEC_NONE )", "manual-A GEMM skips unused activation map")
+    require(runtime, "const uint32_t *src_map = INDIRECT_A ? args->source_row_map : (const uint32_t *)0;", "indirect-A route map wiring")
 
 
 def validate_fragment_swizzle_contract() -> None:

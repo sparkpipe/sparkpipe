@@ -223,32 +223,11 @@ template<class Format>
 static int32_t BandsVariant(const BandsFamily *family, const BandsRoutes *routes, uint32_t down, const void *weight, LmScaleTensor scale,
 	const uint16_t *activation, uint16_t *output, BandsCall call, uint32_t band, cudaStream_t stream)
 {
-	using Shapes = LmSkinnyGroupedShapes<Format,LM_SKINNY_GROUPED_NEURONS>;
+	(void)call;
+	(void)band;
 	const uint32_t input = down != 0u ? family->inter : family->hidden, output_dimension = down != 0u ? family->hidden : family->inter;
-	const uint32_t chunks = input / LmSkinnyFormat<Format>::kElements;
-	LmSkinnyArguments args;
-	memset(&args, 0, sizeof(args));
-	args.weight = (const uint8_t *)weight;
-	args.activation = activation;
-	args.output_bf16 = output;
-	args.group_row_offset = routes->offsets;
-	args.route_source_token = routes->source;
-	args.scale = scale;
-	args.weight_group_bytes = (uint64_t)output_dimension * input * Format::kStoredBits / 8u;
-	args.rows = 1u;
-	args.pairs = routes->routes;
-	args.activation_packed = down;
-	args.groups = family->local;
-	args.input_dimension = input;
-	args.output_dimension = output_dimension;
-	args.output_row_stride = output_dimension;
-	if ( call == BANDS_REFERENCE )
-		return LmSkinnyGroupedLanes<Format,2u,4u>(&args, chunks, stream);
-	if ( band == BANDS_FEW )
-		return LmSkinnyGroupedLanes<Format,Shapes::kFewRows,Shapes::kFewNeurons>(&args, chunks, stream);
-	if ( band == BANDS_WIDE )
-		return LmSkinnyGroupedLanes<Format,Shapes::kWideRows,Shapes::kWideNeurons>(&args, chunks, stream);
-	return LmSkinnyGroupedLanes<Format,Shapes::kRows,Shapes::kNeurons>(&args, chunks, stream);
+	return LmSkinnyGroupedExperts<Format>(weight, scale, activation, output, routes->offsets, routes->source, family->local, routes->routes, down, input,
+		output_dimension, stream, 1u);
 }
 
 template<class Format>

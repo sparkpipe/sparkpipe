@@ -208,8 +208,7 @@ static void ExpandCase(uint32_t rows,uint32_t context,uint32_t degree,uint32_t h
 			contexts_device,positions_device,scale,latent_partials + (uint64_t)rank * latent_stride,rows,0) == cudaSuccess,"absorbed launch",label);
 	}
 	ExpandCheck(LmLatentShardMergeLaunch<EXPAND_LATENT>(latent_partials,latent_stride,degree,heads_per_rank,latent_out_device,rows,0) == cudaSuccess,"absorbed merge",label);
-	LmPerHeadProjectSplitKernel<256u,EXPAND_LATENT,EXPAND_VALUE><<<dim3(rows,heads_per_rank,EXPAND_VALUE / LM_PER_HEAD_SPLIT_OUTPUTS),256u>>>(latent_out_device,weight_device,absorbed_device,heads_per_rank,rows);
-	EXPAND_CUDA(cudaGetLastError());
+	EXPAND_CUDA((LmPerHeadProjectSplitLaunch<256u,EXPAND_LATENT,EXPAND_VALUE>(latent_out_device,weight_device,absorbed_device,heads_per_rank,rows,0)));
 	for (window = 0u; window < windows; window++)
 	{
 		const uint32_t begin = window * pass_keys,keys = most - begin < pass_keys ? most - begin : pass_keys;

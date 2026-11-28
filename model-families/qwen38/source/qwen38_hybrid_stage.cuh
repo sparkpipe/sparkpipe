@@ -592,12 +592,12 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 			}
 			else
 			{
-				LM_LAUNCH((LmSplit2RowsKernel<QH_THREADS>), rows, QH_THREADS, 0, stream, state->index_qk, state->index_query, state->index_key, rows,
-					G::kIndexHeads * G::kIndexDim, G::kIndexDim);
+				LmSplit2RowsLaunch(state->index_qk, state->index_query, state->index_key, rows,
+					G::kIndexHeads * G::kIndexDim, G::kIndexDim, stream);
 				LM_LAUNCH((LmHeadRmsNormKernel<QH_THREADS,float>), dim3(G::kIndexHeads,rows), QH_THREADS, 0, stream,
 					state->index_query, layer->index_q_norm, state->index_query, rows, G::kIndexHeads, G::kIndexDim, QH_EPSILON, 1.0f);
-				LM_LAUNCH((LmRopePerHeadKernel<QH_THREADS>), dim3(rows,G::kIndexHeads), QH_THREADS, 0, stream,
-					state->index_query, step->positions, G::kIndexHeads, G::kIndexDim, G::kRopeDim, G::kRopeTheta, (const float *)0, 1.0f, 0u);
+				LmRopePerHeadLaunch(state->index_query, step->positions, G::kIndexHeads, G::kIndexDim, G::kRopeDim, G::kRopeTheta,
+					(const float *)0, 1.0f, 0u, rows, stream);
 			}
 		}
 		if ( step->commit == 0u && SparkGpuMemcpyAsync(state->replay_index + (uint64_t)layer->kv_index * G::kVerifyRows * G::kIndexDim, state->index_key,

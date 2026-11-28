@@ -4,6 +4,7 @@ import "stdlib/epilogues.skl2";
 primitive std.linear @v1 {
     concept = linear;
     arch = sm_121a;
+    bundle_select = ["std_linear_*", "std_gemm_*", "std_cell_mma_*", "std_proj_*"];
     variant skinny_gemv {
         kernel = skinny_bf16_b1;
         load_w = ldg256_stream;

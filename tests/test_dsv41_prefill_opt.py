@@ -25,7 +25,7 @@ def main():
     if nvcc is None or not detect_sm121():
         print("SKIP test_dsv41_prefill_opt (no sm_12x CUDA toolchain on this host)")
         return 0
-    emb = subprocess.run(["make", "-s", "build/skl2_dsv41_embedded.h"], cwd=ROOT, capture_output=True, text=True)
+    emb = subprocess.run(["make", "-s", "build/skl2_dsv41_embedded.h", "build/skl2_linear_embedded.h"], cwd=ROOT, capture_output=True, text=True)
     if emb.returncode != 0:
         print(emb.stdout + emb.stderr, end="")
         return 1

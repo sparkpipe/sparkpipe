@@ -413,6 +413,7 @@ template kernel[MOE_BLK32, 32] moe_build_tile_prefix_tpl<FIXED_288>(
 
 instantiate moe_build_tile_prefix_tpl<1> as g5n_build_tile_prefix_32;
 instantiate moe_build_tile_prefix_tpl<0> as glm52_build_tile_prefix_32;
+instantiate moe_build_tile_prefix_tpl<0> as std_gemm_build_tile_prefix_32;
 
 macro moe_check_route_dead(has_rv, row_valid, idx, top_k, out_dead) {
     out_dead = 0;

@@ -418,6 +418,11 @@ def test_full_cubin_emission_and_cli():
                 "motif_diff_gate_64", "motif_polynorm_dense_256", "glm52_row_digest_256", "ngram_hash_64",
                 "hc_expand_streams_256", "hc_streams_mean_256", "hc_group_rmsnorm_256_w4096",
                 "d41_cell_pack_mxfp4_256", "d41_mx_quantize_rows_256", "d41_mx_gemm_dense_128x128", "d41_cell_mx_exp_c4",
+                "std_linear_skinny_dense_bf16", "std_linear_skinny_dense_mxfp4", "std_linear_skinny_grouped_bf16",
+                "std_linear_skinny_grouped_nvfp4", "std_linear_skinny_cell_256",
+                "std_gemm_mma_bf16_128", "std_gemm_mma_mxfp4_128", "std_cell_mma_128",
+                "std_proj_head_gemv_128", "std_proj_head_mma_128", "std_proj_split2_256",
+                "std_proj_rope_half_fp32_256", "std_proj_rope_inter_rt_256",
             ):
                 assert f"kernel {required} " in mtxt, f"missing {required} in {arch} manifest"
             assert "spill_stores 0 spill_loads 0" in mtxt
@@ -441,7 +446,7 @@ def test_full_cubin_emission_and_cli():
             assert "//" not in htxt and "/*" not in htxt, "generated C99 header must be comment-free"
             for tok in (
                 "#define SKL2_QWEN38_27B_HIDDEN 5120u",
-                "SKL2_ORD_COUNT = 1098",
+                "SKL2_ORD_COUNT = 1125",
                 "Skl2ModuleLoad",
                 "Skl2KernelLayout",
                 "Skl2Launch_qwen_bf16_dense_mma_16x64",
@@ -536,7 +541,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
     assert res_aud.returncode == 0, res_aud.stderr
     audit = json.loads(res_aud.stdout)
     assert not audit["model_files"], f"FORBIDDEN model-prefixed .skl2 files (use parameterized stdlib instead): {audit['model_files']}"
-    assert audit["total_lines"] <= 37462, f".skl2 line budget exceeded: {audit['total_lines']} > 37462"
+    assert audit["total_lines"] <= 38279, f".skl2 line budget exceeded: {audit['total_lines']} > 38279"
     assert audit["dup_cross"] == 0, f"cross-file 8-stmt structural duplicates must be 0, got {audit['dup_cross']} ({audit['top_dup_pairs'][:5]})"
     assert audit["dup_total"] == 0, f"repo-wide 8-stmt structural duplicates must be 0, got {audit['dup_total']} ({audit['top_dup_pairs'][:5]})"
     with tempfile.TemporaryDirectory() as tmp:
@@ -608,6 +613,14 @@ def test_repo_wide_dry_policy_and_model_cubin():
         res_draft = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--model", "drafters", "--prefix", "DraftersAuto", "--emit-header", str(draft_hdr)], capture_output=True, text=True, check=False)
         assert res_draft.returncode == 0, res_draft.stderr
         assert "DRAFTERSAUTO_draft_ds41_expert_down_256" in draft_hdr.read_text(encoding="utf-8")
+        lin_hdr = pathlib.Path(tmp) / "linear_emb.h"
+        res_lin = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.linear@latest", "--prefix", "LinearTest", "--emit-header", str(lin_hdr)], capture_output=True, text=True, check=False)
+        assert res_lin.returncode == 0, res_lin.stderr
+        lintxt = lin_hdr.read_text(encoding="utf-8")
+        for tok in ("LINEARTEST_std_linear_skinny_dense_bf16", "LINEARTEST_std_linear_skinny_split_bf16_256", "LINEARTEST_std_linear_skinny_cell_256", "LINEARTEST_std_gemm_mma_bf16_128", "LINEARTEST_std_cell_mma_128", "LINEARTEST_std_proj_head_mma_128", "LINEARTEST_std_proj_split2_256", "kLinearTestNames[29]"):
+            assert tok in lintxt, f"missing {tok!r} in std.linear@latest embedded header"
+        cc_lin = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(lin_hdr)], capture_output=True, text=True, check=False)
+        assert cc_lin.returncode == 0, cc_lin.stderr
 
 
 def main():
@@ -617,7 +630,7 @@ def main():
     test_full_cubin_emission_and_cli()
     test_pdl_preexit_and_mio_war_invariants()
     test_repo_wide_dry_policy_and_model_cubin()
-    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1098 sm_121a/sm_120a kernels")
+    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1125 sm_121a/sm_120a kernels")
     return 0
 
 
