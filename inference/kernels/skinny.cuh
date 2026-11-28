@@ -229,7 +229,7 @@ static int32_t LmSkinnyLaunchSplitBf16(const LmSkinnyArguments *args, SparkGpuSt
 }
 
 template<class Format>
-static int32_t LmSkinnyLaunch(LmSkinnyArguments *args, SparkGpuStream stream, uint32_t any_rows = 0u)
+static int32_t LmSkinnyLaunch(LmSkinnyArguments *args, SparkGpuStream stream, uint32_t any_rows = 0u, uint32_t allow_split = 1u)
 {
 	int32_t status;
 	if constexpr ( !LmSkinnyFormat<Format>::kSupported )
@@ -258,7 +258,7 @@ static int32_t LmSkinnyLaunch(LmSkinnyArguments *args, SparkGpuStream stream, ui
 		}
 		if constexpr ( std::is_same<Format,LmBf16Format>::value )
 		{
-			if ( args->output_dimension <= LM_SKINNY_SPLIT_MAX_OUTPUTS &&
+			if ( allow_split != 0u && args->output_dimension <= LM_SKINNY_SPLIT_MAX_OUTPUTS &&
 				args->input_dimension / LmSkinnyFormat<Format>::kElements >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES )
 				return(LmSkinnyLaunchSplitBf16(args,stream));
 		}
@@ -418,7 +418,7 @@ static int32_t LmSkinnyGroupedExperts(const void *weight, LmScaleTensor scale, c
 template<class Format>
 static int32_t LmSkinnyDenseMulti(const LmSkinnyDenseTarget *targets, uint32_t count, const uint16_t *activation, uint32_t rows, uint32_t input_dimension, SparkGpuStream stream, uint32_t any_rows = 0u, uint32_t allow_split = 0u, uint32_t skip_part = LM_SKINNY_MULTI_MAX, const uint32_t *skip_sequence_of_row = 0, const uint32_t *skip_context_length = 0, const uint32_t *skip_row_position = 0, uint32_t skip_max_context = 0u)
 {
-	(void)allow_split;
+	uint64_t total_out = 0u;
 	if constexpr ( !LmSkinnyFormat<Format>::kSupported )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	else
@@ -437,7 +437,7 @@ static int32_t LmSkinnyDenseMulti(const LmSkinnyDenseTarget *targets, uint32_t c
 			args->scale = targets[part].scale;
 			args->rows = rows;
 			args->input_dimension = input_dimension;
-			args->output_dimension = targets[part].output_dimension;
+			total_out += args->output_dimension = targets[part].output_dimension;
 			args->output_row_stride = targets[part].output_row_stride != 0u ? targets[part].output_row_stride : targets[part].output_dimension;
 			args->output_column_offset = targets[part].output_column_offset;
 			if ( part == skip_part )
@@ -452,7 +452,7 @@ static int32_t LmSkinnyDenseMulti(const LmSkinnyDenseTarget *targets, uint32_t c
 		}
 		for ( uint32_t part = 0u; part < count; part++ )
 		{
-			int32_t status = LmSkinnyLaunch<Format>(&parts[part],stream,any_rows);
+			int32_t status = LmSkinnyLaunch<Format>(&parts[part],stream,any_rows,(allow_split != 0u && total_out <= LM_SKINNY_SPLIT_MAX_OUTPUTS) ? 1u : 0u);
 			if ( status != LM_LAUNCH_OK )
 				return(status);
 		}
