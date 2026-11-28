@@ -155,25 +155,23 @@ static void BenchGemmaPrefillAttn(const char *tag, uint32_t rank_heads, uint32_t
 	BENCH_CHECK(cudaMalloc(&d_out_new, (uint64_t)rows * rank_heads * HD * sizeof(uint16_t)));
 	BENCH_CHECK(cudaMalloc(&d_partials, (uint64_t)num_chunks * rows * rank_heads * (HD + 2u) * sizeof(float)));
 
-	if constexpr ( BASE_SMEM > 48000u )
-		BENCH_CHECK(cudaFuncSetAttribute(GemmaLocalPrefillAttnKernel<HD, 0u, 0u, false>, cudaFuncAttributeMaxDynamicSharedMemorySize, BASE_SMEM));
-	if constexpr ( NEW_SMEM > 48000u )
-		BENCH_CHECK(cudaFuncSetAttribute(GemmaLocalPrefillAttnKernel<HD, NEW_QW, 0u, true>, cudaFuncAttributeMaxDynamicSharedMemorySize, NEW_SMEM));
-
 	const float qk_scale = 1.0f / sqrtf((float)HD);
+	constexpr uint32_t base_id = GemmaLocalPrefillAttnId<HD, BASE_QW, false>();
+	constexpr uint32_t new_id = GemmaLocalPrefillAttnId<HD, ACT_NEW_QW, true>();
+	constexpr uint32_t merge_id = GemmaLocalPrefillMergeId<HD>();
 	auto run_base = [&]()
 	{
-		GemmaLocalPrefillAttnKernel<HD, 0u, 0u, false><<<dim3(rank_heads, (rows + BASE_QT - 1u) / BASE_QT, 1u), BASE_THREADS, BASE_SMEM, stream>>>(
-			d_q, d_kv_prior, d_kv_cur, d_pos, plan, rows, rank_heads, 0u, rank_heads, 0u, window, qk_scale,
-			(const uint16_t *)0, 0u, d_out_base, 0u, 1u, (float *)0);
+		(void)Gemma4Skl2Launch(base_id, dim3(rank_heads, (rows + BASE_QT - 1u) / BASE_QT, 1u), BASE_THREADS, BASE_SMEM, (SparkGpuStream)stream,
+			(const uint32_t *)d_q, (const uint32_t *)d_kv_prior, (const uint32_t *)d_kv_cur, d_pos, plan, rows, rank_heads, 0u, rank_heads, 0u, window, qk_scale,
+			(const uint32_t *)0, 0u, 0u, (uint32_t *)d_out_base, 0u, 1u, (float *)0);
 	};
 	auto run_new = [&]()
 	{
-		GemmaLocalPrefillAttnKernel<HD, NEW_QW, 0u, true><<<dim3(rank_heads, (rows + NEW_QT - 1u) / NEW_QT, num_chunks), NEW_THREADS, NEW_SMEM, stream>>>(
-			d_q, d_kv_prior, d_kv_cur, d_pos, plan, rows, rank_heads, 0u, rank_heads, 0u, window, qk_scale,
-			(const uint16_t *)0, 0u, (uint16_t *)0, kv_chunk / KV_TILE, num_chunks, d_partials);
-		GemmaLocalPrefillMergeKernel<HD, 0u><<<dim3(rank_heads, rows, 1u), HD / 2u, 0, stream>>>(
-			d_partials, d_pos, plan, (const uint16_t *)0, rows, rank_heads, window, kv_chunk, num_chunks, qk_scale, 0u, d_out_new);
+		(void)Gemma4Skl2Launch(new_id, dim3(rank_heads, (rows + NEW_QT - 1u) / NEW_QT, num_chunks), NEW_THREADS, NEW_SMEM, (SparkGpuStream)stream,
+			(const uint32_t *)d_q, (const uint32_t *)d_kv_prior, (const uint32_t *)d_kv_cur, d_pos, plan, rows, rank_heads, 0u, rank_heads, 0u, window, qk_scale,
+			(const uint32_t *)0, 0u, 0u, (uint32_t *)0, kv_chunk / KV_TILE, num_chunks, d_partials);
+		(void)Gemma4Skl2Launch(merge_id, dim3(rank_heads, rows, 1u), HD / 2u, 0u, (SparkGpuStream)stream,
+			d_partials, d_pos, plan, (const uint32_t *)0, rows, rank_heads, window, kv_chunk, num_chunks, qk_scale, 0u, 0u, (uint32_t *)d_out_new);
 	};
 	run_base();
 	run_new();
@@ -193,11 +191,11 @@ static void BenchGemmaPrefillAttn(const char *tag, uint32_t rank_heads, uint32_t
 		const uint32_t w_chunks = wc_end - c_base;
 		uint16_t *d_out_warm = 0;
 		BENCH_CHECK(cudaMalloc(&d_out_warm, (uint64_t)warm_rows * rank_heads * HD * sizeof(uint16_t)));
-		GemmaLocalPrefillAttnKernel<HD, NEW_QW, 0u, true><<<dim3(rank_heads, (warm_rows + NEW_QT - 1u) / NEW_QT, w_chunks), NEW_THREADS, NEW_SMEM, stream>>>(
-			d_q, d_kv_prior, d_kv_cur, d_pos, warm_plan, warm_rows, rank_heads, 0u, rank_heads, 0u, window, qk_scale,
-			(const uint16_t *)0, 0u, (uint16_t *)0, kv_chunk / KV_TILE, w_chunks, d_partials);
-		GemmaLocalPrefillMergeKernel<HD, 0u><<<dim3(rank_heads, warm_rows, 1u), HD / 2u, 0, stream>>>(
-			d_partials, d_pos, warm_plan, (const uint16_t *)0, warm_rows, rank_heads, window, kv_chunk, w_chunks, qk_scale, 0u, d_out_warm);
+		(void)Gemma4Skl2Launch(new_id, dim3(rank_heads, (warm_rows + NEW_QT - 1u) / NEW_QT, w_chunks), NEW_THREADS, NEW_SMEM, (SparkGpuStream)stream,
+			(const uint32_t *)d_q, (const uint32_t *)d_kv_prior, (const uint32_t *)d_kv_cur, d_pos, warm_plan, warm_rows, rank_heads, 0u, rank_heads, 0u, window, qk_scale,
+			(const uint32_t *)0, 0u, 0u, (uint32_t *)0, kv_chunk / KV_TILE, w_chunks, d_partials);
+		(void)Gemma4Skl2Launch(merge_id, dim3(rank_heads, warm_rows, 1u), HD / 2u, 0u, (SparkGpuStream)stream,
+			d_partials, d_pos, warm_plan, (const uint32_t *)0, warm_rows, rank_heads, window, kv_chunk, w_chunks, qk_scale, 0u, 0u, (uint32_t *)d_out_warm);
 		BENCH_CHECK(cudaStreamSynchronize(stream));
 		char buf[96];
 		snprintf(buf, sizeof(buf), "%s 4c-warm==cold 0-ULP", tag);
@@ -236,16 +234,15 @@ static void BenchGemma26bFfnAndMoe(uint32_t rows, uint32_t sms, cudaStream_t str
 	{
 		auto run_gu_base = [&]()
 		{
-			GemmaMmaKernel<64u, 32u, 64u, 128u, 2u, 3u, false, false><<<((rows + 63u) / 64u) * ((2u * FFN + 31u) / 32u), 128u, 0, stream>>>(
-				d_gu_w, (const uint16_t *)0, d_act, d_gu_tmp, (uint16_t *)0, rows, K, 2u * FFN, 0u);
-			GemmaGeluTanhMulKernel<GM_THREADS><<<dim3(LmVecBlocks<GM_THREADS>(FFN), rows), GM_THREADS, 0, stream>>>(
-				d_gu_tmp, d_inter_base, FFN);
+			(void)Gemma4Skl2Launch(GEMMA4SKL2_g4_dense_mma_64x32, ((rows + 63u) / 64u) * ((2u * FFN + 31u) / 32u), 128u, 0u, (SparkGpuStream)stream,
+				(const uint32_t *)d_gu_w, (const uint32_t *)0, (const uint32_t *)d_act, (uint32_t *)d_gu_tmp, (uint32_t *)0, rows, K, 2u * FFN, 0u);
+			(void)Gemma4Skl2Launch(GEMMA4SKL2_g4_gate_up_act_256, dim3(LmVecBlocks<GM_THREADS>(FFN), rows), GM_THREADS, 0u, (SparkGpuStream)stream,
+				(const uint32_t *)d_gu_tmp, (uint32_t *)d_inter_base, FFN, 0u, INFINITY);
 		};
 		auto run_gu_new = [&]()
 		{
-			constexpr uint32_t smem = 3u * (64u + 32u) * 128u;
-			GemmaDenseGateUpActMmaKernel<64u, 16u, 128u, 2u, 0u, false, false, 3u><<<dim3(FFN / 16u, (rows + 63u) / 64u), 128u, smem, stream>>>(
-				d_gu_w, (const uint16_t *)0, d_act, d_inter_new, (uint16_t *)0, (float *)0, rows, K, FFN, 0u, INFINITY);
+			(void)Gemma4Skl2Launch(GEMMA4SKL2_g4_dense_gu_mma_64x16, dim3((rows + 63u) / 64u, FFN / 16u), 128u, 0u, (SparkGpuStream)stream,
+				(const uint32_t *)d_gu_w, (const uint32_t *)0, (const uint32_t *)d_act, (uint32_t *)d_inter_new, (float *)0, rows, K, FFN, 0u, 0u, INFINITY);
 		};
 		run_gu_base();
 		run_gu_new();
@@ -306,66 +303,58 @@ static void BenchGemma26bFfnAndMoe(uint32_t rows, uint32_t sms, cudaStream_t str
 	const bool use128_w1 = local_mean >= 50u;
 	const bool use128_w2 = local_mean >= 96u;
 	constexpr uint32_t smem_w1_b = 2u * (64u + 128u) * 128u;
-	constexpr uint32_t smem_w1_n64 = 4u * (64u + 128u) * 128u;
 	constexpr uint32_t smem_w1_n128 = 3u * (128u + 128u) * 128u;
-	BENCH_CHECK(cudaFuncSetAttribute(GemmaMoeMmaW1ActLdcsKernel<64u, 2u, 3u, false, 2u>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_w1_b));
-	BENCH_CHECK(cudaFuncSetAttribute(GemmaMoeMmaW1ActLdcsKernel<64u, 2u, 3u, false, 4u>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_w1_n64));
-	BENCH_CHECK(cudaFuncSetAttribute(GemmaMoeMmaW1ActLdcsKernel<128u, 4u, 3u, false, 3u>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_w1_n128));
 	auto run_w1_base = [&]()
 	{
-		GemmaBuildTilePrefixKernel<<<1u, 32u, 0, stream>>>(d_gro, d_pfx_b, LOCAL_E, 64u, MOE_N / 64u);
-		GemmaMoeMmaW1ActLdcsKernel<64u, 2u, 3u, false, 2u><<<sms, 256u, smem_w1_b, stream>>>(
-			d_w1, d_w3, d_act, d_pw, d_gro, d_pfx_b, d_src, d_ea_b, LOCAL_E, K, MOE_N, INFINITY);
+		(void)Gemma4Skl2Launch(GEMMA4SKL2_glm52_build_tile_prefix_32, 1u, 32u, 0u, (SparkGpuStream)stream, d_gro, d_pfx_b, 6u, MOE_N / 64u, LOCAL_E);
+		(void)Gemma4Skl2Launch(GEMMA4SKL2_g4_moe_mma_w1_act_m64, sms, 256u, smem_w1_b, (SparkGpuStream)stream,
+			(const uint32_t *)d_w1, (const uint32_t *)d_w3, (const uint32_t *)d_act, d_pw, d_gro, d_pfx_b, d_src, (uint32_t *)d_ea_b, LOCAL_E, K, MOE_N, 1u, INFINITY);
 	};
 	auto run_w1_new = [&]()
 	{
 		if ( use128_w1 )
 		{
-			GemmaBuildTilePrefixKernel<<<1u, 32u, 0, stream>>>(d_gro, d_pfx_n, LOCAL_E, 128u, MOE_N / 64u);
-			GemmaMoeMmaW1ActLdcsKernel<128u, 4u, 3u, false, 3u><<<sms, 256u, smem_w1_n128, stream>>>(
-				d_w1, d_w3, d_act, d_pw, d_gro, d_pfx_n, d_src, d_ea_n, LOCAL_E, K, MOE_N, INFINITY);
+			(void)Gemma4Skl2Launch(GEMMA4SKL2_glm52_build_tile_prefix_32, 1u, 32u, 0u, (SparkGpuStream)stream, d_gro, d_pfx_n, 7u, MOE_N / 64u, LOCAL_E);
+			(void)Gemma4Skl2Launch(GEMMA4SKL2_g4_moe_mma_w1_act_m128, sms, 256u, smem_w1_n128, (SparkGpuStream)stream,
+				(const uint32_t *)d_w1, (const uint32_t *)d_w3, (const uint32_t *)d_act, d_pw, d_gro, d_pfx_n, d_src, (uint32_t *)d_ea_n, LOCAL_E, K, MOE_N, 1u, INFINITY);
 		}
 		else
 		{
-			GemmaBuildTilePrefixKernel<<<1u, 32u, 0, stream>>>(d_gro, d_pfx_n, LOCAL_E, 64u, MOE_N / 64u);
-			GemmaMoeMmaW1ActLdcsKernel<64u, 2u, 3u, false, 4u><<<sms, 256u, smem_w1_n64, stream>>>(
-				d_w1, d_w3, d_act, d_pw, d_gro, d_pfx_n, d_src, d_ea_n, LOCAL_E, K, MOE_N, INFINITY);
+			(void)Gemma4Skl2Launch(GEMMA4SKL2_glm52_build_tile_prefix_32, 1u, 32u, 0u, (SparkGpuStream)stream, d_gro, d_pfx_n, 6u, MOE_N / 64u, LOCAL_E);
+			(void)Gemma4Skl2Launch(GEMMA4SKL2_g4_moe_mma_w1_act_m64, sms, 256u, smem_w1_b, (SparkGpuStream)stream,
+				(const uint32_t *)d_w1, (const uint32_t *)d_w3, (const uint32_t *)d_act, d_pw, d_gro, d_pfx_n, d_src, (uint32_t *)d_ea_n, LOCAL_E, K, MOE_N, 1u, INFINITY);
 		}
 	};
 	run_w1_base();
 	run_w1_new();
 	BENCH_CHECK(cudaStreamSynchronize(stream));
-	snprintf(label, sizeof(label), "26B MoE W1W3+GELU rows=%u (%s)", rows, use128_w1 ? "M128-S3" : "M64-S4");
+	snprintf(label, sizeof(label), "26B MoE W1W3+GELU rows=%u (%s)", rows, use128_w1 ? "M128-S3" : "M64-S2");
 	const float ms_w1_b = TimeMs(stream, run_w1_base);
 	const float ms_w1_n = TimeMs(stream, run_w1_new);
 	printf("[gemma4 moe ] %-38s BASE=%.3f ms NEW=%.3f ms speedup=%.2fx\n", label, ms_w1_b, ms_w1_n, ms_w1_b / ms_w1_n);
 	CheckBf16(label, d_ea_b, d_ea_n, (uint64_t)local_rows * MOE_N, 0u, 0.0f);
 
 	constexpr uint32_t smem_w2_b = 2u * (64u + 128u) * 128u;
-	constexpr uint32_t smem_w2_n64 = 4u * (64u + 128u) * 128u;
 	constexpr uint32_t smem_w2_n128 = 3u * (128u + 128u) * 128u;
-	BENCH_CHECK(cudaFuncSetAttribute(GemmaMoeMmaW2GeneralKernel<64u, 128u, 2u, 256u, 2u>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_w2_b));
-	BENCH_CHECK(cudaFuncSetAttribute(GemmaMoeMmaW2GeneralKernel<64u, 128u, 2u, 256u, 4u>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_w2_n64));
-	BENCH_CHECK(cudaFuncSetAttribute(GemmaMoeMmaW2GeneralKernel<128u, 128u, 4u, 256u, 3u>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_w2_n128));
 	auto run_w2_base = [&]()
 	{
-		GemmaBuildTilePrefixKernel<<<1u, 32u, 0, stream>>>(d_gro, d_pfx_b, LOCAL_E, 64u, K / 128u);
-		GemmaMoeMmaW2GeneralKernel<64u, 128u, 2u, 256u, 2u><<<sms, 256u, smem_w2_b, stream>>>(
-			d_w2, d_ea_b, d_gro, d_pfx_b, d_eo_b, LOCAL_E, MOE_N, K);
+		(void)Gemma4Skl2Launch(GEMMA4SKL2_glm52_build_tile_prefix_32, 1u, 32u, 0u, (SparkGpuStream)stream, d_gro, d_pfx_b, 6u, K / 128u, LOCAL_E);
+		(void)Gemma4Skl2Launch(GEMMA4SKL2_g4_moe_mma_w2_64x128, sms, 256u, smem_w2_b, (SparkGpuStream)stream,
+			(const uint32_t *)d_w2, (const uint32_t *)d_ea_b, d_gro, d_pfx_b, (uint32_t *)d_eo_b, LOCAL_E, MOE_N, K, 0u);
 	};
 	auto run_w2_new = [&]()
 	{
 		if ( use128_w2 )
 		{
-			GemmaBuildTilePrefixKernel<<<1u, 32u, 0, stream>>>(d_gro, d_pfx_n, LOCAL_E, 128u, K / 128u);
-			GemmaMoeMmaW2GeneralKernel<128u, 128u, 4u, 256u, 3u><<<sms, 256u, smem_w2_n128, stream>>>(
-				d_w2, d_ea_n, d_gro, d_pfx_n, d_eo_n, LOCAL_E, MOE_N, K);
+			(void)Gemma4Skl2Launch(GEMMA4SKL2_glm52_build_tile_prefix_32, 1u, 32u, 0u, (SparkGpuStream)stream, d_gro, d_pfx_n, 7u, K / 128u, LOCAL_E);
+			(void)Gemma4Skl2Launch(GEMMA4SKL2_g4_moe_mma_w2_128x128, sms, 256u, smem_w2_n128, (SparkGpuStream)stream,
+				(const uint32_t *)d_w2, (const uint32_t *)d_ea_n, d_gro, d_pfx_n, (uint32_t *)d_eo_n, LOCAL_E, MOE_N, K, 0u);
 		}
 		else
 		{
-			GemmaBuildTilePrefixKernel<<<1u, 32u, 0, stream>>>(d_gro, d_pfx_n, LOCAL_E, 64u, K / 128u);
-			GemmaMoeMmaW2GeneralKernel<64u, 128u, 2u, 256u, 4u><<<sms, 256u, smem_w2_n64, stream>>>(
-				d_w2, d_ea_n, d_gro, d_pfx_n, d_eo_n, LOCAL_E, MOE_N, K);
+			(void)Gemma4Skl2Launch(GEMMA4SKL2_glm52_build_tile_prefix_32, 1u, 32u, 0u, (SparkGpuStream)stream, d_gro, d_pfx_n, 6u, K / 128u, LOCAL_E);
+			(void)Gemma4Skl2Launch(GEMMA4SKL2_g4_moe_mma_w2_64x128, sms, 256u, smem_w2_b, (SparkGpuStream)stream,
+				(const uint32_t *)d_w2, (const uint32_t *)d_ea_n, d_gro, d_pfx_n, (uint32_t *)d_eo_n, LOCAL_E, MOE_N, K, 0u);
 		}
 	};
 	run_w2_base();

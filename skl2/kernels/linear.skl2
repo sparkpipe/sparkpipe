@@ -1309,3 +1309,392 @@ instantiate ling_staged_gate_out_tpl<1, 16, 1, 2, 80> as ling_staged_gate_out_fp
 instantiate ling_staged_gate_out_tpl<1, 16, 4, 2, 96> as ling_staged_gate_out_fp8_l16_r4;
 instantiate ling_staged_gate_out_tpl<1, 32, 1, 2, 80> as ling_staged_gate_out_fp8_l32_r1;
 instantiate ling_staged_gate_out_tpl<1, 32, 4, 2, 96> as ling_staged_gate_out_fp8_l32_r4;
+
+macro g4_exact_store_elem(out_bf16, out_f32, idx, val) {
+    if ((out_f32[0] | out_f32[1]) != 0) { stg32(ptr_add(out_f32, idx, 4), f32_as_u32(val)); }
+    else { stg16(ptr_add(out_bf16, idx, 2), f32_to_bf16(val)); }
+}
+
+macro g4_exact_stage_aw(USE_SW, THREADS, TILE_M, TILE_N, sa_base, sw_base, a4, w4, m_blk, n_blk, rows, n_dim, chunks, k_base, tid) {
+    for (reg u32 idx_ = tid; idx_ < TILE_M * 32; idx_ += THREADS) {
+        reg u32 tm_ = idx_ >> 5; reg u32 ac_ = idx_ & 31;
+        reg u32 ok_ = (m_blk + tm_ < rows && k_base + ac_ < chunks) ? 1 : 0;
+        ldgsts128_z(sa_base + (idx_ << 4), (ok_ != 0) ? ptr_add(a4, (m_blk + tm_) * chunks + k_base + ac_, 16) : a4, ok_);
+    }
+    if constexpr (USE_SW == 1) {
+        for (reg u32 idx_ = tid; idx_ < TILE_N * 32; idx_ += THREADS) {
+            reg u32 tn_ = idx_ >> 5; reg u32 wc_ = idx_ & 31;
+            reg u32 ok_ = (n_blk + tn_ < n_dim && k_base + wc_ < chunks) ? 1 : 0;
+            ldgsts128_z(sw_base + (idx_ << 4), (ok_ != 0) ? ptr_add(w4, (n_blk + tn_) * chunks + k_base + wc_, 16) : w4, ok_);
+        }
+    }
+    ldgdepbar();
+}
+
+macro g4_exact_dense_tile_step(USE_SW, WARPS_M, WARPS_N, RPG, NPG, s_a, s_w, weight, cur, wr0, wn0, gn0, row_cnt, n_dim, chunks, c, sub, acc) {
+    if (row_cnt != 0 && c < chunks) {
+        reg u32x4 wv_[NPG];
+        unroll (n_ = 0..NPG) {
+            if constexpr (USE_SW == 1) { wv_[n_] = lds128(s_w, (cur * (WARPS_N * NPG) + wn0 + n_) * 128 + (sub << 2)); }
+            else { wv_[n_] = ldg128_stream(ptr_add(weight, ((gn0 + n_ < n_dim) ? (gn0 + n_) : 0) * chunks + c, 16)); }
+        }
+        unroll (r_ = 0..RPG) {
+            reg u32x4 av_ = lds128(s_a, (cur * (WARPS_M * RPG) + wr0 + ((r_ < row_cnt) ? r_ : 0)) * 128 + (sub << 2));
+            unroll (n_ = 0..NPG) { bf16_dot8_acc(acc[n_ * RPG + r_], wv_[n_], av_); }
+        }
+    }
+}
+
+macro g4_exact_store_col(RPG, acc, base_idx, out_bf16, out_f32, gr0, col, row_cnt, n_dim) {
+    unroll (r_ = 0..RPG) {
+        if (r_ < row_cnt) { g4_exact_store_elem(out_bf16, out_f32, (gr0 + r_) * n_dim + col, acc[base_idx + r_]); }
+    }
+}
+
+macro g4_exact_dense_tile_epilogue(RPG, NPG, acc, out_bf16, out_f32, gr0, gn0, row_cnt, n_dim, sub) {
+    if (row_cnt != 0) {
+        unroll (n_ = 0..NPG) {
+            unroll (r_ = 0..RPG) { acc[n_ * RPG + r_] = warp_sum(acc[n_ * RPG + r_]); }
+            if (sub == 0 && gn0 + n_ < n_dim) { g4_exact_store_col(RPG, acc, n_ * RPG, out_bf16, out_f32, gr0, gn0 + n_, row_cnt, n_dim); }
+        }
+    }
+}
+
+@pdl
+@concept(linear)
+template kernel[WARPS_M * WARPS_N * 32, REGS] g4_exact_dense_tile_tpl<WARPS_M, WARPS_N, RPG, NPG, USE_SW, REGS>(
+    global u32* weight, global u32* act, global u16* out_bf16, global f32* out_f32,
+    u32 rows, u32 k_dim, u32 n_dim
+) {
+    shared u32 s_a[2 * WARPS_M * RPG * 128];
+    shared u32 s_w[(USE_SW == 1) ? (2 * WARPS_N * NPG * 128) : 4];
+    acqbulk();
+    preexit();
+    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 sub = lane_id();
+    reg u32 m_blk = ctaid_y() * (WARPS_M * RPG); reg u32 n_blk = ctaid_x() * (WARPS_N * NPG);
+    reg u32 wr0 = (wid >> 2) * RPG; reg u32 wn0 = (wid & 3) * NPG;
+    reg u32 gr0 = m_blk + wr0; reg u32 gn0 = n_blk + wn0;
+    reg u32 row_cnt = (gr0 < rows) ? (((rows - gr0) < RPG) ? (rows - gr0) : RPG) : 0;
+    reg u32 chunks = k_dim >> 3;
+    reg u32 sa0 = smem_base(s_a); reg u32 sw0 = smem_base(s_w);
+    reg u32 sa_st = (WARPS_M * RPG) << 9; reg u32 sw_st = (WARPS_N * NPG) << 9;
+    g4_exact_stage_aw(USE_SW, WARPS_M * WARPS_N * 32, WARPS_M * RPG, WARPS_N * NPG, sa0, sw0, act, weight, m_blk, n_blk, rows, n_dim, chunks, 0, tid);
+    reg f32 acc[NPG * RPG]; unroll (i = 0..(NPG * RPG)) { acc[i] = 0.0f; }
+    for (reg u32 kb = 0; kb < chunks; kb += 32) {
+        reg u32 cur = (kb >> 5) & 1;
+        if (kb + 32 < chunks) {
+            g4_exact_stage_aw(USE_SW, WARPS_M * WARPS_N * 32, WARPS_M * RPG, WARPS_N * NPG, sa0 + (cur ^ 1) * sa_st, sw0 + (cur ^ 1) * sw_st, act, weight, m_blk, n_blk, rows, n_dim, chunks, kb + 32, tid);
+            depbar_le(1);
+        } else { depbar_le(0); }
+        barrier();
+        g4_exact_dense_tile_step(USE_SW, WARPS_M, WARPS_N, RPG, NPG, s_a, s_w, weight, cur, wr0, wn0, gn0, row_cnt, n_dim, chunks, kb + sub, sub, acc);
+        if (kb + 32 < chunks) { barrier(); }
+    }
+    g4_exact_dense_tile_epilogue(RPG, NPG, acc, out_bf16, out_f32, gr0, gn0, row_cnt, n_dim, sub);
+}
+
+instantiate g4_exact_dense_tile_tpl<1, 4, 4, 4, 0, 96> as g4_exact_dense_w1x4_r4_n4;
+instantiate g4_exact_dense_tile_tpl<1, 4, 8, 2, 0, 96> as g4_exact_dense_w1x4_r8_n2;
+instantiate g4_exact_dense_tile_tpl<1, 4, 16, 2, 0, 128> as g4_exact_dense_w1x4_r16_n2;
+instantiate g4_exact_dense_tile_tpl<2, 4, 16, 2, 1, 128> as g4_exact_dense_w2x4_r16_n2_sw;
+
+@pdl
+@concept(linear)
+template kernel[128, 64] g4_exact_dense_smallk_tpl<LANES, RG>(
+    global u32* weight, global u32* act, global u16* out_bf16, global f32* out_f32, u32 rows, u32 n_dim
+) {
+    shared u32 s_a[RG * LANES * 4];
+    acqbulk();
+    preexit();
+    reg u32 m_blk = ctaid_y() * RG; reg u32 n_blk = ctaid_x() * ((128 / LANES) * 2);
+    reg u32 cnt = (m_blk < rows) ? (((rows - m_blk) < RG) ? (rows - m_blk) : RG) : 0;
+    if (cnt == 0) { return; }
+    reg u32 tid = tid_x();
+    for (reg u32 idx = tid; idx < cnt * LANES; idx += 128) {
+        reg u32 r = idx >> ((LANES == 16) ? 4 : 3); reg u32 c = idx & (LANES - 1);
+        sts128(s_a, idx << 2, ldg128_persist(ptr_add(act, (m_blk + r) * LANES + c, 16)));
+    }
+    barrier();
+    reg u32 grp = tid >> ((LANES == 16) ? 4 : 3); reg u32 sub = tid & (LANES - 1);
+    reg u32 col0 = n_blk + (grp << 1);
+    if (col0 >= n_dim) { return; }
+    reg u32 col1 = (col0 + 1 < n_dim) ? (col0 + 1) : 0;
+    reg u32x4 w0; reg u32x4 w1;
+    if (rows <= RG) { w0 = ldg128_stream(ptr_add(weight, col0 * LANES + sub, 16)); w1 = ldg128_stream(ptr_add(weight, col1 * LANES + sub, 16)); } else { w0 = ldg128_persist(ptr_add(weight, col0 * LANES + sub, 16)); w1 = ldg128_persist(ptr_add(weight, col1 * LANES + sub, 16)); }
+    for (reg u32 r = 0; r < cnt; r += 1) {
+        reg u32x4 av = lds128(s_a, (r * LANES + sub) << 2);
+        reg f32 d0 = 0.0f; reg f32 d1 = 0.0f;
+        bf16_dot8_acc(d0, w0, av); bf16_dot8_acc(d1, w1, av);
+        lanes_reduce_sum(LANES, d0); lanes_reduce_sum(LANES, d1);
+        if (sub == 0) {
+            g4_exact_store_elem(out_bf16, out_f32, (m_blk + r) * n_dim + col0, d0);
+            if (col0 + 1 < n_dim) { g4_exact_store_elem(out_bf16, out_f32, (m_blk + r) * n_dim + col0 + 1, d1); }
+        }
+    }
+}
+
+instantiate g4_exact_dense_smallk_tpl<8, 4> as g4_exact_smallk_l8_r4;
+instantiate g4_exact_dense_smallk_tpl<8, 8> as g4_exact_smallk_l8_r8;
+instantiate g4_exact_dense_smallk_tpl<8, 16> as g4_exact_smallk_l8_r16;
+instantiate g4_exact_dense_smallk_tpl<16, 4> as g4_exact_smallk_l16_r4;
+instantiate g4_exact_dense_smallk_tpl<16, 8> as g4_exact_smallk_l16_r8;
+instantiate g4_exact_dense_smallk_tpl<16, 16> as g4_exact_smallk_l16_r16;
+
+macro g4_exact_split_kloop(BN, RT, w_rows, act, r0, cnt, chunks, first, seg, one_pass, wid, sub, partial) {
+    reg f32 acc_[BN * RT]; unroll (i_ = 0..(BN * RT)) { acc_[i_] = 0.0f; }
+    for (reg u32 c_ = sub; c_ < seg; c_ += 32) {
+        reg u32x4 wv_[BN];
+        unroll (b_ = 0..BN) { if (one_pass != 0) { wv_[b_] = ldg128_stream(ptr_add(w_rows[b_], c_, 16)); } else { wv_[b_] = ldg128_persist(ptr_add(w_rows[b_], c_, 16)); } }
+        unroll (r_ = 0..RT) {
+            reg u32 rr_ = r0 + ((r_ < cnt) ? r_ : 0);
+            reg u32x4 av_ = ldg128_persist(ptr_add(act, rr_ * chunks + first + c_, 16));
+            unroll (b_ = 0..BN) { bf16_dot8_acc(acc_[b_ * RT + r_], wv_[b_], av_); }
+        }
+    }
+    unroll (b_ = 0..BN) {
+        unroll (r_ = 0..RT) {
+            reg f32 s_ = warp_sum(acc_[b_ * RT + r_]);
+            if (sub == 0) { sts32(partial, (wid * BN + b_) * RT + r_, s_); }
+        }
+    }
+    barrier();
+}
+
+macro g4_exact_split_init(RT, k_dim, rows, st) {
+    acqbulk();
+    preexit();
+    st[0] = warp_id(); st[1] = lane_id();
+    st[2] = ctaid_x(); st[3] = ctaid_y() * RT;
+    st[4] = (rows - st[3] < RT) ? (rows - st[3]) : RT;
+    st[5] = k_dim >> 3;
+    st[6] = (st[5] * st[0]) >> 3; st[7] = ((st[5] * (st[0] + 1)) >> 3) - st[6];
+}
+
+@pdl
+@concept(linear)
+template kernel[256, REGS] g4_exact_split_dense_tpl<RT, BN, REGS>(
+    global u32* w0, global u32* w1, global u32* act,
+    global u16* out0, global f32* out0_f32, global u16* out1, global f32* out1_f32,
+    u32 rows, u32 k_dim, u32 n0, u32 n1
+) {
+    shared f32 partial[8 * BN * RT];
+    reg u32 st[8];
+    g4_exact_split_init(RT, k_dim, rows, st);
+    reg u32 n0_t = (n0 + BN - 1) >> ((BN == 4) ? 2 : 1);
+    reg u32 sec = (n1 != 0 && st[2] >= n0_t) ? 1 : 0;
+    reg u32 col0 = ((sec != 0) ? (st[2] - n0_t) : st[2]) * BN;
+    reg u32 cur_n = (sec != 0) ? n1 : n0;
+    reg u64 wp = (sec != 0) ? w1 : w0;
+    reg u64 op = (sec != 0) ? out1 : out0;
+    reg u64 ofp = (sec != 0) ? out1_f32 : out0_f32;
+    reg u64 w_rows[BN];
+    unroll (b = 0..BN) { w_rows[b] = ptr_add(wp, ((col0 + b < cur_n) ? (col0 + b) : 0) * st[5] + st[6], 16); }
+    g4_exact_split_kloop(BN, RT, w_rows, act, st[3], st[4], st[5], st[6], st[7], (rows <= RT) ? 1 : 0, st[0], st[1], partial);
+    if (st[0] == 0 && st[1] < BN * RT) {
+        reg u32 b = st[1] >> ((RT == 8) ? 3 : 4); reg u32 r = st[1] & (RT - 1);
+        if (col0 + b < cur_n && r < st[4]) {
+            reg f32 tot = 0.0f;
+            unroll (w = 0..8) { tot = tot + lds32(partial, (w * BN + b) * RT + r); }
+            g4_exact_store_elem(op, ofp, (st[3] + r) * cur_n + col0 + b, tot);
+        }
+    }
+}
+
+instantiate g4_exact_split_dense_tpl<8, 4, 128> as g4_exact_split_dense_r8_b4;
+instantiate g4_exact_split_dense_tpl<16, 2, 128> as g4_exact_split_dense_r16_b2;
+
+macro g4_exact_gu_r1_body(wg, wu, act, out_inter, r0, col, ffn_rows, chunks, act_mode, limit, sub) {
+    if (col < ffn_rows) {
+        reg u64 ar_ = ptr_add(act, r0 * chunks, 16);
+        reg f32 ag_ = 0.0f; reg f32 au_ = 0.0f;
+        for (reg u32 c_ = sub; c_ < chunks; c_ += 32) {
+            reg u32x4 av_ = ldg128_persist(ptr_add(ar_, c_, 16));
+            bf16_dot8_acc(ag_, ldg128_stream(ptr_add(wg, c_, 16)), av_);
+            bf16_dot8_acc(au_, ldg128_stream(ptr_add(wu, c_, 16)), av_);
+        }
+        ag_ = warp_sum(ag_); au_ = warp_sum(au_);
+        if (sub == 0) {
+            reg f32 y_ = 0.0f; g4_dense_act_f32(act_mode, ag_, au_, limit, y_);
+            stg16(ptr_add(out_inter, r0 * ffn_rows + col, 2), f32_to_bf16(y_));
+        }
+    }
+}
+
+macro g4_exact_gu_rg_body(RG, s_a, wg, wu, act, out_inter, r0, cnt, rows, col, ffn_rows, chunks, act_mode, limit, tid, sub) {
+    reg u32 sa0_ = smem_base(s_a); reg u32 sa_st_ = RG << 9;
+    g4_exact_stage_aw(0, 128, RG, 1, sa0_, sa0_, act, act, r0, 0, rows, 0, chunks, 0, tid);
+    reg f32 ag_[RG]; reg f32 au_[RG]; unroll (r_ = 0..RG) { ag_[r_] = 0.0f; au_[r_] = 0.0f; }
+    for (reg u32 kb_ = 0; kb_ < chunks; kb_ += 32) {
+        reg u32 cur_ = (kb_ >> 5) & 1;
+        if (kb_ + 32 < chunks) {
+            g4_exact_stage_aw(0, 128, RG, 1, sa0_ + (cur_ ^ 1) * sa_st_, sa0_, act, act, r0, 0, rows, 0, chunks, kb_ + 32, tid);
+            depbar_le(1);
+        } else { depbar_le(0); }
+        barrier();
+        reg u32 c_ = kb_ + sub;
+        if (col < ffn_rows && c_ < chunks) {
+            reg u32x4 wgv_ = ldg128_stream(ptr_add(wg, c_, 16)); reg u32x4 wuv_ = ldg128_stream(ptr_add(wu, c_, 16));
+            unroll (r_ = 0..RG) {
+                reg u32x4 av_ = lds128(s_a, (cur_ * RG + ((r_ < cnt) ? r_ : 0)) * 128 + (sub << 2));
+                bf16_dot8_acc(ag_[r_], wgv_, av_); bf16_dot8_acc(au_[r_], wuv_, av_);
+            }
+        }
+        if (kb_ + 32 < chunks) { barrier(); }
+    }
+    if (col < ffn_rows) {
+        unroll (r_ = 0..RG) {
+            ag_[r_] = warp_sum(ag_[r_]); au_[r_] = warp_sum(au_[r_]);
+            if (sub == 0 && r_ < cnt) {
+                reg f32 y_ = 0.0f; g4_dense_act_f32(act_mode, ag_[r_], au_[r_], limit, y_);
+                stg16(ptr_add(out_inter, (r0 + r_) * ffn_rows + col, 2), f32_to_bf16(y_));
+            }
+        }
+    }
+}
+
+@pdl
+@concept(linear)
+template kernel[128, REGS] g4_exact_gate_up_act_tpl<RG, REGS>(
+    global u32* gate_up_w, global u32* act, global u16* out_inter,
+    u32 rows, u32 k_dim, u32 ffn_rows, u32 act_mode, f32 limit
+) {
+    if constexpr (RG > 1) { shared u32 s_a[2 * RG * 128]; }
+    acqbulk();
+    preexit();
+    reg u32 col = ctaid_x() * 4 + warp_id(); reg u32 r0 = ctaid_y() * RG;
+    reg u32 cnt = (r0 < rows) ? (((rows - r0) < RG) ? (rows - r0) : RG) : 0;
+    if (cnt == 0) { return; }
+    reg u32 chunks = k_dim >> 3;
+    reg u32 scol = (col < ffn_rows) ? col : 0;
+    reg u64 wg = ptr_add(gate_up_w, scol * chunks, 16);
+    reg u64 wu = ptr_add(gate_up_w, (ffn_rows + scol) * chunks, 16);
+    if constexpr (RG == 1) { g4_exact_gu_r1_body(wg, wu, act, out_inter, r0, col, ffn_rows, chunks, act_mode, limit, lane_id()); }
+    else { g4_exact_gu_rg_body(RG, s_a, wg, wu, act, out_inter, r0, cnt, rows, col, ffn_rows, chunks, act_mode, limit, tid_x(), lane_id()); }
+}
+
+instantiate g4_exact_gate_up_act_tpl<1, 64> as g4_exact_gate_up_act_r1;
+instantiate g4_exact_gate_up_act_tpl<4, 96> as g4_exact_gate_up_act_r4;
+instantiate g4_exact_gate_up_act_tpl<8, 96> as g4_exact_gate_up_act_r8;
+instantiate g4_exact_gate_up_act_tpl<16, 128> as g4_exact_gate_up_act_r16;
+
+macro g4_exact_split_gu_epilogue(RT, BN_GU, is_rt, col0, r0, cnt, ffn_rows, experts, act_mode, limit, sub, partial, out_inter, router_bf16, router_f32) {
+    reg u32 sh_ = (RT == 1) ? 0 : ((RT == 4) ? 2 : ((RT == 8) ? 3 : 4));
+    reg u32 b_ = sub >> sh_; reg u32 r_ = sub & (RT - 1);
+    if (is_rt == 0 && sub < BN_GU * RT) {
+        if (col0 + b_ < ffn_rows && r_ < cnt) {
+            reg f32 tg_ = 0.0f; reg f32 tu_ = 0.0f;
+            unroll (w_ = 0..8) { tg_ = tg_ + lds32(partial, (w_ * (BN_GU * 2) + b_ * 2) * RT + r_); tu_ = tu_ + lds32(partial, (w_ * (BN_GU * 2) + b_ * 2 + 1) * RT + r_); }
+            reg f32 y_ = 0.0f; g4_dense_act_f32(act_mode, tg_, tu_, limit, y_);
+            stg16(ptr_add(out_inter, (r0 + r_) * ffn_rows + col0 + b_, 2), f32_to_bf16(y_));
+        }
+    } else if (is_rt != 0 && sub < (BN_GU * 2) * RT) {
+        if (col0 + b_ < experts && r_ < cnt) {
+            reg f32 tot_ = 0.0f;
+            unroll (w_ = 0..8) { tot_ = tot_ + lds32(partial, (w_ * (BN_GU * 2) + b_) * RT + r_); }
+            g4_exact_store_elem(router_bf16, router_f32, (r0 + r_) * experts + col0 + b_, tot_);
+        }
+    }
+}
+
+@pdl
+@concept(linear)
+template kernel[256, REGS] g4_exact_split_gate_up_router_tpl<RT, BN_GU, REGS>(
+    global u32* gate_up_w, global u32* router_w, global u32* act,
+    global u16* out_inter, global u16* router_bf16, global f32* router_f32,
+    u32 rows, u32 k_dim, u32 ffn_rows, u32 experts, u32 act_mode, f32 limit
+) {
+    shared f32 partial[8 * (BN_GU * 2) * RT];
+    reg u32 st[8];
+    g4_exact_split_init(RT, k_dim, rows, st);
+    reg u32 gu_blks = (ffn_rows + BN_GU - 1) >> ((BN_GU == 2) ? 1 : 0);
+    reg u32 is_rt = (experts != 0 && st[2] >= gu_blks) ? 1 : 0;
+    reg u32 col0 = (is_rt != 0) ? ((st[2] - gu_blks) * (BN_GU * 2)) : (st[2] * BN_GU);
+    reg u64 w_rows[BN_GU * 2];
+    unroll (b = 0..BN_GU) {
+        if (is_rt == 0) {
+            reg u32 cc = (col0 + b < ffn_rows) ? (col0 + b) : 0;
+            w_rows[b * 2] = ptr_add(gate_up_w, cc * st[5] + st[6], 16);
+            w_rows[b * 2 + 1] = ptr_add(gate_up_w, (ffn_rows + cc) * st[5] + st[6], 16);
+        } else {
+            reg u32 c0 = (col0 + b * 2 < experts) ? (col0 + b * 2) : 0;
+            reg u32 c1 = (col0 + b * 2 + 1 < experts) ? (col0 + b * 2 + 1) : 0;
+            w_rows[b * 2] = ptr_add(router_w, c0 * st[5] + st[6], 16);
+            w_rows[b * 2 + 1] = ptr_add(router_w, c1 * st[5] + st[6], 16);
+        }
+    }
+    g4_exact_split_kloop(BN_GU * 2, RT, w_rows, act, st[3], st[4], st[5], st[6], st[7], (rows <= RT) ? 1 : 0, st[0], st[1], partial);
+    if (st[0] == 0) { g4_exact_split_gu_epilogue(RT, BN_GU, is_rt, col0, st[3], st[4], ffn_rows, experts, act_mode, limit, st[1], partial, out_inter, router_bf16, router_f32); }
+}
+
+instantiate g4_exact_split_gate_up_router_tpl<1, 1, 64> as g4_exact_split_gu_r1;
+instantiate g4_exact_split_gate_up_router_tpl<4, 2, 96> as g4_exact_split_gu_r4;
+instantiate g4_exact_split_gate_up_router_tpl<8, 2, 128> as g4_exact_split_gu_r8;
+instantiate g4_exact_split_gate_up_router_tpl<16, 1, 128> as g4_exact_split_gu_r16;
+
+@pdl
+@concept(linear)
+template kernel[128, REGS] g4_exact_gate_out_tpl<RG, REGS>(
+    global u32* merged, global u32* gate_logits, global u32* out_weight, global u16* output,
+    u32 rows, u32 k_dim, u32 n_dim, u32 head_dim, u32 gate_stride, u32 is_head_gate
+) {
+    shared u32 s_a[RG * 512];
+    shared f32 s_hg[RG * 8];
+    acqbulk();
+    preexit();
+    reg u32 r0 = ctaid_y() * RG;
+    reg u32 cnt = (r0 < rows) ? (((rows - r0) < RG) ? (rows - r0) : RG) : 0;
+    if (cnt == 0) { return; }
+    reg u32 tid = tid_x(); reg u32 chunks = k_dim >> 3;
+    reg u32 hd_v = head_dim >> 3;
+    if (is_head_gate != 0) {
+        reg u32 nh = 0; reg u32 rem = 0; u32_divmod(k_dim, head_dim, nh, rem);
+        if (tid < cnt * nh) {
+            reg u32 hr = 0; reg u32 hh = 0; u32_divmod(tid, nh, hr, hh);
+            reg f32 g = 0.0f;
+            g4_softplus_gate_f32(bf16_lo(ldg16_persist(ptr_add(gate_logits, (r0 + hr) * gate_stride + hh, 2))), g);
+            sts32(s_hg, hr * 8 + hh, g);
+        }
+        barrier();
+    }
+    for (reg u32 idx = tid; idx < cnt * chunks; idx += 128) {
+        reg u32 r = 0; reg u32 c = 0; u32_divmod(idx, chunks, r, c);
+        reg u32x4 mv = ldg128_persist(ptr_add(merged, (r0 + r) * chunks + c, 16));
+        if (is_head_gate != 0) {
+            reg u32 hh = 0; reg u32 rem = 0; u32_divmod(c, hd_v, hh, rem);
+            reg f32 g = lds32(s_hg, r * 8 + hh);
+            unroll (k = 0..4) { mv[k] = pack_bf16x2(bf16_lo(mv[k]) * g, bf16_hi(mv[k]) * g); }
+        } else {
+            reg u32x4 gv = ldg128_persist(ptr_add(gate_logits, (r0 + r) * chunks + c, 16));
+            unroll (k = 0..4) {
+                reg f32 s0 = 0.0f; reg f32 s1 = 0.0f;
+                g4_sigmoid_round_f32(bf16_lo(gv[k]), s0); g4_sigmoid_round_f32(bf16_hi(gv[k]), s1);
+                mv[k] = pack_bf16x2(bf16_lo(mv[k]) * s0, bf16_hi(mv[k]) * s1);
+            }
+        }
+        sts128(s_a, (r * chunks + c) << 2, mv);
+    }
+    barrier();
+    reg u32 wid = warp_id(); reg u32 sub = lane_id();
+    reg u32 col0 = ctaid_x() * 16 + wid * 4;
+    if (col0 >= n_dim) { return; }
+    reg f32 acc[4 * RG]; unroll (i = 0..(4 * RG)) { acc[i] = 0.0f; }
+    for (reg u32 c = sub; c < chunks; c += 32) {
+        reg u32x4 wv[4];
+        unroll (n = 0..4) { wv[n] = ldg128_stream(ptr_add(out_weight, ((col0 + n < n_dim) ? (col0 + n) : 0) * chunks + c, 16)); }
+        unroll (r = 0..RG) {
+            if (r < cnt) {
+                reg u32x4 av = lds128(s_a, (r * chunks + c) << 2);
+                unroll (n = 0..4) { bf16_dot8_acc(acc[n * RG + r], wv[n], av); }
+            }
+        }
+    }
+    unroll (n = 0..4) {
+        unroll (r = 0..RG) { acc[n * RG + r] = warp_sum(acc[n * RG + r]); }
+        if (sub == 0 && col0 + n < n_dim) {
+            unroll (r = 0..RG) { if (r < cnt) { stg16(ptr_add(output, (r0 + r) * n_dim + col0 + n, 2), f32_to_bf16(acc[n * RG + r])); } }
+        }
+    }
+}
+
+instantiate g4_exact_gate_out_tpl<1, 64> as g4_exact_gate_out_r1;
+instantiate g4_exact_gate_out_tpl<4, 96> as g4_exact_gate_out_r4;
