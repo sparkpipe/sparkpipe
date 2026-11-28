@@ -31,8 +31,7 @@ static inline int32_t D41FusedMixNormLaunch(const D41FusedMixNormArguments *argu
 {
 	if ( arguments == 0 || rows == 0u || rows > D41FusedMixNormRows )
 		return LM_LAUNCH_ERR_SHAPE;
-	const SparkGpuError error = D41Skl2Launch(D41SKL2_d41_fused_mix_norm_256,
-		rows * ((LmHcSinkhornShape<D41K_HC>::kTasks) + (D41_HIDDEN / D41_THREADS)), 256u, 0, stream,
+	const SparkGpuError error = D41Skl2Launch(D41SKL2_d41_fused_mix_norm_256, rows * ((LmHcSinkhornShape<D41K_HC>::kTasks) + (D41_HIDDEN / D41_THREADS)), 256u, 0, stream,
 		*arguments, rows, (float)D41_EPS, (uint32_t)D41_HC_ITERATIONS, (float)D41_HC_EPS);
 	return error == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
@@ -63,7 +62,7 @@ static inline int32_t D41FusedOutputLaunch(const D41FusedOutputArguments *argume
 {
 	if ( arguments == 0 || rows == 0u || rows > D41FusedOutputRows )
 		return LM_LAUNCH_ERR_SHAPE;
-	const SparkGpuError error = D41Skl2Launch(D41SKL2_d41_fused_output_256, rows * ((D41_LOCAL_HEADS) + 1u), 256u, 0, stream,
+	const SparkGpuError error = D41Skl2Launch(D41SKL2_d41_fused_output_256, rows * ((D41_LOCAL_HEADS) + (1u)), 256u, 0, stream,
 		*arguments, rows, (uint32_t)D41_LOCAL_HEADS, (uint32_t)(D41_GROUP_WIDTH / D41_HEAD_DIM), (uint32_t)D41_RING_ROWS, (uint32_t)D41_WINDOW);
 	return error == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
