@@ -2250,3 +2250,426 @@ template kernel[THREADS, REGS] ling_moe_mma_w2_k80_slice_tpl<TILE_M, THREADS, WA
 instantiate ling_moe_mma_w2_k80_slice_tpl<16, 128, 1, 4, 112> as ling_moe_mma_w2_k80_m16;
 instantiate ling_moe_mma_w2_k80_slice_tpl<32, 256, 2, 5, 112> as ling_moe_mma_w2_k80_m32;
 instantiate ling_moe_mma_w2_k80_slice_tpl<64, 256, 4, 6, 128> as ling_moe_mma_w2_k80_m64;
+
+macro mimo_mx4_prefix_setup(group_row_offset, local_experts, s_prefix, tid) {
+    if (tid == 0) {
+        reg u32 sum_ = 0; sts32(s_prefix, 0, 0);
+        for (reg u32 e_ = 0; e_ < local_experts; e_ += 1) {
+            reg u32 cnt_ = ldg32_persist(ptr_add(group_row_offset, e_ + 1, 4)) - ldg32_persist(ptr_add(group_row_offset, e_, 4));
+            sum_ = sum_ + ((cnt_ + 3) >> 2);
+            sts32(s_prefix, e_ + 1, sum_);
+        }
+    }
+    barrier();
+}
+
+macro mimo_mx4_find_expert(s_prefix, local_experts, chunk_id, out_exp) {
+    reg u32 lo_ = 0; reg u32 hi_ = local_experts;
+    while (lo_ + 1 < hi_) {
+        reg u32 mid_ = (lo_ + hi_) >> 1;
+        if (lds32(s_prefix, mid_) <= chunk_id) { lo_ = mid_; } else { hi_ = mid_; }
+    }
+    out_exp = lo_;
+}
+
+macro mimo_mx4_accum_rows4(wv, sc, ap0, ap1, ap2, ap3, c_off, cnt, acc) {
+    reg f32 l0 = 0.0f; reg f32 l1 = 0.0f; reg f32 l2 = 0.0f; reg f32 l3 = 0.0f;
+    reg f32x4 d0 = cvt_e2m1x4_f32x4(wv[0], 0); reg f32x4 d1 = cvt_e2m1x4_f32x4(wv[0], 16);
+    reg f32x4 d2 = cvt_e2m1x4_f32x4(wv[1], 0); reg f32x4 d3 = cvt_e2m1x4_f32x4(wv[1], 16);
+    fp8_e4m3_dot16_dec_acc(l0, 1.0f, d0, d1, d2, d3, ldg128_persist(ptr_add(ap0, c_off, 2)), ldg128_persist(ptr_add(ap0, c_off + 8, 2)));
+    if (cnt > 1) { fp8_e4m3_dot16_dec_acc(l1, 1.0f, d0, d1, d2, d3, ldg128_persist(ptr_add(ap1, c_off, 2)), ldg128_persist(ptr_add(ap1, c_off + 8, 2))); }
+    if (cnt > 2) { fp8_e4m3_dot16_dec_acc(l2, 1.0f, d0, d1, d2, d3, ldg128_persist(ptr_add(ap2, c_off, 2)), ldg128_persist(ptr_add(ap2, c_off + 8, 2))); }
+    if (cnt > 3) { fp8_e4m3_dot16_dec_acc(l3, 1.0f, d0, d1, d2, d3, ldg128_persist(ptr_add(ap3, c_off, 2)), ldg128_persist(ptr_add(ap3, c_off + 8, 2))); }
+    reg f32x4 e0 = cvt_e2m1x4_f32x4(wv[2], 0); reg f32x4 e1 = cvt_e2m1x4_f32x4(wv[2], 16);
+    reg f32x4 e2 = cvt_e2m1x4_f32x4(wv[3], 0); reg f32x4 e3 = cvt_e2m1x4_f32x4(wv[3], 16);
+    reg f32 h0 = 0.0f; fp8_e4m3_dot16_dec_acc(h0, 1.0f, e0, e1, e2, e3, ldg128_persist(ptr_add(ap0, c_off + 16, 2)), ldg128_persist(ptr_add(ap0, c_off + 24, 2)));
+    acc[0] = fma(sc, l0 + h0, acc[0]);
+    if (cnt > 1) { reg f32 h1 = 0.0f; fp8_e4m3_dot16_dec_acc(h1, 1.0f, e0, e1, e2, e3, ldg128_persist(ptr_add(ap1, c_off + 16, 2)), ldg128_persist(ptr_add(ap1, c_off + 24, 2))); acc[1] = fma(sc, l1 + h1, acc[1]); }
+    if (cnt > 2) { reg f32 h2 = 0.0f; fp8_e4m3_dot16_dec_acc(h2, 1.0f, e0, e1, e2, e3, ldg128_persist(ptr_add(ap2, c_off + 16, 2)), ldg128_persist(ptr_add(ap2, c_off + 24, 2))); acc[2] = fma(sc, l2 + h2, acc[2]); }
+    if (cnt > 3) { reg f32 h3 = 0.0f; fp8_e4m3_dot16_dec_acc(h3, 1.0f, e0, e1, e2, e3, ldg128_persist(ptr_add(ap3, c_off + 16, 2)), ldg128_persist(ptr_add(ap3, c_off + 24, 2))); acc[3] = fma(sc, l3 + h3, acc[3]); }
+}
+
+macro mimo_mx4_w1w3_store(g0, u0, g1, u1, has1, dst_ptr) {
+    reg f32 v0_ = 0.0f; silu_bf16_mul_f32(bf16_lo(f32_to_bf16(g0)), bf16_lo(f32_to_bf16(u0)), v0_);
+    if (has1 != 0) {
+        reg f32 v1_ = 0.0f; silu_bf16_mul_f32(bf16_lo(f32_to_bf16(g1)), bf16_lo(f32_to_bf16(u1)), v1_);
+        stg32(dst_ptr, pack_bf16x2(v0_, v1_));
+    } else {
+        stg16(dst_ptr, f32_to_bf16(v0_));
+    }
+}
+
+macro mimo_mx4_w2_store4(a0, a1, a2, a3, has1, has2, has3, dst_ptr) {
+    if (has3 != 0) {
+        stg64(dst_ptr, pack_u32x2(pack_bf16x2(a0, a1), pack_bf16x2(a2, a3)));
+    } else {
+        stg16(dst_ptr, f32_to_bf16(a0));
+        if (has1 != 0) { stg16(ptr_add(dst_ptr, 1, 2), f32_to_bf16(a1)); }
+        if (has2 != 0) { stg16(ptr_add(dst_ptr, 2, 2), f32_to_bf16(a2)); }
+    }
+}
+
+macro mimo_mx4_dot4_b1(ap0, w0, w1, w2, w3, sc0, sc1, sc2, sc3, chunks, sub, la0, la1, la2, la3) {
+    for (reg u32 c = sub; c < chunks; c += 32) {
+        reg u32 coff = c << 5;
+        reg u32x4 b0 = ldg128_persist(ptr_add(ap0, coff, 2)); reg u32x4 b1 = ldg128_persist(ptr_add(ap0, coff + 8, 2));
+        reg u32x4 b2 = ldg128_persist(ptr_add(ap0, coff + 16, 2)); reg u32x4 b3 = ldg128_persist(ptr_add(ap0, coff + 24, 2));
+        mxfp4_dot32_acc(la0, ue8m0_to_f32(ldg8_persist(ptr_add(sc0, c, 1))), ldg128_stream(ptr_add(w0, c, 16)), b0, b1, b2, b3);
+        mxfp4_dot32_acc(la1, ue8m0_to_f32(ldg8_persist(ptr_add(sc1, c, 1))), ldg128_stream(ptr_add(w1, c, 16)), b0, b1, b2, b3);
+        mxfp4_dot32_acc(la2, ue8m0_to_f32(ldg8_persist(ptr_add(sc2, c, 1))), ldg128_stream(ptr_add(w2, c, 16)), b0, b1, b2, b3);
+        mxfp4_dot32_acc(la3, ue8m0_to_f32(ldg8_persist(ptr_add(sc3, c, 1))), ldg128_stream(ptr_add(w3, c, 16)), b0, b1, b2, b3);
+    }
+    warp_sum_down(la0); warp_sum_down(la1); warp_sum_down(la2); warp_sum_down(la3);
+}
+
+macro mimo_mx4_setup_ptrs(IS_W13, w0_in, s0_in, w3_in, s3_in, rb, chunks, has1, has2, has3, wa, wb, wc, wd, sa, sb, sc, sd) {
+    wa = ptr_add(w0_in, rb, 16); sa = ptr_add(s0_in, rb, 1);
+    if constexpr (IS_W13 == 1) {
+        wb = ptr_add(w3_in, rb, 16); sb = ptr_add(s3_in, rb, 1);
+        wc = (has1 != 0) ? ptr_add(wa, chunks, 16) : wa; sc = (has1 != 0) ? ptr_add(sa, chunks, 1) : sa;
+        wd = (has1 != 0) ? ptr_add(wb, chunks, 16) : wb; sd = (has1 != 0) ? ptr_add(sb, chunks, 1) : sb;
+    } else {
+        wb = (has1 != 0) ? ptr_add(wa, chunks, 16) : wa; sb = (has1 != 0) ? ptr_add(sa, chunks, 1) : sa;
+        wc = (has2 != 0) ? ptr_add(wa, chunks << 1, 16) : wa; sc = (has2 != 0) ? ptr_add(sa, chunks << 1, 1) : sa;
+        wd = (has3 != 0) ? ptr_add(wa, chunks * 3, 16) : wa; sd = (has3 != 0) ? ptr_add(sa, chunks * 3, 1) : sa;
+    }
+}
+
+macro mimo_mx4_store_choice(IS_W13, v0, v1, v2, v3, has1, has2, has3, dp) {
+    if constexpr (IS_W13 == 1) { mimo_mx4_w1w3_store(v0, v1, v2, v3, has1, dp); }
+    else { mimo_mx4_w2_store4(v0, v1, v2, v3, has1, has2, has3, dp); }
+}
+
+macro mimo_mx4_run_multi(IS_W13, ap, wa, wb, wc, wd, sa, sb, sc, sd, chunks, sub, cnt, r0, n_dim, col0, has1, has2, has3, output) {
+    reg f32 a0[4]; unroll (r = 0..4) { a0[r] = 0.0f; }
+    reg f32 a1[4]; unroll (r = 0..4) { a1[r] = 0.0f; }
+    reg f32 a2[4]; unroll (r = 0..4) { a2[r] = 0.0f; }
+    reg f32 a3[4]; unroll (r = 0..4) { a3[r] = 0.0f; }
+    for (reg u32 c = sub; c < chunks; c += 32) {
+        reg u32 coff = c << 5;
+        mimo_mx4_accum_rows4(ldg128_stream(ptr_add(wa, c, 16)), ue8m0_to_f32(ldg8_persist(ptr_add(sa, c, 1))), ap[0], ap[1], ap[2], ap[3], coff, cnt, a0);
+        mimo_mx4_accum_rows4(ldg128_stream(ptr_add(wb, c, 16)), ue8m0_to_f32(ldg8_persist(ptr_add(sb, c, 1))), ap[0], ap[1], ap[2], ap[3], coff, cnt, a1);
+        mimo_mx4_accum_rows4(ldg128_stream(ptr_add(wc, c, 16)), ue8m0_to_f32(ldg8_persist(ptr_add(sc, c, 1))), ap[0], ap[1], ap[2], ap[3], coff, cnt, a2);
+        mimo_mx4_accum_rows4(ldg128_stream(ptr_add(wd, c, 16)), ue8m0_to_f32(ldg8_persist(ptr_add(sd, c, 1))), ap[0], ap[1], ap[2], ap[3], coff, cnt, a3);
+    }
+    unroll (r = 0..4) {
+        if (r < cnt) {
+            warp_sum_down(a0[r]); warp_sum_down(a1[r]); warp_sum_down(a2[r]); warp_sum_down(a3[r]);
+            if (sub == 0) { mimo_mx4_store_choice(IS_W13, a0[r], a1[r], a2[r], a3[r], has1, has2, has3, ptr_add(output, (r0 + r) * n_dim + col0, 2)); }
+        }
+    }
+}
+
+macro mimo_mx4_setup_act(IS_W13, activation, route_source_token, r0, cnt, rows, k_dim, ap) {
+    unroll (r = 0..4) {
+        reg u32 sr = r0 + ((r < cnt) ? r : 0);
+        if constexpr (IS_W13 == 1) { sr = 0; if (r < cnt && rows > 1) { sr = ldg32_persist(ptr_add(route_source_token, r0 + r, 4)); } }
+        ap[r] = ptr_add(activation, sr * k_dim, 2);
+    }
+}
+
+@pdl
+@concept(moe)
+template kernel[128, 128] mimo_moe_fast_skinny_tpl<IS_W13>(
+    global u8* w0_in, global u8* s0_in,
+    if (IS_W13 == 1) global u8* w3_in, if (IS_W13 == 1) global u8* s3_in,
+    global u32* activation,
+    if (IS_W13 == 1) global u32* route_source_token,
+    global u32* group_row_offset, global u32* output,
+    if (IS_W13 == 1) u32 rows,
+    u32 k_dim, u32 n_dim, u32 local_experts
+) {
+    shared u32 s_prefix[385];
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 grp = tid >> 5; reg u32 sub = tid & 31;
+    mimo_mx4_prefix_setup(group_row_offset, local_experts, s_prefix, tid);
+    reg u32 chunks = k_dim >> 5;
+    reg u32 n_blocks = (IS_W13 == 1) ? ((n_dim + 7) >> 3) : ((n_dim + 15) >> 4);
+    reg u32 total_tiles = lds32(s_prefix, local_experts) * n_blocks;
+    for (reg u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
+        reg u32 chunk_id = 0; reg u32 nb = 0; u32_divmod(tile, n_blocks, chunk_id, nb);
+        reg u32 col0 = ((nb << 2) + grp) << ((IS_W13 == 1) ? 1 : 2);
+        if (col0 < n_dim) {
+            reg u32 exp = 0; mimo_mx4_find_expert(s_prefix, local_experts, chunk_id, exp);
+            reg u32 efirst = ldg32_persist(ptr_add(group_row_offset, exp, 4));
+            reg u32 eend = ldg32_persist(ptr_add(group_row_offset, exp + 1, 4));
+            reg u32 r0 = efirst + ((chunk_id - lds32(s_prefix, exp)) << 2);
+            reg u32 cnt = (eend - r0 < 4) ? (eend - r0) : 4;
+            reg u64 ap[4];
+            if constexpr (IS_W13 == 1) { mimo_mx4_setup_act(1, activation, route_source_token, r0, cnt, rows, k_dim, ap); }
+            else { mimo_mx4_setup_act(0, activation, group_row_offset, r0, cnt, 0, k_dim, ap); }
+            reg u32 has1 = (col0 + 1 < n_dim) ? 1 : 0; reg u32 has2 = (col0 + 2 < n_dim) ? 1 : 0; reg u32 has3 = (col0 + 3 < n_dim) ? 1 : 0;
+            reg u32 rb = (exp * n_dim + col0) * chunks;
+            reg u64 wa = 0; reg u64 wb = 0; reg u64 wc = 0; reg u64 wd = 0;
+            reg u64 sa = 0; reg u64 sb = 0; reg u64 sc = 0; reg u64 sd = 0;
+            if constexpr (IS_W13 == 1) { mimo_mx4_setup_ptrs(1, w0_in, s0_in, w3_in, s3_in, rb, chunks, has1, has2, has3, wa, wb, wc, wd, sa, sb, sc, sd); }
+            else { mimo_mx4_setup_ptrs(0, w0_in, s0_in, w0_in, s0_in, rb, chunks, has1, has2, has3, wa, wb, wc, wd, sa, sb, sc, sd); }
+            if (cnt == 1) {
+                reg f32 la0 = 0.0f; reg f32 la1 = 0.0f; reg f32 la2 = 0.0f; reg f32 la3 = 0.0f;
+                mimo_mx4_dot4_b1(ap[0], wa, wb, wc, wd, sa, sb, sc, sd, chunks, sub, la0, la1, la2, la3);
+                if (sub == 0) { mimo_mx4_store_choice(IS_W13, la0, la1, la2, la3, has1, has2, has3, ptr_add(output, r0 * n_dim + col0, 2)); }
+            } else {
+                mimo_mx4_run_multi(IS_W13, ap, wa, wb, wc, wd, sa, sb, sc, sd, chunks, sub, cnt, r0, n_dim, col0, has1, has2, has3, output);
+            }
+        }
+    }
+    preexit();
+}
+
+instantiate mimo_moe_fast_skinny_tpl<1> as mimo_moe_fast_w1w3_silu_128;
+instantiate mimo_moe_fast_skinny_tpl<0> as mimo_moe_fast_w2_128;
+
+macro mimo_mx4_w2_b1_dot4(w2, s2, arow, rb, chunks, has1, has2, has3, sub, la0, la1, la2, la3) {
+    reg u64 wp_[4]; reg u64 sp_[4];
+    mimo_mx4_setup_ptrs(0, w2, s2, w2, s2, rb, chunks, has1, has2, has3, wp_[0], wp_[1], wp_[2], wp_[3], sp_[0], sp_[1], sp_[2], sp_[3]);
+    mimo_mx4_dot4_b1(arow, wp_[0], wp_[1], wp_[2], wp_[3], sp_[0], sp_[1], sp_[2], sp_[3], chunks, sub, la0, la1, la2, la3);
+}
+
+@pdl
+@concept(moe)
+kernel[128, 96] mimo_moe_small_w2_finalize_128(
+    global u8* w2, global u8* s2, global u32* expert_act, global u32* route_packed_row,
+    global u32* route_expert, global f32* route_weight, global u32* output,
+    u32 inter, u32 hidden, u32 local_experts, u32 top_k
+) {
+    shared u32 s_exp[16]; shared u32 s_pr[16]; shared f32 s_wt[16]; shared u32 s_cnt[1];
+    acqbulk();
+    reg u32 row = ctaid_y(); reg u32 tid = tid_x(); reg u32 grp = tid >> 5; reg u32 sub = tid & 31;
+    if (tid == 0) {
+        reg u32 cnt = 0; reg u32 rbase = row * top_k;
+        for (reg u32 k = 0; k < top_k; k += 1) {
+            reg u32 e = ldg32_persist(ptr_add(route_expert, rbase + k, 4));
+            if (e < local_experts) {
+                sts32(s_exp, cnt, e); sts32(s_pr, cnt, ldg32_persist(ptr_add(route_packed_row, rbase + k, 4)));
+                sts32(s_wt, cnt, u32_as_f32(ldg32_persist(ptr_add(route_weight, rbase + k, 4))));
+                cnt = cnt + 1;
+            }
+        }
+        sts32(s_cnt, 0, cnt);
+    }
+    barrier();
+    reg u32 col0 = ((ctaid_x() << 2) + grp) << 2;
+    if (col0 < hidden) {
+        reg u32 count = lds32(s_cnt, 0); reg u32 chunks = inter >> 5;
+        reg u32 has1 = (col0 + 1 < hidden) ? 1 : 0; reg u32 has2 = (col0 + 2 < hidden) ? 1 : 0; reg u32 has3 = (col0 + 3 < hidden) ? 1 : 0;
+        reg u64 dst = ptr_add(ptr_add(output, row, hidden << 1), col0, 2);
+        reg f32 t0 = 0.0f; reg f32 t1 = 0.0f; reg f32 t2 = 0.0f; reg f32 t3 = 0.0f;
+        for (reg u32 k = 0; k < count; k += 1) {
+            reg f32 la0 = 0.0f; reg f32 la1 = 0.0f; reg f32 la2 = 0.0f; reg f32 la3 = 0.0f;
+            mimo_mx4_w2_b1_dot4(w2, s2, ptr_add(expert_act, lds32(s_pr, k) * inter, 2), (lds32(s_exp, k) * hidden + col0) * chunks, chunks, has1, has2, has3, sub, la0, la1, la2, la3);
+            if (sub == 0) {
+                reg f32 wt = lds32(s_wt, k);
+                t0 = fma(bf16_lo(f32_to_bf16(la0)), wt, t0); t1 = fma(bf16_lo(f32_to_bf16(la1)), wt, t1);
+                t2 = fma(bf16_lo(f32_to_bf16(la2)), wt, t2); t3 = fma(bf16_lo(f32_to_bf16(la3)), wt, t3);
+            }
+        }
+        if (sub == 0) { mimo_mx4_w2_store4(t0, t1, t2, t3, has1, has2, has3, dst); }
+    }
+    preexit();
+}
+
+macro mimo_mx4_decode_word(word, sc_u8, out_lo, out_hi) {
+    reg f32 sc_ = ue8m0_to_f32(sc_u8);
+    reg f32x4 q0_ = cvt_e2m1x4_f32x4(word, 0); reg f32x4 q1_ = cvt_e2m1x4_f32x4(word, 16);
+    out_lo = pack_u32x2(pack_bf16x2(q0_.x * sc_, q0_.y * sc_), pack_bf16x2(q0_.z * sc_, q0_.w * sc_));
+    out_hi = pack_u32x2(pack_bf16x2(q1_.x * sc_, q1_.y * sc_), pack_bf16x2(q1_.z * sc_, q1_.w * sc_));
+}
+
+macro mimo_mx4_mma_issue_k(A_PT, A_BYTES, st_off, a_src, a_mask, b_src, b_mask, b_row0, b_col0, tid) {
+    unroll (q = 0..A_PT) {
+        reg u32 ch = tid + (q << 8); reg u32 r = ch >> 4; reg u32 col = ch & 15;
+        reg u32 sw = col ^ (((r & 1) << 2) | ((r >> 1) & 3));
+        ldgsts128_z(st_off + (r << 8) + (sw << 4), a_src[q], (a_mask >> q) & 1);
+        a_src[q] = ptr_add(a_src[q], 128, 2);
+    }
+    unroll (q = 0..2) {
+        reg u32 wr = b_row0 + (q << 6); reg u32 sw = b_col0 ^ ((wr >> 1) & 3);
+        ldgsts128_z(st_off + A_BYTES + (wr << 6) + (sw << 4), b_src[q], (b_mask >> q) & 1);
+        b_src[q] = ptr_add(b_src[q], 64, 1);
+    }
+    ldgdepbar();
+}
+
+macro mimo_mx4_mma_tile_prefix(TILE_M, STAGE_B, group_row_offset, groups, n_blocks, tid, out_total) {
+    reg u32 pbase = (STAGE_B >> 1);
+    if (tid == 0) {
+        reg u32 sum = 0; dyn_sts32(pbase, 0);
+        for (reg u32 g = 0; g < groups; g += 1) {
+            reg u32 cnt = ldg32_persist(ptr_add(group_row_offset, g + 1, 4)) - ldg32_persist(ptr_add(group_row_offset, g, 4));
+            reg u32 mt = 0; if (cnt != 0) { reg u32 mr = 0; u32_divmod(cnt + TILE_M - 1, TILE_M, mt, mr); }
+            sum = sum + mt * n_blocks;
+            dyn_sts32(pbase + g + 1, sum);
+        }
+    }
+    barrier();
+    out_total = dyn_lds32(pbase + groups);
+}
+
+macro mimo_mx4_mma_find_tile(TILE_M, TILE_N, STAGE_B, group_row_offset, groups, n_blocks, tile, out_g, out_first, out_end, out_nb) {
+    reg u32 pbase = (STAGE_B >> 1);
+    reg u32 lo = 0; reg u32 hi = groups;
+    while (lo + 1 < hi) {
+        reg u32 mid = (lo + hi) >> 1;
+        if (dyn_lds32(pbase + mid) <= tile) { lo = mid; } else { hi = mid; }
+    }
+    out_g = lo;
+    reg u32 local_t = tile - dyn_lds32(pbase + lo);
+    reg u32 mt = 0; reg u32 nt = 0; u32_divmod(local_t, n_blocks, mt, nt);
+    out_first = ldg32_persist(ptr_add(group_row_offset, lo, 4)) + mt * TILE_M;
+    out_end = ldg32_persist(ptr_add(group_row_offset, lo + 1, 4));
+    out_nb = nt * TILE_N;
+}
+
+macro mimo_mx4_mma_k_body(MF, NF, FUSED_GU, A_BYTES, WARP_M, WARP_N, sc_off, warp_m, warp_n, g, c, a_sw, sc1_all, sc3_all, acc0, acc1) {
+    unroll (sg = 0..4) {
+        reg u32x2 b0_lo[NF]; reg u32x2 b0_hi[NF]; reg u32x2 b1_lo[NF]; reg u32x2 b1_hi[NF];
+        unroll (j = 0..NF) {
+            reg u32 wr0 = warp_n * WARP_N + (j << 3) + g;
+            reg u32 sw0 = sg ^ ((wr0 >> 1) & 3);
+            reg u32 w0v = dyn_lds32(((sc_off + A_BYTES + (wr0 << 6) + (sw0 << 4)) >> 2) + c);
+            mimo_mx4_decode_word(w0v, (sc1_all[j] >> (sg << 3)) & 255, b0_lo[j], b0_hi[j]);
+            if constexpr (FUSED_GU == 1) {
+                reg u32 wr1 = 64 + wr0; reg u32 sw1 = sg ^ ((wr1 >> 1) & 3);
+                reg u32 w1v = dyn_lds32(((sc_off + A_BYTES + (wr1 << 6) + (sw1 << 4)) >> 2) + c);
+                mimo_mx4_decode_word(w1v, (sc3_all[j] >> (sg << 3)) & 255, b1_lo[j], b1_hi[j]);
+            } else { b1_lo[j] = b0_lo[j]; b1_hi[j] = b0_hi[j]; }
+        }
+        reg u32 a_col_w = (((sg << 2) + c) ^ a_sw) << 2;
+        unroll (i = 0..MF) {
+            reg u32 r_lo = warp_m * WARP_M + (i << 4) + g;
+            reg u32x4 lo4 = dyn_lds128((sc_off >> 2) + (r_lo << 6) + a_col_w);
+            reg u32x4 hi4 = dyn_lds128((sc_off >> 2) + ((r_lo + 8) << 6) + a_col_w);
+            reg u32x4 a0 = pack_u32x4(lo4[0], hi4[0], lo4[1], hi4[1]);
+            reg u32x4 a1 = pack_u32x4(lo4[2], hi4[2], lo4[3], hi4[3]);
+            unroll (j = 0..NF) {
+                acc0[i * NF + j] = hmma16816_bf16(a0, b0_lo[j], acc0[i * NF + j]);
+                acc0[i * NF + j] = hmma16816_bf16(a1, b0_hi[j], acc0[i * NF + j]);
+                if constexpr (FUSED_GU == 1) {
+                    acc1[i * NF + j] = hmma16816_bf16(a0, b1_lo[j], acc1[i * NF + j]);
+                    acc1[i * NF + j] = hmma16816_bf16(a1, b1_hi[j], acc1[i * NF + j]);
+                }
+            }
+        }
+    }
+}
+
+macro mimo_mx4_store_row_pair(FUSED_GU, pr, row_end, output, output_dim, col, g0, g1, u0, u1) {
+    if (pr < row_end) {
+        if constexpr (FUSED_GU == 1) {
+            reg f32 o0 = 0.0f; reg f32 o1 = 0.0f;
+            silu_bf16_mul_f32(bf16_lo(f32_to_bf16(g0)), bf16_lo(f32_to_bf16(u0)), o0);
+            silu_bf16_mul_f32(bf16_lo(f32_to_bf16(g1)), bf16_lo(f32_to_bf16(u1)), o1);
+            stg32(ptr_add(output, pr * output_dim + col, 2), pack_bf16x2(o0, o1));
+        } else {
+            stg32(ptr_add(output, pr * output_dim + col, 2), pack_bf16x2(g0, g1));
+        }
+    }
+}
+
+macro mimo_mx4_mma_epilogue(MF, NF, FUSED_GU, WARP_M, WARP_N, first, row_end, n_base, warp_m, warp_n, g, c, output, output_dim, acc0, acc1) {
+    unroll (i = 0..MF) {
+        unroll (j = 0..NF) {
+            reg u32 col = n_base + warp_n * WARP_N + (j << 3) + (c << 1);
+            if (col < output_dim) {
+                reg u32 p0 = first + warp_m * WARP_M + (i << 4) + g;
+                reg f32x4 v0 = acc0[i * NF + j];
+                if constexpr (FUSED_GU == 1) {
+                    reg f32x4 v1 = acc1[i * NF + j];
+                    mimo_mx4_store_row_pair(1, p0, row_end, output, output_dim, col, v0.x, v0.y, v1.x, v1.y);
+                    mimo_mx4_store_row_pair(1, p0 + 8, row_end, output, output_dim, col, v0.z, v0.w, v1.z, v1.w);
+                } else {
+                    mimo_mx4_store_row_pair(0, p0, row_end, output, output_dim, col, v0.x, v0.y, 0.0f, 0.0f);
+                    mimo_mx4_store_row_pair(0, p0 + 8, row_end, output, output_dim, col, v0.z, v0.w, 0.0f, 0.0f);
+                }
+            }
+        }
+    }
+}
+
+macro mimo_mx4_mma_setup_tile(A_PT, NF, ACT_PACKED, FUSED_GU, WARP_N, activation, route_source_token, w1, w3, s1, s3, grp, first, row_end, n_base, input_dim, output_dim, p_pitch, s_pitch, warp_n, g, b_row0, b_col0, tid, a_src, a_mask, b_src, b_mask, sc1_p, sc3_p, n_ok) {
+    a_mask = 0;
+    unroll (q = 0..A_PT) {
+        reg u32 ch = tid + (q << 8); reg u32 r = ch >> 4; reg u32 col = ch & 15;
+        reg u32 pr = first + r; reg u32 valid = (pr < row_end) ? 1 : 0;
+        reg u32 sr = 0;
+        if (valid != 0) { if constexpr (ACT_PACKED == 1) { sr = pr; } else { sr = ldg32_persist(ptr_add(route_source_token, pr, 4)); } }
+        a_src[q] = ptr_add(activation, sr * input_dim + (col << 3), 2);
+        a_mask = a_mask | (valid << q);
+    }
+    b_mask = 0;
+    unroll (q = 0..2) {
+        reg u32 wr = b_row0 + (q << 6); reg u32 neu = n_base + ((FUSED_GU == 1) ? (wr & 63) : wr);
+        reg u32 ok = (neu < output_dim) ? 1 : 0;
+        reg u64 wb = (FUSED_GU == 1 && wr >= 64) ? w3 : w1;
+        b_src[q] = (ok != 0) ? ptr_add(wb, (grp * output_dim + neu) * p_pitch + (b_col0 << 4), 1) : wb;
+        b_mask = b_mask | (ok << q);
+    }
+    n_ok = 0;
+    unroll (j = 0..NF) {
+        reg u32 neu = n_base + warp_n * WARP_N + (j << 3) + g;
+        reg u32 ok = (neu < output_dim) ? 1 : 0;
+        n_ok = n_ok | (ok << j);
+        reg u32 soff = (grp * output_dim + ((ok != 0) ? neu : 0)) * s_pitch;
+        sc1_p[j] = ptr_add(s1, soff, 1);
+        if constexpr (FUSED_GU == 1) { sc3_p[j] = ptr_add(s3, soff, 1); } else { sc3_p[j] = sc1_p[j]; }
+    }
+}
+
+macro mimo_mx4_mma_load_scales(NF, FUSED_GU, n_ok, sc1_p, sc3_p, kt, sc1_all, sc3_all) {
+    unroll (j = 0..NF) {
+        reg u32 ok = (n_ok >> j) & 1;
+        sc1_all[j] = 0; sc3_all[j] = 0;
+        if (ok != 0) {
+            sc1_all[j] = ldg32_persist(ptr_add(sc1_p[j], kt, 4));
+            if constexpr (FUSED_GU == 1) { sc3_all[j] = ldg32_persist(ptr_add(sc3_p[j], kt, 4)); }
+        }
+    }
+}
+
+@pdl
+@concept(moe)
+template kernel[MMOE_BLK256, REGS] mimo_mxfp4_experts_mma_tpl<TILE_M, TILE_N, WARPS_N, WARP_M, WARP_N, MF, NF, A_PT, ACT_PACKED, FUSED_GU, REGS>(
+    global u8* w1, global u8* s1, global u8* w3, global u8* s3, global u32* activation, global u32* output,
+    global u32* group_row_offset, global u32* route_source_token, u32 groups, u32 input_dim, u32 output_dim
+) {
+    acqbulk();
+    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 g = lane >> 2; reg u32 c = lane & 3;
+    reg u32 warp_m = 0; reg u32 warp_n = 0; u32_divmod(wid, WARPS_N, warp_m, warp_n);
+    reg u32 k_tiles = input_dim >> 7;
+    reg u32 n_blocks = 0; reg u32 n_rem = 0; u32_divmod(output_dim + TILE_N - 1, TILE_N, n_blocks, n_rem);
+    reg u32 p_pitch = input_dim >> 1; reg u32 s_pitch = input_dim >> 5;
+    reg u32 b_row0 = tid >> 2; reg u32 b_col0 = tid & 3;
+    reg u32 total_tiles = 0;
+    mimo_mx4_mma_tile_prefix(TILE_M, TILE_M * 256 + 8192, group_row_offset, groups, n_blocks, tid, total_tiles);
+    reg u32 a_sw = ((g & 1) << 2) | ((g >> 1) & 3);
+    for (reg u32 tile = ctaid_x(); tile < total_tiles; tile += grid_x()) {
+        reg u32 grp = 0; reg u32 first = 0; reg u32 row_end = 0; reg u32 n_base = 0;
+        mimo_mx4_mma_find_tile(TILE_M, TILE_N, TILE_M * 256 + 8192, group_row_offset, groups, n_blocks, tile, grp, first, row_end, n_base);
+        reg u64 a_src[A_PT]; reg u32 a_mask = 0; reg u64 b_src[2]; reg u32 b_mask = 0;
+        reg u64 sc1_p[NF]; reg u64 sc3_p[NF]; reg u32 n_ok = 0;
+        mimo_mx4_mma_setup_tile(A_PT, NF, ACT_PACKED, FUSED_GU, WARP_N, activation, route_source_token, w1, w3, s1, s3, grp, first, row_end, n_base, input_dim, output_dim, p_pitch, s_pitch, warp_n, g, b_row0, b_col0, tid, a_src, a_mask, b_src, b_mask, sc1_p, sc3_p, n_ok);
+        reg f32x4 acc0[MF * NF]; reg f32x4 acc1[(FUSED_GU == 1) ? (MF * NF) : 1];
+        unroll (ij = 0..(MF * NF)) { acc0[ij] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+        if constexpr (FUSED_GU == 1) { unroll (ij = 0..(MF * NF)) { acc1[ij] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } }
+        if (k_tiles > 0) { mimo_mx4_mma_issue_k(A_PT, TILE_M * 256, 0, a_src, a_mask, b_src, b_mask, b_row0, b_col0, tid); }
+        reg u32 sp_off = TILE_M * 256 + 8192; reg u32 sc_off = 0;
+        for (reg u32 kt = 0; kt < k_tiles; kt += 1) {
+            depbar_le(0); barrier();
+            if (kt + 1 < k_tiles) { mimo_mx4_mma_issue_k(A_PT, TILE_M * 256, sp_off, a_src, a_mask, b_src, b_mask, b_row0, b_col0, tid); sp_off = (sp_off == 0) ? (TILE_M * 256 + 8192) : 0; }
+            reg u32 sc1_all[NF]; reg u32 sc3_all[NF];
+            mimo_mx4_mma_load_scales(NF, FUSED_GU, n_ok, sc1_p, sc3_p, kt, sc1_all, sc3_all);
+            mimo_mx4_mma_k_body(MF, NF, FUSED_GU, TILE_M * 256, WARP_M, WARP_N, sc_off, warp_m, warp_n, g, c, a_sw, sc1_all, sc3_all, acc0, acc1);
+            sc_off = (sc_off == 0) ? (TILE_M * 256 + 8192) : 0;
+        }
+        depbar_le(0);
+        mimo_mx4_mma_epilogue(MF, NF, FUSED_GU, WARP_M, WARP_N, first, row_end, n_base, warp_m, warp_n, g, c, output, output_dim, acc0, acc1);
+        if (tile + grid_x() < total_tiles) { barrier(); }
+    }
+    preexit();
+}
+
+instantiate mimo_mxfp4_experts_mma_tpl<16, 64, 8, 16, 8, 1, 1, 1, 0, 1, 128> as mimo_mxfp4_experts_m1_w13_256;
+instantiate mimo_mxfp4_experts_mma_tpl<16, 128, 8, 16, 16, 1, 2, 1, 1, 0, 128> as mimo_mxfp4_experts_m1_w2_256;
+instantiate mimo_mxfp4_experts_mma_tpl<64, 64, 4, 32, 16, 2, 2, 4, 0, 1, 160> as mimo_mxfp4_experts_m4_w13_256;
+instantiate mimo_mxfp4_experts_mma_tpl<64, 128, 4, 32, 32, 2, 4, 4, 1, 0, 160> as mimo_mxfp4_experts_m4_w2_256;

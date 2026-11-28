@@ -2528,3 +2528,134 @@ template kernel[BLOCK, 56] ling_gqa_prep_store_tpl<IS_LOCAL>(
 
 instantiate ling_gqa_prep_store_tpl<0> as ling_gqa_prep_store_256;
 instantiate ling_gqa_prep_store_tpl<1> as ling_gqa_prep_store_local_256;
+
+@pdl
+@concept(stage_mem)
+kernel[BLOCK, 32] motif_window_list_256(
+    global u32* positions, global u32* list, u32 rows
+) {
+    acqbulk();
+    reg u32 row = ctaid_x(); reg u32 tid = tid_x();
+    if (row < rows && tid < 129) {
+        reg u32 pos = ldg32_persist(ptr_add(positions, row, 4));
+        reg u32 first = (pos + 1 >= 129) ? (pos - 128) : 0;
+        reg u32 v = first + tid;
+        stg32(ptr_add(list, row * 129 + tid, 4), (v <= pos) ? v : pos);
+    }
+    preexit();
+}
+
+macro prior_kv_sharded_pos(b0, rank, degree, grain, idx, out_pos) {
+    reg u32 bq_ = 0; reg u32 br_ = 0; u32_divmod(b0, degree, bq_, br_);
+    reg u32 dq_ = 0; reg u32 dr_ = 0; u32_divmod(rank + degree - br_, degree, dq_, dr_);
+    reg u32 ig_ = 0; reg u32 ir_ = 0; u32_divmod(idx, grain, ig_, ir_);
+    out_pos = (b0 + dr_ + ig_ * degree) * grain + ir_;
+}
+
+macro prior_kv_copy_gqa_head(slot, kh, k_v, dst_head, lane) {
+    if (lane < 24) { stg128(ptr_add(dst_head, lane, 16), ldg128_persist(ptr_add(slot, kh * 24 + lane, 16))); }
+    if (lane < 16) { stg128(ptr_add(dst_head, 24 + lane, 16), ldg128_persist(ptr_add(slot, k_v + kh * 16 + lane, 16))); }
+}
+
+@pdl
+@concept(stage_mem)
+template kernel[BLK, 40] prior_kv_direct_tpl<IS_GQA, BLK>(
+    blob[56, 8] kv_view, global u32* sequence_of_row, u32 win_begin, u32 prior_keys,
+    if (IS_GQA == 1) u32 k_v, if (IS_GQA == 1) u32 slot_bytes, if (IS_GQA == 1) u32 kv_first, if (IS_GQA == 1) u32 local_kvh,
+    global u32* kv_prior
+) {
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 k_idx = (IS_GQA == 1) ? ((ctaid_x() << 3) + warp_id()) : ctaid_x();
+    reg u32 lh = ctaid_y();
+    reg u32 in_b = (k_idx < prior_keys) ? 1 : 0;
+    if constexpr (IS_GQA == 1) { if (lh >= local_kvh) { in_b = 0; } } else { if (tid >= 72) { in_b = 0; } }
+    if (in_b != 0) {
+        reg u64 slot = 0; reg u32 ok = 0;
+        reg u32 sb = 1152; if constexpr (IS_GQA == 1) { sb = slot_bytes; }
+        kv_shard_slot_addr(kv_view, ldg32_persist(sequence_of_row), win_begin + k_idx, sb, slot, ok);
+        if (ok != 0) {
+            if constexpr (IS_GQA == 1) {
+                prior_kv_copy_gqa_head(slot, kv_first + lh, k_v, ptr_add(kv_prior, (lh * prior_keys + k_idx) * 40, 16), lane_id());
+            } else {
+                stg128(ptr_add(kv_prior, k_idx * 72 + tid, 16), ldg128_persist(ptr_add(slot, tid, 16)));
+            }
+        }
+    }
+    preexit();
+}
+
+instantiate prior_kv_direct_tpl<0, 128> as motif_prior_kv_direct_128;
+instantiate prior_kv_direct_tpl<1, 256> as mimo_prior_kv_direct_256;
+
+@pdl
+@concept(stage_mem)
+template kernel[BLK, 56] prior_kv_pack_tpl<IS_GQA, BLK>(
+    blob[56, 8] kv_view, global u32* sequence_of_row, u32 win_begin, u32 old_ctx, u32 b0, u32 max_peer_keys,
+    if (IS_GQA == 1) u32 k_v, if (IS_GQA == 1) u32 slot_bytes, if (IS_GQA == 1) u32 rank_heads,
+    if (IS_GQA == 1) u32 group, if (IS_GQA == 1) u32 local_kvh, if (IS_GQA == 1) u64 a2a_stride_bytes,
+    global u8* send_buf
+) {
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 idx = (IS_GQA == 1) ? ((ctaid_x() << 3) + warp_id()) : ctaid_x();
+    reg u32 peer = ctaid_y();
+    reg u32 degree = param_u32(kv_view, 40); reg u32 my_rank = param_u32(kv_view, 44); reg u32 grain = param_u32(kv_view, 48);
+    reg u32 pos = 0; prior_kv_sharded_pos(b0, my_rank, degree, grain, idx, pos);
+    reg u32 in_b = (idx < max_peer_keys && pos >= win_begin && pos < old_ctx) ? 1 : 0;
+    if constexpr (IS_GQA == 1) { if (peer >= degree) { in_b = 0; } } else { if (tid >= 72) { in_b = 0; } }
+    if (in_b != 0) {
+        reg u64 slot = 0; reg u32 ok = 0;
+        reg u32 sb = 1152; if constexpr (IS_GQA == 1) { sb = slot_bytes; }
+        kv_shard_slot_addr(kv_view, ldg32_persist(sequence_of_row), pos, sb, slot, ok);
+        if (ok != 0) {
+            if constexpr (IS_GQA == 1) {
+                reg u32 pkf = 0; reg u32 pkr = 0; u32_divmod(peer * rank_heads, group, pkf, pkr);
+                reg u64 pdst = ptr_add(send_buf, peer, a2a_stride_bytes[0]);
+                for (reg u32 lh = 0; lh < local_kvh; lh += 1) {
+                    prior_kv_copy_gqa_head(slot, pkf + lh, k_v, ptr_add(pdst, (lh * max_peer_keys + idx) * 40, 16), lane_id());
+                }
+            } else {
+                stg128(ptr_add(send_buf, idx * 72 + tid, 16), ldg128_persist(ptr_add(slot, tid, 16)));
+            }
+        }
+    }
+    preexit();
+}
+
+instantiate prior_kv_pack_tpl<0, 128> as motif_prior_kv_pack_128;
+instantiate prior_kv_pack_tpl<1, 256> as mimo_prior_kv_pack_256;
+
+@pdl
+@concept(stage_mem)
+template kernel[BLK, 40] prior_kv_unpack_tpl<IS_GQA, BLK>(
+    u32 degree, u32 grain, global u8* recv_bytes, u64 stride_bytes, u32 win_begin, u32 old_ctx, u32 b0, u32 max_peer_keys,
+    if (IS_GQA == 1) u32 prior_keys, if (IS_GQA == 1) u32 local_kvh, global u32* kv_prior
+) {
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 idx = (IS_GQA == 1) ? ((ctaid_x() << 3) + warp_id()) : ctaid_x();
+    reg u32 src_rank = ctaid_y();
+    reg u32 pos = 0; prior_kv_sharded_pos(b0, src_rank, degree, grain, idx, pos);
+    reg u32 in_b = (idx < max_peer_keys && src_rank < degree && pos >= win_begin && pos < old_ctx) ? 1 : 0;
+    if constexpr (IS_GQA == 0) { if (tid >= 72) { in_b = 0; } }
+    if (in_b != 0) {
+        reg u32 k_idx = pos - win_begin;
+        reg u64 sbase = ptr_add(recv_bytes, src_rank, stride_bytes[0]);
+        if constexpr (IS_GQA == 1) {
+            reg u32 lane = lane_id();
+            for (reg u32 lh = 0; lh < local_kvh; lh += 1) {
+                reg u64 s4 = ptr_add(sbase, (lh * max_peer_keys + idx) * 40, 16);
+                reg u64 d4 = ptr_add(kv_prior, (lh * prior_keys + k_idx) * 40, 16);
+                stg128(ptr_add(d4, lane, 16), ldg128_persist(ptr_add(s4, lane, 16)));
+                if (lane < 8) { stg128(ptr_add(d4, 32 + lane, 16), ldg128_persist(ptr_add(s4, 32 + lane, 16))); }
+            }
+        } else {
+            stg128(ptr_add(kv_prior, k_idx * 72 + tid, 16), ldg128_persist(ptr_add(sbase, idx * 72 + tid, 16)));
+        }
+    }
+    preexit();
+}
+
+instantiate prior_kv_unpack_tpl<0, 128> as motif_prior_kv_unpack_128;
+instantiate prior_kv_unpack_tpl<1, 256> as mimo_prior_kv_unpack_256;

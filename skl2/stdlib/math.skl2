@@ -885,13 +885,41 @@ macro rope_angle_f32(pos_f, index, use_table, rope_table, log2_theta, out_angle)
 macro rope_rotate_pair_f32(lo, hi, angle, rounded_terms, out_lo, out_hi) {
     reg f32 sn_ = 0.0f; reg f32 cs_ = 0.0f;
     sincos_pos_f32(angle, sn_, cs_);
-    if (rounded_terms != 0) {
+    if (rounded_terms == 1) {
         reg f32 cr_ = bf16_lo(f32_to_bf16(cs_));
         reg f32 sr_ = bf16_lo(f32_to_bf16(sn_));
         out_lo = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(lo * cr_)) + bf16_lo(f32_to_bf16((0.0f - hi) * sr_))));
         out_hi = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(hi * cr_)) + bf16_lo(f32_to_bf16(lo * sr_))));
+    } else if (rounded_terms == 2) {
+        reg f32 cr_ = bf16_lo(f32_to_bf16(cs_));
+        reg f32 sr_ = bf16_lo(f32_to_bf16(sn_));
+        out_lo = fma(lo, cr_, 0.0f - hi * sr_);
+        out_hi = fma(lo, sr_, hi * cr_);
     } else {
         out_lo = fma(lo, cs_, 0.0f - hi * sn_);
         out_hi = fma(lo, sn_, hi * cs_);
     }
+}
+
+@export
+macro silu_bf16_mul_f32(g_val, u_val, out_v) {
+    reg f32 sv_ = 0.0f;
+    silu_exact_f32(g_val, sv_);
+    out_v = bf16_lo(f32_to_bf16(sv_)) * u_val;
+}
+
+@export
+macro mxfp4_dot16_half(w0, w1, alo, ahi, out_d) {
+    reg f32x4 d0_ = cvt_e2m1x4_f32x4(w0, 0); reg f32x4 d1_ = cvt_e2m1x4_f32x4(w0, 16);
+    reg f32x4 d2_ = cvt_e2m1x4_f32x4(w1, 0); reg f32x4 d3_ = cvt_e2m1x4_f32x4(w1, 16);
+    out_d = 0.0f;
+    fp8_e4m3_dot16_dec_acc(out_d, 1.0f, d0_, d1_, d2_, d3_, alo, ahi);
+}
+
+@export
+macro mxfp4_dot32_acc(acc, sc, wv, a0, a1, a2, a3) {
+    reg f32 dl_ = 0.0f; reg f32 dh_ = 0.0f;
+    mxfp4_dot16_half(wv[0], wv[1], a0, a1, dl_);
+    mxfp4_dot16_half(wv[2], wv[3], a2, a3, dh_);
+    acc = fma(sc, dl_ + dh_, acc);
 }

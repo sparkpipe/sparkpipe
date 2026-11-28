@@ -1,2 +1,2 @@
-+929
-motif-3 local-head MLA FlashAttention prefill wire-cut and fused HC/KV/routing decode kernels (+718), plus gemma4 P3/P1 Blackwell MMA tile dispatch, zero-smem sliding GQA decode, and compile-time-specialized fast MoE kernels (+288).
++323
+gemma4 P3/P1 Blackwell MMA tile dispatch, zero-smem sliding GQA decode, and compile-time-specialized fast MoE kernels (+288); reduced by -606 after retiring all 12 motif CUDA kernels (and all 20 mimo26 CUDA kernels) to unified skl2 stdlib.
