@@ -70,10 +70,7 @@ int main(int argc, char **argv)
 	float beta = (float)atof(argv[1]), linear_beta = (float)atof(argv[2]);
 	if ( fread(&count,4,1,stdin) != 1 || count == 0 || count > 64 || fread(rows_bf16,2,count * 2,stdin) != count * 2 )
 		return(1);
-	blockDim.x = 32;
-	for (blockIdx.x = 0; blockIdx.x < count; blockIdx.x++)
-		for (threadIdx.x = 0; threadIdx.x < 32; threadIdx.x++)
-			LmSituMulKernel<32>(rows_bf16,output_bf16,1u,1u,beta,linear_beta,1u);
+	LmSituMul(count, 0, rows_bf16, output_bf16, 1u, 1u, beta, linear_beta, 1u);
 	return(fwrite(output_bf16,2,count,stdout) == count ? 0 : 2);
 }
 """
@@ -83,7 +80,7 @@ def build_probe(directory):
     source = directory / "situ_probe.cu"
     binary = directory / "situ_probe"
     source.write_text(PROBE)
-    subprocess.run([host_cuda_cxx(), "-std=c++17", "-O2", "-I" + str(ROOT), "-I" + str(ROOT / "tests/host_cuda"), "-x", "c++",
+    subprocess.run([host_cuda_cxx(), "-std=c++17", "-O2", "-I" + str(ROOT / "tests/host_cuda/shim"), "-I" + str(ROOT), "-I" + str(ROOT / "tests/host_cuda"), "-x", "c++",
                     str(source), "-o", str(binary)], check=True)
     return binary
 

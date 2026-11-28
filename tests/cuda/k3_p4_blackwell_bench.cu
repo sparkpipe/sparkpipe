@@ -604,7 +604,7 @@ static void BenchSuite3FusedPrefillGemm(cudaStream_t stream)
 	{
 		auto old_fn = [&]() {
 			CHECK_OK(LmStreamGemmDense<LmBf16Format>(d_w_sh, LmScaleTensorNone(), d_act, d_gu, (float *)0, r, K3_HIDDEN, SH_CH * 2u, 0u, 0u, g_sms, (SparkGpuStream)stream));
-			LmSituMulKernel<K3_LAYER_THREADS><<<r, K3_LAYER_THREADS, 0u, stream>>>(d_gu, d_sh_ref, SH_CH, (uint64_t)SH_CH, K3_SITU_BETA, K3_SITU_LINEAR_BETA, 1u);
+			(void)LmSituMul(r, (SparkGpuStream)stream, d_gu, d_sh_ref, SH_CH, (uint64_t)SH_CH, K3_SITU_BETA, K3_SITU_LINEAR_BETA, 1u);
 		};
 		auto new_fn = [&]() {
 			CHECK_OK(K3SharedW1SituPrefillMmaLaunch(d_w_sh, d_act, d_sh_new, r, SH_CH, (SparkGpuStream)stream));

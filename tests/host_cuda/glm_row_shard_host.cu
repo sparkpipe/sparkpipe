@@ -103,8 +103,7 @@ static uint64_t Run(uint32_t rows, uint32_t reverse)
 	}
 	Fill(weights, (2u * T_LAYERS + 1u) * T_HIDDEN, 1.0f, 0.5f);
 	Fill(hidden, (uint64_t)rows * T_HIDDEN, 0.0f, 2.0f);
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<T_THREADS,uint16_t>), rows, T_THREADS, (T_HIDDEN + 8u) * sizeof(float), 0,
-		hidden, residual, weights, residual, normed, T_HIDDEN, T_HIDDEN, T_EPSILON);
+	LmFusedResidualRmsNorm<uint16_t, false>(rows, 0, hidden, residual, weights, residual, normed, T_HIDDEN, T_HIDDEN, T_EPSILON);
 	for ( uint32_t rank = 0u; rank < T_DEGREE; rank++ )
 	{
 		rank_residual[rank] = (uint16_t *)malloc(rows * row_bytes);
@@ -120,7 +119,7 @@ static uint64_t Run(uint32_t rows, uint32_t reverse)
 			for ( uint64_t index = (uint64_t)rows * T_HIDDEN; index < stride; index++ )
 				partials[peer * stride + index] = 0x7fc1u;
 		Reduce(partials, stride, 0u, rows, 0u, reduced);
-		LM_LAUNCH((LmFusedResidualRmsNormKernel<T_THREADS,uint16_t>), rows, T_THREADS, (T_HIDDEN + 8u) * sizeof(float), 0,
+		LmFusedResidualRmsNorm<uint16_t, false>(rows, 0,
 			reduced, residual, weight, keep != 0u ? residual : (uint16_t *)0, normed, T_HIDDEN, T_HIDDEN, T_EPSILON);
 		for ( uint32_t rank = 0u; rank < T_DEGREE; rank++ )
 		{

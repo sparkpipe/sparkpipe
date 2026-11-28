@@ -64,9 +64,9 @@ int main(void)
         prefix = '#include <cuda_runtime.h>\n#include "inference/kernels/norm.cuh"\n'
         source_text = prefix + body.replace('STORAGE', '__device__ __managed__').replace(
             'LAUNCH',
-            'LmClampedUpGateKernel<32><<<3,32>>>(input,output+1,49,10.0f); assert(cudaDeviceSynchronize() == cudaSuccess);',
+            'assert(LmClampedUpGate(3u, 0, input, output + 1, 49u, 10.0f) == SPARK_GPU_SUCCESS); assert(cudaDeviceSynchronize() == cudaSuccess);',
         )
-        compiler = ['/usr/local/cuda/bin/nvcc', '-std=c++17', '-arch=sm_121a', '-I' + str(ROOT)]
+        compiler = ['/usr/local/cuda/bin/nvcc', '-std=c++17', '-arch=sm_121a', '-I' + str(ROOT), '-I' + str(ROOT / 'include'), '-lcuda']
     else:
         prefix = (
             '#include "tests/host_cuda/lm_host_cuda.cuh"\n'
@@ -80,9 +80,9 @@ int main(void)
         )
         source_text = prefix + body.replace('STORAGE', 'static').replace(
             'LAUNCH',
-            'for (blockIdx.x=0; blockIdx.x<3; blockIdx.x++) for (threadIdx.x=0; threadIdx.x<32; threadIdx.x++) LmClampedUpGateKernel<32>(input,output+1,49,10.0f);',
+            'LmClampedUpGate(3u, 0, input, output + 1, 49u, 10.0f);',
         )
-        compiler = [host_cuda_cxx(), '-std=c++17', '-I' + str(ROOT), '-I' + str(ROOT / 'tests/host_cuda')]
+        compiler = [host_cuda_cxx(), '-std=c++17', '-I' + str(ROOT / 'tests/host_cuda/shim'), '-I' + str(ROOT), '-I' + str(ROOT / 'tests/host_cuda')]
     with tempfile.TemporaryDirectory() as directory:
         source = pathlib.Path(directory) / ('probe.cu' if args.cuda else 'probe.cpp')
         binary = pathlib.Path(directory) / 'probe'

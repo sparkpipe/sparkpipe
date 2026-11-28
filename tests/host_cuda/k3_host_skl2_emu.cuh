@@ -8,6 +8,7 @@
 
 #define K3_EXPANDED_PREFILL_HEADS 2u
 #define K3_EXPANDED_PREFILL_TILE 16u
+#define K3_ATTNRES_PERSISTENT_BLOCKS 256u
 
 enum K3HostSkl2Ids
 {
@@ -18,7 +19,10 @@ enum K3HostSkl2Ids
 	K3SKL2_k3_fold_l2_norm_128 = 5u,
 	K3SKL2_k3_rms_norm_kv_shard_store_64 = 6u,
 	K3SKL2_k3_layer_norm_kv_shard_store_32 = 7u,
-	K3SKL2_k3_l2_load_256 = 8u
+	K3SKL2_k3_l2_load_256 = 8u,
+	K3SKL2_k3_attnres_score_add_256 = 9u,
+	K3SKL2_k3_attnres_mix_norm_256 = 10u,
+	K3SKL2_k3_partial_add_attnres_norm_256 = 11u
 };
 
 static inline SparkGpuError K3LatentValueExpandLaunch(
@@ -286,4 +290,80 @@ static inline SparkGpuError K3Skl2Launch(uint32_t id, dim3 grid, dim3 block, siz
 			slot[i] = LmFloatToBf16(((LmBf16ToFloat(src[i]) - mean) * inv * LmBf16ToFloat(weight[i])) + LmBf16ToFloat(bias[i]));
 	}
 	return SPARK_GPU_SUCCESS;
+}
+
+static inline SparkGpuError K3Skl2Launch(uint32_t id, dim3 grid, dim3 block, size_t shared, SparkGpuStream stream,
+	const uint16_t *bank_bf16, uint16_t *partial_bf16, const uint16_t *addend_bf16, const uint16_t *score_w,
+	float *score_f32, uint32_t sources, uint32_t rows, uint32_t hidden, uint32_t max_sources, float eps)
+{
+	(void)id; (void)block; (void)shared; (void)stream;
+	for (uint32_t r = 0u; r < grid.x; ++r)
+	{
+		if ( addend_bf16 != 0 )
+			for (uint32_t i = 0u; i < hidden; ++i)
+				partial_bf16[(uint64_t)r * hidden + i] = LmFloatToBf16(
+					LmBf16ToFloat(partial_bf16[(uint64_t)r * hidden + i]) + LmBf16ToFloat(addend_bf16[(uint64_t)r * hidden + i]));
+		for (uint32_t s = 0u; s < sources; ++s)
+		{
+			const uint16_t *src = (s + 1u == sources) ? (partial_bf16 + (uint64_t)r * hidden) : (bank_bf16 + ((uint64_t)s * rows + r) * hidden);
+			float sq = 0.0f;
+			for (uint32_t i = 0u; i < hidden; ++i) { const float v = LmBf16ToFloat(src[i]); sq += v * v; }
+			const float inv = SparkMathRmsScale(sq, (float)hidden, eps);
+			float dot = 0.0f;
+			for (uint32_t i = 0u; i < hidden; ++i)
+				dot += LmBf16ToFloat(LmFloatToBf16(LmBf16ToFloat(src[i]) * inv)) * LmBf16ToFloat(score_w[i]);
+			score_f32[(uint64_t)r * max_sources + s] = dot;
+		}
+	}
+	return SPARK_GPU_SUCCESS;
+}
+
+static inline SparkGpuError K3Skl2Launch(uint32_t id, dim3 grid, dim3 block, size_t shared, SparkGpuStream stream,
+	const uint16_t *bank_bf16, const uint16_t *partial_bf16, const float *score_f32, const uint16_t *norm_w,
+	uint16_t *hidden_bf16, uint16_t *normed_bf16, uint32_t sources, uint32_t rows, uint32_t hidden, uint32_t max_sources, float eps)
+{
+	(void)id; (void)block; (void)shared; (void)stream;
+	for (uint32_t r = 0u; r < grid.x; ++r)
+	{
+		float w[16], mx = -INFINITY, sum = 0.0f;
+		for (uint32_t s = 0u; s < sources; ++s) mx = fmaxf(mx, score_f32[(uint64_t)r * max_sources + s]);
+		for (uint32_t s = 0u; s < sources; ++s) { w[s] = expf(score_f32[(uint64_t)r * max_sources + s] - mx); sum += w[s]; }
+		for (uint32_t s = 0u; s < sources; ++s) w[s] /= sum;
+		float sq = 0.0f;
+		for (uint32_t i = 0u; i < hidden; ++i)
+		{
+			float acc = 0.0f;
+			for (uint32_t s = 0u; s < sources; ++s)
+			{
+				const uint16_t *src = (s + 1u == sources) ? (partial_bf16 + (uint64_t)r * hidden) : (bank_bf16 + ((uint64_t)s * rows + r) * hidden);
+				acc += w[s] * LmBf16ToFloat(src[i]);
+			}
+			const uint16_t v = LmFloatToBf16(acc);
+			if ( hidden_bf16 != 0 ) hidden_bf16[(uint64_t)r * hidden + i] = v;
+			const float vf = LmBf16ToFloat(v);
+			sq += vf * vf;
+		}
+		if ( norm_w != 0 && normed_bf16 != 0 )
+		{
+			const float sc = SparkMathRmsScale(sq, (float)hidden, eps);
+			for (uint32_t i = 0u; i < hidden; ++i)
+			{
+				const float v = LmBf16ToFloat(hidden_bf16[(uint64_t)r * hidden + i]);
+				normed_bf16[(uint64_t)r * hidden + i] = LmFloatToBf16(LmBf16ToFloat(LmFloatToBf16(v * sc)) * LmBf16ToFloat(norm_w[i]));
+			}
+		}
+	}
+	return SPARK_GPU_SUCCESS;
+}
+
+static inline SparkGpuError K3Skl2Launch(uint32_t id, dim3 grid, dim3 block, size_t shared, SparkGpuStream stream,
+	const uint16_t *bank_bf16, uint16_t *partial_bf16, const uint16_t *addend_bf16, const uint16_t *score_w, const uint16_t *norm_w,
+	uint16_t *hidden_bf16, uint16_t *normed_bf16, uint32_t sources, uint32_t rows, uint32_t hidden, float eps)
+{
+	(void)grid;
+	std::vector<float> scores((uint64_t)rows * 16u);
+	K3Skl2Launch(K3SKL2_k3_attnres_score_add_256, dim3(rows, sources), block, shared, stream,
+		bank_bf16, partial_bf16, addend_bf16, score_w, scores.data(), sources, rows, hidden, 16u, eps);
+	return K3Skl2Launch(K3SKL2_k3_attnres_mix_norm_256, dim3(rows), block, shared, stream,
+		bank_bf16, partial_bf16, scores.data(), norm_w, hidden_bf16, normed_bf16, sources, rows, hidden, 16u, eps);
 }

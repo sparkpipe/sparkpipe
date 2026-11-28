@@ -1,5 +1,5 @@
 #include "tests/host_cuda/lm_host_cuda.cuh"
-#include "inference/kernels/tp_reduce.cuh"
+#include "tests/host_cuda/tp_reduce_ref.cuh"
 #include <stdio.h>
 
 LmHostDim3 blockIdx,threadIdx,blockDim,gridDim;

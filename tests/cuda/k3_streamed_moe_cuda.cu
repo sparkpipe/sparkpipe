@@ -5,7 +5,7 @@
 #include <string.h>
 #include <vector>
 
-#include "inference/kernels/tp_reduce.cuh"
+#include "tests/host_cuda/tp_reduce_ref.cuh"
 #include "model-families/k3/source/streamed.cuh"
 
 #define MOE_SHARDS 16u
@@ -262,8 +262,8 @@ int main(void)
 		for (uint32_t rank = 0u; rank < MOE_SHARDS; rank++)
 		{
 			fused[rank] = MoeAlloc<uint16_t>((uint64_t)MOE_ROWS * K3_HIDDEN);
-			LM_LAUNCH((LmAddRowsKernel<K3_LAYER_THREADS>),dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS,MOE_ROWS),K3_LAYER_THREADS,0,0,
-				moe_ranks[rank].buffers.hidden_bf16,moe_ranks[rank].buffers.shared_out_bf16,fused[rank],MOE_ROWS,K3_HIDDEN);
+			(void)LmAddRows(dim3((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, MOE_ROWS), 0,
+				moe_ranks[rank].buffers.hidden_bf16, moe_ranks[rank].buffers.shared_out_bf16, fused[rank], MOE_ROWS, K3_HIDDEN);
 			inputs.rank[rank] = fused[rank];
 		}
 		LmTpBf16SumKernel<MOE_SHARDS><<<MOE_ROWS,256u>>>(sum,inputs,MOE_ROWS,K3_HIDDEN);

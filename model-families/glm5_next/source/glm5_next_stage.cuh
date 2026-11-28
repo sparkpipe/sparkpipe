@@ -489,9 +489,8 @@ static int32_t Glm5NextHcPostFrom(const Glm5NextLayerBuffers *b, const uint16_t 
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		return Glm5NextLaunched();
 	}
-	LM_LAUNCH((LmHcPostBf16Kernel<G5N_HC>), dim3(rows, G5N_HIDDEN / G5N_THREADS), G5N_THREADS, 0, stream, b->attention_out_bf16, src_streams,
-		b->hc_post_f32, b->hc_comb_f32, dst_streams, rows, G5N_HC, G5N_HIDDEN);
-	return Glm5NextLaunched();
+	return LmHcPostBf16<G5N_HC>(rows, G5N_HIDDEN / G5N_THREADS, stream, b->attention_out_bf16, src_streams,
+		b->hc_post_f32, b->hc_comb_f32, dst_streams, G5N_HIDDEN) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static int32_t Glm5NextHcPost(const Glm5NextLayerBuffers *b, uint32_t rows, SparkGpuStream stream)
@@ -638,7 +637,7 @@ static int32_t Glm5NextKda(const Glm5NextLayerBuffers *b, uint32_t rows, uint32_
 		w->kda_v_conv == 0 || w->kda_decay_bias == 0 || w->kda_head_log_scale == 0 || w->kda_out_norm == 0 || w->kda_out == 0 )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	if ( b->prenormed == 0u )
-		LM_LAUNCH((LmBf16RmsNormKernel<G5N_THREADS>), rows, G5N_THREADS, (G5N_HIDDEN + 8u) * sizeof(float), stream, b->hc_collapsed_bf16,
+		(void)LmBf16RmsNorm(rows, stream, b->hc_collapsed_bf16,
 			(const uint16_t *)w->attn_norm, b->normed_bf16, G5N_HIDDEN, G5N_HIDDEN, G5N_EPS);
 	const uint32_t skinny_kda = b->prefill_unified == 0u && (rows <= 8u || b->row_invariant != 0u) ? 1u : 0u;
 	const uint32_t fused_kda_proj = skinny_kda == 0u && heads == 4u && (b->prefill_unified != 0u || (b->row_invariant == 0u && rows >= 32u)) &&
@@ -736,7 +735,7 @@ static int32_t Glm5NextKda(const Glm5NextLayerBuffers *b, uint32_t rows, uint32_
 			return status;
 	}
 	else
-		LM_LAUNCH((LmRmsNormSigmoidGateKernel<G5N_THREADS>), dim3((uint64_t)rows * heads), G5N_THREADS, 0, stream, b->attention_out_bf16,
+		(void)LmRmsNormSigmoidGate(rows, heads, stream, b->attention_out_bf16,
 			b->kda_gate_bf16, (const float *)w->kda_out_norm, b->kv_slot_bf16, G5N_KDA_VALUE, G5N_EPS);
 	return Glm5NextLinear(b, b->kv_slot_bf16, w->kda_out, b->attention_out_bf16, rows, rank_v, G5N_HIDDEN, sms, stream);
 }
@@ -823,7 +822,7 @@ static int32_t Glm5NextIndexScore(const Glm5NextLayerBuffers *b, uint32_t rows, 
 			if ( status != LM_LAUNCH_OK )
 				return status;
 		}
-		LM_LAUNCH((LmLayerNormKernel<G5N_THREADS, uint16_t>), rows, G5N_THREADS, (G5N_INDEX_DIM + 8u) * sizeof(float), stream, b->index_key_bf16,
+		(void)LmLayerNorm(rows, stream, b->index_key_bf16,
 			(const uint16_t *)w->index_norm_weight, (const uint16_t *)w->index_norm_bias, b->index_key_bf16, G5N_INDEX_DIM, G5N_INDEX_DIM,
 			SPARK_GLM5_NEXT_MODEL_INDEX_NORM_EPSILON);
 		if ( projected == 0u && skip_dense == 0u )
@@ -956,7 +955,7 @@ static int32_t Glm5NextAttentionHead(const Glm5NextLayerBuffers *b, uint32_t row
 		b->kv_b_value == 0 || w->attn_output == 0 )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	if ( b->prenormed == 0u )
-		LM_LAUNCH((LmBf16RmsNormKernel<G5N_THREADS>), rows, G5N_THREADS, (G5N_HIDDEN + 8u) * sizeof(float), stream, b->hc_collapsed_bf16,
+		(void)LmBf16RmsNorm(rows, stream, b->hc_collapsed_bf16,
 			(const uint16_t *)w->attn_norm, b->normed_bf16, G5N_HIDDEN, G5N_HIDDEN, G5N_EPS);
 	projected = b->prefill_unified == 0u && (rows <= 8u || b->row_invariant != 0u) ? 1u : 0u;
 	const uint32_t fused_dsa_head = projected == 0u && (b->prefill_unified != 0u || (b->row_invariant == 0u && rows >= 32u)) &&
@@ -1014,9 +1013,9 @@ static int32_t Glm5NextAttentionHead(const Glm5NextLayerBuffers *b, uint32_t row
 	}
 	else
 	{
-		LM_LAUNCH((LmBf16RmsNormKernel<G5N_THREADS>), rows, G5N_THREADS, (G5N_QA + 8u) * sizeof(float), stream, b->q_compressed_bf16,
+		(void)LmBf16RmsNorm(rows, stream, b->q_compressed_bf16,
 			(const uint16_t *)w->q_a_norm, b->q_compressed_bf16, G5N_QA, G5N_QA, G5N_EPS);
-		LM_LAUNCH((LmBf16RmsNormKernel<G5N_THREADS>), rows, G5N_THREADS, (G5N_LATENT + 8u) * sizeof(float), stream, b->kv_slot_bf16,
+		(void)LmBf16RmsNorm(rows, stream, b->kv_slot_bf16,
 			(const uint16_t *)w->kv_a_norm, b->kv_slot_bf16, G5N_LATENT, G5N_LATENT, G5N_EPS);
 		LM_LAUNCH((LmKvShardStoreKernel<Glm5NextKv, G5N_THREADS>), rows, G5N_THREADS, 0, stream, b->cache, b->kv_slot_bf16, b->sequence_of_row,
 			b->slots != 0 ? b->slots : b->positions, rows, G5N_LATENT);
@@ -1132,12 +1131,12 @@ static int32_t Glm5NextDenseMlp(const Glm5NextLayerBuffers *b, uint32_t rows, ui
 	if ( w->post_attn_norm == 0 || w->dense_gate_up == 0 || w->dense_down == 0 )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	if ( b->prenormed == 0u )
-		LM_LAUNCH((LmBf16RmsNormKernel<G5N_THREADS>), rows, G5N_THREADS, (G5N_HIDDEN + 8u) * sizeof(float), stream, b->hc_collapsed_bf16,
+		(void)LmBf16RmsNorm(rows, stream, b->hc_collapsed_bf16,
 			(const uint16_t *)w->post_attn_norm, b->normed_bf16, G5N_HIDDEN, G5N_HIDDEN, G5N_EPS);
 	status = Glm5NextLinear(b, b->normed_bf16, w->dense_gate_up, b->gate_up_bf16, rows, G5N_HIDDEN, b->dense_gate_up_rows, sms, stream);
 	if ( status != LM_LAUNCH_OK )
 		return status;
-	LM_LAUNCH((LmClampedUpGateKernel<G5N_THREADS>), rows, G5N_THREADS, 0, stream, b->gate_up_bf16, b->intermediate_bf16, b->dense_intermediate,
+	(void)LmClampedUpGate(rows, stream, b->gate_up_bf16, b->intermediate_bf16, b->dense_intermediate,
 		G5N_SWIGLU_LIMIT);
 	return Glm5NextLinear(b, b->intermediate_bf16, w->dense_down, b->attention_out_bf16, rows, b->dense_intermediate, G5N_HIDDEN, sms, stream);
 }
@@ -1150,7 +1149,7 @@ static int32_t Glm5NextMoeRoute(const Glm5NextLayerBuffers *b, uint32_t rows, ui
 	if ( w->post_attn_norm == 0 || w->router == 0 || w->router_correction == 0 || w->shared_gate_up == 0 || w->shared_down == 0 )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	if ( b->prenormed == 0u )
-		LM_LAUNCH((LmBf16RmsNormKernel<G5N_THREADS>), rows, G5N_THREADS, (G5N_HIDDEN + 8u) * sizeof(float), stream, b->hc_collapsed_bf16,
+		(void)LmBf16RmsNorm(rows, stream, b->hc_collapsed_bf16,
 			(const uint16_t *)w->post_attn_norm, b->normed_bf16, G5N_HIDDEN, G5N_HIDDEN, G5N_EPS);
 	if ( b->prefill_unified != 0u )
 		status = LmStreamGemmDense<LmBf16Format>(w->router, LmScaleTensorNone(), b->normed_bf16, (uint16_t *)0, b->router_logits, rows, G5N_HIDDEN,
@@ -1352,7 +1351,7 @@ static int32_t Glm5NextMoeExperts(const Glm5NextLayerBuffers *b, uint32_t rows, 
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	else
-		LM_LAUNCH((LmClampedUpGateKernel<G5N_THREADS>), packed_rows, G5N_THREADS, 0, stream, b->gate_up_bf16, b->intermediate_bf16,
+		(void)LmClampedUpGate(packed_rows, stream, b->gate_up_bf16, b->intermediate_bf16,
 			b->expert_intermediate, G5N_SWIGLU_LIMIT);
 	scale_b = LmWeightCodecScaleTensor<ExpertCodec>(b->expert_w2_scale, G5N_EXPERTS, G5N_HIDDEN, b->expert_intermediate);
 	if ( Glm5NextStreamExperts<ExpertFormat>(b, rows, G5N_STREAM_EXPERT_W2_ROWS) != 0u )
@@ -1386,7 +1385,7 @@ static int32_t Glm5NextMoeExperts(const Glm5NextLayerBuffers *b, uint32_t rows, 
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	else
-		LM_LAUNCH((LmClampedUpGateKernel<G5N_THREADS>), rows, G5N_THREADS, 0, stream, b->gate_up_bf16, b->intermediate_bf16, b->shared_intermediate,
+		(void)LmClampedUpGate(rows, stream, b->gate_up_bf16, b->intermediate_bf16, b->shared_intermediate,
 			G5N_SWIGLU_LIMIT);
 	status = Glm5NextLinear(b, b->intermediate_bf16, b->w->shared_down, b->shared_out_bf16, rows, b->shared_intermediate, G5N_HIDDEN, sms, stream);
 	if ( status != LM_LAUNCH_OK )

@@ -49,7 +49,7 @@ static void ProbeChainWalk(const ProbeChain *chain,uint32_t rows,uint32_t synchr
 	uint32_t stage;
 	for (stage=0u; stage<PROBE_STAGES; stage++)
 	{
-		LmFusedResidualRmsNormKernel<256u,uint16_t><<<rows,256u,(PROBE_HIDDEN + 8u) * sizeof(float),stream>>>(chain->hidden,chain->residual,chain->norm_weight,chain->residual,chain->normed,PROBE_HIDDEN,PROBE_HIDDEN,1.0e-5f);
+		(void)LmFusedResidualRmsNorm<uint16_t, false>(rows, stream, chain->hidden, chain->residual, chain->norm_weight, chain->residual, chain->normed, PROBE_HIDDEN, PROBE_HIDDEN, 1.0e-5f);
 		if ( synchronize != 0u )
 			PROBE_CUDA(cudaStreamSynchronize(stream));
 		PROBE_OK(LmSkinnyDense<LmBf16Format>(chain->weight + (uint64_t)(stage % PROBE_MATRICES) * PROBE_HIDDEN * PROBE_HIDDEN,chain->normed,chain->hidden,0,rows,PROBE_HIDDEN,PROBE_HIDDEN,0u,0u,stream));

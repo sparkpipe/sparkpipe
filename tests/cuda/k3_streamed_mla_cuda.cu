@@ -4,7 +4,7 @@
 #include <string.h>
 #include <vector>
 
-#include "inference/kernels/tp_reduce.cuh"
+#include "tests/host_cuda/tp_reduce_ref.cuh"
 #include "model-families/k3/source/streamed.cuh"
 
 #define ML_SHARDS 16u

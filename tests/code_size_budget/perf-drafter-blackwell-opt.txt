@@ -1,2 +1,2 @@
-+270
++51
 Host 16-slot LRU CUDA Graph capture/launch cache and TopK workspace across all 8 native drafter modules; reduced by -646 after deleting inference/kernels/drafter_blackwell.cuh and retiring all 72 drafter CUDA kernels to unified skl2 stdlib.

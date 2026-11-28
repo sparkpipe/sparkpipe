@@ -29,6 +29,7 @@ Usage:
 """
 import argparse
 import hashlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -117,11 +118,15 @@ def install(module, nvcc, flags, arch, sources, cuobjdump, ptxas, manifest_comma
         raise KernelsError("%s: relocatable device code (%s) puts the code in the device-link image; the nvrm backend loads one cubin per translation unit" % (module, " ".join(relocatable)))
     options = ptxas_options(flags)
     keep = set()
+    empty = []
     with tempfile.TemporaryDirectory(prefix="module-kernels-") as scratch:
         for source, stem in zip(sources, stems(sources)):
             ptx = kept_file(directory, stem + ".ptx")
             cubin = kept_file(directory, stem + ".cubin")
             log = ptxas_report(ptxas, arch, options, ptx, cubin, Path(scratch))
+            if not re.search(r"^\s*(?:\.visible\s+)?\.entry\b", ptx.read_text(errors="replace"), re.MULTILINE):
+                empty.append(hashlib.sha256(cubin.read_bytes()).hexdigest())
+                continue
             manifest = directory / (stem + ".manifest")
             run = subprocess.run(manifest_command + ["--cubin", str(cubin), "--ptx", str(ptx), "--ptxas-log", str(log),
                                   "--nvcc", nvcc, "--flags=" + flags, "--source", source, "--arch", arch, "--output", str(manifest)],
@@ -136,7 +141,7 @@ def install(module, nvcc, flags, arch, sources, cuobjdump, ptxas, manifest_comma
         if path.name not in keep:
             path.unlink() if path.is_file() else shutil.rmtree(path)
     embedded = embedded_digests(cuobjdump, module)
-    if sorted(installed + linked) != embedded:
+    if sorted(installed + linked) != embedded and sorted(installed + linked + empty) != embedded:
         raise KernelsError("%s: the installed cubins (%d) and the kept device-link image (%d) are not the %d embedded in the module" % (
             directory, len(installed), len(linked), len(embedded)))
     return len(installed)

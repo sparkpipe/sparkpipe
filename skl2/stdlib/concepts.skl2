@@ -100,6 +100,28 @@ primitive std.recurrent @v1 {
 primitive std.norm_rope @v1 {
     concept = norm_rope;
     arch = sm_121a;
+    bundle_select = [
+        "fused_residual_rmsnorm_f32_generic_pdl_exact_bf16x8",
+        "fused_residual_rmsnorm_f32_round_pdl_bf16x8",
+        "fused_residual_rmsnorm_bf16_pdl_bf16x8",
+        "fused_residual_rmsnorm_bf16_round_pdl_bf16x8",
+        "bf16_rmsnorm_pdl_bf16x8",
+        "head_rmsnorm_f32_pdl_bf16",
+        "head_rmsnorm_bf16_pdl_bf16",
+        "lm_*",
+        "add_elements_pdl_exact_bf16x8",
+        "hc_mix_dot_128",
+        "hc_mix_row_256",
+        "hc_sinkhorn_partial_4_256",
+        "hc_sinkhorn_row_4_32",
+        "hc_collapse_4_256",
+        "hc_post_bf16_4_256",
+        "draft_ds41_hc_post_256",
+        "head_candidate_256_1024_pdl_bf16",
+        "head_commit_argmax_pdl_f32",
+        "head_logits_rows_pdl_bf16",
+        "head_softmax_pdl_f32"
+    ];
     variant rmsnorm_vec16 {
         kernel = rmsnorm_bf16_vec16;
         load_isa = ldg256_persist;

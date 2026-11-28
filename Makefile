@@ -1124,6 +1124,7 @@ SKL2_ALLREDUCE_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_allreduce_embedded.h
 SKL2_HEAD_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_head_embedded.h
 SKL2_LINEAR_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_linear_embedded.h
 SKL2_ROUTE_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_route_embedded.h
+SKL2_NORM_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_norm_embedded.h
 SKL2_COMPILER_DEPS := $(wildcard skl2/compiler/skl2c/*.py skl2/compiler/sklc/*.py skl2/stdlib/*.skl2 skl2/models/*.skl2 skl2/kernels/*.skl2)
 
 $(SKL2_ALLREDUCE_POLICY_H): skl2/stdlib/allreduce.skl2 $(wildcard skl2/compiler/skl2c/*.py skl2/stdlib/*.skl2) | build
@@ -1141,8 +1142,11 @@ $(SKL2_LINEAR_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
 $(SKL2_ROUTE_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
 	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.route_topk@latest --prefix RouteSkl2 --emit-header $@
 
+$(SKL2_NORM_EMBEDDED): $(SKL2_COMPILER_DEPS) | build
+	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.norm_rope@latest --prefix NormSkl2 --emit-header $@
+
 KERNEL_TEST_NVCC = $(NVCC) -std=c++17 $(NVCCFLAGS) -MMD -MP -MF $@.d -I. -Iinclude -Imodel-families/common/include
-CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_ROUTE_EMBEDDED) $(wildcard inference/kernels/*.cuh inference/kernels/*.h inference/kernels/formats/*.cuh inference/kernels/formats/*.h inference/kernels/fused/*.cuh \
+CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_ROUTE_EMBEDDED) $(SKL2_NORM_EMBEDDED) $(wildcard inference/kernels/*.cuh inference/kernels/*.h inference/kernels/formats/*.cuh inference/kernels/formats/*.h inference/kernels/fused/*.cuh \
 	inference/runner/*.cuh inference/runner/*.h runtime/*.cuh runtime/*.h runtime/device/*.h runtime/device/cuda/*.h \
 	model-families/common/include/sparkpipe/*.h model-families/common/include/sparkpipe/*.cuh \
 	include/sparkpipe/*.h include/sparkpipe/family/*.h include/sparkpipe/family/*/*.h)
@@ -1186,14 +1190,14 @@ test-k3-probes: build/test_k3_interleave_gemm build/test_k3_swizzle_probe
 
 .PHONY: test-glm5-next-rows-kernels
 
-build/test_head_candidate_stage: tests/test_head_candidate_stage.cu inference/kernels/head.cuh | build
+build/test_head_candidate_stage: tests/test_head_candidate_stage.cu inference/kernels/head.cuh $(SKL2_NORM_EMBEDDED) | build
 	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
 
 .PHONY: test-head-candidate-stage
 test-head-candidate-stage: build/test_head_candidate_stage
 	./build/test_head_candidate_stage --run
 
-build/test_delta_rule_columns: tests/test_delta_rule_columns.cu inference/kernels/linear_attn.cuh | build
+build/test_delta_rule_columns: tests/test_delta_rule_columns.cu inference/kernels/linear_attn.cuh $(SKL2_NORM_EMBEDDED) | build
 	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
 
 .PHONY: test-delta-rule-columns
@@ -1216,14 +1220,14 @@ test-skinny-cell: build/test_skinny_cell
 
 .PHONY: test-latent-attention-split-group
 
-build/test_rms_norm_staged: tests/test_rms_norm_staged.cu inference/kernels/norm.cuh | build
+build/test_rms_norm_staged: tests/test_rms_norm_staged.cu inference/kernels/norm.cuh $(SKL2_NORM_EMBEDDED) | build
 	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
 
 .PHONY: test-rms-norm-staged
 test-rms-norm-staged: build/test_rms_norm_staged
 	./build/test_rms_norm_staged --run
 
-build/test_causal_conv_streams: tests/test_causal_conv_streams.cu inference/kernels/linear_attn.cuh | build
+build/test_causal_conv_streams: tests/test_causal_conv_streams.cu inference/kernels/linear_attn.cuh $(SKL2_NORM_EMBEDDED) | build
 	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
 
 .PHONY: test-causal-conv-streams
@@ -1423,7 +1427,7 @@ build/tp_mesh_hardware_daemon.o: tests/fixtures/tp_mesh_hardware_daemon.c tests/
 build/tp_mesh_hardware_probe: tools/tp_mesh_hardware_probe.cu tests/fixtures/tp_mesh_hardware_fixture.h model-families/common/include/sparkpipe/spark_tp_mesh_kernels.cuh model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h build/tp_mesh_hardware_daemon.o $(CUDA_HEADER_DEPS) | build
 	$(NVCC) -std=c++17 -Itools/mesh_probe_layout $(NVCCFLAGS) $(MODEL_COMMON_INCLUDE_FLAGS) -Xcompiler=-pthread $< build/tp_mesh_hardware_daemon.o -Xlinker --gc-sections -L$(CUDA_HOME)/lib64 -lcuda -libverbs -lmlx5 -o $@
 
-build/tp_f32_arithmetic: tools/hardware/tp_f32_arithmetic.cu inference/kernels/tp_reduce.cuh inference/kernels/dtype.cuh $(CUDA_HEADER_DEPS) | build
+build/tp_f32_arithmetic: tools/hardware/tp_f32_arithmetic.cu tests/host_cuda/tp_reduce_ref.cuh inference/kernels/dtype.cuh $(CUDA_HEADER_DEPS) | build
 	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. $< -o $@
 
 build/mesh_round_bench: tools/mesh_round_bench.cu $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(RUNTIME_LIBRARY) $(DEVICE_CUDA_LIBRARY) $(CUDA_HEADER_DEPS) | build

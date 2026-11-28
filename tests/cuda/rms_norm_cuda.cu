@@ -73,7 +73,7 @@ static void ProbeCase(uint32_t rows,uint32_t dimension,uint32_t stride,uint32_t 
 		if ( kernel == 0u )
 			ProbeReferenceNormKernel<256u,uint16_t><<<rows,256u,(dimension + 8u) * sizeof(float)>>>(input,residual != 0u ? residual_in : 0,weight,res_out,in_place != 0u ? input : out,dimension,stride,1.0e-5f);
 		else
-			LmFusedResidualRmsNormKernel<256u,uint16_t><<<rows,256u,(dimension + 8u) * sizeof(float)>>>(input,residual != 0u ? residual_in : 0,weight,res_out,in_place != 0u ? input : out,dimension,stride,1.0e-5f);
+			(void)LmFusedResidualRmsNorm<uint16_t, false>(rows, 0, input, residual != 0u ? residual_in : (const uint16_t *)0, weight, res_out, in_place != 0u ? input : out, dimension, stride, 1.0e-5f);
 		PROBE_CUDA(cudaDeviceSynchronize());
 		output[kernel].resize(count);
 		residual_out[kernel].resize(count);

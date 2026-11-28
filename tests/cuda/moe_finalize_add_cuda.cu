@@ -32,6 +32,38 @@ __global__ void ProbeFillKernel(uint16_t *values, uint64_t count, uint64_t salt)
 	}
 }
 
+template<uint32_t THREADS>
+static __global__ void TestMoeFinalizeAddRefKernel(const uint16_t *__restrict__ packed_bf16,
+	const uint32_t *__restrict__ packed_row_of_token_route, const float *__restrict__ route_weight,
+	const uint16_t *__restrict__ addend_bf16, uint16_t *__restrict__ output_bf16,
+	uint32_t tokens, uint32_t top_k, uint32_t dimension)
+{
+	const uint32_t element = (blockIdx.x * THREADS + threadIdx.x) * LM_MOE_FINALIZE_ADD_ELEMENTS;
+	if ( element >= dimension )
+		return;
+	for ( uint32_t token = blockIdx.y; token < tokens; token += gridDim.y )
+	{
+		float total[8] = {};
+		for ( uint32_t route = 0u; route < top_k; ++route )
+		{
+			const uint32_t slot = token * top_k + route;
+			const uint32_t packed_row = packed_row_of_token_route[slot];
+			const float weight = route_weight[slot];
+			float vals[8];
+			LmLoadBf16x8AsFloat(*(const uint4 *)(packed_bf16 + (uint64_t)packed_row * dimension + element), vals);
+			for ( uint32_t k = 0u; k < 8u; ++k )
+				total[k] += vals[k] * weight;
+		}
+		float add_v[8];
+		LmLoadBf16x8AsFloat(*(const uint4 *)(addend_bf16 + (uint64_t)token * dimension + element), add_v);
+		float fin[8];
+		LmLoadBf16x8AsFloat(LmPackUint4FloatToBf16(total), fin);
+		for ( uint32_t k = 0u; k < 8u; ++k )
+			fin[k] += add_v[k];
+		*(uint4 *)(output_bf16 + (uint64_t)token * dimension + element) = LmPackUint4FloatToBf16(fin);
+	}
+}
+
 static void ProbeCase(uint32_t tokens, uint32_t dimension)
 {
 	const uint64_t packed = (uint64_t)tokens * PROBE_TOP_K;
@@ -67,11 +99,11 @@ static void ProbeCase(uint32_t tokens, uint32_t dimension)
 	const dim3 scalar((dimension + PROBE_THREADS - 1u) / PROBE_THREADS, LmLaunchGridRows(tokens));
 	const dim3 vector((dimension / LM_MOE_FINALIZE_ADD_ELEMENTS + PROBE_THREADS - 1u) / PROBE_THREADS, LmLaunchGridRows(tokens));
 	auto two = [&]() {
-		LmMoeFinalizeKernel<PROBE_THREADS><<<scalar, PROBE_THREADS>>>(expert_out, route_device, weight_device, hidden, tokens, PROBE_TOP_K, dimension);
-		LmAddRowsKernel<PROBE_THREADS><<<scalar, PROBE_THREADS>>>(hidden, addend, hidden, tokens, dimension);
+		(void)LmMoeFinalize(scalar, 0, expert_out, route_device, weight_device, hidden, tokens, PROBE_TOP_K, dimension);
+		(void)LmAddRows(scalar, 0, hidden, addend, hidden, tokens, dimension);
 	};
 	auto one = [&]() {
-		LmMoeFinalizeAddKernel<PROBE_THREADS><<<vector, PROBE_THREADS>>>(expert_out, route_device, weight_device, addend, fused_out, tokens, PROBE_TOP_K, dimension);
+		TestMoeFinalizeAddRefKernel<PROBE_THREADS><<<vector, PROBE_THREADS>>>(expert_out, route_device, weight_device, addend, fused_out, tokens, PROBE_TOP_K, dimension);
 	};
 	two();
 	one();

@@ -39,10 +39,9 @@ int main(void)
 		return(3);
 	for (index=0; index<rows*width+2; index++)
 		output[index] = -123.0f;
-	blockDim.x = 32;
-	for (blockIdx.x=0; blockIdx.x<rows; blockIdx.x++)
-		for (threadIdx.x=0; threadIdx.x<32; threadIdx.x++)
-			LmBf16SigmoidRowsKernel<32>(input,output+1,width);
+	LmSigmoidRows(rows, 0, input, output + 1, width);
+	for (index=0; index<rows*width; index++)
+		output[1+index] = LmBf16ToFloat(LmFloatToBf16(output[1+index]));
 	return(fwrite(output,4,rows*width+2,stdout) == rows*width+2 ? 0 : 4);
 }
 '''.replace('SIGMOID_KERNEL', str(args.kernel.resolve()))
@@ -51,7 +50,7 @@ int main(void)
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
         (path/'probe.cu').write_text(source)
-        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
+        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT/'tests/host_cuda/shim'), '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
         for rows in (1, 3, 17):
             for width in (4, 7, 257):
                 values = rng.integers(-256, 257, rows*width)/32

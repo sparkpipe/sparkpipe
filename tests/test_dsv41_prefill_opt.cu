@@ -444,7 +444,7 @@ static void TestFusedMxKernels(uint32_t *rng)
 		TEST_CHECK(cudaMalloc(&dc1, (size_t)rows * 2u * lw)); TEST_CHECK(cudaMalloc(&ds1, (size_t)rows * 2u * lw / 32u));
 		TEST_CHECK(cudaMalloc(&dc2, (size_t)rows * 2u * lw)); TEST_CHECK(cudaMalloc(&ds2, (size_t)rows * 2u * lw / 32u));
 		TEST_CHECK(cudaMemcpy(dg, h_g.data(), h_g.size() * 2u, cudaMemcpyHostToDevice));
-		LmRankMajorRowsKernel<256u><<<dim3(((2u * lw / 8u) + 255u) / 256u, rows), 256u>>>(dg, drm, rows, lw, 2u, 4u);
+		(void)LmRankMajorRows(dim3(((2u * lw / 8u) + 255u) / 256u, rows), 0, dg, drm, rows, lw, 2u, 4u);
 		if ( D41MxQuantize(drm, dc1, ds1, (uint64_t)rows * 2u * lw, 0) != LM_LAUNCH_OK ) exit(1);
 		D41RankMajorMxLaunch(dim3(((2u * lw / 8u) + 255u) / 256u, rows), 256u, (SparkGpuStream)0, dg, dc2, ds2, rows, lw, 2u, 4u);
 		TEST_CHECK(cudaDeviceSynchronize());
@@ -1022,7 +1022,7 @@ static void TestRows16HillclimbParity(uint32_t *rng)
 		TEST_CHECK(cudaMemcpy(dgf, hgf.data(), hgf.size() * 4u, cudaMemcpyHostToDevice));
 		TEST_CHECK(cudaMemcpy(dpost, hpost.data(), hpost.size() * 4u, cudaMemcpyHostToDevice));
 		TEST_CHECK(cudaMemcpy(dcomb, hcomb.data(), hcomb.size() * 4u, cudaMemcpyHostToDevice));
-		LmRankMajorRowsKernel<256u><<<dim3(3u, rows), 256u>>>(dgb, dq1, rows, sw, degree, 0u);
+		(void)LmRankMajorRows(dim3(3u, rows), 0, dgb, dq1, rows, sw, degree, 0u);
 		TEST_CHECK((cudaError_t)SparkDsv41FlashLaunchFp8Qdq(0, dq1, (uint64_t)rows * width));
 		D41RankMajorQdqLaunch(dim3(3u, rows), 256u, (SparkGpuStream)0, dgb, dq2, rows, sw, degree, 0u);
 		TEST_CHECK(cudaDeviceSynchronize());
@@ -1036,20 +1036,20 @@ static void TestRows16HillclimbParity(uint32_t *rng)
 			TEST_CHECK(cudaMemcpy(dst2, hst.data(), hst.size() * 2u, cudaMemcpyHostToDevice));
 			if ( mode == 1u )
 			{
-				LmRankMajorRowsKernel<256u><<<dim3(3u, rows), 256u>>>(dgb, dpart, rows, sw, degree, 0u);
-				LmHcPostF32SourceMajorKernel<4u><<<dim3(3u, rows), 256u>>>(dpart, dpost, dcomb, dst1, width);
+				(void)LmRankMajorRows(dim3(3u, rows), 0, dgb, dpart, rows, sw, degree, 0u);
+				(void)LmHcPostF32SourceMajor<4u>(rows, 0, dpart, dpost, dcomb, dst1, width);
 				D41HcPostFusedLaunch<4u, 1u>(dim3(3u, rows), 256u, (SparkGpuStream)0, dgb, dpost, dcomb, dst2, rows, width, degree, sw);
 			}
 			else if ( mode == 2u )
 			{
 				D41SumSourcesF32Launch(64u, 256u, (SparkGpuStream)0, dgf, dpart, (uint64_t)rows * width, degree);
-				LmHcPostF32SourceMajorKernel<4u><<<dim3(3u, rows), 256u>>>(dpart, dpost, dcomb, dst1, width);
+				(void)LmHcPostF32SourceMajor<4u>(rows, 0, dpart, dpost, dcomb, dst1, width);
 				D41HcPostFusedLaunch<4u, 2u>(dim3(3u, rows), 256u, (SparkGpuStream)0, dgf, dpost, dcomb, dst2, rows, width, degree, 0u);
 			}
 			else
 			{
 				D41SumGatheredLaunch(64u, 256u, (SparkGpuStream)0, dgb, dpart, (uint64_t)rows * width, degree);
-				LmHcPostF32SourceMajorKernel<4u><<<dim3(3u, rows), 256u>>>(dpart, dpost, dcomb, dst1, width);
+				(void)LmHcPostF32SourceMajor<4u>(rows, 0, dpart, dpost, dcomb, dst1, width);
 				D41HcPostFusedLaunch<4u, 3u>(dim3(3u, rows), 256u, (SparkGpuStream)0, dgb, dpost, dcomb, dst2, rows, width, degree, 0u);
 			}
 			TEST_CHECK(cudaDeviceSynchronize());
@@ -1086,7 +1086,7 @@ static void TestRows16HillclimbParity(uint32_t *rng)
 		const float wscale = (float)(1.0 / sqrt(128.0) / sqrt(32.0));
 		D41RopeRowsLaunch(dim3(rows, heads), D41K_ROPE_PAIRS, (SparkGpuStream)0, dq1, heads, dim, dim - 2u * D41K_ROPE_PAIRS, dpos, 0, dfreq + D41K_ROPE_PAIRS, 0u, 0);
 		SparkDsv41FlashLaunchFp4Pow2Qdq(0, dq1, (uint64_t)rows * heads * (dim / 32u), 32u);
-		LmScaleElementsKernel<uint16_t><<<16u, 256u>>>(dw1, (uint64_t)rows * heads, wscale);
+		(void)LmScaleElements<uint16_t>(16u, 0, dw1, (uint64_t)rows * heads, wscale);
 		D41IndexQueryPrepLaunch(dim3(rows, heads), 64u, (SparkGpuStream)0, dq2, dw2, dpos, dfreq + D41K_ROPE_PAIRS, heads, dim, wscale, 0, 0, 0, 0u);
 		TEST_CHECK(cudaDeviceSynchronize());
 		std::vector<uint16_t> q1(hq.size()), q2(hq.size()), w1(hw.size()), w2(hw.size());
@@ -1158,8 +1158,8 @@ static void TestRows16HillclimbParity(uint32_t *rng)
 		v2 = v1; v2.pages.pool = dpool2;
 		D41CompressorRowsLaunch(rows, 256u, (SparkGpuStream)0, dckv, dcsc, dp1, dem1, dst1, dpos, dlane, dord, dbeg, didx, dslot, 2u, 2u * lat, lat);
 		D41CompressorSaveLaunch(rows, 256u, (SparkGpuStream)0, dckv, dcsc, dst1, dpos, dlane, dord, dbeg, dslot, rows, 2u, 2u * lat, lat, 1u, 0);
-		LmFusedResidualRmsNormKernel<256u, uint16_t><<<rows, 256u, (lat + 8u) * 4u>>>(dp1, 0, dcn, 0, dp1, lat, lat, 1e-20f);
-		LmFusedResidualRmsNormKernel<256u, uint16_t><<<rows, 256u, (idim + 8u) * 4u>>>(dik1, 0, dikn, 0, dik1, idim, idim, 1e-20f);
+		(void)LmFusedResidualRmsNorm<uint16_t, false>(rows, 0, dp1, (const uint16_t *)0, dcn, (uint16_t *)0, dp1, lat, lat, 1e-20f);
+		(void)LmFusedResidualRmsNorm<uint16_t, false>(rows, 0, dik1, (const uint16_t *)0, dikn, (uint16_t *)0, dik1, idim, idim, 1e-20f);
 		D41RopeRowsLaunch(dim3(rows, 1u), D41K_ROPE_PAIRS, (SparkGpuStream)0, dik1, 1u, idim, idim - 2u * D41K_ROPE_PAIRS, dpos, -1, dfreq + D41K_ROPE_PAIRS, 0u, dem1);
 		SparkDsv41FlashLaunchFp4Pow2Qdq(0, dik1, (uint64_t)rows * (idim / 32u), 32u);
 		TEST_CHECK(cudaMemcpy(dls, dp1, (size_t)rows * lat * 2u, cudaMemcpyDeviceToDevice));

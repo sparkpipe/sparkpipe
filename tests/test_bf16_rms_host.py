@@ -39,9 +39,7 @@ int main(void)
 		return(3);
 	memset(output,0xa5,sizeof(output));
 	destination = alias != 0 ? input : output;
-	threadIdx.x = 0; blockDim.x = 1;
-	for (blockIdx.x=0; blockIdx.x<rows; blockIdx.x++)
-		LmBf16RmsNormKernel<1>(input,weight,destination,width,stride,1e-6f);
+	LmBf16RmsNorm(rows, 0, input, weight, destination, width, stride, 1e-6f);
 	return(fwrite(destination,sizeof(uint16_t),rows*stride,stdout) == rows*stride ? 0 : 4);
 }
 '''.replace('RMS_KERNEL', str(args.kernel.resolve()))
@@ -50,7 +48,7 @@ int main(void)
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
         (path/'probe.cu').write_text(source)
-        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
+        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT/'tests/host_cuda/shim'), '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
         for rows in (1,3,17):
             for width in (7,257,4096):
                 inputs = bf16(rng.integers(-16,17,(rows,width+5))/16)

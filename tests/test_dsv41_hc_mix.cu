@@ -46,14 +46,15 @@ static uint32_t RunCase(uint32_t rows, uint32_t width, uint32_t perturb)
 	CUDA(cudaMemcpy(streams_d, streams.data(), streams.size() * sizeof(uint16_t), cudaMemcpyHostToDevice));
 	CUDA(cudaMemcpy(fn_d, fn.data(), fn.size() * sizeof(float), cudaMemcpyHostToDevice));
 	CUDA(cudaMemset(candidate_d, 0xff, partial_floats * sizeof(float)));
-	LmHcSinkhornPartialKernel<D41K_HC><<<dim3(Shape::kTasks, rows), LM_HC_SINKHORN_THREADS>>>(streams_d, fn_d, reference_d, width);
-	CUDA(cudaGetLastError());
+	REQUIRE(LmNormSkl2Launch(NORMSKL2_hc_sinkhorn_partial_4_256, dim3(Shape::kTasks, rows, 1u), LM_HC_SINKHORN_THREADS, 0u, 0,
+		streams_d, fn_d, reference_d, width) == SPARK_GPU_SUCCESS);
 	if ( perturb != 0u )
 	{
 		const uint16_t bumped = (uint16_t)(streams[(size_t)(rows - 1u) * flat + 777u] ^ 0x0040u);
 		CUDA(cudaMemcpy(streams_d + (size_t)(rows - 1u) * flat + 777u, &bumped, sizeof(bumped), cudaMemcpyHostToDevice));
 	}
-	REQUIRE(LmHcSinkhornPartials<D41K_HC>(streams_d, fn_d, candidate_d, rows, width, 0) == LM_LAUNCH_OK);
+	REQUIRE(LmNormSkl2Launch(NORMSKL2_hc_sinkhorn_partial_4_256, dim3(Shape::kTasks, rows, 1u), LM_HC_SINKHORN_THREADS, 0u, 0,
+		streams_d, fn_d, candidate_d, width) == SPARK_GPU_SUCCESS);
 	CUDA(cudaDeviceSynchronize());
 	std::vector<float> reference(partial_floats), candidate(partial_floats);
 	CUDA(cudaMemcpy(reference.data(), reference_d, partial_floats * sizeof(float), cudaMemcpyDeviceToHost));

@@ -471,49 +471,29 @@ static inline uint32_t K3VecGrid(uint32_t dimension, const void *a, const void *
 static void K3AttnResRows(const K3LayerBuffers *b, const void *score_weight, uint32_t sources, uint32_t rows, uint32_t first, uint32_t count, uint16_t *output, SparkGpuStream stream)
 {
 	const uint64_t offset = (uint64_t)first * K3_HIDDEN;
-	uint32_t done, part;
 	if ( sources > K3_ATTNRES_MAX_SOURCES )
 		sources = K3_ATTNRES_MAX_SOURCES;
-	if ( count >= 32u )
-	{
-		LM_LAUNCH((LmAttnResKernel<K3_LAYER_THREADS,K3_ATTNRES_MAX_SOURCES>),
-			count, K3_LAYER_THREADS, 0, stream,
-			b->attnres_bank_bf16 + offset,b->attnres_partial_bf16 + offset,
-			(const uint16_t *)score_weight,output,sources,rows,K3_HIDDEN,
-			K3_RMS_EPSILON);
-		return;
-	}
-	LM_LAUNCH((LmAttnResScoreKernel<K3_LAYER_THREADS>), dim3(count,sources), K3_LAYER_THREADS, 0, stream,
-		b->attnres_bank_bf16 + offset,b->attnres_partial_bf16 + offset,(const uint16_t *)score_weight,b->attnres_score_f32 + (uint64_t)first * K3_ATTNRES_MAX_SOURCES,
-		sources,rows,K3_HIDDEN,K3_ATTNRES_MAX_SOURCES,K3_RMS_EPSILON);
-	for (done = 0u; done < count; done += part)
-	{
-		const uint64_t row = (uint64_t)first + done;
-		const uint16_t *bank_row = b->attnres_bank_bf16 + row * K3_HIDDEN;
-		const uint16_t *partial_row = b->attnres_partial_bf16 + row * K3_HIDDEN;
-		uint16_t *out_row = output + (uint64_t)done * K3_HIDDEN;
-		part = LmLaunchGridRows(count - done);
-		LM_LAUNCH((LmAttnResMixKernel<K3_LAYER_THREADS,K3_ATTNRES_MAX_SOURCES>),
-			dim3(K3VecGrid(K3_HIDDEN,bank_row,partial_row,out_row),part), K3_LAYER_THREADS, 0, stream,
-			bank_row,partial_row,b->attnres_score_f32 + row * K3_ATTNRES_MAX_SOURCES,
-			out_row,sources,rows,K3_HIDDEN,K3_ATTNRES_MAX_SOURCES);
-	}
+	(void)K3Skl2Launch(K3SKL2_k3_attnres_score_add_256, dim3(count, sources), 256u, 0u, stream,
+		b->attnres_bank_bf16 + offset, b->attnres_partial_bf16 + offset, (const uint16_t *)0, (const uint16_t *)score_weight,
+		b->attnres_score_f32 + (uint64_t)first * K3_ATTNRES_MAX_SOURCES, sources, rows, (uint32_t)K3_HIDDEN, (uint32_t)K3_ATTNRES_MAX_SOURCES, (float)K3_RMS_EPSILON);
+	(void)K3Skl2Launch(K3SKL2_k3_attnres_mix_norm_256, count, 256u, 0u, stream,
+		b->attnres_bank_bf16 + offset, b->attnres_partial_bf16 + offset, b->attnres_score_f32 + (uint64_t)first * K3_ATTNRES_MAX_SOURCES,
+		(const uint16_t *)0, output, (uint16_t *)0, sources, rows, (uint32_t)K3_HIDDEN, (uint32_t)K3_ATTNRES_MAX_SOURCES, (float)K3_RMS_EPSILON);
 }
 
 static void K3AttnRes(const K3LayerBuffers *b, const void *score_weight, uint32_t sources, uint32_t rows, SparkGpuStream stream)
 {
 	if ( sources > K3_ATTNRES_MAX_SOURCES )
 		sources = K3_ATTNRES_MAX_SOURCES;
-	if ( b->attnres_score_f32 != 0 && rows < 32u )
+	if ( b->attnres_score_f32 != 0 )
 	{
-		K3AttnResRows(b,score_weight,sources,rows,0u,rows,b->hidden_bf16,stream);
+		K3AttnResRows(b, score_weight, sources, rows, 0u, rows, b->hidden_bf16, stream);
 		return;
 	}
-	LM_LAUNCH((LmAttnResKernel<K3_LAYER_THREADS,K3_ATTNRES_MAX_SOURCES>),
-		rows, K3_LAYER_THREADS, 0, stream,
-		b->attnres_bank_bf16,b->attnres_partial_bf16,
-		(const uint16_t *)score_weight,b->hidden_bf16,sources,rows,K3_HIDDEN,
-		K3_RMS_EPSILON);
+	const uint32_t blocks = rows < K3_ATTNRES_PERSISTENT_BLOCKS ? rows : K3_ATTNRES_PERSISTENT_BLOCKS;
+	(void)K3Skl2Launch(K3SKL2_k3_partial_add_attnres_norm_256, blocks, 256u, 0u, stream,
+		b->attnres_bank_bf16, b->attnres_partial_bf16, (const uint16_t *)0, (const uint16_t *)score_weight, (const uint16_t *)0,
+		b->hidden_bf16, (uint16_t *)0, sources, rows, (uint32_t)K3_HIDDEN, (float)K3_RMS_EPSILON);
 }
 
 static void K3AttnResWithNorm(K3LayerBuffers *b, const void *score_weight, const void *norm_weight, uint32_t sources, uint32_t rows, SparkGpuStream stream)
@@ -552,47 +532,38 @@ static void K3AttnResWithNorm(K3LayerBuffers *b, const void *score_weight, const
 	}
 #endif
 	if ( addend != 0 )
-		LM_LAUNCH((LmAddRowsKernel<K3_LAYER_THREADS>),
-			dim3(K3VecGrid(K3_HIDDEN,b->attnres_partial_bf16,addend),LmLaunchGridRows(rows)),
-			K3_LAYER_THREADS, 0, stream, b->attnres_partial_bf16,addend,b->attnres_partial_bf16,rows,K3_HIDDEN);
+		(void)LmAddRows(dim3(K3VecGrid(K3_HIDDEN, b->attnres_partial_bf16, addend), LmLaunchGridRows(rows)), stream,
+			b->attnres_partial_bf16, addend, b->attnres_partial_bf16, rows, K3_HIDDEN);
 	K3AttnRes(b, score_weight, sources, rows, stream);
 }
 
 inline void K3PartialSet(const K3LayerBuffers *b, const uint16_t *value, uint32_t rows, SparkGpuStream stream)
 {
-	LM_LAUNCH((LmCopyRowsKernel<K3_LAYER_THREADS>),
-		dim3(K3VecGrid(K3_HIDDEN,value,b->attnres_partial_bf16),LmLaunchGridRows(rows)),
-		K3_LAYER_THREADS, 0, stream,
-		value,b->attnres_partial_bf16,rows,K3_HIDDEN);
+	(void)LmCopyRows(dim3(K3VecGrid(K3_HIDDEN, value, b->attnres_partial_bf16), LmLaunchGridRows(rows)), stream,
+		value, b->attnres_partial_bf16, rows, K3_HIDDEN);
 }
 
 inline void K3PartialAdd(const K3LayerBuffers *b, const uint16_t *value, uint32_t rows, SparkGpuStream stream)
 {
-	LM_LAUNCH((LmAddRowsKernel<K3_LAYER_THREADS>),
-		dim3(K3VecGrid(K3_HIDDEN,b->attnres_partial_bf16,value),LmLaunchGridRows(rows)),
-		K3_LAYER_THREADS, 0, stream,
-		b->attnres_partial_bf16,value,b->attnres_partial_bf16,rows,K3_HIDDEN);
+	(void)LmAddRows(dim3(K3VecGrid(K3_HIDDEN, b->attnres_partial_bf16, value), LmLaunchGridRows(rows)), stream,
+		b->attnres_partial_bf16, value, b->attnres_partial_bf16, rows, K3_HIDDEN);
 }
 
 static void K3BankStore(const K3LayerBuffers *b, uint32_t slot, uint32_t rows, SparkGpuStream stream)
 {
 	uint16_t *dst = b->attnres_bank_bf16 + ((uint64_t)slot * rows * K3_HIDDEN);
-	LM_LAUNCH((LmCopyRowsKernel<K3_LAYER_THREADS>),
-		dim3(K3VecGrid(K3_HIDDEN,b->attnres_partial_bf16,dst),LmLaunchGridRows(rows)),
-		K3_LAYER_THREADS, 0, stream,
-		b->attnres_partial_bf16,dst,rows,K3_HIDDEN);
+	(void)LmCopyRows(dim3(K3VecGrid(K3_HIDDEN, b->attnres_partial_bf16, dst), LmLaunchGridRows(rows)), stream,
+		b->attnres_partial_bf16, dst, rows, K3_HIDDEN);
 }
 
 static void K3PartialRows(const K3LayerBuffers *b, const uint16_t *value, uint32_t first, uint32_t count, uint32_t set, SparkGpuStream stream)
 {
 	uint16_t *partial = b->attnres_partial_bf16 + (uint64_t)first * K3_HIDDEN;
-	const dim3 grid(K3VecGrid(K3_HIDDEN,value,partial),LmLaunchGridRows(count));
+	const dim3 grid(K3VecGrid(K3_HIDDEN, value, partial), LmLaunchGridRows(count));
 	if ( set != 0u )
-		LM_LAUNCH((LmCopyRowsKernel<K3_LAYER_THREADS>), grid, K3_LAYER_THREADS, 0, stream,
-			value,partial,count,K3_HIDDEN);
+		(void)LmCopyRows(grid, stream, value, partial, count, K3_HIDDEN);
 	else
-		LM_LAUNCH((LmAddRowsKernel<K3_LAYER_THREADS>), grid, K3_LAYER_THREADS, 0, stream,
-			partial,value,partial,count,K3_HIDDEN);
+		(void)LmAddRows(grid, stream, partial, value, partial, count, K3_HIDDEN);
 }
 
 static_assert(sizeof(LmKvShardView) == 56u && alignof(LmKvShardView) == 8u, "LmKvShardView layout matches skl2 blob[56, 8]");
@@ -829,8 +800,8 @@ static int32_t K3LayerKda(const K3LayerBuffers *b, uint32_t rows, uint32_t seque
 #if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
 		LmWeightPrefetchNote(stream, b->attn_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
-		LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-			b->hidden_bf16,(const uint16_t *)0,(const uint16_t *)b->attn_norm_weight, (uint16_t *)0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
+		(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+			b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->attn_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 	}
 	return(K3LayerKdaBody<Format>(b,rows,sequences,commit,b->hidden_bf16,partial_accumulate,multiprocessors,stream));
 }
@@ -851,8 +822,8 @@ static int32_t K3LayerMlaDownSlice(const K3LayerBuffers *b, uint32_t rows, Spark
 #if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
 		LmWeightPrefetchNote(stream, b->attn_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
-		LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-			b->hidden_bf16,(const uint16_t *)0,(const uint16_t *)b->attn_norm_weight, (uint16_t *)0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
+		(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+			b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->attn_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 	}
 #if !defined(LM_HOST_CUDA_PRELUDE)
 	{
@@ -892,8 +863,8 @@ static int32_t K3LayerMlaDown(const K3LayerBuffers *b, uint32_t rows, uint32_t m
 #if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
 		LmWeightPrefetchNote(stream, b->attn_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
-		LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-			b->hidden_bf16,(const uint16_t *)0,(const uint16_t *)b->attn_norm_weight, (uint16_t *)0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
+		(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+			b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->attn_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 	}
 	if ( b->row_invariant != 0u && K3_MLA_DOWN_SLICED(b,1u) &&
 		(K3_Q_LORA_RANK / b->kv_shard.degree <= LM_SKINNY_SPLIT_MAX_OUTPUTS || K3_MLA_KV_A_DIM / b->kv_shard.degree <= LM_SKINNY_SPLIT_MAX_OUTPUTS) )
@@ -928,8 +899,8 @@ template<class Format, class Geometry>
 static int32_t K3LayerMlaUp(const K3LayerBuffers *b, uint32_t rows, uint32_t multiprocessors, SparkGpuStream stream)
 {
 	int32_t status;
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_Q_LORA_RANK + 8u) * sizeof(float), stream,
-		b->latent_bf16,(const uint16_t *)0,(const uint16_t *)b->mla_q_norm_weight, (uint16_t *)0,b->latent_bf16,K3_Q_LORA_RANK,K3_Q_LORA_RANK,K3_LORA_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->latent_bf16, (const uint16_t *)0, (const uint16_t *)b->mla_q_norm_weight, (uint16_t *)0, b->latent_bf16, K3_Q_LORA_RANK, K3_Q_LORA_RANK, K3_LORA_RMS_EPSILON);
 	status = K3Project<LmBf16Format>(b,b->latent_bf16,b->mla_q_up_weight,b->mla_q_up_scale,
 		b->query_bf16,rows,K3_Q_LORA_RANK,
 		K3_RANK_DIM(b,mla_q_up_rows,K3_MLA_Q_DIM),multiprocessors,stream);
@@ -948,8 +919,8 @@ static int32_t K3LayerMlaUp(const K3LayerBuffers *b, uint32_t rows, uint32_t mul
 	}
 	else
 	{
-		LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_KV_LORA_RANK + 8u) * sizeof(float), stream,
-			b->kv_slot_bf16,(const uint16_t *)0,(const uint16_t *)b->mla_kv_a_norm_weight, (uint16_t *)0,b->kv_slot_bf16,K3_KV_LORA_RANK,K3_MLA_KV_A_DIM,K3_LORA_RMS_EPSILON);
+		(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+			b->kv_slot_bf16, (const uint16_t *)0, (const uint16_t *)b->mla_kv_a_norm_weight, (uint16_t *)0, b->kv_slot_bf16, K3_KV_LORA_RANK, K3_MLA_KV_A_DIM, K3_LORA_RMS_EPSILON);
 		LM_LAUNCH((LmKvStoreKernel<Geometry,K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, stream,
 			b->cache,b->kv_slot_bf16,b->sequence_of_row,write_slots,rows, Geometry::kSlotBytes / 2u);
 	}
@@ -1217,8 +1188,7 @@ static int32_t K3LayerMlaGated(const K3LayerBuffers *b, uint32_t rows, uint32_t 
 	status = gate_ready != 0u ? LM_LAUNCH_OK : K3LayerMlaGate(b,rows,multiprocessors,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmOutputGateKernel<K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, stream,
-		b->value_bf16,b->gate_bf16,K3_RANK_DIM(b,mla_gate_rows,K3_MLA_OUT_DIM));
+	(void)LmOutputGate(rows, stream, b->value_bf16, b->gate_bf16, K3_RANK_DIM(b, mla_gate_rows, K3_MLA_OUT_DIM));
 	return(LM_LAUNCH_OK);
 }
 
@@ -1673,8 +1643,8 @@ static int32_t K3LayerMhaUp(const K3LayerBuffers *b, uint32_t rows, uint32_t mul
 	int32_t status;
 	if ( K3LayerIndexed(b) != 0u )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_Q_LORA_RANK + 8u) * sizeof(float), stream,
-		b->latent_bf16,0,(const uint16_t *)b->mla_q_norm_weight, 0,b->latent_bf16,K3_Q_LORA_RANK,K3_Q_LORA_RANK,K3_LORA_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->latent_bf16, (const uint16_t *)0, (const uint16_t *)b->mla_q_norm_weight, (uint16_t *)0, b->latent_bf16, K3_Q_LORA_RANK, K3_Q_LORA_RANK, K3_LORA_RMS_EPSILON);
 	status = K3Project<LmBf16Format>(b,b->latent_bf16,b->mla_q_b_weight,0,b->query_bf16,rows,K3_Q_LORA_RANK,
 		K3_RANK_DIM(b,mla_heads_rank,K3_MLA_HEADS) * K3_MHA_QK,multiprocessors,stream);
 	if ( status != LM_LAUNCH_OK )
@@ -1696,8 +1666,8 @@ static int32_t K3LayerMhaPartials(const K3LayerBuffers *b, uint32_t rows, SparkG
 	LmKvShardGatherView view;
 	if ( K3LayerMhaReady(b,rows) == 0u )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-	LM_LAUNCH((LmRankMajorRowsKernel<K3_LAYER_THREADS>), dim3((K3_MLA_HEADS * K3_MHA_QK + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows)), K3_LAYER_THREADS, 0, stream,
-		b->shard_query_gathered_bf16,b->shard_mha_query_bf16,rows,heads * K3_MHA_QK,b->kv_shard.degree);
+	(void)LmRankMajorRows(dim3((K3_MLA_HEADS * K3_MHA_QK + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows)), stream,
+		b->shard_query_gathered_bf16, b->shard_mha_query_bf16, rows, heads * K3_MHA_QK, b->kv_shard.degree);
 	if ( LmKvShardGatherPackLaunch<Geometry,K3_LAYER_THREADS>(b->cache_shard,b->shard_gather_list,b->shard_gather_offset,b->shard_gather_context,1u,
 			b->shard_gather_most_keys,b->shard_gather_send,stream) != SPARK_GPU_SUCCESS ||
 		K3LatentExpandPitchedLaunch(b->shard_gather_send,b->shard_gather_most_keys,
@@ -1825,8 +1795,8 @@ static int32_t K3LayerMoeRoute(const K3LayerBuffers *b, uint32_t rows,
 #if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
 		LmWeightPrefetchNote(stream, b->mlp_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
-		LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-			b->hidden_bf16,(const uint16_t *)0,(const uint16_t *)b->mlp_norm_weight, (uint16_t *)0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
+		(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+			b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->mlp_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 	}
 	if ( K3_EXPERT_CELLS(b) )
 	{
@@ -1902,9 +1872,9 @@ static int32_t K3LayerSharedUp(const K3LayerBuffers *b, uint32_t rows, uint16_t 
 		b->gate_up_bf16,rows,K3_HIDDEN,w1_rows,multiprocessors,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmSituMulKernel<K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, stream,
-		b->gate_up_bf16,intermediate,ch,(uint64_t)ch,
-		K3_SITU_BETA,K3_SITU_LINEAR_BETA,1u);
+	(void)LmSituMul(rows, stream,
+		b->gate_up_bf16, intermediate, ch, (uint64_t)ch,
+		K3_SITU_BETA, K3_SITU_LINEAR_BETA, 1u);
 	return(LM_LAUNCH_OK);
 }
 
@@ -1991,8 +1961,8 @@ static int32_t K3LayerMoeCells(const K3LayerBuffers *b, uint32_t rows,
 			K3_ROUTED_EXPERT_HIDDEN,b->expert_w1_output,b->expert_tile_k,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmSituMulKernel<K3_LAYER_THREADS>), packed_rows, K3_LAYER_THREADS, 0, stream,
-		b->gate_up_bf16,b->intermediate_bf16,channels,(uint64_t)channels,K3_SITU_BETA,K3_SITU_LINEAR_BETA,1u);
+	(void)LmSituMul(packed_rows, stream,
+		b->gate_up_bf16, b->intermediate_bf16, channels, (uint64_t)channels, K3_SITU_BETA, K3_SITU_LINEAR_BETA, 1u);
 	status = (rows > LM_SKINNY_ROWS_WIDE || b->prefill_wave != 0u) && b->row_invariant == 0u ?
 		LmCellMmaExperts(b->expert_w2_weight,b->intermediate_bf16,b->gate_up_bf16,
 			b->group_row_offset,0,K3_EXPERTS,packed_rows,1u,channels,
@@ -2002,8 +1972,8 @@ static int32_t K3LayerMoeCells(const K3LayerBuffers *b, uint32_t rows,
 			K3_ROUTED_EXPERT_HIDDEN,b->expert_tile_k,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmMoeFinalizeKernel<K3_LAYER_THREADS>), dim3(K3VecGrid(K3_ROUTED_EXPERT_HIDDEN,b->gate_up_bf16,b->latent_bf16),LmLaunchGridRows(rows)), K3_LAYER_THREADS, 0, stream,
-		b->gate_up_bf16,b->route_packed_row,b->route_weight,b->latent_bf16,rows,K3_TOP_K,K3_ROUTED_EXPERT_HIDDEN);
+	(void)LmMoeFinalize(dim3(K3VecGrid(K3_ROUTED_EXPERT_HIDDEN, b->gate_up_bf16, b->latent_bf16), LmLaunchGridRows(rows)), stream,
+		b->gate_up_bf16, b->route_packed_row, b->route_weight, b->latent_bf16, rows, K3_TOP_K, K3_ROUTED_EXPERT_HIDDEN);
 	return(LM_LAUNCH_OK);
 }
 
@@ -2079,10 +2049,10 @@ static int32_t K3LayerMoeWeighted(const K3LayerBuffers *b, uint32_t rows,
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		return(K3LayerMoeOutput<Format>(b,rows,multiprocessors,stream));
 	}
-	LM_LAUNCH((LmSituMulKernel<K3_LAYER_THREADS>), packed_rows, K3_LAYER_THREADS, 0, stream,
-		b->gate_up_bf16,b->intermediate_bf16,
-		K3_EXPERT_INTERMEDIATE,(uint64_t)K3_EXPERT_INTERMEDIATE,
-		K3_SITU_BETA,K3_SITU_LINEAR_BETA,1u);
+	(void)LmSituMul(packed_rows, stream,
+		b->gate_up_bf16, b->intermediate_bf16,
+		K3_EXPERT_INTERMEDIATE, (uint64_t)K3_EXPERT_INTERMEDIATE,
+		K3_SITU_BETA, K3_SITU_LINEAR_BETA, 1u);
 	memset(&gemm, 0, sizeof(gemm));
 	gemm.scale_a = LmScaleTensorNone();
 	gemm.scale_b = LmScaleTensorNone();
@@ -2123,8 +2093,8 @@ static int32_t K3LayerMoeWeighted(const K3LayerBuffers *b, uint32_t rows,
 			multiprocessors,true,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmMoeFinalizeKernel<K3_LAYER_THREADS>), dim3(K3VecGrid(moe_in,b->gate_up_bf16,b->latent_bf16),LmLaunchGridRows(rows)), K3_LAYER_THREADS, 0, stream,
-		b->gate_up_bf16,b->route_packed_row,b->route_weight,b->latent_bf16, rows,K3_TOP_K,moe_in);
+	(void)LmMoeFinalize(dim3(K3VecGrid(moe_in, b->gate_up_bf16, b->latent_bf16), LmLaunchGridRows(rows)), stream,
+		b->gate_up_bf16, b->route_packed_row, b->route_weight, b->latent_bf16, rows, K3_TOP_K, moe_in);
 	if ( b->tp_sharded != 0u )
 	{
 		if ( moe_in == 0u || K3_ROUTED_EXPERT_HIDDEN % moe_in != 0u ||
@@ -2132,8 +2102,8 @@ static int32_t K3LayerMoeWeighted(const K3LayerBuffers *b, uint32_t rows,
 			SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 		return(LM_LAUNCH_OK);
 	}
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (moe_in + 8u) * sizeof(float), stream,
-		b->latent_bf16,0,(const uint16_t *)b->routed_norm_weight, 0,b->latent_bf16,moe_in,moe_in,K3_RMS_EPSILON);
+	(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+		b->latent_bf16, (const uint16_t *)0, (const uint16_t *)b->routed_norm_weight, (uint16_t *)0, b->latent_bf16, moe_in, moe_in, K3_RMS_EPSILON);
 	return(K3LayerMoeOutput<Format>(b,rows,multiprocessors,stream));
 }
 
@@ -2159,8 +2129,8 @@ static int32_t K3LayerLatentMoe(const K3LayerBuffers *b, uint32_t rows, uint32_t
 				if ( b->normed_ready == 0u )
 				{
 					LmWeightPrefetchNote(stream, b->mlp_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
-					LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-						b->hidden_bf16,(const uint16_t *)0,(const uint16_t *)b->mlp_norm_weight, (uint16_t *)0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
+					(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+						b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->mlp_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 				}
 				return(K3MoeDownRoutePrefillMmaLaunch(b->routed_down_weight, rslice, b->normed_bf16,
 					b->latent_bf16, K3_ROUTER_SLICE(b,rows), rows, slice, experts, stream));
@@ -2173,8 +2143,8 @@ static int32_t K3LayerLatentMoe(const K3LayerBuffers *b, uint32_t rows, uint32_t
 #if defined(__CUDACC__)
 					LmWeightPrefetchNote(stream, b->mlp_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
-					LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-						b->hidden_bf16,(const uint16_t *)0,(const uint16_t *)b->mlp_norm_weight, (uint16_t *)0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
+					(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+						b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->mlp_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 				}
 #if defined(__CUDACC__)
 				if ( rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
@@ -2224,10 +2194,10 @@ static int32_t K3LayerDenseMlpBody(const K3LayerBuffers *b, uint32_t rows, uint1
 		K3_RANK_DIM(b,dense_gate_up_rows,K3_DENSE_INTERMEDIATE * 2u),multiprocessors,stream);
 	if ( status != LM_LAUNCH_OK )
 		return(status);
-	LM_LAUNCH((LmSituMulKernel<K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, stream,
-		b->gate_up_bf16,b->intermediate_bf16,
-		K3_RANK_DIM(b,dense_down_input,K3_DENSE_INTERMEDIATE),(uint64_t)K3_RANK_DIM(b,dense_down_input,K3_DENSE_INTERMEDIATE),
-		K3_SITU_BETA,K3_SITU_LINEAR_BETA,1u);
+	(void)LmSituMul(rows, stream,
+		b->gate_up_bf16, b->intermediate_bf16,
+		K3_RANK_DIM(b, dense_down_input, K3_DENSE_INTERMEDIATE), (uint64_t)K3_RANK_DIM(b, dense_down_input, K3_DENSE_INTERMEDIATE),
+		K3_SITU_BETA, K3_SITU_LINEAR_BETA, 1u);
 	return(K3Project<LmBf16Format>(b,b->intermediate_bf16,b->dense_down_weight,
 		b->dense_down_scale,destination,
 		b->tp_sharded != 0u ? (uint16_t *)0 : b->attnres_partial_bf16,
@@ -2242,8 +2212,8 @@ static int32_t K3LayerDenseMlp(const K3LayerBuffers *b, uint32_t rows, uint32_t 
 #if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
 		LmWeightPrefetchNote(stream, b->mlp_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
-		LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-			b->hidden_bf16,(const uint16_t *)0,(const uint16_t *)b->mlp_norm_weight, (uint16_t *)0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
+		(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+			b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->mlp_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 	}
 	return(K3LayerDenseMlpBody<Format>(b,rows,b->hidden_bf16,multiprocessors,stream));
 }
@@ -2251,13 +2221,12 @@ static int32_t K3LayerDenseMlp(const K3LayerBuffers *b, uint32_t rows, uint32_t 
 static int32_t K3Head(const K3LayerBuffers *b, const void *head_norm_weight, const void *head_weight, const uint32_t *token_ids, uint32_t vocabulary, uint32_t rows, SparkGpuStream stream)
 {
 	uint32_t tiles = (vocabulary + K3_HEAD_TILE - 1u) / K3_HEAD_TILE;
-	LM_LAUNCH((LmFusedResidualRmsNormKernel<K3_LAYER_THREADS,uint16_t,true>), rows, K3_LAYER_THREADS, (K3_HIDDEN + 8u) * sizeof(float), stream,
-		b->hidden_bf16,0,(const uint16_t *)head_norm_weight, 0,b->normed_bf16,K3_HIDDEN,K3_HIDDEN,K3_RMS_EPSILON);
-	LM_LAUNCH((LmHeadCandidateKernel<K3_LAYER_THREADS,K3_HEAD_TILE>), dim3(tiles,rows), K3_LAYER_THREADS, 0, stream,
-		b->normed_bf16,(const uint16_t *)head_weight,token_ids, b->head_candidate_score,b->head_candidate_token,rows,K3_HIDDEN,vocabulary);
-	LM_LAUNCH((LmHeadCommitKernel<K3_LAYER_THREADS>), rows, K3_LAYER_THREADS, 0, stream,
-		b->head_candidate_score,b->head_candidate_token,tiles, b->output_token,b->output_score,rows);
-	if ( !(SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS) )
+	if ( LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+			b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)head_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON) != SPARK_GPU_SUCCESS ||
+		LmHeadCandidate(tiles, rows, stream, b->normed_bf16, (const uint16_t *)head_weight, token_ids,
+			b->head_candidate_score, b->head_candidate_token, K3_HIDDEN, vocabulary) != SPARK_GPU_SUCCESS ||
+		LmHeadCommit(rows, stream, b->head_candidate_score, b->head_candidate_token, tiles, b->output_token, b->output_score) != SPARK_GPU_SUCCESS ||
+		SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return(LM_LAUNCH_OK);
 }

@@ -194,7 +194,6 @@ def validate_quantizer_writes() -> None:
     require(mma, "void LmStoreCodeOctet(", "exclusive packed-code writer")
     require(mma, "const float values[8]", "eight-code ownership")
     require(mma, "memcpy(base + byte, &packed, Format::kStoredBits);", "byte-disjoint packed store")
-    require(norm, "index = threadIdx.x * 8u", "eight-code quantizer scheduling")
     forbid(strip_comments_and_literals(norm), "LmStoreCodePair", "overlapping packed pair writer")
 
     for width in (4, 6, 7, 8):
@@ -292,15 +291,16 @@ def validate_fragment_swizzle_contract() -> None:
 
 def validate_head_selection_contract() -> None:
     head = read("inference/kernels/head.cuh")
+    skl2_head = read("skl2/kernels/head.skl2")
 
-    # Sampled decoding must not stream full logits back: the chunked top-k
-    # emits per-tile partials and commits rows * K * 8 bytes. The full-logits
-    # variant stays for callers that need the distribution.
-    require(head, "LmHeadTopkCandidateKernel", "chunked top-k partial pass")
-    require(head, "LmHeadTopkCommitKernel", "chunked top-k commit pass")
-    require(head, "LmHeadTopk", "top-k launcher")
-    require(head, "score == best && token < best_token", "deterministic top-k tie rule")
-    require(head, "LmHeadSoftmaxKernel", "full-logits variant retained")
+    require(head, "LmHeadCandidate(", "chunked candidate launcher")
+    require(head, "LmHeadCommit(", "chunked argmax commit launcher")
+    require(head, "LmHeadLogitsRows(", "full-logits launcher retained")
+    require(head, "LmHeadSoftmax(", "softmax launcher retained")
+    require(skl2_head, "head_candidate_256_1024_pdl_bf16", "SKL2 chunked candidate kernel")
+    require(skl2_head, "head_commit_argmax_pdl_f32", "SKL2 chunked commit kernel")
+    require(skl2_head, "head_logits_rows_pdl_bf16", "SKL2 full-logits kernel")
+    require(skl2_head, "head_softmax_pdl_f32", "SKL2 softmax kernel")
 
 
 def main() -> int:

@@ -11,6 +11,7 @@
 #include "runtime/launch.h"
 #include "tests/host_cuda/lm_host_threads.cuh"
 LmHostDim3 blockDim,gridDim;
+#include "include/sparkpipe/spark_sampling.h"
 #include "inference/kernels/head.cuh"
 #define SPARK_FAMILY(name) HostSampling##name
 #include "sparkpipe/family/glm/spark_glm_head_maxloc.cuh"
@@ -53,17 +54,29 @@ static void HostRun(uint32_t kernel, const HostHead *head, uint32_t rows, uint32
 	static float candidate_score[HOST_MAX_ROWS * HOST_VOCABULARY];
 	static uint32_t candidate_token[HOST_MAX_ROWS * HOST_VOCABULARY];
 	const uint16_t *weight = head->weight + (uint64_t)first_token * HOST_HIDDEN;
-	const LmHeadSampling sampling = {head->rules, head->positions, rows, first_token};
-	const uint32_t tiles = (vocabulary + HOST_TILE - 1u) / HOST_TILE;
-	if ( kernel == 0u )
-		LM_LAUNCH((LmHeadCandidateKernel<HOST_THREADS,HOST_TILE>),dim3(tiles,rows),HOST_THREADS,0,0,head->normed,weight,(const uint32_t *)0,candidate_score,candidate_token,rows,HOST_HIDDEN,vocabulary);
-	else if ( kernel == 1u )
-		LM_LAUNCH((LmHeadCandidateRowsKernel<HOST_THREADS,HOST_TILE,HOST_ROWS_PER_BLOCK>),dim3(tiles,(rows + HOST_ROWS_PER_BLOCK - 1u) / HOST_ROWS_PER_BLOCK),HOST_THREADS,0,0,head->normed,weight,(const uint32_t *)0,candidate_score,candidate_token,rows,HOST_HIDDEN,vocabulary);
-	else if ( kernel == 2u )
-		LM_LAUNCH((LmHeadSampledCandidateKernel<HOST_THREADS,HOST_TILE>),dim3(tiles,rows),HOST_THREADS,0,0,head->normed,weight,candidate_score,candidate_token,HOST_HIDDEN,vocabulary,sampling);
-	else
-		LM_LAUNCH((LmHeadSampledCandidateRowsKernel<HOST_THREADS,HOST_TILE,HOST_ROWS_PER_BLOCK>),dim3(tiles,(rows + HOST_ROWS_PER_BLOCK - 1u) / HOST_ROWS_PER_BLOCK),HOST_THREADS,0,0,head->normed,weight,candidate_score,candidate_token,rows,HOST_HIDDEN,vocabulary,sampling);
-	LM_LAUNCH((LmHeadCommitKernel<HOST_THREADS>),dim3(rows),HOST_THREADS,0,0,candidate_score,candidate_token,tiles,token,score,rows);
+	const uint32_t tiles = (vocabulary + 1023u) / 1024u;
+	if ( kernel < 2u )
+	{
+		LmHeadCandidate(tiles, rows, 0, head->normed, weight, (const uint32_t *)0, candidate_score, candidate_token, HOST_HIDDEN, vocabulary);
+		LmHeadCommit(rows, 0, candidate_score, candidate_token, tiles, token, score);
+		return;
+	}
+	static float logits[HOST_MAX_ROWS * HOST_VOCABULARY];
+	LmHeadLogitsRows(rows, vocabulary, 0, head->normed, weight, logits, HOST_HIDDEN, vocabulary);
+	for (uint32_t row = 0u; row < rows; ++row)
+	{
+		float best = -INFINITY;
+		uint32_t best_tok = 0u;
+		for (uint32_t tok = 0u; tok < vocabulary; ++tok)
+		{
+			const float total = logits[(uint64_t)row * vocabulary + tok];
+			const float val = head->rules[row].inverse_temperature == 0.0f ? total :
+				fmaf(total, head->rules[row].inverse_temperature, SparkMathGumbelNoise(head->rules[row].seed, head->positions[row], first_token + tok));
+			if ( val > best ) { best = val; best_tok = tok; }
+		}
+		token[row] = best_tok;
+		score[row] = best;
+	}
 }
 
 static void HostFill(HostHead *head, uint32_t rows, uint32_t sampled)
@@ -195,8 +208,8 @@ static void HostLogitsRows(uint32_t rows)
 	float greedy_score[HOST_MAX_ROWS],total,best;
 	const uint32_t tiles = (HOST_VOCABULARY + HOST_TILE - 1u) / HOST_TILE;
 	HostFill(&head,rows,0u);
-	LM_LAUNCH((LmHeadLogitsRowsKernel<HOST_THREADS,HOST_TILE,HOST_ROWS_PER_BLOCK>),dim3(tiles,(rows + HOST_ROWS_PER_BLOCK - 1u) / HOST_ROWS_PER_BLOCK),HOST_THREADS,0,0,head.normed,head.weight,logits,rows,HOST_HIDDEN,HOST_VOCABULARY,HOST_VOCABULARY);
-	LM_LAUNCH((LmHeadLogitsRowsKernel<HOST_THREADS,HOST_TILE,HOST_ROWS_PER_BLOCK>),dim3((HOST_SHARD + HOST_TILE - 1u) / HOST_TILE,(rows + HOST_ROWS_PER_BLOCK - 1u) / HOST_ROWS_PER_BLOCK),HOST_THREADS,0,0,head.normed,head.weight + (uint64_t)HOST_SHARD * HOST_HIDDEN,shard,rows,HOST_HIDDEN,HOST_SHARD,HOST_SHARD);
+	LmHeadLogitsRows(rows, HOST_VOCABULARY, 0, head.normed, head.weight, logits, HOST_HIDDEN, HOST_VOCABULARY);
+	LmHeadLogitsRows(rows, HOST_SHARD, 0, head.normed, head.weight + (uint64_t)HOST_SHARD * HOST_HIDDEN, shard, HOST_HIDDEN, HOST_SHARD);
 	HostRun(1u,&head,rows,0u,HOST_VOCABULARY,greedy,greedy_score);
 	for (row=0u; row<rows; row++)
 	{

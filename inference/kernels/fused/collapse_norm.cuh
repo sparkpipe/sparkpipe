@@ -20,7 +20,16 @@ static __device__ __forceinline__ void LmHcCollapseNormRow(const uint16_t *input
 	float total = 0.0f, scale;
 	for ( index = threadIdx.x; index < dimension; index += THREADS )
 	{
-		float value = LmBf16ToFloat(streams != 0 ? LmHcCollapseElement<STREAMS>(streams, pre, row, dimension, index) : input[base + index]);
+		float value;
+		if ( streams != 0 )
+		{
+			float total_c = 0.0f;
+			for ( uint32_t s = 0u; s < STREAMS; ++s )
+				total_c += pre[(uint64_t)row * STREAMS + s] * LmBf16ToFloat(streams[((uint64_t)row * STREAMS + s) * dimension + index]);
+			value = LmBf16ToFloat(LmFloatToBf16(total_c));
+		}
+		else
+			value = LmBf16ToFloat(input[base + index]);
 		values[index] = value;
 		total += value * value;
 	}

@@ -1522,11 +1522,9 @@ static void TestPhase3HybridDirectSq(MeshFixture *f)
                         f->doorbell_dev, f->gate_dev, f->control, rank, degree, f->local_dev, f->out_ref, f->scratch,
                         elems, op, 1u, 1u, routes, f->staging_dev, 2000000000ull, SPARK_TP_MESH_STAGE_ALL));
                 if ( is_hc != 0u )
-                    LmHcPostF32SourceMajorKernel<4u><<<dim3((width / 8u + 255u) / 256u, rows), 256u, 0, f->stream>>>(
-                        f->out_ref, d_post, d_comb, d_st_ref, width);
+                    CUDA_OK(LmHcPostF32SourceMajor<4u>(rows, f->stream, f->out_ref, d_post, d_comb, d_st_ref, width));
                 else
-                    LmAddRowsKernel<256u><<<dim3((width / 8u + 255u) / 256u, rows), 256u, 0, f->stream>>>(
-                        d_st_ref, f->out_ref, d_st_ref, rows, width);
+                    CUDA_OK(LmAddRows(dim3((width / 8u + 255u) / 256u, rows), f->stream, d_st_ref, f->out_ref, d_st_ref, rows, width));
                 CUDA_OK(cudaStreamSynchronize(f->stream));
                 CUDA_OK(cudaMemcpy(h_ref_out, d_st_ref, cmp_bytes, cudaMemcpyDeviceToHost));
 
@@ -1563,11 +1561,9 @@ static void TestPhase3HybridDirectSq(MeshFixture *f)
                         f->doorbell_dev, f->gate_dev, f->control, rank, degree, f->local_dev, f->out_ref, f->scratch,
                         elems, op, 1u, 1u, routes, f->staging_dev, 2000000000ull, SPARK_TP_MESH_STAGE_ALL));
                     if ( is_hc != 0u )
-                        LmHcPostF32SourceMajorKernel<4u><<<dim3((width / 8u + 255u) / 256u, rows), 256u, 0, f->stream>>>(
-                            f->out_ref, d_post, d_comb, d_st_ref, width);
+                        CUDA_OK(LmHcPostF32SourceMajor<4u>(rows, f->stream, f->out_ref, d_post, d_comb, d_st_ref, width));
                     else
-                        LmAddRowsKernel<256u><<<dim3((width / 8u + 255u) / 256u, rows), 256u, 0, f->stream>>>(
-                            d_st_ref, f->out_ref, d_st_ref, rows, width);
+                        CUDA_OK(LmAddRows(dim3((width / 8u + 255u) / 256u, rows), f->stream, d_st_ref, f->out_ref, d_st_ref, rows, width));
                     CUDA_OK(cudaStreamEndCapture(f->stream, &u_graph));
                     CUDA_OK(cudaGraphInstantiate(&u_exec, u_graph, 0, 0, 0));
                     for ( uint32_t k = 0u; k < 8u; ++k ) { CUDA_OK(cudaGraphLaunch(u_exec, f->stream)); CUDA_OK(cudaGraphLaunch(exec, f->stream)); }

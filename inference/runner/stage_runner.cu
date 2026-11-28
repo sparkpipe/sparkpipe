@@ -1574,23 +1574,23 @@ static SparkStatus StageRunnerDistribution(SparkStageRunnerState *state,
 		rows = count - first < state->distribution_chunk_rows ? count - first : state->distribution_chunk_rows;
 		if ( LmStageRowsGather(state->distribution_rows + first, state->hidden, state->distribution_hidden, rows, hidden, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		SparkGpuError norm_err = SPARK_GPU_SUCCESS;
 		if ( state->geometry.head_prenormed == 0u && state->geometry.head_norm_f32 != 0u && state->geometry.head_norm_round_first != 0u )
-			LM_LAUNCH((LmFusedResidualRmsNormKernel<LM_STAGE_HEAD_THREADS,float,true>), rows, LM_STAGE_HEAD_THREADS, (hidden + 8u) * sizeof(float), stream,
-				state->distribution_hidden, 0, (const float *)state->head_norm_weight, 0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
+			norm_err = LmFusedResidualRmsNorm<float, true>(rows, stream,
+				state->distribution_hidden, (const uint16_t *)0, (const float *)state->head_norm_weight, (uint16_t *)0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
 		else if ( state->geometry.head_prenormed == 0u && state->geometry.head_norm_f32 != 0u )
-			LM_LAUNCH((LmFusedResidualRmsNormKernel<LM_STAGE_HEAD_THREADS,float>), rows, LM_STAGE_HEAD_THREADS, (hidden + 8u) * sizeof(float), stream,
-				state->distribution_hidden, 0, (const float *)state->head_norm_weight, 0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
+			norm_err = LmFusedResidualRmsNorm<float, false>(rows, stream,
+				state->distribution_hidden, (const uint16_t *)0, (const float *)state->head_norm_weight, (uint16_t *)0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
 		else if ( state->geometry.head_prenormed == 0u && state->geometry.head_norm_round_first != 0u )
-			LM_LAUNCH((LmFusedResidualRmsNormKernel<LM_STAGE_HEAD_THREADS,uint16_t,true>), rows, LM_STAGE_HEAD_THREADS, (hidden + 8u) * sizeof(float), stream,
-				state->distribution_hidden, 0, state->head_norm_weight, 0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
+			norm_err = LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+				state->distribution_hidden, (const uint16_t *)0, state->head_norm_weight, (uint16_t *)0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
 		else if ( state->geometry.head_prenormed == 0u )
-			LM_LAUNCH((LmFusedResidualRmsNormKernel<LM_STAGE_HEAD_THREADS,uint16_t>), rows, LM_STAGE_HEAD_THREADS, (hidden + 8u) * sizeof(float), stream,
-				state->distribution_hidden, 0, state->head_norm_weight, 0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
-		LM_LAUNCH((LmHeadLogitsRowsKernel<LM_STAGE_HEAD_THREADS,STAGE_RUNNER_DISTRIBUTION_HEAD_TILE,STAGE_RUNNER_DISTRIBUTION_HEAD_ROWS>),
-			dim3((slice + STAGE_RUNNER_DISTRIBUTION_HEAD_TILE - 1u) / STAGE_RUNNER_DISTRIBUTION_HEAD_TILE, (rows + STAGE_RUNNER_DISTRIBUTION_HEAD_ROWS - 1u) / STAGE_RUNNER_DISTRIBUTION_HEAD_ROWS),
-			LM_STAGE_HEAD_THREADS, 0, stream, state->geometry.head_prenormed != 0u ? state->distribution_hidden : state->distribution_normed,
-			state->head_weight, state->distribution_logits, rows, hidden, slice, slice);
-		if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ||
+			norm_err = LmFusedResidualRmsNorm<uint16_t, false>(rows, stream,
+				state->distribution_hidden, (const uint16_t *)0, state->head_norm_weight, (uint16_t *)0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
+		if ( norm_err != SPARK_GPU_SUCCESS ||
+			LmHeadLogitsRows(rows, slice, stream, state->geometry.head_prenormed != 0u ? state->distribution_hidden : state->distribution_normed,
+				state->head_weight, state->distribution_logits, hidden, slice) != SPARK_GPU_SUCCESS ||
+			SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ||
 			LmStageSoftcap(state->distribution_logits, (uint64_t)rows * slice, state->geometry.logit_softcap, state->geometry.logit_scale, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( tp == 1u )

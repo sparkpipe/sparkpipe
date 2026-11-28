@@ -65,19 +65,20 @@ static int32_t LmStageNormRows(const LmStageHeadRows &head, uint32_t rows, Spark
 {
 	if ( head.prenormed != 0u )
 		return(head.normed_bf16 == head.hidden_bf16 ? LM_LAUNCH_OK : LM_LAUNCH_ERR_SHAPE);
+	SparkGpuError err;
 	if ( head.norm_f32 != 0u && head.norm_round_first != 0u )
-		LM_LAUNCH_DEPENDENT((LmFusedResidualRmsNormKernel<LM_STAGE_HEAD_THREADS,float,true>), rows, LM_STAGE_HEAD_THREADS, (head.hidden + 8u) * sizeof(float), stream,
-			head.hidden_bf16,(const uint16_t *)0,(const float *)head.norm_weight,(uint16_t *)0,head.normed_bf16,head.hidden,head.hidden,head.epsilon);
+		err = LmFusedResidualRmsNorm<float, true>(rows, stream,
+			head.hidden_bf16, (const uint16_t *)0, (const float *)head.norm_weight, (uint16_t *)0, head.normed_bf16, head.hidden, head.hidden, head.epsilon);
 	else if ( head.norm_f32 != 0u )
-		LM_LAUNCH_DEPENDENT((LmFusedResidualRmsNormKernel<LM_STAGE_HEAD_THREADS,float>), rows, LM_STAGE_HEAD_THREADS, (head.hidden + 8u) * sizeof(float), stream,
-			head.hidden_bf16,(const uint16_t *)0,(const float *)head.norm_weight,(uint16_t *)0,head.normed_bf16,head.hidden,head.hidden,head.epsilon);
+		err = LmFusedResidualRmsNorm<float, false>(rows, stream,
+			head.hidden_bf16, (const uint16_t *)0, (const float *)head.norm_weight, (uint16_t *)0, head.normed_bf16, head.hidden, head.hidden, head.epsilon);
 	else if ( head.norm_round_first != 0u )
-		LM_LAUNCH_DEPENDENT((LmFusedResidualRmsNormKernel<LM_STAGE_HEAD_THREADS,uint16_t,true>), rows, LM_STAGE_HEAD_THREADS, (head.hidden + 8u) * sizeof(float), stream,
-			head.hidden_bf16,(const uint16_t *)0,(const uint16_t *)head.norm_weight,(uint16_t *)0,head.normed_bf16,head.hidden,head.hidden,head.epsilon);
+		err = LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+			head.hidden_bf16, (const uint16_t *)0, (const uint16_t *)head.norm_weight, (uint16_t *)0, head.normed_bf16, head.hidden, head.hidden, head.epsilon);
 	else
-		LM_LAUNCH_DEPENDENT((LmFusedResidualRmsNormKernel<LM_STAGE_HEAD_THREADS,uint16_t>), rows, LM_STAGE_HEAD_THREADS, (head.hidden + 8u) * sizeof(float), stream,
-			head.hidden_bf16,(const uint16_t *)0,(const uint16_t *)head.norm_weight,(uint16_t *)0,head.normed_bf16,head.hidden,head.hidden,head.epsilon);
-	return(SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH);
+		err = LmFusedResidualRmsNorm<uint16_t, false>(rows, stream,
+			head.hidden_bf16, (const uint16_t *)0, (const uint16_t *)head.norm_weight, (uint16_t *)0, head.normed_bf16, head.hidden, head.hidden, head.epsilon);
+	return(err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH);
 }
 
 static int32_t LmStageHeadSlice(const LmStageHeadRows &head, uint32_t rows, SparkGpuStream stream)
@@ -85,11 +86,9 @@ static int32_t LmStageHeadSlice(const LmStageHeadRows &head, uint32_t rows, Spar
 	const uint32_t tiles = (head.vocab_slice_rows + LM_STAGE_HEAD_TILE - 1u) / LM_STAGE_HEAD_TILE;
 	if ( LmStageNormRows(head,rows,stream) != LM_LAUNCH_OK )
 		return(LM_LAUNCH_ERR_LAUNCH);
-	LM_LAUNCH_DEPENDENT((LmHeadCandidateKernel<LM_STAGE_HEAD_THREADS,LM_STAGE_HEAD_TILE>), dim3(tiles,rows), LM_STAGE_HEAD_THREADS, 0, stream,
-		head.normed_bf16,(const uint16_t *)head.head_weight,(const uint32_t *)0,head.candidate_score,head.candidate_token,rows,head.hidden,head.vocab_slice_rows);
-	LM_LAUNCH_DEPENDENT((LmHeadCommitKernel<LM_STAGE_HEAD_THREADS>), rows, LM_STAGE_HEAD_THREADS, 0, stream,
-		head.candidate_score,head.candidate_token,tiles,head.output_token,head.output_score,rows);
-	if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+	if ( LmHeadCandidate(tiles, rows, stream, head.normed_bf16, (const uint16_t *)head.head_weight, (const uint32_t *)0,
+			head.candidate_score, head.candidate_token, head.hidden, head.vocab_slice_rows) != SPARK_GPU_SUCCESS ||
+		LmHeadCommit(rows, stream, head.candidate_score, head.candidate_token, tiles, head.output_token, head.output_score) != SPARK_GPU_SUCCESS )
 		return(LM_LAUNCH_ERR_LAUNCH);
 	if ( head.rank_offset == 0u || rows == 0u )
 		return(LM_LAUNCH_OK);

@@ -1182,8 +1182,8 @@ struct GemmaModel : CudaStage<GemmaModel<G>>
 	{
 		uint16_t *hidden = frame.step->hidden_bf16;
 		(void)state;
-		LM_LAUNCH((LmHeadRmsNormKernel<GM_THREADS,float>), dim3(1u,frame.step->rows), GM_THREADS, 0, frame.stream,
-			hidden, (const float *)0, hidden, frame.step->rows, 1u, G::kHidden, G::kNormEpsilon, 1.0f);
+		(void)LmHeadRmsNorm<float>(frame.step->rows, 1u, frame.stream,
+			hidden, (const float *)0, hidden, G::kHidden, G::kNormEpsilon, 1.0f);
 		return SPARK_STATUS_OK;
 	}
 
@@ -1191,7 +1191,7 @@ struct GemmaModel : CudaStage<GemmaModel<G>>
 	{
 		const uint64_t width = (uint64_t)frame.step->rows * G::kHidden;
 		(void)state;
-		LM_LAUNCH((LmScaleElementsKernel<uint16_t>), LmVecBlocks<GM_THREADS>(width), GM_THREADS, 0, frame.stream, frame.step->hidden_bf16, width, scale);
+		(void)LmScaleElements<uint16_t>(LmVecBlocks<GM_THREADS>(width), frame.stream, frame.step->hidden_bf16, width, scale);
 		return SPARK_STATUS_OK;
 	}
 
@@ -1257,7 +1257,7 @@ struct GemmaModel : CudaStage<GemmaModel<G>>
 	static SparkStatus AddRows(State *state, const Frame &frame, GemmaBranch branch)
 	{
 		const uint64_t width = (uint64_t)frame.step->rows * G::kHidden;
-		LM_LAUNCH((LmAddElementsKernel), LmVecBlocks<GM_THREADS>(width), GM_THREADS, 0, frame.stream, frame.step->hidden_bf16, BranchRows(state, frame, branch), width);
+		(void)LmAddElements(LmVecBlocks<GM_THREADS>(width), frame.stream, frame.step->hidden_bf16, BranchRows(state, frame, branch), width);
 		return SPARK_STATUS_OK;
 	}
 
@@ -1272,10 +1272,10 @@ struct GemmaModel : CudaStage<GemmaModel<G>>
 		SparkStatus status = SPARK_STATUS_OK;
 		if ( state->tap_slab != 0 && state->tap_output[index] >= 0 )
 		{
-			LM_LAUNCH((LmCopyRowsStridedKernel<GM_THREADS>), dim3(LmGridBlocks<GM_THREADS>(G::kHidden), frame.step->rows), GM_THREADS, 0, frame.stream,
+			status = LmCopyRowsStrided(dim3(LmGridBlocks<GM_THREADS>(G::kHidden), frame.step->rows), frame.stream,
 				frame.step->hidden_bf16, state->tap_slab + (uint64_t)frame.step->dispatch_row_offset * state->tap_stride +
-				(uint64_t)state->tap_output[index] * G::kHidden, frame.step->rows, G::kHidden, state->tap_stride);
-			status = CudaStageLaunched();
+				(uint64_t)state->tap_output[index] * G::kHidden, frame.step->rows, G::kHidden, state->tap_stride) == SPARK_GPU_SUCCESS
+				? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 		}
 		if ( status == SPARK_STATUS_OK )
 			CudaStageLayerDone(state, index);

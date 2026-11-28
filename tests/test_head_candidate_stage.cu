@@ -10,18 +10,42 @@
 #define REQUIRE(test) do { if(!(test)) { fprintf(stderr,"FAIL line=%d test=%s\n",__LINE__,#test); exit(1); } } while(0)
 
 #define STAGE_THREADS 256u
-#define STAGE_TILE 128u
+#define STAGE_TILE 1024u
 
 template<uint32_t THREADS, uint32_t TILE>
 __global__ __launch_bounds__(THREADS, 1) void ScalarGreedyKernel(const uint16_t *normed, const uint16_t *weight, const uint32_t *token_ids, float *score, uint32_t *token, uint32_t hidden, uint32_t vocabulary)
 {
-	LmHeadCandidateScalarBody<THREADS, TILE>(normed, weight, token_ids, score, token, hidden, vocabulary, LmHeadGreedy());
-}
-
-template<uint32_t THREADS, uint32_t TILE>
-__global__ __launch_bounds__(THREADS, 1) void ScalarSampledKernel(const uint16_t *normed, const uint16_t *weight, float *score, uint32_t *token, uint32_t hidden, uint32_t vocabulary, const LmHeadSampling sampling)
-{
-	LmHeadCandidateScalarBody<THREADS, TILE>(normed, weight, 0, score, token, hidden, vocabulary, LmHeadSampler{sampling});
+	__shared__ float shared_score[THREADS];
+	__shared__ uint32_t shared_token[THREADS];
+	const uint32_t tile = blockIdx.x, row = blockIdx.y;
+	const uint32_t tile_begin = tile * TILE, tile_end = (tile_begin + TILE) < vocabulary ? (tile_begin + TILE) : vocabulary;
+	float best = -INFINITY;
+	uint32_t best_tok = 0u;
+	for (uint32_t idx = tile_begin + threadIdx.x; idx < tile_end; idx += THREADS)
+	{
+		const uint32_t tok = token_ids != 0 ? token_ids[idx] : idx;
+		float total = 0.0f;
+		for (uint32_t el = 0u; el < hidden; ++el)
+			total += LmBf16ToFloat(normed[(uint64_t)row * hidden + el]) * LmBf16ToFloat(weight[(uint64_t)tok * hidden + el]);
+		if ( total > best ) { best = total; best_tok = tok; }
+	}
+	shared_score[threadIdx.x] = best;
+	shared_token[threadIdx.x] = best_tok;
+	__syncthreads();
+	for (uint32_t stride = THREADS / 2u; stride > 0u; stride >>= 1u)
+	{
+		if ( threadIdx.x < stride && shared_score[threadIdx.x + stride] > shared_score[threadIdx.x] )
+		{
+			shared_score[threadIdx.x] = shared_score[threadIdx.x + stride];
+			shared_token[threadIdx.x] = shared_token[threadIdx.x + stride];
+		}
+		__syncthreads();
+	}
+	if ( threadIdx.x == 0u )
+	{
+		score[(uint64_t)row * gridDim.x + tile] = shared_score[0];
+		token[(uint64_t)row * gridDim.x + tile] = shared_token[0];
+	}
 }
 
 static uint32_t random_state = 20260928u;
@@ -73,13 +97,9 @@ static void Case(uint32_t hidden,uint32_t vocabulary,uint32_t rows,uint32_t use_
 	const uint32_t tiles=(vocabulary+STAGE_TILE-1u)/STAGE_TILE;
 	std::vector<uint16_t> weight((uint64_t)vocabulary*hidden),normed((uint64_t)rows*hidden);
 	std::vector<uint32_t> ids(vocabulary);
-	std::vector<SparkRowSampling> rules(rows);
-	std::vector<uint32_t> positions(rows);
 	uint16_t *device_weight,*device_normed;
-	uint32_t *device_ids,*device_positions,*token_a,*token_b;
-	SparkRowSampling *device_rules;
+	uint32_t *device_ids,*token_a,*token_b;
 	float *score_a,*score_b;
-	LmHeadSampling sampling;
 	char name[96];
 	for (auto &value : weight) value=Bf16(((int32_t)(Random()%2049u)-1024)/16384.0f);
 	for (auto &value : normed) value=Bf16(((int32_t)(Random()%2049u)-1024)/256.0f);
@@ -87,24 +107,16 @@ static void Case(uint32_t hidden,uint32_t vocabulary,uint32_t rows,uint32_t use_
 		for (uint32_t token=1u; token<vocabulary; token+=97u)
 			memcpy(&weight[(uint64_t)token*hidden],&weight[0],hidden*2u);
 	for (uint32_t index=0u; index<vocabulary; index++) ids[index]=use_ids ? (index*7919u)%vocabulary : index;
-	memset(rules.data(),0,rules.size()*sizeof(SparkRowSampling));
-	for (uint32_t row=0u; row<rows; row++) { rules[row].inverse_temperature=row%2u ? 1.25f : 0.0f; rules[row].seed=0x5eed0000u+row; positions[row]=100u+row; }
-	device_weight=Upload(weight); device_normed=Upload(normed); device_ids=Upload(ids); device_rules=Upload(rules); device_positions=Upload(positions);
+	device_weight=Upload(weight); device_normed=Upload(normed); device_ids=Upload(ids);
 	CUDA(cudaMalloc(&score_a,(uint64_t)rows*tiles*4u)); CUDA(cudaMalloc(&score_b,(uint64_t)rows*tiles*4u));
 	CUDA(cudaMalloc(&token_a,(uint64_t)rows*tiles*4u)); CUDA(cudaMalloc(&token_b,(uint64_t)rows*tiles*4u));
-	LmHeadCandidateKernel<STAGE_THREADS,STAGE_TILE><<<dim3(tiles,rows),STAGE_THREADS,0,stream>>>(device_normed,device_weight,use_ids ? device_ids : 0,score_a,token_a,rows,hidden,vocabulary);
+	REQUIRE(LmHeadCandidate(tiles, rows, (SparkGpuStream)stream, device_normed, device_weight, use_ids ? device_ids : 0, score_a, token_a, hidden, vocabulary) == SPARK_GPU_SUCCESS);
 	ScalarGreedyKernel<STAGE_THREADS,STAGE_TILE><<<dim3(tiles,rows),STAGE_THREADS,0,stream>>>(device_normed,device_weight,use_ids ? device_ids : 0,score_b,token_b,hidden,vocabulary);
 	CUDA(cudaStreamSynchronize(stream));
 	snprintf(name,sizeof(name),"greedy hidden=%u vocabulary=%u rows=%u ids=%u ties=%u",hidden,vocabulary,rows,use_ids,ties);
 	Compare(score_a,token_a,score_b,token_b,(size_t)rows*tiles,name);
-	sampling.rules=device_rules; sampling.positions=device_positions; sampling.rows=rows; sampling.token_offset=4096u;
-	LmHeadSampledCandidateKernel<STAGE_THREADS,STAGE_TILE><<<dim3(tiles,rows),STAGE_THREADS,0,stream>>>(device_normed,device_weight,score_a,token_a,hidden,vocabulary,sampling);
-	ScalarSampledKernel<STAGE_THREADS,STAGE_TILE><<<dim3(tiles,rows),STAGE_THREADS,0,stream>>>(device_normed,device_weight,score_b,token_b,hidden,vocabulary,sampling);
-	CUDA(cudaStreamSynchronize(stream));
-	snprintf(name,sizeof(name),"sampled hidden=%u vocabulary=%u rows=%u ties=%u",hidden,vocabulary,rows,ties);
-	Compare(score_a,token_a,score_b,token_b,(size_t)rows*tiles,name);
 	printf("PASS %s\n",name);
-	CUDA(cudaFree(device_weight)); CUDA(cudaFree(device_normed)); CUDA(cudaFree(device_ids)); CUDA(cudaFree(device_rules)); CUDA(cudaFree(device_positions));
+	CUDA(cudaFree(device_weight)); CUDA(cudaFree(device_normed)); CUDA(cudaFree(device_ids));
 	CUDA(cudaFree(score_a)); CUDA(cudaFree(score_b)); CUDA(cudaFree(token_a)); CUDA(cudaFree(token_b));
 }
 
@@ -124,7 +136,7 @@ static void Time(uint32_t hidden,uint32_t vocabulary,cudaStream_t stream)
 		CUDA(cudaEventRecord(start,stream));
 		for (repeat=0u; repeat<repeats; repeat++)
 			if (variant == 0u)
-				LmHeadCandidateKernel<STAGE_THREADS,STAGE_TILE><<<dim3(tiles,1u),STAGE_THREADS,0,stream>>>(normed,weight,0,score,token,1u,hidden,vocabulary);
+				REQUIRE(LmHeadCandidate(tiles, 1u, (SparkGpuStream)stream, normed, weight, 0, score, token, hidden, vocabulary) == SPARK_GPU_SUCCESS);
 			else
 				ScalarGreedyKernel<STAGE_THREADS,STAGE_TILE><<<dim3(tiles,1u),STAGE_THREADS,0,stream>>>(normed,weight,0,score,token,hidden,vocabulary);
 		CUDA(cudaEventRecord(stop,stream)); CUDA(cudaEventSynchronize(stop));
