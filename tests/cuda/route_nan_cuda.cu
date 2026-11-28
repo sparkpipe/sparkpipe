@@ -80,9 +80,8 @@ static void Launch(uint32_t kernel, const float *logits, const float *bias, uint
 		PROBE_CUDA((LmTopkRouteLaunch<256u, PROBE_K, true, LM_TOPK_SCORE_IDENTITY>(1u, logits, 768u, indices, values, 0, 0, 1.0f, fault, 0)));
 		break;
 	case PROBE_SMALL_GROUPED:
-		LmTopkSmallKernel<256u, PROBE_K, true, 8u, 4u, LM_TOPK_SCORE_SIGMOID><<<1u, 256u, 2u * LM_TOPK_SMALL_LIMIT * sizeof(uint32_t)>>>(logits, 256u,
-			indices, values, 0, 0, 2.5f, fault);
-		PROBE_CUDA(cudaGetLastError());
+		PROBE_CUDA((LmTopkSmallLaunch<256u, PROBE_K, true, 8u, 4u, LM_TOPK_SCORE_SIGMOID>(1u, logits, 256u,
+			indices, values, 0, 0, 2.5f, fault, 0)));
 		break;
 	case PROBE_LIMITED_GROUPED:
 		PROBE_CUDA((LmTopkGroupLimitedLaunch<256u, 256u, 8u, 4u, PROBE_K>(1u, logits, bias, indices, values, 2.5f, fault, 0)));

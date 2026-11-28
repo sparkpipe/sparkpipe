@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(prefix="index-score-slots-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
                     "-I.", "-Iinclude", "-Imodel-families/common/include",
-                    "tests/cuda/index_score_slots_cuda.cu", "-o", binary], cwd=ROOT, check=True)
+                    "tests/cuda/index_score_slots_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)
     result = subprocess.run([binary], capture_output=True, text=True, timeout=900)
     print(result.stdout + result.stderr, end="")
     raise SystemExit(0 if result.returncode == 0 and "PASS index score block slots" in result.stdout else 1)

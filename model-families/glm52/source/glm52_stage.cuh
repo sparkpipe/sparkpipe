@@ -1336,10 +1336,8 @@ static int32_t GlmMoeRoute(const GlmBuffers *b, uint32_t rows, uint32_t packed_r
 					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 				return LM_LAUNCH_OK;
 			}
-		LM_LAUNCH_DEPENDENT((LmTopkSmallKernel<GLM_THREADS,S::kTopK,true,S::kExpertGroups,S::kTopGroups,LM_TOPK_SCORE_SIGMOID>), rows, GLM_THREADS,
-			2u * LM_TOPK_SMALL_LIMIT * sizeof(uint32_t), stream, b->router_logits, S::kExperts, b->route_expert, b->route_weight, b->weights->router_bias,
-			(const uint16_t *)0, S::kRoutedScale, b->route_fault);
-		if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+		if ( LmTopkSmallLaunch<GLM_THREADS,S::kTopK,true,S::kExpertGroups,S::kTopGroups,LM_TOPK_SCORE_SIGMOID>(rows, b->router_logits, S::kExperts,
+			b->route_expert, b->route_weight, b->weights->router_bias, (const uint16_t *)0, S::kRoutedScale, b->route_fault, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		status = LmRouteBuild<GLM_THREADS,S::kExperts>(b->route_expert, rows, packed_rows, S::kTopK, b->group_row_offset, b->route_packed_row,
 			b->route_source_token, b->expert_w1_rows, S::kHidden, GLM_TILE_N, b->group_tile_prefix_w1, b->group_tile_prefix_w2, stream);

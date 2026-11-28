@@ -163,22 +163,22 @@ static uint64_t Run(void)
 		{
 			CUDA(cudaMemcpy(expert, global, routes * 4u, cudaMemcpyDeviceToDevice));
 			CUDA(cudaMemcpy(weight_copy, weight, routes * 4u, cudaMemcpyDeviceToDevice));
-			LmRouteLocalKernel<<<(routes + 255u) / 256u, 256u>>>(expert, weight_copy, global_copy, routes, rank * LOCAL, LOCAL);
+			CUDA((cudaError_t)LmRouteLocalLaunch(expert, weight_copy, global_copy, routes, rank * LOCAL, LOCAL, 0));
 			REQUIRE((LmRouteBuild<THREADS,LOCAL + 1u>(expert, rows, routes, TOPK, offsets, packed_row, source, INTER, HIDDEN, 128u, tiles_up, tiles_down, 0)) == LM_LAUNCH_OK);
-			LmPackedRouteWeightKernel<<<(routes + 255u) / 256u, 256u>>>(packed_row, weight_copy, packed_weight, routes);
+			CUDA((cudaError_t)LmPackedRouteWeightLaunch(packed_row, weight_copy, packed_weight, routes, 0));
 			REQUIRE(Experts(local_gate[rank], xq, gate, offsets, source, LOCAL, rows, routes, 0u, HIDDEN, INTER) == LM_LAUNCH_OK);
 			REQUIRE(Experts(local_up[rank], xq, up, offsets, source, LOCAL, rows, routes, 0u, HIDDEN, INTER) == LM_LAUNCH_OK);
-			LmSwigluPackedKernel<<<dim3(INTER / THREADS, routes), THREADS>>>(gate, up, packed_weight, act, INTER, LIMIT);
+			CUDA((cudaError_t)LmSwigluPackedLaunch(gate, up, packed_weight, act, routes, INTER, LIMIT, 0));
 			SparkDsv41FlashLaunchFp8Qdq(0, act, (uint64_t)routes * INTER);
 			REQUIRE(Experts(local_down[rank], act, out, offsets, source, LOCAL, rows, routes, 1u, INTER, HIDDEN) == LM_LAUNCH_OK);
-			LmMoeLocalFinalizeKernel<<<dim3(HIDDEN / THREADS, rows), THREADS>>>(out, packed_row, expert, shared + (uint64_t)rank * rows * HIDDEN,
-				partials + (uint64_t)rank * rows * HIDDEN, TOPK, LOCAL, HIDDEN);
+			CUDA((cudaError_t)LmMoeLocalFinalizeLaunch(out, packed_row, expert, shared + (uint64_t)rank * rows * HIDDEN,
+				partials + (uint64_t)rank * rows * HIDDEN, rows, TOPK, LOCAL, HIDDEN, 0));
 			CUDA(cudaDeviceSynchronize());
 		}
 		SumRanks<<<256, 256>>>(partials, reference, DEGREE, (uint64_t)rows * HIDDEN);
 		REQUIRE((LmRouteBuild<THREADS,EXPERTS>(global, rows, routes, TOPK, offsets, packed_row, source, 2u * SLICE, HIDDEN_SLICE, 128u, tiles_up, tiles_down, 0)) ==
 			LM_LAUNCH_OK);
-		LmPackedRouteWeightKernel<<<(routes + 255u) / 256u, 256u>>>(packed_row, weight, packed_weight, routes);
+		CUDA((cudaError_t)LmPackedRouteWeightLaunch(packed_row, weight, packed_weight, routes, 0));
 		for ( uint32_t rank = 0u; rank < DEGREE; ++rank )
 		{
 			REQUIRE(Experts(slice_up[rank], xq, gate_up, offsets, source, EXPERTS, rows, routes, 0u, HIDDEN, 2u * SLICE) == LM_LAUNCH_OK);

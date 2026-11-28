@@ -30,5 +30,5 @@ with tempfile.TemporaryDirectory(prefix="index-select-sampled-cuda-") as directo
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
                     "-I.", "-Iinclude", "-Imodel-families/common/include",
-                    "tests/cuda/index_select_sampled_cuda.cu", "-o", binary], cwd=ROOT, check=True)
+                    "tests/cuda/index_select_sampled_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)
     subprocess.run([binary], check=True, timeout=900)

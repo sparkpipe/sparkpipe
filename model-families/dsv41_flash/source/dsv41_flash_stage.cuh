@@ -2465,7 +2465,7 @@ static SparkStatus D41MoeExchanged(D41ModelState *state, const D41Layer *layer, 
 		LmRouteBuild<D41_THREADS,D41_LOCAL_EXPERTS + 1u>(state->route_expert, rows, routes, D41_TOPK, state->group_row_offset, state->route_packed_row,
 			state->route_source_token, 2u * D41_MOE_INTER, D41_HIDDEN, D41_GEMM_TILE_N, state->tile_prefix_up, state->tile_prefix_down, stream)) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	LM_LAUNCH((LmPackedRouteWeightKernel), (routes + 255u) / 256u, 256u, 0, stream, state->route_packed_row, state->route_weight, state->packed_weight, routes);
+	LmPackedRouteWeightLaunch(state->route_packed_row, state->route_weight, state->packed_weight, routes, stream);
 	D41FinalizeMapLaunch<D41_TP>((rows + 255u) / 256u, 256u, stream, state->route_expert, state->route_packed_row, state->exchange_received, state->exchange_rows, D41_TOPK, groups, rows, D41_CELL_MX_MAPPED, state->route_output_row);
 	D41RecordPlaceLaunch<D41_TP>((routes + 255u) / 256u, 256u, stream, state->route_source_token, routes, state->exchange_received, state->exchange_rows);
 	D41CellMxCodes received = D41CellMxPacked((const uint8_t *)state->moe_received, (const uint8_t *)state->moe_received + D41_HIDDEN, D41_HIDDEN);
@@ -2687,8 +2687,7 @@ static SparkStatus D41MoeWhole(D41ModelState *state, const D41Layer *layer, cons
 			state->route_packed_row, state->route_source_token, 2u * D41_MOE_INTER, D41_HIDDEN, D41_GEMM_TILE_N, state->tile_prefix_up,
 			state->tile_prefix_down, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		LM_LAUNCH((LmPackedRouteWeightKernel), (routes + 255u) / 256u, 256u, 0, stream, state->route_packed_row, state->route_weight, state->packed_weight,
-			routes);
+		LmPackedRouteWeightLaunch(state->route_packed_row, state->route_weight, state->packed_weight, routes, stream);
 	}
 	const uint32_t fast_r16_moe = D41_ROWS && state->dump == 0 && (rows <= 12u || state->row_invariant != 0u) ? 1u : 0u;
 	const uint32_t split_mx = split != 0u && in_mx != 0u && D41MxReady(&state->mx, rows, split_width, state->row_invariant) != 0u ? 1u : 0u;
@@ -2764,8 +2763,7 @@ static SparkStatus D41MoeWhole(D41ModelState *state, const D41Layer *layer, cons
 		D41SumSourcesF32Launch(D41Blocks((uint64_t)rows * D41_HIDDEN / 8u), D41_THREADS, stream, (const float *)state->moe_gathered, state->partial, (uint64_t)rows * D41_HIDDEN, D41_TP);
 		return D41Launched();
 	}
-	LM_LAUNCH((LmMoeLocalFinalizeKernel), dim3(D41Blocks(D41_HIDDEN), rows), D41_THREADS, 0, stream, state->expert_slice, state->route_packed_row,
-		state->route_expert, state->shared_out, state->moe_final, D41_TOPK, groups, D41_HIDDEN);
+	LmMoeLocalFinalizeLaunch(state->expert_slice, state->route_packed_row, state->route_expert, state->shared_out, state->moe_final, rows, D41_TOPK, groups, D41_HIDDEN, stream);
 	status = D41Launched();
 	if ( status != SPARK_STATUS_OK )
 		return status;
@@ -2847,7 +2845,7 @@ static SparkStatus D41Moe(D41ModelState *state, const D41Layer *layer, const Spa
 			state->route_source_token, 2u * D41_EXPERT_SLICE, D41_HIDDEN_SLICE, D41_GEMM_TILE_N, state->tile_prefix_up, state->tile_prefix_down,
 			stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		LM_LAUNCH((LmPackedRouteWeightKernel), (routes + 255u) / 256u, 256u, 0, stream, state->route_packed_row, state->route_weight, state->packed_weight, routes);
+		LmPackedRouteWeightLaunch(state->route_packed_row, state->route_weight, state->packed_weight, routes, stream);
 	}
 	const uint32_t in_mx = state->mx_valid, mx_up = in_mx != 0u && state->dump == 0 && rows > D41_SKINNY_EXPERT_ROWS ? 1u : 0u;
 	state->mx_valid = 0u;
@@ -3351,7 +3349,7 @@ static SparkStatus D41TailStep(D41ModelState *state, const SparkStageRunnerStep 
 	tail->host_sequence_of_row = step->host_sequence_of_row != 0 ? step->host_sequence_of_row + first : 0;
 	if ( tail->rows == 0u )
 		return SPARK_STATUS_OK;
-	LM_LAUNCH((LmDenseRowOffsetsKernel), 1u, 1u, 0, stream, state->tail_row_begin, tail->rows);
+	LmDenseRowOffsetsLaunch(state->tail_row_begin, tail->rows, stream);
 	D41CompressedEmitPositionLaunch((tail->rows + 255u) / 256u, 256u, stream, tail->positions, state->bound_ratio2, tail->rows, 2u);
 	D41CompressedEmitPositionLaunch((tail->rows + 255u) / 256u, 256u, stream, tail->positions, state->bound_ratio1, tail->rows, 1u);
 	D41RowLanesLaunch(1u, 256u, stream, tail->sequence_row_begin, tail->sequence_row_indices, state->row_lane, state->row_ordinal);
@@ -3620,7 +3618,7 @@ struct D41Cuda : CudaStage<D41Cuda>
 			frame.wave_step.slots = frame.wave_step.positions;
 			frame.wave_step.host_slots = frame.wave_step.host_positions;
 			frame.wave_step.dispatch_row_offset = frame.root->dispatch_row_offset + first;
-			LM_LAUNCH((LmDenseRowOffsetsKernel), 1u, 1u, 0, frame.stream, state->tail_row_begin, count);
+			LmDenseRowOffsetsLaunch(state->tail_row_begin, count, frame.stream);
 			D41WaveRowIndicesLaunch((count + 255u) / 256u, 256u, frame.stream, state->wave_row_indices, count);
 			frame.wave_first = first;
 			frame.wave_next = end;

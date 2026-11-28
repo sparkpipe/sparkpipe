@@ -1414,7 +1414,7 @@ static void TestDirectIndexScoreAndFastTopk(uint32_t *rng)
 			TEST_CHECK(cudaMemset(df1, 0, 4u)); TEST_CHECK(cudaMemset(df2, 0, 4u));
 			TEST_CHECK((cudaError_t)LmTopkRouteLaunch<256u, topk, true, LM_TOPK_SCORE_SQRT_SOFTPLUS>(rows, dlog, experts, dre1, drw1, dbias, 0, 2.5f, df1, 0));
 			if ( LmRouteBuild<256u, experts>(dre1, rows, routes, topk, doff1, dpr1, dst1, 640u, 1280u, 128u, dtu1, dtd1, 0) != LM_LAUNCH_OK ) exit(1);
-			LmPackedRouteWeightKernel<<<1, 256>>>(dpr1, drw1, dpw1, routes);
+			TEST_CHECK((cudaError_t)LmPackedRouteWeightLaunch(dpr1, drw1, dpw1, routes, 0));
 			D41TopkRoutePackedLaunch<experts, topk>(1, 256, (SparkGpuStream)0, dlog, dbias, 2.5f, df2, dre2, drw2, doff2, dpr2, dst2,
 				(uint32_t)LmLaunchGroupedTileM(rows, topk, experts), 5u, dtu2, 10u, dtd2, dpw2, rows);
 			TEST_CHECK(cudaDeviceSynchronize());

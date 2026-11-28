@@ -74,6 +74,81 @@ static const char *ViewName(LmKvShardView *)
 	return "shard";
 }
 
+static __device__ __forceinline__ uint32_t RefKeys(const LmKvView &, uint32_t bound) { return(bound); }
+static __device__ __forceinline__ uint32_t RefKeys(const LmKvShardView &view, uint32_t bound) { return(SparkKvShardLocalKeys(view.shard, bound)); }
+
+template<class Geometry>
+static __device__ __forceinline__ const uint8_t *RefSlot(const LmKvView &view, uint32_t sequence, uint32_t key, uint32_t row)
+{
+	return(LmKvSlotRequired<Geometry>(view, sequence, key, row, LM_KV_ACCESS_READ));
+}
+
+template<class Geometry>
+static __device__ __forceinline__ const uint8_t *RefSlot(const LmKvShardView &view, uint32_t sequence, uint32_t key, uint32_t row)
+{
+	return(LmKvShardSlotRequired<Geometry>(view, sequence, SparkKvShardLocalPosition(view.shard, key), row, LM_KV_ACCESS_READ));
+}
+
+template<class Geometry, class Pages, uint32_t INDEX_HEADS, uint32_t INDEX_DIM>
+__global__ void ProbeRefScoreKernel(const uint16_t *__restrict__ index_query_bf16, const uint16_t *__restrict__ head_weight_bf16, Pages index_view,
+	const uint32_t *__restrict__ sequence_of_row, const uint32_t *__restrict__ context_length, const uint32_t *__restrict__ row_position,
+	uint32_t rows, uint32_t score_stride, float qk_scale, float *__restrict__ scores)
+{
+	const uint32_t lane = threadIdx.x % LM_WARP_LANES, warp = threadIdx.x / LM_WARP_LANES;
+	const uint32_t group = lane / 4u, pair = lane % 4u;
+	const uint32_t row = blockIdx.y;
+	if ( row >= rows )
+		return;
+	const uint32_t sequence = sequence_of_row[row];
+	uint32_t bound = context_length[sequence];
+	if ( row_position != 0 && row_position[row] + 1u < bound )
+		bound = row_position[row] + 1u;
+	bound = RefKeys(index_view, bound);
+	constexpr uint32_t HEAD_TILES = INDEX_HEADS / 16u, STEPS = INDEX_DIM / 16u;
+	const uint16_t *query = index_query_bf16 + (uint64_t)row * INDEX_HEADS * INDEX_DIM;
+	for ( uint32_t tile = warp; tile < LM_INDEX_SCORE_BLOCK_TILES; tile += LM_INDEX_SCORE_WARPS )
+	{
+		const uint32_t first = blockIdx.x * LM_INDEX_SCORE_BLOCK_POSITIONS + tile * LM_INDEX_SCORE_TILE_POSITIONS;
+		const uint32_t mine = first + group, written = first + pair * 2u;
+		if ( first >= score_stride )
+			break;
+		float low = 0.0f, high = 0.0f;
+		if ( first < bound )
+		{
+			const uint8_t *slot = mine < bound ? RefSlot<Geometry>(index_view, sequence, mine, row) : 0;
+			for ( uint32_t head_tile = 0u; head_tile < HEAD_TILES; ++head_tile )
+			{
+				float acc[4] = {};
+				for ( uint32_t step = 0u; step < STEPS; ++step )
+				{
+					const uint16_t *top = query + (uint64_t)(head_tile * 16u + group) * INDEX_DIM + step * 16u + pair * 2u;
+					const uint16_t *bottom = top + 8u * INDEX_DIM;
+					uint32_t a[4] = { *(const uint32_t *)top, *(const uint32_t *)bottom, *(const uint32_t *)(top + 8u), *(const uint32_t *)(bottom + 8u) };
+					uint32_t b[2] = { slot != 0 ? *(const uint32_t *)(slot + (step * 16u + pair * 2u) * 2u) : 0u,
+						slot != 0 ? *(const uint32_t *)(slot + (step * 16u + pair * 2u + 8u) * 2u) : 0u };
+					LmMmaBf16(acc, a, b);
+				}
+				const float w0 = LmBf16ToFloat(head_weight_bf16[(uint64_t)row * INDEX_HEADS + head_tile * 16u + group]);
+				const float w1 = LmBf16ToFloat(head_weight_bf16[(uint64_t)row * INDEX_HEADS + head_tile * 16u + group + 8u]);
+				low = __fmaf_rn(w1, fmaxf(acc[2], 0.0f), __fmaf_rn(w0, fmaxf(acc[0], 0.0f), low));
+				high = __fmaf_rn(w1, fmaxf(acc[3], 0.0f), __fmaf_rn(w0, fmaxf(acc[1], 0.0f), high));
+			}
+			for ( uint32_t entry = 4u; entry < LM_WARP_LANES; entry <<= 1u )
+			{
+				low += __shfl_xor_sync(0xffffffffu, low, (int)entry);
+				high += __shfl_xor_sync(0xffffffffu, high, (int)entry);
+			}
+		}
+		if ( group == 0u )
+		{
+			if ( written < score_stride )
+				scores[(uint64_t)row * score_stride + written] = written < bound ? low * qk_scale : -INFINITY;
+			if ( written + 1u < score_stride )
+				scores[(uint64_t)row * score_stride + written + 1u] = written + 1u < bound ? high * qk_scale : -INFINITY;
+		}
+	}
+}
+
 template<uint32_t HEADS, class View, uint32_t SLOT_BYTES>
 static void Case(uint32_t rows, uint32_t context, uint32_t mixed, uint32_t stride_extra)
 {
@@ -120,9 +195,8 @@ static void Case(uint32_t rows, uint32_t context, uint32_t mixed, uint32_t strid
 	const View view = MakeView(pages_view, (View *)0);
 	CHECK((LmWeightedSparseScoreLaunch<Kv,HEADS,SLOTS_DIM>(d_query, d_weight, view, d_sequence, d_context, d_position, rows, stride, scale,
 		d_slots, 0)) == cudaSuccess, "block-slot launch");
-	LmWeightedSparseScoreKernel<Kv,View,HEADS,SLOTS_DIM,LM_INDEX_SCORE_SHARED_ROWS><<<dim3(LmIndexScoreBlocks(stride),
-		(rows + LM_INDEX_SCORE_SHARED_ROWS - 1u) / LM_INDEX_SCORE_SHARED_ROWS), LM_INDEX_SCORE_THREADS>>>(d_query, d_weight, view, d_sequence, d_context,
-		d_position, rows, stride, scale, d_reference);
+	ProbeRefScoreKernel<Kv,View,HEADS,SLOTS_DIM><<<dim3(LmIndexScoreBlocks(stride), rows), LM_INDEX_SCORE_THREADS>>>(d_query, d_weight, view,
+		d_sequence, d_context, d_position, rows, stride, scale, d_reference);
 	CHECK(cudaDeviceSynchronize() == cudaSuccess, "reference launch");
 	std::vector<float> slots((uint64_t)rows * stride), reference((uint64_t)rows * stride);
 	cudaMemcpy(slots.data(), d_slots, slots.size() * sizeof(float), cudaMemcpyDeviceToHost);

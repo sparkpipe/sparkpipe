@@ -15,6 +15,26 @@ static int probe_failures;
 
 #define PROBE_CUDA(call) do { cudaError_t probe_error = (call); if ( probe_error != cudaSuccess ) { printf("FAIL cuda %s: %s\n",#call,cudaGetErrorString(probe_error)); exit(1); } } while (0)
 
+static __device__ __forceinline__ uint32_t ProbeIndexScoreKeys(const LmKvView &, uint32_t bound) { return(bound); }
+static __device__ __forceinline__ uint32_t ProbeIndexScoreKeys(const LmKvShardView &view, uint32_t bound) { return(SparkKvShardLocalKeys(view.shard, bound)); }
+static __device__ __forceinline__ uint32_t ProbeIndexScoreKeys(const LmIndexScorePackedView &view, uint32_t bound) { return(SparkKvShardLocalKeys(view.shard, bound)); }
+
+template<class Geometry>
+static __device__ __forceinline__ const uint8_t *ProbeIndexScoreSlot(const LmIndexScorePackedView &view, uint32_t, uint32_t key, uint32_t)
+{
+	return(view.keys + (uint64_t)key * Geometry::kSlotBytes);
+}
+template<class Geometry>
+static __device__ __forceinline__ const uint8_t *ProbeIndexScoreSlot(const LmKvView &view, uint32_t sequence, uint32_t key, uint32_t row)
+{
+	return(LmKvSlotRequired<Geometry>(view, sequence, key, row, LM_KV_ACCESS_READ));
+}
+template<class Geometry>
+static __device__ __forceinline__ const uint8_t *ProbeIndexScoreSlot(const LmKvShardView &view, uint32_t sequence, uint32_t key, uint32_t row)
+{
+	return(LmKvShardSlotRequired<Geometry>(view, sequence, SparkKvShardLocalPosition(view.shard, key), row, LM_KV_ACCESS_READ));
+}
+
 template<class Geometry, class Pages, uint32_t INDEX_HEADS, uint32_t INDEX_DIM, uint32_t ROWS_PER_BLOCK>
 __global__ __launch_bounds__(LM_INDEX_SCORE_THREADS)
 void ProbeOneTileScoreKernel(const uint16_t *__restrict__ index_query_bf16, const uint16_t *__restrict__ head_weight_bf16, Pages index_view, const uint32_t *__restrict__ sequence_of_row, const uint32_t *__restrict__ context_length, const uint32_t *__restrict__ row_position, uint32_t rows, uint32_t score_stride, float qk_scale, float *__restrict__ scores)
@@ -42,7 +62,7 @@ void ProbeOneTileScoreKernel(const uint16_t *__restrict__ index_query_bf16, cons
 		bound = context_length[sequence];
 		if ( row_position != 0 && row_position[row] + 1u < bound )
 			bound = row_position[row] + 1u;
-		bound = LmIndexScoreKeys(index_view, bound);
+		bound = ProbeIndexScoreKeys(index_view, bound);
 		for (head_tile = 0u; head_tile < HEAD_TILES; head_tile++)
 			for (step = 0u; step < steps; step++)
 			{
@@ -70,7 +90,7 @@ void ProbeOneTileScoreKernel(const uint16_t *__restrict__ index_query_bf16, cons
 			break;
 		if ( valid != 0u && first < bound )
 		{
-			const uint8_t *slot = mine < bound ? LmIndexScoreSlot<Geometry>(index_view,sequence,mine,row) : 0;
+			const uint8_t *slot = mine < bound ? ProbeIndexScoreSlot<Geometry>(index_view,sequence,mine,row) : 0;
 			for (step = 0u; step < steps; step++)
 			{
 				uint32_t b[2];
