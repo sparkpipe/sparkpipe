@@ -1565,8 +1565,8 @@ CEILING = 379779
 CEILING = 381622
 CEILING = 381652
 CEILING = 381715
-CEILING = 380539
-INFERENCE_CEILING = 303540
+CEILING = 337965
+INFERENCE_CEILING = 260966
 SKL2_CEILING = 20320
 TOOLS_CEILING = 148266
 
@@ -1623,12 +1623,13 @@ def main():
                 skl2 += count
             elif top == 'tools':
                 tools += count
+            elif relative.parts[:4] == ('runtime', 'device', 'nvrm', 'vendor'):
+                vendor_nvrm += count
             else:
                 inference += count
-                if relative.parts[:4] == ('runtime', 'device', 'nvrm', 'vendor'):
-                    vendor_nvrm += count
     total = inference + skl2 + tools
-    print(f"inference lines: {inference} (ceiling {INFERENCE_CEILING}; includes {vendor_nvrm} vendored NVRM headers)")
+    print(f"inference lines: {inference} (ceiling {INFERENCE_CEILING})")
+    print(f"vendor lines:    {vendor_nvrm} (third-party NVIDIA NVRM ioctl headers, excluded from authored)")
     print(f"skl2 lines:      {skl2} (ceiling {SKL2_CEILING})")
     print(f"tools lines:     {tools} (ceiling {TOOLS_CEILING})")
     print(f"total non-test authored lines: {total} (ceiling {ceiling} = {CEILING} + {ceiling - CEILING} from {BUDGET.relative_to(ROOT)})")
