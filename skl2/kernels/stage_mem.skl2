@@ -150,6 +150,45 @@ instantiate stage_maxloc_tpl<0> as stage_head_rank_token_pdl_u32;
 instantiate stage_maxloc_tpl<1> as stage_maxloc_pack_pdl_f32_u32;
 instantiate stage_maxloc_tpl<2> as stage_maxloc_unpack_pdl_u64;
 
+macro softcap_elem_f32(v, cap, inv_cap, scale) {
+    if (scale != 0.0f) { v = v * scale; }
+    if (cap != 0.0f) {
+        reg f32 q_ = 0.0f; div_nr1_f32(v, cap, inv_cap, q_);
+        reg f32 t_ = 0.0f; tanh_exact_f32(q_, t_);
+        v = cap * t_;
+    }
+}
+
+@pdl
+@concept(head)
+kernel[BLOCK, 40] stage_softcap_pdl_f32(global f32* values, u64 count, f32 cap, f32 scale) {
+    acqbulk();
+    preexit();
+    reg u64 tid = u32_to_u64(ctaid_x() * BLOCK + tid_x());
+    reg u64 stride = u32_to_u64(grid_x() * BLOCK);
+    reg f32 inv_cap = 0.0f;
+    if (cap != 0.0f) { rcp_nr1_f32(cap, inv_cap); }
+    reg u64 base_idx = 0;
+    if ((values[0] & 15) == 0) {
+        reg u64 vecs = count >> 2;
+        for (reg u64 v = tid; v < vecs; v += stride) {
+            reg u32x4 raw = ldg128_stream(ptr_add(values, v << 4, 1));
+            unroll (k = 0..4) {
+                reg f32 xf = u32_as_f32(raw[k]);
+                softcap_elem_f32(xf, cap, inv_cap, scale);
+                raw[k] = f32_as_u32(xf);
+            }
+            stg128(ptr_add(values, v << 4, 1), raw);
+        }
+        base_idx = vecs << 2;
+    }
+    for (reg u64 i = base_idx + tid; i < count; i += stride) {
+        reg f32 xf = u32_as_f32(ldg32_stream(ptr_add(values, i << 2, 1)));
+        softcap_elem_f32(xf, cap, inv_cap, scale);
+        stg32(ptr_add(values, i << 2, 1), f32_as_u32(xf));
+    }
+}
+
 @concept(allreduce)
 template kernel[BLOCK, 24] stage_combine_tpl<IS_U64_MAX>(
     global u32* source, global u32* destination, u32 elements

@@ -666,9 +666,9 @@ static SparkGpuError SparkTpMeshFastMxfp8PipelineRound(SparkGpuStream stream,
             route.fields.slice_bytes = publish == SPARK_TP_MESH_PIECE_PUBLISH_SCATTER ? wire_b : 0u;
             last_doorbell = wire_b;
             last_route = route.word;
-            LM_LAUNCH((SparkTpMeshHardwarePublishGateKernel),1u,1u,0u,stream,request,control,ship_mode,timeout_ns);
-            if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ) return SparkGpuPeekAtLastError();
-            SparkGpuError status = SparkTpAllReduceSkl2Launch(stage_id,stage_grid,SPARK_TP_MESH_DIRECT_THREADS,stream,
+            SparkGpuError status = SparkTpMeshLaunchPublishGate(stream,request,control,ship_mode,timeout_ns);
+            if ( status != SPARK_GPU_SUCCESS ) return status;
+            status = SparkTpAllReduceSkl2Launch(stage_id,stage_grid,SPARK_TP_MESH_DIRECT_THREADS,stream,
                 band,slot_bytes,slots_per_rank,(void *)entry,control,(void *)staging,
                 (uint64_t)SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES,(const uint16_t *)local + begin,rank,
                 elements,count,elements,count,wire_b,route.word,
@@ -685,10 +685,10 @@ static SparkGpuError SparkTpMeshFastMxfp8PipelineRound(SparkGpuStream stream,
             const dim3 combine_grid = combine == SPARK_TP_MESH_PIECE_COMBINE_GATHER ?
                 dim3(SparkTpMeshPieceBlocks(c_count,degree),degree,1u) :
                 dim3(SparkTpMeshDirectBlocks(c_count,1u),1u,1u);
-            LM_LAUNCH((SparkTpMeshHardwarePieceArriveRingKernel),1u,32u,0u,stream,band,slot_bytes,slots_per_rank,
+            SparkGpuError status = SparkTpMeshLaunchPieceArriveRing(stream,band,slot_bytes,slots_per_rank,
                 entry,control,rank,degree,timeout_ns,arrive_lag,has_publish,last_doorbell,last_route);
-            if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ) return SparkGpuPeekAtLastError();
-            SparkGpuError status = SparkTpAllReduceSkl2Launch(reduce_id,combine_grid,SPARK_TP_MESH_DIRECT_THREADS,stream,
+            if ( status != SPARK_GPU_SUCCESS ) return status;
+            status = SparkTpAllReduceSkl2Launch(reduce_id,combine_grid,SPARK_TP_MESH_DIRECT_THREADS,stream,
                 band,slot_bytes,slots_per_rank,control,degree,(uint16_t *)output,elements,c_begin,c_count,
                 c_lag,combine == SPARK_TP_MESH_PIECE_COMBINE_GATHER ? 2u : 1u,c_last);
             if ( status != SPARK_GPU_SUCCESS ) return status;
@@ -696,10 +696,10 @@ static SparkGpuError SparkTpMeshFastMxfp8PipelineRound(SparkGpuStream stream,
     }
     route.fields.slice_bytes = 0u;
     route.fields.mode = SPARK_WEIGHTD_MESH_ROUTE_FULL;
-    LM_LAUNCH((SparkTpMeshHardwarePublishKernel),1,SPARK_TP_MESH_THREADS,0u,stream,band,slot_bytes,slots_per_rank,entry,control,rank,local,
+    SparkGpuError status = SparkTpMeshLaunchPublishSingle(stream,band,slot_bytes,slots_per_rank,entry,control,rank,local,
         SPARK_TP_MESH_PIPELINE_MARKER_BYTES,0u,SPARK_TP_MESH_PIPELINE_MARKER_BYTES,route.word,1u,1u,request,
         SPARK_TP_MESH_PUBLISH_SHIP | SPARK_TP_MESH_PUBLISH_GUARD | SPARK_TP_MESH_PUBLISH_HALF,route.fields.peer_mask,timeout_ns);
-    if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ) return SparkGpuPeekAtLastError();
+    if ( status != SPARK_GPU_SUCCESS ) return status;
     return SparkTpMeshHardwareArrivalView(stream,band,slot_bytes,slots_per_rank,control,rank,degree,timeout_ns,SPARK_TP_MESH_VIEW_HALF);
 }
 
@@ -722,9 +722,7 @@ static SparkGpuError SparkTpMeshFastPeerRsagMxfp8Chunk(SparkGpuStream stream,
     route.fields.peer_mask = ((1u << degree) - 1u) & ~(1u << rank);
     route.fields.mode = SPARK_WEIGHTD_MESH_ROUTE_PEER;
     route.fields.slice_bytes = phase1_bytes;
-    LM_LAUNCH((SparkTpMeshHardwarePublishGateKernel),1u,1u,0u,stream,request,control,
-        SPARK_TP_MESH_PUBLISH_SHIP | SPARK_TP_MESH_PUBLISH_GUARD,timeout_ns);
-    status = SparkGpuPeekAtLastError();
+    status = SparkTpMeshLaunchPublishGate(stream,request,control,SPARK_TP_MESH_PUBLISH_SHIP | SPARK_TP_MESH_PUBLISH_GUARD,timeout_ns);
     if ( status != SPARK_GPU_SUCCESS ) return status;
     if ( phase1_quant != 0u )
         status = SparkTpAllReduceSkl2Launch(SparkTpMxfp8StageId<BLOCK,SCALE_BYTES>(),
@@ -733,8 +731,7 @@ static SparkGpuError SparkTpMeshFastPeerRsagMxfp8Chunk(SparkGpuStream stream,
             (uint64_t)SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES,(const uint16_t *)local + begin,rank,
             count,slice,UINT64_C(0),slice,phase1_bytes,route.word,0u,0u);
     else
-        status = LM_LAUNCH_DEPENDENT((SparkTpMeshRsagStageKernel),
-            dim3(SparkTpMeshCopyBlocks(slice,degree),degree),SPARK_TP_MESH_THREADS,0u,stream,
+        status = SparkTpMeshLaunchRsagStage(stream,dim3(SparkTpMeshCopyBlocks(slice,degree),degree,1u),
             band,slot_bytes,slots_per_rank,entry,control,(uint16_t *)staging,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES / sizeof(uint16_t),
             (const uint16_t *)local + begin,rank,count,slice,phase1_bytes,route.word);
     if ( status != SPARK_GPU_SUCCESS ) return status;
@@ -771,9 +768,8 @@ static SparkGpuError SparkTpMeshFastGatherMxfp8Round(SparkGpuStream stream,
     const uint64_t wire_b = SparkTpMeshWireBytes<BLOCK,SCALE_BYTES>(local_elements);
     SparkWeightdMeshRoute route = {0};
     route.fields.peer_mask = ((1u << degree) - 1u) & ~(1u << rank);
-    LM_LAUNCH((SparkTpMeshHardwarePublishGateKernel),1u,1u,0u,stream,request,control,
+    SparkGpuError status = SparkTpMeshLaunchPublishGate(stream,request,control,
         SPARK_TP_MESH_PUBLISH_SHIP | SPARK_TP_MESH_PUBLISH_GUARD,timeout_ns);
-    SparkGpuError status = SparkGpuPeekAtLastError();
     if ( status != SPARK_GPU_SUCCESS ) return status;
     status = SparkTpAllReduceSkl2Launch(SparkTpMxfp8StageId<BLOCK,SCALE_BYTES>(),
         dim3(SparkTpMeshDirectBlocks(local_elements,1u),1u,1u),SPARK_TP_MESH_DIRECT_THREADS,stream,
@@ -804,9 +800,8 @@ static SparkGpuError SparkTpMeshFastScatterMxfp8Round(SparkGpuStream stream,
     route.fields.peer_mask = ((1u << degree) - 1u) & ~(1u << rank);
     route.fields.mode = SPARK_WEIGHTD_MESH_ROUTE_PEER;
     route.fields.slice_bytes = wire_b;
-    LM_LAUNCH((SparkTpMeshHardwarePublishGateKernel),1u,1u,0u,stream,request,control,
+    SparkGpuError status = SparkTpMeshLaunchPublishGate(stream,request,control,
         SPARK_TP_MESH_PUBLISH_SHIP | SPARK_TP_MESH_PUBLISH_GUARD,timeout_ns);
-    SparkGpuError status = SparkGpuPeekAtLastError();
     if ( status != SPARK_GPU_SUCCESS ) return status;
     status = SparkTpAllReduceSkl2Launch(SparkTpMxfp8StageId<BLOCK,SCALE_BYTES>(),
         dim3(SparkTpMeshPieceBlocks(segment,degree),degree,1u),SPARK_TP_MESH_DIRECT_THREADS,stream,

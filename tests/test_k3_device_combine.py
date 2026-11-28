@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "inference/runner/stage_runner.cu"
 KERNELS = ROOT / "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.cuh"
+SKL2_COLLECTIVE = ROOT / "skl2/kernels/collective.skl2"
 COLLECTIVE = ROOT / "ring/transport/tp_device_collective.c"
 
 
@@ -33,13 +34,18 @@ def main():
         failures.append("device_config does not register the fp32 fused combine")
     if "wide_config" in runner:
         failures.append("the runner still configures a second device collective")
-    kernel = re.search(r"SparkTpSumRanksF32Kernel\((.*?)\n\}", KERNELS.read_text(), re.S)
-    rank_loop = kernel is not None and (
-        re.search(r"for \( (?:uint32_t )?source = 0u; source < source_count; source\+\+ \)", kernel.group(1))
-        or (re.search(r"for \( (?:uint32_t )?source = 0u; source < 16u; source\+\+ \)", kernel.group(1))
-            and "if ( source < source_count )" in kernel.group(1))
+    launcher = re.search(r"SparkTpLaunchSumRanksF32\((.*?)\n\}", KERNELS.read_text(), re.S)
+    skl2_kernel = re.search(r"kernel\[256, 40\] tp_sum_ranks_f32\((.*?)\n\}", SKL2_COLLECTIVE.read_text(), re.S)
+    rank_loop = (
+        launcher is not None
+        and "ALLREDUCESKL2_tp_sum_ranks_f32" in launcher.group(1)
+        and skl2_kernel is not None
+        and "unroll (s = 0..16)" in skl2_kernel.group(1)
+        and "if (s < source_count)" in skl2_kernel.group(1)
+        and "reg f32 acc_x = 0.0f; reg f32 acc_y = 0.0f;" in skl2_kernel.group(1)
+        and "pack_bf16x2(acc_x, acc_y)" in skl2_kernel.group(1)
     )
-    if not rank_loop or "float2 acc" not in KERNELS.read_text():
+    if not rank_loop:
         failures.append("the shared rank sum is not an fp32 accumulation in rank order")
     combine = body(COLLECTIVE.read_text(), "SparkTpDeviceCollectiveRoundCombine")
     if combine is None or combine.find("combine_fused_bf16") < 0 or \

@@ -1542,8 +1542,7 @@ static SparkStatus StageRunnerSampleDistribution(SparkStageRunnerState *state,
 	sample.logit_out = 0;
 	sample.logprobs_out = state->distribution_logprobs + (uint64_t)first * SPARK_SAMPLING_MAX_LOGPROBS;
 	sample.rows = rows;
-	LM_LAUNCH((LmSampleRowsKernel<STAGE_RUNNER_SAMPLE_THREADS>), rows, STAGE_RUNNER_SAMPLE_THREADS, 0, stream, vocab, sample);
-	return SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	return LmSampleRowsLaunch(vocab, sample, STAGE_RUNNER_SAMPLE_THREADS, stream) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 static SparkStatus StageRunnerDistributionUpload(SparkStageRunnerState *state, const SparkStageRunnerDispatch *dispatch, SparkGpuStream stream)
@@ -1573,7 +1572,8 @@ static SparkStatus StageRunnerDistribution(SparkStageRunnerState *state,
 	for ( first = 0u; status == SPARK_STATUS_OK && first < count; first += rows )
 	{
 		rows = count - first < state->distribution_chunk_rows ? count - first : state->distribution_chunk_rows;
-		LM_LAUNCH((LmStageRowsGatherKernel), rows, LM_STAGE_HEAD_THREADS, 0, stream, state->distribution_rows + first, state->hidden, state->distribution_hidden, hidden);
+		if ( LmStageRowsGather(state->distribution_rows + first, state->hidden, state->distribution_hidden, rows, hidden, stream) != LM_LAUNCH_OK )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( state->geometry.head_prenormed == 0u && state->geometry.head_norm_f32 != 0u && state->geometry.head_norm_round_first != 0u )
 			LM_LAUNCH((LmFusedResidualRmsNormKernel<LM_STAGE_HEAD_THREADS,float,true>), rows, LM_STAGE_HEAD_THREADS, (hidden + 8u) * sizeof(float), stream,
 				state->distribution_hidden, 0, (const float *)state->head_norm_weight, 0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
@@ -1857,17 +1857,13 @@ static SparkStatus StageRunnerHeadArgmax(SparkStageRunnerState *state, const Spa
 	const uint32_t rows = in->rows, sequences = in->sequences;
 	if ( state->head_last_rows == 0u || sequences >= rows || in->sequence_row_begin == 0 || in->sequence_row_indices == 0 )
 		return StageRunnerHeadRows(state, state->hidden, state->output_token, state->output_score, rows, stream);
-	LM_LAUNCH((LmStageLastRowsGatherKernel), sequences, LM_STAGE_HEAD_THREADS, 0, stream, in->sequence_row_begin,
-		in->sequence_row_indices, state->hidden, state->head_hidden, state->geometry.hidden);
-	if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+	if ( LmStageLastRowsGather(in->sequence_row_begin, in->sequence_row_indices, state->hidden, state->head_hidden, sequences, state->geometry.hidden, stream) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	status = StageRunnerHeadRows(state, state->head_hidden, state->head_token, state->head_score, sequences, stream);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	LM_LAUNCH((LmStageLastRowsScatterKernel), (sequences + LM_STAGE_HEAD_THREADS - 1u) / LM_STAGE_HEAD_THREADS, LM_STAGE_HEAD_THREADS, 0, stream,
-		in->sequence_row_begin, in->sequence_row_indices, state->head_token, state->head_score,
-		state->output_token, state->output_score, sequences);
-	return SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	return LmStageLastRowsScatter(in->sequence_row_begin, in->sequence_row_indices, state->head_token, state->head_score,
+		state->output_token, state->output_score, sequences, stream) == LM_LAUNCH_OK ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 static SparkStatus StageRunnerLaneExpertWeights(void *context, uint32_t layer, const uint32_t *group_row_offset_device,

@@ -49,6 +49,37 @@ template<class Plan>
 static inline SparkGpuError K3Skl2Launch(uint32_t, dim3, dim3, size_t, SparkGpuStream, const Plan &)
 { return SPARK_GPU_SUCCESS; }
 
+enum HeadHostSkl2Ids
+{
+	HEADSKL2_stage_embedding_lookup_pdl_bf16x8 = 1u,
+	HEADSKL2_stage_embedding_alias_pdl_bf16x8 = 2u,
+	HEADSKL2_stage_embedding_whole_pdl_bf16x8 = 3u,
+	HEADSKL2_stage_head_rank_token_pdl_u32 = 4u,
+	HEADSKL2_stage_softcap_pdl_f32 = 5u,
+	HEADSKL2_stage_maxloc_pack_pdl_f32_u32 = 6u,
+	HEADSKL2_stage_maxloc_unpack_pdl_u64 = 7u,
+	HEADSKL2_stage_last_rows_gather_pdl_bf16x8 = 8u,
+	HEADSKL2_stage_last_rows_scatter_pdl_u32_f32 = 9u,
+	HEADSKL2_stage_rows_gather_pdl_bf16x8 = 10u
+};
+
+template<bool Dependent = true, typename... Args>
+static inline SparkGpuError LmHeadSkl2Launch(uint32_t, dim3, uint32_t, size_t, SparkGpuStream, Args...)
+{
+	return SPARK_GPU_SUCCESS;
+}
+
+template<bool Dependent = true>
+static inline SparkGpuError LmHeadSkl2Launch(uint32_t id, dim3 grid, uint32_t block, size_t shared, SparkGpuStream stream,
+	uint32_t *tokens, uint32_t rows, uint32_t rank_offset)
+{
+	(void)id; (void)grid; (void)block; (void)shared; (void)stream;
+	for (uint32_t row = 0u; row < rows; ++row)
+		if ( tokens[row] != 0xFFFFFFFFu )
+			tokens[row] += rank_offset;
+	return SPARK_GPU_SUCCESS;
+}
+
 static inline SparkGpuError K3Skl2Launch(uint32_t id, dim3 grid, dim3 block, size_t shared, SparkGpuStream stream,
 	const uint16_t *qkvb, uint16_t *q, uint16_t *k, uint16_t *v, uint16_t *beta,
 	uint16_t *rq, uint16_t *rk, uint16_t *rv,
