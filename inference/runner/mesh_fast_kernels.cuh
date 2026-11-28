@@ -140,7 +140,7 @@ static inline void *SparkTpMeshHybridDevCachePtr(void)
     static CUdeviceptr cached_ptr = 0;
     CUcontext ctx = 0;
     if ( (cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) &&
-         (cudaFree(0) != cudaSuccess || cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) )
+         (SparkGpuFree(0) != SPARK_GPU_SUCCESS || cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) )
         return 0;
     std::lock_guard<std::mutex> guard(lock);
     if ( ctx != cached_ctx || cached_ptr == 0 )
