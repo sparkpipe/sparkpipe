@@ -87,15 +87,12 @@ static void Case(uint32_t context, uint32_t rows, uint32_t degree, uint32_t rank
 	CUDA(cudaMemset(single, 0xa5, (uint64_t)rows * local_stride * sizeof(float)));
 	CUDA(cudaMemset(grouped, 0xa5, (uint64_t)rows * local_stride * sizeof(float)));
 	auto run_single = [&]() {
-		Glm5NextPoolScoreKernel<G5N_THREADS, G5N_INDEX_DIM, G5N_KPOOL, G5N_INDEX_HEADS><<<dim3(local_stride, rows), G5N_THREADS>>>(d_query, d_weight,
-			view, d_sequence, d_length, d_position, d_ape, pools, rank, degree, local_stride, SPARK_GLM5_NEXT_MODEL_INDEX_SOFTMAX_SCALE,
-			SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_WEIGHT_SCALE, single);
+		REQUIRE(Glm5NextPoolScoreLaunch(d_query, d_weight, view, d_sequence, d_length, d_position, d_ape, pools, rank, degree, local_stride,
+			SPARK_GLM5_NEXT_MODEL_INDEX_SOFTMAX_SCALE, SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_WEIGHT_SCALE, single, rows, 0, 0, 0u, 0u, 0) == LM_LAUNCH_OK);
 	};
 	auto run_grouped = [&]() {
-		Glm5NextPoolScoreRowsKernel<G5N_THREADS, G5N_INDEX_DIM, G5N_KPOOL, G5N_INDEX_HEADS, G5N_POOL_BLOCK_POOLS, G5N_POOL_BLOCK_ROWS>
-			<<<dim3((local_stride + G5N_POOL_BLOCK_POOLS - 1u) / G5N_POOL_BLOCK_POOLS, (rows + G5N_POOL_BLOCK_ROWS - 1u) / G5N_POOL_BLOCK_ROWS),
-			G5N_THREADS>>>(d_query, d_weight, view, d_sequence, d_length, d_position, d_ape, pools, rank, degree, local_stride,
-			SPARK_GLM5_NEXT_MODEL_INDEX_SOFTMAX_SCALE, SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_WEIGHT_SCALE, grouped, rows);
+		REQUIRE(Glm5NextPoolScoreRowsLaunch(d_query, d_weight, view, d_sequence, d_length, d_position, d_ape, pools, rank, degree, local_stride,
+			SPARK_GLM5_NEXT_MODEL_INDEX_SOFTMAX_SCALE, SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_WEIGHT_SCALE, grouped, rows, 0) == LM_LAUNCH_OK);
 	};
 	run_single();
 	run_grouped();

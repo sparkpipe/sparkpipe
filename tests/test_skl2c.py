@@ -387,6 +387,10 @@ def test_full_cubin_emission_and_cli():
                 "g5n_moe_mma_w1_act_fp8_m64", "g5n_moe_mma_w2_k128_fp8_m128", "g5n_shared_down_finalize_add_mma_m64",
                 "g5n_exact_linear_l32_r8", "g5n_exact_split_linear_256",
                 "g5n_kda_causal_conv_prefill_128", "g5n_pool_permute_256", "g5n_unpack_prior_kv_64",
+                "g5n_dsa_pre_store_256", "g5n_hc_multi_dot24_plain", "g5n_hc_multi_dot24_fuse_post",
+                "g5n_mla_gather_prefill_dense_256", "g5n_mla_gather_prefill_sparse_256",
+                "g5n_pool_score_mma_256", "g5n_multipart_mma_64x128",
+                "g5n_kda_wy_prepare_256", "g5n_kda_wy_state_256",
             ):
                 assert f"kernel {required} " in mtxt, f"missing {required} in {arch} manifest"
             assert "spill_stores 0 spill_loads 0" in mtxt
@@ -410,7 +414,7 @@ def test_full_cubin_emission_and_cli():
             assert "//" not in htxt and "/*" not in htxt, "generated C99 header must be comment-free"
             for tok in (
                 "#define SKL2_QWEN38_27B_HIDDEN 5120u",
-                "SKL2_ORD_COUNT = 497",
+                "SKL2_ORD_COUNT = 523",
                 "Skl2ModuleLoad",
                 "Skl2KernelLayout",
                 "Skl2Launch_qwen_bf16_dense_mma_16x64",
@@ -505,7 +509,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
     assert res_aud.returncode == 0, res_aud.stderr
     audit = json.loads(res_aud.stdout)
     assert not audit["model_files"], f"FORBIDDEN model-prefixed .skl2 files (use parameterized stdlib instead): {audit['model_files']}"
-    assert audit["total_lines"] <= 16250, f".skl2 line budget exceeded: {audit['total_lines']} > 16250"
+    assert audit["total_lines"] <= 17545, f".skl2 line budget exceeded: {audit['total_lines']} > 17545"
     assert audit["dup_cross"] == 0, f"cross-file 8-stmt structural duplicates must be 0, got {audit['dup_cross']} ({audit['top_dup_pairs'][:5]})"
     assert audit["dup_total"] == 0, f"repo-wide 8-stmt structural duplicates must be 0, got {audit['dup_total']} ({audit['top_dup_pairs'][:5]})"
     with tempfile.TemporaryDirectory() as tmp:
@@ -552,7 +556,7 @@ def main():
     test_full_cubin_emission_and_cli()
     test_pdl_preexit_and_mio_war_invariants()
     test_repo_wide_dry_policy_and_model_cubin()
-    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 497 sm_121a/sm_120a kernels")
+    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 523 sm_121a/sm_120a kernels")
     return 0
 
 

@@ -226,8 +226,8 @@ static void BenchKdaFusedAndWy(cudaStream_t stream)
 	};
 	auto run_up_opt = [&]()
 	{
-		LM_LAUNCH_DEPENDENT((Glm5NextKdaUpDecayBetaMmaKernel), dim3((rank_qk + 63u) / 64u, (rows + 63u) / 64u), 256u, 0, (SparkGpuStream)stream,
-			fused_dg, decay_up_w, gate_up_w, decay_bias, head_log, fused_qkvb, fused, 3u * rank_qk, ret_opt, gate_opt, wg_opt, rank_qk, heads, rows);
+		CHECK_OK(Glm5NextKdaUpDecayBetaMmaLaunch(fused_dg, decay_up_w, gate_up_w, decay_bias, head_log, fused_qkvb, fused, 3u * rank_qk,
+			ret_opt, gate_opt, wg_opt, rank_qk, heads, rows, (SparkGpuStream)stream));
 	};
 	run_up_ref();
 	run_up_opt();
@@ -249,8 +249,7 @@ static void BenchKdaFusedAndWy(cudaStream_t stream)
 	};
 	auto run_ng_opt = [&]()
 	{
-		LM_LAUNCH_DEPENDENT((Glm5NextKdaNormGatePrefillKernel), (rows * heads + 15u) / 16u, 256u, 0, (SparkGpuStream)stream,
-			q_tmp, gate_ref, kda_norm_w, ng_opt, rows * heads);
+		CHECK_OK(Glm5NextKdaNormGatePrefillLaunch(q_tmp, gate_ref, kda_norm_w, ng_opt, rows * heads, (SparkGpuStream)stream));
 	};
 	run_ng_ref();
 	run_ng_opt();
@@ -426,11 +425,9 @@ static void BenchDsaPoolScoreAndProj(cudaStream_t stream)
 
 		auto run_ref = [&]()
 		{
-			LM_LAUNCH((Glm5NextPoolScoreCachedKernel<G5N_THREADS, G5N_INDEX_DIM, G5N_KPOOL, G5N_INDEX_HEADS, G5N_POOL_BLOCK_POOLS, G5N_POOL_BLOCK_ROWS>),
-				dim3((local_stride + G5N_POOL_BLOCK_POOLS - 1u) / G5N_POOL_BLOCK_POOLS, (rows + G5N_POOL_BLOCK_ROWS - 1u) / G5N_POOL_BLOCK_ROWS),
-				G5N_THREADS, 0, (SparkGpuStream)stream, query_bf16, hw_bf16, pool_keys, pool_ready, seq_of_row, ctx_len, row_pos,
+			CHECK_OK(Glm5NextPoolScoreCachedLaunch(query_bf16, hw_bf16, pool_keys, pool_ready, seq_of_row, ctx_len, row_pos,
 				pools, owner_rank, degree, local_stride, SPARK_GLM5_NEXT_MODEL_INDEX_SOFTMAX_SCALE, SPARK_GLM5_NEXT_MODEL_INDEX_HEAD_WEIGHT_SCALE,
-				scores_ref, rows);
+				scores_ref, rows, (SparkGpuStream)stream));
 		};
 		auto run_opt = [&]()
 		{
@@ -481,8 +478,7 @@ static void BenchDsaPoolScoreAndProj(cudaStream_t stream)
 	{
 		CHECK_OK(LmStreamGemmDense<LmBf16Format>(w_k, LmScaleTensorNone(), normed, ok_ref, (float *)0, rows, G5N_HIDDEN, G5N_INDEX_DIM, 0u, 0u, g_sms, (SparkGpuStream)stream));
 		CHECK_OK(LmStreamGemmDense<LmBf16Format>(w_g, LmScaleTensorNone(), normed, og_ref, (float *)0, rows, G5N_HIDDEN, G5N_INDEX_DIM, 0u, 0u, g_sms, (SparkGpuStream)stream));
-		LM_LAUNCH_DEPENDENT((Glm5NextIndexHeadSkipKernel), dim3(G5N_INDEX_HEADS, (rows + 7u) / 8u), 32u, 0, (SparkGpuStream)stream,
-			w_h, normed, oh_ref, seq_of_row, ctx_len, row_pos, rows, G5N_SELECTED);
+		CHECK_OK(Glm5NextIndexHeadSkipLaunch(w_h, normed, oh_ref, seq_of_row, ctx_len, row_pos, rows, G5N_SELECTED, (SparkGpuStream)stream));
 	};
 	auto run_idx_opt = [&]()
 	{
@@ -503,19 +499,13 @@ static void BenchDsaPoolScoreAndProj(cudaStream_t stream)
 	uint16_t *iq_opt = (uint16_t *)DevAlloc((uint64_t)rows * G5N_INDEX_QUERY * 2u);
 	FillBf16(q_comp, (uint64_t)rows * G5N_QA, 315u, 0.0f, 0.3f, stream);
 	FillBf16(w_iq, (uint64_t)G5N_INDEX_QUERY * G5N_QA, 316u, 0.0f, 0.05f, stream);
-	constexpr uint32_t sh_iq_old = 2u * (32u * 128u + 64u * 128u);
-	constexpr uint32_t sh_iq_new = 3u * (64u * 128u + 128u * 128u);
-	CHECK_GPU(SparkGpuFuncSetAttribute((const void *)Glm5NextIndexQMmaSkipKernel<64u, 4u, 128u, 3u>,
-		SPARK_GPU_FUNCTION_ATTRIBUTE_MAX_DYNAMIC_SHARED_BYTES, (int)sh_iq_new));
 	auto run_iq_ref = [&]()
 	{
-		LM_LAUNCH_DEPENDENT((Glm5NextIndexQMmaSkipKernel<32u, 2u, 64u, 2u>), dim3(G5N_INDEX_QUERY / 64u, (rows + 31u) / 32u), 256u, sh_iq_old, (SparkGpuStream)stream,
-			w_iq, q_comp, iq_ref, seq_of_row, ctx_len, row_pos, rows, G5N_SELECTED);
+		CHECK_OK(Glm5NextIndexQMmaSkipLaunch(w_iq, q_comp, iq_ref, seq_of_row, ctx_len, row_pos, rows, G5N_SELECTED, 0u, (SparkGpuStream)stream));
 	};
 	auto run_iq_opt = [&]()
 	{
-		LM_LAUNCH_DEPENDENT((Glm5NextIndexQMmaSkipKernel<64u, 4u, 128u, 3u>), dim3(G5N_INDEX_QUERY / 128u, (rows + 63u) / 64u), 256u, sh_iq_new, (SparkGpuStream)stream,
-			w_iq, q_comp, iq_opt, seq_of_row, ctx_len, row_pos, rows, G5N_SELECTED);
+		CHECK_OK(Glm5NextIndexQMmaSkipLaunch(w_iq, q_comp, iq_opt, seq_of_row, ctx_len, row_pos, rows, G5N_SELECTED, 1u, (SparkGpuStream)stream));
 	};
 	run_iq_ref();
 	run_iq_opt();
@@ -842,12 +832,10 @@ static void Check5cBatchInvariance(cudaStream_t stream)
 	FillBf16(kgate, 8u * rank_qk, 524u, 0.0f, 0.5f, stream);
 	FillF32(knw, 128u, 525u, 1.0f, 0.1f, stream);
 	FillBf16(kout_w, (uint64_t)G5N_HIDDEN * rank_qk, 526u, 0.0f, 0.05f, stream);
-	constexpr uint32_t kda_cols = (G5N_THREADS / 32u) * 2u;
 	for ( uint32_t r = 0u; r < 8u; ++r )
-		LM_LAUNCH_DEPENDENT((Glm5NextKdaNormGateOutKernel<1u>), dim3((G5N_HIDDEN + kda_cols - 1u) / kda_cols, 1u), G5N_THREADS, 0, (SparkGpuStream)stream,
-			mixed + (uint64_t)r * rank_qk, kgate + (uint64_t)r * rank_qk, knw, kout_w, kout_1 + (uint64_t)r * G5N_HIDDEN, 1u);
-	LM_LAUNCH_DEPENDENT((Glm5NextKdaNormGateOutKernel<8u>), dim3((G5N_HIDDEN + kda_cols - 1u) / kda_cols, 1u), G5N_THREADS, 0, (SparkGpuStream)stream,
-		mixed, kgate, knw, kout_w, kout_8, 8u);
+		CHECK_OK(Glm5NextKdaNormGateOutLaunch(mixed + (uint64_t)r * rank_qk, kgate + (uint64_t)r * rank_qk, knw, kout_w,
+			kout_1 + (uint64_t)r * G5N_HIDDEN, 1u, (SparkGpuStream)stream));
+	CHECK_OK(Glm5NextKdaNormGateOutLaunch(mixed, kgate, knw, kout_w, kout_8, 8u, (SparkGpuStream)stream));
 	CheckTol("5c KdaNormGateOut B1==B8 0-ULP", CompareBf16(kout_8, kout_1, 8u * G5N_HIDDEN, stream), 0.0, 0.0, true);
 
 	uint16_t *sh_w2 = (uint16_t *)DevAlloc((uint64_t)G5N_HIDDEN * 128u * 2u);
