@@ -197,3 +197,69 @@ macro tf32_split_a4(x0, x1, x2, x3, out_ah, out_al) {
 macro tf32_split_b2(x0, x1, out_bh, out_bl) {
     tf32_split(x0, out_bh[0], out_bl[0]); tf32_split(x1, out_bh[1], out_bl[1]);
 }
+
+@export
+macro moe_fp8_decode_pair(r0, r1, lane, out0, out1) {
+    reg u32 q = lane & 3; reg u32 slo = (lane & 0x1C) | (q >> 1); reg u32 shi = slo | 2; reg u32 sh = (q & 1) << 4;
+    reg f32x4 fx = cvt_e4m3x4_f32x4(((shfl_idx(r0, slo) >> sh) & 0xFFFF) | (((shfl_idx(r0, shi) >> sh) & 0xFFFF) << 16));
+    reg f32x4 fy = cvt_e4m3x4_f32x4(((shfl_idx(r1, slo) >> sh) & 0xFFFF) | (((shfl_idx(r1, shi) >> sh) & 0xFFFF) << 16));
+    out0 = pack_u32x2(pack_bf16x2(fx[0], fx[1]), pack_bf16x2(fx[2], fx[3]));
+    out1 = pack_u32x2(pack_bf16x2(fy[0], fy[1]), pack_bf16x2(fy[2], fy[3]));
+}
+
+@export
+macro moe_fp8_mma_b_step(MF, NF, stage_b, b_base, step, lane, a0, a1, acc) {
+    if constexpr (NF == 1) {
+        reg u32 br = b_base + (lane & 7); reg u32 swz = ((step << 1) + ((lane >> 3) & 1)) ^ (((br & 1) << 2) | ((br >> 1) & 3));
+        reg u32x4 raw = ldsm_x4(stage_b + (br << 7) + (swz << 4));
+        reg u32x2 b0; reg u32x2 b1;
+        moe_fp8_decode_pair(raw[0], raw[1], lane, b0, b1);
+        unroll (i = 0..MF) { acc[i] = hmma16816_bf16(a0[i], b0, acc[i]); acc[i] = hmma16816_bf16(a1[i], b1, acc[i]); }
+    } else {
+        unroll (jh = 0..(NF / 2)) {
+            reg u32 br = b_base + (jh << 4) + (lane & 7) + (((lane >> 4) & 1) << 3);
+            reg u32 swz = ((step << 1) + ((lane >> 3) & 1)) ^ (((br & 1) << 2) | ((br >> 1) & 3));
+            reg u32x4 raw = ldsm_x4(stage_b + (br << 7) + (swz << 4));
+            reg u32x2 b0_0; reg u32x2 b0_1; reg u32x2 b1_0; reg u32x2 b1_1;
+            moe_fp8_decode_pair(raw[0], raw[1], lane, b0_0, b0_1);
+            moe_fp8_decode_pair(raw[2], raw[3], lane, b1_0, b1_1);
+            unroll (i = 0..MF) {
+                acc[i * NF + jh * 2] = hmma16816_bf16(a0[i], b0_0, acc[i * NF + jh * 2]);
+                acc[i * NF + jh * 2] = hmma16816_bf16(a1[i], b0_1, acc[i * NF + jh * 2]);
+                acc[i * NF + jh * 2 + 1] = hmma16816_bf16(a0[i], b1_0, acc[i * NF + jh * 2 + 1]);
+                acc[i * NF + jh * 2 + 1] = hmma16816_bf16(a1[i], b1_1, acc[i * NF + jh * 2 + 1]);
+            }
+        }
+    }
+}
+
+@export
+macro moe_fp8_load_a_pair(MF, wm_r0, lane, st_off, step, a0, a1) {
+    reg u32 ah = step >> 1; reg u32 ks0 = (step & 1) << 2;
+    unroll (i = 0..MF) {
+        reg u32 ar = wm_r0 + (i << 4) + (lane & 15);
+        reg u32 c0 = ks0 + ((lane >> 4) & 1);
+        a0[i] = ldsm_x4(st_off + (ar << 8) + (ah << 7) + ((c0 ^ (((ar & 1) << 2) | ((ar >> 1) & 3))) << 4));
+        a1[i] = ldsm_x4(st_off + (ar << 8) + (ah << 7) + (((c0 + 2) ^ (((ar & 1) << 2) | ((ar >> 1) & 3))) << 4));
+    }
+}
+
+
+@export
+macro moe_fp8_mma_k128_scale_acc(MF, NF, st_off, b_off, wm_r0, wn_n0, col_base, col_lim, scale, k_tiles, kt, lane, acc) {
+    reg f32x4 part[MF * NF];
+    unroll (z = 0..(MF * NF)) { part[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+    unroll (step = 0..4) {
+        reg u32x4 a0[MF]; reg u32x4 a1[MF];
+        moe_fp8_load_a_pair(MF, wm_r0, lane, st_off, step, a0, a1);
+        moe_fp8_mma_b_step(MF, NF, b_off, wn_n0, step, lane, a0, a1, part);
+    }
+    unroll (j = 0..NF) {
+        reg u32 c = col_base + wn_n0 + (j << 3) + ((lane & 3) << 1);
+        reg f32 s0 = u32_as_f32(ldg32_persist(ptr_add(scale, ((c < col_lim) ? c : 0) * k_tiles + kt, 4)));
+        reg f32 s1 = u32_as_f32(ldg32_persist(ptr_add(scale, ((c + 1 < col_lim) ? (c + 1) : 0) * k_tiles + kt, 4)));
+        unroll (i = 0..MF) {
+            acc[i * NF + j] = pack_f32x4(fma(part[i * NF + j][0], s0, acc[i * NF + j][0]), fma(part[i * NF + j][1], s1, acc[i * NF + j][1]), fma(part[i * NF + j][2], s0, acc[i * NF + j][2]), fma(part[i * NF + j][3], s1, acc[i * NF + j][3]));
+        }
+    }
+}

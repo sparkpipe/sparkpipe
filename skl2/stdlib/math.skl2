@@ -261,6 +261,14 @@ macro bf16_dot8_acc(acc, wv, av) {
 }
 
 @export
+macro bf16_dot8_seq_acc(acc, av, bv) {
+    unroll (sk_ = 0..4) {
+        acc = fma(bf16_lo(av[sk_]), bf16_lo(bv[sk_]), acc);
+        acc = fma(bf16_hi(av[sk_]), bf16_hi(bv[sk_]), acc);
+    }
+}
+
+@export
 macro lanes_reduce_sum(LANES, val) {
     if constexpr (LANES == 32) { val = warp_sum(val); }
     else if constexpr (LANES == 16) {
@@ -833,4 +841,43 @@ macro kv_emit_slot_addr(view, emit_row, seq_of_row, page_slots, slot_bytes, out_
     reg u32 ok_ = 0;
     kv_shard_slot_addr_gen(view, ldg32_persist(ptr_add(seq_of_row, out_row, 4)), pos_, page_slots, slot_bytes, out_slot, ok_);
     if (ok_ == 0) { preexit(); return; }
+}
+
+@export
+macro fp8_e4m3_dot16_dec_acc(acc, sc, d0, d1, d2, d3, alo, ahi) {
+    reg f32 a0_ = d0[0] * bf16_lo(alo[0]); reg f32 a1_ = d0[1] * bf16_hi(alo[0]);
+    reg f32 a2_ = d0[2] * bf16_lo(alo[1]); reg f32 a3_ = d0[3] * bf16_hi(alo[1]);
+    a0_ = fma(d1[0], bf16_lo(alo[2]), a0_); a1_ = fma(d1[1], bf16_hi(alo[2]), a1_);
+    a2_ = fma(d1[2], bf16_lo(alo[3]), a2_); a3_ = fma(d1[3], bf16_hi(alo[3]), a3_);
+    a0_ = fma(d2[0], bf16_lo(ahi[0]), a0_); a1_ = fma(d2[1], bf16_hi(ahi[0]), a1_);
+    a2_ = fma(d2[2], bf16_lo(ahi[1]), a2_); a3_ = fma(d2[3], bf16_hi(ahi[1]), a3_);
+    a0_ = fma(d3[0], bf16_lo(ahi[2]), a0_); a1_ = fma(d3[1], bf16_hi(ahi[2]), a1_);
+    a2_ = fma(d3[2], bf16_lo(ahi[3]), a2_); a3_ = fma(d3[3], bf16_hi(ahi[3]), a3_);
+    acc = fma(sc, (a0_ + a1_) + (a2_ + a3_), acc);
+}
+
+@export
+macro rope_angle_f32(pos_f, index, use_table, rope_table, log2_theta, out_angle) {
+    reg f32 freq_ = 0.0f;
+    if (use_table != 0) {
+        freq_ = u32_as_f32(ldg32_persist(ptr_add(rope_table, index, 4)));
+    } else {
+        freq_ = exp2_ftz(log2_theta * (-0.03125f * u32_to_f32(index)));
+    }
+    out_angle = pos_f * freq_;
+}
+
+@export
+macro rope_rotate_pair_f32(lo, hi, angle, rounded_terms, out_lo, out_hi) {
+    reg f32 sn_ = 0.0f; reg f32 cs_ = 0.0f;
+    sincos_pos_f32(angle, sn_, cs_);
+    if (rounded_terms != 0) {
+        reg f32 cr_ = bf16_lo(f32_to_bf16(cs_));
+        reg f32 sr_ = bf16_lo(f32_to_bf16(sn_));
+        out_lo = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(lo * cr_)) + bf16_lo(f32_to_bf16((0.0f - hi) * sr_))));
+        out_hi = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(hi * cr_)) + bf16_lo(f32_to_bf16(lo * sr_))));
+    } else {
+        out_lo = fma(lo, cs_, 0.0f - hi * sn_);
+        out_hi = fma(lo, sn_, hi * cs_);
+    }
 }

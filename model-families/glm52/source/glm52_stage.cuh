@@ -48,6 +48,26 @@
 #include "inference/kernels/weight_codec.cuh"
 #include "glm52_row_shard.cuh"
 #include "sparkpipe/spark_gpu.h"
+#include "skl2_glm52_embedded.h"
+
+struct Glm52Skl2BundleTag {};
+
+template<typename... Args>
+static inline SparkGpuError Glm52Skl2Launch(uint32_t id, dim3 grid, dim3 block, size_t shared, SparkGpuStream stream, Args... args)
+{
+	return LmLaunchEmbedded<Glm52Skl2BundleTag>(kGlm52Skl2Cubin, sizeof(kGlm52Skl2Cubin), (const char *)kGlm52Skl2Manifest,
+		sizeof(kGlm52Skl2Manifest) - 1u, kGlm52Skl2Names, (uint32_t)GLM52SKL2_COUNT, id, grid, block, shared, stream, args...);
+}
+
+static inline uint32_t Glm52TileShift(uint32_t tile_m)
+{
+	return tile_m == 64u ? 6u : (tile_m == 32u ? 5u : 4u);
+}
+
+static inline uint32_t Glm52MoePersistentBlocks(uint32_t sms, uint32_t sh)
+{
+	return sh <= 49152u ? sms * 2u : sms;
+}
 
 #define GLM_THREADS 256u
 #define GLM_PAGE_SLOTS 64u
@@ -315,22 +335,6 @@ typedef struct GlmBuffers
 	LmKvAccessError *index_error;
 } GlmBuffers;
 
-template<uint32_t THREADS, bool ADD_RESIDUAL>
-__global__ __launch_bounds__(THREADS, 1)
-static void GlmTapScatterRowsKernel(const uint16_t *__restrict__ source_bf16, const uint16_t *__restrict__ addend_bf16,
-	const uint32_t *__restrict__ order, uint16_t *__restrict__ destination_bf16, uint32_t rows, uint32_t dimension, uint64_t destination_stride)
-{
-	const uint32_t element = blockIdx.x * THREADS + threadIdx.x;
-	if ( element >= dimension )
-		return;
-	for ( uint32_t row = blockIdx.y; row < rows; row += gridDim.y )
-	{
-		const uint64_t src = (uint64_t)row * dimension + element;
-		const uint64_t dst = (uint64_t)order[row] * destination_stride + element;
-		destination_bf16[dst] = ADD_RESIDUAL ? LmFloatToBf16(LmBf16ToFloat(source_bf16[src]) + LmBf16ToFloat(addend_bf16[src])) : source_bf16[src];
-	}
-}
-
 static inline void GlmProjectionSlice(uint32_t total, uint32_t tp_degree, uint32_t tp_rank, uint32_t *first, uint32_t *count)
 {
 	const uint32_t granules = total / GLM_GRANULE, base = granules / tp_degree, extra = granules % tp_degree;
@@ -347,212 +351,6 @@ template<class S>
 static inline uint32_t GlmProjectionSliceWidth(uint32_t tp_degree)
 {
 	return GlmProjectionSliceMax(S::kQueryA, tp_degree) + GlmProjectionSliceMax(S::kSlot, tp_degree);
-}
-
-static __device__ __forceinline__ void GlmProjectionSource(uint32_t column, uint32_t total, uint32_t tp_degree, uint32_t *rank, uint32_t *offset)
-{
-	const uint32_t granules = total / GLM_GRANULE, base = granules / tp_degree, extra = granules % tp_degree;
-	const uint32_t granule = column / GLM_GRANULE, boundary = extra * (base + 1u);
-	uint32_t local;
-	if ( granule < boundary )
-	{
-		*rank = granule / (base + 1u);
-		local = granule % (base + 1u);
-	}
-	else
-	{
-		*rank = extra + (granule - boundary) / base;
-		local = (granule - boundary) % base;
-	}
-	*offset = local * GLM_GRANULE + column % GLM_GRANULE;
-}
-
-template<class S, uint32_t TOTAL, uint32_t NORM, bool CONCAT>
-static __device__ __forceinline__ void GlmProjectionNormBody(const uint16_t *__restrict__ gathered, const uint16_t *__restrict__ norm,
-	uint16_t *__restrict__ out_row, uint16_t *__restrict__ query_input_row, float *__restrict__ reduction,
-	uint32_t row, uint32_t rows, uint32_t tp_degree, uint32_t width, uint32_t col_offset, float epsilon)
-{
-	constexpr uint32_t SLOTS = (TOTAL + GLM_THREADS * 8u - 1u) / (GLM_THREADS * 8u);
-	uint32_t rank, offset;
-	float total = 0.0f;
-	const bool vec_ok = ((width & 7u) == 0u) && ((col_offset & 7u) == 0u) && ((TOTAL & 7u) == 0u) && ((NORM & 7u) == 0u) &&
-		LmIsAligned16(gathered) && LmIsAligned16(norm) && LmIsAligned16(out_row) && (!CONCAT || LmIsAligned16(query_input_row));
-	if ( vec_ok )
-	{
-		uint4 staged[SLOTS];
-		#pragma unroll
-		for ( uint32_t s = 0u; s < SLOTS; ++s )
-		{
-			const uint32_t index = (s * GLM_THREADS + threadIdx.x) * 8u;
-			if ( index < TOTAL )
-			{
-				float vals[8];
-				GlmProjectionSource(index, TOTAL, tp_degree, &rank, &offset);
-				staged[s] = *(const uint4 *)(gathered + ((uint64_t)rank * rows + row) * width + col_offset + offset);
-				if ( index < NORM )
-				{
-					LmLoadBf16x8AsFloat(staged[s], vals);
-					#pragma unroll
-					for ( uint32_t k = 0u; k < 8u; ++k )
-						total += vals[k] * vals[k];
-				}
-			}
-			else
-				staged[s] = make_uint4(0u, 0u, 0u, 0u);
-		}
-		const float scale = SparkMathRmsScale(LmBlockSumOnce<GLM_THREADS>(total, reduction), (float)NORM, epsilon);
-		#pragma unroll
-		for ( uint32_t s = 0u; s < SLOTS; ++s )
-		{
-			const uint32_t index = (s * GLM_THREADS + threadIdx.x) * 8u;
-			if ( index >= TOTAL )
-				continue;
-			uint4 out_v = staged[s];
-			if ( index < NORM )
-			{
-				float vals[8], gain[8], out_f[8];
-				LmLoadBf16x8AsFloat(staged[s], vals);
-				LmLoadWeight8(norm, index, gain);
-				#pragma unroll
-				for ( uint32_t k = 0u; k < 8u; ++k )
-					out_f[k] = S::kNormRoundFirst ? SparkMathNormGainRounded(vals[k] * scale, gain[k]) : vals[k] * scale * gain[k];
-				out_v = LmPackUint4FloatToBf16(out_f);
-			}
-			*(uint4 *)(out_row + index) = out_v;
-			if constexpr ( CONCAT )
-			{
-				*(uint4 *)(query_input_row + index) = out_v;
-				*(uint4 *)(query_input_row + TOTAL + index) = staged[s];
-			}
-		}
-		return;
-	}
-	for ( uint32_t index = threadIdx.x; index < NORM; index += GLM_THREADS )
-	{
-		GlmProjectionSource(index, TOTAL, tp_degree, &rank, &offset);
-		const float value = LmBf16ToFloat(gathered[((uint64_t)rank * rows + row) * width + col_offset + offset]);
-		total += value * value;
-	}
-	const float scale = SparkMathRmsScale(LmBlockSumOnce<GLM_THREADS>(total, reduction), (float)NORM, epsilon);
-	for ( uint32_t index = threadIdx.x; index < TOTAL; index += GLM_THREADS )
-	{
-		GlmProjectionSource(index, TOTAL, tp_degree, &rank, &offset);
-		const uint16_t raw = gathered[((uint64_t)rank * rows + row) * width + col_offset + offset];
-		const float value = LmBf16ToFloat(raw);
-		const uint16_t out = index < NORM ? LmFloatToBf16(S::kNormRoundFirst ?
-			SparkMathNormGainRounded(value * scale, LmScalarToFloat(norm[index])) : value * scale * LmScalarToFloat(norm[index])) : raw;
-		out_row[index] = out;
-		if constexpr ( CONCAT )
-		{
-			query_input_row[index] = out;
-			query_input_row[TOTAL + index] = raw;
-		}
-	}
-}
-
-template<class S>
-static __global__ __launch_bounds__(GLM_THREADS, 4) void GlmProjectionNormKernel(const uint16_t *__restrict__ gathered, const uint16_t *__restrict__ query_norm,
-	const uint16_t *__restrict__ latent_norm, const uint32_t *__restrict__ positions, uint16_t *__restrict__ query_out, uint16_t *__restrict__ slot_out,
-	uint32_t rows, uint32_t tp_degree, uint32_t width, uint32_t query_max, uint32_t rope_dimension, float theta, float epsilon,
-	uint16_t *__restrict__ query_input_out, const float *__restrict__ rope_table, LmKvShardView cache_shard,
-	const uint32_t *__restrict__ sequence_of_row, const uint32_t *__restrict__ store_positions, uint32_t store_kv)
-{
-	__shared__ __align__(16) uint16_t s_slot[S::kSlot];
-	__shared__ float reduction[LmBlockWarps<GLM_THREADS>()];
-	const uint32_t row = blockIdx.x, half = rope_dimension / 2u;
-	LmDependentWait();
-	LmDependentRelease();
-	if ( blockIdx.y == 0u )
-	{
-		GlmProjectionNormBody<S, S::kQueryA, S::kQueryA, S::kQueryConcat>(gathered, query_norm, query_out + (uint64_t)row * S::kQueryA,
-			query_input_out + (uint64_t)row * S::kQueryInput, reduction, row, rows, tp_degree, width, 0u, epsilon);
-		return;
-	}
-	GlmProjectionNormBody<S, S::kSlot, S::kLatent, false>(gathered, latent_norm, s_slot, (uint16_t *)0,
-		reduction, row, rows, tp_degree, width, query_max, epsilon);
-	__syncthreads();
-	const float position = (float)positions[row];
-	for ( uint32_t index = threadIdx.x; index < half; index += GLM_THREADS )
-		LmRopeRotate<LM_ROPE_INTERLEAVED, S::kRopeRoundedTerms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32>(s_slot, S::kLatent, index,
-			half, position * (S::kRopeTable ? rope_table[index] : __powf(theta, -2.0f * (float)index / (float)rope_dimension)));
-	__syncthreads();
-	uint16_t *out_ptr = slot_out + (uint64_t)row * S::kSlot;
-	if ( ((S::kSlot & 7u) == 0u) && LmIsAligned16(out_ptr) )
-	{
-		for ( uint32_t v = threadIdx.x; v < (S::kSlot >> 3u); v += GLM_THREADS )
-			((uint4 *)out_ptr)[v] = ((const uint4 *)s_slot)[v];
-	}
-	else
-	{
-		for ( uint32_t index = threadIdx.x; index < S::kSlot; index += GLM_THREADS )
-			out_ptr[index] = s_slot[index];
-	}
-	if ( store_kv == 0u )
-		return;
-	const uint32_t store_pos = store_positions[row];
-	if ( SparkKvShardOwns(cache_shard.shard, store_pos) == 0u )
-		return;
-	uint8_t *slot = (uint8_t *)LmKvShardSlotRequired<GlmKv<S>>(cache_shard, sequence_of_row[row], store_pos, row, LM_KV_ACCESS_WRITE);
-	if ( slot == 0 )
-		return;
-	uint16_t *dst = (uint16_t *)slot;
-	if ( ((S::kSlot & 7u) == 0u) && LmIsAligned16(dst) )
-	{
-		for ( uint32_t v = threadIdx.x; v < (S::kSlot >> 3u); v += GLM_THREADS )
-			((uint4 *)dst)[v] = ((const uint4 *)s_slot)[v];
-		return;
-	}
-	for ( uint32_t index = threadIdx.x; index < S::kSlot; index += GLM_THREADS )
-		dst[index] = s_slot[index];
-}
-
-static __global__ void GlmWaveContextKernel(const uint32_t *slots, const uint32_t *positions, uint32_t *context_lengths, uint32_t rows)
-{
-	uint32_t row;
-	if ( blockIdx.x != 0u )
-		return;
-	for ( row = threadIdx.x; row < rows; row += blockDim.x )
-		context_lengths[slots[row]] = 0u;
-	__syncthreads();
-	for ( row = threadIdx.x; row < rows; row += blockDim.x )
-		atomicMax(&context_lengths[slots[row]], positions[row] + 1u);
-}
-
-static __global__ void GlmGatherPlanKernel(const uint32_t *slots, const uint32_t *positions, uint32_t rows, uint32_t capacity, uint32_t *plan,
-	LmKvAccessError *error)
-{
-	uint32_t sequence, row, first, end, contiguous = 1u;
-	if ( threadIdx.x != 0u || blockIdx.x != 0u )
-		return;
-	sequence = slots[0];
-	first = positions[0];
-	end = positions[0] + 1u;
-	for ( row = 1u; row < rows; row++ )
-	{
-		if ( slots[row] != sequence || positions[row] < positions[row - 1u] )
-		{
-			LmFrameErrorReport(error, LM_FRAME_ERROR_PAGE_TABLE_OUT_OF_RANGE, LM_KV_ACCESS_WRITE, row, slots[row], positions[row], positions[row - 1u]);
-			return;
-		}
-		if ( positions[row] - positions[row - 1u] > 1u )
-			contiguous = 0u;
-		end = positions[row] + 1u;
-	}
-	plan[0] = sequence;
-	plan[capacity + sequence] = 0u;
-	plan[2u * capacity + sequence] = contiguous != 0u ? first : end;
-	plan[3u * capacity] = contiguous != 0u ? first : end;
-	plan[3u * capacity + 1u] = end;
-}
-
-static __global__ void GlmPadRowsKernel(const uint32_t *positions, const uint32_t *slots, uint32_t *padded_positions, uint32_t *padded_slots,
-	uint32_t rows, uint32_t padded)
-{
-	for ( uint32_t row = blockIdx.x * blockDim.x + threadIdx.x; row < padded; row += gridDim.x * blockDim.x )
-	{
-		padded_positions[row] = positions[row < rows ? row : rows - 1u];
-		padded_slots[row] = slots[row < rows ? row : rows - 1u];
-	}
 }
 
 template<class Format>
@@ -586,7 +384,201 @@ static int32_t GlmLaunched(void)
 	return LM_LAUNCH_OK;
 }
 
-#include "glm52_fast.cuh"
+template<class Format>
+static int32_t GlmExactLinearLaunch(const uint16_t *activation, const void *weight, const float *scale, uint16_t *output_bf16, float *output_f32,
+	uint32_t rows, uint32_t input_dim, uint32_t output_dim, uint32_t output_row_stride, uint32_t output_col_offset, uint32_t allow_split,
+	SparkGpuStream stream)
+{
+	constexpr uint32_t ELEMENTS = LmSkinnyFormat<Format>::kElements;
+	constexpr bool IS_FP8 = LmSkinnyFormat<Format>::kScaleEncoding == LM_SCALE_ENCODING_F32;
+	if ( !LmIsAligned16(activation) || !LmIsAligned16(weight) || (input_dim % ELEMENTS) != 0u )
+		return LM_LAUNCH_ERR_SHAPE;
+	const uint32_t stride = output_row_stride != 0u ? output_row_stride : output_dim;
+	const uint32_t chunks = input_dim / ELEMENTS;
+	const uint32_t use_f32 = output_f32 != 0 ? 1u : 0u;
+	if ( allow_split != 0u && output_dim <= LM_SKINNY_SPLIT_MAX_OUTPUTS && chunks >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES )
+	{
+		constexpr uint32_t SPLIT_BN = IS_FP8 ? 2u : 4u;
+		const dim3 grid((output_dim + SPLIT_BN - 1u) / SPLIT_BN, (rows + 7u) / 8u);
+		if constexpr ( IS_FP8 )
+			return Glm52Skl2Launch(GLM52SKL2_glm52_exact_split_fp8_256, grid, GLM_THREADS, 0u, stream,
+				(const uint32_t *)weight, scale, (const uint32_t *)activation, (uint32_t *)output_bf16, output_f32,
+				rows, input_dim, output_dim, stride, output_col_offset, use_f32) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		else
+			return Glm52Skl2Launch(GLM52SKL2_glm52_exact_split_bf16_256, grid, GLM_THREADS, 0u, stream,
+				(const uint32_t *)weight, (const uint32_t *)activation, (uint32_t *)output_bf16, output_f32,
+				rows, input_dim, output_dim, stride, output_col_offset, use_f32) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	}
+	if ( chunks < 8u )
+		return LM_LAUNCH_ERR_SHAPE;
+	const dim3 grid((output_dim + 3u) / 4u, (rows + 63u) / 64u);
+	if constexpr ( IS_FP8 )
+	{
+		const uint32_t id = chunks >= 32u ? GLM52SKL2_glm52_exact_linear_fp8_l32_r8 :
+			(chunks >= 16u ? GLM52SKL2_glm52_exact_linear_fp8_l16_r4 : GLM52SKL2_glm52_exact_linear_fp8_l8_r2);
+		return Glm52Skl2Launch(id, grid, GLM_THREADS, 0u, stream,
+			(const uint32_t *)weight, scale, (const uint32_t *)activation, (uint32_t *)output_bf16, output_f32,
+			rows, input_dim, output_dim, stride, output_col_offset, use_f32) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	}
+	else
+	{
+		const uint32_t id = chunks >= 32u ? GLM52SKL2_glm52_exact_linear_bf16_l32_r8 :
+			(chunks >= 16u ? GLM52SKL2_glm52_exact_linear_bf16_l16_r4 : GLM52SKL2_glm52_exact_linear_bf16_l8_r2);
+		return Glm52Skl2Launch(id, grid, GLM_THREADS, 0u, stream,
+			(const uint32_t *)weight, (const uint32_t *)activation, (uint32_t *)output_bf16, output_f32,
+			rows, input_dim, output_dim, stride, output_col_offset, use_f32) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	}
+}
+
+template<class S>
+static int32_t GlmMoeMmaW1ActLaunch(const GlmBuffers *b, uint32_t packed_rows, uint32_t sms, SparkGpuStream stream)
+{
+	const uint32_t mean = (packed_rows + S::kExperts - 1u) / S::kExperts;
+	const uint32_t tile_m = mean >= 22u ? 64u : mean >= 10u ? 32u : 16u;
+	if ( Glm52Skl2Launch(GLM52SKL2_glm52_build_tile_prefix_32, 1u, 32u, 0u, stream,
+		b->group_row_offset, b->group_tile_prefix_w1, Glm52TileShift(tile_m), (uint32_t)2u, (uint32_t)S::kExperts) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	if constexpr ( S::kExpertCodec == SPARK_WEIGHT_CODEC_FP8_E4M3 )
+	{
+		const uint32_t sh = 3u * (tile_m * 256u + 16384u);
+		const uint32_t id = tile_m == 64u ? GLM52SKL2_glm52_moe_mma_w1_act_fp8_m64 :
+			(tile_m == 32u ? GLM52SKL2_glm52_moe_mma_w1_act_fp8_m32 : GLM52SKL2_glm52_moe_mma_w1_act_fp8_m16);
+		if ( Glm52Skl2Launch(id, Glm52MoePersistentBlocks(sms, sh), 256u, sh, stream,
+			(const uint8_t *)b->expert_w1_weight, (const float *)b->expert_w1_scale, b->normed_bf16, b->group_row_offset,
+			b->group_tile_prefix_w1, b->route_source_token, b->intermediate_bf16, (uint32_t)S::kHidden, (uint32_t)S::kExperts) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	}
+	else
+	{
+		const uint32_t sh = 3u * (tile_m * 128u + 16384u);
+		const uint32_t threads = tile_m == 16u ? 128u : 256u;
+		const uint32_t id = tile_m == 64u ? GLM52SKL2_glm52_moe_mma_w1_act_bf16_m64 :
+			(tile_m == 32u ? GLM52SKL2_glm52_moe_mma_w1_act_bf16_m32 : GLM52SKL2_glm52_moe_mma_w1_act_bf16_m16);
+		if ( Glm52Skl2Launch(id, Glm52MoePersistentBlocks(sms, sh), threads, sh, stream,
+			(const uint32_t *)b->expert_w1_weight, b->normed_bf16, b->group_row_offset, b->group_tile_prefix_w1,
+			b->route_source_token, b->intermediate_bf16, (uint32_t)S::kHidden, (uint32_t)S::kExperts) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	}
+	return LM_LAUNCH_OK;
+}
+
+template<class S>
+static int32_t GlmMoeMmaW2LaunchSlice(const GlmBuffers *b, uint32_t sms, uint32_t tile_m, uint32_t col_tile_begin, uint32_t slice_n_tiles,
+	uint32_t stream_out, SparkGpuStream stream)
+{
+	if constexpr ( S::kExpertCodec == SPARK_WEIGHT_CODEC_FP8_E4M3 )
+	{
+		const uint32_t sh = 2u * (tile_m * 256u + 16384u);
+		const uint32_t id = tile_m == 64u ? GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m64 :
+			(tile_m == 32u ? GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m32 : GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m16);
+		if ( Glm52Skl2Launch(id, Glm52MoePersistentBlocks(sms, sh), 256u, sh, stream,
+			(const uint8_t *)b->expert_w2_weight, (const float *)b->expert_w2_scale, b->intermediate_bf16, b->group_row_offset,
+			b->group_tile_prefix_w2, b->expert_out_bf16, col_tile_begin * 128u, slice_n_tiles, stream_out,
+			(uint32_t)S::kHidden, (uint32_t)S::kExperts) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	}
+	else
+	{
+		const uint32_t sh = 2u * (tile_m * 128u + 16384u);
+		const uint32_t id = tile_m == 64u ? GLM52SKL2_glm52_moe_mma_w2_k128_bf16_m64 :
+			(tile_m == 32u ? GLM52SKL2_glm52_moe_mma_w2_k128_bf16_m32 : GLM52SKL2_glm52_moe_mma_w2_k128_bf16_m16);
+		if ( Glm52Skl2Launch(id, Glm52MoePersistentBlocks(sms, sh), 256u, sh, stream,
+			(const uint8_t *)b->expert_w2_weight, b->intermediate_bf16, b->group_row_offset, b->group_tile_prefix_w2,
+			b->expert_out_bf16, col_tile_begin * 128u, slice_n_tiles, stream_out,
+			(uint32_t)S::kHidden, (uint32_t)S::kExperts) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	}
+	return LM_LAUNCH_OK;
+}
+
+template<class S>
+static int32_t GlmMoeMmaW2K128Launch(const GlmBuffers *b, uint32_t packed_rows, uint32_t sms, SparkGpuStream stream)
+{
+	constexpr uint32_t TOTAL_N_TILES = S::kHidden / 128u;
+	const uint32_t mean = (packed_rows + S::kExperts - 1u) / S::kExperts;
+	const uint32_t tile_m = mean >= 22u ? 64u : mean >= 10u ? 32u : 16u;
+	if ( Glm52Skl2Launch(GLM52SKL2_glm52_build_tile_prefix_32, 1u, 32u, 0u, stream,
+		b->group_row_offset, b->group_tile_prefix_w2, Glm52TileShift(tile_m), TOTAL_N_TILES, (uint32_t)S::kExperts) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	return GlmMoeMmaW2LaunchSlice<S>(b, sms, tile_m, 0u, TOTAL_N_TILES, 1u, stream);
+}
+
+template<class S>
+static int32_t GlmMoeMmaW2K128SlicedFinalizeLaunch(const GlmBuffers *b, uint32_t rows, uint32_t packed_rows, uint32_t sms, SparkGpuStream stream)
+{
+	constexpr uint32_t TOTAL_N_TILES = S::kHidden / 128u;
+	const uint32_t mean = (packed_rows + S::kExperts - 1u) / S::kExperts;
+	const uint32_t tile_m = mean >= 22u ? 64u : mean >= 10u ? 32u : 16u;
+	const uint64_t target_bytes = 12u * 1024u * 1024u;
+	uint32_t slice_n_tiles = (uint32_t)(target_bytes / ((uint64_t)packed_rows * 128u * sizeof(uint16_t)));
+	if ( slice_n_tiles < 1u )
+		slice_n_tiles = 1u;
+	if ( slice_n_tiles > TOTAL_N_TILES )
+		slice_n_tiles = TOTAL_N_TILES;
+	uint32_t prev_n_tiles = 0u;
+	for ( uint32_t col_tile = 0u; col_tile < TOTAL_N_TILES; col_tile += slice_n_tiles )
+	{
+		const uint32_t cur_n_tiles = TOTAL_N_TILES - col_tile < slice_n_tiles ? TOTAL_N_TILES - col_tile : slice_n_tiles;
+		if ( cur_n_tiles != prev_n_tiles )
+		{
+			if ( Glm52Skl2Launch(GLM52SKL2_glm52_build_tile_prefix_32, 1u, 32u, 0u, stream,
+				b->group_row_offset, b->group_tile_prefix_w2, Glm52TileShift(tile_m), cur_n_tiles, (uint32_t)S::kExperts) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+			prev_n_tiles = cur_n_tiles;
+		}
+		const int32_t status = GlmMoeMmaW2LaunchSlice<S>(b, sms, tile_m, col_tile, cur_n_tiles, 0u, stream);
+		if ( status != LM_LAUNCH_OK )
+			return status;
+		if ( Glm52Skl2Launch(GLM52SKL2_glm52_moe_finalize_add_slice_128, (rows + 3u) / 4u, 128u, 0u, stream,
+			b->expert_out_bf16, b->route_packed_row, b->route_weight, b->shared_out_bf16, b->hidden_bf16,
+			rows, col_tile * 128u, cur_n_tiles * 128u, (uint32_t)S::kHidden) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	}
+	return LM_LAUNCH_OK;
+}
+
+template<class S>
+static int32_t GlmPrefillQkvIndexMmaLaunch(const GlmBuffers *b, GlmLinearWeight q_a, uint32_t q_count, GlmLinearWeight kv_a, uint32_t kv_count,
+	uint32_t width, uint32_t query_max, uint32_t with_ik, uint32_t rows, uint32_t sms, SparkGpuStream stream)
+{
+	(void)sms;
+	constexpr bool IS_FP8 = S::kLinearCodec == SPARK_WEIGHT_CODEC_FP8_E4M3;
+	const uint32_t tile_m = rows >= 48u ? 64u : (rows >= 20u ? 32u : 16u);
+	const uint32_t sh = 3u * (tile_m * (IS_FP8 ? 256u : 128u) + 8192u);
+	const uint32_t threads = (!IS_FP8 && tile_m == 16u) ? 128u : 256u;
+	const uint32_t nt = (q_count + 63u) / 64u + (kv_count + 63u) / 64u + (with_ik != 0u ? (S::kIndexDim + 63u) / 64u : 0u);
+	const uint32_t id = IS_FP8 ?
+		(tile_m == 64u ? GLM52SKL2_glm52_prefill_qkv_idx_fp8_m64 : (tile_m == 32u ? GLM52SKL2_glm52_prefill_qkv_idx_fp8_m32 : GLM52SKL2_glm52_prefill_qkv_idx_fp8_m16)) :
+		(tile_m == 64u ? GLM52SKL2_glm52_prefill_qkv_idx_bf16_m64 : (tile_m == 32u ? GLM52SKL2_glm52_prefill_qkv_idx_bf16_m32 : GLM52SKL2_glm52_prefill_qkv_idx_bf16_m16));
+	if ( Glm52Skl2Launch(id, dim3(nt, (rows + tile_m - 1u) / tile_m), threads, sh, stream,
+		b->normed_bf16, q_a.weight, q_a.scale, q_count, kv_a.weight, kv_a.scale, kv_count,
+		with_ik != 0u ? b->weights->index_k.weight : (const uint8_t *)0, with_ik != 0u ? b->weights->index_k.scale : (const float *)0,
+		with_ik, (uint32_t)S::kIndexDim, b->projection_local_bf16, width, query_max, b->index_key_bf16, rows, (uint32_t)S::kHidden) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	return LM_LAUNCH_OK;
+}
+
+template<class S>
+static int32_t GlmPrefillIndexHeadMmaLaunch(const uint16_t *weight, const uint16_t *act, float *output_f32, uint32_t rows, uint32_t sms, SparkGpuStream stream)
+{
+	(void)sms;
+	uint32_t tile_m, id;
+	if constexpr ( S::kIndexHeads == 32u )
+	{
+		tile_m = rows >= 48u ? 64u : 32u;
+		id = tile_m == 64u ? GLM52SKL2_glm52_prefill_idx_head_mma_64x32 : GLM52SKL2_glm52_prefill_idx_head_mma_32x32;
+	}
+	else
+	{
+		tile_m = rows >= 48u ? 64u : (rows >= 20u ? 32u : 16u);
+		id = tile_m == 64u ? GLM52SKL2_glm52_prefill_idx_head_mma_64x64 :
+			(tile_m == 32u ? GLM52SKL2_glm52_prefill_idx_head_mma_32x64 : GLM52SKL2_glm52_prefill_idx_head_mma_16x64);
+	}
+	const uint32_t sh = 3u * (tile_m + S::kIndexHeads) * 128u;
+	if ( Glm52Skl2Launch(id, (rows + tile_m - 1u) / tile_m, 128u, sh, stream, weight, act, output_f32, rows, (uint32_t)S::kHidden) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	return LM_LAUNCH_OK;
+}
 
 static int32_t GlmLinearBf16Into(const uint16_t *activation, const void *weight, uint16_t *output_bf16, float *output_f32, uint32_t rows,
 	uint32_t input_dimension, uint32_t output_dimension, uint32_t output_row_stride, uint32_t output_column_offset, uint32_t multiprocessors,
@@ -666,239 +658,6 @@ static int32_t GlmLinear(const uint16_t *activation, GlmLinearWeight weight, uin
 }
 
 template<class S>
-static __global__ __launch_bounds__(32u, 8) void GlmIndexKeyNormRopeStoreKernel(uint16_t *__restrict__ index_key_bf16,
-	const uint16_t *__restrict__ norm_weight, const uint16_t *__restrict__ norm_bias, const uint32_t *__restrict__ positions,
-	const float *__restrict__ rope_table, LmKvShardView index_shard, const uint32_t *__restrict__ sequence_of_row,
-	const uint32_t *__restrict__ store_positions)
-{
-	__shared__ __align__(16) uint16_t s_key[S::kIndexDim];
-	__shared__ float pair_reduction[2u];
-	const uint32_t row = blockIdx.x, half = S::kRope / 2u;
-	const uint64_t base = (uint64_t)row * S::kIndexDim;
-	const uint32_t offset = threadIdx.x * 8u;
-	float total = 0.0f, total_squared = 0.0f, mean, inverse;
-	uint4 staged = make_uint4(0u, 0u, 0u, 0u);
-	LmDependentWait();
-	LmDependentRelease();
-	if ( offset < S::kIndexDim )
-	{
-		float v[8];
-		staged = *(const uint4 *)(index_key_bf16 + base + offset);
-		LmLoadBf16x8AsFloat(staged, v);
-		#pragma unroll
-		for ( uint32_t k = 0u; k < 8u; ++k )
-		{
-			total += v[k];
-			total_squared += v[k] * v[k];
-		}
-	}
-	LmLayerNormStats<32u>(total, total_squared, pair_reduction, S::kIndexDim, S::kIndexEpsilon, &mean, &inverse);
-	if ( offset < S::kIndexDim )
-	{
-		float v[8];
-		LmLoadBf16x8AsFloat(staged, v);
-		LmLayerNormStore8(v, norm_weight, norm_bias, offset, mean, inverse, s_key + offset);
-	}
-	__syncwarp();
-	const float position = (float)positions[row];
-	for ( uint32_t index = threadIdx.x; index < half; index += 32u )
-	{
-		const float angle = position * (S::kRopeTable ? rope_table[index] : __powf(S::kRopeTheta, -2.0f * (float)index / (float)S::kRope));
-		LmRopeRotate<S::kIndexPairing, S::kRopeRoundedTerms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32>(s_key, 0u, index, half, angle);
-	}
-	__syncwarp();
-	if ( offset < S::kIndexDim )
-		*(uint4 *)(index_key_bf16 + base + offset) = *(const uint4 *)(s_key + offset);
-	const uint32_t store_pos = store_positions[row];
-	if ( SparkKvShardOwns(index_shard.shard, store_pos) == 0u )
-		return;
-	uint8_t *slot = (uint8_t *)LmKvShardSlotRequired<GlmIndexKv<S>>(index_shard, sequence_of_row[row], store_pos, row, LM_KV_ACCESS_WRITE);
-	if ( slot == 0 )
-		return;
-	if ( LmIsAligned16(slot) )
-	{
-		if ( offset < S::kIndexDim )
-			*(uint4 *)((uint16_t *)slot + offset) = *(const uint4 *)(s_key + offset);
-		return;
-	}
-	for ( uint32_t index = threadIdx.x; index < S::kIndexDim; index += 32u )
-		((uint16_t *)slot)[index] = s_key[index];
-}
-
-template<class S>
-static __global__ __launch_bounds__(GLM_THREADS, 2) void GlmIndexQueryRopeSkipKernel(uint16_t *__restrict__ rows_bf16,
-	const uint32_t *__restrict__ positions, const float *__restrict__ rope_table, const uint32_t *__restrict__ skip_seq,
-	const uint32_t *__restrict__ skip_ctx, const uint32_t *__restrict__ skip_pos, uint32_t skip_max_context)
-{
-	const uint32_t row = blockIdx.x, warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u;
-	const uint32_t head = blockIdx.y * 8u + warp, half = S::kRope / 2u;
-	LmDependentWait();
-	if ( skip_max_context != 0u && skip_seq != 0 && skip_ctx != 0 )
-	{
-		uint32_t bound = skip_ctx[skip_seq[row]];
-		if ( skip_pos != 0 && skip_pos[row] + 1u < bound )
-			bound = skip_pos[row] + 1u;
-		if ( bound <= skip_max_context )
-		{
-			LmDependentRelease();
-			return;
-		}
-	}
-	if ( head < S::kIndexHeads )
-	{
-		const uint64_t base = (((uint64_t)row * S::kIndexHeads) + head) * S::kIndexDim;
-		const float position = (float)positions[row];
-		for ( uint32_t index = lane; index < half; index += 32u )
-		{
-			const float angle = position * (S::kRopeTable ? rope_table[index] : __powf(S::kRopeTheta, -2.0f * (float)index / (float)S::kRope));
-			LmRopeRotate<S::kIndexPairing, S::kRopeRoundedTerms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32>(rows_bf16, base, index, half, angle);
-		}
-	}
-	LmDependentRelease();
-}
-
-template<class S>
-static __global__ __launch_bounds__(32u) void GlmKvBKeyRopeB1Kernel(const uint16_t *__restrict__ q_bf16,
-	const uint16_t *__restrict__ weight_bf16, const uint32_t *__restrict__ positions, const float *__restrict__ rope_table,
-	uint16_t *__restrict__ packed_query)
-{
-	constexpr uint32_t IN_DIM = S::kNope, OUT_DIM = S::kLatent, INPUT_HEAD_DIM = S::kQueryHead, OUT_HEAD_STRIDE = S::kLatent + S::kRope;
-	constexpr uint32_t OUTPUTS = 16u, K_TILE = 64u, VECTORS = IN_DIM / 8u, TILE_VECS = K_TILE / 8u, STRIDE = K_TILE + 8u, HALF = S::kRope / 2u;
-	__shared__ __align__(16) uint16_t input_tile[IN_DIM];
-	__shared__ __align__(16) uint16_t weight_tile[2][OUTPUTS][STRIDE];
-	const uint32_t first_output = blockIdx.x * OUTPUTS, head = blockIdx.y;
-	const uint16_t *weight_base = weight_bf16 + ((uint64_t)head * OUT_DIM + first_output) * IN_DIM;
-	LmDependentWait();
-	if ( blockIdx.x == 0u )
-	{
-		const uint64_t input_base = (uint64_t)head * INPUT_HEAD_DIM + IN_DIM;
-		const uint64_t output_base = (uint64_t)head * OUT_HEAD_STRIDE + OUT_DIM;
-		const float position = (float)positions[0];
-		for ( uint32_t index = threadIdx.x; index < HALF; index += 32u )
-		{
-			const uint32_t low_offset = index * 2u, high_offset = low_offset + 1u;
-			float low = LmBf16ToFloat(q_bf16[input_base + low_offset]);
-			float high = LmBf16ToFloat(q_bf16[input_base + high_offset]);
-			const float angle = position * (S::kRopeTable ? rope_table[index] : __powf(S::kRopeTheta, -2.0f * (float)index / (float)S::kRope));
-			LmRopePairRounded<S::kRopeRoundedTerms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32>(&low, &high, angle);
-			packed_query[output_base + low_offset] = LmFloatToBf16(low);
-			packed_query[output_base + high_offset] = LmFloatToBf16(high);
-		}
-	}
-	for ( uint32_t i = threadIdx.x; i < VECTORS; i += 32u )
-		((uint4 *)input_tile)[i] = __ldg((const uint4 *)(q_bf16 + (uint64_t)head * INPUT_HEAD_DIM) + i);
-	float total = 0.0f;
-	const uint32_t w_base_s = (uint32_t)__cvta_generic_to_shared(weight_tile);
-	constexpr uint32_t stage_bytes = OUTPUTS * STRIDE * 2u;
-	auto issue_tile = [&](uint32_t stage, uint32_t k0)
-	{
-		const uint32_t dst_stage = w_base_s + stage * stage_bytes;
-		#pragma unroll
-		for ( uint32_t idx = threadIdx.x; idx < OUTPUTS * TILE_VECS; idx += 32u )
-		{
-			const uint32_t r = idx / TILE_VECS, c = idx % TILE_VECS;
-			LmProjectCpAsync16(dst_stage + (r * STRIDE + c * 8u) * 2u, (const uint4 *)(weight_base + (uint64_t)r * IN_DIM + k0) + c, 16u);
-		}
-		LmProjectCpAsyncCommit();
-	};
-	issue_tile(0u, 0u);
-	uint32_t stage = 0u;
-	for ( uint32_t k0 = 0u; k0 < IN_DIM; k0 += K_TILE )
-	{
-		if ( k0 + K_TILE < IN_DIM )
-			issue_tile(stage ^ 1u, k0 + K_TILE);
-		if ( k0 + K_TILE < IN_DIM )
-			LmProjectCpAsyncWait<1u>();
-		else
-			LmProjectCpAsyncWait<0u>();
-		__syncwarp();
-		if ( threadIdx.x < OUTPUTS )
-		{
-			#pragma unroll
-			for ( uint32_t k = 0u; k < K_TILE; k += 8u )
-				total = LmDotBf16x8(*(const uint4 *)(input_tile + k0 + k), *(const uint4 *)(weight_tile[stage][threadIdx.x] + k), total);
-		}
-		stage ^= 1u;
-		if ( k0 + K_TILE < IN_DIM )
-			__syncwarp();
-	}
-	if ( threadIdx.x < OUTPUTS )
-		packed_query[(uint64_t)head * OUT_HEAD_STRIDE + first_output + threadIdx.x] = LmFloatToBf16(total);
-	LmDependentRelease();
-}
-
-template<class S, uint32_t OUTPUTS, uint32_t MAX_ROWS, uint32_t THREADS, bool MULTI = false>
-static __global__ __launch_bounds__(THREADS, 2) void GlmKvBKeyRopeChainKernel(const uint16_t *__restrict__ q_bf16,
-	const uint16_t *__restrict__ weight_bf16, const uint32_t *__restrict__ positions, const float *__restrict__ rope_table,
-	uint16_t *__restrict__ packed_query, uint32_t heads, uint32_t rows)
-{
-	constexpr uint32_t IN_DIM = S::kNope, OUT_DIM = S::kLatent, INPUT_HEAD_DIM = S::kQueryHead, OUT_HEAD_STRIDE = S::kLatent + S::kRope;
-	constexpr uint32_t VECTORS = IN_DIM / 8u, STRIDE = IN_DIM + 8u, HALF = S::kRope / 2u;
-	__shared__ __align__(16) uint16_t weight_tile[OUTPUTS][STRIDE];
-	__shared__ __align__(16) uint16_t input_tile[MAX_ROWS][STRIDE];
-	const uint32_t first_output = blockIdx.x * OUTPUTS, head = blockIdx.y;
-	const uint4 *weight = (const uint4 *)(weight_bf16 + ((uint64_t)head * OUT_DIM + first_output) * IN_DIM);
-	LmDependentRelease();
-	for ( uint32_t index = threadIdx.x; index < OUTPUTS * VECTORS; index += THREADS )
-		*(uint4 *)(weight_tile[index / VECTORS] + (index % VECTORS) * 8u) = __ldg(weight + index);
-	LmDependentWait();
-	if ( blockIdx.x == 0u )
-	{
-		for ( uint32_t idx = threadIdx.x; idx < rows * HALF; idx += THREADS )
-		{
-			const uint32_t r = idx / HALF, pair = idx % HALF;
-			const uint64_t in_base = ((uint64_t)r * heads + head) * INPUT_HEAD_DIM + IN_DIM;
-			const uint64_t out_base = ((uint64_t)r * heads + head) * OUT_HEAD_STRIDE + OUT_DIM;
-			const uint32_t low_offset = pair * 2u, high_offset = low_offset + 1u;
-			float low = LmBf16ToFloat(q_bf16[in_base + low_offset]);
-			float high = LmBf16ToFloat(q_bf16[in_base + high_offset]);
-			const float angle = (float)positions[r] * (S::kRopeTable ? rope_table[pair] : __powf(S::kRopeTheta, -2.0f * (float)pair / (float)S::kRope));
-			LmRopePairRounded<S::kRopeRoundedTerms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32>(&low, &high, angle);
-			packed_query[out_base + low_offset] = LmFloatToBf16(low);
-			packed_query[out_base + high_offset] = LmFloatToBf16(high);
-		}
-	}
-	const uint32_t output = threadIdx.x % OUTPUTS, row = threadIdx.x / OUTPUTS;
-	if constexpr ( !MULTI )
-	{
-		for ( uint32_t index = threadIdx.x; index < rows * VECTORS; index += THREADS )
-		{
-			const uint32_t r = index / VECTORS, k = (index % VECTORS) * 8u;
-			*(uint4 *)(input_tile[r] + k) = *(const uint4 *)(q_bf16 + ((uint64_t)r * heads + head) * INPUT_HEAD_DIM + k);
-		}
-		__syncthreads();
-		if ( row >= rows || row >= MAX_ROWS )
-			return;
-		float total = 0.0f;
-		#pragma unroll 4
-		for ( uint32_t k = 0u; k < IN_DIM; k += 8u )
-			total = LmDotBf16x8(*(const uint4 *)(input_tile[row] + k), *(const uint4 *)(weight_tile[output] + k), total);
-		packed_query[((uint64_t)row * heads + head) * OUT_HEAD_STRIDE + first_output + output] = LmFloatToBf16(total);
-		return;
-	}
-	for ( uint32_t r0 = 0u; r0 < rows; r0 += MAX_ROWS )
-	{
-		const uint32_t cnt = rows - r0 < MAX_ROWS ? rows - r0 : MAX_ROWS;
-		for ( uint32_t index = threadIdx.x; index < cnt * VECTORS; index += THREADS )
-		{
-			const uint32_t r = index / VECTORS, k = (index % VECTORS) * 8u;
-			*(uint4 *)(input_tile[r] + k) = *(const uint4 *)(q_bf16 + ((uint64_t)(r0 + r) * heads + head) * INPUT_HEAD_DIM + k);
-		}
-		__syncthreads();
-		if ( row < cnt && row < MAX_ROWS )
-		{
-			float total = 0.0f;
-			#pragma unroll 4
-			for ( uint32_t k = 0u; k < IN_DIM; k += 8u )
-				total = LmDotBf16x8(*(const uint4 *)(input_tile[row] + k), *(const uint4 *)(weight_tile[output] + k), total);
-			packed_query[((uint64_t)(r0 + row) * heads + head) * OUT_HEAD_STRIDE + first_output + output] = LmFloatToBf16(total);
-		}
-		if ( r0 + MAX_ROWS < rows )
-			__syncthreads();
-	}
-}
-
-template<class S>
 static int32_t GlmIndexerKeys(const GlmBuffers *b, uint32_t rows, uint32_t sms, SparkGpuStream stream, uint32_t index_k_done = 0u)
 {
 	if ( index_k_done == 0u )
@@ -907,12 +666,15 @@ static int32_t GlmIndexerKeys(const GlmBuffers *b, uint32_t rows, uint32_t sms, 
 		if ( status != LM_LAUNCH_OK )
 			return status;
 	}
-	if constexpr ( (S::kIndexDim & 7u) == 0u && S::kIndexDim <= 32u * 8u )
+	if constexpr ( (S::kIndexDim & 7u) == 0u && S::kIndexDim == 128u && S::kRope == 64u )
 		if ( LmIsAligned16(b->index_key_bf16) && LmIsAligned16(b->weights->index_norm_weight) && LmIsAligned16(b->weights->index_norm_bias) )
 		{
-			LM_LAUNCH_DEPENDENT((GlmIndexKeyNormRopeStoreKernel<S>), rows, 32u, 0, stream, b->index_key_bf16, b->weights->index_norm_weight,
-				b->weights->index_norm_bias, b->positions, b->rope_table, b->index_shard, b->sequence_of_row, b->slots != 0 ? b->slots : b->positions);
-			return GlmLaunched();
+			const uint32_t idx_flags = (S::kIndexPairing == LM_ROPE_HALF_SPLIT ? 1u : 0u) | (S::kRopeTable ? 2u : 0u) | (S::kRopeRoundedTerms ? 4u : 0u);
+			if ( Glm52Skl2Launch(GLM52SKL2_glm52_index_key_norm_rope_store_32, rows, 32u, 0u, stream, b->index_key_bf16,
+				b->weights->index_norm_weight, b->weights->index_norm_bias, b->positions, b->rope_table, b->index_shard, b->sequence_of_row,
+				b->slots != 0 ? b->slots : b->positions, log2f(S::kRopeTheta), S::kIndexEpsilon, idx_flags) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+			return LM_LAUNCH_OK;
 		}
 	LM_LAUNCH((LmLayerNormKernel<GLM_THREADS,uint16_t>), rows, GLM_THREADS, (S::kIndexDim + 8u) * sizeof(float), stream,
 		b->index_key_bf16, b->weights->index_norm_weight, b->weights->index_norm_bias, b->index_key_bf16, S::kIndexDim, S::kIndexDim, S::kIndexEpsilon);
@@ -927,6 +689,7 @@ template<class S>
 static int32_t GlmIndexerQuery(const GlmBuffers *b, uint32_t rows, uint32_t sms, SparkGpuStream stream, uint32_t dense_limit = 0u, uint32_t index_q_done = 0u)
 {
 	int32_t status = LM_LAUNCH_OK;
+	const uint32_t idx_flags = (S::kIndexPairing == LM_ROPE_HALF_SPLIT ? 1u : 0u) | (S::kRopeTable ? 2u : 0u) | (S::kRopeRoundedTerms ? 4u : 0u);
 	if ( dense_limit != 0u )
 	{
 		if ( index_q_done == 0u )
@@ -936,15 +699,32 @@ static int32_t GlmIndexerQuery(const GlmBuffers *b, uint32_t rows, uint32_t sms,
 			{
 				if ( LmIsAligned16(b->weights->index_q.weight) && LmIsAligned16(b->q_compressed_bf16) )
 				{
+					SparkGpuError err;
 					if ( b->single_sequence_rows == 0u && (rows <= 16u || b->row_exact != 0u) )
-						LM_LAUNCH_DEPENDENT((GlmIndexQExactSkipKernel<S>), dim3(S::kIndexQuery / 8u, (rows + 7u) / 8u), 128u, 0, stream,
-							b->weights->index_q.weight, GlmLinearScaled<S> ? b->weights->index_q.scale : (const float *)0,
-							b->q_compressed_bf16, b->index_query_bf16, b->sequence_of_row, b->context_length, b->row_positions, rows, dense_limit);
+					{
+						const dim3 g(S::kIndexQuery / 8u, (rows + 7u) / 8u);
+						if constexpr ( S::kLinearCodec == SPARK_WEIGHT_CODEC_FP8_E4M3 )
+							err = Glm52Skl2Launch(GLM52SKL2_glm52_index_q_exact_skip_fp8_128, g, 128u, 0u, stream,
+								b->weights->index_q.weight, b->weights->index_q.scale, b->q_compressed_bf16, b->index_query_bf16,
+								b->sequence_of_row, b->context_length, b->row_positions, rows, (uint32_t)S::kQueryA, (uint32_t)S::kIndexQuery, dense_limit);
+						else
+							err = Glm52Skl2Launch(GLM52SKL2_g5n_index_q_exact_skip_128, g, 128u, 0u, stream,
+								b->weights->index_q.weight, b->q_compressed_bf16, b->index_query_bf16,
+								b->sequence_of_row, b->context_length, b->row_positions, rows, (uint32_t)S::kQueryA, (uint32_t)S::kIndexQuery, dense_limit);
+					}
 					else
-						LM_LAUNCH_DEPENDENT((GlmIndexQMmaSkipKernel<S, 32u, 2u>), dim3(S::kIndexQuery / 64u, (rows + 31u) / 32u), 256u, 0, stream,
-							b->weights->index_q.weight, GlmLinearScaled<S> ? b->weights->index_q.scale : (const float *)0,
-							b->q_compressed_bf16, b->index_query_bf16, b->sequence_of_row, b->context_length, b->row_positions, rows, dense_limit);
-					status = GlmLaunched();
+					{
+						const dim3 g(S::kIndexQuery / 64u, (rows + 31u) / 32u);
+						if constexpr ( S::kLinearCodec == SPARK_WEIGHT_CODEC_FP8_E4M3 )
+							err = Glm52Skl2Launch(GLM52SKL2_glm52_index_q_mma_skip_fp8_32x64, g, 256u, 0u, stream,
+								b->weights->index_q.weight, b->weights->index_q.scale, b->q_compressed_bf16, b->index_query_bf16,
+								b->sequence_of_row, b->context_length, b->row_positions, rows, (uint32_t)S::kQueryA, (uint32_t)S::kIndexQuery, dense_limit);
+						else
+							err = Glm52Skl2Launch(GLM52SKL2_g5n_index_q_mma_skip_32x64, g, 256u, 0u, stream,
+								b->weights->index_q.weight, b->q_compressed_bf16, b->index_query_bf16,
+								b->sequence_of_row, b->context_length, b->row_positions, rows, (uint32_t)S::kQueryA, (uint32_t)S::kIndexQuery, dense_limit);
+					}
+					status = err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 				}
 				else
 					status = GlmLinear<S>(b->q_compressed_bf16, b->weights->index_q, b->index_query_bf16, rows, S::kQueryA, S::kIndexQuery, S::kIndexQuery, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
@@ -962,10 +742,9 @@ static int32_t GlmIndexerQuery(const GlmBuffers *b, uint32_t rows, uint32_t sms,
 		{
 			if ( LmIsAligned16(b->weights->index_head) && LmIsAligned16(b->normed_bf16) )
 			{
-				LM_LAUNCH_DEPENDENT((GlmIndexHeadSkipKernel<S>), dim3(S::kIndexHeads, (rows + 7u) / 8u), GLM_THREADS, 0, stream,
+				status = Glm52Skl2Launch(GLM52SKL2_glm52_index_head_skip_256, dim3(S::kIndexHeads, (rows + 7u) / 8u), GLM_THREADS, 0u, stream,
 					b->weights->index_head, b->normed_bf16, b->index_head_weight,
-					b->sequence_of_row, b->context_length, b->row_positions, rows, dense_limit);
-				status = GlmLaunched();
+					b->sequence_of_row, b->context_length, b->row_positions, rows, (uint32_t)S::kHidden, (uint32_t)S::kIndexHeads, dense_limit) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 			}
 			else
 				status = GlmLinearBf16Into(b->normed_bf16, b->weights->index_head, 0, b->index_head_weight, rows, S::kHidden,
@@ -973,9 +752,11 @@ static int32_t GlmIndexerQuery(const GlmBuffers *b, uint32_t rows, uint32_t sms,
 		}
 		if ( status != LM_LAUNCH_OK )
 			return status;
-		LM_LAUNCH_DEPENDENT((GlmIndexQueryRopeSkipKernel<S>), dim3(rows, (S::kIndexHeads + 7u) / 8u), GLM_THREADS, 0, stream, b->index_query_bf16, b->positions,
-			b->rope_table, b->sequence_of_row, b->context_length, b->row_positions, dense_limit);
-		return GlmLaunched();
+		if ( Glm52Skl2Launch(GLM52SKL2_glm52_index_query_rope_skip_256, dim3(rows, (S::kIndexHeads + 7u) / 8u), GLM_THREADS, 0u, stream,
+			b->index_query_bf16, b->positions, b->rope_table, b->sequence_of_row, b->context_length, b->row_positions, dense_limit,
+			(uint32_t)S::kIndexHeads, log2f(S::kRopeTheta), idx_flags) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+		return LM_LAUNCH_OK;
 	}
 	if ( index_q_done == 0u )
 		status = GlmLinear<S>(b->q_compressed_bf16, b->weights->index_q, b->index_query_bf16, rows, S::kQueryA, S::kIndexQuery, S::kIndexQuery, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
@@ -995,9 +776,11 @@ static int32_t GlmIndexerQuery(const GlmBuffers *b, uint32_t rows, uint32_t sms,
 	}
 	if ( status != LM_LAUNCH_OK )
 		return status;
-	LM_LAUNCH_DEPENDENT((GlmIndexQueryRopeSkipKernel<S>), dim3(rows, (S::kIndexHeads + 7u) / 8u), GLM_THREADS, 0, stream, b->index_query_bf16, b->positions,
-		b->rope_table, (const uint32_t *)0, (const uint32_t *)0, (const uint32_t *)0, 0u);
-	return GlmLaunched();
+	if ( Glm52Skl2Launch(GLM52SKL2_glm52_index_query_rope_skip_256, dim3(rows, (S::kIndexHeads + 7u) / 8u), GLM_THREADS, 0u, stream,
+		b->index_query_bf16, b->positions, b->rope_table, (const uint32_t *)0, (const uint32_t *)0, (const uint32_t *)0, 0u,
+		(uint32_t)S::kIndexHeads, log2f(S::kRopeTheta), idx_flags) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	return LM_LAUNCH_OK;
 }
 
 static uint32_t GlmIndexerChunkRows(uint64_t selection_floats, uint32_t rows, uint32_t stride)
@@ -1021,8 +804,9 @@ static int32_t GlmIndexerScore(const GlmBuffers *b, LmKvShardView pages, uint32_
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		if ( candidates != 0 && keep == score_stride )
 		{
-			LM_LAUNCH_DEPENDENT((GlmIndexPackDirectKernel), dim3((score_stride + GLM_THREADS - 1u) / GLM_THREADS, count), GLM_THREADS, 0, stream,
-				b->kv_shard, b->selection_scores, score_stride, count, candidates + (uint64_t)first * keep);
+			if ( Glm52Skl2Launch(GLM52SKL2_glm52_index_pack_direct_256, dim3((score_stride + GLM_THREADS - 1u) / GLM_THREADS, count), GLM_THREADS, 0u, stream,
+				b->kv_shard.degree, b->kv_shard.rank, b->kv_shard.grain, b->selection_scores, score_stride, count, candidates + (uint64_t)first * keep) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			continue;
 		}
 		if ( LmTopkExactLaunch<GLM_THREADS>(b->selection_scores, count, score_stride, keep, LM_TOPK_EXACT_CHUNK, LM_TOPK_EXACT_CHUNKED_ROWS,
@@ -1045,16 +829,18 @@ static int32_t GlmIndexerScoreSelect(const GlmBuffers *b, uint32_t rows, uint32_
 		const uint32_t count = rows - first < chunk_rows ? rows - first : chunk_rows;
 		const uint32_t *fork_ptr = b->fork_positions != 0 ? b->fork_positions + first : (const uint32_t *)0;
 		const uint32_t *off_ptr = b->slot_offsets != 0 ? b->slot_offsets + first : (const uint32_t *)0;
+		SparkGpuError err;
 		if ( count >= LM_INDEX_SCORE_WARPS && fork_ptr == 0 )
 		{
 			const uint32_t ry = (count + LM_INDEX_SCORE_WARPS - 1u) / LM_INDEX_SCORE_WARPS;
 			const uint32_t max_tiles = (score_stride + LM_INDEX_SCORE_TILE_POSITIONS - 1u) / LM_INDEX_SCORE_TILE_POSITIONS;
 			const uint32_t target_gx = (96u + ry - 1u) / ry;
 			const uint32_t gx = max_tiles < target_gx ? (max_tiles > 0u ? max_tiles : 1u) : target_gx;
-			LM_LAUNCH_DEPENDENT((GlmIndexScoreSkipKernel<S, LM_INDEX_SCORE_WARPS>), dim3(gx, ry), LM_INDEX_SCORE_THREADS, 0, stream,
+			const uint32_t id = S::kIndexHeads == 32u ? GLM52SKL2_glm52_index_score_skip_h32_r8 : GLM52SKL2_glm52_index_score_skip_h64_r8;
+			err = Glm52Skl2Launch(id, dim3(gx, ry), LM_INDEX_SCORE_THREADS, 0u, stream,
 				b->index_query_bf16 + (uint64_t)first * S::kIndexQuery, b->index_head_weight + (uint64_t)first * S::kIndexHeads,
 				b->index_shard, b->sequence_of_row + first, b->context_length, b->row_positions + first, count, score_stride,
-				qk_scale, b->selection_scores, fork_ptr, off_ptr, S::kSelected);
+				qk_scale, b->selection_scores, fork_ptr, off_ptr, (uint32_t)S::kSelected);
 		}
 		else
 		{
@@ -1063,12 +849,13 @@ static int32_t GlmIndexerScoreSelect(const GlmBuffers *b, uint32_t rows, uint32_
 			const uint32_t target_gx = (48u + count - 1u) / count;
 			const uint32_t cap_gx = target_gx < 16u ? 16u : target_gx;
 			const uint32_t gx = max_blocks < cap_gx ? (max_blocks > 0u ? max_blocks : 1u) : cap_gx;
-			LM_LAUNCH_DEPENDENT((GlmIndexScoreSkipKernel<S, 1u>), dim3(gx, count), LM_INDEX_SCORE_THREADS, 0, stream,
+			const uint32_t id = S::kIndexHeads == 32u ? GLM52SKL2_glm52_index_score_skip_h32_r1 : GLM52SKL2_glm52_index_score_skip_h64_r1;
+			err = Glm52Skl2Launch(id, dim3(gx, count), LM_INDEX_SCORE_THREADS, 0u, stream,
 				b->index_query_bf16 + (uint64_t)first * S::kIndexQuery, b->index_head_weight + (uint64_t)first * S::kIndexHeads,
 				b->index_shard, b->sequence_of_row + first, b->context_length, b->row_positions + first, count, score_stride,
-				qk_scale, b->selection_scores, fork_ptr, off_ptr, S::kSelected);
+				qk_scale, b->selection_scores, fork_ptr, off_ptr, (uint32_t)S::kSelected);
 		}
-		if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ||
+		if ( err != SPARK_GPU_SUCCESS ||
 			LmIndexSelectLocalLaunch<LM_INDEX_SELECT_THREADS>(b->kv_shard, b->selection_scores, score_stride, b->sequence_of_row + first, b->context_length,
 				b->row_positions + first, keep, S::kSelected, count, candidates + (uint64_t)first * keep, b->index_error, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
@@ -1088,29 +875,15 @@ static int32_t GlmNormGate(uint16_t *rows_bf16, const uint16_t *down, const uint
 				if ( LmIsAligned16(rows_bf16) && LmIsAligned16(down) && LmIsAligned16(up) )
 				{
 					const uint32_t apply_x = (S::kHidden + GLM_THREADS - 1u) / GLM_THREADS;
-					if ( rows <= 2u )
-					{
-						LM_LAUNCH_DEPENDENT((GlmLowRankGateDownFastKernel<GLM_THREADS, S::kNormGateRank, 1u>),
-							dim3(S::kNormGateRank, rows), GLM_THREADS, 0, stream, rows_bf16, down, bottleneck, rows, S::kHidden);
-						LM_LAUNCH_DEPENDENT((GlmLowRankGateApplyFastKernel<GLM_THREADS, S::kNormGateRank, 1u>),
-							dim3(apply_x, rows), GLM_THREADS, 0, stream, rows_bf16, bottleneck, up, rows, S::kHidden);
-					}
-					else if ( rows <= 4u )
-					{
-						LM_LAUNCH_DEPENDENT((GlmLowRankGateDownFastKernel<GLM_THREADS, S::kNormGateRank, 4u>),
-							dim3(S::kNormGateRank, 1u), GLM_THREADS, 0, stream, rows_bf16, down, bottleneck, rows, S::kHidden);
-						LM_LAUNCH_DEPENDENT((GlmLowRankGateApplyFastKernel<GLM_THREADS, S::kNormGateRank, 4u>),
-							dim3(apply_x, 1u), GLM_THREADS, 0, stream, rows_bf16, bottleneck, up, rows, S::kHidden);
-					}
-					else
-					{
-						const uint32_t ry = (rows + 7u) / 8u;
-						LM_LAUNCH_DEPENDENT((GlmLowRankGateDownFastKernel<GLM_THREADS, S::kNormGateRank, 8u>),
-							dim3(S::kNormGateRank, ry), GLM_THREADS, 0, stream, rows_bf16, down, bottleneck, rows, S::kHidden);
-						LM_LAUNCH_DEPENDENT((GlmLowRankGateApplyFastKernel<GLM_THREADS, S::kNormGateRank, 8u>),
-							dim3(apply_x, ry), GLM_THREADS, 0, stream, rows_bf16, bottleneck, up, rows, S::kHidden);
-					}
-					return GlmLaunched();
+					const uint32_t ry = rows <= 2u ? rows : (rows <= 4u ? 1u : (rows + 7u) / 8u);
+					const uint32_t down_id = rows <= 2u ? GLM52SKL2_glm52_low_rank_gate_down_r1 :
+						(rows <= 4u ? GLM52SKL2_glm52_low_rank_gate_down_r4 : GLM52SKL2_glm52_low_rank_gate_down_r8);
+					const uint32_t apply_id = rows <= 2u ? GLM52SKL2_glm52_low_rank_gate_apply_r1 :
+						(rows <= 4u ? GLM52SKL2_glm52_low_rank_gate_apply_r4 : GLM52SKL2_glm52_low_rank_gate_apply_r8);
+					if ( Glm52Skl2Launch(down_id, dim3(S::kNormGateRank, ry), GLM_THREADS, 0u, stream, rows_bf16, down, bottleneck, rows, (uint32_t)S::kHidden) != SPARK_GPU_SUCCESS ||
+						Glm52Skl2Launch(apply_id, dim3(apply_x, ry), GLM_THREADS, 0u, stream, rows_bf16, bottleneck, up, rows, (uint32_t)S::kHidden) != SPARK_GPU_SUCCESS )
+						SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+					return LM_LAUNCH_OK;
 				}
 			LM_LAUNCH((LmLowRankGateDownKernel<GLM_THREADS,S::kNormGateRank>), dim3(S::kNormGateRank, rows), GLM_THREADS, 0, stream, rows_bf16, down, bottleneck, S::kHidden);
 			LM_LAUNCH((LmLowRankGateApplyKernel<GLM_THREADS,S::kNormGateRank>), dim3((S::kHidden + GLM_THREADS - 1u) / GLM_THREADS, rows), GLM_THREADS, 0, stream,
@@ -1207,11 +980,12 @@ static int32_t GlmAttentionPrologue(const GlmBuffers *b, uint32_t rows, uint32_t
 	int32_t status = LM_LAUNCH_OK;
 	if ( index_q_done != 0 )
 		*index_q_done = 0u;
-	LM_LAUNCH_DEPENDENT((GlmProjectionNormKernel<S>), dim3(rows, 2u), GLM_THREADS, 0, stream, b->projection_gather_bf16, b->weights->q_a_norm, b->weights->kv_a_norm, b->positions,
-		b->q_compressed_bf16, b->kv_slot_bf16, rows, b->tp_degree, GlmProjectionSliceWidth<S>(b->tp_degree), GlmProjectionSliceMax(S::kQueryA, b->tp_degree),
-		S::kRope, S::kRopeTheta, S::kRmsEpsilon, b->q_input_bf16, b->rope_table, b->cache_shard, b->sequence_of_row,
-		b->slots != 0 ? b->slots : b->positions, store_kv);
-	if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+	const uint32_t proj_flags = (S::kQueryConcat ? 1u : 0u) | (S::kNormRoundFirst ? 2u : 0u) | (S::kRopeTable ? 4u : 0u) | (S::kRopeRoundedTerms ? 8u : 0u);
+	if ( Glm52Skl2Launch(GLM52SKL2_glm52_projection_norm_256, dim3(rows, 2u), GLM_THREADS, 0u, stream, b->projection_gather_bf16, b->weights->q_a_norm,
+		b->weights->kv_a_norm, b->positions, b->q_compressed_bf16, b->kv_slot_bf16, rows, b->tp_degree, GlmProjectionSliceWidth<S>(b->tp_degree),
+		GlmProjectionSliceMax(S::kQueryA, b->tp_degree), (uint32_t)S::kQueryA, (uint32_t)S::kLatent, (uint32_t)S::kSlot, log2f(S::kRopeTheta),
+		S::kRmsEpsilon, b->q_input_bf16, b->rope_table, b->cache_shard, b->sequence_of_row, b->slots != 0 ? b->slots : b->positions, store_kv,
+		(uint32_t)(GLM_PAGE_SLOTS * S::kLayers), proj_flags) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	if ( !S::kQueryConcat && fuse_index_q != 0u && (rows == 1u || dense_limit == 0u) && ((rows <= LM_SKINNY_ROWS_WIDE && b->single_sequence_rows == 0u) || b->row_exact != 0u) && b->weights->index_q.weight != 0 &&
 		(!GlmLinearScaled<S> || b->weights->index_q.scale != 0) && b->index_query_bf16 != 0 &&
@@ -1251,39 +1025,44 @@ static int32_t GlmAttentionPrologue(const GlmBuffers *b, uint32_t rows, uint32_t
 			sms, b->row_exact, stream, b->single_sequence_rows);
 	if ( status != LM_LAUNCH_OK )
 		return status;
+	const uint32_t use_tbl = S::kRopeTable ? 1u : 0u;
+	const uint32_t rnd_terms = S::kRopeRoundedTerms ? 1u : 0u;
+	const float log2_theta = log2f(S::kRopeTheta);
 	if ( packed_query != 0 )
 	{
 		if constexpr ( S::kNope % 64u == 0u && S::kLatent % 16u == 0u )
 			if ( b->single_sequence_rows == 0u && rows == 1u && (S::kLatent / 16u) * b->attn_heads >= 48u )
 			{
-				LM_LAUNCH_DEPENDENT((GlmKvBKeyRopeB1Kernel<S>), dim3(S::kLatent / 16u, b->attn_heads, 1u), 32u, 0, stream,
+				if ( Glm52Skl2Launch(GLM52SKL2_glm52_kv_b_key_rope_b1_32, dim3(S::kLatent / 16u, b->attn_heads, 1u), 32u, 0u, stream,
 					b->q_bf16, b->weights->kv_b_key + (uint64_t)b->tp_rank * b->attn_heads * S::kLatent * S::kNope,
-					b->positions, b->rope_table, packed_query);
-				return GlmLaunched();
+					b->positions, b->rope_table, packed_query, (uint32_t)S::kNope, (uint32_t)S::kLatent, (uint32_t)S::kQueryHead,
+					use_tbl, rnd_terms, log2_theta) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+				return LM_LAUNCH_OK;
 			}
 		if constexpr ( S::kLatent % 16u == 0u )
 			if ( b->single_sequence_rows == 0u && rows > 1u && (rows <= 8u || b->row_exact != 0u) )
 			{
 				const uint16_t *kv_w = b->weights->kv_b_key + (uint64_t)b->tp_rank * b->attn_heads * S::kLatent * S::kNope;
-				if ( rows == 2u )
-					LM_LAUNCH_DEPENDENT((GlmKvBKeyRopeChainKernel<S, 16u, 2u, 32u, false>), dim3(S::kLatent / 16u, b->attn_heads, 1u), 32u, 0, stream,
-						b->q_bf16, kv_w, b->positions, b->rope_table, packed_query, b->attn_heads, rows);
-				else if ( rows <= 4u )
-					LM_LAUNCH_DEPENDENT((GlmKvBKeyRopeChainKernel<S, 16u, 4u, 64u, false>), dim3(S::kLatent / 16u, b->attn_heads, 1u), 64u, 0, stream,
-						b->q_bf16, kv_w, b->positions, b->rope_table, packed_query, b->attn_heads, rows);
-				else if ( rows <= 8u )
-					LM_LAUNCH_DEPENDENT((GlmKvBKeyRopeChainKernel<S, 16u, 8u, 128u, false>), dim3(S::kLatent / 16u, b->attn_heads, 1u), 128u, 0, stream,
-						b->q_bf16, kv_w, b->positions, b->rope_table, packed_query, b->attn_heads, rows);
-				else
-					LM_LAUNCH_DEPENDENT((GlmKvBKeyRopeChainKernel<S, 16u, 8u, 128u, true>), dim3(S::kLatent / 16u, b->attn_heads, 1u), 128u, 0, stream,
-						b->q_bf16, kv_w, b->positions, b->rope_table, packed_query, b->attn_heads, rows);
-				return GlmLaunched();
+				const uint32_t id = rows == 2u ? GLM52SKL2_glm52_kv_b_key_rope_chain_r2 :
+					(rows <= 4u ? GLM52SKL2_glm52_kv_b_key_rope_chain_r4 :
+					(rows <= 8u ? GLM52SKL2_glm52_kv_b_key_rope_chain_r8 : GLM52SKL2_glm52_kv_b_key_rope_chain_multi));
+				const uint32_t th = rows == 2u ? 32u : (rows <= 4u ? 64u : 128u);
+				if ( Glm52Skl2Launch(id, dim3(S::kLatent / 16u, b->attn_heads, 1u), th, 0u, stream,
+					b->q_bf16, kv_w, b->positions, b->rope_table, packed_query, b->attn_heads, rows,
+					(uint32_t)S::kNope, (uint32_t)S::kLatent, (uint32_t)S::kQueryHead, use_tbl, rnd_terms, log2_theta) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+				return LM_LAUNCH_OK;
 			}
 		if constexpr ( S::kRope == 64u )
 		{
 			if ( b->attn_heads == 4u )
-				LM_LAUNCH_DEPENDENT((GlmPrefillExtractRopeKernel<S, S::kLatent + S::kRope, S::kLatent>), (rows + 1u) / 2u, GLM_THREADS, 0, stream,
-					b->q_bf16, packed_query, b->positions, b->rope_table, rows);
+			{
+				if ( Glm52Skl2Launch(GLM52SKL2_glm52_prefill_extract_rope_256, (rows + 1u) / 2u, GLM_THREADS, 0u, stream,
+					b->q_bf16, packed_query, b->positions, b->rope_table, rows, (uint32_t)S::kQueryHead, (uint32_t)S::kNope,
+					(uint32_t)(S::kLatent + S::kRope), (uint32_t)S::kLatent, log2_theta, use_tbl | (rnd_terms << 1u)) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+			}
 			else
 				LM_LAUNCH((LmExtractRopePerHeadKernel<GLM_THREADS,LM_ROPE_INTERLEAVED,S::kRopeTable,S::kRopeRoundedTerms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32>), dim3(rows,b->attn_heads), GLM_THREADS, 0, stream,
 					b->q_bf16, packed_query, b->positions, b->attn_heads, S::kQueryHead, S::kNope, S::kRope, S::kRopeTheta, b->rope_table, S::kLatent + S::kRope, S::kLatent);
@@ -1299,8 +1078,12 @@ static int32_t GlmAttentionPrologue(const GlmBuffers *b, uint32_t rows, uint32_t
 	if constexpr ( S::kRope == 64u )
 	{
 		if ( b->attn_heads == 4u )
-			LM_LAUNCH_DEPENDENT((GlmPrefillExtractRopeKernel<S, S::kRope, 0u>), (rows + 1u) / 2u, GLM_THREADS, 0, stream,
-				b->q_bf16, b->query_rope_bf16, b->positions, b->rope_table, rows);
+		{
+			if ( Glm52Skl2Launch(GLM52SKL2_glm52_prefill_extract_rope_256, (rows + 1u) / 2u, GLM_THREADS, 0u, stream,
+				b->q_bf16, b->query_rope_bf16, b->positions, b->rope_table, rows, (uint32_t)S::kQueryHead, (uint32_t)S::kNope,
+				(uint32_t)S::kRope, (uint32_t)0u, log2_theta, use_tbl | (rnd_terms << 1u)) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+		}
 		else
 			LM_LAUNCH((LmExtractRopePerHeadKernel<GLM_THREADS,LM_ROPE_INTERLEAVED,S::kRopeTable,S::kRopeRoundedTerms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32>), dim3(rows,b->attn_heads), GLM_THREADS, 0, stream,
 				b->q_bf16, b->query_rope_bf16, b->positions, b->attn_heads, S::kQueryHead, S::kNope, S::kRope, S::kRopeTheta, b->rope_table);
@@ -1349,26 +1132,24 @@ static int32_t GlmAttentionOutput(const GlmBuffers *b, uint32_t rows, uint32_t s
 	uint32_t gated = 0u;
 	if constexpr ( S::kLatent % 64u == 0u && S::kValue % 16u == 0u )
 	{
+		const uint32_t gate_off = S::kNope + S::kRope;
+		const uint32_t has_gate = S::kQueryGate != 0u ? 1u : 0u;
 		if ( b->single_sequence_rows == 0u && rows == 1u && S::kQueryGate != 0u )
 		{
-			LM_LAUNCH_DEPENDENT((GlmKvBValueB1GateKernel<S>), dim3(S::kValue / 16u, b->attn_heads, 1u), 32u, 0, stream,
-				b->attention_latent_bf16, kv_v, b->q_bf16, b->attention_value_bf16);
-			if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+			if ( Glm52Skl2Launch(GLM52SKL2_glm52_kv_b_value_b1_gate_32, dim3(S::kValue / 16u, b->attn_heads, 1u), 32u, 0u, stream,
+				b->attention_latent_bf16, kv_v, b->q_bf16, b->attention_value_bf16,
+				(uint32_t)S::kLatent, (uint32_t)S::kValue, (uint32_t)S::kQueryHead, gate_off, has_gate) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			gated = 1u;
 		}
 		else if ( b->single_sequence_rows == 0u && rows > 1u && (rows <= 8u || b->row_exact != 0u) && (S::kQueryGate != 0u || rows > 8u) )
 		{
-			if ( rows == 2u )
-				LM_LAUNCH_DEPENDENT((GlmKvBValueChainKernel<S, 16u, 2u, 64u>), dim3(S::kValue / 16u, b->attn_heads, 1u), 64u, 0, stream,
-					b->attention_latent_bf16, kv_v, b->q_bf16, b->attention_value_bf16, b->attn_heads, rows);
-			else if ( rows <= 4u )
-				LM_LAUNCH_DEPENDENT((GlmKvBValueChainKernel<S, 16u, 4u, 128u>), dim3(S::kValue / 16u, b->attn_heads, 1u), 128u, 0, stream,
-					b->attention_latent_bf16, kv_v, b->q_bf16, b->attention_value_bf16, b->attn_heads, rows);
-			else
-				LM_LAUNCH_DEPENDENT((GlmKvBValueChainKernel<S, 16u, 8u, 128u>), dim3(S::kValue / 16u, b->attn_heads, 1u), 128u, 0, stream,
-					b->attention_latent_bf16, kv_v, b->q_bf16, b->attention_value_bf16, b->attn_heads, rows);
-			if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+			const uint32_t id = rows == 2u ? GLM52SKL2_glm52_kv_b_value_chain_r2 :
+				(rows <= 4u ? GLM52SKL2_glm52_kv_b_value_chain_r4 : GLM52SKL2_glm52_kv_b_value_chain_r8);
+			const uint32_t th = rows == 2u ? 64u : 128u;
+			if ( Glm52Skl2Launch(id, dim3(S::kValue / 16u, b->attn_heads, 1u), th, 0u, stream,
+				b->attention_latent_bf16, kv_v, b->q_bf16, b->attention_value_bf16, b->attn_heads, rows,
+				(uint32_t)S::kLatent, (uint32_t)S::kValue, (uint32_t)S::kQueryHead, gate_off, has_gate) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			gated = 1u;
 		}
@@ -1376,9 +1157,9 @@ static int32_t GlmAttentionOutput(const GlmBuffers *b, uint32_t rows, uint32_t s
 		{
 			if ( b->row_exact == 0u && (b->single_sequence_rows != 0u || rows > 8u) )
 			{
-				LM_LAUNCH_DEPENDENT((GlmKvBValueMmaGateKernel<S>), dim3(S::kValue / 64u, b->attn_heads, (rows + 63u) / 64u), 128u, 0, stream,
-					b->attention_latent_bf16, kv_v, b->q_bf16, b->attention_value_bf16, b->attn_heads, rows);
-				if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
+				if ( Glm52Skl2Launch(GLM52SKL2_glm52_kv_b_value_mma_gate_128, dim3(S::kValue / 64u, b->attn_heads, (rows + 63u) / 64u), 128u, 0u, stream,
+					b->attention_latent_bf16, kv_v, b->q_bf16, b->attention_value_bf16, b->attn_heads, rows,
+					(uint32_t)S::kLatent, (uint32_t)S::kValue, (uint32_t)S::kQueryHead, gate_off, has_gate) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 				gated = 1u;
 			}
@@ -1549,11 +1330,13 @@ static int32_t GlmMoeRoute(const GlmBuffers *b, uint32_t rows, uint32_t packed_r
 				const uint32_t tile_m = LmLaunchGroupedTileM(rows, S::kTopK, S::kExperts);
 				const uint32_t tiles_up = (b->expert_w1_rows + GLM_TILE_N - 1u) / GLM_TILE_N;
 				const uint32_t tiles_down = (S::kHidden + GLM_TILE_N - 1u) / GLM_TILE_N;
-				LM_LAUNCH_DEPENDENT((GlmGroupedTopkRouteSmallKernel<GLM_THREADS, S::kExperts, S::kTopK, S::kExpertGroups, S::kTopGroups>),
-					1u, GLM_THREADS, 0, stream, b->router_logits, b->weights->router_bias, S::kRoutedScale, b->route_fault, rows,
+				if ( Glm52Skl2Launch(GLM52SKL2_glm52_grouped_topk_route_small_256, 1u, GLM_THREADS, 0u, stream,
+					b->router_logits, b->weights->router_bias, S::kRoutedScale, b->route_fault, rows,
+					(uint32_t)S::kExperts, (uint32_t)S::kExpertGroups, (uint32_t)S::kTopGroups,
 					b->route_expert, b->route_weight, b->group_row_offset, b->route_packed_row, b->route_source_token,
-					tile_m, tiles_up, b->group_tile_prefix_w1, tiles_down, b->group_tile_prefix_w2);
-				return GlmLaunched();
+					tile_m, tiles_up, b->group_tile_prefix_w1, tiles_down, b->group_tile_prefix_w2) != SPARK_GPU_SUCCESS )
+					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+				return LM_LAUNCH_OK;
 			}
 		LM_LAUNCH_DEPENDENT((LmTopkSmallKernel<GLM_THREADS,S::kTopK,true,S::kExpertGroups,S::kTopGroups,LM_TOPK_SCORE_SIGMOID>), rows, GLM_THREADS,
 			2u * LM_TOPK_SMALL_LIMIT * sizeof(uint32_t), stream, b->router_logits, S::kExperts, b->route_expert, b->route_weight, b->weights->router_bias,
@@ -1610,341 +1393,6 @@ static int32_t GlmExpertsProject(const GlmBuffers *b, const void *weight, const 
 }
 
 template<class S>
-static __global__ __launch_bounds__(LM_SKINNY_THREADS) void GlmMoeB1W1ActKernel(const uint8_t *__restrict__ exp_w1, const float *__restrict__ exp_s1,
-	const uint8_t *__restrict__ shared_w1, const float *__restrict__ shared_s1, const uint16_t *__restrict__ act,
-	const uint32_t *__restrict__ route_expert, uint16_t *__restrict__ inter_out, uint16_t *__restrict__ shared_inter_out, uint32_t inter)
-{
-	constexpr bool EXP_FP8 = S::kExpertCodec == SPARK_WEIGHT_CODEC_FP8_E4M3;
-	constexpr bool LIN_FP8 = S::kLinearCodec == SPARK_WEIGHT_CODEC_FP8_E4M3;
-	constexpr uint32_t FP8_CHUNKS = S::kHidden / 16u, BF16_CHUNKS = S::kHidden / 8u, SCALES = S::kHidden / 128u, WARPS = LM_SKINNY_SPLIT_WARPS;
-	const uint32_t warp = threadIdx.x / LM_WARP_LANES, lane = threadIdx.x % LM_WARP_LANES;
-	const uint32_t expert_blocks = S::kTopK * (inter / WARPS);
-	LmDependentWait();
-	if ( blockIdx.x < expert_blocks )
-	{
-		const uint32_t slot = blockIdx.x / (inter / WARPS), ch = (blockIdx.x % (inter / WARPS)) * WARPS + warp;
-		const uint64_t exp_base = (uint64_t)route_expert[slot] * (2u * inter);
-		float a_up = 0.0f, a_gt = 0.0f;
-		if constexpr ( EXP_FP8 )
-		{
-			const uint4 *w_up = (const uint4 *)(exp_w1 + (exp_base + ch) * S::kHidden);
-			const uint4 *w_gt = (const uint4 *)(exp_w1 + (exp_base + inter + ch) * S::kHidden);
-			const float *s_up = exp_s1 + (exp_base + ch) * SCALES, *s_gt = exp_s1 + (exp_base + inter + ch) * SCALES;
-			uint32_t c = lane;
-			for ( ; c + 3u * LM_WARP_LANES < FP8_CHUNKS; c += 4u * LM_WARP_LANES )
-			{
-				uint4 wu[4], wg[4];
-				float su[4], sg[4];
-				LmSkinnyFormat<LmFp8>::Activation a[4];
-				#pragma unroll
-				for ( uint32_t u = 0u; u < 4u; ++u )
-				{
-					const uint32_t ci = c + u * LM_WARP_LANES, sgi = ci >> 3u;
-					wu[u] = __ldcs(w_up + ci);
-					wg[u] = __ldcs(w_gt + ci);
-					su[u] = __ldg(s_up + sgi);
-					sg[u] = __ldg(s_gt + sgi);
-					a[u] = LmSkinnyFormat<LmFp8>::Load(act + ci * 16u);
-				}
-				#pragma unroll
-				for ( uint32_t u = 0u; u < 4u; ++u )
-				{
-					a_up = fmaf(su[u], LmSkinnyFormat<LmFp8>::Chunk(wu[u], a[u]), a_up);
-					a_gt = fmaf(sg[u], LmSkinnyFormat<LmFp8>::Chunk(wg[u], a[u]), a_gt);
-				}
-			}
-			for ( ; c < FP8_CHUNKS; c += LM_WARP_LANES )
-			{
-				const LmSkinnyFormat<LmFp8>::Activation a = LmSkinnyFormat<LmFp8>::Load(act + c * 16u);
-				const uint32_t sg = c >> 3u;
-				a_up = fmaf(__ldg(s_up + sg), LmSkinnyFormat<LmFp8>::Chunk(__ldcs(w_up + c), a), a_up);
-				a_gt = fmaf(__ldg(s_gt + sg), LmSkinnyFormat<LmFp8>::Chunk(__ldcs(w_gt + c), a), a_gt);
-			}
-		}
-		else
-		{
-			const uint4 *w_up = (const uint4 *)(exp_w1 + (exp_base + ch) * S::kHidden * 2u);
-			const uint4 *w_gt = (const uint4 *)(exp_w1 + (exp_base + inter + ch) * S::kHidden * 2u);
-			uint32_t c = lane;
-			for ( ; c + 3u * LM_WARP_LANES < BF16_CHUNKS; c += 4u * LM_WARP_LANES )
-			{
-				uint4 wu[4], wg[4], a[4];
-				#pragma unroll
-				for ( uint32_t u = 0u; u < 4u; ++u )
-				{
-					const uint32_t ci = c + u * LM_WARP_LANES;
-					wu[u] = __ldcs(w_up + ci);
-					wg[u] = __ldcs(w_gt + ci);
-					a[u] = __ldg((const uint4 *)act + ci);
-				}
-				#pragma unroll
-				for ( uint32_t u = 0u; u < 4u; ++u )
-				{
-					a_up = fmaf(1.0f, LmSkinnyBf16Chunk(wu[u], a[u], 0.0f), a_up);
-					a_gt = fmaf(1.0f, LmSkinnyBf16Chunk(wg[u], a[u], 0.0f), a_gt);
-				}
-			}
-			for ( ; c < BF16_CHUNKS; c += LM_WARP_LANES )
-			{
-				const uint4 a = __ldg((const uint4 *)act + c);
-				a_up = fmaf(1.0f, LmSkinnyBf16Chunk(__ldcs(w_up + c), a, 0.0f), a_up);
-				a_gt = fmaf(1.0f, LmSkinnyBf16Chunk(__ldcs(w_gt + c), a, 0.0f), a_gt);
-			}
-		}
-		#pragma unroll
-		for ( uint32_t step = LM_WARP_LANES / 2u; step > 0u; step >>= 1u )
-		{
-			a_up += __shfl_xor_sync(0xffffffffu, a_up, step);
-			a_gt += __shfl_xor_sync(0xffffffffu, a_gt, step);
-		}
-		if ( lane == 0u )
-			inter_out[(uint64_t)slot * inter + ch] = LmFloatToBf16(LmSiluOp{}(LmBf16ToFloat(LmFloatToBf16(a_gt)), LmBf16ToFloat(LmFloatToBf16(a_up))));
-		LmDependentRelease();
-		return;
-	}
-	__shared__ float partial[4][WARPS];
-	const uint32_t ch0 = (blockIdx.x - expert_blocks) * 2u;
-	float u0 = 0.0f, g0 = 0.0f, u1 = 0.0f, g1 = 0.0f;
-	if constexpr ( LIN_FP8 )
-	{
-		const uint32_t first = FP8_CHUNKS * warp / WARPS, last = FP8_CHUNKS * (warp + 1u) / WARPS;
-		const uint4 *wu0 = (const uint4 *)(shared_w1 + (uint64_t)ch0 * S::kHidden), *wg0 = (const uint4 *)(shared_w1 + (uint64_t)(inter + ch0) * S::kHidden);
-		const uint4 *wu1 = (const uint4 *)(shared_w1 + (uint64_t)(ch0 + 1u) * S::kHidden), *wg1 = (const uint4 *)(shared_w1 + (uint64_t)(inter + ch0 + 1u) * S::kHidden);
-		const float *su0 = shared_s1 + (uint64_t)ch0 * SCALES, *sg0 = shared_s1 + (uint64_t)(inter + ch0) * SCALES;
-		const float *su1 = shared_s1 + (uint64_t)(ch0 + 1u) * SCALES, *sg1 = shared_s1 + (uint64_t)(inter + ch0 + 1u) * SCALES;
-		for ( uint32_t c = first + lane; c < last; c += LM_WARP_LANES )
-		{
-			const LmSkinnyFormat<LmFp8>::Activation a = LmSkinnyFormat<LmFp8>::Load(act + c * 16u);
-			const uint32_t sg = c >> 3u;
-			u0 = fmaf(__ldg(su0 + sg), LmSkinnyFormat<LmFp8>::Chunk(__ldcs(wu0 + c), a), u0);
-			g0 = fmaf(__ldg(sg0 + sg), LmSkinnyFormat<LmFp8>::Chunk(__ldcs(wg0 + c), a), g0);
-			u1 = fmaf(__ldg(su1 + sg), LmSkinnyFormat<LmFp8>::Chunk(__ldcs(wu1 + c), a), u1);
-			g1 = fmaf(__ldg(sg1 + sg), LmSkinnyFormat<LmFp8>::Chunk(__ldcs(wg1 + c), a), g1);
-		}
-	}
-	else
-	{
-		const uint32_t first = BF16_CHUNKS * warp / WARPS, last = BF16_CHUNKS * (warp + 1u) / WARPS;
-		const uint4 *wu0 = (const uint4 *)(shared_w1 + (uint64_t)ch0 * S::kHidden * 2u), *wg0 = (const uint4 *)(shared_w1 + (uint64_t)(inter + ch0) * S::kHidden * 2u);
-		const uint4 *wu1 = (const uint4 *)(shared_w1 + (uint64_t)(ch0 + 1u) * S::kHidden * 2u), *wg1 = (const uint4 *)(shared_w1 + (uint64_t)(inter + ch0 + 1u) * S::kHidden * 2u);
-		for ( uint32_t c = first + lane; c < last; c += LM_WARP_LANES )
-		{
-			const uint4 a = __ldg((const uint4 *)act + c);
-			u0 = fmaf(1.0f, LmSkinnyBf16Chunk(__ldcs(wu0 + c), a, 0.0f), u0);
-			g0 = fmaf(1.0f, LmSkinnyBf16Chunk(__ldcs(wg0 + c), a, 0.0f), g0);
-			u1 = fmaf(1.0f, LmSkinnyBf16Chunk(__ldcs(wu1 + c), a, 0.0f), u1);
-			g1 = fmaf(1.0f, LmSkinnyBf16Chunk(__ldcs(wg1 + c), a, 0.0f), g1);
-		}
-	}
-	#pragma unroll
-	for ( uint32_t step = LM_WARP_LANES / 2u; step > 0u; step >>= 1u )
-	{
-		u0 += __shfl_xor_sync(0xffffffffu, u0, step);
-		g0 += __shfl_xor_sync(0xffffffffu, g0, step);
-		u1 += __shfl_xor_sync(0xffffffffu, u1, step);
-		g1 += __shfl_xor_sync(0xffffffffu, g1, step);
-	}
-	if ( lane == 0u )
-	{
-		partial[0][warp] = u0;
-		partial[1][warp] = g0;
-		partial[2][warp] = u1;
-		partial[3][warp] = g1;
-	}
-	__syncthreads();
-	if ( threadIdx.x < 2u )
-	{
-		float tu = 0.0f, tg = 0.0f;
-		#pragma unroll
-		for ( uint32_t w = 0u; w < WARPS; ++w )
-		{
-			tu += partial[threadIdx.x * 2u][w];
-			tg += partial[threadIdx.x * 2u + 1u][w];
-		}
-		shared_inter_out[ch0 + threadIdx.x] = LmFloatToBf16(LmSiluOp{}(LmBf16ToFloat(LmFloatToBf16(tg)), LmBf16ToFloat(LmFloatToBf16(tu))));
-	}
-	LmDependentRelease();
-}
-
-template<class S>
-static __global__ __launch_bounds__(256u) void GlmMoeB1W2FinalizeKernel(const uint8_t *__restrict__ exp_w2, const float *__restrict__ exp_s2,
-	const uint8_t *__restrict__ shared_w2, const float *__restrict__ shared_s2, const uint16_t *__restrict__ inter_in,
-	const uint16_t *__restrict__ shared_inter_in, const uint32_t *__restrict__ route_expert, const float *__restrict__ route_weight,
-	uint16_t *__restrict__ out_bf16)
-{
-	constexpr uint32_t INTER = 128u, ROWS_PER_BLOCK = 32u;
-	__shared__ __align__(16) uint16_t s_inter[S::kTopK + 1u][INTER];
-	__shared__ uint32_t s_expert[S::kTopK];
-	__shared__ float s_weight[S::kTopK];
-	const uint32_t group = threadIdx.x >> 3u, lane = threadIdx.x & 7u, out_row = blockIdx.x * ROWS_PER_BLOCK + group;
-	LmDependentWait();
-	if ( threadIdx.x < S::kTopK )
-	{
-		s_expert[threadIdx.x] = route_expert[threadIdx.x];
-		s_weight[threadIdx.x] = route_weight[threadIdx.x];
-	}
-	for ( uint32_t v = threadIdx.x; v < S::kTopK * (INTER / 8u); v += 256u )
-		((uint4 *)s_inter)[v] = __ldg((const uint4 *)inter_in + v);
-	if ( threadIdx.x < INTER / 8u )
-		((uint4 *)s_inter[S::kTopK])[threadIdx.x] = __ldg((const uint4 *)shared_inter_in + threadIdx.x);
-	__syncthreads();
-	const uint64_t row0 = (uint64_t)s_expert[0] * S::kHidden + out_row;
-	uint4 w_cur = __ldcs((const uint4 *)(exp_w2 + row0 * INTER) + lane);
-	float sc_cur = __ldg(exp_s2 + row0), acc = 0.0f;
-	for ( uint32_t slot = 0u; slot < S::kTopK; ++slot )
-	{
-		uint4 w_next;
-		float sc_next;
-		if ( slot + 1u < S::kTopK )
-		{
-			const uint64_t nr = (uint64_t)s_expert[slot + 1u] * S::kHidden + out_row;
-			w_next = __ldcs((const uint4 *)(exp_w2 + nr * INTER) + lane);
-			sc_next = __ldg(exp_s2 + nr);
-		}
-		else
-		{
-			w_next = __ldcs((const uint4 *)(shared_w2 + (uint64_t)out_row * INTER) + lane);
-			sc_next = __ldg(shared_s2 + out_row);
-		}
-		LmSkinnyFormat<LmFp8>::Activation a;
-		a.low = ((const uint4 *)s_inter[slot])[2u * lane];
-		a.high = ((const uint4 *)s_inter[slot])[2u * lane + 1u];
-		float dot = fmaf(sc_cur, LmSkinnyFormat<LmFp8>::Chunk(w_cur, a), 0.0f);
-		dot += __shfl_xor_sync(0xffffffffu, dot, 4u);
-		dot += __shfl_xor_sync(0xffffffffu, dot, 2u);
-		dot += __shfl_xor_sync(0xffffffffu, dot, 1u);
-		if ( lane == 0u )
-			acc = fmaf(LmBf16ToFloat(LmFloatToBf16(dot)), s_weight[slot], acc);
-		w_cur = w_next;
-		sc_cur = sc_next;
-	}
-	LmSkinnyFormat<LmFp8>::Activation sa;
-	sa.low = ((const uint4 *)s_inter[S::kTopK])[2u * lane];
-	sa.high = ((const uint4 *)s_inter[S::kTopK])[2u * lane + 1u];
-	float sdot = fmaf(sc_cur, LmSkinnyFormat<LmFp8>::Chunk(w_cur, sa), 0.0f);
-	sdot += __shfl_xor_sync(0xffffffffu, sdot, 4u);
-	sdot += __shfl_xor_sync(0xffffffffu, sdot, 2u);
-	sdot += __shfl_xor_sync(0xffffffffu, sdot, 1u);
-	if ( lane == 0u )
-		out_bf16[out_row] = LmFloatToBf16(SparkMathRoundBf16(acc) + LmBf16ToFloat(LmFloatToBf16(sdot)));
-	LmDependentRelease();
-}
-
-template<class S>
-static __global__ __launch_bounds__(256u, 2) void GlmMoeB1W2FinalizeBf16Kernel(const uint8_t *__restrict__ exp_w2,
-	const uint8_t *__restrict__ shared_w2, const uint16_t *__restrict__ inter_in, const uint16_t *__restrict__ shared_inter_in,
-	const uint32_t *__restrict__ route_expert, const float *__restrict__ route_weight, uint16_t *__restrict__ out_bf16)
-{
-	constexpr uint32_t INTER = 128u, ROWS_PER_BLOCK = 16u;
-	__shared__ __align__(16) uint16_t s_inter[S::kTopK + 1u][INTER];
-	__shared__ uint32_t s_expert[S::kTopK];
-	__shared__ float s_weight[S::kTopK];
-	const uint32_t group = threadIdx.x >> 4u, lane = threadIdx.x & 15u, out_row = blockIdx.x * ROWS_PER_BLOCK + group;
-	LmDependentWait();
-	if ( threadIdx.x < S::kTopK )
-	{
-		s_expert[threadIdx.x] = route_expert[threadIdx.x];
-		s_weight[threadIdx.x] = route_weight[threadIdx.x];
-	}
-	for ( uint32_t v = threadIdx.x; v < S::kTopK * (INTER / 8u); v += 256u )
-		((uint4 *)s_inter)[v] = __ldg((const uint4 *)inter_in + v);
-	if ( threadIdx.x < INTER / 8u )
-		((uint4 *)s_inter[S::kTopK])[threadIdx.x] = __ldg((const uint4 *)shared_inter_in + threadIdx.x);
-	__syncthreads();
-	const uint64_t row0 = (uint64_t)s_expert[0] * S::kHidden + out_row;
-	uint4 w_cur = __ldcs((const uint4 *)(exp_w2 + row0 * INTER * 2u) + lane);
-	float acc = 0.0f;
-	for ( uint32_t slot = 0u; slot < S::kTopK; ++slot )
-	{
-		uint4 w_next;
-		if ( slot + 1u < S::kTopK )
-		{
-			const uint64_t nr = (uint64_t)s_expert[slot + 1u] * S::kHidden + out_row;
-			w_next = __ldcs((const uint4 *)(exp_w2 + nr * INTER * 2u) + lane);
-		}
-		else
-			w_next = __ldcs((const uint4 *)(shared_w2 + (uint64_t)out_row * INTER * 2u) + lane);
-		float dot = LmSkinnyBf16Chunk(w_cur, ((const uint4 *)s_inter[slot])[lane], 0.0f);
-		dot += __shfl_xor_sync(0xffffffffu, dot, 8u);
-		dot += __shfl_xor_sync(0xffffffffu, dot, 4u);
-		dot += __shfl_xor_sync(0xffffffffu, dot, 2u);
-		dot += __shfl_xor_sync(0xffffffffu, dot, 1u);
-		if ( lane == 0u )
-			acc = fmaf(LmBf16ToFloat(LmFloatToBf16(dot)), s_weight[slot], acc);
-		w_cur = w_next;
-	}
-	float sdot = LmSkinnyBf16Chunk(w_cur, ((const uint4 *)s_inter[S::kTopK])[lane], 0.0f);
-	sdot += __shfl_xor_sync(0xffffffffu, sdot, 8u);
-	sdot += __shfl_xor_sync(0xffffffffu, sdot, 4u);
-	sdot += __shfl_xor_sync(0xffffffffu, sdot, 2u);
-	sdot += __shfl_xor_sync(0xffffffffu, sdot, 1u);
-	if ( lane == 0u )
-		out_bf16[out_row] = LmFloatToBf16(SparkMathRoundBf16(acc) + LmBf16ToFloat(LmFloatToBf16(sdot)));
-	LmDependentRelease();
-}
-
-static __global__ __launch_bounds__(GLM_THREADS, 2) void GlmSiluMulPacked128Kernel(const uint16_t *__restrict__ up_gate,
-	uint16_t *__restrict__ output, uint32_t rows)
-{
-	const uint32_t row = blockIdx.x * 16u + (threadIdx.x >> 4u), lane = threadIdx.x & 15u;
-	LmDependentWait();
-	if ( row < rows )
-	{
-		const uint64_t in_base = (uint64_t)row * 256u + lane * 8u;
-		float u[8], g[8], y[8];
-		LmLoadBf16x8AsFloat(__ldcs((const uint4 *)(up_gate + in_base)), u);
-		LmLoadBf16x8AsFloat(__ldcs((const uint4 *)(up_gate + in_base + 128u)), g);
-		#pragma unroll
-		for ( uint32_t k = 0u; k < 8u; ++k )
-			y[k] = LmSiluOp{}(g[k], u[k]);
-		*(uint4 *)(output + (uint64_t)row * 128u + lane * 8u) = LmPackUint4FloatToBf16(y);
-	}
-	LmDependentRelease();
-}
-
-template<uint32_t THREADS, uint32_t TOPK>
-static __global__ __launch_bounds__(THREADS, 2) void GlmMoeFinalizeAddKernel(const uint16_t *__restrict__ packed_bf16,
-	const uint32_t *__restrict__ packed_row_of_token_route, const float *__restrict__ route_weight, const uint16_t *__restrict__ addend_bf16,
-	uint16_t *__restrict__ output_bf16, uint32_t tokens, uint32_t dimension)
-{
-	__shared__ uint32_t s_pr[TOPK];
-	__shared__ float s_wt[TOPK];
-	const uint32_t element = ((blockIdx.x * THREADS) + threadIdx.x) * LM_MOE_FINALIZE_ADD_ELEMENTS;
-	const uint32_t token = blockIdx.y;
-	LmDependentWait();
-	if ( token < tokens )
-	{
-		if ( threadIdx.x < TOPK )
-		{
-			const uint64_t slot = (uint64_t)token * TOPK + threadIdx.x;
-			s_pr[threadIdx.x] = packed_row_of_token_route[slot];
-			s_wt[threadIdx.x] = route_weight[slot];
-		}
-		__syncthreads();
-		if ( element < dimension )
-		{
-			float total[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}, add[8];
-			uint4 cur = __ldcs((const uint4 *)(packed_bf16 + (uint64_t)s_pr[0] * dimension + element));
-			#pragma unroll
-			for ( uint32_t route = 0u; route < TOPK; ++route )
-			{
-				uint4 nxt = cur;
-				if ( route + 1u < TOPK )
-					nxt = __ldcs((const uint4 *)(packed_bf16 + (uint64_t)s_pr[route + 1u] * dimension + element));
-				LmFmaBf16x8(total, cur, s_wt[route]);
-				cur = nxt;
-			}
-			LmLoadBf16x8AsFloat(__ldcs((const uint4 *)(addend_bf16 + (uint64_t)token * dimension + element)), add);
-			#pragma unroll
-			for ( uint32_t k = 0u; k < 8u; ++k )
-				total[k] = SparkMathRoundBf16(total[k]) + add[k];
-			*(uint4 *)(output_bf16 + (uint64_t)token * dimension + element) = LmPackUint4FloatToBf16(total);
-		}
-	}
-	LmDependentRelease();
-}
-
-template<class S>
 static int32_t GlmExpertsGateUp(const GlmBuffers *b, uint32_t rows, uint32_t packed_rows, uint32_t sms, SparkGpuStream stream)
 {
 	return GlmExpertsProject<S>(b, b->expert_w1_weight, b->expert_w1_scale, b->normed_bf16, b->gate_up_bf16, rows, packed_rows, 0u, S::kHidden,
@@ -1968,12 +1416,15 @@ static int32_t GlmMoeSharedProject(const GlmBuffers *b, uint32_t rows, uint32_t 
 			b->weights->shared_gate_up.weight != 0 && (!GlmLinearScaled<S> || b->weights->shared_gate_up.scale != 0) &&
 			LmIsAligned16(b->weights->shared_gate_up.weight) && LmIsAligned16(b->normed_bf16) && LmIsAligned16(b->intermediate_bf16) )
 		{
-			LM_LAUNCH_DEPENDENT((GlmSharedW1ActTileKernel<S, 4u>), dim3(b->shared_intermediate / 2u, 1u),
-				LM_SKINNY_THREADS, 0, stream, b->weights->shared_gate_up.weight, b->weights->shared_gate_up.scale,
-				b->normed_bf16, b->intermediate_bf16, rows);
-			status = GlmLaunched();
-			if ( status != LM_LAUNCH_OK )
-				return status;
+			SparkGpuError err;
+			if constexpr ( S::kLinearCodec == SPARK_WEIGHT_CODEC_FP8_E4M3 )
+				err = Glm52Skl2Launch(GLM52SKL2_glm52_shared_w1_act_tile_fp8_r4, dim3(b->shared_intermediate / 2u, 1u), LM_SKINNY_THREADS, 0u, stream,
+					b->weights->shared_gate_up.weight, b->weights->shared_gate_up.scale, b->normed_bf16, b->intermediate_bf16, rows, (uint32_t)S::kHidden);
+			else
+				err = Glm52Skl2Launch(GLM52SKL2_glm52_shared_w1_act_tile_bf16_r4, dim3(b->shared_intermediate / 2u, 1u), LM_SKINNY_THREADS, 0u, stream,
+					b->weights->shared_gate_up.weight, b->normed_bf16, b->intermediate_bf16, rows, (uint32_t)S::kHidden);
+			if ( err != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			return GlmLinear<S>(b->intermediate_bf16, b->weights->shared_down, b->shared_out_bf16, rows, b->shared_intermediate,
 				S::kHidden, S::kHidden, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 		}
@@ -1983,7 +1434,11 @@ static int32_t GlmMoeSharedProject(const GlmBuffers *b, uint32_t rows, uint32_t 
 	if ( status != LM_LAUNCH_OK )
 		return status;
 	if ( b->shared_intermediate == 128u && LmIsAligned16(b->gate_up_bf16) && LmIsAligned16(b->intermediate_bf16) )
-		LM_LAUNCH_DEPENDENT((GlmSiluMulPacked128Kernel), (rows + 15u) / 16u, GLM_THREADS, 0, stream, b->gate_up_bf16, b->intermediate_bf16, rows);
+	{
+		if ( Glm52Skl2Launch(GLM52SKL2_glm52_silu_mul_packed128_256, (rows + 15u) / 16u, GLM_THREADS, 0u, stream,
+			b->gate_up_bf16, b->intermediate_bf16, rows) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	}
 	else
 		LM_LAUNCH_DEPENDENT((LmSiluMulKernel<GLM_THREADS>), rows, GLM_THREADS, 0, stream, b->gate_up_bf16, b->intermediate_bf16, b->shared_intermediate, false);
 	return GlmLinear<S>(b->intermediate_bf16, b->weights->shared_down, b->shared_out_bf16, rows, b->shared_intermediate, S::kHidden, S::kHidden, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
@@ -2007,20 +1462,32 @@ static int32_t GlmMoeExperts(const GlmBuffers *b, uint32_t rows, uint32_t packed
 			LmIsAligned16(b->weights->shared_gate_up.weight) && LmIsAligned16(b->weights->shared_down.weight) && LmIsAligned16(b->normed_bf16) )
 		{
 			const uint32_t w1_blocks = S::kTopK * (b->expert_intermediate / LM_SKINNY_SPLIT_WARPS) + b->shared_intermediate / 2u;
-			LM_LAUNCH_DEPENDENT((GlmMoeB1W1ActKernel<S>), w1_blocks, LM_SKINNY_THREADS, 0, stream,
-				(const uint8_t *)b->expert_w1_weight, (const float *)b->expert_w1_scale,
-				b->weights->shared_gate_up.weight, b->weights->shared_gate_up.scale,
-				b->normed_bf16, b->route_expert, b->intermediate_bf16, b->gate_up_bf16, b->expert_intermediate);
+			SparkGpuError err1, err2;
 			if constexpr ( S::kExpertCodec == SPARK_WEIGHT_CODEC_FP8_E4M3 )
-				LM_LAUNCH_DEPENDENT((GlmMoeB1W2FinalizeKernel<S>), S::kHidden / 32u, 256u, 0, stream,
+			{
+				err1 = Glm52Skl2Launch(GLM52SKL2_glm52_moe_b1_w1_act_fp8, w1_blocks, LM_SKINNY_THREADS, 0u, stream,
+					(const uint8_t *)b->expert_w1_weight, (const float *)b->expert_w1_scale,
+					b->weights->shared_gate_up.weight, b->weights->shared_gate_up.scale,
+					b->normed_bf16, b->route_expert, b->intermediate_bf16, b->gate_up_bf16, b->expert_intermediate, (uint32_t)S::kHidden);
+				err2 = Glm52Skl2Launch(GLM52SKL2_glm52_moe_b1_w2_finalize_fp8, S::kHidden / 32u, 256u, 0u, stream,
 					(const uint8_t *)b->expert_w2_weight, (const float *)b->expert_w2_scale,
 					b->weights->shared_down.weight, b->weights->shared_down.scale,
-					b->intermediate_bf16, b->gate_up_bf16, b->route_expert, b->route_weight, b->hidden_bf16);
+					b->intermediate_bf16, b->gate_up_bf16, b->route_expert, b->route_weight, b->hidden_bf16, (uint32_t)S::kHidden);
+			}
 			else
-				LM_LAUNCH_DEPENDENT((GlmMoeB1W2FinalizeBf16Kernel<S>), S::kHidden / 16u, 256u, 0, stream,
-					(const uint8_t *)b->expert_w2_weight, b->weights->shared_down.weight,
-					b->intermediate_bf16, b->gate_up_bf16, b->route_expert, b->route_weight, b->hidden_bf16);
-			return GlmLaunched();
+			{
+				err1 = Glm52Skl2Launch(GLM52SKL2_glm52_moe_b1_w1_act_bf16, w1_blocks, LM_SKINNY_THREADS, 0u, stream,
+					(const uint8_t *)b->expert_w1_weight, (const float *)b->expert_w1_scale,
+					b->weights->shared_gate_up.weight, b->normed_bf16, b->route_expert, b->intermediate_bf16, b->gate_up_bf16,
+					b->expert_intermediate, (uint32_t)S::kHidden);
+				err2 = Glm52Skl2Launch(GLM52SKL2_glm52_moe_b1_w2_finalize_bf16, S::kHidden / 16u, 256u, 0u, stream,
+					(const uint8_t *)b->expert_w2_weight, (const float *)b->expert_w2_scale,
+					b->weights->shared_down.weight, b->intermediate_bf16, b->gate_up_bf16, b->route_expert, b->route_weight,
+					b->hidden_bf16, (uint32_t)S::kHidden);
+			}
+			if ( err1 != SPARK_GPU_SUCCESS || err2 != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+			return LM_LAUNCH_OK;
 		}
 	int32_t status = LM_LAUNCH_OK;
 	if constexpr ( (S::kExpertCodec == SPARK_WEIGHT_CODEC_FP8_E4M3 || S::kExpertCodec == SPARK_WEIGHT_CODEC_BF16) && S::kHidden % 128u == 0u )
@@ -2044,19 +1511,17 @@ static int32_t GlmMoeExperts(const GlmBuffers *b, uint32_t rows, uint32_t packed
 				{
 					status = GlmExpertsGateUp<S>(b, rows, packed_rows, sms, stream);
 					if ( status == LM_LAUNCH_OK )
-					{
-						LM_LAUNCH_DEPENDENT((GlmSiluMulPacked128Kernel), (packed_rows + 15u) / 16u, GLM_THREADS, 0, stream,
-							b->gate_up_bf16, b->intermediate_bf16, packed_rows);
-						status = GlmLaunched();
-					}
+						status = Glm52Skl2Launch(GLM52SKL2_glm52_silu_mul_packed128_256, (packed_rows + 15u) / 16u, GLM_THREADS, 0u, stream,
+							b->gate_up_bf16, b->intermediate_bf16, packed_rows) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 				}
 			}
 			else
 			{
-				LM_LAUNCH_DEPENDENT((GlmMoeExactW1ActKernel<S>), dim3(b->expert_intermediate / 8u, S::kExperts), 256u, 0, stream,
+				const uint32_t w1_id = S::kExpertCodec == SPARK_WEIGHT_CODEC_FP8_E4M3 ?
+					GLM52SKL2_glm52_moe_exact_w1_act_fp8 : GLM52SKL2_glm52_moe_exact_w1_act_bf16;
+				status = Glm52Skl2Launch(w1_id, dim3(b->expert_intermediate / 4u, S::kExperts), 128u, 0u, stream,
 					(const uint8_t *)b->expert_w1_weight, (const float *)b->expert_w1_scale, b->normed_bf16,
-					b->group_row_offset, b->route_source_token, b->intermediate_bf16);
-				status = GlmLaunched();
+					b->group_row_offset, b->route_source_token, b->intermediate_bf16, (uint32_t)S::kHidden) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 			}
 			if ( status != LM_LAUNCH_OK )
 				return status;
@@ -2069,19 +1534,21 @@ static int32_t GlmMoeExperts(const GlmBuffers *b, uint32_t rows, uint32_t packed
 			else
 			{
 				constexpr uint32_t w2_cols = S::kExpertCodec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 32u : 16u;
-				LM_LAUNCH_DEPENDENT((GlmMoeExactW2Kernel<S, 8u, 2u>), dim3(S::kHidden / (w2_cols * 2u), S::kExperts), 256u, 0, stream,
+				const uint32_t w2_id = S::kExpertCodec == SPARK_WEIGHT_CODEC_FP8_E4M3 ?
+					GLM52SKL2_glm52_moe_exact_w2_fp8 : GLM52SKL2_glm52_moe_exact_w2_bf16;
+				status = Glm52Skl2Launch(w2_id, dim3(S::kHidden / (w2_cols * 2u), S::kExperts), 256u, 0u, stream,
 					(const uint8_t *)b->expert_w2_weight, (const float *)b->expert_w2_scale, b->intermediate_bf16,
-					b->group_row_offset, b->expert_out_bf16);
-				status = GlmLaunched();
+					b->group_row_offset, b->expert_out_bf16, (uint32_t)S::kHidden) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 			}
 			if ( status != LM_LAUNCH_OK )
 				return status;
 			status = GlmMoeSharedProject<S>(b, rows, sms, stream);
 			if ( status != LM_LAUNCH_OK )
 				return status;
-			LM_LAUNCH_DEPENDENT((GlmMoeFinalizeAddKernel<FIN_THREADS, S::kTopK>), fin_grid, FIN_THREADS, 0, stream,
-				b->expert_out_bf16, b->route_packed_row, b->route_weight, b->shared_out_bf16, b->hidden_bf16, rows, S::kHidden);
-			return GlmLaunched();
+			if ( Glm52Skl2Launch(GLM52SKL2_glm52_moe_finalize_add_128, fin_grid, FIN_THREADS, 0u, stream,
+				b->expert_out_bf16, b->route_packed_row, b->route_weight, b->shared_out_bf16, b->hidden_bf16, rows, (uint32_t)S::kHidden) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+			return LM_LAUNCH_OK;
 		}
 	status = GlmMoeSharedProject<S>(b, rows, sms, stream);
 	if ( status != LM_LAUNCH_OK )
@@ -2090,15 +1557,20 @@ static int32_t GlmMoeExperts(const GlmBuffers *b, uint32_t rows, uint32_t packed
 	if ( status != LM_LAUNCH_OK )
 		return status;
 	if ( b->expert_intermediate == 128u && LmIsAligned16(b->gate_up_bf16) && LmIsAligned16(b->intermediate_bf16) )
-		LM_LAUNCH_DEPENDENT((GlmSiluMulPacked128Kernel), (packed_rows + 15u) / 16u, GLM_THREADS, 0, stream, b->gate_up_bf16, b->intermediate_bf16, packed_rows);
+	{
+		if ( Glm52Skl2Launch(GLM52SKL2_glm52_silu_mul_packed128_256, (packed_rows + 15u) / 16u, GLM_THREADS, 0u, stream,
+			b->gate_up_bf16, b->intermediate_bf16, packed_rows) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	}
 	else
 		LM_LAUNCH_DEPENDENT((LmSiluMulKernel<GLM_THREADS>), packed_rows, GLM_THREADS, 0, stream, b->gate_up_bf16, b->intermediate_bf16, b->expert_intermediate, false);
 	status = GlmExpertsDown<S>(b, rows, packed_rows, sms, stream);
 	if ( status != LM_LAUNCH_OK )
 		return status;
-	LM_LAUNCH_DEPENDENT((GlmMoeFinalizeAddKernel<FIN_THREADS, S::kTopK>), fin_grid, FIN_THREADS, 0, stream,
-		b->expert_out_bf16, b->route_packed_row, b->route_weight, b->shared_out_bf16, b->hidden_bf16, rows, S::kHidden);
-	return GlmLaunched();
+	if ( Glm52Skl2Launch(GLM52SKL2_glm52_moe_finalize_add_128, fin_grid, FIN_THREADS, 0u, stream,
+		b->expert_out_bf16, b->route_packed_row, b->route_weight, b->shared_out_bf16, b->hidden_bf16, rows, (uint32_t)S::kHidden) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	return LM_LAUNCH_OK;
 }
 
 typedef struct GlmWave
@@ -3230,24 +2702,27 @@ struct GlmModel : CudaStage<GlmModel<G>>
 					state->residual + (uint64_t)state->tp_rank * row.share * S::kHidden, state->hidden);
 				if ( status == SPARK_STATUS_OK && state->tap_slab != 0 )
 				{
-					LM_LAUNCH((GlmTapScatterRowsKernel<GLM_THREADS, false>), dim3(LmGridBlocks<GLM_THREADS>(S::kHidden), wave->rows), GLM_THREADS, 0,
+					status = Glm52Skl2Launch(GLM52SKL2_glm52_tap_scatter_256, dim3(LmGridBlocks<GLM_THREADS>(S::kHidden), wave->rows), GLM_THREADS, 0u,
 						frame.stream, state->hidden, (const uint16_t *)0, state->order + wave->first,
-						state->tap_slab + (uint64_t)frame.step->dispatch_row_offset * state->tap_stride + entry_offset, wave->rows, S::kHidden, state->tap_stride);
-					status = CudaStageLaunched();
+						state->tap_slab + (uint64_t)frame.step->dispatch_row_offset * state->tap_stride + entry_offset, wave->rows, (uint32_t)S::kHidden,
+						(uint64_t)state->tap_stride) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 				}
 			}
 			else if ( state->tap_slab != 0 )
 			{
 				if ( wave->ordered != 0u )
-					LM_LAUNCH((GlmTapScatterRowsKernel<GLM_THREADS, true>), dim3(LmGridBlocks<GLM_THREADS>(S::kHidden), wave->rows), GLM_THREADS, 0,
+					status = Glm52Skl2Launch(GLM52SKL2_glm52_tap_scatter_add_256, dim3(LmGridBlocks<GLM_THREADS>(S::kHidden), wave->rows), GLM_THREADS, 0u,
 						frame.stream, state->residual, frame.hidden, state->order + wave->first,
-						state->tap_slab + (uint64_t)frame.step->dispatch_row_offset * state->tap_stride + entry_offset, wave->rows, S::kHidden, state->tap_stride);
+						state->tap_slab + (uint64_t)frame.step->dispatch_row_offset * state->tap_stride + entry_offset, wave->rows, (uint32_t)S::kHidden,
+						(uint64_t)state->tap_stride) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 				else
+				{
 					LM_LAUNCH((LmAddRowsStridedKernel<GLM_THREADS>), dim3(LmGridBlocks<GLM_THREADS>(S::kHidden), wave->rows), GLM_THREADS, 0, frame.stream,
 						state->residual, frame.hidden,
 						state->tap_slab + (uint64_t)(frame.step->dispatch_row_offset + wave->first) * state->tap_stride + entry_offset, wave->rows,
 						S::kHidden, state->tap_stride);
-				status = CudaStageLaunched();
+					status = CudaStageLaunched();
+				}
 			}
 		}
 		if ( status == SPARK_STATUS_OK )
@@ -3300,11 +2775,13 @@ struct GlmModel : CudaStage<GlmModel<G>>
 		}
 		if ( SparkGpuMemsetAsync(state->residual, 0, (size_t)rows * S::kHidden * sizeof(uint16_t), stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		LM_LAUNCH((GlmWaveContextKernel), 1u, GLM_THREADS, 0, stream, slots, positions, state->context_lengths, rows);
+		if ( Glm52Skl2Launch(GLM52SKL2_glm52_wave_context_32, 1u, 32u, 0u, stream, slots, positions, state->context_lengths, rows) != SPARK_GPU_SUCCESS )
+			return Fail("wave metadata", 0u, LM_LAUNCH_ERR_LAUNCH);
 		if ( wave->gather != 0u )
 		{
-			LM_LAUNCH((GlmGatherPlanKernel), 1u, 1u, 0, stream, slots, positions, rows, state->slots, state->plan, state->kv_error);
-			if ( SparkGpuMemsetAsync(state->digest, 0, GLM_DIGESTS * sizeof(unsigned long long), stream) != SPARK_GPU_SUCCESS ||
+			if ( Glm52Skl2Launch(GLM52SKL2_glm52_gather_plan_32, 1u, 32u, 0u, stream, slots, positions, rows, state->slots, state->plan,
+				(uint32_t *)state->kv_error) != SPARK_GPU_SUCCESS ||
+				SparkGpuMemsetAsync(state->digest, 0, GLM_DIGESTS * sizeof(unsigned long long), stream) != SPARK_GPU_SUCCESS ||
 				LmKvShardRemapLaunch<GLM_THREADS>(state->shard, wave->latent, state->plan + 3u * state->slots, state->max_positions, state->latent_remap,
 					stream) != SPARK_GPU_SUCCESS ||
 				LmKvRowsRemapLaunch<GLM_THREADS>(positions, rows, (uint32_t)state->tail_slot, state->max_positions, state->latent_remap, state->kv_error,
@@ -3321,7 +2798,9 @@ struct GlmModel : CudaStage<GlmModel<G>>
 		}
 		if ( wave->gather != 0u && wave->select_rows > rows )
 		{
-			LM_LAUNCH((GlmPadRowsKernel), 1u, GLM_THREADS, 0, stream, positions, slots, state->padded_positions, state->padded_slots, rows, wave->select_rows);
+			if ( Glm52Skl2Launch(GLM52SKL2_glm52_pad_rows_256, 1u, GLM_THREADS, 0u, stream, positions, slots, state->padded_positions, state->padded_slots,
+				rows, wave->select_rows) != SPARK_GPU_SUCCESS )
+				return Fail("wave metadata", 0u, LM_LAUNCH_ERR_LAUNCH);
 			positions = state->padded_positions;
 			slots = state->padded_slots;
 		}
