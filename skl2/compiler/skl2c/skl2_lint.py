@@ -13,13 +13,6 @@ STORE_CALLS = {
 PDL_WAIT_CALLS, PDL_RELEASE_CALLS = {"pdl_wait", "acqbulk"}, {"pdl_release", "preexit"}
 MEM_CALL_PREFIXES = ("ldg", "lds", "stg", "sts", "dyn_lds", "dyn_sts", "atomg", "ldsm_", "cluster_lds32")
 LOAD_CALL_PREFIXES = ("ldg", "lds", "dyn_lds", "atomg", "ldsm_", "cluster_lds32")
-MACRO_MULTI_EVAL_DEBT = {
-    "skl2/kernels/moe_mma.skl2": 66, "skl2/kernels/collective.skl2": 47, "skl2/kernels/moe_route.skl2": 42,
-    "skl2/kernels/norm_rope.skl2": 38, "skl2/kernels/head.skl2": 24, "skl2/kernels/attention.skl2": 22,
-    "skl2/kernels/linear.skl2": 18, "skl2/kernels/hyperconn.skl2": 14, "skl2/kernels/route_quant.skl2": 13,
-    "skl2/kernels/stage_mem.skl2": 9, "skl2/kernels/indexer.skl2": 5, "skl2/kernels/recurrent.skl2": 4,
-    "skl2/stdlib/allreduce_ops.skl2": 2, "skl2/kernels/mma_gemm.skl2": 2,
-}
 
 
 def _sub_blocks(st):
@@ -287,12 +280,6 @@ def _check_pdl(kernel, macros):
         raise Skl2CompileError("E_PDL_HAZARD", f"PDL kernel {name} exits without calling preexit()/pdl_release()", file, kernel["line"])
 
 
-def _debt_key(path):
-    p = str(path).replace("\\", "/")
-    idx = p.find("skl2/")
-    return p[idx:] if idx >= 0 else p
-
-
 def _walk_stmt_exprs(stmts, fn, unrolls=()):
     for st in stmts:
         k, ln = st[0], st[-1]
@@ -320,7 +307,6 @@ def _check_ternary_and_macros(unit):
                 if r in c: c[r] += 1
         _walk_stmt_exprs(m["body"], _cnt_e)
         macro_uses[mn] = cnt
-    me_counts = {}
 
     def check_tern_expr(e, consts, owner, file, ln):
         if not isinstance(e, tuple): return
@@ -350,10 +336,7 @@ def _check_ternary_and_macros(unit):
                         _walk_expr(arg, calls=cs)
                         bad = [c for c in cs if c.startswith(LOAD_CALL_PREFIXES) and not c.startswith("ldgsts")]
                         if bad:
-                            dk = _debt_key(file)
-                            me_counts[dk] = me_counts.get(dk, 0) + 1
-                            if me_counts[dk] > MACRO_MULTI_EVAL_DEBT.get(dk, 0):
-                                raise Skl2CompileError("E_MACRO_MULTI_EVAL", f"passing memory load {bad[0]}() to multi-use param {p!r} ({macro_uses[mn][p]}x) of macro {mn} in {owner}; bind to a reg first", file, st[-1])
+                            raise Skl2CompileError("E_MACRO_MULTI_EVAL", f"passing memory load {bad[0]}() to multi-use param {p!r} ({macro_uses[mn][p]}x) of macro {mn} in {owner}; bind to a reg first", file, st[-1])
             for b in _sub_blocks(st): check_me_stmts(b, owner, file)
 
     for mn, m in macros.items():

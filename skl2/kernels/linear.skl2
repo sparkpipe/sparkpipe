@@ -486,8 +486,8 @@ macro cell_fp4_produce_w(CELLS_PER_BLK, s_w, st_u32, w_base, w_off0, w_off1, w_o
     if (tid + th * 2 < w_vecs) { ldgsts128(s_w, st_u32 + (tid + th * 2) * 4, ptr_add(w_base, w_off2, 1)); }
     w_base = ptr_add(w_base, 4, tile_stride);
 }
-macro cell_fp4_accum_tile(s_act, abuf, step_off, count, wv, sc, acc) {
-    reg f32x4 lo_p[4]; reg f32x4 hi_p[4]; unroll (wi = 0..4) { lo_p[wi] = cvt_e2m1x4_f32x4(wv[wi], 0); hi_p[wi] = cvt_e2m1x4_f32x4(wv[wi], 16); }
+macro cell_fp4_accum_tile(s_act, abuf, step_off, count, wv, sc, acc) { reg u32x4 _s_wv = wv;
+    reg f32x4 lo_p[4]; reg f32x4 hi_p[4]; unroll (wi = 0..4) { lo_p[wi] = cvt_e2m1x4_f32x4(_s_wv[wi], 0); hi_p[wi] = cvt_e2m1x4_f32x4(_s_wv[wi], 16); }
     unroll (r = 0..4) {
         if (r < count) {
             reg u32 ab = (abuf * 4 + r) * 64 + (step_off >> 1); reg f32 c0 = 0.0f; reg f32 c1 = 0.0f; reg f32 c2 = 0.0f; reg f32 c3 = 0.0f;
@@ -825,7 +825,7 @@ macro ling_staged_fp8_dot_rg(RG, s_in, c, cnt, fsc, vw, acc_arr) {
     unroll (r_ = 0..RG) {
         if (r_ < cnt) {
             reg u32 off_ = (r_ << 9) + (c << 3);
-            fp8_e4m3_dot16_dec_acc(acc_arr[r_], fsc, d0_, d1_, d2_, d3_, lds128(s_in, off_), lds128(s_in, off_ + 4));
+            reg u32x4 alo_ = lds128(s_in, off_); reg u32x4 ahi_ = lds128(s_in, off_ + 4); fp8_e4m3_dot16_dec_acc(acc_arr[r_], fsc, d0_, d1_, d2_, d3_, alo_, ahi_);
         }
     }
 }

@@ -20,16 +20,16 @@
 @export macro rcp_nr2_f32(denom, out_inv) {
     reg f32 r = rcp(denom); r = fma(r, fma(-denom, r, 1.0f), r); out_inv = fma(r, fma(-denom, r, 1.0f), r);
 }
-@export macro div_nr1_f32(num, denom, inv_d, out_q) { reg f32 q = num * inv_d; out_q = fma(inv_d, fma(-denom, q, num), q); }
+@export macro div_nr1_f32(num, denom, inv_d, out_q) { reg f32 _s_num = num; reg f32 q = _s_num * inv_d; out_q = fma(inv_d, fma(-denom, q, _s_num), q); }
 @export macro rsqrt_exact_div(sum_sq, dim_f, eps, out_scale) {
     reg f32 r = 0.0f; rcp_nr1_f32(dim_f, r); reg f32 q = 0.0f; div_nr1_f32(sum_sq, dim_f, r, q); out_scale = rsqrt(q + eps);
 }
-@export macro silu_exact_f32(g, out_q) {
-    reg f32 d = exp2_ftz(maxf(g, -88.0f) * -1.4426950408889634f) + 1.0f; reg f32 r = 0.0f; rcp_nr1_f32(d, r); div_nr1_f32(g, d, r, out_q);
-    out_q = (g < -88.0f) ? 0.0f : out_q;
+@export macro silu_exact_f32(g, out_q) { reg f32 _s_g = g;
+    reg f32 d = exp2_ftz(maxf(_s_g, -88.0f) * -1.4426950408889634f) + 1.0f; reg f32 r = 0.0f; rcp_nr1_f32(d, r); div_nr1_f32(_s_g, d, r, out_q);
+    out_q = (_s_g < -88.0f) ? 0.0f : out_q;
 }
-@export macro sigmoid_exact_f32(g, out_s) {
-    reg f32 d = exp2_ftz(maxf(g, -88.0f) * -1.4426950408889634f) + 1.0f; rcp_nr2_f32(d, out_s); out_s = (g < -88.0f) ? 0.0f : out_s;
+@export macro sigmoid_exact_f32(g, out_s) { reg f32 _s_g = g;
+    reg f32 d = exp2_ftz(maxf(_s_g, -88.0f) * -1.4426950408889634f) + 1.0f; rcp_nr2_f32(d, out_s); out_s = (_s_g < -88.0f) ? 0.0f : out_s;
 }
 @export macro argmax_tiebreak_step(cand_s, cand_i, best_s, best_i) {
     if (cand_s > best_s) { best_s = cand_s; best_i = cand_i; } else if (cand_s == best_s) {
@@ -49,9 +49,9 @@
     out_s = lds32(sh_s, 0); out_i = lds32(sh_i, 0);
     unroll (w = 1..8) { reg f32 ws = lds32(sh_s, w); reg u32 wi = lds32(sh_i, w); argmax_tiebreak_step(ws, wi, out_s, out_i); }
 }
-@export macro softplus_exact_f32(x, out_sp) {
-    if (x > 20.0f) { out_sp = x; } else if (x < -12.0f) { out_sp = exp2_ftz(x * 1.4426950408889634f); }
-    else { log_exact_f32(exp2_ftz(x * 1.4426950408889634f) + 1.0f, out_sp); }
+@export macro softplus_exact_f32(x, out_sp) { reg f32 _s_x = x;
+    if (_s_x > 20.0f) { out_sp = _s_x; } else if (_s_x < -12.0f) { out_sp = exp2_ftz(_s_x * 1.4426950408889634f); }
+    else { log_exact_f32(exp2_ftz(_s_x * 1.4426950408889634f) + 1.0f, out_sp); }
 }
 @export macro gdn_decay_f32(a_log, shifted, out_decay) {
     reg f32 sp = 0.0f; softplus_exact_f32(shifted, sp); reg f32 a_exp = exp2_ftz(a_log * 1.4426950408889634f);
@@ -84,8 +84,8 @@
     kv_shard_slot_index_page(kv_view, seq, pos, page, slot_in_page, page_slots, sidx, out_ok);
     if (out_ok != 0) { out_addr = ptr_add(out_addr, sidx, slot_bytes); }
 }
-@export macro kv_shard_slot_addr(kv_view, seq, pos, slot_bytes, out_addr, out_ok) {
-    kv_shard_slot_addr_page(kv_view, seq, pos, pos >> 6, pos & 63, 64, slot_bytes, out_addr, out_ok);
+@export macro kv_shard_slot_addr(kv_view, seq, pos, slot_bytes, out_addr, out_ok) { reg u32 _s_pos = pos;
+    kv_shard_slot_addr_page(kv_view, seq, _s_pos, _s_pos >> 6, _s_pos & 63, 64, slot_bytes, out_addr, out_ok);
 }
 @export macro bf16x8_div_pack(tot, denom, inv_d, out_v) {
     unroll (k = 0..4) {
@@ -93,12 +93,12 @@
         out_v[k] = pack_bf16x2(q0, q1);
     }
 }
-@export macro bf16_dot8_acc(acc, wv, av) {
-    reg f32 p0 = fma(bf16_lo(wv[0]), bf16_lo(av[0]), 0.0f); reg f32 p1 = bf16_hi(wv[0]) * bf16_hi(av[0]);
-    unroll (k = 1..4) { p0 = fma(bf16_lo(wv[k]), bf16_lo(av[k]), p0); p1 = fma(bf16_hi(wv[k]), bf16_hi(av[k]), p1); } acc = fma(1.0f, p0 + p1, acc);
+@export macro bf16_dot8_acc(acc, wv, av) { reg u32x4 _s_av = av; reg u32x4 _s_wv = wv;
+    reg f32 p0 = fma(bf16_lo(_s_wv[0]), bf16_lo(_s_av[0]), 0.0f); reg f32 p1 = bf16_hi(_s_wv[0]) * bf16_hi(_s_av[0]);
+    unroll (k = 1..4) { p0 = fma(bf16_lo(_s_wv[k]), bf16_lo(_s_av[k]), p0); p1 = fma(bf16_hi(_s_wv[k]), bf16_hi(_s_av[k]), p1); } acc = fma(1.0f, p0 + p1, acc);
 }
-@export macro bf16_dot8_seq_acc(acc, av, bv) {
-    unroll (sk_ = 0..4) { acc = fma(bf16_lo(av[sk_]), bf16_lo(bv[sk_]), acc); acc = fma(bf16_hi(av[sk_]), bf16_hi(bv[sk_]), acc); }
+@export macro bf16_dot8_seq_acc(acc, av, bv) { reg u32x4 _s_av = av; reg u32x4 _s_bv = bv;
+    unroll (sk_ = 0..4) { acc = fma(bf16_lo(_s_av[sk_]), bf16_lo(_s_bv[sk_]), acc); acc = fma(bf16_hi(_s_av[sk_]), bf16_hi(_s_bv[sk_]), acc); }
 }
 @export macro lanes_reduce_sum(LANES, val) {
     if constexpr (LANES == 32) { val = warp_sum(val); }
@@ -140,16 +140,16 @@
     reg f32 sg = 0.0f; sigmoid_exact_f32(signed_m, sg); out_gate = bf16_lo(f32_to_bf16(sg));
 }
 @export macro f32_topk_key(val_f, out_key) { reg u32 b = f32_as_u32(val_f); out_key = b ^ (((b >> 31) != 0) ? 0xFFFFFFFF : 0x80000000); }
-@export macro kv_shard_local_keys(degree, rank, grain, keys, out_local) {
-    if (degree <= 1) { out_local = keys; } else {
-        reg u32 span = grain * degree; reg u32 qk = 0; reg u32 rest = 0; u32_divmod(keys, span, qk, rest); reg u32 first = rank * grain;
+@export macro kv_shard_local_keys(degree, rank, grain, keys, out_local) { reg u32 _s_keys = keys;
+    if (degree <= 1) { out_local = _s_keys; } else {
+        reg u32 span = grain * degree; reg u32 qk = 0; reg u32 rest = 0; u32_divmod(_s_keys, span, qk, rest); reg u32 first = rank * grain;
         reg u32 extra = 0; if (rest > first) { extra = (rest - first < grain) ? (rest - first) : grain; }
         out_local = qk * grain + extra;
     }
 }
-@export macro kv_shard_local_pos(degree, rank, grain, local, out_pos) {
-    if (degree <= 1) { out_pos = local; } else {
-        reg u32 q = 0; reg u32 r = 0; u32_divmod(local, grain, q, r); out_pos = (q * degree + rank) * grain + r;
+@export macro kv_shard_local_pos(degree, rank, grain, local, out_pos) { reg u32 _s_degree = degree; reg u32 _s_grain = grain;
+    if (_s_degree <= 1) { out_pos = local; } else {
+        reg u32 q = 0; reg u32 r = 0; u32_divmod(local, _s_grain, q, r); out_pos = (q * _s_degree + rank) * _s_grain + r;
     }
 }
 @export macro warp_prefix_u32(val, lane) { unroll (d_ = 0..5) { reg u32 a_ = shfl_up(val, 1 << d_); if (lane >= (1 << d_)) { val = val + a_; } } }
@@ -223,22 +223,22 @@
     reg u32 b = f32_as_u32(val_f);
     if ((b & 0x7F800000) == 0x7F800000) { out_key = 0; } else { out_key = b ^ (((b >> 31) != 0) ? 0xFFFFFFFF : 0x80000000); }
 }
-@export macro u32_argmax_step(ck, ci, bk, bi) { if (ck > bk) { bk = ck; bi = ci; } else if (ck == bk) { if (ci > bi) { bk = ck; bi = ci; } } }
+@export macro u32_argmax_step(ck, ci, bk, bi) { reg u32 _s_ci = ci; reg u32 _s_ck = ck; if (_s_ck > bk) { bk = _s_ck; bi = _s_ci; } else if (_s_ck == bk) { if (_s_ci > bi) { bk = _s_ck; bi = _s_ci; } } }
 @export macro warp_argmax_u32(bk, bi) {
     unroll (d_ = 0..5) { reg u32 ok_ = shfl_xor(bk, 16 >> d_); reg u32 oi_ = shfl_xor(bi, 16 >> d_); u32_argmax_step(ok_, oi_, bk, bi); }
 }
-@export macro fp8_e4m3_qdq_lane_bf16(val_f, out_bf16) {
-    reg f32 am = fabsf(val_f); unroll (d_ = 0..5) { am = maxf(am, shfl_xor(am, 16 >> d_)); }
+@export macro fp8_e4m3_qdq_lane_bf16(val_f, out_bf16) { reg f32 _s_val_f = val_f;
+    reg f32 am = fabsf(_s_val_f); unroll (d_ = 0..5) { am = maxf(am, shfl_xor(am, 16 >> d_)); }
     reg u32 sbits = pow2_ceil_e8m0_bits(maxf(am, 1.0e-4f)) << 23; reg f32 sc = u32_as_f32(sbits); reg f32 inv = u32_as_f32(0x7F000000 - sbits);
-    reg u32 q = cvt_f32x2_e4m3x2(minf(maxf(val_f * inv, -448.0f), 448.0f), 0.0f); out_bf16 = f32_to_bf16(e4m3_to_f32(q & 0xFF) * sc);
+    reg u32 q = cvt_f32x2_e4m3x2(minf(maxf(_s_val_f * inv, -448.0f), 448.0f), 0.0f); out_bf16 = f32_to_bf16(e4m3_to_f32(q & 0xFF) * sc);
 }
 @export macro bounded_decay_f32(logit, bias, log_scale, min_log_decay, out_decay) {
     reg f32 scaled = exp2_ftz(log_scale * 1.4426950408889634f) * (logit + bias); reg f32 sg = 0.0f; sigmoid_exact_f32(scaled, sg);
     out_decay = exp2_ftz((min_log_decay * sg) * 1.4426950408889634f);
 }
-@export macro sincos_exact_f32(angle, out_sin, out_cos) {
-    reg f32 tmp = fma(angle, 0.6366197723675814f, 12582912.0f); reg u32 q = f32_as_u32(tmp) & 3; reg f32 kf = tmp - 12582912.0f;
-    reg f32 r = fma(-kf, 1.5707962512969971f, angle); r = fma(-kf, 7.549789415861596e-8f, r); r = fma(-kf, -5.3903025299577647e-15f, r);
+@export macro sincos_exact_f32(angle, out_sin, out_cos) { reg f32 _s_angle = angle;
+    reg f32 tmp = fma(_s_angle, 0.6366197723675814f, 12582912.0f); reg u32 q = f32_as_u32(tmp) & 3; reg f32 kf = tmp - 12582912.0f;
+    reg f32 r = fma(-kf, 1.5707962512969971f, _s_angle); r = fma(-kf, 7.549789415861596e-8f, r); r = fma(-kf, -5.3903025299577647e-15f, r);
     reg f32 r2 = r * r; reg f32 s = fma(r2, -1.9515295891e-4f, 8.3321608736e-3f); s = fma(r2, s, -1.6666654611e-1f); s = fma(r2 * r, s, r);
     reg f32 c = fma(r2, 2.443315711809948e-5f, -1.388731625493765e-3f); c = fma(r2, c, 4.166664568298827e-2f);
     c = fma(r2 * r2, c, fma(-0.5f, r2, 1.0f));
@@ -246,16 +246,16 @@
         out_sin = c; out_cos = -s;
     } else if (q == 2) { out_sin = -s; out_cos = -c; } else { out_sin = -c; out_cos = s; }
 }
-@export macro exp_exact_f32(x, out_e) {
-    reg f32 xc = minf(maxf(x, -88.0f), 88.0f); reg f32 xl = xc * 1.4426950216293334961f;
+@export macro exp_exact_f32(x, out_e) { reg f32 _s_x = x;
+    reg f32 xc = minf(maxf(_s_x, -88.0f), 88.0f); reg f32 xl = xc * 1.4426950216293334961f;
     reg f32 kf = fma(xc, 1.4426950216293334961f, 12582912.0f) - 12582912.0f; if (kf > xl) { kf = kf - 1.0f; }
     reg f32 frac = fma(xc, 1.925963033500011079e-8f, fma(xc, 1.4426950216293334961f, -kf)); reg f32 e = exp2_ftz(frac) * exp2_ftz(kf);
-    out_e = (x < -88.0f) ? 0.0f : e;
+    out_e = (_s_x < -88.0f) ? 0.0f : e;
 }
-@export macro sqrt_softplus_f32(val_f, out_v) {
-    reg f32 sp = val_f;
-    if (val_f <= 20.0f) {
-        reg f32 ex = 0.0f; exp_exact_f32(val_f, ex); reg u32 eb = (f32_as_u32(ex + 1.0f) - 0x3F400000) & 0xFF800000;
+@export macro sqrt_softplus_f32(val_f, out_v) { reg f32 _s_val_f = val_f;
+    reg f32 sp = _s_val_f;
+    if (_s_val_f <= 20.0f) {
+        reg f32 ex = 0.0f; exp_exact_f32(_s_val_f, ex); reg u32 eb = (f32_as_u32(ex + 1.0f) - 0x3F400000) & 0xFF800000;
         reg f32 ef = u32_to_f32(eb >> 23); reg f32 m = u32_as_f32(f32_as_u32(ex) - eb) + (u32_as_f32(0x3F800000 - eb) - 1.0f);
         reg f32 p = fma(m, -0.04534861445426941f, 0.10546888411045074463f); p = fma(m, p, -0.13229703903198242188f);
         p = fma(m, p, 0.14491446316242218018f); p = fma(m, p, -0.16641564667224884033f); p = fma(m, p, 0.19988867640495300293f);
@@ -278,10 +278,10 @@
 @export macro bf16x8_add(a, b) {
     unroll (bk_ = 0..4) { a[bk_] = pack_bf16x2(bf16_lo(a[bk_]) + bf16_lo(b[bk_]), bf16_hi(a[bk_]) + bf16_hi(b[bk_])); }
 }
-@export macro bf16x8_fma_scalar(acc, v, wt) {
+@export macro bf16x8_fma_scalar(acc, v, wt) { reg f32 _s_wt = wt;
     reg u32x4 bv_ = v;
     unroll (bk_ = 0..4) {
-        acc[bk_ * 2] = fma(bf16_lo(bv_[bk_]), wt, acc[bk_ * 2]); acc[bk_ * 2 + 1] = fma(bf16_hi(bv_[bk_]), wt, acc[bk_ * 2 + 1]);
+        acc[bk_ * 2] = fma(bf16_lo(bv_[bk_]), _s_wt, acc[bk_ * 2]); acc[bk_ * 2 + 1] = fma(bf16_hi(bv_[bk_]), _s_wt, acc[bk_ * 2 + 1]);
     }
 }
 @export macro bf16x8_scale_weight(W_F32, ROUND_MID, CENTERED, sv, w_ptr, v_idx, scale) {
@@ -302,14 +302,14 @@
         }
     }
 }
-@export macro copy_bf16_1d(src, dst, width, tid, stride) {
-    if (((width & 7) | (src[0] & 15) | (dst[0] & 15)) == 0) {
+@export macro copy_bf16_1d(src, dst, width, tid, stride) { reg u64 _s_dst = dst;
+    if (((width & 7) | (src[0] & 15) | (_s_dst[0] & 15)) == 0) {
         reg u32 vecs = width >> 3;
-        for (reg u32 v = tid; v < vecs; v += stride) { stg128(ptr_add(dst, v, 16), ldg128_stream(ptr_add(src, v, 16))); }
-    } else { for (reg u32 idx = tid; idx < width; idx += stride) { stg16(ptr_add(dst, idx, 2), ldg16_stream(ptr_add(src, idx, 2))); } }
+        for (reg u32 v = tid; v < vecs; v += stride) { stg128(ptr_add(_s_dst, v, 16), ldg128_stream(ptr_add(src, v, 16))); }
+    } else { for (reg u32 idx = tid; idx < width; idx += stride) { stg16(ptr_add(_s_dst, idx, 2), ldg16_stream(ptr_add(src, idx, 2))); } }
 }
-@export macro rope_pair_bf16_u32(bits, sn, cs, out_bits) {
-    reg f32 re = bf16_lo(bits); reg f32 im = bf16_hi(bits); out_bits = pack_bf16x2(fma(re, cs, 0.0f - im * sn), fma(re, sn, im * cs));
+@export macro rope_pair_bf16_u32(bits, sn, cs, out_bits) { reg u32 _s_bits = bits;
+    reg f32 re = bf16_lo(_s_bits); reg f32 im = bf16_hi(_s_bits); out_bits = pack_bf16x2(fma(re, cs, 0.0f - im * sn), fma(re, sn, im * cs));
 }
 @export macro row_active_keys(row, seq, len, bound, out_active) {
     reg u32 s = ldg32_persist(ptr_add(seq, row, 4)); out_active = ldg32_persist(ptr_add(len, s, 4));
@@ -386,19 +386,19 @@
     }
     out_angle = pos_f * freq_;
 }
-@export macro rope_rotate_pair_f32(lo, hi, angle, rounded_terms, out_lo, out_hi) {
+@export macro rope_rotate_pair_f32(lo, hi, angle, rounded_terms, out_lo, out_hi) { reg f32 _s_hi = hi; reg f32 _s_lo = lo;
     reg f32 sn_ = 0.0f; reg f32 cs_ = 0.0f; sincos_pos_f32(angle, sn_, cs_);
     if (rounded_terms == 1) {
         reg f32 cr_ = bf16_lo(f32_to_bf16(cs_)); reg f32 sr_ = bf16_lo(f32_to_bf16(sn_));
-        out_lo = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(lo * cr_)) + bf16_lo(f32_to_bf16((0.0f - hi) * sr_))));
-        out_hi = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(hi * cr_)) + bf16_lo(f32_to_bf16(lo * sr_))));
+        out_lo = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(_s_lo * cr_)) + bf16_lo(f32_to_bf16((0.0f - _s_hi) * sr_))));
+        out_hi = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(_s_hi * cr_)) + bf16_lo(f32_to_bf16(_s_lo * sr_))));
     } else if (rounded_terms == 2) {
-        reg f32 cr_ = bf16_lo(f32_to_bf16(cs_)); reg f32 sr_ = bf16_lo(f32_to_bf16(sn_)); out_lo = fma(lo, cr_, 0.0f - hi * sr_);
-        out_hi = fma(lo, sr_, hi * cr_);
+        reg f32 cr_ = bf16_lo(f32_to_bf16(cs_)); reg f32 sr_ = bf16_lo(f32_to_bf16(sn_)); out_lo = fma(_s_lo, cr_, 0.0f - _s_hi * sr_);
+        out_hi = fma(_s_lo, sr_, _s_hi * cr_);
     } else if (rounded_terms == 3) {
-        out_lo = bf16_lo(f32_to_bf16(lo * cs_)) - bf16_lo(f32_to_bf16(hi * sn_));
-        out_hi = bf16_lo(f32_to_bf16(hi * cs_)) + bf16_lo(f32_to_bf16(lo * sn_));
-    } else { out_lo = fma(lo, cs_, 0.0f - hi * sn_); out_hi = fma(lo, sn_, hi * cs_); }
+        out_lo = bf16_lo(f32_to_bf16(_s_lo * cs_)) - bf16_lo(f32_to_bf16(_s_hi * sn_));
+        out_hi = bf16_lo(f32_to_bf16(_s_hi * cs_)) + bf16_lo(f32_to_bf16(_s_lo * sn_));
+    } else { out_lo = fma(_s_lo, cs_, 0.0f - _s_hi * sn_); out_hi = fma(_s_lo, sn_, _s_hi * cs_); }
 }
 @export macro silu_bf16_mul_f32(g_val, u_val, out_v) { reg f32 sv_ = 0.0f; silu_exact_f32(g_val, sv_); out_v = bf16_lo(f32_to_bf16(sv_)) * u_val; }
 @export macro mxfp4_dot16_half(w0, w1, alo, ahi, out_d) {
@@ -406,10 +406,10 @@
     reg f32x4 d2_ = cvt_e2m1x4_f32x4(w1, 0); reg f32x4 d3_ = cvt_e2m1x4_f32x4(w1, 16); out_d = 0.0f;
     fp8_e4m3_dot16_dec_acc(out_d, 1.0f, d0_, d1_, d2_, d3_, alo, ahi);
 }
-@export macro mxfp4_dot32_acc(acc, sc, wv, a0, a1, a2, a3) {
-    reg f32 dl_ = 0.0f; reg f32 dh_ = 0.0f; mxfp4_dot16_half(wv[0], wv[1], a0, a1, dl_); mxfp4_dot16_half(wv[2], wv[3], a2, a3, dh_);
+@export macro mxfp4_dot32_acc(acc, sc, wv, a0, a1, a2, a3) { if (1) { reg u32x4 _s_wv = wv;
+    reg f32 dl_ = 0.0f; reg f32 dh_ = 0.0f; mxfp4_dot16_half(_s_wv[0], _s_wv[1], a0, a1, dl_); mxfp4_dot16_half(_s_wv[2], _s_wv[3], a2, a3, dh_);
     acc = fma(sc, dl_ + dh_, acc);
-}
+} }
 @export macro gelu_tanh_exact_f32(SCALE_FIRST, x, out_v) {
     reg f32 inner_ = 0.0f;
     if constexpr (SCALE_FIRST == 1) { inner_ = 0.7978845608028654f * (x + ((0.044715f * x) * x) * x); } else {
@@ -461,8 +461,8 @@
         reg f32 q_ = 0.0f; div_nr1_f32(x, d_, inv_d_, q_); out_l = ly_ * q_;
     }
 }
-@export macro logaddexp_f32(a, b, out_v) {
-    reg f32 hi_ = maxf(a, b); reg f32 lo_ = minf(a, b);
+@export macro logaddexp_f32(a, b, out_v) { reg f32 _s_b = b;
+    reg f32 hi_ = maxf(a, _s_b); reg f32 lo_ = minf(a, _s_b);
     if (hi_ == u32_as_f32(0xFF800000)) { out_v = hi_; } else {
         reg f32 ex_ = 0.0f; exp_exact_f32(lo_ - hi_, ex_); reg f32 lp_ = 0.0f; log1p_exact_f32(ex_, lp_); out_v = hi_ + lp_;
     }
@@ -480,15 +480,15 @@
     reg f32 u_ = (u32_to_f32(u64_hi(bits_) >> 8) + 0.5f) * 5.9604644775390625e-8f; reg f32 lu_ = 0.0f; log_exact_f32(u_, lu_);
     reg f32 llu_ = 0.0f; log_exact_f32(0.0f - lu_, llu_); out_g = 0.0f - llu_;
 }
-@export macro bf16_key16(raw16, out_k) { reg u32 mask_ = ((raw16 & 0x8000) != 0) ? 0xFFFF : 0x8000; out_k = (raw16 & 0xFFFF) ^ mask_; }
+@export macro bf16_key16(raw16, out_k) { reg u32 _s_raw16 = raw16; reg u32 mask_ = ((_s_raw16 & 0x8000) != 0) ? 0xFFFF : 0x8000; out_k = (_s_raw16 & 0xFFFF) ^ mask_; }
 @export macro draft_sample_key(val_f, slot, out_key) {
     reg u32 ord_ = 0; route_f32_sort_key(val_f, ord_); out_key = u64_pack(0xFFFFFFFF - slot, ord_);
 }
 @export macro draft_key_f32(key, out_f) {
     reg u32 ord_ = u64_hi(key); reg u32 m_ = ((ord_ & 0x80000000) != 0) ? 0x80000000 : 0xFFFFFFFF; out_f = u32_as_f32(ord_ ^ m_);
 }
-@export macro draft_top2_insert(cand, first, second) {
-    if (cand > first) { second = first; first = cand; } else if (cand > second && cand != first) { second = cand; }
+@export macro draft_top2_insert(cand, first, second) { reg u64 _s_cand = cand;
+    if (_s_cand > first) { second = first; first = _s_cand; } else if (_s_cand > second && _s_cand != first) { second = _s_cand; }
 }
 @export macro subwarp_max_u64(LANES, val) {
     if constexpr (LANES == 32) { reg u64 o16_ = shfl_xor_u64(val, 16); val = (o16_ > val) ? o16_ : val; }
@@ -512,18 +512,18 @@
         out_ptr = ptr_add(pg_ptr_, layer_head_off + u32_to_u64(slot_ * row_stride), 2); out_ok = 1;
     }
 }
-@export macro draft_softmax_merge(top, sum, o_top, o_sum) {
-    if (o_top != u32_as_f32(0xFF800000)) {
-        if (top == u32_as_f32(0xFF800000)) { top = o_top; sum = o_sum; } else if (o_top <= top) {
-            reg f32 ex_ = 0.0f; exp_exact_f32(o_top - top, ex_); sum = fma(o_sum, ex_, sum);
-        } else { reg f32 ex_ = 0.0f; exp_exact_f32(top - o_top, ex_); sum = fma(sum, ex_, o_sum); top = o_top; }
+@export macro draft_softmax_merge(top, sum, o_top, o_sum) { reg f32 _s_o_sum = o_sum; reg f32 _s_o_top = o_top;
+    if (_s_o_top != u32_as_f32(0xFF800000)) {
+        if (top == u32_as_f32(0xFF800000)) { top = _s_o_top; sum = _s_o_sum; } else if (_s_o_top <= top) {
+            reg f32 ex_ = 0.0f; exp_exact_f32(_s_o_top - top, ex_); sum = fma(_s_o_sum, ex_, sum);
+        } else { reg f32 ex_ = 0.0f; exp_exact_f32(top - _s_o_top, ex_); sum = fma(sum, ex_, _s_o_sum); top = _s_o_top; }
     }
 }
-@export macro draft_map_token(d2t, vocab, draft_id, out_tok) {
+@export macro draft_map_token(d2t, vocab, draft_id, out_tok) { reg u32 _s_draft_id = draft_id;
     if ((d2t[0] | d2t[1]) != 0) {
-        reg u64 delta_ = ldg64_u64(ptr_add(d2t, draft_id, 8)); reg u64 mapped_ = u32_to_u64(draft_id) + delta_;
+        reg u64 delta_ = ldg64_u64(ptr_add(d2t, _s_draft_id, 8)); reg u64 mapped_ = u32_to_u64(_s_draft_id) + delta_;
         if ((u64_hi(mapped_) == 0) && (u64_lo(mapped_) < vocab)) { out_tok = u64_lo(mapped_); } else { out_tok = 0; }
-    } else { out_tok = draft_id; }
+    } else { out_tok = _s_draft_id; }
 }
 @export macro block_reduce_sum_1024(val, s_red, wid, lane, out_sum) {
     warp_sum_down(val); if (lane == 0) { sts32(s_red, wid, val); }

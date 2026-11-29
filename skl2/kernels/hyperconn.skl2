@@ -750,11 +750,11 @@ macro hy4_hc_post_load(HAS_POST, st4, part4, kv, vecs, sp_arr, r_idx, out_raw) {
         stg128(ptr_add(st4, kv, 16), out_raw);
     }
 }
-macro hy4_hc_dot8_f4(xv, f0, f1, acc_d) {
-    acc_d = fma(bf16_lo(xv[0]), u32_as_f32(f0[0]), acc_d); acc_d = fma(bf16_hi(xv[0]), u32_as_f32(f0[1]), acc_d);
-    acc_d = fma(bf16_lo(xv[1]), u32_as_f32(f0[2]), acc_d); acc_d = fma(bf16_hi(xv[1]), u32_as_f32(f0[3]), acc_d);
-    acc_d = fma(bf16_lo(xv[2]), u32_as_f32(f1[0]), acc_d); acc_d = fma(bf16_hi(xv[2]), u32_as_f32(f1[1]), acc_d);
-    acc_d = fma(bf16_lo(xv[3]), u32_as_f32(f1[2]), acc_d); acc_d = fma(bf16_hi(xv[3]), u32_as_f32(f1[3]), acc_d);
+macro hy4_hc_dot8_f4(xv, f0, f1, acc_d) { reg u32x4 _s_f0 = f0; reg u32x4 _s_f1 = f1;
+    acc_d = fma(bf16_lo(xv[0]), u32_as_f32(_s_f0[0]), acc_d); acc_d = fma(bf16_hi(xv[0]), u32_as_f32(_s_f0[1]), acc_d);
+    acc_d = fma(bf16_lo(xv[1]), u32_as_f32(_s_f0[2]), acc_d); acc_d = fma(bf16_hi(xv[1]), u32_as_f32(_s_f0[3]), acc_d);
+    acc_d = fma(bf16_lo(xv[2]), u32_as_f32(_s_f1[0]), acc_d); acc_d = fma(bf16_hi(xv[2]), u32_as_f32(_s_f1[1]), acc_d);
+    acc_d = fma(bf16_lo(xv[3]), u32_as_f32(_s_f1[2]), acc_d); acc_d = fma(bf16_hi(xv[3]), u32_as_f32(_s_f1[3]), acc_d);
 }
 macro hy4_hc_post_dot_small_body(HAS_POST, streams, post_in, partial_in, fn, hc_partial, s_x, s_p, vecs, flat_vecs, steps, mix, lane16, lane256, tid) {
     reg u32 row = ctaid_x(); reg u64 st4 = ptr_add(streams, row * flat_vecs, 16);

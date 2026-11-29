@@ -808,7 +808,7 @@ macro k3p_tile_epilogue(tile_sz, tile, tiles, buf, next_p, next_m, ahead_p, ahea
     if (tid < tile_sz && tile + 2 < tiles) { k3p_resolve_store(next_p, next_m, first_row, row_end, last_pos, total_ctx, rlim_w, slot_w, krow_w, buf * tile_sz + tid); }
     next_p = ahead_p; next_m = ahead_m; barrier();
 }
-macro k3p_pv_pair(ah, b4, o_lo, o_hi) { o_lo = hmma16816_bf16(ah, lo_u32x2(b4), o_lo); o_hi = hmma16816_bf16(ah, hi_u32x2(b4), o_hi); }
+macro k3p_pv_pair(ah, b4, o_lo, o_hi) { reg u32x4 _s_b4 = b4; o_lo = hmma16816_bf16(ah, lo_u32x2(_s_b4), o_lo); o_hi = hmma16816_bf16(ah, hi_u32x2(_s_b4), o_hi); }
 macro k3p_init_limits(IS_6H, union_positions, union_masks, union_counts, union_capacity, sequence_of_row, context_length, row_position, rows, total_ctx, rlim_w, tid, out_tpos, out_tmasks, out_first_row, out_row_end, out_last_pos, out_listed, out_tiles) {
     reg u32 table = grid_x() - 1 - ctaid_x();
     out_tpos = ptr_add(union_positions, table, union_capacity << 2); out_tmasks = ptr_add(union_masks, table, union_capacity);
@@ -1130,9 +1130,9 @@ macro d41w_comp_norm_store(has_norm, s_val, s_red, norm, pooled, ss, row, width,
 }
 instantiate compressed_slot_copy_tpl<0> as d41_compressed_path_move_256;
 instantiate compressed_slot_copy_tpl<1> as d41_store_compressed_256;
-macro d41w_softmax_step(sc, rmax, rsum, out_keep, out_wt) {
-    reg f32 top = maxf(rmax, sc); out_keep = (rmax != u32_as_f32(ATTN_NEG_INF)) ? exp2_ftz((rmax - top) * 1.4426950408889634f) : 0.0f;
-    reg f32 add = exp2_ftz((sc - top) * 1.4426950408889634f); out_wt = bf16_lo(f32_to_bf16(add)); rsum = fma(rsum, out_keep, add); rmax = top;
+macro d41w_softmax_step(sc, rmax, rsum, out_keep, out_wt) { reg f32 _s_sc = sc;
+    reg f32 top = maxf(rmax, _s_sc); out_keep = (rmax != u32_as_f32(ATTN_NEG_INF)) ? exp2_ftz((rmax - top) * 1.4426950408889634f) : 0.0f;
+    reg f32 add = exp2_ftz((_s_sc - top) * 1.4426950408889634f); out_wt = bf16_lo(f32_to_bf16(add)); rsum = fma(rsum, out_keep, add); rmax = top;
 }
 macro d41w_store_record(dst, acc0, acc1, rmax, rsum, tid, owner_tid) {
     stg32(ptr_add(dst, 2 + tid, 4), f32_as_u32(acc0)); stg32(ptr_add(dst, 258 + tid, 4), f32_as_u32(acc1));
@@ -1658,8 +1658,8 @@ macro d41a_compact_block(deg, rk, gr, selected, topk, rbound, tid, wid, lane, ou
         if (keep != 0) { dyn_sts32(D41A_LIST_W + out_cnt + bef + wp - 1, val); } out_cnt = out_cnt + tot; barrier();
     }
 }
-macro d41a_slot_lookup(cache, seq, sem, fork, slot_off, page_slots, slot_bytes, out_src) {
-    reg u32 phys = (sem >= fork) ? (sem + slot_off) : sem;
+macro d41a_slot_lookup(cache, seq, sem, fork, slot_off, page_slots, slot_bytes, out_src) { reg u32 _s_sem = sem;
+    reg u32 phys = (_s_sem >= fork) ? (_s_sem + slot_off) : _s_sem;
     reg u32 ok = 0; kv_shard_slot_addr_gen(cache, seq, phys, page_slots, slot_bytes, out_src, ok); if (ok == 0) { out_src = 0; }
 }
 macro d41a_resolve_kv_src(USE_SEL, cache, page_slots, slot_bytes, seq, deg, rk, gr, listed, list_base_w, selected_row, topk, rbound, fork, slot_off, local, limit, use_list, out_src) {
@@ -2876,21 +2876,21 @@ instantiate g4_gqa_decode_tpl<512, 4, 128> as g4_gqa_decode_512_g4;
 instantiate g4_gqa_decode_tpl<512, 8, 128> as g4_gqa_decode_512_g8;
 const HYP_ROW_B = 1152; const HYP_SCORE_W = 18432; const HYP_WEIGHT_B = 78848; const HYP_WEIGHT_W = 19712; const HYP_RMAX_W = 20032;
 const HYP_RSUM_W = 20048; const HYP_RESC_W = 20064; const HYP_POS_W = 20080; const HYP_KROW_W = 20144; const HYP_RLIM_W = 20208;
-macro hyp_resolve_addr(cache, kv_cur, old_ctx, rows, seq, pos, out_addr, out_ok) {
+macro hyp_resolve_addr(cache, kv_cur, old_ctx, rows, seq, pos, out_addr, out_ok) { reg u32 _s_pos = pos;
     out_ok = 0; out_addr = kv_cur;
-    if (pos != ATTN_NO_ROW) {
-        if ((kv_cur[0] | kv_cur[1]) != 0 && pos >= old_ctx && pos - old_ctx < rows) {
-            out_addr = ptr_add(kv_cur, pos - old_ctx, HYP_ROW_B); out_ok = 1;
+    if (_s_pos != ATTN_NO_ROW) {
+        if ((kv_cur[0] | kv_cur[1]) != 0 && _s_pos >= old_ctx && _s_pos - old_ctx < rows) {
+            out_addr = ptr_add(kv_cur, _s_pos - old_ctx, HYP_ROW_B); out_ok = 1;
         } else {
-            reg u32 o_deg = param_u32(cache, 52); reg u32 o_gr = param_u32(cache, 60); reg u32 owner = 0; reg u32 local = pos;
+            reg u32 o_deg = param_u32(cache, 52); reg u32 o_gr = param_u32(cache, 60); reg u32 owner = 0; reg u32 local = _s_pos;
             if (o_deg > 1) {
-                reg u32 qg = 0; reg u32 rg = 0; u32_divmod(pos, o_gr, qg, rg); reg u32 qd = 0; u32_divmod(qg, o_deg, qd, owner);
+                reg u32 qg = 0; reg u32 rg = 0; u32_divmod(_s_pos, o_gr, qg, rg); reg u32 qd = 0; u32_divmod(qg, o_deg, qd, owner);
                 local = qd * o_gr + rg;
             }
             reg u32 scnt = param_u32(cache, 20); reg u32 kbeg = param_u32(cache, 96); reg u32 kend = param_u32(cache, 100);
             if (seq < scnt && local >= kbeg && local < kend) {
                 reg u32 kctx = ldg32_persist(ptr_add(param_u64(cache, 88), seq, 4));
-                if (pos < kctx) {
+                if (_s_pos < kctx) {
                     reg u32 koff = ldg32_persist(ptr_add(param_u64(cache, 80), seq, 4)); reg u64 rstr = param_u64(cache, 72);
                     out_addr = ptr_add(ptr_add(param_u64(cache, 64), owner, rstr[0]), koff + local - kbeg, HYP_ROW_B); out_ok = 1;
                 }
@@ -3235,8 +3235,8 @@ macro k3eg_load_tile(used, tile_first, win_begin, lim, key_origin, cache, values
 macro k3eg_mask_pair(k, win_begin, mlo, mhi, s_lo, s_hi) {
     if (k < win_begin || k >= mlo) { s_lo = u32_as_f32(ATTN_NEG_INF); } if (k < win_begin || k >= mhi) { s_hi = u32_as_f32(ATTN_NEG_INF); }
 }
-macro k3eg_mask_scores(tstart, win_begin, lim, cnt_lo, cnt_hi, lane, s00, s01, s02, s03, s10, s11, s12, s13) {
-    reg u32 mlo = (cnt_lo < lim) ? cnt_lo : lim; reg u32 mhi = (cnt_hi < lim) ? cnt_hi : lim; reg u32 safe_e = (mlo < mhi) ? mlo : mhi;
+macro k3eg_mask_scores(tstart, win_begin, lim, cnt_lo, cnt_hi, lane, s00, s01, s02, s03, s10, s11, s12, s13) { reg u32 _s_cnt_hi = cnt_hi; reg u32 _s_cnt_lo = cnt_lo;
+    reg u32 mlo = (_s_cnt_lo < lim) ? _s_cnt_lo : lim; reg u32 mhi = (_s_cnt_hi < lim) ? _s_cnt_hi : lim; reg u32 safe_e = (mlo < mhi) ? mlo : mhi;
     if (tstart < win_begin || tstart + 16 > safe_e) {
         reg u32 k0 = tstart + ((lane & 3) << 1); k3eg_mask_pair(k0, win_begin, mlo, mhi, s00, s02);
         k3eg_mask_pair(k0 + 1, win_begin, mlo, mhi, s01, s03); k3eg_mask_pair(k0 + 8, win_begin, mlo, mhi, s10, s12);

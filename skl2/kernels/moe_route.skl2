@@ -7,14 +7,14 @@ macro moe_has_tile_prefix(tile_prefix_up, tile_prefix_down, out_has) {
 macro moe_map_local_expert(ge, wt, expert_first, local_experts, out_le, out_w) {
     out_le = local_experts; out_w = 0.0f; if (ge >= expert_first && ge < expert_first + local_experts) { out_le = ge - expert_first; out_w = wt; }
 }
-macro moe_tile_count_div(c, tile_m, out_mt) { out_mt = 0; if (c != 0) { reg u32 mr = 0; u32_divmod(c + tile_m - 1, tile_m, out_mt, mr); } }
+macro moe_tile_count_div(c, tile_m, out_mt) { reg u32 _s_c = c; out_mt = 0; if (_s_c != 0) { reg u32 mr = 0; u32_divmod(_s_c + tile_m - 1, tile_m, out_mt, mr); } }
 macro moe_emit_tile_prefixes(group_row_offset, tile_prefix_up, tile_prefix_down, idx, off, up, dn, has_tp) {
     stg32(ptr_add(group_row_offset, idx, 4), off);
     if (has_tp != 0) { stg32(ptr_add(tile_prefix_up, idx, 4), up); stg32(ptr_add(tile_prefix_down, idx, 4), dn); }
 }
-macro moe_emit_packed_route_entry(route_packed_row, route_source_token, packed_weight, idx, top_k, packed, wt_u32) {
-    stg32(ptr_add(route_packed_row, idx, 4), packed); reg u32 src_tok = 0; reg u32 sr = 0; u32_divmod(idx, top_k, src_tok, sr);
-    stg32(ptr_add(route_source_token, packed, 4), src_tok); stg32(ptr_add(packed_weight, packed, 4), wt_u32);
+macro moe_emit_packed_route_entry(route_packed_row, route_source_token, packed_weight, idx, top_k, packed, wt_u32) { reg u32 _s_packed = packed;
+    stg32(ptr_add(route_packed_row, idx, 4), _s_packed); reg u32 src_tok = 0; reg u32 sr = 0; u32_divmod(idx, top_k, src_tok, sr);
+    stg32(ptr_add(route_source_token, _s_packed, 4), src_tok); stg32(ptr_add(packed_weight, _s_packed, 4), wt_u32);
 }
 macro moe_warp_scan3_u32(STEPS, a, b, c, lane) {
     unroll (sh = 0..STEPS) {
@@ -544,14 +544,14 @@ macro moe_d41_packed_emit(group_row_offset, route_packed_row, route_source_token
 instantiate moe_d41_fused_router_packed_tpl<1> as d41_fused_router_packed_r1_256;
 instantiate moe_d41_fused_router_packed_tpl<4> as d41_fused_router_packed_r4_256;
 instantiate moe_d41_fused_router_packed_tpl<8> as d41_fused_router_packed_r8_256;
-macro moe_glu_f32(CLAMPED, g, u, limit, out_v) {
-    reg f32 gv = g; reg f32 uv = u; if constexpr (CLAMPED == 1) { gv = minf(g, limit); uv = minf(maxf(u, 0.0f - limit), limit); }
+macro moe_glu_f32(CLAMPED, g, u, limit, out_v) { reg f32 _s_g = g; reg f32 _s_u = u;
+    reg f32 gv = _s_g; reg f32 uv = _s_u; if constexpr (CLAMPED == 1) { gv = minf(_s_g, limit); uv = minf(maxf(_s_u, 0.0f - limit), limit); }
     reg f32 sv = 0.0f; silu_exact_f32(gv, sv); out_v = sv * uv;
 }
-macro moe_swiglu8_vec(CLAMPED, g_raw, u_raw, weight, limit, out_bf, out_f) {
+macro moe_swiglu8_vec(CLAMPED, g_raw, u_raw, weight, limit, out_bf, out_f) { reg u32x4 _s_g_raw = g_raw; reg u32x4 _s_u_raw = u_raw;
     unroll (uk = 0..4) {
-        reg f32 v0 = 0.0f; reg f32 v1 = 0.0f; moe_glu_f32(CLAMPED, bf16_lo(g_raw[uk]), bf16_lo(u_raw[uk]), limit, v0);
-        moe_glu_f32(CLAMPED, bf16_hi(g_raw[uk]), bf16_hi(u_raw[uk]), limit, v1); out_bf[uk] = pack_bf16x2(v0 * weight, v1 * weight);
+        reg f32 v0 = 0.0f; reg f32 v1 = 0.0f; moe_glu_f32(CLAMPED, bf16_lo(_s_g_raw[uk]), bf16_lo(_s_u_raw[uk]), limit, v0);
+        moe_glu_f32(CLAMPED, bf16_hi(_s_g_raw[uk]), bf16_hi(_s_u_raw[uk]), limit, v1); out_bf[uk] = pack_bf16x2(v0 * weight, v1 * weight);
         out_f[uk * 2] = bf16_lo(out_bf[uk]); out_f[uk * 2 + 1] = bf16_hi(out_bf[uk]);
     }
 }
@@ -565,14 +565,14 @@ macro moe_fp8_quant8(f, out_codes, out_exp) {
     reg u32 p3 = cvt_f32x2_e4m3x2(minf(maxf(f[6] * inv, -448.0f), 448.0f), minf(maxf(f[7] * inv, -448.0f), 448.0f));
     out_codes = pack_u32x2(pack_u16x2(p0, p1), pack_u16x2(p2, p3));
 }
-macro moe_dequant_e4m3x8(codes, scale, out_bf) {
-    reg f32x4 lo4 = cvt_e4m3x4_f32x4(codes[0]); reg f32x4 hi4 = cvt_e4m3x4_f32x4(codes[1]); out_bf[0] = pack_bf16x2(lo4[0] * scale, lo4[1] * scale);
+macro moe_dequant_e4m3x8(codes, scale, out_bf) { reg u32x2 _s_codes = codes;
+    reg f32x4 lo4 = cvt_e4m3x4_f32x4(_s_codes[0]); reg f32x4 hi4 = cvt_e4m3x4_f32x4(_s_codes[1]); out_bf[0] = pack_bf16x2(lo4[0] * scale, lo4[1] * scale);
     out_bf[1] = pack_bf16x2(lo4[2] * scale, lo4[3] * scale); out_bf[2] = pack_bf16x2(hi4[0] * scale, hi4[1] * scale);
     out_bf[3] = pack_bf16x2(hi4[2] * scale, hi4[3] * scale);
 }
-macro moe_fp8_quant_lane(val_f, out_code, out_exp) {
-    out_exp = pow2_ceil_e8m0_bits(maxf(warp_max(fabsf(val_f)), 1.0e-4f)); reg f32 inv = u32_as_f32((254 - out_exp) << 23);
-    out_code = cvt_f32x2_e4m3x2(minf(maxf(val_f * inv, -448.0f), 448.0f), 0.0f) & 0xFF;
+macro moe_fp8_quant_lane(val_f, out_code, out_exp) { reg f32 _s_val_f = val_f;
+    out_exp = pow2_ceil_e8m0_bits(maxf(warp_max(fabsf(_s_val_f)), 1.0e-4f)); reg f32 inv = u32_as_f32((254 - out_exp) << 23);
+    out_code = cvt_f32x2_e4m3x2(minf(maxf(_s_val_f * inv, -448.0f), 448.0f), 0.0f) & 0xFF;
 }
 macro moe_store_fp8_or_qdq(IS_MX, f, out_a, scales, dst, q) {
     reg u32x2 packed; reg u32 sc = 0; moe_fp8_quant8(f, packed, sc);
@@ -609,8 +609,8 @@ macro moe_copy_bf16_slice(src, dst, count) {
         for (reg u32 q = tid; q < (count >> 3); q += step) { stg128(ptr_add(dst, q, 16), ldg128_stream(ptr_add(src, q, 16))); }
     } else { for (reg u32 i = tid; i < count; i += step) { stg16(ptr_add(dst, i, 2), ldg16_stream(ptr_add(src, i, 2))); } }
 }
-macro moe_acc_bf16x8(acc, raw) {
-    unroll (uk = 0..4) { acc[uk * 2] = acc[uk * 2] + bf16_lo(raw[uk]); acc[uk * 2 + 1] = acc[uk * 2 + 1] + bf16_hi(raw[uk]); }
+macro moe_acc_bf16x8(acc, raw) { reg u32x4 _s_raw = raw;
+    unroll (uk = 0..4) { acc[uk * 2] = acc[uk * 2] + bf16_lo(_s_raw[uk]); acc[uk * 2 + 1] = acc[uk * 2 + 1] + bf16_hi(_s_raw[uk]); }
 }
 macro moe_pack_bf16x8(acc, out_v) { unroll (uk = 0..4) { out_v[uk] = pack_bf16x2(acc[uk * 2], acc[uk * 2 + 1]); } }
 macro moe_load_f32x8_add(base_ptr, off_f, acc) {
@@ -1044,8 +1044,8 @@ macro moe_fin_k8_add_store(tot, addend_bf16, output_bf16, tok, out_bytes, out_el
 instantiate moe_finalize_add_k8_tpl<0, 256> as g5n_moe_finalize_add_256;
 instantiate moe_finalize_add_k8_tpl<1, 128> as glm52_moe_finalize_add_128;
 instantiate moe_finalize_add_k8_tpl<2, 128> as glm52_moe_finalize_add_slice_128;
-macro moe_d41_route_src_rank(e, total_experts, local_experts, sentinel, out_src) {
-    out_src = sentinel; if (e < total_experts) { reg u32 rem = 0; u32_divmod(e, local_experts, out_src, rem); }
+macro moe_d41_route_src_rank(e, total_experts, local_experts, sentinel, out_src) { reg u32 _s_e = e;
+    out_src = sentinel; if (_s_e < total_experts) { reg u32 rem = 0; u32_divmod(_s_e, local_experts, out_src, rem); }
 }
 macro moe_d41_shared_src_ptr(has_sp, shared_partial, received, src, row, hidden_slice, hbytes, source_stride, shared_offset, out_ptr) {
     out_ptr = (has_sp != 0)
