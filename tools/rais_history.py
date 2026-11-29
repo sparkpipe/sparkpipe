@@ -88,11 +88,10 @@ def build_snapshot(
             eff_divisor = file_div
 
     report = rs.score_fleet(
-        recs,
-        hardware,
-        weights_override=weights,
+        recs, hardware, weights_override=weights,
         divisor=eff_divisor if eff_divisor is not None else rs.DEFAULT_DIVISOR,
         basket_id=eff_basket or rs.DEFAULT_BASKET_ID,
+        expected_commit=rs.infer_expected_commit(jsonl_path),
     )
     eff_weights = weights if weights is not None else rs.default_fleet_weights()
     by_model = {m["model"]: m for m in report["models"]}
@@ -119,58 +118,32 @@ def build_snapshot(
         for sk in rs.SUBMETRIC_WEIGHTS
     }
 
-    valid_models = [k for k in canonical_models if by_model[k]["status"] == "VALID"]
-    failed_models = {
-        k: by_model[k]["gates"]["failed_gates"]
-        for k in canonical_models
-        if by_model[k]["status"] != "VALID"
-    }
-
     models_payload: dict[str, Any] = {}
     for m in report["models"]:
         name = m["model"]
         raw_metrics = raw_by_model.get(name, {}).get("metrics") or {}
         models_payload[name] = {
-            "status": m["status"],
-            "rais": _round2(m["certified_rais"]),
-            "raw_rais": _round2(m["raw_rais"]),
-            "base_r": _round2(m["base_roofline_r"]),
-            "pillars": {p: _round2(m["pillars"][p]) for p in rs.PILLAR_ORDER},
+            "status": m["status"], "rais": _round2(m["certified_rais"]), "raw_rais": _round2(m["raw_rais"]),
+            "base_r": _round2(m["base_roofline_r"]), "pillars": {p: _round2(m["pillars"][p]) for p in rs.PILLAR_ORDER},
             "submetrics": {sk: _round2(m["submetrics"][sk]["score"]) for sk in rs.SUBMETRIC_WEIGHTS},
-            "failed_gates": list(m["gates"]["failed_gates"]),
-            "raw": _extract_raw_summary(raw_metrics),
+            "failed_gates": list(m["gates"]["failed_gates"]), "raw": _extract_raw_summary(raw_metrics),
         }
-
     rel_receipt = str(jsonl_path)
     try:
         rel_receipt = str(jsonl_path.resolve().relative_to(TOOLS_DIR.parent.resolve()))
     except ValueError:
         pass
-
     return {
-        "rais_version": report["rais_version"],
-        "utc": utc_end,
-        "utc_start": utc_start,
-        "release": sha,
-        "label": eff_label,
-        "note": eff_note,
-        "hardware": hardware,
-        "basket_id": report["basket_id"],
-        "index_divisor": report["index_divisor"],
-        "receipt": rel_receipt,
+        "rais_version": report["rais_version"], "utc": utc_end, "utc_start": utc_start, "release": sha,
+        "label": eff_label, "note": eff_note, "hardware": hardware, "basket_id": report["basket_id"],
+        "index_divisor": report["index_divisor"], "receipt": rel_receipt,
         "fleet": {
-            "status": report["fleet_status"],
-            "valid_models": len(valid_models),
-            "total_models": len(canonical_models),
-            "coverage_pct": _round2(report["fleet_coverage_pct"]),
-            "rais_certified": _round2(report["fleet_rais_covered"]),
-            "rais_index": _round2(report["fleet_rais_index"]),
-            "rais_valid_weighted": _round2(report["fleet_rais_raw_covered"]),
-            "rais_unpenalized": round(unpenalized_rais, 2),
-            "base_r": round(base_r, 2),
-            "pillars": pillars,
-            "submetrics": submetrics,
-            "failed_models": failed_models,
+            "status": report["fleet_status"], "valid_models": report["valid_models"], "total_models": report["total_models"],
+            "coverage_pct": _round2(report["fleet_coverage_pct"]), "rais_certified": _round2(report["fleet_rais_covered"]),
+            "rais_index": _round2(report["fleet_rais_index"]), "rais_valid_weighted": _round2(report["fleet_rais_raw_covered"]),
+            "rais_unpenalized": round(unpenalized_rais, 2), "base_r": round(base_r, 2),
+            "pillars": pillars, "submetrics": submetrics,
+            "failed_models": report["failed_models"], "missing_models": report["missing_models"], "provenance": report["provenance"],
         },
         "models": models_payload,
     }
