@@ -4,7 +4,7 @@
 
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
-#include "sparkpipe/spark_tp_mesh_kernels.cuh"
+#include "sparkpipe/spark_tp_mesh_kernels.h"
 
 #define RECORDS_PREV_TAG 0x1234ull
 #define RECORDS_SECOND_TAG 0x5678ull

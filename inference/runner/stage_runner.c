@@ -1,10 +1,10 @@
 
-#include <cstdio>
+#include <stdio.h>
 #include "sparkpipe/spark_clock.h"
-#include <cstdlib>
-#include <cerrno>
-#include <cstring>
-#include <ctime>
+#include <stdlib.h>
+#include <errno.h>
+#include <string.h>
+#include <time.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -17,11 +17,11 @@
 #include "sparkpipe/spark_weightd_manifest.h"
 #include "sparkpipe/spark_weightd_lease_sets.h"
 #include "sparkpipe/spark_error_site.h"
-#include "sparkpipe/spark_tp_mesh_kernels.cuh"
-#include "inference/runner/mesh_fast_kernels.cuh"
+#include "sparkpipe/spark_tp_mesh_kernels.h"
+#include "inference/runner/mesh_fast_kernels.h"
 #include "sparkpipe/spark_tp_mesh_register.h"
-#include "inference/kernels/sample.cuh"
-#include "inference/kernels/stage_head.cuh"
+#include "inference/kernels/sample.h"
+#include "inference/kernels/stage_head.h"
 #include "inference/kernels/weight_prefetch.h"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"
@@ -104,12 +104,13 @@ typedef struct StageRunnerRankSources
 	const uint16_t *rank[STAGE_RUNNER_GATHER_SOURCES_MAX];
 } StageRunnerRankSources;
 
-static_assert(sizeof(StageRunnerRankSources) == 128u && alignof(StageRunnerRankSources) == 8u, "rank sources blob ABI");
+typedef char StageRunnerRankSourcesAbiCheck[
+	(sizeof(StageRunnerRankSources) == 128u && __alignof__(StageRunnerRankSources) == 8u) ? 1 : -1];
 
 static SparkStatus StageRunnerCombineGatherBf16(void *combine_context,
 	void *destination_device,const void *const *source_devices,
 	uint32_t source_count,uint32_t active_sequence_count,
-	uint32_t hidden_dimension,void *cuda_stream)
+	uint32_t hidden_dimension,void *stream_handle)
 {
 	StageRunnerRankSources sources;
 	uint32_t elements_per_rank = active_sequence_count * hidden_dimension;
@@ -124,15 +125,15 @@ static SparkStatus StageRunnerCombineGatherBf16(void *combine_context,
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		sources.rank[r] = (const uint16_t *)source_devices[r];
 	}
-	return SparkTpAllReduceSkl2Launch(ALLREDUCESKL2_runner_gather_stripes_bf16,
-		dim3((elements_per_rank + 255u) / 256u, source_count, 1u), 256u, (SparkGpuStream)cuda_stream,
-		sources, (uint16_t *)destination_device, source_count, elements_per_rank) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_runner_gather_stripes_bf16, 1,
+		(elements_per_rank + 255u) / 256u, source_count, 1u, 256u, (SparkGpuStream)stream_handle,
+		SG_V(sources), SG_P(destination_device), SG_U32(source_count), SG_U32(elements_per_rank)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 static SparkStatus StageRunnerCombineSumRanksF32(void *combine_context,
 	void *destination_device,const void *const *source_devices,
 	uint32_t source_count,uint32_t active_sequence_count,
-	uint32_t hidden_dimension,void *cuda_stream)
+	uint32_t hidden_dimension,void *stream_handle)
 {
 	uint64_t elements = (uint64_t)active_sequence_count * hidden_dimension;
 	(void)combine_context;
@@ -140,27 +141,27 @@ static SparkStatus StageRunnerCombineSumRanksF32(void *combine_context,
 		source_count > STAGE_RUNNER_GATHER_SOURCES_MAX || elements == 0u ||
 		elements > UINT32_MAX )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return SparkTpLaunchSumRanksF32((SparkGpuStream)cuda_stream,
+	return SparkTpLaunchSumRanksF32((SparkGpuStream)stream_handle,
 		destination_device,source_devices,source_count,(uint32_t)elements) ==
 		SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 static SparkStatus StageRunnerCombineBf16(void *combine_context,
 	void *destination_device,const void *source_device,
-	uint32_t active_sequence_count,uint32_t hidden_dimension,void *cuda_stream)
+	uint32_t active_sequence_count,uint32_t hidden_dimension,void *stream_handle)
 {
 	uint32_t elements = active_sequence_count * hidden_dimension;
 	(void)combine_context;
 	if ( destination_device == 0 || source_device == 0 || elements == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return SparkTpAllReduceSkl2Launch<false>(ALLREDUCESKL2_stage_combine_pair_bf16,
-		dim3((elements + 255u) / 256u, 1u, 1u), 256u, (SparkGpuStream)cuda_stream,
-		(const uint16_t *)source_device, (uint16_t *)destination_device, elements) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_combine_pair_bf16, 0,
+		(elements + 255u) / 256u, 1u, 1u, 256u, (SparkGpuStream)stream_handle,
+		SG_P(source_device), SG_P(destination_device), SG_U32(elements)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 static SparkStatus StageRunnerCombineTp4Bf16(void *combine_context,
 	void *destination_device,const void *const rank_devices[4],uint32_t tp_rank,
-	uint32_t active_sequence_count,uint32_t hidden_dimension,void *cuda_stream)
+	uint32_t active_sequence_count,uint32_t hidden_dimension,void *stream_handle)
 {
 	uint32_t elements = active_sequence_count * hidden_dimension;
 	(void)combine_context;
@@ -169,23 +170,22 @@ static SparkStatus StageRunnerCombineTp4Bf16(void *combine_context,
 	for ( uint32_t r = 0u; r < 4u; ++r )
 		if ( rank_devices[r] == 0 )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return SparkTpAllReduceSkl2Launch(ALLREDUCESKL2_runner_combine_tp4_tree_bf16,
-		dim3((elements + 255u) / 256u, 1u, 1u), 256u, (SparkGpuStream)cuda_stream,
-		(const uint16_t *)rank_devices[0], (const uint16_t *)rank_devices[1],
-		(const uint16_t *)rank_devices[2], (const uint16_t *)rank_devices[3],
-		(uint16_t *)destination_device, elements) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_runner_combine_tp4_tree_bf16, 1,
+		(elements + 255u) / 256u, 1u, 1u, 256u, (SparkGpuStream)stream_handle,
+		SG_P(rank_devices[0]), SG_P(rank_devices[1]), SG_P(rank_devices[2]), SG_P(rank_devices[3]),
+		SG_P(destination_device), SG_U32(elements)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 static SparkStatus StageRunnerCombineU64Max(void *combine_context,
 	uint64_t *destination_device,const uint64_t *source_device,
-	uint32_t element_count,void *cuda_stream)
+	uint32_t element_count,void *stream_handle)
 {
 	(void)combine_context;
 	if ( destination_device == 0 || source_device == 0 || element_count == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return SparkTpAllReduceSkl2Launch<false>(ALLREDUCESKL2_stage_combine_u64_max,
-		dim3((element_count + 255u) / 256u, 1u, 1u), 256u, (SparkGpuStream)cuda_stream,
-		source_device, destination_device, element_count) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_combine_u64_max, 0,
+		(element_count + 255u) / 256u, 1u, 1u, 256u, (SparkGpuStream)stream_handle,
+		SG_P(source_device), SG_P(destination_device), SG_U32(element_count)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 typedef struct SparkStageRunnerState
@@ -1078,12 +1078,12 @@ static SparkStatus StageRunnerCreateHead(SparkStageRunnerState *state, const Spa
 	if ( runner->owns_final_head == 0u )
 		return SPARK_STATUS_OK;
 	state->head_scratch_capacity = (uint32_t)scratch_rows;
-	if ( SparkGpuMalloc(&state->head_certified_fp8_payload, shard_rows * dim) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->head_certified_fp8_scale_f32, shard_rows * (dim / 32u) * sizeof(float)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->head_certified_fp8_norm_f32, shard_rows * (dim / 32u) * sizeof(float)) != SPARK_GPU_SUCCESS ||
+	if ( SparkGpuMalloc((void **)&state->head_certified_fp8_payload, shard_rows * dim) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->head_certified_fp8_scale_f32, shard_rows * (dim / 32u) * sizeof(float)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->head_certified_fp8_norm_f32, shard_rows * (dim / 32u) * sizeof(float)) != SPARK_GPU_SUCCESS ||
 		SparkGpuMalloc(&state->head_certified_scratch, SparkHeadCertifiedFp8ScratchBytes(shard_rows,dim) * scratch_rows) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->head_certified_candidates, SparkHeadCertifiedFp8CandidateBytes(shard_rows) * scratch_rows) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->head_screened_count, sizeof(uint32_t) * scratch_rows) != SPARK_GPU_SUCCESS )
+		SparkGpuMalloc((void **)&state->head_certified_candidates, SparkHeadCertifiedFp8CandidateBytes(shard_rows) * scratch_rows) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->head_screened_count, sizeof(uint32_t) * scratch_rows) != SPARK_GPU_SUCCESS )
 	{
 		fprintf(stderr, "sparkpipe_stage_runner: certified head buffers for %llu rows do not fit\n", (unsigned long long)shard_rows);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -1105,21 +1105,21 @@ static SparkStatus StageRunnerCreateBuffers(SparkStageRunnerState *state, const 
 	const uint64_t input_width = state->geometry.input_width > hidden ? state->geometry.input_width : hidden;
 	SparkStatus status;
 	state->head_tiles = (state->vocab_slice_rows + LM_STAGE_HEAD_TILE - 1u) / LM_STAGE_HEAD_TILE;
-	if ( SparkGpuMalloc(&state->hidden, rows * input_width * sizeof(uint16_t)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->head_normed, head_rows * hidden * sizeof(uint16_t)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->head_maxloc, head_rows * sizeof(uint64_t)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->head_candidate_token, head_rows * state->head_tiles * sizeof(*state->head_candidate_token)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->head_candidate_score, head_rows * state->head_tiles * sizeof(*state->head_candidate_score)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->output_token, rows * sizeof(*state->output_token)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->output_score, rows * sizeof(*state->output_score)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->head_hidden, head_rows * hidden * sizeof(uint16_t)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->head_token, head_rows * sizeof(*state->head_token)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->head_score, head_rows * sizeof(*state->head_score)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->positions, sizeof(*state->positions)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->token_ids_device, rows * sizeof(*state->token_ids_device)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->context_length, sizeof(*state->context_length)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->sequence_of_row, sizeof(*state->sequence_of_row)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->recurrent_index, sizeof(*state->recurrent_index)) != SPARK_GPU_SUCCESS )
+	if ( SparkGpuMalloc((void **)&state->hidden, rows * input_width * sizeof(uint16_t)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->head_normed, head_rows * hidden * sizeof(uint16_t)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->head_maxloc, head_rows * sizeof(uint64_t)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->head_candidate_token, head_rows * state->head_tiles * sizeof(*state->head_candidate_token)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->head_candidate_score, head_rows * state->head_tiles * sizeof(*state->head_candidate_score)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->output_token, rows * sizeof(*state->output_token)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->output_score, rows * sizeof(*state->output_score)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->head_hidden, head_rows * hidden * sizeof(uint16_t)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->head_token, head_rows * sizeof(*state->head_token)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->head_score, head_rows * sizeof(*state->head_score)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->positions, sizeof(*state->positions)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->token_ids_device, rows * sizeof(*state->token_ids_device)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->context_length, sizeof(*state->context_length)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->sequence_of_row, sizeof(*state->sequence_of_row)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->recurrent_index, sizeof(*state->recurrent_index)) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	status = StageRunnerPrepareOutputs(state, runner, configuration);
 	if ( status != SPARK_STATUS_OK )
@@ -1129,7 +1129,7 @@ static SparkStatus StageRunnerCreateBuffers(SparkStageRunnerState *state, const 
 	if ( SparkGpuHostAlloc((void **)&state->output_token_host, rows * sizeof(uint32_t), SPARK_GPU_HOST_ALLOC_DEFAULT) != SPARK_GPU_SUCCESS ||
 		SparkGpuHostAlloc((void **)&state->output_score_host, rows * sizeof(float), SPARK_GPU_HOST_ALLOC_DEFAULT) != SPARK_GPU_SUCCESS ||
 		SparkGpuHostAlloc((void **)&state->token_ids_host, token_host_words * sizeof(uint32_t), SPARK_GPU_HOST_ALLOC_DEFAULT) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->chain_step_device, sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->chain_step_device, sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
 		SparkGpuMemset(state->chain_step_device, 0, sizeof(uint32_t)) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	state->verify_kept_host = state->token_ids_host + rows;
@@ -1301,8 +1301,9 @@ SparkStatus SparkStageRunnerInitialize(SparkStageRunner *runner, const SparkStag
 		(configuration->tp_degree > 1u && configuration->device_collective == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(runner, 0, sizeof(*runner));
-	state = new SparkStageRunnerState;
-	memset(state, 0, sizeof(*state));
+	state = (SparkStageRunnerState *)calloc(1u, sizeof(*state));
+	if ( state == 0 )
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	state->tap_final_entry = UINT32_MAX;
 	(void)StageRunnerMemInfo(&mem_total);
 	state->graph_max_active = StageRunnerGraphMaxActive();
@@ -1473,14 +1474,14 @@ static SparkStatus StageRunnerAllocateDistribution(SparkStageRunnerState *state,
 		}
 	}
 	full = runner->tp_degree > 1u ? (uint64_t)runner->tp_degree * state->distribution_chunk_rows * slice : 0u;
-	if ( SparkGpuMalloc(&state->distribution_rows, rows * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->distribution_positions, rows * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->distribution_rules, rows * sizeof(SparkRowSampling)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->distribution_logprobs, rows * SPARK_SAMPLING_MAX_LOGPROBS * sizeof(SparkSamplingLogprob)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->distribution_hidden, (uint64_t)state->distribution_chunk_rows * hidden * sizeof(uint16_t)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->distribution_normed, (uint64_t)state->distribution_chunk_rows * hidden * sizeof(uint16_t)) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc(&state->distribution_logits, (uint64_t)state->distribution_chunk_rows * slice * sizeof(float)) != SPARK_GPU_SUCCESS ||
-		(full != 0u && SparkGpuMalloc(&state->distribution_gathered, full * sizeof(float)) != SPARK_GPU_SUCCESS) ||
+	if ( SparkGpuMalloc((void **)&state->distribution_rows, rows * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->distribution_positions, rows * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->distribution_rules, rows * sizeof(SparkRowSampling)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->distribution_logprobs, rows * SPARK_SAMPLING_MAX_LOGPROBS * sizeof(SparkSamplingLogprob)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->distribution_hidden, (uint64_t)state->distribution_chunk_rows * hidden * sizeof(uint16_t)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->distribution_normed, (uint64_t)state->distribution_chunk_rows * hidden * sizeof(uint16_t)) != SPARK_GPU_SUCCESS ||
+		SparkGpuMalloc((void **)&state->distribution_logits, (uint64_t)state->distribution_chunk_rows * slice * sizeof(float)) != SPARK_GPU_SUCCESS ||
+		(full != 0u && SparkGpuMalloc((void **)&state->distribution_gathered, full * sizeof(float)) != SPARK_GPU_SUCCESS) ||
 		SparkGpuHostAlloc((void **)&state->distribution_rows_host, rows * sizeof(uint32_t), SPARK_GPU_HOST_ALLOC_DEFAULT) != SPARK_GPU_SUCCESS ||
 		SparkGpuHostAlloc((void **)&state->distribution_positions_host, rows * sizeof(uint32_t), SPARK_GPU_HOST_ALLOC_DEFAULT) != SPARK_GPU_SUCCESS ||
 		SparkGpuHostAlloc((void **)&state->distribution_rules_host, rows * sizeof(SparkRowSampling), SPARK_GPU_HOST_ALLOC_DEFAULT) != SPARK_GPU_SUCCESS )
@@ -1488,9 +1489,9 @@ static SparkStatus StageRunnerAllocateDistribution(SparkStageRunnerState *state,
 	state->distribution_capacity = (uint32_t)rows;
 	if ( state->model_interface->keep_rows != 0 )
 	{
-		if ( SparkGpuMalloc(&state->verify_kept, (uint64_t)configuration->max_active_sequence_count * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
-			SparkGpuMalloc(&state->verify_path_rows, (uint64_t)configuration->max_input_row_count * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
-			SparkGpuMalloc(&state->verify_path_begin, ((uint64_t)configuration->max_active_sequence_count + 1u) * sizeof(uint32_t)) != SPARK_GPU_SUCCESS )
+		if ( SparkGpuMalloc((void **)&state->verify_kept, (uint64_t)configuration->max_active_sequence_count * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
+			SparkGpuMalloc((void **)&state->verify_path_rows, (uint64_t)configuration->max_input_row_count * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
+			SparkGpuMalloc((void **)&state->verify_path_begin, ((uint64_t)configuration->max_active_sequence_count + 1u) * sizeof(uint32_t)) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		state->verify_kept_capacity = configuration->max_active_sequence_count;
 		state->verify_path_capacity = configuration->max_input_row_count;
@@ -1542,7 +1543,7 @@ static SparkStatus StageRunnerSampleDistribution(SparkStageRunnerState *state,
 	sample.logit_out = 0;
 	sample.logprobs_out = state->distribution_logprobs + (uint64_t)first * SPARK_SAMPLING_MAX_LOGPROBS;
 	sample.rows = rows;
-	return LmSampleRowsLaunch(vocab, sample, STAGE_RUNNER_SAMPLE_THREADS, stream) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	return LmSampleRowsLaunchPtr(&vocab, &sample, STAGE_RUNNER_SAMPLE_THREADS, stream) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 static SparkStatus StageRunnerDistributionUpload(SparkStageRunnerState *state, const SparkStageRunnerDispatch *dispatch, SparkGpuStream stream)
@@ -1574,21 +1575,11 @@ static SparkStatus StageRunnerDistribution(SparkStageRunnerState *state,
 		rows = count - first < state->distribution_chunk_rows ? count - first : state->distribution_chunk_rows;
 		if ( LmStageRowsGather(state->distribution_rows + first, state->hidden, state->distribution_hidden, rows, hidden, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		SparkGpuError norm_err = SPARK_GPU_SUCCESS;
-		if ( state->geometry.head_prenormed == 0u && state->geometry.head_norm_f32 != 0u && state->geometry.head_norm_round_first != 0u )
-			norm_err = LmFusedResidualRmsNorm<float, true>(rows, stream,
-				state->distribution_hidden, (const uint16_t *)0, (const float *)state->head_norm_weight, (uint16_t *)0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
-		else if ( state->geometry.head_prenormed == 0u && state->geometry.head_norm_f32 != 0u )
-			norm_err = LmFusedResidualRmsNorm<float, false>(rows, stream,
-				state->distribution_hidden, (const uint16_t *)0, (const float *)state->head_norm_weight, (uint16_t *)0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
-		else if ( state->geometry.head_prenormed == 0u && state->geometry.head_norm_round_first != 0u )
-			norm_err = LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
-				state->distribution_hidden, (const uint16_t *)0, state->head_norm_weight, (uint16_t *)0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
-		else if ( state->geometry.head_prenormed == 0u )
-			norm_err = LmFusedResidualRmsNorm<uint16_t, false>(rows, stream,
-				state->distribution_hidden, (const uint16_t *)0, state->head_norm_weight, (uint16_t *)0, state->distribution_normed, hidden, hidden, state->geometry.rms_epsilon);
+		SparkGpuError norm_err = state->geometry.head_prenormed != 0u ? SPARK_GPU_SUCCESS :
+			LmStageRmsNormDispatch(state->geometry.head_norm_f32, state->geometry.head_norm_round_first, rows, stream,
+				state->distribution_hidden, state->head_norm_weight, state->distribution_normed, hidden, state->geometry.rms_epsilon);
 		if ( norm_err != SPARK_GPU_SUCCESS ||
-			LmHeadLogitsRows(rows, slice, stream, state->geometry.head_prenormed != 0u ? state->distribution_hidden : state->distribution_normed,
+			LmStageHeadLogitsRows(rows, slice, stream, state->geometry.head_prenormed != 0u ? state->distribution_hidden : state->distribution_normed,
 				state->head_weight, state->distribution_logits, hidden, slice) != SPARK_GPU_SUCCESS ||
 			SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ||
 			LmStageSoftcap(state->distribution_logits, (uint64_t)rows * slice, state->geometry.logit_softcap, state->geometry.logit_scale, stream) != LM_LAUNCH_OK )
@@ -1830,7 +1821,7 @@ static SparkStatus StageRunnerHeadRows(SparkStageRunnerState *state, const uint1
 			head.normed_bf16 = state->geometry.head_prenormed != 0u ? (uint16_t *)head.hidden_bf16 : state->head_normed;
 			head.output_token = token + first;
 			head.output_score = score + first;
-			status = LmStageHeadCertifiedSlice(head, certified, chunk, stream);
+			status = LmStageHeadCertifiedSlicePtr(&head, &certified, chunk, stream);
 			if ( status != LM_LAUNCH_OK )
 				{ fprintf(stderr, "sparkpipe_stage_runner: final head launch failed %d\n", status); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 			first += chunk;
@@ -2132,8 +2123,8 @@ static SparkStatus StageRunnerCreateLanes(SparkStageRunnerState *state)
 		if ( SparkGpuStreamCreateWithPriority(&lane->stream, SPARK_GPU_STREAM_NON_BLOCKING, index != 0u ? least : greatest + 1 < least ? greatest + 1 : greatest) != SPARK_GPU_SUCCESS ||
 			SparkGpuEventCreateWithFlags(&lane->ready, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS ||
 			SparkGpuEventCreateWithFlags(&lane->landed, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS ||
-			SparkGpuMalloc(&lane->row_begin, 2u * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
-			SparkGpuMalloc(&lane->context_length, (uint64_t)lanes->context_entries * sizeof(uint32_t)) != SPARK_GPU_SUCCESS )
+			SparkGpuMalloc((void **)&lane->row_begin, 2u * sizeof(uint32_t)) != SPARK_GPU_SUCCESS ||
+			SparkGpuMalloc((void **)&lane->context_length, (uint64_t)lanes->context_entries * sizeof(uint32_t)) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		for ( uint32_t event = 0u; event < STAGE_RUNNER_LANE_EPOCH_EVENTS; ++event )
 			if ( SparkGpuEventCreateWithFlags(&lane->epoch_event[event], SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS )
@@ -2265,9 +2256,9 @@ static SparkStatus StageRunnerStepRun(SparkStageRunnerState *state, const SparkS
 		{ fprintf(stderr, "sparkpipe_stage_runner: %s step failed status=%d\n", state->model_interface->tag, (int)status); return status; }
 	if ( state->tap_slab_device != 0 && state->tap_final_entry != UINT32_MAX )
 	{
-		if ( SparkTpAllReduceSkl2Launch<false>(ALLREDUCESKL2_stage_tap_copy_bf16, dim3((state->geometry.hidden + 255u) / 256u, in->rows, 1u), 256u, stream,
-				in->hidden_bf16, state->tap_slab_device + (uint64_t)state->tap_final_entry * state->geometry.hidden,
-				(uint32_t)in->rows, (uint32_t)state->geometry.hidden, (uint64_t)state->tap_plan.row_stride_elements) != SPARK_GPU_SUCCESS )
+		if ( ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_tap_copy_bf16, 0, (state->geometry.hidden + 255u) / 256u, in->rows, 1u, 256u, stream,
+				SG_P(in->hidden_bf16), SG_P(state->tap_slab_device + (uint64_t)state->tap_final_entry * state->geometry.hidden),
+				SG_U32(in->rows), SG_U32(state->geometry.hidden), SG_U64(state->tap_plan.row_stride_elements)) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( runner->owns_final_head != 0u && state->head_weight != 0 )
@@ -2278,9 +2269,9 @@ static SparkStatus StageRunnerStepRun(SparkStageRunnerState *state, const SparkS
 			status = StageRunnerDistribution(state, runner, dispatch, stream);
 		if ( status != SPARK_STATUS_OK || dispatch == 0 )
 			return status;
-		return SparkTpAllReduceSkl2Launch<false>(ALLREDUCESKL2_stage_store_outputs_u32_f32, dim3((in->rows + 255u) / 256u, 1u, 1u), 256u, stream,
-			dispatch->output_token_ids, dispatch->output_scores, state->output_token, state->output_score,
-			state->chain_step_device, (uint32_t)in->rows) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+		return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_store_outputs_u32_f32, 0, (in->rows + 255u) / 256u, 1u, 1u, 256u, stream,
+			SG_P(dispatch->output_token_ids), SG_P(dispatch->output_scores), SG_P(state->output_token), SG_P(state->output_score),
+			SG_P(state->chain_step_device), SG_U32(in->rows)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 	}
 	return SPARK_STATUS_OK;
 }
@@ -2322,7 +2313,7 @@ static uint32_t StageRunnerGraphCollectiveReady(const SparkStageRunnerState *sta
 }
 
 static uint32_t StageRunnerGraphEligible(const SparkStageRunnerState *state, const SparkStageRunner *runner,
-	uint32_t key, uint32_t rows, uint32_t sequences, uint32_t commit = 1u, uint32_t tree = 0u)
+	uint32_t key, uint32_t rows, uint32_t sequences, uint32_t commit, uint32_t tree)
 {
 	const uint32_t verify_key = (key == 2u && state->model_interface->graph_key != 0) || (key == 1u && commit == 0u) ? 1u : 0u;
 	const uint32_t shape = (key == 1u && rows == sequences) ||
@@ -3251,10 +3242,10 @@ static SparkStatus StageRunnerSubmitBody(SparkStageRunner *runner, const SparkSt
 				fprintf(stderr, "sparkpipe_stage_runner: decode chain refused at step %u: the model's graph key depends on host row metadata\n", step);
 				SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 			}
-			if ( SparkTpAllReduceSkl2Launch<false>(ALLREDUCESKL2_stage_chain_advance_u32, dim3((rows + 255u) / 256u, 1u, 1u), 256u, stream,
-					state->token_ids_device, state->output_token, (uint32_t *)dispatch->positions, (uint32_t *)dispatch->context_length,
-					dispatch->sequence_of_row, (uint32_t)rows, state->chain_step_device, state->distribution_positions,
-					(uint32_t)dispatch->distribution_count) != SPARK_GPU_SUCCESS )
+			if ( ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_chain_advance_u32, 0, (rows + 255u) / 256u, 1u, 1u, 256u, stream,
+					SG_P(state->token_ids_device), SG_P(state->output_token), SG_P(dispatch->positions), SG_P(dispatch->context_length),
+					SG_P(dispatch->sequence_of_row), SG_U32(rows), SG_P(state->chain_step_device), SG_P(state->distribution_positions),
+					SG_U32(dispatch->distribution_count)) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 		exchange_status = StageRunnerStep(state, runner, &in, dispatch->flags, stream);
@@ -3911,6 +3902,6 @@ void SparkStageRunnerDestroy(SparkStageRunner *runner)
 	SparkGpuFree(state->context_length);
 	SparkGpuFree(state->sequence_of_row);
 	SparkGpuFree(state->recurrent_index);
-	delete state;
+	free(state);
 	runner->private_state = 0;
 }

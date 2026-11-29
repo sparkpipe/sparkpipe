@@ -19,7 +19,7 @@ SITES = {
     "inference/kernels/weight_prefetch.h": 1,
     "inference/runner/pass_prefill.cuh": 1,
     "inference/runner/stage_model_cuda.cuh": 2,
-    "inference/runner/stage_runner.cu": 2,
+    "inference/runner/stage_runner.c": 2,
     "model-families/dsv41_flash/source/dsv41_flash_stage.cuh": 19,
     "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh": 1,
     "model-families/gemma4/source/gemma4_stage.cuh": 1,
@@ -38,10 +38,10 @@ SITES = {
 }
 HOST_VISIBLE = {
     "inference/kernels/dspark_draft_stage_common.h": 1,
-    "inference/runner/mesh_fast_kernels.cuh": 2,
+    "inference/runner/mesh_fast_kernels.h": 2,
     "inference/runner/pass_prefill.cuh": 5,
-    "inference/runner/stage_runner.cu": 13,
-    "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.cuh": 1,
+    "inference/runner/stage_runner.c": 13,
+    "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h": 1,
     "model-families/dsv41_flash/source/dsv41_flash_stage.cuh": 15,
     "model-families/glm52/source/glm52_stage.cuh": 3,
     "node/model_residentd.c": 2,

@@ -39,7 +39,7 @@ struct LmHostRecorderFormat
 };
 #include "tests/host_cuda/k3_host_skl2_emu.cuh"
 #include "model-families/k3/source/layer.cuh"
-#include "inference/kernels/stage_head.cuh"
+#include "inference/kernels/stage_head.h"
 
 #define ROWS 3u
 #define SLICE 16u

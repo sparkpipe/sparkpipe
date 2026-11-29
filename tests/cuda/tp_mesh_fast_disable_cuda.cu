@@ -4,8 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "sparkpipe/spark_tp_mesh_kernels.cuh"
-#include "inference/runner/mesh_fast_kernels.cuh"
+#include "sparkpipe/spark_tp_mesh_kernels.h"
+#include "inference/runner/mesh_fast_kernels.h"
 
 static const SparkTpMeshLaunchers *g_registered_launchers = 0;
 static uint32_t g_register_calls = 0u;

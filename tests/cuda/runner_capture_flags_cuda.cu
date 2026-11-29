@@ -1,4 +1,4 @@
-#include "inference/runner/stage_runner.cu"
+#include "inference/runner/stage_runner.c"
 
 #include <signal.h>
 #include <stdio.h>
@@ -142,9 +142,9 @@ static int GraphSlotRules(void)
 	state.head_weight = &dummy_head;
 	runner.owns_embedding = 1u;
 	runner.owns_final_head = 1u;
-	if ( StageRunnerGraphEligible(&state, &runner, 1u, 32u, 32u) == 0u ||
-		StageRunnerGraphEligible(&state, &runner, 1u, 64u, 64u) == 0u ||
-		StageRunnerGraphEligible(&state, &runner, 1u, 65u, 65u) != 0u )
+	if ( StageRunnerGraphEligible(&state, &runner, 1u, 32u, 32u, 1u, 0u) == 0u ||
+		StageRunnerGraphEligible(&state, &runner, 1u, 64u, 64u, 1u, 0u) == 0u ||
+		StageRunnerGraphEligible(&state, &runner, 1u, 65u, 65u, 1u, 0u) != 0u )
 	{
 		printf("FAIL decode graphs must cover B=32 and B=64 and stop past STAGE_RUNNER_GRAPH_ROWS\n");
 		return 1;
@@ -238,10 +238,10 @@ static int AlternatingTreeGraphReplayRules(void)
 		delete state;
 		return 1;
 	}
-	if ( StageRunnerGraphEligible(state, &runner, 2u, 24u, 1u) != 1u ||
-		StageRunnerGraphEligible(state, &runner, 2u, 32u, 1u) != 1u ||
-		StageRunnerGraphEligible(state, &runner, 2u, 64u, 1u) != 1u ||
-		StageRunnerGraphEligible(state, &runner, 2u, 65u, 1u) != 0u )
+	if ( StageRunnerGraphEligible(state, &runner, 2u, 24u, 1u, 1u, 0u) != 1u ||
+		StageRunnerGraphEligible(state, &runner, 2u, 32u, 1u, 1u, 0u) != 1u ||
+		StageRunnerGraphEligible(state, &runner, 2u, 64u, 1u, 1u, 0u) != 1u ||
+		StageRunnerGraphEligible(state, &runner, 2u, 65u, 1u, 1u, 0u) != 0u )
 	{
 		printf("FAIL graph row eligibility bounds (expected 24, 32 and 64 eligible, 65 ineligible)\n");
 		failed = 1;

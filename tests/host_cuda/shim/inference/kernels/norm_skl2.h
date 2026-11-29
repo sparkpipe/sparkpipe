@@ -651,3 +651,25 @@ static inline SparkGpuError LmNormSkl2Launch(uint32_t id, dim3 grid, uint32_t bl
 	}
 	return SPARK_GPU_SUCCESS;
 }
+
+static inline SparkGpuError LmNormSkl2HostLaunchArgs(uint32_t id, uint32_t gx, uint32_t gy, uint32_t bx, size_t sh, SparkGpuStream s, const SparkGpuArg *a, uint32_t n)
+{
+	(void)n;
+	if ( id == NORMSKL2_fused_residual_rmsnorm_f32_round_pdl_bf16x8 || id == NORMSKL2_fused_residual_rmsnorm_f32_generic_pdl_exact_bf16x8 )
+		return LmNormSkl2Launch(id, dim3(gx, gy, 1u), bx, (uint32_t)sh, s, (const uint16_t *)a[0].v.p, (const uint16_t *)a[1].v.p, (const float *)a[2].v.p, (uint16_t *)a[3].v.p, (uint16_t *)a[4].v.p, a[5].v.u32, a[6].v.u32, a[7].v.f32);
+	if ( id == NORMSKL2_fused_residual_rmsnorm_bf16_round_pdl_bf16x8 || id == NORMSKL2_fused_residual_rmsnorm_bf16_pdl_bf16x8 )
+		return LmNormSkl2Launch(id, dim3(gx, gy, 1u), bx, (uint32_t)sh, s, (const uint16_t *)a[0].v.p, (const uint16_t *)a[1].v.p, (const uint16_t *)a[2].v.p, (uint16_t *)a[3].v.p, (uint16_t *)a[4].v.p, a[5].v.u32, a[6].v.u32, a[7].v.f32);
+	if ( id == NORMSKL2_head_candidate_256_1024_pdl_bf16 )
+		return LmNormSkl2Launch(id, dim3(gx, gy, 1u), bx, (uint32_t)sh, s, (const uint16_t *)a[0].v.p, (const uint16_t *)a[1].v.p, (const uint32_t *)a[2].v.p, (float *)a[3].v.p, (uint32_t *)a[4].v.p, a[5].v.u32, a[6].v.u32, a[7].v.u32);
+	if ( id == NORMSKL2_head_commit_argmax_pdl_f32 )
+		return LmNormSkl2Launch(id, dim3(gx, gy, 1u), bx, (uint32_t)sh, s, (const float *)a[0].v.p, (const uint32_t *)a[1].v.p, a[2].v.u32, (uint32_t *)a[3].v.p, (float *)a[4].v.p, a[5].v.u32);
+	if ( id == NORMSKL2_head_logits_rows_pdl_bf16 )
+		return LmNormSkl2Launch(id, dim3(gx, gy, 1u), bx, (uint32_t)sh, s, (const uint16_t *)a[0].v.p, (const uint16_t *)a[1].v.p, (float *)a[2].v.p, a[3].v.u32, a[4].v.u32, a[5].v.u32, a[6].v.u32);
+	return SPARK_GPU_SUCCESS;
+}
+
+template<typename... A>
+static inline SparkGpuError LmNormSkl2HostPack(uint32_t id, uint32_t gx, uint32_t gy, uint32_t bx, size_t sh, SparkGpuStream s, A... a)
+{ const SparkGpuArg arr[sizeof...(A)] = { a... }; return LmNormSkl2HostLaunchArgs(id, gx, gy, bx, sh, s, arr, (uint32_t)sizeof...(A)); }
+
+#define NORM_SKL2_LAUNCH(dep, id, gx, gy, bx, sh, s, ...) LmNormSkl2HostPack((id), (gx), (gy), (bx), (sh), (s), __VA_ARGS__)

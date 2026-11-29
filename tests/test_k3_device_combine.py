@@ -13,8 +13,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RUNNER = ROOT / "inference/runner/stage_runner.cu"
-KERNELS = ROOT / "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.cuh"
+RUNNER = ROOT / "inference/runner/stage_runner.c"
+KERNELS = ROOT / "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h"
 SKL2_COLLECTIVE = ROOT / "skl2/kernels/collective.skl2"
 COLLECTIVE = ROOT / "ring/transport/tp_device_collective.c"
 

@@ -1,4 +1,4 @@
-#include "inference/runner/stage_runner.cu"
+#include "inference/runner/stage_runner.c"
 
 #include <stdio.h>
 

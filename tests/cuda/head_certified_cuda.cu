@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "runtime/launch.h"
-#include "sparkpipe/spark_lm_kernels.cuh"
+#include "sparkpipe/spark_lm_kernels.h"
 
 static int probe_failures;
 

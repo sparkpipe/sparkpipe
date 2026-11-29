@@ -11,7 +11,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include "tests/fixtures/tp_mesh_hardware_fixture.h"
-#include "sparkpipe/spark_tp_mesh_kernels.cuh"
+#include "sparkpipe/spark_tp_mesh_kernels.h"
 
 #define REQUIRE(condition) do { if (!(condition)) { std::fprintf(stderr,"FAIL line=%d condition=%s\n",__LINE__,#condition); std::exit(1); } } while (0)
 #define CUDA(call) do { cudaError_t status=(call); if (status != cudaSuccess) { std::fprintf(stderr,"FAIL line=%d CUDA=%s call=%s\n",__LINE__,cudaGetErrorString(status),#call); std::exit(1); } } while (0)

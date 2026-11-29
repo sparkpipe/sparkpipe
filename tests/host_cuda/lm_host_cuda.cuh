@@ -202,6 +202,20 @@ static inline cudaError_t SparkGpuFuncSetAttribute(const void *, int, int) { ret
 #define SparkGpuMemcpy cudaMemcpy
 #define SparkGpuEventRecord cudaEventRecord
 #define SparkGpuStreamWaitEvent cudaStreamWaitEvent
+typedef struct SparkGpuArg { union { const void *p; uint64_t u64; uint32_t u32; float f32; uint8_t u8; } v; const void *ext; uint16_t bytes, align; } SparkGpuArg;
+static inline SparkGpuArg SparkGpuArgP(const void *x) { SparkGpuArg a; a.v.p = x; a.ext = 0; a.bytes = (uint16_t)sizeof(void *); a.align = (uint16_t)sizeof(void *); return a; }
+static inline SparkGpuArg SparkGpuArgU32(uint32_t x) { SparkGpuArg a; a.v.u64 = 0u; a.v.u32 = x; a.ext = 0; a.bytes = 4u; a.align = 4u; return a; }
+static inline SparkGpuArg SparkGpuArgU64(uint64_t x) { SparkGpuArg a; a.v.u64 = x; a.ext = 0; a.bytes = 8u; a.align = 8u; return a; }
+static inline SparkGpuArg SparkGpuArgF32(float x) { SparkGpuArg a; a.v.u64 = 0u; a.v.f32 = x; a.ext = 0; a.bytes = 4u; a.align = 4u; return a; }
+static inline SparkGpuArg SparkGpuArgU8(uint8_t x) { SparkGpuArg a; a.v.u64 = 0u; a.v.u8 = x; a.ext = 0; a.bytes = 1u; a.align = 1u; return a; }
+static inline SparkGpuArg SparkGpuArgBuf(const void *p, uint16_t bytes, uint16_t align) { SparkGpuArg a; a.v.u64 = 0u; a.ext = p; a.bytes = bytes; a.align = align; return a; }
+#define SG_P(x) SparkGpuArgP((const void *)(x))
+#define SG_U32(x) SparkGpuArgU32((uint32_t)(x))
+#define SG_U64(x) SparkGpuArgU64((uint64_t)(x))
+#define SG_F32(x) SparkGpuArgF32((float)(x))
+#define SG_U8(x) SparkGpuArgU8((uint8_t)(x))
+#define SG_V(x) SparkGpuArgBuf(&(x), (uint16_t)sizeof(x), 8u)
+#define SG_V_ALIGN(x, al) SparkGpuArgBuf(&(x), (uint16_t)sizeof(x), (uint16_t)(al))
 
 #define LM_UNPAREN(...) __VA_ARGS__
 #define LM_LAUNCH(kernel, grid, block, shared, stream, ...)                   \

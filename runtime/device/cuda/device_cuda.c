@@ -12,7 +12,7 @@
 #include <cuda.h>
 #include <cuda_runtime.h>
 
-#include "runtime/device/cuda/spark_gpu_cuda.h"
+#include "sparkpipe/spark_gpu.h"
 #include "runtime/device/device_backend.h"
 
 typedef enum CudaMemoryKind
@@ -1616,20 +1616,26 @@ static struct
 	CUresult (*module_func)(CUfunction *, CUmodule, const char *);
 	CUresult (*func_set_attr)(CUfunction, CUfunction_attribute, int);
 	CUresult (*launch_ex)(const CUlaunchConfig *, CUfunction, void **, void **);
+	CUresult (*mem_alloc)(CUdeviceptr *, size_t);
+	CUresult (*mem_set_d8)(CUdeviceptr, unsigned char, size_t);
+	CUresult (*mem_free)(CUdeviceptr);
 } cuda_embedded_driver;
 static CudaEmbeddedBundle cuda_embedded_bundles[CUDA_EMBEDDED_BUNDLES_MAX];
 static uint32_t cuda_embedded_bundle_count;
+static struct { const void *key; CUcontext ctx; CUdeviceptr ptr; } cuda_zero_buffers[16u];
+static uint32_t cuda_zero_buffer_count;
 
 static uint32_t CudaEmbeddedDriverLoad(void)
 {
 	static const char *const names[] = {
 		"cuCtxGetCurrent", "cuThreadExchangeStreamCaptureMode", "cuModuleLoadData",
 		"cuModuleGetFunction", "cuFuncSetAttribute", "cuLaunchKernelEx",
+		"cuMemAlloc", "cuMemsetD8", "cuMemFree",
 	};
-	void *fns[6];
+	void *fns[9];
 	if ( cuda_embedded_driver.loaded != 0u )
 		return(1u);
-	for ( uint32_t i = 0u; i < 6u; i++ )
+	for ( uint32_t i = 0u; i < 9u; i++ )
 	{
 		enum cudaDriverEntryPointQueryResult found = cudaDriverEntryPointSymbolNotFound;
 		if ( cudaGetDriverEntryPointByVersion(names[i],&fns[i],CUDART_VERSION,cudaEnableDefault,&found) != cudaSuccess ||
@@ -1642,6 +1648,9 @@ static uint32_t CudaEmbeddedDriverLoad(void)
 	memcpy(&cuda_embedded_driver.module_func,&fns[3],sizeof(fns[3]));
 	memcpy(&cuda_embedded_driver.func_set_attr,&fns[4],sizeof(fns[4]));
 	memcpy(&cuda_embedded_driver.launch_ex,&fns[5],sizeof(fns[5]));
+	memcpy(&cuda_embedded_driver.mem_alloc,&fns[6],sizeof(fns[6]));
+	memcpy(&cuda_embedded_driver.mem_set_d8,&fns[7],sizeof(fns[7]));
+	memcpy(&cuda_embedded_driver.mem_free,&fns[8],sizeof(fns[8]));
 	cuda_embedded_driver.loaded = 1u;
 	return(1u);
 }
@@ -1729,6 +1738,29 @@ SparkGpuError SparkGpuLaunchEmbedded(const void *bundle_key, const uint8_t *cubi
 	cfg.numAttrs = dependent != 0u ? 1u : 0u;
 	return(cuda_embedded_driver.launch_ex(&cfg,fn,(void **)args,0) == CUDA_SUCCESS ? SPARK_GPU_SUCCESS : cudaErrorLaunchFailure);
 }
+
+void *SparkGpuContextZeroBuffer(const void *key, size_t bytes)
+{
+	CUcontext ctx = 0;
+	CUdeviceptr ptr = 0;
+	if ( key == 0 || bytes == 0u ) return 0;
+	pthread_mutex_lock(&cuda_embedded_gate);
+	if ( CudaEmbeddedDriverLoad() == 0u ||
+		((cuda_embedded_driver.ctx_current(&ctx) != CUDA_SUCCESS || ctx == 0) &&
+			(cudaFree(0) != cudaSuccess || cuda_embedded_driver.ctx_current(&ctx) != CUDA_SUCCESS || ctx == 0)) )
+	{ pthread_mutex_unlock(&cuda_embedded_gate); return 0; }
+	for ( uint32_t i = 0u; i < cuda_zero_buffer_count; i++ )
+		if ( cuda_zero_buffers[i].key == key && cuda_zero_buffers[i].ctx == ctx )
+		{ ptr = cuda_zero_buffers[i].ptr; pthread_mutex_unlock(&cuda_embedded_gate); return (void *)(uintptr_t)ptr; }
+	if ( cuda_zero_buffer_count < 16u && cuda_embedded_driver.mem_alloc(&ptr,bytes) == CUDA_SUCCESS )
+	{
+		if ( cuda_embedded_driver.mem_set_d8(ptr,0u,bytes) == CUDA_SUCCESS )
+		{ cuda_zero_buffers[cuda_zero_buffer_count].key = key; cuda_zero_buffers[cuda_zero_buffer_count].ctx = ctx; cuda_zero_buffers[cuda_zero_buffer_count++].ptr = ptr; }
+		else { (void)cuda_embedded_driver.mem_free(ptr); ptr = 0; }
+	}
+	pthread_mutex_unlock(&cuda_embedded_gate);
+	return (void *)(uintptr_t)ptr;
+}
 #else
 SparkGpuError SparkGpuLaunchEmbedded(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
 	const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count,
@@ -1738,6 +1770,21 @@ SparkGpuError SparkGpuLaunchEmbedded(const void *bundle_key, const uint8_t *cubi
 	(void)bundle_key; (void)cubin; (void)cubin_bytes; (void)manifest; (void)manifest_bytes; (void)names;
 	(void)kernel_count; (void)kernel_index; (void)gx; (void)gy; (void)gz; (void)bx; (void)by; (void)bz;
 	(void)dependent; (void)shared_bytes; (void)stream; (void)args;
-	return(SPARK_GPU_ERROR_NOT_SUPPORTED);
+	return SPARK_GPU_ERROR_NOT_SUPPORTED;
 }
+
+void *SparkGpuContextZeroBuffer(const void *key, size_t bytes) { (void)key; (void)bytes; return 0; }
 #endif
+
+SparkGpuError SparkGpuLaunchArgs(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
+	const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count,
+	uint32_t kernel_index, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz,
+	uint32_t dependent, size_t shared_bytes, SparkGpuStream stream, const SparkGpuArg *args, uint32_t arg_count)
+{
+	void *ptrs[32];
+	if ( arg_count > 32u || (arg_count != 0u && args == 0) ) return SPARK_GPU_ERROR_INVALID_VALUE;
+	for ( uint32_t i = 0u; i < arg_count; i++ )
+		ptrs[i] = (void *)(args[i].ext != 0 ? args[i].ext : (const void *)&args[i].v);
+	return SparkGpuLaunchEmbedded(bundle_key,cubin,cubin_bytes,manifest,manifest_bytes,names,kernel_count,
+		kernel_index,gx,gy,gz,bx,by,bz,dependent,shared_bytes,stream,ptrs);
+}

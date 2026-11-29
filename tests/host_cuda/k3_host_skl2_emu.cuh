@@ -64,8 +64,41 @@ enum HeadHostSkl2Ids
 	HEADSKL2_stage_maxloc_unpack_pdl_u64 = 7u,
 	HEADSKL2_stage_last_rows_gather_pdl_bf16x8 = 8u,
 	HEADSKL2_stage_last_rows_scatter_pdl_u32_f32 = 9u,
-	HEADSKL2_stage_rows_gather_pdl_bf16x8 = 10u
+	HEADSKL2_stage_rows_gather_pdl_bf16x8 = 10u,
+	HEADSKL2_head_certified_fp8_quantize_256 = 11u,
+	HEADSKL2_head_certified_hidden_norm_256 = 12u,
+	HEADSKL2_head_certified_fp8_score_1024 = 13u,
+	HEADSKL2_head_certified_screen_256 = 14u,
+	HEADSKL2_head_certified_rescore_f32_bf16 = 15u,
+	HEADSKL2_head_certified_reduce_f32 = 16u,
+	HEADSKL2_head_certified_hidden_norm_batched_256 = 17u,
+	HEADSKL2_head_certified_fp8_score_mma_16x64 = 18u,
+	HEADSKL2_head_certified_fp8_score_mma_32x64 = 19u,
+	HEADSKL2_head_certified_fp8_score_mma_64x64 = 20u,
+	HEADSKL2_head_certified_fp8_score_rows_1024 = 21u,
+	HEADSKL2_head_certified_screen_batched_512 = 22u,
+	HEADSKL2_head_certified_rescore_batched_f32_bf16 = 23u,
+	HEADSKL2_head_certified_reduce_batched_f32 = 24u
 };
+
+static inline SparkGpuError K3HostHeadLaunchArgs(uint32_t id, uint32_t gx, uint32_t gy, const SparkGpuArg *a, uint32_t n)
+{
+	(void)gx; (void)gy; (void)n;
+	if ( id == HEADSKL2_stage_head_rank_token_pdl_u32 )
+	{
+		uint32_t *tokens = (uint32_t *)a[0].v.p;
+		const uint32_t rows = a[1].v.u32, rank_offset = a[2].v.u32;
+		for ( uint32_t r = 0u; r < rows; ++r )
+			if ( tokens[r] != 0xFFFFFFFFu ) tokens[r] += rank_offset;
+	}
+	return SPARK_GPU_SUCCESS;
+}
+
+template<typename... A>
+static inline SparkGpuError K3HostHeadPack(uint32_t id, uint32_t gx, uint32_t gy, A... a)
+{ const SparkGpuArg arr[sizeof...(A)] = { a... }; return K3HostHeadLaunchArgs(id, gx, gy, arr, (uint32_t)sizeof...(A)); }
+
+#define HEAD_SKL2_LAUNCH(dep, id, gx, gy, bx, sh, s, ...) K3HostHeadPack((id), (gx), (gy), __VA_ARGS__)
 
 template<bool Dependent = true, typename... Args>
 static inline SparkGpuError LmHeadSkl2Launch(uint32_t, dim3, uint32_t, size_t, SparkGpuStream, Args...)

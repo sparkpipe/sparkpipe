@@ -1,4 +1,4 @@
-#include "inference/runner/stage_runner.cu"
+#include "inference/runner/stage_runner.c"
 
 #include <stdio.h>
 
@@ -329,7 +329,7 @@ static void LoneGraphs(void)
 		return;
 	}
 	slot = StageRunnerGraphSlot(1u, LONE_ROWS, 0u, 0u);
-	Expect(StageRunnerGraphEligible(state, &runner, 1u, LONE_ROWS, LONE_ROWS) != 0u, "a TP1 decode step without a collective is eligible for a graph");
+	Expect(StageRunnerGraphEligible(state, &runner, 1u, LONE_ROWS, LONE_ROWS, 1u, 0u) != 0u, "a TP1 decode step without a collective is eligible for a graph");
 	Expect(LoneDecode(&runner, first, positions_device, context_device, sequence_device, &completion) == SPARK_STATUS_OK && completion.calls == 1u &&
 		completion.tokens[0] == 6u && completion.tokens[1] == 10u, "the first decode embeds, runs the model and takes the head's argmax");
 	LoneDigest(completion.tokens, sizeof(completion.tokens));
@@ -420,7 +420,7 @@ static void LoneHighConcurrencyGraphs(uint32_t rows)
 		return;
 	}
 	slot = StageRunnerGraphSlot(1u, rows, 0u, 0u);
-	Expect(StageRunnerGraphEligible(state, &runner, 1u, rows, rows) != 0u, "high-concurrency decode step is eligible for CUDA graph capture");
+	Expect(StageRunnerGraphEligible(state, &runner, 1u, rows, rows, 1u, 0u) != 0u, "high-concurrency decode step is eligible for CUDA graph capture");
 	memset(&dispatch, 0, sizeof(dispatch));
 	dispatch.row_count = rows;
 	dispatch.active_sequence_count = rows;

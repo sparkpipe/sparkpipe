@@ -25,72 +25,36 @@
 
 #define LM_LAUNCH_GRID_Y_MAX 65535u
 
-static inline uint32_t LmLaunchGridRows(uint32_t rows)
-{
-	return(rows < LM_LAUNCH_GRID_Y_MAX ? rows : LM_LAUNCH_GRID_Y_MAX);
-}
-
+static inline uint32_t LmLaunchGridRows(uint32_t rows) { return rows < LM_LAUNCH_GRID_Y_MAX ? rows : LM_LAUNCH_GRID_Y_MAX; }
 #define LM_LAUNCH_TILE_MIN 16u
 #define LM_LAUNCH_TILE_MAX 64u
-
 static inline uint32_t LmGemmSelectTileK(uint32_t preferred_tile_k, uint32_t input_dimension)
 {
-	if ( (input_dimension % preferred_tile_k) == 0u )
-		return(preferred_tile_k);
-	if ( (input_dimension % 32u) == 0u )
-		return(32u);
-	return(0u);
+	if ( (input_dimension % preferred_tile_k) == 0u ) return preferred_tile_k;
+	if ( (input_dimension % 32u) == 0u ) return 32u;
+	return 0u;
 }
-
 typedef struct LmLaunchShape
 {
 	uint32_t tokens,top_k,expert_count,input_dimension,output_dimension;
-	uint32_t stored_bits,stored_bits_a,tile_n,tile_k,stages;
-	uint32_t interleaved_b;
-	uint32_t k_tail;
-}
-LmLaunchShape;
-
+	uint32_t stored_bits,stored_bits_a,tile_n,tile_k,stages,interleaved_b,k_tail;
+} LmLaunchShape;
 typedef struct LmLaunchPlan
 {
-	uint32_t tile_m;
-	uint32_t shared_bytes;
-	uint32_t grid_blocks;
-	uint32_t block_threads;
+	uint32_t tile_m,shared_bytes,grid_blocks,block_threads;
 	uint64_t workspace_bytes;
 	uint32_t swizzle_span;
-}
-LmLaunchPlan;
-
-static uint32_t LmLaunchPeakRowsPerGroup(const LmLaunchShape *shape)
+} LmLaunchPlan;
+static inline uint32_t LmLaunchPeakRowsPerGroup(const LmLaunchShape *shape)
 {
-	uint64_t mean;
-	if ( shape->expert_count == 0u )
-		return(0u);
-	mean = (((uint64_t)shape->tokens * shape->top_k) + shape->expert_count - 1u)
-		/ shape->expert_count;
-	return((uint32_t)(mean * 2u));
+	if ( shape->expert_count == 0u ) return 0u;
+	return (uint32_t)((((uint64_t)shape->tokens * shape->top_k + shape->expert_count - 1u) / shape->expert_count) * 2u);
 }
-
-static uint32_t LmLaunchSelectTile(uint32_t peak_rows)
-{
-	if ( peak_rows <= 16u )
-		return(16u);
-	if ( peak_rows <= 32u )
-		return(32u);
-	return(64u);
-}
-
+static inline uint32_t LmLaunchSelectTile(uint32_t peak_rows) { return peak_rows <= 16u ? 16u : (peak_rows <= 32u ? 32u : 64u); }
 static inline uint32_t LmLaunchGroupedTileM(uint32_t tokens, uint32_t top_k, uint32_t expert_count)
-{
-	LmLaunchShape shape = {};
-	shape.tokens = tokens;
-	shape.top_k = top_k;
-	shape.expert_count = expert_count;
-	return(LmLaunchSelectTile(LmLaunchPeakRowsPerGroup(&shape)));
-}
+{ LmLaunchShape shape = {0}; shape.tokens = tokens; shape.top_k = top_k; shape.expert_count = expert_count; return LmLaunchSelectTile(LmLaunchPeakRowsPerGroup(&shape)); }
 
-static uint32_t LmLaunchSharedBytes(const LmLaunchShape *shape, uint32_t tile_m)
+static inline uint32_t LmLaunchSharedBytes(const LmLaunchShape *shape, uint32_t tile_m)
 {
 	uint32_t bits_a = shape->stored_bits_a != 0u ? shape->stored_bits_a : shape->stored_bits;
 	uint32_t a = (tile_m * shape->tile_k * bits_a) / 8u;
@@ -100,7 +64,7 @@ static uint32_t LmLaunchSharedBytes(const LmLaunchShape *shape, uint32_t tile_m)
 	return((shape->stages * (a + b)) + (shape->stages * 8u));
 }
 
-static int32_t LmLaunchPlanBuild(const LmLaunchShape *shape, uint32_t multiprocessors, LmLaunchPlan *plan)
+static inline int32_t LmLaunchPlanBuild(const LmLaunchShape *shape, uint32_t multiprocessors, LmLaunchPlan *plan)
 {
 	uint32_t pitch;
 	if ( shape == 0 || plan == 0 || shape->expert_count == 0u || shape->tile_n == 0u
@@ -139,8 +103,10 @@ static int32_t LmLaunchPlanBuild(const LmLaunchShape *shape, uint32_t multiproce
 #define LM_LAUNCH_MAX_OPTIN_KERNELS 16u
 #define LM_LAUNCH_MAX_TRACKED_DEVICES 64u
 
+#ifdef __cplusplus
 #ifdef SPARKPIPE_DEVICE_NVRM
 #include "runtime/device/nvrm/launch_nvrm.h"
 #else
 #include "runtime/device/cuda/launch_cuda.h"
+#endif
 #endif

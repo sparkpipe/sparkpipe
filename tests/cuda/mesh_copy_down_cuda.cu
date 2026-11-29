@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "sparkpipe/spark_tp_mesh_kernels.cuh"
+#include "sparkpipe/spark_tp_mesh_kernels.h"
 
 #define PROBE_BYTES 64u
 #define PROBE_ROUND 5ull
