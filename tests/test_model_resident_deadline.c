@@ -101,10 +101,14 @@ static void TestTransportDeadlineQuarantinesUntilTerminal(uint32_t wait_state)
 	assert(pthread_mutex_unlock(&runtime.mutex) == 0);
 	assert(status == SPARK_STATUS_OK);
 	assert(route.active != 0u &&
-		route.state == SPARK_MODEL_RESIDENTD_ROUTE_READY_COMPLETION);
+		route.state == (wait_state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT ?
+		SPARK_MODEL_RESIDENTD_ROUTE_FAILED :
+		SPARK_MODEL_RESIDENTD_ROUTE_READY_COMPLETION));
 	assert(route.resident_slots_claimed != 0u);
 	assert(sequence_slot.active_owner == 1u);
-	assert(SparkModelResidentdFinishRoute(&runtime,&route) == SPARK_STATUS_OK);
+	assert((wait_state == SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT ?
+		SparkModelResidentdFinalizeFailedRoute(&runtime,&route) :
+		SparkModelResidentdFinishRoute(&runtime,&route)) == SPARK_STATUS_OK);
 	assert(route.active == 0u);
 	assert(route.resident_slots_claimed == 0u);
 	assert(sequence_slot.active_owner == 0u);

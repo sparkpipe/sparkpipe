@@ -31,11 +31,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def tile_depths():
     depths = {}
-    for path in sorted(glob.glob(os.path.join(ROOT, "inference/kernels/formats/*.cuh"))):
+    for path in sorted(glob.glob(os.path.join(ROOT, "inference/kernels/formats/*.h"))):
         text = open(path).read()
         match = re.search(r"kTileK\s*=\s*(\d+)u", text)
         if match:
-            depths[os.path.basename(path)[:-4]] = int(match.group(1))
+            depths[os.path.splitext(os.path.basename(path))[0]] = int(match.group(1))
     return depths
 
 
