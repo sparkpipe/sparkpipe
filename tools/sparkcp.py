@@ -48,6 +48,7 @@ CISCO_PREFIX = "10.10.201."
 PATHS = (
     ("cisco",CISCO_PREFIX),
     ("crs804","10.10.100."),
+    ("hublink","10.10.250."),
     ("mgmt","10.20.0."),
     ("lan","192.168.50."),
     ("tailscale","100."),

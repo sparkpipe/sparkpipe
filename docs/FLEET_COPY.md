@@ -24,9 +24,11 @@ the same size and mtime are skipped. A file that changed is sent whole.
 ## What it does for you
 
 - **Path.** The receiver offers its addresses and the sender takes the first that
-  connects: cisco (`10.10.201.x`), then the CRS804 (`10.10.100.x`), management,
-  LAN and tailscale. The summary line names the path used, so a copy that fell back
-  says so.
+  connects: cisco (`10.10.201.x`), then the CRS804 (`10.10.100.x`), then the hub's
+  10 GbE link to sparkf (`10.10.250.x`, which the Sparks reach through sparkf),
+  management, LAN and tailscale. Without the hub link, a copy to or from the hub
+  while cisco is down would fall back to the 1 GbE LAN (0.10 GB/s, 2026-11-29).
+  The summary line names the path used, so a copy that fell back says so.
 - **Integrity.** Every chunk carries a SHA-256 computed from what was read at the
   source and checked on arrival before it is written. A file reaches its final
   name only when all its chunks have arrived, so a failed or killed copy leaves
