@@ -492,11 +492,6 @@ static int32_t Glm5NextHcPostFrom(const Glm5NextLayerBuffers *b, const uint16_t 
 		b->hc_post_f32, b->hc_comb_f32, dst_streams, G5N_HIDDEN) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static int32_t Glm5NextHcPost(const Glm5NextLayerBuffers *b, uint32_t rows, SparkGpuStream stream)
-{
-	return Glm5NextHcPostFrom(b, b->hc_snapshot_bf16, b->hidden_bf16, rows, stream);
-}
-
 #define G5N_KDA_WY_C 32u
 
 static int32_t Glm5NextKdaWyLaunch(const Glm5NextLayerBuffers *b, uint32_t rows, uint32_t commit, SparkGpuStream stream)

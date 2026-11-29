@@ -26,13 +26,6 @@ static inline SparkGpuError LmSwigluPackedLaunch(const uint16_t *gate, const uin
 	return RouteSkl2Launch(ROUTESKL2_route_act_packed_256, dim3(blocks, rows), 256u, stream, gate, up, weight, output, width, 0u, limit);
 }
 
-static inline SparkGpuError LmGeluTanhPackedLaunch(const uint16_t *gate, const uint16_t *up, const float *weight, uint16_t *output, uint32_t rows, uint32_t width, float limit, SparkGpuStream stream)
-{
-	if ( rows == 0u || width == 0u ) return SPARK_GPU_SUCCESS;
-	const uint32_t blocks = (width & 7u) == 0u ? (((width >> 3u) + 255u) / 256u) : ((width + 255u) / 256u);
-	return RouteSkl2Launch(ROUTESKL2_route_act_packed_256, dim3(blocks, rows), 256u, stream, gate, up, weight, output, width, 1u, limit);
-}
-
 template<uint32_t THREADS, uint32_t WIDTH>
 static inline SparkGpuError LmRouterSoftmaxLaunch(const uint16_t *logits, float *probs, uint32_t rows, SparkGpuStream stream)
 {

@@ -138,7 +138,7 @@ typedef void (*SparkSha256TransformBlocksFunction)(
     size_t block_count);
 
 #if defined(__aarch64__) && defined(__ARM_NEON) && \
-    (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
+    (defined(__GNUC__) || defined(__clang__))
 static SparkSha256TransformBlocksFunction g_transform_blocks =
     SparkSha256TransformBlocksPortability;
 #include <arm_neon.h>

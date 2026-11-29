@@ -219,20 +219,3 @@ static inline SparkGpuError LmScaleElements(uint32_t blocks, SparkGpuStream stre
 	const uint32_t id = std::is_same<T, float>::value ? NORMSKL2_lm_scale_elements_f32_pdl : NORMSKL2_lm_scale_elements_bf16_pdl;
 	return LmNormSkl2Launch<Dependent>(id, dim3(blocks, 1u, 1u), 256u, 0u, stream, values, elements, scale);
 }
-
-template<bool Dependent = true>
-static inline SparkGpuError LmConcatRows(dim3 grid, SparkGpuStream stream,
-	const uint16_t *left_bf16, const uint16_t *right_bf16, uint16_t *output_bf16,
-	uint32_t left_width, uint32_t right_width, uint32_t right_stride = 0u, uint32_t right_offset = 0u)
-{
-	return LmNormSkl2Launch<Dependent>(NORMSKL2_lm_concat_rows_pdl_bf16x8, grid, 256u, 0u, stream,
-		left_bf16, right_bf16, output_bf16, left_width, right_width, right_stride, right_offset);
-}
-
-template<bool Dependent = true>
-static inline SparkGpuError LmWidenBf16ToF32(uint32_t blocks, SparkGpuStream stream,
-	const uint16_t *source_bf16, float *target_f32, uint64_t elements)
-{
-	return LmNormSkl2Launch<Dependent>(NORMSKL2_lm_widen_bf16_to_f32_pdl, dim3(blocks, 1u, 1u), 256u, 0u, stream,
-		source_bf16, target_f32, elements);
-}

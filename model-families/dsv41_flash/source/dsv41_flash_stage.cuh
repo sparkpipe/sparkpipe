@@ -713,20 +713,6 @@ static void D41QKvNormRopeQdq(const uint16_t *q_in, const uint16_t *q_w, uint16_
 		rope_sc);
 }
 
-static void D41RmsNormQdq(const uint16_t *input, const uint16_t *weight, uint16_t *output, uint16_t *quantized, uint32_t rows, uint32_t width,
-	SparkGpuStream stream, uint8_t *mx_codes = 0, uint8_t *mx_scales = 0)
-{
-	static_assert(D41_THREADS % D41_FP8_BLOCK == 0u, "a norm block holds whole fp8 groups");
-	if ( mx_codes == 0 && width % D41_THREADS != 0u )
-	{
-		D41RmsNorm(input, weight, output != 0 ? output : quantized, rows, width, stream);
-		D41Fp8QdqCopy(output != 0 ? output : quantized, quantized, (uint64_t)rows * width, stream);
-		return;
-	}
-	(void)D41RmsNormQdqLaunch(dim3(rows, D41NormParts(rows, width)), D41_THREADS, (width + 8u) * sizeof(float), stream,
-		input, (const uint16_t *)0, (const float *)0, weight, output, quantized, width, D41_EPS, mx_codes, mx_scales);
-}
-
 static void D41CollapseNormQdq(const uint16_t *streams, const float *pre, const uint16_t *weight, uint16_t *output, uint16_t *quantized,
 	uint32_t rows, SparkGpuStream stream, uint8_t *mx_codes = 0, uint8_t *mx_scales = 0)
 {
@@ -1449,20 +1435,6 @@ static D41Fp8Linear D41RowsOf(const D41Fp8Linear *linear, uint32_t first_row, ui
 	part.scale = linear->scale + (uint64_t)first_row * (input_dimension / D41_FP8_BLOCK);
 	part.wide = linear->wide != 0 ? linear->wide + (uint64_t)first_row * input_dimension : (const uint16_t *)0;
 	return part;
-}
-
-static uint32_t D41L2PrefetchFork(D41ModelState *state, SparkGpuStream stream, const uint8_t *ptr0, uint64_t bytes0,
-	const uint8_t *ptr1, uint64_t bytes1)
-{
-	if ( state->shared_stream == 0 || state->shared_fork == 0 || state->shared_join == 0 || (ptr0 == 0 && ptr1 == 0) )
-		return 0u;
-	if ( SparkGpuEventRecord(state->shared_fork, stream) != SPARK_GPU_SUCCESS ||
-		SparkGpuStreamWaitEvent(state->shared_stream, state->shared_fork, 0u) != SPARK_GPU_SUCCESS )
-		return 0u;
-	D41L2PrefetchLaunch(2u, 64u, state->shared_stream, ptr0, bytes0, ptr1, bytes1);
-	if ( SparkGpuEventRecord(state->shared_join, state->shared_stream) != SPARK_GPU_SUCCESS )
-		return 0u;
-	return 1u;
 }
 
 static void D41L2PrefetchJoin(D41ModelState *state, SparkGpuStream stream, uint32_t armed)

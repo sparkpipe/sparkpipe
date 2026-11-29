@@ -11,11 +11,6 @@
 #define LM_LATENT_SHARD_LIST_CAPACITY 4096u
 #define LM_LATENT_SHARD_RECORD_FLOATS(latent) ((latent) + 2u)
 
-static inline uint32_t LmLatentShardHeadsPerBlock(uint32_t heads_per_rank)
-{
-	return heads_per_rank % 4u == 0u ? 4u : heads_per_rank % 2u == 0u ? 2u : 1u;
-}
-
 #if defined(__CUDACC__) || defined(LM_HOST_CUDA_PRELUDE)
 #include "inference/kernels/attn_shared_skl2.h"
 

@@ -78,15 +78,6 @@ struct LmStreamWeight<LmBf16Block32> : LmStreamWeight<LmBf16Format>
 };
 
 template<class Format>
-static constexpr uint32_t LmStreamBlockK(void)
-{
-	if constexpr ( LmStreamWeight<Format>::kScaled )
-		return(LmStreamWeight<Format>::kScaleK);
-	else
-		return(LmStreamWeight<Format>::kBlockK);
-}
-
-template<class Format>
 static constexpr uint32_t LmStreamInputMultiple(void)
 {
 	if constexpr ( LmStreamWeight<Format>::kScaled )

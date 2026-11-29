@@ -599,15 +599,6 @@ static int32_t GlmLinearBf16Into(const uint16_t *activation, const void *weight,
 		output_row_stride, output_column_offset, multiprocessors, stream);
 }
 
-static int32_t GlmLinearBf16(const uint16_t *activation, const void *weight, uint16_t *output, uint32_t rows, uint32_t input_dimension,
-	uint32_t output_dimension, uint32_t output_row_stride, uint32_t output_column_offset, uint32_t multiprocessors, uint32_t row_exact, SparkGpuStream stream)
-{
-	if ( output == 0 )
-		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-	return GlmLinearBf16Into(activation, weight, output, 0, rows, input_dimension, output_dimension, output_row_stride, output_column_offset,
-		multiprocessors, row_exact, stream);
-}
-
 template<class S>
 using GlmLinearFormat = typename LmWeightCodec<S::kLinearCodec>::Format;
 template<class S>
@@ -1094,15 +1085,6 @@ static int32_t GlmAttentionPrologue(const GlmBuffers *b, uint32_t rows, uint32_t
 			b->attn_heads * S::kLatent * S::kNope, b->query_latent_bf16, b->attn_heads, rows, stream, b->row_exact, b->single_sequence_rows) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return LM_LAUNCH_OK;
-}
-
-template<class S>
-static int32_t GlmLatentStore(const GlmBuffers *b, uint32_t rows, SparkGpuStream stream)
-{
-	if ( LmKvShardStoreLaunch<GlmKv<S>,GLM_THREADS>(
-			b->cache_shard, b->kv_slot_bf16, b->sequence_of_row, b->slots != 0 ? b->slots : b->positions, rows, S::kSlot, stream) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-	return GlmLaunched();
 }
 
 template<class S>
