@@ -155,7 +155,7 @@ static int32_t LmStreamGemmLaunch(const LmStreamGemmArguments *args, uint32_t mu
 		args->weight, args->activation, args->output_bf16, args->output_f32, (uint16_t *)0,
 		(const uint8_t *)args->scale.data, (const float *)args->scale.global_data,
 		args->group_row_offset, args->source_row_map, (LmFrameError *)0,
-		w_grp_chunks, args->scale.group_stride_entries, args->scale.row_group_stride_entries, 1u,
+		w_grp_chunks, (uint32_t)args->scale.group_stride_entries, (uint32_t)args->scale.row_group_stride_entries, 1u,
 		mode_flags, rows_or_groups, 0xffffffffu,
 		args->input_dimension, args->output_dimension, args->output_row_stride, args->output_column_offset) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);

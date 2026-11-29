@@ -42,28 +42,12 @@
 
 #define DSPARK_DEVICE(field, count) (SparkGpuMalloc((void **)&(field), (size_t)(count) * sizeof(*(field))) == SPARK_GPU_SUCCESS)
 #define DSPARK_HOST(field, count) DsparkAllocHost((void **)&(field), (size_t)(count) * sizeof(*(field)))
-#define DA_P(x) ((void *)&(const void *){ (const void *)(x) })
-#define DA_U32(x) ((void *)&(uint32_t){ (uint32_t)(x) })
-#define DA_U64(x) ((void *)&(uint64_t){ (uint64_t)(x) })
-#define DA_F32(x) ((void *)&(float){ (float)(x) })
-#define DSPARK_DRAFTERS(id, gx, gy, bx, sh, stream, ...) DsparkLaunchDrafters((id), (gx), (gy), 1u, (bx), (sh), (stream), (void *const[]){ __VA_ARGS__ })
-#define DSPARK_LINEAR(id, gx, gy, bx, stream, ...) DsparkLaunchLinear((id), (gx), (gy), 1u, (bx), (stream), (void *const[]){ __VA_ARGS__ })
-
-static inline SparkGpuError DsparkLaunchDrafters(uint32_t id, uint32_t gx, uint32_t gy, uint32_t gz,
-	uint32_t bx, size_t shared, SparkGpuStream stream, void *const *args)
-{
-	return SparkGpuLaunchEmbedded(kDraftersSkl2Cubin, kDraftersSkl2Cubin, sizeof(kDraftersSkl2Cubin),
-		(const char *)kDraftersSkl2Manifest, sizeof(kDraftersSkl2Manifest) - 1u, kDraftersSkl2Names,
-		(uint32_t)DRAFTERSSKL2_COUNT, id, gx, gy, gz, bx, 1u, 1u, 1u, shared, stream, args);
-}
-
-static inline SparkGpuError DsparkLaunchLinear(uint32_t id, uint32_t gx, uint32_t gy, uint32_t gz,
-	uint32_t bx, SparkGpuStream stream, void *const *args)
-{
-	return SparkGpuLaunchEmbedded(kLinearSkl2Cubin, kLinearSkl2Cubin, sizeof(kLinearSkl2Cubin),
-		(const char *)kLinearSkl2Manifest, sizeof(kLinearSkl2Manifest) - 1u, kLinearSkl2Names,
-		(uint32_t)LINEARSKL2_COUNT, id, gx, gy, gz, bx, 1u, 1u, 1u, 0u, stream, args);
-}
+#define DA_P(x) SG_P(x)
+#define DA_U32(x) SG_U32(x)
+#define DA_U64(x) SG_U64(x)
+#define DA_F32(x) SG_F32(x)
+#define DSPARK_DRAFTERS(id, gx, gy, bx, sh, stream, ...) SPARK_GPU_LAUNCH(kDraftersSkl2Cubin, kDraftersSkl2Cubin, sizeof(kDraftersSkl2Cubin), (const char *)kDraftersSkl2Manifest, sizeof(kDraftersSkl2Manifest) - 1u, kDraftersSkl2Names, (uint32_t)DRAFTERSSKL2_COUNT, (id), (gx), (gy), 1u, (bx), 1u, 1u, 1u, (sh), (stream), __VA_ARGS__)
+#define DSPARK_LINEAR(id, gx, gy, bx, stream, ...) SPARK_GPU_LAUNCH(kLinearSkl2Cubin, kLinearSkl2Cubin, sizeof(kLinearSkl2Cubin), (const char *)kLinearSkl2Manifest, sizeof(kLinearSkl2Manifest) - 1u, kLinearSkl2Names, (uint32_t)LINEARSKL2_COUNT, (id), (gx), (gy), 1u, (bx), 1u, 1u, 1u, 0u, (stream), __VA_ARGS__)
 
 typedef struct SparkDrafterGraphSlot { uint64_t key, last_used; SparkGpuGraphExec exec; uint32_t valid, warmed; } SparkDrafterGraphSlot;
 typedef struct SparkDrafterGraphCache { uint64_t clock; uint32_t disabled, reserved; SparkDrafterGraphSlot slots[SPARK_DRAFTER_GRAPH_SLOTS]; } SparkDrafterGraphCache;

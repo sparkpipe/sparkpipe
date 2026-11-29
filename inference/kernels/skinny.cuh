@@ -236,7 +236,7 @@ static int32_t LmSkinnyLaunch(LmSkinnyArguments *args, SparkGpuStream stream, ui
 				args->route_expert, args->route_packed_row,
 				w_grp_chunks, mode_flags, args->pairs, args->top_k,
 				args->input_dimension, args->output_dimension, args->output_row_stride, args->output_column_offset,
-				args->scale.group_stride_entries, args->scale.row_group_stride_entries) != SPARK_GPU_SUCCESS )
+				(uint32_t)args->scale.group_stride_entries, (uint32_t)args->scale.row_group_stride_entries) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			return(LM_LAUNCH_OK);
 		}
@@ -252,7 +252,7 @@ static int32_t LmSkinnyLaunch(LmSkinnyArguments *args, SparkGpuStream stream, ui
 			(const uint8_t *)args->scale.data, (const float *)args->scale.global_data,
 			args->skip_sequence_of_row, args->skip_context_length, args->skip_row_position, args->skip_max_context,
 			args->rows, args->input_dimension, args->output_dimension, args->output_row_stride, args->output_column_offset,
-			args->scale.row_group_stride_entries) != SPARK_GPU_SUCCESS )
+			(uint32_t)args->scale.row_group_stride_entries) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		return(LM_LAUNCH_OK);
 	}
@@ -379,7 +379,7 @@ static int32_t LmSkinnyGroupedExpertsWith(const void *weight, LmScaleTensor scal
 			group_row_offset, route_source_token,
 			w_grp_chunks, mode_flags, groups, 1u,
 			input_dimension, output_dimension, output_dimension, 0u,
-			scale.group_stride_entries, scale.row_group_stride_entries) != SPARK_GPU_SUCCESS )
+			(uint32_t)scale.group_stride_entries, (uint32_t)scale.row_group_stride_entries) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		return(LM_LAUNCH_OK);
 	}
