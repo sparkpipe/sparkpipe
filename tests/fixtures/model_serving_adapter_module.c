@@ -614,15 +614,11 @@ static SparkStatus TestModelServingSnapshot(
 static SparkStatus TestModelServingReset(void *adapter_state,uint64_t control_generation)
 {
 	TestModelServingState *state;
-	uint32_t index;
 	state = (TestModelServingState *)adapter_state;
 	if ( state == 0 || control_generation == 0u || control_generation <= state->reset_generation )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( state->held_count != 0u )
 		return(SPARK_STATUS_BUSY);
-	for (index=0u; index<4u; index++)
-		if ( state->prepared[index].active != 0u )
-			return(SPARK_STATUS_BUSY);
 	memset(state->held,0,sizeof(state->held));
 	memset(state->prepared,0,sizeof(state->prepared));
 	state->held_head = 0u;
