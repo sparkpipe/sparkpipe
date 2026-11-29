@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cooperative_groups.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

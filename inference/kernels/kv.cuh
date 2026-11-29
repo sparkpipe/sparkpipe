@@ -126,7 +126,7 @@ using LmKvHeads = LmKvGeometry<((KV_HEADS * HEAD_DIM * 2u * ELEMENT_BITS) / 8u),
 template<uint32_t STATE_BYTES>
 using LmKvState = LmKvGeometry<STATE_BYTES, 1u, false>;
 
-#if defined(__CUDACC__) || defined(LM_HOST_CUDA_PRELUDE)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) || defined(LM_HOST_CUDA_PRELUDE)
 #include "inference/kernels/attn_shared_skl2.h"
 
 template<class Geometry, uint32_t THREADS = 256u>

@@ -31,15 +31,15 @@ LM_WEIGHT_CODEC(SPARK_WEIGHT_CODEC_MXFP4_E2M1,LmMxfp4,LM_SCALE_ENCODING_UE8M0);
 
 #undef LM_WEIGHT_CODEC
 
-static_assert(SPARK_WEIGHT_SCALE_ENCODING_NONE == LM_SCALE_ENCODING_NONE,
+static_assert((uint32_t)SPARK_WEIGHT_SCALE_ENCODING_NONE == (uint32_t)LM_SCALE_ENCODING_NONE,
 	"public and CUDA scale encodings disagree");
-static_assert(SPARK_WEIGHT_SCALE_ENCODING_F32 == LM_SCALE_ENCODING_F32,
+static_assert((uint32_t)SPARK_WEIGHT_SCALE_ENCODING_F32 == (uint32_t)LM_SCALE_ENCODING_F32,
 	"public and CUDA scale encodings disagree");
-static_assert(SPARK_WEIGHT_SCALE_ENCODING_UE4M3 == LM_SCALE_ENCODING_UE4M3,
+static_assert((uint32_t)SPARK_WEIGHT_SCALE_ENCODING_UE4M3 == (uint32_t)LM_SCALE_ENCODING_UE4M3,
 	"public and CUDA scale encodings disagree");
-static_assert(SPARK_WEIGHT_SCALE_ENCODING_E8M0 == LM_SCALE_ENCODING_UE8M0,
+static_assert((uint32_t)SPARK_WEIGHT_SCALE_ENCODING_E8M0 == (uint32_t)LM_SCALE_ENCODING_UE8M0,
 	"public and CUDA scale encodings disagree");
-static_assert(SPARK_WEIGHT_SCALE_ENCODING_UE4M3_F32_GLOBAL == LM_SCALE_ENCODING_UE4M3_F32_GLOBAL,
+static_assert((uint32_t)SPARK_WEIGHT_SCALE_ENCODING_UE4M3_F32_GLOBAL == (uint32_t)LM_SCALE_ENCODING_UE4M3_F32_GLOBAL,
 	"public and CUDA scale encodings disagree");
 
 template<uint32_t Codec>

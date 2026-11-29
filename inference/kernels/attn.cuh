@@ -29,7 +29,7 @@ enum LmRopeRounding
 	LM_ROPE_BF16_TRIG = 2
 };
 
-#if defined(__CUDACC__) || defined(LM_HOST_CUDA_PRELUDE)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) || defined(LM_HOST_CUDA_PRELUDE)
 #include "inference/kernels/attn_shared_skl2.h"
 
 template<uint32_t THREADS, LmRopePairing PAIRING = LM_ROPE_HALF_SPLIT, bool TABLE = false, LmRopeRounding ROUNDING = LM_ROPE_FP32>

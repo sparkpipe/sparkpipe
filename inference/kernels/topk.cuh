@@ -13,7 +13,7 @@
 
 #if defined(LM_HOST_CUDA_PRELUDE)
 #include "tests/host_cuda/route_host_skl2_emu.cuh"
-#elif defined(__CUDACC__)
+#elif (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 template<uint32_t THREADS, uint32_t K, bool RENORMALISE = false, uint32_t GROUPS = 1u, uint32_t TOP_GROUPS = 1u, uint32_t SCORE_TRANSFORM = LM_TOPK_SCORE_IDENTITY>
 static inline SparkGpuError LmTopkSmallLaunch(uint32_t rows, const float *scores, uint32_t n, uint32_t *out_indices, float *out_values, const float *selection_bias, const uint16_t *logits_bf16, float mixture_scale, uint32_t *fault, SparkGpuStream stream)
 {

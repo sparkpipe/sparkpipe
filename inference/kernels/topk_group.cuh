@@ -12,7 +12,7 @@ static inline SparkGpuError LmTopkGroupLimitedLaunch(uint32_t rows, const float 
 		THREADS % 32u == 0u && GROUPS <= THREADS, "groups tile the experts and every pick has a candidate");
 	if ( rows == 0u || logits == 0 || out_indices == 0 || out_values == 0 || fault == 0 )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
-#if defined(__CUDACC__) && !defined(LM_HOST_CUDA_PRELUDE)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) && !defined(LM_HOST_CUDA_PRELUDE)
 	return RouteSkl2Launch(ROUTESKL2_route_topk_select_256, dim3(rows), 256u, stream,
 		logits, (const uint16_t *)0, selection_bias, EXPERTS, TOPK, GROUPS, TOPK_GROUPS,
 		LM_TOPK_SCORE_SIGMOID, 1u, scale, out_indices, out_values, fault);

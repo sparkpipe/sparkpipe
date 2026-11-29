@@ -23,7 +23,7 @@
 #include "model-families/k3/source/config.h"
 #include "model-families/k3/source/generated_config.h"
 #include "sparkpipe/spark_gpu.h"
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 #include "inference/kernels/attn_prefill.cuh"
 #include "model-families/k3/source/k3_fast.cuh"
 #endif
@@ -294,7 +294,7 @@ struct K3LayerBuffers
 
 static inline uint32_t K3CanFuseRoutedUpShared(const K3LayerBuffers *b, uint32_t rows)
 {
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	const uint32_t in_dim = K3_RANK_DIM(b, routed_up_input, K3_ROUTED_EXPERT_HIDDEN);
 	return(b->fuse_shared_out != 0u && b->expert_w1_output != 0u && b->expert_w1_output < K3_EXPERT_INTERMEDIATE * 2u &&
 		b->tp_sharded != 0u && b->routed_up_scale == 0 && b->shared_out_bf16 != 0 && (rows > 64u || b->prefill_wave != 0u) && b->row_invariant == 0u &&
@@ -329,7 +329,7 @@ static int32_t K3SkinnyRows(const void *weight, const uint16_t *source, uint16_t
 		output_dimension,0u,0u,stream,1u));
 }
 
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 struct K3ExactSplitTarget
 {
 	const uint8_t *weight;
@@ -406,7 +406,7 @@ static int32_t K3Project(const K3LayerBuffers *b, const uint16_t *source, const 
 	if (weight_scale != 0)
 		LM_LAUNCH_REFUSE("k3 projection: a %u x %u projection came with a weight scale; K3 projections are unquantised and experts go weight-only\n",
 			output_dimension,input_dimension);
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( accumulate == 0 && rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u &&
 		output_dimension >= 2048u && (output_dimension & 1u) == 0u && (input_dimension & 7u) == 0u &&
 		LmIsAligned16(source) && LmIsAligned16(weight) && LmIsAligned16(destination) )
@@ -424,7 +424,7 @@ static int32_t K3Project(const K3LayerBuffers *b, const uint16_t *source, const 
 	if constexpr ( LmStreamWeight<Format>::kSupported )
 		if ( K3ProjectStreams(input_dimension,accumulate) != 0u )
 		{
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 			LmWeightPrefetchNote(stream, weight, (uint64_t)output_dimension * input_dimension * sizeof(uint16_t));
 #endif
 			status = LmStreamGemmDense<Format>(weight,LmScaleTensorNone(),source,destination,(float *)0,rows,input_dimension,output_dimension,0u,0u,multiprocessors,stream);
@@ -434,7 +434,7 @@ static int32_t K3Project(const K3LayerBuffers *b, const uint16_t *source, const 
 				"of %u run on it, so the output must be even and the operands 16-byte aligned\n",rows,output_dimension,input_dimension,
 				K3_STREAM_INPUT_MULTIPLE);
 		}
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	LmWeightPrefetchNote(stream, weight, (uint64_t)output_dimension * input_dimension * sizeof(uint16_t));
 #endif
 	memset(&gemm,0,sizeof(gemm));
@@ -502,7 +502,7 @@ static void K3AttnResWithNorm(K3LayerBuffers *b, const void *score_weight, const
 	b->normed_ready = 0u;
 	if ( sources > K3_ATTNRES_MAX_SOURCES )
 		sources = K3_ATTNRES_MAX_SOURCES;
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( K3_LAYER_THREADS == 256u && LmIsAligned16(b->attnres_bank_bf16) && LmIsAligned16(b->attnres_partial_bf16) &&
 		LmIsAligned16(score_weight) && LmIsAligned16(b->hidden_bf16) &&
 		(addend == 0 || LmIsAligned16(addend)) &&
@@ -581,7 +581,7 @@ static int32_t K3LayerKdaProject(const K3LayerBuffers *b, uint32_t rows, uint32_
 	if ( head_base + rank_heads > K3_KDA_HEADS )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	state_slot_bytes = (uint32_t)K3_KDA_RANK_STATE_SLOT_BYTES(rank_heads, 0u);
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( (rows > LM_SKINNY_ROWS_WIDE || b->prefill_wave != 0u) && b->row_invariant == 0u &&
 		LmIsAligned16(b->normed_bf16) && LmIsAligned16(b->kda_qkv_beta_weight) && LmIsAligned16(b->kda_gate_weight) &&
 		(decay == 0u || LmIsAligned16(b->kda_decay_down_weight)) &&
@@ -754,7 +754,7 @@ static int32_t K3LayerKdaGate(const K3LayerBuffers *b, uint32_t rows, SparkGpuSt
 template<class Format>
 static int32_t K3LayerKdaFinish(const K3LayerBuffers *b, uint32_t rows, uint16_t *destination, uint16_t *partial_accumulate, uint32_t multiprocessors, SparkGpuStream stream)
 {
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( b->tp_sharded != 0u && b->kda_out_scale == 0 &&
 		K3_RANK_DIM(b,kda_heads_rank,K3_KDA_HEADS) == 6u && K3_RANK_DIM(b,kda_out_input,K3_KDA_V_DIM) == 6u * K3_KDA_VALUE_DIM &&
 		((rows <= 12u && b->prefill_wave == 0u) || b->row_invariant != 0u) &&
@@ -796,7 +796,7 @@ static int32_t K3LayerKda(const K3LayerBuffers *b, uint32_t rows, uint32_t seque
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	if ( b->normed_ready == 0u )
 	{
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		LmWeightPrefetchNote(stream, b->attn_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
 		(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
@@ -818,7 +818,7 @@ static int32_t K3LayerMlaDownSlice(const K3LayerBuffers *b, uint32_t rows, Spark
 	int32_t status;
 	if ( b->normed_ready == 0u )
 	{
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		LmWeightPrefetchNote(stream, b->attn_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
 		(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
@@ -826,7 +826,7 @@ static int32_t K3LayerMlaDownSlice(const K3LayerBuffers *b, uint32_t rows, Spark
 	}
 #if !defined(LM_HOST_CUDA_PRELUDE)
 	{
-#if defined(__CUDACC__)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		if ( rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
 			LmIsAligned16(qw) && LmIsAligned16(kw) && LmIsAligned16(b->normed_bf16) && (query & 1u) == 0u && (key & 1u) == 0u )
 		{
@@ -840,7 +840,7 @@ static int32_t K3LayerMlaDownSlice(const K3LayerBuffers *b, uint32_t rows, Spark
 		const LmSkinnyDenseTarget targets[2] = {
 			{qw, b->latent_bf16, (float *)0, query, query + key, 0u, LmScaleTensorNone()},
 			{kw, b->latent_bf16, (float *)0, key, query + key, query, LmScaleTensorNone()}};
-#if defined(__CUDACC__)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		if ( rows > LM_SKINNY_ROWS_WIDE && b->row_invariant != 0u )
 			return(K3ExactSplitMultiLaunch(targets,2u,b->normed_bf16,rows,K3_HIDDEN,stream));
 #endif
@@ -859,7 +859,7 @@ static int32_t K3LayerMlaDown(const K3LayerBuffers *b, uint32_t rows, uint32_t m
 	int32_t status;
 	if ( b->normed_ready == 0u )
 	{
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		LmWeightPrefetchNote(stream, b->attn_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
 		(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
@@ -995,7 +995,7 @@ static int32_t K3LayerMlaIndex(const K3LayerBuffers *b, uint32_t rows, uint32_t 
 #if !defined(LM_HOST_CUDA_PRELUDE)
 	if ( b->index_active != 0u && b->prefill_wave == 0u && (rows <= LM_SKINNY_ROWS_WIDE || b->row_invariant != 0u || rows <= 64u) )
 	{
-#if defined(__CUDACC__)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		if ( can_skip != 0u && LmIsAligned16(b->mla_index_head_weight) && LmIsAligned16(b->normed_bf16) )
 		{
 			LmSkinnyDenseTarget key_target[1] = {
@@ -1014,7 +1014,7 @@ static int32_t K3LayerMlaIndex(const K3LayerBuffers *b, uint32_t rows, uint32_t 
 				{b->mla_index_key_weight, b->index_key_bf16, (float *)0, K3_INDEX_DIM, K3_INDEX_DIM, 0u, LmScaleTensorNone()},
 				{b->mla_index_head_weight, b->index_head_bf16, (float *)0, K3_INDEX_HEADS, K3_INDEX_HEADS, 0u, LmScaleTensorNone()}
 			};
-#if defined(__CUDACC__)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 			status = rows > LM_SKINNY_ROWS_WIDE ?
 				K3ExactSplitMultiLaunch(targets,2u,b->normed_bf16,rows,K3_HIDDEN,stream) :
 				LmSkinnyDenseMulti<LmBf16Format>(targets,2u,b->normed_bf16,rows,K3_HIDDEN,stream,b->row_invariant != 0u ? 1u : 0u,1u);
@@ -1028,7 +1028,7 @@ static int32_t K3LayerMlaIndex(const K3LayerBuffers *b, uint32_t rows, uint32_t 
 	}
 	else if ( b->index_active == 0u && b->prefill_wave == 0u && rows > LM_SKINNY_ROWS_WIDE && rows <= 64u )
 	{
-#if defined(__CUDACC__)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		if ( b->row_invariant == 0u && b->gate_up_bf16 != 0 && LmIsAligned16(b->mla_index_key_weight) && LmIsAligned16(b->normed_bf16) )
 		{
 			const K3SplitKTarget st[1] = {
@@ -1063,7 +1063,7 @@ static int32_t K3LayerMlaIndex(const K3LayerBuffers *b, uint32_t rows, uint32_t 
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	if ( b->index_active == 0u )
 		return(LM_LAUNCH_OK);
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( can_skip != 0u && LmIsAligned16(b->mla_index_query_weight) && LmIsAligned16(b->latent_bf16) && LmIsAligned16(b->index_query_bf16) )
 	{
 		if ( (rows <= LM_SKINNY_ROWS_WIDE && b->prefill_wave == 0u) || b->row_invariant != 0u )
@@ -1115,7 +1115,7 @@ static int32_t K3LayerMlaIndexSelect(const K3LayerBuffers *b, uint32_t rows, Spa
 	const uint32_t first = K3LayerIndexChunkFirst(b), count = K3LayerIndexChunkCount(b, rows), stride = b->index_score_stride;
 	if ( b->index_active == 0u || count == 0u || stride == 0u || b->index_keep == 0u || (uint64_t)count * stride > b->index_score_floats )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( b->fork_positions == 0 && b->slot_offsets == 0 )
 	{
 		if ( K3Skl2Launch(K3SKL2_k3_sparse_score_slots_256,
@@ -1156,7 +1156,7 @@ static int32_t K3LayerMlaIndexMerge(const K3LayerBuffers *b, uint32_t rows, Spar
 static int32_t K3LayerMlaGate(const K3LayerBuffers *b, uint32_t rows, uint32_t multiprocessors, SparkGpuStream stream)
 {
 	const uint32_t gate_rows = K3_RANK_DIM(b,mla_gate_rows,K3_MLA_OUT_DIM);
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( b->prefill_wave == 0u && rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
 		LmIsAligned16(b->mla_gate_weight) && LmIsAligned16(b->normed_bf16) && (gate_rows & 1u) == 0u )
 	{
@@ -1176,7 +1176,7 @@ static int32_t K3LayerMlaGated(const K3LayerBuffers *b, uint32_t rows, uint32_t 
 	int32_t status;
 	if ( b->shard_mha == 0u && (b->shard_gather == 0u || b->shard_gather_expanded == 0u) )
 	{
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		LmWeightPrefetchNote(stream, b->mla_kv_b_value_weight,
 			(uint64_t)K3_RANK_DIM(b,mla_heads_rank,K3_MLA_HEADS) * K3_V_HEAD_DIM * K3_KV_LORA_RANK * sizeof(uint16_t));
 #endif
@@ -1195,7 +1195,7 @@ static int32_t K3LayerMlaGated(const K3LayerBuffers *b, uint32_t rows, uint32_t 
 template<class Format>
 static int32_t K3LayerMlaOutput(const K3LayerBuffers *b, uint32_t rows, uint16_t *partial_accumulate, uint32_t gate_ready, uint32_t multiprocessors, SparkGpuStream stream)
 {
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( b->tp_sharded != 0u && b->mla_out_scale == 0 && ((rows <= 12u && b->prefill_wave == 0u) || b->row_invariant != 0u) &&
 		K3_RANK_DIM(b,mla_heads_rank,K3_MLA_HEADS) == 6u && K3_RANK_DIM(b,mla_out_input,K3_MLA_OUT_DIM) == 6u * K3_V_HEAD_DIM &&
 		K3_RANK_DIM(b,mla_gate_rows,K3_MLA_OUT_DIM) == 6u * K3_V_HEAD_DIM &&
@@ -1431,7 +1431,7 @@ static int32_t K3LayerMlaExpandValues(const K3LayerBuffers *b, uint32_t rows, ui
 	if ( b->shard_gather_direct != 0u )
 	{
 		uint16_t *kv_all = b->shard_query_gathered_bf16;
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		if ( b->shard_gather_prior_ctx != 0u )
 		{
 			if ( K3Skl2Launch(K3SKL2_k3_unpack_prior_kv_128, dim3(b->shard_gather_most_keys, b->kv_shard.degree), 128u, 0u, stream,
@@ -1483,7 +1483,7 @@ static int32_t K3LayerMlaGatherPartials(const K3LayerBuffers *b, uint32_t rows, 
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			return(LM_LAUNCH_OK);
 		}
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		constexpr uint32_t ROWS_PER_BLOCK = 8u;
 		constexpr uint32_t SHARED_BYTES = LmPrefillAttnSharedBytes<K3_MLA_KV_A_DIM, LM_PREFILL_ATTN_QUERIES>();
 		const uint32_t blocks = (rows + ROWS_PER_BLOCK - 1u) / ROWS_PER_BLOCK;
@@ -1752,7 +1752,7 @@ static int32_t K3LayerMoeSelect(const K3LayerBuffers *b, uint32_t rows,
 	uint32_t packed_rows, SparkGpuStream stream)
 {
 	const uint32_t moe_in = K3_RANK_DIM(b,routed_down_rows,K3_ROUTED_EXPERT_HIDDEN);
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( K3_EXPERT_CELLS(b) && b->tp_sharded != 0u && b->expert_interleave != 0u && rows != 0u && packed_rows == rows * K3_TOP_K )
 	{
 		if ( rows == 1u )
@@ -1794,7 +1794,7 @@ static int32_t K3LayerMoeRoute(const K3LayerBuffers *b, uint32_t rows,
 	const uint32_t moe_in = K3_RANK_DIM(b,routed_down_rows,K3_ROUTED_EXPERT_HIDDEN);
 	if ( b->normed_ready == 0u )
 	{
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		LmWeightPrefetchNote(stream, b->mlp_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
 		(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
@@ -1843,7 +1843,7 @@ static int32_t K3LayerSharedUp(const K3LayerBuffers *b, uint32_t rows, uint16_t 
 	int32_t status;
 	const uint32_t w1_rows = K3_RANK_DIM(b,shared_w1_rows,K3_SHARED_INTERMEDIATE * 2u);
 	const uint32_t ch = K3_RANK_DIM(b,shared_w2_input,K3_SHARED_INTERMEDIATE);
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( b->shared_w1_scale == 0 && w1_rows == ch * 2u && (ch & 1u) == 0u &&
 		LmIsAligned16(b->shared_w1_weight) && LmIsAligned16(b->normed_bf16) && LmIsAligned16(intermediate) )
 	{
@@ -1895,7 +1895,7 @@ static int32_t K3LayerMoeOutput(const K3LayerBuffers *b, uint32_t rows,
 {
 	int32_t status;
 	const uint32_t in_dim = K3_RANK_DIM(b,routed_up_input,K3_ROUTED_EXPERT_HIDDEN);
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( b->tp_sharded != 0u && b->routed_up_scale == 0 && (rows > 64u || b->prefill_wave != 0u) && b->row_invariant == 0u &&
 		(in_dim % 32u) == 0u && LmIsAligned16(b->latent_bf16) && LmIsAligned16(b->routed_up_weight) && LmIsAligned16(b->hidden_bf16) )
 	{
@@ -1933,7 +1933,7 @@ static int32_t K3LayerMoeCells(const K3LayerBuffers *b, uint32_t rows,
 	if ( phase == 0u )
 		return(K3Project<LmBf16Format>(b,b->normed_bf16,b->routed_down_weight,b->routed_down_scale,
 			b->latent_bf16,rows,K3_HIDDEN,slice,multiprocessors,stream));
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 	if ( b->expert_tile_k == LM_SKINNY_CELL_TILE_K && b->group_tile_prefix_w1 != 0 &&
 		packed_rows <= 65535u && packed_rows == rows * K3_TOP_K &&
 		(channels % LM_SKINNY_CELL_TILE_K) == 0u &&
@@ -2042,7 +2042,7 @@ static int32_t K3LayerMoeWeighted(const K3LayerBuffers *b, uint32_t rows,
 	{
 		if ( b->tp_sharded == 0u )
 			SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		LmWeightPrefetchNote(stream, b->routed_norm_weight, (uint64_t)K3_ROUTED_EXPERT_HIDDEN * sizeof(uint16_t));
 #endif
 		if ( K3Skl2Launch(K3SKL2_k3_rms_norm_slice_256, rows, K3_LAYER_THREADS, 0u, stream,
@@ -2122,7 +2122,7 @@ static int32_t K3LayerLatentMoe(const K3LayerBuffers *b, uint32_t rows, uint32_t
 			const uint32_t slice = K3_RANK_DIM(b,routed_down_rows,K3_ROUTED_EXPERT_HIDDEN);
 			const uint32_t experts = K3_EXPERTS / (K3_ROUTED_EXPERT_HIDDEN / slice);
 			const uint8_t *rslice = (const uint8_t *)b->router_weight + (uint64_t)b->tp_rank * experts * K3_HIDDEN * sizeof(uint16_t);
-#if defined(__CUDACC__)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 			if ( (rows > 64u || b->prefill_wave != 0u) && b->row_invariant == 0u &&
 				LmIsAligned16(b->routed_down_weight) && LmIsAligned16(rslice) && LmIsAligned16(b->normed_bf16) &&
 				LmIsAligned16(b->latent_bf16) && LmIsAligned16(K3_ROUTER_SLICE(b,rows)) &&
@@ -2142,13 +2142,13 @@ static int32_t K3LayerLatentMoe(const K3LayerBuffers *b, uint32_t rows, uint32_t
 			{
 				if ( b->normed_ready == 0u )
 				{
-#if defined(__CUDACC__)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 					LmWeightPrefetchNote(stream, b->mlp_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
 					(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
 						b->hidden_bf16, (const uint16_t *)0, (const uint16_t *)b->mlp_norm_weight, (uint16_t *)0, b->normed_bf16, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON);
 				}
-#if defined(__CUDACC__)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 				if ( rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
 					LmIsAligned16(b->routed_down_weight) && LmIsAligned16(rslice) && LmIsAligned16(b->normed_bf16) &&
 					(slice & 1u) == 0u && (experts & 1u) == 0u )
@@ -2165,7 +2165,7 @@ static int32_t K3LayerLatentMoe(const K3LayerBuffers *b, uint32_t rows, uint32_t
 					const LmSkinnyDenseTarget targets[2] = {
 						{b->routed_down_weight, b->latent_bf16, (float *)0, slice, slice, 0u, LmScaleTensorNone()},
 						{rslice, (uint16_t *)0, K3_ROUTER_SLICE(b,rows), experts, experts, 0u, LmScaleTensorNone()}};
-#if defined(__CUDACC__)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 					status = rows > LM_SKINNY_ROWS_WIDE && b->row_invariant != 0u ?
 						K3ExactSplitMultiLaunch(targets,2u,b->normed_bf16,rows,K3_HIDDEN,stream) :
 						LmSkinnyDenseMulti<LmBf16Format>(targets,2u,b->normed_bf16,rows,K3_HIDDEN,stream,b->row_invariant,1u);
@@ -2211,7 +2211,7 @@ static int32_t K3LayerDenseMlp(const K3LayerBuffers *b, uint32_t rows, uint32_t 
 {
 	if ( b->normed_ready == 0u )
 	{
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		LmWeightPrefetchNote(stream, b->mlp_norm_weight, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
 		(void)LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,

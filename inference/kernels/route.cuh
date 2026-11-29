@@ -7,7 +7,7 @@
 
 #define LM_ROUTE_SMALL_MAX 64u
 
-#if defined(__CUDACC__) && !defined(LM_HOST_CUDA_PRELUDE)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) && !defined(LM_HOST_CUDA_PRELUDE)
 template<uint32_t THREADS, uint32_t EXPERTS>
 static int32_t LmRouteBuild(
 	const uint32_t *route_expert,

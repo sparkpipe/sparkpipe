@@ -137,13 +137,13 @@ def directory_files(source):
         fail(f"{source} holds no files")
     return sorted(files)
 
-
 def nvcc_module_empty(module):
     if not os.path.isfile(module): return False
-    cuobjdump = shutil.which("cuobjdump")
-    if not cuobjdump: return False
-    run = subprocess.run([cuobjdump, "-res-usage", module], capture_output=True, text=True)
-    return (run.returncode == 0 and "Fatbin elf code:" in run.stdout and not any(line.lstrip().startswith("Function ") for line in run.stdout.splitlines())) or (run.returncode != 0 and "does not contain device code" in run.stderr)
+    if HERE not in sys.path: sys.path.insert(0, HERE)
+    import staged_kernels_audit as ska; names = ska.section_names(module)
+    if names is not None and not any(n in ska.DEVICE_SECTIONS for n in names): return True
+    cu = shutil.which("cuobjdump"); r = subprocess.run([cu, "-res-usage", module], capture_output=True, text=True) if cu else None
+    return r is not None and ((r.returncode == 0 and "Fatbin elf code:" in r.stdout and not any(l.lstrip().startswith("Function ") for l in r.stdout.splitlines())) or (r.returncode != 0 and "does not contain device code" in r.stderr))
 
 def staged_files(source):
     if not exact_path(source): fail(f"{source!r} is not an exact path relative to the repository")
