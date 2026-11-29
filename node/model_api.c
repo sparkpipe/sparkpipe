@@ -61,6 +61,15 @@
 #define API_USAGE_JSON_BYTES (160u + API_CACHE_JSON_BYTES)
 #define API_WORKSPACE_POOL_SIZE 4u
 #define API_WORKSPACE_POOL_MAX_SYMBOLS (1024u * 1024u)
+#ifndef SPARK_BUILD_COMMIT
+#define SPARK_BUILD_COMMIT "unknown"
+#endif
+#ifndef SPARK_BUILD_BACKEND
+#define SPARK_BUILD_BACKEND "nvrm"
+#endif
+#ifndef SPARK_BUILD_KERNEL_PROVIDER
+#define SPARK_BUILD_KERNEL_PROVIDER "skl2"
+#endif
 
 typedef struct ApiOptions
 {
@@ -180,6 +189,7 @@ static uint32_t ChatStopTokens[SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKE
 static uint32_t ChatStopTokenCount;
 static char ApiBootTag[32];
 static char ApiBootId[48];
+static char ApiBinarySha256[SPARK_SHA256_HEX_BYTES];
 
 typedef struct ApiCacheProbe
 {
@@ -2094,24 +2104,70 @@ static void handle_cache_state(int fd, char *body, uint32_t body_len)
 	send_response(fd,200,response);
 }
 
+static void api_init_binary_sha256(const char *argv0)
+{
+	if (SparkSha256File("/proc/self/exe", ApiBinarySha256) != SPARK_STATUS_OK &&
+		(argv0 == 0 || argv0[0] == '\0' || SparkSha256File(argv0, ApiBinarySha256) != SPARK_STATUS_OK))
+		ApiBinarySha256[0] = '\0';
+}
+
+static const char *api_env_or(const char *a, const char *b, const char *fallback)
+{
+	const char *v = a != 0 ? getenv(a) : 0;
+	if (v != 0 && v[0] != '\0')
+		return v;
+	v = b != 0 ? getenv(b) : 0;
+	return (v != 0 && v[0] != '\0') ? v : fallback;
+}
+
+static const char *api_escape_value(char *dst, size_t cap, const char *src)
+{
+	size_t len = 0u;
+	if (src == 0 || !SparkJsonAppendEscaped(dst, cap, &len, src, strlen(src)))
+		dst[0] = '\0';
+	return dst;
+}
+
+static uint32_t api_health_json(char *b, size_t cap)
+{
+	char commit_esc[96], sha_esc[96], backend_esc[96], provider_esc[96];
+	uint32_t ranks = __atomic_load_n(&S.health_rank_count, __ATOMIC_ACQUIRE);
+	uint32_t write_alert = __atomic_load_n(&S.health_write_alert_rank, __ATOMIC_ACQUIRE);
+	uint32_t connected = __atomic_load_n(&S.health_connected_rank_count, __ATOMIC_ACQUIRE);
+	uint32_t missing = __atomic_load_n(&S.health_missing_rank, __ATOMIC_ACQUIRE);
+	uint32_t failed = __atomic_load_n(&S.health_failed_status, __ATOMIC_ACQUIRE);
+	uint32_t eager = __atomic_load_n(&S.health_degraded_rank, __ATOMIC_ACQUIRE);
+	uint32_t degraded = connected < ranks || eager != UINT32_MAX || (failed != 0u && failed != (uint32_t)SPARK_STATUS_IO_ERROR) ? 1u : 0u;
+	const char *sha = ApiBinarySha256[0] != '\0' ? ApiBinarySha256 : api_artifact();
+	const char *backend = api_env_or("SPARKPIPE_DEVICE_BACKEND", "SPARKPIPE_DEVICE", SPARK_BUILD_BACKEND);
+	const char *provider = api_env_or("SPARKPIPE_KERNEL_PROVIDER", 0, SPARK_BUILD_KERNEL_PROVIDER);
+	(void)snprintf(b, cap,
+		"{\"status\":\"%s\",\"served\":%llu,\"tokenizer\":%s,\"ranks\":%u,\"connected_ranks\":%u,\"missing_rank\":%d,\"degraded_rank\":%d,\"degraded_path\":\"%s\",\"engine_status\":\"%s\",\"live_requests\":%u,\"idle_ms\":%llu,\"kv_write_alert_rank\":%d,\"kv_capacity_tokens\":%llu,\"kv_capacity_max_tokens\":%llu,\"commit\":\"%s\",\"binary_sha256\":\"%s\",\"backend\":\"%s\",\"kernel_provider\":\"%s\"}",
+		degraded != 0u ? "degraded" : "ok", (unsigned long long)S.served, HaveSidecar ? "true" : "false", ranks, connected,
+		missing != UINT32_MAX ? (int)missing : -1, eager != UINT32_MAX ? (int)eager : -1, eager != UINT32_MAX ? "eager" : "none",
+		SparkStatusToString((SparkStatus)failed), __atomic_load_n(&S.health_live_requests, __ATOMIC_ACQUIRE),
+		(unsigned long long)(api_now_ms() - __atomic_load_n(&S.last_activity_ms, __ATOMIC_ACQUIRE)),
+		write_alert != UINT32_MAX ? (int)write_alert : -1, (unsigned long long)__atomic_load_n(&S.health_kv_capacity_tokens, __ATOMIC_ACQUIRE),
+		(unsigned long long)__atomic_load_n(&S.health_kv_capacity_max_tokens, __ATOMIC_ACQUIRE),
+		api_escape_value(commit_esc, sizeof(commit_esc), SPARK_BUILD_COMMIT),
+		api_escape_value(sha_esc, sizeof(sha_esc), sha),
+		api_escape_value(backend_esc, sizeof(backend_esc), backend),
+		api_escape_value(provider_esc, sizeof(provider_esc), provider));
+	return degraded;
+}
+
 static void *api_connection(void *arg)
 {
-	int fd = (int)(intptr_t)arg;
-	char method[8], path[128];
-	char *body = 0, *body_base = 0;
+	int fd = (int)(intptr_t)arg, on = 1;
+	char method[8], path[128], *body = 0, *body_base = 0;
 	uint32_t body_len = 0;
-	int on = 1;
 	(void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
 	api_quickack(fd);
+	if (!read_http_request(fd, method, sizeof(method), path, sizeof(path), &body, &body_base, &body_len))
 	{
-		int rr = read_http_request(fd, method, sizeof(method), path, sizeof(path),
-			&body, &body_base, &body_len);
-		if (!rr)
-		{
-			send_response(fd, 400, "{\"error\":\"bad request\"}");
-			close(fd);
-			return 0;
-		}
+		send_response(fd, 400, "{\"error\":\"bad request\"}");
+		close(fd);
+		return 0;
 	}
 	if (strcmp(method, "GET") == 0 && strcmp(path, "/health/live") == 0)
 		send_response(fd, 200, api_engines_ready() ? "{\"status\":\"live\",\"ready\":true}" : "{\"status\":\"live\",\"ready\":false}");
@@ -2123,28 +2179,14 @@ static void *api_connection(void *arg)
 	}
 	else if (strcmp(method, "GET") == 0 && strcmp(path, "/health") == 0)
 	{
-		char b[640];
-		uint32_t ranks = __atomic_load_n(&S.health_rank_count, __ATOMIC_ACQUIRE);
-		uint32_t write_alert = __atomic_load_n(&S.health_write_alert_rank, __ATOMIC_ACQUIRE);
-		uint32_t connected = __atomic_load_n(&S.health_connected_rank_count, __ATOMIC_ACQUIRE);
-		uint32_t missing = __atomic_load_n(&S.health_missing_rank, __ATOMIC_ACQUIRE);
-		uint32_t failed = __atomic_load_n(&S.health_failed_status, __ATOMIC_ACQUIRE);
-		uint32_t eager = __atomic_load_n(&S.health_degraded_rank, __ATOMIC_ACQUIRE);
-		uint32_t degraded = connected < ranks || eager != UINT32_MAX || (failed != 0u && failed != (uint32_t)SPARK_STATUS_IO_ERROR) ? 1u : 0u;
-		(void)snprintf(b, sizeof(b),
-			"{\"status\":\"%s\",\"served\":%llu,\"tokenizer\":%s,\"ranks\":%u,\"connected_ranks\":%u,\"missing_rank\":%d,\"degraded_rank\":%d,\"degraded_path\":\"%s\",\"engine_status\":\"%s\",\"live_requests\":%u,\"idle_ms\":%llu,\"kv_write_alert_rank\":%d,\"kv_capacity_tokens\":%llu,\"kv_capacity_max_tokens\":%llu}",
-			degraded != 0u ? "degraded" : "ok", (unsigned long long)S.served, HaveSidecar ? "true" : "false", ranks, connected,
-			missing != UINT32_MAX ? (int)missing : -1, eager != UINT32_MAX ? (int)eager : -1, eager != UINT32_MAX ? "eager" : "none",
-			SparkStatusToString((SparkStatus)failed), __atomic_load_n(&S.health_live_requests, __ATOMIC_ACQUIRE),
-			(unsigned long long)(api_now_ms() - __atomic_load_n(&S.last_activity_ms, __ATOMIC_ACQUIRE)),
-			write_alert != UINT32_MAX ? (int)write_alert : -1, (unsigned long long)__atomic_load_n(&S.health_kv_capacity_tokens, __ATOMIC_ACQUIRE),
-			(unsigned long long)__atomic_load_n(&S.health_kv_capacity_max_tokens, __ATOMIC_ACQUIRE));
+		char b[1024];
+		uint32_t degraded = api_health_json(b, sizeof(b));
 		send_response(fd, degraded != 0u ? 503 : 200, b);
 	}
 	else if (strcmp(method, "GET") == 0 && strcmp(path, "/v1/models") == 0)
 	{
 		const SparkModelServingAdapterDescriptor *adapter = api_engines_ready() ? SparkModelBatchEngineGetAdapterDescriptor(S.engine) : 0;
-		char b[1024],id[512];
+		char b[1024], id[512];
 		size_t id_length = 0u;
 		if (adapter == 0 || adapter->model_id == 0 || !SparkJsonAppendEscaped(id, sizeof(id), &id_length, adapter->model_id, strlen(adapter->model_id)))
 		{
@@ -2153,29 +2195,21 @@ static void *api_connection(void *arg)
 		}
 		else
 		{
-			(void)snprintf(b, sizeof(b),
-				"{\"object\":\"list\",\"data\":[{\"id\":\"%s\","
-				"\"object\":\"model\",\"owned_by\":\"sparkpipe\","
-				"\"max_model_len\":%u,\"served\":%llu}]}",
+			(void)snprintf(b, sizeof(b), "{\"object\":\"list\",\"data\":[{\"id\":\"%s\",\"object\":\"model\",\"owned_by\":\"sparkpipe\",\"max_model_len\":%u,\"served\":%llu}]}",
 				id, __atomic_load_n(&S.context_limit, __ATOMIC_ACQUIRE), (unsigned long long)S.served);
 			send_response(fd, 200, b);
 		}
 	}
 	else if (strcmp(method, "POST") == 0 && strcmp(path, "/v1/cache/state") == 0 && api_engines_ready() != 0)
 		handle_cache_state(fd, body, body_len);
-	else if (strcmp(method, "POST") == 0 &&
-		(strcmp(path, "/v1/completions") == 0 ||
-		 strcmp(path, "/v1/chat/completions") == 0 || strcmp(path, "/v1/cache/state") == 0) && api_engines_ready() == 0)
+	else if (strcmp(method, "POST") == 0 && (strcmp(path, "/v1/completions") == 0 || strcmp(path, "/v1/chat/completions") == 0 || strcmp(path, "/v1/cache/state") == 0) && api_engines_ready() == 0)
 	{
 		char b[256];
 		api_bringup_json(b, sizeof(b));
 		send_response(fd, 503, b);
 	}
-	else if (strcmp(method, "POST") == 0 &&
-		(strcmp(path, "/v1/completions") == 0 ||
-		 strcmp(path, "/v1/chat/completions") == 0))
-		handle_completion(fd, body, body_len,
-			strcmp(path, "/v1/chat/completions") == 0);
+	else if (strcmp(method, "POST") == 0 && (strcmp(path, "/v1/completions") == 0 || strcmp(path, "/v1/chat/completions") == 0))
+		handle_completion(fd, body, body_len, strcmp(path, "/v1/chat/completions") == 0);
 	else
 		send_response(fd, 404, "{\"error\":\"not found\"}");
 	free(body_base);
@@ -2292,6 +2326,15 @@ static void *api_bringup(void *argument)
 	return 0;
 }
 
+static int api_failf(const char *format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	vfprintf(stderr, format, args);
+	va_end(args);
+	return 1;
+}
+
 int main(int argc, char **argv)
 {
 	const char *dep_path = 0, *root = 0, *port_s = "8080", *quant_arm_path = 0;
@@ -2312,10 +2355,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--peer-runtime-root") && i + 1 < argc)
 		{
 			if (peer_count == SPARK_MODEL_BATCH_ENGINE_PEER_INDEX_MAX)
-			{
-				fprintf(stderr, "model_api: more than %u --peer-runtime-root values\n", SPARK_MODEL_BATCH_ENGINE_PEER_INDEX_MAX);
-				return 1;
-			}
+				return api_failf("model_api: more than %u --peer-runtime-root values\n", SPARK_MODEL_BATCH_ENGINE_PEER_INDEX_MAX);
 			peer_roots[peer_count++] = argv[++i];
 		}
 		else if (!strcmp(argv[i], "--port") && i + 1 < argc)
@@ -2327,38 +2367,26 @@ int main(int argc, char **argv)
 			char *end = 0;
 			unsigned long long value = strtoull(argv[++i], &end, 10);
 			if (end == 0 || *end != '\0' || value > API_MAX_PROMPT_TOKENS)
-			{
-				fprintf(stderr, "model_api: invalid --prefix-checkpoint-interval\n");
-				return 1;
-			}
+				return api_failf("model_api: invalid --prefix-checkpoint-interval\n");
 			S.prefix_checkpoint_interval = (uint32_t)value;
 		}
 	}
 	if (dep_path == 0 || root == 0)
-	{
-		fprintf(stderr, "usage: %s --deployment PATH --runtime-root PATH [--peer-runtime-root PATH]... [--port N] [--quant-arm ARM_JSON] [--prefix-checkpoint-interval TOKENS]\n", argv[0]);
-		return 1;
-	}
+		return api_failf("usage: %s --deployment PATH --runtime-root PATH [--peer-runtime-root PATH]... [--port N] [--quant-arm ARM_JSON] [--prefix-checkpoint-interval TOKENS]\n", argv[0]);
 	if (quant_arm_path != 0)
 	{
 		char quant_arm_error[512];
 		if (SparkQuantArmLoadFile(quant_arm_path, &QuantArm, quant_arm_error, (uint32_t)sizeof(quant_arm_error)) != SPARK_STATUS_OK)
-		{
-			fprintf(stderr, "model_api: --quant-arm %s REFUSED: %s\n", quant_arm_path, quant_arm_error);
-			return 1;
-		}
+			return api_failf("model_api: --quant-arm %s REFUSED: %s\n", quant_arm_path, quant_arm_error);
 		HaveQuantArm = 1;
 	}
 	(void)snprintf(ApiBootTag, sizeof(ApiBootTag), "%d", (int)getpid());
 	(void)snprintf(ApiBootId, sizeof(ApiBootId), "%d-%lld", (int)getpid(), (long long)time(0));
+	api_init_binary_sha256(argc > 0 ? argv[0] : 0);
 	{
-		static char resolved_root[4096];
-		static char index_path[4200];
+		static char resolved_root[4096], index_path[4200];
 		if (realpath(root, resolved_root) == 0)
-		{
-			fprintf(stderr, "model_api: --runtime-root %s cannot be resolved errno=%d\n", root, errno);
-			return 1;
-		}
+			return api_failf("model_api: --runtime-root %s cannot be resolved errno=%d\n", root, errno);
 		root = resolved_root;
 		(void)snprintf(index_path, sizeof(index_path), "%s/prefix_index.spi", resolved_root);
 		S.prefix_index_path = index_path;
@@ -2366,10 +2394,7 @@ int main(int argc, char **argv)
 		{
 			char resolved_peer[4096];
 			if (realpath(peer_roots[peer], resolved_peer) == 0)
-			{
-				fprintf(stderr, "model_api: --peer-runtime-root %s cannot be resolved errno=%d\n", peer_roots[peer], errno);
-				return 1;
-			}
+				return api_failf("model_api: --peer-runtime-root %s cannot be resolved errno=%d\n", peer_roots[peer], errno);
 			(void)snprintf(peer_index_storage[peer], sizeof(peer_index_storage[peer]), "%s/prefix_index.spi", resolved_peer);
 			peer_indexes[peer] = peer_index_storage[peer];
 		}
@@ -2379,10 +2404,7 @@ int main(int argc, char **argv)
 	S.seq_saved_ms = 0u;
 	SparkModelResidentDeploymentReset(&dep);
 	if (SparkModelResidentDeploymentLoad(dep_path, &dep) != SPARK_STATUS_OK)
-	{
-		fprintf(stderr, "model_api: deployment load failed\n");
-		return 1;
-	}
+		return api_failf("model_api: deployment load failed\n");
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.abi_version = SPARK_MODEL_BATCH_ENGINE_ABI_VERSION;
 	cfg.descriptor_bytes = (uint32_t)sizeof(cfg);
@@ -2405,85 +2427,53 @@ int main(int argc, char **argv)
 	cfg.event_function = api_event;
 	cfg.event_context = 0;
 	if ( dep.eos_token_count == 0u || dep.eos_token_count > SPARK_MODEL_BATCH_ENGINE_MAX_STOP_TOKEN_COUNT )
-	{
-		fprintf(stderr,"model_api: required model EOS metadata missing or invalid\n");
-		return 1;
-	}
+		return api_failf("model_api: required model EOS metadata missing or invalid\n");
 	if (dep.tokenizer_asset_path != 0)
 	{
 		char asset_path[SPARK_MODEL_RESIDENT_DEPLOYMENT_PATH_BYTES];
 		SparkTokenizerSidecarConfiguration sidecar_configuration;
-		if (SparkResolveRuntimePath(root, dep.tokenizer_asset_path,
-				asset_path, (uint32_t)sizeof(asset_path)) != SPARK_STATUS_OK)
-		{
-			fprintf(stderr, "model_api: tokenizer asset path %s is not a "
-				"valid runtime-root-relative path\n", dep.tokenizer_asset_path);
-			return 1;
-		}
+		if (SparkResolveRuntimePath(root, dep.tokenizer_asset_path, asset_path, (uint32_t)sizeof(asset_path)) != SPARK_STATUS_OK)
+			return api_failf("model_api: tokenizer asset path %s is not a valid runtime-root-relative path\n", dep.tokenizer_asset_path);
 		memset(&sidecar_configuration, 0, sizeof(sidecar_configuration));
 		sidecar_configuration.abi_version = SPARK_TOKENIZER_SIDECAR_ABI_VERSION;
-		sidecar_configuration.descriptor_bytes =
-			SPARK_TOKENIZER_SIDECAR_CONFIGURATION_DESCRIPTOR_BYTES;
+		sidecar_configuration.descriptor_bytes = SPARK_TOKENIZER_SIDECAR_CONFIGURATION_DESCRIPTOR_BYTES;
 		sidecar_configuration.asset_path = asset_path;
 		sidecar_configuration.format = SPARK_TOKENIZER_SIDECAR_FORMAT_AUTO;
 		if (SparkTokenizerSidecarLoad(&Sidecar, &sidecar_configuration) != SPARK_STATUS_OK)
-		{
-			fprintf(stderr, "model_api: tokenizer sidecar load FAILED for %s "
-				"(deployment promised text serving); refusing to start\n",
-				asset_path);
-			return 1;
-		}
+			return api_failf("model_api: tokenizer sidecar load FAILED for %s (deployment promised text serving); refusing to start\n", asset_path);
 		{
 			char actual_sha256[SPARK_SHA256_HEX_BYTES];
 			uint32_t mismatch = 0u;
 			if ((uint64_t)Sidecar.tokenizer.maximum_token_id + 1u != dep.tokenizer_vocabulary_size)
 				mismatch |= 1u;
-			if (SparkSha256File(asset_path, actual_sha256) != SPARK_STATUS_OK ||
-				strcmp(actual_sha256, dep.tokenizer_asset_sha256) != 0)
+			if (SparkSha256File(asset_path, actual_sha256) != SPARK_STATUS_OK || strcmp(actual_sha256, dep.tokenizer_asset_sha256) != 0)
 				mismatch |= 2u;
 			if (mismatch != 0u)
-			{
-				fprintf(stderr, "model_api: tokenizer asset %s does not match the "
-					"deployment (%s%s): declared vocab=%u sha256=%s, actual vocab=%llu; "
-					"refusing to start\n",
-					asset_path,
-					(mismatch & 1u) != 0u ? "vocabulary_size " : "",
-					(mismatch & 2u) != 0u ? "sha256" : "",
-					dep.tokenizer_vocabulary_size, dep.tokenizer_asset_sha256,
-					(unsigned long long)Sidecar.tokenizer.maximum_token_id + 1ull);
-				return 1;
-			}
+				return api_failf("model_api: tokenizer asset %s does not match the deployment (%s%s): declared vocab=%u sha256=%s, actual vocab=%llu; refusing to start\n",
+					asset_path, (mismatch & 1u) != 0u ? "vocabulary_size " : "", (mismatch & 2u) != 0u ? "sha256" : "",
+					dep.tokenizer_vocabulary_size, dep.tokenizer_asset_sha256, (unsigned long long)Sidecar.tokenizer.maximum_token_id + 1ull);
 		}
 		HaveSidecar = 1;
 		TextPromptPrefixCount = dep.tokenizer_text_prompt_prefix_count;
 		memcpy(TextPromptPrefix, dep.tokenizer_text_prompt_prefix_ids, (size_t)TextPromptPrefixCount * sizeof(uint32_t));
-		fprintf(stderr, "model_api: tokenizer sidecar ready format=%u "
-			"vocab=%llu asset=%s text_prompt_prefix_tokens=%u\n", Sidecar.format,
+		fprintf(stderr, "model_api: tokenizer sidecar ready format=%u vocab=%llu asset=%s text_prompt_prefix_tokens=%u\n", Sidecar.format,
 			(unsigned long long)Sidecar.tokenizer.maximum_token_id + 1ull, asset_path, TextPromptPrefixCount);
 	}
 	else
-		fprintf(stderr, "model_api: no tokenizer in deployment; text prompts "
-			"will be rejected (prompt_token_ids accepted)\n");
+		fprintf(stderr, "model_api: no tokenizer in deployment; text prompts will be rejected (prompt_token_ids accepted)\n");
 	if (dep.chat_template.declared != 0u)
 	{
 		const char *unresolved = 0;
-		if (!HaveSidecar ||
-			SparkChatTemplateResolveStops(&dep.chat_template, Sidecar.tokenizer.special_tokens,
-				Sidecar.tokenizer.special_token_count, ChatStopTokens, &ChatStopTokenCount,
-				&unresolved) != SPARK_STATUS_OK)
-		{
-			fprintf(stderr, "model_api: chat_template declared but %s%s%s; refusing to start\n",
-				HaveSidecar ? "stop marker " : "the deployment has no tokenizer",
-				unresolved != 0 ? unresolved : "",
+		if (!HaveSidecar || SparkChatTemplateResolveStops(&dep.chat_template, Sidecar.tokenizer.special_tokens, Sidecar.tokenizer.special_token_count,
+				ChatStopTokens, &ChatStopTokenCount, &unresolved) != SPARK_STATUS_OK)
+			return api_failf("model_api: chat_template declared but %s%s%s; refusing to start\n",
+				HaveSidecar ? "stop marker " : "the deployment has no tokenizer", unresolved != 0 ? unresolved : "",
 				unresolved != 0 ? " is not exactly one special token of the tokenizer, or a declared control marker" : "");
-			return 1;
-		}
 		ChatTemplate = &dep.chat_template;
 		fprintf(stderr, "model_api: chat_template declared stop_markers=%u\n", ChatStopTokenCount);
 	}
 	else
-		fprintf(stderr, "model_api: no chat_template in deployment; messages requests "
-			"will be rejected (prompt and prompt_token_ids accepted)\n");
+		fprintf(stderr, "model_api: no chat_template in deployment; messages requests will be rejected (prompt and prompt_token_ids accepted)\n");
 	signal(SIGPIPE, SIG_IGN);
 	fprintf(stderr, "model_api: open files limit %llu\n", (unsigned long long)api_raise_open_files());
 	signal(SIGALRM, api_stop_bound_signal);
