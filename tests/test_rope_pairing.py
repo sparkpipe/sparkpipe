@@ -65,11 +65,14 @@ def kernel_offers_both():
     text = (ROOT / "inference" / "kernels" / "attn.cuh").read_text()
     if "LM_ROPE_INTERLEAVED" not in text or "LM_ROPE_HALF_SPLIT" not in text:
         return "attn.cuh does not declare both pairings"
-    body = re.search(r"void LmRopeRotate\(.*?\n\}", text, re.S)
+    if "PAIRING == LM_ROPE_INTERLEAVED" not in text:
+        return "attn.cuh no longer forwards the RoPE pairing flag"
+    skl2 = (ROOT / "skl2" / "kernels" / "norm_rope.skl2").read_text()
+    body = re.search(r"sh_attn_rope_row_256\b.*?\n\}", skl2, re.S)
     if not body:
-        return "LmRopeRotate is gone; the pairing is hardcoded again"
-    if "index * 2u" not in body.group(0) or "half + index" not in body.group(0):
-        return "LmRopeRotate no longer computes two distinct offsets"
+        return "sh_attn_rope_row_256 is gone; the pairing is hardcoded again"
+    if "(idx << 1)" not in body.group(0) or "(half + idx)" not in body.group(0):
+        return "sh_attn_rope_row_256 no longer computes two distinct offsets"
     return None
 
 

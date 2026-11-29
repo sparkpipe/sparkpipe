@@ -508,8 +508,12 @@ def main() -> int:
         in resident
         and "allow_adapter != 0u ? &budget : 0" in resident
         and "budget.refused == 0u; offset++)" in resident
-        and "if ( budget == 0 || budget->allowed == 0u ||\n\t\t\t\tbudget->refused != 0u ||\n\t\t\t\t(budget->serial != 0u && budget->ops != 0u) )\n\t\t\t\treturn(SPARK_STATUS_OK);"
-        in resident
+        and (
+            "if ( budget == 0 || budget->allowed == 0u ||\n\t\t\t\tbudget->refused != 0u ||\n\t\t\t\t(budget->serial != 0u && budget->ops != 0u) )\n\t\t\t\treturn(SPARK_STATUS_OK);"
+            in resident
+            or "if ( budget == 0 || budget->allowed == 0u || budget->refused != 0u || (budget->serial != 0u && budget->ops != 0u) )\n\t\t\t\treturn(SPARK_STATUS_OK);"
+            in resident
+        )
         and "if ( status == SPARK_STATUS_BUSY )\n\t\t\t{\n\t\t\t\tbudget->refused = 1u;\n\t\t\t\treturn(SPARK_STATUS_OK);\n\t\t\t}"
         in resident
         and "budget->ops++;\n\t\t\truntime->adapter_op_count++" in resident,

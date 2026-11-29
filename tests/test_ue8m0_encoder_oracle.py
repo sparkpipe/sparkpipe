@@ -64,21 +64,24 @@ def main() -> int:
     failures = []
 
     # 1. source contract -----------------------------------------------------
-    dtype = (ROOT / "inference/kernels/dtype.cuh").read_text()
+    dtype_path = ROOT / "tests/cuda_helpers/inference/kernels/dtype.cuh"
+    dtype = dtype_path.read_text()
     if 'cvt.rn.satfinite.ue8m0x2.f32' not in dtype:
         failures.append("dtype.cuh no longer encodes UE8M0 with cvt.rn")
-    for path in (ROOT / "inference").rglob("*.cuh"):
-        if "cvt.rz" in path.read_text() and "ue8m0" in path.read_text():
+    for base, pattern in (
+        (ROOT / "inference", "*.cuh"),
+        (ROOT / "inference", "*.h"),
+        (ROOT / "modules", "*.cu"),
+        (ROOT / "skl2", "*.skl2"),
+        (ROOT / "skl2", "*.py"),
+        (ROOT / "tests/cuda_helpers", "*.cuh"),
+    ):
+        for path in base.rglob(pattern):
             body = path.read_text()
-            for line in body.splitlines():
-                if "cvt.rz" in line and "ue8m0" in line:
-                    failures.append(f"{path.name}: .rz UE8M0 conversion remains: {line.strip()}")
-    for path in (ROOT / "modules").rglob("*.cu"):
-        body = path.read_text()
-        if "cvt.rz" in body and "ue8m0" in body:
-            for line in body.splitlines():
-                if "cvt.rz" in line and "ue8m0" in line:
-                    failures.append(f"{path.name}: .rz UE8M0 conversion remains: {line.strip()}")
+            if "cvt.rz" in body and "ue8m0" in body:
+                for line in body.splitlines():
+                    if "cvt.rz" in line and "ue8m0" in line:
+                        failures.append(f"{path.name}: .rz UE8M0 conversion remains: {line.strip()}")
 
     # 2. the oracle sweep: encoder matches round-to-nearest-even -------------
     for octave in range(-24, 25):
