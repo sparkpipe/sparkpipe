@@ -2,7 +2,7 @@
 #include "sparkpipe/spark_error_site.h"
 #include "sparkpipe/spark_weightd.h"
 #include "sparkpipe/spark_tp_device_collective.h"
-#include "sparkpipe/spark_tp_mesh_kernels.cuh"
+#include "sparkpipe/spark_tp_mesh_kernels.h"
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
 #include <poll.h>

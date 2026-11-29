@@ -89,7 +89,6 @@ PENDING = {
     "inference/kernels/layer_kind.cuh": {"rename": 1},
     "inference/kernels/tensor_map.cuh": {"rename": 1},
     "model-families/k3/source/config.h": {"device-include": 1},
-    "model-families/common/include/sparkpipe/spark_lm_certified_launch.h": {"device-include": 1, "token": 1},
     "ring/transport/hidden_transport.c": {"handle": 1},
     "ring/transport/rdma.c": {"handle": 1},
     "ring/transport/tp_device_collective.c": {"handle": 10},

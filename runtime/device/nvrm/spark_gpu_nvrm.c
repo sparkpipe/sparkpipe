@@ -2,12 +2,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 #include "sparkpipe/spark_error_site.h"
 #include "runtime/device/device_backend.h"
 #include "runtime/device/nvrm/nvrm_register.h"
 #include "runtime/device/nvrm/nvrm_occupancy.h"
-#include "runtime/device/nvrm/spark_gpu_nvrm.h"
+#define SPARKPIPE_DEVICE_NVRM 1
+#include "sparkpipe/spark_gpu.h"
 
 #define GPU_OWNER "hosted launches"
 
@@ -1351,4 +1351,49 @@ SparkGpuError SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(int *blocks, con
 		GPU_REFUSE_IN("occupancy",SPARK_STATUS_INVALID_ARGUMENT,"the device reported no per-multiprocessor limits");
 	*blocks = (int)SparkNvrmOccupancy(&limits,(uint32_t)block_threads,registers,shared + (uint32_t)shared_bytes);
 	return(SPARK_GPU_SUCCESS);
+}
+
+SparkGpuError SparkGpuLaunchArgs(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
+	const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count,
+	uint32_t kernel_index, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz,
+	uint32_t dependent, size_t shared_bytes, SparkGpuStream stream, const SparkGpuArg *args, uint32_t arg_count)
+{
+	const uint32_t grid[3] = { gx, gy, gz }, block[3] = { bx, by, bz };
+	SparkDeviceParameter layout[32];
+	_Alignas(64) uint8_t packed[1024];
+	uint32_t offset = 0u;
+	if ( arg_count > 32u || (arg_count != 0u && args == 0) ) return SPARK_GPU_ERROR_INVALID_VALUE;
+	for ( uint32_t i = 0u; i < arg_count; i++ )
+	{
+		const uint32_t al = args[i].align != 0u ? (uint32_t)args[i].align : 1u;
+		offset = (offset + al - 1u) / al * al;
+		if ( offset + args[i].bytes > sizeof(packed) ) return SPARK_GPU_ERROR_INVALID_VALUE;
+		layout[i].offset = offset; layout[i].bytes = args[i].bytes; layout[i].align = al;
+		memcpy(packed + offset,args[i].ext != 0 ? args[i].ext : (const void *)&args[i].v,args[i].bytes);
+		offset += args[i].bytes;
+	}
+	return SparkNvrmLaunchEmbedded(bundle_key,cubin,cubin_bytes,manifest,manifest_bytes,names,kernel_count,
+		kernel_index,grid,block,dependent,shared_bytes,stream,packed,layout,arg_count,offset);
+}
+
+static struct { const void *key; uint64_t gen; void *ptr; } nvrm_zero_buffers[16u];
+static uint32_t nvrm_zero_buffer_count;
+
+void *SparkGpuContextZeroBuffer(const void *key, size_t bytes)
+{
+	const uint64_t gen = __atomic_load_n(&gpu_embedded_generation,__ATOMIC_ACQUIRE);
+	void *ptr = 0;
+	if ( key == 0 || bytes == 0u || GpuReady() != SPARK_STATUS_OK ) return 0;
+	pthread_mutex_lock(&gpu_mutex);
+	for ( uint32_t i = 0u; i < nvrm_zero_buffer_count; i++ )
+		if ( nvrm_zero_buffers[i].key == key && nvrm_zero_buffers[i].gen == gen )
+		{ ptr = nvrm_zero_buffers[i].ptr; pthread_mutex_unlock(&gpu_mutex); return ptr; }
+	pthread_mutex_unlock(&gpu_mutex);
+	if ( SparkGpuMalloc(&ptr,bytes) != SPARK_GPU_SUCCESS ) return 0;
+	if ( SparkGpuMemset(ptr,0,bytes) != SPARK_GPU_SUCCESS ) { (void)SparkGpuFree(ptr); return 0; }
+	pthread_mutex_lock(&gpu_mutex);
+	if ( nvrm_zero_buffer_count < 16u )
+	{ nvrm_zero_buffers[nvrm_zero_buffer_count].key = key; nvrm_zero_buffers[nvrm_zero_buffer_count].gen = gen; nvrm_zero_buffers[nvrm_zero_buffer_count++].ptr = ptr; }
+	pthread_mutex_unlock(&gpu_mutex);
+	return ptr;
 }

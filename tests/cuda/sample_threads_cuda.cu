@@ -4,7 +4,7 @@
 #include <string.h>
 
 #include "runtime/launch.h"
-#include "inference/kernels/sample.cuh"
+#include "inference/kernels/sample.h"
 
 #define PROBE_THREADS 1024u
 #define PROBE_VOCAB 163840u

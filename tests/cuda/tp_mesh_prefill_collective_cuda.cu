@@ -7,8 +7,8 @@
 #include <string.h>
 #include <time.h>
 
-#include "sparkpipe/spark_tp_mesh_kernels.cuh"
-#include "inference/runner/mesh_fast_kernels.cuh"
+#include "sparkpipe/spark_tp_mesh_kernels.h"
+#include "inference/runner/mesh_fast_kernels.h"
 
 static uint32_t g_checks = 0u;
 static uint32_t g_failures = 0u;

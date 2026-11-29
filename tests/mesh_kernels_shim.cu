@@ -1,1 +1,1 @@
-#include "sparkpipe/spark_tp_mesh_kernels.cuh"
+#include "sparkpipe/spark_tp_mesh_kernels.h"

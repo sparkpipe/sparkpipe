@@ -197,7 +197,7 @@ def check_lane_memory_plan(failures):
     import stage_lane
 
     lanes_doc = json.loads((ROOT / "deployment" / "lanes.json").read_text(encoding="utf-8"))
-    runner_src = (ROOT / "inference" / "runner" / "stage_runner.cu").read_text(encoding="utf-8")
+    runner_src = (ROOT / "inference" / "runner" / "stage_runner.c").read_text(encoding="utf-8")
     ar_src = (ROOT / "skl2" / "stdlib" / "allreduce.skl2").read_text(encoding="utf-8")
     m_max = re.search(r"#define\s+STAGE_RUNNER_GRAPH_MAX_ACTIVE_DEFAULT\s+(\d+)u", runner_src)
     if not m_max and "SKL2_ALLREDUCE_GRAPH_MAX_ACTIVE" in runner_src:

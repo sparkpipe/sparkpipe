@@ -5,6 +5,7 @@
 #include <mutex>
 #include <utility>
 #include <vector>
+#include "sparkpipe/spark_gpu.h"
 
 #define LM_LAUNCH(kernel, grid, block, shared, stream, ...) \
 	LM_UNPAREN kernel<<<(grid), (block), (shared), (stream)>>>(__VA_ARGS__)
@@ -48,12 +49,7 @@ static cudaError_t LmLaunchClusterKernel(void (*kernel)(Parameters...), dim3 gri
 	return(cudaLaunchKernelEx(&config,kernel,std::forward<Arguments>(arguments)...));
 }
 
-typedef struct LmKernelOptInEntry
-{
-	const void *kernel;
-	uint64_t device_mask;
-}
-LmKernelOptInEntry;
+typedef struct LmKernelOptInEntry { const void *kernel; uint64_t device_mask; } LmKernelOptInEntry;
 
 static int32_t LmKernelSharedMemoryOptIn(const void *kernel, uint32_t shared_bytes)
 {
@@ -64,94 +60,104 @@ static int32_t LmKernelSharedMemoryOptIn(const void *kernel, uint32_t shared_byt
 	uint64_t device_bit;
 	uint32_t index;
 	int device_index;
-
-	if ( kernel == 0 )
-		return(LM_LAUNCH_ERR_ATTRIBUTE);
-	status = cudaGetDevice(&device_index);
-	if ( status != cudaSuccess )
-		return(LM_LAUNCH_ERR_ATTRIBUTE);
-	if ( device_index < 0
-		|| (uint32_t)device_index >= LM_LAUNCH_MAX_TRACKED_DEVICES )
-		return(LM_LAUNCH_ERR_ATTRIBUTE);
+	if ( kernel == 0 || cudaGetDevice(&device_index) != cudaSuccess || device_index < 0 || (uint32_t)device_index >= LM_LAUNCH_MAX_TRACKED_DEVICES )
+		return LM_LAUNCH_ERR_ATTRIBUTE;
 	device_bit = UINT64_C(1) << (uint32_t)device_index;
+	std::lock_guard<std::mutex> lock(grant_mutex);
+	for ( index = 0u; index < grant_count; index++ )
+		if ( grants[index].kernel == kernel )
+		{
+			if ( (grants[index].device_mask & device_bit) != 0u ) return LM_LAUNCH_OK;
+			break;
+		}
+	if ( index == grant_count )
 	{
-		std::lock_guard<std::mutex> lock(grant_mutex);
-		for ( index = 0u; index < grant_count; index++ )
-		{
-			if ( grants[index].kernel == kernel )
-			{
-				if ( (grants[index].device_mask & device_bit) != 0u )
-					return(LM_LAUNCH_OK);
-				break;
-			}
-		}
-		if ( index == grant_count )
-		{
-			if ( grant_count >= LM_LAUNCH_MAX_OPTIN_KERNELS )
-				return(LM_LAUNCH_ERR_ATTRIBUTE);
-			grants[grant_count].kernel = kernel;
-			grants[grant_count].device_mask = 0u;
-			grant_count++;
-		}
-		status = cudaFuncSetAttribute(kernel,
-			cudaFuncAttributeMaxDynamicSharedMemorySize,(int)shared_bytes);
-		if ( status == cudaSuccess )
-			grants[index].device_mask |= device_bit;
+		if ( grant_count >= LM_LAUNCH_MAX_OPTIN_KERNELS ) return LM_LAUNCH_ERR_ATTRIBUTE;
+		grants[grant_count].kernel = kernel;
+		grants[grant_count++].device_mask = 0u;
 	}
-	return(status == cudaSuccess ? LM_LAUNCH_OK : LM_LAUNCH_ERR_ATTRIBUTE);
+	status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)shared_bytes);
+	if ( status == cudaSuccess ) grants[index].device_mask |= device_bit;
+	return status == cudaSuccess ? LM_LAUNCH_OK : LM_LAUNCH_ERR_ATTRIBUTE;
 }
 
-template<typename BundleTag>
-struct LmEmbeddedCache
+static inline cudaError_t LmCudaResolveEmbedded(const void *key, const uint8_t *cubin, const char *const *names, uint32_t count, uint32_t id, size_t shared, CUfunction *out)
 {
-	static inline cudaError_t Resolve(const uint8_t *cubin, const char *const *names, uint32_t count, uint32_t id, size_t shared, CUfunction *out)
+	struct Slot { const void *key; CUcontext ctx; CUmodule mod; std::vector<CUfunction> fns; std::vector<uint32_t> max_dyn; };
+	static std::mutex lock;
+	static std::vector<Slot> slots;
+	CUcontext ctx = 0;
+	if ( key == 0 || cubin == 0 || names == 0 || id >= count ) return cudaErrorInvalidValue;
+	if ( (cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) && (cudaFree(0) != cudaSuccess || cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) )
+		return cudaErrorInvalidValue;
+	std::lock_guard<std::mutex> guard(lock);
+	Slot *slot = 0;
+	for ( auto &s : slots ) if ( s.key == key && s.ctx == ctx ) { slot = &s; break; }
+	if ( slot == 0 )
 	{
-		static std::mutex lock;
-		static CUcontext cached_ctx = 0;
-		static CUmodule mod = 0;
-		static std::vector<CUfunction> fns;
-		static std::vector<uint32_t> max_dyn;
-		CUcontext ctx = 0;
-		if ( id >= count )
-			return cudaErrorInvalidValue;
-		if ( (cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) && (cudaFree(0) != cudaSuccess || cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) )
-			return cudaErrorInvalidValue;
-		std::lock_guard<std::mutex> guard(lock);
-		if ( ctx != cached_ctx || mod == 0 )
+		CUstreamCaptureMode cm = CU_STREAM_CAPTURE_MODE_RELAXED;
+		cuThreadExchangeStreamCaptureMode(&cm);
+		Slot ns = { key, ctx, 0, {}, {} };
+		CUresult mr = cuModuleLoadData(&ns.mod, cubin);
+		if ( mr == CUDA_SUCCESS )
 		{
-			CUstreamCaptureMode cm = CU_STREAM_CAPTURE_MODE_RELAXED;
-			cuThreadExchangeStreamCaptureMode(&cm);
-			CUresult mr = cuModuleLoadData(&mod, cubin);
-			if ( mr == CUDA_SUCCESS )
-			{
-				fns.assign(count, 0);
-				max_dyn.assign(count, 49152u);
-				for ( uint32_t i = 0u; i < count; ++i )
-					if ( (mr = cuModuleGetFunction(&fns[i], mod, names[i])) != CUDA_SUCCESS )
-						break;
-				if ( mr == CUDA_SUCCESS )
-					cached_ctx = ctx;
-				else
-					mod = 0;
-			}
-			cuThreadExchangeStreamCaptureMode(&cm);
-			if ( mr != CUDA_SUCCESS )
-				return cudaErrorInvalidDeviceFunction;
+			ns.fns.assign(count, 0); ns.max_dyn.assign(count, 49152u);
+			for ( uint32_t i = 0u; i < count; ++i ) if ( (mr = cuModuleGetFunction(&ns.fns[i], ns.mod, names[i])) != CUDA_SUCCESS ) break;
 		}
-		if ( shared > max_dyn[id] )
-		{
-			CUstreamCaptureMode cm = CU_STREAM_CAPTURE_MODE_RELAXED;
-			cuThreadExchangeStreamCaptureMode(&cm);
-			CUresult ar = cuFuncSetAttribute(fns[id], CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, (int)shared);
-			cuThreadExchangeStreamCaptureMode(&cm);
-			if ( ar != CUDA_SUCCESS )
-				return cudaErrorInvalidValue;
-			max_dyn[id] = (uint32_t)shared;
-		}
-		*out = fns[id];
-		return cudaSuccess;
+		cuThreadExchangeStreamCaptureMode(&cm);
+		if ( mr != CUDA_SUCCESS ) return cudaErrorInvalidDeviceFunction;
+		slots.push_back(std::move(ns));
+		slot = &slots.back();
 	}
-};
+	if ( shared > slot->max_dyn[id] )
+	{
+		CUstreamCaptureMode cm = CU_STREAM_CAPTURE_MODE_RELAXED;
+		cuThreadExchangeStreamCaptureMode(&cm);
+		CUresult ar = cuFuncSetAttribute(slot->fns[id], CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, (int)shared);
+		cuThreadExchangeStreamCaptureMode(&cm);
+		if ( ar != CUDA_SUCCESS ) return cudaErrorInvalidValue;
+		slot->max_dyn[id] = (uint32_t)shared;
+	}
+	*out = slot->fns[id];
+	return cudaSuccess;
+}
+
+extern "C" __attribute__((weak)) SparkGpuError SparkGpuLaunchArgs(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
+	const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count, uint32_t kernel_index,
+	uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz, uint32_t dependent, size_t shared_bytes,
+	SparkGpuStream stream, const SparkGpuArg *args, uint32_t arg_count)
+{
+	(void)cubin_bytes; (void)manifest; (void)manifest_bytes;
+	CUfunction fn = 0;
+	void *ptrs[32];
+	if ( arg_count > 32u || (arg_count != 0u && args == 0) ) return cudaErrorInvalidValue;
+	cudaError_t st = LmCudaResolveEmbedded(bundle_key, cubin, names, kernel_count, kernel_index, shared_bytes, &fn);
+	if ( st != cudaSuccess ) return st;
+	for ( uint32_t i = 0u; i < arg_count; ++i ) ptrs[i] = (void *)(args[i].ext != 0 ? args[i].ext : (const void *)&args[i].v);
+	CUlaunchAttribute attr = {};
+	attr.id = CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION;
+	attr.value.programmaticStreamSerializationAllowed = 1;
+	CUlaunchConfig cfg = { gx, gy, gz, bx, by, bz, (unsigned int)shared_bytes, (CUstream)stream, dependent != 0u ? &attr : 0, dependent != 0u ? 1u : 0u };
+	return cuLaunchKernelEx(&cfg, fn, ptrs, 0) == CUDA_SUCCESS ? cudaSuccess : cudaErrorLaunchFailure;
+}
+
+extern "C" __attribute__((weak)) void *SparkGpuContextZeroBuffer(const void *key, size_t bytes)
+{
+	struct ZeroSlot { const void *key; CUcontext ctx; CUdeviceptr ptr; };
+	static std::mutex lock;
+	static std::vector<ZeroSlot> slots;
+	CUcontext ctx = 0;
+	if ( key == 0 || bytes == 0u ) return 0;
+	if ( (cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) && (cudaFree(0) != cudaSuccess || cuCtxGetCurrent(&ctx) != CUDA_SUCCESS || ctx == 0) )
+		return 0;
+	std::lock_guard<std::mutex> guard(lock);
+	for ( const auto &s : slots ) if ( s.key == key && s.ctx == ctx ) return (void *)(uintptr_t)s.ptr;
+	CUdeviceptr ptr = 0;
+	if ( cuMemAlloc(&ptr, bytes) != CUDA_SUCCESS ) return 0;
+	if ( cuMemsetD8(ptr, 0u, bytes) != CUDA_SUCCESS ) { (void)cuMemFree(ptr); return 0; }
+	slots.push_back({ key, ctx, ptr });
+	return (void *)(uintptr_t)ptr;
+}
 
 template<typename BundleTag, bool Dependent = true, typename... Args>
 static inline cudaError_t LmLaunchEmbedded(const uint8_t *cubin, uint64_t cubin_bytes, const char *manifest, uint64_t manifest_bytes,
@@ -159,9 +165,8 @@ static inline cudaError_t LmLaunchEmbedded(const uint8_t *cubin, uint64_t cubin_
 {
 	(void)cubin_bytes; (void)manifest; (void)manifest_bytes;
 	CUfunction fn = 0;
-	cudaError_t st = LmEmbeddedCache<BundleTag>::Resolve(cubin, names, count, id, shared, &fn);
-	if ( st != cudaSuccess )
-		return st;
+	cudaError_t st = LmCudaResolveEmbedded(cubin, cubin, names, count, id, shared, &fn);
+	if ( st != cudaSuccess ) return st;
 	void *ptrs[] = { (void *)&args... };
 	CUlaunchAttribute attr = {};
 	attr.id = CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION;

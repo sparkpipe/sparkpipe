@@ -6,7 +6,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 collective = (ROOT / "skl2/kernels/collective.skl2").read_text()
-launcher = (ROOT / "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.cuh").read_text()
+launcher = (ROOT / "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h").read_text()
 
 assert "ALLREDUCESKL2_tp_mesh_wait" in launcher, "SparkTpLaunchMeshWait must launch skl2 tp_mesh_wait"
 
