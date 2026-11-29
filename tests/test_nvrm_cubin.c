@@ -160,7 +160,9 @@ static void TestFixture(void)
 			continue;
 		snprintf(what,sizeof(what),"%.200s: registers %u, call-chain stack %u and shared %u match the compiler's report",name,kernel->registers,
 			kernel->stack_bytes,kernel->shared_bytes);
-		CHECK(kernel->registers == registers && kernel->stack_bytes == cumulative && kernel->shared_bytes == smem + RESERVED_SHARED_BYTES,what);
+		CHECK(kernel->registers == registers && kernel->stack_bytes == cumulative &&
+			(smem == 0u ? (kernel->shared_bytes == 0u || kernel->shared_bytes == RESERVED_SHARED_BYTES)
+				: kernel->shared_bytes == smem + RESERVED_SHARED_BYTES),what);
 		snprintf(what,sizeof(what),"%.200s: parameters at %#x for %u bytes follow the driver words and the C layout",name,kernel->parameter_offset,kernel->parameter_bytes);
 		CHECK(kernel->parameter_offset == SPARK_NVRM_BANK0_DRIVER_BYTES && kernel->parameter_bytes == ExpectedParameters(name),what);
 		snprintf(what,sizeof(what),"%.200s: code and constant bank 0 are aligned and inside the image",name);

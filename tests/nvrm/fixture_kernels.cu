@@ -1,6 +1,5 @@
 #include <stdint.h>
 
-#include "inference/kernels/norm.cuh"
 #include "tests/nvrm/fixture_kernels.h"
 
 extern "C" __global__ void SparkNvrmFirstLight(uint32_t *output, uint32_t value)
@@ -65,7 +64,7 @@ template __global__ void SparkNvrmLongTemplate<SparkNvrmFixtureValue, SparkNvrmF
 }
 
 template<uint32_t THREADS>
-__global__ void LmBf16RmsNormKernel(const uint16_t *input, const uint16_t *weight, uint16_t *output, uint32_t dimension,
+__global__ void __launch_bounds__(THREADS, 1) LmBf16RmsNormKernel(const uint16_t *input, const uint16_t *weight, uint16_t *output, uint32_t dimension,
 	uint32_t row_stride, float epsilon)
 {
 	const uint32_t index = blockIdx.x * blockDim.x + threadIdx.x;
@@ -74,7 +73,7 @@ __global__ void LmBf16RmsNormKernel(const uint16_t *input, const uint16_t *weigh
 }
 
 template<uint32_t THREADS, class Weight, bool ROUND_FIRST = false>
-__global__ void LmFusedResidualRmsNormKernel(const uint16_t *__restrict__ input_bf16,
+__global__ void __launch_bounds__(THREADS, 1) LmFusedResidualRmsNormKernel(const uint16_t *__restrict__ input_bf16,
 	const uint16_t *__restrict__ residual_bf16, const Weight *__restrict__ weight, uint16_t *__restrict__ residual_out_bf16,
 	uint16_t *__restrict__ output_bf16, uint32_t dimension, uint32_t row_stride, float epsilon)
 {
