@@ -1132,6 +1132,99 @@ static void TestHybridCompletionGroups(void)
     }
 }
 
+static void TestDynamicAdapterCompletion(void *context,const SparkModelServingCompletion *completion)
+{
+	uint32_t *count = (uint32_t *)context;
+	assert(count != 0 && completion != 0 && completion->status == SPARK_STATUS_OK);
+	(*count)++;
+}
+
+static void TestDynamicAdapterResetAbortsPrepared(void)
+{
+	SparkModelServingAdapterDynamicLibrary library;
+	SparkModelServingAdapterConfiguration config;
+	SparkModelServingSubmission submission;
+	SparkModelServingLane lane;
+	uint32_t token_id = 11u,row_lane = 0u,completed = 0u,dummy_stream = 1u;
+	uint64_t row_pos = 0u,row_seq = 7u;
+	uint8_t hidden_out[128],sideband_out[16];
+	void *state = 0;
+	assert(SparkModelServingAdapterLoadInterfaceFromSharedObject(TEST_MODEL_SERVING_ADAPTER_MODULE_PATH,0u,&library) == SPARK_STATUS_OK);
+	memset(&config,0,sizeof(config));
+	config.abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION;
+	config.descriptor_bytes = SPARK_MODEL_SERVING_ADAPTER_CONFIGURATION_BYTES;
+	config.runtime_limits.abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION;
+	config.runtime_limits.descriptor_bytes = SPARK_MODEL_SERVING_RUNTIME_LIMITS_BYTES;
+	config.runtime_limits.max_inflight_submission_count = 2u;
+	config.runtime_limits.max_active_sequence_count = 16u;
+	config.runtime_limits.max_input_row_count = 32u;
+	config.runtime_limits.resident_sequence_capacity = 32u;
+	config.runtime_limits.kv_logical_page_capacity = 256u;
+	config.runtime_limits.kv_physical_page_capacity = 32u;
+	config.runtime_limits.output_vocabulary = 32000u;
+	config.stage_index = 0u;
+	config.runtime_root = ".";
+	config.node_id = "node0";
+	config.node_target = "local";
+	config.adapter_configuration_path = "tests/fixtures/model_serving_adapter_config.json";
+	config.driver_shared_object_path = TEST_MODEL_SERVING_ADAPTER_MODULE_PATH;
+	config.driver_program_name = library.adapter_interface.descriptor->driver_program_name;
+	config.execution_stream = &dummy_stream;
+	config.completion_function = TestDynamicAdapterCompletion;
+	config.completion_context = &completed;
+	assert(library.adapter_interface.initialize(&config,&state) == SPARK_STATUS_OK && state != 0);
+	memset(&lane,0,sizeof(lane));
+	lane.request_id = 1u;
+	lane.request_generation = 1u;
+	lane.step_generation = 1u;
+	lane.sequence_id = 7u;
+	lane.resident_sequence_slot = 0u;
+	lane.flags = SPARK_MODEL_SERVING_LANE_FLAG_OUTPUT_TOKEN;
+	lane.sequence_position = 0u;
+	lane.context_token_count = 1u;
+	lane.input_token_id = 11u;
+	memset(&submission,0,sizeof(submission));
+	submission.abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION;
+	submission.descriptor_bytes = SPARK_MODEL_SERVING_SUBMISSION_BYTES;
+	submission.work_kind = SPARK_MODEL_SERVING_WORK_KIND_PREFILL;
+	submission.tokens_per_sequence = 1u;
+	submission.submission_id = 1u;
+	submission.request_id = 1u;
+	submission.sequence_id = 7u;
+	submission.control_generation = 1u;
+	submission.transaction_id = 1u;
+	submission.dispatch_generation = 1u;
+	submission.request_generation = 1u;
+	submission.step_generation = 1u;
+	submission.active_sequence_count = 1u;
+	submission.lane_count = 1u;
+	submission.row_count = submission.token_count = submission.new_token_count = 1u;
+	submission.lanes = &lane;
+	submission.token_ids = &token_id;
+	submission.row_lane_indices = &row_lane;
+	submission.row_positions = &row_pos;
+	submission.row_sequence_ids = &row_seq;
+	submission.hidden_output_address = hidden_out;
+	submission.hidden_output_bytes = sizeof(hidden_out);
+	submission.boundary_sideband_output_address = sideband_out;
+	submission.boundary_sideband_output_bytes = sizeof(sideband_out);
+	assert(library.adapter_interface.prefetch(state,&submission,1u) == SPARK_STATUS_OK);
+	assert(library.adapter_interface.reset(state,2u) == SPARK_STATUS_OK);
+	submission.submission_id = 2u;
+	submission.transaction_id = 2u;
+	submission.control_generation = 2u;
+	assert(library.adapter_interface.prefetch(state,&submission,1u) == SPARK_STATUS_OK);
+	assert(library.adapter_interface.resolve_prefetch(state,&submission,SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_COMMIT) == SPARK_STATUS_OK);
+	assert(library.adapter_interface.reset(state,3u) == SPARK_STATUS_OK);
+	submission.control_generation = 3u;
+	assert(library.adapter_interface.prefetch(state,&submission,1u) == SPARK_STATUS_OK);
+	assert(library.adapter_interface.resolve_prefetch(state,&submission,SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_COMMIT) == SPARK_STATUS_OK);
+	assert(library.adapter_interface.submit(state,&submission) == SPARK_STATUS_OK);
+	assert(completed == 1u);
+	library.adapter_interface.destroy(state);
+	SparkModelServingAdapterUnloadInterface(&library);
+}
+
 static void TestDynamicLoader(void)
 {
 	SparkModelServingAdapterDynamicLibrary library;
@@ -1139,6 +1232,7 @@ static void TestDynamicLoader(void)
 	assert(strcmp(library.adapter_interface.descriptor->model_id,"test/model") == 0);
 	SparkModelServingAdapterUnloadInterface(&library);
 	assert(library.dynamic_library == 0);
+	TestDynamicAdapterResetAbortsPrepared();
 }
 
 static void TestVerifySubmission(void)

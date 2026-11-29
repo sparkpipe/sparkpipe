@@ -39,6 +39,9 @@ typedef struct TestSession
 	SparkModelResidentdOutput outputs[4];
 	uint8_t messages[4][65536];
 	uint32_t reset_calls;
+	uint32_t resolve_calls;
+	uint32_t last_resolution;
+	uint32_t submit_calls;
 	SparkStatus reset_status;
 	SparkStatus progress_status;
 } TestSession;
@@ -49,6 +52,23 @@ static SparkStatus TestReset(void *context,uint64_t generation)
 	assert(generation == test->runtime.client.pending_client_reset);
 	test->reset_calls++;
 	return(test->reset_status);
+}
+
+static SparkStatus TestResolvePrefetch(void *context,const SparkModelServingSubmission *submission,uint32_t resolution)
+{
+	TestSession *test = context;
+	assert(submission != 0);
+	test->resolve_calls++;
+	test->last_resolution = resolution;
+	return(SPARK_STATUS_OK);
+}
+
+static SparkStatus TestSubmit(void *context,const SparkModelServingSubmission *submission)
+{
+	TestSession *test = context;
+	assert(submission != 0);
+	test->submit_calls++;
+	return(SPARK_STATUS_OK);
 }
 
 static SparkStatus TestProgress(void *context,uint32_t maximum_steps)
@@ -114,6 +134,8 @@ static void TestInitialize(TestSession *test)
 	runtime->adapter_library.adapter_interface.descriptor = descriptor;
 	runtime->adapter_library.adapter_interface.reset = TestReset;
 	runtime->adapter_library.adapter_interface.progress = TestProgress;
+	runtime->adapter_library.adapter_interface.resolve_prefetch = TestResolvePrefetch;
+	runtime->adapter_library.adapter_interface.submit = TestSubmit;
 	runtime->adapter_state = test;
 }
 
@@ -397,6 +419,79 @@ static void TestFailedRouteSettlesRanSlots(void)
 	}
 }
 
+static void TestSetupCommittedRoute(TestSession *test,uint32_t state,uint64_t deadline_ns,uint32_t abandoned)
+{
+	TestInitialize(test);
+	test->runtime.routes = &test->route;
+	test->runtime.route_capacity = 1u;
+	test->route.slot_index = 0u;
+	test->route.active = 1u;
+	test->route.state = state;
+	test->route.abandoned = abandoned;
+	test->route.result_queued = 1u;
+	test->route.client_generation = test->runtime.client.generation;
+	test->route.submission_id = 55u;
+	test->route.submission.submission_id = 55u;
+	test->route.submission.deadline_time_ns = deadline_ns;
+	test->route.input_packet.sequence_id = 30u;
+	test->route.input_packet.token_index = 4u;
+	test->route.input_packet.active_sequence_count = 1u;
+	test->route.input_packet.bytes_per_sequence = 64u;
+	assert(SparkModelResidentdEnqueueCommittedLocked(&test->runtime,&test->route) == SPARK_STATUS_OK);
+}
+
+static void TestCancelledAndExpiredRoutesAbortPreparedCache(void)
+{
+	TestSession test;
+	SparkHiddenTransportCompletion completion;
+	SparkModelResidentdAdapterBudget budget;
+	memset(&completion,0,sizeof(completion));
+	completion.status = SPARK_STATUS_OK;
+	completion.sequence_id = 30u;
+	completion.token_index = 4u;
+	completion.active_sequence_count = 1u;
+	completion.transfer_bytes = 64u;
+	TestSetupCommittedRoute(&test,SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT,1u,0u);
+	assert(SparkModelResidentdApplyTransportCompletionLocked(&test.runtime,&completion,1u) == SPARK_STATUS_OK);
+	assert(test.route.state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED);
+	assert(SparkModelResidentdFinalizeFailedRoute(&test.runtime,&test.route) == SPARK_STATUS_OK);
+	assert(test.resolve_calls == 1u && test.last_resolution == SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT);
+	assert(test.route.active == 0u && test.route.committed_fifo_queued == 0u);
+	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
+	TestSetupCommittedRoute(&test,SPARK_MODEL_RESIDENTD_ROUTE_WAIT_INPUT,1u,0u);
+	test.route.deadline_expired = 1u;
+	test.route.deadline_completion_queued = 1u;
+	assert(SparkModelResidentdApplyTransportCompletionLocked(&test.runtime,&completion,1u) == SPARK_STATUS_OK);
+	assert(test.route.state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED);
+	assert(SparkModelResidentdFinalizeFailedRoute(&test.runtime,&test.route) == SPARK_STATUS_OK);
+	assert(test.resolve_calls == 1u && test.last_resolution == SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT);
+	assert(test.route.active == 0u && test.route.committed_fifo_queued == 0u);
+	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
+	TestSetupCommittedRoute(&test,SPARK_MODEL_RESIDENTD_ROUTE_READY_INPUT,1u,0u);
+	memset(&budget,0,sizeof(budget));
+	budget.allowed = 1u;
+	assert(SparkModelResidentdProgressRoute(&test.runtime,&test.route,&budget) == SPARK_STATUS_OK);
+	assert(test.resolve_calls == 1u && test.last_resolution == SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT);
+	assert(test.route.active == 0u && test.route.committed_fifo_queued == 0u);
+	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
+	TestSetupCommittedRoute(&test,SPARK_MODEL_RESIDENTD_ROUTE_READY_ADAPTER,0u,1u);
+	memset(&budget,0,sizeof(budget));
+	budget.allowed = 1u;
+	assert(SparkModelResidentdProgressRoute(&test.runtime,&test.route,&budget) == SPARK_STATUS_OK);
+	assert(test.submit_calls == 0u && test.resolve_calls == 1u && test.last_resolution == SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT);
+	assert(test.route.active == 0u && test.route.committed_fifo_queued == 0u);
+	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
+	TestSetupCommittedRoute(&test,SPARK_MODEL_RESIDENTD_ROUTE_READY_COMPLETION,0u,0u);
+	test.route.deadline_expired = 1u;
+	test.route.deadline_completion_queued = 1u;
+	assert(SparkModelResidentdFinishRoute(&test.runtime,&test.route) == SPARK_STATUS_OK);
+	assert(test.route.active != 0u && test.route.state == SPARK_MODEL_RESIDENTD_ROUTE_FAILED);
+	assert(SparkModelResidentdFinalizeFailedRoute(&test.runtime,&test.route) == SPARK_STATUS_OK);
+	assert(test.resolve_calls == 1u && test.last_resolution == SPARK_MODEL_SERVING_PREFETCH_RESOLUTION_ABORT);
+	assert(test.route.active == 0u && test.route.committed_fifo_queued == 0u);
+	assert(pthread_mutex_destroy(&test.runtime.mutex) == 0);
+}
+
 int main(void)
 {
 	TestCudaStartupFailureNamesStream();
@@ -405,6 +500,7 @@ int main(void)
 	TestPartialReplyIsNotReplayed();
 	TestResetWaitsForOwnedRoute();
 	TestFailedRouteSettlesRanSlots();
+	TestCancelledAndExpiredRoutesAbortPreparedCache();
 	TestFatalProgressExits();
 	TestTcpOptions();
 	TestDisconnectDoesNotRaiseSigpipe();
