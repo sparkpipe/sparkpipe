@@ -80,7 +80,7 @@ static inline SparkGpuError LmPerHeadProjectRowsLaunch(const uint16_t *input_bf1
 	if ( rows == 0u || heads == 0u )
 		return SPARK_GPU_SUCCESS;
 	return LmLinearSkl2Launch(LINEARSKL2_std_proj_head_gemv_128,
-		dim3((OUT_DIM + 3u) / 4u, heads, (rows + 3u) / 4u), 128u, stream,
+		dim3((OUT_DIM + 15u) / 16u, heads, (rows + 7u) / 8u), 128u, stream,
 		input_bf16, weight_bf16, output_bf16, heads, rows, IN_DIM, OUT_DIM, INPUT_HEAD_DIM, INPUT_OFFSET, OUT_HEAD_STRIDE);
 }
 
