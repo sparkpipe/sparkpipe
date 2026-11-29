@@ -361,11 +361,11 @@ instantiate head_rmsnorm_generic_pdl<1, 2, 1, 64> as lm_rms_norm_sigmoid_gate_f3
 instantiate qk_l2norm_decay_tpl<0, 128, 40> as k3_fold_l2_norm_128;
 instantiate qk_l2norm_decay_tpl<1, 128, 72> as k3_kda_prep_finish_128;
 instantiate qk_l2norm_decay_tpl<2, 256, 48> as g5n_kda_decay_beta_256;
-macro kv_dual_stg128(slot, dst_all, has_slot, has_all, off, val) {
-    if (has_slot != 0) { stg128(ptr_add(slot, off, 16), val); } if (has_all != 0) { stg128(ptr_add(dst_all, off, 16), val); }
+macro kv_dual_stg128(slot, dst_all, has_slot, has_all, off, val) { reg u32x4 _s_val = val;
+    if (has_slot != 0) { stg128(ptr_add(slot, off, 16), _s_val); } if (has_all != 0) { stg128(ptr_add(dst_all, off, 16), _s_val); }
 }
-macro kv_dual_stg16(slot, dst_all, has_slot, has_all, off, val) {
-    if (has_slot != 0) { stg16(ptr_add(slot, off, 2), val); } if (has_all != 0) { stg16(ptr_add(dst_all, off, 2), val); }
+macro kv_dual_stg16(slot, dst_all, has_slot, has_all, off, val) { reg u32 _s_val = val;
+    if (has_slot != 0) { stg16(ptr_add(slot, off, 2), _s_val); } if (has_all != 0) { stg16(ptr_add(dst_all, off, 2), _s_val); }
 }
 macro kv_rms_scale64(tot, epsilon, wid, lane, red, out_scale) {
     warp_sum_down(tot); if (lane == 0) { sts32(red, wid, tot); }
@@ -1240,12 +1240,12 @@ macro poly_norm_eval_elem(IS_ROUTED, gv, uv, clamp, id1, id2, id3, w0, w1, w2, b
         out_f = bf16_lo(f32_to_bf16(p_)) * out_scale;
     }
 }
-macro poly_norm_store8(IS_ROUTED, g0, up, off, clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, dst_row) {
+macro poly_norm_store8(IS_ROUTED, g0, up, off, clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, dst_row) { reg u32x4 _s_g0 = g0;
     reg u32x4 uv = ldg128_persist(ptr_add(up, off, 2)); reg u32x4 ov;
     unroll (k = 0..4) {
         reg f32 o0 = 0.0f; reg f32 o1 = 0.0f;
-        poly_norm_eval_elem(IS_ROUTED, bf16_lo(g0[k]), bf16_lo(uv[k]), clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, o0);
-        poly_norm_eval_elem(IS_ROUTED, bf16_hi(g0[k]), bf16_hi(uv[k]), clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, o1);
+        poly_norm_eval_elem(IS_ROUTED, bf16_lo(_s_g0[k]), bf16_lo(uv[k]), clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, o0);
+        poly_norm_eval_elem(IS_ROUTED, bf16_hi(_s_g0[k]), bf16_hi(uv[k]), clamp, id1, id2, id3, w0, w1, w2, bias, out_scale, o1);
         ov[k] = pack_bf16x2(o0, o1);
     }
     stg128(ptr_add(dst_row, off, 2), ov);
@@ -1565,9 +1565,9 @@ macro g4_post_add_and_next(NS, staged, res_row, post_w, scale1, has_scalar, mult
     reg f32 psc = 0.0f; rsqrt_exact_div(csum, u32_to_f32(width), post_eps, psc); reg f32 mult = u32_as_f32(ldg32_persist(scalar));
     g4_post_add_and_next(2, ds, res_row, post_w, psc, 1, mult, next_w, next_out, next_w, next_out, next_w, next_out, width, norm_eps, 1.0f, round_first, 0, reduction, st);
 }
-macro hy4_rope_pack_pair(pk, pos_f, pair, ref_p, log2_theta, out_po) {
+macro hy4_rope_pack_pair(pk, pos_f, pair, ref_p, log2_theta, out_po) { reg u32 _s_pk = pk;
     reg f32 ang = 0.0f; rope_angle_f32(pos_f, pair, 0, ref_p, log2_theta, ang);
-    reg f32 lo = 0.0f; reg f32 hi = 0.0f; rope_rotate_pair_f32(bf16_lo(pk), bf16_hi(pk), ang, 3, lo, hi); out_po = pack_bf16x2(lo, hi);
+    reg f32 lo = 0.0f; reg f32 hi = 0.0f; rope_rotate_pair_f32(bf16_lo(_s_pk), bf16_hi(_s_pk), ang, 3, lo, hi); out_po = pack_bf16x2(lo, hi);
 }
 macro hy4_index_k_ln_rope_store(index_k, k_norm, k_bias, positions, slot, row, norm_eps, log2_theta, s_k, red, tid) {
     reg f32 vs[8]; unroll (k = 0..8) { vs[k] = 0.0f; }
@@ -1907,11 +1907,11 @@ instantiate std_proj_rope_head_tpl<1, 1> as std_proj_rope_inter_rt_256;
         reg f32 b = bf16_lo(ldg16_persist(ptr_add(bias_bf16, i, 2))); stg16(ptr_add(out_row, i, 2), f32_to_bf16(fma((v - mean) * inv, w, b)));
     }
 }
-macro lm_gate_up_elem(MODE, gv, uv, p0, p1, out_f) {
+macro lm_gate_up_elem(MODE, gv, uv, p0, p1, out_f) { reg f32 _s_gv = gv; reg f32 _s_uv = uv;
     if constexpr (MODE == 0) {
-        reg f32 gc_ = minf(gv, p0); reg f32 uc_ = maxf(minf(uv, p0), 0.0f - p0); reg f32 s_ = 0.0f; silu_exact_f32(gc_, s_); out_f = s_ * uc_;
-    } else if constexpr (MODE == 1) { situ_exact_f32(gv, uv, p0, p1, out_f); } else {
-        reg f32 s_ = 0.0f; sigmoid_exact_f32(gv, s_); out_f = uv * s_;
+        reg f32 gc_ = minf(_s_gv, p0); reg f32 uc_ = maxf(minf(_s_uv, p0), 0.0f - p0); reg f32 s_ = 0.0f; silu_exact_f32(gc_, s_); out_f = s_ * uc_;
+    } else if constexpr (MODE == 1) { situ_exact_f32(_s_gv, _s_uv, p0, p1, out_f); } else {
+        reg f32 s_ = 0.0f; sigmoid_exact_f32(_s_gv, s_); out_f = _s_uv * s_;
     }
 }
 

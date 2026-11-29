@@ -60,25 +60,25 @@ macro rq_e2m1_qdq8_scale(raw, sc, inv, EXACT_DIV, out_u4) {
         out_u4[qi_] = pack_bf16x2(v_[qi_ * 2] * sc, v_[qi_ * 2 + 1] * sc);
     }
 }
-macro rq_fp4_qdq8(POW2, raw, out_v) {
-    reg f32 am_ = 0.0f; rq_amax8(raw, am_); am_ = maxf(am_, shfl_xor(am_, 1));
+macro rq_fp4_qdq8(POW2, raw, out_v) { reg u32x4 _s_raw = raw;
+    reg f32 am_ = 0.0f; rq_amax8(_s_raw, am_); am_ = maxf(am_, shfl_xor(am_, 1));
     if constexpr (POW2 == 0) {
         reg f32 inv6_ = 0.0f; rcp_nr1_f32(6.0f, inv6_); reg f32 qsc_ = 0.0f; div_nr1_f32(maxf(am_, RQ_KV_FP4_FLOOR), 6.0f, inv6_, qsc_);
         reg f32 sc_ = e4m3_to_f32(cvt_f32x2_e4m3x2(qsc_, 0.0f) & 0xFF); reg f32 inv_ = 0.0f; rcp_nr1_f32(sc_, inv_);
-        rq_e2m1_qdq8_scale(raw, sc_, inv_, 1, out_v);
+        rq_e2m1_qdq8_scale(_s_raw, sc_, inv_, 1, out_v);
     } else {
         am_ = maxf(am_, shfl_xor(am_, 2));
         reg u32 sbits_ = (f32_as_u32(maxf(am_, 6.0f * 1.1754943508222875e-38f) * (1.0f / 6.0f)) + 0x007FFFFF) & 0xFF800000;
-        rq_e2m1_qdq8_scale(raw, u32_as_f32(sbits_), u32_as_f32(0x7F000000 - sbits_), 0, out_v);
+        rq_e2m1_qdq8_scale(_s_raw, u32_as_f32(sbits_), u32_as_f32(0x7F000000 - sbits_), 0, out_v);
     }
 }
-macro rq_pack_fp4_block8(raw, out_nibbles, out_scale) {
-    reg f32 am_ = 0.0f; rq_amax8(raw, am_); am_ = maxf(am_, shfl_xor(am_, 1)); am_ = maxf(am_, shfl_xor(am_, 2));
+macro rq_pack_fp4_block8(raw, out_nibbles, out_scale) { reg u32x4 _s_raw = raw;
+    reg f32 am_ = 0.0f; rq_amax8(_s_raw, am_); am_ = maxf(am_, shfl_xor(am_, 1)); am_ = maxf(am_, shfl_xor(am_, 2));
     reg u32 sbits_ = (f32_as_u32(maxf(am_, 6.0f * 1.1754943508222875e-38f) * (1.0f / 6.0f)) + 0x007FFFFF) & 0xFF800000;
     reg f32 inv_ = u32_as_f32(0x7F000000 - sbits_); reg u32 pk_ = 0;
     unroll (qi_ = 0..4) {
-        reg u32 n0_ = 0; reg u32 n1_ = 0; rq_f32_to_e2m1_nib(minf(maxf(bf16_lo(raw[qi_]) * inv_, -6.0f), 6.0f), n0_);
-        rq_f32_to_e2m1_nib(minf(maxf(bf16_hi(raw[qi_]) * inv_, -6.0f), 6.0f), n1_); pk_ = pk_ | (n0_ << (qi_ * 8)) | (n1_ << (qi_ * 8 + 4));
+        reg u32 n0_ = 0; reg u32 n1_ = 0; rq_f32_to_e2m1_nib(minf(maxf(bf16_lo(_s_raw[qi_]) * inv_, -6.0f), 6.0f), n0_);
+        rq_f32_to_e2m1_nib(minf(maxf(bf16_hi(_s_raw[qi_]) * inv_, -6.0f), 6.0f), n1_); pk_ = pk_ | (n0_ << (qi_ * 8)) | (n1_ << (qi_ * 8 + 4));
     }
     out_nibbles = pk_; out_scale = (sbits_ >> 23) & 0xFF;
 }
@@ -391,12 +391,12 @@ macro rq_warp32_col_prefix(COLS, s_tbl, s_base, tid) {
     }
     barrier();
 }
-macro rq_slots_pick_backup(ce, place, copies, owner, backup, quota, target) {
+macro rq_slots_pick_backup(ce, place, copies, owner, backup, quota, target) { reg u32 _s_place = place;
     reg u32 home = ldg8_persist(ptr_add(owner, ce, 1)); reg u32 bnd = 0;
     unroll (cp = 0..2) {
         if (cp < copies) {
             reg u32 st = bnd; bnd = bnd + ldg16_persist(ptr_add(quota, cp * RQ_EXPERTS + ce, 2));
-            if (place >= st && place < bnd) {
+            if (_s_place >= st && _s_place < bnd) {
                 reg u32 bk = ldg8_persist(ptr_add(backup, cp * RQ_EXPERTS + ce, 1)); reg u32 sh = home << 2;
                 if (sh < 32) { target[0] = (target[0] & (0xFFFFFFFF ^ (0xF << sh))) | (bk << sh); }
                 else { reg u32 s2 = sh - 32; target[1] = (target[1] & (0xFFFFFFFF ^ (0xF << s2))) | (bk << s2); }
