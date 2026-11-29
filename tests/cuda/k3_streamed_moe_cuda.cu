@@ -7,6 +7,7 @@
 
 #include "tests/host_cuda/tp_reduce_ref.cuh"
 #include "model-families/k3/source/streamed.cuh"
+#include "inference/kernels/dtype.cuh"
 
 #define MOE_SHARDS 16u
 #define MOE_ROWS 256u

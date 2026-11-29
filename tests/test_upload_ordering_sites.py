@@ -16,7 +16,7 @@ LEGACY = {"0", "0u", "NULL", "nullptr", "(SparkGpuStream)0"}
 SITES = {
     "include/sparkpipe/spark_weightd_device.h": 1,
     "inference/kernels/dspark_draft_stage_common.h": 1,
-    "inference/kernels/weight_prefetch.cuh": 1,
+    "inference/kernels/weight_prefetch.h": 1,
     "inference/runner/pass_prefill.cuh": 1,
     "inference/runner/stage_model_cuda.cuh": 2,
     "inference/runner/stage_runner.cu": 2,

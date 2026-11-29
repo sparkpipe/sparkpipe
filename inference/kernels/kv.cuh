@@ -1,6 +1,5 @@
 #pragma once
 
-
 #include <stdint.h>
 
 #define LM_KV_PAGE_UNMAPPED 0xffffffffu
@@ -21,22 +20,22 @@ struct LmKvGeometry
 	static_assert(GROWS || PAGE_SLOTS == 1u,
 		"a non-growing pool holds one slot per sequence; pages have no meaning");
 
-	static __host__ __device__ constexpr uint32_t PageOf(uint32_t position)
+	static constexpr uint32_t PageOf(uint32_t position)
 	{
 		return(position / PAGE_SLOTS);
 	}
 
-	static __host__ __device__ constexpr uint32_t SlotInPage(uint32_t position)
+	static constexpr uint32_t SlotInPage(uint32_t position)
 	{
 		return(position % PAGE_SLOTS);
 	}
 
-	static __host__ __device__ constexpr uint64_t PagesForTokens(uint64_t tokens)
+	static constexpr uint64_t PagesForTokens(uint64_t tokens)
 	{
 		return((tokens + PAGE_SLOTS - 1u) / PAGE_SLOTS);
 	}
 
-	static __host__ __device__ constexpr uint64_t PoolBytes(uint64_t pages)
+	static constexpr uint64_t PoolBytes(uint64_t pages)
 	{
 		return(pages * (uint64_t)kPageBytes);
 	}
@@ -49,8 +48,7 @@ typedef enum LmKvAccessKind
 }
 LmKvAccessKind;
 
-#include "inference/kernels/frame_error.cuh"
-#include "inference/kernels/dependent_launch.cuh"
+#include "inference/kernels/frame_error.h"
 
 typedef LmFrameError LmKvAccessError;
 typedef LmFrameErrorCode LmKvAccessErrorCode;
@@ -74,13 +72,12 @@ struct LmKvView
 	LmKvAccessError *access_error;
 };
 
-static __host__ __device__ __forceinline__ void LmKvAccessErrorReset(
-	LmKvAccessError *error)
+static inline void LmKvAccessErrorReset(LmKvAccessError *error)
 {
 	LmFrameErrorReset(error);
 }
 
-static __host__ __forceinline__ int32_t LmKvViewInitialize(
+static inline int32_t LmKvViewInitialize(
 	LmKvView *view,
 	uint8_t *pool,
 	const uint32_t *page_table,
@@ -104,27 +101,7 @@ static __host__ __forceinline__ int32_t LmKvViewInitialize(
 	return(0);
 }
 
-static __device__ __forceinline__ void LmKvReportRequiredAccessFailure(
-	const LmKvView &view,
-	LmKvAccessErrorCode error_code,
-	LmKvAccessKind access_kind,
-	uint32_t row,
-	uint32_t sequence,
-	uint32_t position,
-	uint32_t page)
-{
-	LmFrameErrorReport(
-		view.access_error,
-		(uint32_t)error_code,
-		(uint32_t)access_kind,
-		row,
-		sequence,
-		position,
-		page);
-}
-
-static __host__ __device__ __forceinline__ int32_t LmKvViewIsConfigured(
-	const LmKvView &view)
+static inline int32_t LmKvViewIsConfigured(const LmKvView &view)
 {
 	return(view.pool != 0
 		&& view.page_table != 0
@@ -135,136 +112,10 @@ static __host__ __device__ __forceinline__ int32_t LmKvViewIsConfigured(
 }
 
 template<class Geometry>
-static __device__ __forceinline__ uint32_t LmKvPhysicalPageRequired(
-	const LmKvView &view,
-	uint32_t sequence,
-	uint32_t position,
-	uint32_t row,
-	LmKvAccessKind access_kind)
-{
-	uint32_t logical_page;
-	uint32_t physical_page;
-
-	if ( !LmKvViewIsConfigured(view) )
-	{
-		LmKvReportRequiredAccessFailure(
-			view,
-			LM_KV_ACCESS_ERROR_INVALID_VIEW,
-			access_kind,
-			row,
-			sequence,
-			position,
-			0xffffffffu);
-		return(LM_KV_PAGE_UNMAPPED);
-	}
-	if ( sequence >= view.sequence_count )
-	{
-		LmKvReportRequiredAccessFailure(
-			view,
-			LM_KV_ACCESS_ERROR_SEQUENCE_OUT_OF_RANGE,
-			access_kind,
-			row,
-			sequence,
-			position,
-			0xffffffffu);
-		return(LM_KV_PAGE_UNMAPPED);
-	}
-	logical_page = Geometry::PageOf(position);
-	if ( logical_page >= view.page_table_stride )
-	{
-		LmKvReportRequiredAccessFailure(
-			view,
-			LM_KV_ACCESS_ERROR_PAGE_TABLE_OUT_OF_RANGE,
-			access_kind,
-			row,
-			sequence,
-			position,
-			logical_page);
-		return(LM_KV_PAGE_UNMAPPED);
-	}
-	physical_page = view.page_table[
-		((uint64_t)sequence * view.page_table_stride) + logical_page];
-	if ( physical_page == LM_KV_PAGE_UNMAPPED )
-	{
-		LmKvReportRequiredAccessFailure(
-			view,
-			LM_KV_ACCESS_ERROR_PAGE_UNMAPPED,
-			access_kind,
-			row,
-			sequence,
-			position,
-			logical_page);
-		return(LM_KV_PAGE_UNMAPPED);
-	}
-	if ( physical_page >= view.pool_page_count )
-	{
-		LmKvReportRequiredAccessFailure(
-			view,
-			LM_KV_ACCESS_ERROR_POOL_PAGE_OUT_OF_RANGE,
-			access_kind,
-			row,
-			sequence,
-			position,
-			physical_page);
-		return(LM_KV_PAGE_UNMAPPED);
-	}
-	return(physical_page);
-}
-
-template<class Geometry>
-static __device__ __forceinline__ const uint8_t *LmKvSlotRequired(
-	const LmKvView &view,
-	uint32_t sequence,
-	uint32_t position,
-	uint32_t row,
-	LmKvAccessKind access_kind)
-{
-	uint32_t physical_page = LmKvPhysicalPageRequired<Geometry>(
-		view,sequence,position,row,access_kind);
-
-	if ( physical_page == LM_KV_PAGE_UNMAPPED )
-		return(0);
-	return(view.pool + ((uint64_t)physical_page * Geometry::kPageBytes)
-		+ ((uint64_t)Geometry::SlotInPage(position) * Geometry::kSlotBytes));
-}
-
-template<class Geometry>
-static __device__ __forceinline__ const uint8_t *LmKvSlot(
-	const LmKvView &view,
-	uint32_t sequence,
-	uint32_t position)
-{
-	return(LmKvSlotRequired<Geometry>(
-		view,sequence,position,0xffffffffu,LM_KV_ACCESS_READ));
-}
-
-template<class Geometry>
-static __device__ __forceinline__ uint8_t *LmKvSlotMutableRequired(
-	const LmKvView &view,
-	uint32_t sequence,
-	uint32_t position,
-	uint32_t row)
-{
-	return((uint8_t *)LmKvSlotRequired<Geometry>(
-		view,sequence,position,row,LM_KV_ACCESS_WRITE));
-}
-
-template<class Geometry>
-static __device__ __forceinline__ uint8_t *LmKvSlotMutable(
-	const LmKvView &view,
-	uint32_t sequence,
-	uint32_t position)
-{
-	return(LmKvSlotMutableRequired<Geometry>(
-		view,sequence,position,0xffffffffu));
-}
-
-template<class Geometry>
-static __host__ __device__ __forceinline__ uint64_t LmKvBytesForSequence(uint32_t length)
+static inline uint64_t LmKvBytesForSequence(uint32_t length)
 {
 	return((uint64_t)Geometry::PagesForTokens(length) * (uint64_t)Geometry::kPageBytes);
 }
-
 
 template<uint32_t ELEMENT_BITS, uint32_t LATENT_ELEMENTS, uint32_t ROPE_ELEMENTS, uint32_t PAGE_SLOTS>
 using LmKvLatent = LmKvGeometry<(((LATENT_ELEMENTS + ROPE_ELEMENTS) * ELEMENT_BITS) / 8u), PAGE_SLOTS, true>;

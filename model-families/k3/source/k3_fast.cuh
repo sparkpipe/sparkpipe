@@ -3,14 +3,13 @@
 #include <cstddef>
 #include <stdint.h>
 #include "inference/kernels/cell_mma.cuh"
-#include "inference/kernels/dependent_launch.cuh"
 #include "inference/kernels/gqa_shard.cuh"
 #include "inference/kernels/kv_shard.cuh"
 #include "inference/kernels/norm.cuh"
 #include "inference/kernels/skinny.cuh"
 #include "inference/kernels/stream_gemm.cuh"
 #include "inference/kernels/topk_warp.cuh"
-#include "inference/kernels/weight_prefetch.cuh"
+#include "inference/kernels/weight_prefetch.h"
 #include "model-families/k3/source/config.h"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"

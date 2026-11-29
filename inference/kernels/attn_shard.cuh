@@ -2,11 +2,7 @@
 
 #include <stdint.h>
 #include <math.h>
-
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/dtype.cuh"
 #include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/shard_reduce.cuh"
 #include "sparkpipe/spark_gpu.h"
 
 #define LM_LATENT_SHARD_WARPS 8u

@@ -16,6 +16,7 @@
 #include "model-families/dsv41_flash/source/dsv41_flash_kernels.cuh"
 #include "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
 #include "model-families/dsv41_flash/source/dsv41_flash_attend.cuh"
+#include "inference/kernels/vec.cuh"
 
 #define TEST_CHECK(...) do { \
 	cudaError_t _err = (__VA_ARGS__); \

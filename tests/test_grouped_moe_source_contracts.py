@@ -67,34 +67,14 @@ def main() -> None:
             raise SystemExit(f"forbidden legacy GLM expert queue: {relative}")
 
     # -- the kernel half of the gather deletion (route.cuh's contract) --------
-    # These pins hold what the drivers wire against: the row-map words, the
-    # ragged-tail clamp, source-following scales, and the barrier accounting
-    # of the indirect path: the producer expects only the weight bytes and
-    # every gathering thread arrives once when its 16-byte copies land.
     gemm = read("inference/kernels/gemm.cuh")
     mma_stdlib = read("skl2/stdlib/mma.skl2")
-    tile = read("inference/kernels/tile.cuh")
-    tma = read("inference/kernels/tma.cuh")
     require(gemm, "const uint32_t *source_row_map;", "indirect-A row map word")
     require(mma_stdlib, "std_mma_load_a_tile(", "skl2 indirect-A staging path")
     require(mma_stdlib, "std_mma_report_route_err(", "skl2 indirect-A route bounds reporting")
-    require(tile, "LmPipelineProduceIndirectA(", "indirect A staging path")
-    require(tile,
-            "row_base + local_row < row_limit ? row_base + local_row : row_base",
-            "ragged tail clamp")
-    require(tile, "LmRouteSourceRow(source_row_map,packed_row)",
-            "staged row through the route map")
-    require(tma, "cp.async.cg.shared.global [%0], [%1], 16;", "16-byte gather copy")
-    require(tma, "cp.async.mbarrier.arrive.noinc.shared::cta.b64",
-            "gather completion arrives on the stage barrier")
-    require(tile, "LmCopyAsyncArrive(barrier);", "one gather arrival per thread and stage")
-    # both staging paths declare the same bytes through the one helper, or the
-    # barrier's expected count can drift between them and deadlock one path
-    produce = tile[tile.index("static __device__ __forceinline__ void LmPipelineProduce("):]
-    indirect = tile[tile.index("LmPipelineProduceIndirectA("):]
-    for name, body in (("dense", produce), ("indirect", indirect)):
-        require(body[:body.index("\n}\n")], "LmPipelineProduceWeight(",
-                f"{name} path shares the expect+weight helper")
+    for retired in ("inference/kernels/tile.cuh", "inference/kernels/tma.cuh"):
+        if (ROOT / retired).exists():
+            raise SystemExit(f"retired CUDA helper still exists: {retired}")
 
     print("PASS grouped-MoE source contracts")
 

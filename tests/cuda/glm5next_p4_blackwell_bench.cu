@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "glm5_next_stage.cuh"
+#include "inference/kernels/dtype.cuh"
 
 #define BENCH_WARMUP 5u
 #define BENCH_ITERS 20u

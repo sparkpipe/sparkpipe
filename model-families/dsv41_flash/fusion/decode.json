@@ -2,7 +2,7 @@
  "header": "model-families/dsv41_flash/source/dsv41_flash_fused.cuh",
  "test": "tests/cuda/dsv41_flash_fused_exact.cu",
  "manifest": "model-families/dsv41_flash/fusion/decode.manifest.json",
- "includes": ["inference/kernels/fused/arrival.cuh", "inference/kernels/fused/collapse_norm.cuh", "inference/kernels/hc.cuh", "inference/kernels/topk_warp.cuh",
+ "includes": ["inference/kernels/hc.cuh", "inference/kernels/topk_warp.cuh",
   "runtime/launch.h"],
  "test_includes": ["sparkpipe/spark_dsv41_flash_stage_model.h", "dsv41_flash_stage.cuh"],
  "ops": {

@@ -1,7 +1,4 @@
 #pragma once
-
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/mma.cuh"
 #include "inference/kernels/project.cuh"
 #include <stdint.h>
 #include "sparkpipe/spark_gpu.h"

@@ -1,8 +1,6 @@
 #pragma once
 
 #include "inference/kernels/attn.cuh"
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/mma.cuh"
 #include "runtime/launch.h"
 #include <math.h>
 #include <stdint.h>
@@ -24,7 +22,7 @@
 #define LM_PREFILL_UNION_WINDOW 32768u
 
 template<uint32_t DIM, uint32_t QUERIES = LM_PREFILL_ATTN_QUERIES>
-static __host__ __device__ constexpr uint32_t LmPrefillAttnSharedBytes(void)
+static constexpr uint32_t LmPrefillAttnSharedBytes(void)
 {
 	return(2u * LM_PREFILL_ATTN_TILE * DIM * 2u
 		+ 2u * QUERIES * LM_PREFILL_ATTN_PARTIAL_STRIDE * 4u
@@ -35,7 +33,7 @@ static __host__ __device__ constexpr uint32_t LmPrefillAttnSharedBytes(void)
 }
 
 template<uint32_t QUERIES = LM_PREFILL_ATTN_QUERIES>
-static __host__ __device__ __forceinline__ uint64_t LmPrefillSparseUnionEntries(uint32_t table_blocks, uint32_t heads, uint32_t selected_count)
+static inline uint64_t LmPrefillSparseUnionEntries(uint32_t table_blocks, uint32_t heads, uint32_t selected_count)
 {
 	return(heads == 0u || heads > QUERIES ? 0u : (uint64_t)table_blocks * (QUERIES / heads) * selected_count);
 }

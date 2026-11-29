@@ -6,6 +6,7 @@
 
 #include "tests/host_cuda/tp_reduce_ref.cuh"
 #include "model-families/k3/source/streamed.cuh"
+#include "inference/kernels/dtype.cuh"
 
 #define ML_SHARDS 16u
 #define ML_ROWS 128u

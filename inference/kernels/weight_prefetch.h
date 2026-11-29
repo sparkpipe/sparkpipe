@@ -2,12 +2,7 @@
 
 #include <stdint.h>
 #include <string.h>
-#include <cuda_runtime.h>
 #include "sparkpipe/spark_gpu.h"
-
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900
-#error "inference/kernels/weight_prefetch.cuh: the bulk L2 prefetch (cp.async.bulk.prefetch.L2.global) needs sm_90 or newer; build for sm_120a or sm_121a"
-#endif
 
 #define LM_WEIGHT_PREFETCH_SPANS 8u
 #define LM_WEIGHT_PREFETCH_GROUPS 1024u
@@ -148,33 +143,3 @@ static inline SparkTpMeshArEpilogue SparkTpMeshArEpilogueTake(SparkGpuStream str
 
 static inline uint32_t SparkTpMeshArEpilogueConsumed(void)
 { SparkTpMeshArEpilogueSlot &s = SparkTpMeshArEpilogueTls(); const uint32_t c = s.consumed; s.ep.kind = 0u; s.consumed = 0u; return(c); }
-
-#ifdef __CUDACC__
-static __device__ __forceinline__ uint64_t LmWeightPrefetchExtent(const LmWeightPrefetchGroup *group, uint32_t count)
-{
-	uint64_t extent = 0u;
-	for ( uint32_t span = 0u; span < count; span++ )
-		extent += (group->bytes[span] + LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u) & ~(LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u);
-	return(extent);
-}
-
-static __device__ __forceinline__ void LmWeightPrefetchPiece(const LmWeightPrefetchGroup *group, uint32_t count, uint64_t position)
-{
-	uint32_t span,length,padded;
-	for ( span = 0u; span < count; span++ )
-	{
-		length = group->bytes[span];
-		padded = (length + LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u) & ~(LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u);
-		if ( position < padded )
-			break;
-		position -= padded;
-	}
-	if ( span == count || position >= length )
-		return;
-	length -= (uint32_t)position;
-	length = length < LM_WEIGHT_PREFETCH_PIECE_BYTES ? length : LM_WEIGHT_PREFETCH_PIECE_BYTES;
-#if defined(__CUDA_ARCH__)
-	asm volatile("cp.async.bulk.prefetch.L2.global [%0], %1;" :: "l"(group->address[span] + position), "r"(length) : "memory");
-#endif
-}
-#endif

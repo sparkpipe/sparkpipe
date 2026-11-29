@@ -4,9 +4,6 @@
 #include <math.h>
 #include <stdint.h>
 
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/dtype.cuh"
-#include "inference/kernels/vec.cuh"
 #include "sparkpipe/spark_kv_shard.h"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"
@@ -32,16 +29,6 @@ static inline SparkGpuError D41Skl2Launch(uint32_t id, dim3 grid, dim3 block, si
 #define SPARK_DSV41_FLASH_ATTENTION_MAX_KEYS 1024u
 #define SPARK_DSV41_FLASH_MAX_EXPERTS 512u
 #define SPARK_DSV41_FLASH_MAX_ROUTED 16u
-
-static __device__ __forceinline__ uint16_t SparkDsv41FlashFp8QdqLane(float value)
-{
-	float amax = fabsf(value);
-	for (uint32_t offset = SPARK_DSV41_FLASH_FP8_BLOCK / 2u; offset != 0u; offset >>= 1u) amax = fmaxf(amax,__shfl_xor_sync(0xffffffffu,amax,offset));
-	float scale = SparkMathFp8QdqScale(fmaxf(0.0f,amax));
-	return(LmFloatToBf16(LmE4m3ToFloat(LmFloatToE4m3(fminf(fmaxf(value / scale,-LM_E4M3_MAX),LM_E4M3_MAX))) * scale));
-}
-
-struct SparkDsv41FlashFp8QdqLaneOp { static __device__ __forceinline__ uint16_t Apply(float value) { return SparkDsv41FlashFp8QdqLane(value); } };
 
 static inline SparkGpuError SparkDsv41FlashLaunchKvFp4Qdq(SparkGpuStream stream, uint16_t *data_bf16, uint64_t row_stride, uint32_t row_count, uint32_t width)
 {

@@ -9,7 +9,7 @@
 #include "inference/kernels/weight_codec.cuh"
 #include "inference/kernels/moe_local.cuh"
 #include "inference/kernels/moe_experts.cuh"
-#include "inference/kernels/formats/mxfp8.cuh"
+#include "inference/kernels/formats/mxfp8.h"
 
 #define CHECK(call) do { cudaError_t status_ = (call); if ( status_ != cudaSuccess ) { printf("FAIL cuda %s: %s\n", #call, cudaGetErrorString(status_)); exit(1); } } while (0)
 #define LAUNCH(call) do { int32_t s_ = (call); if ( s_ != LM_LAUNCH_OK ) { printf("FAIL launch %s: %d\n", #call, s_); exit(1); } } while (0)

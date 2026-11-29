@@ -8,6 +8,8 @@
 #include "sparkpipe/spark_glm53_flash_tp16_stage_model.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
 #include "glm5_next_stage.cuh"
+#include "inference/kernels/dtype.cuh"
+#include "tests/cuda_helpers/kv_device.cuh"
 
 #define REQUIRE(condition) do { if ( !(condition) ) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #condition); exit(1); } } while ( 0 )
 #define CUDA(call) REQUIRE((call) == cudaSuccess)

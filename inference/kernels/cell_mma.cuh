@@ -1,8 +1,7 @@
 #pragma once
 
-#include "inference/kernels/formats/mxfp8.cuh"
+#include "inference/kernels/formats/mxfp8.h"
 #include "inference/kernels/skinny.cuh"
-#include "inference/kernels/mma.cuh"
 #include "sparkpipe/spark_gpu.h"
 
 #define LM_CELL_MMA_CELLS 2u
@@ -40,7 +39,7 @@ typedef struct LmCellMmaSegments
 }
 LmCellMmaSegments;
 
-static __host__ __device__ __forceinline__ uint64_t LmCellMmaGroupOffset(const LmCellMmaSegments &segments, uint32_t group)
+static inline uint64_t LmCellMmaGroupOffset(const LmCellMmaSegments &segments, uint32_t group)
 {
 	return(segments.split != 0u && group >= segments.split ? segments.upper_offset + (uint64_t)(group - segments.split) * segments.group_bytes :
 		(uint64_t)group * segments.group_bytes);
@@ -86,21 +85,6 @@ struct LmCellMmaFormat<LmNvfp4>
 	static constexpr uint32_t kBits = 4u;
 	static constexpr uint32_t kEncoding = LM_SCALE_ENCODING_UE4M3_F32_GLOBAL;
 };
-
-static __device__ __forceinline__ void LmCellMmaCommit(void)
-{
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-	asm volatile("cp.async.commit_group;\n" ::: "memory");
-#endif
-}
-
-template<uint32_t PENDING>
-static __device__ __forceinline__ void LmCellMmaWait(void)
-{
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-	asm volatile("cp.async.wait_group %0;\n" :: "n"(PENDING) : "memory");
-#endif
-}
 
 static int32_t LmCellMmaLaunchSegments(LmSkinnyCellArguments &args, LmCellMmaSegments &segments, const void *const *weight, uint32_t segment_count, const uint16_t *activation, uint16_t *output_bf16, const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows, uint32_t activation_packed, uint32_t input_dimension, uint32_t output_dimension, uint32_t tile_k)
 {

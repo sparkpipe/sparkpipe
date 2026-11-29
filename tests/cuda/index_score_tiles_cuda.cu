@@ -5,6 +5,10 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/index_score.cuh"
+#include "tests/cuda_helpers/kv_device.cuh"
+#include "tests/cuda_helpers/inference/kernels/mma.cuh"
+#include "inference/kernels/dtype.cuh"
+#include "inference/kernels/mma.cuh"
 
 #define PROBE_HEADS 32u
 #define PROBE_DIM 128u
@@ -15,6 +19,9 @@ static int probe_failures;
 
 #define PROBE_CUDA(call) do { cudaError_t probe_error = (call); if ( probe_error != cudaSuccess ) { printf("FAIL cuda %s: %s\n",#call,cudaGetErrorString(probe_error)); exit(1); } } while (0)
 
+static __device__ __forceinline__ const LmKvView &ProbeIndexScorePages(const LmKvView &view) { return(view); }
+static __device__ __forceinline__ const LmKvView &ProbeIndexScorePages(const LmKvShardView &view) { return(view.pages); }
+static __device__ __forceinline__ const LmKvView &ProbeIndexScorePages(const LmIndexScorePackedView &view) { return(view.pages); }
 static __device__ __forceinline__ uint32_t ProbeIndexScoreKeys(const LmKvView &, uint32_t bound) { return(bound); }
 static __device__ __forceinline__ uint32_t ProbeIndexScoreKeys(const LmKvShardView &view, uint32_t bound) { return(SparkKvShardLocalKeys(view.shard, bound)); }
 static __device__ __forceinline__ uint32_t ProbeIndexScoreKeys(const LmIndexScorePackedView &view, uint32_t bound) { return(SparkKvShardLocalKeys(view.shard, bound)); }
@@ -39,7 +46,7 @@ template<class Geometry, class Pages, uint32_t INDEX_HEADS, uint32_t INDEX_DIM, 
 __global__ __launch_bounds__(LM_INDEX_SCORE_THREADS)
 void ProbeOneTileScoreKernel(const uint16_t *__restrict__ index_query_bf16, const uint16_t *__restrict__ head_weight_bf16, Pages index_view, const uint32_t *__restrict__ sequence_of_row, const uint32_t *__restrict__ context_length, const uint32_t *__restrict__ row_position, uint32_t rows, uint32_t score_stride, float qk_scale, float *__restrict__ scores)
 {
-	const LmKvView &index_cache = LmIndexScorePages(index_view);
+	const LmKvView &index_cache = ProbeIndexScorePages(index_view);
 	constexpr uint32_t HEAD_TILES = INDEX_HEADS / 16u;
 	const uint32_t steps = INDEX_DIM / 16u;
 	const uint32_t lane = threadIdx.x % LM_WARP_LANES,warp = threadIdx.x / LM_WARP_LANES;
@@ -51,7 +58,7 @@ void ProbeOneTileScoreKernel(const uint16_t *__restrict__ index_query_bf16, cons
 	uint32_t sequence,bound,tile,step,head_tile,entry,valid;
 	if ( scores == 0 || row >= rows )
 		return;
-	valid = sequence_of_row != 0 && context_length != 0 && index_query_bf16 != 0 && head_weight_bf16 != 0 && LmKvViewIsConfigured(index_cache) ? 1u : 0u;
+	valid = sequence_of_row != 0 && context_length != 0 && index_query_bf16 != 0 && head_weight_bf16 != 0 && ProbeKvViewIsConfigured(index_cache) ? 1u : 0u;
 	sequence = valid != 0u ? sequence_of_row[row] : 0xffffffffu;
 	bound = 0u;
 	if ( valid == 0u || sequence >= index_cache.sequence_count )

@@ -1,10 +1,7 @@
 #pragma once
 
 #include "inference/kernels/attn_prefill.cuh"
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/dtype.cuh"
 #include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/shard_reduce.cuh"
 #include "runtime/launch.h"
 #include <math.h>
 #include <stdint.h>
@@ -17,17 +14,17 @@
 #define LM_GQA_SHARD_TILED_VALUE_PART 128u
 #define LM_GQA_SHARD_MERGE_SLOTS 64u
 
-static __host__ __device__ __forceinline__ uint32_t LmGqaShardWidth(uint32_t heads, uint32_t value_dim, uint32_t degree)
+static inline uint32_t LmGqaShardWidth(uint32_t heads, uint32_t value_dim, uint32_t degree)
 {
 	return(heads * value_dim / degree);
 }
 
-static __host__ __device__ __forceinline__ uint32_t LmGqaShardHeadSlots(uint32_t heads, uint32_t value_dim, uint32_t degree)
+static inline uint32_t LmGqaShardHeadSlots(uint32_t heads, uint32_t value_dim, uint32_t degree)
 {
 	return((LmGqaShardWidth(heads,value_dim,degree) + value_dim - 1u) / value_dim + 1u);
 }
 
-static __host__ __device__ __forceinline__ uint32_t LmGqaShardRecordFloats(uint32_t heads, uint32_t value_dim, uint32_t degree)
+static inline uint32_t LmGqaShardRecordFloats(uint32_t heads, uint32_t value_dim, uint32_t degree)
 {
 	return(LmGqaShardWidth(heads,value_dim,degree) + 2u * LmGqaShardHeadSlots(heads,value_dim,degree));
 }
@@ -40,19 +37,19 @@ static __host__ __forceinline__ uint32_t LmGqaShardGeometryValid(uint32_t heads,
 }
 
 template<uint32_t HEAD_DIM>
-static __host__ __device__ constexpr uint32_t LmGqaShardTiledTile(void)
+static constexpr uint32_t LmGqaShardTiledTile(void)
 {
 	return(HEAD_DIM <= 192u ? 64u : 32u);
 }
 
 template<uint32_t VALUE_DIM>
-static __host__ __device__ constexpr uint32_t LmGqaShardTiledValuePart(void)
+static constexpr uint32_t LmGqaShardTiledValuePart(void)
 {
 	return(VALUE_DIM < LM_GQA_SHARD_TILED_VALUE_PART ? VALUE_DIM : LM_GQA_SHARD_TILED_VALUE_PART);
 }
 
 template<uint32_t HEAD_DIM, uint32_t VALUE_DIM, uint32_t GROUP_WARPS>
-static __host__ __device__ constexpr uint32_t LmGqaShardTiledSharedFor(uint32_t block_warps, bool single_row = false)
+static constexpr uint32_t LmGqaShardTiledSharedFor(uint32_t block_warps, bool single_row = false)
 {
 	return(LmGqaShardTiledTile<HEAD_DIM>() * (HEAD_DIM + LmGqaShardTiledValuePart<VALUE_DIM>() * GROUP_WARPS) * 2u +
 		(GROUP_WARPS > 1u ? (single_row ? GROUP_WARPS : block_warps) * (LmGqaShardTiledTile<HEAD_DIM>() / 8u) * 512u : 0u) +
@@ -60,21 +57,21 @@ static __host__ __device__ constexpr uint32_t LmGqaShardTiledSharedFor(uint32_t 
 }
 
 template<uint32_t HEAD_DIM, uint32_t VALUE_DIM>
-static __host__ __device__ constexpr uint32_t LmGqaShardTiledValueGroups(void)
+static constexpr uint32_t LmGqaShardTiledValueGroups(void)
 {
 	return((VALUE_DIM / LmGqaShardTiledValuePart<VALUE_DIM>()) % 2u == 0u && ((HEAD_DIM / 16u) % 2u) == 0u &&
 		LmGqaShardTiledSharedFor<HEAD_DIM,VALUE_DIM,2u>(LM_GQA_SHARD_TILED_WARPS) <= LM_PREFILL_ATTN_SHARED_LIMIT ? 2u : 1u);
 }
 
 template<uint32_t HEAD_DIM, uint32_t VALUE_DIM>
-static __host__ __device__ constexpr bool LmGqaShardTiledFits(void)
+static constexpr bool LmGqaShardTiledFits(void)
 {
 	return((HEAD_DIM == 128u && VALUE_DIM == 128u) || (HEAD_DIM == 192u && VALUE_DIM == 128u) ||
 		(HEAD_DIM == 256u && VALUE_DIM == 256u) || (HEAD_DIM == 512u && VALUE_DIM == 512u));
 }
 
 template<uint32_t HEAD_DIM, uint32_t VALUE_DIM, uint32_t BLOCK_WARPS = LM_GQA_SHARD_TILED_WARPS, bool SINGLE_ROW = false>
-static __host__ __device__ constexpr uint32_t LmGqaShardTiledSharedBytes(void)
+static constexpr uint32_t LmGqaShardTiledSharedBytes(void)
 {
 	return(LmGqaShardTiledSharedFor<HEAD_DIM,VALUE_DIM,LmGqaShardTiledValueGroups<HEAD_DIM,VALUE_DIM>()>(BLOCK_WARPS,SINGLE_ROW));
 }

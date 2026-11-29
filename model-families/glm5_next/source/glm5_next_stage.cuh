@@ -11,8 +11,7 @@
 #include "inference/kernels/attn_shard.cuh"
 #include "inference/kernels/attn_shard_prefill.cuh"
 #include "inference/kernels/dense_rows.cuh"
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/formats/bf16.cuh"
+#include "inference/kernels/formats/bf16.h"
 #include "inference/kernels/hc.cuh"
 #include "inference/kernels/kv.cuh"
 #include "inference/kernels/kv_shard.cuh"
@@ -110,10 +109,10 @@ struct Glm5NextKv
 	static constexpr uint32_t kPageSlots = G5N_PAGE_SLOTS;
 	static constexpr uint32_t kPageBytes = kSlotBytes * kPageSlots;
 	static constexpr bool kGrows = true;
-	static __host__ __device__ constexpr uint32_t PageOf(uint32_t position) { return position / kPageSlots; }
-	static __host__ __device__ constexpr uint32_t SlotInPage(uint32_t position) { return position % kPageSlots; }
-	static __host__ __device__ constexpr uint64_t PagesForTokens(uint64_t tokens) { return (tokens + kPageSlots - 1u) / kPageSlots; }
-	static __host__ __device__ constexpr uint64_t PoolBytes(uint64_t pages) { return pages * (uint64_t)kPageBytes; }
+	static constexpr uint32_t PageOf(uint32_t position) { return position / kPageSlots; }
+	static constexpr uint32_t SlotInPage(uint32_t position) { return position % kPageSlots; }
+	static constexpr uint64_t PagesForTokens(uint64_t tokens) { return (tokens + kPageSlots - 1u) / kPageSlots; }
+	static constexpr uint64_t PoolBytes(uint64_t pages) { return pages * (uint64_t)kPageBytes; }
 };
 
 struct Glm5NextIndexKv
@@ -122,10 +121,10 @@ struct Glm5NextIndexKv
 	static constexpr uint32_t kPageSlots = G5N_PAGE_SLOTS;
 	static constexpr uint32_t kPageBytes = kSlotBytes * kPageSlots;
 	static constexpr bool kGrows = true;
-	static __host__ __device__ constexpr uint32_t PageOf(uint32_t position) { return position / kPageSlots; }
-	static __host__ __device__ constexpr uint32_t SlotInPage(uint32_t position) { return position % kPageSlots; }
-	static __host__ __device__ constexpr uint64_t PagesForTokens(uint64_t tokens) { return (tokens + kPageSlots - 1u) / kPageSlots; }
-	static __host__ __device__ constexpr uint64_t PoolBytes(uint64_t pages) { return pages * (uint64_t)kPageBytes; }
+	static constexpr uint32_t PageOf(uint32_t position) { return position / kPageSlots; }
+	static constexpr uint32_t SlotInPage(uint32_t position) { return position % kPageSlots; }
+	static constexpr uint64_t PagesForTokens(uint64_t tokens) { return (tokens + kPageSlots - 1u) / kPageSlots; }
+	static constexpr uint64_t PoolBytes(uint64_t pages) { return pages * (uint64_t)kPageBytes; }
 };
 
 typedef struct Glm5NextLayerWeights

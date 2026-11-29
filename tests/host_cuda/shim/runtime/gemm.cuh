@@ -4,7 +4,7 @@
 #include <vector>
 
 #include "inference/kernels/gemm.cuh"
-#include "inference/kernels/formats/bf16.cuh"
+#include "inference/kernels/formats/bf16.h"
 #include "runtime/launch.h"
 
 struct LmRecordedGemm

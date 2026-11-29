@@ -6,7 +6,7 @@
 #include <cuda.h>
 
 #include "runtime/gemm.cuh"
-#include "inference/kernels/formats/mxfp4.cuh"
+#include "inference/kernels/formats/mxfp4.h"
 
 #define TP16_EXPERTS 2u
 #define TP16_TOKENS 2u

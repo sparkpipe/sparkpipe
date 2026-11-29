@@ -2,9 +2,7 @@
 
 #include <stdint.h>
 #include <math.h>
-
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/frame_error.cuh"
+#include "inference/kernels/frame_error.h"
 #include "inference/kernels/index_shard.cuh"
 #include "inference/kernels/topk_exact.cuh"
 #include "inference/kernels/route_skl2.cuh"
@@ -13,7 +11,7 @@
 #define LM_INDEX_SELECT_THREADS 512u
 #define LM_INDEX_SELECT_NONE 0xffffffffu
 
-static __host__ __device__ __forceinline__ uint32_t LmIndexSelectBitmapWords(uint32_t positions)
+static inline uint32_t LmIndexSelectBitmapWords(uint32_t positions)
 {
 	return (positions + 31u) / 32u;
 }

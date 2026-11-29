@@ -13,8 +13,7 @@
 #include "inference/kernels/attn_shard.cuh"
 #include "inference/kernels/attn_shard_prefill.cuh"
 #include "inference/kernels/dense_rows.cuh"
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/formats/fp8.cuh"
+#include "inference/kernels/formats/fp8.h"
 #include "inference/kernels/gqa_shard.cuh"
 #include "inference/kernels/kv.cuh"
 #include "inference/kernels/kv_shard.cuh"
@@ -29,7 +28,7 @@
 #include "inference/kernels/stream_gemm.cuh"
 #include "inference/kernels/topk.cuh"
 #include "inference/kernels/topk_group.cuh"
-#include "inference/kernels/weight_prefetch.cuh"
+#include "inference/kernels/weight_prefetch.h"
 #include "runtime/gemm.cuh"
 
 #include "sparkpipe/spark_ling_family.h"

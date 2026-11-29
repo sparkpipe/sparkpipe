@@ -6,6 +6,7 @@
 
 #include "model-families/k3/source/streamed.cuh"
 #include "tests/cuda/node_collective_emulation.cuh"
+#include "inference/kernels/dtype.cuh"
 
 #define KDA_SHARDS 16u
 #define KDA_ROWS 256u

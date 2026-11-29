@@ -1,5 +1,5 @@
 
-#include "inference/kernels/formats/mxfp4.cuh"
+#include "inference/kernels/formats/mxfp4.h"
 #include "model-families/k3/source/slice.cuh"
 #include "sparkpipe/spark_gpu.h"
 

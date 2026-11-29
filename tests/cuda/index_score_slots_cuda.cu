@@ -6,6 +6,9 @@
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/index_score.cuh"
+#include "tests/cuda_helpers/kv_device.cuh"
+#include "tests/cuda_helpers/inference/kernels/mma.cuh"
+#include "inference/kernels/mma.cuh"
 
 #define SLOTS_PAGE 64u
 #define SLOTS_DIM 128u

@@ -4,6 +4,17 @@
 #define __forceinline__ inline
 #include "inference/kernels/kv.cuh"
 
+template<class Geometry>
+static inline const uint8_t *LmKvSlot(const LmKvView &view, uint32_t sequence, uint32_t position)
+{
+	if ( view.pool == 0 || view.page_table == 0 || sequence >= view.sequence_count ) return(0);
+	const uint32_t logical_page = position / Geometry::kPageSlots;
+	if ( logical_page >= view.page_table_stride ) return(0);
+	const uint32_t physical_page = view.page_table[((uint64_t)sequence * view.page_table_stride) + logical_page];
+	if ( physical_page == LM_KV_PAGE_UNMAPPED || physical_page >= view.pool_page_count ) return(0);
+	return(view.pool + ((uint64_t)physical_page * Geometry::kPageBytes) + ((uint64_t)(position % Geometry::kPageSlots) * Geometry::kSlotBytes));
+}
+
 #define GLM_KV_BITS 16u
 #define GLM_LATENT 512u
 #define GLM_ROPE_DIM 64u

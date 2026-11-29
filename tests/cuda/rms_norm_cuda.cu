@@ -6,6 +6,7 @@
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/norm.cuh"
+#include "inference/kernels/vec.cuh"
 
 static int probe_failures;
 

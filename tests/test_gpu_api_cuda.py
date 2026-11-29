@@ -29,5 +29,5 @@ if shutil.which(NVCC) is None:
 with tempfile.TemporaryDirectory(prefix="gpu-api-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
-                    "-I.", "-Iinclude", "tests/cuda/gpu_api_cuda.cu", "-o", binary], cwd=ROOT, check=True)
+                    "-I.", "-Itests/cuda_helpers", "-Iinclude", "tests/cuda/gpu_api_cuda.cu", "-o", binary], cwd=ROOT, check=True)
     subprocess.run([binary], check=True, timeout=300)

@@ -6,6 +6,7 @@
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/topk_warp.cuh"
+#include "tests/cuda_helpers/kv_device.cuh"
 
 
 static __device__ __forceinline__ uint64_t ProbeReferenceMax(uint64_t value)

@@ -33,6 +33,6 @@ with tempfile.TemporaryDirectory(prefix="k3-streamed-kda-nodes-cuda-") as direct
         binary = str(pathlib.Path(directory) / f"probe-{tokens or 'full'}")
         defines = [] if tokens is None else [f"-DKDA_TOKENS={tokens}u"]
         subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a", *defines,
-                        "-I.", "-Ibuild", "-Iinclude", "-Imodel-families/common/include", "-Imodel-families/k3/include",
+                        "-I.", "-Itests/cuda_helpers", "-Ibuild", "-Iinclude", "-Imodel-families/common/include", "-Imodel-families/k3/include",
                         "tests/cuda/k3_streamed_kda_nodes_cuda.cu", "-o", binary, "-lpthread", "-lcuda"], cwd=ROOT, check=True)
         subprocess.run([binary], check=True, timeout=900)

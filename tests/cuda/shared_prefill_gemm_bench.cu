@@ -8,6 +8,8 @@
 #include "runtime/gemm.cuh"
 #include "inference/kernels/attn_shard_prefill.cuh"
 #include "model-families/k3/source/k3_fast.cuh"
+#include "inference/kernels/mma.cuh"
+#include "inference/kernels/vec.cuh"
 
 #define BENCH_WARMUP 5u
 #define BENCH_ITERS 20u

@@ -22,7 +22,7 @@ __global__ void ProbeMma(float *out, const uint32_t *a, const uint32_t *b)
 LAUNCH_PROBE = """#include "inference/kernels/dependent_launch.cuh"
 __global__ void ProbeLaunch(void) { LmDependentWait(); LmDependentRelease(); }
 """
-PREFETCH_PROBE = """#include "inference/kernels/weight_prefetch.cuh"
+PREFETCH_PROBE = """#include "inference/kernels/weight_prefetch.h"
 __global__ void ProbePrefetch(const void *address) { (void)address; }
 """
 
@@ -30,7 +30,7 @@ __global__ void ProbePrefetch(const void *address) { (void)address; }
 def compile_probe(directory, name, source, arch):
     path = Path(directory) / (name + ".cu")
     path.write_text(source)
-    result = subprocess.run([NVCC, "-std=c++17", "-c", "-gencode", "arch=compute_%s,code=sm_%s" % (arch, arch), "-I", str(ROOT), "-I", str(ROOT / "include"), "-I", str(ROOT / "model-families" / "common" / "include"),
+    result = subprocess.run([NVCC, "-std=c++17", "-c", "-gencode", "arch=compute_%s,code=sm_%s" % (arch, arch), "-I", str(ROOT), "-I", str(ROOT / "include"), "-I", str(ROOT / "model-families" / "common" / "include"), "-I", str(ROOT / "tests" / "cuda_helpers"),
                              str(path), "-o", str(Path(directory) / (name + "." + arch + ".o"))], capture_output=True, text=True)
     return result.returncode, result.stdout + result.stderr
 
@@ -46,8 +46,7 @@ def main():
             if code != 0:
                 failures.append("the block-scaled MMA must build for sm_%s: %s" % (arch, output.strip()[-300:]))
         cases = (("mma", MMA_PROBE, "90a", "the block-scaled MMA (mma.sync.aligned.m16n8k32 kind::mxf8f6f4.block_scale"),
-                 ("launch", LAUNCH_PROBE, "80", "programmatic dependent launch, cluster barriers and bulk L2 prefetch need sm_90 or newer"),
-                 ("prefetch", PREFETCH_PROBE, "80", "the bulk L2 prefetch (cp.async.bulk.prefetch.L2.global) needs sm_90 or newer"))
+                 ("launch", LAUNCH_PROBE, "80", "programmatic dependent launch, cluster barriers and bulk L2 prefetch need sm_90 or newer"))
         for name, source, arch, message in cases:
             code, output = compile_probe(directory, name, source, arch)
             if code == 0 or message not in output:
@@ -56,7 +55,7 @@ def main():
         print("FAIL %s" % failure)
     if failures:
         return 1
-    print("PASS arch guards: the block-scaled MMA builds for sm_120a and sm_121a and refuses sm_90a; dependent launch and L2 prefetch refuse sm_80")
+    print("PASS arch guards: the block-scaled MMA builds for sm_120a and sm_121a and refuses sm_90a; dependent launch refuses sm_80")
     return 0
 
 

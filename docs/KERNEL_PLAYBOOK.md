@@ -111,7 +111,7 @@ Rules for whoever implements the contract:
 | Memory | 128 GB unified, 273 GB/s per Spark | `README.md` |
 | wgmma / tcgen05 | Not available on sm_121a; the gate requires these probes to fail | `tests/test_ptx_capability_gate.py` |
 | NVFP4 block scale | `scale_vec::4X` with `ue4m3` assembles; `4X` with `ue8m0` is an sm_100 form and ptxas rejects it | `tests/test_ptx_capability_gate.py`, `LmMmaNvfp4` |
-| Static shared memory | 48 KB per block (`LM_SMEM_STATIC_LIMIT`), out of 128 KB per SM (`LM_SMEM_SM_TOTAL`) | `inference/kernels/layout.cuh` |
+| Static shared memory | 48 KB per block (`LM_SMEM_STATIC_LIMIT`), out of 128 KB per SM (`LM_SMEM_SM_TOTAL`) | `inference/kernels/layout.h` |
 | Linear-path compute | About 6.5 TFLOP/s, so compute binds only above about 30 FLOP per byte | Estimate (4187f90^, `project.cuh`) |
 
 **The native gate.** `LM_SM121_NATIVE_COMPUTE_PTX` (`mma.cuh`) is 1 only when

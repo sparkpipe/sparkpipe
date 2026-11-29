@@ -40,7 +40,7 @@ invariants: tests/test_perf_estimate.py.
                                   sm_120 is 1536. Second-order: registers bind
                                     first at every kernel below).
     MAX_BLOCKS_PER_SM 32          ASSUMPTION (architectural limit).
-    SMEM_PER_SM       131072 B    NOT assumed: inference/kernels/layout.cuh:21
+    SMEM_PER_SM       131072 B    NOT assumed: inference/kernels/layout.h:21
                                   (LM_SMEM_SM_TOTAL), matching the calibration
                                   doc's "128 KB L1/shared per SM" (:23).
     GEMM block        256 threads runtime/launch.h:201 (plan->block_threads).

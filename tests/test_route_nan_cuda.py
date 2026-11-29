@@ -32,6 +32,6 @@ if shutil.which(NVCC) is None:
 with tempfile.TemporaryDirectory(prefix="route-nan-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
-                    "-I.", "-Iinclude", "-Isrc", "-Imodel-families/common/include",
+                    "-I.", "-Itests/cuda_helpers", "-Iinclude", "-Isrc", "-Imodel-families/common/include",
                     "tests/cuda/route_nan_cuda.cu", "-o", binary, "-lcuda"], cwd=ROOT, check=True)
     subprocess.run([binary], check=True, timeout=900)

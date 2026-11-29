@@ -1,6 +1,4 @@
 #pragma once
-
-#include "inference/kernels/dtype.cuh"
 #include "inference/kernels/head.cuh"
 #include "inference/kernels/head_skl2.h"
 #include "inference/kernels/norm.cuh"

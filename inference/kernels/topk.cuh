@@ -1,6 +1,5 @@
 #pragma once
 
-#include "inference/kernels/dependent_launch.cuh"
 #include "inference/kernels/norm.cuh"
 #include "inference/kernels/route_skl2.cuh"
 #include <stdint.h>
@@ -11,42 +10,6 @@
 #define LM_TOPK_SMALL_LIMIT 1024u
 #define LM_TOPK_SELECT_ROUNDS 16u
 #define LM_TOPK_MAX_GROUPS 16u
-
-template<uint32_t SCORE_TRANSFORM>
-static __device__ __forceinline__ float LmTopkScore(const float *scores, const uint16_t *logits_bf16, uint64_t index)
-{
-	float value = logits_bf16 != 0
-		? LmBf16ToFloat(logits_bf16[index])
-		: scores[index];
-	if ( SCORE_TRANSFORM == LM_TOPK_SCORE_SIGMOID )
-		return(SparkMathSigmoidFast(value));
-	if ( SCORE_TRANSFORM == LM_TOPK_SCORE_SQRT_SOFTPLUS )
-		return(SparkMathSqrtSoftplus(value));
-	return(value);
-}
-
-static __device__ __forceinline__ uint32_t LmTopkKey(float value)
-{
-	uint32_t bits = __float_as_uint(value);
-	return(bits ^ ((bits >> 31u) ? 0xffffffffu : 0x80000000u));
-}
-
-static __device__ __forceinline__ uint32_t LmTopkRouteKey(float value)
-{
-	return((__float_as_uint(value) & 0x7f800000u) != 0x7f800000u ? LmTopkKey(value) : 0u);
-}
-
-static __device__ __forceinline__ void LmTopkRouteFault(uint32_t *fault, uint32_t kth_key)
-{
-	if ( kth_key == 0u )
-		*(volatile uint32_t *)fault = 1u;
-}
-
-static __device__ __forceinline__ float LmTopkValue(uint32_t key)
-{
-	uint32_t bits = key ^ ((key >> 31u) ? 0x80000000u : 0xffffffffu);
-	return(__uint_as_float(bits));
-}
 
 #if defined(LM_HOST_CUDA_PRELUDE)
 #include "tests/host_cuda/route_host_skl2_emu.cuh"

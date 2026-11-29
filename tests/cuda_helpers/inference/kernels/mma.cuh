@@ -3,7 +3,7 @@
 
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/vec.cuh"
-#include "inference/kernels/layout.cuh"
+#include "inference/kernels/layout.h"
 #include <string.h>
 #include <stdint.h>
 
@@ -356,7 +356,7 @@ static __device__ __forceinline__ void LmMmaBf16(float accumulator[4], const uin
 
 static __device__ __forceinline__ uint32_t LmSwizzleChunk(uint32_t chunk, uint32_t row, uint32_t row_pitch_bytes, uint32_t span_bytes)
 {
-	return(chunk ^ LmSwizzleRowSelector(row,row_pitch_bytes,span_bytes));
+	return(chunk ^ (((row * row_pitch_bytes) / LM_SWIZZLE_SECTOR_BYTES) % (span_bytes / LM_SWIZZLE_CHUNK_BYTES)));
 }
 
 static __device__ __forceinline__ uint32_t LmSwizzledOffset(uint32_t row, uint32_t byte_in_row, uint32_t row_pitch_bytes, uint32_t span_bytes)

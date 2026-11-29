@@ -95,7 +95,6 @@ PENDING = {
     "ring/transport/tp_device_collective.c": {"handle": 10},
     "runtime/gemm.cuh": {"placement": 1},
     "runtime/gemm_descriptor_cache.h": {"token": 5},
-    "runtime/launch.h": {"device-include": 1},
     "runtime/tensor_map.h": {"device-include": 1, "header": 1, "token": 14},
     "src/spark_sha256.c": {"token": 1},
 }

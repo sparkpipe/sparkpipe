@@ -5,6 +5,7 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/norm.cuh"
+#include "inference/kernels/vec.cuh"
 
 #define PROBE_THREADS 256u
 #define PROBE_TOP_K 8u

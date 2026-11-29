@@ -1,6 +1,6 @@
 #pragma once
 
-#include "inference/kernels/scale.cuh"
+#include "inference/kernels/scale.h"
 #include <stdint.h>
 
 struct LmGemmArguments

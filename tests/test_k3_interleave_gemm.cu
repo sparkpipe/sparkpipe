@@ -5,7 +5,7 @@
 #include <string.h>
 
 #include "runtime/gemm.cuh"
-#include "inference/kernels/formats/mxfp4.cuh"
+#include "inference/kernels/formats/mxfp4.h"
 
 static uint16_t HostFloatToBf16(float f)
 {

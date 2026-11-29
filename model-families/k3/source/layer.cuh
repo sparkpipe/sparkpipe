@@ -20,7 +20,6 @@
 #include "inference/kernels/index_score.cuh"
 #include "inference/kernels/index_select.cuh"
 #include "inference/kernels/gqa_shard.cuh"
-#include "inference/kernels/dependent_launch.cuh"
 #include "model-families/k3/source/config.h"
 #include "model-families/k3/source/generated_config.h"
 #include "sparkpipe/spark_gpu.h"
@@ -1616,9 +1615,9 @@ struct K3MhaExpandedKv
 	static constexpr uint32_t kPageSlots = Geometry::kPageSlots;
 	static constexpr uint32_t kPageBytes = kSlotBytes * Geometry::kPageSlots;
 	static constexpr bool kGrows = Geometry::kGrows;
-	static __host__ __device__ constexpr uint32_t PageOf(uint32_t position) { return Geometry::PageOf(position); }
-	static __host__ __device__ constexpr uint32_t SlotInPage(uint32_t position) { return Geometry::SlotInPage(position); }
-	static __host__ __device__ constexpr uint64_t PagesForTokens(uint64_t tokens) { return Geometry::PagesForTokens(tokens); }
+	static constexpr uint32_t PageOf(uint32_t position) { return Geometry::PageOf(position); }
+	static constexpr uint32_t SlotInPage(uint32_t position) { return Geometry::SlotInPage(position); }
+	static constexpr uint64_t PagesForTokens(uint64_t tokens) { return Geometry::PagesForTokens(tokens); }
 };
 
 #define K3_MHA_PARTIAL_UNIT_FLOATS ((uint64_t)K3_HIDDEN * sizeof(uint16_t) / sizeof(float))

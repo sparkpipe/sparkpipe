@@ -1,8 +1,8 @@
 #pragma once
-
 #include <cstdio>
 #include "inference/kernels/gemm.cuh"
 #include "runtime/launch.h"
+#include "sparkpipe/spark_weight_codec.h"
 #include <stdint.h>
 #include <string.h>
 #include "sparkpipe/spark_gpu.h"

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "tests/cuda/verify_frames_common.cuh"
+#include "inference/kernels/dtype.cuh"
 
 #define ED_MAX_ROWS 512u
 #define ED_ENTRY_AUTO 0u

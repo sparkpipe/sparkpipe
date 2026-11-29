@@ -1,7 +1,7 @@
 #pragma once
 
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/frame_error.cuh"
+#include "inference/kernels/frame_error.h"
 #include "inference/kernels/mma.cuh"
 #include "../../include/sparkpipe/spark_weight_codec.h"
 #include <math.h>
