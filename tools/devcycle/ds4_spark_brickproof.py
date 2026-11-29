@@ -781,9 +781,11 @@ def mask_unit_file(unit: str,root: Path = Path("/etc/systemd/system")) -> None:
     path = root / unit
     if path.is_symlink() and path.readlink() == Path("/dev/null"):
         return
+    if path.is_file() and not path.is_symlink() and path.stat().st_size == 0:
+        return
     if path.exists() or path.is_symlink():
         path.unlink()
-    path.symlink_to("/dev/null")
+    path.write_bytes(b"")
 
 
 def stale_snap_units(root: Path = Path("/etc/systemd/system")) -> list[str]:

@@ -16,8 +16,6 @@ LINK_SITE = re.compile(r"(^|[^A-Za-z_.])ln\s+(-[A-Za-z]*s[A-Za-z]*\b|--symbolic)
 UNSCANNED = ("tests/", "qualification/", "docs/", "references/", "experiments/")
 ALLOWED = {
     "tools/install_cuda13_compile_only_debian13.sh": "points the system /usr/local/cuda at the installed CUDA 13.3 toolkit",
-    "tools/devcycle/ds4_spark_brickproof.py": "masks a systemd unit with the standard /dev/null link",
-    "tools/replay_shared_serving_release.py": "replays the archived 2026-09-24 release b690c3a57 byte for byte; its archived stage-assets.sh reads the source checkout through this link",
 }
 
 

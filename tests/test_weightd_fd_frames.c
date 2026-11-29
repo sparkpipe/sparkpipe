@@ -14,6 +14,7 @@
 #include "sparkpipe/spark_weightd_device.h"
 #include "sparkpipe/spark_weightd_receipt.h"
 #include "sparkpipe/spark_sha256.h"
+#include "tests/test_stderr_capture.h"
 
 static uint32_t mesh_map_forced,mesh_map_offset,mesh_map_failure,mesh_map_calls;
 static uint8_t *mesh_map_raw;
@@ -587,6 +588,15 @@ static void check_cold_control_progress(void)
 	}
 	assert(fclose(pack) == 0 && fclose(manifest) == 0);
 	config.socket_path = socket_path;
+	if (access(SPARK_WEIGHTD_MEMINFO_PATH,R_OK) != 0)
+	{
+		static char meminfo_path[96];
+		FILE *mf;
+		snprintf(meminfo_path,sizeof(meminfo_path),"/tmp/spark_fd_frames_meminfo_%ld",(long)getpid());
+		mf = fopen(meminfo_path,"w");
+		assert(mf != 0 && fprintf(mf,"MemTotal: 134217728 kB\nMemAvailable: 134217728 kB\n") > 0 && fclose(mf) == 0);
+		config.meminfo_path = meminfo_path;
+	}
 	config.device_bytes_max = UINT64_C(8388608);
 	assert(SparkWeightdServerCreate(&config,&server.server) == SPARK_STATUS_OK);
 	assert(pthread_create(&server_thread,0,progress_server,&server) == 0);
@@ -689,6 +699,8 @@ static void check_cold_control_progress(void)
 		assert(snprintf(verified,sizeof(verified),"%s%s",path,SPARK_WEIGHTD_RECEIPT_SUFFIX) > 0);
 		(void)unlink(verified);
 	}
+	if (config.meminfo_path != 0)
+		(void)unlink(config.meminfo_path);
 	assert(unlink(path) == 0 && unlink(manifest_path) == 0 && unlink(wset_path) == 0 && rmdir(root) == 0);
 }
 
@@ -717,8 +729,63 @@ static void check_pipelined_request_closes(uint32_t requests)
     free(server);
 }
 
+static void check_acquire_budget_no_victim(void)
+{
+    SparkWeightdServer *server = calloc(1u,sizeof(*server));
+    SparkWeightdArena *holder,*target;
+    SparkWeightdRangeGroup group = {0u,0u,0u,1u};
+    SparkWeightdRange range = {.offset = UINT64_C(2097152), .bytes = UINT64_C(524288)};
+    SparkWeightdExpertEntry expert = {0};
+    SparkWeightdLeaseTable leases = {0};
+    uint32_t pins[1] = {1u};
+    void *handles[3] = {(void *)(uintptr_t)1u,0,0};
+    uint8_t needed[3] = {0};
+    TestStderrCapture capture;
+    SparkStatus status;
+    char *text;
+    assert(server != 0);
+    server->config.device_bytes_max = UINT64_C(6291456);
+    server->arena_count = 2u;
+    server->resident_bytes = UINT64_C(6291456);
+    holder = &server->arenas[0];
+    snprintf(holder->identity.model,sizeof(holder->identity.model),"holder-arena");
+    holder->identity.arena_bytes = UINT64_C(4194304);
+    holder->generation = 1u;
+    holder->refcount = 1u;
+    target = &server->arenas[1];
+    snprintf(target->identity.model,sizeof(target->identity.model),"target-arena");
+    target->identity.arena_bytes = UINT64_C(6291456);
+    target->generation = 2u;
+    target->refcount = 1u;
+    target->lazy = 1u;
+    target->chunk_bytes = UINT64_C(2097152);
+    target->chunk_count = 3u;
+    target->chunk_handles = handles;
+    target->needed_chunks = needed;
+    target->expert_pool_bytes = UINT64_C(4194304);
+    target->preload_chunk_bytes = UINT64_C(2097152);
+    target->pool_committed_bytes = UINT64_C(2097152);
+    target->manifest.groups = &group;
+    target->manifest.group_count = 1u;
+    target->manifest.ranges = &range;
+    target->manifest.range_count = 1u;
+    target->experts = &expert;
+    leases.pins = pins;
+    target->leases = &leases;
+    TestStderrCaptureBegin(&capture);
+    status = SparkWeightdAcquireBudget(server,target);
+    text = TestStderrCaptureEnd(&capture);
+    assert(status == SPARK_STATUS_CAPACITY_EXCEEDED);
+    assert(strstr(text,"weightd acquire refused (no_victim)") != 0);
+    assert(strstr(text,"[holder-arena gen=1 ref=1 bytes=4194304]") != 0);
+    assert(strstr(text,"[target-arena gen=2 ref=1 bytes=2097152]") != 0);
+    free(text);
+    free(server);
+}
+
 int main(void)
 {
+    check_acquire_budget_no_victim();
     check_lane_close_waits_for_dispatch();
     check_pipelined_request_closes(1u);
     check_pipelined_request_closes(2u);

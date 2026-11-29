@@ -9,10 +9,7 @@ EXEMPT_SUFFIXES = (".md",)
 ALLOWED = (
     "tools/install_cuda13_compile_only_debian13.sh",
 )
-PENDING = (
-    "tools/devcycle/ds4_spark_brickproof.py",
-    "tools/replay_shared_serving_release.py",
-)
+PENDING = ()
 LINK_CALL = re.compile(
     r"os\.symlink\s*\("
     r"|\.symlink_to\s*\("

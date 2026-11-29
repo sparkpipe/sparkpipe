@@ -1262,12 +1262,24 @@ static void check_budget_contract(SparkWeightdClient *client,const char *path)
 	assert(result.arena_count == 0u);
 	request.expert_pool_bytes = 2u * CHUNK;
 	assert(SparkWeightdClientAttachLazy(client,&request,&result,TIMEOUT) == SPARK_STATUS_OK);
-	assert(SparkWeightdClientDetach(client,result.arena_generation,&detached,TIMEOUT) == SPARK_STATUS_OK);
-	assert(detached.status == SPARK_STATUS_OK);
-	request.expert_pool_bytes = 3u * CHUNK;
-	assert(SparkWeightdClientAttachLazy(client,&request,&result,TIMEOUT) == SPARK_STATUS_INVALID_ARGUMENT);
-	request.expert_pool_bytes = CHUNK;
-	assert(SparkWeightdClientAttachLazy(client,&request,&result,TIMEOUT) == SPARK_STATUS_INVALID_ARGUMENT);
+	{
+		uint64_t live_generation = result.arena_generation;
+		SparkWeightdLazyAttachResult mismatch;
+		request.expert_pool_bytes = 3u * CHUNK;
+		assert(SparkWeightdClientAttachLazy(client,&request,&mismatch,TIMEOUT) == SPARK_STATUS_INVALID_ARGUMENT);
+		request.expert_pool_bytes = CHUNK;
+		assert(SparkWeightdClientAttachLazy(client,&request,&mismatch,TIMEOUT) == SPARK_STATUS_INVALID_ARGUMENT);
+		assert(SparkWeightdClientDetach(client,live_generation,&detached,TIMEOUT) == SPARK_STATUS_OK);
+		assert(detached.status == SPARK_STATUS_OK);
+		request.expert_pool_bytes = 3u * CHUNK;
+		assert(SparkWeightdClientAttachLazy(client,&request,&result,TIMEOUT) == SPARK_STATUS_OK);
+		assert(result.loaded_from_pack == 1u && result.arena_generation != live_generation && result.expert_pool_bytes == 3u * CHUNK && result.arena_count == 1u);
+		assert(SparkWeightdClientDetach(client,result.arena_generation,&detached,TIMEOUT) == SPARK_STATUS_OK && detached.status == SPARK_STATUS_OK);
+		request.expert_pool_bytes = CHUNK;
+		assert(SparkWeightdClientAttachLazy(client,&request,&result,TIMEOUT) == SPARK_STATUS_OK);
+		assert(result.loaded_from_pack == 1u && result.expert_pool_bytes == CHUNK && result.arena_count == 1u);
+		assert(SparkWeightdClientDetach(client,result.arena_generation,&detached,TIMEOUT) == SPARK_STATUS_OK && detached.status == SPARK_STATUS_OK);
+	}
 	request.expert_pool_bytes = 2u * CHUNK;
 	assert(SparkWeightdClientAttachLazy(client,&request,&result,TIMEOUT) == SPARK_STATUS_OK);
 	assert(SparkWeightdClientDetach(client,result.arena_generation,&detached,TIMEOUT) == SPARK_STATUS_OK);

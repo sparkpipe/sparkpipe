@@ -13,6 +13,7 @@
 #include "sparkpipe/spark_ck128.h"
 #include "sparkpipe/spark_sha256.h"
 #include "sparkpipe/spark_weightd.h"
+#include "tests/test_stderr_capture.h"
 
 #define SPARK_TEST_EXPERT_BYTES (512ull * 1024ull)
 #define SPARK_TEST_EXPERTS_PER_MODEL 8u
@@ -40,6 +41,21 @@ static void *SparkTestServerThreadMain(void *raw_context)
     return 0;
 }
 
+static const char *SparkTestMeminfoPath(void)
+{
+    static char path[96];
+    FILE *file;
+    if (access(SPARK_WEIGHTD_MEMINFO_PATH, R_OK) == 0)
+        return SPARK_WEIGHTD_MEMINFO_PATH;
+    if (path[0] == '\0')
+    {
+        snprintf(path, sizeof(path), "/tmp/spark_weightd_expert_meminfo_%ld", (long)getpid());
+        file = fopen(path, "w");
+        assert(file != 0 && fprintf(file, "MemTotal: 134217728 kB\nMemAvailable: 134217728 kB\n") > 0 && fclose(file) == 0);
+    }
+    return path;
+}
+
 static void SparkTestStartServer(SparkTestServerThread *thread_context,
     pthread_t *thread_handle,
     const char *socket_path,
@@ -49,6 +65,7 @@ static void SparkTestStartServer(SparkTestServerThread *thread_context,
     SparkWeightdServerConfig config;
     memset(&config, 0, sizeof(config));
     config.socket_path = socket_path;
+    config.meminfo_path = SparkTestMeminfoPath();
     config.device_bytes_max = ceiling_bytes;
     config.kv_reserve_bytes = kv_reserve_bytes;
     assert(SparkWeightdServerCreate(&config, &thread_context->server) ==
@@ -328,14 +345,107 @@ static void SparkTestPoolSwitch(const SparkWeightdIdentity *identity,const char 
     assert(SparkWeightdClientResidency(lane,arena.arena_generation,&residency,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK);
     assert(residency.fixed_pool != 0u && residency.present_count == residency.group_count);
     assert(SparkWeightdClientDetach(lane,arena.arena_generation,&detached,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK && detached.refcount == 0u);
-    assert(SparkWeightdClientReclaimPack(other,hex,&reclaimed,SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_OK && reclaimed.reclaimed_arena_count == 1u);
     SparkTestLazyAttach(lane,identity,path,SPARK_TEST_POOL_BYTES,&back);
-    assert(back.status == SPARK_STATUS_OK && back.arena_generation != arena.arena_generation);
+    assert(back.status == SPARK_STATUS_OK && back.loaded_from_pack == 1u && back.arena_generation != arena.arena_generation && back.arena_count == 1u && back.expert_pool_bytes == SPARK_TEST_POOL_BYTES);
     SparkWeightdClientClose(other);
     SparkWeightdClientClose(lane);
     SparkTestStopServer(&server,server_thread);
     (void)unlink(socket_path);
-    printf("weightd pool switch: a live arena keeps its pool and its reclaim reports it busy; a lease makes detach busy; after detach the pack reclaim frees the cold arena, the whole arena attaches, a second attach warms every group present, and the slot pool attaches again\n");
+    printf("weightd pool switch: a live arena keeps its pool and its reclaim reports it busy; a lease makes detach busy; after detach either pack reclaim or direct different-pool re-attach replaces the unreferenced arena cleanly\n");
+}
+
+static void SparkTestAcquireFailureDiagnostics(void)
+{
+    static const char *const socket_path = "/tmp/spark_weightd_expert_diag.sock";
+    static const char *const big_path = "/tmp/spark_weightd_expert_big.bin";
+    static const char *const holder_path = "/tmp/spark_weightd_expert_holder.bin";
+    static uint8_t chunk_buf[SPARK_TEST_EXPERT_BYTES];
+    static char big_hex[SPARK_SHA256_HEX_BYTES];
+    static char holder_hex[SPARK_SHA256_HEX_BYTES];
+    const uint32_t big_experts = 12u;
+    const uint64_t big_arena_bytes = (uint64_t)big_experts * SPARK_TEST_EXPERT_BYTES;
+    SparkWeightdIdentity big_id, holder_id;
+    SparkTestServerThread server;
+    pthread_t server_thread;
+    SparkWeightdHelloResult hello;
+    SparkWeightdLazyAttachResult holder_attach, big_attach;
+    SparkWeightdWorkingSetResult acq;
+    SparkWeightdExpertKey keys[2] = {{4u, 0u}, {4u, 4u}};
+    SparkWeightdClient *client;
+    TestStderrCapture capture;
+    char *stderr_text;
+    FILE *file, *manifest;
+    char manifest_path[1024];
+    uint8_t header[16], record[48], digest[16];
+    SparkCk128Context ctx;
+    uint32_t expert, layer = 4u;
+
+    file = fopen(big_path, "wb");
+    assert(file != 0);
+    for (expert = 0u; expert < big_experts; expert++)
+    {
+        SparkTestFillExpert(73u, layer, expert, chunk_buf);
+        assert(fwrite(chunk_buf, 1u, (size_t)SPARK_TEST_EXPERT_BYTES, file) == (size_t)SPARK_TEST_EXPERT_BYTES);
+    }
+    assert(fclose(file) == 0);
+    assert(SparkSha256File(big_path, big_hex) == SPARK_STATUS_OK);
+    assert(snprintf(manifest_path, sizeof(manifest_path), "%s.experts", big_path) > 0);
+    manifest = fopen(manifest_path, "wb");
+    assert(manifest != 0);
+    memset(header, 0, sizeof(header));
+    memcpy(header + 0u, &(uint32_t){SPARK_WEIGHTD_EXPERT_MANIFEST_MAGIC}, 4u);
+    memcpy(header + 4u, &(uint32_t){SPARK_WEIGHTD_RANGE_MANIFEST_VERSION}, 4u);
+    memcpy(header + 8u, &big_experts, 4u);
+    assert(fwrite(header, 1u, sizeof(header), manifest) == sizeof(header));
+    for (expert = 0u; expert < big_experts; expert++)
+    {
+        uint64_t offset = (uint64_t)expert * SPARK_TEST_EXPERT_BYTES;
+        uint64_t expert_bytes = SPARK_TEST_EXPERT_BYTES;
+        SparkTestFillExpert(73u, layer, expert, chunk_buf);
+        SparkCk128Initialize(&ctx);
+        SparkCk128Update(&ctx, chunk_buf, (size_t)SPARK_TEST_EXPERT_BYTES);
+        SparkCk128Finalize(&ctx, digest);
+        memset(record, 0, sizeof(record));
+        memcpy(record + 0u, &layer, 4u);
+        memcpy(record + 4u, &expert, 4u);
+        memcpy(record + 16u, &offset, 8u);
+        memcpy(record + 24u, &expert_bytes, 8u);
+        memcpy(record + 32u, digest, 16u);
+        assert(fwrite(record, 1u, sizeof(record), manifest) == sizeof(record));
+    }
+    assert(fclose(manifest) == 0);
+    SparkTestWritePack(holder_path, 79u, 9u, SPARK_TEST_EXPERTS_PER_MODEL, holder_hex);
+    SparkTestMakeIdentity(&big_id, "poc-model-target", big_hex, big_arena_bytes);
+    SparkTestMakeIdentity(&holder_id, "poc-model-holder", holder_hex, SPARK_TEST_ARENA_BYTES);
+
+    (void)unlink(socket_path);
+    SparkTestStartServer(&server, &server_thread, socket_path, 3u * SPARK_TEST_CHUNK_BYTES, 0ull);
+    assert(SparkWeightdClientConnect(socket_path, &client, &hello) == SPARK_STATUS_OK && hello.status == SPARK_STATUS_OK);
+    SparkTestLazyAttach(client, &holder_id, holder_path, 2u * SPARK_TEST_CHUNK_BYTES, &holder_attach);
+    assert(holder_attach.status == SPARK_STATUS_OK);
+    SparkTestLazyAttach(client, &big_id, big_path, SPARK_TEST_CHUNK_BYTES, &big_attach);
+    assert(big_attach.status == SPARK_STATUS_OK && big_attach.chunk_count == 3u);
+
+    TestStderrCaptureBegin(&capture);
+    assert(SparkWeightdClientAcquire(client, big_attach.arena_generation, keys, 2u, &acq, SPARK_TEST_TIMEOUT_NS) == SPARK_STATUS_CAPACITY_EXCEEDED);
+    assert(acq.status == SPARK_STATUS_CAPACITY_EXCEEDED && acq.lease_identifier == 0u);
+    stderr_text = TestStderrCaptureEnd(&capture);
+    assert(strstr(stderr_text, "ACQUIRE-FAIL") != 0);
+    assert(strstr(stderr_text, "retained=4194304 arena=6291456") != 0);
+    assert(strstr(stderr_text, "weightd acquire refused") != 0);
+    assert(strstr(stderr_text, "[poc-model-holder ") != 0);
+    assert(strstr(stderr_text, "[poc-model-target ") != 0);
+    free(stderr_text);
+
+    SparkWeightdClientClose(client);
+    SparkTestStopServer(&server, server_thread);
+    (void)unlink(socket_path);
+    (void)unlink(big_path);
+    (void)unlink(manifest_path);
+    (void)unlink(holder_path);
+    assert(snprintf(manifest_path, sizeof(manifest_path), "%s.experts", holder_path) > 0);
+    (void)unlink(manifest_path);
+    printf("weightd acquire failure diagnostics: ACQUIRE-FAIL prints true retained chunk bytes distinct from whole arena, and capacity failure names holding arenas\n");
 }
 
 int main(void)
@@ -453,6 +563,9 @@ int main(void)
         SparkTestMakeIdentity(&identity_d, "poc-model-d", hex_d, SPARK_TEST_ARENA_BYTES);
         SparkTestPoolSwitch(&identity_d, "/tmp/spark_weightd_expert_d.bin", hex_d);
     }
+    SparkTestAcquireFailureDiagnostics();
+    if (access(SPARK_WEIGHTD_MEMINFO_PATH, R_OK) != 0)
+        (void)unlink(SparkTestMeminfoPath());
 
     printf("weightd v2 lazy-expert lease regression PASS\n");
     return 0;
