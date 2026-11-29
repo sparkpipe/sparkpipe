@@ -1186,10 +1186,43 @@ def test_skl2c_1_2_audit_hardening():
     assert "head.certified_fp8_e4m3" in plan_hc["models"]["hc_default"]["kernels"], plan_hc["models"]["hc_default"]["kernels"]
 
 
+def test_loop_condition_short_circuit():
+    src = """
+kernel[128, 32] k_loop_sc(global u32* arr, global u32* out, u32 last, u32 target) {
+    reg u32 i = 0;
+    while (i < last && ldg32_persist(ptr_add(arr, i + 1, 4)) == target) {
+        i = i + 1;
+    }
+    reg u32 acc = i;
+    for (reg u32 j = 0; j < last && ldg32_persist(ptr_add(arr, j + 1, 4)) == target; j += 1) {
+        acc = acc + 1;
+    }
+    if (tid_x() == 0) { stg32(out, acc); }
+}
+"""
+    unit = parse_skl2_text(src, file="loop_sc.skl2")
+    prog = lower_unit(unit)
+    body = prog["kernels"][0]["body"]
+    whiles = [st for st in body if st[0] == "while"]
+    fors = [st for st in body if st[0] == "for"]
+    assert len(whiles) == 1 and len(fors) == 1, (whiles, fors)
+    # Neither loop header may directly evaluate the RHS load inside &&:
+    assert whiles[0][1] == ("int", 1), whiles[0][1]
+    assert fors[0][5] == ("int", 1), fors[0][5]
+    # Both loops must guard the RHS ldg32_persist inside a nested `if (i < last)` before `if (__sc == 0) { break; }`:
+    for loop_body in (whiles[0][2], fors[0][7]):
+        assert loop_body[0][0] == "decl" and loop_body[0][3].startswith("__sc_"), loop_body[0]
+        assert loop_body[1][0] == "if" and loop_body[1][1][0] == "bin" and loop_body[1][1][1] == "<", loop_body[1]
+        assert loop_body[2][0] == "if" and loop_body[2][2][0][0] == "break", loop_body[2]
+    images, cubin = compile_unit(unit, arch="sm121")
+    assert len(images) == 1 and cubin[:4] == b"\x7fELF"
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
     test_skl2c_1_2_audit_hardening()
+    test_loop_condition_short_circuit()
     test_allreduce_stdlib_update_propagates_to_unpinned_and_preserves_pinned()
     test_macro_param_shadows_template_field()
     test_stdlib_policy_versioning_and_lockfile()

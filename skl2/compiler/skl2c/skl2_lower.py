@@ -92,11 +92,9 @@ class Expander:
                 call_args = [_sub_expr(a, self.env, rename, ra, f, ln) for a in st[1][2]]
                 if len(call_args) != len(m["params"]):
                     raise Skl2CompileError("E_MACRO_ARITY", f"macro {m['name']} expects {len(m['params'])} args, got {len(call_args)}", f, ln)
-                self.uid += 1
-                sub_ren = dict(rename)
+                self.uid += 1; sub_ren = dict(rename)
                 for p, a in zip(m["params"], call_args): sub_ren[p] = a
-                m_locals = set()
-                self._collect_locals(m["body"], m_locals)
+                m_locals = set(); self._collect_locals(m["body"], m_locals)
                 for loc in m_locals:
                     if loc not in m["params"]: sub_ren[loc] = f"__m{self.uid}_{loc}"
                 self.mstack.append(mn)
@@ -116,12 +114,11 @@ class Expander:
             elif k == "return": out.append(("return", ln))
             elif k == "break": out.append(("break", ln))
             elif k == "while":
-                out.append(("while", _sub_expr(st[1], self.env, rename, ra, f, ln), self.expand_stmts(st[2], rename), ln))
+                out.append(("while", *self._lower_loop_cond(_sub_expr(st[1], self.env, rename, ra, f, ln), self.expand_stmts(st[2], rename), ln), ln))
             elif k == "assign": out.append(("assign", st[1], _sub_expr(st[2], self.env, rename, ra, f, ln), _sub_expr(st[3], self.env, rename, ra, f, ln), ln))
             elif k == "expr": out.append(("expr", _sub_expr(st[1], self.env, rename, ra, f, ln), ln))
             elif k in ("if", "if_constexpr"):
-                cond = _sub_expr(st[1], self.env, rename, ra, f, ln)
-                cv = try_eval_meta(cond, self.env)
+                cond = _sub_expr(st[1], self.env, rename, ra, f, ln); cv = try_eval_meta(cond, self.env)
                 if cv is not None:
                     chosen = self.expand_stmts(st[2] if cv else st[3], rename)
                     if k == "if" and any(x[0] == "decl" for x in chosen): out.append(("if", ("int", 1), chosen, [], ln))
@@ -132,11 +129,9 @@ class Expander:
                 var, s_e, e_e = st[1], _sub_expr(st[2], self.env, rename, ra, f, ln), _sub_expr(st[3], self.env, rename, ra, f, ln)
                 s_v, e_v = try_eval_meta(s_e, self.env), try_eval_meta(e_e, self.env)
                 if s_v is not None and e_v is not None and (self._has_macro_or_constexpr(st[4]) or self.reg_arrays):
-                    had, old = var in self.env, self.env.get(var)
-                    sub_ren = dict(rename); sub_ren.pop(var, None)
+                    had, old = var in self.env, self.env.get(var); sub_ren = dict(rename); sub_ren.pop(var, None)
                     for iv in range(int(s_v), int(e_v)):
-                        self.env[var] = iv
-                        ib = self.expand_stmts(st[4], sub_ren)
+                        self.env[var] = iv; ib = self.expand_stmts(st[4], sub_ren)
                         out.append(("if", ("int", 1), ib, [], ln)) if any(x[0] == "decl" for x in ib) else out.extend(ib)
                     if had: self.env[var] = old
                     else: self.env.pop(var, None)
@@ -145,10 +140,16 @@ class Expander:
                     out.append(("unroll", var, s_e, e_e, self.expand_stmts(st[4], sub_ren), ln))
             elif k in ("for", "pipeline_for"):
                 var, vname = st[3], self._ren_name(rename, st[3])
-                sub_ren = dict(rename); sub_ren[var] = vname
-                step = st[6]
-                out.append((k, st[1], st[2], vname, _sub_expr(st[4], self.env, rename, ra, f, ln), _sub_expr(st[5], self.env, sub_ren, ra, f, ln), ("assign", step[1], _sub_expr(step[2], self.env, sub_ren, ra, f, ln), _sub_expr(step[3], self.env, sub_ren, ra, f, ln), ln), self.expand_stmts(st[7], sub_ren), ln))
+                sub_ren = dict(rename); sub_ren[var] = vname; step = st[6]
+                c, b = _sub_expr(st[5], self.env, sub_ren, ra, f, ln), self.expand_stmts(st[7], sub_ren)
+                if k == "for": c, b = self._lower_loop_cond(c, b, ln)
+                out.append((k, st[1], st[2], vname, _sub_expr(st[4], self.env, rename, ra, f, ln), c, ("assign", step[1], _sub_expr(step[2], self.env, sub_ren, ra, f, ln), _sub_expr(step[3], self.env, sub_ren, ra, f, ln), ln), b, ln))
         return out
+
+    def _lower_loop_cond(self, cond, body, ln):
+        if cond[0] != "bin" or cond[1] not in ("&&", "||"): return cond, body
+        self.uid += 1; fn = f"__sc_{self.uid}"
+        return ("int", 1), [("decl", "reg", "u32", fn, ("int", 0), ln)] + self._lower_short_circuit_flag(cond, fn, ln) + [("if", ("bin", "==", ("ident", fn), ("int", 0)), [("break", ln)], [], ln)] + body
 
     def _lower_short_circuit_flag(self, cond, flag_name, ln):
         if cond[0] == "bin" and cond[1] == "&&":
@@ -163,8 +164,7 @@ class Expander:
         if cond[0] == "bin" and cond[1] == "||" and not e_b and t_b and t_b[-1][0] == "return" and len(t_b) <= 3:
             return self._lower_cond_if(cond[2], t_b, [], ln) + self._lower_cond_if(cond[3], t_b, [], ln)
         if cond[0] == "bin" and cond[1] in ("&&", "||"):
-            self.uid += 1
-            fn = f"__sc_{self.uid}"
+            self.uid += 1; fn = f"__sc_{self.uid}"
             return [("decl", "reg", "u32", fn, ("int", 0), ln)] + self._lower_short_circuit_flag(cond, fn, ln) + [("if", ("bin", "!=", ("ident", fn), ("int", 0)), t_b, e_b, ln)]
         return [("if", cond, t_b, e_b, ln)]
 
