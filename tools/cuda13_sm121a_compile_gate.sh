@@ -173,7 +173,7 @@ if ! make -C "${repository_root}" -j"${make_jobs}" "${adapters[@]}" "${cuda_prog
 fi
 gate_phase "adapters and CUDA programs"
 read -r -a stage_runner_binaries <<<"$(make_variable STAGE_RUNNER_BINARIES)"
-if ! make -C "${repository_root}" -j"${make_jobs}" "${stage_runner_binaries[@]}" \
+if ! make -C "${repository_root}" -j"$(( make_jobs > 2 ? make_jobs / 2 : 1 ))" "${stage_runner_binaries[@]}" \
 	NVCC="${nvcc_binary}" \
 	CUDA_ARCH=sm_121a \
 	CUDA_HOME="${cuda_home}" \

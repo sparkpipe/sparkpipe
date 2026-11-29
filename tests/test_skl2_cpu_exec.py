@@ -1,0 +1,561 @@
+#!/usr/bin/env python3
+import ctypes
+import glob
+import math
+import pathlib
+import random
+import struct
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "skl2c"))
+
+import skl2_ast_c99
+from skl2_frontend import load_unit
+from skl2_lower import lower_unit
+
+
+def f32_to_bf16_u16(x):
+    u = struct.unpack("<I", struct.pack("<f", float(x)))[0]
+    if (u & 0x7FFFFFFF) > 0x7F800000:
+        return ((u >> 16) | 0x0040) & 0xFFFF
+    return ((u + 0x7FFF + ((u >> 16) & 1)) >> 16) & 0xFFFF
+
+
+def bf16_u16_to_f32(h):
+    return struct.unpack("<f", struct.pack("<I", (h & 0xFFFF) << 16))[0]
+
+
+def f32_to_e4m3_u8(x):
+    sign = 0x80 if math.copysign(1.0, x) < 0 else 0
+    ax = abs(float(x))
+    if ax >= 448.0:
+        return sign | 0x7E
+    best, best_err = 0, ax
+    for code in range(1, 0x7F):
+        v = e4m3_u8_to_f32(code)
+        err = abs(ax - v)
+        if err < best_err or (err == best_err and (code & 1) == 0):
+            best_err, best = err, code
+    return sign | best
+
+
+def e4m3_u8_to_f32(b):
+    sign = -1.0 if (b & 0x80) else 1.0
+    absb = b & 0x7F
+    if absb == 0x7F:
+        return float("nan")
+    exp = absb >> 3
+    mant = absb & 7
+    if exp == 0:
+        return sign * (mant / 512.0)
+    return sign * math.ldexp(1.0 + mant / 8.0, exp - 7)
+
+
+def make_bf16_buf(vals):
+    arr = (ctypes.c_uint16 * len(vals))(*[f32_to_bf16_u16(v) for v in vals])
+    return arr, ctypes.addressof(arr)
+
+
+def read_bf16_buf(arr):
+    return [bf16_u16_to_f32(arr[i]) for i in range(len(arr))]
+
+
+def make_f32_buf(vals):
+    arr = (ctypes.c_float * len(vals))(*vals)
+    return arr, ctypes.addressof(arr)
+
+
+def make_u32_buf(vals):
+    arr = (ctypes.c_uint32 * len(vals))(*vals)
+    return arr, ctypes.addressof(arr)
+
+
+def make_u64_buf(vals):
+    arr = (ctypes.c_uint64 * len(vals))(*vals)
+    return arr, ctypes.addressof(arr)
+
+
+def make_u8_buf(vals):
+    arr = (ctypes.c_uint8 * len(vals))(*vals)
+    return arr, ctypes.addressof(arr)
+
+
+def assert_close(name, got, exp, atol=2e-2, rtol=2e-2):
+    assert len(got) == len(exp), f"{name}: len mismatch {len(got)} vs {len(exp)}"
+    max_abs = 0.0
+    worst = None
+    for i, (g, e) in enumerate(zip(got, exp)):
+        err = abs(g - e)
+        tol = atol + rtol * abs(e)
+        if err > max_abs:
+            max_abs = err
+        if not math.isfinite(g) or err > tol:
+            worst = (i, g, e, err, tol)
+            break
+    if worst is not None:
+        i, g, e, err, tol = worst
+        raise AssertionError(f"{name}[{i}]: got={g:.6g} exp={e:.6g} err={err:.6g} tol={tol:.6g}")
+    return max_abs
+
+
+def test_all_shipped_kernels_emit_c99():
+    total = 0
+    for path in sorted(glob.glob(str(ROOT / "skl2" / "kernels" / "*.skl2"))):
+        unit = load_unit([path], [str(ROOT / "skl2")])
+        prog = lower_unit(unit, allow_unused_lib=True)
+        for k in prog["kernels"]:
+            c_src = skl2_ast_c99.KernelC99Emitter(k, prog["consts"]).emit()
+            assert f"void skl2_exec_{k['name']}(" in c_src
+            total += 1
+    assert total >= 1200, f"expected >= 1200 shipped skl2 kernels, got {total}"
+    print(f"  PASS all {total} shipped skl2 kernels lower and emit C99")
+
+
+def test_mutation_detection():
+    unit = load_unit([str(ROOT / "skl2" / "kernels" / "norm_rope.skl2")], [str(ROOT / "skl2")])
+    prog = lower_unit(unit, only_set={"bf16_rmsnorm_pdl_bf16x8"}, allow_unused_lib=True)
+    k = prog["kernels"][0]
+
+    def flip_rsqrt(node):
+        if isinstance(node, list):
+            return [flip_rsqrt(x) for x in node]
+        if isinstance(node, tuple):
+            if node[0] == "call" and node[1] == "rsqrt":
+                return ("bin", "*", ("float", 2.0), ("call", "rsqrt", node[2]))
+            return tuple(flip_rsqrt(x) for x in node)
+        return node
+
+    k["body"] = flip_rsqrt(k["body"])
+    src = skl2_ast_c99.RUNTIME_HEADER + "\n" + skl2_ast_c99.KernelC99Emitter(k, prog["consts"]).emit() + "\n"
+    import hashlib, os, subprocess, tempfile
+    h = hashlib.sha256(src.encode()).hexdigest()[:16]
+    td = pathlib.Path(tempfile.gettempdir()) / f"skl2_mut_{h}"
+    td.mkdir(parents=True, exist_ok=True)
+    cp = td / "mut.c"
+    sp = td / ("mut.dylib" if sys.platform == "darwin" else "mut.so")
+    cp.write_text(src)
+    res = subprocess.run([os.environ.get("CC", "cc"), "-O2", "-std=c99", "-shared", "-fPIC", "-pthread", str(cp), "-o", str(sp), "-lm"], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    lib = ctypes.CDLL(str(sp))
+    fn = lib.skl2_exec_bf16_rmsnorm_pdl_bf16x8
+    fn.argtypes = [ctypes.c_uint32] * 4 + [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_float]
+    x_buf, x_p = make_bf16_buf([1.0 + 0.01 * i for i in range(64)])
+    w_buf, w_p = make_bf16_buf([1.0] * 64)
+    o_buf, o_p = make_bf16_buf([0.0] * 64)
+    fn(1, 1, 1, 0, x_p, w_p, o_p, 64, 64, 1e-5)
+    got = read_bf16_buf(o_buf)
+    xf = read_bf16_buf(x_buf)
+    inv = 1.0 / math.sqrt(sum(v * v for v in xf) / 64.0 + 1e-5)
+    exp = [v * inv for v in xf]
+    caught = False
+    try:
+        assert_close("mutated_rmsnorm", got, exp)
+    except AssertionError:
+        caught = True
+    assert caught, "mutation detector failed to catch 2x rsqrt bug in bf16_rmsnorm_pdl_bf16x8"
+    print("  PASS mutation detection caught injected bug in lowered skl2 AST")
+
+
+def main():
+    rng = random.Random(20261129)
+    specs = [
+        ("skl2/kernels/norm_rope.skl2", [
+            "bf16_rmsnorm_pdl_bf16x8",
+            "fused_residual_rmsnorm_bf16_pdl_bf16x8",
+            "k3_rms_norm_slice_256",
+            "k3_attnres_score_add_256",
+            "k3_attnres_mix_norm_256",
+            "swiglu_pdl_exact_bf16x8",
+            "lm_situ_mul_pdl",
+            "sh_attn_rope_row_256",
+        ]),
+        ("skl2/kernels/linear.skl2", ["skinny_bf16_b1"]),
+        ("skl2/kernels/mma_gemm.skl2", ["mma_bf16_gemm_bf16", "mma_bf16_gemm_f32"]),
+        ("skl2/kernels/mxfp_gemm.skl2", ["d41_mx_gemm_small_16x32_f32"]),
+        ("skl2/kernels/attention.skl2", ["latent_attn_decode_512_64", "qwen_gqa_split_reduce_gate_gen"]),
+        ("skl2/kernels/recurrent.skl2", ["sh_causal_conv_serial_4_swish_f32"]),
+        ("skl2/kernels/route_quant.skl2", ["router_softmax_256"]),
+        ("skl2/kernels/stage_mem.skl2", [
+            "stage_embedding_lookup_pdl_bf16x8",
+            "stage_softcap_pdl_f32",
+            "stage_combine_u64_max",
+            "ling_output_gate_256",
+            "k3_split_fused_proj_256",
+        ]),
+        ("skl2/kernels/hyperconn.skl2", ["hc_expand_streams_256", "hc_streams_mean_256"]),
+    ]
+
+    test_all_shipped_kernels_emit_c99()
+    _, fns, _ = skl2_ast_c99.compile_and_load(specs)
+    checked = 0
+
+    # 1. bf16_rmsnorm_pdl_bf16x8
+    rows, dim, eps = 3, 256, 1e-5
+    x_buf, x_p = make_bf16_buf([rng.uniform(-2.0, 2.0) for _ in range(rows * dim)])
+    w_buf, w_p = make_bf16_buf([rng.uniform(0.5, 1.5) for _ in range(dim)])
+    o_buf, o_p = make_bf16_buf([0.0] * (rows * dim))
+    fns["bf16_rmsnorm_pdl_bf16x8"](rows, 1, 1, 0, x_p, w_p, o_p, dim, dim, eps)
+    xf, wf = read_bf16_buf(x_buf), read_bf16_buf(w_buf)
+    exp = []
+    for r in range(rows):
+        row = xf[r * dim:(r + 1) * dim]
+        inv = 1.0 / math.sqrt(sum(v * v for v in row) / dim + eps)
+        exp.extend(v * inv * w for v, w in zip(row, wf))
+    assert_close("bf16_rmsnorm_pdl_bf16x8", read_bf16_buf(o_buf), exp)
+    checked += 1
+
+    # 2. fused_residual_rmsnorm_bf16_pdl_bf16x8
+    res_buf, res_p = make_bf16_buf([rng.uniform(-1.5, 1.5) for _ in range(rows * dim)])
+    ro_buf, ro_p = make_bf16_buf([0.0] * (rows * dim))
+    no_buf, no_p = make_bf16_buf([0.0] * (rows * dim))
+    fns["fused_residual_rmsnorm_bf16_pdl_bf16x8"](rows, 1, 1, 0, x_p, res_p, w_p, ro_p, no_p, dim, dim, eps)
+    rf = read_bf16_buf(res_buf)
+    exp_r, exp_n = [], []
+    for r in range(rows):
+        comb = [bf16_u16_to_f32(f32_to_bf16_u16(xf[r * dim + i] + rf[r * dim + i])) for i in range(dim)]
+        exp_r.extend(comb)
+        inv = 1.0 / math.sqrt(sum(v * v for v in comb) / dim + eps)
+        exp_n.extend(v * inv * wf[i] for i, v in enumerate(comb))
+    assert_close("fused_residual_rmsnorm.res", read_bf16_buf(ro_buf), exp_r, atol=1e-2, rtol=1e-2)
+    assert_close("fused_residual_rmsnorm.norm", read_bf16_buf(no_buf), exp_n)
+    checked += 1
+
+    # 3. k3_rms_norm_slice_256
+    col_off, sl_w = 64, 128
+    so_buf, so_p = make_bf16_buf([0.0] * (rows * sl_w))
+    fns["k3_rms_norm_slice_256"](rows, 1, 1, 0, x_p, w_p, so_p, dim, col_off, sl_w, eps)
+    exp_s = []
+    for r in range(rows):
+        row = xf[r * dim:(r + 1) * dim]
+        inv = 1.0 / math.sqrt(sum(v * v for v in row) / dim + eps)
+        exp_s.extend(bf16_u16_to_f32(f32_to_bf16_u16(row[col_off + i] * inv)) * wf[col_off + i] for i in range(sl_w))
+    assert_close("k3_rms_norm_slice_256", read_bf16_buf(so_buf), exp_s)
+    checked += 1
+
+    # 4 & 5. k3_attnres_score_add_256 + k3_attnres_mix_norm_256
+    ar_rows, ar_srcs, ar_hid, ar_max = 2, 3, 256, 8
+    bank_buf, bank_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range((ar_srcs - 1) * ar_rows * ar_hid)])
+    part_buf, part_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(ar_rows * ar_hid)])
+    add_buf, add_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(ar_rows * ar_hid)])
+    sw_buf, sw_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(ar_hid)])
+    nw_buf, nw_p = make_bf16_buf([rng.uniform(0.5, 1.5) for _ in range(ar_hid)])
+    sc_buf, sc_p = make_f32_buf([0.0] * (ar_rows * ar_max))
+    hid_buf, hid_p = make_bf16_buf([0.0] * (ar_rows * ar_hid))
+    nrm_buf, nrm_p = make_bf16_buf([0.0] * (ar_rows * ar_hid))
+    part_init = read_bf16_buf(part_buf)
+    add_f, bank_f, sw_f, nw_f = read_bf16_buf(add_buf), read_bf16_buf(bank_buf), read_bf16_buf(sw_buf), read_bf16_buf(nw_buf)
+    fns["k3_attnres_score_add_256"](ar_rows, ar_srcs, 1, 0, bank_p, part_p, add_p, sw_p, sc_p, ar_srcs, ar_rows, ar_hid, ar_max, eps)
+    fns["k3_attnres_mix_norm_256"](ar_rows, 1, 1, 0, bank_p, part_p, sc_p, 0, hid_p, 0, ar_srcs, ar_rows, ar_hid, ar_max, eps)
+    fns["k3_attnres_mix_norm_256"](ar_rows, 1, 1, 0, bank_p, part_p, sc_p, nw_p, 0, nrm_p, ar_srcs, ar_rows, ar_hid, ar_max, eps)
+    exp_part, exp_hid, exp_nrm = [], [], []
+    for r in range(ar_rows):
+        p_new = [bf16_u16_to_f32(f32_to_bf16_u16(part_init[r * ar_hid + i] + add_f[r * ar_hid + i])) for i in range(ar_hid)]
+        exp_part.extend(p_new)
+        cands = [bank_f[(s * ar_rows + r) * ar_hid:(s * ar_rows + r + 1) * ar_hid] for s in range(ar_srcs - 1)] + [p_new]
+        scores = []
+        for c in cands:
+            inv = 1.0 / math.sqrt(sum(v * v for v in c) / ar_hid + eps)
+            scores.append(sum(bf16_u16_to_f32(f32_to_bf16_u16(v * inv)) * w for v, w in zip(c, sw_f)))
+        mx = max(scores)
+        ws = [math.exp(s - mx) for s in scores]
+        wt = sum(ws)
+        ws = [w / wt for w in ws]
+        mix = [bf16_u16_to_f32(f32_to_bf16_u16(sum(ws[s] * cands[s][i] for s in range(ar_srcs)))) for i in range(ar_hid)]
+        exp_hid.extend(mix)
+        inv = 1.0 / math.sqrt(sum(v * v for v in mix) / ar_hid + eps)
+        exp_nrm.extend(bf16_u16_to_f32(f32_to_bf16_u16(mix[i] * inv)) * nw_f[i] for i in range(ar_hid))
+    assert_close("k3_attnres_score_add_256.partial", read_bf16_buf(part_buf), exp_part)
+    assert_close("k3_attnres_mix_norm_256.hidden", read_bf16_buf(hid_buf), exp_hid)
+    assert_close("k3_attnres_mix_norm_256.normed", read_bf16_buf(nrm_buf), exp_nrm)
+    checked += 2
+
+    # 6. swiglu_pdl_exact_bf16x8
+    s_dim = 128
+    gu_buf, gu_p = make_bf16_buf([rng.uniform(-2.0, 2.0) for _ in range(rows * 2 * s_dim)])
+    sw_out, sw_op = make_bf16_buf([0.0] * (rows * s_dim))
+    fns["swiglu_pdl_exact_bf16x8"](rows, 1, 1, 0, gu_p, sw_op, s_dim)
+    guf = read_bf16_buf(gu_buf)
+    exp_sw = []
+    for r in range(rows):
+        base = r * 2 * s_dim
+        for i in range(s_dim):
+            g, u = guf[base + i], guf[base + s_dim + i]
+            exp_sw.append((g / (1.0 + math.exp(-g))) * u)
+    assert_close("swiglu_pdl_exact_bf16x8", read_bf16_buf(sw_out), exp_sw)
+    checked += 1
+
+    # 7. lm_situ_mul_pdl
+    beta, lbeta = 1.25, 0.5
+    st_out, st_op = make_bf16_buf([0.0] * (rows * s_dim))
+    fns["lm_situ_mul_pdl"](rows, 1, 1, 0, gu_p, st_op, s_dim, s_dim, beta, lbeta, 1)
+    exp_st = []
+    for r in range(rows):
+        base = r * 2 * s_dim
+        for i in range(s_dim):
+            g, u = guf[base + i], guf[base + s_dim + i]
+            act = (beta * math.tanh(g / beta)) / (1.0 + math.exp(-g))
+            ue = lbeta * math.tanh(u / lbeta) if lbeta > 0.0 else u
+            exp_st.append(act * ue)
+    assert_close("lm_situ_mul_pdl", read_bf16_buf(st_out), exp_st)
+    checked += 1
+
+    # 8. ling_output_gate_256
+    lo_buf, lo_p = make_bf16_buf([rng.uniform(-2.0, 2.0) for _ in range(rows * s_dim)])
+    lg_buf, lg_p = make_bf16_buf([rng.uniform(-2.0, 2.0) for _ in range(rows * s_dim)])
+    lo_init, lg_f = read_bf16_buf(lo_buf), read_bf16_buf(lg_buf)
+    fns["ling_output_gate_256"](rows, 1, 1, 0, lo_p, lg_p, s_dim)
+    exp_lg = [o / (1.0 + math.exp(-g)) for o, g in zip(lo_init, lg_f)]
+    assert_close("ling_output_gate_256", read_bf16_buf(lo_buf), exp_lg)
+    checked += 1
+
+    # 9. sh_attn_rope_row_256 (half-split AND interleaved)
+    rope_dim, rope_rows = 64, 2
+    pos_buf, pos_p = make_u32_buf([5, 17])
+    theta = 10000.0
+    for flags, label in [(0, "half_split"), (1, "interleaved")]:
+        rp_buf, rp_p = make_bf16_buf([rng.uniform(-1.5, 1.5) for _ in range(rope_rows * rope_dim)])
+        rp_init = read_bf16_buf(rp_buf)
+        fns["sh_attn_rope_row_256"](rope_rows, 1, 1, 0, rp_p, pos_p, rope_dim, 0, rope_dim, math.log2(theta), -2.0 / rope_dim, 0, flags)
+        exp_rp = list(rp_init)
+        half = rope_dim // 2
+        for r, pos in enumerate([5, 17]):
+            for idx in range(half):
+                freq = theta ** (-2.0 * idx / rope_dim)
+                ang = pos * freq
+                s, c = math.sin(ang), math.cos(ang)
+                lo_i = r * rope_dim + (2 * idx if flags == 1 else idx)
+                hi_i = r * rope_dim + (2 * idx + 1 if flags == 1 else half + idx)
+                lo, hi = rp_init[lo_i], rp_init[hi_i]
+                exp_rp[lo_i] = lo * c - hi * s
+                exp_rp[hi_i] = lo * s + hi * c
+        assert_close(f"sh_attn_rope_row_256.{label}", read_bf16_buf(rp_buf), exp_rp)
+    checked += 1
+
+    # 10. skinny_bf16_b1
+    out_dim, in_dim = 16, 512
+    w_mat = [rng.uniform(-0.5, 0.5) for _ in range(out_dim * in_dim)]
+    a_vec = [rng.uniform(-0.5, 0.5) for _ in range(in_dim)]
+    wm_buf, wm_p = make_bf16_buf(w_mat)
+    av_buf, av_p = make_bf16_buf(a_vec)
+    yo_buf, yo_p = make_bf16_buf([0.0] * out_dim)
+    fns["skinny_bf16_b1"]((out_dim + 7) // 8, 1, 1, 0, wm_p, av_p, yo_p, in_dim // 16, out_dim, 0)
+    wmf, avf = read_bf16_buf(wm_buf), read_bf16_buf(av_buf)
+    exp_gemv = [sum(wmf[r * in_dim + k] * avf[k] for k in range(in_dim)) for r in range(out_dim)]
+    assert_close("skinny_bf16_b1", read_bf16_buf(yo_buf), exp_gemv)
+    checked += 1
+
+    # 11 & 12. mma_bf16_gemm_bf16 & mma_bf16_gemm_f32 (REAL Tensor Core hmma16816_bf16!)
+    M, N, K = 32, 32, 32
+    ma_buf, ma_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(M * K)])
+    mb_buf, mb_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(N * K)])
+    mc_bf16, mc_bf16_p = make_bf16_buf([0.0] * (M * N))
+    mc_f32, mc_f32_p = make_f32_buf([0.0] * (M * N))
+    fns["mma_bf16_gemm_bf16"](N // 32, M // 32, 1, 0, ma_p, mb_p, mc_bf16_p, M, N, K)
+    fns["mma_bf16_gemm_f32"](N // 32, M // 32, 1, 0, ma_p, mb_p, mc_f32_p, M, N, K)
+    maf, mbf = read_bf16_buf(ma_buf), read_bf16_buf(mb_buf)
+    exp_mm = [sum(maf[m * K + k] * mbf[n * K + k] for k in range(K)) for m in range(M) for n in range(N)]
+    assert_close("mma_bf16_gemm_bf16", read_bf16_buf(mc_bf16), exp_mm, atol=2e-2, rtol=2e-2)
+    assert_close("mma_bf16_gemm_f32", list(mc_f32), exp_mm, atol=1e-4, rtol=1e-4)
+    checked += 2
+
+    # 13. d41_mx_gemm_small_16x32_f32 (REAL Blackwell MXFP8 qmma_mxf8_e4m3 + ldsm_x4 + XOR swizzle!)
+    mx_m, mx_n, mx_k = 16, 32, 128
+    mx_sc = mx_k // 32
+    a_u8 = [f32_to_e4m3_u8(rng.uniform(-2.0, 2.0)) for _ in range(mx_m * mx_k)]
+    b_u8 = [f32_to_e4m3_u8(rng.uniform(-2.0, 2.0)) for _ in range(mx_n * mx_k)]
+    sa_u8 = [rng.choice([125, 126, 127, 128]) for _ in range(mx_m * mx_sc)]
+    sb_u8 = [rng.choice([125, 126, 127, 128]) for _ in range(mx_n * mx_sc)]
+    ma8_b, ma8_p = make_u8_buf(a_u8)
+    mb8_b, mb8_p = make_u8_buf(b_u8)
+    sa8_b, sa8_p = make_u8_buf(sa_u8)
+    sb8_b, sb8_p = make_u8_buf(sb_u8)
+    mxo_b, mxo_p = make_f32_buf([0.0] * (mx_m * mx_n))
+    fns["d41_mx_gemm_small_16x32_f32"](1, 1, 1, 32768, ma8_p, sa8_p, mb8_p, sb8_p, mxo_p, mx_n, 0, 0, 0, 0, mx_m, mx_k, mx_n, 0, 0, 0, 0, 0)
+    exp_mx = []
+    for m in range(mx_m):
+        for n in range(mx_n):
+            tot = 0.0
+            for blk in range(mx_sc):
+                sa = math.ldexp(1.0, sa_u8[m * mx_sc + blk] - 127)
+                sb = math.ldexp(1.0, sb_u8[n * mx_sc + blk] - 127)
+                dot = sum(e4m3_u8_to_f32(a_u8[m * mx_k + blk * 32 + k]) * e4m3_u8_to_f32(b_u8[n * mx_k + blk * 32 + k]) for k in range(32))
+                tot += dot * sa * sb
+            exp_mx.append(tot)
+    assert_close("d41_mx_gemm_small_16x32_f32", list(mxo_b), exp_mx, atol=1e-3, rtol=1e-3)
+    checked += 1
+
+    # 14. latent_attn_decode_512_64 (REAL MLA 512+64 FlashAttention decode!)
+    mla_h, mla_kv, mla_sc = 1, 12, 1.0 / math.sqrt(576.0)
+    qn_b, qn_p = make_bf16_buf([rng.uniform(-0.4, 0.4) for _ in range(mla_h * 512)])
+    qr_b, qr_p = make_bf16_buf([rng.uniform(-0.4, 0.4) for _ in range(mla_h * 64)])
+    kn_b, kn_p = make_bf16_buf([rng.uniform(-0.4, 0.4) for _ in range(mla_kv * 512)])
+    kr_b, kr_p = make_bf16_buf([rng.uniform(-0.4, 0.4) for _ in range(mla_kv * 64)])
+    ao_b, ao_p = make_bf16_buf([0.0] * (mla_h * 512))
+    fns["latent_attn_decode_512_64"](mla_h, 1, 1, 0, qn_p, qr_p, kn_p, kr_p, ao_p, mla_h, mla_kv, mla_sc)
+    qnf, qrf, knf, krf = read_bf16_buf(qn_b), read_bf16_buf(qr_b), read_bf16_buf(kn_b), read_bf16_buf(kr_b)
+    logits = [(sum(qnf[i] * knf[t * 512 + i] for i in range(512)) + sum(qrf[i] * krf[t * 64 + i] for i in range(64))) * mla_sc for t in range(mla_kv)]
+    mx_l = max(logits)
+    ps = [math.exp(v - mx_l) for v in logits]
+    sp = sum(ps)
+    exp_mla = [sum(ps[t] * knf[t * 512 + d] for t in range(mla_kv)) / sp for d in range(512)]
+    assert_close("latent_attn_decode_512_64", read_bf16_buf(ao_b), exp_mla)
+    checked += 1
+
+    # 15. qwen_gqa_split_reduce_gate_gen (GQA split-K reduce + sigmoid gate!)
+    gqa_rows, gqa_h, gqa_lim = 1, 8, 256
+    slen = ((((gqa_lim + 767) >> 8) * 21846) >> 16) << 6
+    active_splits = [s for s in range(12) if s * slen < gqa_lim]
+    part_f32 = [0.0] * (gqa_rows * 12 * gqa_h * 260)
+    for s in active_splits:
+        for h in range(gqa_h):
+            base = ((0 * 12 + s) * gqa_h + h) * 260
+            for d in range(256):
+                part_f32[base + d] = rng.uniform(-1.0, 1.0)
+            part_f32[base + 256] = rng.uniform(-2.0, 2.0)
+            part_f32[base + 257] = rng.uniform(0.5, 3.0)
+    pf_b, pf_p = make_f32_buf(part_f32)
+    qkv_v = gqa_h * 2 * 32
+    al_b, al_p = make_bf16_buf([rng.uniform(-1.5, 1.5) for _ in range(gqa_rows * qkv_v * 8)])
+    sor_b, sor_p = make_u32_buf([0])
+    ctx_b, ctx_p = make_u32_buf([gqa_lim])
+    mo_b, mo_p = make_bf16_buf([0.0] * (gqa_rows * gqa_h * 256))
+    fns["qwen_gqa_split_reduce_gate_gen"](1, gqa_rows, 1, 0, pf_p, al_p, sor_p, ctx_p, 0, mo_p, gqa_rows, gqa_h, qkv_v)
+    alf = read_bf16_buf(al_b)
+    exp_gqa = []
+    for h in range(gqa_h):
+        ms = [part_f32[(s * gqa_h + h) * 260 + 256] for s in active_splits]
+        ls = [part_f32[(s * gqa_h + h) * 260 + 257] for s in active_splits]
+        gm = max(ms)
+        ws = [math.exp(m - gm) for m in ms]
+        denom = max(sum(l * w for l, w in zip(ls, ws)), 1e-20)
+        g_off = (h * 2 + 1) * 256
+        for d in range(256):
+            num = sum(part_f32[(s * gqa_h + h) * 260 + d] * ws[idx] for idx, s in enumerate(active_splits))
+            q = bf16_u16_to_f32(f32_to_bf16_u16(num / denom))
+            gv = alf[g_off + d]
+            exp_gqa.append(q / (1.0 + math.exp(-gv)))
+    assert_close("qwen_gqa_split_reduce_gate_gen", read_bf16_buf(mo_b), exp_gqa)
+    checked += 1
+
+    # 16. sh_causal_conv_serial_4_swish_f32
+    ch, seqs, n_tok = 64, 1, 5
+    win_b, win_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(4 * ch)])
+    st_idx_b, st_idx_p = make_u32_buf([0])
+    srb_b, srb_p = make_u32_buf([0])
+    src_b, src_p = make_u32_buf([n_tok])
+    cin_b, cin_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(n_tok * ch)])
+    cw_b, cw_p = make_f32_buf([rng.uniform(-0.5, 0.5) for _ in range(ch * 4)])
+    cout_b, cout_p = make_bf16_buf([0.0] * (n_tok * ch))
+    win_init, cin_f = read_bf16_buf(win_b), read_bf16_buf(cin_b)
+    fns["sh_causal_conv_serial_4_swish_f32"](seqs, 1, 1, 0, win_p, st_idx_p, srb_p, src_p, cin_p, cw_p, cout_p, ch, seqs, 1, 0, 0)
+    exp_conv = [0.0] * (n_tok * ch)
+    exp_win = [0.0] * (4 * ch)
+    for c in range(ch):
+        taps = [win_init[c * 4 + 1], win_init[c * 4 + 2], win_init[c * 4 + 3]]
+        w0, w1, w2, w3 = cw_b[c * 4], cw_b[c * 4 + 1], cw_b[c * 4 + 2], cw_b[c * 4 + 3]
+        for t in range(n_tok):
+            cur = cin_f[t * ch + c]
+            tot = taps[0] * w0 + taps[1] * w1 + taps[2] * w2 + cur * w3
+            exp_conv[t * ch + c] = tot / (1.0 + math.exp(-tot))
+            taps = [taps[1], taps[2], cur]
+        exp_win[c * 4 + 0] = win_init[c * 4 + 3] if n_tok == 1 else (cin_f[(n_tok - 4) * ch + c] if n_tok >= 4 else win_init[c * 4 + 4 - n_tok])
+        exp_win[c * 4 + 1], exp_win[c * 4 + 2], exp_win[c * 4 + 3] = taps[0], taps[1], taps[2]
+    assert_close("sh_causal_conv_serial_4_swish_f32", read_bf16_buf(cout_b), exp_conv)
+    assert_close("sh_causal_conv_serial_4_swish_f32.state", read_bf16_buf(win_b), exp_win, atol=0.0, rtol=0.0)
+    checked += 1
+
+    # 17. router_softmax_256
+    rs_rows = 2
+    rl_b, rl_p = make_f32_buf([rng.uniform(-3.0, 3.0) for _ in range(rs_rows * 256)])
+    rp_b, rp_p = make_f32_buf([0.0] * (rs_rows * 256))
+    fns["router_softmax_256"](rs_rows, 1, 1, 0, rl_p, rp_p, rs_rows)
+    exp_rs = []
+    for r in range(rs_rows):
+        row = list(rl_b)[r * 256:(r + 1) * 256]
+        mx = max(row)
+        es = [math.exp(v - mx) for v in row]
+        sm = sum(es)
+        exp_rs.extend(v / sm for v in es)
+    assert_close("router_softmax_256", list(rp_b), exp_rs, atol=1e-4, rtol=1e-4)
+    checked += 1
+
+    # 18. stage_embedding_lookup_pdl_bf16x8
+    vocab, emb_h = 8, 128
+    ew_b, ew_p = make_bf16_buf([rng.uniform(-2.0, 2.0) for _ in range(vocab * emb_h)])
+    tids_b, tids_p = make_u32_buf([10, 12, 99, 17])
+    eo_b, eo_p = make_bf16_buf([9.0] * (4 * emb_h))
+    fns["stage_embedding_lookup_pdl_bf16x8"](1, 4, 1, 0, ew_p, tids_p, eo_p, emb_h, 10, vocab)
+    ewf = read_bf16_buf(ew_b)
+    exp_emb = []
+    for tid in [10, 12, 99, 17]:
+        if 10 <= tid < 10 + vocab:
+            exp_emb.extend(ewf[(tid - 10) * emb_h:(tid - 10 + 1) * emb_h])
+        else:
+            exp_emb.extend([0.0] * emb_h)
+    assert_close("stage_embedding_lookup_pdl_bf16x8", read_bf16_buf(eo_b), exp_emb, atol=0.0, rtol=0.0)
+    checked += 1
+
+    # 19. stage_softcap_pdl_f32
+    sc_n, cap, scale = 300, 30.0, 0.5
+    sv_b, sv_p = make_f32_buf([rng.uniform(-50.0, 50.0) for _ in range(sc_n)])
+    sv_init = list(sv_b)
+    fns["stage_softcap_pdl_f32"]((sc_n + 255) // 256, 1, 1, 0, sv_p, sc_n, cap, scale)
+    exp_sc = [cap * math.tanh((v * scale) / cap) for v in sv_init]
+    assert_close("stage_softcap_pdl_f32", list(sv_b), exp_sc, atol=1e-4, rtol=1e-4)
+    checked += 1
+
+    # 20. stage_combine_u64_max
+    u_n = 100
+    u_src = [rng.getrandbits(64) for _ in range(u_n)]
+    u_dst = [rng.getrandbits(64) for _ in range(u_n)]
+    us_b, us_p = make_u64_buf(u_src)
+    ud_b, ud_p = make_u64_buf(u_dst)
+    fns["stage_combine_u64_max"](1, 1, 1, 0, us_p, ud_p, u_n)
+    exp_u64 = [max(a, b) for a, b in zip(u_src, u_dst)]
+    assert list(ud_b) == exp_u64, "stage_combine_u64_max mismatch"
+    checked += 1
+
+    # 21. k3_split_fused_proj_256
+    sp_rows, qk_d, v_d, hds = 2, 64, 128, 8
+    fused_r = 2 * qk_d + v_d + hds
+    qkvb_b, qkvb_p = make_bf16_buf([rng.uniform(-2.0, 2.0) for _ in range(sp_rows * fused_r)])
+    q_b, q_p = make_bf16_buf([0.0] * (sp_rows * qk_d))
+    k_b, k_p = make_bf16_buf([0.0] * (sp_rows * qk_d))
+    v_b, v_p = make_bf16_buf([0.0] * (sp_rows * v_d))
+    b_b, b_p = make_bf16_buf([0.0] * (sp_rows * hds))
+    rq_b, rq_p = make_bf16_buf([0.0] * (sp_rows * qk_d))
+    fns["k3_split_fused_proj_256"](sp_rows, 1, 1, 0, qkvb_p, q_p, k_p, v_p, b_p, rq_p, 0, 0, sp_rows, qk_d, v_d, hds, fused_r)
+    qf_in = read_bf16_buf(qkvb_b)
+    exp_q, exp_k, exp_v, exp_b = [], [], [], []
+    for r in range(sp_rows):
+        base = r * fused_r
+        exp_q.extend(qf_in[base:base + qk_d])
+        exp_k.extend(qf_in[base + qk_d:base + 2 * qk_d])
+        exp_v.extend(qf_in[base + 2 * qk_d:base + 2 * qk_d + v_d])
+        exp_b.extend(qf_in[base + 2 * qk_d + v_d:base + fused_r])
+    assert_close("k3_split_fused_proj_256.q", read_bf16_buf(q_b), exp_q, atol=0.0, rtol=0.0)
+    assert_close("k3_split_fused_proj_256.rq", read_bf16_buf(rq_b), exp_q, atol=0.0, rtol=0.0)
+    assert_close("k3_split_fused_proj_256.k", read_bf16_buf(k_b), exp_k, atol=0.0, rtol=0.0)
+    assert_close("k3_split_fused_proj_256.v", read_bf16_buf(v_b), exp_v, atol=0.0, rtol=0.0)
+    assert_close("k3_split_fused_proj_256.b", read_bf16_buf(b_b), exp_b, atol=0.0, rtol=0.0)
+    checked += 1
+
+    # 22 & 23. hc_expand_streams_256 & hc_streams_mean_256
+    hc_rows, hc_w, hc_s = 2, 128, 4
+    hh_b, hh_p = make_bf16_buf([rng.uniform(-2.0, 2.0) for _ in range(hc_rows * hc_w)])
+    hs_b, hs_p = make_bf16_buf([0.0] * (hc_rows * hc_s * hc_w))
+    hm_b, hm_p = make_bf16_buf([0.0] * (hc_rows * hc_w))
+    fns["hc_expand_streams_256"](1, hc_rows, 1, 0, hh_p, hs_p, hc_s, hc_w, hc_rows)
+    fns["hc_streams_mean_256"](hc_rows, 1, 1, 0, hs_p, hm_p, hc_w, hc_rows)
+    hhf = read_bf16_buf(hh_b)
+    assert_close("hc_streams_mean_256", read_bf16_buf(hm_b), hhf, atol=1e-2, rtol=1e-2)
+    checked += 2
+
+    test_mutation_detection()
+    print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
+
+
+if __name__ == "__main__":
+    main()
