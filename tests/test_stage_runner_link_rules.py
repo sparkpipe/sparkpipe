@@ -134,6 +134,7 @@ def main():
     failures = []
     makefile = (ROOT / 'Makefile').read_text()
     stage_runner = listed(makefile, 'STAGE_RUNNER_BINARIES')
+    drafters = listed(makefile, 'DRAFTER_MODULES')
     if not stage_runner:
         failures.append('the Makefile defines no STAGE_RUNNER_BINARIES')
     if '$(STAGE_RUNNER_BINARIES): $(DEVICE_CUDA_LIBRARY)' not in makefile:
@@ -146,8 +147,12 @@ def main():
     linked, twins = set(), set()
     for head, recipe, prerequisites in rules(makefile):
         text = expanded(makefile, recipe)
-        links = '$(NVCC)' in text and any('$(' + name + ')' in text for name in linking)
+        links_runtime = any('$(' + name + ')' in text for name in linking)
         for target in targets(head):
+            is_drafter = target in drafters
+            if is_drafter and '$(NVCC)' in text:
+                failures.append(f'{target} is a pure-C99 drafter module and must build with $(CC), not $(NVCC)')
+            links = links_runtime and ('$(NVCC)' in text or (is_drafter and '$(CC)' in text))
             twin = TWIN.match(target)
             if twin is not None:
                 if links:

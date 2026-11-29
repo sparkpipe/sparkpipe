@@ -15,7 +15,7 @@ SYNC = ("Memcpy", "Memset")
 LEGACY = {"0", "0u", "NULL", "nullptr", "(SparkGpuStream)0"}
 SITES = {
     "include/sparkpipe/spark_weightd_device.h": 1,
-    "inference/kernels/dspark_draft_stage_common.cuh": 1,
+    "inference/kernels/dspark_draft_stage_common.h": 1,
     "inference/kernels/weight_prefetch.cuh": 1,
     "inference/runner/pass_prefill.cuh": 1,
     "inference/runner/stage_model_cuda.cuh": 2,
@@ -31,13 +31,13 @@ SITES = {
     "model-families/mimo26/source/mimo26_stage.cuh": 2,
     "model-families/motif/source/motif_stage.cuh": 1,
     "model-families/qwen38/source/qwen38_hybrid_stage.cuh": 4,
-    "modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.cu": 2,
-    "modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.cu": 2,
+    "modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c": 2,
+    "modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c": 2,
     "ring/transport/tp_device_collective.c": 27,
     "runtime/spark_weightd_lazy_pack.c": 1,
 }
 HOST_VISIBLE = {
-    "inference/kernels/dspark_draft_stage_common.cuh": 1,
+    "inference/kernels/dspark_draft_stage_common.h": 1,
     "inference/runner/mesh_fast_kernels.cuh": 2,
     "inference/runner/pass_prefill.cuh": 5,
     "inference/runner/stage_runner.cu": 13,
