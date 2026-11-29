@@ -138,15 +138,19 @@ def directory_files(source):
     return sorted(files)
 
 
+def nvcc_module_empty(module):
+    if not os.path.isfile(module): return False
+    cuobjdump = shutil.which("cuobjdump")
+    if not cuobjdump: return False
+    run = subprocess.run([cuobjdump, "-res-usage", module], capture_output=True, text=True)
+    return (run.returncode == 0 and "Fatbin elf code:" in run.stdout and not any(line.lstrip().startswith("Function ") for line in run.stdout.splitlines())) or (run.returncode != 0 and "does not contain device code" in run.stderr)
+
 def staged_files(source):
-    if not exact_path(source):
-        fail(f"{source!r} is not an exact path relative to the repository")
-    if os.path.islink(source):
-        fail(f"{source} is a symbolic link; stage the file it names")
-    if os.path.isfile(source):
-        return [source]
-    if os.path.isdir(source):
-        return directory_files(source)
+    if not exact_path(source): fail(f"{source!r} is not an exact path relative to the repository")
+    if os.path.islink(source): fail(f"{source} is a symbolic link; stage the file it names")
+    if os.path.isfile(source): return [source]
+    if source.endswith(".kernels") and nvcc_module_empty(source[:-8]) and (not os.path.exists(source) or (os.path.isdir(source) and not os.listdir(source))): return []
+    if os.path.isdir(source): return directory_files(source)
     fail(f"{source} was not built")
 
 
@@ -283,19 +287,10 @@ def shrink(base, repository=REPOSITORY):
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="Release gate for hosted release roots: the dependency audit against the debt list.")
     commands = parser.add_subparsers(dest="command", required=True)
-    check_parser = commands.add_parser("check")
-    check_parser.add_argument("--complete", action="store_true")
-    check_parser.add_argument("--deploy", action="store_true")
-    check_parser.add_argument("--debt", default=DEBT_PATH)
-    check_parser.add_argument("--stage", nargs="+", metavar="PATH")
-    check_parser.add_argument("root")
-    findings_parser = commands.add_parser("findings")
-    findings_parser.add_argument("--debt", default=DEBT_PATH)
-    findings_parser.add_argument("root")
-    validate_parser = commands.add_parser("validate")
-    validate_parser.add_argument("--debt", default=DEBT_PATH)
-    shrink_parser = commands.add_parser("shrink")
-    shrink_parser.add_argument("base")
+    check_parser = commands.add_parser("check"); check_parser.add_argument("--complete", action="store_true"); check_parser.add_argument("--deploy", action="store_true"); check_parser.add_argument("--debt", default=DEBT_PATH); check_parser.add_argument("--stage", nargs="+", metavar="PATH"); check_parser.add_argument("root")
+    findings_parser = commands.add_parser("findings"); findings_parser.add_argument("--debt", default=DEBT_PATH); findings_parser.add_argument("root")
+    validate_parser = commands.add_parser("validate"); validate_parser.add_argument("--debt", default=DEBT_PATH)
+    shrink_parser = commands.add_parser("shrink"); shrink_parser.add_argument("base")
     return parser.parse_args(argv)
 
 

@@ -52,7 +52,7 @@ static inline uint32_t LmLaunchPeakRowsPerGroup(const LmLaunchShape *shape)
 }
 static inline uint32_t LmLaunchSelectTile(uint32_t peak_rows) { return peak_rows <= 16u ? 16u : (peak_rows <= 32u ? 32u : 64u); }
 static inline uint32_t LmLaunchGroupedTileM(uint32_t tokens, uint32_t top_k, uint32_t expert_count)
-{ LmLaunchShape shape = {0}; shape.tokens = tokens; shape.top_k = top_k; shape.expert_count = expert_count; return LmLaunchSelectTile(LmLaunchPeakRowsPerGroup(&shape)); }
+{ LmLaunchShape shape = { tokens, top_k, expert_count, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u }; return LmLaunchSelectTile(LmLaunchPeakRowsPerGroup(&shape)); }
 
 static inline uint32_t LmLaunchSharedBytes(const LmLaunchShape *shape, uint32_t tile_m)
 {

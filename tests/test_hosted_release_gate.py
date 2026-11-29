@@ -304,6 +304,22 @@ class GateTest(unittest.TestCase):
                         MODULE.stage("staged", ["build/tool", *sources] if sources else sources)
                     self.assertEqual(raised.exception.code, 2)
             self.assertEqual(MODULE.root_files("staged"), shipped)
+            write(project / "build" / "libpure_skl2.so", "\x7fELF", 0o755)
+            (project / "build" / "libpure_skl2.so.kernels").mkdir()
+            orig_empty = MODULE.nvcc_module_empty
+            try:
+                MODULE.nvcc_module_empty = lambda m: m == "build/libpure_skl2.so"
+                MODULE.stage("staged", ["build/libpure_skl2.so", "build/libpure_skl2.so.kernels"])
+                self.assertEqual(MODULE.root_files("staged"), {"build/libpure_skl2.so"})
+                (project / "build" / "libpure_skl2.so.kernels").rmdir()
+                MODULE.stage("staged", ["build/libpure_skl2.so", "build/libpure_skl2.so.kernels"])
+                self.assertEqual(MODULE.root_files("staged"), {"build/libpure_skl2.so"})
+                MODULE.nvcc_module_empty = lambda m: False
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                    MODULE.stage("staged", ["build/libpure_skl2.so", "build/libpure_skl2.so.kernels"])
+                self.assertEqual(raised.exception.code, 2)
+            finally:
+                MODULE.nvcc_module_empty = orig_empty
         finally:
             os.chdir(cwd)
 

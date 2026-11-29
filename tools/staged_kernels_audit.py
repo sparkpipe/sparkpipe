@@ -17,9 +17,7 @@ Usage:
 It exits 0 when every module with device code has its kernels, and 1 otherwise,
 printing one line per finding.
 """
-import argparse
-import struct
-import sys
+import argparse, shutil, struct, subprocess, sys
 from pathlib import Path
 
 DEVICE_SECTIONS = (".nv_fatbin", "__nv_relfatbin")
@@ -81,18 +79,21 @@ def kernels_findings(kernels, relative):
     return findings
 
 
+def has_nvcc_kernels(path):
+    cuobjdump = shutil.which("cuobjdump")
+    if not cuobjdump: return True
+    run = subprocess.run([cuobjdump, "-res-usage", str(path)], capture_output=True, text=True)
+    if run.returncode != 0 or "Fatbin elf code:" not in run.stdout: return True
+    return any(line.lstrip().startswith("Function ") for line in run.stdout.splitlines())
+
 def audit(root):
     root = Path(root)
-    if not root.is_dir():
-        raise AuditError("%s is not a directory" % root)
-    findings = []
-    modules = []
+    if not root.is_dir(): raise AuditError("%s is not a directory" % root)
+    findings, modules = [], []
     for path in sorted(root.rglob("*")):
-        if path.is_symlink() or not path.is_file() or inside_kernels(path, root):
-            continue
+        if path.is_symlink() or not path.is_file() or inside_kernels(path, root): continue
         names = section_names(path)
-        if names is None or not any(name in DEVICE_SECTIONS for name in names):
-            continue
+        if names is None or not any(name in DEVICE_SECTIONS for name in names) or not has_nvcc_kernels(path): continue
         relative = path.relative_to(root)
         modules.append(relative)
         findings += kernels_findings(path.parent / (path.name + KERNELS_SUFFIX), relative)
