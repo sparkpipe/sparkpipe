@@ -26,6 +26,7 @@ KEYWORDS = {
     "for", "while", "break", "pipeline", "unroll", "return", "true", "false",
 }
 TYPES = {"u8", "u16", "u32", "i32", "u64", "f32", "f32x2", "f32x4", "u32x2", "u32x4", "u32x8"}
+VALID_ATTRS = frozenset({"concept", "pdl", "cluster", "export"})
 
 
 class Skl2CompileError(Exception):
@@ -191,6 +192,8 @@ class Parser:
             "epilogues": {}, "concepts": {}, "primitives": {}, "macros": {},
             "templates": {}, "instantiations": [], "kernels": [], "models": {},
         }
+        seen_k = {}
+        def dup(kind, nm, ln): raise Skl2CompileError("E_DUP_DEF", f"duplicate {kind} definition {nm!r}", self.file, ln)
         while self.cur().kind != "EOF":
             attrs, t = self.parse_attrs(), self.cur()
             if t.kind != "KW":
@@ -208,12 +211,14 @@ class Parser:
             elif kw == "const":
                 self.eat("KW", "const")
                 name = self.eat("IDENT").val
+                if name in unit["consts"]: dup("const", name, t.line)
                 self.eat("OP1", "=")
                 unit["consts"][name] = (self.parse_expr(), self.file, t.line)
                 self.eat("OP1", ";")
             elif kw in ("codec", "epilogue", "concept"):
                 self.eat("KW", kw)
                 name = self.eat().val
+                if name in unit[kw + "s"]: dup(kw, name, t.line)
                 body = _parse_kv_block(self)
                 body["_file"], body["_line"] = self.file, t.line
                 unit[kw + "s"][name] = body
@@ -221,6 +226,7 @@ class Parser:
                 self.eat("KW", "primitive")
                 pname, pver = _parse_versioned_ref(self)
                 pver = "v1" if pver == "latest" else pver
+                if pver in unit["primitives"].get(pname, {}): dup("primitive", f"{pname}@{pver}", t.line)
                 body = _parse_kv_block(self)
                 body["_file"], body["_line"] = self.file, t.line
                 unit["primitives"].setdefault(pname, {})[pver] = {"name": pname, "version": pver, "spec": body, "file": self.file, "line": t.line}
@@ -228,6 +234,7 @@ class Parser:
                 self.eat("KW", "model")
                 name, mver = _parse_versioned_ref(self)
                 mver = "v1" if mver == "latest" else mver
+                if mver in unit["models"].get(name, {}): dup("model", f"{name}@{mver}", t.line)
                 parent, parent_ver = _parse_versioned_ref(self) if self.match("KW", "extends") else (None, "latest")
                 unit["models"].setdefault(name, {})[mver] = {
                     "name": name, "version": mver, "extends": parent, "extends_version": parent_ver,
@@ -235,16 +242,24 @@ class Parser:
                 }
             elif kw == "macro":
                 m = self.parse_macro(attrs)
+                if m["name"] in unit["macros"]: dup("macro", m["name"], m["line"])
                 unit["macros"][m["name"]] = m
             elif kw == "template":
                 self.eat("KW", "template")
                 k = self.parse_kernel(attrs, is_template=True)
+                if k["name"] in unit["templates"]: dup("template", k["name"], k["line"])
                 unit["templates"][k["name"]] = k
             elif kw == "instantiate":
-                unit["instantiations"].append(self.parse_instantiate())
+                inst = self.parse_instantiate()
+                if inst["name"] in seen_k: dup("kernel", inst["name"], inst["line"])
+                seen_k[inst["name"]] = inst["line"]
+                unit["instantiations"].append(inst)
             elif kw in ("kernel", "private"):
                 is_priv = self.match("KW", "private")
-                unit["kernels"].append(self.parse_kernel(attrs, is_template=False, is_private=is_priv))
+                k = self.parse_kernel(attrs, is_template=False, is_private=is_priv)
+                if k["name"] in seen_k: dup("kernel", k["name"], k["line"])
+                seen_k[k["name"]] = k["line"]
+                unit["kernels"].append(k)
             else:
                 raise Skl2CompileError("E_SYNTAX", f"unexpected top-level token {kw!r}", self.file, t.line)
         return unit
@@ -252,7 +267,10 @@ class Parser:
     def parse_attrs(self):
         attrs = {}
         while self.match("OP1", "@"):
-            name = self.eat().val
+            at_tok = self.eat()
+            name, ln = at_tok.val, at_tok.line
+            if name not in VALID_ATTRS:
+                raise Skl2CompileError("E_ATTR", f"unknown attribute @{name} (allowed: {', '.join(sorted(VALID_ATTRS))})", self.file, ln)
             if self.match("OP1", "("):
                 args = []
                 if not self.is_tok("OP1", ")"):
@@ -260,8 +278,16 @@ class Parser:
                         args.append(self.eat().val)
                         if not self.match("OP1", ","): break
                 self.eat("OP1", ")")
+                if name in ("pdl", "export"):
+                    raise Skl2CompileError("E_ATTR", f"attribute @{name} takes no arguments", self.file, ln)
+                if name == "cluster" and (len(args) != 3 or not all(a.isdigit() for a in args)):
+                    raise Skl2CompileError("E_ATTR", f"@cluster expects 3 integer dimensions, got {args}", self.file, ln)
+                if name == "concept" and len(args) != 1:
+                    raise Skl2CompileError("E_ATTR", f"@concept expects 1 argument, got {len(args)}", self.file, ln)
                 attrs[name] = args
             else:
+                if name in ("cluster", "concept"):
+                    raise Skl2CompileError("E_ATTR", f"attribute @{name} requires arguments", self.file, ln)
                 attrs[name] = True
         return attrs
 
@@ -526,13 +552,28 @@ def load_unit(paths, search_roots=()):
             _load(imp_path, os.path.dirname(resolved), resolved, imp_line)
         merged["files"].append(resolved)
         merged["uses"].extend(u["uses"])
-        for sec in ("consts", "codecs", "epilogues", "concepts", "macros", "templates"):
-            merged[sec].update(u[sec])
+        for nm, cv in u["consts"].items():
+            if nm in merged["consts"] and merged["consts"][nm][0] != cv[0]:
+                raise Skl2CompileError("E_DUP_DEF", f"conflicting const definition {nm!r}", cv[1], cv[2])
+            merged["consts"][nm] = cv
+        for sec in ("codecs", "epilogues", "concepts", "macros", "templates"):
+            for nm, obj in u[sec].items():
+                if nm in merged[sec]:
+                    raise Skl2CompileError("E_DUP_DEF", f"duplicate {sec[:-1]} definition {nm!r}", obj.get("file", obj.get("_file", resolved)), obj.get("line", obj.get("_line", 1)))
+                merged[sec][nm] = obj
         for sec in ("primitives", "models"):
             for k, vers in u[sec].items():
-                merged[sec].setdefault(k, {}).update(vers)
-        merged["instantiations"].extend(u["instantiations"])
-        merged["kernels"].extend(u["kernels"])
+                dst = merged[sec].setdefault(k, {})
+                for ver, obj in vers.items():
+                    if ver in dst: raise Skl2CompileError("E_DUP_DEF", f"duplicate {sec[:-1]} definition {k}@{ver}", obj["file"], obj["line"])
+                    dst[ver] = obj
+        seen_k = {k["name"] for k in merged["kernels"]} | {i["name"] for i in merged["instantiations"]}
+        for inst in u["instantiations"]:
+            if inst["name"] in seen_k: raise Skl2CompileError("E_DUP_DEF", f"duplicate kernel definition {inst['name']!r}", inst["file"], inst["line"])
+            seen_k.add(inst["name"]); merged["instantiations"].append(inst)
+        for k in u["kernels"]:
+            if k["name"] in seen_k: raise Skl2CompileError("E_DUP_DEF", f"duplicate kernel definition {k['name']!r}", k["file"], k["line"])
+            seen_k.add(k["name"]); merged["kernels"].append(k)
 
     for p in paths: _load(p)
     return merged
