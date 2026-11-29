@@ -8,7 +8,7 @@ STORE_CALLS = {
     "stg256", "stg256_sys", "stg128", "stg128_stream", "stg128_sys",
     "stg64", "stg64_sys", "stg64_gpu", "stg64_rel_sys", "stg64_rel_gpu",
     "stg32", "stg32_stream", "stg32_sys", "stg32_rel_sys", "stg16", "stg16_sys", "stg8", "stg8_sys",
-    "atomg_add_u32", "atomg_exch_u32", "atomg_add_u64", "atomg_max_u64", "atomg_cas_u64",
+    "atomg_add_u32", "atomg_max_u32", "atomg_exch_u32", "atomg_add_u64", "atomg_max_u64", "atomg_cas_u64",
 }
 PDL_WAIT_CALLS, PDL_RELEASE_CALLS = {"pdl_wait", "acqbulk"}, {"pdl_release", "preexit"}
 MEM_CALL_PREFIXES = ("ldg", "lds", "stg", "sts", "dyn_lds", "dyn_sts", "atomg", "ldsm_", "cluster_lds32")
@@ -237,15 +237,27 @@ def _check_dead_locals(stmts, owner, file, macro_params=()):
 def _check_pdl(kernel, macros):
     all_calls = set()
     _collect_refs_and_calls(kernel["body"], set(), all_calls)
+    seen_m, queue = set(), [c for c in all_calls if c in macros]
+    while queue:
+        mn = queue.pop()
+        if mn in seen_m: continue
+        seen_m.add(mn)
+        mc = set()
+        _collect_refs_and_calls(macros[mn]["body"], set(), mc)
+        all_calls |= mc
+        queue.extend(c for c in mc if c in macros and c not in seen_m)
     if not kernel.get("attrs", {}).get("pdl") and not (all_calls & (PDL_WAIT_CALLS | PDL_RELEASE_CALLS)):
         return
     file, name = kernel["file"], kernel["name"]
 
-    def step(stmts, acq, rel):
+    def step(stmts, acq, rel, mstack=()):
         for st in stmts:
             ln, k = st[-1], st[0]
             if k == "expr" and st[1][0] == "call" and st[1][1] in macros:
-                acq, rel, exited = step(macros[st[1][1]]["body"], acq, rel)
+                cm = st[1][1]
+                if cm in mstack:
+                    raise Skl2CompileError("E_MACRO_RECURSION", f"recursive macro expansion: {' -> '.join(mstack + (cm,))}", file, ln)
+                acq, rel, exited = step(macros[cm]["body"], acq, rel, mstack + (cm,))
                 if exited: return acq, rel, True
                 continue
             calls = []
@@ -261,18 +273,18 @@ def _check_pdl(kernel, macros):
                 if not rel: raise Skl2CompileError("E_PDL_HAZARD", f"PDL kernel {name} returns without calling preexit()/pdl_release()", file, ln)
                 return acq, rel, True
             if k in ("if", "if_constexpr"):
-                a1, r1, e1 = step(st[2], acq, rel)
+                a1, r1, e1 = step(st[2], acq, rel, mstack)
                 if st[3]:
-                    a2, r2, e2 = step(st[3], acq, rel)
+                    a2, r2, e2 = step(st[3], acq, rel, mstack)
                     if e1 and e2: return a1 and a2, r1 and r2, True
                     acq, rel = (a2, r2) if e1 else ((a1, r1) if e2 else (a1 and a2, r1 and r2))
                 elif not e1:
                     acq, rel = acq and a1, rel and r1
             elif k == "unroll":
-                acq, rel, exited = step(st[4], acq, rel)
+                acq, rel, exited = step(st[4], acq, rel, mstack)
                 if exited: return acq, rel, True
             elif k in ("for", "pipeline_for", "while"):
-                step(st[2] if k == "while" else st[7], acq, rel)
+                step(st[2] if k == "while" else st[7], acq, rel, mstack)
         return acq, rel, False
 
     _, rel_end, exited = step(kernel["body"], False, False)
@@ -361,7 +373,79 @@ def _check_ternary_and_macros(unit):
         check_me_stmts(k["body"], o, f)
 
 
+def _check_hygiene_scopes_and_breaks(unit):
+    consts, globals_ok, macros = set(unit["consts"]), set(unit["consts"]) | set(unit["codecs"]) | set(unit["epilogues"]), unit["macros"]
+    out_decl_idx = {}
+    for mn, m in macros.items():
+        decls = {s[3] for s in _flat_stmts(m["body"]) if s[0] in ("decl", "reg_array")}
+        idxs = {i for i, p in enumerate(m["params"]) if p in decls}
+        if idxs: out_decl_idx[mn] = idxs
+
+    def walk(stmts, owner, file, scope, bound, loop_stack, check_free):
+        sc, bd = set(scope), (set(bound) if bound is not None else None)
+        def check_e(e, ln):
+            if not check_free: return
+            rs = []
+            _walk_expr(e, refs=rs)
+            for r in rs:
+                if r not in bd:
+                    raise Skl2CompileError("E_MACRO_HYGIENE", f"{owner} references free variable {r!r}; pass it as a parameter", file, ln)
+        def decl_nm(nm, ln):
+            if nm in consts: raise Skl2CompileError("E_CONST_SHADOW", f"local {nm!r} shadows const {nm!r} in {owner}", file, ln)
+            if nm in sc: raise Skl2CompileError("E_REDECL", f"redeclaration of {nm!r} in same scope in {owner}", file, ln)
+            sc.add(nm)
+            if bd is not None: bd.add(nm)
+        for st in stmts:
+            k, ln = st[0], st[-1]
+            if k == "shared": check_e(st[3], ln); decl_nm(st[2], ln)
+            elif k == "reg_array": check_e(st[4], ln); decl_nm(st[3], ln)
+            elif k == "decl":
+                if st[4] is not None: check_e(st[4], ln)
+                decl_nm(st[3], ln)
+            elif k == "assign": check_e(st[2], ln); check_e(st[3], ln)
+            elif k == "expr":
+                if st[1][0] == "call" and st[1][1] in out_decl_idx:
+                    odi = out_decl_idx[st[1][1]]
+                    for ai, a in enumerate(st[1][2]):
+                        if ai in odi and a[0] == "ident":
+                            if bd is not None: bd.add(a[1])
+                        else: check_e(a, ln)
+                else: check_e(st[1], ln)
+            elif k == "break":
+                if not loop_stack:
+                    if not check_free: raise Skl2CompileError("E_BREAK", f"break statement outside of loop in {owner}", file, ln)
+                elif loop_stack[-1] == "pipeline_for":
+                    raise Skl2CompileError("E_PIPELINE_BREAK", f"break is not allowed inside pipeline for in {owner}", file, ln)
+            elif k in ("if", "if_constexpr"):
+                check_e(st[1], ln)
+                b1 = walk(st[2], owner, file, (), bd, loop_stack, check_free)
+                b2 = walk(st[3], owner, file, (), bd, loop_stack, check_free)
+                if k == "if_constexpr" and bd is not None: bd.update(b1 | b2)
+            elif k == "while": check_e(st[1], ln); walk(st[2], owner, file, (), bd, loop_stack + ("while",), check_free)
+            elif k == "unroll":
+                check_e(st[2], ln); check_e(st[3], ln)
+                if st[1] in consts: raise Skl2CompileError("E_CONST_SHADOW", f"unroll var {st[1]!r} shadows const {st[1]!r} in {owner}", file, ln)
+                walk(st[4], owner, file, (st[1],), (bd | {st[1]}) if bd is not None else None, loop_stack, check_free)
+            elif k in ("for", "pipeline_for"):
+                check_e(st[4], ln)
+                if st[3] in consts: raise Skl2CompileError("E_CONST_SHADOW", f"loop var {st[3]!r} shadows const {st[3]!r} in {owner}", file, ln)
+                bd2 = (bd | {st[3]}) if bd is not None else None
+                if check_free:
+                    rs = []
+                    _walk_expr(st[5], refs=rs); _walk_expr(st[6][2], refs=rs); _walk_expr(st[6][3], refs=rs)
+                    for r in rs:
+                        if r not in bd2: raise Skl2CompileError("E_MACRO_HYGIENE", f"{owner} references free variable {r!r}; pass it as a parameter", file, ln)
+                walk(st[7], owner, file, (st[3],), bd2, loop_stack + (k,), check_free)
+        return bd if bd is not None else set()
+
+    for mn, m in macros.items():
+        walk(m["body"], f"macro {mn}", m["file"], set(m["params"]), globals_ok | set(m["params"]), (), True)
+    for k in list(unit["templates"].values()) + list(unit["kernels"]):
+        walk(k["body"], f"kernel {k['name']}", k["file"], {p["name"] for p in k["params"]}, None, (), False)
+
+
 def check_anti_slop(unit, allow_unused_lib=False):
+    _check_hygiene_scopes_and_breaks(unit)
     _check_ternary_and_macros(unit)
     dup_items, all_calls = [], set()
     used_templates = {inst["template"] for inst in unit["instantiations"]}

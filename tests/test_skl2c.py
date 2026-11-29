@@ -951,9 +951,245 @@ primitive std.allreduce @v5 {
     assert "CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED)" in mk
 
 
+def test_skl2c_1_2_audit_hardening():
+    # #2462: break inside pipeline for rejected with E_PIPELINE_BREAK (both direct and via macro)
+    expect_error(
+        """
+        kernel[32, 32] pipe_brk(global u32* dst, global u32* src, u32 n) {
+            for (reg u32 j = 0; j < n; j += 1) {
+                pipeline for (reg u32 i = 0; i < n; i += 1) {
+                    reg u32 x = ldg32_stream(ptr_add(src, i, 4));
+                    if (x == 0) { break; }
+                    stg32(ptr_add(dst, i, 4), x);
+                }
+                stg32(dst, j);
+            }
+        }
+        """,
+        "E_PIPELINE_BREAK",
+    )
+    expect_error(
+        """
+        macro do_brk(x) { if (x == 0) { break; } }
+        kernel[32, 32] pipe_brk_m(global u32* dst, global u32* src, u32 n) {
+            pipeline for (reg u32 i = 0; i < n; i += 1) {
+                reg u32 x = ldg32_stream(ptr_add(src, i, 4));
+                do_brk(x);
+                stg32(ptr_add(dst, i, 4), x);
+            }
+        }
+        """,
+        "E_PIPELINE_BREAK",
+    )
+
+    # #2463: BSSY/BSYNC depth > 16 raises E_SYNC_DEPTH
+    deep_src = ""
+    for m in range(5, 0, -1):
+        inner = f"m{m + 1}(p, a);" if m < 5 else "stg32(p, a); reg u32 z = a + 1; stg32(p, z);"
+        deep_src += f"macro m{m}(p, a) {{ if (a > {m}0) {{ if (a > {m}1) {{ if (a > {m}2) {{ if (a > {m}3) {{ {inner} }} }} }} }} }}\n"
+    deep_src += "kernel[32, 32] too_deep_bssy(global u32* out, u32 a) { m1(out, a); }\n"
+    expect_error(deep_src, "E_SYNC_DEPTH")
+
+    # #2464: early if (c) { return; } in @pdl kernel branches to EPILOGUE PREEXIT+EXIT (never bare predicated EXIT)
+    pdl_early = """
+    @pdl
+    kernel[32, 32] pdl_early_ret(global u32* dst, u32 n) {
+        acqbulk();
+        reg u32 tid = tid_x();
+        preexit();
+        if (tid >= n) { return; }
+        stg32(ptr_add(dst, tid, 4), tid);
+    }
+    """
+    pdl_imgs, _ = compile_unit(parse_skl2_text(pdl_early, file="pdl_early.skl2"), arch="sm121")
+    exits = [(i, lo) for i, (lo, _) in enumerate(pdl_imgs[0].insns) if (lo & 0xFFF) == 0x94D]
+    preexits = [i for i, (lo, _) in enumerate(pdl_imgs[0].insns) if (lo & 0xFFFF) == 0x782D]
+    last_stg = max(i for i, (lo, _) in enumerate(pdl_imgs[0].insns) if (lo & 0xFFF) == 0x986)
+    assert len(exits) == 1 and ((exits[0][1] >> 12) & 0xF) == 7, f"expected single unconditional EXIT at epilogue: {exits}"
+    assert len(preexits) == 1 and last_stg < preexits[0] < exits[0][0], f"PREEXIT must sit between last STG and EXIT: stg={last_stg} pre={preexits} exit={exits}"
+
+    # #2465: u64 unary minus emits IADD.64 Rd, RZ, -Rb (0x7235 with ra=0xFF, neg_b=1)
+    neg64_src = """
+    kernel[32, 32] neg64_k(global u64* dst, u64 x) {
+        reg u64 y = -x;
+        stg64(dst, y);
+    }
+    """
+    n64_imgs, _ = compile_unit(parse_skl2_text(neg64_src, file="neg64.skl2"), arch="sm121")
+    iadd64_ops = [(lo, hi) for lo, hi in n64_imgs[0].insns if (lo & 0xFFFF) == 0x7235]
+    assert len(iadd64_ops) == 1 and ((iadd64_ops[0][0] >> 24) & 0xFF) == 0xFF and ((iadd64_ops[0][0] >> 63) & 1) == 1, iadd64_ops
+
+    # #2466: self-referential pack_u32x4 / u64_pack stages through temp regs when dst overlaps later src
+    pack_src = """
+    kernel[32, 32] self_pack_k(global u32* dst, global u32* src, u64 x) {
+        reg u32x4 v = ldg128_stream(src);
+        v = pack_u32x4(v.y, v.x, v.z, v.w);
+        stg128(dst, v);
+        reg u64 p = x;
+        p = u64_pack(u64_hi(p), u64_lo(p));
+        stg64(ptr_add(dst, 16, 1), p);
+    }
+    """
+    pk_imgs, _ = compile_unit(parse_skl2_text(pack_src, file="pack.skl2"), arch="sm121")
+    mov_pairs = [((lo >> 16) & 0xFF, (lo >> 32) & 0xFF) for lo, _ in pk_imgs[0].insns if (lo & 0xFFF) == 0x202]
+    assert len(mov_pairs) >= 6, f"expected temp-staged MOVs for self-referential packs, got {mov_pairs}"
+
+    # #2467: strict type checker rejects f32/int mixing & preserves i32 signedness
+    for bad in (
+        "kernel[32, 32] t1(global f32* o, f32 f) { stg32(o, f32_as_u32(2 * f)); }",
+        "kernel[32, 32] t2(global f32* o, f32 f) { stg32(o, f32_as_u32(f + 1)); }",
+        "kernel[32, 32] t3(global f32* o, f32 f, u32 u) { stg32(o, f32_as_u32(f + u)); }",
+        "kernel[32, 32] t4(global f32* o) { reg f32 x = 1; stg32(o, f32_as_u32(x)); }",
+        "kernel[32, 32] t5(global u32* o, u32 u) { stg32(o, u * 0.5f); }",
+        "kernel[32, 32] t6(global u32* o, u32 u) { if (u < 0.5f) { stg32(o, u); } }",
+        "kernel[32, 32] t7(global u32* o, f32 f) { if (f < 1) { stg32(o, 1); } }",
+        "kernel[32, 32] t8(global u32* o, f32 f, u32 u) { reg u32 v = u > 0 ? f : u; stg32(o, v); }",
+    ):
+        expect_error(bad, "E_TYPE")
+    i32_cmp_src = """
+    kernel[32, 32] i32_sub_cmp(global u32* o, i32 a, i32 b) {
+        if ((a - b) < 0) { stg32(o, 1); }
+    }
+    """
+    ic_imgs, _ = compile_unit(parse_skl2_text(i32_cmp_src, file="i32cmp.skl2"), arch="sm121")
+    isetps = [hi for lo, hi in ic_imgs[0].insns if (lo & 0xFFFF) in (0x780C, 0x720C)]
+    assert isetps and all((hi >> 9) & 1 == 1 for hi in isetps), f"expected signed ISETP (.S32 bit 9), got {[hex(h) for h in isetps]}"
+
+    # #2468: shift range & vector / reg_array index bounds
+    for bad in (
+        "kernel[32, 32] sh1(global u32* o, u32 x) { stg32(o, x << 32); }",
+        "kernel[32, 32] sh2(global u32* o, u32 x) { stg32(o, x >> -1); }",
+        "kernel[32, 32] sh3(global u64* o, u64 x) { stg64(o, x << 64); }",
+    ):
+        expect_error(bad, "E_SHIFT_RANGE")
+    for bad in (
+        "kernel[32, 32] vi1(global u32* o, global u32* s) { reg u32x4 v = ldg128_stream(s); stg32(o, v[4]); }",
+        "kernel[32, 32] vi2(global u32* o, global u32* s) { reg u32x4 v = ldg128_stream(s); stg32(o, v[-1]); }",
+        "kernel[32, 32] vi3(global u32* o, global u32* s) { reg u32x2 v = ldg64_stream(s); stg32(o, v.w); }",
+        "kernel[32, 32] vi4(global u32* o) { reg u32 a[2]; a[0] = 1; a[1] = 2; stg32(o, a[2]); }",
+    ):
+        expect_error(bad, "E_VEC_INDEX")
+
+    # #2469: while/for && and || short-circuit (branch BEFORE RHS load!)
+    sc_src = """
+    kernel[32, 32] sc_while(global u32* dst, global u32* src, u32 n) {
+        reg u32 i = 0;
+        while (i < n && ldg32_stream(ptr_add(src, i, 4)) != 0) {
+            i += 1;
+        }
+        stg32(dst, i);
+    }
+    """
+    sc_imgs, _ = compile_unit(parse_skl2_text(sc_src, file="sc.skl2"), arch="sm121")
+    bras = [i for i, (lo, _) in enumerate(sc_imgs[0].insns) if (lo & 0xFFF) == 0x947]
+    ldgs = [i for i, (lo, _) in enumerate(sc_imgs[0].insns) if (lo & 0xFFF) == 0x981]
+    assert bras and ldgs and bras[0] < ldgs[0], f"while(a && load) must branch before LDG: bras={bras} ldgs={ldgs}"
+
+    # #2470: E_CONST_SHADOW, E_DUP_DEF, E_REDECL
+    expect_error("const N = 4;\nkernel[32, 32] cs(global u32* o) { reg u32 N = 1; stg32(o, N); }", "E_CONST_SHADOW")
+    expect_error("kernel[32, 32] dup(global u32* o) { stg32(o, 1); }\nkernel[32, 32] dup(global u32* o) { stg32(o, 2); }", "E_DUP_DEF")
+    expect_error("macro m(p) { stg32(p, 1); }\nmacro m(p) { stg32(p, 2); }\nkernel[32, 32] k(global u32* o) { m(o); }", "E_DUP_DEF")
+    expect_error("kernel[32, 32] rd(global u32* o) { reg u32 x = 1; reg u32 x = 2; stg32(o, x); }", "E_REDECL")
+
+    # #2471: const-folded if stays block-scoped (does not overwrite outer variable)
+    cf_src = """
+    const N = 4;
+    kernel[32, 32] cf_scope(global u32* o) {
+        reg u32 v = 1;
+        if (N == 4) { reg u32 v = 2; stg32(o, v); }
+        stg32(ptr_add(o, 1, 4), v);
+    }
+    """
+    cf_imgs, _ = compile_unit(parse_skl2_text(cf_src, file="cf.skl2"), arch="sm121")
+    stgs = [((lo >> 32) & 0xFF) for lo, _ in cf_imgs[0].insns if (lo & 0xFFF) == 0x986]
+    assert len(stgs) == 2 and stgs[0] != stgs[1], f"const-folded if overwrote outer reg v: stg regs={stgs}"
+
+    # #2472: macro hygiene rejects free variables
+    expect_error(
+        """
+        macro inner(p) { stg32(p, t); }
+        macro outer(p) { reg u32 t = 99; inner(p); stg32(p, t); }
+        kernel[32, 32] k(global u32* o) { reg u32 t = 7; outer(o); stg32(o, t); }
+        """,
+        "E_MACRO_HYGIENE",
+    )
+
+    # #2473: intrinsic argument counts & unknown attributes
+    expect_error("kernel[32, 32] bad_ac1(global u32* o) { stg32(o); }", "E_ARG_COUNT")
+    expect_error("kernel[32, 32] bad_ac2(global u32* o) { stg32(o, tid_x(1)); }", "E_ARG_COUNT")
+    expect_error("@bogus\nkernel[32, 32] bad_at(global u32* o) { stg32(o, 1); }", "E_ATTR")
+
+    # #2474: semantic errors carry file:line as Skl2CompileError (no raw Python tracebacks)
+    for bad, code in (
+        ("kernel[32, 32] e1(global u32* o) { stg32(o, missing_var); }", "E_UNDEF"),
+        ("kernel[32, 32] e2(global u32* o) { stg32(o, bogus_fn(1)); }", "E_INTRINSIC"),
+        ("kernel[32, 32] e3(global u32* o, u32 n) { n = 1; stg32(o, n); }", "E_ASSIGN_PARAM"),
+        ("kernel[32, 32] e4(global u32* o, u32 n) { stg32(o, !n); }", "E_UNSUPPORTED_OP"),
+        ("kernel[32, 32] e5(global u32* o, u32 n) { stg32(o, n / 3); }", "E_INT_DIV"),
+        ("kernel[32, 32] e6(global u32* o) { break; stg32(o, 1); }", "E_BREAK"),
+        ("macro rec(p) { rec(p); }\nkernel[32, 32] e7(global u32* o) { rec(o); }", "E_MACRO_RECURSION"),
+    ):
+        err = expect_error(bad, code)
+        assert "neg_test.skl2:" in str(err) and err.line >= 1, str(err)
+
+    # #2477: PDL lint catches atomg_max_u32 and macro-hidden PDL without @pdl
+    expect_error(
+        """
+        @pdl
+        kernel[32, 32] pdl_amax(global u32* o, u32 n) {
+            reg u32 old = atomg_max_u32(o, n);
+            acqbulk();
+            stg32(o, old);
+            preexit();
+        }
+        """,
+        "E_PDL_HAZARD",
+    )
+    expect_error(
+        """
+        macro wait_then(p, v) { acqbulk(); stg32(p, v); preexit(); }
+        kernel[32, 32] pdl_hidden(global u32* o, u32 n) {
+            stg32(o, n);
+            wait_then(o, n);
+        }
+        """,
+        "E_PDL_HAZARD",
+    )
+
+    # #2478: lockfile hashes consts/macros/templates/instantiations/kernels bidirectionally
+    u_lk = parse_skl2_text("const K = 7;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 1); }\n", file="lk.skl2")
+    lk = build_lockfile(u_lk)
+    assert "K" in lk["consts"] and "m" in lk["macros"] and "lk" in lk["kernels"]
+    verify_lockfile(u_lk, lk)
+    for tampered in (
+        "const K = 8;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 1); }\n",
+        "const K = 7;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 2); }\n",
+        "const K = 7;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 1); }\nkernel[32, 32] extra(global u32* o) { stg32(o, 1); }\n",
+    ):
+        try:
+            verify_lockfile(parse_skl2_text(tampered, file="lk.skl2"), lk)
+            raise AssertionError("expected E_LOCK_MISMATCH")
+        except Skl2CompileError as err:
+            assert err.code == "E_LOCK_MISMATCH", err
+
+    # #2479: policy expressions reject floats, ternaries, and unknown variables
+    for bad_pol in (
+        'primitive std.demo @v1 { concept = demo; variant a { kernel = k; } policy { when batch > 0.5 => a; default => a; } }\nkernel[32, 32] k(global u32* o) { stg32(o, 1); }',
+        'primitive std.demo @v1 { concept = demo; variant a { kernel = k; } policy { when (batch > 4 ? 1 : 0) == 1 => a; default => a; } }\nkernel[32, 32] k(global u32* o) { stg32(o, 1); }',
+        'primitive std.demo @v1 { concept = demo; variant a { kernel = k; } policy { when bacth <= 8 => a; default => a; } }\nkernel[32, 32] k(global u32* o) { stg32(o, 1); }',
+    ):
+        expect_error(bad_pol, "E_POLICY_EXPR")
+
+    # #2481: head_codec default is consistently FP8_E4M3 in resolve_models
+    u_hc = parse_skl2_text("model hc_default { hidden = 4096; }\n", file="hc.skl2")
+    plan_hc = resolve_models(u_hc, ["hc_default"])
+    assert "head.certified_fp8_e4m3" in plan_hc["models"]["hc_default"]["kernels"], plan_hc["models"]["hc_default"]["kernels"]
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
+    test_skl2c_1_2_audit_hardening()
     test_allreduce_stdlib_update_propagates_to_unpinned_and_preserves_pinned()
     test_macro_param_shadows_template_field()
     test_stdlib_policy_versioning_and_lockfile()
