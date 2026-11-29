@@ -76,13 +76,6 @@ static inline SparkGpuError D41AttendLaunch(LmKvShardView cache, uint32_t compre
 		(uint32_t)Geometry::kPageSlots, (uint32_t)Geometry::kSlotBytes);
 }
 
-template<uint32_t DIM>
-static constexpr uint32_t D41AttendSplitSharedBytes(void)
-{
-	(void)DIM;
-	return 0u;
-}
-
 template<class Geometry, uint32_t DIM, uint32_t MODE>
 static inline SparkGpuError D41AttendSplitDecodeLaunch(
 	LmKvShardView cache, uint32_t compressed, const uint16_t *query, const uint32_t *sequence_of_row,

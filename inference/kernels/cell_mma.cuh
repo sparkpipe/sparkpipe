@@ -39,12 +39,6 @@ typedef struct LmCellMmaSegments
 }
 LmCellMmaSegments;
 
-static inline uint64_t LmCellMmaGroupOffset(const LmCellMmaSegments &segments, uint32_t group)
-{
-	return(segments.split != 0u && group >= segments.split ? segments.upper_offset + (uint64_t)(group - segments.split) * segments.group_bytes :
-		(uint64_t)group * segments.group_bytes);
-}
-
 typedef struct LmCellMmaStride
 {
 	const uint8_t *scale;

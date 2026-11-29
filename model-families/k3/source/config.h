@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
-#include "inference/kernels/layer_kind.cuh"
+#include "inference/kernels/layer_kind.h"
 
 
 #define K3_HIDDEN 7168u

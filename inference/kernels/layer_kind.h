@@ -1,0 +1,13 @@
+#pragma once
+
+
+enum LmLayerKind
+{
+	LM_LAYER_FULL = 0,
+	LM_LAYER_WINDOW = 1,
+	LM_LAYER_SPARSE = 2,
+	LM_LAYER_COMPRESSED = 3,
+	LM_LAYER_LATENT = 4,
+	LM_LAYER_RECURRENT = 5,
+	LM_LAYER_KIND_COUNT = 6
+};

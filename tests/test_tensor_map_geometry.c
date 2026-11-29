@@ -1,4 +1,4 @@
-#include "inference/kernels/tensor_map.cuh"
+#include "inference/kernels/tensor_map.h"
 
 #include <stdio.h>
 #include <string.h>

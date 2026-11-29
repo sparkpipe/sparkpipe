@@ -1,7 +1,7 @@
 #pragma once
 
 
-#include "inference/kernels/tensor_map.cuh"
+#include "inference/kernels/tensor_map.h"
 #include "sparkpipe/spark_device.h"
 #include <cuda.h>
 #include <stdint.h>

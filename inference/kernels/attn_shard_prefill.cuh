@@ -55,12 +55,6 @@ static constexpr uint32_t LmLatentShardPrefillSharedBytes(void)
 	return (2u * 32u * DIM * 2u + 2048u * 4u + 2560u + 256u * 4u);
 }
 
-template<uint32_t DIM>
-static constexpr uint32_t LmLatentShardPrefillFullQueryBytes(void)
-{
-	return LmLatentShardPrefillSharedBytes<DIM>();
-}
-
 static inline uint32_t LmLatentShardPrefillMultiprocessors(void)
 {
 	static uint32_t known[LM_LATENT_SHARD_DEVICES];
