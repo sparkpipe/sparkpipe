@@ -275,7 +275,7 @@ def test_host_kernel_pipeline(work):
         subprocess.run([host_cuda_cxx(), "-x", "c", "-std=c11", "-O1", "-D_POSIX_C_SOURCE=200809L", "-D_DARWIN_C_SOURCE", "-Iinclude", "-c", source, "-o", str(target)],
                        cwd=ROOT, check=True)
         objects.append(str(target))
-    subprocess.run([host_cuda_cxx(), "-std=c++17", "-O1", "-I.", "-Itests/host_cuda", "-Iinclude",
+    subprocess.run([host_cuda_cxx(), "-std=c++17", "-O1", "-Itests/host_cuda/shim", "-I.", "-Itests/host_cuda", "-Iinclude",
                     "-x", "c++", "tests/host_cuda/head_score_host.cu", "-x", "none", *objects, "-o", str(binary)],
                    cwd=ROOT, check=True)
     return score_dump_oracle.check_pipeline(binary, work / "pipeline")

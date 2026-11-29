@@ -113,7 +113,7 @@ def main():
         if audit.family(name) != audit.PENDING_FAMILY or size <= 0:
             failures.append("the tool's PENDING entry %s is not an attention kernel with a frame" % name)
     gate = (ROOT / "tools" / "cuda13_sm121a_compile_gate.sh").read_text()
-    if 'skl2/tools/kernel_spill_audit.py" "${spill_audited[@]}"' not in gate or '"${adapters[@]}" "${cuda_programs[@]}"' not in gate:
+    if 'skl2/tools/kernel_spill_audit.py" "${audited[@]}"' not in gate or '"${adapters[@]}" "${cuda_programs[@]}"' not in gate:
         failures.append("the sm_121a compile gate does not run the spill audit on every serving adapter and CUDA program")
     for failure in failures:
         print("FAIL " + failure)
