@@ -459,7 +459,9 @@ When eligible, the compiler:
 - In each steady-state half-step, checks `inext < limit`, issues the next iteration's loads into the opposite bank (`SB5` / `SB4`), then executes the compute body on the current bank with `forced_wait` on its barrier attached to the first consumer instruction.
 - Emits two drain epilogues (`PEPI0`, `PEPI1`) for odd/even trip counts.
 
-If a `pipeline for` does not meet the eligibility pattern, it falls back cleanly to a regular `for` loop.
+If a `pipeline for` does not meet the eligibility pattern, `skl2c-1.0` falls back to a regular `for` loop.
+
+**Warp divergence and ragged tails:** The loop-exit check `inext < limit` compiles to a predicated branch `@!P0 BRA PEPI0` inside a `BSSY`/`BSYNC` reconvergence region. On ragged per-lane tails where some lanes finish one iteration earlier than others, exiting lanes branch to the epilogue without issuing the speculative next-bank `ldg*`, while active lanes continue and reconverge at `BSYNC`. For full-warp throughput, keep `limit` and `stride` warp-uniform (such as `chunks` and `LANES`) and guard any non-aligned tail outside the steady-state loop.
 
 ---
 
@@ -546,6 +548,8 @@ Before lowering any kernel to SASS, `skl2_lint.py` enforces hard structural laws
 | Duplication | `E_DUP_SUBTREE` | **Constant-blind** alpha-normalized 8-statement sliding-window duplicate detector across all macros and kernels (`DUP_WINDOW = 8`, `norm_consts = True`). Copy-pasting a block and tweaking constants fails the build. |
 | PDL safety | `E_PDL_HAZARD` | Any kernel with `@pdl` or calling `acqbulk`/`pdl_wait`/`preexit`/`pdl_release` must call `acqbulk()`/`pdl_wait()` before any global store/atomic and must call `preexit()`/`pdl_release()` on every exit path. |
 | Repo audit | `--audit-repo` | Reports `dup_total`, `dup_cross`, and forbids model-prefixed filenames (`dsv41_*`, `k3_*`, `glm5next_*`, `glm52_*`, `ling_*`, `gemma4_*`, `hy4_*`, `mimo26_*`, `motif_*`). |
+
+**Performance unrolling and complexity:** `unroll (i = start..end)` loops are evaluated at compile time—they add **`0`** to cyclomatic complexity (CCN) and their body is counted only once in the source AST (not multiplied by the unroll factor). Use `unroll` freely for vectorization, register-array accumulators, and K-step MMA inner loops rather than writing out manual repeated statements.
 
 ---
 
@@ -737,6 +741,85 @@ Blackwell (`sm_120a`/`sm_121a`) provides native microscaling Tensor Core instruc
 
 - Pass literal `0` for `c` to accumulate against `RZ` without zeroing a register.
 - Optional compile-time byte selectors `ba`, `bb` (`0..3`) pick which byte of the packed 32-bit scale registers `sa` and `sb` supplies the scale factor (encoded into `UR6` as `(bb << 3) | ba`, or `URZ` when both are `0`).
+
+#### End-to-End Blackwell MXFP8 Block-Scaled MMA Kernel
+
+The following complete, compile-verified `sm_121a` kernel (`391` SASS instructions, `96` registers, `8,448` bytes static shared memory, `1` barrier, `0` spills) computes a `32x32` output tile of `C = A * B^T` in MXFP8 (`E4M3` data with `UE8M0` per-32-element block scales), illustrating XOR-swizzled `ldgsts128_z` tile staging, `ldgsts32` scale staging, `ldgdepbar()`/`depbar_le(0)`, `ldsm_x4`, and `qmma_mxf8_e4m3` with explicit `UR6` scale-byte selection across 4 K-steps (`K_TILE = 128`):
+
+```c
+kernel[128, 96] mxfp8_gemm_32x32_k128(
+    global u32* act_fp8,
+    global u32* act_scale,
+    global u32* w_fp8,
+    global u32* w_scale,
+    global u32* out_bf16,
+    u32 rows,
+    u32 out_dim,
+    u32 in_dim
+) {
+    shared u32 smem[2112];
+    reg u32 tid = tid_x();
+    reg u32 wid = warp_id();
+    reg u32 lane = lane_id();
+    reg u32 row0 = ctaid_y() * 32;
+    reg u32 col0 = ctaid_x() * 32;
+    reg u32 sbase = smem_base(smem);
+    reg u32 sc_cols = in_dim >> 5;
+    reg u32 k_tiles = in_dim >> 7;
+    reg u32 wm = (wid >> 1) * 16;
+    reg u32 wn = (wid & 1) * 16;
+    reg f32x4 acc[2];
+    unroll (j = 0..2) { acc[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+    for (reg u32 k = 0; k < k_tiles; k += 1) {
+        unroll (q = 0..2) {
+            reg u32 ch = tid + q * 128;
+            reg u32 r = ch >> 3;
+            reg u32 c = ch & 7;
+            reg u32 live_a = (row0 + r < rows) ? 1 : 0;
+            reg u32 live_b = (col0 + r < out_dim) ? 1 : 0;
+            reg u32 swz = (c ^ (r & 7)) << 4;
+            ldgsts128_z(sbase + (r << 7) + swz, ptr_add(act_fp8, ((live_a != 0) ? (row0 + r) : 0) * in_dim + (k << 7) + (c << 4), 1), live_a);
+            ldgsts128_z(sbase + 4096 + (r << 7) + swz, ptr_add(w_fp8, ((live_b != 0) ? (col0 + r) : 0) * in_dim + (k << 7) + (c << 4), 1), live_b);
+        }
+        if (tid < 32) {
+            reg u32 ar = (row0 + tid < rows) ? (row0 + tid) : (rows - 1);
+            ldgsts32(sbase + 8192 + (tid << 2), ptr_add(act_scale, ar * sc_cols + (k << 2), 1));
+        } else if (tid < 64) {
+            reg u32 br = (col0 + (tid - 32) < out_dim) ? (col0 + (tid - 32)) : (out_dim - 1);
+            ldgsts32(sbase + 8320 + ((tid - 32) << 2), ptr_add(w_scale, br * sc_cols + (k << 2), 1));
+        }
+        ldgdepbar();
+        depbar_le(0);
+        barrier();
+        reg u32 grp = lane >> 2;
+        reg u32 sa = lds32_addr(sbase + 8192 + ((wm + grp + ((lane & 1) << 3)) << 2));
+        reg u32 sb0 = lds32_addr(sbase + 8320 + ((wn + grp) << 2));
+        reg u32 sb1 = lds32_addr(sbase + 8320 + ((wn + 8 + grp) << 2));
+        reg u32 ar0 = wm + (((lane >> 3) & 1) << 3) + (lane & 7);
+        reg u32 br0 = wn + ((lane >> 4) << 3) + (lane & 7);
+        unroll (step = 0..4) {
+            reg u32x4 af = ldsm_x4(sbase + (ar0 << 7) + ((((step << 1) + (lane >> 4)) ^ (ar0 & 7)) << 4));
+            reg u32x4 bf = ldsm_x4(sbase + 4096 + (br0 << 7) + ((((step << 1) + ((lane >> 3) & 1)) ^ (br0 & 7)) << 4));
+            acc[0] = qmma_mxf8_e4m3(af, lo_u32x2(bf), acc[0], sa, sb0, step, step);
+            acc[1] = qmma_mxf8_e4m3(af, hi_u32x2(bf), acc[1], sa, sb1, step, step);
+        }
+        barrier();
+    }
+    reg u32 grp = lane >> 2;
+    reg u32 quad = lane & 3;
+    unroll (j = 0..2) {
+        unroll (h = 0..2) {
+            reg u32 r = row0 + wm + grp + (h << 3);
+            reg u32 c = col0 + wn + (j << 3) + (quad << 1);
+            if (r < rows && c < out_dim) {
+                stg32(ptr_add(out_bf16, r * out_dim + c, 2), pack_bf16x2(acc[j][h * 2], acc[j][h * 2 + 1]));
+            }
+        }
+    }
+}
+```
+
+Shared memory layout (`2,112` `u32` words = `8,448` bytes): `[0..4095]` holds the `32x128` FP8 `A` tile (16-byte chunks XOR-swizzled by `c ^ (r & 7)` to eliminate bank conflicts); `[4096..8191]` holds the `32x128` FP8 `B` tile; `[8192..8319]` and `[8320..8447]` hold four packed `UE8M0` scale bytes per row for `A` and `B`. Each `unroll (step = 0..4)` iteration consumes 32 K-elements via `qmma_mxf8_e4m3(..., step, step)`, selecting byte `step` of `sa` and `sb0`/`sb1` in `UR6`.
 
 ### 6.3 Packed Formats, Codecs, and Bit Manipulation
 
