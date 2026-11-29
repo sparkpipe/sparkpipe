@@ -1,4 +1,4 @@
-#include "inference/kernels/dspark_draft_stage_common.cuh"
+#include "inference/kernels/dspark_draft_stage_common.h"
 
 #define Q38_HIDDEN 5120u
 #define Q38_TAPS 5u
@@ -29,15 +29,12 @@
 #define Q38_SPLIT_KEYS 256u
 #define Q38_SPLITS ((Q38_WINDOW + Q38_SPLIT_KEYS - 1u) / Q38_SPLIT_KEYS)
 #define Q38_QUERIES (Q38_GROUP * Q38_BLOCK)
-#define Q38_ATTENTION_TILE 32u
 #define Q38_STREAM_OUTPUTS 4096u
 #define Q38_ATTENTION_THREADS (Q38_GROUP * DSPARK_WARP)
 #define Q38_SEQUENCES_MAX 256u
 #define Q38_LAYER_KV ((uint64_t)Q38_KV_HEADS * Q38_COLUMNS * Q38_HEAD_DIM)
 #define Q38_SEQUENCE_ELEMENTS (2u * Q38_LAYERS * Q38_LAYER_KV)
 #define Q38_SEQUENCE_BYTES (Q38_SEQUENCE_ELEMENTS * sizeof(uint16_t))
-#define Q38_CONFIDENCE_FLOOR 1e-6f
-#define Q38_TINY 1.1754943508222875e-38f
 
 typedef struct Q38Layer
 {
@@ -55,9 +52,6 @@ typedef struct Q38Layer
 	const uint16_t *read;
 	const uint16_t *write;
 } Q38Layer;
-
-using Q38Sequence = DsparkRingSequence<Q38_WINDOW>;
-using Q38RingPool = DsparkRingPool<Q38_WINDOW, Q38_SEQUENCES_MAX>;
 
 typedef struct Q38Draft
 {
@@ -164,7 +158,7 @@ typedef struct Q38State
 	uint16_t *keys_raw;
 	uint16_t *values_raw;
 	uint16_t *caches;
-	Q38RingPool ring;
+	DsparkRingPool ring;
 	uint64_t frames;
 	uint64_t rows;
 } Q38State;
@@ -262,8 +256,7 @@ static SparkStatus Q38Gemm(Q38State *state, const uint16_t *weight, const uint16
 	uint32_t output_dimension)
 {
 	if ( rows == Q38_BLOCK && output_dimension >= Q38_STREAM_OUTPUTS )
-		return LmStreamGemmDense<LmBf16Format>(weight, LmScaleTensorNone(), input, output, (float *)0, rows, input_dimension, output_dimension, 0u, 0u,
-			state->multiprocessors, state->stream) == LM_LAUNCH_OK ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+		return DsparkStreamGemmBf16(weight, input, output, (float *)0, rows, input_dimension, output_dimension, state->multiprocessors, state->stream);
 	return DsparkGemm(weight, input, output, rows, input_dimension, output_dimension, state->multiprocessors, state->stream);
 }
 
@@ -286,31 +279,24 @@ static SparkStatus Q38Tables(Q38State *state)
 		SparkGpuMemcpyAsync(state->packed_weight + 2u * (uint64_t)Q38_RANK * Q38_CODE, state->bridge_value, (size_t)Q38_RANK * Q38_CODE * sizeof(uint16_t),
 		SPARK_GPU_COPY_DEVICE_TO_DEVICE, state->stream) != SPARK_GPU_SUCCESS )
 		status = SPARK_STATUS_IO_ERROR;
-	if ( status == SPARK_STATUS_OK &&
-		DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_transpose_256, 4u * state->multiprocessors, DSPARK_THREADS, 0u, state->stream,
-			state->layers[Q38_LAYERS - 1u].write, (const uint16_t *)0, state->write_transposed, (uint32_t)Q38_HIDDEN, (uint32_t)Q38_RANK, 0ull,
-			0.0f) != SPARK_GPU_SUCCESS )
+	if ( status == SPARK_STATUS_OK && DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_transpose_256, 4u * state->multiprocessors, 1u, DSPARK_THREADS, 0u,
+			state->stream, DA_P(state->layers[Q38_LAYERS - 1u].write), DA_P(0), DA_P(state->write_transposed), DA_U32(Q38_HIDDEN),
+			DA_U32(Q38_RANK), DA_U64(0ull), DA_F32(0.0f)) != SPARK_GPU_SUCCESS )
 		status = SPARK_STATUS_INTERNAL_ERROR;
 	for ( uint32_t first = 0u; first < Q38_VOCAB && status == SPARK_STATUS_OK; first += chunk )
 	{
 		const uint32_t rows = Q38_VOCAB - first < chunk ? Q38_VOCAB - first : chunk;
-		if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_scaled_rows_256, 4u * state->multiprocessors, DSPARK_THREADS, 0u, state->stream,
-				state->head + (uint64_t)first * Q38_HIDDEN, state->norm, scaled, (uint32_t)Q38_HIDDEN, 0u, (uint64_t)rows * Q38_HIDDEN, 1.0f) !=
-			SPARK_GPU_SUCCESS )
-		{
-			status = SPARK_STATUS_INTERNAL_ERROR;
-			break;
-		}
+		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_scaled_rows_256, 4u * state->multiprocessors, 1u, DSPARK_THREADS, 0u, state->stream,
+				DA_P(state->head + (uint64_t)first * Q38_HIDDEN), DA_P(state->norm), DA_P(scaled), DA_U32(Q38_HIDDEN), DA_U32(0u),
+				DA_U64((uint64_t)rows * Q38_HIDDEN), DA_F32(1.0f)) != SPARK_GPU_SUCCESS )
+			{ status = SPARK_STATUS_INTERNAL_ERROR; break; }
 		status = Q38Gemm(state, state->write_transposed, scaled, state->tg + (uint64_t)first * Q38_RANK, rows, Q38_HIDDEN, Q38_RANK);
 		if ( status != SPARK_STATUS_OK )
 			break;
-		if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_scaled_rows_256, 4u * state->multiprocessors, DSPARK_THREADS, 0u, state->stream,
-				state->codebook + (uint64_t)first * Q38_CODE, (const uint16_t *)0, scaled, (uint32_t)Q38_CODE, 0u, (uint64_t)rows * Q38_CODE,
-				sqrtf((float)Q38_CODE)) != SPARK_GPU_SUCCESS )
-		{
-			status = SPARK_STATUS_INTERNAL_ERROR;
-			break;
-		}
+		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_scaled_rows_256, 4u * state->multiprocessors, 1u, DSPARK_THREADS, 0u, state->stream,
+				DA_P(state->codebook + (uint64_t)first * Q38_CODE), DA_P(0), DA_P(scaled), DA_U32(Q38_CODE), DA_U32(0u),
+				DA_U64((uint64_t)rows * Q38_CODE), DA_F32(sqrtf((float)Q38_CODE))) != SPARK_GPU_SUCCESS )
+			{ status = SPARK_STATUS_INTERNAL_ERROR; break; }
 		status = Q38Gemm(state, state->packed_weight + (uint64_t)Q38_RANK * Q38_CODE, scaled, state->tsv + (uint64_t)first * 2u * Q38_RANK, rows,
 			Q38_CODE, 2u * Q38_RANK);
 	}
@@ -323,11 +309,10 @@ static SparkStatus Q38Scratch(Q38State *state, uint64_t context_bytes)
 {
 	Q38Forward *f = &state->forward;
 	int multiprocessors = 0;
-	if ( !state->ring.Init(context_bytes, Q38_SEQUENCE_ELEMENTS, &state->caches) ||
+	if ( !DsparkRingPoolInit(&state->ring, Q38_WINDOW, Q38_SEQUENCES_MAX, context_bytes, Q38_SEQUENCE_ELEMENTS, &state->caches) ||
 		SparkGpuDeviceGetAttribute(&multiprocessors, SPARK_GPU_ATTRIBUTE_MULTIPROCESSOR_COUNT, 0) != SPARK_GPU_SUCCESS ||
-		!DsparkAllocHost(&state->host_taps, (size_t)Q38_INGEST_ROWS * Q38_TAP_WIDTH) ||
-		!DsparkAllocHost(&state->host_positions, Q38_INGEST_ROWS) || !DsparkAllocHost(&f->host_draft, 1u) ||
-		!DsparkAllocHost(&f->host_picks, 1u) ||
+		!DSPARK_HOST(state->host_taps, (size_t)Q38_INGEST_ROWS * Q38_TAP_WIDTH) ||
+		!DSPARK_HOST(state->host_positions, Q38_INGEST_ROWS) || !DSPARK_HOST(f->host_draft, 1u) || !DSPARK_HOST(f->host_picks, 1u) ||
 		!DSPARK_DEVICE(state->taps, (uint64_t)Q38_INGEST_ROWS * Q38_TAP_WIDTH) || !DSPARK_DEVICE(state->positions, Q38_INGEST_ROWS) ||
 		!DSPARK_DEVICE(state->features_raw, (uint64_t)Q38_INGEST_ROWS * Q38_HIDDEN) ||
 		!DSPARK_DEVICE(state->features, (uint64_t)Q38_INGEST_ROWS * Q38_HIDDEN) ||
@@ -356,22 +341,12 @@ static SparkStatus Q38Scratch(Q38State *state, uint64_t context_bytes)
 	return SPARK_STATUS_OK;
 }
 
-static uint16_t *Q38Keys(const Q38Sequence *sequence, uint32_t layer)
+static SparkStatus Q38IngestRows(DsparkRingSequence *sequence, uint32_t rows, void *ctx)
 {
-	return sequence->cache + (uint64_t)(2u * layer) * Q38_LAYER_KV;
-}
-
-static uint16_t *Q38Values(const Q38Sequence *sequence, uint32_t layer)
-{
-	return sequence->cache + (uint64_t)(2u * layer + 1u) * Q38_LAYER_KV;
-}
-
-static SparkStatus Q38IngestRows(Q38State *state, Q38Sequence *sequence, uint32_t rows)
-{
+	Q38State *state = (Q38State *)ctx;
 	SparkStatus status = Q38Gemm(state, state->fc, state->taps, state->features_raw, rows, Q38_TAP_WIDTH, Q38_HIDDEN);
 	if ( status == SPARK_STATUS_OK &&
-		DsparkLaunchRmsBf16(false, state->features_raw, state->hidden_norm, state->features, rows, Q38_HIDDEN, state->epsilon, state->stream) !=
-			SPARK_GPU_SUCCESS )
+		DsparkLaunchRmsBf16(false, state->features_raw, state->hidden_norm, state->features, rows, Q38_HIDDEN, state->epsilon, state->stream) != SPARK_GPU_SUCCESS )
 		status = SPARK_STATUS_INTERNAL_ERROR;
 	for ( uint32_t layer = 0u; layer < Q38_LAYERS && status == SPARK_STATUS_OK; layer++ )
 	{
@@ -380,11 +355,11 @@ static SparkStatus Q38IngestRows(Q38State *state, Q38Sequence *sequence, uint32_
 			status = Q38Gemm(state, state->layers[layer].v, state->features, state->values_raw, rows, Q38_HIDDEN, Q38_KV_WIDTH);
 		if ( status != SPARK_STATUS_OK )
 			break;
-		if ( DsparkLaunchHeadNormRopeRing<Q38Draft>(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, state->keys_raw,
+		if ( DsparkLaunchHeadNormRopeRing(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, state->keys_raw,
 				state->layers[layer].k_norm, state->rope_inverse, 1.0f, state->positions, rows, Q38_KV_HEADS, state->epsilon, (uint16_t *)0,
-				Q38Keys(sequence, layer), (const Q38Draft *)0, 0ull, 1u, state->stream) != SPARK_GPU_SUCCESS ||
-			DsparkLaunchStoreValuesRing<Q38Draft>(Q38_KV_WIDTH, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, state->values_raw, state->positions,
-				(const Q38Draft *)0, 0ull, Q38Values(sequence, layer), rows, state->stream) != SPARK_GPU_SUCCESS )
+				sequence->cache + (uint64_t)(2u * layer) * Q38_LAYER_KV, (const uint64_t *)0, (const uint32_t *)0, 0ull, 1u, state->stream) != SPARK_GPU_SUCCESS ||
+			DsparkLaunchStoreValuesRing(Q38_KV_WIDTH, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, state->values_raw, state->positions,
+				(const uint64_t *)0, (const uint32_t *)0, 0ull, sequence->cache + (uint64_t)(2u * layer + 1u) * Q38_LAYER_KV, rows, state->stream) != SPARK_GPU_SUCCESS )
 			status = SPARK_STATUS_INTERNAL_ERROR;
 	}
 	if ( status == SPARK_STATUS_OK && SparkGpuGetLastError() != SPARK_GPU_SUCCESS )
@@ -395,12 +370,11 @@ static SparkStatus Q38IngestRows(Q38State *state, Q38Sequence *sequence, uint32_
 static SparkStatus Q38Ingest(void *opaque, const SparkTapStreamReaderFrame *frame)
 {
 	Q38State *state = (Q38State *)opaque;
-	return state->ring.IngestFrame<Q38_TAPS, Q38_HIDDEN, Q38_INGEST_ROWS>(frame, state->host_taps, state->host_positions, state->taps,
-		state->positions, state->stream, &state->frames, &state->rows,
-		[&](Q38Sequence *sequence, uint32_t part) { return Q38IngestRows(state, sequence, part); });
+	return DsparkRingIngestFrame(&state->ring, Q38_TAPS, Q38_HIDDEN, Q38_INGEST_ROWS, frame, state->host_taps, state->host_positions,
+		state->taps, state->positions, state->stream, &state->frames, &state->rows, Q38IngestRows, state);
 }
 
-static SparkStatus Q38Prepare(Q38State *state, Q38Sequence *sequence, uint32_t anchor, uint64_t position, uint64_t checked,
+static SparkStatus Q38Prepare(Q38State *state, DsparkRingSequence *sequence, uint32_t anchor, uint64_t position, uint64_t checked,
 	const SparkRowSampling *sampling, uint32_t tree, uint32_t *splits_out)
 {
 	Q38Draft *draft = state->forward.host_draft;
@@ -419,7 +393,8 @@ static SparkStatus Q38Prepare(Q38State *state, Q38Sequence *sequence, uint32_t a
 	draft->nucleus = sampling->nucleus < 1.0f ? sampling->nucleus : 0.0f;
 	draft->top_k = sampling->top_k;
 	draft->tree = tree;
-	Q38RingPool::Span<Q38_BLOCK, Q38_SLIDING, false>(sequence, checked, position, draft);
+	DsparkRingSpan(Q38_WINDOW, Q38_BLOCK, Q38_SLIDING, false, sequence, checked, position, &draft->start, &draft->block_at, &draft->masked,
+		draft->valid, sizeof(draft->valid));
 	splits = (draft->block_at - draft->start + Q38_SPLIT_KEYS - 1u) / Q38_SPLIT_KEYS;
 	draft->splits = splits;
 	if ( splits_out != 0 )
@@ -433,27 +408,27 @@ static SparkStatus Q38Bridge(Q38State *state, uint32_t layer, uint16_t *output)
 	Q38Forward *f = &state->forward;
 	const SparkGpuStream stream = state->stream;
 	SparkStatus status;
-	if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_res_bridge_scale_256, Q38_BLOCK, DSPARK_THREADS, 0u, stream, f->residual, f->mlp,
-			(const uint16_t *)0, f->rms, f->raw, f->bridge_normed, (uint32_t)Q38_HIDDEN, state->bridge_epsilon) != SPARK_GPU_SUCCESS )
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_res_bridge_scale_256, Q38_BLOCK, 1u, DSPARK_THREADS, 0u, stream, DA_P(f->residual), DA_P(f->mlp),
+			DA_P(0), DA_P(f->rms), DA_P(f->raw), DA_P(f->bridge_normed), DA_U32(Q38_HIDDEN), DA_F32(state->bridge_epsilon)) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
 	status = Q38Gemm(state, state->layers[layer].read, f->bridge_normed, f->codes_projected, Q38_BLOCK, Q38_HIDDEN, Q38_CODE);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_bridge_codes_256, Q38_BLOCK, DSPARK_THREADS, 0u, stream, f->codes_projected, state->codebook,
-			(const float *)0, DsparkFieldPtr<uint32_t>(f->draft, offsetof(Q38Draft, anchor)), f->codes, (uint16_t *)0, (uint32_t)Q38_CODE, 0u, 0.0f,
-			state->bridge_epsilon) != SPARK_GPU_SUCCESS )
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_bridge_codes_256, Q38_BLOCK, 1u, DSPARK_THREADS, 0u, stream, DA_P(f->codes_projected),
+			DA_P(state->codebook), DA_P(0), DA_P(&f->draft->anchor), DA_P(f->codes), DA_P(0), DA_U32(Q38_CODE), DA_U32(0u),
+			DA_F32(0.0f), DA_F32(state->bridge_epsilon)) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
 	status = Q38Gemm(state, state->packed_weight, f->codes, f->packed, Q38_BLOCK, Q38_CODE, Q38_PACKED);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_bridge_msg_256, Q38_BLOCK, DSPARK_THREADS, 0u, stream, f->packed, state->gate_bias,
-			(const uint16_t *)0, f->message, (uint32_t)Q38_RANK, 0u, 0.0f) != SPARK_GPU_SUCCESS )
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_bridge_msg_256, Q38_BLOCK, 1u, DSPARK_THREADS, 0u, stream, DA_P(f->packed), DA_P(state->gate_bias),
+			DA_P(0), DA_P(f->message), DA_U32(Q38_RANK), DA_U32(0u), DA_F32(0.0f)) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
 	status = Q38Gemm(state, state->layers[layer].write, f->message, f->delta, Q38_BLOCK, Q38_RANK, Q38_HIDDEN);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_bridge_out_256, Q38_BLOCK, DSPARK_THREADS, 0u, stream, f->raw, f->rms, f->delta, output,
-			(uint32_t)Q38_HIDDEN, 0u, 0.0f) != SPARK_GPU_SUCCESS )
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_bridge_out_256, Q38_BLOCK, 1u, DSPARK_THREADS, 0u, stream, DA_P(f->raw), DA_P(f->rms),
+			DA_P(f->delta), DA_P(output), DA_U32(Q38_HIDDEN), DA_U32(0u), DA_F32(0.0f)) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
 	return SPARK_STATUS_OK;
 }
@@ -462,20 +437,21 @@ static SparkStatus Q38RunForward(Q38State *state, uint32_t layers, uint32_t spli
 {
 	Q38Forward *f = &state->forward;
 	const SparkGpuStream stream = state->stream;
-	const uint32_t *positions = DsparkFieldPtr<uint32_t>(f->draft, offsetof(Q38Draft, positions));
-	const uint64_t *cache_ptr = DsparkFieldPtr<uint64_t>(f->draft, offsetof(Q38Draft, cache));
-	const uint32_t *start_ptr = DsparkFieldPtr<uint32_t>(f->draft, offsetof(Q38Draft, start));
-	const uint32_t *block_at_ptr = DsparkFieldPtr<uint32_t>(f->draft, offsetof(Q38Draft, block_at));
-	const uint32_t *masked_ptr = DsparkFieldPtr<uint32_t>(f->draft, offsetof(Q38Draft, masked));
-	const uint8_t *valid_ptr = DsparkFieldPtr<uint8_t>(f->draft, offsetof(Q38Draft, valid));
+	const uint32_t *positions = f->draft->positions;
+	const uint64_t *cache_ptr = (const uint64_t *)(const void *)&f->draft->cache;
+	const uint32_t *start_ptr = &f->draft->start;
+	const uint32_t *block_at_ptr = &f->draft->block_at;
+	const uint32_t *masked_ptr = &f->draft->masked;
+	const uint32_t *splits_ptr = &f->draft->splits;
+	const uint8_t *valid_ptr = f->draft->valid;
 	SparkStatus status = SPARK_STATUS_OK;
-	if ( DsparkLaunchEmbedF32(state->embed, f->draft, f->hidden_f32, Q38_BLOCK, Q38_HIDDEN, stream) != SPARK_GPU_SUCCESS )
+	if ( DsparkLaunchEmbedF32(state->embed, &f->draft->anchor, &f->draft->mask, f->hidden_f32, Q38_BLOCK, Q38_HIDDEN, stream) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
 	for ( uint32_t layer = 0u; layer < layers && status == SPARK_STATUS_OK; layer++ )
 	{
 		const Q38Layer *w = &state->layers[layer];
-		const uint64_t keys_offset = (uint64_t)(2u * layer) * Q38_LAYER_KV;
-		const uint64_t values_offset = (uint64_t)(2u * layer + 1u) * Q38_LAYER_KV;
+		uint64_t keys_offset = (uint64_t)(2u * layer) * Q38_LAYER_KV;
+		uint64_t values_offset = (uint64_t)(2u * layer + 1u) * Q38_LAYER_KV;
 		if ( (layer == 0u ? DsparkLaunchRmsF32(f->hidden_f32, (const uint16_t *)0, w->input_norm, f->x, Q38_BLOCK, Q38_HIDDEN, state->epsilon, stream)
 				: DsparkLaunchRmsBf16(true, f->hidden, w->input_norm, f->x, Q38_BLOCK, Q38_HIDDEN, state->epsilon, stream)) != SPARK_GPU_SUCCESS )
 			return SPARK_STATUS_INTERNAL_ERROR;
@@ -486,30 +462,29 @@ static SparkStatus Q38RunForward(Q38State *state, uint32_t layers, uint32_t spli
 			status = Q38Gemm(state, w->v, f->x, f->v, Q38_BLOCK, Q38_HIDDEN, Q38_KV_WIDTH);
 		if ( status != SPARK_STATUS_OK )
 			break;
-		if ( DsparkLaunchHeadNormRopeRing<Q38Draft>(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, f->q, w->q_norm,
-				state->rope_inverse, 1.0f, positions, Q38_BLOCK, Q38_HEADS, state->epsilon, f->q_roped, (uint16_t *)0, f->draft, 0ull, 0u, stream) !=
-				SPARK_GPU_SUCCESS ||
-			DsparkLaunchHeadNormRopeRing<Q38Draft>(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, f->k, w->k_norm,
-				state->rope_inverse, 1.0f, positions, Q38_BLOCK, Q38_KV_HEADS, state->epsilon, (uint16_t *)0, (uint16_t *)0, f->draft, keys_offset,
-				0u, stream) != SPARK_GPU_SUCCESS ||
-			DsparkLaunchStoreValuesRing<Q38Draft>(Q38_KV_WIDTH, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, f->v, (const uint32_t *)0, f->draft,
+		if ( DsparkLaunchHeadNormRopeRing(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, f->q, w->q_norm,
+				state->rope_inverse, 1.0f, positions, Q38_BLOCK, Q38_HEADS, state->epsilon, f->q_roped, (uint16_t *)0, cache_ptr, block_at_ptr,
+				0ull, 0u, stream) != SPARK_GPU_SUCCESS ||
+			DsparkLaunchHeadNormRopeRing(Q38_HEAD_DIM, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, DSPARK_NORM_BF16_OUT, f->k, w->k_norm,
+				state->rope_inverse, 1.0f, positions, Q38_BLOCK, Q38_KV_HEADS, state->epsilon, (uint16_t *)0, (uint16_t *)0, cache_ptr, block_at_ptr,
+				keys_offset, 0u, stream) != SPARK_GPU_SUCCESS ||
+			DsparkLaunchStoreValuesRing(Q38_KV_WIDTH, Q38_HEAD_DIM, Q38_WINDOW, Q38_COLUMNS, f->v, (const uint32_t *)0, cache_ptr, block_at_ptr,
 				values_offset, (uint16_t *)0, Q38_BLOCK, stream) != SPARK_GPU_SUCCESS )
 			return SPARK_STATUS_INTERNAL_ERROR;
-		if ( splits != 0u &&
-			DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_attn_split_128, dim3(Q38_KV_HEADS, splits), Q38_ATTENTION_THREADS, 0u, stream, f->q_roped,
-				cache_ptr, start_ptr, block_at_ptr, masked_ptr, valid_ptr, f->partials, keys_offset, values_offset, state->softmax_scale) !=
-				SPARK_GPU_SUCCESS )
+		if ( splits != 0u && DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_attn_split_128, Q38_KV_HEADS, splits, Q38_ATTENTION_THREADS, 0u, stream,
+				DA_P(f->q_roped), DA_P(cache_ptr), DA_P(start_ptr), DA_P(block_at_ptr), DA_P(masked_ptr), DA_P(valid_ptr), DA_P(f->partials),
+				DA_U64(keys_offset), DA_U64(values_offset), DA_F32(state->softmax_scale)) != SPARK_GPU_SUCCESS )
 			return SPARK_STATUS_INTERNAL_ERROR;
-		if ( DsparkLaunchAttentionMerge<Q38_HEADS, Q38_KV_HEADS, Q38_BLOCK, Q38_COLUMNS, Q38_HEAD_DIM, Q38_SPLITS, true, false, true, Q38Draft>(
-				f->q_roped, (const uint16_t *)0, (const uint16_t *)0, keys_offset, values_offset, f->draft, state->softmax_scale, f->partials,
-				f->attended, stream) != SPARK_GPU_SUCCESS )
+		if ( DsparkLaunchAttentionMerge(Q38_HEADS, Q38_KV_HEADS, Q38_BLOCK, Q38_COLUMNS, Q38_HEAD_DIM, Q38_SPLITS, true, false, true,
+				f->q_roped, (const uint16_t *)0, (const uint16_t *)0, keys_offset, values_offset, cache_ptr, block_at_ptr, splits_ptr,
+				state->softmax_scale, f->partials, f->attended, stream) != SPARK_GPU_SUCCESS )
 			return SPARK_STATUS_INTERNAL_ERROR;
 		status = Q38Gemm(state, w->o, f->attended, f->projected, Q38_BLOCK, Q38_Q_WIDTH, Q38_HIDDEN);
 		if ( status != SPARK_STATUS_OK )
 			break;
-		if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_res_rms_256, Q38_BLOCK, DSPARK_THREADS, 0u, stream, f->hidden,
-				layer == 0u ? f->hidden_f32 : (const float *)0, f->projected, w->post_norm, f->residual, f->x, (uint32_t)Q38_HIDDEN,
-				state->epsilon) != SPARK_GPU_SUCCESS )
+		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_res_rms_256, Q38_BLOCK, 1u, DSPARK_THREADS, 0u, stream, DA_P(f->hidden),
+				DA_P(layer == 0u ? f->hidden_f32 : (const float *)0), DA_P(f->projected), DA_P(w->post_norm), DA_P(f->residual), DA_P(f->x),
+				DA_U32(Q38_HIDDEN), DA_F32(state->epsilon)) != SPARK_GPU_SUCCESS )
 			return SPARK_STATUS_INTERNAL_ERROR;
 		status = Q38Gemm(state, w->gate, f->x, f->gate, Q38_BLOCK, Q38_HIDDEN, Q38_MLP);
 		if ( status == SPARK_STATUS_OK )
@@ -525,8 +500,8 @@ static SparkStatus Q38RunForward(Q38State *state, uint32_t layers, uint32_t spli
 	}
 	if ( status != SPARK_STATUS_OK || layers < Q38_LAYERS )
 		return status;
-	if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_dual_rms_256, Q38_BLOCK, DSPARK_THREADS, 0u, stream, f->hidden, (const uint16_t *)0,
-			(const uint16_t *)0, state->norm, f->normed, f->y, (uint32_t)Q38_HIDDEN, state->epsilon) != SPARK_GPU_SUCCESS )
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_dual_rms_256, Q38_BLOCK, 1u, DSPARK_THREADS, 0u, stream, DA_P(f->hidden), DA_P(0), DA_P(0),
+			DA_P(state->norm), DA_P(f->normed), DA_P(f->y), DA_U32(Q38_HIDDEN), DA_F32(state->epsilon)) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
 	status = Q38Gemm(state, state->head, f->y, f->base, Q38_BLOCK, Q38_HIDDEN, Q38_VOCAB);
 	if ( status != SPARK_STATUS_OK )
@@ -538,30 +513,26 @@ static SparkStatus Q38Heads(Q38State *state, uint32_t greedy)
 {
 	Q38Forward *f = &state->forward;
 	const SparkGpuStream stream = state->stream;
-	const uint32_t *anchor_ptr = DsparkFieldPtr<uint32_t>(f->draft, offsetof(Q38Draft, anchor));
 	SparkStatus status = SparkDrafterTopkBf16Launch(f->base + Q38_VOCAB, Q38_DRAFTS, Q38_VOCAB, Q38_POOL, &f->topk_ws, f->pooled, stream);
 	if ( status != SPARK_STATUS_OK )
 		return status;
-	if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_pool_256, Q38_DRAFTS, DSPARK_THREADS, 0u, stream, f->pooled, f->normed, state->head,
-			f->candidates) != SPARK_GPU_SUCCESS ||
-		DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_greedy_table_256, Q38_DRAFTS, DSPARK_THREADS, 0u, stream, anchor_ptr, f->candidates, f->raw,
-			f->rms, f->packed, state->norm, state->head, state->tg, state->tsv, state->gate_bias, f->table, f->alt_table, f->confidence,
-			f->alt_confidence) != SPARK_GPU_SUCCESS )
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_pool_256, Q38_DRAFTS, 1u, DSPARK_THREADS, 0u, stream, DA_P(f->pooled), DA_P(f->normed),
+			DA_P(state->head), DA_P(f->candidates)) != SPARK_GPU_SUCCESS ||
+		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_greedy_table_256, Q38_DRAFTS, 1u, DSPARK_THREADS, 0u, stream, DA_P(&f->draft->anchor),
+			DA_P(f->candidates), DA_P(f->raw), DA_P(f->rms), DA_P(f->packed), DA_P(state->norm), DA_P(state->head), DA_P(state->tg),
+			DA_P(state->tsv), DA_P(state->gate_bias), DA_P(f->table), DA_P(f->alt_table), DA_P(f->confidence),
+			DA_P(f->alt_confidence)) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
-	if ( greedy == 0u &&
-		DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_refined_256, Q38_DRAFTS * Q38_LANES, DSPARK_THREADS, 0u, stream, anchor_ptr, f->candidates, f->raw,
-			f->rms, f->packed, state->codebook, state->bridge_sender, state->bridge_value, state->gate_bias, state->layers[Q38_LAYERS - 1u].write,
-			state->norm, state->head, f->refined_table, state->epsilon) != SPARK_GPU_SUCCESS )
+	if ( greedy == 0u && DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_refined_256, Q38_DRAFTS * Q38_LANES, 1u, DSPARK_THREADS, 0u, stream,
+			DA_P(&f->draft->anchor), DA_P(f->candidates), DA_P(f->raw), DA_P(f->rms), DA_P(f->packed), DA_P(state->codebook),
+			DA_P(state->bridge_sender), DA_P(state->bridge_value), DA_P(state->gate_bias), DA_P(state->layers[Q38_LAYERS - 1u].write),
+			DA_P(state->norm), DA_P(state->head), DA_P(f->refined_table), DA_F32(state->epsilon)) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
-	if ( DraftersSkl2Launch(DRAFTERSSKL2_draft_q38_chain_32, 1u, DSPARK_WARP, 0u, stream, DsparkFieldPtr<uint64_t>(f->draft, offsetof(Q38Draft, seed)),
-			DsparkFieldPtr<uint32_t>(f->draft, offsetof(Q38Draft, positions)), DsparkFieldPtr<uint32_t>(f->draft, offsetof(Q38Draft, greedy)),
-			DsparkFieldPtr<uint32_t>(f->draft, offsetof(Q38Draft, top_k)),
-			DsparkFieldPtr<float>(f->draft, offsetof(Q38Draft, inverse_temperature)),
-			DsparkFieldPtr<float>(f->draft, offsetof(Q38Draft, nucleus)), DsparkFieldPtr<uint32_t>(f->draft, offsetof(Q38Draft, tree)),
-			f->candidates, f->table, f->alt_table, f->confidence, f->alt_confidence, f->refined_table,
-			DsparkFieldMutPtr<uint32_t>(f->picks, offsetof(Q38Picks, tokens)), DsparkFieldMutPtr<float>(f->picks, offsetof(Q38Picks, scores)),
-			DsparkFieldMutPtr<uint32_t>(f->picks, offsetof(Q38Picks, branch_tokens)),
-			DsparkFieldMutPtr<float>(f->picks, offsetof(Q38Picks, branch_scores))) != SPARK_GPU_SUCCESS )
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_q38_chain_32, 1u, 1u, DSPARK_WARP, 0u, stream, DA_P(&f->draft->seed), DA_P(f->draft->positions),
+			DA_P(&f->draft->greedy), DA_P(&f->draft->top_k), DA_P(&f->draft->inverse_temperature), DA_P(&f->draft->nucleus), DA_P(&f->draft->tree),
+			DA_P(f->candidates), DA_P(f->table), DA_P(f->alt_table), DA_P(f->confidence), DA_P(f->alt_confidence), DA_P(f->refined_table),
+			DA_P(f->picks->tokens), DA_P(f->picks->scores), DA_P(&f->picks->branch_tokens[0][0]),
+			DA_P(&f->picks->branch_scores[0][0])) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_INTERNAL_ERROR;
 	if ( SparkGpuMemcpyAsync(f->host_picks, f->picks, sizeof(Q38Picks), SPARK_GPU_COPY_DEVICE_TO_HOST, stream) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_IO_ERROR;
@@ -595,24 +566,54 @@ static SparkStatus Q38Close(void *opaque)
 		(void)SparkGpuStreamDestroy(state->stream);
 	if ( state->pack != 0 )
 		status = SparkWeightdLazyPackDestroy(state->pack);
-	free(state->ring.sequences);
+	DsparkRingPoolDestroy(&state->ring);
 	free(state);
 	return status;
 }
 
+static SparkStatus Q38InitCb(void *opaque, const SparkDrafterModuleLane *lane)
+{
+	Q38State *state = (Q38State *)opaque;
+	SparkStatus status = Q38Weights(state, lane->pack_path);
+	if ( status == SPARK_STATUS_OK )
+		status = Q38Scratch(state, lane->context_bytes);
+	if ( status == SPARK_STATUS_OK )
+		status = Q38Tables(state);
+	return status;
+}
+
+static uint32_t Q38CapCb(const void *opaque)
+{
+	return ((const Q38State *)opaque)->ring.capacity;
+}
+
 static SparkStatus Q38Open(const SparkDrafterModuleLane *lane, void **state_out, SparkDrafterModuleBind *bind)
 {
-	return DsparkDrafterOpen<Q38State>(lane, Q38_SEQUENCE_BYTES, "lane %s has a context cap below one sequence's window",
-		"lane %s: the pack %s is not a Qwen3.8-27B DSpine pack this module reads", true, state_out, bind, Q38Close,
-		[&](Q38State *state) -> SparkStatus {
-			SparkStatus status = Q38Weights(state, lane->pack_path);
-			if ( status == SPARK_STATUS_OK )
-				status = Q38Scratch(state, lane->context_bytes);
-			if ( status == SPARK_STATUS_OK )
-				status = Q38Tables(state);
-			return status;
-		},
-		[](const Q38State *state) { return state->ring.capacity; });
+	Q38State *state = (Q38State *)calloc(1u, sizeof(*state));
+	return DsparkDrafterOpen(lane, Q38_SEQUENCE_BYTES, "lane %s has a context cap below one sequence's window",
+		"lane %s: the pack %s is not a Qwen3.8-27B DSpine pack this module reads", true, state_out, bind, state,
+		state != 0 ? &state->pack : 0, state != 0 ? &state->stream : 0, Q38Close, Q38InitCb, Q38CapCb);
+}
+
+static SparkStatus Q38CopyCb(DsparkRingSequence *dst, const DsparkRingSequence *src, uint32_t slot, uint32_t n, void *ctx)
+{
+	return DsparkRingCopyKvRange(Q38_LAYERS, Q38_KV_HEADS, Q38_COLUMNS, Q38_HEAD_DIM, dst, src, slot, n, ((Q38State *)ctx)->stream);
+}
+
+typedef struct Q38ReplayCtx
+{
+	Q38State *state;
+	uint32_t splits;
+	uint32_t greedy;
+} Q38ReplayCtx;
+
+static SparkStatus Q38ReplayCb(void *opaque)
+{
+	Q38ReplayCtx *rc = (Q38ReplayCtx *)opaque;
+	SparkStatus inner = Q38RunForward(rc->state, Q38_LAYERS, rc->splits);
+	if ( inner == SPARK_STATUS_OK )
+		inner = Q38Heads(rc->state, rc->greedy);
+	return inner;
 }
 
 static SparkStatus Q38Propose(void *opaque, const SparkDraftServerRequest *request, SparkDraftBridgeNode *nodes, uint32_t capacity, uint32_t *count)
@@ -623,16 +624,13 @@ static SparkStatus Q38Propose(void *opaque, const SparkDraftServerRequest *reque
 	const uint32_t requested = request->depth < request->max_depth ? request->depth : request->max_depth;
 	const uint32_t limit = request->node_capacity != 0u && request->node_capacity < capacity ? request->node_capacity : capacity;
 	uint32_t drafts = requested, splits = 0u;
-	Q38Sequence *sequence = 0;
+	DsparkRingSequence *sequence = 0;
 	uint64_t checked = first;
 	SparkStatus status;
 	*count = 0u;
 	if ( limit == 0u )
 		return SPARK_STATUS_CAPACITY_EXCEEDED;
-	status = state->ring.PrepareProposeContext(request, first, state->stream, &sequence, &checked,
-		[&](Q38Sequence *dst, const Q38Sequence *src, uint32_t slot, uint32_t n) {
-			return Q38RingPool::CopyKvRange<Q38_LAYERS, Q38_KV_HEADS, Q38_COLUMNS, Q38_HEAD_DIM>(dst, src, slot, n, state->stream);
-		});
+	status = DsparkRingPrepareProposeContext(&state->ring, request, first, state->stream, &sequence, &checked, Q38CopyCb, state);
 	if ( status != SPARK_STATUS_OK )
 		return status;
 	drafts = drafts < Q38_DRAFTS ? drafts : Q38_DRAFTS;
@@ -643,51 +641,45 @@ static SparkStatus Q38Propose(void *opaque, const SparkDraftServerRequest *reque
 		status = Q38Prepare(state, sequence, request->anchor_token_id, request->position, checked, &request->sampling, tree, &splits);
 		if ( status == SPARK_STATUS_OK )
 		{
+			Q38ReplayCtx rc = { state, splits, greedy };
 			const uint64_t key = ((uint64_t)splits << 1u) | (uint64_t)greedy;
-			status = SparkDrafterGraphRun(&state->graphs, state->stream, key, [&]() -> SparkStatus {
-				SparkStatus inner = Q38RunForward(state, Q38_LAYERS, splits);
-				if ( inner == SPARK_STATUS_OK )
-					inner = Q38Heads(state, greedy);
-				return inner;
-			});
+			status = SparkDrafterGraphRun(&state->graphs, state->stream, key, Q38ReplayCb, &rc);
 		}
 		status = DsparkSettle(state->stream, status);
 		if ( status != SPARK_STATUS_OK )
 			return status;
-		*count = DsparkPackGridTree<Q38_DRAFTS, Q38_BRANCH_LEN>(request->anchor_token_id, source, state->forward.host_picks, tree, drafts, requested,
-			limit, nodes);
+		{
+			const Q38Picks *p = state->forward.host_picks;
+			*count = DsparkPackGridTree(request->anchor_token_id, source, p->tokens, p->scores, &p->branch_tokens[0][0], &p->branch_scores[0][0],
+				Q38_BRANCH_LEN, tree, drafts, requested, limit, nodes);
+		}
 	}
 	return SPARK_DRAFTER_MODULE_PROPOSE_DRAFTS;
 }
 
 static const SparkDrafterModuleInterface q38_interface = {
-	SPARK_DRAFTER_MODULE_ABI_VERSION,
-	(uint32_t)sizeof(SparkDrafterModuleInterface),
-	"qwen38-dspine",
-	Q38Open,
-	Q38Ingest,
-	Q38Propose,
-	Q38Close,
+	SPARK_DRAFTER_MODULE_ABI_VERSION, (uint32_t)sizeof(SparkDrafterModuleInterface), "qwen38-dspine",
+	Q38Open, Q38Ingest, Q38Propose, Q38Close,
 };
 
-extern "C" __attribute__((visibility("default"))) const SparkDrafterModuleInterface *spark_drafter_module_interface(void)
+__attribute__((visibility("default"))) const SparkDrafterModuleInterface *spark_drafter_module_interface(void)
 {
 	return &q38_interface;
 }
 
-extern "C" __attribute__((visibility("default"))) SparkStatus spark_qwen38_dspine_cache(void *opaque, uint64_t sequence_id, uint32_t layer,
+__attribute__((visibility("default"))) SparkStatus spark_qwen38_dspine_cache(void *opaque, uint64_t sequence_id, uint32_t layer,
 	uint16_t *keys, uint16_t *values, int64_t *positions)
 {
 	Q38State *state = (Q38State *)opaque;
 	if ( state == 0 )
 		return SPARK_STATUS_NOT_FOUND;
-	return state->ring.CacheReadback<Q38_LAYERS, Q38_LAYER_KV>(sequence_id, layer, keys, values, positions);
+	return DsparkRingCacheReadback(&state->ring, Q38_LAYERS, Q38_LAYER_KV, sequence_id, layer, keys, values, positions);
 }
 
 static SparkStatus Q38RunDiag(Q38State *state, uint64_t sequence_id, uint32_t anchor, uint64_t position, uint32_t layers, uint32_t run_heads,
 	SparkStatus missing)
 {
-	Q38Sequence *sequence = state != 0 ? state->ring.Live(sequence_id) : 0;
+	DsparkRingSequence *sequence = state != 0 ? DsparkRingLive(&state->ring, sequence_id) : 0;
 	const uint64_t first = position > Q38_WINDOW ? position - Q38_WINDOW : 0u;
 	uint32_t splits = 0u;
 	SparkRowSampling greedy;
@@ -695,7 +687,7 @@ static SparkStatus Q38RunDiag(Q38State *state, uint64_t sequence_id, uint32_t an
 	if ( sequence == 0 )
 		return missing;
 	memset(&greedy, 0, sizeof(greedy));
-	status = Q38Prepare(state, sequence, anchor, position, Q38RingPool::CheckedFrom(sequence, first, position), &greedy, 0u, &splits);
+	status = Q38Prepare(state, sequence, anchor, position, DsparkRingCheckedFrom(Q38_WINDOW, sequence, first, position), &greedy, 0u, &splits);
 	if ( status == SPARK_STATUS_OK )
 		status = Q38RunForward(state, layers, splits);
 	if ( status == SPARK_STATUS_OK && run_heads != 0u )
@@ -703,7 +695,7 @@ static SparkStatus Q38RunDiag(Q38State *state, uint64_t sequence_id, uint32_t an
 	return DsparkSettle(state->stream, status);
 }
 
-extern "C" __attribute__((visibility("default"))) SparkStatus spark_qwen38_dspine_forward(void *opaque, uint64_t sequence_id, uint32_t anchor,
+__attribute__((visibility("default"))) SparkStatus spark_qwen38_dspine_forward(void *opaque, uint64_t sequence_id, uint32_t anchor,
 	uint64_t position, uint16_t *y, uint16_t *normed, uint32_t *candidates, uint64_t *elapsed_ns)
 {
 	Q38State *state = (Q38State *)opaque;
@@ -720,7 +712,7 @@ extern "C" __attribute__((visibility("default"))) SparkStatus spark_qwen38_dspin
 	return status;
 }
 
-extern "C" __attribute__((visibility("default"))) SparkStatus spark_qwen38_dspine_trace(void *opaque, uint64_t sequence_id, uint32_t anchor,
+__attribute__((visibility("default"))) SparkStatus spark_qwen38_dspine_trace(void *opaque, uint64_t sequence_id, uint32_t anchor,
 	uint64_t position, uint32_t layers, uint16_t *hidden)
 {
 	Q38State *state = (Q38State *)opaque;

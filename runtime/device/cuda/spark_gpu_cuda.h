@@ -2,6 +2,7 @@
 #define SPARKPIPE_RUNTIME_DEVICE_CUDA_SPARK_GPU_CUDA_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <cuda_runtime_api.h>
 
 #ifdef __cplusplus
@@ -322,6 +323,17 @@ static inline SparkGpuError SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(in
 {
 	return cudaOccupancyMaxActiveBlocksPerMultiprocessor(blocks, function, block_threads, shared_bytes);
 }
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+SparkGpuError SparkGpuLaunchEmbedded(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
+	const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count,
+	uint32_t kernel_index, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz,
+	uint32_t dependent, size_t shared_bytes, SparkGpuStream stream, void *const *args);
+#ifdef __cplusplus
+}
+#endif
 
 #ifdef __cplusplus
 static inline SparkGpuError SparkGpuEventCreate(SparkGpuEvent *event, unsigned int flags)

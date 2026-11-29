@@ -1000,7 +1000,6 @@ GLM53_FLASH_DFLASH2_DRAFTER_MODULE := build/modules/glm53_flash_dflash2_draft_st
 AXK2_DSPARK_DRAFTER_MODULE := build/modules/axk2_dspark_draft_stage.$(SHARED_LIBRARY_EXT)
 DRAFTER_DEVICE_OBJECTS := $(patsubst %.c,build/obj/drafter/%.o,$(WEIGHTD_DEVICE_SOURCES_cuda))
 DRAFTER_MODULES :=
-DRAFTER_CUOBJDUMP ?= $(dir $(shell command -v $(NVCC) 2>/dev/null))cuobjdump
 ifneq ($(CUDA_RUNTIME_HEADER),)
 DRAFTER_MODULES := $(K31_DSPARK_DRAFTER_MODULE) $(DSV41_DSPARK_DRAFTER_MODULE) $(QWEN38_DSPINE_DRAFTER_MODULE) $(GLM53_DSPARK_DRAFTER_MODULE) $(QWEN38_MAX_DSPARK_DRAFTER_MODULE) $(KEXAONE2_DSPARK_DRAFTER_MODULE) $(GLM53_FLASH_DFLASH2_DRAFTER_MODULE) $(AXK2_DSPARK_DRAFTER_MODULE)
 endif
@@ -2794,53 +2793,40 @@ $(TEST_DRAFTER_PROBE_ABI_MODULE): tests/fixtures/drafter_probe_module.c include/
 build/obj/drafter/%.o: %.c | build
 	@mkdir -p $(dir $@) && $(CC) $(CORE_INCLUDE_FLAGS) -I$(CUDA_HOME)/include -Imodel-families/common/include $(CFLAGS) -fPIC -c $< -o $@
 
-$(K31_DSPARK_DRAFTER_MODULE): modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.cu $(SKL2_DRAFTERS_EMBEDDED) inference/kernels/dspark_draft_stage_common.cuh include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
-	@mkdir -p $(@D)
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -cudart shared -Xcompiler -fPIC -shared -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include $< $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) -L$(CUDA_HOME)/lib64 -lcudart -lcuda -Xlinker -rpath,$(CUDA_HOME)/lib64 -Xlinker --no-undefined -o $@.tmp
-	python3 -I skl2/tools/kernel_spill_audit.py --cuobjdump $(DRAFTER_CUOBJDUMP) --kernel '' $@.tmp || { rm -f $@.tmp; exit 1; }
-	mv $@.tmp $@
+DRAFTER_C99_FLAGS := $(filter-out -std=%,$(CFLAGS)) -std=c99 -fPIC -shared -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include -I$(CUDA_HOME)/include
+DRAFTER_C99_LINK := $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) -L$(CUDA_HOME)/lib64 -lcudart -lcuda -Wl,-rpath,$(CUDA_HOME)/lib64 -Wl,--no-undefined -lm -ldl
 
-$(DSV41_DSPARK_DRAFTER_MODULE): modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.cu $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_ROUTE_EMBEDDED) inference/kernels/dspark_draft_stage_common.cuh include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(K31_DSPARK_DRAFTER_MODULE): modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -cudart shared -Xcompiler -fPIC -shared -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include $< $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) -L$(CUDA_HOME)/lib64 -lcudart -lcuda -Xlinker -rpath,$(CUDA_HOME)/lib64 -Xlinker --no-undefined -o $@.tmp
-	python3 -I skl2/tools/kernel_spill_audit.py --cuobjdump $(DRAFTER_CUOBJDUMP) --kernel '' $@.tmp || { rm -f $@.tmp; exit 1; }
-	mv $@.tmp $@
+	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(QWEN38_DSPINE_DRAFTER_MODULE): modules/qwen38_dspine_draft_stage/source/spark_qwen38_dspine_module.cu $(SKL2_DRAFTERS_EMBEDDED) inference/kernels/dspark_draft_stage_common.cuh include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(DSV41_DSPARK_DRAFTER_MODULE): modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NORM_EMBEDDED) $(SKL2_ROUTE_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/topk_exact_plan.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -cudart shared -Xcompiler -fPIC -shared -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include $< $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) -L$(CUDA_HOME)/lib64 -lcudart -lcuda -Xlinker -rpath,$(CUDA_HOME)/lib64 -Xlinker --no-undefined -o $@.tmp
-	python3 -I skl2/tools/kernel_spill_audit.py --cuobjdump $(DRAFTER_CUOBJDUMP) --kernel '' $@.tmp || { rm -f $@.tmp; exit 1; }
-	mv $@.tmp $@
+	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(GLM53_DSPARK_DRAFTER_MODULE): modules/glm53_dspark_draft_stage/source/spark_glm53_dspark_module.cu $(SKL2_DRAFTERS_EMBEDDED) inference/kernels/dspark_draft_stage_common.cuh inference/kernels/dspark_standard_transformer.cuh include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(QWEN38_DSPINE_DRAFTER_MODULE): modules/qwen38_dspine_draft_stage/source/spark_qwen38_dspine_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -cudart shared -Xcompiler -fPIC -shared -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include -Imodel-families/glm52/include $< $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) -L$(CUDA_HOME)/lib64 -lcudart -lcuda -Xlinker -rpath,$(CUDA_HOME)/lib64 -Xlinker --no-undefined -o $@.tmp
-	python3 -I skl2/tools/kernel_spill_audit.py --cuobjdump $(DRAFTER_CUOBJDUMP) --kernel '' $@.tmp || { rm -f $@.tmp; exit 1; }
-	mv $@.tmp $@
+	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(QWEN38_MAX_DSPARK_DRAFTER_MODULE): modules/qwen38_max_dspark_draft_stage/source/spark_qwen38_max_dspark_module.cu $(SKL2_DRAFTERS_EMBEDDED) inference/kernels/dspark_draft_stage_common.cuh inference/kernels/dspark_standard_transformer.cuh include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(GLM53_DSPARK_DRAFTER_MODULE): modules/glm53_dspark_draft_stage/source/spark_glm53_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -cudart shared -Xcompiler -fPIC -shared -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include $< $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) -L$(CUDA_HOME)/lib64 -lcudart -lcuda -Xlinker -rpath,$(CUDA_HOME)/lib64 -Xlinker --no-undefined -o $@.tmp
-	python3 -I skl2/tools/kernel_spill_audit.py --cuobjdump $(DRAFTER_CUOBJDUMP) --kernel '' $@.tmp || { rm -f $@.tmp; exit 1; }
-	mv $@.tmp $@
+	$(CC) $(DRAFTER_C99_FLAGS) -Imodel-families/glm52/include $< $(DRAFTER_C99_LINK) -o $@
 
-$(KEXAONE2_DSPARK_DRAFTER_MODULE): modules/kexaone2_dspark_draft_stage/source/spark_kexaone2_dspark_module.cu $(SKL2_DRAFTERS_EMBEDDED) inference/kernels/dspark_draft_stage_common.cuh inference/kernels/dspark_standard_transformer.cuh include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(QWEN38_MAX_DSPARK_DRAFTER_MODULE): modules/qwen38_max_dspark_draft_stage/source/spark_qwen38_max_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -cudart shared -Xcompiler -fPIC -shared -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include $< $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) -L$(CUDA_HOME)/lib64 -lcudart -lcuda -Xlinker -rpath,$(CUDA_HOME)/lib64 -Xlinker --no-undefined -o $@.tmp
-	python3 -I skl2/tools/kernel_spill_audit.py --cuobjdump $(DRAFTER_CUOBJDUMP) --kernel '' $@.tmp || { rm -f $@.tmp; exit 1; }
-	mv $@.tmp $@
+	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(GLM53_FLASH_DFLASH2_DRAFTER_MODULE): modules/glm53_flash_dflash2_draft_stage/source/spark_glm53_flash_dflash2_module.cu $(SKL2_DRAFTERS_EMBEDDED) inference/kernels/dspark_draft_stage_common.cuh include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(KEXAONE2_DSPARK_DRAFTER_MODULE): modules/kexaone2_dspark_draft_stage/source/spark_kexaone2_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -cudart shared -Xcompiler -fPIC -shared -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include -Imodel-families/glm52/include $< $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) -L$(CUDA_HOME)/lib64 -lcudart -lcuda -Xlinker -rpath,$(CUDA_HOME)/lib64 -Xlinker --no-undefined -o $@.tmp
-	python3 -I skl2/tools/kernel_spill_audit.py --cuobjdump $(DRAFTER_CUOBJDUMP) --kernel '' $@.tmp || { rm -f $@.tmp; exit 1; }
-	mv $@.tmp $@
+	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
-$(AXK2_DSPARK_DRAFTER_MODULE): modules/axk2_dspark_draft_stage/source/spark_axk2_dspark_module.cu $(SKL2_DRAFTERS_EMBEDDED) inference/kernels/dspark_draft_stage_common.cuh inference/kernels/dspark_standard_transformer.cuh include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+$(GLM53_FLASH_DFLASH2_DRAFTER_MODULE): modules/glm53_flash_dflash2_draft_stage/source/spark_glm53_flash_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -cudart shared -Xcompiler -fPIC -shared -I. -Ibuild -Iinclude -Isrc -Imodel-families/common/include $< $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) -L$(CUDA_HOME)/lib64 -lcudart -lcuda -Xlinker -rpath,$(CUDA_HOME)/lib64 -Xlinker --no-undefined -o $@.tmp
-	python3 -I skl2/tools/kernel_spill_audit.py --cuobjdump $(DRAFTER_CUOBJDUMP) --kernel '' $@.tmp || { rm -f $@.tmp; exit 1; }
-	mv $@.tmp $@
+	$(CC) $(DRAFTER_C99_FLAGS) -Imodel-families/glm52/include $< $(DRAFTER_C99_LINK) -o $@
+
+$(AXK2_DSPARK_DRAFTER_MODULE): modules/axk2_dspark_draft_stage/source/spark_axk2_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DRAFTER_DEVICE_OBJECTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	@mkdir -p $(@D)
+	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
 drafter-modules: $(DRAFTER_MODULES)
 

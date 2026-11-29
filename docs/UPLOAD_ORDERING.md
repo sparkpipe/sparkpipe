@@ -37,7 +37,7 @@ The synchronous copy and fill sites in production code, by file. `tests/test_upl
 | File | Sites | Class |
 |---|---|---|
 | `include/sparkpipe/spark_weightd_device.h` | 1 upload | Serving write: `SparkWeightdDeviceWrite`, weightd's one write into its own mappings. `runtime/spark_weightd.c` calls it for the verify sink, the staged range loads, the lease sink and the arena epoch bump, and `runtime/spark_weightd_spine.c` for spine spans copied into a lease. Their consumers are engine processes that learn of the data from weightd's reply after the call returns. All come from pageable or staging memory, so they were cross-process races on a discrete GPU, and the contract closes them. |
-| `inference/kernels/dspark_draft_stage_common.cuh` | 1 readback | Readback after sync: `DsparkReadback`, shared by all eight drafter modules for diagnostic probe reads of cached KV/ring/latent rows (after ingest's stream sync) and of forward outputs and layer/stage traces (after forward's stream sync). |
+| `inference/kernels/dspark_draft_stage_common.h` | 1 readback | Readback after sync: `DsparkReadback`, shared by all eight drafter modules for diagnostic probe reads of cached KV/ring/latent rows (after ingest's stream sync) and of forward outputs and layer/stage traces (after forward's stream sync). |
 | `inference/kernels/weight_prefetch.cuh` | 1 upload | Serving write after idle: the prefetch plan is published after a graph capture ends and before the graph's first launch. |
 | `inference/runner/pass_prefill.cuh` | 1 fill | Load: the pass's buffers at allocation. |
 | `inference/runner/stage_model_cuda.cuh` | 2 fills | Load. |
@@ -53,8 +53,8 @@ The synchronous copy and fill sites in production code, by file. `tests/test_upl
 | `model-families/mimo26/source/mimo26_stage.cuh` | 2 uploads | Load. |
 | `model-families/motif/source/motif_stage.cuh` | 1 upload | Load. |
 | `model-families/qwen38/source/qwen38_hybrid_stage.cuh` | 4 readbacks | Readback after sync: the layer dump syncs the stream first and launches nothing in between. |
-| `modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.cu` | 2 uploads | Uploads: load, the YaRN table and the block rows' destinations at `open`. |
-| `modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.cu` | 2 uploads | Uploads: load, the routed experts' weight table and the stages' first hyper-connection mix at `open`. |
+| `modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c` | 2 uploads | Uploads: load, the YaRN table and the block rows' destinations at `open`. |
+| `modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c` | 2 uploads | Uploads: load, the routed experts' weight table and the stages' first hyper-connection mix at `open`. |
 | `ring/transport/tp_device_collective.c` | 9 uploads, 15 readbacks, 3 fills | See below. |
 | `runtime/spark_weightd_lazy_pack.c` | 1 device copy | Load: on a device without unified memory, the bind copies a held pack from its device-read-only import into the spine it has just allocated, in 1 GiB pieces, and returns only after the copies land. No stream has work on that spine before the bind returns. |
 
@@ -123,7 +123,7 @@ Classes:
 
 | File | Sites | Buffers and class |
 | --- | --- | --- |
-| `inference/kernels/dspark_draft_stage_common.cuh` | 1 | Staging per dispatch and readback after a wait: `DsparkAllocHost`, shared by all eight drafter modules to allocate pinned tap/position staging, forward descriptors (and page tables for paged drafters), and draft pick readbacks; each buffer is written before its async upload on the module's stream and reused or read only after the stream sync that ends every ingest or propose path. |
+| `inference/kernels/dspark_draft_stage_common.h` | 1 | Staging per dispatch and readback after a wait: `DsparkAllocHost`, shared by all eight drafter modules to allocate pinned tap/position staging, forward descriptors (and page tables for paged drafters), and draft pick readbacks; each buffer is written before its async upload on the module's stream and reused or read only after the stream sync that ends every ingest or propose path. |
 | `inference/runner/mesh_fast_kernels.cuh` | 2 | Protocol cells: `SparkTpMeshFastHybridMapShm` registers weightd's shared-memory `mlx5` hybrid SQ and `dbrec` slab (`SparkGpuHostRegister`) and takes its device alias (`SparkGpuHostGetDevicePointer`) outside CUDA graph capture. Kernels write WQEs and `dbrec` words and publish them to weightd's doorbell shipper via Dekker acquire/release flags, `grant_gen`, `gpu_req_seq`, and system-scope fences rather than stream ordering. |
 | `inference/runner/stage_runner.cu` | 13 | See below. |
 | `inference/runner/pass_prefill.cuh` | 5 | See below. |
