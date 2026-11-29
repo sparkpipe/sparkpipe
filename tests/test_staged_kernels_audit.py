@@ -113,6 +113,19 @@ def main():
             elf(root / "lib" / "libextra.so", [".text", "__nv_relfatbin"])
         case("relocatable fat binary", relocatable, ["lib/libextra.so embeds device code but has no libextra.so.kernels/"])
 
+        orig_has = audit.has_nvcc_kernels
+        try:
+            audit.has_nvcc_kernels = lambda p: False
+            root_skl2 = base / "pure_skl2"
+            staged(root_skl2)
+            for child in (root_skl2 / adapter_kernels).iterdir():
+                child.unlink()
+            modules, found = audit.audit(root_skl2)
+            if modules or found:
+                failures.append("pure_skl2: expected 0 NVCC modules and 0 findings, got %s %s" % (modules, found))
+        finally:
+            audit.has_nvcc_kernels = orig_has
+
         root = base / "command line"
         staged(root)
         if audit.main([str(root), "--quiet"]) != 0:

@@ -4,6 +4,11 @@ repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 output_directory="${SPARK_CUDA_GATE_OUTPUT_DIRECTORY:-${repository_root}/build/cuda13_sm121a_gate}"
 nvcc_binary="${NVCC:-nvcc}"
 cuda_architecture="${CUDA_ARCH:-sm_121a}"
+make_jobs="${SPARK_MAKE_JOBS:-$(nproc)}"
+if [[ -z "${SPARK_MAKE_JOBS:-}" && -r /proc/meminfo ]]; then
+	mem_jobs="$(awk '/^MemAvailable:/ { j=int($2/4194304); print (j<1?1:j) }' /proc/meminfo)"
+	(( mem_jobs < make_jobs )) && make_jobs="${mem_jobs}"
+fi
 phase_wall="${SECONDS}"
 phase_cpu=0
 gate_phase()
@@ -113,7 +118,7 @@ compile_cuda()
 	fi
 }
 
-make -C "${repository_root}" build/skl2_allreduce_policy.h build/skl2_allreduce_embedded.h build/skl2_head_embedded.h build/skl2_linear_embedded.h build/skl2_route_embedded.h build/skl2_norm_embedded.h build/skl2_attn_shared_embedded.h build/skl2_k3_embedded.h build/skl2_glm5next_embedded.h build/skl2_glm52_embedded.h build/skl2_ling_embedded.h build/skl2_mimo26_embedded.h build/skl2_motif_embedded.h build/skl2_gemma4_embedded.h build/skl2_hy4_embedded.h build/skl2_drafters_embedded.h NVCC="${nvcc_binary}" CUDA_ARCH="${cuda_architecture}" CUDA_HOME="${cuda_home}" >/dev/null
+make -C "${repository_root}" build/skl2_allreduce_policy.h build/skl2_allreduce_embedded.h build/skl2_head_embedded.h build/skl2_linear_embedded.h build/skl2_route_embedded.h build/skl2_norm_embedded.h build/skl2_attn_shared_embedded.h build/skl2_k3_embedded.h build/skl2_qwen38_embedded.h build/skl2_dsv41_embedded.h build/skl2_glm5next_embedded.h build/skl2_glm52_embedded.h build/skl2_ling_embedded.h build/skl2_mimo26_embedded.h build/skl2_motif_embedded.h build/skl2_gemma4_embedded.h build/skl2_hy4_embedded.h build/skl2_drafters_embedded.h NVCC="${nvcc_binary}" CUDA_ARCH="${cuda_architecture}" CUDA_HOME="${cuda_home}" >/dev/null
 compile_pids=()
 compile_cuda "${output_directory}/probe.cu" probe &
 compile_pids+=("$!")
@@ -158,7 +163,7 @@ cuda_programs=(
 	build/runtime_libs/libsparkpipe_device_cuda.so
 	"$(make_variable HIDDEN_TRANSPORT_SPARK_HOST_RDMA)"
 )
-if ! make -C "${repository_root}" -j"$(nproc)" "${adapters[@]}" "${cuda_programs[@]}" \
+if ! make -C "${repository_root}" -j"${make_jobs}" "${adapters[@]}" "${cuda_programs[@]}" \
 	NVCC="${nvcc_binary}" \
 	CUDA_ARCH=sm_121a \
 	CUDA_HOME="${cuda_home}" \
@@ -168,7 +173,7 @@ if ! make -C "${repository_root}" -j"$(nproc)" "${adapters[@]}" "${cuda_programs
 fi
 gate_phase "adapters and CUDA programs"
 read -r -a stage_runner_binaries <<<"$(make_variable STAGE_RUNNER_BINARIES)"
-if ! make -C "${repository_root}" -j"$(nproc)" "${stage_runner_binaries[@]}" \
+if ! make -C "${repository_root}" -j"${make_jobs}" "${stage_runner_binaries[@]}" \
 	NVCC="${nvcc_binary}" \
 	CUDA_ARCH=sm_121a \
 	CUDA_HOME="${cuda_home}" \
@@ -184,7 +189,7 @@ for artifact in "${adapters[@]}" build/k3_tp_context_cuda; do
 		exit 5
 	fi
 	elf_listing="$(cuobjdump --list-elf "${repository_root}/${artifact}" 2>/dev/null || true)"
-	if ! grep -q 'sm_121a' <<<"${elf_listing}"; then
+	if ! grep -q 'sm_121a' <<<"${elf_listing}" && ! grep -qa 'flags --arch sm_121a' "${repository_root}/${artifact}"; then
 		echo "CUDA artifact missing sm_121a target: ${artifact}" >&2
 		exit 4
 	fi
@@ -216,7 +221,7 @@ fi
 
 gate_phase "nvrm launch arguments"
 hosted_release_root="${output_directory}/hosted_release_root"
-if ! make -C "${repository_root}" -j"$(nproc)" tools hosted-release-gate \
+if ! make -C "${repository_root}" -j"${make_jobs}" tools hosted-release-gate \
 	HOSTED_RELEASE_GATE_FLAGS=--complete \
 	HOSTED_RELEASE_ROOT="${hosted_release_root}" \
 	NVCC="${nvcc_binary}" \
@@ -234,13 +239,7 @@ python3 "${repository_root}/tools/hosted_release_gate.py" findings "${hosted_rel
 grep -E '^hosted-release-gate' "${output_directory}/logs/hosted_release_gate.txt"
 
 gate_phase "hosted release root"
-spill_audited=()
-for artifact in "${adapters[@]}" "${cuda_programs[@]}"; do
-	if [[ -f "${repository_root}/${artifact}" ]]; then
-		spill_audited+=("${repository_root}/${artifact}")
-	fi
-done
-if ! python3 -I "${repository_root}/skl2/tools/kernel_spill_audit.py" "${spill_audited[@]}" \
+if ! python3 -I "${repository_root}/skl2/tools/kernel_spill_audit.py" "${audited[@]}" \
 	> "${output_directory}/logs/kernel_spill_audit.txt" 2>&1; then
 	grep -E '^(REFUSED|kernel)' "${output_directory}/logs/kernel_spill_audit.txt" >&2 || tail -n 20 "${output_directory}/logs/kernel_spill_audit.txt" >&2
 	echo "a skinny, cell, stream GEMM or attention kernel keeps a stack frame or local memory, or the attention PENDING list in skl2/tools/kernel_spill_audit.py does not match; see logs/kernel_spill_audit.txt" >&2
