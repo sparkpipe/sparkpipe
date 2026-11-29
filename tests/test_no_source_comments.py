@@ -6,7 +6,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cu", ".cuh", ".cxx", ".h", ".hh", ".hpp", ".inc", ".inl", ".m", ".metal", ".mm")
+SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cu", ".cuh", ".cxx", ".h", ".hh", ".hpp", ".inc", ".inl", ".m", ".metal", ".mm", ".skl2")
 SHELL_SUFFIXES = (".sh", ".bash")
 MAKE_NAMES = ("Makefile", "GNUmakefile")
 MAKE_SUFFIXES = (".mk",)

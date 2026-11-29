@@ -212,8 +212,8 @@
         if (ke + 8 <= in_dim && (p_[0] & 15) == 0) { out_v = ldg128_persist(p_); } else {
             reg u32 rem_ = in_dim - ke; reg u32 w_[4];
             unroll (j_ = 0..4) {
-                reg u32 lo_ = (j_ * 2 < rem_) ? ldg16_persist(ptr_add(p_, j_ * 2, 2)) : 0;
-                reg u32 hi_ = (j_ * 2 + 1 < rem_) ? ldg16_persist(ptr_add(p_, j_ * 2 + 1, 2)) : 0; w_[j_] = (lo_ & 0xFFFF) | (hi_ << 16);
+                reg u32 lo_ = 0; if (j_ * 2 < rem_) { lo_ = ldg16_persist(ptr_add(p_, j_ * 2, 2)); }
+                reg u32 hi_ = 0; if (j_ * 2 + 1 < rem_) { hi_ = ldg16_persist(ptr_add(p_, j_ * 2 + 1, 2)); } w_[j_] = (lo_ & 0xFFFF) | (hi_ << 16);
             }
             out_v = pack_u32x4(w_[0], w_[1], w_[2], w_[3]);
         }

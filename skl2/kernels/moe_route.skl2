@@ -341,7 +341,7 @@ macro moe_d41_balance_row_inv(route_expert, route_weight, route_global, rows, tk
             reg u32 dead_r = 0; if (has_rv != 0) { if (ldg32_persist(ptr_add(row_valid, row, 4)) == 0) { dead_r = 1; } }
             reg u32 load_lo = 0; reg u32 load_hi = 0;
             for (reg u32 k = 0; k < tk; k += 1) {
-                reg u32 rt = row * tk + k; reg u32 exp = (dead_r != 0) ? 0xFFFFFFFF : ldg32_persist(ptr_add(route_expert, rt, 4));
+                reg u32 rt = row * tk + k; reg u32 exp = 0xFFFFFFFF; if (dead_r == 0) { exp = ldg32_persist(ptr_add(route_expert, rt, 4)); }
                 reg u32 ch = ranks; reg u32 cl = 0;
                 if (exp < D41R_EXPERTS) {
                     moe_d41_pick_backup_rank(1, exp, copies, ranks, load_lo, load_hi, s_tbl, ch, cl);
@@ -359,7 +359,7 @@ macro moe_d41_balance_seq(route_expert, route_weight, route_global, rows, tk, ra
         reg u32 unseen = D41R_EXPERTS;
         for (reg u32 r = 0; r < routes; r += 1) {
             reg u32 dead = 0; moe_check_route_dead(has_rv, row_valid, r, tk, dead);
-            reg u32 exp = (dead != 0) ? D41R_EXPERTS : ldg32_persist(ptr_add(route_expert, r, 4));
+            reg u32 exp = D41R_EXPERTS; if (dead == 0) { exp = ldg32_persist(ptr_add(route_expert, r, 4)); }
             if (unseen != 0 && exp < D41R_EXPERTS) {
                 reg u32 cached = lds32(s_tbl, 768 + exp); if (cached < ranks) { sts32(s_tbl, 1920 + cached, lds32(s_tbl, 1920 + cached) + 1); }
                 else {
@@ -373,7 +373,7 @@ macro moe_d41_balance_seq(route_expert, route_weight, route_global, rows, tk, ra
         barrier();
         for (reg u32 r = tid; r < routes; r += 256) {
             reg u32 dead = 0; moe_check_route_dead(has_rv, row_valid, r, tk, dead);
-            reg u32 exp = (dead != 0) ? 0xFFFFFFFF : ldg32_persist(ptr_add(route_expert, r, 4));
+            reg u32 exp = 0xFFFFFFFF; if (dead == 0) { exp = ldg32_persist(ptr_add(route_expert, r, 4)); }
             reg u32 ch = ranks; if (exp < D41R_EXPERTS) { ch = lds32(s_tbl, 768 + exp); }
             moe_d41_write_local_route(route_expert, route_weight, route_global, r, exp, ch, rank, groups, s_tbl);
         }

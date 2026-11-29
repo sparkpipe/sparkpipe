@@ -13,11 +13,6 @@ STORE_CALLS = {
 PDL_WAIT_CALLS, PDL_RELEASE_CALLS = {"pdl_wait", "acqbulk"}, {"pdl_release", "preexit"}
 MEM_CALL_PREFIXES = ("ldg", "lds", "stg", "sts", "dyn_lds", "dyn_sts", "atomg", "ldsm_", "cluster_lds32")
 LOAD_CALL_PREFIXES = ("ldg", "lds", "dyn_lds", "atomg", "ldsm_", "cluster_lds32")
-TERNARY_MEM_DEBT = {
-    "skl2/kernels/collective.skl2": 12, "skl2/kernels/recurrent.skl2": 12, "skl2/kernels/attention.skl2": 8,
-    "skl2/kernels/stage_mem.skl2": 7, "skl2/kernels/linear.skl2": 3, "skl2/kernels/moe_mma.skl2": 3,
-    "skl2/kernels/moe_route.skl2": 3, "skl2/kernels/head.skl2": 3, "skl2/stdlib/mma.skl2": 2, "skl2/kernels/mma_gemm.skl2": 2,
-}
 MACRO_MULTI_EVAL_DEBT = {
     "skl2/kernels/moe_mma.skl2": 66, "skl2/kernels/collective.skl2": 47, "skl2/kernels/moe_route.skl2": 42,
     "skl2/kernels/norm_rope.skl2": 38, "skl2/kernels/head.skl2": 24, "skl2/kernels/attention.skl2": 22,
@@ -325,7 +320,7 @@ def _check_ternary_and_macros(unit):
                 if r in c: c[r] += 1
         _walk_stmt_exprs(m["body"], _cnt_e)
         macro_uses[mn] = cnt
-    tern_counts, me_counts = {}, {}
+    me_counts = {}
 
     def check_tern_expr(e, consts, owner, file, ln):
         if not isinstance(e, tuple): return
@@ -338,10 +333,7 @@ def _check_ternary_and_macros(unit):
                 _walk_expr(e[2], calls=bc); _walk_expr(e[3], calls=bc)
                 bad = [c for c in bc if c.startswith(MEM_CALL_PREFIXES)]
                 if bad:
-                    dk = _debt_key(file)
-                    tern_counts[dk] = tern_counts.get(dk, 0) + 1
-                    if tern_counts[dk] > TERNARY_MEM_DEBT.get(dk, 0):
-                        raise Skl2CompileError("E_EAGER_TERNARY_MEM", f"runtime ternary evaluates memory op {bad[0]}() eagerly in {owner}; use an if statement", file, ln)
+                    raise Skl2CompileError("E_EAGER_TERNARY_MEM", f"runtime ternary evaluates memory op {bad[0]}() eagerly in {owner}; use an if statement", file, ln)
             for a in e[1:4]: check_tern_expr(a, consts, owner, file, ln)
         elif k == "call":
             for a in e[2]: check_tern_expr(a, consts, owner, file, ln)
