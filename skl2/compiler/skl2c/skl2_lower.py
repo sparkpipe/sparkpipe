@@ -16,7 +16,7 @@ from cubin_elf import build_cubin
 from skl2_frontend import Skl2CompileError, eval_meta_expr, try_eval_meta
 from skl2_lint import check_anti_slop
 
-COMPILER_VERSION = "skl2c-1.0"
+COMPILER_VERSION = "skl2c-1.1"
 CORE_CONCEPTS = ("linear", "moe", "attention", "recurrent", "norm_rope", "route_topk", "head", "allreduce")
 
 
@@ -215,7 +215,8 @@ def compile_unit(unit, arch="sm121", only_set=None, renames=None, allow_unused_l
     if not prog["kernels"]: raise Skl2CompileError("E_EMPTY", "no kernels selected to compile")
     try: images = compile_program(prog, strict_reg_budget=True)
     except RuntimeError as e:
-        if str(e).startswith("E_REG_SPILL"): raise Skl2CompileError("E_REG_SPILL", str(e).split(": ", 1)[1]) from e
+        for code in ("E_REG_SPILL", "E_PIPELINE_SHAPE"):
+            if str(e).startswith(code): raise Skl2CompileError(code, str(e).split(": ", 1)[1]) from e
         raise
     return images, build_cubin(images, arch=arch)
 
@@ -407,12 +408,12 @@ def _policy_c_expr(e, params, tags):
     return "0u"
 
 
-def _emit_policy_c99(unit, model_plan, img_cids):
+def _emit_policy_c99(unit, model_plan, img_cids, version="latest", prims=None):
     if not unit or not unit.get("primitives"): return []
     pinned = {pn: pv.split(":", 1)[0] for pn, pv in next(iter(model_plan["models"].values())).get("resolved_primitives", {}).items()} if (model_plan and len(model_plan.get("models", {})) == 1) else {}
     tags, out = ["SKL2_TAG_NONE"], []
-    for pn in sorted(unit["primitives"]):
-        spec = resolve_version(unit["primitives"], pn, pinned.get(pn, "latest"))[1]["spec"]
+    for pn in (prims if prims is not None else sorted(unit["primitives"])):
+        spec = resolve_version(unit["primitives"], pn, pinned.get(pn, version))[1]["spec"]
         variants, pol = spec.get("variants", {}), spec.get("policy")
         if not variants or not pol: continue
         con = _cid(spec.get("concept", pn.split(".")[-1]))
@@ -479,8 +480,12 @@ def emit_c_header(images, model_plan=None, arch="sm121", unit=None):
     return "\n".join(lines) + "\n"
 
 
-def emit_policy_header(unit, prim_name=None, version="latest"):
+def emit_policy_header(unit, prim_name=None, version="latest", model_plan=None, fallback_include=None):
     prims = [prim_name] if prim_name else sorted(unit["primitives"])
+    pinned = {pn: pv.split(":", 1)[0] for pn, pv in next(iter(model_plan["models"].values())).get("resolved_primitives", {}).items()} if (model_plan and len(model_plan.get("models", {})) == 1) else {}
+    resolved = [(pn, *resolve_version(unit["primitives"], pn, pinned.get(pn, version), kind="primitive")) for pn in prims]
+    if fallback_include and all(ver == resolve_version(unit["primitives"], pn, "latest", kind="primitive")[0] for pn, ver, _ in resolved):
+        return f'#include "{fallback_include}"\n'
     guard = _cid(prims[0] if len(prims) == 1 else "ALL").upper()
     lines = [
         f"#ifndef SKL2_POLICY_{guard}_H", f"#define SKL2_POLICY_{guard}_H", "#include <stdint.h>",
@@ -488,8 +493,7 @@ def emit_policy_header(unit, prim_name=None, version="latest"):
         "#ifndef SKL2_INLINE", "#if defined(__GNUC__) || defined(__clang__)",
         "#define SKL2_INLINE static inline __attribute__((unused))", "#else", "#define SKL2_INLINE static inline", "#endif", "#endif",
     ]
-    for pn in prims:
-        ver, obj = resolve_version(unit["primitives"], pn, version, kind="primitive")
+    for pn, ver, obj in resolved:
         spec = obj["spec"]
         con = _cid(spec.get("concept", pn.split(".")[-1])).upper()
         lines.append(f'#define SKL2_{con}_VERSION "{ver}"')
@@ -501,7 +505,7 @@ def emit_policy_header(unit, prim_name=None, version="latest"):
                 mk = f"SKL2_{con}_{_cid(fk).upper()}"
                 if isinstance(fv, bool): lines.append(f"#define {mk} {1 if fv else 0}u")
                 elif isinstance(fv, int): lines.append(f"#define {mk} {fv}{'ull' if (fv > 0xFFFFFFFF or 'bytes' in fk) else 'u'}")
-    lines.extend(_emit_policy_c99(unit, None, set()))
+    lines.extend(_emit_policy_c99(unit, model_plan, set(), version=version, prims=prims))
     lines.extend(["#ifdef __cplusplus", "}", "#endif", "#endif"])
     return "\n".join(lines) + "\n"
 

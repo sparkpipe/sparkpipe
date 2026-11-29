@@ -504,7 +504,9 @@ class KernelCompiler:
 
     def compile_for(self, st, pipelined=False):
         _, _, vtype, var, init_e, cond_e, step_st, body = st
-        if pipelined and self.can_pipeline_loop(var, cond_e, step_st, body):
+        if pipelined:
+            if not self.can_pipeline_loop(var, cond_e, step_st, body):
+                raise RuntimeError(f"E_PIPELINE_SHAPE: pipeline for ({var}) requires cond '{var} < N', step '{var} += S', and >=1 leading load decl followed by compute")
             self.compile_pipelined_for(vtype, var, init_e, cond_e, step_st, body)
             return
         self.push_scope()
@@ -962,7 +964,7 @@ class KernelCompiler:
                         self.emit(Op(lambda wr, rd, wait, stall, r=d.regs[1], s=sh, c=lhs.regs[1]: isa.encode_shf_r_u32_hi_i(r, s, c, stall=stall, wait=wait), reads=(lhs.regs[1],), writes=(d.regs[1],)))
                 return d
             raise ValueError(f"unsupported u64 op: {op}")
-        d = self.dst_for("u32", hint_dst, non_f32=True)
+        d = self.dst_for("i32" if lhs.vtype == "i32" else "u32", hint_dst, non_f32=True)
         if op in ("+", "-", "*"):
             if rc is not None:
                 im = (-int(rc) if op == "-" else int(rc)) & 0xFFFFFFFF
@@ -977,19 +979,20 @@ class KernelCompiler:
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=lhs.r0, b=rhs.r0, enc=fn: enc(r, a, b, stall=stall, wait=wait), reads=(lhs.r0, rhs.r0), writes=(d.r0,)))
             return d
         if op in ("<<", ">>"):
+            sgn = (op == ">>" and lhs.vtype == "i32")
             if rc is not None:
                 sh = int(rc) & 31
                 if sh == 0: return lhs
                 if op == "<<":
                     self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=lhs.r0, s=sh: isa.encode_shf_l_i(r, a, s, stall=stall, wait=wait), reads=(lhs.r0,), writes=(d.r0,)))
                 else:
-                    self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, s=sh, c=lhs.r0: isa.encode_shf_r_u32_hi_i(r, s, c, stall=stall, wait=wait), reads=(lhs.r0,), writes=(d.r0,)))
+                    self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, s=sh, c=lhs.r0, sg=sgn: isa.encode_shf_r_u32_hi_i(r, s, c, stall=stall, wait=wait, signed=sg), reads=(lhs.r0,), writes=(d.r0,)))
                 return d
             rhs = rhs_eval if rhs_eval is not None else self.eval_expr(rhs_e)
             if op == "<<":
                 self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, a=lhs.r0, b=rhs.r0: isa.encode_shf_l_r(r, a, b, stall=stall, wait=wait), reads=(lhs.r0, rhs.r0), writes=(d.r0,)))
             else:
-                self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, b=rhs.r0, c=lhs.r0: isa.encode_shf_r_u32_hi_r(r, b, c, stall=stall, wait=wait), reads=(lhs.r0, rhs.r0), writes=(d.r0,)))
+                self.emit(Op(lambda wr, rd, wait, stall, r=d.r0, b=rhs.r0, c=lhs.r0, sg=sgn: isa.encode_shf_r_u32_hi_r(r, b, c, stall=stall, wait=wait, signed=sg), reads=(lhs.r0, rhs.r0), writes=(d.r0,)))
             return d
         if op in ("&", "|", "^"):
             lut = {"&": 0xC0, "|": 0xFC, "^": 0x3C}[op]
@@ -1152,10 +1155,10 @@ class KernelCompiler:
             self.recent_mem_addr = set(addr_reads)
             self.emit(Op(lambda wr, rd, wait, stall, sm=rsm.r0, pa=ptr.regs[0], u=ur, o=goff: isa.encode_ldgsts128(sm, pa, u, offset=o, rd_bar=rd, stall=stall, wait=wait), reads=addr_reads, mem_addr_reads=addr_reads, ureads=(ur, ur + 1), is_store=True))
             return Val("u32", (isa.RZ,))
-        if name == "ldgsts128_z":
-            rsm, (ptr, goff), vc = self.eval_expr(args[0]), self.eval_addr_offset(args[1]), try_eval_const(args[2], self.consts)
+        if name in ("ldgsts128_z", "ldgsts128_addr"):
+            rsm, (ptr, goff) = self.eval_expr(args[0]), self.eval_addr_offset(args[1])
             ur = self.ur_desc
-            if vc == 1: zp = isa.PT
+            if name == "ldgsts128_addr" or try_eval_const(args[2], self.consts) == 1: zp = isa.PT
             else: zp = self.eval_cond(args[2], pred=1 + (self._zpred & 3)); self._zpred += 1
             addr_reads = (ptr.regs[0], ptr.regs[1], rsm.r0)
             self.recent_mem_addr = set(addr_reads)
