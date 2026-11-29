@@ -1,15 +1,13 @@
 #pragma once
 
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/weight_prefetch.cuh"
-#include "inference/kernels/dtype.cuh"
-#include "inference/kernels/formats/bf16.cuh"
-#include "inference/kernels/formats/fp8.cuh"
-#include "inference/kernels/formats/mxfp4.cuh"
-#include "inference/kernels/formats/mxfp8.cuh"
-#include "inference/kernels/formats/nvfp4.cuh"
+#include "inference/kernels/weight_prefetch.h"
+#include "inference/kernels/formats/bf16.h"
+#include "inference/kernels/formats/fp8.h"
+#include "inference/kernels/formats/mxfp4.h"
+#include "inference/kernels/formats/mxfp8.h"
+#include "inference/kernels/formats/nvfp4.h"
 #include "inference/kernels/gemm.cuh"
-#include "inference/kernels/scale.cuh"
+#include "inference/kernels/scale.h"
 #include "runtime/launch.h"
 #include <stdint.h>
 #include <string.h>
@@ -102,20 +100,6 @@ typedef struct LmSkinnyCellArguments
 	uint32_t input_dimension,output_dimension,k_tiles,cells;
 }
 LmSkinnyCellArguments;
-
-static __device__ __forceinline__ float2 LmSkinnyE2m1Pair(uint32_t word, uint32_t byte)
-{
-#if defined(__CUDA_ARCH__)
-	uint32_t widened;
-	asm("{\n\t.reg .b8 narrow;\n\tcvt.u8.u32 narrow, %1;\n\tcvt.rn.f16x2.e2m1x2 %0, narrow;\n\t}\n"
-		: "=r"(widened) : "r"(word >> (8u * byte)));
-	return(make_float2(__half2float(__ushort_as_half((uint16_t)(widened & 0xffffu))),
-		__half2float(__ushort_as_half((uint16_t)(widened >> 16u)))));
-#else
-	const uint32_t packed = (word >> (8u * byte)) & 0xffu;
-	return(make_float2(LmE2m1ToFloatPure(packed & 15u),LmE2m1ToFloatPure((packed >> 4u) & 15u)));
-#endif
-}
 
 template<class Format>
 struct LmSkinnyFormat

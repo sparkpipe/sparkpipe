@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vector>
+#include "inference/kernels/dtype.cuh"
 
 #define XR_RANKS 16u
 #define XR_CONTEXT 40000u

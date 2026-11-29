@@ -252,9 +252,9 @@ struct K3StreamedHeadKv
 	static constexpr uint32_t kPageSlots = Geometry::kPageSlots;
 	static constexpr uint32_t kPageBytes = kSlotBytes * Geometry::kPageSlots;
 	static constexpr bool kGrows = Geometry::kGrows;
-	static __host__ __device__ constexpr uint32_t PageOf(uint32_t position) { return Geometry::PageOf(position); }
-	static __host__ __device__ constexpr uint32_t SlotInPage(uint32_t position) { return Geometry::SlotInPage(position); }
-	static __host__ __device__ constexpr uint64_t PagesForTokens(uint64_t tokens) { return Geometry::PagesForTokens(tokens); }
+	static constexpr uint32_t PageOf(uint32_t position) { return Geometry::PageOf(position); }
+	static constexpr uint32_t SlotInPage(uint32_t position) { return Geometry::SlotInPage(position); }
+	static constexpr uint64_t PagesForTokens(uint64_t tokens) { return Geometry::PagesForTokens(tokens); }
 };
 
 struct K3StreamedMlaScratch

@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/frame_error.cuh"
+#include "inference/kernels/frame_error.h"
 #include "inference/kernels/kernel_math.cuh"
 #include "sparkpipe/spark_gpu.h"
 #include "sparkpipe/spark_kv_shard.h"

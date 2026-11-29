@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "model-families/k3/source/layer.cuh"
+#include "inference/kernels/dtype.cuh"
 
 #define BENCH_WARMUP 5u
 #define BENCH_ITERS 20u

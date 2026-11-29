@@ -2,8 +2,6 @@
 
 #include "inference/kernels/attn_prefill.cuh"
 #include "inference/kernels/attn_shard.cuh"
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/tma.cuh"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"
 
@@ -37,7 +35,7 @@ typedef struct LmLatentShardSelection
 	uint32_t coop_chunk_tiles;
 } LmLatentShardSelection;
 
-static __host__ __device__ inline LmLatentShardSelection LmLatentShardDense(
+static inline LmLatentShardSelection LmLatentShardDense(
 	uint32_t heads_per_rank,
 	const uint32_t *fork_positions = 0,
 	const uint32_t *slot_offsets = 0)
@@ -46,19 +44,19 @@ static __host__ __device__ inline LmLatentShardSelection LmLatentShardDense(
 	return selection;
 }
 
-static __host__ __device__ constexpr uint64_t LmLatentShardListBytes(uint32_t selected_count)
+static constexpr uint64_t LmLatentShardListBytes(uint32_t selected_count)
 {
 	return ((uint64_t)selected_count + LM_LATENT_SHARD_THREADS) * sizeof(uint32_t);
 }
 
 template<uint32_t DIM>
-static __host__ __device__ constexpr uint32_t LmLatentShardPrefillSharedBytes(void)
+static constexpr uint32_t LmLatentShardPrefillSharedBytes(void)
 {
 	return (2u * 32u * DIM * 2u + 2048u * 4u + 2560u + 256u * 4u);
 }
 
 template<uint32_t DIM>
-static __host__ __device__ constexpr uint32_t LmLatentShardPrefillFullQueryBytes(void)
+static constexpr uint32_t LmLatentShardPrefillFullQueryBytes(void)
 {
 	return LmLatentShardPrefillSharedBytes<DIM>();
 }
@@ -89,7 +87,7 @@ static inline uint64_t LmLatentShardDecodeSplitFloats(uint32_t rows, uint32_t to
 }
 
 template<class Geometry, uint32_t LATENT, uint32_t ROPE>
-static __host__ __device__ constexpr bool LmLatentShardTensorFits(void)
+static constexpr bool LmLatentShardTensorFits(void)
 {
 	return (LATENT + ROPE) % 64u == 0u && LATENT % (LM_PREFILL_ATTN_WARPS * 16u) == 0u && Geometry::kSlotBytes >= (LATENT + ROPE) * 2u &&
 		LmLatentShardPrefillSharedBytes<LATENT + ROPE>() <= LM_PREFILL_ATTN_SHARED_LIMIT;

@@ -9,6 +9,7 @@
 #include "inference/kernels/route.cuh"
 #include "inference/kernels/skinny.cuh"
 #include "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
+#include "inference/kernels/dtype.cuh"
 
 #define EXPERTS 64u
 #define TOPK 6u

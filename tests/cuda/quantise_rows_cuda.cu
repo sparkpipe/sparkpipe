@@ -6,9 +6,9 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/formats/nvfp4.cuh"
-#include "inference/kernels/formats/fp8.cuh"
-#include "inference/kernels/formats/int8.cuh"
+#include "inference/kernels/formats/nvfp4.h"
+#include "inference/kernels/formats/fp8.h"
+#include "inference/kernels/formats/int8.h"
 #include "inference/kernels/norm.cuh"
 
 static int probe_failures;

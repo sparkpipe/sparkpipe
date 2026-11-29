@@ -2,16 +2,25 @@
 
 
 #include "inference/kernels/activation.cuh"
-#include "inference/kernels/frame_error.cuh"
-#include "inference/kernels/layout.cuh"
+#include "inference/kernels/frame_error.h"
+#include "inference/kernels/layout.h"
 #include "inference/kernels/mma.cuh"
 #include "inference/kernels/route.cuh"
 #include "inference/kernels/tma.cuh"
 #include <stdint.h>
 
 
+#ifndef LM_PIPELINE_STAGES
 #define LM_PIPELINE_STAGES 2u
+#endif
+#ifndef LM_PIPELINE_LOOKAHEAD
 #define LM_PIPELINE_LOOKAHEAD (LM_PIPELINE_STAGES - 1u)
+#endif
+
+static __host__ __device__ __forceinline__ uint32_t LmRouteSourceRow(const uint32_t *source_row_map, uint32_t packed_row)
+{
+	return(source_row_map != 0 ? source_row_map[packed_row] : packed_row);
+}
 
 static __device__ __forceinline__ uint32_t LmPipelineStage(uint32_t k_tile, uint32_t stages)
 {

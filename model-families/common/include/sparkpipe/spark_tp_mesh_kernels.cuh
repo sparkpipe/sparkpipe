@@ -10,7 +10,7 @@
 #include "sparkpipe/spark_weightd.h"
 #include "sparkpipe/spark_tp_mesh_round_control.h"
 #include "sparkpipe/spark_tp_device_collective.h"
-#include "inference/kernels/weight_prefetch.cuh"
+#include "inference/kernels/weight_prefetch.h"
 #include "inference/runner/allreduce_skl2.h"
 #define SPARK_TP_MESH_KERNELS_MARKER "SPARK-TP-MESH-KERNELS-V18-SKL2"
 #define SPARK_TP_MESH_ERROR_PARITY_MISMATCH 0xFFFFFFFFFF000000ull

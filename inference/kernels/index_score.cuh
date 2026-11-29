@@ -1,11 +1,8 @@
 #pragma once
 
 #include "runtime/launch.h"
-#include "inference/kernels/dependent_launch.cuh"
 #include "inference/kernels/kv.cuh"
 #include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/mma.cuh"
-#include "inference/kernels/activation.cuh"
 #include "inference/kernels/route_skl2.cuh"
 #include <math.h>
 #include <stdint.h>
@@ -43,27 +40,27 @@ struct LmIndexScoreFp8Keys
 	const float *scales;
 };
 
-static __host__ __device__ __forceinline__ uint32_t LmIndexScoreBlocks(uint32_t positions)
+static inline uint32_t LmIndexScoreBlocks(uint32_t positions)
 {
 	return((positions + LM_INDEX_SCORE_BLOCK_POSITIONS - 1u) / LM_INDEX_SCORE_BLOCK_POSITIONS);
 }
 
-static __host__ __device__ __forceinline__ uint32_t LmIndexScoreRowsPerBlock(uint32_t rows)
+static inline uint32_t LmIndexScoreRowsPerBlock(uint32_t rows)
 {
 	return(rows >= LM_INDEX_SCORE_SHARED_MIN_ROWS ? LM_INDEX_SCORE_SHARED_ROWS : 1u);
 }
 
-static __host__ __device__ __forceinline__ const LmKvView &LmIndexScorePages(const LmKvView &view) { return(view); }
-static __host__ __device__ __forceinline__ const LmKvView &LmIndexScorePages(const LmKvShardView &view) { return(view.pages); }
-static __host__ __device__ __forceinline__ const LmKvView &LmIndexScorePages(const LmIndexScorePackedView &view) { return(view.pages); }
+static inline const LmKvView &LmIndexScorePages(const LmKvView &view) { return(view); }
+static inline const LmKvView &LmIndexScorePages(const LmKvShardView &view) { return(view.pages); }
+static inline const LmKvView &LmIndexScorePages(const LmIndexScorePackedView &view) { return(view.pages); }
 
-static __host__ __device__ __forceinline__ LmKvShardView LmIndexScoreToShardView(const LmKvView &view)
+static inline LmKvShardView LmIndexScoreToShardView(const LmKvView &view)
 {
 	LmKvShardView out = { view, { 1u, 0u, 1u } };
 	return(out);
 }
-static __host__ __device__ __forceinline__ LmKvShardView LmIndexScoreToShardView(const LmKvShardView &view) { return(view); }
-static __host__ __device__ __forceinline__ LmKvShardView LmIndexScoreToShardView(const LmIndexScorePackedView &view)
+static inline LmKvShardView LmIndexScoreToShardView(const LmKvShardView &view) { return(view); }
+static inline LmKvShardView LmIndexScoreToShardView(const LmIndexScorePackedView &view)
 {
 	LmKvShardView out = { view.pages, view.shard };
 	return(out);

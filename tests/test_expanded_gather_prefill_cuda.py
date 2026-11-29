@@ -32,6 +32,6 @@ with tempfile.TemporaryDirectory(prefix="expanded-gather-cuda-") as directory:
     skl2_hdr = str(pathlib.Path(directory) / "skl2_k3_embedded.h")
     subprocess.run(["python3", "-I", "skl2/compiler/skl2c/skl2c.py", "--arch", "sm_121a", "--model", "kimi_k31_pro", "--prefix", "K3Skl2", "--emit-header", skl2_hdr], cwd=ROOT, check=True)
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
-                    "-I.", "-Ibuild", "-I" + directory, "-Iinclude", "-Imodel-families/common/include",
+                    "-I.", "-Itests/cuda_helpers", "-Ibuild", "-I" + directory, "-Iinclude", "-Imodel-families/common/include",
                     "tests/cuda/expanded_gather_prefill_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)
     subprocess.run([binary], check=True, timeout=900)

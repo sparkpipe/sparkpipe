@@ -1,13 +1,13 @@
 #pragma once
 
-#include "inference/kernels/formats/bf16.cuh"
-#include "inference/kernels/formats/fp8.cuh"
-#include "inference/kernels/formats/int6.cuh"
-#include "inference/kernels/formats/int7.cuh"
-#include "inference/kernels/formats/int8.cuh"
-#include "inference/kernels/formats/mxfp4.cuh"
-#include "inference/kernels/formats/nvfp4.cuh"
-#include "inference/kernels/scale.cuh"
+#include "inference/kernels/formats/bf16.h"
+#include "inference/kernels/formats/fp8.h"
+#include "inference/kernels/formats/int6.h"
+#include "inference/kernels/formats/int7.h"
+#include "inference/kernels/formats/int8.h"
+#include "inference/kernels/formats/mxfp4.h"
+#include "inference/kernels/formats/nvfp4.h"
+#include "inference/kernels/scale.h"
 #include "sparkpipe/spark_weight_codec.h"
 
 template<uint32_t Codec>

@@ -1,12 +1,9 @@
 #pragma once
-
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/formats/bf16.cuh"
-#include "inference/kernels/formats/fp8.cuh"
-#include "inference/kernels/formats/mxfp8.cuh"
+#include "inference/kernels/formats/bf16.h"
+#include "inference/kernels/formats/fp8.h"
+#include "inference/kernels/formats/mxfp8.h"
 #include "inference/kernels/gemm.cuh"
-#include "inference/kernels/mma.cuh"
-#include "inference/kernels/scale.cuh"
+#include "inference/kernels/scale.h"
 #include "runtime/launch.h"
 #include <stdint.h>
 #include <string.h>
@@ -81,7 +78,7 @@ struct LmStreamWeight<LmBf16Block32> : LmStreamWeight<LmBf16Format>
 };
 
 template<class Format>
-static __host__ __device__ constexpr uint32_t LmStreamBlockK(void)
+static constexpr uint32_t LmStreamBlockK(void)
 {
 	if constexpr ( LmStreamWeight<Format>::kScaled )
 		return(LmStreamWeight<Format>::kScaleK);
@@ -90,7 +87,7 @@ static __host__ __device__ constexpr uint32_t LmStreamBlockK(void)
 }
 
 template<class Format>
-static __host__ __device__ constexpr uint32_t LmStreamInputMultiple(void)
+static constexpr uint32_t LmStreamInputMultiple(void)
 {
 	if constexpr ( LmStreamWeight<Format>::kScaled )
 		return(LM_STREAM_SCALE_K);

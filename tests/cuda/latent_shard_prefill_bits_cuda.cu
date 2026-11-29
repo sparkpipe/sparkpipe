@@ -7,6 +7,9 @@
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/attn_shard_prefill.cuh"
+#include "tests/cuda_helpers/kv_device.cuh"
+#include "tests/cuda_helpers/inference/kernels/mma.cuh"
+#include "inference/kernels/mma.cuh"
 
 static __device__ __forceinline__ uint32_t LmPrefillSwizzle(uint32_t row, uint32_t chunk)
 {
@@ -136,10 +139,10 @@ void ShardBitsReferenceKernel(
 	for (query_row = row + 1u; query_row <= last_row && ROWS > 1u; query_row++)
 		if (sequence_of_row[query_row] != sequence)
 			sequence = cache.pages.sequence_count;
-	if (!LmKvViewIsConfigured(cache.pages) || sequence >= cache.pages.sequence_count)
+	if (!ProbeKvViewIsConfigured(cache.pages) || sequence >= cache.pages.sequence_count)
 	{
 		if (threadIdx.x == 0u)
-			LmKvReportRequiredAccessFailure(cache.pages, !LmKvViewIsConfigured(cache.pages) ? LM_KV_ACCESS_ERROR_INVALID_VIEW : LM_KV_ACCESS_ERROR_SEQUENCE_OUT_OF_RANGE, LM_KV_ACCESS_READ, row, sequence_of_row[row], 0xffffffffu, 0xffffffffu);
+			LmKvReportRequiredAccessFailure(cache.pages, !ProbeKvViewIsConfigured(cache.pages) ? LM_KV_ACCESS_ERROR_INVALID_VIEW : LM_KV_ACCESS_ERROR_SEQUENCE_OUT_OF_RANGE, LM_KV_ACCESS_READ, row, sequence_of_row[row], 0xffffffffu, 0xffffffffu);
 		return;
 	}
 	if (ROWS == 1u && selection.selected_positions != 0)

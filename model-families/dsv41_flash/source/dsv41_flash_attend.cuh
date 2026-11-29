@@ -15,7 +15,7 @@
 #define D41A_FIXED_BYTES 77632u
 
 template<uint32_t DIM, uint32_t QTILES>
-static __host__ __device__ inline uint64_t D41AttendSharedBytes(uint32_t listed)
+static inline uint64_t D41AttendSharedBytes(uint32_t listed)
 {
 	(void)DIM;
 	(void)QTILES;
@@ -77,7 +77,7 @@ static inline SparkGpuError D41AttendLaunch(LmKvShardView cache, uint32_t compre
 }
 
 template<uint32_t DIM>
-static __host__ __device__ constexpr uint32_t D41AttendSplitSharedBytes(void)
+static constexpr uint32_t D41AttendSplitSharedBytes(void)
 {
 	(void)DIM;
 	return 0u;

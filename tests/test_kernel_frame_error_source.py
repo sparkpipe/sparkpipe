@@ -3,7 +3,7 @@
 
 The fail-frame discipline (docs/archive/BUG_LEDGER.md): kernels
 respond to corrupt inputs by recording into the per-frame error record
-(inference/kernels/frame_error.cuh) and returning a bounded result. Device
+(inference/kernels/frame_error.h) and returning a bounded result. Device
 `trap` terminates the whole CUDA context, so it is banned as a data-corruption
 response in inference/kernels and modules - the only permitted spellings are
 the compile-time capability asserts in mma.cuh's #else arms, which fire when
@@ -40,8 +40,8 @@ def main() -> int:
 
     # the fixed corruption sites report through the frame record
     required = {
-        "inference/kernels/tile.cuh": "LM_FRAME_ERROR_ROUTE_MAP_OUT_OF_RANGE",
-        "inference/kernels/activation.cuh": "LM_FRAME_ERROR_ROUTE_MAP_OUT_OF_RANGE",
+        "inference/kernels/frame_error.h": "LM_FRAME_ERROR_ROUTE_MAP_OUT_OF_RANGE",
+        "skl2/stdlib/mma.skl2": "std_mma_report_route_err",
         "inference/kernels/gemm.cuh": "frame_error",
     }
     for relative, needle in required.items():

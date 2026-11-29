@@ -1,19 +1,14 @@
 #pragma once
 
 #include "inference/kernels/dtype.cuh"
+#include "inference/kernels/layout.h"
 #include <math.h>
 #include <stdint.h>
 
 template<uint32_t THREADS>
 static __host__ __device__ constexpr uint32_t LmBlockWarps(void) { return(THREADS < 32u ? 1u : THREADS / 32u); }
 
-template<uint32_t THREADS>
-static __host__ __device__ __forceinline__ uint32_t LmGridBlocks(uint64_t elements) { return((uint32_t)((elements + THREADS - 1u) / THREADS)); }
-
-template<uint32_t THREADS>
-static __host__ __device__ __forceinline__ uint32_t LmVecBlocks(uint64_t elements) { return((uint32_t)((((elements + 7u) >> 3u) + THREADS - 1u) / THREADS)); }
-
-static __host__ __device__ __forceinline__ bool LmIsAligned16(const void *pointer) { return(((uintptr_t)pointer & 15u) == 0u); }
+static __device__ __forceinline__ bool LmDevAligned16(const void *pointer) { return(((uintptr_t)pointer & 15u) == 0u); }
 static __device__ __forceinline__ bool LmIsAligned8(const void *pointer) { return(((uintptr_t)pointer & 7u) == 0u); }
 
 static __device__ __forceinline__ uint32_t LmPackBf16Pair(float low, float high)
@@ -215,7 +210,7 @@ static __device__ __forceinline__ bool LmVecElement(uint32_t dimension, uint32_t
 template<uint32_t THREADS>
 static __device__ __forceinline__ void LmCopySliceBf16(const uint16_t *source, uint16_t *destination, uint32_t width)
 {
-	if ( ((width & 7u) == 0u) && LmIsAligned16(source) && LmIsAligned16(destination) )
+	if ( ((width & 7u) == 0u) && LmDevAligned16(source) && LmDevAligned16(destination) )
 	{
 		for (uint32_t index = threadIdx.x * 8u; index < width; index += THREADS * 8u)
 			*(uint4 *)(destination + index) = *(const uint4 *)(source + index);
@@ -227,7 +222,7 @@ static __device__ __forceinline__ void LmCopySliceBf16(const uint16_t *source, u
 template<uint32_t THREADS, class Op>
 static __device__ __forceinline__ void LmGateUpRowBody(const uint16_t *gate, const uint16_t *up, uint16_t *output, uint32_t dimension, Op op)
 {
-	if ( ((dimension & 7u) == 0u) && LmIsAligned16(gate) && LmIsAligned16(up) && LmIsAligned16(output) )
+	if ( ((dimension & 7u) == 0u) && LmDevAligned16(gate) && LmDevAligned16(up) && LmDevAligned16(output) )
 	{
 		for (uint32_t index = threadIdx.x * 8u; index < dimension; index += THREADS * 8u)
 		{
@@ -249,7 +244,7 @@ static __device__ __forceinline__ void LmUnaryBf16GridBody(uint16_t *values, uin
 {
 	const uint32_t block = THREADS != 0u ? THREADS : blockDim.x;
 	const uint64_t tid = (uint64_t)blockIdx.x * block + threadIdx.x, stride = (uint64_t)gridDim.x * block;
-	if ( LmIsAligned16(values) )
+	if ( LmDevAligned16(values) )
 	{
 		const uint64_t chunks = count >> 3u;
 		uint4 *v4 = (uint4 *)values;
@@ -272,7 +267,7 @@ static __device__ __forceinline__ void LmBinaryBf16GridBody(const uint16_t *a, c
 {
 	const uint32_t block = THREADS != 0u ? THREADS : blockDim.x;
 	const uint64_t tid = (uint64_t)blockIdx.x * block + threadIdx.x, stride = (uint64_t)gridDim.x * block;
-	if ( LmIsAligned16(a) && LmIsAligned16(b) && LmIsAligned16(out) )
+	if ( LmDevAligned16(a) && LmDevAligned16(b) && LmDevAligned16(out) )
 	{
 		const uint64_t chunks = count >> 3u;
 		const uint4 *a4 = (const uint4 *)a, *b4 = (const uint4 *)b;

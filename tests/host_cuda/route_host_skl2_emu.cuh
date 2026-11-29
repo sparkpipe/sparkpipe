@@ -6,6 +6,35 @@
 #include <stdint.h>
 #include <vector>
 #include "inference/kernels/topk.cuh"
+#include "inference/kernels/dtype.cuh"
+
+#ifndef LM_TOPK_SCORE_DEFINED
+#define LM_TOPK_SCORE_DEFINED 1
+template<uint32_t SCORE_TRANSFORM>
+static inline float LmTopkScore(const float *scores, const uint16_t *logits_bf16, uint64_t index)
+{
+	const float value = logits_bf16 != 0 ? LmBf16ToFloat(logits_bf16[index]) : scores[index];
+	if ( SCORE_TRANSFORM == LM_TOPK_SCORE_SIGMOID ) return(SparkMathSigmoidFast(value));
+	if ( SCORE_TRANSFORM == LM_TOPK_SCORE_SQRT_SOFTPLUS ) return(SparkMathSqrtSoftplus(value));
+	return(value);
+}
+
+static inline uint32_t LmTopkKey(float value)
+{
+	uint32_t bits = __float_as_uint(value);
+	return(bits ^ ((bits >> 31u) ? 0xffffffffu : 0x80000000u));
+}
+
+static inline float LmTopkValue(uint32_t key)
+{
+	return(__uint_as_float(key ^ ((key >> 31u) ? 0x80000000u : 0xffffffffu)));
+}
+
+static inline uint32_t LmTopkRouteKey(float value)
+{
+	return((__float_as_uint(value) & 0x7f800000u) != 0x7f800000u ? LmTopkKey(value) : 0u);
+}
+#endif
 
 static inline uint32_t RouteHostTopkKey(float value)
 {

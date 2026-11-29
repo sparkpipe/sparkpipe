@@ -3,7 +3,6 @@
 #include "inference/kernels/attn_split.h"
 #include "inference/kernels/kv.cuh"
 #include "inference/kernels/norm.cuh"
-#include "inference/kernels/shard_reduce.cuh"
 #include <math.h>
 #include <stdint.h>
 #include "sparkpipe/spark_gpu.h"
@@ -17,14 +16,6 @@
 #define LM_LATENT_HEADS_THREADS (LM_LATENT_HEADS_WARPS * 32u)
 #define LM_LATENT_HEADS_UNROLL 2u
 
-static __device__ __forceinline__ void LmRopePair(float *low, float *high, float angle, float scale = 1.0f)
-{
-	const float c = SparkMathRopeCos(angle,scale),s = SparkMathRopeSin(angle,scale);
-	const float a = *low,b = *high;
-	*low = SparkMathRopeLow(a,b,c,s);
-	*high = SparkMathRopeHigh(a,b,c,s);
-}
-
 enum LmRopePairing
 {
 	LM_ROPE_HALF_SPLIT = 0,
@@ -37,51 +28,6 @@ enum LmRopeRounding
 	LM_ROPE_ROUNDED_TERMS = 1,
 	LM_ROPE_BF16_TRIG = 2
 };
-
-template<LmRopeRounding ROUNDING>
-static __device__ __forceinline__ void LmRopePairRounded(float *low, float *high, float angle, float scale = 1.0f)
-{
-	if constexpr ( ROUNDING == LM_ROPE_ROUNDED_TERMS )
-	{
-		const float c = SparkMathRopeCos(angle,scale),s = SparkMathRopeSin(angle,scale),a = *low,b = *high;
-		*low = SparkMathRopeRoundedTerm(a,-b,c,s);
-		*high = SparkMathRopeRoundedTerm(b,a,c,s);
-	}
-	else if constexpr ( ROUNDING == LM_ROPE_BF16_TRIG )
-	{
-		const float c = SparkMathRoundBf16(SparkMathRopeCos(angle,scale)),s = SparkMathRoundBf16(SparkMathRopeSin(angle,scale)),a = *low,b = *high;
-		*low = SparkMathRopeLow(a,b,c,s);
-		*high = SparkMathRopeHigh(a,b,c,s);
-	}
-	else
-		LmRopePair(low,high,angle,scale);
-}
-
-template<LmRopePairing PAIRING, LmRopeRounding ROUNDING = LM_ROPE_FP32>
-static __device__ __forceinline__ void LmRopeRotate(uint16_t *rows_bf16, uint64_t base, uint32_t index, uint32_t half, float angle, float scale = 1.0f)
-{
-	float low,high;
-	if constexpr ( PAIRING == LM_ROPE_INTERLEAVED )
-	{
-		if ( (((uintptr_t)(rows_bf16 + base)) & 3u) == 0u )
-		{
-			uint32_t *pair_ptr = (uint32_t *)(rows_bf16 + base) + index;
-			const uint32_t packed = *pair_ptr;
-			low = __uint_as_float(packed << 16u);
-			high = __uint_as_float(packed & 0xffff0000u);
-			LmRopePairRounded<ROUNDING>(&low,&high,angle,scale);
-			*pair_ptr = (uint32_t)LmFloatToBf16(low) | ((uint32_t)LmFloatToBf16(high) << 16u);
-			return;
-		}
-	}
-	uint32_t low_offset = (PAIRING == LM_ROPE_INTERLEAVED) ? (index * 2u) : index;
-	uint32_t high_offset = (PAIRING == LM_ROPE_INTERLEAVED) ? ((index * 2u) + 1u) : (half + index);
-	low = LmBf16ToFloat(rows_bf16[base + low_offset]);
-	high = LmBf16ToFloat(rows_bf16[base + high_offset]);
-	LmRopePairRounded<ROUNDING>(&low,&high,angle,scale);
-	rows_bf16[base + low_offset] = LmFloatToBf16(low);
-	rows_bf16[base + high_offset] = LmFloatToBf16(high);
-}
 
 #if defined(__CUDACC__) || defined(LM_HOST_CUDA_PRELUDE)
 #include "inference/kernels/attn_shared_skl2.h"

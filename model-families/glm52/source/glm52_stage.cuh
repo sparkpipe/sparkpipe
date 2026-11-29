@@ -26,7 +26,7 @@
 #include "inference/kernels/attn_shard.cuh"
 #include "inference/kernels/attn_shard_prefill.cuh"
 #include "inference/kernels/attn_split.h"
-#include "inference/kernels/formats/bf16.cuh"
+#include "inference/kernels/formats/bf16.h"
 #include "inference/kernels/head.cuh"
 #include "inference/kernels/index_score.cuh"
 #include "inference/kernels/index_select.cuh"
@@ -169,10 +169,10 @@ struct GlmKv
 	static constexpr uint32_t kPageSlots = GLM_PAGE_SLOTS;
 	static constexpr uint32_t kPageBytes = S::kSlotBytes * GLM_PAGE_SLOTS * S::kLayers;
 	static constexpr bool kGrows = true;
-	static __host__ __device__ constexpr uint32_t PageOf(uint32_t position) { return position / GLM_PAGE_SLOTS; }
-	static __host__ __device__ constexpr uint32_t SlotInPage(uint32_t position) { return position % GLM_PAGE_SLOTS; }
-	static __host__ __device__ constexpr uint64_t PagesForTokens(uint64_t tokens) { return (tokens + GLM_PAGE_SLOTS - 1u) / GLM_PAGE_SLOTS; }
-	static __host__ __device__ constexpr uint64_t PoolBytes(uint64_t pages) { return pages * (uint64_t)kPageBytes; }
+	static constexpr uint32_t PageOf(uint32_t position) { return position / GLM_PAGE_SLOTS; }
+	static constexpr uint32_t SlotInPage(uint32_t position) { return position % GLM_PAGE_SLOTS; }
+	static constexpr uint64_t PagesForTokens(uint64_t tokens) { return (tokens + GLM_PAGE_SLOTS - 1u) / GLM_PAGE_SLOTS; }
+	static constexpr uint64_t PoolBytes(uint64_t pages) { return pages * (uint64_t)kPageBytes; }
 };
 template<class S>
 using GlmIndexKv = LmKvLatent<16u, S::kIndexDim, 0u, GLM_PAGE_SLOTS>;

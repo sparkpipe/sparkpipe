@@ -1,0 +1,47 @@
+#pragma once
+
+#include <stdint.h>
+
+#define LM_WARP_LANES 32u
+#define LM_SMEM_STATIC_LIMIT 49152u
+#define LM_SMEM_SM_TOTAL 131072u
+#define LM_SWIZZLE_CHUNK_BYTES 16u
+#define LM_SWIZZLE_SECTOR_BYTES 128u
+
+static constexpr uint32_t LmTileBytes(uint32_t rows, uint32_t depth, uint32_t element_bits)
+{
+	return((rows * depth * element_bits) / 8u);
+}
+
+static constexpr uint32_t LmSwizzleSpanFor(uint32_t row_pitch_bytes)
+{
+	return((row_pitch_bytes % 128u) == 0u ? 128u
+		: (row_pitch_bytes % 64u) == 0u ? 64u
+		: (row_pitch_bytes % 32u) == 0u ? 32u : 0u);
+}
+
+static constexpr uint32_t LmSwizzleRowSelector(uint32_t row, uint32_t row_pitch_bytes, uint32_t span_bytes)
+{
+	return(((row * row_pitch_bytes) / LM_SWIZZLE_SECTOR_BYTES)
+		% (span_bytes / LM_SWIZZLE_CHUNK_BYTES));
+}
+
+static constexpr bool LmTileKIsSwizzleable(uint32_t tile_k, uint32_t element_bits)
+{
+	return(((tile_k * element_bits) % 8u) == 0u
+		&& LmSwizzleSpanFor(LmTileBytes(1u,tile_k,element_bits)) != 0u);
+}
+
+static constexpr bool LmTileKIsTmaLoadable(uint32_t tile_k, uint32_t element_bits, bool swizzled)
+{
+	return(((tile_k * element_bits) % 8u) == 0u
+		&& (swizzled == false || LmTileKIsSwizzleable(tile_k,element_bits)));
+}
+
+template<uint32_t THREADS>
+static inline uint32_t LmGridBlocks(uint64_t elements) { return((uint32_t)((elements + THREADS - 1u) / THREADS)); }
+
+template<uint32_t THREADS>
+static inline uint32_t LmVecBlocks(uint64_t elements) { return((uint32_t)((((elements + 7u) >> 3u) + THREADS - 1u) / THREADS)); }
+
+static inline bool LmIsAligned16(const void *pointer) { return(((uintptr_t)pointer & 15u) == 0u); }

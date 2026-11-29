@@ -135,6 +135,6 @@
   "inference/kernels/topk_warp.cuh",
   "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
  ],
- "plan_sha256": "8e0534d995ebf8d2551a0650b53845cc0f90df97a39b0ebafe7493b746c7a2e9",
+ "plan_sha256": "9fb15e579546c31b3c3ad763a251336a2c8c5537bb165c3da2443e46407a1ac3",
  "test": "tests/cuda/dsv41_flash_fused_exact.cu"
 }

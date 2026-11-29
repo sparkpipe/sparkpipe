@@ -69,7 +69,7 @@ def validate_source(source: dict[str, Any]) -> None:
     latent = moe["latent_dimension"]
     inter = moe["expert_intermediate_dimension"]
     group = quantization["routed_expert_group_size"]
-    k_tile = 128  # LmMxfp4::kTileK in inference/kernels/formats/mxfp4.cuh
+    k_tile = 128  # LmMxfp4::kTileK in inference/kernels/formats/mxfp4.h
     require_equal((hidden * 2) % 128, 0, "hidden row 128B alignment")
     require_equal(latent % k_tile, 0, "expert latent whole interleave k-tiles")
     require_equal(inter % k_tile, 0, "expert intermediate whole interleave k-tiles")

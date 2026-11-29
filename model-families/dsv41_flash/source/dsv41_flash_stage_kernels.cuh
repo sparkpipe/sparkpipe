@@ -4,15 +4,10 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
-
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/dtype.cuh"
-#include "inference/kernels/fused/arrival.cuh"
 #include "inference/kernels/hc.cuh"
 #include "inference/kernels/index_score.cuh"
 #include "inference/kernels/kv.cuh"
 #include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/mma.cuh"
 #include "inference/kernels/moe_local.cuh"
 #include "inference/kernels/norm.cuh"
 #include "inference/kernels/route.cuh"
@@ -82,16 +77,6 @@ static inline SparkGpuError D41LaunchFrequencies(float *table, double theta, dou
 		host[D41K_ROPE_PAIRS + pair] = (cf * inv_factor) * (1.0f - smooth) + cf * smooth;
 	}
 	return SparkGpuMemcpy(table, host, sizeof(host), SPARK_GPU_COPY_HOST_TO_DEVICE);
-}
-
-static __device__ __forceinline__ void D41RopeTurn(uint32_t position, int32_t shift, float inverse_frequency, uint32_t inverse, float *sine,
-	float *cosine)
-{
-	const float angle = __fmul_rn((float)((int64_t)position + shift), inverse_frequency);
-	*sine = sinf(angle);
-	*cosine = cosf(angle);
-	if ( inverse != 0u )
-		*sine = -*sine;
 }
 
 static inline SparkGpuError D41RopeTableLaunch(dim3 grid, dim3 block, SparkGpuStream stream, const uint32_t *positions, const float *freq,
@@ -751,13 +736,13 @@ static inline SparkGpuError D41FinalizeMapLaunch(dim3 grid, dim3 block, SparkGpu
 	return D41Skl2Launch(RANKS == 4u ? D41SKL2_d41_finalize_map_r4 : D41SKL2_d41_finalize_map_r16, grid, block, 0, stream, route_expert, route_packed_row, received, capacity, top_k, local_experts, rows, mapped, output_row);
 }
 
-static __host__ __device__ __forceinline__ uint32_t D41ShuffleLive(uint32_t source, uint32_t rows, uint32_t own)
+static inline uint32_t D41ShuffleLive(uint32_t source, uint32_t rows, uint32_t own)
 {
 	const uint32_t first = source * own;
 	return first < rows ? (rows - first < own ? rows - first : own) : 0u;
 }
 
-static __host__ __device__ __forceinline__ uint32_t D41ShuffleCount(uint32_t source, uint32_t target, uint32_t rows, uint32_t own, uint32_t ranks)
+static inline uint32_t D41ShuffleCount(uint32_t source, uint32_t target, uint32_t rows, uint32_t own, uint32_t ranks)
 {
 	const uint32_t live = D41ShuffleLive(source, rows, own), offset = (target + ranks - (source * own) % ranks) % ranks;
 	return live > offset ? (live - offset - 1u) / ranks + 1u : 0u;
@@ -795,7 +780,7 @@ static inline SparkGpuError D41WindowAssembleLaunch(dim3 grid, dim3 block, Spark
 
 static_assert(D41K_HC * sizeof(float) == sizeof(uint4), "a row's four stream weights travel as one 16-byte vector after its streams");
 
-static __host__ __device__ inline uint32_t D41TailSpan(uint32_t source, uint32_t target, uint32_t rows, uint32_t source_first, uint32_t own,
+static inline uint32_t D41TailSpan(uint32_t source, uint32_t target, uint32_t rows, uint32_t source_first, uint32_t own,
 	uint32_t first, uint32_t tail_own, uint32_t *low)
 {
 	const uint32_t tail_rows = rows - first, source_rows = rows - source_first;

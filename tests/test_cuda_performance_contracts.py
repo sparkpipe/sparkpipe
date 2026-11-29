@@ -129,7 +129,7 @@ def owned_cuda_files() -> list[Path]:
 
 
 def validate_scale_abi() -> None:
-    scale = read("inference/kernels/scale.cuh")
+    scale = read("inference/kernels/scale.h")
     gemm = read("inference/kernels/gemm.cuh")
     runtime = read("runtime/gemm.cuh")
 
@@ -174,27 +174,25 @@ def validate_scale_abi() -> None:
 
 
 def validate_tma_contract() -> None:
-    tma = read("inference/kernels/tma.cuh")
-    tile = read("inference/kernels/tile.cuh")
     gemm = read("inference/kernels/gemm.cuh")
     runtime = read("runtime/gemm.cuh")
 
-    tma_code = strip_comments_and_literals(tma)
-    forbid(tma_code, "elect.sync", "TMA producer election")
-    require(tile, "threadIdx.x == 0u", "CTA-wide producer selection")
+    for retired in ("inference/kernels/tma.cuh", "inference/kernels/tile.cuh"):
+        if (ROOT / retired).exists():
+            raise AssertionError(f"retired CUDA helper still exists: {retired}")
     require(gemm, "LmLinearSkl2Launch(", "skl2 linear/GEMM dispatcher")
     require(runtime, "LINEARSKL2_std_cell_mma_128", "skl2 interleaved cell MMA dispatch")
     forbid(gemm, "__global__", "retired CUDA GEMM kernel")
+    forbid(gemm, "__device__", "retired CUDA GEMM device helper")
 
 
 def validate_quantizer_writes() -> None:
-    mma = read("inference/kernels/mma.cuh")
     norm = read("inference/kernels/norm.cuh")
 
-    require(mma, "void LmStoreCodeOctet(", "exclusive packed-code writer")
-    require(mma, "const float values[8]", "eight-code ownership")
-    require(mma, "memcpy(base + byte, &packed, Format::kStoredBits);", "byte-disjoint packed store")
+    if (ROOT / "inference/kernels/mma.cuh").exists():
+        raise AssertionError("retired CUDA helper still exists: inference/kernels/mma.cuh")
     forbid(strip_comments_and_literals(norm), "LmStoreCodePair", "overlapping packed pair writer")
+    forbid(strip_comments_and_literals(norm), "__device__", "retired CUDA norm device helper")
 
     for width in (4, 6, 7, 8):
         mask = (1 << width) - 1
@@ -250,9 +248,9 @@ def validate_k3_exact_replay() -> None:
     require(layer, "? b->replay_retention : b->kda_retention", "K3 direct retention capture")
     require(layer, "? b->replay_write_gate : b->kda_write_gate_out", "K3 direct gate capture")
     require(slice_source, "buffers->replay_retention,buffers->replay_write_gate", "K3 exact fold inputs")
-    require(slice_source, "K3_KDA_KEY_DIM * K3_KDA_DELTA_COLUMNS * sizeof(float)", "K3 fold shared state-slice allocation")
-    require(slice_source, "K3_KDA_VALUE_DIM / K3_KDA_DELTA_COLUMNS), K3_LAYER_THREADS, (uint32_t)(K3_KDA_KEY_DIM * K3_KDA_DELTA_COLUMNS",
-            "K3 fold column slices covering the whole state")
+    require(slice_source, "K3Skl2Launch(K3SKL2_k3_fold_l2_norm_128,", "K3 fold SKL2 L2 norm")
+    require(slice_source, "LmDeltaRuleColumnLaunch<K3_LAYER_THREADS,K3_KDA_KEY_DIM,K3_KDA_VALUE_DIM,float>(",
+            "K3 fold SKL2 delta-rule column slices covering the whole state")
     fold_begin = slice_source.index("static int32_t K3FoldAccepted")
     fold_source = strip_comments_and_literals(slice_source[fold_begin:])
     forbid(fold_source, "LmBoundedDecayKernel", "K3 accepted-prefix gate recomputation")
@@ -268,7 +266,7 @@ def validate_grouped_moe_contract() -> None:
 
     require(route, "packed_rows != expected_packed_rows", "route cardinality validation")
     require(route, "LmLaunchGroupedTileM(rows,top_k,EXPERTS)", "token-priced grouped tile")
-    require(route, "LmRouteSourceRow", "named route indirection mapping")
+    forbid(route, "__device__", "retired CUDA route device helper")
     require(gemm, "const uint32_t *source_row_map;", "GEMM source-row map")
     require(mma_stdlib, "std_mma_load_a_tile(", "skl2 indirect activation stage")
     require(runtime, "LmGemmWeightOnlyIndirectLaunch(", "weight-only indirect launcher")
@@ -276,17 +274,10 @@ def validate_grouped_moe_contract() -> None:
 
 
 def validate_fragment_swizzle_contract() -> None:
-    byte_offsets = {
-        "bf16": "k * 2u",
-        "fp8": "k",
-        "int8": "k",
-        "nvfp4": "k >> 1u",
-        "mxfp4": "k >> 1u",
-    }
-    for name, byte_offset in byte_offsets.items():
-        source = read(f"inference/kernels/formats/{name}.cuh")
-        require(source, f"LmSwizzledOffset(row,{byte_offset},", f"{name} fragment byte swizzle")
-        forbid(source, "LmSwizzledOffset(row,0u,", f"{name} row-base-only swizzle")
+    for name in ("bf16", "fp8", "int8", "nvfp4", "mxfp4"):
+        source = read(f"inference/kernels/formats/{name}.h")
+        require(source, "kTmaSwizzle = true;", f"{name} TMA swizzle descriptor")
+        forbid(source, "__device__", f"{name} retired CUDA device helper")
 
 
 def validate_head_selection_contract() -> None:

@@ -3,6 +3,7 @@
 #include <string.h>
 #include <vector>
 #include "runtime/gemm.cuh"
+#include "inference/kernels/tma.cuh"
 
 #define PROBE_ROWS 17u
 #define PROBE_ROW_BYTES 64u

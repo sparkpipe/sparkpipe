@@ -30,6 +30,6 @@ subprocess.run(["make", "-s", "build/skl2_attn_shared_embedded.h"], cwd=ROOT, ch
 with tempfile.TemporaryDirectory(prefix="kv-shard-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
-                    "-I.", "-Ibuild", "-Iinclude", "-Imodel-families/common/include",
+                    "-I.", "-Itests/cuda_helpers", "-Ibuild", "-Iinclude", "-Imodel-families/common/include",
                     "tests/cuda/kv_shard_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)
     subprocess.run([binary], check=True, timeout=900)

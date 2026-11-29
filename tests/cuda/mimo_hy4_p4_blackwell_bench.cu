@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "tests/cuda/verify_frames_common.cuh"
+#include "inference/kernels/mma.cuh"
+#include "inference/kernels/vec.cuh"
 
 static int g_failures = 0;
 

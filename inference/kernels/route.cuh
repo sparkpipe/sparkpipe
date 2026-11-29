@@ -7,11 +7,6 @@
 
 #define LM_ROUTE_SMALL_MAX 64u
 
-static __device__ __forceinline__ uint32_t LmRouteSourceRow(const uint32_t *source_row_map, uint32_t packed_row)
-{
-	return(source_row_map != 0 ? source_row_map[packed_row] : packed_row);
-}
-
 #if defined(__CUDACC__) && !defined(LM_HOST_CUDA_PRELUDE)
 template<uint32_t THREADS, uint32_t EXPERTS>
 static int32_t LmRouteBuild(

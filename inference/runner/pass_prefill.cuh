@@ -12,7 +12,6 @@
 
 #include "runtime/launch.h"
 #include "inference/runner/allreduce_skl2.h"
-#include "inference/kernels/dtype.cuh"
 #include "sparkpipe/spark_huge_pages.h"
 #include "sparkpipe/spark_pack_window.h"
 #include "sparkpipe/spark_pass_plan.h"

@@ -30,6 +30,6 @@ subprocess.run(["make", "-s", "build/skl2_k3_embedded.h"], cwd=ROOT, check=True)
 with tempfile.TemporaryDirectory(prefix="k3-streamed-kda-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
-                    "-I.", "-Ibuild", "-Iinclude", "-Imodel-families/common/include", "-Imodel-families/k3/include",
+                    "-I.", "-Itests/cuda_helpers", "-Ibuild", "-Iinclude", "-Imodel-families/common/include", "-Imodel-families/k3/include",
                     "tests/cuda/k3_streamed_kda_cuda.cu", "-o", binary, "-lpthread", "-lcuda"], cwd=ROOT, check=True)
     subprocess.run([binary], check=True, timeout=900)

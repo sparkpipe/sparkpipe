@@ -6,7 +6,7 @@
 LmHostDim3 blockIdx, threadIdx, blockDim, gridDim;
 
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/frame_error.cuh"
+#include "inference/kernels/frame_error.h"
 #include "inference/kernels/mma.cuh"
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES

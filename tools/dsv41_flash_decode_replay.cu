@@ -9,7 +9,8 @@
 
 #include "sparkpipe/spark_dsv41_flash_stage_model.h"
 #include "dsv41_flash_stage.cuh"
-
+static __device__ __forceinline__ uint64_t LmWeightPrefetchExtent(const LmWeightPrefetchGroup *g, uint32_t n) { uint64_t e = 0u; for ( uint32_t s = 0u; s < n; s++ ) e += (g->bytes[s] + LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u) & ~(LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u); return(e); }
+static __device__ __forceinline__ void LmWeightPrefetchPiece(const LmWeightPrefetchGroup *g, uint32_t n, uint64_t p) { uint32_t s, l, pad; for ( s = 0u; s < n; s++ ) { l = g->bytes[s]; pad = (l + LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u) & ~(LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u); if ( p < pad ) break; p -= pad; } if ( s == n || p >= l ) return; l -= (uint32_t)p; l = l < LM_WEIGHT_PREFETCH_PIECE_BYTES ? l : LM_WEIGHT_PREFETCH_PIECE_BYTES; asm volatile("cp.async.bulk.prefetch.L2.global [%0], %1;" :: "l"(g->address[s] + p), "r"(l) : "memory"); }
 #define REPLAY_SLOTS 16u
 #define REPLAY_MAX_ROWS 16u
 #define REPLAY_MAX_POSITIONS 8192u
@@ -155,7 +156,7 @@ static __global__ void ReplayPrefetchKernel(const __grid_constant__ ReplaySpans 
 	{
 		const uint64_t bytes = spans.bytes[span] < spans.budget - taken ? spans.bytes[span] : spans.budget - taken;
 		for ( uint64_t offset = (uint64_t)threadIdx.x * REPLAY_PIECE_BYTES; offset < bytes; offset += (uint64_t)blockDim.x * REPLAY_PIECE_BYTES )
-			LmPrefetchL2((const void *)(uintptr_t)(spans.address[span] + offset), (uint32_t)(bytes - offset < REPLAY_PIECE_BYTES ? bytes - offset : REPLAY_PIECE_BYTES));
+			asm volatile("cp.async.bulk.prefetch.L2.global [%0], %1;" :: "l"((const void *)(uintptr_t)(spans.address[span] + offset)), "r"((uint32_t)(bytes - offset < REPLAY_PIECE_BYTES ? bytes - offset : REPLAY_PIECE_BYTES)) : "memory");
 		taken += bytes;
 	}
 }
@@ -174,7 +175,7 @@ static __global__ void ReplayTinyKernel(const uint4 *__restrict__ source, uint4 
 
 static __global__ void ReplayTinyReleaseKernel(const uint4 *__restrict__ source, uint4 *__restrict__ target, uint32_t vectors)
 {
-	LmDependentRelease();
+	asm volatile("griddepcontrol.launch_dependents;" ::: "memory");
 	for ( uint32_t index = blockIdx.x * blockDim.x + threadIdx.x; index < vectors; index += gridDim.x * blockDim.x )
 		target[index] = source[index];
 }
@@ -187,7 +188,7 @@ __global__ __launch_bounds__(256) void ReplayStreamKernel(const uint4 *__restric
 	uint4 head = make_uint4(0u, 0u, 0u, 0u);
 	if ( LOAD_FIRST && first < vectors )
 		head = __ldcs(weight + first);
-	LmDependentWait();
+	asm volatile("griddepcontrol.wait;" ::: "memory");
 	if ( !LOAD_FIRST && first < vectors )
 		head = __ldcs(weight + first);
 	uint32_t folded = head.x ^ head.y ^ head.z ^ head.w ^ activation[threadIdx.x % 64u].x;
@@ -568,8 +569,7 @@ static void ReplaySetup(ReplayWorld *world, const ReplayOptions *options, uint32
 		world->step.token_ids = ReplayDeviceWords(std::vector<uint32_t>(rows, 7u));
 		world->step.route_fault = ReplayDeviceWords(std::vector<uint32_t>(1u, 0u));
 		world->step.hidden_bf16 = (uint16_t *)ReplayFilled((uint64_t)REPLAY_MAX_ROWS * D41_HIDDEN * sizeof(uint16_t), REPLAY_FILL_BF16, 0x700u);
-		LM_LAUNCH((LmRowLanesKernel), rows, 256u, 0, (SparkGpuStream)0, world->step.sequence_row_begin, world->step.sequence_row_indices, state->row_lane,
-			state->row_ordinal);
+		D41RowLanesLaunch(rows, 256u, (SparkGpuStream)0, world->step.sequence_row_begin, world->step.sequence_row_indices, state->row_lane, state->row_ordinal);
 		D41CompressedEmitPositionLaunch(1u, 256u, (SparkGpuStream)0, world->step.positions, state->bound_ratio2, rows, 2u);
 		D41CompressedEmitPositionLaunch(1u, 256u, (SparkGpuStream)0, world->step.positions, state->bound_ratio1, rows, 1u);
 		D41CompressedLengthLaunch(1u, 256u, (SparkGpuStream)0, world->step.context_length, state->length_ratio2, REPLAY_SLOTS, 2u);

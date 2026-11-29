@@ -22,7 +22,7 @@
 #include "sparkpipe/spark_tp_mesh_register.h"
 #include "inference/kernels/sample.cuh"
 #include "inference/kernels/stage_head.cuh"
-#include "inference/kernels/weight_prefetch.cuh"
+#include "inference/kernels/weight_prefetch.h"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"
 

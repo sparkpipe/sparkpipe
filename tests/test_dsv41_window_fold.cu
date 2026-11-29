@@ -9,6 +9,7 @@
 #include "model-families/dsv41_flash/source/dsv41_flash_attend.cuh"
 #include "tests/cuda/dsv41_flash_hc_reference.cuh"
 #include "inference/kernels/index_score.cuh"
+#include "inference/kernels/dtype.cuh"
 
 #define DEGREE 16u
 #define LATENT 512u

@@ -29,6 +29,6 @@ if shutil.which(NVCC) is None:
 with tempfile.TemporaryDirectory(prefix="index-score-fp8-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
-                    "-I.", "-Iinclude", "-Imodel-families/common/include",
+                    "-I.", "-Itests/cuda_helpers", "-Iinclude", "-Imodel-families/common/include",
                     "tests/cuda/index_score_fp8_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)
     subprocess.run([binary], check=True, timeout=900)

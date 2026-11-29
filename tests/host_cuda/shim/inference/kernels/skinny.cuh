@@ -1,12 +1,12 @@
 #pragma once
 
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/formats/bf16.cuh"
-#include "inference/kernels/formats/fp8.cuh"
-#include "inference/kernels/formats/mxfp4.cuh"
-#include "inference/kernels/formats/mxfp8.cuh"
-#include "inference/kernels/formats/nvfp4.cuh"
-#include "inference/kernels/scale.cuh"
+#include "inference/kernels/formats/bf16.h"
+#include "inference/kernels/formats/fp8.h"
+#include "inference/kernels/formats/mxfp4.h"
+#include "inference/kernels/formats/mxfp8.h"
+#include "inference/kernels/formats/nvfp4.h"
+#include "inference/kernels/scale.h"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"
 #include <stdint.h>

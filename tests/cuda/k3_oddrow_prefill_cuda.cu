@@ -7,6 +7,7 @@
 #define SPARK_K3_SERVING_INDEXER 0
 #include "model-families/k3/source/k3_resident_decode_stage_cuda.cu"
 #include "model-families/k3/source/k3_stage.cuh"
+#include "inference/kernels/dtype.cuh"
 
 #define ODD_TP 16u
 #define ODD_HEADS (K3_KDA_HEADS / ODD_TP)

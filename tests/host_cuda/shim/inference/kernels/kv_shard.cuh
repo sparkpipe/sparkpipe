@@ -1,6 +1,51 @@
 #pragma once
 #include_next "inference/kernels/kv_shard.cuh"
 
+template<class Geometry>
+static inline uint32_t LmKvShardReportForeign(const LmKvView &pages, SparkKvShard shard, uint32_t sequence, uint32_t position, uint32_t row, LmKvAccessKind access_kind)
+{
+	if ( SparkKvShardOwns(shard, position) != 0u ) return(0u);
+	LmKvReportRequiredAccessFailure(pages, LM_KV_ACCESS_ERROR_SHARD_NOT_OWNED, access_kind, row, sequence, position, position / Geometry::kPageSlots);
+	return(1u);
+}
+
+template<class Geometry>
+static inline const uint8_t *LmKvShardSlotRequired(const LmKvShardView &view, uint32_t sequence, uint32_t position, uint32_t row, LmKvAccessKind access_kind)
+{
+	if ( view.shard.degree == 1u ) return(LmKvSlotRequired<Geometry>(view.pages, sequence, position, row, access_kind));
+	if ( LmKvShardReportForeign<Geometry>(view.pages, view.shard, sequence, position, row, access_kind) != 0u ) return(0);
+	const uint32_t physical_page = LmKvPhysicalPageRequired<Geometry>(view.pages, sequence, position, row, access_kind);
+	if ( physical_page == LM_KV_PAGE_UNMAPPED ) return(0);
+	return(view.pages.pool + (uint64_t)physical_page * ((uint64_t)Geometry::kPageBytes / view.shard.degree) +
+		(uint64_t)SparkKvShardSlotInPage(view.shard, Geometry::kPageSlots, position) * Geometry::kSlotBytes);
+}
+
+template<class Geometry>
+static inline const uint8_t *LmKvShardSlotRequired(const LmKvShardGatherView &view, uint32_t sequence, uint32_t position, uint32_t row, LmKvAccessKind access_kind)
+{
+	if ( LmKvShardReportForeign<Geometry>(view.pages, view.shard, sequence, position, row, access_kind) != 0u ) return(0);
+	const uint32_t local = SparkKvShardLocalIndex(view.shard, position);
+	if ( sequence >= view.pages.sequence_count || position >= view.key_context[sequence] || local < view.key_begin || local >= view.key_end )
+	{
+		LmKvReportRequiredAccessFailure(view.pages, sequence >= view.pages.sequence_count ? LM_KV_ACCESS_ERROR_SEQUENCE_OUT_OF_RANGE : LM_KV_ACCESS_ERROR_PAGE_TABLE_OUT_OF_RANGE, access_kind, row, sequence, position, position / Geometry::kPageSlots);
+		return(0);
+	}
+	return(view.keys + ((uint64_t)view.key_offset[sequence] + local - view.key_begin) * Geometry::kSlotBytes);
+}
+
+template<class Geometry>
+static inline const uint8_t *LmKvShardSlotRequired(const LmKvShardGatherAllView &view, uint32_t sequence, uint32_t position, uint32_t row, LmKvAccessKind access_kind)
+{
+	const uint32_t owner = SparkKvShardOwner(view.owner_shard, position);
+	const uint32_t local = SparkKvShardLocalIndex(view.owner_shard, position);
+	if ( sequence >= view.pages.sequence_count || position >= view.key_context[sequence] || local < view.key_begin || local >= view.key_end )
+	{
+		LmKvReportRequiredAccessFailure(view.pages, sequence >= view.pages.sequence_count ? LM_KV_ACCESS_ERROR_SEQUENCE_OUT_OF_RANGE : LM_KV_ACCESS_ERROR_PAGE_TABLE_OUT_OF_RANGE, access_kind, row, sequence, position, position / Geometry::kPageSlots);
+		return(0);
+	}
+	return(view.keys + (uint64_t)owner * view.rank_stride + ((uint64_t)view.key_offset[sequence] + local - view.key_begin) * Geometry::kSlotBytes);
+}
+
 template<class Geometry, uint32_t THREADS>
 static inline void LmKvShardStoreKernel(LmKvShardView view, const uint16_t *rows_bf16, const uint32_t *sequence_of_row, const uint32_t *position_of_row, uint32_t row_count, uint32_t elements)
 {

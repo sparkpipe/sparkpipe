@@ -24,7 +24,7 @@ def main():
         raise SystemExit(f"FAIL {NAME}: an sm_121 device is present but nvcc is unavailable")
     with tempfile.TemporaryDirectory(prefix=NAME + "-") as directory:
         binary = str(Path(directory) / "probe")
-        subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a", "-I.", "-Iinclude",
+        subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a", "-I.", "-Itests/cuda_helpers", "-Iinclude",
                         "-Imodel-families/common/include", "tests/cuda/stream_k_tail_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)
         subprocess.run([binary], check=True, timeout=600)
     return 0

@@ -23,7 +23,7 @@ def main():
     subprocess.run(["make", "-s", "build/skl2_k3_embedded.h"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix=NAME + "-") as directory:
         binary = str(Path(directory) / "probe")
-        subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a", "-I.", "-Ibuild", "-Iinclude",
+        subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a", "-I.", "-Itests/cuda_helpers", "-Ibuild", "-Iinclude",
                         "-Imodel-families/common/include", "-Imodel-families/k3/include", "tests/cuda/k3_projection_shapes_cuda.cu", "-lcuda",
                         "-o", binary], cwd=ROOT, check=True)
         subprocess.run([binary], check=True, timeout=300)

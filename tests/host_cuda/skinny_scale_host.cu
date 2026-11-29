@@ -3,8 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/formats/bf16.cuh"
-#include "inference/kernels/scale.cuh"
+#include "inference/kernels/formats/bf16.h"
+#include "inference/kernels/scale.h"
 #include "runtime/launch.h"
 #include "tests/host_cuda/lm_host_threads.cuh"
 LmHostDim3 blockDim,gridDim;

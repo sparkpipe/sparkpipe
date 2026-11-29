@@ -1,7 +1,7 @@
 #pragma once
 
 
-#include "inference/kernels/layout.cuh"
+#include "inference/kernels/layout.h"
 #include "include/sparkpipe/spark_error_site.h"
 #include <stdint.h>
 #include <stdio.h>

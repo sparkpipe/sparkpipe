@@ -1,17 +1,18 @@
 #pragma once
 
-#include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/formats/bf16.cuh"
-#include "inference/kernels/formats/fp8.cuh"
-#include "inference/kernels/formats/mxfp4.cuh"
-#include "inference/kernels/formats/mxfp8.cuh"
-#include "inference/kernels/formats/nvfp4.cuh"
+#include "inference/kernels/formats/bf16.h"
+#include "inference/kernels/formats/fp8.h"
+#include "inference/kernels/formats/mxfp4.h"
+#include "inference/kernels/formats/mxfp8.h"
+#include "inference/kernels/formats/nvfp4.h"
+#include "inference/kernels/frame_error.h"
 #include "inference/kernels/route.cuh"
-#include "inference/kernels/scale.cuh"
-#include "inference/kernels/tile.cuh"
+#include "inference/kernels/scale.h"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"
 #include <stdint.h>
+
+#define LM_PIPELINE_STAGES 2u
 
 #if !defined(LM_HOST_CUDA_PRELUDE)
 #include "build/skl2_linear_embedded.h"
@@ -69,7 +70,7 @@ struct LmLinearSkl2Ids<LmNvfp4>
 #endif
 
 template<class FormatA, class FormatB, uint32_t TILE_M, uint32_t TILE_N, uint32_t TILE_K, uint32_t STAGES, bool INTERLEAVED_B = false>
-static __host__ __device__ constexpr uint32_t LmGemmSharedBytes(void)
+static constexpr uint32_t LmGemmSharedBytes(void)
 {
 	constexpr uint32_t b_bytes = INTERLEAVED_B
 		? (17u * (TILE_N / 16u) * (TILE_K / 2u))

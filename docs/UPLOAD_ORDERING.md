@@ -38,7 +38,7 @@ The synchronous copy and fill sites in production code, by file. `tests/test_upl
 |---|---|---|
 | `include/sparkpipe/spark_weightd_device.h` | 1 upload | Serving write: `SparkWeightdDeviceWrite`, weightd's one write into its own mappings. `runtime/spark_weightd.c` calls it for the verify sink, the staged range loads, the lease sink and the arena epoch bump, and `runtime/spark_weightd_spine.c` for spine spans copied into a lease. Their consumers are engine processes that learn of the data from weightd's reply after the call returns. All come from pageable or staging memory, so they were cross-process races on a discrete GPU, and the contract closes them. |
 | `inference/kernels/dspark_draft_stage_common.h` | 1 readback | Readback after sync: `DsparkReadback`, shared by all eight drafter modules for diagnostic probe reads of cached KV/ring/latent rows (after ingest's stream sync) and of forward outputs and layer/stage traces (after forward's stream sync). |
-| `inference/kernels/weight_prefetch.cuh` | 1 upload | Serving write after idle: the prefetch plan is published after a graph capture ends and before the graph's first launch. |
+| `inference/kernels/weight_prefetch.h` | 1 upload | Serving write after idle: the prefetch plan is published after a graph capture ends and before the graph's first launch. |
 | `inference/runner/pass_prefill.cuh` | 1 fill | Load: the pass's buffers at allocation. |
 | `inference/runner/stage_model_cuda.cuh` | 2 fills | Load. |
 | `inference/runner/stage_runner.cu` | 1 readback, 1 fill | Readback after sync: the group offsets, after `SparkGpuStreamSynchronize(state->stream)`. Load fill: `chain_step_device` zeroed once at creation before any step runs. |
