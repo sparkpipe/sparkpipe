@@ -262,7 +262,9 @@ Boot0002* ubuntu HD(1,GPT,def)
             self.assertFalse((logs / "79e60319-97d7-11f1-b71f-48210b969ab9").exists())
             chown.assert_called_once_with(logs / fsid,MODULE.CEPH_UID,MODULE.CEPH_UID)
             for unit in MODULE.CEPH_MASK_UNITS:
-                self.assertEqual((systemd / unit).readlink(),Path("/dev/null"))
+                masked = systemd / unit
+                self.assertTrue(masked.is_file() and not masked.is_symlink())
+                self.assertEqual(masked.stat().st_size,0)
             self.assertFalse(retired.exists())
             self.assertTrue((root / "backup" / retired.relative_to("/")).exists())
             self.assertIn(f"disabled stray ceph-{fsid}@crash.service",changes)
@@ -301,10 +303,11 @@ Boot0002* ubuntu HD(1,GPT,def)
             unit = root / "ceph-osd.target"
             unit.write_text("[Unit]\n")
             MODULE.mask_unit_file("ceph-osd.target",root)
-            self.assertTrue(unit.is_symlink())
-            self.assertEqual(unit.readlink(),Path("/dev/null"))
+            self.assertTrue(unit.is_file() and not unit.is_symlink())
+            self.assertEqual(unit.stat().st_size,0)
             MODULE.mask_unit_file("ceph-osd.target",root)
-            self.assertEqual(unit.readlink(),Path("/dev/null"))
+            self.assertTrue(unit.is_file() and not unit.is_symlink())
+            self.assertEqual(unit.stat().st_size,0)
 
     def test_remove_path_handles_dropin_directories(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

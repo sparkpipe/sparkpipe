@@ -69,7 +69,7 @@ subprocess.run(['sha256sum','--quiet','--check','SHA256SUMS'],cwd=root/'artifact
 assert (root/'artifacts/SOURCE_COMMIT').read_text().strip()==sha
 wset=root/'qualified-smoke.wset'
 assert hashlib.sha256(wset.read_bytes()).hexdigest()==wset_sha
-(root/'source').symlink_to(source,target_is_directory=True)
+(root/'stage-assets.sh').write_text((root/'stage-assets.sh').read_text().replace(str(root/'source'),str(source)))
 subprocess.run(['bash',str(root/'stage-assets.sh')],check=True)
 shutil.copyfile(root/'stage.json',root/'inputs/runtime/config/stage.json')
 print(json.dumps(dict(host=host,source=sha,bundle_sha256=bundle_sha)),flush=True)
@@ -162,7 +162,7 @@ def main():
         list(pool.map(stage, hosts))
     command = output / 'run.cmd'
     command.write_text('exec python3 tools/inference_smoke.py --spec ' + shlex.quote(remote + f'/inputs/spec-{args.replicas}.json') + '\n')
-    run(cli + ['add', '--id', args.id, '--nodes', ','.join(hosts), '--per-node', '--cwd', remote + '/source',
+    run(cli + ['add', '--id', args.id, '--nodes', ','.join(hosts), '--per-node', '--cwd', f'/home/{{host}}/srcdata/sparkqueue/{args.id}/{SOURCE}',
                '--resources', 'gpu-shared', '--memory-mib', str(total), '--device-memory-mib', str(device),
                '--ports', f'20000:{20000 + args.replicas * 1000 - 1}', '--ttl-min', '15', '--cmd-file', str(command)])
     print('Submitted exact release replay; inspect: ' + shlex.join(cli + ['status', '--id', args.id]))
