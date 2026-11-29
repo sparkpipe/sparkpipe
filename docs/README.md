@@ -160,6 +160,10 @@ current authority.
 - [`CODE_AUDIT_2026-11-25.md`](CODE_AUDIT_2026-11-25.md): audit of the code
   merged on 24 and 25 November: what to fix first, kernel exactness, node
   memory, the RDMA send queue, the engine drafter, the site copy and CI.
+- [`SKL2_AUDIT_2026-11-29.md`](SKL2_AUDIT_2026-11-29.md): audit of the skl2
+  language definition, its compiler and the repository: where the manual and
+  the compiler disagree, what it leaves undefined, a scan of the production
+  kernels and what verifies them.
 - [`PREFILL_ANTICIPATION.md`](PREFILL_ANTICIPATION.md): audit of the context
   packs, the anticipator and the cache controls; where prefill time goes in
   agent sessions; and the proposed design and build order for keeping and
