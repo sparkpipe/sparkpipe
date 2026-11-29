@@ -23,7 +23,17 @@ def main():
     nvcc = os.environ.get("NVCC", "nvcc")
     if shutil.which(nvcc) is None:
         raise SystemExit("FAIL test_dsv41_rows16_moe_exact: sm_121 device present but nvcc unavailable")
-    built = subprocess.run(["make", "-s", "-j4", "build/skl2_dsv41_embedded.h", *LIBS], cwd=ROOT, capture_output=True, text=True)
+    skl2_headers = [
+        "build/skl2_allreduce_policy.h",
+        "build/skl2_allreduce_embedded.h",
+        "build/skl2_head_embedded.h",
+        "build/skl2_linear_embedded.h",
+        "build/skl2_route_embedded.h",
+        "build/skl2_norm_embedded.h",
+        "build/skl2_attn_shared_embedded.h",
+        "build/skl2_dsv41_embedded.h",
+    ]
+    built = subprocess.run(["make", "-s", "-j4", *skl2_headers, *LIBS], cwd=ROOT, capture_output=True, text=True)
     if built.returncode != 0:
         print(built.stdout + built.stderr, end="")
         return 1

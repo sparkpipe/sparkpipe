@@ -759,9 +759,9 @@ template kernel[HC_BLK256, 96] hc_post4_fused_tpl<MODE>(
             reg f32 c2 = lds32(sc, 8 + cp); reg f32 c3 = lds32(sc, 12 + cp);
             reg u32x4 ov;
             unroll (w = 0..4) {
-                reg f32 t0 = c0 * bf16_lo(sraw[0][w]) + c1 * bf16_lo(sraw[1][w]) + c2 * bf16_lo(sraw[2][w]) + c3 * bf16_lo(sraw[3][w]);
-                reg f32 t1 = c0 * bf16_hi(sraw[0][w]) + c1 * bf16_hi(sraw[1][w]) + c2 * bf16_hi(sraw[2][w]) + c3 * bf16_hi(sraw[3][w]);
-                ov[w] = pack_bf16x2(pc * bf16_lo(sub[w]) + t0, pc * bf16_hi(sub[w]) + t1);
+                reg f32 t0 = fma(c3, bf16_lo(sraw[3][w]), fma(c2, bf16_lo(sraw[2][w]), fma(c1, bf16_lo(sraw[1][w]), c0 * bf16_lo(sraw[0][w]))));
+                reg f32 t1 = fma(c3, bf16_hi(sraw[3][w]), fma(c2, bf16_hi(sraw[2][w]), fma(c1, bf16_hi(sraw[1][w]), c0 * bf16_hi(sraw[0][w]))));
+                ov[w] = pack_bf16x2(fma(pc, bf16_lo(sub[w]), t0), fma(pc, bf16_hi(sub[w]), t1));
             }
             stg128(ptr_add(ptr_add(streams, row * 4 + cp, width << 1), q << 3, 2), ov);
         }
@@ -1445,7 +1445,7 @@ kernel[256, 64] draft_ds41_hc_post_256(
         reg f32 s2 = bf16_lo(ldg16_persist(ptr_add(residual, (row * 4 + 2) * hidden + el, 2)));
         reg f32 s3 = bf16_lo(ldg16_persist(ptr_add(residual, (row * 4 + 3) * hidden + el, 2)));
         unroll (st = 0..4) {
-            reg f32 m = lds32(comb, 0 + st) * s0 + lds32(comb, 4 + st) * s1 + lds32(comb, 8 + st) * s2 + lds32(comb, 12 + st) * s3;
+            reg f32 m = fma(lds32(comb, 12 + st), s3, fma(lds32(comb, 8 + st), s2, fma(lds32(comb, 4 + st), s1, lds32(comb, 0 + st) * s0)));
             stg16(ptr_add(streams, (row * 4 + st) * hidden + el, 2), f32_to_bf16(fma(lds32(post, st), y, m)));
         }
     }

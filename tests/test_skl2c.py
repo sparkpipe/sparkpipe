@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "skl2c"))
 sys.path.append(str(ROOT / "skl2" / "compiler" / "sklc"))
 
 from skl2_frontend import Skl2CompileError, load_unit, parse_skl2_text
-from skl2_lower import build_lockfile, compile_unit, resolve_models, select_primitive_variant, verify_lockfile
+from skl2_lower import build_lockfile, compile_unit, lower_unit, resolve_models, select_primitive_variant, verify_lockfile
 
 
 def expect_error(src, expected_code):
@@ -656,8 +656,29 @@ def test_repo_wide_dry_policy_and_model_cubin():
         assert cc_att.returncode == 0, cc_att.stderr
 
 
+def test_macro_param_shadows_template_field():
+    src = """
+    codec C0 { code = 0; }
+    codec C1 { code = 1; }
+    macro pick_code(C, out) {
+        if constexpr (C.code == 1) { stg32(out, 111); }
+        else { stg32(out, 222); }
+    }
+    @concept(linear)
+    template kernel[32, 32] tpl_shadow<C>(global u32* out) {
+        pick_code(C0, out);
+    }
+    instantiate tpl_shadow<C1> as shadow_check_32;
+    """
+    unit = parse_skl2_text(src, "<shadow_test>")
+    lowered = lower_unit(unit)
+    body_str = str(lowered["kernels"][0]["body"])
+    assert "222" in body_str and "111" not in body_str, f"macro param C was shadowed by template param C: {body_str}"
+
+
 def main():
     test_anti_slop_hard_errors()
+    test_macro_param_shadows_template_field()
     test_stdlib_policy_versioning_and_lockfile()
     test_differential_models_and_dedup()
     test_full_cubin_emission_and_cli()
