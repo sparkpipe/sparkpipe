@@ -377,7 +377,7 @@ instantiate index_dense_expand_tpl<1> as g5n_pool_expand_256;
     if constexpr (IS_PACK == 1) {
         reg u32 two_d = dim_or_pools << 1;
         reg u64 krow = ptr_add(src0, row, two_d); reg u64 grow = ptr_add(src1_or_dst, row, two_d); reg u64 prow = ptr_add(packed_bf16, row, (two_d + 1) << 1);
-        for (reg u32 i = tid; i < two_d; i += BLOCK) { stg16(ptr_add(prow, i, 2), (i < dim_or_pools) ? ldg16_persist(ptr_add(krow, i, 2)) : ldg16_persist(ptr_add(grow, i - dim_or_pools, 2))); }
+        for (reg u32 i = tid; i < two_d; i += BLOCK) { reg u32 pv = 0; if (i < dim_or_pools) { pv = ldg16_persist(ptr_add(krow, i, 2)); } else { pv = ldg16_persist(ptr_add(grow, i - dim_or_pools, 2)); } stg16(ptr_add(prow, i, 2), pv); }
         if (tid == 0) { stg16(ptr_add(prow, two_d, 2), 0x3F80); }
     } else {
         reg u32 limit = dim_or_pools;
@@ -547,6 +547,7 @@ instantiate split_fused_proj_tpl<0> as std_proj_split_qkvb_256;
 instantiate rank_major_split2_tpl<0> as k3_runner_mla_down_rows_256;
 instantiate rank_major_split2_tpl<1> as k3_runner_latent_logits_256;
 
+macro d41_stage_score4(s_vals, off, src, gk, lim) { unroll (e = 0..4) { reg u32 sv = STG_NEG_INF; if (gk + e < lim) { sv = ldg32_stream(ptr_add(src, gk + e, 4)); } sts32(s_vals, off + e, u32_as_f32(sv)); } }
 @pdl @concept(route_topk) kernel[BLOCK, 48] d41_whole_block_max_256(global f32* scores, u64 score_stride, global u32* seq, global u32* len,
     global u32* bound, global f32* block_scores, u32 block_stride, u32 grain, u32 dense_rows) {
     shared f32 s_vals[2048]; acqbulk(); reg u32 row = ctaid_y(); reg u32 act = 0; row_active_keys(row, seq, len, bound, act);
@@ -560,7 +561,7 @@ instantiate rank_major_split2_tpl<1> as k3_runner_latent_logits_256;
         unroll (pass = 0..2) {
             reg u32 off = (pass * 256 + tid) << 2; reg u32 gk = base_k + off;
             if (gk + 3 < lim) { sts128(s_vals, off, ldg128_stream(ptr_add(src, gk, 4))); }
-            else { unroll (e = 0..4) { sts32(s_vals, off + e, u32_as_f32((gk + e < lim) ? ldg32_stream(ptr_add(src, (gk + e < lim) ? (gk + e) : (lim - 1), 4)) : STG_NEG_INF)); } }
+            else { d41_stage_score4(s_vals, off, src, gk, lim); }
         }
         barrier();
         if (b < block_stride) {
@@ -723,7 +724,7 @@ macro stg_kda_conv_header(blk_idx, win_q, win_k, win_v, in_q, in_k, in_v, state_
     u32 channels, u32 rows, u32 has_seq_begin, u32 has_seq_idx) {
     acqbulk(); reg u32 sid = 0; reg u32 ch = 0; reg u64 in_p = 0; reg u32 beg = 0; reg u32 cnt = 0; reg u64 slot = 0;
     stg_kda_conv_header(ctaid_x(), win_q, win_k, win_v, in_q, in_k, in_v, state_index, seq_row_begin, channels, rows, has_seq_begin, sid, ch, in_p, beg, cnt, slot);
-    if (cnt == 0) { preexit(); return; } reg u32x2 ow = (cnt < 4) ? ldg64_persist(slot) : pack_u32x2(0, 0); reg u32 taps[4];
+    if (cnt == 0) { preexit(); return; } reg u32x2 ow = pack_u32x2(0, 0); if (cnt < 4) { ow = ldg64_persist(slot); } reg u32 taps[4];
     unroll (t = 0..4) {
         if (cnt + t >= 4) { stg_kda_load_tap(in_p, seq_row_indices, has_seq_idx, beg + cnt + t - 4, channels << 1, ch, taps[t]); }
         else { reg u32 pi = cnt + t; taps[t] = (pi == 0) ? (ow[0] & 0xFFFF) : ((pi == 1) ? (ow[0] >> 16) : ((pi == 2) ? (ow[1] & 0xFFFF) : (ow[1] >> 16))); }
@@ -878,12 +879,12 @@ instantiate spread_output_tpl<1, 80> as d41_spread_output_ring_256;
         reg u32 hcount = (heads - h0 < BLOCK) ? (heads - h0) : BLOCK;
         if (tid < hcount) {
             reg u32 mo = width + ((h0 + tid) << 1);
-            reg f32 om = (first == 0) ? u32_as_f32(ldg32_stream(ptr_add(r_ptr, mo, 4))) : u32_as_f32(STG_NEG_INF);
+            reg f32 om = u32_as_f32(STG_NEG_INF); if (first == 0) { om = u32_as_f32(ldg32_stream(ptr_add(r_ptr, mo, 4))); }
             reg f32 nm = u32_as_f32(ldg32_stream(ptr_add(b_ptr, mo, 4))); reg f32 top = maxf(om, nm);
             reg f32 kp = (f32_as_u32(om) == STG_NEG_INF) ? 0.0f : exp2_ftz((om - top) * 1.4426950408889634f);
             reg f32 tk = (f32_as_u32(nm) == STG_NEG_INF) ? 0.0f : exp2_ftz((nm - top) * 1.4426950408889634f);
             sts32(keep_s, tid, kp); sts32(take_s, tid, tk);
-            reg f32 ol = (first == 0) ? (u32_as_f32(ldg32_stream(ptr_add(r_ptr, mo + 1, 4))) * kp) : 0.0f;
+            reg f32 ol = 0.0f; if (first == 0) { ol = u32_as_f32(ldg32_stream(ptr_add(r_ptr, mo + 1, 4))) * kp; }
             stg32(ptr_add(r_ptr, mo + 1, 4), f32_as_u32(ol + u32_as_f32(ldg32_stream(ptr_add(b_ptr, mo + 1, 4))) * tk));
             stg32(ptr_add(r_ptr, mo, 4), f32_as_u32(top));
         }
@@ -1790,7 +1791,7 @@ instantiate ling_silu_clamp_tpl<1> as ling_silu_clamp_packed_256;
     global u32* gather_offset, global u32* gather_total_ctx) {
     acqbulk();
     if (tid_x() == 0) {
-        reg u32 seq = (use_seq_row != 0) ? ldg32_persist(seq_of_row) : seq_id; stg32(ptr_add(gather_offset, seq, 4), ctx_off);
+        reg u32 seq = seq_id; if (use_seq_row != 0) { seq = ldg32_persist(seq_of_row); } stg32(ptr_add(gather_offset, seq, 4), ctx_off);
         stg32(ptr_add(gather_total_ctx, seq, 4), total_ctx);
     }
     preexit();
@@ -1807,7 +1808,7 @@ macro ling_copy_gqa_kv_slot(dst, slot, kh, kvh, lane) {
 macro ling_prior_mla_step(MODE, kv_view, seq_of_row, degree, grain, recv_bytes, rank_stride, out_buf, seq_id, use_seq_row, old_ctx, dst_off, peer_off, peer_keys, idx, lane) {
     if constexpr (MODE == 0) {
         if (idx < old_ctx) {
-            reg u32 seq_ = (use_seq_row != 0) ? ldg32_persist(seq_of_row) : seq_id;
+            reg u32 seq_ = seq_id; if (use_seq_row != 0) { seq_ = ldg32_persist(seq_of_row); }
             reg u64 slot_ = 0; reg u32 ok_ = 0; kv_shard_slot_addr(kv_view, seq_, idx, 1152, slot_, ok_);
             if (ok_ != 0) { ling_copy_72v(ptr_add(out_buf, (dst_off + idx) * 72, 16), slot_, lane); }
         }
@@ -1815,7 +1816,7 @@ macro ling_prior_mla_step(MODE, kv_view, seq_of_row, degree, grain, recv_bytes, 
         if (idx < peer_keys) {
             reg u32 pos_ = 0; kv_shard_local_pos(param_u32(kv_view, 40), param_u32(kv_view, 44), param_u32(kv_view, 48), idx, pos_);
             if (pos_ < old_ctx) {
-                reg u32 seq_ = (use_seq_row != 0) ? ldg32_persist(seq_of_row) : seq_id;
+                reg u32 seq_ = seq_id; if (use_seq_row != 0) { seq_ = ldg32_persist(seq_of_row); }
                 reg u64 slot_ = 0; reg u32 ok_ = 0; kv_shard_slot_addr(kv_view, seq_, pos_, 1152, slot_, ok_);
                 if (ok_ != 0) { ling_copy_72v(ptr_add(out_buf, (peer_off + idx) * 72, 16), slot_, lane); }
             }
@@ -1829,7 +1830,7 @@ macro ling_prior_mla_step(MODE, kv_view, seq_of_row, degree, grain, recv_bytes, 
     }
 }
 macro ling_prior_gqa_pack_slot(kv_view, seq_of_row, out_buf, seq_id, use_seq_row, pos, peer, peer_off, idx, kvh, kv_first_or_rh, local_kvh, total_peer, group, a2a_stride, lane) {
-    reg u32 seq_ = (use_seq_row != 0) ? ldg32_persist(seq_of_row) : seq_id;
+    reg u32 seq_ = seq_id; if (use_seq_row != 0) { seq_ = ldg32_persist(seq_of_row); }
     reg u64 slot_ = 0; reg u32 ok_ = 0; kv_shard_slot_addr(kv_view, seq_, pos, kvh << 9, slot_, ok_);
     if (ok_ != 0) {
         reg u32 pkf_ = 0; reg u32 prem_ = 0; u32_divmod(peer * kv_first_or_rh, group, pkf_, prem_);
@@ -1841,7 +1842,7 @@ macro ling_prior_gqa_step(MODE, kv_view, seq_of_row, degree, grain, recv_bytes, 
     if constexpr (MODE == 3) {
         reg u32 lh_ = ctaid_y();
         if (idx < old_ctx && lh_ < local_kvh) {
-            reg u32 seq_ = (use_seq_row != 0) ? ldg32_persist(seq_of_row) : seq_id;
+            reg u32 seq_ = seq_id; if (use_seq_row != 0) { seq_ = ldg32_persist(seq_of_row); }
             reg u64 slot_ = 0; reg u32 ok_ = 0; kv_shard_slot_addr(kv_view, seq_, idx, kvh << 9, slot_, ok_);
             if (ok_ != 0) { ling_copy_gqa_kv_slot(ptr_add(out_buf, (lh_ * total_prior + dst_off + idx) << 5, 16), slot_, kv_first_or_rh + lh_, kvh, lane); }
         }
@@ -2093,7 +2094,7 @@ instantiate k3_streamed_cast_tpl<1> as k3_streamed_f32_to_bf16_256;
 
 @concept(stage_mem) @pdl template kernel[256, 48] draft_embed_tpl<MODE>(global u32* embed, global u32* anchor_ptr, global u32* mask_ptr,
     global u32* out, u32 hidden) {
-    acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 tok = (row == 0) ? ldg32_persist(anchor_ptr) : ldg32_persist(mask_ptr);
+    acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 tok = 0; if (row == 0) { tok = ldg32_persist(anchor_ptr); } else { tok = ldg32_persist(mask_ptr); }
     reg u32 vecs = hidden >> 3; reg u64 src = ptr_add(embed, tok * hidden, 2);
     if constexpr (MODE == 0) {
         reg u64 dst = ptr_add(out, row * hidden, 2);

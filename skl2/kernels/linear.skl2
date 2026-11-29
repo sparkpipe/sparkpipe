@@ -814,7 +814,7 @@ macro ling_lr_pick_row(RG, rows, out_which, out_base, out_cnt) {
     }
     reg u32 col0 = ((ctaid_x() << 2) + (tid >> 4)) << 1; reg u32 sub = tid & 15; if (col0 >= out_dim) { preexit(); return; }
     reg u32 has1 = (col0 + 1 < out_dim) ? 1 : 0; reg u32x4 vw0 = ldg128_stream(ptr_add(wb, (col0 << 4) + sub, 16));
-    reg u32x4 vw1 = (has1 != 0) ? ldg128_stream(ptr_add(wb, ((col0 + 1) << 4) + sub, 16)) : vw0;
+    reg u32x4 vw1 = vw0; if (has1 != 0) { vw1 = ldg128_stream(ptr_add(wb, ((col0 + 1) << 4) + sub, 16)); }
     unroll (r = 0..RG) { if (r < cnt) { ling_lr_row_dot(RG, ab, s_a, dst, base_row, r, out_dim, col0, has1, sub, vw0, vw1); } } preexit();
 }
 instantiate ling_kda_low_rank_pair_tpl<1, 48> as ling_kda_low_rank_pair_r1;
@@ -836,7 +836,7 @@ macro ling_staged_norm_gate(primary, gate, norm_w, s_in, s_wsum, base_row, cnt, 
     for (reg u32 r_ = 0; r_ < cnt; r_ += 1) {
         for (reg u32 p_ = 0; p_ < passes_; p_ += 1) {
             reg u32 h_ = (p_ << 1) + half_id_;
-            reg f32 v_ = (h_ < heads_) ? bf16_lo(ldg16_persist(ptr_add(primary, ((base_row + r_) * heads_ + h_) * 128 + within_, 2))) : 0.0f;
+            reg f32 v_ = 0.0f; if (h_ < heads_) { v_ = bf16_lo(ldg16_persist(ptr_add(primary, ((base_row + r_) * heads_ + h_) * 128 + within_, 2))); }
             reg f32 sq_ = v_ * v_; warp_sum_down(sq_); if (lane_ == 0) { sts32(s_wsum, (r_ << 5) + (p_ << 3) + (half_id_ << 2) + wih_, sq_); }
         }
     }
@@ -1411,7 +1411,7 @@ macro std_skinny_pair_run(CODEC, act, out_bf16, out_f32, idx_b, w_row, sc_row, g
     if (col < out_dim && iy < count_y) {
         reg u32 lane = lane_id(); reg u32 is_grp = mode_flags & 1; reg u32 act_pk = (mode_flags >> 1) & 1;
         reg u32 chunks = (CODEC == 0) ? (in_dim >> 3) : ((CODEC <= 2) ? (in_dim >> 4) : (in_dim >> 5));
-        reg u32 grp = (is_grp != 0) ? iy : ldg32_persist(ptr_add(idx_a, iy, 4)); reg u32 r_beg = 0; reg u32 r_end = 1;
+        reg u32 grp = iy; if (is_grp == 0) { grp = ldg32_persist(ptr_add(idx_a, iy, 4)); } reg u32 r_beg = 0; reg u32 r_end = 1;
         if (is_grp != 0) { r_beg = ldg32_persist(ptr_add(idx_a, grp, 4)); r_end = ldg32_persist(ptr_add(idx_a, grp + 1, 4)); }
         if (r_beg < r_end) {
             reg u64 w_row = ptr_add(ptr_add(weight, grp << 4, w_grp_chunks), col, chunks << 4); reg u64 sc_row = 0; reg f32 gscale = 1.0f;

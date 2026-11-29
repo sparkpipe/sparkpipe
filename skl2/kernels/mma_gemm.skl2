@@ -1213,9 +1213,8 @@ macro ling_gqa_tile_bounds(CHUNKED, positions, s_row_begin, s_rows, lfirst, chun
     reg u32 total_kv = s_prior_keys + s_rows; if constexpr (CHUNKED == 1) { if (tbeg >= tend) { preexit(); return; } }
     reg u32 kb = smem_base(k_smem); reg u32 vb = smem_base(v_smem); reg u32 pb = smem_base(p_smem);
     reg u32x4 qf[8]; reg u32 ar = ((mat & 1) << 3) + within; ling_gqa_load_q(query_bf16, kb, rfirst, rend, rank_heads, local_h, tid, ar, mat, qf);
-    reg u32 rlo = rfirst + q_lo; reg u32 rhi = rfirst + q_hi; reg u32 vlo = (rlo < rend) ? 1 : 0; reg u32 vhi = (rhi < rend) ? 1 : 0;
-    reg u32 plo = (vlo != 0) ? ldg32_persist(ptr_add(positions, rlo, 4)) : 0;
-    reg u32 phi = (vhi != 0) ? ldg32_persist(ptr_add(positions, rhi, 4)) : 0;
+    reg u32 rlo = rfirst + q_lo; reg u32 rhi = rfirst + q_hi; reg u32 vlo = 0; reg u32 vhi = 0; reg u32 plo = 0; reg u32 phi = 0;
+    load_pos_pair(positions, rlo, rhi, rend, vlo, vhi, plo, phi);
     reg f32x4 out[8]; unroll (f = 0..8) { out[f] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
     reg f32 rmax0 = u32_as_f32(0xFF800000); reg f32 rmax1 = u32_as_f32(0xFF800000);
     reg f32 rsum0 = 0.0f; reg f32 rsum1 = 0.0f; reg f32 sc_l2 = qk_scale * 1.4426950408889634f;

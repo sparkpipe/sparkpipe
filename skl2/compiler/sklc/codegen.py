@@ -48,12 +48,6 @@ FIELD_IDX = {"x": 0, "y": 1, "z": 2, "w": 3}
 PACK_TYPES = {"pack_u32x2": "u32x2", "pack_u32x4": "u32x4", "pack_f32x4": "f32x4", "pack_u32x8": "u32x8"}
 SHFL_ENC = {"shfl_xor": isa.encode_shfl_bfly, "shfl_down": isa.encode_shfl_down, "shfl_up": isa.encode_shfl_up}
 STMT_BASE_LEN = {"shared": 4, "return": 1, "break": 1, "unroll": 5, "decl": 5, "assign": 4, "expr": 2, "if": 4, "for": 8, "pipeline_for": 8, "while": 3}
-LEGACY_SYNC_DEPTH_KERNELS = frozenset({
-    "d41_attend_qt1_freq_256", "d41_attend_qt1_table_256", "d41_attend_qt2_freq_256", "d41_attend_qt2_table_256", "d41_attend_tree_qt1_256",
-    "mesh_fast_2d_gather", "mesh_fast_2d_reduce_publish", "mesh_fast_2d_stage", "mesh_fast_gather_fused", "mesh_fast_peer_stage_wide",
-    "mesh_fast_publish", "mesh_fast_publish_wide", "mesh_fast_rsag_fused", "mesh_fast_rsag_stream_d16_w0", "mesh_fast_rsag_stream_d4_w0",
-    "mesh_fast_rsag_stream_d4_w1", "mesh_fast_rsag_wide_reduce_publish",
-})
 INTRINSIC_ARITY = {
     **{n: (0, 0) for n in (*SR_CALLS, "pdl_wait", "acqbulk", "pdl_release", "preexit", "membar_sys", "membar_all_sys", "membar_all_gpu", "membar_gpu", "errbar", "cctl_ivall", "globaltimer_u64", "ldgdepbar", "cluster_sync", "barrier", "dyn_smem_base")},
     **{n: (1, 1) for n in (*LOAD_CALLS, "ballot", "popc", "brev", "ctz", "bswap32", "bswap64", "nanosleep", "u64_lo", "u64_hi", "u32_to_u64", "ldsm_x4", "ldsm_x4_t", "ldsm_x2", "lds32_addr", "lds8_addr", "lds128_addr", "depbar_le", "dyn_lds32", "dyn_lds32_f32", "dyn_lds32_bf32", "dyn_lds128", "dyn_lds128_f32", "lo_u32x2", "hi_u32x2", "smem_base", "fabsf", "rcp", "rsqrt", "exp2_ftz", "lg2_ftz", "sin_ftz", "cos_ftz", "expf_fast", "silu", "u32_to_f32", "u32_as_f32", "f32_as_u32", "bf16_lo", "bf16_to_f32", "bf16_hi", "f32_to_bf16", "cvt_e2m1x2_f32x2", "cvt_e4m3x4_f32x4", "e4m3_to_f32", "ue4m3_to_f32", "ue8m0_to_f32", "pow2_ceil_e8m0_bits", "warp_sum", "warp_max", "oct_sum", "oct_max", "quad_max", "quad_sum")},
@@ -437,7 +431,6 @@ class KernelCompiler:
 
     def _begin_bssy(self):
         if self.bssy_depth >= 16:
-            if self.kdef["name"] in LEGACY_SYNC_DEPTH_KERNELS: return None, None
             raise self._err("E_SYNC_DEPTH", f"control-flow reconvergence depth exceeds SM121 limit (16) in kernel {self.kdef['name']}")
         lbl, bar = self.new_label("RECONV"), self.bssy_depth
         self.bssy_depth += 1

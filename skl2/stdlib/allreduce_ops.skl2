@@ -418,14 +418,15 @@ macro mesh_wire_sum_oct(band_p, slot_b, spr, ring_v, deg, scale_off, oct_i, BLOC
     }
     mesh_pack_u256_bf16(sum_, out_v256);
 }
-macro mesh_hybrid_write_dma_wqe(shm_p, hp_p, pi_v, slot_base, loc_iova, lkey_be, xfer_len) {
+macro mesh_hybrid_write_dma_wqe(shm_p, hp_p, pi_v, slot_base, is_peer, stg_iova, rcv_iova, xfer_len) {
+    reg u64 loc_iova_ = rcv_iova; reg u32 lkey_be_ = 0; if (is_peer != 0) { loc_iova_ = stg_iova + ldg64_u64(ptr_add(hp_p, 40, 1)); lkey_be_ = ldg32_persist(ptr_add(hp_p, 28, 1)); } else { lkey_be_ = ldg32_persist(ptr_add(hp_p, 24, 1)); }
     reg u32 sq_off_ = ldg32_persist(hp_p); reg u32 sq_mask_ = ldg32_persist(ptr_add(hp_p, 12, 1));
     reg u32 qpn_sh_ = ldg32_persist(ptr_add(hp_p, 16, 1)); reg u32 rkey_be_ = ldg32_persist(ptr_add(hp_p, 20, 1));
     reg u64 rbase_ = ldg64_u64(ptr_add(hp_p, 32, 1)); reg u64 wqe_p_ = ptr_add(shm_p, u32_to_u64(sq_off_) + mul_wide_u32(pi_v & sq_mask_, 64), 1);
-    reg u64 raddr_be_ = bswap64(rbase_ + slot_base); reg u64 iova_be_ = bswap64(loc_iova);
+    reg u64 raddr_be_ = bswap64(rbase_ + slot_base); reg u64 iova_be_ = bswap64(loc_iova_);
     stg128(wqe_p_, pack_u32x4(bswap32(((pi_v & 65535) << 8) | 8), bswap32(qpn_sh_ | 3), 0x08000000, 0));
     stg128(ptr_add(wqe_p_, 16, 1), pack_u32x4(u64_lo(raddr_be_), u64_hi(raddr_be_), rkey_be_, 0));
-    stg128(ptr_add(wqe_p_, 32, 1), pack_u32x4(bswap32(xfer_len), lkey_be, u64_lo(iova_be_), u64_hi(iova_be_)));
+    stg128(ptr_add(wqe_p_, 32, 1), pack_u32x4(bswap32(xfer_len), lkey_be_, u64_lo(iova_be_), u64_hi(iova_be_)));
 }
 macro mesh_hybrid_inline_fast(sq_vec, vec_base, sq_vm, n_vec, full_q, rem_w, inl_hdr, src16_p, tag_v, ln) {
     reg u32 carry_ = inl_hdr;
@@ -541,7 +542,7 @@ macro mesh_hybrid_cache_match(mode_v, gen_v, hctrl_p, hc_p, skip_cpu, rseq_v, sg
 }
 macro mesh_hybrid_acquire_lane0(ctrl_p, hctrl_p, hc_p, hband, deg, rnk, pmask, xlen, al_inl, al_dma, skip_cpu, ag_xlen, ag_al_inl, ag_al_dma, prev_rs, pk_out, ds_out, inl_out, gen_out, dbr_out, ag_ds_out, ag_inl_out) {
     reg u32x4 mg_ = ldg128_sys(ptr_add(hctrl_p, 256, 1)); reg u64 mode_ = u64_pack(mg_.x, mg_.y); gen_out = mg_.z; reg u64 rseq_ = 0;
-    if (skip_cpu == 0 && ctrl_p != 0) { rseq_ = prev_rs != MESH_U64_MAX ? prev_rs : ldg64_sys(ptr_add(ctrl_p, 24, 1)); }
+    if (skip_cpu == 0 && ctrl_p != 0) { if (prev_rs != MESH_U64_MAX) { rseq_ = prev_rs; } else { rseq_ = ldg64_sys(ptr_add(ctrl_p, 24, 1)); } }
     reg u32 sgen_ = 0; reg u32 ghit_ = 0; mesh_hybrid_cache_match(mode_, gen_out, hctrl_p, hc_p, skip_cpu, rseq_, sgen_, ghit_);
     reg u32 cpu_p_ = 0; mesh_hybrid_check_cpu_pending(ctrl_p, hctrl_p, rseq_, ghit_, skip_cpu, cpu_p_);
     reg u32 ob_ = 0; reg u32 dg_ = 0; reg u32 ork_ = 0; reg u32 am_ = 0; reg u32 mi_ = 0; reg u32 pcnt_ = 0; dbr_out = 0;
@@ -610,7 +611,7 @@ macro mesh_hybrid_acquire_slow(hctrl_p, hc_p, pmask, pcnt, nbb, ag_bb, all_p, sg
 }
 macro mesh_hybrid_acquire_warp0(ctrl_p, hctrl_p, hcache_base, hband, deg, rnk, pmask, xlen, al_inl, al_dma, skip_cpu, s_hyb, ag_xlen, ag_al_inl, ag_al_dma, prev_rs) {
     reg u32 ln_ = tid_x() & 31; if (ln_ == 0) { sts32(s_hyb, 0, 0); sts32(s_hyb, 9, 0); }
-    if (hctrl_p != 0 && pmask != 0 && xlen != 0) {
+    reg u32 pm_ = pmask; reg u32 xl_ = xlen; reg u32 go_ = (hctrl_p != 0 && pm_ != 0 && xl_ != 0) ? 1 : 0; if (go_ != 0) {
         reg u64 hc_p_ = ptr_add(hcache_base, mul_wide_u32(hband & MESH_BANDS_MASK, MESH_HCACHE_STRIDE), 1);
         if (ln_ == 0) { stg64_sys(ptr_add(hctrl_p, 320, 1), 1); membar_sys(); }
         ballot(0); reg u32 pk0_ = 0; reg u32 ds_ = 0; reg u32 inl_ = 0; reg u32 gen_ = 0; reg u32 dbr_ = 0; reg u32 ag_ds_ = 0; reg u32 ag_inl_ = 0;
@@ -676,9 +677,10 @@ macro mesh_hybrid_ring_warp0(hctrl_p, shm_p, hcache_base, peers_p, s_hyb, pmask,
         stg64_gpu(ptr_add(hc_p_, 8, 1), tag_v);
     }
 }
+macro mesh_hybrid_gate(failed_v, compact_v, hctrl_p, shm_p, slot_b, out_ok) { out_ok = (failed_v == 0 && compact_v != 0 && hctrl_p != 0 && shm_p != 0 && slot_b == MESH_SLOT_BYTES) ? 1 : 0; }
 macro mesh_hybrid_try_dma_warp0(ctrl_p, hctrl_p, shm_p, hcache_base, hband, deg, rnk, pmask, is_peer, slot_v, slot_b, seq_v, tag_v, nbytes, half_b, s_hyb, hdone_out) {
     reg u32 ln_ = tid_x() & 31; hdone_out = 0;
-    if (hctrl_p != 0 && shm_p != 0 && slot_b == MESH_SLOT_BYTES) {
+    reg u32 go_ = 0; mesh_hybrid_gate(0, 1, hctrl_p, shm_p, slot_b, go_); if (go_ != 0) {
         mesh_hybrid_acquire_warp0(ctrl_p, hctrl_p, hcache_base, hband, deg, rnk, pmask, u64_lo(nbytes) + 8, 0, 1, 0, s_hyb, 0, 0, 0, MESH_U64_MAX);
         ballot(0);
         if (lds32(s_hyb, 0) != 0) {
@@ -688,9 +690,7 @@ macro mesh_hybrid_try_dma_warp0(ctrl_p, hctrl_p, shm_p, hcache_base, hband, deg,
             if (ln_ < lds32(s_hyb, 5)) {
                 reg u64 hp_ = ptr_add(hctrl_p, 768 + (ln_ << 6), 1);
                 if ((pmask & (1 << ldg8_persist(ptr_add(hp_, 53, 1)))) != 0) {
-                    reg u64 liova_ = is_peer != 0 ? (stg_iova_ + ldg64_u64(ptr_add(hp_, 40, 1))) : rcv_iova_;
-                    reg u32 lkey_ = is_peer != 0 ? ldg32_persist(ptr_add(hp_, 28, 1)) : ldg32_persist(ptr_add(hp_, 24, 1));
-                    mesh_hybrid_write_dma_wqe(shm_p, hp_, lds32(s_hyb, 16 + ln_), sbase_, liova_, lkey_, u64_lo(nbytes) + 8);
+                    mesh_hybrid_write_dma_wqe(shm_p, hp_, lds32(s_hyb, 16 + ln_), sbase_, is_peer, stg_iova_, rcv_iova_, u64_lo(nbytes) + 8);
                 }
             }
             ballot(0); mesh_hybrid_ring_warp0(hctrl_p, shm_p, hcache_base, ptr_add(hctrl_p, 768, 1), s_hyb, pmask, seq_v, tag_v, slot_v, nbytes);
@@ -722,7 +722,7 @@ macro mesh_prefetch_progress(pf_p, res_f, tid_v, s_stop, stop_idx) {
         for (reg u32 sp_ = 0; sp_ < spans_; sp_ += 1) {
             reg u32 bl_ = ldg32_persist(ptr_add(pf_p, 64 + (sp_ << 2), 1)); ext_ += u32_to_u64((bl_ + 16383) & 0xFFFFC000);
         }
-        reg u64 pos_ = res_f != 0 ? ldg64_u64(ptr_add(pf_p, 104, 1)) : 0; if (pos_ < ext_ && lds32(s_stop, stop_idx) == 0) { pos_ += 524288; }
+        reg u64 pos_ = 0; if (res_f != 0) { pos_ = ldg64_u64(ptr_add(pf_p, 104, 1)); } if (pos_ < ext_ && lds32(s_stop, stop_idx) == 0) { pos_ += 524288; }
         stg64(ptr_add(pf_p, 104, 1), pos_ < ext_ ? pos_ : ext_);
     }
 }

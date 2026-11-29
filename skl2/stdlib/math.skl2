@@ -625,17 +625,17 @@
     } else { out_ok = 1; }
 }
 @export macro kv_paged_slot_checked(IS_REPLICA, view, seq, pos, row, kind, page_slots, page_bytes, slot_bytes, out_addr, out_ok) {
-    out_ok = 0; out_addr = 0; reg u32 deg_ = param_u32(view, 40); reg u32 rk_ = param_u32(view, 44); reg u32 gr_ = param_u32(view, 48);
+    out_ok = 0; out_addr = 0; reg u32 sq_ = seq; reg u32 deg_ = param_u32(view, 40); reg u32 rk_ = param_u32(view, 44); reg u32 gr_ = param_u32(view, 48);
     reg u32 page_ = 0; reg u32 sip_ = 0; u32_divmod(pos, page_slots, page_, sip_);
     reg u32 own_ = rk_; if (deg_ > 1) { kv_shard_owner(deg_, gr_, pos, own_); }
     reg u32 seqc_ = param_u32(view, 20); reg u32 pts_ = param_u32(view, 16); reg u32 ppc_ = param_u32(view, 24);
-    if (own_ != rk_ || seq >= seqc_ || page_ >= pts_) {
-        reg u32 ec_ = (own_ != rk_) ? 10 : ((seq >= seqc_) ? 2 : 3);
-        frame_err_report(param_u64(view, 32), ec_, kind, row, seq, pos, (seq >= seqc_ && own_ == rk_) ? 0xFFFFFFFF : page_);
+    if (own_ != rk_ || sq_ >= seqc_ || page_ >= pts_) {
+        reg u32 ec_ = (own_ != rk_) ? 10 : ((sq_ >= seqc_) ? 2 : 3);
+        frame_err_report(param_u64(view, 32), ec_, kind, row, sq_, pos, (sq_ >= seqc_ && own_ == rk_) ? 0xFFFFFFFF : page_);
     } else {
-        reg u32 phys_ = ldg32_persist(ptr_add(param_u64(view, 8), seq * pts_ + page_, 4));
+        reg u32 phys_ = ldg32_persist(ptr_add(param_u64(view, 8), sq_ * pts_ + page_, 4));
         if (phys_ >= ppc_) {
-            frame_err_report(param_u64(view, 32), (phys_ == 0xFFFFFFFF) ? 4 : 5, kind, row, seq, pos, (phys_ == 0xFFFFFFFF) ? page_ : phys_);
+            frame_err_report(param_u64(view, 32), (phys_ == 0xFFFFFFFF) ? 4 : 5, kind, row, sq_, pos, (phys_ == 0xFFFFFFFF) ? page_ : phys_);
         } else {
             reg u32 pstr_ = page_bytes; reg u32 lsip_ = sip_;
             if constexpr (IS_REPLICA == 0) {
@@ -672,3 +672,4 @@
         kv_gather_slot_impl(1, view, seq, pos, row, kind, page_slots, slot_bytes, out_addr, out_ok);
     } else { kv_paged_slot_checked(1, view, seq, pos, row, kind, page_slots, page_bytes, slot_bytes, out_addr, out_ok); }
 }
+@export macro load_pos_pair(positions, r0, r1, rend, v0, v1, p0, p1) { v0 = (r0 < rend) ? 1 : 0; v1 = (r1 < rend) ? 1 : 0; p0 = 0; p1 = 0; if (v0 != 0) { p0 = ldg32_persist(ptr_add(positions, r0, 4)); } if (v1 != 0) { p1 = ldg32_persist(ptr_add(positions, r1, 4)); } }
