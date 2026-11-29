@@ -550,7 +550,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
     assert res_aud.returncode == 0, res_aud.stderr
     audit = json.loads(res_aud.stdout)
     assert not audit["model_files"], f"FORBIDDEN model-prefixed .skl2 files (use parameterized stdlib instead): {audit['model_files']}"
-    assert audit["total_lines"] <= 41703, f".skl2 line budget exceeded: {audit['total_lines']} > 41703"
+    assert audit["total_lines"] <= 29623, f".skl2 line budget exceeded: {audit['total_lines']} > 29623"
     assert audit["dup_cross"] == 0, f"cross-file 8-stmt structural duplicates must be 0, got {audit['dup_cross']} ({audit['top_dup_pairs'][:5]})"
     assert audit["dup_total"] == 0, f"repo-wide 8-stmt structural duplicates must be 0, got {audit['dup_total']} ({audit['top_dup_pairs'][:5]})"
     with tempfile.TemporaryDirectory() as tmp:
