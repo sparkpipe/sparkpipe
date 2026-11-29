@@ -61,15 +61,6 @@
 #define API_USAGE_JSON_BYTES (160u + API_CACHE_JSON_BYTES)
 #define API_WORKSPACE_POOL_SIZE 4u
 #define API_WORKSPACE_POOL_MAX_SYMBOLS (1024u * 1024u)
-#ifndef SPARK_BUILD_COMMIT
-#define SPARK_BUILD_COMMIT "unknown"
-#endif
-#ifndef SPARK_BUILD_BACKEND
-#define SPARK_BUILD_BACKEND "nvrm"
-#endif
-#ifndef SPARK_BUILD_KERNEL_PROVIDER
-#define SPARK_BUILD_KERNEL_PROVIDER "skl2"
-#endif
 
 typedef struct ApiOptions
 {

@@ -99,6 +99,7 @@ def main():
         source.write_text(HARNESS)
         subprocess.run([
             "cc", "-std=c11", "-O1", "-D_GNU_SOURCE", "-pthread",
+            "-DSPARK_BUILD_COMMIT=\"test\"", "-DSPARK_BUILD_BACKEND=\"test\"", "-DSPARK_BUILD_KERNEL_PROVIDER=\"skl2\"",
             "-I.", "-Iinclude", "-Isrc", "-Imodel-families/common/include",
             str(source), "build/libsparkpipe_runtime.a",
             "build/libsparkpipe_model_common.a", "build/libsparkpipe_core.a",
