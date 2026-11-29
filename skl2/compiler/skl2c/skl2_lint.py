@@ -11,6 +11,20 @@ STORE_CALLS = {
     "atomg_add_u32", "atomg_exch_u32", "atomg_add_u64", "atomg_max_u64", "atomg_cas_u64",
 }
 PDL_WAIT_CALLS, PDL_RELEASE_CALLS = {"pdl_wait", "acqbulk"}, {"pdl_release", "preexit"}
+MEM_CALL_PREFIXES = ("ldg", "lds", "stg", "sts", "dyn_lds", "dyn_sts", "atomg", "ldsm_", "cluster_lds32")
+LOAD_CALL_PREFIXES = ("ldg", "lds", "dyn_lds", "atomg", "ldsm_", "cluster_lds32")
+TERNARY_MEM_DEBT = {
+    "skl2/kernels/collective.skl2": 12, "skl2/kernels/recurrent.skl2": 12, "skl2/kernels/attention.skl2": 8,
+    "skl2/kernels/stage_mem.skl2": 7, "skl2/kernels/linear.skl2": 3, "skl2/kernels/moe_mma.skl2": 3,
+    "skl2/kernels/moe_route.skl2": 3, "skl2/kernels/head.skl2": 3, "skl2/stdlib/mma.skl2": 2, "skl2/kernels/mma_gemm.skl2": 2,
+}
+MACRO_MULTI_EVAL_DEBT = {
+    "skl2/kernels/moe_mma.skl2": 66, "skl2/kernels/collective.skl2": 47, "skl2/kernels/moe_route.skl2": 42,
+    "skl2/kernels/norm_rope.skl2": 38, "skl2/kernels/head.skl2": 24, "skl2/kernels/attention.skl2": 22,
+    "skl2/kernels/linear.skl2": 18, "skl2/kernels/hyperconn.skl2": 14, "skl2/kernels/route_quant.skl2": 13,
+    "skl2/kernels/stage_mem.skl2": 9, "skl2/kernels/indexer.skl2": 5, "skl2/kernels/recurrent.skl2": 4,
+    "skl2/stdlib/allreduce_ops.skl2": 2, "skl2/kernels/mma_gemm.skl2": 2,
+}
 
 
 def _sub_blocks(st):
@@ -23,7 +37,7 @@ def _sub_blocks(st):
 
 
 def _count_stmts(stmts):
-    return sum(1 + sum(_count_stmts(b) for b in _sub_blocks(st)) for st in stmts)
+    return sum((0 if st[0] == "unroll" else 1) + sum(_count_stmts(b) for b in _sub_blocks(st)) for st in stmts)
 
 
 def _expr_ccn(e):
@@ -41,7 +55,7 @@ def _ccn_and_depth(stmts, depth=0):
     ccn, max_d = 0, depth
     for st in stmts:
         k = st[0]
-        if k in ("if", "if_constexpr"):
+        if k == "if":
             c1, d1 = _ccn_and_depth(st[2], depth + 1)
             ccn += 1 + _expr_ccn(st[1]) + c1
             max_d = max(max_d, d1)
@@ -50,6 +64,11 @@ def _ccn_and_depth(stmts, depth=0):
                 c2, d2 = _ccn_and_depth(st[3], ed)
                 ccn += c2
                 max_d = max(max_d, d2)
+        elif k == "if_constexpr":
+            c1, d1 = _ccn_and_depth(st[2], depth)
+            c2, d2 = _ccn_and_depth(st[3], depth) if st[3] else (0, depth)
+            ccn += c1 + c2
+            max_d = max(max_d, d1, d2)
         elif k in ("for", "pipeline_for"):
             c1, d1 = _ccn_and_depth(st[7], depth + 1)
             ccn += 1 + _expr_ccn(st[5]) + c1
@@ -59,7 +78,7 @@ def _ccn_and_depth(stmts, depth=0):
             ccn += 1 + _expr_ccn(st[1]) + c1
             max_d = max(max_d, d1)
         elif k == "unroll":
-            c1, d1 = _ccn_and_depth(st[4], depth + 1)
+            c1, d1 = _ccn_and_depth(st[4], depth)
             ccn += c1
             max_d = max(max_d, d1)
         elif k == "decl" and st[4] is not None: ccn += _expr_ccn(st[4])
@@ -163,7 +182,7 @@ def audit_repo(root_dir, window=REPO_DUP_WINDOW):
 def _walk_expr(e, refs=None, calls=None):
     if not isinstance(e, tuple): return
     k = e[0]
-    if k == "ident" and refs is not None: refs.add(e[1])
+    if k == "ident" and refs is not None: (refs.append if isinstance(refs, list) else refs.add)(e[1])
     elif k == "call":
         if calls is not None: (calls.append if isinstance(calls, list) else calls.add)(e[1])
         for a in e[2]: _walk_expr(a, refs, calls)
@@ -261,7 +280,89 @@ def _check_pdl(kernel, macros):
         raise Skl2CompileError("E_PDL_HAZARD", f"PDL kernel {name} exits without calling preexit()/pdl_release()", file, kernel["line"])
 
 
+def _debt_key(path):
+    p = str(path).replace("\\", "/")
+    idx = p.find("skl2/")
+    return p[idx:] if idx >= 0 else p
+
+
+def _walk_stmt_exprs(stmts, fn, unrolls=()):
+    for st in stmts:
+        k, ln = st[0], st[-1]
+        if k in ("shared", "reg_array"): fn(st[3 if k == "shared" else 4], unrolls, ln)
+        elif k == "decl" and st[4] is not None: fn(st[4], unrolls, ln)
+        elif k == "assign": fn(st[2], unrolls, ln); fn(st[3], unrolls, ln)
+        elif k == "expr": fn(st[1], unrolls, ln)
+        elif k in ("if", "if_constexpr"): fn(st[1], unrolls, ln); _walk_stmt_exprs(st[2], fn, unrolls); _walk_stmt_exprs(st[3], fn, unrolls)
+        elif k == "while": fn(st[1], unrolls, ln); _walk_stmt_exprs(st[2], fn, unrolls)
+        elif k == "unroll": fn(st[2], unrolls, ln); fn(st[3], unrolls, ln); _walk_stmt_exprs(st[4], fn, unrolls + (st[1],))
+        elif k in ("for", "pipeline_for"):
+            fn(st[4], unrolls, ln); fn(st[5], unrolls, ln)
+            _walk_stmt_exprs([st[6]], fn, unrolls); _walk_stmt_exprs(st[7], fn, unrolls)
+
+
+def _check_ternary_and_macros(unit):
+    const_base, macros = set(unit["consts"]) | set(unit["codecs"]) | set(unit["epilogues"]), unit["macros"]
+    macro_uses = {}
+    for mn, m in macros.items():
+        cnt = {p: 0 for p in m["params"]}
+        def _cnt_e(e, _u, _ln, c=cnt):
+            rs = []
+            _walk_expr(e, refs=rs)
+            for r in rs:
+                if r in c: c[r] += 1
+        _walk_stmt_exprs(m["body"], _cnt_e)
+        macro_uses[mn] = cnt
+    tern_counts, me_counts = {}, {}
+
+    def check_tern_expr(e, consts, owner, file, ln):
+        if not isinstance(e, tuple): return
+        k = e[0]
+        if k == "ternary":
+            cr, cc = [], []
+            _walk_expr(e[1], refs=cr, calls=cc)
+            if cc or not set(cr).issubset(consts):
+                bc = []
+                _walk_expr(e[2], calls=bc); _walk_expr(e[3], calls=bc)
+                bad = [c for c in bc if c.startswith(MEM_CALL_PREFIXES)]
+                if bad:
+                    dk = _debt_key(file)
+                    tern_counts[dk] = tern_counts.get(dk, 0) + 1
+                    if tern_counts[dk] > TERNARY_MEM_DEBT.get(dk, 0):
+                        raise Skl2CompileError("E_EAGER_TERNARY_MEM", f"runtime ternary evaluates memory op {bad[0]}() eagerly in {owner}; use an if statement", file, ln)
+            for a in e[1:4]: check_tern_expr(a, consts, owner, file, ln)
+        elif k == "call":
+            for a in e[2]: check_tern_expr(a, consts, owner, file, ln)
+        elif k in ("un", "field"): check_tern_expr(e[2 if k == "un" else 1], consts, owner, file, ln)
+        elif k in ("bin", "index"): check_tern_expr(e[2 if k == "bin" else 1], consts, owner, file, ln); check_tern_expr(e[3 if k == "bin" else 2], consts, owner, file, ln)
+
+    def check_me_stmts(stmts, owner, file):
+        for st in stmts:
+            if st[0] == "expr" and st[1][0] == "call" and st[1][1] in macros:
+                mn = st[1][1]
+                for p, arg in zip(macros[mn]["params"], st[1][2]):
+                    if macro_uses[mn][p] > 1:
+                        cs = []
+                        _walk_expr(arg, calls=cs)
+                        bad = [c for c in cs if c.startswith(LOAD_CALL_PREFIXES) and not c.startswith("ldgsts")]
+                        if bad:
+                            dk = _debt_key(file)
+                            me_counts[dk] = me_counts.get(dk, 0) + 1
+                            if me_counts[dk] > MACRO_MULTI_EVAL_DEBT.get(dk, 0):
+                                raise Skl2CompileError("E_MACRO_MULTI_EVAL", f"passing memory load {bad[0]}() to multi-use param {p!r} ({macro_uses[mn][p]}x) of macro {mn} in {owner}; bind to a reg first", file, st[-1])
+            for b in _sub_blocks(st): check_me_stmts(b, owner, file)
+
+    for mn, m in macros.items():
+        _walk_stmt_exprs(m["body"], lambda e, u, ln, o=f"macro {mn}", f=m["file"], mp=set(m["params"]): check_tern_expr(e, const_base | mp | set(u), o, f, ln))
+        check_me_stmts(m["body"], f"macro {mn}", m["file"])
+    for k in list(unit["templates"].values()) + list(unit["kernels"]):
+        tp, o, f = set(k.get("tparams", ())), f"kernel {k['name']}", k["file"]
+        _walk_stmt_exprs(k["body"], lambda e, u, ln, oo=o, ff=f, t=tp: check_tern_expr(e, const_base | t | set(u), oo, ff, ln))
+        check_me_stmts(k["body"], o, f)
+
+
 def check_anti_slop(unit, allow_unused_lib=False):
+    _check_ternary_and_macros(unit)
     dup_items, all_calls = [], set()
     used_templates = {inst["template"] for inst in unit["instantiations"]}
     for mname, m in unit["macros"].items():

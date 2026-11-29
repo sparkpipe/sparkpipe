@@ -2,6 +2,7 @@
 import hashlib
 import json
 import pathlib
+import shutil
 import struct
 import subprocess
 import sys
@@ -676,8 +677,284 @@ def test_macro_param_shadows_template_field():
     assert "222" in body_str and "111" not in body_str, f"macro param C was shadowed by template param C: {body_str}"
 
 
+def test_skl2c_1_1_hardening():
+    # 1. unroll and if constexpr are exempted from MAX_NESTING = 4
+    unroll_ok = """
+    const FLAG = 1;
+    kernel[32, 32] unroll_deep_ok(global u32* dst, u32 n) {
+        reg u32 tid = tid_x();
+        reg u32 acc = 0;
+        if (tid < n) {
+            if (tid > 0) {
+                if (tid < 32) {
+                    if (tid != 5) {
+                        if constexpr (FLAG == 1) {
+                            unroll (i = 0..2) {
+                                unroll (j = 0..2) {
+                                    acc = acc + i + j;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        stg32(ptr_add(dst, tid, 4), acc);
+    }
+    """
+    compile_unit(parse_skl2_text(unroll_ok, file="neg_test.skl2"), arch="sm121")
+
+    # 2. E_EAGER_TERNARY_MEM rejects runtime ternary with memory op, allows const cond
+    expect_error(
+        """
+        kernel[32, 32] eager_tern_ldg(global u32* dst, global u32* src, u32 n) {
+            reg u32 tid = tid_x();
+            reg u32 v = tid < n ? ldg32_persist(ptr_add(src, tid, 4)) : 0;
+            stg32(ptr_add(dst, tid, 4), v);
+        }
+        """,
+        "E_EAGER_TERNARY_MEM",
+    )
+    expect_error(
+        """
+        kernel[32, 32] eager_tern_lds(global u32* dst, u32 n) {
+            shared u32 sm[32];
+            reg u32 tid = tid_x();
+            sts32(sm, tid, tid);
+            barrier();
+            reg u32 v = tid < n ? lds32(sm, tid) : 0;
+            stg32(ptr_add(dst, tid, 4), v);
+        }
+        """,
+        "E_EAGER_TERNARY_MEM",
+    )
+    const_tern_ok = """
+    const USE_LOAD = 1;
+    kernel[32, 32] const_tern_ok(global u32* dst, global u32* src) {
+        reg u32 tid = tid_x();
+        reg u32 v = USE_LOAD != 0 ? ldg32_persist(ptr_add(src, tid, 4)) : 0;
+        stg32(ptr_add(dst, tid, 4), v);
+    }
+    """
+    compile_unit(parse_skl2_text(const_tern_ok, file="neg_test.skl2"), arch="sm121")
+
+    # 3. E_PIPELINE_SHAPE rejects non-pipelinable pipeline for loops
+    expect_error(
+        """
+        kernel[32, 32] bad_pipe_noload(global u32* dst, u32 n) {
+            reg u32 tid = tid_x();
+            pipeline for (reg u32 i = 0; i < n; i += 1) {
+                stg32(ptr_add(dst, tid + i, 4), i);
+            }
+        }
+        """,
+        "E_PIPELINE_SHAPE",
+    )
+    expect_error(
+        """
+        kernel[32, 32] bad_pipe_cond(global u32* dst, global u32* src, u32 n) {
+            reg u32 tid = tid_x();
+            pipeline for (reg u32 i = 0; i != n; i += 1) {
+                reg u32 v = ldg32_persist(ptr_add(src, tid + i, 4));
+                stg32(ptr_add(dst, tid + i, 4), v);
+            }
+        }
+        """,
+        "E_PIPELINE_SHAPE",
+    )
+    good_pipe = """
+    kernel[32, 32] good_pipe_ok(global u32* dst, global u32* src, u32 n) {
+        reg u32 tid = tid_x();
+        reg u32 acc = 0;
+        pipeline for (reg u32 i = 0; i < n; i += 1) {
+            reg u32 v = ldg32_persist(ptr_add(src, tid + i, 4));
+            acc = acc + v;
+        }
+        stg32(ptr_add(dst, tid, 4), acc);
+    }
+    """
+    compile_unit(parse_skl2_text(good_pipe, file="neg_test.skl2"), arch="sm121")
+
+    # 4. Signed i32 >> emits SHF.R.S32.HI (0x00011400) while u32 >> emits SHF.R.U32.HI (0x00011600)
+    shf_src = """
+    kernel[32, 32] test_i32_u32_shr(global i32* os, global u32* ou, i32 a, u32 b, u32 sh) {
+        reg i32 s1 = a >> 1;
+        reg i32 s2 = a >> sh;
+        reg u32 u1 = b >> 1;
+        reg u32 u2 = b >> sh;
+        stg32(os, s1);
+        stg32(ptr_add(os, 1, 4), s2);
+        stg32(ou, u1);
+        stg32(ptr_add(ou, 1, 4), u2);
+    }
+    """
+    shf_imgs, _ = compile_unit(parse_skl2_text(shf_src, file="neg_test.skl2"), arch="sm121")
+    shf_insns = [(lo & 0xFFFF, hi & 0x0003FF00) for lo, hi in shf_imgs[0].insns if (lo & 0xFFF) in (0x819, 0x219) and (hi & 0x00010000)]
+    assert shf_insns.count((0x7819, 0x00011400)) >= 1, f"missing imm SHF.R.S32.HI: {shf_insns}"
+    assert shf_insns.count((0x7219, 0x00011400)) >= 1, f"missing reg SHF.R.S32.HI: {shf_insns}"
+    assert shf_insns.count((0x7819, 0x00011600)) >= 1, f"missing imm SHF.R.U32.HI: {shf_insns}"
+    assert shf_insns.count((0x7219, 0x00011600)) >= 1, f"missing reg SHF.R.U32.HI: {shf_insns}"
+
+    # 5. E_MACRO_MULTI_EVAL rejects passing memory load into multi-use macro param
+    expect_error(
+        """
+        macro dup_add(dst, x) {
+            stg32(dst, x + x);
+        }
+        kernel[32, 32] bad_macro_eval(global u32* dst, global u32* src) {
+            reg u32 tid = tid_x();
+            dup_add(ptr_add(dst, tid, 4), ldg32_persist(ptr_add(src, tid, 4)));
+        }
+        """,
+        "E_MACRO_MULTI_EVAL",
+    )
+    macro_ok = """
+    macro dup_add(dst, x) {
+        stg32(dst, x + x);
+    }
+    macro once_add(dst, x) {
+        stg32(dst, x + 1);
+    }
+    kernel[32, 32] ok_macro_eval(global u32* dst, global u32* src) {
+        reg u32 tid = tid_x();
+        reg u32 v = ldg32_persist(ptr_add(src, tid, 4));
+        dup_add(ptr_add(dst, tid, 4), v);
+        once_add(ptr_add(dst, tid + 32, 4), ldg32_persist(ptr_add(src, tid, 4)));
+    }
+    """
+    compile_unit(parse_skl2_text(macro_ok, file="neg_test.skl2"), arch="sm121")
+
+    # 6. ldgsts128_addr emits unconditional LDGSTS.E.128 with zfill_pred=PT (no predicate burn)
+    ldgsts_src = """
+    kernel[32, 32] test_ldgsts128_addr(global u32* dst, global u32* src) {
+        shared u32 sm[128];
+        reg u32 tid = tid_x();
+        reg u32 off = tid * 16;
+        ldgsts128_addr(off, ptr_add(src, tid, 16));
+        ldgdepbar();
+        depbar_le(0);
+        barrier();
+        reg u32 v = lds32(sm, tid * 4);
+        stg32(ptr_add(dst, tid, 4), v);
+    }
+    """
+    lg_imgs, _ = compile_unit(parse_skl2_text(ldgsts_src, file="neg_test.skl2"), arch="sm121")
+    ldgsts_ops = [(lo, hi) for lo, hi in lg_imgs[0].insns if (lo & 0xFFFF) == 0x7FAE]
+    assert len(ldgsts_ops) == 1, f"expected 1 LDGSTS.E.128 op, got {len(ldgsts_ops)}"
+    assert ((ldgsts_ops[0][1] >> 23) & 0x7) == 7, f"expected PT zfill_pred=7, got {(ldgsts_ops[0][1] >> 23) & 0x7}"
+
+
+def test_allreduce_stdlib_update_propagates_to_unpinned_and_preserves_pinned():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_root = pathlib.Path(tmp)
+        skl2_copy = tmp_root / "skl2"
+        shutil.copytree(SKL2_DIR, skl2_copy)
+        ar_file = skl2_copy / "stdlib" / "allreduce.skl2"
+        ar_file.write_text(
+            ar_file.read_text(encoding="utf-8")
+            + """
+@concept(allreduce)
+kernel[128, 32] allreduce_v5_probe(global u32* dst, u32 n) {
+    reg u32 tid = tid_x();
+    if (tid < n) { stg32(ptr_add(dst, tid, 4), tid + 5); }
+}
+
+primitive std.allreduce @v5 {
+    concept = allreduce;
+    arch = sm_121a;
+    bundle_select = ["allreduce_*"];
+    variant hybrid_v5_fast_128 {
+        kernel = allreduce_v5_probe;
+        rsag_fused_max_elements = 98304;
+        max_fused_bytes = 262144;
+    }
+    variant hybrid_dma_ring {
+        kernel = allreduce_combine_rmsnorm_bf16;
+    }
+    policy {
+        when msg_bytes <= 262144 && ranks <= 16 && topology == "hybrid_mode0" => hybrid_v5_fast_128;
+        default => hybrid_dma_ring;
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        fam_file = skl2_copy / "models" / "families.skl2"
+        fam_txt = fam_file.read_text(encoding="utf-8")
+        assert "model glm53 extends ReferenceMlaTransformer@latest {" in fam_txt
+        fam_file.write_text(
+            fam_txt.replace(
+                "model glm53 extends ReferenceMlaTransformer@latest {",
+                "model glm53 extends ReferenceMlaTransformer@latest {\n    use std.allreduce@v4;",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        copy_skl2c = skl2_copy / "compiler" / "skl2c" / "skl2c.py"
+        pol_latest = tmp_root / "policy_latest.h"
+        pol_unpinned = tmp_root / "policy_k31.h"
+        pol_unpinned_fb = tmp_root / "policy_k31_fb.h"
+        pol_pinned = tmp_root / "policy_glm53.h"
+        emb_latest = tmp_root / "emb_latest.h"
+        emb_unpinned_fb = tmp_root / "emb_k31_fb.h"
+        emb_pinned = tmp_root / "emb_glm53.h"
+        lock_out = tmp_root / "skl2.lock"
+        for cmd in (
+            [sys.executable, str(copy_skl2c), "--primitive", "std.allreduce", "--emit-policy-h", str(pol_latest)],
+            [sys.executable, str(copy_skl2c), "--model", "kimi_k31_pro", "--primitive", "std.allreduce", "--emit-policy-h", str(pol_unpinned)],
+            [sys.executable, str(copy_skl2c), "--model", "kimi_k31_pro", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_policy.h", "--emit-policy-h", str(pol_unpinned_fb)],
+            [sys.executable, str(copy_skl2c), "--model", "glm53", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_policy.h", "--emit-policy-h", str(pol_pinned)],
+            [sys.executable, str(copy_skl2c), "--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "ArV5", "--emit-embedded-h", str(emb_latest)],
+            [sys.executable, str(copy_skl2c), "--arch", "sm_121a", "--model", "kimi_k31_pro", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_embedded.h", "--prefix", "ArK31", "--emit-embedded-h", str(emb_unpinned_fb)],
+            [sys.executable, str(copy_skl2c), "--arch", "sm_121a", "--model", "glm53", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_embedded.h", "--prefix", "ArG53", "--emit-embedded-h", str(emb_pinned)],
+            [sys.executable, str(copy_skl2c), "lock", str(fam_file), "-o", str(lock_out)],
+        ):
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            assert res.returncode == 0, f"cmd failed: {cmd}\n{res.stderr}"
+
+        # Unpinned models automatically pick up @v5 and forward when --fallback-include is given
+        p_latest = pol_latest.read_text(encoding="utf-8")
+        p_k31 = pol_unpinned.read_text(encoding="utf-8")
+        assert '#define SKL2_ALLREDUCE_VERSION "v5"' in p_latest and '#define SKL2_ALLREDUCE_VERSION "v5"' in p_k31
+        assert "#define SKL2_ALLREDUCE_RSAG_FUSED_MAX_ELEMENTS 98304u" in p_latest
+        assert "#define SKL2_ALLREDUCE_RSAG_FUSED_MAX_ELEMENTS 98304u" in p_k31
+        assert "SKL2_VAR_ALLREDUCE_HYBRID_V5_FAST_128" in p_k31
+        assert pol_unpinned_fb.read_text(encoding="utf-8").strip() == '#include "build/skl2_allreduce_policy.h"'
+        assert emb_unpinned_fb.read_text(encoding="utf-8").strip() == '#include "build/skl2_allreduce_embedded.h"'
+
+        # Pinned glm53 stays frozen at @v4 and never falls back to @latest include
+        p_g53 = pol_pinned.read_text(encoding="utf-8")
+        assert '#include "build/skl2_allreduce_policy.h"' not in p_g53
+        assert '#define SKL2_ALLREDUCE_VERSION "v4"' in p_g53
+        assert "#define SKL2_ALLREDUCE_RSAG_FUSED_MAX_ELEMENTS 65536u" in p_g53
+        assert "SKL2_VAR_ALLREDUCE_HYBRID_EPILOGUE_FUSED_1CTA_128" in p_g53
+        assert "HYBRID_V5_FAST_128" not in p_g53
+        e_v5 = emb_latest.read_text(encoding="utf-8")
+        e_g53 = emb_pinned.read_text(encoding="utf-8")
+        assert '#include "build/skl2_allreduce_embedded.h"' not in e_g53
+        assert "ARV5_allreduce_v5_probe" in e_v5
+        assert "ARG53_mesh_fast_publish" in e_g53
+        assert hashlib.sha256(e_v5.encode()).hexdigest() != hashlib.sha256(e_g53.encode()).hexdigest()
+
+        # Lockfile reflects @v5 for all unpinned models and @v4 for pinned glm53
+        lock_doc = json.loads(lock_out.read_text(encoding="utf-8"))
+        assert lock_doc["primitives"]["std.allreduce"]["version"] == "v5"
+        assert lock_doc["resolved_models"]["glm53"]["resolved_primitives"]["std.allreduce"].startswith("v4:")
+        for unpinned in ("kimi_k31_pro", "deepseek_v41_flash", "qwen38_27b", "glm53_flash"):
+            assert lock_doc["resolved_models"][unpinned]["resolved_primitives"]["std.allreduce"].startswith("v5:"), unpinned
+
+    # Verify Makefile rebuild wiring: clean wipes build/, allreduce headers track stdlib + compiler and feed CUDA_HEADER_DEPS
+    mk = (ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "clean:\n\trm -rf build\n" in mk
+    assert "$(SKL2_ALLREDUCE_POLICY_H): skl2/stdlib/allreduce.skl2" in mk
+    assert "$(SKL2_ALLREDUCE_EMBEDDED): $(SKL2_COMPILER_DEPS)" in mk
+    assert "CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED)" in mk
+
+
 def main():
     test_anti_slop_hard_errors()
+    test_skl2c_1_1_hardening()
+    test_allreduce_stdlib_update_propagates_to_unpinned_and_preserves_pinned()
     test_macro_param_shadows_template_field()
     test_stdlib_policy_versioning_and_lockfile()
     test_differential_models_and_dedup()
