@@ -1124,57 +1124,89 @@ def _eff_from_ms(actual_ms: float | None, floor_ms: float) -> tuple[float, float
     return _clamp_score(raw), round(raw, 2)
 
 
+def extract_record_commit(record: dict[str, Any]) -> str | None:
+    raw = record.get("commit")
+    if not (isinstance(raw, str) and raw.strip()) and isinstance(record.get("build"), dict):
+        raw = record["build"].get("commit")
+    return raw.strip().lower() if isinstance(raw, str) and raw.strip() else None
+
+
+def infer_expected_commit(path: str | Path | None) -> str | None:
+    if path is None:
+        return None
+    parts = list(Path(str(path)).parts)
+    for idx, part in enumerate(parts[:-1]):
+        if part == "releases" and idx + 1 < len(parts):
+            m = re.search(r"(?:^|-)([0-9a-fA-F]{7,40})$", parts[idx + 1])
+            return m.group(1).lower() if m else None
+    if len(parts) >= 2:
+        m = re.search(r"(?:^|-)([0-9a-fA-F]{7,40})$", parts[-2])
+        if m and not re.fullmatch(r"[0-9]+", m.group(1)):
+            return m.group(1).lower()
+    return None
+
+
+def _commits_match(a: str, b: str) -> bool:
+    al, bl = a.lower(), b.lower()
+    return al == bl or (min(len(al), len(bl)) >= 7 and (al.startswith(bl) or bl.startswith(al)))
+
+
+def evaluate_provenance(
+    records: list[dict[str, Any]],
+    expected_commit: str | None = None,
+    strict_provenance: bool = False,
+    require_commit: bool = False,
+) -> dict[str, Any]:
+    commits = list(dict.fromkeys(c for r in records if (c := extract_record_commit(r))))
+    missing_rows = sum(1 for r in records if not extract_record_commit(r))
+    exp = expected_commit.strip().lower() if isinstance(expected_commit, str) and expected_commit.strip() else None
+    errors: list[str] = []
+    if len(commits) > 1:
+        errors.append("mixed_commits=" + ",".join(commits))
+    if exp:
+        bad = [c for c in commits if not _commits_match(c, exp)]
+        if bad:
+            errors.append(f"commit_mismatch={','.join(bad)}!={exp}")
+        if (strict_provenance or require_commit) and missing_rows > 0:
+            errors.append(f"missing_commit_rows={missing_rows}")
+    elif strict_provenance and missing_rows > 0:
+        errors.append(f"missing_commit_rows={missing_rows}")
+    return {"valid": not errors, "commits": commits, "expected_commit": exp, "missing_commit_rows": missing_rows, "errors": errors}
+
+
 def evaluate_gates(record: dict[str, Any]) -> dict[str, Any]:
     gates = record.get("gates")
-    if not isinstance(gates, dict) or not gates:
-        return {
-            "status": "UNVERIFIED",
-            "valid": False,
-            "failed_gates": [],
-            "prose_exact": None,
-            "code_exact": None,
-            "prefix_exact": None,
-            "errors": None,
-        }
-    prose_exact = gates.get("prose_exact", gates.get("spec_exact_prose"))
-    code_exact = gates.get("code_exact", gates.get("spec_exact_code"))
-    prefix_exact = gates.get("prefix_exact", gates.get("gate_gx_exact"))
-    errors = gates.get("errors", 0)
-    ooms = gates.get("ooms", 0)
-    xids = gates.get("xids", 0)
+    gdict = gates if isinstance(gates, dict) else {}
+    timeout = bool(record.get("timeout") or gdict.get("timeout"))
+    row_status = str(record.get("status") or "").strip().upper()
+    row_failed = row_status in ("INVALID", "FAILED", "TIMEOUT", "ERROR")
     failed: list[str] = []
+    if timeout:
+        failed.append("timeout")
+    if row_failed and (not timeout or row_status != "TIMEOUT"):
+        failed.append(f"status={row_status.lower()}")
+    if not gdict:
+        return {"status": "INVALID" if failed else "UNVERIFIED", "valid": False, "failed_gates": failed, "prose_exact": None, "code_exact": None, "prefix_exact": None, "errors": None}
+    prose_exact = gdict.get("prose_exact", gdict.get("spec_exact_prose"))
+    code_exact = gdict.get("code_exact", gdict.get("spec_exact_code"))
+    prefix_exact = gdict.get("prefix_exact", gdict.get("gate_gx_exact"))
+    errors, ooms, xids = gdict.get("errors", 0), gdict.get("ooms", 0), gdict.get("xids", 0)
     if prose_exact is False:
         failed.append("spec_exact_prose")
     if code_exact is False:
         failed.append("spec_exact_code")
     if prefix_exact is False:
         failed.append("prefix_exact_gx")
-    if isinstance(errors, (int, float)) and errors > 0:
-        failed.append(f"errors={int(errors)}")
-    if isinstance(ooms, (int, float)) and ooms > 0:
-        failed.append(f"ooms={int(ooms)}")
-    if isinstance(xids, (int, float)) and xids > 0:
-        failed.append(f"xids={int(xids)}")
-
+    for tag, val in (("errors", errors), ("ooms", ooms), ("xids", xids)):
+        if isinstance(val, (int, float)) and val > 0:
+            failed.append(f"{tag}={int(val)}")
     if failed:
-        status = "INVALID"
-        valid = False
+        status, valid = "INVALID", False
     elif prose_exact is True and code_exact is True and prefix_exact is True and errors == 0:
-        status = "VALID"
-        valid = True
+        status, valid = "VALID", True
     else:
-        status = "UNVERIFIED"
-        valid = False
-
-    return {
-        "status": status,
-        "valid": valid,
-        "failed_gates": failed,
-        "prose_exact": prose_exact,
-        "code_exact": code_exact,
-        "prefix_exact": prefix_exact,
-        "errors": errors,
-    }
+        status, valid = "UNVERIFIED", False
+    return {"status": status, "valid": valid, "failed_gates": failed, "prose_exact": prose_exact, "code_exact": code_exact, "prefix_exact": prefix_exact, "errors": errors}
 
 
 def _extract_batch_map(metrics: dict[str, Any]) -> dict[int, dict[str, Any]]:
@@ -1612,31 +1644,17 @@ def score_model(record: dict[str, Any], hardware_name: str) -> dict[str, Any]:
     roi_items.sort(key=lambda item: item["headroom_rais_pts"], reverse=True)
 
     return {
-        "rais_version": RAIS_VERSION,
-        "model": model_name,
-        "engine": record.get("engine", "unknown"),
-        "stack_badge": stack_badge,
-        "tier_run": record.get("tier", "custom"),
-        "hardware": hw.name,
-        "model_tier": model.tier,
-        "fleet_weight": model.fleet_weight,
-        "canonical_model": model.canonical_model or model.name,
-        "dtype": model.dtype,
-        "active_params_b": round(model.active_params_b, 2),
-        "gates": gate_info,
-        "status": gate_info["status"],
-        "certified_rais": certified_rais,
-        "raw_rais": raw_rais,
-        "base_roofline_r": base_roofline_r,
-        "speculation_summary": {
-            "alpha": round(alpha_mean, 3),
-            "inv_v_b1": round(inv_v_b1, 4),
-            "inv_v_b8": round(inv_v_b8, 4),
-            "p2_score": pillar_scores["P2"],
-        },
-        "pillars": pillar_scores,
-        "submetrics": submetrics,
-        "roi_table": roi_items,
+        "rais_version": RAIS_VERSION, "model": model_name, "engine": record.get("engine", "unknown"),
+        "stack_badge": stack_badge, "tier_run": record.get("tier", "custom"), "hardware": hw.name,
+        "model_tier": model.tier, "fleet_weight": model.fleet_weight,
+        "canonical_model": model.canonical_model or model.name, "dtype": model.dtype,
+        "active_params_b": round(model.active_params_b, 2), "commit": extract_record_commit(record),
+        "backend": record.get("backend") or (record.get("build") or {}).get("backend") if isinstance(record.get("build"), dict) else record.get("backend"),
+        "kernel_provider": record.get("kernel_provider") or (record.get("build") or {}).get("kernel_provider") if isinstance(record.get("build"), dict) else record.get("kernel_provider"),
+        "gates": gate_info, "status": gate_info["status"], "certified_rais": certified_rais,
+        "raw_rais": raw_rais, "base_roofline_r": base_roofline_r,
+        "speculation_summary": {"alpha": round(alpha_mean, 3), "inv_v_b1": round(inv_v_b1, 4), "inv_v_b8": round(inv_v_b8, 4), "p2_score": pillar_scores["P2"]},
+        "pillars": pillar_scores, "submetrics": submetrics, "roi_table": roi_items,
     }
 
 
@@ -1677,15 +1695,14 @@ def score_fleet(
     divisor: float = DEFAULT_DIVISOR,
     basket_id: str = DEFAULT_BASKET_ID,
     stack_badge_override: str | None = None,
+    expected_commit: str | None = None,
+    strict_provenance: bool = False,
+    require_commit: bool = False,
 ) -> dict[str, Any]:
     if divisor <= 0.0:
         raise ValueError(f"index divisor must be positive (got {divisor})")
     hw = resolve_hardware(hardware_name)
-    badge_override = (
-        stack_badge_override.strip()
-        if isinstance(stack_badge_override, str) and stack_badge_override.strip()
-        else None
-    )
+    badge_override = stack_badge_override.strip() if isinstance(stack_badge_override, str) and stack_badge_override.strip() else None
     per_model = []
     for rec in records:
         scored = score_model(rec, hw.name)
@@ -1699,58 +1716,48 @@ def score_fleet(
             by_canonical[canon] = item
 
     weights = weights_override if weights_override is not None else default_fleet_weights()
-    covered_weight = 0.0
-    weighted_sum = 0.0
-    strict_sum = 0.0
-    any_invalid = False
+    expected_models = sorted(k for k, v in weights.items() if float(v) > 0.0)
+    missing_models = [k for k in expected_models if k not in by_canonical]
+    failed_models: dict[str, list[str]] = {}
+    covered_weight = weighted_sum = strict_sum = 0.0
+    any_invalid = any(m["status"] == "INVALID" for m in per_model)
     fleet_roi: list[dict[str, Any]] = []
 
-    for canon, item in by_canonical.items():
+    for canon, item in sorted(by_canonical.items()):
+        if item["status"] != "VALID":
+            failed_models[canon] = list(item["gates"]["failed_gates"]) or [item["status"].lower()]
         w = float(weights.get(canon, 0.0))
         if w <= 0.0:
             continue
         covered_weight += w
-        if item["status"] == "INVALID":
-            any_invalid = True
         score_val = 0.0 if item["certified_rais"] is None else item["certified_rais"]
         weighted_sum += w * score_val
         strict_sum += w * score_val
         for roi in item["roi_table"]:
-            fleet_roi.append({
-                "model": item["model"],
-                "submetric": roi["submetric"],
-                "pillar": roi["pillar"],
-                "label": roi["label"],
-                "model_weight_pct": round(w * 100.0, 2),
-                "current_score": roi["current_score"],
-                "model_headroom_pts": roi["headroom_rais_pts"],
-                "fleet_headroom_pts": round(w * roi["headroom_rais_pts"], 4),
-                "bottleneck": roi["bottleneck"],
-            })
+            fleet_roi.append({"model": item["model"], "submetric": roi["submetric"], "pillar": roi["pillar"], "label": roi["label"], "model_weight_pct": round(w * 100.0, 2), "current_score": roi["current_score"], "model_headroom_pts": roi["headroom_rais_pts"], "fleet_headroom_pts": round(w * roi["headroom_rais_pts"], 4), "bottleneck": roi["bottleneck"]})
 
     fleet_roi.sort(key=lambda entry: entry["fleet_headroom_pts"], reverse=True)
     raw_covered_exact = (weighted_sum / covered_weight) if covered_weight > 0.0 else 0.0
-    fleet_rais_covered = round(raw_covered_exact, 2)
-    fleet_rais_strict = round(strict_sum, 2)
-    fleet_rais_raw_index = round(raw_covered_exact / divisor, 2)
+    fleet_rais_covered, fleet_rais_strict, fleet_rais_raw_index = round(raw_covered_exact, 2), round(strict_sum, 2), round(raw_covered_exact / divisor, 2)
     unique_badges = list(dict.fromkeys(m["stack_badge"] for m in per_model if m.get("stack_badge")))
-
+    provenance = evaluate_provenance(records, expected_commit=expected_commit, strict_provenance=strict_provenance, require_commit=require_commit)
+    require_full_basket = hw.ranks >= 8 or weights_override is not None
+    fleet_invalid = bool(any_invalid or not provenance["valid"] or (require_full_basket and missing_models))
+    valid_basket = sum(1 for k in expected_models if k in by_canonical and by_canonical[k]["status"] == "VALID")
+    valid_models = valid_basket if any(k in by_canonical for k in expected_models) else sum(1 for m in per_model if m["status"] == "VALID")
+    total_models = len(expected_models) if require_full_basket else len(per_model)
+    fleet_status = "INVALID" if fleet_invalid else ("VALID" if all(m["status"] == "VALID" for m in per_model) and per_model else "UNVERIFIED")
     return {
-        "rais_version": RAIS_VERSION,
-        "basket_id": basket_id,
-        "index_divisor": round(divisor, 8),
-        "hardware": asdict(hw),
+        "rais_version": RAIS_VERSION, "basket_id": basket_id, "index_divisor": round(divisor, 8), "hardware": asdict(hw),
         "stack_badge": unique_badges[0] if len(unique_badges) == 1 else (", ".join(unique_badges) if unique_badges else None),
-        "model_count": len(per_model),
-        "fleet_coverage_pct": round(covered_weight * 100.0, 2),
-        "fleet_status": "INVALID" if any_invalid else ("VALID" if all(m["status"] == "VALID" for m in per_model) and per_model else "UNVERIFIED"),
-        "fleet_rais_covered": None if any_invalid else fleet_rais_covered,
-        "fleet_rais_strict": None if any_invalid else fleet_rais_strict,
-        "fleet_rais_index": None if any_invalid else fleet_rais_raw_index,
-        "fleet_rais_raw_covered": fleet_rais_covered,
-        "fleet_rais_raw_index": fleet_rais_raw_index,
-        "models": per_model,
-        "fleet_roi_top": fleet_roi[:20],
+        "model_count": len(per_model), "valid_models": valid_models, "total_models": total_models,
+        "fleet_coverage_pct": round(covered_weight * 100.0, 2), "fleet_status": fleet_status,
+        "fleet_rais_covered": None if fleet_invalid else fleet_rais_covered,
+        "fleet_rais_strict": None if fleet_invalid else fleet_rais_strict,
+        "fleet_rais_index": None if fleet_invalid else fleet_rais_raw_index,
+        "fleet_rais_raw_covered": fleet_rais_covered, "fleet_rais_raw_index": fleet_rais_raw_index,
+        "failed_models": failed_models, "missing_models": missing_models, "provenance": provenance,
+        "models": per_model, "fleet_roi_top": fleet_roi[:20],
     }
 
 
@@ -1831,43 +1838,45 @@ def reconstitute_basket(
     }
 
 
-def compare_reports(report_a: dict[str, Any], report_b: dict[str, Any], label_a: str, label_b: str) -> dict[str, Any]:
+def compare_reports(
+    report_a: dict[str, Any],
+    report_b: dict[str, Any],
+    label_a: str,
+    label_b: str,
+    weights_override: dict[str, float] | None = None,
+) -> dict[str, Any]:
     map_a = {m["model"]: m for m in report_a["models"]}
     map_b = {m["model"]: m for m in report_b["models"]}
     common = sorted(set(map_a) & set(map_b))
-    rows = []
+    only_in_a = sorted(set(map_a) - set(map_b))
+    only_in_b = sorted(set(map_b) - set(map_a))
+    weights = weights_override if weights_override is not None else default_fleet_weights()
+    rows, by_canon = [], {}
     for model_name in common:
-        ma = map_a[model_name]
-        mb = map_b[model_name]
+        ma, mb = map_a[model_name], map_b[model_name]
+        canon = ma["canonical_model"]
+        if canon not in by_canon or model_name == canon:
+            by_canon[canon] = (ma, mb)
         rows.append({
-            "model": model_name,
-            "status_a": ma["status"],
-            "status_b": mb["status"],
-            "stack_badge_a": ma.get("stack_badge"),
-            "stack_badge_b": mb.get("stack_badge"),
-            "rais_a": ma["raw_rais"],
-            "rais_b": mb["raw_rais"],
-            "delta_rais": round(mb["raw_rais"] - ma["raw_rais"], 2),
-            "r_a": ma["base_roofline_r"],
-            "r_b": mb["base_roofline_r"],
-            "delta_r": round(mb["base_roofline_r"] - ma["base_roofline_r"], 2),
-            "pillars_delta": {
-                p: round(mb["pillars"][p] - ma["pillars"][p], 2) for p in PILLAR_ORDER
-            },
-            "submetrics_delta": {
-                k: round(mb["submetrics"][k]["score"] - ma["submetrics"][k]["score"], 2) for k in SUBMETRIC_WEIGHTS
-            },
+            "model": model_name, "status_a": ma["status"], "status_b": mb["status"],
+            "stack_badge_a": ma.get("stack_badge"), "stack_badge_b": mb.get("stack_badge"),
+            "rais_a": ma["raw_rais"], "rais_b": mb["raw_rais"], "delta_rais": round(mb["raw_rais"] - ma["raw_rais"], 2),
+            "r_a": ma["base_roofline_r"], "r_b": mb["base_roofline_r"], "delta_r": round(mb["base_roofline_r"] - ma["base_roofline_r"], 2),
+            "pillars_delta": {p: round(mb["pillars"][p] - ma["pillars"][p], 2) for p in PILLAR_ORDER},
+            "submetrics_delta": {k: round(mb["submetrics"][k]["score"] - ma["submetrics"][k]["score"], 2) for k in SUBMETRIC_WEIGHTS},
         })
+    w_items = [(float(weights.get(c, 0.0)), pair) for c, pair in by_canon.items() if float(weights.get(c, 0.0)) > 0.0]
+    if not w_items and common:
+        w_items = [(1.0, (map_a[m], map_b[m])) for m in common]
+    w_tot = sum(w for w, _ in w_items)
+    shared_a = round(sum(w * p[0]["raw_rais"] for w, p in w_items) / w_tot, 2) if w_tot > 0.0 else 0.0
+    shared_b = round(sum(w * p[1]["raw_rais"] for w, p in w_items) / w_tot, 2) if w_tot > 0.0 else 0.0
     return {
-        "rais_version": RAIS_VERSION,
-        "hardware": report_a["hardware"]["name"],
-        "label_a": label_a,
-        "label_b": label_b,
-        "stack_badge_a": report_a.get("stack_badge"),
-        "stack_badge_b": report_b.get("stack_badge"),
-        "fleet_rais_a": report_a["fleet_rais_raw_covered"],
-        "fleet_rais_b": report_b["fleet_rais_raw_covered"],
-        "delta_fleet_rais": round(report_b["fleet_rais_raw_covered"] - report_a["fleet_rais_raw_covered"], 2),
+        "rais_version": RAIS_VERSION, "hardware": report_a["hardware"]["name"], "label_a": label_a, "label_b": label_b,
+        "stack_badge_a": report_a.get("stack_badge"), "stack_badge_b": report_b.get("stack_badge"),
+        "shared_lanes": len(common), "only_in_a": only_in_a, "only_in_b": only_in_b,
+        "fleet_rais_a": shared_a, "fleet_rais_b": shared_b, "delta_fleet_rais": round(shared_b - shared_a, 2),
+        "full_fleet_rais_a": report_a["fleet_rais_raw_covered"], "full_fleet_rais_b": report_b["fleet_rais_raw_covered"],
         "models": rows,
     }
 
@@ -2065,8 +2074,11 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"# RAIS v{report['rais_version']} Scorecard — `{hw['name']}`",
         "",
         f"- **Hardware:** {hw['description']} (`{hw['ranks']}x`, {hw['mem_bw_gb_s_per_rank']:.0f} GB/s/rank, {hw['fp8_tflops_per_rank']:.0f} FP8 / {hw['bf16_tflops_per_rank']:.0f} BF16 TFLOPS/rank, {hw['net_bw_gb_s_per_rank']:.1f} GB/s/rank net @ {hw['net_hop_us']:.0f} us, {hw['nvme_bw_gb_s_per_rank']:.1f} GB/s NVMe, {hw['ram_gib_per_rank']:.0f} GiB RAM / {hw['os_reserve_gib_per_rank']:.0f} GiB OS reserve){stack_line}",
-        f"- **Fleet Status:** `{report['fleet_status']}` | **Basket:** `{report['basket_id']}` (divisor `{report['index_divisor']:.6f}`) | **Coverage:** {report['fleet_coverage_pct']:.1f}% ({report['model_count']} models)",
+        f"- **Fleet Status:** `{report['fleet_status']}` | **Basket:** `{report['basket_id']}` (divisor `{report['index_divisor']:.6f}`) | **Coverage:** {report['fleet_coverage_pct']:.1f}% ({report.get('valid_models', report['model_count'])}/{report.get('total_models', report['model_count'])} valid)",
         f"- **Fleet Aggregate RAIS (covered):** `{report['fleet_rais_covered'] if report['fleet_rais_covered'] is not None else 'INVALID'}` (raw: {report['fleet_rais_raw_covered']:.2f}) | **RAIS Index:** `{report['fleet_rais_index'] if report['fleet_rais_index'] is not None else 'INVALID'}` | **Strict Fleet RAIS:** `{report['fleet_rais_strict'] if report['fleet_rais_strict'] is not None else 'INVALID'}`",
+        *([f"- **Missing Basket Lanes:** {', '.join(report['missing_models'])}"] if report.get("missing_models") else []),
+        *([f"- **Failed Lanes:** {', '.join(k + ' (' + ','.join(v) + ')' for k, v in report['failed_models'].items())}"] if report.get("failed_models") else []),
+        *([f"- **Provenance Errors:** {', '.join(report['provenance']['errors'])}"] if (report.get("provenance") or {}).get("errors") else []),
         "",
         "## Model Summary",
         "",
@@ -2137,7 +2149,9 @@ def render_compare_markdown(cmp_report: dict[str, Any]) -> str:
     lines = [
         f"# RAIS v{cmp_report['rais_version']} Comparison — `{la}` vs `{lb}` on `{cmp_report['hardware']}`",
         "",
-        f"- **Fleet Aggregate RAIS:** `{la}` = **{cmp_report['fleet_rais_a']:.2f}** vs `{lb}` = **{cmp_report['fleet_rais_b']:.2f}** (Δ = **{cmp_report['delta_fleet_rais']:+.2f}**){stack_note}",
+        f"- **Fleet Aggregate RAIS (`shared_lanes={cmp_report['shared_lanes']}`):** `{la}` = **{cmp_report['fleet_rais_a']:.2f}** vs `{lb}` = **{cmp_report['fleet_rais_b']:.2f}** (Δ = **{cmp_report['delta_fleet_rais']:+.2f}**){stack_note}",
+        *([f"- **Excluded from delta (only in `{la}`):** {', '.join(cmp_report['only_in_a'])}"] if cmp_report.get("only_in_a") else []),
+        *([f"- **Excluded from delta (only in `{lb}`):** {', '.join(cmp_report['only_in_b'])}"] if cmp_report.get("only_in_b") else []),
         "",
         f"| Model | {la} RAIS | {lb} RAIS | dRAIS | dR | dP1 | dP2 | dP3 | dP4 | dP5 | Status ({la}/{lb}) |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |",
@@ -2174,13 +2188,13 @@ def render_html_data(report: dict[str, Any], receipt_label: str | Path | None = 
     hw_name = report["hardware"]["name"]
     clean_receipt = sanitize_receipt_label(receipt_label, hardware=hw_name) if receipt_label is not None else None
     fleet_obj: dict[str, Any] = {
-        "status": report["fleet_status"],
-        "coverage_pct": report["fleet_coverage_pct"],
-        "rais_covered": report["fleet_rais_covered"],
-        "rais_strict": report["fleet_rais_strict"],
-        "rais_index": report["fleet_rais_index"],
-        "rais_raw_covered": report["fleet_rais_raw_covered"],
+        "status": report["fleet_status"], "coverage_pct": report["fleet_coverage_pct"],
+        "valid_models": report.get("valid_models", report["model_count"]), "total_models": report.get("total_models", report["model_count"]),
+        "rais_covered": report["fleet_rais_covered"], "rais_strict": report["fleet_rais_strict"],
+        "rais_index": report["fleet_rais_index"], "rais_raw_covered": report["fleet_rais_raw_covered"],
         "rais_raw_index": report["fleet_rais_raw_index"],
+        "failed_models": report.get("failed_models", {}), "missing_models": report.get("missing_models", []),
+        "provenance": report.get("provenance"),
     }
     if report.get("stack_badge"):
         fleet_obj["stack_badge"] = report["stack_badge"]
@@ -2237,6 +2251,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_score.add_argument("--divisor", type=float, default=None, help="Optional S&P/DJIA continuity divisor.")
     p_score.add_argument("--basket-id", default=None, help="Optional basket identifier.")
     p_score.add_argument("--stack-badge", default=None, help="Optional display-only stack badge metadata.")
+    p_score.add_argument("--expected-commit", default=None, help="Require all rows to match this commit SHA.")
+    p_score.add_argument("--strict-provenance", action="store_true", help="Fail VALID if any row lacks build commit provenance.")
     p_score.add_argument("--format", default="markdown", choices=("markdown", "json", "html-data"))
     p_score.add_argument("--output", help="Optional output file path.")
 
@@ -2335,13 +2351,11 @@ def main(argv: list[str] | None = None) -> int:
                 basket_id = file_basket
             if args.divisor is None and file_div is not None:
                 divisor = file_div
+        exp_commit = args.expected_commit or infer_expected_commit(Path(args.results))
         report = score_fleet(
-            records,
-            args.hardware,
-            weights_override=weights_override,
-            divisor=divisor,
-            basket_id=basket_id,
-            stack_badge_override=args.stack_badge,
+            records, args.hardware, weights_override=weights_override, divisor=divisor, basket_id=basket_id,
+            stack_badge_override=args.stack_badge, expected_commit=exp_commit,
+            strict_provenance=args.strict_provenance, require_commit=bool(args.expected_commit),
         )
         if args.format == "json":
             emit_output(json.dumps(report, indent=2), args.output)
@@ -2359,23 +2373,9 @@ def main(argv: list[str] | None = None) -> int:
             weights_override, basket_id, file_div = load_weights_file(Path(args.weights))
             if args.divisor is None and file_div is not None:
                 divisor = file_div
-        rep_a = score_fleet(
-            load_jsonl(Path(args.engine_a)),
-            args.hardware,
-            weights_override=weights_override,
-            divisor=divisor,
-            basket_id=basket_id,
-            stack_badge_override=args.stack_badge_a,
-        )
-        rep_b = score_fleet(
-            load_jsonl(Path(args.engine_b)),
-            args.hardware,
-            weights_override=weights_override,
-            divisor=divisor,
-            basket_id=basket_id,
-            stack_badge_override=args.stack_badge_b,
-        )
-        cmp_rep = compare_reports(rep_a, rep_b, args.label_a, args.label_b)
+        rep_a = score_fleet(load_jsonl(Path(args.engine_a)), args.hardware, weights_override=weights_override, divisor=divisor, basket_id=basket_id, stack_badge_override=args.stack_badge_a, expected_commit=infer_expected_commit(Path(args.engine_a)))
+        rep_b = score_fleet(load_jsonl(Path(args.engine_b)), args.hardware, weights_override=weights_override, divisor=divisor, basket_id=basket_id, stack_badge_override=args.stack_badge_b, expected_commit=infer_expected_commit(Path(args.engine_b)))
+        cmp_rep = compare_reports(rep_a, rep_b, args.label_a, args.label_b, weights_override=weights_override)
         if args.format in ("json", "html-data"):
             emit_output(json.dumps(cmp_rep, indent=2), args.output)
         else:

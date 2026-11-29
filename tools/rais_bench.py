@@ -301,6 +301,71 @@ def percentile(values: list[float], pct: float) -> float | None:
     return ordered[idx]
 
 
+def _http_get_json(base_url: str, suffix: str, api_key: str | None, timeout: float) -> dict[str, Any] | None:
+    parsed = urllib.parse.urlparse(base_url.rstrip("/"))
+    path = (parsed.path.rstrip("/") if parsed.path else "") + suffix
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    conn = make_connection(parsed, min(timeout, 10.0))
+    try:
+        conn.request("GET", path, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", "replace")
+        if resp.status != 200 or not raw.strip():
+            return None
+        doc = json.loads(raw)
+        return doc if isinstance(doc, dict) else None
+    except Exception:
+        return None
+    finally:
+        conn.close()
+
+
+def _local_git_commit() -> str | None:
+    try:
+        proc = subprocess.run(["git", "-C", str(SCRIPT_DIR.parent), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5.0, check=False)
+        val = proc.stdout.strip()
+        return val if proc.returncode == 0 and val else None
+    except Exception:
+        return None
+
+
+def probe_server_provenance(base_url: str, api_key: str | None = None, timeout: float = 10.0) -> dict[str, Any]:
+    docs: list[dict[str, Any]] = []
+    for ep in ("/health", "/v1/models"):
+        doc = _http_get_json(base_url, ep, api_key, timeout)
+        if not doc:
+            continue
+        docs.append(doc)
+        if isinstance(doc.get("build"), dict):
+            docs.append(doc["build"])
+        if isinstance(doc.get("data"), list) and doc["data"] and isinstance(doc["data"][0], dict):
+            docs.append(doc["data"][0])
+
+    def pick(*keys: str) -> str | None:
+        for d in docs:
+            for k in keys:
+                v = d.get(k)
+                if isinstance(v, str) and v.strip():
+                    return v.strip()
+        return None
+
+    commit = pick("commit", "git_commit", "build_commit", "sha")
+    binary_sha256 = pick("binary_sha256", "binary_hash")
+    backend = pick("backend", "runtime_backend", "gpu_backend")
+    kernel_provider = pick("kernel_provider", "kernels", "provider")
+    host = (urllib.parse.urlparse(base_url).hostname or "").lower()
+    if commit:
+        source = "server"
+    elif host in ("", "127.0.0.1", "localhost", "::1", "0.0.0.0"):
+        commit = _local_git_commit()
+        source = "local_git" if commit else "unreported"
+    else:
+        source = "unreported"
+    return {"commit": commit, "binary_sha256": binary_sha256, "backend": backend, "kernel_provider": kernel_provider, "source": source}
+
+
 def make_connection(parsed: urllib.parse.ParseResult, timeout: float) -> http.client.HTTPConnection:
     if parsed.scheme == "https":
         return http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=timeout)
@@ -369,20 +434,7 @@ def stream_completion(
         http_status = response.status
         if http_status != 200:
             raw_err = response.read().decode("utf-8", "replace")
-            error = {"http_status": http_status, "body": raw_err[:400]}
-            return {
-                "started": started,
-                "http_status": http_status,
-                "token_times": token_times,
-                "token_ids": token_ids,
-                "event_times": event_times,
-                "event_token_counts": event_token_counts,
-                "text": "",
-                "usage": None,
-                "spec_stats": None,
-                "error": error,
-                "finish_reason": None,
-            }
+            return {"started": started, "http_status": http_status, "token_times": token_times, "token_ids": token_ids, "event_times": event_times, "event_token_counts": event_token_counts, "text": "", "usage": None, "spec_stats": None, "error": {"http_status": http_status, "body": raw_err[:400]}, "finish_reason": None}
         buffer = b""
         while True:
             chunk = response.read1(65536) if hasattr(response, "read1") else response.read(65536)
@@ -440,19 +492,7 @@ def stream_completion(
     finally:
         conn.close()
 
-    return {
-        "started": started,
-        "http_status": http_status,
-        "token_times": token_times,
-        "token_ids": token_ids,
-        "event_times": event_times,
-        "event_token_counts": event_token_counts,
-        "text": "".join(text_parts),
-        "usage": usage,
-        "spec_stats": spec_stats,
-        "error": error,
-        "finish_reason": finish,
-    }
+    return {"started": started, "http_status": http_status, "token_times": token_times, "token_ids": token_ids, "event_times": event_times, "event_token_counts": event_token_counts, "text": "".join(text_parts), "usage": usage, "spec_stats": spec_stats, "error": error, "finish_reason": finish}
 
 
 def read_engine_measurements(api_log_path: str | None) -> dict[str, int] | None:
@@ -669,50 +709,10 @@ def run_concurrent_batch(
 def tier_plan(tier: str, model_spec: rais_score.ModelSpec, max_batch: int) -> dict[str, Any]:
     ctx_cap = max(4096, model_spec.context_tokens - 512)
     if tier == "fast":
-        return {
-            "tier": "fast",
-            "estimated_minutes": "3-4",
-            "b1_short_tokens": 128,
-            "b1_repeats": 2,
-            "b1_long_ctx": min(32768, ctx_cap),
-            "b1_long_tokens": 64,
-            "spec_tokens": 128,
-            "batch_sizes": [b for b in (4, 8, 16, 32, 64) if b <= max_batch],
-            "batch_tokens": 96,
-            "b8_long_ctx": min(32768, ctx_cap),
-            "b8_long_tokens": 64,
-            "prefill_8k_tokens": min(8192, ctx_cap),
-            "prefill_long_targets": [min(32768, ctx_cap)],
-            "warm_targets": [min(8192, ctx_cap)],
-            "warm_new_tokens": 128,
-            "gate_gx_tokens": 32,
-            "run_b8_spec": True,
-        }
-    long_targets = [min(32768, ctx_cap)]
-    if ctx_cap >= 98304:
-        long_targets.append(min(131072, ctx_cap))
-    warm_targets = [min(8192, ctx_cap)]
-    if ctx_cap >= 98304:
-        warm_targets.append(min(100000, ctx_cap))
-    return {
-        "tier": "full",
-        "estimated_minutes": "15-25",
-        "b1_short_tokens": 256,
-        "b1_repeats": 3,
-        "b1_long_ctx": min(65536, ctx_cap) if ctx_cap < 131072 else min(131072, ctx_cap),
-        "b1_long_tokens": 128,
-        "spec_tokens": 256,
-        "batch_sizes": [b for b in (4, 8, 16, 32, 64) if b <= max_batch],
-        "batch_tokens": 256,
-        "b8_long_ctx": min(65536, ctx_cap) if ctx_cap >= 65536 else min(32768, ctx_cap),
-        "b8_long_tokens": 128,
-        "prefill_8k_tokens": min(8192, ctx_cap),
-        "prefill_long_targets": long_targets,
-        "warm_targets": warm_targets,
-        "warm_new_tokens": 128,
-        "gate_gx_tokens": 64,
-        "run_b8_spec": True,
-    }
+        return {"tier": "fast", "estimated_minutes": "3-4", "b1_short_tokens": 128, "b1_repeats": 2, "b1_long_ctx": min(32768, ctx_cap), "b1_long_tokens": 64, "spec_tokens": 128, "batch_sizes": [b for b in (4, 8, 16, 32, 64) if b <= max_batch], "batch_tokens": 96, "b8_long_ctx": min(32768, ctx_cap), "b8_long_tokens": 64, "prefill_8k_tokens": min(8192, ctx_cap), "prefill_long_targets": [min(32768, ctx_cap)], "warm_targets": [min(8192, ctx_cap)], "warm_new_tokens": 128, "gate_gx_tokens": 32, "run_b8_spec": True}
+    long_targets = [min(32768, ctx_cap)] + ([min(131072, ctx_cap)] if ctx_cap >= 98304 else [])
+    warm_targets = [min(8192, ctx_cap)] + ([min(100000, ctx_cap)] if ctx_cap >= 98304 else [])
+    return {"tier": "full", "estimated_minutes": "15-25", "b1_short_tokens": 256, "b1_repeats": 3, "b1_long_ctx": min(65536, ctx_cap) if ctx_cap < 131072 else min(131072, ctx_cap), "b1_long_tokens": 128, "spec_tokens": 256, "batch_sizes": [b for b in (4, 8, 16, 32, 64) if b <= max_batch], "batch_tokens": 256, "b8_long_ctx": min(65536, ctx_cap) if ctx_cap >= 65536 else min(32768, ctx_cap), "b8_long_tokens": 128, "prefill_8k_tokens": min(8192, ctx_cap), "prefill_long_targets": long_targets, "warm_targets": warm_targets, "warm_new_tokens": 128, "gate_gx_tokens": 64, "run_b8_spec": True}
 
 
 def _spec_payload(spec_toggle: str, enabled: bool) -> dict[str, Any]:
@@ -751,6 +751,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     if args.swap_url:
         swap_res = swap_model(args.swap_url, model_name, args.swap_token, args.timeout)
         swap_elapsed_s = swap_res.get("elapsed_s")
+    provenance = probe_server_provenance(args.base_url, api_key=args.api_key, timeout=args.timeout)
 
     def do_stream(body: dict[str, Any]) -> dict[str, Any]:
         nonlocal active_endpoint, endpoint_fallback
@@ -1178,22 +1179,12 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     }
 
     record: dict[str, Any] = {
-        "rais_version": rais_score.RAIS_VERSION,
-        "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "model": model_name,
-        "engine": args.engine,
-        "tier": args.tier,
-        "hardware": args.hardware,
-        "base_url": args.base_url,
-        "endpoint": active_endpoint,
-        "prompt_mode": encoder.mode,
+        "rais_version": rais_score.RAIS_VERSION, "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "model": model_name, "engine": args.engine, "tier": args.tier, "hardware": args.hardware,
+        "base_url": args.base_url, "endpoint": active_endpoint, "prompt_mode": encoder.mode,
+        "commit": provenance["commit"], "backend": provenance["backend"], "kernel_provider": provenance["kernel_provider"], "build": provenance,
         "metrics": metrics_payload,
-        "gates": {
-            "prose_exact": prose_exact,
-            "code_exact": code_exact,
-            "prefix_exact": prefix_exact,
-            "errors": errors_count,
-        },
+        "gates": {"prose_exact": prose_exact, "code_exact": code_exact, "prefix_exact": prefix_exact, "errors": errors_count},
     }
     if stack_badge is not None:
         record["stack_badge"] = stack_badge

@@ -746,13 +746,18 @@ class TestRaisDivisorReconstitution(unittest.TestCase):
         self.assertEqual(utcs, sorted(utcs))
         latest = snaps[-1]
         self.assertEqual(latest["rais_version"], "1.1")
-        self.assertEqual(latest["fleet"]["status"], "VALID")
-        self.assertGreaterEqual(latest["fleet"]["valid_models"], 12)
+        self.assertEqual(latest["fleet"]["status"], "INVALID")
+        self.assertEqual(latest["fleet"]["total_models"], 19)
+        self.assertEqual(latest["fleet"]["valid_models"], 15)
+        self.assertEqual(len(latest["fleet"]["missing_models"]), 4)
         self.assertEqual(len(latest["fleet"]["submetrics"]), 15)
         self.assertIn("P5", latest["fleet"]["pillars"])
         full_snaps = [s for s in snaps if s["fleet"]["valid_models"] == 19]
         self.assertGreaterEqual(len(full_snaps), 1)
         full_latest = full_snaps[-1]
+        self.assertEqual(full_latest["fleet"]["status"], "VALID")
+        self.assertEqual(full_latest["fleet"]["missing_models"], [])
+        self.assertEqual(full_latest["fleet"]["failed_models"], {})
         self.assertIn("kimi-k3.1-pro", full_latest["models"])
         self.assertEqual(len(full_latest["models"]["kimi-k3.1-pro"]["submetrics"]), 15)
         self.assertIn("P5", full_latest["models"]["kimi-k3.1-pro"]["pillars"])
@@ -1031,6 +1036,180 @@ class TestRaisPillar5AndStackBadges(unittest.TestCase):
             self.assertEqual(warm_8k_chat_hits["hits"], 1)
             self.assertIsNotNone(rec["metrics"]["warm_8k_ttft_ms"])
             self.assertLess(rec["metrics"]["warm_8k_ttft_ms"], 25.0)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+class TestRaisIntegrityAndProvenance(unittest.TestCase):
+    def test_fleet_valid_requires_complete_basket_and_tracks_timeouts(self) -> None:
+        all_19 = sorted(rais_score.default_fleet_weights())
+        full_recs = [sample_valid_record(m) for m in all_19]
+        full_rep = rais_score.score_fleet(full_recs, "16x-gb10-1x100g")
+        self.assertEqual(full_rep["fleet_status"], "VALID")
+        self.assertEqual(full_rep["valid_models"], 19)
+        self.assertEqual(full_rep["total_models"], 19)
+        self.assertEqual(full_rep["missing_models"], [])
+        self.assertEqual(full_rep["failed_models"], {})
+        self.assertIsNotNone(full_rep["fleet_rais_covered"])
+
+        partial_rep = rais_score.score_fleet(full_recs[:15], "16x-gb10-1x100g")
+        self.assertEqual(partial_rep["fleet_status"], "INVALID")
+        self.assertEqual(partial_rep["valid_models"], 15)
+        self.assertEqual(partial_rep["total_models"], 19)
+        self.assertEqual(partial_rep["missing_models"], all_19[15:])
+        self.assertIsNone(partial_rep["fleet_rais_covered"])
+        html_obj = json.loads(rais_score.render_html_data(partial_rep))
+        self.assertEqual(html_obj["fleet"]["status"], "INVALID")
+        self.assertEqual(html_obj["fleet"]["missing_models"], all_19[15:])
+
+        timeout_recs = list(full_recs[:-1]) + [{"model": all_19[-1], "engine": "sparkpipe", "timeout": True}]
+        to_rep = rais_score.score_fleet(timeout_recs, "16x-gb10-1x100g")
+        self.assertEqual(to_rep["fleet_status"], "INVALID")
+        self.assertIn(all_19[-1], to_rep["failed_models"])
+        self.assertIn("timeout", to_rep["failed_models"][all_19[-1]])
+        self.assertIsNone(to_rep["fleet_rais_covered"])
+
+        failed_recs = list(full_recs[:-1]) + [{"model": all_19[-1], "engine": "sparkpipe", "status": "FAILED"}]
+        fail_rep = rais_score.score_fleet(failed_recs, "16x-gb10-1x100g")
+        self.assertEqual(fail_rep["fleet_status"], "INVALID")
+        self.assertIn(all_19[-1], fail_rep["failed_models"])
+
+    def test_compare_uses_shared_lane_intersection(self) -> None:
+        w7h = ROOT / "qualification" / "releases" / "wave7h-b33686ea2" / "rais-fleet-16x-gb10-1x100g.jsonl"
+        w9 = ROOT / "qualification" / "releases" / "wave9-f86338362" / "rais-fleet-16x-gb10-1x100g.jsonl"
+        w6 = ROOT / "qualification" / "releases" / "wave6-ededce093" / "rais-fleet-16x-gb10-1x100g.jsonl"
+        rep7h = rais_score.score_fleet(rais_score.load_jsonl(w7h), "16x-gb10-1x100g")
+        rep9 = rais_score.score_fleet(rais_score.load_jsonl(w9), "16x-gb10-1x100g")
+        rep6 = rais_score.score_fleet(rais_score.load_jsonl(w6), "16x-gb10-1x100g")
+        self.assertEqual(rep7h["fleet_status"], "INVALID")
+        self.assertEqual(rep9["fleet_status"], "INVALID")
+
+        cmp_7h_9 = rais_score.compare_reports(rep7h, rep9, "Wave7H", "Wave9")
+        self.assertEqual(cmp_7h_9["shared_lanes"], 14)
+        self.assertAlmostEqual(cmp_7h_9["fleet_rais_a"], 50.59, places=1)
+        self.assertAlmostEqual(cmp_7h_9["fleet_rais_b"], 52.37, places=1)
+        self.assertTrue(cmp_7h_9["only_in_a"])
+        self.assertTrue(cmp_7h_9["only_in_b"])
+        md = rais_score.render_compare_markdown(cmp_7h_9)
+        self.assertIn("shared_lanes=14", md)
+        self.assertIn("Excluded from delta", md)
+
+        cmp_6_9 = rais_score.compare_reports(rep6, rep9, "Wave6", "Wave9")
+        self.assertEqual(cmp_6_9["shared_lanes"], 9)
+        self.assertAlmostEqual(cmp_6_9["fleet_rais_a"], 45.04, places=2)
+        self.assertAlmostEqual(cmp_6_9["fleet_rais_b"], 48.47, places=2)
+        self.assertAlmostEqual(cmp_6_9["delta_fleet_rais"], 3.43, places=2)
+        self.assertLess(cmp_6_9["delta_fleet_rais"], round(cmp_6_9["full_fleet_rais_b"] - cmp_6_9["full_fleet_rais_a"], 2))
+
+    def test_provenance_mixed_commits_and_expected_commit_enforcement(self) -> None:
+        all_19 = sorted(rais_score.default_fleet_weights())
+        recs = [dict(sample_valid_record(m), commit="abcdef123") for m in all_19]
+        ok = rais_score.score_fleet(recs, "16x-gb10-1x100g", expected_commit="abcdef123", strict_provenance=True)
+        self.assertEqual(ok["fleet_status"], "VALID")
+        self.assertTrue(ok["provenance"]["valid"])
+
+        mixed = list(recs)
+        mixed[-1] = dict(mixed[-1], commit="deadbeef0")
+        rep_mix = rais_score.score_fleet(mixed, "16x-gb10-1x100g")
+        self.assertEqual(rep_mix["fleet_status"], "INVALID")
+        self.assertIsNone(rep_mix["fleet_rais_covered"])
+        self.assertTrue(any(e.startswith("mixed_commits=") for e in rep_mix["provenance"]["errors"]))
+
+        rep_mis = rais_score.score_fleet(recs, "16x-gb10-1x100g", expected_commit="123456789")
+        self.assertEqual(rep_mis["fleet_status"], "INVALID")
+        self.assertTrue(any(e.startswith("commit_mismatch=") for e in rep_mis["provenance"]["errors"]))
+
+        legacy = [sample_valid_record(m) for m in all_19]
+        self.assertEqual(rais_score.score_fleet(legacy, "16x-gb10-1x100g")["fleet_status"], "VALID")
+        rep_strict = rais_score.score_fleet(legacy, "16x-gb10-1x100g", strict_provenance=True)
+        self.assertEqual(rep_strict["fleet_status"], "INVALID")
+        self.assertTrue(any(e.startswith("missing_commit_rows=") for e in rep_strict["provenance"]["errors"]))
+
+        self.assertEqual(rais_score.infer_expected_commit("qualification/releases/dff7b5a96/rais-fleet-16x-gb10-1x100g.jsonl"), "dff7b5a96")
+        self.assertEqual(rais_score.infer_expected_commit("qualification/releases/wave9-f86338362/rais-fleet-16x-gb10-1x100g.jsonl"), "f86338362")
+        self.assertIsNone(rais_score.infer_expected_commit("qualification/releases/w9-nvrm-skl-qwen38-90/rais-1x-gb10.jsonl"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rel_dir = Path(tmp) / "qualification" / "releases" / "112233445"
+            rel_dir.mkdir(parents=True)
+            receipt = rel_dir / "rais-fleet-16x-gb10-1x100g.jsonl"
+            receipt.write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "rais_score.py"), "score", str(receipt), "--hardware", "16x-gb10-1x100g", "--format", "json"],
+                capture_output=True, text=True, check=True,
+            )
+            parsed = json.loads(proc.stdout)
+            self.assertEqual(parsed["fleet_status"], "INVALID")
+            self.assertTrue(any("commit_mismatch=" in e for e in parsed["provenance"]["errors"]))
+
+            proc_exp = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "rais_score.py"), "score", str(receipt), "--hardware", "16x-gb10-1x100g", "--expected-commit", "abcdef123", "--format", "json"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(json.loads(proc_exp.stdout)["fleet_status"], "VALID")
+
+    def test_bench_captures_server_provenance_and_local_git_fallback(self) -> None:
+        health_mode = {"expose": True}
+
+        class ProvHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_GET(self) -> None:
+                if self.path == "/health" and health_mode["expose"]:
+                    body = json.dumps({
+                        "status": "ok",
+                        "commit": "cafe12345",
+                        "binary_sha256": "0123456789abcdef",
+                        "backend": "nvrm",
+                        "kernel_provider": "skl2",
+                    }).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                prompt = body.get("prompt") or ""
+                out_text = f"ok:{len(prompt)}"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for item in (
+                    {"choices": [{"text": out_text[:3], "finish_reason": None}]},
+                    {"choices": [{"text": out_text[3:], "finish_reason": "length"}], "usage": {"prompt_tokens": max(1, len(prompt) // 4), "completion_tokens": 2}},
+                ):
+                    self.wfile.write(f"data: {json.dumps(item)}\n\n".encode("utf-8"))
+                self.wfile.write(b"data: [DONE]\n\n")
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ProvHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            args = rais_bench.build_parser().parse_args([
+                "--base-url", url, "--model", "qwen3.8-27b", "--hardware", "1x-gb10",
+                "--tier", "fast", "--max-batch", "4", "--spec-toggle", "none", "--no-b8-spec",
+            ])
+            rec_srv = rais_bench.run_benchmark(args)
+            self.assertEqual(rec_srv["commit"], "cafe12345")
+            self.assertEqual(rec_srv["backend"], "nvrm")
+            self.assertEqual(rec_srv["kernel_provider"], "skl2")
+            self.assertEqual(rec_srv["build"]["binary_sha256"], "0123456789abcdef")
+            self.assertEqual(rec_srv["build"]["source"], "server")
+
+            health_mode["expose"] = False
+            rec_loc = rais_bench.run_benchmark(args)
+            self.assertEqual(rec_loc["build"]["source"], "local_git")
+            self.assertTrue(rec_loc["commit"] and len(rec_loc["commit"]) >= 7)
+            self.assertIsNone(rec_loc["backend"])
+            self.assertIsNone(rec_loc["kernel_provider"])
         finally:
             server.shutdown()
             server.server_close()
