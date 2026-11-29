@@ -393,7 +393,7 @@ static void K3RunnerRowShard(SparkK3ModelState *state, K3LayerBuffers *b, SparkG
 		const uint32_t set_partial = base == 0u && (layer % K3_ATTNRES_BLOCK_SIZE) == 0u ? 1u : 0u;
 		if ( sources > K3_ATTNRES_MAX_SOURCES )
 			sources = K3_ATTNRES_MAX_SOURCES;
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(__CUDACC__)
+#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
 		if ( score_weight != 0 && LmIsAligned16(b->attnres_bank_bf16) && LmIsAligned16(b->attnres_partial_bf16) &&
 			LmIsAligned16(state->row_share_device) && LmIsAligned16(score_weight) )
 			(void)K3Skl2Launch(K3SKL2_k3_partial_add_attnres_slice_256, count, 256u, 0u, stream,

@@ -4,8 +4,14 @@
 
 #include "runtime/device/nvrm/spark_gpu_nvrm.h"
 
-#ifdef __CUDACC__
+#if defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #include <string.h>
+#if !defined(__CUDACC__)
+struct dim3 { uint32_t x, y, z; constexpr dim3(uint32_t vx = 1u, uint32_t vy = 1u, uint32_t vz = 1u) : x(vx), y(vy), z(vz) {} };
+struct alignas(8) uint2 { uint32_t x, y; };
+struct alignas(8) float2 { float x, y; };
+struct alignas(16) uint4 { uint32_t x, y, z, w; };
+#endif
 
 template<typename... Parameters>
 constexpr uint32_t LmParameterBytes(void)
@@ -51,6 +57,7 @@ static inline LmParameterTable<Parameters...> LmBuildParameterTable(void)
 	return(table);
 }
 
+#ifdef __CUDACC__
 template<typename... Arguments>
 struct LmLaunchArgPack { static constexpr size_t kCount = sizeof...(Arguments); };
 template<typename... Arguments>
@@ -139,6 +146,7 @@ static SparkGpuError LmLaunchClusterKernel(void (*kernel)(Parameters...), dim3 g
 	(LmPackValue<Parameters>(packed,table.items,index,arguments), ...);
 	return(SparkNvrmLaunchCluster((const void *)kernel,shape,shape + 3,cluster,dependent,shared,stream,packed,table.items,(uint32_t)sizeof...(Parameters),table.bytes));
 }
+#endif
 
 template<typename BundleTag, bool Dependent = true, typename... Args>
 static inline SparkGpuError LmLaunchEmbedded(const uint8_t *cubin, uint64_t cubin_bytes, const char *manifest, uint64_t manifest_bytes,

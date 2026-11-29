@@ -106,23 +106,6 @@ struct CudaStageTensors
 		Add(scaled, kind, bytes, field, rows);
 	}
 
-	template<class T>
-	void AddElements(const char *name, const char *kind, uint64_t elements, T **field, uint32_t rows = 0u)
-	{
-		Add(name, kind, elements * sizeof(T), field, rows);
-	}
-
-	template<class T>
-	void AddBf16(const char *name, uint64_t elements, T **field, uint32_t rows = 0u)
-	{
-		Add(name, "bf16", elements * sizeof(uint16_t), field, rows);
-	}
-
-	void AddF32(const char *name, uint64_t elements, const float **field, uint32_t rows = 0u)
-	{
-		Add(name, "f32", elements * sizeof(float), field, rows);
-	}
-
 	template<class W, class S>
 	void AddFp8Block(const char *name, uint64_t rows, uint32_t columns, uint32_t block, W **weight, S **scale, uint32_t check_rows = 0u)
 	{
@@ -190,49 +173,6 @@ static inline bool CudaStagePrefillUnified(const SparkStageRunnerStep *step)
 {
 	return CudaStagePrefillWave(step) && step->sequences == 1u;
 }
-
-struct CudaStageSmemGrant
-{
-	std::atomic<uint64_t> granted{0u};
-	std::atomic<int32_t> resident{0};
-
-	bool Grant(const void *function, uint32_t shared_bytes, uint32_t threshold = 0u)
-	{
-		int device = 0;
-		if ( SparkGpuGetDevice(&device) != SPARK_GPU_SUCCESS || device < 0 || (uint32_t)device >= CUDA_STAGE_MAX_DEVICES )
-			return false;
-		const uint64_t bit = UINT64_C(1) << (uint32_t)device;
-		if ( (granted.load() & bit) == 0u )
-		{
-			if ( shared_bytes > threshold &&
-				SparkGpuFuncSetAttribute(function, SPARK_GPU_FUNCTION_ATTRIBUTE_MAX_DYNAMIC_SHARED_BYTES, (int)shared_bytes) != SPARK_GPU_SUCCESS )
-				return false;
-			granted.fetch_or(bit);
-		}
-		return true;
-	}
-
-	bool GrantBlocks(const void *function, uint32_t shared_bytes, uint32_t threads, uint32_t sms, uint32_t *blocks_out, uint32_t threshold = 0u)
-	{
-		int device = 0, per_sm = 1;
-		if ( SparkGpuGetDevice(&device) != SPARK_GPU_SUCCESS || device < 0 || (uint32_t)device >= CUDA_STAGE_MAX_DEVICES )
-			return false;
-		const uint64_t bit = UINT64_C(1) << (uint32_t)device;
-		if ( (granted.load() & bit) == 0u )
-		{
-			if ( shared_bytes > threshold &&
-				SparkGpuFuncSetAttribute(function, SPARK_GPU_FUNCTION_ATTRIBUTE_MAX_DYNAMIC_SHARED_BYTES, (int)shared_bytes) != SPARK_GPU_SUCCESS )
-				return false;
-			if ( SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm, function, (int)threads, (size_t)shared_bytes) != SPARK_GPU_SUCCESS || per_sm < 1 )
-				per_sm = 1;
-			resident.store(per_sm);
-			granted.fetch_or(bit);
-		}
-		if ( blocks_out != 0 )
-			*blocks_out = sms * (uint32_t)resident.load();
-		return true;
-	}
-};
 
 static inline SparkStatus CudaStageCheckTreeBegin(const SparkStageRunnerStep *step, bool needs_recurrent = false, const void *snapshots = 0)
 {

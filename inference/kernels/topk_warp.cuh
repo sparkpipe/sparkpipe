@@ -13,7 +13,7 @@ static SparkGpuError LmTopkRouteLaunch(uint32_t rows, const float *scores, uint3
 		return(SPARK_GPU_ERROR_INVALID_VALUE);
 	if ( rows == 0u )
 		return(SPARK_GPU_SUCCESS);
-#if defined(__CUDACC__) && !defined(LM_HOST_CUDA_PRELUDE)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) && !defined(LM_HOST_CUDA_PRELUDE)
 	return RouteSkl2Launch(ROUTESKL2_route_topk_select_256, dim3(rows), 256u, stream,
 		scores, logits_bf16, selection_bias, n, K, 1u, 1u, SCORE_TRANSFORM,
 		RENORMALISE ? 1u : 0u, mixture_scale, out_indices, out_values, fault);

@@ -39,7 +39,7 @@ static inline uint64_t LmDeltaRuleSnapshotBytes(uint32_t key_heads, uint32_t key
 	return((uint64_t)LM_DELTA_SNAPSHOT_MAX * key_heads * key_dimension * value_dimension * sizeof(float));
 }
 
-#if defined(__CUDACC__) || defined(LM_HOST_CUDA_PRELUDE)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) || defined(LM_HOST_CUDA_PRELUDE)
 #include "inference/kernels/attn_shared_skl2.h"
 
 template<uint32_t REDUCE_THREADS, uint32_t KEY_DIM, uint32_t VALUE_DIM, class State = float, uint32_t COL_SLICE = VALUE_DIM>

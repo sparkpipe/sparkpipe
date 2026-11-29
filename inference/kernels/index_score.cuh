@@ -79,7 +79,7 @@ static inline SparkGpuError LmIndexKeysFp8Launch(const uint16_t *keys_bf16, uint
 		return(SPARK_GPU_ERROR_INVALID_VALUE);
 	if ( count == 0u )
 		return(SPARK_GPU_SUCCESS);
-#if defined(__CUDACC__) && !defined(LM_HOST_CUDA_PRELUDE)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) && !defined(LM_HOST_CUDA_PRELUDE)
 	return RouteSkl2Launch(ROUTESKL2_idx_keys_fp8_256, dim3((count + 7u) / 8u), 256u, stream,
 		(const uint32_t *)keys_bf16, count, (uint32_t *)keys_fp8, key_scales, INDEX_DIM);
 #else
@@ -98,7 +98,7 @@ static inline SparkGpuError LmIndexQueryFp8Launch(const uint16_t *query_bf16, co
 		return(SPARK_GPU_ERROR_INVALID_VALUE);
 	if ( rows == 0u )
 		return(SPARK_GPU_SUCCESS);
-#if defined(__CUDACC__) && !defined(LM_HOST_CUDA_PRELUDE)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) && !defined(LM_HOST_CUDA_PRELUDE)
 	return RouteSkl2Launch(ROUTESKL2_idx_query_fp8_256, dim3((uint32_t)((pairs + 7u) / 8u)), 256u, stream,
 		(const uint32_t *)query_bf16, head_weight_bf16, (uint32_t)pairs, weight_scale, (uint32_t *)query_fp8, head_weight, INDEX_DIM);
 #else
@@ -115,7 +115,7 @@ static inline SparkGpuError LmWeightedSparseScoreFp8Launch(const uint8_t *query_
 	static_assert(INDEX_HEADS % 16u == 0u && INDEX_DIM % 16u == 0u, "whole 16-wide tiles");
 	if ( rows == 0u || score_stride == 0u )
 		return(SPARK_GPU_SUCCESS);
-#if defined(__CUDACC__) && !defined(LM_HOST_CUDA_PRELUDE)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) && !defined(LM_HOST_CUDA_PRELUDE)
 	const LmKvShardView shard_view = LmIndexScoreToShardView(keys.pages);
 	return RouteSkl2Launch(ROUTESKL2_idx_score_fp8_256, dim3(LmIndexScoreBlocks(score_stride), rows), 256u, stream,
 		(const uint32_t *)query_fp8, (const uint32_t *)head_weight, shard_view, keys.values, keys.scales,
@@ -134,7 +134,7 @@ static inline SparkGpuError LmWeightedSparseScoreLaunch(const uint16_t *index_qu
 		return(SPARK_GPU_ERROR_INVALID_VALUE);
 	if ( rows == 0u || score_stride == 0u )
 		return(SPARK_GPU_SUCCESS);
-#if defined(__CUDACC__) && !defined(LM_HOST_CUDA_PRELUDE)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) && !defined(LM_HOST_CUDA_PRELUDE)
 	const LmKvShardView shard_view = LmIndexScoreToShardView(index_view);
 	constexpr bool kWeightF32 = std::is_same<Weight, float>::value;
 	if constexpr ( LmIndexScoreStagedView<Pages>() != 0u )

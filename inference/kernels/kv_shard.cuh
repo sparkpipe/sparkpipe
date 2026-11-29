@@ -80,7 +80,7 @@ static inline uint32_t LmKvKeyWindowEnd(const LmKvShardGatherAllView &view)
 }
 
 template<class Geometry>
-static __host__ __forceinline__ int32_t LmKvShardViewInitialize(
+static inline int32_t LmKvShardViewInitialize(
 	LmKvShardView *view,
 	uint8_t *pool,
 	const uint32_t *page_table,
@@ -97,7 +97,7 @@ static __host__ __forceinline__ int32_t LmKvShardViewInitialize(
 }
 
 template<class Geometry>
-static __host__ __forceinline__ int32_t LmKvShardReplicaViewInitialize(
+static inline int32_t LmKvShardReplicaViewInitialize(
 	LmKvShardReplicaView *view,
 	const LmKvView &pages,
 	SparkKvShard shard)
@@ -110,7 +110,7 @@ static __host__ __forceinline__ int32_t LmKvShardReplicaViewInitialize(
 }
 
 template<class Geometry>
-static __host__ __forceinline__ int32_t LmKvShardGatherViewInitialize(
+static inline int32_t LmKvShardGatherViewInitialize(
 	LmKvShardGatherView *view,
 	const LmKvView &pages,
 	SparkKvShard shard,
@@ -131,7 +131,7 @@ static __host__ __forceinline__ int32_t LmKvShardGatherViewInitialize(
 	return(0);
 }
 
-static __host__ __forceinline__ int32_t LmKvShardGatherViewWindow(LmKvShardGatherView *view, uint32_t key_begin, uint32_t key_end)
+static inline int32_t LmKvShardGatherViewWindow(LmKvShardGatherView *view, uint32_t key_begin, uint32_t key_end)
 {
 	if ( view == 0 || key_end <= key_begin )
 		return(-1);
@@ -141,7 +141,7 @@ static __host__ __forceinline__ int32_t LmKvShardGatherViewWindow(LmKvShardGathe
 }
 
 template<class Geometry>
-static __host__ __forceinline__ int32_t LmKvShardGatherAllViewInitialize(
+static inline int32_t LmKvShardGatherAllViewInitialize(
 	LmKvShardGatherAllView *view,
 	const LmKvView &pages,
 	SparkKvShard owner_shard,
@@ -187,31 +187,31 @@ struct LmKvAnyView
 	uint32_t key_end;
 };
 
-static __host__ __forceinline__ LmKvAnyView LmKvToAnyView(const LmKvShardView &view)
+static inline LmKvAnyView LmKvToAnyView(const LmKvShardView &view)
 {
 	const LmKvAnyView out = { view.pages, view.shard, view.shard, 0u, 0, 0u, 0, 0, 0u, LM_KV_SHARD_KEYS_ALL };
 	return out;
 }
 
-static __host__ __forceinline__ LmKvAnyView LmKvToAnyView(const LmKvShardGatherView &view)
+static inline LmKvAnyView LmKvToAnyView(const LmKvShardGatherView &view)
 {
 	const LmKvAnyView out = { view.pages, view.shard, view.shard, 1u, view.keys, 0u, view.key_offset, view.key_context, view.key_begin, view.key_end };
 	return out;
 }
 
-static __host__ __forceinline__ LmKvAnyView LmKvToAnyView(const LmKvShardGatherAllView &view)
+static inline LmKvAnyView LmKvToAnyView(const LmKvShardGatherAllView &view)
 {
 	const LmKvAnyView out = { view.pages, view.shard, view.owner_shard, 2u, view.keys, view.rank_stride, view.key_offset, view.key_context, view.key_begin, view.key_end };
 	return out;
 }
 
-static __host__ __forceinline__ LmKvAnyView LmKvToAnyView(const LmKvShardReplicaView &view)
+static inline LmKvAnyView LmKvToAnyView(const LmKvShardReplicaView &view)
 {
 	const LmKvAnyView out = { view.pages, view.shard, view.shard, 3u, 0, 0u, 0, 0, 0u, LM_KV_SHARD_KEYS_ALL };
 	return out;
 }
 
-#if defined(__CUDACC__) || defined(LM_HOST_CUDA_PRELUDE)
+#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) || defined(LM_HOST_CUDA_PRELUDE)
 #include "inference/kernels/attn_shared_skl2.h"
 
 template<class Geometry, uint32_t THREADS = 256u>

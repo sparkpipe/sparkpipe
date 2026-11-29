@@ -743,7 +743,7 @@ static SparkStatus D41HcMixes(D41ModelState *state, const uint16_t *streams, con
 	return D41Launched();
 }
 
-static void CUDART_CB D41EngramFetch(void *argument)
+static void D41EngramFetch(void *argument)
 {
 	const D41EngramCall *call = (const D41EngramCall *)argument;
 	D41ModelState *state = call->state;
@@ -780,7 +780,7 @@ static void *D41EngramAheadWork(void *argument)
 	return 0;
 }
 
-static void CUDART_CB D41EngramAheadStart(void *argument)
+static void D41EngramAheadStart(void *argument)
 {
 	const D41EngramCall *call = (const D41EngramCall *)argument;
 	D41EngramAhead *ahead = &call->state->engram_ahead;
@@ -795,7 +795,7 @@ static void CUDART_CB D41EngramAheadStart(void *argument)
 	pthread_mutex_unlock(&ahead->lock);
 }
 
-static void CUDART_CB D41EngramAheadJoin(void *argument)
+static void D41EngramAheadJoin(void *argument)
 {
 	const D41EngramCall *call = (const D41EngramCall *)argument;
 	D41EngramAhead *ahead = &call->state->engram_ahead;

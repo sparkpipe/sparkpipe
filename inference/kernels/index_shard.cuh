@@ -11,7 +11,7 @@
 #define LM_INDEX_SHARD_CANDIDATE_BYTES 8u
 #define LM_INDEX_SHARD_NO_POSITION 0xffffffffu
 
-#ifdef __CUDACC__
+#if defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #if defined(LM_HOST_CUDA_PRELUDE)
 #include "tests/host_cuda/route_host_skl2_emu.cuh"
 #endif

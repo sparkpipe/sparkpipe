@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cuda_bf16.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
