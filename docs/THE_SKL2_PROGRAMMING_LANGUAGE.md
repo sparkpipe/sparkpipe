@@ -225,7 +225,7 @@ Whitespace (` `, `\t`, `\r`, `\n`), line comments (`// ...`), and block comments
 
 **Identifiers** match `[A-Za-z_][A-Za-z0-9_]*`.
 
-**Keywords (35):**
+**Keywords (36):**
 ```text
 as        break     codec     concept   const     constexpr default
 else      epilogue  extends   false     for       fuse      global
@@ -744,7 +744,7 @@ Blackwell (`sm_120a`/`sm_121a`) provides native microscaling Tensor Core instruc
 
 #### End-to-End Blackwell MXFP8 Block-Scaled MMA Kernel
 
-The following complete, compile-verified `sm_121a` kernel (`391` SASS instructions, `96` registers, `8,448` bytes static shared memory, `1` barrier, `0` spills) computes a `32x32` output tile of `C = A * B^T` in MXFP8 (`E4M3` data with `UE8M0` per-32-element block scales), illustrating XOR-swizzled `ldgsts128_z` tile staging, `ldgsts32` scale staging, `ldgdepbar()`/`depbar_le(0)`, `ldsm_x4`, and `qmma_mxf8_e4m3` with explicit `UR6` scale-byte selection across 4 K-steps (`K_TILE = 128`):
+The following complete, compile-verified `sm_121a` kernel (`383` SASS instructions, `96` registers, `8,448` bytes static shared memory, `1` barrier, `0` spills) computes a `32x32` output tile of `C = A * B^T` in MXFP8 (`E4M3` data with `UE8M0` per-32-element block scales; preconditions: `in_dim` is a multiple of `128`, `out_dim` is even for 4-byte-aligned `stg32` `bf16x2` stores, and `rows, out_dim >= 1`), illustrating XOR-swizzled `ldgsts128_z` tile staging, 64-bit `IMAD.WIDE` row base addressing (`ptr_add(base, row, stride)` so tensors exceeding 4 GiB never wrap `u32`), `ldgsts32` scale staging, `ldgdepbar()`/`depbar_le(0)`, `ldsm_x4`, and `qmma_mxf8_e4m3` with explicit `UR6` scale-byte selection across 4 K-steps (`K_TILE = 128`):
 
 ```c
 kernel[128, 96] mxfp8_gemm_32x32_k128(
@@ -778,15 +778,17 @@ kernel[128, 96] mxfp8_gemm_32x32_k128(
             reg u32 live_a = (row0 + r < rows) ? 1 : 0;
             reg u32 live_b = (col0 + r < out_dim) ? 1 : 0;
             reg u32 swz = (c ^ (r & 7)) << 4;
-            ldgsts128_z(sbase + (r << 7) + swz, ptr_add(act_fp8, ((live_a != 0) ? (row0 + r) : 0) * in_dim + (k << 7) + (c << 4), 1), live_a);
-            ldgsts128_z(sbase + 4096 + (r << 7) + swz, ptr_add(w_fp8, ((live_b != 0) ? (col0 + r) : 0) * in_dim + (k << 7) + (c << 4), 1), live_b);
+            reg u64 a_row = ptr_add(act_fp8, (live_a != 0) ? (row0 + r) : 0, in_dim);
+            reg u64 b_row = ptr_add(w_fp8, (live_b != 0) ? (col0 + r) : 0, in_dim);
+            ldgsts128_z(sbase + (r << 7) + swz, ptr_add(a_row, (k << 7) + (c << 4), 1), live_a);
+            ldgsts128_z(sbase + 4096 + (r << 7) + swz, ptr_add(b_row, (k << 7) + (c << 4), 1), live_b);
         }
         if (tid < 32) {
-            reg u32 ar = (row0 + tid < rows) ? (row0 + tid) : (rows - 1);
-            ldgsts32(sbase + 8192 + (tid << 2), ptr_add(act_scale, ar * sc_cols + (k << 2), 1));
+            reg u32 ar = (row0 + tid < rows) ? (row0 + tid) : 0;
+            ldgsts32(sbase + 8192 + (tid << 2), ptr_add(ptr_add(act_scale, ar, sc_cols), k << 2, 1));
         } else if (tid < 64) {
-            reg u32 br = (col0 + (tid - 32) < out_dim) ? (col0 + (tid - 32)) : (out_dim - 1);
-            ldgsts32(sbase + 8320 + ((tid - 32) << 2), ptr_add(w_scale, br * sc_cols + (k << 2), 1));
+            reg u32 br = (col0 + (tid - 32) < out_dim) ? (col0 + (tid - 32)) : 0;
+            ldgsts32(sbase + 8320 + ((tid - 32) << 2), ptr_add(ptr_add(w_scale, br, sc_cols), k << 2, 1));
         }
         ldgdepbar();
         depbar_le(0);
@@ -812,7 +814,7 @@ kernel[128, 96] mxfp8_gemm_32x32_k128(
             reg u32 r = row0 + wm + grp + (h << 3);
             reg u32 c = col0 + wn + (j << 3) + (quad << 1);
             if (r < rows && c < out_dim) {
-                stg32(ptr_add(out_bf16, r * out_dim + c, 2), pack_bf16x2(acc[j][h * 2], acc[j][h * 2 + 1]));
+                stg32(ptr_add(ptr_add(out_bf16, r, out_dim << 1), c, 2), pack_bf16x2(acc[j][h * 2], acc[j][h * 2 + 1]));
             }
         }
     }
