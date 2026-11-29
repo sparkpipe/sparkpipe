@@ -103,9 +103,7 @@ def local_addresses() -> List[str]:
 
 def ranked_addresses(addresses: List[str]) -> List[Tuple[str,str]]:
     ranked = [("loopback",address) for address in addresses if address == LOOPBACK]
-    for label,prefix in PATHS:
-        ranked.extend((label,address) for address in addresses if address.startswith(prefix))
-    return(ranked)
+    return(ranked + [(label,address) for label,prefix in PATHS for address in addresses if address.startswith(prefix)])
 
 
 def send_json(sock: socket.socket, value: object) -> None:
