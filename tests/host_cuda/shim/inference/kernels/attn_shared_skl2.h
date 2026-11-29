@@ -9,7 +9,7 @@
 #include "inference/kernels/frame_error.h"
 #include "inference/kernels/kernel_math.cuh"
 #include "sparkpipe/spark_gpu.h"
-#include "sparkpipe/spark_kv_shard.h"
+#include "include/sparkpipe/spark_kv_shard.h"
 
 enum AttnSharedSkl2Id
 {

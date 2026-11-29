@@ -6,7 +6,7 @@ nvcc_binary="${NVCC:-nvcc}"
 cuda_architecture="${CUDA_ARCH:-sm_121a}"
 make_jobs="${SPARK_MAKE_JOBS:-$(nproc)}"
 if [[ -z "${SPARK_MAKE_JOBS:-}" && -r /proc/meminfo ]]; then
-	mem_jobs="$(awk '/^MemAvailable:/ { j=int($2/4194304); print (j<1?1:j) }' /proc/meminfo)"
+	mem_jobs="$(awk '/^MemAvailable:/ { j=int($2/7340032); print (j<1?1:j) }' /proc/meminfo)"
 	(( mem_jobs < make_jobs )) && make_jobs="${mem_jobs}"
 fi
 phase_wall="${SECONDS}"

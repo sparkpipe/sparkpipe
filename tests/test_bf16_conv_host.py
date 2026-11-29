@@ -59,13 +59,10 @@ int main(void)
 	memset(output,0xa5,sizeof(output));
 	for (i=0; i<channels*4; i++)
 		weight_f32[i] = LmBf16ToFloat(weight[i]);
-	threadIdx.x = 0; blockDim.x = 1;
-	for (blockIdx.x=0; blockIdx.x<=sequences; blockIdx.x++)
-		for (blockIdx.y=0; blockIdx.y<=channels; blockIdx.y++)
-			if ( h[4] == 0 )
-				LmCausalConvKernel<1,4,LM_CONV_SWISH,uint16_t>(window,slots,starts,counts,input,weight,output,channels,sequences,commit);
-			else
-				LmCausalConvKernel<1,4,LM_CONV_SWISH,float>(window,slots,starts,counts,input,weight_f32,output,channels,sequences,commit);
+	if ( h[4] == 0 )
+		LmCausalConvLaunch<4,LM_CONV_SWISH,uint16_t>(window,slots,starts,counts,input,weight,output,channels,sequences,commit,0,rows,0);
+	else
+		LmCausalConvLaunch<4,LM_CONV_SWISH,float>(window,slots,starts,counts,input,weight_f32,output,channels,sequences,commit,0,rows,0);
 	if ( fwrite(output,2,rows*channels,stdout) != rows*channels )
 		return(5);
 	return(fwrite(window,2,19*channels*4,stdout) == 19*channels*4 ? 0 : 6);
