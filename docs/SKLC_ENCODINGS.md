@@ -227,25 +227,40 @@ Cache policy bits (`hi[31:15]`): `CACHE_DEFAULT = 0x0C1E0000`,
   `BRA -16` (`stall=0, yield_=True`) and pads to a 128-byte boundary with
   `NOP` (`stall=0, yield_=True`), matching `ptxas` output.
 
-## 5. `cuobjdump` / `nvdisasm` Verification Receipt (`sm_121a`)
+## 5. Encoding & Scheduler Timing Provenance (`sm_121a` / `sm_120a`)
 
-Verified on GB10 (`sm_121a`, CUDA 13.0 `cuobjdump` and `nvdisasm`) across all
-6 `.skl` source files (13 kernels, 3,113 emitted instructions) and the 84-case
-synthetic encoder coverage suite covering every encoder in
-`skl2/compiler/sklc/isa_sm121.py`:
+### 5.1 Encoding Provenance
+Every 128-bit instruction encoding in `skl2/compiler/sklc/isa_sm121.py` and ELF metadata record in `skl2/compiler/sklc/cubin_elf.py` was derived by compiling minimal CUDA/PTX reference kernels with NVIDIA's CUDA 13.0 toolkit (`nvcc` / `ptxas` V13.0.88) targeting `sm_121a` and `sm_120a`, inspecting the emitted SASS bit patterns with `cuobjdump --dump-sass` and `nvdisasm -c`, and validating every encoder function round-trip against `cuobjdump` / `nvdisasm` in `tests/test_sklc.py` (84-case exhaustive encoder suite) and across all 1,205 production `skl2` kernels (0 unknown/illegal opcodes, 0 local-memory spills).
 
-| Source | Kernels | Instructions | `cuobjdump --dump-sass` | `nvdisasm` | Unknown / Illegal Opcodes |
+### 5.2 Scheduler Fixed-Latency Timing Provenance & Hardware Cliff Verification
+`skl2/compiler/sklc/codegen.py` uses a two-layer synchronization model for Blackwell (`sm_121a` / `sm_120a`):
+- **Variable-latency operations** (`LDG`, `LDS`, `LDSM`, `LDC`, `LDCU`, `MUFU`, `SHFL`, `ATOMG`, `POPC`/`BREV`/`FLO`, `LDGSTS`) are synchronized via the 6 hardware scoreboards (`SB0..SB5`, `wr`/`rd`/`wait` fields in `hi[57:46]`) rather than fixed stall counts.
+- **Fixed-latency ALU, predicate, and Tensor Core pipelines** are synchronized via explicit stall counts (`hi[44:41]`), calibrated against `ptxas 13.0.88` schedules and empirically characterized on live Blackwell GB10 (`sm_121a`, `lenovo8`) hardware by pre-poisoning each destination register/predicate and sweeping `stall` across the exact hardware readiness cliff (`tests/cuda/test_sklc_timing_classes.py`):
+
+| Timing Class | Producer -> Consumer Probe | Fails At (`cliff - 1`) | Passes At (`cliff`) | `codegen.py` Scheduled Stall | Margin |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| `fp32 -> fp32` | `FFMA -> FFMA` | `3` | `4` | `4` | exact (`+0`) |
+| `int32 -> int32` | `IADD3 -> IADD3` | `3` | `4` | `5` | `+1` |
+| `gen` (`IMAD`) | `IMAD -> IADD3` | `4` | `5` | `5` | exact (`+0`) |
+| `pred -> SEL` | `ISETP -> SEL` | `4` | `5` | `13` | `+8` |
+| `pred -> @Pg guard` | `ISETP -> @P0 MOV` | `12` | `13` | `13` | exact (`+0`) |
+| `int64` | `IADD.64 -> IADD.64` | `3` | `4` | `8` (`5 + 3`) | `+4` |
+| `mma` (`HMMA`) | `HMMA.16816.F32.BF16 -> FADD` | `19` | `20` | `28` | `+8` |
+
+Re-run the hardware cliff test on any Blackwell host (fails loudly if any timing class fails to trigger at `cliff - 1` or fails at `cliff` / `codegen.py`'s scheduled stall):
+
+```sh
+python3 tests/cuda/test_sklc_timing_classes.py
+```
+
+## 6. `cuobjdump` / `nvdisasm` Verification Receipt (`sm_121a`)
+
+Verified on GB10 (`sm_121a`, CUDA 13.0 `cuobjdump` and `nvdisasm`) across the 84-case synthetic encoder coverage suite in `tests/test_sklc.py` and all 1,205 production `skl2` kernels (`skl2/stdlib/*.skl2` + `skl2/kernels/*.skl2`):
+
+| Source | Kernels | Instructions | `cuobjdump --dump-sass` | `nvdisasm -c` | Unknown / Illegal Opcodes |
 |---|---:|---:|---|---|---:|
-| `inference/kernels/skl/attn_decode.skl` | 1 | 436 | PASS | PASS | 0 |
-| `inference/kernels/skl/moe_route.skl` | 2 | 216 | PASS | PASS | 0 |
-| `inference/kernels/skl/mx_gemm.skl` | 1 | 76 | PASS | PASS | 0 |
-| `inference/kernels/skl/norm_act.skl` | 3 | 585 | PASS | PASS | 0 |
-| `inference/kernels/skl/skinny_decode.skl` | 3 | 1,702 | PASS | PASS | 0 |
-| `inference/kernels/skl/tp_mesh_mem.skl` | 3 | 98 | PASS | PASS | 0 |
 | Exhaustive `isa_sm121.py` encoder suite | 1 | 84 | PASS | PASS | 0 |
-| `skl2/` Slice 1 (`allreduce`, `linear`, `mma_gemm`, `norm_rope`) | 53 | 15,856 | PASS | PASS | 0 |
-| `skl2/` Full Slice 2 (all 91 kernels, 0 spills, 100% `.skl` v1 retired) | 91 | 24,520 | PASS | PASS | 0 |
-| **Total (active `skl2` + exhaustive encoder suite)** | **92** | **24,604** | **PASS** | **PASS** | **0** |
+| All production `skl2` kernels (`sm_121a`) | 1,205 | ~1,393,000 | PASS | PASS | 0 |
 
 To reproduce disassembly verification on any host with CUDA 13.0 tools:
 

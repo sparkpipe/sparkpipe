@@ -1,6 +1,6 @@
 # The `skl2` Programming Language
 
-*A K&R-Style Manual and Reference for `skl2c-1.0` (`sklc-4.0`, Blackwell `sm_120a` / `sm_121a`)*
+*A K&R-Style Manual and Reference for `skl2c-1.2` (`sklc-4.0`, Blackwell `sm_120a` / `sm_121a`)*
 
 ---
 
@@ -55,7 +55,7 @@ python3 -I skl2/compiler/skl2c/skl2c.py \
 The compiler prints a one-line resource summary for each kernel:
 
 ```text
-skl2c: 1 kernels compiled for sm121a (4096B, sha256=...)
+skl2c: 1 kernels compiled for sm121a (3008B, sha256=...)
   axpy_bf16: insns=23 regs=32 block=256 smem=0 barriers=0
 ```
 
@@ -270,6 +270,15 @@ Every runtime value in `skl2` occupies one or more 32-bit Blackwell general-purp
 > [!NOTE]
 > `u8` and `u16` live in full 32-bit registers once loaded; their narrower widths affect parameter ABI packing and `ldg8`/`ldg16`/`stg8`/`stg16` memory width. Similarly, `global T*` (or `T*`) is always represented in registers as a `u64` address regardless of `T`.
 
+#### 2.2.1 Typing and Scope Rules (`skl2c-1.2`)
+
+`skl2c-1.2` enforces explicit typing and lexical hygiene at compile time with source `file:line` diagnostics:
+
+- **No implicit float/integer mixing (`E_TYPE`):** Binary arithmetic, comparisons, and ternary branches reject mixing `f32` with integer registers (`u8`, `u16`, `u32`, `i32`, `u64`) or literals. Assigning an integer literal to `f32` (`reg f32 x = 1;`) or a float literal in integer context (`u * 0.5`, `u < 0.5`) is rejected with `E_TYPE`. Convert explicitly with `u32_to_f32(x)`, or reinterpret bits with `u32_as_f32(x)` / `f32_as_u32(x)`.
+- **Signed `i32` propagation:** Arithmetic (`+`, `-`, `*`, unary `-`), shifts (`>>` via `SHF.R.S32.HI`), comparisons (`<`, `<=`, `>`, `>=`), and ternaries preserve `i32` signedness when either operand is `i32`.
+- **Bounds & arity checks:** Constant shift counts must lie in `0..31` (or `0..63` for `u64`, else `E_SHIFT_RANGE`). Vector and register-array indices must lie in `0..N-1` (`E_VEC_INDEX`). Built-in intrinsic calls validate exact argument counts (`E_ARG_COUNT`), and `@` attributes must be one of `@concept`, `@pdl`, `@cluster`, `@export` (`E_ATTR`).
+- **Shadowing & duplicate definitions:** Redeclaring a variable in the same scope (`E_REDECL`), naming a local after a module `const` (`E_CONST_SHADOW`), or declaring duplicate top-level macros/kernels (`E_DUP_DEF`) is a compile error. Plain `if (const_cond) { reg ... }` keeps its declarations block-scoped (unlike `if constexpr`, which intentionally conditionally declares registers into the enclosing scope).
+
 ### 2.3 Declarations, Storage Classes, and Register Arrays
 
 Inside a kernel or macro block, variables are declared with one of three storage specifiers:
@@ -281,7 +290,7 @@ reg   f32x4 tile[4];            // compile-time indexed register array (4 x f32x
 shared f32 smem_buf[256];       // static CTA shared memory array (1024 bytes)
 ```
 
-- **`reg` vs. `ureg`:** In `skl2c-1.0`, both `reg` and `ureg` allocate from the general register file (`RegAlloc`, max 248 registers). `ureg` serves as a clear semantic marker for warp-uniform values (such as base row pointers or tile indices). The hardware uniform registers `UR4..UR8` are reserved by the compiler for the global memory descriptor (`UR4:UR5`), block-scaled MMA byte selector (`UR6`), cluster shared-window high bits (`UR7`), and cluster CTA base (`UR8`).
+- **`reg` vs. `ureg`:** In `skl2c-1.2`, both `reg` and `ureg` allocate from the general register file (`RegAlloc`, max 248 registers). `ureg` serves as a clear semantic marker for warp-uniform values (such as base row pointers or tile indices). The hardware uniform registers `UR4..UR8` are reserved by the compiler for the global memory descriptor (`UR4:UR5`), block-scaled MMA byte selector (`UR6`), cluster shared-window high bits (`UR7`), and cluster CTA base (`UR8`).
 - **Register arrays (`reg T a[N];`):** Expanded during lowering into `N` distinct scalar/vector declarations `a__0`, ..., `a__N-1`. Every subscript `a[expr]` must evaluate to a compile-time integer constant, or compilation fails with `E_CONST`.
 - **Initialization:** `reg T x;` without an initializer allocates registers without emitting a `MOV`; assign before reading.
 - **Zero-cost SR aliases:** A declaration `reg u32 tid = tid_x();` where `tid` is never reassigned binds directly to the cached special-register `Val` without allocating a second register or emitting a `MOV`.
@@ -311,28 +320,28 @@ From lowest precedence to highest:
 | Level | Operators | Associativity | Notes |
 | :---: | :--- | :---: | :--- |
 | 1 | `?:` | Right | **Eager** at runtime (see §2.6) |
-| 2 | `\|\|` | Left | Short-circuits in `if`; eager in value exprs |
-| 3 | `&&` | Left | Short-circuits in `if`; eager in value exprs |
+| 2 | `\|\|` | Left | Short-circuits in `if`, `while`, and `for`; eager in value exprs |
+| 3 | `&&` | Left | Short-circuits in `if`, `while`, and `for`; eager in value exprs |
 | 4 | `\|` | Left | Bitwise OR (`LOP3` LUT `0xFC`) |
 | 5 | `^` | Left | Bitwise XOR (`LOP3` LUT `0x3C`) |
 | 6 | `&` | Left | Bitwise AND (`LOP3` LUT `0xC0`) |
 | 7 | `==` `!=` | Left | `ISETP` / `FSETP`; yields `u32` `0`/`1` in exprs |
 | 8 | `<` `>` `<=` `>=` | Left | Signed for `i32`, unsigned for `u32`/`u64`, float for `f32` |
-| 9 | `<<` `>>` | Left | Logical shifts (`SHF.L` / `SHF.R.U32.HI`) |
-| 10 | `+` `-` | Left | `IADD3` / `IADD64` / `FADD` |
+| 9 | `<<` `>>` | Left | `SHF.L`; `>>` is arithmetic (`SHF.R.S32.HI`) for `i32`, logical (`SHF.R.U32.HI`) for unsigned |
+| 10 | `+` `-` | Left | `IADD3` / `IADD.64` / `FADD` |
 | 11 | `*` `/` | Left | `IMAD` / `FMUL`; `/` is **only** for `f32` (and compile-time meta-exprs) |
-| 12 | `-` `~` `!` (unary) | Right | `-` and `~` at runtime; `!` in meta-exprs / `policy` |
+| 12 | `-` `~` `!` (unary) | Right | `-` (incl. `u64` via `IADD.64`) and `~` at runtime; `!` in meta-exprs / `policy` |
 | 13 | `f(...)` `a[i]` `a.x` | Left | Calls, vector/reg-array indexing, `.x/.y/.z/.w` fields |
 
 **Assignment operators** (statement-level only, not expressions): `=`, `+=`, `-=`, `*=`, `&=`, `|=`.
 
 **Important runtime arithmetic semantics:**
-- **No integer `/` or `%` at runtime.** Integer division/modulo is intentionally absent from Blackwell SASS. Use shifts/masks for powers of two, or `u32_divmod(num, den, out_q, out_r)` from `stdlib/math.skl2` for arbitrary runtime divisors.
-- **Float division `a / b`** compiles to `MUFU.RCP` followed by `FMUL` (approximate fast reciprocal). For IEEE-accurate division, use `rcp_nr1_f32` / `div_nr1_f32` from `stdlib/math.skl2`.
-- **`u64` runtime operators:** `+`, `-`, `&`, `|`, `^`, constant-shift `<<` / `>>`, and all six comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`). For `u32 * u32 -> u64`, use `mul_wide_u32(a, b)` or `ptr_add(base, idx, stride)`.
-- **No implicit `u32` <-> `f32` conversions.** Use `u32_to_f32(x)` for numeric conversion, or `u32_as_f32(x)` / `f32_as_u32(x)` for zero-cost bit reinterpretation.
-- **Unary `!` at runtime:** Use `x == 0` instead of `!x` in runtime expressions; runtime unary operators are `-` and `~`.
-- **Integer shift `>>` is always logical (unsigned)** (`SHF.R.U32.HI`), even on `i32`.
+- **No integer `/` or `%` at runtime.** Integer division/modulo is intentionally absent from Blackwell SASS (emits `E_INT_DIV`). Use shifts/masks for powers of two, or `u32_divmod(num, den, out_q, out_r)` from `stdlib/math.skl2` for arbitrary runtime divisors.
+- **Float division `a / b`** compiles to `MUFU.RCP` followed by `FMUL` (approximate fast reciprocal). For 1-ULP finite normal division, use `rcp_nr1_f32` / `div_nr1_f32` from `stdlib/math.skl2` (note: one Newton-Raphson + residual step produces `NaN` on `0` or `±Inf` divisors rather than IEEE `±Inf`/`0`).
+- **`u64` runtime operators:** `+`, `-`, unary `-` (`IADD.64 Rd, RZ, -Rb`), `&`, `|`, `^`, constant-shift `<<` / `>>` (`0..63`), and all six comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`). For `u32 * u32 -> u64`, use `mul_wide_u32(a, b)` or `ptr_add(base, idx, stride)`.
+- **No implicit `u32` <-> `f32` conversions (`E_TYPE`).** Use `u32_to_f32(x)` for numeric conversion, or `u32_as_f32(x)` / `f32_as_u32(x)` for zero-cost bit reinterpretation.
+- **Unary `!` at runtime:** Use `x == 0` instead of `!x` in runtime expressions (`E_UNSUPPORTED_OP`); runtime unary operators are `-` and `~`.
+- **Integer shift `>>`:** Arithmetic sign-extending (`SHF.R.S32.HI`) on `i32`, logical zero-filling (`SHF.R.U32.HI`) on unsigned types (`u8`/`u16`/`u32`/`u64`). Constant shift counts outside `0..31` (or `0..63` for `u64`) fail with `E_SHIFT_RANGE`.
 
 ### 2.6 Conditional Expressions (`?:`) — The Eager Evaluation Rule
 
@@ -352,7 +361,7 @@ if (idx < n) {
 }
 ```
 
-Use `?:` freely for register arithmetic, clamping, and address clamping (e.g., `((valid != 0) ? row : 0)`), and always use `if (...) { ... }` around any global or shared load that could be out of bounds or dereference a null pointer.
+Use `?:` freely for register arithmetic, clamping, and address clamping (e.g., `((valid != 0) ? row : 0)`), and always use `if (...) { ... }` around any global or shared load or store. `skl2c-1.2` rejects any memory operation (`ldg*`, `lds*`, `stg*`, `sts*`, `dyn_lds*`, `dyn_sts*`, `atomg*`, `ldsm_*`, `cluster_lds32`, `ldgsts*`) inside a non-constexpr ternary branch with `E_EAGER_TERNARY_MEM`.
 
 ### 2.7 Vector Elements, Packing, and Bit-Casts
 
@@ -380,7 +389,7 @@ Note that `u64` also supports `[0]` / `[1]` indexing (`(ptr[0] | ptr[1]) != 0` i
 
 ### 3.1 Statements, Blocks, and Hardware Reconvergence
 
-Statements end with `;` or a compound `{ ... }` block. Every runtime `if`, `for`, and `while` automatically emits Blackwell structured reconvergence pairs (`BSSY` / `BSYNC`) up to hardware nesting depth 16, guaranteeing warp reconvergence across arbitrary divergent branches.
+Statements end with `;` or a compound `{ ... }` block. Every runtime `if`, `for`, and `while` automatically emits Blackwell structured reconvergence pairs (`BSSY` / `BSYNC`) up to the hardware limit of 16 nested barriers; exceeding depth 16 is a hard compile error (`E_SYNC_DEPTH`).
 
 ### 3.2 `if` and `else`
 
@@ -396,10 +405,10 @@ if (cond) {
 
 Braces `{ ... }` are **always required** around every `if`, `else`, `for`, `while`, and `unroll` body (except `else if`).
 
-In `if` conditions, `&&` and `||` **short-circuit** cleanly—the lowering pass rewrites `if (a && b) { body }` into nested `if (a) { if (b) { body } }` (or a flag register when an `else` clause is present), so `if (ptr != 0 && ldg32_stream(ptr) != 0)` is safe.
+In `if`, `while`, and `for` conditions, `&&` and `||` **short-circuit** cleanly—the compiler lowers them into sequential guarded tests so `if (ptr != 0 && ldg32_stream(ptr) != 0)` and `while (i < n && ldg32_persist(ptr_add(p, i, 4)) != 0)` never evaluate the right-hand side when the left-hand side decides the outcome.
 
 The code generator applies three fast-path optimizations for runtime `if` with no `else`:
-1. **Predicated early exit:** `if (cond) { return; }` compiles to a single `@P0 EXIT` without `BSSY`/`BSYNC`.
+1. **Predicated early exit:** `if (cond) { return; }` compiles to a single `@P0 EXIT` (or `@P0 BRA EPILOGUE` when the kernel uses `preexit()`/`@pdl`, so `PREEXIT` runs before `EXIT` on every exit path).
 2. **Predicated early break:** `if (cond) { break; }` compiles to a single `@P0 BRA ENDLOOP`.
 3. **Predicated store block:** An `if (cond)` containing 1–8 pure store calls (`stg*`, `sts*`, `dyn_sts*`) with no nested loads compiles to predicated stores `@P0 STG` / `@P0 STS` with zero branches and zero reconvergence overhead.
 
@@ -431,8 +440,8 @@ while (1) {
 ```
 
 - `for` always declares its induction variable (`for (reg T v = init; cond; step)` or `for (T v = init; ...)` where storage defaults to `reg`). The step must be an assignment (`+=`, `-=`, `=`, etc.); there is no `i++` syntax.
-- `break` exits the innermost `for` or `while` loop (not valid inside `pipeline for`).
-- `return;` emits `EXIT` (preceded automatically by `PREEXIT` if the kernel calls `preexit()`/`pdl_release()`).
+- `break` exits the innermost `for` or `while` loop (`E_BREAK` outside a loop; `E_PIPELINE_BREAK` inside `pipeline for`).
+- `return;` emits `EXIT` (or branches to the shared `EPILOGUE: PREEXIT; EXIT` if the kernel uses `preexit()`/`pdl_release()`/`@pdl`).
 
 ### 3.5 Compile-Time `unroll`
 
@@ -459,7 +468,9 @@ When eligible, the compiler:
 - In each steady-state half-step, checks `inext < limit`, issues the next iteration's loads into the opposite bank (`SB5` / `SB4`), then executes the compute body on the current bank with `forced_wait` on its barrier attached to the first consumer instruction.
 - Emits two drain epilogues (`PEPI0`, `PEPI1`) for odd/even trip counts.
 
-If a `pipeline for` does not meet the eligibility pattern, `skl2c-1.0` falls back to a regular `for` loop.
+If a `pipeline for` does not meet the eligibility pattern, `skl2c-1.2` fails loudly with `E_PIPELINE_SHAPE` (no silent fallback to an unpipelined `for` loop). Using `break` inside `pipeline for` fails with `E_PIPELINE_BREAK`.
+
+**Memory independence precondition:** Because iteration `k + 1`'s leading `ldg*` instructions are issued *before* iteration `k`'s compute body and stores complete, the loop body must not store to any global address read by a subsequent iteration's leading `ldg*` loads.
 
 **Warp divergence and ragged tails:** The loop-exit check `inext < limit` compiles to a predicated branch `@!P0 BRA PEPI0` inside a `BSSY`/`BSYNC` reconvergence region. On ragged per-lane tails where some lanes finish one iteration earlier than others, exiting lanes branch to the epilogue without issuing the speculative next-bank `ldg*`, while active lanes continue and reconverge at `BSYNC`. For full-warp throughput, keep `limit` and `stride` warp-uniform (such as `chunks` and `LANES`) and guard any non-aligned tail outside the steady-state loop.
 
@@ -493,8 +504,8 @@ macro rcp_nr1_f32(denom, out_inv) {
 Rules for macros:
 - Macros are invoked only as statements (`name(arg1, arg2, ...);`), not inside value expressions.
 - Return values are written through out-parameter identifiers (`out_inv` above).
-- Arguments are substituted as AST expressions; constants, register arrays, `shared` arrays, `codec`/`epilogue` objects, and registers can all be passed cleanly.
-- Every `reg`, `ureg`, `reg_array`, `shared`, and `for` loop variable declared inside a macro is renamed to `__m<uid>_<name>` on each expansion, preventing accidental collisions with caller variables or sibling expansions.
+- Arguments are substituted as AST expressions; constants, register arrays, `shared` arrays, `codec`/`epilogue` objects, and registers can all be passed cleanly. Because arguments are substituted by AST, passing a memory load or atomic expression into a macro parameter referenced more than once is rejected by `E_MACRO_MULTI_EVAL` (bind the load to a `reg` first).
+- Every `reg`, `ureg`, `reg_array`, `shared`, and `for` loop variable declared inside a macro is renamed to `__m<uid>_<name>` on each expansion, preventing accidental collisions with caller variables or sibling expansions. Referencing an undeclared free variable inside a macro body (neither parameter, macro local, nor module `const`) fails with `E_MACRO_HYGIENE`.
 - `@export` exempts a library macro from the `E_DEAD_CODE` unused-macro error when compiling standalone library files.
 
 ### 4.3 Parameterized Kernels (`template kernel` and `instantiate`)
@@ -523,7 +534,7 @@ instantiate my_attn_tpl<1, 80> as my_attn_gated_256;
 
 - **Template parameters** (`<P1, P2, ...>`) can appear in `[block, regs]`, conditional parameter guards `if (COND)`, `blob[bytes, align]`, `shared` sizes, `reg_array` sizes, `unroll` bounds, `if constexpr`, and ordinary expressions.
 - **Conditional parameters (`if (COND) ...`)** are omitted from both the cubin parameter ABI and the generated C99 launcher when `COND` evaluates to `0`.
-- **`private kernel[...]`** is rejected by the anti-slop linter (`E_DEAD_CODE`) if left uninstantiated; use `template kernel` + `instantiate` instead.
+- **`private kernel[...]`** is rejected unconditionally by the anti-slop linter (`E_DEAD_CODE`); use `template kernel` + `instantiate` instead.
 
 ### 4.4 Kernel Attributes
 
@@ -543,13 +554,15 @@ Before lowering any kernel to SASS, `skl2_lint.py` enforces hard structural laws
 | Rule | Error Code | Limit / Policy |
 | :--- | :--- | :--- |
 | Kernel length | `E_KERNEL_TOO_LONG` | Max **80 statements** per kernel/template body (compose with macros). |
-| Complexity | `E_COMPLEXITY` | Max cyclomatic complexity **CCN ≤ 16** and control-flow **nesting ≤ 4** per macro or kernel. |
-| Dead code | `E_DEAD_CODE` | No unreachable statements after `return`, no unused `reg`/`ureg`/`reg_array`/`shared`, no unused non-`@export` macros or uninstantiated templates. |
+| Complexity | `E_COMPLEXITY` | Max cyclomatic complexity **CCN ≤ 16** and runtime control-flow **nesting ≤ 4** per macro or kernel (`unroll` and `if constexpr` are compile-time constructs and do not increment CCN or runtime nesting depth). |
+| Dead code | `E_DEAD_CODE` | No unreachable statements after `return`, no unused `reg`/`ureg`/`reg_array`/`shared`, no unused non-`@export` macros or uninstantiated templates, and no `private kernel`. |
 | Duplication | `E_DUP_SUBTREE` | **Constant-blind** alpha-normalized 8-statement sliding-window duplicate detector across all macros and kernels (`DUP_WINDOW = 8`, `norm_consts = True`). Copy-pasting a block and tweaking constants fails the build. |
-| PDL safety | `E_PDL_HAZARD` | Any kernel with `@pdl` or calling `acqbulk`/`pdl_wait`/`preexit`/`pdl_release` must call `acqbulk()`/`pdl_wait()` before any global store/atomic and must call `preexit()`/`pdl_release()` on every exit path. |
+| Eager ternary mem | `E_EAGER_TERNARY_MEM` | No memory loads/stores/atomics inside non-constexpr ternary (`?:`) branches. |
+| Macro hygiene & multi-eval | `E_MACRO_HYGIENE` / `E_MACRO_MULTI_EVAL` | No undeclared free variables inside macros; no memory load/atomic argument passed to a macro parameter used more than once. |
+| PDL safety | `E_PDL_HAZARD` | Any kernel with `@pdl` or calling `acqbulk`/`pdl_wait`/`preexit`/`pdl_release` (directly or transitively through macros) must call `acqbulk()`/`pdl_wait()` before any global store/atomic (including `atomg_max_u32`) and must call `preexit()`/`pdl_release()` on every exit path. |
 | Repo audit | `--audit-repo` | Reports `dup_total`, `dup_cross`, and forbids model-prefixed filenames (`dsv41_*`, `k3_*`, `glm5next_*`, `glm52_*`, `ling_*`, `gemma4_*`, `hy4_*`, `mimo26_*`, `motif_*`). |
 
-**Performance unrolling and complexity:** `unroll (i = start..end)` loops are evaluated at compile time—they add **`0`** to cyclomatic complexity (CCN) and their body is counted only once in the source AST (not multiplied by the unroll factor). Use `unroll` freely for vectorization, register-array accumulators, and K-step MMA inner loops rather than writing out manual repeated statements.
+**Performance unrolling and complexity:** `unroll (i = start..end)` and `if constexpr` are evaluated at compile time—they add **`0`** to cyclomatic complexity (CCN), do not count toward runtime nesting depth `MAX_NESTING = 4`, and `unroll`'s body is counted once in the source AST (not multiplied by the unroll factor). Use `unroll` freely for vectorization, register-array accumulators, and K-step MMA inner loops rather than writing out manual repeated statements.
 
 ---
 
@@ -676,14 +689,17 @@ kernel[256, 64] decode_step(blob[56, 8] kv_view, u32 rows) {
 - `grid_x()`, `grid_y()` — `C0_NCTAID_{X,Y}`
 
 **Warp Collective Intrinsics:**
-- `shfl_xor(val, mask_const)`, `shfl_down(val, delta_const)`, `shfl_up(val, delta_const)` — 32-bit warp shuffle (`f32` or `u32`).
-- `shfl_idx(val, lane)` — `WARPSYNC.ALL` + indexed shuffle (`lane` may be `0` or runtime register).
-- `shfl_idx_u64(val64, lane)` / `shfl_xor_u64(val64, mask_const)` — 64-bit warp shuffles.
-- `ballot(cond)` — `WARPSYNC.ALL` + `VOTE.ANY`, returning 32-bit lane mask (`u32`).
-- Built-in butterfly reductions (`f32`):
+- `shfl_xor(val, mask_const)`, `shfl_down(val, delta_const)`, `shfl_up(val, delta_const)` — 32-bit warp shuffle (`f32` or `u32`); emits `SHFL.*` directly **without** `WARPSYNC.ALL`.
+- `shfl_idx(val, lane)` — emits `WARPSYNC.ALL` + indexed shuffle (`lane` may be `0` or runtime register).
+- `shfl_idx_u64(val64, lane)` / `shfl_xor_u64(val64, mask_const)` — 64-bit warp shuffles (`shfl_idx_u64` emits `WARPSYNC.ALL`; `shfl_xor_u64` does not).
+- `ballot(cond)` — emits `WARPSYNC.ALL` + `VOTE.ANY`, returning 32-bit lane mask (`u32`).
+- Built-in butterfly reductions (`f32`, no implicit `WARPSYNC.ALL`):
   - `warp_sum(v)`, `warp_max(v)` (masks `16, 8, 4, 2, 1` — 32 lanes)
   - `oct_sum(v)`, `oct_max(v)` (masks `4, 2, 1` — 8-lane groups)
   - `quad_sum(v)`, `quad_max(v)` (masks `2, 1` — 4-lane groups)
+
+> [!NOTE]
+> Because `shfl_xor`, `shfl_down`, `shfl_up`, `warp_sum`/`max`, `oct_*`, and `quad_*` do not emit `WARPSYNC.ALL`, call them only at warp-converged points (outside divergent per-lane branches where participating lanes could be out of lockstep; inside `BSSY`/`BSYNC` reconverged code all active lanes reconverge automatically after any prior `if`/`for`/`while`).
 
 **CTA & Cluster Synchronization:**
 - `barrier()` — Full CTA barrier (`WARPSYNC.ALL` + `BAR.SYNC 0` + `NOP.YIELD`). Automatically sets the kernel's `barriers >= 1` metadata.
@@ -707,9 +723,9 @@ kernel[256, 48] fused_stage(global u32* in, global u32* out, u32 n) {
 }
 ```
 
-- `acqbulk()` / `pdl_wait()` emits `ACQBULK`, stalling until the predecessor kernel's `PREEXIT` completes.
-- `preexit()` / `pdl_release()` marks the kernel so every `return;` and fallthrough exit emits `PREEXIT` (stall ≥ 8) before `EXIT`, releasing the next dependent kernel in the queue.
-- **Static verification (`E_PDL_HAZARD`):** The linter traces all control-flow paths (including through macros) and rejects any `@pdl` kernel that issues a global store/atomic before `acqbulk()` or exits any path without calling `preexit()`.
+- `acqbulk()` / `pdl_wait()` emits `ACQBULK` at the call site, stalling until the predecessor kernel's `PREEXIT` completes.
+- `preexit()` / `pdl_release()` is a **non-positional kernel marker**: it emits no instruction at the line where it is written. Instead, its presence (or `@pdl`) causes the code generator to emit a shared `EPILOGUE: PREEXIT; EXIT` (stall ≥ 8) at the end of the kernel and route every fallthrough and early `return;` (including `if (cond) { return; }`) through `EPILOGUE`, ensuring `PREEXIT` always fires strictly after the kernel's final `STG` and before `EXIT`.
+- **Static verification (`E_PDL_HAZARD`):** The linter traces all control-flow paths (including transitively through macros, even if `@pdl` was omitted on a kernel that calls `acqbulk()`/`preexit()`) and rejects any global store or atomic (including all `atomg_*`) before `acqbulk()` or any exit path without `preexit()`.
 
 ---
 
@@ -867,7 +883,7 @@ Shared memory layout (`2,112` `u32` words = `8,448` bytes): `[0..4095]` holds th
 | `expf_fast(x)` | `FMUL log2(e)` + `MUFU.EX2` | Fast `exp(x)`. |
 | `silu(x)` | `FMUL` + `EX2` + `FADD` + `RCP` + `FMUL` | Fast `x / (1 + exp(-x))`. |
 
-For bit-exact / 1-ULP math (`rcp_nr1_f32`, `rcp_nr2_f32`, `exp_exact_f32`, `tanh_exact_f32`, `silu_exact_f32`, `sigmoid_exact_f32`, `softplus_exact_f32`, `sincos_exact_f32`), import `stdlib/math.skl2`.
+For refined FP32 math (`rcp_nr1_f32`, `rcp_nr2_f32`, `div_nr1_f32`, `exp_exact_f32`, `tanh_exact_f32`, `silu_exact_f32`, `sigmoid_exact_f32`, `softplus_exact_f32`, `sincos_exact_f32`), import `stdlib/math.skl2`. Here `"exact"` denotes **single-precision (`f32`) accumulation with explicit FMA contraction discipline and Newton-refined reciprocal (`rcp_nr1_f32`)** matching Blackwell `MUFU.EX2`-based inference kernels (avoiding BF16 intermediate rounding or unrefined `MUFU.RCP` drift). Note that `rcp_nr1_f32`/`div_nr1_f32` apply one Newton-Raphson step plus residual correction (accurate to ~1 ULP on finite normal divisors, returning `NaN` on `0` or `±Inf` divisors), and `exp_exact_f32`/`silu_exact_f32` use Blackwell `MUFU.EX2` rather than libm `expf`.
 
 ---
 
@@ -927,8 +943,8 @@ primitive std.linear @v1 {
 ```
 
 - **`bundle_select`** is a list of `fnmatch` glob patterns (`"prefix_*"`, or `"!exclude_*"` to subtract) selecting which compiled kernels belong to the primitive's cubin bundle.
-- **`policy`** rules (`when <expr> => <variant>; ... default => <variant>;`) are evaluated both at build time (for model manifests) and **compiled directly into inline C99 selector functions** (`Skl2Select_<concept>(...)` and `Skl2Ordinal_<concept>(...)`) via `--emit-c-header` or `--emit-policy-h`!
-- **`@latest`** resolves to the highest integer `@vN` version; explicit `@v3` pins an exact version.
+- **`policy`** rules (`when <expr> => <variant>; ... default => <variant>;`) are validated against the restricted integer/string-tag policy subset (`E_POLICY_EXPR` rejects floats, ternaries, unsupported operators, or unknown policy variables) so build-time evaluation and generated inline C99 selectors (`Skl2Select_<concept>(...)` and `Skl2Ordinal_<concept>(...)`) via `--emit-c-header` or `--emit-policy-h` always agree.
+- **`@latest`** resolves to the highest integer `@vN` version; explicit `@v3` pins an exact version. Passing `--model <name>` with `--emit-policy-h` or `--primitive <p> --emit-header` resolves the model's pinned or `@latest` version, and `--fallback-include <path>` emits a 1-line `#include` forwarder whenever the model resolves to `@latest`.
 
 ### 7.3 `model` Inheritance (`extends`, `override`, `use`)
 
@@ -962,7 +978,7 @@ python3 -I skl2/compiler/skl2c/skl2c.py lock -o skl2.lock.json skl2/models/famil
 python3 -I skl2/compiler/skl2c/skl2c.py --verify-lock skl2.lock.json ...
 ```
 
-Lockfiles (`schema: "skl2.lock.v1"`) record canonical SHA-256 digests of every primitive, model, codec, and epilogue specification. Any drift fails compilation with `E_LOCK_MISMATCH`.
+Lockfiles (`schema: "skl2.lock.v1"`) record canonical SHA-256 digests of every primitive, model, codec, epilogue, `const`, `macro`, `template`, `instantiate`, `kernel` AST, and resolved model plan in the compilation unit, and `--verify-lock` verifies all sections bidirectionally (missing, added, or modified definitions all fail with `E_LOCK_MISMATCH`).
 
 ---
 
@@ -1068,9 +1084,17 @@ if_stmt       ::= "if" [ "constexpr" ] "(" expr ")" block [ "else" ( if_stmt | b
 assign_op     ::= "=" | "+=" | "-=" | "*=" | "&=" | "|=" ;
 
 expr          ::= bin_expr [ "?" expr ":" expr ] ;
+bin_expr      ::= unary { bin_op unary } ;
+bin_op        ::= "||" | "&&" | "|" | "^" | "&" | "==" | "!="
+                | "<" | "<=" | ">" | ">=" | "<<" | ">>" | "+" | "-" | "*" | "/" ;
+shift_expr    ::= unary { ( "<<" | ">>" | "+" | "-" | "*" | "/" ) unary } ;
+const_expr    ::= expr ;
 unary         ::= ( "-" | "!" | "~" ) unary | postfix ;
 postfix       ::= primary { "(" [ expr { "," expr } ] ")" | "[" expr "]" | "." ident_like } ;
 primary       ::= INT | HEX | FLOAT | STRING | "true" | "false" | IDENT | "(" expr ")" ;
+ident_like    ::= IDENT | KEYWORD | TYPE ;
+dotted_ident  ::= ident_like { ( "." | "::" ) ident_like } ;
+token         ::= IDENT | KEYWORD | TYPE | INT | HEX | FLOAT | STRING ;
 ```
 
 *(Note: inside `instantiate name<...>`, template arguments are parsed at shift precedence `parse_bin(7)` so `>` terminates the argument list unambiguously; wrap relational expressions in parentheses if needed.)*
@@ -1088,7 +1112,7 @@ primary       ::= INT | HEX | FLOAT | STRING | "true" | "false" | IDENT | "(" ex
 | **Global Loads** | `ldg256_{stream,persist,default,sys}`, `ldg128_{stream,persist,sys}`, `ldg64_{stream,persist,u64,sys,gpu,acq_sys,acq_gpu}`, `ldg32_{stream,persist,sys,acq_sys}`, `ldg16_{stream,persist,sys}`, `ldg8_{stream,persist,sys}` |
 | **Global Stores** | `stg256`, `stg256_sys`, `stg128`, `stg128_stream`, `stg128_sys`, `stg64`, `stg64_sys`, `stg64_gpu`, `stg64_rel_sys`, `stg64_rel_gpu`, `stg32`, `stg32_stream`, `stg32_sys`, `stg32_rel_sys`, `stg16`, `stg16_sys`, `stg8`, `stg8_sys` |
 | **Shared Memory** | `lds32`, `lds64`, `lds128`, `sts32`, `sts64`, `sts128`, `lds8_addr`, `lds32_addr`, `lds128_addr`, `sts32_addr`, `sts128_addr`, `dyn_lds32`, `dyn_lds32_f32`, `dyn_lds32_bf32`, `dyn_lds128`, `dyn_lds128_f32`, `dyn_sts32`, `dyn_sts128` |
-| **Async Copy** | `ldgsts128(arr, idx, p)`, `ldgsts128_z(sm_off, p, valid)`, `ldgsts32(sm_off, p)`, `ldgdepbar()`, `depbar_le(n)` |
+| **Async Copy** | `ldgsts128(arr, idx, p)`, `ldgsts128_addr(sm_off, p)`, `ldgsts128_z(sm_off, p, valid)`, `ldgsts32(sm_off, p)`, `ldgdepbar()`, `depbar_le(n)` |
 | **Atomics & Sync** | `atomg_{add,max,exch}_u32`, `atomg_{add,max}_u64`, `atomg_cas_u64`, `barrier()`, `cluster_sync()`, `cluster_lds32(arr, rank, idx)`, `membar_gpu()`, `membar_all_gpu()`, `membar_sys()`, `membar_all_sys()`, `errbar()`, `cctl_ivall()`, `acqbulk()` / `pdl_wait()`, `preexit()` / `pdl_release()`, `globaltimer_u64()`, `nanosleep(ns)`, `prefetch_l2(p)` |
 | **Warp Ops** | `shfl_xor`, `shfl_down`, `shfl_up`, `shfl_idx`, `shfl_idx_u64`, `shfl_xor_u64`, `ballot`, `warp_sum`, `warp_max`, `oct_sum`, `oct_max`, `quad_sum`, `quad_max` |
 | **Tensor Cores** | `ldsm_x4`, `ldsm_x4_t`, `ldsm_x2`, `hmma16816_bf16`, `hmma1688_tf32`, `qmma_mxf8_e4m3`, `qmma_mxf8_e2m1`, `omma_mxf4` |
@@ -1127,6 +1151,7 @@ skl2c [lock] [inputs...]
   --emit-c-header PATH        Emit standalone C99 loader/launcher/policy header
   --emit-embedded-h PATH      Emit embedded cubin+manifest C99 header (alias: --emit-header)
   --emit-policy-h PATH        Emit policy-only C99 header
+  --fallback-include PATH     Emit 1-line #include forwarder when model resolves to @latest
   --prefix NAME               Symbol prefix for --emit-embedded-h (default: Skl2Embedded)
   --emit-deps PATH            Emit Makefile .d dependency file
   --verify-lock PATH          Verify unit against skl2.lock.v1 lockfile
@@ -1137,21 +1162,46 @@ skl2c [lock] [inputs...]
 
 ### C.2 Compiler Diagnostics (`E_*`)
 
+All compile-time diagnostics include `file:line` source locations where available.
+
 | Code | Stage | Meaning |
 | :--- | :--- | :--- |
 | `E_SYNTAX` | Frontend | Unexpected token or malformed syntax. |
 | `E_IMPORT` | Loader | Imported `.skl2` file could not be found in search roots. |
+| `E_ATTR` | Frontend / Lint | Unknown `@attribute` name (allowed: `@concept`, `@pdl`, `@cluster`, `@export`). |
+| `E_DUP_DEF` | Frontend / Lowering | Duplicate top-level macro, template, or kernel name. |
 | `E_CONST` | Lowering | Non-constant expression where compile-time constant is required (`const`, `if constexpr`, `reg_array` index). |
+| `E_CONST_SHADOW` | Lowering / Codegen | Local variable shares a module `const` name. |
+| `E_REDECL` | Codegen | Local variable redeclared in the same scope. |
+| `E_UNDEF` | Codegen | Reference to an undefined variable or symbol. |
+| `E_ASSIGN_PARAM` | Codegen | Attempt to assign to a read-only kernel parameter. |
+| `E_TYPE` | Codegen | Mixed `f32`/integer arithmetic, comparison, or ternary; integer literal into `f32`; float literal in integer context. |
+| `E_SHIFT_RANGE` | Codegen | Constant shift count outside `0..31` (`0..63` for `u64`). |
+| `E_VEC_INDEX` | Codegen | Negative or out-of-range vector / register-array index or field. |
+| `E_ARG_COUNT` | Codegen | Built-in intrinsic called with wrong number of arguments. |
+| `E_INTRINSIC` | Codegen | Call to an unknown built-in intrinsic. |
+| `E_INT_DIV` | Codegen | Runtime integer division `/` (not in Blackwell SASS; use shifts or `u32_divmod`). |
+| `E_UNSUPPORTED_OP` | Codegen | Unsupported runtime operator (e.g., unary `!` on runtime register). |
+| `E_BREAK` | Codegen | `break` outside any enclosing `for` or `while` loop. |
+| `E_PIPELINE_SHAPE` | Codegen | `pipeline for` does not match the double-buffered eligibility shape. |
+| `E_PIPELINE_BREAK` | Lint / Codegen | `break` inside a `pipeline for` loop. |
+| `E_SYNC_DEPTH` | Codegen | Structured reconvergence (`BSSY`/`BSYNC`) nesting exceeds hardware limit 16. |
+| `E_PARAM_BOUNDS` | Codegen | Constant-bank `param_*` offset exceeds `blob` bounds. |
 | `E_MACRO_ARITY` | Lowering | Macro called with wrong number of arguments. |
+| `E_MACRO_RECURSION` | Lowering | Cyclic or recursive macro expansion. |
+| `E_MACRO_HYGIENE` | Linter | Free undeclared identifier referenced inside a macro body. |
+| `E_MACRO_MULTI_EVAL` | Linter | Memory load or atomic passed to a macro parameter evaluated more than once. |
+| `E_EAGER_TERNARY_MEM` | Linter | Memory load, store, or atomic inside a non-constexpr ternary (`?:`) branch. |
 | `E_TEMPLATE` | Lowering | Unknown template name or template argument count mismatch. |
 | `E_EMPTY` | Lowering | No kernels selected to compile. |
 | `E_REF` | Resolver | Unknown primitive or model name. |
 | `E_VERSION` | Resolver | Requested `@vN` version does not exist. |
 | `E_CYCLE` | Resolver | Cyclic `model ... extends ...` inheritance chain. |
-| `E_LOCK_MISMATCH` | Lockfile | Source specification differs from `--verify-lock` digest. |
+| `E_POLICY_EXPR` | Resolver / C99 | Unsupported expression (float, ternary, unknown variable) in a `policy` rule. |
+| `E_LOCK_MISMATCH` | Lockfile | Source AST or specification differs from `--verify-lock` digest. |
 | `E_KERNEL_TOO_LONG` | Linter | Kernel or template exceeds 80 statements. |
-| `E_COMPLEXITY` | Linter | Macro or kernel exceeds CCN 16 or nesting depth 4. |
-| `E_DEAD_CODE` | Linter | Unreachable statement after `return`, unused local/shared array, unused macro/template, or uninstantiated `private kernel`. |
+| `E_COMPLEXITY` | Linter | Macro or kernel exceeds CCN 16 or runtime nesting depth 4. |
+| `E_DEAD_CODE` | Linter | Unreachable statement after `return`, unused local/shared array, unused macro/template, or `private kernel`. |
 | `E_DUP_SUBTREE` | Linter | Constant-blind duplicate 8-statement subtree detected across macros/kernels. |
-| `E_PDL_HAZARD` | Linter | `@pdl` kernel writes global memory before `acqbulk()`/`pdl_wait()` or exits without `preexit()`/`pdl_release()`. |
+| `E_PDL_HAZARD` | Linter | Kernel with `@pdl` or PDL calls writes global memory/atomic before `acqbulk()`/`pdl_wait()` or exits without `preexit()`/`pdl_release()`. |
 | `E_REG_SPILL` | Codegen | Kernel requires more registers than its declared `kernel[block, regs]` budget (zero-spill invariant violated). |
