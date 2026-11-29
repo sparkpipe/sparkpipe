@@ -98,12 +98,12 @@ case "$step" in
     for r in $(seq 0 15); do
       h=spark${HEX:$r:1}
       awk -v h=$h '$1 == h' "$STATE/packs" | grep -q . || { echo "PRECHECK-FAILED no lane names a pack on $h"; missing=1; continue; }
-      checked=$(node $r "$(python3 "$KIT/../tools/release_packs.py" --check $h "$STATE/packs"); echo CHECKED" 2>&1)
+      checked=$(node $r "$(python3 "$KIT/../tools/release_packs.py" --check $h "$STATE/packs" ${PACK_CHECK_FLAGS:-}); echo CHECKED" 2>&1)
       echo "$checked" | grep -qx CHECKED || { echo "PRECHECK-FAILED the pack check did not run on $h: $(echo "$checked" | tail -1)"; missing=1; continue; }
-      echo "$checked" | grep MISSING | sed "s/^/$h: /"
-      echo "$checked" | grep -q MISSING && missing=1
+      echo "$checked" | grep -E '^(MISSING|MISMATCH|SYMLINK) ' | sed "s/^/$h: /"
+      echo "$checked" | grep -Eq '^(MISSING|MISMATCH|SYMLINK) ' && missing=1
     done
-    [ "$missing" = 0 ] || { echo "PRECHECK-FAILED a configured pack, its digest or its .experts is missing"; exit 1; }
+    [ "$missing" = 0 ] || { echo "PRECHECK-FAILED a configured pack failed presence, symlink or digest verification"; exit 1; }
     echo "configured packs present with sidecar and manifest: $(wc -l < "$STATE/packs") rank packs"
     hub_space || exit 1
     hub "rm -rf $RD/tree && mkdir -p $RD/tree && tar -C $RD/tree -xf $HUB_WORK/src/rp-src-$SHA.tar && echo $SHA > $RD/tree/SOURCE_COMMIT" || { echo "PRECHECK-FAILED the release source $HUB_WORK/src/rp-src-$SHA.tar does not unpack on the hub; the qualification tools run from it"; exit 1; }
