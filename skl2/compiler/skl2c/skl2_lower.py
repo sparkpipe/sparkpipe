@@ -45,10 +45,10 @@ def _sub_expr(expr, env, rename, reg_arrays=None):
             return ("float" if isinstance(env[nm], float) else "int", env[nm])
         return expr
     if k == "field":
-        v = try_eval_meta(expr, env)
+        out = ("field", _sub_expr(expr[1], env, rename, reg_arrays), expr[2])
+        v = try_eval_meta(out, env)
         if isinstance(v, (int, float)): return ("float" if isinstance(v, float) else "int", v)
-        if isinstance(v, str): return ("str", v)
-        return ("field", _sub_expr(expr[1], env, rename, reg_arrays), expr[2])
+        return ("str", v) if isinstance(v, str) else out
     if k == "un": out = ("un", expr[1], _sub_expr(expr[2], env, rename, reg_arrays))
     elif k == "bin": out = ("bin", expr[1], _sub_expr(expr[2], env, rename, reg_arrays), _sub_expr(expr[3], env, rename, reg_arrays))
     elif k == "ternary":
