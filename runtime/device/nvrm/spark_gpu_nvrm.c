@@ -1359,10 +1359,10 @@ SparkGpuError SparkGpuLaunchArgs(const void *bundle_key, const uint8_t *cubin, u
 	uint32_t dependent, size_t shared_bytes, SparkGpuStream stream, const SparkGpuArg *args, uint32_t arg_count)
 {
 	const uint32_t grid[3] = { gx, gy, gz }, block[3] = { bx, by, bz };
-	SparkDeviceParameter layout[32];
+	SparkDeviceParameter layout[64];
 	_Alignas(64) uint8_t packed[1024];
 	uint32_t offset = 0u;
-	if ( arg_count > 32u || (arg_count != 0u && args == 0) ) return SPARK_GPU_ERROR_INVALID_VALUE;
+	if ( arg_count > 64u || (arg_count != 0u && args == 0) ) return SPARK_GPU_ERROR_INVALID_VALUE;
 	for ( uint32_t i = 0u; i < arg_count; i++ )
 	{
 		const uint32_t al = args[i].align != 0u ? (uint32_t)args[i].align : 1u;

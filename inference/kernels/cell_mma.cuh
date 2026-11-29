@@ -200,7 +200,7 @@ static int32_t LmCellMmaStridedExperts(const void *weight, const LmScaleTensor &
 			(const uint8_t *)weight, activation, output_bf16, (float *)0, (uint16_t *)0,
 			(const uint8_t *)scale.data, (const float *)scale.global_data,
 			group_row_offset, src_map, (LmFrameError *)0,
-			w_grp_chunks, scale.group_stride_entries, scale.row_group_stride_entries, 1u,
+			w_grp_chunks, (uint32_t)scale.group_stride_entries, (uint32_t)scale.row_group_stride_entries, 1u,
 			1u | (slots << 8u), groups, 0xffffffffu,
 			input_dimension, output_dimension, output_dimension, 0u) == SPARK_GPU_SUCCESS
 			? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;

@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 #include "sparkpipe/spark_gpu.h"
+#include "runtime/device/embedded_manifest_args.h"
 
 #define LM_LAUNCH(kernel, grid, block, shared, stream, ...) \
 	LM_UNPAREN kernel<<<(grid), (block), (shared), (stream)>>>(__VA_ARGS__)
@@ -81,9 +82,10 @@ static int32_t LmKernelSharedMemoryOptIn(const void *kernel, uint32_t shared_byt
 	return status == cudaSuccess ? LM_LAUNCH_OK : LM_LAUNCH_ERR_ATTRIBUTE;
 }
 
-static inline cudaError_t LmCudaResolveEmbedded(const void *key, const uint8_t *cubin, const char *const *names, uint32_t count, uint32_t id, size_t shared, CUfunction *out)
+static inline cudaError_t LmCudaResolveEmbedded(const void *key, const uint8_t *cubin, const char *manifest, uint64_t manifest_bytes,
+	const char *const *names, uint32_t count, uint32_t id, size_t shared, CUfunction *out, SparkEmbeddedKernelLayout *layout_out)
 {
-	struct Slot { const void *key; CUcontext ctx; CUmodule mod; std::vector<CUfunction> fns; std::vector<uint32_t> max_dyn; };
+	struct Slot { const void *key; CUcontext ctx; CUmodule mod; std::vector<CUfunction> fns; std::vector<uint32_t> max_dyn; std::vector<SparkEmbeddedKernelLayout> layouts; };
 	static std::mutex lock;
 	static std::vector<Slot> slots;
 	CUcontext ctx = 0;
@@ -95,9 +97,10 @@ static inline cudaError_t LmCudaResolveEmbedded(const void *key, const uint8_t *
 	for ( auto &s : slots ) if ( s.key == key && s.ctx == ctx ) { slot = &s; break; }
 	if ( slot == 0 )
 	{
+		Slot ns = { key, ctx, 0, {}, {}, std::vector<SparkEmbeddedKernelLayout>(count) };
+		if ( SparkEmbeddedManifestParse(manifest, manifest_bytes, names, count, ns.layouts.data()) == 0u ) return cudaErrorInvalidValue;
 		CUstreamCaptureMode cm = CU_STREAM_CAPTURE_MODE_RELAXED;
 		cuThreadExchangeStreamCaptureMode(&cm);
-		Slot ns = { key, ctx, 0, {}, {} };
 		CUresult mr = cuModuleLoadData(&ns.mod, cubin);
 		if ( mr == CUDA_SUCCESS )
 		{
@@ -119,6 +122,7 @@ static inline cudaError_t LmCudaResolveEmbedded(const void *key, const uint8_t *
 		slot->max_dyn[id] = (uint32_t)shared;
 	}
 	*out = slot->fns[id];
+	*layout_out = slot->layouts[id];
 	return cudaSuccess;
 }
 
@@ -127,12 +131,14 @@ extern "C" __attribute__((weak)) SparkGpuError SparkGpuLaunchArgs(const void *bu
 	uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz, uint32_t dependent, size_t shared_bytes,
 	SparkGpuStream stream, const SparkGpuArg *args, uint32_t arg_count)
 {
-	(void)cubin_bytes; (void)manifest; (void)manifest_bytes;
+	(void)cubin_bytes;
 	CUfunction fn = 0;
-	void *ptrs[32];
-	if ( arg_count > 32u || (arg_count != 0u && args == 0) ) return cudaErrorInvalidValue;
-	cudaError_t st = LmCudaResolveEmbedded(bundle_key, cubin, names, kernel_count, kernel_index, shared_bytes, &fn);
+	SparkEmbeddedKernelLayout layout;
+	void *ptrs[SPARK_EMBEDDED_MAX_PARAMS];
+	if ( arg_count > SPARK_EMBEDDED_MAX_PARAMS || (arg_count != 0u && args == 0) ) return cudaErrorInvalidValue;
+	cudaError_t st = LmCudaResolveEmbedded(bundle_key, cubin, manifest, manifest_bytes, names, kernel_count, kernel_index, shared_bytes, &fn, &layout);
 	if ( st != cudaSuccess ) return st;
+	if ( SparkEmbeddedArgsValidate(&layout, names[kernel_index], args, arg_count) == 0u ) return cudaErrorInvalidValue;
 	for ( uint32_t i = 0u; i < arg_count; ++i ) ptrs[i] = (void *)(args[i].ext != 0 ? args[i].ext : (const void *)&args[i].v);
 	CUlaunchAttribute attr = {};
 	attr.id = CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION;
@@ -163,16 +169,9 @@ template<typename BundleTag, bool Dependent = true, typename... Args>
 static inline cudaError_t LmLaunchEmbedded(const uint8_t *cubin, uint64_t cubin_bytes, const char *manifest, uint64_t manifest_bytes,
 	const char *const *names, uint32_t count, uint32_t id, dim3 grid, dim3 block, size_t shared, cudaStream_t stream, Args... args)
 {
-	(void)cubin_bytes; (void)manifest; (void)manifest_bytes;
-	CUfunction fn = 0;
-	cudaError_t st = LmCudaResolveEmbedded(cubin, cubin, names, count, id, shared, &fn);
-	if ( st != cudaSuccess ) return st;
-	void *ptrs[] = { (void *)&args... };
-	CUlaunchAttribute attr = {};
-	attr.id = CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION;
-	attr.value.programmaticStreamSerializationAllowed = 1;
-	CUlaunchConfig cfg = { grid.x, grid.y, grid.z, block.x, block.y, block.z, (unsigned int)shared, (CUstream)stream, Dependent ? &attr : 0, Dependent ? 1u : 0u };
-	return cuLaunchKernelEx(&cfg, fn, ptrs, 0) == CUDA_SUCCESS ? cudaSuccess : cudaErrorLaunchFailure;
+	const SparkGpuArg packed[sizeof...(Args) + 1u] = { SparkGpuArgBuf(&args, (uint16_t)sizeof(args), (uint16_t)alignof(Args))... };
+	return SparkGpuLaunchArgs(cubin, cubin, cubin_bytes, manifest, manifest_bytes, names, count, id,
+		grid.x, grid.y, grid.z, block.x, block.y, block.z, Dependent ? 1u : 0u, shared, stream, packed, (uint32_t)sizeof...(Args));
 }
 #else
 static int32_t LmKernelSharedMemoryOptIn(const void *kernel, uint32_t shared_bytes)

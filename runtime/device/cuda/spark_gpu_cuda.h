@@ -137,203 +137,47 @@ static inline SparkGpuError SparkGpuHostGetDevicePointer(void **device_pointer, 
 	return cudaHostGetDevicePointer(device_pointer, host_pointer, flags);
 }
 
-static inline SparkGpuError SparkGpuHostRegister(void *host_pointer, size_t bytes, unsigned int flags)
-{
-	return cudaHostRegister(host_pointer, bytes, flags);
-}
-
-static inline SparkGpuError SparkGpuHostUnregister(void *host_pointer)
-{
-	return cudaHostUnregister(host_pointer);
-}
-
-static inline SparkGpuError SparkGpuFree(void *pointer)
-{
-	return cudaFree(pointer);
-}
-
-static inline SparkGpuError SparkGpuFreeHost(void *pointer)
-{
-	return cudaFreeHost(pointer);
-}
-
+static inline SparkGpuError SparkGpuHostRegister(void *host_pointer, size_t bytes, unsigned int flags) { return cudaHostRegister(host_pointer, bytes, flags); }
+static inline SparkGpuError SparkGpuHostUnregister(void *host_pointer) { return cudaHostUnregister(host_pointer); }
+static inline SparkGpuError SparkGpuFree(void *pointer) { return cudaFree(pointer); }
+static inline SparkGpuError SparkGpuFreeHost(void *pointer) { return cudaFreeHost(pointer); }
 static inline SparkGpuError SparkGpuMemcpy(void *destination, const void *source, size_t bytes, SparkGpuCopyKind kind)
 {
 	const cudaError_t error = cudaMemcpy(destination, source, bytes, kind);
-	if ( error != cudaSuccess || kind == cudaMemcpyDeviceToHost )
-		return error;
+	if ( error != cudaSuccess || kind == cudaMemcpyDeviceToHost ) return error;
 	return cudaStreamSynchronize(0);
 }
-
-static inline SparkGpuError SparkGpuMemcpyAsync(void *destination, const void *source, size_t bytes, SparkGpuCopyKind kind,
-	SparkGpuStream stream)
-{
-	return cudaMemcpyAsync(destination, source, bytes, kind, stream);
-}
-
-static inline SparkGpuError SparkGpuMemcpy2DAsync(void *destination, size_t destination_pitch, const void *source, size_t source_pitch,
-	size_t width, size_t height, SparkGpuCopyKind kind, SparkGpuStream stream)
-{
-	return cudaMemcpy2DAsync(destination, destination_pitch, source, source_pitch, width, height, kind, stream);
-}
-
-static inline SparkGpuError SparkGpuMemset(void *destination, int value, size_t bytes)
-{
-	const cudaError_t error = cudaMemset(destination, value, bytes);
-	return error != cudaSuccess ? error : cudaStreamSynchronize(0);
-}
-
-static inline SparkGpuError SparkGpuMemsetAsync(void *destination, int value, size_t bytes, SparkGpuStream stream)
-{
-	return cudaMemsetAsync(destination, value, bytes, stream);
-}
-
-static inline SparkGpuError SparkGpuMemset2DAsync(void *destination, size_t pitch, int value, size_t width, size_t height,
-	SparkGpuStream stream)
-{
-	return cudaMemset2DAsync(destination, pitch, value, width, height, stream);
-}
-
-static inline SparkGpuError SparkGpuStreamCreateWithFlags(SparkGpuStream *stream, unsigned int flags)
-{
-	return cudaStreamCreateWithFlags(stream, flags);
-}
-
-static inline SparkGpuError SparkGpuStreamCreateWithPriority(SparkGpuStream *stream, unsigned int flags, int priority)
-{
-	return cudaStreamCreateWithPriority(stream, flags, priority);
-}
-
-static inline SparkGpuError SparkGpuStreamDestroy(SparkGpuStream stream)
-{
-	return cudaStreamDestroy(stream);
-}
-
-static inline SparkGpuError SparkGpuStreamSynchronize(SparkGpuStream stream)
-{
-	return cudaStreamSynchronize(stream);
-}
-
-static inline SparkGpuError SparkGpuStreamQuery(SparkGpuStream stream)
-{
-	return cudaStreamQuery(stream);
-}
-
-static inline SparkGpuError SparkGpuStreamWaitEvent(SparkGpuStream stream, SparkGpuEvent event, unsigned int flags SPARK_GPU_DEFAULT(0))
-{
-	return cudaStreamWaitEvent(stream, event, flags);
-}
-
-static inline SparkGpuError SparkGpuStreamIsCapturing(SparkGpuStream stream, SparkGpuCaptureStatus *status)
-{
-	return cudaStreamIsCapturing(stream, status);
-}
-
-static inline SparkGpuError SparkGpuStreamBeginCapture(SparkGpuStream stream, SparkGpuCaptureMode mode)
-{
-	return cudaStreamBeginCapture(stream, mode);
-}
-
-static inline SparkGpuError SparkGpuStreamEndCapture(SparkGpuStream stream, SparkGpuGraph *graph)
-{
-	return cudaStreamEndCapture(stream, graph);
-}
-
-static inline SparkGpuError SparkGpuLaunchHostFunc(SparkGpuStream stream, SparkGpuHostFunction function, void *context)
-{
-	return cudaLaunchHostFunc(stream, function, context);
-}
-
-static inline SparkGpuError SparkGpuEventCreate(SparkGpuEvent *event)
-{
-	return cudaEventCreate(event);
-}
-
-static inline SparkGpuError SparkGpuEventCreateWithFlags(SparkGpuEvent *event, unsigned int flags)
-{
-	return cudaEventCreateWithFlags(event, flags);
-}
-
-static inline SparkGpuError SparkGpuEventDestroy(SparkGpuEvent event)
-{
-	return cudaEventDestroy(event);
-}
-
-static inline SparkGpuError SparkGpuEventRecord(SparkGpuEvent event, SparkGpuStream stream)
-{
-	return cudaEventRecord(event, stream);
-}
-
-static inline SparkGpuError SparkGpuEventQuery(SparkGpuEvent event)
-{
-	return cudaEventQuery(event);
-}
-
-static inline SparkGpuError SparkGpuEventSynchronize(SparkGpuEvent event)
-{
-	return cudaEventSynchronize(event);
-}
-
-static inline SparkGpuError SparkGpuEventElapsedTime(float *milliseconds, SparkGpuEvent start, SparkGpuEvent stop)
-{
-	return cudaEventElapsedTime(milliseconds, start, stop);
-}
-
-static inline SparkGpuError SparkGpuGraphInstantiate(SparkGpuGraphExec *exec, SparkGpuGraph graph, unsigned long long flags SPARK_GPU_DEFAULT(0))
-{
-	return cudaGraphInstantiate(exec, graph, flags);
-}
-
-static inline SparkGpuError SparkGpuGraphUpload(SparkGpuGraphExec exec, SparkGpuStream stream)
-{
-	return cudaGraphUpload(exec, stream);
-}
-
-static inline SparkGpuError SparkGpuGraphLaunch(SparkGpuGraphExec exec, SparkGpuStream stream)
-{
-	return cudaGraphLaunch(exec, stream);
-}
-
-static inline SparkGpuError SparkGpuGraphGetNodes(SparkGpuGraph graph, SparkGpuGraphNode *nodes, size_t *count)
-{
-	return cudaGraphGetNodes(graph, nodes, count);
-}
-
-static inline SparkGpuError SparkGpuGraphExecDestroy(SparkGpuGraphExec exec)
-{
-	return cudaGraphExecDestroy(exec);
-}
-
-static inline SparkGpuError SparkGpuGraphDestroy(SparkGpuGraph graph)
-{
-	return cudaGraphDestroy(graph);
-}
-
-static inline SparkGpuError SparkGpuFuncSetAttribute(const void *function, SparkGpuFunctionAttribute attribute, int value)
-{
-	return cudaFuncSetAttribute(function, attribute, value);
-}
-
-static inline SparkGpuError SparkGpuFuncGetAttributes(SparkGpuFunctionAttributes *attributes, const void *function)
-{
-	return cudaFuncGetAttributes(attributes, function);
-}
-
-static inline SparkGpuError SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(int *blocks, const void *function, int block_threads, size_t shared_bytes)
-{
-	return cudaOccupancyMaxActiveBlocksPerMultiprocessor(blocks, function, block_threads, shared_bytes);
-}
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-SparkGpuError SparkGpuLaunchEmbedded(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
-	const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count,
-	uint32_t kernel_index, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz,
-	uint32_t dependent, size_t shared_bytes, SparkGpuStream stream, void *const *args);
-#ifdef __cplusplus
-}
-#endif
+static inline SparkGpuError SparkGpuMemcpyAsync(void *destination, const void *source, size_t bytes, SparkGpuCopyKind kind, SparkGpuStream stream) { return cudaMemcpyAsync(destination, source, bytes, kind, stream); }
+static inline SparkGpuError SparkGpuMemcpy2DAsync(void *destination, size_t destination_pitch, const void *source, size_t source_pitch, size_t width, size_t height, SparkGpuCopyKind kind, SparkGpuStream stream) { return cudaMemcpy2DAsync(destination, destination_pitch, source, source_pitch, width, height, kind, stream); }
+static inline SparkGpuError SparkGpuMemset(void *destination, int value, size_t bytes) { const cudaError_t error = cudaMemset(destination, value, bytes); return error != cudaSuccess ? error : cudaStreamSynchronize(0); }
+static inline SparkGpuError SparkGpuMemsetAsync(void *destination, int value, size_t bytes, SparkGpuStream stream) { return cudaMemsetAsync(destination, value, bytes, stream); }
+static inline SparkGpuError SparkGpuMemset2DAsync(void *destination, size_t pitch, int value, size_t width, size_t height, SparkGpuStream stream) { return cudaMemset2DAsync(destination, pitch, value, width, height, stream); }
+static inline SparkGpuError SparkGpuStreamCreateWithFlags(SparkGpuStream *stream, unsigned int flags) { return cudaStreamCreateWithFlags(stream, flags); }
+static inline SparkGpuError SparkGpuStreamCreateWithPriority(SparkGpuStream *stream, unsigned int flags, int priority) { return cudaStreamCreateWithPriority(stream, flags, priority); }
+static inline SparkGpuError SparkGpuStreamDestroy(SparkGpuStream stream) { return cudaStreamDestroy(stream); }
+static inline SparkGpuError SparkGpuStreamSynchronize(SparkGpuStream stream) { return cudaStreamSynchronize(stream); }
+static inline SparkGpuError SparkGpuStreamQuery(SparkGpuStream stream) { return cudaStreamQuery(stream); }
+static inline SparkGpuError SparkGpuStreamWaitEvent(SparkGpuStream stream, SparkGpuEvent event, unsigned int flags SPARK_GPU_DEFAULT(0)) { return cudaStreamWaitEvent(stream, event, flags); }
+static inline SparkGpuError SparkGpuStreamIsCapturing(SparkGpuStream stream, SparkGpuCaptureStatus *status) { return cudaStreamIsCapturing(stream, status); }
+static inline SparkGpuError SparkGpuStreamBeginCapture(SparkGpuStream stream, SparkGpuCaptureMode mode) { return cudaStreamBeginCapture(stream, mode); }
+static inline SparkGpuError SparkGpuStreamEndCapture(SparkGpuStream stream, SparkGpuGraph *graph) { return cudaStreamEndCapture(stream, graph); }
+static inline SparkGpuError SparkGpuLaunchHostFunc(SparkGpuStream stream, SparkGpuHostFunction function, void *context) { return cudaLaunchHostFunc(stream, function, context); }
+static inline SparkGpuError SparkGpuEventCreate(SparkGpuEvent *event) { return cudaEventCreate(event); }
+static inline SparkGpuError SparkGpuEventCreateWithFlags(SparkGpuEvent *event, unsigned int flags) { return cudaEventCreateWithFlags(event, flags); }
+static inline SparkGpuError SparkGpuEventDestroy(SparkGpuEvent event) { return cudaEventDestroy(event); }
+static inline SparkGpuError SparkGpuEventRecord(SparkGpuEvent event, SparkGpuStream stream) { return cudaEventRecord(event, stream); }
+static inline SparkGpuError SparkGpuEventQuery(SparkGpuEvent event) { return cudaEventQuery(event); }
+static inline SparkGpuError SparkGpuEventSynchronize(SparkGpuEvent event) { return cudaEventSynchronize(event); }
+static inline SparkGpuError SparkGpuEventElapsedTime(float *milliseconds, SparkGpuEvent start, SparkGpuEvent stop) { return cudaEventElapsedTime(milliseconds, start, stop); }
+static inline SparkGpuError SparkGpuGraphInstantiate(SparkGpuGraphExec *exec, SparkGpuGraph graph, unsigned long long flags SPARK_GPU_DEFAULT(0)) { return cudaGraphInstantiate(exec, graph, flags); }
+static inline SparkGpuError SparkGpuGraphUpload(SparkGpuGraphExec exec, SparkGpuStream stream) { return cudaGraphUpload(exec, stream); }
+static inline SparkGpuError SparkGpuGraphLaunch(SparkGpuGraphExec exec, SparkGpuStream stream) { return cudaGraphLaunch(exec, stream); }
+static inline SparkGpuError SparkGpuGraphGetNodes(SparkGpuGraph graph, SparkGpuGraphNode *nodes, size_t *count) { return cudaGraphGetNodes(graph, nodes, count); }
+static inline SparkGpuError SparkGpuGraphExecDestroy(SparkGpuGraphExec exec) { return cudaGraphExecDestroy(exec); }
+static inline SparkGpuError SparkGpuGraphDestroy(SparkGpuGraph graph) { return cudaGraphDestroy(graph); }
+static inline SparkGpuError SparkGpuFuncSetAttribute(const void *function, SparkGpuFunctionAttribute attribute, int value) { return cudaFuncSetAttribute(function, attribute, value); }
+static inline SparkGpuError SparkGpuFuncGetAttributes(SparkGpuFunctionAttributes *attributes, const void *function) { return cudaFuncGetAttributes(attributes, function); }
+static inline SparkGpuError SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(int *blocks, const void *function, int block_threads, size_t shared_bytes) { return cudaOccupancyMaxActiveBlocksPerMultiprocessor(blocks, function, block_threads, shared_bytes); }
 
 #ifdef __cplusplus
 static inline SparkGpuError SparkGpuEventCreate(SparkGpuEvent *event, unsigned int flags)

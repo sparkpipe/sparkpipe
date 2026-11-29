@@ -1594,6 +1594,7 @@ SparkStatus SparkDeviceBackendTensorMapEncode(const SparkDeviceTensorMapRequest 
 	return(SPARK_STATUS_OK);
 }
 
+#include "runtime/device/embedded_manifest_args.h"
 #if defined(CUDA_VERSION) && CUDA_VERSION >= 12000
 #define CUDA_EMBEDDED_BUNDLES_MAX 32u
 
@@ -1604,6 +1605,7 @@ typedef struct CudaEmbeddedBundle
 	CUmodule mod;
 	CUfunction *fns;
 	uint32_t *max_dyn;
+	SparkEmbeddedKernelLayout *layouts;
 } CudaEmbeddedBundle;
 
 static pthread_mutex_t cuda_embedded_gate = PTHREAD_MUTEX_INITIALIZER;
@@ -1655,18 +1657,21 @@ static uint32_t CudaEmbeddedDriverLoad(void)
 	return(1u);
 }
 
-SparkGpuError SparkGpuLaunchEmbedded(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
+SparkGpuError SparkGpuLaunchArgs(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
 	const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count,
 	uint32_t kernel_index, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz,
-	uint32_t dependent, size_t shared_bytes, SparkGpuStream stream, void *const *args)
+	uint32_t dependent, size_t shared_bytes, SparkGpuStream stream, const SparkGpuArg *args, uint32_t arg_count)
 {
 	CUcontext ctx = 0;
 	CUfunction fn = 0;
 	CUlaunchAttribute attr;
 	CUlaunchConfig cfg;
 	CudaEmbeddedBundle *slot = 0;
-	(void)cubin_bytes; (void)manifest; (void)manifest_bytes;
-	if ( bundle_key == 0 || cubin == 0 || names == 0 || kernel_index >= kernel_count )
+	void *ptrs[SPARK_EMBEDDED_MAX_PARAMS];
+	uint32_t valid = 0u;
+	(void)cubin_bytes;
+	if ( bundle_key == 0 || cubin == 0 || names == 0 || kernel_index >= kernel_count ||
+		arg_count > SPARK_EMBEDDED_MAX_PARAMS || (arg_count != 0u && args == 0) )
 		return(SPARK_GPU_ERROR_INVALID_VALUE);
 	pthread_mutex_lock(&cuda_embedded_gate);
 	if ( CudaEmbeddedDriverLoad() == 0u ||
@@ -1685,7 +1690,14 @@ SparkGpuError SparkGpuLaunchEmbedded(const void *bundle_key, const uint8_t *cubi
 		CUmodule mod = 0;
 		CUfunction *fns = 0;
 		uint32_t *max_dyn = 0;
-		CUresult mr = cuda_embedded_bundle_count < CUDA_EMBEDDED_BUNDLES_MAX ? CUDA_SUCCESS : CUDA_ERROR_OUT_OF_MEMORY;
+		SparkEmbeddedKernelLayout *layouts = (SparkEmbeddedKernelLayout *)calloc(kernel_count,sizeof(*layouts));
+		CUresult mr = (cuda_embedded_bundle_count < CUDA_EMBEDDED_BUNDLES_MAX && layouts != 0) ? CUDA_SUCCESS : CUDA_ERROR_OUT_OF_MEMORY;
+		if ( mr == CUDA_SUCCESS && SparkEmbeddedManifestParse(manifest,manifest_bytes,names,kernel_count,layouts) == 0u )
+		{
+			free(layouts);
+			pthread_mutex_unlock(&cuda_embedded_gate);
+			return(SPARK_GPU_ERROR_INVALID_VALUE);
+		}
 		cuda_embedded_driver.exchange_capture(&cm);
 		if ( mr == CUDA_SUCCESS )
 			mr = cuda_embedded_driver.module_load(&mod,cubin);
@@ -1703,14 +1715,15 @@ SparkGpuError SparkGpuLaunchEmbedded(const void *bundle_key, const uint8_t *cubi
 		cuda_embedded_driver.exchange_capture(&cm);
 		if ( mr != CUDA_SUCCESS )
 		{
-			free(fns); free(max_dyn);
+			free(fns); free(max_dyn); free(layouts);
 			pthread_mutex_unlock(&cuda_embedded_gate);
 			return(cudaErrorInvalidDeviceFunction);
 		}
 		slot = &cuda_embedded_bundles[cuda_embedded_bundle_count++];
-		slot->key = bundle_key; slot->ctx = ctx; slot->mod = mod; slot->fns = fns; slot->max_dyn = max_dyn;
+		slot->key = bundle_key; slot->ctx = ctx; slot->mod = mod; slot->fns = fns; slot->max_dyn = max_dyn; slot->layouts = layouts;
 	}
-	if ( shared_bytes > slot->max_dyn[kernel_index] )
+	valid = SparkEmbeddedArgsValidate(&slot->layouts[kernel_index],names[kernel_index],args,arg_count);
+	if ( valid != 0u && shared_bytes > slot->max_dyn[kernel_index] )
 	{
 		CUstreamCaptureMode cm = CU_STREAM_CAPTURE_MODE_RELAXED;
 		CUresult ar;
@@ -1718,14 +1731,16 @@ SparkGpuError SparkGpuLaunchEmbedded(const void *bundle_key, const uint8_t *cubi
 		ar = cuda_embedded_driver.func_set_attr(slot->fns[kernel_index],CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,(int)shared_bytes);
 		cuda_embedded_driver.exchange_capture(&cm);
 		if ( ar != CUDA_SUCCESS )
-		{
-			pthread_mutex_unlock(&cuda_embedded_gate);
-			return(SPARK_GPU_ERROR_INVALID_VALUE);
-		}
-		slot->max_dyn[kernel_index] = (uint32_t)shared_bytes;
+			valid = 0u;
+		else
+			slot->max_dyn[kernel_index] = (uint32_t)shared_bytes;
 	}
 	fn = slot->fns[kernel_index];
 	pthread_mutex_unlock(&cuda_embedded_gate);
+	if ( valid == 0u )
+		return(SPARK_GPU_ERROR_INVALID_VALUE);
+	for ( uint32_t i = 0u; i < arg_count; i++ )
+		ptrs[i] = (void *)(args[i].ext != 0 ? args[i].ext : (const void *)&args[i].v);
 	memset(&attr,0,sizeof(attr));
 	attr.id = CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION;
 	attr.value.programmaticStreamSerializationAllowed = 1;
@@ -1736,7 +1751,7 @@ SparkGpuError SparkGpuLaunchEmbedded(const void *bundle_key, const uint8_t *cubi
 	cfg.hStream = (CUstream)stream;
 	cfg.attrs = dependent != 0u ? &attr : 0;
 	cfg.numAttrs = dependent != 0u ? 1u : 0u;
-	return(cuda_embedded_driver.launch_ex(&cfg,fn,(void **)args,0) == CUDA_SUCCESS ? SPARK_GPU_SUCCESS : cudaErrorLaunchFailure);
+	return(cuda_embedded_driver.launch_ex(&cfg,fn,ptrs,0) == CUDA_SUCCESS ? SPARK_GPU_SUCCESS : cudaErrorLaunchFailure);
 }
 
 void *SparkGpuContextZeroBuffer(const void *key, size_t bytes)
@@ -1762,29 +1777,21 @@ void *SparkGpuContextZeroBuffer(const void *key, size_t bytes)
 	return (void *)(uintptr_t)ptr;
 }
 #else
-SparkGpuError SparkGpuLaunchEmbedded(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
-	const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count,
-	uint32_t kernel_index, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz,
-	uint32_t dependent, size_t shared_bytes, SparkGpuStream stream, void *const *args)
-{
-	(void)bundle_key; (void)cubin; (void)cubin_bytes; (void)manifest; (void)manifest_bytes; (void)names;
-	(void)kernel_count; (void)kernel_index; (void)gx; (void)gy; (void)gz; (void)bx; (void)by; (void)bz;
-	(void)dependent; (void)shared_bytes; (void)stream; (void)args;
-	return SPARK_GPU_ERROR_NOT_SUPPORTED;
-}
-
-void *SparkGpuContextZeroBuffer(const void *key, size_t bytes) { (void)key; (void)bytes; return 0; }
-#endif
-
 SparkGpuError SparkGpuLaunchArgs(const void *bundle_key, const uint8_t *cubin, uint64_t cubin_bytes,
 	const char *manifest, uint64_t manifest_bytes, const char *const *names, uint32_t kernel_count,
 	uint32_t kernel_index, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz,
 	uint32_t dependent, size_t shared_bytes, SparkGpuStream stream, const SparkGpuArg *args, uint32_t arg_count)
 {
-	void *ptrs[32];
-	if ( arg_count > 32u || (arg_count != 0u && args == 0) ) return SPARK_GPU_ERROR_INVALID_VALUE;
-	for ( uint32_t i = 0u; i < arg_count; i++ )
-		ptrs[i] = (void *)(args[i].ext != 0 ? args[i].ext : (const void *)&args[i].v);
-	return SparkGpuLaunchEmbedded(bundle_key,cubin,cubin_bytes,manifest,manifest_bytes,names,kernel_count,
-		kernel_index,gx,gy,gz,bx,by,bz,dependent,shared_bytes,stream,ptrs);
+	SparkEmbeddedKernelLayout layout;
+	(void)cubin_bytes; (void)gx; (void)gy; (void)gz; (void)bx; (void)by; (void)bz; (void)dependent; (void)shared_bytes; (void)stream;
+	if ( bundle_key == 0 || cubin == 0 || names == 0 || kernel_index >= kernel_count ||
+		arg_count > SPARK_EMBEDDED_MAX_PARAMS || (arg_count != 0u && args == 0) )
+		return SPARK_GPU_ERROR_INVALID_VALUE;
+	if ( SparkEmbeddedManifestParse(manifest,manifest_bytes,&names[kernel_index],1u,&layout) == 0u ||
+		SparkEmbeddedArgsValidate(&layout,names[kernel_index],args,arg_count) == 0u )
+		return SPARK_GPU_ERROR_INVALID_VALUE;
+	return SPARK_GPU_ERROR_NOT_SUPPORTED;
 }
+
+void *SparkGpuContextZeroBuffer(const void *key, size_t bytes) { (void)key; (void)bytes; return 0; }
+#endif
