@@ -1,0 +1,2 @@
++33
+The shard attention kernel gets back what its CUDA predecessor had and the port dropped: K/V tile copies issued one stage ahead of the compute that reads them, a second slot buffer for the look-ups of the tile after next, a fast path for tiles every query sees, a branch-free visibility test when no block mask is set, and an eight-warp one-row instance. tests/test_gqa_shard_cuda.py on a GB10: 2,048 prefill rows over 65,536 positions 30.1 ms on main, 8.6 ms here; one decode row 1.82 ms, 0.64 ms here; every bit-exact check passes.
