@@ -1,9 +1,9 @@
-@export macro u32_divmod(num, den, out_q, out_r) {
-    reg u32 qv = 0; reg u32 rv = 0; reg u32 nv = num;
-    for (reg u32 bit = 0; bit < 32; bit += 1) {
-        rv = (rv << 1) | (nv >> 31); nv = nv << 1; qv = qv << 1; if (rv >= den) { rv = rv - den; qv = qv | 1; }
-    }
-    out_q = qv; out_r = rv;
+@export macro u32_divmod(num, den, out_q, out_r) { reg u32 nv = num; reg u32 dv = den; reg u32 qv = 0xFFFFFFFF; reg u32 rv = nv;
+    if ((dv & (dv - 1)) == 0) { if (dv != 0) { qv = nv >> ctz(dv); rv = nv & (dv - 1); } } else {
+        reg u32 xv = f32_as_u32(rcp(u32_to_f32(dv))); reg u32 ex = xv >> 23; xv = (xv & 0x7FFFFF) | 0x800000;
+        if (ex >= 118) { xv = xv << (ex - 118); } else { xv = xv >> (118 - ex); } ex = (xv >> 16) + 2; xv = (xv > ex) ? (xv - ex) : 0;
+        xv = xv + u64_hi(mul_wide_u32(xv, 0 - dv * xv)); qv = u64_hi(mul_wide_u32(nv, xv)); rv = nv - qv * dv; while (rv >= dv) { rv = rv - dv; qv = qv + 1; }
+    } out_q = qv; out_r = rv;
 }
 @export macro warp_sum_down(val) { unroll (d_ = 0..5) { val = val + shfl_down(val, 16 >> d_); } }
 @export macro block_reduce_sum_exact(total, reduction, wid, lane, out_sum) {

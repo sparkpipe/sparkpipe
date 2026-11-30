@@ -1131,7 +1131,7 @@ instantiate hy4_index_q_mma_skip_tpl<0> as hy4_index_q_mma_skip_bf16_256;
 instantiate hy4_index_q_mma_skip_tpl<1> as hy4_index_q_mma_skip_fp8_256;
 instantiate hy4_index_q_mma_skip_tpl<2> as hy4_index_q_mma_skip_mxfp8_256;
 
-@pdl @concept(route_topk) kernel[IDX_BLK256, 32] idx_shard_pack_256(global f32* local_scores, global u32* local_selected, global u32* candidates,
+@pdl @concept(route_topk) kernel[IDX_BLK256, 40] idx_shard_pack_256(global f32* local_scores, global u32* local_selected, global u32* candidates,
     u32 score_stride, u32 keep, u32 deg, u32 rk, u32 gr) {
     acqbulk(); reg u32 row = ctaid_x();
     for (reg u32 e = tid_x(); e < keep; e += IDX_BLK256) {
