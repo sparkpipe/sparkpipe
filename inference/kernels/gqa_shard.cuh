@@ -53,7 +53,7 @@ static constexpr uint32_t LmGqaShardTiledSharedFor(uint32_t block_warps, bool si
 {
 	return(LmGqaShardTiledTile<HEAD_DIM>() * (HEAD_DIM + LmGqaShardTiledValuePart<VALUE_DIM>() * GROUP_WARPS) * 2u +
 		(GROUP_WARPS > 1u ? (single_row ? GROUP_WARPS : block_warps) * (LmGqaShardTiledTile<HEAD_DIM>() / 8u) * 512u : 0u) +
-		LmGqaShardTiledTile<HEAD_DIM>() * 8u);
+		LmGqaShardTiledTile<HEAD_DIM>() * 16u);
 }
 
 template<uint32_t HEAD_DIM, uint32_t VALUE_DIM>
@@ -79,17 +79,17 @@ static constexpr uint32_t LmGqaShardTiledSharedBytes(void)
 #if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) || defined(LM_HOST_CUDA_PRELUDE)
 #include "inference/kernels/attn_shared_skl2.h"
 
-template<uint32_t HEAD_DIM, uint32_t VALUE_DIM, bool SINGLE_ROW>
+template<uint32_t HEAD_DIM, uint32_t VALUE_DIM, bool SINGLE_ROW, bool WIDE = false>
 static constexpr uint32_t LmGqaShardTiledKernelId(void)
 {
 	if constexpr ( HEAD_DIM == 128u && VALUE_DIM == 128u )
-		return SINGLE_ROW ? (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_128_128_d : (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_128_128_p;
+		return SINGLE_ROW ? (uint32_t)(WIDE ? ATTNSHAREDSKL2_sh_gqa_shard_tiled_128_128_d8 : ATTNSHAREDSKL2_sh_gqa_shard_tiled_128_128_d) : (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_128_128_p;
 	else if constexpr ( HEAD_DIM == 192u && VALUE_DIM == 128u )
-		return SINGLE_ROW ? (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_192_128_d : (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_192_128_p;
+		return SINGLE_ROW ? (uint32_t)(WIDE ? ATTNSHAREDSKL2_sh_gqa_shard_tiled_192_128_d8 : ATTNSHAREDSKL2_sh_gqa_shard_tiled_192_128_d) : (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_192_128_p;
 	else if constexpr ( HEAD_DIM == 256u && VALUE_DIM == 256u )
-		return SINGLE_ROW ? (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_256_256_d : (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_256_256_p;
+		return SINGLE_ROW ? (uint32_t)(WIDE ? ATTNSHAREDSKL2_sh_gqa_shard_tiled_256_256_d8 : ATTNSHAREDSKL2_sh_gqa_shard_tiled_256_256_d) : (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_256_256_p;
 	else
-		return SINGLE_ROW ? (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_512_512_d : (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_512_512_p;
+		return SINGLE_ROW ? (uint32_t)(WIDE ? ATTNSHAREDSKL2_sh_gqa_shard_tiled_512_512_d8 : ATTNSHAREDSKL2_sh_gqa_shard_tiled_512_512_d) : (uint32_t)ATTNSHAREDSKL2_sh_gqa_shard_tiled_512_512_p;
 }
 
 template<class Geometry, class Pages, uint32_t KV_HEADS, uint32_t HEAD_DIM, uint32_t VALUE_DIM>
@@ -128,9 +128,9 @@ static inline SparkGpuError LmGqaShardPartialLaunch(
 	if ( rows <= 64u )
 	{
 		constexpr uint32_t shared = LmGqaShardTiledSharedBytes<HEAD_DIM,VALUE_DIM,4u,true>();
-		const uint32_t head_tiles = (group + 15u) >> 4u;
-		return AttnSharedSkl2Launch(LmGqaShardTiledKernelId<HEAD_DIM,VALUE_DIM,true>(),
-			dim3(rows * head_tiles * Z_PARTS, KV_HEADS, 1u), 128u, shared, stream,
+		const uint32_t head_tiles = (group + 15u) >> 4u, wide = rows <= 2u && (uint64_t)rows * head_tiles * KV_HEADS * Z_PARTS <= 24u ? 1u : 0u;
+		return AttnSharedSkl2Launch(wide != 0u ? LmGqaShardTiledKernelId<HEAD_DIM,VALUE_DIM,true,true>() : LmGqaShardTiledKernelId<HEAD_DIM,VALUE_DIM,true>(),
+			dim3(rows * head_tiles * Z_PARTS, KV_HEADS, 1u), wide != 0u ? LM_GQA_SHARD_TILED_THREADS : 128u, shared, stream,
 			any_cache, query_bf16, heads, KV_HEADS, sequence_of_row, context_length, row_position, qk_scale,
 			send, destination_stride, rows, block_mask, mask_words, block_tokens, window, fork_positions, slot_offsets,
 			Geometry::kPageSlots, Geometry::kPageBytes, Geometry::kSlotBytes);

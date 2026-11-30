@@ -4915,14 +4915,15 @@ macro sh_gqa_row_bounds(cache, seq, row, ctx_len, row_pos, has_rp, fk_pos, has_f
     if (fk_ < lim_) { sh_gqa_clamp_range(deg_, rk_, gr_, ((st_ > fk_) ? st_ : fk_) + off_, lim_ + off_, wb_, we_, bnd[3], bnd[4]); }
 }
 macro sh_gqa_copy_kv(TILE, CHUNKS, ROW_B, slot_base_u32, dst_base_b, byte_off, fallback_p, BLOCK_WARPS, tid) {
-    reg u32 kw_ = tid >> 5; reg u32 kl_ = tid & 31;
-    for (reg u32 k_ = kw_; k_ < TILE; k_ += BLOCK_WARPS) {
+    for (reg u32 it_ = tid; it_ < TILE * CHUNKS; it_ += BLOCK_WARPS * 32) {
+        reg u32 k_ = it_ >> 4; reg u32 pc_ = it_ & 15;
+        if constexpr (CHUNKS == 32) { k_ = it_ >> 5; pc_ = it_ & 31; }
+        if constexpr (CHUNKS == 64) { k_ = it_ >> 6; pc_ = it_ & 63; }
+        if constexpr (CHUNKS != 16 && CHUNKS != 32 && CHUNKS != 64) { u32_divmod(it_, CHUNKS, k_, pc_); }
         reg u32 lo_ = dyn_lds32(slot_base_u32 + (k_ << 1)); reg u32 hi_ = dyn_lds32(slot_base_u32 + (k_ << 1) + 1);
-        reg u64 sp_ = u64_pack(lo_, hi_); reg u32 ok_ = ((lo_ | hi_) != 0) ? 1 : 0; reg u32 dst_r_ = dst_base_b + k_ * ROW_B;
-        for (reg u32 pc_ = kl_; pc_ < CHUNKS; pc_ += 32) {
-            reg u64 src_ = fallback_p; if (ok_ != 0) { src_ = ptr_add(sp_, byte_off + (pc_ << 4), 1); }
-            ldgsts128_z(dst_r_ + ((pc_ ^ (k_ & 7)) << 4), src_, ok_);
-        }
+        reg u32 ok_ = ((lo_ | hi_) != 0) ? 1 : 0; reg u64 src_ = fallback_p;
+        if (ok_ != 0) { src_ = ptr_add(u64_pack(lo_, hi_), byte_off + (pc_ << 4), 1); }
+        ldgsts128_z(dst_base_b + k_ * ROW_B + ((pc_ ^ (k_ & 7)) << 4), src_, ok_);
     }
     ldgdepbar();
 }
@@ -4968,22 +4969,19 @@ macro sh_gqa_run_bounds_single(cache, seq, srow_id, context_length, row_position
     b0[1] = (rmeta[0] < rmeta[1]) ? rmeta[0] : 0; b0[2] = (rmeta[0] < rmeta[1]) ? rmeta[1] : 0; b0[3] = 0; b0[4] = 0;
     unroll (i_ = 0..6) { b1[i_] = b0[i_]; }
 }
-macro sh_gqa_resolve_tile(SINGLE_ROW, TILE, cache, seq, cursor, rmeta, tile, slot_u32, page_slots, page_bytes, slot_bytes, tid) {
-    if (tid < TILE) {
-        reg u32 loc_ = tile * TILE + tid; reg u64 sp_ = 0;
-        if (loc_ >= rmeta[0] && loc_ < rmeta[1]) {
-            reg u32 vl_ = 1; reg u32 mp_ = loc_; if constexpr (SINGLE_ROW == 1) { if (loc_ >= rmeta[2]) { mp_ = loc_ + rmeta[3]; } }
-            else { if (loc_ >= rmeta[4] && loc_ < rmeta[5]) { vl_ = 0; } }
-            if (vl_ != 0) {
-                reg u32 pos_ = 0; kv_shard_local_pos(param_u32(cache, 40), param_u32(cache, 44), param_u32(cache, 48), mp_, pos_);
-                reg u32 ok_ = 0; kv_any_slot_checked(cache, seq, pos_, cursor, 1, page_slots, page_bytes, slot_bytes, sp_, ok_);
-                if (ok_ == 0) { sp_ = 0; }
-            }
+macro sh_gqa_lookup(SINGLE_ROW, cache, seq, cursor, rmeta, loc, page_slots, page_bytes, slot_bytes, out_sp) {
+    out_sp = 0;
+    if (loc >= rmeta[0] && loc < rmeta[1]) {
+        reg u32 vl_ = 1; reg u32 mp_ = loc; if constexpr (SINGLE_ROW == 1) { if (loc >= rmeta[2]) { mp_ = loc + rmeta[3]; } }
+        else { if (loc >= rmeta[4] && loc < rmeta[5]) { vl_ = 0; } }
+        if (vl_ != 0) {
+            reg u32 pos_ = 0; kv_shard_local_pos(param_u32(cache, 40), param_u32(cache, 44), param_u32(cache, 48), mp_, pos_);
+            reg u32 ok_ = 0; kv_any_slot_checked(cache, seq, pos_, cursor, 1, page_slots, page_bytes, slot_bytes, out_sp, ok_);
+            if (ok_ == 0) { out_sp = 0; }
         }
-        dyn_sts32(slot_u32 + (tid << 1), sp_[0]); dyn_sts32(slot_u32 + (tid << 1) + 1, sp_[1]);
     }
-    barrier();
 }
+macro sh_gqa_store_slot(slot_u32, tid, sp) { dyn_sts32(slot_u32 + (tid << 1), sp[0]); dyn_sts32(slot_u32 + (tid << 1) + 1, sp[1]); }
 macro sh_gqa_tile_qk(KEY_B, V_GROUPS, WARP_K_STEPS, KEY_FRAGS, sc_u32, sc_stride, key_b0, qf, w_act, q_tile, v_part, lane, sc) {
     if (w_act != 0) {
         unroll (fr_ = 0..KEY_FRAGS) { sc[fr_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
@@ -5003,12 +5001,11 @@ macro sh_gqa_tile_qk(KEY_B, V_GROUPS, WARP_K_STEPS, KEY_FRAGS, sc_u32, sc_stride
             unroll (fr_ = 0..KEY_FRAGS) { unroll (e_ = 0..4) { dyn_sts32(ms_ + ((fr_ * 4 + e_) << 5) + lane, f32_as_u32(sc[fr_][e_])); } }
         }
     }
+}
+macro sh_gqa_tile_sum(V_GROUPS, KEY_FRAGS, sc_u32, sc_stride, q_tile, lane, sc) {
     if constexpr (V_GROUPS > 1) {
-        barrier();
-        if (w_act != 0) {
-            reg u32 ts_ = sc_u32 + q_tile * V_GROUPS * sc_stride;
-            unroll (fr_ = 0..KEY_FRAGS) { unroll (e_ = 0..4) { reg u32 o_ = ((fr_ * 4 + e_) << 5) + lane; sc[fr_][e_] = dyn_lds32_f32(ts_ + o_) + dyn_lds32_f32(ts_ + sc_stride + o_); } }
-        }
+        reg u32 ts_ = sc_u32 + q_tile * V_GROUPS * sc_stride;
+        unroll (fr_ = 0..KEY_FRAGS) { unroll (e_ = 0..4) { reg u32 o_ = ((fr_ * 4 + e_) << 5) + lane; sc[fr_][e_] = dyn_lds32_f32(ts_ + o_) + dyn_lds32_f32(ts_ + sc_stride + o_); } }
     }
 }
 macro sh_gqa_check_bmask(cache, block_mask, mask_words, block_tokens, r, mp, br, off, lim, out_vis) {
@@ -5027,15 +5024,33 @@ macro sh_gqa_mask_elem(SINGLE_ROW, cache, loc, mm, b, rmeta, r, has_bm, block_ma
     }
     if (vis_ == 0) { score = u32_as_f32(ATTN_NEG_INF); } pk = maxf(pk, score);
 }
+macro sh_gqa_range_elem(SINGLE_ROW, loc, mm, b, score, pk) {
+    reg u32 vis_ = (mm != 0 && ((loc >= b[1] && loc < b[2]) || (SINGLE_ROW == 0 && loc >= b[3] && loc < b[4]))) ? 1 : 0;
+    score = (vis_ != 0) ? score : u32_as_f32(ATTN_NEG_INF); pk = maxf(pk, score);
+}
+macro sh_gqa_tile_inside(SINGLE_ROW, TILE, t0, mm, b, out_in) {
+    out_in = (mm != 0 && ((b[1] <= t0 && t0 + TILE <= b[2]) || (SINGLE_ROW == 0 && b[3] <= t0 && t0 + TILE <= b[4]))) ? 1 : 0;
+}
 macro sh_gqa_tile_mask_max(SINGLE_ROW, TILE, KEY_FRAGS, cache, tile, mem0, mem1, b0, b1, rmeta, r_s0, r_s1, has_bm, block_mask, mask_words, block_tokens, lane, sc, out_pk0, out_pk1) {
-    out_pk0 = u32_as_f32(ATTN_NEG_INF); out_pk1 = u32_as_f32(ATTN_NEG_INF);
-    unroll (fr_ = 0..KEY_FRAGS) {
-        reg u32 base_ = tile * TILE + (fr_ << 3) + ((lane & 3) << 1);
-        sh_gqa_mask_elem(SINGLE_ROW, cache, base_, mem0, b0, rmeta, r_s0, has_bm, block_mask, mask_words, block_tokens, sc[fr_][0], out_pk0);
-        sh_gqa_mask_elem(SINGLE_ROW, cache, base_ + 1, mem0, b0, rmeta, r_s0, has_bm, block_mask, mask_words, block_tokens, sc[fr_][1], out_pk0);
-        sh_gqa_mask_elem(SINGLE_ROW, cache, base_, mem1, b1, rmeta, r_s1, has_bm, block_mask, mask_words, block_tokens, sc[fr_][2], out_pk1);
-        sh_gqa_mask_elem(SINGLE_ROW, cache, base_ + 1, mem1, b1, rmeta, r_s1, has_bm, block_mask, mask_words, block_tokens, sc[fr_][3], out_pk1);
-    }
+    out_pk0 = u32_as_f32(ATTN_NEG_INF); out_pk1 = u32_as_f32(ATTN_NEG_INF); reg u32 t0_ = tile * TILE; reg u32 bm_ = has_bm;
+    reg u32 in0_ = 0; sh_gqa_tile_inside(SINGLE_ROW, TILE, t0_, mem0, b0, in0_); reg u32 in1_ = 0; sh_gqa_tile_inside(SINGLE_ROW, TILE, t0_, mem1, b1, in1_);
+    if (ballot((bm_ == 0) ? (in0_ & in1_) : 0) == 0xFFFFFFFF) {
+        unroll (fr_ = 0..KEY_FRAGS) { out_pk0 = maxf(out_pk0, maxf(sc[fr_][0], sc[fr_][1])); out_pk1 = maxf(out_pk1, maxf(sc[fr_][2], sc[fr_][3])); }
+    } else { if (bm_ == 0) {
+        unroll (fr_ = 0..KEY_FRAGS) {
+            reg u32 base_ = t0_ + (fr_ << 3) + ((lane & 3) << 1); reg u32 next_ = base_ + 1;
+            sh_gqa_range_elem(SINGLE_ROW, base_, mem0, b0, sc[fr_][0], out_pk0); sh_gqa_range_elem(SINGLE_ROW, next_, mem0, b0, sc[fr_][1], out_pk0);
+            sh_gqa_range_elem(SINGLE_ROW, base_, mem1, b1, sc[fr_][2], out_pk1); sh_gqa_range_elem(SINGLE_ROW, next_, mem1, b1, sc[fr_][3], out_pk1);
+        }
+    } else {
+        unroll (fr_ = 0..KEY_FRAGS) {
+            reg u32 base_ = t0_ + (fr_ << 3) + ((lane & 3) << 1);
+            sh_gqa_mask_elem(SINGLE_ROW, cache, base_, mem0, b0, rmeta, r_s0, bm_, block_mask, mask_words, block_tokens, sc[fr_][0], out_pk0);
+            sh_gqa_mask_elem(SINGLE_ROW, cache, base_ + 1, mem0, b0, rmeta, r_s0, bm_, block_mask, mask_words, block_tokens, sc[fr_][1], out_pk0);
+            sh_gqa_mask_elem(SINGLE_ROW, cache, base_, mem1, b1, rmeta, r_s1, bm_, block_mask, mask_words, block_tokens, sc[fr_][2], out_pk1);
+            sh_gqa_mask_elem(SINGLE_ROW, cache, base_ + 1, mem1, b1, rmeta, r_s1, bm_, block_mask, mask_words, block_tokens, sc[fr_][3], out_pk1);
+        }
+    } }
     out_pk0 = quad_max(out_pk0); out_pk1 = quad_max(out_pk1);
 }
 macro sh_gqa_tile_exp_pv(KEY_FRAGS, P_STEPS, VAL_B, val_b_off, key_b0, v_part, slog2, pk0, pk1, lane, sc, rmax0, rmax1, rsum0, rsum1, out_m) {
@@ -5102,21 +5117,35 @@ macro sh_gqa_setup_ids(SINGLE_ROW, Q_TILES, V_GROUPS, rows, group, kv_head, q_bl
 macro sh_gqa_run_tiles(HD, VD, BLOCK_WARPS, SINGLE_ROW, TILE, V_GROUPS, WARP_K_STEPS, KEY_FRAGS, P_STEPS, cache, query_bf16, kv_heads, kv_head, part_blk, seq, cursor, rmeta, mem0, mem1, b0, b1, r_s0, r_s1, block_mask, mask_words, block_tokens, page_slots, page_bytes, slot_bytes, qk_scale, key_b0, val_b_off, sc_u32, sc_stride, slot_u32, w_act, q_tile, v_part, tid, lane, qf, rmax0, rmax1, rsum0, rsum1, out_m) {
     reg u32 tlo_ = (rmeta[0] < rmeta[1]) ? (rmeta[0] >> ((TILE == 64) ? 6 : 5)) : 0;
     reg u32 tend_ = (rmeta[0] < rmeta[1]) ? ((rmeta[1] + TILE - 1) >> ((TILE == 64) ? 6 : 5)) : 0;
+    reg u32 kof_ = kv_head * HD * 2; reg u32 vof_ = (kv_heads * HD + kv_head * VD + part_blk * 128 * V_GROUPS) * 2;
+    if (tid < TILE && tlo_ < tend_) {
+        unroll (a_ = 0..2) {
+            reg u32 loc_ = (tlo_ + a_) * TILE + tid; reg u64 sp_ = 0;
+            sh_gqa_lookup(SINGLE_ROW, cache, seq, cursor, rmeta, loc_, page_slots, page_bytes, slot_bytes, sp_);
+            sh_gqa_store_slot(slot_u32 + (((tlo_ + a_) & 1) * TILE * 2), tid, sp_);
+        }
+    }
+    barrier();
+    if (tlo_ < tend_) { sh_gqa_copy_kv(TILE, HD >> 3, HD * 2, slot_u32 + ((tlo_ & 1) * TILE * 2), key_b0, kof_, query_bf16, BLOCK_WARPS, tid); }
     for (reg u32 tile_ = tlo_; tile_ < tend_; tile_ += 1) {
-        sh_gqa_resolve_tile(SINGLE_ROW, TILE, cache, seq, cursor, rmeta, tile_, slot_u32, page_slots, page_bytes, slot_bytes, tid);
-        sh_gqa_copy_kv(TILE, HD >> 3, HD * 2, slot_u32, key_b0, kv_head * HD * 2, query_bf16, BLOCK_WARPS, tid);
-        sh_gqa_copy_kv(TILE, 16 * V_GROUPS, 256 * V_GROUPS, slot_u32, key_b0 + val_b_off, (kv_heads * HD + kv_head * VD + part_blk * 128 * V_GROUPS) * 2, query_bf16, BLOCK_WARPS, tid);
-        depbar_le(0); barrier(); reg f32x4 sc_[KEY_FRAGS];
+        reg u32 sb_ = slot_u32 + ((tile_ & 1) * TILE * 2); depbar_le(0); barrier();
+        sh_gqa_copy_kv(TILE, 16 * V_GROUPS, 256 * V_GROUPS, sb_, key_b0 + val_b_off, vof_, query_bf16, BLOCK_WARPS, tid);
+        reg u64 ahead_ = 0; reg u32 far_ = (tid < TILE && tile_ + 2 < tend_) ? 1 : 0;
+        if (far_ != 0) { reg u32 loc_ = (tile_ + 2) * TILE + tid; sh_gqa_lookup(SINGLE_ROW, cache, seq, cursor, rmeta, loc_, page_slots, page_bytes, slot_bytes, ahead_); }
+        reg f32x4 sc_[KEY_FRAGS];
         sh_gqa_tile_qk(HD * 2, V_GROUPS, WARP_K_STEPS, KEY_FRAGS, sc_u32, sc_stride, key_b0, qf, w_act, q_tile, v_part, lane, sc_);
+        depbar_le(0); barrier();
+        if (tile_ + 1 < tend_) { sh_gqa_copy_kv(TILE, HD >> 3, HD * 2, slot_u32 + (((tile_ + 1) & 1) * TILE * 2), key_b0, kof_, query_bf16, BLOCK_WARPS, tid); }
+        if (far_ != 0) { sh_gqa_store_slot(sb_, tid, ahead_); }
         if (w_act != 0) {
+            sh_gqa_tile_sum(V_GROUPS, KEY_FRAGS, sc_u32, sc_stride, q_tile, lane, sc_);
             reg f32 pk0_ = 0.0f; reg f32 pk1_ = 0.0f;
             sh_gqa_tile_mask_max(SINGLE_ROW, TILE, KEY_FRAGS, cache, tile_, mem0, mem1, b0, b1, rmeta, r_s0, r_s1, block_mask[0] | block_mask[1], block_mask, mask_words, block_tokens, lane, sc_, pk0_, pk1_);
             sh_gqa_tile_exp_pv(KEY_FRAGS, P_STEPS, 256 * V_GROUPS, val_b_off, key_b0, v_part, qk_scale * 1.4426950408889634f, pk0_, pk1_, lane, sc_, rmax0, rmax1, rsum0, rsum1, out_m);
         }
-        barrier();
     }
+    if constexpr (SINGLE_ROW == 0) { barrier(); }
 }
-
 @pdl @concept(attention) template kernel[BLOCK_WARPS * 32, 255] sh_gqa_shard_tiled_tpl<HD, VD, BLOCK_WARPS, SINGLE_ROW, TILE, V_GROUPS, WARP_K_STEPS
     , KEY_FRAGS, P_STEPS>(blob[112, 8] cache, global u16* query_bf16, u32 heads, u32 kv_heads, global u32* sequence_of_row,
     global u32* context_length, global u32* row_position, f32 qk_scale, global f32* send, u64 destination_stride, u32 rows, global u32* block_mask,
@@ -5156,10 +5185,14 @@ macro sh_gqa_run_tiles(HD, VD, BLOCK_WARPS, SINGLE_ROW, TILE, V_GROUPS, WARP_K_S
     preexit();
 }
 instantiate sh_gqa_shard_tiled_tpl<128, 128, 4, 1, 64, 1, 8, 8, 4> as sh_gqa_shard_tiled_128_128_d;
+instantiate sh_gqa_shard_tiled_tpl<128, 128, 8, 1, 64, 1, 8, 8, 4> as sh_gqa_shard_tiled_128_128_d8;
 instantiate sh_gqa_shard_tiled_tpl<128, 128, 8, 0, 64, 1, 8, 8, 4> as sh_gqa_shard_tiled_128_128_p;
 instantiate sh_gqa_shard_tiled_tpl<192, 128, 4, 1, 64, 1, 12, 8, 4> as sh_gqa_shard_tiled_192_128_d;
+instantiate sh_gqa_shard_tiled_tpl<192, 128, 8, 1, 64, 1, 12, 8, 4> as sh_gqa_shard_tiled_192_128_d8;
 instantiate sh_gqa_shard_tiled_tpl<192, 128, 8, 0, 64, 1, 12, 8, 4> as sh_gqa_shard_tiled_192_128_p;
 instantiate sh_gqa_shard_tiled_tpl<256, 256, 4, 1, 32, 2, 8, 4, 2> as sh_gqa_shard_tiled_256_256_d;
+instantiate sh_gqa_shard_tiled_tpl<256, 256, 8, 1, 32, 2, 8, 4, 2> as sh_gqa_shard_tiled_256_256_d8;
 instantiate sh_gqa_shard_tiled_tpl<256, 256, 8, 0, 32, 2, 8, 4, 2> as sh_gqa_shard_tiled_256_256_p;
 instantiate sh_gqa_shard_tiled_tpl<512, 512, 4, 1, 32, 2, 16, 4, 2> as sh_gqa_shard_tiled_512_512_d;
+instantiate sh_gqa_shard_tiled_tpl<512, 512, 8, 1, 32, 2, 16, 4, 2> as sh_gqa_shard_tiled_512_512_d8;
 instantiate sh_gqa_shard_tiled_tpl<512, 512, 8, 0, 32, 2, 16, 4, 2> as sh_gqa_shard_tiled_512_512_p;
