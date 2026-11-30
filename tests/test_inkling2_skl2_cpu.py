@@ -58,19 +58,39 @@ def main():
         "ink2_qkvr_norm_bf16",
         "ink2_sconv_static",
         "ink2_sconv_dynamic",
+        "ink2_sconv_static_par",
+        "ink2_sconv_dynamic_par",
+        "ink2_sconv_save_state",
         "ink2_gqa_rel_sink",
+        "ink2_gqa_rel_sink_splitk",
+        "ink2_gqa_rel_sink_reduce",
+        "ink2_gqa_rel_sink_prefill",
+        "ink2_fa_prefill_tc",
         "ink2_moe_route_f32",
         "ink2_softcap_swiglu_bf16",
         "ink2_add_f32_bf16",
         "ink2_bf16_to_f32",
+        "ink2_copy_f32",
         "ink2_kv_store_bf16",
         "ink2_moe_nvfp4_w1w3",
         "ink2_moe_nvfp4_w2_acc",
         "ink2_moe_mxfp8_w1w3",
         "ink2_moe_mxfp8_w2_acc",
+        "ink2_moe_nvfp4_mma_w1w3_m16",
+        "ink2_moe_nvfp4_mma_w2_m16",
+        "ink2_moe_nvfp4_mma_w1w3_m32",
+        "ink2_moe_nvfp4_mma_w2_m32",
+        "ink2_moe_nvfp4_mma_w1w3_m64",
+        "ink2_moe_nvfp4_mma_w2_m64",
+        "ink2_moe_mxfp8_mma_w1w3_m16",
+        "ink2_moe_mxfp8_mma_w2_m16",
+        "ink2_moe_mxfp8_mma_w1w3_m32",
+        "ink2_moe_mxfp8_mma_w2_m32",
+        "ink2_moe_mxfp8_mma_w1w3_m64",
+        "ink2_moe_mxfp8_mma_w2_m64",
     ]
     _, fns, _ = skl2_ast_c99.compile_and_load([("skl2/kernels/inkling2.skl2", all_kernels)])
-    assert len(fns) == 19
+    assert len(fns) == 39
 
     # 1. ink2_rmsnorm_{bf16_to_f32,f32_to_bf16,f32_to_f32}
     rows, hidden, eps = 3, 256, 1e-6
@@ -230,7 +250,29 @@ def main():
             exp_dsc[t * w_dim + c] = (x * ds[0] + h2 * ds[1] + h1 * ds[2] + h0 * ds[3] + x) * inv_s9
             h0, h1, h2 = h1, h2, x
     assert_close("ink2_sconv_dynamic.out", read_bf16_buf(dso_b), exp_dsc, atol=2e-2, rtol=2e-2)
-    print("  PASS ink2_sconv_{static,dynamic}")
+    # 5b. Parallel sconv (40 tokens -> 2 tiles of 32 + 8) + save_state
+    p_len = 40
+    px_b, px_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(p_len * w_dim)])
+    pdw_b, pdw_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(p_len * kv_h * 4)])
+    psrb_b, psrb_p = make_u32_buf([0, p_len])
+    psri_b, psri_p = make_u32_buf(list(range(p_len)))
+    pst_ref_b, pst_ref_p = make_f32_buf([rng.uniform(-0.5, 0.5) for _ in range(2 * w_dim * 3)])
+    pst_par_b, pst_par_p = make_f32_buf(list(pst_ref_b))
+    pso_ref_b, pso_ref_p = make_bf16_buf([0.0] * (p_len * w_dim))
+    pso_par_b, pso_par_p = make_bf16_buf([0.0] * (p_len * w_dim))
+    fns["ink2_sconv_static"]((w_dim + 255) // 256, 1, 1, 0, px_p, sw_p, pst_ref_p, psrb_p, psri_p, rs_p, 0, pso_ref_p, 1, w_dim, 1, inv_s5)
+    fns["ink2_sconv_static_par"]((w_dim + 255) // 256, (p_len + 31) // 32, 1, 0, px_p, sw_p, pst_par_p, psrb_p, psri_p, rs_p, pso_par_p, w_dim, inv_s5)
+    fns["ink2_sconv_save_state"]((w_dim + 255) // 256, 1, 1, 0, px_p, pst_par_p, psrb_p, psri_p, rs_p, w_dim, 1)
+    assert_close("ink2_sconv_static_par.out", read_bf16_buf(pso_par_b), read_bf16_buf(pso_ref_b), atol=1e-4, rtol=1e-4)
+    assert_close("ink2_sconv_save_state", list(pst_par_b), list(pst_ref_b), atol=1e-5, rtol=1e-5)
+    pdst_ref_b, pdst_ref_p = make_f32_buf([rng.uniform(-0.5, 0.5) for _ in range(2 * w_dim * 3)])
+    pdst_par_b, pdst_par_p = make_f32_buf(list(pdst_ref_b))
+    pdso_ref_b, pdso_ref_p = make_bf16_buf([0.0] * (p_len * w_dim))
+    pdso_par_b, pdso_par_p = make_bf16_buf([0.0] * (p_len * w_dim))
+    fns["ink2_sconv_dynamic"]((w_dim + 255) // 256, 1, 1, 0, px_p, dsw_p, pdw_p, pdst_ref_p, psrb_p, psri_p, rs_p, 0, pdso_ref_p, 1, w_dim, kv_h, hd_c, 1, inv_s9)
+    fns["ink2_sconv_dynamic_par"]((w_dim + 255) // 256, (p_len + 31) // 32, 1, 0, px_p, dsw_p, pdw_p, pdst_par_p, psrb_p, psri_p, rs_p, pdso_par_p, w_dim, kv_h, hd_c, inv_s9)
+    assert_close("ink2_sconv_dynamic_par.out", read_bf16_buf(pdso_par_b), read_bf16_buf(pdso_ref_b), atol=1e-4, rtol=1e-4)
+    print("  PASS ink2_sconv_{static,dynamic} (+ parallel + save_state)")
 
     # 6. ink2_kv_store_bf16 + ink2_gqa_rel_sink
     seq_len = 5
@@ -281,7 +323,50 @@ def main():
                 g = gatef[(r * 24 + h) * 128 + d]
                 exp_att[(r * 24 + h) * 128 + d] = o / (1.0 + math.exp(-g))
     assert_close("ink2_kv_store_bf16 + ink2_gqa_rel_sink", read_bf16_buf(ao_a_b), exp_att, atol=2e-2, rtol=2e-2)
-    print("  PASS ink2_kv_store_bf16 + ink2_gqa_rel_sink (sliding + rel_bias + sink + gate)")
+    # 6b. ink2_gqa_rel_sink_splitk + reduce (seq_len=5 -> partial empty splits, SPLITS=32)
+    sp_buf, sp_p = make_f32_buf([0.0] * (seq_len * 24 * 32 * 130))
+    ao_sk_b, ao_sk_p = make_bf16_buf([0.0] * (seq_len * 24 * 128))
+    fns["ink2_gqa_rel_sink_splitk"](seq_len, 8, 32, 0, kv_blob_p, q_a_p, rel_p, rp_p, sor_p, ctx_p, rpos_p, sp_p, seq_len, win, rel_ext, qk_scale)
+    fns["ink2_gqa_rel_sink_reduce"](seq_len, 24, 1, 0, sp_p, sink_p, gate_p, ao_sk_p, seq_len)
+    assert_close("ink2_gqa_rel_sink_splitk+reduce (short)", read_bf16_buf(ao_sk_b), exp_att, atol=2e-2, rtol=2e-2)
+
+    # 6c. ink2_gqa_rel_sink_prefill + ink2_fa_prefill_tc (REAL hmma16816_bf16!) across 2 KV pages (ctx=70)!
+    ao_pf_b, ao_pf_p = make_bf16_buf([0.0] * (seq_len * 24 * 128))
+    fns["ink2_gqa_rel_sink_prefill"]((seq_len + 3) // 4, 8, 1, 0, kv_blob_p, q_a_p, rel_p, rp_p, sink_p, gate_p, sor_p, ctx_p, rpos_p, ao_pf_p, seq_len, win, rel_ext, qk_scale)
+    assert_close("ink2_gqa_rel_sink_prefill (rows=5)", read_bf16_buf(ao_pf_b), exp_att, atol=2e-2, rtol=2e-2)
+
+    seq_l2 = 70
+    pt_arr2, pt_p2 = make_u32_buf([0, 1, 2, 0])
+    kv_pool2_3p = (ctypes.c_uint16 * (3 * 64 * 2 * kv_w))()
+    kv_blob2, kv_blob_p2 = make_kv_view_blob(ctypes.addressof(kv_pool2_3p), pt_p2, 2, 2, 3)
+    k2_b, k2_p = make_bf16_buf([rng.uniform(-0.3, 0.3) for _ in range(seq_l2 * kv_w)])
+    v2_b, v2_p = make_bf16_buf([rng.uniform(-0.3, 0.3) for _ in range(seq_l2 * kv_w)])
+    sor2_b, sor2_p = make_u32_buf([0] * seq_l2)
+    rpos2_b, rpos2_p = make_u32_buf(list(range(seq_l2)))
+    ctx2_b, ctx2_p = make_u32_buf([seq_l2, 3])
+    fns["ink2_kv_store_bf16"](seq_l2, 1, 1, 0, kv_blob_p2, k2_p, v2_p, sor2_p, rpos2_p, seq_l2, kv_w)
+    q2_b, q2_p = make_bf16_buf([rng.uniform(-0.3, 0.3) for _ in range(seq_l2 * 24 * 128)])
+    rel2_b, rel2_p = make_bf16_buf([rng.uniform(-0.3, 0.3) for _ in range(seq_l2 * 24 * 16)])
+    sink2_b, sink2_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(seq_l2 * 24)])
+    gate2_b, gate2_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(seq_l2 * 24 * 128)])
+    rp2_b, rp2_p = make_f32_buf([rng.uniform(-0.3, 0.3) for _ in range(1024 * 16)])
+    for label, w_sz in [("full", 0), ("sliding20", 20)]:
+        ao2_ref_b, ao2_ref_p = make_bf16_buf([0.0] * (seq_l2 * 24 * 128))
+        ao2_tc_b, ao2_tc_p = make_bf16_buf([0.0] * (seq_l2 * 24 * 128))
+        fns["ink2_gqa_rel_sink"](seq_l2, 8, 1, 0, kv_blob_p2, q2_p, rel2_p, rp2_p, sink2_p, gate2_p, sor2_p, ctx2_p, rpos2_p, ao2_ref_p, seq_l2, w_sz, 1024, qk_scale)
+        fns["ink2_fa_prefill_tc"](24, (seq_l2 + 63) // 64, 1, 0, kv_blob_p2, q2_p, rel2_p, rp2_p, sink2_p, gate2_p, sor2_p, ctx2_p, rpos2_p, ao2_tc_p, seq_l2, w_sz, 1024, qk_scale)
+        assert_close(f"ink2_fa_prefill_tc (ctx=70 rel1024, {label})", read_bf16_buf(ao2_tc_b), read_bf16_buf(ao2_ref_b), atol=3e-2, rtol=3e-2)
+    # Test splitk across 2 pages on last 2 rows
+    sp2_buf, sp2_p = make_f32_buf([0.0] * (2 * 24 * 32 * 130))
+    ao2_sk_b, ao2_sk_p = make_bf16_buf([0.0] * (2 * 24 * 128))
+    ao2_sk_ref_b, ao2_sk_ref_p = make_bf16_buf([0.0] * (2 * 24 * 128))
+    rpos_tail_b, rpos_tail_p = make_u32_buf([68, 69])
+    sor_tail_b, sor_tail_p = make_u32_buf([0, 0])
+    fns["ink2_gqa_rel_sink"](2, 8, 1, 0, kv_blob_p2, q2_p, rel2_p, rp_p, sink2_p, gate2_p, sor_tail_p, ctx2_p, rpos_tail_p, ao2_sk_ref_p, 2, 0, rel_ext, qk_scale)
+    fns["ink2_gqa_rel_sink_splitk"](2, 8, 32, 0, kv_blob_p2, q2_p, rel2_p, rp_p, sor_tail_p, ctx2_p, rpos_tail_p, sp2_p, 2, 0, rel_ext, qk_scale)
+    fns["ink2_gqa_rel_sink_reduce"](2, 24, 1, 0, sp2_p, sink2_p, gate2_p, ao2_sk_p, 2)
+    assert_close("ink2_gqa_rel_sink_splitk+reduce (ctx=70 2-page)", read_bf16_buf(ao2_sk_b), read_bf16_buf(ao2_sk_ref_b), atol=2e-2, rtol=2e-2)
+    print("  PASS ink2_kv_store_bf16 + ink2_gqa_rel_sink (+ splitk32 2-page + REAL hmma16816 ink2_fa_prefill_tc!)")
 
     # 7. ink2_moe_route_f32
     exps, tk, rscale = 128, 8, 8.0
@@ -321,7 +406,10 @@ def main():
     f_b, f_p = make_f32_buf([0.0] * 256)
     fns["ink2_bf16_to_f32"](1, 1, 1, 0, g_p, f_p, 256)
     assert_close("ink2_bf16_to_f32", list(f_b), gf, atol=1e-6, rtol=1e-6)
-    print("  PASS ink2_softcap_swiglu_bf16 + ink2_add_f32_bf16 + ink2_bf16_to_f32")
+    cp_b, cp_p = make_f32_buf([0.0] * 256)
+    fns["ink2_copy_f32"](1, 1, 1, 0, f_p, cp_p, 256)
+    assert_close("ink2_copy_f32", list(cp_b), gf, atol=1e-6, rtol=1e-6)
+    print("  PASS ink2_softcap_swiglu_bf16 + ink2_add_f32_bf16 + ink2_bf16_to_f32 + ink2_copy_f32")
 
     # 9. ink2_moe_nvfp4_w1w3 + ink2_moe_nvfp4_w2_acc
     m_rows, m_exps, m_tk, m_h, m_i = 2, 4, 2, 64, 32
@@ -365,7 +453,7 @@ def main():
     inter_b, inter_p = make_bf16_buf([0.0] * (m_rows * m_tk * m_i))
     moe_o_b, moe_o_p = make_bf16_buf([0.0] * (m_rows * m_h))
 
-    fns["ink2_moe_nvfp4_w1w3"](m_rows * m_tk, (m_i + 7) // 8, 1, 0, w1[1], w1[3], w3[1], w3[3], act_p, ridx_p, inter_p, m_rows, m_exps, m_tk, m_h, m_i, 4.0, 25.0)
+    fns["ink2_moe_nvfp4_w1w3"](m_rows * m_tk, (m_i + 31) // 32, 1, 0, w1[1], w1[3], w3[1], w3[3], act_p, ridx_p, inter_p, m_rows, m_exps, m_tk, m_h, m_i, 4.0, 25.0)
     actf = read_bf16_buf(act_b)
     exp_inter = []
     for r in range(m_rows):
@@ -379,7 +467,7 @@ def main():
                 exp_inter.append(4.0 * math.tanh(g / 4.0) / (1.0 + math.exp(-g)) * 25.0 * math.tanh(u / 25.0))
     assert_close("ink2_moe_nvfp4_w1w3", read_bf16_buf(inter_b), exp_inter, atol=3e-2, rtol=2e-2)
 
-    fns["ink2_moe_nvfp4_w2_acc"](m_rows, (m_h + 7) // 8, 1, 0, w2[1], w2[3], inter_p, ridx_p, rwt_p, moe_o_p, m_rows, m_exps, m_tk, m_h, m_i)
+    fns["ink2_moe_nvfp4_w2_acc"](m_rows, (m_h + 15) // 16, 1, 0, w2[1], w2[3], inter_p, ridx_p, rwt_p, moe_o_p, m_rows, m_exps, m_tk, m_h, m_i)
     interf = read_bf16_buf(inter_b)
     exp_moe = []
     for r in range(m_rows):
@@ -422,7 +510,7 @@ def main():
     mw2 = rand_mxfp8(m_exps, m_h, m_i)
     m_inter_b, m_inter_p = make_bf16_buf([0.0] * (m_rows * m_tk * m_i))
     m_moe_b, m_moe_p = make_bf16_buf([0.0] * (m_rows * m_h))
-    fns["ink2_moe_mxfp8_w1w3"](m_rows * m_tk, (m_i + 7) // 8, 1, 0, mw1[1], mw1[3], mw3[1], mw3[3], act_p, ridx_p, m_inter_p, m_rows, m_exps, m_tk, m_h, m_i, 4.0, 25.0)
+    fns["ink2_moe_mxfp8_w1w3"](m_rows * m_tk, (m_i + 31) // 32, 1, 0, mw1[1], mw1[3], mw3[1], mw3[3], act_p, ridx_p, m_inter_p, m_rows, m_exps, m_tk, m_h, m_i, 4.0, 25.0)
     exp_mi = []
     for r in range(m_rows):
         xv = actf[r * m_h:(r + 1) * m_h]
@@ -435,7 +523,7 @@ def main():
                 exp_mi.append(4.0 * math.tanh(g / 4.0) / (1.0 + math.exp(-g)) * 25.0 * math.tanh(u / 25.0))
     assert_close("ink2_moe_mxfp8_w1w3", read_bf16_buf(m_inter_b), exp_mi, atol=3e-2, rtol=2e-2)
 
-    fns["ink2_moe_mxfp8_w2_acc"](m_rows, (m_h + 7) // 8, 1, 0, mw2[1], mw2[3], m_inter_p, ridx_p, rwt_p, m_moe_p, m_rows, m_exps, m_tk, m_h, m_i)
+    fns["ink2_moe_mxfp8_w2_acc"](m_rows, (m_h + 15) // 16, 1, 0, mw2[1], mw2[3], m_inter_p, ridx_p, rwt_p, m_moe_p, m_rows, m_exps, m_tk, m_h, m_i)
     minterf = read_bf16_buf(m_inter_b)
     exp_mm2 = []
     for r in range(m_rows):
@@ -450,7 +538,74 @@ def main():
         exp_mm2.extend(acc)
     assert_close("ink2_moe_mxfp8_w2_acc", read_bf16_buf(m_moe_b), exp_mm2, atol=3e-2, rtol=2e-2)
     print("  PASS ink2_moe_mxfp8_w1w3 + ink2_moe_mxfp8_w2_acc")
-    print("ALL 19 Inkling-2 skl2 kernels (NVFP4 + MXFP8) CPU-VERIFIED!")
+
+    # 11. Grouped Tensor Core MMA MoE (all 12 kernels: NVFP4 + MXFP8, w1w3 + w2, m16 + m32 + m64!)
+    g_cnt, g_k, g_n = 3, 128, 128
+    # Group row counts: grp0=0 (empty), grp1=5 (partial <16), grp2=70 (multi-tile >64!)
+    grp_offs = [0, 0, 5, 75]
+    packed_rows = grp_offs[-1]
+    src_tokens = [rng.randrange(20) for _ in range(packed_rows)]
+    grp_offs_b, grp_offs_p = make_u32_buf(grp_offs)
+    src_tok_b, src_tok_p = make_u32_buf(src_tokens)
+    mma_act_b, mma_act_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(20 * g_k)])
+    mma_actf = read_bf16_buf(mma_act_b)
+
+    # 11a. NVFP4 MMA (m16, m32, m64)
+    nw1 = rand_nvfp4(g_cnt, g_n, g_k)
+    nw3 = rand_nvfp4(g_cnt, g_n, g_k)
+    nw2 = rand_nvfp4(g_cnt, g_n, g_k)
+    exp_n_w1w3 = []
+    for g in range(g_cnt):
+        for pk in range(grp_offs[g], grp_offs[g + 1]):
+            xv = mma_actf[src_tokens[pk] * g_k:(src_tokens[pk] + 1) * g_k]
+            gv = nvfp4_matvec(nw1[4], nw1[5], nw1[6], g, g_n, g_k, xv)
+            uv = nvfp4_matvec(nw3[4], nw3[5], nw3[6], g, g_n, g_k, xv)
+            for j in range(g_n):
+                exp_n_w1w3.append(4.0 * math.tanh(gv[j] / 4.0) / (1.0 + math.exp(-gv[j])) * 25.0 * math.tanh(uv[j] / 25.0))
+    for kname in ("ink2_moe_nvfp4_mma_w1w3_m16", "ink2_moe_nvfp4_mma_w1w3_m32", "ink2_moe_nvfp4_mma_w1w3_m64"):
+        out_b, out_p = make_bf16_buf([0.0] * (packed_rows * g_n))
+        fns[kname](g_cnt * (g_n // 64), 1, 1, 0, nw1[1], nw1[3], nw3[1], nw3[3], mma_act_p, out_p, grp_offs_p, src_tok_p, g_cnt, g_k, g_n, 4.0, 25.0)
+        assert_close(kname, read_bf16_buf(out_b), exp_n_w1w3, atol=6e-2, rtol=3e-2)
+    inter_pk_b, inter_pk_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(packed_rows * g_k)])
+    inter_pkf = read_bf16_buf(inter_pk_b)
+    exp_n_w2 = []
+    for g in range(g_cnt):
+        for pk in range(grp_offs[g], grp_offs[g + 1]):
+            xv = inter_pkf[pk * g_k:(pk + 1) * g_k]
+            exp_n_w2.extend(nvfp4_matvec(nw2[4], nw2[5], nw2[6], g, g_n, g_k, xv))
+    for kname in ("ink2_moe_nvfp4_mma_w2_m16", "ink2_moe_nvfp4_mma_w2_m32", "ink2_moe_nvfp4_mma_w2_m64"):
+        out_b, out_p = make_bf16_buf([0.0] * (packed_rows * g_n))
+        fns[kname](g_cnt * (g_n // 128), 1, 1, 0, nw2[1], nw2[3], nw2[1], nw2[3], inter_pk_p, out_p, grp_offs_p, src_tok_p, g_cnt, g_k, g_n, 0.0, 0.0)
+        assert_close(kname, read_bf16_buf(out_b), exp_n_w2, atol=6e-2, rtol=3e-2)
+    print("  PASS ink2_moe_nvfp4_mma_{w1w3,w2}_{m16,m32,m64} (REAL hmma16816_bf16!)")
+
+    # 11b. MXFP8 MMA (m16, m32, m64)
+    xw1 = rand_mxfp8(g_cnt, g_n, g_k)
+    xw3 = rand_mxfp8(g_cnt, g_n, g_k)
+    xw2 = rand_mxfp8(g_cnt, g_n, g_k)
+    exp_x_w1w3 = []
+    for g in range(g_cnt):
+        for pk in range(grp_offs[g], grp_offs[g + 1]):
+            xv = mma_actf[src_tokens[pk] * g_k:(src_tokens[pk] + 1) * g_k]
+            gv = mxfp8_matvec(xw1[4], xw1[5], g, g_n, g_k, xv)
+            uv = mxfp8_matvec(xw3[4], xw3[5], g, g_n, g_k, xv)
+            for j in range(g_n):
+                exp_x_w1w3.append(4.0 * math.tanh(gv[j] / 4.0) / (1.0 + math.exp(-gv[j])) * 25.0 * math.tanh(uv[j] / 25.0))
+    for kname in ("ink2_moe_mxfp8_mma_w1w3_m16", "ink2_moe_mxfp8_mma_w1w3_m32", "ink2_moe_mxfp8_mma_w1w3_m64"):
+        out_b, out_p = make_bf16_buf([0.0] * (packed_rows * g_n))
+        fns[kname](g_cnt * (g_n // 64), 1, 1, 0, xw1[1], xw1[3], xw3[1], xw3[3], mma_act_p, out_p, grp_offs_p, src_tok_p, g_cnt, g_k, g_n, 4.0, 25.0)
+        assert_close(kname, read_bf16_buf(out_b), exp_x_w1w3, atol=6e-2, rtol=3e-2)
+    exp_x_w2 = []
+    for g in range(g_cnt):
+        for pk in range(grp_offs[g], grp_offs[g + 1]):
+            xv = inter_pkf[pk * g_k:(pk + 1) * g_k]
+            exp_x_w2.extend(mxfp8_matvec(xw2[4], xw2[5], g, g_n, g_k, xv))
+    for kname in ("ink2_moe_mxfp8_mma_w2_m16", "ink2_moe_mxfp8_mma_w2_m32", "ink2_moe_mxfp8_mma_w2_m64"):
+        out_b, out_p = make_bf16_buf([0.0] * (packed_rows * g_n))
+        fns[kname](g_cnt * (g_n // 128), 1, 1, 0, xw2[1], xw2[3], xw2[1], xw2[3], inter_pk_p, out_p, grp_offs_p, src_tok_p, g_cnt, g_k, g_n, 0.0, 0.0)
+        assert_close(kname, read_bf16_buf(out_b), exp_x_w2, atol=6e-2, rtol=3e-2)
+    print("  PASS ink2_moe_mxfp8_mma_{w1w3,w2}_{m16,m32,m64} (REAL hmma16816_bf16!)")
+    print("ALL 39 Inkling-2 skl2 kernels (NVFP4 + MXFP8 + Tensor Core MMA m16/m32/m64 + FlashAttention-2 TC + SplitK32 + ParSConv) CPU-VERIFIED!")
 
 
 if __name__ == "__main__":
