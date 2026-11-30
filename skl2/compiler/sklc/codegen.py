@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 
 _SKL2C_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skl2c")
@@ -59,9 +60,9 @@ INTRINSIC_ARITY = {
 
 
 class Val:
-    __slots__ = ("vtype", "regs", "is_temp")
+    __slots__ = ("vtype", "regs", "is_temp", "unset")
     def __init__(self, vtype, regs, is_temp=False):
-        self.vtype, self.regs, self.is_temp = vtype, tuple(regs), is_temp
+        self.vtype, self.regs, self.is_temp, self.unset = vtype, tuple(regs), is_temp, False
     @property
     def r0(self):
         return self.regs[0]
@@ -396,6 +397,7 @@ class KernelCompiler:
                 self.bind_var(name, self.get_sr(init[1]))
                 return
             v = self.alloc_val(vtype, temp=False)
+            v.unset = init is None
             self.bind_var(name, v)
             if init is not None:
                 self.push_temps()
@@ -709,6 +711,8 @@ class KernelCompiler:
     def compile_assign(self, op, lhs, rhs):
         dst = self.eval_lvalue(lhs)
         self.eval_into(rhs if op == "=" else ("bin", op[0], lhs, rhs), dst)
+        while lhs[0] != "ident": lhs = lhs[1]
+        self.lookup_var(lhs[1]).unset = False
 
     def _vec_idx(self, base, kind, key):
         if kind == "field":
@@ -884,7 +888,8 @@ class KernelCompiler:
             if dst.vtype != "f32" and isinstance(cval, float):
                 raise self._err("E_TYPE", f"cannot assign float literal {cval} to {dst.vtype}")
         val = self.eval_expr(expr, hint_dst=dst)
-        if (dst.vtype == "f32") != (val.vtype == "f32") and len(dst.regs) == 1 and len(val.regs) == 1:
+        widened = dst.vtype == "u64" and len(val.regs) == 1 and val.vtype != "f32"
+        if (len(val.regs) != len(dst.regs) and not widened) or (len(dst.regs) == len(val.regs) == 1 and (dst.vtype == "f32") != (val.vtype == "f32")):
             raise self._err("E_TYPE", f"cannot assign {val.vtype} value to {dst.vtype}")
         if val.regs != dst.regs:
             for d_r, s_r in zip(dst.regs, val.regs):
@@ -939,6 +944,7 @@ class KernelCompiler:
         kind = expr[0]
         if kind == "ident":
             v = self.lookup_var(expr[1])
+            if v is not None and v.unset: raise self._err("E_UNINIT", "register '%s' is read before it is assigned" % re.sub(r"^__m\d+_", "", re.sub(r"__(\d+)$", r"[\1]", expr[1])))
             if v is not None: return v
             if expr[1] in self.param_offsets: return self.get_param(expr[1])
             self._check_undef(expr[1])

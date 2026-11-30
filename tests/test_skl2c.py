@@ -1218,10 +1218,51 @@ kernel[128, 32] k_loop_sc(global u32* arr, global u32* out, u32 last, u32 target
     assert len(images) == 1 and cubin[:4] == b"\x7fELF"
 
 
+def test_assignment_widths_unset_registers_and_constant_rules():
+    k = "kernel[32, 16] t"
+    for bad in (
+        k + "(global u32* o, u32 x) { reg u32x4 v = x; stg128(o, v); }",
+        k + "(global u32* o, u64 y) { reg u32 lo = y; stg32(o, lo); }",
+        k + "(global u64* o, f32 f) { reg u64 w = f; stg64(o, w); }",
+    ):
+        expect_error(bad, "E_TYPE")
+    for bad in (
+        k + "(global u32* o) { reg u32 x; stg32(o, x); }",
+        k + "(global u32* o) { reg u32 x; x += 1; stg32(o, x); }",
+        k + "(global u32* o, u32 n) { reg u32 x; for (reg u32 i = 0; i < n; i += 1) { stg32(o, x); x = i; } }",
+        k + "(global u32* o, u32 a) { reg u32 r[2]; r[0] = a; stg32(o, r[0] + r[1]); }",
+    ):
+        expect_error(bad, "E_UNINIT")
+    err = expect_error(k + "(global u32* o, u32 a) {\n\n  reg u32 r[2]; r[0] = a; stg32(o, r[0] + r[1]); }", "E_UNINIT")
+    assert err.line == 3 and "r[1]" in err.raw_message, err
+    for good in (
+        k + "(global u64* o, u32 x) { reg u64 w = x; stg64(o, w); }",
+        k + "(global u32* o, u64 y) { reg u32 lo = u64_lo(y); stg32(o, lo); }",
+        k + "(global u32* o, u32 a) { reg u32 x; x = a + 1; stg32(o, x); }",
+        k + "(global u32* o, u32 a) { reg u32 x; if (a > 3) { x = a; stg32(o, a); } else { x = 0; stg32(o, 0); } stg32(o, x); }",
+        k + "(global u32* o, u32 a) { reg u32x4 v; v.x = a; v.y = a; v.z = a; v.w = a; stg128(o, v); }",
+        k + "(global u32* o, u32 a) { reg u32 r[4]; unroll (i = 0..4) { r[i] = a + i; } stg32(o, r[0] + r[3]); }",
+        "macro inc(x, out) { out = x + 1; }\n" + k + "(global u32* o, u32 a) { reg u32 y; inc(a, y); stg32(o, y); }",
+        k + "(global u32* o, u32 y) { reg u32 b = (~0 == 0xFFFFFFFF); stg32(o, b + y); }",
+    ):
+        images, _ = compile_unit(parse_skl2_text(good, file="ok_test.skl2"), arch="sm121")
+        assert len(images) == 1
+    folded = "const C = -7 / 2;\nconst D = 7 / -2;\nconst E = 7 / 2;\nconst F = -8 / 2;\n" + k + "(global u32* o) { stg32(o, C + D + E + F); }"
+    consts = lower_unit(parse_skl2_text(folded, file="fold_test.skl2"))["consts"]
+    assert (consts["C"], consts["D"], consts["E"], consts["F"]) == (-3, -3, 3, -4), consts
+    for bad in (
+        "const Z = 4 / 0;\n" + k + "(global u32* o) { stg32(o, Z); }",
+        "const B = (~0 == 0xFFFFFFFF);\n" + k + "(global u32* o) { stg32(o, B); }",
+        k + "(global u32* o) { if constexpr (0xFFFFFFFF > -1) { stg32(o, 1); } }",
+    ):
+        expect_error(bad, "E_CONST")
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
     test_skl2c_1_2_audit_hardening()
+    test_assignment_widths_unset_registers_and_constant_rules()
     test_loop_condition_short_circuit()
     test_allreduce_stdlib_update_propagates_to_unpinned_and_preserves_pinned()
     test_macro_param_shadows_template_field()
