@@ -1710,7 +1710,7 @@ macro glm52_gather_plan_report_err(err_buf, r, sr, pr, prev_p, out_bad) {
     preexit();
 }
 
-@pdl @concept(stage_mem) kernel[BLOCK, 32] glm52_index_pack_direct_256(u32 degree, u32 rank, u32 grain, global f32* scores, u32 score_stride,
+@pdl @concept(stage_mem) kernel[BLOCK, 40] glm52_index_pack_direct_256(u32 degree, u32 rank, u32 grain, global f32* scores, u32 score_stride,
     u32 rows, global u64* candidates) {
     acqbulk(); reg u32 row = ctaid_y();
     if (row < rows) {
@@ -1933,7 +1933,7 @@ macro prior_kv_copy_gqa_head(slot, kh, k_v, dst_head, lane) {
     if (lane < 16) { stg128(ptr_add(dst_head, 24 + lane, 16), ldg128_persist(ptr_add(slot, k_v + kh * 16 + lane, 16))); }
 }
 
-@pdl @concept(stage_mem) template kernel[BLK, 40] prior_kv_direct_tpl<IS_GQA, BLK>(blob[56, 8] kv_view, global u32* sequence_of_row, u32 win_begin,
+@pdl @concept(stage_mem) template kernel[BLK, 48] prior_kv_direct_tpl<IS_GQA, BLK>(blob[56, 8] kv_view, global u32* sequence_of_row, u32 win_begin,
     u32 prior_keys, if (IS_GQA == 1) u32 k_v, if (IS_GQA == 1) u32 slot_bytes, if (IS_GQA == 1) u32 kv_first, if (IS_GQA == 1) u32 local_kvh,
     global u32* kv_prior) {
     acqbulk(); reg u32 tid = tid_x(); reg u32 k_idx = (IS_GQA == 1) ? ((ctaid_x() << 3) + warp_id()) : ctaid_x(); reg u32 lh = ctaid_y();

@@ -1,0 +1,40 @@
+import "stdlib/math.skl2";
+macro divmod_bit_loop(num, den, out_q, out_r) {
+    reg u32 lq = 0; reg u32 lr = 0; reg u32 ln = num; reg u32 ld = den;
+    for (reg u32 bit = 0; bit < 32; bit += 1) {
+        lr = (lr << 1) | (ln >> 31); ln = ln << 1; lq = lq << 1; if (lr >= ld) { lr = lr - ld; lq = lq | 1; }
+    }
+    out_q = lq; out_r = lr;
+}
+macro divmod_step(st) { st = st ^ (st << 13); st = st ^ (st >> 17); st = st ^ (st << 5); }
+macro divmod_note(cond, n, d, bad, bn, bd) { if (cond) { bad = bad + 1; bn = n; bd = d; } }
+macro divmod_exact(n, d, bad, bn, bd) {
+    reg u32 eq = 0; reg u32 er = 0; u32_divmod(n, d, eq, er); reg u64 ep = mul_wide_u32(eq, d);
+    divmod_note(u64_hi(ep) != 0 || u64_lo(ep) + er != n || u64_lo(ep) > n || er >= d, n, d, bad, bn, bd);
+}
+macro divmod_report(out, bad, bn, bd) {
+    if (bad != 0) { reg u32 was = atomg_add_u32(out, bad); stg32(ptr_add(out, 1, 4), bn); stg32(ptr_add(out, 2, 4), bd); stg32(ptr_add(out, 3, 4), was); }
+}
+kernel[256, 64] u32_divmod_random(global u32* out, u32 seed, u32 iters, u32 mode) {
+    reg u32 gid = ctaid_x() * 256 + tid_x(); reg u32 st = (gid * 0x9E3779B1 + seed) | 1; reg u32 bad = 0; reg u32 bn = 0; reg u32 bd = 0;
+    for (reg u32 i = 0; i < iters; i += 1) {
+        divmod_step(st); reg u32 n = st; divmod_step(st); reg u32 d = st; divmod_step(st); reg u32 sh = st;
+        if (mode == 0) { n = n >> (sh & 31); d = d >> ((sh >> 5) & 31); }
+        else { d = (1 << ((sh >> 16) & 31)) + ((sh >> 8) & 7) - 3; n = n >> (sh & 31); }
+        reg u32 q0 = 0; reg u32 r0 = 0; divmod_bit_loop(n, d, q0, r0);
+        reg u32 q1 = 0; reg u32 r1 = 0; u32_divmod(n, d, q1, r1);
+        divmod_note(q0 != q1 || r0 != r1, n, d, bad, bn, bd);
+    }
+    divmod_report(out, bad, bn, bd);
+}
+kernel[256, 64] u32_divmod_sweep(global u32* out, u32 dbase) {
+    reg u32 d = dbase + ctaid_x() * 256 + tid_x(); reg u32 bad = 0; reg u32 bn = 0; reg u32 bd = 0;
+    if (d != 0) {
+        reg u32 top = 0xFFFFFFFF; reg u32 tq = 0; reg u32 tr = 0; u32_divmod(top, d, tq, tr);
+        divmod_note(tq * d + tr != top || tr >= d || u64_hi(mul_wide_u32(tq, d)) != 0, top, d, bad, bn, bd);
+        reg u32 edge = tq * d; divmod_exact(edge, d, bad, bn, bd); edge = edge - 1; divmod_exact(edge, d, bad, bn, bd);
+        edge = d - 1; divmod_exact(edge, d, bad, bn, bd); edge = d; divmod_exact(edge, d, bad, bn, bd);
+        edge = d * 0x9E3779B1 + 0x7F4A7C15; divmod_exact(edge, d, bad, bn, bd);
+    }
+    divmod_report(out, bad, bn, bd);
+}

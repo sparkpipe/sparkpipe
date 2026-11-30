@@ -718,7 +718,7 @@ PYTHON_TESTS := \
 	tests/test_index_select_sampled_cuda.py \
 	tests/test_index_score_fp8_cuda.py \
 	tests/test_sklc.py \
-	tests/test_skl2c.py tests/test_skl2_cpu_exec.py \
+	tests/test_skl2c.py tests/test_skl2_cpu_exec.py tests/test_u32_divmod.py tests/test_u32_divmod_cuda.py \
 	tests/test_moe_finalize_add_cuda.py \
 	tests/test_mesh_copy_down_cuda.py \
 	tests/test_k3_tp_context_cuda.py \
