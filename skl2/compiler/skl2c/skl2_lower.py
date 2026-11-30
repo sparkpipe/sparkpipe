@@ -17,7 +17,6 @@ from skl2_frontend import Skl2CompileError, eval_meta_expr, try_eval_meta
 from skl2_lint import check_anti_slop
 
 COMPILER_VERSION = "skl2c-1.2"
-CORE_CONCEPTS = ("linear", "moe", "attention", "recurrent", "norm_rope", "route_topk", "head", "allreduce")
 POLICY_VARS = frozenset({"msg_bytes", "ranks", "topology", "batch", "mixer", "head_codec", "fuse_rope", "fuse_residual"})
 POLICY_BIN_OPS = frozenset({"&&", "||", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "&", "|", "^", "<<", ">>"})
 POLICY_UN_OPS = frozenset({"-", "!", "~"})

@@ -5,8 +5,8 @@ libsparkpipe_runtime.a holds weightd's code, which reaches the device layer (Spa
 and the rest) that lives in libsparkpipe_device_cuda.so. A binary that pulls those objects in and does not link the
 device library builds every object and then fails to link, and the GPU tests are built only on a GB10, so such a rule
 can break unseen. A recipe links the runtime library when it names $(RUNTIME_LIBRARY) or any variable one of whose
-definitions reaches it, such as $(ADAPTER_LIBRARIES), followed to a fixed point. A rule head that names several targets
-is checked one target at a time. The rules here:
+definitions reaches it, such as $(ADAPTER_LIBRARIES), followed to a fixed point. A recipe that calls a `define` is read with
+that body, and with the bodies it calls in turn. A rule head that names several targets is checked one target at a time. The rules here:
 - every CUDA target whose nvcc recipe links the runtime library is in STAGE_RUNNER_BINARIES (directly, through a later
   `+=`, or through a variable it names, such as $(DRAFTER_MODULES)), which depend on the device library, and the CUDA
   sm_121a compile gate, which CI runs, builds and links every one of them; and every entry of the list is such a
@@ -50,9 +50,14 @@ def rules(makefile):
 
 def expanded(makefile, recipe):
     text = ' '.join(recipe)
-    for name, body in re.findall(r'^define (\S+)\n(.*?)\nendef', makefile, re.M | re.S):
-        if '$(call ' + name + ',' in text or '$(' + name + ')' in text:
-            text += ' ' + body
+    pending = dict(re.findall(r'^define (\S+)\n(.*?)\nendef', makefile, re.M | re.S))
+    changed = True
+    while changed:
+        changed = False
+        for name in list(pending):
+            if '$(call ' + name + ',' in text or '$(' + name + ')' in text:
+                text += ' ' + pending.pop(name)
+                changed = True
     return text
 
 

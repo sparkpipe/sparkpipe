@@ -496,8 +496,7 @@ class Parser:
 
 
 BIN_META = {
-    "+": lambda a, b: a + b, "-": lambda a, b: a - b, "*": lambda a, b: a * b,
-    "/": lambda a, b: a / b if isinstance(a, float) or isinstance(b, float) else a // b,
+    "+": lambda a, b: a + b, "-": lambda a, b: a - b, "*": lambda a, b: a * b, "/": lambda a, b: a / b,
     "<<": lambda a, b: int(a) << int(b), ">>": lambda a, b: int(a) >> int(b),
     "&": lambda a, b: int(a) & int(b), "|": lambda a, b: int(a) | int(b), "^": lambda a, b: int(a) ^ int(b),
     "==": lambda a, b: int(a == b), "!=": lambda a, b: int(a != b),
@@ -521,7 +520,12 @@ def eval_meta_expr(expr, env):
         v = eval_meta_expr(expr[2], env)
         return {"-": -v, "~": ~int(v), "!": 0 if v else 1}[expr[1]]
     if k == "bin":
-        return BIN_META[expr[1]](eval_meta_expr(expr[2], env), eval_meta_expr(expr[3], env))
+        a, b = eval_meta_expr(expr[2], env), eval_meta_expr(expr[3], env)
+        if isinstance(a, int) and isinstance(b, int):
+            if expr[1] == "/": return abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
+            if expr[1] in ("==", "!=", "<", "<=", ">", ">=") and min(a, b) < 0 and max(a, b) >= 0x80000000:
+                raise ValueError(f"comparing {a} with {b} gives one answer on integers and another on 32-bit registers")
+        return BIN_META[expr[1]](a, b)
     if k == "ternary":
         return eval_meta_expr(expr[2] if eval_meta_expr(expr[1], env) else expr[3], env)
     raise ValueError(f"non-const expr: {k}")

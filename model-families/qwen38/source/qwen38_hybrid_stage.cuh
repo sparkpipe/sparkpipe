@@ -1449,11 +1449,11 @@ struct QwenHybridModel : CudaStage<QwenHybridModel<G>>
 		if constexpr ( G::kPleTableCodec == SPARK_WEIGHT_CODEC_BF16 )
 		{
 			if ( QwenSkl2Launch(QWENSKL2_ngram_gather_bf16_256, dim3(rows, S::kPleColumns), 256u, 0u, stream, state->ple_ids, (const uint8_t *)state->ple_table,
-				(const uint8_t *)0, state->ple_embed, state->ple_table_first, state->ple_table_rows, (uint32_t)S::kPleColumns, (uint32_t)G::kPleHeadDim) != SPARK_GPU_SUCCESS )
+				(const uint8_t *)0, state->ple_embed, (uint64_t)state->ple_table_first, (uint64_t)state->ple_table_rows, (uint32_t)S::kPleColumns, (uint32_t)G::kPleHeadDim) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 		else if ( QwenSkl2Launch(QWENSKL2_ngram_gather_scaled_256, dim3(rows, S::kPleColumns), 256u, 0u, stream, state->ple_ids, state->ple_table,
-			(const uint8_t *)state->ple_table_scale, state->ple_embed, state->ple_table_first, state->ple_table_rows, (uint32_t)S::kPleColumns, (uint32_t)G::kPleHeadDim) != SPARK_GPU_SUCCESS )
+			(const uint8_t *)state->ple_table_scale, state->ple_embed, (uint64_t)state->ple_table_first, (uint64_t)state->ple_table_rows, (uint32_t)S::kPleColumns, (uint32_t)G::kPleHeadDim) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		status = CudaStageLaunched();
 		if ( status == SPARK_STATUS_OK )

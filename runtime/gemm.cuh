@@ -196,7 +196,7 @@ static int32_t LmGemmLaunchAsymmetric(
         (uint16_t *)args->output_bf16, (float *)args->output_f32, (uint16_t *)args->accumulate_bf16,
         (const uint8_t *)args->scale_b.data, (const float *)args->scale_b.global_data,
         args->group_row_offset, src_map, args->frame_error,
-        w_grp_chunks, args->scale_b.group_stride_entries, args->scale_b.row_group_stride_entries,
+        w_grp_chunks, (uint32_t)args->scale_b.group_stride_entries, (uint32_t)args->scale_b.row_group_stride_entries,
         args->scale_b.row_group_size != 0u ? args->scale_b.row_group_size : 1u,
         mode_flags, rows_or_groups, src_cnt,
         input_dimension, output_dimension, args->output_row_stride, args->output_column_offset) == SPARK_GPU_SUCCESS

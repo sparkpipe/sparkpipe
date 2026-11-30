@@ -292,7 +292,7 @@ shared f32 smem_buf[256];       // static CTA shared memory array (1024 bytes)
 
 - **`reg` vs. `ureg`:** In `skl2c-1.2`, both `reg` and `ureg` allocate from the general register file (`RegAlloc`, max 248 registers). `ureg` serves as a clear semantic marker for warp-uniform values (such as base row pointers or tile indices). The hardware uniform registers `UR4..UR8` are reserved by the compiler for the global memory descriptor (`UR4:UR5`), block-scaled MMA byte selector (`UR6`), cluster shared-window high bits (`UR7`), and cluster CTA base (`UR8`).
 - **Register arrays (`reg T a[N];`):** Expanded during lowering into `N` distinct scalar/vector declarations `a__0`, ..., `a__N-1`. Every subscript `a[expr]` must evaluate to a compile-time integer constant, or compilation fails with `E_CONST`.
-- **Initialization:** `reg T x;` without an initializer allocates registers without emitting a `MOV`; assign before reading.
+- **Initialization:** `reg T x;` without an initializer allocates registers without emitting a `MOV`; assign before reading. A read that comes before the first assignment in source order is `E_UNINIT`; the check reads the source top to bottom and does not follow branches or loop back edges.
 - **Zero-cost SR aliases:** A declaration `reg u32 tid = tid_x();` where `tid` is never reassigned binds directly to the cached special-register `Val` without allocating a second register or emitting a `MOV`.
 - **Automatic last-use freeing:** The compiler performs last-use analysis at both kernel scope and nested block scope, immediately returning dead parameter registers, cached special registers, and locals to the LRU allocator once their last referencing statement finishes.
 
@@ -309,7 +309,8 @@ Meta-expressions support:
 - Integer, float, boolean (`true`/`false`), and string literals.
 - `const` names, template parameters, `unroll` variables, and `codec`/`epilogue` objects.
 - Field access on `codec`/`epilogue` definitions (e.g., `BF16.code`, `BF16.group`, `E.needs_aux`).
-- Unary `-`, `~`, `!`; binary `+`, `-`, `*`, `/` (integer floor division when both operands are `int`, float division if either is `float`), `<<`, `>>`, `&`, `|`, `^`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`; and ternary `c ? a : b`.
+- Unary `-`, `~`, `!`; binary `+`, `-`, `*`, `/` (integer division truncating toward zero when both operands are `int`, float division if either is `float`), `<<`, `>>`, `&`, `|`, `^`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`; and ternary `c ? a : b`.
+- Integers are unbounded while folding and are cut to 32 or 64 bits only when a value is emitted. Two cases where that would change an answer are refused instead of folded: integer division by zero, and a comparison between a negative constant and a constant of `0x80000000` or more (`~0 == 0xFFFFFFFF` is true on a register and false on integers). Inside a kernel body such a comparison is left to run on registers; where a constant is required it is `E_CONST`.
 
 Any subexpression in a kernel body that evaluates to a compile-time constant is folded automatically before code generation.
 
@@ -340,6 +341,7 @@ From lowest precedence to highest:
 - **Float division `a / b`** compiles to `MUFU.RCP` followed by `FMUL` (approximate fast reciprocal). For 1-ULP finite normal division, use `rcp_nr1_f32` / `div_nr1_f32` from `stdlib/math.skl2` (note: one Newton-Raphson + residual step produces `NaN` on `0` or `±Inf` divisors rather than IEEE `±Inf`/`0`).
 - **`u64` runtime operators:** `+`, `-`, unary `-` (`IADD.64 Rd, RZ, -Rb`), `&`, `|`, `^`, constant-shift `<<` / `>>` (`0..63`), and all six comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`). For `u32 * u32 -> u64`, use `mul_wide_u32(a, b)` or `ptr_add(base, idx, stride)`.
 - **No implicit `u32` <-> `f32` conversions (`E_TYPE`).** Use `u32_to_f32(x)` for numeric conversion, or `u32_as_f32(x)` / `f32_as_u32(x)` for zero-cost bit reinterpretation.
+- **Assignment keeps the width (`E_TYPE`).** A one-register integer widens to `u64` with zero extension. Any other change of width is an error: narrow with `u64_lo(x)` / `u64_hi(x)` or a component, and build a vector with a pack.
 - **Unary `!` at runtime:** Use `x == 0` instead of `!x` in runtime expressions (`E_UNSUPPORTED_OP`); runtime unary operators are `-` and `~`.
 - **Integer shift `>>`:** Arithmetic sign-extending (`SHF.R.S32.HI`) on `i32`, logical zero-filling (`SHF.R.U32.HI`) on unsigned types (`u8`/`u16`/`u32`/`u64`). Constant shift counts outside `0..31` (or `0..63` for `u64`) fail with `E_SHIFT_RANGE`.
 
@@ -978,7 +980,7 @@ python3 -I skl2/compiler/skl2c/skl2c.py lock -o skl2.lock.json skl2/models/famil
 python3 -I skl2/compiler/skl2c/skl2c.py --verify-lock skl2.lock.json ...
 ```
 
-Lockfiles (`schema: "skl2.lock.v1"`) record canonical SHA-256 digests of every primitive, model, codec, epilogue, `const`, `macro`, `template`, `instantiate`, `kernel` AST, and resolved model plan in the compilation unit, and `--verify-lock` verifies all sections bidirectionally (missing, added, or modified definitions all fail with `E_LOCK_MISMATCH`).
+Lockfiles (`schema: "skl2.lock.v1"`) record canonical SHA-256 digests of every primitive, model, codec, epilogue, `const`, `macro`, `template`, `instantiate`, `kernel` AST, and resolved model plan in the compilation unit, and `--verify-lock` verifies all sections bidirectionally (missing, added, or modified definitions all fail with `E_LOCK_MISMATCH`). The repository commits no lockfile: a lock is generated on demand, and a release is pinned by the cubin digest in each embedded manifest.
 
 ---
 
@@ -1175,7 +1177,8 @@ All compile-time diagnostics include `file:line` source locations where availabl
 | `E_REDECL` | Codegen | Local variable redeclared in the same scope. |
 | `E_UNDEF` | Codegen | Reference to an undefined variable or symbol. |
 | `E_ASSIGN_PARAM` | Codegen | Attempt to assign to a read-only kernel parameter. |
-| `E_TYPE` | Codegen | Mixed `f32`/integer arithmetic, comparison, or ternary; integer literal into `f32`; float literal in integer context. |
+| `E_TYPE` | Codegen | Mixed `f32`/integer arithmetic, comparison, or ternary; integer literal into `f32`; float literal in integer context; an assignment that changes the width, other than a one-register integer into `u64`. |
+| `E_UNINIT` | Codegen | Register declared without an initializer and read before its first assignment in source order. |
 | `E_SHIFT_RANGE` | Codegen | Constant shift count outside `0..31` (`0..63` for `u64`). |
 | `E_VEC_INDEX` | Codegen | Negative or out-of-range vector / register-array index or field. |
 | `E_ARG_COUNT` | Codegen | Built-in intrinsic called with wrong number of arguments. |
