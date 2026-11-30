@@ -308,6 +308,67 @@ def test_differential_models_and_dedup():
     assert families_lines <= 250, f"expected all 14 differential models in <=250 lines, got {families_lines}"
 
 
+def misaligned_wide_operands(insns):
+    """Register fields of 64-bit and wider instructions that are off the boundary the device requires."""
+    bad = []
+    for index, (lo, hi) in enumerate(insns):
+        op12, op16, rd, ra, rb = lo & 0xFFF, lo & 0xFFFF, (lo >> 16) & 0xFF, (lo >> 24) & 0xFF, (lo >> 32) & 0xFF
+        fields = []
+        if op12 == 0x981:
+            fields = [("LDG dst", rd, {0x1B00: 2, 0x1D00: 4}.get(hi & 0x1F00, 1))]
+        elif op12 == 0x986:
+            fields = [("STG value", rb, {0x1B00: 2, 0x1D00: 4}.get(hi & 0x1F00, 1))]
+        elif op16 == 0x7984:
+            fields = [("LDS dst", rd, {0x0A00: 2, 0x0C00: 4}.get(hi & 0x0E00, 1))]
+        elif op12 in (0x988, 0x388):
+            fields = [("STS value", rb, {0x0A00: 2, 0x0C00: 4}.get(hi & 0x0E00, 1))]
+        elif op12 == 0x97E:
+            fields = [("LDG256 low", rd, 4), ("LDG256 high", hi & 0xFF, 4)]
+        elif op12 == 0x97F:
+            fields = [("STG256 high", rd, 4), ("STG256 low", rb, 4)]
+        elif op16 == 0x783B:
+            fields = [("LDSM dst", rd, 2)]
+        elif op16 == 0x7235:
+            fields = [("IADD64 dst", rd, 2), ("IADD64 a", ra, 2), ("IADD64 b", rb, 2)]
+        elif op16 in (0x7825, 0x7225):
+            fields = [("IMAD.WIDE dst", rd, 2), ("IMAD.WIDE addend", hi & 0xFF, 2)]
+        elif op12 == 0x9A8 and (hi & 0x0F00) == 0x0500:
+            fields = [("ATOMG64 dst", rd, 2), ("ATOMG64 value", rb, 2)]
+        elif op12 == 0x3A9:
+            fields = [("CAS64 dst", rd, 2), ("CAS64 compare", rb, 2), ("CAS64 value", hi & 0xFF, 2)]
+        bad.extend((index, what, reg) for what, reg, need in fields if reg != 0xFF and reg % need)
+    return bad
+
+
+def cubin_code(blob):
+    """Each executable section of a cubin as (name, [(lo, hi), ...])."""
+    shoff, shentsize, shnum, shstrndx = struct.unpack_from("<Q", blob, 0x28)[0], *struct.unpack_from("<HHH", blob, 0x3A)
+    def header(index):
+        name, _, flags, _, offset, size = struct.unpack_from("<IIQQQQ", blob, shoff + index * shentsize)
+        return name, flags, offset, size
+    strings = header(shstrndx)[2]
+    for index in range(shnum):
+        name, flags, offset, size = header(index)
+        if flags & 4:
+            yield blob[strings + name:blob.index(b"\0", strings + name)].decode(), [struct.unpack_from("<QQ", blob, offset + at) for at in range(0, size, 16)]
+
+
+def test_wide_operands_are_aligned():
+    k = "kernel[32, 24] t"
+    for src in (
+        k + "(global u32* o, u64 n) { reg u32 pad = 1; reg u64 off = n + 16; stg32(o, u64_lo(ptr_add(0, off, 1)) + pad); }",
+        k + "(global u32* o, u64 n, u32 b) { reg u32 pad = 1; reg u32 base = b + 3; reg u64 off = n + 16; stg32(o, u64_lo(ptr_add(base, off, 1)) + pad); }",
+        k + "(global u32* o, u64 n, u32 b) { reg u32 pad = 1; reg u32 base = b + 3; reg u32 idx = b + 5; stg32(o, u64_lo(ptr_add(base, idx, 4)) + pad + u64_lo(n)); }",
+    ):
+        images, _ = compile_unit(parse_skl2_text(src, file="wide_test.skl2"), arch="sm121")
+        assert misaligned_wide_operands(images[0].insns) == [], (src, misaligned_wide_operands(images[0].insns))
+        adds = [(lo >> 24) & 0xFF for lo, hi in images[0].insns if lo & 0xFFFF == 0x7235]
+        wides = [hi & 0xFF for lo, hi in images[0].insns if lo & 0xFFFF in (0x7825, 0x7225)]
+        assert adds or wides, src
+    assert misaligned_wide_operands([(0x7235 | (4 << 16) | (87 << 24) | (84 << 32), 0)]) == [(0, "IADD64 a", 87)]
+    assert misaligned_wide_operands([(0x981 | (6 << 16), 0x1D00), (0x986 | (5 << 32), 0x1B00), (0x981 | (5 << 16), 0x1900)]) == [(0, "LDG dst", 6), (1, "STG value", 5)]
+
+
 def test_full_cubin_emission_and_cli():
     assert not list((ROOT / "inference" / "kernels" / "skl").glob("*.skl")), "legacy .skl v1 files must be retired"
     inputs = [
@@ -326,6 +387,9 @@ def test_full_cubin_emission_and_cli():
             assert res.returncode == 0, f"skl2c failed for {arch}: {res.stderr}"
             blob = cubin_path.read_bytes()
             assert blob[:4] == b"\x7fELF"
+            sections = list(cubin_code(blob))
+            misaligned = {name: found[:3] for name, code in sections if (found := misaligned_wide_operands(code))}
+            assert len(sections) >= 1200 and not misaligned, f"{arch}: {len(sections)} code sections, misaligned wide operands in {misaligned}"
             assert struct.unpack_from("<H", blob, 18)[0] == 190
             assert ((struct.unpack_from("<I", blob, 48)[0] >> 8) & 0xFF) == expected_sm
             mtxt = manifest_path.read_text(encoding="utf-8")
@@ -1263,6 +1327,7 @@ def main():
     test_skl2c_1_1_hardening()
     test_skl2c_1_2_audit_hardening()
     test_assignment_widths_unset_registers_and_constant_rules()
+    test_wide_operands_are_aligned()
     test_loop_condition_short_circuit()
     test_allreduce_stdlib_update_propagates_to_unpinned_and_preserves_pinned()
     test_macro_param_shadows_template_field()

@@ -1392,7 +1392,7 @@ class KernelCompiler:
             return Val("u32", (isa.RZ,))
         if name == "prefetch_l2": return Val("u32", (isa.RZ,))
         if name == "ptr_add":
-            base = self.eval_expr(args[0])
+            base = self._as_u64(self.eval_expr(args[0]))
             idx_c, str_c = try_eval_const(args[1], self.consts), try_eval_const(args[2], self.consts)
             if idx_c is not None and str_c is not None:
                 byte_off = int(idx_c) * int(str_c)
