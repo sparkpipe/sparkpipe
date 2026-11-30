@@ -312,8 +312,8 @@ instantiate head_rmsnorm_generic_pdl<1, 2, 1, 64> as lm_rms_norm_sigmoid_gate_f3
             reg f32 q0 = bf16_lo(ldg16_stream(ptr_add(qp, tid, 2))); reg f32 k0 = bf16_lo(ldg16_stream(ptr_add(kp, tid, 2)));
             reg f32 qs = q0 * q0; reg f32 ks = k0 * k0; warp_sum_down(qs); warp_sum_down(ks);
             if (lane == 0) { sts32(red, wid, qs); sts32(red, 4 + wid, ks); }
-            barrier(); reg f32 q_inv = rsqrt(((lds32(red, 0) + lds32(red, 1)) + lds32(red, 2)) + lds32(red, 3) + epsilon);
-            reg f32 k_inv = rsqrt(((lds32(red, 4) + lds32(red, 5)) + lds32(red, 6)) + lds32(red, 7) + epsilon);
+            barrier(); reg f32 q_inv = rsqrt((lds32(red, 0) + lds32(red, 2)) + (lds32(red, 1) + lds32(red, 3)) + epsilon);
+            reg f32 k_inv = rsqrt((lds32(red, 4) + lds32(red, 6)) + (lds32(red, 5) + lds32(red, 7)) + epsilon);
             stg16(ptr_add(qp, tid, 2), f32_to_bf16(q0 * q_inv)); stg16(ptr_add(kp, tid, 2), f32_to_bf16(k0 * k_inv));
         }
     } else if constexpr (MODE == 1) {

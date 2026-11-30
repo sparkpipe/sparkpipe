@@ -1708,7 +1708,7 @@ SparkGpuError SparkGpuLaunchArgs(const void *bundle_key, const uint8_t *cubin, u
 			mr = (fns != 0 && max_dyn != 0) ? CUDA_SUCCESS : CUDA_ERROR_OUT_OF_MEMORY;
 			for ( uint32_t i = 0u; mr == CUDA_SUCCESS && i < kernel_count; i++ )
 			{
-				max_dyn[i] = 49152u;
+				max_dyn[i] = 0u;
 				mr = cuda_embedded_driver.module_func(&fns[i],mod,names[i]);
 			}
 		}

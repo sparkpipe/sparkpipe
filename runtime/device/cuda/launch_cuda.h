@@ -104,7 +104,7 @@ static inline cudaError_t LmCudaResolveEmbedded(const void *key, const uint8_t *
 		CUresult mr = cuModuleLoadData(&ns.mod, cubin);
 		if ( mr == CUDA_SUCCESS )
 		{
-			ns.fns.assign(count, 0); ns.max_dyn.assign(count, 49152u);
+			ns.fns.assign(count, 0); ns.max_dyn.assign(count, 0u);
 			for ( uint32_t i = 0u; i < count; ++i ) if ( (mr = cuModuleGetFunction(&ns.fns[i], ns.mod, names[i])) != CUDA_SUCCESS ) break;
 		}
 		cuThreadExchangeStreamCaptureMode(&cm);
