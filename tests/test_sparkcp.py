@@ -341,8 +341,12 @@ class HandshakeTest(unittest.TestCase):
 
 class PathTest(unittest.TestCase):
     def test_cisco_is_the_first_choice(self):
-        addresses = ["172.17.0.1","100.68.1.1","192.168.50.3","10.20.0.13","10.10.100.13","10.40.0.7","10.10.201.3"]
-        self.assertEqual([label for label,_ in sparkcp.ranked_addresses(addresses)],["cisco","crs804","mgmt","lan","tailscale"])
+        addresses = ["172.17.0.1","100.68.1.1","192.168.50.3","10.20.0.13","10.10.250.2","10.10.100.13","10.40.0.7","10.10.201.3"]
+        self.assertEqual([label for label,_ in sparkcp.ranked_addresses(addresses)],["cisco","crs804","hublink","mgmt","lan","tailscale"])
+
+    def test_the_hub_link_comes_before_the_lan(self):
+        addresses = ["192.168.50.4","10.10.250.2","192.168.50.68","100.123.97.61"]
+        self.assertEqual(sparkcp.ranked_addresses(addresses)[0],("hublink","10.10.250.2"))
 
     def test_a_dead_cisco_path_falls_back(self):
         def connect(address,port,token,timeout_s):
