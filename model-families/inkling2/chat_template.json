@@ -1,0 +1,27 @@
+{
+  "prefix": "",
+  "plain_prefix": "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|>",
+  "thinking_prefix": "<|message_system|><|content_text|>Thinking effort level: 0.2<|end_message|>",
+  "system": "<|message_system|><|content_text|>",
+  "system_thinking": "<|message_system|><|content_text|>",
+  "user": "<|message_user|><|content_text|>",
+  "observation": null,
+  "assistant": "<|message_model|><|content_text|>",
+  "assistant_thinking": "<|message_model|><|content_text|>",
+  "assistant_suffix": "<|content_model_end_sampling|>",
+  "turn_suffix": "<|end_message|>",
+  "generation": "<|message_model|><|content_text|>",
+  "generation_thinking": "<|message_model|><|content_thinking|>",
+  "stop_markers": [
+    "<|content_model_end_sampling|>",
+    "<|endoftext|>"
+  ],
+  "control_markers": [
+    "<|message_system|>",
+    "<|message_user|>",
+    "<|message_model|>",
+    "<|content_text|>",
+    "<|content_thinking|>",
+    "<|end_message|>"
+  ]
+}
