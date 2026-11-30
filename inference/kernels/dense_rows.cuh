@@ -6,9 +6,9 @@
 #include "inference/kernels/stream_gemm.cuh"
 #include "sparkpipe/spark_gpu.h"
 
-template<class Format>
-static int32_t LmDenseRows(const void *weight, LmScaleTensor scale, const uint16_t *activation, uint16_t *output_bf16, float *output_f32, uint32_t rows,
-	uint32_t input_dimension, uint32_t output_dimension, uint32_t row_exact, uint32_t multiprocessors, SparkGpuStream stream)
+static inline int32_t LmDenseRowsC(LmWeightFormat fmt, const void *weight, LmScaleTensor scale, const uint16_t *activation,
+	uint16_t *output_bf16, float *output_f32, uint32_t rows, uint32_t input_dimension, uint32_t output_dimension,
+	uint32_t row_exact, uint32_t multiprocessors, SparkGpuStream stream)
 {
 	if ( rows <= LM_SKINNY_ROWS_WIDE || row_exact != 0u )
 	{
@@ -23,13 +23,18 @@ static int32_t LmDenseRows(const void *weight, LmScaleTensor scale, const uint16
 		args.rows = rows;
 		args.input_dimension = input_dimension;
 		args.output_dimension = output_dimension;
-		status = LmSkinnyLaunch<Format>(&args, stream, row_exact);
-		if ( status != LM_LAUNCH_ERR_SHAPE )
-			return status;
+		status = LmSkinnyLaunchC(fmt, &args, stream, row_exact, 1u);
+		if ( status != LM_LAUNCH_ERR_SHAPE ) return status;
 		LM_LAUNCH_REFUSE("dense rows: the skinny kernel refused %u rows of a %u x %u projection; it needs an input that is a multiple of %u elements, "
-			"16-byte aligned weight and activation, one output and a scale that covers the weight\n", rows, output_dimension, input_dimension,
-			LmSkinnyFormat<Format>::kElements);
+			"16-byte aligned weight and activation, one output and a scale that covers the weight\n",
+			rows, output_dimension, input_dimension, LmFormatInfo(fmt).skinny_elements);
 	}
-	return LmStreamGemmDense<Format>(weight, scale, activation, output_bf16, output_f32, rows, input_dimension, output_dimension, 0u, 0u, multiprocessors,
-		stream);
+	return LmStreamGemmDenseC(fmt, weight, scale, activation, output_bf16, output_f32, rows, input_dimension, output_dimension, 0u, 0u, multiprocessors, stream);
 }
+
+#ifdef __cplusplus
+template<class Format>
+static inline int32_t LmDenseRows(const void *weight, LmScaleTensor scale, const uint16_t *activation, uint16_t *output_bf16, float *output_f32,
+	uint32_t rows, uint32_t input_dimension, uint32_t output_dimension, uint32_t row_exact, uint32_t multiprocessors, SparkGpuStream stream)
+{ return LmDenseRowsC(Format::kFormat, weight, scale, activation, output_bf16, output_f32, rows, input_dimension, output_dimension, row_exact, multiprocessors, stream); }
+#endif

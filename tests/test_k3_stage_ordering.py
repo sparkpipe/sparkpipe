@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "inference" / "runner" / "stage_runner.c"
-MODEL = ROOT / "model-families" / "k3" / "source" / "k3_stage.cuh"
+MODEL = ROOT / "model-families" / "k3" / "source" / "k3_stage.h"
 ADAPTER = ROOT / "inference" / "runner" / "stage_serving_adapter.c"
 
 

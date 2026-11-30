@@ -2,8 +2,9 @@
 #define GLM53_FULL_MODEL_REVISION "verify-frames"
 #define AXK2_CONTRACT_SHA256 "verify-frames"
 #define AXK2_MODEL_REVISION "verify-frames"
-#include "modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_model.cu"
-#include "modules/axk2_tp16_resident_decode_stage/source/spark_axk2_tp16_stage_model.cu"
+#include "modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_model.c"
+#include "modules/axk2_tp16_resident_decode_stage/source/spark_axk2_tp16_stage_model.c"
+#include "tests/cuda/glm52_test_bridge.cuh"
 #include "sparkpipe/spark_model_serving_adapter.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
 
@@ -206,12 +207,12 @@ struct VfRig
 		services.round = Round;
 		services.expert_weights = Weights;
 		state = (State *)calloc(1u, sizeof(State));
-		state->services = &services;
-		state->tp_degree = 1u;
+		state->base.services = &services;
+		state->base.tp_degree = 1u;
 		state->heads = G::kHeads;
-		state->max_rows = MAX_ROWS;
+		state->base.max_rows = MAX_ROWS;
 		state->scatter_rows = MAX_ROWS < GLM_SCATTER_ROWS ? MAX_ROWS : GLM_SCATTER_ROWS;
-		state->slots = SLOTS;
+		state->base.slots = SLOTS;
 		state->max_positions = PAGES * GLM_PAGE_SLOTS;
 		state->shard.degree = 1u;
 		state->shard.grain = 1u;

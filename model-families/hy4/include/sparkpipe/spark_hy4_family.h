@@ -6,12 +6,13 @@
 
 #define HY_PACK_ALIGNMENT 128u
 
-enum HyHyperPart : uint32_t
+typedef enum HyHyperPart
 {
 	HY_ATTENTION_PART = 0u,
 	HY_FFN_PART = 1u
-};
+} HyHyperPart;
 
+#ifdef __cplusplus
 template<class G>
 struct HyLayout
 {
@@ -109,3 +110,4 @@ struct HySchedule
 		return End(state, frame, status);
 	}
 };
+#endif

@@ -7,7 +7,8 @@
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/project.cuh"
-#include "model-families/k3/source/k3_fast.cuh"
+#include "model-families/k3/source/k3_fast.h"
+#include "tests/cuda/k3_test_bridge.cuh"
 #include "inference/kernels/gqa_shard.cuh"
 
 #define MHA_PAGE 64u

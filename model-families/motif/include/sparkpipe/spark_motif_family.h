@@ -5,22 +5,20 @@
 #include "sparkpipe/spark_motif_model.h"
 #include "sparkpipe/spark_stage_runner_model.h"
 
-enum MotifPart : uint32_t
+typedef enum MotifPart
 {
 	MOTIF_ATTENTION_PART = 0u,
 	MOTIF_FFN_PART = 1u
-};
+} MotifPart;
 
+#define MOTIF_LAYER_IS_WINDOW(layer) SPARK_MOTIF_MODEL_LAYER_IS_WINDOW(layer)
+#define MOTIF_LAYER_IS_ROUTED(layer) ((layer) >= SPARK_MOTIF_MODEL_FIRST_ROUTED_LAYER)
+
+#ifdef __cplusplus
 struct MotifLayout
 {
-	static constexpr bool Window(uint32_t layer)
-	{
-		return SPARK_MOTIF_MODEL_LAYER_IS_WINDOW(layer);
-	}
-	static constexpr bool Routed(uint32_t layer)
-	{
-		return layer >= SPARK_MOTIF_MODEL_FIRST_ROUTED_LAYER;
-	}
+	static constexpr bool Window(uint32_t layer) { return MOTIF_LAYER_IS_WINDOW(layer); }
+	static constexpr bool Routed(uint32_t layer) { return MOTIF_LAYER_IS_ROUTED(layer); }
 	static constexpr uint32_t kLayers = SPARK_MOTIF_MODEL_LAYER_COUNT;
 };
 
@@ -77,3 +75,4 @@ struct MotifSchedule
 		return End(state, frame, status);
 	}
 };
+#endif

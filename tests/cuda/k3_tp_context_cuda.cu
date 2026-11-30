@@ -1,4 +1,5 @@
-#include "modules/k3_resident_decode_stage/source/spark_k3_stage_model.cu"
+#include "modules/k3_resident_decode_stage/source/spark_k3_stage_model.c"
+#include "tests/cuda/k3_test_bridge.cuh"
 
 #include <stdio.h>
 #include <stdlib.h>

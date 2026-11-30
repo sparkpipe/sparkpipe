@@ -400,3 +400,70 @@ static inline SparkGpuError K3Skl2Launch(uint32_t id, dim3 grid, dim3 block, siz
 	return K3Skl2Launch(K3SKL2_k3_attnres_mix_norm_256, dim3(rows), block, shared, stream,
 		bank_bf16, partial_bf16, scores.data(), norm_w, hidden_bf16, normed_bf16, sources, rows, hidden, 16u, eps);
 }
+
+static inline SparkGpuError K3ExpandedGatherPrefillSourcesLaunchC(
+	uint32_t, LmKvShardGatherView, uint32_t, uint64_t, const uint8_t *, uint64_t, const uint16_t *, uint32_t,
+	const uint32_t *, const uint32_t *, const uint32_t *, float, float *, uint64_t, uint32_t, SparkGpuStream)
+{ return SPARK_GPU_SUCCESS; }
+
+static inline SparkGpuError K3ExpandedGatherPrefillLaunchC(
+	uint32_t, LmKvShardGatherView, const uint8_t *, const uint16_t *, uint32_t,
+	const uint32_t *, const uint32_t *, const uint32_t *, float, float *, uint32_t, SparkGpuStream)
+{ return SPARK_GPU_SUCCESS; }
+
+static inline SparkGpuError K3Skl2_k3_l2_load_256(uint32_t, uint32_t, uint32_t, size_t, uint32_t, SparkGpuStream, const void *)
+{ return SPARK_GPU_SUCCESS; }
+
+static inline SparkGpuError K3Skl2_k3_split_fused_proj_256(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s,
+	const void *qkvb, const void *q, const void *k, const void *v, const void *beta, const void *rq, const void *rk, const void *rv,
+	uint32_t rows, uint32_t qk_dim, uint32_t v_dim, uint32_t heads, uint32_t fused_rows)
+{ (void)dep; return K3Skl2Launch(K3SKL2_k3_split_fused_proj_256, dim3(gx, gy, gz), dim3(256u), sh, s, (const uint16_t *)qkvb, (uint16_t *)q, (uint16_t *)k, (uint16_t *)v, (uint16_t *)beta, (uint16_t *)rq, (uint16_t *)rk, (uint16_t *)rv, rows, qk_dim, v_dim, heads, fused_rows); }
+
+static inline SparkGpuError K3Skl2_k3_kda_prep_finish_128(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s,
+	const void *q, const void *k, const void *dl, const void *cb, const void *hls, const void *bl, const void *ret, const void *wg,
+	uint32_t heads, float mld, float eps, uint32_t rows)
+{ (void)dep; return K3Skl2Launch(K3SKL2_k3_kda_prep_finish_128, dim3(gx, gy, gz), dim3(128u), sh, s, (uint16_t *)q, (uint16_t *)k, (const uint16_t *)dl, (const float *)cb, (const float *)hls, (const uint16_t *)bl, (float *)ret, (float *)wg, heads, mld, eps, rows); }
+
+static inline SparkGpuError K3Skl2_k3_kda_norm_gate_128(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s,
+	const void *out, const void *gate, const void *nw, uint32_t heads, float eps, uint32_t rows)
+{ (void)dep; return K3Skl2Launch(K3SKL2_k3_kda_norm_gate_128, dim3(gx, gy, gz), dim3(128u), sh, s, (uint16_t *)out, (const uint16_t *)gate, (const float *)nw, heads, eps, rows); }
+
+static inline SparkGpuError K3Skl2_k3_rms_norm_slice_256(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s,
+	const void *in, const void *w, const void *out, uint32_t dim, uint32_t off, uint32_t sw, float eps)
+{ (void)dep; return K3Skl2Launch(K3SKL2_k3_rms_norm_slice_256, dim3(gx, gy, gz), dim3(256u), sh, s, (const uint16_t *)in, (const uint16_t *)w, (uint16_t *)out, dim, off, sw, eps); }
+
+static inline SparkGpuError K3Skl2_k3_fold_l2_norm_128(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s,
+	const void *q, const void *k, uint32_t heads, uint32_t rows, float eps)
+{ (void)dep; return K3Skl2Launch(K3SKL2_k3_fold_l2_norm_128, dim3(gx, gy, gz), dim3(128u), sh, s, (uint16_t *)q, (uint16_t *)k, heads, rows, eps); }
+
+static inline SparkGpuError K3Skl2_k3_rms_norm_kv_shard_store_64(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s,
+	const void *view, const void *rows, const void *nw, const void *seq, const void *pos, uint32_t rc, float eps, const void *kv_all, uint32_t tctx, uint32_t ps, uint32_t sb)
+{ (void)dep; return K3Skl2Launch(K3SKL2_k3_rms_norm_kv_shard_store_64, dim3(gx, gy, gz), dim3(64u), sh, s, *(const LmKvShardView *)view, (const uint16_t *)rows, (const uint16_t *)nw, (const uint32_t *)seq, (const uint32_t *)pos, rc, eps, (uint16_t *)kv_all, tctx, ps, sb); }
+
+static inline SparkGpuError K3Skl2_k3_layer_norm_kv_shard_store_32(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s,
+	const void *view, const void *rows, const void *w, const void *b, const void *seq, const void *pos, uint32_t rc, float eps, uint32_t ps, uint32_t sb)
+{ (void)dep; return K3Skl2Launch(K3SKL2_k3_layer_norm_kv_shard_store_32, dim3(gx, gy, gz), dim3(32u), sh, s, *(const LmKvShardView *)view, (const uint16_t *)rows, (const uint16_t *)w, (const uint16_t *)b, (const uint32_t *)seq, (const uint32_t *)pos, rc, eps, ps, sb); }
+
+static inline SparkGpuError K3Skl2_k3_attnres_score_add_256(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s,
+	const void *bank, const void *part, const void *add, const void *sw, const void *sf, uint32_t srcs, uint32_t rows, uint32_t hid, uint32_t msrcs, float eps)
+{ (void)dep; return K3Skl2Launch(K3SKL2_k3_attnres_score_add_256, dim3(gx, gy, gz), dim3(256u), sh, s, (const uint16_t *)bank, (uint16_t *)part, (const uint16_t *)add, (const uint16_t *)sw, (float *)sf, srcs, rows, hid, msrcs, eps); }
+
+static inline SparkGpuError K3Skl2_k3_attnres_mix_norm_256(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s,
+	const void *bank, const void *part, const void *sf, const void *nw, const void *hid_out, const void *norm_out, uint32_t srcs, uint32_t rows, uint32_t hid, uint32_t msrcs, float eps)
+{ (void)dep; return K3Skl2Launch(K3SKL2_k3_attnres_mix_norm_256, dim3(gx, gy, gz), dim3(256u), sh, s, (const uint16_t *)bank, (const uint16_t *)part, (const float *)sf, (const uint16_t *)nw, (uint16_t *)hid_out, (uint16_t *)norm_out, srcs, rows, hid, msrcs, eps); }
+
+static inline SparkGpuError K3Skl2_k3_partial_add_attnres_norm_256(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s,
+	const void *bank, const void *part, const void *add, const void *sw, const void *nw, const void *hid_out, const void *norm_out, uint32_t srcs, uint32_t rows, uint32_t hid, float eps)
+{ (void)dep; return K3Skl2Launch(K3SKL2_k3_partial_add_attnres_norm_256, dim3(gx, gy, gz), dim3(256u), sh, s, (const uint16_t *)bank, (uint16_t *)part, (const uint16_t *)add, (const uint16_t *)sw, (const uint16_t *)nw, (uint16_t *)hid_out, (uint16_t *)norm_out, srcs, rows, hid, eps); }
+
+static inline SparkGpuError HeadSkl2_stage_head_rank_token_pdl_u32(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s,
+	const void *tokens, uint32_t rows, uint32_t rank_offset)
+{ (void)dep; return LmHeadSkl2Launch(HEADSKL2_stage_head_rank_token_pdl_u32, dim3(gx, gy, gz), 256u, sh, s, (uint32_t *)tokens, rows, rank_offset); }
+
+static inline SparkGpuError LmHeadCandidateC(uint32_t dep, uint32_t tiles, uint32_t rows, SparkGpuStream s,
+	const uint16_t *normed, const uint16_t *head_w, const uint32_t *tids, float *cs, uint32_t *ct, uint32_t hid, uint32_t vocab)
+{ return NormSkl2_head_candidate_256_1024_pdl_bf16(tiles, rows, 1u, 0u, dep, s, normed, head_w, tids, cs, ct, rows, hid, vocab); }
+
+static inline SparkGpuError LmHeadCommitC(uint32_t dep, uint32_t rows, SparkGpuStream s,
+	const float *cs, const uint32_t *ct, uint32_t tiles, uint32_t *tout, float *sout)
+{ return NormSkl2_head_commit_argmax_pdl_f32(rows, 1u, 1u, 0u, dep, s, cs, ct, tiles, tout, sout, rows); }

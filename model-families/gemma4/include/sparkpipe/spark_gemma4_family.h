@@ -7,6 +7,13 @@
 
 #define GEMMA_PACK_ALIGNMENT 128u
 
+typedef enum GemmaBranch
+{
+	GEMMA_ATTENTION_BRANCH = 0u,
+	GEMMA_EXPERT_BRANCH = 1u
+} GemmaBranch;
+
+#ifdef __cplusplus
 struct GemmaDefaults
 {
 	static constexpr bool kEmbedNorm = false;
@@ -84,12 +91,6 @@ struct GemmaLayout
 	static_assert(kFullRopeWidth % 2u == 0u && kFullRopeWidth <= G::kFullDim, "the full-layer rope rotates an even prefix of the head");
 	static_assert(G::kYarnFactor <= 1.0f || (G::kYarnOriginal > 0.0f && G::kYarnBetaFast > 0.0f && G::kYarnBetaSlow > 0.0f),
 		"a geometry that turns YaRN on chooses its betas and original positions");
-};
-
-enum GemmaBranch : uint32_t
-{
-	GEMMA_ATTENTION_BRANCH = 0u,
-	GEMMA_EXPERT_BRANCH = 1u
 };
 
 template<class B, class = void>
@@ -236,3 +237,4 @@ struct GemmaSchedule
 		return End(state, frame, status);
 	}
 };
+#endif

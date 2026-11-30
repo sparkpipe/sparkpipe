@@ -1,12 +1,14 @@
 #pragma once
 
 #include <stdint.h>
-#include <type_traits>
 #include "inference/kernels/norm_skl2.h"
 #include "inference/kernels/formats/bf16.h"
 
 #define LM_RMS_NORM_STAGED 32u
 #define LM_MOE_FINALIZE_ADD_ELEMENTS 8u
+
+#ifdef __cplusplus
+#include <type_traits>
 
 template<class Weight, bool ROUND_FIRST = false, bool Dependent = true>
 static inline SparkGpuError LmFusedResidualRmsNorm(uint32_t rows, SparkGpuStream stream,
@@ -219,3 +221,4 @@ static inline SparkGpuError LmScaleElements(uint32_t blocks, SparkGpuStream stre
 	const uint32_t id = std::is_same<T, float>::value ? NORMSKL2_lm_scale_elements_f32_pdl : NORMSKL2_lm_scale_elements_bf16_pdl;
 	return LmNormSkl2Launch<Dependent>(id, dim3(blocks, 1u, 1u), 256u, 0u, stream, values, elements, scale);
 }
+#endif

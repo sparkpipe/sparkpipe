@@ -5,6 +5,7 @@
 #define LM_INT7_VALUES_PER_GROUP 8u
 #define LM_INT7_BYTES_PER_GROUP 7u
 
+#ifdef __cplusplus
 struct LmInt7
 {
 	typedef float Accumulator;
@@ -19,3 +20,4 @@ struct LmInt7
 	static constexpr uint32_t kScaleGroup = 32u;
 	static constexpr float kMax = 63.0f;
 };
+#endif

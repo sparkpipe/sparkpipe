@@ -16,27 +16,28 @@
 #define K3_COLLECTIVE_BEGIN 0x200u
 #define K3_COLLECTIVE_ROWS 0x400u
 
-enum K3Stream : uint32_t
+typedef enum K3Stream
 {
 	K3_STREAM_MAIN = 0u,
 	K3_STREAM_A = 1u,
 	K3_STREAM_B = 2u,
 	K3_STREAM_NONE = 3u
-};
+} K3Stream;
 
-enum K3Lane : uint32_t
+typedef enum K3Lane
 {
 	K3_LANE_A = 0u,
 	K3_LANE_B = 1u
-};
+} K3Lane;
 
-enum K3AttnResSite : uint32_t
+typedef enum K3AttnResSite
 {
 	K3_ATTNRES_ATTENTION = 0u,
 	K3_ATTNRES_MLP = 1u,
 	K3_ATTNRES_OUT = 2u
-};
+} K3AttnResSite;
 
+#ifdef __cplusplus
 struct K3Layout
 {
 	static constexpr bool Kda(uint32_t layer)
@@ -636,3 +637,4 @@ struct K3Schedule
 		return B::LatentMoe(c, K3_LANE_A, rows, packed, 2u, K3_STREAM_MAIN);
 	}
 };
+#endif

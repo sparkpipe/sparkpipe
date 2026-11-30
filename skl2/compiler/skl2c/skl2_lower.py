@@ -563,18 +563,14 @@ def emit_policy_header(unit, prim_name=None, version="latest", model_plan=None, 
 
 
 def emit_embedded_c_header(images, cubin, manifest, prefix="Skl2Embedded"):
-    up = _cid(prefix).upper()
-    mb = manifest.encode("utf-8") + b"\x00"
-    def fmt_bytes(data):
-        return ["\t" + ",".join(f"0x{b:02x}" for b in data[i:i + 24]) + "," for i in range(0, len(data), 24)]
-    cids = [_cid(k.name) for k in images]
-    u = "__attribute__((unused)) "
-    lines = [
-        f"#ifndef {up}_EMBEDDED_H", f"#define {up}_EMBEDDED_H", "#include <stdint.h>",
-        f"enum {prefix}Id {{ " + ", ".join(f"{up}_{c} = {i}" for i, c in enumerate(cids)) + f", {up}_COUNT = {len(cids)} }};",
-        f"static const char *const {u}k{prefix}Names[{max(1, len(cids))}] = {{ " + ", ".join(f'"{k.name}"' for k in images) + " };",
-        f"static const uint8_t {u}k{prefix}Cubin[{len(cubin)}] = {{", *fmt_bytes(cubin), "};",
-        f"static const uint8_t {u}k{prefix}Manifest[{len(mb)}] = {{", *fmt_bytes(mb), "};",
-        "#endif",
-    ]
-    return "\n".join(lines) + "\n"
+    up, mb, cids, u = _cid(prefix).upper(), manifest.encode("utf-8") + b"\x00", [_cid(k.name) for k in images], "__attribute__((unused)) "
+    fmt = lambda data: ["\t" + ",".join(f"0x{b:02x}" for b in data[i:i + 24]) + "," for i in range(0, len(data), 24)]
+    amap = {"ptr": lambda c, a, b: f"SparkGpuArgP({c})", "u64": lambda c, a, b: f"SparkGpuArgU64({c})", "u32": lambda c, a, b: f"SparkGpuArgU32({c})", "i32": lambda c, a, b: f"SparkGpuArgU32((uint32_t){c})", "f32": lambda c, a, b: f"SparkGpuArgF32({c})", "u8": lambda c, a, b: f"SparkGpuArgU8({c})", "u16": lambda c, a, b: f"SparkGpuArgBuf(&{c}, 2u, 2u)", "b8": lambda c, a, b: f"SparkGpuArgBuf({c}, {b}u, {a}u)"}
+    fns = [f"static inline {u}SparkGpuError {prefix}LaunchArgs(uint32_t id, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t dep, size_t sh, SparkGpuStream s, const SparkGpuArg *a, uint32_t n) {{ return SparkGpuLaunchArgs(k{prefix}Cubin, k{prefix}Cubin, (uint64_t)sizeof(k{prefix}Cubin), (const char *)k{prefix}Manifest, (uint64_t)sizeof(k{prefix}Manifest) - 1u, k{prefix}Names, (uint32_t){up}_COUNT, id, gx, gy, gz, bx, 1u, 1u, dep, sh, s, a, n); }}"]
+    for k, cid in zip(images, cids):
+        lay, _ = k.param_layout()
+        sigs = [(f"const void *p_{i}" if pk == "ptr" else (f"{C99_PARAM_TYPES[pk]}p_{i}" if C99_PARAM_TYPES[pk].endswith("*") else f"{C99_PARAM_TYPES[pk]} p_{i}")) for i, (_, pk, _, _, _) in enumerate(lay)]
+        args = [amap[pk](f"p_{i}", pa, pb) for i, (_, pk, pa, pb, _) in enumerate(lay)]
+        body = f"const SparkGpuArg a[{len(args)}] = {{ {', '.join(args)} }}; return {prefix}LaunchArgs((uint32_t){up}_{cid}, gx, gy, gz, {k.max_threads}u, dep, sh, s, a, {len(args)}u);" if args else f"return {prefix}LaunchArgs((uint32_t){up}_{cid}, gx, gy, gz, {k.max_threads}u, dep, sh, s, 0, 0u);"
+        fns.append(f"static inline {u}SparkGpuError {prefix}_{cid}(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s{', ' + ', '.join(sigs) if sigs else ''}) {{ {body} }}")
+    return "\n".join([f"#ifndef {up}_EMBEDDED_H", f"#define {up}_EMBEDDED_H", "#include <stdint.h>", f"enum {prefix}Id {{ " + ", ".join(f"{up}_{c} = {i}" for i, c in enumerate(cids)) + f", {up}_COUNT = {len(cids)} }};", f"static const char *const {u}k{prefix}Names[{max(1, len(cids))}] = {{ " + ", ".join(f'"{k.name}"' for k in images) + " };", f"static const uint8_t {u}k{prefix}Cubin[{len(cubin)}] = {{", *fmt(cubin), "};", f"static const uint8_t {u}k{prefix}Manifest[{len(mb)}] = {{", *fmt(mb), "};", "#ifdef SPARKPIPE_SPARK_GPU_H", *fns, "#endif", "#endif"]) + "\n"

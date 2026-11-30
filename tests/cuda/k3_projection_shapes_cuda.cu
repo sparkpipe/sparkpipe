@@ -4,7 +4,8 @@
 #include <unistd.h>
 #include <string>
 
-#include "model-families/k3/source/layer.cuh"
+#include "model-families/k3/source/layer.h"
+#include "tests/cuda/k3_test_bridge.cuh"
 
 #define SHAPES_RANKS 16u
 
@@ -67,7 +68,7 @@ static void Refuses(const char *name, const K3LayerBuffers *b, const char *messa
 	spark_last_error_site.file = 0;
 	const std::string text = Captured(b, &status);
 	const char *file = spark_last_error_site.file != 0 ? spark_last_error_site.file : "";
-	if ( status != LM_LAUNCH_ERR_SHAPE || text.find(message) == std::string::npos || strstr(file, "model-families/k3/source/layer.cuh") == 0 )
+	if ( status != LM_LAUNCH_ERR_SHAPE || text.find(message) == std::string::npos || strstr(file, "model-families/k3/source/layer.h") == 0 )
 	{
 		printf("FAIL %s: status %d, site %s, stderr:\n%s", name, status, file, text.c_str());
 		failures++;

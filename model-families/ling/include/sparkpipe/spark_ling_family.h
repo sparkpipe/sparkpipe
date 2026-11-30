@@ -9,6 +9,7 @@
 #define LG_EPSILON 1e-6f
 #define LG_PACK_ALIGNMENT 128u
 
+#ifdef __cplusplus
 struct LingDefaults
 {
 	static constexpr uint32_t kKdaRank = 0u;
@@ -153,3 +154,4 @@ struct LingSchedule
 		return End(state, frame, status);
 	}
 };
+#endif

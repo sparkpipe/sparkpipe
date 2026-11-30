@@ -63,7 +63,7 @@ def defines(path):
 
 def function_body(text, name):
     """One top-level function body, braces balanced."""
-    match = re.search(r"static int32_t " + name + r"\(", text)
+    match = re.search(r"static (?:inline )?int32_t " + name + r"\(", text)
     if match is None:
         return ""
     index = text.find("{", match.end())
@@ -79,8 +79,8 @@ def function_body(text, name):
 
 def main():
     config = defines(K3 / "config.h")
-    layer = (K3 / "layer.cuh").read_text()
-    slice_ = (K3 / "slice.cuh").read_text()
+    layer = (K3 / "layer.h").read_text()
+    slice_ = (K3 / "slice.h").read_text()
     failures = 0
 
     # -- the slot arithmetic: fp32 slot, and the option is exactly half -------
@@ -111,8 +111,8 @@ def main():
 
     # -- every launch path REFUSES the flag while the kernel is fp32-only -----
     for name, text, where in (
-            ("layer.cuh", layer, "K3LayerKda"),
-            ("slice.cuh", slice_, "K3FoldAccepted")):
+            ("layer.h", layer, "K3LayerKdaC"),
+            ("slice.h", slice_, "K3FoldAcceptedC")):
         if not re.search(
                 r"kda_state_bf16 != 0u \)\s*\n\s*(?:return\(LM_LAUNCH_ERR_SHAPE\)|SPARK_FAIL\(LM_LAUNCH_ERR_SHAPE\))",
                 text):
@@ -122,7 +122,7 @@ def main():
             failures += 1
 
     # -- default off: the only assignment is the bind's propagation -----------
-    for name in ("layer.cuh", "slice.cuh", "bind.cu", "unity.cu"):
+    for name in ("layer.h", "slice.h", "bind.c", "unity.c"):
         text = re.sub(r"//[^\n]*", "", (K3 / name).read_text())
         for match in re.finditer(r"kda_state_bf16\s*=\s*([^;\n]+);", text):
             value = match.group(1).strip()
@@ -132,7 +132,7 @@ def main():
                       f"driver source may turn it on while launches refuse it")
                 failures += 1
 
-    for name in ("layer.cuh", "slice.cuh", "bind.cu", "unity.cu"):
+    for name in ("layer.h", "slice.h", "bind.c", "unity.c"):
         text = re.sub(r"//[^\n]*", "", (K3 / name).read_text())
         for call in ("Memcpy", "Malloc", "Free", "StreamSynchronize",
                      "DeviceSynchronize", "MemcpyAsync"):
@@ -151,13 +151,13 @@ def main():
         failures += 1
     stripped = re.sub(r"//[^\n]*", "", layer)
     moe = "".join(function_body(stripped, name) for name in
-                  ("K3LayerLatentMoe", "K3LayerMoeRoute", "K3LayerMoeWeighted"))
+                  ("K3LayerLatentMoeC", "K3LayerMoeRouteC", "K3LayerMoeWeightedC"))
     if "gemm.source_row_map = b->route_source_token;" not in moe:
         print("  FAIL the w1 launch does not read A rows through "
               "route_source_token; the map the route build writes is exactly "
               "the indirect-A consumer contract")
         failures += 1
-    if "LmGemmWeightOnlyIndirectLaunch<" not in moe:
+    if "LmGemmWeightOnlyLaunchModeC(LM_FMT_MXFP4, K3_LAYER_TILE_N, K3_LAYER_STAGES, 1u," not in moe:
         print("  FAIL the w1 expert GEMM is not the indirect launch; without "
               "INDIRECT_A the source_row_map word is refused by the launcher")
         failures += 1
@@ -166,7 +166,7 @@ def main():
                   "kda_v_weight", "kda_v_scale", "kda_beta_weight",
                   "kda_gate_down_weight",
                   "expert_w1_scale", "expert_w2_scale"):
-        for name, text in (("layer.cuh", layer), ("slice.cuh", slice_)):
+        for name, text in (("layer.h", layer), ("slice.h", slice_)):
             if re.search(r"\b" + stale + r"\b", text):
                 print(f"  FAIL {name} still names {stale}; pack V2 does not "
                       f"emit it - the fused tensors are the only bind")
@@ -186,15 +186,15 @@ def main():
                   f"interleaved pack would launch the wrong GEMM layout")
             failures += 1
 
-    kda = function_body(re.sub(r"//[^\n]*", "", layer), "K3LayerKdaProject")
-    wide = len(re.findall(r"K3Project<\w+>\(b,b->normed_bf16", kda))
+    kda = function_body(re.sub(r"//[^\n]*", "", layer), "K3LayerKdaProjectC")
+    wide = len(re.findall(r"K3ProjectC\(b,\s*b->normed_bf16", kda))
     if wide != 3:
         print(f"  FAIL {wide} projection GEMMs read normed_bf16 in K3LayerKda; "
               f"the released checkpoint keeps qkv_beta fused with "
               f"decay_down standalone and the full-rank gate (docs/archive/"
               f"K3_GATE_RECONCILIATION.md), so exactly three wide GEMMs run")
         failures += 1
-    if len(re.findall(r"K3Skl2Launch\(K3SKL2_k3_split_fused_proj_256", kda)) != 1:
+    if len(re.findall(r"K3Skl2_k3_split_fused_proj_256\(", kda)) != 1:
         print("  FAIL the fused projections lost their section split; every "
               "consumer reads dense rows, so the wide GEMM needs the split")
         failures += 1
@@ -202,17 +202,14 @@ def main():
         print("  FAIL K3LayerBuffers lost the fused_qkvb_bf16 wide scratch")
         failures += 1
 
-    weighted = function_body(stripped, "K3LayerMoeWeighted")
+    weighted = function_body(stripped, "K3LayerMoeWeightedC")
     branches = re.findall(
-        r"if \( (?:status == LM_LAUNCH_ERR_SHAPE && )?b->expert_interleave != 0u \)\s*\{(.*?)\n\t\}\n\telse",
+        r"if \( b->expert_interleave != 0u \)\s*\{(.*?)\n\t\}",
         weighted, re.S)
-    launches = [re.findall(r"(LmGemmWeightOnly\w*Launch)<\s*Format,[^>]*?(,32u)?>",
+    launches = [re.findall(r"LmGemmLaunchAsymmetricC\(LM_FMT_BF16,\s*LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*tk,\s*K3_LAYER_STAGES,\s*([01])u,\s*SPARK_ACTIVATION_CODEC_NONE,\s*1u",
                            branch) for branch in branches]
-    want = [[("LmGemmWeightOnlyIndirectInterleavedLaunch", ",32u"),
-             ("LmGemmWeightOnlyIndirectInterleavedLaunch", "")],
-            [("LmGemmWeightOnlyInterleavedLaunch", ",32u"),
-             ("LmGemmWeightOnlyInterleavedLaunch", "")]]
-    if launches != want:
+    want = [["1"], ["0"]]
+    if launches != want or not all("b->expert_tile_k == 32u ? 32u : 128u" in branch for branch in branches):
         print(f"  FAIL the interleave flag does not dispatch w1 and w2 to the "
               f"interleaved weight-only GEMMs at tile_k 32 and 128: {launches}")
         failures += 1

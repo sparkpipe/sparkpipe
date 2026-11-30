@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
 struct LmInt8
 {
 	static constexpr uint32_t kStoredBits = 8u;
@@ -14,3 +15,4 @@ struct LmInt8
 	static constexpr uint32_t kScaleGroup = 32u;
 	static constexpr float kMax = 127.0f;
 };
+#endif

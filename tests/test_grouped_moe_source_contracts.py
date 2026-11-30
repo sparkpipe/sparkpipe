@@ -20,19 +20,19 @@ def reject(text: str, needle: str, label: str) -> None:
 
 def main() -> None:
     route = read("inference/kernels/route.cuh")
-    require(route, "packed_rows != expected_packed_rows", "route cardinality validation")
-    require(route, "LmLaunchGroupedTileM(rows,top_k,EXPERTS)", "token-priced grouped tile")
+    require(route, "packed_rows != rows * top_k", "route cardinality validation")
+    require(route, "LmLaunchGroupedTileM(rows, top_k, experts)", "token-priced grouped tile")
 
     contracts = {
         "k3": (
-            "model-families/k3/source/layer.cuh",
+            "model-families/k3/source/layer.h",
             "LM_TOPK_SCORE_SIGMOID",
             "K3_ROUTED_SCALE",
         ),
     }
     for family, (path, transform, scale) in contracts.items():
         text = read(path)
-        require(text, "LmRouteBuild<", f"{family} device route build")
+        require(text, "LmRouteBuildC(", f"{family} device route build")
         require(text, "group_tile_prefix_w1", f"{family} W1 prefix")
         require(text, "group_tile_prefix_w2", f"{family} W2 prefix")
         require(text, "prefix_built = 1u", f"{family} prebuilt prefix")
@@ -40,16 +40,16 @@ def main() -> None:
         require(text, scale, f"{family} router scale")
         reject(text, "LmLaunchGroupedTileM(packed_rows", f"{family} route-priced tile")
 
-    k3 = read("model-families/k3/source/layer.cuh")
-    require(k3, "b->expert_w1_weight,packed_rows,rows,", "K3 W1 token count")
-    require(k3, "b->expert_w2_weight,packed_rows,rows,", "K3 W2 token count")
+    k3 = read("model-families/k3/source/layer.h")
+    require(k3, "b->expert_w1_weight, packed_rows, rows,", "K3 W1 token count")
+    require(k3, "b->expert_w2_weight, packed_rows, rows,", "K3 W2 token count")
     # K3 consumes the indirect form (route.cuh's contract), so the gather and
     # its packed copy are deleted. The deletion comment narrates what stood
     # here, so the rejects read the code with comments stripped.
     k3_code = "\n".join(line.split("//")[0] for line in k3.split("\n"))
     require(k3, "gemm.source_row_map = b->route_source_token;",
             "K3 W1 route-map A rows")
-    require(k3, "LmGemmWeightOnlyIndirectLaunch<",
+    require(k3, "LmGemmWeightOnlyLaunchModeC(LM_FMT_MXFP4, K3_LAYER_TILE_N, K3_LAYER_STAGES, 1u,",
             "K3 indirect routed W1")
     reject(k3_code, "LmGatherRowsKernel", "K3 gathered routed activation")
     reject(k3_code, "route_gather_bf16", "K3 packed activation copy")

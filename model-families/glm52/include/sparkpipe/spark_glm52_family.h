@@ -4,6 +4,7 @@
 
 #include "sparkpipe/spark_stage_runner_model.h"
 
+#ifdef __cplusplus
 template<class G>
 struct GlmLayout
 {
@@ -78,3 +79,4 @@ struct GlmSchedule
 		return End(state, frame, status);
 	}
 };
+#endif

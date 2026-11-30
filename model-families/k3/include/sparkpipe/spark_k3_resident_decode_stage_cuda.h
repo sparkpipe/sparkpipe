@@ -1,15 +1,16 @@
 #pragma once
-struct SparkWeightdLazyPack;
-struct K3SliceState;
-struct K3LayerBuffers;
-struct LmKvView;
-struct LmFrameError;
 #include <stddef.h>
 #include <stdint.h>
 #include "sparkpipe/spark_k3_bind.h"
 #include "sparkpipe/spark_k3_pack_load.h"
 #include "sparkpipe/spark_k3_pool_sizing.h"
 #include "sparkpipe/spark_gpu.h"
+#include "sparkpipe/spark_weightd_lazy_pack.h"
+
+struct K3SliceState;
+struct K3LayerBuffers;
+struct LmKvView;
+struct LmFrameError;
 
 typedef struct K3LayerWeights
 {
@@ -138,9 +139,9 @@ typedef struct SparkK3Dispatch
 	uint32_t kv_pages_per_view;
 	uint64_t kv_page_bytes;
 	K3LayerWeights *weights;
-	K3SliceState *slice_state;
-	K3LayerBuffers *buffers;
-	K3LayerBuffers *buffers_host;
+	struct K3SliceState *slice_state;
+	struct K3LayerBuffers *buffers;
+	struct K3LayerBuffers *buffers_host;
 	struct LmKvView *mla_cache;
 	struct LmFrameError *access_error;
 	uint8_t *kv_pool;
@@ -159,7 +160,7 @@ typedef struct SparkK3Dispatch
 	uint8_t *mha_keys;
 	uint16_t *mha_query;
 	uint64_t mha_bytes;
-	K3LayerBuffers *pair_buffers;
+	struct K3LayerBuffers *pair_buffers;
 	uint32_t *pair_arrays;
 	uint32_t pair_active;
 	uint32_t pair_rows[2];
@@ -179,6 +180,10 @@ typedef struct SparkK3Dispatch
 	uint64_t index_scratch_bytes;
 	int device;
 } SparkK3Dispatch;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 int32_t SparkK3DispatchCreate(SparkK3Dispatch *d, const SparkK3PoolSizing *sizing,
 	uint32_t sequences, uint32_t max_rows, uint32_t attention_rows, uint32_t kv_pages_per_view,
@@ -204,5 +209,9 @@ int32_t SparkK3DispatchEnableVerify(SparkK3Dispatch *d, uint32_t rows);
 int32_t SparkK3DispatchKeep(SparkK3Dispatch *d, const uint32_t *sequence_row_begin, const uint32_t *sequence_row_indices,
 	const uint32_t *state_index, const uint32_t *kept, uint32_t sequences, uint32_t rows, uint32_t multiprocessors,
 	SparkGpuStream stream);
+
+#ifdef __cplusplus
+}
+#endif
 
 

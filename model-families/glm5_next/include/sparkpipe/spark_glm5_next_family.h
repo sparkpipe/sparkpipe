@@ -5,12 +5,13 @@
 #include "sparkpipe/spark_glm5_next_model.h"
 #include "sparkpipe/spark_stage_runner_model.h"
 
-enum Glm5NextPart : uint32_t
+typedef enum Glm5NextPart
 {
 	GLM5_NEXT_ATTENTION_PART = 0u,
 	GLM5_NEXT_FFN_PART = 1u
-};
+} Glm5NextPart;
 
+#ifdef __cplusplus
 struct Glm5NextLayout
 {
 	static constexpr bool Kda(uint32_t layer)
@@ -77,3 +78,4 @@ struct Glm5NextSchedule
 		return End(state, frame, status);
 	}
 };
+#endif

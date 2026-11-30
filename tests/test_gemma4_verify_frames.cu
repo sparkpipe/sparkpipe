@@ -1,8 +1,59 @@
-#include "modules/gemma4_31b_resident_decode_stage/source/spark_gemma4_31b_stage_model.cu"
-#include "modules/gemma4_26b_resident_decode_stage/source/spark_gemma4_26b_stage_model.cu"
-#include "modules/muse_glimmer_tp16_resident_decode_stage/source/spark_muse_tp16_stage_model.cu"
-#include "modules/laguna_tp16_resident_decode_stage/source/spark_laguna_tp16_stage_model.cu"
-#include "modules/kexaone2_tp16_resident_decode_stage/source/spark_kexaone2_tp16_stage_model.cu"
+#include "modules/gemma4_31b_resident_decode_stage/source/spark_gemma4_31b_stage_model.c"
+#include "modules/gemma4_26b_resident_decode_stage/source/spark_gemma4_26b_stage_model.c"
+#include "modules/muse_glimmer_tp16_resident_decode_stage/source/spark_muse_tp16_stage_model.c"
+#include "modules/laguna_tp16_resident_decode_stage/source/spark_laguna_tp16_stage_model.c"
+#include "modules/kexaone2_tp16_resident_decode_stage/source/spark_kexaone2_tp16_stage_model.c"
+
+template<class G>
+struct GemmaShape : GemmaLayout<G>
+{
+	using SlidingKvGeometry = LmKvHeads<16u, G::kSlidingKvHeads, G::kSlidingDim, G::kPageSlots>;
+	using FullKvGeometry = LmKvHeads<16u, G::kFullKvHeads, G::kFullDim, G::kPageSlots>;
+};
+
+template<class G>
+static uint32_t GemmaTestWindow(uint32_t index) { return GemmaLayout<G>::Window(index); }
+
+template<class G>
+static float GemmaTestLimit(uint32_t index) { return GemmaLayout<G>::SwigluLimit(index); }
+
+template<class G>
+struct GemmaModel
+{
+	using State = GemmaState;
+	static const SparkGpuStageSpec *Spec(void)
+	{
+		static const GemmaConfig cfg =
+		{
+			G::kTpDegree, G::kHidden, G::kLayers, G::kVocab, G::kPeriod, G::kPhase,
+			G::kSlidingHeads, G::kFullHeads, G::kSlidingKvHeads, G::kSlidingDim,
+			G::kFullKvHeads, G::kFullDim, G::kWindow, G::kFullRopePairs, G::kPageSlots,
+			G::kExperts, G::kLocalExperts, G::kTopK, G::kMoeInter,
+			G::kFullRopeDim, G::kFirstMoeLayer,
+			G::kEmbedAliasFirst, G::kEmbedAliasCount, G::kEmbedAliasRow,
+			G::kKeyIsValue ? 1u : 0u, G::kEmbedNorm ? 1u : 0u, G::kOutputGate ? 1u : 0u, G::kUntiedHead ? 1u : 0u, G::kMoe ? 1u : 0u,
+			G::kHeadGate ? 1u : 0u, G::kNormRoundFirst ? 1u : 0u, G::kQkNormWeighted ? 1u : 0u, G::kValueNorm ? 1u : 0u,
+			G::kFullRope ? 1u : 0u, G::kGeluMlp ? 1u : 0u, G::kLayerScalar ? 1u : 0u, G::kPreNorm ? 1u : 0u, G::kSigmoidRouter ? 1u : 0u,
+			G::kRouterFloat ? 1u : 0u, G::kLayerTable ? 1u : 0u,
+			G::kSlidingTheta, G::kFullTheta, G::kEmbedScale, G::kLogitSoftcap, G::kLogitScale,
+			G::kNormEpsilon, G::kPostEpsilon, G::kQueryMultiply, G::kAttentionScale,
+			G::kRoutedScale, G::kFullRopeScale, G::kYarnFactor, G::kYarnOriginal,
+			G::kYarnBetaFast, G::kYarnBetaSlow,
+			GemmaTestWindow<G>, GemmaTestLimit<G>, G::Tag(), G::Name(), G::ReportTag()
+		};
+		static CudaStageKvViewDesc kv[2];
+		static SparkGpuStageSpec spec;
+		static int inited = 0;
+		if ( !inited ) { GemmaInitSpec(kv, &spec, &cfg); inited = 1; }
+		return &spec;
+	}
+	static SparkStatus Size(State *s) { GemmaBase(s)->spec = Spec(); return SparkGpuStageSize(Spec(), s); }
+	static SparkStatus Allocate(State *s) { return SparkGpuStageAllocate(Spec(), s); }
+	static SparkStatus AttachKv(State *s, const SparkStageRunnerKv *kv) { return SparkGpuStageAttachKv(s, kv); }
+	static SparkStatus Step(State *s, const SparkStageRunnerStep *step, void *stream) { return GemmaStep(s, step, stream); }
+	static SparkStatus KeepRows(State *s, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream) { return GemmaKeepRows(s, step, kept, stream); }
+	static void Close(State *s) { SparkGpuStageClose(s); }
+};
 
 #include "sparkpipe/spark_model_serving_adapter.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
@@ -100,7 +151,7 @@ struct VfRig
 {
 	using M = GemmaModel<G>;
 	using S = GemmaShape<G>;
-	using State = GemmaState<G>;
+	using State = GemmaState;
 	static constexpr uint64_t kSlidingRegion = (uint64_t)S::kSlidingLayers * VF_SLOTS * VF_PAGES * S::SlidingKvGeometry::kPageBytes;
 	static constexpr uint64_t kFullRegion = (uint64_t)S::kFullLayers * VF_SLOTS * VF_PAGES * S::FullKvGeometry::kPageBytes;
 	State *state;
@@ -170,10 +221,10 @@ struct VfRig
 		services.context = &bus;
 		services.round = VfRound;
 		state = (State *)calloc(1u, sizeof(State));
-		state->services = &services;
-		state->tp_degree = 1u;
-		state->max_rows = VF_MAX_FRAME;
-		state->slots = VF_SLOTS;
+		GemmaBase(state)->services = &services;
+		GemmaBase(state)->tp_degree = 1u;
+		GemmaBase(state)->max_rows = VF_MAX_FRAME;
+		GemmaBase(state)->slots = VF_SLOTS;
 		state->ffn_rows = VF_FFN;
 		if ( M::Size(state) != SPARK_STATUS_OK )
 			return 0;
@@ -385,7 +436,7 @@ struct VfRig
 	{
 		LmKvAccessError error, zero;
 		memset(&zero, 0, sizeof(zero));
-		return cudaMemcpy(&error, state->kv_error, sizeof(error), cudaMemcpyDeviceToHost) == cudaSuccess && memcmp(&error, &zero, sizeof(error)) == 0 ? 1u : 0u;
+		return cudaMemcpy(&error, GemmaBaseC(state)->kv_error, sizeof(error), cudaMemcpyDeviceToHost) == cudaSuccess && memcmp(&error, &zero, sizeof(error)) == 0 ? 1u : 0u;
 	}
 
 	void Close(void)

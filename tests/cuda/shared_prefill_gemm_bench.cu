@@ -7,7 +7,8 @@
 
 #include "runtime/gemm.cuh"
 #include "inference/kernels/attn_shard_prefill.cuh"
-#include "model-families/k3/source/k3_fast.cuh"
+#include "model-families/k3/source/k3_fast.h"
+#include "tests/cuda/k3_test_bridge.cuh"
 #include "inference/kernels/mma.cuh"
 #include "inference/kernels/vec.cuh"
 

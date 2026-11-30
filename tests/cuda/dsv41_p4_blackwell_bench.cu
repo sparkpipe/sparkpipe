@@ -10,9 +10,7 @@
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/kv_shard.cuh"
-#include "model-families/dsv41_flash/source/dsv41_flash_kernels.cuh"
-#include "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
-#include "model-families/dsv41_flash/source/dsv41_flash_attend.cuh"
+#include "tests/cuda/dsv41_test_bridge.cuh"
 
 #define BENCH_CHECK(call) do { \
 	cudaError_t _e = (call); \

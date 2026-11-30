@@ -286,3 +286,9 @@ static __device__ __forceinline__ void LmBinaryBf16GridBody(const uint16_t *a, c
 	}
 	for (uint64_t index = tid; index < count; index += stride) out[index] = LmFloatToBf16(op(LmBf16ToFloat(a[index]), LmBf16ToFloat(b[index])));
 }
+
+static inline uint32_t LmVecBlocksC(uint32_t threads, uint32_t dimension)
+{
+	const uint32_t vec = ((dimension + 7u) / 8u + threads - 1u) / threads;
+	return vec != 0u ? vec : 1u;
+}

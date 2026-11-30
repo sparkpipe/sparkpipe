@@ -6,6 +6,7 @@
 
 #define MM_PACK_ALIGNMENT 128u
 
+#ifdef __cplusplus
 template<class G>
 struct MimoLayout
 {
@@ -113,3 +114,4 @@ struct MimoSchedule
 		return End(state, frame, status);
 	}
 };
+#endif

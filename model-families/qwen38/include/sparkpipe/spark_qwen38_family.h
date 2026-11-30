@@ -10,6 +10,7 @@
 #define QH_EPSILON 1e-6f
 #define QH_PACK_ALIGNMENT 128u
 
+#ifdef __cplusplus
 struct QwenHybridDefaults
 {
 	static constexpr uint32_t kStreams = 1u;
@@ -151,3 +152,4 @@ struct QwenHybridSchedule
 		return End(state, frame, status);
 	}
 };
+#endif

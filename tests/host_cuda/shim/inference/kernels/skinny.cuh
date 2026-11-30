@@ -390,3 +390,45 @@ static int32_t LmSkinnyCellExperts(const void *weight, const uint16_t *activatio
 {
 	return(LmSkinnyCellExpertsSplit(weight,(const void *)0,groups,activation,output_bf16,group_row_offset,route_source_token,groups,packed_rows,group_rows_max,activation_packed,input_dimension,output_dimension,tile_k,stream));
 }
+
+typedef int32_t (*LmHostSkinnyDenseBf16Hook)(const void *, const uint16_t *, uint16_t *, float *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, SparkGpuStream, uint32_t);
+static LmHostSkinnyDenseBf16Hook lm_host_skinny_dense_bf16_hook = 0;
+
+static inline int32_t LmSkinnyDenseC(LmWeightFormat fmt, const void *weight, const uint16_t *activation, uint16_t *output_bf16, float *output_f32, uint32_t rows, uint32_t input_dimension, uint32_t output_dimension, uint32_t output_row_stride, uint32_t output_column_offset, SparkGpuStream stream, uint32_t any_rows)
+{
+	LmSkinnyArguments args;
+	if ( fmt == LM_FMT_BF16 && lm_host_skinny_dense_bf16_hook != 0 )
+		return lm_host_skinny_dense_bf16_hook(weight, activation, output_bf16, output_f32, rows, input_dimension, output_dimension, output_row_stride, output_column_offset, stream, any_rows);
+	memset(&args, 0, sizeof(args));
+	args.weight = (const uint8_t *)weight; args.activation = activation; args.output_bf16 = output_bf16; args.output_f32 = output_f32;
+	args.scale = LmScaleTensorNone(); args.rows = rows; args.input_dimension = input_dimension; args.output_dimension = output_dimension;
+	args.output_row_stride = output_row_stride; args.output_column_offset = output_column_offset;
+	switch ( fmt )
+	{
+		case LM_FMT_BF16: return LmSkinnyLaunch<LmBf16Format>(&args, stream, any_rows);
+		case LM_FMT_FP8: return LmSkinnyLaunch<LmFp8>(&args, stream, any_rows);
+		case LM_FMT_MXFP8: return LmSkinnyLaunch<LmMxfp8>(&args, stream, any_rows);
+		case LM_FMT_MXFP4: return LmSkinnyLaunch<LmMxfp4>(&args, stream, any_rows);
+		case LM_FMT_NVFP4: return LmSkinnyLaunch<LmNvfp4>(&args, stream, any_rows);
+		default: return LM_LAUNCH_ERR_SHAPE;
+	}
+}
+
+static inline int32_t LmSkinnyDenseSplitC(LmWeightFormat fmt, const void *weight, const uint16_t *activation, uint16_t *output_bf16, float *output_f32, uint32_t rows, uint32_t input_dimension, uint32_t output_dimension, uint32_t output_row_stride, uint32_t output_column_offset, SparkGpuStream stream, uint32_t any_rows)
+{
+	return LmSkinnyDenseC(fmt, weight, activation, output_bf16, output_f32, rows, input_dimension, output_dimension, output_row_stride, output_column_offset, stream, any_rows);
+}
+
+static inline int32_t LmSkinnyDenseMultiC(LmWeightFormat fmt, const LmSkinnyDenseTarget *targets, uint32_t count, const uint16_t *activation, uint32_t rows, uint32_t input_dimension, SparkGpuStream stream, uint32_t any_rows, uint32_t allow_split, uint32_t skip_part, const uint32_t *skip_sequence_of_row, const uint32_t *skip_context_length, const uint32_t *skip_row_position, uint32_t skip_max_context)
+{
+	(void)allow_split; (void)skip_part; (void)skip_sequence_of_row; (void)skip_context_length; (void)skip_row_position; (void)skip_max_context;
+	if ( targets == 0 || count == 0u || count > LM_SKINNY_MULTI_MAX )
+		return LM_LAUNCH_ERR_SHAPE;
+	for ( uint32_t p = 0u; p < count; ++p )
+	{
+		int32_t status = LmSkinnyDenseC(fmt, targets[p].weight, activation, targets[p].output_bf16, targets[p].output_f32, rows, input_dimension, targets[p].output_dimension, targets[p].output_row_stride, targets[p].output_column_offset, stream, any_rows);
+		if ( status != LM_LAUNCH_OK )
+			return status;
+	}
+	return LM_LAUNCH_OK;
+}

@@ -1,4 +1,4 @@
-#include "modules/motif3_tp16_resident_decode_stage/source/spark_motif3_tp16_stage_model.cu"
+#include "modules/motif3_tp16_resident_decode_stage/source/spark_motif3_tp16_stage_model.c"
 
 #include "sparkpipe/spark_model_serving_adapter.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
@@ -17,23 +17,11 @@
 #define MVF_PREFIX 160u
 #define MVF_OTHER_PREFIX 100u
 
-struct MotifTestGeom
-{
-	static constexpr uint32_t kTpDegree = 16u;
-	static constexpr uint32_t kPackAlignment = 128u;
-	static const char *Tag(void) { return "motif3-test"; }
-	static const char *WeightdModel(void) { return "motif3_test"; }
-	static const char *WeightdRevision(void) { return "test"; }
-	static const char *ReportTag(void) { return "MOTIF3-TEST"; }
-};
-
 struct MotifTestRig
 {
-	using G = MotifTestGeom;
-	using M = MotifStage<G>;
-	using State = MotifState<G>;
+	using State = MotifState;
 	static constexpr uint32_t kTestLayers = 6u;
-	static constexpr uint64_t kKvRegion = (uint64_t)MVF_SLOTS * MVF_PAGES * MotifKv::kPageBytes;
+	static constexpr uint64_t kKvRegion = (uint64_t)MVF_SLOTS * MVF_PAGES * MO_KV_PAGE_BYTES;
 	State *state;
 	VfBus bus;
 	SparkStageRunnerServices services;
@@ -55,13 +43,14 @@ struct MotifTestRig
 		services.context = &bus;
 		services.round = VfRound;
 		state = (State *)calloc(1u, sizeof(State));
-		state->services = &services;
-		state->tp_degree = 1u;
-		state->tp_rank = 0u;
-		state->max_rows = MVF_MAX_FRAME;
-		state->slots = MVF_SLOTS;
+		MotifBase(state)->services = &services;
+		MotifBase(state)->spec = &kMotifSpec;
+		MotifBase(state)->tp_degree = 1u;
+		MotifBase(state)->tp_rank = 0u;
+		MotifBase(state)->max_rows = MVF_MAX_FRAME;
+		MotifBase(state)->slots = MVF_SLOTS;
 		state->expert_first = 0u;
-		if ( M::Size(state) != SPARK_STATUS_OK )
+		if ( SparkGpuStageSize(&kMotifSpec, state) != SPARK_STATUS_OK )
 			return 0;
 		const float *w_norm = Norm(MO_HIDDEN);
 		const float *w_hc_fn = Tensor<float>((uint64_t)SPARK_MOTIF_MODEL_HC_MIX_DIMENSION * SPARK_MOTIF_MODEL_HC_STREAMS * MO_HIDDEN, 0.02f, 0.0f);
@@ -72,19 +61,19 @@ struct MotifTestRig
 		const uint16_t *w_kva = Matrix(MO_SLOT, MO_HIDDEN);
 		const float *w_kvn = Norm(MO_LATENT);
 		const uint16_t *w_lam = Matrix(MO_GROUPS * MO_SIGNAL, MO_HIDDEN);
-		const uint16_t *w_qb = Matrix(State::kHeads * MO_HEAD, MO_QA);
-		const uint16_t *w_gate = Matrix(State::kSignal * MO_VALUE, MO_QA);
-		const uint16_t *w_out = Matrix(MO_HIDDEN, State::kSignal * MO_VALUE);
-		const uint16_t *w_uk = Matrix((uint64_t)State::kHeads * MO_LATENT, MO_NOPE);
-		const uint16_t *w_uv = Matrix((uint64_t)State::kHeads * MO_VALUE, MO_LATENT);
+		const uint16_t *w_qb = Matrix(MO_LOCAL_HEADS * MO_HEAD, MO_QA);
+		const uint16_t *w_gate = Matrix(MO_LOCAL_SIGNAL * MO_VALUE, MO_QA);
+		const uint16_t *w_out = Matrix(MO_HIDDEN, MO_LOCAL_SIGNAL * MO_VALUE);
+		const uint16_t *w_uk = Matrix((uint64_t)MO_LOCAL_HEADS * MO_LATENT, MO_NOPE);
+		const uint16_t *w_uv = Matrix((uint64_t)MO_LOCAL_HEADS * MO_VALUE, MO_LATENT);
 		const uint16_t *w_dgu = Matrix(2u * MO_DENSE_INTER, MO_HIDDEN);
 		const uint16_t *w_ddn = Matrix(MO_HIDDEN, MO_DENSE_INTER);
 		const float *w_dpoly = Tensor<float>(4u, 0.2f, 0.1f);
 		const uint16_t *w_router = Matrix(MO_EXPERTS, MO_HIDDEN);
 		const float *w_ebias = Tensor<float>(MO_EXPERTS, 0.05f, 0.0f);
-		const uint16_t *w_m13 = Matrix((uint64_t)State::kLocalExperts * 2u * MO_EXPERT_INTER, MO_HIDDEN);
-		const uint16_t *w_m2 = Matrix((uint64_t)State::kLocalExperts * MO_HIDDEN, MO_EXPERT_INTER);
-		const float *w_mpoly = Tensor<float>((uint64_t)State::kLocalExperts * 4u, 0.2f, 0.1f);
+		const uint16_t *w_m13 = Matrix((uint64_t)MO_LOCAL_EXPERTS * 2u * MO_EXPERT_INTER, MO_HIDDEN);
+		const uint16_t *w_m2 = Matrix((uint64_t)MO_LOCAL_EXPERTS * MO_HIDDEN, MO_EXPERT_INTER);
+		const float *w_mpoly = Tensor<float>((uint64_t)MO_LOCAL_EXPERTS * 4u, 0.2f, 0.1f);
 		const uint16_t *w_sgu = Matrix(2u * MO_EXPERT_INTER, MO_HIDDEN);
 		const uint16_t *w_sdn = Matrix(MO_HIDDEN, MO_EXPERT_INTER);
 		const float *w_spoly = Tensor<float>(4u, 0.2f, 0.1f);
@@ -120,10 +109,10 @@ struct MotifTestRig
 			l->shared_gate_up = w_sgu;
 			l->shared_down = w_sdn;
 			l->shared_poly = w_spoly;
-			l->window = MotifLayout::Window(i) ? 1u : 0u;
+			l->window = MOTIF_LAYER_IS_WINDOW(i) ? 1u : 0u;
 			l->owner = 1u;
 		}
-		if ( M::Allocate(state) != SPARK_STATUS_OK || cudaStreamCreate(&stream) != cudaSuccess ||
+		if ( SparkGpuStageAllocate(&kMotifSpec, state) != SPARK_STATUS_OK || cudaStreamCreate(&stream) != cudaSuccess ||
 			cudaDeviceGetAttribute((int *)&multiprocessors, cudaDevAttrMultiProcessorCount, 0) != cudaSuccess ||
 			cudaMalloc((void **)&kv, kKvRegion * kTestLayers) != cudaSuccess || cudaMemset(kv, 0, kKvRegion * kTestLayers) != cudaSuccess ||
 			cudaMalloc((void **)&page_table, table.size() * sizeof(uint32_t)) != cudaSuccess ||
@@ -144,7 +133,7 @@ struct MotifTestRig
 		memset(&attach, 0, sizeof(attach));
 		attach.pool = kv;
 		attach.layer_stride_bytes = 0u;
-		attach.layer_page_bytes = MotifKv::kPageBytes;
+		attach.layer_page_bytes = MO_KV_PAGE_BYTES;
 		attach.layer_count = MO_LAYERS;
 		attach.page_table = page_table;
 		attach.page_table_stride = MVF_PAGES;
@@ -152,7 +141,7 @@ struct MotifTestRig
 		attach.sequence_count = MVF_SLOTS;
 		attach.context_shard.degree = 1u;
 		attach.context_shard.grain = 1u;
-		if ( M::AttachKv(state, &attach) != SPARK_STATUS_OK )
+		if ( SparkGpuStageAttachKv(state, &attach) != SPARK_STATUS_OK )
 			return 0;
 		for ( uint32_t layer = 0u; layer < kTestLayers; ++layer )
 			state->views[layer].pages.pool = kv + (uint64_t)layer * kKvRegion;
@@ -168,32 +157,11 @@ struct MotifTestRig
 
 	int StepLayers(const SparkStageRunnerStep *step)
 	{
-		typename M::Frame frame;
-		SparkStatus status = M::Begin(state, step, stream, &frame);
-		if ( status == SPARK_STATUS_OK )
-			status = M::HyperBegin(state, frame);
+		MotifFrame frame;
+		SparkStatus status = MotifStepBegin(state, step, &frame, stream);
 		for ( uint32_t layer = 0u; layer < kTestLayers && status == SPARK_STATUS_OK; ++layer )
-		{
-			M::BindLayer(state, frame, layer);
-			status = M::HyperNorm(state, frame, layer, MOTIF_ATTENTION_PART);
-			if ( status == SPARK_STATUS_OK )
-				status = MotifLayout::Window(layer) ? M::WindowAttention(state, frame, layer) : M::FullAttention(state, frame, layer);
-			if ( status == SPARK_STATUS_OK )
-				status = M::AllReduce(state, frame);
-			if ( status == SPARK_STATUS_OK )
-				status = M::HyperPost(state, frame, layer, MOTIF_ATTENTION_PART);
-			if ( status == SPARK_STATUS_OK )
-				status = M::HyperNorm(state, frame, layer, MOTIF_FFN_PART);
-			if ( status == SPARK_STATUS_OK )
-				status = MotifLayout::Routed(layer) ? M::RoutedMlp(state, frame, layer) : M::DenseMlp(state, frame, layer);
-			if ( status == SPARK_STATUS_OK )
-				status = M::AllReduce(state, frame);
-			if ( status == SPARK_STATUS_OK )
-				status = M::HyperPost(state, frame, layer, MOTIF_FFN_PART);
-		}
-		if ( status == SPARK_STATUS_OK )
-			status = M::HyperEnd(state, frame);
-		return status == SPARK_STATUS_OK ? 1 : 0;
+			status = MotifRunLayer(state, &frame, layer);
+		return MotifStepEnd(state, &frame, status, stream) == SPARK_STATUS_OK ? 1 : 0;
 	}
 
 	int Run(const VfRow *rows, uint32_t count, uint32_t commit, std::vector<uint16_t> *output, uint32_t last_rows_only = 0u, uint32_t gather_context = 0u)
@@ -222,7 +190,7 @@ struct MotifTestRig
 		step.commit = commit;
 		step.last_rows_only = last_rows_only;
 		step.gather_context = gather_context;
-		step.context = MVF_PAGES * MotifKv::kPageSlots;
+		step.context = MVF_PAGES * MO_KV_PAGE_SLOTS;
 		step.multiprocessors = multiprocessors;
 		step.route_fault = VfRouteFault();
 		if ( cudaMemcpyAsync(hidden, input.data(), input.size() * sizeof(uint16_t), cudaMemcpyHostToDevice, stream) != cudaSuccess ||
@@ -256,7 +224,7 @@ struct MotifTestRig
 
 	void Close(void)
 	{
-		M::Close(state);
+		SparkGpuStageClose(state);
 		cudaFree(kv);
 		cudaFree(page_table);
 		cudaFree(positions);
@@ -385,7 +353,7 @@ int main(void)
 		const uint64_t unit_bytes = (uint64_t)MO_HIDDEN * sizeof(uint16_t);
 		const uint32_t ag_units = (uint32_t)(((uint64_t)max_peer_keys * slot_bytes + unit_bytes - 1u) / unit_bytes);
 		const uint64_t ag_stride_bytes = (uint64_t)ag_units * unit_bytes;
-		const uint64_t shard_page_bytes = MotifKv::kPageBytes / degree;
+		const uint64_t shard_page_bytes = MO_KV_PAGE_BYTES / degree;
 		uint8_t *pools[16];
 		uint32_t *seq0 = 0;
 		uint16_t *d_direct = 0, *d_unpacked = 0, *d_send = 0;
@@ -409,15 +377,15 @@ int main(void)
 				if ( SparkKvShardOwns(sh, p) != 0u )
 				{
 					const uint32_t lp = SparkKvShardLocalKeys(sh, p);
-					const uint64_t src_off = (uint64_t)(p / MotifKv::kPageSlots) * MotifKv::kPageBytes + (uint64_t)(p % MotifKv::kPageSlots) * slot_bytes;
-					const uint64_t dst_off = (uint64_t)(lp / (MotifKv::kPageSlots / degree)) * shard_page_bytes + (uint64_t)(lp % (MotifKv::kPageSlots / degree)) * slot_bytes;
+					const uint64_t src_off = (uint64_t)(p / MO_KV_PAGE_SLOTS) * MO_KV_PAGE_BYTES + (uint64_t)(p % MO_KV_PAGE_SLOTS) * slot_bytes;
+					const uint64_t dst_off = (uint64_t)(lp / (MO_KV_PAGE_SLOTS / degree)) * shard_page_bytes + (uint64_t)(lp % (MO_KV_PAGE_SLOTS / degree)) * slot_bytes;
 					memcpy(r_pool.data() + dst_off, full_kv.data() + src_off, slot_bytes);
 				}
 			}
 			cudaMalloc((void **)&pools[r], r_pool.size());
 			cudaMemcpy(pools[r], r_pool.data(), r_pool.size(), cudaMemcpyHostToDevice);
 			LmKvShardView rv;
-			LmKvShardViewInitialize<MotifKv>(&rv, pools[r], rig.page_table, MVF_PAGES, MVF_SLOTS, MVF_SLOTS * MVF_PAGES, rig.state->kv_error, sh);
+			LmKvShardViewInitC(&rv, MO_KV_PAGE_SLOTS, 1u, pools[r], rig.page_table, MVF_PAGES, MVF_SLOTS, MVF_SLOTS * MVF_PAGES, MotifBase(rig.state)->kv_error, sh);
 			cudaMemsetAsync(d_send, 0, ag_stride_bytes, rig.stream);
 			(void)MotifLaunchPriorKvPack(rv, seq0, win_begin, old_ctx, b0, max_peer_keys, d_send, rig.stream);
 			cudaMemcpyAsync(d_gathered + (uint64_t)r * ag_stride_bytes, d_send, ag_stride_bytes, cudaMemcpyDeviceToDevice, rig.stream);

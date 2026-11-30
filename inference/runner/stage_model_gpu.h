@@ -1,0 +1,895 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "sparkpipe/spark_error_site.h"
+#include "sparkpipe/spark_expert_planes.h"
+#include "sparkpipe/spark_named_pack.h"
+#include "sparkpipe/spark_named_pack_bind.h"
+#include "sparkpipe/spark_stage_runner_model.h"
+#include "sparkpipe/spark_weightd_lazy_pack.h"
+#include "sparkpipe/spark_weightd_manifest.h"
+#include "sparkpipe/spark_gpu.h"
+#include "inference/kernels/kv_shard.cuh"
+
+#define CUDA_STAGE_SLICE_ALIGNMENT 256u
+#define CUDA_STAGE_MAX_TENSORS 48u
+#define CUDA_STAGE_MAX_RECURRENT 8u
+#define CUDA_STAGE_MAX_REPORT 12u
+#define CUDA_STAGE_MAX_COUNTERS 4u
+#define CUDA_STAGE_REPORT_BYTES 512u
+#define CUDA_STAGE_MAX_DEVICES 64u
+
+#define CUDA_STAGE_ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
+#define CUDA_STAGE_PLACE(plan, base) CudaStagePlaceN((plan), CUDA_STAGE_ARRAY_LEN(plan), (base))
+#define CUDA_STAGE_PACK_EXPECT(tag, pack, checks) CudaStagePackExpectN((tag), (pack), (checks), CUDA_STAGE_ARRAY_LEN(checks))
+#define CUDA_STAGE_PACK_VALUES(pack, vals) CudaStagePackValuesN((pack), (vals), CUDA_STAGE_ARRAY_LEN(vals))
+#define CUDA_STAGE_REPORT_OUT(out, fields) CudaStageReportOutN((out), (fields), CUDA_STAGE_ARRAY_LEN(fields))
+
+struct SparkGpuStageSpec;
+
+typedef struct CudaStageState
+{
+	const SparkStageRunnerServices *services;
+	const struct SparkGpuStageSpec *spec;
+	uint32_t tp_degree;
+	uint32_t tp_rank;
+	uint32_t max_rows;
+	uint32_t slots;
+	void *arena;
+	uint64_t arena_bytes;
+	void *lane_arena;
+	uint64_t lane_bytes;
+	void *lane_states[SPARK_STAGE_RUNNER_LANES];
+	uint32_t lane_bound[SPARK_STAGE_RUNNER_LANES];
+	uint64_t lane_base[SPARK_STAGE_RUNNER_LANES][CUDA_STAGE_MAX_COUNTERS];
+	LmKvAccessError *kv_error;
+	uint32_t kv_attached;
+} CudaStageState;
+
+typedef struct CudaStagePackStateC
+{
+	CudaStageState base;
+	SparkNamedPack pack;
+	uint32_t pack_open;
+} CudaStagePackStateC;
+
+#ifdef __cplusplus
+struct CudaStagePackState : CudaStageState
+{
+	SparkNamedPack pack;
+	uint32_t pack_open;
+};
+#else
+typedef CudaStagePackStateC CudaStagePackState;
+#endif
+
+typedef struct CudaStageSlice
+{
+	void **target;
+	uint64_t bytes;
+} CudaStageSlice;
+
+typedef struct CudaStageRecurrent
+{
+	uint8_t *pool;
+	uint64_t width;
+	uint32_t layers;
+} CudaStageRecurrent;
+
+typedef struct CudaStageReportField
+{
+	const char *name;
+	uint64_t value;
+} CudaStageReportField;
+
+typedef struct CudaStageTensor
+{
+	char name[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	const char *kind;
+	uint64_t bytes;
+	const void **field;
+	uint32_t rows;
+} CudaStageTensor;
+
+typedef struct CudaStageTensors
+{
+	CudaStageTensor entries[CUDA_STAGE_MAX_TENSORS];
+	uint32_t count;
+	uint32_t overflow;
+#ifdef __cplusplus
+	template<class T>
+	void Add(const char *name, const char *kind, uint64_t bytes, T **field, uint32_t rows = 0u)
+	{
+		if ( count == CUDA_STAGE_MAX_TENSORS ) { overflow = 1u; return; }
+		snprintf(entries[count].name, sizeof(entries[count].name), "%s", name);
+		entries[count].kind = kind;
+		entries[count].bytes = bytes;
+		entries[count].field = (const void **)field;
+		entries[count].rows = rows;
+		count++;
+	}
+	template<class T>
+	void AddScaled(const char *name, const char *suffix, const char *kind, uint64_t bytes, T **field, uint32_t rows = 0u)
+	{
+		char scaled[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+		snprintf(scaled, sizeof(scaled), "%s%s", name, suffix);
+		Add(scaled, kind, bytes, field, rows);
+	}
+	template<class W, class S>
+	void AddFp8Block(const char *name, uint64_t rows, uint32_t columns, uint32_t block, W **weight, S **scale, uint32_t check_rows = 0u)
+	{
+		Add(name, "fp8_e4m3", rows * columns, weight, check_rows);
+		AddScaled(name, ".scale", "f32", rows * ((columns + block - 1u) / block) * sizeof(float), scale, check_rows);
+	}
+	template<class W, class S>
+	SparkStatus AddFp8Block(const char *tag, uint32_t layer, const char *name, uint64_t rows, uint32_t columns, uint32_t block, W **weight, S **scale)
+	{
+		if ( columns % block != 0u )
+		{
+			fprintf(stderr, "%s: layer %u %s has %u columns, not whole %u-column fp8 blocks\n", tag, layer, name, columns, block);
+			SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
+		}
+		AddFp8Block(name, rows, columns, block, weight, scale);
+		return SPARK_STATUS_OK;
+	}
+#endif
+} CudaStageTensors;
+
+static inline void CudaStageTensorsAdd(CudaStageTensors *t, const char *name, const char *kind, uint64_t bytes, const void **field, uint32_t rows)
+{
+	if ( t->count == CUDA_STAGE_MAX_TENSORS )
+	{
+		t->overflow = 1u;
+		return;
+	}
+	snprintf(t->entries[t->count].name, sizeof(t->entries[t->count].name), "%s", name);
+	t->entries[t->count].kind = kind;
+	t->entries[t->count].bytes = bytes;
+	t->entries[t->count].field = field;
+	t->entries[t->count].rows = rows;
+	t->count++;
+}
+
+static inline void CudaStageTensorsAddScaled(CudaStageTensors *t, const char *name, const char *suffix, const char *kind, uint64_t bytes, const void **field, uint32_t rows)
+{
+	char scaled[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	snprintf(scaled, sizeof(scaled), "%s%s", name, suffix);
+	CudaStageTensorsAdd(t, scaled, kind, bytes, field, rows);
+}
+
+static inline void CudaStageTensorsAddFp8Block(CudaStageTensors *t, const char *name, uint64_t rows, uint32_t columns, uint32_t block, const void **weight, const void **scale, uint32_t check_rows)
+{
+	CudaStageTensorsAdd(t, name, "fp8_e4m3", rows * columns, weight, check_rows);
+	CudaStageTensorsAddScaled(t, name, ".scale", "f32", rows * ((columns + block - 1u) / block) * sizeof(float), scale, check_rows);
+}
+
+static inline SparkStatus CudaStageTensorsAddFp8BlockChecked(CudaStageTensors *t, const char *tag, uint32_t layer, const char *name, uint64_t rows, uint32_t columns, uint32_t block, const void **weight, const void **scale)
+{
+	if ( columns % block != 0u )
+	{
+		fprintf(stderr, "%s: layer %u %s has %u columns, not whole %u-column fp8 blocks\n", tag, layer, name, columns, block);
+		SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
+	}
+	CudaStageTensorsAddFp8Block(t, name, rows, columns, block, weight, scale, 0u);
+	return SPARK_STATUS_OK;
+}
+
+typedef struct CudaStagePackValue
+{
+	const char *key;
+	uint32_t *value;
+} CudaStagePackValue;
+
+typedef struct CudaStagePackCheck
+{
+	const char *key;
+	uint32_t expected;
+} CudaStagePackCheck;
+
+static inline SparkStatus CudaStagePackValuesN(const SparkNamedPack *pack, const CudaStagePackValue *values, size_t count)
+{
+	for ( size_t index = 0u; index < count; ++index )
+		if ( SparkNamedPackConfigU32(pack, values[index].key, values[index].value) != SPARK_STATUS_OK )
+			return SPARK_STATUS_PARSE_ERROR;
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus CudaStagePackExpectN(const char *tag, const SparkNamedPack *pack, const CudaStagePackCheck *checks, size_t count)
+{
+	for ( size_t index = 0u; index < count; ++index )
+	{
+		uint32_t got = 0u;
+		if ( SparkNamedPackConfigU32(pack, checks[index].key, &got) != SPARK_STATUS_OK )
+			SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+		if ( got != checks[index].expected )
+		{
+			fprintf(stderr, "%s: pack %s=%u, expected %u\n", tag, checks[index].key, got, checks[index].expected);
+			SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
+		}
+	}
+	return SPARK_STATUS_OK;
+}
+
+static inline bool CudaStagePrefillWave(const SparkStageRunnerStep *step)
+{
+	return step->commit != 0u && step->last_rows_only != 0u && step->tree == 0u;
+}
+
+static inline bool CudaStagePrefillUnified(const SparkStageRunnerStep *step)
+{
+	return CudaStagePrefillWave(step) && step->sequences == 1u;
+}
+
+static inline SparkStatus CudaStageCheckTreeBeginC(const SparkStageRunnerStep *step, bool needs_recurrent, const void *snapshots)
+{
+	if ( step->tree == 0u )
+		return SPARK_STATUS_OK;
+	if ( step->commit != 0u || step->sequences != 1u || step->slots == 0 || step->fork_positions == 0 || step->slot_offsets == 0 ||
+		(needs_recurrent && (step->parent_rows == 0 || step->state_loads == 0 || step->state_saves == 0 || snapshots == 0)) )
+		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus CudaStageKeepRowsCheck(const CudaStageState *state, const SparkStageRunnerStep *step, const uint32_t *kept)
+{
+	if ( state == 0 || step == 0 || kept == 0 || step->rows == 0u || step->rows > state->max_rows || step->sequences == 0u || step->sequences > state->slots )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( step->tree == 0u )
+		return SPARK_STATUS_OK;
+	if ( state->kv_attached == 0u || step->commit != 0u || step->sequences != 1u || step->slots == 0 || step->sequence_of_row == 0 || step->sequence_row_indices == 0 )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus CudaStageTapPlanApplyC(const char *tag, const char *detail, const SparkStageRunnerTapPlan *plan, int16_t *tap_output,
+	uint32_t layers, uint16_t **tap_slab, uint64_t *tap_stride, uint32_t *has_output)
+{
+	uint32_t active = 0u;
+	if ( plan == 0 || plan->entry_count > SPARK_STAGE_RUNNER_TAP_MAX_ENTRIES )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	for ( uint32_t index = 0u; index < plan->entry_count; ++index )
+		if ( plan->entries[index].form != SPARK_STAGE_RUNNER_TAP_FORM_FINAL &&
+			(plan->entries[index].form != SPARK_STAGE_RUNNER_TAP_FORM_OUTPUT || plan->entries[index].layer >= layers) )
+			SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	for ( uint32_t layer = 0u; layer < layers; ++layer )
+		tap_output[layer] = -1;
+	for ( uint32_t index = 0u; index < plan->entry_count; ++index )
+	{
+		if ( plan->entries[index].form == SPARK_STAGE_RUNNER_TAP_FORM_FINAL )
+			continue;
+		tap_output[plan->entries[index].layer] = (int16_t)index;
+		active = 1u;
+	}
+	*tap_slab = plan->capture != 0u ? plan->slab : 0;
+	*tap_stride = plan->row_stride_elements;
+	if ( has_output != 0 )
+		*has_output = active;
+	if ( detail != 0 && detail[0] != '\0' )
+		fprintf(stderr, "%s: taps entries=%u capture=%u; %s\n", tag, plan->entry_count, plan->capture, detail);
+	else
+		fprintf(stderr, "%s: taps entries=%u capture=%u\n", tag, plan->entry_count, plan->capture);
+	return SPARK_STATUS_OK;
+}
+
+typedef void (*CudaStagePrefillRunFn)(void *ctx, uint32_t run_index, uint32_t seq_id, uint32_t row0, uint32_t count, uint32_t old_ctx);
+
+static inline bool CudaStageScanPrefillRunsC(const SparkStageRunnerStep *step, uint32_t max_seqs, uint32_t *count_out, CudaStagePrefillRunFn on_run, void *ctx)
+{
+	const uint32_t rows = step->rows;
+	if ( step->sequences == 0u || step->sequences > max_seqs )
+		return false;
+	if ( step->sequences == 1u )
+	{
+		const uint32_t total_ctx = step->gather_context;
+		if ( total_ctx < rows )
+			return false;
+		on_run(ctx, 0u, 0u, 0u, rows, total_ctx - rows);
+		*count_out = 1u;
+		return true;
+	}
+	if ( step->host_positions == 0 || step->host_sequence_of_row == 0 )
+		return false;
+	uint32_t r = 0u, s = 0u;
+	while ( r < rows && s < step->sequences )
+	{
+		const uint32_t seq_id = step->host_sequence_of_row[r];
+		const uint32_t old_ctx = step->host_positions[r];
+		const uint32_t r0 = r++;
+		while ( r < rows && step->host_sequence_of_row[r] == seq_id && step->host_positions[r] == old_ctx + (r - r0) )
+			++r;
+		on_run(ctx, s, seq_id, r0, r - r0, old_ctx);
+		++s;
+	}
+	*count_out = s;
+	return r == rows && s == step->sequences;
+}
+
+static inline uint64_t CudaStageRecordStride(uint32_t max_rows, uint64_t record_floats, uint32_t hidden)
+{
+	const uint64_t unit = (uint64_t)hidden * sizeof(uint16_t) / sizeof(float);
+	return ((uint64_t)max_rows * record_floats + unit - 1u) / unit * unit;
+}
+
+static inline uint32_t CudaStageReportOutN(CudaStageReportField *out, const CudaStageReportField *fields, size_t count)
+{
+	for ( size_t index = 0u; index < count; ++index )
+		out[index] = fields[index];
+	return (uint32_t)count;
+}
+
+static inline uint64_t CudaStagePlaceN(const CudaStageSlice *slices, size_t count, uint8_t *base)
+{
+	uint64_t cursor = 0u;
+	for ( size_t index = 0u; index < count; ++index )
+	{
+		cursor = (cursor + CUDA_STAGE_SLICE_ALIGNMENT - 1u) & ~(uint64_t)(CUDA_STAGE_SLICE_ALIGNMENT - 1u);
+		if ( base != 0 )
+			*slices[index].target = slices[index].bytes != 0u ? base + cursor : 0;
+		cursor += slices[index].bytes;
+	}
+	return cursor;
+}
+
+static inline SparkStatus CudaStageRound(const CudaStageState *state, SparkGpuStream stream, uint32_t operation, uint32_t rows, uint32_t row_elements,
+	const void *local, void *full)
+{
+	return state->services->round(state->services->context, (void *)stream, operation, SPARK_STAGE_RUNNER_ROUND_ALL, rows, row_elements, local, full);
+}
+
+static inline SparkStatus CudaStageAllReduceSum(const CudaStageState *state, SparkGpuStream stream, uint16_t *rows_ptr, uint32_t rows)
+{
+	return CudaStageRound(state, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16, rows, 0u, rows_ptr, rows_ptr);
+}
+
+static inline uint32_t CudaStageStandardReport(const CudaStageState *state, CudaStageReportField *fields, uint32_t ffn_rows, uint32_t expert_first)
+{
+	const CudaStageReportField report[] =
+	{
+		{ "arena_bytes", state->arena_bytes }, { "slots", state->slots }, { "rows", state->max_rows }, { "ffn_rows", ffn_rows },
+		{ "expert_first", expert_first }
+	};
+	return CUDA_STAGE_REPORT_OUT(fields, report);
+}
+
+static inline SparkStatus CudaStageLaunched(void)
+{
+	return SparkGpuPeekAtLastError() == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+}
+
+static inline void CudaStageRowState(const CudaStageState *state, uint32_t layer, uint32_t phase)
+{
+	if ( state->services->row_state != 0 )
+		state->services->row_state(state->services->context, layer, phase);
+}
+
+static inline void CudaStageLayerDone(const CudaStageState *state, uint32_t layer)
+{
+	if ( state->services->layer_done != 0 )
+		state->services->layer_done(state->services->context, layer);
+}
+
+static inline void CudaStageKeepMoveViewsC(uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes,
+	const CudaStageState *state, const LmKvShardView *views, uint32_t count, uint32_t slot_elements,
+	uint32_t rows, const SparkStageRunnerStep *step, const uint32_t *kept, SparkGpuStream stream, bool track_row_state)
+{
+	for ( uint32_t index = 0u; index < count; ++index )
+	{
+		if ( track_row_state )
+			CudaStageRowState(state, index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
+		(void)LmKvShardPathMoveLaunchC(views[index], step->sequence_of_row, step->sequence_row_indices, kept, step->slots, rows, slot_elements, page_slots, page_bytes, slot_bytes, stream);
+		if ( track_row_state )
+			CudaStageRowState(state, index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
+	}
+}
+
+static inline uint64_t CudaStageRecurrentBytes(const CudaStageRecurrent *parts, uint32_t count)
+{
+	uint64_t bytes = 0u;
+	for ( uint32_t part = 0u; part < count; ++part )
+		bytes += parts[part].width * parts[part].layers;
+	return bytes;
+}
+
+static inline SparkStatus CudaStageRecurrentCopy(const char *tag, const CudaStageRecurrent *parts, uint32_t count, uint32_t slots, uint32_t to_buffer,
+	uint32_t slot, void *buffer, uint64_t bytes, void *stream)
+{
+	uint8_t *packed = (uint8_t *)buffer;
+	SparkGpuError error = SPARK_GPU_SUCCESS;
+	if ( count == 0u )
+		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if ( slot >= slots || buffer == 0 || bytes != CudaStageRecurrentBytes(parts, count) )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	for ( uint32_t part = 0u; part < count && error == SPARK_GPU_SUCCESS; ++part )
+	{
+		uint8_t *pool = parts[part].pool + (uint64_t)slot * parts[part].width;
+		const size_t width = (size_t)parts[part].width, pitch = (size_t)(parts[part].width * slots);
+		error = to_buffer != 0u ?
+			SparkGpuMemcpy2DAsync(packed, width, pool, pitch, width, parts[part].layers, SPARK_GPU_COPY_DEFAULT, (SparkGpuStream)stream) :
+			SparkGpuMemcpy2DAsync(pool, pitch, packed, width, width, parts[part].layers, SPARK_GPU_COPY_DEFAULT, (SparkGpuStream)stream);
+		packed += parts[part].width * parts[part].layers;
+	}
+	if ( error == SPARK_GPU_SUCCESS && stream == 0 )
+		error = SparkGpuStreamSynchronize(0);
+	if ( error != SPARK_GPU_SUCCESS )
+	{
+		fprintf(stderr, "%s: recurrent copy failed slot=%u cuda=%s\n", tag, slot, SparkGpuGetErrorString(error));
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus CudaStageRecurrentReset(const CudaStageRecurrent *parts, uint32_t count, uint32_t slots, uint32_t slot, void *stream)
+{
+	SparkGpuError error = SPARK_GPU_SUCCESS;
+	if ( count == 0u )
+		return SPARK_STATUS_OK;
+	if ( slot >= slots )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	for ( uint32_t part = 0u; part < count && error == SPARK_GPU_SUCCESS; ++part )
+		error = SparkGpuMemset2DAsync(parts[part].pool + (uint64_t)slot * parts[part].width, (size_t)(parts[part].width * slots), 0,
+			(size_t)parts[part].width, parts[part].layers, (SparkGpuStream)stream);
+	if ( error != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	return SPARK_STATUS_OK;
+}
+
+static inline void CudaStageReport(const char *tag, uint32_t rank, const CudaStageReportField *fields, uint32_t count)
+{
+	char line[CUDA_STAGE_REPORT_BYTES];
+	int used = snprintf(line, sizeof(line), "%s rank=%u", tag, rank);
+	for ( uint32_t index = 0u; index < count && used > 0 && (size_t)used < sizeof(line); ++index )
+		used += snprintf(line + used, sizeof(line) - (size_t)used, " %s=%llu", fields[index].name, (unsigned long long)fields[index].value);
+	fprintf(stderr, "%s\n", line);
+}
+
+static inline SparkStatus CudaStageBindTensorsC(const char *tag, const SparkNamedPack *pack, SparkWeightdLazyPack *lazy_pack, const char *prefix, const CudaStageTensors *tensors)
+{
+	char key[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+	uint64_t offset, bytes;
+	uint32_t rows;
+	if ( tensors->overflow != 0u )
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	for ( uint32_t index = 0u; index < tensors->count; ++index )
+	{
+		const CudaStageTensor *tensor = &tensors->entries[index];
+		const void *bound = 0;
+		SparkStatus status;
+		snprintf(key, sizeof(key), "%s%s", prefix, tensor->name);
+		if ( tensor->rows != 0u )
+		{
+			rows = 0u;
+			if ( SparkNamedPackTensorRange(pack, tag, key, tensor->kind, &offset, &bytes, &rows) != SPARK_STATUS_OK )
+				SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+			if ( rows != tensor->rows )
+			{
+				fprintf(stderr, "%s: pack tensor %s has %u rows, the model needs %u\n", tag, key, rows, tensor->rows);
+				SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
+			}
+		}
+		status = SparkNamedPackBindSized(pack, lazy_pack, tag, key, tensor->kind, tensor->bytes, &bound);
+		*tensor->field = bound;
+		if ( status != SPARK_STATUS_OK )
+			return status;
+	}
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus CudaStageHeadRangesC(const char *tag, const SparkNamedPack *pack, SparkStageRunnerModelGeometry *geometry, bool tied, bool prenormed)
+{
+	if ( SparkNamedPackTensorRange(pack, tag, "embed", "bf16", &geometry->embed_offset, &geometry->embed_bytes, &geometry->embed_rows) != SPARK_STATUS_OK ||
+		(!prenormed && SparkNamedPackTensorRange(pack, tag, "head_norm", "f32", &geometry->head_norm_offset, &geometry->head_norm_bytes, 0) != SPARK_STATUS_OK) )
+		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+	if ( tied )
+	{
+		geometry->head_offset = geometry->embed_offset;
+		geometry->head_bytes = geometry->embed_bytes;
+		geometry->head_rows = geometry->embed_rows;
+	}
+	else if ( SparkNamedPackTensorRange(pack, tag, "head", "bf16", &geometry->head_offset, &geometry->head_bytes, &geometry->head_rows) != SPARK_STATUS_OK )
+		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus CudaStageHeadCheckC(const char *tag, const SparkNamedPack *pack, uint32_t tp_degree, uint32_t vocab, uint32_t hidden,
+	SparkStageRunnerModelGeometry *geometry, bool tied, bool prenormed, bool check_vocab_rows)
+{
+	if ( CudaStageHeadRangesC(tag, pack, geometry, tied, prenormed) != SPARK_STATUS_OK )
+		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+	const uint32_t vocab_rows = vocab / tp_degree;
+	if ( (check_vocab_rows && (geometry->embed_rows != vocab_rows || geometry->head_rows != vocab_rows)) ||
+		geometry->embed_bytes != (uint64_t)geometry->embed_rows * hidden * sizeof(uint16_t) ||
+		geometry->head_bytes != (uint64_t)geometry->head_rows * hidden * sizeof(uint16_t) ||
+		(!prenormed && geometry->head_norm_bytes != (uint64_t)hidden * sizeof(float)) )
+	{
+		fprintf(stderr, "%s: pack embed %u rows %llu bytes, head %u rows %llu bytes, head norm %llu bytes do not match the stage geometry\n", tag,
+			geometry->embed_rows, (unsigned long long)geometry->embed_bytes, geometry->head_rows, (unsigned long long)geometry->head_bytes,
+			(unsigned long long)geometry->head_norm_bytes);
+		SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
+	}
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus CudaStageDenseManifestCheck(const char *tag, const struct SparkWeightdManifest *manifest)
+{
+	if ( manifest == 0 || manifest->range_count != 0u )
+	{
+		fprintf(stderr, "%s: a dense pack's weightd manifest carries no expert ranges\n", tag);
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	}
+	return SPARK_STATUS_OK;
+}
+
+typedef struct CudaStageKvViewDesc
+{
+	uint32_t pool;
+	uint32_t layers;
+	uint32_t first;
+	uint32_t page_slots;
+	uint32_t page_bytes;
+	uint32_t slot_bytes;
+	uint64_t offset;
+	size_t views_offset;
+	SparkStatus (*shard_of)(const void *state, const SparkStageRunnerKv *kv, SparkKvShard *shard);
+} CudaStageKvViewDesc;
+
+static inline uint32_t CudaStageKvLayersC(const CudaStageKvViewDesc *descs, uint32_t count, uint32_t pool)
+{
+	uint32_t layers = 0u;
+	for ( uint32_t i = 0u; i < count; ++i )
+		if ( descs[i].pool == pool && descs[i].layers > layers )
+			layers = descs[i].layers;
+	return layers;
+}
+
+static inline uint64_t CudaStageKvPageBytesC(const CudaStageKvViewDesc *descs, uint32_t count, uint32_t pool)
+{
+	for ( uint32_t i = 0u; i < count; ++i )
+		if ( descs[i].pool == pool )
+			return descs[i].page_bytes;
+	return 0u;
+}
+
+static inline void CudaStageKvGeometryC(const CudaStageKvViewDesc *descs, uint32_t count, SparkStageRunnerModelGeometry *geometry)
+{
+	geometry->kv_layer_count = CudaStageKvLayersC(descs, count, 0u);
+	geometry->kv_layer_page_bytes = CudaStageKvPageBytesC(descs, count, 0u);
+	geometry->kv_second_layer_count = CudaStageKvLayersC(descs, count, 1u);
+	geometry->kv_second_layer_page_bytes = CudaStageKvPageBytesC(descs, count, 1u);
+}
+
+static inline SparkStatus CudaStageKvAttachC(const char *tag, const CudaStageKvViewDesc *descs, uint32_t count, void *model, const SparkStageRunnerKv *kv)
+{
+	CudaStageState *state = (CudaStageState *)model;
+	const uint32_t l0 = CudaStageKvLayersC(descs, count, 0u), l1 = CudaStageKvLayersC(descs, count, 1u);
+	const uint64_t p0 = CudaStageKvPageBytesC(descs, count, 0u), p1 = CudaStageKvPageBytesC(descs, count, 1u);
+	if ( kv == 0 || kv->layer_count != l0 || kv->layer_page_bytes != p0 || kv->sequence_count > state->slots ||
+		(l1 != 0u && (kv->second_pool == 0 || kv->second_layer_count != l1 || kv->second_layer_page_bytes != p1)) )
+	{
+		if ( kv != 0 )
+			fprintf(stderr, "%s: KV attach refused: %u+%u layers of %llu+%llu-byte pages for %u sequences; the stage holds %u+%u of %llu+%llu for %u\n",
+				tag, kv->layer_count, kv->second_layer_count, (unsigned long long)kv->layer_page_bytes,
+				(unsigned long long)kv->second_layer_page_bytes, kv->sequence_count, l0, l1, (unsigned long long)p0, (unsigned long long)p1, state->slots);
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	for ( uint32_t i = 0u; i < count; ++i )
+	{
+		const CudaStageKvViewDesc *d = &descs[i];
+		uint8_t *pool = d->pool == 0u ? kv->pool : kv->second_pool;
+		const uint64_t stride = d->pool == 0u ? kv->layer_stride_bytes : kv->second_layer_stride_bytes;
+		LmKvShardView *views = (LmKvShardView *)((uint8_t *)model + d->views_offset);
+		SparkKvShard shard = kv->context_shard;
+		if ( d->shard_of != 0 && d->shard_of(model, kv, &shard) != SPARK_STATUS_OK )
+			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		for ( uint32_t layer = 0u; layer < d->layers; ++layer )
+			if ( LmKvShardViewInitC(&views[d->first + layer], d->page_slots, 1u,
+				pool + (uint64_t)layer * stride + d->offset, kv->page_table, kv->page_table_stride,
+				kv->sequence_count, kv->pool_page_count, state->kv_error, shard) != 0 )
+				SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
+	state->kv_attached = 1u;
+	return SPARK_STATUS_OK;
+}
+
+typedef struct SparkGpuStageSpec
+{
+	const char *tag;
+	const char *report_tag;
+	const void *cfg;
+	uint32_t tp_degree;
+	uint32_t hidden;
+	uint32_t vocab;
+	uint32_t layers;
+	float epsilon;
+	uint32_t pack_alignment;
+	uint32_t has_lanes;
+	uint32_t has_pack;
+	uint32_t state_bytes;
+	SparkStatus lane_refusal;
+	const CudaStageKvViewDesc *kv;
+	uint32_t kv_count;
+	uint32_t (*accepts)(const SparkStageRunnerConfiguration *configuration);
+	SparkStatus (*prepare)(void *model, const SparkStageRunnerConfiguration *configuration);
+	SparkStatus (*config)(void *model, const SparkStageRunnerConfiguration *configuration);
+	SparkStatus (*shape)(void *model);
+	uint64_t (*plan)(void *model, uint8_t *base, uint32_t lane);
+	SparkStatus (*head)(void *model, SparkStageRunnerModelGeometry *geometry);
+	SparkStatus (*global_tensors)(void *model, CudaStageTensors *tensors);
+	SparkStatus (*layer_tensors)(void *model, uint32_t index, CudaStageTensors *tensors);
+	SparkStatus (*layer_bound)(void *model, uint32_t index);
+	SparkStatus (*bind_refusal)(SparkStatus status);
+	SparkStatus (*arrange)(void *model);
+	SparkStatus (*upload)(void *model);
+	void (*release)(void *model);
+	uint32_t (*recurrent_parts)(const void *model, CudaStageRecurrent *parts);
+	uint32_t (*report_fields)(const void *model, CudaStageReportField *fields);
+	uint32_t (*lane_ready)(const void *model);
+	SparkStatus (*lane_admit)(void *model, const SparkStageRunnerStep *step);
+	void (*lane_shared_copy)(void *to, const void *from);
+	void (*lane_counters_mark)(const void *from, uint64_t *base);
+	void (*lane_counters_fold)(void *to, const void *from, uint64_t *base);
+} SparkGpuStageSpec;
+
+static inline SparkStatus SparkGpuStageSize(const SparkGpuStageSpec *spec, void *model)
+{
+	CudaStageState *state = (CudaStageState *)model;
+	if ( spec->shape != 0 )
+	{
+		const SparkStatus status = spec->shape(model);
+		if ( status != SPARK_STATUS_OK )
+			return status;
+	}
+	state->arena_bytes = spec->plan(model, 0, 0u);
+	state->lane_bytes = spec->has_lanes != 0u ? spec->plan(model, 0, 1u) : 0u;
+	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus SparkGpuStageAllocate(const SparkGpuStageSpec *spec, void *model)
+{
+	CudaStageState *state = (CudaStageState *)model;
+	if ( spec->arrange != 0 )
+	{
+		const SparkStatus status = spec->arrange(model);
+		if ( status != SPARK_STATUS_OK )
+			return status;
+	}
+	if ( SparkGpuMalloc(&state->arena, state->arena_bytes) != SPARK_GPU_SUCCESS )
+	{
+		state->arena = 0;
+		fprintf(stderr, "%s: the %llu-byte rank state could not be allocated\n", spec->tag, (unsigned long long)state->arena_bytes);
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
+	if ( SparkGpuMemset(state->arena, 0, state->arena_bytes) != SPARK_GPU_SUCCESS || spec->plan(model, (uint8_t *)state->arena, 0u) != state->arena_bytes )
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( spec->has_lanes != 0u )
+	{
+		if ( SparkGpuMalloc(&state->lane_arena, state->lane_bytes) != SPARK_GPU_SUCCESS )
+		{
+			state->lane_arena = 0;
+			fprintf(stderr, "%s: the %llu-byte second lane state could not be allocated\n", spec->tag, (unsigned long long)state->lane_bytes);
+			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+		}
+		if ( SparkGpuMemset(state->lane_arena, 0, state->lane_bytes) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		for ( uint32_t lane = 0u; lane < SPARK_STAGE_RUNNER_LANES; ++lane )
+			if ( (state->lane_states[lane] = calloc(1u, spec->state_bytes)) == 0 )
+				SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
+	return spec->upload != 0 ? spec->upload(model) : SPARK_STATUS_OK;
+}
+
+static inline SparkStatus SparkGpuStageOpen(const SparkGpuStageSpec *spec, const SparkStageRunnerModelOpen *request, void **model, SparkStageRunnerModelGeometry *geometry)
+{
+	const SparkStageRunnerConfiguration *configuration = request->configuration;
+	CudaStageState *state;
+	SparkStatus status;
+	if ( (spec->accepts != 0 && spec->accepts(configuration) == 0u) || configuration->stage_count != 1u || configuration->tp_degree != spec->tp_degree ||
+		configuration->max_input_row_count == 0u || configuration->state_budget_bytes == 0u )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	state = (CudaStageState *)calloc(1u, spec->state_bytes);
+	if ( state == 0 )
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	*model = state;
+	state->services = request->services;
+	state->spec = spec;
+	state->tp_degree = configuration->tp_degree;
+	state->tp_rank = configuration->tp_rank;
+	state->max_rows = configuration->max_input_row_count;
+	state->slots = configuration->resident_sequence_capacity > configuration->max_active_sequence_count ?
+		configuration->resident_sequence_capacity : configuration->max_active_sequence_count;
+	memset(geometry, 0, sizeof(*geometry));
+	if ( spec->prepare != 0 )
+	{
+		status = spec->prepare(state, configuration);
+		if ( status != SPARK_STATUS_OK )
+			return status;
+	}
+	if ( spec->has_pack != 0u )
+	{
+		CudaStagePackStateC *ps = (CudaStagePackStateC *)state;
+		status = SparkNamedPackOpen(configuration->rank_pack_path, SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, spec->pack_alignment, &ps->pack);
+		if ( status != SPARK_STATUS_OK )
+			return status;
+		ps->pack_open = 1u;
+		geometry->pack_bytes = ps->pack.file_bytes;
+	}
+	status = spec->config != 0 ? spec->config(state, configuration) : SPARK_STATUS_OK;
+	if ( status == SPARK_STATUS_OK )
+		status = SparkGpuStageSize(spec, state);
+	if ( status != SPARK_STATUS_OK )
+		return status;
+	if ( state->arena_bytes + state->lane_bytes > configuration->state_budget_bytes )
+	{
+		fprintf(stderr, "%s: rank state %llu bytes (%llu for the second prefill lane) is over the %llu-byte budget (rows %u, slots %u)\n", spec->tag,
+			(unsigned long long)(state->arena_bytes + state->lane_bytes), (unsigned long long)state->lane_bytes,
+			(unsigned long long)configuration->state_budget_bytes, state->max_rows, state->slots);
+		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
+	geometry->hidden = spec->hidden;
+	geometry->vocab = spec->vocab;
+	geometry->total_layers = spec->layers;
+	geometry->layer_count = spec->layers;
+	geometry->rms_epsilon = spec->epsilon;
+	CudaStageKvGeometryC(spec->kv, spec->kv_count, geometry);
+	geometry->kv_shard.degree = state->tp_degree;
+	geometry->kv_shard.rank = state->tp_rank;
+	geometry->kv_shard.grain = 1u;
+	if ( spec->recurrent_parts != 0 )
+	{
+		CudaStageRecurrent parts[CUDA_STAGE_MAX_RECURRENT];
+		geometry->recurrent_bytes = CudaStageRecurrentBytes(parts, spec->recurrent_parts(state, parts));
+	}
+	geometry->head_norm_f32 = 1u;
+	return spec->head != 0 ? spec->head(state, geometry) : SPARK_STATUS_OK;
+}
+
+static inline SparkStatus SparkGpuStageDenseManifest(void *model, const struct SparkWeightdManifest *manifest)
+{
+	return CudaStageDenseManifestCheck(((const CudaStageState *)model)->spec->tag, manifest);
+}
+
+static inline SparkStatus SparkGpuStageBind(void *model, SparkWeightdLazyPack *lazy_pack, SparkStageRunnerModelGeometry *geometry)
+{
+	CudaStagePackStateC *ps = (CudaStagePackStateC *)model;
+	const SparkGpuStageSpec *spec = ((const CudaStageState *)model)->spec;
+	CudaStageTensors tensors;
+	char prefix[32];
+	SparkStatus status;
+	(void)geometry;
+	memset(&tensors, 0, sizeof(tensors));
+	status = spec->global_tensors != 0 ? spec->global_tensors(model, &tensors) : SPARK_STATUS_OK;
+	if ( status == SPARK_STATUS_OK )
+		status = CudaStageBindTensorsC(spec->tag, &ps->pack, lazy_pack, "", &tensors);
+	if ( status != SPARK_STATUS_OK )
+		return spec->bind_refusal != 0 ? spec->bind_refusal(status) : SPARK_STATUS_PARSE_ERROR;
+	for ( uint32_t index = 0u; index < spec->layers; ++index )
+	{
+		memset(&tensors, 0, sizeof(tensors));
+		snprintf(prefix, sizeof(prefix), "layers.%u.", index);
+		status = spec->layer_tensors(model, index, &tensors);
+		if ( status == SPARK_STATUS_OK )
+			status = CudaStageBindTensorsC(spec->tag, &ps->pack, lazy_pack, prefix, &tensors);
+		if ( status != SPARK_STATUS_OK )
+			return spec->bind_refusal != 0 ? spec->bind_refusal(status) : SPARK_STATUS_PARSE_ERROR;
+		if ( spec->layer_bound != 0 )
+		{
+			status = spec->layer_bound(model, index);
+			if ( status != SPARK_STATUS_OK )
+				return status;
+		}
+	}
+	return SparkGpuStageAllocate(spec, model);
+}
+
+static inline void SparkGpuStageClose(void *model)
+{
+	CudaStageState *state = (CudaStageState *)model;
+	if ( state == 0 )
+		return;
+	const SparkGpuStageSpec *spec = state->spec;
+	if ( spec != 0 && spec->release != 0 )
+		spec->release(model);
+	if ( state->arena != 0 )
+		(void)SparkGpuFree(state->arena);
+	if ( state->lane_arena != 0 )
+		(void)SparkGpuFree(state->lane_arena);
+	for ( uint32_t lane = 0u; lane < SPARK_STAGE_RUNNER_LANES; ++lane )
+		free(state->lane_states[lane]);
+	if ( spec != 0 && spec->has_pack != 0u )
+	{
+		CudaStagePackStateC *ps = (CudaStagePackStateC *)model;
+		if ( ps->pack_open != 0u )
+			SparkNamedPackClose(&ps->pack);
+	}
+	free(state);
+}
+
+static inline SparkStatus SparkGpuStageAttachKv(void *model, const SparkStageRunnerKv *kv)
+{
+	const SparkGpuStageSpec *spec = ((const CudaStageState *)model)->spec;
+	return CudaStageKvAttachC(spec->tag, spec->kv, spec->kv_count, model, kv);
+}
+
+static inline SparkStatus SparkGpuStageRecurrentCopy(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, void *stream)
+{
+	const CudaStageState *state = (const CudaStageState *)model;
+	const SparkGpuStageSpec *spec = state->spec;
+	CudaStageRecurrent parts[CUDA_STAGE_MAX_RECURRENT];
+	const uint32_t count = spec->recurrent_parts != 0 ? spec->recurrent_parts(model, parts) : 0u;
+	return CudaStageRecurrentCopy(spec->tag, parts, count, state->slots, to_buffer, slot, buffer, bytes, stream);
+}
+
+static inline SparkStatus SparkGpuStageResetSlot(void *model, uint32_t slot, void *stream)
+{
+	const CudaStageState *state = (const CudaStageState *)model;
+	const SparkGpuStageSpec *spec = state->spec;
+	CudaStageRecurrent parts[CUDA_STAGE_MAX_RECURRENT];
+	const uint32_t count = spec->recurrent_parts != 0 ? spec->recurrent_parts(model, parts) : 0u;
+	return CudaStageRecurrentReset(parts, count, state->slots, slot, stream);
+}
+
+static inline const void *SparkGpuStageProbeBuffers(void *model) { return model; }
+
+static inline SparkStatus SparkGpuStageUnsupportedSideband(void *model, uint32_t to_buffer, const void *hidden, void *buffer, uint64_t bytes, uint32_t rows, void *stream)
+{
+	(void)model; (void)to_buffer; (void)hidden; (void)buffer; (void)bytes; (void)rows; (void)stream;
+	SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+}
+
+static inline void SparkGpuStageLaneFold(void *model)
+{
+	CudaStageState *state = (CudaStageState *)model;
+	const SparkGpuStageSpec *spec = state->spec;
+	if ( spec->lane_counters_fold == 0 )
+		return;
+	for ( uint32_t lane = 0u; lane < SPARK_STAGE_RUNNER_LANES; ++lane )
+	{
+		const void *copy = state->lane_states[lane];
+		if ( state->lane_bound[lane] == 0u || copy == 0 )
+			continue;
+		spec->lane_counters_fold(model, copy, state->lane_base[lane]);
+	}
+}
+
+static inline void SparkGpuStageReport(void *model, uint32_t rank)
+{
+	const SparkGpuStageSpec *spec = ((const CudaStageState *)model)->spec;
+	CudaStageReportField fields[CUDA_STAGE_MAX_REPORT];
+	SparkGpuStageLaneFold(model);
+	CudaStageReport(spec->report_tag, rank, fields, spec->report_fields(model, fields));
+}
+
+static inline SparkStatus SparkGpuStageLane(void *model, uint32_t lane, const SparkStageRunnerStep *step, const SparkStageRunnerServices *services, void **lane_model)
+{
+	CudaStageState *state = (CudaStageState *)model;
+	const SparkGpuStageSpec *spec = state->spec;
+	CudaStageState *copy;
+	SparkStatus status;
+	const uint32_t ready = spec->lane_ready != 0 ? spec->lane_ready(model) : (state->lane_arena != 0 ? 1u : 0u);
+	if ( lane >= SPARK_STAGE_RUNNER_LANES || step == 0 || services == 0 || lane_model == 0 || state->lane_states[lane] == 0 || ready == 0u )
+		SPARK_FAIL(spec->lane_refusal != SPARK_STATUS_OK ? spec->lane_refusal : SPARK_STATUS_UNSUPPORTED);
+	status = spec->lane_admit != 0 ? spec->lane_admit(model, step) : (step->commit == 0u ? SPARK_STATUS_UNSUPPORTED : SPARK_STATUS_OK);
+	if ( status != SPARK_STATUS_OK )
+		return status;
+	SparkGpuStageLaneFold(model);
+	copy = (CudaStageState *)state->lane_states[lane];
+	memcpy(copy, state, spec->state_bytes);
+	copy->services = services;
+	if ( lane != 0u )
+	{
+		if ( spec->plan(copy, (uint8_t *)state->lane_arena, lane) != state->lane_bytes )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if ( spec->lane_shared_copy != 0 )
+			spec->lane_shared_copy(copy, state);
+	}
+	state->lane_bound[lane] = 1u;
+	if ( spec->lane_counters_mark != 0 )
+		spec->lane_counters_mark(copy, state->lane_base[lane]);
+	*lane_model = copy;
+	return SPARK_STATUS_OK;
+}

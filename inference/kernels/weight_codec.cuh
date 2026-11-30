@@ -10,6 +10,61 @@
 #include "inference/kernels/scale.h"
 #include "sparkpipe/spark_weight_codec.h"
 
+static inline LmWeightFormat LmWeightCodecFormatC(uint32_t codec)
+{
+	switch ( codec )
+	{
+	case SPARK_WEIGHT_CODEC_BF16: return LM_FMT_BF16;
+	case SPARK_WEIGHT_CODEC_FP8_E4M3: return LM_FMT_FP8;
+	case SPARK_WEIGHT_CODEC_NVFP4_E2M1: return LM_FMT_NVFP4;
+	case SPARK_WEIGHT_CODEC_MXFP4_E2M1: return LM_FMT_MXFP4;
+	default: return LM_FMT_BF16;
+	}
+}
+
+static inline uint32_t LmWeightCodecScaleEncodingC(uint32_t codec)
+{
+	switch ( codec )
+	{
+	case SPARK_WEIGHT_CODEC_INT6: case SPARK_WEIGHT_CODEC_INT7:
+	case SPARK_WEIGHT_CODEC_INT8: case SPARK_WEIGHT_CODEC_FP8_E4M3: return LM_SCALE_ENCODING_F32;
+	case SPARK_WEIGHT_CODEC_NVFP4_E2M1: return LM_SCALE_ENCODING_UE4M3_F32_GLOBAL;
+	case SPARK_WEIGHT_CODEC_MXFP4_E2M1: return LM_SCALE_ENCODING_UE8M0;
+	default: return LM_SCALE_ENCODING_NONE;
+	}
+}
+
+static inline LmScaleTensor LmWeightCodecScaleTensorC(
+	uint32_t codec,
+	const void *data,
+	uint32_t group_count,
+	uint32_t row_count,
+	uint32_t input_dimension)
+{
+	uint32_t enc = LM_SCALE_ENCODING_NONE, grp = 32u;
+	switch ( codec )
+	{
+	case SPARK_WEIGHT_CODEC_BF16:
+		return data == 0 ? LmScaleTensorNone() : LmScaleTensorInvalid(LM_SCALE_ENCODING_NONE);
+	case SPARK_WEIGHT_CODEC_INT6:
+	case SPARK_WEIGHT_CODEC_INT7:
+	case SPARK_WEIGHT_CODEC_INT8:
+		enc = LM_SCALE_ENCODING_F32; grp = 32u; break;
+	case SPARK_WEIGHT_CODEC_FP8_E4M3:
+		enc = LM_SCALE_ENCODING_F32; grp = 128u; break;
+	case SPARK_WEIGHT_CODEC_NVFP4_E2M1:
+		return LmScaleTensorBlockUe4m3F32Global(
+			(const uint8_t *)data + ((uint64_t)group_count * sizeof(float)),
+			data, group_count, row_count, input_dimension, 16u);
+	case SPARK_WEIGHT_CODEC_MXFP4_E2M1:
+		enc = LM_SCALE_ENCODING_UE8M0; grp = 32u; break;
+	default:
+		return LmScaleTensorInvalid(LM_SCALE_ENCODING_NONE);
+	}
+	return LmScaleTensorBuild(data, enc, group_count, row_count, input_dimension, 1u, grp);
+}
+
+#ifdef __cplusplus
 template<uint32_t Codec>
 struct LmWeightCodec;
 
@@ -31,35 +86,9 @@ LM_WEIGHT_CODEC(SPARK_WEIGHT_CODEC_MXFP4_E2M1,LmMxfp4,LM_SCALE_ENCODING_UE8M0);
 
 #undef LM_WEIGHT_CODEC
 
-static_assert((uint32_t)SPARK_WEIGHT_SCALE_ENCODING_NONE == (uint32_t)LM_SCALE_ENCODING_NONE,
-	"public and CUDA scale encodings disagree");
-static_assert((uint32_t)SPARK_WEIGHT_SCALE_ENCODING_F32 == (uint32_t)LM_SCALE_ENCODING_F32,
-	"public and CUDA scale encodings disagree");
-static_assert((uint32_t)SPARK_WEIGHT_SCALE_ENCODING_UE4M3 == (uint32_t)LM_SCALE_ENCODING_UE4M3,
-	"public and CUDA scale encodings disagree");
-static_assert((uint32_t)SPARK_WEIGHT_SCALE_ENCODING_E8M0 == (uint32_t)LM_SCALE_ENCODING_UE8M0,
-	"public and CUDA scale encodings disagree");
-static_assert((uint32_t)SPARK_WEIGHT_SCALE_ENCODING_UE4M3_F32_GLOBAL == (uint32_t)LM_SCALE_ENCODING_UE4M3_F32_GLOBAL,
-	"public and CUDA scale encodings disagree");
-
 template<uint32_t Codec>
-static LmScaleTensor LmWeightCodecScaleTensor(
-	const void *data,
-	uint32_t group_count,
-	uint32_t row_count,
-	uint32_t input_dimension)
+static LmScaleTensor LmWeightCodecScaleTensor(const void *data, uint32_t group_count, uint32_t row_count, uint32_t input_dimension)
 {
-	using Trait = LmWeightCodec<Codec>;
-	using Format = typename Trait::Format;
-	if constexpr ( Trait::kScaleEncoding == LM_SCALE_ENCODING_NONE )
-		return(data == 0 ? LmScaleTensorNone() : LmScaleTensorInvalid(Trait::kScaleEncoding));
-	if constexpr ( Trait::kScaleEncoding == LM_SCALE_ENCODING_UE4M3_F32_GLOBAL )
-		return(LmScaleTensorBlockUe4m3F32Global(
-			(const uint8_t *)data + ((uint64_t)group_count * sizeof(float)),
-			data,
-			group_count,
-			row_count,
-			input_dimension,
-			Format::kScaleGroup));
-	return(LmScaleTensorBuild(data,Trait::kScaleEncoding,group_count,row_count,input_dimension,1u,Format::kScaleGroup));
+	return LmWeightCodecScaleTensorC(Codec, data, group_count, row_count, input_dimension);
 }
+#endif

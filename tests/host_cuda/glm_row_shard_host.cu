@@ -12,7 +12,7 @@ LmHostDim3 blockDim,gridDim;
 #define __shared__
 #include "inference/kernels/norm.cuh"
 float lm_norm_shared[LM_HOST_SHARED_BYTES / sizeof(float)];
-#include "model-families/glm52/source/glm52_row_shard.cuh"
+#include "model-families/glm52/source/glm52_row_shard.h"
 
 #define T_THREADS 256u
 #define T_HIDDEN 6144u

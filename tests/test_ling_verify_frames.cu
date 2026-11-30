@@ -1,5 +1,60 @@
-#include "modules/solar_open2_tp16_resident_decode_stage/source/spark_solar_open2_tp16_stage_model.cu"
-#include "modules/ling3_resident_decode_stage/source/spark_ling3_stage_model.cu"
+#include "modules/solar_open2_tp16_resident_decode_stage/source/spark_solar_open2_tp16_stage_model.c"
+#include "modules/ling3_resident_decode_stage/source/spark_ling3_stage_model.c"
+
+template<class G>
+struct LingShape : LingLayout<G>
+{
+	static constexpr uint32_t kRecord = LM_LATENT_SHARD_RECORD_FLOATS(G::kLatent);
+	using Kv = LmKvGeometry<LingLayout<G>::kSlot * 2u, G::kPageSlots, true>;
+};
+
+template<class G>
+struct LingModel
+{
+	using State = LingState;
+	using Frame = LingFrame;
+	static const SparkGpuStageSpec *Spec(void)
+	{
+		static const LingConfig cfg =
+		{
+			G::kTpDegree, G::kHidden, G::kLayers, G::kVocab, G::kPeriod, G::kPhase, G::kDenseLayers,
+			G::kKdaHeads, G::kKdaDim, G::kKdaRank, G::kConv,
+			G::kMlaHeads, G::kNope, G::kRope, G::kValueDim, G::kLatent, G::kQLora,
+			G::kGqaHeads, G::kGqaKvHeads, G::kGqaHeadDim,
+			G::kExperts, G::kLocalExperts, G::kTopK, G::kGroups, G::kTopkGroups,
+			G::kMoeInter, G::kSharedRows, G::kVerifyRows, G::kPageSlots, G::kAttention,
+			G::kNormRoundFirst ? 1u : 0u, G::kKdaDoubledBeta ? 1u : 0u, G::kKdaConvRoundedSum ? 1u : 0u,
+			G::kKdaNormRoundOnce ? 1u : 0u, G::kFfnSiluRounded ? 1u : 0u, G::kExpertWeightAfterDown ? 1u : 0u,
+			G::kKdaLowerBound, G::kRopeTheta, G::kRouteScale, G::kNormEpsilon,
+			G::RoutedLimit, G::SharedLimit, G::Tag(), G::Name(), G::ReportTag()
+		};
+		static CudaStageKvViewDesc kv[1];
+		static SparkGpuStageSpec spec;
+		static int inited = 0;
+		if ( !inited ) { LingInitSpec(kv, &spec, &cfg); inited = 1; }
+		return &spec;
+	}
+	static SparkStatus Size(State *s) { LingBase(s)->spec = Spec(); return SparkGpuStageSize(Spec(), s); }
+	static SparkStatus Allocate(State *s) { return SparkGpuStageAllocate(Spec(), s); }
+	static SparkStatus Shape(State *s) { LingBase(s)->spec = Spec(); return LingShapeFn(s); }
+	static uint64_t Plan(State *s, uint8_t *base, uint32_t lane) { return LingPlan(s, base, lane); }
+	static SparkStatus Arrange(State *s) { return LingArrangeFn(s); }
+	static SparkStatus AttachKv(State *s, const SparkStageRunnerKv *kv) { return SparkGpuStageAttachKv(s, kv); }
+	static SparkStatus Step(State *s, const SparkStageRunnerStep *step, void *stream) { return LingStep(s, step, stream); }
+	static SparkStatus KeepRows(State *s, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream) { return LingKeepRows(s, step, kept, stream); }
+	static SparkStatus RmsNorm(State *s, const Frame &f, const float *w) { return LingRmsNorm(s, f.step, f.stream, w); }
+	static SparkStatus Attention(State *s, const Frame &f, const LingLayer &layer)
+	{
+		return LingIsGqa(LingCfg(s)) ? LingGqa(s, &layer, f.step, f.stream) : LingMla(s, &layer, f.step, f.stream);
+	}
+	static SparkStatus AllReduce(State *s, const Frame &f) { return CudaStageAllReduceSum(LingBaseC(s), f.stream, s->partial, f.step->rows); }
+	static SparkStatus AddRows(State *s, const Frame &f)
+	{
+		return LingSkl2_ling_add_rows_256(LmVecBlocksC(LG_THREADS, G::kHidden), f.step->rows, 1u, 0u, 1u, f.stream,
+			f.step->hidden_bf16, s->partial, G::kHidden >> 3u) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	}
+	static void Close(State *s) { SparkGpuStageClose(s); }
+};
 #include "sparkpipe/spark_model_serving_adapter.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
 
@@ -113,7 +168,7 @@ struct VfRig
 {
 	using M = LingModel<G>;
 	using S = LingShape<G>;
-	using State = LingState<G>;
+	using State = LingState;
 	static constexpr uint64_t kKvRegion = (uint64_t)S::kAttnLayers * VF_SLOTS * VF_PAGES * S::Kv::kPageBytes;
 	State *state;
 	VfBus bus;
@@ -211,10 +266,10 @@ struct VfRig
 		services.context = &bus;
 		services.round = VfRound;
 		state = (State *)calloc(1u, sizeof(State));
-		state->services = &services;
-		state->tp_degree = 1u;
-		state->max_rows = VF_MAX_FRAME;
-		state->slots = VF_SLOTS;
+		LingBase(state)->services = &services;
+		LingBase(state)->tp_degree = 1u;
+		LingBase(state)->max_rows = VF_MAX_FRAME;
+		LingBase(state)->slots = VF_SLOTS;
 		state->ffn_rows = VF_FFN;
 		if ( M::Size(state) != SPARK_STATUS_OK )
 			return 0;
@@ -497,7 +552,7 @@ struct VfRig
 	{
 		LmKvAccessError error, zero;
 		memset(&zero, 0, sizeof(zero));
-		if ( cudaMemcpy(&error, state->kv_error, sizeof(error), cudaMemcpyDeviceToHost) != cudaSuccess )
+		if ( cudaMemcpy(&error, LingBaseC(state)->kv_error, sizeof(error), cudaMemcpyDeviceToHost) != cudaSuccess )
 			return 0u;
 		if ( memcmp(&error, &zero, sizeof(error)) != 0 )
 			printf("kv access error: code %u access %u row %u sequence %u position %u page %u\n", error.error_code, error.access_kind, error.row, error.sequence,
@@ -915,7 +970,7 @@ struct LingTp4Rig
 	using G = SmallLing31Tp4;
 	using M = LingModel<G>;
 	using S = LingShape<G>;
-	using State = LingState<G>;
+	using State = LingState;
 	static constexpr uint32_t kRanks = 4u;
 	static constexpr uint64_t kRankKv = (uint64_t)VF_SLOTS * VF_PAGES * (S::Kv::kPageBytes / kRanks);
 
@@ -1023,24 +1078,24 @@ struct LingTp4Rig
 			rk->services.context = rk;
 			rk->services.round = Round;
 			rk->state = (State *)calloc(1u, sizeof(State));
-			rk->state->tp_degree = kRanks;
-			rk->state->tp_rank = r;
-			rk->state->max_rows = VF_MAX_FRAME;
-			rk->state->slots = VF_SLOTS;
+			LingBase(rk->state)->tp_degree = kRanks;
+			LingBase(rk->state)->tp_rank = r;
+			LingBase(rk->state)->max_rows = VF_MAX_FRAME;
+			LingBase(rk->state)->slots = VF_SLOTS;
 			rk->state->ffn_rows = VF_FFN;
 			rk->state->expert_first = r * G::kLocalExperts;
-			rk->state->services = &rk->services;
+			LingBase(rk->state)->services = &rk->services;
 			M::Shape(rk->state);
-			rk->state->arena_bytes = M::Plan(rk->state, 0, 0u);
+			LingBase(rk->state)->arena_bytes = M::Plan(rk->state, 0, 0u);
 			if ( cudaStreamCreate(&rk->stream) != cudaSuccess ||
-				cudaMalloc((void **)&rk->state->arena, rk->state->arena_bytes) != cudaSuccess ||
-				cudaMemset(rk->state->arena, 0, rk->state->arena_bytes) != cudaSuccess ||
+				cudaMalloc((void **)&LingBase(rk->state)->arena, LingBase(rk->state)->arena_bytes) != cudaSuccess ||
+				cudaMemset(LingBase(rk->state)->arena, 0, LingBase(rk->state)->arena_bytes) != cudaSuccess ||
 				cudaMalloc((void **)&rk->hidden, (uint64_t)VF_MAX_FRAME * G::kHidden * sizeof(uint16_t)) != cudaSuccess ||
 				cudaMalloc((void **)&rk->positions, VF_MAX_FRAME * sizeof(uint32_t)) != cudaSuccess ||
 				cudaMalloc((void **)&rk->sequence_of_row, VF_MAX_FRAME * sizeof(uint32_t)) != cudaSuccess ||
 				cudaMalloc((void **)&rk->context, VF_SLOTS * sizeof(uint32_t)) != cudaSuccess )
 				return 0;
-			M::Plan(rk->state, (uint8_t *)rk->state->arena, 0u);
+			M::Plan(rk->state, (uint8_t *)LingBase(rk->state)->arena, 0u);
 			M::Arrange(rk->state);
 			LingLayer *ly = &rk->state->layers[G::kPhase];
 			ly->input_norm = in_norm;
@@ -1150,7 +1205,7 @@ struct LingTp4Rig
 		{
 			if ( ranks[r].state != 0 )
 			{
-				cudaFree(ranks[r].state->arena);
+				cudaFree(LingBase(ranks[r].state)->arena);
 				free(ranks[r].state);
 			}
 			cudaFree(ranks[r].hidden);
@@ -1267,7 +1322,7 @@ struct LingGqaTp4Rig
 	using G = SmallSolarTp4;
 	using M = LingModel<G>;
 	using S = LingShape<G>;
-	using State = LingState<G>;
+	using State = LingState;
 	static constexpr uint32_t kRanks = 4u;
 	static constexpr uint64_t kRankKv = (uint64_t)VF_SLOTS * VF_PAGES * (S::Kv::kPageBytes / kRanks);
 
@@ -1371,24 +1426,24 @@ struct LingGqaTp4Rig
 			rk->services.context = rk;
 			rk->services.round = Round;
 			rk->state = (State *)calloc(1u, sizeof(State));
-			rk->state->tp_degree = kRanks;
-			rk->state->tp_rank = r;
-			rk->state->max_rows = VF_MAX_FRAME;
-			rk->state->slots = VF_SLOTS;
+			LingBase(rk->state)->tp_degree = kRanks;
+			LingBase(rk->state)->tp_rank = r;
+			LingBase(rk->state)->max_rows = VF_MAX_FRAME;
+			LingBase(rk->state)->slots = VF_SLOTS;
 			rk->state->ffn_rows = VF_FFN;
 			rk->state->expert_first = 0u;
-			rk->state->services = &rk->services;
+			LingBase(rk->state)->services = &rk->services;
 			M::Shape(rk->state);
-			rk->state->arena_bytes = M::Plan(rk->state, 0, 0u);
+			LingBase(rk->state)->arena_bytes = M::Plan(rk->state, 0, 0u);
 			if ( cudaStreamCreate(&rk->stream) != cudaSuccess ||
-				cudaMalloc((void **)&rk->state->arena, rk->state->arena_bytes) != cudaSuccess ||
-				cudaMemset(rk->state->arena, 0, rk->state->arena_bytes) != cudaSuccess ||
+				cudaMalloc((void **)&LingBase(rk->state)->arena, LingBase(rk->state)->arena_bytes) != cudaSuccess ||
+				cudaMemset(LingBase(rk->state)->arena, 0, LingBase(rk->state)->arena_bytes) != cudaSuccess ||
 				cudaMalloc((void **)&rk->hidden, (uint64_t)VF_MAX_FRAME * G::kHidden * sizeof(uint16_t)) != cudaSuccess ||
 				cudaMalloc((void **)&rk->positions, VF_MAX_FRAME * sizeof(uint32_t)) != cudaSuccess ||
 				cudaMalloc((void **)&rk->sequence_of_row, VF_MAX_FRAME * sizeof(uint32_t)) != cudaSuccess ||
 				cudaMalloc((void **)&rk->context, VF_SLOTS * sizeof(uint32_t)) != cudaSuccess )
 				return 0;
-			M::Plan(rk->state, (uint8_t *)rk->state->arena, 0u);
+			M::Plan(rk->state, (uint8_t *)LingBase(rk->state)->arena, 0u);
 			M::Arrange(rk->state);
 			LingLayer *ly = &rk->state->layers[G::kPhase];
 			ly->input_norm = in_norm;
@@ -1492,7 +1547,7 @@ struct LingGqaTp4Rig
 		{
 			if ( ranks[r].state != 0 )
 			{
-				cudaFree(ranks[r].state->arena);
+				cudaFree(LingBase(ranks[r].state)->arena);
 				free(ranks[r].state);
 			}
 			cudaFree(ranks[r].hidden);

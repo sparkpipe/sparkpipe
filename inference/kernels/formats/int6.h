@@ -5,6 +5,7 @@
 #define LM_INT6_VALUES_PER_GROUP 4u
 #define LM_INT6_BYTES_PER_GROUP 3u
 
+#ifdef __cplusplus
 struct LmInt6
 {
 	typedef float Accumulator;
@@ -19,3 +20,4 @@ struct LmInt6
 	static constexpr uint32_t kScaleGroup = 32u;
 	static constexpr float kMax = 31.0f;
 };
+#endif

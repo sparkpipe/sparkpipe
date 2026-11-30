@@ -6,7 +6,8 @@
 #include <vector>
 
 #include "tests/host_cuda/tp_reduce_ref.cuh"
-#include "model-families/k3/source/streamed.cuh"
+#include "model-families/k3/source/streamed.h"
+#include "tests/cuda/k3_test_bridge.cuh"
 #include "inference/kernels/dtype.cuh"
 
 #define MOE_SHARDS 16u
@@ -175,10 +176,10 @@ static void MoeCollective(void *context,void *stream_word,uint32_t layer,uint32_
 static void *MoeRankThread(void *argument)
 {
 	MoeRank *self = (MoeRank *)argument;
-	K3Cuda<LmMxfp4,K3GlobalKv>::Context context;
-	K3CudaContext<LmMxfp4,K3GlobalKv>(&context,(const K3LayerWeights *)0,&self->state,&self->buffers,(K3LayerBuffers *)0,MOE_ROWS,0u,1u,0u,MOE_PACKED,0u,48u,
+	K3SliceCtx context;
+	K3SliceCtxInit(&context,(const K3LayerWeights *)0,&self->state,&self->buffers,(K3LayerBuffers *)0,MOE_ROWS,0u,1u,0u,MOE_PACKED,0u,48u,
 		self->stream);
-	self->status = K3Schedule<K3Cuda<LmMxfp4,K3GlobalKv>>::CellsMoe(context,K3_FIRST_ROUTED_LAYER);
+	self->status = K3SchedCellsMoe(&context,K3_FIRST_ROUTED_LAYER);
 	MOE_CUDA(cudaStreamSynchronize(self->stream));
 	return 0;
 }

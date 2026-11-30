@@ -8,7 +8,7 @@
 #include "inference/kernels/attn_shard.cuh"
 #include "inference/kernels/attn_shard_prefill.cuh"
 #include "inference/kernels/kv_shard.cuh"
-#include "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
+#include "tests/cuda/dsv41_test_bridge.cuh"
 #include "inference/kernels/dtype.cuh"
 
 #define DEGREE 16u
@@ -139,7 +139,7 @@ static uint32_t Case(uint32_t rows, uint32_t first_position)
 		CUDA(cudaMalloc((void **)&pools[rank], bytes));
 		CUDA(cudaMemset(pools[rank], 0, bytes));
 		REQUIRE(LmKvShardViewInitialize<Kv>(&views[rank], pools[rank], table_d, pages, 1u, pages, error_d, shard) == 0);
-		LmKvShardStoreKernel<Kv, 256u><<<keys, 256>>>(views[rank], values, key_sequences_d, key_positions_d, keys, SLOT / 2u);
+		REQUIRE((LmKvShardStoreLaunch<Kv, 256u>(views[rank], values, key_sequences_d, key_positions_d, keys, SLOT / 2u, 0)) == cudaSuccess);
 		CUDA(cudaMemcpy(gathered + (uint64_t)rank * query_stride, queries + (uint64_t)rank * rows * LOCAL * LATENT,
 			(uint64_t)rows * LOCAL * LATENT * 2u, cudaMemcpyDeviceToDevice));
 	}
