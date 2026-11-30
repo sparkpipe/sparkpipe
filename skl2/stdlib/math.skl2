@@ -432,10 +432,10 @@
 @export macro g4_softplus_gate_f32(x, out_v) { reg f32 sp_ = 0.0f; softplus_exact_f32(x, sp_); out_v = bf16_lo(f32_to_bf16(sp_)); }
 @export macro g4_sigmoid_round_f32(g, out_s) { reg f32 sv_ = 0.0f; sigmoid_exact_f32(g, sv_); out_s = bf16_lo(f32_to_bf16(sv_)); }
 @export macro g4_rope_pair_scaled_f32(lo, hi, angle, rope_scale, out_lo, out_hi) {
-    reg f32 sn_ = 0.0f; reg f32 cs_ = 0.0f; sincos_pos_f32(angle, sn_, cs_); reg f32 cr_ = bf16_lo(f32_to_bf16(cs_ * rope_scale));
-    reg f32 sr_ = bf16_lo(f32_to_bf16(sn_ * rope_scale));
-    out_lo = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(lo * cr_)) + bf16_lo(f32_to_bf16((0.0f - hi) * sr_))));
-    out_hi = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(hi * cr_)) + bf16_lo(f32_to_bf16(lo * sr_))));
+    reg f32 _s_lo = lo; reg f32 _s_hi = hi; reg f32 sn_ = 0.0f; reg f32 cs_ = 0.0f; sincos_pos_f32(angle, sn_, cs_);
+    reg f32 cr_ = bf16_lo(f32_to_bf16(cs_ * rope_scale)); reg f32 sr_ = bf16_lo(f32_to_bf16(sn_ * rope_scale));
+    out_lo = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(_s_lo * cr_)) + bf16_lo(f32_to_bf16((0.0f - _s_hi) * sr_))));
+    out_hi = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(_s_hi * cr_)) + bf16_lo(f32_to_bf16(_s_lo * sr_))));
 }
 @export macro g4_norm_gain_rt(round_first, x, scale, w, out_v) {
     reg f32 xs_ = x * scale; if (round_first != 0) { xs_ = bf16_lo(f32_to_bf16(xs_)); }
@@ -590,7 +590,7 @@
     if (neg != 0 && (rl | rh) != 0) { rl = 0 - rl; rh = (0 - rh) - ((rl != 0) ? 1 : 0); } out_lo = rl; out_hi = rh;
 }
 @export macro u64_mul_lo_parts(a_lo, a_hi, b_lo, b_hi, out_lo, out_hi) {
-    reg u64 p_ = mul_wide_u32(a_lo, b_lo); out_lo = p_[0]; out_hi = p_[1] + a_lo * b_hi + a_hi * b_lo;
+    reg u32 _s_alo = a_lo; reg u32 _s_ahi = a_hi; reg u64 p_ = mul_wide_u32(_s_alo, b_lo); out_lo = p_[0]; out_hi = p_[1] + _s_alo * b_hi + _s_ahi * b_lo;
 }
 @export macro seq_lane_bounds_or_exit(seq_row_begin, row_count, seq, out_beg, out_cnt) {
     out_beg = ldg32_persist(ptr_add(seq_row_begin, seq, 4));

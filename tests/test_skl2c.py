@@ -1322,11 +1322,30 @@ def test_assignment_widths_unset_registers_and_constant_rules():
         expect_error(bad, "E_CONST")
 
 
+def test_accuracy_invariants():
+    import re
+    math_src = (SKL2_DIR / "stdlib" / "math.skl2").read_text(encoding="utf-8")
+    m_rope = re.search(r"macro g4_rope_pair_scaled_f32\([^\)]*\)\s*\{([^}]*)\}", math_src, re.S)
+    assert m_rope and "_s_lo = lo" in m_rope.group(1) and "_s_hi = hi" in m_rope.group(1), "g4_rope_pair_scaled_f32 must snapshot lo/hi before writing out_lo"
+    m_mul = re.search(r"macro u64_mul_lo_parts\([^\)]*\)\s*\{([^}]*)\}", math_src, re.S)
+    assert m_mul and "_s_alo = a_lo" in m_mul.group(1) and "_s_ahi = a_hi" in m_mul.group(1), "u64_mul_lo_parts must snapshot a_lo/a_hi before writing out_lo"
+    sm_src = (SKL2_DIR / "kernels" / "stage_mem.skl2").read_text(encoding="utf-8")
+    assert "ptr_add(payload, loc_lo * head_dim" not in sm_src, "ngram_gather_tpl must use 64-bit nested ptr_add(ptr_add(...)) to avoid 32-bit overflow"
+    assert "ptr_add(scale, loc_lo * (head_dim >> 5)" not in sm_src, "ngram_gather_tpl scale load must use 64-bit nested ptr_add"
+    nr_src = (SKL2_DIR / "kernels" / "norm_rope.skl2").read_text(encoding="utf-8")
+    assert "(lds32(red, 0) + lds32(red, 2)) + (lds32(red, 1) + lds32(red, 3))" in nr_src, "k3_fold_l2_norm_128 must match k3_kda_prep_finish_128 (0+2)+(1+3) sum order"
+    assert "(lds32(red, 4) + lds32(red, 6)) + (lds32(red, 5) + lds32(red, 7))" in nr_src, "k3_fold_l2_norm_128 key norm must match (0+2)+(1+3) sum order"
+    for rel in ("runtime/device/cuda/device_cuda.c", "runtime/device/cuda/launch_cuda.h"):
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        assert "49152u" not in src, f"{rel} must not pre-seed max_dyn to 49152u (skips CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES when static+dynamic > 48 KiB)"
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
     test_skl2c_1_2_audit_hardening()
     test_assignment_widths_unset_registers_and_constant_rules()
+    test_accuracy_invariants()
     test_wide_operands_are_aligned()
     test_loop_condition_short_circuit()
     test_allreduce_stdlib_update_propagates_to_unpinned_and_preserves_pinned()
