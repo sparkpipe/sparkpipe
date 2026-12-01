@@ -59,15 +59,7 @@ typedef struct CudaStagePackStateC
 	uint32_t pack_open;
 } CudaStagePackStateC;
 
-#ifdef __cplusplus
-struct CudaStagePackState : CudaStageState
-{
-	SparkNamedPack pack;
-	uint32_t pack_open;
-};
-#else
 typedef CudaStagePackStateC CudaStagePackState;
-#endif
 
 typedef struct CudaStageSlice
 {
@@ -102,43 +94,6 @@ typedef struct CudaStageTensors
 	CudaStageTensor entries[CUDA_STAGE_MAX_TENSORS];
 	uint32_t count;
 	uint32_t overflow;
-#ifdef __cplusplus
-	template<class T>
-	void Add(const char *name, const char *kind, uint64_t bytes, T **field, uint32_t rows = 0u)
-	{
-		if ( count == CUDA_STAGE_MAX_TENSORS ) { overflow = 1u; return; }
-		snprintf(entries[count].name, sizeof(entries[count].name), "%s", name);
-		entries[count].kind = kind;
-		entries[count].bytes = bytes;
-		entries[count].field = (const void **)field;
-		entries[count].rows = rows;
-		count++;
-	}
-	template<class T>
-	void AddScaled(const char *name, const char *suffix, const char *kind, uint64_t bytes, T **field, uint32_t rows = 0u)
-	{
-		char scaled[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-		snprintf(scaled, sizeof(scaled), "%s%s", name, suffix);
-		Add(scaled, kind, bytes, field, rows);
-	}
-	template<class W, class S>
-	void AddFp8Block(const char *name, uint64_t rows, uint32_t columns, uint32_t block, W **weight, S **scale, uint32_t check_rows = 0u)
-	{
-		Add(name, "fp8_e4m3", rows * columns, weight, check_rows);
-		AddScaled(name, ".scale", "f32", rows * ((columns + block - 1u) / block) * sizeof(float), scale, check_rows);
-	}
-	template<class W, class S>
-	SparkStatus AddFp8Block(const char *tag, uint32_t layer, const char *name, uint64_t rows, uint32_t columns, uint32_t block, W **weight, S **scale)
-	{
-		if ( columns % block != 0u )
-		{
-			fprintf(stderr, "%s: layer %u %s has %u columns, not whole %u-column fp8 blocks\n", tag, layer, name, columns, block);
-			SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
-		}
-		AddFp8Block(name, rows, columns, block, weight, scale);
-		return SPARK_STATUS_OK;
-	}
-#endif
 } CudaStageTensors;
 
 static inline void CudaStageTensorsAdd(CudaStageTensors *t, const char *name, const char *kind, uint64_t bytes, const void **field, uint32_t rows)

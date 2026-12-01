@@ -1129,12 +1129,6 @@ STAGE_RUNNER_OBJECT = $(STAGE_RUNNER_CUDA_OBJ)
 define nvcc_module
 rm -rf $@.kernels && mkdir -p $@.kernels && { $(NVCC) $(NVCCFLAGS)$(if $(ADAPTER_NVCC_FLAGS), $(ADAPTER_NVCC_FLAGS)) $(MODULE_KERNELS_FLAGS) $(1) -o $@ || { status=$$?; rm -rf $@ $@.kernels; exit $$status; }; } && { python3 -I tools/module_kernels.py --module $@ --nvcc $(NVCC) --flags="$(NVCCFLAGS)" --arch $(CUDA_ARCH) $(filter %.cu,$(1)) || { rm -f $@; exit 1; }; }
 endef
-define nvrm_cxx_module
-rm -rf $@.kernels $@.obj && mkdir -p $(@D) $@.kernels $@.obj && { set -e; objs=""; i=0; \
-for f in $(filter %.c,$(1)); do i=$$((i+1)); $(CC) $(CFLAGS) -fPIC $(filter -I% -D%,$(1)) -DSPARKPIPE_DEVICE_NVRM -c "$$f" -o "$@.obj/c$$i.o"; objs="$$objs $@.obj/c$$i.o"; done; \
-for f in $(filter %.cu,$(1)); do i=$$((i+1)); $(CXX) -std=c++17 -O3 -fPIC -pthread $(ARCH_TUNE_FLAGS) $(filter -I% -D%,$(1)) -DSPARKPIPE_DEVICE_NVRM -DSPARKPIPE_SKL2_HOST_LAUNCH -x c++ -c "$$f" -o "$@.obj/x$$i.o"; objs="$$objs $@.obj/x$$i.o"; done; \
-$(CXX) $(SHARED_LIBRARY_FLAGS) -pthread $$objs $(filter %.o %.a,$(1)) $(filter -L% -l% -Wl%,$(1)) -o $@ && rm -rf $@.obj; } || { status=$$?; rm -rf $@ $@.kernels $@.obj; exit $$status; }
-endef
 define c_adapter_module
 if [ -n "$(ADAPTER_NO_NVCC)" ] || [ -f "$(CUDA_HOME)/include/cuda_runtime_api.h" ]; then \
 rm -rf $@.kernels $@.obj && mkdir -p $(@D) $@.kernels $@.obj && { set -e; objs=""; i=0; \
@@ -1143,7 +1137,7 @@ $(CC) $(SHARED_LIBRARY_FLAGS) -pthread $$objs $(filter %.o %.a,$(1)) $(filter -L
 else echo "SKIP $@ (no CUDA runtime headers on this host; spark-gated artifact)"; fi
 endef
 define adapter_module
-@if [ -z "$(filter %.cu %.cpp,$(1))" ]; then $(call c_adapter_module,$(1)); elif [ -n "$(ADAPTER_NO_NVCC)" ]; then $(call nvrm_cxx_module,$(1)); elif command -v $(NVCC) >/dev/null 2>&1; then $(call nvcc_module,$(1)); else echo "SKIP $@ (nvcc unavailable on this host; spark-gated artifact)"; fi
+@$(call c_adapter_module,$(1))
 endef
 SKL2_BUILD_DIR := build
 SKL2_ALLREDUCE_POLICY_H := $(SKL2_BUILD_DIR)/skl2_allreduce_policy.h
@@ -2149,13 +2143,12 @@ build/test_metal_kernels: tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) $(DEV
 
 DEVICE_RUNNER_SOURCES := inference/runner/device_stage_runner.c inference/runner/device_stage_model.c inference/runner/device_layers.c inference/runner/device_collective.c inference/runner/device_collective_tcp.c $(DEVICE_OPS_SOURCES) runtime/named_pack.c runtime/json.c runtime/filesystem.c src/spark_sha256.c
 DEVICE_RUNNER_INCLUDE_FLAGS := -Imodel-families/common/include
-DEVICE_RUNNER_HEADERS := inference/runner/device_stage_runner.h inference/runner/device_stage_model.h inference/runner/device_stage_cxx.h inference/runner/device_layers.h inference/runner/device_collective.h $(DEVICE_OPS_HEADERS) include/sparkpipe/spark_stage_runner_model.h model-families/common/include/sparkpipe/spark_rope_plan.h
+DEVICE_RUNNER_HEADERS := inference/runner/device_stage_runner.h inference/runner/device_stage_model.h inference/runner/device_stage_c.h inference/runner/device_layers.h inference/runner/device_collective.h $(DEVICE_OPS_HEADERS) include/sparkpipe/spark_stage_runner_model.h model-families/common/include/sparkpipe/spark_rope_plan.h
 DEVICE_SERVING_SOURCES := inference/runner/stage_serving_adapter.c inference/runner/device_serving_runner.c runtime/stage_kv_binding.c runtime/kv_device_copy.c \
 	runtime/stage_module_claims.c runtime/model_serving_adapter.c runtime/spark_weightd_memory.c runtime/spark_weightd_absent.c \
 	ring/transport/tp_device_collective_absent.c cache/kv_ledger.c cache/kv_snapshot_purge.c $(SPARKPIPE_CACHE_SOURCES)
-QWEN38_DEVICE_SOURCES := model-families/qwen38/device/qwen38_device_stage.cpp
+QWEN38_DEVICE_SOURCES := model-families/qwen38/device/qwen38_device_stage.c
 QWEN38_DEVICE_HEADERS := model-families/qwen38/include/sparkpipe/spark_qwen38_family.h model-families/qwen38/include/sparkpipe/spark_qwen38_device_stage.h \
-	model-families/qwen38/include/sparkpipe/spark_qwen35_small_geometry.h \
 	modules/qwen38_27b_resident_decode_stage/include/sparkpipe/spark_qwen38_27b_stage_model.h \
 	modules/qwen38_flash_resident_decode_stage/include/sparkpipe/spark_qwen38_flash_stage_model.h \
 	modules/qwen38_max_resident_decode_stage/include/sparkpipe/spark_qwen38_max_stage_model.h
@@ -2165,24 +2158,24 @@ QWEN38_DEVICE_OBJECT := build/metal/qwen38_device_stage.o
 
 $(QWEN38_DEVICE_OBJECT): $(QWEN38_DEVICE_SOURCES) $(QWEN38_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CXX) $(CORE_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(CXXFLAGS) -c $(QWEN38_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(QWEN38_DEVICE_SOURCES) -o $@
 QWEN38_27B_BF16_TP1_METAL_SERVING_ADAPTER := build/libqwen38_27b_bf16_tp1_metal_serving_adapter.$(SHARED_LIBRARY_EXT)
 
 $(QWEN38_27B_BF16_TP1_METAL_SERVING_ADAPTER): modules/qwen38_27b_resident_decode_stage/source/spark_qwen38_27b_stage_serving.c $(DEVICE_SERVING_SOURCES) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(QWEN38_DEVICE_OBJECT) $(QWEN38_27B_TP16_CONTRACT) $(CORE_LIBRARY) $(DEVICE_METAL_LIBRARY) | build
-	@if [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC $(SHARED_LIBRARY_FLAGS) -DQWEN38_27B_BF16=1 -DQWEN38_27B_DEVICE_STAGE=1 -DQWEN38_27B_CONTRACT_SHA256=\"$(QWEN38_27B_TP16_CONTRACT_SHA256)\" $(filter %.c,$^) $(QWEN38_DEVICE_OBJECT) $(CORE_LIBRARY) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lc++ -lm -o $@; else echo "SKIP $(notdir $@) (no Metal device library)"; fi
+	@if [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC $(SHARED_LIBRARY_FLAGS) -DQWEN38_27B_BF16=1 -DQWEN38_27B_DEVICE_STAGE=1 -DQWEN38_27B_CONTRACT_SHA256=\"$(QWEN38_27B_TP16_CONTRACT_SHA256)\" $(filter %.c,$^) $(QWEN38_DEVICE_OBJECT) $(CORE_LIBRARY) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP $(notdir $@) (no Metal device library)"; fi
 QWEN35_4B_CONTRACT := model_contracts/qwen35_4b_authoritative.json
 QWEN35_4B_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(QWEN35_4B_CONTRACT)"; else shasum -a 256 "$(QWEN35_4B_CONTRACT)"; fi | awk '{print $$1}')
 QWEN35_4B_BF16_TP1_METAL_SERVING_ADAPTER := build/libqwen35_4b_bf16_tp1_metal_serving_adapter.$(SHARED_LIBRARY_EXT)
 
 $(QWEN35_4B_BF16_TP1_METAL_SERVING_ADAPTER): modules/qwen35_small_stage/source/spark_qwen35_small_stage_serving.c $(DEVICE_SERVING_SOURCES) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(QWEN38_DEVICE_OBJECT) $(QWEN35_4B_CONTRACT) $(CORE_LIBRARY) $(DEVICE_METAL_LIBRARY) | build
-	@if [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC $(SHARED_LIBRARY_FLAGS) -DQWEN35_4B=1 -DQWEN35_SMALL_CONTRACT_SHA256=\"$(QWEN35_4B_CONTRACT_SHA256)\" $(filter %.c,$^) $(QWEN38_DEVICE_OBJECT) $(CORE_LIBRARY) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lc++ -lm -o $@; else echo "SKIP $(notdir $@) (no Metal device library)"; fi
+	@if [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC $(SHARED_LIBRARY_FLAGS) -DQWEN35_4B=1 -DQWEN35_SMALL_CONTRACT_SHA256=\"$(QWEN35_4B_CONTRACT_SHA256)\" $(filter %.c,$^) $(QWEN38_DEVICE_OBJECT) $(CORE_LIBRARY) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP $(notdir $@) (no Metal device library)"; fi
 QWEN35_2B_CONTRACT := model_contracts/qwen35_2b_authoritative.json
 QWEN35_2B_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(QWEN35_2B_CONTRACT)"; else shasum -a 256 "$(QWEN35_2B_CONTRACT)"; fi | awk '{print $$1}')
 QWEN35_2B_BF16_TP1_METAL_SERVING_ADAPTER := build/libqwen35_2b_bf16_tp1_metal_serving_adapter.$(SHARED_LIBRARY_EXT)
 
 $(QWEN35_2B_BF16_TP1_METAL_SERVING_ADAPTER): modules/qwen35_small_stage/source/spark_qwen35_small_stage_serving.c $(DEVICE_SERVING_SOURCES) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(QWEN38_DEVICE_OBJECT) $(QWEN35_2B_CONTRACT) $(CORE_LIBRARY) $(DEVICE_METAL_LIBRARY) | build
-	@if [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC $(SHARED_LIBRARY_FLAGS) -DQWEN35_2B=1 -DQWEN35_SMALL_CONTRACT_SHA256=\"$(QWEN35_2B_CONTRACT_SHA256)\" $(filter %.c,$^) $(QWEN38_DEVICE_OBJECT) $(CORE_LIBRARY) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lc++ -lm -o $@; else echo "SKIP $(notdir $@) (no Metal device library)"; fi
-GEMMA4_DEVICE_SOURCES := model-families/gemma4/device/gemma4_device_stage.cpp
+	@if [ -f "$(DEVICE_METAL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC $(SHARED_LIBRARY_FLAGS) -DQWEN35_2B=1 -DQWEN35_SMALL_CONTRACT_SHA256=\"$(QWEN35_2B_CONTRACT_SHA256)\" $(filter %.c,$^) $(QWEN38_DEVICE_OBJECT) $(CORE_LIBRARY) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP $(notdir $@) (no Metal device library)"; fi
+GEMMA4_DEVICE_SOURCES := model-families/gemma4/device/gemma4_device_stage.c
 GEMMA4_DEVICE_HEADERS := model-families/gemma4/include/sparkpipe/spark_gemma4_family.h model-families/gemma4/include/sparkpipe/spark_gemma4_device_stage.h \
 	modules/gemma4_26b_resident_decode_stage/include/sparkpipe/spark_gemma4_26b_stage_model.h \
 	modules/gemma4_31b_resident_decode_stage/include/sparkpipe/spark_gemma4_31b_stage_model.h \
@@ -2196,9 +2189,9 @@ GEMMA4_DEVICE_OBJECT := build/metal/gemma4_device_stage.o
 
 $(GEMMA4_DEVICE_OBJECT): $(GEMMA4_DEVICE_SOURCES) $(GEMMA4_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CXX) $(CORE_INCLUDE_FLAGS) $(GEMMA4_DEVICE_INCLUDE_FLAGS) $(CXXFLAGS) -c $(GEMMA4_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(GEMMA4_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(GEMMA4_DEVICE_SOURCES) -o $@
 
-MIMO26_DEVICE_SOURCES := model-families/mimo26/device/mimo26_device_stage.cpp
+MIMO26_DEVICE_SOURCES := model-families/mimo26/device/mimo26_device_stage.c
 MIMO26_DEVICE_HEADERS := model-families/mimo26/include/sparkpipe/spark_mimo26_family.h model-families/mimo26/include/sparkpipe/spark_mimo26_device_stage.h \
 	modules/mimo26_flash_tp16_resident_decode_stage/include/sparkpipe/spark_mimo26_flash_tp16_stage_model.h \
 	modules/mimo26_pro_tp16_resident_decode_stage/include/sparkpipe/spark_mimo26_pro_tp16_stage_model.h
@@ -2208,9 +2201,9 @@ MIMO26_DEVICE_OBJECT := build/metal/mimo26_device_stage.o
 
 $(MIMO26_DEVICE_OBJECT): $(MIMO26_DEVICE_SOURCES) $(MIMO26_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CXX) $(CORE_INCLUDE_FLAGS) $(MIMO26_DEVICE_INCLUDE_FLAGS) $(CXXFLAGS) -c $(MIMO26_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(MIMO26_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(MIMO26_DEVICE_SOURCES) -o $@
 
-LING_DEVICE_SOURCES := model-families/ling/device/ling_device_stage.cpp
+LING_DEVICE_SOURCES := model-families/ling/device/ling_device_stage.c
 LING_DEVICE_HEADERS := model-families/ling/include/sparkpipe/spark_ling_family.h model-families/ling/include/sparkpipe/spark_ling_device_stage.h \
 	modules/ling3_resident_decode_stage/include/sparkpipe/spark_ling3_stage_model.h \
 	modules/solar_open2_tp16_resident_decode_stage/include/sparkpipe/spark_solar_open2_tp16_stage_model.h
@@ -2219,9 +2212,9 @@ LING_DEVICE_OBJECT := build/metal/ling_device_stage.o
 
 $(LING_DEVICE_OBJECT): $(LING_DEVICE_SOURCES) $(LING_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CXX) $(CORE_INCLUDE_FLAGS) $(LING_DEVICE_INCLUDE_FLAGS) $(CXXFLAGS) -c $(LING_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(LING_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(LING_DEVICE_SOURCES) -o $@
 
-HY4_DEVICE_SOURCES := model-families/hy4/device/hy4_device_stage.cpp
+HY4_DEVICE_SOURCES := model-families/hy4/device/hy4_device_stage.c
 HY4_DEVICE_HEADERS := model-families/hy4/include/sparkpipe/spark_hy4_family.h model-families/hy4/include/sparkpipe/spark_hy4_device_stage.h \
 	modules/hy4_tp16_resident_decode_stage/include/sparkpipe/spark_hy4_tp16_stage_model.h
 HY4_DEVICE_INCLUDE_FLAGS := -Imodel-families/hy4/include -Imodules/hy4_tp16_resident_decode_stage/include
@@ -2229,9 +2222,9 @@ HY4_DEVICE_OBJECT := build/metal/hy4_device_stage.o
 
 $(HY4_DEVICE_OBJECT): $(HY4_DEVICE_SOURCES) $(HY4_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CXX) $(CORE_INCLUDE_FLAGS) $(HY4_DEVICE_INCLUDE_FLAGS) $(CXXFLAGS) -c $(HY4_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(HY4_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(HY4_DEVICE_SOURCES) -o $@
 
-GLM5_NEXT_DEVICE_SOURCES := model-families/glm5_next/device/glm5_next_device_stage.cpp
+GLM5_NEXT_DEVICE_SOURCES := model-families/glm5_next/device/glm5_next_device_stage.c
 GLM5_NEXT_DEVICE_HEADERS := model-families/glm5_next/include/sparkpipe/spark_glm5_next_family.h \
 	model-families/glm5_next/include/sparkpipe/spark_glm5_next_device_stage.h model-families/glm5_next/include/sparkpipe/spark_glm5_next_model.h \
 	modules/glm53_flash_tp16_resident_decode_stage/include/sparkpipe/spark_glm53_flash_tp16_stage_model.h
@@ -2240,9 +2233,9 @@ GLM5_NEXT_DEVICE_OBJECT := build/metal/glm5_next_device_stage.o
 
 $(GLM5_NEXT_DEVICE_OBJECT): $(GLM5_NEXT_DEVICE_SOURCES) $(GLM5_NEXT_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CXX) $(CORE_INCLUDE_FLAGS) $(GLM5_NEXT_DEVICE_INCLUDE_FLAGS) $(CXXFLAGS) -c $(GLM5_NEXT_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(GLM5_NEXT_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(GLM5_NEXT_DEVICE_SOURCES) -o $@
 
-GLM52_DEVICE_SOURCES := model-families/glm52/device/glm52_device_stage.cpp
+GLM52_DEVICE_SOURCES := model-families/glm52/device/glm52_device_stage.c
 GLM52_DEVICE_HEADERS := model-families/glm52/include/sparkpipe/spark_glm52_family.h model-families/glm52/include/sparkpipe/spark_glm52_device_stage.h \
 	model-families/glm52/include/sparkpipe/spark_glm52_model.h modules/axk2_tp16_resident_decode_stage/include/sparkpipe/spark_axk2_tp16_stage_model.h
 GLM52_DEVICE_INCLUDE_FLAGS := -Imodel-families/glm52/include -Imodules/axk2_tp16_resident_decode_stage/include
@@ -2250,9 +2243,9 @@ GLM52_DEVICE_OBJECT := build/metal/glm52_device_stage.o
 
 $(GLM52_DEVICE_OBJECT): $(GLM52_DEVICE_SOURCES) $(GLM52_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CXX) $(CORE_INCLUDE_FLAGS) $(GLM52_DEVICE_INCLUDE_FLAGS) $(CXXFLAGS) -c $(GLM52_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(GLM52_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(GLM52_DEVICE_SOURCES) -o $@
 
-DSV41_DEVICE_SOURCES := model-families/dsv41_flash/device/dsv41_flash_device_stage.cpp
+DSV41_DEVICE_SOURCES := model-families/dsv41_flash/device/dsv41_flash_device_stage.c
 DSV41_DEVICE_HEADERS := model-families/dsv41_flash/include/sparkpipe/spark_dsv41_flash_family.h \
 	model-families/dsv41_flash/include/sparkpipe/spark_dsv41_flash_device_stage.h model-families/dsv41_flash/include/sparkpipe/spark_dsv41_flash_model.h \
 	model-families/dsv41_flash/include/sparkpipe/llm_defines.h
@@ -2261,9 +2254,9 @@ DSV41_DEVICE_OBJECT := build/metal/dsv41_flash_device_stage.o
 
 $(DSV41_DEVICE_OBJECT): $(DSV41_DEVICE_SOURCES) $(DSV41_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CXX) $(CORE_INCLUDE_FLAGS) $(DSV41_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CXXFLAGS) -c $(DSV41_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(DSV41_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(DSV41_DEVICE_SOURCES) -o $@
 
-K3_DEVICE_SOURCES := model-families/k3/device/k3_device_stage.cpp
+K3_DEVICE_SOURCES := model-families/k3/device/k3_device_stage.c
 K3_DEVICE_HEADERS := model-families/k3/include/sparkpipe/spark_k3_family.h model-families/k3/include/sparkpipe/spark_k3_device_stage.h \
 	model-families/k3/source/config.h
 K3_DEVICE_INCLUDE_FLAGS := -Imodel-families/k3/include
@@ -2271,9 +2264,9 @@ K3_DEVICE_OBJECT := build/metal/k3_device_stage.o
 
 $(K3_DEVICE_OBJECT): $(K3_DEVICE_SOURCES) $(K3_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CXX) $(CORE_INCLUDE_FLAGS) $(K3_DEVICE_INCLUDE_FLAGS) $(CXXFLAGS) -c $(K3_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(K3_DEVICE_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(K3_DEVICE_SOURCES) -o $@
 
-MOTIF_DEVICE_SOURCES := model-families/motif/device/motif_device_stage.cpp
+MOTIF_DEVICE_SOURCES := model-families/motif/device/motif_device_stage.c
 MOTIF_DEVICE_HEADERS := model-families/motif/include/sparkpipe/spark_motif_family.h model-families/motif/include/sparkpipe/spark_motif_device_stage.h \
 	model-families/motif/include/sparkpipe/spark_motif_model.h modules/motif3_tp16_resident_decode_stage/include/sparkpipe/spark_motif3_tp16_stage_model.h
 MOTIF_DEVICE_INCLUDE_FLAGS := -Imodel-families/motif/include -Imodules/motif3_tp16_resident_decode_stage/include
@@ -2281,10 +2274,10 @@ MOTIF_DEVICE_OBJECT := build/metal/motif_device_stage.o
 
 $(MOTIF_DEVICE_OBJECT): $(MOTIF_DEVICE_SOURCES) $(MOTIF_DEVICE_HEADERS) $(DEVICE_RUNNER_HEADERS) | build
 	@mkdir -p $(dir $@)
-	$(CXX) $(CORE_INCLUDE_FLAGS) $(MOTIF_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CXXFLAGS) -c $(MOTIF_DEVICE_SOURCES) -o $@
+	$(CC) $(CORE_INCLUDE_FLAGS) $(MOTIF_DEVICE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(CFLAGS) -fPIC -c $(MOTIF_DEVICE_SOURCES) -o $@
 
 build/metal_stage_run: tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(QWEN38_DEVICE_OBJECT) $(GEMMA4_DEVICE_OBJECT) $(MIMO26_DEVICE_OBJECT) $(LING_DEVICE_OBJECT) $(GLM5_NEXT_DEVICE_OBJECT) $(HY4_DEVICE_OBJECT) $(GLM52_DEVICE_OBJECT) $(DSV41_DEVICE_OBJECT) $(K3_DEVICE_OBJECT) $(MOTIF_DEVICE_OBJECT) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) | build
-	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(GEMMA4_DEVICE_INCLUDE_FLAGS) $(MIMO26_DEVICE_INCLUDE_FLAGS) $(LING_DEVICE_INCLUDE_FLAGS) $(GLM5_NEXT_DEVICE_INCLUDE_FLAGS) $(HY4_DEVICE_INCLUDE_FLAGS) $(GLM52_DEVICE_INCLUDE_FLAGS) $(DSV41_DEVICE_INCLUDE_FLAGS) $(K3_DEVICE_INCLUDE_FLAGS) $(MOTIF_DEVICE_INCLUDE_FLAGS) $(CFLAGS) tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(QWEN38_DEVICE_OBJECT) $(GEMMA4_DEVICE_OBJECT) $(MIMO26_DEVICE_OBJECT) $(LING_DEVICE_OBJECT) $(GLM5_NEXT_DEVICE_OBJECT) $(HY4_DEVICE_OBJECT) $(GLM52_DEVICE_OBJECT) $(DSV41_DEVICE_OBJECT) $(K3_DEVICE_OBJECT) $(MOTIF_DEVICE_OBJECT) $(DEVICE_RUNNER_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lc++ -lm -o $@; else echo "SKIP metal_stage_run (no Metal device or kernel library)"; fi
+	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(GEMMA4_DEVICE_INCLUDE_FLAGS) $(MIMO26_DEVICE_INCLUDE_FLAGS) $(LING_DEVICE_INCLUDE_FLAGS) $(GLM5_NEXT_DEVICE_INCLUDE_FLAGS) $(HY4_DEVICE_INCLUDE_FLAGS) $(GLM52_DEVICE_INCLUDE_FLAGS) $(DSV41_DEVICE_INCLUDE_FLAGS) $(K3_DEVICE_INCLUDE_FLAGS) $(MOTIF_DEVICE_INCLUDE_FLAGS) $(CFLAGS) tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(QWEN38_DEVICE_OBJECT) $(GEMMA4_DEVICE_OBJECT) $(MIMO26_DEVICE_OBJECT) $(LING_DEVICE_OBJECT) $(GLM5_NEXT_DEVICE_OBJECT) $(HY4_DEVICE_OBJECT) $(GLM52_DEVICE_OBJECT) $(DSV41_DEVICE_OBJECT) $(K3_DEVICE_OBJECT) $(MOTIF_DEVICE_OBJECT) $(DEVICE_RUNNER_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP metal_stage_run (no Metal device or kernel library)"; fi
 
 build/qwen38_27b_reference: tools/qwen38_27b_reference.c tools/token_prompts.c runtime/json.c runtime/filesystem.c | build
 	@if [ "$(UNAME_S)" = Darwin ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -fblocks -DACCELERATE_NEW_LAPACK tools/qwen38_27b_reference.c tools/token_prompts.c runtime/json.c runtime/filesystem.c -framework Accelerate $(LDLIBS) -lm -o $@; else echo "SKIP qwen38_27b_reference (it uses the Accelerate BLAS)"; fi
@@ -2701,13 +2694,13 @@ build/test_four_family_tap_plan: tests/test_four_family_tap_plan.cu tests/cuda/v
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/glm52/source -Imodel-families/glm52/include -Imodel-families/glm5_next/source -Imodel-families/glm5_next/include -Imodel-families/gemma4/source -Imodel-families/gemma4/include -Imodules/glm53_full_tp16_resident_decode_stage/include -Imodules/axk2_tp16_resident_decode_stage/include -Imodules/glm53_flash_tp16_resident_decode_stage/include -Imodules/kexaone2_tp16_resident_decode_stage/include -Imodules/gemma4_31b_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(DEVICE_CUDA_NVCC_LINK) $(SPARKPIPE_CUDA_RUNTIME_LINK) -lcuda -o $@; else echo "SKIP test_four_family_tap_plan (no nvcc on this host)"; fi
 build/test_hy4_verify_frames: tests/test_hy4_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_HY4_EMBEDDED) model-families/hy4/source/hy4_stage.h $(wildcard modules/hy4_tp16_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/hy4/include -Imodel-families/hy4/source -Imodules/hy4_tp16_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(DEVICE_CUDA_NVCC_LINK) $(SPARKPIPE_CUDA_RUNTIME_LINK) -lcuda -o $@; else echo "SKIP test_hy4_verify_frames (no nvcc on this host)"; fi
-build/test_exact_grouped_experts: tests/test_exact_grouped_experts.cu tests/cuda/verify_frames_common.cuh inference/kernels/skinny.cuh inference/kernels/weight_codec.cuh $(CUDA_HEADER_DEPS) | build
+build/test_exact_grouped_experts: tests/test_exact_grouped_experts.cu tests/cuda/verify_frames_common.cuh inference/kernels/skinny.cuh inference/kernels/weight_codec.h $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@; else echo "SKIP test_exact_grouped_experts (no nvcc on this host)"; fi
-build/test_exact_dense_rows: tests/test_exact_dense_rows.cu tests/cuda/verify_frames_common.cuh inference/kernels/skinny.cuh inference/kernels/weight_codec.cuh $(CUDA_HEADER_DEPS) | build
+build/test_exact_dense_rows: tests/test_exact_dense_rows.cu tests/cuda/verify_frames_common.cuh inference/kernels/skinny.cuh inference/kernels/weight_codec.h $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@; else echo "SKIP test_exact_dense_rows (no nvcc on this host)"; fi
-build/exact_dense_rows_bench: tools/exact_dense_rows_bench.cu inference/kernels/skinny.cuh inference/kernels/weight_codec.cuh model-families/glm52/include/sparkpipe/spark_glm52_model.h modules/hy4_tp16_resident_decode_stage/include/sparkpipe/spark_hy4_tp16_stage_model.h $(CUDA_HEADER_DEPS) | build
+build/exact_dense_rows_bench: tools/exact_dense_rows_bench.cu inference/kernels/skinny.cuh inference/kernels/weight_codec.h model-families/glm52/include/sparkpipe/spark_glm52_model.h modules/hy4_tp16_resident_decode_stage/include/sparkpipe/spark_hy4_tp16_stage_model.h $(CUDA_HEADER_DEPS) | build
 	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Imodel-families/glm52/include -Imodel-families/hy4/include -Imodules/hy4_tp16_resident_decode_stage/include -Itests/cuda_helpers $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@
-build/exact_grouped_experts_bench: tools/exact_grouped_experts_bench.cu inference/kernels/skinny.cuh inference/kernels/weight_codec.cuh model-families/glm52/include/sparkpipe/spark_glm52_model.h $(CUDA_HEADER_DEPS) | build
+build/exact_grouped_experts_bench: tools/exact_grouped_experts_bench.cu inference/kernels/skinny.cuh inference/kernels/weight_codec.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(CUDA_HEADER_DEPS) | build
 	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Imodel-families/glm52/include -Itests/cuda_helpers $< -L$(CUDA_HOME)/lib64 -lcudart -lcuda -o $@
 build/test_mimo26_verify_frames: tests/test_mimo26_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_MIMO26_EMBEDDED) model-families/mimo26/source/mimo26_stage.h $(wildcard modules/mimo26_flash_tp16_resident_decode_stage/source/*.c modules/mimo26_pro_tp16_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/mimo26/include -Imodel-families/mimo26/source -Imodules/mimo26_flash_tp16_resident_decode_stage/include -Imodules/mimo26_pro_tp16_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(DEVICE_CUDA_NVCC_LINK) $(SPARKPIPE_CUDA_RUNTIME_LINK) -lcuda -o $@; else echo "SKIP test_mimo26_verify_frames (no nvcc on this host)"; fi

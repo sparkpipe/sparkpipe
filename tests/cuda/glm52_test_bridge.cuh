@@ -2,6 +2,7 @@
 
 #include <numeric>
 #include "model-families/glm52/source/glm52_stage.h"
+#include "tests/cuda/test_family_geometries.cuh"
 
 struct GlmDefaults
 {

@@ -92,15 +92,6 @@ struct LmHcSinkhornShape
 };
 
 #if !defined(LM_HOST_CUDA_PRELUDE)
-template<uint32_t THREADS, uint32_t STREAMS, uint32_t MIXES, uint32_t WIDTH>
-static inline SparkGpuError LmHcMix(const uint16_t *streams, const float *fn, const float *scale, const float *base,
-	float *partial, float *post, uint16_t *mixed, uint32_t rows, float norm_epsilon, float hc_epsilon,
-	float magnitude, SparkGpuStream stream)
-{
-	(void)THREADS;
-	return LmHcMixC(STREAMS, MIXES, WIDTH, streams, fn, scale, base, partial, post, mixed, rows, norm_epsilon, hc_epsilon, magnitude, stream);
-}
-
 template<uint32_t STREAMS>
 static inline int32_t LmHcSinkhornMixes(const uint16_t *streams, const float *fn, const float *scale, const float *base,
 	float *partials, float *pre, float *post, float *comb, uint32_t rows, uint32_t width,
@@ -108,14 +99,6 @@ static inline int32_t LmHcSinkhornMixes(const uint16_t *streams, const float *fn
 {
 	static_assert(STREAMS == 4u, "SKL2 Sinkhorn supports 4 streams");
 	return LmHcSinkhornMixes4C(streams, fn, scale, base, partials, pre, post, comb, rows, width, rms_epsilon, iterations, epsilon, stream);
-}
-
-template<uint32_t STREAMS, bool Dependent = true>
-static inline SparkGpuError LmHcCollapse(uint32_t blocks_x, uint32_t rows, SparkGpuStream stream,
-	const uint16_t *streams, const float *pre, uint16_t *output, uint32_t width)
-{
-	static_assert(STREAMS == 4u, "SKL2 HC collapse supports 4 streams");
-	return LmHcCollapse4C(Dependent ? 1u : 0u, blocks_x, rows, stream, streams, pre, output, width);
 }
 
 template<uint32_t STREAMS, bool Dependent = true>

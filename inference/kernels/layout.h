@@ -50,9 +50,6 @@ static inline uint32_t LmVecBlocksC(uint64_t elements, uint32_t threads) { retur
 
 #ifdef __cplusplus
 template<uint32_t THREADS>
-static inline uint32_t LmGridBlocks(uint64_t elements) { return LmGridBlocksC(elements, THREADS); }
-
-template<uint32_t THREADS>
 static inline uint32_t LmVecBlocks(uint64_t elements) { return LmVecBlocksC(elements, THREADS); }
 #endif
 

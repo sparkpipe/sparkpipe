@@ -1,5 +1,5 @@
 #include "inference/kernels/skinny.cuh"
-#include "inference/kernels/weight_codec.cuh"
+#include "inference/kernels/weight_codec.h"
 #include "sparkpipe/spark_glm52_model.h"
 
 #include <stdio.h>

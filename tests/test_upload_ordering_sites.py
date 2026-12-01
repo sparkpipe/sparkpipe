@@ -18,7 +18,6 @@ SITES = {
     "inference/kernels/dspark_draft_stage_common.h": 1,
     "inference/kernels/weight_prefetch.h": 1,
     "inference/runner/pass_prefill.h": 1,
-    "inference/runner/stage_model_cuda.cuh": 2,
     "inference/runner/stage_model_gpu.h": 2,
     "inference/runner/stage_runner.c": 2,
     "model-families/dsv41_flash/source/dsv41_flash_stage.h": 19,

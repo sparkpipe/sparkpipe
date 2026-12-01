@@ -6,7 +6,10 @@
 #include "sparkpipe/spark_k3_resident_decode_stage_cuda.h"
 #include "model-families/k3/source/slice.h"
 #include "sparkpipe/spark_k3_kv_shard.h"
-#include "sparkpipe/spark_weightd_cxx.h"
+#include "sparkpipe/spark_weightd_lazy_pack.h"
+#include "sparkpipe/spark_weightd_map.h"
+#include "sparkpipe/spark_weightd_lease.h"
+#include "sparkpipe/spark_weightd_attach.h"
 
 #include "sparkpipe/spark_tp_mesh_round_control.h"
 #include "runtime/launch.h"

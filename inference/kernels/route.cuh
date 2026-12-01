@@ -57,11 +57,5 @@ template<uint32_t THREADS, uint32_t EXPERTS>
 static inline int32_t LmRouteBuild(const uint32_t *re, uint32_t rows, uint32_t pr, uint32_t top_k, uint32_t *gro, uint32_t *rpr,
 	uint32_t *rst, uint32_t odu, uint32_t odd, uint32_t tn, uint32_t *tpu, uint32_t *tpd, SparkGpuStream s)
 { (void)THREADS; return LmRouteBuildC(EXPERTS, re, rows, pr, top_k, gro, rpr, rst, odu, odd, tn, tn, tpu, tpd, s); }
-
-template<uint32_t THREADS, uint32_t EXPERTS, uint32_t K, bool RENORMALISE, uint32_t SCORE_TRANSFORM>
-static inline int32_t LmTopkRouteBuild(const float *sc, const float *sb, const uint16_t *lb, float ms, uint32_t *fl, uint32_t rows,
-	uint32_t pr, uint32_t *re, float *rw, uint32_t *gro, uint32_t *rpr, uint32_t *rst, uint32_t odu, uint32_t odd, uint32_t tn,
-	uint32_t *tpu, uint32_t *tpd, SparkGpuStream s)
-{ (void)THREADS; return LmTopkRouteBuildC(EXPERTS, K, RENORMALISE ? 1u : 0u, SCORE_TRANSFORM, sc, sb, lb, ms, fl, rows, pr, re, rw, gro, rpr, rst, odu, odd, tn, tpu, tpd, s); }
 #endif
 #endif

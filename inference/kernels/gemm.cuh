@@ -97,12 +97,6 @@ static inline SparkGpuError LmLinearSkl2Launch(uint32_t id, dim3 grid, uint32_t 
 		(const char *)kLinearSkl2Manifest, (uint64_t)sizeof(kLinearSkl2Manifest),
 		kLinearSkl2Names, (uint32_t)LINEARSKL2_COUNT, id, grid, dim3(block, 1u, 1u), 0u, stream, args...);
 }
-
-template<class Format> struct LmLinearSkl2Ids { static constexpr uint32_t kDense = LINEARSKL2_std_linear_skinny_dense_bf16, kGrouped = LINEARSKL2_std_linear_skinny_grouped_bf16, kGemm = LINEARSKL2_std_gemm_mma_bf16_128; };
-template<> struct LmLinearSkl2Ids<LmFp8> { static constexpr uint32_t kDense = LINEARSKL2_std_linear_skinny_dense_fp8, kGrouped = LINEARSKL2_std_linear_skinny_grouped_fp8, kGemm = LINEARSKL2_std_gemm_mma_fp8_128; };
-template<> struct LmLinearSkl2Ids<LmMxfp8> { static constexpr uint32_t kDense = LINEARSKL2_std_linear_skinny_dense_mxfp8, kGrouped = LINEARSKL2_std_linear_skinny_grouped_mxfp8, kGemm = LINEARSKL2_std_gemm_mma_mxfp8_128; };
-template<> struct LmLinearSkl2Ids<LmMxfp4> { static constexpr uint32_t kDense = LINEARSKL2_std_linear_skinny_dense_mxfp4, kGrouped = LINEARSKL2_std_linear_skinny_grouped_mxfp4, kGemm = LINEARSKL2_std_gemm_mma_mxfp4_128; };
-template<> struct LmLinearSkl2Ids<LmNvfp4> { static constexpr uint32_t kDense = LINEARSKL2_std_linear_skinny_dense_nvfp4, kGrouped = LINEARSKL2_std_linear_skinny_grouped_nvfp4, kGemm = LINEARSKL2_std_gemm_mma_nvfp4_128; };
 #endif
 
 template<class FormatA, class FormatB, uint32_t TILE_M, uint32_t TILE_N, uint32_t TILE_K, uint32_t STAGES, bool INTERLEAVED_B = false>
@@ -111,7 +105,4 @@ static constexpr uint32_t LmGemmSharedBytes(void)
 	constexpr uint32_t b_bytes = INTERLEAVED_B ? (17u * (TILE_N / 16u) * (TILE_K / 2u)) : LmTileBytes(TILE_N, TILE_K, FormatB::kStoredBits);
 	return (STAGES * LmTileBytes(TILE_M, TILE_K, FormatA::kStoredBits)) + (STAGES * b_bytes) + (STAGES * 8u);
 }
-
-template<class Format> struct LmGemmIsBf16 { static constexpr bool kValue = false; };
-template<> struct LmGemmIsBf16<LmBf16Format> { static constexpr bool kValue = true; };
 #endif

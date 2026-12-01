@@ -213,7 +213,7 @@ def validate_quantizer_writes() -> None:
 
 
 def validate_model_precision_contracts() -> None:
-    codec = read("inference/kernels/weight_codec.cuh")
+    codec = read("inference/kernels/weight_codec.h")
     k3 = read("model-families/k3/source/layer.h")
 
     for name in (

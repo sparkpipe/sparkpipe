@@ -40,7 +40,6 @@ The synchronous copy and fill sites in production code, by file. `tests/test_upl
 | `inference/kernels/dspark_draft_stage_common.h` | 1 readback | Readback after sync: `DsparkReadback`, shared by all eight drafter modules for diagnostic probe reads of cached KV/ring/latent rows (after ingest's stream sync) and of forward outputs and layer/stage traces (after forward's stream sync). |
 | `inference/kernels/weight_prefetch.h` | 1 upload | Serving write after idle: the prefetch plan is published after a graph capture ends and before the graph's first launch. |
 | `inference/runner/pass_prefill.h` | 1 fill | Load: the pass's buffers at allocation. |
-| `inference/runner/stage_model_cuda.cuh` | 2 fills | Load. |
 | `inference/runner/stage_model_gpu.h` | 2 fills | Load. |
 | `inference/runner/stage_runner.c` | 1 readback, 1 fill | Readback after sync: the group offsets, after `SparkGpuStreamSynchronize(state->stream)`. Load fill: `chain_step_device` zeroed once at creation before any step runs. |
 | `model-families/dsv41_flash/source/dsv41_flash_stage.h` | 7 uploads, 11 readbacks, 1 device copy | Uploads: load (expert placement, token map, engram tables and resident engram rows, `Upload`). Readbacks: after sync (route and step dumps, the frame readback at 3039). Device copy: load, ordered on the legacy stream with the cell packing kernel it feeds, and followed by `SparkGpuDeviceSynchronize`. |

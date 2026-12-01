@@ -58,7 +58,11 @@ static inline int32_t LmKvViewIsConfigured(LmKvView view)
 		view.sequence_count != 0u && view.pool_page_count != 0u && view.access_error != 0);
 }
 
-#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) || defined(LM_HOST_CUDA_PRELUDE)
+#if defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)
+#define LM_GPU_LAUNCH_ACTIVE 1
+#endif
+
+#if defined(LM_GPU_LAUNCH_ACTIVE) || defined(LM_HOST_CUDA_PRELUDE)
 #include "inference/kernels/attn_shared_skl2.h"
 
 static inline SparkGpuError LmKvStoreLaunchC(LmKvView view, const uint16_t *rows_bf16, const uint32_t *sequence_of_row,
@@ -96,7 +100,7 @@ using LmKvHeads = LmKvGeometry<((KV_HEADS * HEAD_DIM * 2u * ELEMENT_BITS) / 8u),
 template<uint32_t STATE_BYTES>
 using LmKvState = LmKvGeometry<STATE_BYTES, 1u, false>;
 
-#if (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH)) || defined(LM_HOST_CUDA_PRELUDE)
+#if defined(LM_GPU_LAUNCH_ACTIVE) || defined(LM_HOST_CUDA_PRELUDE)
 template<class Geometry, uint32_t THREADS = 256u>
 static inline SparkGpuError LmKvStoreLaunch(LmKvView view, const uint16_t *rows_bf16, const uint32_t *sequence_of_row,
 	const uint32_t *position_of_row, uint32_t row_count, uint32_t elements, SparkGpuStream stream)

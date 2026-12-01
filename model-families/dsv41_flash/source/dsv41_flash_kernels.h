@@ -16,15 +16,9 @@
 #define D41_STATIC_ASSERT _Static_assert
 #endif
 
-#if defined(__CUDACC__)
-typedef float2 D41Float2;
-typedef uint2 D41U32x2;
-typedef uint4 D41U32x4;
-#else
 typedef struct D41Float2 { float x, y; } D41Float2;
 typedef struct D41U32x2 { uint32_t x, y; } D41U32x2;
 typedef struct D41U32x4 { uint32_t x, y, z, w; } D41U32x4;
-#endif
 
 typedef struct D41Grid
 {

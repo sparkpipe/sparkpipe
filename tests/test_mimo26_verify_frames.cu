@@ -2,6 +2,7 @@
 #include "modules/mimo26_pro_tp16_resident_decode_stage/source/spark_mimo26_pro_tp16_stage_model.c"
 #include "sparkpipe/spark_model_serving_adapter.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
+#include "tests/cuda/test_family_geometries.cuh"
 
 template<class G>
 struct MimoShape : MimoLayout<G>
@@ -45,6 +46,7 @@ struct MimoModel
 
 #include "tests/cuda/verify_frames_common.cuh"
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/test_family_geometries.cuh"
 
 #define VF_MAX_FRAME SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE
 #define VF_SLOTS 2u

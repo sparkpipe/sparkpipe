@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "tests/cuda/verify_frames_common.cuh"
+#include "tests/cuda/test_family_geometries.cuh"
 
 static constexpr uint32_t kBenchWarmup = 6u;
 static constexpr uint32_t kBenchIters = 20u;

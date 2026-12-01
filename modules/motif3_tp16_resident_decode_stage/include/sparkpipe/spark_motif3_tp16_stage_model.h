@@ -23,19 +23,4 @@ const SparkStageRunnerModelInterface *SparkMotif3Tp16StageModel(void);
 }
 #endif
 
-#ifdef __cplusplus
-#include "sparkpipe/spark_motif_family.h"
-
-template<uint32_t TP>
-struct Motif3Geometry
-{
-	static constexpr uint32_t kTpDegree = TP;
-	static constexpr uint32_t kPackAlignment = 128u;
-	static const char *Tag(void) { return "sparkpipe_motif3"; }
-	static const char *WeightdModel(void) { return "motif3_stage"; }
-	static const char *WeightdRevision(void) { return "2ed2ed5cfabffa10fdabb2fc0d0288f8e6de893a"; }
-	static const char *ReportTag(void) { return "MOTIF3-STATE"; }
-};
-#endif
-
 #endif

@@ -138,10 +138,6 @@ static inline SparkGpuError LmWeightedSparseScoreLaunchC(
 }
 
 #ifdef __cplusplus
-static inline const LmKvView &LmIndexScorePages(const LmKvView &view) { return view; }
-static inline const LmKvView &LmIndexScorePages(const LmKvShardView &view) { return view.pages; }
-static inline const LmKvView &LmIndexScorePages(const LmIndexScorePackedView &view) { return view.pages; }
-
 static inline LmKvShardView LmIndexScoreToShardView(const LmKvView &view) { LmKvShardView out = { view, { 1u, 0u, 1u } }; return out; }
 static inline LmKvShardView LmIndexScoreToShardView(const LmKvShardView &view) { return view; }
 static inline LmKvShardView LmIndexScoreToShardView(const LmIndexScorePackedView &view) { LmKvShardView out = { view.pages, view.shard }; return out; }

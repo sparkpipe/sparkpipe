@@ -42,7 +42,7 @@
 #include "inference/kernels/topk_exact.cuh"
 #include "inference/kernels/topk_exact_plan.h"
 #include "inference/kernels/topk_warp.cuh"
-#include "inference/kernels/weight_codec.cuh"
+#include "inference/kernels/weight_codec.h"
 #include "glm52_row_shard.h"
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_glm52_embedded.h"

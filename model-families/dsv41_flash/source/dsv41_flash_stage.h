@@ -36,7 +36,7 @@
 #include "inference/kernels/stream_gemm.cuh"
 #include "inference/kernels/topk_exact.cuh"
 #include "inference/kernels/topk_warp.cuh"
-#include "inference/kernels/weight_codec.cuh"
+#include "inference/kernels/weight_codec.h"
 #include "inference/kernels/formats/mxfp8.h"
 #include "runtime/gemm.cuh"
 #include "sparkpipe/spark_dsv41_flash_stagepack.h"

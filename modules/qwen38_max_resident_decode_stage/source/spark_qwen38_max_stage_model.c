@@ -9,7 +9,7 @@ static const QwenHybridConfig kQwen38MaxCfg =
 	.page_slots = SPARK_QWEN38_MAX_STAGE_PAGE_SLOTS, .verify_rows = SPARK_QWEN38_MAX_STAGE_VERIFY_ROWS,
 	.experts = 512u, .local_experts = 512u / SPARK_QWEN38_MAX_STAGE_TP_DEGREE, .top_k = 10u, .moe_inter = 2048u,
 	.shared_rows = 2048u / SPARK_QWEN38_MAX_STAGE_TP_DEGREE, .streams = 1u, .ple_layer = 0xffffffffu, .ple_conv = 1u, .ple_dilation = 1u, .index_ratio = 1u,
-	.expert_codec = SPARK_WEIGHT_CODEC_NVFP4_E2M1, .rank_heads = 1u, .moe = 1u, .rope_rounded_terms = 1u, .rope_theta = 10000000.0f,
+	.expert_codec = SPARK_WEIGHT_CODEC_NVFP4_E2M1, .rank_heads = 1u, .moe = 1u, .gdn_sigmoid_gate = 0u, .rope_rounded_terms = 1u, .rope_theta = 10000000.0f,
 	.tag = "sparkpipe_qwen38_max", .name = "qwen3.8-max", .dump_env = "SPARK_QWEN38_MAX_LAYER_DUMP", .report_tag = "QWEN38_MAX-STATE"
 };
 

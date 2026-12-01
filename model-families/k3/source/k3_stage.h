@@ -8,7 +8,10 @@
 #include "sparkpipe/spark_k3_tp_sequences.h"
 #include "sparkpipe/spark_k3_resident_decode_stage_module.h"
 #include "sparkpipe/spark_k3_stage_model.h"
-#include "sparkpipe/spark_weightd_cxx.h"
+#include "sparkpipe/spark_weightd_lazy_pack.h"
+#include "sparkpipe/spark_weightd_map.h"
+#include "sparkpipe/spark_weightd_lease.h"
+#include "sparkpipe/spark_weightd_attach.h"
 #include "sparkpipe/spark_stage_runner_model.h"
 #include "sparkpipe/spark_error_site.h"
 #include "model-families/k3/source/layer.h"
@@ -389,7 +392,7 @@ static void K3RunnerRowShard(SparkK3ModelState *state, K3LayerBuffers *b, SparkG
 		const uint32_t set_partial = base == 0u && (layer % K3_ATTNRES_BLOCK_SIZE) == 0u ? 1u : 0u;
 		if ( sources > K3_ATTNRES_MAX_SOURCES )
 			sources = K3_ATTNRES_MAX_SOURCES;
-#if !defined(LM_HOST_CUDA_PRELUDE) && (defined(__CUDACC__) || defined(SPARKPIPE_SKL2_HOST_LAUNCH))
+#if !defined(LM_HOST_CUDA_PRELUDE) && defined(LM_GPU_LAUNCH_ACTIVE)
 		if ( score_weight != 0 && LmIsAligned16(b->attnres_bank_bf16) && LmIsAligned16(b->attnres_partial_bf16) &&
 			LmIsAligned16(state->row_share_device) && LmIsAligned16(score_weight) )
 			(void)K3Skl2_k3_partial_add_attnres_slice_256(count, 1u, 1u, 0u, 1u, stream,

@@ -8,7 +8,7 @@
 #include "inference/kernels/route.cuh"
 #include "inference/kernels/skinny.cuh"
 #include "inference/kernels/stream_gemm.cuh"
-#include "inference/kernels/weight_codec.cuh"
+#include "inference/kernels/weight_codec.h"
 
 #define PROBE_EXPERTS 256u
 #define PROBE_TOP_K 8u

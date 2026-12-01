@@ -14,6 +14,7 @@
 #include "tests/cuda/verify_frames_common.cuh"
 #include "inference/kernels/mma.cuh"
 #include "inference/kernels/vec.cuh"
+#include "tests/cuda/test_family_geometries.cuh"
 
 static int g_failures = 0;
 

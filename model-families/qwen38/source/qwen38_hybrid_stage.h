@@ -27,7 +27,7 @@
 #include "inference/kernels/skinny.cuh"
 #include "inference/kernels/stream_gemm.cuh"
 #include "inference/kernels/topk_warp.cuh"
-#include "inference/kernels/weight_codec.cuh"
+#include "inference/kernels/weight_codec.h"
 #include "runtime/gemm.cuh"
 #include "sparkpipe/spark_qwen38_family.h"
 #include "sparkpipe/spark_gpu.h"

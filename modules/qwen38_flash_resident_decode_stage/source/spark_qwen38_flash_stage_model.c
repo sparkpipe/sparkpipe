@@ -16,7 +16,7 @@ static const QwenHybridConfig kQwen38FlashCfg =
 	.ple_conv = 4u, .ple_dilation = 3u, .ple_eos = 248044u,
 	.index_heads = 4u, .index_dim = 128u, .index_budget = 2048u, .index_ratio = 4u,
 	.expert_codec = QWEN38_FLASH_EXPERT_CODEC, .ple_table_codec = QWEN38_FLASH_PLE_TABLE_CODEC,
-	.moe = 1u, .gdn_sigmoid_gate = 1u, .rope_theta = 10000000.0f,
+	.moe = 1u, .gdn_sigmoid_gate = 1u, .rope_rounded_terms = 0u, .rope_theta = 10000000.0f,
 	.tag = "sparkpipe_qwen38_flash", .name = "qwen3.8-flash", .dump_env = "SPARK_QWEN38_FLASH_LAYER_DUMP", .report_tag = "QWEN38_FLASH-STATE"
 };
 

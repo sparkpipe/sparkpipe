@@ -58,15 +58,6 @@ static inline SparkGpuError LmAttentionDecodeLaunchC(
 }
 
 #ifdef __cplusplus
-template<uint32_t THREADS, LmRopePairing PAIRING = LM_ROPE_HALF_SPLIT, bool TABLE = false, LmRopeRounding ROUNDING = LM_ROPE_FP32>
-static inline SparkGpuError LmRopeLaunch(
-	uint16_t *rows_bf16, const uint32_t *positions, uint32_t rows, uint32_t row_stride,
-	uint32_t rope_offset, uint32_t rope_dim, float theta, const float *inv_freq_table, SparkGpuStream stream)
-{
-	(void)THREADS;
-	return LmRopeLaunchC(PAIRING, TABLE ? 1u : 0u, ROUNDING, rows_bf16, positions, rows, row_stride, rope_offset, rope_dim, theta, inv_freq_table, stream);
-}
-
 template<class Geometry, uint32_t THREADS, uint32_t LATENT, uint32_t ROPE>
 static inline SparkGpuError LmAttentionDecodeLaunch(
 	const uint16_t *query_bf16, LmKvView cache, const uint32_t *sequence_of_row, const uint32_t *context_length,

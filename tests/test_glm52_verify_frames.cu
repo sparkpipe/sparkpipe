@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "tests/cuda/verify_frames_common.cuh"
+#include "tests/cuda/test_family_geometries.cuh"
 
 #define VF_MAX_FRAME SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE
 #define VF_SLOTS 2u

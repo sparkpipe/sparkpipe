@@ -24,13 +24,18 @@ GLM_STATIC_ASSERT(SPARK_AXK2_TP16_STAGE_INDEX_DIM * 2u == SPARK_AXK2_TP16_STAGE_
 GLM_STATIC_ASSERT(SPARK_AXK2_TP16_STAGE_PAGE_SLOTS == GLM_PAGE_SLOTS, "64-token pages");
 
 static const GlmConfig kAxk2Config = {
-	SPARK_AXK2_TP16_STAGE_TP_DEGREE, SPARK_AXK2_TP16_STAGE_INDEX_LAYERS, SPARK_WEIGHT_CODEC_FP8_E4M3, SPARK_WEIGHT_CODEC_FP8_E4M3,
-	SPARK_AXK2_TP16_STAGE_HIDDEN, SPARK_AXK2_TP16_STAGE_LAYERS, 1u, 163840u, 64u, SPARK_AXK2_TP16_STAGE_LATENT, SPARK_AXK2_TP16_STAGE_ROPE,
-	128u, 128u, 1536u, 2048u, 262144u, 64u, SPARK_AXK2_TP16_STAGE_INDEX_DIM, 256u, 8u, 2048u, 18432u,
-	128u, 1u, 16u, 8u, 4u, 131072u, 1u, 1u, LM_ROPE_HALF_SPLIT,
-	1e-06f, 1e-06f, 0.0883883476f, 1000000.0f, 0.0825202391f, 2.5f, 2.0f, 32.0f, 1.0f,
-	Axk2HasIndexer, Axk2PackGeometry,
-	"sparkpipe_axk2", "AXK2-STATE", "axk2_stage", AXK2_MODEL_REVISION, AXK2_CONTRACT_SHA256
+	.tp_degree = SPARK_AXK2_TP16_STAGE_TP_DEGREE, .index_layers = SPARK_AXK2_TP16_STAGE_INDEX_LAYERS,
+	.linear_codec = SPARK_WEIGHT_CODEC_FP8_E4M3, .expert_codec = SPARK_WEIGHT_CODEC_FP8_E4M3,
+	.hidden = SPARK_AXK2_TP16_STAGE_HIDDEN, .layers = SPARK_AXK2_TP16_STAGE_LAYERS, .first_routed = 1u, .vocab = 163840u,
+	.heads = 64u, .latent = SPARK_AXK2_TP16_STAGE_LATENT, .rope = SPARK_AXK2_TP16_STAGE_ROPE, .nope = 128u, .value = 128u,
+	.query_a = 1536u, .selected = 2048u, .max_positions = 262144u, .index_heads = 64u, .index_dim = SPARK_AXK2_TP16_STAGE_INDEX_DIM,
+	.experts = 256u, .top_k = 8u, .expert_inter = 2048u, .dense_inter = 18432u, .query_gate = 128u, .query_concat = 1u,
+	.norm_gate_rank = 16u, .expert_groups = 8u, .top_groups = 4u, .rope_original_positions = 131072u,
+	.norm_round_first = 1u, .rope_rounded_terms = 1u, .index_pairing = LM_ROPE_HALF_SPLIT,
+	.rms_epsilon = 1e-06f, .index_epsilon = 1e-06f, .index_scale = 0.0883883476f, .rope_theta = 1000000.0f, .qk_scale = 0.0825202391f,
+	.routed_scale = 2.5f, .rope_factor = 2.0f, .rope_beta_fast = 32.0f, .rope_beta_slow = 1.0f,
+	.full_indexer = Axk2HasIndexer, .pack_geometry = Axk2PackGeometry,
+	.tag = "sparkpipe_axk2", .report_tag = "AXK2-STATE", .weightd_model = "axk2_stage", .revision = AXK2_MODEL_REVISION, .contract = AXK2_CONTRACT_SHA256
 };
 
 static SparkStatus Axk2Open(const SparkStageRunnerModelOpen *request, void **model, SparkStageRunnerModelGeometry *geometry)

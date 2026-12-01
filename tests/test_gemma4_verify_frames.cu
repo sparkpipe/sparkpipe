@@ -3,6 +3,7 @@
 #include "modules/muse_glimmer_tp16_resident_decode_stage/source/spark_muse_tp16_stage_model.c"
 #include "modules/laguna_tp16_resident_decode_stage/source/spark_laguna_tp16_stage_model.c"
 #include "modules/kexaone2_tp16_resident_decode_stage/source/spark_kexaone2_tp16_stage_model.c"
+#include "tests/cuda/test_family_geometries.cuh"
 
 template<class G>
 struct GemmaShape : GemmaLayout<G>
@@ -64,6 +65,7 @@ struct GemmaModel
 #include <vector>
 
 #include "tests/cuda/verify_frames_common.cuh"
+#include "tests/cuda/test_family_geometries.cuh"
 
 #define VF_MAX_FRAME SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE
 #define VF_SLOTS 2u

@@ -332,6 +332,7 @@ template<> struct LmSkinnyFormat<LmMxfp8> : LmSkinnyFormat<LmFp8> { static const
 template<> struct LmSkinnyFormat<LmMxfp4> { static constexpr bool kSupported = true; static constexpr uint32_t kScaleEncoding = LM_SCALE_ENCODING_UE8M0, kElements = 32u; };
 template<> struct LmSkinnyFormat<LmNvfp4> { static constexpr bool kSupported = true; static constexpr uint32_t kScaleEncoding = LM_SCALE_ENCODING_UE4M3_F32_GLOBAL, kElements = 32u; };
 
+template<class Format> static inline int32_t LmSkinnyValidate(const LmSkinnyArguments *a, uint32_t ar = 0u) { return LmSkinnyValidateC(Format::kFormat, a, ar); }
 template<class Format> static inline int32_t LmSkinnyLaunch(LmSkinnyArguments *a, SparkGpuStream s, uint32_t any_rows = 0u, uint32_t allow_split = 1u)
 { if constexpr ( !LmSkinnyFormat<Format>::kSupported ) SPARK_FAIL(LM_LAUNCH_ERR_SHAPE); else return LmSkinnyLaunchC(Format::kFormat, a, s, any_rows, allow_split); }
 template<class Format> static inline int32_t LmSkinnyLaunchRows(const LmSkinnyArguments *a, uint32_t c, SparkGpuStream s)

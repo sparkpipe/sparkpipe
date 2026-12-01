@@ -103,23 +103,6 @@ static inline SparkGpuError LmPerHeadProjectRowsLaunchC(uint32_t in_dim, uint32_
 }
 
 #ifdef __cplusplus
-template<LmRopePairing PAIRING = LM_ROPE_HALF_SPLIT, LmRopeRounding ROUNDING = LM_ROPE_FP32>
-static inline SparkGpuError LmRopePerHeadLaunch(uint16_t *rows_bf16, const uint32_t *positions, uint32_t heads, uint32_t head_dimension, uint32_t rope_dimension, float theta, const float *inv_freq_table, float attention_scale, uint32_t rope_offset, uint32_t rows, SparkGpuStream stream)
-{
-	return LmRopePerHeadLaunchC(PAIRING, ROUNDING, rows_bf16, positions, heads, head_dimension, rope_dimension, theta, inv_freq_table, attention_scale, rope_offset, rows, stream);
-}
-
-template<LmRopePairing PAIRING = LM_ROPE_HALF_SPLIT, bool TABLE = false, LmRopeRounding ROUNDING = LM_ROPE_FP32>
-static inline SparkGpuError LmExtractRopePerHeadLaunch(
-	const uint16_t *input_bf16, uint16_t *output_bf16, const uint32_t *positions,
-	uint32_t heads, uint32_t input_head_dimension, uint32_t input_offset, uint32_t rope_dimension,
-	float theta, const float *inv_freq_table, uint32_t output_head_stride, uint32_t output_offset,
-	uint32_t rows, SparkGpuStream stream)
-{
-	return LmExtractRopePerHeadLaunchC(PAIRING, TABLE ? 1u : 0u, ROUNDING, input_bf16, output_bf16, positions,
-		heads, input_head_dimension, input_offset, rope_dimension, theta, inv_freq_table, output_head_stride, output_offset, rows, stream);
-}
-
 template<uint32_t THREADS, uint32_t IN_DIM, uint32_t OUT_DIM, uint32_t INPUT_HEAD_DIM = IN_DIM, uint32_t INPUT_OFFSET = 0u, uint32_t OUT_HEAD_STRIDE = OUT_DIM>
 static inline SparkGpuError LmPerHeadProjectRowsLaunch(const uint16_t *input_bf16, const uint16_t *weight_bf16, uint16_t *output_bf16, uint32_t heads, uint32_t rows, SparkGpuStream stream)
 {

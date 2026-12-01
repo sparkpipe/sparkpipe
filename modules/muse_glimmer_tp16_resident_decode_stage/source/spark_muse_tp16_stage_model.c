@@ -9,7 +9,7 @@ static const GemmaConfig kMuseGlimmerCfg =
 	.full_kv_heads = SPARK_MUSE_TP16_STAGE_FULL_KV_HEADS, .full_dim = SPARK_MUSE_TP16_STAGE_FULL_DIM,
 	.window = 2048u, .page_slots = SPARK_MUSE_TP16_STAGE_PAGE_SLOTS,
 	.embed_alias_first = 200091u, .embed_alias_count = 2u, .embed_alias_row = 0u,
-	.embed_norm = 1u, .output_gate = 1u, .untied_head = 1u,
+	.embed_norm = 1u, .output_gate = 1u, .untied_head = 1u, .norm_round_first = 0u, .qk_norm_weighted = 0u, .value_norm = 0u, .full_rope = 0u, .gelu_mlp = 0u, .layer_scalar = 0u, .pre_norm = 0u, .sigmoid_router = 0u, .router_float = 0u,
 	.sliding_theta = 500000.0f, .full_theta = 500000.0f, .embed_scale = 1.0f, .logit_softcap = 20.0f, .logit_scale = 0.19611613513818404f,
 	.norm_epsilon = 1e-5f, .post_epsilon = 1e-8f, .query_multiply = 3.87f, .attention_scale = 0.08838834764831845f,
 	.routed_scale = 1.0f, .full_rope_scale = 1.0f,

@@ -74,6 +74,7 @@ struct GemmaModel
 #include <vector>
 
 #include "tests/cuda/verify_frames_common.cuh"
+#include "tests/cuda/test_family_geometries.cuh"
 
 #define TP_SENTINEL 0x5aa5u
 #define TP_SLOTS 2u
