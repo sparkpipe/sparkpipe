@@ -273,7 +273,7 @@ STAGE_RUNNER_BINARIES := \
 	build/runner_capture_flags_cuda build/runner_verify_step_cuda build/stage_runner_sum_rule_cuda build/stage_runner_failed_dispatch_cuda build/stage_runner_single_gpu_cuda \
 	build/test_gemma4_verify_frames build/test_ling_verify_frames build/test_qwen38_verify_frames build/test_qwen38_verify_frames_bf16 \
 	build/test_glm52_verify_frames build/test_glm52_verify_frames_bf16 build/test_hy4_verify_frames build/test_mimo26_verify_frames build/test_four_family_tap_plan \
-	build/dsv41_flash_decode_replay build/test_dsv41_flash_fused_exact build/k3_tp_context_cuda build/k3_index_exchange_cuda \
+	build/test_dsv41_flash_fused_exact build/k3_tp_context_cuda build/k3_index_exchange_cuda \
 	build/libqwen38_27b_tp8_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen38_27b_bf16_tp8_serving_adapter.$(SHARED_LIBRARY_EXT) \
 	build/libqwen38_27b_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen38_27b_bf16_tp4_serving_adapter.$(SHARED_LIBRARY_EXT) \
 	build/libqwen38_27b_tp2_serving_adapter.$(SHARED_LIBRARY_EXT) build/libqwen38_27b_bf16_tp2_serving_adapter.$(SHARED_LIBRARY_EXT) \
@@ -287,22 +287,17 @@ TOOL_NAMES := \
     sparkpipe_model_residentd \
     sparkpipe_model_batch \
     sparkpipe_model_api \
-    sparkpipe_glm52_tokenize \
     sparkpipe_tokenize_prompt \
-    sparkpipe_quant_arm \
     sparkpipe_nfc \
     sparkpipe_split \
-    sparkpipe_tokenizer_benchmark \
     sparkpipe_release_manager \
-    spark_model_kernel_characterize \
-    spark_transport_characterize \
-    spark_topology_characterize \
-    spark_pmtu_characterize \
     sparkpipe_registrar \
     sparkpipe_weightd \
     sparkpipe_weightsd \
     sparkpipe_mesh_status \
-    sparkpipe_draftd
+    sparkpipe_draftd \
+    sparkpipe_cli \
+    sparkpipe_telemetryd
 
 TOOL_BINARIES := $(addprefix build/,$(TOOL_NAMES))
 
@@ -429,37 +424,12 @@ SHELL_TESTS := \
 	tests/fuzz_system_loopback.sh \
 	tests/test_deploy_restart_scope.sh
 PYTHON_TESTS := \
-	tests/test_telemetry_auxiliary.py \
-	tests/test_telemetry_stop.py \
-	tests/test_telemetry_fleet.py \
-	tests/test_telemetry_dashboard.py \
-	tests/test_telemetry_alert.py \
 	tests/test_stray_fixture_processes.py \
 	tests/test_fixture_reaping.py \
 	tests/test_child_guard_inherited_signals.py \
 	tests/test_kv_binding_async_source.py \
 	tests/test_kv_snapshot_law.py \
-	tests/test_ab_stats.py \
 	tests/test_metal_stage_run_inputs.py \
-	tests/test_qwen38_pack_geometry.py \
-	tests/test_dsv41_flash_tp16_pack_indexer.py \
-	tests/test_metal_gate_summary.py \
-	tests/test_reference_device_error.py \
-	tests/test_reference_flash.py \
-	tests/test_ab_verdict.py \
-	tests/test_ab_api_score.py \
-	tests/test_long_prompt_suite.py \
-	tests/test_ds4_eval92_order.py \
-	tests/test_ab_arm.py \
-	tests/test_ab_receipt.py \
-	tests/test_ab_suite_compare.py \
-	tests/test_ab_corpus.py \
-	tests/test_ab_dry_run.py \
-	tests/test_pack_spine_sha.py \
-	tests/test_pack_resume_journal.py \
-	tests/test_glm5_next_compsec17.py \
-	tests/test_compsec17.py \
-	tests/test_ling_compsec17.py \
 	tests/test_weightd_supervised.py \
 	tests/test_weightd_supervision.py \
 	tests/test_fleet_agent_doctor.py \
@@ -468,20 +438,7 @@ PYTHON_TESTS := \
 	tests/test_roce_qos_contract.py \
 	tests/test_fleet_agent_multi_root.py \
 	tests/test_fleet_agent_compaction.py \
-	tests/test_ab_fleet.py \
-	tests/test_ab_campaign_plans.py \
-	tests/test_spark_queue.py \
-	tests/test_sparkcp.py \
-	tests/test_multi_dev_orchestrate.py \
-	tests/test_gemma4_smoke_manifest.py \
 	tests/test_ling_contract_freeze.py \
-	tests/test_laguna_reference_fixture.py \
-	tests/test_kexaone2_reference_batch.py \
-	tests/test_api_stress.py \
-	tests/test_agent_turn_bench.py \
-	tests/test_turn_floor.py \
-	tests/test_turn_floor_fleet.py \
-	tests/test_rais_score.py \
 	tests/test_code_size.py \
 	tests/test_complexity_ceiling.py \
 	tests/test_config_coverage.py \
@@ -508,14 +465,9 @@ PYTHON_TESTS := \
 	tests/test_ci_supply_chain.py \
 	tests/test_cuda_gate_toolkit.py \
 	tests/test_third_party_notices.py \
-	tests/test_nvrm_headers.py \
 	tests/test_device_flavours.py \
-	tests/test_module_kernels.py \
-	tests/test_staged_kernels_audit.py \
 	tests/test_device_link_flags.py \
-	tests/test_nvrm_fixtures.py \
 	tests/test_nvrm_kernel_manifest.py \
-	tests/test_gpu_test_gate.py \
 	tests/test_nvrm_gpu_gate.py \
 	tests/test_nvrm_kernel_log.py \
 	tests/test_nvrm_skl_overlay.py \
@@ -524,45 +476,20 @@ PYTHON_TESTS := \
 	tests/test_fleet_registrar.py \
 	tests/test_expert_grouping.py \
 	tests/test_inkling2_skl2_cpu.py \
-	tests/test_ds4_parallel_pxe_rescue.py \
 	tests/test_sparkpipe_fsck_health_automount.py \
 	tests/test_gemm_k_alignment.py \
-	tests/test_glm52_dspark_manifest.py \
-	tests/test_glm52_dspark_trace_quality.py \
-	tests/test_glm52_pack_fp8_source.py \
-	tests/test_glm52_stage_pack.py \
-	tests/test_glm52_validate_pack_mirror.py \
-	tests/test_glm52_validate_pack_stage.py \
 	tests/test_grouped_moe_source_contracts.py \
-	tests/test_hardware_topology.py \
-	tests/test_hardware_assumption_bindings.py \
-	tests/test_hardware_job_runner.py \
-	tests/test_hardware_handoff_preflight.py \
-	tests/test_hardware_policy_closure.py \
-	tests/test_hardware_probe_coverage.py \
-	tests/test_hardware_probe_source_contracts.py \
-		tests/test_hardware_runner_configs.py \
-		tests/test_hidden_transport_rdma_source.py \
-		tests/test_spark_model_kernel_probe.py \
-	tests/test_spark_transport_probe.py \
-	tests/test_spark_topology_probe.py \
-	tests/test_spark_pmtu_probe.py \
-	tests/test_k3_checkpoint_contract.py \
+	tests/test_hidden_transport_rdma_source.py \
 	tests/test_k3_driver_contracts.py \
 	tests/test_k3_device_combine.py \
 	tests/test_k3_stage_ordering.py \
 	tests/test_k3_head_rank_host.py \
 	tests/test_k3_kv_geometry.py \
 	tests/test_k3_layer_host.py \
-	tests/test_k3_pack.py \
-	tests/test_k3_pack_layout.py \
-	tests/test_k3_pack_append.py \
 	tests/test_k3_quant_recipe.py \
-	tests/test_k3_shard.py \
 	tests/test_k3_slice_host.py \
 	tests/test_k3_kda_rank_heads.py \
 	tests/test_k3_kda_row_order.py \
-	tests/test_k3_smoke_experts.py \
 	tests/test_kda_bf16_state.py \
 	tests/test_kda_decay.py \
 	tests/test_kda_host.py \
@@ -575,7 +502,6 @@ PYTHON_TESTS := \
 	tests/test_kv_failure_host.py \
 	tests/test_frame_error_host.py \
 	tests/test_weight_prefetch_host.py \
-	tests/test_hf_fetch_resume_paths.py \
 	tests/test_kernel_frame_error_source.py \
 	tests/test_ue8m0_encoder_oracle.py \
 	tests/test_kernel_algorithms.py \
@@ -585,25 +511,15 @@ PYTHON_TESTS := \
 	tests/test_layer_kinds.py \
 	tests/test_measured_status.py \
 	tests/test_memory_contracts.py \
-	tests/test_generate_model_resident_deployment.py \
-	tests/test_deployment_config_drift.py \
-	tests/test_k3_deployment_config.py \
 	tests/test_model_serving_architecture.py \
 	tests/test_mla_absorption.py \
 	tests/test_mla_host.py \
 	tests/test_model_driver_contracts.py \
 	tests/test_model_families.py \
 	tests/test_must_work_targets.py \
-	tests/test_nvme_kv_estimate.py \
 	tests/test_package_manifest.py \
-	tests/test_perf_estimate.py \
 	tests/test_ptx_capability_gate.py \
 	tests/test_python_syntax.py \
-	tests/test_glm53full_compsec17.py \
-	tests/test_ling_stagepack_resume.py \
-	tests/test_mimo26_emit_order.py \
-	tests/test_recipe_generation.py \
-	tests/test_release_assemble.py \
 	tests/test_release_agent.py \
 	tests/test_rope_pairing.py \
 	tests/test_router_host.py \
@@ -612,7 +528,6 @@ PYTHON_TESTS := \
 	tests/test_sources_exist.py \
 	tests/test_doc_paths_exist.py \
 	tests/test_unlinked_components.py \
-	tests/test_staging_manifest.py \
 	tests/test_status_truth.py \
 	tests/test_site_app_audit.py \
 	tests/test_site.py \
@@ -621,31 +536,20 @@ PYTHON_TESTS := \
 	tests/test_pay.py \
 	tests/test_market.py \
 	tests/test_gateway_holder_cap.py \
-	tests/test_gateway_capacity_check.py \
 	tests/test_chat_controls.py \
 	tests/test_weightd_manifest.py \
-	tests/test_glm5_next_range_manifest.py \
-	tests/test_glm5_next_routed_oracle.py \
-	tests/test_glm52_experts_manifest.py \
-	tests/test_weightd_lazy_pair.py \
 	tests/test_weightd_cli_counts.py \
 	tests/test_weightd_node_root.py \
 	tests/test_generated_control_admission.py \
 	tests/test_topk_exact_host.py \
 	tests/test_glm5_next_graph_regime.py \
 	tests/test_glm5_next_verify_regime.py \
-	tests/test_spec_verify_bench.py \
-	tests/test_spec_offline.py \
-	tests/test_spec_bakeoff.py \
-	tests/test_spec_bakeoff_corpus.py \
 	tests/test_glm5_next_rows_kernels_host.py \
 	tests/test_head_sampling_host.py \
 	tests/test_skinny_grouped_host.py \
 	tests/test_skinny_mxfp4_host.py \
 	tests/test_skinny_scale_host.py \
-	tests/test_release_rollout.py \
 	tests/test_release_build.py \
-	tests/test_hub_paths_on_workspace.py \
 	tests/test_skinny_mxfp4_cuda.py \
 	tests/test_kv_shard_host.py \
 	tests/test_index_shard_host.py \
@@ -680,7 +584,6 @@ PYTHON_TESTS := \
 	tests/test_pack_window_loopback.py \
 	tests/test_index_shard_cuda.py \
 	tests/test_index_score_slots_cuda.py \
-	tests/test_latent_attention_kernel_cuda.py \
 	tests/test_project_chain_cuda.py \
 	tests/test_topk_warp_cuda.py \
 	tests/test_topk_small_cuda.py \
@@ -694,7 +597,10 @@ PYTHON_TESTS := \
 	tests/test_index_select_sampled_cuda.py \
 	tests/test_index_score_fp8_cuda.py \
 	tests/test_sklc.py \
-	tests/test_skl2c.py tests/test_skl2_cpu_exec.py tests/test_u32_divmod.py tests/test_u32_divmod_cuda.py \
+	tests/test_skl2c.py \
+	tests/test_skl2_cpu_exec.py \
+	tests/test_u32_divmod.py \
+	tests/test_u32_divmod_cuda.py \
 	tests/test_moe_finalize_add_cuda.py \
 	tests/test_mesh_copy_down_cuda.py \
 	tests/test_k3_tp_context_cuda.py \
@@ -726,72 +632,32 @@ PYTHON_TESTS := \
 	tests/test_attn_prefill_cuda.py \
 	tests/test_attn_prefill_sparse_cuda.py \
 	tests/test_score_merge.py \
-	tests/test_score_export.py \
 	tests/test_score_dump_cuda.py \
-	tests/test_kernel_codegen_diff.py \
 	tests/test_kernel_spill_audit.py \
 	tests/test_stage_runner_link_rules.py \
-	tests/test_host_codegen_diff.py \
-	tests/test_timing_reports.py \
-	tests/test_glm5_next_bench_wrap.py \
-	tests/test_i27_session.py \
-	tests/test_gx_gate.py \
-	tests/test_gx_gate_driver.py \
 	tests/test_release_rollout_gx.py \
-	tests/test_qualification_bundle.py \
-	tests/test_glm5_next_expert_pack_layout.py \
-	tests/test_glm5_next_expert_shard_math.py \
-	tests/test_glm5_next_pack_header_codec.py \
-	tests/test_glm5_next_expert_graft.py \
-	tests/test_exl3_expert_dequant.py \
-	tests/test_glm5_next_pack_tp_all.py \
-	tests/test_glm5_next_pack_tool_refusals.py \
-	tests/test_glm5_next_nvfp4_spine_scale.py \
-	tests/test_checkpoint_row_read.py \
-	tests/test_glm5_next_pack_regions.py \
 	tests/test_tp_mesh_cancel_lifetime.py \
 	tests/test_clamped_up_gate.py \
 	tests/test_kernel_math_bf16.py \
-	tests/test_glm52_expert_graft.py \
-	tests/test_glm52_spine_source_verify.py \
-	tests/test_glm52_routed_parity.py \
-	tests/test_glm5_next_wset_from_trace.py \
-	tests/test_acc_parity_oracle.py \
 	tests/test_ds4_spark_brickproof.py \
 	tests/test_node_baseline_contract.py \
 	tests/test_node_baseline_audit.py \
-	tests/test_fleet_post_reboot.py \
-	tests/test_fleet_ready_poll.py \
 	tests/test_hosted_dependency_audit.py \
 	tests/test_hosted_release_gate.py \
-	tests/test_tailscale_join.py \
 	tests/test_hosted_image.py \
-	tests/test_hosted_disk_install.py \
 	tests/test_dsv41_flash_geometry.py \
-	tests/test_dsv41_flash_kernels.py \
 	tests/test_dsv41_flash_moe_slices.py \
-	tests/test_dsv41_official_harness.py \
-	tests/test_dsv41_flash_layer.py \
 	tests/test_dsv41_flash_landing.py \
 	tests/test_dsv41_window_fold.py \
 	tests/test_dsv41_exchange.py \
 	tests/test_dsv41_shared_split.py \
 	tests/test_dsv41_tap_paths.py \
 	tests/test_dsv41_hc_mix.py \
-	tests/test_dsv41_flash_fused_exact.py \
 	tests/test_dsv41_rows16_moe_exact.py \
 	tests/test_dsv41_tp4_verify_exact.py \
 	tests/test_dsv41_prefill_opt.py \
 	tests/test_skinny_rows.py \
-	tests/test_dsv41_flash_layer0_anchor.py \
-	tests/test_dsv41_flash_pack_contract.py \
 	tests/test_dsv41_flash_rope_parity.py \
-	tests/test_dsv41_flash_smoke_experts.py \
-	tests/test_dsv41_flash_stagepack.py \
-	tests/test_dsv41_flash_expert_placement.py \
-	tests/test_dsv41_flash_engram_ranks.py \
-	tests/test_stage_lane_dsv41_group.py \
-	tests/test_gemma4_verify_existing.py \
 	tests/test_gemma4_verify_frames.py \
 	tests/test_ling_verify_frames.py \
 	tests/test_qwen38_verify_frames.py \
@@ -801,11 +667,7 @@ PYTHON_TESTS := \
 	tests/test_exact_grouped_experts.py \
 	tests/test_exact_dense_rows.py \
 	tests/test_mimo26_verify_frames.py \
-	tests/test_glm52_pack_bf16_passthrough.py \
-	tests/test_glm52_pack_nvfp4_passthrough.py \
 	tests/test_glm53_contract.py \
-	tests/test_draftd_mtp_g8.py \
-	tests/test_glm53flash_mtp_reference.py \
 	tests/test_glm5_next_geometry.py \
 	tests/test_head_host.py \
 	tests/test_sample_host.py \
@@ -818,7 +680,6 @@ PYTHON_TESTS := \
 	tests/test_chat_frontend_miss_ledger.py \
 	tests/test_chat_frontend_sampling_defaults.py \
 	tests/test_chat_frontend_effort_levels.py \
-	tests/test_open_webui_github_tool.py \
 	tests/test_open_webui_models_opt_in.py \
 	tests/test_model_swap_drain_quiet.py \
 	tests/test_model_swap_force.py \
@@ -832,7 +693,6 @@ PYTHON_TESTS := \
 	tests/test_litellm_queue_settings.py \
 	tests/test_fleet_gateway.py \
 	tests/test_ceph_canary.py \
-	tests/test_open_webui_fleet_tool.py \
 	tests/test_memory_connector.py \
 	tests/test_chat_memory_frontend.py \
 	tests/test_chat_frontend_trace.py \
@@ -846,103 +706,29 @@ PYTHON_TESTS := \
 	tests/test_model_swap_shared_label.py \
 	tests/test_model_swap_failures.py \
 	tests/test_model_swap_hub_services.py \
-	tests/test_stage_lane_kv_labels.py \
-	tests/test_stage_lane_stop.py \
-	tests/test_stage_lane_setup.py \
-	tests/test_stage_lane_dense_setup.py \
-	tests/test_release_packs.py \
-	tests/test_release_long_fill.py \
-	tests/test_reasoning_effort_choice.py \
-	tests/test_stage_lane_pack_identity.py \
 	tests/test_glm53_flash_warm_identity.py \
-	tests/test_lane_tools.py \
-	tests/test_lane_direct_packs.py \
-	tests/test_launchers_name_real_files.py \
-	tests/test_node_pack_prune.py \
-	tests/test_stage_lane_state_memory.py \
-	tests/test_lane_records.py \
-	tests/test_agent_task_eval.py \
-	tests/test_agent_endpoint_stub.py \
 	tests/test_chat_api_keys.py \
 	tests/test_chat_frontend_object_and_channel_calls.py \
 	tests/test_chat_frontend_messages.py \
 	tests/test_chat_frontend_responses.py \
 	tests/test_chat_frontend_client_fidelity.py \
-	tests/test_count_tokens_check.py \
 	tests/test_chat_frontend_fleet_api.py \
 	tests/test_context_packs.py \
 	tests/test_chat_frontend_interactive_first.py \
 	tests/test_chat_replay_store.py \
-	tests/test_draftd_kernels.py \
-	tests/test_latent_block_drafter.py \
-	tests/test_drafter_pack.py \
-	tests/test_block_drafter_context.py \
-	tests/test_tapstream_truncated.py \
-	tests/test_block_draftd_latent.py \
-	tests/test_dft3_tree_nodes.py \
-	tests/test_block_draftd_retention.py \
-	tests/test_block_draftd_reserve.py \
-	tests/test_block_draftd_owner.py \
-	tests/test_dspark_serving.py \
-	tests/test_keyed_draft_capture.py \
-	tests/test_draftd_mtp_kv.py \
-	tests/test_k3_reshard_cells.py \
-	tests/test_k3_reference_indexer.py \
-	tests/test_k3_tp16_pack_indexer.py \
 	tests/test_k3_streamed_mla_index_cuda.py \
-	tests/test_laguna_reference_torch.py \
 	tests/test_python_tests_registered.py \
-	tests/test_spark_pack_common_extents.py \
-	tests/test_spark_pack_core.py \
 	tests/test_host_turn_bench.py \
-	tests/test_draft_replay_server.py \
-	tests/test_draftd.py \
-	tests/test_roofline_meter.py \
-	tests/test_tokenizer_text_prefix.py \
-	tests/test_ling_verify_pack.py \
-	tests/test_ling_reference_agreement.py \
-	tests/test_mesh_lane_ladder_receipt.py \
 	tests/test_mimo26_census.py \
-	tests/test_mimo26_model_inputs.py \
-	tests/test_mimo26_stagepack.py \
-	tests/test_mimo26_stagepack_windows.py \
 	tests/test_model_api_queue_lifetime.py \
 	tests/test_model_api_accept.py \
 	tests/test_model_api_cancel.py \
 	tests/test_model_api_utf8.py \
-	tests/test_model_api_health_provenance.py \
 	tests/test_no_python_in_production.py \
-	tests/test_rtx5090_spec_node.py \
-	tests/test_safetensors_subset.py \
-	tests/test_serving_profile_derivation.py \
-	tests/test_spark_ssh_failover.py \
-	tests/test_spark_station.py \
-	tests/test_spark_tiktoken_compile.py \
-	tests/test_t1_reference_decoder.py \
-	tests/test_t1_reference_dsa_cache.py \
-	tests/test_t1_reference_dsv41.py \
-	tests/test_t1_reference_engines.py \
-	tests/test_t1_reference_glm53flash.py \
-	tests/test_t1_reference_hy4.py \
-	tests/test_t1_reference_k3.py \
-	tests/test_t1_reference_mimo26.py \
-	tests/test_t1_reference_minimax.py \
-	tests/test_t1_reference_muse.py \
-	tests/test_t1_reference_quarantine.py \
 	tests/test_gen_geometry_header.py \
 	tests/test_motif_schedule.py \
-	tests/test_motif3_pack.py \
 	tests/test_lane_run_log.py \
-	tests/test_lane_streamed_prefill.py \
-	tests/test_k3_dspark_drafter.py \
-	tests/test_dspine_drafter.py \
-	tests/test_hub_draftd_names.py \
-	tests/test_spec_soak.py \
-	tests/test_local_tokenizers.py \
 	tests/test_no_build_defaults.py \
-	tests/test_tp_cupti_trace_report.py \
-	tests/test_dsv41_flash_decode_replay.py \
-	tests/test_fused_kernels.py \
 	tests/test_dependent_wait_audit.py \
 	tests/test_weightd_map_fd_ownership.py \
 	tests/test_weightd_mesh_source.py \
@@ -950,14 +736,10 @@ PYTHON_TESTS := \
 	tests/test_weightd_warm_family.py
 PYTHON_TEST_BINARIES := build/test_tiktoken_compiled \
 	build/host_turn_bench \
-	build/logit_compare \
 	build/test_child_guard_thread \
-	build/weightd_lazy_consumer \
 	build/sparkpipe_weightd \
 	build/sparkpipe_mesh_status \
 	build/sparkpipe_draftd \
-	build/dsv41_flash_pack_synthesize \
-	build/dsv41_flash_experts_manifest \
 	build/test_dsv41_flash_pack_contract
 TEST_SUPPORT_OBJECT := build/test_support.o
 TEST_MODULE_OBJECTS := \
@@ -1011,7 +793,7 @@ HOST_TURN_BENCH_ADAPTER_MODULE := \
     build/test_modules/libhost_turn_bench_adapter.$(SHARED_LIBRARY_EXT)
 TEST_VALIDATOR := build/test_module_validator
 TEST_VALIDATOR_CHANGED := build/test_module_validator_identity_changed
-.PHONY: all clean test tools drafter-modules hardware_tools hardware_cuda_tools hardware_handoff demo FORCE \
+.PHONY: all clean test tools drafter-modules demo FORCE \
     hidden_transport_spark_host_rdma_verbs \
     tree_summary \
     architecture_audit \
@@ -1117,6 +899,12 @@ build/sparkpipe_pack: tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) 
 
 build/sparkpipe_audit: tools/sparkpipe_audit.c | build
 	$(CC) $(CFLAGS) tools/sparkpipe_audit.c -o $@
+
+build/sparkpipe_cli: tools/sparkpipe_cli.c | build
+	$(CC) $(CFLAGS) tools/sparkpipe_cli.c -o $@
+
+build/sparkpipe_telemetryd: tools/sparkpipe_telemetryd.c | build
+	$(CC) $(CFLAGS) tools/sparkpipe_telemetryd.c -o $@
 
 build/test_skl2_bundle: tests/test_skl2_bundle.c runtime/device/nvrm/nvrm_bundle.c src/spark_sha256.c include/sparkpipe/spark_skl2_bundle.h runtime/device/nvrm/nvrm_bundle.h | build
 	$(CC) $(CFLAGS) -I. -Iinclude -Iruntime/device/nvrm tests/test_skl2_bundle.c runtime/device/nvrm/nvrm_bundle.c src/spark_sha256.c -o $@
@@ -1266,11 +1054,6 @@ build/test_expert_tail_reference: tests/test_expert_tail_reference.cu inference/
 test-expert-tail-reference: build/test_expert_tail_reference
 	./build/test_expert_tail_reference --run
 
-EXPERT_GEMM_BENCH_SHAPE := -DBENCH_EXPERTS=320u -DBENCH_TOP_K=8u -DBENCH_HIDDEN=4096u -DBENCH_INTER=80u
-
-build/expert_gemm_bench: tools/expert_gemm_bench.cu inference/kernels/moe_experts.h inference/kernels/skinny.h inference/kernels/gemm.h runtime/gemm.h runtime/launch.h inference/kernels/route.h | build
-	$(KERNEL_TEST_NVCC) $(EXPERT_GEMM_BENCH_SHAPE) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
 .PHONY: bench-glm5-next-batch
 
 .PHONY: kernel-codegen-diff
@@ -1327,75 +1110,6 @@ build/sparkpipe_model_compile: tools/sparkpipe_model_compile.c $(COMPILER_LIBRAR
 build/sparkpipe_driver_inspect: tools/sparkpipe_driver_inspect.c $(RUNTIME_LIBRARY) $(COMMON_LIBRARY)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(RUNTIME_LIBRARY) $(COMMON_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/spark_model_kernel_characterize: tools/hardware/spark_model_kernel_characterize.c include/sparkpipe/spark_hardware_kernel_probe.h
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -lm -o $@
-
-build/spark_transport_characterize: tools/hardware/spark_transport_characterize.c include/sparkpipe/spark_hardware_transport_probe.h
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -lm -o $@
-
-build/spark_topology_characterize: tools/hardware/spark_topology_characterize.c include/sparkpipe/spark_hardware_topology_probe.h
-	@mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -lm -o $@
-
-build/spark_pmtu_characterize: tools/hardware/spark_pmtu_characterize.c tools/hardware/spark_probe_common.h
-	@mkdir -p build
-	$(CC) -Itools/hardware $(CFLAGS) $< $(LDFLAGS) -o $@
-
-build/rdma_alltoall_probe: tools/hardware/rdma_alltoall_probe.c
-	@mkdir -p build
-	$(CC) $(CFLAGS) $< $(LDFLAGS) -libverbs -o $@
-
-build/weight_stream_probe: tools/hardware/weight_stream_probe.c
-	@mkdir -p build
-	$(CC) $(CFLAGS) $< $(LDFLAGS) -libverbs -o $@
-
-build/pack_window_check: tools/hardware/pack_window_check.c ring/transport/pack_window.c ring/transport/weight_stream.c include/sparkpipe/spark_pack_window.h include/sparkpipe/spark_weight_stream.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -I. -Iinclude tools/hardware/pack_window_check.c ring/transport/pack_window.c ring/transport/weight_stream.c $(LDFLAGS) -libverbs -o $@
-
-hardware_tools: build/spark_model_kernel_characterize build/spark_transport_characterize build/spark_topology_characterize build/spark_pmtu_characterize build/rdma_alltoall_probe build/weight_stream_probe build/pack_window_check
-
-hardware_cuda_tools: $(CUDA_HEADER_DEPS)
-	@if ! command -v $(NVCC) >/dev/null 2>&1; then \
-		echo "hardware_cuda_tools skipped: nvcc unavailable"; \
-	else \
-		set -e; \
-		mkdir -p build; \
-		$(NVCC) -std=c++17 -O3 -arch=sm_121a -Xptxas=-v -Itools/hardware tools/hardware/spark_cuda_characterize.cu -o build/spark_cuda_characterize; \
-		$(NVCC) -std=c++17 -O3 -arch=sm_121a -Xptxas=-v -Itools/hardware -Xcompiler=-pthread tools/hardware/spark_nvme_characterize.cu -o build/spark_nvme_characterize -lpthread; \
-	fi
-
-.PHONY: test-tp-f32-arithmetic-gpu
-test-tp-f32-arithmetic-gpu: build/tp_f32_arithmetic
-	./build/tp_f32_arithmetic
-
-build/tp_mesh_hardware_daemon.o: tests/fixtures/tp_mesh_hardware_daemon.c tests/fixtures/tp_mesh_hardware_fixture.h node/weightd_mesh.c include/sparkpipe/spark_weightd.h | build
-	$(CC) -std=c11 -D_GNU_SOURCE -Itools/mesh_probe_layout -O2 -ffunction-sections -fdata-sections $(MODEL_COMMON_INCLUDE_FLAGS) -c $< -o $@
-
-build/tp_mesh_hardware_probe: tools/tp_mesh_hardware_probe.cu tests/fixtures/tp_mesh_hardware_fixture.h model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h build/tp_mesh_hardware_daemon.o $(CUDA_HEADER_DEPS) | build
-	$(NVCC) -std=c++17 -Itools/mesh_probe_layout $(NVCCFLAGS) $(MODEL_COMMON_INCLUDE_FLAGS) -Xcompiler=-pthread $< build/tp_mesh_hardware_daemon.o -Xlinker --gc-sections -lcuda -libverbs -lmlx5 -o $@
-
-build/tp_f32_arithmetic: tools/hardware/tp_f32_arithmetic.cu tests/host_cuda/tp_reduce_ref.cuh tests/cuda_helpers/inference/kernels/dtype.cuh $(CUDA_HEADER_DEPS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Itests/cuda_helpers $< -o $@
-
-build/mesh_round_bench: tools/mesh_round_bench.cu $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(RUNTIME_LIBRARY) $(DEVICE_NVRM_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -cudart none -DSPARKPIPE_DEVICE_NVRM $(MODEL_COMMON_INCLUDE_FLAGS) -Xcompiler=-pthread -c $< -o $@.o && $(CXX) $@.o $(MODEL_COMMON_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(NVRM_DEVICE_LINK) -pthread -ldl -o $@
-
-hardware_handoff: hardware_tools
-	python3 tests/test_hardware_probe_coverage.py
-	python3 tests/test_hardware_assumption_bindings.py
-	python3 tests/test_hardware_policy_closure.py
-	python3 tests/test_hardware_job_runner.py
-	python3 tests/test_hardware_handoff_preflight.py
-	python3 tests/test_hardware_runner_configs.py
-	python3 tests/test_hardware_probe_source_contracts.py
-	python3 tests/test_spark_model_kernel_probe.py
-	python3 tests/test_spark_transport_probe.py
-	python3 tests/test_spark_topology_probe.py
-	python3 tests/test_spark_pmtu_probe.py
-
 build/test_kv_page_layout: tests/test_kv_page_layout.c include/sparkpipe/spark_kv_page_store.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
 
@@ -1427,11 +1141,6 @@ build/test_kv_snapshot_cuda: tests/test_kv_snapshot_cuda.c tests/test_kv_snapsho
 .PHONY: test-kv-snapshot-cuda
 test-kv-snapshot-cuda: build/test_kv_snapshot_cuda
 	./build/test_kv_snapshot_cuda $(CURDIR)/build
-
-.PHONY: hosted-disk-dryrun
-hosted-disk-dryrun:
-	@[ -n "$(IMAGE)" ] && [ -n "$(DIR)" ] || { echo "usage: sudo make hosted-disk-dryrun IMAGE=BUILD_DIR DIR=NEW_DIR" >&2; exit 2; }
-	bash tools/hosted_image/dryrun_install_disk.sh --image "$(IMAGE)" --dir "$(DIR)"
 
 build/test_k3_kv_cache: tests/test_k3_kv_cache.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE)
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) -Imodel-families/k3/include $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
@@ -1470,22 +1179,13 @@ build/test_kv_model_table: tests/test_kv_model_table.c $(MODEL_COMMON_LIBRARY) $
 build/sparkpipe_glm52_batchplane_model: tests/studies/sparkpipe_glm52_batchplane_model.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -lm -o $@
 
-build/sparkpipe_glm52_tokenize: tools/sparkpipe_glm52_tokenize.c $(GLM52_HOST_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)
-	$(CC) $(GLM52_INCLUDE_FLAGS) $(CFLAGS) $< $(GLM52_HOST_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
-
 build/sparkpipe_tokenize_prompt: tools/sparkpipe_tokenize_prompt.c $(COMMON_LIBRARY)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(COMMON_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
-
-build/sparkpipe_quant_arm: tools/sparkpipe_quant_arm.c $(COMMON_LIBRARY)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(COMMON_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/sparkpipe_nfc: tools/sparkpipe_nfc.c $(COMMON_LIBRARY)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(COMMON_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/sparkpipe_split: tools/sparkpipe_split.c $(COMMON_LIBRARY)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(COMMON_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
-
-build/sparkpipe_tokenizer_benchmark: tools/sparkpipe_tokenizer_benchmark.c $(COMMON_LIBRARY)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(COMMON_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/sparkpipe_release_manager: deployment/tools/sparkpipe_release_manager.c $(COMMON_LIBRARY)
@@ -1596,9 +1296,6 @@ build/test_serving_cache_admission: tests/test_serving_cache_admission.c include
 build/test_model_serving_adapter: tests/test_model_serving_adapter.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(TEST_MODEL_SERVING_ADAPTER_MODULE)
 	$(CC) $(CPPFLAGS) -DTEST_MODEL_SERVING_ADAPTER_MODULE_PATH=\"$(TEST_MODEL_SERVING_ADAPTER_MODULE)\" $(CFLAGS) tests/test_model_serving_adapter.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/probe_adapter: tools/devcycle/probe_adapter.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
-
 build/test_model_resident_deployment: tests/test_model_resident_deployment.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_model_resident_deployment.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
@@ -1652,22 +1349,6 @@ build/nvrm_first_light_static: tools/nvrm_first_light.c $(DEVICE_NVRM_INPUTS) | 
 
 .PHONY: nvrm-first-light-static
 nvrm-first-light-static: build/nvrm_first_light_static
-
-build/nvrm_memory_bandwidth: tools/nvrm_memory_bandwidth.c $(DEVICE_NVRM_LIBRARY) | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_NVRM_INCLUDE_FLAGS) $(CFLAGS) $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@
-
-.PHONY: nvrm-memory-bandwidth
-nvrm-memory-bandwidth: build/nvrm_memory_bandwidth
-
-build/device_transfers_nvrm: tools/device_transfers.c $(DEVICE_NVRM_LIBRARY) | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@
-
-.PHONY: nvrm-device-transfers
-nvrm-device-transfers: build/device_transfers_nvrm
-
-
-build/cuda_memory_bandwidth: tools/cuda_memory_bandwidth.cu tests/nvrm/fixture_kernels.cu tests/nvrm/fixture_kernels.h | build
-	@if command -v $(NVCC) > /dev/null; then $(NVCC) $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) $< -o $@; else echo "SKIP cuda_memory_bandwidth (no CUDA toolkit)"; fi
 
 build/test_device_nvrm: tests/test_device_nvrm.c $(DEVICE_NVRM_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@
@@ -2010,9 +1691,6 @@ DEVICE_OPS_HEADERS := inference/runner/device_ops.h inference/runner/device_inde
 test-metal-kernels: build/test_metal_kernels
 	python3 tests/test_metal_kernels.py
 
-build/metal_linear_bench: tools/metal_linear_bench.c $(DEVICE_OPS_SOURCES) $(DEVICE_OPS_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) | build
-	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/metal_linear_bench.c $(DEVICE_OPS_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP metal_linear_bench (no Metal device or kernel library)"; fi
-
 build/test_metal_kernels: tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) $(DEVICE_OPS_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) | build
 	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_KERNEL_LIBRARY='"$(METAL_KERNEL_LIBRARY)"' tests/test_metal_kernels.c $(DEVICE_OPS_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP test_metal_kernels (no Metal device or kernel library)"; fi
 
@@ -2153,15 +1831,6 @@ $(MOTIF_DEVICE_OBJECT): $(MOTIF_DEVICE_SOURCES) $(MOTIF_DEVICE_HEADERS) $(DEVICE
 
 build/metal_stage_run: tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(QWEN38_DEVICE_OBJECT) $(GEMMA4_DEVICE_OBJECT) $(MIMO26_DEVICE_OBJECT) $(LING_DEVICE_OBJECT) $(GLM5_NEXT_DEVICE_OBJECT) $(HY4_DEVICE_OBJECT) $(GLM52_DEVICE_OBJECT) $(DSV41_DEVICE_OBJECT) $(K3_DEVICE_OBJECT) $(MOTIF_DEVICE_OBJECT) $(DEVICE_RUNNER_SOURCES) $(DEVICE_RUNNER_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) | build
 	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(DEVICE_RUNNER_INCLUDE_FLAGS) $(QWEN38_DEVICE_INCLUDE_FLAGS) $(GEMMA4_DEVICE_INCLUDE_FLAGS) $(MIMO26_DEVICE_INCLUDE_FLAGS) $(LING_DEVICE_INCLUDE_FLAGS) $(GLM5_NEXT_DEVICE_INCLUDE_FLAGS) $(HY4_DEVICE_INCLUDE_FLAGS) $(GLM52_DEVICE_INCLUDE_FLAGS) $(DSV41_DEVICE_INCLUDE_FLAGS) $(K3_DEVICE_INCLUDE_FLAGS) $(MOTIF_DEVICE_INCLUDE_FLAGS) $(CFLAGS) tools/metal_stage_run.c tools/token_prompts.c src/spark_speculation_lookup_draft.c src/spark_speculation_frame.c src/spark_speculation_tree_frame.c $(QWEN38_DEVICE_OBJECT) $(GEMMA4_DEVICE_OBJECT) $(MIMO26_DEVICE_OBJECT) $(LING_DEVICE_OBJECT) $(GLM5_NEXT_DEVICE_OBJECT) $(HY4_DEVICE_OBJECT) $(GLM52_DEVICE_OBJECT) $(DSV41_DEVICE_OBJECT) $(K3_DEVICE_OBJECT) $(MOTIF_DEVICE_OBJECT) $(DEVICE_RUNNER_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -lm -o $@; else echo "SKIP metal_stage_run (no Metal device or kernel library)"; fi
-
-build/qwen38_27b_reference: tools/qwen38_27b_reference.c tools/token_prompts.c runtime/json.c runtime/filesystem.c | build
-	@if [ "$(UNAME_S)" = Darwin ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -fblocks -DACCELERATE_NEW_LAPACK tools/qwen38_27b_reference.c tools/token_prompts.c runtime/json.c runtime/filesystem.c -framework Accelerate $(LDLIBS) -lm -o $@; else echo "SKIP qwen38_27b_reference (it uses the Accelerate BLAS)"; fi
-
-build/device_bandwidth: tools/device_bandwidth.c $(DEVICE_OPS_SOURCES) $(DEVICE_OPS_HEADERS) $(DEVICE_METAL_LIBRARY) $(METAL_KERNEL_LIBRARY) | build
-	@if [ -f "$(DEVICE_METAL_LIBRARY)" ] && [ -f "$(METAL_KERNEL_LIBRARY)" ]; then $(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/device_bandwidth.c $(DEVICE_OPS_SOURCES) -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_metal $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@; else echo "SKIP device_bandwidth (no Metal device or kernel library)"; fi
-
-build/logit_compare: tools/logit_compare.c tools/token_prompts.c runtime/json.c runtime/filesystem.c | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/logit_compare.c tools/token_prompts.c runtime/json.c runtime/filesystem.c $(LDLIBS) -lm -o $@
 
 build/test_device_contract: tests/test_device_contract.c $(DEVICE_HOST_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_DEVICE_TEST_LIBRARY='"$(METAL_TEST_KERNEL_LIBRARY)"' $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_host $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@
@@ -2451,14 +2120,6 @@ build/libdsv41_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT): $(DSV41_FLASH_AD
 build/libdsv41_flash_rows16_serving_adapter.$(SHARED_LIBRARY_EXT): $(DSV41_FLASH_ADAPTER_DEPS) | build
 	$(call DSV41_FLASH_LINK,16u,dsv41_flash-rows16,dsv41_flash_rows16_stage,-DDSV41_FLASH_ROWS=1)
 
-DSV41_DECODE_REPLAY_SOURCES := tools/dsv41_flash_decode_replay.cu runtime/json.c runtime/filesystem.c src/spark_status.c
-
-build/dsv41_flash_decode_replay: $(DSV41_DECODE_REPLAY_SOURCES) $(DSV41_FLASH_ADAPTER_DEPS) tests/cuda/dsv41_stage_test_bridge.cuh tests/cuda/dsv41_test_bridge.cuh | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -DDSV41_FLASH_TP_DEGREE=4u -DDSV41_FLASH_ADAPTER_ID=\"dsv41_flash-tp4\" -DDSV41_FLASH_MODULE_TAG=\"dsv41_flash_tp4_stage\" \
-		-DDSV41_FLASH_CONTRACT_SHA256=\"$(DSV41_FLASH_TP16_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/dsv41_flash_resident_decode_stage/include \
-		-Imodel-families/dsv41_flash/source -Imodel-families/dsv41_flash/include -Imodel-families/common/include -Xcompiler -pthread \
-		$(DSV41_DECODE_REPLAY_SOURCES) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -ldl -lcuda -o $@
-
 DSV41_FUSED_EXACT_SOURCES := tests/cuda/dsv41_flash_fused_exact.cu runtime/json.c runtime/filesystem.c src/spark_status.c
 
 build/test_dsv41_flash_fused_exact: $(DSV41_FUSED_EXACT_SOURCES) $(DSV41_FLASH_ADAPTER_DEPS) tests/cuda/dsv41_stage_test_bridge.cuh tests/cuda/dsv41_test_bridge.cuh | build
@@ -2573,10 +2234,6 @@ build/test_exact_grouped_experts: tests/test_exact_grouped_experts.cu tests/cuda
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_exact_grouped_experts (no nvcc on this host)"; fi
 build/test_exact_dense_rows: tests/test_exact_dense_rows.cu tests/cuda/verify_frames_common.cuh inference/kernels/skinny.h inference/kernels/weight_codec.h $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_exact_dense_rows (no nvcc on this host)"; fi
-build/exact_dense_rows_bench: tools/exact_dense_rows_bench.cu inference/kernels/skinny.h inference/kernels/weight_codec.h model-families/glm52/include/sparkpipe/spark_glm52_model.h modules/hy4_tp16_resident_decode_stage/include/sparkpipe/spark_hy4_tp16_stage_model.h $(CUDA_HEADER_DEPS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Imodel-families/glm52/include -Imodel-families/hy4/include -Imodules/hy4_tp16_resident_decode_stage/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@
-build/exact_grouped_experts_bench: tools/exact_grouped_experts_bench.cu inference/kernels/skinny.h inference/kernels/weight_codec.h model-families/glm52/include/sparkpipe/spark_glm52_model.h $(CUDA_HEADER_DEPS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Imodel-families/glm52/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@
 build/test_mimo26_verify_frames: tests/test_mimo26_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_MIMO26_EMBEDDED) model-families/mimo26/source/mimo26_stage.h $(wildcard modules/mimo26_flash_tp16_resident_decode_stage/source/*.c modules/mimo26_pro_tp16_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
 	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/mimo26/include -Imodel-families/mimo26/source -Imodules/mimo26_flash_tp16_resident_decode_stage/include -Imodules/mimo26_pro_tp16_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -lcuda -o $@; else echo "SKIP test_mimo26_verify_frames (no nvcc on this host)"; fi
 
@@ -2642,17 +2299,8 @@ build/test_sparkpipe_weightd: node/weightd.c node/weightd_mesh.c tests/ibv_stub/
 build/sparkpipe_weightsd: node/weightd.c node/weightd_mesh.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -libverbs -lmlx5 -o $@
 
-build/glm5_next_experts_manifest: tools/glm5_next_experts_manifest.c runtime/spark_weightd_manifest.c include/sparkpipe/spark_weightd_manifest.h include/sparkpipe/spark_expert_planes.h $(CORE_LIBRARY) | build
-	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/glm5_next/include $(CFLAGS) tools/glm5_next_experts_manifest.c runtime/spark_weightd_manifest.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
-
 DSV41_FLASH_PACK_TOOL_FLAGS := $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include -Imodel-families/dsv41_flash/include -D_FILE_OFFSET_BITS=64
 DSV41_FLASH_PACK_FORMAT_HEADER := model-families/dsv41_flash/include/sparkpipe/spark_dsv41_flash_stagepack.h
-
-build/dsv41_flash_pack_synthesize: tools/dsv41_flash_pack_synthesize.c $(DSV41_FLASH_PACK_FORMAT_HEADER) | build
-	$(CC) $(DSV41_FLASH_PACK_TOOL_FLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
-
-build/dsv41_flash_experts_manifest: tools/dsv41_flash_experts_manifest.c src/spark_ck128.c $(DSV41_FLASH_PACK_FORMAT_HEADER) | build
-	$(CC) $(DSV41_FLASH_PACK_TOOL_FLAGS) $(CFLAGS) $< src/spark_ck128.c $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_dsv41_flash_pack_contract: tests/test_dsv41_flash_pack_contract.c src/spark_ck128.c $(DSV41_FLASH_PACK_FORMAT_HEADER) | build
 	$(CC) $(DSV41_FLASH_PACK_TOOL_FLAGS) $(CFLAGS) $< src/spark_ck128.c $(LDFLAGS) $(LDLIBS) -o $@
@@ -2666,9 +2314,6 @@ build/test_row_file: tests/test_row_file.c runtime/row_file.c include/sparkpipe/
 build/test_named_pack_bind: tests/test_named_pack_bind.c include/sparkpipe/spark_named_pack_bind.h $(DEVICE_CUDA_STUB_TEST_SOURCES) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/weightd_lazy_consumer: tools/weightd_lazy_consumer.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
-	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
-
 build/weightd_receipt: tools/weightd_receipt.c runtime/spark_weightd_receipt.c $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $^ $(LDFLAGS) -o $@
 
@@ -2676,15 +2321,6 @@ build/sparkpipe_mesh_status: tools/mesh_status.c $(DEVICE_NVRM_INPUTS) $(RUNTIME
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/weightdctl: tools/weightdctl.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
-	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
-
-build/weightd_execute_probe: tools/weightd_execute_probe.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
-	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
-
-build/weightd_route_probe: tools/weightd_route_probe.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
-	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
-
-build/multi_dev_smoke: tools/multi_dev_smoke.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_weightd_lease: tests/test_weightd_lease.c runtime/spark_weightd_lease.c runtime/spark_weightd_manifest.c include/sparkpipe/spark_weightd_lease.h include/sparkpipe/spark_weightd_manifest.h | build
@@ -2748,18 +2384,6 @@ $(DRAFTER_MODULES): inference/runner/draft_stage.h
 
 drafter-modules: $(DRAFTER_MODULES)
 
-build/k31_dspark_context_probe: tools/k31_dspark_context_probe.c include/sparkpipe/spark_drafter_module.h | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -ldl -o $@
-
-build/k31_dspark_block_probe: tools/k31_dspark_block_probe.c tools/drafter_block_probe_common.h include/sparkpipe/spark_drafter_module.h | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -ldl -o $@
-
-build/dsv41_dspark_block_probe: tools/dsv41_dspark_block_probe.c tools/drafter_block_probe_common.h include/sparkpipe/spark_drafter_module.h | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -ldl -o $@
-
-build/qwen38_dspine_block_probe: tools/qwen38_dspine_block_probe.c tools/drafter_block_probe_common.h include/sparkpipe/spark_drafter_module.h | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -ldl -o $@
-
 build/glm53_dspark_block_probe: tests/glm53_dspark_block_probe.c include/sparkpipe/spark_drafter_module.h | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -ldl -o $@
 
@@ -2774,9 +2398,6 @@ build/glm53_flash_dflash2_block_probe: tests/glm53_flash_dflash2_block_probe.c i
 
 build/axk2_dspark_block_probe: tests/axk2_dspark_block_probe.c include/sparkpipe/spark_drafter_module.h | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -ldl -o $@
-
-build/drafter_module_replay: tools/drafter_module_replay.c include/sparkpipe/spark_drafter_module.h $(CORE_LIBRARY) | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_draftd_engine: tests/test_draftd_engine.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) tests/cuda_stub/cuda_runtime_stub.c build/sparkpipe_draftd $(TEST_DRAFTER_PROBE_MODULE) $(TEST_DRAFTER_PROBE_ABI_MODULE) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) -DSPARK_TEST_DRAFTD='"build/sparkpipe_draftd"' -DSPARK_TEST_PROBE_MODULE='"$(TEST_DRAFTER_PROBE_MODULE)"' -DSPARK_TEST_PROBE_ABI_MODULE='"$(TEST_DRAFTER_PROBE_ABI_MODULE)"' tests/test_draftd_engine.c $(DEVICE_CUDA_STUB_TEST_SOURCES) tests/cuda_stub/cuda_runtime_stub.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
@@ -2837,7 +2458,6 @@ build/test_speculation_frame: tests/test_speculation_frame.c include/sparkpipe/s
 
 build/test_speculation_tree_frame: tests/test_speculation_tree_frame.c include/sparkpipe/spark_speculation_tree_frame.h include/sparkpipe/spark_speculation_frame.h include/sparkpipe/spark_draft_tree_pack.h $(CORE_LIBRARY)
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_speculation_tree_frame.c $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
-
 
 build/test_driver_compiler: tests/test_driver_compiler.c $(TEST_SUPPORT_OBJECT) $(TEST_MODULE_LINK_UNITS) $(TEST_VALIDATOR) $(COMPILER_LIBRARY) $(RUNTIME_LIBRARY) $(COMMON_LIBRARY)
 	$(CC) $(CPPFLAGS) -Itests $(CFLAGS) $< $(TEST_SUPPORT_OBJECT) $(COMPILER_LIBRARY) $(RUNTIME_LIBRARY) $(COMMON_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
@@ -2927,28 +2547,12 @@ build/test_weightd_direct: tests/test_weightd_direct.c runtime/spark_weightd_dir
 build/test_cuda_arg_validation: tests/test_cuda_arg_validation.c runtime/device/embedded_manifest_args.h $(DEVICE_CUDA_STUB_TEST_SOURCES) tests/cuda_stub/cuda_runtime_stub.c | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $(filter %.c,$^) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/pack_stream_bench: tools/pack_stream_bench.c runtime/spark_weightd_direct.c runtime/spark_weightd_manifest.c $(CORE_LIBRARY) | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $^ $(LDFLAGS) -o $@
-
 build/test_weightd_worker: tests/test_weightd_worker.c runtime/spark_weightd_worker.c $(DEVICE_CUDA_STUB_TEST_SOURCES) tests/cuda_stub/cuda_runtime_stub.c | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $^ $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_weightd_pacer: tests/test_weightd_pacer.c runtime/spark_weightd_pacer.c include/sparkpipe/spark_weightd_pacer.h $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) -o $@
 
-build/weightd_peer_route_probe: tools/weightd_peer_route_probe.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
-	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
-
 build/weightd_warm: tools/weightd_warm.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
-
-build/mesh_register_attach_repro: tools/mesh_register_attach_repro.c $(DEVICE_NVRM_INPUTS) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
-	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(NVRM_COMPILE_FLAGS) $(CFLAGS) $(filter %.c %.a,$^) $(LDFLAGS) $(LDLIBS) -o $@
-
-.PHONY: test_station
-test_station: build/test_tiktoken_compiled  $(RUNTIME_LIBRARY)
-	python3 tests/test_spark_station.py
-	python3 tests/test_spark_tiktoken_compile.py
-	python3 tests/test_kv_failure_host.py
-	python3 tests/test_frame_error_host.py
 

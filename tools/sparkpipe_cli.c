@@ -1,0 +1,698 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <errno.h>
+#include <netdb.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+enum {
+    SP_CLI_HOST_CAP = 256,
+    SP_CLI_PORT_CAP = 16,
+    SP_CLI_PATH_CAP = 1024,
+    SP_CLI_TOKEN_CAP = 4096,
+    SP_CLI_MAX_BODY = 16 * 1024 * 1024,
+    SP_CLI_DEFAULT_TIMEOUT = 15
+};
+
+typedef struct {
+    char host[SP_CLI_HOST_CAP];
+    char port[SP_CLI_PORT_CAP];
+    char path[SP_CLI_PATH_CAP];
+} sp_url_t;
+
+typedef struct {
+    int status_code;
+    char *body;
+    size_t body_len;
+} sp_http_resp_t;
+
+static int parse_http_url(const char *raw, const char *default_path, sp_url_t *out) {
+    const char *p = raw;
+    const char *host_start;
+    const char *host_end;
+    const char *port_start = NULL;
+    const char *path_start;
+    size_t host_len;
+    size_t port_len;
+    size_t path_len;
+
+    if (!raw || !out) {
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    if (strncmp(p, "http://", sizeof("http://") - 1) == 0) {
+        p += sizeof("http://") - 1;
+    } else if (strncmp(p, "https://", sizeof("https://") - 1) == 0) {
+        fprintf(stderr, "sparkpipe_cli: https requires a local TLS proxy; pass an http:// endpoint\n");
+        return -1;
+    }
+    if (*p == '\0') {
+        return -1;
+    }
+
+    if (*p == '[') {
+        host_start = p + 1;
+        host_end = strchr(host_start, ']');
+        if (!host_end) {
+            return -1;
+        }
+        p = host_end + 1;
+        if (*p == ':') {
+            port_start = p + 1;
+        }
+    } else {
+        host_start = p;
+        while (*p && *p != ':' && *p != '/') {
+            p++;
+        }
+        host_end = p;
+        if (*p == ':') {
+            port_start = p + 1;
+        }
+    }
+
+    host_len = (size_t)(host_end - host_start);
+    if (host_len == 0 || host_len >= sizeof(out->host)) {
+        return -1;
+    }
+    memcpy(out->host, host_start, host_len);
+    out->host[host_len] = '\0';
+
+    if (port_start) {
+        const char *q = port_start;
+        while (*q && *q != '/') {
+            if (!isdigit((unsigned char)*q)) {
+                return -1;
+            }
+            q++;
+        }
+        port_len = (size_t)(q - port_start);
+        if (port_len == 0 || port_len >= sizeof(out->port)) {
+            return -1;
+        }
+        memcpy(out->port, port_start, port_len);
+        out->port[port_len] = '\0';
+        path_start = q;
+    } else {
+        snprintf(out->port, sizeof(out->port), "80");
+        path_start = p;
+    }
+
+    if (*path_start == '\0' || (path_start[0] == '/' && path_start[1] == '\0')) {
+        const char *chosen = default_path ? default_path : "/";
+        if (strlen(chosen) >= sizeof(out->path)) {
+            return -1;
+        }
+        snprintf(out->path, sizeof(out->path), "%s", chosen);
+    } else {
+        path_len = strlen(path_start);
+        if (path_len >= sizeof(out->path)) {
+            return -1;
+        }
+        memcpy(out->path, path_start, path_len + 1);
+    }
+    return 0;
+}
+
+static int connect_tcp(const char *host, const char *port, int timeout_sec) {
+    struct addrinfo hints;
+    struct addrinfo *res = NULL;
+    struct addrinfo *cur;
+    int fd = -1;
+    int rc;
+
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    rc = getaddrinfo(host, port, &hints, &res);
+    if (rc != 0) {
+        fprintf(stderr, "sparkpipe_cli: resolve %s:%s failed: %s\n", host, port, gai_strerror(rc));
+        return -1;
+    }
+
+    for (cur = res; cur != NULL; cur = cur->ai_next) {
+        struct timeval tv;
+        fd = socket(cur->ai_family, cur->ai_socktype, cur->ai_protocol);
+        if (fd < 0) {
+            continue;
+        }
+        tv.tv_sec = timeout_sec > 0 ? timeout_sec : SP_CLI_DEFAULT_TIMEOUT;
+        tv.tv_usec = 0;
+        (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        if (connect(fd, cur->ai_addr, cur->ai_addrlen) == 0) {
+            break;
+        }
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+    if (fd < 0) {
+        fprintf(stderr, "sparkpipe_cli: connect %s:%s failed: %s\n", host, port, strerror(errno));
+    }
+    return fd;
+}
+
+static int write_all(int fd, const char *buf, size_t len) {
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = send(fd, buf + sent, len - sent, 0);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        if (n == 0) {
+            return -1;
+        }
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
+static int decode_chunked(const char *src, size_t src_len, char **out_buf, size_t *out_len) {
+    char *dst = (char *)malloc(src_len + 1);
+    size_t pos = 0;
+    size_t w = 0;
+
+    if (!dst) {
+        return -1;
+    }
+    while (pos < src_len) {
+        char *endptr = NULL;
+        unsigned long chunk_size;
+        const char *crlf = (const char *)memchr(src + pos, '\n', src_len - pos);
+        if (!crlf) {
+            free(dst);
+            return -1;
+        }
+        chunk_size = strtoul(src + pos, &endptr, 16);
+        if (endptr == src + pos) {
+            free(dst);
+            return -1;
+        }
+        pos = (size_t)(crlf - src) + 1;
+        if (chunk_size == 0) {
+            break;
+        }
+        if (chunk_size > src_len - pos) {
+            free(dst);
+            return -1;
+        }
+        memcpy(dst + w, src + pos, chunk_size);
+        w += chunk_size;
+        pos += chunk_size;
+        if (pos < src_len && src[pos] == '\r') {
+            pos++;
+        }
+        if (pos < src_len && src[pos] == '\n') {
+            pos++;
+        }
+    }
+    dst[w] = '\0';
+    *out_buf = dst;
+    *out_len = w;
+    return 0;
+}
+
+static int header_is_chunked(const char *hdr, size_t hdr_len) {
+    const char *p = hdr;
+    const char *end = hdr + hdr_len;
+    while (p < end) {
+        const char *nl = (const char *)memchr(p, '\n', (size_t)(end - p));
+        size_t line_len = nl ? (size_t)(nl - p) : (size_t)(end - p);
+        if (line_len > sizeof("transfer-encoding:") - 1) {
+            bool match = true;
+            const char *key = "transfer-encoding:";
+            size_t klen = strlen(key);
+            for (size_t i = 0; i < klen; i++) {
+                if (tolower((unsigned char)p[i]) != key[i]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                for (size_t i = klen; i + sizeof("chunked") - 1 <= line_len; i++) {
+                    bool c = true;
+                    const char *needle = "chunked";
+                    for (size_t j = 0; j < sizeof("chunked") - 1; j++) {
+                        if (tolower((unsigned char)p[i + j]) != needle[j]) {
+                            c = false;
+                            break;
+                        }
+                    }
+                    if (c) {
+                        return 1;
+                    }
+                }
+            }
+        }
+        if (!nl) {
+            break;
+        }
+        p = nl + 1;
+    }
+    return 0;
+}
+
+static int http_request(const char *method, const sp_url_t *u, const char *token,
+                        const char *req_body, int timeout_sec, sp_http_resp_t *resp) {
+    int fd;
+    char req_hdr[SP_CLI_PATH_CAP + SP_CLI_HOST_CAP + SP_CLI_TOKEN_CAP + 512];
+    int hdr_len;
+    size_t body_len = req_body ? strlen(req_body) : 0;
+    size_t cap = 4096;
+    size_t used = 0;
+    char *raw = NULL;
+    char *sep;
+    size_t resp_hdr_len;
+    const char *resp_body;
+    size_t resp_body_len;
+    int status_code = 0;
+
+    memset(resp, 0, sizeof(*resp));
+    fd = connect_tcp(u->host, u->port, timeout_sec);
+    if (fd < 0) {
+        return -1;
+    }
+
+    if (token && token[0] != '\0') {
+        if (req_body) {
+            hdr_len = snprintf(req_hdr, sizeof(req_hdr),
+                "%s %s HTTP/1.1\r\nHost: %s:%s\r\nAuthorization: Bearer %s\r\n"
+                "Content-Type: application/json\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+                method, u->path, u->host, u->port, token, body_len);
+        } else {
+            hdr_len = snprintf(req_hdr, sizeof(req_hdr),
+                "%s %s HTTP/1.1\r\nHost: %s:%s\r\nAuthorization: Bearer %s\r\n"
+                "Connection: close\r\n\r\n",
+                method, u->path, u->host, u->port, token);
+        }
+    } else if (req_body) {
+        hdr_len = snprintf(req_hdr, sizeof(req_hdr),
+            "%s %s HTTP/1.1\r\nHost: %s:%s\r\n"
+            "Content-Type: application/json\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+            method, u->path, u->host, u->port, body_len);
+    } else {
+        hdr_len = snprintf(req_hdr, sizeof(req_hdr),
+            "%s %s HTTP/1.1\r\nHost: %s:%s\r\nConnection: close\r\n\r\n",
+            method, u->path, u->host, u->port);
+    }
+
+    if (hdr_len < 0 || (size_t)hdr_len >= sizeof(req_hdr)) {
+        close(fd);
+        fprintf(stderr, "sparkpipe_cli: request header too large\n");
+        return -1;
+    }
+    if (write_all(fd, req_hdr, (size_t)hdr_len) != 0 ||
+        (body_len > 0 && write_all(fd, req_body, body_len) != 0)) {
+        close(fd);
+        fprintf(stderr, "sparkpipe_cli: send failed: %s\n", strerror(errno));
+        return -1;
+    }
+
+    raw = (char *)malloc(cap);
+    if (!raw) {
+        close(fd);
+        return -1;
+    }
+    for (;;) {
+        ssize_t n;
+        if (used + 1 >= cap) {
+            size_t next_cap = cap * 2;
+            char *grown;
+            if (next_cap > (size_t)SP_CLI_MAX_BODY) {
+                free(raw);
+                close(fd);
+                fprintf(stderr, "sparkpipe_cli: response exceeded limit\n");
+                return -1;
+            }
+            grown = (char *)realloc(raw, next_cap);
+            if (!grown) {
+                free(raw);
+                close(fd);
+                return -1;
+            }
+            raw = grown;
+            cap = next_cap;
+        }
+        n = recv(fd, raw + used, cap - used - 1, 0);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            free(raw);
+            close(fd);
+            fprintf(stderr, "sparkpipe_cli: recv failed: %s\n", strerror(errno));
+            return -1;
+        }
+        if (n == 0) {
+            break;
+        }
+        used += (size_t)n;
+    }
+    close(fd);
+    raw[used] = '\0';
+
+    sep = strstr(raw, "\r\n\r\n");
+    if (!sep) {
+        free(raw);
+        fprintf(stderr, "sparkpipe_cli: malformed HTTP response\n");
+        return -1;
+    }
+    if (sscanf(raw, "HTTP/%*d.%*d %d", &status_code) != 1) {
+        free(raw);
+        fprintf(stderr, "sparkpipe_cli: missing HTTP status line\n");
+        return -1;
+    }
+    resp_hdr_len = (size_t)(sep - raw);
+    resp_body = sep + sizeof("\r\n\r\n") - 1;
+    resp_body_len = used - (size_t)(resp_body - raw);
+    resp->status_code = status_code;
+
+    if (header_is_chunked(raw, resp_hdr_len)) {
+        int dec_rc = decode_chunked(resp_body, resp_body_len, &resp->body, &resp->body_len);
+        free(raw);
+        return dec_rc;
+    }
+    resp->body = (char *)malloc(resp_body_len + 1);
+    if (!resp->body) {
+        free(raw);
+        return -1;
+    }
+    memcpy(resp->body, resp_body, resp_body_len);
+    resp->body[resp_body_len] = '\0';
+    resp->body_len = resp_body_len;
+    free(raw);
+    return 0;
+}
+
+static int read_token_file(const char *path, char *buf, size_t cap) {
+    FILE *fp = fopen(path, "rb");
+    size_t n;
+    if (!fp) {
+        fprintf(stderr, "sparkpipe_cli: cannot open token file %s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    n = fread(buf, sizeof(char), cap - 1, fp);
+    fclose(fp);
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' ' || buf[n - 1] == '\t')) {
+        n--;
+    }
+    buf[n] = '\0';
+    return 0;
+}
+
+static int json_escape(const char *src, char *dst, size_t cap) {
+    size_t w = 0;
+    for (size_t i = 0; src[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') {
+            if (w + 2 >= cap) {
+                return -1;
+            }
+            dst[w++] = '\\';
+            dst[w++] = (char)c;
+        } else if (c < 0x20) {
+            if (w + 6 >= cap) {
+                return -1;
+            }
+            w += (size_t)snprintf(dst + w, cap - w, "\\u%04x", (unsigned)c);
+        } else {
+            if (w + 1 >= cap) {
+                return -1;
+            }
+            dst[w++] = (char)c;
+        }
+    }
+    dst[w] = '\0';
+    return 0;
+}
+
+static int parse_json_string_token(const char *s, size_t len, size_t *pos, char *out, size_t cap) {
+    size_t i = *pos;
+    size_t w = 0;
+
+    if (i >= len || s[i] != '"') {
+        return -1;
+    }
+    i++;
+    while (i < len) {
+        char c = s[i++];
+        if (c == '"') {
+            if (out && cap > 0) {
+                out[w] = '\0';
+            }
+            *pos = i;
+            return 0;
+        }
+        if (c == '\\') {
+            char esc;
+            if (i >= len) {
+                return -1;
+            }
+            esc = s[i++];
+            switch (esc) {
+                case '"': c = '"'; break;
+                case '\\': c = '\\'; break;
+                case '/': c = '/'; break;
+                case 'b': c = '\b'; break;
+                case 'f': c = '\f'; break;
+                case 'n': c = '\n'; break;
+                case 'r': c = '\r'; break;
+                case 't': c = '\t'; break;
+                default: c = esc; break;
+            }
+        }
+        if (out) {
+            if (w + 1 >= cap) {
+                return -1;
+            }
+            out[w++] = c;
+        }
+    }
+    return -1;
+}
+
+static int cmd_pack_path(const char *json_path) {
+    FILE *fp = fopen(json_path, "rb");
+    long fsize;
+    char *buf;
+    size_t nread;
+    size_t pos = 0;
+    char key[256];
+    char val[SP_CLI_PATH_CAP];
+
+    if (!fp) {
+        fprintf(stderr, "sparkpipe_cli: cannot open %s: %s\n", json_path, strerror(errno));
+        return 1;
+    }
+    if (fseek(fp, 0, SEEK_END) != 0 || (fsize = ftell(fp)) < 0 || fsize > SP_CLI_MAX_BODY) {
+        fclose(fp);
+        fprintf(stderr, "sparkpipe_cli: invalid file size for %s\n", json_path);
+        return 1;
+    }
+    rewind(fp);
+    buf = (char *)malloc((size_t)fsize + 1);
+    if (!buf) {
+        fclose(fp);
+        return 1;
+    }
+    nread = fread(buf, sizeof(char), (size_t)fsize, fp);
+    fclose(fp);
+    buf[nread] = '\0';
+
+    while (pos < nread) {
+        if (buf[pos] != '"') {
+            pos++;
+            continue;
+        }
+        if (parse_json_string_token(buf, nread, &pos, key, sizeof(key)) != 0) {
+            free(buf);
+            fprintf(stderr, "sparkpipe_cli: malformed JSON string in %s\n", json_path);
+            return 1;
+        }
+        while (pos < nread && isspace((unsigned char)buf[pos])) {
+            pos++;
+        }
+        if (pos < nread && buf[pos] == ':') {
+            pos++;
+            while (pos < nread && isspace((unsigned char)buf[pos])) {
+                pos++;
+            }
+            if (strcmp(key, "stage_pack_path") == 0) {
+                if (parse_json_string_token(buf, nread, &pos, val, sizeof(val)) != 0 || val[0] == '\0') {
+                    free(buf);
+                    fprintf(stderr, "sparkpipe_cli: stage_pack_path is not a non-empty string in %s\n", json_path);
+                    return 1;
+                }
+                printf("%s\n", val);
+                free(buf);
+                return 0;
+            }
+        }
+    }
+
+    free(buf);
+    fprintf(stderr, "sparkpipe_cli: stage_pack_path not found in %s\n", json_path);
+    return 1;
+}
+
+static void print_usage(FILE *fp) {
+    fprintf(fp,
+        "usage:\n"
+        "  sparkpipe_cli status <url> [--metrics] [--token <tok> | --token-file <path>] [--timeout <sec>]\n"
+        "  sparkpipe_cli swap <hub_url> <model_id> [--force] [--token <tok> | --token-file <path>] [--timeout <sec>]\n"
+        "  sparkpipe_cli models <url> [--token <tok> | --token-file <path>] [--timeout <sec>]\n"
+        "  sparkpipe_cli pack-path <adapter.json>\n");
+}
+
+static int parse_common_flags(int argc, char **argv, int start, char *token, size_t token_cap,
+                              int *timeout_sec, bool *metrics, bool *force) {
+    for (int i = start; i < argc; i++) {
+        if (strcmp(argv[i], "--token") == 0 && i + 1 < argc) {
+            snprintf(token, token_cap, "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--token-file") == 0 && i + 1 < argc) {
+            if (read_token_file(argv[++i], token, token_cap) != 0) {
+                return -1;
+            }
+        } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
+            *timeout_sec = atoi(argv[++i]);
+        } else if (metrics && strcmp(argv[i], "--metrics") == 0) {
+            *metrics = true;
+        } else if (force && strcmp(argv[i], "--force") == 0) {
+            *force = true;
+        } else {
+            fprintf(stderr, "sparkpipe_cli: unknown option %s\n", argv[i]);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int emit_response(const sp_http_resp_t *resp) {
+    if (resp->body_len > 0) {
+        (void)fwrite(resp->body, sizeof(char), resp->body_len, stdout);
+        if (resp->body[resp->body_len - 1] != '\n') {
+            fputc('\n', stdout);
+        }
+    }
+    if (resp->status_code < 200 || resp->status_code >= 300) {
+        fprintf(stderr, "sparkpipe_cli: HTTP %d\n", resp->status_code);
+        return 1;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    const char *cmd;
+    char token[SP_CLI_TOKEN_CAP];
+    int timeout_sec = SP_CLI_DEFAULT_TIMEOUT;
+    sp_url_t url;
+    sp_http_resp_t resp;
+
+    token[0] = '\0';
+    if (argc < 2 || strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
+        print_usage(argc < 2 ? stderr : stdout);
+        return argc < 2 ? 2 : 0;
+    }
+
+    cmd = argv[1];
+    if (strcmp(cmd, "pack-path") == 0) {
+        if (argc != 3) {
+            print_usage(stderr);
+            return 2;
+        }
+        return cmd_pack_path(argv[2]);
+    }
+
+    if (strcmp(cmd, "status") == 0) {
+        bool metrics = false;
+        int rc;
+        if (argc < 3) {
+            print_usage(stderr);
+            return 2;
+        }
+        if (parse_common_flags(argc, argv, 3, token, sizeof(token), &timeout_sec, &metrics, NULL) != 0) {
+            return 2;
+        }
+        if (parse_http_url(argv[2], metrics ? "/metrics" : "/health", &url) != 0) {
+            fprintf(stderr, "sparkpipe_cli: invalid url %s\n", argv[2]);
+            return 2;
+        }
+        if (http_request("GET", &url, token, NULL, timeout_sec, &resp) != 0) {
+            return 1;
+        }
+        rc = emit_response(&resp);
+        free(resp.body);
+        return rc;
+    }
+
+    if (strcmp(cmd, "models") == 0) {
+        int rc;
+        if (argc < 3) {
+            print_usage(stderr);
+            return 2;
+        }
+        if (parse_common_flags(argc, argv, 3, token, sizeof(token), &timeout_sec, NULL, NULL) != 0) {
+            return 2;
+        }
+        if (parse_http_url(argv[2], "/v1/models", &url) != 0) {
+            fprintf(stderr, "sparkpipe_cli: invalid url %s\n", argv[2]);
+            return 2;
+        }
+        if (http_request("GET", &url, token, NULL, timeout_sec, &resp) != 0) {
+            return 1;
+        }
+        rc = emit_response(&resp);
+        free(resp.body);
+        return rc;
+    }
+
+    if (strcmp(cmd, "swap") == 0) {
+        bool force = false;
+        char escaped[512];
+        char payload[640];
+        int rc;
+        if (argc < 4) {
+            print_usage(stderr);
+            return 2;
+        }
+        if (parse_common_flags(argc, argv, 4, token, sizeof(token), &timeout_sec, NULL, &force) != 0) {
+            return 2;
+        }
+        if (parse_http_url(argv[2], "/swap", &url) != 0) {
+            fprintf(stderr, "sparkpipe_cli: invalid url %s\n", argv[2]);
+            return 2;
+        }
+        if (json_escape(argv[3], escaped, sizeof(escaped)) != 0) {
+            fprintf(stderr, "sparkpipe_cli: model_id too long\n");
+            return 2;
+        }
+        if (force) {
+            snprintf(payload, sizeof(payload), "{\"model\":\"%s\",\"force\":true}", escaped);
+        } else {
+            snprintf(payload, sizeof(payload), "{\"model\":\"%s\"}", escaped);
+        }
+        if (http_request("POST", &url, token, payload, timeout_sec, &resp) != 0) {
+            return 1;
+        }
+        rc = emit_response(&resp);
+        free(resp.body);
+        return rc;
+    }
+
+    fprintf(stderr, "sparkpipe_cli: unknown command %s\n", cmd);
+    print_usage(stderr);
+    return 2;
+}
