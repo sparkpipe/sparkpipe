@@ -2407,7 +2407,7 @@ macro g4_load_rank_major8(gathered4, rows, row, tp_deg, local_v, logical_v, out_
     }
 }
 macro g4_head_norm_apply_vec(in_vec, weight, c_idx, sc, head_mul, weighted, round_first, out_vec) {
-    reg u32x8 wv_; if (weighted != 0) { wv_ = ldg256_persist(ptr_add(weight, c_idx, 32)); }
+    reg u32x8 wv_; if (weighted != 0) { wv_ = ldg256_persist(ptr_add(weight, c_idx, 32)); } else { wv_ = pack_u32x8(0, 0, 0, 0, 0, 0, 0, 0); }
     unroll (k_ = 0..4) {
         reg f32 y0_ = bf16_lo(in_vec[k_]) * sc; reg f32 y1_ = bf16_hi(in_vec[k_]) * sc;
         if (weighted != 0) {
@@ -2427,6 +2427,7 @@ macro g4_head_norm_vec(HD, in_v, weight, out_v, lane, eps, head_mul, weighted, r
     unroll (s_ = 0..((HD == 512) ? 2 : 1)) {
         reg u32 c_ = s_ * 32 + lane;
         if (c_ < (HD >> 3)) { g4_head_norm_apply_vec(in_v[s_], weight, c_, sc_, head_mul, weighted, round_first, out_v[s_]); }
+        else { out_v[s_] = pack_u32x4(0, 0, 0, 0); }
     }
 }
 macro g4_rope_reg_1slot(out_v, inv_freq, fpos, rope_scale, rope_w, lane) {
@@ -2468,7 +2469,9 @@ macro g4_rope_in_reg(HD, out_v, inv_freq, fpos, rope_scale, rope_w, rot_pairs, l
 }
 macro g4_prep_load_head(HD, gathered, rows, row, tp_deg, local_v, base_v, lane, out_v) {
     unroll (s_ = 0..((HD == 512) ? 2 : 1)) {
-        reg u32 c_ = s_ * 32 + lane; if (c_ < (HD >> 3)) { g4_load_rank_major8(gathered, rows, row, tp_deg, local_v, base_v + c_, out_v[s_]); }
+        reg u32 c_ = s_ * 32 + lane;
+        if (c_ < (HD >> 3)) { g4_load_rank_major8(gathered, rows, row, tp_deg, local_v, base_v + c_, out_v[s_]); }
+        else { out_v[s_] = pack_u32x4(0, 0, 0, 0); }
     }
 }
 macro g4_prep_store_head(HD, dst_base, lane, val_v) {
@@ -3590,6 +3593,7 @@ macro draft_gqa128_store_out(MODE, partials, q_base, splits_stride, split, block
     reg u32 tiles = (first < stop) ? ((stop - first + 31) >> 5) : 0; reg f32 q0[4]; reg f32 q1[4]; reg f32 q2[4]; reg f32 q3[4];
     reg f32 rmax[4]; reg f32 rsum[4]; reg f32 a0[4]; reg f32 a1[4]; reg f32 a2[4]; reg f32 a3[4];
     if (wid < block_sz) { draft_gqa128_load_q(MODE, q, wid, heads, q_base, lane, q0, q1, q2, q3, rmax, rsum, a0, a1, a2, a3); }
+    else { unroll (g = 0..4) { q0[g] = 0.0f; q1[g] = 0.0f; q2[g] = 0.0f; q3[g] = 0.0f; rmax[g] = 0.0f; rsum[g] = 0.0f; a0[g] = 0.0f; a1[g] = 0.0f; a2[g] = 0.0f; a3[g] = 0.0f; } }
     reg u32 sk_b = smem_base(s_k); reg u32 sv_b = smem_base(s_v);
     if (tiles != 0) {
         draft_gqa128_stage(MODE, sk_b, sv_b, s_vis, q, hk, hv, pages_or_cache, lhoff, cols_or_ppos, layer_kv_or_hl, valid_or_rfirst, rpos, runs, valid_or_rfirst, first, stop, masked, tid, 0);
@@ -4935,7 +4939,7 @@ macro sh_gqa_load_q(HD, WARP_K_STEPS, w_act, v_part, val0, val1, r_s0, h_s0, r_s
             if (val1 != 0) { reg u64 qp1_ = ptr_add(query_bf16, (r_s1 * heads + h_s1) * HD + ko_, 2); a1_ = ldg32_persist(qp1_); a3_ = ldg32_persist(ptr_add(qp1_, 8, 2)); }
             qf[st_] = pack_u32x4(a0_, a1_, a2_, a3_);
         }
-    }
+    } else { unroll (st_ = 0..WARP_K_STEPS) { qf[st_] = pack_u32x4(0, 0, 0, 0); } }
 }
 macro sh_gqa_merge_span(tb, lo, hi, th, bl) {
     if (tb[1] < tb[2]) { if (tb[1] < lo) { lo = tb[1]; } if (tb[2] > hi) { hi = tb[2]; } if (tb[2] > th) { th = tb[2]; } }
@@ -5002,7 +5006,7 @@ macro sh_gqa_tile_qk(KEY_B, V_GROUPS, WARP_K_STEPS, KEY_FRAGS, sc_u32, sc_stride
             reg u32 ms_ = sc_u32 + (q_tile * V_GROUPS + v_part) * sc_stride;
             unroll (fr_ = 0..KEY_FRAGS) { unroll (e_ = 0..4) { dyn_sts32(ms_ + ((fr_ * 4 + e_) << 5) + lane, f32_as_u32(sc[fr_][e_])); } }
         }
-    }
+    } else { unroll (fr_ = 0..KEY_FRAGS) { sc[fr_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } }
     if constexpr (V_GROUPS > 1) {
         barrier();
         if (w_act != 0) {

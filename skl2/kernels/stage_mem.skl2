@@ -1215,7 +1215,7 @@ macro stg_idx_run_tiles(SHARED_MODE, index_view, pool, fallback_ptr, s_slot, sta
         stg_idx_load_q_half(qrow, 0, grp, pr, a0); stg_idx_load_q_half(qrow, 2048, grp, pr, a1); reg u64 hw = ptr_add(head_weight, row, 64);
         w0 = bf16_lo(ldg16_persist(ptr_add(hw, grp, 2))); w1 = bf16_lo(ldg16_persist(ptr_add(hw, grp + 8, 2)));
         w2 = bf16_lo(ldg16_persist(ptr_add(hw, 16 + grp, 2))); w3 = bf16_lo(ldg16_persist(ptr_add(hw, 24 + grp, 2)));
-    }
+    } else { unroll (st = 0..8) { a0[st] = pack_u32x4(0, 0, 0, 0); a1[st] = pack_u32x4(0, 0, 0, 0); } }
     reg u64 pool = param_u64(index_view, 0); reg u32 use_sh = 0; if (bmix == 0) { if (bseq != STG_NO_ROW) { use_sh = 1; } }
     if (use_sh != 0) {
         stg_idx_run_tiles(1, index_view, pool, index_query_bf16, s_slot, smem_base(s_staged), (lane & 7) * 272 + ((lane >> 3) << 4), tid, seq, bseq, block_first, live_ok, bound, bbnd, score_stride, page_slots, a0, a1, w0, w1, w2, w3, pr, grp, row, qk_scale, scores);

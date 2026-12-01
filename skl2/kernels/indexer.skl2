@@ -614,6 +614,7 @@ macro idx_gath_chunk_fill(gathered, rank_stride, row, total, blocks, index_block
         }
         barrier(); reg u32 cnt = lds32(s_cnt, 0); reg f32 a0[8]; reg f32 a1[8];
         if (cnt != 0) { bf16_exact_2col_rows8(cnt, s_rows, activation, w0, w1, chunks, lane, a0, a1); }
+        else { unroll (r = 0..8) { a0[r] = 0.0f; a1[r] = 0.0f; } }
         unroll (r = 0..8) {
             if (r < cnt) {
                 a0[r] = warp_sum(a0[r]); a1[r] = warp_sum(a1[r]);

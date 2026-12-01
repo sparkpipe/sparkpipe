@@ -850,10 +850,10 @@ macro hy4_hc_mix_norm_epilogue(FROM_SMEM, st4, s_w, norm_w, out4, sq_wave, norm_
                     reg f32 x0 = bf16_lo(staged[sl][k]); reg f32 x1 = bf16_hi(staged[sl][k]);
                     sts32(sq_wave, (tid << 3) + k * 2, x0 * x0); sts32(sq_wave, (tid << 3) + k * 2 + 1, x1 * x1);
                 }
-            }
+            } else { staged[sl] = pack_u32x4(0, 0, 0, 0); }
             barrier(); unroll (s = 0..8) { if (wb + (s << 8) + tid < width) { total_sq = total_sq + lds32(sq_wave, (s << 8) + tid); } }
             if (wb + 2048 < width) { barrier(); }
-        }
+        } else { staged[sl] = pack_u32x4(0, 0, 0, 0); }
     }
     reg f32 sm = 0.0f; reg f32 inv = 0.0f; block_reduce_sum_exact(total_sq, norm_red, wid, lane, sm);
     rsqrt_exact_div(sm, u32_to_f32(width), norm_eps, inv);

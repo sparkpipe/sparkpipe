@@ -465,6 +465,157 @@ def verify_guarded_store_load_branches():
         assert bra_idx and ldg_idx and bra_idx[0] < ldg_idx[0], f"guarded store with nested ldg must branch before LDG (bra={bra_idx}, ldg={ldg_idx})"
 
 
+def verify_compiler_audit_fixes():
+    sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "sklc"))
+    sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "skl2c"))
+    import isa_sm121 as isa
+    from codegen import compile_program
+    from skl2_frontend import Skl2CompileError, load_unit
+    from skl2_lower import lower_unit
+
+    def compile_one(src):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp) / "t.skl2"
+            p.write_text(src, encoding="utf-8")
+            return compile_program(lower_unit(load_unit([str(p)], search_roots=[str(ROOT / "skl2")])), strict_reg_budget=True)[0]
+
+    def stall_between(insns, i_from, i_to):
+        return sum((insns[k][1] >> 41) & 0xF for k in range(i_from, i_to))
+
+    # SP-COMP-01: Uniform-register stall tracking (UMOV->QMMA, ULEA->STS/LDS) & ALU->MMA stall
+    k_qmma = compile_one("""kernel[32, 64] qmma_ur_stall(global f32* out) {
+    reg u32x4 a = pack_u32x4(0x38383838, 0x38383838, 0x38383838, 0x38383838);
+    reg u32x2 b = pack_u32x2(0x38383838, 0x38383838);
+    reg u32 sc = 0x8281807F;
+    reg f32x4 d = qmma_mxf8_e4m3(a, b, 0, sc, sc, 2, 3);
+    d = qmma_mxf8_e4m3(a, b, d, sc, sc, 1, 2);
+    if (tid_x() == 0) { stg32(out, f32_as_u32(d[0])); }
+}
+""")
+    umov_idxs = [i for i, (lo, _) in enumerate(k_qmma.insns) if (lo & 0xFFFF) == 0x7882]
+    qmma_idxs = [i for i, (lo, _) in enumerate(k_qmma.insns) if (lo & 0xFFFF) == 0x747A]
+    assert len(umov_idxs) == 2 and len(qmma_idxs) == 2
+    assert stall_between(k_qmma.insns, umov_idxs[0], qmma_idxs[0]) >= 6
+    assert stall_between(k_qmma.insns, qmma_idxs[0], umov_idxs[1]) >= 6
+    assert stall_between(k_qmma.insns, umov_idxs[1], qmma_idxs[1]) >= 6
+    mov_sc = [i for i, (lo, _) in enumerate(k_qmma.insns) if (lo & 0xFFF) == 0x802 and ((lo >> 32) & 0xFFFFFFFF) == 0x8281807F]
+    assert mov_sc and stall_between(k_qmma.insns, mov_sc[0], qmma_idxs[0]) >= 8
+
+    k_cl = compile_one("""@cluster(4, 1, 1)
+kernel[32, 32] cl_ur_stall(global u32* out) {
+    shared u32 s[32];
+    sts32(s, 0, 7);
+    barrier();
+    if (tid_x() == 0) { stg32(out, lds32(s, 0)); }
+}
+""")
+    ulea_idxs = [i for i, (lo, _) in enumerate(k_cl.insns) if (lo & 0xFFFF) == 0x7291]
+    sts_idxs = [i for i, (lo, _) in enumerate(k_cl.insns) if (lo & 0xFFF) == 0x988]
+    assert ulea_idxs and sts_idxs and stall_between(k_cl.insns, ulea_idxs[0], sts_idxs[0]) >= 6
+
+    # SP-COMP-02: CS2R 64-bit globaltimer modifier bit (0x00015200) and even register pair
+    k_gt = compile_one("""kernel[32, 32] gt_check(global u64* out) {
+    reg u64 t = globaltimer_u64();
+    if (tid_x() == 0) { stg64(out, t); }
+}
+""")
+    cs2r = [(lo, hi) for lo, hi in k_gt.insns if (lo & 0xFFFF) == 0x7805]
+    assert len(cs2r) == 1
+    assert (cs2r[0][1] & 0xFFFFFF) == 0x015200
+    assert (((cs2r[0][0] >> 16) & 0xFF) & 1) == 0
+
+    # SP-COMP-03: ptr_add 64-bit constant (negative and >= 4 GiB) and runtime u64 index with stride != 1
+    k_ptr = compile_one("""kernel[32, 48] ptr_add_64(u64 base, u64 idx64, u32 str32, global u64* out) {
+    if (tid_x() == 0) {
+        stg64(ptr_add(out, 0, 8), ptr_add(base, -2, 8));
+        stg64(ptr_add(out, 1, 8), ptr_add(base, 1073741824, 8));
+        stg64(ptr_add(out, 2, 8), ptr_add(base, idx64, 8));
+        stg64(ptr_add(out, 3, 8), ptr_add(base, idx64, 12));
+        stg64(ptr_add(out, 4, 8), ptr_add(base, idx64, str32));
+    }
+}
+""")
+    iadd64_cnt = sum(1 for lo, _ in k_ptr.insns if (lo & 0xFFFF) == 0x7235)
+    assert iadd64_cnt >= 5, f"expected >=5 IADD64 in 64-bit ptr_add cases, got {iadd64_cnt}"
+
+    # SP-COMP-04: atomg_cas_u64 signed 24-bit encoding & bounds check
+    lo_neg, _ = isa.encode_atomg_cas_u64(2, 4, 6, 8, offset=-8)
+    assert ((lo_neg >> 40) & 0xFFFFFF) == 0xFFFFF8
+    lo_pos, _ = isa.encode_atomg_cas_u64(2, 4, 6, 8, offset=0x13888)
+    assert ((lo_pos >> 40) & 0xFFFFFF) == 0x013888
+    for bad_off in (-0x800001, 0x800000):
+        try:
+            isa.encode_atomg_cas_u64(2, 4, 6, 8, offset=bad_off)
+            raise AssertionError(f"encode_atomg_cas_u64 should reject offset {bad_off}")
+        except ValueError:
+            pass
+    k_cas = compile_one("""kernel[32, 32] cas_wide_off(global u64* p, global u64* out) {
+    if (tid_x() == 0) {
+        reg u64 a = atomg_cas_u64(ptr_add(p, -1, 8), 1, 2);
+        reg u64 b = atomg_cas_u64(ptr_add(p, 1200000, 8), 1, 2);
+        stg64(out, a + b);
+    }
+}
+""")
+    cas_insns = [lo for lo, _ in k_cas.insns if (lo & 0xFFF) == 0x3A9]
+    assert len(cas_insns) == 2
+    assert ((cas_insns[0] >> 40) & 0xFFFFFF) == 0xFFFFF8
+    assert ((cas_insns[1] >> 40) & 0xFFFFFF) == 0
+
+    # SP-COMP-05: IMAD.WIDE latency (fixed_lat=8, pipe="int64")
+    k_mw = compile_one("""kernel[32, 32] imad_wide_lat(u32 a, u32 b, global u32* out) {
+    reg u64 p = mul_wide_u32(a, b);
+    reg u32 s = u64_lo(p) + u64_hi(p);
+    if (tid_x() == 0) { stg32(out, s); }
+}
+""")
+    mw_idxs = [i for i, (lo, _) in enumerate(k_mw.insns) if (lo & 0xFFFF) in (0x7225, 0x7825)]
+    iadd_idxs = [i for i, (lo, _) in enumerate(k_mw.insns) if (lo & 0xFFF) == 0x210]
+    assert mw_idxs and iadd_idxs and stall_between(k_mw.insns, mw_idxs[0], iadd_idxs[0]) >= 8
+
+    # SP-COMP-07: Value-context && / || short-circuiting when RHS has memory load
+    k_sc = compile_one("""kernel[32, 32] val_short_circuit(global u32* p, u32 n, global u32* out) {
+    reg u32 tid = tid_x();
+    reg u32 a = (tid < n) && (ldg32_stream(ptr_add(p, tid, 4)) > 0);
+    reg u32 b = (tid >= n) || (ldg32_stream(ptr_add(p, tid, 4)) == 0);
+    stg32(ptr_add(out, tid, 4), a + b);
+}
+""")
+    bra_op = isa.encode_bra(0)[0] & 0xFFF
+    ldg_op = isa.encode_ldg(0, 0, 0)[0] & 0xFFF
+    bra_idxs = [i for i, (lo, _) in enumerate(k_sc.insns) if (lo & 0xFFF) == bra_op]
+    ldg_idxs = [i for i, (lo, _) in enumerate(k_sc.insns) if (lo & 0xFFF) == ldg_op]
+    assert len(ldg_idxs) == 2 and any(b < ldg_idxs[0] for b in bra_idxs) and any(ldg_idxs[0] < b < ldg_idxs[1] for b in bra_idxs)
+
+    # SP-COMP-08: Per-lane & CFG definite-assignment soundness
+    # Valid partial-lane write + read of initialized lane, full if/else init, and return-else init
+    compile_one("""kernel[32, 32] uninit_ok(u32 n, global f32* out) {
+    reg f32x4 v;
+    v.x = 1.0f;
+    reg f32 a = v.x;
+    reg u32 x;
+    if (tid_x() < n) { x = 1; } else { x = 2; }
+    reg u32 y;
+    if (tid_x() < n) { y = 3; } else { return; }
+    if (tid_x() == 0) { stg32(out, f32_as_u32(a) + x + y); }
+}
+""")
+    bad_cases = [
+        ("partial_lane_read_other", """kernel[32, 32] k(global f32* out) { reg f32x4 v; v.x = 1.0f; stg32(out, f32_as_u32(v.y)); }"""),
+        ("partial_lane_read_whole", """kernel[32, 32] k(global f32* out) { reg f32x4 v; v.x = 1.0f; reg f32x4 w = v; stg32(out, f32_as_u32(w.x)); }"""),
+        ("if_without_else", """kernel[32, 32] k(u32 n, global u32* out) { reg u32 x; if (tid_x() < n) { x = 1; } stg32(out, x); }"""),
+        ("if_one_branch_only", """kernel[32, 32] k(u32 n, global u32* out) { reg u32 x; reg u32 z = 0; if (tid_x() < n) { x = 1; } else { z = 2; } stg32(out, x + z); }"""),
+        ("for_loop_zero_trip", """kernel[32, 32] k(u32 n, global u32* out) { reg u32 x; for (reg u32 i = 0; i < n; i += 1) { x = i; } stg32(out, x); }"""),
+        ("while_loop_zero_trip", """kernel[32, 32] k(u32 n, global u32* out) { reg u32 x; reg u32 m = n; while (m > 0) { x = m; m -= 1; } stg32(out, x); }"""),
+    ]
+    for label, bad_src in bad_cases:
+        try:
+            compile_one(bad_src)
+            raise AssertionError(f"SP-COMP-08 expected E_UNINIT for {label}")
+        except Skl2CompileError as e:
+            assert e.code == "E_UNINIT", f"SP-COMP-08 {label}: expected E_UNINIT, got {e.code}"
+
+
 def main():
     verify_arch("sm121", 121)
     verify_arch("sm120", 120)
@@ -473,6 +624,7 @@ def main():
     verify_codegen_invariants()
     verify_new_builtins()
     verify_guarded_store_load_branches()
+    verify_compiler_audit_fixes()
     print(f"PASS sklc compiled {len(EXPECTED_KERNELS)} kernels cleanly for sm121 and sm120")
 
 

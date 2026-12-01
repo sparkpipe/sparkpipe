@@ -337,5 +337,7 @@ def encode_atomg_u32(rd, raddr, rval, ur_desc, op_bits=ATOMG_ADD_GPU, pred=PT, n
     return (lo, op_bits | (ur_desc & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait))
 
 def encode_atomg_cas_u64(rd, raddr, rcmp, rval, offset=0, pred=PT, neg=False, wr=0, rd_bar=7, stall=1, wait=0):
-    lo = 0x03A9 | (pred_bits(pred, neg) << 12) | ((rd & 0xFF) << 16) | ((raddr & 0xFF) << 24) | ((rcmp & 0xFF) << 32) | ((offset & 0xFFFF) << 40)
+    if not (-0x800000 <= offset < 0x800000):
+        raise ValueError(f"atomg_cas_u64 offset {offset} out of signed 24-bit range [-8388608, 8388607]")
+    lo = 0x03A9 | (pred_bits(pred, neg) << 12) | ((rd & 0xFF) << 16) | ((raddr & 0xFF) << 24) | ((rcmp & 0xFF) << 32) | ((offset & 0xFFFFFF) << 40)
     return (lo, 0x001EE500 | (rval & 0xFF) | ctrl_bits(stall=stall, yield_=False, wr=wr, rd=rd_bar, wait=wait))

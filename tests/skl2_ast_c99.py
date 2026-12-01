@@ -29,8 +29,8 @@ C_TYPES = {
 }
 
 ELEM_BYTES = {
-    "u8": 1,
-    "u16": 2,
+    "u8": 4,
+    "u16": 4,
     "u32": 4,
     "i32": 4,
     "f32": 4,
@@ -159,6 +159,9 @@ typedef struct {
     uint32_t ntid_x;
     uint32_t dyn_smem_base;
     uint8_t *smem;
+    uint32_t cluster_size;
+    uint8_t **cluster_smem;
+    skl2_barrier_t *cluster_bar;
     const void *args;
     skl2_barrier_t cta_bar;
     skl2_barrier_t warp_bar[SKL2_MAX_WARPS];
@@ -601,47 +604,87 @@ static inline skl2_u32x2 skl2_ldsm_x2(skl2_cta_t *cta, uint32_t wid, uint32_t la
 }
 
 static void skl2_launch_grid(void *(*fn)(void *), uint32_t gx, uint32_t gy, uint32_t gz,
+                             uint32_t cl_x, uint32_t cl_y, uint32_t cl_z,
                              uint32_t block_threads, uint32_t static_smem, uint32_t dyn_smem, const void *args) {
+    if (cl_x == 0u) cl_x = 1u;
+    if (cl_y == 0u) cl_y = 1u;
+    if (cl_z == 0u) cl_z = 1u;
     uint32_t dyn_base = (static_smem + 15u) & ~15u;
     uint32_t total_smem = dyn_base + dyn_smem;
     if (total_smem < 64u) total_smem = 64u;
     uint32_t num_warps = (block_threads + 31u) / 32u;
-    uint8_t *smem = (uint8_t *)calloc(1, total_smem);
-    pthread_t *threads = (pthread_t *)malloc(sizeof(pthread_t) * block_threads);
-    skl2_thr_t *targs = (skl2_thr_t *)malloc(sizeof(skl2_thr_t) * block_threads);
-    skl2_cta_t cta;
-    memset(&cta, 0, sizeof(cta));
-    cta.gx = gx; cta.gy = gy; cta.gz = gz;
-    cta.ntid_x = block_threads;
-    cta.dyn_smem_base = dyn_base;
-    cta.smem = smem;
-    cta.args = args;
-    skl2_bar_init(&cta.cta_bar, block_threads);
-    for (uint32_t w = 0u; w < num_warps; ++w) {
-        uint32_t wlen = (w + 1u == num_warps) ? (block_threads - w * 32u) : 32u;
-        skl2_bar_init(&cta.warp_bar[w], wlen);
+    uint32_t max_cl = cl_x * cl_y * cl_z;
+    uint8_t *smem_pool = (uint8_t *)calloc(max_cl, total_smem);
+    uint8_t **cl_smem = (uint8_t **)malloc(sizeof(uint8_t *) * max_cl);
+    skl2_cta_t *ctas = (skl2_cta_t *)calloc(max_cl, sizeof(skl2_cta_t));
+    pthread_t *threads = (pthread_t *)malloc(sizeof(pthread_t) * max_cl * block_threads);
+    skl2_thr_t *targs = (skl2_thr_t *)malloc(sizeof(skl2_thr_t) * max_cl * block_threads);
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    if (max_cl * block_threads > 256u) {
+        pthread_attr_setstacksize(&attr, 256u * 1024u);
     }
-    for (uint32_t bz = 0u; bz < gz; ++bz) {
-        for (uint32_t by = 0u; by < gy; ++by) {
-            for (uint32_t bx = 0u; bx < gx; ++bx) {
-                memset(smem, 0, total_smem);
-                cta.bx = bx; cta.by = by; cta.bz = bz;
-                for (uint32_t t = 0u; t < block_threads; ++t) {
-                    targs[t].cta = &cta;
-                    targs[t].tid = t;
-                    pthread_create(&threads[t], NULL, fn, &targs[t]);
+    for (uint32_t bz0 = 0u; bz0 < gz; bz0 += cl_z) {
+        uint32_t dz = (bz0 + cl_z <= gz) ? cl_z : (gz - bz0);
+        for (uint32_t by0 = 0u; by0 < gy; by0 += cl_y) {
+            uint32_t dy = (by0 + cl_y <= gy) ? cl_y : (gy - by0);
+            for (uint32_t bx0 = 0u; bx0 < gx; bx0 += cl_x) {
+                uint32_t dx = (bx0 + cl_x <= gx) ? cl_x : (gx - bx0);
+                uint32_t cl_n = dx * dy * dz;
+                memset(smem_pool, 0, (size_t)cl_n * (size_t)total_smem);
+                skl2_barrier_t cl_bar;
+                skl2_bar_init(&cl_bar, cl_n * block_threads);
+                for (uint32_t r = 0u; r < cl_n; ++r) {
+                    cl_smem[r] = smem_pool + (size_t)r * (size_t)total_smem;
                 }
-                for (uint32_t t = 0u; t < block_threads; ++t) {
-                    pthread_join(threads[t], NULL);
+                uint32_t r = 0u;
+                for (uint32_t lz = 0u; lz < dz; ++lz) {
+                    for (uint32_t ly = 0u; ly < dy; ++ly) {
+                        for (uint32_t lx = 0u; lx < dx; ++lx, ++r) {
+                            skl2_cta_t *c = &ctas[r];
+                            memset(c, 0, sizeof(*c));
+                            c->gx = gx; c->gy = gy; c->gz = gz;
+                            c->bx = bx0 + lx; c->by = by0 + ly; c->bz = bz0 + lz;
+                            c->ntid_x = block_threads;
+                            c->dyn_smem_base = dyn_base;
+                            c->smem = cl_smem[r];
+                            c->cluster_size = cl_n;
+                            c->cluster_smem = cl_smem;
+                            c->cluster_bar = &cl_bar;
+                            c->args = args;
+                            skl2_bar_init(&c->cta_bar, block_threads);
+                            for (uint32_t w = 0u; w < num_warps; ++w) {
+                                uint32_t wlen = (w + 1u == num_warps) ? (block_threads - w * 32u) : 32u;
+                                skl2_bar_init(&c->warp_bar[w], wlen);
+                            }
+                        }
+                    }
                 }
+                for (uint32_t ci = 0u; ci < cl_n; ++ci) {
+                    for (uint32_t t = 0u; t < block_threads; ++t) {
+                        uint32_t idx = ci * block_threads + t;
+                        targs[idx].cta = &ctas[ci];
+                        targs[idx].tid = t;
+                        pthread_create(&threads[idx], &attr, fn, &targs[idx]);
+                    }
+                }
+                for (uint32_t i = 0u; i < cl_n * block_threads; ++i) {
+                    pthread_join(threads[i], NULL);
+                }
+                for (uint32_t ci = 0u; ci < cl_n; ++ci) {
+                    for (uint32_t w = 0u; w < num_warps; ++w) skl2_bar_destroy(&ctas[ci].warp_bar[w]);
+                    skl2_bar_destroy(&ctas[ci].cta_bar);
+                }
+                skl2_bar_destroy(&cl_bar);
             }
         }
     }
-    for (uint32_t w = 0u; w < num_warps; ++w) skl2_bar_destroy(&cta.warp_bar[w]);
-    skl2_bar_destroy(&cta.cta_bar);
+    pthread_attr_destroy(&attr);
     free(targs);
     free(threads);
-    free(smem);
+    free(ctas);
+    free(cl_smem);
+    free(smem_pool);
 }
 '''
 
@@ -703,7 +746,7 @@ class KernelC99Emitter:
         self.consts = dict(consts)
         self.scopes = [{}]
         self.smem_map = {}
-        self.smem_bytes = 0
+        self.smem_bytes = 0x400 if self.kernel.get("cluster") else 0
         self.lines = []
         self.blobs = {}
 
@@ -723,12 +766,17 @@ class KernelC99Emitter:
                 elem_t, name, cnt_e = st[1], st[2], st[3]
                 cnt = int(try_eval_meta(cnt_e, self.consts))
                 eb = ELEM_BYTES[elem_t]
-                self.smem_bytes = (self.smem_bytes + 15) & ~15
+                align = max(4, eb)
+                self.smem_bytes = (self.smem_bytes + align - 1) // align * align
                 self.smem_map[name] = (elem_t, eb, cnt, self.smem_bytes)
                 self.smem_bytes += cnt * eb
             elif k == "if":
-                self._collect_shared(st[2])
-                self._collect_shared(st[3])
+                cval = try_eval_meta(st[1], self.consts)
+                if cval is not None:
+                    self._collect_shared(st[2] if cval else st[3])
+                else:
+                    self._collect_shared(st[2])
+                    self._collect_shared(st[3])
             elif k == "while":
                 self._collect_shared(st[2])
             elif k == "unroll":
@@ -854,13 +902,16 @@ class KernelC99Emitter:
             return "0u", "u32"
         if name in ("membar_sys", "membar_all_sys", "membar_all_gpu", "membar_gpu"):
             return "(__sync_synchronize(), 0u)", "u32"
-        if name in ("barrier", "cluster_sync"):
+        if name == "barrier":
             return "(skl2_bar_wait(&_cta->cta_bar), 0u)", "u32"
+        if name == "cluster_sync":
+            return "(skl2_bar_wait(_cta->cluster_bar), 0u)", "u32"
         if name == "cluster_lds32":
             elem_t, eb, _, bo = self.smem_map[args[0][1]]
+            rk_c, _ = self.emit_expr(args[1])
             ic, _ = self.emit_expr(args[2])
             ct = C_TYPES[elem_t]
-            return f"(*({ct} *)(_cta->smem + {bo}u + (uint32_t)({ic}) * {eb}u))", elem_t
+            return f"(*({ct} *)(_cta->cluster_smem[(uint32_t)({rk_c}) % _cta->cluster_size] + {bo}u + (uint32_t)({ic}) * {eb}u))", elem_t
         if name == "globaltimer_u64":
             return "0ULL", "u64"
         if name == "ptr_add":
@@ -913,6 +964,8 @@ class KernelC99Emitter:
             _, eb, _, bo = self.smem_map[args[0][1]]
             ic, _ = self.emit_expr(args[1])
             vc, vt = self.emit_expr(args[2])
+            if name == "sts64" and vt in ("u32", "i32", "u16", "u8"):
+                return f"(*(uint64_t *)(_cta->smem + {bo}u + (uint32_t)({ic}) * {eb}u) = (uint64_t)(uint32_t)({vc}), 0u)", "u32"
             ct = C_TYPES[vt]
             return f"(*({ct} *)(_cta->smem + {bo}u + (uint32_t)({ic}) * {eb}u) = ({ct})({vc}), 0u)", "u32"
         if name in ("lds8_addr", "lds32_addr", "lds128_addr"):
@@ -1247,7 +1300,8 @@ class KernelC99Emitter:
                 out.append(f"    memcpy(_a.p_{pn}, p_{pn}, {p['blob_bytes']}u);")
             else:
                 out.append(f"    _a.p_{pn} = p_{pn};")
-        out.append(f"    skl2_launch_grid(skl2_thr_{name}, gx, gy, gz, {k['block']}u, {self.smem_bytes}u, dyn_smem, &_a);")
+        cl_x, cl_y, cl_z = k.get("cluster") or (1, 1, 1)
+        out.append(f"    skl2_launch_grid(skl2_thr_{name}, gx, gy, gz, {cl_x}u, {cl_y}u, {cl_z}u, {k['block']}u, {self.smem_bytes}u, dyn_smem, &_a);")
         out.append("}")
         return "\n".join(out)
 

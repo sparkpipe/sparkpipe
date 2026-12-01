@@ -1190,7 +1190,7 @@ macro ling_group_topk_warp(logits, bias, row, experts, groups, topk_groups, expe
                 out_exp[pk] = ge - expert_first; reg f32 q = 0.0f; div_nr1_f32(pw[pk], denom, inv_d, q); out_wt[pk] = q * scale;
             } else { out_exp[pk] = local_experts; out_wt[pk] = 0.0f; }
         }
-    }
+    } else { unroll (pk = 0..8) { out_exp[pk] = 0; out_wt[pk] = 0.0f; } }
 }
 
 @pdl @concept(route_topk) kernel[MOE_BLK256, 128] ling_group_route_small_256(global f32* logits, global f32* bias, u32 rows, u32 experts, u32 groups

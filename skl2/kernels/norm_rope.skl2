@@ -1475,7 +1475,7 @@ macro g4_post_add_vec(p_in, r_in, pw_ptr, v_idx, scale, has_scalar, mult, out_v)
             reg u32x4 xv = ldg128_stream(ptr_add(in_row, v, 16));
             if (has_add != 0) { reg u32x4 rv = ldg128_stream(ptr_add(res_row, v, 16)); bf16x8_add(xv, rv); stg128(ptr_add(res_row, v, 16), xv); }
             staged[s] = xv; bf16x8_sumsq(xv, total);
-        }
+        } else { staged[s] = pack_u32x4(0, 0, 0, 0); }
     }
     reg f32 total_sum = 0.0f; block_reduce_sum_exact(total, reduction, warp_id(), lane_id(), total_sum); reg f32 scale = 0.0f;
     rsqrt_exact_div(total_sum, u32_to_f32(width), eps, scale);
@@ -1526,7 +1526,9 @@ macro g4_post_add_and_next(NS, staged, res_row, post_w, scale1, has_scalar, mult
     shared f32 reduction[8]; reg u32 st[6]; ureg u64 res_row = 0; g4_norm_row_init(residual, next_out, width, st, res_row);
     ureg u64 part_row = ptr_add(partial, st[0] * st[4], 16); reg u32x4 staged[4]; reg f32 total = 0.0f;
     unroll (s = 0..4) {
-        reg u32 v = s * BLOCK + st[1]; if (v < st[4]) { staged[s] = ldg128_stream(ptr_add(part_row, v, 16)); bf16x8_sumsq(staged[s], total); }
+        reg u32 v = s * BLOCK + st[1];
+        if (v < st[4]) { staged[s] = ldg128_stream(ptr_add(part_row, v, 16)); bf16x8_sumsq(staged[s], total); }
+        else { staged[s] = pack_u32x4(0, 0, 0, 0); }
     }
     reg f32 sum1 = 0.0f; block_reduce_sum_exact(total, reduction, st[2], st[3], sum1); reg f32 scale1 = 0.0f;
     rsqrt_exact_div(sum1, u32_to_f32(width), post_eps, scale1); reg u32 has_scalar = (flags >> 1) & 1;
@@ -1545,7 +1547,7 @@ macro g4_post_add_and_next(NS, staged, res_row, post_w, scale1, has_scalar, mult
         if (v < st[4]) {
             ds[s] = ldg128_stream(ptr_add(d_row, v, 16)); ms[s] = ldg128_stream(ptr_add(m_row, v, 16)); bf16x8_sumsq(ds[s], dtot);
             bf16x8_sumsq(ms[s], mtot);
-        }
+        } else { ds[s] = pack_u32x4(0, 0, 0, 0); ms[s] = pack_u32x4(0, 0, 0, 0); }
     }
     reg f32 dsum = 0.0f; reg f32 msum = 0.0f; block_reduce_sum_exact(dtot, reduction, st[2], st[3], dsum); barrier();
     block_reduce_sum_exact(mtot, reduction, st[2], st[3], msum); reg f32 dsc = 0.0f; reg f32 msc = 0.0f;
