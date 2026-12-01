@@ -111,7 +111,42 @@ def fault_cases():
         process.wait()
 
 
+def hardening_cases():
+    process, port = start("--max-committed-tokens", "16", "--streams", "8", "--max-rules", "2", "--client-timeout", "2.0")
+    try:
+        stalled = socket.create_connection(("127.0.0.1", port))
+        stalled.sendall(b"DF")
+        active = socket.create_connection(("127.0.0.1", port))
+        active.settimeout(1.0)
+        reply = ask(active, STREAM[:8])
+        check(reply is not None and reply["status"] == 0,
+              "hardening: a stalled partial-header client does not block other connections")
+
+        oversized = socket.create_connection(("127.0.0.1", port))
+        oversized.settimeout(1.0)
+        bad_header = REQUEST.pack(b"DFT3", 2, 2, b"replay-test", 99, 4, 999999, 1, 1000000, 0, 4, 30, 4, 9, 0, 0.0, 0.0, 0, 0)
+        oversized.sendall(bad_header)
+        head = read_exact(oversized, RESPONSE.size)
+        check(head is not None and RESPONSE.unpack(head)[1] == 1,
+              "hardening: oversized committed_count is rejected before payload read")
+        oversized.close()
+
+        ask(active, STREAM[:12], rule=(1, 0.0, 0.0, 0))
+        ask(active, STREAM[:12], rule=(2, 0.0, 0.0, 0))
+        ask(active, STREAM[:12], rule=(3, 0.0, 0.0, 0))
+        evicted = ask(active, STREAM[:6], rule=(1, 0.0, 0.0, 0))
+        kept = ask(active, STREAM[:6], rule=(3, 0.0, 0.0, 0))
+        check(len(evicted["nodes"]) == 1 and len(kept["nodes"]) == 5,
+              "hardening: LRU max-rules cap evicts oldest rule keys while retaining recent rules")
+        active.close()
+        stalled.close()
+    finally:
+        process.kill()
+        process.wait()
+
+
 replay_cases()
 fault_cases()
+hardening_cases()
 print(("FAIL " if failures else "PASS ") + f"draft replay server: {len(failures)} failures")
 sys.exit(1 if failures else 0)
