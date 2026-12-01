@@ -43,6 +43,19 @@ SparkStatus SparkNvrmBundleSwap(SparkNvrmBundleSlot *slot, const char *new_path,
 uint64_t SparkNvrmBundleSlotGeneration(const SparkNvrmBundleSlot *slot);
 SparkNvrmBundle *SparkNvrmBundleSlotActive(const SparkNvrmBundleSlot *slot);
 
+#define SPARK_NVRM_BUNDLE_OVERRIDE_ENV "SPARKPIPE_SKL2_BUNDLE_DIR"
+
+SparkStatus SparkNvrmBundleOverrideDir(const char *dir);
+const char *SparkNvrmBundleOverrideDirGet(void);
+SparkStatus SparkNvrmBundleRegisterPrefix(const char *prefix, const char *arch, const char *const *names, uint32_t kernel_count, SparkNvrmBundleSlot **out_slot);
+SparkNvrmBundleSlot *SparkNvrmBundleFindPrefix(const char *prefix);
+int SparkNvrmBundleResolveEmbedded(const char *prefix, const char *arch, const char *const *names, uint32_t kernel_count,
+	const void **key_io, const uint8_t **cubin_io, uint64_t *cubin_bytes_io, const char **manifest_io, uint64_t *manifest_bytes_io);
+SparkStatus SparkNvrmBundleReloadAll(SparkGpuStream stream);
+uint64_t SparkNvrmBundleGeneration(void);
+SparkDeviceLibrary *SparkNvrmBundleLookupLibrary(const char *kernel_name);
+void SparkNvrmBundleRegistryReset(void);
+
 #ifdef __cplusplus
 }
 #endif

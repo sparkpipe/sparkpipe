@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "nvrm_bundle.h"
@@ -172,12 +173,94 @@ int main(void)
 	assert(g_lib_loads == 2 && g_lib_unloads == 2);
 	assert(g_kernel_creates == 3 && g_kernel_destroys == 3);
 
+	const char *ov_dir = "/tmp/test_skl2_bundle_override_dir";
+	(void)mkdir(ov_dir, 0755);
+	const char *ov_a = "/tmp/test_skl2_bundle_override_dir/AlphaSkl2.skl2bin";
+	const char *ov_b = "/tmp/test_skl2_bundle_override_dir/BetaSkl2.skl2bin";
+	unlink(ov_a);
+	unlink(ov_b);
+
+	const char *names_a[1] = { "SparkDeviceTensorMapBuild" };
+	const char *names_b[2] = { "SparkDeviceProgramCopy", "SparkDeviceProgramFill" };
+
+	SparkNvrmBundleRegistryReset();
+	unsetenv(SPARK_NVRM_BUNDLE_OVERRIDE_ENV);
+	const void *r_key = (const void *)0x1;
+	const uint8_t *r_cubin = NULL;
+	uint64_t r_cb = 0u, r_mb = 0u;
+	const char *r_man = NULL;
+	assert(SparkNvrmBundleResolveEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == 0);
+	assert(r_key == (const void *)0x1);
+
+	assert(SparkNvrmBundleOverrideDir(ov_dir) == SPARK_STATUS_OK);
+	assert(strcmp(SparkNvrmBundleOverrideDirGet(), ov_dir) == 0);
+	assert(SparkNvrmBundleResolveEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == 0);
+
+	SparkSkl2Bundle tmp_b1, tmp_b2;
+	assert(SparkSkl2BundleOpen(b1_path, &tmp_b1) == SPARK_STATUS_OK);
+	assert(SparkSkl2BundleOpen(b2_path, &tmp_b2) == SPARK_STATUS_OK);
+	write_file_bytes(ov_a, tmp_b1.raw, tmp_b1.raw_bytes);
+	write_file_bytes(ov_b, tmp_b2.raw, tmp_b2.raw_bytes);
+
+	SparkNvrmBundleSlot *slot_a = NULL, *slot_b = NULL;
+	assert(SparkNvrmBundleRegisterPrefix("AlphaSkl2", "sm_121a", names_a, 1u, &slot_a) == SPARK_STATUS_OK);
+	assert(SparkNvrmBundleRegisterPrefix("BetaSkl2", "sm_121a", names_b, 2u, &slot_b) == SPARK_STATUS_OK);
+	assert(slot_a != NULL && slot_b != NULL);
+	assert(SparkNvrmBundleSlotGeneration(slot_a) == 1u);
+	assert(SparkNvrmBundleSlotGeneration(slot_b) == 1u);
+	assert(SparkNvrmBundleGeneration() == 2u);
+	assert(SparkNvrmBundleLookupLibrary("SparkDeviceTensorMapBuild") != NULL);
+	assert(SparkNvrmBundleLookupLibrary("SparkDeviceProgramFill") != NULL);
+
+	assert(SparkNvrmBundleResolveEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == 1);
+	const void *key_a_gen1 = r_key;
+	assert(r_cubin != NULL && r_cb == tmp_b1.cubin_bytes && r_man != NULL && r_mb == tmp_b1.manifest_bytes);
+
+	assert(SparkNvrmBundleReloadAll(fake_stream) == SPARK_STATUS_OK);
+	assert(SparkNvrmBundleSlotGeneration(slot_a) == 2u);
+	assert(SparkNvrmBundleSlotGeneration(slot_b) == 2u);
+	assert(SparkNvrmBundleGeneration() == 4u);
+	assert(g_stream_syncs == 4);
+	assert(SparkNvrmBundleResolveEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == 1);
+	assert(r_key != key_a_gen1);
+
+	write_file_bytes(ov_a, tmp_b2.raw, tmp_b2.raw_bytes);
+	assert(SparkNvrmBundleReloadAll(fake_stream) == SPARK_STATUS_NOT_FOUND);
+	assert(SparkNvrmBundleSlotGeneration(slot_a) == 2u);
+	assert(SparkNvrmBundleSlotGeneration(slot_b) == 3u);
+
+	const char *bad_arch_names[1] = { "SparkDeviceTensorMapBuild" };
+	SparkNvrmBundleSlot *slot_bad_arch = NULL;
+	write_file_bytes(ov_a, tmp_b1.raw, tmp_b1.raw_bytes);
+	assert(SparkNvrmBundleRegisterPrefix("WrongArchSkl2", "sm_100a", bad_arch_names, 1u, &slot_bad_arch) == SPARK_STATUS_OK);
+	const char *ov_wa = "/tmp/test_skl2_bundle_override_dir/WrongArchSkl2.skl2bin";
+	write_file_bytes(ov_wa, tmp_b1.raw, tmp_b1.raw_bytes);
+	assert(SparkNvrmBundleReloadAll(fake_stream) == SPARK_STATUS_TARGET_MISMATCH);
+	assert(SparkNvrmBundleSlotActive(slot_bad_arch) == NULL);
+
+	SparkNvrmBundleRegistryReset();
+	assert(setenv(SPARK_NVRM_BUNDLE_OVERRIDE_ENV, ov_dir, 1) == 0);
+	assert(strcmp(SparkNvrmBundleOverrideDirGet(), ov_dir) == 0);
+	assert(SparkNvrmBundleResolveEmbedded("BetaSkl2", "sm_121a", names_b, 2u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == 1);
+	assert(r_cb == tmp_b2.cubin_bytes);
+	unsetenv(SPARK_NVRM_BUNDLE_OVERRIDE_ENV);
+	SparkNvrmBundleRegistryReset();
+
+	assert(g_lib_loads == g_lib_unloads);
+	assert(g_kernel_creates == g_kernel_destroys);
+
+	SparkSkl2BundleClose(&tmp_b1);
+	SparkSkl2BundleClose(&tmp_b2);
+	unlink(ov_a);
+	unlink(ov_b);
+	unlink(ov_wa);
+	rmdir(ov_dir);
 	unlink(b1_path);
 	unlink(b2_path);
 	unlink(bad_sha_path);
 	unlink(bad_magic_path);
 	unlink(trunc_path);
 
-	printf("test_skl2_bundle: PASS (round-trip, SHA-256 verify, corruption refusal, hot-swap gen 0->1->2, clean unload)\n");
+	printf("test_skl2_bundle: PASS (round-trip, SHA-256 verify, corruption refusal, hot-swap gen 0->1->2, override dir + env + ReloadAll + symbol/arch checks, clean unload)\n");
 	return 0;
 }

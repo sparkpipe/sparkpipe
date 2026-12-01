@@ -191,6 +191,31 @@ static inline SparkStatus SparkSkl2BundleOpen(const char *path, SparkSkl2Bundle 
     return SPARK_STATUS_OK;
 }
 
+static inline SparkStatus SparkSkl2BundleVerifySymbols(const SparkSkl2Bundle *bundle, const char *expected_arch,
+    const char *const *required_names, uint32_t required_count)
+{
+    SparkStatus st = SparkSkl2BundleVerify(bundle);
+    if (st != SPARK_STATUS_OK) return st;
+    if (expected_arch != NULL && expected_arch[0] != '\0' && strcmp(bundle->header.arch, expected_arch) != 0)
+        return SPARK_STATUS_TARGET_MISMATCH;
+    if (required_count > 0u && required_names == NULL) return SPARK_STATUS_INVALID_ARGUMENT;
+    for (uint32_t i = 0u; i < required_count; ++i)
+    {
+        if (required_names[i] == NULL) return SPARK_STATUS_INVALID_ARGUMENT;
+        int found = 0;
+        for (uint32_t j = 0u; j < bundle->header.kernel_count; ++j)
+        {
+            if (strcmp(bundle->kernel_names[j], required_names[i]) == 0)
+            {
+                found = 1;
+                break;
+            }
+        }
+        if (!found) return SPARK_STATUS_NOT_FOUND;
+    }
+    return SPARK_STATUS_OK;
+}
+
 #ifdef __cplusplus
 }
 #endif

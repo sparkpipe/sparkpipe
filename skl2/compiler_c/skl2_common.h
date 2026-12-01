@@ -550,7 +550,7 @@ void skl2_verify_lockfile(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, cons
 void skl2_emit_model_plan_json(Skl2Arena *a, const Skl2ModelPlan *plan, Skl2Buf *out_json);
 void skl2_emit_policy_header(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char *prim_name, const char *version, const Skl2ModelPlan *plan, const char *fallback_include, Skl2Buf *out);
 void skl2_emit_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count, const Skl2ModelPlan *plan, const char *arch, const Skl2Unit *unit, Skl2Buf *out);
-void skl2_emit_embedded_c_header(Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len, const char *manifest, size_t manifest_len, const char *prefix, Skl2Buf *out);
+void skl2_emit_embedded_c_header(Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len, const char *manifest, size_t manifest_len, const char *prefix, const char *arch, Skl2Buf *out);
 
 Skl2KernelImage **sklc_compile_program(Skl2Arena *a, Skl2Err *err, const Skl2LoweredProg *prog, int strict_reg_budget, size_t *out_count);
 void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count, const char *arch, Skl2Buf *out_cubin);
