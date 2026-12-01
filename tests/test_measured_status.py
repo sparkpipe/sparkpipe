@@ -52,9 +52,9 @@ def main():
 
     cuda_sources = []
     for source_directory in ACTIVE_CUDA_DIRECTORIES:
-        cuda_sources.extend(sorted(source_directory.rglob("*.cu")))
-        cuda_sources.extend(sorted(source_directory.rglob("*.cuh")))
-    assert cuda_sources, "no GLM-5.2 CUDA sources found"
+        for ext in ("*.c", "*.h", "*.cu", "*.cuh"):
+            cuda_sources.extend(sorted(source_directory.rglob(ext)))
+    assert cuda_sources, "no GLM-5.2 stage sources found"
     for source_path in cuda_sources:
         source = source_path.read_text(encoding="utf-8")
         assert POSITIVE_LATENCY.search(source) is None, source_path
