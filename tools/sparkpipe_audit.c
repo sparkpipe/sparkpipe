@@ -722,7 +722,7 @@ static void SaWalkComments(const char *root, const char *rel_dir, size_t *source
     while ((ent = readdir(dir)) != 0)
     {
         char rel[SA_PATH_CAP];
-        char full[SA_PATH_CAP];
+        char full[SA_PATH_CAP * 2u];
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (strcmp(ent->d_name, ".git") == 0 || strcmp(ent->d_name, ".claude") == 0 ||
@@ -884,7 +884,7 @@ static void SaWalkDefaults(const char *root, const char *rel_dir, size_t *files_
     while ((ent = readdir(dir)) != 0)
     {
         char child_rel[SA_PATH_CAP];
-        char child_full[SA_PATH_CAP];
+        char child_full[SA_PATH_CAP * 2u];
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (rel_dir[0] == '\0' &&
@@ -999,7 +999,7 @@ static void SaWalkSize(const char *root, const char *rel_dir, SaSizeCounts *coun
     while ((ent = readdir(dir)) != 0)
     {
         char child_rel[SA_PATH_CAP];
-        char child_full[SA_PATH_CAP];
+        char child_full[SA_PATH_CAP * 2u];
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (SaInList(ent->d_name, SA_SIZE_EXCLUDED, sizeof(SA_SIZE_EXCLUDED) / sizeof(SA_SIZE_EXCLUDED[0])))
@@ -1400,7 +1400,7 @@ static void SaWalkDup(const char *root, const char *rel_dir, SaFunc **funcs, siz
     while ((ent = readdir(dir)) != 0)
     {
         char child_rel[SA_PATH_CAP];
-        char child_full[SA_PATH_CAP];
+        char child_full[SA_PATH_CAP * 2u];
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (strcmp(ent->d_name, "vendor") == 0 || strcmp(ent->d_name, "tests") == 0 || strcmp(ent->d_name, "build") == 0) continue;
