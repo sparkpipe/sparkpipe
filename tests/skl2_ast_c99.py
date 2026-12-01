@@ -1,5 +1,6 @@
 import ctypes
 import hashlib
+import json
 import os
 import pathlib
 import subprocess
@@ -7,12 +8,94 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SKL2C_DIR = ROOT / "skl2" / "compiler" / "skl2c"
-if str(SKL2C_DIR) not in sys.path:
-    sys.path.insert(0, str(SKL2C_DIR))
+SKL2C_BIN = ROOT / "build" / "skl2c"
 
-from skl2_frontend import load_unit, try_eval_meta
-from skl2_lower import lower_unit
+
+def ensure_skl2c():
+    if not SKL2C_BIN.exists():
+        subprocess.run(["make", "-s", "build/skl2c"], cwd=ROOT, check=True)
+    return SKL2C_BIN
+
+
+def _tuplize_ir(x):
+    if isinstance(x, list):
+        if x and isinstance(x[0], str):
+            return tuple(_tuplize_ir(e) for e in x)
+        return [_tuplize_ir(e) for e in x]
+    return x
+
+
+def dump_ir(paths, only_names=None):
+    cmd = [str(ensure_skl2c()), "--dump-ir", "-"]
+    if only_names:
+        for nm in only_names:
+            cmd.extend(["--only", nm])
+    cmd.extend(str(p) for p in paths)
+    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"skl2c --dump-ir failed:\n{res.stderr}")
+    prog = json.loads(res.stdout)
+    for k in prog["kernels"]:
+        k["body"] = _tuplize_ir(k["body"])
+        if k.get("cluster") is not None:
+            k["cluster"] = tuple(k["cluster"])
+    return prog
+
+
+def try_eval_meta(node, consts):
+    if not isinstance(node, (tuple, list)) or not node:
+        return None
+    k = node[0]
+    if k in ("int", "float", "str"):
+        return node[1]
+    if k == "ident":
+        return consts.get(node[1])
+    if k == "un":
+        v = try_eval_meta(node[2], consts)
+        if v is None:
+            return None
+        op = node[1]
+        if op == "-":
+            return -v
+        if op == "~" and isinstance(v, int):
+            return ~v
+        if op == "!":
+            return 0 if v else 1
+        return None
+    if k == "bin":
+        a = try_eval_meta(node[2], consts)
+        b = try_eval_meta(node[3], consts)
+        if a is None or b is None:
+            return None
+        op = node[1]
+        if op == "+": return a + b
+        if op == "-": return a - b
+        if op == "*": return a * b
+        if op == "/":
+            if b == 0: return None
+            if isinstance(a, int) and isinstance(b, int):
+                q = abs(a) // abs(b)
+                return -q if (a < 0) ^ (b < 0) else q
+            return a / b
+        if op == "%": return (a % b) if b != 0 else None
+        if op == "<<": return a << b
+        if op == ">>": return a >> b
+        if op == "&": return a & b
+        if op == "|": return a | b
+        if op == "^": return a ^ b
+        if op == "==": return int(a == b)
+        if op == "!=": return int(a != b)
+        if op == "<": return int(a < b)
+        if op == "<=": return int(a <= b)
+        if op == ">": return int(a > b)
+        if op == ">=": return int(a >= b)
+        if op == "&&": return int(bool(a) and bool(b))
+        if op == "||": return int(bool(a) or bool(b))
+        return None
+    if k == "ternary":
+        c = try_eval_meta(node[1], consts)
+        return None if c is None else try_eval_meta(node[2] if c else node[3], consts)
+    return None
 
 C_TYPES = {
     "u8": "uint32_t",
@@ -1310,8 +1393,7 @@ def generate_c99_source(kernel_specs):
     parts = [RUNTIME_HEADER]
     meta = {}
     for path, names in kernel_specs:
-        unit = load_unit([str(ROOT / path)], [str(ROOT / "skl2")])
-        prog = lower_unit(unit, only_set=set(names), allow_unused_lib=True)
+        prog = dump_ir([str(ROOT / path)], only_names=names)
         by_name = {k["name"]: k for k in prog["kernels"]}
         for nm in names:
             if nm not in by_name:

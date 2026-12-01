@@ -29,7 +29,8 @@ if shutil.which(NVCC) is None:
 with tempfile.TemporaryDirectory(prefix="shared-prefill-gemm-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     skl2_hdr = str(pathlib.Path(directory) / "skl2_k3_embedded.h")
-    subprocess.run(["python3", "-I", "skl2/compiler/skl2c/skl2c.py", "--arch", "sm_121a", "--model", "kimi_k31_pro", "--prefix", "K3Skl2", "--emit-header", skl2_hdr], cwd=ROOT, check=True)
+    subprocess.run(["make", "-s", "build/skl2c"], cwd=ROOT, check=True)
+    subprocess.run(["build/skl2c", "--arch", "sm_121a", "--model", "kimi_k31_pro", "--prefix", "K3Skl2", "--emit-header", skl2_hdr], cwd=ROOT, check=True)
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
                     "-I.", "-Itests/cuda_helpers", "-I" + directory, "-Iinclude", "-Imodel-families/common/include",
                     "tests/cuda/shared_prefill_gemm_bench.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)

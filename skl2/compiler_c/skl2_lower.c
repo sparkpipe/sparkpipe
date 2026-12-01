@@ -299,6 +299,19 @@ static void push_dup_item(Skl2Arena *a, Skl2Vec *out, const char *owner, const c
     skl2_vec_push(out, di);
 }
 
+static int is_trivial_decl_stmt(const Skl2Stmt *st) {
+    if (st->kind == STMT_REG_ARRAY || st->kind == STMT_SHARED) return 1;
+    if (st->kind == STMT_DECL) {
+        if (!st->e1 || st->e1->kind == EXPR_INT || st->e1->kind == EXPR_FLOAT) return 1;
+        if (st->e1->kind == EXPR_CALL && st->e1->arg_count == 0u &&
+            (strcmp(st->e1->sval, "tid_x") == 0 || strcmp(st->e1->sval, "warp_id") == 0 ||
+             strcmp(st->e1->sval, "lane_id") == 0)) return 1;
+    }
+    if (st->kind == STMT_EXPR && st->e1->kind == EXPR_CALL && st->e1->arg_count == 0u &&
+        strcmp(st->e1->sval, "acqbulk") == 0) return 1;
+    return 0;
+}
+
 static void scan_dup_subtrees(Skl2Arena *a, Skl2Err *err, const Skl2Vec *items, size_t window, int nc,
                               size_t *out_total, size_t *out_cross, Skl2Map *dup_pairs) {
     Skl2Map seen = {0};
@@ -307,6 +320,10 @@ static void scan_dup_subtrees(Skl2Arena *a, Skl2Err *err, const Skl2Vec *items, 
         Skl2Vec flat = {0};
         flat_stmts(di->stmts, &flat);
         for (size_t i = 0u; i + window <= flat.len; ++i) {
+            int all_triv = 1;
+            for (size_t w = 0u; w < window; ++w)
+                if (!is_trivial_decl_stmt((const Skl2Stmt *)flat.items[i + w])) { all_triv = 0; break; }
+            if (all_triv) continue;
             Skl2Map vmap = {0};
             Skl2Buf nb = {0};
             for (size_t w = 0u; w < window; ++w) {
@@ -2189,4 +2206,160 @@ void skl2_emit_embedded_c_header(Skl2KernelImage *const *images, size_t count, c
         }
     }
     skl2_buf_puts(out, "#endif\n#endif\n");
+}
+
+static void json_float(Skl2Buf *out, double v) {
+    char tmp[64];
+    if (!isfinite(v)) { skl2_buf_puts(out, "0.0"); return; }
+    snprintf(tmp, sizeof(tmp), "%.17g", v);
+    skl2_buf_puts(out, tmp);
+    if (strchr(tmp, '.') == NULL && strchr(tmp, 'e') == NULL && strchr(tmp, 'E') == NULL)
+        skl2_buf_puts(out, ".0");
+}
+
+static void dump_ir_expr(const Skl2Expr *e, Skl2Buf *out) {
+    if (!e) { skl2_buf_puts(out, "null"); return; }
+    switch (e->kind) {
+    case EXPR_INT:
+        if (e->is_u64) skl2_buf_printf(out, "[\"int\",%" PRIu64 "]", (uint64_t)e->ival);
+        else skl2_buf_printf(out, "[\"int\",%" PRId64 "]", e->ival);
+        break;
+    case EXPR_FLOAT:
+        skl2_buf_puts(out, "[\"float\","); json_float(out, e->fval); skl2_buf_push_u8(out, ']');
+        break;
+    case EXPR_STR:
+        skl2_buf_puts(out, "[\"str\","); json_escape(out, e->sval ? e->sval : ""); skl2_buf_push_u8(out, ']');
+        break;
+    case EXPR_IDENT:
+        skl2_buf_puts(out, "[\"ident\","); json_escape(out, e->sval ? e->sval : ""); skl2_buf_push_u8(out, ']');
+        break;
+    case EXPR_UN:
+        skl2_buf_puts(out, "[\"un\","); json_escape(out, e->op ? e->op : ""); skl2_buf_push_u8(out, ',');
+        dump_ir_expr(e->a, out); skl2_buf_push_u8(out, ']');
+        break;
+    case EXPR_BIN:
+        skl2_buf_puts(out, "[\"bin\","); json_escape(out, e->op ? e->op : ""); skl2_buf_push_u8(out, ',');
+        dump_ir_expr(e->a, out); skl2_buf_push_u8(out, ','); dump_ir_expr(e->b, out); skl2_buf_push_u8(out, ']');
+        break;
+    case EXPR_TERNARY:
+        skl2_buf_puts(out, "[\"ternary\","); dump_ir_expr(e->a, out); skl2_buf_push_u8(out, ',');
+        dump_ir_expr(e->b, out); skl2_buf_push_u8(out, ','); dump_ir_expr(e->c, out); skl2_buf_push_u8(out, ']');
+        break;
+    case EXPR_CALL:
+        skl2_buf_puts(out, "[\"call\","); json_escape(out, e->sval ? e->sval : ""); skl2_buf_puts(out, ",[");
+        for (size_t i = 0u; i < e->arg_count; ++i) {
+            if (i) skl2_buf_push_u8(out, ',');
+            dump_ir_expr(e->args[i], out);
+        }
+        skl2_buf_puts(out, "]]");
+        break;
+    case EXPR_INDEX:
+        skl2_buf_puts(out, "[\"index\","); dump_ir_expr(e->a, out); skl2_buf_push_u8(out, ',');
+        dump_ir_expr(e->b, out); skl2_buf_push_u8(out, ']');
+        break;
+    case EXPR_FIELD:
+        skl2_buf_puts(out, "[\"field\","); dump_ir_expr(e->a, out); skl2_buf_push_u8(out, ',');
+        json_escape(out, e->sval ? e->sval : ""); skl2_buf_push_u8(out, ']');
+        break;
+    }
+}
+
+static void dump_ir_stmts(const Skl2StmtList *sl, Skl2Buf *out);
+
+static void dump_ir_stmt(const Skl2Stmt *st, Skl2Buf *out) {
+    switch (st->kind) {
+    case STMT_SHARED:
+        skl2_buf_puts(out, "[\"shared\","); json_escape(out, st->vtype); skl2_buf_push_u8(out, ',');
+        json_escape(out, st->name); skl2_buf_push_u8(out, ','); dump_ir_expr(st->e1, out);
+        skl2_buf_printf(out, ",%d]", st->line);
+        break;
+    case STMT_DECL:
+        skl2_buf_puts(out, "[\"decl\","); json_escape(out, st->storage ? st->storage : "reg"); skl2_buf_push_u8(out, ',');
+        json_escape(out, st->vtype); skl2_buf_push_u8(out, ','); json_escape(out, st->name); skl2_buf_push_u8(out, ',');
+        dump_ir_expr(st->e1, out); skl2_buf_printf(out, ",%d]", st->line);
+        break;
+    case STMT_ASSIGN:
+        skl2_buf_puts(out, "[\"assign\","); json_escape(out, st->op); skl2_buf_push_u8(out, ',');
+        dump_ir_expr(st->e1, out); skl2_buf_push_u8(out, ','); dump_ir_expr(st->e2, out);
+        skl2_buf_printf(out, ",%d]", st->line);
+        break;
+    case STMT_EXPR:
+        skl2_buf_puts(out, "[\"expr\","); dump_ir_expr(st->e1, out); skl2_buf_printf(out, ",%d]", st->line);
+        break;
+    case STMT_RETURN:
+        skl2_buf_printf(out, "[\"return\",%d]", st->line);
+        break;
+    case STMT_BREAK:
+        skl2_buf_printf(out, "[\"break\",%d]", st->line);
+        break;
+    case STMT_IF:
+        skl2_buf_puts(out, "[\"if\","); dump_ir_expr(st->e1, out); skl2_buf_push_u8(out, ',');
+        dump_ir_stmts(&st->body, out); skl2_buf_push_u8(out, ','); dump_ir_stmts(&st->else_body, out);
+        skl2_buf_printf(out, ",%d]", st->line);
+        break;
+    case STMT_WHILE:
+        skl2_buf_puts(out, "[\"while\","); dump_ir_expr(st->e1, out); skl2_buf_push_u8(out, ',');
+        dump_ir_stmts(&st->body, out); skl2_buf_printf(out, ",%d]", st->line);
+        break;
+    case STMT_UNROLL:
+        skl2_buf_puts(out, "[\"unroll\","); json_escape(out, st->name); skl2_buf_push_u8(out, ',');
+        dump_ir_expr(st->e1, out); skl2_buf_push_u8(out, ','); dump_ir_expr(st->e2, out); skl2_buf_push_u8(out, ',');
+        dump_ir_stmts(&st->body, out); skl2_buf_printf(out, ",%d]", st->line);
+        break;
+    case STMT_FOR:
+    case STMT_PIPELINE_FOR:
+        skl2_buf_puts(out, st->kind == STMT_FOR ? "[\"for\"," : "[\"pipeline_for\",");
+        json_escape(out, st->storage ? st->storage : "reg"); skl2_buf_push_u8(out, ',');
+        json_escape(out, st->vtype); skl2_buf_push_u8(out, ','); json_escape(out, st->name); skl2_buf_push_u8(out, ',');
+        dump_ir_expr(st->e1, out); skl2_buf_push_u8(out, ','); dump_ir_expr(st->e2, out); skl2_buf_push_u8(out, ',');
+        dump_ir_stmt(st->step, out); skl2_buf_push_u8(out, ','); dump_ir_stmts(&st->body, out);
+        skl2_buf_printf(out, ",%d]", st->line);
+        break;
+    default:
+        skl2_buf_puts(out, "null");
+        break;
+    }
+}
+
+static void dump_ir_stmts(const Skl2StmtList *sl, Skl2Buf *out) {
+    skl2_buf_push_u8(out, '[');
+    for (size_t i = 0u; i < sl->len; ++i) {
+        if (i) skl2_buf_push_u8(out, ',');
+        dump_ir_stmt(sl->items[i], out);
+    }
+    skl2_buf_push_u8(out, ']');
+}
+
+void skl2_dump_ir_json(const Skl2LoweredProg *prog, Skl2Buf *out) {
+    skl2_buf_puts(out, "{\"consts\":{");
+    for (size_t i = 0u; i < prog->consts.len; ++i) {
+        const char *k = prog->consts.order[i];
+        const Skl2MetaVal *mv = (const Skl2MetaVal *)skl2_map_get(&prog->consts, k);
+        if (i) skl2_buf_push_u8(out, ',');
+        json_escape(out, k); skl2_buf_push_u8(out, ':');
+        if (mv->kind == META_FLOAT) json_float(out, mv->fval);
+        else if (mv->is_u64) skl2_buf_printf(out, "%" PRIu64, (uint64_t)mv->ival);
+        else skl2_buf_printf(out, "%" PRId64, mv->ival);
+    }
+    skl2_buf_puts(out, "},\"kernels\":[");
+    for (size_t i = 0u; i < prog->kernel_count; ++i) {
+        const Skl2LoweredKernel *k = prog->kernels[i];
+        if (i) skl2_buf_push_u8(out, ',');
+        skl2_buf_puts(out, "{\"name\":"); json_escape(out, k->name);
+        skl2_buf_printf(out, ",\"block\":%u,\"regs\":%u,\"pdl\":%s,\"cluster\":", k->block, k->regs, k->pdl ? "true" : "false");
+        if (k->has_cluster) skl2_buf_printf(out, "[%u,%u,%u]", k->cluster[0], k->cluster[1], k->cluster[2]);
+        else skl2_buf_puts(out, "null");
+        skl2_buf_puts(out, ",\"params\":[");
+        for (size_t p = 0u; p < k->param_count; ++p) {
+            const Skl2LoweredParam *lp = &k->params[p];
+            if (p) skl2_buf_push_u8(out, ',');
+            skl2_buf_puts(out, "{\"name\":"); json_escape(out, lp->name);
+            skl2_buf_puts(out, ",\"type\":"); json_escape(out, lp->is_blob ? "blob" : lp->type);
+            skl2_buf_printf(out, ",\"is_ptr\":%s,\"blob_bytes\":%u,\"blob_align\":%u}", lp->is_ptr ? "true" : "false", lp->blob_bytes, lp->blob_align);
+        }
+        skl2_buf_puts(out, "],\"body\":");
+        dump_ir_stmts(&k->body, out);
+        skl2_buf_push_u8(out, '}');
+    }
+    skl2_buf_puts(out, "]}\n");
 }

@@ -9,11 +9,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
-sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "skl2c"))
 
 import skl2_ast_c99
-from skl2_frontend import load_unit
-from skl2_lower import lower_unit
 
 
 def f32_to_bf16_u16(x):
@@ -103,8 +100,7 @@ def assert_close(name, got, exp, atol=2e-2, rtol=2e-2):
 def test_all_shipped_kernels_emit_c99():
     total = 0
     for path in sorted(glob.glob(str(ROOT / "skl2" / "kernels" / "*.skl2"))):
-        unit = load_unit([path], [str(ROOT / "skl2")])
-        prog = lower_unit(unit, allow_unused_lib=True)
+        prog = skl2_ast_c99.dump_ir([path])
         for k in prog["kernels"]:
             c_src = skl2_ast_c99.KernelC99Emitter(k, prog["consts"]).emit()
             assert f"void skl2_exec_{k['name']}(" in c_src
@@ -114,8 +110,7 @@ def test_all_shipped_kernels_emit_c99():
 
 
 def test_mutation_detection():
-    unit = load_unit([str(ROOT / "skl2" / "kernels" / "norm_rope.skl2")], [str(ROOT / "skl2")])
-    prog = lower_unit(unit, only_set={"bf16_rmsnorm_pdl_bf16x8"}, allow_unused_lib=True)
+    prog = skl2_ast_c99.dump_ir([str(ROOT / "skl2" / "kernels" / "norm_rope.skl2")], only_names=["bf16_rmsnorm_pdl_bf16x8"])
     k = prog["kernels"][0]
 
     def flip_rsqrt(node):
@@ -160,9 +155,8 @@ def test_mutation_detection():
 
 def test_c99_shared_offsets_and_cluster_lds32():
     import os
+    import subprocess
     import tempfile
-    sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "sklc"))
-    from codegen import KernelCompiler
 
     src = """@cluster(4, 1, 1)
 kernel[32, 32] c99_cluster_shared_check(global u32* out_bases, global u32* out_ring) {
@@ -188,13 +182,25 @@ kernel[32, 32] c99_cluster_shared_check(global u32* out_bases, global u32* out_r
 """
     with tempfile.TemporaryDirectory() as tmp:
         p = pathlib.Path(tmp) / "c99_cl.skl2"
+        cubin = pathlib.Path(tmp) / "c99_cl.cubin"
         p.write_text(src, encoding="utf-8")
-        unit = load_unit([str(p)], [str(ROOT / "skl2")])
-        prog = lower_unit(unit, allow_unused_lib=True)
-        k = prog["kernels"][0]
-        kc = KernelCompiler(k, prog["consts"])
-        kc.compile()
-        exp_bases = [kc.smem[n][0] for n in ("su8", "su16", "su32x8", "s_ring")]
+        res = subprocess.run(
+            [str(skl2_ast_c99.ensure_skl2c()), "--arch", "sm_121a", str(p), "-o", str(cubin), "--stats"],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )
+        assert res.returncode == 0, res.stderr
+        assert "smem=1216 " in res.stdout or "smem=1216\n" in res.stdout, res.stdout
+        blob = cubin.read_bytes()
+        e_shoff = struct.unpack_from("<Q", blob, 40)[0]
+        e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", blob, 58)
+        shdrs = [struct.unpack_from("<IIQQQQIIQQ", blob, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+        str_off = shdrs[e_shstrndx][4]
+        text_sh = [sh for sh in shdrs if blob[str_off + sh[0]:blob.index(b"\x00", str_off + sh[0])] == b".text.c99_cluster_shared_check"][0]
+        insns = [struct.unpack_from("<QQ", blob, text_sh[4] + off) for off in range(0, text_sh[5], 16)]
+        mov_imms = [(lo >> 32) & 0xFFFFFFFF for lo, _ in insns if (lo & 0xFFF) == 0x802]
+        exp_bases = [0x400, 0x40C, 0x420, 0x440]
+        for off_v in exp_bases:
+            assert off_v in mov_imms, f"native skl2c cubin missing smem_base immediate {off_v:#x} in {mov_imms}"
         rel = os.path.relpath(str(p), str(ROOT))
         _, fns, _ = skl2_ast_c99.compile_and_load([(rel, ["c99_cluster_shared_check"])])
         bases_b, bases_p = make_u32_buf([0] * 4)

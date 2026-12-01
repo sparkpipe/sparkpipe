@@ -10,11 +10,24 @@ launcher = (ROOT / "model-families/common/include/sparkpipe/spark_tp_mesh_kernel
 
 assert "ALLREDUCESKL2_tp_mesh_wait" in launcher, "SparkTpLaunchMeshWait must launch skl2 tp_mesh_wait"
 
-wait_match = re.search(r"kernel\[32, 48\] tp_mesh_wait\((.*?)\n\}", collective, re.S)
-loop_match = re.search(r"macro tp_wait_peer_loop\((.*?)\n\}", collective, re.S)
-assert wait_match and loop_match, "tp_mesh_wait and tp_wait_peer_loop must exist in skl2/kernels/collective.skl2"
-wait_body = wait_match.group(1)
-loop_body = loop_match.group(1)
+def _extract_block(src, pat):
+    m = re.search(pat, src)
+    if not m:
+        return None
+    i = m.end() - 1
+    depth = 0
+    for j in range(i, len(src)):
+        if src[j] == "{":
+            depth += 1
+        elif src[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[i + 1:j]
+    return None
+
+wait_body = _extract_block(collective, r"kernel\[32,\s*48\]\s+tp_mesh_wait\([^\)]*\)\s*\{")
+loop_body = _extract_block(collective, r"macro\s+tp_wait_peer_loop\([^\)]*\)\s*\{")
+assert wait_body and loop_body, "tp_mesh_wait and tp_wait_peer_loop must exist in skl2/kernels/collective.skl2"
 
 cap_idx = wait_body.index("if (has_ce != 0) { exp_c = ldg64_sys(cancel_expected); }")
 for_idx = wait_body.index("for (reg u32 p = 0;")
@@ -153,6 +166,9 @@ with tempfile.TemporaryDirectory(prefix="tp-mesh-cancel-") as directory:
     assert result.returncode == 1 and "lost cancellation after rearm" in result.stderr, result
     print("PASS negative control: mutable generation times out instead of cancelling")
     cubin = pathlib.Path(directory) / "wait.cubin"
-    res = subprocess.run([sys.executable, str(ROOT / "skl2/compiler/skl2c/skl2c.py"), "--arch", "sm_121a", "--only", "tp_mesh_wait", str(ROOT / "skl2/kernels/collective.skl2"), "-o", str(cubin)], capture_output=True, text=True, check=False)
+    skl2c_bin = ROOT / "build" / "skl2c"
+    if not skl2c_bin.exists():
+        subprocess.run(["make", "-s", "build/skl2c"], cwd=ROOT, check=True)
+    res = subprocess.run([str(skl2c_bin), "--arch", "sm_121a", "--only", "tp_mesh_wait", str(ROOT / "skl2/kernels/collective.skl2"), "-o", str(cubin)], cwd=ROOT, capture_output=True, text=True, check=False)
     assert res.returncode == 0, res.stderr
     print("PASS skl2c compiled tp_mesh_wait for sm_121a with 0 spills")

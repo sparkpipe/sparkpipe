@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
     const char *output = NULL, *manifest_path = NULL, *arch = "sm121", *emit_model_manifest = NULL;
     const char *emit_deps = NULL, *emit_c_header = NULL, *emit_embedded_h = NULL, *emit_policy_h = NULL;
     const char *emit_bundle = NULL, *fallback_include = NULL, *prefix = "Skl2Embedded";
-    const char *audit_repo_dir = NULL, *verify_lock_path = NULL;
+    const char *audit_repo_dir = NULL, *verify_lock_path = NULL, *dump_ir_path = NULL;
 
     Skl2Vec inputs, only_list, rename_list, model_list, prim_list;
     skl2_vec_init(&inputs); skl2_vec_init(&only_list); skl2_vec_init(&rename_list);
@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
         { "--emit-embedded-h", "--emit-header", &emit_embedded_h }, { "--emit-policy-h", NULL, &emit_policy_h },
         { "--emit-bundle", NULL, &emit_bundle }, { "--fallback-include", NULL, &fallback_include },
         { "--prefix", NULL, &prefix }, { "--audit-repo", NULL, &audit_repo_dir },
-        { "--verify-lock", NULL, &verify_lock_path }
+        { "--verify-lock", NULL, &verify_lock_path }, { "--dump-ir", NULL, &dump_ir_path }
     };
     const struct { const char *a; Skl2Vec *dst; } vec_opts[] = {
         { "--only", &only_list }, { "--rename", &rename_list },
@@ -172,14 +172,15 @@ int main(int argc, char **argv) {
     char skl2_root[SKL2_PATH_CAP];
     find_skl2_root(argc > 0 ? argv[0] : NULL, skl2_root, sizeof(skl2_root));
     int need_compile = output != NULL || check_flag || emit_c_header != NULL || emit_embedded_h != NULL || emit_bundle != NULL;
+    int need_lower = need_compile || dump_ir_path != NULL;
 
     if (inputs.len == 0u) {
         if (model_list.len > 0u) {
             skl2_vec_push(&inputs, skl2_arena_sprintf(&arena, "%s/models/families.skl2", skl2_root));
-            if (need_compile) append_skl2_glob(&arena, skl2_arena_sprintf(&arena, "%s/kernels", skl2_root), &inputs);
+            if (need_lower) append_skl2_glob(&arena, skl2_arena_sprintf(&arena, "%s/kernels", skl2_root), &inputs);
         } else if (prim_list.len > 0u) {
             append_skl2_glob(&arena, skl2_arena_sprintf(&arena, "%s/stdlib", skl2_root), &inputs);
-            if (need_compile) append_skl2_glob(&arena, skl2_arena_sprintf(&arena, "%s/kernels", skl2_root), &inputs);
+            if (need_lower) append_skl2_glob(&arena, skl2_arena_sprintf(&arena, "%s/kernels", skl2_root), &inputs);
         } else {
             fprintf(stderr, "skl2c: error: the following arguments are required: inputs\n");
             return 2;
@@ -224,9 +225,9 @@ int main(int argc, char **argv) {
         }
         const char *dst_p = is_lock ? output : emit_model_manifest;
         if (dst_p != NULL) write_if_changed(dst_p, jout.data, jout.len);
-        else if (!need_compile && emit_policy_h == NULL) fwrite(jout.data, 1u, jout.len, stdout);
+        else if (!need_lower && emit_policy_h == NULL) fwrite(jout.data, 1u, jout.len, stdout);
         skl2_buf_free(&jout);
-        if (is_lock || (!need_compile && emit_policy_h == NULL)) { skl2_arena_free(&arena); return 0; }
+        if (is_lock || (!need_lower && emit_policy_h == NULL)) { skl2_arena_free(&arena); return 0; }
     }
 
     if (emit_policy_h != NULL) {
@@ -240,8 +241,8 @@ int main(int argc, char **argv) {
         skl2_emit_policy_header(&arena, &err, unit, p_name, p_ver, model_plan, fallback_include, &pout);
         write_if_changed(emit_policy_h, pout.data, pout.len);
         skl2_buf_free(&pout);
-        if (emit_deps != NULL && !need_compile) emit_deps_file(emit_deps, emit_policy_h, &unit->files);
-        if (!need_compile) { skl2_arena_free(&arena); return 0; }
+        if (emit_deps != NULL && !need_lower) emit_deps_file(emit_deps, emit_policy_h, &unit->files);
+        if (!need_lower) { skl2_arena_free(&arena); return 0; }
     }
 
     Skl2Map only_set, avail;
@@ -289,7 +290,7 @@ int main(int argc, char **argv) {
         }
         skl2_select_primitive_kernels(&arena, &err, unit, pspecs, prim_list.len, &avail, &only_set);
     } else if (only_set.len == 0u && model_plan != NULL && emit_c_header == NULL) {
-        if (emit_embedded_h != NULL || emit_bundle != NULL || output != NULL || check_flag) {
+        if (emit_embedded_h != NULL || emit_bundle != NULL) {
             for (size_t i = 0u; i < model_plan->models.len; ++i) {
                 Skl2ResolvedModel *rm = (Skl2ResolvedModel *)skl2_map_get(&model_plan->models, model_plan->models.order[i]);
                 if (i == 0u) { bundle_prim_name = rm->name; bundle_prim_ver = rm->version; }
@@ -308,7 +309,21 @@ int main(int argc, char **argv) {
         }
     }
 
-    Skl2LoweredProg *prog = skl2_lower_unit(&arena, &err, unit, only_set.len > 0u ? &only_set : NULL, &renames, only_set.len > 0u);
+    Skl2LoweredProg *prog = skl2_lower_unit(&arena, &err, unit, only_set.len > 0u ? &only_set : NULL, &renames, only_set.len > 0u || dump_ir_path != NULL);
+    if (dump_ir_path != NULL) {
+        Skl2Buf irb; skl2_buf_init(&irb);
+        skl2_dump_ir_json(prog, &irb);
+        if (strcmp(dump_ir_path, "-") == 0) fwrite(irb.data, 1u, irb.len, stdout);
+        else write_if_changed(dump_ir_path, irb.data, irb.len);
+        skl2_buf_free(&irb);
+        if (!need_compile) {
+            skl2_map_free(&only_set); skl2_map_free(&avail); skl2_map_free(&renames);
+            skl2_vec_free(&inputs); skl2_vec_free(&only_list); skl2_vec_free(&rename_list);
+            skl2_vec_free(&model_list); skl2_vec_free(&prim_list);
+            skl2_arena_free(&arena);
+            return 0;
+        }
+    }
     if (prog->kernel_count == 0u) skl2_fail(&err, "E_EMPTY", "<cli>", 1, "no kernels selected to compile");
 
     size_t img_count = 0u;

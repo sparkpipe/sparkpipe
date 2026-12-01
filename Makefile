@@ -930,6 +930,43 @@ $(SKL2_NORM_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kern
 $(SKL2_ATTN_SHARED_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/attention.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.attention@latest --primitive std.recurrent@latest --prefix AttnSharedSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/attention.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2
 
+SKL2_BUNDLE_DIR := $(SKL2_BUILD_DIR)/bundles
+SKL2_BUNDLES := \
+	$(SKL2_BUNDLE_DIR)/AllReduceSkl2.skl2bin \
+	$(SKL2_BUNDLE_DIR)/HeadSkl2.skl2bin \
+	$(SKL2_BUNDLE_DIR)/LinearSkl2.skl2bin \
+	$(SKL2_BUNDLE_DIR)/RouteSkl2.skl2bin \
+	$(SKL2_BUNDLE_DIR)/NormSkl2.skl2bin \
+	$(SKL2_BUNDLE_DIR)/AttnSharedSkl2.skl2bin \
+	$(SKL2_BUNDLE_DIR)/Inkling2Skl2.skl2bin
+
+$(SKL2_BUNDLE_DIR):
+	mkdir -p $@
+
+$(SKL2_BUNDLE_DIR)/AllReduceSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/allreduce.skl2 skl2/kernels/collective.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.allreduce@latest --emit-bundle $@ --emit-deps $@.d skl2/stdlib/allreduce.skl2 skl2/kernels/collective.skl2 skl2/kernels/stage_mem.skl2
+
+$(SKL2_BUNDLE_DIR)/HeadSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.head@latest --emit-bundle $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/stage_mem.skl2
+
+$(SKL2_BUNDLE_DIR)/LinearSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.linear@latest --emit-bundle $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
+
+$(SKL2_BUNDLE_DIR)/RouteSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/route_quant.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.route_topk@latest --emit-bundle $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/route_quant.skl2
+
+$(SKL2_BUNDLE_DIR)/NormSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/norm_rope.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.norm_rope@latest --emit-bundle $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/norm_rope.skl2
+
+$(SKL2_BUNDLE_DIR)/AttnSharedSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/attention.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.attention@latest --primitive std.recurrent@latest --emit-bundle $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/attention.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2
+
+$(SKL2_BUNDLE_DIR)/Inkling2Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/inkling2.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model inkling2_mini --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/inkling2.skl2
+
+.PHONY: skl2-bundles
+skl2-bundles: $(SKL2_BUNDLES)
+
 STAGE_RUNNER_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(SKL2_NORM_EMBEDDED)
 
 KERNEL_TEST_NVCC = $(NVCC) -std=c++17 $(NVCCFLAGS) -MMD -MP -MF $@.d -I. -Iinclude -Imodel-families/common/include -Itests/cuda_helpers

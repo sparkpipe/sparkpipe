@@ -30,7 +30,8 @@ subprocess.run(["make", "-s", "build/skl2_attn_shared_embedded.h"], cwd=ROOT, ch
 with tempfile.TemporaryDirectory(prefix="expanded-mha-shard-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     skl2_hdr = str(pathlib.Path(directory) / "skl2_k3_embedded.h")
-    subprocess.run(["python3", "-I", "skl2/compiler/skl2c/skl2c.py", "--arch", "sm_121a", "--model", "kimi_k31_pro", "--prefix", "K3Skl2", "--emit-header", skl2_hdr], cwd=ROOT, check=True)
+    subprocess.run(["make", "-s", "build/skl2c"], cwd=ROOT, check=True)
+    subprocess.run(["build/skl2c", "--arch", "sm_121a", "--model", "kimi_k31_pro", "--prefix", "K3Skl2", "--emit-header", skl2_hdr], cwd=ROOT, check=True)
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",
                     "-I.", "-Itests/cuda_helpers", "-Ibuild", "-I" + directory, "-Iinclude", "-Imodel-families/common/include",
                     "tests/cuda/expanded_mha_shard_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)

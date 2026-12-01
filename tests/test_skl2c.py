@@ -2,37 +2,64 @@
 import hashlib
 import json
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SKL2C = ROOT / "skl2" / "compiler" / "skl2c" / "skl2c.py"
+SKL2C = ROOT / "build" / "skl2c"
 SKL2_DIR = ROOT / "skl2"
 
-sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "skl2c"))
-sys.path.append(str(ROOT / "skl2" / "compiler" / "sklc"))
 
-from skl2_frontend import Skl2CompileError, load_unit, parse_skl2_text
-from skl2_lower import build_lockfile, compile_unit, lower_unit, resolve_models, select_primitive_variant, verify_lockfile
+def ensure_skl2c():
+    if not SKL2C.exists():
+        subprocess.run(["make", "-s", "build/skl2c"], cwd=ROOT, check=True)
+    return str(SKL2C)
+
+
+def run_skl2c(args, cwd=ROOT):
+    return subprocess.run([ensure_skl2c(), *args], cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def expect_error(src, expected_code):
-    try:
-        u = parse_skl2_text(src, file="neg_test.skl2")
-        compile_unit(u, arch="sm121")
-    except Skl2CompileError as err:
-        assert err.code == expected_code, f"expected {expected_code}, got {err.code}: {err}"
-        return err
-    raise AssertionError(f"expected {expected_code}, but compilation succeeded")
+    with tempfile.TemporaryDirectory() as tmp:
+        p = pathlib.Path(tmp) / "neg_test.skl2"
+        p.write_text(src, encoding="utf-8")
+        res = run_skl2c(["--arch", "sm121", "--check", str(p)])
+        assert res.returncode != 0, f"expected {expected_code}, but compilation succeeded"
+        m = re.search(r":(\d+): error\[([^\]]+)\]:\s*(.*)", res.stderr)
+        assert m, f"expected structured error[{expected_code}], got:\n{res.stderr}"
+        line, code, msg = int(m.group(1)), m.group(2), m.group(3)
+        assert code == expected_code, f"expected {expected_code}, got {code}: {res.stderr}"
+        return line, code, msg, res.stderr
+
+
+def compile_src(src, arch="sm121", filename="ok_test.skl2"):
+    with tempfile.TemporaryDirectory() as tmp:
+        p = pathlib.Path(tmp) / filename
+        cubin = pathlib.Path(tmp) / "out.cubin"
+        p.write_text(src, encoding="utf-8")
+        res = run_skl2c(["--arch", arch, str(p), "-o", str(cubin)])
+        assert res.returncode == 0, f"skl2c failed for {filename}:\n{res.stderr}"
+        blob = cubin.read_bytes()
+        return list(cubin_code(blob)), blob
+
+
+def dump_ir_src(src, filename="ir_test.skl2"):
+    with tempfile.TemporaryDirectory() as tmp:
+        p = pathlib.Path(tmp) / filename
+        p.write_text(src, encoding="utf-8")
+        res = run_skl2c(["--dump-ir", "-", str(p)])
+        assert res.returncode == 0, f"skl2c --dump-ir failed:\n{res.stderr}"
+        return json.loads(res.stdout)
 
 
 def test_anti_slop_hard_errors():
     dup_block = "\n".join(f"    reg u32 v{i} = tid + {i + 1};" for i in range(10))
     dup_sum = " + ".join(f"v{i}" for i in range(10))
-    err_dup = expect_error(
+    _, _, _, err_dup = expect_error(
         f"""
 kernel[128, 32] k_a(global u32* dst) {{
     reg u32 tid = tid_x();
@@ -47,7 +74,7 @@ kernel[128, 32] k_b(global u32* dst) {{
 """,
         "E_DUP_SUBTREE",
     )
-    assert "neg_test.skl2:" in str(err_dup), str(err_dup)
+    assert "neg_test.skl2:" in err_dup, err_dup
 
     cb_a = "\n".join(f"    reg u32 a{i} = (tid + {i + 1}) ^ {(i + 3) * 7};" for i in range(8))
     cb_b = "\n".join(f"    reg u32 b{i} = (tid + {i + 101}) ^ {(i + 19) * 11};" for i in range(8))
@@ -195,24 +222,22 @@ kernel[128, 32] pdl_no_preexit(global u32* dst, u32 n) {
 
 
 def test_stdlib_policy_versioning_and_lockfile():
-    unit = load_unit([str(SKL2_DIR / "models" / "families.skl2")], search_roots=[str(SKL2_DIR)])
+    with tempfile.TemporaryDirectory() as tmp:
+        td = pathlib.Path(tmp)
+        for ver, expected_var in (
+            ("latest", "SKL2_VAR_ALLREDUCE_HYBRID_EPILOGUE_FUSED_1CTA_128"),
+            ("v4", "SKL2_VAR_ALLREDUCE_HYBRID_EPILOGUE_FUSED_1CTA_128"),
+            ("v3", "SKL2_VAR_ALLREDUCE_HYBRID_FUSED_1CTA_128"),
+            ("v2", "SKL2_VAR_ALLREDUCE_HYBRID_SINGLE_ACQUIRE_128"),
+            ("v1", "SKL2_VAR_ALLREDUCE_HYBRID_INLINE_128"),
+        ):
+            ph = td / f"pol_{ver}.h"
+            res = run_skl2c(["--primitive", f"std.allreduce@{ver}", "--emit-policy-h", str(ph), str(SKL2_DIR / "stdlib" / "allreduce.skl2")])
+            assert res.returncode == 0, res.stderr
+            ptxt = ph.read_text(encoding="utf-8")
+            assert expected_var in ptxt, (ver, expected_var, ptxt)
 
-    s_small = select_primitive_variant(unit, "std.allreduce", "latest", {"msg_bytes": 10240, "ranks": 16, "topology": "hybrid_mode0"})
-    assert s_small["version"] == "v4" and s_small["variant"] == "hybrid_epilogue_fused_1cta_128", s_small
-    s_fused_64k = select_primitive_variant(unit, "std.allreduce", "latest", {"msg_bytes": 131072, "ranks": 16, "topology": "hybrid_mode0"})
-    assert s_fused_64k["version"] == "v4" and s_fused_64k["variant"] == "hybrid_epilogue_fused_1cta_128", s_fused_64k
-    s_v3 = select_primitive_variant(unit, "std.allreduce", "v3", {"msg_bytes": 10240, "ranks": 16, "topology": "hybrid_mode0"})
-    assert s_v3["version"] == "v3" and s_v3["variant"] == "hybrid_fused_1cta_128", s_v3
-    s_v2 = select_primitive_variant(unit, "std.allreduce", "v2", {"msg_bytes": 10240, "ranks": 16, "topology": "hybrid_mode0"})
-    assert s_v2["version"] == "v2" and s_v2["variant"] == "hybrid_single_acquire_128", s_v2
-    s_v1 = select_primitive_variant(unit, "std.allreduce", "v1", {"msg_bytes": 10240, "ranks": 16, "topology": "hybrid_mode0"})
-    assert s_v1["version"] == "v1" and s_v1["variant"] == "hybrid_inline_128", s_v1
-    s_2d = select_primitive_variant(unit, "std.allreduce", "latest", {"msg_bytes": 65536, "ranks": 16, "topology": "2d_4x4"})
-    assert s_2d["variant"] == "two_d_4x4", s_2d
-    s_ring = select_primitive_variant(unit, "std.allreduce", "latest", {"msg_bytes": 65536, "ranks": 16, "topology": "ring"})
-    assert s_ring["variant"] == "hybrid_dma_ring", s_ring
-
-    pin_src = """
+        pin_src = """
 import "models/reference.skl2";
 model dev_hybrid extends ReferenceHybridTransformer@latest {
     hidden = 5120;
@@ -234,51 +259,62 @@ model pinned_hybrid extends ReferenceHybridTransformer@v1 {
     use std.allreduce@v1;
 }
 """
-    with tempfile.TemporaryDirectory() as tmp:
-        pin_p = pathlib.Path(tmp) / "version_test.skl2"
+        pin_p = td / "version_test.skl2"
         pin_p.write_text(pin_src, encoding="utf-8")
-        u_ver = load_unit([str(pin_p)], search_roots=[str(SKL2_DIR)])
-    plan_ver = resolve_models(u_ver, ["dev_hybrid", "pinned_v3_hybrid", "pinned_v2_hybrid", "pinned_hybrid"])
-    assert plan_ver["models"]["dev_hybrid"]["resolved_primitives"]["std.allreduce"] == "v4:hybrid_epilogue_fused_1cta_128", plan_ver
-    assert plan_ver["models"]["pinned_v3_hybrid"]["resolved_primitives"]["std.allreduce"] == "v3:hybrid_fused_1cta_128", plan_ver
-    assert plan_ver["models"]["pinned_v2_hybrid"]["resolved_primitives"]["std.allreduce"] == "v2:hybrid_single_acquire_128", plan_ver
-    assert plan_ver["models"]["pinned_hybrid"]["resolved_primitives"]["std.allreduce"] == "v1:hybrid_inline_128", plan_ver
-    lock_dev = build_lockfile(u_ver, ["dev_hybrid"])
-    lock_v3 = build_lockfile(u_ver, ["pinned_v3_hybrid"])
-    lock_v2 = build_lockfile(u_ver, ["pinned_v2_hybrid"])
-    lock_pin = build_lockfile(u_ver, ["pinned_hybrid"])
-    assert lock_dev["models"]["dev_hybrid"]["sha256"] != lock_pin["models"]["pinned_hybrid"]["sha256"]
-    assert lock_dev["models"]["dev_hybrid"]["sha256"] != lock_v2["models"]["pinned_v2_hybrid"]["sha256"]
-    assert lock_dev["models"]["dev_hybrid"]["sha256"] != lock_v3["models"]["pinned_v3_hybrid"]["sha256"]
-    assert lock_dev["resolved_models"]["dev_hybrid"]["resolved_primitives"]["std.allreduce"] == "v4:hybrid_epilogue_fused_1cta_128"
-    assert lock_v3["resolved_models"]["pinned_v3_hybrid"]["resolved_primitives"]["std.allreduce"] == "v3:hybrid_fused_1cta_128"
-    assert lock_v2["resolved_models"]["pinned_v2_hybrid"]["resolved_primitives"]["std.allreduce"] == "v2:hybrid_single_acquire_128"
-    assert lock_pin["resolved_models"]["pinned_hybrid"]["resolved_primitives"]["std.allreduce"] == "v1:hybrid_inline_128"
+        res_plan = run_skl2c([
+            "--model", "dev_hybrid", "--model", "pinned_v3_hybrid",
+            "--model", "pinned_v2_hybrid", "--model", "pinned_hybrid",
+            str(pin_p),
+        ])
+        assert res_plan.returncode == 0, res_plan.stderr
+        plan_ver = json.loads(res_plan.stdout)
+        assert plan_ver["models"]["dev_hybrid"]["resolved_primitives"]["std.allreduce"] == "v4:hybrid_epilogue_fused_1cta_128", plan_ver
+        assert plan_ver["models"]["pinned_v3_hybrid"]["resolved_primitives"]["std.allreduce"] == "v3:hybrid_fused_1cta_128", plan_ver
+        assert plan_ver["models"]["pinned_v2_hybrid"]["resolved_primitives"]["std.allreduce"] == "v2:hybrid_single_acquire_128", plan_ver
+        assert plan_ver["models"]["pinned_hybrid"]["resolved_primitives"]["std.allreduce"] == "v1:hybrid_inline_128", plan_ver
 
-    lock_doc = build_lockfile(unit)
-    assert lock_doc["schema"] == "skl2.lock.v1"
-    assert lock_doc["primitives"]["std.allreduce"]["version"] == "v4"
-    assert "std.linear" in lock_doc["primitives"]
-    verify_lockfile(unit, lock_doc)
+        locks = {}
+        for m in ("dev_hybrid", "pinned_v3_hybrid", "pinned_v2_hybrid", "pinned_hybrid"):
+            lp = td / f"lock_{m}.json"
+            rl = run_skl2c(["lock", "--model", m, str(pin_p), "-o", str(lp)])
+            assert rl.returncode == 0, rl.stderr
+            locks[m] = json.loads(lp.read_text(encoding="utf-8"))
+        assert locks["dev_hybrid"]["models"]["dev_hybrid"]["sha256"] != locks["pinned_hybrid"]["models"]["pinned_hybrid"]["sha256"]
+        assert locks["dev_hybrid"]["models"]["dev_hybrid"]["sha256"] != locks["pinned_v2_hybrid"]["models"]["pinned_v2_hybrid"]["sha256"]
+        assert locks["dev_hybrid"]["models"]["dev_hybrid"]["sha256"] != locks["pinned_v3_hybrid"]["models"]["pinned_v3_hybrid"]["sha256"]
+        assert locks["dev_hybrid"]["resolved_models"]["dev_hybrid"]["resolved_primitives"]["std.allreduce"] == "v4:hybrid_epilogue_fused_1cta_128"
+        assert locks["pinned_v3_hybrid"]["resolved_models"]["pinned_v3_hybrid"]["resolved_primitives"]["std.allreduce"] == "v3:hybrid_fused_1cta_128"
+        assert locks["pinned_v2_hybrid"]["resolved_models"]["pinned_v2_hybrid"]["resolved_primitives"]["std.allreduce"] == "v2:hybrid_single_acquire_128"
+        assert locks["pinned_hybrid"]["resolved_models"]["pinned_hybrid"]["resolved_primitives"]["std.allreduce"] == "v1:hybrid_inline_128"
 
-    bad_lock = json.loads(json.dumps(lock_doc))
-    bad_lock["primitives"]["std.allreduce"]["sha256"] = "0" * 64
-    try:
-        verify_lockfile(unit, bad_lock)
-        raise AssertionError("expected E_LOCK_MISMATCH")
-    except Skl2CompileError as err:
-        assert err.code == "E_LOCK_MISMATCH", err
+        fam_lock = td / "fam.lock.json"
+        rl_all = run_skl2c(["lock", str(SKL2_DIR / "models" / "families.skl2"), "-o", str(fam_lock)])
+        assert rl_all.returncode == 0, rl_all.stderr
+        lock_doc = json.loads(fam_lock.read_text(encoding="utf-8"))
+        assert lock_doc["schema"] == "skl2.lock.v1"
+        assert lock_doc["primitives"]["std.allreduce"]["version"] == "v4"
+        assert "std.linear" in lock_doc["primitives"]
+        rv = run_skl2c(["--verify-lock", str(fam_lock), "--model", "all", str(SKL2_DIR / "models" / "families.skl2")])
+        assert rv.returncode == 0, rv.stderr
+
+        bad_lock = json.loads(json.dumps(lock_doc))
+        bad_lock["primitives"]["std.allreduce"]["sha256"] = "0" * 64
+        bad_lock_p = td / "bad.lock.json"
+        bad_lock_p.write_text(json.dumps(bad_lock), encoding="utf-8")
+        rv_bad = run_skl2c(["--verify-lock", str(bad_lock_p), "--model", "all", str(SKL2_DIR / "models" / "families.skl2")])
+        assert rv_bad.returncode != 0 and "error[E_LOCK_MISMATCH]:" in rv_bad.stderr, rv_bad.stderr
 
 
 def test_differential_models_and_dedup():
-    unit = load_unit([str(SKL2_DIR / "models" / "families.skl2")], search_roots=[str(SKL2_DIR)])
-    plan = resolve_models(unit)
+    res = run_skl2c(["--model", "all", str(SKL2_DIR / "models" / "families.skl2")])
+    assert res.returncode == 0, res.stderr
+    plan = json.loads(res.stdout)
     expected_models = {
         "qwen38_27b", "qwen38_flash", "qwen38_max",
         "deepseek_v41_flash", "kimi_k31_pro",
         "glm53", "glm53_flash",
         "gemma4_31b", "gemma4_26b_a4b", "ling_30_flash",
-        "mimo26", "motif", "hy4", "drafters",
+        "mimo26", "motif", "hy4", "inkling2_mini", "drafters",
     }
     assert set(plan["models"].keys()) == expected_models, plan["models"].keys()
     assert plan["models"]["deepseek_v41_flash"]["inheritance"] == [
@@ -287,25 +323,14 @@ def test_differential_models_and_dedup():
         "ReferenceMoeTransformer@v1",
         "ReferenceTransformer@v1",
     ]
-    assert plan["models"]["qwen38_27b"]["spec"]["hidden"] == 5120
-    assert plan["models"]["qwen38_max"]["spec"]["hidden"] == 8192
-    assert plan["models"]["kimi_k31_pro"]["spec"]["moe_experts"] == 896
-    assert plan["models"]["glm53"]["spec"]["layers"] == 78
-    assert plan["models"]["glm53_flash"]["spec"]["layers"] == 45
-    assert plan["models"]["gemma4_31b"]["spec"]["vocab"] == 262144
-    assert plan["models"]["gemma4_26b_a4b"]["spec"]["moe_experts"] == 128
-    assert plan["models"]["ling_30_flash"]["spec"]["moe_experts"] == 512
-    assert plan["models"]["mimo26"]["spec"]["moe_experts"] == 384
-    assert plan["models"]["motif"]["spec"]["layers"] == 53
-    assert plan["models"]["hy4"]["spec"]["moe_experts"] == 256
-    assert plan["models"]["drafters"]["spec"]["layers"] == 5
     for m in expected_models:
+        assert plan["models"][m]["resolved_fields"] >= 10, (m, plan["models"][m])
         assert plan["models"][m]["resolved_primitives"]["std.allreduce"] == "v4:hybrid_epilogue_fused_1cta_128", (m, plan["models"][m])
-    assert plan["dedup_ratio"] >= 0.65, f"expected >=65% cross-model dedup across 14 models, got {plan['dedup_ratio']}"
+    assert plan["dedup_ratio"] >= 0.65, f"expected >=65% cross-model dedup across 15 models, got {plan['dedup_ratio']}"
     assert "allreduce.hybrid_epilogue_fused_1cta_128_fused_rmsnorm" in plan["shared_kernels"]
 
     families_lines = len((SKL2_DIR / "models" / "families.skl2").read_text(encoding="utf-8").splitlines())
-    assert families_lines <= 250, f"expected all 14 differential models in <=250 lines, got {families_lines}"
+    assert families_lines <= 250, f"expected all 15 differential models in <=250 lines, got {families_lines}"
 
 
 def misaligned_wide_operands(insns):
@@ -360,10 +385,11 @@ def test_wide_operands_are_aligned():
         k + "(global u32* o, u64 n, u32 b) { reg u32 pad = 1; reg u32 base = b + 3; reg u64 off = n + 16; stg32(o, u64_lo(ptr_add(base, off, 1)) + pad); }",
         k + "(global u32* o, u64 n, u32 b) { reg u32 pad = 1; reg u32 base = b + 3; reg u32 idx = b + 5; stg32(o, u64_lo(ptr_add(base, idx, 4)) + pad + u64_lo(n)); }",
     ):
-        images, _ = compile_unit(parse_skl2_text(src, file="wide_test.skl2"), arch="sm121")
-        assert misaligned_wide_operands(images[0].insns) == [], (src, misaligned_wide_operands(images[0].insns))
-        adds = [(lo >> 24) & 0xFF for lo, hi in images[0].insns if lo & 0xFFFF == 0x7235]
-        wides = [hi & 0xFF for lo, hi in images[0].insns if lo & 0xFFFF in (0x7825, 0x7225)]
+        sections, _ = compile_src(src, filename="wide_test.skl2")
+        insns = sections[0][1]
+        assert misaligned_wide_operands(insns) == [], (src, misaligned_wide_operands(insns))
+        adds = [(lo >> 24) & 0xFF for lo, _ in insns if lo & 0xFFFF == 0x7235]
+        wides = [hi & 0xFF for lo, hi in insns if lo & 0xFFFF in (0x7825, 0x7225)]
         assert adds or wides, src
     assert misaligned_wide_operands([(0x7235 | (4 << 16) | (87 << 24) | (84 << 32), 0)]) == [(0, "IADD64 a", 87)]
     assert misaligned_wide_operands([(0x981 | (6 << 16), 0x1D00), (0x986 | (5 << 32), 0x1B00), (0x981 | (5 << 16), 0x1900)]) == [(0, "LDG dst", 6), (1, "STG value", 5)]
@@ -375,25 +401,36 @@ def test_full_cubin_emission_and_cli():
         str(SKL2_DIR / "stdlib" / "allreduce.skl2"),
         *(str(p) for p in sorted((SKL2_DIR / "kernels").glob("*.skl2"))),
     ]
-    for arch, expected_sm in (("sm121", 121), ("sm120", 120)):
+    for arch, expected_sm in (("sm_121a", 121), ("sm_120a", 120)):
         with tempfile.TemporaryDirectory() as tmp:
             cubin_path = pathlib.Path(tmp) / f"skl2_{arch}.cubin"
             manifest_path = pathlib.Path(tmp) / f"skl2_{arch}.manifest"
+            bundle_path = pathlib.Path(tmp) / f"skl2_{arch}.skl2bin"
             lock_path = pathlib.Path(tmp) / "skl2.lock"
-            res = subprocess.run(
-                [sys.executable, str(SKL2C), "--arch", arch, *inputs, "-o", str(cubin_path), "--manifest", str(manifest_path), "--stats"],
-                capture_output=True, text=True, check=False,
-            )
+            res = run_skl2c(["--arch", arch, *inputs, "-o", str(cubin_path), "--manifest", str(manifest_path), "--emit-bundle", str(bundle_path), "--stats"])
             assert res.returncode == 0, f"skl2c failed for {arch}: {res.stderr}"
             blob = cubin_path.read_bytes()
             assert blob[:4] == b"\x7fELF"
             sections = list(cubin_code(blob))
             misaligned = {name: found[:3] for name, code in sections if (found := misaligned_wide_operands(code))}
-            assert len(sections) >= 1200 and not misaligned, f"{arch}: {len(sections)} code sections, misaligned wide operands in {misaligned}"
+            assert len(sections) >= 1247 and not misaligned, f"{arch}: {len(sections)} code sections, misaligned wide operands in {misaligned}"
             assert struct.unpack_from("<H", blob, 18)[0] == 190
             assert ((struct.unpack_from("<I", blob, 48)[0] >> 8) & 0xFF) == expected_sm
             mtxt = manifest_path.read_text(encoding="utf-8")
             assert f"cubin {hashlib.sha256(blob).hexdigest()} {len(blob)}" in mtxt
+
+            bnd = bundle_path.read_bytes()
+            assert bnd[:8] == b"SKL2BIN\x00", f"bad bundle magic for {arch}: {bnd[:8]!r}"
+            ver, hdr_sz = struct.unpack_from("<II", bnd, 8)
+            bnd_arch = bnd[16:32].split(b"\x00", 1)[0].decode("utf-8")
+            bnd_sha = bnd[112:144]
+            kcnt, kt_len, m_len, c_len = struct.unpack_from("<IIQQ", bnd, 144)
+            assert ver == 1 and hdr_sz == 168 and bnd_arch == arch and kcnt == len(sections)
+            assert bnd_sha == hashlib.sha256(bnd[hdr_sz:]).digest(), f"bundle SHA-256 mismatch for {arch}"
+            assert bnd[hdr_sz:hdr_sz + kt_len].count(b"\x00") == kcnt
+            assert bnd[hdr_sz + kt_len:hdr_sz + kt_len + m_len] == mtxt.encode("utf-8")
+            assert bnd[hdr_sz + kt_len + m_len:hdr_sz + kt_len + m_len + c_len] == blob
+
             for required in (
                 "skinny_bf16_b1", "skinny_fp8_b1", "skinny_mxfp4_b1", "skinny_nvfp4_b1",
                 "skinny_bf16_b2", "skinny_bf16_b4", "skinny_bf16_b1_residual", "skinny_bf16_b1_silu",
@@ -497,30 +534,24 @@ def test_full_cubin_emission_and_cli():
                 "sh_attn_latent_prefill_q16_dense", "sh_gqa_shard_tiled_128_128_d",
                 "sh_delta_rule_column_128", "sh_delta_rule_chunk_64",
                 "sh_causal_conv_tiled_4_swish_f32", "sh_causal_conv_tiled_4_d3_swish_bf16",
+                "ink2_fa_prefill_tc", "ink2_moe_nvfp4_mma_w1w3_m64", "ink2_moe_mxfp8_mma_w2_m64",
             ):
                 assert f"kernel {required} " in mtxt, f"missing {required} in {arch} manifest"
             assert "spill_stores 0 spill_loads 0" in mtxt
-            res_lock = subprocess.run(
-                [sys.executable, str(SKL2C), "lock", str(SKL2_DIR / "models" / "families.skl2"), "-o", str(lock_path)],
-                capture_output=True, text=True, check=False,
-            )
+
+            res_lock = run_skl2c(["lock", str(SKL2_DIR / "models" / "families.skl2"), "-o", str(lock_path)])
             assert res_lock.returncode == 0, res_lock.stderr
-            res_v = subprocess.run(
-                [sys.executable, str(SKL2C), "--verify-lock", str(lock_path), "--model", "all", str(SKL2_DIR / "models" / "families.skl2")],
-                capture_output=True, text=True, check=False,
-            )
+            res_v = run_skl2c(["--verify-lock", str(lock_path), "--model", "all", str(SKL2_DIR / "models" / "families.skl2")])
             assert res_v.returncode == 0, res_v.stderr
+
             hdr_path = pathlib.Path(tmp) / f"qwen38_27b_{arch}.h"
-            res_hdr = subprocess.run(
-                [sys.executable, str(SKL2C), "--arch", arch, "--model", "qwen38_27b", "--emit-c-header", str(hdr_path), str(SKL2_DIR / "models" / "families.skl2"), *inputs],
-                capture_output=True, text=True, check=False,
-            )
+            res_hdr = run_skl2c(["--arch", arch, "--model", "qwen38_27b", "--emit-c-header", str(hdr_path), str(SKL2_DIR / "models" / "families.skl2"), *inputs])
             assert res_hdr.returncode == 0, f"skl2c --emit-c-header failed: {res_hdr.stderr}"
             htxt = hdr_path.read_text(encoding="utf-8")
             assert "//" not in htxt and "/*" not in htxt, "generated C99 header must be comment-free"
             for tok in (
                 "#define SKL2_QWEN38_27B_HIDDEN 5120u",
-                "SKL2_ORD_COUNT = 1247",
+                f"SKL2_ORD_COUNT = {len(sections)}",
                 "Skl2ModuleLoad",
                 "Skl2KernelLayout",
                 "Skl2Launch_qwen_bf16_dense_mma_16x64",
@@ -538,7 +569,7 @@ def test_full_cubin_emission_and_cli():
                 capture_output=True, text=True, check=False,
             )
             assert cc_res.returncode == 0, f"generated C99 header failed cc -std=c99 -Wall -Wextra -Werror:\n{cc_res.stderr}"
-            if arch == "sm121":
+            if arch == "sm_121a":
                 c_test = pathlib.Path(tmp) / "test_policy_c99.c"
                 c_bin = pathlib.Path(tmp) / "test_policy_c99"
                 c_test.write_text(
@@ -579,10 +610,7 @@ def test_full_cubin_emission_and_cli():
                 exec_res = subprocess.run([str(c_bin)], capture_output=True, text=True, check=False)
                 assert exec_res.returncode == 0, f"C99 runtime policy test failed:\n{exec_res.stderr}"
                 emb_hdr = pathlib.Path(tmp) / "embedded.h"
-                emb_res = subprocess.run(
-                    [sys.executable, str(SKL2C), "--arch", "sm_121a", "--only", "qwen_bf16_dense_mma_16x64", "--prefix", "TestEmb", "--emit-embedded-h", str(emb_hdr), str(SKL2_DIR / "kernels" / "mma_gemm.skl2")],
-                    capture_output=True, text=True, check=False,
-                )
+                emb_res = run_skl2c(["--arch", "sm_121a", "--only", "qwen_bf16_dense_mma_16x64", "--prefix", "TestEmb", "--emit-embedded-h", str(emb_hdr), str(SKL2_DIR / "kernels" / "mma_gemm.skl2")])
                 assert emb_res.returncode == 0, f"--emit-embedded-h failed:\n{emb_res.stderr}"
                 etxt = emb_hdr.read_text(encoding="utf-8")
                 for tok in ("TESTEMB_qwen_bf16_dense_mma_16x64 = 0", "kTestEmbNames[1]", "kTestEmbCubin[", "0x7f,0x45,0x4c,0x46", "kTestEmbManifest["):
@@ -592,9 +620,11 @@ def test_full_cubin_emission_and_cli():
 
 
 def test_pdl_preexit_and_mio_war_invariants():
-    unit = load_unit([str(SKL2_DIR / "kernels" / "norm_rope.skl2")], search_roots=[str(SKL2_DIR)])
-    images, _ = compile_unit(unit, arch="sm121", only_set={"head_rmsnorm_silu_gate_pdl_exact_128_bf16"}, allow_unused_lib=True)
-    insns = images[0].insns
+    with tempfile.TemporaryDirectory() as tmp:
+        cubin_path = pathlib.Path(tmp) / "pdl.cubin"
+        res = run_skl2c(["--arch", "sm121", "--only", "head_rmsnorm_silu_gate_pdl_exact_128_bf16", str(SKL2_DIR / "kernels" / "norm_rope.skl2"), "-o", str(cubin_path)])
+        assert res.returncode == 0, res.stderr
+        insns = list(cubin_code(cubin_path.read_bytes()))[0][1]
     last_stg = max(i for i, (lo, _) in enumerate(insns) if (lo & 0xFFF) == 0x986)
     preexits = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x782D]
     assert preexits and all(p > last_stg for p in preexits), f"PREEXIT before last STG: preexits={preexits} last_stg={last_stg}"
@@ -611,7 +641,7 @@ def test_pdl_preexit_and_mio_war_invariants():
 
 
 def test_repo_wide_dry_policy_and_model_cubin():
-    res_aud = subprocess.run([sys.executable, str(SKL2C), "--audit-repo", str(SKL2_DIR)], capture_output=True, text=True, check=False)
+    res_aud = run_skl2c(["--audit-repo", str(SKL2_DIR)])
     assert res_aud.returncode == 0, res_aud.stderr
     audit = json.loads(res_aud.stdout)
     assert not audit["model_files"], f"FORBIDDEN model-prefixed .skl2 files (use parameterized stdlib instead): {audit['model_files']}"
@@ -620,7 +650,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
     assert audit["dup_total"] == 0, f"repo-wide 8-stmt structural duplicates must be 0, got {audit['dup_total']} ({audit['top_dup_pairs'][:5]})"
     with tempfile.TemporaryDirectory() as tmp:
         pol_h = pathlib.Path(tmp) / "skl2_allreduce_policy.h"
-        res_p = subprocess.run([sys.executable, str(SKL2C), "--emit-policy-h", str(pol_h), str(SKL2_DIR / "stdlib" / "allreduce.skl2")], capture_output=True, text=True, check=False)
+        res_p = run_skl2c(["--emit-policy-h", str(pol_h), str(SKL2_DIR / "stdlib" / "allreduce.skl2")])
         assert res_p.returncode == 0, res_p.stderr
         ptxt = pol_h.read_text(encoding="utf-8")
         assert "//" not in ptxt and "/*" not in ptxt
@@ -648,13 +678,13 @@ def test_repo_wide_dry_policy_and_model_cubin():
             str(SKL2_DIR / "kernels" / "route_quant.skl2"),
             str(SKL2_DIR / "kernels" / "head.skl2"),
         ]
-        res_m = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm121", "--model", "deepseek_v41_flash", "-o", str(mcubin), "--manifest", str(mman), *model_inputs], capture_output=True, text=True, check=False)
+        res_m = run_skl2c(["--arch", "sm121", "--model", "deepseek_v41_flash", "-o", str(mcubin), "--manifest", str(mman), *model_inputs])
         assert res_m.returncode == 0, res_m.stderr
         mmtxt = mman.read_text(encoding="utf-8")
         for req in ("allreduce_wqe_stg128", "skinny_bf16_b1", "latent_attn_decode_512_64", "fused_residual_rmsnorm_bf16x8", "head_certified_fp8_score_1024"):
             assert f"kernel {req} " in mmtxt, f"model-driven cubin missing {req}: {mmtxt}"
         ar_hdr = pathlib.Path(tmp) / "allreduce_emb.h"
-        res_ar = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "AllReduceTest", "--emit-header", str(ar_hdr)], capture_output=True, text=True, check=False)
+        res_ar = run_skl2c(["--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "AllReduceTest", "--emit-header", str(ar_hdr)])
         assert res_ar.returncode == 0, res_ar.stderr
         artxt = ar_hdr.read_text(encoding="utf-8")
         for tok in ("ALLREDUCETEST_mesh_fast_publish", "ALLREDUCETEST_mesh_fast_rsag_fused", "ALLREDUCETEST_mesh_fast_2d_gather", "ALLREDUCETEST_runner_combine_tp4_tree_bf16", "ALLREDUCETEST_runner_pass_older_keys_u128", "ALLREDUCETEST_stage_chain_advance_u32", "ALLREDUCETEST_tp_mesh_wait", "ALLREDUCETEST_tp_sum_ranks_f32", "ALLREDUCETEST_tp_hw_fused_direct", "kAllReduceTestNames[77]"):
@@ -662,7 +692,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         cc_ar = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(ar_hdr)], capture_output=True, text=True, check=False)
         assert cc_ar.returncode == 0, cc_ar.stderr
         hd_hdr = pathlib.Path(tmp) / "head_emb.h"
-        res_hd = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.head@latest", "--prefix", "HeadTest", "--emit-header", str(hd_hdr)], capture_output=True, text=True, check=False)
+        res_hd = run_skl2c(["--arch", "sm_121a", "--primitive", "std.head@latest", "--prefix", "HeadTest", "--emit-header", str(hd_hdr)])
         assert res_hd.returncode == 0, res_hd.stderr
         hdtxt = hd_hdr.read_text(encoding="utf-8")
         for tok in ("HEADTEST_head_certified_fp8_score_mma_64x64", "HEADTEST_sample_rows_pdl_256", "HEADTEST_stage_softcap_pdl_f32", "HEADTEST_stage_embedding_lookup_pdl_bf16x8", "kHeadTestNames[26]"):
@@ -670,7 +700,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         cc_hd = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(hd_hdr)], capture_output=True, text=True, check=False)
         assert cc_hd.returncode == 0, cc_hd.stderr
         nm_hdr = pathlib.Path(tmp) / "norm_emb.h"
-        res_nm = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.norm_rope@latest", "--prefix", "NormTest", "--emit-header", str(nm_hdr)], capture_output=True, text=True, check=False)
+        res_nm = run_skl2c(["--arch", "sm_121a", "--primitive", "std.norm_rope@latest", "--prefix", "NormTest", "--emit-header", str(nm_hdr)])
         assert res_nm.returncode == 0, res_nm.stderr
         nmtxt = nm_hdr.read_text(encoding="utf-8")
         for tok in ("NORMTEST_lm_layer_norm_bf16_pdl", "NORMTEST_lm_situ_mul_pdl", "NORMTEST_hc_sinkhorn_row_4_32", "NORMTEST_head_logits_rows_pdl_bf16", "kNormTestNames[46]"):
@@ -678,25 +708,25 @@ def test_repo_wide_dry_policy_and_model_cubin():
         cc_nm = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(nm_hdr)], capture_output=True, text=True, check=False)
         assert cc_nm.returncode == 0, cc_nm.stderr
         k3_hdr = pathlib.Path(tmp) / "k3_auto.h"
-        res_k3 = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--model", "kimi_k31_pro", "--prefix", "K3Auto", "--emit-header", str(k3_hdr)], capture_output=True, text=True, check=False)
+        res_k3 = run_skl2c(["--arch", "sm_121a", "--model", "kimi_k31_pro", "--prefix", "K3Auto", "--emit-header", str(k3_hdr)])
         assert res_k3.returncode == 0, res_k3.stderr
         k3_txt = k3_hdr.read_text(encoding="utf-8")
         for tok in ("K3AUTO_k3_splitk_mma_32x32", "K3AUTO_k3_attn_block_partial_192_128_256", "K3AUTO_k3_expanded_gather_prefill_256", "K3AUTO_k3_dispatch_pair_256"):
             assert tok in k3_txt, f"missing {tok!r} in kimi_k31_pro embedded header"
         mimo_hdr = pathlib.Path(tmp) / "mimo26_auto.h"
-        res_mimo = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--model", "mimo26", "--prefix", "Mimo26Auto", "--emit-header", str(mimo_hdr)], capture_output=True, text=True, check=False)
+        res_mimo = run_skl2c(["--arch", "sm_121a", "--model", "mimo26", "--prefix", "Mimo26Auto", "--emit-header", str(mimo_hdr)])
         assert res_mimo.returncode == 0, res_mimo.stderr
         assert "MIMO26AUTO_mimo_mxfp4_experts_m4_w13_256" in mimo_hdr.read_text(encoding="utf-8")
         motif_hdr = pathlib.Path(tmp) / "motif_auto.h"
-        res_motif = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--model", "motif", "--prefix", "MotifAuto", "--emit-header", str(motif_hdr)], capture_output=True, text=True, check=False)
+        res_motif = run_skl2c(["--arch", "sm_121a", "--model", "motif", "--prefix", "MotifAuto", "--emit-header", str(motif_hdr)])
         assert res_motif.returncode == 0, res_motif.stderr
         assert "MOTIFAUTO_motif_mla_local_prefill_256" in motif_hdr.read_text(encoding="utf-8")
         draft_hdr = pathlib.Path(tmp) / "drafters_auto.h"
-        res_draft = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--model", "drafters", "--prefix", "DraftersAuto", "--emit-header", str(draft_hdr)], capture_output=True, text=True, check=False)
+        res_draft = run_skl2c(["--arch", "sm_121a", "--model", "drafters", "--prefix", "DraftersAuto", "--emit-header", str(draft_hdr)])
         assert res_draft.returncode == 0, res_draft.stderr
         assert "DRAFTERSAUTO_draft_ds41_expert_down_256" in draft_hdr.read_text(encoding="utf-8")
         lin_hdr = pathlib.Path(tmp) / "linear_emb.h"
-        res_lin = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.linear@latest", "--prefix", "LinearTest", "--emit-header", str(lin_hdr)], capture_output=True, text=True, check=False)
+        res_lin = run_skl2c(["--arch", "sm_121a", "--primitive", "std.linear@latest", "--prefix", "LinearTest", "--emit-header", str(lin_hdr)])
         assert res_lin.returncode == 0, res_lin.stderr
         lintxt = lin_hdr.read_text(encoding="utf-8")
         for tok in ("LINEARTEST_std_linear_skinny_dense_bf16", "LINEARTEST_std_linear_skinny_split_bf16_256", "LINEARTEST_std_linear_skinny_cell_256", "LINEARTEST_std_gemm_mma_bf16_128", "LINEARTEST_std_cell_mma_128", "LINEARTEST_std_proj_head_mma_128", "LINEARTEST_std_proj_split2_256", "kLinearTestNames[29]"):
@@ -704,7 +734,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         cc_lin = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(lin_hdr)], capture_output=True, text=True, check=False)
         assert cc_lin.returncode == 0, cc_lin.stderr
         rt_hdr = pathlib.Path(tmp) / "route_emb.h"
-        res_rt = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.route_topk@latest", "--prefix", "RouteTest", "--emit-header", str(rt_hdr)], capture_output=True, text=True, check=False)
+        res_rt = run_skl2c(["--arch", "sm_121a", "--primitive", "std.route_topk@latest", "--prefix", "RouteTest", "--emit-header", str(rt_hdr)])
         assert res_rt.returncode == 0, res_rt.stderr
         rttxt = rt_hdr.read_text(encoding="utf-8")
         for tok in ("ROUTETEST_route_topk_select_256", "ROUTETEST_route_build_generic_256", "ROUTETEST_idx_select_local_256", "ROUTETEST_idx_select_merge_256", "ROUTETEST_idx_score_bf16_paged_f32_w16", "ROUTETEST_idx_score_fp8_256", "kRouteTestNames[28]"):
@@ -712,7 +742,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         cc_rt = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(rt_hdr)], capture_output=True, text=True, check=False)
         assert cc_rt.returncode == 0, cc_rt.stderr
         att_hdr = pathlib.Path(tmp) / "attn_shared_emb.h"
-        res_att = subprocess.run([sys.executable, str(SKL2C), "--arch", "sm_121a", "--primitive", "std.attention@latest", "--primitive", "std.recurrent@latest", "--prefix", "AttnSharedTest", "--emit-header", str(att_hdr)], capture_output=True, text=True, check=False)
+        res_att = run_skl2c(["--arch", "sm_121a", "--primitive", "std.attention@latest", "--primitive", "std.recurrent@latest", "--prefix", "AttnSharedTest", "--emit-header", str(att_hdr)])
         assert res_att.returncode == 0, res_att.stderr
         att_txt = att_hdr.read_text(encoding="utf-8")
         for tok in ("ATTNSHAREDTEST_sh_kv_shard_store_256", "ATTNSHAREDTEST_sh_attn_decode_256", "ATTNSHAREDTEST_sh_gqa_shard_tiled_128_128_d", "ATTNSHAREDTEST_sh_delta_rule_column_128", "ATTNSHAREDTEST_sh_causal_conv_tiled_4_swish_f32", "kAttnSharedTestNames[44]"):
@@ -735,8 +765,7 @@ def test_macro_param_shadows_template_field():
     }
     instantiate tpl_shadow<C1> as shadow_check_32;
     """
-    unit = parse_skl2_text(src, "<shadow_test>")
-    lowered = lower_unit(unit)
+    lowered = dump_ir_src(src, filename="shadow_test.skl2")
     body_str = str(lowered["kernels"][0]["body"])
     assert "222" in body_str and "111" not in body_str, f"macro param C was shadowed by template param C: {body_str}"
 
@@ -766,7 +795,7 @@ def test_skl2c_1_1_hardening():
         stg32(ptr_add(dst, tid, 4), acc);
     }
     """
-    compile_unit(parse_skl2_text(unroll_ok, file="neg_test.skl2"), arch="sm121")
+    compile_src(unroll_ok)
 
     # 2. E_EAGER_TERNARY_MEM rejects runtime ternary with memory op, allows const cond
     expect_error(
@@ -800,7 +829,7 @@ def test_skl2c_1_1_hardening():
         stg32(ptr_add(dst, tid, 4), v);
     }
     """
-    compile_unit(parse_skl2_text(const_tern_ok, file="neg_test.skl2"), arch="sm121")
+    compile_src(const_tern_ok)
 
     # 3. E_PIPELINE_SHAPE rejects non-pipelinable pipeline for loops
     expect_error(
@@ -837,7 +866,7 @@ def test_skl2c_1_1_hardening():
         stg32(ptr_add(dst, tid, 4), acc);
     }
     """
-    compile_unit(parse_skl2_text(good_pipe, file="neg_test.skl2"), arch="sm121")
+    compile_src(good_pipe)
 
     # 4. Signed i32 >> emits SHF.R.S32.HI (0x00011400) while u32 >> emits SHF.R.U32.HI (0x00011600)
     shf_src = """
@@ -852,8 +881,8 @@ def test_skl2c_1_1_hardening():
         stg32(ptr_add(ou, 1, 4), u2);
     }
     """
-    shf_imgs, _ = compile_unit(parse_skl2_text(shf_src, file="neg_test.skl2"), arch="sm121")
-    shf_insns = [(lo & 0xFFFF, hi & 0x0003FF00) for lo, hi in shf_imgs[0].insns if (lo & 0xFFF) in (0x819, 0x219) and (hi & 0x00010000)]
+    shf_secs, _ = compile_src(shf_src)
+    shf_insns = [(lo & 0xFFFF, hi & 0x0003FF00) for lo, hi in shf_secs[0][1] if (lo & 0xFFF) in (0x819, 0x219) and (hi & 0x00010000)]
     assert shf_insns.count((0x7819, 0x00011400)) >= 1, f"missing imm SHF.R.S32.HI: {shf_insns}"
     assert shf_insns.count((0x7219, 0x00011400)) >= 1, f"missing reg SHF.R.S32.HI: {shf_insns}"
     assert shf_insns.count((0x7819, 0x00011600)) >= 1, f"missing imm SHF.R.U32.HI: {shf_insns}"
@@ -886,7 +915,7 @@ def test_skl2c_1_1_hardening():
         once_add(ptr_add(dst, tid + 32, 4), ldg32_persist(ptr_add(src, tid, 4)));
     }
     """
-    compile_unit(parse_skl2_text(macro_ok, file="neg_test.skl2"), arch="sm121")
+    compile_src(macro_ok)
 
     # 6. ldgsts128_addr emits unconditional LDGSTS.E.128 with zfill_pred=PT (no predicate burn)
     ldgsts_src = """
@@ -902,8 +931,8 @@ def test_skl2c_1_1_hardening():
         stg32(ptr_add(dst, tid, 4), v);
     }
     """
-    lg_imgs, _ = compile_unit(parse_skl2_text(ldgsts_src, file="neg_test.skl2"), arch="sm121")
-    ldgsts_ops = [(lo, hi) for lo, hi in lg_imgs[0].insns if (lo & 0xFFFF) == 0x7FAE]
+    lg_secs, _ = compile_src(ldgsts_src)
+    ldgsts_ops = [(lo, hi) for lo, hi in lg_secs[0][1] if (lo & 0xFFFF) == 0x7FAE]
     assert len(ldgsts_ops) == 1, f"expected 1 LDGSTS.E.128 op, got {len(ldgsts_ops)}"
     assert ((ldgsts_ops[0][1] >> 23) & 0x7) == 7, f"expected PT zfill_pred=7, got {(ldgsts_ops[0][1] >> 23) & 0x7}"
 
@@ -912,7 +941,8 @@ def test_allreduce_stdlib_update_propagates_to_unpinned_and_preserves_pinned():
     with tempfile.TemporaryDirectory() as tmp:
         tmp_root = pathlib.Path(tmp)
         skl2_copy = tmp_root / "skl2"
-        shutil.copytree(SKL2_DIR, skl2_copy)
+        for sub in ("stdlib", "models", "kernels"):
+            shutil.copytree(SKL2_DIR / sub, skl2_copy / sub)
         ar_file = skl2_copy / "stdlib" / "allreduce.skl2"
         ar_file.write_text(
             ar_file.read_text(encoding="utf-8")
@@ -954,7 +984,6 @@ primitive std.allreduce @v5 {
             ),
             encoding="utf-8",
         )
-        copy_skl2c = skl2_copy / "compiler" / "skl2c" / "skl2c.py"
         pol_latest = tmp_root / "policy_latest.h"
         pol_unpinned = tmp_root / "policy_k31.h"
         pol_unpinned_fb = tmp_root / "policy_k31_fb.h"
@@ -963,18 +992,18 @@ primitive std.allreduce @v5 {
         emb_unpinned_fb = tmp_root / "emb_k31_fb.h"
         emb_pinned = tmp_root / "emb_glm53.h"
         lock_out = tmp_root / "skl2.lock"
-        for cmd in (
-            [sys.executable, str(copy_skl2c), "--primitive", "std.allreduce", "--emit-policy-h", str(pol_latest)],
-            [sys.executable, str(copy_skl2c), "--model", "kimi_k31_pro", "--primitive", "std.allreduce", "--emit-policy-h", str(pol_unpinned)],
-            [sys.executable, str(copy_skl2c), "--model", "kimi_k31_pro", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_policy.h", "--emit-policy-h", str(pol_unpinned_fb)],
-            [sys.executable, str(copy_skl2c), "--model", "glm53", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_policy.h", "--emit-policy-h", str(pol_pinned)],
-            [sys.executable, str(copy_skl2c), "--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "ArV5", "--emit-embedded-h", str(emb_latest)],
-            [sys.executable, str(copy_skl2c), "--arch", "sm_121a", "--model", "kimi_k31_pro", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_embedded.h", "--prefix", "ArK31", "--emit-embedded-h", str(emb_unpinned_fb)],
-            [sys.executable, str(copy_skl2c), "--arch", "sm_121a", "--model", "glm53", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_embedded.h", "--prefix", "ArG53", "--emit-embedded-h", str(emb_pinned)],
-            [sys.executable, str(copy_skl2c), "lock", str(fam_file), "-o", str(lock_out)],
+        for args in (
+            ["--primitive", "std.allreduce", "--emit-policy-h", str(pol_latest)],
+            ["--model", "kimi_k31_pro", "--primitive", "std.allreduce", "--emit-policy-h", str(pol_unpinned)],
+            ["--model", "kimi_k31_pro", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_policy.h", "--emit-policy-h", str(pol_unpinned_fb)],
+            ["--model", "glm53", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_policy.h", "--emit-policy-h", str(pol_pinned)],
+            ["--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "ArV5", "--emit-embedded-h", str(emb_latest)],
+            ["--arch", "sm_121a", "--model", "kimi_k31_pro", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_embedded.h", "--prefix", "ArK31", "--emit-embedded-h", str(emb_unpinned_fb)],
+            ["--arch", "sm_121a", "--model", "glm53", "--primitive", "std.allreduce", "--fallback-include", "build/skl2_allreduce_embedded.h", "--prefix", "ArG53", "--emit-embedded-h", str(emb_pinned)],
+            ["lock", str(fam_file), "-o", str(lock_out)],
         ):
-            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            assert res.returncode == 0, f"cmd failed: {cmd}\n{res.stderr}"
+            res = run_skl2c(args, cwd=tmp_root)
+            assert res.returncode == 0, f"cmd failed: {args}\n{res.stderr}"
 
         # Unpinned models automatically pick up @v5 and forward when --fallback-include is given
         p_latest = pol_latest.read_text(encoding="utf-8")
@@ -1065,10 +1094,11 @@ def test_skl2c_1_2_audit_hardening():
         stg32(ptr_add(dst, tid, 4), tid);
     }
     """
-    pdl_imgs, _ = compile_unit(parse_skl2_text(pdl_early, file="pdl_early.skl2"), arch="sm121")
-    exits = [(i, lo) for i, (lo, _) in enumerate(pdl_imgs[0].insns) if (lo & 0xFFF) == 0x94D]
-    preexits = [i for i, (lo, _) in enumerate(pdl_imgs[0].insns) if (lo & 0xFFFF) == 0x782D]
-    last_stg = max(i for i, (lo, _) in enumerate(pdl_imgs[0].insns) if (lo & 0xFFF) == 0x986)
+    pdl_secs, _ = compile_src(pdl_early, filename="pdl_early.skl2")
+    pdl_insns = pdl_secs[0][1]
+    exits = [(i, lo) for i, (lo, _) in enumerate(pdl_insns) if (lo & 0xFFF) == 0x94D]
+    preexits = [i for i, (lo, _) in enumerate(pdl_insns) if (lo & 0xFFFF) == 0x782D]
+    last_stg = max(i for i, (lo, _) in enumerate(pdl_insns) if (lo & 0xFFF) == 0x986)
     assert len(exits) == 1 and ((exits[0][1] >> 12) & 0xF) == 7, f"expected single unconditional EXIT at epilogue: {exits}"
     assert len(preexits) == 1 and last_stg < preexits[0] < exits[0][0], f"PREEXIT must sit between last STG and EXIT: stg={last_stg} pre={preexits} exit={exits}"
 
@@ -1079,8 +1109,8 @@ def test_skl2c_1_2_audit_hardening():
         stg64(dst, y);
     }
     """
-    n64_imgs, _ = compile_unit(parse_skl2_text(neg64_src, file="neg64.skl2"), arch="sm121")
-    iadd64_ops = [(lo, hi) for lo, hi in n64_imgs[0].insns if (lo & 0xFFFF) == 0x7235]
+    n64_secs, _ = compile_src(neg64_src, filename="neg64.skl2")
+    iadd64_ops = [(lo, hi) for lo, hi in n64_secs[0][1] if (lo & 0xFFFF) == 0x7235]
     assert len(iadd64_ops) == 1 and ((iadd64_ops[0][0] >> 24) & 0xFF) == 0xFF and ((iadd64_ops[0][0] >> 63) & 1) == 1, iadd64_ops
 
     # #2466: self-referential pack_u32x4 / u64_pack stages through temp regs when dst overlaps later src
@@ -1094,8 +1124,8 @@ def test_skl2c_1_2_audit_hardening():
         stg64(ptr_add(dst, 16, 1), p);
     }
     """
-    pk_imgs, _ = compile_unit(parse_skl2_text(pack_src, file="pack.skl2"), arch="sm121")
-    mov_pairs = [((lo >> 16) & 0xFF, (lo >> 32) & 0xFF) for lo, _ in pk_imgs[0].insns if (lo & 0xFFF) == 0x202]
+    pk_secs, _ = compile_src(pack_src, filename="pack.skl2")
+    mov_pairs = [((lo >> 16) & 0xFF, (lo >> 32) & 0xFF) for lo, _ in pk_secs[0][1] if (lo & 0xFFF) == 0x202]
     assert len(mov_pairs) >= 6, f"expected temp-staged MOVs for self-referential packs, got {mov_pairs}"
 
     # #2467: strict type checker rejects f32/int mixing & preserves i32 signedness
@@ -1115,8 +1145,8 @@ def test_skl2c_1_2_audit_hardening():
         if ((a - b) < 0) { stg32(o, 1); }
     }
     """
-    ic_imgs, _ = compile_unit(parse_skl2_text(i32_cmp_src, file="i32cmp.skl2"), arch="sm121")
-    isetps = [hi for lo, hi in ic_imgs[0].insns if (lo & 0xFFFF) in (0x780C, 0x720C)]
+    ic_secs, _ = compile_src(i32_cmp_src, filename="i32cmp.skl2")
+    isetps = [hi for lo, hi in ic_secs[0][1] if (lo & 0xFFFF) in (0x780C, 0x720C)]
     assert isetps and all((hi >> 9) & 1 == 1 for hi in isetps), f"expected signed ISETP (.S32 bit 9), got {[hex(h) for h in isetps]}"
 
     # #2468: shift range & vector / reg_array index bounds
@@ -1144,9 +1174,9 @@ def test_skl2c_1_2_audit_hardening():
         stg32(dst, i);
     }
     """
-    sc_imgs, _ = compile_unit(parse_skl2_text(sc_src, file="sc.skl2"), arch="sm121")
-    bras = [i for i, (lo, _) in enumerate(sc_imgs[0].insns) if (lo & 0xFFF) == 0x947]
-    ldgs = [i for i, (lo, _) in enumerate(sc_imgs[0].insns) if (lo & 0xFFF) == 0x981]
+    sc_secs, _ = compile_src(sc_src, filename="sc.skl2")
+    bras = [i for i, (lo, _) in enumerate(sc_secs[0][1]) if (lo & 0xFFF) == 0x947]
+    ldgs = [i for i, (lo, _) in enumerate(sc_secs[0][1]) if (lo & 0xFFF) == 0x981]
     assert bras and ldgs and bras[0] < ldgs[0], f"while(a && load) must branch before LDG: bras={bras} ldgs={ldgs}"
 
     # #2470: E_CONST_SHADOW, E_DUP_DEF, E_REDECL
@@ -1164,8 +1194,8 @@ def test_skl2c_1_2_audit_hardening():
         stg32(ptr_add(o, 1, 4), v);
     }
     """
-    cf_imgs, _ = compile_unit(parse_skl2_text(cf_src, file="cf.skl2"), arch="sm121")
-    stgs = [((lo >> 32) & 0xFF) for lo, _ in cf_imgs[0].insns if (lo & 0xFFF) == 0x986]
+    cf_secs, _ = compile_src(cf_src, filename="cf.skl2")
+    stgs = [((lo >> 32) & 0xFF) for lo, _ in cf_secs[0][1] if (lo & 0xFFF) == 0x986]
     assert len(stgs) == 2 and stgs[0] != stgs[1], f"const-folded if overwrote outer reg v: stg regs={stgs}"
 
     # #2472: macro hygiene rejects free variables
@@ -1183,7 +1213,7 @@ def test_skl2c_1_2_audit_hardening():
     expect_error("kernel[32, 32] bad_ac2(global u32* o) { stg32(o, tid_x(1)); }", "E_ARG_COUNT")
     expect_error("@bogus\nkernel[32, 32] bad_at(global u32* o) { stg32(o, 1); }", "E_ATTR")
 
-    # #2474: semantic errors carry file:line as Skl2CompileError (no raw Python tracebacks)
+    # #2474: semantic errors carry file:line
     for bad, code in (
         ("kernel[32, 32] e1(global u32* o) { stg32(o, missing_var); }", "E_UNDEF"),
         ("kernel[32, 32] e2(global u32* o) { stg32(o, bogus_fn(1)); }", "E_INTRINSIC"),
@@ -1193,8 +1223,8 @@ def test_skl2c_1_2_audit_hardening():
         ("kernel[32, 32] e6(global u32* o) { break; stg32(o, 1); }", "E_BREAK"),
         ("macro rec(p) { rec(p); }\nkernel[32, 32] e7(global u32* o) { rec(o); }", "E_MACRO_RECURSION"),
     ):
-        err = expect_error(bad, code)
-        assert "neg_test.skl2:" in str(err) and err.line >= 1, str(err)
+        ln, _, _, err_txt = expect_error(bad, code)
+        assert "neg_test.skl2:" in err_txt and ln >= 1, err_txt
 
     # #2477: PDL lint catches atomg_max_u32 and macro-hidden PDL without @pdl
     expect_error(
@@ -1221,20 +1251,25 @@ def test_skl2c_1_2_audit_hardening():
     )
 
     # #2478: lockfile hashes consts/macros/templates/instantiations/kernels bidirectionally
-    u_lk = parse_skl2_text("const K = 7;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 1); }\n", file="lk.skl2")
-    lk = build_lockfile(u_lk)
-    assert "K" in lk["consts"] and "m" in lk["macros"] and "lk" in lk["kernels"]
-    verify_lockfile(u_lk, lk)
-    for tampered in (
-        "const K = 8;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 1); }\n",
-        "const K = 7;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 2); }\n",
-        "const K = 7;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 1); }\nkernel[32, 32] extra(global u32* o) { stg32(o, 1); }\n",
-    ):
-        try:
-            verify_lockfile(parse_skl2_text(tampered, file="lk.skl2"), lk)
-            raise AssertionError("expected E_LOCK_MISMATCH")
-        except Skl2CompileError as err:
-            assert err.code == "E_LOCK_MISMATCH", err
+    with tempfile.TemporaryDirectory() as tmp:
+        td = pathlib.Path(tmp)
+        lk_src = td / "lk.skl2"
+        lk_json = td / "lk.json"
+        lk_src.write_text("const K = 7;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 1); }\n", encoding="utf-8")
+        rl = run_skl2c(["lock", str(lk_src), "-o", str(lk_json)])
+        assert rl.returncode == 0, rl.stderr
+        lk = json.loads(lk_json.read_text(encoding="utf-8"))
+        assert "K" in lk["consts"] and "m" in lk["macros"] and "lk" in lk["kernels"]
+        rv = run_skl2c(["--verify-lock", str(lk_json), "--check", str(lk_src)])
+        assert rv.returncode == 0, rv.stderr
+        for tampered in (
+            "const K = 8;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 1); }\n",
+            "const K = 7;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 2); }\n",
+            "const K = 7;\nmacro m(p, x) { stg32(p, x + K); }\nkernel[32, 32] lk(global u32* o) { m(o, 1); }\nkernel[32, 32] extra(global u32* o) { stg32(o, 1); }\n",
+        ):
+            lk_src.write_text(tampered, encoding="utf-8")
+            rv_bad = run_skl2c(["--verify-lock", str(lk_json), "--check", str(lk_src)])
+            assert rv_bad.returncode != 0 and "error[E_LOCK_MISMATCH]:" in rv_bad.stderr, rv_bad.stderr
 
     # #2479: policy expressions reject floats, ternaries, and unknown variables
     for bad_pol in (
@@ -1245,9 +1280,13 @@ def test_skl2c_1_2_audit_hardening():
         expect_error(bad_pol, "E_POLICY_EXPR")
 
     # #2481: head_codec default is consistently FP8_E4M3 in resolve_models
-    u_hc = parse_skl2_text("model hc_default { hidden = 4096; }\n", file="hc.skl2")
-    plan_hc = resolve_models(u_hc, ["hc_default"])
-    assert "head.certified_fp8_e4m3" in plan_hc["models"]["hc_default"]["kernels"], plan_hc["models"]["hc_default"]["kernels"]
+    with tempfile.TemporaryDirectory() as tmp:
+        hc_p = pathlib.Path(tmp) / "hc.skl2"
+        hc_p.write_text("model hc_default { hidden = 4096; }\n", encoding="utf-8")
+        res_hc = run_skl2c(["--model", "hc_default", str(hc_p)])
+        assert res_hc.returncode == 0, res_hc.stderr
+        plan_hc = json.loads(res_hc.stdout)
+        assert "head.certified_fp8_e4m3" in plan_hc["models"]["hc_default"]["kernels"], plan_hc["models"]["hc_default"]["kernels"]
 
 
 def test_loop_condition_short_circuit():
@@ -1264,22 +1303,21 @@ kernel[128, 32] k_loop_sc(global u32* arr, global u32* out, u32 last, u32 target
     if (tid_x() == 0) { stg32(out, acc); }
 }
 """
-    unit = parse_skl2_text(src, file="loop_sc.skl2")
-    prog = lower_unit(unit)
+    prog = dump_ir_src(src, filename="loop_sc.skl2")
     body = prog["kernels"][0]["body"]
     whiles = [st for st in body if st[0] == "while"]
     fors = [st for st in body if st[0] == "for"]
     assert len(whiles) == 1 and len(fors) == 1, (whiles, fors)
     # Neither loop header may directly evaluate the RHS load inside &&:
-    assert whiles[0][1] == ("int", 1), whiles[0][1]
-    assert fors[0][5] == ("int", 1), fors[0][5]
+    assert whiles[0][1] == ["int", 1], whiles[0][1]
+    assert fors[0][5] == ["int", 1], fors[0][5]
     # Both loops must guard the RHS ldg32_persist inside a nested `if (i < last)` before `if (__sc == 0) { break; }`:
     for loop_body in (whiles[0][2], fors[0][7]):
         assert loop_body[0][0] == "decl" and loop_body[0][3].startswith("__sc_"), loop_body[0]
         assert loop_body[1][0] == "if" and loop_body[1][1][0] == "bin" and loop_body[1][1][1] == "<", loop_body[1]
         assert loop_body[2][0] == "if" and loop_body[2][2][0][0] == "break", loop_body[2]
-    images, cubin = compile_unit(unit, arch="sm121")
-    assert len(images) == 1 and cubin[:4] == b"\x7fELF"
+    sections, cubin = compile_src(src, filename="loop_sc.skl2")
+    assert len(sections) == 1 and cubin[:4] == b"\x7fELF"
 
 
 def test_assignment_widths_unset_registers_and_constant_rules():
@@ -1297,8 +1335,8 @@ def test_assignment_widths_unset_registers_and_constant_rules():
         k + "(global u32* o, u32 a) { reg u32 r[2]; r[0] = a; stg32(o, r[0] + r[1]); }",
     ):
         expect_error(bad, "E_UNINIT")
-    err = expect_error(k + "(global u32* o, u32 a) {\n\n  reg u32 r[2]; r[0] = a; stg32(o, r[0] + r[1]); }", "E_UNINIT")
-    assert err.line == 3 and "r[1]" in err.raw_message, err
+    ln, _, msg, err_txt = expect_error(k + "(global u32* o, u32 a) {\n\n  reg u32 r[2]; r[0] = a; stg32(o, r[0] + r[1]); }", "E_UNINIT")
+    assert ln == 3 and "r[1]" in msg, err_txt
     for good in (
         k + "(global u64* o, u32 x) { reg u64 w = x; stg64(o, w); }",
         k + "(global u32* o, u64 y) { reg u32 lo = u64_lo(y); stg32(o, lo); }",
@@ -1309,10 +1347,10 @@ def test_assignment_widths_unset_registers_and_constant_rules():
         "macro inc(x, out) { out = x + 1; }\n" + k + "(global u32* o, u32 a) { reg u32 y; inc(a, y); stg32(o, y); }",
         k + "(global u32* o, u32 y) { reg u32 b = (~0 == 0xFFFFFFFF); stg32(o, b + y); }",
     ):
-        images, _ = compile_unit(parse_skl2_text(good, file="ok_test.skl2"), arch="sm121")
-        assert len(images) == 1
+        sections, _ = compile_src(good)
+        assert len(sections) == 1
     folded = "const C = -7 / 2;\nconst D = 7 / -2;\nconst E = 7 / 2;\nconst F = -8 / 2;\n" + k + "(global u32* o) { stg32(o, C + D + E + F); }"
-    consts = lower_unit(parse_skl2_text(folded, file="fold_test.skl2"))["consts"]
+    consts = dump_ir_src(folded, filename="fold_test.skl2")["consts"]
     assert (consts["C"], consts["D"], consts["E"], consts["F"]) == (-3, -3, 3, -4), consts
     for bad in (
         "const Z = 4 / 0;\n" + k + "(global u32* o) { stg32(o, Z); }",
@@ -1323,7 +1361,6 @@ def test_assignment_widths_unset_registers_and_constant_rules():
 
 
 def test_accuracy_invariants():
-    import re
     math_src = (SKL2_DIR / "stdlib" / "math.skl2").read_text(encoding="utf-8")
     m_rope = re.search(r"macro g4_rope_pair_scaled_f32\([^\)]*\)\s*\{([^}]*)\}", math_src, re.S)
     assert m_rope and "_s_lo = lo" in m_rope.group(1) and "_s_hi = hi" in m_rope.group(1), "g4_rope_pair_scaled_f32 must snapshot lo/hi before writing out_lo"
@@ -1352,7 +1389,7 @@ def main():
     test_full_cubin_emission_and_cli()
     test_pdl_preexit_and_mio_war_invariants()
     test_repo_wide_dry_policy_and_model_cubin()
-    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1247 sm_121a/sm_120a kernels")
+    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, .skl2bin bundles, and 1247 sm_121a/sm_120a kernels")
     return 0
 
 

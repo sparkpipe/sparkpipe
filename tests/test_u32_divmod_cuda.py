@@ -30,7 +30,8 @@ if shutil.which(NVCC) is None:
 with tempfile.TemporaryDirectory(prefix="u32-divmod-cuda-") as directory:
     kernels = str(pathlib.Path(directory) / "kernels.cubin")
     binary = str(pathlib.Path(directory) / "probe")
-    subprocess.run([sys.executable, "-I", str(ROOT / "skl2/compiler/skl2c/skl2c.py"), "--arch", "sm_121a",
+    subprocess.run(["make", "-s", "build/skl2c"], cwd=ROOT, check=True)
+    subprocess.run([str(ROOT / "build/skl2c"), "--arch", "sm_121a",
                     "--only", "u32_divmod_random", "--only", "u32_divmod_sweep", "-o", kernels,
                     "tests/cuda/u32_divmod_check.skl2"], cwd=ROOT, check=True)
     subprocess.run([NVCC, "-O3", "-std=c++17", "tests/cuda/u32_divmod_cuda.cu", "-lcuda", "-o", binary], cwd=ROOT, check=True)

@@ -1,13 +1,14 @@
+#!/usr/bin/env python3
 import hashlib
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SKLC = ROOT / "skl2" / "compiler" / "sklc" / "sklc.py"
+SKL2C = ROOT / "build" / "skl2c"
 SKL2_DIR = ROOT / "skl2" / "kernels"
 SUITES = [
     SKL2_DIR / "linear.skl2",
@@ -100,30 +101,63 @@ EXPECTED_KERNELS = [
 ]
 
 
+def ensure_skl2c():
+    if not SKL2C.exists():
+        subprocess.run(["make", "-s", "build/skl2c"], cwd=ROOT, check=True)
+    return str(SKL2C)
+
+
+def parse_elf_sections(blob):
+    e_shoff = struct.unpack_from("<Q", blob, 40)[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", blob, 58)
+    shdrs = [struct.unpack_from("<IIQQQQIIQQ", blob, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+    str_off = shdrs[e_shstrndx][4]
+    by_name = {blob[str_off + sh[0]:blob.index(b"\x00", str_off + sh[0])].decode(): sh for sh in shdrs}
+    return by_name
+
+
+def kernel_insns(blob, kname):
+    by_name = parse_elf_sections(blob)
+    sh = by_name[f".text.{kname}"]
+    off, sz = sh[4], sh[5]
+    return [struct.unpack_from("<QQ", blob, off + i) for i in range(0, sz, 16)]
+
+
+def compile_src(src, arch="sm121"):
+    with tempfile.TemporaryDirectory() as tmp:
+        p = pathlib.Path(tmp) / "t.skl2"
+        cubin = pathlib.Path(tmp) / "t.cubin"
+        manifest = pathlib.Path(tmp) / "t.manifest"
+        p.write_text(src, encoding="utf-8")
+        res = subprocess.run(
+            [ensure_skl2c(), "--arch", arch, str(p), "-o", str(cubin), "--manifest", str(manifest)],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )
+        if res.returncode != 0:
+            return res, None, None
+        return res, cubin.read_bytes(), manifest.read_text(encoding="utf-8")
+
+
 def verify_arch(arch, expected_sm):
     with tempfile.TemporaryDirectory() as tmp:
         cubin_path = pathlib.Path(tmp) / f"hot6_{arch}.cubin"
         manifest_path = pathlib.Path(tmp) / f"hot6_{arch}.manifest"
         cmd = [
-            sys.executable,
-            str(SKLC),
-            "--arch",
-            arch,
+            ensure_skl2c(),
+            "--arch", arch,
             *[str(s) for s in SUITES],
-            "-o",
-            str(cubin_path),
-            "--manifest",
-            str(manifest_path),
+            "-o", str(cubin_path),
+            "--manifest", str(manifest_path),
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        assert res.returncode == 0, f"sklc failed for {arch}: {res.stderr}"
+        res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
+        assert res.returncode == 0, f"skl2c failed for {arch}: {res.stderr}"
         blob = cubin_path.read_bytes()
         assert blob[:4] == b"\x7fELF", f"bad ELF magic for {arch}"
         e_machine = struct.unpack_from("<H", blob, 18)[0]
         assert e_machine == 190, f"expected EM_CUDA=190, got {e_machine}"
         e_flags = struct.unpack_from("<I", blob, 48)[0]
         assert ((e_flags >> 8) & 0xFF) == expected_sm, f"expected sm {expected_sm}, got {(e_flags >> 8) & 0xFF}"
-        mtxt = manifest_path.read_text()
+        mtxt = manifest_path.read_text(encoding="utf-8")
         digest = hashlib.sha256(blob).hexdigest()
         assert f"cubin {digest} {len(blob)}" in mtxt, f"manifest digest/size mismatch for {arch}"
         for kname in EXPECTED_KERNELS:
@@ -146,85 +180,77 @@ def verify_long_name_manifest():
     long_name = "k_" + ("a" * 80)
     src = f"kernel[256, 32] {long_name}(global u32* dst, global u32* src, u32 n) {{ reg u32 i = ctaid_x() * 256 + tid_x(); if (i >= n) {{ return; }} reg u32 v = ldg32_stream(ptr_add(src, i, 4)); stg32(ptr_add(dst, i, 4), v); }}\n"
     expected_short = f"{long_name[:51]}_{hashlib.sha256(long_name.encode('utf-8')).hexdigest()[:12]}"
-    with tempfile.TemporaryDirectory() as tmp:
-        skl_path = pathlib.Path(tmp) / "long.skl"
-        cubin_path = pathlib.Path(tmp) / "long.cubin"
-        manifest_path = pathlib.Path(tmp) / "long.manifest"
-        skl_path.write_text(src)
-        cmd = [sys.executable, str(SKLC), "--arch", "sm121", str(skl_path), "-o", str(cubin_path), "--manifest", str(manifest_path)]
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        assert res.returncode == 0, f"sklc failed for long kernel name: {res.stderr}"
-        mtxt = manifest_path.read_text()
-        assert f"kernel {long_name} short {expected_short} " in mtxt, f"expected NVRM hashed short name {expected_short} in manifest:\n{mtxt}"
+    res, _, mtxt = compile_src(src)
+    assert res.returncode == 0, f"skl2c failed for long kernel name: {res.stderr}"
+    assert f"kernel {long_name} short {expected_short} " in mtxt, f"expected NVRM hashed short name {expected_short} in manifest:\n{mtxt}"
+
     mangled = "_Z26SampleLongTemplateKernelOpILj24ELj256ELj14336EEvPKfPKtPKjS5_S5_Ptj"
     expected_mangled = f"SampleLongTemplateKernelOp_{hashlib.sha256(mangled.encode('utf-8')).hexdigest()[:12]}"
-    with tempfile.TemporaryDirectory() as tmp:
-        skl_path = pathlib.Path(tmp) / "mangled.skl"
-        cubin_path = pathlib.Path(tmp) / "mangled.cubin"
-        manifest_path = pathlib.Path(tmp) / "mangled.manifest"
-        skl_path.write_text(f"kernel[256, 32] {mangled}(global u32* dst, global u32* src, u32 n) {{ reg u32 i = ctaid_x() * 256 + tid_x(); if (i >= n) {{ return; }} reg u32 v = ldg32_stream(ptr_add(src, i, 4)); stg32(ptr_add(dst, i, 4), v); }}\n")
-        cmd = [sys.executable, str(SKLC), "--arch", "sm121", str(skl_path), "-o", str(cubin_path), "--manifest", str(manifest_path)]
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        assert res.returncode == 0, f"sklc failed for mangled long kernel name: {res.stderr}"
-        mtxt = manifest_path.read_text()
-        assert f"kernel {mangled} short {expected_mangled} " in mtxt, f"expected NVRM demangled short name {expected_mangled} in manifest:\n{mtxt}"
+    src2 = f"kernel[256, 32] {mangled}(global u32* dst, global u32* src, u32 n) {{ reg u32 i = ctaid_x() * 256 + tid_x(); if (i >= n) {{ return; }} reg u32 v = ldg32_stream(ptr_add(src, i, 4)); stg32(ptr_add(dst, i, 4), v); }}\n"
+    res2, _, mtxt2 = compile_src(src2)
+    assert res2.returncode == 0, f"skl2c failed for mangled long kernel name: {res2.stderr}"
+    assert f"kernel {mangled} short {expected_mangled} " in mtxt2, f"expected NVRM demangled short name {expected_mangled} in manifest:\n{mtxt2}"
 
 
 def verify_codegen_invariants():
-    sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "sklc"))
-    sys.path.append(str(ROOT / "skl2" / "compiler" / "skl2c"))
-    import isa_sm121 as isa
-    from codegen import compile_program
-    from skl2_frontend import load_unit
-    from skl2_lower import lower_unit
-
-    try:
-        isa.encode_ldc(2, isa.C0_PARAM_BASE, width=128)
-        raise AssertionError("encode_ldc must reject width=128 (LDC.INVALID6 on sm_121a)")
-    except KeyError:
-        pass
-
     assert not list((ROOT / "inference" / "kernels" / "skl").glob("*.skl")), "legacy .skl v1 files must be retired"
-    unit = load_unit([str(s) for s in SUITES], search_roots=[str(ROOT / "skl2")])
-    kernels = compile_program(lower_unit(unit), strict_reg_budget=True)
-    for k in kernels:
-        assert k.stack_bytes == 0, f"unexpected stack usage in {k.name}: {k.stack_bytes}"
-        if k.name == "latent_attn_decode_512_64":
-            assert k.registers <= 80, f"expected <=80 regs for {k.name}, got {k.registers}"
-        if k.name == "head_certified_fp8_score_1024":
-            assert k.registers <= 64, f"expected <=64 regs for 1024-thread {k.name}, got {k.registers}"
-        if k.name == "skinny_bf16_dense_l32_r1_n1_pdl":
-            assert k.registers <= 88, f"expected <=88 regs for 8-way {k.name}, got {k.registers}"
-        if k.name in ("skinny_bf16_multi_l32_r1_n1_pdl", "skinny_bf16_split_r1_pdl"):
-            assert k.registers <= 56, f"expected <=56 regs for 4-way {k.name}, got {k.registers}"
-        for idx, (lo, hi) in enumerate(k.insns):
-            wr = (hi >> 46) & 0x7
-            rd = (hi >> 49) & 0x7
-            wait = (hi >> 52) & 0x3F
-            if wr < 6:
-                assert (wait & (1 << wr)) == 0, f"self-wait on wr barrier {wr} in {k.name} at insn {idx}"
-            if rd < 6:
-                assert (wait & (1 << rd)) == 0, f"self-wait on rd barrier {rd} in {k.name} at insn {idx}"
-            if (lo & 0xFFFF) == 0x7B1D:
-                assert (hi & 0x10000) == 0, f"BAR.SYNC must not set DEFER_BLOCKING in {k.name}"
-                assert idx + 1 < len(k.insns) and (k.insns[idx + 1][0] & 0xFFFF) == 0x7918, f"BAR.SYNC must be followed by NOP in {k.name}"
-    from cubin_elf import build_cubin
-    blob = build_cubin(kernels, arch="sm121")
-    e_shoff = struct.unpack_from("<Q", blob, 40)[0]
-    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", blob, 58)
-    shdrs = [struct.unpack_from("<IIQQQQIIQQ", blob, e_shoff + i * e_shentsize) for i in range(e_shnum)]
-    str_off = shdrs[e_shstrndx][4]
-    by_name = {blob[str_off + sh[0]:blob.index(b"\x00", str_off + sh[0])].decode(): sh for sh in shdrs}
-    for k in kernels:
-        assert (by_name[f".text.{k.name}"][7] >> 20) == 0, f"legacy bar_bits in .text sh_info for {k.name}"
-        ish = by_name[f".nv.info.{k.name}"]
-        b, pos, attr4c = blob[ish[4]:ish[4] + ish[5]], 0, None
-        while pos < len(b):
-            fmt, attr, val = struct.unpack_from("<BBH", b, pos); pos += 4
-            if fmt == 4: pos += val
-            if attr == 0x4C: attr4c = (fmt, val)
-        expected = (2, k.barriers) if k.barriers > 0 else None
-        assert attr4c == expected, f"EIATTR_NUM_BARRIERS mismatch for {k.name}: got {attr4c}, expected {expected}"
+    with tempfile.TemporaryDirectory() as tmp:
+        cubin_path = pathlib.Path(tmp) / "inv.cubin"
+        manifest_path = pathlib.Path(tmp) / "inv.manifest"
+        res = subprocess.run(
+            [ensure_skl2c(), "--arch", "sm121", *[str(s) for s in SUITES], "-o", str(cubin_path), "--manifest", str(manifest_path), "--stats"],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )
+        assert res.returncode == 0, f"skl2c failed: {res.stderr}"
+        blob = cubin_path.read_bytes()
+        mtxt = manifest_path.read_text(encoding="utf-8")
+        by_name = parse_elf_sections(blob)
+
+        stats_bar = {}
+        stats_reg = {}
+        for line in res.stdout.splitlines():
+            m = re.match(r"^\s+(\S+):\s+insns=\d+\s+regs=(\d+)\s+block=\d+\s+smem=\d+\s+barriers=(\d+)", line)
+            if m:
+                stats_reg[m.group(1)] = int(m.group(2))
+                stats_bar[m.group(1)] = int(m.group(3))
+
+        assert len(stats_reg) >= len(EXPECTED_KERNELS)
+        for line in mtxt.splitlines():
+            if line.startswith("kernel "):
+                assert "spill_stores 0 spill_loads 0" in line, f"unexpected spill in manifest line: {line}"
+
+        assert stats_reg["latent_attn_decode_512_64"] <= 80, stats_reg["latent_attn_decode_512_64"]
+        assert stats_reg["head_certified_fp8_score_1024"] <= 64, stats_reg["head_certified_fp8_score_1024"]
+        assert stats_reg["skinny_bf16_dense_l32_r1_n1_pdl"] <= 88, stats_reg["skinny_bf16_dense_l32_r1_n1_pdl"]
+        assert stats_reg["skinny_bf16_multi_l32_r1_n1_pdl"] <= 56, stats_reg["skinny_bf16_multi_l32_r1_n1_pdl"]
+        assert stats_reg["skinny_bf16_split_r1_pdl"] <= 56, stats_reg["skinny_bf16_split_r1_pdl"]
+
+        for kname, bar_cnt in stats_bar.items():
+            sh = by_name[f".text.{kname}"]
+            assert (sh[7] >> 20) == 0, f"legacy bar_bits in .text sh_info for {kname}"
+            insns = [struct.unpack_from("<QQ", blob, sh[4] + off) for off in range(0, sh[5], 16)]
+            for idx, (lo, hi) in enumerate(insns):
+                wr = (hi >> 46) & 0x7
+                rd = (hi >> 49) & 0x7
+                wait = (hi >> 52) & 0x3F
+                if wr < 6:
+                    assert (wait & (1 << wr)) == 0, f"self-wait on wr barrier {wr} in {kname} at insn {idx}"
+                if rd < 6:
+                    assert (wait & (1 << rd)) == 0, f"self-wait on rd barrier {rd} in {kname} at insn {idx}"
+                if (lo & 0xFFFF) == 0x7B1D:
+                    assert (hi & 0x10000) == 0, f"BAR.SYNC must not set DEFER_BLOCKING in {kname}"
+                    assert idx + 1 < len(insns) and (insns[idx + 1][0] & 0xFFFF) == 0x7918, f"BAR.SYNC must be followed by NOP in {kname}"
+            ish = by_name[f".nv.info.{kname}"]
+            b, pos, attr4c = blob[ish[4]:ish[4] + ish[5]], 0, None
+            while pos < len(b):
+                fmt, attr, val = struct.unpack_from("<BBH", b, pos)
+                pos += 4
+                if fmt == 4:
+                    pos += val
+                if attr == 0x4C:
+                    attr4c = (fmt, val)
+            expected = (2, bar_cnt) if bar_cnt > 0 else None
+            assert attr4c == expected, f"EIATTR_NUM_BARRIERS mismatch for {kname}: got {attr4c}, expected {expected}"
 
 
 def verify_new_builtins():
@@ -241,24 +267,12 @@ def verify_new_builtins():
     stg64(ptr_add(out, i, 8), pack_u32x2(lo, hi));
 }
 """
-    with tempfile.TemporaryDirectory() as tmp:
-        skl_path = pathlib.Path(tmp) / "builtin.skl"
-        cubin_path = pathlib.Path(tmp) / "builtin.cubin"
-        manifest_path = pathlib.Path(tmp) / "builtin.manifest"
-        skl_path.write_text(src, encoding="utf-8")
-        res = subprocess.run(
-            [sys.executable, str(SKLC), "--arch", "sm121", str(skl_path), "-o", str(cubin_path), "--manifest", str(manifest_path)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert res.returncode == 0, f"builtin_smoke compile failed: {res.stderr}"
-        mtxt = manifest_path.read_text(encoding="utf-8")
-        assert "param builtin_smoke 0 ptr align 8 bytes 8 offset 0" in mtxt, mtxt
-        assert "param builtin_smoke 1 u32 align 4 bytes 4 offset 8" in mtxt, mtxt
-        assert "param builtin_smoke 2 u8 align 1 bytes 1 offset 12" in mtxt, mtxt
-        blob = cubin_path.read_bytes()
-        assert struct.pack("<IHHI", 0, 2, 12, (1 << 18) | (0x1F << 12)) in blob, "expected exact 1-byte EIATTR_KPARAM_INFO size encoding"
+    res, blob, mtxt = compile_src(src)
+    assert res.returncode == 0, f"builtin_smoke compile failed: {res.stderr}"
+    assert "param builtin_smoke 0 ptr align 8 bytes 8 offset 0" in mtxt, mtxt
+    assert "param builtin_smoke 1 u32 align 4 bytes 4 offset 8" in mtxt, mtxt
+    assert "param builtin_smoke 2 u8 align 1 bytes 1 offset 12" in mtxt, mtxt
+    assert struct.pack("<IHHI", 0, 2, 12, (1 << 18) | (0x1F << 12)) in blob, "expected exact 1-byte EIATTR_KPARAM_INFO size encoding"
 
     src2 = """kernel[256, 32] phase3_builtins_smoke(blob[216, 8] args) {
     shared f32 scratch[8];
@@ -278,22 +292,10 @@ def verify_new_builtins():
     stg32_stream(ptr_add(dst, 4, 4), f32_as_u32(back));
 }
 """
-    with tempfile.TemporaryDirectory() as tmp:
-        skl_path = pathlib.Path(tmp) / "p3.skl"
-        cubin_path = pathlib.Path(tmp) / "p3.cubin"
-        manifest_path = pathlib.Path(tmp) / "p3.manifest"
-        skl_path.write_text(src2, encoding="utf-8")
-        res = subprocess.run(
-            [sys.executable, str(SKLC), "--arch", "sm121", str(skl_path), "-o", str(cubin_path), "--manifest", str(manifest_path)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert res.returncode == 0, f"phase3_builtins_smoke failed: {res.stderr}"
-        mtxt = manifest_path.read_text(encoding="utf-8")
-        assert "param phase3_builtins_smoke 0 b8 align 8 bytes 216 offset 0" in mtxt, mtxt
-        blob = cubin_path.read_bytes()
-        assert struct.pack("<IHHI", 0, 0, 0, (216 << 18) | (0x1F << 12)) in blob, "expected exact 216-byte EIATTR_KPARAM_INFO blob encoding"
+    res2, blob2, mtxt2 = compile_src(src2)
+    assert res2.returncode == 0, f"phase3_builtins_smoke failed: {res2.stderr}"
+    assert "param phase3_builtins_smoke 0 b8 align 8 bytes 216 offset 0" in mtxt2, mtxt2
+    assert struct.pack("<IHHI", 0, 0, 0, (216 << 18) | (0x1F << 12)) in blob2, "expected exact 216-byte EIATTR_KPARAM_INFO blob encoding"
 
     src3 = """kernel[32, 32] atomg_smoke(global u32* counter, global u32* out, global u64* g64) {
     acqbulk();
@@ -329,15 +331,8 @@ def verify_new_builtins():
     preexit();
 }
 """
-    with tempfile.TemporaryDirectory() as tmp:
-        skl_path = pathlib.Path(tmp) / "atomg.skl"
-        cubin_path = pathlib.Path(tmp) / "atomg.cubin"
-        skl_path.write_text(src3, encoding="utf-8")
-        res = subprocess.run(
-            [sys.executable, str(SKLC), "--arch", "sm121", str(skl_path), "-o", str(cubin_path)],
-            capture_output=True, text=True, check=False,
-        )
-        assert res.returncode == 0, f"atomg_smoke failed: {res.stderr}"
+    res3, _, _ = compile_src(src3)
+    assert res3.returncode == 0, f"atomg_smoke failed: {res3.stderr}"
 
     src4 = """@pdl
 @cluster(8, 1, 1)
@@ -377,21 +372,11 @@ kernel[32, 64] mx_smoke(global u32* inp, global f32* out) {
     preexit();
 }
 """
-    with tempfile.TemporaryDirectory() as tmp:
-        skl_path = pathlib.Path(tmp) / "mxcl.skl"
-        cubin_path = pathlib.Path(tmp) / "mxcl.cubin"
-        manifest_path = pathlib.Path(tmp) / "mxcl.manifest"
-        skl_path.write_text(src4, encoding="utf-8")
-        res = subprocess.run(
-            [sys.executable, str(SKLC), "--arch", "sm121", str(skl_path), "-o", str(cubin_path), "--manifest", str(manifest_path)],
-            capture_output=True, text=True, check=False,
-        )
-        assert res.returncode == 0, f"mxcl_smoke failed: {res.stderr}"
-        blob = cubin_path.read_bytes()
-        assert struct.pack("<BBH", 1, 0x3E, 0) in blob, "expected EIATTR_EXPLICIT_CLUSTER in cluster cubin"
-        assert struct.pack("<BBHIII", 4, 0x3D, 12, 8, 1, 1) in blob, "expected EIATTR_CTA_PER_CLUSTER(8,1,1)"
-        mtxt = manifest_path.read_text(encoding="utf-8")
-        assert "bound cluster_smoke explicitcluster" in mtxt and "bound cluster_smoke reqnctapercluster 8 1 1" in mtxt, mtxt
+    res4, blob4, mtxt4 = compile_src(src4)
+    assert res4.returncode == 0, f"mxcl_smoke failed: {res4.stderr}"
+    assert struct.pack("<BBH", 1, 0x3E, 0) in blob4, "expected EIATTR_EXPLICIT_CLUSTER in cluster cubin"
+    assert struct.pack("<BBHIII", 4, 0x3D, 12, 8, 1, 1) in blob4, "expected EIATTR_CTA_PER_CLUSTER(8,1,1)"
+    assert "bound cluster_smoke explicitcluster" in mtxt4 and "bound cluster_smoke reqnctapercluster 8 1 1" in mtxt4, mtxt4
 
 
 def verify_rename_and_only():
@@ -399,31 +384,21 @@ def verify_rename_and_only():
         cubin_path = pathlib.Path(tmp) / "overlay.cubin"
         manifest_path = pathlib.Path(tmp) / "overlay.manifest"
         cmd = [
-            sys.executable,
-            str(SKLC),
-            "--arch",
-            "sm121a",
-            "--only",
-            "swiglu_pdl_exact_bf16x8",
-            "--only",
-            "fused_residual_rmsnorm_pdl_exact_5120_bf16x8",
-            "--only",
-            "head_rmsnorm_silu_gate_pdl_exact_128_bf16",
-            "--rename",
-            "swiglu_pdl_exact_bf16x8=_Z17TestSiluMulKernelILj256EEvPKtPtj",
-            "--rename",
-            "fused_residual_rmsnorm_pdl_exact_5120_bf16x8=_Z17TestRmsNormKernelILj5120ELb1EEvPtPKtPKfS0_f",
-            "--rename",
-            "head_rmsnorm_silu_gate_pdl_exact_128_bf16=_Z28TestHeadRmsNormGateKernelILb0EEvPKtS1_S1_Ptjjjj",
+            ensure_skl2c(),
+            "--arch", "sm121a",
+            "--only", "swiglu_pdl_exact_bf16x8",
+            "--only", "fused_residual_rmsnorm_pdl_exact_5120_bf16x8",
+            "--only", "head_rmsnorm_silu_gate_pdl_exact_128_bf16",
+            "--rename", "swiglu_pdl_exact_bf16x8=_Z17TestSiluMulKernelILj256EEvPKtPtj",
+            "--rename", "fused_residual_rmsnorm_pdl_exact_5120_bf16x8=_Z17TestRmsNormKernelILj5120ELb1EEvPtPKtPKfS0_f",
+            "--rename", "head_rmsnorm_silu_gate_pdl_exact_128_bf16=_Z28TestHeadRmsNormGateKernelILb0EEvPKtS1_S1_Ptjjjj",
             str(SKL2_DIR / "norm_rope.skl2"),
-            "-o",
-            str(cubin_path),
-            "--manifest",
-            str(manifest_path),
+            "-o", str(cubin_path),
+            "--manifest", str(manifest_path),
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        assert res.returncode == 0, f"sklc --only/--rename failed: {res.stderr}"
-        mtxt = manifest_path.read_text()
+        res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
+        assert res.returncode == 0, f"skl2c --only/--rename failed: {res.stderr}"
+        mtxt = manifest_path.read_text(encoding="utf-8")
         kernel_lines = [line for line in mtxt.splitlines() if line.startswith("kernel ")]
         assert len(kernel_lines) == 3, f"expected exactly 3 selected kernels, got {len(kernel_lines)}:\n{mtxt}"
         for target in (
@@ -436,12 +411,6 @@ def verify_rename_and_only():
 
 
 def verify_guarded_store_load_branches():
-    sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "sklc"))
-    sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "skl2c"))
-    import isa_sm121 as isa
-    from codegen import compile_program
-    from skl2_frontend import load_unit
-    from skl2_lower import lower_unit
     src = """kernel[256, 32] guarded_load_store(global u32* src, global u32* dst, u32 n) {
     shared u32 s[1024];
     reg u32 tid = tid_x();
@@ -454,36 +423,25 @@ def verify_guarded_store_load_branches():
     }
 }
 """
-    with tempfile.TemporaryDirectory() as tmp:
-        p = pathlib.Path(tmp) / "guarded.skl2"
-        p.write_text(src, encoding="utf-8")
-        k = compile_program(lower_unit(load_unit([str(p)], search_roots=[str(ROOT / "skl2")])), strict_reg_budget=True)[0]
-        bra_op = isa.encode_bra(0)[0] & 0xFFF
-        ldg_op = isa.encode_ldg(0, 0, 0)[0] & 0xFFF
-        bra_idx = [i for i, (lo, _) in enumerate(k.insns) if (lo & 0xFFF) == bra_op]
-        ldg_idx = [i for i, (lo, _) in enumerate(k.insns) if (lo & 0xFFF) == ldg_op]
-        assert bra_idx and ldg_idx and bra_idx[0] < ldg_idx[0], f"guarded store with nested ldg must branch before LDG (bra={bra_idx}, ldg={ldg_idx})"
+    res, blob, _ = compile_src(src)
+    assert res.returncode == 0, res.stderr
+    insns = kernel_insns(blob, "guarded_load_store")
+    bra_idx = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFF) == 0x947]
+    ldg_idx = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFF) == 0x981]
+    assert bra_idx and ldg_idx and bra_idx[0] < ldg_idx[0], f"guarded store with nested ldg must branch before LDG (bra={bra_idx}, ldg={ldg_idx})"
 
 
 def verify_compiler_audit_fixes():
-    sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "sklc"))
-    sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "skl2c"))
-    import isa_sm121 as isa
-    from codegen import compile_program
-    from skl2_frontend import Skl2CompileError, load_unit
-    from skl2_lower import lower_unit
-
-    def compile_one(src):
-        with tempfile.TemporaryDirectory() as tmp:
-            p = pathlib.Path(tmp) / "t.skl2"
-            p.write_text(src, encoding="utf-8")
-            return compile_program(lower_unit(load_unit([str(p)], search_roots=[str(ROOT / "skl2")])), strict_reg_budget=True)[0]
+    def compile_one_insns(src, kname):
+        res, blob, _ = compile_src(src)
+        assert res.returncode == 0, f"{kname} failed: {res.stderr}"
+        return kernel_insns(blob, kname)
 
     def stall_between(insns, i_from, i_to):
         return sum((insns[k][1] >> 41) & 0xF for k in range(i_from, i_to))
 
     # SP-COMP-01: Uniform-register stall tracking (UMOV->QMMA, ULEA->STS/LDS) & ALU->MMA stall
-    k_qmma = compile_one("""kernel[32, 64] qmma_ur_stall(global f32* out) {
+    qmma_insns = compile_one_insns("""kernel[32, 64] qmma_ur_stall(global f32* out) {
     reg u32x4 a = pack_u32x4(0x38383838, 0x38383838, 0x38383838, 0x38383838);
     reg u32x2 b = pack_u32x2(0x38383838, 0x38383838);
     reg u32 sc = 0x8281807F;
@@ -491,41 +449,41 @@ def verify_compiler_audit_fixes():
     d = qmma_mxf8_e4m3(a, b, d, sc, sc, 1, 2);
     if (tid_x() == 0) { stg32(out, f32_as_u32(d[0])); }
 }
-""")
-    umov_idxs = [i for i, (lo, _) in enumerate(k_qmma.insns) if (lo & 0xFFFF) == 0x7882]
-    qmma_idxs = [i for i, (lo, _) in enumerate(k_qmma.insns) if (lo & 0xFFFF) == 0x747A]
+""", "qmma_ur_stall")
+    umov_idxs = [i for i, (lo, _) in enumerate(qmma_insns) if (lo & 0xFFFF) == 0x7882]
+    qmma_idxs = [i for i, (lo, _) in enumerate(qmma_insns) if (lo & 0xFFFF) == 0x747A]
     assert len(umov_idxs) == 2 and len(qmma_idxs) == 2
-    assert stall_between(k_qmma.insns, umov_idxs[0], qmma_idxs[0]) >= 6
-    assert stall_between(k_qmma.insns, qmma_idxs[0], umov_idxs[1]) >= 6
-    assert stall_between(k_qmma.insns, umov_idxs[1], qmma_idxs[1]) >= 6
-    mov_sc = [i for i, (lo, _) in enumerate(k_qmma.insns) if (lo & 0xFFF) == 0x802 and ((lo >> 32) & 0xFFFFFFFF) == 0x8281807F]
-    assert mov_sc and stall_between(k_qmma.insns, mov_sc[0], qmma_idxs[0]) >= 8
+    assert stall_between(qmma_insns, umov_idxs[0], qmma_idxs[0]) >= 6
+    assert stall_between(qmma_insns, qmma_idxs[0], umov_idxs[1]) >= 6
+    assert stall_between(qmma_insns, umov_idxs[1], qmma_idxs[1]) >= 6
+    mov_sc = [i for i, (lo, _) in enumerate(qmma_insns) if (lo & 0xFFF) == 0x802 and ((lo >> 32) & 0xFFFFFFFF) == 0x8281807F]
+    assert mov_sc and stall_between(qmma_insns, mov_sc[0], qmma_idxs[0]) >= 8
 
-    k_cl = compile_one("""@cluster(4, 1, 1)
+    cl_insns = compile_one_insns("""@cluster(4, 1, 1)
 kernel[32, 32] cl_ur_stall(global u32* out) {
     shared u32 s[32];
     sts32(s, 0, 7);
     barrier();
     if (tid_x() == 0) { stg32(out, lds32(s, 0)); }
 }
-""")
-    ulea_idxs = [i for i, (lo, _) in enumerate(k_cl.insns) if (lo & 0xFFFF) == 0x7291]
-    sts_idxs = [i for i, (lo, _) in enumerate(k_cl.insns) if (lo & 0xFFF) == 0x988]
-    assert ulea_idxs and sts_idxs and stall_between(k_cl.insns, ulea_idxs[0], sts_idxs[0]) >= 6
+""", "cl_ur_stall")
+    ulea_idxs = [i for i, (lo, _) in enumerate(cl_insns) if (lo & 0xFFFF) == 0x7291]
+    sts_idxs = [i for i, (lo, _) in enumerate(cl_insns) if (lo & 0xFFF) == 0x988]
+    assert ulea_idxs and sts_idxs and stall_between(cl_insns, ulea_idxs[0], sts_idxs[0]) >= 6
 
     # SP-COMP-02: CS2R 64-bit globaltimer modifier bit (0x00015200) and even register pair
-    k_gt = compile_one("""kernel[32, 32] gt_check(global u64* out) {
+    gt_insns = compile_one_insns("""kernel[32, 32] gt_check(global u64* out) {
     reg u64 t = globaltimer_u64();
     if (tid_x() == 0) { stg64(out, t); }
 }
-""")
-    cs2r = [(lo, hi) for lo, hi in k_gt.insns if (lo & 0xFFFF) == 0x7805]
+""", "gt_check")
+    cs2r = [(lo, hi) for lo, hi in gt_insns if (lo & 0xFFFF) == 0x7805]
     assert len(cs2r) == 1
     assert (cs2r[0][1] & 0xFFFFFF) == 0x015200
     assert (((cs2r[0][0] >> 16) & 0xFF) & 1) == 0
 
     # SP-COMP-03: ptr_add 64-bit constant (negative and >= 4 GiB) and runtime u64 index with stride != 1
-    k_ptr = compile_one("""kernel[32, 48] ptr_add_64(u64 base, u64 idx64, u32 str32, global u64* out) {
+    ptr_insns = compile_one_insns("""kernel[32, 48] ptr_add_64(u64 base, u64 idx64, u32 str32, global u64* out) {
     if (tid_x() == 0) {
         stg64(ptr_add(out, 0, 8), ptr_add(base, -2, 8));
         stg64(ptr_add(out, 1, 8), ptr_add(base, 1073741824, 8));
@@ -534,62 +492,51 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
         stg64(ptr_add(out, 4, 8), ptr_add(base, idx64, str32));
     }
 }
-""")
-    iadd64_cnt = sum(1 for lo, _ in k_ptr.insns if (lo & 0xFFFF) == 0x7235)
+""", "ptr_add_64")
+    iadd64_cnt = sum(1 for lo, _ in ptr_insns if (lo & 0xFFFF) == 0x7235)
     assert iadd64_cnt >= 5, f"expected >=5 IADD64 in 64-bit ptr_add cases, got {iadd64_cnt}"
 
-    # SP-COMP-04: atomg_cas_u64 signed 24-bit encoding & bounds check
-    lo_neg, _ = isa.encode_atomg_cas_u64(2, 4, 6, 8, offset=-8)
-    assert ((lo_neg >> 40) & 0xFFFFFF) == 0xFFFFF8
-    lo_pos, _ = isa.encode_atomg_cas_u64(2, 4, 6, 8, offset=0x13888)
-    assert ((lo_pos >> 40) & 0xFFFFFF) == 0x013888
-    for bad_off in (-0x800001, 0x800000):
-        try:
-            isa.encode_atomg_cas_u64(2, 4, 6, 8, offset=bad_off)
-            raise AssertionError(f"encode_atomg_cas_u64 should reject offset {bad_off}")
-        except ValueError:
-            pass
-    k_cas = compile_one("""kernel[32, 32] cas_wide_off(global u64* p, global u64* out) {
+    # SP-COMP-04: atomg_cas_u64 signed 24-bit encoding & out-of-range fallback
+    cas_insns = compile_one_insns("""kernel[32, 32] cas_wide_off(global u64* p, global u64* out) {
     if (tid_x() == 0) {
         reg u64 a = atomg_cas_u64(ptr_add(p, -1, 8), 1, 2);
         reg u64 b = atomg_cas_u64(ptr_add(p, 1200000, 8), 1, 2);
-        stg64(out, a + b);
+        reg u64 c = atomg_cas_u64(ptr_add(p, 10001, 8), 1, 2);
+        stg64(out, a + b + c);
     }
 }
-""")
-    cas_insns = [lo for lo, _ in k_cas.insns if (lo & 0xFFF) == 0x3A9]
-    assert len(cas_insns) == 2
-    assert ((cas_insns[0] >> 40) & 0xFFFFFF) == 0xFFFFF8
-    assert ((cas_insns[1] >> 40) & 0xFFFFFF) == 0
+""", "cas_wide_off")
+    cas_ops = [lo for lo, _ in cas_insns if (lo & 0xFFF) == 0x3A9]
+    assert len(cas_ops) == 3
+    assert ((cas_ops[0] >> 40) & 0xFFFFFF) == 0xFFFFF8
+    assert ((cas_ops[1] >> 40) & 0xFFFFFF) == 0
+    assert ((cas_ops[2] >> 40) & 0xFFFFFF) == 80008
 
     # SP-COMP-05: IMAD.WIDE latency (fixed_lat=8, pipe="int64")
-    k_mw = compile_one("""kernel[32, 32] imad_wide_lat(u32 a, u32 b, global u32* out) {
+    mw_insns = compile_one_insns("""kernel[32, 32] imad_wide_lat(u32 a, u32 b, global u32* out) {
     reg u64 p = mul_wide_u32(a, b);
     reg u32 s = u64_lo(p) + u64_hi(p);
     if (tid_x() == 0) { stg32(out, s); }
 }
-""")
-    mw_idxs = [i for i, (lo, _) in enumerate(k_mw.insns) if (lo & 0xFFFF) in (0x7225, 0x7825)]
-    iadd_idxs = [i for i, (lo, _) in enumerate(k_mw.insns) if (lo & 0xFFF) == 0x210]
-    assert mw_idxs and iadd_idxs and stall_between(k_mw.insns, mw_idxs[0], iadd_idxs[0]) >= 8
+""", "imad_wide_lat")
+    mw_idxs = [i for i, (lo, _) in enumerate(mw_insns) if (lo & 0xFFFF) in (0x7225, 0x7825)]
+    iadd_idxs = [i for i, (lo, _) in enumerate(mw_insns) if (lo & 0xFFF) == 0x210]
+    assert mw_idxs and iadd_idxs and stall_between(mw_insns, mw_idxs[0], iadd_idxs[0]) >= 8
 
     # SP-COMP-07: Value-context && / || short-circuiting when RHS has memory load
-    k_sc = compile_one("""kernel[32, 32] val_short_circuit(global u32* p, u32 n, global u32* out) {
+    sc_insns = compile_one_insns("""kernel[32, 32] val_short_circuit(global u32* p, u32 n, global u32* out) {
     reg u32 tid = tid_x();
     reg u32 a = (tid < n) && (ldg32_stream(ptr_add(p, tid, 4)) > 0);
     reg u32 b = (tid >= n) || (ldg32_stream(ptr_add(p, tid, 4)) == 0);
     stg32(ptr_add(out, tid, 4), a + b);
 }
-""")
-    bra_op = isa.encode_bra(0)[0] & 0xFFF
-    ldg_op = isa.encode_ldg(0, 0, 0)[0] & 0xFFF
-    bra_idxs = [i for i, (lo, _) in enumerate(k_sc.insns) if (lo & 0xFFF) == bra_op]
-    ldg_idxs = [i for i, (lo, _) in enumerate(k_sc.insns) if (lo & 0xFFF) == ldg_op]
+""", "val_short_circuit")
+    bra_idxs = [i for i, (lo, _) in enumerate(sc_insns) if (lo & 0xFFF) == 0x947]
+    ldg_idxs = [i for i, (lo, _) in enumerate(sc_insns) if (lo & 0xFFF) == 0x981]
     assert len(ldg_idxs) == 2 and any(b < ldg_idxs[0] for b in bra_idxs) and any(ldg_idxs[0] < b < ldg_idxs[1] for b in bra_idxs)
 
     # SP-COMP-08: Per-lane & CFG definite-assignment soundness
-    # Valid partial-lane write + read of initialized lane, full if/else init, and return-else init
-    compile_one("""kernel[32, 32] uninit_ok(u32 n, global f32* out) {
+    compile_one_insns("""kernel[32, 32] uninit_ok(u32 n, global f32* out) {
     reg f32x4 v;
     v.x = 1.0f;
     reg f32 a = v.x;
@@ -599,7 +546,7 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
     if (tid_x() < n) { y = 3; } else { return; }
     if (tid_x() == 0) { stg32(out, f32_as_u32(a) + x + y); }
 }
-""")
+""", "uninit_ok")
     bad_cases = [
         ("partial_lane_read_other", """kernel[32, 32] k(global f32* out) { reg f32x4 v; v.x = 1.0f; stg32(out, f32_as_u32(v.y)); }"""),
         ("partial_lane_read_whole", """kernel[32, 32] k(global f32* out) { reg f32x4 v; v.x = 1.0f; reg f32x4 w = v; stg32(out, f32_as_u32(w.x)); }"""),
@@ -609,11 +556,9 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
         ("while_loop_zero_trip", """kernel[32, 32] k(u32 n, global u32* out) { reg u32 x; reg u32 m = n; while (m > 0) { x = m; m -= 1; } stg32(out, x); }"""),
     ]
     for label, bad_src in bad_cases:
-        try:
-            compile_one(bad_src)
-            raise AssertionError(f"SP-COMP-08 expected E_UNINIT for {label}")
-        except Skl2CompileError as e:
-            assert e.code == "E_UNINIT", f"SP-COMP-08 {label}: expected E_UNINIT, got {e.code}"
+        res, _, _ = compile_src(bad_src)
+        assert res.returncode != 0, f"SP-COMP-08 expected E_UNINIT for {label}, but succeeded"
+        assert "error[E_UNINIT]:" in res.stderr, f"SP-COMP-08 {label}: expected E_UNINIT, got {res.stderr}"
 
 
 def main():
