@@ -1,2 +1,0 @@
-+340
-qwen38 Blackwell (sm_121a) P1 decode, P3 batch and 5c optimizer: retired all __global__ CUDA kernels in qwen38_hybrid_stage.cuh to skl2 native sm_121a cubins (residual host orchestration budget only).

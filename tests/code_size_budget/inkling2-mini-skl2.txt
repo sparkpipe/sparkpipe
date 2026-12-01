@@ -1,2 +1,0 @@
-+2941
-Inkling-2-Mini pure-skl2 NVRM family: 39 Blackwell skl2 kernels (FlashAttn-2 TC with kRelExtent=1024, NVFP4/MXFP8 m16/m32/m64 Tensor Core MoE, SplitK-32 decode attention, parallel short conv, vectorized AttnRes/norms), stage + serving adapter module, and pure-stdlib hybrid NVFP4+MXFP8 packer.

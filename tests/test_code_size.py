@@ -1565,10 +1565,10 @@ CEILING = 379779
 CEILING = 381622
 CEILING = 381652
 CEILING = 381715
-CEILING = 317144
-INFERENCE_CEILING = 200003
-SKL2_CEILING = 35697
-TOOLS_CEILING = 148618
+CEILING = 204643
+INFERENCE_CEILING = 149086
+SKL2_CEILING = 25009
+TOOLS_CEILING = 30548
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1583,7 +1583,7 @@ EXTENSIONS = {'.c', '.h', '.cu', '.cuh', '.py', '.mk', '.sh', '.skl2'}
 # build. The PRODUCTION version, once results say what we want, moves
 # out of experiments/ into the real tree and counts normally.
 EXCLUDED_COMPONENTS = {'tests', '.git', 'docs', 'build', 'qualification',
-                      '__pycache__', '.agents', 'devcycle', '.lane_cache',
+                      '__pycache__', '.agents', '.claude', 'devcycle', '.lane_cache',
                       'experiments', 'references'}
 # tools/devcycle holds host-recovery / fleet-ops scripts (GRUB staging,
 # fstab fastboot fix): operational infrastructure, not serving-engine

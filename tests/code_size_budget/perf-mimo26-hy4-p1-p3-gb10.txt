@@ -1,2 +1,0 @@
-+159
-Blackwell sm_121a P1 decode and P3 batch (B1-B64) + PF1024 optimizations for model-families/mimo26/source/mimo26_stage.cuh (SWA GQA decode kernel, persistent active-expert MXFP4 W1+W3+SiLU and W2 kernels, PDL finalize/residual, MMA thresholds); all hy4_stage.cuh CUDA kernels retired to unified skl2/kernels/.
