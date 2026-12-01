@@ -6,10 +6,11 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/project.cuh"
-#include "inference/kernels/attn_shard_prefill.cuh"
+#include "inference/kernels/project.h"
+#include "inference/kernels/attn_shard_prefill.h"
 #include "model-families/k3/source/k3_fast.h"
 #include "tests/cuda/k3_test_bridge.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define EXPAND_PAGE 64u
 #define EXPAND_LATENT 512u

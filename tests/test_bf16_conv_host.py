@@ -29,7 +29,7 @@ def reference(window, inputs, weights, slots, starts, counts, commit, float_weig
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--kernel', type=Path, default=ROOT/'inference/kernels/linear_attn.cuh')
+    parser.add_argument('--kernel', type=Path, default=ROOT/'inference/kernels/linear_attn.h')
     args = parser.parse_args()
     source = r'''
 #include "tests/host_cuda/lm_host_cuda.cuh"

@@ -6,6 +6,7 @@
 #include "sparkpipe/spark_device.h"
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 
 #define ARGUMENTS_BYTES 256u
 #define ARGUMENTS_SLOTS 16u

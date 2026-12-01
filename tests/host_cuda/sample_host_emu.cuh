@@ -1,8 +1,8 @@
 #pragma once
 
 #include "inference/kernels/dependent_launch.cuh"
-#include "inference/kernels/head.cuh"
-#include "inference/kernels/kernel_math.cuh"
+#include "inference/kernels/head.h"
+#include "inference/kernels/kernel_math.h"
 #include "include/sparkpipe/spark_sampling.h"
 #include <stdint.h>
 

@@ -17,8 +17,9 @@ float lm_quant_shared[LM_HOST_SHARED_BYTES / sizeof(float)];
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
 
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/linear_attn.cuh"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/linear_attn.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define THREADS 1u
 #define ROWS 3u

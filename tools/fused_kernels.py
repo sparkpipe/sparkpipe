@@ -31,7 +31,7 @@ SHARED_ROOTS = ('include/', 'runtime/', 'inference/', 'node/', 'cache/', 'servin
 OPS = {
     'hc_sinkhorn_partials': {
         'body': 'LmHcSinkhornPartialTask',
-        'source': 'inference/kernels/hc.cuh',
+        'source': 'inference/kernels/hc.h',
         'replaces': 'LmHcSinkhornPartialKernel',
         'parameters': ('streams_count', 'streams', 'fn', 'partials', 'width'),
         'call': 'LmHcSinkhornPartialTask<{streams_count}>({streams}, {fn}, {partials}, {width}, item, row);',
@@ -39,7 +39,7 @@ OPS = {
     },
     'hc_sinkhorn_row': {
         'body': 'LmHcSinkhornRow',
-        'source': 'inference/kernels/hc.cuh',
+        'source': 'inference/kernels/hc.h',
         'replaces': 'LmHcSinkhornKernel',
         'parameters': ('streams_count', 'partials', 'scale', 'base', 'pre', 'post', 'comb', 'width', 'rms_epsilon', 'iterations', 'epsilon'),
         'call': ('LmHcSinkhornRow<{streams_count}>({partials}, {scale}, {base}, {pre}, {post}, {comb}, {width}, {rms_epsilon}, {iterations}, '
@@ -48,7 +48,7 @@ OPS = {
     },
     'topk_route_row': {
         'body': 'LmTopkWarpsRow',
-        'source': 'inference/kernels/topk_warp.cuh',
+        'source': 'inference/kernels/topk_warp.h',
         'replaces': 'LmTopkWarpKernel and LmTopkWarpsKernel: one row\'s top-k routes and weights, on LM_TOPK_WARPS warps',
         'parameters': ('k', 'renormalise', 'transform', 'scores', 'n', 'indices', 'values', 'bias', 'logits', 'scale', 'fault'),
         'call': 'LmTopkWarpsRow<{k}, {renormalise}, {transform}>({scores}, {n}, {indices}, {values}, {bias}, {logits}, {scale}, {fault}, row);',

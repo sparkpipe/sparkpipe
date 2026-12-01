@@ -15,6 +15,7 @@
 #include "inference/kernels/mma.cuh"
 #include "inference/kernels/vec.cuh"
 #include "tests/cuda/test_family_geometries.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 static int g_failures = 0;
 

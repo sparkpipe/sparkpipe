@@ -41,7 +41,7 @@ OPEN = [248045, 846, 198]
 CLOSE = [248046, 198, 248045, 74455, 198, 248068, 271, 248069, 271]
 PROMPTS = (
     ("design", "docs/INFERENCE_OS_DESIGN.md", "Summarize the design described below in five short bullet points.\n\n", 1100),
-    ("code", "inference/kernels/linear_attn.cuh", "Review this CUDA header. Explain what it does and name one risk in it.\n\n", 1800),
+    ("code", "inference/kernels/linear_attn.h", "Review this CUDA header. Explain what it does and name one risk in it.\n\n", 1800),
     ("korean", "site/index-ko.html", "다음 글을 세 문장으로 요약해 주세요.\n\n", 700),
     ("rules", "sparkpipe_invariants.md", "Read these engineering rules, then say which two matter most for a new driver and why.\n\n", 2040),
 )

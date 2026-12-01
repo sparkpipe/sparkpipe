@@ -10,8 +10,9 @@ LmHostDim3 blockIdx, threadIdx, blockDim, gridDim;
 #include "inference/kernels/mma.cuh"
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
-#include "inference/kernels/kv.cuh"
-#include "inference/kernels/attn.cuh"
+#include "inference/kernels/kv.h"
+#include "inference/kernels/attn.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define THREADS 1u
 #define KV_HEADS 2u

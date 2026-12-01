@@ -2,45 +2,42 @@
 #define SPARKPIPE_K3_LAYER_H 1
 
 #include <math.h>
+#include <assert.h>
 #include <stdalign.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#include "runtime/gemm.cuh"
+#include "runtime/gemm.h"
 #include "runtime/launch.h"
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/route.cuh"
-#include "inference/kernels/project.cuh"
-#include "inference/kernels/project_chain.cuh"
-#include "inference/kernels/stream_gemm.cuh"
-#include "inference/kernels/skinny.cuh"
-#include "inference/kernels/cell_mma.cuh"
-#include "inference/kernels/topk_warp.cuh"
-#include "inference/kernels/attn.cuh"
-#include "inference/kernels/linear_attn.cuh"
-#include "inference/kernels/head.cuh"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/route.h"
+#include "inference/kernels/project.h"
+#include "inference/kernels/project_chain.h"
+#include "inference/kernels/stream_gemm.h"
+#include "inference/kernels/skinny.h"
+#include "inference/kernels/cell_mma.h"
+#include "inference/kernels/topk_warp.h"
+#include "inference/kernels/attn.h"
+#include "inference/kernels/linear_attn.h"
+#include "inference/kernels/head.h"
 #include "sparkpipe/spark_head_screen.h"
-#include "inference/kernels/kv.cuh"
-#include "inference/kernels/attn_shard.cuh"
-#include "inference/kernels/attn_shard_prefill.cuh"
-#include "inference/kernels/index_score.cuh"
-#include "inference/kernels/index_select.cuh"
-#include "inference/kernels/gqa_shard.cuh"
+#include "inference/kernels/kv.h"
+#include "inference/kernels/attn_shard.h"
+#include "inference/kernels/attn_shard_prefill.h"
+#include "inference/kernels/index_score.h"
+#include "inference/kernels/index_select.h"
+#include "inference/kernels/gqa_shard.h"
 #include "model-families/k3/source/config.h"
 #include "model-families/k3/source/generated_config.h"
 #include "sparkpipe/spark_gpu.h"
 #if !defined(LM_HOST_CUDA_PRELUDE) && defined(LM_GPU_LAUNCH_ACTIVE)
-#include "inference/kernels/attn_prefill.cuh"
+#include "inference/kernels/attn_prefill.h"
 #include "model-families/k3/source/k3_fast.h"
 #endif
 
 #include "model-families/k3/source/launch_shape.h"
 
-#ifdef __cplusplus
 #define K3_LAYER_ASSERT static_assert
-#else
-#define K3_LAYER_ASSERT _Static_assert
-#endif
 
 typedef struct K3IndexCandidate { uint32_t x; uint32_t y; } K3IndexCandidate;
 

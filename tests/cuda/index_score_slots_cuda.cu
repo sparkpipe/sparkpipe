@@ -5,10 +5,11 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/index_score.cuh"
+#include "inference/kernels/index_score.h"
 #include "tests/cuda_helpers/kv_device.cuh"
 #include "tests/cuda_helpers/inference/kernels/mma.cuh"
 #include "inference/kernels/mma.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define SLOTS_PAGE 64u
 #define SLOTS_DIM 128u

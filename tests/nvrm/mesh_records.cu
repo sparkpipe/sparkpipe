@@ -4,6 +4,7 @@
 
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 #include "sparkpipe/spark_tp_mesh_kernels.h"
 
 #define RECORDS_PREV_TAG 0x1234ull

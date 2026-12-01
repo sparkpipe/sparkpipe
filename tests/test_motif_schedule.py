@@ -14,6 +14,8 @@ PROGRAM = r"""
 #include <string>
 #include <vector>
 #include "sparkpipe/spark_motif_family.h"
+#define LM_LEGACY_CPP_SHIMS_MINIMAL 1
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 static std::vector<std::string> trace;
 static uint32_t fail_at = UINT32_MAX;
@@ -62,7 +64,7 @@ class MotifScheduleTest(unittest.TestCase):
         source = Path(cls.directory.name) / "schedule.cpp"
         source.write_text(PROGRAM)
         cls.binary = Path(cls.directory.name) / "schedule"
-        build = subprocess.run([CXX, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Imodel-families/motif/include", str(source), "-o",
+        build = subprocess.run([CXX, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I.", "-Iinclude", "-Imodel-families/motif/include", str(source), "-o",
                                 str(cls.binary)], cwd=ROOT, capture_output=True, text=True)
         if build.returncode != 0:
             raise AssertionError(build.stderr)

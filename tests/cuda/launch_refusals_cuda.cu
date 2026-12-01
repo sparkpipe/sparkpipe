@@ -6,9 +6,10 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/dense_rows.cuh"
-#include "inference/kernels/moe_experts.cuh"
-#include "inference/kernels/attn_shard_prefill.cuh"
+#include "inference/kernels/dense_rows.h"
+#include "inference/kernels/moe_experts.h"
+#include "inference/kernels/attn_shard_prefill.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define REFUSAL_PAGE 64u
 #define REFUSAL_LATENT 512u
@@ -83,26 +84,26 @@ int main(void)
 	routes.multiprocessors = 48u;
 	Refused("a dense small wave whose input is not a multiple of 8", [&]() {
 		return LmDenseRows<LmBf16Format>(weight, LmScaleTensorNone(), activation, output, (float *)0, 4u, 100u, 64u, 0u, 48u, (SparkGpuStream)0);
-	}, LM_LAUNCH_ERR_SHAPE, "dense rows: the skinny kernel refused 4 rows of a 64 x 100 projection", "inference/kernels/dense_rows.cuh");
+	}, LM_LAUNCH_ERR_SHAPE, "dense rows: the skinny kernel refused 4 rows of a 64 x 100 projection", "inference/kernels/dense_rows.h");
 	Refused("a row-exact dense wave whose input is not a multiple of 8", [&]() {
 		return LmDenseRows<LmBf16Format>(weight, LmScaleTensorNone(), activation, output, (float *)0, 40u, 100u, 64u, 1u, 48u, (SparkGpuStream)0);
-	}, LM_LAUNCH_ERR_SHAPE, "dense rows: the skinny kernel refused 40 rows of a 64 x 100 projection", "inference/kernels/dense_rows.cuh");
+	}, LM_LAUNCH_ERR_SHAPE, "dense rows: the skinny kernel refused 40 rows of a 64 x 100 projection", "inference/kernels/dense_rows.h");
 	routes.rows = 4u;
 	routes.routes = 32u;
 	Refused("a small expert wave whose input is not a multiple of 8", [&]() {
 		return LmLocalExpertsUp<LmBf16Format>(routes, weight, LmScaleTensorNone(), activation, output, 100u, 64u, (SparkGpuStream)0);
 	}, LM_LAUNCH_ERR_SHAPE, "local experts: the grouped skinny kernel refused 32 routes over 16 experts of a 64 x 100 projection",
-		"inference/kernels/moe_experts.cuh");
+		"inference/kernels/moe_experts.h");
 	routes.rows = 512u;
 	routes.routes = 4096u;
 	Refused("a large MXFP4 expert wave whose output is not a multiple of 32", [&]() {
 		return LmLocalExpertsUp<LmMxfp4>(routes, weight, LmScaleTensorNone(), activation, output, 4096u, 48u, (SparkGpuStream)0);
 	}, LM_LAUNCH_ERR_SHAPE, "local experts: the expert cell kernel refused 4096 routes over 16 experts of a 48 x 4096 projection",
-		"inference/kernels/moe_experts.cuh");
+		"inference/kernels/moe_experts.h");
 	Refused("a large MXFP4 expert down wave whose input is not a multiple of 32", [&]() {
 		return LmLocalExpertsDown<LmMxfp4>(routes, weight, LmScaleTensorNone(), activation, output, 2000u, 4096u, (SparkGpuStream)0);
 	}, LM_LAUNCH_ERR_SHAPE, "local experts: the expert cell kernel refused 4096 routes over 16 experts of a 4096 x 2000 projection",
-		"inference/kernels/moe_experts.cuh");
+		"inference/kernels/moe_experts.h");
 	{
 		LmKvShardView view;
 		memset(&view, 0, sizeof(view));
@@ -110,15 +111,15 @@ int main(void)
 		Refused("shard prefill attention over 40 heads", [&]() {
 			return LmLatentShardAttendHeadsLaunch<RefusalKv, LmKvShardView, REFUSAL_LATENT, REFUSAL_ROPE>(view, activation, 4096u, 4u, 40u, rows, rows, rows,
 				(const uint32_t *)0, 0u, 0u, 0.0625f, (float *)0x90000, 4096u, 4u, 1u, 64u, (SparkGpuStream)0);
-		}, SPARK_GPU_ERROR_INVALID_VALUE, "shard prefill attention: 40 heads over all ranks", "inference/kernels/attn_shard_prefill.cuh");
+		}, SPARK_GPU_ERROR_INVALID_VALUE, "shard prefill attention: 40 heads over all ranks", "inference/kernels/attn_shard_prefill.h");
 		Refused("shard prefill attention without row positions", [&]() {
 			return LmLatentShardAttendHeadsLaunch<RefusalKv, LmKvShardView, REFUSAL_LATENT, REFUSAL_ROPE>(view, activation, 4096u, 4u, 64u, rows, rows,
 				(const uint32_t *)0, (const uint32_t *)0, 0u, 0u, 0.0625f, (float *)0x90000, 4096u, 4u, 1u, 64u, (SparkGpuStream)0);
-		}, SPARK_GPU_ERROR_INVALID_VALUE, "shard prefill attention: the tensor-core kernel needs each row's position", "inference/kernels/attn_shard_prefill.cuh");
+		}, SPARK_GPU_ERROR_INVALID_VALUE, "shard prefill attention: the tensor-core kernel needs each row's position", "inference/kernels/attn_shard_prefill.h");
 		Refused("shard prefill attention over a selection list past shared memory", [&]() {
 			return LmLatentShardAttendHeadsLaunch<RefusalKv, LmKvShardView, REFUSAL_LATENT, REFUSAL_ROPE>(view, activation, 4096u, 4u, 64u, rows, rows, rows,
 				rows, 8192u, 0u, 0.0625f, (float *)0x90000, 4096u, 4u, 1u, 64u, (SparkGpuStream)0);
-		}, SPARK_GPU_ERROR_INVALID_VALUE, "shard prefill attention: 8192 selected positions need", "inference/kernels/attn_shard_prefill.cuh");
+		}, SPARK_GPU_ERROR_INVALID_VALUE, "shard prefill attention: 8192 selected positions need", "inference/kernels/attn_shard_prefill.h");
 	}
 	if ( failures != 0u )
 	{

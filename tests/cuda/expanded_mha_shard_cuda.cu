@@ -6,10 +6,11 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/project.cuh"
+#include "inference/kernels/project.h"
 #include "model-families/k3/source/k3_fast.h"
 #include "tests/cuda/k3_test_bridge.cuh"
-#include "inference/kernels/gqa_shard.cuh"
+#include "inference/kernels/gqa_shard.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define MHA_PAGE 64u
 #define MHA_LATENT 512u

@@ -4,7 +4,7 @@
 #include <cuda_fp16.h>
 #include <stdint.h>
 
-#include "inference/kernels/kernel_math.cuh"
+#include "inference/kernels/kernel_math.h"
 
 
 struct LmBf16 { static constexpr uint32_t kBits = 16u; };

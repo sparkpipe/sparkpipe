@@ -8,6 +8,7 @@
 
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 
 #define CROSS_COPY_BYTES (64ull << 20)
 #define CROSS_HOLD_NS 50000000ull

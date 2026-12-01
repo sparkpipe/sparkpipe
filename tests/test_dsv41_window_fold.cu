@@ -7,8 +7,9 @@
 #include <vector>
 #include "tests/cuda/dsv41_test_bridge.cuh"
 #include "tests/cuda/dsv41_flash_hc_reference.cuh"
-#include "inference/kernels/index_score.cuh"
+#include "inference/kernels/index_score.h"
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define DEGREE 16u
 #define LATENT 512u

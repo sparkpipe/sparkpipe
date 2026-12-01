@@ -3,7 +3,7 @@
 #include "runtime/launch.h"
 #include "inference/runner/allreduce_skl2.h"
 #include "sparkpipe/spark_tp_device_collective.h"
-#include "inference/kernels/kv_shard.cuh"
+#include "inference/kernels/kv_shard.h"
 #include "sparkpipe/spark_gpu.h"
 
 typedef void (*LmPassCollective)(void *context, void *stream, uint32_t operation, uint32_t rows, uint32_t row_elements, const void *send, void *receive);

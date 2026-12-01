@@ -3,6 +3,7 @@
 
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 
 #define AB_STATIC_WORDS 3072u
 #define AB_DYNAMIC_GRANT (96u * 1024u)

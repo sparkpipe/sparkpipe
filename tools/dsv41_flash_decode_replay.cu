@@ -9,6 +9,7 @@
 
 #include "sparkpipe/spark_dsv41_flash_stage_model.h"
 #include "tests/cuda/dsv41_stage_test_bridge.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 static __device__ __forceinline__ uint64_t LmWeightPrefetchExtent(const LmWeightPrefetchGroup *g, uint32_t n) { uint64_t e = 0u; for ( uint32_t s = 0u; s < n; s++ ) e += (g->bytes[s] + LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u) & ~(LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u); return(e); }
 static __device__ __forceinline__ void LmWeightPrefetchPiece(const LmWeightPrefetchGroup *g, uint32_t n, uint64_t p) { uint32_t s, l, pad; for ( s = 0u; s < n; s++ ) { l = g->bytes[s]; pad = (l + LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u) & ~(LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u); if ( p < pad ) break; p -= pad; } if ( s == n || p >= l ) return; l -= (uint32_t)p; l = l < LM_WEIGHT_PREFETCH_PIECE_BYTES ? l : LM_WEIGHT_PREFETCH_PIECE_BYTES; asm volatile("cp.async.bulk.prefetch.L2.global [%0], %1;" :: "l"(g->address[s] + p), "r"(l) : "memory"); }
 #define REPLAY_SLOTS 16u

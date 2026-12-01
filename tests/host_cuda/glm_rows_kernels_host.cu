@@ -4,18 +4,20 @@
 #include <assert.h>
 #include "inference/kernels/dtype.cuh"
 #define __CUDACC__ 1
-#include "inference/kernels/kv.cuh"
-#include "inference/kernels/gemm.cuh"
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/topk.cuh"
+#include "inference/kernels/kv.h"
+#include "inference/kernels/gemm.h"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/topk.h"
+#include "tests/host_cuda/route_host_skl2_emu.cuh"
 #include "runtime/launch.h"
-#include "runtime/gemm.cuh"
+#include "runtime/gemm.h"
 #include "inference/kernels/tile.cuh"
 #include "tests/host_cuda/lm_host_threads.cuh"
 LmHostDim3 blockDim,gridDim;
-#include "inference/kernels/attn.cuh"
-#include "inference/kernels/head.cuh"
-#include "inference/kernels/project.cuh"
+#include "inference/kernels/attn.h"
+#include "inference/kernels/head.h"
+#include "inference/kernels/project.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define HOST_LATENT 512u
 #define HOST_PAGE 64u

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <math.h>
+#include <assert.h>
 #include <stdalign.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -13,22 +14,22 @@
 #include "sparkpipe/spark_tp_device_collective.h"
 #include "sparkpipe/spark_weight_codec.h"
 #include "inference/runner/stage_model_gpu.h"
-#include "inference/kernels/attn.cuh"
-#include "inference/kernels/dense_rows.cuh"
-#include "inference/kernels/gqa_shard.cuh"
-#include "inference/kernels/kv.cuh"
-#include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/linear_attn.cuh"
-#include "inference/kernels/moe_experts.cuh"
-#include "inference/kernels/moe_local.cuh"
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/project.cuh"
-#include "inference/kernels/route.cuh"
-#include "inference/kernels/skinny.cuh"
-#include "inference/kernels/stream_gemm.cuh"
-#include "inference/kernels/topk_warp.cuh"
+#include "inference/kernels/attn.h"
+#include "inference/kernels/dense_rows.h"
+#include "inference/kernels/gqa_shard.h"
+#include "inference/kernels/kv.h"
+#include "inference/kernels/kv_shard.h"
+#include "inference/kernels/linear_attn.h"
+#include "inference/kernels/moe_experts.h"
+#include "inference/kernels/moe_local.h"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/project.h"
+#include "inference/kernels/route.h"
+#include "inference/kernels/skinny.h"
+#include "inference/kernels/stream_gemm.h"
+#include "inference/kernels/topk_warp.h"
 #include "inference/kernels/weight_codec.h"
-#include "runtime/gemm.cuh"
+#include "runtime/gemm.h"
 #include "sparkpipe/spark_qwen38_family.h"
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_qwen38_embedded.h"
@@ -145,11 +146,7 @@ typedef struct QwenBf16MultiArgs
 	uint32_t rows, input_dim;
 } QwenBf16MultiArgs;
 
-#ifdef __cplusplus
 #define QH_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
-#else
-#define QH_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
-#endif
 QH_STATIC_ASSERT(sizeof(QwenPrefillSeqPlan) == 1804u, "QwenPrefillSeqPlan matches skl2 blob[1804, 4]");
 QH_STATIC_ASSERT(sizeof(QwenBf16MultiArgs) == 96u, "QwenBf16MultiArgs matches skl2 blob[96, 8]");
 QH_STATIC_ASSERT(sizeof(LmKvShardView) == 56u, "LmKvShardView matches skl2 blob[56, 8]");

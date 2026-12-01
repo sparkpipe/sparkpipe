@@ -4,13 +4,14 @@
 #include <vector>
 #include <algorithm>
 
-#include "runtime/gemm.cuh"
-#include "inference/kernels/route.cuh"
-#include "inference/kernels/skinny.cuh"
-#include "inference/kernels/stream_gemm.cuh"
+#include "runtime/gemm.h"
+#include "inference/kernels/route.h"
+#include "inference/kernels/skinny.h"
+#include "inference/kernels/stream_gemm.h"
 #include "inference/kernels/weight_codec.h"
-#include "inference/kernels/moe_local.cuh"
-#include "inference/kernels/moe_experts.cuh"
+#include "inference/kernels/moe_local.h"
+#include "inference/kernels/moe_experts.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define BENCH_MAX_ROWS 1024u
 #define BENCH_WEIGHT_BYTES (512ull << 20)

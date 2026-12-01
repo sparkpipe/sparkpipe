@@ -6,7 +6,8 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/norm.cuh"
+#include "inference/kernels/norm.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define GRID_ROWS 70000u
 #define GRID_THREADS 128u

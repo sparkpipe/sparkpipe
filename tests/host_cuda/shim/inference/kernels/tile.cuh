@@ -5,7 +5,7 @@
 #include "inference/kernels/frame_error.h"
 #include "inference/kernels/layout.h"
 #include "inference/kernels/mma.cuh"
-#include "inference/kernels/route.cuh"
+#include "inference/kernels/route.h"
 #include "inference/kernels/tma.cuh"
 #include <stdint.h>
 
@@ -175,7 +175,7 @@ static __device__ __forceinline__ void LmPipelineProduceIndirectA(
 	uint64_t source_offset;
 	static_assert(FormatA::kStoredBits % 8u == 0u,
 		"indirect activation staging requires byte-addressable rows");
-	static_assert(LmTileBytes(1u,FormatA::kTileK,FormatA::kStoredBits) % LM_SWIZZLE_CHUNK_BYTES == 0u,
+	static_assert(((FormatA::kTileK * FormatA::kStoredBits) / 8u) % LM_SWIZZLE_CHUNK_BYTES == 0u,
 		"indirect activation staging requires complete 16-byte chunks");
 	if constexpr ( INTERLEAVED_B )
 		LmPipelineProduceWeightInterleaved(a,b,tensor_map_b,stage_b,barrier,
@@ -241,7 +241,7 @@ static __device__ __forceinline__ void LmPipelineProduceManualA(
 		"the codec-free indirect path is LmPipelineProduceIndirectA");
 	static_assert(FormatA::kStoredBits % 8u == 0u,
 		"indirect activation staging requires byte-addressable rows");
-	static_assert(LmTileBytes(1u,FormatA::kTileK,FormatA::kStoredBits) % LM_SWIZZLE_CHUNK_BYTES == 0u,
+	static_assert(((FormatA::kTileK * FormatA::kStoredBits) / 8u) % LM_SWIZZLE_CHUNK_BYTES == 0u,
 		"indirect activation staging requires complete 16-byte chunks");
 	if ( threadIdx.x == 0u )
 	{

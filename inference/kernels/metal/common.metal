@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 #include "inference/kernels/metal/kernel_params.h"
-#include "inference/kernels/kernel_math.cuh"
+#include "inference/kernels/kernel_math.h"
 
 using namespace metal;
 

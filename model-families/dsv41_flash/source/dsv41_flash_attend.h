@@ -1,7 +1,7 @@
 #pragma once
 #define SPARKPIPE_DSV41_FLASH_ATTEND_H 1
 
-#include "inference/kernels/attn_shard_prefill.cuh"
+#include "inference/kernels/attn_shard_prefill.h"
 #include "dsv41_flash_stage_kernels.h"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"

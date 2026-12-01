@@ -4,8 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "runtime/gemm.cuh"
+#include "runtime/gemm.h"
 #include "inference/kernels/formats/mxfp4.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 static uint16_t HostFloatToBf16(float f)
 {

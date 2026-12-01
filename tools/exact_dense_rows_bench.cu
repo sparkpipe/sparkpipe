@@ -1,4 +1,4 @@
-#include "inference/kernels/skinny.cuh"
+#include "inference/kernels/skinny.h"
 #include "inference/kernels/weight_codec.h"
 #include "sparkpipe/spark_glm52_model.h"
 #include "sparkpipe/spark_hy4_tp16_stage_model.h"
@@ -8,6 +8,7 @@
 #include <string.h>
 #include <type_traits>
 #include <vector>
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define DB_REPEATS 10u
 #define DB_TRIALS 9u

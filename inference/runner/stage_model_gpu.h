@@ -15,7 +15,7 @@
 #include "sparkpipe/spark_weightd_lazy_pack.h"
 #include "sparkpipe/spark_weightd_manifest.h"
 #include "sparkpipe/spark_gpu.h"
-#include "inference/kernels/kv_shard.cuh"
+#include "inference/kernels/kv_shard.h"
 
 #define CUDA_STAGE_SLICE_ALIGNMENT 256u
 #define CUDA_STAGE_MAX_TENSORS 48u

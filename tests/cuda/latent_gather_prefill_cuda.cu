@@ -6,7 +6,8 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/attn_shard_prefill.cuh"
+#include "inference/kernels/attn_shard_prefill.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define GATHER_PAGE 64u
 #define GATHER_LATENT 512u

@@ -5,10 +5,11 @@
 
 #include <cuda_bf16.h>
 
-#include "runtime/gemm.cuh"
-#include "inference/kernels/route.cuh"
-#include "inference/kernels/moe_local.cuh"
-#include "inference/kernels/moe_experts.cuh"
+#include "runtime/gemm.h"
+#include "inference/kernels/route.h"
+#include "inference/kernels/moe_local.h"
+#include "inference/kernels/moe_experts.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #if !defined(BENCH_EXPERTS) || !defined(BENCH_TOP_K) || !defined(BENCH_HIDDEN) || !defined(BENCH_INTER)
 #error "expert_gemm_bench takes its shape from the build: -DBENCH_EXPERTS, -DBENCH_TOP_K, -DBENCH_HIDDEN and -DBENCH_INTER"

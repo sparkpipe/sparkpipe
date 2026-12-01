@@ -6,8 +6,9 @@
 #include <type_traits>
 #include <vector>
 #include "runtime/launch.h"
-#include "inference/kernels/skinny.cuh"
+#include "inference/kernels/skinny.h"
 #include "inference/kernels/weight_codec.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define REQUIRE(condition) do { if ( !(condition) ) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #condition); exit(1); } } while ( 0 )
 #define CUDA(call) REQUIRE((call) == cudaSuccess)

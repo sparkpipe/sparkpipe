@@ -16,8 +16,9 @@ float lm_quant_shared[LM_HOST_SHARED_BYTES / sizeof(float)];
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
 
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/topk.cuh"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/topk.h"
+#include "tests/host_cuda/route_host_skl2_emu.cuh"
 
 #define EXPERTS 32u
 #define TOP_K 6u

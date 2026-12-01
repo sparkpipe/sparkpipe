@@ -7,6 +7,7 @@
 
 #include "glm5_next_stage.cuh"
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define BENCH_WARMUP 5u
 #define BENCH_ITERS 20u

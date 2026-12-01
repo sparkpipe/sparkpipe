@@ -107,7 +107,7 @@ REFUSALS = (
     ("threads is a multiple of 32", lambda plan, kernel: kernel.update(threads=100)),
     ("twice", lambda plan, kernel: kernel["arguments"].append(dict(kernel["arguments"][0]))),
     ("is in the shared catalogue already", lambda plan, kernel: plan["ops"].update(hc_sinkhorn_row=model_op(plan))),
-    ("declares only its model's own ops", lambda plan, kernel: model_op(plan).update(source="inference/kernels/hc.cuh")),
+    ("declares only its model's own ops", lambda plan, kernel: model_op(plan).update(source="inference/kernels/hc.h")),
     ("takes a value expression only", lambda plan, kernel: scalar_fill(plan)),
     ("is filled from an expression of its index", lambda plan, kernel: index_without_expression(plan)),
     ("outputs name arguments", lambda plan, kernel: constant_output(plan)),

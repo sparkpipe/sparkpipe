@@ -2,16 +2,17 @@
 #define SPARKPIPE_K3_FAST_H 1
 
 #include <stdalign.h>
+#include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#include "inference/kernels/cell_mma.cuh"
-#include "inference/kernels/gqa_shard.cuh"
-#include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/skinny.cuh"
-#include "inference/kernels/stream_gemm.cuh"
-#include "inference/kernels/topk_warp.cuh"
+#include "inference/kernels/cell_mma.h"
+#include "inference/kernels/gqa_shard.h"
+#include "inference/kernels/kv_shard.h"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/skinny.h"
+#include "inference/kernels/stream_gemm.h"
+#include "inference/kernels/topk_warp.h"
 #include "inference/kernels/weight_prefetch.h"
 #include "model-families/k3/source/config.h"
 #include "runtime/launch.h"
@@ -28,11 +29,7 @@
 #define K3_ATTN_BLOCK_SHARED 81920u
 #define K3_ATTNRES_PERSISTENT_BLOCKS 96u
 
-#ifdef __cplusplus
 #define K3_STATIC_ASSERT static_assert
-#else
-#define K3_STATIC_ASSERT _Static_assert
-#endif
 
 static inline int32_t K3MoeCellsMmaFastLaunch(const void *w1_weight, const void *w2_weight,
 	const uint16_t *latent_full_bf16, uint16_t *gate_up_bf16, uint16_t *intermediate_bf16, uint16_t *latent_bf16,

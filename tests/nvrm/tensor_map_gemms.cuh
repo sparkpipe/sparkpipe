@@ -6,8 +6,9 @@
 #include <vector>
 
 #include "sparkpipe/spark_gpu.h"
-#include "runtime/gemm.cuh"
+#include "runtime/gemm.h"
 #include "inference/kernels/weight_codec.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 static FILE *build_out;
 static int32_t build_status;

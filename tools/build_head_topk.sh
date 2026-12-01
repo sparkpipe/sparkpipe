@@ -3,7 +3,7 @@ CUDA=${CUDA_HOME:-/opt/cuda}
 ARCH="-gencode arch=compute_121a,code=sm_121a"
 [ -x "$CUDA/bin/nvcc" ] || { echo "no nvcc at $CUDA; run tools/get_cuda.sh"; exit 2; }
 cat > /tmp/lm_head_topk.cu <<'EOF'
-#include "inference/kernels/head.cuh"
+#include "inference/kernels/head.h"
 SparkGpuError SparkHeadTopkCheck(uint32_t tiles, uint32_t rows, SparkGpuStream stream,
 	const uint16_t *normed, const uint16_t *weight, const uint32_t *token_ids,
 	float *cand_score, uint32_t *cand_token, uint32_t *tok_out, float *sc_out, uint32_t hidden, uint32_t vocab)

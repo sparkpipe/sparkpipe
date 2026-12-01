@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <assert.h>
 #include "sparkpipe/spark_status.h"
 
 #define SPARK_WEIGHTD_RANGE_MANIFEST_VERSION 2u
@@ -57,14 +58,12 @@ typedef struct SparkWeightdPoolPlan
 
 #define SPARK_WEIGHTD_MANIFEST_RANGE_TABLE_BYTES (sizeof(SparkWeightdRange) + sizeof(SparkWeightdRangeGroup) + sizeof(SparkWeightdSpan) + SPARK_WEIGHTD_MANIFEST_GROUP_STATE_BYTES_MAX)
 
-#if !defined(__cplusplus)
-_Static_assert((uint64_t)SPARK_WEIGHTD_RANGE_COUNT_MAX * SPARK_WEIGHTD_MANIFEST_RANGE_TABLE_BYTES <= SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX,
+static_assert((uint64_t)SPARK_WEIGHTD_RANGE_COUNT_MAX * SPARK_WEIGHTD_MANIFEST_RANGE_TABLE_BYTES <= SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX,
     "SPARK_WEIGHTD_RANGE_COUNT_MAX must keep one manifest's host tables inside SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX");
-_Static_assert((uint64_t)SPARK_WEIGHTD_RANGE_COUNT_MAX * 2u * SPARK_WEIGHTD_MANIFEST_RANGE_TABLE_BYTES > SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX,
+static_assert((uint64_t)SPARK_WEIGHTD_RANGE_COUNT_MAX * 2u * SPARK_WEIGHTD_MANIFEST_RANGE_TABLE_BYTES > SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX,
     "SPARK_WEIGHTD_RANGE_COUNT_MAX is the largest power of two inside SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX");
-_Static_assert((SPARK_WEIGHTD_RANGE_COUNT_MAX & (SPARK_WEIGHTD_RANGE_COUNT_MAX - 1u)) == 0u,
+static_assert((SPARK_WEIGHTD_RANGE_COUNT_MAX & (SPARK_WEIGHTD_RANGE_COUNT_MAX - 1u)) == 0u,
     "SPARK_WEIGHTD_RANGE_COUNT_MAX is a power of two");
-#endif
 
 #ifdef __cplusplus
 extern "C" {

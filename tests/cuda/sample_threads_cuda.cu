@@ -5,6 +5,7 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/sample.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_THREADS 1024u
 #define PROBE_VOCAB 163840u

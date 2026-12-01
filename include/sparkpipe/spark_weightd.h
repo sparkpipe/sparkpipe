@@ -2,6 +2,7 @@
 
 
 #include <signal.h>
+#include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -345,41 +346,39 @@ static inline uint64_t SparkWeightdMeshRouteSpan(SparkWeightdMeshRoute route,uin
     *length = route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_FULL || bytes - begin < route.fields.slice_bytes ? bytes - begin : route.fields.slice_bytes;
     return(begin);
 }
-#if !defined(__cplusplus)
-_Static_assert(sizeof(SparkWeightdMeshWaitRequest) == SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES &&
+static_assert(sizeof(SparkWeightdMeshWaitRequest) == SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES &&
     offsetof(SparkWeightdMeshWaitRequest,ready) == 64u,
     "mesh wait request and ready occupy distinct cache lines");
-_Static_assert(sizeof(SparkWeightdMeshRoute) == sizeof(uint64_t),"mesh route is one doorbell word");
-_Static_assert(SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES <= SPARK_WEIGHTD_MESH_SLOT_BYTES - SPARK_WEIGHTD_MESH_SLOT_TRAILER_BYTES &&
+static_assert(sizeof(SparkWeightdMeshRoute) == sizeof(uint64_t),"mesh route is one doorbell word");
+static_assert(SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES <= SPARK_WEIGHTD_MESH_SLOT_BYTES - SPARK_WEIGHTD_MESH_SLOT_TRAILER_BYTES &&
     SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES < (UINT64_C(1) << 24u),"a peer route fills at most one receive slot payload");
-_Static_assert(SPARK_WEIGHTD_MESH_STAGING_BYTES <= UINT64_C(512) * 1024u * 1024u,"per-peer staging stays inside its node memory budget");
-_Static_assert(SPARK_WEIGHTD_MESH_WAIT_OFFSET % SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES == 0u &&
+static_assert(SPARK_WEIGHTD_MESH_STAGING_BYTES <= UINT64_C(512) * 1024u * 1024u,"per-peer staging stays inside its node memory budget");
+static_assert(SPARK_WEIGHTD_MESH_WAIT_OFFSET % SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES == 0u &&
     SPARK_WEIGHTD_MESH_WAIT_OFFSET - SPARK_WEIGHTD_MESH_DOORBELL_OFFSET +
     (uint64_t)SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS * SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES <=
     SPARK_WEIGHTD_MESH_DOORBELL_BYTES,"mesh wait requests fit the doorbell page");
-_Static_assert(SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS * \
+static_assert(SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS * \
     SPARK_WEIGHTD_MESH_DOORBELL_ENTRY_BYTES <= SPARK_WEIGHTD_MESH_DOORBELL_BYTES,
     "doorbell entries must fit the doorbell page");
-_Static_assert((SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS + 2u * \
+static_assert((SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS + 2u * \
         SPARK_WEIGHTD_MESH_BANDS) * SPARK_WEIGHTD_MESH_DOORBELL_ENTRY_BYTES <= \
     SPARK_WEIGHTD_MESH_DOORBELL_BYTES,
     "control cells must fit the doorbell page");
-_Static_assert((SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS + 2u * \
+static_assert((SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS + 2u * \
         SPARK_WEIGHTD_MESH_BANDS) * SPARK_WEIGHTD_MESH_DOORBELL_ENTRY_BYTES + \
     SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS * \
         SPARK_WEIGHTD_MESH_SHIPPED_CELL_BYTES <= \
     SPARK_WEIGHTD_MESH_DOORBELL_BYTES,
     "shipped cells must fit the doorbell page");
-_Static_assert(SPARK_WEIGHTD_MESH_DOORBELL_ALT_OFFSET - SPARK_WEIGHTD_MESH_DOORBELL_OFFSET +
+static_assert(SPARK_WEIGHTD_MESH_DOORBELL_ALT_OFFSET - SPARK_WEIGHTD_MESH_DOORBELL_OFFSET +
     (uint64_t)SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS * SPARK_WEIGHTD_MESH_DOORBELL_ENTRY_BYTES <=
     SPARK_WEIGHTD_MESH_DOORBELL_BYTES && SPARK_WEIGHTD_MESH_DOORBELL_ALT_OFFSET % 8u == 0u,
     "alternate doorbell cells fit the doorbell page");
-_Static_assert((SPARK_WEIGHTD_MESH_SLOTS_PER_RANK & (SPARK_WEIGHTD_MESH_SLOTS_PER_RANK - 1u)) == 0u &&
+static_assert((SPARK_WEIGHTD_MESH_SLOTS_PER_RANK & (SPARK_WEIGHTD_MESH_SLOTS_PER_RANK - 1u)) == 0u &&
     SPARK_WEIGHTD_MESH_SLOTS_PER_RANK >= 4u,"a rank's slot ring is a power of two deep enough for three pipelined pieces in flight");
-_Static_assert(SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES % 16u == 0u &&
+static_assert(SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES % 16u == 0u &&
     2u * SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES <= SPARK_WEIGHTD_MESH_SLOT_BYTES - 16u,
     "half-slot payloads end below both half tails");
-#endif
 
 static inline uint32_t SparkWeightdMeshRewireNeeded(uint64_t record_boot_ns,
     uint64_t wired_boot_ns,uint32_t send_qp_in_rts,uint32_t recv_qp_in_rts)
@@ -398,11 +397,9 @@ static inline uint32_t SparkWeightdMeshRewireNeeded(uint64_t record_boot_ns,
 #define SPARK_WEIGHTD_EXPERT_MANIFEST_VERSION 1u
 
 #define SPARK_WEIGHTD_EXPORT_BATCH_MAX 64u
-#if !defined(__cplusplus)
-_Static_assert(SPARK_WEIGHTD_EXPORT_BATCH_MAX <= 253u,
+static_assert(SPARK_WEIGHTD_EXPORT_BATCH_MAX <= 253u,
     "SPARK_WEIGHTD_EXPORT_BATCH_MAX must stay inside the kernel's "
     "SCM_MAX_FD (253): one EXPORT batch is one message's fd payload");
-#endif
 
 #define SPARK_WEIGHTD_MAP_CHUNK_COUNT_MAX 65536u
 #define SPARK_WEIGHTD_LEASE_SLOTS_BATCH_MAX 512u
@@ -626,9 +623,7 @@ typedef struct SparkWeightdIpcLeaseSlotsResult
     uint32_t slot_indices[SPARK_WEIGHTD_LEASE_SLOTS_BATCH_MAX];
 } SparkWeightdIpcLeaseSlotsResult;
 
-#if !defined(__cplusplus)
-_Static_assert(sizeof(SparkWeightdIpcLeaseSlotsResult) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,"lease slot batch exceeds IPC frame");
-#endif
+static_assert(sizeof(SparkWeightdIpcLeaseSlotsResult) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,"lease slot batch exceeds IPC frame");
 
 typedef struct SparkWeightdIpcEpochExport
 {
@@ -867,14 +862,13 @@ typedef struct SparkWeightdIpcMeshStatusResult
     uint8_t reserved_tail[2104];
 } SparkWeightdIpcMeshStatusResult;
 
-#if !defined(__cplusplus)
-_Static_assert(sizeof(SparkWeightdIpcMeshStatus) == 32u &&
+static_assert(sizeof(SparkWeightdIpcMeshStatus) == 32u &&
     sizeof(SparkWeightdMeshPeerStatus) == 64u &&
     sizeof(SparkWeightdMeshLaneStatus) == 48u &&
     sizeof(SparkWeightdIpcMeshStatusResult) == 4096u &&
     SPARK_WEIGHTD_MESH_MAX_LANES <= SPARK_WEIGHTD_MESH_STATUS_LANES &&
     sizeof(SparkWeightdIpcMeshStatusResult) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,"mesh status frame sizes are fixed for layout 1");
-_Static_assert(offsetof(SparkWeightdIpcMeshStatusResult,status) == 24u &&
+static_assert(offsetof(SparkWeightdIpcMeshStatusResult,status) == 24u &&
     offsetof(SparkWeightdIpcMeshStatusResult,layout) == 28u &&
     offsetof(SparkWeightdIpcMeshStatusResult,layout_compat) == 32u &&
     offsetof(SparkWeightdIpcMeshStatusResult,mesh_state) == 36u &&
@@ -886,7 +880,6 @@ _Static_assert(offsetof(SparkWeightdIpcMeshStatusResult,status) == 24u &&
     offsetof(SparkWeightdIpcMeshStatusResult,peers) == 200u &&
     offsetof(SparkWeightdIpcMeshStatusResult,lanes) == 1224u &&
     offsetof(SparkWeightdIpcMeshStatusResult,reserved_tail) == 1992u,"mesh status layout 1 offsets are fixed");
-#endif
 
 typedef struct SparkWeightdIpcEnsure
 {
@@ -954,9 +947,7 @@ typedef struct SparkWeightdIpcExportLeaseResult
 	uint32_t chunk_indices[SPARK_WEIGHTD_EXPORT_BATCH_MAX];
 } SparkWeightdIpcExportLeaseResult;
 
-#if !defined(__cplusplus)
-_Static_assert(sizeof(SparkWeightdIpcAcquire) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,"working set request exceeds IPC frame");
-#endif
+static_assert(sizeof(SparkWeightdIpcAcquire) <= SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX,"working set request exceeds IPC frame");
 
 typedef struct SparkWeightdIpcKvPoolAttach
 {
@@ -1066,12 +1057,10 @@ typedef struct SparkWeightdIpcKvSharedAttachResult
     uint32_t slot_count;
 } SparkWeightdIpcKvSharedAttachResult;
 
-#if !defined(__cplusplus)
-_Static_assert(sizeof(SparkWeightdIpcKvPoolAttach) == 152u && sizeof(SparkWeightdIpcKvPoolAttachResult) == 96u &&
+static_assert(sizeof(SparkWeightdIpcKvPoolAttach) == 152u && sizeof(SparkWeightdIpcKvPoolAttachResult) == 96u &&
     sizeof(SparkWeightdIpcKvPoolResize) == 40u && sizeof(SparkWeightdIpcKvPoolResizeResult) == 48u &&
     sizeof(SparkWeightdIpcKvPoolExport) == 40u && sizeof(SparkWeightdIpcKvPoolExportResult) == 40u &&
     sizeof(SparkWeightdIpcKvPoolStatus) == 32u && sizeof(SparkWeightdIpcKvPoolStatusResult) == 64u,"kv pool frames are fixed for ABI 14");
-#endif
 
 #define SPARK_WEIGHTD_HELD_PACK_COUNT_MAX 8u
 
@@ -1095,9 +1084,7 @@ typedef struct SparkWeightdIpcHoldResult
     uint32_t fd_staged;
 } SparkWeightdIpcHoldResult;
 
-#if !defined(__cplusplus)
-_Static_assert(sizeof(SparkWeightdIpcHold) == 1344u && sizeof(SparkWeightdIpcHoldResult) == 72u,"hold frames are fixed for ABI 17");
-#endif
+static_assert(sizeof(SparkWeightdIpcHold) == 1344u && sizeof(SparkWeightdIpcHoldResult) == 72u,"hold frames are fixed for ABI 17");
 
 #define SPARK_WEIGHTD_IPC_HEADER_BYTES ((uint32_t)sizeof(SparkWeightdIpcHeader))
 #define SPARK_WEIGHTD_IPC_HELLO_BYTES ((uint32_t)sizeof(SparkWeightdIpcHello))

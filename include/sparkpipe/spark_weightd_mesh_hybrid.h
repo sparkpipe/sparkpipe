@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <assert.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -94,12 +95,11 @@ typedef struct SparkWeightdMeshHybridCtrl
 #define SparkWeightdMeshHybridMetaNumBb(meta) ((uint32_t)(((uint64_t)(meta) >> 24u) & 0xffu))
 #define SparkWeightdMeshHybridMetaGrantGen(meta) ((uint32_t)((uint64_t)(meta) >> 32u))
 
-#if !defined(__cplusplus)
-_Static_assert(sizeof(SparkWeightdMeshHybridPeer) == 64u,
+static_assert(sizeof(SparkWeightdMeshHybridPeer) == 64u,
     "hybrid peer descriptor fits one cache line");
-_Static_assert(sizeof(SparkWeightdMeshHybridTrigger) == 64u,
+static_assert(sizeof(SparkWeightdMeshHybridTrigger) == 64u,
     "hybrid trigger occupies one cache line");
-_Static_assert(offsetof(SparkWeightdMeshHybridCtrl,cpu_mode) == 256u &&
+static_assert(offsetof(SparkWeightdMeshHybridCtrl,cpu_mode) == 256u &&
     offsetof(SparkWeightdMeshHybridCtrl,gpu_busy) == 320u &&
     offsetof(SparkWeightdMeshHybridCtrl,trigger) == 384u &&
     offsetof(SparkWeightdMeshHybridCtrl,gpu_pi) == 512u &&
@@ -108,7 +108,6 @@ _Static_assert(offsetof(SparkWeightdMeshHybridCtrl,cpu_mode) == 256u &&
     offsetof(SparkWeightdMeshHybridCtrl,cpu_issued_seq) == 1792u &&
     sizeof(SparkWeightdMeshHybridCtrl) == 1856u,
     "hybrid control block keeps CPU, GPU, trigger, credit, and peer lines isolated");
-#endif
 
 #ifdef __cplusplus
 }

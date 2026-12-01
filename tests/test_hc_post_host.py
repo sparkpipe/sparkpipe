@@ -21,7 +21,7 @@ def fp32(values):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--kernel', type=Path, default=ROOT/'inference/kernels/hc.cuh')
+    parser.add_argument('--kernel', type=Path, default=ROOT/'inference/kernels/hc.h')
     args = parser.parse_args()
     source = r'''
 #include "tests/host_cuda/lm_host_cuda.cuh"

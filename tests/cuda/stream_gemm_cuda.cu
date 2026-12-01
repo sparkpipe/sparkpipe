@@ -4,11 +4,12 @@
 #include <string.h>
 #include <vector>
 
-#include "runtime/gemm.cuh"
-#include "inference/kernels/route.cuh"
-#include "inference/kernels/skinny.cuh"
-#include "inference/kernels/stream_gemm.cuh"
+#include "runtime/gemm.h"
+#include "inference/kernels/route.h"
+#include "inference/kernels/skinny.h"
+#include "inference/kernels/stream_gemm.h"
 #include "inference/kernels/weight_codec.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_EXPERTS 256u
 #define PROBE_TOP_K 8u

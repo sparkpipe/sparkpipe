@@ -123,15 +123,15 @@ def owned_cuda_files() -> list[Path]:
     for root in CUDA_ROOTS:
         if not root.exists():
             continue
-        files.extend(root.rglob("*.cu"))
-        files.extend(root.rglob("*.cuh"))
+        files.extend(root.rglob("*.h"))
+        files.extend(root.rglob("*.c"))
     return sorted(set(files))
 
 
 def validate_scale_abi() -> None:
     scale = read("inference/kernels/scale.h")
-    gemm = read("inference/kernels/gemm.cuh")
-    runtime = read("runtime/gemm.cuh")
+    gemm = read("inference/kernels/gemm.h")
+    runtime = read("runtime/gemm.h")
 
     for encoding in (
         "LM_SCALE_ENCODING_NONE",
@@ -174,20 +174,21 @@ def validate_scale_abi() -> None:
 
 
 def validate_tma_contract() -> None:
-    gemm = read("inference/kernels/gemm.cuh")
-    runtime = read("runtime/gemm.cuh")
+    gemm = read("inference/kernels/gemm.h")
+    runtime = read("runtime/gemm.h")
 
     for retired in ("inference/kernels/tma.cuh", "inference/kernels/tile.cuh"):
         if (ROOT / retired).exists():
             raise AssertionError(f"retired CUDA helper still exists: {retired}")
-    require(gemm, "LmLinearSkl2Launch(", "skl2 linear/GEMM dispatcher")
+    require(gemm, "LmLinearSkl2GemmId(", "skl2 linear/GEMM dispatcher")
+    require(runtime, "LinearSkl2LaunchArgs(", "skl2 linear/GEMM launcher")
     require(runtime, "LinearSkl2_std_cell_mma_128(", "skl2 interleaved cell MMA dispatch")
     forbid(gemm, "__global__", "retired CUDA GEMM kernel")
     forbid(gemm, "__device__", "retired CUDA GEMM device helper")
 
 
 def validate_quantizer_writes() -> None:
-    norm = read("inference/kernels/norm.cuh")
+    norm = read("inference/kernels/norm.h")
 
     if (ROOT / "inference/kernels/mma.cuh").exists():
         raise AssertionError("retired CUDA helper still exists: inference/kernels/mma.cuh")
@@ -226,7 +227,7 @@ def validate_model_precision_contracts() -> None:
     ):
         require(
             codec,
-            f"LM_WEIGHT_CODEC(SPARK_WEIGHT_CODEC_{name},",
+            f"case SPARK_WEIGHT_CODEC_{name}:",
             f"generic {name} weight codec",
         )
 
@@ -259,9 +260,9 @@ def validate_k3_exact_replay() -> None:
     forbid(combined_code, "replay_beta_logit", "raw replay beta logits")
 
 def validate_grouped_moe_contract() -> None:
-    route = read("inference/kernels/route.cuh")
-    gemm = read("inference/kernels/gemm.cuh")
-    runtime = read("runtime/gemm.cuh")
+    route = read("inference/kernels/route.h")
+    gemm = read("inference/kernels/gemm.h")
+    runtime = read("runtime/gemm.h")
     mma_stdlib = read("skl2/stdlib/mma.skl2")
 
     require(route, "packed_rows != rows * top_k", "route cardinality validation")
@@ -269,25 +270,27 @@ def validate_grouped_moe_contract() -> None:
     forbid(route, "__device__", "retired CUDA route device helper")
     require(gemm, "const uint32_t *source_row_map;", "GEMM source-row map")
     require(mma_stdlib, "std_mma_load_a_tile(", "skl2 indirect activation stage")
-    require(runtime, "LmGemmWeightOnlyIndirectLaunch(", "weight-only indirect launcher")
+    require(runtime, "LmGemmWeightOnlyLaunchModeC(", "weight-only launcher")
     require(runtime, "src_map = indirect_a != 0u ? args->source_row_map : (const uint32_t *)0;", "indirect-A route map wiring")
 
 
 def validate_fragment_swizzle_contract() -> None:
+    gemm = read("inference/kernels/gemm.h")
+    require(gemm, "LmFormatInfo(LmWeightFormat fmt)", "pure-C format metadata table")
     for name in ("bf16", "fp8", "int8", "nvfp4", "mxfp4"):
         source = read(f"inference/kernels/formats/{name}.h")
-        require(source, "kTmaSwizzle = true;", f"{name} TMA swizzle descriptor")
         forbid(source, "__device__", f"{name} retired CUDA device helper")
+        forbid(source, "__cplusplus", f"{name} retired C++ shim")
 
 
 def validate_head_selection_contract() -> None:
-    head = read("inference/kernels/head.cuh")
+    head = read("inference/kernels/head.h")
     skl2_head = read("skl2/kernels/head.skl2")
 
-    require(head, "LmHeadCandidate(", "chunked candidate launcher")
-    require(head, "LmHeadCommit(", "chunked argmax commit launcher")
-    require(head, "LmHeadLogitsRows(", "full-logits launcher retained")
-    require(head, "LmHeadSoftmax(", "softmax launcher retained")
+    require(head, "LmHeadCandidateC(", "chunked candidate launcher")
+    require(head, "LmHeadCommitC(", "chunked argmax commit launcher")
+    require(head, "LmHeadLogitsRowsC(", "full-logits launcher retained")
+    require(head, "LmHeadSoftmaxC(", "softmax launcher retained")
     require(skl2_head, "head_candidate_256_1024_pdl_bf16", "SKL2 chunked candidate kernel")
     require(skl2_head, "head_commit_argmax_pdl_f32", "SKL2 chunked commit kernel")
     require(skl2_head, "head_logits_rows_pdl_bf16", "SKL2 full-logits kernel")

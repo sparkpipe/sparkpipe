@@ -12,8 +12,9 @@ float state_s[LM_HOST_SHARED_BYTES / sizeof(float)];
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/linear_attn.cuh"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/linear_attn.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define K_THREADS 1u
 #define K_KEY_DIM 8u

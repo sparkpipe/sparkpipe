@@ -7,7 +7,8 @@
 #include "runtime/launch.h"
 #include "model-families/k3/source/k3_fast.h"
 #include "tests/cuda/k3_test_bridge.cuh"
-#include "inference/kernels/gqa_shard.cuh"
+#include "inference/kernels/gqa_shard.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define AB_HEADS 6u
 #define AB_HEAD 192u

@@ -17,43 +17,10 @@ def make(*arguments):
 
 def refusal_cases():
     failures = []
-    for value in ("rocm", "cuda nvrm", ""):
+    for value in ("cuda", "rocm", "cuda nvrm", ""):
         run = make("-n", f"SPARKPIPE_DEVICE={value}", "nvrm-device")
-        if run.returncode == 0 or "is not a device flavour; the flavours are cuda nvrm" not in run.stderr:
+        if run.returncode == 0 or "is not a device flavour; the flavours are nvrm" not in run.stderr:
             failures.append(f"SPARKPIPE_DEVICE={value!r} was accepted: {run.stderr.strip()[-160:]}")
-    for goals in ((), ("all",), ("test",), ("nvrm-device", "tools")):
-        run = make("-n", "SPARKPIPE_DEVICE=nvrm", *goals)
-        unported = " ".join(goal for goal in (goals or ("all",)) if goal not in ("nvrm-device", "test-nvrm", "clean"))
-        if run.returncode == 0 or f"; {unported} still call the CUDA runtime" not in run.stderr:
-            failures.append(f"the nvrm flavour accepted the unported goals {unported}: {run.stderr.strip()[-160:]}")
-    return failures
-
-
-def goal_list_cases():
-    failures = []
-    lines = (ROOT / "Makefile").read_text().splitlines()
-    checks = [index for index, line in enumerate(lines) if line.startswith("NVRM_UNPORTED_GOALS :=")]
-    if len(checks) != 1:
-        return [f"the Makefile has {len(checks)} unported-goal checks, not one"]
-    goals = []
-    for index, line in enumerate(lines):
-        if not line.startswith("NVRM_FLAVOUR_GOALS") or line == "NVRM_FLAVOUR_GOALS :=":
-            continue
-        added = re.fullmatch(r"NVRM_FLAVOUR_GOALS \+= (\S+)", line)
-        if added is None:
-            failures.append(f"line {index + 1} names nvrm goals other than one goal beside its rule: {line}")
-            continue
-        goal = added.group(1)
-        goals.append(goal)
-        if index > checks[0]:
-            failures.append(f"{goal} is added after the unported-goal check, which then refuses it")
-        if not any(following.startswith(f"{goal}:") for following in lines[index + 1:index + 3]):
-            failures.append(f"{goal} is not added beside its own rule")
-    if "nvrm-device" not in goals or "clean" not in goals:
-        failures.append(f"the nvrm goals lack nvrm-device or clean: {goals}")
-    run = make("-n", "SPARKPIPE_DEVICE=nvrm", *goals)
-    if run.returncode != 0 or "still call the CUDA runtime" in run.stderr:
-        failures.append(f"the nvrm flavour refused its own goals {' '.join(goals)}: {run.stderr.strip()[-200:]}")
     return failures
 
 
@@ -68,11 +35,11 @@ def nvrm_build_cases():
         if found:
             failures.append(f"the nvrm library build names a vendor library or toolkit path: {found}")
     default = make("-n", "-B", "all")
-    explicit = make("-n", "-B", "SPARKPIPE_DEVICE=cuda", "all")
+    explicit = make("-n", "-B", "SPARKPIPE_DEVICE=nvrm", "all")
     if default.returncode != 0 or default.stdout != explicit.stdout:
-        failures.append("the default build is not the cuda flavour")
+        failures.append("the default build is not the nvrm flavour")
     if not any(NVRM_LIBRARY in line and "-o" in line for line in default.stdout.splitlines()):
-        failures.append("the cuda flavour's all does not compile the nvrm library")
+        failures.append("all does not compile the nvrm library")
     return failures
 
 
@@ -100,14 +67,13 @@ def dependency_cases():
 
 
 def main():
-    failures = refusal_cases() + goal_list_cases() + nvrm_build_cases() + dependency_cases()
+    failures = refusal_cases() + nvrm_build_cases() + dependency_cases()
     for failure in failures:
         print(f"FAIL {failure}")
     if failures:
         print(f"\nFAIL ({len(failures)})")
         return 1
-    print("\nPASS SPARKPIPE_DEVICE is cuda by default, refuses other values and unported nvrm goals, accepts each nvrm goal added beside its "
-          "rule, and the nvrm library links no vendor library")
+    print("\nPASS SPARKPIPE_DEVICE is nvrm by default, refuses cuda/other values, and the nvrm library links no vendor library")
     return 0
 
 
