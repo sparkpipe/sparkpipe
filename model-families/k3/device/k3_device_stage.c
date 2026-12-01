@@ -111,7 +111,7 @@ static uint32_t K3DeviceScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 		{ SparkDeviceStageMax(2u * ffn, SparkDeviceStageMax(3u * w, h)) * h * 2u, &s->base.stage.dequant }
 	};
 	uint32_t n = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan);
-	n = SparkDeviceStageAppendChannelDeltaScratch(&s->base.stage, w, v->kda_heads, K3_KDA_KEY_DIM, KD_DECAY_RANK, &s->delta, slices, n);
+	n = SparkDeviceStageAppendChannelDeltaScratch(&s->base.stage, &s->delta_shape, K3_KDA_LAYER_COUNT, KD_DECAY_RANK, &s->delta, slices, n);
 	n = SparkDeviceStageAppendRoutedScratch(&s->experts, r * K3_TOP_K, v->moe_rows, rh, slices, n);
 	if ( v->has_indexer != 0u )
 	{
@@ -385,6 +385,19 @@ static SparkStatus K3DeviceStep(void *model, const SparkStageRunnerStep *step, v
 	return SPARK_STATUS_OK;
 }
 
+static SparkStatus K3DeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *queue)
+{
+	K3DeviceState *s = (K3DeviceState *)model;
+	SparkDeviceStage *st = &s->base.stage;
+	SparkDeviceQueue *q = (SparkDeviceQueue *)queue;
+	SparkDeviceKeepTensors keep;
+	SparkStatus status = SparkDeviceStageKeepTables(st, step, kept, &keep);
+	for ( uint32_t i = 0u; i < K3_LAYERS && status == SPARK_STATUS_OK; i++ )
+		if ( K3DeviceIsKda(i) )
+			status = SparkDeviceChannelDeltaKeep(st, q, &s->delta_shape, &keep, &s->layers[i].delta, s->layers[i].recurrent_index, &s->delta);
+	return status;
+}
+
 static const SparkDeviceStageSpec k3_device_spec = { sizeof(K3DeviceState), 0u, K3DevicePreInit, K3DeviceShapes, K3DeviceConfigure,
 	K3DeviceRecurrentPools, K3DeviceScratchSlices, K3DeviceAfterReserve, K3DeviceBindWeights, 0, 0 };
 
@@ -400,6 +413,6 @@ static const K3DeviceVariant k31_pro_variants[4] = { KD_VARIANT("sparkpipe_k31_p
 	KD_VARIANT("sparkpipe_k31_pro_device", 4u, 1u), KD_VARIANT("sparkpipe_k31_pro_device", 8u, 1u) };
 
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkK3DeviceStageModelAt, K3, base, "sparkpipe_k3_device", "kimi-k3", &k3_device_spec, k3_variants,
-	SparkDeviceStageClose, K3DeviceStep, 0, K3DeviceBindDevice)
+	SparkDeviceStageClose, K3DeviceStep, K3DeviceKeepRows, K3DeviceBindDevice)
 SPARK_DEVICE_STAGE_DEFINE_TP4(SparkK31ProDeviceStageModelAt, K3, pro, "sparkpipe_k31_pro_device", "kimi-k3.1-pro", &k3_device_spec, k31_pro_variants,
-	SparkDeviceStageClose, K3DeviceStep, 0, K3DeviceBindDevice)
+	SparkDeviceStageClose, K3DeviceStep, K3DeviceKeepRows, K3DeviceBindDevice)

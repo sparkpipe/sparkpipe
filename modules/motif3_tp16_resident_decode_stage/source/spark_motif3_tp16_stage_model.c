@@ -25,7 +25,7 @@ const SparkStageRunnerModelInterface *SparkMotif3Tp16StageModel(void)
 		MotifKeepRows,
 		0,
 		0,
-		0,
+		SparkGpuStageCheckErrors,
 		0,
 		MotifStepBegin,
 		0,

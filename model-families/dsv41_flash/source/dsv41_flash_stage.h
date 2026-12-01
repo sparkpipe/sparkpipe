@@ -2474,7 +2474,8 @@ static SparkStatus D41MoeExchanged(D41ModelState *state, const D41Layer *layer, 
 	if ( LmRouteBuildC(held != 0u ? D41_HELD_EXPERTS + 1u : D41_LOCAL_EXPERTS + 1u, state->route_expert, rows, routes, D41_TOPK, state->group_row_offset,
 		state->route_packed_row, state->route_source_token, 2u * D41_MOE_INTER, D41_HIDDEN, D41_GEMM_TILE_N, D41_GEMM_TILE_N, state->tile_prefix_up, state->tile_prefix_down, stream) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	(void)LmPackedRouteWeightLaunch(state->route_packed_row, state->route_weight, state->packed_weight, routes, stream);
+	if ( LmPackedRouteWeightLaunch(state->route_packed_row, state->route_weight, state->packed_weight, routes, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	(void)D41FinalizeMapLaunchC(D41_TP, D41Grid1((rows + 255u) / 256u), stream, state->route_expert, state->route_packed_row, state->exchange_received.first, state->exchange_rows, D41_TOPK, groups, rows, D41_CELL_MX_MAPPED, state->route_output_row);
 	(void)D41RecordPlaceLaunchC(D41_TP, D41Grid1((routes + 255u) / 256u), stream, state->route_source_token, routes, state->exchange_received.first, state->exchange_rows);
 	D41CellMxCodes received = D41CellMxPacked((const uint8_t *)state->moe_received, (const uint8_t *)state->moe_received + D41_HIDDEN, D41_HIDDEN);
@@ -2683,7 +2684,8 @@ static SparkStatus D41MoeWhole(D41ModelState *state, const D41Layer *layer, cons
 			state->route_packed_row, state->route_source_token, 2u * D41_MOE_INTER, D41_HIDDEN, D41_GEMM_TILE_N, D41_GEMM_TILE_N, state->tile_prefix_up,
 			state->tile_prefix_down, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		(void)LmPackedRouteWeightLaunch(state->route_packed_row, state->route_weight, state->packed_weight, routes, stream);
+		if ( LmPackedRouteWeightLaunch(state->route_packed_row, state->route_weight, state->packed_weight, routes, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	const uint32_t fast_r16_moe = D41_ROWS && state->dump == 0 && (rows <= 12u || state->row_invariant != 0u) ? 1u : 0u;
 	const uint32_t split_mx = split != 0u && in_mx != 0u && D41MxReady(&state->mx, rows, split_width, state->row_invariant) != 0u ? 1u : 0u;
@@ -2759,7 +2761,8 @@ static SparkStatus D41MoeWhole(D41ModelState *state, const D41Layer *layer, cons
 		(void)D41SumSourcesF32LaunchC(D41Grid1(D41Blocks((uint64_t)rows * D41_HIDDEN / 8u)), stream, (const float *)state->moe_gathered, state->partial, (uint64_t)rows * D41_HIDDEN, D41_TP);
 		return D41Launched();
 	}
-	(void)LmMoeLocalFinalizeLaunch(state->expert_slice, state->route_packed_row, state->route_expert, state->shared_out, state->moe_final, rows, D41_TOPK, groups, D41_HIDDEN, stream);
+	if ( LmMoeLocalFinalizeLaunch(state->expert_slice, state->route_packed_row, state->route_expert, state->shared_out, state->moe_final, rows, D41_TOPK, groups, D41_HIDDEN, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	status = D41Launched();
 	if ( status != SPARK_STATUS_OK )
 		return status;
@@ -2847,7 +2850,8 @@ static SparkStatus D41Moe(D41ModelState *state, const D41Layer *layer, const Spa
 			state->route_source_token, 2u * D41_EXPERT_SLICE, D41_HIDDEN_SLICE, D41_GEMM_TILE_N, D41_GEMM_TILE_N, state->tile_prefix_up, state->tile_prefix_down,
 			stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		(void)LmPackedRouteWeightLaunch(state->route_packed_row, state->route_weight, state->packed_weight, routes, stream);
+		if ( LmPackedRouteWeightLaunch(state->route_packed_row, state->route_weight, state->packed_weight, routes, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	const uint32_t in_mx = state->mx_valid, mx_up = in_mx != 0u && state->dump == 0 && rows > D41_SKINNY_EXPERT_ROWS ? 1u : 0u;
 	state->mx_valid = 0u;
@@ -3364,7 +3368,8 @@ static SparkStatus D41TailStep(D41ModelState *state, const SparkStageRunnerStep 
 	tail->host_sequence_of_row = step->host_sequence_of_row != 0 ? step->host_sequence_of_row + first : 0;
 	if ( tail->rows == 0u )
 		return SPARK_STATUS_OK;
-	(void)LmDenseRowOffsetsLaunch(state->tail_row_begin, tail->rows, stream);
+	if ( LmDenseRowOffsetsLaunch(state->tail_row_begin, tail->rows, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	(void)D41CompressedEmitPositionLaunchC(D41Grid1((tail->rows + 255u) / 256u), stream, tail->positions, state->bound_ratio2, tail->rows, 2u);
 	(void)D41CompressedEmitPositionLaunchC(D41Grid1((tail->rows + 255u) / 256u), stream, tail->positions, state->bound_ratio1, tail->rows, 1u);
 	(void)D41RowLanesLaunchC(D41Grid1(1u), stream, tail->sequence_row_begin, tail->sequence_row_indices, state->row_lane, state->row_ordinal);
@@ -3387,7 +3392,8 @@ static uint32_t D41TailOwnable(const D41ModelState *state, const SparkStageRunne
 static SparkStatus D41TailCompress(D41ModelState *state, const SparkStageRunnerStep *step, SparkGpuStream stream)
 {
 	const D41Layer *layer = &state->layers[D41_CANDIDATE_SOURCE];
-	(void)LmHcCollapse4C(1u, D41Blocks(D41_HIDDEN), step->rows, stream, state->streams, state->pre_head, state->x, D41_HIDDEN);
+	if ( LmHcCollapse4C(1u, D41Blocks(D41_HIDDEN), step->rows, stream, state->streams, state->pre_head, state->x, D41_HIDDEN) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	D41RmsNorm(state->x, layer->attn_norm, state->x, step->rows, D41_HIDDEN, stream);
 	return D41Compress(state, layer, D41_CANDIDATE_SOURCE, step, stream);
 }
@@ -3607,7 +3613,8 @@ static SparkStatus D41StageWave(void *model, void *frame_void, uint32_t *more)
 		frame->wave_step.slots = frame->wave_step.positions;
 		frame->wave_step.host_slots = frame->wave_step.host_positions;
 		frame->wave_step.dispatch_row_offset = frame->root->dispatch_row_offset + first;
-		(void)LmDenseRowOffsetsLaunch(state->tail_row_begin, count, frame->stream);
+		if ( LmDenseRowOffsetsLaunch(state->tail_row_begin, count, frame->stream) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		(void)D41WaveRowIndicesLaunchC(D41Grid1((count + 255u) / 256u), frame->stream, state->wave_row_indices, count);
 		frame->wave_first = first;
 		frame->wave_next = end;
@@ -3789,9 +3796,10 @@ static SparkStatus D41StageEndWave(D41ModelState *state, D41Frame *frame, SparkS
 	if ( status == SPARK_STATUS_OK && own != 0u )
 	{
 		const uint64_t copy_bytes = (uint64_t)frame->current->rows * D41_HIDDEN * sizeof(uint16_t);
-		(void)LmHcCollapse4C(1u, D41Blocks(D41_HIDDEN), own, stream,
-			state->streams + (uint64_t)state->own_first * D41K_HC * D41_HIDDEN, state->pre_head + (uint64_t)state->own_first * D41K_HC, state->own_x,
-			D41_HIDDEN);
+		if ( LmHcCollapse4C(1u, D41Blocks(D41_HIDDEN), own, stream,
+				state->streams + (uint64_t)state->own_first * D41K_HC * D41_HIDDEN, state->pre_head + (uint64_t)state->own_first * D41K_HC, state->own_x,
+				D41_HIDDEN) != SPARK_GPU_SUCCESS )
+			status = SPARK_STATUS_INTERNAL_ERROR;
 		status = D41Launched();
 		if ( status == SPARK_STATUS_OK )
 			status = CudaStageRound(&state->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, own, D41_HIDDEN, state->own_x, state->x);
@@ -3800,8 +3808,9 @@ static SparkStatus D41StageEndWave(D41ModelState *state, D41Frame *frame, SparkS
 			status = SPARK_STATUS_INTERNAL_ERROR;
 	}
 	else if ( status == SPARK_STATUS_OK && frame->current->rows != 0u )
-		(void)LmHcCollapse4C(1u, D41Blocks(D41_HIDDEN), frame->current->rows, stream, state->streams, state->pre_head,
-			frame->current->hidden_bf16, D41_HIDDEN);
+		if ( LmHcCollapse4C(1u, D41Blocks(D41_HIDDEN), frame->current->rows, stream, state->streams, state->pre_head,
+				frame->current->hidden_bf16, D41_HIDDEN) != SPARK_GPU_SUCCESS )
+			status = SPARK_STATUS_INTERNAL_ERROR;
 	state->own_rows = 0u;
 	state->own_first = 0u;
 	state->own_pad = 0u;
@@ -4044,9 +4053,9 @@ static SparkStatus D41StageHyperPost(void *model, void *frame_void, D41Part part
 		(void)D41HcPostFusedLaunchC(2u, D41Grid2(D41Blocks(D41_HIDDEN / 8u), rows), frame->stream, state->moe_gathered, post_p, comb_p, st, rows, D41_HIDDEN, D41_TP, 0u);
 	else if ( mode == 3u )
 		(void)D41HcPostFusedLaunchC(3u, D41Grid2(D41Blocks(D41_HIDDEN / 8u), rows), frame->stream, state->moe_gathered, post_p, comb_p, st, rows, D41_HIDDEN, D41_TP, 0u);
-	else
-		(void)LmHcPostF32SourceMajor4C(1u, rows, frame->stream,
-			own != 0u ? state->own_out : state->partial, post_p, comb_p, st, D41_HIDDEN);
+	else if ( LmHcPostF32SourceMajor4C(1u, rows, frame->stream,
+			own != 0u ? state->own_out : state->partial, post_p, comb_p, st, D41_HIDDEN) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }
 
@@ -5461,7 +5470,7 @@ static SparkStatus D41StageStep(void *model, const SparkStageRunnerStep *step, v
 	return D41ScheduleRun(&kD41ScheduleOps, model, step, stream, &frame);
 }
 
-static SparkStatus D41StageStepBegin(void *model, const SparkStageRunnerStep *step, void *stream, void *frame)
+static SparkStatus D41StageStepBegin(void *model, const SparkStageRunnerStep *step, void *frame, void *stream)
 {
 	return D41StageBegin(model, step, stream, frame);
 }

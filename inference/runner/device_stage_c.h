@@ -65,15 +65,17 @@ static inline uint32_t SparkDeviceStageAppendRoutedScratch(SparkDeviceExpertsScr
 	return SPARK_DEVICE_STAGE_APPEND_SLICES(slices, count, plan);
 }
 
-static inline uint32_t SparkDeviceStageAppendChannelDeltaScratch(const SparkDeviceStage *stage, uint64_t width, uint32_t heads, uint32_t dim,
-	uint64_t low_rank, SparkDeviceChannelDeltaScratch *s, SparkDeviceStageSlice *slices, uint32_t count)
+static inline uint32_t SparkDeviceStageAppendChannelDeltaScratch(const SparkDeviceStage *stage, const SparkDeviceChannelDeltaShape *shape,
+	uint32_t kda_layers, uint64_t low_rank, SparkDeviceChannelDeltaScratch *s, SparkDeviceStageSlice *slices, uint32_t count)
 {
-	const uint64_t rows = stage->max_rows;
+	const uint64_t rows = stage->max_rows, width = SparkDeviceChannelDeltaWidth(shape);
 	const SparkDeviceStageSlice plan[] = {
-		{ rows * 3u * width * 2u, &s->qkv }, { rows * heads * 2u, &s->beta },
-		{ rows * low_rank * 2u, &s->low }, { rows * width * 2u, &s->decay }, { rows * width * 2u, &s->gate },
-		{ SparkOpsChannelDeltaScratchBytes(stage->max_rows, heads, dim), &s->delta },
-		{ rows * width * 2u, &s->core }, { rows * width * 2u, &s->gated }
+		{ rows * 3u * width * sizeof(uint16_t), &s->qkv }, { rows * shape->heads * sizeof(uint16_t), &s->beta },
+		{ rows * low_rank * sizeof(uint16_t), &s->low }, { rows * width * sizeof(uint16_t), &s->decay },
+		{ rows * width * sizeof(uint16_t), &s->gate },
+		{ SparkOpsChannelDeltaScratchBytes(stage->max_rows, shape->heads, shape->dimension), &s->delta },
+		{ rows * width * sizeof(uint16_t), &s->core }, { rows * width * sizeof(uint16_t), &s->gated },
+		{ SparkDeviceChannelDeltaKeepBytes(shape, stage->verify_rows, kda_layers), &s->keep }
 	};
 	return SPARK_DEVICE_STAGE_APPEND_SLICES(slices, count, plan);
 }

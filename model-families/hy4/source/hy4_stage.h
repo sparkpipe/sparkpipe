@@ -1100,29 +1100,14 @@ static inline SparkStatus HyStepEnd(void *model, void *frame_void, SparkStatus s
 	return CudaStageLaunched();
 }
 
-static inline SparkStatus HyStep(void *model, const SparkStageRunnerStep *step, void *stream)
-{
-	const HyConfig *g = HyCfg((const HyState *)model);
-	HyFrame frame;
-	SparkStatus status = HyStepBegin(model, step, &frame, stream);
-	for ( uint32_t index = 0u; index < g->layers && status == SPARK_STATUS_OK; ++index )
-		status = HyStepLayer(model, &frame, index, stream);
-	return HyStepEnd(model, &frame, status, stream);
-}
+CUDA_STAGE_DEFINE_STEP(HyStep, HyStepBegin, HyStepLayer, HyStepEnd, HyFrame, HyCfg((const HyState *)model)->layers)
 
 static inline SparkStatus HyKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
 {
 	HyState *state = (HyState *)model;
-	const CudaStageState *base = HyBaseC(state);
 	const HyConfig *g = HyCfg(state);
-	SparkGpuStream stream = (SparkGpuStream)stream_void;
-	const SparkStatus status = CudaStageKeepRowsCheck(base, step, kept);
-	if ( status != SPARK_STATUS_OK || step->tree == 0u )
-		return status;
-	const uint32_t kv_s = HyKvSlotBytes(g), idx_s = HyIndexSlotBytes(g);
-	CudaStageKeepMoveViewsC(g->page_slots, kv_s * g->page_slots, kv_s, base, state->kv_views, g->layers, HySlot(g), step->rows, step, kept, stream, true);
-	CudaStageKeepMoveViewsC(g->page_slots, idx_s * g->page_slots, idx_s, base, state->index_views, g->index_layers, g->index_dim, step->rows, step, kept, stream, true);
-	return CudaStageLaunched();
+	return CudaStageKeepMoveTwoViewsC(g->page_slots, HyKvSlotBytes(g), state->kv_views, g->layers, HySlot(g),
+		HyIndexSlotBytes(g), state->index_views, g->index_layers, g->index_dim, HyBaseC(state), step, kept, stream_void, true);
 }
 
 static inline uint64_t HyPlan(void *model, uint8_t *base_ptr, uint32_t lane)
@@ -1130,6 +1115,7 @@ static inline uint64_t HyPlan(void *model, uint8_t *base_ptr, uint32_t lane)
 	HyState *state = (HyState *)model;
 	CudaStageState *st = HyBase(state);
 	const HyConfig *g = HyCfg(state);
+	(void)lane;
 	const uint64_t rows = st->max_rows, routes = rows * g->top_k, groups = g->local_experts + 2u;
 	const uint64_t unit_bytes = (uint64_t)g->hidden * sizeof(uint16_t);
 	const uint64_t width = rows * unit_bytes, chunk = rows < HY_SELECT_CHUNK ? rows : HY_SELECT_CHUNK;
@@ -1185,7 +1171,6 @@ static inline uint64_t HyPlan(void *model, uint8_t *base_ptr, uint32_t lane)
 		{ (void **)&state->shared_gate_up, rows * 2u * state->shared_rows * sizeof(uint16_t) },
 		{ (void **)&state->shared_act, rows * state->shared_rows * sizeof(uint16_t) },
 		{ (void **)&state->shared_out, width },
-		{ (void **)&st->kv_error, lane == 0u ? sizeof(LmKvAccessError) : 0u },
 	};
 	return CUDA_STAGE_PLACE(plan, base_ptr);
 }

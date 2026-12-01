@@ -1340,15 +1340,7 @@ static inline SparkStatus LingStepEnd(void *model, void *frame_void, SparkStatus
 	return CudaStageLaunched();
 }
 
-static inline SparkStatus LingStep(void *model, const SparkStageRunnerStep *step, void *stream_void)
-{
-	const LingConfig *c = LingCfg((const LingState *)model);
-	LingFrame frame;
-	SparkStatus status = LingStepBegin(model, step, &frame, stream_void);
-	for ( uint32_t index = 0u; index < c->layers && status == SPARK_STATUS_OK; ++index )
-		status = LingStepLayer(model, &frame, index, stream_void);
-	return LingStepEnd(model, &frame, status, stream_void);
-}
+CUDA_STAGE_DEFINE_STEP(LingStep, LingStepBegin, LingStepLayer, LingStepEnd, LingFrame, LingCfg((const LingState *)model)->layers)
 
 static inline SparkStatus LingKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
 {
@@ -1367,17 +1359,16 @@ static inline SparkStatus LingKeepRows(void *model, const SparkStageRunnerStep *
 			continue;
 		uint8_t *state_pool = state->kda_state + (uint64_t)layer->recurrent_index * base->slots * state->kda_state_bytes;
 		uint16_t *window = state->kda_window + (uint64_t)layer->recurrent_index * base->slots * (state->kda_window_bytes / sizeof(uint16_t));
-		if ( rows <= LM_CAUSAL_CONV_SERIAL_ROWS * sequences )
-			(void)LingSkl2_ling_kda_conv_split_serial_256(sequences, (kda_ch + LG_THREADS - 1u) / LG_THREADS, 1u, 0u, 1u, stream,
+		const SparkGpuError conv_err = rows <= LM_CAUSAL_CONV_SERIAL_ROWS * sequences
+			? LingSkl2_ling_kda_conv_split_serial_256(sequences, (kda_ch + LG_THREADS - 1u) / LG_THREADS, 1u, 0u, 1u, stream,
 				window, step->recurrent_index, step->sequence_row_begin, kept, LingReplayQkv(state, layer), layer->kda_conv,
 				state->query, state->key, state->value, kda_ch, kda_w, sequences, 1u,
-				c->kda_conv_rounded_sum != 0u ? 1u : 0u, step->sequence_row_indices, 0);
-		else
-			(void)LingSkl2_ling_kda_conv_split_tiled_256(sequences, (kda_ch + LM_CAUSAL_CONV_TILE_CHANNELS - 1u) / LM_CAUSAL_CONV_TILE_CHANNELS, 1u, 0u, 1u, stream,
+				c->kda_conv_rounded_sum != 0u ? 1u : 0u, step->sequence_row_indices, 0)
+			: LingSkl2_ling_kda_conv_split_tiled_256(sequences, (kda_ch + LM_CAUSAL_CONV_TILE_CHANNELS - 1u) / LM_CAUSAL_CONV_TILE_CHANNELS, 1u, 0u, 1u, stream,
 				window, step->recurrent_index, step->sequence_row_begin, kept, LingReplayQkv(state, layer),
 				layer->kda_conv, state->query, state->key, state->value, 0, kda_ch, kda_w,
 				sequences, 1u, c->kda_conv_rounded_sum != 0u ? 1u : 0u, step->sequence_row_indices);
-		if ( LmDeltaRuleColumnLaunchC(c->kda_dim, state_pool, (uint32_t)state->kda_state_bytes, step->recurrent_index, step->sequence_row_begin,
+		if ( conv_err != SPARK_GPU_SUCCESS || LmDeltaRuleColumnLaunchC(c->kda_dim, state_pool, (uint32_t)state->kda_state_bytes, step->recurrent_index, step->sequence_row_begin,
 			kept, state->query, state->key, state->value, LingReplayRetention(state, layer), LingReplayWriteGate(state, layer), state->kda_mixed,
 			kda_rh, 1u, sequences, 1u, step->sequence_row_indices, stream, 0, 0, 0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -1387,8 +1378,9 @@ static inline SparkStatus LingKeepRows(void *model, const SparkStageRunnerStep *
 		if ( sequences != 1u || step->slots == 0 || step->sequence_of_row == 0 || step->sequence_row_indices == 0 )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		const uint32_t kv_slot_bytes = LingKvSlotBytes(c);
-		CudaStageKeepMoveViewsC(c->page_slots, c->page_slots * kv_slot_bytes, kv_slot_bytes, base, state->kv_views, LingAttnLayers(c),
-			LingSlot(c), c->verify_rows, step, kept, stream, false);
+		if ( CudaStageKeepMoveViewsC(c->page_slots, c->page_slots * kv_slot_bytes, kv_slot_bytes, base, state->kv_views, LingAttnLayers(c),
+				LingSlot(c), c->verify_rows, step, kept, stream, false) != SPARK_STATUS_OK )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	return CudaStageLaunched();
 }
@@ -1438,7 +1430,6 @@ static inline uint64_t LingPlan(void *model, uint8_t *base_ptr, uint32_t lane)
 		{ (void **)&state->kda_state, kda_layers * slots * state->kda_state_bytes }, { (void **)&state->kda_window, kda_layers * slots * state->kda_window_bytes },
 		{ (void **)&state->gather_seq, sizeof(uint32_t) }, { (void **)&state->gather_offset, (uint64_t)base->slots * sizeof(uint32_t) },
 		{ (void **)&state->gather_prior_ctx, (uint64_t)base->slots * sizeof(uint32_t) }, { (void **)&state->gather_total_ctx, (uint64_t)base->slots * sizeof(uint32_t) },
-		{ (void **)&base->kv_error, lane == 0u ? sizeof(LmKvAccessError) : 0u },
 	};
 	return CUDA_STAGE_PLACE(plan, base_ptr);
 }
@@ -1637,13 +1628,7 @@ static inline void LingInitSpec(CudaStageKvViewDesc kv[1], SparkGpuStageSpec *sp
 }
 
 #define LING_DEFINE_STAGE(PREFIX, CFG, TAG_STR, NAME_STR, INTERFACE_FN) \
-	static SparkStatus PREFIX##Open(const SparkStageRunnerModelOpen *req, void **model, SparkStageRunnerModelGeometry *geom) \
-	{ \
-		static CudaStageKvViewDesc kv[1]; \
-		static SparkGpuStageSpec spec; \
-		LingInitSpec(kv, &spec, &(CFG)); \
-		return SparkGpuStageOpen(&spec, req, model, geom); \
-	} \
+	CUDA_STAGE_DEFINE_OPEN(PREFIX, PREFIX##Open, 1u, LingInitSpec, CFG) \
 	const SparkStageRunnerModelInterface *INTERFACE_FN(void) \
 	{ \
 		static const SparkStageRunnerModelInterface kInterface = \
@@ -1651,7 +1636,7 @@ static inline void LingInitSpec(CudaStageKvViewDesc kv[1], SparkGpuStageSpec *sp
 			SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, TAG_STR, NAME_STR, "official", PREFIX##Open, SparkGpuStageDenseManifest, \
 			SparkGpuStageBind, SparkGpuStageClose, LingStep, SparkGpuStageUnsupportedSideband, SparkGpuStageAttachKv, \
 			SparkGpuStageRecurrentCopy, SparkGpuStageResetSlot, SparkGpuStageProbeBuffers, SparkGpuStageReport, \
-			0, SparkGpuStageLane, LingKeepRows, 0, 0, 0, 0, LingStepBegin, 0, LingStepLayer, 0, LingStepEnd, \
+			0, SparkGpuStageLane, LingKeepRows, 0, 0, SparkGpuStageCheckErrors, 0, LingStepBegin, 0, LingStepLayer, 0, LingStepEnd, \
 			(uint32_t)sizeof(LingFrame), 0u, 0 \
 		}; \
 		return &kInterface; \

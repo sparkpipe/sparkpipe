@@ -1,4 +1,4 @@
-#include "inference/kernels/dspark_draft_stage_common.h"
+#include "inference/runner/draft_stage.h"
 #include "inference/kernels/topk_exact_plan.h"
 #include "skl2_norm_embedded.h"
 #include "skl2_route_embedded.h"
@@ -791,34 +791,20 @@ static SparkStatus Ds41Prepare(Ds41State *state, const DsparkRingSequence *seque
 static SparkStatus Ds41Close(void *opaque)
 {
 	Ds41State *state = (Ds41State *)opaque;
-	SparkStatus status = SPARK_STATUS_OK;
-	if ( state == 0 )
-		return SPARK_STATUS_OK;
-	if ( state->stream != 0 )
-		(void)SparkGpuStreamSynchronize(state->stream);
-	SparkDrafterGraphCacheDestroy(&state->graphs);
-	{
-		Ds41Forward *f = &state->forward;
-		void *buffers[] = {
-			f->draft, f->picks, f->streams[0], f->streams[1], f->mix_partials, f->pre_initial, f->attn_pre, f->attn_post, f->attn_comb,
-			f->ffn_pre[0], f->ffn_pre[1], f->ffn_post, f->ffn_comb, f->collapsed, f->x, f->xq, f->q_raw, f->q_normed, f->q_quant, f->q, f->kv_raw,
-			f->kv, f->attended, f->grouped, f->projected, f->projected_quant, f->attn_out, f->route_weight, f->route_expert, f->route_plan,
-			f->gate_scores, f->pair_gate, f->pair_up, f->pair_hidden, f->pair_down, f->shared_gate, f->shared_up, f->shared_hidden, f->shared_out,
-			f->moe_out, f->hidden, f->normed, f->logits, f->row, f->candidates, f->softmax_partials, f->topk_values, f->topk_positions,
-			state->rings, state->taps, state->taps_quant, state->positions, state->main_raw, state->main, state->main_quant, state->key_raw,
-			state->rows_scales, (void *)state->expert_table, state->rope_inverse,
-		};
-		void *host_buffers[] = { f->host_draft, f->host_picks, state->host_taps, state->host_positions };
-		DsparkFreeDeviceBuffers(buffers, (uint32_t)(sizeof(buffers) / sizeof(buffers[0])));
-		DsparkFreeHostBuffers(host_buffers, (uint32_t)(sizeof(host_buffers) / sizeof(host_buffers[0])));
-	}
-	if ( state->stream != 0 )
-		(void)SparkGpuStreamDestroy(state->stream);
-	if ( state->pack != 0 )
-		status = SparkWeightdLazyPackDestroy(state->pack);
-	DsparkRingPoolDestroy(&state->ring);
-	free(state);
-	return status;
+	if ( state == 0 ) return SPARK_STATUS_OK;
+	Ds41Forward *f = &state->forward;
+	void *buffers[] = {
+		f->draft, f->picks, f->streams[0], f->streams[1], f->mix_partials, f->pre_initial, f->attn_pre, f->attn_post, f->attn_comb,
+		f->ffn_pre[0], f->ffn_pre[1], f->ffn_post, f->ffn_comb, f->collapsed, f->x, f->xq, f->q_raw, f->q_normed, f->q_quant, f->q, f->kv_raw,
+		f->kv, f->attended, f->grouped, f->projected, f->projected_quant, f->attn_out, f->route_weight, f->route_expert, f->route_plan,
+		f->gate_scores, f->pair_gate, f->pair_up, f->pair_hidden, f->pair_down, f->shared_gate, f->shared_up, f->shared_hidden, f->shared_out,
+		f->moe_out, f->hidden, f->normed, f->logits, f->row, f->candidates, f->softmax_partials, f->topk_values, f->topk_positions,
+		state->rings, state->taps, state->taps_quant, state->positions, state->main_raw, state->main, state->main_quant, state->key_raw,
+		state->rows_scales, (void *)state->expert_table, state->rope_inverse,
+	};
+	void *host_buffers[] = { f->host_draft, f->host_picks, state->host_taps, state->host_positions };
+	return SparkDraftStageClose(state, state->stream, &state->graphs, 0, buffers, (uint32_t)(sizeof(buffers) / sizeof(buffers[0])),
+		host_buffers, (uint32_t)(sizeof(host_buffers) / sizeof(host_buffers[0])), state->pack, &state->ring, 0);
 }
 
 static SparkStatus Ds41InitCb(void *opaque, const SparkDrafterModuleLane *lane)
@@ -837,18 +823,7 @@ static SparkStatus Ds41InitCb(void *opaque, const SparkDrafterModuleLane *lane)
 	return status;
 }
 
-static uint32_t Ds41CapCb(const void *opaque)
-{
-	return ((const Ds41State *)opaque)->ring.capacity;
-}
-
-static SparkStatus Ds41Open(const SparkDrafterModuleLane *lane, void **state_out, SparkDrafterModuleBind *bind)
-{
-	Ds41State *state = (Ds41State *)calloc(1u, sizeof(*state));
-	return DsparkDrafterOpen(lane, DS41_RING_BYTES, "lane %s has a context cap below one sequence's window",
-		"lane %s: the pack %s is not a DeepSeek V4.1 Flash DSpark pack this module reads", true, state_out, bind, state,
-		state != 0 ? &state->pack : 0, state != 0 ? &state->stream : 0, Ds41Close, Ds41InitCb, Ds41CapCb);
-}
+SPARK_DRAFT_STAGE_RING_OPEN(Ds41, Ds41State, DS41_RING_BYTES, "lane %s: the pack %s is not a DeepSeek V4.1 Flash DSpark pack this module reads", Ds41Close, Ds41InitCb)
 
 static SparkStatus Ds41CopyCb(DsparkRingSequence *dst, const DsparkRingSequence *src, uint32_t slot, uint32_t n, void *ctx)
 {
@@ -862,13 +837,7 @@ static SparkStatus Ds41CopyCb(DsparkRingSequence *dst, const DsparkRingSequence 
 	return SPARK_STATUS_OK;
 }
 
-typedef struct Ds41ReplayCtx
-{
-	Ds41State *state;
-	uint32_t greedy;
-	uint32_t drafts;
-	uint32_t tree;
-} Ds41ReplayCtx;
+typedef struct Ds41ReplayCtx { Ds41State *state; uint32_t greedy, drafts, tree; } Ds41ReplayCtx;
 
 static SparkStatus Ds41ReplayCb(void *opaque)
 {
@@ -878,62 +847,39 @@ static SparkStatus Ds41ReplayCb(void *opaque)
 	if ( SparkGpuMemcpyAsync(state->forward.draft, state->forward.host_draft, sizeof(Ds41Draft), SPARK_GPU_COPY_HOST_TO_DEVICE, state->stream) != SPARK_GPU_SUCCESS )
 		return SPARK_STATUS_IO_ERROR;
 	inner = Ds41RunForward(state, DS41_STAGES, (const uint16_t **)0, (const float **)0);
-	if ( inner == SPARK_STATUS_OK )
-		inner = Ds41Heads(state, rc->greedy, rc->drafts, rc->tree);
-	return inner;
+	return inner == SPARK_STATUS_OK ? Ds41Heads(state, rc->greedy, rc->drafts, rc->tree) : inner;
 }
 
 static SparkStatus Ds41Propose(void *opaque, const SparkDraftServerRequest *request, SparkDraftBridgeNode *nodes, uint32_t capacity, uint32_t *count)
 {
 	Ds41State *state = (Ds41State *)opaque;
-	const uint32_t source = request->speculator_mask & (~request->speculator_mask + 1u);
-	const uint64_t first = request->position > DS41_WINDOW ? request->position - DS41_WINDOW : 0u;
-	const uint32_t requested = request->depth < request->max_depth ? request->depth : request->max_depth;
-	const uint32_t limit = request->node_capacity != 0u && request->node_capacity < capacity ? request->node_capacity : capacity;
-	uint32_t drafts = requested;
 	DsparkRingSequence *sequence = 0;
-	uint64_t checked = first;
-	SparkStatus status;
-	*count = 0u;
-	if ( limit == 0u )
-		return SPARK_STATUS_CAPACITY_EXCEEDED;
-	status = DsparkRingPrepareProposeContext(&state->ring, request, first, state->stream, &sequence, &checked, Ds41CopyCb, state);
-	if ( status != SPARK_STATUS_OK )
-		return status;
-	drafts = drafts < DS41_BLOCK ? drafts : DS41_BLOCK;
-	drafts = drafts < limit - 1u ? drafts : limit - 1u;
+	SparkDraftProposePlan plan;
+	SparkStatus status = SparkDraftStageProposeRingBegin(&state->ring, request, request->position > DS41_WINDOW ? request->position - DS41_WINDOW : 0u,
+		DS41_BLOCK, capacity, state->stream, Ds41CopyCb, state, &sequence, &plan, count);
+	if ( status != SPARK_STATUS_OK ) return status;
 	{
-		const uint32_t tree = limit > (requested > drafts ? requested : drafts) + 1u ? 1u : 0u;
 		const uint32_t greedy = request->sampling.inverse_temperature > 0.0f ? 0u : 1u;
-		const uint64_t graph_key = ((uint64_t)greedy << 32u) | ((uint64_t)tree << 16u) | (uint64_t)drafts;
-		status = Ds41FillDraft(state, sequence, request->anchor_token_id, request->position, tree, drafts, &request->sampling);
+		const uint64_t graph_key = ((uint64_t)greedy << 32u) | ((uint64_t)plan.tree << 16u) | (uint64_t)plan.drafts;
+		status = Ds41FillDraft(state, sequence, request->anchor_token_id, request->position, plan.tree, plan.drafts, &request->sampling);
 		if ( status == SPARK_STATUS_OK )
 		{
-			Ds41ReplayCtx rc = { state, greedy, drafts, tree };
+			Ds41ReplayCtx rc = { state, greedy, plan.drafts, plan.tree };
 			status = SparkDrafterGraphRun(&state->graphs, state->stream, graph_key, Ds41ReplayCb, &rc);
 		}
 		status = DsparkSettle(state->stream, status);
-		if ( status != SPARK_STATUS_OK )
-			return status;
+		if ( status != SPARK_STATUS_OK ) return status;
 		{
 			const Ds41Picks *p = state->forward.host_picks;
-			*count = DsparkPackMarkovTree(request->anchor_token_id, source, p->tokens, p->scores, p->alt_tokens, p->alt_scores,
+			*count = DsparkPackMarkovTree(request->anchor_token_id, plan.source, p->tokens, p->scores, p->alt_tokens, p->alt_scores,
 				p->branch_fork, p->branch_len, &p->branch_tokens[0][0], &p->branch_scores[0][0], DS41_BRANCHES, DS41_BRANCH_LEN,
-				tree, drafts, requested, limit, nodes);
+				plan.tree, plan.drafts, plan.requested, plan.limit, nodes);
 		}
 	}
 	return SPARK_DRAFTER_MODULE_PROPOSE_DRAFTS;
 }
 
-static const SparkDrafterModuleInterface ds41_interface = {
-	SPARK_DRAFTER_MODULE_ABI_VERSION, (uint32_t)sizeof(SparkDrafterModuleInterface), "dsv41-dspark",
-	Ds41Open, Ds41Ingest, Ds41Propose, Ds41Close,
-};
-
-__attribute__((visibility("default"))) const SparkDrafterModuleInterface *spark_drafter_module_interface(void)
-{
-	return &ds41_interface;
-}
+SPARK_DRAFT_STAGE_EXPORT(ds41, "dsv41-dspark", Ds41Open, Ds41Ingest, Ds41Propose, Ds41Close)
 
 __attribute__((visibility("default"))) SparkStatus spark_dsv41_dspark_ring(void *opaque, uint64_t sequence_id, uint16_t *keys, int64_t *positions)
 {

@@ -116,15 +116,23 @@ static inline SparkGpuError LmKvRowsRemapLaunchC(const uint32_t *position_of_row
 		position_of_row, row_count, tail_slot, capacity, table, error);
 }
 
+static inline SparkGpuError LmKvShardGatherPackRangeBaseLaunchC(LmKvShardView view, const uint32_t *sequences, const uint32_t *key_offset,
+	const uint32_t *key_context, uint32_t sequence_count, uint32_t key_begin, uint32_t key_end, uint32_t out_base, uint32_t grid_x,
+	uint8_t *keys, uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes, SparkGpuStream stream)
+{
+	if ( sequences == 0 || key_offset == 0 || key_context == 0 || keys == 0 || sequence_count == 0u || grid_x == 0u || out_base > key_begin ||
+		SparkKvShardValid(view.shard, page_slots) == 0u || !LmKvViewIsConfigured(view.pages) )
+		return SPARK_GPU_ERROR_INVALID_VALUE;
+	return AttnSharedSkl2_sh_kv_shard_gather_pack_256(grid_x, sequence_count, 1u, 0u, 1u, stream,
+		&view, sequences, key_offset, key_context, key_begin, key_end, out_base, keys, page_slots, page_bytes, slot_bytes);
+}
+
 static inline SparkGpuError LmKvShardGatherPackRangeLaunchC(LmKvShardView view, const uint32_t *sequences, const uint32_t *key_offset,
 	const uint32_t *key_context, uint32_t sequence_count, uint32_t key_begin, uint32_t key_end, uint32_t grid_x,
 	uint8_t *keys, uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes, SparkGpuStream stream)
 {
-	if ( sequences == 0 || key_offset == 0 || key_context == 0 || keys == 0 || sequence_count == 0u || grid_x == 0u ||
-		SparkKvShardValid(view.shard, page_slots) == 0u || !LmKvViewIsConfigured(view.pages) )
-		return SPARK_GPU_ERROR_INVALID_VALUE;
-	return AttnSharedSkl2_sh_kv_shard_gather_pack_256(grid_x, sequence_count, 1u, 0u, 1u, stream,
-		&view, sequences, key_offset, key_context, key_begin, key_end, keys, page_slots, page_bytes, slot_bytes);
+	return LmKvShardGatherPackRangeBaseLaunchC(view, sequences, key_offset, key_context, sequence_count, key_begin, key_end, 0u, grid_x,
+		keys, page_slots, page_bytes, slot_bytes, stream);
 }
 #endif
 

@@ -67,6 +67,7 @@ static const SparkStageServingModel Ling3StageServing =
 	.expert_weight_codec = SPARK_LING3_TP16_WEIGHT_CODEC,
 	.max_rows = 2048u,
 	.verify_rows = SPARK_LING3_STAGE_VERIFY_ROWS,
+	.tree_slot_grain = SPARK_LING3_STAGE_TP_DEGREE,
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.cache_block_token_count = SPARK_LING3_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,

@@ -92,6 +92,7 @@ typedef struct SparkDeviceChannelDeltaScratch
 	SparkTensor delta;
 	SparkTensor core;
 	SparkTensor gated;
+	SparkTensor keep;
 } SparkDeviceChannelDeltaScratch;
 
 #define SPARK_LATENT_GATE_HEAD 1u
@@ -361,11 +362,15 @@ SparkStatus SparkDeviceGatedDeltaKeep(SparkDeviceStage *stage, SparkDeviceQueue 
 uint32_t SparkDeviceChannelDeltaWidth(const SparkDeviceChannelDeltaShape *shape);
 uint64_t SparkDeviceChannelDeltaStateBytes(const SparkDeviceChannelDeltaShape *shape);
 uint64_t SparkDeviceChannelDeltaWindowBytes(const SparkDeviceChannelDeltaShape *shape);
+uint64_t SparkDeviceChannelDeltaKeepBytes(const SparkDeviceChannelDeltaShape *shape, uint32_t rows, uint32_t layers);
 SparkStatus SparkDeviceChannelDeltaBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer,
 	const SparkDeviceChannelDeltaShape *shape, SparkDeviceChannelDeltaWeights *bound);
 SparkStatus SparkDeviceChannelDelta(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceChannelDeltaShape *shape,
 	const SparkDeviceStepTensors *tensors, const SparkDeviceChannelDeltaWeights *weights, uint32_t recurrent_layer,
 	const SparkDeviceChannelDeltaScratch *scratch, SparkTensor normed, SparkTensor output);
+SparkStatus SparkDeviceChannelDeltaKeep(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceChannelDeltaShape *shape,
+	const SparkDeviceKeepTensors *keep, const SparkDeviceChannelDeltaWeights *weights, uint32_t recurrent_layer,
+	const SparkDeviceChannelDeltaScratch *scratch);
 
 uint32_t SparkDeviceLatentAttentionSlot(const SparkDeviceLatentAttentionShape *shape);
 void SparkDeviceLatentAttentionRopePrepare(const SparkDeviceLatentAttentionShape *shape, uint32_t local_heads, SparkDeviceLatentAttentionRope *rope);

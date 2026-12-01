@@ -1170,7 +1170,7 @@ SparkStatus SparkOpsAttentionExtra(SparkDeviceOps *ops, SparkDeviceQueue *queue,
 	{
 		if ( host_positions[row] + 1u > longest )
 			longest = host_positions[row] + 1u;
-		if ( host_extra_positions[row] + 1u > extra_longest )
+		if ( host_extra_positions[row] != SPARK_KV_SKIP && host_extra_positions[row] + 1u > extra_longest )
 			extra_longest = host_extra_positions[row] + 1u;
 	}
 	if ( (uint64_t)longest > (uint64_t)params->pages_per_sequence * params->page_slots ||

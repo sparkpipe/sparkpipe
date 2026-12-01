@@ -196,7 +196,63 @@ uint64_t SparkDeviceChannelDeltaStateBytes(const SparkDeviceChannelDeltaShape *s
 
 uint64_t SparkDeviceChannelDeltaWindowBytes(const SparkDeviceChannelDeltaShape *shape)
 {
-	return((uint64_t)3u * SparkDeviceChannelDeltaWidth(shape) * shape->conv_taps * 2u);
+	return((uint64_t)3u * SparkDeviceChannelDeltaWidth(shape) * shape->conv_taps * sizeof(uint16_t));
+}
+
+uint64_t SparkDeviceChannelDeltaKeepBytes(const SparkDeviceChannelDeltaShape *shape, uint32_t rows, uint32_t layers)
+{
+	return((uint64_t)layers * rows * (4u * SparkDeviceChannelDeltaWidth(shape) + shape->heads) * sizeof(uint16_t));
+}
+
+static SparkTensor ChannelDeltaKeepSlab(const SparkDeviceStage *stage, const SparkDeviceChannelDeltaShape *shape,
+	const SparkDeviceChannelDeltaScratch *scratch, uint32_t recurrent_layer, uint32_t part)
+{
+	const uint64_t width = SparkDeviceChannelDeltaWidth(shape);
+	const uint64_t qkv_b = (uint64_t)stage->verify_rows * 3u * width * sizeof(uint16_t);
+	const uint64_t dec_b = (uint64_t)stage->verify_rows * width * sizeof(uint16_t);
+	const uint64_t beta_b = (uint64_t)stage->verify_rows * shape->heads * sizeof(uint16_t);
+	const uint64_t base = (uint64_t)recurrent_layer * (qkv_b + dec_b + beta_b);
+	if ( part == 0u ) return(SparkTensorSlice(scratch->keep,base,qkv_b));
+	if ( part == 1u ) return(SparkTensorSlice(scratch->keep,base + qkv_b,dec_b));
+	return(SparkTensorSlice(scratch->keep,base + qkv_b + dec_b,beta_b));
+}
+
+static SparkConvParams ChannelDeltaConvParams(const SparkDeviceChannelDeltaShape *shape, const SparkOpsSequences *sequences)
+{
+	const uint32_t channels = 3u * SparkDeviceChannelDeltaWidth(shape);
+	SparkConvParams conv;
+	memset(&conv,0,sizeof(conv));
+	conv.channels = channels;
+	conv.row_stride = channels;
+	conv.sequences = sequences->sequences;
+	conv.kernel_taps = shape->conv_taps;
+	conv.commit = sequences->commit;
+	conv.weight_f32 = shape->conv_f32;
+	conv.swish_once = shape->conv_swish_once;
+	return(conv);
+}
+
+static SparkDeltaParams ChannelDeltaParams(const SparkDeviceChannelDeltaShape *shape, uint32_t rows, const SparkOpsSequences *sequences)
+{
+	const uint32_t width = SparkDeviceChannelDeltaWidth(shape);
+	SparkDeltaParams delta;
+	memset(&delta,0,sizeof(delta));
+	delta.rows = rows;
+	delta.sequences = sequences->sequences;
+	delta.key_heads = delta.value_heads = shape->heads;
+	delta.key_dimension = delta.value_dimension = shape->dimension;
+	delta.mix_stride = 3u * width;
+	delta.key_offset = width;
+	delta.value_offset = 2u * width;
+	delta.gate_stride = width;
+	delta.beta_stride = shape->heads;
+	delta.output_stride = width;
+	delta.commit = sequences->commit;
+	delta.epsilon = shape->l2_epsilon != 0.0f ? shape->l2_epsilon : shape->epsilon;
+	delta.minimum_log_decay = shape->minimum_log_decay;
+	delta.beta_mode = shape->beta_mode;
+	delta.prenorm_epsilon = shape->prenorm_epsilon;
+	return(delta);
 }
 
 SparkStatus SparkDeviceChannelDeltaBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer,
@@ -254,8 +310,6 @@ SparkStatus SparkDeviceChannelDelta(SparkDeviceStage *stage, SparkDeviceQueue *q
 	const SparkDeviceChannelDeltaScratch *scratch, SparkTensor normed, SparkTensor output)
 {
 	const uint32_t hidden = stage->shape->hidden, rows = tensors->rows, width = SparkDeviceChannelDeltaWidth(shape), channels = 3u * width;
-	SparkConvParams conv;
-	SparkDeltaParams delta;
 	SparkGatedNormParams gate;
 	SparkStatus status = SparkDeviceLinearWeight(stage,queue,normed,hidden,&weights->qkv,scratch->qkv,channels,rows,hidden,channels);
 	if ( status == SPARK_STATUS_OK )
@@ -278,33 +332,17 @@ SparkStatus SparkDeviceChannelDelta(SparkDeviceStage *stage, SparkDeviceQueue *q
 		if ( status == SPARK_STATUS_OK )
 			status = SparkDeviceLinearWeight(stage,queue,normed,hidden,&weights->gate,scratch->gate,width,rows,hidden,width);
 	}
-	memset(&conv,0,sizeof(conv));
-	conv.channels = channels;
-	conv.row_stride = channels;
-	conv.sequences = tensors->sequences.sequences;
-	conv.kernel_taps = shape->conv_taps;
-	conv.commit = tensors->sequences.commit;
-	conv.weight_f32 = shape->conv_f32;
-	conv.swish_once = shape->conv_swish_once;
+	const SparkConvParams conv = ChannelDeltaConvParams(shape,&tensors->sequences);
+	const SparkDeltaParams delta = ChannelDeltaParams(shape,rows,&tensors->sequences);
+	if ( status == SPARK_STATUS_OK && tensors->sequences.commit == 0u && scratch->keep.bytes != 0u )
+		status = SparkOpsGather(stage->ops,queue,scratch->qkv,tensors->row_identity,ChannelDeltaKeepSlab(stage,shape,scratch,recurrent_layer,0u),rows,channels,rows);
+	if ( status == SPARK_STATUS_OK && tensors->sequences.commit == 0u && scratch->keep.bytes != 0u )
+		status = SparkOpsGather(stage->ops,queue,scratch->decay,tensors->row_identity,ChannelDeltaKeepSlab(stage,shape,scratch,recurrent_layer,1u),rows,width,rows);
+	if ( status == SPARK_STATUS_OK && tensors->sequences.commit == 0u && scratch->keep.bytes != 0u )
+		status = SparkOpsGather(stage->ops,queue,scratch->beta,tensors->row_identity,ChannelDeltaKeepSlab(stage,shape,scratch,recurrent_layer,2u),rows,shape->heads,rows);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkOpsCausalConv(stage->ops,queue,SparkDeviceStageRecurrent(stage,SPARK_DEVICE_GATED_DELTA_WINDOW_POOL,recurrent_layer),&tensors->sequences,
 			scratch->qkv,weights->conv,scratch->qkv,&conv);
-	memset(&delta,0,sizeof(delta));
-	delta.rows = rows;
-	delta.sequences = tensors->sequences.sequences;
-	delta.key_heads = delta.value_heads = shape->heads;
-	delta.key_dimension = delta.value_dimension = shape->dimension;
-	delta.mix_stride = channels;
-	delta.key_offset = width;
-	delta.value_offset = 2u * width;
-	delta.gate_stride = width;
-	delta.beta_stride = shape->heads;
-	delta.output_stride = width;
-	delta.commit = tensors->sequences.commit;
-	delta.epsilon = shape->l2_epsilon != 0.0f ? shape->l2_epsilon : shape->epsilon;
-	delta.minimum_log_decay = shape->minimum_log_decay;
-	delta.beta_mode = shape->beta_mode;
-	delta.prenorm_epsilon = shape->prenorm_epsilon;
 	if ( status == SPARK_STATUS_OK )
 		status = SparkOpsChannelDelta(stage->ops,queue,SparkDeviceStageRecurrent(stage,SPARK_DEVICE_GATED_DELTA_STATE_POOL,recurrent_layer),&tensors->sequences,
 			scratch->qkv,scratch->decay,scratch->beta,weights->log_scale,weights->bias,scratch->delta,scratch->core,&delta);
@@ -322,6 +360,30 @@ SparkStatus SparkDeviceChannelDelta(SparkDeviceStage *stage, SparkDeviceQueue *q
 		status = SparkOpsRmsNormGate(stage->ops,queue,scratch->core,scratch->gate,weights->norm,scratch->gated,&gate);
 	if ( status == SPARK_STATUS_OK )
 		status = LinearOut(stage,queue,scratch->gated,width,&weights->out,output,hidden,rows,width,hidden,shape->output_f32);
+	return(status);
+}
+
+SparkStatus SparkDeviceChannelDeltaKeep(SparkDeviceStage *stage, SparkDeviceQueue *queue, const SparkDeviceChannelDeltaShape *shape,
+	const SparkDeviceKeepTensors *keep, const SparkDeviceChannelDeltaWeights *weights, uint32_t recurrent_layer,
+	const SparkDeviceChannelDeltaScratch *scratch)
+{
+	const uint32_t width = SparkDeviceChannelDeltaWidth(shape), channels = 3u * width;
+	const SparkConvParams conv = ChannelDeltaConvParams(shape,&keep->sequences);
+	const SparkDeltaParams delta = ChannelDeltaParams(shape,keep->rows,&keep->sequences);
+	SparkStatus status = SPARK_STATUS_OK;
+	if ( keep->rows == 0u )
+		return(SPARK_STATUS_OK);
+	status = SparkOpsGather(stage->ops,queue,ChannelDeltaKeepSlab(stage,shape,scratch,recurrent_layer,0u),keep->kept_rows,scratch->qkv,keep->rows,channels,keep->frame_rows);
+	if ( status == SPARK_STATUS_OK )
+		status = SparkOpsGather(stage->ops,queue,ChannelDeltaKeepSlab(stage,shape,scratch,recurrent_layer,1u),keep->kept_rows,scratch->decay,keep->rows,width,keep->frame_rows);
+	if ( status == SPARK_STATUS_OK )
+		status = SparkOpsGather(stage->ops,queue,ChannelDeltaKeepSlab(stage,shape,scratch,recurrent_layer,2u),keep->kept_rows,scratch->beta,keep->rows,shape->heads,keep->frame_rows);
+	if ( status == SPARK_STATUS_OK )
+		status = SparkOpsCausalConv(stage->ops,queue,SparkDeviceStageRecurrent(stage,SPARK_DEVICE_GATED_DELTA_WINDOW_POOL,recurrent_layer),&keep->sequences,
+			scratch->qkv,weights->conv,scratch->qkv,&conv);
+	if ( status == SPARK_STATUS_OK )
+		status = SparkOpsChannelDelta(stage->ops,queue,SparkDeviceStageRecurrent(stage,SPARK_DEVICE_GATED_DELTA_STATE_POOL,recurrent_layer),&keep->sequences,
+			scratch->qkv,scratch->decay,scratch->beta,weights->log_scale,weights->bias,scratch->delta,scratch->core,&delta);
 	return(status);
 }
 

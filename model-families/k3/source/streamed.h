@@ -920,11 +920,7 @@ static inline int32_t K3StreamedMlaNodeC(uint32_t heads, K3LayerBuffers *b, cons
 		status = K3ProjectC(b, join->activation, join->weight, 0, partial, rows, K3_MLA_HEADS * K3_V_HEAD_DIM, K3_HIDDEN, multiprocessors, stream);
 	if ( status != LM_LAUNCH_OK )
 		return status;
-	if ( boundary != 0u )
-		K3PartialSet(b, partial, rows, stream);
-	else
-		K3PartialAdd(b, partial, rows, stream);
-	return LM_LAUNCH_OK;
+	return boundary != 0u ? K3PartialSet(b, partial, rows, stream) : K3PartialAdd(b, partial, rows, stream);
 }
 
 static inline int32_t K3StreamedLayerAttentionC(uint32_t heads, K3LayerBuffers *b, const K3LayerWeights *shards, const K3StreamedKdaState *states, uint32_t shard_count,
@@ -932,17 +928,18 @@ static inline int32_t K3StreamedLayerAttentionC(uint32_t heads, K3LayerBuffers *
 	uint32_t rows, uint32_t multiprocessors, SparkGpuStream stream)
 {
 	const uint32_t boundary = (layer % K3_ATTNRES_BLOCK_SIZE) == 0u ? 1u : 0u;
-	int32_t status;
+	int32_t status = LM_LAUNCH_OK;
 	if ( layer >= K3_LAYERS || (K3_LAYER_KIND(layer) != LM_LAYER_RECURRENT && mla == 0) || (K3_LAYER_KIND(layer) == LM_LAYER_RECURRENT && states == 0) )
 		return LM_LAUNCH_ERR_SHAPE;
 	K3BindLayer(&shards[0], b);
-	if ( layer > 0u )
-		K3AttnRes(b, b->attnres_attn_weight, ((layer - 1u) / K3_ATTNRES_BLOCK_SIZE) + 2u, rows, stream);
+	if ( layer > 0u && (status = K3AttnRes(b, b->attnres_attn_weight, ((layer - 1u) / K3_ATTNRES_BLOCK_SIZE) + 2u, rows, stream)) != LM_LAUNCH_OK )
+		return status;
 	if ( boundary != 0u )
 	{
-		if ( layer == 0u )
-			K3PartialSet(b, b->hidden_bf16, rows, stream);
-		K3BankStore(b, layer / K3_ATTNRES_BLOCK_SIZE, rows, stream);
+		if ( layer == 0u && (status = K3PartialSet(b, b->hidden_bf16, rows, stream)) != LM_LAUNCH_OK )
+			return status;
+		if ( (status = K3BankStore(b, layer / K3_ATTNRES_BLOCK_SIZE, rows, stream)) != LM_LAUNCH_OK )
+			return status;
 	}
 	if ( K3_LAYER_KIND(layer) != LM_LAYER_RECURRENT )
 		status = K3StreamedMlaNodeC(heads, b, shards, shard_count, mla, partial, join, boundary, rows, multiprocessors, stream);
@@ -953,8 +950,7 @@ static inline int32_t K3StreamedLayerAttentionC(uint32_t heads, K3LayerBuffers *
 	if ( status != LM_LAUNCH_OK )
 		return status;
 	K3BindLayer(&shards[0], b);
-	K3AttnRes(b, b->attnres_mlp_weight, (layer / K3_ATTNRES_BLOCK_SIZE) + 2u, rows, stream);
-	return LM_LAUNCH_OK;
+	return K3AttnRes(b, b->attnres_mlp_weight, (layer / K3_ATTNRES_BLOCK_SIZE) + 2u, rows, stream);
 }
 
 static inline int32_t K3StreamedSliceC(uint32_t heads, K3LayerBuffers *b, const K3LayerWeights *weights, const K3StreamedKdaState *states, uint32_t shard_count,
@@ -984,11 +980,7 @@ static inline int32_t K3StreamedSliceC(uint32_t heads, K3LayerBuffers *b, const 
 	if ( status != LM_LAUNCH_OK )
 		return status;
 	if ( first_layer + layer_count == K3_LAYERS )
-	{
-		K3AttnRes(b, b->attnres_out_weight, ((K3_LAYERS - 1u) / K3_ATTNRES_BLOCK_SIZE) + 2u, rows, stream);
-		return LM_LAUNCH_OK;
-	}
-	(void)NormSkl2_lm_copy_rows_pdl_bf16x8((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
-		b->attnres_partial_bf16, b->hidden_bf16, rows, K3_HIDDEN);
-	return LM_LAUNCH_OK;
+		return K3AttnRes(b, b->attnres_out_weight, ((K3_LAYERS - 1u) / K3_ATTNRES_BLOCK_SIZE) + 2u, rows, stream);
+	return NormSkl2_lm_copy_rows_pdl_bf16x8((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
+		b->attnres_partial_bf16, b->hidden_bf16, rows, K3_HIDDEN) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }

@@ -2444,8 +2444,8 @@ macro sh_kv_owns_pos(view, pos, out_ok) {
     if (ok1 == 0 || ok2 == 0) { preexit(); return; } sh_kv_copy_bf16_block(p_to, p_from, elements, tid_x()); preexit();
 }
 
-@pdl @concept(stage_mem) kernel[BLOCK, 56] sh_kv_shard_gather_pack_256(blob[56, 8] view, global u32* sequences, global u32* key_offset,
-    global u32* key_context, u32 key_begin, u32 key_end, global u8* keys, u32 page_slots, u32 page_bytes, u32 slot_bytes) {
+@pdl @concept(stage_mem) kernel[BLOCK, 64] sh_kv_shard_gather_pack_256(blob[56, 8] view, global u32* sequences, global u32* key_offset,
+    global u32* key_context, u32 key_begin, u32 key_end, u32 out_base, global u8* keys, u32 page_slots, u32 page_bytes, u32 slot_bytes) {
     acqbulk(); reg u32 entry = ctaid_y(); reg u32 tid = tid_x(); reg u32 seq = ldg32_persist(ptr_add(sequences, entry, 4));
     reg u32 ctx = ldg32_persist(ptr_add(key_context, seq, 4)); reg u32 seq_off = ldg32_persist(ptr_add(key_offset, seq, 4));
     reg u32 deg = param_u32(view, 40); reg u32 rk = param_u32(view, 44); reg u32 gr = param_u32(view, 48); reg u32 span = gr * deg;
@@ -2454,7 +2454,7 @@ macro sh_kv_owns_pos(view, pos, out_ok) {
     for (reg u32 loc = key_begin + ctaid_x(); loc < cnt; loc += grid_x()) {
         reg u32 pos = 0; kv_shard_local_pos(deg, rk, gr, loc, pos); reg u64 slot = 0; reg u32 ok = 0;
         if (pos < ctx) { kv_shard_slot_checked(view, seq, pos, entry, 1, page_slots, page_bytes, slot_bytes, slot, ok); }
-        reg u64 target = ptr_add(keys, seq_off + loc, slot_bytes);
+        reg u64 target = ptr_add(keys, seq_off + (loc - out_base), slot_bytes);
         for (reg u32 idx = tid; idx < vecs; idx += BLOCK) {
             reg u32x4 v = z4; if (ok != 0) { v = ldg128_stream(ptr_add(slot, idx, 16)); }
             stg128(ptr_add(target, idx, 16), v);

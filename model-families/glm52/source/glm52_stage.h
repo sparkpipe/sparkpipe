@@ -778,8 +778,8 @@ static inline int32_t GlmAttentionPrologueC(const GlmBuffers *b, uint32_t rows, 
 			if ( Glm52Skl2_glm52_prefill_extract_rope_256((rows + 1u) / 2u, 1u, 1u, 0u, 1u, stream, b->q_bf16, packed_query, b->positions, b->rope_table, rows, q_head, c->nope, slot, c->latent, log2_theta, use_tbl | (rnd_terms << 1u)) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		}
-		else
-			(void)LmExtractRopePerHeadLaunchC(LM_ROPE_INTERLEAVED, use_tbl, rnd_terms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32, b->q_bf16, packed_query, b->positions, b->attn_heads, q_head, c->nope, c->rope, c->rope_theta, b->rope_table, slot, c->latent, rows, stream);
+		else if ( LmExtractRopePerHeadLaunchC(LM_ROPE_INTERLEAVED, use_tbl, rnd_terms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32, b->q_bf16, packed_query, b->positions, b->attn_heads, q_head, c->nope, c->rope, c->rope_theta, b->rope_table, slot, c->latent, rows, stream) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		if ( LmPerHeadProjectChainLaunchC(c->nope, c->latent, q_head, 0u, slot, b->q_bf16, kv_w, packed_query, b->attn_heads, rows, stream, b->row_exact, b->single_sequence_rows) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		return LM_LAUNCH_OK;
@@ -789,8 +789,8 @@ static inline int32_t GlmAttentionPrologueC(const GlmBuffers *b, uint32_t rows, 
 		if ( Glm52Skl2_glm52_prefill_extract_rope_256((rows + 1u) / 2u, 1u, 1u, 0u, 1u, stream, b->q_bf16, b->query_rope_bf16, b->positions, b->rope_table, rows, q_head, c->nope, c->rope, 0u, log2_theta, use_tbl | (rnd_terms << 1u)) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
-	else
-		(void)LmExtractRopePerHeadLaunchC(LM_ROPE_INTERLEAVED, use_tbl, rnd_terms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32, b->q_bf16, b->query_rope_bf16, b->positions, b->attn_heads, q_head, c->nope, c->rope, c->rope_theta, b->rope_table, 0u, 0u, rows, stream);
+	else if ( LmExtractRopePerHeadLaunchC(LM_ROPE_INTERLEAVED, use_tbl, rnd_terms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32, b->q_bf16, b->query_rope_bf16, b->positions, b->attn_heads, q_head, c->nope, c->rope, c->rope_theta, b->rope_table, 0u, 0u, rows, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	if ( LmPerHeadProjectChainLaunchC(c->nope, c->latent, q_head, 0u, c->latent, b->q_bf16, kv_w, b->query_latent_bf16, b->attn_heads, rows, stream, b->row_exact, b->single_sequence_rows) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return LM_LAUNCH_OK;
