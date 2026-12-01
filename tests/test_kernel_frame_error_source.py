@@ -42,7 +42,7 @@ def main() -> int:
     required = {
         "inference/kernels/frame_error.h": "LM_FRAME_ERROR_ROUTE_MAP_OUT_OF_RANGE",
         "skl2/stdlib/mma.skl2": "std_mma_report_route_err",
-        "inference/kernels/gemm.cuh": "frame_error",
+        "inference/kernels/gemm.h": "frame_error",
     }
     for relative, needle in required.items():
         if needle not in (ROOT / relative).read_text():

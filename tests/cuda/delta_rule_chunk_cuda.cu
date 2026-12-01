@@ -4,7 +4,8 @@
 #include <string.h>
 #include <vector>
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/linear_attn.cuh"
+#include "inference/kernels/linear_attn.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define K_DIM 128u
 #define V_DIM 128u

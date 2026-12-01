@@ -1,19 +1,16 @@
 #pragma once
 #define SPARKPIPE_K3_SLICE_H 1
 #include <stdio.h>
+#include <stdalign.h>
+#include <assert.h>
 #include <string.h>
 #include "model-families/k3/source/layer.h"
 #include "sparkpipe/spark_k3_family.h"
 #include "sparkpipe/spark_k3_resident_decode_stage_cuda.h"
 #include "sparkpipe/spark_gpu.h"
 
-#ifdef __cplusplus
 #define K3_SLICE_ASSERT(cond, msg) static_assert(cond, msg)
 #define K3_ALIGNOF(type) alignof(type)
-#else
-#define K3_SLICE_ASSERT(cond, msg) _Static_assert(cond, msg)
-#define K3_ALIGNOF(type) _Alignof(type)
-#endif
 
 #define K3_L2_LOAD_RANGES 8u
 #define K3_L2_LOAD_BYTES (12u << 20)

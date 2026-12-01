@@ -161,8 +161,3 @@ static inline int32_t LmStageRowsGather(const uint32_t *rows_idx, const uint16_t
 	return(HEAD_SKL2_LAUNCH(0u, HEADSKL2_stage_rows_gather_pdl_bf16x8, rows, 1u, LM_STAGE_HEAD_THREADS, 0u, stream,
 	    SG_P(rows_idx), SG_P(hidden_bf16), SG_P(out_bf16), SG_U32(hidden)) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH);
 }
-
-#ifdef __cplusplus
-static inline int32_t LmStageHeadSlice(const LmStageHeadRows &head, uint32_t rows, SparkGpuStream stream)
-{ return LmStageHeadSlicePtr(&head, rows, stream); }
-#endif

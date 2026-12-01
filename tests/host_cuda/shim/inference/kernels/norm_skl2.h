@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <vector>
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/kernel_math.cuh"
+#include "inference/kernels/kernel_math.h"
 #include "sparkpipe/spark_gpu.h"
 
 enum NormSkl2Id

@@ -3,8 +3,9 @@
 #include <cmath>
 #include <stdint.h>
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/kernel_math.cuh"
+#include "inference/kernels/kernel_math.h"
 #include "sparkpipe/spark_gpu.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define K3_EXPANDED_PREFILL_HEADS 2u
 #define K3_EXPANDED_PREFILL_TILE 16u

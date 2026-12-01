@@ -5,7 +5,7 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/linear_attn.cuh"
+#include "inference/kernels/linear_attn.h"
 
 #define DELTA_THREADS 256u
 #define DELTA_KEY 128u

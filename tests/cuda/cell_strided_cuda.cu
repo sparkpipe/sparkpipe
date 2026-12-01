@@ -3,13 +3,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vector>
-#include "runtime/gemm.cuh"
-#include "inference/kernels/route.cuh"
-#include "inference/kernels/skinny.cuh"
+#include "runtime/gemm.h"
+#include "inference/kernels/route.h"
+#include "inference/kernels/skinny.h"
 #include "inference/kernels/weight_codec.h"
-#include "inference/kernels/moe_local.cuh"
-#include "inference/kernels/moe_experts.cuh"
+#include "inference/kernels/moe_local.h"
+#include "inference/kernels/moe_experts.h"
 #include "inference/kernels/formats/mxfp8.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define CHECK(call) do { cudaError_t status_ = (call); if ( status_ != cudaSuccess ) { printf("FAIL cuda %s: %s\n", #call, cudaGetErrorString(status_)); exit(1); } } while (0)
 #define LAUNCH(call) do { int32_t s_ = (call); if ( s_ != LM_LAUNCH_OK ) { printf("FAIL launch %s: %d\n", #call, s_); exit(1); } } while (0)

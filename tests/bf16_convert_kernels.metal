@@ -1,5 +1,5 @@
 #include <metal_stdlib>
-#include "inference/kernels/kernel_math.cuh"
+#include "inference/kernels/kernel_math.h"
 
 using namespace metal;
 

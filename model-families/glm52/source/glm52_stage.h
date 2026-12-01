@@ -1,6 +1,7 @@
 #pragma once
 
 #include <math.h>
+#include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,38 +21,34 @@
 #include "inference/runner/stage_model_gpu.h"
 #include "sparkpipe/spark_glm52_family.h"
 #include "sparkpipe/spark_glm52_stagepack.h"
-#include "inference/kernels/attn.cuh"
-#include "inference/kernels/attn_prefill.cuh"
-#include "inference/kernels/attn_shard.cuh"
-#include "inference/kernels/attn_shard_prefill.cuh"
+#include "inference/kernels/attn.h"
+#include "inference/kernels/attn_prefill.h"
+#include "inference/kernels/attn_shard.h"
+#include "inference/kernels/attn_shard_prefill.h"
 #include "inference/kernels/attn_split.h"
 #include "inference/kernels/formats/bf16.h"
-#include "inference/kernels/head.cuh"
-#include "inference/kernels/index_score.cuh"
-#include "inference/kernels/index_select.cuh"
-#include "inference/kernels/index_shard.cuh"
-#include "inference/kernels/kv.cuh"
-#include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/project.cuh"
-#include "inference/kernels/project_chain.cuh"
-#include "inference/kernels/route.cuh"
-#include "inference/kernels/skinny.cuh"
-#include "inference/kernels/stream_gemm.cuh"
-#include "inference/kernels/topk.cuh"
-#include "inference/kernels/topk_exact.cuh"
+#include "inference/kernels/head.h"
+#include "inference/kernels/index_score.h"
+#include "inference/kernels/index_select.h"
+#include "inference/kernels/index_shard.h"
+#include "inference/kernels/kv.h"
+#include "inference/kernels/kv_shard.h"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/project.h"
+#include "inference/kernels/project_chain.h"
+#include "inference/kernels/route.h"
+#include "inference/kernels/skinny.h"
+#include "inference/kernels/stream_gemm.h"
+#include "inference/kernels/topk.h"
+#include "inference/kernels/topk_exact.h"
 #include "inference/kernels/topk_exact_plan.h"
-#include "inference/kernels/topk_warp.cuh"
+#include "inference/kernels/topk_warp.h"
 #include "inference/kernels/weight_codec.h"
 #include "glm52_row_shard.h"
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_glm52_embedded.h"
 
-#ifdef __cplusplus
 #define GLM_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
-#else
-#define GLM_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
-#endif
 
 #define GLM_THREADS 256u
 #define GLM_PAGE_SLOTS 64u

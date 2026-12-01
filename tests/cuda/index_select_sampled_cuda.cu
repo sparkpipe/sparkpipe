@@ -5,9 +5,10 @@
 #include <vector>
 
 #include "runtime/launch.h"
-#include "inference/kernels/index_select.cuh"
-#include "inference/kernels/topk_exact.cuh"
-#include "inference/kernels/index_shard.cuh"
+#include "inference/kernels/index_select.h"
+#include "inference/kernels/topk_exact.h"
+#include "inference/kernels/index_shard.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_KEEP 2048u
 

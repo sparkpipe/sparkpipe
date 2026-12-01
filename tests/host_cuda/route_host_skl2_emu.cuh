@@ -5,7 +5,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <vector>
-#include "inference/kernels/topk.cuh"
+#include "inference/kernels/topk.h"
 #include "inference/kernels/dtype.cuh"
 
 #ifndef LM_TOPK_SCORE_DEFINED

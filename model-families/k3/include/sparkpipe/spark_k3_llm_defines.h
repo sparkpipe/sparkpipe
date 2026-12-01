@@ -1,14 +1,9 @@
 #pragma once
 
 #include <stdint.h>
+#include <assert.h>
 
-#if defined(__cplusplus)
-#define SPARK_K3_ASSERT_STATIC(condition, message) \
-	static_assert(condition, message)
-#else
-#define SPARK_K3_ASSERT_STATIC(condition, message) \
-	_Static_assert(condition, message)
-#endif
+#define SPARK_K3_ASSERT_STATIC(condition, message) static_assert(condition, message)
 
 #define SPARK_K3_MODEL_HIDDEN_DIMENSION 7168u
 #define SPARK_K3_MODEL_LAYER_COUNT 93u

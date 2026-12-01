@@ -1,20 +1,9 @@
 #!/usr/bin/env python3
 """Rewrite triple-chevron kernel launches as LM_LAUNCH calls.
 
-Every kernel launch in production code goes through LM_LAUNCH from
-runtime/launch.h, so a device backend can supply its own launcher behind the
-one name; only the backends under runtime/device/ use the launch syntax.
-This tool finds each `kernel<<<grid, block[, shared[, stream]]>>>(...)` in
-the production source roots and rewrites it as
-`LM_LAUNCH((kernel), grid, block, shared, stream, ...)` with the omitted
-shared size and stream written out as their defaults (0 and 0). The text of
-the kernel, the configuration and the arguments is kept as written, including
-every line break, so no line moves and the compiled device code is unchanged.
-
-Usage:
-    python3 tools/launch_sites.py --list
-    python3 tools/launch_sites.py --rewrite [PATH ...]
-    python3 tools/launch_sites.py --check
+Production code launches kernels through LM_LAUNCH from runtime/launch.h;
+only backends under runtime/device/ use triple-chevron syntax.
+Usage: python3 tools/launch_sites.py [--list | --rewrite [PATH ...] | --check]
 """
 from __future__ import annotations
 
@@ -41,7 +30,7 @@ LAUNCH_ROOTS = (
     "text",
 )
 DEVICE_BACKENDS = "runtime/device/"
-LAUNCH_HEADER = "runtime/device/cuda/launch_cuda.h"
+LAUNCH_HEADER = "runtime/device/nvrm/launch_nvrm.h"
 SUFFIXES = {".cu", ".cuh", ".h", ".hpp", ".cc", ".cpp"}
 OPEN = {"(": ")", "[": "]", "{": "}"}
 CLOSE = {")": "(", "]": "[", "}": "{"}

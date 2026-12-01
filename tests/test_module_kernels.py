@@ -53,17 +53,13 @@ def check_makefile():
     c_define = re.search(r"^define c_adapter_module\n(.*?)\nendef", text, re.M | re.S)
     c_body = c_define.group(1) if c_define is not None else ""
     raw = [line for line in text.splitlines()
-           if "spark-gated artifact" in line and "$(call nvcc_module," not in line and line not in c_body.splitlines()]
+           if "spark-gated artifact" in line and line not in c_body.splitlines()]
     for line in raw:
-        failures.append("an adapter recipe does not build through nvcc_module or c_adapter_module: %s" % line.strip()[:120])
+        failures.append("an adapter recipe does not build through c_adapter_module: %s" % line.strip()[:120])
     if c_define is None or "$(NVCC)" in c_body or "rm -rf $@ $@.kernels" not in c_body:
         failures.append("the c_adapter_module recipe invokes nvcc or leaves the module behind when a step fails")
-    flags = re.search(r"^MODULE_KERNELS_FLAGS = (.*)$", text, re.M)
-    define = re.search(r"^define nvcc_module\n(.*?)\nendef", text, re.M | re.S)
-    if flags is None or flags.group(1).strip() != "--keep --keep-dir $@.kernels" or define is None:
-        failures.append("the nvcc_module recipe does not keep the compile's outputs with --keep alone")
-    elif "-Xptxas" in define.group(1) or "rm -rf $@ $@.kernels" not in define.group(1) or "|| { rm -f $@; exit 1; }" not in define.group(1):
-        failures.append("the nvcc_module recipe adds ptxas options to the build or leaves the module behind when a step fails")
+    if re.search(r"^define nvcc_module\b", text, re.M):
+        failures.append("obsolete nvcc_module macro still exists in Makefile")
     stage = (ROOT / "tools" / "stage_lane.sh").read_text()
     if "$ADAPTER_FILE.kernels" not in stage:
         failures.append("tools/stage_lane.sh does not copy the adapter's kernels directory")

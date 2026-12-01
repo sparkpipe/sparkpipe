@@ -7,6 +7,7 @@
 #include "sparkpipe/spark_device.h"
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 
 #define STEPS_THREADS 128u
 #define STEPS_GROUPS 64u

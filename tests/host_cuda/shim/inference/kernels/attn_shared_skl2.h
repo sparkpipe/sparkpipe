@@ -7,7 +7,7 @@
 
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/frame_error.h"
-#include "inference/kernels/kernel_math.cuh"
+#include "inference/kernels/kernel_math.h"
 #include "sparkpipe/spark_gpu.h"
 #include "include/sparkpipe/spark_kv_shard.h"
 

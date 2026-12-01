@@ -4,6 +4,7 @@
 #include "inference/kernels/tensor_map.h"
 #include "sparkpipe/spark_device.h"
 #include <cuda.h>
+#include <assert.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -46,11 +47,7 @@ static int32_t LmTensorMapEncodeOnDevice(void *tensor_map, const LmTensorMapPlan
 {
 	SparkDeviceTensorMapRequest request;
 	uint32_t axis;
-#ifdef __cplusplus
 	static_assert(LM_TM_MAX_RANK <= SPARK_DEVICE_TENSOR_MAP_RANK_MAX,"the device layer takes every rank the engine plans");
-#else
-	_Static_assert(LM_TM_MAX_RANK <= SPARK_DEVICE_TENSOR_MAP_RANK_MAX,"the device layer takes every rank the engine plans");
-#endif
 	memset(&request,0,sizeof(request));
 	request.address = (SparkDeviceAddress)(uintptr_t)global_address;
 	request.rank = plan->rank;

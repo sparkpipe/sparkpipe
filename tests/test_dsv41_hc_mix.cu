@@ -4,8 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vector>
-#include "inference/kernels/hc.cuh"
+#include "inference/kernels/hc.h"
 #include "tests/cuda/dsv41_test_bridge.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 typedef LmHcSinkhornShape<D41K_HC> Shape;
 

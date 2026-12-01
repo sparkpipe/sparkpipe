@@ -6,7 +6,8 @@
 #include <string>
 #include <vector>
 
-#include "inference/kernels/stream_gemm.cuh"
+#include "inference/kernels/stream_gemm.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define TAIL_CUDA(call) do { cudaError_t tail_error = (call); if ( tail_error != cudaSuccess ) { printf("FAIL cuda %s: %s\n", #call, cudaGetErrorString(tail_error)); exit(1); } } while (0)
 #define TAIL_SAMPLES 256u
@@ -294,7 +295,7 @@ static void Refuses(uint32_t input)
 		text.append(chunk, count);
 	fclose(sink);
 	const char *file = spark_last_error_site.file != 0 ? spark_last_error_site.file : "";
-	if ( status != LM_LAUNCH_ERR_SHAPE || strstr(file, "inference/kernels/stream_gemm.cuh") == 0 || text.find(std::string("ERRSITE ") + file) == std::string::npos )
+	if ( status != LM_LAUNCH_ERR_SHAPE || strstr(file, "inference/kernels/stream_gemm.h") == 0 || text.find(std::string("ERRSITE ") + file) == std::string::npos )
 	{
 		printf("FAIL an input of %u: status %d, site %s, stderr: %s\n", input, status, file, text.c_str());
 		failures++;

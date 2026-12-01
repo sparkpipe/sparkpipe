@@ -7,6 +7,7 @@
 #include "sparkpipe/spark_device.h"
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 #include "runtime/device/nvrm/nvrm_launch.h"
 
 #define SEGMENT_BATCH 1000u

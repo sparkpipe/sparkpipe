@@ -1,6 +1,7 @@
 #pragma once
 
 #include <fcntl.h>
+#include <assert.h>
 #include <pthread.h>
 #include <stdalign.h>
 #include <stdint.h>
@@ -40,11 +41,7 @@
 #define LM_PASS_SPENT 7u
 #define LM_PASS_THREADS 256u
 
-#ifdef __cplusplus
 #define LM_PASS_ASSERT static_assert
-#else
-#define LM_PASS_ASSERT _Static_assert
-#endif
 
 LM_PASS_ASSERT(LM_PASS_RANKS == 16u && LM_PASS_RANKS <= SPARK_WEIGHT_STREAM_MAX_RANKS && LM_PASS_RANKS <= SPARK_TP_DEVICE_COLLECTIVE_MAX_DEGREE, "every pass rank is a stream and collective rank");
 

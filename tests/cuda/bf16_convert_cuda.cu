@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/kernel_math.cuh"
+#include "inference/kernels/kernel_math.h"
 
 #define SAMPLES 8u
 

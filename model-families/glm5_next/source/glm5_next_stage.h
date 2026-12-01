@@ -1,31 +1,32 @@
 #pragma once
 
 #include <stdint.h>
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "runtime/launch.h"
-#include "inference/kernels/attn.cuh"
-#include "inference/kernels/attn_prefill.cuh"
-#include "inference/kernels/attn_shard.cuh"
-#include "inference/kernels/attn_shard_prefill.cuh"
-#include "inference/kernels/dense_rows.cuh"
+#include "inference/kernels/attn.h"
+#include "inference/kernels/attn_prefill.h"
+#include "inference/kernels/attn_shard.h"
+#include "inference/kernels/attn_shard_prefill.h"
+#include "inference/kernels/dense_rows.h"
 #include "inference/kernels/formats/bf16.h"
-#include "inference/kernels/hc.cuh"
-#include "inference/kernels/kv.cuh"
-#include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/linear_attn.cuh"
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/project.cuh"
-#include "inference/kernels/project_chain.cuh"
-#include "inference/kernels/route.cuh"
-#include "inference/kernels/skinny.cuh"
-#include "inference/kernels/stream_gemm.cuh"
-#include "inference/kernels/index_shard.cuh"
-#include "inference/kernels/topk.cuh"
-#include "inference/kernels/topk_exact.cuh"
-#include "inference/kernels/topk_warp.cuh"
+#include "inference/kernels/hc.h"
+#include "inference/kernels/kv.h"
+#include "inference/kernels/kv_shard.h"
+#include "inference/kernels/linear_attn.h"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/project.h"
+#include "inference/kernels/project_chain.h"
+#include "inference/kernels/route.h"
+#include "inference/kernels/skinny.h"
+#include "inference/kernels/stream_gemm.h"
+#include "inference/kernels/index_shard.h"
+#include "inference/kernels/topk.h"
+#include "inference/kernels/topk_exact.h"
+#include "inference/kernels/topk_warp.h"
 #include "inference/kernels/weight_codec.h"
 #include "inference/runner/stage_model_gpu.h"
 #include "sparkpipe/spark_expert_planes.h"
@@ -39,11 +40,7 @@
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_glm5next_embedded.h"
 
-#ifdef __cplusplus
 #define G5N_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
-#else
-#define G5N_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
-#endif
 
 #define G5N_HIDDEN SPARK_GLM5_NEXT_MODEL_HIDDEN_DIMENSION
 #define G5N_LAYERS SPARK_GLM5_NEXT_MODEL_LAYER_COUNT

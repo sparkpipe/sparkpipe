@@ -1335,9 +1335,6 @@ def test_accuracy_invariants():
     nr_src = (SKL2_DIR / "kernels" / "norm_rope.skl2").read_text(encoding="utf-8")
     assert "(lds32(red, 0) + lds32(red, 2)) + (lds32(red, 1) + lds32(red, 3))" in nr_src, "k3_fold_l2_norm_128 must match k3_kda_prep_finish_128 (0+2)+(1+3) sum order"
     assert "(lds32(red, 4) + lds32(red, 6)) + (lds32(red, 5) + lds32(red, 7))" in nr_src, "k3_fold_l2_norm_128 key norm must match (0+2)+(1+3) sum order"
-    for rel in ("runtime/device/cuda/device_cuda.c", "runtime/device/cuda/launch_cuda.h"):
-        src = (ROOT / rel).read_text(encoding="utf-8")
-        assert "49152u" not in src, f"{rel} must not pre-seed max_dyn to 49152u (skips CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES when static+dynamic > 48 KiB)"
 
 
 def main():

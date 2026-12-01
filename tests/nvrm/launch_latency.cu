@@ -6,6 +6,7 @@
 
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 
 #define LATENCY_ROUNDS 2000
 #define LATENCY_WARMUP 100

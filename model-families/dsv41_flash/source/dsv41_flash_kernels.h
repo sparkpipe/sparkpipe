@@ -2,6 +2,7 @@
 #define SPARKPIPE_DSV41_FLASH_KERNELS_H 1
 
 #include <math.h>
+#include <assert.h>
 #include <stdalign.h>
 #include <stdint.h>
 
@@ -10,11 +11,7 @@
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_dsv41_embedded.h"
 
-#ifdef __cplusplus
 #define D41_STATIC_ASSERT static_assert
-#else
-#define D41_STATIC_ASSERT _Static_assert
-#endif
 
 typedef struct D41Float2 { float x, y; } D41Float2;
 typedef struct D41U32x2 { uint32_t x, y; } D41U32x2;

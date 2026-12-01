@@ -6,7 +6,6 @@
 #include "runtime/device/device_backend.h"
 #include "runtime/device/nvrm/nvrm_register.h"
 #include "runtime/device/nvrm/nvrm_occupancy.h"
-#define SPARKPIPE_DEVICE_NVRM 1
 #include "sparkpipe/spark_gpu.h"
 
 #define GPU_OWNER "hosted launches"

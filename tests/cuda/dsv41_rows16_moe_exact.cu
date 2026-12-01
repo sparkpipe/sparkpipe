@@ -8,6 +8,7 @@
 
 #include "sparkpipe/spark_dsv41_flash_stage_model.h"
 #include "tests/cuda/dsv41_stage_test_bridge.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define CHECK(c) do { cudaError_t e = (c); if ( e != cudaSuccess ) { fprintf(stderr, "CUDA %s:%d %s\n", __FILE__, __LINE__, cudaGetErrorString(e)); exit(1); } } while ( 0 )
 #define REQ(c, m) do { if ( !(c) ) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, m); exit(1); } } while ( 0 )

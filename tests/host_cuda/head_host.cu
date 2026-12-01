@@ -11,7 +11,7 @@ LmHostDim3 blockIdx, threadIdx, blockDim, gridDim;
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
 
-#include "inference/kernels/head.cuh"
+#include "inference/kernels/head.h"
 
 template<uint32_t TILE, uint32_t K>
 static inline uint32_t LmHeadTopkCandidatePairs(uint32_t rows, uint32_t vocabulary)

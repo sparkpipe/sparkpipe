@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SparkMathFloatToBf16 rounds to nearest even and keeps every NaN a NaN.
 
-The shared conversion (inference/kernels/kernel_math.cuh, used by every CUDA
+The shared conversion (inference/kernels/kernel_math.h, used by every CUDA
 and Metal kernel through LmFloatToBf16) is built through the host CUDA shim
 and run on a set of float32 bit patterns: the NaNs whose payload sits only
 in the low 16 bits (which the bare round-to-nearest-even formula carries into
@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 PROBE = r"""
 #include "tests/host_cuda/lm_host_cuda.cuh"
-#include "inference/kernels/kernel_math.cuh"
+#include "inference/kernels/kernel_math.h"
 #include <stdio.h>
 #include <string.h>
 int main(void)

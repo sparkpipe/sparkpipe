@@ -2,6 +2,7 @@
 #include "sparkpipe/spark_model_serving_adapter.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
 #include "tests/cuda/test_family_geometries.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 template<class G>
 struct HyShape : HyLayout<G>

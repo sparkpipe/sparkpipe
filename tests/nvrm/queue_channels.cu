@@ -5,6 +5,7 @@
 
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 
 #define CHANNELS_BYTES (64ull << 20)
 #define CHANNELS_WORDS (CHANNELS_BYTES / sizeof(uint32_t))

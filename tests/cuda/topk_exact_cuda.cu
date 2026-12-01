@@ -6,7 +6,8 @@
 #include <vector>
 
 #include "runtime/launch.h"
-#include "inference/kernels/topk_exact.cuh"
+#include "inference/kernels/topk_exact.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_THREADS 256u
 

@@ -9,9 +9,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def main():
-    gemm = (ROOT / "inference/kernels/gemm.cuh").read_text()
-    launch = (ROOT / "runtime/gemm.cuh").read_text()
-    stream = (ROOT / "inference/kernels/stream_gemm.cuh").read_text()
+    gemm = (ROOT / "inference/kernels/gemm.h").read_text()
+    launch = (ROOT / "runtime/gemm.h").read_text()
+    stream = (ROOT / "inference/kernels/stream_gemm.h").read_text()
     models = {
         "kimi_k3": "model-families/k3/source/layer.h",
     }

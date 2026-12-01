@@ -9,6 +9,7 @@
 #include "sparkpipe/spark_device.h"
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 #include "runtime/device/nvrm/nvrm_resources.h"
 
 #define COHERENCE_BYTES (1ull << 30)

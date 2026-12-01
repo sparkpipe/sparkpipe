@@ -4,7 +4,8 @@
 #include <string.h>
 #include <vector>
 
-#include "inference/kernels/skinny.cuh"
+#include "inference/kernels/skinny.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_EXPERTS 32u
 #define PROBE_TOP_K 8u

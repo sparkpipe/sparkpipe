@@ -8,7 +8,8 @@
 #include "runtime/launch.h"
 #include "tests/host_cuda/lm_host_threads.cuh"
 LmHostDim3 blockDim,gridDim;
-#include "inference/kernels/skinny.cuh"
+#include "inference/kernels/skinny.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define HOST_INPUT 64u
 #define HOST_OUTPUT 16u

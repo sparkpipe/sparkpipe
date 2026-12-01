@@ -57,7 +57,7 @@ PROBE = r"""
 #include "inference/kernels/mma.cuh"
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
-#include "inference/kernels/norm.cuh"
+#include "inference/kernels/norm.h"
 #include <stdio.h>
 #include <stdlib.h>
 LmHostDim3 blockIdx,threadIdx,blockDim,gridDim;

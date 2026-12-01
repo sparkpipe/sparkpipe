@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOC = ROOT / "docs" / "UPLOAD_ORDERING.md"
-FLAVOUR = ROOT / "runtime" / "device" / "cuda" / "spark_gpu_cuda.h"
+FLAVOUR = ROOT / "runtime" / "device" / "nvrm" / "spark_gpu_nvrm.h"
 ASYNC = {"MemcpyAsync": 5, "Memcpy2DAsync": 8, "MemsetAsync": 4, "Memset2DAsync": 6, "EventRecord": 2}
 SYNC = ("Memcpy", "Memset")
 LEGACY = {"0", "0u", "NULL", "nullptr", "(SparkGpuStream)0"}
@@ -105,9 +105,9 @@ def main():
     for kind in ASYNC:
         m = re.search(r"SparkGpuError SparkGpu" + kind + r"\(([^)]*)\)", flavour)
         if m is None:
-            failures.append(f"the CUDA flavour defines no SparkGpu{kind}")
-        elif re.search(r"SparkGpuStream\s+stream\s+SPARK_GPU_DEFAULT", m.group(1)):
-            failures.append(f"the CUDA flavour's SparkGpu{kind} defaults its stream; a caller that leaves it out runs on the legacy stream")
+            failures.append(f"the NVRM flavour defines no SparkGpu{kind}")
+        elif re.search(r"SparkGpuStream\s+stream\s*(?:=|SPARK_GPU_DEFAULT)", m.group(1)):
+            failures.append(f"the NVRM flavour's SparkGpu{kind} defaults its stream; a caller that leaves it out runs on the legacy stream")
     files = production_files()
     if files is None:
         failures.append("git ls-files failed")

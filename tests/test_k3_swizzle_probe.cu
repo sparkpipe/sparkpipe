@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vector>
-#include "runtime/gemm.cuh"
+#include "runtime/gemm.h"
 #include "inference/kernels/tma.cuh"
 
 #define PROBE_ROWS 17u

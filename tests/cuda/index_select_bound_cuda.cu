@@ -4,7 +4,8 @@
 #include <vector>
 
 #include "runtime/launch.h"
-#include "inference/kernels/index_select.cuh"
+#include "inference/kernels/index_select.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_ROW_WORDS 4u
 #define PROBE_CANARY_WORDS 8u

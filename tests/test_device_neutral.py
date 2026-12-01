@@ -39,7 +39,8 @@ GATED_ROOTS = (
     "src",
     "text",
 )
-BACKEND_DIRS = ("runtime/device/cuda", "runtime/device/metal", "runtime/device/nvrm")
+BACKEND_DIRS = ("runtime/device/metal", "runtime/device/nvrm")
+DEVICE_SHADER_HEADERS = ("inference/kernels/kernel_math.h",)
 DEVICE_DIRS = ("inference/kernels", "inference/runner", "model-families", "modules") + BACKEND_DIRS
 EXCLUDED_PARTS = ("validation", "tools", "__pycache__")
 HOST_SUFFIXES = {".c", ".h", ".cc", ".cpp", ".hpp", ".m", ".mm"}
@@ -88,22 +89,11 @@ PENDING = {
     "ring/transport/hidden_transport.c": {"handle": 1},
     "ring/transport/rdma.c": {"handle": 1},
     "ring/transport/tp_device_collective.c": {"handle": 10},
-    "runtime/gemm.cuh": {"placement": 1},
     "runtime/gemm_descriptor_cache.h": {"token": 5},
     "runtime/tensor_map.h": {"header": 1, "token": 14},
 }
 PENDING_BUILD = (
-    "$(MODEL_COMMON_LIBRARY)",
-    "$(MODEL_COMMON_OBJECTS)",
-    "build/obj/runtime/spark_weightd.o",
     "build/sparkpipe_glm52_batchplane_model",
-    "build/sparkpipe_glm52_tokenize",
-    "build/sparkpipe_mesh_status",
-    "build/sparkpipe_model_api",
-    "build/sparkpipe_model_batch",
-    "build/sparkpipe_model_residentd",
-    "build/sparkpipe_weightd",
-    "build/sparkpipe_weightsd",
 )
 
 
@@ -147,7 +137,7 @@ def is_gpu_stage(relative):
 def scan_file(relative, text):
     suffix = Path(relative).suffix
     found = {}
-    if suffix in HOST_SUFFIXES and not in_dirs(relative, BACKEND_DIRS):
+    if suffix in HOST_SUFFIXES and not in_dirs(relative, BACKEND_DIRS) and relative not in DEVICE_SHADER_HEADERS:
         rules = (("header", HEADER), ("token", TOKEN)) if is_gpu_stage(relative) else (
             ("header", HEADER), ("token", TOKEN), ("device-include", DEVICE_INCLUDE), ("handle", HANDLE)
         )

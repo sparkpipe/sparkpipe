@@ -8,6 +8,7 @@
 #include "model-families/k3/source/streamed.h"
 #include "tests/cuda/k3_test_bridge.cuh"
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define ML_SHARDS 16u
 #define ML_ROWS 128u

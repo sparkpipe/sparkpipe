@@ -2,6 +2,7 @@
 #define SPARKPIPE_SPARK_DEVICE_H
 
 #include <stdint.h>
+#include <stdalign.h>
 
 #include "sparkpipe/spark_status.h"
 
@@ -185,11 +186,7 @@ typedef struct SparkDeviceConfiguration
 	uint64_t memory_budget_bytes;
 } SparkDeviceConfiguration;
 
-#if defined(__cplusplus)
 #define SPARK_DEVICE_TENSOR_MAP_ALIGN alignas(64)
-#else
-#define SPARK_DEVICE_TENSOR_MAP_ALIGN _Alignas(64)
-#endif
 
 typedef struct SparkDeviceTensorMap
 {

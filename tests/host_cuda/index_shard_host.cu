@@ -6,14 +6,16 @@
 #include <vector>
 #include "inference/kernels/dtype.cuh"
 #define __CUDACC__ 1
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/topk.cuh"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/topk.h"
+#include "tests/host_cuda/route_host_skl2_emu.cuh"
 #include "runtime/launch.h"
 #include "tests/host_cuda/lm_host_threads.cuh"
 LmHostDim3 blockDim,gridDim;
-#include "inference/kernels/topk_exact.cuh"
-#include "inference/kernels/index_shard.cuh"
-#include "inference/kernels/attn_shard.cuh"
+#include "inference/kernels/topk_exact.h"
+#include "inference/kernels/index_shard.h"
+#include "inference/kernels/attn_shard.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define HOST_THREADS 64u
 #define HOST_PAGE 64u

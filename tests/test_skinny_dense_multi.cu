@@ -3,7 +3,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-#include "inference/kernels/skinny.cuh"
+#include "inference/kernels/skinny.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define CUDA(call) do { cudaError_t e=(call); if(e!=cudaSuccess) { fprintf(stderr,"FAIL line=%d cuda=%s call=%s\n",__LINE__,cudaGetErrorString(e),#call); exit(1); } } while(0)
 #define REQUIRE(test) do { if(!(test)) { fprintf(stderr,"FAIL line=%d test=%s\n",__LINE__,#test); exit(1); } } while(0)

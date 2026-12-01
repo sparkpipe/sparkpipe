@@ -9,6 +9,7 @@
 #include "model-families/k3/source/layer.h"
 #include "tests/cuda/k3_test_bridge.cuh"
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define BENCH_WARMUP 5u
 #define BENCH_ITERS 20u

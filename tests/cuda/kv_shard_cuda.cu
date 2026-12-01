@@ -6,8 +6,9 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/attn.cuh"
-#include "inference/kernels/attn_shard.cuh"
+#include "inference/kernels/attn.h"
+#include "inference/kernels/attn_shard.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_PAGE 64u
 #define PROBE_LATENT 512u

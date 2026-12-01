@@ -5,12 +5,14 @@
 #include <math.h>
 #include "inference/kernels/dtype.cuh"
 #define __CUDACC__ 1
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/topk.cuh"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/topk.h"
+#include "tests/host_cuda/route_host_skl2_emu.cuh"
 #include "runtime/launch.h"
 #include "tests/host_cuda/lm_host_threads.cuh"
 LmHostDim3 blockDim,gridDim;
-#include "inference/kernels/topk_exact.cuh"
+#include "inference/kernels/topk_exact.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define HOST_THREADS 64u
 #define HOST_MAX_ROWS 3u

@@ -6,6 +6,7 @@
 
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 #include "inference/kernels/dependent_launch.cuh"
 
 #define GAP_CHAIN 136

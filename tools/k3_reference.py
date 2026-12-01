@@ -44,7 +44,7 @@ The rounding points follow the CUDA stage (model-families/k3/source/layer.cuh):
              bias in FP32 (eps rms_norm_eps) rounded; score d^-0.5 H^-0.5
              sum_h w_h relu(q_h . k); a row with more than index_topk earlier
              positions attends only its top index_topk, ties to the earlier
-             position (inference/kernels/topk_exact.cuh)
+             position (inference/kernels/topk_exact.h)
   MLP        SiTU: bf16(4 tanh(g/4) sigmoid(g) x 25 tanh(u/25)); layer 0
              dense; the rest the two fused shared experts plus top 16 of 896
              by sigmoid(z) + bias, weights renormalised, the experts in the

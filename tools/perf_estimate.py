@@ -229,7 +229,7 @@ PERF = {
 # Top-3 kernels per model by register pressure, parsed from the build server's
 # ptxas logs (see module docstring for provenance). smem = static smem from
 # ptxas + known dynamic carve. The GEMMs' dynamic smem is recomputed from
-# LmGemmSharedBytes (inference/kernels/gemm.cuh:40-47) by occupancy() below.
+# LmGemmSharedBytes (inference/kernels/gemm.h:40-47) by occupancy() below.
 PTXAS_TOP = {
     "k3": [
         ("LmGemmKernel<Bf16,Mxfp4,M64,N128,K64,S2>", 109, 0,
@@ -285,7 +285,7 @@ PREFILL_CONTEXTS = (2048, 32768, 131072)
 # ---------------------------------------------------------------- decode ----
 
 def gemm_smem_bytes(tile):
-    """LmGemmSharedBytes (inference/kernels/gemm.cuh:40-47), decimal bits."""
+    """LmGemmSharedBytes (inference/kernels/gemm.h:40-47), decimal bits."""
     return (tile["s"] * (tile["m"] * tile["k"] * tile["a_bits"] / 8.0)
             + tile["s"] * (tile["n"] * tile["k"] * tile["b_bits"] / 8.0)
             + tile["s"] * 8)

@@ -5,11 +5,12 @@
 #include <string.h>
 #include <vector>
 #include "runtime/launch.h"
-#include "inference/kernels/attn_shard.cuh"
-#include "inference/kernels/attn_shard_prefill.cuh"
-#include "inference/kernels/kv_shard.cuh"
+#include "inference/kernels/attn_shard.h"
+#include "inference/kernels/attn_shard_prefill.h"
+#include "inference/kernels/kv_shard.h"
 #include "tests/cuda/dsv41_test_bridge.cuh"
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define DEGREE 16u
 #define LOCAL 4u

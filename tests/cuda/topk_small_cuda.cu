@@ -7,7 +7,8 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/topk.cuh"
+#include "inference/kernels/topk.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_ROWS 64u
 

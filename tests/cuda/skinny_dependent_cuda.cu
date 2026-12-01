@@ -5,9 +5,10 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/route.cuh"
-#include "inference/kernels/skinny.cuh"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/route.h"
+#include "inference/kernels/skinny.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_HIDDEN 2048u
 #define PROBE_MATRICES 4u

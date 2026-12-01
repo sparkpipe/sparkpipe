@@ -8,13 +8,14 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/index_shard.cuh"
-#include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/index_score.cuh"
-#include "inference/kernels/skinny.cuh"
-#include "inference/kernels/topk_exact.cuh"
+#include "inference/kernels/index_shard.h"
+#include "inference/kernels/kv_shard.h"
+#include "inference/kernels/index_score.h"
+#include "inference/kernels/skinny.h"
+#include "inference/kernels/topk_exact.h"
 #include "tests/cuda/dsv41_test_bridge.cuh"
 #include "inference/kernels/vec.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define TEST_CHECK(...) do { \
 	cudaError_t _err = (__VA_ARGS__); \

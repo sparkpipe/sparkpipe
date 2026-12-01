@@ -19,7 +19,7 @@ def reject(text: str, needle: str, label: str) -> None:
 
 
 def main() -> None:
-    route = read("inference/kernels/route.cuh")
+    route = read("inference/kernels/route.h")
     require(route, "packed_rows != rows * top_k", "route cardinality validation")
     require(route, "LmLaunchGroupedTileM(rows, top_k, experts)", "token-priced grouped tile")
 
@@ -67,7 +67,7 @@ def main() -> None:
             raise SystemExit(f"forbidden legacy GLM expert queue: {relative}")
 
     # -- the kernel half of the gather deletion (route.cuh's contract) --------
-    gemm = read("inference/kernels/gemm.cuh")
+    gemm = read("inference/kernels/gemm.h")
     mma_stdlib = read("skl2/stdlib/mma.skl2")
     require(gemm, "const uint32_t *source_row_map;", "indirect-A row map word")
     require(mma_stdlib, "std_mma_load_a_tile(", "skl2 indirect-A staging path")

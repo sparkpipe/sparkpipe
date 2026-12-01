@@ -103,10 +103,3 @@ static inline int32_t LmLaunchPlanBuild(const LmLaunchShape *shape, uint32_t mul
 #define LM_LAUNCH_MAX_OPTIN_KERNELS 16u
 #define LM_LAUNCH_MAX_TRACKED_DEVICES 64u
 
-#ifdef __cplusplus
-#ifdef SPARKPIPE_DEVICE_NVRM
-#include "runtime/device/nvrm/launch_nvrm.h"
-#else
-#include "runtime/device/cuda/launch_cuda.h"
-#endif
-#endif

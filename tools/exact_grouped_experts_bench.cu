@@ -1,4 +1,4 @@
-#include "inference/kernels/skinny.cuh"
+#include "inference/kernels/skinny.h"
 #include "inference/kernels/weight_codec.h"
 #include "sparkpipe/spark_glm52_model.h"
 
@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vector>
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define EB_EXPERTS 256u
 #define EB_TOP_K 8u

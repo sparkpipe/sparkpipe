@@ -10,9 +10,7 @@ A kernel launched on a non-blocking stream right after either can read the old b
 
 ## The contract: a synchronous copy or fill has landed when it returns
 
-`SparkGpuMemcpy` and `SparkGpuMemset` complete before they return, in every device flavour:
-- **nvrm:** both always ran on the default queue and then synchronized it.
-- **CUDA:** `SparkGpuMemcpy` now follows the copy with `cudaStreamSynchronize(0)` for every kind except device to host, which is synchronous already. `SparkGpuMemset` does the same after `cudaMemset`.
+`SparkGpuMemcpy` and `SparkGpuMemset` complete before they return in the NVRM backend: both run on the default queue and then synchronize it.
 
 The wait covers only the legacy-stream work the call itself queued. The legacy stream already waits for blocking streams before such a copy starts, so the sync adds no dependency the copy did not have.
 

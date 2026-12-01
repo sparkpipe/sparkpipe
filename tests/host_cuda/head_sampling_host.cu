@@ -5,16 +5,18 @@
 #include <math.h>
 #include "inference/kernels/dtype.cuh"
 #define __CUDACC__ 1
-#include "inference/kernels/gemm.cuh"
-#include "inference/kernels/norm.cuh"
-#include "inference/kernels/topk.cuh"
+#include "inference/kernels/gemm.h"
+#include "inference/kernels/norm.h"
+#include "inference/kernels/topk.h"
+#include "tests/host_cuda/route_host_skl2_emu.cuh"
 #include "runtime/launch.h"
 #include "tests/host_cuda/lm_host_threads.cuh"
 LmHostDim3 blockDim,gridDim;
 #include "include/sparkpipe/spark_sampling.h"
-#include "inference/kernels/head.cuh"
+#include "inference/kernels/head.h"
 #define SPARK_FAMILY(name) HostSampling##name
 #include "tests/host_cuda/spark_glm_head_maxloc.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define HOST_HIDDEN 64u
 #define HOST_VOCABULARY 1000u
