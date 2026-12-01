@@ -1,7 +1,41 @@
-#include "modules/mimo26_flash_tp16_resident_decode_stage/source/spark_mimo26_flash_tp16_stage_model.cu"
-#include "modules/mimo26_pro_tp16_resident_decode_stage/source/spark_mimo26_pro_tp16_stage_model.cu"
+#include "modules/mimo26_flash_tp16_resident_decode_stage/source/spark_mimo26_flash_tp16_stage_model.c"
+#include "modules/mimo26_pro_tp16_resident_decode_stage/source/spark_mimo26_pro_tp16_stage_model.c"
 #include "sparkpipe/spark_model_serving_adapter.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
+#include "tests/cuda/test_family_geometries.cuh"
+
+template<class G>
+struct MimoShape : MimoLayout<G>
+{
+	using SlidingKv = LmKvGeometry<G::kSlidingKvHeads * (G::kHeadDim + G::kValueDim) * 2u, G::kPageSlots, true>;
+	using FullKv = LmKvGeometry<G::kFullKvHeads * (G::kHeadDim + G::kValueDim) * 2u, G::kPageSlots, true>;
+};
+
+template<class G>
+struct MimoModel
+{
+	static const SparkGpuStageSpec *Spec(void)
+	{
+		static char pat[MM_MAX_LAYERS + 1u];
+		static MimoConfig cfg;
+		static CudaStageKvViewDesc kv[2];
+		static SparkGpuStageSpec spec;
+		for ( uint32_t i = 0u; i < G::kLayers; ++i ) pat[i] = G::FullLayer(i) ? '0' : '1';
+		pat[G::kLayers] = '\0';
+		cfg = { G::Tag(), G::Name(), G::ReportTag(), pat, G::kTpDegree, G::kHidden, G::kLayers, G::kFullLayers, G::kVocab,
+			G::kHeads, G::kSlidingKvHeads, G::kFullKvHeads, G::kHeadDim, G::kValueDim, G::kRopeDim, G::kWindow,
+			G::kSlidingTheta, G::kFullTheta, G::kValueScale, G::kAttentionScale, G::kEpsilon,
+			G::kDenseLayers, G::kDenseInter, G::kExperts, G::kLocalExperts, G::kTopK, G::kMoeInter, G::kPageSlots };
+		MimoInitSpec(kv, &spec, &cfg);
+		return &spec;
+	}
+	static SparkStatus Size(MimoState *s) { MimoBase(s)->spec = Spec(); return SparkGpuStageSize(MimoBase(s)->spec, s); }
+	static SparkStatus Allocate(MimoState *s) { return SparkGpuStageAllocate(MimoBase(s)->spec, s); }
+	static SparkStatus AttachKv(MimoState *s, const SparkStageRunnerKv *kv) { return SparkGpuStageAttachKv(s, kv); }
+	static SparkStatus Step(MimoState *s, const SparkStageRunnerStep *step, void *stream) { return MimoStep(s, step, stream); }
+	static SparkStatus KeepRows(MimoState *s, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream) { return MimoKeepRows(s, step, kept, stream); }
+	static void Close(MimoState *s) { SparkGpuStageClose(s); }
+};
 
 #include <math.h>
 #include <pthread.h>
@@ -12,6 +46,7 @@
 
 #include "tests/cuda/verify_frames_common.cuh"
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/test_family_geometries.cuh"
 
 #define VF_MAX_FRAME SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE
 #define VF_SLOTS 2u
@@ -116,7 +151,7 @@ struct VfRig
 {
 	using M = MimoModel<G>;
 	using S = MimoShape<G>;
-	using State = MimoState<G>;
+	using State = MimoState;
 	static constexpr uint32_t kRanks = G::kTpDegree;
 	static constexpr uint64_t kSlidingStride = (uint64_t)VF_SLOTS * VF_PAGES * (S::SlidingKv::kPageBytes / kRanks);
 	static constexpr uint64_t kFullStride = (uint64_t)VF_SLOTS * VF_PAGES * (S::FullKv::kPageBytes / kRanks);
@@ -268,11 +303,11 @@ struct VfRig
 		rank->services.round = Round;
 		if ( state == 0 )
 			return 0;
-		state->services = &rank->services;
-		state->tp_degree = kRanks;
-		state->tp_rank = index;
-		state->max_rows = VF_MAX_FRAME;
-		state->slots = VF_SLOTS;
+		MimoBase(state)->services = &rank->services;
+		MimoBase(state)->tp_degree = kRanks;
+		MimoBase(state)->tp_rank = index;
+		MimoBase(state)->max_rows = VF_MAX_FRAME;
+		MimoBase(state)->slots = VF_SLOTS;
 		state->expert_first = index * G::kLocalExperts;
 		if ( M::Size(state) != SPARK_STATUS_OK )
 			return 0;
@@ -592,7 +627,7 @@ struct VfRig
 		LmKvAccessError error, zero;
 		memset(&zero, 0, sizeof(zero));
 		for ( uint32_t index = 0u; index < kRanks; ++index )
-			if ( cudaMemcpy(&error, ranks[index].state->kv_error, sizeof(error), cudaMemcpyDeviceToHost) != cudaSuccess ||
+			if ( cudaMemcpy(&error, MimoBaseC(ranks[index].state)->kv_error, sizeof(error), cudaMemcpyDeviceToHost) != cudaSuccess ||
 				memcmp(&error, &zero, sizeof(error)) != 0 )
 				return 0u;
 		return 1u;

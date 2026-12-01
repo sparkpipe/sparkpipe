@@ -31,3 +31,11 @@ static inline SparkGpuError LmPerHeadProjectChainLaunch(const uint16_t *input_bf
 		}
 	return SPARK_GPU_SUCCESS;
 }
+
+static inline SparkGpuError LmPerHeadProjectChainLaunchC(uint32_t in_dim, uint32_t out_dim, uint32_t in_head_dim, uint32_t in_offset, uint32_t out_head_stride,
+	const uint16_t *input_bf16, const uint16_t *weight_bf16, uint16_t *output_bf16, uint32_t heads, uint32_t rows, SparkGpuStream stream,
+	uint32_t row_exact, uint32_t force_mma)
+{
+	(void)row_exact; (void)force_mma;
+	return LmPerHeadProjectRowsLaunchC(in_dim, out_dim, in_head_dim, in_offset, out_head_stride, input_bf16, weight_bf16, output_bf16, heads, rows, stream);
+}

@@ -28,7 +28,8 @@ std::vector<LmRecordedGemm> lm_recorded_gemms;
 
 #include "tests/host_cuda/lm_host_skinny_recorder.cuh"
 #include "tests/host_cuda/k3_host_skl2_emu.cuh"
-#include "model-families/k3/source/layer.cuh"
+#include "model-families/k3/source/layer.h"
+#include "tests/cuda/k3_test_bridge.cuh"
 
 #define TP_DEGREE 4u
 #define RANK_HEADS (K3_KDA_HEADS / TP_DEGREE)

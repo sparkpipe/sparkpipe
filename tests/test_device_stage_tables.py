@@ -32,8 +32,10 @@ def main():
         print("FAIL test_device_stage_tables: no device stage sources found")
         return 1
     failures = 0
-    shared_header = ROOT / "inference" / "runner" / "device_stage_cxx.h"
-    shared_checked = False
+    shared_headers = [
+        ("device_stage_c.h", ROOT / "inference" / "runner" / "device_stage_c.h"),
+    ]
+    shared_checked = set()
     for source in sources:
         family = source.parent.parent
         extra = ["-I" + str(family / "include"), "-I" + str(source.parent)]
@@ -52,27 +54,39 @@ def main():
                 if compile_source(copy, extra).returncode == 0:
                     failures += 1
                     print(f"FAIL {source.relative_to(ROOT)}: the control with its last table entry dropped still compiles")
-        elif "device_stage_cxx.h" in text and shared_header.is_file():
-            if not shared_checked:
-                shared_checked = True
-                header_text = shared_header.read_text()
-                header_table = re.search(r"static const SparkStageRunnerModelInterface interface_table =\s*\{(.*?)\n\t+\};", header_text, re.S)
-                if header_table is None:
-                    failures += 1
-                    print("FAIL inference/runner/device_stage_cxx.h: no positional interface table found for the control")
-                    continue
-                entries = header_table.group(1).rstrip().rsplit(",", 1)[0]
-                control_header = header_text[:header_table.start(1)] + entries + header_text[header_table.end(1):]
-                with tempfile.TemporaryDirectory(prefix="device-stage-table-") as directory:
-                    override = pathlib.Path(directory) / "inference" / "runner" / "device_stage_cxx.h"
-                    override.parent.mkdir(parents=True, exist_ok=True)
-                    override.write_text(control_header)
-                    if compile_source(source, extra, before=["-I" + directory, "-I" + str(override.parent)]).returncode == 0:
-                        failures += 1
-                        print("FAIL inference/runner/device_stage_cxx.h: the control with its last table entry dropped still compiles")
         else:
-            failures += 1
-            print(f"FAIL {source.relative_to(ROOT)}: no positional interface table found for the control")
+            matched_shared = None
+            for header_name, header_path in shared_headers:
+                if header_name in text and header_path.is_file():
+                    matched_shared = (header_name, header_path)
+                    break
+            if matched_shared is not None:
+                header_name, shared_header = matched_shared
+                if header_name not in shared_checked:
+                    shared_checked.add(header_name)
+                    header_text = shared_header.read_text()
+                    header_table = re.search(
+                        r"static const SparkStageRunnerModelInterface interface_table =\s*\\?\n\t*\{\s*\\?(.*?)\n\t+\};",
+                        header_text, re.S,
+                    )
+                    if header_table is None:
+                        failures += 1
+                        print(f"FAIL inference/runner/{header_name}: no positional interface table found for the control")
+                        continue
+                    entries = header_table.group(1).rstrip().rsplit(",", 1)[0]
+                    if header_table.group(1).rstrip().endswith("\\") and not entries.rstrip().endswith("\\"):
+                        entries = entries + " \\"
+                    control_header = header_text[:header_table.start(1)] + entries + header_text[header_table.end(1):]
+                    with tempfile.TemporaryDirectory(prefix="device-stage-table-") as directory:
+                        override = pathlib.Path(directory) / "inference" / "runner" / header_name
+                        override.parent.mkdir(parents=True, exist_ok=True)
+                        override.write_text(control_header)
+                        if compile_source(source, extra, before=["-I" + directory, "-I" + str(override.parent)]).returncode == 0:
+                            failures += 1
+                            print(f"FAIL inference/runner/{header_name}: the control with its last table entry dropped still compiles")
+            else:
+                failures += 1
+                print(f"FAIL {source.relative_to(ROOT)}: no positional interface table found for the control")
     if failures:
         return 1
     print(f"PASS device stage tables: {len(sources)} device stages compile with every interface field filled; "

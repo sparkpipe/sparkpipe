@@ -159,8 +159,8 @@ def validate_scale_abi() -> None:
         require(scale, "k_index / kg", "K-group scale fallback indexing")
     require(gemm, "LmScaleTensor scale_a;", "GEMM activation scale descriptor")
     require(gemm, "LmScaleTensor scale_b;", "GEMM weight scale descriptor")
-    require(runtime, "LmGemmValidateScaleTensor<FormatA>", "activation scale validation")
-    require(runtime, "LmGemmValidateScaleTensor<FormatB>", "weight scale validation")
+    require(runtime, "LmGemmValidateScaleTensorC(ma.scale_group", "activation scale validation")
+    require(runtime, "LmGemmValidateScaleTensorC(mb.scale_group", "weight scale validation")
 
     cast_pattern = re.compile(r"scale_[ab]\s*=\s*\(const\s+float\s*\*\)")
     for path in owned_cuda_files():
@@ -181,7 +181,7 @@ def validate_tma_contract() -> None:
         if (ROOT / retired).exists():
             raise AssertionError(f"retired CUDA helper still exists: {retired}")
     require(gemm, "LmLinearSkl2Launch(", "skl2 linear/GEMM dispatcher")
-    require(runtime, "LINEARSKL2_std_cell_mma_128", "skl2 interleaved cell MMA dispatch")
+    require(runtime, "LinearSkl2_std_cell_mma_128(", "skl2 interleaved cell MMA dispatch")
     forbid(gemm, "__global__", "retired CUDA GEMM kernel")
     forbid(gemm, "__device__", "retired CUDA GEMM device helper")
 
@@ -213,8 +213,8 @@ def validate_quantizer_writes() -> None:
 
 
 def validate_model_precision_contracts() -> None:
-    codec = read("inference/kernels/weight_codec.cuh")
-    k3 = read("model-families/k3/source/layer.cuh")
+    codec = read("inference/kernels/weight_codec.h")
+    k3 = read("model-families/k3/source/layer.h")
 
     for name in (
         "INT6",
@@ -230,7 +230,7 @@ def validate_model_precision_contracts() -> None:
             f"generic {name} weight codec",
         )
 
-    require(k3, "LmGemmWeightOnlyLaunch<", "K3 BF16-activation/MXFP4-weight experts")
+    require(k3, "LmGemmWeightOnlyLaunchModeC(LM_FMT_MXFP4,", "K3 BF16-activation/MXFP4-weight experts")
     require(k3, "b->expert_interleave != 0u",
             "K3 interleaved expert stream fails closed")
     forbid(strip_comments_and_literals(k3), "LmScaleTensorBlockUe8m0(",
@@ -239,19 +239,19 @@ def validate_model_precision_contracts() -> None:
 
 
 def validate_k3_exact_replay() -> None:
-    layer = read("model-families/k3/source/layer.cuh")
-    slice_source = read("model-families/k3/source/slice.cuh")
+    layer = read("model-families/k3/source/layer.h")
+    slice_source = read("model-families/k3/source/slice.h")
     combined_code = strip_comments_and_literals(layer + "\n" + slice_source)
 
     require(layer, "float *replay_retention;", "K3 retained decay values")
     require(layer, "float *replay_write_gate;", "K3 retained write gates")
     require(layer, "? b->replay_retention : b->kda_retention", "K3 direct retention capture")
     require(layer, "? b->replay_write_gate : b->kda_write_gate_out", "K3 direct gate capture")
-    require(slice_source, "buffers->replay_retention,buffers->replay_write_gate", "K3 exact fold inputs")
-    require(slice_source, "K3Skl2Launch(K3SKL2_k3_fold_l2_norm_128,", "K3 fold SKL2 L2 norm")
-    require(slice_source, "LmDeltaRuleColumnLaunch<K3_LAYER_THREADS,K3_KDA_KEY_DIM,K3_KDA_VALUE_DIM,float>(",
+    require(slice_source, "buffers->replay_retention, buffers->replay_write_gate", "K3 exact fold inputs")
+    require(slice_source, "K3Skl2_k3_fold_l2_norm_128(", "K3 fold SKL2 L2 norm")
+    require(slice_source, "LmDeltaRuleColumnLaunchC(K3_KDA_VALUE_DIM,",
             "K3 fold SKL2 delta-rule column slices covering the whole state")
-    fold_begin = slice_source.index("static int32_t K3FoldAccepted")
+    fold_begin = slice_source.index("static inline int32_t K3FoldAcceptedC")
     fold_source = strip_comments_and_literals(slice_source[fold_begin:])
     forbid(fold_source, "LmBoundedDecayKernel", "K3 accepted-prefix gate recomputation")
     forbid(fold_source, "LmSigmoidRowsKernel", "K3 accepted-prefix beta recomputation")
@@ -264,13 +264,13 @@ def validate_grouped_moe_contract() -> None:
     runtime = read("runtime/gemm.cuh")
     mma_stdlib = read("skl2/stdlib/mma.skl2")
 
-    require(route, "packed_rows != expected_packed_rows", "route cardinality validation")
-    require(route, "LmLaunchGroupedTileM(rows,top_k,EXPERTS)", "token-priced grouped tile")
+    require(route, "packed_rows != rows * top_k", "route cardinality validation")
+    require(route, "LmLaunchGroupedTileM(rows, top_k, experts)", "token-priced grouped tile")
     forbid(route, "__device__", "retired CUDA route device helper")
     require(gemm, "const uint32_t *source_row_map;", "GEMM source-row map")
     require(mma_stdlib, "std_mma_load_a_tile(", "skl2 indirect activation stage")
     require(runtime, "LmGemmWeightOnlyIndirectLaunch(", "weight-only indirect launcher")
-    require(runtime, "const uint32_t *src_map = INDIRECT_A ? args->source_row_map : (const uint32_t *)0;", "indirect-A route map wiring")
+    require(runtime, "src_map = indirect_a != 0u ? args->source_row_map : (const uint32_t *)0;", "indirect-A route map wiring")
 
 
 def validate_fragment_swizzle_contract() -> None:

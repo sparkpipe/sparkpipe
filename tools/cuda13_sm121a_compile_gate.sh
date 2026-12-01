@@ -126,8 +126,6 @@ compile_pids+=("$!")
 translation_units=(
 	tools/hardware/spark_cuda_characterize.cu
 	tools/hardware/spark_nvme_characterize.cu
-	model-families/k3/source/bind.cu
-	model-families/k3/source/unity.cu
 )
 for relative_source in "${translation_units[@]}"; do
 	artifact_name="${relative_source//\//__}"

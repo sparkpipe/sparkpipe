@@ -5,7 +5,8 @@
 #include <string.h>
 #include <vector>
 
-#include "model-families/k3/source/streamed.cuh"
+#include "model-families/k3/source/streamed.h"
+#include "tests/cuda/k3_test_bridge.cuh"
 #include "tests/cuda/node_collective_emulation.cuh"
 #include "inference/kernels/dtype.cuh"
 

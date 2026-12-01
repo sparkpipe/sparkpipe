@@ -5,8 +5,9 @@
 #include <vector>
 
 #define SPARK_K3_SERVING_INDEXER 0
-#include "model-families/k3/source/k3_resident_decode_stage_cuda.cu"
-#include "model-families/k3/source/k3_stage.cuh"
+#include "model-families/k3/source/k3_resident_decode_stage_cuda.c"
+#include "model-families/k3/source/k3_stage.h"
+#include "tests/cuda/k3_test_bridge.cuh"
 #include "inference/kernels/dtype.cuh"
 
 #define ODD_TP 16u
@@ -274,7 +275,7 @@ int main(void)
 		ODD_CUDA(cudaMemset(a->kda_q_window, 0, (uint64_t)ODD_QK * K3_KDA_CONV_KERNEL * 2u));
 		ODD_CUDA(cudaMemset(a->kda_k_window, 0, (uint64_t)ODD_QK * K3_KDA_CONV_KERNEL * 2u));
 		ODD_CUDA(cudaMemset(a->kda_v_window, 0, (uint64_t)ODD_V * K3_KDA_CONV_KERNEL * 2u));
-		LM_LAUNCH((K3DispatchPairKernel), (rows + 255u) / 256u, 256u, 0, stream, dispatch.pair_arrays, ra, rb);
+		ODD_CUDA(K3Skl2_k3_dispatch_pair_256((rows + 255u) / 256u, 1u, 1u, 0u, 1u, stream, dispatch.pair_arrays, ra, rb));
 		K3DispatchPairView(&dispatch, a, &b, ra);
 		a->sequence_row_begin = dispatch.pair_arrays;
 		a->sequence_row_indices = dispatch.pair_arrays + K3_DISPATCH_PAIR_IDENTITY;
@@ -353,7 +354,7 @@ int main(void)
 		ODD_CUDA(cudaMemset(a->kda_q_window, 0, (uint64_t)ODD_QK * K3_KDA_CONV_KERNEL * 2u));
 		ODD_CUDA(cudaMemset(a->kda_k_window, 0, (uint64_t)ODD_QK * K3_KDA_CONV_KERNEL * 2u));
 		ODD_CUDA(cudaMemset(a->kda_v_window, 0, (uint64_t)ODD_V * K3_KDA_CONV_KERNEL * 2u));
-		LM_LAUNCH((K3DispatchPairKernel), (rows + 255u) / 256u, 256u, 0, stream, dispatch.pair_arrays, ra, rb);
+		ODD_CUDA(K3Skl2_k3_dispatch_pair_256((rows + 255u) / 256u, 1u, 1u, 0u, 1u, stream, dispatch.pair_arrays, ra, rb));
 		K3DispatchPairView(&dispatch, a, &b, ra);
 		a->sequence_row_begin = dispatch.pair_arrays;
 		a->sequence_row_indices = dispatch.pair_arrays + K3_DISPATCH_PAIR_IDENTITY;
@@ -382,11 +383,11 @@ int main(void)
 		uint16_t *out_ref = OddAlloc<uint16_t>((uint64_t)rows * ODD_SLICE);
 		uint16_t *out_opt = OddAlloc<uint16_t>((uint64_t)rows * ODD_SLICE);
 		ODD_CUDA(cudaMemcpy(lat_copy, lat_in, (uint64_t)rows * K3_ROUTED_EXPERT_HIDDEN * 2u, cudaMemcpyDeviceToDevice));
-		ODD_CUDA(LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
-			lat_copy, (const uint16_t *)0, w_norm, (uint16_t *)0, lat_copy, K3_ROUTED_EXPERT_HIDDEN, K3_ROUTED_EXPERT_HIDDEN, K3_RMS_EPSILON));
+		ODD_CUDA((LmFusedResidualRmsNorm<uint16_t, true>(rows, stream,
+			lat_copy, (const uint16_t *)0, w_norm, (uint16_t *)0, lat_copy, K3_ROUTED_EXPERT_HIDDEN, K3_ROUTED_EXPERT_HIDDEN, K3_RMS_EPSILON)));
 		ODD_CUDA(LmSliceColumns(dim3(LmVecBlocks<K3_LAYER_THREADS>(ODD_SLICE), rows), stream,
 			lat_copy, out_ref, K3_ROUTED_EXPERT_HIDDEN, rank * ODD_SLICE, ODD_SLICE));
-		ODD_CUDA(K3Skl2Launch(K3SKL2_k3_rms_norm_slice_256, rows, K3_LAYER_THREADS, 0u, stream,
+		ODD_CUDA(K3Skl2_k3_rms_norm_slice_256(rows, 1u, 1u, 0u, 1u, stream,
 			lat_in, w_norm, out_opt, (uint32_t)K3_ROUTED_EXPERT_HIDDEN, rank * ODD_SLICE, ODD_SLICE, (float)K3_RMS_EPSILON));
 		ODD_CUDA(cudaStreamSynchronize(stream));
 		std::vector<uint16_t> href((size_t)rows * ODD_SLICE), hopt((size_t)rows * ODD_SLICE);

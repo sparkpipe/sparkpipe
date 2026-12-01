@@ -13,9 +13,7 @@
 #include "inference/kernels/index_score.cuh"
 #include "inference/kernels/skinny.cuh"
 #include "inference/kernels/topk_exact.cuh"
-#include "model-families/dsv41_flash/source/dsv41_flash_kernels.cuh"
-#include "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
-#include "model-families/dsv41_flash/source/dsv41_flash_attend.cuh"
+#include "tests/cuda/dsv41_test_bridge.cuh"
 #include "inference/kernels/vec.cuh"
 
 #define TEST_CHECK(...) do { \

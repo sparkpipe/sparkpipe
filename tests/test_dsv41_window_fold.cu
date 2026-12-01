@@ -5,8 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vector>
-#include "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
-#include "model-families/dsv41_flash/source/dsv41_flash_attend.cuh"
+#include "tests/cuda/dsv41_test_bridge.cuh"
 #include "tests/cuda/dsv41_flash_hc_reference.cuh"
 #include "inference/kernels/index_score.cuh"
 #include "inference/kernels/dtype.cuh"

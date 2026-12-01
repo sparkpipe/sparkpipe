@@ -1,6 +1,6 @@
 #pragma once
 
-#include "model-families/dsv41_flash/source/dsv41_flash_kernels.cuh"
+#include "model-families/dsv41_flash/source/dsv41_flash_kernels.h"
 #include "inference/kernels/dtype.cuh"
 
 #define SPARK_DSV41_FLASH_HC_MAX 8u

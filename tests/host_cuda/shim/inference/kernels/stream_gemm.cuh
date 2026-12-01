@@ -25,3 +25,8 @@ static int32_t LmStreamGemmDense(const void *, LmScaleTensor, const uint16_t *, 
 {
 	return(LM_LAUNCH_ERR_SHAPE);
 }
+
+static inline int32_t LmStreamGemmDenseC(LmWeightFormat, const void *, LmScaleTensor, const uint16_t *, uint16_t *, float *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, cudaStream_t)
+{
+	return(LM_LAUNCH_ERR_SHAPE);
+}

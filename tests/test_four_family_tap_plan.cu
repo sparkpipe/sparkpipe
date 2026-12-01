@@ -6,11 +6,66 @@
 #define AXK2_MODEL_REVISION "tap-plan"
 #define GLM53_FLASH_EXPERT_CODEC SPARK_WEIGHT_CODEC_FP8_E4M3
 
-#include "modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_model.cu"
-#include "modules/axk2_tp16_resident_decode_stage/source/spark_axk2_tp16_stage_model.cu"
-#include "modules/glm53_flash_tp16_resident_decode_stage/source/spark_glm53_flash_tp16_stage_model.cu"
-#include "modules/kexaone2_tp16_resident_decode_stage/source/spark_kexaone2_tp16_stage_model.cu"
-#include "modules/gemma4_31b_resident_decode_stage/source/spark_gemma4_31b_stage_model.cu"
+#include "modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_model.c"
+#include "modules/axk2_tp16_resident_decode_stage/source/spark_axk2_tp16_stage_model.c"
+#include "modules/glm53_flash_tp16_resident_decode_stage/source/spark_glm53_flash_tp16_stage_model.c"
+#include "modules/kexaone2_tp16_resident_decode_stage/source/spark_kexaone2_tp16_stage_model.c"
+#include "modules/gemma4_31b_resident_decode_stage/source/spark_gemma4_31b_stage_model.c"
+#include "tests/cuda/glm52_test_bridge.cuh"
+#include "tests/cuda/glm5_next_test_bridge.cuh"
+
+template<class G>
+struct GemmaShape : GemmaLayout<G>
+{
+	using SlidingKvGeometry = LmKvHeads<16u, G::kSlidingKvHeads, G::kSlidingDim, G::kPageSlots>;
+	using FullKvGeometry = LmKvHeads<16u, G::kFullKvHeads, G::kFullDim, G::kPageSlots>;
+};
+
+template<class G>
+static uint32_t GemmaTapTestWindow(uint32_t index) { return GemmaLayout<G>::Window(index); }
+
+template<class G>
+static float GemmaTapTestLimit(uint32_t index) { return GemmaLayout<G>::SwigluLimit(index); }
+
+template<class G>
+struct GemmaModel
+{
+	using State = GemmaState;
+	static const SparkGpuStageSpec *Spec(void)
+	{
+		static const GemmaConfig cfg =
+		{
+			G::kTpDegree, G::kHidden, G::kLayers, G::kVocab, G::kPeriod, G::kPhase,
+			G::kSlidingHeads, G::kFullHeads, G::kSlidingKvHeads, G::kSlidingDim,
+			G::kFullKvHeads, G::kFullDim, G::kWindow, G::kFullRopePairs, G::kPageSlots,
+			G::kExperts, G::kLocalExperts, G::kTopK, G::kMoeInter,
+			G::kFullRopeDim, G::kFirstMoeLayer,
+			G::kEmbedAliasFirst, G::kEmbedAliasCount, G::kEmbedAliasRow,
+			G::kKeyIsValue ? 1u : 0u, G::kEmbedNorm ? 1u : 0u, G::kOutputGate ? 1u : 0u, G::kUntiedHead ? 1u : 0u, G::kMoe ? 1u : 0u,
+			G::kHeadGate ? 1u : 0u, G::kNormRoundFirst ? 1u : 0u, G::kQkNormWeighted ? 1u : 0u, G::kValueNorm ? 1u : 0u,
+			G::kFullRope ? 1u : 0u, G::kGeluMlp ? 1u : 0u, G::kLayerScalar ? 1u : 0u, G::kPreNorm ? 1u : 0u, G::kSigmoidRouter ? 1u : 0u,
+			G::kRouterFloat ? 1u : 0u, G::kLayerTable ? 1u : 0u,
+			G::kSlidingTheta, G::kFullTheta, G::kEmbedScale, G::kLogitSoftcap, G::kLogitScale,
+			G::kNormEpsilon, G::kPostEpsilon, G::kQueryMultiply, G::kAttentionScale,
+			G::kRoutedScale, G::kFullRopeScale, G::kYarnFactor, G::kYarnOriginal,
+			G::kYarnBetaFast, G::kYarnBetaSlow,
+			GemmaTapTestWindow<G>, GemmaTapTestLimit<G>, G::Tag(), G::Name(), G::ReportTag()
+		};
+		static CudaStageKvViewDesc kv[2];
+		static SparkGpuStageSpec spec;
+		static int inited = 0;
+		if ( !inited ) { GemmaInitSpec(kv, &spec, &cfg); inited = 1; }
+		return &spec;
+	}
+	static SparkStatus Prepare(State *s, const SparkStageRunnerConfiguration *cfg) { GemmaBase(s)->spec = Spec(); return GemmaPrepare(s, cfg); }
+	static SparkStatus Size(State *s) { GemmaBase(s)->spec = Spec(); return SparkGpuStageSize(Spec(), s); }
+	static SparkStatus Allocate(State *s) { return SparkGpuStageAllocate(Spec(), s); }
+	static SparkStatus AttachKv(State *s, const SparkStageRunnerKv *kv) { return SparkGpuStageAttachKv(s, kv); }
+	static SparkStatus Step(State *s, const SparkStageRunnerStep *step, void *stream) { return GemmaStep(s, step, stream); }
+	static SparkStatus TapPlan(State *s, const SparkStageRunnerTapPlan *plan) { return GemmaTapPlan(s, plan); }
+	static const SparkStageRunnerModelInterface *Interface(void) { return SparkGemma4_31bStageModel(); }
+	static void Close(State *s) { SparkGpuStageClose(s); }
+};
 
 #include <math.h>
 #include <stdio.h>
@@ -19,6 +74,7 @@
 #include <vector>
 
 #include "tests/cuda/verify_frames_common.cuh"
+#include "tests/cuda/test_family_geometries.cuh"
 
 #define TP_SENTINEL 0x5aa5u
 #define TP_SLOTS 2u
@@ -304,12 +360,12 @@ struct GlmTapRig
 		state = (State *)calloc(1u, sizeof(State));
 		for ( uint32_t layer = 0u; layer < S::kLayers; ++layer )
 			state->tap_output[layer] = -1;
-		state->services = &services;
-		state->tp_degree = 1u;
+		state->base.services = &services;
+		state->base.tp_degree = 1u;
 		state->heads = G::kHeads;
-		state->max_rows = TP_GLM_MAX_ROWS;
+		state->base.max_rows = TP_GLM_MAX_ROWS;
 		state->scatter_rows = TP_GLM_MAX_ROWS;
-		state->slots = TP_SLOTS;
+		state->base.slots = TP_SLOTS;
 		state->max_positions = TP_PAGES * GLM_PAGE_SLOTS;
 		state->shard.degree = 1u;
 		state->shard.grain = 1u;
@@ -545,7 +601,7 @@ struct GemmaTapRig
 {
 	using M = GemmaModel<G>;
 	using S = GemmaShape<G>;
-	using State = GemmaState<G>;
+	using State = GemmaState;
 	static constexpr uint64_t kSlidingRegion = (uint64_t)S::kSlidingLayers * TP_SLOTS * TP_PAGES * S::SlidingKvGeometry::kPageBytes;
 	static constexpr uint64_t kFullRegion = (uint64_t)S::kFullLayers * TP_SLOTS * TP_PAGES * S::FullKvGeometry::kPageBytes;
 	State *state;
@@ -637,10 +693,10 @@ struct GemmaTapRig
 		state = (State *)calloc(1u, sizeof(State));
 		if ( M::Prepare(state, 0) != SPARK_STATUS_OK )
 			return 0;
-		state->services = &services;
-		state->tp_degree = 1u;
-		state->max_rows = TP_GEMMA_MAX_ROWS;
-		state->slots = TP_SLOTS;
+		GemmaBase(state)->services = &services;
+		GemmaBase(state)->tp_degree = 1u;
+		GemmaBase(state)->max_rows = TP_GEMMA_MAX_ROWS;
+		GemmaBase(state)->slots = TP_SLOTS;
 		state->ffn_rows = TP_FFN;
 		if ( M::Size(state) != SPARK_STATUS_OK )
 			return 0;
@@ -921,11 +977,11 @@ struct Glm5NextTapRig
 		services.row_state = OnRowState;
 		Require(cudaStreamCreate(&stream) == cudaSuccess, "glm-5.3-flash", "stream", 0u, 0u, 0u);
 		Require(cudaDeviceGetAttribute((int *)&sms, cudaDevAttrMultiProcessorCount, 0) == cudaSuccess, "glm-5.3-flash", "sms", 0u, 0u, 0u);
-		state->services = &services;
-		state->tp_degree = TP_G5N_DEGREE;
-		state->tp_rank = 0u;
-		state->max_rows = TP_G5N_ROWS;
-		state->slots = TP_SLOTS;
+		state->base.services = &services;
+		state->base.tp_degree = TP_G5N_DEGREE;
+		state->base.tp_rank = 0u;
+		state->base.max_rows = TP_G5N_ROWS;
+		state->base.slots = TP_SLOTS;
 		state->context_capacity = TP_G5N_CONTEXT;
 		state->collective_capacity = 2u * TP_G5N_ROWS + 1u;
 		state->kda_state_slot_bytes = (uint64_t)Glm5NextRankHeads(G5N_KDA_HEADS, TP_G5N_DEGREE) * G5N_KDA_KEY * G5N_KDA_VALUE * sizeof(float);

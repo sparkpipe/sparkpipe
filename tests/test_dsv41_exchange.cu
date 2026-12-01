@@ -6,7 +6,7 @@
 #include <string.h>
 #include <vector>
 #include <algorithm>
-#include "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
+#include "tests/cuda/dsv41_test_bridge.cuh"
 
 #define RANKS 16u
 #define EXPERTS 384u

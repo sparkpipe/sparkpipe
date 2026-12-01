@@ -13,7 +13,7 @@ def main():
     launch = (ROOT / "runtime/gemm.cuh").read_text()
     stream = (ROOT / "inference/kernels/stream_gemm.cuh").read_text()
     models = {
-        "kimi_k3": "model-families/k3/source/layer.cuh",
+        "kimi_k3": "model-families/k3/source/layer.h",
     }
     failures = []
     if "void *output_f32;" not in gemm:
@@ -26,7 +26,7 @@ def main():
     f32_router = {
         "kimi_k3": (r"K3SkinnyRows\(\s*b->router_weight\s*,\s*b->normed_bf16\s*,\s*\(uint16_t \*\)0\s*,\s*b->router_logits\s*,",
                     r"K3SkinnyRows\(\s*slice\s*,\s*b->normed_bf16\s*,\s*\(uint16_t \*\)0\s*,\s*K3_ROUTER_SLICE\(b,rows\)\s*,",
-                    r"LmStreamGemmDense<LmBf16Format>\(\s*slice\s*,\s*LmScaleTensorNone\(\)\s*,\s*b->normed_bf16\s*,\s*\(uint16_t \*\)0\s*,"
+                    r"LmStreamGemmDenseC\(\s*LM_FMT_BF16\s*,\s*slice\s*,\s*LmScaleTensorNone\(\)\s*,\s*b->normed_bf16\s*,\s*\(uint16_t \*\)0\s*,"
                     r"\s*K3_ROUTER_SLICE\(b,rows\)\s*,",
                     r"#define K3_ROUTER_SLICE\(b,rows\)\s*\\\s*\(\(float \*\)"),
     }
@@ -41,10 +41,10 @@ def main():
         refused = bf16_router.get(model, ()) + (r"output_bf16\s*=\s*\w+->router_logits\s*;",)
         if any(re.search(pattern, source) for pattern in refused):
             failures.append(f"{model} router still writes BF16")
-    kimi = (ROOT / "model-families/k3/source/layer.cuh").read_text()
+    kimi = (ROOT / "model-families/k3/source/layer.h").read_text()
     sigmoid_topk = re.search(
-        r"LmTopkRouteLaunch<\s*K3_LAYER_THREADS\s*,\s*K3_TOP_K\s*,"
-        r"\s*true\s*,\s*LM_TOPK_SCORE_SIGMOID\s*>\s*\(\s*rows\s*,"
+        r"LmTopkRouteLaunchC\s*\(\s*rows\s*,\s*K3_TOP_K\s*,"
+        r"\s*1u\s*,\s*LM_TOPK_SCORE_SIGMOID\s*,"
         r"\s*b->router_logits\s*,",
         kimi,
         re.S,

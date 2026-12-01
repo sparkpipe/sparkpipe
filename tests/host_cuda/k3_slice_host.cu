@@ -40,7 +40,8 @@ struct LmHostRecorderFormat
 };
 #include "tests/host_cuda/lm_host_skinny_recorder.cuh"
 #include "tests/host_cuda/k3_host_skl2_emu.cuh"
-#include "model-families/k3/source/slice.cuh"
+#include "model-families/k3/source/slice.h"
+#include "tests/cuda/k3_test_bridge.cuh"
 
 #define ROWS 2u
 #define ROUTES (ROWS * K3_TOP_K)

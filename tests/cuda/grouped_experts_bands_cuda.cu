@@ -9,7 +9,7 @@
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/moe_experts.cuh"
-#include "inference/kernels/weight_codec.cuh"
+#include "inference/kernels/weight_codec.h"
 
 #define BANDS_REQUIRE(condition) do { if ( !(condition) ) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #condition); exit(1); } } while ( 0 )
 #define BANDS_CUDA(call) BANDS_REQUIRE((call) == cudaSuccess)

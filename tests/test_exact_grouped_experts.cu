@@ -1,5 +1,5 @@
 #include "inference/kernels/skinny.cuh"
-#include "inference/kernels/weight_codec.cuh"
+#include "inference/kernels/weight_codec.h"
 
 #include <stdio.h>
 #include <stdlib.h>

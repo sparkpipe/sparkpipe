@@ -1,6 +1,37 @@
-#include "modules/hy4_tp16_resident_decode_stage/source/spark_hy4_tp16_stage_model.cu"
+#include "modules/hy4_tp16_resident_decode_stage/source/spark_hy4_tp16_stage_model.c"
 #include "sparkpipe/spark_model_serving_adapter.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
+#include "tests/cuda/test_family_geometries.cuh"
+
+template<class G>
+struct HyShape : HyLayout<G>
+{
+	using Kv = LmKvGeometry<HyLayout<G>::kSlot * 2u, G::kPageSlots, true>;
+	using IndexKv = LmKvGeometry<G::kIndexDim * 2u, G::kPageSlots, true>;
+};
+
+template<class G>
+struct HyModel
+{
+	static const SparkGpuStageSpec *Spec(void)
+	{
+		static HyConfig cfg;
+		static CudaStageKvViewDesc kv[2];
+		static SparkGpuStageSpec spec;
+		cfg = { G::Tag(), G::Name(), G::ReportTag(), G::kTpDegree, G::kHidden, G::kLayers, G::kVocab, G::kStreams, G::kHeads,
+			G::kNope, G::kRope, G::kValueDim, G::kLatent, G::kQLora, G::kRopeTheta, G::kIndexHeads, G::kIndexDim, G::kIndexTopk,
+			G::kIndexLayers, G::kDenseLayers, G::kExperts, G::kLocalExperts, G::kTopK, G::kMoeInter, G::kRouteScale,
+			G::kSwigluLimit, G::kEpsilon, G::kIndexNormEpsilon, G::kHcEpsilon, G::kHcMagnitude, G::kPageSlots };
+		HyInitSpec(kv, &spec, &cfg);
+		return &spec;
+	}
+	static SparkStatus Size(HyState *s) { HyBase(s)->spec = Spec(); return SparkGpuStageSize(HyBase(s)->spec, s); }
+	static SparkStatus Allocate(HyState *s) { return SparkGpuStageAllocate(HyBase(s)->spec, s); }
+	static SparkStatus AttachKv(HyState *s, const SparkStageRunnerKv *kv) { return SparkGpuStageAttachKv(s, kv); }
+	static SparkStatus Step(HyState *s, const SparkStageRunnerStep *step, void *stream) { return HyStep(s, step, stream); }
+	static SparkStatus KeepRows(HyState *s, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream) { return HyKeepRows(s, step, kept, stream); }
+	static void Close(HyState *s) { SparkGpuStageClose(s); }
+};
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +39,7 @@
 #include <vector>
 
 #include "tests/cuda/verify_frames_common.cuh"
+#include "tests/cuda/test_family_geometries.cuh"
 
 #define VF_MAX_FRAME SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE
 #define VF_SLOTS 2u
@@ -88,7 +120,7 @@ struct VfRig
 {
 	using M = HyModel<G>;
 	using S = HyShape<G>;
-	using State = HyState<G>;
+	using State = HyState;
 	static constexpr uint64_t kPool = (uint64_t)VF_SLOTS * VF_PAGES;
 	static constexpr uint64_t kLatentRegion = (uint64_t)G::kLayers * kPool * S::Kv::kPageBytes;
 	static constexpr uint64_t kIndexRegion = (uint64_t)G::kIndexLayers * kPool * S::IndexKv::kPageBytes;
@@ -175,10 +207,10 @@ struct VfRig
 		services.context = &bus;
 		services.round = VfRound;
 		state = (State *)calloc(1u, sizeof(State));
-		state->services = &services;
-		state->tp_degree = 1u;
-		state->max_rows = VF_MAX_FRAME;
-		state->slots = VF_SLOTS;
+		HyBase(state)->services = &services;
+		HyBase(state)->tp_degree = 1u;
+		HyBase(state)->max_rows = VF_MAX_FRAME;
+		HyBase(state)->slots = VF_SLOTS;
 		state->ffn_rows = VF_FFN;
 		state->shared_rows = VF_FFN;
 		state->context_capacity = VF_PAGES * G::kPageSlots;
@@ -391,7 +423,7 @@ struct VfRig
 	{
 		LmKvAccessError error, zero;
 		memset(&zero, 0, sizeof(zero));
-		return cudaMemcpy(&error, state->kv_error, sizeof(error), cudaMemcpyDeviceToHost) == cudaSuccess && memcmp(&error, &zero, sizeof(error)) == 0 ? 1u : 0u;
+		return cudaMemcpy(&error, HyBaseC(state)->kv_error, sizeof(error), cudaMemcpyDeviceToHost) == cudaSuccess && memcmp(&error, &zero, sizeof(error)) == 0 ? 1u : 0u;
 	}
 
 	void Close(void)

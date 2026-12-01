@@ -49,154 +49,114 @@ typedef struct LmCellMmaStride
 }
 LmCellMmaStride;
 
-template<class Format>
-struct LmCellMmaFormat
-{
-	static constexpr uint32_t kScales = 0u;
-	static constexpr uint32_t kBits = 4u;
-};
-
-template<>
-struct LmCellMmaFormat<LmMxfp4>
-{
-	static constexpr uint32_t kScales = 1u;
-	static constexpr uint32_t kBits = 4u;
-	static constexpr uint32_t kEncoding = LM_SCALE_ENCODING_UE8M0;
-};
-
-template<>
-struct LmCellMmaFormat<LmMxfp8>
-{
-	static constexpr uint32_t kScales = 1u;
-	static constexpr uint32_t kBits = 8u;
-	static constexpr uint32_t kEncoding = LM_SCALE_ENCODING_UE8M0;
-};
-
-template<>
-struct LmCellMmaFormat<LmNvfp4>
-{
-	static constexpr uint32_t kScales = 2u;
-	static constexpr uint32_t kBits = 4u;
-	static constexpr uint32_t kEncoding = LM_SCALE_ENCODING_UE4M3_F32_GLOBAL;
-};
-
-static int32_t LmCellMmaLaunchSegments(LmSkinnyCellArguments &args, LmCellMmaSegments &segments, const void *const *weight, uint32_t segment_count, const uint16_t *activation, uint16_t *output_bf16, const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows, uint32_t activation_packed, uint32_t input_dimension, uint32_t output_dimension, uint32_t tile_k)
+static inline int32_t LmCellMmaLaunchSegmentsC(LmSkinnyCellArguments *args, LmCellMmaSegments *segments, const void *const *weight, uint32_t segment_count,
+	const uint16_t *activation, uint16_t *output_bf16, const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups,
+	uint32_t packed_rows, uint32_t activation_packed, uint32_t input_dimension, uint32_t output_dimension, uint32_t tile_k)
 {
 	uint32_t segment;
 	if ( tile_k != LM_SKINNY_CELL_TILE_K || weight == 0 || segment_count == 0u || segment_count > LM_CELL_MMA_MAX_SEGMENTS || activation == 0 || output_bf16 == 0 ||
 		group_row_offset == 0 || (activation_packed == 0u && route_source_token == 0) || groups == 0u || packed_rows == 0u ||
 		input_dimension == 0u || (input_dimension % LM_SKINNY_CELL_TILE_K) != 0u ||
 		output_dimension == 0u || (output_dimension % (LM_SKINNY_CELL_NEURONS * LM_CELL_MMA_CELLS)) != 0u || LmSkinnyAligned(activation) == 0u )
-		return(LM_LAUNCH_ERR_SHAPE);
-	memset(&segments,0,sizeof(segments));
+		return LM_LAUNCH_ERR_SHAPE;
+	memset(segments, 0, sizeof(*segments));
 	for ( segment = 0u; segment < segment_count; segment++ )
 	{
-		if ( weight[segment] == 0 || LmSkinnyAligned(weight[segment]) == 0u )
-			return(LM_LAUNCH_ERR_SHAPE);
-		segments.weight[segment] = (const uint8_t *)weight[segment];
+		if ( weight[segment] == 0 || LmSkinnyAligned(weight[segment]) == 0u ) return LM_LAUNCH_ERR_SHAPE;
+		segments->weight[segment] = (const uint8_t *)weight[segment];
 	}
-	memset(&args,0,sizeof(args));
-	args.weight = segments.weight[0];
-	args.activation = activation;
-	args.output_bf16 = output_bf16;
-	args.group_row_offset = group_row_offset;
-	args.route_source_token = route_source_token;
-	args.groups = groups;
-	args.packed_rows = packed_rows;
-	args.activation_packed = activation_packed;
-	args.input_dimension = input_dimension;
-	args.output_dimension = output_dimension;
-	args.k_tiles = input_dimension / LM_SKINNY_CELL_TILE_K;
-	args.cells = output_dimension / LM_SKINNY_CELL_NEURONS;
-	return(LM_LAUNCH_OK);
+	memset(args, 0, sizeof(*args));
+	args->weight = segments->weight[0]; args->activation = activation; args->output_bf16 = output_bf16;
+	args->group_row_offset = group_row_offset; args->route_source_token = route_source_token;
+	args->groups = groups; args->packed_rows = packed_rows; args->activation_packed = activation_packed;
+	args->input_dimension = input_dimension; args->output_dimension = output_dimension;
+	args->k_tiles = input_dimension / LM_SKINNY_CELL_TILE_K; args->cells = output_dimension / LM_SKINNY_CELL_NEURONS;
+	return LM_LAUNCH_OK;
 }
 
 static inline uint32_t LmCellMmaRowSlots(uint32_t packed_rows, uint32_t groups)
 {
 	uint32_t slots = (uint32_t)(((uint64_t)packed_rows + (uint64_t)groups * 64u - 1u) / ((uint64_t)groups * 64u));
-	if ( slots < 1u )
-		slots = 1u;
-	if ( slots > 8u )
-		slots = 8u;
-	return(slots);
+	return slots < 1u ? 1u : (slots > 8u ? 8u : slots);
 }
 
-static int32_t LmCellMmaDispatch(const LmSkinnyCellArguments &args, const LmCellMmaSegments &segments, SparkGpuStream stream)
+static inline int32_t LmCellMmaDispatchC(const LmSkinnyCellArguments *args, const LmCellMmaSegments *segments, SparkGpuStream stream)
 {
 	struct { const uint8_t *p[LM_CELL_MMA_MAX_SEGMENTS]; } seg_ptrs;
-	memcpy(seg_ptrs.p, segments.weight, sizeof(seg_ptrs.p));
-	const uint32_t slots = LmCellMmaRowSlots(args.packed_rows, args.groups);
-	const uint32_t n_tiles = (args.output_dimension + 63u) / 64u;
-	const uint32_t *src_map = args.activation_packed != 0u ? (const uint32_t *)0 : args.route_source_token;
-	return LmLinearSkl2Launch(LINEARSKL2_std_cell_mma_128, dim3(n_tiles, args.groups, slots), 128u, stream,
-		seg_ptrs, args.activation, args.output_bf16, (float *)0, (uint16_t *)0,
-		args.group_row_offset, src_map, (LmFrameError *)0,
-		segments.group_bytes, segments.upper_offset, segments.split, segments.tiles, segments.column_cells, LM_SKINNY_CELL_TILE_K,
-		1u | (slots << 8u), args.groups, 0xffffffffu,
-		args.input_dimension, args.output_dimension, args.output_dimension, 0u) == SPARK_GPU_SUCCESS
+	uint32_t slots = LmCellMmaRowSlots(args->packed_rows, args->groups), n_tiles = (args->output_dimension + 63u) / 64u;
+	const uint32_t *src_map = args->activation_packed != 0u ? (const uint32_t *)0 : args->route_source_token;
+	memcpy(seg_ptrs.p, segments->weight, sizeof(seg_ptrs.p));
+	return LinearSkl2_std_cell_mma_128(n_tiles, args->groups, slots, 0u, 1u, stream,
+		&seg_ptrs, args->activation, args->output_bf16, 0, 0, args->group_row_offset, src_map, 0,
+		segments->group_bytes, segments->upper_offset, segments->split, segments->tiles, segments->column_cells, LM_SKINNY_CELL_TILE_K,
+		1u | (slots << 8u), args->groups, 0xffffffffu, args->input_dimension, args->output_dimension, args->output_dimension, 0u) == SPARK_GPU_SUCCESS
 		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static int32_t LmCellMmaExpertsSegmented(const void *const *weight, uint32_t segment_count, const uint16_t *activation, uint16_t *output_bf16, const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows, uint32_t activation_packed, uint32_t input_dimension, uint32_t output_dimension, uint32_t tile_k, SparkGpuStream stream)
+static inline int32_t LmCellMmaExpertsSegmented(const void *const *weight, uint32_t segment_count, const uint16_t *activation, uint16_t *output_bf16,
+	const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows, uint32_t activation_packed,
+	uint32_t input_dimension, uint32_t output_dimension, uint32_t tile_k, SparkGpuStream stream)
 {
-	LmSkinnyCellArguments args;
-	LmCellMmaSegments segments;
-	int32_t status = LmCellMmaLaunchSegments(args,segments,weight,segment_count,activation,output_bf16,group_row_offset,route_source_token,groups,packed_rows,activation_packed,
-		input_dimension,output_dimension,tile_k);
-	if ( status != LM_LAUNCH_OK || (args.k_tiles % segment_count) != 0u )
-		return(status != LM_LAUNCH_OK ? status : LM_LAUNCH_ERR_SHAPE);
+	LmSkinnyCellArguments args; LmCellMmaSegments segments;
+	int32_t status = LmCellMmaLaunchSegmentsC(&args, &segments, weight, segment_count, activation, output_bf16, group_row_offset, route_source_token, groups, packed_rows, activation_packed, input_dimension, output_dimension, tile_k);
+	if ( status != LM_LAUNCH_OK || (args.k_tiles % segment_count) != 0u ) return status != LM_LAUNCH_OK ? status : LM_LAUNCH_ERR_SHAPE;
 	segments.tiles = args.k_tiles / segment_count;
 	segments.group_bytes = (uint64_t)segments.tiles * args.cells * LM_CELL_MMA_CELL_BYTES;
-	return(LmCellMmaDispatch(args,segments,stream));
+	return LmCellMmaDispatchC(&args, &segments, stream);
 }
 
-static int32_t LmCellMmaExpertsColumns(const void *const *weight, uint32_t segment_count, const uint16_t *activation, uint16_t *output_bf16, const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows, uint32_t activation_packed, uint32_t input_dimension, uint32_t output_dimension, uint32_t tile_k, SparkGpuStream stream)
+static inline int32_t LmCellMmaExpertsColumns(const void *const *weight, uint32_t segment_count, const uint16_t *activation, uint16_t *output_bf16,
+	const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows, uint32_t activation_packed,
+	uint32_t input_dimension, uint32_t output_dimension, uint32_t tile_k, SparkGpuStream stream)
 {
-	LmSkinnyCellArguments args;
-	LmCellMmaSegments segments;
-	int32_t status = LmCellMmaLaunchSegments(args,segments,weight,segment_count,activation,output_bf16,group_row_offset,route_source_token,groups,packed_rows,activation_packed,
-		input_dimension,output_dimension,tile_k);
-	if ( status != LM_LAUNCH_OK || (args.cells % (segment_count * LM_CELL_MMA_BLOCK_CELLS)) != 0u )
-		return(status != LM_LAUNCH_OK ? status : LM_LAUNCH_ERR_SHAPE);
-	segments.tiles = args.k_tiles;
-	segments.column_cells = args.cells / segment_count;
+	LmSkinnyCellArguments args; LmCellMmaSegments segments;
+	int32_t status = LmCellMmaLaunchSegmentsC(&args, &segments, weight, segment_count, activation, output_bf16, group_row_offset, route_source_token, groups, packed_rows, activation_packed, input_dimension, output_dimension, tile_k);
+	if ( status != LM_LAUNCH_OK || (args.cells % (segment_count * LM_CELL_MMA_BLOCK_CELLS)) != 0u ) return status != LM_LAUNCH_OK ? status : LM_LAUNCH_ERR_SHAPE;
+	segments.tiles = args.k_tiles; segments.column_cells = args.cells / segment_count;
 	segments.group_bytes = (uint64_t)args.k_tiles * segments.column_cells * LM_CELL_MMA_CELL_BYTES;
-	return(LmCellMmaDispatch(args,segments,stream));
+	return LmCellMmaDispatchC(&args, &segments, stream);
 }
 
-static int32_t LmCellMmaExperts(const void *weight, const uint16_t *activation, uint16_t *output_bf16, const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows, uint32_t activation_packed, uint32_t input_dimension, uint32_t output_dimension, uint32_t tile_k, SparkGpuStream stream)
-{
-	return(LmCellMmaExpertsSegmented(&weight,1u,activation,output_bf16,group_row_offset,route_source_token,groups,packed_rows,activation_packed,input_dimension,output_dimension,tile_k,stream));
-}
+static inline int32_t LmCellMmaExperts(const void *weight, const uint16_t *activation, uint16_t *output_bf16, const uint32_t *group_row_offset,
+	const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows, uint32_t activation_packed, uint32_t input_dimension,
+	uint32_t output_dimension, uint32_t tile_k, SparkGpuStream stream)
+{ return LmCellMmaExpertsSegmented(&weight, 1u, activation, output_bf16, group_row_offset, route_source_token, groups, packed_rows, activation_packed, input_dimension, output_dimension, tile_k, stream); }
 
-template<class Format>
-static int32_t LmCellMmaStridedExperts(const void *weight, const LmScaleTensor &scale, const uint16_t *activation, uint16_t *output_bf16, const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows, uint32_t activation_packed, uint32_t input_dimension, uint32_t output_dimension, SparkGpuStream stream)
+static inline int32_t LmCellMmaStridedExpertsC(LmWeightFormat fmt, const void *weight, LmScaleTensor scale, const uint16_t *activation, uint16_t *output_bf16,
+	const uint32_t *group_row_offset, const uint32_t *route_source_token, uint32_t groups, uint32_t packed_rows, uint32_t activation_packed,
+	uint32_t input_dimension, uint32_t output_dimension, SparkGpuStream stream)
 {
-	if constexpr ( LmCellMmaFormat<Format>::kScales == 0u )
-		return(LM_LAUNCH_ERR_SHAPE);
-	else
+	LmFormatMeta m = LmFormatInfo(fmt);
+	LmSkinnyCellArguments args; LmCellMmaSegments segments;
+	int32_t status; uint32_t slots, n_tiles, w_grp_chunks;
+	const uint32_t *src_map;
+	if ( m.cell_scales == 0u ) return LM_LAUNCH_ERR_SHAPE;
+	status = LmCellMmaLaunchSegmentsC(&args, &segments, &weight, 1u, activation, output_bf16, group_row_offset, route_source_token, groups, packed_rows, activation_packed, input_dimension, output_dimension, LM_SKINNY_CELL_TILE_K);
+	if ( status != LM_LAUNCH_OK ) return status;
+	if ( scale.encoding != m.scale_encoding || scale.data == 0 || ((uintptr_t)scale.data % 4u) != 0u ||
+		(scale.group_stride_entries % 4u) != 0u || (scale.row_group_stride_entries % 4u) != 0u || (m.cell_scales == 2u && scale.global_data == 0) )
+		return LM_LAUNCH_ERR_SHAPE;
+	slots = LmCellMmaRowSlots(packed_rows, groups); n_tiles = (output_dimension + 63u) / 64u;
+	w_grp_chunks = (uint32_t)(((uint64_t)output_dimension * input_dimension * m.cell_bits / 8u) >> 4u);
+	src_map = activation_packed != 0u ? (const uint32_t *)0 : route_source_token;
 	{
-		LmSkinnyCellArguments args;
-		LmCellMmaSegments segments;
-		int32_t status = LmCellMmaLaunchSegments(args,segments,&weight,1u,activation,output_bf16,group_row_offset,route_source_token,groups,packed_rows,activation_packed,
-			input_dimension,output_dimension,LM_SKINNY_CELL_TILE_K);
-		if ( status != LM_LAUNCH_OK )
-			return(status);
-		if ( scale.encoding != LmCellMmaFormat<Format>::kEncoding || scale.data == 0 || ((uintptr_t)scale.data % 4u) != 0u ||
-			(scale.group_stride_entries % 4u) != 0u || (scale.row_group_stride_entries % 4u) != 0u ||
-			(LmCellMmaFormat<Format>::kScales == 2u && scale.global_data == 0) )
-			return(LM_LAUNCH_ERR_SHAPE);
-		const uint32_t slots = LmCellMmaRowSlots(packed_rows, groups);
-		const uint32_t n_tiles = (output_dimension + 63u) / 64u;
-		const uint32_t w_grp_chunks = (uint32_t)(((uint64_t)output_dimension * input_dimension * LmCellMmaFormat<Format>::kBits / 8u) >> 4u);
-		const uint32_t *src_map = activation_packed != 0u ? (const uint32_t *)0 : route_source_token;
-		return LmLinearSkl2Launch(LmLinearSkl2Ids<Format>::kGemm, dim3(n_tiles, groups, slots), 128u, stream,
-			(const uint8_t *)weight, activation, output_bf16, (float *)0, (uint16_t *)0,
-			(const uint8_t *)scale.data, (const float *)scale.global_data,
-			group_row_offset, src_map, (LmFrameError *)0,
-			w_grp_chunks, (uint32_t)scale.group_stride_entries, (uint32_t)scale.row_group_stride_entries, 1u,
-			1u | (slots << 8u), groups, 0xffffffffu,
-			input_dimension, output_dimension, output_dimension, 0u) == SPARK_GPU_SUCCESS
-			? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		const SparkGpuArg ga[21] = {
+			SparkGpuArgP(weight), SparkGpuArgP(activation), SparkGpuArgP(output_bf16), SparkGpuArgP(0), SparkGpuArgP(0),
+			SparkGpuArgP(scale.data), SparkGpuArgP(scale.global_data), SparkGpuArgP(group_row_offset), SparkGpuArgP(src_map), SparkGpuArgP(0),
+			SparkGpuArgU32(w_grp_chunks), SparkGpuArgU32((uint32_t)scale.group_stride_entries), SparkGpuArgU32((uint32_t)scale.row_group_stride_entries),
+			SparkGpuArgU32(1u), SparkGpuArgU32(1u | (slots << 8u)), SparkGpuArgU32(groups), SparkGpuArgU32(0xffffffffu),
+			SparkGpuArgU32(input_dimension), SparkGpuArgU32(output_dimension), SparkGpuArgU32(output_dimension), SparkGpuArgU32(0u)
+		};
+		return LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt), n_tiles, groups, slots, 128u, 1u, 0u, stream, ga, 21u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 }
+
+#ifdef __cplusplus
+template<class Format> struct LmCellMmaFormat { static constexpr uint32_t kScales = 0u, kBits = 4u; };
+template<> struct LmCellMmaFormat<LmMxfp4> { static constexpr uint32_t kScales = 1u, kBits = 4u, kEncoding = LM_SCALE_ENCODING_UE8M0; };
+template<> struct LmCellMmaFormat<LmMxfp8> { static constexpr uint32_t kScales = 1u, kBits = 8u, kEncoding = LM_SCALE_ENCODING_UE8M0; };
+template<> struct LmCellMmaFormat<LmNvfp4> { static constexpr uint32_t kScales = 2u, kBits = 4u, kEncoding = LM_SCALE_ENCODING_UE4M3_F32_GLOBAL; };
+template<class Format>
+static inline int32_t LmCellMmaStridedExperts(const void *w, const LmScaleTensor &sc, const uint16_t *act, uint16_t *ob, const uint32_t *gro, const uint32_t *rst, uint32_t g, uint32_t pr, uint32_t ap, uint32_t k, uint32_t n, SparkGpuStream s)
+{ return LmCellMmaStridedExpertsC(Format::kFormat, w, sc, act, ob, gro, rst, g, pr, ap, k, n, s); }
+#endif

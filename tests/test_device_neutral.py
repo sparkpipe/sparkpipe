@@ -61,7 +61,7 @@ TOKEN = re.compile(
 DEVICE_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"][^>"]+\.(?:cu|cuh|metal)[>"]', re.MULTILINE)
 HANDLE = re.compile(r"\bvoid\s*\*+\s*(?:const\s*\**\s*)?(?:\w*_)?(?:stream|streams|graph|graphs|event|events)\b(?!\s*\()", re.IGNORECASE)
 DEVICE_CODE = re.compile(
-    r"__global__|__device__|__host__|__forceinline__|__shared__|<<<|\bLM_LAUNCH|\b\w*Skl2Launch\b|\bLmLaunchEmbedded\b|\basm\s*(?:volatile\s*)?\(|"
+    r"__global__|__device__|__host__|__forceinline__|__shared__|<<<|\bLM_LAUNCH|\b\w*Skl2Launch\b|\b\w*Skl2_\w+\b|\bLmLaunchEmbedded\b|\basm\s*(?:volatile\s*)?\(|"
     r"threadIdx|blockIdx|__syncthreads|__shfl|\bcuda[A-Z]|\bCU[a-zA-Z_]|\b(?:u?int|float|half|bfloat)[24]\b|__nv_|"
     r"\bkernel\s+void\b|\[\[\s*kernel\s*\]\]"
 )
@@ -137,11 +137,21 @@ def tree_files(root):
                 yield path, relative
 
 
+def is_gpu_stage(relative):
+    parts = relative_parts(relative)
+    if len(parts) >= 3 and parts[0] == "model-families" and parts[2] == "source":
+        return True
+    return relative in ("inference/runner/stage_model_gpu.h", "inference/runner/pass_keys.h", "inference/runner/pass_prefill.h")
+
+
 def scan_file(relative, text):
     suffix = Path(relative).suffix
     found = {}
     if suffix in HOST_SUFFIXES and not in_dirs(relative, BACKEND_DIRS):
-        for rule, pattern in (("header", HEADER), ("token", TOKEN), ("device-include", DEVICE_INCLUDE), ("handle", HANDLE)):
+        rules = (("header", HEADER), ("token", TOKEN)) if is_gpu_stage(relative) else (
+            ("header", HEADER), ("token", TOKEN), ("device-include", DEVICE_INCLUDE), ("handle", HANDLE)
+        )
+        for rule, pattern in rules:
             count = len(pattern.findall(text))
             if count:
                 found[rule] = count

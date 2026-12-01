@@ -1,6 +1,6 @@
-#include "modules/qwen38_27b_resident_decode_stage/source/spark_qwen38_27b_stage_model.cu"
-#include "modules/qwen38_max_resident_decode_stage/source/spark_qwen38_max_stage_model.cu"
-#include "modules/qwen38_flash_resident_decode_stage/source/spark_qwen38_flash_stage_model.cu"
+#include "modules/qwen38_27b_resident_decode_stage/source/spark_qwen38_27b_stage_model.c"
+#include "modules/qwen38_max_resident_decode_stage/source/spark_qwen38_max_stage_model.c"
+#include "modules/qwen38_flash_resident_decode_stage/source/spark_qwen38_flash_stage_model.c"
 #include "sparkpipe/spark_model_serving_adapter.h"
 #include "sparkpipe/spark_speculation_tree_frame.h"
 
@@ -10,6 +10,72 @@
 #include <vector>
 
 #include "tests/cuda/verify_frames_common.cuh"
+#include "tests/cuda/test_family_geometries.cuh"
+
+template<class G>
+struct QwenHybridShape : QwenHybridLayout<G>
+{
+	using Kv = LmKvHeads<16u, G::kKvHeads, G::kHeadDim, G::kPageSlots>;
+	using IndexKv = LmKvGeometry<QwenHybridLayout<G>::kIndexer ? G::kIndexDim * 2u : 16u, G::kPageSlots / G::kIndexRatio, true>;
+};
+
+template<class G, class = void> struct QwenTestExpertCodec { static constexpr uint32_t value = 0u; };
+template<class G> struct QwenTestExpertCodec<G, std::void_t<decltype(G::kExpertCodec)>> { static constexpr uint32_t value = G::kExpertCodec; };
+template<class G, class = void> struct QwenTestPleCodec { static constexpr uint32_t value = 0u; };
+template<class G> struct QwenTestPleCodec<G, std::void_t<decltype(G::kPleTableCodec)>> { static constexpr uint32_t value = G::kPleTableCodec; };
+
+template<class G>
+struct QwenHybridModel
+{
+	using S = QwenHybridShape<G>;
+	static constexpr bool kTreeVerify = !S::kPle && !S::kIndexer && G::kVerifyRows != 0u;
+	static const SparkGpuStageSpec *Spec(void)
+	{
+		static QwenHybridConfig cfg;
+		static CudaStageKvViewDesc kv[2];
+		static SparkGpuStageSpec spec;
+		static bool init = false;
+		if ( !init )
+		{
+			memset(&cfg, 0, sizeof(cfg));
+			cfg.tp_degree = G::kTpDegree; cfg.hidden = G::kHidden; cfg.layers = G::kLayers; cfg.vocab = G::kVocab;
+			cfg.period = G::kPeriod; cfg.phase = G::kPhase; cfg.gdn_key_heads = G::kGdnKeyHeads; cfg.gdn_value_heads = G::kGdnValueHeads;
+			cfg.heads = G::kHeads; cfg.kv_heads = G::kKvHeads; cfg.head_dim = G::kHeadDim; cfg.rope_dim = G::kRopeDim;
+			cfg.page_slots = G::kPageSlots; cfg.verify_rows = G::kVerifyRows; cfg.experts = G::kExperts; cfg.local_experts = G::kLocalExperts;
+			cfg.top_k = G::kTopK; cfg.moe_inter = G::kMoeInter; cfg.shared_rows = G::kSharedRows; cfg.streams = G::kStreams;
+			cfg.hc_low_rank = G::kHcLowRank; cfg.ple_layer = G::kPleLayer; cfg.ple_orders = G::kPleOrders;
+			cfg.ple_heads_per_order = G::kPleHeadsPerOrder; cfg.ple_head_dim = G::kPleHeadDim; cfg.ple_conv = G::kPleConv;
+			cfg.ple_dilation = G::kPleDilation; cfg.ple_eos = G::kPleEos; cfg.index_heads = G::kIndexHeads; cfg.index_dim = G::kIndexDim;
+			cfg.index_budget = G::kIndexBudget; cfg.index_ratio = G::kIndexRatio; cfg.expert_codec = QwenTestExpertCodec<G>::value;
+			cfg.ple_table_codec = QwenTestPleCodec<G>::value; cfg.rank_heads = G::kRankHeads ? 1u : 0u; cfg.moe = G::kMoe ? 1u : 0u;
+			cfg.gdn_sigmoid_gate = G::kGdnSigmoidGate ? 1u : 0u; cfg.rope_rounded_terms = G::kRopeRoundedTerms ? 1u : 0u;
+			cfg.tied_head = G::kTiedHead ? 1u : 0u; cfg.rope_theta = G::kRopeTheta;
+			cfg.tag = G::Tag(); cfg.name = G::Name(); cfg.dump_env = G::DumpEnv(); cfg.report_tag = G::ReportTag();
+			QwenInitSpec(kv, &spec, &cfg);
+			init = true;
+		}
+		return &spec;
+	}
+	static const SparkStageRunnerModelInterface *Interface(void) { return SparkQwen38_27bStageModel(); }
+	static SparkStatus Size(QwenHybridState *s) { QwenBase(s)->spec = Spec(); return SparkGpuStageSize(Spec(), s); }
+	static SparkStatus Shape(QwenHybridState *s) { QwenBase(s)->spec = Spec(); return QwenShapeFn(s); }
+	static uint64_t Plan(QwenHybridState *s, uint8_t *base, uint32_t lane) { QwenBase(s)->spec = Spec(); return QwenPlan(s, base, lane); }
+	static SparkStatus Allocate(QwenHybridState *s) { QwenBase(s)->spec = Spec(); return SparkGpuStageAllocate(Spec(), s); }
+	static uint64_t RecurrentBytes(const QwenHybridState *s)
+	{
+		CudaStageRecurrent parts[CUDA_STAGE_MAX_RECURRENT];
+		return CudaStageRecurrentBytes(parts, QwenRecurrentPartsFn(s, parts));
+	}
+	static SparkStatus AttachKv(QwenHybridState *s, const SparkStageRunnerKv *kv) { return SparkGpuStageAttachKv(s, kv); }
+	static SparkStatus Step(QwenHybridState *s, const SparkStageRunnerStep *step, void *stream) { return QwenStep(s, step, stream); }
+	static SparkStatus KeepRows(QwenHybridState *s, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream) { return QwenKeepRows(s, step, kept, stream); }
+	static uint32_t GraphKey(QwenHybridState *s, const SparkStageRunnerStep *step) { return QwenGraphKey(s, step); }
+	static uint32_t Exact(const SparkStageRunnerStep *step) { return QwenExact(step); }
+	static SparkStatus RecurrentCopy(QwenHybridState *s, uint32_t to_buf, uint32_t slot, void *buf, uint64_t bytes, void *stream)
+	{
+		return SparkGpuStageRecurrentCopy(s, to_buf, slot, buf, bytes, stream);
+	}
+};
 
 #define VF_MAX_FRAME SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE
 #define VF_SLOTS 16u
@@ -116,7 +182,7 @@ struct VfRig
 {
 	using M = QwenHybridModel<G>;
 	using S = QwenHybridShape<G>;
-	using State = QwenHybridState<G>;
+	using State = QwenHybridState;
 	static constexpr uint64_t kKvRegion = (uint64_t)S::kAttnLayers * VF_SLOTS * VF_PAGES * S::Kv::kPageBytes;
 	static constexpr uint64_t kIndexRegion = S::kIndexer ? (uint64_t)S::kAttnLayers * VF_SLOTS * VF_PAGES * S::IndexKv::kPageBytes : 0u;
 	State *state;
@@ -253,10 +319,10 @@ struct VfRig
 		services.context = &bus;
 		services.round = VfRound;
 		state = (State *)calloc(1u, sizeof(State));
-		state->services = &services;
-		state->tp_degree = 1u;
-		state->max_rows = VF_MAX_FRAME;
-		state->slots = VF_SLOTS;
+		QwenBase(state)->services = &services;
+		QwenBase(state)->tp_degree = 1u;
+		QwenBase(state)->max_rows = VF_MAX_FRAME;
+		QwenBase(state)->slots = VF_SLOTS;
 		state->ffn_rows = VF_FFN;
 		state->linear_bytes = bytes;
 		state->linear_kind = bytes == 1u ? "fp8_e4m3" : "bf16";
@@ -657,7 +723,7 @@ struct VfRig
 	{
 		LmKvAccessError error, zero;
 		memset(&zero, 0, sizeof(zero));
-		return cudaMemcpy(&error, state->kv_error, sizeof(error), cudaMemcpyDeviceToHost) == cudaSuccess && memcmp(&error, &zero, sizeof(error)) == 0 ? 1u : 0u;
+		return cudaMemcpy(&error, QwenBaseC(state)->kv_error, sizeof(error), cudaMemcpyDeviceToHost) == cudaSuccess && memcmp(&error, &zero, sizeof(error)) == 0 ? 1u : 0u;
 	}
 };
 
@@ -1056,12 +1122,12 @@ static void CheckOverlayAndBatchInvariance(void)
 {
 	using G27 = Qwen38_27bGeometry<1u>;
 	using M27 = QwenHybridModel<G27>;
-	QwenHybridState<G27> st;
+	QwenHybridState st;
 	memset(&st, 0, sizeof(st));
-	st.tp_degree = 1u;
-	st.tp_rank = 0u;
-	st.max_rows = 1024u;
-	st.slots = 64u;
+	QwenBase(&st)->tp_degree = 1u;
+	QwenBase(&st)->tp_rank = 0u;
+	QwenBase(&st)->max_rows = 1024u;
+	QwenBase(&st)->slots = 64u;
 	st.ffn_rows = 17408u;
 	st.linear_bytes = 2u;
 	st.max_positions = 32768u;

@@ -6,7 +6,7 @@
 #include "runtime/gemm.cuh"
 #include "inference/kernels/route.cuh"
 #include "inference/kernels/skinny.cuh"
-#include "inference/kernels/weight_codec.cuh"
+#include "inference/kernels/weight_codec.h"
 #include "inference/kernels/moe_local.cuh"
 #include "inference/kernels/moe_experts.cuh"
 #include "inference/kernels/formats/mxfp8.h"

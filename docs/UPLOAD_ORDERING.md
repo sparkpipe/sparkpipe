@@ -39,20 +39,20 @@ The synchronous copy and fill sites in production code, by file. `tests/test_upl
 | `include/sparkpipe/spark_weightd_device.h` | 1 upload | Serving write: `SparkWeightdDeviceWrite`, weightd's one write into its own mappings. `runtime/spark_weightd.c` calls it for the verify sink, the staged range loads, the lease sink and the arena epoch bump, and `runtime/spark_weightd_spine.c` for spine spans copied into a lease. Their consumers are engine processes that learn of the data from weightd's reply after the call returns. All come from pageable or staging memory, so they were cross-process races on a discrete GPU, and the contract closes them. |
 | `inference/kernels/dspark_draft_stage_common.h` | 1 readback | Readback after sync: `DsparkReadback`, shared by all eight drafter modules for diagnostic probe reads of cached KV/ring/latent rows (after ingest's stream sync) and of forward outputs and layer/stage traces (after forward's stream sync). |
 | `inference/kernels/weight_prefetch.h` | 1 upload | Serving write after idle: the prefetch plan is published after a graph capture ends and before the graph's first launch. |
-| `inference/runner/pass_prefill.cuh` | 1 fill | Load: the pass's buffers at allocation. |
-| `inference/runner/stage_model_cuda.cuh` | 2 fills | Load. |
+| `inference/runner/pass_prefill.h` | 1 fill | Load: the pass's buffers at allocation. |
+| `inference/runner/stage_model_gpu.h` | 2 fills | Load. |
 | `inference/runner/stage_runner.c` | 1 readback, 1 fill | Readback after sync: the group offsets, after `SparkGpuStreamSynchronize(state->stream)`. Load fill: `chain_step_device` zeroed once at creation before any step runs. |
-| `model-families/dsv41_flash/source/dsv41_flash_stage.cuh` | 7 uploads, 11 readbacks, 1 device copy | Uploads: load (expert placement, token map, engram tables and resident engram rows, `Upload`). Readbacks: after sync (route and step dumps, the frame readback at 3039). Device copy: load, ordered on the legacy stream with the cell packing kernel it feeds, and followed by `SparkGpuDeviceSynchronize`. |
-| `model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh` | 1 upload | Load (host-computed RoPE frequency tables in `D41LaunchFrequencies`). |
-| `model-families/gemma4/source/gemma4_stage.cuh` | 1 upload | Load: the YaRN table. |
-| `model-families/glm52/source/glm52_stage.cuh` | 1 upload, 1 fill | Load: the rope table and cooperative split-K done counters (`shard_split_done`). |
-| `model-families/glm5_next/source/glm5_next_stage_model.cuh` | 1 fill | Load. |
-| `model-families/k3/source/k3_resident_decode_stage_cuda.cu` | 10 fills | Load: the dispatch's pools, scratch and index scratch. Each fill's result is checked, and a failed fill fails the dispatch's creation. |
-| `model-families/k3/source/k3_stage.cuh` | 2 fills | Load. |
-| `model-families/k3/source/k3_streamed_prefill.cuh` | 1 upload | Load: the identity chunk slots. |
-| `model-families/mimo26/source/mimo26_stage.cuh` | 2 uploads | Load. |
-| `model-families/motif/source/motif_stage.cuh` | 1 upload | Load. |
-| `model-families/qwen38/source/qwen38_hybrid_stage.cuh` | 4 readbacks | Readback after sync: the layer dump syncs the stream first and launches nothing in between. |
+| `model-families/dsv41_flash/source/dsv41_flash_stage.h` | 7 uploads, 11 readbacks, 1 device copy | Uploads: load (expert placement, token map, engram tables and resident engram rows, `Upload`). Readbacks: after sync (route and step dumps, the frame readback at 3039). Device copy: load, ordered on the legacy stream with the cell packing kernel it feeds, and followed by `SparkGpuDeviceSynchronize`. |
+| `model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h` | 1 upload | Load (host-computed RoPE frequency tables in `D41LaunchFrequencies`). |
+| `model-families/gemma4/source/gemma4_stage.h` | 1 upload | Load: the YaRN table. |
+| `model-families/glm52/source/glm52_stage.h` | 1 upload, 1 fill | Load: the rope table and cooperative split-K done counters (`shard_split_done`). |
+| `model-families/glm5_next/source/glm5_next_stage.h` | 1 fill | Load. |
+| `model-families/k3/source/k3_resident_decode_stage_cuda.c` | 10 fills | Load: the dispatch's pools, scratch and index scratch. Each fill's result is checked, and a failed fill fails the dispatch's creation. |
+| `model-families/k3/source/k3_stage.h` | 2 fills | Load. |
+| `model-families/k3/source/k3_streamed_prefill.h` | 1 upload | Load: the identity chunk slots. |
+| `model-families/mimo26/source/mimo26_stage.h` | 2 uploads | Load. |
+| `model-families/motif/source/motif_stage.h` | 1 upload | Load. |
+| `model-families/qwen38/source/qwen38_hybrid_stage.h` | 4 readbacks | Readback after sync: the layer dump syncs the stream first and launches nothing in between. |
 | `modules/k31_dspark_draft_stage/source/spark_k31_dspark_module.c` | 2 uploads | Uploads: load, the YaRN table and the block rows' destinations at `open`. |
 | `modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c` | 2 uploads | Uploads: load, the routed experts' weight table and the stages' first hyper-connection mix at `open`. |
 | `ring/transport/tp_device_collective.c` | 9 uploads, 15 readbacks, 3 fills | See below. |
@@ -126,8 +126,8 @@ Classes:
 | `inference/kernels/dspark_draft_stage_common.h` | 1 | Staging per dispatch and readback after a wait: `DsparkAllocHost`, shared by all eight drafter modules to allocate pinned tap/position staging, forward descriptors (and page tables for paged drafters), and draft pick readbacks; each buffer is written before its async upload on the module's stream and reused or read only after the stream sync that ends every ingest or propose path. |
 | `inference/runner/mesh_fast_kernels.h` | 2 | Protocol cells: `SparkTpMeshFastHybridMapShm` registers weightd's shared-memory `mlx5` hybrid SQ and `dbrec` slab (`SparkGpuHostRegister`) and takes its device alias (`SparkGpuHostGetDevicePointer`) outside CUDA graph capture. Kernels write WQEs and `dbrec` words and publish them to weightd's doorbell shipper via Dekker acquire/release flags, `grant_gen`, `gpu_req_seq`, and system-scope fences rather than stream ordering. |
 | `inference/runner/stage_runner.c` | 13 | See below. |
-| `inference/runner/pass_prefill.cuh` | 5 | See below. |
-| `model-families/dsv41_flash/source/dsv41_flash_stage.cuh` | 15 | See below. |
+| `inference/runner/pass_prefill.h` | 5 | See below. |
+| `model-families/dsv41_flash/source/dsv41_flash_stage.h` | 15 | See below. |
 | `model-families/glm52/source/glm52_stage.cuh` | 3 | Host staging: staging per dispatch. `Begin` writes it once per step and uploads it on the lane's stream, inside the stage runner's dispatch (the two-lane split and its lane staging were removed in PR #1944). The KV error words: monitoring words, terminal. |
 | `node/model_residentd.c` | 2 | The pipeline boundary, mapped for the host-RDMA transport. It is used only by a rank with a previous or next pipeline stage, which no served lane has, and is claimed per route. |
 | `ring/transport/tp_device_collective.c` | 3 | See below (registered staging mapping, registered receive region, and pinned `published_host_cell`). |

@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "sparkpipe/spark_dsv41_flash_stage_model.h"
-#include "dsv41_flash_stage.cuh"
+#include "tests/cuda/dsv41_stage_test_bridge.cuh"
 
 #define CHECK(c) do { cudaError_t e = (c); if ( e != cudaSuccess ) { fprintf(stderr, "CUDA %s:%d %s\n", __FILE__, __LINE__, cudaGetErrorString(e)); exit(1); } } while ( 0 )
 #define REQ(c, m) do { if ( !(c) ) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, m); exit(1); } } while ( 0 )
@@ -229,12 +229,12 @@ int main(void)
 	memset(&svc, 0, sizeof(svc));
 	svc.context = &rctx;
 	svc.round = MockRound;
-	st->services = &svc;
-	st->tp_degree = D41_TP;
-	st->tp_rank = 0u;
-	st->max_rows = 512u;
-	st->slots = 8u;
-	st->kv_attached = 1u;
+	st->base.services = &svc;
+	st->base.tp_degree = D41_TP;
+	st->base.tp_rank = 0u;
+	st->base.max_rows = 512u;
+	st->base.slots = 8u;
+	st->base.kv_attached = 1u;
 	st->context_slots = 8u;
 	st->max_positions = 1024u;
 	st->moe_whole = 1u;
@@ -256,8 +256,8 @@ int main(void)
 	CHECK(cudaMalloc(&arena, abytes));
 	CHECK(cudaMemset(arena, 0, abytes));
 	REQ(D41Cuda::Plan(st, arena, 0u) == abytes, "Plan");
-	st->arena = arena;
-	st->arena_bytes = abytes;
+	st->base.arena = arena;
+	st->base.arena_bytes = abytes;
 
 	uint8_t *init_rec = (uint8_t *)AllocFilled((uint64_t)8u * st->recurrent_bytes, 1u, 0x111u);
 	st->recurrent = (uint8_t *)AllocFilled((uint64_t)8u * st->recurrent_bytes, 1u, 0x111u);
@@ -411,7 +411,7 @@ int main(void)
 
 		for ( uint32_t r = 0u; r < D41_TP; ++r )
 		{
-			st->tp_rank = r;
+			st->base.tp_rank = r;
 			st->row_invariant = row_inv;
 			st->own_rows = 0u;
 			st->mix_collapsed = 0u;
@@ -469,7 +469,7 @@ int main(void)
 		else
 			REQ(false, "ROWS16 MoE must use ALL_REDUCE_SUM_BF16");
 
-		st->tp_rank = 0u;
+		st->base.tp_rank = 0u;
 		st->row_invariant = row_inv;
 		st->own_rows = 0u;
 		st->mix_collapsed = 0u;
@@ -615,7 +615,7 @@ int main(void)
 		step.sequence_row_indices = DevU32(idx);
 		step.recurrent_index = DevU32(rec);
 		step.route_fault = rfault;
-		st->tp_rank = 0u;
+		st->base.tp_rank = 0u;
 		st->row_invariant = row_inv;
 		st->own_rows = 0u;
 		st->step_score_stride = 1024u;
@@ -718,7 +718,7 @@ int main(void)
 		}
 		auto prep_rank0_layers = [&]()
 		{
-			st->tp_rank = 0u;
+			st->base.tp_rank = 0u;
 			st->expert_group = egroup_rank[0];
 			L0.e_w13_cells = all_w13;
 			L0.e_w2_cells = all_w2;

@@ -2,16 +2,16 @@
 
 #include <stdint.h>
 
-enum LmScaleEncoding : uint32_t
+typedef enum LmScaleEncoding
 {
     LM_SCALE_ENCODING_NONE = 0u,
     LM_SCALE_ENCODING_F32 = 1u,
     LM_SCALE_ENCODING_UE4M3 = 2u,
     LM_SCALE_ENCODING_UE8M0 = 3u,
     LM_SCALE_ENCODING_UE4M3_F32_GLOBAL = 4u
-};
+} LmScaleEncoding;
 
-struct LmScaleTensor
+typedef struct LmScaleTensor
 {
     const void *data;
     const void *global_data;
@@ -26,7 +26,7 @@ struct LmScaleTensor
     uint32_t global_encoding;
     uint32_t global_group_count;
     uint32_t reserved;
-};
+} LmScaleTensor;
 
 static inline uint64_t LmCeilDivideU64(uint64_t value, uint64_t divisor)
 {

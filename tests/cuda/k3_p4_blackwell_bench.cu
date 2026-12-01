@@ -6,7 +6,8 @@
 #include <vector>
 #include <algorithm>
 
-#include "model-families/k3/source/layer.cuh"
+#include "model-families/k3/source/layer.h"
+#include "tests/cuda/k3_test_bridge.cuh"
 #include "inference/kernels/dtype.cuh"
 
 #define BENCH_WARMUP 5u

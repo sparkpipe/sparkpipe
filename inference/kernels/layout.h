@@ -45,12 +45,12 @@ static LM_CONSTEXPR bool LmTileKIsTmaLoadable(uint32_t tile_k, uint32_t element_
 		&& (swizzled == false || LmTileKIsSwizzleable(tile_k,element_bits)));
 }
 
+static inline uint32_t LmGridBlocksC(uint64_t elements, uint32_t threads) { return (uint32_t)((elements + threads - 1u) / threads); }
+static inline uint32_t LmVecBlocksC(uint64_t elements, uint32_t threads) { return (uint32_t)((((elements + 7u) >> 3u) + threads - 1u) / threads); }
+
 #ifdef __cplusplus
 template<uint32_t THREADS>
-static inline uint32_t LmGridBlocks(uint64_t elements) { return((uint32_t)((elements + THREADS - 1u) / THREADS)); }
-
-template<uint32_t THREADS>
-static inline uint32_t LmVecBlocks(uint64_t elements) { return((uint32_t)((((elements + 7u) >> 3u) + THREADS - 1u) / THREADS)); }
+static inline uint32_t LmVecBlocks(uint64_t elements) { return LmVecBlocksC(elements, THREADS); }
 #endif
 
 static inline bool LmIsAligned16(const void *pointer) { return(((uintptr_t)pointer & 15u) == 0u); }

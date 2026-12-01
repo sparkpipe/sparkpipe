@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vector>
-#include "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
+#include "tests/cuda/dsv41_test_bridge.cuh"
 
 #define REQUIRE(condition) do { if ( !(condition) ) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #condition); exit(1); } } while ( 0 )
 #define CUDA(call) REQUIRE((call) == cudaSuccess)

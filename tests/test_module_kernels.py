@@ -50,9 +50,14 @@ def check_makefile():
         recipe = rule.group(1)
         if "$(NVCC) $(NVCCFLAGS)" in recipe:
             failures.append("%s compiles with nvcc outside nvcc_module, so its kernels are not installed" % name)
-    raw = [line for line in text.splitlines() if "spark-gated artifact" in line and "$(call nvcc_module," not in line]
+    c_define = re.search(r"^define c_adapter_module\n(.*?)\nendef", text, re.M | re.S)
+    c_body = c_define.group(1) if c_define is not None else ""
+    raw = [line for line in text.splitlines()
+           if "spark-gated artifact" in line and "$(call nvcc_module," not in line and line not in c_body.splitlines()]
     for line in raw:
-        failures.append("an adapter recipe does not build through nvcc_module: %s" % line.strip()[:120])
+        failures.append("an adapter recipe does not build through nvcc_module or c_adapter_module: %s" % line.strip()[:120])
+    if c_define is None or "$(NVCC)" in c_body or "rm -rf $@ $@.kernels" not in c_body:
+        failures.append("the c_adapter_module recipe invokes nvcc or leaves the module behind when a step fails")
     flags = re.search(r"^MODULE_KERNELS_FLAGS = (.*)$", text, re.M)
     define = re.search(r"^define nvcc_module\n(.*?)\nendef", text, re.M | re.S)
     if flags is None or flags.group(1).strip() != "--keep --keep-dir $@.kernels" or define is None:

@@ -29,3 +29,13 @@ static inline cudaError_t LmGqaShardMergeLaunch(const float *, uint64_t, uint32_
 {
 	return(cudaErrorNotSupported);
 }
+
+static inline cudaError_t LmGqaShardPartialLaunchC(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, LmKvAnyView, const uint16_t *, uint32_t, const uint32_t *, const uint32_t *, const uint32_t *, float, float *, uint64_t, uint32_t, cudaStream_t, const uint32_t *, uint32_t, uint32_t, uint32_t, const uint32_t *, const uint32_t *)
+{
+	return(cudaErrorNotSupported);
+}
+
+static inline cudaError_t LmGqaShardMergeLaunchC(uint32_t, const float *, uint64_t, uint32_t, uint32_t, uint32_t, uint16_t *, uint32_t, cudaStream_t, const float *)
+{
+	return(cudaErrorNotSupported);
+}

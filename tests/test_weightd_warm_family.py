@@ -16,8 +16,8 @@ MODULE_TAGS = {
            "include" / "sparkpipe" / "spark_glm53_flash_tp16_stage_model.h",
            r'WeightdModel\(void\) \{ return "([^"]+)"'),
     "glm52": (ROOT / "modules" / "glm53_full_tp16_resident_decode_stage" /
-              "source" / "spark_glm53_full_tp16_stage_model.cu",
-              r'WeightdModel\(void\) \{ return "([^"]+)"'),
+              "source" / "spark_glm53_full_tp16_stage_model.c",
+              r'"GLM53-FULL-STATE",\s*"([^"]+)"'),
     "dsv41_flash": (ROOT / "Makefile",
                     r'DSV41_FLASH_LINK,16u,[^,)]+,([a-z0-9_]+)\)'),
 }

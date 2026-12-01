@@ -13,8 +13,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "model-families" / "dsv41_flash" / "source" / "dsv41_flash_stage.cuh"
-ALLOWED = {"Tap", "D41Cuda::TapPlan"}
+SOURCE = ROOT / "model-families" / "dsv41_flash" / "source" / "dsv41_flash_stage.h"
+ALLOWED = {"D41StageTap", "D41StageTapPlan"}
 HEAD = re.compile(r"\b((?:\w+::)?\w+)\s*\((?:[^;{}])*\)\s*(?:const\s*)?$")
 KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "sizeof", "do", "else"}
 
@@ -76,12 +76,12 @@ def main():
         readers.add(owner)
         if owner not in ALLOWED:
             failures.append(f"line {number} reads tap_slab in {owner or 'no function'}: a path choice there differs on the tap rank")
-    plan = [(first, last) for name, first, last in bodies if name == "D41Cuda::TapPlan"]
+    plan = [(first, last) for name, first, last in bodies if name == "D41StageTapPlan"]
     if not plan:
-        failures.append("D41Cuda::TapPlan is missing")
+        failures.append("D41StageTapPlan is missing")
     elif not any(re.search(r"state->taps\s*=\s*1u\s*;", line) for line in lines[plan[0][0] - 1:plan[0][1]]):
-        failures.append("D41Cuda::TapPlan does not set the taps flag on every rank")
-    if "Tap" not in readers:
+        failures.append("D41StageTapPlan does not set the taps flag on every rank")
+    if "D41StageTap" not in readers:
         failures.append("the tap hook no longer writes the tap slab")
     for failure in failures:
         print(f"FAIL {failure}")

@@ -1,4 +1,5 @@
-#include "modules/k3_resident_decode_stage/source/spark_k3_stage_model.cu"
+#include "modules/k3_resident_decode_stage/source/spark_k3_stage_model.c"
+#include "tests/cuda/k3_test_bridge.cuh"
 #include "sparkpipe/spark_speculation_tree_frame.h"
 
 #include <algorithm>
@@ -1212,7 +1213,7 @@ static void XrDirectGatherSparseParityVerify(void)
 	cudaMemcpy(sel_d, sel_h.data(), sel_h.size() * 4u, cudaMemcpyHostToDevice);
 	XrCheck(LmPrefillSparseUnionLaunch<8u, K3_INDEX_TOPK>(blocks, sel_d, pos_d, rows, (const uint32_t *)0, UCAP, upos_d, umask_d, ucnt_d, stream) == SPARK_GPU_SUCCESS,
 		"direct gather sparse union launch");
-	XrCheck(K3Skl2Launch(K3SKL2_k3_mla_gather_prefill_sparse_256, dim3(blocks, heads / 2u), LM_PREFILL_ATTN_THREADS, SHARED_BYTES, stream,
+	XrCheck(K3Skl2_k3_mla_gather_prefill_sparse_256(blocks, heads / 2u, 1u, SHARED_BYTES, 1u, stream,
 		q_d, kv_d, seq_d, ctx_d, pos_d, (float)K3_MLA_QK_SCALE, out_d, rows, heads, total_ctx, upos_d, umask_d, ucnt_d, UCAP) == SPARK_GPU_SUCCESS,
 		"direct gather sparse skl2 launch");
 	XrCheck(cudaStreamSynchronize(stream) == cudaSuccess, "direct gather sparse sync");

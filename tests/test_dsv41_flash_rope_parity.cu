@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
+#include "tests/cuda/dsv41_test_bridge.cuh"
 
 #define HEADS 3u
 #define WIDTH (2u * D41K_ROPE_PAIRS)

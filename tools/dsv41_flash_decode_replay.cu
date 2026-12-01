@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "sparkpipe/spark_dsv41_flash_stage_model.h"
-#include "dsv41_flash_stage.cuh"
+#include "tests/cuda/dsv41_stage_test_bridge.cuh"
 static __device__ __forceinline__ uint64_t LmWeightPrefetchExtent(const LmWeightPrefetchGroup *g, uint32_t n) { uint64_t e = 0u; for ( uint32_t s = 0u; s < n; s++ ) e += (g->bytes[s] + LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u) & ~(LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u); return(e); }
 static __device__ __forceinline__ void LmWeightPrefetchPiece(const LmWeightPrefetchGroup *g, uint32_t n, uint64_t p) { uint32_t s, l, pad; for ( s = 0u; s < n; s++ ) { l = g->bytes[s]; pad = (l + LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u) & ~(LM_WEIGHT_PREFETCH_PIECE_BYTES - 1u); if ( p < pad ) break; p -= pad; } if ( s == n || p >= l ) return; l -= (uint32_t)p; l = l < LM_WEIGHT_PREFETCH_PIECE_BYTES ? l : LM_WEIGHT_PREFETCH_PIECE_BYTES; asm volatile("cp.async.bulk.prefetch.L2.global [%0], %1;" :: "l"(g->address[s] + p), "r"(l) : "memory"); }
 #define REPLAY_SLOTS 16u
@@ -465,21 +465,21 @@ static void ReplaySetup(ReplayWorld *world, const ReplayOptions *options, uint32
 	memset(&world->services, 0, sizeof(world->services));
 	world->services.context = &world->rounds;
 	world->services.round = ReplayRound;
-	state->services = &world->services;
-	state->tp_degree = D41_TP;
-	state->tp_rank = 0u;
-	state->max_rows = REPLAY_MAX_ROWS;
-	state->slots = REPLAY_SLOTS;
-	state->kv_attached = 1u;
+	state->base.services = &world->services;
+	state->base.tp_degree = D41_TP;
+	state->base.tp_rank = 0u;
+	state->base.max_rows = REPLAY_MAX_ROWS;
+	state->base.slots = REPLAY_SLOTS;
+	state->base.kv_attached = 1u;
 	state->context_slots = REPLAY_SLOTS;
 	state->max_positions = REPLAY_MAX_POSITIONS;
 	state->moe_whole = 1u;
-	D41SharedSlice(state->tp_rank, &state->shared_first, &state->shared_width);
+	D41SharedSlice(state->base.tp_rank, &state->shared_first, &state->shared_width);
 	state->shard.degree = D41_KV_TP;
 	state->shard.rank = D41_KV_RANK(state);
 	state->shard.grain = D41_GRAIN;
 	state->local_score_stride = ((SparkKvShardGatherKeys(state->shard, state->max_positions) + 63u) / 64u) * 64u;
-	state->select_rows = state->max_rows;
+	state->select_rows = state->base.max_rows;
 	state->global_score_stride = ((state->max_positions + 63u) / 64u) * 64u;
 	state->candidate_blocks = state->max_positions > D41_CANDIDATE_ROWS ? 1u : 0u;
 	ReplayRequire(state->candidate_blocks == 0u, "the replay's context needs no candidate blocks");
@@ -492,8 +492,8 @@ static void ReplaySetup(ReplayWorld *world, const ReplayOptions *options, uint32
 	arena = (uint8_t *)ReplayAllocate(arena_bytes);
 	ReplayCuda(cudaMemset(arena, 0, arena_bytes), "clear the arena");
 	ReplayRequire(D41Cuda::Plan(state, arena, 0u) == arena_bytes, "the arena plan places every buffer");
-	state->arena = arena;
-	state->arena_bytes = arena_bytes;
+	state->base.arena = arena;
+	state->base.arena_bytes = arena_bytes;
 	ReplayFill(state->streams, (uint64_t)REPLAY_MAX_ROWS * D41K_HC * D41_HIDDEN * sizeof(uint16_t), REPLAY_FILL_BF16, 0x77u);
 	ReplayFill(state->recurrent, (uint64_t)REPLAY_SLOTS * state->recurrent_bytes, REPLAY_FILL_BF16, 0x78u);
 	ReplayRequire(D41Cuda::Upload(state) == SPARK_STATUS_OK, "the stage's upload runs");
@@ -510,7 +510,7 @@ static void ReplaySetup(ReplayWorld *world, const ReplayOptions *options, uint32
 	{
 		LmKvAccessError *error = (LmKvAccessError *)ReplayAllocate(sizeof(LmKvAccessError));
 		ReplayCuda(cudaMemset(error, 0, sizeof(LmKvAccessError)), "clear the KV error");
-		state->kv_error = error;
+		state->base.kv_error = error;
 		for ( uint32_t cache = 0u; cache < 4u; ++cache )
 		{
 			const uint32_t ratio = cache < 3u ? 2u : 1u, page_slots = D41_PAGE_TOKENS / ratio;

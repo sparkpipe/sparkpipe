@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "tests/cuda/verify_frames_common.cuh"
+#include "tests/cuda/test_family_geometries.cuh"
 
 static constexpr uint32_t kBenchMaxRows = 512u;
 static constexpr uint32_t kBenchSlots = 2u;

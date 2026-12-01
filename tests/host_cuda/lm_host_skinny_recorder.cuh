@@ -50,3 +50,5 @@ int32_t LmSkinnyDense<LmBf16Format>(const void *weight, const uint16_t *activati
 	(void)stream;
 	return(LM_LAUNCH_OK);
 }
+
+static struct LmHostSkinnyDenseBf16HookInit { LmHostSkinnyDenseBf16HookInit() { lm_host_skinny_dense_bf16_hook = LmSkinnyDense<LmBf16Format>; } } lm_host_skinny_dense_bf16_hook_init;

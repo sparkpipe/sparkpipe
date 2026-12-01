@@ -163,10 +163,6 @@ static inline int32_t LmStageRowsGather(const uint32_t *rows_idx, const uint16_t
 }
 
 #ifdef __cplusplus
-static inline int32_t LmStageNormRows(const LmStageHeadRows &head, uint32_t rows, SparkGpuStream stream)
-{ return LmStageNormRowsPtr(&head, rows, stream); }
 static inline int32_t LmStageHeadSlice(const LmStageHeadRows &head, uint32_t rows, SparkGpuStream stream)
 { return LmStageHeadSlicePtr(&head, rows, stream); }
-static inline int32_t LmStageHeadCertifiedSlice(const LmStageHeadRows &head, const LmStageHeadCertified &certified, uint32_t rows, SparkGpuStream stream)
-{ return LmStageHeadCertifiedSlicePtr(&head, &certified, rows, stream); }
 #endif

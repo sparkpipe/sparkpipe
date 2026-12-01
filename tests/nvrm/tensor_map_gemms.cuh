@@ -7,7 +7,7 @@
 
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/gemm.cuh"
-#include "inference/kernels/weight_codec.cuh"
+#include "inference/kernels/weight_codec.h"
 
 static FILE *build_out;
 static int32_t build_status;

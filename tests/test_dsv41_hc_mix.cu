@@ -5,7 +5,7 @@
 #include <string.h>
 #include <vector>
 #include "inference/kernels/hc.cuh"
-#include "model-families/dsv41_flash/source/dsv41_flash_stage_kernels.cuh"
+#include "tests/cuda/dsv41_test_bridge.cuh"
 
 typedef LmHcSinkhornShape<D41K_HC> Shape;
 

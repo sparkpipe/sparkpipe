@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "sparkpipe/spark_dsv41_flash_stage_model.h"
-#include "dsv41_flash_stage.cuh"
+#include "tests/cuda/dsv41_stage_test_bridge.cuh"
 
 #define CHECK(c) do { cudaError_t e = (c); if ( e != cudaSuccess ) { fprintf(stderr, "CUDA %s:%d %s\n", __FILE__, __LINE__, cudaGetErrorString(e)); exit(1); } } while ( 0 )
 #define REQ(c, m) do { if ( !(c) ) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, m); exit(1); } } while ( 0 )
@@ -191,12 +191,12 @@ int main(void)
 	memset(&svc, 0, sizeof(svc));
 	svc.context = &rctx;
 	svc.round = MockRound;
-	st->services = &svc;
-	st->tp_degree = D41_TP;
-	st->tp_rank = 0u;
-	st->max_rows = 64u;
-	st->slots = 8u;
-	st->kv_attached = 1u;
+	st->base.services = &svc;
+	st->base.tp_degree = D41_TP;
+	st->base.tp_rank = 0u;
+	st->base.max_rows = 64u;
+	st->base.slots = 8u;
+	st->base.kv_attached = 1u;
 	st->context_slots = 8u;
 	st->max_positions = 512u;
 	st->moe_whole = 0u;
@@ -218,16 +218,16 @@ int main(void)
 	CHECK(cudaMalloc(&arena, abytes));
 	CHECK(cudaMemset(arena, 0, abytes));
 	REQ(D41Cuda::Plan(st, arena, 0u) == abytes, "Plan");
-	st->arena = arena;
-	st->arena_bytes = abytes;
+	st->base.arena = arena;
+	st->base.arena_bytes = abytes;
 
-	const uint64_t moe_send_bytes = (uint64_t)D41_TP * st->max_rows * D41_MOE_ROW_ELEMENTS * 2u;
-	const uint64_t q_local_bytes = (uint64_t)st->max_rows * D41_LOCAL_HEADS * D41_HEAD_DIM * 2u;
-	const uint64_t q_gathered_bytes = (uint64_t)D41_TP * st->max_rows * D41_INDEX_PACK * 2u;
-	const uint64_t idx_q_bytes = (uint64_t)st->max_rows * D41_INDEX_HEADS * D41_INDEX_DIM * 2u;
-	const uint64_t idx_w_bytes = (uint64_t)st->max_rows * D41_INDEX_HEADS * 4u;
-	const uint64_t lscores_bytes = (uint64_t)st->max_rows * st->local_score_stride * 4u;
-	const uint64_t sel_bytes = (uint64_t)st->max_rows * D41_INDEX_TOPK * 4u;
+	const uint64_t moe_send_bytes = (uint64_t)D41_TP * st->base.max_rows * D41_MOE_ROW_ELEMENTS * 2u;
+	const uint64_t q_local_bytes = (uint64_t)st->base.max_rows * D41_LOCAL_HEADS * D41_HEAD_DIM * 2u;
+	const uint64_t q_gathered_bytes = (uint64_t)D41_TP * st->base.max_rows * D41_INDEX_PACK * 2u;
+	const uint64_t idx_q_bytes = (uint64_t)st->base.max_rows * D41_INDEX_HEADS * D41_INDEX_DIM * 2u;
+	const uint64_t idx_w_bytes = (uint64_t)st->base.max_rows * D41_INDEX_HEADS * 4u;
+	const uint64_t lscores_bytes = (uint64_t)st->base.max_rows * st->local_score_stride * 4u;
+	const uint64_t sel_bytes = (uint64_t)st->base.max_rows * D41_INDEX_TOPK * 4u;
 	REQ(Overlaps(st->moe_send, moe_send_bytes, st->q_local, q_local_bytes) == 0u, "moe_send vs q_local");
 	REQ(Overlaps(st->moe_send, moe_send_bytes, st->q_gathered, q_gathered_bytes) == 0u, "moe_send vs q_gathered");
 	REQ(Overlaps(st->moe_send, moe_send_bytes, st->idx_query, idx_q_bytes) == 0u, "moe_send vs idx_query");
