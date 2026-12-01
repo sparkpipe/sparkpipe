@@ -1323,29 +1323,15 @@ static inline SparkStatus GemmaStepLayer(void *model, void *frame_void, uint32_t
 
 static inline SparkStatus GemmaStepEnd(void *model, void *frame_void, SparkStatus status, void *queue) { (void)model; (void)frame_void; (void)queue; return status; }
 
-static inline SparkStatus GemmaStep(void *model, const SparkStageRunnerStep *step, void *stream_void)
-{
-	const GemmaConfig *c = GemmaCfg((const GemmaState *)model);
-	GemmaFrame frame;
-	SparkStatus status = GemmaStepBegin(model, step, &frame, stream_void);
-	for ( uint32_t index = 0u; index < c->layers && status == SPARK_STATUS_OK; ++index ) status = GemmaStepLayer(model, &frame, index, stream_void);
-	return GemmaStepEnd(model, &frame, status, stream_void);
-}
+CUDA_STAGE_DEFINE_STEP(GemmaStep, GemmaStepBegin, GemmaStepLayer, GemmaStepEnd, GemmaFrame, GemmaCfg((const GemmaState *)model)->layers)
 
 static inline SparkStatus GemmaKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
 {
 	GemmaState *state = (GemmaState *)model;
-	const CudaStageState *base = GemmaBaseC(state);
 	const GemmaConfig *c = GemmaCfg(state);
-	SparkGpuStream stream = (SparkGpuStream)stream_void;
-	const SparkStatus status = CudaStageKeepRowsCheck(base, step, kept);
-	if ( status != SPARK_STATUS_OK || step->tree == 0u ) return status;
-	const uint32_t full_layers = GemmaCountFull(c), sliding_layers = c->layers - full_layers;
-	const uint32_t s_elems = 2u * GemmaSlidingKv(c), f_elems = 2u * GemmaFullKv(c);
-	const uint32_t s_bytes = s_elems * (uint32_t)sizeof(uint16_t), f_bytes = f_elems * (uint32_t)sizeof(uint16_t);
-	CudaStageKeepMoveViewsC(c->page_slots, c->page_slots * s_bytes, s_bytes, base, state->sliding_views, sliding_layers, s_elems, step->rows, step, kept, stream, false);
-	CudaStageKeepMoveViewsC(c->page_slots, c->page_slots * f_bytes, f_bytes, base, state->full_views, full_layers, f_elems, step->rows, step, kept, stream, false);
-	return CudaStageLaunched();
+	const uint32_t full_layers = GemmaCountFull(c), s_elems = 2u * GemmaSlidingKv(c), f_elems = 2u * GemmaFullKv(c);
+	return CudaStageKeepMoveTwoViewsC(c->page_slots, s_elems * (uint32_t)sizeof(uint16_t), state->sliding_views, c->layers - full_layers, s_elems,
+		f_elems * (uint32_t)sizeof(uint16_t), state->full_views, full_layers, f_elems, GemmaBaseC(state), step, kept, stream_void, false);
 }
 
 static inline uint64_t GemmaPlan(void *model, uint8_t *base_ptr, uint32_t lane)
@@ -1377,7 +1363,6 @@ static inline uint64_t GemmaPlan(void *model, uint8_t *base_ptr, uint32_t lane)
 		{ (void **)&state->tile_prefix_down, groups * sizeof(uint32_t) }, { (void **)&state->packed_weight, routes * sizeof(float) },
 		{ (void **)&state->expert_gate, routes * c->moe_inter * sizeof(uint16_t) }, { (void **)&state->expert_up, routes * c->moe_inter * sizeof(uint16_t) },
 		{ (void **)&state->expert_act, routes * c->moe_inter * sizeof(uint16_t) }, { (void **)&state->expert_out, routes * c->hidden * sizeof(uint16_t) },
-		{ (void **)&base->kv_error, lane == 0u ? sizeof(LmKvAccessError) : 0u },
 	};
 	return CUDA_STAGE_PLACE(plan, base_ptr);
 }
@@ -1627,13 +1612,7 @@ static inline void GemmaInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *s
 }
 
 #define GEMMA_DEFINE_STAGE(PREFIX, CFG, TAG_STR, NAME_STR, INTERFACE_FN) \
-	static SparkStatus PREFIX##Open(const SparkStageRunnerModelOpen *req, void **model, SparkStageRunnerModelGeometry *geom) \
-	{ \
-		static CudaStageKvViewDesc kv[2]; \
-		static SparkGpuStageSpec spec; \
-		GemmaInitSpec(kv, &spec, &(CFG)); \
-		return SparkGpuStageOpen(&spec, req, model, geom); \
-	} \
+	CUDA_STAGE_DEFINE_OPEN(PREFIX, PREFIX##Open, 2u, GemmaInitSpec, CFG) \
 	const SparkStageRunnerModelInterface *INTERFACE_FN(void) \
 	{ \
 		static const SparkStageRunnerModelInterface kInterface = \
@@ -1641,7 +1620,7 @@ static inline void GemmaInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *s
 			SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, TAG_STR, NAME_STR, "official", PREFIX##Open, SparkGpuStageDenseManifest, \
 			SparkGpuStageBind, SparkGpuStageClose, GemmaStep, SparkGpuStageUnsupportedSideband, SparkGpuStageAttachKv, \
 			SparkGpuStageRecurrentCopy, SparkGpuStageResetSlot, SparkGpuStageProbeBuffers, SparkGpuStageReport, \
-			0, SparkGpuStageLane, GemmaKeepRows, GemmaTapPlan, 0, 0, 0, GemmaStepBegin, 0, GemmaStepLayer, 0, GemmaStepEnd, \
+			0, SparkGpuStageLane, GemmaKeepRows, GemmaTapPlan, 0, SparkGpuStageCheckErrors, 0, GemmaStepBegin, 0, GemmaStepLayer, 0, GemmaStepEnd, \
 			(uint32_t)sizeof(GemmaFrame), 0u, 0 \
 		}; \
 		return &kInterface; \

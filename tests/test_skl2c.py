@@ -520,7 +520,7 @@ def test_full_cubin_emission_and_cli():
             assert "//" not in htxt and "/*" not in htxt, "generated C99 header must be comment-free"
             for tok in (
                 "#define SKL2_QWEN38_27B_HIDDEN 5120u",
-                "SKL2_ORD_COUNT = 1205",
+                "SKL2_ORD_COUNT = 1247",
                 "Skl2ModuleLoad",
                 "Skl2KernelLayout",
                 "Skl2Launch_qwen_bf16_dense_mma_16x64",
@@ -1355,7 +1355,7 @@ def main():
     test_full_cubin_emission_and_cli()
     test_pdl_preexit_and_mio_war_invariants()
     test_repo_wide_dry_policy_and_model_cubin()
-    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1205 sm_121a/sm_120a kernels")
+    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, and 1247 sm_121a/sm_120a kernels")
     return 0
 
 

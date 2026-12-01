@@ -1,7 +1,7 @@
 #ifndef SPARKPIPE_DSPARK_STANDARD_TRANSFORMER_H
 #define SPARKPIPE_DSPARK_STANDARD_TRANSFORMER_H
 
-#include "inference/kernels/dspark_draft_stage_common.h"
+#include "inference/runner/draft_stage.h"
 
 #define DSPARK_STD_MAX_LAYERS 8u
 #define DSPARK_STD_MAX_BLOCK 16u
@@ -401,24 +401,13 @@ static inline SparkStatus DsparkStandardHeads(DsparkStandardState *st, uint32_t 
 static inline SparkStatus DsparkStandardClose(void *opaque)
 {
 	DsparkStandardState *st = (DsparkStandardState *)opaque;
-	SparkStatus status = SPARK_STATUS_OK;
 	if ( st == 0 ) return SPARK_STATUS_OK;
-	if ( st->stream != 0 ) (void)SparkGpuStreamSynchronize(st->stream);
-	SparkDrafterGraphCacheDestroy(&st->graphs);
-	if ( st->cfg != 0 && st->cfg->paged ) DsparkPagedFreeAll(&st->paged);
-	{
-		DsparkStandardForward *f = &st->forward;
-		void *buffers[] = { f->draft, f->pages, f->picks, f->hidden, f->x, f->q, f->q_roped, f->k, f->k_roped, f->v, f->partials, f->attended, f->projected, f->residual, f->gate, f->up, f->act, f->mlp, f->y, f->logits, f->candidates, f->markov_row, st->caches, st->taps, st->positions, st->features_raw, st->features, st->keys_raw, st->values_raw, st->rope_inverse };
-		void *host_buffers[] = { f->host_draft, (void *)f->host_pages, f->host_picks, st->host_taps, st->host_positions };
-		SparkDrafterTopkBf16Free(&f->topk_ws);
-		DsparkFreeDeviceBuffers(buffers, (uint32_t)(sizeof(buffers) / sizeof(buffers[0])));
-		DsparkFreeHostBuffers(host_buffers, (uint32_t)(sizeof(host_buffers) / sizeof(host_buffers[0])));
-	}
-	if ( st->stream != 0 ) (void)SparkGpuStreamDestroy(st->stream);
-	if ( st->pack != 0 ) status = SparkWeightdLazyPackDestroy(st->pack);
-	DsparkRingPoolDestroy(&st->ring);
-	free(st);
-	return status;
+	DsparkStandardForward *f = &st->forward;
+	void *buffers[] = { f->draft, f->pages, f->picks, f->hidden, f->x, f->q, f->q_roped, f->k, f->k_roped, f->v, f->partials, f->attended, f->projected, f->residual, f->gate, f->up, f->act, f->mlp, f->y, f->logits, f->candidates, f->markov_row, st->caches, st->taps, st->positions, st->features_raw, st->features, st->keys_raw, st->values_raw, st->rope_inverse };
+	void *host_buffers[] = { f->host_draft, (void *)f->host_pages, f->host_picks, st->host_taps, st->host_positions };
+	return SparkDraftStageClose(st, st->stream, &st->graphs, &f->topk_ws, buffers, (uint32_t)(sizeof(buffers) / sizeof(buffers[0])),
+		host_buffers, (uint32_t)(sizeof(host_buffers) / sizeof(host_buffers[0])), st->pack, &st->ring,
+		st->cfg != 0 && st->cfg->paged ? &st->paged : 0);
 }
 
 static inline SparkStatus DsparkStandardInitCb(void *opaque, const SparkDrafterModuleLane *lane)
@@ -480,42 +469,19 @@ static inline SparkStatus DsparkStandardPropose(void *opaque, const SparkDraftSe
 {
 	DsparkStandardState *st = (DsparkStandardState *)opaque;
 	const DsparkStandardConfig *c = st->cfg;
-	const uint32_t source = req->speculator_mask & (~req->speculator_mask + 1u);
-	const uint32_t requested = req->depth < req->max_depth ? req->depth : req->max_depth;
-	const uint32_t limit = req->node_capacity != 0u && req->node_capacity < cap ? req->node_capacity : cap;
-	uint32_t drafts = requested, splits = 0u;
 	DsparkRingSequence *rseq = 0;
 	DsparkPagedSequence *pseq = 0;
-	uint64_t checked = 0u;
-	SparkStatus status;
-	*count = 0u;
-	if ( limit == 0u ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	if ( !c->paged )
+	SparkDraftProposePlan plan;
+	uint32_t splits = 0u;
+	SparkStatus status = !c->paged
+		? SparkDraftStageProposeRingBegin(&st->ring, req, req->position > c->window ? req->position - c->window : 0u, c->block, cap, st->stream, DsparkStandardRingCopyCb, st, &rseq, &plan, count)
+		: SparkDraftStageProposePagedBegin(&st->paged, req, c->block, cap, st->stream, DsparkStandardPagedCopyCb, st, &pseq, &plan, count);
+	if ( status != SPARK_STATUS_OK ) return status;
 	{
-		const uint64_t first = req->position > c->window ? req->position - c->window : 0u;
-		checked = first;
-		status = DsparkRingPrepareProposeContext(&st->ring, req, first, st->stream, &rseq, &checked, DsparkStandardRingCopyCb, st);
-		if ( status != SPARK_STATUS_OK ) return status;
-	}
-	else
-	{
-		pseq = DsparkPagedFind(&st->paged, req->sequence_id, 0u);
-		if ( DsparkPagedCovers(&st->paged, pseq, req->position) == 0u ) return SPARK_DRAFTER_MODULE_PROPOSE_AWAIT_TAPS;
-		if ( pseq != 0 && DsparkPagedComplete(&st->paged, pseq, req->position) == 0u )
-		{
-			status = DsparkPagedFillFromDonors(&st->paged, pseq, req, DsparkStandardPagedCopyCb, st);
-			if ( status != SPARK_STATUS_OK ) return DsparkSettle(st->stream, status);
-		}
-		if ( pseq != 0 && DsparkPagedTokensMatch(&st->paged, pseq, req) == 0u ) return DsparkSettle(st->stream, SPARK_DRAFTER_MODULE_PROPOSE_NO_CONTEXT);
-	}
-	drafts = drafts < c->block ? drafts : c->block;
-	drafts = drafts < limit - 1u ? drafts : limit - 1u;
-	{
-		const uint32_t tree = limit > (requested > drafts ? requested : drafts) + 1u ? 1u : 0u;
-		const uint32_t tree_enabled = tree != 0u && drafts >= 2u ? 1u : 0u;
-		const uint32_t branch_steps = drafts < c->branch_len ? drafts : c->branch_len;
-		status = !c->paged ? DsparkStandardPrepareRing(st, rseq, req->anchor_token_id, req->position, checked, &req->sampling, drafts, &splits)
-			: DsparkStandardPreparePaged(st, pseq, req->anchor_token_id, req->position, &req->sampling, drafts, &splits);
+		const uint32_t tree_enabled = plan.tree != 0u && plan.drafts >= 2u ? 1u : 0u;
+		const uint32_t branch_steps = plan.drafts < c->branch_len ? plan.drafts : c->branch_len;
+		status = !c->paged ? DsparkStandardPrepareRing(st, rseq, req->anchor_token_id, req->position, plan.checked, &req->sampling, plan.drafts, &splits)
+			: DsparkStandardPreparePaged(st, pseq, req->anchor_token_id, req->position, &req->sampling, plan.drafts, &splits);
 		if ( status == SPARK_STATUS_OK )
 		{
 			DsparkStandardReplayCtx rc = { st, splits, branch_steps, tree_enabled };
@@ -525,9 +491,9 @@ static inline SparkStatus DsparkStandardPropose(void *opaque, const SparkDraftSe
 		if ( status != SPARK_STATUS_OK ) return status;
 		{
 			const DsparkStandardPicks *p = st->forward.host_picks;
-			*count = DsparkPackMarkovTree(req->anchor_token_id, source, p->tokens, p->scores, p->alt_tokens, p->alt_scores,
+			*count = DsparkPackMarkovTree(req->anchor_token_id, plan.source, p->tokens, p->scores, p->alt_tokens, p->alt_scores,
 				p->branch_fork, p->branch_len, &p->branch_tokens[0][0], &p->branch_scores[0][0], c->branches, DSPARK_STD_MAX_BRANCH_LEN,
-				tree, drafts, requested, limit, nodes);
+				plan.tree, plan.drafts, plan.requested, plan.limit, nodes);
 		}
 	}
 	return SPARK_DRAFTER_MODULE_PROPOSE_DRAFTS;

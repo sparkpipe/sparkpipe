@@ -1,4 +1,4 @@
-#include "inference/kernels/dspark_draft_stage_common.h"
+#include "inference/runner/draft_stage.h"
 
 #define K31_HIDDEN 7168u
 #define K31_TAPS 5u
@@ -477,32 +477,17 @@ static SparkStatus K31ForwardRun(K31State *state, const DsparkPagedSequence *seq
 static SparkStatus K31Close(void *opaque)
 {
 	K31State *state = (K31State *)opaque;
-	SparkStatus status = SPARK_STATUS_OK;
-	if ( state == 0 )
-		return SPARK_STATUS_OK;
-	if ( state->stream != 0 )
-		(void)SparkGpuStreamSynchronize(state->stream);
-	SparkDrafterGraphCacheDestroy(&state->graphs);
-	DsparkPagedFreeAll(&state->paged);
-	{
-		K31Forward *f = &state->forward;
-		void *buffers[] = {
-			f->draft, f->pages, f->block_destinations, f->residual, f->x, f->q_a_raw, f->q_a, f->q, f->latent_raw, f->block_rows, f->queries,
-			f->queries_f32, f->partials, f->stats, f->latent, f->values, f->attention, f->gate, f->up, f->act, f->mlp, f->y, f->logits,
-			f->candidates, f->markov_row, f->picks, state->taps, state->features_raw, state->features, state->latent_raw, state->positions,
-			state->ingest_rows, state->rope_inverse,
-		};
-		void *host_buffers[] = { f->host_draft, f->host_picks, (void *)f->host_pages, state->host_taps, state->host_positions };
-		DsparkFreeDeviceBuffers(buffers, (uint32_t)(sizeof(buffers) / sizeof(buffers[0])));
-		SparkDrafterTopkBf16Free(&f->topk_ws);
-		DsparkFreeHostBuffers(host_buffers, (uint32_t)(sizeof(host_buffers) / sizeof(host_buffers[0])));
-	}
-	if ( state->stream != 0 )
-		(void)SparkGpuStreamDestroy(state->stream);
-	if ( state->pack != 0 )
-		status = SparkWeightdLazyPackDestroy(state->pack);
-	free(state);
-	return status;
+	if ( state == 0 ) return SPARK_STATUS_OK;
+	K31Forward *f = &state->forward;
+	void *buffers[] = {
+		f->draft, f->pages, f->block_destinations, f->residual, f->x, f->q_a_raw, f->q_a, f->q, f->latent_raw, f->block_rows, f->queries,
+		f->queries_f32, f->partials, f->stats, f->latent, f->values, f->attention, f->gate, f->up, f->act, f->mlp, f->y, f->logits,
+		f->candidates, f->markov_row, f->picks, state->taps, state->features_raw, state->features, state->latent_raw, state->positions,
+		state->ingest_rows, state->rope_inverse,
+	};
+	void *host_buffers[] = { f->host_draft, f->host_picks, (void *)f->host_pages, state->host_taps, state->host_positions };
+	return SparkDraftStageClose(state, state->stream, &state->graphs, &f->topk_ws, buffers, (uint32_t)(sizeof(buffers) / sizeof(buffers[0])),
+		host_buffers, (uint32_t)(sizeof(host_buffers) / sizeof(host_buffers[0])), state->pack, 0, &state->paged);
 }
 
 static SparkStatus K31InitCb(void *opaque, const SparkDrafterModuleLane *lane)
@@ -572,61 +557,34 @@ static SparkStatus K31ReplayCb(void *opaque)
 static SparkStatus K31Propose(void *opaque, const SparkDraftServerRequest *request, SparkDraftBridgeNode *nodes, uint32_t capacity, uint32_t *count)
 {
 	K31State *state = (K31State *)opaque;
-	DsparkPagedSequence *sequence = DsparkPagedFind(&state->paged, request->sequence_id, 0u);
-	const uint32_t source = request->speculator_mask & (~request->speculator_mask + 1u);
-	const uint32_t requested = request->depth < request->max_depth ? request->depth : request->max_depth;
-	const uint32_t limit = request->node_capacity != 0u && request->node_capacity < capacity ? request->node_capacity : capacity;
-	uint32_t drafts = requested;
-	SparkStatus status;
-	*count = 0u;
-	if ( limit == 0u )
-		return SPARK_STATUS_CAPACITY_EXCEEDED;
-	if ( DsparkPagedCovers(&state->paged, sequence, request->position) == 0u )
-		return SPARK_DRAFTER_MODULE_PROPOSE_AWAIT_TAPS;
-	if ( sequence != 0 && DsparkPagedComplete(&state->paged, sequence, request->position) == 0u )
+	DsparkPagedSequence *sequence = 0;
+	SparkDraftProposePlan plan;
+	SparkStatus status = SparkDraftStageProposePagedBegin(&state->paged, request, K31_BLOCK, capacity, 0, K31CopyRowsCb, state, &sequence, &plan, count);
+	if ( status != SPARK_STATUS_OK ) return status;
 	{
-		status = DsparkPagedFillFromDonors(&state->paged, sequence, request, K31CopyRowsCb, state);
-		if ( status != SPARK_STATUS_OK )
-			return SPARK_STATUS_IO_ERROR;
-	}
-	if ( sequence != 0 && DsparkPagedTokensMatch(&state->paged, sequence, request) == 0u )
-		return SPARK_DRAFTER_MODULE_PROPOSE_NO_CONTEXT;
-	drafts = drafts < K31_BLOCK ? drafts : K31_BLOCK;
-	drafts = drafts < limit - 1u ? drafts : limit - 1u;
-	{
-		const uint32_t tree = limit > (requested > drafts ? requested : drafts) + 1u ? 1u : 0u;
-		const uint32_t branch_steps = tree != 0u ? (drafts < K31_BRANCH_LEN ? drafts : K31_BRANCH_LEN) : 0u;
-		const uint32_t tree_enabled = tree != 0u && branch_steps >= 2u ? 1u : 0u;
+		const uint32_t branch_steps = plan.tree != 0u ? (plan.drafts < K31_BRANCH_LEN ? plan.drafts : K31_BRANCH_LEN) : 0u;
+		const uint32_t tree_enabled = plan.tree != 0u && branch_steps >= 2u ? 1u : 0u;
 		uint32_t splits = 0u;
-		status = K31PrepareForward(state, sequence, request->anchor_token_id, request->position, K31_LAYERS, &request->sampling, drafts, &splits);
+		status = K31PrepareForward(state, sequence, request->anchor_token_id, request->position, K31_LAYERS, &request->sampling, plan.drafts, &splits);
 		if ( status == SPARK_STATUS_OK )
 		{
 			K31ReplayCtx rc = { state, splits, branch_steps, tree_enabled };
-			const uint64_t key = ((uint64_t)splits << 8u) | ((uint64_t)tree << 4u) | (uint64_t)branch_steps;
+			const uint64_t key = ((uint64_t)splits << 8u) | ((uint64_t)plan.tree << 4u) | (uint64_t)branch_steps;
 			status = SparkDrafterGraphRun(&state->graphs, state->stream, key, K31ReplayCb, &rc);
 		}
 		status = DsparkSettle(state->stream, status);
-		if ( status != SPARK_STATUS_OK )
-			return status;
+		if ( status != SPARK_STATUS_OK ) return status;
 		{
 			const K31Picks *p = state->forward.host_picks;
-			*count = DsparkPackMarkovTree(request->anchor_token_id, source, p->tokens, p->scores, p->alt_tokens, p->alt_scores,
+			*count = DsparkPackMarkovTree(request->anchor_token_id, plan.source, p->tokens, p->scores, p->alt_tokens, p->alt_scores,
 				p->branch_fork, p->branch_len, &p->branch_tokens[0][0], &p->branch_scores[0][0], K31_BRANCHES, K31_BRANCH_LEN,
-				tree, drafts, requested, limit, nodes);
+				plan.tree, plan.drafts, plan.requested, plan.limit, nodes);
 		}
 	}
 	return SPARK_DRAFTER_MODULE_PROPOSE_DRAFTS;
 }
 
-static const SparkDrafterModuleInterface k31_interface = {
-	SPARK_DRAFTER_MODULE_ABI_VERSION, (uint32_t)sizeof(SparkDrafterModuleInterface), "k31-dspark",
-	K31Open, K31Ingest, K31Propose, K31Close,
-};
-
-__attribute__((visibility("default"))) const SparkDrafterModuleInterface *spark_drafter_module_interface(void)
-{
-	return &k31_interface;
-}
+SPARK_DRAFT_STAGE_EXPORT(k31, "k31-dspark", K31Open, K31Ingest, K31Propose, K31Close)
 
 __attribute__((visibility("default"))) SparkStatus spark_k31_dspark_context_rows(void *opaque, uint64_t sequence_id, uint32_t layer,
 	uint64_t first, uint32_t count, uint16_t *host)

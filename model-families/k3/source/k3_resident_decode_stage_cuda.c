@@ -12,6 +12,7 @@
 #include "sparkpipe/spark_weightd_attach.h"
 
 #include "sparkpipe/spark_tp_mesh_round_control.h"
+#include "inference/runner/stage_model_gpu.h"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"
 #include "sparkpipe/spark_error_site.h"
@@ -311,9 +312,7 @@ int32_t SparkK3DispatchCreate(SparkK3Dispatch *d, const SparkK3PoolSizing *sizin
 		SparkGpuMemset(d->kda_v_window_pool, 0, v_bytes) != SPARK_GPU_SUCCESS )
 		{ SparkK3DispatchDestroy(d); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA); }
 
-	if ( SparkGpuMalloc((void **)&d->access_error, (size_t)(d->mla_count != 0u ? d->mla_count : 1u) * sizeof(LmKvAccessError)) != SPARK_GPU_SUCCESS )
-		{ SparkK3DispatchDestroy(d); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA); }
-	if ( SparkGpuMemset(d->access_error, 0, (size_t)(d->mla_count != 0u ? d->mla_count : 1u) * sizeof(LmKvAccessError)) != SPARK_GPU_SUCCESS )
+	if ( CudaStageAllocKvErrorN(&d->access_error_host, &d->access_error, d->mla_count != 0u ? d->mla_count : 1u) != SPARK_STATUS_OK )
 		{ SparkK3DispatchDestroy(d); SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA); }
 	d->mla_cache = (LmKvView *)calloc((size_t)(d->mla_count != 0u ? d->mla_count : 1u), sizeof(LmKvView));
 	d->weights = (K3LayerWeights *)calloc((size_t)d->layer_count, sizeof(K3LayerWeights));
@@ -481,11 +480,18 @@ int32_t SparkK3DispatchEnableIndex(SparkK3Dispatch *d)
 	for ( uint32_t i = 0u; i < sizeof(sizes) / sizeof(sizes[0]); i++ )
 		total += (sizes[i] + 255u) & ~(uint64_t)255u;
 	if ( SparkGpuMalloc((void **)&d->index_scratch, total) != SPARK_GPU_SUCCESS ||
-		SparkGpuMalloc((void **)&d->index_access_error, (size_t)d->mla_count * sizeof(LmKvAccessError)) != SPARK_GPU_SUCCESS )
+		SparkGpuMemset(d->index_scratch, 0, total) != SPARK_GPU_SUCCESS ||
+		CudaStageAllocKvErrorN(&d->index_access_error_host, &d->index_access_error, d->mla_count) != SPARK_STATUS_OK ||
+		(d->index_cache = (LmKvView *)calloc((size_t)d->mla_count, sizeof(LmKvView))) == 0 )
+	{
+		free(d->index_cache);
+		d->index_cache = 0;
+		CudaStageFreeKvErrorN(&d->index_access_error_host, &d->index_access_error);
+		SparkGpuFree(d->index_scratch);
+		d->index_scratch = 0;
+		d->index_scratch_bytes = 0u;
 		SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA);
-	if ( SparkGpuMemset(d->index_scratch, 0, total) != SPARK_GPU_SUCCESS ||
-		SparkGpuMemset(d->index_access_error, 0, (size_t)d->mla_count * sizeof(LmKvAccessError)) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA);
+	}
 	total = 0u;
 	for ( uint32_t i = 0u; i < sizeof(sizes) / sizeof(sizes[0]); i++ )
 	{
@@ -493,9 +499,6 @@ int32_t SparkK3DispatchEnableIndex(SparkK3Dispatch *d)
 		total += (sizes[i] + 255u) & ~(uint64_t)255u;
 	}
 	d->index_scratch_bytes = total;
-	d->index_cache = (LmKvView *)calloc((size_t)d->mla_count, sizeof(LmKvView));
-	if ( d->index_cache == 0 )
-		SPARK_FAIL(SPARK_K3_DISPATCH_ERR_CUDA);
 	for ( uint32_t i = 0u; i < d->mla_count; ++i )
 		d->index_cache[i].access_error = d->index_access_error + i;
 	b->index_query_bf16 = (uint16_t *)carve[0];
@@ -545,7 +548,7 @@ void SparkK3DispatchDestroy(SparkK3Dispatch *d)
 		return;
 	SparkGpuFree(d->kda_state_pool); SparkGpuFree(d->kda_q_window_pool);
 	SparkGpuFree(d->kda_k_window_pool); SparkGpuFree(d->kda_v_window_pool);
-	SparkGpuFree(d->access_error);
+	CudaStageFreeKvErrorN(&d->access_error_host, &d->access_error);
 	SparkGpuFree(d->scratch);
 	SparkGpuFree(d->gather_plan);
 	SparkGpuFree(d->pair_arrays);
@@ -555,7 +558,7 @@ void SparkK3DispatchDestroy(SparkK3Dispatch *d)
 	free(d->pair_buffers);
 	free(d->mla_cache);
 	free(d->index_cache);
-	SparkGpuFree(d->index_access_error);
+	CudaStageFreeKvErrorN(&d->index_access_error_host, &d->index_access_error);
 	SparkGpuFree(d->index_scratch);
 	free(d->weights);
 	free(d->slice_state);

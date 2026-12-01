@@ -27,35 +27,19 @@ static SparkStatus Glm53FlashOpen(const SparkStageRunnerModelOpen *request, void
 
 const SparkStageRunnerModelInterface *SparkGlm53FlashTp16StageModel(void)
 {
-	static SparkStageRunnerModelInterface iface;
-	static int inited = 0;
-	if ( !inited )
+	static const SparkStageRunnerModelInterface iface =
 	{
-		memset(&iface, 0, sizeof(iface));
-		iface.abi_version = SPARK_STAGE_RUNNER_MODEL_ABI_VERSION;
-		iface.tag = kGlm53FlashConfig.tag;
-		iface.weightd_model = kGlm53FlashConfig.weightd_model;
-		iface.weightd_revision = kGlm53FlashConfig.weightd_revision;
-		iface.open = Glm53FlashOpen;
-		iface.manifest_check = Glm5NextManifestCheck;
-		iface.bind = Glm5NextBind;
-		iface.close = Glm5NextClose;
-		iface.attach_kv = Glm5NextAttachKv;
-		iface.step = Glm5NextStep;
-		iface.lane = Glm5NextLane;
-		iface.keep_rows = Glm5NextKeepRows;
-		iface.recurrent_copy = Glm5NextRecurrentCopy;
-		iface.reset_slot = Glm5NextResetSlot;
-		iface.probe_buffers = SparkGpuStageProbeBuffers;
-		iface.sideband = SparkGpuStageUnsupportedSideband;
-		iface.report = Glm5NextReport;
-		iface.tap_plan = Glm5NextTapPlan;
-		iface.begin = Glm5NextStepBegin;
-		iface.layer = Glm5NextStepLayer;
-		iface.end = Glm5NextStepEnd;
-		iface.frame_bytes = (uint32_t)sizeof(Glm5NextFrame);
-		iface.chunk_rows = G5N_LANE_ROWS;
-		inited = 1;
-	}
+		SPARK_STAGE_RUNNER_MODEL_ABI_VERSION,
+#ifdef SAGE21_FLASH
+		"sparkpipe_sage21_flash", "glm5_next_stage", "716e6436905650b7be93e1b7dedfb0bb95afd3a3",
+#else
+		"sparkpipe_glm53_flash", "glm5_next_stage", "84c6a6aa9497188e15a635ba793b0f95a79b1033",
+#endif
+		Glm53FlashOpen, Glm5NextManifestCheck, Glm5NextBind, Glm5NextClose, Glm5NextStep,
+		SparkGpuStageUnsupportedSideband, Glm5NextAttachKv, Glm5NextRecurrentCopy, Glm5NextResetSlot,
+		SparkGpuStageProbeBuffers, Glm5NextReport, 0, Glm5NextLane, Glm5NextKeepRows, Glm5NextTapPlan,
+		0, SparkGpuStageCheckErrors, 0, Glm5NextStepBegin, 0, Glm5NextStepLayer, 0, Glm5NextStepEnd,
+		(uint32_t)sizeof(Glm5NextFrame), G5N_LANE_ROWS, 0
+	};
 	return &iface;
 }

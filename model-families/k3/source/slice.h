@@ -372,23 +372,23 @@ static inline void K3CtxSetNextAttnRes(K3SliceCtx *c, uint32_t lane, uint32_t of
 	b->attnres_next_weight = offset + 1u < layer_count ? c->weights[offset + 1u].attnres_attn_weight : b->attnres_out_weight;
 }
 
-static inline void K3CtxAttnRes(K3SliceCtx *c, uint32_t lane, uint32_t site, uint32_t sources, uint32_t stream)
+static inline int32_t K3CtxAttnRes(K3SliceCtx *c, uint32_t lane, uint32_t site, uint32_t sources, uint32_t stream)
 {
 	K3LayerBuffers *b = c->buffers[lane];
 	const void *weight = site == K3_ATTNRES_ATTENTION ? b->attnres_attn_weight : site == K3_ATTNRES_MLP ? b->attnres_mlp_weight : b->attnres_out_weight;
 	const void *norm = site == K3_ATTNRES_ATTENTION ? b->attn_norm_weight : site == K3_ATTNRES_MLP ? b->mlp_norm_weight : (const void *)0;
-	K3AttnResWithNorm(b, weight, norm, sources, c->rows[lane], K3CtxStream(c, stream));
+	return K3AttnResWithNorm(b, weight, norm, sources, c->rows[lane], K3CtxStream(c, stream));
 }
 
-static inline void K3CtxPartialSet(K3SliceCtx *c, uint32_t lane, uint32_t stream)
+static inline int32_t K3CtxPartialSet(K3SliceCtx *c, uint32_t lane, uint32_t stream)
 {
 	const K3LayerBuffers *b = c->buffers[lane];
-	K3PartialSet(b, b->hidden_bf16, c->rows[lane], K3CtxStream(c, stream));
+	return K3PartialSet(b, b->hidden_bf16, c->rows[lane], K3CtxStream(c, stream));
 }
 
-static inline void K3CtxBankStore(K3SliceCtx *c, uint32_t lane, uint32_t bank, uint32_t stream)
+static inline int32_t K3CtxBankStore(K3SliceCtx *c, uint32_t lane, uint32_t bank, uint32_t stream)
 {
-	K3BankStore(c->buffers[lane], bank, c->rows[lane], K3CtxStream(c, stream));
+	return K3BankStore(c->buffers[lane], bank, c->rows[lane], K3CtxStream(c, stream));
 }
 
 static inline void K3CtxCollective(K3SliceCtx *c, uint32_t lane, uint32_t stream, uint32_t layer, uint32_t phase)
@@ -489,35 +489,39 @@ static inline int32_t K3CtxAttentionPrefetchRound(K3SliceCtx *c, uint32_t offset
 	return status;
 }
 
-static inline void K3CtxTap(K3SliceCtx *c, uint32_t lane, uint32_t layer, uint32_t row_offset, uint32_t stream)
+static inline int32_t K3CtxTap(K3SliceCtx *c, uint32_t lane, uint32_t layer, uint32_t row_offset, uint32_t stream)
 {
 	const K3SliceState *state = c->state;
 	const K3LayerBuffers *b = c->buffers[lane];
 	const uint32_t rows = c->rows[lane];
 	if ( state->tap_slab != 0 && state->tap_output[layer] >= 0 )
-		(void)NormSkl2_lm_copy_rows_strided_pdl_bf16x8((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows), 1u, 0u, 1u,
+		return NormSkl2_lm_copy_rows_strided_pdl_bf16x8((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows), 1u, 0u, 1u,
 			K3CtxStream(c, stream), b->attnres_partial_bf16, state->tap_slab + (uint64_t)row_offset * state->tap_row_stride +
-			((uint64_t)state->tap_output[layer] * K3_HIDDEN), rows, K3_HIDDEN, state->tap_row_stride);
+			((uint64_t)state->tap_output[layer] * K3_HIDDEN), rows, K3_HIDDEN, state->tap_row_stride) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return LM_LAUNCH_OK;
 }
 
-static inline void K3CtxCopyRows(K3SliceCtx *c, uint32_t lane, uint32_t stream)
+static inline int32_t K3CtxCopyRows(K3SliceCtx *c, uint32_t lane, uint32_t stream)
 {
 	const K3LayerBuffers *b = c->buffers[lane];
 	const uint32_t rows = c->rows[lane];
-	(void)NormSkl2_lm_copy_rows_pdl_bf16x8((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows), 1u, 0u, 1u,
-		K3CtxStream(c, stream), b->attnres_partial_bf16, b->hidden_bf16, rows, K3_HIDDEN);
+	return NormSkl2_lm_copy_rows_pdl_bf16x8((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows), 1u, 0u, 1u,
+		K3CtxStream(c, stream), b->attnres_partial_bf16, b->hidden_bf16, rows, K3_HIDDEN) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static inline void K3CtxPreAttention(K3SliceCtx *c, uint32_t lane, uint32_t layer, uint32_t stream, uint32_t residual)
+static inline int32_t K3CtxPreAttention(K3SliceCtx *c, uint32_t lane, uint32_t layer, uint32_t stream, uint32_t residual)
 {
+	int32_t status = LM_LAUNCH_OK;
 	if ( layer > 0u && residual != 0u )
-		K3CtxAttnRes(c, lane, K3_ATTNRES_ATTENTION, K3_ATTN_SOURCES(layer), stream);
-	if ( K3_IS_BOUNDARY(layer) )
+		status = K3CtxAttnRes(c, lane, K3_ATTNRES_ATTENTION, K3_ATTN_SOURCES(layer), stream);
+	if ( status == LM_LAUNCH_OK && K3_IS_BOUNDARY(layer) )
 	{
 		if ( layer == 0u )
-			K3CtxPartialSet(c, lane, stream);
-		K3CtxBankStore(c, lane, K3_BANK(layer), stream);
+			status = K3CtxPartialSet(c, lane, stream);
+		if ( status == LM_LAUNCH_OK )
+			status = K3CtxBankStore(c, lane, K3_BANK(layer), stream);
 	}
+	return status;
 }
 
 static inline int32_t K3SchedMlaSelect(K3SliceCtx *c, uint32_t layer, uint32_t first_selected)
@@ -864,19 +868,27 @@ static inline int32_t K3LaunchSliceC(const K3LayerWeights *weights, const K3Slic
 		if ( layer >= K3_LAYERS )
 			return K3SliceFailure(layer, "shape", LM_LAUNCH_ERR_SHAPE);
 		K3CtxBind(&c, K3_LANE_A, offset, layer);
-		K3CtxPreAttention(&c, K3_LANE_A, layer, K3_STREAM_MAIN, 1u);
+		status = K3CtxPreAttention(&c, K3_LANE_A, layer, K3_STREAM_MAIN, 1u);
+		if ( status != LM_LAUNCH_OK )
+			return K3SliceFailure(layer, "pre-attention", status);
 		status = K3SchedAttention(&c, layer, K3_IS_BOUNDARY(layer) ? 0u : 1u);
 		if ( status != LM_LAUNCH_OK )
 			return K3SliceFailure(layer, "attention", status);
 		if ( K3_IS_BOUNDARY(layer) && buffers->tp_sharded == 0u )
-			K3CtxPartialSet(&c, K3_LANE_A, K3_STREAM_MAIN);
+		{
+			status = K3CtxPartialSet(&c, K3_LANE_A, K3_STREAM_MAIN);
+			if ( status != LM_LAUNCH_OK )
+				return K3SliceFailure(layer, "partial-set", status);
+		}
 		if ( state->layer_collective != 0 )
 		{
 			status = K3CtxMlpPrefetchRound(&c, layer);
 			if ( status != LM_LAUNCH_OK )
 				return K3SliceFailure(layer, "attention-round", status);
 		}
-		K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_MAIN);
+		status = K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_MAIN);
+		if ( status != LM_LAUNCH_OK )
+			return K3SliceFailure(layer, "mlp-attnres", status);
 		status = K3SchedMlp(&c, layer);
 		if ( status != LM_LAUNCH_OK )
 			return K3SliceFailure(layer, !K3_IS_ROUTED(layer) ? "dense" : state->lazy_acquire != 0 ? "routed-lazy" : "routed", status);
@@ -888,15 +900,13 @@ static inline int32_t K3LaunchSliceC(const K3LayerWeights *weights, const K3Slic
 		}
 		if ( state->lazy_release != 0 )
 			state->lazy_release(state->lazy_context, layer);
-		K3CtxTap(&c, K3_LANE_A, layer, 0u, K3_STREAM_MAIN);
+		status = K3CtxTap(&c, K3_LANE_A, layer, 0u, K3_STREAM_MAIN);
+		if ( status != LM_LAUNCH_OK )
+			return K3SliceFailure(layer, "tap", status);
 	}
 	if ( first_layer + layer_count == K3_LAYERS )
-	{
-		K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_OUT, K3_OUT_SOURCES, K3_STREAM_MAIN);
-		return LM_LAUNCH_OK;
-	}
-	K3CtxCopyRows(&c, K3_LANE_A, K3_STREAM_MAIN);
-	return LM_LAUNCH_OK;
+		return K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_OUT, K3_OUT_SOURCES, K3_STREAM_MAIN);
+	return K3CtxCopyRows(&c, K3_LANE_A, K3_STREAM_MAIN);
 }
 
 static inline int32_t K3LaunchSlicePairC(const K3LayerWeights *weights, const K3SliceState *state, K3LayerBuffers *a, K3LayerBuffers *b, uint32_t first_layer, uint32_t layer_count, uint32_t rows_a, uint32_t rows_b, uint32_t commit, uint32_t multiprocessors, SparkGpuStream stream)
@@ -922,7 +932,7 @@ static inline int32_t K3LaunchSlicePairC(const K3LayerWeights *weights, const K3
 			return K3SliceFailure(layer, "shape", LM_LAUNCH_ERR_SHAPE);
 		K3CtxBind(&c, K3_LANE_A, offset, layer);
 		K3CtxBind(&c, K3_LANE_B, offset, layer);
-		K3CtxPreAttention(&c, K3_LANE_A, layer, K3_STREAM_A, row_shard == 0u ? 1u : 0u);
+		K3_PAIR_DO(K3CtxPreAttention(&c, K3_LANE_A, layer, K3_STREAM_A, row_shard == 0u ? 1u : 0u));
 		if ( K3_IS_KDA(layer) )
 			K3_PAIR_DO(K3CtxKda(&c, K3_LANE_A, 1u, 0u, K3_STREAM_A));
 		else
@@ -931,12 +941,12 @@ static inline int32_t K3LaunchSlicePairC(const K3LayerWeights *weights, const K3
 		if ( K3_IS_KDA(layer) )
 		{
 			K3_PAIR_DO(K3PairRound(state, K3CtxCollectiveLane(&c, K3_LANE_A), main, sa, sa, layer, row_shard, 0u));
-			K3CtxPreAttention(&c, K3_LANE_B, layer, K3_STREAM_B, row_shard == 0u ? 1u : 0u);
+			K3_PAIR_DO(K3CtxPreAttention(&c, K3_LANE_B, layer, K3_STREAM_B, row_shard == 0u ? 1u : 0u));
 			K3_PAIR_DO(K3CtxKda(&c, K3_LANE_B, 1u, 0u, K3_STREAM_B));
 		}
 		else
 		{
-			K3CtxPreAttention(&c, K3_LANE_B, layer, K3_STREAM_B, row_shard == 0u ? 1u : 0u);
+			K3_PAIR_DO(K3CtxPreAttention(&c, K3_LANE_B, layer, K3_STREAM_B, row_shard == 0u ? 1u : 0u));
 			K3_PAIR_DO(K3CtxMlaQuery(&c, K3_LANE_B, K3_STREAM_B));
 			K3_PAIR_DO(K3LayerMlaGatherPackC(a, rows_a, sb));
 			a->shard_gather_window = 0u;
@@ -988,13 +998,13 @@ static inline int32_t K3LaunchSlicePairC(const K3LayerWeights *weights, const K3
 		K3CtxSetNextAttnRes(&c, K3_LANE_A, offset, layer_count);
 		K3CtxSetNextAttnRes(&c, K3_LANE_B, offset, layer_count);
 		if ( row_shard == 0u )
-			K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_A);
+			K3_PAIR_DO(K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_A));
 		if ( !K3_IS_ROUTED(layer) )
 		{
 			K3_PAIR_DO(K3CtxDense(&c, K3_LANE_A, K3_STREAM_A));
 			K3_PAIR_DO(K3PairRound(state, K3CtxCollectiveLane(&c, K3_LANE_A), main, sa, sa, layer, 1u | row_shard, 0u));
 			if ( row_shard == 0u )
-				K3CtxAttnRes(&c, K3_LANE_B, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_B);
+				K3_PAIR_DO(K3CtxAttnRes(&c, K3_LANE_B, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_B));
 			K3_PAIR_DO(K3CtxDense(&c, K3_LANE_B, K3_STREAM_B));
 			K3_PAIR_DO(K3PairRound(state, K3CtxCollectiveLane(&c, K3_LANE_B), main, sb, sb, layer, 1u | row_shard, 0u));
 			if ( status != LM_LAUNCH_OK )
@@ -1007,7 +1017,7 @@ static inline int32_t K3LaunchSlicePairC(const K3LayerWeights *weights, const K3
 			K3_PAIR_DO(K3LayerSharedUpC(a, rows_a, a->shared_mid_bf16, multiprocessors, sa));
 			K3_PAIR_DO(K3PairFence(state, sa, main));
 			if ( row_shard == 0u )
-				K3CtxAttnRes(&c, K3_LANE_B, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_B);
+				K3_PAIR_DO(K3CtxAttnRes(&c, K3_LANE_B, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_B));
 			K3_PAIR_DO(K3CtxLatentMoe(&c, K3_LANE_B, rows_b, rows_b * K3_TOP_K, 0u, K3_STREAM_B));
 			K3_PAIR_DO(K3PairRound(state, K3CtxCollectiveLane(&c, K3_LANE_B), main, sb, (SparkGpuStream)0, layer, 2u, 1u));
 			K3_PAIR_DO(K3LayerSharedUpC(b, rows_b, b->shared_mid_bf16, multiprocessors, sb));
@@ -1041,8 +1051,8 @@ static inline int32_t K3LaunchSlicePairC(const K3LayerWeights *weights, const K3
 			state->lazy_release(state->lazy_context, layer);
 		if ( row_shard == 0u )
 		{
-			K3CtxTap(&c, K3_LANE_A, layer, 0u, K3_STREAM_A);
-			K3CtxTap(&c, K3_LANE_B, layer, rows_a, K3_STREAM_B);
+			K3_PAIR_DO(K3CtxTap(&c, K3_LANE_A, layer, 0u, K3_STREAM_A));
+			K3_PAIR_DO(K3CtxTap(&c, K3_LANE_B, layer, rows_a, K3_STREAM_B));
 		}
 	}
 	if ( status != LM_LAUNCH_OK )
@@ -1051,14 +1061,14 @@ static inline int32_t K3LaunchSlicePairC(const K3LayerWeights *weights, const K3
 	{
 		if ( row_shard == 0u )
 		{
-			K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_OUT, K3_OUT_SOURCES, K3_STREAM_A);
-			K3CtxAttnRes(&c, K3_LANE_B, K3_ATTNRES_OUT, K3_OUT_SOURCES, K3_STREAM_B);
+			K3_PAIR_DO(K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_OUT, K3_OUT_SOURCES, K3_STREAM_A));
+			K3_PAIR_DO(K3CtxAttnRes(&c, K3_LANE_B, K3_ATTNRES_OUT, K3_OUT_SOURCES, K3_STREAM_B));
 		}
 	}
 	else
 	{
-		K3CtxCopyRows(&c, K3_LANE_A, K3_STREAM_A);
-		K3CtxCopyRows(&c, K3_LANE_B, K3_STREAM_B);
+		K3_PAIR_DO(K3CtxCopyRows(&c, K3_LANE_A, K3_STREAM_A));
+		K3_PAIR_DO(K3CtxCopyRows(&c, K3_LANE_B, K3_STREAM_B));
 	}
 	K3_PAIR_DO(K3PairFence(state, main, sa));
 	K3_PAIR_DO(K3PairFence(state, main, sb));
@@ -1077,23 +1087,24 @@ static inline int32_t K3LaunchSliceHalfC(const K3LayerWeights *weights, const K3
 	if ( phase == 0u )
 	{
 		K3CtxBind(&c, K3_LANE_A, 0u, layer);
-		K3CtxPreAttention(&c, K3_LANE_A, layer, K3_STREAM_MAIN, 1u);
-		status = K3SchedAttention(&c, layer, K3_IS_BOUNDARY(layer) ? 0u : 1u);
+		status = K3CtxPreAttention(&c, K3_LANE_A, layer, K3_STREAM_MAIN, 1u);
+		if ( status == LM_LAUNCH_OK )
+			status = K3SchedAttention(&c, layer, K3_IS_BOUNDARY(layer) ? 0u : 1u);
 		if ( status != LM_LAUNCH_OK )
 			return status;
 		if ( K3_IS_BOUNDARY(layer) && buffers->tp_sharded == 0u )
-			K3CtxPartialSet(&c, K3_LANE_A, K3_STREAM_MAIN);
+			return K3CtxPartialSet(&c, K3_LANE_A, K3_STREAM_MAIN);
 		return LM_LAUNCH_OK;
 	}
 	if ( !K3_IS_ROUTED(layer) )
 	{
-		K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_MAIN);
-		return K3CtxDense(&c, K3_LANE_A, K3_STREAM_MAIN);
+		status = K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_MAIN);
+		return status == LM_LAUNCH_OK ? K3CtxDense(&c, K3_LANE_A, K3_STREAM_MAIN) : status;
 	}
 	if ( phase == 1u )
 	{
-		K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_MAIN);
-		return K3CtxLatentMoe(&c, K3_LANE_A, rows, packed_rows, 0u, K3_STREAM_MAIN);
+		status = K3CtxAttnRes(&c, K3_LANE_A, K3_ATTNRES_MLP, K3_MLP_SOURCES(layer), K3_STREAM_MAIN);
+		return status == LM_LAUNCH_OK ? K3CtxLatentMoe(&c, K3_LANE_A, rows, packed_rows, 0u, K3_STREAM_MAIN) : status;
 	}
 	if ( phase == 2u )
 		return K3CtxLatentMoe(&c, K3_LANE_A, rows, packed_rows, 1u, K3_STREAM_MAIN);

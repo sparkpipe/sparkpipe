@@ -185,18 +185,18 @@ static void K3RunnerTpApply(SparkK3RunnerTpContext *tp)
 	{
 		if ( tp->boundary != 0u )
 		{
-			if ( fused != b->attnres_partial_bf16 )
-				K3PartialSet(b, fused, rows, tp->stream);
+			if ( fused != b->attnres_partial_bf16 && K3PartialSet(b, fused, rows, tp->stream) != LM_LAUNCH_OK )
+				tp->owner->services->fail(tp->owner->services->context, SPARK_STATUS_INTERNAL_ERROR);
 		}
 		else if ( b->defer_partial_add != 0u && LmIsAligned16(b->attnres_partial_bf16) && LmIsAligned16(fused) )
 			b->pending_partial_add = fused;
-		else
-			K3PartialAdd(b, fused, rows, tp->stream);
+		else if ( K3PartialAdd(b, fused, rows, tp->stream) != LM_LAUNCH_OK )
+			tp->owner->services->fail(tp->owner->services->context, SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else if ( b->defer_partial_add != 0u && LmIsAligned16(b->attnres_partial_bf16) && LmIsAligned16(fused) )
 		b->pending_partial_add = fused;
-	else
-		K3PartialAdd(b, fused, rows, tp->stream);
+	else if ( K3PartialAdd(b, fused, rows, tp->stream) != LM_LAUNCH_OK )
+		tp->owner->services->fail(tp->owner->services->context, SPARK_STATUS_INTERNAL_ERROR);
 	K3RunnerTpContextRelease(tp);
 }
 
@@ -395,14 +395,18 @@ static void K3RunnerRowShard(SparkK3ModelState *state, K3LayerBuffers *b, SparkG
 #if !defined(LM_HOST_CUDA_PRELUDE) && defined(LM_GPU_LAUNCH_ACTIVE)
 		if ( score_weight != 0 && LmIsAligned16(b->attnres_bank_bf16) && LmIsAligned16(b->attnres_partial_bf16) &&
 			LmIsAligned16(state->row_share_device) && LmIsAligned16(score_weight) )
-			(void)K3Skl2_k3_partial_add_attnres_slice_256(count, 1u, 1u, 0u, 1u, stream,
+		{
+			if ( K3Skl2_k3_partial_add_attnres_slice_256(count, 1u, 1u, 0u, 1u, stream,
 				b->attnres_bank_bf16, b->attnres_partial_bf16, state->row_share_device, score_weight,
-				sources, rows, first, count, set_partial, (uint32_t)K3_HIDDEN, (float)K3_RMS_EPSILON);
+				sources, rows, first, count, set_partial, (uint32_t)K3_HIDDEN, (float)K3_RMS_EPSILON) != SPARK_GPU_SUCCESS )
+				K3ModelFail(state);
+		}
 		else
 #endif
 		{
-			K3PartialRows(b, state->row_share_device, first, count, set_partial, stream);
-			K3AttnResRows(b, score_weight, sources, rows, first, count, state->row_share_device, stream);
+			if ( K3PartialRows(b, state->row_share_device, first, count, set_partial, stream) != LM_LAUNCH_OK ||
+				K3AttnResRows(b, score_weight, sources, rows, first, count, state->row_share_device, stream) != LM_LAUNCH_OK )
+				K3ModelFail(state);
 		}
 	}
 	K3RunnerRound(state, stream, share, state->row_share_device, landing, 0u,
@@ -1379,6 +1383,18 @@ static SparkStatus K3ModelTapPlan(void *model, const SparkStageRunnerTapPlan *pl
 	return CudaStageTapPlanApplyC("sparkpipe_k3", 0, plan, slice->tap_output, K3_LAYERS, &slice->tap_slab, &slice->tap_row_stride, &slice->tap_active);
 }
 
+static SparkStatus K3ModelCheck(void *model)
+{
+	const SparkK3ModelState *state = (const SparkK3ModelState *)model;
+	if ( state == 0 )
+		return SPARK_STATUS_OK;
+	const uint32_t mla = state->dispatch.mla_count != 0u ? state->dispatch.mla_count : 1u;
+	SparkStatus status = CudaStageCheckKvErrorN("sparkpipe_k3", state->dispatch.access_error_host, mla);
+	if ( status == SPARK_STATUS_OK && state->dispatch.indexed != 0u )
+		status = CudaStageCheckKvErrorN("sparkpipe_k3_index", state->dispatch.index_access_error_host, state->dispatch.mla_count);
+	return status;
+}
+
 static const SparkStageRunnerModelInterface spark_k3_stage_model =
 {
 	SPARK_STAGE_RUNNER_MODEL_ABI_VERSION,
@@ -1401,7 +1417,7 @@ static const SparkStageRunnerModelInterface spark_k3_stage_model =
 	K3ModelKeepRows,
 	K3ModelTapPlan,
 	0,
-	0,
+	K3ModelCheck,
 	K3ModelStreamedPrefill,
 	0,
 	0,

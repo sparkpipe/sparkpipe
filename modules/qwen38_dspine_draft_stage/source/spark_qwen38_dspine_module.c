@@ -1,4 +1,4 @@
-#include "inference/kernels/dspark_draft_stage_common.h"
+#include "inference/runner/draft_stage.h"
 
 #define Q38_HIDDEN 5120u
 #define Q38_TAPS 5u
@@ -542,33 +542,18 @@ static SparkStatus Q38Heads(Q38State *state, uint32_t greedy)
 static SparkStatus Q38Close(void *opaque)
 {
 	Q38State *state = (Q38State *)opaque;
-	SparkStatus status = SPARK_STATUS_OK;
-	if ( state == 0 )
-		return SPARK_STATUS_OK;
-	if ( state->stream != 0 )
-		(void)SparkGpuStreamSynchronize(state->stream);
-	SparkDrafterGraphCacheDestroy(&state->graphs);
-	{
-		Q38Forward *f = &state->forward;
-		void *buffers[] = {
-			f->draft, f->picks, f->hidden_f32, f->hidden, f->x, f->q, f->q_roped, f->k, f->v, f->partials, f->attended, f->projected, f->residual,
-			f->gate, f->up, f->act, f->mlp, f->raw, f->rms, f->bridge_normed, f->codes_projected, f->codes, f->packed, f->message, f->delta,
-			f->normed, f->y, f->base, f->pooled, f->candidates, f->table, f->alt_table, f->confidence, f->alt_confidence, f->refined_table,
-			state->caches, state->taps, state->positions, state->features_raw, state->features, state->keys_raw, state->values_raw,
-			state->packed_weight, state->write_transposed, state->tg, state->tsv, state->rope_inverse,
-		};
-		void *host_buffers[] = { f->host_draft, f->host_picks, state->host_taps, state->host_positions };
-		DsparkFreeDeviceBuffers(buffers, (uint32_t)(sizeof(buffers) / sizeof(buffers[0])));
-		SparkDrafterTopkBf16Free(&f->topk_ws);
-		DsparkFreeHostBuffers(host_buffers, (uint32_t)(sizeof(host_buffers) / sizeof(host_buffers[0])));
-	}
-	if ( state->stream != 0 )
-		(void)SparkGpuStreamDestroy(state->stream);
-	if ( state->pack != 0 )
-		status = SparkWeightdLazyPackDestroy(state->pack);
-	DsparkRingPoolDestroy(&state->ring);
-	free(state);
-	return status;
+	if ( state == 0 ) return SPARK_STATUS_OK;
+	Q38Forward *f = &state->forward;
+	void *buffers[] = {
+		f->draft, f->picks, f->hidden_f32, f->hidden, f->x, f->q, f->q_roped, f->k, f->v, f->partials, f->attended, f->projected, f->residual,
+		f->gate, f->up, f->act, f->mlp, f->raw, f->rms, f->bridge_normed, f->codes_projected, f->codes, f->packed, f->message, f->delta,
+		f->normed, f->y, f->base, f->pooled, f->candidates, f->table, f->alt_table, f->confidence, f->alt_confidence, f->refined_table,
+		state->caches, state->taps, state->positions, state->features_raw, state->features, state->keys_raw, state->values_raw,
+		state->packed_weight, state->write_transposed, state->tg, state->tsv, state->rope_inverse,
+	};
+	void *host_buffers[] = { f->host_draft, f->host_picks, state->host_taps, state->host_positions };
+	return SparkDraftStageClose(state, state->stream, &state->graphs, &f->topk_ws, buffers, (uint32_t)(sizeof(buffers) / sizeof(buffers[0])),
+		host_buffers, (uint32_t)(sizeof(host_buffers) / sizeof(host_buffers[0])), state->pack, &state->ring, 0);
 }
 
 static SparkStatus Q38InitCb(void *opaque, const SparkDrafterModuleLane *lane)
@@ -582,99 +567,52 @@ static SparkStatus Q38InitCb(void *opaque, const SparkDrafterModuleLane *lane)
 	return status;
 }
 
-static uint32_t Q38CapCb(const void *opaque)
-{
-	return ((const Q38State *)opaque)->ring.capacity;
-}
-
-static SparkStatus Q38Open(const SparkDrafterModuleLane *lane, void **state_out, SparkDrafterModuleBind *bind)
-{
-	Q38State *state = (Q38State *)calloc(1u, sizeof(*state));
-	return DsparkDrafterOpen(lane, Q38_SEQUENCE_BYTES, "lane %s has a context cap below one sequence's window",
-		"lane %s: the pack %s is not a Qwen3.8-27B DSpine pack this module reads", true, state_out, bind, state,
-		state != 0 ? &state->pack : 0, state != 0 ? &state->stream : 0, Q38Close, Q38InitCb, Q38CapCb);
-}
+SPARK_DRAFT_STAGE_RING_OPEN(Q38, Q38State, Q38_SEQUENCE_BYTES, "lane %s: the pack %s is not a Qwen3.8-27B DSpine pack this module reads", Q38Close, Q38InitCb)
 
 static SparkStatus Q38CopyCb(DsparkRingSequence *dst, const DsparkRingSequence *src, uint32_t slot, uint32_t n, void *ctx)
 {
 	return DsparkRingCopyKvRange(Q38_LAYERS, Q38_KV_HEADS, Q38_COLUMNS, Q38_HEAD_DIM, dst, src, slot, n, ((Q38State *)ctx)->stream);
 }
 
-typedef struct Q38ReplayCtx
-{
-	Q38State *state;
-	uint32_t splits;
-	uint32_t greedy;
-} Q38ReplayCtx;
+typedef struct Q38ReplayCtx { Q38State *state; uint32_t splits, greedy; } Q38ReplayCtx;
 
 static SparkStatus Q38ReplayCb(void *opaque)
 {
 	Q38ReplayCtx *rc = (Q38ReplayCtx *)opaque;
 	SparkStatus inner = Q38RunForward(rc->state, Q38_LAYERS, rc->splits);
-	if ( inner == SPARK_STATUS_OK )
-		inner = Q38Heads(rc->state, rc->greedy);
-	return inner;
+	return inner == SPARK_STATUS_OK ? Q38Heads(rc->state, rc->greedy) : inner;
 }
 
 static SparkStatus Q38Propose(void *opaque, const SparkDraftServerRequest *request, SparkDraftBridgeNode *nodes, uint32_t capacity, uint32_t *count)
 {
 	Q38State *state = (Q38State *)opaque;
-	const uint32_t source = request->speculator_mask & (~request->speculator_mask + 1u);
-	const uint64_t first = request->position > Q38_WINDOW ? request->position - Q38_WINDOW : 0u;
-	const uint32_t requested = request->depth < request->max_depth ? request->depth : request->max_depth;
-	const uint32_t limit = request->node_capacity != 0u && request->node_capacity < capacity ? request->node_capacity : capacity;
-	uint32_t drafts = requested, splits = 0u;
 	DsparkRingSequence *sequence = 0;
-	uint64_t checked = first;
-	SparkStatus status;
-	*count = 0u;
-	if ( limit == 0u )
-		return SPARK_STATUS_CAPACITY_EXCEEDED;
-	status = DsparkRingPrepareProposeContext(&state->ring, request, first, state->stream, &sequence, &checked, Q38CopyCb, state);
-	if ( status != SPARK_STATUS_OK )
-		return status;
-	drafts = drafts < Q38_DRAFTS ? drafts : Q38_DRAFTS;
-	drafts = drafts < limit - 1u ? drafts : limit - 1u;
+	SparkDraftProposePlan plan;
+	uint32_t splits = 0u;
+	SparkStatus status = SparkDraftStageProposeRingBegin(&state->ring, request, request->position > Q38_WINDOW ? request->position - Q38_WINDOW : 0u,
+		Q38_DRAFTS, capacity, state->stream, Q38CopyCb, state, &sequence, &plan, count);
+	if ( status != SPARK_STATUS_OK ) return status;
 	{
-		const uint32_t tree = limit > (requested > drafts ? requested : drafts) + 1u ? 1u : 0u;
 		const uint32_t greedy = request->sampling.inverse_temperature > 0.0f ? 0u : 1u;
-		status = Q38Prepare(state, sequence, request->anchor_token_id, request->position, checked, &request->sampling, tree, &splits);
+		status = Q38Prepare(state, sequence, request->anchor_token_id, request->position, plan.checked, &request->sampling, plan.tree, &splits);
 		if ( status == SPARK_STATUS_OK )
 		{
 			Q38ReplayCtx rc = { state, splits, greedy };
-			const uint64_t key = ((uint64_t)splits << 1u) | (uint64_t)greedy;
-			status = SparkDrafterGraphRun(&state->graphs, state->stream, key, Q38ReplayCb, &rc);
+			status = SparkDrafterGraphRun(&state->graphs, state->stream, ((uint64_t)splits << 1u) | (uint64_t)greedy, Q38ReplayCb, &rc);
 		}
 		status = DsparkSettle(state->stream, status);
-		if ( status != SPARK_STATUS_OK )
-			return status;
+		if ( status != SPARK_STATUS_OK ) return status;
 		{
 			const Q38Picks *p = state->forward.host_picks;
-			*count = DsparkPackGridTree(request->anchor_token_id, source, p->tokens, p->scores, &p->branch_tokens[0][0], &p->branch_scores[0][0],
-				Q38_BRANCH_LEN, tree, drafts, requested, limit, nodes);
+			*count = DsparkPackGridTree(request->anchor_token_id, plan.source, p->tokens, p->scores, &p->branch_tokens[0][0], &p->branch_scores[0][0],
+				Q38_BRANCH_LEN, plan.tree, plan.drafts, plan.requested, plan.limit, nodes);
 		}
 	}
 	return SPARK_DRAFTER_MODULE_PROPOSE_DRAFTS;
 }
 
-static const SparkDrafterModuleInterface q38_interface = {
-	SPARK_DRAFTER_MODULE_ABI_VERSION, (uint32_t)sizeof(SparkDrafterModuleInterface), "qwen38-dspine",
-	Q38Open, Q38Ingest, Q38Propose, Q38Close,
-};
-
-__attribute__((visibility("default"))) const SparkDrafterModuleInterface *spark_drafter_module_interface(void)
-{
-	return &q38_interface;
-}
-
-__attribute__((visibility("default"))) SparkStatus spark_qwen38_dspine_cache(void *opaque, uint64_t sequence_id, uint32_t layer,
-	uint16_t *keys, uint16_t *values, int64_t *positions)
-{
-	Q38State *state = (Q38State *)opaque;
-	if ( state == 0 )
-		return SPARK_STATUS_NOT_FOUND;
-	return DsparkRingCacheReadback(&state->ring, Q38_LAYERS, Q38_LAYER_KV, sequence_id, layer, keys, values, positions);
-}
+SPARK_DRAFT_STAGE_EXPORT(q38, "qwen38-dspine", Q38Open, Q38Ingest, Q38Propose, Q38Close)
+SPARK_DRAFT_STAGE_RING_CACHE_EXPORT(spark_qwen38_dspine_cache, Q38State, Q38_LAYERS, Q38_LAYER_KV)
 
 static SparkStatus Q38RunDiag(Q38State *state, uint64_t sequence_id, uint32_t anchor, uint64_t position, uint32_t layers, uint32_t run_heads,
 	SparkStatus missing)

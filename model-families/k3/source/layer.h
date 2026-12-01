@@ -486,43 +486,44 @@ static inline uint32_t K3VecGrid2(uint32_t dimension, const void *a, const void 
 	return K3VecGrid3(dimension, a, b, 0);
 }
 
-static inline void K3AttnResRows(const K3LayerBuffers *b, const void *score_weight, uint32_t sources, uint32_t rows, uint32_t first, uint32_t count, uint16_t *output, SparkGpuStream stream)
+static inline int32_t K3AttnResRows(const K3LayerBuffers *b, const void *score_weight, uint32_t sources, uint32_t rows, uint32_t first, uint32_t count, uint16_t *output, SparkGpuStream stream)
 {
 	const uint64_t offset = (uint64_t)first * K3_HIDDEN;
 	if ( sources > K3_ATTNRES_MAX_SOURCES )
 		sources = K3_ATTNRES_MAX_SOURCES;
 #if defined(LM_HOST_CUDA_PRELUDE) || defined(LM_GPU_LAUNCH_ACTIVE)
-	(void)K3Skl2_k3_attnres_score_add_256(count, sources, 1u, 0u, 1u, stream,
-		b->attnres_bank_bf16 + offset, b->attnres_partial_bf16 + offset, (const uint16_t *)0, score_weight,
-		b->attnres_score_f32 + (uint64_t)first * K3_ATTNRES_MAX_SOURCES, sources, rows, K3_HIDDEN, K3_ATTNRES_MAX_SOURCES, (float)K3_RMS_EPSILON);
-	(void)K3Skl2_k3_attnres_mix_norm_256(count, 1u, 1u, 0u, 1u, stream,
-		b->attnres_bank_bf16 + offset, b->attnres_partial_bf16 + offset, b->attnres_score_f32 + (uint64_t)first * K3_ATTNRES_MAX_SOURCES,
-		(const uint16_t *)0, output, (uint16_t *)0, sources, rows, K3_HIDDEN, K3_ATTNRES_MAX_SOURCES, (float)K3_RMS_EPSILON);
+	if ( K3Skl2_k3_attnres_score_add_256(count, sources, 1u, 0u, 1u, stream,
+			b->attnres_bank_bf16 + offset, b->attnres_partial_bf16 + offset, (const uint16_t *)0, score_weight,
+			b->attnres_score_f32 + (uint64_t)first * K3_ATTNRES_MAX_SOURCES, sources, rows, K3_HIDDEN, K3_ATTNRES_MAX_SOURCES, (float)K3_RMS_EPSILON) != SPARK_GPU_SUCCESS ||
+		K3Skl2_k3_attnres_mix_norm_256(count, 1u, 1u, 0u, 1u, stream,
+			b->attnres_bank_bf16 + offset, b->attnres_partial_bf16 + offset, b->attnres_score_f32 + (uint64_t)first * K3_ATTNRES_MAX_SOURCES,
+			(const uint16_t *)0, output, (uint16_t *)0, sources, rows, K3_HIDDEN, K3_ATTNRES_MAX_SOURCES, (float)K3_RMS_EPSILON) != SPARK_GPU_SUCCESS )
+		return LM_LAUNCH_ERR_LAUNCH;
 #else
 	(void)b; (void)score_weight; (void)rows; (void)first; (void)count; (void)output; (void)stream; (void)offset;
 #endif
+	return LM_LAUNCH_OK;
 }
 
-static inline void K3AttnRes(const K3LayerBuffers *b, const void *score_weight, uint32_t sources, uint32_t rows, SparkGpuStream stream)
+static inline int32_t K3AttnRes(const K3LayerBuffers *b, const void *score_weight, uint32_t sources, uint32_t rows, SparkGpuStream stream)
 {
 	if ( sources > K3_ATTNRES_MAX_SOURCES )
 		sources = K3_ATTNRES_MAX_SOURCES;
 	if ( b->attnres_score_f32 != 0 )
-	{
-		K3AttnResRows(b, score_weight, sources, rows, 0u, rows, b->hidden_bf16, stream);
-		return;
-	}
+		return K3AttnResRows(b, score_weight, sources, rows, 0u, rows, b->hidden_bf16, stream);
 #if defined(LM_HOST_CUDA_PRELUDE) || defined(LM_GPU_LAUNCH_ACTIVE)
 	const uint32_t blocks = rows < K3_ATTNRES_PERSISTENT_BLOCKS ? rows : K3_ATTNRES_PERSISTENT_BLOCKS;
-	(void)K3Skl2_k3_partial_add_attnres_norm_256(blocks, 1u, 1u, 0u, 1u, stream,
-		b->attnres_bank_bf16, b->attnres_partial_bf16, (const uint16_t *)0, score_weight, (const uint16_t *)0,
-		b->hidden_bf16, (uint16_t *)0, sources, rows, K3_HIDDEN, (float)K3_RMS_EPSILON);
+	if ( K3Skl2_k3_partial_add_attnres_norm_256(blocks, 1u, 1u, 0u, 1u, stream,
+			b->attnres_bank_bf16, b->attnres_partial_bf16, (const uint16_t *)0, score_weight, (const uint16_t *)0,
+			b->hidden_bf16, (uint16_t *)0, sources, rows, K3_HIDDEN, (float)K3_RMS_EPSILON) != SPARK_GPU_SUCCESS )
+		return LM_LAUNCH_ERR_LAUNCH;
 #else
 	(void)score_weight; (void)rows; (void)stream;
 #endif
+	return LM_LAUNCH_OK;
 }
 
-static inline void K3AttnResWithNorm(K3LayerBuffers *b, const void *score_weight, const void *norm_weight, uint32_t sources, uint32_t rows, SparkGpuStream stream)
+static inline int32_t K3AttnResWithNorm(K3LayerBuffers *b, const void *score_weight, const void *norm_weight, uint32_t sources, uint32_t rows, SparkGpuStream stream)
 {
 	const uint16_t *addend = b->pending_partial_add;
 	b->pending_partial_add = 0;
@@ -542,56 +543,58 @@ static inline void K3AttnResWithNorm(K3LayerBuffers *b, const void *score_weight
 #endif
 		if ( rows <= 64u && b->attnres_score_f32 != 0 )
 		{
-			(void)K3Skl2_k3_attnres_score_add_256(rows, sources, 1u, 0u, 1u, stream,
-				b->attnres_bank_bf16, b->attnres_partial_bf16, addend, score_weight,
-				b->attnres_score_f32, sources, rows, K3_HIDDEN, K3_ATTNRES_MAX_SOURCES, (float)K3_RMS_EPSILON);
-			(void)K3Skl2_k3_attnres_mix_norm_256(rows, 1u, 1u, 0u, 1u, stream,
-				b->attnres_bank_bf16, b->attnres_partial_bf16, b->attnres_score_f32, nw,
-				b->hidden_bf16, b->normed_bf16, sources, rows, K3_HIDDEN, K3_ATTNRES_MAX_SOURCES, (float)K3_RMS_EPSILON);
+			if ( K3Skl2_k3_attnres_score_add_256(rows, sources, 1u, 0u, 1u, stream,
+					b->attnres_bank_bf16, b->attnres_partial_bf16, addend, score_weight,
+					b->attnres_score_f32, sources, rows, K3_HIDDEN, K3_ATTNRES_MAX_SOURCES, (float)K3_RMS_EPSILON) != SPARK_GPU_SUCCESS ||
+				K3Skl2_k3_attnres_mix_norm_256(rows, 1u, 1u, 0u, 1u, stream,
+					b->attnres_bank_bf16, b->attnres_partial_bf16, b->attnres_score_f32, nw,
+					b->hidden_bf16, b->normed_bf16, sources, rows, K3_HIDDEN, K3_ATTNRES_MAX_SOURCES, (float)K3_RMS_EPSILON) != SPARK_GPU_SUCCESS )
+				return LM_LAUNCH_ERR_LAUNCH;
 			b->normed_ready = nw != 0 ? 1u : 0u;
-			return;
+			return LM_LAUNCH_OK;
 		}
 		const uint32_t blocks = rows < K3_ATTNRES_PERSISTENT_BLOCKS ? rows : K3_ATTNRES_PERSISTENT_BLOCKS;
-		(void)K3Skl2_k3_partial_add_attnres_norm_256(blocks, 1u, 1u, 0u, 1u, stream,
-			b->attnres_bank_bf16, b->attnres_partial_bf16, addend, score_weight, nw,
-			b->hidden_bf16, b->normed_bf16, sources, rows, K3_HIDDEN, (float)K3_RMS_EPSILON);
+		if ( K3Skl2_k3_partial_add_attnres_norm_256(blocks, 1u, 1u, 0u, 1u, stream,
+				b->attnres_bank_bf16, b->attnres_partial_bf16, addend, score_weight, nw,
+				b->hidden_bf16, b->normed_bf16, sources, rows, K3_HIDDEN, (float)K3_RMS_EPSILON) != SPARK_GPU_SUCCESS )
+			return LM_LAUNCH_ERR_LAUNCH;
 		b->normed_ready = nw != 0 ? 1u : 0u;
-		return;
+		return LM_LAUNCH_OK;
 	}
 #endif
-	if ( addend != 0 )
-		(void)NormSkl2_lm_add_rows_pdl_bf16x8(K3VecGrid2(K3_HIDDEN, b->attnres_partial_bf16, addend), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
-			b->attnres_partial_bf16, addend, b->attnres_partial_bf16, rows, K3_HIDDEN);
-	K3AttnRes(b, score_weight, sources, rows, stream);
+	if ( addend != 0 && NormSkl2_lm_add_rows_pdl_bf16x8(K3VecGrid2(K3_HIDDEN, b->attnres_partial_bf16, addend), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
+			b->attnres_partial_bf16, addend, b->attnres_partial_bf16, rows, K3_HIDDEN) != SPARK_GPU_SUCCESS )
+		return LM_LAUNCH_ERR_LAUNCH;
+	return K3AttnRes(b, score_weight, sources, rows, stream);
 }
 
-static inline void K3PartialSet(const K3LayerBuffers *b, const uint16_t *value, uint32_t rows, SparkGpuStream stream)
+static inline int32_t K3PartialSet(const K3LayerBuffers *b, const uint16_t *value, uint32_t rows, SparkGpuStream stream)
 {
-	(void)NormSkl2_lm_copy_rows_pdl_bf16x8(K3VecGrid2(K3_HIDDEN, value, b->attnres_partial_bf16), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
-		value, b->attnres_partial_bf16, rows, K3_HIDDEN);
+	return NormSkl2_lm_copy_rows_pdl_bf16x8(K3VecGrid2(K3_HIDDEN, value, b->attnres_partial_bf16), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
+		value, b->attnres_partial_bf16, rows, K3_HIDDEN) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static inline void K3PartialAdd(const K3LayerBuffers *b, const uint16_t *value, uint32_t rows, SparkGpuStream stream)
+static inline int32_t K3PartialAdd(const K3LayerBuffers *b, const uint16_t *value, uint32_t rows, SparkGpuStream stream)
 {
-	(void)NormSkl2_lm_add_rows_pdl_bf16x8(K3VecGrid2(K3_HIDDEN, b->attnres_partial_bf16, value), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
-		b->attnres_partial_bf16, value, b->attnres_partial_bf16, rows, K3_HIDDEN);
+	return NormSkl2_lm_add_rows_pdl_bf16x8(K3VecGrid2(K3_HIDDEN, b->attnres_partial_bf16, value), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
+		b->attnres_partial_bf16, value, b->attnres_partial_bf16, rows, K3_HIDDEN) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static inline void K3BankStore(const K3LayerBuffers *b, uint32_t slot, uint32_t rows, SparkGpuStream stream)
+static inline int32_t K3BankStore(const K3LayerBuffers *b, uint32_t slot, uint32_t rows, SparkGpuStream stream)
 {
 	uint16_t *dst = b->attnres_bank_bf16 + ((uint64_t)slot * rows * K3_HIDDEN);
-	(void)NormSkl2_lm_copy_rows_pdl_bf16x8(K3VecGrid2(K3_HIDDEN, b->attnres_partial_bf16, dst), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
-		b->attnres_partial_bf16, dst, rows, K3_HIDDEN);
+	return NormSkl2_lm_copy_rows_pdl_bf16x8(K3VecGrid2(K3_HIDDEN, b->attnres_partial_bf16, dst), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
+		b->attnres_partial_bf16, dst, rows, K3_HIDDEN) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static inline void K3PartialRows(const K3LayerBuffers *b, const uint16_t *value, uint32_t first, uint32_t count, uint32_t set, SparkGpuStream stream)
+static inline int32_t K3PartialRows(const K3LayerBuffers *b, const uint16_t *value, uint32_t first, uint32_t count, uint32_t set, SparkGpuStream stream)
 {
 	uint16_t *partial = b->attnres_partial_bf16 + (uint64_t)first * K3_HIDDEN;
 	const uint32_t gx = K3VecGrid2(K3_HIDDEN, value, partial), gy = LmLaunchGridRows(count);
-	if ( set != 0u )
-		(void)NormSkl2_lm_copy_rows_pdl_bf16x8(gx, gy, 1u, 0u, 1u, stream, value, partial, count, K3_HIDDEN);
-	else
-		(void)NormSkl2_lm_add_rows_pdl_bf16x8(gx, gy, 1u, 0u, 1u, stream, partial, value, partial, count, K3_HIDDEN);
+	const SparkGpuError err = set != 0u ?
+		NormSkl2_lm_copy_rows_pdl_bf16x8(gx, gy, 1u, 0u, 1u, stream, value, partial, count, K3_HIDDEN) :
+		NormSkl2_lm_add_rows_pdl_bf16x8(gx, gy, 1u, 0u, 1u, stream, partial, value, partial, count, K3_HIDDEN);
+	return err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 K3_LAYER_ASSERT(sizeof(LmKvShardView) == 56u && alignof(LmKvShardView) == 8u, "LmKvShardView layout matches skl2 blob[56, 8]");

@@ -532,8 +532,8 @@ static inline int32_t Glm5NextKda(const Glm5NextLayerBuffers *b, uint32_t rows, 
 		kda_b.kda_q_input = b->fused_qkvb_bf16; kda_b.kda_k_input = b->fused_qkvb_bf16 + rank_qk;
 		kda_b.kda_v_input = b->fused_qkvb_bf16 + 2u * rank_qk; kda_b.kda_beta_logit = b->fused_qkvb_bf16 + 2u * rank_qk + rank_v;
 	}
-	else
-		(void)LmSplitQkvbLaunch(b->fused_qkvb_bf16, b->kda_q_input, b->kda_k_input, b->kda_v_input, b->kda_beta_logit, rows, rank_qk, rank_v, heads, fused, stream);
+	else if ( LmSplitQkvbLaunch(b->fused_qkvb_bf16, b->kda_q_input, b->kda_k_input, b->kda_v_input, b->kda_beta_logit, rows, rank_qk, rank_v, heads, fused, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	const uint16_t *beta_src = fused_kda_proj != 0u ? b->kda_beta_logit : b->fused_qkvb_bf16;
 	const uint32_t beta_stride = fused_kda_proj != 0u ? heads : fused, beta_offset = fused_kda_proj != 0u ? 0u : (2u * rank_qk + rank_v);
 	if ( (b->prefill_unified != 0u || (b->row_invariant == 0u && rows >= 32u)) &&
@@ -554,7 +554,8 @@ static inline int32_t Glm5NextKda(const Glm5NextLayerBuffers *b, uint32_t rows, 
 	}
 	else
 	{
-		(void)LmSplit2RowsLaunch(b->fused_decay_gate_bf16, b->kda_decay_latent_bf16, b->kda_gate_latent_bf16, rows, G5N_KDA_LOW_RANK, 0u, stream);
+		if ( LmSplit2RowsLaunch(b->fused_decay_gate_bf16, b->kda_decay_latent_bf16, b->kda_gate_latent_bf16, rows, G5N_KDA_LOW_RANK, 0u, stream) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		status = Glm5NextLinear(b, b->kda_decay_latent_bf16, w->kda_decay_up, b->kda_decay_logit_bf16, rows, G5N_KDA_LOW_RANK, rank_qk, sms, stream);
 		if ( status == LM_LAUNCH_OK )
 			status = Glm5NextLinear(b, b->kda_gate_latent_bf16, w->kda_gate_up, b->kda_gate_bf16, rows, G5N_KDA_LOW_RANK, rank_v, sms, stream);
@@ -710,9 +711,9 @@ static inline int32_t Glm5NextIndexCandidatePack(const Glm5NextLayerBuffers *b, 
 	SparkKvShard shard;
 	if ( context <= G5N_SELECTED || Glm5NextIndexCandidates(rows, local_stride) == 0u ) return LM_LAUNCH_OK;
 	shard.degree = degree; shard.rank = b->index_owner_rank; shard.grain = 1u;
-	(void)LmTopkExactRowsLaunchC(b->index_local_scores, rows, local_stride, Glm5NextIndexKeep(), b->selected_pools, stream, 0, 0, 0, 0u, 1u);
-	if ( LmIndexShardCandidatePackLaunchC(shard, b->index_local_scores, local_stride, b->selected_pools, Glm5NextIndexKeep(), rows,
-		candidates_out != 0 ? candidates_out : (void *)b->selection_scores, stream) != SPARK_GPU_SUCCESS )
+	if ( LmTopkExactRowsLaunchC(b->index_local_scores, rows, local_stride, Glm5NextIndexKeep(), b->selected_pools, stream, 0, 0, 0, 0u, 1u) != SPARK_GPU_SUCCESS ||
+		LmIndexShardCandidatePackLaunchC(shard, b->index_local_scores, local_stride, b->selected_pools, Glm5NextIndexKeep(), rows,
+			candidates_out != 0 ? candidates_out : (void *)b->selection_scores, stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return Glm5NextLaunched();
 }
@@ -817,10 +818,10 @@ static inline int32_t Glm5NextIndexSelect(const Glm5NextLayerBuffers *b, uint32_
 			(b->sequence_of_row != 0 && b->context_length != 0) ? 1u : 0u, b->positions != 0 ? 1u : 0u) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
-	(void)LmTopkExactRowsLaunchC(b->selection_scores, rows, pools, G5N_SELECTED / G5N_KPOOL, b->selected_pools, stream,
-		b->sequence_of_row, b->context_length, b->positions, G5N_SELECTED, G5N_KPOOL);
-	if ( Glm5NextSkl2_g5n_pool_expand_256(rows, 1u, 1u, 0u, 1u, stream, b->selected_pools, b->sequence_of_row, b->context_length,
-		b->positions, b->selected_positions, rows, G5N_SELECTED, fill_dense) != SPARK_GPU_SUCCESS )
+	if ( LmTopkExactRowsLaunchC(b->selection_scores, rows, pools, G5N_SELECTED / G5N_KPOOL, b->selected_pools, stream,
+			b->sequence_of_row, b->context_length, b->positions, G5N_SELECTED, G5N_KPOOL) != SPARK_GPU_SUCCESS ||
+		Glm5NextSkl2_g5n_pool_expand_256(rows, 1u, 1u, 0u, 1u, stream, b->selected_pools, b->sequence_of_row, b->context_length,
+			b->positions, b->selected_positions, rows, G5N_SELECTED, fill_dense) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return Glm5NextLaunched();
 }
@@ -1306,7 +1307,6 @@ static inline SparkStatus Glm5NextAllocate(Glm5NextModelState *s, uint32_t lane)
 	const uint64_t inter = P * (G5N_EXPERT_INTER / D) > R * (G5N_DENSE_INTER / D) ? P * (G5N_EXPERT_INTER / D) : R * (G5N_DENSE_INTER / D);
 	const uint64_t rep = lane == 0u ? (uint64_t)G5N_KDA_LAYERS * s->verify_rows : 0u;
 	const Glm5NextBuffer plan[] = {
-		{ (void **)&s->base.kv_error, lane == 0u ? sizeof(LmKvAccessError) : 0u },
 		{ (void **)&s->streams, R * G5N_HC_FLAT * 2u }, { (void **)&s->snapshot, R * G5N_HC_FLAT * 2u },
 		{ (void **)&s->normed, R * G5N_HIDDEN * 2u }, { (void **)&s->collapsed, R * G5N_HIDDEN * 2u }, { (void **)&s->streams_mean, R * G5N_HIDDEN * 2u },
 		{ (void **)&s->hc_mixes, R * G5N_HC_MIX * 4u }, { (void **)&s->hc_pre, R * G5N_HC * 4u }, { (void **)&s->hc_post, R * G5N_HC * 4u }, { (void **)&s->hc_comb, R * G5N_HC * G5N_HC * 4u },
@@ -1337,6 +1337,11 @@ static inline SparkStatus Glm5NextAllocate(Glm5NextModelState *s, uint32_t lane)
 		if ( plan[i].bytes == 0u ) *plan[i].pointer = 0;
 		else if ( SparkGpuMalloc(plan[i].pointer, (size_t)plan[i].bytes) != SPARK_GPU_SUCCESS || SparkGpuMemset(*plan[i].pointer, 0, (size_t)plan[i].bytes) != SPARK_GPU_SUCCESS )
 			{ *plan[i].pointer = 0; SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
+	if ( lane == 0u )
+	{
+		s->base.kv_error_tag = s->cfg->tag;
+		return CudaStageAllocKvErrorN(&s->base.kv_error_host, &s->base.kv_error, 1u);
+	}
 	return SPARK_STATUS_OK;
 }
 
@@ -1386,8 +1391,9 @@ static inline void Glm5NextFree(Glm5NextModelState *s)
 	}
 	for ( uint32_t i = 0u, n = Glm5NextScratch(s, fields); i < n; ++i )
 		if ( *fields[i] != 0 ) (void)SparkGpuFree(*fields[i]);
-	void *extra[7] = { s->base.kv_error, s->kda_state, s->kda_windows, s->replay_inputs, s->replay_retention, s->replay_write_gate, s->kda_snapshots };
-	for ( uint32_t i = 0u; i < 7u; ++i ) if ( extra[i] != 0 ) (void)SparkGpuFree(extra[i]);
+	CudaStageFreeKvErrorN(&s->base.kv_error_host, &s->base.kv_error);
+	void *extra[6] = { s->kda_state, s->kda_windows, s->replay_inputs, s->replay_retention, s->replay_write_gate, s->kda_snapshots };
+	for ( uint32_t i = 0u; i < 6u; ++i ) if ( extra[i] != 0 ) (void)SparkGpuFree(extra[i]);
 	for ( uint32_t l = 0u; l < SPARK_STAGE_RUNNER_LANES; ++l ) free(s->base.lane_states[l]);
 	free(s->entries);
 }
@@ -1603,8 +1609,8 @@ static inline SparkStatus Glm5NextLatentAttention(Glm5NextModelState *s, const G
 					else if ( Glm5NextSkl2_g5n_pool_permute_256(own_rows, 1u, 1u, 0u, 1u, stream, b->shard_query_gathered_bf16, b->selection_scores, pools, local_stride,
 						(uint64_t)select_slice * local_stride * sizeof(float), D, b->sequence_of_row + own_first, b->context_length, b->positions + own_first, G5N_SELECTED, 1u, 1u) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-					(void)LmTopkExactRowsLaunchC(b->selection_scores, own_rows, pools, keep, b->selected_pools, stream, b->sequence_of_row + own_first, b->context_length, b->positions + own_first, G5N_SELECTED, G5N_KPOOL);
-					if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+					if ( LmTopkExactRowsLaunchC(b->selection_scores, own_rows, pools, keep, b->selected_pools, stream, b->sequence_of_row + own_first, b->context_length, b->positions + own_first, G5N_SELECTED, G5N_KPOOL) != SPARK_GPU_SUCCESS ||
+						SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				}
 				status = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, select_slice, 2u * keep, b->selected_pools, b->shard_partials_f32);
 				if ( status == SPARK_STATUS_OK && Glm5NextSkl2_g5n_pool_expand_256(rows, 1u, 1u, 0u, 1u, stream, b->shard_partials_f32, b->sequence_of_row, b->context_length, b->positions, b->selected_positions, rows, G5N_SELECTED, 1u) != SPARK_GPU_SUCCESS )
@@ -1798,15 +1804,7 @@ static inline SparkStatus Glm5NextStepEnd(void *model, void *frame_void, SparkSt
 	return status;
 }
 
-static inline SparkStatus Glm5NextStep(void *model, const SparkStageRunnerStep *step, void *stream_void)
-{
-	Glm5NextFrame frame;
-	SparkStatus status = Glm5NextStepBegin(model, step, &frame, stream_void);
-	if ( status != SPARK_STATUS_OK ) return status;
-	for ( uint32_t l = 0u; l < G5N_LAYERS && status == SPARK_STATUS_OK; ++l )
-		status = Glm5NextStepLayer(model, &frame, l, stream_void);
-	return Glm5NextStepEnd(model, &frame, status, stream_void);
-}
+CUDA_STAGE_DEFINE_STEP(Glm5NextStep, Glm5NextStepBegin, Glm5NextStepLayer, Glm5NextStepEnd, Glm5NextFrame, G5N_LAYERS)
 
 static inline SparkStatus Glm5NextOpenWith(const Glm5NextConfig *cfg, const SparkStageRunnerModelOpen *request,
 	void **model_out, SparkStageRunnerModelGeometry *geometry)
@@ -2006,9 +2004,9 @@ static inline SparkStatus Glm5NextKeepRows(void *model, const SparkStageRunnerSt
 		}
 	if ( status == SPARK_STATUS_OK && step->tree != 0u )
 	{
-		CudaStageKeepMoveViewsC(G5N_PAGE_SLOTS, G5N_KV_PAGE_BYTES, G5N_KV_SLOT_BYTES, &s->base, s->latent_views, G5N_DSA_LAYERS, G5N_LATENT, step->rows, step, kept, stream, false);
-		CudaStageKeepMoveViewsC(G5N_PAGE_SLOTS, G5N_INDEX_KV_PAGE_BYTES, G5N_INDEX_KV_SLOT_BYTES, &s->base, s->index_views, G5N_DSA_LAYERS, G5N_INDEX_PACKED, step->rows, step, kept, stream, false);
-		if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		status = CudaStageKeepMoveViewsC(G5N_PAGE_SLOTS, G5N_KV_PAGE_BYTES, G5N_KV_SLOT_BYTES, &s->base, s->latent_views, G5N_DSA_LAYERS, G5N_LATENT, step->rows, step, kept, stream, false);
+		if ( status == SPARK_STATUS_OK )
+			status = CudaStageKeepMoveViewsC(G5N_PAGE_SLOTS, G5N_INDEX_KV_PAGE_BYTES, G5N_INDEX_KV_SLOT_BYTES, &s->base, s->index_views, G5N_DSA_LAYERS, G5N_INDEX_PACKED, step->rows, step, kept, stream, false);
 	}
 	return status;
 }

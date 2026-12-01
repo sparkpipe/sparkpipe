@@ -101,35 +101,4 @@ static const DsparkStandardConfig axk2_config = {
 	"confidence_head.proj.weight", "confidence_head.proj.bias", "layers.%u.%s", Axk2CheckShape,
 };
 
-static SparkStatus Axk2Open(const SparkDrafterModuleLane *lane, void **state_out, SparkDrafterModuleBind *bind)
-{
-	return DsparkStandardOpen(&axk2_config, lane, state_out, bind);
-}
-
-static const SparkDrafterModuleInterface axk2_interface = {
-	SPARK_DRAFTER_MODULE_ABI_VERSION, (uint32_t)sizeof(SparkDrafterModuleInterface), "axk2-dspark",
-	Axk2Open, DsparkStandardIngest, DsparkStandardPropose, DsparkStandardClose,
-};
-
-__attribute__((visibility("default"))) const SparkDrafterModuleInterface *spark_drafter_module_interface(void)
-{
-	return &axk2_interface;
-}
-
-__attribute__((visibility("default"))) SparkStatus spark_axk2_dspark_cache(void *opaque, uint64_t sequence_id, uint32_t layer,
-	uint16_t *keys, uint16_t *values, int64_t *positions)
-{
-	return DsparkStandardCacheRing(opaque, sequence_id, layer, keys, values, positions);
-}
-
-__attribute__((visibility("default"))) SparkStatus spark_axk2_dspark_forward(void *opaque, uint64_t sequence_id, uint32_t anchor,
-	uint64_t position, uint16_t *y, uint64_t *elapsed_ns)
-{
-	return DsparkStandardForwardDiag(opaque, sequence_id, anchor, position, y, elapsed_ns);
-}
-
-__attribute__((visibility("default"))) SparkStatus spark_axk2_dspark_trace(void *opaque, uint64_t sequence_id, uint32_t anchor,
-	uint64_t position, uint32_t layers, uint16_t *hidden)
-{
-	return DsparkStandardTraceDiag(opaque, sequence_id, anchor, position, layers, hidden);
-}
+SPARK_DRAFT_STAGE_EXPORT_STANDARD_RING(Axk2, "axk2-dspark", axk2_config, axk2_dspark)

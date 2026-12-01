@@ -2867,6 +2867,8 @@ $(AXK2_DSPARK_DRAFTER_MODULE): modules/axk2_dspark_draft_stage/source/spark_axk2
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
+$(DRAFTER_MODULES): inference/runner/draft_stage.h
+
 drafter-modules: $(DRAFTER_MODULES)
 
 build/k31_dspark_context_probe: tools/k31_dspark_context_probe.c include/sparkpipe/spark_drafter_module.h | build

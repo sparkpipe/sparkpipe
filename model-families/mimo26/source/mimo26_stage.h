@@ -558,31 +558,14 @@ static inline SparkStatus MimoStepEnd(void *model, void *frame_void, SparkStatus
 	return status;
 }
 
-static inline SparkStatus MimoStep(void *model, const SparkStageRunnerStep *step, void *stream)
-{
-	const MimoConfig *g = MimoCfg((const MimoState *)model);
-	MimoFrame frame;
-	SparkStatus status = MimoStepBegin(model, step, &frame, stream);
-	for ( uint32_t index = 0u; index < g->layers && status == SPARK_STATUS_OK; ++index )
-		status = MimoStepLayer(model, &frame, index, stream);
-	return status;
-}
+CUDA_STAGE_DEFINE_STEP(MimoStep, MimoStepBegin, MimoStepLayer, MimoStepEnd, MimoFrame, MimoCfg((const MimoState *)model)->layers)
 
 static inline SparkStatus MimoKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
 {
 	MimoState *state = (MimoState *)model;
-	const CudaStageState *base = MimoBaseC(state);
 	const MimoConfig *g = MimoCfg(state);
-	SparkGpuStream stream = (SparkGpuStream)stream_void;
-	const SparkStatus status = CudaStageKeepRowsCheck(base, step, kept);
-	if ( status != SPARK_STATUS_OK || step->tree == 0u )
-		return status;
-	const uint32_t s_slot = MimoSlidingSlotBytes(g), f_slot = MimoFullSlotBytes(g);
-	CudaStageKeepMoveViewsC(g->page_slots, s_slot * g->page_slots, s_slot, base, state->sliding_views, MimoSlidingLayers(g),
-		MimoSlidingKey(g) + MimoSlidingVal(g), step->rows, step, kept, stream, true);
-	CudaStageKeepMoveViewsC(g->page_slots, f_slot * g->page_slots, f_slot, base, state->full_views, g->full_layers,
-		MimoFullKey(g) + MimoFullVal(g), step->rows, step, kept, stream, true);
-	return CudaStageLaunched();
+	return CudaStageKeepMoveTwoViewsC(g->page_slots, MimoSlidingSlotBytes(g), state->sliding_views, MimoSlidingLayers(g), MimoSlidingKey(g) + MimoSlidingVal(g),
+		MimoFullSlotBytes(g), state->full_views, g->full_layers, MimoFullKey(g) + MimoFullVal(g), MimoBaseC(state), step, kept, stream_void, true);
 }
 
 static inline uint64_t MimoPlan(void *model, uint8_t *base_ptr, uint32_t lane)
@@ -619,7 +602,6 @@ static inline uint64_t MimoPlan(void *model, uint8_t *base_ptr, uint32_t lane)
 		{ (void **)&state->expert_up, routes * g->moe_inter * sizeof(uint16_t) },
 		{ (void **)&state->expert_act, routes * g->moe_inter * sizeof(uint16_t) },
 		{ (void **)&state->expert_out, routes * g->hidden * sizeof(uint16_t) },
-		{ (void **)&st->kv_error, lane == 0u ? sizeof(LmKvAccessError) : 0u },
 	};
 	return CUDA_STAGE_PLACE(plan, base_ptr);
 }
@@ -804,15 +786,10 @@ static inline void MimoInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *sp
 }
 
 #define MIMO_DEFINE_STAGE(PREFIX, CFG, TAG_STR, NAME_STR, OPEN_FN) \
-	static SparkStatus OPEN_FN(const SparkStageRunnerModelOpen *req, void **model, SparkStageRunnerModelGeometry *geom) { \
-		static CudaStageKvViewDesc kv[2]; \
-		static SparkGpuStageSpec spec; \
-		MimoInitSpec(kv, &spec, &(CFG)); \
-		return SparkGpuStageOpen(&spec, req, model, geom); \
-	} \
+	CUDA_STAGE_DEFINE_OPEN(PREFIX, OPEN_FN, 2u, MimoInitSpec, CFG) \
 	static const SparkStageRunnerModelInterface PREFIX##_iface = { \
 		SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, TAG_STR, NAME_STR, "official", OPEN_FN, SparkGpuStageDenseManifest, \
 		SparkGpuStageBind, SparkGpuStageClose, MimoStep, SparkGpuStageUnsupportedSideband, SparkGpuStageAttachKv, \
 		SparkGpuStageRecurrentCopy, SparkGpuStageResetSlot, SparkGpuStageProbeBuffers, SparkGpuStageReport, \
-		0, SparkGpuStageLane, MimoKeepRows, 0, 0, 0, 0, MimoStepBegin, 0, MimoStepLayer, 0, MimoStepEnd, (uint32_t)sizeof(MimoFrame), 0u, 0 \
+		0, SparkGpuStageLane, MimoKeepRows, 0, 0, SparkGpuStageCheckErrors, 0, MimoStepBegin, 0, MimoStepLayer, 0, MimoStepEnd, (uint32_t)sizeof(MimoFrame), 0u, 0 \
 	}

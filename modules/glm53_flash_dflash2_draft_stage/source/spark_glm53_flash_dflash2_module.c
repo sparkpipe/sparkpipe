@@ -1,5 +1,5 @@
 #include "sparkpipe/spark_glm52_model.h"
-#include "inference/kernels/dspark_draft_stage_common.h"
+#include "inference/runner/draft_stage.h"
 
 #define G53F_HIDDEN 4096u
 #define G53F_TAPS 5u
@@ -484,31 +484,16 @@ static SparkStatus G53FHeads(G53FState *state)
 static SparkStatus G53FClose(void *opaque)
 {
 	G53FState *state = (G53FState *)opaque;
-	SparkStatus status = SPARK_STATUS_OK;
-	if ( state == 0 )
-		return SPARK_STATUS_OK;
-	if ( state->stream != 0 )
-		(void)SparkGpuStreamSynchronize(state->stream);
-	SparkDrafterGraphCacheDestroy(&state->graphs);
-	{
-		G53FForward *f = &state->forward;
-		void *buffers[] = {
-			f->draft, f->picks, f->hidden, f->x, f->conv_coeff, f->prepared, f->q, f->q_roped, f->k, f->v, f->partials, f->attended, f->projected,
-			f->gate, f->up, f->act, f->mlp, f->y, f->logits, f->sel_hidden, f->candidates, f->unary, f->tail, f->edges, state->caches, state->taps,
-			state->positions, state->features_raw, state->features, state->keys_raw, state->values_raw, state->rope_inverse,
-		};
-		void *host_buffers[] = { f->host_draft, f->host_picks, state->host_taps, state->host_positions };
-		DsparkFreeDeviceBuffers(buffers, (uint32_t)(sizeof(buffers) / sizeof(buffers[0])));
-		SparkDrafterTopkBf16Free(&f->topk_ws);
-		DsparkFreeHostBuffers(host_buffers, (uint32_t)(sizeof(host_buffers) / sizeof(host_buffers[0])));
-	}
-	if ( state->stream != 0 )
-		(void)SparkGpuStreamDestroy(state->stream);
-	if ( state->pack != 0 )
-		status = SparkWeightdLazyPackDestroy(state->pack);
-	DsparkRingPoolDestroy(&state->ring);
-	free(state);
-	return status;
+	if ( state == 0 ) return SPARK_STATUS_OK;
+	G53FForward *f = &state->forward;
+	void *buffers[] = {
+		f->draft, f->picks, f->hidden, f->x, f->conv_coeff, f->prepared, f->q, f->q_roped, f->k, f->v, f->partials, f->attended, f->projected,
+		f->gate, f->up, f->act, f->mlp, f->y, f->logits, f->sel_hidden, f->candidates, f->unary, f->tail, f->edges, state->caches, state->taps,
+		state->positions, state->features_raw, state->features, state->keys_raw, state->values_raw, state->rope_inverse,
+	};
+	void *host_buffers[] = { f->host_draft, f->host_picks, state->host_taps, state->host_positions };
+	return SparkDraftStageClose(state, state->stream, &state->graphs, &f->topk_ws, buffers, (uint32_t)(sizeof(buffers) / sizeof(buffers[0])),
+		host_buffers, (uint32_t)(sizeof(host_buffers) / sizeof(host_buffers[0])), state->pack, &state->ring, 0);
 }
 
 static SparkStatus G53FInitCb(void *opaque, const SparkDrafterModuleLane *lane)
@@ -522,96 +507,49 @@ static SparkStatus G53FInitCb(void *opaque, const SparkDrafterModuleLane *lane)
 	return status;
 }
 
-static uint32_t G53FCapCb(const void *opaque)
-{
-	return ((const G53FState *)opaque)->ring.capacity;
-}
-
-static SparkStatus G53FOpen(const SparkDrafterModuleLane *lane, void **state_out, SparkDrafterModuleBind *bind)
-{
-	G53FState *state = (G53FState *)calloc(1u, sizeof(*state));
-	return DsparkDrafterOpen(lane, G53F_SEQUENCE_BYTES, "lane %s has a context cap below one sequence's window",
-		"lane %s: the pack %s is not a GLM-5.3-Flash DFlash2 pack this module reads", true, state_out, bind, state,
-		state != 0 ? &state->pack : 0, state != 0 ? &state->stream : 0, G53FClose, G53FInitCb, G53FCapCb);
-}
+SPARK_DRAFT_STAGE_RING_OPEN(G53F, G53FState, G53F_SEQUENCE_BYTES, "lane %s: the pack %s is not a GLM-5.3-Flash DFlash2 pack this module reads", G53FClose, G53FInitCb)
 
 static SparkStatus G53FCopyCb(DsparkRingSequence *dst, const DsparkRingSequence *src, uint32_t slot, uint32_t n, void *ctx)
 {
 	return DsparkRingCopyKvRange(G53F_LAYERS, G53F_KV_HEADS, G53F_COLUMNS, G53F_HEAD_DIM, dst, src, slot, n, ((G53FState *)ctx)->stream);
 }
 
-typedef struct G53FReplayCtx
-{
-	G53FState *state;
-	uint32_t splits;
-} G53FReplayCtx;
+typedef struct G53FReplayCtx { G53FState *state; uint32_t splits; } G53FReplayCtx;
 
 static SparkStatus G53FReplayCb(void *opaque)
 {
 	G53FReplayCtx *rc = (G53FReplayCtx *)opaque;
 	SparkStatus inner = G53FRunForward(rc->state, G53F_LAYERS, rc->splits);
-	if ( inner == SPARK_STATUS_OK )
-		inner = G53FHeads(rc->state);
-	return inner;
+	return inner == SPARK_STATUS_OK ? G53FHeads(rc->state) : inner;
 }
 
 static SparkStatus G53FPropose(void *opaque, const SparkDraftServerRequest *request, SparkDraftBridgeNode *nodes, uint32_t capacity, uint32_t *count)
 {
 	G53FState *state = (G53FState *)opaque;
-	const uint32_t source = request->speculator_mask & (~request->speculator_mask + 1u);
-	const uint64_t first = request->position > G53F_SLIDING - 1u ? request->position - (G53F_SLIDING - 1u) : 0u;
-	const uint32_t requested = request->depth < request->max_depth ? request->depth : request->max_depth;
-	const uint32_t limit = request->node_capacity != 0u && request->node_capacity < capacity ? request->node_capacity : capacity;
-	uint32_t drafts = requested, splits = 0u;
 	DsparkRingSequence *sequence = 0;
-	uint64_t checked = first;
-	SparkStatus status;
-	*count = 0u;
-	if ( limit == 0u )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	status = DsparkRingPrepareProposeContext(&state->ring, request, first, state->stream, &sequence, &checked, G53FCopyCb, state);
-	if ( status != SPARK_STATUS_OK )
-		return status;
-	drafts = drafts < G53F_DRAFTS ? drafts : G53F_DRAFTS;
-	drafts = drafts < limit - 1u ? drafts : limit - 1u;
+	SparkDraftProposePlan plan;
+	uint32_t splits = 0u;
+	SparkStatus status = SparkDraftStageProposeRingBegin(&state->ring, request, request->position > G53F_SLIDING - 1u ? request->position - (G53F_SLIDING - 1u) : 0u,
+		G53F_DRAFTS, capacity, state->stream, G53FCopyCb, state, &sequence, &plan, count);
+	if ( status != SPARK_STATUS_OK ) return status;
+	status = G53FPrepare(state, sequence, request->anchor_token_id, request->position, plan.checked, &request->sampling, plan.tree, &splits);
+	if ( status == SPARK_STATUS_OK )
 	{
-		const uint32_t tree = limit > (requested > drafts ? requested : drafts) + 1u ? 1u : 0u;
-		status = G53FPrepare(state, sequence, request->anchor_token_id, request->position, checked, &request->sampling, tree, &splits);
-		if ( status == SPARK_STATUS_OK )
-		{
-			G53FReplayCtx rc = { state, splits };
-			status = SparkDrafterGraphRun(&state->graphs, state->stream, (uint64_t)splits, G53FReplayCb, &rc);
-		}
-		status = DsparkSettle(state->stream, status);
-		if ( status != SPARK_STATUS_OK )
-			return status;
-		{
-			const G53FPicks *p = state->forward.host_picks;
-			*count = DsparkPackGridTree(request->anchor_token_id, source, p->tokens, p->scores, &p->branch_tokens[0][0], &p->branch_scores[0][0],
-				G53F_BRANCH_LEN, tree, drafts, requested, limit, nodes);
-		}
+		G53FReplayCtx rc = { state, splits };
+		status = SparkDrafterGraphRun(&state->graphs, state->stream, (uint64_t)splits, G53FReplayCb, &rc);
+	}
+	status = DsparkSettle(state->stream, status);
+	if ( status != SPARK_STATUS_OK ) return status;
+	{
+		const G53FPicks *p = state->forward.host_picks;
+		*count = DsparkPackGridTree(request->anchor_token_id, plan.source, p->tokens, p->scores, &p->branch_tokens[0][0], &p->branch_scores[0][0],
+			G53F_BRANCH_LEN, plan.tree, plan.drafts, plan.requested, plan.limit, nodes);
 	}
 	return SPARK_DRAFTER_MODULE_PROPOSE_DRAFTS;
 }
 
-static const SparkDrafterModuleInterface g53f_interface = {
-	SPARK_DRAFTER_MODULE_ABI_VERSION, (uint32_t)sizeof(SparkDrafterModuleInterface), "glm53-flash-dflash2",
-	G53FOpen, G53FIngest, G53FPropose, G53FClose,
-};
-
-__attribute__((visibility("default"))) const SparkDrafterModuleInterface *spark_drafter_module_interface(void)
-{
-	return &g53f_interface;
-}
-
-__attribute__((visibility("default"))) SparkStatus spark_glm53_flash_dflash2_cache(void *opaque, uint64_t sequence_id, uint32_t layer,
-	uint16_t *keys, uint16_t *values, int64_t *positions)
-{
-	G53FState *state = (G53FState *)opaque;
-	if ( state == 0 )
-		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	return DsparkRingCacheReadback(&state->ring, G53F_LAYERS, G53F_LAYER_KV, sequence_id, layer, keys, values, positions);
-}
+SPARK_DRAFT_STAGE_EXPORT(g53f, "glm53-flash-dflash2", G53FOpen, G53FIngest, G53FPropose, G53FClose)
+SPARK_DRAFT_STAGE_RING_CACHE_EXPORT(spark_glm53_flash_dflash2_cache, G53FState, G53F_LAYERS, G53F_LAYER_KV)
 
 static SparkStatus G53FRunDiag(G53FState *state, uint64_t sequence_id, uint32_t anchor, uint64_t position, uint32_t layers, SparkStatus missing)
 {

@@ -481,9 +481,9 @@ static inline SparkStatus MotifRoutedMlp(MotifState *state, MotifFrame *frame, u
 		status = MotifOwnedMlp(state, frame, layer, w->shared_gate_up, w->shared_down, w->shared_poly, MO_EXPERT_INTER, state->shared_out);
 	if ( status == SPARK_STATUS_OK )
 	{
-		(void)LmMoeLocalWeightedFinalizeLaunch(state->expert_out, state->route_packed_row, state->route_expert, state->route_weight,
+		const SparkGpuError err = LmMoeLocalWeightedFinalizeLaunch(state->expert_out, state->route_packed_row, state->route_expert, state->route_weight,
 			w->owner != 0u ? state->shared_out : (const uint16_t *)0, state->partial, rows, MO_TOP_K, MO_LOCAL_EXPERTS, MO_HIDDEN, stream);
-		status = MotifCheck(LM_LAUNCH_OK, "experts finalize", layer);
+		status = MotifCheck(err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH, "experts finalize", layer);
 	}
 	CudaStageLayerDone(MotifBaseC(state), layer);
 	return status;
@@ -544,26 +544,13 @@ static inline SparkStatus MotifStepEnd(void *model, void *frame_void, SparkStatu
 	return status == SPARK_STATUS_OK ? MotifHyperEnd((MotifState *)model, (MotifFrame *)frame_void) : status;
 }
 
-static inline SparkStatus MotifStep(void *model, const SparkStageRunnerStep *step, void *stream)
-{
-	MotifFrame frame;
-	SparkStatus status = MotifStepBegin(model, step, &frame, stream);
-	if ( status != SPARK_STATUS_OK )
-		return status;
-	for ( uint32_t index = 0u; index < MO_LAYERS && status == SPARK_STATUS_OK; ++index )
-		status = MotifRunLayer((MotifState *)model, &frame, index);
-	return MotifStepEnd(model, &frame, status, stream);
-}
+CUDA_STAGE_DEFINE_STEP(MotifStep, MotifStepBegin, MotifStepLayer, MotifStepEnd, MotifFrame, MO_LAYERS)
 
 static inline SparkStatus MotifKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
 {
 	MotifState *state = (MotifState *)model;
-	const SparkStatus status = CudaStageKeepRowsCheck(MotifBaseC(state), step, kept);
-	if ( status != SPARK_STATUS_OK || step->tree == 0u )
-		return status;
-	CudaStageKeepMoveViewsC(MO_KV_PAGE_SLOTS, MO_KV_PAGE_BYTES, MO_KV_SLOT_BYTES,
-		MotifBaseC(state), state->views, MO_LAYERS, MO_SLOT, step->rows, step, kept, (SparkGpuStream)stream_void, true);
-	return CudaStageLaunched();
+	return CudaStageKeepMoveTwoViewsC(MO_KV_PAGE_SLOTS, MO_KV_SLOT_BYTES, state->views, MO_LAYERS, MO_SLOT,
+		0u, (const LmKvShardView *)0, 0u, 0u, MotifBaseC(state), step, kept, stream_void, true);
 }
 
 static inline uint64_t MotifPlan(void *model, uint8_t *base_ptr, uint32_t lane)
@@ -613,7 +600,6 @@ static inline uint64_t MotifPlan(void *model, uint8_t *base_ptr, uint32_t lane)
 		{ (void **)&state->mlp_act, rows * MO_DENSE_INTER * b },
 		{ (void **)&state->shared_out, rows * MO_HIDDEN * b },
 		{ (void **)&state->full_inv_freq, lane == 0u ? (MO_ROPE / 2u) * sizeof(float) : 0u },
-		{ (void **)&st->kv_error, lane == 0u ? sizeof(LmKvAccessError) : 0u },
 	};
 	return CUDA_STAGE_PLACE(plan, base_ptr);
 }

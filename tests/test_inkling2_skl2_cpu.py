@@ -62,6 +62,9 @@ def main():
         "ink2_sconv_dynamic_par",
         "ink2_sconv_save_state",
         "ink2_gqa_rel_sink",
+        "ink2_gqa_rel_sink_tree",
+        "ink2_sconv_static_tree",
+        "ink2_sconv_dynamic_tree",
         "ink2_gqa_rel_sink_splitk",
         "ink2_gqa_rel_sink_reduce",
         "ink2_gqa_rel_sink_prefill",
@@ -90,7 +93,7 @@ def main():
         "ink2_moe_mxfp8_mma_w2_m64",
     ]
     _, fns, _ = skl2_ast_c99.compile_and_load([("skl2/kernels/inkling2.skl2", all_kernels)])
-    assert len(fns) == 39
+    assert len(fns) == 42
 
     # 1. ink2_rmsnorm_{bf16_to_f32,f32_to_bf16,f32_to_f32}
     rows, hidden, eps = 3, 256, 1e-6
@@ -272,7 +275,47 @@ def main():
     fns["ink2_sconv_dynamic"]((w_dim + 255) // 256, 1, 1, 0, px_p, dsw_p, pdw_p, pdst_ref_p, psrb_p, psri_p, rs_p, 0, pdso_ref_p, 1, w_dim, kv_h, hd_c, 1, inv_s9)
     fns["ink2_sconv_dynamic_par"]((w_dim + 255) // 256, (p_len + 31) // 32, 1, 0, px_p, dsw_p, pdw_p, pdst_par_p, psrb_p, psri_p, rs_p, pdso_par_p, w_dim, kv_h, hd_c, inv_s9)
     assert_close("ink2_sconv_dynamic_par.out", read_bf16_buf(pdso_par_b), read_bf16_buf(pdso_ref_b), atol=1e-4, rtol=1e-4)
-    print("  PASS ink2_sconv_{static,dynamic} (+ parallel + save_state)")
+    # 5c. Multi-sequence parallel sconv + save_state (lengths 36, 2, 1)
+    ms_len = 39
+    mx_b, mx_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(ms_len * w_dim)])
+    msrb_b, msrb_p = make_u32_buf([0, 36, 38, 39])
+    msri_b, msri_p = make_u32_buf(list(range(ms_len)))
+    mrs_b, mrs_p = make_u32_buf([0, 1, 2])
+    mst_ref_b, mst_ref_p = make_f32_buf([rng.uniform(-0.5, 0.5) for _ in range(3 * w_dim * 3)])
+    mst_par_b, mst_par_p = make_f32_buf(list(mst_ref_b))
+    mso_ref_b, mso_ref_p = make_bf16_buf([0.0] * (ms_len * w_dim))
+    mso_par_b, mso_par_p = make_bf16_buf([0.0] * (ms_len * w_dim))
+    fns["ink2_sconv_static"]((w_dim + 255) // 256, 3, 1, 0, mx_p, sw_p, mst_ref_p, msrb_p, msri_p, mrs_p, 0, mso_ref_p, 3, w_dim, 1, inv_s5)
+    fns["ink2_sconv_static_par"]((w_dim + 255) // 256, (ms_len + 31) // 32, 3, 0, mx_p, sw_p, mst_par_p, msrb_p, msri_p, mrs_p, mso_par_p, w_dim, inv_s5)
+    fns["ink2_sconv_save_state"]((w_dim + 255) // 256, 3, 1, 0, mx_p, mst_par_p, msrb_p, msri_p, mrs_p, w_dim, 1)
+    assert_close("ink2_sconv_static_par.multiseq", read_bf16_buf(mso_par_b), read_bf16_buf(mso_ref_b), atol=1e-4, rtol=1e-4)
+    assert_close("ink2_sconv_save_state.multiseq", list(mst_par_b), list(mst_ref_b), atol=1e-5, rtol=1e-5)
+    # 5d. Tree sconv static & dynamic: root=0, branch A: 0->1->2, branch B: 0->3->4
+    tx_b, tx_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(5 * w_dim)])
+    tdw_b, tdw_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(5 * kv_h * 4)])
+    tsrb_b, tsrb_p = make_u32_buf([0, 5])
+    tsri_b, tsri_p = make_u32_buf([0, 1, 2, 3, 4])
+    tpar_b, tpar_p = make_u32_buf([0xFFFFFFFF, 0, 1, 0, 3])
+    tst_init = [rng.uniform(-0.5, 0.5) for _ in range(2 * w_dim * 3)]
+    tst_b, tst_p = make_f32_buf(tst_init)
+    tso_b, tso_p = make_bf16_buf([0.0] * (5 * w_dim))
+    tdso_b, tdso_p = make_bf16_buf([0.0] * (5 * w_dim))
+    fns["ink2_sconv_static_tree"]((w_dim + 255) // 256, 1, 1, 0, tx_p, sw_p, tst_p, tsrb_p, tsri_p, rs_p, tpar_p, tso_p, w_dim, inv_s5)
+    fns["ink2_sconv_dynamic_tree"]((w_dim + 255) // 256, 1, 1, 0, tx_p, dsw_p, tdw_p, tst_p, tsrb_p, tsri_p, rs_p, tpar_p, tdso_p, w_dim, kv_h, hd_c, inv_s9)
+    for b_idx, b_rows in enumerate([[0, 1, 2], [0, 3, 4]]):
+        bsrb_b, bsrb_p = make_u32_buf([0, 3])
+        bsri_b, bsri_p = make_u32_buf(b_rows)
+        bst_b, bst_p = make_f32_buf(tst_init)
+        bso_b, bso_p = make_bf16_buf([0.0] * (5 * w_dim))
+        bdso_b, bdso_p = make_bf16_buf([0.0] * (5 * w_dim))
+        fns["ink2_sconv_static"]((w_dim + 255) // 256, 1, 1, 0, tx_p, sw_p, bst_p, bsrb_p, bsri_p, rs_p, 0, bso_p, 1, w_dim, 0, inv_s5)
+        fns["ink2_sconv_dynamic"]((w_dim + 255) // 256, 1, 1, 0, tx_p, dsw_p, tdw_p, bst_p, bsrb_p, bsri_p, rs_p, 0, bdso_p, 1, w_dim, kv_h, hd_c, 0, inv_s9)
+        t_got, b_ref = read_bf16_buf(tso_b), read_bf16_buf(bso_b)
+        td_got, bd_ref = read_bf16_buf(tdso_b), read_bf16_buf(bdso_b)
+        for r in b_rows:
+            assert_close(f"ink2_sconv_static_tree.b{b_idx}.r{r}", t_got[r * w_dim:(r + 1) * w_dim], b_ref[r * w_dim:(r + 1) * w_dim], atol=1e-4, rtol=1e-4)
+            assert_close(f"ink2_sconv_dynamic_tree.b{b_idx}.r{r}", td_got[r * w_dim:(r + 1) * w_dim], bd_ref[r * w_dim:(r + 1) * w_dim], atol=1e-4, rtol=1e-4)
+    print("  PASS ink2_sconv_{static,dynamic} (+ parallel multiseq + save_state + tree)")
 
     # 6. ink2_kv_store_bf16 + ink2_gqa_rel_sink
     seq_len = 5
@@ -366,7 +409,36 @@ def main():
     fns["ink2_gqa_rel_sink_splitk"](2, 8, 32, 0, kv_blob_p2, q2_p, rel2_p, rp_p, sor_tail_p, ctx2_p, rpos_tail_p, sp2_p, 2, 0, rel_ext, qk_scale)
     fns["ink2_gqa_rel_sink_reduce"](2, 24, 1, 0, sp2_p, sink2_p, gate2_p, ao2_sk_p, 2)
     assert_close("ink2_gqa_rel_sink_splitk+reduce (ctx=70 2-page)", read_bf16_buf(ao2_sk_b), read_bf16_buf(ao2_sk_ref_b), atol=2e-2, rtol=2e-2)
-    print("  PASS ink2_kv_store_bf16 + ink2_gqa_rel_sink (+ splitk32 2-page + REAL hmma16816 ink2_fa_prefill_tc!)")
+    # 6d. ink2_gqa_rel_sink_tree: prefix [0,1,2], branch A at slots [3,4], branch B at slots [5,6] (pos [3,4], fork=3, off=2)
+    tkv_pool = (ctypes.c_uint16 * (64 * 2 * kv_w))()
+    tkv_blob, tkv_blob_p = make_kv_view_blob(ctypes.addressof(tkv_pool), pt_p, 1, 1, 1)
+    tk_b, tk_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(7 * kv_w)])
+    tv_b, tv_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(7 * kv_w)])
+    tsor7_b, tsor7_p = make_u32_buf([0] * 7)
+    tslot7_b, tslot7_p = make_u32_buf([0, 1, 2, 3, 4, 5, 6])
+    fns["ink2_kv_store_bf16"](7, 1, 1, 0, tkv_blob_p, tk_p, tv_p, tsor7_p, tslot7_p, 7, kv_w)
+    tq_b, tq_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(2 * 24 * 128)])
+    trel_b, trel_p = make_bf16_buf([rng.uniform(-0.5, 0.5) for _ in range(2 * 24 * 16)])
+    tsink_b, tsink_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(2 * 24)])
+    tgate_b, tgate_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(2 * 24 * 128)])
+    tsor2_b, tsor2_p = make_u32_buf([0, 0])
+    tctx_b, tctx_p = make_u32_buf([5])
+    trpos2_b, trpos2_p = make_u32_buf([3, 4])
+    tfk2_b, tfk2_p = make_u32_buf([3, 3])
+    tsoff2_b, tsoff2_p = make_u32_buf([2, 2])
+    tao_b, tao_p = make_bf16_buf([0.0] * (2 * 24 * 128))
+    fns["ink2_gqa_rel_sink_tree"](2, 8, 1, 0, tkv_blob_p, tq_p, trel_p, rp_p, tsink_p, tgate_p, tsor2_p, tctx_p, trpos2_p, tfk2_p, tsoff2_p, tao_p, 2, win, rel_ext, qk_scale)
+    # Compare against linear KV containing slots [0,1,2,5,6] at [0,1,2,3,4]
+    tkf, tvf = read_bf16_buf(tk_b), read_bf16_buf(tv_b)
+    lk_b, lk_p = make_bf16_buf([tkf[s * kv_w + i] for s in [0, 1, 2, 5, 6] for i in range(kv_w)])
+    lv_b, lv_p = make_bf16_buf([tvf[s * kv_w + i] for s in [0, 1, 2, 5, 6] for i in range(kv_w)])
+    lkv_pool = (ctypes.c_uint16 * (64 * 2 * kv_w))()
+    lkv_blob, lkv_blob_p = make_kv_view_blob(ctypes.addressof(lkv_pool), pt_p, 1, 1, 1)
+    fns["ink2_kv_store_bf16"](5, 1, 1, 0, lkv_blob_p, lk_p, lv_p, sor_p, rpos_p, 5, kv_w)
+    lao_b, lao_p = make_bf16_buf([0.0] * (2 * 24 * 128))
+    fns["ink2_gqa_rel_sink"](2, 8, 1, 0, lkv_blob_p, tq_p, trel_p, rp_p, tsink_p, tgate_p, tsor2_p, tctx_p, trpos2_p, lao_p, 2, win, rel_ext, qk_scale)
+    assert_close("ink2_gqa_rel_sink_tree", read_bf16_buf(tao_b), read_bf16_buf(lao_b), atol=1e-4, rtol=1e-4)
+    print("  PASS ink2_kv_store_bf16 + ink2_gqa_rel_sink (+ splitk32 2-page + tree + REAL hmma16816 ink2_fa_prefill_tc!)")
 
     # 7. ink2_moe_route_f32
     exps, tk, rscale = 128, 8, 8.0
@@ -605,7 +677,7 @@ def main():
         fns[kname](g_cnt * (g_n // 128), 1, 1, 0, xw2[1], xw2[3], xw2[1], xw2[3], inter_pk_p, out_p, grp_offs_p, src_tok_p, g_cnt, g_k, g_n, 0.0, 0.0)
         assert_close(kname, read_bf16_buf(out_b), exp_x_w2, atol=6e-2, rtol=3e-2)
     print("  PASS ink2_moe_mxfp8_mma_{w1w3,w2}_{m16,m32,m64} (REAL hmma16816_bf16!)")
-    print("ALL 39 Inkling-2 skl2 kernels (NVFP4 + MXFP8 + Tensor Core MMA m16/m32/m64 + FlashAttention-2 TC + SplitK32 + ParSConv) CPU-VERIFIED!")
+    print("ALL 42 Inkling-2 skl2 kernels (NVFP4 + MXFP8 + Tensor Core MMA m16/m32/m64 + FlashAttention-2 TC + SplitK32 + ParSConv + Tree) CPU-VERIFIED!")
 
 
 if __name__ == "__main__":
