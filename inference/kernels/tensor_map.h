@@ -1,4 +1,3 @@
-
 #ifndef LM_TENSOR_MAP_H
 #define LM_TENSOR_MAP_H
 
@@ -32,125 +31,46 @@ typedef struct LmTensorMaprequest
 	const void *global_address;
 	uint64_t rows,columns,groups;
 	uint32_t box_rows,box_columns,element_bits;
-}
-LmTensorMapRequest;
+} LmTensorMapRequest;
 
 typedef struct LmTensorMapplan
 {
 	uint32_t rank;
-	uint64_t global_dimension[LM_TM_MAX_RANK];
-	uint64_t global_stride_bytes[LM_TM_MAX_RANK];
-	uint32_t box_dimension[LM_TM_MAX_RANK];
-	uint32_t element_stride[LM_TM_MAX_RANK];
+	uint64_t global_dimension[LM_TM_MAX_RANK],global_stride_bytes[LM_TM_MAX_RANK];
+	uint32_t box_dimension[LM_TM_MAX_RANK],element_stride[LM_TM_MAX_RANK];
 	uint32_t swizzle_bytes;
 	uint64_t row_bytes,box_bytes;
-}
-LmTensorMapPlan;
+} LmTensorMapPlan;
 
-static uint64_t LmTensorMapBytes(uint64_t elements, uint32_t element_bits)
+static inline uint64_t LmTensorMapBytes(uint64_t elements, uint32_t element_bits) { return (elements * (uint64_t)element_bits) / 8u; }
+
+static inline uint32_t LmTensorMapBoxSwizzleBytes(uint32_t b) { return (b == 128u || b == 64u || b == 32u) ? b : 0u; }
+
+static inline int32_t LmTensorMapPlanBuild(const LmTensorMapRequest *r, LmTensorMapPlan *plan)
 {
-	return((elements * (uint64_t)element_bits) / 8u);
-}
-
-static uint32_t LmTensorMapBoxSwizzleBytes(uint32_t box_column_bytes)
-{
-    if (box_column_bytes == 128u)
-    {
-        return 128u;
-    }
-    if (box_column_bytes == 64u)
-    {
-        return 64u;
-    }
-    if (box_column_bytes == 32u)
-    {
-        return 32u;
-    }
-    return 0u;
-}
-
-static int32_t LmTensorMapPlanBuild(
-    const LmTensorMapRequest *request,
-    LmTensorMapPlan *plan)
-{
-    uint64_t column_bytes;
-    uint32_t box_column_bytes;
-    uint32_t index;
-    uint32_t swizzle_bytes;
-
-    if (request == 0 || plan == 0 || request->global_address == 0)
-    {
-        return LM_TM_ERR_NULL;
-    }
-    if (request->element_bits != LM_TM_BITS_BF16 &&
-        request->element_bits != LM_TM_BITS_FP8 &&
-        request->element_bits != LM_TM_BITS_INT7 &&
-        request->element_bits != LM_TM_BITS_INT6 &&
-        request->element_bits != LM_TM_BITS_NVFP4)
-    {
-        return LM_TM_ERR_BITS;
-    }
-    if (request->groups == 0u || request->rows == 0u ||
-        request->columns == 0u)
-    {
-        return LM_TM_ERR_RANK;
-    }
-    if (((request->columns * (uint64_t)request->element_bits) % 8u) != 0u)
-    {
-        return LM_TM_ERR_ODD_COLUMNS;
-    }
-    if (((request->box_columns * request->element_bits) % 8u) != 0u)
-    {
-        return LM_TM_ERR_BOX_ODD;
-    }
-
-    column_bytes = LmTensorMapBytes(
-        request->columns,
-        request->element_bits);
-    box_column_bytes = (uint32_t)LmTensorMapBytes(
-        request->box_columns,
-        request->element_bits);
-    swizzle_bytes = request->element_bits == LM_TM_BITS_INT6 ||
-        request->element_bits == LM_TM_BITS_INT7 ? 0u :
-        LmTensorMapBoxSwizzleBytes(box_column_bytes);
-
-    if ((column_bytes % LM_TM_ALIGNMENT) != 0u)
-    {
-        return LM_TM_ERR_ROW_SWIZZLE;
-    }
-    if (swizzle_bytes == 0u && request->element_bits != LM_TM_BITS_INT6 &&
-        request->element_bits != LM_TM_BITS_INT7 &&
-        box_column_bytes != 16u)
-    {
-        return LM_TM_ERR_BOX_ALIGN;
-    }
-    if ((uint64_t)box_column_bytes > column_bytes)
-    {
-        return LM_TM_ERR_BOX_EXCEEDS;
-    }
-    if ((((uintptr_t)request->global_address) % LM_TM_ALIGNMENT) != 0u)
-    {
-        return LM_TM_ERR_ADDRESS_ALIGN;
-    }
-
-    memset(plan, 0, sizeof(*plan));
-    plan->rank = request->groups > 1u ? 3u : 2u;
-    plan->global_dimension[0] = column_bytes;
-    plan->global_dimension[1] = request->rows;
-    plan->global_dimension[2] = request->groups;
-    plan->global_stride_bytes[0] = column_bytes;
-    plan->global_stride_bytes[1] = column_bytes * request->rows;
-    plan->box_dimension[0] = box_column_bytes;
-    plan->box_dimension[1] = request->box_rows;
-    plan->box_dimension[2] = 1u;
-    for (index = 0u; index < LM_TM_MAX_RANK; ++index)
-    {
-        plan->element_stride[index] = 1u;
-    }
-    plan->swizzle_bytes = swizzle_bytes;
-    plan->row_bytes = column_bytes;
-    plan->box_bytes = (uint64_t)box_column_bytes * request->box_rows;
-    return LM_TM_OK;
+	uint64_t col_bytes;
+	uint32_t box_col_bytes, swizzle;
+	if ( r == 0 || plan == 0 || r->global_address == 0 ) return LM_TM_ERR_NULL;
+	if ( r->element_bits != LM_TM_BITS_BF16 && r->element_bits != LM_TM_BITS_FP8 && r->element_bits != LM_TM_BITS_INT7 &&
+		r->element_bits != LM_TM_BITS_INT6 && r->element_bits != LM_TM_BITS_NVFP4 ) return LM_TM_ERR_BITS;
+	if ( r->groups == 0u || r->rows == 0u || r->columns == 0u ) return LM_TM_ERR_RANK;
+	if ( ((r->columns * (uint64_t)r->element_bits) % 8u) != 0u ) return LM_TM_ERR_ODD_COLUMNS;
+	if ( ((r->box_columns * r->element_bits) % 8u) != 0u ) return LM_TM_ERR_BOX_ODD;
+	col_bytes = LmTensorMapBytes(r->columns, r->element_bits);
+	box_col_bytes = (uint32_t)LmTensorMapBytes(r->box_columns, r->element_bits);
+	swizzle = (r->element_bits == LM_TM_BITS_INT6 || r->element_bits == LM_TM_BITS_INT7) ? 0u : LmTensorMapBoxSwizzleBytes(box_col_bytes);
+	if ( (col_bytes % LM_TM_ALIGNMENT) != 0u ) return LM_TM_ERR_ROW_SWIZZLE;
+	if ( swizzle == 0u && r->element_bits != LM_TM_BITS_INT6 && r->element_bits != LM_TM_BITS_INT7 && box_col_bytes != 16u ) return LM_TM_ERR_BOX_ALIGN;
+	if ( (uint64_t)box_col_bytes > col_bytes ) return LM_TM_ERR_BOX_EXCEEDS;
+	if ( (((uintptr_t)r->global_address) % LM_TM_ALIGNMENT) != 0u ) return LM_TM_ERR_ADDRESS_ALIGN;
+	memset(plan, 0, sizeof(*plan));
+	plan->rank = r->groups > 1u ? 3u : 2u;
+	plan->global_dimension[0] = col_bytes; plan->global_dimension[1] = r->rows; plan->global_dimension[2] = r->groups;
+	plan->global_stride_bytes[0] = col_bytes; plan->global_stride_bytes[1] = col_bytes * r->rows;
+	plan->box_dimension[0] = box_col_bytes; plan->box_dimension[1] = r->box_rows; plan->box_dimension[2] = 1u;
+	plan->element_stride[0] = 1u; plan->element_stride[1] = 1u; plan->element_stride[2] = 1u;
+	plan->swizzle_bytes = swizzle; plan->row_bytes = col_bytes; plan->box_bytes = (uint64_t)box_col_bytes * r->box_rows;
+	return LM_TM_OK;
 }
 
 #endif
