@@ -32,12 +32,6 @@ static inline int32_t LmKvShardGatherViewWindow(LmKvShardGatherView *view, uint3
 	return 0;
 }
 
-static inline int32_t LmKvShardReplicaViewInitC(LmKvShardReplicaView *v, uint32_t page_slots, uint32_t grows, LmKvView p, SparkKvShard sh)
-{
-	if ( v == 0 || grows == 0u || SparkKvShardValid(sh, page_slots) == 0u || !LmKvViewIsConfigured(p) ) return -1;
-	v->pages = p; v->shard = sh; return 0;
-}
-
 static inline int32_t LmKvShardGatherViewInitC(LmKvShardGatherView *v, uint32_t page_slots, uint32_t grows, LmKvView p, SparkKvShard sh,
 	const uint8_t *keys, const uint32_t *ko, const uint32_t *kc)
 {
@@ -68,12 +62,6 @@ static inline LmKvAnyView LmKvShardGatherToAnyView(LmKvShardGatherView v)
 static inline LmKvAnyView LmKvShardGatherAllToAnyView(LmKvShardGatherAllView v)
 {
 	LmKvAnyView out = { v.pages, v.shard, v.owner_shard, 2u, v.keys, v.rank_stride, v.key_offset, v.key_context, v.key_begin, v.key_end };
-	return out;
-}
-
-static inline LmKvAnyView LmKvShardReplicaToAnyView(LmKvShardReplicaView v)
-{
-	LmKvAnyView out = { v.pages, v.shard, v.shard, 3u, 0, 0u, 0, 0, 0u, LM_KV_SHARD_KEYS_ALL };
 	return out;
 }
 
