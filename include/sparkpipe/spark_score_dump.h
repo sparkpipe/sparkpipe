@@ -25,8 +25,7 @@ extern "C" {
 #define SPARK_SCORE_DUMP_RECORD_ROW UINT32_C(0x31574f52)
 #define SPARK_SCORE_DUMP_RECORD_END UINT32_C(0x31444e45)
 
-typedef struct SparkScoreDumpFileHeader
-{
+typedef struct SparkScoreDumpFileHeader {
 	char magic[8];
 	uint32_t version;
 	uint32_t header_bytes;
@@ -43,8 +42,7 @@ typedef struct SparkScoreDumpFileHeader
 	uint8_t tier2_sha256[32];
 } SparkScoreDumpFileHeader;
 
-typedef struct SparkScoreDumpRowRecord
-{
+typedef struct SparkScoreDumpRowRecord {
 	uint32_t record_kind;
 	uint32_t flags;
 	uint64_t key;
@@ -60,8 +58,7 @@ typedef struct SparkScoreDumpRowRecord
 	float top_logits[SPARK_SCORE_DUMP_TOP_K];
 } SparkScoreDumpRowRecord;
 
-typedef struct SparkScoreDumpEndRecord
-{
+typedef struct SparkScoreDumpEndRecord {
 	uint32_t record_kind;
 	uint32_t reserved;
 	uint64_t row_count;
@@ -73,8 +70,7 @@ typedef struct SparkScoreDumpEndRecord
 	uint64_t skipped_wave_count;
 } SparkScoreDumpEndRecord;
 
-typedef struct SparkScoreDumpStats
-{
+typedef struct SparkScoreDumpStats {
 	float local_max;
 	uint32_t flags;
 	double local_sum_exp;
@@ -82,16 +78,14 @@ typedef struct SparkScoreDumpStats
 	float top_logits[SPARK_SCORE_DUMP_TOP_K];
 } SparkScoreDumpStats;
 
-typedef struct SparkScoreDumpProbeHeader
-{
+typedef struct SparkScoreDumpProbeHeader {
 	char magic[8];
 	uint32_t version;
 	uint32_t id_width;
 	uint64_t entry_count;
 } SparkScoreDumpProbeHeader;
 
-typedef struct SparkScoreDumpTable
-{
+typedef struct SparkScoreDumpTable {
 	uint8_t *bytes;
 	uint64_t byte_count;
 	uint64_t entry_count;
@@ -100,8 +94,7 @@ typedef struct SparkScoreDumpTable
 	uint8_t sha256[32];
 } SparkScoreDumpTable;
 
-typedef struct SparkScoreDumpKeys
-{
+typedef struct SparkScoreDumpKeys {
 	uint64_t *keys;
 	uint32_t *known;
 	uint64_t *sequences;
@@ -109,8 +102,7 @@ typedef struct SparkScoreDumpKeys
 	uint32_t position_count;
 } SparkScoreDumpKeys;
 
-typedef struct SparkScoreDumpConfig
-{
+typedef struct SparkScoreDumpConfig {
 	const char *directory;
 	const char *probe_path;
 	const char *tier2_path;
@@ -123,8 +115,7 @@ typedef struct SparkScoreDumpConfig
 	uint32_t position_count;
 } SparkScoreDumpConfig;
 
-typedef struct SparkScoreDumpWriter
-{
+typedef struct SparkScoreDumpWriter {
 	FILE *rows;
 	FILE *tier2;
 	SparkScoreDumpFileHeader header;

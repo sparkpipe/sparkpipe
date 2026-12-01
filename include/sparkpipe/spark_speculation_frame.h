@@ -25,23 +25,20 @@ extern "C" {
 #define SPARK_SPECULATION_FRAME_BATCH_LANES 64u
 #define SPARK_SPECULATION_FRAME_STALE_FRAMES 64u
 
-typedef struct SparkSpeculationHazard
-{
+typedef struct SparkSpeculationHazard {
 	float risk[SPARK_SPECULATION_FRAME_DEPTH_BUCKETS];
 	float events[SPARK_SPECULATION_FRAME_DEPTH_BUCKETS];
 	uint32_t frames;
 } SparkSpeculationHazard;
 
-typedef struct SparkSpeculationCost
-{
+typedef struct SparkSpeculationCost {
 	float ns;
 	float rows;
 	float samples;
 	uint64_t seen;
 } SparkSpeculationCost;
 
-typedef struct SparkSpeculationFrameModel
-{
+typedef struct SparkSpeculationFrameModel {
 	SparkSpeculationHazard classes[SPARK_SPECULATION_FRAME_CLASSES];
 	SparkSpeculationCost frame[SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS][SPARK_SPECULATION_FRAME_ROW_BUCKETS];
 	SparkSpeculationCost token[SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS];
@@ -53,8 +50,7 @@ typedef struct SparkSpeculationFrameModel
 	uint32_t batch_lanes[SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS];
 } SparkSpeculationFrameModel;
 
-typedef struct SparkSpeculationFrameRequest
-{
+typedef struct SparkSpeculationFrameRequest {
 	uint32_t feasible;
 	uint32_t minimum;
 	uint32_t context;
@@ -67,8 +63,7 @@ typedef struct SparkSpeculationFrameRequest
 	float cost_cap_ns;
 } SparkSpeculationFrameRequest;
 
-typedef struct SparkSpeculationFrameChoice
-{
+typedef struct SparkSpeculationFrameChoice {
 	uint32_t drafts;
 	uint32_t probe;
 	float expected_tokens;

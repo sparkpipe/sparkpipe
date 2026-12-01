@@ -8,8 +8,7 @@
 extern "C" {
 #endif
 
-typedef struct SparkNvrmResourceCounts
-{
+typedef struct SparkNvrmResourceCounts {
 	uint64_t rm_objects;
 	uint32_t shared_memory;
 	uint32_t reservations;

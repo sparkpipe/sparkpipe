@@ -13,8 +13,7 @@ extern "C" {
 #define SPARK_WEIGHTD_KV_POOL_ATTACH_TIMEOUT_NS 240000000000ull
 #define SPARK_WEIGHTD_KV_POOL_MINIMUM_POLL_NS 50000000ull
 
-typedef struct SparkWeightdKvPoolMapping
-{
+typedef struct SparkWeightdKvPoolMapping {
     SparkWeightdClient *client;
     void *device_base;
     uint64_t device_bytes;
@@ -34,8 +33,7 @@ typedef struct SparkWeightdKvPoolMapping
     uint32_t external_reservation;
 } SparkWeightdKvPoolMapping;
 
-typedef struct SparkWeightdKvSharedMapping
-{
+typedef struct SparkWeightdKvSharedMapping {
     SparkWeightdClient *client;
     void *device_base;
     uint64_t pool_generation;

@@ -14,8 +14,7 @@ extern "C" {
 
 typedef struct SparkNvrmModule SparkNvrmModule;
 
-typedef struct SparkNvrmDim
-{
+typedef struct SparkNvrmDim {
 	unsigned int x;
 	unsigned int y;
 	unsigned int z;

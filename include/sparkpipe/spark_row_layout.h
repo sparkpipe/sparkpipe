@@ -4,26 +4,18 @@
 
 #include "sparkpipe/spark_status.h"
 
-typedef SparkStatus (*SparkRowLayoutLaneOrdinalFunction)(
-	void *context,
-	uint32_t lane_id,
-	uint32_t *ordinal_out);
+typedef SparkStatus (*SparkRowLayoutLaneOrdinalFunction)(void *context, uint32_t lane_id, uint32_t *ordinal_out);
 
-typedef struct SparkRowLayoutDenseLaneContext
-{
+typedef struct SparkRowLayoutDenseLaneContext {
 	uint32_t lane_count;
 } SparkRowLayoutDenseLaneContext;
 
-typedef struct SparkRowLayoutDirectLaneContext
-{
+typedef struct SparkRowLayoutDirectLaneContext {
 	const uint32_t *ordinals;
 	uint32_t capacity;
 } SparkRowLayoutDirectLaneContext;
 
-static inline SparkStatus SparkRowLayoutDenseLaneOrdinal(
-	void *context,
-	uint32_t lane_id,
-	uint32_t *ordinal_out)
+static inline SparkStatus SparkRowLayoutDenseLaneOrdinal(void *context, uint32_t lane_id, uint32_t *ordinal_out)
 {
 	const SparkRowLayoutDenseLaneContext *dense;
 	dense = (const SparkRowLayoutDenseLaneContext *)context;
@@ -33,23 +25,17 @@ static inline SparkStatus SparkRowLayoutDenseLaneOrdinal(
 	return(SPARK_STATUS_OK);
 }
 
-static inline SparkStatus SparkRowLayoutDirectLaneMapInitialize(
-	SparkRowLayoutDirectLaneContext *context,
-	uint32_t *ordinals,
-	uint32_t capacity,
-	const uint32_t *lane_ids,
-	uint32_t lane_count)
+static inline SparkStatus SparkRowLayoutDirectLaneMapInitialize(SparkRowLayoutDirectLaneContext *context,
+	uint32_t *ordinals, uint32_t capacity, const uint32_t *lane_ids, uint32_t lane_count)
 {
 	uint32_t index,lane;
 	if ( context == 0 || ordinals == 0 || capacity == 0u || lane_ids == 0 || lane_count == 0u || lane_count > capacity )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
 	for (index=0u; index<capacity; index++)
 		ordinals[index] = UINT32_MAX;
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		index = lane_ids[lane];
-		if ( index >= capacity || ordinals[index] != UINT32_MAX )
-			return(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( index >= capacity || ordinals[index] != UINT32_MAX ) return(SPARK_STATUS_INVALID_ARGUMENT);
 		ordinals[index] = lane;
 	}
 	context->ordinals = ordinals;
@@ -57,10 +43,7 @@ static inline SparkStatus SparkRowLayoutDirectLaneMapInitialize(
 	return(SPARK_STATUS_OK);
 }
 
-static inline SparkStatus SparkRowLayoutDirectLaneOrdinal(
-	void *context,
-	uint32_t lane_id,
-	uint32_t *ordinal_out)
+static inline SparkStatus SparkRowLayoutDirectLaneOrdinal(void *context, uint32_t lane_id, uint32_t *ordinal_out)
 {
 	const SparkRowLayoutDirectLaneContext *direct;
 	direct = (const SparkRowLayoutDirectLaneContext *)context;
@@ -70,34 +53,26 @@ static inline SparkStatus SparkRowLayoutDirectLaneOrdinal(
 	return(SPARK_STATUS_OK);
 }
 
-static inline SparkStatus SparkRowLayoutValidateRoundMajor(
-	uint32_t row_count,
-	uint32_t lane_count,
-	const uint32_t *row_lane_ids,
-	SparkRowLayoutLaneOrdinalFunction ordinal_function,
-	void *ordinal_context,
-	uint32_t *occurrence_counts,
-	uint32_t *last_rows)
+static inline SparkStatus SparkRowLayoutValidateRoundMajor(uint32_t row_count,
+	uint32_t lane_count, const uint32_t *row_lane_ids,
+	SparkRowLayoutLaneOrdinalFunction ordinal_function, void *ordinal_context,
+	uint32_t *occurrence_counts, uint32_t *last_rows)
 {
 	uint32_t lane,ordinal,previous_ordinal,previous_wave,row,wave;
 	SparkStatus status;
 	if ( row_count < lane_count || lane_count == 0u || row_lane_ids == 0 || ordinal_function == 0 || occurrence_counts == 0 || last_rows == 0 )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		occurrence_counts[lane] = 0u;
 		last_rows[lane] = UINT32_MAX;
 		status = ordinal_function(ordinal_context,row_lane_ids[lane],&ordinal);
-		if ( status != SPARK_STATUS_OK || ordinal != lane )
-			return(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( status != SPARK_STATUS_OK || ordinal != lane ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	previous_wave = 0u;
 	previous_ordinal = 0u;
-	for (row=0u; row<row_count; row++)
-	{
+	for (row=0u; row<row_count; row++) {
 		status = ordinal_function(ordinal_context,row_lane_ids[row],&ordinal);
-		if ( status != SPARK_STATUS_OK || ordinal >= lane_count )
-			return(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( status != SPARK_STATUS_OK || ordinal >= lane_count ) return(SPARK_STATUS_INVALID_ARGUMENT);
 		wave = occurrence_counts[ordinal]++;
 		if ( row != 0u && (wave < previous_wave || (wave == previous_wave && ordinal <= previous_ordinal)) )
 			return(SPARK_STATUS_INVALID_ARGUMENT);
@@ -108,19 +83,15 @@ static inline SparkStatus SparkRowLayoutValidateRoundMajor(
 	return(SPARK_STATUS_OK);
 }
 
-static inline uint32_t SparkRowLayoutRoundMajorWaveRowCount(
-	uint32_t first_row,
-	uint32_t row_count,
-	const uint32_t *row_lane_ids,
-	SparkRowLayoutLaneOrdinalFunction ordinal_function,
-	void *ordinal_context)
+static inline uint32_t SparkRowLayoutRoundMajorWaveRowCount(uint32_t first_row,
+	uint32_t row_count, const uint32_t *row_lane_ids,
+	SparkRowLayoutLaneOrdinalFunction ordinal_function, void *ordinal_context)
 {
 	uint32_t count,current,next;
 	if ( first_row >= row_count || row_lane_ids == 0 || ordinal_function == 0 || ordinal_function(ordinal_context,row_lane_ids[first_row],&current) != SPARK_STATUS_OK )
 		return(0u);
 	count = 1u;
-	while ( first_row + count < row_count )
-	{
+	while ( first_row + count < row_count ) {
 		if ( ordinal_function(ordinal_context,row_lane_ids[first_row + count],&next) != SPARK_STATUS_OK || next <= current )
 			break;
 		current = next;
@@ -129,20 +100,14 @@ static inline uint32_t SparkRowLayoutRoundMajorWaveRowCount(
 	return(count);
 }
 
-typedef uint32_t (*SparkRowLayoutRowRegimeFunction)(
-	void *context,
-	uint32_t row);
+typedef uint32_t (*SparkRowLayoutRowRegimeFunction)(void *context, uint32_t row);
 
-static inline uint32_t SparkRowLayoutRoundRegime(
-	SparkRowLayoutRowRegimeFunction regime_function,
-	void *regime_context,
-	uint32_t first_row,
-	uint32_t count)
+static inline uint32_t SparkRowLayoutRoundRegime(SparkRowLayoutRowRegimeFunction regime_function,
+	void *regime_context, uint32_t first_row, uint32_t count)
 {
 	uint32_t index,regime,value;
 	regime = 0u;
-	for (index=0u; index<count; index++)
-	{
+	for (index=0u; index<count; index++) {
 		value = regime_function(regime_context,first_row + index);
 		if ( value > regime )
 			regime = value;
@@ -150,23 +115,16 @@ static inline uint32_t SparkRowLayoutRoundRegime(
 	return(regime);
 }
 
-static inline uint32_t SparkRowLayoutRoundSpanWaveRowCount(
-	uint32_t first_row,
-	uint32_t row_count,
-	const uint32_t *row_lane_ids,
-	SparkRowLayoutLaneOrdinalFunction ordinal_function,
-	void *ordinal_context,
-	SparkRowLayoutRowRegimeFunction regime_function,
-	void *regime_context,
-	uint32_t maximum_rows)
+static inline uint32_t SparkRowLayoutRoundSpanWaveRowCount(uint32_t first_row,
+	uint32_t row_count, const uint32_t *row_lane_ids,
+	SparkRowLayoutLaneOrdinalFunction ordinal_function, void *ordinal_context,
+	SparkRowLayoutRowRegimeFunction regime_function, void *regime_context, uint32_t maximum_rows)
 {
 	uint32_t count,round,regime;
 	count = SparkRowLayoutRoundMajorWaveRowCount(first_row,row_count,row_lane_ids,ordinal_function,ordinal_context);
-	if ( count == 0u || regime_function == 0 )
-		return(count);
+	if ( count == 0u || regime_function == 0 ) return(count);
 	regime = SparkRowLayoutRoundRegime(regime_function,regime_context,first_row,count);
-	while ( first_row + count < row_count && count < maximum_rows )
-	{
+	while ( first_row + count < row_count && count < maximum_rows ) {
 		round = SparkRowLayoutRoundMajorWaveRowCount(first_row + count,row_count,row_lane_ids,ordinal_function,ordinal_context);
 		if ( round == 0u || count + round > maximum_rows || SparkRowLayoutRoundRegime(regime_function,regime_context,first_row + count,round) != regime )
 			break;
@@ -175,22 +133,16 @@ static inline uint32_t SparkRowLayoutRoundSpanWaveRowCount(
 	return(count);
 }
 
-static inline SparkStatus SparkRowLayoutLaneMajorOrder(
-	uint32_t row_count,
-	const uint32_t *row_lane_ids,
-	uint32_t *order)
+static inline SparkStatus SparkRowLayoutLaneMajorOrder(uint32_t row_count, const uint32_t *row_lane_ids, uint32_t *order)
 {
 	uint32_t first,row,count,lane;
-	if ( row_count == 0u || row_lane_ids == 0 || order == 0 )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( row_count == 0u || row_lane_ids == 0 || order == 0 ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	count = 0u;
-	for (first=0u; first<row_count; first++)
-	{
+	for (first=0u; first<row_count; first++) {
 		lane = row_lane_ids[first];
 		for (row=0u; row<first && row_lane_ids[row] != lane; row++)
 			;
-		if ( row != first )
-			continue;
+		if ( row != first ) continue;
 		for (row=first; row<row_count; row++)
 			if ( row_lane_ids[row] == lane )
 				order[count++] = row;
@@ -198,17 +150,12 @@ static inline SparkStatus SparkRowLayoutLaneMajorOrder(
 	return(count == row_count ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR);
 }
 
-static inline uint32_t SparkRowLayoutLaneSpanWaveRowCount(
-	uint32_t first_row,
-	uint32_t row_count,
-	const uint32_t *row_lane_ids,
-	SparkRowLayoutRowRegimeFunction regime_function,
-	void *regime_context,
+static inline uint32_t SparkRowLayoutLaneSpanWaveRowCount(uint32_t first_row,
+	uint32_t row_count, const uint32_t *row_lane_ids, SparkRowLayoutRowRegimeFunction regime_function, void *regime_context,
 	uint32_t maximum_rows)
 {
 	uint32_t count,regime;
-	if ( first_row >= row_count || row_lane_ids == 0 || maximum_rows == 0u )
-		return(0u);
+	if ( first_row >= row_count || row_lane_ids == 0 || maximum_rows == 0u ) return(0u);
 	regime = regime_function != 0 ? regime_function(regime_context,first_row) : 0u;
 	count = 1u;
 	while ( first_row + count < row_count && count < maximum_rows &&
@@ -218,42 +165,28 @@ static inline uint32_t SparkRowLayoutLaneSpanWaveRowCount(
 	return(count);
 }
 
-static inline uint32_t SparkRowLayoutPackedSpanWaveRowCount(
-	uint32_t first_row,
-	uint32_t row_count,
-	const uint32_t *row_lane_ids,
-	SparkRowLayoutRowRegimeFunction regime_function,
-	void *regime_context,
-	uint32_t maximum_rows,
-	uint32_t maximum_spans)
+static inline uint32_t SparkRowLayoutPackedSpanWaveRowCount(uint32_t first_row,
+	uint32_t row_count, const uint32_t *row_lane_ids, SparkRowLayoutRowRegimeFunction regime_function, void *regime_context,
+	uint32_t maximum_rows, uint32_t maximum_spans)
 {
 	uint32_t count,span,spans,regime,next;
 	count = SparkRowLayoutLaneSpanWaveRowCount(first_row,row_count,row_lane_ids,regime_function,regime_context,maximum_rows);
-	if ( count == 0u || maximum_spans == 0u )
-		return(count);
+	if ( count == 0u || maximum_spans == 0u ) return(count);
 	regime = regime_function != 0 ? regime_function(regime_context,first_row) : 0u;
-	for (spans=1u; spans<maximum_spans && count<maximum_rows; spans++)
-	{
+	for (spans=1u; spans<maximum_spans && count<maximum_rows; spans++) {
 		next = first_row + count;
 		if ( next >= row_count || row_lane_ids[next] == row_lane_ids[next - 1u] ||
 			(regime_function != 0 && regime_function(regime_context,next) != regime) )
 			break;
 		span = SparkRowLayoutLaneSpanWaveRowCount(next,row_count,row_lane_ids,regime_function,regime_context,maximum_rows - count);
-		if ( next + span < row_count && row_lane_ids[next + span] == row_lane_ids[next] )
-			break;
+		if ( next + span < row_count && row_lane_ids[next + span] == row_lane_ids[next] ) break;
 		count += span;
 	}
 	return(count);
 }
 
-static inline SparkStatus SparkRowLayoutGroupRows(
-	uint32_t row_count,
-	uint32_t lane_count,
-	const uint32_t *row_lane_ids,
-	SparkRowLayoutLaneOrdinalFunction ordinal_function,
-	void *ordinal_context,
-	uint32_t *row_begin,
-	uint32_t *row_indices,
+static inline SparkStatus SparkRowLayoutGroupRows(uint32_t row_count, uint32_t lane_count, const uint32_t *row_lane_ids,
+	SparkRowLayoutLaneOrdinalFunction ordinal_function, void *ordinal_context, uint32_t *row_begin, uint32_t *row_indices,
 	uint32_t *cursor)
 {
 	uint32_t row,lane;
@@ -262,25 +195,19 @@ static inline SparkStatus SparkRowLayoutGroupRows(
 		return(SPARK_STATUS_INVALID_ARGUMENT);
 	for (lane=0u; lane<=lane_count; lane++)
 		row_begin[lane] = 0u;
-	for (row=0u; row<row_count; row++)
-	{
+	for (row=0u; row<row_count; row++) {
 		status = ordinal_function(ordinal_context,row_lane_ids[row],&lane);
-		if ( status != SPARK_STATUS_OK || lane >= lane_count )
-			return(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( status != SPARK_STATUS_OK || lane >= lane_count ) return(SPARK_STATUS_INVALID_ARGUMENT);
 		row_begin[lane + 1u]++;
 	}
-	for (lane=0u; lane<lane_count; lane++)
-	{
-		if ( row_begin[lane + 1u] == 0u )
-			return(SPARK_STATUS_INVALID_ARGUMENT);
+	for (lane=0u; lane<lane_count; lane++) {
+		if ( row_begin[lane + 1u] == 0u ) return(SPARK_STATUS_INVALID_ARGUMENT);
 		row_begin[lane + 1u] += row_begin[lane];
 		cursor[lane] = row_begin[lane];
 	}
-	for (row=0u; row<row_count; row++)
-	{
+	for (row=0u; row<row_count; row++) {
 		status = ordinal_function(ordinal_context,row_lane_ids[row],&lane);
-		if ( status != SPARK_STATUS_OK || lane >= lane_count )
-			return(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( status != SPARK_STATUS_OK || lane >= lane_count ) return(SPARK_STATUS_INVALID_ARGUMENT);
 		row_indices[cursor[lane]++] = row;
 	}
 	return(SPARK_STATUS_OK);

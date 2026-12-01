@@ -12,15 +12,13 @@ extern "C" {
 
 #define SPARK_NVRM_MANIFEST_DIGEST_BYTES 65u
 
-typedef struct SparkNvrmParameter
-{
+typedef struct SparkNvrmParameter {
 	uint32_t align;
 	uint32_t bytes;
 	uint32_t offset;
 } SparkNvrmParameter;
 
-typedef struct SparkNvrmManifestKernel
-{
+typedef struct SparkNvrmManifestKernel {
 	char name[SPARK_NVRM_SHORT_NAME_BYTES];
 	uint32_t registers;
 	uint32_t barriers;
@@ -37,8 +35,7 @@ typedef struct SparkNvrmManifestKernel
 	uint32_t cluster_limit;
 } SparkNvrmManifestKernel;
 
-typedef struct SparkNvrmManifest
-{
+typedef struct SparkNvrmManifest {
 	char cubin_digest[SPARK_NVRM_MANIFEST_DIGEST_BYTES];
 	uint64_t cubin_bytes;
 	SparkNvrmManifestKernel *kernels;

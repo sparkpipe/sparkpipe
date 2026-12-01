@@ -17,8 +17,7 @@ extern "C" {
 #define SPARK_STAGE_SERVING_CHAIN_TOKENS SPARK_MODEL_SERVING_ADAPTER_MAX_TOKENS_PER_SEQUENCE
 #define SPARK_STAGE_SERVING_DRAFT_TOKENS 15u
 
-typedef struct SparkStageServingModel
-{
+typedef struct SparkStageServingModel {
 	const char *adapter_id;
 	const char *model_id;
 	const char *model_revision;

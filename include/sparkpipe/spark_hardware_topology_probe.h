@@ -34,8 +34,7 @@ extern "C" {
      SPARK_HARDWARE_TOPOLOGY_RESULT_FLAG_FINAL_EVENT_ACK_VERIFIED | \
      SPARK_HARDWARE_TOPOLOGY_RESULT_FLAG_INTEGRITY_VERIFIED)
 
-typedef struct SparkHardwareTopologyProbeRequest
-{
+typedef struct SparkHardwareTopologyProbeRequest {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t batch_size;
@@ -51,8 +50,7 @@ typedef struct SparkHardwareTopologyProbeRequest
     char candidate[SPARK_HARDWARE_TOPOLOGY_PROBE_MAX_IDENTIFIER_BYTES];
 } SparkHardwareTopologyProbeRequest;
 
-typedef struct SparkHardwareTopologyProbeResult
-{
+typedef struct SparkHardwareTopologyProbeResult {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     SparkStatus status;
@@ -78,12 +76,10 @@ typedef struct SparkHardwareTopologyProbeResult
     uint32_t reserved_u32[4];
 } SparkHardwareTopologyProbeResult;
 
-typedef SparkStatus (*SparkHardwareTopologyProbeRunFunction)(
-    const SparkHardwareTopologyProbeRequest *request,
+typedef SparkStatus (*SparkHardwareTopologyProbeRunFunction)(const SparkHardwareTopologyProbeRequest *request,
     SparkHardwareTopologyProbeResult *result);
 
-typedef struct SparkHardwareTopologyProbeInterface
-{
+typedef struct SparkHardwareTopologyProbeInterface {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t capability_flags;
@@ -94,8 +90,7 @@ typedef struct SparkHardwareTopologyProbeInterface
     uint64_t reserved_u64[4];
 } SparkHardwareTopologyProbeInterface;
 
-typedef const SparkHardwareTopologyProbeInterface *
-    (*SparkHardwareTopologyProbeGetInterfaceFunction)(void);
+typedef const SparkHardwareTopologyProbeInterface * (*SparkHardwareTopologyProbeGetInterfaceFunction)(void);
 
 #define SPARK_HARDWARE_TOPOLOGY_PROBE_REQUEST_BYTES ((uint32_t)sizeof(SparkHardwareTopologyProbeRequest))
 #define SPARK_HARDWARE_TOPOLOGY_PROBE_RESULT_BYTES ((uint32_t)sizeof(SparkHardwareTopologyProbeResult))

@@ -14,8 +14,7 @@ extern "C" {
 #define SPARK_SHA256_DIGEST_BYTES 32u
 #define SPARK_SHA256_HEX_BYTES 65u
 
-typedef struct SparkSha256Context
-{
+typedef struct SparkSha256Context {
     uint32_t state[8];
     uint64_t total_bytes;
     uint8_t block[64];

@@ -4,8 +4,7 @@
 
 #define SPARK_LATENCY_BUCKETS 24u
 
-typedef struct SparkLatencyHistogram
-{
+typedef struct SparkLatencyHistogram {
 	uint64_t count[SPARK_LATENCY_BUCKETS];
 	uint64_t total_ns;
 	uint64_t max_ns;
@@ -21,8 +20,7 @@ static inline uint32_t SparkLatencyBucket(uint64_t ns)
 static inline void SparkLatencyAdd(SparkLatencyHistogram *histogram,uint64_t start_ns,uint64_t end_ns)
 {
 	uint64_t elapsed = end_ns - start_ns;
-	if ( start_ns == 0u || end_ns < start_ns )
-		return;
+	if ( start_ns == 0u || end_ns < start_ns ) return;
 	histogram->count[SparkLatencyBucket(elapsed)]++;
 	histogram->total_ns += elapsed;
 	histogram->max_ns = elapsed > histogram->max_ns ? elapsed : histogram->max_ns;
@@ -41,11 +39,9 @@ static inline uint64_t SparkLatencyPercentileUs(const SparkLatencyHistogram *his
 {
 	uint64_t total = SparkLatencyCount(histogram),seen = 0u;
 	uint32_t bucket;
-	for (bucket=0u; bucket<SPARK_LATENCY_BUCKETS && total != 0u; bucket++)
-	{
+	for (bucket=0u; bucket<SPARK_LATENCY_BUCKETS && total != 0u; bucket++) {
 		seen += histogram->count[bucket];
-		if ( seen * 100u >= total * percent )
-			return(UINT64_C(1) << bucket);
+		if ( seen * 100u >= total * percent ) return(UINT64_C(1) << bucket);
 	}
 	return(0u);
 }

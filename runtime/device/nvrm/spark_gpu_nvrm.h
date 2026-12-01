@@ -23,8 +23,7 @@ typedef int SparkGpuCaptureMode;
 typedef int SparkGpuDeviceAttribute;
 typedef int SparkGpuFunctionAttribute;
 
-typedef struct SparkGpuDeviceProperties
-{
+typedef struct SparkGpuDeviceProperties {
 	char name[256];
 	size_t totalGlobalMem;
 	size_t sharedMemPerBlock;
@@ -42,8 +41,7 @@ typedef struct SparkGpuDeviceProperties
 	int pageableMemoryAccessUsesHostPageTables;
 } SparkGpuDeviceProperties;
 
-typedef struct SparkGpuFunctionAttributes
-{
+typedef struct SparkGpuFunctionAttributes {
 	int maxThreadsPerBlock;
 	int numRegs;
 	size_t sharedSizeBytes;

@@ -48,19 +48,16 @@ int32_t SparkWeightdPackStatSame(const struct stat *before,const struct stat *af
 static uint64_t receipt_now(clockid_t clock)
 {
 	struct timespec now;
-	if ( clock_gettime(clock,&now) != 0 )
-		return(0u);
+	if ( clock_gettime(clock,&now) != 0 ) return(0u);
 	return((uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec);
 }
 
 static int32_t receipt_hex_valid(const char *hex,size_t length)
 {
 	size_t i;
-	if ( hex == 0 || strlen(hex) != length )
-		return(0);
+	if ( hex == 0 || strlen(hex) != length ) return(0);
 	for (i=0u; i<length; i++)
-		if ( (hex[i] < '0' || hex[i] > '9') && (hex[i] < 'a' || hex[i] > 'f') )
-			return(0);
+		if ( (hex[i] < '0' || hex[i] > '9') && (hex[i] < 'a' || hex[i] > 'f') ) return(0);
 	return(1);
 }
 
@@ -80,8 +77,7 @@ static SparkStatus receipt_state_dir(char *out,size_t bytes)
 		written = snprintf(out,bytes,"%s/.local/state/sparkpipe/verified",home);
 	else
 		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	if ( written <= 0 || (size_t)written >= bytes )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( written <= 0 || (size_t)written >= bytes ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	return(SPARK_STATUS_OK);
 }
 
@@ -92,21 +88,17 @@ SparkStatus SparkWeightdPackDigestRead(const char *pack_path,char hex[65])
 	size_t count;
 	FILE *file;
 	int written;
-	if ( pack_path == 0 || hex == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( pack_path == 0 || hex == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	written = snprintf(path,sizeof(path),"%s.sha256",pack_path);
-	if ( written <= 0 || (size_t)written >= sizeof(path) )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( written <= 0 || (size_t)written >= sizeof(path) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	file = fopen(path,"rb");
-	if ( file == 0 )
-		return(errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR);
+	if ( file == 0 ) return(errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR);
 	count = fread(text,1u,sizeof(text),file);
 	(void)fclose(file);
 	if ( count < sizeof(text) - 1u || (count == sizeof(text) && text[64] != ' ' && text[64] != '\t' && text[64] != '\n') )
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	text[64] = 0;
-	if ( receipt_hex_valid(text,64u) == 0 )
-		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+	if ( receipt_hex_valid(text,64u) == 0 ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	memcpy(hex,text,sizeof(text));
 	return(SPARK_STATUS_OK);
 }
@@ -139,8 +131,7 @@ static SparkStatus receipt_render(const SparkWeightdReceipt *receipt,char *text,
 		(unsigned long long)receipt->mtime_ns,(unsigned long long)receipt->ctime_ns,
 		receipt->sha256[0] != 0 ? receipt->sha256 : "-",receipt->ck128[0] != 0 ? receipt->ck128 : "-",
 		receipt->verifier,(unsigned long long)receipt->verified_unix_ns);
-	if ( body <= 0 || (size_t)body >= capacity )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( body <= 0 || (size_t)body >= capacity ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( SparkSha256Bytes(text,(size_t)body,seal) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	sealed = snprintf(text + body,capacity - (size_t)body,RECEIPT_SEAL "%s\n",seal);
@@ -187,33 +178,25 @@ SparkStatus SparkWeightdReceiptLoad(const char *receipt_path,SparkWeightdReceipt
 	ssize_t count;
 	size_t done = 0u;
 	int32_t fd;
-	if ( receipt_path == 0 || receipt_path[0] == 0 || out == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( receipt_path == 0 || receipt_path[0] == 0 || out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	fd = open(receipt_path,O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-	if ( fd < 0 )
-		return(errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR);
-	if ( fstat(fd,&info) != 0 || S_ISREG(info.st_mode) == 0 || (info.st_uid != geteuid() && info.st_uid != 0) || (info.st_mode & (S_IWGRP | S_IWOTH)) != 0 )
-	{
+	if ( fd < 0 ) return(errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR);
+	if ( fstat(fd,&info) != 0 || S_ISREG(info.st_mode) == 0 || (info.st_uid != geteuid() && info.st_uid != 0) || (info.st_mode & (S_IWGRP | S_IWOTH)) != 0 ) {
 		(void)close(fd);
 		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	}
-	if ( info.st_size <= 0 || (uint64_t)info.st_size > SPARK_WEIGHTD_RECEIPT_BYTES_MAX )
-	{
+	if ( info.st_size <= 0 || (uint64_t)info.st_size > SPARK_WEIGHTD_RECEIPT_BYTES_MAX ) {
 		(void)close(fd);
 		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	}
-	while ( done < sizeof(text) )
-	{
+	while ( done < sizeof(text) ) {
 		count = read(fd,text + done,sizeof(text) - done);
-		if ( count < 0 && errno == EINTR )
-			continue;
-		if ( count <= 0 )
-			break;
+		if ( count < 0 && errno == EINTR ) continue;
+		if ( count <= 0 ) break;
 		done += (size_t)count;
 	}
 	(void)close(fd);
-	if ( done != (size_t)info.st_size || done >= sizeof(text) )
-		SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+	if ( done != (size_t)info.st_size || done >= sizeof(text) ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	text[done] = 0;
 	return(receipt_parse(text,done,out));
 }
@@ -222,25 +205,21 @@ static SparkStatus receipt_check_one(const char *path,const struct stat *pack,co
 {
 	SparkWeightdReceipt receipt;
 	SparkStatus status = SparkWeightdReceiptLoad(path,&receipt);
-	if ( status == SPARK_STATUS_NOT_FOUND )
-	{
+	if ( status == SPARK_STATUS_NOT_FOUND ) {
 		*reason = "absent";
 		return(status);
 	}
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		*reason = status == SPARK_STATUS_VALIDATION_FAILED ? "untrusted owner or mode" : "unreadable or malformed";
 		return(status);
 	}
 	if ( receipt.device != (uint64_t)pack->st_dev || receipt.inode != (uint64_t)pack->st_ino || receipt.size != (uint64_t)pack->st_size ||
-		receipt.mtime_ns != SparkWeightdPackMtimeNs(pack) || receipt.ctime_ns != SparkWeightdPackCtimeNs(pack) )
-	{
+		receipt.mtime_ns != SparkWeightdPackMtimeNs(pack) || receipt.ctime_ns != SparkWeightdPackCtimeNs(pack) ) {
 		*reason = "stale: the pack changed since it was verified";
 		return(SPARK_STATUS_HASH_MISMATCH);
 	}
 	if ( (sha256_hex != 0 && receipt.sha256[0] != 0 && strcmp(receipt.sha256,sha256_hex) == 0) ||
-		(ck128_hex != 0 && receipt.ck128[0] != 0 && strcmp(receipt.ck128,ck128_hex) == 0) )
-	{
+		(ck128_hex != 0 && receipt.ck128[0] != 0 && strcmp(receipt.ck128,ck128_hex) == 0) ) {
 		*reason = "valid";
 		return(SPARK_STATUS_OK);
 	}
@@ -261,23 +240,19 @@ SparkStatus SparkWeightdReceiptCheck(const char *pack_path,int32_t fd,const char
 		(sha256_hex != 0 && receipt_hex_valid(sha256_hex,64u) == 0) || (ck128_hex != 0 && receipt_hex_valid(ck128_hex,32u) == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*reason = "pack stat failed";
-	if ( fstat(fd,&pack) != 0 || S_ISREG(pack.st_mode) == 0 )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( fstat(fd,&pack) != 0 || S_ISREG(pack.st_mode) == 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	status = SparkWeightdReceiptLocate(pack_path,&pack,primary,fallback);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		*reason = "receipt path unresolved";
 		return(status);
 	}
 	status = receipt_check_one(primary,&pack,sha256_hex,ck128_hex,&first);
-	if ( status == SPARK_STATUS_OK || fallback[0] == 0 )
-	{
+	if ( status == SPARK_STATUS_OK || fallback[0] == 0 ) {
 		*reason = first;
 		return(status);
 	}
 	other = receipt_check_one(fallback,&pack,sha256_hex,ck128_hex,&second);
-	if ( other == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND )
-	{
+	if ( other == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND ) {
 		*reason = second;
 		return(other);
 	}
@@ -292,24 +267,18 @@ static SparkStatus receipt_write_atomic(const char *path,const char *text,size_t
 	ssize_t count;
 	int32_t fd;
 	int written = snprintf(temporary,sizeof(temporary),"%s.tmp.XXXXXX",path);
-	if ( written <= 0 || (size_t)written >= sizeof(temporary) )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( written <= 0 || (size_t)written >= sizeof(temporary) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	fd = mkstemp(temporary);
-	if ( fd < 0 )
-		return(SPARK_STATUS_IO_ERROR);
-	while ( done < bytes )
-	{
+	if ( fd < 0 ) return(SPARK_STATUS_IO_ERROR);
+	while ( done < bytes ) {
 		count = write(fd,text + done,bytes - done);
-		if ( count < 0 && errno == EINTR )
-			continue;
-		if ( count <= 0 )
-			break;
+		if ( count < 0 && errno == EINTR ) continue;
+		if ( count <= 0 ) break;
 		done += (size_t)count;
 	}
 	if ( done != bytes || fchmod(fd,0644) != 0 || fsync(fd) != 0 )
 		done = 0u;
-	if ( close(fd) != 0 || done != bytes || rename(temporary,path) != 0 )
-	{
+	if ( close(fd) != 0 || done != bytes || rename(temporary,path) != 0 ) {
 		(void)unlink(temporary);
 		return(SPARK_STATUS_IO_ERROR);
 	}
@@ -321,24 +290,18 @@ static SparkStatus receipt_make_state_dir(const char *fallback)
 	char path[SPARK_WEIGHTD_RECEIPT_PATH_BYTES];
 	char *cursor;
 	size_t length = strlen(fallback);
-	if ( length >= sizeof(path) )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( length >= sizeof(path) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memcpy(path,fallback,length + 1u);
 	cursor = strrchr(path,'/');
-	if ( cursor == 0 || cursor == path )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( cursor == 0 || cursor == path ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*cursor = 0;
-	for (cursor = path + 1; *cursor != 0; cursor++)
-	{
-		if ( *cursor != '/' )
-			continue;
+	for (cursor = path + 1; *cursor != 0; cursor++) {
+		if ( *cursor != '/' ) continue;
 		*cursor = 0;
-		if ( mkdir(path,0700) != 0 && errno != EEXIST )
-			return(SPARK_STATUS_IO_ERROR);
+		if ( mkdir(path,0700) != 0 && errno != EEXIST ) return(SPARK_STATUS_IO_ERROR);
 		*cursor = '/';
 	}
-	if ( mkdir(path,0700) != 0 && errno != EEXIST )
-		return(SPARK_STATUS_IO_ERROR);
+	if ( mkdir(path,0700) != 0 && errno != EEXIST ) return(SPARK_STATUS_IO_ERROR);
 	return(SPARK_STATUS_OK);
 }
 
@@ -386,13 +349,10 @@ SparkStatus SparkWeightdReceiptRecord(const char *pack_path,int32_t fd,const str
 		memcpy(receipt.ck128,ck128_hex,sizeof(receipt.ck128));
 	receipt_verifier(receipt.verifier,role);
 	status = receipt_render(&receipt,text,sizeof(text),&bytes);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkWeightdReceiptLocate(pack_path,&current,primary,fallback);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
-	if ( receipt_write_atomic(primary,text,bytes) == SPARK_STATUS_OK )
-		return(SPARK_STATUS_OK);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	if ( receipt_write_atomic(primary,text,bytes) == SPARK_STATUS_OK ) return(SPARK_STATUS_OK);
 	if ( fallback[0] == 0 || receipt_make_state_dir(fallback) != SPARK_STATUS_OK )
 		return(SPARK_STATUS_IO_ERROR);
 	return(receipt_write_atomic(fallback,text,bytes));
@@ -401,8 +361,7 @@ SparkStatus SparkWeightdReceiptRecord(const char *pack_path,int32_t fd,const str
 #define STREAM_SLOT_EMPTY 0u
 #define STREAM_SLOT_FULL 1u
 
-typedef struct StreamSlot
-{
+typedef struct StreamSlot {
 	uint8_t *buffer;
 	uint64_t chunk;
 	uint64_t length;
@@ -410,8 +369,7 @@ typedef struct StreamSlot
 	SparkStatus status;
 } StreamSlot;
 
-typedef struct StreamState
-{
+typedef struct StreamState {
 	pthread_mutex_t lock;
 	pthread_cond_t changed;
 	StreamSlot slots[SPARK_WEIGHTD_STREAM_DEPTH];
@@ -423,8 +381,7 @@ typedef struct StreamState
 	int32_t stop;
 } StreamState;
 
-typedef struct StreamReaderArg
-{
+typedef struct StreamReaderArg {
 	StreamState *state;
 	uint32_t index;
 } StreamReaderArg;
@@ -435,13 +392,10 @@ static SparkStatus stream_read(StreamState *state,uint8_t *buffer,uint64_t offse
 	ssize_t count;
 	if ( state->direct != 0 )
 		request = (want + SPARK_WEIGHTD_STREAM_ALIGN - 1u) & ~(uint64_t)(SPARK_WEIGHTD_STREAM_ALIGN - 1u);
-	while ( done < want )
-	{
+	while ( done < want ) {
 		count = pread(state->fd,buffer + done,(size_t)(request - done),(off_t)(offset + done));
-		if ( count < 0 && errno == EINTR )
-			continue;
-		if ( count <= 0 )
-			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		if ( count < 0 && errno == EINTR ) continue;
+		if ( count <= 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		done += (uint64_t)count;
 	}
 	return(SPARK_STATUS_OK);
@@ -453,14 +407,12 @@ static void *stream_reader(void *argument)
 	StreamState *state = arg->state;
 	uint64_t index,offset,want;
 	SparkStatus status = SPARK_STATUS_OK;
-	for (index=arg->index; index<state->chunks; index+=state->readers)
-	{
+	for (index=arg->index; index<state->chunks; index+=state->readers) {
 		StreamSlot *slot = &state->slots[index % SPARK_WEIGHTD_STREAM_DEPTH];
 		(void)pthread_mutex_lock(&state->lock);
 		while ( state->stop == 0 && slot->state != STREAM_SLOT_EMPTY )
 			(void)pthread_cond_wait(&state->changed,&state->lock);
-		if ( state->stop != 0 )
-		{
+		if ( state->stop != 0 ) {
 			(void)pthread_mutex_unlock(&state->lock);
 			return(0);
 		}
@@ -475,8 +427,7 @@ static void *stream_reader(void *argument)
 		slot->state = STREAM_SLOT_FULL;
 		(void)pthread_cond_broadcast(&state->changed);
 		(void)pthread_mutex_unlock(&state->lock);
-		if ( status != SPARK_STATUS_OK )
-			return(0);
+		if ( status != SPARK_STATUS_OK ) return(0);
 	}
 	return(0);
 }
@@ -485,8 +436,7 @@ static SparkStatus stream_consume(StreamState *state,SparkWeightdStreamSink sink
 {
 	uint64_t index,mark;
 	SparkStatus status = SPARK_STATUS_OK;
-	for (index=0u; index<state->chunks && status == SPARK_STATUS_OK; index++)
-	{
+	for (index=0u; index<state->chunks && status == SPARK_STATUS_OK; index++) {
 		StreamSlot *slot = &state->slots[index % SPARK_WEIGHTD_STREAM_DEPTH];
 		mark = receipt_now(CLOCK_MONOTONIC);
 		(void)pthread_mutex_lock(&state->lock);
@@ -495,8 +445,7 @@ static SparkStatus stream_consume(StreamState *state,SparkWeightdStreamSink sink
 		status = slot->status;
 		(void)pthread_mutex_unlock(&state->lock);
 		stats->wait_ns += receipt_now(CLOCK_MONOTONIC) - mark;
-		if ( status == SPARK_STATUS_OK )
-		{
+		if ( status == SPARK_STATUS_OK ) {
 			mark = receipt_now(CLOCK_MONOTONIC);
 			status = sink(context,slot->buffer,index * SPARK_WEIGHTD_STREAM_CHUNK_BYTES,slot->length);
 			stats->sink_ns += receipt_now(CLOCK_MONOTONIC) - mark;
@@ -525,10 +474,8 @@ static SparkStatus stream_open(StreamState *state,const char *pack_path,int32_t 
 #if defined(O_DIRECT)
 	{
 		int32_t direct_fd = open(pack_path,O_RDONLY | O_DIRECT | O_CLOEXEC);
-		if ( direct_fd < 0 )
-			return(errno == EINVAL ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR);
-		if ( fstat(fd,&shared) != 0 || fstat(direct_fd,&direct) != 0 || shared.st_dev != direct.st_dev || shared.st_ino != direct.st_ino )
-		{
+		if ( direct_fd < 0 ) return(errno == EINVAL ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR);
+		if ( fstat(fd,&shared) != 0 || fstat(direct_fd,&direct) != 0 || shared.st_dev != direct.st_dev || shared.st_ino != direct.st_ino ) {
 			(void)close(direct_fd);
 			SPARK_FAIL(SPARK_STATUS_HASH_MISMATCH);
 		}
@@ -561,11 +508,9 @@ SparkStatus SparkWeightdPackStream(const char *pack_path,int32_t fd,uint64_t byt
 	slot_count = state.chunks < SPARK_WEIGHTD_STREAM_DEPTH ? (uint32_t)state.chunks : SPARK_WEIGHTD_STREAM_DEPTH;
 	start = receipt_now(CLOCK_MONOTONIC);
 	status = stream_open(&state,pack_path,fd);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	stats->direct = (uint32_t)state.direct;
-	for (i=0u; i<slot_count && status == SPARK_STATUS_OK; i++)
-	{
+	for (i=0u; i<slot_count && status == SPARK_STATUS_OK; i++) {
 		if ( posix_memalign((void **)&state.slots[i].buffer,SPARK_WEIGHTD_STREAM_ALIGN,(size_t)SPARK_WEIGHTD_STREAM_CHUNK_BYTES) != 0 )
 			status = SPARK_STATUS_CAPACITY_EXCEEDED;
 		else
@@ -573,14 +518,11 @@ SparkStatus SparkWeightdPackStream(const char *pack_path,int32_t fd,uint64_t byt
 	}
 	if ( status == SPARK_STATUS_OK && (pthread_mutex_init(&state.lock,0) != 0 || pthread_cond_init(&state.changed,0) != 0) )
 		status = SPARK_STATUS_INTERNAL_ERROR;
-	if ( status == SPARK_STATUS_OK )
-	{
-		for (i=0u; i<state.readers; i++)
-		{
+	if ( status == SPARK_STATUS_OK ) {
+		for (i=0u; i<state.readers; i++) {
 			args[i].state = &state;
 			args[i].index = i;
-			if ( pthread_create(&readers[i],0,stream_reader,&args[i]) != 0 )
-			{
+			if ( pthread_create(&readers[i],0,stream_reader,&args[i]) != 0 ) {
 				status = SPARK_STATUS_INTERNAL_ERROR;
 				break;
 			}
@@ -588,8 +530,7 @@ SparkStatus SparkWeightdPackStream(const char *pack_path,int32_t fd,uint64_t byt
 		}
 		if ( status == SPARK_STATUS_OK )
 			status = stream_consume(&state,sink,context,stats);
-		else
-		{
+		else {
 			(void)pthread_mutex_lock(&state.lock);
 			state.stop = 1;
 			(void)pthread_cond_broadcast(&state.changed);

@@ -17,22 +17,18 @@ extern "C" {
 #define SPARK_MODEL_DESCRIPTION_MAX_PROGRAMS_PER_STAGE 256u
 #define SPARK_MODEL_DESCRIPTION_MAX_OPERATIONS_PER_PROGRAM 4096u
 
-typedef enum SparkModelProgramCompletionMode
-{
-    SPARK_MODEL_PROGRAM_COMPLETION_SUBMIT_RETURN = 0,
-    SPARK_MODEL_PROGRAM_COMPLETION_EXTERNAL = 1
+typedef enum SparkModelProgramCompletionMode {
+    SPARK_MODEL_PROGRAM_COMPLETION_SUBMIT_RETURN = 0, SPARK_MODEL_PROGRAM_COMPLETION_EXTERNAL = 1
 } SparkModelProgramCompletionMode;
 
-typedef struct SparkModelOperationDescription
-{
+typedef struct SparkModelOperationDescription {
     char *name;
     char *module_id;
     char *configuration_json;
     uint32_t configuration_json_bytes;
 } SparkModelOperationDescription;
 
-typedef struct SparkModelProgramSchedulingDescription
-{
+typedef struct SparkModelProgramSchedulingDescription {
     uint32_t flags;
     uint32_t max_active_slots;
     uint32_t max_new_tokens;
@@ -48,8 +44,7 @@ typedef struct SparkModelProgramSchedulingDescription
     uint32_t private_queue_count;
 } SparkModelProgramSchedulingDescription;
 
-typedef struct SparkModelProgramDescription
-{
+typedef struct SparkModelProgramDescription {
     char *name;
     uint32_t program_id;
     uint32_t max_inflight;
@@ -59,16 +54,14 @@ typedef struct SparkModelProgramDescription
     uint32_t operation_count;
 } SparkModelProgramDescription;
 
-typedef struct SparkModelStageDescription
-{
+typedef struct SparkModelStageDescription {
     char *name;
     char *target;
     SparkModelProgramDescription *programs;
     uint32_t program_count;
 } SparkModelStageDescription;
 
-typedef struct SparkModelDescription
-{
+typedef struct SparkModelDescription {
     uint32_t schema_version;
     char *model_id;
     char *model_revision;

@@ -23,14 +23,12 @@
 
 typedef uint32_t (*SparkTpChainWalkFunction)(void *context);
 
-typedef struct SparkTpChainCollectives
-{
+typedef struct SparkTpChainCollectives {
 	SparkTpDeviceCollective *items[SPARK_TP_CHAIN_MAX_COLLECTIVES];
 	uint32_t count;
 } SparkTpChainCollectives;
 
-typedef struct SparkTpChainGraphTable
-{
+typedef struct SparkTpChainGraphTable {
 	SparkDeviceProgram *program[SPARK_TP_CHAIN_GRAPH_MAX_REGIMES][SPARK_TP_CHAIN_GRAPH_BUCKETS];
 	uint32_t captures;
 	uint32_t failed;
@@ -38,8 +36,7 @@ typedef struct SparkTpChainGraphTable
 
 static inline SparkStatus SparkTpChainModeParse(const char *text,uint32_t *mode)
 {
-	if ( mode == 0 )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( mode == 0 ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( text == 0 || strcmp(text,"eager") == 0 )
 		*mode = SPARK_TP_CHAIN_MODE_EAGER;
 	else if ( strcmp(text,"linear") == 0 )
@@ -59,11 +56,9 @@ static inline const char *SparkTpChainModeName(uint32_t mode)
 static inline uint32_t SparkTpChainStreamOrdered(const SparkTpChainCollectives *collectives)
 {
 	uint32_t index;
-	if ( collectives == 0 )
-		return(0u);
+	if ( collectives == 0 ) return(0u);
 	for (index=0u; index<collectives->count; index++)
-		if ( SparkTpDeviceCollectiveStreamOrdered(collectives->items[index]) == 0u )
-			return(0u);
+		if ( SparkTpDeviceCollectiveStreamOrdered(collectives->items[index]) == 0u ) return(0u);
 	return(1u);
 }
 
@@ -78,13 +73,10 @@ static inline SparkStatus SparkTpChainArm(const SparkTpChainCollectives *collect
 {
 	uint32_t index;
 	SparkStatus status;
-	if ( collectives == 0 )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
-	for (index=0u; index<collectives->count; index++)
-	{
+	if ( collectives == 0 ) return(SPARK_STATUS_INVALID_ARGUMENT);
+	for (index=0u; index<collectives->count; index++) {
 		status = SparkTpDeviceCollectiveArmCapture(collectives->items[index]);
-		if ( status != SPARK_STATUS_OK )
-		{
+		if ( status != SPARK_STATUS_OK ) {
 			SparkTpChainDisarm(collectives);
 			return(status);
 		}
@@ -96,15 +88,12 @@ static inline SparkStatus SparkTpChainGraphPreLaunch(const SparkTpChainCollectiv
 {
 	uint32_t index;
 	SparkStatus status;
-	if ( collectives == 0 )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
-	for (index=0u; index<collectives->count; index++)
-	{
+	if ( collectives == 0 ) return(SPARK_STATUS_INVALID_ARGUMENT);
+	for (index=0u; index<collectives->count; index++) {
 		status = SparkTpDeviceCollectiveGraphPreLaunch(collectives->items[index],stream);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkTpDeviceCollectiveGraphCancelSeed(collectives->items[index],stream);
-		if ( status != SPARK_STATUS_OK )
-			return(status);
+		if ( status != SPARK_STATUS_OK ) return(status);
 	}
 	return(SPARK_STATUS_OK);
 }
@@ -120,10 +109,8 @@ static inline SparkStatus SparkTpChainSettle(const SparkTpChainCollectives *coll
 {
 	uint32_t index;
 	SparkStatus status = SPARK_STATUS_OK;
-	if ( collectives == 0 )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
-	for (index=0u; status == SPARK_STATUS_OK && index<collectives->count; index++)
-	{
+	if ( collectives == 0 ) return(SPARK_STATUS_INVALID_ARGUMENT);
+	for (index=0u; status == SPARK_STATUS_OK && index<collectives->count; index++) {
 		if ( graph != 0u )
 			status = SparkTpDeviceCollectiveGraphError(collectives->items[index]) == 0ull ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 		else
@@ -150,8 +137,7 @@ static inline uint32_t SparkTpChainGraphBucketIndex(uint32_t rows)
 static inline uint32_t SparkTpChainGraphBucketRows(uint32_t rows)
 {
 	uint32_t index;
-	if ( rows == 0u || rows > SPARK_TP_CHAIN_GRAPH_MAX_ROWS )
-		return(0u);
+	if ( rows == 0u || rows > SPARK_TP_CHAIN_GRAPH_MAX_ROWS ) return(0u);
 	index = SparkTpChainGraphBucketIndex(rows);
 	return(index < SPARK_TP_CHAIN_GRAPH_POW2_BUCKETS ? 1u << index :
 		SPARK_TP_CHAIN_GRAPH_POW2_ROWS + (index + 1u - SPARK_TP_CHAIN_GRAPH_POW2_BUCKETS) * SPARK_TP_CHAIN_GRAPH_WIDE_STEP);
@@ -168,22 +154,17 @@ static inline SparkStatus SparkTpChainGraphTableDestroy(SparkTpChainGraphTable *
 {
 	uint32_t regime,bucket,waited = 0u;
 	SparkStatus status = SPARK_STATUS_OK,destroyed;
-	if ( table == 0 )
-		return(SPARK_STATUS_OK);
+	if ( table == 0 ) return(SPARK_STATUS_OK);
 	for (regime=0u; regime<SPARK_TP_CHAIN_GRAPH_MAX_REGIMES; regime++)
 		for (bucket=0u; bucket<SPARK_TP_CHAIN_GRAPH_BUCKETS; bucket++)
-			if ( table->program[regime][bucket] != 0 )
-			{
-				if ( waited == 0u && queue != 0 )
-				{
+			if ( table->program[regime][bucket] != 0 ) {
+				if ( waited == 0u && queue != 0 ) {
 					status = SparkDeviceQueueWait(queue,SPARK_DEVICE_WAIT_FOREVER);
 					waited = 1u;
-					if ( status != SPARK_STATUS_OK )
-						return(status);
+					if ( status != SPARK_STATUS_OK ) return(status);
 				}
 				destroyed = SparkDeviceProgramDestroy(table->program[regime][bucket]);
-				if ( destroyed != SPARK_STATUS_OK )
-				{
+				if ( destroyed != SPARK_STATUS_OK ) {
 					if ( status == SPARK_STATUS_OK )
 						status = destroyed;
 					continue;
@@ -193,12 +174,8 @@ static inline SparkStatus SparkTpChainGraphTableDestroy(SparkTpChainGraphTable *
 	return(status);
 }
 
-static inline SparkStatus SparkTpChainGraphRecord(
-	const SparkTpChainCollectives *collectives,
-	SparkDeviceQueue *queue,
-	SparkTpChainWalkFunction walk,
-	void *context,
-	SparkDeviceProgram **program_out,
+static inline SparkStatus SparkTpChainGraphRecord(const SparkTpChainCollectives *collectives,
+	SparkDeviceQueue *queue, SparkTpChainWalkFunction walk, void *context, SparkDeviceProgram **program_out,
 	uint32_t *site_out)
 {
 	SparkDeviceProgram *program = 0;
@@ -209,19 +186,16 @@ static inline SparkStatus SparkTpChainGraphRecord(
 	*program_out = 0;
 	*site_out = 0u;
 	status = SparkTpChainArm(collectives);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	status = SparkDeviceProgramRecord(queue,"tp chain");
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkTpChainDisarm(collectives);
 		return(status);
 	}
 	site = walk(context);
 	finished = SparkDeviceProgramFinish(queue,&program);
 	*site_out = site;
-	if ( site != 0u || finished != SPARK_STATUS_OK || program == 0 )
-	{
+	if ( site != 0u || finished != SPARK_STATUS_OK || program == 0 ) {
 		if ( program != 0 )
 			(void)SparkDeviceProgramDestroy(program);
 		SparkTpChainDisarm(collectives);

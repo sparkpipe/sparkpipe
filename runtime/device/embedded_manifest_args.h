@@ -8,8 +8,7 @@
 #define SPARK_EMBEDDED_MAX_PARAMS 64u
 
 typedef struct SparkEmbeddedParamSpec { uint16_t offset, bytes, align; } SparkEmbeddedParamSpec;
-typedef struct SparkEmbeddedKernelLayout
-{
+typedef struct SparkEmbeddedKernelLayout {
 	uint32_t param_count, param_bytes;
 	uint8_t valid;
 	SparkEmbeddedParamSpec params[SPARK_EMBEDDED_MAX_PARAMS];
@@ -25,8 +24,7 @@ static inline uint32_t SparkEmbeddedManifestParse(const char *manifest, uint64_t
 	if ( manifest == 0 || manifest_bytes == 0u || names == 0 ) return 0u;
 	p = manifest;
 	end = manifest + manifest_bytes;
-	while ( p < end )
-	{
+	while ( p < end ) {
 		char line[512];
 		const char *nl = (const char *)memchr(p, '\n', (size_t)(end - p));
 		size_t full = nl != 0 ? (size_t)(nl - p) : (size_t)(end - p);
@@ -35,21 +33,17 @@ static inline uint32_t SparkEmbeddedManifestParse(const char *manifest, uint64_t
 		memcpy(line, p, copy);
 		line[copy] = '\0';
 		p = nl != 0 ? nl + 1 : end;
-		if ( strncmp(line, "kernel ", sizeof("kernel ") - 1u) == 0 )
-		{
+		if ( strncmp(line, "kernel ", sizeof("kernel ") - 1u) == 0 ) {
 			const char *tok = line + (sizeof("kernel ") - 1u);
 			size_t tlen = strcspn(tok, " \t");
 			cur = -1;
 			for ( uint32_t i = 0u; i < kernel_count; i++ )
-				if ( names[i] != 0 && strlen(names[i]) == tlen && memcmp(tok, names[i], tlen) == 0 )
-				{
+				if ( names[i] != 0 && strlen(names[i]) == tlen && memcmp(tok, names[i], tlen) == 0 ) {
 					cur = (int32_t)i;
 					layouts[i].param_count = 0u; layouts[i].param_bytes = 0u; layouts[i].valid = 1u;
 					break;
 				}
-		}
-		else if ( strncmp(line, "param ", sizeof("param ") - 1u) == 0 && cur >= 0 )
-		{
+		} else if ( strncmp(line, "param ", sizeof("param ") - 1u) == 0 && cur >= 0 ) {
 			const char *tok = line + (sizeof("param ") - 1u);
 			size_t tlen = strcspn(tok, " \t");
 			char kind[16];
@@ -67,8 +61,7 @@ static inline uint32_t SparkEmbeddedManifestParse(const char *manifest, uint64_t
 		}
 	}
 	for ( uint32_t i = 0u; i < kernel_count; i++ )
-		if ( layouts[i].valid == 0u )
-		{
+		if ( layouts[i].valid == 0u ) {
 			fprintf(stderr, "sparkpipe cuda launch: %s: kernel missing from embedded manifest\n", names[i] != 0 ? names[i] : "<null>");
 			return 0u;
 		}
@@ -82,19 +75,16 @@ static inline uint32_t SparkEmbeddedArgsValidate(const SparkEmbeddedKernelLayout
 	uint32_t offset = 0u;
 	if ( layout == 0 || layout->valid == 0u )
 	{ fprintf(stderr, "sparkpipe cuda launch: %s: missing or invalid embedded manifest layout\n", kname); return 0u; }
-	if ( arg_count != layout->param_count )
-	{
+	if ( arg_count != layout->param_count ) {
 		fprintf(stderr, "sparkpipe cuda launch: %s: argument count mismatch (host passes %u, kernel expects %u)\n",
 			kname, arg_count, layout->param_count);
 		return 0u;
 	}
-	for ( uint32_t i = 0u; i < arg_count; i++ )
-	{
+	for ( uint32_t i = 0u; i < arg_count; i++ ) {
 		const uint32_t al = args[i].align != 0u ? (uint32_t)args[i].align : 1u;
 		const SparkEmbeddedParamSpec *exp = &layout->params[i];
 		offset = (offset + al - 1u) / al * al;
-		if ( args[i].bytes != exp->bytes || offset != exp->offset )
-		{
+		if ( args[i].bytes != exp->bytes || offset != exp->offset ) {
 			fprintf(stderr, "sparkpipe cuda launch: %s: param %u mismatch (host %u bytes align %u at offset %u, kernel expects %u bytes align %u at offset %u)\n",
 				kname, i, (unsigned)args[i].bytes, al, offset, (unsigned)exp->bytes, (unsigned)exp->align, (unsigned)exp->offset);
 			return 0u;

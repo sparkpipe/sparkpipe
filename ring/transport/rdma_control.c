@@ -16,8 +16,7 @@ uint64_t SparkHiddenTransportRdmaControlMonotonicNs(void)
 {
     struct timespec value;
 
-    if (clock_gettime(CLOCK_MONOTONIC,&value) != 0)
-        return UINT64_MAX;
+    if (clock_gettime(CLOCK_MONOTONIC,&value) != 0) return UINT64_MAX;
     return (uint64_t)value.tv_sec * 1000000000ull + (uint64_t)value.tv_nsec;
 }
 
@@ -26,12 +25,10 @@ uint64_t SparkHiddenTransportRdmaControlDeadlineNs(uint32_t timeout_milli)
     uint64_t now;
     uint64_t interval;
 
-    if (timeout_milli == 0u)
-        return 0u;
+    if (timeout_milli == 0u) return 0u;
     now = SparkHiddenTransportRdmaControlMonotonicNs();
     interval = (uint64_t)timeout_milli * 1000000ull;
-    if (now == UINT64_MAX || now > UINT64_MAX - interval)
-        return 0u;
+    if (now == UINT64_MAX || now > UINT64_MAX - interval) return 0u;
     return now + interval;
 }
 
@@ -39,30 +36,22 @@ SparkStatus SparkHiddenTransportRdmaControlSetNonblocking(int fd)
 {
     int flags;
 
-    if (fd < 0)
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (fd < 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     flags = fcntl(fd,F_GETFL,0);
-    if (flags < 0 || fcntl(fd,F_SETFL,flags | O_NONBLOCK) != 0)
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    if (flags < 0 || fcntl(fd,F_SETFL,flags | O_NONBLOCK) != 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkHiddenTransportRdmaControlWait(
-    int fd,
-    short events,
-    uint64_t deadline_ns)
+static SparkStatus SparkHiddenTransportRdmaControlWait(int fd, short events, uint64_t deadline_ns)
 {
     struct pollfd descriptor;
     uint64_t now,remaining_ns,remaining_ms;
     int result,timeout;
 
-    for (;;)
-    {
+    for (;;) {
         now = SparkHiddenTransportRdmaControlMonotonicNs();
-        if (now == UINT64_MAX)
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-        if (deadline_ns == 0u || now >= deadline_ns)
-            SPARK_FAIL(SPARK_STATUS_BUSY);
+        if (now == UINT64_MAX) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+        if (deadline_ns == 0u || now >= deadline_ns) SPARK_FAIL(SPARK_STATUS_BUSY);
         remaining_ns = deadline_ns - now;
         remaining_ms = (remaining_ns + 999999ull) / 1000000ull;
         timeout = remaining_ms > (uint64_t)INT_MAX ? INT_MAX :
@@ -71,24 +60,16 @@ static SparkStatus SparkHiddenTransportRdmaControlWait(
         descriptor.fd = fd;
         descriptor.events = events;
         result = poll(&descriptor,1,timeout);
-        if (result > 0)
-        {
-            if ((descriptor.revents & events) != 0)
-                return SPARK_STATUS_OK;
+        if (result > 0) {
+            if ((descriptor.revents & events) != 0) return SPARK_STATUS_OK;
             SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         }
-        if (result == 0)
-            SPARK_FAIL(SPARK_STATUS_BUSY);
-        if (errno != EINTR)
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+        if (result == 0) SPARK_FAIL(SPARK_STATUS_BUSY);
+        if (errno != EINTR) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
 }
 
-SparkStatus SparkHiddenTransportRdmaControlReadFullDeadline(
-    int fd,
-    void *buffer,
-    uint64_t bytes,
-    uint64_t deadline_ns)
+SparkStatus SparkHiddenTransportRdmaControlReadFullDeadline(int fd, void *buffer, uint64_t bytes, uint64_t deadline_ns)
 {
     uint8_t *cursor;
     uint64_t done;
@@ -97,34 +78,24 @@ SparkStatus SparkHiddenTransportRdmaControlReadFullDeadline(
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     cursor = (uint8_t *)buffer;
     done = 0u;
-    while (done < bytes)
-    {
+    while (done < bytes) {
         ssize_t result = recv(fd,cursor + done,(size_t)(bytes - done),0);
-        if (result > 0)
-        {
+        if (result > 0) {
             done += (uint64_t)result;
             continue;
         }
-        if (result == 0)
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-        if (errno == EINTR)
-            continue;
-        if (errno != EAGAIN && errno != EWOULDBLOCK)
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+        if (result == 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         {
-            SparkStatus status = SparkHiddenTransportRdmaControlWait(
-                fd,POLLIN,deadline_ns);
-            if (status != SPARK_STATUS_OK)
-                return status;
+            SparkStatus status = SparkHiddenTransportRdmaControlWait(fd,POLLIN,deadline_ns);
+            if (status != SPARK_STATUS_OK) return status;
         }
     }
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkHiddenTransportRdmaControlWriteFullDeadline(
-    int fd,
-    const void *buffer,
-    uint64_t bytes,
+SparkStatus SparkHiddenTransportRdmaControlWriteFullDeadline(int fd, const void *buffer, uint64_t bytes,
     uint64_t deadline_ns)
 {
     const uint8_t *cursor;
@@ -134,26 +105,18 @@ SparkStatus SparkHiddenTransportRdmaControlWriteFullDeadline(
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     cursor = (const uint8_t *)buffer;
     done = 0u;
-    while (done < bytes)
-    {
-        ssize_t result = send(fd,cursor + done,(size_t)(bytes - done),
-            MSG_NOSIGNAL);
-        if (result > 0)
-        {
+    while (done < bytes) {
+        ssize_t result = send(fd,cursor + done,(size_t)(bytes - done), MSG_NOSIGNAL);
+        if (result > 0) {
             done += (uint64_t)result;
             continue;
         }
-        if (result == 0)
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-        if (errno == EINTR)
-            continue;
-        if (errno != EAGAIN && errno != EWOULDBLOCK)
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+        if (result == 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         {
-            SparkStatus status = SparkHiddenTransportRdmaControlWait(
-                fd,POLLOUT,deadline_ns);
-            if (status != SPARK_STATUS_OK)
-                return status;
+            SparkStatus status = SparkHiddenTransportRdmaControlWait(fd,POLLOUT,deadline_ns);
+            if (status != SPARK_STATUS_OK) return status;
         }
     }
     return SPARK_STATUS_OK;
@@ -161,72 +124,52 @@ SparkStatus SparkHiddenTransportRdmaControlWriteFullDeadline(
 
 SparkStatus SparkHiddenTransportRdmaControlFenceSession(int fd)
 {
-    if (fd < 0)
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if (shutdown(fd,SHUT_RDWR) == 0 || errno == ENOTCONN)
-        return SPARK_STATUS_OK;
+    if (fd < 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (shutdown(fd,SHUT_RDWR) == 0 || errno == ENOTCONN) return SPARK_STATUS_OK;
     SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 }
 
-SparkStatus SparkHiddenTransportRdmaV4ValidatePeerIdentity(
-    const SparkHiddenTransportRdmaV4Identity *local,
+SparkStatus SparkHiddenTransportRdmaV4ValidatePeerIdentity(const SparkHiddenTransportRdmaV4Identity *local,
     const SparkHiddenTransportRdmaV4Identity *peer)
 {
-    if (local == 0 || peer == 0)
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (local == 0 || peer == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (local->magic != SPARK_HIDDEN_TRANSPORT_RDMA_CONTROL_MAGIC ||
         peer->magic != SPARK_HIDDEN_TRANSPORT_RDMA_CONTROL_MAGIC ||
         local->protocol_version != SPARK_HIDDEN_TRANSPORT_RDMA_CONTROL_VERSION ||
         peer->protocol_version != SPARK_HIDDEN_TRANSPORT_RDMA_CONTROL_VERSION ||
         local->transport_abi_version != SPARK_HIDDEN_TRANSPORT_ABI_VERSION ||
-        peer->transport_abi_version != SPARK_HIDDEN_TRANSPORT_ABI_VERSION ||
-        local->descriptor_bytes != sizeof(*local) ||
-        peer->descriptor_bytes != sizeof(*peer) ||
-        local->reserved != 0u || peer->reserved != 0u ||
-        local->sender_role > 1u || peer->sender_role > 1u ||
-        local->peer_sender_role > 1u || peer->peer_sender_role > 1u ||
-        peer->sender_role != local->peer_sender_role ||
-        peer->peer_sender_role != local->sender_role ||
-        peer->local_rank != local->peer_rank ||
-        peer->peer_rank != local->local_rank ||
-        peer->source_rank != local->source_rank ||
-        peer->sink_rank != local->sink_rank ||
-        peer->control_port != local->control_port ||
-        peer->hidden_dimension != local->hidden_dimension ||
+        peer->transport_abi_version != SPARK_HIDDEN_TRANSPORT_ABI_VERSION || local->descriptor_bytes != sizeof(*local) ||
+        peer->descriptor_bytes != sizeof(*peer) || local->reserved != 0u || peer->reserved != 0u ||
+        local->sender_role > 1u || peer->sender_role > 1u || local->peer_sender_role > 1u || peer->peer_sender_role > 1u ||
+        peer->sender_role != local->peer_sender_role || peer->peer_sender_role != local->sender_role ||
+        peer->local_rank != local->peer_rank || peer->peer_rank != local->local_rank ||
+        peer->source_rank != local->source_rank || peer->sink_rank != local->sink_rank ||
+        peer->control_port != local->control_port || peer->hidden_dimension != local->hidden_dimension ||
         peer->bytes_per_sequence != local->bytes_per_sequence ||
         peer->max_active_sequence_count != local->max_active_sequence_count ||
-        peer->persistent_credit_count != local->persistent_credit_count ||
-        peer->lane_count != local->lane_count ||
-        peer->doorbell_max_bytes != local->doorbell_max_bytes ||
-        peer->memory_mode != local->memory_mode ||
-        peer->capability_flags != local->capability_flags ||
-        peer->max_packet_bytes != local->max_packet_bytes ||
+        peer->persistent_credit_count != local->persistent_credit_count || peer->lane_count != local->lane_count ||
+        peer->doorbell_max_bytes != local->doorbell_max_bytes || peer->memory_mode != local->memory_mode ||
+        peer->capability_flags != local->capability_flags || peer->max_packet_bytes != local->max_packet_bytes ||
         peer->route_identifier != local->route_identifier)
         SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkHiddenTransportRdmaV4ExchangeCompatibilityHello(
-    int fd,
-    uint64_t deadline_ns,
-    const SparkHiddenTransportRdmaV4Identity *local_identity,
+SparkStatus SparkHiddenTransportRdmaV4ExchangeCompatibilityHello(int fd,
+    uint64_t deadline_ns, const SparkHiddenTransportRdmaV4Identity *local_identity,
     SparkHiddenTransportRdmaV4Identity *peer_identity_out)
 {
     SparkHiddenTransportRdmaV4Identity peer_identity;
     SparkStatus status;
 
-    if (local_identity == 0)
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (local_identity == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     status = SparkHiddenTransportRdmaControlSetNonblocking(fd);
     if (status == SPARK_STATUS_OK)
-        status = SparkHiddenTransportRdmaControlWriteFullDeadline(fd,
-            local_identity,sizeof(*local_identity),deadline_ns);
+        status = SparkHiddenTransportRdmaControlWriteFullDeadline(fd, local_identity,sizeof(*local_identity),deadline_ns);
     if (status == SPARK_STATUS_OK)
-        status = SparkHiddenTransportRdmaControlReadFullDeadline(fd,
-            &peer_identity,sizeof(peer_identity),deadline_ns);
+        status = SparkHiddenTransportRdmaControlReadFullDeadline(fd, &peer_identity,sizeof(peer_identity),deadline_ns);
     if (status == SPARK_STATUS_OK)
-        status = SparkHiddenTransportRdmaV4ValidatePeerIdentity(
-            local_identity,&peer_identity);
+        status = SparkHiddenTransportRdmaV4ValidatePeerIdentity(local_identity,&peer_identity);
     if (status == SPARK_STATUS_OK && peer_identity_out != 0)
         *peer_identity_out = peer_identity;
     return status;

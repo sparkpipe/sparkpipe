@@ -12,8 +12,7 @@ extern "C" {
 #define SPARK_WEIGHT_STREAM_RECEIVE_DEPTH 512u
 #define SPARK_WEIGHT_STREAM_TIMEOUT_NS UINT64_C(120000000000)
 
-typedef struct SparkWeightStreamEndpoint
-{
+typedef struct SparkWeightStreamEndpoint {
 	uint32_t qpn;
 	uint32_t rkey;
 	uint64_t address;
@@ -22,8 +21,7 @@ typedef struct SparkWeightStreamEndpoint
 
 typedef SparkStatus (*SparkWeightStreamGather)(void *context, const void *mine, void *all, uint64_t bytes_per_rank);
 
-typedef struct SparkWeightStreamConfig
-{
+typedef struct SparkWeightStreamConfig {
 	uint32_t rank;
 	uint32_t ranks;
 	uint32_t chunk_bytes;
@@ -39,8 +37,7 @@ typedef struct SparkWeightStreamConfig
 	void *gather_context;
 } SparkWeightStreamConfig;
 
-typedef struct SparkWeightStreamBlock
-{
+typedef struct SparkWeightStreamBlock {
 	uint32_t source;
 	uint32_t reserved0;
 	uint64_t half_offset[2];

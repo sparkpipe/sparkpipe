@@ -15,8 +15,7 @@ extern "C" {
 
 typedef struct SparkTapStreamReader SparkTapStreamReader;
 
-typedef struct SparkTapStreamReaderConfig
-{
+typedef struct SparkTapStreamReaderConfig {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	const char *host;
@@ -30,8 +29,7 @@ typedef struct SparkTapStreamReaderConfig
 	uint32_t io_timeout_ms;
 } SparkTapStreamReaderConfig;
 
-typedef struct SparkTapStreamReaderFrame
-{
+typedef struct SparkTapStreamReaderFrame {
 	SparkTapStreamFrame header;
 	const SparkTapStreamHello *hello;
 	const uint32_t *tokens;
@@ -41,8 +39,7 @@ typedef struct SparkTapStreamReaderFrame
 	uint32_t required_count;
 } SparkTapStreamReaderFrame;
 
-typedef struct SparkTapStreamReaderStats
-{
+typedef struct SparkTapStreamReaderStats {
 	uint64_t streams;
 	uint64_t refused;
 	uint64_t frames;

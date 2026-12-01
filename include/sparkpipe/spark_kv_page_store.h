@@ -32,15 +32,10 @@ extern "C" {
 
 #define SPARK_KV_PAGE_STORE_DIRECT_IO_ALIGNMENT UINT64_C(4096)
 
-typedef SparkStatus (*SparkKvPageStoreCopyFunction)(
-	void *context,
-	uint32_t direction,
-	uintptr_t device_address,
-	void *host_address,
-	uint64_t bytes);
+typedef SparkStatus (*SparkKvPageStoreCopyFunction)(void *context, uint32_t direction, uintptr_t device_address,
+	void *host_address, uint64_t bytes);
 
-typedef struct SparkKvLayeredPageLayout
-{
+typedef struct SparkKvLayeredPageLayout {
 	uintptr_t device_base;
 	uint64_t device_bytes;
 	uint64_t layer_stride_bytes;
@@ -49,14 +44,9 @@ typedef struct SparkKvLayeredPageLayout
 	uint32_t page_count;
 } SparkKvLayeredPageLayout;
 
-static inline SparkStatus SparkKvPageStoreCopyLayered(
-	const SparkKvLayeredPageLayout *layout,
-	uint32_t direction,
-	uint32_t physical_page,
-	void *host_address,
-	uint64_t bytes,
-	SparkKvPageStoreCopyFunction copy_function,
-	void *copy_context)
+static inline SparkStatus SparkKvPageStoreCopyLayered(const SparkKvLayeredPageLayout *layout,
+	uint32_t direction, uint32_t physical_page, void *host_address, uint64_t bytes,
+	SparkKvPageStoreCopyFunction copy_function, void *copy_context)
 {
 	uint64_t layer_bytes,last_layer_offset,page_offset;
 	uint32_t layer;
@@ -74,17 +64,14 @@ static inline SparkStatus SparkKvPageStoreCopyLayered(
 	if ( last_layer_offset > layout->device_bytes || layer_bytes > layout->device_bytes - last_layer_offset || layout->device_bytes > UINTPTR_MAX - layout->device_base )
 		return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	page_offset = physical_page * layout->layer_page_bytes;
-	for (layer=0u; layer<layout->layer_count; layer++)
-	{
+	for (layer=0u; layer<layout->layer_count; layer++) {
 		status = copy_function(copy_context,direction,layout->device_base + layer * layout->layer_stride_bytes + page_offset,(uint8_t *)host_address + layer * layout->layer_page_bytes,layout->layer_page_bytes);
-		if ( status != SPARK_STATUS_OK )
-			return(status);
+		if ( status != SPARK_STATUS_OK ) return(status);
 	}
 	return(SPARK_STATUS_OK);
 }
 
-typedef struct SparkKvPageStoreConfiguration
-{
+typedef struct SparkKvPageStoreConfiguration {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t flags;
@@ -101,8 +88,7 @@ typedef struct SparkKvPageStoreConfiguration
 }
 SparkKvPageStoreConfiguration;
 
-typedef struct SparkKvPageStore
-{
+typedef struct SparkKvPageStore {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t flags;
@@ -130,56 +116,25 @@ typedef struct SparkKvPageStore
 }
 SparkKvPageStore;
 
-SparkStatus SparkKvPageStoreInitialize(
-	SparkKvPageStore *store,
-	const SparkKvPageStoreConfiguration *configuration);
+SparkStatus SparkKvPageStoreInitialize(SparkKvPageStore *store, const SparkKvPageStoreConfiguration *configuration);
 void SparkKvPageStoreDestroy(SparkKvPageStore *store);
 SparkStatus SparkKvPageStoreWaitForTransfers(SparkKvPageStore *store);
-SparkStatus SparkKvPageStoreWriteback(
-	void *context,
-	uint32_t logical_page_index,
-	uint32_t physical_page_index,
-	uint64_t generation,
-	uintptr_t key_device_address,
-	uint64_t key_bytes,
-	uintptr_t value_device_address,
+SparkStatus SparkKvPageStoreWriteback(void *context, uint32_t logical_page_index, uint32_t physical_page_index,
+	uint64_t generation, uintptr_t key_device_address, uint64_t key_bytes, uintptr_t value_device_address,
 	uint64_t value_bytes);
-SparkStatus SparkKvPageStorePrefetch(
-	SparkKvPageStore *store,
-	SparkKvCacheArena *arena,
-	uint32_t logical_page_index);
-SparkStatus SparkKvPageStoreRecordDigest(
-	SparkKvPageStore *store,
-	uint32_t logical_page_index,
-	uint64_t generation,
+SparkStatus SparkKvPageStorePrefetch(SparkKvPageStore *store, SparkKvCacheArena *arena, uint32_t logical_page_index);
+SparkStatus SparkKvPageStoreRecordDigest(SparkKvPageStore *store, uint32_t logical_page_index, uint64_t generation,
 	uint8_t digest[SPARK_KV_PAGE_STORE_DIGEST_BYTES]);
-SparkStatus SparkKvPageStoreReadback(
-	SparkKvPageStore *store,
-	uint32_t logical_page_index,
-	uint64_t generation,
-	uintptr_t destination,
-	uint64_t bytes);
-SparkStatus SparkKvPageStoreProgress(
-	SparkKvPageStore *store,
-	SparkKvCacheArena *arena,
-	uint32_t maximum_job_count);
+SparkStatus SparkKvPageStoreReadback(SparkKvPageStore *store, uint32_t logical_page_index, uint64_t generation,
+	uintptr_t destination, uint64_t bytes);
+SparkStatus SparkKvPageStoreProgress(SparkKvPageStore *store, SparkKvCacheArena *arena, uint32_t maximum_job_count);
 SparkStatus SparkKvPageStoreValidateRecord(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation);
 SparkStatus SparkKvPageStoreSupersede(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation);
 SparkStatus SparkKvPageStoreReleaseIdle(SparkKvPageStore *store,uint32_t logical_page_index,uint64_t generation);
-SparkStatus SparkKvPageStoreInvalidate(
-	SparkKvPageStore *store,
-	uint32_t logical_page_index,
-	uint64_t generation);
-SparkStatus SparkKvPageStoreRekey(
-	SparkKvPageStore *store,
-	uint32_t from_page,
-	uint64_t from_generation,
-	uint32_t to_page,
-	uint64_t to_generation);
-SparkStatus SparkKvPageStoreInvalidatePair(
-	SparkKvPageStore *first,
-	SparkKvPageStore *second,
-	uint32_t logical_page_index,
+SparkStatus SparkKvPageStoreInvalidate(SparkKvPageStore *store, uint32_t logical_page_index, uint64_t generation);
+SparkStatus SparkKvPageStoreRekey(SparkKvPageStore *store, uint32_t from_page, uint64_t from_generation,
+	uint32_t to_page, uint64_t to_generation);
+SparkStatus SparkKvPageStoreInvalidatePair(SparkKvPageStore *first, SparkKvPageStore *second, uint32_t logical_page_index,
 	uint64_t generation);
 
 #ifdef __cplusplus

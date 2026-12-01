@@ -12,8 +12,7 @@ extern "C" {
 #define SPARK_MODEL_RESIDENT_ENDPOINT_KIND_UNIX 1u
 #define SPARK_MODEL_RESIDENT_ENDPOINT_KIND_TCP 2u
 
-typedef struct SparkModelResidentEndpoint
-{
+typedef struct SparkModelResidentEndpoint {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t kind;
@@ -27,8 +26,7 @@ typedef struct SparkModelResidentEndpoint
 #define SPARK_MODEL_RESIDENT_ENDPOINT_BYTES \
 	((uint32_t)sizeof(SparkModelResidentEndpoint))
 
-SparkStatus SparkModelResidentEndpointValidate(
-	const SparkModelResidentEndpoint *endpoint);
+SparkStatus SparkModelResidentEndpointValidate(const SparkModelResidentEndpoint *endpoint);
 
 #ifdef __cplusplus
 }

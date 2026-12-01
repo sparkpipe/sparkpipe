@@ -30,8 +30,7 @@
 #define RELOCATION_HIGH32 0x39u
 #define RELOCATION_FIELD_OFFSET 4u
 
-typedef struct CubinSection
-{
+typedef struct CubinSection {
 	uint32_t type;
 	uint64_t flags;
 	uint64_t address;
@@ -46,8 +45,7 @@ typedef struct CubinSection
 	uint32_t loaded;
 } CubinSection;
 
-typedef struct CubinReader
-{
+typedef struct CubinReader {
 	const uint8_t *blob;
 	uint64_t bytes;
 	const char *owner;
@@ -58,8 +56,7 @@ typedef struct CubinReader
 	uint64_t symbol_count;
 } CubinReader;
 
-typedef struct CubinRecord
-{
+typedef struct CubinRecord {
 	uint32_t format;
 	uint32_t attribute;
 	uint32_t bytes;
@@ -96,8 +93,7 @@ static int CubinSpan(uint64_t offset, uint64_t bytes, uint64_t limit)
 static const char *CubinString(const CubinReader *reader, const CubinSection *table, uint64_t offset)
 {
 	const char *start;
-	if ( table == 0 || offset >= table->bytes )
-		return(0);
+	if ( table == 0 || offset >= table->bytes ) return(0);
 	start = (const char *)reader->blob + table->offset + offset;
 	return(memchr(start,'\0',(size_t)(table->bytes - offset)) != 0 ? start : 0);
 }
@@ -125,13 +121,11 @@ static SparkStatus CubinSections(CubinReader *reader)
 	uint64_t table;
 	uint32_t names,index;
 	SparkStatus status = CubinHeader(reader,&table,&names);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	reader->sections = (CubinSection *)calloc(reader->count,sizeof(CubinSection));
 	if ( reader->sections == 0 )
 		CUBIN_REFUSE(SPARK_STATUS_CAPACITY_EXCEEDED,reader,"out of host memory for the section table");
-	for (index = 0u; index < reader->count; index++)
-	{
+	for (index = 0u; index < reader->count; index++) {
 		const uint8_t *at = reader->blob + table + (uint64_t)index * ELF_SECTION_BYTES;
 		CubinSection *section = &reader->sections[index];
 		section->type = (uint32_t)CubinRead(at + 4u,4u);
@@ -146,8 +140,7 @@ static SparkStatus CubinSections(CubinReader *reader)
 		if ( section->type != ELF_SECTION_NOBITS && !CubinSpan(section->offset,section->bytes,reader->bytes) )
 			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a section runs past the image");
 	}
-	for (index = 0u; index < reader->count; index++)
-	{
+	for (index = 0u; index < reader->count; index++) {
 		const uint8_t *at = reader->blob + table + (uint64_t)index * ELF_SECTION_BYTES;
 		reader->sections[index].label = CubinString(reader,&reader->sections[names],CubinRead(at,4u));
 		if ( reader->sections[index].label == 0 )
@@ -159,11 +152,9 @@ static SparkStatus CubinSections(CubinReader *reader)
 static SparkStatus CubinSymbols(CubinReader *reader)
 {
 	uint32_t index;
-	for (index = 0u; index < reader->count; index++)
-	{
+	for (index = 0u; index < reader->count; index++) {
 		const CubinSection *section = &reader->sections[index];
-		if ( section->type != ELF_SECTION_SYMTAB )
-			continue;
+		if ( section->type != ELF_SECTION_SYMTAB ) continue;
 		if ( reader->symbols != 0 )
 			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"the image has two symbol tables");
 		if ( section->entry_bytes != ELF_SYMBOL_BYTES || section->bytes % ELF_SYMBOL_BYTES != 0u || section->link >= reader->count )
@@ -179,10 +170,8 @@ static SparkStatus CubinSymbols(CubinReader *reader)
 
 static uint32_t CubinPlaced(const CubinSection *section)
 {
-	if ( (section->flags & ELF_FLAG_ALLOC) == 0u )
-		return(0u);
-	if ( section->type == ELF_SECTION_PROGBITS )
-		return(1u);
+	if ( (section->flags & ELF_FLAG_ALLOC) == 0u ) return(0u);
+	if ( section->type == ELF_SECTION_PROGBITS ) return(1u);
 	return(section->type == ELF_SECTION_NOBITS && strncmp(section->label,CUBIN_SHARED_PREFIX,strlen(CUBIN_SHARED_PREFIX)) != 0 ? 1u : 0u);
 }
 
@@ -190,12 +179,10 @@ static SparkStatus CubinLayout(CubinReader *reader, SparkNvrmCubin *cubin)
 {
 	uint64_t cursor = 0u;
 	uint32_t index;
-	for (index = 0u; index < reader->count; index++)
-	{
+	for (index = 0u; index < reader->count; index++) {
 		CubinSection *section = &reader->sections[index];
 		uint64_t align = section->align > SPARK_NVRM_CUBIN_SECTION_ALIGN ? section->align : SPARK_NVRM_CUBIN_SECTION_ALIGN;
-		if ( CubinPlaced(section) == 0u )
-			continue;
+		if ( CubinPlaced(section) == 0u ) continue;
 		if ( section->address != 0u )
 			CUBIN_REFUSE(SPARK_STATUS_UNSUPPORTED,reader,"a loaded section asks for a fixed address");
 		if ( (align & (align - 1u)) != 0u )
@@ -223,8 +210,7 @@ static SparkStatus CubinNextRecord(const CubinReader *reader, const CubinSection
 	record->attribute = at[1];
 	record->bytes = (uint32_t)CubinRead(at + 2u,2u);
 	record->data = at + 4u;
-	if ( record->format != INFO_FORMAT_VALUE )
-	{
+	if ( record->format != INFO_FORMAT_VALUE ) {
 		*cursor += 4u;
 		return(SPARK_STATUS_OK);
 	}
@@ -238,8 +224,7 @@ static const CubinSection *CubinFind(const CubinReader *reader, const char *pref
 {
 	const size_t length = strlen(prefix);
 	uint32_t index;
-	for (index = 0u; index < reader->count; index++)
-	{
+	for (index = 0u; index < reader->count; index++) {
 		const char *label = reader->sections[index].label;
 		if ( strncmp(label,prefix,length) == 0 && strcmp(label + length,name) == 0 )
 			return(&reader->sections[index]);
@@ -252,13 +237,10 @@ static SparkStatus CubinParameterBank(const CubinReader *reader, const CubinSect
 	uint64_t cursor = 0u;
 	CubinRecord record = {0u, 0u, 0u, 0};
 	*found = 0u;
-	while ( cursor < info->bytes )
-	{
+	while ( cursor < info->bytes ) {
 		const SparkStatus status = CubinNextRecord(reader,info,&cursor,&record);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_FAIL(status);
-		if ( record.format != INFO_FORMAT_VALUE || record.attribute != INFO_PARAMETER_BANK )
-			continue;
+		if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
+		if ( record.format != INFO_FORMAT_VALUE || record.attribute != INFO_PARAMETER_BANK ) continue;
 		if ( record.bytes < 6u || *found != 0u )
 			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a kernel's parameter bank record is short or repeated");
 		*offset = (uint32_t)CubinRead(record.data + 4u,2u);
@@ -275,8 +257,7 @@ static uint32_t CubinBankIndex(const char *label, const char **suffix)
 		return(UINT32_MAX);
 	while ( *digits >= '0' && *digits <= '9' && value < 1000u )
 		value = value * 10u + (uint32_t)(*digits++ - '0');
-	if ( *digits != '\0' && *digits != '.' )
-		return(UINT32_MAX);
+	if ( *digits != '\0' && *digits != '.' ) return(UINT32_MAX);
 	*suffix = *digits == '.' ? digits + 1 : 0;
 	return(value);
 }
@@ -284,19 +265,16 @@ static uint32_t CubinBankIndex(const char *label, const char **suffix)
 static SparkStatus CubinBanks(const CubinReader *reader, SparkNvrmCubinKernel *kernel)
 {
 	uint32_t index;
-	for (index = 0u; index < reader->count; index++)
-	{
+	for (index = 0u; index < reader->count; index++) {
 		const CubinSection *section = &reader->sections[index];
 		const char *suffix = 0;
 		const uint32_t bank = CubinBankIndex(section->label,&suffix);
-		if ( bank == UINT32_MAX || (suffix != 0 && strcmp(suffix,kernel->symbol) != 0) )
-			continue;
+		if ( bank == UINT32_MAX || (suffix != 0 && strcmp(suffix,kernel->symbol) != 0) ) continue;
 		if ( bank >= SPARK_NVRM_CUBIN_BANKS )
 			CUBIN_REFUSE(SPARK_STATUS_UNSUPPORTED,reader,"a constant bank index is beyond the launch descriptor's banks");
 		if ( section->loaded == 0u )
 			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a constant bank is not a loaded section");
-		if ( kernel->bank[bank].present != 0u && suffix == 0 )
-			continue;
+		if ( kernel->bank[bank].present != 0u && suffix == 0 ) continue;
 		kernel->bank[bank].image_offset = section->placed;
 		kernel->bank[bank].bytes = section->bytes;
 		kernel->bank[bank].present = 1u;
@@ -321,8 +299,7 @@ static SparkStatus CubinKernel(const CubinReader *reader, const char *name, uint
 	kernel->registers = UINT32_MAX;
 	kernel->stack_bytes = UINT32_MAX;
 	status = CubinBanks(reader,kernel);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	if ( kernel->bank[0].present == 0u )
 		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a kernel has no constant bank 0");
 	if ( has_parameters == 0u )
@@ -341,17 +318,14 @@ static SparkStatus CubinKernels(const CubinReader *reader, SparkNvrmCubin *cubin
 	cubin->kernels = (SparkNvrmCubinKernel *)calloc(reader->count,sizeof(SparkNvrmCubinKernel));
 	if ( cubin->kernels == 0 )
 		CUBIN_REFUSE(SPARK_STATUS_CAPACITY_EXCEEDED,reader,"out of host memory for the kernel table");
-	for (index = 0u; index < reader->count; index++)
-	{
+	for (index = 0u; index < reader->count; index++) {
 		const CubinSection *section = &reader->sections[index];
 		SparkStatus status;
-		if ( strncmp(section->label,".nv.info.",prefix) != 0 || section->label[prefix] == '\0' )
-			continue;
+		if ( strncmp(section->label,".nv.info.",prefix) != 0 || section->label[prefix] == '\0' ) continue;
 		status = CubinParameterBank(reader,section,&offset,&found);
 		if ( status == SPARK_STATUS_OK && (found != 0u || CubinFind(reader,".text.",section->label + prefix) != 0) )
 			status = CubinKernel(reader,section->label + prefix,offset,found,&cubin->kernels[cubin->kernel_count++]);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_FAIL(status);
+		if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	}
 	if ( cubin->kernel_count == 0u )
 		CUBIN_REFUSE(SPARK_STATUS_NOT_FOUND,reader,"the image holds no kernel");
@@ -362,8 +336,7 @@ static SparkNvrmCubinKernel *CubinKernelForSymbol(const CubinReader *reader, Spa
 {
 	const char *name;
 	uint32_t index;
-	if ( symbol >= reader->symbol_count )
-		return(0);
+	if ( symbol >= reader->symbol_count ) return(0);
 	name = CubinString(reader,reader->symbol_names,CubinRead(reader->blob + reader->symbols->offset + symbol * ELF_SYMBOL_BYTES,4u));
 	for (index = 0u; name != 0 && index < cubin->kernel_count; index++)
 		if ( cubin->kernels[index].symbol != 0 && strcmp(cubin->kernels[index].symbol,name) == 0 )
@@ -379,20 +352,17 @@ static SparkStatus CubinFunctionRecords(const CubinReader *reader, SparkNvrmCubi
 	uint32_t index;
 	if ( info == 0 )
 		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"the image has no function attribute section");
-	while ( cursor < info->bytes )
-	{
+	while ( cursor < info->bytes ) {
 		SparkNvrmCubinKernel *kernel;
 		uint32_t *field;
 		const SparkStatus status = CubinNextRecord(reader,info,&cursor,&record);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_FAIL(status);
+		if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 		if ( record.format != INFO_FORMAT_VALUE || (record.attribute != INFO_REGISTER_COUNT && record.attribute != INFO_MINIMUM_STACK) )
 			continue;
 		if ( record.bytes != 8u )
 			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a function attribute record is not a symbol and a value");
 		kernel = CubinKernelForSymbol(reader,cubin,CubinRead(record.data,4u));
-		if ( kernel == 0 )
-			continue;
+		if ( kernel == 0 ) continue;
 		field = record.attribute == INFO_REGISTER_COUNT ? &kernel->registers : &kernel->stack_bytes;
 		if ( *field != UINT32_MAX )
 			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a kernel's register count or stack size is recorded twice");
@@ -434,19 +404,14 @@ static SparkStatus CubinRelocation(const CubinReader *reader, const CubinSection
 	if ( defined == 0u || defined >= reader->count || reader->sections[defined].loaded == 0u )
 		return(CubinOutsideSymbol(reader,CubinString(reader,reader->symbol_names,CubinRead(symbol_at,4u))));
 	relocation->target = (uint64_t)((int64_t)(reader->sections[defined].placed + CubinRead(symbol_at + 8u,8u)) + addend);
-	if ( type == RELOCATION_ADDRESS64 && offset <= target->bytes && target->bytes - offset >= 8u )
-	{
+	if ( type == RELOCATION_ADDRESS64 && offset <= target->bytes && target->bytes - offset >= 8u ) {
 		relocation->kind = SPARK_NVRM_RELOCATION_ADDRESS64;
 		relocation->image_offset = target->placed + offset;
-	}
-	else if ( (type == RELOCATION_LOW32 || type == RELOCATION_HIGH32) && offset <= target->bytes &&
-		target->bytes - offset >= RELOCATION_FIELD_OFFSET + 4u )
-	{
+	} else if ( (type == RELOCATION_LOW32 || type == RELOCATION_HIGH32) && offset <= target->bytes &&
+		target->bytes - offset >= RELOCATION_FIELD_OFFSET + 4u ) {
 		relocation->kind = type == RELOCATION_LOW32 ? SPARK_NVRM_RELOCATION_ADDRESS_LOW32 : SPARK_NVRM_RELOCATION_ADDRESS_HIGH32;
 		relocation->image_offset = target->placed + offset + RELOCATION_FIELD_OFFSET;
-	}
-	else
-	{
+	} else {
 		char text[96];
 		snprintf(text,sizeof(text),"relocation type %#x at offset %#llx is unknown or out of its section",type,(unsigned long long)offset);
 		CUBIN_REFUSE(SPARK_STATUS_UNSUPPORTED,reader,text);
@@ -458,12 +423,10 @@ static SparkStatus CubinRelocations(const CubinReader *reader, SparkNvrmCubin *c
 {
 	uint64_t total = 0u,entry;
 	uint32_t index;
-	for (index = 0u; index < reader->count; index++)
-	{
+	for (index = 0u; index < reader->count; index++) {
 		const CubinSection *table = &reader->sections[index];
 		const uint64_t width = table->type == ELF_SECTION_RELA ? ELF_RELA_BYTES : ELF_REL_BYTES;
-		if ( table->type != ELF_SECTION_REL && table->type != ELF_SECTION_RELA )
-			continue;
+		if ( table->type != ELF_SECTION_REL && table->type != ELF_SECTION_RELA ) continue;
 		if ( table->entry_bytes != width || table->bytes % width != 0u || table->info >= reader->count )
 			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a relocation table has the wrong entry size or no target");
 		if ( reader->sections[table->info].loaded != 0u )
@@ -472,16 +435,13 @@ static SparkStatus CubinRelocations(const CubinReader *reader, SparkNvrmCubin *c
 	cubin->relocations = (SparkNvrmCubinRelocation *)calloc((size_t)(total != 0u ? total : 1u),sizeof(SparkNvrmCubinRelocation));
 	if ( cubin->relocations == 0 )
 		CUBIN_REFUSE(SPARK_STATUS_CAPACITY_EXCEEDED,reader,"out of host memory for the relocation table");
-	for (index = 0u; index < reader->count; index++)
-	{
+	for (index = 0u; index < reader->count; index++) {
 		const CubinSection *table = &reader->sections[index];
 		if ( (table->type != ELF_SECTION_REL && table->type != ELF_SECTION_RELA) || reader->sections[table->info].loaded == 0u )
 			continue;
-		for (entry = 0u; entry < table->bytes / table->entry_bytes; entry++)
-		{
+		for (entry = 0u; entry < table->bytes / table->entry_bytes; entry++) {
 			const SparkStatus status = CubinRelocation(reader,table,&reader->sections[table->info],entry,&cubin->relocations[cubin->relocation_count]);
-			if ( status != SPARK_STATUS_OK )
-				SPARK_FAIL(status);
+			if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 			cubin->relocation_count++;
 		}
 	}
@@ -491,8 +451,7 @@ static SparkStatus CubinRelocations(const CubinReader *reader, SparkNvrmCubin *c
 static SparkStatus CubinShortNames(const CubinReader *reader, SparkNvrmCubin *cubin)
 {
 	uint32_t index,other;
-	for (index = 0u; index < cubin->kernel_count; index++)
-	{
+	for (index = 0u; index < cubin->kernel_count; index++) {
 		SparkNvrmShortName(cubin->kernels[index].symbol,cubin->kernels[index].name);
 		for (other = 0u; other < index; other++)
 			if ( strcmp(cubin->kernels[other].name,cubin->kernels[index].name) == 0 )
@@ -528,8 +487,7 @@ SparkStatus SparkNvrmCubinParse(const uint8_t *blob, uint64_t bytes, const char 
 	if ( status == SPARK_STATUS_OK )
 		status = CubinShortNames(&reader,cubin);
 	free(reader.sections);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmCubinRelease(cubin);
 		SPARK_FAIL(status);
 	}
@@ -540,25 +498,21 @@ const SparkNvrmCubinKernel *SparkNvrmCubinKernelNamed(const SparkNvrmCubin *cubi
 {
 	char short_name[SPARK_NVRM_SHORT_NAME_BYTES];
 	uint32_t index;
-	if ( cubin == 0 || name == 0 )
-		return(0);
+	if ( cubin == 0 || name == 0 ) return(0);
 	SparkNvrmShortName(name,short_name);
 	for (index = 0u; index < cubin->kernel_count; index++)
-		if ( strcmp(cubin->kernels[index].name,short_name) == 0 )
-			return(&cubin->kernels[index]);
+		if ( strcmp(cubin->kernels[index].name,short_name) == 0 ) return(&cubin->kernels[index]);
 	return(0);
 }
 
 SparkStatus SparkNvrmCubinRelocate(const SparkNvrmCubin *cubin, uint64_t base, uint8_t *image, const char *owner)
 {
 	uint32_t index;
-	if ( cubin == 0 || image == 0 )
-	{
+	if ( cubin == 0 || image == 0 ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"library_load",owner,0,"needs a parsed image and a destination");
 		SPARK_FAIL(status);
 	}
-	for (index = 0u; index < cubin->relocation_count; index++)
-	{
+	for (index = 0u; index < cubin->relocation_count; index++) {
 		const SparkNvrmCubinRelocation *relocation = &cubin->relocations[index];
 		const uint64_t address = base + relocation->target;
 		if ( relocation->kind == SPARK_NVRM_RELOCATION_ADDRESS64 )
@@ -571,8 +525,7 @@ SparkStatus SparkNvrmCubinRelocate(const SparkNvrmCubin *cubin, uint64_t base, u
 
 void SparkNvrmCubinRelease(SparkNvrmCubin *cubin)
 {
-	if ( cubin == 0 )
-		return;
+	if ( cubin == 0 ) return;
 	free(cubin->image);
 	free(cubin->kernels);
 	free(cubin->relocations);

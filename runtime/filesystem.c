@@ -19,18 +19,14 @@ static bool SparkPathIsRealDirectory(const char *path)
 {
     struct stat status;
 
-    return path != 0 && lstat(path,&status) == 0 &&
-        S_ISDIR(status.st_mode) && !S_ISLNK(status.st_mode);
+    return path != 0 && lstat(path,&status) == 0 && S_ISDIR(status.st_mode) && !S_ISLNK(status.st_mode);
 }
 
 void SparkSetError(char *error_buffer, uint32_t error_buffer_bytes, const char *format, ...)
 {
     va_list arguments;
 
-    if (error_buffer == 0 || error_buffer_bytes == 0u || format == 0)
-    {
-        return;
-    }
+    if (error_buffer == 0 || error_buffer_bytes == 0u || format == 0) return;
 
     va_start(arguments, format);
     vsnprintf(error_buffer, error_buffer_bytes, format, arguments);
@@ -44,45 +40,34 @@ SparkStatus SparkReadEntireFile(const char *path, char **data, size_t *data_byte
     char *buffer;
     size_t bytes_read;
 
-    if (path == 0 || data == 0 || data_bytes == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (path == 0 || data == 0 || data_bytes == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     *data = 0;
     *data_bytes = 0u;
 
     file = fopen(path, "rb");
-    if (file == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    }
-    if (fseek(file, 0, SEEK_END) != 0)
-    {
+    if (file == 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    if (fseek(file, 0, SEEK_END) != 0) {
         fclose(file);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     file_bytes = ftell(file);
-    if (file_bytes < 0 || fseek(file, 0, SEEK_SET) != 0)
-    {
+    if (file_bytes < 0 || fseek(file, 0, SEEK_SET) != 0) {
         fclose(file);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
 
     buffer = (char *)malloc((size_t)file_bytes + 1u);
-    if (buffer == 0)
-    {
+    if (buffer == 0) {
         fclose(file);
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
     bytes_read = fread(buffer, 1u, (size_t)file_bytes, file);
-    if (bytes_read != (size_t)file_bytes || ferror(file) != 0)
-    {
+    if (bytes_read != (size_t)file_bytes || ferror(file) != 0) {
         free(buffer);
         fclose(file);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    if (fclose(file) != 0)
-    {
+    if (fclose(file) != 0) {
         free(buffer);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
@@ -99,30 +84,18 @@ SparkStatus SparkWriteEntireFile(const char *path, const void *data, size_t data
     size_t bytes_written;
     SparkStatus status;
 
-    if (path == 0 || (data == 0 && data_bytes != 0u))
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (path == 0 || (data == 0 && data_bytes != 0u)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 
     file = fopen(path, "wb");
-    if (file == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    }
+    if (file == 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     status = SPARK_STATUS_OK;
     bytes_written = fwrite(data, 1u, data_bytes, file);
     if (bytes_written != data_bytes)
-    {
         status = SPARK_STATUS_IO_ERROR;
-    }
     if (fflush(file) != 0)
-    {
         status = SPARK_STATUS_IO_ERROR;
-    }
     if (fclose(file) != 0)
-    {
         status = SPARK_STATUS_IO_ERROR;
-    }
     return status;
 }
 
@@ -131,23 +104,16 @@ SparkStatus SparkWriteEntireFileAtomically(const char *path, const void *data, s
     char temporary_path[SPARK_INTERNAL_PATH_BYTES];
     SparkStatus status;
 
-    if (path == 0 || (data == 0 && data_bytes != 0u))
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (path == 0 || (data == 0 && data_bytes != 0u)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (snprintf(temporary_path, sizeof(temporary_path), "%s.tmp.%ld", path, (long)getpid()) >= (int)sizeof(temporary_path))
-    {
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    }
 
     status = SparkWriteEntireFile(temporary_path, data, data_bytes);
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         unlink(temporary_path);
         return status;
     }
-    if (rename(temporary_path, path) != 0)
-    {
+    if (rename(temporary_path, path) != 0) {
         unlink(temporary_path);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
@@ -162,52 +128,33 @@ SparkStatus SparkCopyFile(const char *source_path, const char *destination_path)
     size_t bytes_read;
     SparkStatus status;
 
-    if (source_path == 0 || destination_path == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (source_path == 0 || destination_path == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 
     source = fopen(source_path, "rb");
-    if (source == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    }
+    if (source == 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     destination = fopen(destination_path, "wb");
-    if (destination == 0)
-    {
+    if (destination == 0) {
         fclose(source);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
 
     status = SPARK_STATUS_OK;
-    while ((bytes_read = fread(buffer, 1u, sizeof(buffer), source)) != 0u)
-    {
-        if (fwrite(buffer, 1u, bytes_read, destination) != bytes_read)
-        {
+    while ((bytes_read = fread(buffer, 1u, sizeof(buffer), source)) != 0u) {
+        if (fwrite(buffer, 1u, bytes_read, destination) != bytes_read) {
             status = SPARK_STATUS_IO_ERROR;
             break;
         }
     }
     if (ferror(source) != 0)
-    {
         status = SPARK_STATUS_IO_ERROR;
-    }
     if (fflush(destination) != 0)
-    {
         status = SPARK_STATUS_IO_ERROR;
-    }
     if (fclose(source) != 0)
-    {
         status = SPARK_STATUS_IO_ERROR;
-    }
     if (fclose(destination) != 0)
-    {
         status = SPARK_STATUS_IO_ERROR;
-    }
     if (status != SPARK_STATUS_OK)
-    {
         unlink(destination_path);
-    }
     return status;
 }
 
@@ -217,39 +164,21 @@ SparkStatus SparkCreateDirectories(const char *path)
     size_t path_length;
     size_t character_index;
 
-    if (path == 0 || path[0] == '\0')
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (path == 0 || path[0] == '\0') SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     path_length = strlen(path);
-    if (path_length >= sizeof(mutable_path))
-    {
-        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    }
+    if (path_length >= sizeof(mutable_path)) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     memcpy(mutable_path, path, path_length + 1u);
 
-    for (character_index = 1u; character_index < path_length; ++character_index)
-    {
-        if (mutable_path[character_index] == '/')
-        {
+    for (character_index = 1u; character_index < path_length; ++character_index) {
+        if (mutable_path[character_index] == '/') {
             mutable_path[character_index] = '\0';
-            if (mkdir(mutable_path, 0775) != 0 && errno != EEXIST)
-            {
-                SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-            }
-            if (!SparkPathIsRealDirectory(mutable_path))
-            {
-                SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-            }
+            if (mkdir(mutable_path, 0775) != 0 && errno != EEXIST) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+            if (!SparkPathIsRealDirectory(mutable_path)) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
             mutable_path[character_index] = '/';
         }
     }
-    if (mkdir(mutable_path, 0775) != 0 && errno != EEXIST)
-    {
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    }
-    return SparkPathIsRealDirectory(mutable_path) ?
-        SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
+    if (mkdir(mutable_path, 0775) != 0 && errno != EEXIST) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    return SparkPathIsRealDirectory(mutable_path) ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
 bool SparkPathIsRealDirectoryTree(const char *path)
@@ -258,28 +187,15 @@ bool SparkPathIsRealDirectoryTree(const char *path)
     size_t path_length;
     size_t character_index;
 
-    if (path == 0 || !SparkPathIsNormalized(path,path[0] == '/'))
-    {
-        return false;
-    }
+    if (path == 0 || !SparkPathIsNormalized(path,path[0] == '/')) return false;
     path_length = strlen(path);
-    if (path_length >= sizeof(mutable_path))
-    {
-        return false;
-    }
+    if (path_length >= sizeof(mutable_path)) return false;
     memcpy(mutable_path,path,path_length + 1u);
     for (character_index = path[0] == '/' ? 1u : 0u;
-         character_index < path_length; ++character_index)
-    {
-        if (mutable_path[character_index] != '/')
-        {
-            continue;
-        }
+         character_index < path_length; ++character_index) {
+        if (mutable_path[character_index] != '/') continue;
         mutable_path[character_index] = '\0';
-        if (!SparkPathIsRealDirectory(mutable_path))
-        {
-            return false;
-        }
+        if (!SparkPathIsRealDirectory(mutable_path)) return false;
         mutable_path[character_index] = '/';
     }
     return SparkPathIsRealDirectory(mutable_path);
@@ -289,19 +205,10 @@ SparkStatus SparkRemoveDirectoryTree(const char *path)
 {
     struct stat file_status;
 
-    if (path == 0 || path[0] == '\0' || strcmp(path, "/") == 0 ||
-        strcmp(path, ".") == 0 || strcmp(path, "..") == 0)
-    {
+    if (path == 0 || path[0] == '\0' || strcmp(path, "/") == 0 || strcmp(path, ".") == 0 || strcmp(path, "..") == 0)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (lstat(path, &file_status) != 0)
-    {
-        return errno == ENOENT ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
-    }
-    if (!S_ISDIR(file_status.st_mode))
-    {
-        return unlink(path) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
-    }
+    if (lstat(path, &file_status) != 0) return errno == ENOENT ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
+    if (!S_ISDIR(file_status.st_mode)) return unlink(path) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 
     {
         DIR *directory;
@@ -309,45 +216,25 @@ SparkStatus SparkRemoveDirectoryTree(const char *path)
         SparkStatus status;
 
         directory = opendir(path);
-        if (directory == 0)
-        {
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-        }
+        if (directory == 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         status = SPARK_STATUS_OK;
         errno = 0;
-        while ((directory_entry = readdir(directory)) != 0)
-        {
+        while ((directory_entry = readdir(directory)) != 0) {
             char child_path[SPARK_INTERNAL_PATH_BYTES];
 
-            if (strcmp(directory_entry->d_name, ".") == 0 ||
-                strcmp(directory_entry->d_name, "..") == 0)
-            {
+            if (strcmp(directory_entry->d_name, ".") == 0 || strcmp(directory_entry->d_name, "..") == 0)
                 continue;
-            }
             status = SparkJoinPath(path, directory_entry->d_name, child_path, sizeof(child_path));
-            if (status != SPARK_STATUS_OK)
-            {
-                break;
-            }
+            if (status != SPARK_STATUS_OK) break;
             status = SparkRemoveDirectoryTree(child_path);
-            if (status != SPARK_STATUS_OK)
-            {
-                break;
-            }
+            if (status != SPARK_STATUS_OK) break;
             errno = 0;
         }
         if (status == SPARK_STATUS_OK && errno != 0)
-        {
             status = SPARK_STATUS_IO_ERROR;
-        }
         if (closedir(directory) != 0 && status == SPARK_STATUS_OK)
-        {
             status = SPARK_STATUS_IO_ERROR;
-        }
-        if (status != SPARK_STATUS_OK)
-        {
-            return status;
-        }
+        if (status != SPARK_STATUS_OK) return status;
     }
 
     return rmdir(path) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
@@ -358,16 +245,11 @@ SparkStatus SparkJoinPath(const char *left, const char *right, char *path, uint3
     int formatted_bytes;
     const char *separator;
 
-    if (left == 0 || right == 0 || path == 0 || path_bytes == 0u)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (left == 0 || right == 0 || path == 0 || path_bytes == 0u) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     separator = left[0] != '\0' && left[strlen(left) - 1u] == '/' ? "" : "/";
     formatted_bytes = snprintf(path, path_bytes, "%s%s%s", left, separator, right);
     if (formatted_bytes < 0 || (uint32_t)formatted_bytes >= path_bytes)
-    {
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    }
     return SPARK_STATUS_OK;
 }
 
@@ -377,50 +259,27 @@ bool SparkPathIsNormalized(const char *path, bool absolute)
     const char *segment;
     uint32_t length;
 
-    if (path == 0 || path[0] == '\0' || ((path[0] == '/') != absolute))
-    {
-        return false;
-    }
+    if (path == 0 || path[0] == '\0' || ((path[0] == '/') != absolute)) return false;
     cursor = path + (absolute ? 1 : 0);
-    if (absolute && cursor[0] == '\0')
-    {
-        return true;
-    }
-    while (cursor[0] != '\0')
-    {
+    if (absolute && cursor[0] == '\0') return true;
+    while (cursor[0] != '\0') {
         segment = cursor;
         for (length = 0u; cursor[0] != '\0' && cursor[0] != '/'; ++cursor)
-        {
             ++length;
-        }
-        if (length == 0u || (length == 1u && segment[0] == '.') ||
-            (length == 2u && segment[0] == '.' && segment[1] == '.'))
-        {
+        if (length == 0u || (length == 1u && segment[0] == '.') || (length == 2u && segment[0] == '.' && segment[1] == '.'))
             return false;
-        }
-        if (cursor[0] == '/')
-        {
+        if (cursor[0] == '/') {
             ++cursor;
-            if (cursor[0] == '\0')
-            {
-                return false;
-            }
+            if (cursor[0] == '\0') return false;
         }
     }
     return true;
 }
 
-SparkStatus SparkResolveRuntimePath(
-    const char *runtime_root,
-    const char *relative_path,
-    char *path,
-    uint32_t path_bytes)
+SparkStatus SparkResolveRuntimePath(const char *runtime_root, const char *relative_path, char *path, uint32_t path_bytes)
 {
-    if (!SparkPathIsNormalized(runtime_root, true) ||
-        !SparkPathIsNormalized(relative_path, false))
-    {
+    if (!SparkPathIsNormalized(runtime_root, true) || !SparkPathIsNormalized(relative_path, false))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
     return SparkJoinPath(runtime_root, relative_path, path, path_bytes);
 }
 
@@ -436,36 +295,21 @@ SparkStatus SparkRunProcess(const char *executable, char *const arguments[], int
     pid_t child_process;
     int wait_status;
 
-    if (executable == 0 || arguments == 0 || exit_code == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (executable == 0 || arguments == 0 || exit_code == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     *exit_code = -1;
 
     child_process = fork();
-    if (child_process < 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    }
-    if (child_process == 0)
-    {
+    if (child_process < 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    if (child_process == 0) {
         execvp(executable, arguments);
         _exit(127);
     }
-    if (waitpid(child_process, &wait_status, 0) < 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    }
-    if (WIFEXITED(wait_status))
-    {
+    if (waitpid(child_process, &wait_status, 0) < 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    if (WIFEXITED(wait_status)) {
         *exit_code = WEXITSTATUS(wait_status);
-    }
-    else if (WIFSIGNALED(wait_status))
-    {
+    } else if (WIFSIGNALED(wait_status)) {
         *exit_code = 128 + WTERMSIG(wait_status);
-    }
-    else
-    {
+    } else {
         *exit_code = 255;
     }
     return SPARK_STATUS_OK;
@@ -476,12 +320,9 @@ SparkStatus SparkCopyString(char *destination, uint32_t destination_bytes, const
     size_t source_bytes;
 
     if (destination == 0 || destination_bytes == 0u || source == 0)
-    {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
     source_bytes = strlen(source);
-    if (source_bytes >= destination_bytes)
-    {
+    if (source_bytes >= destination_bytes) {
         destination[0] = '\0';
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
@@ -493,30 +334,18 @@ bool SparkCIdentifierIsValid(const char *identifier, bool allow_empty)
 {
     size_t character_index;
 
-    if (identifier == 0)
-    {
+    if (identifier == 0) return false;
+    if (identifier[0] == '\0') return allow_empty;
+    if (!((identifier[0] >= 'A' && identifier[0] <= 'Z') || (identifier[0] >= 'a' && identifier[0] <= 'z') ||
+          identifier[0] == '_')) {
         return false;
     }
-    if (identifier[0] == '\0')
-    {
-        return allow_empty;
-    }
-    if (!((identifier[0] >= 'A' && identifier[0] <= 'Z') ||
-          (identifier[0] >= 'a' && identifier[0] <= 'z') ||
-          identifier[0] == '_'))
-    {
-        return false;
-    }
-    for (character_index = 1u; identifier[character_index] != '\0'; ++character_index)
-    {
+    for (character_index = 1u; identifier[character_index] != '\0'; ++character_index) {
         char character;
 
         character = identifier[character_index];
-        if (!((character >= 'A' && character <= 'Z') ||
-              (character >= 'a' && character <= 'z') ||
-              (character >= '0' && character <= '9') ||
-              character == '_'))
-        {
+        if (!((character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') ||
+              (character >= '0' && character <= '9') || character == '_')) {
             return false;
         }
     }

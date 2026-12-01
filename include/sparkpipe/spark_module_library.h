@@ -18,14 +18,11 @@ extern "C" {
 #define SPARK_MODULE_PATH_BYTES 1024u
 #define SPARK_MODULE_RECIPE_BYTES 256u
 
-typedef enum SparkModuleLinkUnitKind
-{
-    SPARK_MODULE_LINK_UNIT_RELOCATABLE_OBJECT = 1,
-    SPARK_MODULE_LINK_UNIT_STATIC_ARCHIVE = 2
+typedef enum SparkModuleLinkUnitKind {
+    SPARK_MODULE_LINK_UNIT_RELOCATABLE_OBJECT = 1, SPARK_MODULE_LINK_UNIT_STATIC_ARCHIVE = 2
 } SparkModuleLinkUnitKind;
 
-typedef struct SparkModuleArtifact
-{
+typedef struct SparkModuleArtifact {
     uint32_t schema_version;
     uint32_t module_abi_version;
     SparkModuleLinkUnitKind link_unit_kind;
@@ -43,8 +40,7 @@ typedef struct SparkModuleArtifact
     bool validated;
 } SparkModuleArtifact;
 
-typedef struct SparkModulePublishRequest
-{
+typedef struct SparkModulePublishRequest {
     const char *library_root;
     const char *module_id;
     const char *target;
@@ -61,8 +57,7 @@ typedef struct SparkModulePublishRequest
     uint32_t validator_argument_count;
 } SparkModulePublishRequest;
 
-typedef struct SparkModulePublishReport
-{
+typedef struct SparkModulePublishReport {
     bool validation_reused;
     SparkModuleLinkUnitKind link_unit_kind;
     char artifact_sha256[SPARK_SHA256_HEX_BYTES];

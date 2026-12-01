@@ -34,8 +34,7 @@ static void AddressKeepOut(SparkNvrmGpu *gpu, uint32_t index, uint64_t base, uin
 {
 	SparkNvrmKeepOut *keep = &gpu->keep_outs[index];
 	void *reserved;
-	if ( base == 0u || bytes == 0u )
-		return;
+	if ( base == 0u || bytes == 0u ) return;
 	reserved = mmap((void *)(uintptr_t)base,(size_t)bytes,PROT_NONE,ADDRESS_FIRST_FLAGS,-1,0);
 	keep->base = base;
 	keep->bytes = bytes;
@@ -81,20 +80,17 @@ SparkStatus SparkNvrmIdentityTake(SparkNvrmGpu *gpu, uint64_t base, uint64_t byt
 		if ( AddressOverlaps(base,bytes,gpu->identity_ranges[index].base,gpu->identity_ranges[index].bytes) != 0u )
 			status = AddressOverlapRefusal(base,bytes,gpu->identity_ranges[index].base,gpu->identity_ranges[index].bytes,"the registered range",
 				"unregister it before registering memory there again",owner);
-	if ( status == SPARK_STATUS_OK && gpu->identity_count == gpu->identity_capacity )
-	{
+	if ( status == SPARK_STATUS_OK && gpu->identity_count == gpu->identity_capacity ) {
 		const uint32_t capacity = gpu->identity_capacity != 0u ? 2u * gpu->identity_capacity : ADDRESS_RANGES;
 		SparkNvrmRange *grown = (SparkNvrmRange *)realloc(gpu->identity_ranges,(size_t)capacity * sizeof(*grown));
 		if ( grown == 0 )
 			status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"register",owner,0,"out of host memory for the registered ranges");
-		else
-		{
+		else {
 			gpu->identity_ranges = grown;
 			gpu->identity_capacity = capacity;
 		}
 	}
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		gpu->identity_ranges[gpu->identity_count].base = base;
 		gpu->identity_ranges[gpu->identity_count].bytes = bytes;
 		gpu->identity_count++;
@@ -108,8 +104,7 @@ void SparkNvrmIdentityGive(SparkNvrmGpu *gpu, uint64_t base, uint64_t bytes)
 	uint32_t index;
 	pthread_mutex_lock(&address_lock);
 	for (index = 0u; index < gpu->identity_count; index++)
-		if ( gpu->identity_ranges[index].base == base && gpu->identity_ranges[index].bytes == bytes )
-		{
+		if ( gpu->identity_ranges[index].base == base && gpu->identity_ranges[index].bytes == bytes ) {
 			gpu->identity_ranges[index] = gpu->identity_ranges[gpu->identity_count - 1u];
 			gpu->identity_count--;
 			break;
@@ -121,8 +116,7 @@ static SparkStatus AddressRoom(SparkNvrmGpu *gpu, uint32_t needed, const char *o
 {
 	SparkNvrmRange *grown;
 	uint32_t capacity = gpu->free_capacity != 0u ? gpu->free_capacity : ADDRESS_RANGES;
-	if ( needed <= gpu->free_capacity )
-		return(SPARK_STATUS_OK);
+	if ( needed <= gpu->free_capacity ) return(SPARK_STATUS_OK);
 	while ( capacity < needed )
 		capacity *= 2u;
 	grown = (SparkNvrmRange *)realloc(gpu->free_ranges,(size_t)capacity * sizeof(*grown));
@@ -139,8 +133,7 @@ SparkStatus SparkNvrmAddressOpen(SparkNvrmGpu *gpu, uint64_t base, uint64_t byte
 	SparkStatus status;
 	if ( reserved != MAP_FAILED && reserved != (void *)(uintptr_t)base )
 		munmap(reserved,(size_t)bytes);
-	if ( reserved == MAP_FAILED || reserved != (void *)(uintptr_t)base )
-	{
+	if ( reserved == MAP_FAILED || reserved != (void *)(uintptr_t)base ) {
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"initialize",owner,errno,
 			"cannot reserve the device address range in the process: another mapping holds part of it");
 		SPARK_FAIL(status);
@@ -148,8 +141,7 @@ SparkStatus SparkNvrmAddressOpen(SparkNvrmGpu *gpu, uint64_t base, uint64_t byte
 	gpu->reserved_base = base;
 	gpu->reserved_bytes = bytes;
 	status = AddressRoom(gpu,ADDRESS_RANGES,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmAddressClose(gpu);
 		SPARK_FAIL(status);
 	}
@@ -203,19 +195,15 @@ static void AddressCarve(SparkNvrmGpu *gpu, uint32_t index, uint64_t start, uint
 {
 	SparkNvrmRange *range = &gpu->free_ranges[index];
 	const uint64_t head = start - range->base,tail = range->base + range->bytes - start - bytes;
-	if ( head != 0u && tail != 0u )
-	{
+	if ( head != 0u && tail != 0u ) {
 		range->bytes = head;
 		AddressInsert(gpu,index + 1u,start + bytes,tail);
-	}
-	else if ( head != 0u )
+	} else if ( head != 0u )
 		range->bytes = head;
-	else if ( tail != 0u )
-	{
+	else if ( tail != 0u ) {
 		range->base = start + bytes;
 		range->bytes = tail;
-	}
-	else
+	} else
 		AddressRemove(gpu,index);
 }
 
@@ -226,10 +214,8 @@ static SparkStatus AddressVirtual(SparkNvrmGpu *gpu, uint64_t bytes, uint64_t al
 	if ( bytes == 0u || align == 0u || (align & (align - 1u)) != 0u )
 		ADDRESS_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,owner,"a device address range needs a size and a power-of-two alignment");
 	room = AddressRoom(gpu,gpu->free_count + gpu->virtual_live + 2u,owner);
-	if ( room != SPARK_STATUS_OK )
-		SPARK_FAIL(room);
-	for (index = 0u; index < gpu->free_count; index++)
-	{
+	if ( room != SPARK_STATUS_OK ) SPARK_FAIL(room);
+	for (index = 0u; index < gpu->free_count; index++) {
 		const SparkNvrmRange *range = &gpu->free_ranges[index];
 		const uint64_t start = (range->base + align - 1u) & ~(align - 1u);
 		if ( start < range->base || start - range->base > range->bytes || range->bytes - (start - range->base) < bytes )
@@ -261,21 +247,16 @@ static void AddressRelease(SparkNvrmGpu *gpu, uint64_t address, uint64_t bytes)
 	after = index < gpu->free_count ? &gpu->free_ranges[index] : 0;
 	if ( gpu->virtual_live != 0u )
 		gpu->virtual_live--;
-	if ( before != 0 && before->base + before->bytes == address )
-	{
+	if ( before != 0 && before->base + before->bytes == address ) {
 		before->bytes += bytes;
-		if ( after != 0 && address + bytes == after->base )
-		{
+		if ( after != 0 && address + bytes == after->base ) {
 			before->bytes += after->bytes;
 			AddressRemove(gpu,index);
 		}
-	}
-	else if ( after != 0 && address + bytes == after->base )
-	{
+	} else if ( after != 0 && address + bytes == after->base ) {
 		after->base = address;
 		after->bytes += bytes;
-	}
-	else
+	} else
 		AddressInsert(gpu,index,address,bytes);
 }
 

@@ -1,6 +1,5 @@
 #pragma once
 
-
 #include <stddef.h>
 #include <stdint.h>
 
@@ -20,8 +19,7 @@ extern "C" {
 
 #define SPARK_WEIGHTD_ATTACH_REASON_BYTES 32u
 
-typedef struct SparkWeightdPackSlice
-{
+typedef struct SparkWeightdPackSlice {
     const char *model;
     const char *revision;
     uint32_t topology;
@@ -30,8 +28,7 @@ typedef struct SparkWeightdPackSlice
     const char *pack_sha256;
 } SparkWeightdPackSlice;
 
-typedef struct SparkWeightdAttachOutcome
-{
+typedef struct SparkWeightdAttachOutcome {
     SparkWeightdClient *client;
     uint64_t device_handle;
     uint64_t arena_bytes;
@@ -47,22 +44,11 @@ typedef struct SparkWeightdAttachOutcome
     uint32_t map_mapped_count;
 } SparkWeightdAttachOutcome;
 
-SparkStatus SparkWeightdAttachPack(const SparkWeightdPackSlice *slice,
-    const char *pack_path,
-    uint64_t timeout_nanoseconds,
-    SparkWeightdAttachOutcome *outcome,
-    char reason[SPARK_WEIGHTD_ATTACH_REASON_BYTES]);
+SparkStatus SparkWeightdAttachPack(const SparkWeightdPackSlice *slice, const char *pack_path,
+    uint64_t timeout_nanoseconds, SparkWeightdAttachOutcome *outcome, char reason[SPARK_WEIGHTD_ATTACH_REASON_BYTES]);
 
-SparkStatus SparkWeightdAttachImportMap(SparkWeightdAttachOutcome *outcome,
-    uint64_t expected_arena_bytes,
-    uint64_t timeout_nanoseconds,
-    char reason[SPARK_WEIGHTD_ATTACH_REASON_BYTES]);
-
-SparkStatus SparkWeightdAttachMappedPack(const SparkWeightdPackSlice *slice,
-    const char *pack_path,
-    uint64_t timeout_nanoseconds,
-    SparkWeightdAttachOutcome *outcome,
-    char reason[SPARK_WEIGHTD_ATTACH_REASON_BYTES]);
+SparkStatus SparkWeightdAttachImportMap(SparkWeightdAttachOutcome *outcome, uint64_t expected_arena_bytes,
+    uint64_t timeout_nanoseconds, char reason[SPARK_WEIGHTD_ATTACH_REASON_BYTES]);
 
 void SparkWeightdAttachRelease(SparkWeightdAttachOutcome *outcome);
 

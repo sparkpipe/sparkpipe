@@ -14,15 +14,11 @@ extern "C" {
 
 typedef void (*SparkNvrmHostFunction)(void *context);
 
-typedef enum SparkNvrmHostKind
-{
-	SPARK_NVRM_HOST_CALL = 1,
-	SPARK_NVRM_HOST_COPY = 2,
-	SPARK_NVRM_HOST_FILL = 3
+typedef enum SparkNvrmHostKind {
+	SPARK_NVRM_HOST_CALL = 1, SPARK_NVRM_HOST_COPY = 2, SPARK_NVRM_HOST_FILL = 3
 } SparkNvrmHostKind;
 
-typedef struct SparkNvrmHostItem
-{
+typedef struct SparkNvrmHostItem {
 	SparkNvrmHostKind kind;
 	uint64_t ticket;
 	SparkNvrmHostFunction function;
@@ -33,8 +29,7 @@ typedef struct SparkNvrmHostItem
 	uint8_t byte;
 } SparkNvrmHostItem;
 
-typedef struct SparkNvrmHostWorker
-{
+typedef struct SparkNvrmHostWorker {
 	SparkNvrmMemory gates;
 	uint64_t ticket;
 	pthread_t thread;

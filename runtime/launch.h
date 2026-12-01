@@ -1,6 +1,5 @@
 #pragma once
 
-
 #include "inference/kernels/layout.h"
 #include "include/sparkpipe/spark_error_site.h"
 #include <stdint.h>
@@ -34,13 +33,11 @@ static inline uint32_t LmGemmSelectTileK(uint32_t preferred_tile_k, uint32_t inp
 	if ( (input_dimension % 32u) == 0u ) return 32u;
 	return 0u;
 }
-typedef struct LmLaunchShape
-{
+typedef struct LmLaunchShape {
 	uint32_t tokens,top_k,expert_count,input_dimension,output_dimension;
 	uint32_t stored_bits,stored_bits_a,tile_n,tile_k,stages,interleaved_b,k_tail;
 } LmLaunchShape;
-typedef struct LmLaunchPlan
-{
+typedef struct LmLaunchPlan {
 	uint32_t tile_m,shared_bytes,grid_blocks,block_threads;
 	uint64_t workspace_bytes;
 	uint32_t swizzle_span;
@@ -76,20 +73,15 @@ static inline int32_t LmLaunchPlanBuild(const LmLaunchShape *shape, uint32_t mul
 	if ( shape->k_tail == 0u && (shape->input_dimension % shape->tile_k) != 0u )
 		return(LM_LAUNCH_ERR_SHAPE);
 	plan->shared_bytes = LmLaunchSharedBytes(shape,plan->tile_m);
-	if ( plan->shared_bytes > LM_SMEM_SM_TOTAL )
-		return(LM_LAUNCH_ERR_SHARED);
+	if ( plan->shared_bytes > LM_SMEM_SM_TOTAL ) return(LM_LAUNCH_ERR_SHARED);
 	pitch = (shape->tile_k * shape->stored_bits) / 8u;
 	plan->swizzle_span = LmSwizzleSpanFor(pitch);
-	if ( (plan->swizzle_span == 0u || pitch != plan->swizzle_span) &&
-		!(shape->interleaved_b != 0u && pitch == 16u) )
+	if ( (plan->swizzle_span == 0u || pitch != plan->swizzle_span) && !(shape->interleaved_b != 0u && pitch == 16u) )
 		return(LM_LAUNCH_ERR_MAP);
-	if ( shape->stored_bits_a != 0u )
-	{
-		uint32_t activation_pitch =
-			(shape->tile_k * shape->stored_bits_a) / 8u;
+	if ( shape->stored_bits_a != 0u ) {
+		uint32_t activation_pitch = (shape->tile_k * shape->stored_bits_a) / 8u;
 		uint32_t activation_span = LmSwizzleSpanFor(activation_pitch);
-		if ( activation_span == 0u ||
-			(shape->interleaved_b == 0u
+		if ( activation_span == 0u || (shape->interleaved_b == 0u
 				? activation_pitch != activation_span
 				: (activation_pitch % activation_span) != 0u) )
 			return(LM_LAUNCH_ERR_MAP);
@@ -102,4 +94,3 @@ static inline int32_t LmLaunchPlanBuild(const LmLaunchShape *shape, uint32_t mul
 
 #define LM_LAUNCH_MAX_OPTIN_KERNELS 16u
 #define LM_LAUNCH_MAX_TRACKED_DEVICES 64u
-

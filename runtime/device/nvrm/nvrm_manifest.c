@@ -33,8 +33,7 @@ static SparkStatus ManifestGrow(void **table, uint32_t *capacity, uint32_t count
 {
 	void *grown;
 	uint32_t wanted;
-	if ( count < *capacity )
-		return(SPARK_STATUS_OK);
+	if ( count < *capacity ) return(SPARK_STATUS_OK);
 	wanted = *capacity != 0u ? *capacity * 2u : MANIFEST_TABLE;
 	grown = realloc(*table,(size_t)wanted * element);
 	if ( grown == 0 )
@@ -78,8 +77,7 @@ static SparkStatus ManifestKernel(SparkNvrmManifest *manifest, const char *line,
 		&shared,&consumed) != 6 )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a kernel line needs its name and the compiler's seven numbers"));
 	consumed += named;
-	if ( name[length + (size_t)consumed] != '\0' )
-	{
+	if ( name[length + (size_t)consumed] != '\0' ) {
 		if ( sscanf(name + length + consumed," cumulative %u%n",&cumulative,&tail) != 1 || name[length + (size_t)consumed + (size_t)tail] != '\0' )
 			return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a kernel line ends with the compiler's cumulative stack or nothing"));
 		if ( cumulative < stack )
@@ -144,27 +142,21 @@ static SparkStatus ManifestBound(SparkNvrmManifest *manifest, const char *line, 
 	MANIFEST_TRY(ManifestName(line,"bound ",owner,&name,&length,short_name));
 	if ( sscanf(name + length," %31s%n",directive,&consumed) != 1 || (kernel = ManifestCurrent(manifest,short_name)) == 0 )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a bound line follows its kernel's line"));
-	if ( strcmp(directive,"maxntid") == 0 || strcmp(directive,"reqntid") == 0 )
-	{
+	if ( strcmp(directive,"maxntid") == 0 || strcmp(directive,"reqntid") == 0 ) {
 		if ( sscanf(name + length + consumed,"%u %u %u",&values[0],&values[1],&values[2]) < 1 || values[0] == 0u || values[1] == 0u || values[2] == 0u )
 			return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a thread bound needs one to three nonzero sizes"));
 		kernel->max_threads = values[0] * values[1] * values[2];
-	}
-	else if ( strcmp(directive,"reqnctapercluster") == 0 )
-	{
+	} else if ( strcmp(directive,"reqnctapercluster") == 0 ) {
 		if ( sscanf(name + length + consumed,"%u %u %u",&values[0],&values[1],&values[2]) < 1 || values[0] == 0u || values[1] == 0u || values[2] == 0u )
 			return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a cluster shape needs one to three nonzero sizes"));
 		memcpy(kernel->cluster,values,sizeof(kernel->cluster));
 		kernel->clustered = 1u;
-	}
-	else if ( strcmp(directive,"maxclusterrank") == 0 )
-	{
+	} else if ( strcmp(directive,"maxclusterrank") == 0 ) {
 		if ( sscanf(name + length + consumed,"%u",&values[0]) != 1 || values[0] == 0u )
 			return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a cluster rank bound needs a nonzero size"));
 		kernel->cluster_limit = values[0];
 		kernel->clustered = 1u;
-	}
-	else if ( strcmp(directive,"explicitcluster") == 0 )
+	} else if ( strcmp(directive,"explicitcluster") == 0 )
 		kernel->clustered = 1u;
 	else if ( strcmp(directive,"minnctapersm") != 0 && strcmp(directive,"maxnreg") != 0 )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"the bound is not a PTX launch-bound or cluster directive"));
@@ -181,19 +173,15 @@ static SparkStatus ManifestLine(SparkNvrmManifest *manifest, const char *line, c
 	unsigned long long cubin_bytes = 0u;
 	if ( line[0] == '\0' || ManifestStarts(line,"nvcc ") || ManifestStarts(line,"flags ") || ManifestStarts(line,"source ") )
 		return(SPARK_STATUS_OK);
-	if ( ManifestStarts(line,"cubin ") )
-	{
+	if ( ManifestStarts(line,"cubin ") ) {
 		if ( sscanf(line,"cubin %64s %llu",manifest->cubin_digest,&cubin_bytes) != 2 || strlen(manifest->cubin_digest) != SPARK_NVRM_MANIFEST_DIGEST_BYTES - 1u )
 			return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"the cubin line needs its sha256 and size"));
 		manifest->cubin_bytes = cubin_bytes;
 		return(SPARK_STATUS_OK);
 	}
-	if ( ManifestStarts(line,"kernel ") )
-		return(ManifestKernel(manifest,line,owner));
-	if ( ManifestStarts(line,"param ") )
-		return(ManifestParameter(manifest,line,owner));
-	if ( ManifestStarts(line,"bound ") )
-		return(ManifestBound(manifest,line,owner));
+	if ( ManifestStarts(line,"kernel ") ) return(ManifestKernel(manifest,line,owner));
+	if ( ManifestStarts(line,"param ") ) return(ManifestParameter(manifest,line,owner));
+	if ( ManifestStarts(line,"bound ") ) return(ManifestBound(manifest,line,owner));
 	return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"the line is not part of a kernel manifest"));
 }
 
@@ -202,29 +190,25 @@ SparkStatus SparkNvrmManifestParse(const char *text, uint64_t bytes, const char 
 	char line[MANIFEST_LINE_BYTES];
 	uint64_t at = 0u;
 	memset(manifest,0,sizeof(*manifest));
-	while ( at < bytes )
-	{
+	while ( at < bytes ) {
 		uint64_t end = at;
 		SparkStatus status;
 		while ( end < bytes && text[end] != '\n' )
 			end++;
 		if ( end - at >= sizeof(line) )
 			status = ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,text + at,"the line is longer than a kernel manifest line can be");
-		else
-		{
+		else {
 			memcpy(line,text + at,(size_t)(end - at));
 			line[end - at] = '\0';
 			status = ManifestLine(manifest,line,owner);
 		}
-		if ( status != SPARK_STATUS_OK )
-		{
+		if ( status != SPARK_STATUS_OK ) {
 			SparkNvrmManifestRelease(manifest);
 			SPARK_FAIL(status);
 		}
 		at = end + 1u;
 	}
-	if ( manifest->cubin_digest[0] == '\0' || manifest->kernel_count == 0u )
-	{
+	if ( manifest->cubin_digest[0] == '\0' || manifest->kernel_count == 0u ) {
 		const SparkStatus status = ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,"","a kernel manifest names its cubin and at least one kernel");
 		SparkNvrmManifestRelease(manifest);
 		SPARK_FAIL(status);
@@ -238,8 +222,7 @@ const SparkNvrmManifestKernel *SparkNvrmManifestKernelNamed(const SparkNvrmManif
 	uint32_t index;
 	SparkNvrmShortName(name,short_name);
 	for (index = 0u; index < manifest->kernel_count; index++)
-		if ( strcmp(manifest->kernels[index].name,short_name) == 0 )
-			return(&manifest->kernels[index]);
+		if ( strcmp(manifest->kernels[index].name,short_name) == 0 ) return(&manifest->kernels[index]);
 	return(0);
 }
 
@@ -262,8 +245,7 @@ SparkStatus SparkNvrmManifestCheck(const SparkNvrmManifest *manifest, const uint
 		return(ManifestRefuse(SPARK_STATUS_TARGET_MISMATCH,owner,"","the manifest describes another cubin than the one loaded"));
 	if ( cubin->kernel_count != manifest->kernel_count )
 		return(ManifestRefuse(SPARK_STATUS_TARGET_MISMATCH,owner,"","the manifest and the cubin list different kernels"));
-	for (index = 0u; index < cubin->kernel_count; index++)
-	{
+	for (index = 0u; index < cubin->kernel_count; index++) {
 		const SparkNvrmCubinKernel *kernel = &cubin->kernels[index];
 		const SparkNvrmManifestKernel *reported = SparkNvrmManifestKernelNamed(manifest,kernel->name);
 		if ( reported == 0 )

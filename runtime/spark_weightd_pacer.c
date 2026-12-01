@@ -6,8 +6,7 @@
 
 SparkStatus SparkWeightdPacerInitialize(SparkWeightdPacer *pacer,uint64_t bytes_per_second,SparkWeightdPacerClock clock,SparkWeightdPacerSleep sleep,void *context)
 {
-	if ( pacer == 0 || clock == 0 || sleep == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( pacer == 0 || clock == 0 || sleep == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(pacer,0,sizeof(*pacer));
 	pacer->bytes_per_second = bytes_per_second;
 	pacer->clock = clock;
@@ -20,22 +19,18 @@ SparkStatus SparkWeightdPacerTake(SparkWeightdPacer *pacer,uint64_t bytes,uint32
 {
 	unsigned __int128 duration;
 	uint64_t now,start;
-	if ( pacer == 0 || pacer->clock == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( pacer == 0 || pacer->clock == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	now = pacer->clock(pacer->context);
-	if ( serving == 0u )
-	{
+	if ( serving == 0u ) {
 		pacer->next_ns = now;
 		return(SPARK_STATUS_OK);
 	}
-	if ( pacer->bytes_per_second == 0u )
-	{
+	if ( pacer->bytes_per_second == 0u ) {
 		pacer->refused_count++;
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	start = pacer->next_ns > now ? pacer->next_ns : now;
-	if ( start > now )
-	{
+	if ( start > now ) {
 		pacer->sleep(pacer->context,start - now);
 		pacer->wait_ns += start - now;
 	}

@@ -50,8 +50,7 @@ static SparkStatus CopyFinish(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, Spar
 		status = CopyRelease(channel,owner);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkNvrmOpEnd(gpu,channel,SPARK_NVRM_ENGINE_COPY,value,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmOpAbandon(channel);
 		SPARK_FAIL(status);
 	}
@@ -63,8 +62,7 @@ static SparkStatus CopyLines(SparkNvrmChannel *channel, uint64_t destination, ui
 {
 	const uint64_t line_elements = COPY_LINE_BYTES / element_bytes;
 	uint64_t done;
-	for (done = 0u; done < elements; done += line_elements)
-	{
+	for (done = 0u; done < elements; done += line_elements) {
 		const uint64_t count = elements - done < line_elements ? elements - done : line_elements;
 		const uint64_t from = source + done * element_bytes,to = destination + done * element_bytes;
 		uint32_t words[4];

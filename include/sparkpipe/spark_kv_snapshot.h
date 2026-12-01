@@ -31,8 +31,7 @@ extern "C" {
 #define SPARK_KV_PURGE_DEPTH_MAX 16u
 #define SPARK_KV_SNAPSHOT_OPEN_WAIT_NS UINT64_C(30000000000)
 
-typedef struct SparkKvSnapshotPurgeResult
-{
+typedef struct SparkKvSnapshotPurgeResult {
 	uint64_t deleted_files;
 	uint64_t deleted_bytes;
 	uint32_t stores;
@@ -41,24 +40,21 @@ typedef struct SparkKvSnapshotPurgeResult
 	uint32_t uncounted_stores;
 } SparkKvSnapshotPurgeResult;
 
-typedef struct SparkKvSnapshotKey
-{
+typedef struct SparkKvSnapshotKey {
 	uint8_t layout_sha256[SPARK_SHA256_DIGEST_BYTES];
 	uint8_t identity_sha256[SPARK_SHA256_DIGEST_BYTES];
 	uint32_t token_count;
 	uint32_t file_kind;
 } SparkKvSnapshotKey;
 
-typedef struct SparkKvSnapshotSegment
-{
+typedef struct SparkKvSnapshotSegment {
 	uint32_t kind;
 	uint32_t reserved0;
 	uint64_t bytes;
 	void *data;
 } SparkKvSnapshotSegment;
 
-typedef struct SparkKvSnapshotFileSegment
-{
+typedef struct SparkKvSnapshotFileSegment {
 	uint32_t kind;
 	uint32_t reserved0;
 	uint64_t offset;
@@ -66,8 +62,7 @@ typedef struct SparkKvSnapshotFileSegment
 	uint8_t sha256[SPARK_SHA256_DIGEST_BYTES];
 } SparkKvSnapshotFileSegment;
 
-typedef struct SparkKvSnapshotFileHeader
-{
+typedef struct SparkKvSnapshotFileHeader {
 	uint64_t magic;
 	uint32_t format_version;
 	uint32_t header_bytes;
@@ -80,8 +75,7 @@ typedef struct SparkKvSnapshotFileHeader
 	uint8_t header_sha256[SPARK_SHA256_DIGEST_BYTES];
 } SparkKvSnapshotFileHeader;
 
-typedef struct SparkKvSnapshotStore
-{
+typedef struct SparkKvSnapshotStore {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	char directory[SPARK_KV_SNAPSHOT_PATH_BYTES];
@@ -123,8 +117,7 @@ typedef struct SparkKvSnapshotStore
 	void *runtime;
 } SparkKvSnapshotStore;
 
-typedef struct SparkKvSnapshotWriteTicket
-{
+typedef struct SparkKvSnapshotWriteTicket {
 	SparkKvSnapshotKey key;
 	SparkKvSnapshotKey parent;
 	uint32_t segment_count;

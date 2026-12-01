@@ -121,8 +121,7 @@ static SparkStatus ChannelCreateIn(SparkNvrmGpu *gpu, SparkNvrmChannel *channel,
 		status = ChannelBind(gpu,channel,owner);
 	if ( status == SPARK_STATUS_OK && compute == 0u && gpu->copy_group_scheduled != 0u )
 		status = ChannelCopyBind(gpu,channel,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmChannelDestroy(gpu,channel);
 		SPARK_FAIL(status);
 	}
@@ -151,14 +150,12 @@ SparkStatus SparkNvrmCopyEngineAsync(SparkNvrmGpu *gpu, uint32_t *engine, const 
 {
 	uint32_t engines[NV2080_ENGINE_TYPE_COPY_SIZE],count = 0u,index;
 	CHANNEL_TRY(SparkNvrmCopyEngines(gpu,engines,NV2080_ENGINE_TYPE_COPY_SIZE,&count,owner));
-	for (index = 0u; index < count; index++)
-	{
+	for (index = 0u; index < count; index++) {
 		NV2080_CTRL_CE_GET_CAPS_V2_PARAMS caps;
 		memset(&caps,0,sizeof(caps));
 		caps.ceEngineType = engines[index];
 		CHANNEL_TRY(SparkNvrmRmControl(&gpu->rm,gpu->subdevice,NV2080_CTRL_CMD_CE_GET_CAPS_V2,&caps,(uint32_t)sizeof(caps),owner));
-		if ( NV2080_CTRL_CE_GET_CAP(caps.capsTbl,NV2080_CTRL_CE_CAPS_CE_GRCE) == 0u )
-		{
+		if ( NV2080_CTRL_CE_GET_CAP(caps.capsTbl,NV2080_CTRL_CE_CAPS_CE_GRCE) == 0u ) {
 			*engine = engines[index];
 			return(SPARK_STATUS_OK);
 		}
@@ -185,8 +182,7 @@ SparkStatus SparkNvrmCopyChannelCreate(SparkNvrmGpu *gpu, SparkNvrmChannel *chan
 {
 	NVA06C_CTRL_GPFIFO_SCHEDULE_PARAMS schedule;
 	CHANNEL_TRY(ChannelCreateIn(gpu,channel,SPARK_NVRM_MEMORY_HOST,0u,owner));
-	if ( gpu->copy_group_scheduled != 0u )
-		return(SPARK_STATUS_OK);
+	if ( gpu->copy_group_scheduled != 0u ) return(SPARK_STATUS_OK);
 	memset(&schedule,0,sizeof(schedule));
 	schedule.bEnable = 1u;
 	CHANNEL_TRY(SparkNvrmRmControl(&gpu->rm,gpu->copy_group,NVA06C_CTRL_CMD_GPFIFO_SCHEDULE,&schedule,(uint32_t)sizeof(schedule),owner));
@@ -212,8 +208,7 @@ void SparkNvrmChannelDestroy(SparkNvrmGpu *gpu, SparkNvrmChannel *channel)
 {
 	if ( channel->fence.cpu != 0 && channel->handle != 0u )
 		(void)SparkNvrmWaitFence(channel,channel->fence_value,SPARK_NVRM_WAIT_TIMEOUT_NS,"queue_destroy","free");
-	if ( channel->uvm_registered != 0u )
-	{
+	if ( channel->uvm_registered != 0u ) {
 		UVM_UNREGISTER_CHANNEL_PARAMS registration;
 		memset(&registration,0,sizeof(registration));
 		SPARK_NVRM_UVM_UNREGISTER_GPU(registration,gpu->uuid);
@@ -278,8 +273,7 @@ SparkStatus SparkNvrmEnsureLocalMemory(SparkNvrmGpu *gpu, uint32_t bytes_per_thr
 	uint64_t per_thread,per_tpc,total;
 	if ( gpu->local_bytes_per_thread >= bytes_per_thread && gpu->local_memory.bytes != 0u )
 		return(SPARK_STATUS_OK);
-	if ( gpu->local_memory.bytes != 0u && gpu->local_retired_count == SPARK_NVRM_LOCAL_RETIRED )
-	{
+	if ( gpu->local_memory.bytes != 0u && gpu->local_retired_count == SPARK_NVRM_LOCAL_RETIRED ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"library_load",owner,0,
 			"per-thread local memory grew more times than the device keeps retired allocations for");
 		SPARK_FAIL(status);

@@ -16,8 +16,7 @@ extern "C" {
 
 typedef struct SparkDraftServer SparkDraftServer;
 
-typedef struct SparkDraftServerConfig
-{
+typedef struct SparkDraftServerConfig {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	const char *host;
@@ -30,8 +29,7 @@ typedef struct SparkDraftServerConfig
 	uint32_t io_timeout_ms;
 } SparkDraftServerConfig;
 
-typedef struct SparkDraftServerRequest
-{
+typedef struct SparkDraftServerRequest {
 	uint32_t speculator_mask;
 	uint64_t sequence_id;
 	uint64_t generation;
@@ -49,8 +47,7 @@ typedef struct SparkDraftServerRequest
 	uint64_t received_ns;
 } SparkDraftServerRequest;
 
-typedef struct SparkDraftServerStats
-{
+typedef struct SparkDraftServerStats {
 	uint64_t connections;
 	uint64_t requests;
 	uint64_t bad_requests;

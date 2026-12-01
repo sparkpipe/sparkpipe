@@ -15,8 +15,7 @@ extern "C" {
 #define SPARK_PREFIX_INDEX_FILE_VERSION 2u
 #define SPARK_PREFIX_INDEX_FILE_PATH_BYTES 1024u
 
-typedef struct SparkPrefixIndexFileHeader
-{
+typedef struct SparkPrefixIndexFileHeader {
 	uint64_t magic;
 	uint32_t version;
 	uint32_t header_bytes;
@@ -29,8 +28,7 @@ typedef struct SparkPrefixIndexFileHeader
 	uint8_t header_sha256[SPARK_SHA256_DIGEST_BYTES];
 } SparkPrefixIndexFileHeader;
 
-typedef struct SparkPrefixIndexWriter
-{
+typedef struct SparkPrefixIndexWriter {
 	char path[SPARK_PREFIX_INDEX_FILE_PATH_BYTES];
 	uint8_t model_sha256[SPARK_SHA256_DIGEST_BYTES];
 	uint32_t block_token_count;

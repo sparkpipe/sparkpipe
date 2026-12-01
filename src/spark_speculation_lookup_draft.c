@@ -9,8 +9,7 @@
 
 SparkStatus SparkSpeculationLookupDraftInitialize(SparkSpeculationLookupDraft *draft,uint32_t lane_count,uint32_t lane_capacity,uint32_t min_match,uint32_t max_match)
 {
-	if ( draft == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( draft == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(draft,0,sizeof(*draft));
 	if ( lane_count == 0u || lane_capacity < 2u || min_match == 0u || min_match > max_match || max_match > SPARK_SPECULATION_LOOKUP_MATCH_LIMIT )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -19,8 +18,7 @@ SparkStatus SparkSpeculationLookupDraftInitialize(SparkSpeculationLookupDraft *d
 	draft->tokens = (uint32_t *)malloc((size_t)lane_count * lane_capacity * sizeof(uint32_t));
 	draft->lengths = (uint32_t *)calloc(lane_count,sizeof(uint32_t));
 	draft->sequence_ids = (uint64_t *)calloc(lane_count,sizeof(uint64_t));
-	if ( draft->tokens == 0 || draft->lengths == 0 || draft->sequence_ids == 0 )
-	{
+	if ( draft->tokens == 0 || draft->lengths == 0 || draft->sequence_ids == 0 ) {
 		SparkSpeculationLookupDraftDestroy(draft);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
@@ -33,8 +31,7 @@ SparkStatus SparkSpeculationLookupDraftInitialize(SparkSpeculationLookupDraft *d
 
 void SparkSpeculationLookupDraftDestroy(SparkSpeculationLookupDraft *draft)
 {
-	if ( draft == 0 )
-		return;
+	if ( draft == 0 ) return;
 	free(draft->tokens);
 	free(draft->lengths);
 	free(draft->sequence_ids);
@@ -53,8 +50,7 @@ SparkStatus SparkSpeculationLookupDraftObserve(SparkSpeculationLookupDraft *draf
 		if ( token_ids[index] == SPARK_SPECULATION_LOOKUP_UNKNOWN_TOKEN )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	history = draft->tokens + (uint64_t)lane * draft->lane_capacity;
-	if ( draft->sequence_ids[lane] != sequence_id || position == 0u )
-	{
+	if ( draft->sequence_ids[lane] != sequence_id || position == 0u ) {
 		draft->sequence_ids[lane] = sequence_id;
 		draft->lengths[lane] = 0u;
 	}
@@ -79,19 +75,16 @@ SparkStatus SparkSpeculationLookupDraftFind(const SparkSpeculationLookupDraft *d
 	anchor = (uint32_t)anchor_position;
 	best_length = 0u;
 	best_end = 0u;
-	for (end=anchor; end>0u && best_length<draft->max_match; end--)
-	{
+	for (end=anchor; end>0u && best_length<draft->max_match; end--) {
 		length = 0u;
 		while ( length < draft->max_match && length < end && history[end - 1u - length] == history[anchor - length] && history[anchor - length] != SPARK_SPECULATION_LOOKUP_UNKNOWN_TOKEN )
 			length++;
-		if ( length > best_length )
-		{
+		if ( length > best_length ) {
 			best_length = length;
 			best_end = end - 1u;
 		}
 	}
-	if ( best_length >= draft->min_match )
-	{
+	if ( best_length >= draft->min_match ) {
 		match_out->match_length = best_length;
 		match_out->source_end = best_end;
 	}
@@ -119,8 +112,7 @@ static uint32_t SparkSpeculationLookupIndexBucket(const SparkSpeculationLookupIn
 	uint32_t token;
 	if ( index->gram == 3u )
 		return(SparkSpeculationLookupHash3(gram_tokens[0],gram_tokens[1],gram_tokens[2],index->bucket_mask));
-	for (token=0u; token<index->gram; token++)
-	{
+	for (token=0u; token<index->gram; token++) {
 		hash ^= gram_tokens[token];
 		hash *= UINT64_C(0x100000001b3);
 		hash ^= hash >> 29;
@@ -132,15 +124,13 @@ static inline uint32_t SparkSpeculationLookupGramEqual(const uint32_t *a,const u
 {
 	uint32_t i;
 	for (i=gram; i-- > 0u;)
-		if ( a[i] != b[i] )
-			return(0u);
+		if ( a[i] != b[i] ) return(0u);
 	return(1u);
 }
 
 SparkStatus SparkSpeculationLookupIndexBind(SparkSpeculationLookupIndex *index,uint32_t *heads,uint32_t bucket_count,uint32_t *chain,uint32_t capacity,uint32_t gram)
 {
-	if ( index == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( index == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(index,0,sizeof(*index));
 	if ( heads == 0 || chain == 0 || bucket_count == 0u || (bucket_count & (bucket_count - 1u)) != 0u || capacity < 2u || capacity == SPARK_SPECULATION_LOOKUP_NO_POSITION || gram == 0u || gram > SPARK_SPECULATION_LOOKUP_MATCH_LIMIT || gram >= capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -155,8 +145,7 @@ SparkStatus SparkSpeculationLookupIndexBind(SparkSpeculationLookupIndex *index,u
 
 void SparkSpeculationLookupIndexReset(SparkSpeculationLookupIndex *index)
 {
-	if ( index == 0 || index->heads == 0 )
-		return;
+	if ( index == 0 || index->heads == 0 ) return;
 	memset(index->heads,0xff,((size_t)index->bucket_mask + 1u) * sizeof(uint32_t));
 	index->length = 0u;
 }
@@ -168,21 +157,17 @@ SparkStatus SparkSpeculationLookupIndexAppend(SparkSpeculationLookupIndex *index
 	uint32_t mask,gram;
 	if ( index == 0 || index->heads == 0 || history == 0 || length < index->length )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( length > index->capacity )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( length > index->capacity ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	heads = index->heads;
 	chain = index->chain;
 	mask = index->bucket_mask;
 	gram = index->gram;
-	if ( gram == 3u )
-	{
+	if ( gram == 3u ) {
 		uint32_t start = index->length > 2u ? index->length : 2u;
-		if ( start < length )
-		{
+		if ( start < length ) {
 			uint32_t t0 = history[start - 2u];
 			uint32_t t1 = history[start - 1u];
-			for (end=start; end<length; end++)
-			{
+			for (end=start; end<length; end++) {
 				const uint32_t t2 = history[end];
 				bucket = SparkSpeculationLookupHash3(t0,t1,t2,mask);
 				chain[end] = heads[bucket];
@@ -194,10 +179,8 @@ SparkStatus SparkSpeculationLookupIndexAppend(SparkSpeculationLookupIndex *index
 		index->length = length;
 		return(SPARK_STATUS_OK);
 	}
-	for (end=index->length; end<length; end++)
-	{
-		if ( end + 1u < gram )
-			continue;
+	for (end=index->length; end<length; end++) {
+		if ( end + 1u < gram ) continue;
 		bucket = SparkSpeculationLookupIndexBucket(index,history + end + 1u - gram);
 		chain[end] = heads[bucket];
 		heads[bucket] = end;
@@ -224,8 +207,7 @@ SparkStatus SparkSpeculationLookupIndexFindTail(const SparkSpeculationLookupInde
 	match_out->source_end = 0u;
 	gram = index->gram;
 	combined = index->length + tail_length;
-	if ( index->length <= gram || combined < gram )
-		return(SPARK_STATUS_NOT_FOUND);
+	if ( index->length <= gram || combined < gram ) return(SPARK_STATUS_NOT_FOUND);
 	for (token=0u; token<gram; token++)
 		last[token] = SparkSpeculationLookupTailToken(history,index->length,tail,tail_length,gram - 1u - token);
 	if ( gram == 3u )
@@ -234,10 +216,8 @@ SparkStatus SparkSpeculationLookupIndexFindTail(const SparkSpeculationLookupInde
 	best_end = 0u;
 	chain = index->chain;
 	end = index->heads[SparkSpeculationLookupIndexBucket(index,last)];
-	for (steps=0u; end != SPARK_SPECULATION_LOOKUP_NO_POSITION && steps < candidate_limit && best_length < max_match; steps++, end=chain[end])
-	{
-		if ( end + 1u >= index->length )
-			continue;
+	for (steps=0u; end != SPARK_SPECULATION_LOOKUP_NO_POSITION && steps < candidate_limit && best_length < max_match; steps++, end=chain[end]) {
+		if ( end + 1u >= index->length ) continue;
 		if ( best_length >= gram && (best_length > end || best_length >= combined || history[end - best_length] != probe_token) )
 			continue;
 		if ( gram == 3u ? (history[end] != g2 || history[end - 1u] != g1 || history[end - 2u] != g0) :
@@ -247,16 +227,14 @@ SparkStatus SparkSpeculationLookupIndexFindTail(const SparkSpeculationLookupInde
 		while ( length < max_match && length <= end && length < combined &&
 			history[end - length] == SparkSpeculationLookupTailToken(history,index->length,tail,tail_length,length) )
 			length++;
-		if ( length > best_length )
-		{
+		if ( length > best_length ) {
 			best_length = length;
 			best_end = end;
 			if ( best_length < max_match && best_length < combined )
 				probe_token = SparkSpeculationLookupTailToken(history,index->length,tail,tail_length,best_length);
 		}
 	}
-	if ( best_length == 0u )
-		return(SPARK_STATUS_NOT_FOUND);
+	if ( best_length == 0u ) return(SPARK_STATUS_NOT_FOUND);
 	match_out->match_length = best_length;
 	match_out->source_end = best_end;
 	return(SPARK_STATUS_OK);
@@ -272,24 +250,18 @@ SparkStatus SparkSpeculationLookupIndexFindRanked(const SparkSpeculationLookupIn
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*match_count_out = 0u;
 	gram = index->gram;
-	if ( index->length <= gram )
-		return(SPARK_STATUS_NOT_FOUND);
+	if ( index->length <= gram ) return(SPARK_STATUS_NOT_FOUND);
 	anchor = index->length - 1u;
 	anchor_gram = history + anchor + 1u - gram;
 	if ( gram == 3u )
 		{ g0 = anchor_gram[0]; g1 = anchor_gram[1]; g2 = anchor_gram[2]; }
 	chain = index->chain;
 	end = index->heads[SparkSpeculationLookupIndexBucket(index,anchor_gram)];
-	for (steps=0u; end != SPARK_SPECULATION_LOOKUP_NO_POSITION && steps < candidate_limit; steps++, end=chain[end])
-	{
-		if ( end >= anchor )
-			continue;
-		if ( count == match_capacity )
-		{
-			if ( min_len >= max_match )
-				break;
-			if ( min_len > end || history[end - min_len] != probe_token )
-				continue;
+	for (steps=0u; end != SPARK_SPECULATION_LOOKUP_NO_POSITION && steps < candidate_limit; steps++, end=chain[end]) {
+		if ( end >= anchor ) continue;
+		if ( count == match_capacity ) {
+			if ( min_len >= max_match ) break;
+			if ( min_len > end || history[end - min_len] != probe_token ) continue;
 		}
 		if ( gram == 3u ? (history[end] != g2 || history[end - 1u] != g1 || history[end - 2u] != g0) :
 			SparkSpeculationLookupGramEqual(history + end + 1u - gram,anchor_gram,gram) == 0u )
@@ -299,16 +271,14 @@ SparkStatus SparkSpeculationLookupIndexFindRanked(const SparkSpeculationLookupIn
 			length++;
 		for (place=0u; place<count && matches_out[place].match_length >= length; place++)
 			;
-		if ( place >= match_capacity )
-			continue;
+		if ( place >= match_capacity ) continue;
 		for (slot=(count < match_capacity ? count : match_capacity - 1u); slot>place; slot--)
 			matches_out[slot] = matches_out[slot - 1u];
 		matches_out[place].match_length = length;
 		matches_out[place].source_end = end;
 		if ( count < match_capacity )
 			count++;
-		if ( count == match_capacity )
-		{
+		if ( count == match_capacity ) {
 			min_len = matches_out[match_capacity - 1u].match_length;
 			if ( min_len < max_match )
 				probe_token = history[anchor - min_len];
@@ -327,8 +297,7 @@ SparkStatus SparkSpeculationLookupIndexFind(const SparkSpeculationLookupIndex *i
 	match_out->match_length = 0u;
 	match_out->source_end = 0u;
 	gram = index->gram;
-	if ( index->length <= gram )
-		return(SPARK_STATUS_NOT_FOUND);
+	if ( index->length <= gram ) return(SPARK_STATUS_NOT_FOUND);
 	anchor = index->length - 1u;
 	anchor_gram = history + anchor + 1u - gram;
 	if ( gram == 3u )
@@ -337,10 +306,8 @@ SparkStatus SparkSpeculationLookupIndexFind(const SparkSpeculationLookupIndex *i
 	end = index->heads[SparkSpeculationLookupIndexBucket(index,anchor_gram)];
 	best_length = 0u;
 	best_end = 0u;
-	for (steps=0u; end != SPARK_SPECULATION_LOOKUP_NO_POSITION && steps < candidate_limit && best_length < max_match; steps++, end=chain[end])
-	{
-		if ( end >= anchor )
-			continue;
+	for (steps=0u; end != SPARK_SPECULATION_LOOKUP_NO_POSITION && steps < candidate_limit && best_length < max_match; steps++, end=chain[end]) {
+		if ( end >= anchor ) continue;
 		if ( best_length >= gram && (best_length > end || history[end - best_length] != probe_token) )
 			continue;
 		if ( gram == 3u ? (history[end] != g2 || history[end - 1u] != g1 || history[end - 2u] != g0) :
@@ -349,16 +316,14 @@ SparkStatus SparkSpeculationLookupIndexFind(const SparkSpeculationLookupIndex *i
 		length = gram;
 		while ( length < max_match && length <= end && history[end - length] == history[anchor - length] )
 			length++;
-		if ( length > best_length )
-		{
+		if ( length > best_length ) {
 			best_length = length;
 			best_end = end;
 			if ( best_length < max_match )
 				probe_token = history[anchor - best_length];
 		}
 	}
-	if ( best_length == 0u )
-		return(SPARK_STATUS_NOT_FOUND);
+	if ( best_length == 0u ) return(SPARK_STATUS_NOT_FOUND);
 	match_out->match_length = best_length;
 	match_out->source_end = best_end;
 	return(SPARK_STATUS_OK);

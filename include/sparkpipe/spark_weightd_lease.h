@@ -5,14 +5,12 @@
 #define SPARK_WEIGHTD_LEASE_GROUPS_MAX 512u
 #define SPARK_WEIGHTD_LANE_NONE UINT32_MAX
 
-typedef struct SparkWeightdExpertKey
-{
+typedef struct SparkWeightdExpertKey {
 	uint32_t layer;
 	uint32_t expert;
 } SparkWeightdExpertKey;
 
-typedef struct SparkWeightdLease
-{
+typedef struct SparkWeightdLease {
 	uint64_t identifier;
 	uint64_t owner;
 	uint32_t lane;
@@ -20,8 +18,7 @@ typedef struct SparkWeightdLease
 	uint32_t groups[SPARK_WEIGHTD_LEASE_GROUPS_MAX];
 } SparkWeightdLease;
 
-typedef struct SparkWeightdLeaseTable
-{
+typedef struct SparkWeightdLeaseTable {
 	const SparkWeightdManifest *manifest;
 	uint32_t *pins;
 	uint64_t next_identifier;

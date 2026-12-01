@@ -24,16 +24,12 @@ extern "C" {
      SPARK_FABRIC_TOPOLOGY_FLAG_SWITCHED | \
      SPARK_FABRIC_TOPOLOGY_FLAG_FUTURE_ONLY)
 
-typedef enum SparkFabricTopologyMode
-{
-    SPARK_FABRIC_TOPOLOGY_MODE_INVALID = 0,
-    SPARK_FABRIC_TOPOLOGY_MODE_RING_DEBUG_SINGLE_RAIL = 1,
-    SPARK_FABRIC_TOPOLOGY_MODE_SINGLE_SWITCH_SINGLE_RAIL = 2,
-    SPARK_FABRIC_TOPOLOGY_MODE_DUAL_SWITCH_DUAL_RAIL_FUTURE = 3
+typedef enum SparkFabricTopologyMode {
+    SPARK_FABRIC_TOPOLOGY_MODE_INVALID = 0, SPARK_FABRIC_TOPOLOGY_MODE_RING_DEBUG_SINGLE_RAIL = 1,
+    SPARK_FABRIC_TOPOLOGY_MODE_SINGLE_SWITCH_SINGLE_RAIL = 2, SPARK_FABRIC_TOPOLOGY_MODE_DUAL_SWITCH_DUAL_RAIL_FUTURE = 3
 } SparkFabricTopologyMode;
 
-typedef struct SparkFabricTopologyConfiguration
-{
+typedef struct SparkFabricTopologyConfiguration {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     SparkFabricTopologyMode mode;
@@ -48,8 +44,7 @@ typedef struct SparkFabricTopologyConfiguration
     uint32_t reserved0;
 } SparkFabricTopologyConfiguration;
 
-typedef struct SparkFabricRoute
-{
+typedef struct SparkFabricRoute {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     SparkFabricTopologyMode topology_mode;
@@ -69,15 +64,10 @@ typedef struct SparkFabricRoute
 #define SPARK_FABRIC_ROUTE_DESCRIPTOR_BYTES \
     ((uint32_t)sizeof(SparkFabricRoute))
 
-SparkStatus SparkFabricTopologyValidate(
-    const SparkFabricTopologyConfiguration *configuration);
+SparkStatus SparkFabricTopologyValidate(const SparkFabricTopologyConfiguration *configuration);
 
-SparkStatus SparkFabricTopologyResolveRoute(
-    const SparkFabricTopologyConfiguration *configuration,
-    uint32_t destination_node_index,
-    SparkFabricRoute *route);
-
-const char *SparkFabricTopologyModeToString(SparkFabricTopologyMode mode);
+SparkStatus SparkFabricTopologyResolveRoute(const SparkFabricTopologyConfiguration *configuration,
+    uint32_t destination_node_index, SparkFabricRoute *route);
 
 #ifdef __cplusplus
 }

@@ -21,8 +21,7 @@ extern "C" {
 #define SPARK_MODEL_RESIDENT_DEPLOYMENT_PATH_BYTES 4096u
 #define SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS 8u
 
-typedef struct SparkModelResidentChatTemplate
-{
+typedef struct SparkModelResidentChatTemplate {
 	uint32_t declared;
 	uint32_t stop_marker_count;
 	char *prefix;
@@ -48,8 +47,7 @@ typedef struct SparkModelResidentChatTemplate
 	char *observation_suffix;
 } SparkModelResidentChatTemplate;
 
-typedef struct SparkModelResidentDeploymentNode
-{
+typedef struct SparkModelResidentDeploymentNode {
 	uint32_t rank_index;
 	uint32_t stage_index;
 	char *runtime_root;
@@ -63,8 +61,7 @@ typedef struct SparkModelResidentDeploymentNode
 	SparkModelResidentEndpoint control_endpoint;
 } SparkModelResidentDeploymentNode;
 
-typedef struct SparkModelResidentDraftServer
-{
+typedef struct SparkModelResidentDraftServer {
 	char *host;
 	uint32_t port;
 	uint32_t depth;
@@ -73,8 +70,7 @@ typedef struct SparkModelResidentDraftServer
 	char target_model[SPARK_MODEL_RESIDENT_DRAFT_TARGET_BYTES];
 } SparkModelResidentDraftServer;
 
-typedef struct SparkModelResidentDeployment
-{
+typedef struct SparkModelResidentDeployment {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t schema_version;
@@ -109,27 +105,17 @@ typedef struct SparkModelResidentDeployment
 #define SPARK_MODEL_RESIDENT_DEPLOYMENT_BYTES \
 	((uint32_t)sizeof(SparkModelResidentDeployment))
 
-void SparkModelResidentDeploymentReset(
-	SparkModelResidentDeployment *deployment);
-void SparkModelResidentDeploymentDestroy(
-	SparkModelResidentDeployment *deployment);
-SparkStatus SparkModelResidentDeploymentLoad(
-	const char *path,
-	SparkModelResidentDeployment *deployment);
-SparkStatus SparkModelResidentDeploymentValidateForAdapter(
-	const SparkModelResidentDeployment *deployment,
+void SparkModelResidentDeploymentReset(SparkModelResidentDeployment *deployment);
+void SparkModelResidentDeploymentDestroy(SparkModelResidentDeployment *deployment);
+SparkStatus SparkModelResidentDeploymentLoad(const char *path, SparkModelResidentDeployment *deployment);
+SparkStatus SparkModelResidentDeploymentValidateForAdapter(const SparkModelResidentDeployment *deployment,
 	const SparkModelServingAdapterDescriptor *descriptor);
-const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindRank(
-	const SparkModelResidentDeployment *deployment,
+const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindRank(const SparkModelResidentDeployment *deployment,
 	uint32_t rank_index);
 const SparkModelResidentDeploymentNode *SparkModelResidentDeploymentFindStage(
-	const SparkModelResidentDeployment *deployment,
-	uint32_t stage_index);
-SparkStatus SparkModelResidentDeploymentResolvePath(
-	const SparkModelResidentDeploymentNode *node,
-	const char *relative_path,
-	char *resolved_path,
-	uint32_t resolved_path_bytes);
+	const SparkModelResidentDeployment *deployment, uint32_t stage_index);
+SparkStatus SparkModelResidentDeploymentResolvePath(const SparkModelResidentDeploymentNode *node,
+	const char *relative_path, char *resolved_path, uint32_t resolved_path_bytes);
 
 #ifdef __cplusplus
 }

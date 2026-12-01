@@ -84,8 +84,7 @@ static inline uint64_t SparkTpDeviceCollectiveCreditBytes(uint32_t rows,uint32_t
 	return((elements * SPARK_HIDDEN_TRANSPORT_BF16_BYTES_PER_ELEMENT) + SPARK_TP_DEVICE_COLLECTIVE_NONCE_BYTES);
 }
 
-typedef struct SparkTpDeviceCollectiveCreditBinding
-{
+typedef struct SparkTpDeviceCollectiveCreditBinding {
     uint32_t step_index;
     uint32_t credit_index;
     void *send_device;
@@ -96,8 +95,7 @@ typedef struct SparkTpDeviceCollectiveCreditBinding
     uint32_t reserved0;
 } SparkTpDeviceCollectiveCreditBinding;
 
-typedef struct SparkTpDeviceCollectiveCompletion
-{
+typedef struct SparkTpDeviceCollectiveCompletion {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     SparkStatus status;
@@ -107,12 +105,10 @@ typedef struct SparkTpDeviceCollectiveCompletion
     uint64_t generation;
 } SparkTpDeviceCollectiveCompletion;
 
-typedef void (*SparkTpDeviceCollectiveCompletionFunction)(
-    void *completion_context,
+typedef void (*SparkTpDeviceCollectiveCompletionFunction)(void *completion_context,
     const SparkTpDeviceCollectiveCompletion *completion);
 
-typedef struct SparkTpDeviceCollectiveSubmission
-{
+typedef struct SparkTpDeviceCollectiveSubmission {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t slot_index;
@@ -128,73 +124,43 @@ typedef struct SparkTpDeviceCollectiveSubmission
     void *completion_context;
 } SparkTpDeviceCollectiveSubmission;
 
-typedef void (*SparkTpDeviceCollectiveFailureObservedFunction)(
-    void *hook_context,
-    uint32_t credit_index,
-    uint64_t observed_state_word);
+typedef void (*SparkTpDeviceCollectiveFailureObservedFunction)(void *hook_context,
+    uint32_t credit_index, uint64_t observed_state_word);
 
-typedef void (*SparkTpDeviceCollectiveSubmissionClaimedFunction)(
-    void *hook_context,
-    uint32_t credit_index,
-    uint64_t generation);
+typedef void (*SparkTpDeviceCollectiveSubmissionClaimedFunction)(void *hook_context,
+    uint32_t credit_index, uint64_t generation);
 
-typedef SparkStatus (*SparkTpDeviceCollectiveCombineBf16Function)(
-    void *combine_context,
-    void *destination_device,
-    const void *source_device,
-    uint32_t active_sequence_count,
-    uint32_t hidden_dimension,
+typedef SparkStatus (*SparkTpDeviceCollectiveCombineBf16Function)(void *combine_context,
+    void *destination_device, const void *source_device, uint32_t active_sequence_count, uint32_t hidden_dimension,
     void *cuda_stream);
 
-typedef SparkStatus (*SparkTpDeviceCollectiveCombineFusedBf16Function)(
-    void *combine_context,
-    void *destination_device,
-    const void *const *source_devices,
-    uint32_t source_count,
-    uint32_t active_sequence_count,
-    uint32_t hidden_dimension,
-    void *cuda_stream);
+typedef SparkStatus (*SparkTpDeviceCollectiveCombineFusedBf16Function)(void *combine_context,
+    void *destination_device, const void *const *source_devices, uint32_t source_count, uint32_t active_sequence_count,
+    uint32_t hidden_dimension, void *cuda_stream);
 
 typedef SparkTpDeviceCollectiveCombineFusedBf16Function
     SparkTpDeviceCollectiveCombineGatherBf16Function;
 
+typedef SparkStatus (*SparkTpDeviceCollectiveCombineRelayBf16Function)(void *combine_context,
+    void *destination_device, const void *source_device, void *relay_device, uint32_t active_sequence_count,
+    uint32_t hidden_dimension, void *cuda_stream);
 
-typedef SparkStatus (*SparkTpDeviceCollectiveCombineRelayBf16Function)(
-    void *combine_context,
-    void *destination_device,
-    const void *source_device,
-    void *relay_device,
-    uint32_t active_sequence_count,
-    uint32_t hidden_dimension,
-    void *cuda_stream);
+typedef SparkStatus (*SparkTpDeviceCollectiveCombineTp4Bf16Function)(void *combine_context,
+    void *destination_device, const void *const rank_devices[
+        SPARK_TP_DEVICE_COLLECTIVE_DIRECT_ALL_TO_ALL_RANK_COUNT], uint32_t tp_rank,
+    uint32_t active_sequence_count, uint32_t hidden_dimension, void *cuda_stream);
 
-typedef SparkStatus (*SparkTpDeviceCollectiveCombineTp4Bf16Function)(
-    void *combine_context,
-    void *destination_device,
-    const void *const rank_devices[
-        SPARK_TP_DEVICE_COLLECTIVE_DIRECT_ALL_TO_ALL_RANK_COUNT],
-    uint32_t tp_rank,
-    uint32_t active_sequence_count,
-    uint32_t hidden_dimension,
-    void *cuda_stream);
+typedef SparkStatus (*SparkTpDeviceCollectiveCombineU64MaxFunction)(void *combine_context,
+    uint64_t *destination_device, const uint64_t *source_device, uint32_t element_count, void *cuda_stream);
 
-typedef SparkStatus (*SparkTpDeviceCollectiveCombineU64MaxFunction)(
-    void *combine_context,
-    uint64_t *destination_device,
-    const uint64_t *source_device,
-    uint32_t element_count,
-    void *cuda_stream);
-
-typedef struct SparkTpDeviceCollectiveDebugHooks
-{
+typedef struct SparkTpDeviceCollectiveDebugHooks {
     SparkTpDeviceCollectiveFailureObservedFunction failure_observed_function;
     SparkTpDeviceCollectiveSubmissionClaimedFunction
         submission_claimed_function;
     void *hook_context;
 } SparkTpDeviceCollectiveDebugHooks;
 
-typedef struct SparkTpDeviceCollectiveTopology
-{
+typedef struct SparkTpDeviceCollectiveTopology {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t rank_count;
@@ -221,8 +187,7 @@ struct SparkWeightdMeshTopology;
 SparkStatus SparkTpDeviceCollectiveMeshTopology(uint32_t rank,uint32_t degree,
     const uint32_t *mesh_ranks,struct SparkWeightdMeshTopology *topology);
 
-typedef struct SparkTpDeviceCollectiveConfig
-{
+typedef struct SparkTpDeviceCollectiveConfig {
 	uint32_t abi_version;
 	uint32_t backend_kind;
 	uint32_t tp_degree;
@@ -269,8 +234,7 @@ typedef struct SparkTpDeviceCollectiveConfig
     const SparkTpDeviceCollectiveDebugHooks *debug_hooks;
 } SparkTpDeviceCollectiveConfig;
 
-typedef struct SparkTpDeviceCollective
-{
+typedef struct SparkTpDeviceCollective {
 	uint32_t abi_version;
 	uint32_t backend_kind;
     uint32_t tp_degree;
@@ -318,8 +282,7 @@ typedef int (*SparkTpMeshRoundLoopFunction)(void *stream,volatile void *band_bas
     volatile void *entry,void *shipped_cell,volatile void *cancel_cell,void *round_control,uint32_t rank,uint32_t degree,
     const void *local_device,void *full_device,uint64_t bytes);
 
-typedef struct SparkTpMeshLaunchers
-{
+typedef struct SparkTpMeshLaunchers {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     SparkTpMeshCopyDownFunction copy_down;
@@ -335,68 +298,39 @@ typedef struct SparkTpMeshLaunchers
 
 void SparkTpDeviceCollectiveRegisterLaunchers(const SparkTpMeshLaunchers *launchers);
 
-SparkStatus SparkTpDeviceCollectiveCreate(
-    const SparkTpDeviceCollectiveConfig *config,
+SparkStatus SparkTpDeviceCollectiveCreate(const SparkTpDeviceCollectiveConfig *config,
     SparkTpDeviceCollective *collective_out);
 
-SparkStatus SparkTpDeviceCollectiveProbeMemoryMode(
-    uint32_t backend_kind,
-    const char *backend_module_path,
-    uint32_t *memory_mode_out);
-
-void SparkTpDeviceCollectiveDumpOperations(
-    const SparkTpDeviceCollective *collective);
-
-SparkStatus SparkTpDeviceCollectiveCreditBindingRouteCount(
-    const SparkTpDeviceCollectiveConfig *config,
-    uint32_t *route_count_out);
-
-SparkStatus SparkTpDeviceCollectiveApplyTopology(
-    const SparkTpDeviceCollectiveTopology *topology,
+SparkStatus SparkTpDeviceCollectiveApplyTopology(const SparkTpDeviceCollectiveTopology *topology,
     SparkTpDeviceCollectiveConfig *config);
 
-SparkStatus SparkTpDeviceCollectiveSliceTopology(
-    const SparkTpDeviceCollectiveTopology *source,
-    uint32_t first_rank,
-    uint32_t rank_count,
-    SparkTpDeviceCollectiveTopology *destination);
+SparkStatus SparkTpDeviceCollectiveSliceTopology(const SparkTpDeviceCollectiveTopology *source,
+    uint32_t first_rank, uint32_t rank_count, SparkTpDeviceCollectiveTopology *destination);
 
-SparkStatus SparkTpDeviceCollectiveSubmitBf16(
-    SparkTpDeviceCollective *collective,
+SparkStatus SparkTpDeviceCollectiveSubmitBf16(SparkTpDeviceCollective *collective,
     const SparkTpDeviceCollectiveSubmission *submission);
 
-SparkStatus SparkTpDeviceCollectiveBegin(
-    SparkTpDeviceCollective *collective,
-    const SparkTpDeviceCollectiveSubmission *submission,
-    uint32_t operation_kind);
+SparkStatus SparkTpDeviceCollectiveBegin(SparkTpDeviceCollective *collective,
+    const SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind);
 
-SparkStatus SparkTpDeviceCollectiveFinish(
-    SparkTpDeviceCollective *collective);
+SparkStatus SparkTpDeviceCollectiveFinish(SparkTpDeviceCollective *collective);
 
-uint32_t SparkTpDeviceCollectiveSupportsReduceScatter(
-    const SparkTpDeviceCollective *collective);
+uint32_t SparkTpDeviceCollectiveSupportsReduceScatter(const SparkTpDeviceCollective *collective);
 
 uint32_t SparkTpDeviceCollectiveSupportsPairAllReduce(
     const SparkTpDeviceCollective *collective,uint32_t rows,uint32_t row_elements);
 
-uint32_t SparkTpDeviceCollectivePublished(
-    const SparkTpDeviceCollective *collective);
+uint32_t SparkTpDeviceCollectivePublished(const SparkTpDeviceCollective *collective);
 
-SparkStatus SparkTpDeviceCollectiveEnqueue(
-    SparkTpDeviceCollective *collective,
-    const SparkTpDeviceCollectiveSubmission *submission,
-    uint32_t operation_kind);
+SparkStatus SparkTpDeviceCollectiveEnqueue(SparkTpDeviceCollective *collective,
+    const SparkTpDeviceCollectiveSubmission *submission, uint32_t operation_kind);
 
-SparkStatus SparkTpDeviceCollectiveEnqueueRounds(
-    SparkTpDeviceCollective *collective,
-    const SparkTpDeviceCollectiveSubmission *submission,
-    uint32_t round_count);
+SparkStatus SparkTpDeviceCollectiveEnqueueRounds(SparkTpDeviceCollective *collective,
+    const SparkTpDeviceCollectiveSubmission *submission, uint32_t round_count);
 
-uint64_t SparkTpDeviceCollectiveDeviceRoundsDone(
-    SparkTpDeviceCollective *collective);
+uint64_t SparkTpDeviceCollectiveDeviceRoundsDone(SparkTpDeviceCollective *collective);
 
-typedef struct SparkTpDeviceCollectiveHardwareTiming
-{
+typedef struct SparkTpDeviceCollectiveHardwareTiming {
     uint64_t source_wait_ns;
     uint64_t peer_wait_ns;
     uint64_t copy_ns;
@@ -405,8 +339,7 @@ typedef struct SparkTpDeviceCollectiveHardwareTiming
     uint64_t peer_arrival_ns[16];
 } SparkTpDeviceCollectiveHardwareTiming;
 
-SparkStatus SparkTpDeviceCollectiveHardwareStats(
-    SparkTpDeviceCollective *collective,
+SparkStatus SparkTpDeviceCollectiveHardwareStats(SparkTpDeviceCollective *collective,
     SparkTpDeviceCollectiveHardwareTiming *timing_out);
 
 uint32_t SparkTpDeviceCollectiveStreamOrdered(const SparkTpDeviceCollective *collective);
@@ -414,53 +347,34 @@ uint32_t SparkTpDeviceCollectiveAllToAllSupported(const SparkTpDeviceCollective 
 
 SparkStatus SparkTpDeviceCollectiveVerifyDeferred(SparkTpDeviceCollective *collective,void *stream);
 
-void SparkTpDeviceCollectiveRoundStats(
-    SparkTpDeviceCollective *collective,
-    uint64_t *count_out,
-    uint64_t *total_ns_out,
+void SparkTpDeviceCollectiveRoundStats(SparkTpDeviceCollective *collective, uint64_t *count_out, uint64_t *total_ns_out,
     uint32_t reset);
 
-SparkStatus SparkTpDeviceCollectiveArmCapture(
-    SparkTpDeviceCollective *collective);
+SparkStatus SparkTpDeviceCollectiveArmCapture(SparkTpDeviceCollective *collective);
 
-SparkStatus SparkTpDeviceCollectiveGraphCancelSeed(
-    SparkTpDeviceCollective *collective,void *stream);
+SparkStatus SparkTpDeviceCollectiveGraphCancelSeed(SparkTpDeviceCollective *collective,void *stream);
 
-SparkStatus SparkTpDeviceCollectiveGraphPreLaunch(
-    SparkTpDeviceCollective *collective,void *stream);
+SparkStatus SparkTpDeviceCollectiveGraphPreLaunch(SparkTpDeviceCollective *collective,void *stream);
 
-SparkStatus SparkTpDeviceCollectiveDisarmCapture(
-    SparkTpDeviceCollective *collective);
+SparkStatus SparkTpDeviceCollectiveDisarmCapture(SparkTpDeviceCollective *collective);
 
-SparkStatus SparkTpDeviceCollectiveGraphSettle(
-    SparkTpDeviceCollective *collective,void *stream,uint64_t *error_out);
+SparkStatus SparkTpDeviceCollectiveGraphSettle(SparkTpDeviceCollective *collective,void *stream,uint64_t *error_out);
 
-SparkStatus SparkTpDeviceCollectiveGraphSettleBegin(
-    SparkTpDeviceCollective *collective,void *queue);
+SparkStatus SparkTpDeviceCollectiveGraphSettleBegin(SparkTpDeviceCollective *collective,void *queue);
 
-SparkStatus SparkTpDeviceCollectiveGraphSettleFinish(
-    SparkTpDeviceCollective *collective,uint64_t *error_out);
+SparkStatus SparkTpDeviceCollectiveGraphSettleFinish(SparkTpDeviceCollective *collective,uint64_t *error_out);
 
-uint64_t SparkTpDeviceCollectiveGraphProgress(
-    SparkTpDeviceCollective *collective,
-    uint64_t *cell_out);
+uint64_t SparkTpDeviceCollectiveGraphProgress(SparkTpDeviceCollective *collective, uint64_t *cell_out);
 
-uint64_t SparkTpDeviceCollectiveGraphStuckDump(
-    SparkTpDeviceCollective *collective);
+uint64_t SparkTpDeviceCollectiveGraphStuckDump(SparkTpDeviceCollective *collective);
 
-SparkStatus SparkTpDeviceCollectiveGraphArrivalDump(
-    SparkTpDeviceCollective *collective,uint32_t rank);
+SparkStatus SparkTpDeviceCollectiveGraphArrivalDump(SparkTpDeviceCollective *collective, uint32_t rank);
+uint64_t SparkTpDeviceCollectiveGraphDiag(SparkTpDeviceCollective *collective);
+uint64_t SparkTpDeviceCollectiveGraphError(SparkTpDeviceCollective *collective);
+void SparkTpDeviceCollectiveClearGraphError(SparkTpDeviceCollective *collective);
 
-uint64_t SparkTpDeviceCollectiveGraphDiag(
-    SparkTpDeviceCollective *collective);
-uint64_t SparkTpDeviceCollectiveGraphError(
-    SparkTpDeviceCollective *collective);
 
-void SparkTpDeviceCollectiveClearGraphError(
-    SparkTpDeviceCollective *collective);
-
-void SparkTpDeviceCollectiveBroadcastCancel(
-    SparkTpDeviceCollective *collective);
+void SparkTpDeviceCollectiveBroadcastCancel(SparkTpDeviceCollective *collective);
 
 #define SPARK_TP_DEVICE_COLLECTIVE_CHAIN_ID_BITS 24u
 #define SPARK_TP_DEVICE_COLLECTIVE_CHAIN_ROUND_BITS 16u
@@ -470,57 +384,29 @@ void SparkTpDeviceCollectiveBroadcastCancel(
 #define SPARK_TP_DEVICE_COLLECTIVE_REQUEST_ID_MAX \
     (UINT64_C(0xffffffff) - SPARK_TP_DEVICE_COLLECTIVE_EPOCH_KEYS)
 
-SparkStatus SparkTpDeviceCollectiveChainKey(
-    SparkTpDeviceCollective *collective,
-    uint64_t request_id);
-SparkStatus SparkTpDeviceCollectiveChainKeyQueue(
-    SparkTpDeviceCollective *collective,
-    uint64_t request_id,
-    void *queue);
-SparkStatus SparkTpDeviceCollectiveEndChain(
-    SparkTpDeviceCollective *collective,
-    void *cuda_stream);
+SparkStatus SparkTpDeviceCollectiveChainKey(SparkTpDeviceCollective *collective, uint64_t request_id);
+SparkStatus SparkTpDeviceCollectiveChainKeyQueue(SparkTpDeviceCollective *collective, uint64_t request_id, void *queue);
+SparkStatus SparkTpDeviceCollectiveEndChain(SparkTpDeviceCollective *collective, void *cuda_stream);
 
-uint64_t SparkTpDeviceCollectiveChainEpoch(
-    const SparkTpDeviceCollective *collective);
+uint64_t SparkTpDeviceCollectiveChainEpoch(const SparkTpDeviceCollective *collective);
 
-uint64_t SparkTpDeviceCollectiveRoundIndex(
-    SparkTpDeviceCollective *collective);
+uint64_t SparkTpDeviceCollectiveRoundIndex(SparkTpDeviceCollective *collective);
 
-SparkStatus SparkTpDeviceCollectiveSetOperationTimeout(
-    SparkTpDeviceCollective *collective,
-    uint32_t timeout_milli,
-    uint32_t *previous_milli);
+SparkStatus SparkTpDeviceCollectiveSetOperationTimeout(SparkTpDeviceCollective *collective,
+    uint32_t timeout_milli, uint32_t *previous_milli);
 
-SparkStatus SparkTpDeviceCollectiveSubmitU64Max(
-    SparkTpDeviceCollective *collective,
-    const SparkTpDeviceCollectiveSubmission *submission);
-
-SparkStatus SparkTpDeviceCollectiveOpWaitHandles(
-    SparkTpDeviceCollective *collective,
-    uint64_t ordinal,
-    void **flag_device,
+SparkStatus SparkTpDeviceCollectiveOpWaitHandles(SparkTpDeviceCollective *collective, uint64_t ordinal, void **flag_device,
     uint64_t *wait_value);
 
-SparkStatus SparkTpDeviceCollectiveExchangeBf16(
-    SparkTpDeviceCollective *collective,
-    const void *send_device,
-    void *receive_device,
-    uint32_t active_sequence_count,
-    uint32_t hidden_dimension,
-    uint32_t step_index,
-    void *cuda_stream);
+SparkStatus SparkTpDeviceCollectiveExchangeBf16(SparkTpDeviceCollective *collective,
+    const void *send_device, void *receive_device, uint32_t active_sequence_count, uint32_t hidden_dimension,
+    uint32_t step_index, void *cuda_stream);
 
 SparkStatus SparkTpDeviceCollectiveAttachMesh(SparkTpDeviceCollective *collective);
-SparkStatus SparkTpDeviceCollectiveAttach(SparkTpDeviceCollective *collective,void *mesh_region);
 SparkStatus SparkTpDeviceCollectiveReady(SparkTpDeviceCollective *collective);
 
-SparkStatus SparkTpDeviceCollectivePrepareReceiveBf16(
-    SparkTpDeviceCollective *collective,
-    void *receive_device,
-    uint32_t active_sequence_count,
-    uint32_t hidden_dimension,
-    uint32_t step_index,
+SparkStatus SparkTpDeviceCollectivePrepareReceiveBf16(SparkTpDeviceCollective *collective,
+    void *receive_device, uint32_t active_sequence_count, uint32_t hidden_dimension, uint32_t step_index,
     void *cuda_stream);
 
 void SparkTpDeviceCollectiveDestroy(SparkTpDeviceCollective *collective);

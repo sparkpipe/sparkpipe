@@ -26,13 +26,11 @@ extern "C" {
 #define SPARK_NVRM_BANK0_WORD_CLUSTER_COUNT 176u
 #define SPARK_NVRM_BANK0_WORD_CLUSTER_RANKS 179u
 
-typedef struct SparkNvrmQmd
-{
+typedef struct SparkNvrmQmd {
 	uint32_t word[SPARK_NVRM_QMD_WORDS];
 } SparkNvrmQmd;
 
-typedef struct SparkNvrmLaunchShape
-{
+typedef struct SparkNvrmLaunchShape {
 	uint64_t program_address;
 	uint64_t program_bytes;
 	uint32_t grid[3];

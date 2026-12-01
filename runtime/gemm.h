@@ -57,16 +57,14 @@ static inline int32_t LmGemmLaunchAsymmetricC(LmWeightFormat fmt_a, LmWeightForm
 	status = LmLaunchPlanBuild(&shape, multiprocessors, &plan);
 	if ( status != LM_LAUNCH_OK ) return status;
 	args->group_count = group_count; args->input_dimension = input_dimension; args->output_dimension = output_dimension; args->activation_bytes = activation_bytes;
-	if ( group_count > 1u && args->prefix_built == 0u )
-	{
+	if ( group_count > 1u && args->prefix_built == 0u ) {
 		uint32_t shift = plan.tile_m == 64u ? 6u : (plan.tile_m == 32u ? 5u : 4u);
 		if ( LinearSkl2_std_gemm_build_tile_prefix_32(1u, 1u, 1u, 0u, 1u, stream, args->group_row_offset, args->group_tile_prefix, shift, (output_dimension + tile_n - 1u) / tile_n, group_count) != SPARK_GPU_SUCCESS )
 			return LM_LAUNCH_ERR_LAUNCH;
 	}
 	n_tiles = (output_dimension + 63u) / 64u; slots = 1u; gx = n_tiles; gy = (packed_rows + 63u) / 64u; gz = 1u;
 	mode_flags = 0u; rows_or_groups = packed_rows;
-	if ( grouped != 0u )
-	{
+	if ( grouped != 0u ) {
 		slots = (uint32_t)(((uint64_t)packed_rows + (uint64_t)group_count * 64u - 1u) / ((uint64_t)group_count * 64u));
 		if ( slots < 1u ) slots = 1u;
 		if ( slots > 8u ) slots = 8u;
@@ -74,8 +72,7 @@ static inline int32_t LmGemmLaunchAsymmetricC(LmWeightFormat fmt_a, LmWeightForm
 	}
 	src_map = indirect_a != 0u ? args->source_row_map : (const uint32_t *)0;
 	src_cnt = indirect_a != 0u ? args->source_row_count : 0u;
-	if ( interleaved_b != 0u )
-	{
+	if ( interleaved_b != 0u ) {
 		struct { const void *p[16]; } segs;
 		uint64_t grp_bytes = (uint64_t)(input_dimension / tile_k) * (output_dimension / 16u) * 17u * (tile_k / 2u);
 		memset(&segs, 0, sizeof(segs)); segs.p[0] = weight_bytes;

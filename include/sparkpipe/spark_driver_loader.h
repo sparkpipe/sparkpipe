@@ -8,8 +8,7 @@
 extern "C" {
 #endif
 
-typedef struct SparkLoadedModelDriver
-{
+typedef struct SparkLoadedModelDriver {
     void *dynamic_library;
     const SparkModelDriverInterface *interface;
 } SparkLoadedModelDriver;

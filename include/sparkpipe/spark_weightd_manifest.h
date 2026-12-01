@@ -10,8 +10,7 @@
 #define SPARK_WEIGHTD_RANGES_PER_EXPERT_MAX 16u
 #define SPARK_WEIGHTD_EXPERT_CHUNK_BYTES (2ull * 1024ull * 1024ull)
 
-typedef struct SparkWeightdRange
-{
+typedef struct SparkWeightdRange {
 	uint64_t offset;
 	uint64_t bytes;
 	uint8_t digest[16];
@@ -20,23 +19,20 @@ typedef struct SparkWeightdRange
 	uint32_t kind;
 } SparkWeightdRange;
 
-typedef struct SparkWeightdRangeGroup
-{
+typedef struct SparkWeightdRangeGroup {
 	uint32_t layer;
 	uint32_t expert;
 	uint32_t first_range;
 	uint32_t range_count;
 } SparkWeightdRangeGroup;
 
-typedef struct SparkWeightdSpan
-{
+typedef struct SparkWeightdSpan {
 	uint64_t offset;
 	uint64_t bytes;
 	uint64_t compact_offset;
 } SparkWeightdSpan;
 
-typedef struct SparkWeightdManifest
-{
+typedef struct SparkWeightdManifest {
 	SparkWeightdRange *ranges;
 	SparkWeightdRangeGroup *groups;
 	uint32_t range_count;
@@ -47,8 +43,7 @@ typedef struct SparkWeightdManifest
 	uint64_t spine_allocation_bytes;
 } SparkWeightdManifest;
 
-typedef struct SparkWeightdPoolPlan
-{
+typedef struct SparkWeightdPoolPlan {
 	uint64_t exact_bytes;
 	uint64_t cap_bytes;
 	uint64_t request_bytes;

@@ -75,8 +75,7 @@
 _Static_assert(SPARK_STATUS_MAXIMUM < SPARK_MODEL_BATCH_ENGINE_STATUS_COUNTER_COUNT,"every status must have its own rejection counter");
 _Static_assert(SPARK_MODEL_BATCH_MODEL_DRAFT_LANES <= SPARK_DRAFT_BRIDGE_MAX_PIPELINE,"model draft lanes must fit bridge pipeline");
 
-typedef struct SparkModelBatchRequestState
-{
+typedef struct SparkModelBatchRequestState {
 	uint32_t state;
 	uint32_t generation;
 	uint32_t next_free_slot;
@@ -167,13 +166,11 @@ typedef struct SparkModelBatchRequestState
 	uint32_t defer_decided;
 } SparkModelBatchRequestState;
 
-typedef struct SparkModelBatchCacheDemand
-{
+typedef struct SparkModelBatchCacheDemand {
 	uint32_t page_count;
 } SparkModelBatchCacheDemand;
 
-typedef struct SparkModelBatchSubmissionState
-{
+typedef struct SparkModelBatchSubmissionState {
 	uint32_t active;
 	uint32_t slot_index;
 	uint32_t work_kind;
@@ -202,8 +199,7 @@ typedef struct SparkModelBatchSubmissionState
 	uint64_t behind_until_ns;
 } SparkModelBatchSubmissionState;
 
-typedef struct SparkModelBatchDraftAsk
-{
+typedef struct SparkModelBatchDraftAsk {
 	uint64_t request_id;
 	uint64_t started_ns;
 	uint32_t generation;
@@ -212,8 +208,7 @@ typedef struct SparkModelBatchDraftAsk
 	uint32_t open;
 } SparkModelBatchDraftAsk;
 
-typedef struct SparkModelBatchDraftAnswer
-{
+typedef struct SparkModelBatchDraftAnswer {
 	SparkDraftBridgeNode *nodes;
 	uint64_t request_id;
 	uint64_t collected_ns;
@@ -227,8 +222,7 @@ typedef struct SparkModelBatchDraftAnswer
 	float wait_ns;
 } SparkModelBatchDraftAnswer;
 
-struct SparkModelBatchEngine
-{
+struct SparkModelBatchEngine {
 	SparkModelPipelineClient *pipeline;
 	const SparkModelServingAdapterDescriptor *adapter_descriptor;
 	SparkModelBatchEventFunction event_function;
@@ -415,35 +409,26 @@ static uint32_t SparkModelBatchMultiplyFits(uint32_t left,uint32_t right)
 	return(left == 0u || right <= UINT32_MAX / left ? 1u : 0u);
 }
 
-uint32_t SparkModelBatchSchedulerPlanCacheBoundLaneCount(
-	uint32_t maximum_lane_count,
-	uint32_t physical_page_capacity,
-	uint32_t inflight_page_count)
+uint32_t SparkModelBatchSchedulerPlanCacheBoundLaneCount(uint32_t maximum_lane_count,
+	uint32_t physical_page_capacity, uint32_t inflight_page_count)
 {
 	uint32_t available;
 	if ( maximum_lane_count == 0u || physical_page_capacity == 0u )
 		return(physical_page_capacity == 0u ? maximum_lane_count : 0u);
-	available = inflight_page_count < physical_page_capacity ?
-		physical_page_capacity - inflight_page_count : 0u;
+	available = inflight_page_count < physical_page_capacity ? physical_page_capacity - inflight_page_count : 0u;
 	return(maximum_lane_count < available ? maximum_lane_count : available);
 }
 
-uint32_t SparkModelBatchSchedulerCacheDemandFits(
-	uint32_t physical_page_capacity,
-	uint32_t used_page_count,
-	uint32_t additional_page_count)
+uint32_t SparkModelBatchSchedulerCacheDemandFits(uint32_t physical_page_capacity,
+	uint32_t used_page_count, uint32_t additional_page_count)
 {
-	if ( physical_page_capacity == 0u )
-		return(1u);
-	return(used_page_count <= physical_page_capacity &&
-		additional_page_count <= physical_page_capacity - used_page_count ?
+	if ( physical_page_capacity == 0u ) return(1u);
+	return(used_page_count <= physical_page_capacity && additional_page_count <= physical_page_capacity - used_page_count ?
 		1u : 0u);
 }
 
-uint32_t SparkModelBatchSchedulerRequestPageCount(
-	uint32_t block_token_count,
-	uint32_t prompt_token_count,
-	uint32_t output_token_budget)
+uint32_t SparkModelBatchSchedulerRequestPageCount(uint32_t block_token_count,
+	uint32_t prompt_token_count, uint32_t output_token_budget)
 {
 	uint32_t processed_token_count,required_page_count;
 	if ( block_token_count == 0u || prompt_token_count == 0u || output_token_budget == 0u ||
@@ -458,46 +443,34 @@ uint32_t SparkModelBatchSchedulerRequestPageCount(
 	return(required_page_count);
 }
 
-uint32_t SparkModelBatchSchedulerRequestFitsPageCapacity(
-	uint32_t block_token_count,
-	uint32_t physical_page_capacity,
-	uint32_t prompt_token_count,
-	uint32_t output_token_budget)
+uint32_t SparkModelBatchSchedulerRequestFitsPageCapacity(uint32_t block_token_count,
+	uint32_t physical_page_capacity, uint32_t prompt_token_count, uint32_t output_token_budget)
 {
-	if ( block_token_count == 0u || physical_page_capacity == 0u )
-		return(1u);
+	if ( block_token_count == 0u || physical_page_capacity == 0u ) return(1u);
 	return(SparkModelBatchSchedulerRequestPageCount(block_token_count,prompt_token_count,output_token_budget) <= physical_page_capacity ? 1u : 0u);
 }
 
-uint32_t SparkModelBatchSchedulerPlanMixedLaneCount(
-	const uint32_t queued_by_kind[5],
-	const uint32_t maximum_by_kind[5],
-	const uint32_t inflight_by_kind[5],
-	uint32_t selected_kind,
-	uint32_t submission_capacity)
+uint32_t SparkModelBatchSchedulerPlanMixedLaneCount(const uint32_t queued_by_kind[5],
+	const uint32_t maximum_by_kind[5], const uint32_t inflight_by_kind[5],
+	uint32_t selected_kind, uint32_t submission_capacity)
 {
 	uint32_t inflight,kind;
 	if ( queued_by_kind == 0 || maximum_by_kind == 0 || inflight_by_kind == 0 || selected_kind < SPARK_MODEL_SERVING_WORK_KIND_PREFILL || selected_kind > SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH || queued_by_kind[selected_kind] == 0u || maximum_by_kind[selected_kind] == 0u || submission_capacity == 0u )
 		return(0u);
 	inflight = 0u;
 	for (kind=SPARK_MODEL_SERVING_WORK_KIND_PREFILL; kind<=SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH; kind++)
-	{
 		inflight += inflight_by_kind[kind];
-	}
-	if ( inflight >= submission_capacity )
-		return(0u);
+	if ( inflight >= submission_capacity ) return(0u);
 	return(queued_by_kind[selected_kind] < maximum_by_kind[selected_kind] ?
 		queued_by_kind[selected_kind] : maximum_by_kind[selected_kind]);
 }
 
 uint32_t SparkModelBatchSchedulerPipelineDepth(uint32_t capability_flags,uint32_t stage_count,uint32_t parallel_group_size)
 {
-	if ( stage_count == 0u )
-		return(1u);
+	if ( stage_count == 0u ) return(1u);
 	if ( (capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_HYBRID_TP_PP) != 0u && parallel_group_size != 0u )
 		return(stage_count / parallel_group_size != 0u ? stage_count / parallel_group_size : 1u);
-	if ( (capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT) != 0u )
-		return(1u);
+	if ( (capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_PARALLEL_FANOUT) != 0u ) return(1u);
 	return(stage_count);
 }
 
@@ -506,14 +479,9 @@ uint32_t SparkModelBatchSchedulerDecodeWaveOpen(const uint32_t inflight_by_kind[
 	return(inflight_by_kind[SPARK_MODEL_SERVING_WORK_KIND_DECODE] < pipeline_depth ? 1u : 0u);
 }
 
-uint32_t SparkModelBatchSchedulerChooseWorkKind(
-	const uint32_t queued_by_kind[5],
-	const uint32_t minimum_by_kind[5],
-	uint32_t admission_open,
-	uint32_t inflight_submission_count,
-	uint32_t bypass_limit,
-	uint32_t *next_work_kind,
-	uint32_t bypass_count_by_kind[5])
+uint32_t SparkModelBatchSchedulerChooseWorkKind(const uint32_t queued_by_kind[5],
+	const uint32_t minimum_by_kind[5], uint32_t admission_open, uint32_t inflight_submission_count, uint32_t bypass_limit,
+	uint32_t *next_work_kind, uint32_t bypass_count_by_kind[5])
 {
 	uint32_t kind,minimum,offset,selected,start;
 	if ( queued_by_kind == 0 || minimum_by_kind == 0 || next_work_kind == 0 || bypass_count_by_kind == 0 )
@@ -523,60 +491,47 @@ uint32_t SparkModelBatchSchedulerChooseWorkKind(
 		start = SPARK_MODEL_SERVING_WORK_KIND_PREFILL;
 	if ( bypass_limit == 0u )
 		bypass_limit = 1u;
-	for (kind=SPARK_MODEL_SERVING_WORK_KIND_PREFILL; kind<=SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH; kind++)
-	{
+	for (kind=SPARK_MODEL_SERVING_WORK_KIND_PREFILL; kind<=SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH; kind++) {
 		minimum = minimum_by_kind[kind] != 0u ? minimum_by_kind[kind] : 1u;
 		if ( queued_by_kind[kind] == 0u || queued_by_kind[kind] >= minimum || admission_open == 0u || inflight_submission_count == 0u || kind >= SPARK_MODEL_SERVING_WORK_KIND_RELEASE )
 			bypass_count_by_kind[kind] = 0u;
 	}
 	selected = 0u;
-	for (offset=0u; offset<4u; offset++)
-	{
+	for (offset=0u; offset<4u; offset++) {
 		kind = ((start - 1u + offset) % 4u) + 1u;
 		minimum = minimum_by_kind[kind] != 0u ? minimum_by_kind[kind] : 1u;
 		if ( queued_by_kind[kind] != 0u && (kind >= SPARK_MODEL_SERVING_WORK_KIND_RELEASE || admission_open == 0u || inflight_submission_count == 0u || queued_by_kind[kind] >= minimum || bypass_count_by_kind[kind] >= bypass_limit ) )
 			selected = kind;
-		if ( selected != 0u )
-			break;
+		if ( selected != 0u ) break;
 	}
-	for (kind=SPARK_MODEL_SERVING_WORK_KIND_PREFILL; kind<=SPARK_MODEL_SERVING_WORK_KIND_DECODE; kind++)
-	{
+	for (kind=SPARK_MODEL_SERVING_WORK_KIND_PREFILL; kind<=SPARK_MODEL_SERVING_WORK_KIND_DECODE; kind++) {
 		minimum = minimum_by_kind[kind] != 0u ? minimum_by_kind[kind] : 1u;
 		if ( kind != selected && admission_open != 0u && inflight_submission_count != 0u && queued_by_kind[kind] != 0u && queued_by_kind[kind] < minimum && bypass_count_by_kind[kind] != UINT32_MAX )
 			bypass_count_by_kind[kind]++;
 	}
-	if ( selected != 0u )
-	{
+	if ( selected != 0u ) {
 		bypass_count_by_kind[selected] = 0u;
 		*next_work_kind = selected == SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH ? SPARK_MODEL_SERVING_WORK_KIND_PREFILL : selected + 1u;
 	}
 	return(selected);
 }
 
-static uint32_t SparkModelBatchNextLive(
-	const SparkModelBatchEngine *engine,
-	uint32_t from)
+static uint32_t SparkModelBatchNextLive(const SparkModelBatchEngine *engine, uint32_t from)
 {
 	uint32_t word,words;
 	uint64_t bits;
-	if ( from >= engine->request_capacity )
-		return(engine->request_capacity);
+	if ( from >= engine->request_capacity ) return(engine->request_capacity);
 	words = (engine->request_capacity + 63u) / 64u;
 	word = from / 64u;
 	bits = engine->live_slots[word] & (~UINT64_C(0) << (from % 64u));
-	while ( bits == 0u )
-	{
-		if ( ++word >= words )
-			return(engine->request_capacity);
+	while ( bits == 0u ) {
+		if ( ++word >= words ) return(engine->request_capacity);
 		bits = engine->live_slots[word];
 	}
 	return(word * 64u + (uint32_t)__builtin_ctzll(bits));
 }
 
-static void SparkModelBatchMarkLive(
-	SparkModelBatchEngine *engine,
-	uint32_t slot,
-	uint32_t live)
+static void SparkModelBatchMarkLive(SparkModelBatchEngine *engine, uint32_t slot, uint32_t live)
 {
 	if ( live != 0u )
 		engine->live_slots[slot / 64u] |= UINT64_C(1) << (slot % 64u);
@@ -584,25 +539,19 @@ static void SparkModelBatchMarkLive(
 		engine->live_slots[slot / 64u] &= ~(UINT64_C(1) << (slot % 64u));
 }
 
-static uint32_t *SparkModelBatchRequestTokens(
-	SparkModelBatchEngine *engine,
-	uint32_t request_slot)
+static uint32_t *SparkModelBatchRequestTokens(SparkModelBatchEngine *engine, uint32_t request_slot)
 {
 	return(&engine->request_token_storage[(uint64_t)request_slot * engine->max_context_tokens]);
 }
 
-static void SparkModelBatchDigestTokens(
-	SparkSha256Context *context,
-	const uint32_t *tokens,
-	uint32_t token_count)
+static void SparkModelBatchDigestTokens(SparkSha256Context *context, const uint32_t *tokens, uint32_t token_count)
 {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 	SparkSha256Update(context,tokens,(size_t)token_count * sizeof(tokens[0]));
 #else
 	uint8_t encoded[sizeof(uint32_t)];
 	uint32_t index,token;
-	for (index=0u; index<token_count; index++)
-	{
+	for (index=0u; index<token_count; index++) {
 		token = tokens[index];
 		encoded[0] = (uint8_t)token;
 		encoded[1] = (uint8_t)(token >> 8u);
@@ -613,9 +562,7 @@ static void SparkModelBatchDigestTokens(
 #endif
 }
 
-static void SparkModelBatchFinalizeIdentity(
-	const SparkSha256Context *context,
-	SparkModelServingCacheIdentity *identity)
+static void SparkModelBatchFinalizeIdentity(const SparkSha256Context *context, SparkModelServingCacheIdentity *identity)
 {
 	SparkSha256Context copy;
 	copy = *context;
@@ -625,79 +572,62 @@ static void SparkModelBatchFinalizeIdentity(
 static void SparkModelBatchBeginCacheDemand(SparkModelBatchEngine *engine)
 {
 	engine->demand_block_epoch++;
-	if ( engine->demand_block_epoch != 0u )
-		return;
-	memset(engine->demand_block_marks,0,
-		(uint64_t)engine->prefix_cache_entry_capacity *
+	if ( engine->demand_block_epoch != 0u ) return;
+	memset(engine->demand_block_marks,0, (uint64_t)engine->prefix_cache_entry_capacity *
 		sizeof(engine->demand_block_marks[0]));
 	engine->demand_block_epoch = 1u;
 }
 
-static void SparkModelBatchApplyPrefixLookup(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request,
-	const uint32_t *tokens,
-	const SparkPrefixCacheLookup *lookup)
+static void SparkModelBatchApplyPrefixLookup(SparkModelBatchEngine *engine,
+	SparkModelBatchRequestState *request, const uint32_t *tokens, const SparkPrefixCacheLookup *lookup)
 {
 	request->computed_prompt_token_count = lookup->matched_token_count;
 	request->cache_prefix_token_count = lookup->matched_token_count;
 	request->cache_published_token_count = lookup->matched_token_count;
 	request->cache_lookup_epoch = engine->cache_publication_epoch;
 	SparkSha256Initialize(&request->cache_published_digest_context);
-	if ( lookup->matched_token_count == 0u )
-		return;
-	SparkModelBatchDigestTokens(&request->cache_published_digest_context,tokens,
-		lookup->matched_token_count);
-	SparkModelBatchFinalizeIdentity(&request->cache_published_digest_context,
-		&request->cache_prefix_identity);
+	if ( lookup->matched_token_count == 0u ) return;
+	SparkModelBatchDigestTokens(&request->cache_published_digest_context,tokens, lookup->matched_token_count);
+	SparkModelBatchFinalizeIdentity(&request->cache_published_digest_context, &request->cache_prefix_identity);
 	request->cache_published_identity = request->cache_prefix_identity;
 }
 
-static uint32_t *SparkModelBatchSubmissionRequestSlots(
-	SparkModelBatchEngine *engine,
+static uint32_t *SparkModelBatchSubmissionRequestSlots(SparkModelBatchEngine *engine,
 	const SparkModelBatchSubmissionState *submission)
 {
 	return(&engine->submission_request_slots[(uint64_t)submission->slot_index * engine->max_active_sequence_count]);
 }
 
-static uint32_t *SparkModelBatchSubmissionPrefillCounts(
-	SparkModelBatchEngine *engine,
+static uint32_t *SparkModelBatchSubmissionPrefillCounts(SparkModelBatchEngine *engine,
 	const SparkModelBatchSubmissionState *submission)
 {
 	return(&engine->submission_prefill_counts[(uint64_t)submission->slot_index * engine->max_active_sequence_count]);
 }
 
-static SparkModelBatchRequestHandle SparkModelBatchMakeHandle(
-	uint32_t slot,
-	uint32_t generation)
+static SparkModelBatchRequestHandle SparkModelBatchMakeHandle(uint32_t slot, uint32_t generation)
 {
 	return(((uint64_t)generation << 32u) | ((uint64_t)slot + 1u));
 }
 
-static uint32_t SparkModelBatchHandleSlot(
-	SparkModelBatchRequestHandle handle)
+static uint32_t SparkModelBatchHandleSlot(SparkModelBatchRequestHandle handle)
 {
 	uint32_t encoded;
 	encoded = (uint32_t)handle;
 	return(encoded != 0u ? encoded - 1u : SPARK_MODEL_BATCH_NO_SLOT);
 }
 
-static SparkModelBatchRequestState *SparkModelBatchFindRequest(
-	SparkModelBatchEngine *engine,
+static SparkModelBatchRequestState *SparkModelBatchFindRequest(SparkModelBatchEngine *engine,
 	SparkModelBatchRequestHandle handle)
 {
 	SparkModelBatchRequestState *request;
 	uint32_t slot;
 	slot = SparkModelBatchHandleSlot(handle);
-	if ( engine == 0 || slot >= engine->request_capacity )
-		return(0);
+	if ( engine == 0 || slot >= engine->request_capacity ) return(0);
 	request = &engine->requests[slot];
 	return(request->state != SPARK_MODEL_BATCH_REQUEST_FREE && request->handle == handle ? request : 0);
 }
 
-static SparkModelBatchSubmissionState *SparkModelBatchFindSubmission(
-	SparkModelBatchEngine *engine,
-	uint64_t submission_id)
+static SparkModelBatchSubmissionState *SparkModelBatchFindSubmission(SparkModelBatchEngine *engine, uint64_t submission_id)
 {
 	uint32_t index;
 	for (index=0u; index<engine->submission_capacity; index++)
@@ -711,17 +641,13 @@ static uint32_t SparkModelBatchDispatchCapacity(const SparkModelBatchEngine *eng
 	return(engine->decode_held != 0u && engine->submission_capacity != 0u ? engine->submission_capacity - 1u : engine->submission_capacity);
 }
 
-static SparkModelBatchSubmissionState *SparkModelBatchReserveSubmission(
-	SparkModelBatchEngine *engine,
-	uint32_t work_kind)
+static SparkModelBatchSubmissionState *SparkModelBatchReserveSubmission(SparkModelBatchEngine *engine, uint32_t work_kind)
 {
 	SparkModelBatchSubmissionState *submission;
 	uint32_t index;
-	for (index=0u; index<engine->submission_capacity; index++)
-	{
+	for (index=0u; index<engine->submission_capacity; index++) {
 		submission = &engine->submissions[index];
-		if ( submission->active == 0u )
-		{
+		if ( submission->active == 0u ) {
 			memset(submission,0,sizeof(*submission));
 			submission->active = 1u;
 			submission->slot_index = index;
@@ -733,23 +659,14 @@ static SparkModelBatchSubmissionState *SparkModelBatchReserveSubmission(
 	return(0);
 }
 
-static void SparkModelBatchReleaseSubmission(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchSubmissionState *submission)
+static void SparkModelBatchReleaseSubmission(SparkModelBatchEngine *engine, SparkModelBatchSubmissionState *submission)
 {
 	memset(submission,0,sizeof(*submission));
 	engine->inflight_submission_count--;
 }
 
-static void SparkModelBatchEmit(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t kind,
-	SparkStatus status,
-	uint32_t flags,
-	uint32_t token_id,
-	const SparkSamplingLogprob *logprobs,
-	uint32_t logprob_count)
+static void SparkModelBatchEmit(SparkModelBatchEngine *engine, const SparkModelBatchRequestState *request, uint32_t kind,
+	SparkStatus status, uint32_t flags, uint32_t token_id, const SparkSamplingLogprob *logprobs, uint32_t logprob_count)
 {
 	SparkModelBatchEvent event;
 	struct timespec timestamp = {0,0};
@@ -779,17 +696,13 @@ static void SparkModelBatchEmit(
 	engine->event_function(engine->event_context,&event);
 }
 
-static uint32_t *SparkModelBatchReservedBlocks(
-	const SparkModelBatchEngine *engine,
-	uint32_t resident_slot)
+static uint32_t *SparkModelBatchReservedBlocks(const SparkModelBatchEngine *engine, uint32_t resident_slot)
 {
 	return(&engine->reserved_blocks[(uint64_t)resident_slot * engine->reserved_block_stride]);
 }
 
-static uint32_t SparkModelBatchCollectSharedBlocks(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t *blocks)
+static uint32_t SparkModelBatchCollectSharedBlocks(SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t *blocks)
 {
 	uint32_t count = 0u,wanted,index;
 	if ( engine->cache_block_token_count == 0u || request->cache_prefix_token_count < engine->cache_block_token_count )
@@ -800,16 +713,12 @@ static uint32_t SparkModelBatchCollectSharedBlocks(
 			blocks,engine->reserved_block_stride,&count) != SPARK_STATUS_OK || count != wanted )
 		return(0u);
 	for (index=0u; index<count; index++)
-		if ( blocks[index] >= engine->prefix_cache_entry_capacity )
-			return(0u);
+		if ( blocks[index] >= engine->prefix_cache_entry_capacity ) return(0u);
 	return(count);
 }
 
-static uint32_t SparkModelBatchReservationNeed(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t *shared_out,
-	uint32_t *fresh_out)
+static uint32_t SparkModelBatchReservationNeed(SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t *shared_out, uint32_t *fresh_out)
 {
 	uint32_t pages,shared,index,fresh = 0u;
 	pages = SparkModelBatchSchedulerRequestPageCount(engine->cache_block_token_count,request->prompt_token_count,request->output_token_budget);
@@ -823,10 +732,7 @@ static uint32_t SparkModelBatchReservationNeed(
 	return(pages == UINT32_MAX ? UINT32_MAX : pages - shared);
 }
 
-static uint32_t SparkModelBatchReservationFits(
-	const SparkModelBatchEngine *engine,
-	uint32_t pages,
-	uint32_t fresh)
+static uint32_t SparkModelBatchReservationFits(const SparkModelBatchEngine *engine, uint32_t pages, uint32_t fresh)
 {
 	uint32_t held = engine->reserved_kv_page_count + engine->shared_block_count;
 	if ( pages > engine->kv_physical_page_capacity || fresh > engine->kv_physical_page_capacity - pages )
@@ -834,13 +740,10 @@ static uint32_t SparkModelBatchReservationFits(
 	return(held <= engine->kv_physical_page_capacity - pages - fresh ? 1u : 0u);
 }
 
-static void SparkModelBatchDropSharedBlocks(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request)
+static void SparkModelBatchDropSharedBlocks(SparkModelBatchEngine *engine, SparkModelBatchRequestState *request)
 {
 	uint32_t index,*blocks;
-	if ( request->reserved_shared_block_count == 0u )
-		return;
+	if ( request->reserved_shared_block_count == 0u ) return;
 	blocks = SparkModelBatchReservedBlocks(engine,request->resident_sequence_slot);
 	for (index=0u; index<request->reserved_shared_block_count; index++)
 		if ( --engine->shared_block_users[blocks[index]] == 0u )
@@ -848,13 +751,10 @@ static void SparkModelBatchDropSharedBlocks(
 	request->reserved_shared_block_count = 0u;
 }
 
-static uint32_t SparkModelBatchUnshareReservation(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request)
+static uint32_t SparkModelBatchUnshareReservation(SparkModelBatchEngine *engine, SparkModelBatchRequestState *request)
 {
 	uint32_t shared = request->reserved_shared_block_count;
-	if ( shared == 0u )
-		return(1u);
+	if ( shared == 0u ) return(1u);
 	SparkModelBatchDropSharedBlocks(engine,request);
 	request->reserved_kv_page_count += shared;
 	engine->reserved_kv_page_count += shared;
@@ -862,19 +762,13 @@ static uint32_t SparkModelBatchUnshareReservation(
 		engine->shared_block_count <= engine->kv_physical_page_capacity - engine->reserved_kv_page_count ? 1u : 0u);
 }
 
-static uint32_t SparkModelBatchPrefillFits(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request)
+static uint32_t SparkModelBatchPrefillFits(SparkModelBatchEngine *engine, const SparkModelBatchRequestState *request)
 {
 	uint32_t pages,shared,fresh;
-	if ( request->state != SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL )
-		return(0u);
-	if ( request->resident_sequence_slot != SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT )
-		return(1u);
-	if ( engine->free_resident_slot_head == SPARK_MODEL_BATCH_NO_SLOT )
-		return(0u);
-	if ( engine->kv_physical_page_capacity == 0u )
-		return(1u);
+	if ( request->state != SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL ) return(0u);
+	if ( request->resident_sequence_slot != SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT ) return(1u);
+	if ( engine->free_resident_slot_head == SPARK_MODEL_BATCH_NO_SLOT ) return(0u);
+	if ( engine->kv_physical_page_capacity == 0u ) return(1u);
 	pages = SparkModelBatchReservationNeed(engine,request,&shared,&fresh);
 	return(pages != UINT32_MAX ? SparkModelBatchReservationFits(engine,pages,fresh) : 0u);
 }
@@ -893,19 +787,15 @@ static uint32_t SparkModelBatchBackgroundRoom(const SparkModelBatchEngine *engin
 	return(bound < limit ? limit - bound : 0u);
 }
 
-static uint32_t SparkModelBatchBackgroundYields(
-	SparkModelBatchEngine *engine,
-	uint32_t work_kind)
+static uint32_t SparkModelBatchBackgroundYields(SparkModelBatchEngine *engine, uint32_t work_kind)
 {
 	const SparkModelBatchRequestState *request;
 	uint32_t index,prefill = 0u,decode = 0u,ready = 0u;
 	if ( work_kind != SPARK_MODEL_SERVING_WORK_KIND_PREFILL && work_kind != SPARK_MODEL_SERVING_WORK_KIND_DECODE )
 		return(0u);
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		request = &engine->requests[index];
-		if ( SparkModelBatchInteractive(request) == 0u )
-			continue;
+		if ( SparkModelBatchInteractive(request) == 0u ) continue;
 		if ( request->state == SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT || SparkModelBatchPrefillFits(engine,request) != 0u )
 			prefill = 1u;
 		else if ( request->state == SPARK_MODEL_BATCH_REQUEST_READY_DECODE || request->state == SPARK_MODEL_BATCH_REQUEST_DECODE_INFLIGHT ||
@@ -914,15 +804,12 @@ static uint32_t SparkModelBatchBackgroundYields(
 		if ( request->state == SPARK_MODEL_BATCH_REQUEST_READY_DECODE )
 			ready = 1u;
 	}
-	if ( prefill == 0u && decode == 0u )
-		return(0u);
+	if ( prefill == 0u && decode == 0u ) return(0u);
 	return(work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL || ready == 0u ? 1u : 0u);
 }
 
-static uint32_t SparkModelBatchPrefillCanStart(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t background_yields)
+static uint32_t SparkModelBatchPrefillCanStart(SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t background_yields)
 {
 	if ( SparkModelBatchInteractive(request) == 0u && (background_yields != 0u ||
 		(request->resident_sequence_slot == SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT && SparkModelBatchBackgroundRoom(engine) == 0u)) )
@@ -935,26 +822,20 @@ static uint32_t SparkModelBatchPrefillWaiting(SparkModelBatchEngine *engine)
 	uint32_t slot,yields;
 	yields = SparkModelBatchBackgroundYields(engine,SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	for (slot=SparkModelBatchNextLive(engine,0u); slot<engine->request_capacity; slot=SparkModelBatchNextLive(engine,slot + 1u))
-		if ( SparkModelBatchPrefillCanStart(engine,&engine->requests[slot],yields) != 0u )
-			return(1u);
+		if ( SparkModelBatchPrefillCanStart(engine,&engine->requests[slot],yields) != 0u ) return(1u);
 	return(0u);
 }
 
-static uint32_t SparkModelBatchBindResidentSlot(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request)
+static uint32_t SparkModelBatchBindResidentSlot(SparkModelBatchEngine *engine, SparkModelBatchRequestState *request)
 {
 	uint32_t slot,pages = 0u,shared = 0u,fresh = 0u,index,*blocks;
-	if ( request->resident_sequence_slot != SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT )
-		return(1u);
+	if ( request->resident_sequence_slot != SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT ) return(1u);
 	if ( engine->free_resident_slot_head == SPARK_MODEL_BATCH_NO_SLOT ||
 		(SparkModelBatchInteractive(request) == 0u && SparkModelBatchBackgroundRoom(engine) == 0u) )
 		return(0u);
-	if ( engine->kv_physical_page_capacity != 0u )
-	{
+	if ( engine->kv_physical_page_capacity != 0u ) {
 		pages = SparkModelBatchReservationNeed(engine,request,&shared,&fresh);
-		if ( pages == UINT32_MAX || SparkModelBatchReservationFits(engine,pages,fresh) == 0u )
-			return(0u);
+		if ( pages == UINT32_MAX || SparkModelBatchReservationFits(engine,pages,fresh) == 0u ) return(0u);
 		engine->reserved_kv_page_count += pages;
 	}
 	request->reserved_kv_page_count = pages;
@@ -964,8 +845,7 @@ static uint32_t SparkModelBatchBindResidentSlot(
 	engine->free_resident_slot_count--;
 	request->resident_sequence_slot = slot;
 	blocks = shared != 0u ? SparkModelBatchReservedBlocks(engine,slot) : 0;
-	for (index=0u; index<shared; index++)
-	{
+	for (index=0u; index<shared; index++) {
 		blocks[index] = engine->scratch_shared_blocks[index];
 		if ( engine->shared_block_users[blocks[index]]++ == 0u )
 			engine->shared_block_count++;
@@ -974,14 +854,11 @@ static uint32_t SparkModelBatchBindResidentSlot(
 	return(1u);
 }
 
-static void SparkModelBatchReleaseResidentSlot(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request)
+static void SparkModelBatchReleaseResidentSlot(SparkModelBatchEngine *engine, SparkModelBatchRequestState *request)
 {
 	uint32_t slot;
 	slot = request->resident_sequence_slot;
-	if ( slot == SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT )
-		return;
+	if ( slot == SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT ) return;
 	SparkModelBatchDropSharedBlocks(engine,request);
 	engine->reserved_kv_page_count -= request->reserved_kv_page_count;
 	request->reserved_kv_page_count = 0u;
@@ -991,13 +868,9 @@ static void SparkModelBatchReleaseResidentSlot(
 	request->resident_sequence_slot = SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT;
 }
 
-static void SparkModelBatchSetFailed(
-	SparkModelBatchEngine *engine,
-	SparkStatus status);
+static void SparkModelBatchSetFailed(SparkModelBatchEngine *engine, SparkStatus status);
 
-static void SparkModelBatchClearRequestTokens(
-	SparkModelBatchEngine *engine,
-	uint32_t slot)
+static void SparkModelBatchClearRequestTokens(SparkModelBatchEngine *engine, uint32_t slot)
 {
 	memset(SparkModelBatchRequestTokens(engine,slot),0,(size_t)engine->max_context_tokens * sizeof(engine->request_token_storage[0]));
 	if ( engine->lookup_chain != 0 )
@@ -1006,9 +879,7 @@ static void SparkModelBatchClearRequestTokens(
 		memset(&engine->lookup_heads[(uint64_t)slot * SPARK_MODEL_BATCH_LOOKUP_BUCKETS],0,(size_t)SPARK_MODEL_BATCH_LOOKUP_BUCKETS * sizeof(engine->lookup_heads[0]));
 }
 
-static void SparkModelBatchFreeRequest(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request)
+static void SparkModelBatchFreeRequest(SparkModelBatchEngine *engine, SparkModelBatchRequestState *request)
 {
 	SparkStatus status;
 	uint32_t slot,generation;
@@ -1016,8 +887,7 @@ static void SparkModelBatchFreeRequest(
 	generation = request->generation;
 	SparkModelBatchClearRequestTokens(engine,slot);
 	status = SparkPrefixCacheReleaseSequence(&engine->prefix_cache,request->sequence_id);
-	if ( status != SPARK_STATUS_OK && status != SPARK_STATUS_NOT_FOUND )
-	{
+	if ( status != SPARK_STATUS_OK && status != SPARK_STATUS_NOT_FOUND ) {
 		fprintf(stderr,"batch engine prefix index release failed sequence=%llu status=%d: the index no longer matches the driver caches\n",
 			(unsigned long long)request->sequence_id,(int)status);
 		SparkModelBatchSetFailed(engine,status);
@@ -1032,9 +902,7 @@ static void SparkModelBatchFreeRequest(
 	engine->live_request_count--;
 }
 
-static void SparkModelBatchEmitTerminal(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request)
+static void SparkModelBatchEmitTerminal(SparkModelBatchEngine *engine, SparkModelBatchRequestState *request)
 {
 	SparkModelBatchRequestState snapshot;
 	uint32_t kind;
@@ -1051,37 +919,28 @@ static void SparkModelBatchEmitTerminal(
 		SparkModelBatchEmit(engine,&snapshot,kind,status,0u,0u,0,0u);
 }
 
-static void SparkModelBatchQueueTerminal(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request,
-	uint32_t kind,
+static void SparkModelBatchQueueTerminal(SparkModelBatchEngine *engine, SparkModelBatchRequestState *request, uint32_t kind,
 	SparkStatus status)
 {
 	request->terminal_event_kind = kind;
 	request->terminal_status = status;
-	if ( engine->failed_status == SPARK_STATUS_OK && request->resident_bound != 0u )
-	{
+	if ( engine->failed_status == SPARK_STATUS_OK && request->resident_bound != 0u ) {
 		request->state = SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE;
 		return;
 	}
 	SparkModelBatchEmitTerminal(engine,request);
 }
 
-static uint32_t SparkModelBatchTokenIsStop(
-	const SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t token_id)
+static uint32_t SparkModelBatchTokenIsStop(const SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t token_id)
 {
 	uint32_t index;
 	for (index=0u; index<engine->stop_token_count; index++)
-		if ( engine->stop_token_ids[index] == token_id )
-			return(1u);
+		if ( engine->stop_token_ids[index] == token_id ) return(1u);
 	for (index=0u; index<request->stop_token_count; index++)
-		if ( request->stop_token_ids[index] == token_id )
-			return(1u);
+		if ( request->stop_token_ids[index] == token_id ) return(1u);
 	return(0u);
 }
-
 
 static uint64_t SparkModelBatchElapsedNs(uint64_t start_ns,uint64_t end_ns)
 {
@@ -1101,11 +960,8 @@ static void SparkModelBatchRecordFirstToken(SparkModelBatchEngine *engine,const 
 		engine->ttft_ns_maximum = ttft_ns;
 }
 
-static SparkStatus SparkModelBatchAcceptToken(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request,
-	const SparkModelServingCompletion *completion,
-	uint32_t token_index)
+static SparkStatus SparkModelBatchAcceptToken(SparkModelBatchEngine *engine,
+	SparkModelBatchRequestState *request, const SparkModelServingCompletion *completion, uint32_t token_index)
 {
 	const SparkSamplingLogprob *logprobs = 0;
 	uint32_t stop,token_id;
@@ -1113,8 +969,7 @@ static SparkStatus SparkModelBatchAcceptToken(
 	if ( request->generated_token_count >= request->output_token_budget || request->prompt_token_count + request->generated_token_count >= engine->context_tokens )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	token_id = completion->token_ids[token_index];
-	if ( request->sampling.logprobs != 0u )
-	{
+	if ( request->sampling.logprobs != 0u ) {
 		if ( completion->logprob_stride < request->sampling.logprobs || (uint64_t)(token_index + 1u) * completion->logprob_stride > completion->logprob_entry_count ||
 			completion->logprobs[(size_t)token_index * completion->logprob_stride].token != token_id )
 			SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
@@ -1123,11 +978,9 @@ static SparkStatus SparkModelBatchAcceptToken(
 	tokens = SparkModelBatchRequestTokens(engine,(uint32_t)(request - engine->requests));
 	tokens[request->prompt_token_count + request->generated_token_count] = token_id;
 	request->generated_token_count++;
-	if ( engine->verify_capable != 0u )
-	{
+	if ( engine->verify_capable != 0u ) {
 		SparkStatus status = SparkSpeculationLookupIndexAppend(&request->lookup,tokens,request->prompt_token_count + request->generated_token_count);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_RETURN(status);
+		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 	engine->emitted_token_count++;
 	if ( request->generated_token_count == 1u )
@@ -1145,29 +998,22 @@ static SparkStatus SparkModelBatchAcceptToken(
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkModelBatchSetFailed(
-	SparkModelBatchEngine *engine,
-	SparkStatus status)
+static void SparkModelBatchSetFailed(SparkModelBatchEngine *engine, SparkStatus status)
 {
-	if ( engine->failed_status == SPARK_STATUS_OK )
-	{
+	if ( engine->failed_status == SPARK_STATUS_OK ) {
 		engine->failed_status = status;
 		engine->failed_session_fingerprint = engine->pipeline != 0 ? SparkModelPipelineClientSessionFingerprint(engine->pipeline) : 0u;
 	}
 	engine->admission_open = 0u;
 }
 
-static void SparkModelBatchFailRequest(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request,
-	SparkStatus status)
+static void SparkModelBatchFailRequest(SparkModelBatchEngine *engine,
+	SparkModelBatchRequestState *request, SparkStatus status)
 {
 	SparkModelBatchQueueTerminal(engine,request,SPARK_MODEL_BATCH_EVENT_ERROR,status);
 }
 
-static void SparkModelBatchRestoreRejectedRequest(
-	SparkModelBatchRequestState *request,
-	uint32_t work_kind)
+static void SparkModelBatchRestoreRejectedRequest(SparkModelBatchRequestState *request, uint32_t work_kind)
 {
 	request->draft_count = 0u;
 	request->model_draft_rows = 0u;
@@ -1183,10 +1029,8 @@ static void SparkModelBatchRestoreRejectedRequest(
 		request->state = SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE;
 }
 
-static void SparkModelBatchFailSubmissionRequests(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchSubmissionState *submission,
-	SparkStatus status)
+static void SparkModelBatchFailSubmissionRequests(SparkModelBatchEngine *engine,
+	SparkModelBatchSubmissionState *submission, SparkStatus status)
 {
 	uint32_t *request_slots;
 	uint32_t lane;
@@ -1207,8 +1051,7 @@ static uint32_t SparkModelBatchWaveCarriesStalePrefix(SparkModelBatchEngine *eng
 		return(0u);
 	request_slots = SparkModelBatchSubmissionRequestSlots(engine,submission);
 	for (lane=0u; lane<submission->lane_count; lane++)
-		if ( SparkModelBatchRequestCarriesPrefix(&engine->requests[request_slots[lane]]) != 0u )
-			return(1u);
+		if ( SparkModelBatchRequestCarriesPrefix(&engine->requests[request_slots[lane]]) != 0u ) return(1u);
 	return(0u);
 }
 
@@ -1217,18 +1060,15 @@ static SparkStatus SparkModelBatchRecomputeStalePrefix(SparkModelBatchEngine *en
 	SparkStatus status;
 	const uint32_t *tokens = SparkModelBatchRequestTokens(engine,(uint32_t)(request - engine->requests));
 	status = SparkPrefixCacheReleaseSequence(&engine->prefix_cache,request->sequence_id);
-	if ( status == SPARK_STATUS_OK && engine->adapter_descriptor->cache_checkpoint_token_count != 0u )
-	{
+	if ( status == SPARK_STATUS_OK && engine->adapter_descriptor->cache_checkpoint_token_count != 0u ) {
 		status = SparkPrefixCacheClearResume(&engine->prefix_cache,tokens,request->cache_prefix_token_count);
 		fprintf(stderr,"batch_resume_cleared request=%llu tokens=%u status=%s: the ranks no longer hold this resume point, so the request resumes at an earlier one\n",
 			(unsigned long long)request->request_id,request->cache_prefix_token_count,SparkStatusToString(status));
-	}
-	else if ( status == SPARK_STATUS_OK )
+	} else if ( status == SPARK_STATUS_OK )
 		status = SparkPrefixCacheTombstonePrompt(&engine->prefix_cache,tokens,request->cache_prefix_token_count);
 	if ( status == SPARK_STATUS_OK )
 		engine->prefix_index_dirty = 1u;
-	if ( status != SPARK_STATUS_OK && status != SPARK_STATUS_NOT_FOUND )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK && status != SPARK_STATUS_NOT_FOUND ) SPARK_RETURN(status);
 	request->computed_prompt_token_count = 0u;
 	request->defer_decided = 0u;
 	request->defer_end = 0u;
@@ -1246,14 +1086,11 @@ static SparkStatus SparkModelBatchRecomputeStalePrefix(SparkModelBatchEngine *en
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkModelBatchRestoreOrCancel(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request,
-	const SparkModelBatchSubmissionState *submission)
+static void SparkModelBatchRestoreOrCancel(SparkModelBatchEngine *engine,
+	SparkModelBatchRequestState *request, const SparkModelBatchSubmissionState *submission)
 {
 	if ( request->cancel_pending != 0u && (submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL ||
-		submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE) )
-	{
+		submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE) ) {
 		SparkModelBatchQueueTerminal(engine,request,SPARK_MODEL_BATCH_EVENT_REQUEST_CANCELLED,SPARK_STATUS_OK);
 		return;
 	}
@@ -1271,29 +1108,24 @@ static void SparkModelBatchRequeueStaleWave(SparkModelBatchEngine *engine,SparkM
 		prefix_lanes += SparkModelBatchRequestCarriesPrefix(&engine->requests[request_slots[lane]]);
 	if ( prefix_lanes > 1u )
 		engine->stale_prefix_isolation_count++;
-	for (lane=0u; lane<submission->lane_count; lane++)
-	{
+	for (lane=0u; lane<submission->lane_count; lane++) {
 		request = &engine->requests[request_slots[lane]];
 		status = SPARK_STATUS_OK;
 		fits = 1u;
 		if ( SparkModelBatchRequestCarriesPrefix(request) != 0u && prefix_lanes > 1u )
 			request->prefix_isolated = 1u;
-		else if ( SparkModelBatchRequestCarriesPrefix(request) != 0u )
-		{
+		else if ( SparkModelBatchRequestCarriesPrefix(request) != 0u ) {
 			status = SparkModelBatchRecomputeStalePrefix(engine,request);
 			fits = status == SPARK_STATUS_OK ? SparkModelBatchUnshareReservation(engine,request) : 1u;
 		}
 		request->busy_retry_not_before_ns = 0u;
-		if ( fits == 0u )
-		{
+		if ( fits == 0u ) {
 			fprintf(stderr,"batch_shared_prefix_lost request=%llu reserved_pages=%u capacity=%u: the shared cached prefix is gone and this request's own copy does not fit beside the bound requests\n",
 				(unsigned long long)request->request_id,engine->reserved_kv_page_count,engine->kv_physical_page_capacity);
 			SparkModelBatchFailRequest(engine,request,SPARK_STATUS_CAPACITY_EXCEEDED);
-		}
-		else if ( status == SPARK_STATUS_OK )
+		} else if ( status == SPARK_STATUS_OK )
 			SparkModelBatchRestoreOrCancel(engine,request,submission);
-		else
-		{
+		else {
 			SparkModelBatchSetFailed(engine,status);
 			SparkModelBatchFailRequest(engine,request,status);
 		}
@@ -1301,16 +1133,14 @@ static void SparkModelBatchRequeueStaleWave(SparkModelBatchEngine *engine,SparkM
 	engine->next_progress_ns = 1u;
 }
 
-static void SparkModelBatchAdmittedResidency(
-	SparkModelBatchRequestState *request,
+static void SparkModelBatchAdmittedResidency(SparkModelBatchRequestState *request,
 	const SparkModelBatchSubmissionState *submission)
 {
 	if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL && submission->admitted != 0u )
 		request->resident_bound = 1u;
 }
 
-static void SparkModelBatchRejectedResidency(
-	SparkModelBatchRequestState *request,
+static void SparkModelBatchRejectedResidency(SparkModelBatchRequestState *request,
 	const SparkModelBatchSubmissionState *submission)
 {
 	if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE )
@@ -1319,30 +1149,24 @@ static void SparkModelBatchRejectedResidency(
 		request->resident_bound = 1u;
 }
 
-static uint32_t SparkModelBatchShrinkPrefillSpan(
-	const SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request,
-	uint32_t refused_span)
+static uint32_t SparkModelBatchShrinkPrefillSpan(const SparkModelBatchEngine *engine,
+	SparkModelBatchRequestState *request, uint32_t refused_span)
 {
 	uint32_t block_remaining = engine->cache_block_token_count -
 		(request->computed_prompt_token_count % engine->cache_block_token_count);
-	if ( refused_span <= block_remaining )
-		return(0u);
+	if ( refused_span <= block_remaining ) return(0u);
 	request->prefill_span_limit = refused_span / 2u > block_remaining ? refused_span / 2u : block_remaining;
 	return(1u);
 }
 
-static void SparkModelBatchHandleRejected(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchSubmissionState *submission,
-	SparkStatus status)
+static void SparkModelBatchHandleRejected(SparkModelBatchEngine *engine,
+	SparkModelBatchSubmissionState *submission, SparkStatus status)
 {
 	uint32_t *request_slots,*prefill_counts;
 	uint32_t lane;
 	request_slots = SparkModelBatchSubmissionRequestSlots(engine,submission);
 	prefill_counts = SparkModelBatchSubmissionPrefillCounts(engine,submission);
-	if ( (uint32_t)status >= SPARK_MODEL_BATCH_ENGINE_STATUS_COUNTER_COUNT )
-	{
+	if ( (uint32_t)status >= SPARK_MODEL_BATCH_ENGINE_STATUS_COUNTER_COUNT ) {
 		fprintf(stderr,"batch_rejected unknown status=%u submission=%llu\n",(uint32_t)status,(unsigned long long)submission->submission_id);
 		SparkModelBatchSetFailed(engine,SPARK_STATUS_SCHEMA_ERROR);
 		SparkModelBatchFailSubmissionRequests(engine,submission,SPARK_STATUS_SCHEMA_ERROR);
@@ -1351,12 +1175,9 @@ static void SparkModelBatchHandleRejected(
 	engine->rejected_submission_count_by_status[(uint32_t)status]++;
 	engine->rejected_lane_count += submission->lane_count;
 	fprintf(stderr,"batch_rejected status=%u kind=%u submission=%llu request=%llu\n",
-		(uint32_t)status,submission->work_kind,
-		(unsigned long long)submission->submission_id,
-		submission->lane_count != 0u ?
-		    (unsigned long long)engine->requests[request_slots[0]].request_id : 0ull);
-	if ( SparkModelBatchWaveCarriesStalePrefix(engine,submission,status) != 0u )
-	{
+		(uint32_t)status,submission->work_kind, (unsigned long long)submission->submission_id,
+		submission->lane_count != 0u ? (unsigned long long)engine->requests[request_slots[0]].request_id : 0ull);
+	if ( SparkModelBatchWaveCarriesStalePrefix(engine,submission,status) != 0u ) {
 		SparkModelBatchRequeueStaleWave(engine,submission);
 		return;
 	}
@@ -1364,21 +1185,17 @@ static void SparkModelBatchHandleRejected(
 		SparkModelPipelineClientView session_view;
 		uint32_t fleet_connected = SparkModelPipelineClientGetView(engine->pipeline,&session_view) == SPARK_STATUS_OK &&
 		    session_view.connected_rank_count == session_view.rank_count ? 1u : 0u;
-		for (lane=0u; lane<submission->lane_count; lane++)
-		{
+		for (lane=0u; lane<submission->lane_count; lane++) {
 		SparkModelBatchRequestState *request;
 		request = &engine->requests[request_slots[lane]];
 		if ( status == SPARK_STATUS_CAPACITY_EXCEEDED && submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL &&
-			SparkModelBatchShrinkPrefillSpan(engine,request,prefill_counts[lane]) != 0u )
-		{
+			SparkModelBatchShrinkPrefillSpan(engine,request,prefill_counts[lane]) != 0u ) {
 			fprintf(stderr,"batch_prefill_span_shrunk request=%llu span=%u limit=%u\n",(unsigned long long)request->request_id,prefill_counts[lane],request->prefill_span_limit);
 			request->busy_retry_not_before_ns = 0u;
 			SparkModelBatchAdmittedResidency(request,submission);
 			SparkModelBatchRestoreOrCancel(engine,request,submission);
-		}
-		else if ( (status == SPARK_STATUS_BUSY || status == SPARK_STATUS_PENDING || status == SPARK_STATUS_EVICT_DENIED || (status == SPARK_STATUS_IO_ERROR && fleet_connected == 0u)) &&
-			(request->busy_since_ns == 0u || SparkMonotonicNs() - request->busy_since_ns < engine->inflight_budget_ns) )
-		{
+		} else if ( (status == SPARK_STATUS_BUSY || status == SPARK_STATUS_PENDING || status == SPARK_STATUS_EVICT_DENIED || (status == SPARK_STATUS_IO_ERROR && fleet_connected == 0u)) &&
+			(request->busy_since_ns == 0u || SparkMonotonicNs() - request->busy_since_ns < engine->inflight_budget_ns) ) {
 			uint64_t now = SparkMonotonicNs();
 			if ( request->busy_since_ns == 0u )
 				request->busy_since_ns = now;
@@ -1392,17 +1209,13 @@ static void SparkModelBatchHandleRejected(
 			else if ( request->busy_retry_backoff_ms < 200u )
 				request->busy_retry_backoff_ms *= 2u;
 			if ( now != 0u )
-				request->busy_retry_not_before_ns = now +
-				    (uint64_t)request->busy_retry_backoff_ms * UINT64_C(1000000);
+				request->busy_retry_not_before_ns = now + (uint64_t)request->busy_retry_backoff_ms * UINT64_C(1000000);
 			SparkModelBatchAdmittedResidency(request,submission);
 			SparkModelBatchRestoreOrCancel(engine,request,submission);
-		}
-		else
-		{
+		} else {
 			if ( status == SPARK_STATUS_BUSY || status == SPARK_STATUS_PENDING || status == SPARK_STATUS_EVICT_DENIED )
 				fprintf(stderr,"batch_retry_deadline request=%llu restores=%u waited_ns=%llu budget_ns=%llu; failing\n",
-					(unsigned long long)request->request_id,
-					(unsigned)request->busy_restore_count,
+					(unsigned long long)request->request_id, (unsigned)request->busy_restore_count,
 					(unsigned long long)(SparkMonotonicNs() - request->busy_since_ns),
 					(unsigned long long)engine->inflight_budget_ns);
 			SparkModelBatchRejectedResidency(request,submission);
@@ -1412,11 +1225,8 @@ static void SparkModelBatchHandleRejected(
 	}
 }
 
-static SparkStatus SparkModelBatchMarkResume(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	const uint32_t *tokens,
-	uint32_t token_count)
+static SparkStatus SparkModelBatchMarkResume(SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, const uint32_t *tokens, uint32_t token_count)
 {
 	uint32_t superseded = 0u;
 	SparkStatus status;
@@ -1424,8 +1234,7 @@ static SparkStatus SparkModelBatchMarkResume(
 	if ( status == SPARK_STATUS_OK && engine->adapter_descriptor->cache_checkpoint_token_count != 0u )
 		status = SparkPrefixCacheSupersedeResume(&engine->prefix_cache,tokens,token_count,SPARK_KV_PAGE_CACHE_RECENT_STATES,
 			engine->adapter_descriptor->cache_checkpoint_token_count,&superseded);
-	if ( superseded != 0u )
-	{
+	if ( superseded != 0u ) {
 		engine->cache_resume_superseded_count += superseded;
 		fprintf(stderr,"batch_resume_superseded request=%llu tokens=%u superseded=%u total=%llu: the ranks keep only the newest %u states on a path and every checkpoint-aligned one, so older resume points on this path are no longer offered\n",
 			(unsigned long long)request->request_id,token_count,superseded,(unsigned long long)engine->cache_resume_superseded_count,SPARK_KV_PAGE_CACHE_RECENT_STATES);
@@ -1433,40 +1242,27 @@ static SparkStatus SparkModelBatchMarkResume(
 	return(status);
 }
 
-static SparkStatus SparkModelBatchPublishCompletedPrefix(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request,
-	uint32_t request_slot,
-	uint32_t completed_token_count)
+static SparkStatus SparkModelBatchPublishCompletedPrefix(SparkModelBatchEngine *engine,
+	SparkModelBatchRequestState *request, uint32_t request_slot, uint32_t completed_token_count)
 {
 	SparkPrefixCacheLookup committed;
 	SparkStatus status;
 	SparkSha256Context published_context;
 	uint32_t *tokens;
-	if ( completed_token_count <= request->cache_published_token_count )
-		return(SPARK_STATUS_OK);
+	if ( completed_token_count <= request->cache_published_token_count ) return(SPARK_STATUS_OK);
 	tokens = SparkModelBatchRequestTokens(engine,request_slot);
 	published_context = request->cache_published_digest_context;
-	SparkModelBatchDigestTokens(
-		&published_context,
-		&tokens[request->cache_published_token_count],
-		completed_token_count - request->cache_published_token_count);
-	status = SparkPrefixCacheCommitPromptAfter(
-		&engine->prefix_cache,
-		request->sequence_id,
-		tokens,
-		request->cache_published_token_count,
-		completed_token_count,
-		&committed);
+	SparkModelBatchDigestTokens(&published_context,
+		&tokens[request->cache_published_token_count], completed_token_count - request->cache_published_token_count);
+	status = SparkPrefixCacheCommitPromptAfter(&engine->prefix_cache, request->sequence_id, tokens,
+		request->cache_published_token_count, completed_token_count, &committed);
 	if ( status == SPARK_STATUS_OK && request->cache_pending_resume != 0u && engine->adapter_descriptor->cache_checkpoint_token_count != 0u &&
-		SparkModelBatchMarkResume(engine,request,tokens,completed_token_count) != SPARK_STATUS_OK )
-	{
+		SparkModelBatchMarkResume(engine,request,tokens,completed_token_count) != SPARK_STATUS_OK ) {
 		engine->cache_resume_unmarked_count++;
 		fprintf(stderr,"batch_resume_unmarked request=%llu tokens=%u unmarked=%llu: a block of the chain is stale, so this checkpoint is not a resume point\n",
 			(unsigned long long)request->request_id,completed_token_count,(unsigned long long)engine->cache_resume_unmarked_count);
 	}
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( request->cache_pending_resume != 0u )
 		request->cache_staged_token_count = 0u;
 	else if ( request->cache_pending_staged != 0u )
@@ -1474,46 +1270,36 @@ static SparkStatus SparkModelBatchPublishCompletedPrefix(
 	engine->prefix_index_dirty = 1u;
 	request->cache_published_token_count = committed.matched_token_count;
 	request->cache_published_digest_context = published_context;
-	SparkModelBatchFinalizeIdentity(
-		&request->cache_published_digest_context,
-		&request->cache_published_identity);
+	SparkModelBatchFinalizeIdentity(&request->cache_published_digest_context, &request->cache_published_identity);
 	engine->cache_publication_epoch++;
 	if ( engine->cache_publication_epoch == 0u )
 		engine->cache_publication_epoch = 1u;
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelBatchHandlePrefillCompletion(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchSubmissionState *submission,
-	const SparkModelServingCompletion *completion)
+static SparkStatus SparkModelBatchHandlePrefillCompletion(SparkModelBatchEngine *engine,
+	SparkModelBatchSubmissionState *submission, const SparkModelServingCompletion *completion)
 {
 	uint32_t *request_slots,*prefill_counts;
 	uint32_t lane;
 	request_slots = SparkModelBatchSubmissionRequestSlots(engine,submission);
 	prefill_counts = SparkModelBatchSubmissionPrefillCounts(engine,submission);
-	for (lane=0u; lane<submission->lane_count; lane++)
-	{
+	for (lane=0u; lane<submission->lane_count; lane++) {
 		SparkModelBatchRequestState *request;
 		SparkStatus status;
 		request = &engine->requests[request_slots[lane]];
 		request->computed_prompt_token_count += prefill_counts[lane];
 		request->resident_bound = 1u;
 		status = SparkModelBatchPublishCompletedPrefix(engine,request,request_slots[lane],request->cache_pending_token_count);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_RETURN(status);
-		if ( request->computed_prompt_token_count < request->prompt_token_count )
-		{
+		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+		if ( request->computed_prompt_token_count < request->prompt_token_count ) {
 			if ( request->cancel_pending != 0u )
 				SparkModelBatchQueueTerminal(engine,request,SPARK_MODEL_BATCH_EVENT_REQUEST_CANCELLED,SPARK_STATUS_OK);
 			else
 				request->state = SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL;
-		}
-		else
-		{
+		} else {
 			status = SparkModelBatchAcceptToken(engine,request,completion,lane);
-			if ( status != SPARK_STATUS_OK )
-				SPARK_RETURN(status);
+			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		}
 	}
 	return(SPARK_STATUS_OK);
@@ -1522,8 +1308,7 @@ static SparkStatus SparkModelBatchHandlePrefillCompletion(
 static uint32_t SparkModelBatchChainCheckpoint(const SparkModelBatchEngine *engine,const SparkModelBatchRequestState *request,uint32_t generated_before,uint32_t tokens_per_sequence)
 {
 	uint32_t before = request->prompt_token_count + generated_before - 1u,after = request->prompt_token_count + request->generated_token_count - 1u;
-	if ( tokens_per_sequence < 2u )
-		return(0u);
+	if ( tokens_per_sequence < 2u ) return(0u);
 	return(request->state != SPARK_MODEL_BATCH_REQUEST_READY_DECODE || after / engine->cache_block_token_count > before / engine->cache_block_token_count ? 1u : 0u);
 }
 
@@ -1558,54 +1343,37 @@ static void SparkModelBatchModelDraftFailed(SparkModelBatchEngine *engine, Spark
 	engine->model_draft_backoffs++;
 }
 
-static float SparkModelBatchBaselineStepCost(
-	const SparkModelBatchEngine *engine,
-	uint32_t lane_count,
-	uint32_t context)
+static float SparkModelBatchBaselineStepCost(const SparkModelBatchEngine *engine, uint32_t lane_count, uint32_t context)
 {
 	float token_ns = lane_count > 1u ? SparkSpeculationFrameBatchStepCost(&engine->frame_model,lane_count,context) : 0.0f;
 	uint32_t distance;
-	if ( token_ns > 0.0f )
-		return(token_ns);
+	if ( token_ns > 0.0f ) return(token_ns);
 	token_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,context);
-	if ( token_ns > 0.0f || lane_count <= 1u )
-		return(token_ns);
-	for (distance=1u; distance<SPARK_MODEL_BATCH_VERIFY_LANES; distance++)
-	{
-		if ( lane_count + distance <= SPARK_MODEL_BATCH_VERIFY_LANES )
-		{
+	if ( token_ns > 0.0f || lane_count <= 1u ) return(token_ns);
+	for (distance=1u; distance<SPARK_MODEL_BATCH_VERIFY_LANES; distance++) {
+		if ( lane_count + distance <= SPARK_MODEL_BATCH_VERIFY_LANES ) {
 			token_ns = SparkSpeculationFrameBatchStepCost(&engine->frame_model,lane_count + distance,context);
-			if ( token_ns > 0.0f )
-				return(token_ns);
+			if ( token_ns > 0.0f ) return(token_ns);
 		}
-		if ( distance < lane_count && lane_count - distance >= 2u )
-		{
+		if ( distance < lane_count && lane_count - distance >= 2u ) {
 			token_ns = SparkSpeculationFrameBatchStepCost(&engine->frame_model,lane_count - distance,context);
-			if ( token_ns > 0.0f )
-				return(token_ns);
+			if ( token_ns > 0.0f ) return(token_ns);
 		}
 	}
 	return(0.0f);
 }
 
-static void SparkModelBatchObserveModelRate(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request,
-	float kept,
-	uint64_t service_ns,
-	uint32_t lane_count)
+static void SparkModelBatchObserveModelRate(SparkModelBatchEngine *engine, SparkModelBatchRequestState *request, float kept,
+	uint64_t service_ns, uint32_t lane_count)
 {
 	const uint32_t context = request->prompt_token_count + request->generated_token_count;
 	const float token_ns = SparkModelBatchBaselineStepCost(engine,lane_count,context);
-	if ( service_ns == 0u || !(token_ns > 0.0f) )
-		return;
+	if ( service_ns == 0u || !(token_ns > 0.0f) ) return;
 	request->model_rate_tokens = request->model_rate_tokens * SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_DECAY + kept;
 	request->model_rate_ns = request->model_rate_ns * SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_DECAY + ((float)service_ns + request->model_wait_ns) / token_ns;
 	request->model_rate_frames = request->model_rate_frames * SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_DECAY + 1.0f;
-	if ( request->model_rate_frames < SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_FRAMES )
-		return;
-	if ( request->model_rate_tokens >= SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_FLOOR * request->model_rate_ns )
-	{
+	if ( request->model_rate_frames < SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_FRAMES ) return;
+	if ( request->model_rate_tokens >= SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_FLOOR * request->model_rate_ns ) {
 		request->model_backoff_tokens = SPARK_MODEL_BATCH_MODEL_DRAFT_BACKOFF_TOKENS;
 		return;
 	}
@@ -1615,13 +1383,9 @@ static void SparkModelBatchObserveModelRate(
 	request->model_rate_frames *= 0.5f;
 }
 
-static SparkStatus SparkModelBatchAcceptTreeLane(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request,
-	const SparkModelServingCompletion *completion,
-	uint32_t lane,
-	uint32_t draft_count,
-	uint32_t lane_count)
+static SparkStatus SparkModelBatchAcceptTreeLane(SparkModelBatchEngine *engine,
+	SparkModelBatchRequestState *request, const SparkModelServingCompletion *completion,
+	uint32_t lane, uint32_t draft_count, uint32_t lane_count)
 {
 	uint32_t observed_class[2u * SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE];
 	uint32_t observed_depth[2u * SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE];
@@ -1634,27 +1398,22 @@ static SparkStatus SparkModelBatchAcceptTreeLane(
 		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	base = lane * completion->tokens_per_sequence;
 	kept = SparkModelServingCompletionKeptRows(completion,lane);
-	if ( kept == 0u || kept > draft_count + 1u )
-		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
-	for (step=0u; step + 1u < kept; step++)
-	{
+	if ( kept == 0u || kept > draft_count + 1u ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
+	for (step=0u; step + 1u < kept; step++) {
 		uint32_t child = SPARK_SPECULATION_TREE_FRAME_NO_ROW;
 		for (row=1u; row<=draft_count; row++)
-			if ( request->draft_parent_rows[row] == current && request->draft_tokens[row - 1u] == completion->token_ids[base + step] )
-			{
+			if ( request->draft_parent_rows[row] == current && request->draft_tokens[row - 1u] == completion->token_ids[base + step] ) {
 				if ( child != SPARK_SPECULATION_TREE_FRAME_NO_ROW )
 					SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 				child = row;
 			}
-		if ( child == SPARK_SPECULATION_TREE_FRAME_NO_ROW )
-			SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
+		if ( child == SPARK_SPECULATION_TREE_FRAME_NO_ROW ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 		observed_class[observations] = request->draft_node_classes[child];
 		observed_depth[observations] = step + 1u;
 		observed_rejected[observations++] = 0u;
 		if ( child > request->draft_trunk_rows )
 			for (row=1u; row<=request->draft_trunk_rows; row++)
-				if ( request->draft_parent_rows[row] == current )
-				{
+				if ( request->draft_parent_rows[row] == current ) {
 					observed_class[observations] = request->draft_node_classes[row];
 					observed_depth[observations] = step + 1u;
 					observed_rejected[observations++] = 1u;
@@ -1665,12 +1424,10 @@ static SparkStatus SparkModelBatchAcceptTreeLane(
 		current = child;
 	}
 	for (row=1u; row<=draft_count; row++)
-		if ( request->draft_parent_rows[row] == current )
-		{
+		if ( request->draft_parent_rows[row] == current ) {
 			if ( request->draft_tokens[row - 1u] == completion->token_ids[base + kept - 1u] )
 				SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
-			if ( row <= request->draft_trunk_rows || current > request->draft_trunk_rows )
-			{
+			if ( row <= request->draft_trunk_rows || current > request->draft_trunk_rows ) {
 				observed_class[observations] = request->draft_node_classes[row];
 				observed_depth[observations] = kept;
 				observed_rejected[observations++] = 1u;
@@ -1679,8 +1436,7 @@ static SparkStatus SparkModelBatchAcceptTreeLane(
 	status = SparkModelBatchAcceptToken(engine,request,completion,base);
 	for (row=1u; status == SPARK_STATUS_OK && row<kept && request->state == SPARK_MODEL_BATCH_REQUEST_READY_DECODE; row++)
 		status = SparkModelBatchAcceptToken(engine,request,completion,base + row);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	engine->verify_lane_count++;
 	engine->tree_frames++;
 	if ( draft_count > request->draft_trunk_rows )
@@ -1694,24 +1450,20 @@ static SparkStatus SparkModelBatchAcceptTreeLane(
 		engine->tree_branch_accepted++;
 	memset(touched,0,sizeof(touched));
 	for (index=0u; index<observations; index++)
-		if ( observed_class[index] < SPARK_SPECULATION_FRAME_CLASSES && touched[observed_class[index]] == 0u )
-		{
+		if ( observed_class[index] < SPARK_SPECULATION_FRAME_CLASSES && touched[observed_class[index]] == 0u ) {
 			touched[observed_class[index]] = 1u;
 			SparkSpeculationHazardDecay(&engine->frame_model.classes[observed_class[index]],SPARK_SPECULATION_FRAME_ENGINE_DECAY);
 			SparkSpeculationHazardDecay(&request->draft_hazards[observed_class[index]],SPARK_SPECULATION_FRAME_REQUEST_DECAY);
 		}
 	for (index=0u; index<observations; index++)
-		if ( observed_class[index] < SPARK_SPECULATION_FRAME_CLASSES )
-		{
+		if ( observed_class[index] < SPARK_SPECULATION_FRAME_CLASSES ) {
 			SparkSpeculationHazardObserveNode(&engine->frame_model.classes[observed_class[index]],observed_depth[index],observed_rejected[index]);
 			SparkSpeculationHazardObserveNode(&request->draft_hazards[observed_class[index]],observed_depth[index],observed_rejected[index]);
 		}
 	model_rows = request->model_draft_rows < request->draft_trunk_rows ? request->model_draft_rows : request->draft_trunk_rows;
-	if ( model_rows != 0u )
-	{
+	if ( model_rows != 0u ) {
 		model_accepted = trunk_accepted < model_rows ? trunk_accepted : model_rows;
-		if ( request->draft_trunk_rows > model_rows && trunk_accepted >= model_rows )
-		{
+		if ( request->draft_trunk_rows > model_rows && trunk_accepted >= model_rows ) {
 			engine->model_extension_frames++;
 			engine->model_extension_tokens += request->draft_trunk_rows - model_rows;
 			engine->model_extension_accepted += trunk_accepted - model_rows;
@@ -1719,8 +1471,7 @@ static SparkStatus SparkModelBatchAcceptTreeLane(
 		engine->model_draft_frames++;
 		engine->model_draft_tokens += model_rows;
 		engine->model_draft_accepted += model_accepted;
-		for (row=0u; row<SPARK_MODEL_RESIDENT_DRAFT_MAX_DEPTH; row++)
-		{
+		for (row=0u; row<SPARK_MODEL_RESIDENT_DRAFT_MAX_DEPTH; row++) {
 			engine->model_depth_predicted[row] = engine->model_depth_predicted[row] * SPARK_MODEL_BATCH_MODEL_DRAFT_CALIBRATION_DECAY + (row < model_rows ? request->draft_path[row] : 0.0f);
 			engine->model_depth_observed[row] = engine->model_depth_observed[row] * SPARK_MODEL_BATCH_MODEL_DRAFT_CALIBRATION_DECAY + (row < model_rows && trunk_accepted > row ? 1.0f : 0.0f);
 		}
@@ -1728,9 +1479,7 @@ static SparkStatus SparkModelBatchAcceptTreeLane(
 		if ( model_accepted > request->draft_proven )
 			request->draft_proven = model_accepted;
 		SparkModelBatchObserveModelRate(engine,request,(float)kept,completion->service_time_ns,lane_count);
-	}
-	else
-	{
+	} else {
 		if ( kept - 1u > request->draft_proven )
 			request->draft_proven = kept - 1u;
 		request->draft_run_drafts = trunk_accepted == request->draft_trunk_rows && kept - 1u == trunk_accepted ? request->draft_trunk_rows : 0u;
@@ -1741,14 +1490,9 @@ static SparkStatus SparkModelBatchAcceptTreeLane(
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelBatchAcceptVerifiedLane(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request,
-	const SparkModelServingCompletion *completion,
-	uint32_t lane,
-	uint32_t draft_count,
-	uint32_t lane_count,
-	float batch_mean_kept)
+static SparkStatus SparkModelBatchAcceptVerifiedLane(SparkModelBatchEngine *engine,
+	SparkModelBatchRequestState *request, const SparkModelServingCompletion *completion,
+	uint32_t lane, uint32_t draft_count, uint32_t lane_count, float batch_mean_kept)
 {
 	uint32_t base,row,accepted,kept;
 	SparkStatus status;
@@ -1767,26 +1511,22 @@ static SparkStatus SparkModelBatchAcceptVerifiedLane(
 	status = SparkModelBatchAcceptToken(engine,request,completion,base);
 	for (row=1u; status == SPARK_STATUS_OK && row<kept && request->state == SPARK_MODEL_BATCH_REQUEST_READY_DECODE; row++)
 		status = SparkModelBatchAcceptToken(engine,request,completion,base + row);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
-	if ( draft_count != 0u )
-	{
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	if ( draft_count != 0u ) {
 		engine->verify_lane_count++;
 		engine->frame_count[SparkSpeculationFrameRowBucket(draft_count + 1u)]++;
 		engine->frame_rows[SparkSpeculationFrameRowBucket(draft_count + 1u)] += draft_count + 1u;
 		engine->frame_kept[SparkSpeculationFrameRowBucket(draft_count + 1u)] += accepted + 1u;
 		engine->draft_token_count += draft_count;
 		engine->accepted_draft_token_count += accepted;
-		if ( SparkSpeculationFrameClassIsModel(request->draft_class) != 0u )
-		{
+		if ( SparkSpeculationFrameClassIsModel(request->draft_class) != 0u ) {
 			const uint32_t model_rows = request->model_draft_rows < draft_count ? request->model_draft_rows : draft_count;
 			const uint32_t model_accepted = accepted < model_rows ? accepted : model_rows;
 			SparkSpeculationHazardObserve(&engine->frame_model.classes[request->draft_class],model_rows,model_accepted,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
 			SparkSpeculationHazardObserve(&request->draft_hazards[request->draft_class],model_rows,model_accepted,SPARK_SPECULATION_FRAME_REQUEST_DECAY);
 			if ( model_accepted > request->draft_proven )
 				request->draft_proven = model_accepted;
-			if ( draft_count > model_rows && accepted >= model_rows )
-			{
+			if ( draft_count > model_rows && accepted >= model_rows ) {
 				const uint32_t extension_class = SparkSpeculationFrameClass(request->draft_match,request->sampling.inverse_temperature != 0.0f ? 1u : 0u);
 				SparkSpeculationHazardObserve(&engine->frame_model.classes[extension_class],draft_count - model_rows,accepted - model_rows,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
 				SparkSpeculationHazardObserve(&request->draft_hazards[extension_class],draft_count - model_rows,accepted - model_rows,SPARK_SPECULATION_FRAME_REQUEST_DECAY);
@@ -1797,16 +1537,13 @@ static SparkStatus SparkModelBatchAcceptVerifiedLane(
 			engine->model_draft_frames++;
 			engine->model_draft_tokens += model_rows;
 			engine->model_draft_accepted += model_accepted;
-			for (row=0u; row<SPARK_MODEL_RESIDENT_DRAFT_MAX_DEPTH; row++)
-			{
+			for (row=0u; row<SPARK_MODEL_RESIDENT_DRAFT_MAX_DEPTH; row++) {
 				engine->model_depth_predicted[row] = engine->model_depth_predicted[row] * SPARK_MODEL_BATCH_MODEL_DRAFT_CALIBRATION_DECAY + (row < model_rows ? request->draft_path[row] : 0.0f);
 				engine->model_depth_observed[row] = engine->model_depth_observed[row] * SPARK_MODEL_BATCH_MODEL_DRAFT_CALIBRATION_DECAY + (row < model_rows && accepted > row ? 1.0f : 0.0f);
 			}
 			request->draft_run_drafts = 0u;
 			SparkModelBatchObserveModelRate(engine,request,lane_count > 1u ? batch_mean_kept : (float)kept,completion->service_time_ns,lane_count);
-		}
-		else
-		{
+		} else {
 			SparkSpeculationHazardObserve(&engine->frame_model.classes[request->draft_class],draft_count,accepted,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
 			SparkSpeculationHazardObserve(&request->draft_hazards[request->draft_class],draft_count,accepted,SPARK_SPECULATION_FRAME_REQUEST_DECAY);
 			if ( accepted > request->draft_proven )
@@ -1819,62 +1556,49 @@ static SparkStatus SparkModelBatchAcceptVerifiedLane(
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelBatchHandleDecodeCompletion(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchSubmissionState *submission,
-	const SparkModelServingCompletion *completion)
+static SparkStatus SparkModelBatchHandleDecodeCompletion(SparkModelBatchEngine *engine,
+	SparkModelBatchSubmissionState *submission, const SparkModelServingCompletion *completion)
 {
 	uint32_t *request_slots,*draft_counts;
 	uint32_t lane,step,token_index,emitted,complete,checkpoint,batch_kept_sum = 0u;
 	float batch_mean_kept = 0.0f;
 	request_slots = SparkModelBatchSubmissionRequestSlots(engine,submission);
 	draft_counts = SparkModelBatchSubmissionPrefillCounts(engine,submission);
-	if ( submission->verify != 0u && submission->lane_count > 1u )
-	{
+	if ( submission->verify != 0u && submission->lane_count > 1u ) {
 		for (lane=0u; lane<submission->lane_count; lane++)
 			batch_kept_sum += SparkModelServingCompletionKeptRows(completion,lane);
 		batch_mean_kept = (float)batch_kept_sum / (float)submission->lane_count;
 	}
-	for (lane=0u; lane<submission->lane_count; lane++)
-	{
+	for (lane=0u; lane<submission->lane_count; lane++) {
 		SparkModelBatchRequestState *request;
 		SparkStatus status;
 		request = &engine->requests[request_slots[lane]];
 		request->resident_bound = 1u;
-		if ( submission->verify == 0u && completion->tokens_per_sequence != 1u && request->cache_pending_token_count != 0u )
-		{
+		if ( submission->verify == 0u && completion->tokens_per_sequence != 1u && request->cache_pending_token_count != 0u ) {
 			request->cache_pending_token_count = 0u;
 			request->cache_decode_publication_closed = 1u;
 		}
 		status = SparkModelBatchPublishCompletedPrefix(engine,request,
 			request_slots[lane],request->cache_pending_token_count);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_RETURN(status);
+		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		uint32_t generated_before = request->generated_token_count;
-		if ( submission->verify != 0u )
-		{
+		if ( submission->verify != 0u ) {
 			status = SparkModelBatchAcceptVerifiedLane(engine,request,completion,lane,draft_counts[lane],submission->lane_count,batch_mean_kept);
 			if ( status == SPARK_STATUS_OK )
 				status = SparkModelBatchPublishCompletedPrefix(engine,request,request_slots[lane],
 					((request->prompt_token_count + request->generated_token_count - 1u) / engine->cache_block_token_count) * engine->cache_block_token_count);
-			if ( status != SPARK_STATUS_OK )
-				SPARK_RETURN(status);
-		}
-		else
-			for (step=0u; step<completion->tokens_per_sequence; step++)
-			{
+			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+		} else
+			for (step=0u; step<completion->tokens_per_sequence; step++) {
 				token_index = lane * completion->tokens_per_sequence + step;
 				status = SparkModelBatchAcceptToken(engine,request,completion,token_index);
-				if ( status != SPARK_STATUS_OK )
-					SPARK_RETURN(status);
-				if ( request->state != SPARK_MODEL_BATCH_REQUEST_READY_DECODE )
-					break;
+				if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+				if ( request->state != SPARK_MODEL_BATCH_REQUEST_READY_DECODE ) break;
 			}
 		emitted = request->generated_token_count - generated_before;
 		complete = submission->verify != 0u ? (emitted != 0u ? 1u : 0u) : (emitted == completion->tokens_per_sequence ? 1u : 0u);
 		checkpoint = submission->verify != 0u ? 0u : SparkModelBatchChainCheckpoint(engine,request,generated_before,completion->tokens_per_sequence);
-		if ( complete != 0u &&
-			(checkpoint != 0u || request->cache_deferred_publication != 0u) &&
+		if ( complete != 0u && (checkpoint != 0u || request->cache_deferred_publication != 0u) &&
 			(engine->adapter_descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_CACHE_PUBLISH) != 0u &&
 			request->prompt_token_count + request->generated_token_count - 1u > request->cache_published_token_count )
 			request->state = SPARK_MODEL_BATCH_REQUEST_QUEUED_PUBLISH;
@@ -1889,8 +1613,7 @@ static SparkStatus SparkModelBatchHandleDecodeCompletion(
 static SparkStatus SparkModelBatchHandlePublishCompletion(SparkModelBatchEngine *engine,SparkModelBatchSubmissionState *submission)
 {
 	uint32_t lane,*request_slots = SparkModelBatchSubmissionRequestSlots(engine,submission);
-	for (lane=0u; lane<submission->lane_count; lane++)
-	{
+	for (lane=0u; lane<submission->lane_count; lane++) {
 		SparkModelBatchRequestState *request = &engine->requests[request_slots[lane]];
 		SparkStatus status = SparkModelBatchPublishCompletedPrefix(engine,request,request_slots[lane],request->cache_pending_token_count);
 		if ( status != SPARK_STATUS_OK ) return(status);
@@ -1902,24 +1625,20 @@ static SparkStatus SparkModelBatchHandlePublishCompletion(SparkModelBatchEngine 
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkModelBatchHandleReleaseCompletion(
-	SparkModelBatchEngine *engine,
+static void SparkModelBatchHandleReleaseCompletion(SparkModelBatchEngine *engine,
 	SparkModelBatchSubmissionState *submission)
 {
 	uint32_t *request_slots;
 	uint32_t lane;
 	request_slots = SparkModelBatchSubmissionRequestSlots(engine,submission);
-	for (lane=0u; lane<submission->lane_count; lane++)
-	{
+	for (lane=0u; lane<submission->lane_count; lane++) {
 		SparkModelBatchRequestState *request;
 		request = &engine->requests[request_slots[lane]];
 		request->resident_bound = 0u;
-		if ( request->cache_staged_token_count != 0u && request->cache_staged_token_count == request->cache_published_token_count )
-		{
+		if ( request->cache_staged_token_count != 0u && request->cache_staged_token_count == request->cache_published_token_count ) {
 			if ( SparkModelBatchMarkResume(engine,request,SparkModelBatchRequestTokens(engine,request_slots[lane]),request->cache_staged_token_count) == SPARK_STATUS_OK )
 				engine->prefix_index_dirty = 1u;
-			else
-			{
+			else {
 				engine->cache_resume_unmarked_count++;
 				fprintf(stderr,"batch_resume_unmarked request=%llu tokens=%u unmarked=%llu: a block of the reply chain is stale, so its last block is not a resume point\n",
 					(unsigned long long)request->request_id,request->cache_staged_token_count,(unsigned long long)engine->cache_resume_unmarked_count);
@@ -1930,23 +1649,17 @@ static void SparkModelBatchHandleReleaseCompletion(
 	}
 }
 
-static void SparkModelBatchSubmitResult(
-	void *result_context,
-	uint64_t submission_id,
-	SparkStatus status)
+static void SparkModelBatchSubmitResult(void *result_context, uint64_t submission_id, SparkStatus status)
 {
 	SparkModelBatchEngine *engine;
 	SparkModelBatchSubmissionState *submission;
 	engine = (SparkModelBatchEngine *)result_context;
 	submission = engine != 0 ? SparkModelBatchFindSubmission(engine,submission_id) : 0;
-	if ( submission == 0 || submission->result_received != 0u )
-	{
+	if ( submission == 0 || submission->result_received != 0u ) {
 		if ( engine != 0 && submission == 0 )
-			fprintf(stderr,
-			    "batch result for unknown submission %llu (session reset?) — ignoring\n",
+			fprintf(stderr, "batch result for unknown submission %llu (session reset?) — ignoring\n",
 			    (unsigned long long)submission_id);
-		else if ( engine != 0 )
-		{
+		else if ( engine != 0 ) {
 			fprintf(stderr,"batch result received twice for submission %llu (first status %d, second %d): the pipeline client reports each result once, so the engine fails\n",
 				(unsigned long long)submission_id,(int)submission->result_status,(int)status);
 			SparkModelBatchSetFailed(engine,SPARK_STATUS_SCHEMA_ERROR);
@@ -1958,10 +1671,8 @@ static void SparkModelBatchSubmitResult(
 	submission->admitted = status == SPARK_STATUS_OK ? 1u : 0u;
 }
 
-static SparkStatus SparkModelBatchApplyCompletion(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchSubmissionState *submission,
-	const SparkModelServingCompletion *completion)
+static SparkStatus SparkModelBatchApplyCompletion(SparkModelBatchEngine *engine,
+	SparkModelBatchSubmissionState *submission, const SparkModelServingCompletion *completion)
 {
 	if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL )
 		return(SparkModelBatchHandlePrefillCompletion(engine,submission,completion));
@@ -1981,8 +1692,7 @@ static void SparkModelBatchRecordAdmittedLanes(SparkModelBatchEngine *engine,con
 {
 	uint32_t *request_slots = SparkModelBatchSubmissionRequestSlots(engine,submission);
 	uint32_t lane;
-	for (lane=0u; lane<submission->lane_count; lane++)
-	{
+	for (lane=0u; lane<submission->lane_count; lane++) {
 		SparkModelBatchRequestState *request = &engine->requests[request_slots[lane]];
 		request->busy_since_ns = 0u;
 		if ( request->restore_since_ns != 0u && submission->dispatched_ns > request->restore_since_ns )
@@ -2002,8 +1712,7 @@ static uint32_t SparkModelBatchWaveInteractive(SparkModelBatchEngine *engine,con
 	const uint32_t *request_slots = SparkModelBatchSubmissionRequestSlots(engine,submission);
 	uint32_t lane;
 	for (lane=0u; lane<submission->lane_count; lane++)
-		if ( SparkModelBatchInteractive(&engine->requests[request_slots[lane]]) != 0u )
-			return(1u);
+		if ( SparkModelBatchInteractive(&engine->requests[request_slots[lane]]) != 0u ) return(1u);
 	return(0u);
 }
 
@@ -2022,8 +1731,7 @@ static void SparkModelBatchCreditBehind(SparkModelBatchEngine *engine,SparkModel
 	uint32_t lane,index;
 	if ( SparkModelBatchWaveKind(submission) == 0u || SparkModelBatchWaveInteractive(engine,submission) == 0u )
 		return;
-	for (index=0u; index<engine->submission_capacity; index++)
-	{
+	for (index=0u; index<engine->submission_capacity; index++) {
 		const SparkModelBatchSubmissionState *wave = &engine->submissions[index];
 		if ( wave->active == 0u || wave == submission || wave->dispatched_ns > submission->dispatched_ns || SparkModelBatchWaveKind(wave) == 0u ||
 			SparkModelBatchWaveInteractive(engine,wave) != 0u )
@@ -2035,8 +1743,7 @@ static void SparkModelBatchCreditBehind(SparkModelBatchEngine *engine,SparkModel
 	idle = wall > completion->service_time_ns ? wall - completion->service_time_ns : 0u;
 	if ( submission->behind_ns < idle )
 		idle = submission->behind_ns;
-	for (lane=0u; idle != 0u && lane<submission->lane_count; lane++)
-	{
+	for (lane=0u; idle != 0u && lane<submission->lane_count; lane++) {
 		SparkModelBatchRequestState *request = &engine->requests[request_slots[lane]];
 		if ( SparkModelBatchInteractive(request) != 0u && request->generated_token_count == 0u )
 			request->background_wait_ns += idle;
@@ -2049,8 +1756,7 @@ static void SparkModelBatchRecordBackgroundWait(SparkModelBatchEngine *engine,co
 	uint32_t index;
 	if ( SparkModelBatchWaveKind(submission) == 0u || SparkModelBatchWaveInteractive(engine,submission) != 0u )
 		return;
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		SparkModelBatchRequestState *waiting = &engine->requests[index];
 		if ( SparkModelBatchInteractive(waiting) == 0u || waiting->first_dispatch_ns != 0u || waiting->state != SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL )
 			continue;
@@ -2060,33 +1766,27 @@ static void SparkModelBatchRecordBackgroundWait(SparkModelBatchEngine *engine,co
 			waiting->background_wait_ns += now - from;
 		waiting->background_wait_until_ns = now;
 	}
-	for (index=0u; index<engine->submission_capacity; index++)
-	{
+	for (index=0u; index<engine->submission_capacity; index++) {
 		SparkModelBatchSubmissionState *behind = &engine->submissions[index];
 		if ( behind->active != 0u && behind != submission && behind->dispatched_ns >= submission->dispatched_ns && SparkModelBatchWaveKind(behind) != 0u )
 			SparkModelBatchBehindUntil(behind,now);
 	}
 }
 
-static void SparkModelBatchCompletion(
-	void *completion_context,
-	const SparkModelServingCompletion *completion)
+static void SparkModelBatchCompletion(void *completion_context, const SparkModelServingCompletion *completion)
 {
 	SparkModelBatchEngine *engine;
 	SparkModelBatchSubmissionState *submission;
 	SparkStatus status;
 	engine = (SparkModelBatchEngine *)completion_context;
 	submission = engine != 0 && completion != 0 ? SparkModelBatchFindSubmission(engine,completion->submission_id) : 0;
-	if ( submission == 0 )
-	{
+	if ( submission == 0 ) {
 		if ( engine != 0 )
-			fprintf(stderr,
-			    "batch completion for unknown submission %llu (session reset?) — ignoring\n",
+			fprintf(stderr, "batch completion for unknown submission %llu (session reset?) — ignoring\n",
 			    completion != 0 ? (unsigned long long)completion->submission_id : 0ull);
 		return;
 	}
-	if ( submission->result_received == 0u )
-	{
+	if ( submission->result_received == 0u ) {
 		if ( engine != 0 )
 			SparkModelBatchSetFailed(engine,SPARK_STATUS_SCHEMA_ERROR);
 		return;
@@ -2094,19 +1794,15 @@ static void SparkModelBatchCompletion(
 	status = (SparkStatus)completion->status;
 	SparkModelBatchRecordBackgroundWait(engine,submission);
 	SparkModelBatchCreditBehind(engine,submission,completion);
-	if ( submission->admitted == 0u || status != SPARK_STATUS_OK )
-	{
+	if ( submission->admitted == 0u || status != SPARK_STATUS_OK ) {
 		status = submission->admitted == 0u ? (SparkStatus)submission->result_status : status;
 		SparkModelBatchHandleRejected(engine,submission,status);
-	}
-	else
-	{
+	} else {
 		SparkModelBatchRecordAdmittedLanes(engine,submission);
 		SparkModelBatchObserveCost(engine,submission,completion);
 		SparkModelBatchTraceStep(engine,submission,completion);
 		status = SparkModelBatchApplyCompletion(engine,submission,completion);
-		if ( status != SPARK_STATUS_OK )
-		{
+		if ( status != SPARK_STATUS_OK ) {
 			SparkModelBatchSetFailed(engine,status);
 			SparkModelBatchFailSubmissionRequests(engine,submission,status);
 		}
@@ -2118,26 +1814,22 @@ static SparkStatus SparkModelBatchValidateIndexPath(const char *path)
 {
 	char parent[SPARK_PREFIX_INDEX_FILE_PATH_BYTES];
 	struct stat info;
-	if ( path == 0 || path[0] != '/' || strlen(path) >= sizeof(parent) )
-	{
+	if ( path == 0 || path[0] != '/' || strlen(path) >= sizeof(parent) ) {
 		fprintf(stderr,"batch engine refused: prefix_index_path %s is missing, relative, or has no parent directory\n",path != 0 ? path : "(null)");
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	strcpy(parent,path);
-	if ( stat(dirname(parent),&info) != 0 || S_ISDIR(info.st_mode) == 0 )
-	{
+	if ( stat(dirname(parent),&info) != 0 || S_ISDIR(info.st_mode) == 0 ) {
 		fprintf(stderr,"batch engine refused: prefix_index_path %s is missing, relative, or has no parent directory\n",path);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelBatchValidateConfiguration(
-	const SparkModelBatchEngineConfiguration *configuration)
+static SparkStatus SparkModelBatchValidateConfiguration(const SparkModelBatchEngineConfiguration *configuration)
 {
 	uint32_t left,right;
-	if ( configuration == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( configuration == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( configuration->abi_version != SPARK_MODEL_BATCH_ENGINE_ABI_VERSION || configuration->descriptor_bytes != SPARK_MODEL_BATCH_ENGINE_CONFIGURATION_BYTES )
 		SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
 	if ( (configuration->flags & ~SPARK_MODEL_BATCH_ENGINE_KNOWN_FLAGS) != 0u || configuration->connect_timeout_ms == 0u || configuration->request_capacity == 0u || configuration->max_context_tokens < 2u || configuration->max_prefill_rows_per_submission == 0u || configuration->maximum_messages_per_rank_per_progress == 0u || configuration->inflight_budget_ns < SPARK_MODEL_BATCH_ENGINE_MIN_INFLIGHT_BUDGET_NS || configuration->stop_token_count > SPARK_MODEL_BATCH_ENGINE_MAX_STOP_TOKEN_COUNT || configuration->deployment == 0 || configuration->runtime_root == 0 || configuration->event_function == 0 )
@@ -2150,8 +1842,7 @@ static SparkStatus SparkModelBatchValidateConfiguration(
 		SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
 	if ( configuration->deployment->eos_token_count == 0u || configuration->deployment->eos_token_count > SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_EOS_TOKEN_COUNT )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	for (left=0u; left<configuration->deployment->eos_token_count; left++)
-	{
+	for (left=0u; left<configuration->deployment->eos_token_count; left++) {
 		if ( (configuration->deployment->tokenizer_vocabulary_size != 0u && configuration->deployment->eos_token_ids[left] >= configuration->deployment->tokenizer_vocabulary_size) ||
 			configuration->deployment->eos_token_ids[left] >= configuration->deployment->runtime_limits.output_vocabulary )
 			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
@@ -2162,12 +1853,10 @@ static SparkStatus SparkModelBatchValidateConfiguration(
 	if ( configuration->peer_prefix_index_count > SPARK_MODEL_BATCH_ENGINE_PEER_INDEX_MAX || (configuration->peer_prefix_index_count != 0u && configuration->peer_prefix_index_paths == 0) ||
 		configuration->reserved0 != 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	for (left=0u; left<configuration->peer_prefix_index_count; left++)
-	{
+	for (left=0u; left<configuration->peer_prefix_index_count; left++) {
 		if ( SparkModelBatchValidateIndexPath(configuration->peer_prefix_index_paths[left]) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		if ( configuration->prefix_index_path != 0 && strcmp(configuration->peer_prefix_index_paths[left],configuration->prefix_index_path) == 0 )
-		{
+		if ( configuration->prefix_index_path != 0 && strcmp(configuration->peer_prefix_index_paths[left],configuration->prefix_index_path) == 0 ) {
 			fprintf(stderr,"batch engine refused: peer prefix index %s is this engine's own index\n",configuration->peer_prefix_index_paths[left]);
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		}
@@ -2175,8 +1864,7 @@ static SparkStatus SparkModelBatchValidateConfiguration(
 	return(SparkModelBatchValidateIndexPath(configuration->prefix_index_path));
 }
 
-static SparkStatus SparkModelBatchAllocate(
-	SparkModelBatchEngine *engine)
+static SparkStatus SparkModelBatchAllocate(SparkModelBatchEngine *engine)
 {
 	SparkPrefixCacheConfiguration prefix_configuration;
 	SparkStatus status;
@@ -2204,16 +1892,14 @@ static SparkStatus SparkModelBatchAllocate(
 	engine->scratch_request_slots = (uint32_t *)calloc(engine->max_active_sequence_count,sizeof(engine->scratch_request_slots[0]));
 	engine->scratch_prefill_counts = (uint32_t *)calloc(engine->max_active_sequence_count,sizeof(engine->scratch_prefill_counts[0]));
 	engine->scratch_request_order = (uint32_t *)calloc(engine->request_capacity,sizeof(engine->scratch_request_order[0]));
-	if ( engine->scratch_request_order == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( engine->scratch_request_order == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( engine->requests == 0 || engine->live_slots == 0 || engine->submissions == 0 || engine->request_token_storage == 0 || engine->resident_slot_next == 0 || engine->submission_request_slots == 0 || engine->submission_prefill_counts == 0 || engine->scratch_lanes == 0 || engine->scratch_token_ids == 0 || engine->scratch_row_lane_indices == 0 || engine->scratch_row_positions == 0 || engine->scratch_row_sequence_ids == 0 || engine->scratch_block_identities == 0 || engine->scratch_request_slots == 0 || engine->scratch_prefill_counts == 0 || engine->scratch_row_slots == 0 || engine->scratch_row_parent_rows == 0 || engine->draft_node_storage == 0 )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	for (answer=0u; answer<SPARK_MODEL_BATCH_MODEL_DRAFT_CACHE; answer++)
 		engine->draft_answers[answer].nodes = engine->draft_node_storage + (size_t)answer * SPARK_SPECULATION_TREE_FRAME_MAX_ROWS;
 	engine->draft_discard_nodes = engine->draft_node_storage + (size_t)SPARK_MODEL_BATCH_MODEL_DRAFT_CACHE * SPARK_SPECULATION_TREE_FRAME_MAX_ROWS;
 	engine->draft_nodes = engine->draft_node_storage;
-	if ( engine->verify_capable != 0u )
-	{
+	if ( engine->verify_capable != 0u ) {
 		if ( SparkModelBatchMultiplyFits(engine->request_capacity,SPARK_MODEL_BATCH_LOOKUP_BUCKETS) == 0u || engine->max_context_tokens <= SPARK_MODEL_BATCH_LOOKUP_GRAM )
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		engine->lookup_heads = (uint32_t *)calloc((size_t)engine->request_capacity * SPARK_MODEL_BATCH_LOOKUP_BUCKETS,sizeof(engine->lookup_heads[0]));
@@ -2230,17 +1916,13 @@ static SparkStatus SparkModelBatchAllocate(
 	engine->demand_block_marks = (uint32_t *)calloc((size_t)engine->prefix_cache_entry_capacity + 1u,sizeof(engine->demand_block_marks[0]));
 	engine->prefix_cache_entries = (SparkPrefixCacheEntry *)calloc(
 		engine->prefix_cache_entry_capacity,sizeof(engine->prefix_cache_entries[0]));
-	engine->prefix_cache_bindings = (SparkPrefixCacheSequenceBinding *)calloc(
-		engine->prefix_cache_binding_capacity,
+	engine->prefix_cache_bindings = (SparkPrefixCacheSequenceBinding *)calloc(engine->prefix_cache_binding_capacity,
 		sizeof(engine->prefix_cache_bindings[0]));
-	engine->prefix_entry_hash_heads = (uint32_t *)calloc(
-		engine->prefix_cache_entry_capacity,
+	engine->prefix_entry_hash_heads = (uint32_t *)calloc(engine->prefix_cache_entry_capacity,
 		sizeof(engine->prefix_entry_hash_heads[0]));
-	engine->prefix_binding_lookup_hash_heads = (uint32_t *)calloc(
-		engine->prefix_cache_binding_capacity,
+	engine->prefix_binding_lookup_hash_heads = (uint32_t *)calloc(engine->prefix_cache_binding_capacity,
 		sizeof(engine->prefix_binding_lookup_hash_heads[0]));
-	engine->prefix_binding_sequence_hash_heads = (uint32_t *)calloc(
-		engine->prefix_cache_binding_capacity,
+	engine->prefix_binding_sequence_hash_heads = (uint32_t *)calloc(engine->prefix_cache_binding_capacity,
 		sizeof(engine->prefix_binding_sequence_hash_heads[0]));
 	if ( engine->reserved_blocks == 0 || engine->scratch_shared_blocks == 0 || engine->shared_block_users == 0 || engine->demand_block_marks == 0 || engine->prefix_cache_entries == 0 || engine->prefix_cache_bindings == 0 || engine->prefix_entry_hash_heads == 0 || engine->prefix_binding_lookup_hash_heads == 0 || engine->prefix_binding_sequence_hash_heads == 0 )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -2250,14 +1932,11 @@ static SparkStatus SparkModelBatchAllocate(
 	prefix_configuration.block_token_count = engine->cache_block_token_count;
 	prefix_configuration.entry_count = engine->prefix_cache_entry_capacity;
 	prefix_configuration.logical_block_count = engine->prefix_cache_entry_capacity;
-	prefix_configuration.sequence_binding_count =
-		engine->prefix_cache_binding_capacity;
+	prefix_configuration.sequence_binding_count = engine->prefix_cache_binding_capacity;
 	prefix_configuration.entries = engine->prefix_cache_entries;
 	prefix_configuration.sequence_bindings = engine->prefix_cache_bindings;
-	prefix_configuration.entry_hash_bucket_count =
-		engine->prefix_cache_entry_capacity;
-	prefix_configuration.binding_hash_bucket_count =
-		engine->prefix_cache_binding_capacity;
+	prefix_configuration.entry_hash_bucket_count = engine->prefix_cache_entry_capacity;
+	prefix_configuration.binding_hash_bucket_count = engine->prefix_cache_binding_capacity;
 	prefix_configuration.entry_hash_bucket_heads = engine->prefix_entry_hash_heads;
 	prefix_configuration.binding_lookup_hash_bucket_heads = engine->prefix_binding_lookup_hash_heads;
 	prefix_configuration.binding_sequence_hash_bucket_heads = engine->prefix_binding_sequence_hash_heads;
@@ -2265,13 +1944,11 @@ static SparkStatus SparkModelBatchAllocate(
 	SPARK_RETURN(status);
 }
 
-static void SparkModelBatchInitializeFreeList(
-	SparkModelBatchEngine *engine)
+static void SparkModelBatchInitializeFreeList(SparkModelBatchEngine *engine)
 {
 	uint32_t index;
 	engine->free_request_head = 0u;
-	for (index=0u; index<engine->request_capacity; index++)
-	{
+	for (index=0u; index<engine->request_capacity; index++) {
 		engine->requests[index].next_free_slot = index + 1u < engine->request_capacity ? index + 1u : SPARK_MODEL_BATCH_NO_SLOT;
 		engine->requests[index].resident_sequence_slot = SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT;
 	}
@@ -2283,8 +1960,7 @@ static void SparkModelBatchInitializeFreeList(
 		engine->resident_slot_next[index] = index + 1u < engine->resident_sequence_capacity ? index + 1u : SPARK_MODEL_BATCH_NO_SLOT;
 }
 
-static SparkStatus SparkModelBatchConnectPipeline(
-	const SparkModelBatchEngineConfiguration *configuration,
+static SparkStatus SparkModelBatchConnectPipeline(const SparkModelBatchEngineConfiguration *configuration,
 	SparkModelBatchEngine *engine)
 {
 	SparkModelPipelineClientConfiguration pipeline_configuration;
@@ -2303,8 +1979,7 @@ static SparkStatus SparkModelBatchConnectPipeline(
 	return(SparkModelPipelineClientConnect(&pipeline_configuration,&engine->pipeline));
 }
 
-static uint32_t SparkModelBatchContextLimit(
-	const SparkModelBatchEngineConfiguration *configuration)
+static uint32_t SparkModelBatchContextLimit(const SparkModelBatchEngineConfiguration *configuration)
 {
 	uint32_t positions;
 	positions = configuration->deployment->max_sequence_positions;
@@ -2324,8 +1999,7 @@ static void SparkModelBatchLogCacheMode(const SparkModelBatchEngine *engine)
 	if ( SparkModelBatchDefersDecodePublication(engine) != 0u )
 		decode_mode = "deferred";
 	fprintf(stderr,"batch engine adapter=%s decode_checkpoints=%s\n",
-		engine->adapter_descriptor->adapter_id != 0 ? engine->adapter_descriptor->adapter_id : "unnamed",
-		decode_mode);
+		engine->adapter_descriptor->adapter_id != 0 ? engine->adapter_descriptor->adapter_id : "unnamed", decode_mode);
 }
 
 static void SparkModelBatchPrefixIndexDigest(const SparkModelBatchEngine *engine,uint8_t digest[SPARK_SHA256_DIGEST_BYTES])
@@ -2343,14 +2017,12 @@ static SparkStatus SparkModelBatchLoadPrefixIndex(SparkModelBatchEngine *engine)
 	if ( SparkPrefixIndexFileRemoveStale(engine->prefix_index_path,&stale) != SPARK_STATUS_OK )
 		fprintf(stderr,"batch engine prefix index cannot scan for stale temporaries path=%s\n",engine->prefix_index_path);
 	engine->prefix_index_scratch = (SparkPrefixCacheCommittedRecord *)calloc(engine->prefix_cache_entry_capacity,sizeof(engine->prefix_index_scratch[0]));
-	if ( engine->prefix_index_scratch == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( engine->prefix_index_scratch == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	SparkModelBatchPrefixIndexDigest(engine,digest);
 	status = SparkPrefixIndexFileRead(engine->prefix_index_path,digest,engine->cache_block_token_count,engine->prefix_index_scratch,engine->prefix_cache_entry_capacity,&count,&reason);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkPrefixCacheImportCommitted(&engine->prefix_cache,engine->prefix_index_scratch,count,&imported,&skipped);
-	else if ( status != SPARK_STATUS_NOT_FOUND )
-	{
+	else if ( status != SPARK_STATUS_NOT_FOUND ) {
 		engine->prefix_index_refused_count++;
 		fprintf(stderr,"batch engine prefix index refused path=%s reason=%s\n",engine->prefix_index_path,reason != 0 ? reason : "io");
 	}
@@ -2358,8 +2030,7 @@ static SparkStatus SparkModelBatchLoadPrefixIndex(SparkModelBatchEngine *engine)
 		engine->prefix_index_loaded_record_count = imported;
 	fprintf(stderr,"batch engine prefix index load path=%s records=%u imported=%u skipped=%u stale_temporaries_removed=%u status=%s\n",engine->prefix_index_path,count,imported,skipped,stale,SparkStatusToString(status));
 	status = SparkPrefixIndexWriterStart(&engine->prefix_index_writer,engine->prefix_index_path,digest,engine->cache_block_token_count,engine->prefix_cache_entry_capacity);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	engine->prefix_index_loaded = 1u;
 	engine->next_status_ns = SparkMonotonicNs() + SPARK_MODEL_BATCH_STATUS_INTERVAL_NS;
 	return(SPARK_STATUS_OK);
@@ -2381,17 +2052,14 @@ static void SparkModelBatchSavePrefixIndex(SparkModelBatchEngine *engine,uint64_
 	SparkPrefixIndexWriterSubmit(&engine->prefix_index_writer,count);
 }
 
-static SparkStatus SparkModelBatchOpenDraftServer(
-	const SparkModelResidentDeployment *deployment,
+static SparkStatus SparkModelBatchOpenDraftServer(const SparkModelResidentDeployment *deployment,
 	SparkModelBatchEngine *engine)
 {
 	const SparkModelResidentDraftServer *server = &deployment->draft_server;
 	SparkDraftBridgeConfig config;
 	SparkStatus status;
-	if ( server->host == 0 )
-		return(SPARK_STATUS_OK);
-	if ( engine->verify_capable == 0u )
-	{
+	if ( server->host == 0 ) return(SPARK_STATUS_OK);
+	if ( engine->verify_capable == 0u ) {
 		fprintf(stderr,"batch engine: draft server %s:%u configured but the adapter cannot verify drafts\n",server->host,server->port);
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	}
@@ -2406,8 +2074,7 @@ static SparkStatus SparkModelBatchOpenDraftServer(
 	config.connect_timeout_ms = SPARK_MODEL_BATCH_MODEL_DRAFT_CONNECT_MS;
 	config.io_timeout_ms = server->wait_ms + SPARK_MODEL_BATCH_MODEL_DRAFT_IO_SLACK_MS;
 	status = SparkDraftBridgeInitialize(&config,&engine->draft_bridge);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		fprintf(stderr,"batch engine: draft server %s:%u refused its configuration (status %d)\n",server->host,server->port,(int)status);
 		SPARK_RETURN(status);
 	}
@@ -2419,8 +2086,7 @@ static SparkStatus SparkModelBatchOpenDraftServer(
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkModelBatchInitialize(
-	const SparkModelBatchEngineConfiguration *configuration,
+static SparkStatus SparkModelBatchInitialize(const SparkModelBatchEngineConfiguration *configuration,
 	SparkModelBatchEngine *engine)
 {
 	const SparkModelServingRuntimeLimits *limits;
@@ -2458,11 +2124,9 @@ static SparkStatus SparkModelBatchInitialize(
 	if ( engine->max_prefill_rows > limits->max_input_row_count )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	status = SparkModelBatchConnectPipeline(configuration,engine);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	engine->adapter_descriptor = SparkModelPipelineClientGetAdapterDescriptor(engine->pipeline);
-	if ( engine->adapter_descriptor == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( engine->adapter_descriptor == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	engine->cache_block_token_count = engine->adapter_descriptor->cache_block_token_count;
 	engine->verify_capable = (engine->adapter_descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATIVE_VERIFY) != 0u ? 1u : 0u;
 	engine->tree_capable = engine->verify_capable != 0u && (engine->adapter_descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_TREE_VERIFY) != 0u &&
@@ -2472,43 +2136,34 @@ static SparkStatus SparkModelBatchInitialize(
 		fprintf(stderr,"batch engine: tree verify frames with up to %u branches, slot grain %u\n",SPARK_MODEL_BATCH_TREE_BRANCHES,engine->tree_slot_grain);
 	SparkModelBatchLogCacheMode(engine);
 	status = SparkModelBatchOpenDraftServer(configuration->deployment,engine);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	engine->pipeline_depth = SparkModelBatchSchedulerPipelineDepth(engine->adapter_descriptor->capability_flags,engine->adapter_descriptor->stage_count,engine->adapter_descriptor->parallel_group_size);
-	if ( engine->cache_block_token_count == 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( engine->cache_block_token_count == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	engine->prefix_cache_entry_capacity = engine->kv_logical_page_capacity;
-	engine->prefix_cache_binding_capacity =
-		engine->kv_logical_page_capacity;
+	engine->prefix_cache_binding_capacity = engine->kv_logical_page_capacity;
 	status = SparkModelBatchAllocate(engine);
 	if ( engine->requests != 0 && engine->resident_slot_next != 0 )
 		SparkModelBatchInitializeFreeList(engine);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	strcpy(engine->prefix_index_path,configuration->prefix_index_path);
 	for (engine->peer_prefix_index_count=0u; engine->peer_prefix_index_count<configuration->peer_prefix_index_count; engine->peer_prefix_index_count++)
 		strcpy(engine->peer_prefix_index_paths[engine->peer_prefix_index_count],configuration->peer_prefix_index_paths[engine->peer_prefix_index_count]);
 	return(SparkModelBatchLoadPrefixIndex(engine));
 }
 
-SparkStatus SparkModelBatchEngineConnect(
-	const SparkModelBatchEngineConfiguration *configuration,
+SparkStatus SparkModelBatchEngineConnect(const SparkModelBatchEngineConfiguration *configuration,
 	SparkModelBatchEngine **engine_out)
 {
 	SparkModelBatchEngine *engine;
 	SparkStatus status;
-	if ( engine_out == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( engine_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*engine_out = 0;
 	status = SparkModelBatchValidateConfiguration(configuration);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	engine = (SparkModelBatchEngine *)calloc(1u,sizeof(*engine));
-	if ( engine == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( engine == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	status = SparkModelBatchInitialize(configuration,engine);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		(void)SparkModelBatchEngineDestroy(engine);
 		SPARK_RETURN(status);
 	}
@@ -2520,20 +2175,17 @@ SparkStatus SparkModelBatchEngineDestroy(SparkModelBatchEngine *engine)
 {
 	SparkModelPipelineClientView pipeline_view;
 	SparkStatus status;
-	if ( engine == 0 )
-		return(SPARK_STATUS_OK);
+	if ( engine == 0 ) return(SPARK_STATUS_OK);
 	if ( engine->live_request_count != 0u || engine->inflight_submission_count != 0u )
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	if ( engine->requests != 0 && engine->resident_slot_next != 0 && engine->free_resident_slot_count != engine->resident_sequence_capacity )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( engine->pipeline != 0 )
-	{
+	if ( engine->pipeline != 0 ) {
 		status = SparkModelPipelineClientGetView(engine->pipeline,&pipeline_view);
 		if ( status != SPARK_STATUS_OK || pipeline_view.active_transaction_count != 0u )
 			return(status != SPARK_STATUS_OK ? status : SPARK_STATUS_BUSY);
 	}
-	if ( engine->prefix_index_loaded != 0u )
-	{
+	if ( engine->prefix_index_loaded != 0u ) {
 		SparkPrefixIndexWriterWaitIdle(&engine->prefix_index_writer);
 		engine->prefix_index_dirty = 1u;
 		SparkModelBatchSavePrefixIndex(engine,SparkMonotonicNs());
@@ -2578,10 +2230,8 @@ SparkStatus SparkModelBatchEngineDestroy(SparkModelBatchEngine *engine)
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t SparkModelBatchRequestIdExists(
-	const SparkModelBatchEngine *engine,
-	uint64_t request_id,
-	uint64_t sequence_id)
+static uint32_t SparkModelBatchRequestIdExists(const SparkModelBatchEngine *engine,
+	uint64_t request_id, uint64_t sequence_id)
 {
 	uint32_t index;
 	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
@@ -2590,12 +2240,10 @@ static uint32_t SparkModelBatchRequestIdExists(
 	return(0u);
 }
 
-static SparkStatus SparkModelBatchValidateSubmit(
-	const SparkModelBatchEngine *engine,
+static SparkStatus SparkModelBatchValidateSubmit(const SparkModelBatchEngine *engine,
 	const SparkModelBatchSubmitRequest *request)
 {
-	if ( engine == 0 || request == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( engine == 0 || request == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( request->abi_version != SPARK_MODEL_BATCH_ENGINE_ABI_VERSION || request->descriptor_bytes != SPARK_MODEL_BATCH_SUBMIT_REQUEST_BYTES )
 		SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
 	if ( SparkSamplingTemperatureValid(request->temperature) == 0u || (request->temperature == 0.0f && request->seed != 0u) || request->request_id == 0u || request->sequence_id == 0u || request->prompt_token_ids == 0 || request->prompt_token_count == 0u || request->output_token_budget == 0u )
@@ -2618,8 +2266,7 @@ static SparkStatus SparkModelBatchValidateSubmit(
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	if ( request->prompt_token_count > engine->context_tokens || request->output_token_budget > engine->context_tokens - request->prompt_token_count )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	if ( SparkModelBatchSchedulerRequestFitsPageCapacity(
-		engine->cache_block_token_count,engine->kv_physical_page_capacity,
+	if ( SparkModelBatchSchedulerRequestFitsPageCapacity(engine->cache_block_token_count,engine->kv_physical_page_capacity,
 		request->prompt_token_count,request->output_token_budget) == 0u )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( SparkModelBatchRequestIdExists(engine,request->request_id,request->sequence_id) != 0u )
@@ -2627,16 +2274,13 @@ static SparkStatus SparkModelBatchValidateSubmit(
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelBatchEngineSubmit(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchSubmitRequest *request,
-	SparkModelBatchRequestHandle *request_handle_out)
+SparkStatus SparkModelBatchEngineSubmit(SparkModelBatchEngine *engine,
+	const SparkModelBatchSubmitRequest *request, SparkModelBatchRequestHandle *request_handle_out)
 {
 	SparkModelBatchRequestState *state;
 	SparkStatus status;
 	uint32_t slot;
-	if ( request_handle_out == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( request_handle_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*request_handle_out = SPARK_MODEL_BATCH_ENGINE_INVALID_REQUEST_HANDLE;
 	status = SparkModelBatchValidateSubmit(engine,request);
 	if ( status != SPARK_STATUS_OK || engine->admission_open == 0u || engine->failed_status != SPARK_STATUS_OK || engine->free_request_head == SPARK_MODEL_BATCH_NO_SLOT )
@@ -2659,8 +2303,7 @@ SparkStatus SparkModelBatchEngineSubmit(
 	state->cache_point_count = 0u;
 	state->cache_point_min_advance = request->cache_point_min_advance;
 	for (uint32_t point=0u; point<request->cache_point_count && engine->adapter_descriptor->cache_checkpoint_token_count != 0u &&
-		request->cache_points[point] < request->prompt_token_count; point++)
-	{
+		request->cache_points[point] < request->prompt_token_count; point++) {
 		uint32_t aligned = request->cache_point_min_advance != 0u ?
 			(request->cache_points[point] >= engine->cache_block_token_count ? request->cache_points[point] : 0u) :
 			request->cache_points[point] / engine->cache_block_token_count * engine->cache_block_token_count;
@@ -2694,14 +2337,12 @@ SparkStatus SparkModelBatchEngineSubmit(
 	state->batch_model_backoff_until = 0u;
 	state->batch_model_backoff_tokens = 0u;
 	memset(state->draft_hazards,0,sizeof(state->draft_hazards));
-	if ( engine->verify_capable != 0u )
-	{
+	if ( engine->verify_capable != 0u ) {
 		status = SparkSpeculationLookupIndexBind(&state->lookup,&engine->lookup_heads[(uint64_t)slot * SPARK_MODEL_BATCH_LOOKUP_BUCKETS],SPARK_MODEL_BATCH_LOOKUP_BUCKETS,
 			&engine->lookup_chain[(uint64_t)slot * engine->max_context_tokens],engine->max_context_tokens,SPARK_MODEL_BATCH_LOOKUP_GRAM);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkSpeculationLookupIndexAppend(&state->lookup,SparkModelBatchRequestTokens(engine,slot),request->prompt_token_count);
-		if ( status != SPARK_STATUS_OK )
-		{
+		if ( status != SPARK_STATUS_OK ) {
 			uint32_t generation = state->generation;
 			memset(state,0,sizeof(*state));
 			state->generation = generation;
@@ -2721,21 +2362,16 @@ SparkStatus SparkModelBatchEngineSubmit(
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelBatchEngineCancel(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestHandle request_handle)
+SparkStatus SparkModelBatchEngineCancel(SparkModelBatchEngine *engine, SparkModelBatchRequestHandle request_handle)
 {
 	SparkModelBatchRequestState *request;
 	request = SparkModelBatchFindRequest(engine,request_handle);
-	if ( request == 0 )
-		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	if ( request->state == SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_DECODE_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_RELEASE_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_PUBLISH_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_COMPLETING )
-	{
+	if ( request == 0 ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
+	if ( request->state == SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_DECODE_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_RELEASE_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_PUBLISH_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_COMPLETING ) {
 		request->cancel_pending = 1u;
 		SPARK_FAIL(SPARK_STATUS_PENDING);
 	}
-	if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE )
-	{
+	if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE ) {
 		request->terminal_event_kind = SPARK_MODEL_BATCH_EVENT_REQUEST_CANCELLED;
 		request->terminal_status = SPARK_STATUS_OK;
 		return(SPARK_STATUS_OK);
@@ -2748,8 +2384,7 @@ static uint32_t SparkModelBatchStateForWork(uint32_t work_kind)
 {
 	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL )
 		return(SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL);
-	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE )
-		return(SPARK_MODEL_BATCH_REQUEST_READY_DECODE);
+	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE ) return(SPARK_MODEL_BATCH_REQUEST_READY_DECODE);
 	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH )
 		return(SPARK_MODEL_BATCH_REQUEST_QUEUED_PUBLISH);
 	return(SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE);
@@ -2766,19 +2401,13 @@ static uint32_t SparkModelBatchInflightStateForWork(uint32_t work_kind)
 	return(SPARK_MODEL_BATCH_REQUEST_RELEASE_INFLIGHT);
 }
 
-static void SparkModelBatchInsertCachePoint(
-	SparkModelBatchRequestState *request,
-	uint32_t point)
+static void SparkModelBatchInsertCachePoint(SparkModelBatchRequestState *request, uint32_t point)
 {
 	uint32_t index,shift;
-	if ( point == 0u || request->cache_point_count >= SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS )
-		return;
-	for (index=0u; index<request->cache_point_count; index++)
-	{
-		if ( request->cache_points[index] == point )
-			return;
-		if ( request->cache_points[index] > point )
-			break;
+	if ( point == 0u || request->cache_point_count >= SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS ) return;
+	for (index=0u; index<request->cache_point_count; index++) {
+		if ( request->cache_points[index] == point ) return;
+		if ( request->cache_points[index] > point ) break;
 	}
 	for (shift=request->cache_point_count; shift>index; shift--)
 		request->cache_points[shift] = request->cache_points[shift - 1u];
@@ -2786,43 +2415,35 @@ static void SparkModelBatchInsertCachePoint(
 	request->cache_point_count++;
 }
 
-static void SparkModelBatchRefreshQueuedPrefix(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestState *request)
+static void SparkModelBatchRefreshQueuedPrefix(SparkModelBatchEngine *engine, SparkModelBatchRequestState *request)
 {
 	SparkPrefixCacheLookup lookup;
 	SparkStatus status;
 	uint32_t aligned,slot,resume,branch_inserted = 0u;
-	if ( request->computed_prompt_token_count != 0u ||
-		request->cache_lookup_epoch == engine->cache_publication_epoch )
+	if ( request->computed_prompt_token_count != 0u || request->cache_lookup_epoch == engine->cache_publication_epoch )
 		return;
 	slot = (uint32_t)(request - engine->requests);
 	memset(&lookup,0,sizeof(lookup));
 	status = SparkPrefixCacheLookupPrompt(&engine->prefix_cache,
-		request->sequence_id,SparkModelBatchRequestTokens(engine,slot),
-		request->prompt_token_count,&lookup);
+		request->sequence_id,SparkModelBatchRequestTokens(engine,slot), request->prompt_token_count,&lookup);
 	if ( status == SPARK_STATUS_OK && lookup.matched_token_count > request->cache_matched_token_count )
 		request->cache_matched_token_count = lookup.matched_token_count;
 	while ( status == SPARK_STATUS_OK && lookup.matched_token_count % engine->cache_block_token_count != 0u &&
-		lookup.matched_token_count / engine->cache_block_token_count + 2u > engine->kv_physical_page_capacity )
-	{
+		lookup.matched_token_count / engine->cache_block_token_count + 2u > engine->kv_physical_page_capacity ) {
 		aligned = lookup.matched_token_count - lookup.matched_token_count % engine->cache_block_token_count;
 		memset(&lookup,0,sizeof(lookup));
 		if ( aligned != 0u )
 			status = SparkPrefixCacheLookupPrompt(&engine->prefix_cache,
 				request->sequence_id,SparkModelBatchRequestTokens(engine,slot),aligned,&lookup);
 	}
-	if ( status == SPARK_STATUS_OK && engine->adapter_descriptor->cache_checkpoint_token_count != 0u && lookup.matched_token_count != 0u )
-	{
+	if ( status == SPARK_STATUS_OK && engine->adapter_descriptor->cache_checkpoint_token_count != 0u && lookup.matched_token_count != 0u ) {
 		resume = SparkPrefixCacheResumeTokenCount(&engine->prefix_cache,SparkModelBatchRequestTokens(engine,slot),lookup.matched_token_count);
-		if ( resume != lookup.matched_token_count )
-		{
+		if ( resume != lookup.matched_token_count ) {
 			uint32_t branch = lookup.matched_token_count / engine->cache_block_token_count * engine->cache_block_token_count;
 			if ( request->stale_prefix_recompute_count == 0u &&
 				lookup.matched_token_count + 1u < request->prompt_token_count &&
 				branch > resume && branch + 1u < request->prompt_token_count &&
-				branch % engine->adapter_descriptor->cache_checkpoint_token_count != 0u )
-			{
+				branch % engine->adapter_descriptor->cache_checkpoint_token_count != 0u ) {
 				SparkModelBatchInsertCachePoint(request,branch);
 				branch_inserted = 1u;
 			}
@@ -2831,19 +2452,15 @@ static void SparkModelBatchRefreshQueuedPrefix(
 			if ( status == SPARK_STATUS_OK && resume != 0u )
 				status = SparkPrefixCacheLookupPrompt(&engine->prefix_cache,
 					request->sequence_id,SparkModelBatchRequestTokens(engine,slot),resume + 1u,&lookup);
-			if ( status == SPARK_STATUS_OK && lookup.matched_token_count != resume )
-			{
+			if ( status == SPARK_STATUS_OK && lookup.matched_token_count != resume ) {
 				status = SparkPrefixCacheReleaseSequence(&engine->prefix_cache,request->sequence_id);
 				memset(&lookup,0,sizeof(lookup));
 			}
 		}
 	}
-	if ( status == SPARK_STATUS_OK )
-	{
-		SparkModelBatchApplyPrefixLookup(engine,request,
-			SparkModelBatchRequestTokens(engine,slot),&lookup);
-		if ( branch_inserted == 0u && request->cache_point_min_advance != 0u && request->cache_prefix_token_count != 0u )
-		{
+	if ( status == SPARK_STATUS_OK ) {
+		SparkModelBatchApplyPrefixLookup(engine,request, SparkModelBatchRequestTokens(engine,slot),&lookup);
+		if ( branch_inserted == 0u && request->cache_point_min_advance != 0u && request->cache_prefix_token_count != 0u ) {
 			uint32_t kept = 0u;
 			for (uint32_t point=0u; point<request->cache_point_count; point++)
 				if ( request->cache_points[point] > request->cache_prefix_token_count &&
@@ -2852,20 +2469,17 @@ static void SparkModelBatchRefreshQueuedPrefix(
 			request->cache_point_count = kept;
 			request->cache_point_min_advance = 0u;
 		}
-		if ( request->cache_prefix_token_count != 0u && request->restore_hint_sent == 0u )
-		{
+		if ( request->cache_prefix_token_count != 0u && request->restore_hint_sent == 0u ) {
 			request->restore_hint_sent = 1u;
 			engine->restore_hint_count++;
 			if ( SparkModelPipelineClientCacheHint(engine->pipeline,&request->cache_prefix_identity,request->cache_prefix_token_count) != SPARK_STATUS_OK )
 				engine->restore_hint_dropped_count++;
 		}
-	}
-	else
+	} else
 		SparkModelBatchFailRequest(engine,request,status);
 }
 
-static uint32_t SparkModelBatchPromptCheckpoint(
-	const SparkModelBatchEngine *engine,
+static uint32_t SparkModelBatchPromptCheckpoint(const SparkModelBatchEngine *engine,
 	const SparkModelBatchRequestState *request)
 {
 	uint32_t checkpoint;
@@ -2882,28 +2496,22 @@ static uint32_t SparkModelBatchPromptCheckpoint(
 static uint32_t SparkModelBatchNextCachePoint(const SparkModelBatchRequestState *request,uint32_t after)
 {
 	for (uint32_t point=0u; point<request->cache_point_count; point++)
-		if ( request->cache_points[point] > after )
-			return(request->cache_points[point]);
+		if ( request->cache_points[point] > after ) return(request->cache_points[point]);
 	return(0u);
 }
 
 static uint32_t SparkModelBatchIsCachePoint(const SparkModelBatchRequestState *request,uint32_t token_count)
 {
 	for (uint32_t point=0u; point<request->cache_point_count; point++)
-		if ( request->cache_points[point] == token_count )
-			return(1u);
+		if ( request->cache_points[point] == token_count ) return(1u);
 	return(0u);
 }
 
-static uint32_t SparkModelBatchPublishKeepsState(
-	const SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t publish_token_count,
-	uint32_t work_kind)
+static uint32_t SparkModelBatchPublishKeepsState(const SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t publish_token_count, uint32_t work_kind)
 {
 	uint32_t checkpoint = engine->adapter_descriptor->cache_checkpoint_token_count;
-	if ( checkpoint == 0u || publish_token_count % checkpoint == 0u )
-		return(1u);
+	if ( checkpoint == 0u || publish_token_count % checkpoint == 0u ) return(1u);
 	return(work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL &&
 		(publish_token_count == SparkModelBatchPromptCheckpoint(engine,request) || SparkModelBatchIsCachePoint(request,publish_token_count) != 0u) ? 1u : 0u);
 }
@@ -2913,9 +2521,7 @@ static uint32_t SparkModelBatchDeferring(const SparkModelBatchRequestState *requ
 	return(request->defer_end > request->computed_prompt_token_count ? 1u : 0u);
 }
 
-static uint32_t SparkModelBatchPrefillSpan(
-	const SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request)
+static uint32_t SparkModelBatchPrefillSpan(const SparkModelBatchEngine *engine, const SparkModelBatchRequestState *request)
 {
 	uint32_t block_remaining,limit,remaining,span;
 	remaining = request->prompt_token_count - request->computed_prompt_token_count;
@@ -2926,8 +2532,7 @@ static uint32_t SparkModelBatchPrefillSpan(
 	if ( limit > block_remaining )
 		span += (limit - block_remaining) / engine->cache_block_token_count * engine->cache_block_token_count;
 	span = remaining < span ? remaining : span;
-	if ( engine->adapter_descriptor->cache_checkpoint_token_count != 0u )
-	{
+	if ( engine->adapter_descriptor->cache_checkpoint_token_count != 0u ) {
 		uint32_t computed = request->computed_prompt_token_count,checkpoint = engine->adapter_descriptor->cache_checkpoint_token_count;
 		uint32_t prompt_checkpoint = SparkModelBatchPromptCheckpoint(engine,request),next = (computed / checkpoint + 1u) * checkpoint;
 		uint32_t declared = SparkModelBatchNextCachePoint(request,computed);
@@ -2950,11 +2555,8 @@ static uint32_t SparkModelBatchCanonicalPrefillSpan(const SparkModelBatchEngine 
 	return(span < engine->max_prefill_rows ? span : engine->max_prefill_rows);
 }
 
-static uint32_t SparkModelBatchRequestContextTokenCount(
-	const SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t work_kind,
-	uint32_t prefill_count)
+static uint32_t SparkModelBatchRequestContextTokenCount(const SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t work_kind, uint32_t prefill_count)
 {
 	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL )
 		return(request->computed_prompt_token_count + (prefill_count != 0u ?
@@ -2962,25 +2564,19 @@ static uint32_t SparkModelBatchRequestContextTokenCount(
 	return(request->prompt_token_count + request->generated_token_count - (work_kind == SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH ? 1u : 0u));
 }
 
-static uint32_t SparkModelBatchCacheDemandAdditional(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t context_token_count,
-	uint32_t insert)
+static uint32_t SparkModelBatchCacheDemandAdditional(SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t context_token_count, uint32_t insert)
 {
 	uint32_t additional,block_tokens,index,pages,shared,*blocks;
 	block_tokens = engine->cache_block_token_count;
-	if ( block_tokens == 0u )
-		return(UINT32_MAX);
+	if ( block_tokens == 0u ) return(UINT32_MAX);
 	pages = context_token_count / block_tokens + (context_token_count % block_tokens != 0u);
 	shared = request->resident_sequence_slot != SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT ? request->reserved_shared_block_count : 0u;
-	if ( shared > pages )
-		return(UINT32_MAX);
+	if ( shared > pages ) return(UINT32_MAX);
 	additional = pages - shared;
 	blocks = shared != 0u ? SparkModelBatchReservedBlocks(engine,request->resident_sequence_slot) : 0;
 	for (index=0u; index<shared; index++)
-		if ( engine->demand_block_marks[blocks[index]] != engine->demand_block_epoch )
-		{
+		if ( engine->demand_block_marks[blocks[index]] != engine->demand_block_epoch ) {
 			additional++;
 			if ( insert != 0u )
 				engine->demand_block_marks[blocks[index]] = engine->demand_block_epoch;
@@ -2988,90 +2584,68 @@ static uint32_t SparkModelBatchCacheDemandAdditional(
 	return(additional);
 }
 
-static uint32_t SparkModelBatchCacheDemandTryAdd(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchCacheDemand *demand,
-	const SparkModelBatchRequestState *request,
-	uint32_t context_token_count,
-	uint32_t page_capacity)
+static uint32_t SparkModelBatchCacheDemandTryAdd(SparkModelBatchEngine *engine,
+	SparkModelBatchCacheDemand *demand, const SparkModelBatchRequestState *request,
+	uint32_t context_token_count, uint32_t page_capacity)
 {
 	uint32_t additional,committed;
-	additional = SparkModelBatchCacheDemandAdditional(engine,request,
-		context_token_count,0u);
-	if ( additional == UINT32_MAX ||
-		SparkModelBatchSchedulerCacheDemandFits(page_capacity,
+	additional = SparkModelBatchCacheDemandAdditional(engine,request, context_token_count,0u);
+	if ( additional == UINT32_MAX || SparkModelBatchSchedulerCacheDemandFits(page_capacity,
 			demand->page_count,additional) == 0u )
 		return(0u);
-	committed = SparkModelBatchCacheDemandAdditional(engine,request,
-		context_token_count,1u);
-	if ( committed != additional )
-		return(0u);
+	committed = SparkModelBatchCacheDemandAdditional(engine,request, context_token_count,1u);
+	if ( committed != additional ) return(0u);
 	demand->page_count += additional;
 	return(1u);
 }
 
-static uint32_t SparkModelBatchBuildInflightCacheDemand(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchCacheDemand *demand)
+static uint32_t SparkModelBatchBuildInflightCacheDemand(SparkModelBatchEngine *engine, SparkModelBatchCacheDemand *demand)
 {
 	SparkModelBatchRequestState *request;
 	SparkModelBatchSubmissionState *submission;
 	uint32_t context,index,lane,*prefill_counts,*request_slots;
 	memset(demand,0,sizeof(*demand));
-	for (index=0u; index<engine->submission_capacity; index++)
-	{
+	for (index=0u; index<engine->submission_capacity; index++) {
 		submission = &engine->submissions[index];
-		if ( submission->active == 0u || submission->work_kind ==
-			SPARK_MODEL_SERVING_WORK_KIND_RELEASE )
+		if ( submission->active == 0u || submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE )
 			continue;
 		request_slots = SparkModelBatchSubmissionRequestSlots(engine,submission);
 		prefill_counts = SparkModelBatchSubmissionPrefillCounts(engine,submission);
-		for (lane=0u; lane<submission->lane_count; lane++)
-		{
+		for (lane=0u; lane<submission->lane_count; lane++) {
 			request = &engine->requests[request_slots[lane]];
-			context = SparkModelBatchRequestContextTokenCount(engine,request,
-				submission->work_kind,prefill_counts[lane]);
-			if ( SparkModelBatchCacheDemandTryAdd(engine,demand,request,context,
-				UINT32_MAX) == 0u )
+			context = SparkModelBatchRequestContextTokenCount(engine,request, submission->work_kind,prefill_counts[lane]);
+			if ( SparkModelBatchCacheDemandTryAdd(engine,demand,request,context, UINT32_MAX) == 0u )
 				return(0u);
 		}
 	}
 	return(1u);
 }
 
-static void SparkModelBatchRefreshInflightKvPageCount(
-	SparkModelBatchEngine *engine)
+static void SparkModelBatchRefreshInflightKvPageCount(SparkModelBatchEngine *engine)
 {
 	SparkModelBatchCacheDemand demand;
-	if ( engine->kv_physical_page_capacity == 0u )
-	{
+	if ( engine->kv_physical_page_capacity == 0u ) {
 		engine->inflight_kv_page_count = 0u;
 		return;
 	}
 	SparkModelBatchBeginCacheDemand(engine);
-	engine->inflight_kv_page_count =
-		SparkModelBatchBuildInflightCacheDemand(engine,&demand) != 0u ?
+	engine->inflight_kv_page_count = SparkModelBatchBuildInflightCacheDemand(engine,&demand) != 0u ?
 		demand.page_count : UINT32_MAX;
 }
 
-static uint32_t SparkModelBatchMaximumLaneCount(
-	const SparkModelBatchEngine *engine,
-	uint32_t work_kind)
+static uint32_t SparkModelBatchMaximumLaneCount(const SparkModelBatchEngine *engine, uint32_t work_kind)
 {
 	uint32_t maximum;
 	maximum = engine->max_active_sequence_count;
 	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL && maximum > engine->max_prefill_rows )
 		maximum = engine->max_prefill_rows;
-	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE ||
-		engine->kv_physical_page_capacity == 0u )
+	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE || engine->kv_physical_page_capacity == 0u )
 		return(maximum);
 	return(SparkModelBatchSchedulerPlanCacheBoundLaneCount(maximum,
 		engine->kv_physical_page_capacity,engine->inflight_kv_page_count));
 }
 
-static void SparkModelBatchCountDispatchableRequests(
-	SparkModelBatchEngine *engine,
-	uint32_t queued_by_kind[5])
+static void SparkModelBatchCountDispatchableRequests(SparkModelBatchEngine *engine, uint32_t queued_by_kind[5])
 {
 	const SparkModelBatchRequestState *request;
 	uint32_t index,unbound_prefill,unbound_background,background_room,prefill_yields,decode_yields;
@@ -3080,26 +2654,20 @@ static void SparkModelBatchCountDispatchableRequests(
 	unbound_background = 0u;
 	prefill_yields = SparkModelBatchBackgroundYields(engine,SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	decode_yields = SparkModelBatchBackgroundYields(engine,SPARK_MODEL_SERVING_WORK_KIND_DECODE);
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		request = &engine->requests[index];
-		if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL )
-		{
-			if ( SparkModelBatchInteractive(request) == 0u && prefill_yields != 0u )
-				continue;
+		if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL ) {
+			if ( SparkModelBatchInteractive(request) == 0u && prefill_yields != 0u ) continue;
 			if ( request->resident_sequence_slot != SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT )
 				queued_by_kind[SPARK_MODEL_SERVING_WORK_KIND_PREFILL]++;
 			else if ( SparkModelBatchInteractive(request) != 0u )
 				unbound_prefill++;
 			else
 				unbound_background++;
-		}
-		else if ( request->state == SPARK_MODEL_BATCH_REQUEST_READY_DECODE )
-		{
+		} else if ( request->state == SPARK_MODEL_BATCH_REQUEST_READY_DECODE ) {
 			if ( SparkModelBatchInteractive(request) != 0u || decode_yields == 0u )
 				queued_by_kind[SPARK_MODEL_SERVING_WORK_KIND_DECODE]++;
-		}
-		else if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE )
+		} else if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE )
 			queued_by_kind[SPARK_MODEL_SERVING_WORK_KIND_RELEASE]++;
 		else if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_PUBLISH )
 			queued_by_kind[SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH]++;
@@ -3109,14 +2677,11 @@ static void SparkModelBatchCountDispatchableRequests(
 	queued_by_kind[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] += unbound_prefill < engine->free_resident_slot_count ? unbound_prefill : engine->free_resident_slot_count;
 }
 
-static void SparkModelBatchCountInflightSubmissions(
-	const SparkModelBatchEngine *engine,
-	uint32_t inflight_by_kind[5])
+static void SparkModelBatchCountInflightSubmissions(const SparkModelBatchEngine *engine, uint32_t inflight_by_kind[5])
 {
 	uint32_t index,kind;
 	memset(inflight_by_kind,0,5u * sizeof(inflight_by_kind[0]));
-	for (index=0u; index<engine->submission_capacity; index++)
-	{
+	for (index=0u; index<engine->submission_capacity; index++) {
 		kind = engine->submissions[index].work_kind;
 		if ( engine->submissions[index].active != 0u && engine->submissions[index].submission_id != 0u && kind >= SPARK_MODEL_SERVING_WORK_KIND_PREFILL && kind <= SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH )
 			inflight_by_kind[kind]++;
@@ -3132,12 +2697,10 @@ static uint32_t SparkModelBatchRequestIsIsolated(const SparkModelBatchRequestSta
 static uint32_t SparkModelBatchDeferHolds(SparkModelBatchEngine *engine,uint32_t slot)
 {
 	const SparkModelBatchRequestState *holder;
-	if ( engine->deferring_slot == UINT32_MAX )
-		return(0u);
+	if ( engine->deferring_slot == UINT32_MAX ) return(0u);
 	holder = &engine->requests[engine->deferring_slot];
 	if ( holder->generation != engine->deferring_generation ||
-		(holder->state != SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL && holder->state != SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT) )
-	{
+		(holder->state != SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL && holder->state != SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT) ) {
 		engine->deferring_slot = UINT32_MAX;
 		return(0u);
 	}
@@ -3151,17 +2714,14 @@ static void SparkModelBatchDecideDefer(SparkModelBatchEngine *engine,SparkModelB
 		return;
 	request->defer_decided = 1u;
 	remaining = request->prompt_token_count - request->computed_prompt_token_count;
-	if ( remaining < engine->streamed_min_tokens )
-		return;
+	if ( remaining < engine->streamed_min_tokens ) return;
 	end = SparkModelBatchPromptCheckpoint(engine,request) != 0u ? SparkModelBatchPromptCheckpoint(engine,request) - 1u : request->prompt_token_count - 1u;
-	if ( request->cache_point_count != 0u )
-	{
+	if ( request->cache_point_count != 0u ) {
 		uint32_t declared = SparkModelBatchNextCachePoint(request,request->computed_prompt_token_count);
 		if ( declared != 0u && declared - 1u < end )
 			end = declared - 1u;
 	}
-	if ( end <= request->computed_prompt_token_count )
-		return;
+	if ( end <= request->computed_prompt_token_count ) return;
 	request->defer_end = end;
 	engine->deferring_slot = slot;
 	engine->deferring_generation = request->generation;
@@ -3169,9 +2729,7 @@ static void SparkModelBatchDecideDefer(SparkModelBatchEngine *engine,SparkModelB
 		(unsigned long long)request->request_id,request->computed_prompt_token_count,request->defer_end,request->prompt_token_count);
 }
 
-static uint32_t SparkModelBatchLogprobStride(
-	const SparkModelBatchEngine *engine,
-	uint32_t selected)
+static uint32_t SparkModelBatchLogprobStride(const SparkModelBatchEngine *engine, uint32_t selected)
 {
 	uint32_t lane,stride = 0u;
 	for (lane=0u; lane<selected; lane++)
@@ -3180,49 +2738,33 @@ static uint32_t SparkModelBatchLogprobStride(
 	return(stride);
 }
 
-static uint32_t SparkModelBatchNeedsSingleStep(
-	const SparkModelBatchEngine *engine,
-	uint32_t selected)
+static uint32_t SparkModelBatchNeedsSingleStep(const SparkModelBatchEngine *engine, uint32_t selected)
 {
 	uint32_t lane;
 	for (lane=0u; lane<selected; lane++)
-		if ( engine->requests[engine->scratch_request_slots[lane]].sampling.logprobs != 0u )
-			return(1u);
+		if ( engine->requests[engine->scratch_request_slots[lane]].sampling.logprobs != 0u ) return(1u);
 	return(0u);
 }
 
-static uint32_t SparkModelBatchSelectRequestPass(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchCacheDemand *cache_demand,
-	uint32_t state,
-	uint32_t work_kind,
-	uint32_t lane_limit,
-	uint32_t selection,
-	uint32_t interactive,
-	uint32_t maximum_priority,
-	uint32_t selected,
-	uint32_t *prefill_span_budget)
+static uint32_t SparkModelBatchSelectRequestPass(SparkModelBatchEngine *engine,
+	SparkModelBatchCacheDemand *cache_demand, uint32_t state, uint32_t work_kind, uint32_t lane_limit,
+	uint32_t selection, uint32_t interactive, uint32_t maximum_priority, uint32_t selected, uint32_t *prefill_span_budget)
 {
 	SparkModelBatchRequestState *request;
 	uint64_t now_ns;
 	uint32_t aged,context,index,resident_bound,slot,stride;
 	now_ns = SparkMonotonicNs();
 	stride = SparkModelBatchLogprobStride(engine,selected);
-	for (index=0u; index<engine->scratch_request_order_count && selected<lane_limit; index++)
-	{
+	for (index=0u; index<engine->scratch_request_order_count && selected<lane_limit; index++) {
 		slot = engine->scratch_request_order[index];
 		request = &engine->requests[slot];
-		if ( request->state != state || SparkModelBatchInteractive(request) != interactive )
-			continue;
-		if ( SparkModelBatchDeferHolds(engine,slot) != 0u )
-		{
+		if ( request->state != state || SparkModelBatchInteractive(request) != interactive ) continue;
+		if ( SparkModelBatchDeferHolds(engine,slot) != 0u ) {
 			if ( now_ns != 0u && (engine->next_progress_ns == 0u || engine->next_progress_ns > now_ns + SPARK_MODEL_BATCH_DEFER_POLL_NS) )
 				engine->next_progress_ns = now_ns + SPARK_MODEL_BATCH_DEFER_POLL_NS;
 			continue;
 		}
-		if ( request->busy_retry_not_before_ns != 0u && now_ns != 0u &&
-		     now_ns < request->busy_retry_not_before_ns )
-		{
+		if ( request->busy_retry_not_before_ns != 0u && now_ns != 0u && now_ns < request->busy_retry_not_before_ns ) {
 			if ( engine->next_progress_ns == 0u || request->busy_retry_not_before_ns < engine->next_progress_ns )
 				engine->next_progress_ns = request->busy_retry_not_before_ns;
 			continue;
@@ -3234,12 +2776,10 @@ static uint32_t SparkModelBatchSelectRequestPass(
 			break;
 		if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL )
 			SparkModelBatchRefreshQueuedPrefix(engine,request);
-		if ( request->state != state )
-			continue;
+		if ( request->state != state ) continue;
 		if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL && selected == 0u )
 			SparkModelBatchDecideDefer(engine,request,slot);
-		if ( selected != 0u && SparkModelBatchRequestIsIsolated(request,work_kind) != 0u )
-			continue;
+		if ( selected != 0u && SparkModelBatchRequestIsIsolated(request,work_kind) != 0u ) continue;
 		if ( prefill_span_budget != 0 && SparkModelBatchCanonicalPrefillSpan(engine,request) > *prefill_span_budget )
 			continue;
 		if ( prefill_span_budget != 0 && selected != 0u &&
@@ -3247,18 +2787,13 @@ static uint32_t SparkModelBatchSelectRequestPass(
 			continue;
 		if ( (uint64_t)(selected + 1u) * (request->sampling.logprobs > stride ? request->sampling.logprobs : stride) > SPARK_MODEL_SERVING_ADAPTER_MAX_LOGPROB_ENTRIES )
 			continue;
-		resident_bound = request->resident_sequence_slot !=
-			SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT ? 1u : 0u;
-		if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL &&
-			SparkModelBatchBindResidentSlot(engine,request) == 0u )
+		resident_bound = request->resident_sequence_slot != SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT ? 1u : 0u;
+		if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL && SparkModelBatchBindResidentSlot(engine,request) == 0u )
 			continue;
-		if ( cache_demand != 0 )
-		{
-			context = SparkModelBatchRequestContextTokenCount(engine,request,
-				work_kind,0u);
+		if ( cache_demand != 0 ) {
+			context = SparkModelBatchRequestContextTokenCount(engine,request, work_kind,0u);
 			if ( SparkModelBatchCacheDemandTryAdd(engine,cache_demand,request,
-				context,engine->kv_physical_page_capacity) == 0u )
-			{
+				context,engine->kv_physical_page_capacity) == 0u ) {
 				if ( resident_bound == 0u )
 					SparkModelBatchReleaseResidentSlot(engine,request);
 				continue;
@@ -3267,20 +2802,15 @@ static uint32_t SparkModelBatchSelectRequestPass(
 		engine->scratch_request_slots[selected++] = slot;
 		if ( request->sampling.logprobs > stride )
 			stride = request->sampling.logprobs;
-		if ( prefill_span_budget != 0 )
-		{
+		if ( prefill_span_budget != 0 ) {
 			*prefill_span_budget -= SparkModelBatchCanonicalPrefillSpan(engine,request);
-			if ( *prefill_span_budget == 0u )
-				break;
+			if ( *prefill_span_budget == 0u ) break;
 		}
 	}
 	return(selected);
 }
 
-static void SparkModelBatchUpdateRequestAges(
-	SparkModelBatchEngine *engine,
-	uint32_t state,
-	uint32_t selected)
+static void SparkModelBatchUpdateRequestAges(SparkModelBatchEngine *engine, uint32_t state, uint32_t selected)
 {
 	uint32_t index,lane;
 	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
@@ -3295,21 +2825,15 @@ static uint64_t SparkModelBatchDeadlineKey(const SparkModelBatchRequestState *re
 	return(request->deadline_ns != 0u ? request->deadline_ns : UINT64_MAX);
 }
 
-static void SparkModelBatchOrderRequests(
-	SparkModelBatchEngine *engine,
-	uint32_t state)
+static void SparkModelBatchOrderRequests(SparkModelBatchEngine *engine, uint32_t state)
 {
 	uint32_t pass,slot,end,count = 0u,cursor;
-	for (pass=0u; pass<2u; pass++)
-	{
+	for (pass=0u; pass<2u; pass++) {
 		end = pass == 0u ? engine->request_capacity : engine->next_request_scan;
-		for (slot=SparkModelBatchNextLive(engine,pass == 0u ? engine->next_request_scan : 0u); slot<end; slot=SparkModelBatchNextLive(engine,slot + 1u))
-		{
-			if ( engine->requests[slot].state != state )
-				continue;
+		for (slot=SparkModelBatchNextLive(engine,pass == 0u ? engine->next_request_scan : 0u); slot<end; slot=SparkModelBatchNextLive(engine,slot + 1u)) {
+			if ( engine->requests[slot].state != state ) continue;
 			cursor = count++;
-			while ( cursor != 0u && SparkModelBatchDeadlineKey(&engine->requests[engine->scratch_request_order[cursor - 1u]]) > SparkModelBatchDeadlineKey(&engine->requests[slot]) )
-			{
+			while ( cursor != 0u && SparkModelBatchDeadlineKey(&engine->requests[engine->scratch_request_order[cursor - 1u]]) > SparkModelBatchDeadlineKey(&engine->requests[slot]) ) {
 				engine->scratch_request_order[cursor] = engine->scratch_request_order[cursor - 1u];
 				cursor--;
 			}
@@ -3319,20 +2843,13 @@ static void SparkModelBatchOrderRequests(
 	engine->scratch_request_order_count = count;
 }
 
-static uint32_t SparkModelBatchSelectClass(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchCacheDemand *cache_demand,
-	uint32_t state,
-	uint32_t work_kind,
-	uint32_t lane_limit,
-	uint32_t interactive,
-	uint32_t selected,
-	uint32_t *prefill_span_budget)
+static uint32_t SparkModelBatchSelectClass(SparkModelBatchEngine *engine,
+	SparkModelBatchCacheDemand *cache_demand, uint32_t state, uint32_t work_kind, uint32_t lane_limit,
+	uint32_t interactive, uint32_t selected, uint32_t *prefill_span_budget)
 {
 	const SparkModelBatchRequestState *request;
 	uint32_t index,maximum_priority = 0u;
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		request = &engine->requests[index];
 		if ( request->state == state && SparkModelBatchInteractive(request) == interactive &&
 			request->scheduling_bypass_count < engine->submission_capacity && request->priority > maximum_priority )
@@ -3343,9 +2860,7 @@ static uint32_t SparkModelBatchSelectClass(
 	return(SparkModelBatchSelectRequestPass(engine,cache_demand,state,work_kind,lane_limit,SPARK_MODEL_BATCH_SELECT_FILL,interactive,maximum_priority,selected,prefill_span_budget));
 }
 
-static uint32_t SparkModelBatchSelectRequests(
-	SparkModelBatchEngine *engine,
-	uint32_t work_kind)
+static uint32_t SparkModelBatchSelectRequests(SparkModelBatchEngine *engine, uint32_t work_kind)
 {
 	SparkModelBatchCacheDemand cache_demand;
 	SparkModelBatchCacheDemand *cache_demand_pointer;
@@ -3357,12 +2872,9 @@ static uint32_t SparkModelBatchSelectRequests(
 	if ( queued_by_kind[work_kind] == 0u || engine->inflight_submission_count >= SparkModelBatchDispatchCapacity(engine) )
 		return(0u);
 	cache_demand_pointer = 0;
-	if ( work_kind != SPARK_MODEL_SERVING_WORK_KIND_RELEASE &&
-		engine->kv_physical_page_capacity != 0u )
-	{
+	if ( work_kind != SPARK_MODEL_SERVING_WORK_KIND_RELEASE && engine->kv_physical_page_capacity != 0u ) {
 		SparkModelBatchBeginCacheDemand(engine);
-		if ( SparkModelBatchBuildInflightCacheDemand(engine,&cache_demand) == 0u )
-			return(0u);
+		if ( SparkModelBatchBuildInflightCacheDemand(engine,&cache_demand) == 0u ) return(0u);
 		cache_demand_pointer = &cache_demand;
 	}
 	memset(maximum_by_kind,0,sizeof(maximum_by_kind));
@@ -3381,15 +2893,13 @@ static uint32_t SparkModelBatchSelectRequests(
 	engine->selection_pending = 1u;
 	engine->selection_state = state;
 	engine->selection_count = selected;
-	engine->selected_kv_page_count = cache_demand_pointer != 0 ?
-		cache_demand.page_count : engine->inflight_kv_page_count;
+	engine->selected_kv_page_count = cache_demand_pointer != 0 ? cache_demand.page_count : engine->inflight_kv_page_count;
 	return(selected);
 }
 
 static void SparkModelBatchCommitSelection(SparkModelBatchEngine *engine)
 {
-	if ( engine->selection_pending == 0u )
-		return;
+	if ( engine->selection_pending == 0u ) return;
 	engine->selection_pending = 0u;
 	SparkModelBatchUpdateRequestAges(engine,engine->selection_state,engine->selection_count);
 	if ( engine->selection_count != 0u )
@@ -3400,19 +2910,15 @@ static uint32_t SparkModelBatchAssignPrefillCounts(SparkModelBatchEngine *engine
 {
 	uint32_t lane,total;
 	total = 0u;
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		engine->scratch_prefill_counts[lane] = SparkModelBatchCanonicalPrefillSpan(engine,&engine->requests[engine->scratch_request_slots[lane]]);
 		total += engine->scratch_prefill_counts[lane];
 	}
 	return(total);
 }
 
-static void SparkModelBatchInitializeSubmission(
-	SparkModelBatchEngine *engine,
-	SparkModelServingSubmission *submission,
-	uint32_t work_kind,
-	uint32_t lane_count)
+static void SparkModelBatchInitializeSubmission(SparkModelBatchEngine *engine,
+	SparkModelServingSubmission *submission, uint32_t work_kind, uint32_t lane_count)
 {
 	memset(submission,0,sizeof(*submission));
 	submission->abi_version = SPARK_MODEL_SERVING_ADAPTER_ABI_VERSION;
@@ -3434,14 +2940,12 @@ static void SparkModelBatchInitializeSubmission(
 	submission->lane_count = lane_count;
 	submission->lanes = engine->scratch_lanes;
 	engine->scratch_block_identity_count = 0u;
-	submission->tokens_per_sequence = work_kind >=
-		SPARK_MODEL_SERVING_WORK_KIND_RELEASE ? 0u : 1u;
+	submission->tokens_per_sequence = work_kind >= SPARK_MODEL_SERVING_WORK_KIND_RELEASE ? 0u : 1u;
 }
 
 static void SparkModelBatchDigestFrame(SparkSha256Context *context,const uint32_t *tokens,uint32_t position,const uint32_t *drafts,uint32_t first,uint32_t end)
 {
-	if ( first <= position && first < end )
-	{
+	if ( first <= position && first < end ) {
 		const uint32_t committed_end = end < position + 1u ? end : position + 1u;
 		SparkModelBatchDigestTokens(context,&tokens[first],committed_end - first);
 		first = committed_end;
@@ -3450,22 +2954,17 @@ static void SparkModelBatchDigestFrame(SparkSha256Context *context,const uint32_
 		SparkModelBatchDigestTokens(context,&drafts[first - position - 1u],end - first);
 }
 
-static void SparkModelBatchVerifyIdentities(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t request_slot,
-	SparkModelServingLane *lane)
+static void SparkModelBatchVerifyIdentities(SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t request_slot, SparkModelServingLane *lane)
 {
 	SparkSha256Context context = request->cache_published_digest_context;
 	const uint32_t *tokens = SparkModelBatchRequestTokens(engine,request_slot);
 	const uint32_t block = engine->cache_block_token_count,position = (uint32_t)lane->sequence_position;
 	const uint32_t trunk_end = request->draft_tree != 0u ? position + 1u + request->draft_trunk_rows : lane->context_token_count;
 	uint32_t digested = request->cache_published_token_count,boundary;
-	for (boundary=(position / block + 1u) * block; boundary<=lane->context_token_count; boundary+=block)
-	{
+	for (boundary=(position / block + 1u) * block; boundary<=lane->context_token_count; boundary+=block) {
 		const uint32_t end = boundary < trunk_end ? boundary : trunk_end;
-		if ( end > digested )
-		{
+		if ( end > digested ) {
 			SparkModelBatchDigestFrame(&context,tokens,position,request->draft_tokens,digested,end);
 			digested = end;
 		}
@@ -3476,17 +2975,13 @@ static void SparkModelBatchVerifyIdentities(
 	}
 }
 
-static uint32_t SparkModelBatchStateTarget(
-	const SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t context_token_count,
-	uint32_t work_kind)
+static uint32_t SparkModelBatchStateTarget(const SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t context_token_count, uint32_t work_kind)
 {
 	uint32_t checkpoint = engine->adapter_descriptor->cache_checkpoint_token_count,target = request->prompt_token_count,next,prompt;
 	if ( work_kind != SPARK_MODEL_SERVING_WORK_KIND_PREFILL || context_token_count >= target )
 		return(context_token_count);
-	if ( checkpoint != 0u )
-	{
+	if ( checkpoint != 0u ) {
 		next = (context_token_count + checkpoint - 1u) / checkpoint * checkpoint;
 		target = next < target ? next : target;
 	}
@@ -3499,15 +2994,8 @@ static uint32_t SparkModelBatchStateTarget(
 	return(target);
 }
 
-static void SparkModelBatchInitializeLane(
-	SparkModelBatchEngine *engine,
-	SparkModelServingLane *lane,
-	uint32_t request_slot,
-	uint64_t sequence_position,
-	uint32_t context_token_count,
-	uint32_t input_token_id,
-	uint32_t flags,
-	uint32_t work_kind)
+static void SparkModelBatchInitializeLane(SparkModelBatchEngine *engine, SparkModelServingLane *lane, uint32_t request_slot,
+	uint64_t sequence_position, uint32_t context_token_count, uint32_t input_token_id, uint32_t flags, uint32_t work_kind)
 {
 	SparkModelBatchRequestState *request;
 	SparkSha256Context publish_context;
@@ -3528,16 +3016,13 @@ static void SparkModelBatchInitializeLane(
 	lane->cache_block_identity_first = engine->scratch_block_identity_count;
 	if ( SparkModelServingWorkKindUsesRows(work_kind) != 0u )
 		lane->sampling = request->sampling;
-	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE )
-		return;
-	if ( SparkModelBatchRequestCarriesPrefix(request) != 0u )
-	{
+	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE ) return;
+	if ( SparkModelBatchRequestCarriesPrefix(request) != 0u ) {
 		lane->flags |= SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PREFIX;
 		lane->cache_prefix_token_count = request->cache_prefix_token_count;
 		lane->cache_prefix_identity = request->cache_prefix_identity;
 	}
-	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && (context_token_count > sequence_position + 1u || engine->building_verify_frame != 0u) )
-	{
+	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && (context_token_count > sequence_position + 1u || engine->building_verify_frame != 0u) ) {
 		SparkModelBatchVerifyIdentities(engine,request,request_slot,lane);
 		return;
 	}
@@ -3548,13 +3033,11 @@ static void SparkModelBatchInitializeLane(
 		!(work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && request->generated_token_count + 1u == request->output_token_budget) )
 		return;
 	publish_token_count = context_token_count;
-	if ( publish_token_count <= request->cache_published_token_count )
-		return;
+	if ( publish_token_count <= request->cache_published_token_count ) return;
 	publish_context = request->cache_published_digest_context;
 	tokens = SparkModelBatchRequestTokens(engine,request_slot);
 	digested = request->cache_published_token_count;
-	for (boundary=((uint32_t)sequence_position / engine->cache_block_token_count + 1u) * engine->cache_block_token_count; boundary<publish_token_count; boundary+=engine->cache_block_token_count)
-	{
+	for (boundary=((uint32_t)sequence_position / engine->cache_block_token_count + 1u) * engine->cache_block_token_count; boundary<publish_token_count; boundary+=engine->cache_block_token_count) {
 		SparkModelBatchDigestTokens(&publish_context,&tokens[digested],boundary - digested);
 		digested = boundary;
 		SparkModelBatchFinalizeIdentity(&publish_context,&engine->scratch_block_identities[engine->scratch_block_identity_count++]);
@@ -3570,15 +3053,12 @@ static void SparkModelBatchInitializeLane(
 	SparkModelBatchFinalizeIdentity(&publish_context,&lane->cache_publish_identity);
 }
 
-static void SparkModelBatchBuildPrefillRows(
-	SparkModelBatchEngine *engine,
-	SparkModelServingSubmission *submission,
-	uint32_t lane_count)
+static void SparkModelBatchBuildPrefillRows(SparkModelBatchEngine *engine,
+	SparkModelServingSubmission *submission, uint32_t lane_count)
 {
 	uint32_t lane,row,source,slot,wave,maximum;
 	maximum = 0u;
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		SparkModelBatchRequestState *request;
 		uint32_t *tokens;
 		slot = engine->scratch_request_slots[lane];
@@ -3590,8 +3070,7 @@ static void SparkModelBatchBuildPrefillRows(
 	}
 	row = 0u;
 	for (lane=0u; lane<lane_count; lane++)
-		for (wave=0u; wave<engine->scratch_prefill_counts[lane]; wave++)
-		{
+		for (wave=0u; wave<engine->scratch_prefill_counts[lane]; wave++) {
 			SparkModelBatchRequestState *request;
 			uint32_t *tokens;
 			slot = engine->scratch_request_slots[lane];
@@ -3609,8 +3088,7 @@ static void SparkModelBatchBuildPrefillRows(
 	submission->new_token_count = row;
 }
 
-typedef struct SparkModelBatchPlan
-{
+typedef struct SparkModelBatchPlan {
 	uint32_t lanes;
 	uint32_t draftable_lanes;
 	uint32_t base_rows;
@@ -3637,8 +3115,7 @@ static uint32_t SparkModelBatchPlanLimits(const SparkModelBatchEngine *engine,ui
 {
 	const uint32_t rows = engine->scratch_row_capacity < engine->adapter_descriptor->max_verify_row_count ? engine->scratch_row_capacity :
 		engine->adapter_descriptor->max_verify_row_count;
-	if ( rows <= lane_count )
-		return(0u);
+	if ( rows <= lane_count ) return(0u);
 	*rows_left = rows - lane_count;
 	*draft_limit = SparkModelServingAdapterCompletionTokenCapacity(engine->adapter_descriptor) / lane_count - 1u;
 	if ( engine->adapter_descriptor->max_speculative_token_count < *draft_limit )
@@ -3646,16 +3123,9 @@ static uint32_t SparkModelBatchPlanLimits(const SparkModelBatchEngine *engine,ui
 	return(1u);
 }
 
-static uint32_t SparkModelBatchExtendModelDraft(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchPlan *plan,
-	SparkModelBatchRequestState *request,
-	const uint32_t *tokens,
-	uint32_t position,
-	uint32_t drafts,
-	uint32_t limit,
-	float all_accepted,
-	float wait_ns)
+static uint32_t SparkModelBatchExtendModelDraft(SparkModelBatchEngine *engine,
+	const SparkModelBatchPlan *plan, SparkModelBatchRequestState *request, const uint32_t *tokens, uint32_t position,
+	uint32_t drafts, uint32_t limit, float all_accepted, float wait_ns)
 {
 	SparkSpeculationLookupMatch match;
 	const SparkSpeculationHazard *engine_hazard,*request_hazard;
@@ -3669,19 +3139,16 @@ static uint32_t SparkModelBatchExtendModelDraft(
 			SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&match) != SPARK_STATUS_OK || match.match_length < SPARK_MODEL_BATCH_MODEL_DRAFT_EXT_MIN_LOOKUP_MATCH )
 		return(0u);
 	distance = position + drafts - match.source_end;
-	if ( distance == 0u )
-		return(0u);
+	if ( distance == 0u ) return(0u);
 	available = limit - drafts;
 	if ( SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 1u > drafts && SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 1u - drafts < available )
 		available = SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 1u - drafts;
 	if ( SPARK_SPECULATION_FRAME_MAX_DRAFTS - drafts < available )
 		available = SPARK_SPECULATION_FRAME_MAX_DRAFTS - drafts;
-	for (index=0u; index<available; index++)
-	{
+	for (index=0u; index<available; index++) {
 		const uint32_t src = match.source_end + 1u + (index % distance);
 		const uint32_t tok = src <= position ? tokens[src] : request->draft_tokens[src - (position + 1u)];
-		if ( SparkModelBatchTokenIsStop(engine,request,tok) != 0u )
-		{
+		if ( SparkModelBatchTokenIsStop(engine,request,tok) != 0u ) {
 			available = index;
 			break;
 		}
@@ -3691,26 +3158,21 @@ static uint32_t SparkModelBatchExtendModelDraft(
 	request_hazard = &request->draft_hazards[match_class];
 	cost = SparkModelBatchPlanFrameCost(engine,plan,drafts + 1u,context,token_ns,wait_ns);
 	best_rate = cost > 0.0f ? (plan->base_tokens + request->draft_expected) / cost : 0.0f;
-	for (index=1u; index<=available; index++)
-	{
+	for (index=1u; index<=available; index++) {
 		float rate;
-		if ( SparkModelBatchPlanOverCap(engine,plan,drafts + index + 1u,context) != 0u )
-			break;
+		if ( SparkModelBatchPlanOverCap(engine,plan,drafts + index + 1u,context) != 0u ) break;
 		survival *= 1.0f - SparkSpeculationHazardAt(engine_hazard,request_hazard,SparkSpeculationFrameDepthBucket(index));
 		gain += survival;
 		cost = SparkModelBatchPlanFrameCost(engine,plan,drafts + index + 1u,context,token_ns,wait_ns);
 		rate = cost > 0.0f ? (plan->base_tokens + request->draft_expected + all_accepted * gain) / cost : 0.0f;
-		if ( rate > best_rate )
-		{
+		if ( rate > best_rate ) {
 			best_rate = rate;
 			best_gain = gain;
 			extension = index;
 		}
 	}
-	if ( extension == 0u )
-		return(0u);
-	for (index=0u; index<extension; index++)
-	{
+	if ( extension == 0u ) return(0u);
+	for (index=0u; index<extension; index++) {
 		const uint32_t src = match.source_end + 1u + (index % distance);
 		request->draft_tokens[drafts + index] = src <= position ? tokens[src] : request->draft_tokens[src - (position + 1u)];
 	}
@@ -3731,8 +3193,7 @@ static uint32_t SparkModelBatchDraftCurrent(const SparkModelBatchEngine *engine,
 static SparkModelBatchDraftAnswer *SparkModelBatchFindDraftAnswer(SparkModelBatchEngine *engine,const SparkModelBatchRequestState *request,uint32_t slot,uint32_t position)
 {
 	uint32_t index;
-	for (index=0u; index<SPARK_MODEL_BATCH_MODEL_DRAFT_CACHE; index++)
-	{
+	for (index=0u; index<SPARK_MODEL_BATCH_MODEL_DRAFT_CACHE; index++) {
 		SparkModelBatchDraftAnswer *answer = &engine->draft_answers[index];
 		if ( answer->held != 0u && answer->slot == slot && answer->request_id == request->request_id && answer->generation == request->generation && answer->position == position )
 			return(answer);
@@ -3744,13 +3205,11 @@ static SparkModelBatchDraftAnswer *SparkModelBatchClaimDraftAnswer(SparkModelBat
 {
 	SparkModelBatchDraftAnswer *chosen = 0;
 	uint32_t index,rank,best = 0u;
-	for (index=0u; index<SPARK_MODEL_BATCH_MODEL_DRAFT_CACHE; index++)
-	{
+	for (index=0u; index<SPARK_MODEL_BATCH_MODEL_DRAFT_CACHE; index++) {
 		SparkModelBatchDraftAnswer *answer = &engine->draft_answers[index];
 		rank = answer->held == 0u ? 3u : answer->slot == slot ? 4u :
 			SparkModelBatchDraftCurrent(engine,answer->slot,answer->request_id,answer->generation,answer->position) == 0u ? 2u : 1u;
-		if ( rank > best || (rank == best && answer->collected_ns < chosen->collected_ns) )
-		{
+		if ( rank > best || (rank == best && answer->collected_ns < chosen->collected_ns) ) {
 			best = rank;
 			chosen = answer;
 		}
@@ -3774,8 +3233,7 @@ static SparkModelBatchDraftAsk *SparkModelBatchDraftAskAt(SparkModelBatchEngine 
 static uint32_t SparkModelBatchHasDraftAsk(const SparkModelBatchEngine *engine,const SparkModelBatchRequestState *request,uint32_t slot,uint32_t position)
 {
 	uint32_t offset;
-	for (offset=0u; offset<engine->draft_ask_count; offset++)
-	{
+	for (offset=0u; offset<engine->draft_ask_count; offset++) {
 		const SparkModelBatchDraftAsk *ask = &engine->draft_asks[(engine->draft_ask_head + offset) % SPARK_MODEL_BATCH_MODEL_DRAFT_LANES];
 		if ( ask->slot == slot && ask->request_id == request->request_id && ask->generation == request->generation && ask->position == position )
 			return(1u);
@@ -3786,8 +3244,7 @@ static uint32_t SparkModelBatchHasDraftAsk(const SparkModelBatchEngine *engine,c
 static uint32_t SparkModelBatchAnyDraftAskCurrent(const SparkModelBatchEngine *engine)
 {
 	uint32_t offset;
-	for (offset=0u; offset<engine->draft_ask_count; offset++)
-	{
+	for (offset=0u; offset<engine->draft_ask_count; offset++) {
 		const SparkModelBatchDraftAsk *ask = &engine->draft_asks[(engine->draft_ask_head + offset) % SPARK_MODEL_BATCH_MODEL_DRAFT_LANES];
 		if ( SparkModelBatchDraftCurrent(engine,ask->slot,ask->request_id,ask->generation,ask->position) != 0u )
 			return(1u);
@@ -3802,12 +3259,8 @@ static void SparkModelBatchPopDraftAsk(SparkModelBatchEngine *engine)
 	engine->draft_ask_count--;
 }
 
-static void SparkModelBatchSettleDraft(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchDraftAsk *ask,
-	SparkModelBatchDraftAnswer *answer,
-	SparkStatus status,
-	uint32_t server_status,
+static void SparkModelBatchSettleDraft(SparkModelBatchEngine *engine,
+	const SparkModelBatchDraftAsk *ask, SparkModelBatchDraftAnswer *answer, SparkStatus status, uint32_t server_status,
 	uint32_t node_count)
 {
 	const uint64_t now = SparkMonotonicNs();
@@ -3816,8 +3269,7 @@ static void SparkModelBatchSettleDraft(
 	const uint64_t step_ns = now > tick ? now - tick : 0u;
 	SparkModelBatchRequestState *request;
 	engine->draft_wave_tick_ns = now;
-	if ( SparkModelBatchDraftCurrent(engine,ask->slot,ask->request_id,ask->generation,ask->position) == 0u )
-	{
+	if ( SparkModelBatchDraftCurrent(engine,ask->slot,ask->request_id,ask->generation,ask->position) == 0u ) {
 		engine->model_draft_abandoned++;
 		return;
 	}
@@ -3835,13 +3287,11 @@ static void SparkModelBatchSettleDraft(
 	answer->usable = status == SPARK_STATUS_OK ? 1u : 0u;
 	answer->declined = 0u;
 	answer->wait_ns = request->model_wait_ns;
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		request->model_failure_tokens = 0u;
 		return;
 	}
-	if ( server_status == SPARK_DRAFT_BRIDGE_SERVER_STATUS_UNAVAILABLE )
-	{
+	if ( server_status == SPARK_DRAFT_BRIDGE_SERVER_STATUS_UNAVAILABLE ) {
 		engine->model_draft_unavailable++;
 		SparkModelBatchModelBackoff(engine,request);
 		return;
@@ -3853,16 +3303,14 @@ static void SparkModelBatchSettleDraft(
 
 static void SparkModelBatchCollectDraft(SparkModelBatchEngine *engine)
 {
-	while ( engine->draft_ask_count != 0u )
-	{
+	while ( engine->draft_ask_count != 0u ) {
 		SparkModelBatchDraftAsk ask;
 		SparkModelBatchDraftAnswer *answer = 0;
 		SparkDraftBridgeNode *destination;
 		SparkDraftBridgeProposalInfo info;
 		SparkStatus status;
 		uint32_t count = 0u,current;
-		if ( SparkModelBatchAnyDraftAskCurrent(engine) == 0u )
-		{
+		if ( SparkModelBatchAnyDraftAskCurrent(engine) == 0u ) {
 			SparkDraftBridgeCancel(engine->draft_bridge);
 			engine->model_draft_abandoned += engine->draft_ask_count;
 			engine->draft_ask_count = 0u;
@@ -3873,23 +3321,18 @@ static void SparkModelBatchCollectDraft(SparkModelBatchEngine *engine)
 		}
 		ask = *SparkModelBatchDraftAskAt(engine,0u);
 		current = SparkModelBatchDraftCurrent(engine,ask.slot,ask.request_id,ask.generation,ask.position);
-		if ( current != 0u )
-		{
+		if ( current != 0u ) {
 			answer = SparkModelBatchClaimDraftAnswer(engine,ask.slot);
 			destination = answer->nodes;
-		}
-		else
+		} else
 			destination = engine->draft_discard_nodes;
 		memset(&info,0,sizeof(info));
 		status = SparkDraftBridgeReply(engine->draft_bridge,destination,&count,&info);
-		if ( status == SPARK_STATUS_PENDING )
-			return;
+		if ( status == SPARK_STATUS_PENDING ) return;
 		SparkModelBatchPopDraftAsk(engine);
 		SparkModelBatchSettleDraft(engine,&ask,answer,status,info.server_status,count);
-		if ( engine->draft_ask_count != 0u && SparkDraftBridgePoll(engine->draft_bridge,0,0,0) == 0u )
-		{
-			while ( engine->draft_ask_count != 0u )
-			{
+		if ( engine->draft_ask_count != 0u && SparkDraftBridgePoll(engine->draft_bridge,0,0,0) == 0u ) {
+			while ( engine->draft_ask_count != 0u ) {
 				SparkModelBatchDraftAsk dropped = *SparkModelBatchDraftAskAt(engine,0u);
 				SparkModelBatchPopDraftAsk(engine);
 				SparkModelBatchSettleDraft(engine,&dropped,SparkModelBatchClaimDraftAnswer(engine,dropped.slot),status,0u,0u);
@@ -3900,14 +3343,9 @@ static void SparkModelBatchCollectDraft(SparkModelBatchEngine *engine)
 	engine->draft_wave_tick_ns = 0u;
 }
 
-static void SparkModelBatchAskDraft(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t slot,
-	const uint32_t *tokens,
-	uint32_t position,
-	uint32_t depth,
-	uint32_t node_capacity)
+static void SparkModelBatchAskDraft(SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t slot, const uint32_t *tokens, uint32_t position,
+	uint32_t depth, uint32_t node_capacity)
 {
 	SparkModelBatchDraftAsk ask;
 	SparkStatus status;
@@ -3918,18 +3356,15 @@ static void SparkModelBatchAskDraft(
 	ask.position = position;
 	ask.started_ns = now;
 	ask.open = 1u;
-	if ( engine->draft_ask_count >= SPARK_MODEL_BATCH_MODEL_DRAFT_LANES )
-		return;
+	if ( engine->draft_ask_count >= SPARK_MODEL_BATCH_MODEL_DRAFT_LANES ) return;
 	status = SparkDraftBridgeEnqueueTree(engine->draft_bridge,SPARK_MODEL_BATCH_MODEL_DRAFT_SPECULATOR,request->sequence_id,request->generation,position,
 		tokens[position],tokens,position + 1u,0,0u,depth,engine->draft_wait_ms,depth,
 		request->sampling.inverse_temperature != 0.0f ? &request->sampling : 0,node_capacity);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkModelBatchSettleDraft(engine,&ask,SparkModelBatchClaimDraftAnswer(engine,slot),status,0u,0u);
 		return;
 	}
-	if ( engine->draft_ask_count == 0u )
-	{
+	if ( engine->draft_ask_count == 0u ) {
 		engine->draft_wave_started_ns = now;
 		engine->draft_wave_tick_ns = now;
 	}
@@ -3937,34 +3372,23 @@ static void SparkModelBatchAskDraft(
 	engine->draft_ask_count++;
 }
 
-static SparkModelBatchDraftAnswer *SparkModelBatchObtainDraft(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t slot,
-	const uint32_t *tokens,
-	uint32_t position,
-	uint32_t depth,
-	uint32_t node_capacity)
+static SparkModelBatchDraftAnswer *SparkModelBatchObtainDraft(SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t slot, const uint32_t *tokens, uint32_t position,
+	uint32_t depth, uint32_t node_capacity)
 {
 	SparkModelBatchCollectDraft(engine);
 	if ( SparkModelBatchFindDraftAnswer(engine,request,slot,position) == 0 &&
 		SparkModelBatchHasDraftAsk(engine,request,slot,position) == 0u &&
-		engine->draft_ask_count < SPARK_MODEL_BATCH_MODEL_DRAFT_LANES )
-	{
+		engine->draft_ask_count < SPARK_MODEL_BATCH_MODEL_DRAFT_LANES ) {
 		SparkModelBatchAskDraft(engine,request,slot,tokens,position,depth,node_capacity);
 		SparkModelBatchCollectDraft(engine);
 	}
 	return(SparkModelBatchFindDraftAnswer(engine,request,slot,position));
 }
 
-static uint32_t SparkModelBatchPlanModelDraft(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchPlan *plan,
-	SparkModelBatchRequestState *request,
-	uint32_t slot,
-	const uint32_t *tokens,
-	uint32_t position,
-	uint32_t limit)
+static uint32_t SparkModelBatchPlanModelDraft(SparkModelBatchEngine *engine,
+	const SparkModelBatchPlan *plan, SparkModelBatchRequestState *request, uint32_t slot, const uint32_t *tokens,
+	uint32_t position, uint32_t limit)
 {
 	SparkModelBatchDraftAnswer *answer;
 	const SparkDraftBridgeNode *nodes;
@@ -3975,21 +3399,18 @@ static uint32_t SparkModelBatchPlanModelDraft(
 	engine->draft_node_count = 0u;
 	engine->draft_trunk_nodes[0] = 0u;
 	answer = SparkModelBatchFindDraftAnswer(engine,request,slot,position);
-	if ( answer == 0 )
-	{
+	if ( answer == 0 ) {
 		if ( depth == 0u || request->generated_token_count < request->model_backoff_until ||
 			!(SparkModelBatchBaselineStepCost(engine,plan->lanes,position + 1u > plan->context ? position + 1u : plan->context) > 0.0f) )
 			return(0u);
 		answer = SparkModelBatchObtainDraft(engine,request,slot,tokens,position,depth,node_capacity);
-		if ( answer == 0 )
-		{
+		if ( answer == 0 ) {
 			engine->decode_awaits_draft = 1u;
 			return(0u);
 		}
 	}
 	request->trace_draft_wait_ns = answer->wait_ns;
-	if ( answer->usable == 0u || depth == 0u )
-		return(0u);
+	if ( answer->usable == 0u || depth == 0u ) return(0u);
 	nodes = answer->nodes;
 	count = answer->node_count;
 	engine->draft_nodes = nodes;
@@ -4001,15 +3422,13 @@ static uint32_t SparkModelBatchPlanModelDraft(
 		float best_rate = 0.0f, best_gain = 0.0f, drafted = 0.0f, reach = 1.0f, batch_wait;
 		wait_ns = engine->model_draft_rounds != 0u ? (float)engine->model_draft_wait_us * 1000.0f / (float)engine->model_draft_rounds : 0.0f;
 		batch_wait = plan->wave_wait_ns > 0.0f ? plan->wave_wait_ns : (float)batch_lanes * wait_ns;
-		for (index=1u; index<=depth; index++)
-		{
+		for (index=1u; index<=depth; index++) {
 			float cost,rate;
 			uint32_t child;
 			for (child=node + 1u; child<count && (nodes[child].parent_index != node || nodes[child].depth != index); child++)
 				;
 			if ( child >= count || !(nodes[child].score >= engine->draft_min_confidence) ||
-				SparkModelBatchTokenIsStop(engine,request,nodes[child].token_id) != 0u ||
-				(batch_lanes != 0u ?
+				SparkModelBatchTokenIsStop(engine,request,nodes[child].token_id) != 0u || (batch_lanes != 0u ?
 					(plan->cost_cap_ns != 0.0f && SparkSpeculationFrameBatchCost(&engine->frame_model,plan->lanes,plan->lanes + batch_lanes * index,context) > plan->cost_cap_ns) :
 					SparkModelBatchPlanOverCap(engine,plan,index + 1u,context) != 0u) )
 				break;
@@ -4020,19 +3439,15 @@ static uint32_t SparkModelBatchPlanModelDraft(
 			reach = SparkSpeculationFrameReach(reach,path,engine->model_depth_observed[index - 1u],engine->model_depth_predicted[index - 1u],SPARK_MODEL_BATCH_MODEL_DRAFT_PRIOR);
 			drafted += reach;
 			request->draft_tokens[index - 1u] = nodes[child].token_id;
-			if ( batch_lanes != 0u )
-			{
+			if ( batch_lanes != 0u ) {
 				cost = SparkSpeculationFrameBatchCost(&engine->frame_model,plan->lanes,plan->lanes + batch_lanes * index,context);
 				cost = (cost > token_ns ? cost : token_ns) + batch_wait;
 				rate = cost > 0.0f ? ((float)(plan->lanes - batch_lanes) + (float)batch_lanes * (1.0f + drafted)) / cost : 0.0f;
-			}
-			else
-			{
+			} else {
 				cost = SparkModelBatchPlanFrameCost(engine,plan,index + 1u,context,token_ns,plan->base_wait_ns + wait_ns);
 				rate = cost > 0.0f ? (plan->base_tokens + 1.0f + drafted) / cost : 0.0f;
 			}
-			if ( rate > best_rate )
-			{
+			if ( rate > best_rate ) {
 				best_rate = rate;
 				best_gain = drafted;
 				drafts = index;
@@ -4042,22 +3457,17 @@ static uint32_t SparkModelBatchPlanModelDraft(
 		}
 		if ( best_gain < SPARK_MODEL_BATCH_MODEL_DRAFT_MIN_GAIN )
 			drafts = 0u;
-		if ( batch_lanes != 0u )
-		{
+		if ( batch_lanes != 0u ) {
 			const float plain_ns = token_ns > 0.0f ? token_ns : SparkSpeculationFrameBatchCost(&engine->frame_model,plan->lanes,plan->lanes,context);
 			if ( plain_ns > 0.0f && best_rate * plain_ns <= (float)plan->lanes )
 				drafts = 0u;
-		}
-		else if ( plan->base_rows != 0u && best_rate * SparkModelBatchPlanFrameCost(engine,plan,1u,context,token_ns,plan->base_wait_ns) <= plan->base_tokens + 1.0f )
+		} else if ( plan->base_rows != 0u && best_rate * SparkModelBatchPlanFrameCost(engine,plan,1u,context,token_ns,plan->base_wait_ns) <= plan->base_tokens + 1.0f )
 			drafts = 0u;
 	}
-	if ( drafts == 0u )
-	{
-		if ( answer->declined != 0u )
-			return(0u);
+	if ( drafts == 0u ) {
+		if ( answer->declined != 0u ) return(0u);
 		answer->declined = 1u;
-		for (index=0u; index<SPARK_MODEL_RESIDENT_DRAFT_MAX_DEPTH; index++)
-		{
+		for (index=0u; index<SPARK_MODEL_RESIDENT_DRAFT_MAX_DEPTH; index++) {
 			engine->model_depth_predicted[index] *= SPARK_MODEL_BATCH_MODEL_DRAFT_CALIBRATION_DECAY;
 			engine->model_depth_observed[index] *= SPARK_MODEL_BATCH_MODEL_DRAFT_CALIBRATION_DECAY;
 		}
@@ -4074,12 +3484,9 @@ static uint32_t SparkModelBatchPlanModelDraft(
 	return(drafts + SparkModelBatchExtendModelDraft(engine,plan,request,tokens,position,drafts,limit,all_accepted,plan->base_wait_ns + wait_ns));
 }
 
-static SparkStatus SparkModelBatchTreeLayout(
-	const SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	const uint32_t *tokens,
-	uint32_t position,
-	SparkSpeculationTreeLayout *layout)
+static SparkStatus SparkModelBatchTreeLayout(const SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, const uint32_t *tokens,
+	uint32_t position, SparkSpeculationTreeLayout *layout)
 {
 	uint32_t node_tokens[SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE],row;
 	if ( request->draft_count >= SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE )
@@ -4090,15 +3497,11 @@ static SparkStatus SparkModelBatchTreeLayout(
 	return(SparkSpeculationTreeLayoutBuild(request->draft_parent_rows,node_tokens,request->draft_count + 1u,position,engine->tree_slot_grain,layout));
 }
 
-static uint32_t SparkModelBatchTreeFits(
-	const SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	const uint32_t *tokens,
-	uint32_t position)
+static uint32_t SparkModelBatchTreeFits(const SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, const uint32_t *tokens, uint32_t position)
 {
 	SparkSpeculationTreeLayout layout;
-	if ( SparkModelBatchTreeLayout(engine,request,tokens,position,&layout) != SPARK_STATUS_OK )
-		return(0u);
+	if ( SparkModelBatchTreeLayout(engine,request,tokens,position,&layout) != SPARK_STATUS_OK ) return(0u);
 	return(layout.context <= engine->context_tokens && layout.context - position - 1u <= SPARK_MODEL_BATCH_TREE_MAX_EXTENT ? 1u : 0u);
 }
 
@@ -4111,22 +3514,11 @@ static uint32_t SparkModelBatchTreeHasChildToken(const SparkModelBatchRequestSta
 	return(0u);
 }
 
-static uint32_t SparkModelBatchTreeAddBranch(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchPlan *plan,
-	SparkModelBatchRequestState *request,
-	const uint32_t *tokens,
-	uint32_t position,
-	uint32_t parent_row,
-	uint32_t fork_depth,
-	uint32_t depth_cap,
-	uint32_t node_budget,
-	const uint32_t *branch_tokens,
-	const float *survival,
-	uint32_t available,
-	uint32_t frame_class,
-	float token_ns,
-	float wait_ns)
+static uint32_t SparkModelBatchTreeAddBranch(SparkModelBatchEngine *engine,
+	const SparkModelBatchPlan *plan, SparkModelBatchRequestState *request, const uint32_t *tokens, uint32_t position,
+	uint32_t parent_row, uint32_t fork_depth, uint32_t depth_cap, uint32_t node_budget,
+	const uint32_t *branch_tokens, const float *survival, uint32_t available, uint32_t frame_class,
+	float token_ns, float wait_ns)
 {
 	const uint32_t context = position + 1u > plan->context ? position + 1u : plan->context;
 	const uint32_t saved_count = request->draft_count;
@@ -4140,33 +3532,27 @@ static uint32_t SparkModelBatchTreeAddBranch(
 		available = depth_cap - fork_depth + 1u;
 	cost = SparkModelBatchPlanFrameCost(engine,plan,saved_count + 1u,context,token_ns,wait_ns);
 	best_rate = cost > 0.0f ? SparkSpeculationFrameScore((plan->base_tokens + request->draft_expected) / cost,cost,token_ns,plan->lanes) : 0.0f;
-	for (index=1u; index<=available; index++)
-	{
+	for (index=1u; index<=available; index++) {
 		float score;
-		if ( SparkModelBatchPlanOverCap(engine,plan,saved_count + index + 1u,context) != 0u )
-			break;
+		if ( SparkModelBatchPlanOverCap(engine,plan,saved_count + index + 1u,context) != 0u ) break;
 		gain += survival[index - 1u];
 		cost = SparkModelBatchPlanFrameCost(engine,plan,saved_count + index + 1u,context,token_ns,wait_ns);
 		score = cost > 0.0f ? SparkSpeculationFrameScore((plan->base_tokens + request->draft_expected + gain) / cost,cost,token_ns,plan->lanes) : 0.0f;
-		if ( score > best_rate )
-		{
+		if ( score > best_rate ) {
 			best_rate = score;
 			best_gain = gain;
 			chosen = index;
 		}
 	}
-	if ( chosen == 0u || best_gain < SPARK_MODEL_BATCH_TREE_MIN_GAIN )
-		return(0u);
-	for (index=0u; index<chosen; index++)
-	{
+	if ( chosen == 0u || best_gain < SPARK_MODEL_BATCH_TREE_MIN_GAIN ) return(0u);
+	for (index=0u; index<chosen; index++) {
 		const uint32_t row = saved_count + 1u + index;
 		request->draft_tokens[row - 1u] = branch_tokens[index];
 		request->draft_parent_rows[row] = index == 0u ? parent_row : row - 1u;
 		request->draft_node_classes[row] = frame_class;
 	}
 	request->draft_count = saved_count + chosen;
-	if ( SparkModelBatchTreeFits(engine,request,tokens,position) == 0u )
-	{
+	if ( SparkModelBatchTreeFits(engine,request,tokens,position) == 0u ) {
 		request->draft_count = saved_count;
 		return(0u);
 	}
@@ -4175,16 +3561,9 @@ static uint32_t SparkModelBatchTreeAddBranch(
 	return(chosen);
 }
 
-static uint32_t SparkModelBatchPlanBranches(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchPlan *plan,
-	SparkModelBatchRequestState *request,
-	const uint32_t *tokens,
-	uint32_t position,
-	uint32_t depth_cap,
-	uint32_t node_budget,
-	const SparkSpeculationLookupMatch *ranked_matches,
-	uint32_t ranked_count,
+static uint32_t SparkModelBatchPlanBranches(SparkModelBatchEngine *engine,
+	const SparkModelBatchPlan *plan, SparkModelBatchRequestState *request, const uint32_t *tokens, uint32_t position,
+	uint32_t depth_cap, uint32_t node_budget, const SparkSpeculationLookupMatch *ranked_matches, uint32_t ranked_count,
 	uint32_t ranked_valid)
 {
 	SparkSpeculationLookupMatch matches[SPARK_MODEL_BATCH_TREE_LOOKUP_ALTERNATES + 1u];
@@ -4204,11 +3583,9 @@ static uint32_t SparkModelBatchPlanBranches(
 	float token_ns,wait_ns;
 	request->draft_tree = 0u;
 	request->draft_trunk_rows = trunk;
-	if ( trunk == 0u )
-		return(0u);
+	if ( trunk == 0u ) return(0u);
 	request->draft_parent_rows[0] = SPARK_SPECULATION_TREE_FRAME_NO_ROW;
-	for (row=1u; row<=trunk; row++)
-	{
+	for (row=1u; row<=trunk; row++) {
 		request->draft_parent_rows[row] = row - 1u;
 		request->draft_node_classes[row] = row <= model_rows ? SparkSpeculationFrameModelClass(sampled) :
 			(model_rows != 0u ? SparkSpeculationFrameClass(request->draft_match,sampled) : request->draft_class);
@@ -4223,29 +3600,24 @@ static uint32_t SparkModelBatchPlanBranches(
 	branch_cap = block_remaining - 2u < depth_cap ? block_remaining - 2u : depth_cap;
 	wait_ns = model_rows != 0u && engine->model_draft_rounds != 0u ? (float)engine->model_draft_wait_us * 1000.0f / (float)engine->model_draft_rounds : 0.0f;
 	trunk_survival[0] = 1.0f;
-	for (row=1u; row<=trunk; row++)
-	{
+	for (row=1u; row<=trunk; row++) {
 		if ( row <= model_rows )
 			trunk_survival[row] = SparkSpeculationFrameReach(trunk_survival[row - 1u],request->draft_path[row - 1u],
 				engine->model_depth_observed[row - 1u],engine->model_depth_predicted[row - 1u],SPARK_MODEL_BATCH_MODEL_DRAFT_PRIOR);
-		else
-		{
+		else {
 			const uint32_t frame_class = request->draft_node_classes[row];
 			const uint32_t depth_index = model_rows != 0u ? row - model_rows : row;
 			const float factor = 1.0f - SparkSpeculationHazardAt(&engine->frame_model.classes[frame_class],&request->draft_hazards[frame_class],SparkSpeculationFrameDepthBucket(depth_index));
 			trunk_survival[row] = trunk_survival[row - 1u] * (factor < 1.0f ? factor : 1.0f);
 		}
 	}
-	if ( ranked_valid != 0u )
-	{
+	if ( ranked_valid != 0u ) {
 		active_matches = ranked_matches;
 		match_count = ranked_count;
-	}
-	else if ( SparkSpeculationLookupIndexFindRanked(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,matches,
+	} else if ( SparkSpeculationLookupIndexFindRanked(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,matches,
 			SPARK_MODEL_BATCH_TREE_LOOKUP_ALTERNATES + 1u,&match_count) != SPARK_STATUS_OK )
 		match_count = 0u;
-	for (candidate=0u; candidate<match_count && branches<SPARK_MODEL_BATCH_TREE_BRANCHES; candidate++)
-	{
+	for (candidate=0u; candidate<match_count && branches<SPARK_MODEL_BATCH_TREE_BRANCHES; candidate++) {
 		const SparkSpeculationLookupMatch *match = &active_matches[candidate];
 		const uint32_t frame_class = SparkSpeculationFrameClass(match->match_length,sampled);
 		const uint32_t distance = position - match->source_end;
@@ -4255,25 +3627,20 @@ static uint32_t SparkModelBatchPlanBranches(
 			continue;
 		for (fork=0u; fork<trunk && tokens[match->source_end + 1u + (fork % distance)] == request->draft_tokens[fork]; fork++)
 			;
-		if ( fork >= trunk || fork + 1u > branch_cap )
-			continue;
+		if ( fork >= trunk || fork + 1u > branch_cap ) continue;
 		usable = branch_cap - fork;
-		for (index=0u; index<usable; index++)
-		{
+		for (index=0u; index<usable; index++) {
 			const uint32_t tok = tokens[match->source_end + 1u + ((fork + index) % distance)];
-			if ( SparkModelBatchTokenIsStop(engine,request,tok) != 0u )
-			{
+			if ( SparkModelBatchTokenIsStop(engine,request,tok) != 0u ) {
 				usable = index;
 				break;
 			}
 			branch_tokens[index] = tok;
 		}
-		if ( usable == 0u )
-			continue;
+		if ( usable == 0u ) continue;
 		s_fork = 1.0f - SparkSpeculationHazardAt(&engine->frame_model.classes[frame_class],&request->draft_hazards[frame_class],SparkSpeculationFrameDepthBucket(fork + 1u));
 		path = (trunk_survival[fork] - trunk_survival[fork + 1u]) * s_fork;
-		if ( model_rows == 0u && request->draft_match != 0u && engine->frame_model.classes[frame_class].frames != 0u )
-		{
+		if ( model_rows == 0u && request->draft_match != 0u && engine->frame_model.classes[frame_class].frames != 0u ) {
 			const float weight = (float)match->match_length / (float)(request->draft_match + match->match_length);
 			const float alt_floor = trunk_survival[fork] * weight * s_fork * 0.5f / (float)(branches + 1u);
 			if ( alt_floor > path )
@@ -4282,21 +3649,18 @@ static uint32_t SparkModelBatchPlanBranches(
 				path = trunk_survival[fork] * 0.5f;
 		}
 		survival[0] = path;
-		for (index=1u; index<usable; index++)
-		{
+		for (index=1u; index<usable; index++) {
 			path *= 1.0f - SparkSpeculationHazardAt(&engine->frame_model.classes[frame_class],&request->draft_hazards[frame_class],SparkSpeculationFrameDepthBucket(fork + 1u + index));
 			survival[index] = path;
 		}
 		if ( SparkModelBatchTreeAddBranch(engine,plan,request,tokens,position,fork,fork + 1u,branch_cap,node_budget,branch_tokens,survival,usable,frame_class,token_ns,wait_ns) != 0u )
 			branches++;
 	}
-	for (node=1u; node<engine->draft_node_count && branches<SPARK_MODEL_BATCH_TREE_BRANCHES; node++)
-	{
+	for (node=1u; node<engine->draft_node_count && branches<SPARK_MODEL_BATCH_TREE_BRANCHES; node++) {
 		const uint32_t node_depth = engine->draft_nodes[node].depth;
 		uint32_t depth,trunk_node,trunk_child,current = node,usable = 0u;
 		float raw_path,reach;
-		if ( node_depth == 0u || node_depth > model_rows )
-			continue;
+		if ( node_depth == 0u || node_depth > model_rows ) continue;
 		depth = node_depth - 1u;
 		trunk_node = engine->draft_trunk_nodes[depth];
 		trunk_child = engine->draft_trunk_nodes[depth + 1u];
@@ -4305,8 +3669,7 @@ static uint32_t SparkModelBatchPlanBranches(
 			continue;
 		raw_path = depth == 0u ? 1.0f : request->draft_path[depth - 1u];
 		reach = trunk_survival[depth];
-		while ( usable < SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u && depth + 1u + usable <= branch_cap )
-		{
+		while ( usable < SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u && depth + 1u + usable <= branch_cap ) {
 			const uint32_t d = depth + 1u + usable;
 			const float score = engine->draft_nodes[current].score < 1.0f ? engine->draft_nodes[current].score : 1.0f;
 			uint32_t child;
@@ -4332,11 +3695,8 @@ static uint32_t SparkModelBatchPlanBranches(
 	return(request->draft_count - trunk);
 }
 
-static uint32_t SparkModelBatchLaneDraftLimit(
-	const SparkModelBatchEngine *engine,
-	const SparkModelBatchRequestState *request,
-	uint32_t draft_limit,
-	uint32_t *position_out)
+static uint32_t SparkModelBatchLaneDraftLimit(const SparkModelBatchEngine *engine,
+	const SparkModelBatchRequestState *request, uint32_t draft_limit, uint32_t *position_out)
 {
 	uint32_t position,limit,checkpoint_remaining;
 	if ( engine->verify_capable == 0u || request->sampling.logprobs != 0u || request->drafts_disabled != 0u || draft_limit == 0u )
@@ -4345,15 +3705,12 @@ static uint32_t SparkModelBatchLaneDraftLimit(
 	limit = draft_limit;
 	if ( request->output_token_budget - request->generated_token_count - 1u < limit )
 		limit = request->output_token_budget - request->generated_token_count - 1u;
-	if ( engine->context_tokens < position + 2u )
-		return(0u);
+	if ( engine->context_tokens < position + 2u ) return(0u);
 	if ( engine->context_tokens - position - 2u < limit )
 		limit = engine->context_tokens - position - 2u;
-	if ( engine->adapter_descriptor->cache_checkpoint_token_count != 0u )
-	{
+	if ( engine->adapter_descriptor->cache_checkpoint_token_count != 0u ) {
 		checkpoint_remaining = engine->adapter_descriptor->cache_checkpoint_token_count - position % engine->adapter_descriptor->cache_checkpoint_token_count;
-		if ( checkpoint_remaining < 2u )
-			return(0u);
+		if ( checkpoint_remaining < 2u ) return(0u);
 		if ( checkpoint_remaining - 2u < limit )
 			limit = checkpoint_remaining - 2u;
 	}
@@ -4362,12 +3719,8 @@ static uint32_t SparkModelBatchLaneDraftLimit(
 	return(limit);
 }
 
-static uint32_t SparkModelBatchPlanDraft(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchPlan *shared,
-	SparkModelBatchRequestState *request,
-	uint32_t slot,
-	uint32_t draft_limit)
+static uint32_t SparkModelBatchPlanDraft(SparkModelBatchEngine *engine,
+	const SparkModelBatchPlan *shared, SparkModelBatchRequestState *request, uint32_t slot, uint32_t draft_limit)
 {
 	SparkSpeculationLookupMatch match,ranked[SPARK_MODEL_BATCH_TREE_LOOKUP_ALTERNATES + 1u];
 	SparkSpeculationFrameRequest frame;
@@ -4379,38 +3732,30 @@ static uint32_t SparkModelBatchPlanDraft(
 	request->draft_tree = 0u;
 	request->trace_draft_wait_ns = 0.0f;
 	limit = SparkModelBatchLaneDraftLimit(engine,request,draft_limit,&position);
-	if ( limit == 0u )
-		return(0u);
+	if ( limit == 0u ) return(0u);
 	depth_cap = limit;
-	if ( request->priority < engine->served_priority )
-	{
+	if ( request->priority < engine->served_priority ) {
 		const float chain = 8.0f * SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u > plan.context ? position + 1u : plan.context);
 		if ( chain != 0.0f && (plan.cost_cap_ns == 0.0f || chain < plan.cost_cap_ns) )
 			plan.cost_cap_ns = chain;
 	}
-	if ( engine->tree_capable != 0u && plan.lanes == 1u && request->sampling.logprobs == 0u )
-	{
+	if ( engine->tree_capable != 0u && plan.lanes == 1u && request->sampling.logprobs == 0u ) {
 		ranked_valid = 1u;
 		if ( SparkSpeculationLookupIndexFindRanked(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,
-				ranked,SPARK_MODEL_BATCH_TREE_LOOKUP_ALTERNATES + 1u,&ranked_count) == SPARK_STATUS_OK && ranked_count != 0u )
-		{
+				ranked,SPARK_MODEL_BATCH_TREE_LOOKUP_ALTERNATES + 1u,&ranked_count) == SPARK_STATUS_OK && ranked_count != 0u ) {
 			match = ranked[0];
 			found = 1u;
 		}
-	}
-	else if ( SparkSpeculationLookupIndexFind(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&match) == SPARK_STATUS_OK )
+	} else if ( SparkSpeculationLookupIndexFind(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&match) == SPARK_STATUS_OK )
 		found = 1u;
 	if ( found == 0u && engine->draft_bridge == 0 && plan.lanes == 1u && position >= 3u &&
-		SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u) >= 50.0e6f )
-	{
+		SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u) >= 50.0e6f ) {
 		const uint32_t floor_pos = position > 4096u ? position - 4096u : 1u;
 		const uint32_t t_last = tokens[position];
 		const uint32_t t_prev = tokens[position - 1u];
 		uint32_t scan;
-		for (scan = position - 1u; scan >= floor_pos; scan--)
-		{
-			if ( tokens[scan] == t_last && tokens[scan - 1u] == t_prev )
-			{
+		for (scan = position - 1u; scan >= floor_pos; scan--) {
+			if ( tokens[scan] == t_last && tokens[scan - 1u] == t_prev ) {
 				match.source_end = scan;
 				match.match_length = 2u;
 				found = 1u;
@@ -4418,16 +3763,12 @@ static uint32_t SparkModelBatchPlanDraft(
 					limit = 4u;
 				break;
 			}
-			if ( scan == floor_pos )
-				break;
+			if ( scan == floor_pos ) break;
 		}
-		if ( found == 0u && SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u) >= 100.0e6f )
-		{
+		if ( found == 0u && SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u) >= 100.0e6f ) {
 			const uint32_t single_floor = position > 512u ? position - 512u : 0u;
-			for (scan = position - 1u; ; scan--)
-			{
-				if ( tokens[scan] == t_last )
-				{
+			for (scan = position - 1u; ; scan--) {
+				if ( tokens[scan] == t_last ) {
 					match.source_end = scan;
 					match.match_length = 1u;
 					found = 1u;
@@ -4435,28 +3776,23 @@ static uint32_t SparkModelBatchPlanDraft(
 						limit = 1u;
 					break;
 				}
-				if ( scan == single_floor )
-					break;
+				if ( scan == single_floor ) break;
 			}
 		}
 	}
-	if ( found == 0u || (engine->draft_bridge != 0 && match.match_length < SPARK_MODEL_BATCH_MODEL_DRAFT_MIN_LOOKUP_MATCH) )
-	{
+	if ( found == 0u || (engine->draft_bridge != 0 && match.match_length < SPARK_MODEL_BATCH_MODEL_DRAFT_MIN_LOOKUP_MATCH) ) {
 		const uint32_t count = engine->draft_bridge != 0 && plan.allow_model_drafts != 0u && plan.lanes <= SPARK_MODEL_BATCH_MODEL_DRAFT_LANES ?
 			SparkModelBatchPlanModelDraft(engine,&plan,request,slot,tokens,position,limit) : 0u;
 		return(count != 0u ? count + SparkModelBatchPlanBranches(engine,&plan,request,tokens,position,depth_cap,draft_limit,ranked,ranked_count,ranked_valid) : 0u);
 	}
 	distance = position - match.source_end;
-	if ( distance == 0u )
-		return(0u);
+	if ( distance == 0u ) return(0u);
 	for (index=0u; index<limit; index++)
-		if ( SparkModelBatchTokenIsStop(engine,request,tokens[match.source_end + 1u + (index % distance)]) != 0u )
-		{
+		if ( SparkModelBatchTokenIsStop(engine,request,tokens[match.source_end + 1u + (index % distance)]) != 0u ) {
 			limit = index;
 			break;
 		}
-	if ( limit == 0u )
-		return(0u);
+	if ( limit == 0u ) return(0u);
 	memset(&frame,0,sizeof(frame));
 	frame.feasible = limit;
 	frame.lanes = plan.lanes;
@@ -4464,8 +3800,7 @@ static uint32_t SparkModelBatchPlanDraft(
 	frame.base_tokens = plan.base_tokens;
 	frame.proven_drafts = request->draft_proven;
 	frame.context = position + 1u > plan.context ? position + 1u : plan.context;
-	if ( request->draft_run_drafts != 0u && match.source_end == request->draft_run_source )
-	{
+	if ( request->draft_run_drafts != 0u && match.source_end == request->draft_run_source ) {
 		const uint32_t doubled = 2u * request->draft_run_drafts < limit ? 2u * request->draft_run_drafts : limit;
 		const float chain_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,frame.context);
 		const float doubled_ns = SparkSpeculationFrameCost(&engine->frame_model,doubled + 1u,frame.context);
@@ -4478,8 +3813,7 @@ static uint32_t SparkModelBatchPlanDraft(
 	frame.cost_cap_ns = plan.cost_cap_ns;
 	request->draft_class = SparkSpeculationFrameClass(frame.match_length,frame.sampled);
 	SparkSpeculationFrameChoose(&engine->frame_model,&request->draft_hazards[request->draft_class],&frame,&choice);
-	if ( choice.drafts == 0u )
-		return(0u);
+	if ( choice.drafts == 0u ) return(0u);
 	for (index=0u; index<choice.drafts; index++)
 		request->draft_tokens[index] = tokens[match.source_end + 1u + (index % distance)];
 	request->draft_count = choice.drafts;
@@ -4494,18 +3828,15 @@ static uint32_t SparkModelBatchVerifyRowBucketAligned(uint32_t lane_count, uint3
 {
 	static const uint16_t buckets[] = { 4u, 6u, 8u, 12u, 16u, 24u, 32u, 48u, 64u };
 	uint32_t index;
-	if ( lane_count >= 4u && total_rows < 2u * lane_count )
-		return(0u);
+	if ( lane_count >= 4u && total_rows < 2u * lane_count ) return(0u);
 	for (index=0u; index<sizeof(buckets) / sizeof(buckets[0]); index++)
-		if ( buckets[index] == total_rows )
-			return(1u);
+		if ( buckets[index] == total_rows ) return(1u);
 	return(0u);
 }
 
 static float SparkModelBatchEstimateBatchDraftWaitNs(const SparkModelBatchEngine *engine, uint32_t eligible)
 {
-	if ( engine->batch_draft_wait_ns > 0.0f && engine->batch_draft_wait_lanes > 0.0f )
-	{
+	if ( engine->batch_draft_wait_ns > 0.0f && engine->batch_draft_wait_lanes > 0.0f ) {
 		float scale = (float)eligible / engine->batch_draft_wait_lanes;
 		if ( scale < 0.5f )
 			scale = 0.5f;
@@ -4520,10 +3851,8 @@ static float SparkModelBatchEstimateBatchDraftWaitNs(const SparkModelBatchEngine
 
 static void SparkModelBatchObserveBatchDraftWait(SparkModelBatchEngine *engine, float wave_wait_ns, uint32_t fetched)
 {
-	if ( !(wave_wait_ns > 0.0f) || fetched == 0u )
-		return;
-	if ( engine->batch_draft_wait_ns == 0.0f )
-	{
+	if ( !(wave_wait_ns > 0.0f) || fetched == 0u ) return;
+	if ( engine->batch_draft_wait_ns == 0.0f ) {
 		engine->batch_draft_wait_ns = wave_wait_ns;
 		engine->batch_draft_wait_lanes = (float)fetched;
 		return;
@@ -4532,8 +3861,7 @@ static void SparkModelBatchObserveBatchDraftWait(SparkModelBatchEngine *engine, 
 	engine->batch_draft_wait_lanes += SPARK_MODEL_BATCH_DRAFT_WAIT_WEIGHT * ((float)fetched - engine->batch_draft_wait_lanes);
 }
 
-typedef struct SparkModelBatchDraftPlanState
-{
+typedef struct SparkModelBatchDraftPlanState {
 	uint8_t lane_kind[SPARK_MODEL_BATCH_VERIFY_LANES], lane_model[SPARK_MODEL_BATCH_VERIFY_LANES];
 	uint8_t lane_lookup_checked[SPARK_MODEL_BATCH_VERIFY_LANES], lane_lookup_found[SPARK_MODEL_BATCH_VERIFY_LANES];
 	SparkSpeculationLookupMatch lane_lookup[SPARK_MODEL_BATCH_VERIFY_LANES];
@@ -4551,14 +3879,9 @@ typedef struct SparkModelBatchDraftPlanState
 	float wave_wait_ns;
 } SparkModelBatchDraftPlanState;
 
-static uint32_t SparkModelBatchPrefetchBatchDrafts(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchDraftPlanState *st,
-	uint32_t lane_count,
-	uint32_t context,
-	uint32_t draft_limit,
-	uint32_t rows_left,
-	uint32_t *allow_model_drafts_out)
+static uint32_t SparkModelBatchPrefetchBatchDrafts(SparkModelBatchEngine *engine,
+	SparkModelBatchDraftPlanState *st, uint32_t lane_count, uint32_t context, uint32_t draft_limit,
+	uint32_t rows_left, uint32_t *allow_model_drafts_out)
 {
 	uint32_t lane,eligible = 0u,lookup_ready = 0u,enqueued = 0u,waiting = 0u,open_asks = 0u;
 	uint32_t lane_depth[SPARK_MODEL_BATCH_VERIFY_LANES];
@@ -4569,8 +3892,7 @@ static uint32_t SparkModelBatchPrefetchBatchDrafts(
 		return(1u);
 	SparkModelBatchCollectDraft(engine);
 	memset(needs_model,0,sizeof(needs_model));
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		const uint32_t slot = engine->scratch_request_slots[lane];
 		const SparkModelBatchRequestState *request = &engine->requests[slot];
 		const uint32_t *tokens = SparkModelBatchRequestTokens(engine,slot);
@@ -4586,59 +3908,48 @@ static uint32_t SparkModelBatchPrefetchBatchDrafts(
 		st->lane_lookup_checked[lane] = 1u;
 		st->lane_lookup_found[lane] = SparkSpeculationLookupIndexFind(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,
 			SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&st->lane_lookup[lane]) == SPARK_STATUS_OK ? 1u : 0u;
-		if ( st->lane_lookup_found[lane] != 0u && st->lane_lookup[lane].match_length >= SPARK_MODEL_BATCH_MODEL_DRAFT_MIN_LOOKUP_MATCH )
-		{
+		if ( st->lane_lookup_found[lane] != 0u && st->lane_lookup[lane].match_length >= SPARK_MODEL_BATCH_MODEL_DRAFT_MIN_LOOKUP_MATCH ) {
 			lookup_ready++;
 			continue;
 		}
 		depth = engine->draft_depth < limit ? engine->draft_depth : limit;
-		if ( depth == 0u )
-			continue;
+		if ( depth == 0u ) continue;
 		needs_model[lane] = 1u;
 		lane_depth[lane] = depth;
 		lane_position[lane] = position;
 		eligible++;
 	}
-	if ( eligible == 0u || (open_asks == 0u && lookup_ready * 2u >= lane_count) )
-	{
-		if ( open_asks != 0u )
-		{
+	if ( eligible == 0u || (open_asks == 0u && lookup_ready * 2u >= lane_count) ) {
+		if ( open_asks != 0u ) {
 			engine->decode_awaits_draft = 1u;
 			return(0u);
 		}
 		return(1u);
 	}
-	if ( open_asks == 0u && engine->draft_ask_count == 0u && engine->batch_draft_wait_ns > 0.0f )
-	{
+	if ( open_asks == 0u && engine->draft_ask_count == 0u && engine->batch_draft_wait_ns > 0.0f ) {
 		const float wave_wait_ns = SparkModelBatchEstimateBatchDraftWaitNs(engine,eligible);
 		float step_ns = SparkModelBatchBaselineStepCost(engine,lane_count,context);
 		uint32_t d,profitable = 0u;
 		if ( step_ns == 0.0f )
 			step_ns = SparkSpeculationFrameCost(&engine->frame_model,lane_count,context);
-		for (d=1u; step_ns > 0.0f && d<=engine->draft_depth && profitable == 0u; d++)
-		{
+		for (d=1u; step_ns > 0.0f && d<=engine->draft_depth && profitable == 0u; d++) {
 			const uint32_t rows = lane_count + eligible * d < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS ? lane_count + eligible * d : SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS;
 			const float frame_ns = SparkSpeculationFrameBatchCost(&engine->frame_model,lane_count,rows,context);
 			const float eff_ns = frame_ns > step_ns ? frame_ns : step_ns;
 			if ( frame_ns > 0.0f && (float)rows * step_ns >= SPARK_SPECULATION_FRAME_MARGIN * (float)lane_count * (eff_ns + wave_wait_ns) )
 				profitable = 1u;
 		}
-		if ( step_ns > 0.0f && profitable == 0u )
-			return(1u);
+		if ( step_ns > 0.0f && profitable == 0u ) return(1u);
 	}
 	*allow_model_drafts_out = 1u;
 	SparkDraftBridgeBeginBatch(engine->draft_bridge);
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		const uint32_t slot = engine->scratch_request_slots[lane];
 		const SparkModelBatchRequestState *request = &engine->requests[slot];
-		if ( needs_model[lane] == 0u )
-			continue;
-		if ( SparkModelBatchFindDraftAnswer(engine,request,slot,lane_position[lane]) != 0 )
-			continue;
+		if ( needs_model[lane] == 0u ) continue;
+		if ( SparkModelBatchFindDraftAnswer(engine,request,slot,lane_position[lane]) != 0 ) continue;
 		if ( SparkModelBatchHasDraftAsk(engine,request,slot,lane_position[lane]) == 0u &&
-			engine->draft_ask_count < SPARK_MODEL_BATCH_MODEL_DRAFT_LANES )
-		{
+			engine->draft_ask_count < SPARK_MODEL_BATCH_MODEL_DRAFT_LANES ) {
 			const uint32_t node_capacity = engine->tree_capable != 0u ? SPARK_SPECULATION_TREE_FRAME_MAX_ROWS : lane_depth[lane] + 1u;
 			SparkModelBatchAskDraft(engine,request,slot,SparkModelBatchRequestTokens(engine,slot),lane_position[lane],lane_depth[lane],node_capacity);
 			enqueued = 1u;
@@ -4647,14 +3958,12 @@ static uint32_t SparkModelBatchPrefetchBatchDrafts(
 	(void)SparkDraftBridgeFlushBatch(engine->draft_bridge);
 	if ( enqueued != 0u )
 		SparkModelBatchCollectDraft(engine);
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		const uint32_t slot = engine->scratch_request_slots[lane];
 		if ( needs_model[lane] != 0u && SparkModelBatchFindDraftAnswer(engine,&engine->requests[slot],slot,lane_position[lane]) == 0 )
 			waiting = 1u;
 	}
-	if ( waiting != 0u )
-	{
+	if ( waiting != 0u ) {
 		engine->decode_awaits_draft = 1u;
 		return(0u);
 	}
@@ -4670,11 +3979,9 @@ static void SparkModelBatchPrepLookupLane(SparkModelBatchEngine *engine, SparkMo
 	const SparkSpeculationHazard *engine_hazard = SparkSpeculationFrameClassHazard(&engine->frame_model,frame_class,match->match_length >= 8u ? 1u : 0u);
 	const SparkSpeculationHazard *request_hazard = &request->draft_hazards[frame_class];
 	uint32_t index,cap,bucket;
-	if ( distance == 0u )
-		return;
+	if ( distance == 0u ) return;
 	for (index=0u; index<limit; index++)
-		if ( SparkModelBatchTokenIsStop(engine,request,tokens_ptr[match->source_end + 1u + (index % distance)]) != 0u )
-		{
+		if ( SparkModelBatchTokenIsStop(engine,request,tokens_ptr[match->source_end + 1u + (index % distance)]) != 0u ) {
 			limit = index;
 			break;
 		}
@@ -4685,8 +3992,7 @@ static void SparkModelBatchPrepLookupLane(SparkModelBatchEngine *engine, SparkMo
 			(match->match_length >= SPARK_MODEL_BATCH_MODEL_DRAFT_MIN_LOOKUP_MATCH ? 16u : 4u);
 	if ( cap < limit )
 		limit = cap;
-	if ( limit == 0u )
-		return;
+	if ( limit == 0u ) return;
 	for (bucket=0u; bucket<SPARK_SPECULATION_FRAME_DEPTH_BUCKETS; bucket++)
 		st->lane_hazard[lane][bucket] = SparkSpeculationHazardAt(engine_hazard,request_hazard,bucket);
 	st->lane_kind[lane] = 1u; st->lane_cap[lane] = limit;
@@ -4704,15 +4010,13 @@ static void SparkModelBatchPrepModelLane(SparkModelBatchEngine *engine, SparkMod
 	uint32_t node = 0u,model_count = 0u,index,bucket;
 	float path = 1.0f,reach = 1.0f;
 	SparkSpeculationLookupMatch match;
-	if ( answer == 0 || answer->usable == 0u || depth == 0u )
-		return;
+	if ( answer == 0 || answer->usable == 0u || depth == 0u ) return;
 	st->lane_model[lane] = 1u;
 	st->fetched_model++;
 	request->trace_draft_wait_ns = answer->wait_ns;
 	if ( answer->wait_ns > st->wave_wait_ns )
 		st->wave_wait_ns = answer->wait_ns;
-	for (index=1u; index<=depth; index++)
-	{
+	for (index=1u; index<=depth; index++) {
 		uint32_t child;
 		for (child=node + 1u; child<answer->node_count && (answer->nodes[child].parent_index != node || answer->nodes[child].depth != index); child++)
 			;
@@ -4727,8 +4031,7 @@ static void SparkModelBatchPrepModelLane(SparkModelBatchEngine *engine, SparkMod
 		st->model_survival[lane][model_count] = reach;
 		model_count++;
 	}
-	if ( model_count == 0u )
-		return;
+	if ( model_count == 0u ) return;
 	st->lane_kind[lane] = 2u;
 	st->lane_model_rows[lane] = model_count;
 	st->lane_cap[lane] = model_count;
@@ -4736,25 +4039,20 @@ static void SparkModelBatchPrepModelLane(SparkModelBatchEngine *engine, SparkMod
 	st->next_survival[lane] = st->model_survival[lane][0];
 	if ( model_count < limit &&
 		SparkSpeculationLookupIndexFindTail(&request->lookup,tokens_ptr,st->model_tokens[lane],model_count,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,
-			SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&match) == SPARK_STATUS_OK && match.match_length >= SPARK_MODEL_BATCH_MODEL_DRAFT_EXT_MIN_LOOKUP_MATCH )
-	{
+			SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&match) == SPARK_STATUS_OK && match.match_length >= SPARK_MODEL_BATCH_MODEL_DRAFT_EXT_MIN_LOOKUP_MATCH ) {
 		const uint32_t ext_distance = position + model_count - match.source_end;
 		uint32_t ext_limit = limit - model_count;
-		if ( ext_distance != 0u )
-		{
+		if ( ext_distance != 0u ) {
 			const uint32_t ext_class = SparkSpeculationFrameClass(match.match_length,sampled);
-			for (index=0u; index<ext_limit; index++)
-			{
+			for (index=0u; index<ext_limit; index++) {
 				const uint32_t src = match.source_end + 1u + (index % ext_distance);
 				const uint32_t tok = src <= position ? tokens_ptr[src] : st->model_tokens[lane][src - (position + 1u)];
-				if ( SparkModelBatchTokenIsStop(engine,request,tok) != 0u )
-				{
+				if ( SparkModelBatchTokenIsStop(engine,request,tok) != 0u ) {
 					ext_limit = index;
 					break;
 				}
 			}
-			if ( ext_limit != 0u )
-			{
+			if ( ext_limit != 0u ) {
 				for (bucket=0u; bucket<SPARK_SPECULATION_FRAME_DEPTH_BUCKETS; bucket++)
 					st->lane_hazard[lane][bucket] = SparkSpeculationHazardAt(&engine->frame_model.classes[ext_class],&request->draft_hazards[ext_class],bucket);
 				st->lane_source_end[lane] = match.source_end;
@@ -4770,39 +4068,32 @@ static uint32_t SparkModelBatchCommitBatchDrafts(SparkModelBatchEngine *engine,
 	const SparkModelBatchDraftPlanState *st, uint32_t lane_count, uint32_t best_used_model, float frame_ns)
 {
 	uint32_t lane,stride = 1u;
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		const uint32_t count = st->best_alloc[lane];
 		const uint32_t slot = engine->scratch_request_slots[lane];
 		SparkModelBatchRequestState *request = &engine->requests[slot];
 		const uint32_t *tokens_ptr = SparkModelBatchRequestTokens(engine,slot);
 		uint32_t index;
 		engine->scratch_prefill_counts[lane] = count;
-		if ( count == 0u )
-		{
+		if ( count == 0u ) {
 			if ( best_used_model == 0u && st->lane_model[lane] != 0u && st->wave_wait_ns > 0.0f )
 				SparkModelBatchModelBatchBackoff(engine,request);
 			continue;
 		}
-		if ( st->lane_kind[lane] == 1u )
-		{
+		if ( st->lane_kind[lane] == 1u ) {
 			for (index=0u; index<count; index++)
 				request->draft_tokens[index] = tokens_ptr[st->lane_source_end[lane] + 1u + (index % st->lane_distance[lane])];
 			request->draft_count = count; request->model_draft_rows = 0u;
 			request->draft_class = st->lane_class[lane]; request->draft_source_end = st->lane_source_end[lane];
 			request->draft_match = st->lane_match[lane]; request->draft_expected = 1.0f + st->best_lane_expected[lane];
 			request->draft_frame_ns = frame_ns;
-		}
-		else
-		{
+		} else {
 			const uint32_t m = count < st->lane_model_rows[lane] ? count : st->lane_model_rows[lane];
-			for (index=0u; index<m; index++)
-			{
+			for (index=0u; index<m; index++) {
 				request->draft_tokens[index] = st->model_tokens[lane][index];
 				request->draft_path[index] = st->model_path[lane][index];
 			}
-			for (index=m; index<count; index++)
-			{
+			for (index=m; index<count; index++) {
 				const uint32_t src = st->lane_source_end[lane] + 1u + ((index - m) % st->lane_distance[lane]);
 				request->draft_tokens[index] = src <= st->lane_position[lane] ? tokens_ptr[src] : st->model_tokens[lane][src - (st->lane_position[lane] + 1u)];
 			}
@@ -4829,13 +4120,11 @@ static uint32_t SparkModelBatchPickBatchLane(SparkModelBatchDraftPlanState *st, 
 	for (lane=0u; lane<lane_count; lane++)
 		if ( st->alloc[lane] < st->lane_cap[lane] && st->next_survival[lane] > 0.0f &&
 			(st->lane_cost_cap[lane] == 0.0f || raw_cost <= st->lane_cost_cap[lane]) &&
-			(st->next_survival[lane] > best_s || (st->next_survival[lane] == best_s && best_lane < lane_count && st->alloc[lane] < st->alloc[best_lane])) )
-		{
+			(st->next_survival[lane] > best_s || (st->next_survival[lane] == best_s && best_lane < lane_count && st->alloc[lane] < st->alloc[best_lane])) ) {
 			best_s = st->next_survival[lane];
 			best_lane = lane;
 		}
-	if ( best_lane >= lane_count )
-		return(0u);
+	if ( best_lane >= lane_count ) return(0u);
 	st->alloc[best_lane]++;
 	*expected_io += best_s;
 	st->lane_expected[best_lane] += best_s;
@@ -4852,23 +4141,19 @@ static uint32_t SparkModelBatchPickBatchLane(SparkModelBatchDraftPlanState *st, 
 	return(1u);
 }
 
-static uint32_t SparkModelBatchPlanBatchDrafts(
-	SparkModelBatchEngine *engine,
-	uint32_t lane_count)
+static uint32_t SparkModelBatchPlanBatchDrafts(SparkModelBatchEngine *engine, uint32_t lane_count)
 {
 	SparkModelBatchDraftPlanState st;
 	uint32_t lane,rows_left,draft_limit,context = 0u,allow_model_drafts = 0u;
 	uint32_t step,avail_drafts = 0u,last_step = 0u,best_total = 0u,used_model = 0u,best_used_model = 0u;
 	float expected,frame_ns,step_ns,cost_cap_ns = 0.0f,best_score = 0.0f,best_rate = 0.0f;
-	if ( SparkModelBatchPlanLimits(engine,lane_count,&rows_left,&draft_limit) == 0u )
-		return(1u);
+	if ( SparkModelBatchPlanLimits(engine,lane_count,&rows_left,&draft_limit) == 0u ) return(1u);
 	if ( lane_count < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS && rows_left > SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS - lane_count )
 		rows_left = SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS - lane_count;
 	if ( draft_limit > SPARK_SPECULATION_FRAME_PROBE_DRAFTS )
 		draft_limit = SPARK_SPECULATION_FRAME_PROBE_DRAFTS;
 	memset(&st,0,sizeof(st));
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		const SparkModelBatchRequestState *request = &engine->requests[engine->scratch_request_slots[lane]];
 		if ( request->prompt_token_count + request->generated_token_count > context )
 			context = request->prompt_token_count + request->generated_token_count;
@@ -4878,12 +4163,10 @@ static uint32_t SparkModelBatchPlanBatchDrafts(
 	step_ns = SparkModelBatchBaselineStepCost(engine,lane_count,context);
 	if ( step_ns == 0.0f )
 		step_ns = SparkSpeculationFrameBatchCost(&engine->frame_model,lane_count,lane_count,context);
-	if ( !(step_ns > 0.0f) )
-		return(1u);
+	if ( !(step_ns > 0.0f) ) return(1u);
 	if ( SparkModelBatchPrefillWaiting(engine) != 0u )
 		cost_cap_ns = 2.0f * SparkSpeculationFrameBatchCost(&engine->frame_model,lane_count,lane_count,context);
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		const uint32_t slot = engine->scratch_request_slots[lane];
 		SparkModelBatchRequestState *request = &engine->requests[slot];
 		const uint32_t *tokens_ptr = SparkModelBatchRequestTokens(engine,slot);
@@ -4895,23 +4178,19 @@ static uint32_t SparkModelBatchPlanBatchDrafts(
 		request->model_draft_rows = 0u;
 		request->trace_draft_wait_ns = 0.0f;
 		limit = SparkModelBatchLaneDraftLimit(engine,request,draft_limit < rows_left ? draft_limit : rows_left,&position);
-		if ( limit == 0u )
-			continue;
+		if ( limit == 0u ) continue;
 		if ( limit > SPARK_SPECULATION_FRAME_MAX_DRAFTS )
 			limit = SPARK_SPECULATION_FRAME_MAX_DRAFTS;
 		st.lane_position[lane] = position;
-		if ( request->priority < engine->served_priority )
-		{
+		if ( request->priority < engine->served_priority ) {
 			const float chain = 8.0f * SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u > context ? position + 1u : context);
 			if ( chain != 0.0f && (cost_cap_ns == 0.0f || chain < cost_cap_ns) )
 				st.lane_cost_cap[lane] = chain;
 		}
-		if ( st.lane_lookup_checked[lane] != 0u )
-		{
+		if ( st.lane_lookup_checked[lane] != 0u ) {
 			has_match = st.lane_lookup_found[lane];
 			match = st.lane_lookup[lane];
-		}
-		else
+		} else
 			has_match = SparkSpeculationLookupIndexFind(&request->lookup,tokens_ptr,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&match) == SPARK_STATUS_OK ? 1u : 0u;
 		if ( has_match != 0u && (engine->draft_bridge == 0 || match.match_length >= SPARK_MODEL_BATCH_MODEL_DRAFT_MIN_LOOKUP_MATCH) )
 			SparkModelBatchPrepLookupLane(engine,&st,lane,request,tokens_ptr,&match,position,sampled,limit);
@@ -4926,8 +4205,7 @@ static uint32_t SparkModelBatchPlanBatchDrafts(
 	if ( SparkSpeculationFrameBatchObserved(&engine->frame_model,lane_count,context) == 0u && avail_drafts > 3u * lane_count )
 		avail_drafts = 3u * lane_count;
 	expected = (float)lane_count;
-	for (step=1u; step<=avail_drafts; step++)
-	{
+	for (step=1u; step<=avail_drafts; step++) {
 		const uint32_t total_rows = lane_count + step;
 		const float raw_cost = SparkSpeculationFrameBatchCost(&engine->frame_model,lane_count,total_rows,context);
 		float cost,wait_ns,rate,score;
@@ -4935,16 +4213,13 @@ static uint32_t SparkModelBatchPlanBatchDrafts(
 			SparkModelBatchPickBatchLane(&st,lane_count,raw_cost,&expected,&used_model) == 0u )
 			break;
 		last_step = step;
-		if ( SparkModelBatchVerifyRowBucketAligned(lane_count,total_rows) == 0u )
-			continue;
+		if ( SparkModelBatchVerifyRowBucketAligned(lane_count,total_rows) == 0u ) continue;
 		cost = raw_cost < step_ns ? step_ns : raw_cost;
 		wait_ns = used_model != 0u ? (st.wave_wait_ns > 0.0f ? st.wave_wait_ns : SparkModelBatchEstimateBatchDraftWaitNs(engine,used_model)) : 0.0f;
 		rate = expected / (cost + wait_ns);
-		if ( rate * step_ns < SPARK_SPECULATION_FRAME_MARGIN * (float)lane_count )
-			continue;
+		if ( rate * step_ns < SPARK_SPECULATION_FRAME_MARGIN * (float)lane_count ) continue;
 		score = SparkSpeculationFrameScore(rate,cost + wait_ns,step_ns,lane_count);
-		if ( score > best_score )
-		{
+		if ( score > best_score ) {
 			best_score = score;
 			best_rate = rate;
 			best_total = step;
@@ -4953,13 +4228,11 @@ static uint32_t SparkModelBatchPlanBatchDrafts(
 			memcpy(st.best_lane_expected,st.lane_expected,sizeof(st.best_lane_expected));
 		}
 	}
-	if ( best_total == 0u && last_step != 0u && last_step < lane_count )
-	{
+	if ( best_total == 0u && last_step != 0u && last_step < lane_count ) {
 		const float raw_cost = SparkSpeculationFrameBatchCost(&engine->frame_model,lane_count,lane_count + last_step,context);
 		const float cost = raw_cost < step_ns ? step_ns : raw_cost;
 		const float wait_ns = used_model != 0u ? (st.wave_wait_ns > 0.0f ? st.wave_wait_ns : SparkModelBatchEstimateBatchDraftWaitNs(engine,used_model)) : 0.0f;
-		if ( raw_cost > 0.0f && cost + wait_ns > 0.0f )
-		{
+		if ( raw_cost > 0.0f && cost + wait_ns > 0.0f ) {
 			best_rate = expected / (cost + wait_ns);
 			best_total = last_step;
 			best_used_model = used_model;
@@ -4967,8 +4240,7 @@ static uint32_t SparkModelBatchPlanBatchDrafts(
 			memcpy(st.best_lane_expected,st.lane_expected,sizeof(st.best_lane_expected));
 		}
 	}
-	if ( best_total == 0u || best_rate * step_ns < SPARK_SPECULATION_FRAME_MARGIN * (float)lane_count )
-	{
+	if ( best_total == 0u || best_rate * step_ns < SPARK_SPECULATION_FRAME_MARGIN * (float)lane_count ) {
 		if ( st.fetched_model != 0u )
 			for (lane=0u; lane<lane_count; lane++)
 				if ( st.lane_model[lane] != 0u )
@@ -4981,24 +4253,19 @@ static uint32_t SparkModelBatchPlanBatchDrafts(
 	return(SparkModelBatchCommitBatchDrafts(engine,&st,lane_count,best_used_model,frame_ns));
 }
 
-static uint32_t SparkModelBatchPlanDrafts(
-	SparkModelBatchEngine *engine,
-	uint32_t lane_count)
+static uint32_t SparkModelBatchPlanDrafts(SparkModelBatchEngine *engine, uint32_t lane_count)
 {
 	SparkModelBatchPlan plan;
 	uint32_t lane,rows_left,draft_limit,slot,count;
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		engine->scratch_prefill_counts[lane] = 0u;
 		engine->requests[engine->scratch_request_slots[lane]].draft_count = 0u;
 		engine->requests[engine->scratch_request_slots[lane]].model_draft_rows = 0u;
 	}
 	if ( engine->verify_capable == 0u || lane_count > SPARK_MODEL_BATCH_VERIFY_LANES || engine->scratch_row_capacity < lane_count || SparkModelBatchNeedsSingleStep(engine,lane_count) != 0u )
 		return(1u);
-	if ( lane_count > 1u )
-		return(SparkModelBatchPlanBatchDrafts(engine,lane_count));
-	if ( SparkModelBatchPlanLimits(engine,1u,&rows_left,&draft_limit) == 0u )
-		return(1u);
+	if ( lane_count > 1u ) return(SparkModelBatchPlanBatchDrafts(engine,lane_count));
+	if ( SparkModelBatchPlanLimits(engine,1u,&rows_left,&draft_limit) == 0u ) return(1u);
 	slot = engine->scratch_request_slots[0];
 	memset(&plan,0,sizeof(plan));
 	plan.lanes = 1u;
@@ -5007,27 +4274,22 @@ static uint32_t SparkModelBatchPlanDrafts(
 		plan.cost_cap_ns = 2.0f * SparkSpeculationFrameSingleCost(&engine->frame_model,
 			engine->requests[slot].prompt_token_count + engine->requests[slot].generated_token_count);
 	count = SparkModelBatchPlanDraft(engine,&plan,&engine->requests[slot],slot,draft_limit < rows_left ? draft_limit : rows_left);
-	if ( engine->decode_awaits_draft != 0u )
-		return(1u);
+	if ( engine->decode_awaits_draft != 0u ) return(1u);
 	engine->scratch_prefill_counts[0] = count;
 	return(count + 1u);
 }
 
-static void SparkModelBatchBuildDecodeRows(
-	SparkModelBatchEngine *engine,
-	SparkModelServingSubmission *submission,
-	uint32_t lane_count)
+static void SparkModelBatchBuildDecodeRows(SparkModelBatchEngine *engine,
+	SparkModelServingSubmission *submission, uint32_t lane_count)
 {
 	uint32_t block_remaining,chain_tokens,lane,remaining,row,slot,position,stride,wave,context = 0u,tree = 0u;
 	float step_ns;
 	SparkSpeculationTreeLayout layout;
 	chain_tokens = 1u;
 	stride = SparkModelBatchPlanDrafts(engine,lane_count);
-	if ( engine->decode_awaits_draft != 0u )
-		return;
+	if ( engine->decode_awaits_draft != 0u ) return;
 	engine->building_verify_frame = stride > 1u ? 1u : 0u;
-	if ( stride > 1u && lane_count == 1u && engine->requests[engine->scratch_request_slots[0]].draft_tree != 0u )
-	{
+	if ( stride > 1u && lane_count == 1u && engine->requests[engine->scratch_request_slots[0]].draft_tree != 0u ) {
 		SparkModelBatchRequestState *request = &engine->requests[engine->scratch_request_slots[0]];
 		if ( SparkModelBatchTreeLayout(engine,request,SparkModelBatchRequestTokens(engine,engine->scratch_request_slots[0]),
 				request->prompt_token_count + request->generated_token_count - 1u,&layout) == SPARK_STATUS_OK )
@@ -5037,17 +4299,14 @@ static void SparkModelBatchBuildDecodeRows(
 	}
 	if ( stride == 1u && (engine->adapter_descriptor->capability_flags &
 		SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_RESIDENT_DECODE_CHAIN) != 0u &&
-		SparkModelBatchNeedsSingleStep(engine,lane_count) == 0u )
-	{
-		chain_tokens = engine->adapter_descriptor->max_output_token_count /
-			lane_count;
+		SparkModelBatchNeedsSingleStep(engine,lane_count) == 0u ) {
+		chain_tokens = engine->adapter_descriptor->max_output_token_count / lane_count;
 		if ( chain_tokens == 0u )
 			chain_tokens = 1u;
 		if ( chain_tokens > SPARK_MODEL_SERVING_ADAPTER_MAX_TOKENS_PER_SEQUENCE )
 			chain_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_TOKENS_PER_SEQUENCE;
 	}
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		SparkModelBatchRequestState *request;
 		uint32_t *tokens;
 		slot = engine->scratch_request_slots[lane];
@@ -5056,29 +4315,23 @@ static void SparkModelBatchBuildDecodeRows(
 		position = request->prompt_token_count + request->generated_token_count - 1u;
 		if ( position + 1u > context )
 			context = position + 1u;
-		remaining = request->output_token_budget -
-			request->generated_token_count;
+		remaining = request->output_token_budget - request->generated_token_count;
 		if ( remaining < chain_tokens )
 			chain_tokens = remaining;
-		remaining = engine->context_tokens -
-			(request->prompt_token_count + request->generated_token_count);
+		remaining = engine->context_tokens - (request->prompt_token_count + request->generated_token_count);
 		if ( remaining < chain_tokens )
 			chain_tokens = remaining;
-		block_remaining = engine->cache_block_token_count -
-			(position % engine->cache_block_token_count);
+		block_remaining = engine->cache_block_token_count - (position % engine->cache_block_token_count);
 		if ( block_remaining < chain_tokens )
 			chain_tokens = block_remaining;
 		SparkModelBatchInitializeLane(engine,&engine->scratch_lanes[lane],slot,position,tree != 0u ? layout.context : position + 1u + engine->scratch_prefill_counts[lane],tokens[position],SPARK_MODEL_SERVING_LANE_FLAG_OUTPUT_TOKEN,SPARK_MODEL_SERVING_WORK_KIND_DECODE);
 		request->cache_deferred_publication = 0u;
-		if ( (engine->scratch_lanes[lane].flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH) != 0u && (request->cache_decode_publication_closed != 0u || stride > 1u || SparkModelBatchDefersDecodePublication(engine) != 0u) )
-		{
+		if ( (engine->scratch_lanes[lane].flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH) != 0u && (request->cache_decode_publication_closed != 0u || stride > 1u || SparkModelBatchDefersDecodePublication(engine) != 0u) ) {
 			request->cache_deferred_publication = request->cache_decode_publication_closed == 0u ? 1u : 0u;
 			engine->scratch_lanes[lane].flags &= ~(SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH | SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STATELESS | SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STAGED);
 			engine->scratch_lanes[lane].cache_publish_token_count = 0u;
 			memset(&engine->scratch_lanes[lane].cache_publish_identity,0,sizeof(engine->scratch_lanes[lane].cache_publish_identity));
-		}
-		else if ( (engine->scratch_lanes[lane].flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH) != 0u && engine->adapter_descriptor->cache_checkpoint_token_count != 0u && lane_count > 8u )
-		{
+		} else if ( (engine->scratch_lanes[lane].flags & SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH) != 0u && engine->adapter_descriptor->cache_checkpoint_token_count != 0u && lane_count > 8u ) {
 			engine->scratch_lanes[lane].flags |= SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STATELESS;
 			engine->scratch_lanes[lane].flags &= ~SPARK_MODEL_SERVING_LANE_FLAG_CACHE_STAGED;
 		}
@@ -5087,8 +4340,7 @@ static void SparkModelBatchBuildDecodeRows(
 		SparkSpeculationFrameTokenCost(&engine->frame_model,context)) : 0.0f;
 	if ( step_ns > 0.0f && (float)chain_tokens * step_ns > SPARK_MODEL_BATCH_CHAIN_BUDGET_NS )
 		chain_tokens = step_ns >= SPARK_MODEL_BATCH_CHAIN_BUDGET_NS ? 1u : (uint32_t)(SPARK_MODEL_BATCH_CHAIN_BUDGET_NS / step_ns);
-	if ( chain_tokens > 1u && engine->verify_capable != 0u && lane_count == 1u && step_ns >= 50000000.0f )
-	{
+	if ( chain_tokens > 1u && engine->verify_capable != 0u && lane_count == 1u && step_ns >= 50000000.0f ) {
 		const SparkModelBatchRequestState *req = &engine->requests[engine->scratch_request_slots[0]];
 		if ( req->drafts_disabled == 0u && req->lookup.length >= 16u )
 			chain_tokens = 1u;
@@ -5098,13 +4350,11 @@ static void SparkModelBatchBuildDecodeRows(
 	if ( chain_tokens > SPARK_MODEL_BATCH_PREFILL_WAIT_CHAIN_STEPS && SparkModelBatchPrefillWaiting(engine) != 0u )
 		chain_tokens = SPARK_MODEL_BATCH_PREFILL_WAIT_CHAIN_STEPS;
 	row = 0u;
-	if ( tree != 0u )
-	{
+	if ( tree != 0u ) {
 		SparkModelBatchRequestState *request = &engine->requests[engine->scratch_request_slots[0]];
 		const uint32_t *tokens = SparkModelBatchRequestTokens(engine,engine->scratch_request_slots[0]);
 		position = request->prompt_token_count + request->generated_token_count - 1u;
-		for (row=0u; row<=request->draft_count; row++)
-		{
+		for (row=0u; row<=request->draft_count; row++) {
 			engine->scratch_token_ids[row] = row == 0u ? tokens[position] : request->draft_tokens[row - 1u];
 			engine->scratch_row_lane_indices[row] = 0u;
 			engine->scratch_row_positions[row] = position + layout.row[row].depth;
@@ -5113,15 +4363,12 @@ static void SparkModelBatchBuildDecodeRows(
 			engine->scratch_row_parent_rows[row] = request->draft_parent_rows[row];
 		}
 		submission->flags |= SPARK_MODEL_SERVING_SUBMISSION_FLAG_TREE;
-	}
-	else
+	} else
 	for (wave=0u; wave<stride; wave++)
-		for (lane=0u; lane<lane_count; lane++)
-		{
+		for (lane=0u; lane<lane_count; lane++) {
 			SparkModelBatchRequestState *request;
 			uint32_t *tokens;
-			if ( wave > engine->scratch_prefill_counts[lane] )
-				continue;
+			if ( wave > engine->scratch_prefill_counts[lane] ) continue;
 			slot = engine->scratch_request_slots[lane];
 			request = &engine->requests[slot];
 			tokens = SparkModelBatchRequestTokens(engine,slot);
@@ -5141,13 +4388,10 @@ static void SparkModelBatchBuildDecodeRows(
 		submission->flags |= SPARK_MODEL_SERVING_SUBMISSION_FLAG_VERIFY;
 }
 
-static void SparkModelBatchBuildControlLanes(
-	SparkModelBatchEngine *engine,
-	uint32_t lane_count,uint32_t work_kind)
+static void SparkModelBatchBuildControlLanes(SparkModelBatchEngine *engine, uint32_t lane_count,uint32_t work_kind)
 {
 	uint32_t lane,slot,position;
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		SparkModelBatchRequestState *request;
 		slot = engine->scratch_request_slots[lane];
 		request = &engine->requests[slot];
@@ -5156,9 +4400,7 @@ static void SparkModelBatchBuildControlLanes(
 	}
 }
 
-static void SparkModelBatchFinishSubmissionShape(
-	SparkModelBatchEngine *engine,
-	SparkModelServingSubmission *submission)
+static void SparkModelBatchFinishSubmissionShape(SparkModelBatchEngine *engine, SparkModelServingSubmission *submission)
 {
 	uint64_t latest = 0u;
 	uint32_t lane,every;
@@ -5171,8 +4413,7 @@ static void SparkModelBatchFinishSubmissionShape(
 	submission->cache_block_identity_count = engine->scratch_block_identity_count;
 	submission->cache_block_identities = engine->scratch_block_identity_count != 0u ? engine->scratch_block_identities : 0;
 	every = submission->lane_count != 0u && (submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL || submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE) ? 1u : 0u;
-	for (lane=0u; lane<submission->lane_count; lane++)
-	{
+	for (lane=0u; lane<submission->lane_count; lane++) {
 		const SparkModelBatchRequestState *request = &engine->requests[engine->scratch_request_slots[lane]];
 		if ( request->priority > submission->priority )
 			submission->priority = request->priority;
@@ -5184,25 +4425,20 @@ static void SparkModelBatchFinishSubmissionShape(
 	submission->deadline_time_ns = every != 0u ? latest : 0u;
 }
 
-static uint32_t SparkModelBatchBuildSubmission(
-	SparkModelBatchEngine *engine,
-	uint32_t work_kind,
-	SparkModelServingSubmission *submission)
+static uint32_t SparkModelBatchBuildSubmission(SparkModelBatchEngine *engine,
+	uint32_t work_kind, SparkModelServingSubmission *submission)
 {
 	uint32_t lane_count;
 	lane_count = SparkModelBatchSelectRequests(engine,work_kind);
-	if ( lane_count == 0u )
-		return(0u);
+	if ( lane_count == 0u ) return(0u);
 	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL )
 		(void)SparkModelBatchAssignPrefillCounts(engine,lane_count);
 	SparkModelBatchInitializeSubmission(engine,submission,work_kind,lane_count);
-	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL )
-	{
+	if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL ) {
 		SparkModelBatchBuildPrefillRows(engine,submission,lane_count);
 		if ( lane_count == 1u && SparkModelBatchDeferring(&engine->requests[engine->scratch_request_slots[0]]) != 0u )
 			submission->flags |= SPARK_MODEL_SERVING_SUBMISSION_FLAG_DEFER;
-	}
-	else if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE )
+	} else if ( work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE )
 		SparkModelBatchBuildDecodeRows(engine,submission,lane_count);
 	else
 		SparkModelBatchBuildControlLanes(engine,lane_count,work_kind);
@@ -5218,8 +4454,7 @@ static void SparkModelBatchRecordAdmission(SparkModelBatchEngine *engine,SparkMo
 	if ( work_kind != SPARK_MODEL_SERVING_WORK_KIND_PREFILL || request->prefix_outcome_recorded != 0u || request->computed_prompt_token_count != request->cache_prefix_token_count )
 		return;
 	request->prefix_outcome_recorded = 1u;
-	if ( request->cache_prefix_token_count == 0u )
-	{
+	if ( request->cache_prefix_token_count == 0u ) {
 		engine->prefix_miss_count++;
 		return;
 	}
@@ -5227,10 +4462,8 @@ static void SparkModelBatchRecordAdmission(SparkModelBatchEngine *engine,SparkMo
 	engine->prefix_hit_token_count += request->cache_prefix_token_count;
 }
 
-static void SparkModelBatchRecordTiming(
-	SparkModelBatchSubmissionState *state,
-	const SparkModelServingSubmission *submission,
-	uint64_t dispatch_ns)
+static void SparkModelBatchRecordTiming(SparkModelBatchSubmissionState *state,
+	const SparkModelServingSubmission *submission, uint64_t dispatch_ns)
 {
 	uint32_t lane;
 	state->dispatched_ns = dispatch_ns;
@@ -5238,8 +4471,7 @@ static void SparkModelBatchRecordTiming(
 	state->steps = submission->tokens_per_sequence;
 	state->context = 0u;
 	state->clean = submission->lane_count != 0u ? 1u : 0u;
-	for (lane=0u; lane<submission->lane_count; lane++)
-	{
+	for (lane=0u; lane<submission->lane_count; lane++) {
 		if ( submission->lanes[lane].context_token_count > state->context )
 			state->context = submission->lanes[lane].context_token_count;
 		if ( (submission->lanes[lane].flags & (SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PREFIX | SPARK_MODEL_SERVING_LANE_FLAG_CACHE_PUBLISH)) != 0u )
@@ -5247,30 +4479,24 @@ static void SparkModelBatchRecordTiming(
 	}
 }
 
-static void SparkModelBatchObserveCost(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchSubmissionState *submission,
-	const SparkModelServingCompletion *completion)
+static void SparkModelBatchObserveCost(SparkModelBatchEngine *engine,
+	const SparkModelBatchSubmissionState *submission, const SparkModelServingCompletion *completion)
 {
 	const uint64_t ns = completion->service_time_ns;
 	const float token_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,submission->context);
-	if ( ns == 0u )
-		return;
-	if ( submission->lane_count != 1u )
-	{
+	if ( ns == 0u ) return;
+	if ( submission->lane_count != 1u ) {
 		if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && submission->verify == 0u && submission->rows == submission->lane_count )
 			SparkSpeculationFrameObserveBatchStep(&engine->frame_model,submission->lane_count,submission->steps,submission->context,ns);
 		else if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && submission->verify != 0u )
 			SparkSpeculationFrameObserveBatchFrame(&engine->frame_model,submission->lane_count,submission->rows,submission->context,ns);
 		return;
 	}
-	if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && submission->verify != 0u )
-	{
+	if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && submission->verify != 0u ) {
 		engine->frame_timed[SparkSpeculationFrameRowBucket(submission->rows)]++;
 		engine->frame_ns[SparkSpeculationFrameRowBucket(submission->rows)] += ns;
 		SparkSpeculationFrameObserveFrame(&engine->frame_model,submission->rows,submission->context,ns);
-	}
-	else if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && submission->rows == 1u )
+	} else if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE && submission->rows == 1u )
 		SparkSpeculationFrameObserveChain(&engine->frame_model,submission->steps,submission->context,ns);
 	else if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL && submission->clean != 0u &&
 		engine->frame_timed[SparkSpeculationFrameRowBucket(submission->rows)] == 0u &&
@@ -5278,28 +4504,21 @@ static void SparkModelBatchObserveCost(
 		SparkSpeculationFrameObserveFrame(&engine->frame_model,submission->rows,submission->context,ns);
 }
 
-static void SparkModelBatchTraceStep(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchSubmissionState *submission,
-	const SparkModelServingCompletion *completion)
+static void SparkModelBatchTraceStep(SparkModelBatchEngine *engine,
+	const SparkModelBatchSubmissionState *submission, const SparkModelServingCompletion *completion)
 {
 	const char *kind;
 	uint32_t kept;
 	if ( engine->verify_capable == 0u || submission->lane_count != 1u ||
 		(submission->work_kind != SPARK_MODEL_SERVING_WORK_KIND_DECODE && submission->work_kind != SPARK_MODEL_SERVING_WORK_KIND_PREFILL) )
 		return;
-	if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL )
-	{
+	if ( submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL ) {
 		kind = "prefill";
 		kept = submission->rows;
-	}
-	else if ( submission->verify != 0u )
-	{
+	} else if ( submission->verify != 0u ) {
 		kind = "verify";
 		kept = SparkModelServingCompletionKeptRows(completion,0u);
-	}
-	else
-	{
+	} else {
 		kind = submission->steps > 1u ? "chain" : "single";
 		kept = submission->steps;
 	}
@@ -5311,10 +4530,8 @@ static void SparkModelBatchTraceStep(
 	engine->requests[SparkModelBatchSubmissionRequestSlots(engine,submission)[0]].trace_completed_ns = SparkMonotonicNs();
 }
 
-static void SparkModelBatchRecordSubmission(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchSubmissionState *state,
-	uint32_t lane_count)
+static void SparkModelBatchRecordSubmission(SparkModelBatchEngine *engine,
+	SparkModelBatchSubmissionState *state, uint32_t lane_count)
 {
 	uint32_t *request_slots,*prefill_counts;
 	uint32_t lane,inflight_state;
@@ -5337,8 +4554,7 @@ static void SparkModelBatchRecordSubmission(
 		state->trace_draft_wait_ns = traced->trace_draft_wait_ns;
 	}
 	inflight_state = SparkModelBatchInflightStateForWork(state->work_kind);
-	for (lane=0u; lane<lane_count; lane++)
-	{
+	for (lane=0u; lane<lane_count; lane++) {
 		request_slots[lane] = engine->scratch_request_slots[lane];
 		if ( state->work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE )
 			SparkModelBatchReleaseDraftAnswers(engine,request_slots[lane]);
@@ -5356,10 +4572,7 @@ static void SparkModelBatchRecordSubmission(
 	engine->inflight_kv_page_count = engine->selected_kv_page_count;
 }
 
-static SparkStatus SparkModelBatchDispatchKind(
-	SparkModelBatchEngine *engine,
-	uint32_t work_kind,
-	uint32_t *dispatched_out)
+static SparkStatus SparkModelBatchDispatchKind(SparkModelBatchEngine *engine, uint32_t work_kind, uint32_t *dispatched_out)
 {
 	SparkModelBatchSubmissionState *state;
 	SparkModelServingSubmission submission;
@@ -5368,22 +4581,18 @@ static SparkStatus SparkModelBatchDispatchKind(
 	uint64_t now_ns,dispatch_ns,floor;
 	*dispatched_out = 0u;
 	now_ns = SparkMonotonicNs();
-	if ( engine->circuit_open_until_ns != 0u && now_ns < engine->circuit_open_until_ns )
-	{
+	if ( engine->circuit_open_until_ns != 0u && now_ns < engine->circuit_open_until_ns ) {
 		engine->next_progress_ns = engine->circuit_open_until_ns;
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	}
-	if ( SparkModelPipelineClientAllRanksReady(engine->pipeline) == 0u )
-		SPARK_FAIL(SPARK_STATUS_BUSY);
+	if ( SparkModelPipelineClientAllRanksReady(engine->pipeline) == 0u ) SPARK_FAIL(SPARK_STATUS_BUSY);
 	state = SparkModelBatchReserveSubmission(engine,work_kind);
-	if ( state == 0 )
-		SPARK_FAIL(SPARK_STATUS_BUSY);
+	if ( state == 0 ) SPARK_FAIL(SPARK_STATUS_BUSY);
 	floor = SparkModelPipelineClientSubmissionFloor(engine->pipeline);
 	if ( engine->next_submission_id < floor )
 		engine->next_submission_id = floor;
 	engine->next_submission_id++;
-	if ( engine->next_submission_id == 0u )
-	{
+	if ( engine->next_submission_id == 0u ) {
 		state->active = 0u;
 		engine->next_submission_id--;
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -5391,30 +4600,26 @@ static SparkStatus SparkModelBatchDispatchKind(
 	engine->selection_pending = 0u;
 	engine->decode_awaits_draft = 0u;
 	lane_count = SparkModelBatchBuildSubmission(engine,work_kind,&submission);
-	if ( engine->decode_awaits_draft != 0u )
-	{
+	if ( engine->decode_awaits_draft != 0u ) {
 		engine->selection_pending = 0u;
 		state->active = 0u;
 		engine->next_submission_id--;
 		return(SPARK_STATUS_PENDING);
 	}
 	SparkModelBatchCommitSelection(engine);
-	if ( lane_count == 0u )
-	{
+	if ( lane_count == 0u ) {
 		state->active = 0u;
 		engine->next_submission_id--;
 		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	}
 	dispatch_ns = SparkMonotonicNs();
 	status = SparkModelPipelineClientSubmit(engine->pipeline,&submission);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		state->active = 0u;
 		engine->next_submission_id--;
 		if ( status != SPARK_STATUS_BUSY )
 			engine->consecutive_pipeline_failures++;
-		if ( engine->consecutive_pipeline_failures >= 8u )
-		{
+		if ( engine->consecutive_pipeline_failures >= 8u ) {
 			fprintf(stderr,"batch circuit open: %u consecutive pipeline failures; dispatch suspended 15s\n",
 				(unsigned)engine->consecutive_pipeline_failures);
 			engine->circuit_open_until_ns = SparkMonotonicNs() + UINT64_C(15000000000);
@@ -5432,8 +4637,7 @@ static SparkStatus SparkModelBatchDispatchKind(
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t SparkModelBatchChooseWorkKind(
-	SparkModelBatchEngine *engine)
+static uint32_t SparkModelBatchChooseWorkKind(SparkModelBatchEngine *engine)
 {
 	SparkModelBatchRequestState *request;
 	uint32_t available_by_kind[5],available_unbound_prefill,available_unbound_background,decode_yields,index,inflight_by_kind[5],kind,maximum_by_kind[5],minimum_by_kind[5],pending_prefill,prefill_yields,queued_by_kind[5],remaining_prompt;
@@ -5443,17 +4647,13 @@ static uint32_t SparkModelBatchChooseWorkKind(
 	prefill_yields = SparkModelBatchBackgroundYields(engine,SPARK_MODEL_SERVING_WORK_KIND_PREFILL);
 	decode_yields = SparkModelBatchBackgroundYields(engine,SPARK_MODEL_SERVING_WORK_KIND_DECODE);
 	pending_prefill = 0u;
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		request = &engine->requests[index];
 		if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL || request->state == SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT )
 			pending_prefill++;
-		if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL )
-		{
-			if ( SparkModelBatchInteractive(request) == 0u && prefill_yields != 0u )
-				continue;
-			if ( request->resident_sequence_slot == SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT )
-			{
+		if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL ) {
+			if ( SparkModelBatchInteractive(request) == 0u && prefill_yields != 0u ) continue;
+			if ( request->resident_sequence_slot == SPARK_MODEL_SERVING_NO_RESIDENT_SEQUENCE_SLOT ) {
 				if ( available_unbound_prefill == 0u || (SparkModelBatchInteractive(request) == 0u && available_unbound_background == 0u) )
 					continue;
 				available_unbound_prefill--;
@@ -5462,19 +4662,15 @@ static uint32_t SparkModelBatchChooseWorkKind(
 			}
 			remaining_prompt = request->prompt_token_count - request->computed_prompt_token_count;
 			available_by_kind[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = remaining_prompt <= UINT32_MAX - available_by_kind[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] ? available_by_kind[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] + remaining_prompt : UINT32_MAX;
-		}
-		else if ( request->state == SPARK_MODEL_BATCH_REQUEST_READY_DECODE )
-		{
+		} else if ( request->state == SPARK_MODEL_BATCH_REQUEST_READY_DECODE ) {
 			if ( SparkModelBatchInteractive(request) != 0u || decode_yields == 0u )
 				available_by_kind[SPARK_MODEL_SERVING_WORK_KIND_DECODE]++;
-		}
-		else if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE )
+		} else if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE )
 			available_by_kind[SPARK_MODEL_SERVING_WORK_KIND_RELEASE]++;
 		else if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_PUBLISH )
 			available_by_kind[SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH]++;
 	}
-	if ( engine->decode_barrier_closed != 0u && pending_prefill == 0u && available_by_kind[SPARK_MODEL_SERVING_WORK_KIND_DECODE] != 0u )
-	{
+	if ( engine->decode_barrier_closed != 0u && pending_prefill == 0u && available_by_kind[SPARK_MODEL_SERVING_WORK_KIND_DECODE] != 0u ) {
 		engine->decode_barrier_closed = 0u;
 		fprintf(stderr,"batch engine DEBUG decode-after-prefill barrier open: ready_decode=%u monotonic_ns=%llu\n",available_by_kind[SPARK_MODEL_SERVING_WORK_KIND_DECODE],(unsigned long long)SparkMonotonicNs());
 	}
@@ -5489,13 +4685,11 @@ static uint32_t SparkModelBatchChooseWorkKind(
 	memset(maximum_by_kind,0,sizeof(maximum_by_kind));
 	for (kind=SPARK_MODEL_SERVING_WORK_KIND_PREFILL; kind<=SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH; kind++)
 		maximum_by_kind[kind] = SparkModelBatchMaximumLaneCount(engine,kind);
-	for (kind=SPARK_MODEL_SERVING_WORK_KIND_PREFILL; kind<=SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH; kind++)
-	{
+	for (kind=SPARK_MODEL_SERVING_WORK_KIND_PREFILL; kind<=SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH; kind++) {
 		if ( SparkModelBatchSchedulerPlanMixedLaneCount(queued_by_kind,maximum_by_kind,inflight_by_kind,kind,SparkModelBatchDispatchCapacity(engine)) == 0u )
 			available_by_kind[kind] = 0u;
 	}
-	if ( engine->pipeline_depth == 1u )
-	{
+	if ( engine->pipeline_depth == 1u ) {
 		if ( inflight_by_kind[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] != 0u )
 			available_by_kind[SPARK_MODEL_SERVING_WORK_KIND_PREFILL] = 0u;
 		if ( inflight_by_kind[SPARK_MODEL_SERVING_WORK_KIND_CACHE_PUBLISH] != 0u )
@@ -5509,8 +4703,7 @@ static uint32_t SparkModelBatchChooseWorkKind(
 	return(SparkModelBatchSchedulerChooseWorkKind(available_by_kind,minimum_by_kind,engine->admission_open,engine->inflight_submission_count,engine->submission_capacity,&engine->next_work_kind,engine->work_kind_bypass_counts));
 }
 
-static uint64_t SparkModelBatchInflightBudget(
-	const SparkModelBatchEngine *engine,
+static uint64_t SparkModelBatchInflightBudget(const SparkModelBatchEngine *engine,
 	const SparkModelBatchRequestState *request)
 {
 	if ( request->defer_end == 0u || request->computed_prompt_token_count > request->defer_end )
@@ -5518,33 +4711,25 @@ static uint64_t SparkModelBatchInflightBudget(
 	return(engine->inflight_budget_ns + (uint64_t)request->defer_end * SPARK_MODEL_BATCH_ENGINE_STREAMED_INFLIGHT_NS_PER_TOKEN);
 }
 
-static void SparkModelBatchExpireStalledRequests(
-	SparkModelBatchEngine *engine)
+static void SparkModelBatchExpireStalledRequests(SparkModelBatchEngine *engine)
 {
 	struct timespec timestamp = {0,0};
 	uint64_t now = 0ull;
 	uint32_t index,state;
 	if ( clock_gettime(CLOCK_MONOTONIC,&timestamp) == 0 )
-		now = (uint64_t)timestamp.tv_sec * UINT64_C(1000000000) +
-		    (uint64_t)timestamp.tv_nsec;
-	if ( now == 0ull )
-		return;
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+		now = (uint64_t)timestamp.tv_sec * UINT64_C(1000000000) + (uint64_t)timestamp.tv_nsec;
+	if ( now == 0ull ) return;
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		state = engine->requests[index].state;
-		if ( state != SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT &&
-		     state != SPARK_MODEL_BATCH_REQUEST_DECODE_INFLIGHT )
+		if ( state != SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT && state != SPARK_MODEL_BATCH_REQUEST_DECODE_INFLIGHT )
 			continue;
 		if ( engine->requests[index].inflight_since_ns == 0ull )
 			engine->requests[index].inflight_since_ns = now;
-		else if ( engine->requests[index].expired == 0u &&
-		          now - engine->requests[index].inflight_since_ns >
-		          SparkModelBatchInflightBudget(engine,&engine->requests[index]) )
-		{
+		else if ( engine->requests[index].expired == 0u && now - engine->requests[index].inflight_since_ns >
+		          SparkModelBatchInflightBudget(engine,&engine->requests[index]) ) {
 			fprintf(stderr,
 			    "batch request expired id=%llu state=%u; the client gets BUSY now, the slot is released when its in-flight submission completes\n",
-			    (unsigned long long)engine->requests[index].request_id,
-			    state);
+			    (unsigned long long)engine->requests[index].request_id, state);
 			engine->requests[index].expired = 1u;
 			engine->requests[index].cancel_pending = 1u;
 			SparkModelBatchEmit(engine,&engine->requests[index],
@@ -5553,13 +4738,10 @@ static void SparkModelBatchExpireStalledRequests(
 	}
 }
 
-static void SparkModelBatchFailIdleRequests(
-	SparkModelBatchEngine *engine,
-	SparkStatus status)
+static void SparkModelBatchFailIdleRequests(SparkModelBatchEngine *engine, SparkStatus status)
 {
 	uint32_t index,state;
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		state = engine->requests[index].state;
 		if ( state != SPARK_MODEL_BATCH_REQUEST_FREE && state != SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT && state != SPARK_MODEL_BATCH_REQUEST_DECODE_INFLIGHT && state != SPARK_MODEL_BATCH_REQUEST_RELEASE_INFLIGHT && state != SPARK_MODEL_BATCH_REQUEST_PUBLISH_INFLIGHT )
 			SparkModelBatchFailRequest(engine,&engine->requests[index],status);
@@ -5575,12 +4757,10 @@ static void SparkModelBatchRefreshContextLimit(SparkModelBatchEngine *engine)
 	if ( SparkModelPipelineClientGetView(engine->pipeline,&view) != SPARK_STATUS_OK || view.max_sequence_positions == 0u )
 		return;
 	limit = view.max_sequence_positions < engine->max_context_tokens ? view.max_sequence_positions : engine->max_context_tokens;
-	if ( limit == engine->context_tokens )
-		return;
+	if ( limit == engine->context_tokens ) return;
 	engine->context_tokens = limit;
 	fprintf(stderr,"batch engine context limit %u positions (smallest adapter limit %u, configured %u)\n",limit,view.max_sequence_positions,engine->max_context_tokens);
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		request = &engine->requests[index];
 		if ( request->state == SPARK_MODEL_BATCH_REQUEST_FREE || request->state == SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_DECODE_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_RELEASE_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_PUBLISH_INFLIGHT )
 			continue;
@@ -5598,8 +4778,7 @@ static SparkStatus SparkModelBatchKeepPrefixIndex(SparkModelBatchEngine *engine)
 	status = SparkPrefixCacheReset(&engine->prefix_cache);
 	if ( status == SPARK_STATUS_OK && count != 0u )
 		status = SparkPrefixCacheImportCommitted(&engine->prefix_cache,engine->prefix_index_scratch,count,&imported,&skipped);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	engine->prefix_index_reimported_record_count += imported;
 	fprintf(stderr,"batch engine prefix index kept records=%u reimported=%u\n",count,imported);
 	return(SPARK_STATUS_OK);
@@ -5608,27 +4787,21 @@ static SparkStatus SparkModelBatchKeepPrefixIndex(SparkModelBatchEngine *engine)
 static SparkStatus SparkModelBatchInvalidateEngineSession(SparkModelBatchEngine *engine)
 {
 	uint32_t index;
-	if ( engine->inflight_submission_count != 0u )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+	if ( engine->inflight_submission_count != 0u ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		SparkModelBatchRequestState *request = &engine->requests[index];
-		if ( request->state == SPARK_MODEL_BATCH_REQUEST_FREE )
-			continue;
+		if ( request->state == SPARK_MODEL_BATCH_REQUEST_FREE ) continue;
 		SparkModelBatchReleaseResidentSlot(engine,request);
 		request->resident_bound = 0u;
-		if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE )
-		{
+		if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE ) {
 			SparkModelBatchEmitTerminal(engine,request);
 			continue;
 		}
-		if ( request->cancel_pending != 0u )
-		{
+		if ( request->cancel_pending != 0u ) {
 			SparkModelBatchQueueTerminal(engine,request,SPARK_MODEL_BATCH_EVENT_REQUEST_CANCELLED,SPARK_STATUS_OK);
 			continue;
 		}
-		if ( request->generated_token_count != 0u )
-		{
+		if ( request->generated_token_count != 0u ) {
 			SparkModelBatchFailRequest(engine,request,SPARK_STATUS_IO_ERROR);
 			continue;
 		}
@@ -5654,11 +4827,9 @@ static void SparkModelBatchImportPeerPrefixes(SparkModelBatchEngine *engine)
 	uint32_t peer,count,imported,skipped;
 	const char *reason;
 	SparkStatus status;
-	if ( engine->prefix_index_loaded == 0u || engine->prefix_index_scratch == 0 )
-		return;
+	if ( engine->prefix_index_loaded == 0u || engine->prefix_index_scratch == 0 ) return;
 	SparkModelBatchPrefixIndexDigest(engine,digest);
-	for (peer=0u; peer<engine->peer_prefix_index_count; peer++)
-	{
+	for (peer=0u; peer<engine->peer_prefix_index_count; peer++) {
 		if ( stat(engine->peer_prefix_index_paths[peer],&info) != 0 ||
 			(engine->peer_prefix_index_stamps[peer][0] == (uint64_t)info.st_ino && engine->peer_prefix_index_stamps[peer][1] == (uint64_t)info.st_mtime &&
 			 engine->peer_prefix_index_stamps[peer][2] == (uint64_t)info.st_size) )
@@ -5668,8 +4839,7 @@ static void SparkModelBatchImportPeerPrefixes(SparkModelBatchEngine *engine)
 		status = SparkPrefixIndexFileRead(engine->peer_prefix_index_paths[peer],digest,engine->cache_block_token_count,engine->prefix_index_scratch,engine->prefix_cache_entry_capacity,&count,&reason);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkPrefixCacheImportCommitted(&engine->prefix_cache,engine->prefix_index_scratch,count,&imported,&skipped);
-		if ( status != SPARK_STATUS_OK )
-		{
+		if ( status != SPARK_STATUS_OK ) {
 			fprintf(stderr,"batch engine peer prefix index refused path=%s reason=%s status=%s\n",engine->peer_prefix_index_paths[peer],reason != 0 ? reason : "io",SparkStatusToString(status));
 			continue;
 		}
@@ -5678,8 +4848,7 @@ static void SparkModelBatchImportPeerPrefixes(SparkModelBatchEngine *engine)
 		engine->peer_prefix_index_stamps[peer][2] = (uint64_t)info.st_size;
 		engine->peer_prefix_import_count++;
 		engine->peer_prefix_imported_record_count += imported;
-		if ( imported != 0u )
-		{
+		if ( imported != 0u ) {
 			engine->prefix_index_dirty = 1u;
 			fprintf(stderr,"batch engine peer prefix index path=%s records=%u imported=%u skipped=%u\n",engine->peer_prefix_index_paths[peer],count,imported,skipped);
 		}
@@ -5716,20 +4885,17 @@ static void SparkModelBatchLogFrames(SparkModelBatchEngine *engine)
 static void SparkModelBatchPeriodicWork(SparkModelBatchEngine *engine)
 {
 	uint64_t now = SparkMonotonicNs();
-	if ( engine->peer_prefix_index_count != 0u && now >= engine->peer_prefix_next_import_ns )
-	{
+	if ( engine->peer_prefix_index_count != 0u && now >= engine->peer_prefix_next_import_ns ) {
 		SparkModelBatchImportPeerPrefixes(engine);
 		engine->peer_prefix_next_import_ns = now + SPARK_MODEL_BATCH_PEER_PREFIX_INTERVAL_NS;
 	}
-	if ( now >= engine->next_status_ns )
-	{
+	if ( now >= engine->next_status_ns ) {
 		if ( engine->verify_lane_count >= engine->frame_logged + 64u )
 			SparkModelBatchLogFrames(engine);
 		(void)SparkModelPipelineClientRequestStatus(engine->pipeline);
 		engine->next_status_ns = now + SPARK_MODEL_BATCH_STATUS_INTERVAL_NS;
 	}
-	if ( now >= engine->prefix_index_next_save_ns && engine->prefix_index_dirty != 0u )
-	{
+	if ( now >= engine->prefix_index_next_save_ns && engine->prefix_index_dirty != 0u ) {
 		SparkModelBatchSavePrefixIndex(engine,now);
 		engine->prefix_index_next_save_ns = now + SPARK_MODEL_BATCH_PREFIX_INDEX_SAVE_INTERVAL_NS;
 	}
@@ -5741,51 +4907,41 @@ static void SparkModelBatchObserveSession(SparkModelBatchEngine *engine)
 	SparkStatus status;
 	if ( engine->observed_control_generation == 0u )
 		engine->observed_control_generation = session_fingerprint;
-	if ( session_fingerprint == engine->observed_control_generation )
-		return;
+	if ( session_fingerprint == engine->observed_control_generation ) return;
 	status = SparkModelBatchInvalidateEngineSession(engine);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		if ( engine->failed_status == SPARK_STATUS_OK )
 			fprintf(stderr,"batch engine session changed %llu -> %llu with %u submissions in flight; the engine fails\n",
-				(unsigned long long)engine->observed_control_generation,
-				(unsigned long long)session_fingerprint,
+				(unsigned long long)engine->observed_control_generation, (unsigned long long)session_fingerprint,
 				engine->inflight_submission_count);
 		SparkModelBatchSetFailed(engine,status);
 		return;
 	}
 	fprintf(stderr,"batch engine session changed %llu -> %llu; resident bindings and pipeline transactions invalidated\n",
-		(unsigned long long)engine->observed_control_generation,
-		(unsigned long long)session_fingerprint);
+		(unsigned long long)engine->observed_control_generation, (unsigned long long)session_fingerprint);
 	engine->observed_control_generation = session_fingerprint;
 }
 
-SparkStatus SparkModelBatchEngineProgress(
-	SparkModelBatchEngine *engine,
-	uint32_t maximum_new_submission_count)
+SparkStatus SparkModelBatchEngineProgress(SparkModelBatchEngine *engine, uint32_t maximum_new_submission_count)
 {
 	SparkStatus status;
 	uint32_t bypass_counts[5],dispatched,kind,misses,rotation,step;
-	if ( engine == 0 || maximum_new_submission_count == 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( engine == 0 || maximum_new_submission_count == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	engine->next_progress_ns = 0u;
 	engine->decode_held = 0u;
 	SparkModelBatchCollectDraft(engine);
 	(void)SparkModelPipelineClientRecover(engine->pipeline);
 	SparkModelBatchObserveSession(engine);
 	status = SparkModelPipelineClientProgress(engine->pipeline,engine->maximum_messages_per_rank);
-	if ( status != SPARK_STATUS_OK )
-	{
-		if ( status != SPARK_STATUS_IO_ERROR )
-		{
+	if ( status != SPARK_STATUS_OK ) {
+		if ( status != SPARK_STATUS_IO_ERROR ) {
 			SparkModelBatchSetFailed(engine,status);
 			SparkModelBatchFailIdleRequests(engine,status);
 		}
 		SPARK_RETURN(status);
 	}
 	SparkModelBatchObserveSession(engine);
-	if ( engine->failed_status != SPARK_STATUS_OK )
-	{
+	if ( engine->failed_status != SPARK_STATUS_OK ) {
 		if ( engine->failed_status != SPARK_STATUS_IO_ERROR )
 			SparkModelBatchFailIdleRequests(engine,(SparkStatus)engine->failed_status);
 		return((SparkStatus)engine->failed_status);
@@ -5796,32 +4952,25 @@ SparkStatus SparkModelBatchEngineProgress(
 	SparkModelBatchPeriodicWork(engine);
 	step = 0u;
 	misses = 0u;
-	while ( step < maximum_new_submission_count && engine->inflight_submission_count < SparkModelBatchDispatchCapacity(engine) && misses < 3u )
-	{
+	while ( step < maximum_new_submission_count && engine->inflight_submission_count < SparkModelBatchDispatchCapacity(engine) && misses < 3u ) {
 		rotation = engine->next_work_kind;
 		memcpy(bypass_counts,engine->work_kind_bypass_counts,sizeof(bypass_counts));
 		kind = SparkModelBatchChooseWorkKind(engine);
-		if ( kind == 0u )
-			break;
+		if ( kind == 0u ) break;
 		status = SparkModelBatchDispatchKind(engine,kind,&dispatched);
-		if ( status == SPARK_STATUS_PENDING )
-		{
+		if ( status == SPARK_STATUS_PENDING ) {
 			engine->next_work_kind = rotation;
 			memcpy(engine->work_kind_bypass_counts,bypass_counts,sizeof(bypass_counts));
 			engine->decode_held = 1u;
 			continue;
 		}
-		if ( status == SPARK_STATUS_BUSY )
-			break;
-		if ( status == SPARK_STATUS_NOT_FOUND )
-		{
+		if ( status == SPARK_STATUS_BUSY ) break;
+		if ( status == SPARK_STATUS_NOT_FOUND ) {
 			misses++;
 			continue;
 		}
-		if ( status != SPARK_STATUS_OK )
-		{
-			if ( status == SPARK_STATUS_IO_ERROR )
-				break;
+		if ( status != SPARK_STATUS_OK ) {
+			if ( status == SPARK_STATUS_IO_ERROR ) break;
 			SparkModelBatchSetFailed(engine,status);
 			SparkModelBatchFailIdleRequests(engine,status);
 			SPARK_RETURN(status);
@@ -5834,20 +4983,16 @@ SparkStatus SparkModelBatchEngineProgress(
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelBatchEngineCloseAdmission(
-	SparkModelBatchEngine *engine)
+SparkStatus SparkModelBatchEngineCloseAdmission(SparkModelBatchEngine *engine)
 {
-	if ( engine == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( engine == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	engine->admission_open = 0u;
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelBatchEngineReopenAdmission(
-	SparkModelBatchEngine *engine)
+SparkStatus SparkModelBatchEngineReopenAdmission(SparkModelBatchEngine *engine)
 {
-	if ( engine == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( engine == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( engine->failed_status != SPARK_STATUS_OK && engine->failed_status != SPARK_STATUS_IO_ERROR && engine->pipeline != 0 &&
 		SparkModelPipelineClientSessionFingerprint(engine->pipeline) == engine->failed_session_fingerprint )
 		return((SparkStatus)engine->failed_status);
@@ -5858,48 +5003,37 @@ SparkStatus SparkModelBatchEngineReopenAdmission(
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkModelBatchEngineBeginShutdown(
-	SparkModelBatchEngine *engine)
+SparkStatus SparkModelBatchEngineBeginShutdown(SparkModelBatchEngine *engine)
 {
 	SparkModelBatchRequestState *request;
 	uint32_t index;
-	if ( engine == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( engine == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	engine->admission_open = 0u;
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		request = &engine->requests[index];
-		if ( request->state == SPARK_MODEL_BATCH_REQUEST_FREE )
-			continue;
+		if ( request->state == SPARK_MODEL_BATCH_REQUEST_FREE ) continue;
 		if ( request->state == SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_DECODE_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_RELEASE_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_PUBLISH_INFLIGHT || request->state == SPARK_MODEL_BATCH_REQUEST_COMPLETING )
 			request->cancel_pending = 1u;
-		else if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE )
-		{
+		else if ( request->state == SPARK_MODEL_BATCH_REQUEST_QUEUED_RELEASE ) {
 			request->terminal_event_kind = SPARK_MODEL_BATCH_EVENT_REQUEST_CANCELLED;
 			request->terminal_status = SPARK_STATUS_OK;
-		}
-		else
+		} else
 			SparkModelBatchQueueTerminal(engine,request,SPARK_MODEL_BATCH_EVENT_REQUEST_CANCELLED,SPARK_STATUS_OK);
 	}
 	return(engine->live_request_count == 0u ? SPARK_STATUS_OK : SPARK_STATUS_PENDING);
 }
 
-SparkStatus SparkModelBatchEngineGetPollDescriptors(
-	const SparkModelBatchEngine *engine,
-	SparkModelResidentClientPollDescriptor *descriptors,
-	uint32_t descriptor_capacity,
-	uint32_t *descriptor_count_out)
+SparkStatus SparkModelBatchEngineGetPollDescriptors(const SparkModelBatchEngine *engine,
+	SparkModelResidentClientPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count_out)
 {
 	SparkStatus status;
 	uint32_t events = 0u;
 	int fd = -1;
-	if ( engine == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( engine == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	status = SparkModelPipelineClientGetPollDescriptors(engine->pipeline,descriptors,descriptor_capacity,descriptor_count_out);
 	if ( status != SPARK_STATUS_OK || engine->draft_ask_count == 0u || SparkDraftBridgePoll(engine->draft_bridge,&fd,&events,0) == 0u || fd < 0 )
 		SPARK_RETURN(status);
-	if ( *descriptor_count_out >= descriptor_capacity )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( *descriptor_count_out >= descriptor_capacity ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(&descriptors[*descriptor_count_out],0,sizeof(descriptors[0]));
 	descriptors[*descriptor_count_out].abi_version = SPARK_MODEL_RESIDENT_CLIENT_ABI_VERSION;
 	descriptors[*descriptor_count_out].descriptor_bytes = SPARK_MODEL_RESIDENT_CLIENT_POLL_DESCRIPTOR_BYTES;
@@ -5910,13 +5044,10 @@ SparkStatus SparkModelBatchEngineGetPollDescriptors(
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkModelBatchCountStates(
-	const SparkModelBatchEngine *engine,
-	SparkModelBatchEngineView *view)
+static void SparkModelBatchCountStates(const SparkModelBatchEngine *engine, SparkModelBatchEngineView *view)
 {
 	uint32_t index;
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		if ( engine->requests[index].state == SPARK_MODEL_BATCH_REQUEST_QUEUED_PREFILL )
 			view->queued_prefill_count++;
 		if ( engine->requests[index].state == SPARK_MODEL_BATCH_REQUEST_READY_DECODE )
@@ -5924,9 +5055,7 @@ static void SparkModelBatchCountStates(
 	}
 }
 
-static void SparkModelBatchCopyMeasurements(
-	const SparkModelBatchEngine *engine,
-	SparkModelBatchEngineView *view)
+static void SparkModelBatchCopyMeasurements(const SparkModelBatchEngine *engine, SparkModelBatchEngineView *view)
 {
 	memcpy(view->rejected_submission_count_by_status,engine->rejected_submission_count_by_status,sizeof(view->rejected_submission_count_by_status));
 	view->rejected_lane_count = engine->rejected_lane_count;
@@ -5942,13 +5071,10 @@ static void SparkModelBatchCopyMeasurements(
 	view->ttft_ns_maximum = engine->ttft_ns_maximum;
 }
 
-void SparkModelBatchEngineSeedSubmissionId(
-	SparkModelBatchEngine *engine,
-	uint64_t next_submission_id)
+void SparkModelBatchEngineSeedSubmissionId(SparkModelBatchEngine *engine, uint64_t next_submission_id)
 {
 	uint64_t floor;
-	if ( engine == 0 || next_submission_id == 0u )
-		return;
+	if ( engine == 0 || next_submission_id == 0u ) return;
 	if ( next_submission_id > engine->next_submission_id )
 		engine->next_submission_id = next_submission_id;
 	floor = SparkModelPipelineClientSubmissionFloor(engine->pipeline);
@@ -5956,28 +5082,23 @@ void SparkModelBatchEngineSeedSubmissionId(
 		engine->next_submission_id = floor;
 }
 
-uint64_t SparkModelBatchEnginePeekSubmissionId(
-	const SparkModelBatchEngine *engine)
+uint64_t SparkModelBatchEnginePeekSubmissionId(const SparkModelBatchEngine *engine)
 {
 	return(engine == 0 ? 0u : engine->next_submission_id);
 }
 
-uint64_t SparkModelBatchEngineSessionFingerprint(
-	const SparkModelBatchEngine *engine)
+uint64_t SparkModelBatchEngineSessionFingerprint(const SparkModelBatchEngine *engine)
 {
 	return(engine == 0 ? 1u :
 	    SparkModelPipelineClientSessionFingerprint(engine->pipeline));
 }
 
-uint64_t SparkModelBatchEngineFreeSlotTokenWords(
-	const SparkModelBatchEngine *engine)
+uint64_t SparkModelBatchEngineFreeSlotTokenWords(const SparkModelBatchEngine *engine)
 {
 	uint64_t held = 0u,index;
 	uint32_t slot;
-	if ( engine == 0 )
-		return(0u);
-	for (slot=engine->free_request_head; slot != SPARK_MODEL_BATCH_NO_SLOT && slot < engine->request_capacity; slot=engine->requests[slot].next_free_slot)
-	{
+	if ( engine == 0 ) return(0u);
+	for (slot=engine->free_request_head; slot != SPARK_MODEL_BATCH_NO_SLOT && slot < engine->request_capacity; slot=engine->requests[slot].next_free_slot) {
 		const uint32_t *tokens = &engine->request_token_storage[(uint64_t)slot * engine->max_context_tokens];
 		for (index=0u; index<engine->max_context_tokens; index++)
 			held += tokens[index] != 0u ? 1u : 0u;
@@ -5989,21 +5110,17 @@ uint64_t SparkModelBatchEngineFreeSlotTokenWords(
 	return(held);
 }
 
-uint32_t SparkModelBatchEngineAllRanksReady(
-	const SparkModelBatchEngine *engine)
+uint32_t SparkModelBatchEngineAllRanksReady(const SparkModelBatchEngine *engine)
 {
 	return(engine == 0 ? 0u :
 	    SparkModelPipelineClientAllRanksReady(engine->pipeline));
 }
 
-SparkStatus SparkModelBatchEngineGetView(
-	const SparkModelBatchEngine *engine,
-	SparkModelBatchEngineView *view)
+SparkStatus SparkModelBatchEngineGetView(const SparkModelBatchEngine *engine, SparkModelBatchEngineView *view)
 {
 	SparkStatus status;
 	uint32_t index;
-	if ( engine == 0 || view == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( engine == 0 || view == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(view,0,sizeof(*view));
 	view->abi_version = SPARK_MODEL_BATCH_ENGINE_ABI_VERSION;
 	view->descriptor_bytes = SPARK_MODEL_BATCH_ENGINE_VIEW_BYTES;
@@ -6013,11 +5130,9 @@ SparkStatus SparkModelBatchEngineGetView(
 	view->inflight_submission_count = engine->inflight_submission_count;
 	view->inflight_kv_lane_count = 0u;
 	for (index=0u; index<engine->submission_capacity; index++)
-		if ( engine->submissions[index].active != 0u &&
-			engine->submissions[index].work_kind !=
+		if ( engine->submissions[index].active != 0u && engine->submissions[index].work_kind !=
 			SPARK_MODEL_SERVING_WORK_KIND_RELEASE )
-			view->inflight_kv_lane_count +=
-				engine->submissions[index].lane_count;
+			view->inflight_kv_lane_count += engine->submissions[index].lane_count;
 	view->inflight_kv_page_count = engine->inflight_kv_page_count;
 	view->kv_physical_page_capacity = engine->kv_physical_page_capacity;
 	view->kv_logical_page_capacity = engine->kv_logical_page_capacity;
@@ -6047,12 +5162,9 @@ SparkStatus SparkModelBatchEngineGetView(
 	SPARK_RETURN(status);
 }
 
-SparkStatus SparkModelBatchEngineCacheStateBegin(
-	SparkModelBatchEngine *engine,
-	const uint32_t *prompt_token_ids,
-	uint32_t token_count,
-	const SparkModelServingCacheIdentity *identity,
-	SparkModelBatchCacheState *state)
+SparkStatus SparkModelBatchEngineCacheStateBegin(SparkModelBatchEngine *engine,
+	const uint32_t *prompt_token_ids, uint32_t token_count,
+	const SparkModelServingCacheIdentity *identity, SparkModelBatchCacheState *state)
 {
 	SparkModelResidentCacheProbeReport report;
 	SparkModelPipelineClientView view;
@@ -6062,38 +5174,31 @@ SparkStatus SparkModelBatchEngineCacheStateBegin(
 	uint32_t rank;
 	if ( engine == 0 || state == 0 || token_count == 0u || (prompt_token_ids == 0) == (identity == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( engine->probe_active != 0u )
-		SPARK_FAIL(SPARK_STATUS_BUSY);
+	if ( engine->probe_active != 0u ) SPARK_FAIL(SPARK_STATUS_BUSY);
 	memset(state,0,sizeof(*state));
 	state->abi_version = SPARK_MODEL_BATCH_ENGINE_ABI_VERSION;
 	state->descriptor_bytes = (uint32_t)sizeof(*state);
 	state->cache_block_token_count = engine->cache_block_token_count;
 	state->cache_checkpoint_token_count = engine->adapter_descriptor->cache_checkpoint_token_count;
-	if ( prompt_token_ids != 0 )
-	{
+	if ( prompt_token_ids != 0 ) {
 		state->prompt_token_count = token_count;
 		memset(&lookup,0,sizeof(lookup));
 		status = SparkPrefixCacheProbePrompt(&engine->prefix_cache,UINT64_MAX,prompt_token_ids,token_count,&lookup);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_RETURN(status);
+		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		state->matched_token_count = lookup.matched_token_count;
 		state->resume_token_count = state->cache_checkpoint_token_count != 0u && lookup.matched_token_count != 0u ?
 			SparkPrefixCacheResumeTokenCount(&engine->prefix_cache,prompt_token_ids,lookup.matched_token_count) : lookup.matched_token_count;
-		if ( lookup.matched_token_count == 0u )
-			return(SPARK_STATUS_OK);
+		if ( lookup.matched_token_count == 0u ) return(SPARK_STATUS_OK);
 		SparkSha256Initialize(&context);
 		SparkModelBatchDigestTokens(&context,prompt_token_ids,lookup.matched_token_count);
 		SparkModelBatchFinalizeIdentity(&context,&state->identity);
 		state->probed_token_count = lookup.matched_token_count;
-	}
-	else
-	{
+	} else {
 		state->identity = *identity;
 		state->probed_token_count = token_count;
 	}
 	status = SparkModelPipelineClientGetView(engine->pipeline,&view);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	state->rank_count = view.rank_count;
 	for (rank=0u; rank<view.rank_count && rank<SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT; rank++)
 		engine->probe_generations[rank] = SparkModelPipelineClientGetRankCacheProbe(engine->pipeline,rank,&report) == SPARK_STATUS_OK ? report.generation : 0u;
@@ -6104,20 +5209,15 @@ SparkStatus SparkModelBatchEngineCacheStateBegin(
 	return(SPARK_STATUS_PENDING);
 }
 
-SparkStatus SparkModelBatchEngineCacheStatePoll(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchCacheState *state)
+SparkStatus SparkModelBatchEngineCacheStatePoll(SparkModelBatchEngine *engine, SparkModelBatchCacheState *state)
 {
 	SparkModelResidentCacheProbeReport report;
 	SparkModelBatchCacheState *probe;
 	uint32_t rank,reported = 0u,failed = 0u,held = UINT32_MAX,resident = UINT32_MAX,saved = UINT32_MAX,resume = UINT32_MAX,reread = UINT32_MAX;
-	if ( engine == 0 || state == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( engine->probe_active == 0u )
-		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
+	if ( engine == 0 || state == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( engine->probe_active == 0u ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	probe = &engine->probe_state;
-	for (rank=0u; rank<probe->rank_count && rank<SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT; rank++)
-	{
+	for (rank=0u; rank<probe->rank_count && rank<SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_NODE_COUNT; rank++) {
 		if ( SparkModelPipelineClientGetRankCacheProbe(engine->pipeline,rank,&report) != SPARK_STATUS_OK || report.generation == engine->probe_generations[rank] ||
 			report.token_count != probe->probed_token_count || memcmp(&report.identity,&probe->identity,sizeof(report.identity)) != 0 )
 			continue;
@@ -6137,48 +5237,38 @@ SparkStatus SparkModelBatchEngineCacheStatePoll(
 	probe->state_token_count = reported != 0u ? resume : 0u;
 	probe->read_token_count = reported != 0u ? reread : 0u;
 	*state = *probe;
-	if ( reported < probe->rank_count )
-		return(SPARK_STATUS_PENDING);
+	if ( reported < probe->rank_count ) return(SPARK_STATUS_PENDING);
 	engine->probe_active = 0u;
 	return(SPARK_STATUS_OK);
 }
 
-void SparkModelBatchEngineCacheStateEnd(
-	SparkModelBatchEngine *engine)
+void SparkModelBatchEngineCacheStateEnd(SparkModelBatchEngine *engine)
 {
 	if ( engine != 0 )
 		engine->probe_active = 0u;
 }
 
-SparkStatus SparkModelBatchEngineGetRankStatus(
-	const SparkModelBatchEngine *engine,
-	uint32_t rank_index,
-	SparkModelResidentStatusReport *report)
+SparkStatus SparkModelBatchEngineGetRankStatus(const SparkModelBatchEngine *engine,
+	uint32_t rank_index, SparkModelResidentStatusReport *report)
 {
-	if ( engine == 0 || report == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( engine == 0 || report == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	return(SparkModelPipelineClientGetRankStatus(engine->pipeline,rank_index,report));
 }
 
-const SparkModelServingAdapterDescriptor *SparkModelBatchEngineGetAdapterDescriptor(
-	const SparkModelBatchEngine *engine)
+const SparkModelServingAdapterDescriptor *SparkModelBatchEngineGetAdapterDescriptor(const SparkModelBatchEngine *engine)
 {
 	return(engine != 0 ? engine->adapter_descriptor : 0);
 }
 
-static uint64_t SparkModelBatchWorkDeadlineNs(
-	const SparkModelBatchEngine *engine)
+static uint64_t SparkModelBatchWorkDeadlineNs(const SparkModelBatchEngine *engine)
 {
 	uint64_t deadline,candidate,budget;
 	uint32_t index;
 	deadline = SparkModelPipelineClientNextProgressNs(engine->pipeline);
-	if ( deadline != 0u )
-		return(deadline);
-	if ( engine->failed_status != SPARK_STATUS_OK )
-		return(0u);
+	if ( deadline != 0u ) return(deadline);
+	if ( engine->failed_status != SPARK_STATUS_OK ) return(0u);
 	deadline = engine->next_progress_ns;
-	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u))
-	{
+	for (index=SparkModelBatchNextLive(engine,0u); index<engine->request_capacity; index=SparkModelBatchNextLive(engine,index + 1u)) {
 		const SparkModelBatchRequestState *request = &engine->requests[index];
 		if ( request->state != SPARK_MODEL_BATCH_REQUEST_PREFILL_INFLIGHT &&
 		     request->state != SPARK_MODEL_BATCH_REQUEST_DECODE_INFLIGHT )
@@ -6191,12 +5281,10 @@ static uint64_t SparkModelBatchWorkDeadlineNs(
 	return(deadline);
 }
 
-uint64_t SparkModelBatchEngineNextProgressNs(
-	const SparkModelBatchEngine *engine)
+uint64_t SparkModelBatchEngineNextProgressNs(const SparkModelBatchEngine *engine)
 {
 	uint64_t deadline,draft = 0u;
-	if ( engine == 0 )
-		return(0u);
+	if ( engine == 0 ) return(0u);
 	deadline = SparkModelBatchWorkDeadlineNs(engine);
 	if ( engine->draft_ask_count == 0u || SparkDraftBridgePoll(engine->draft_bridge,0,0,&draft) == 0u )
 		return(deadline);

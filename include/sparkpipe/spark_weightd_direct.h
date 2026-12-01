@@ -6,14 +6,12 @@
 #define SPARK_WEIGHTD_DIRECT_READERS_MAX 8u
 #define SPARK_WEIGHTD_DIRECT_GAP_BYTES (UINT64_C(1) << 20)
 
-typedef struct SparkWeightdDirectSpan
-{
+typedef struct SparkWeightdDirectSpan {
 	uint64_t offset;
 	uint64_t bytes;
 } SparkWeightdDirectSpan;
 
-typedef struct SparkWeightdDirectStats
-{
+typedef struct SparkWeightdDirectStats {
 	uint64_t bytes_read;
 	uint64_t blocks;
 	uint64_t wall_ns;

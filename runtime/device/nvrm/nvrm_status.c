@@ -3,8 +3,7 @@
 
 #include "runtime/device/nvrm/nvrm_rm.h"
 
-typedef struct RmStatusName
-{
+typedef struct RmStatusName {
 	uint32_t code;
 	const char *name;
 } RmStatusName;
@@ -19,7 +18,6 @@ const char *SparkNvrmRmStatusText(uint32_t rm_status)
 {
 	size_t index;
 	for (index = 0u; index < sizeof(rm_status_names) / sizeof(rm_status_names[0]); index++)
-		if ( rm_status_names[index].code == rm_status )
-			return(rm_status_names[index].name);
+		if ( rm_status_names[index].code == rm_status ) return(rm_status_names[index].name);
 	return("an unlisted status");
 }

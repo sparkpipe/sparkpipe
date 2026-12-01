@@ -59,8 +59,7 @@ static void SparkWeightdMeshReadyPath(char *path, uint64_t bytes)
     (void)snprintf(path,(size_t)bytes,"%s/.ready",weightd_mesh_dir);
 }
 
-typedef struct SparkWeightdMeshQpInfo
-{
+typedef struct SparkWeightdMeshQpInfo {
     uint32_t qp_number;
     uint32_t remote_qpn;
     uint16_t lid;
@@ -69,8 +68,7 @@ typedef struct SparkWeightdMeshQpInfo
     uint64_t remote_addr;
 } SparkWeightdMeshQpInfo;
 
-typedef struct SparkWeightdMeshRecord
-{
+typedef struct SparkWeightdMeshRecord {
     uint64_t magic;
     uint32_t rank;
     uint32_t send_qpn[SPARK_WEIGHTD_MESH_PEERS];
@@ -92,8 +90,7 @@ typedef struct SparkWeightdMeshRecord
     uint32_t switched_pair;
 } SparkWeightdMeshRecord;
 
-typedef struct SparkWeightdMeshPort
-{
+typedef struct SparkWeightdMeshPort {
     const char *name;
     const char *logged;
     struct ibv_context *context;
@@ -125,8 +122,7 @@ _Static_assert(2u * SPARK_WEIGHTD_MESH_BANDS * SPARK_WEIGHTD_MESH_RANKS_PER_BAND
 #define SPARK_WEIGHTD_MESH_RECORDS (2u * SPARK_WEIGHTD_MESH_CELLS)
 #define SPARK_WEIGHTD_MESH_RECORD_OF(index,seq) (2u * (index) + (uint32_t)((seq) & 1u))
 
-typedef struct SparkWeightdMeshTransfer
-{
+typedef struct SparkWeightdMeshTransfer {
     uint64_t seq;
     uint64_t generation;
     uint64_t pending;
@@ -136,8 +132,7 @@ typedef struct SparkWeightdMeshTransfer
     uint8_t chained_writes[SPARK_WEIGHTD_MESH_PEERS];
 } SparkWeightdMeshTransfer;
 
-typedef struct SparkWeightdMeshTiming
-{
+typedef struct SparkWeightdMeshTiming {
     SparkLatencyHistogram post;
     SparkLatencyHistogram ship;
     SparkLatencyHistogram credit;
@@ -158,8 +153,7 @@ typedef struct SparkWeightdMeshTiming
     uint64_t ring_barriers;
 } SparkWeightdMeshTiming;
 
-typedef struct SparkWeightdMeshSendQueue
-{
+typedef struct SparkWeightdMeshSendQueue {
     uint8_t *buffer;
     volatile uint32_t *record;
     volatile uint64_t *doorbell;
@@ -182,8 +176,7 @@ typedef struct SparkWeightdMeshSendQueue
     uint8_t wqe_bbs[SPARK_WEIGHTD_MESH_SQ_SLOTS];
 } SparkWeightdMeshSendQueue;
 
-typedef struct SparkWeightdMeshCompletionQueue
-{
+typedef struct SparkWeightdMeshCompletionQueue {
     uint8_t *buffer;
     volatile uint32_t *record;
     uint32_t count;
@@ -191,8 +184,7 @@ typedef struct SparkWeightdMeshCompletionQueue
     uint32_t consumed;
 } SparkWeightdMeshCompletionQueue;
 
-typedef struct SparkWeightdMeshPlanPeer
-{
+typedef struct SparkWeightdMeshPlanPeer {
     uint8_t peer;
     uint8_t target;
     uint16_t pad;
@@ -204,8 +196,7 @@ typedef struct SparkWeightdMeshPlanPeer
     uint64_t staging_peer_off;
 } SparkWeightdMeshPlanPeer;
 
-typedef struct SparkWeightdMeshLanePlan
-{
+typedef struct SparkWeightdMeshLanePlan {
     uint32_t valid;
     uint32_t degree;
     uint32_t local_rank;
@@ -215,8 +206,7 @@ typedef struct SparkWeightdMeshLanePlan
     SparkWeightdMeshPlanPeer peers[SPARK_WEIGHTD_MESH_PEERS];
 } SparkWeightdMeshLanePlan;
 
-typedef struct SparkWeightdMeshShmAllocEntry
-{
+typedef struct SparkWeightdMeshShmAllocEntry {
     uint32_t offset;
     uint32_t bytes;
     uint8_t in_use;
@@ -224,8 +214,7 @@ typedef struct SparkWeightdMeshShmAllocEntry
     uint16_t pad;
 } SparkWeightdMeshShmAllocEntry;
 
-typedef struct SparkWeightdMeshShmSlab
-{
+typedef struct SparkWeightdMeshShmSlab {
     uint8_t *base;
     uint64_t bytes;
     uint32_t page_size;
@@ -237,8 +226,7 @@ typedef struct SparkWeightdMeshShmSlab
     SparkWeightdMeshShmAllocEntry entries[SPARK_WEIGHTD_MESH_HYBRID_ALLOC_MAX];
 } SparkWeightdMeshShmSlab;
 
-typedef struct SparkWeightdMeshHybridDeferred
-{
+typedef struct SparkWeightdMeshHybridDeferred {
     uint64_t seq;
     uint64_t slot;
     uint64_t bytes;
@@ -251,8 +239,7 @@ typedef struct SparkWeightdMeshHybridDeferred
     uint8_t inline_data[SPARK_WEIGHTD_MESH_PEERS][SPARK_WEIGHTD_MESH_INLINE_MAX_BYTES + 8u];
 } SparkWeightdMeshHybridDeferred;
 
-typedef struct SparkWeightdMesh
-{
+typedef struct SparkWeightdMesh {
     struct ibv_context *context;
     struct ibv_pd *protection_domain;
     struct ibv_mr *recv_mr;
@@ -292,16 +279,11 @@ typedef struct SparkWeightdMesh
     uint64_t send_logged;
     uint64_t seq_storage;
     struct ibv_mr *seq_mr;
-    uint64_t doorbell_posted[SPARK_WEIGHTD_MESH_BANDS *
-        SPARK_WEIGHTD_MESH_RANKS_PER_BAND];
-    uint32_t doorbell_stuck[SPARK_WEIGHTD_MESH_BANDS *
-        SPARK_WEIGHTD_MESH_RANKS_PER_BAND];
-    uint64_t doorbell_seen_seq[SPARK_WEIGHTD_MESH_BANDS *
-        SPARK_WEIGHTD_MESH_RANKS_PER_BAND];
-    uint64_t doorbell_seen_ns[SPARK_WEIGHTD_MESH_BANDS *
-        SPARK_WEIGHTD_MESH_RANKS_PER_BAND];
-    uint64_t doorbell_logged_ns[SPARK_WEIGHTD_MESH_BANDS *
-        SPARK_WEIGHTD_MESH_RANKS_PER_BAND];
+    uint64_t doorbell_posted[SPARK_WEIGHTD_MESH_BANDS * SPARK_WEIGHTD_MESH_RANKS_PER_BAND];
+    uint32_t doorbell_stuck[SPARK_WEIGHTD_MESH_BANDS * SPARK_WEIGHTD_MESH_RANKS_PER_BAND];
+    uint64_t doorbell_seen_seq[SPARK_WEIGHTD_MESH_BANDS * SPARK_WEIGHTD_MESH_RANKS_PER_BAND];
+    uint64_t doorbell_seen_ns[SPARK_WEIGHTD_MESH_BANDS * SPARK_WEIGHTD_MESH_RANKS_PER_BAND];
+    uint64_t doorbell_logged_ns[SPARK_WEIGHTD_MESH_BANDS * SPARK_WEIGHTD_MESH_RANKS_PER_BAND];
     uint64_t ship_log_count;
     uint64_t ship_log_key;
     uint32_t ship_log_key_budget;
@@ -420,8 +402,7 @@ static uint32_t SparkWeightdMeshCellPending(uint32_t index)
 static const SparkWeightdMeshTransfer *SparkWeightdMeshCellFailure(uint32_t index)
 {
     const SparkWeightdMeshTransfer *first = &weightd_mesh.transfers[2u * index],*second = first + 1u;
-    if ( first->failed != 0u && (second->failed == 0u || first->seq <= second->seq) )
-        return first;
+    if ( first->failed != 0u && (second->failed == 0u || first->seq <= second->seq) ) return first;
     return second->failed != 0u ? second : 0;
 }
 
@@ -437,8 +418,7 @@ static uint32_t SparkWeightdMeshIsPairPeer(uint32_t peer)
     return weightd_mesh.pair_protection_domain != 0 && peer < SPARK_WEIGHTD_MESH_PEERS && ((weightd_mesh.pair_slot_peers >> peer) & 1u) != 0u ? 1u : 0u;
 }
 
-static struct ibv_mr *SparkWeightdMeshPeerMr(uint32_t peer,struct ibv_mr *switch_mr,struct ibv_mr *pair_mr)
-{
+static struct ibv_mr *SparkWeightdMeshPeerMr(uint32_t peer,struct ibv_mr *switch_mr,struct ibv_mr *pair_mr) {
     return SparkWeightdMeshIsPairPeer(peer) != 0u ? pair_mr : switch_mr;
 }
 
@@ -503,8 +483,7 @@ static void SparkWeightdMeshFillRecord(SparkWeightdMeshRecord *record)
     record->wire_generation = weightd_mesh.wire_generation;
     record->ports = weightd_mesh.ports;
     record->switched_pair = weightd_mesh.switched_pair;
-    for (peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++)
-    {
+    for (peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++) {
         record->send_qpn[peer] = weightd_mesh.slot_send_qps[0][peer] != 0 ? weightd_mesh.slot_send_qps[0][peer]->qp_num : 0u;
         record->recv_qpn[peer] = weightd_mesh.slot_recv_qps[0][peer] != 0 ? weightd_mesh.slot_recv_qps[0][peer]->qp_num : 0u;
         record->pair_send_qpn[peer] = weightd_mesh.slot_send_qps[1][peer] != 0 ? weightd_mesh.slot_send_qps[1][peer]->qp_num : 0u;
@@ -513,12 +492,10 @@ static void SparkWeightdMeshFillRecord(SparkWeightdMeshRecord *record)
     }
 }
 
-
 static uint64_t SparkWeightdMeshRealtimeNs(void)
 {
     struct timespec now;
-    if (clock_gettime(CLOCK_REALTIME,&now) != 0)
-        return 0ull;
+    if (clock_gettime(CLOCK_REALTIME,&now) != 0) return 0ull;
     return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
 }
 
@@ -530,8 +507,7 @@ static void SparkWeightdMeshChanged(void)
 static void SparkWeightdMeshPeerSet(uint32_t peer,uint32_t state,uint32_t record_status)
 {
     weightd_mesh.peer_record_status[peer] = record_status;
-    if ( weightd_mesh.peer_state[peer] == state )
-        return;
+    if ( weightd_mesh.peer_state[peer] == state ) return;
     weightd_mesh.peer_state[peer] = state;
     weightd_mesh.peer_since_ns[peer] = SparkMonotonicNs();
     SparkWeightdMeshChanged();
@@ -544,12 +520,10 @@ static uint32_t SparkWeightdMeshReadyMarkerRead(char *text,size_t bytes)
     int fd;
     SparkWeightdMeshReadyPath(path,sizeof(path));
     fd = open(path,O_RDONLY | O_CLOEXEC);
-    if ( fd < 0 )
-        return 0u;
+    if ( fd < 0 ) return 0u;
     got = read(fd,text,bytes - 1u);
     (void)close(fd);
-    if ( got <= 0 )
-        return 0u;
+    if ( got <= 0 ) return 0u;
     text[got] = '\0';
     return 1u;
 }
@@ -566,8 +540,7 @@ static int SparkWeightdMeshReadyText(char *text,size_t bytes)
 static uint32_t SparkWeightdMeshReadyMarkerOwned(void)
 {
     char text[384],expected[96];
-    if ( SparkWeightdMeshReadyMarkerRead(text,sizeof(text)) == 0u )
-        return 0u;
+    if ( SparkWeightdMeshReadyMarkerRead(text,sizeof(text)) == 0u ) return 0u;
     (void)snprintf(expected,sizeof(expected),"weightd-ready v1 pid=%ld boot_ns=%llu ",(long)getpid(),(unsigned long long)weightd_mesh.boot_ns);
     return strncmp(text,expected,strlen(expected)) == 0 ? 1u : 0u;
 }
@@ -575,8 +548,7 @@ static uint32_t SparkWeightdMeshReadyMarkerOwned(void)
 static uint32_t SparkWeightdMeshReadyMarkerCurrent(void)
 {
     char text[384],expected[384];
-    if ( SparkWeightdMeshReadyMarkerRead(text,sizeof(text)) == 0u )
-        return 0u;
+    if ( SparkWeightdMeshReadyMarkerRead(text,sizeof(text)) == 0u ) return 0u;
     (void)SparkWeightdMeshReadyText(expected,sizeof(expected));
     return strcmp(text,expected) == 0 ? 1u : 0u;
 }
@@ -592,8 +564,7 @@ static void SparkWeightdMeshReadyMarkerWrite(void)
     fd = open(temp,O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,0644);
     if ( fd < 0 )
         error = errno;
-    else
-    {
+    else {
         if ( write(fd,text,(size_t)length) != (ssize_t)length )
             error = errno != 0 ? errno : EIO;
         (void)close(fd);
@@ -602,8 +573,7 @@ static void SparkWeightdMeshReadyMarkerWrite(void)
         if ( error != 0 )
             (void)unlink(temp);
     }
-    if ( error == 0 )
-    {
+    if ( error == 0 ) {
         weightd_mesh.ready_write_logged = 0u;
         return;
     }
@@ -615,8 +585,7 @@ static void SparkWeightdMeshReadyMarkerWrite(void)
 static uint32_t SparkWeightdMeshReadyMarkerRemove(uint32_t only_owned)
 {
     char path[256];
-    if ( only_owned != 0u && SparkWeightdMeshReadyMarkerOwned() == 0u )
-        return 0u;
+    if ( only_owned != 0u && SparkWeightdMeshReadyMarkerOwned() == 0u ) return 0u;
     SparkWeightdMeshReadyPath(path,sizeof(path));
     return unlink(path) == 0 ? 1u : 0u;
 }
@@ -632,8 +601,7 @@ static void SparkWeightdMeshReadyMarkerSync(void)
 static uint32_t SparkWeightdMeshGidAddress(const uint8_t *gid)
 {
     static const uint8_t mapped[12] = {0u,0u,0u,0u,0u,0u,0u,0u,0u,0u,0xffu,0xffu};
-    if ( memcmp(gid,mapped,sizeof(mapped)) != 0 )
-        return 0u;
+    if ( memcmp(gid,mapped,sizeof(mapped)) != 0 ) return 0u;
     return (uint32_t)gid[12] << 24 | (uint32_t)gid[13] << 16 | (uint32_t)gid[14] << 8 | (uint32_t)gid[15];
 }
 
@@ -642,8 +610,7 @@ static void SparkWeightdMeshGidText(const uint8_t *gid,char *text,size_t bytes)
     uint32_t address = SparkWeightdMeshGidAddress(gid);
     uint32_t index;
     size_t used;
-    if ( address != 0u )
-    {
+    if ( address != 0u ) {
         (void)snprintf(text,bytes,"%u.%u.%u.%u",address >> 24,(address >> 16) & 0xffu,(address >> 8) & 0xffu,address & 0xffu);
         return;
     }
@@ -660,9 +627,7 @@ static void SparkWeightdMeshPhase(const char *name)
         (unsigned long long)((now - weightd_mesh_boot_phase_ns) / 1000000ull));
 }
 
-
-static SparkStatus SparkWeightdMeshWriteRecord(
-    const SparkWeightdMeshRecord *record)
+static SparkStatus SparkWeightdMeshWriteRecord(const SparkWeightdMeshRecord *record)
 {
     char path[256];
     char temp[280];
@@ -672,22 +637,18 @@ static SparkStatus SparkWeightdMeshWriteRecord(
     ssize_t written;
 
     (void)mkdir(weightd_mesh_dir,0755);
-    snprintf(path,sizeof(path),"%s/mesh-%x.rec",
-        weightd_mesh_dir,weightd_mesh.local_rank);
+    snprintf(path,sizeof(path),"%s/mesh-%x.rec", weightd_mesh_dir,weightd_mesh.local_rank);
     snprintf(temp,sizeof(temp),"%s.tmp",path);
     fd = open(temp,O_WRONLY | O_CREAT | O_TRUNC,0644);
-    if (fd < 0)
-    {
+    if (fd < 0) {
         fprintf(stderr,"weightd-mesh: open %s failed errno=%d\n",temp,errno);
         return SPARK_STATUS_IO_ERROR;
     }
     cursor = (const char *)record;
     remaining = sizeof(*record);
-    while (remaining > 0u)
-    {
+    while (remaining > 0u) {
         written = write(fd,cursor,remaining);
-        if (written <= 0)
-        {
+        if (written <= 0) {
             (void)close(fd);
             (void)unlink(temp);
             return SPARK_STATUS_IO_ERROR;
@@ -695,24 +656,20 @@ static SparkStatus SparkWeightdMeshWriteRecord(
         cursor += (size_t)written;
         remaining -= (size_t)written;
     }
-    if (fsync(fd) != 0)
-    {
+    if (fsync(fd) != 0) {
         (void)close(fd);
         (void)unlink(temp);
         return SPARK_STATUS_IO_ERROR;
     }
     (void)close(fd);
-    if (rename(temp,path) != 0)
-    {
+    if (rename(temp,path) != 0) {
         (void)unlink(temp);
         return SPARK_STATUS_IO_ERROR;
     }
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkWeightdMeshReadPeerRecord(
-    uint32_t peer_rank,
-    SparkWeightdMeshRecord *record)
+static SparkStatus SparkWeightdMeshReadPeerRecord(uint32_t peer_rank, SparkWeightdMeshRecord *record)
 {
     char path[256];
     int fd;
@@ -720,18 +677,14 @@ static SparkStatus SparkWeightdMeshReadPeerRecord(
     size_t remaining;
     ssize_t bytes_read;
 
-    snprintf(path,sizeof(path),"%s/mesh-%x.rec",
-        weightd_mesh_dir,peer_rank);
+    snprintf(path,sizeof(path),"%s/mesh-%x.rec", weightd_mesh_dir,peer_rank);
     fd = open(path,O_RDONLY);
-    if (fd < 0)
-        return SPARK_STATUS_BUSY;
+    if (fd < 0) return SPARK_STATUS_BUSY;
     cursor = (char *)record;
     remaining = sizeof(*record);
-    while (remaining > 0u)
-    {
+    while (remaining > 0u) {
         bytes_read = read(fd,cursor,remaining);
-        if (bytes_read <= 0)
-        {
+        if (bytes_read <= 0) {
             (void)close(fd);
             return SPARK_STATUS_BUSY;
         }
@@ -739,15 +692,12 @@ static SparkStatus SparkWeightdMeshReadPeerRecord(
         remaining -= (size_t)bytes_read;
     }
     (void)close(fd);
-    if (record->magic != SPARK_WEIGHTD_MESH_MAGIC)
-    {
+    if (record->magic != SPARK_WEIGHTD_MESH_MAGIC) {
         fprintf(stderr,"WD-MESH-ABI-MISMATCH peer=%u magic=%llx expected=%llx\n",
-            peer_rank,(unsigned long long)record->magic,
-            (unsigned long long)SPARK_WEIGHTD_MESH_MAGIC);
+            peer_rank,(unsigned long long)record->magic, (unsigned long long)SPARK_WEIGHTD_MESH_MAGIC);
         return SPARK_STATUS_ABI_MISMATCH;
     }
-    if ( record->rank != peer_rank || record->rank_mask != weightd_mesh.rank_mask )
-    {
+    if ( record->rank != peer_rank || record->rank_mask != weightd_mesh.rank_mask ) {
         fprintf(stderr,"WD-MESH-GROUP-MISMATCH peer=%u rank=%u mask=%x expected=%x\n",
             peer_rank,record->rank,record->rank_mask,weightd_mesh.rank_mask);
         return SPARK_STATUS_INVALID_ARGUMENT;
@@ -804,32 +754,27 @@ static void SparkWeightdMeshLanePlanBuild(uint32_t lane)
     const SparkWeightdMeshTopology *topology;
     SparkWeightdMeshLanePlan *plan;
     uint32_t degree,local,step,count = 0u,min_inline = UINT32_MAX;
-    if ( lane >= SPARK_WEIGHTD_MESH_MAX_LANES )
-        return;
+    if ( lane >= SPARK_WEIGHTD_MESH_MAX_LANES ) return;
     topology = &weightd_mesh.lane_topology[lane];
     plan = &weightd_mesh.lane_plan[lane];
     plan->valid = 0u;
-    if ( topology->rank_count < 2u || weightd_mesh.recv_mr == 0 || weightd_mesh.staging_mr == 0 )
-        return;
+    if ( topology->rank_count < 2u || weightd_mesh.recv_mr == 0 || weightd_mesh.staging_mr == 0 ) return;
     degree = topology->rank_count;
     local = topology->local_rank;
-    for (step = 1u; step < degree; step++)
-    {
+    for (step = 1u; step < degree; step++) {
         uint32_t target = SparkWeightdMeshSchedulePeer(local,degree,step);
         uint32_t peer_rank = topology->physical_ranks[target];
         uint32_t peer,q_inline;
         SparkWeightdMeshPlanPeer *dst;
         struct ibv_mr *rmr,*smr;
-        if ( peer_rank == weightd_mesh.local_rank )
-            continue;
+        if ( peer_rank == weightd_mesh.local_rank ) continue;
         peer = peer_rank < weightd_mesh.local_rank ? peer_rank : peer_rank - 1u;
         if ( peer >= SPARK_WEIGHTD_MESH_PEERS || weightd_mesh.send_queues[peer].buffer == 0 ||
              weightd_mesh.qp_info[peer].remote_addr == 0u )
             return;
         rmr = SparkWeightdMeshPeerMr(peer,weightd_mesh.recv_mr,weightd_mesh.pair_recv_mr);
         smr = SparkWeightdMeshPeerMr(peer,weightd_mesh.staging_mr,weightd_mesh.pair_staging_mr);
-        if ( rmr == 0 || smr == 0 )
-            return;
+        if ( rmr == 0 || smr == 0 ) return;
         dst = &plan->peers[count++];
         dst->peer = (uint8_t)peer;
         dst->target = (uint8_t)target;
@@ -864,18 +809,15 @@ static void SparkWeightdMeshRebuildFastMaps(void)
 {
     uint32_t peer,other,unique = 1u,has_bf = 0u;
     memset(weightd_mesh.qpn_map,SPARK_WEIGHTD_MESH_QPN_MAP_EMPTY,sizeof(weightd_mesh.qpn_map));
-    for (peer=0u; peer<SPARK_WEIGHTD_MESH_PEERS; peer++)
-    {
+    for (peer=0u; peer<SPARK_WEIGHTD_MESH_PEERS; peer++) {
         const SparkWeightdMeshSendQueue *queue = &weightd_mesh.send_queues[peer];
         uint32_t which,slot;
-        if ( weightd_mesh.send_qps[peer] == 0 || queue->buffer == 0 )
-            continue;
+        if ( weightd_mesh.send_qps[peer] == 0 || queue->buffer == 0 ) continue;
         which = queue->completion_queue < 2u ? queue->completion_queue : 0u;
         slot = queue->qpn & (SPARK_WEIGHTD_MESH_QPN_MAP_SIZE - 1u);
         weightd_mesh.qpn_map[which][slot] = weightd_mesh.qpn_map[which][slot] == SPARK_WEIGHTD_MESH_QPN_MAP_EMPTY ?
             (uint8_t)peer : SPARK_WEIGHTD_MESH_QPN_MAP_COLLISION;
-        if ( queue->combining_bytes == 0u )
-            continue;
+        if ( queue->combining_bytes == 0u ) continue;
         has_bf = 1u;
         for (other=0u; other<peer && unique != 0u; other++)
             if ( weightd_mesh.send_qps[other] != 0 && weightd_mesh.send_queues[other].combining_bytes != 0u &&
@@ -905,8 +847,7 @@ static uint32_t SparkWeightdMeshHybridPollLocked(uint64_t now_ns);
 
 static SparkWeightdMeshHybridCtrl *SparkWeightdMeshHybridCtrlPtr(void)
 {
-    if ( weightd_mesh.recv_buffer == 0 )
-        return 0;
+    if ( weightd_mesh.recv_buffer == 0 ) return 0;
     return (SparkWeightdMeshHybridCtrl *)((uint8_t *)weightd_mesh.recv_buffer +
         SPARK_WEIGHTD_MESH_DOORBELL_OFFSET + SPARK_WEIGHTD_MESH_HYBRID_OFFSET);
 }
@@ -926,18 +867,15 @@ static uint32_t SparkWeightdMeshShmOffset(const void *ptr,size_t bytes)
 
 static void SparkWeightdMeshShmSlabRelease(uint32_t unmap_region)
 {
-    if ( weightd_mesh.hybrid_shm.path[0] != '\0' )
-    {
+    if ( weightd_mesh.hybrid_shm.path[0] != '\0' ) {
         (void)unlink(weightd_mesh.hybrid_shm.path);
         weightd_mesh.hybrid_shm.path[0] = '\0';
     }
-    if ( unmap_region != 0u && weightd_mesh.hybrid_shm.base != 0 )
-    {
+    if ( unmap_region != 0u && weightd_mesh.hybrid_shm.base != 0 ) {
         (void)munmap(weightd_mesh.hybrid_shm.base,(size_t)weightd_mesh.hybrid_shm.bytes);
         weightd_mesh.hybrid_shm.base = 0;
     }
-    if ( weightd_mesh.hybrid_shm.fd >= 0 )
-    {
+    if ( weightd_mesh.hybrid_shm.fd >= 0 ) {
         (void)close(weightd_mesh.hybrid_shm.fd);
         weightd_mesh.hybrid_shm.fd = -1;
     }
@@ -952,34 +890,29 @@ static void SparkWeightdMeshShmSlabInit(uint32_t rank)
     void *mapped;
     weightd_mesh.hybrid_shm.fd = -1;
     weightd_mesh.hybrid_verify = verify_env != 0 && verify_env[0] != '\0' && strcmp(verify_env,"0") != 0 ? 1u : 0u;
-    if ( env != 0 && strcmp(env,"0") == 0 )
-        return;
+    if ( env != 0 && strcmp(env,"0") == 0 ) return;
     ps = sysconf(_SC_PAGESIZE);
     weightd_mesh.hybrid_shm.page_size = ps > 4096L ? (uint32_t)ps : 4096u;
     (void)snprintf(weightd_mesh.hybrid_shm.path,sizeof(weightd_mesh.hybrid_shm.path),
         "/dev/shm/spark-mesh-sq-%x-%ld-%llu",rank,(long)getpid(),(unsigned long long)weightd_mesh.boot_ns);
     fd = open(weightd_mesh.hybrid_shm.path,O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC,0600);
-    if ( fd < 0 && (errno == ENOENT || errno == EROFS || errno == EACCES) )
-    {
+    if ( fd < 0 && (errno == ENOENT || errno == EROFS || errno == EACCES) ) {
         (void)snprintf(weightd_mesh.hybrid_shm.path,sizeof(weightd_mesh.hybrid_shm.path),
             "/tmp/spark-mesh-sq-%x-%ld-%llu",rank,(long)getpid(),(unsigned long long)weightd_mesh.boot_ns);
         fd = open(weightd_mesh.hybrid_shm.path,O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC,0600);
     }
-    if ( fd < 0 )
-    {
+    if ( fd < 0 ) {
         weightd_mesh.hybrid_shm.path[0] = '\0';
         return;
     }
-    if ( ftruncate(fd,(off_t)SPARK_WEIGHTD_MESH_HYBRID_SHM_BYTES) != 0 )
-    {
+    if ( ftruncate(fd,(off_t)SPARK_WEIGHTD_MESH_HYBRID_SHM_BYTES) != 0 ) {
         (void)close(fd);
         (void)unlink(weightd_mesh.hybrid_shm.path);
         weightd_mesh.hybrid_shm.path[0] = '\0';
         return;
     }
     mapped = mmap(0,SPARK_WEIGHTD_MESH_HYBRID_SHM_BYTES,PROT_READ | PROT_WRITE,MAP_SHARED,fd,0);
-    if ( mapped == MAP_FAILED )
-    {
+    if ( mapped == MAP_FAILED ) {
         (void)close(fd);
         (void)unlink(weightd_mesh.hybrid_shm.path);
         weightd_mesh.hybrid_shm.path[0] = '\0';
@@ -1007,23 +940,19 @@ static void *SparkWeightdMeshShmSlabAlloc(SparkWeightdMeshShmSlab *slab,size_t s
         (alignment > slab->page_size ? (uint32_t)alignment : slab->page_size);
     span = is_dbr != 0u ? (uint32_t)((size + 63u) & ~(size_t)63u) :
         (uint32_t)((size + slab->page_size - 1u) & ~(size_t)(slab->page_size - 1u));
-    for (i = 0u; i < slab->entry_count; i++)
-    {
+    for (i = 0u; i < slab->entry_count; i++) {
         SparkWeightdMeshShmAllocEntry *e = &slab->entries[i];
-        if ( e->in_use == 0u && e->is_dbr == is_dbr && e->bytes >= span && (e->offset & (align - 1u)) == 0u )
-        {
+        if ( e->in_use == 0u && e->is_dbr == is_dbr && e->bytes >= span && (e->offset & (align - 1u)) == 0u ) {
             e->in_use = 1u;
             memset(slab->base + e->offset,0,size);
             return slab->base + e->offset;
         }
     }
-    if ( slab->entry_count >= SPARK_WEIGHTD_MESH_HYBRID_ALLOC_MAX )
-        return 0;
+    if ( slab->entry_count >= SPARK_WEIGHTD_MESH_HYBRID_ALLOC_MAX ) return 0;
     off = is_dbr != 0u ? ((slab->dbr_cursor + align - 1u) & ~(align - 1u)) :
         ((slab->sq_cursor + align - 1u) & ~(align - 1u));
     limit = is_dbr != 0u ? SPARK_WEIGHTD_MESH_HYBRID_DBR_ARENA_BYTES : (uint32_t)slab->bytes;
-    if ( off > limit || span > limit - off )
-        return 0;
+    if ( off > limit || span > limit - off ) return 0;
     slab->entries[slab->entry_count].offset = off;
     slab->entries[slab->entry_count].bytes = span;
     slab->entries[slab->entry_count].in_use = 1u;
@@ -1041,25 +970,18 @@ static void *SparkWeightdMeshShmSlabAlloc(SparkWeightdMeshShmSlab *slab,size_t s
 static void SparkWeightdMeshShmSlabFree(SparkWeightdMeshShmSlab *slab,void *ptr)
 {
     uint32_t i,off;
-    if ( slab == 0 || slab->base == 0 || ptr == 0 )
-        return;
+    if ( slab == 0 || slab->base == 0 || ptr == 0 ) return;
     if ( (uintptr_t)ptr < (uintptr_t)slab->base || (uintptr_t)ptr >= (uintptr_t)(slab->base + slab->bytes) )
         return;
     off = (uint32_t)((uintptr_t)ptr - (uintptr_t)slab->base);
-    for (i = 0u; i < slab->entry_count; i++)
-    {
-        if ( slab->entries[i].offset == off && slab->entries[i].in_use != 0u )
-        {
+    for (i = 0u; i < slab->entry_count; i++) {
+        if ( slab->entries[i].offset == off && slab->entries[i].in_use != 0u ) {
             slab->entries[i].in_use = 0u;
-            if ( i + 1u == slab->entry_count )
-            {
-                if ( slab->entries[i].is_dbr != 0u && off + slab->entries[i].bytes == slab->dbr_cursor )
-                {
+            if ( i + 1u == slab->entry_count ) {
+                if ( slab->entries[i].is_dbr != 0u && off + slab->entries[i].bytes == slab->dbr_cursor ) {
                     slab->dbr_cursor = off;
                     slab->entry_count--;
-                }
-                else if ( slab->entries[i].is_dbr == 0u && off + slab->entries[i].bytes == slab->sq_cursor )
-                {
+                } else if ( slab->entries[i].is_dbr == 0u && off + slab->entries[i].bytes == slab->sq_cursor ) {
                     slab->sq_cursor = off;
                     slab->entry_count--;
                 }
@@ -1091,11 +1013,9 @@ static void SparkWeightdMeshShmFreeCb(struct ibv_pd *pd,void *pd_context,void *p
 static void SparkWeightdMeshHybridHeaderInit(void)
 {
     SparkWeightdMeshHybridCtrl *ctrl = SparkWeightdMeshHybridCtrlPtr();
-    if ( ctrl == 0 )
-        return;
+    if ( ctrl == 0 ) return;
     memset(ctrl,0,sizeof(*ctrl));
-    if ( weightd_mesh.hybrid_shm.base == 0 )
-        return;
+    if ( weightd_mesh.hybrid_shm.base == 0 ) return;
     ctrl->magic = SPARK_WEIGHTD_MESH_HYBRID_MAGIC;
     ctrl->version = SPARK_WEIGHTD_MESH_HYBRID_VERSION;
     ctrl->shm_generation = weightd_mesh.hybrid_shm_gen;
@@ -1141,8 +1061,7 @@ static SparkStatus SparkWeightdMeshSendQueueInit(uint32_t peer,struct ibv_qp *qp
     object.qp.in = qp;
     object.qp.out = &view;
     if ( mlx5dv_init_obj(&object,MLX5DV_OBJ_QP) != 0 || view.sq.stride != 64u || view.sq.wqe_cnt < SPARK_WEIGHTD_MESH_SEND_CAPACITY ||
-         view.sq.wqe_cnt > SPARK_WEIGHTD_MESH_SQ_SLOTS || (view.sq.wqe_cnt & (view.sq.wqe_cnt - 1u)) != 0u || view.bf.reg == 0 || view.dbrec == 0 )
-    {
+         view.sq.wqe_cnt > SPARK_WEIGHTD_MESH_SQ_SLOTS || (view.sq.wqe_cnt & (view.sq.wqe_cnt - 1u)) != 0u || view.bf.reg == 0 || view.dbrec == 0 ) {
         fprintf(stderr,"WD-MESH-DIRECT-SQ-FAIL peer=%u errno=%d stride=%u wqe_cnt=%u bf=%p\n",peer,errno,view.sq.stride,view.sq.wqe_cnt,view.bf.reg);
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
@@ -1176,8 +1095,7 @@ static SparkStatus SparkWeightdMeshCompletionQueueInit(uint32_t which,struct ibv
     object.cq.in = cq;
     object.cq.out = &view;
     if ( mlx5dv_init_obj(&object,MLX5DV_OBJ_CQ) != 0 || view.cqe_cnt == 0u || (view.cqe_cnt & (view.cqe_cnt - 1u)) != 0u ||
-         (view.cqe_size != 64u && view.cqe_size != 128u) || view.dbrec == 0 )
-    {
+         (view.cqe_size != 64u && view.cqe_size != 128u) || view.dbrec == 0 ) {
         fprintf(stderr,"WD-MESH-DIRECT-CQ-FAIL which=%u errno=%d cqe_cnt=%u cqe_size=%u\n",which,errno,view.cqe_cnt,view.cqe_size);
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
@@ -1202,22 +1120,18 @@ static SparkStatus SparkWeightdMeshSqEnsureRoom(uint32_t peer,uint32_t needed)
     uint32_t repair_needed = 0u,polls = 0u;
     if ( queue->buffer == 0 || needed == 0u || needed > queue->depth )
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if ( SparkWeightdMeshSqFree(queue) >= needed )
-        return SPARK_STATUS_OK;
+    if ( SparkWeightdMeshSqFree(queue) >= needed ) return SPARK_STATUS_OK;
     weightd_mesh.stat_sq_full_waits++;
     deadline = SparkMonotonicNs() + weightd_mesh_sq_wait_ns;
-    for (;;)
-    {
+    for (;;) {
         uint64_t now = SparkMonotonicNs();
         repair_needed |= SparkWeightdMeshDrainCqLocked(now);
-        if ( SparkWeightdMeshSqFree(queue) >= needed )
-        {
+        if ( SparkWeightdMeshSqFree(queue) >= needed ) {
             if ( repair_needed != 0u )
                 __atomic_store_n(&weightd_mesh.repair_pending,1u,__ATOMIC_RELEASE);
             return SPARK_STATUS_OK;
         }
-        if ( ++polls >= SPARK_WEIGHTD_MESH_SQ_WAIT_POLLS && now >= deadline )
-            break;
+        if ( ++polls >= SPARK_WEIGHTD_MESH_SQ_WAIT_POLLS && now >= deadline ) break;
         SparkWeightdMeshCpuRelax();
     }
     if ( repair_needed != 0u )
@@ -1239,11 +1153,9 @@ static SparkStatus SparkWeightdMeshSqWrite(uint32_t peer,uint64_t wr_id,uint32_t
     inline_len = inline_word != 0 ? (uint32_t)sizeof(*inline_word) : length;
     ds = inline_src != 0 ? (uint8_t)((36u + inline_len + 15u) >> 4u) : 3u;
     num_bb = (uint32_t)((ds + 3u) >> 2u);
-    if ( queue->buffer == 0 || SparkWeightdMeshSqFree(queue) < num_bb )
-    {
+    if ( queue->buffer == 0 || SparkWeightdMeshSqFree(queue) < num_bb ) {
         SparkStatus room = SparkWeightdMeshSqEnsureRoom(peer,num_bb);
-        if ( room != SPARK_STATUS_OK )
-            return room;
+        if ( room != SPARK_STATUS_OK ) return room;
     }
     index = queue->produced & queue->mask;
     control = (struct mlx5_wqe_ctrl_seg *)(queue->buffer + (uint64_t)index * 64u);
@@ -1254,20 +1166,17 @@ static SparkStatus SparkWeightdMeshSqWrite(uint32_t peer,uint64_t wr_id,uint32_t
     remote->raddr = htobe64(weightd_mesh.qp_info[peer].remote_addr + remote_offset);
     remote->rkey = htobe32(weightd_mesh.qp_info[peer].rkey);
     remote->reserved = 0u;
-    if ( inline_src != 0 )
-    {
+    if ( inline_src != 0 ) {
         struct mlx5_wqe_inl_data_seg *segment = (struct mlx5_wqe_inl_data_seg *)(remote + 1);
         uint32_t sq_bytes = queue->depth * 64u,dst_off = index * 64u + 36u,tail_room = sq_bytes - dst_off;
         segment->byte_count = htobe32(inline_len | MLX5_INLINE_SEG);
         if ( inline_len <= tail_room )
             memcpy(queue->buffer + dst_off,inline_src,inline_len);
-        else
-        {
+        else {
             memcpy(queue->buffer + dst_off,inline_src,tail_room);
             memcpy(queue->buffer,(const uint8_t *)inline_src + tail_room,inline_len - tail_room);
         }
-    }
-    else
+    } else
         mlx5dv_set_data_seg((struct mlx5_wqe_data_seg *)(remote + 1),length,lkey,(uintptr_t)local_address);
     queue->wr_id[index] = wr_id;
     queue->wqe_bbs[index] = (uint8_t)num_bb;
@@ -1281,20 +1190,16 @@ static void SparkWeightdMeshSqRingOrder(const uint8_t *order,uint32_t count)
     volatile uint64_t *written[SPARK_WEIGHTD_MESH_PEERS];
     uint32_t i,peer,used = 0u,k;
     weightd_mesh.ring_count = count;
-    if ( count == 0u )
-        return;
+    if ( count == 0u ) return;
     SparkWeightdMeshDmaStoreBarrier();
-    for (i=0u; i<count; i++)
-    {
+    for (i=0u; i<count; i++) {
         peer = order[i];
         weightd_mesh.ring_order[i] = (uint8_t)peer;
         weightd_mesh.send_queues[peer].record[MLX5_SND_DBR] = htobe32(weightd_mesh.send_queues[peer].produced & 0xffffu);
     }
     SparkWeightdMeshStoreBarrier();
-    if ( weightd_mesh.bf_all_unique != 0u )
-    {
-        for (i=0u; i<count; i++)
-        {
+    if ( weightd_mesh.bf_all_unique != 0u ) {
+        for (i=0u; i<count; i++) {
             SparkWeightdMeshSendQueue *queue = &weightd_mesh.send_queues[order[i]];
             volatile uint64_t *doorbell = (volatile uint64_t *)((volatile uint8_t *)queue->doorbell + queue->bf_offset);
             *doorbell = queue->ring_word;
@@ -1303,20 +1208,16 @@ static void SparkWeightdMeshSqRingOrder(const uint8_t *order,uint32_t count)
         SparkWeightdMeshStoreBarrier();
         return;
     }
-    for (i=0u; i<count; i++)
-    {
+    for (i=0u; i<count; i++) {
         SparkWeightdMeshSendQueue *queue = &weightd_mesh.send_queues[order[i]];
         volatile uint64_t *doorbell = queue->doorbell;
-        if ( queue->combining_bytes != 0u )
-        {
+        if ( queue->combining_bytes != 0u ) {
             for (k=0u; k<used && written[k] != doorbell; k++) ;
-            if ( k != used )
-            {
+            if ( k != used ) {
                 doorbell = (volatile uint64_t *)((volatile uint8_t *)queue->doorbell + queue->combining_bytes);
                 for (k=0u; k<used && written[k] != doorbell; k++) ;
             }
-            if ( k != used )
-            {
+            if ( k != used ) {
                 SparkWeightdMeshStoreBarrier();
                 weightd_mesh.timing.ring_barriers++;
                 used = 0u;
@@ -1340,8 +1241,7 @@ static void SparkWeightdMeshSqRing(uint32_t peers)
 
 static int SparkWeightdMeshCqeStatus(uint8_t syndrome)
 {
-    switch ( syndrome )
-    {
+    switch ( syndrome ) {
         case MLX5_CQE_SYNDROME_WR_FLUSH_ERR: return IBV_WC_WR_FLUSH_ERR;
         case MLX5_CQE_SYNDROME_LOCAL_LENGTH_ERR: return IBV_WC_LOC_LEN_ERR;
         case MLX5_CQE_SYNDROME_LOCAL_QP_OP_ERR: return IBV_WC_LOC_QP_OP_ERR;
@@ -1360,29 +1260,22 @@ static uint32_t SparkWeightdMeshPeerByQpn(uint32_t which,uint32_t qpn)
     if ( peer < SPARK_WEIGHTD_MESH_PEERS && weightd_mesh.send_qps[peer] != 0 &&
          weightd_mesh.send_queues[peer].qpn == qpn && weightd_mesh.send_queues[peer].completion_queue == which )
         return peer;
-    if ( peer == SPARK_WEIGHTD_MESH_QPN_MAP_EMPTY )
-        return SPARK_WEIGHTD_MESH_PEERS;
+    if ( peer == SPARK_WEIGHTD_MESH_QPN_MAP_EMPTY ) return SPARK_WEIGHTD_MESH_PEERS;
     for (peer=0u; peer<SPARK_WEIGHTD_MESH_PEERS; peer++)
         if ( weightd_mesh.send_qps[peer] != 0 && weightd_mesh.send_queues[peer].qpn == qpn && weightd_mesh.send_queues[peer].completion_queue == which )
             return peer;
     return SPARK_WEIGHTD_MESH_PEERS;
 }
 
-static SparkStatus SparkWeightdMeshTransitionQp(
-    struct ibv_qp *qp,
-    uint32_t remote_qpn,
-    uint16_t dlid,
-    const uint8_t *dgid,
-    uint32_t sgid_index,
-    const char **stage)
+static SparkStatus SparkWeightdMeshTransitionQp(struct ibv_qp *qp, uint32_t remote_qpn, uint16_t dlid,
+    const uint8_t *dgid, uint32_t sgid_index, const char **stage)
 {
     struct ibv_qp_attr attributes;
     int flags;
 
     memset(&attributes,0,sizeof(attributes));
     attributes.qp_state = IBV_QPS_RESET;
-    if (ibv_modify_qp(qp,&attributes,IBV_QP_STATE) != 0)
-    {
+    if (ibv_modify_qp(qp,&attributes,IBV_QP_STATE) != 0) {
         *stage = "RESET";
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
@@ -1392,8 +1285,7 @@ static SparkStatus SparkWeightdMeshTransitionQp(
     attributes.port_num = 1;
     attributes.qp_access_flags = IBV_ACCESS_REMOTE_WRITE | IBV_ACCESS_LOCAL_WRITE;
     flags = IBV_QP_STATE | IBV_QP_PKEY_INDEX | IBV_QP_PORT | IBV_QP_ACCESS_FLAGS;
-    if (ibv_modify_qp(qp,&attributes,flags) != 0)
-    {
+    if (ibv_modify_qp(qp,&attributes,flags) != 0) {
         *stage = "INIT";
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
@@ -1413,8 +1305,7 @@ static SparkStatus SparkWeightdMeshTransitionQp(
     attributes.ah_attr.grh.traffic_class = (uint8_t)weightd_mesh.traffic_class;
     flags = IBV_QP_STATE | IBV_QP_AV | IBV_QP_PATH_MTU | IBV_QP_DEST_QPN |
         IBV_QP_RQ_PSN | IBV_QP_MAX_DEST_RD_ATOMIC | IBV_QP_MIN_RNR_TIMER;
-    if (ibv_modify_qp(qp,&attributes,flags) != 0)
-    {
+    if (ibv_modify_qp(qp,&attributes,flags) != 0) {
         *stage = "RTR";
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
@@ -1425,10 +1316,8 @@ static SparkStatus SparkWeightdMeshTransitionQp(
     attributes.retry_cnt = 7;
     attributes.rnr_retry = 7;
     attributes.max_rd_atomic = 1;
-    flags = IBV_QP_STATE | IBV_QP_TIMEOUT | IBV_QP_RETRY_CNT |
-        IBV_QP_RNR_RETRY | IBV_QP_SQ_PSN | IBV_QP_MAX_QP_RD_ATOMIC;
-    if (ibv_modify_qp(qp,&attributes,flags) != 0)
-    {
+    flags = IBV_QP_STATE | IBV_QP_TIMEOUT | IBV_QP_RETRY_CNT | IBV_QP_RNR_RETRY | IBV_QP_SQ_PSN | IBV_QP_MAX_QP_RD_ATOMIC;
+    if (ibv_modify_qp(qp,&attributes,flags) != 0) {
         *stage = "RTS";
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
@@ -1443,8 +1332,7 @@ static __thread uint32_t SparkWeightdMeshPollingThread;
 
 static void SparkWeightdMeshWireAcquire(void)
 {
-    if ( SparkWeightdMeshPollingThread != 0u )
-    {
+    if ( SparkWeightdMeshPollingThread != 0u ) {
         while ( __atomic_load_n(&SparkWeightdMeshWireWaiters,__ATOMIC_ACQUIRE) != 0u )
             SparkWeightdMeshCpuRelax();
         pthread_mutex_lock(&SparkWeightdMeshWireLock);
@@ -1467,8 +1355,7 @@ static void SparkWeightdMeshAdvertiseLane(uint32_t lane)
     SparkWeightdMeshWaitRequest *requests;
     uint32_t index;
     uint64_t caps;
-    if ( weightd_mesh.recv_buffer == 0 || lane >= SPARK_WEIGHTD_MESH_MAX_LANES )
-        return;
+    if ( weightd_mesh.recv_buffer == 0 || lane >= SPARK_WEIGHTD_MESH_MAX_LANES ) return;
     caps = (uint64_t)SPARK_WEIGHTD_MESH_CAPABILITIES |
         (weightd_mesh.pair_protection_domain != 0 && weightd_mesh.second_rail == 0u ? (uint64_t)SPARK_WEIGHTD_MESH_CAPABILITY_PAIR_LINK : UINT64_C(0)) |
         (weightd_mesh.hybrid_lane_capable[lane] != 0u ? (uint64_t)SPARK_WEIGHTD_MESH_CAPABILITY_HYBRID_SQ : UINT64_C(0));
@@ -1482,8 +1369,7 @@ static uint32_t SparkWeightdMeshDoorbellShippable(uint32_t index);
 static void SparkWeightdMeshLaneBusyLocked(uint32_t lane,uint32_t reason,uint32_t index)
 {
     static const char *const names[] = {"","activity","rpc","buffer","pending","wait","doorbell"};
-    if ( weightd_mesh.lane_busy_logged[lane] == reason )
-        return;
+    if ( weightd_mesh.lane_busy_logged[lane] == reason ) return;
     weightd_mesh.lane_busy_logged[lane] = reason;
     fprintf(stderr,"WD-LANE-BUSY rank=%u lane=%u reason=%s index=%u\n",weightd_mesh.local_rank,lane,names[reason],index);
 }
@@ -1492,16 +1378,14 @@ static void SparkWeightdMeshLaneResetLocked(uint32_t lane)
 {
     uint32_t index,failed = 0u,stale = 0u;
     for (index=2u * lane * SPARK_WEIGHTD_MESH_RANKS_PER_BAND;
-         index<2u * (lane + 1u) * SPARK_WEIGHTD_MESH_RANKS_PER_BAND; index++)
-    {
+         index<2u * (lane + 1u) * SPARK_WEIGHTD_MESH_RANKS_PER_BAND; index++) {
         uint32_t band = index / SPARK_WEIGHTD_MESH_RANKS_PER_BAND,rank = index % SPARK_WEIGHTD_MESH_RANKS_PER_BAND,alternate;
         SparkWeightdMeshWaitRequest *request = (SparkWeightdMeshWaitRequest *)(
             (uint8_t *)weightd_mesh.recv_buffer + SPARK_WEIGHTD_MESH_WAIT_OFFSET +
             index * SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES);
         if ( SparkWeightdMeshCellFailed(index) != 0u )
             failed++;
-        for (alternate=0u; alternate<2u; alternate++)
-        {
+        for (alternate=0u; alternate<2u; alternate++) {
             volatile uint64_t *entry = SparkWeightdMeshDoorbellAt(index,alternate);
             if ( __atomic_load_n(&entry[0],__ATOMIC_ACQUIRE) > weightd_mesh.issued[index] )
                 stale++;
@@ -1530,11 +1414,9 @@ static void SparkWeightdMeshLaneResetLocked(uint32_t lane)
         weightd_mesh.previous_arrival_ns[index] = 0u;
         weightd_mesh.last_peer[index] = 0u;
     }
-    if ( weightd_mesh.hybrid_owner_lane == lane )
-    {
+    if ( weightd_mesh.hybrid_owner_lane == lane ) {
         SparkWeightdMeshHybridCtrl *ctrl = SparkWeightdMeshHybridCtrlPtr();
-        if ( ctrl != 0 )
-        {
+        if ( ctrl != 0 ) {
             memset(ctrl->trigger,0,sizeof(ctrl->trigger));
             __atomic_store_n(&ctrl->cpu_issued_seq,0u,__ATOMIC_RELEASE);
             ctrl->owner_band = UINT32_MAX;
@@ -1543,8 +1425,7 @@ static void SparkWeightdMeshLaneResetLocked(uint32_t lane)
     {
         uint32_t d,kept = 0u;
         for (d = 0u; d < weightd_mesh.hybrid_deferred_count; d++)
-            if ( weightd_mesh.hybrid_deferred[d].lane != lane )
-            {
+            if ( weightd_mesh.hybrid_deferred[d].lane != lane ) {
                 if ( kept != d )
                     weightd_mesh.hybrid_deferred[kept] = weightd_mesh.hybrid_deferred[d];
                 kept++;
@@ -1568,8 +1449,7 @@ static uint32_t SparkWeightdMeshLaneCheckLocked(uint32_t lane,uint32_t *where)
     if ( reason == 0u && weightd_mesh.recv_buffer == 0 )
         reason = SPARK_WEIGHTD_MESH_LANE_BUSY_BUFFER;
     for (index=2u * lane * SPARK_WEIGHTD_MESH_RANKS_PER_BAND;
-         reason == 0u && index<2u * (lane + 1u) * SPARK_WEIGHTD_MESH_RANKS_PER_BAND; index++)
-    {
+         reason == 0u && index<2u * (lane + 1u) * SPARK_WEIGHTD_MESH_RANKS_PER_BAND; index++) {
         const SparkWeightdMeshWaitRequest *request = (const SparkWeightdMeshWaitRequest *)(
             (const uint8_t *)weightd_mesh.recv_buffer + SPARK_WEIGHTD_MESH_WAIT_OFFSET +
             index * SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES);
@@ -1584,23 +1464,18 @@ static uint32_t SparkWeightdMeshLaneCheckLocked(uint32_t lane,uint32_t *where)
     return reason;
 }
 
-SparkStatus SparkWeightdMeshLaneConfigure(uint32_t lane,
-    const SparkWeightdMeshTopology *topology)
+SparkStatus SparkWeightdMeshLaneConfigure(uint32_t lane, const SparkWeightdMeshTopology *topology)
 {
     SparkStatus status = SPARK_STATUS_OK;
     uint32_t rank,mask = 0u,reason = 0u,where = 0u,changed;
-    if ( lane >= SPARK_WEIGHTD_MESH_MAX_LANES || topology == 0 ||
-         topology->rank_count > SPARK_WEIGHTD_MESH_RANKS_PER_BAND )
+    if ( lane >= SPARK_WEIGHTD_MESH_MAX_LANES || topology == 0 || topology->rank_count > SPARK_WEIGHTD_MESH_RANKS_PER_BAND )
         return SPARK_STATUS_INVALID_ARGUMENT;
     if ( topology->rank_count == 0u ) return SPARK_STATUS_OK;
-    if ( topology->local_rank >= topology->rank_count )
-        return SPARK_STATUS_INVALID_ARGUMENT;
+    if ( topology->local_rank >= topology->rank_count ) return SPARK_STATUS_INVALID_ARGUMENT;
     SparkWeightdMeshWireAcquire();
-    for (rank=0u; rank<topology->rank_count; rank++)
-    {
+    for (rank=0u; rank<topology->rank_count; rank++) {
         uint32_t physical = topology->physical_ranks[rank];
-        if ( physical >= SPARK_WEIGHTD_MESH_RANKS_PER_BAND ||
-             (mask & (1u << physical)) != 0u ||
+        if ( physical >= SPARK_WEIGHTD_MESH_RANKS_PER_BAND || (mask & (1u << physical)) != 0u ||
              (weightd_mesh.rank_mask & (1u << physical)) == 0u )
         { status = SPARK_STATUS_INVALID_ARGUMENT; goto done; }
         mask |= 1u << physical;
@@ -1613,8 +1488,7 @@ SparkStatus SparkWeightdMeshLaneConfigure(uint32_t lane,
          memcmp(weightd_mesh.lane_topology[lane].physical_ranks,topology->physical_ranks,
              topology->rank_count * sizeof(uint32_t)) != 0) ? 1u : 0u;
     reason = SparkWeightdMeshLaneCheckLocked(lane,&where);
-    if ( reason != 0u )
-    {
+    if ( reason != 0u ) {
         SparkWeightdMeshLaneBusyLocked(lane,reason,where);
         status = changed != 0u ? SPARK_STATUS_UNSUPPORTED : SPARK_STATUS_BUSY;
         goto done;
@@ -1651,8 +1525,7 @@ SparkStatus SparkWeightdMeshSetActivity(uint32_t lane,uint32_t active)
         status = SPARK_STATUS_CAPACITY_EXCEEDED;
     else if ( active == 0u && weightd_mesh.lane_activity[lane] == 0u )
         status = SPARK_STATUS_INVALID_ARGUMENT;
-    else
-    {
+    else {
         if ( active != 0u )
         { weightd_mesh.activity_owners++; weightd_mesh.lane_activity[lane]++; }
         else
@@ -1672,14 +1545,11 @@ static uint32_t SparkWeightdMeshHasPending(void)
 static uint32_t SparkWeightdMeshHasDoorbellWork(void)
 {
     uint32_t index,alternate;
-    if ( weightd_mesh.hybrid_deferred_count != 0u )
-        return 1u;
-    if ( weightd_mesh.hybrid_active != 0u )
-    {
+    if ( weightd_mesh.hybrid_deferred_count != 0u ) return 1u;
+    if ( weightd_mesh.hybrid_active != 0u ) {
         SparkWeightdMeshHybridCtrl *ctrl = SparkWeightdMeshHybridCtrlPtr();
         if ( ctrl != 0 && weightd_mesh.hybrid_owner_band < SPARK_WEIGHTD_MESH_BANDS &&
-             ctrl->owner_rank < SPARK_WEIGHTD_MESH_RANKS_PER_BAND )
-        {
+             ctrl->owner_rank < SPARK_WEIGHTD_MESH_RANKS_PER_BAND ) {
             uint32_t hidx = weightd_mesh.hybrid_owner_band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + ctrl->owner_rank;
             uint64_t issued = weightd_mesh.issued[hidx];
             if ( __atomic_load_n(&ctrl->trigger[0].seq,__ATOMIC_ACQUIRE) > issued ||
@@ -1688,11 +1558,9 @@ static uint32_t SparkWeightdMeshHasDoorbellWork(void)
         }
     }
     for (index=0u; index<SPARK_WEIGHTD_MESH_CELLS; index++)
-        for (alternate=0u; alternate<2u; alternate++)
-        {
+        for (alternate=0u; alternate<2u; alternate++) {
             const volatile uint64_t *entry = SparkWeightdMeshDoorbellAt(index,alternate);
-            if ( entry[0] > weightd_mesh.issued[index] && entry[1] != 0u )
-                return 1u;
+            if ( entry[0] > weightd_mesh.issued[index] && entry[1] != 0u ) return 1u;
         }
     return 0u;
 }
@@ -1700,10 +1568,8 @@ static uint32_t SparkWeightdMeshHasDoorbellWork(void)
 static uint32_t SparkWeightdMeshHasWaitWork(void)
 {
     uint32_t index;
-    if ( weightd_mesh.recv_buffer == 0 )
-        return 0u;
-    for (index=0u; index<SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS; index++)
-    {
+    if ( weightd_mesh.recv_buffer == 0 ) return 0u;
+    for (index=0u; index<SPARK_WEIGHTD_MESH_DOORBELL_RANK_CELLS; index++) {
         SparkWeightdMeshWaitRequest *request = (SparkWeightdMeshWaitRequest *)(
             (uint8_t *)weightd_mesh.recv_buffer + SPARK_WEIGHTD_MESH_WAIT_OFFSET +
             (uint64_t)index * SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES);
@@ -1723,20 +1589,16 @@ static void SparkWeightdMeshGateClosed(uint32_t index,uint32_t band,const SparkW
     SparkLatencyAdd(&timing->gate,started,now_ns);
     if ( start != 0u )
         SparkLatencyAdd(&timing->start,started,now_ns);
-    if ( first != 0u )
-    {
+    if ( first != 0u ) {
         timing->self++;
         timing->start_self += start;
-    }
-    else
-    {
+    } else {
         timing->last[closer]++;
         timing->start_last[closer] += start;
         if ( weightd_mesh.previous_arrival_ns[index] != 0u )
             timing->excess_ns[closer] += weightd_mesh.arrival_ns[index] - weightd_mesh.previous_arrival_ns[index];
     }
-    if ( waited > timing->worst_ns )
-    {
+    if ( waited > timing->worst_ns ) {
         timing->worst_ns = waited;
         timing->worst_tag = request->tag;
         timing->worst_closer = closer;
@@ -1750,21 +1612,17 @@ static uint32_t SparkWeightdMeshPeersArrived(uint32_t index,uint32_t band,const 
     uint32_t peer,physical,complete = 1u;
     start = weightd_mesh.publish_seq[SPARK_WEIGHTD_MESH_RECORD_OF(index,request->tag)] == request->tag ?
         weightd_mesh.publish_ns[SPARK_WEIGHTD_MESH_RECORD_OF(index,request->tag)] : weightd_mesh.wait_started[index];
-    for (peer=0u; peer<SPARK_WEIGHTD_MESH_RANKS_PER_BAND; peer++)
-    {
-        if ( (request->peer_mask & (UINT64_C(1) << peer)) == 0u )
-            continue;
+    for (peer=0u; peer<SPARK_WEIGHTD_MESH_RANKS_PER_BAND; peer++) {
+        if ( (request->peer_mask & (UINT64_C(1) << peer)) == 0u ) continue;
         slot = (uint64_t)band * SPARK_WEIGHTD_MESH_SLOTS_PER_BAND + (uint64_t)peer * SPARK_WEIGHTD_MESH_SLOTS_PER_RANK + ring;
         tail = __atomic_load_n((uint64_t *)((uint8_t *)weightd_mesh.recv_buffer + (slot + 1u) * SPARK_WEIGHTD_MESH_SLOT_BYTES - 8u),__ATOMIC_ACQUIRE);
-        if ( tail != request->tag )
-        {
+        if ( tail != request->tag ) {
             *diag = complete != 0u ? tail : *diag;
             complete = 0u;
             continue;
         }
         physical = topology->physical_ranks[peer];
-        if ( (weightd_mesh.arrived[index] & (UINT64_C(1) << peer)) == 0u )
-        {
+        if ( (weightd_mesh.arrived[index] & (UINT64_C(1) << peer)) == 0u ) {
             weightd_mesh.arrived[index] |= UINT64_C(1) << peer;
             weightd_mesh.last_peer[index] = physical;
             weightd_mesh.previous_arrival_ns[index] = weightd_mesh.arrival_ns[index];
@@ -1780,10 +1638,8 @@ static uint32_t SparkWeightdMeshPeersArrived(uint32_t index,uint32_t band,const 
 static uint32_t SparkWeightdMeshWaitRequestsPollRange(uint64_t now_ns,uint32_t first,uint32_t end)
 {
     uint32_t index,outstanding = 0u;
-    if ( weightd_mesh.recv_buffer == 0 )
-        return(0u);
-    for (index=first; index<end; index++)
-    {
+    if ( weightd_mesh.recv_buffer == 0 ) return(0u);
+    for (index=first; index<end; index++) {
         SparkWeightdMeshWaitRequest *request = (SparkWeightdMeshWaitRequest *)(
             (uint8_t *)weightd_mesh.recv_buffer + SPARK_WEIGHTD_MESH_WAIT_OFFSET +
             (uint64_t)index * SPARK_WEIGHTD_MESH_WAIT_ENTRY_BYTES);
@@ -1795,11 +1651,9 @@ static uint32_t SparkWeightdMeshWaitRequestsPollRange(uint64_t now_ns,uint32_t f
         const SparkWeightdMeshTopology *topology = &weightd_mesh.lane_topology[band / 2u];
         uint32_t logical_mask = (1u << topology->rank_count) - 1u;
         uint64_t cancel;
-        if ( id == 0u || id <= weightd_mesh.wait_terminal[index] )
-            continue;
+        if ( id == 0u || id <= weightd_mesh.wait_terminal[index] ) continue;
         outstanding++;
-        if ( first != 0u )
-        {
+        if ( first != 0u ) {
             if ( weightd_mesh.wait_seen[index] > weightd_mesh.wait_terminal[index] )
                 error = UINT64_MAX;
             weightd_mesh.wait_seen[index] = id;
@@ -1808,51 +1662,40 @@ static uint32_t SparkWeightdMeshWaitRequestsPollRange(uint64_t now_ns,uint32_t f
             weightd_mesh.arrival_ns[index] = 0u;
             weightd_mesh.previous_arrival_ns[index] = 0u;
         }
-        cancel = __atomic_load_n((uint64_t *)((uint8_t *)weightd_mesh.recv_buffer +
-            SPARK_WEIGHTD_MESH_DOORBELL_OFFSET +
+        cancel = __atomic_load_n((uint64_t *)((uint8_t *)weightd_mesh.recv_buffer + SPARK_WEIGHTD_MESH_DOORBELL_OFFSET +
             (uint64_t)(SPARK_WEIGHTD_MESH_DOORBELL_CELL_CANCEL + 2u * band) *
                 SPARK_WEIGHTD_MESH_DOORBELL_ENTRY_BYTES),__ATOMIC_ACQUIRE);
         if ( request->upstream_error != 0u )
             error = request->upstream_error;
         else if ( request->version != SPARK_WEIGHTD_MESH_WAIT_VERSION ||
-                  (request->kind != SPARK_WEIGHTD_MESH_WAIT_SHIPPED &&
-                   request->kind != SPARK_WEIGHTD_MESH_WAIT_PEERS) ||
-                  request->timeout_ns == 0u || now_ns == 0u ||
-                  topology->rank_count == 0u || rank != topology->local_rank ||
+                  (request->kind != SPARK_WEIGHTD_MESH_WAIT_SHIPPED && request->kind != SPARK_WEIGHTD_MESH_WAIT_PEERS) ||
+                  request->timeout_ns == 0u || now_ns == 0u || topology->rank_count == 0u || rank != topology->local_rank ||
                   (request->tag != 0u && (uint32_t)request->tag == 0u) ||
                   (request->kind == SPARK_WEIGHTD_MESH_WAIT_SHIPPED && request->peer_mask != 0u) ||
-                  (request->kind == SPARK_WEIGHTD_MESH_WAIT_PEERS &&
-                   (request->tag == 0u || request->peer_mask == 0u ||
+                  (request->kind == SPARK_WEIGHTD_MESH_WAIT_PEERS && (request->tag == 0u || request->peer_mask == 0u ||
                     (request->peer_mask & ~(uint64_t)logical_mask) != 0u ||
                     (request->peer_mask & (UINT64_C(1) << rank)) != 0u)) ||
                   weightd_mesh.lane_activity[band / 2u] == 0u || weightd_mesh.mesh_ready == 0u )
             error = UINT64_MAX;
-        else if ( cancel != request->cancel_expected )
-        {
+        else if ( cancel != request->cancel_expected ) {
             error = SPARK_WEIGHTD_MESH_WAIT_ERROR_CANCELLED | request->tag;
             diag = cancel;
-        }
-        else if ( error == 0u && request->kind == SPARK_WEIGHTD_MESH_WAIT_SHIPPED )
-        {
+        } else if ( error == 0u && request->kind == SPARK_WEIGHTD_MESH_WAIT_SHIPPED ) {
             diag = __atomic_load_n((uint64_t *)((uint8_t *)weightd_mesh.recv_buffer +
                 SPARK_WEIGHTD_MESH_SHIPPED_ENTRY(band,rank)),__ATOMIC_ACQUIRE);
             complete = request->tag == 0u || diag == request->tag;
-            if ( complete == 0u && SparkWeightdMeshCellFailure(index) != 0 )
-            {
+            if ( complete == 0u && SparkWeightdMeshCellFailure(index) != 0 ) {
                 const SparkWeightdMeshTransfer *failure = SparkWeightdMeshCellFailure(index);
                 error = failure->failed == SPARK_WEIGHTD_MESH_TRANSFER_PEER_RESET ?
                     (SPARK_WEIGHTD_MESH_WAIT_ERROR_PEER_RESET | failure->reset_peer) : UINT64_MAX;
             }
             if ( complete != 0u )
                 SparkLatencyAdd(&weightd_mesh.timing.credit,weightd_mesh.wait_started[index],now_ns);
-        }
-        else if ( error == 0u )
+        } else if ( error == 0u )
             complete = SparkWeightdMeshPeersArrived(index,band,request,now_ns,first,&diag);
-        if ( complete == 0u && error == 0u &&
-             now_ns - weightd_mesh.wait_started[index] >= request->timeout_ns )
+        if ( complete == 0u && error == 0u && now_ns - weightd_mesh.wait_started[index] >= request->timeout_ns )
             error = request->tag != 0u ? request->tag : UINT64_MAX;
-        if ( complete != 0u || error != 0u )
-        {
+        if ( complete != 0u || error != 0u ) {
             weightd_mesh.wait_terminal[index] = id;
             __atomic_store_n(&request->error,error,__ATOMIC_RELAXED);
             __atomic_store_n(&request->diag,diag,__ATOMIC_RELAXED);
@@ -1874,8 +1717,7 @@ static void SparkWeightdMeshDormantWait(void)
          clock_gettime(CLOCK_REALTIME,&wake) != 0 )
         return;
     wake.tv_nsec += SPARK_WEIGHTD_MESH_DORMANT_POLL_NS;
-    if ( wake.tv_nsec >= 1000000000L )
-    {
+    if ( wake.tv_nsec >= 1000000000L ) {
         wake.tv_sec++;
         wake.tv_nsec -= 1000000000L;
     }
@@ -1885,20 +1727,15 @@ static void SparkWeightdMeshDormantWait(void)
 static void SparkWeightdMeshWaitForActivity(void)
 {
     SparkWeightdMeshWireAcquire();
-    while ( (weightd_mesh.mesh_ready == 0u && SparkWeightdMeshHasWaitWork() == 0u) ||
-            (weightd_mesh.activity_owners == 0u &&
-             SparkWeightdMeshHasPending() == 0u &&
-             SparkWeightdMeshHasDoorbellWork() == 0u &&
+    while ( (weightd_mesh.mesh_ready == 0u && SparkWeightdMeshHasWaitWork() == 0u) || (weightd_mesh.activity_owners == 0u &&
+             SparkWeightdMeshHasPending() == 0u && SparkWeightdMeshHasDoorbellWork() == 0u &&
              SparkWeightdMeshHasWaitWork() == 0u) )
-        pthread_cond_wait(&SparkWeightdMeshActivityCondition,
-            &SparkWeightdMeshWireLock);
+        pthread_cond_wait(&SparkWeightdMeshActivityCondition, &SparkWeightdMeshWireLock);
     SparkWeightdMeshDormantWait();
     pthread_mutex_unlock(&SparkWeightdMeshWireLock);
 }
 
-
-typedef struct SparkWeightdMeshWirePlan
-{
+typedef struct SparkWeightdMeshWirePlan {
     SparkWeightdMeshRecord records[SPARK_WEIGHTD_MESH_PEERS];
     uint32_t force_wire[SPARK_WEIGHTD_MESH_PEERS];
     uint32_t repair[SPARK_WEIGHTD_MESH_PEERS];
@@ -1911,8 +1748,7 @@ static uint32_t SparkWeightdMeshQpInRts(struct ibv_qp *qp)
 {
     struct ibv_qp_attr attr;
     struct ibv_qp_init_attr init;
-    if ( qp == 0 )
-        return 1u;
+    if ( qp == 0 ) return 1u;
     memset(&attr,0,sizeof(attr));
     memset(&init,0,sizeof(init));
     return ibv_query_qp(qp,&attr,IBV_QP_STATE,&init) == 0 && attr.qp_state == IBV_QPS_RTS ? 1u : 0u;
@@ -1937,8 +1773,7 @@ static uint32_t SparkWeightdMeshRecordUsable(uint32_t peer,const SparkWeightdMes
         reason = "peer record names no usable port";
     else if ( (local & remote) == 0u )
         reason = "no port in common";
-    else
-    {
+    else {
         *port = SparkWeightdMeshPeerPort(peer,local & remote);
         remote_slot = SparkWeightdMeshRecordSlot(record,*port);
         gid = remote_slot != 0u ? record->pair_gid : record->gid;
@@ -1950,14 +1785,12 @@ static uint32_t SparkWeightdMeshRecordUsable(uint32_t peer,const SparkWeightdMes
         else if ( SparkWeightdMeshGidAddress(gid) == 0u )
             reason = "gid is not an IPv4 RoCE address";
     }
-    if ( reason == 0 )
-    {
+    if ( reason == 0 ) {
         weightd_mesh.invalid_boot_ns[peer] = 0ull;
         return 1u;
     }
     weightd_mesh.stat_record_invalid++;
-    if ( weightd_mesh.invalid_boot_ns[peer] != record->boot_ns )
-    {
+    if ( weightd_mesh.invalid_boot_ns[peer] != record->boot_ns ) {
         weightd_mesh.invalid_boot_ns[peer] = record->boot_ns;
         SparkWeightdMeshGidText(gid,text,sizeof(text));
         SparkWeightdMeshPortsText(local,local_text,sizeof(local_text));
@@ -1973,8 +1806,7 @@ static SparkStatus SparkWeightdMeshPeerSlotLocked(uint32_t peer,uint32_t slot,co
 {
     struct ibv_qp *send = weightd_mesh.slot_send_qps[slot][peer],*recv = weightd_mesh.slot_recv_qps[slot][peer];
     struct ibv_qp_attr attributes;
-    if ( send == 0 || recv == 0 )
-    {
+    if ( send == 0 || recv == 0 ) {
         *stage = "SLOT";
         errno = ENODEV;
         return SPARK_STATUS_INVALID_ARGUMENT;
@@ -2005,13 +1837,11 @@ static void SparkWeightdMeshLayoutLocked(uint32_t peer,uint32_t port,uint32_t lo
     char local_text[160],remote_text[160];
     weightd_mesh.peer_link_flags[peer] = (port != 0u ? SPARK_WEIGHTD_MESH_PEER_QP_PAIR_LINK : 0u) |
         (layout == SPARK_WEIGHTD_MESH_LAYOUT_DEGRADED ? SPARK_WEIGHTD_MESH_PEER_QP_DEGRADED : 0u);
-    if ( weightd_mesh.peer_layout[peer] == packed )
-        return;
+    if ( weightd_mesh.peer_layout[peer] == packed ) return;
     weightd_mesh.peer_layout[peer] = packed;
     SparkWeightdMeshPortsText(local,local_text,sizeof(local_text));
     SparkWeightdMeshPortsText(remote,remote_text,sizeof(remote_text));
-    if ( layout != SPARK_WEIGHTD_MESH_LAYOUT_DEGRADED )
-    {
+    if ( layout != SPARK_WEIGHTD_MESH_LAYOUT_DEGRADED ) {
         fprintf(stderr,"WD-MESH-LAYOUT rank=%u peer=%u peer_rank=%u port=%s layout=%s ports=%s/%s\n",weightd_mesh.local_rank,peer,peer_rank,
             SparkWeightdMeshPortName(port),layout == SPARK_WEIGHTD_MESH_LAYOUT_TWO_PORTS ? "two-ports" : "one-port",local_text,remote_text);
         return;
@@ -2030,11 +1860,9 @@ static void SparkWeightdMeshWireScanPeer(SparkWeightdMeshWirePlan *plan, uint32_
     SparkStatus status;
     plan->force_wire[peer] = 0u;
     plan->repair[peer] = 0u;
-    if ( (weightd_mesh.rank_mask & (1u << peer_rank)) == 0u )
-        return;
+    if ( (weightd_mesh.rank_mask & (1u << peer_rank)) == 0u ) return;
     status = SparkWeightdMeshReadPeerRecord(peer_rank,&plan->records[peer]);
-    if ( status != SPARK_STATUS_OK )
-    {
+    if ( status != SPARK_STATUS_OK ) {
         plan->wired = 0u;
         plan->changed = 1u;
         weightd_mesh.stat_record_failures++;
@@ -2042,21 +1870,18 @@ static void SparkWeightdMeshWireScanPeer(SparkWeightdMeshWirePlan *plan, uint32_
         return;
     }
     weightd_mesh.peer_record_boot_ns[peer] = plan->records[peer].boot_ns;
-    if ( SparkWeightdMeshRecordUsable(peer,&plan->records[peer],&plan->port[peer]) == 0u )
-    {
+    if ( SparkWeightdMeshRecordUsable(peer,&plan->records[peer],&plan->port[peer]) == 0u ) {
         plan->wired = 0u;
         plan->changed = 1u;
         SparkWeightdMeshPeerSet(peer,SPARK_WEIGHTD_MESH_PEER_RECORD_INVALID,SPARK_STATUS_OK);
         return;
     }
-    if ( plan->records[peer].boot_ns != weightd_mesh.wired_boot_ns[peer] )
-    {
+    if ( plan->records[peer].boot_ns != weightd_mesh.wired_boot_ns[peer] ) {
         plan->changed = 1u;
         plan->force_wire[peer] = 1u;
         return;
     }
-    if ( weightd_mesh.resync_generation[peer] != 0u && plan->records[peer].seen_generation[mine] >= weightd_mesh.resync_generation[peer] )
-    {
+    if ( weightd_mesh.resync_generation[peer] != 0u && plan->records[peer].seen_generation[mine] >= weightd_mesh.resync_generation[peer] ) {
         fprintf(stderr,"WD-QP-RESYNC-DONE rank=%u peer=%u generation=%llu — the peer re-transitioned its queue pairs; both sides restart at PSN 0\n",
             weightd_mesh.local_rank,peer,(unsigned long long)weightd_mesh.resync_generation[peer]);
         weightd_mesh.resync_generation[peer] = 0u;
@@ -2068,16 +1893,13 @@ static void SparkWeightdMeshWireScanPeer(SparkWeightdMeshWirePlan *plan, uint32_
         weightd_mesh.peer_link_flags[peer];
     plan->force_wire[peer] = SparkWeightdMeshRewireNeeded(plan->records[peer].boot_ns,weightd_mesh.wired_boot_ns[peer],send_in_rts,recv_in_rts);
     plan->repair[peer] = plan->force_wire[peer];
-    if ( plan->records[peer].wire_generation != weightd_mesh.peer_generation_seen[peer] )
-    {
+    if ( plan->records[peer].wire_generation != weightd_mesh.peer_generation_seen[peer] ) {
         plan->force_wire[peer] = 1u;
         fprintf(stderr,"WD-QP-RESYNC rank=%u peer=%u generation=%llu — the peer repaired its queue pairs; re-transitioning ours so both restart at PSN 0\n",
             weightd_mesh.local_rank,peer,(unsigned long long)plan->records[peer].wire_generation);
     }
-    if ( plan->force_wire[peer] == 0u )
-    {
-        if ( weightd_mesh.resync_generation[peer] != 0u )
-        {
+    if ( plan->force_wire[peer] == 0u ) {
+        if ( weightd_mesh.resync_generation[peer] != 0u ) {
             plan->wired = 0u;
             plan->changed = 1u;
             return;
@@ -2116,17 +1938,14 @@ static uint32_t SparkWeightdMeshWirePeerLocked(const SparkWeightdMeshWirePlan *p
         status = SparkWeightdMeshTransitionQp(weightd_mesh.send_qps[peer],remote_recv,lid,gid,sgid,&stage);
     (void)SparkWeightdMeshDrainCqLocked(SparkMonotonicNs());
     SparkWeightdMeshSendQueueReset(peer);
-    if ( status == SPARK_STATUS_OK )
-    {
+    if ( status == SPARK_STATUS_OK ) {
         qp_name = "recv";
         status = SparkWeightdMeshTransitionQp(weightd_mesh.recv_qps[peer],remote_send,lid,gid,sgid,&stage);
     }
-    if ( status != SPARK_STATUS_OK )
-    {
+    if ( status != SPARK_STATUS_OK ) {
         error = errno;
         weightd_mesh.stat_wire_failures++;
-        if ( weightd_mesh.failed_boot_ns[peer] != record->boot_ns )
-        {
+        if ( weightd_mesh.failed_boot_ns[peer] != record->boot_ns ) {
             weightd_mesh.failed_boot_ns[peer] = record->boot_ns;
             SparkWeightdMeshGidText(gid,text,sizeof(text));
             fprintf(stderr,"WD-WIRE-FAIL rank=%u peer=%u link=%s qp=%s transition=%s errno=%d target_qpn=%u gid=%s boot=%llu; repeats are counted in WD-MESH-STATS\n",
@@ -2155,10 +1974,8 @@ static uint32_t SparkWeightdMeshWirePeerLocked(const SparkWeightdMeshWirePlan *p
 
 static void SparkWeightdMeshWireReadyLocked(uint32_t wired)
 {
-    if ( wired == 0u )
-    {
-        if ( weightd_mesh.mesh_ready != 0u )
-        {
+    if ( wired == 0u ) {
+        if ( weightd_mesh.mesh_ready != 0u ) {
             weightd_mesh.stat_unready++;
             weightd_mesh.ready_since_ns = 0u;
             SparkWeightdMeshChanged();
@@ -2166,8 +1983,7 @@ static void SparkWeightdMeshWireReadyLocked(uint32_t wired)
         weightd_mesh.mesh_ready = 0u;
         return;
     }
-    if ( weightd_mesh.mesh_ready == 0u )
-    {
+    if ( weightd_mesh.mesh_ready == 0u ) {
         weightd_mesh.ready_since_ns = SparkMonotonicNs();
         SparkWeightdMeshChanged();
     }
@@ -2182,11 +1998,9 @@ static void SparkWeightdMeshWireReadyLocked(uint32_t wired)
     {
         char ports[160];
         uint32_t peer,two_ports = 0u,one_port = 0u;
-        for (peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++)
-        {
+        for (peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++) {
             uint32_t bit = 1u << (peer < weightd_mesh.local_rank ? peer : peer + 1u);
-            if ( weightd_mesh.peer_state[peer] != SPARK_WEIGHTD_MESH_PEER_WIRED )
-                continue;
+            if ( weightd_mesh.peer_state[peer] != SPARK_WEIGHTD_MESH_PEER_WIRED ) continue;
             if ( (weightd_mesh.peer_layout[peer] & 3u) == SPARK_WEIGHTD_MESH_LAYOUT_TWO_PORTS )
                 two_ports |= bit;
             else if ( (weightd_mesh.peer_layout[peer] & 3u) == SPARK_WEIGHTD_MESH_LAYOUT_ONE_PORT )
@@ -2198,21 +2012,17 @@ static void SparkWeightdMeshWireReadyLocked(uint32_t wired)
     }
 }
 
-
 static void SparkWeightdMeshPeerResetLocked(uint32_t peer,const char *reason,uint64_t record_boot_ns)
 {
     uint64_t mask = UINT64_C(0xF) << (4u * peer),lost;
     uint32_t index,cells = 0u,bits = 0u,physical = peer < weightd_mesh.local_rank ? peer : peer + 1u;
     uint32_t send = weightd_mesh.send_pending[peer],rpc = weightd_mesh.rpc_pending[peer];
-    for (index=0u; index<SPARK_WEIGHTD_MESH_RECORDS; index++)
-    {
+    for (index=0u; index<SPARK_WEIGHTD_MESH_RECORDS; index++) {
         lost = weightd_mesh.transfers[index].pending & mask;
-        if ( lost == 0u )
-            continue;
+        if ( lost == 0u ) continue;
         weightd_mesh.transfers[index].pending &= ~mask;
         weightd_mesh.transfers[index].chained &= ~(1u << peer);
-        if ( weightd_mesh.transfers[index].failed == 0u )
-        {
+        if ( weightd_mesh.transfers[index].failed == 0u ) {
             weightd_mesh.transfers[index].failed = SPARK_WEIGHTD_MESH_TRANSFER_PEER_RESET;
             weightd_mesh.transfers[index].reset_peer = physical;
             SparkWeightdMeshChanged();
@@ -2225,8 +2035,7 @@ static void SparkWeightdMeshPeerResetLocked(uint32_t peer,const char *reason,uin
     weightd_mesh.send_queues[peer].wr_retired = weightd_mesh.send_queues[peer].wr_issued;
     weightd_mesh.rpc_pending[peer] = 0u;
     weightd_mesh.wire_epoch[peer]++;
-    if ( cells == 0u && send == 0u && rpc == 0u )
-        return;
+    if ( cells == 0u && send == 0u && rpc == 0u ) return;
     weightd_mesh.peer_resets[peer]++;
     weightd_mesh.stat_peer_resets++;
     weightd_mesh.stat_peer_reset_bits += bits;
@@ -2244,8 +2053,7 @@ static void SparkWeightdMeshTryWire(void)
     weightd_mesh.stat_trywire++;
     for ( peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++ )
         SparkWeightdMeshWireScanPeer(&plan,peer);
-    if ( plan.changed == 0u )
-        return;
+    if ( plan.changed == 0u ) return;
     SparkWeightdMeshWireAcquire();
     SparkWeightdMeshHybridRevokeLocked();
     repair = SparkWeightdMeshDrainCqLocked(SparkMonotonicNs());
@@ -2255,27 +2063,22 @@ static void SparkWeightdMeshTryWire(void)
             bumped = 1u;
     if ( bumped != 0u )
         weightd_mesh.wire_generation++;
-    for ( peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++ )
-    {
+    for ( peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++ ) {
         uint32_t booted;
-        if ( plan.force_wire[peer] == 0u )
-            continue;
+        if ( plan.force_wire[peer] == 0u ) continue;
         booted = plan.records[peer].boot_ns != weightd_mesh.wired_boot_ns[peer] ? 1u : 0u;
         SparkWeightdMeshPeerResetLocked(peer,booted != 0u ? "record" : plan.repair[peer] != 0u ? "qp-repair" : "peer-resync",plan.records[peer].boot_ns);
-        if ( SparkWeightdMeshWirePeerLocked(&plan,peer) == 0u )
-        {
+        if ( SparkWeightdMeshWirePeerLocked(&plan,peer) == 0u ) {
             plan.wired = 0u;
             continue;
         }
-        if ( weightd_mesh.peer_generation_seen[peer] != plan.records[peer].wire_generation )
-        {
+        if ( weightd_mesh.peer_generation_seen[peer] != plan.records[peer].wire_generation ) {
             weightd_mesh.peer_generation_seen[peer] = plan.records[peer].wire_generation;
             republish = 1u;
         }
         if ( booted != 0u )
             weightd_mesh.resync_generation[peer] = 0u;
-        else if ( plan.repair[peer] != 0u )
-        {
+        else if ( plan.repair[peer] != 0u ) {
             weightd_mesh.resync_generation[peer] = weightd_mesh.wire_generation;
             weightd_mesh.stat_resyncs++;
             republish = 1u;
@@ -2284,8 +2087,7 @@ static void SparkWeightdMeshTryWire(void)
     for ( peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++ )
         if ( weightd_mesh.resync_generation[peer] != 0u )
             plan.wired = 0u;
-    if ( republish != 0u || bumped != 0u )
-    {
+    if ( republish != 0u || bumped != 0u ) {
         SparkWeightdMeshRecord own_record;
         SparkWeightdMeshFillRecord(&own_record);
         if ( SparkWeightdMeshWriteRecord(&own_record) != SPARK_STATUS_OK )
@@ -2300,14 +2102,12 @@ static void SparkWeightdMeshTryWire(void)
         __atomic_store_n(&weightd_mesh.repair_pending,1u,__ATOMIC_RELEASE);
 }
 
-static struct ibv_context *SparkWeightdMeshOpenContext(const char *interface_name)
-{
+static struct ibv_context *SparkWeightdMeshOpenContext(const char *interface_name) {
     struct ibv_device **devices;
     struct ibv_context *context = 0;
     int device_count = 0,device_index;
     devices = ibv_get_device_list(&device_count);
-    for (device_index = 0; devices != 0 && device_index < device_count && context == 0; device_index++)
-    {
+    for (device_index = 0; devices != 0 && device_index < device_count && context == 0; device_index++) {
         const char *name = ibv_get_device_name(devices[device_index]);
         if (name != 0 && strcmp(name,interface_name) == 0)
             context = ibv_open_device(devices[device_index]);
@@ -2327,10 +2127,8 @@ static const char *SparkWeightdMeshPortProbe(SparkWeightdMeshPort *port,uint32_t
     if (ibv_query_port(port->context,1,&attributes) != 0 || attributes.state != IBV_PORT_ACTIVE)
         return "port 1 not active";
     *active = 1u;
-    if (ibv_query_gid(port->context,1,(int)port->sgid_index,&gid) != 0)
-        return "gid query failed";
-    if (SparkWeightdMeshGidAddress(gid.raw) == 0u)
-        return "gid holds no IPv4 RoCE address";
+    if (ibv_query_gid(port->context,1,(int)port->sgid_index,&gid) != 0) return "gid query failed";
+    if (SparkWeightdMeshGidAddress(gid.raw) == 0u) return "gid holds no IPv4 RoCE address";
     port->lid = (uint16_t)attributes.lid;
     memcpy(port->gid,gid.raw,sizeof(port->gid));
     return 0;
@@ -2344,18 +2142,14 @@ static SparkStatus SparkWeightdMeshWaitPorts(SparkWeightdMeshPort *ports,uint32_
     const char *reason;
     char text[40];
     *usable = 0u;
-    for (;;)
-    {
+    for (;;) {
         pending = 0u;
         now = SparkMonotonicNs();
-        for (index = 0u; index < count; index++)
-        {
+        for (index = 0u; index < count; index++) {
             SparkWeightdMeshPort *port = &ports[index];
-            if (port->state != SPARK_WEIGHTD_MESH_PORT_PENDING)
-                continue;
+            if (port->state != SPARK_WEIGHTD_MESH_PORT_PENDING) continue;
             reason = SparkWeightdMeshPortProbe(port,&active);
-            if (reason == 0)
-            {
+            if (reason == 0) {
                 port->state = SPARK_WEIGHTD_MESH_PORT_UP;
                 first_up = *usable == 0u ? now : first_up;
                 *usable |= 1u << index;
@@ -2364,20 +2158,17 @@ static SparkStatus SparkWeightdMeshWaitPorts(SparkWeightdMeshPort *ports,uint32_
                     (unsigned long long)((now - started) / 1000000ull));
                 continue;
             }
-            if (reason != port->logged)
-            {
+            if (reason != port->logged) {
                 fprintf(stderr,"WD-MESH-WAIT-ADDRESS interface=%s sgid=%u: %s\n",port->name,port->sgid_index,reason);
                 port->logged = reason;
             }
-            if (now - started >= weightd_mesh_address_wait_ns)
-            {
+            if (now - started >= weightd_mesh_address_wait_ns) {
                 fprintf(stderr,"WD-MESH-ADDRESS-DEADLINE interface=%s sgid=%u after %llu ms: %s; the port is not used\n",
                     port->name,port->sgid_index,(unsigned long long)((now - started) / 1000000ull),reason);
                 port->state = SPARK_WEIGHTD_MESH_PORT_UNUSED;
                 continue;
             }
-            if (active == 0u && *usable != 0u && now - first_up >= weightd_mesh_port_grace_ns)
-            {
+            if (active == 0u && *usable != 0u && now - first_up >= weightd_mesh_port_grace_ns) {
                 fprintf(stderr,"WD-MESH-PORT interface=%s sgid=%u: %s %llu ms after another port came up; the port is not used\n",
                     port->name,port->sgid_index,reason,(unsigned long long)((now - first_up) / 1000000ull));
                 port->state = SPARK_WEIGHTD_MESH_PORT_UNUSED;
@@ -2385,16 +2176,13 @@ static SparkStatus SparkWeightdMeshWaitPorts(SparkWeightdMeshPort *ports,uint32_
             }
             pending |= 1u << index;
         }
-        if (pending == 0u)
-            break;
-        if (nanosleep(&pause,0) != 0 && errno == EINTR)
-        {
+        if (pending == 0u) break;
+        if (nanosleep(&pause,0) != 0 && errno == EINTR) {
             fprintf(stderr,"WD-MESH-WAIT-ADDRESS: interrupted; startup stopped\n");
             return SPARK_STATUS_IO_ERROR;
         }
     }
-    if (*usable == 0u)
-    {
+    if (*usable == 0u) {
         fprintf(stderr,"WD-MESH-NO-PORT rank=%u: no configured port is active with an IPv4 RoCE address; startup failed\n",weightd_mesh.local_rank);
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
@@ -2410,8 +2198,7 @@ static SparkStatus SparkWeightdMeshOpenPair(const SparkWeightdMeshPort *port)
     weightd_mesh.pair_protection_domain = ibv_alloc_pd(weightd_mesh.pair_context);
     weightd_mesh.pair_cq = weightd_mesh.pair_protection_domain != 0 ?
         ibv_create_cq(weightd_mesh.pair_context,SPARK_WEIGHTD_MESH_CQ_ENTRIES,0,0,0) : 0;
-    if (weightd_mesh.pair_cq != 0)
-    {
+    if (weightd_mesh.pair_cq != 0) {
         weightd_mesh.pair_recv_mr = ibv_reg_mr(weightd_mesh.pair_protection_domain,weightd_mesh.recv_buffer,
             SPARK_WEIGHTD_MESH_REGION_BYTES,IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE);
         weightd_mesh.pair_staging_mr = ibv_reg_mr(weightd_mesh.pair_protection_domain,weightd_mesh.staging_buffer,
@@ -2421,27 +2208,23 @@ static SparkStatus SparkWeightdMeshOpenPair(const SparkWeightdMeshPort *port)
     }
     if (weightd_mesh.pair_cq != 0 && SparkWeightdMeshCompletionQueueInit(1u,weightd_mesh.pair_cq) != SPARK_STATUS_OK)
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
-    if (weightd_mesh.pair_recv_mr == 0 || weightd_mesh.pair_staging_mr == 0 || weightd_mesh.pair_seq_mr == 0)
-    {
+    if (weightd_mesh.pair_recv_mr == 0 || weightd_mesh.pair_staging_mr == 0 || weightd_mesh.pair_seq_mr == 0) {
         fprintf(stderr,"weightd-mesh: pair %s pd/cq/mr failed errno=%d\n",port->name,errno);
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
     return SPARK_STATUS_OK;
 }
 
-static struct ibv_pd *SparkWeightdMeshSendDomain(uint32_t slot,uint32_t peer,struct ibv_context *context,struct ibv_pd *base_pd)
-{
+static struct ibv_pd *SparkWeightdMeshSendDomain(uint32_t slot,uint32_t peer,struct ibv_context *context,struct ibv_pd *base_pd) {
     struct ibv_td_init_attr td_attr;
     struct ibv_parent_domain_init_attr pd_attr;
     struct ibv_td *td;
     struct ibv_pd *parent = 0;
     memset(&td_attr,0,sizeof(td_attr));
     td = ibv_alloc_td(context,&td_attr);
-    if ( td == 0 )
-        return base_pd;
+    if ( td == 0 ) return base_pd;
 #ifdef IBV_ALLOCATOR_USE_DEFAULT
-    if ( weightd_mesh.hybrid_shm.base != 0 )
-    {
+    if ( weightd_mesh.hybrid_shm.base != 0 ) {
         memset(&pd_attr,0,sizeof(pd_attr));
         pd_attr.pd = base_pd;
         pd_attr.td = td;
@@ -2452,15 +2235,13 @@ static struct ibv_pd *SparkWeightdMeshSendDomain(uint32_t slot,uint32_t peer,str
         parent = ibv_alloc_parent_domain(context,&pd_attr);
     }
 #endif
-    if ( parent == 0 )
-    {
+    if ( parent == 0 ) {
         memset(&pd_attr,0,sizeof(pd_attr));
         pd_attr.pd = base_pd;
         pd_attr.td = td;
         parent = ibv_alloc_parent_domain(context,&pd_attr);
     }
-    if ( parent == 0 )
-    {
+    if ( parent == 0 ) {
         (void)ibv_dealloc_td(td);
         return base_pd;
     }
@@ -2470,21 +2251,17 @@ static struct ibv_pd *SparkWeightdMeshSendDomain(uint32_t slot,uint32_t peer,str
 }
 
 static struct ibv_qp *SparkWeightdMeshCreateSendQp(uint32_t slot,uint32_t peer,struct ibv_context *context,
-    struct ibv_pd *base_pd,struct ibv_cq *cq,uint32_t *granted_inline)
-{
+    struct ibv_pd *base_pd,struct ibv_cq *cq,uint32_t *granted_inline) {
     static const uint32_t ladder[] = { 896u, 768u, 512u, 256u, 64u };
     struct ibv_pd *domain = SparkWeightdMeshSendDomain(slot,peer,context,base_pd);
     struct ibv_qp_init_attr attributes;
     struct ibv_qp *qp = 0;
     uint32_t attempt,i;
     *granted_inline = SPARK_WEIGHTD_MESH_INLINE_BYTES;
-    for (attempt = 0u; attempt < 2u && qp == 0; attempt++)
-    {
+    for (attempt = 0u; attempt < 2u && qp == 0; attempt++) {
         struct ibv_pd *target = attempt == 0u ? domain : base_pd;
-        if ( attempt != 0u && target == domain )
-            break;
-        for (i = 0u; i < sizeof(ladder) / sizeof(ladder[0]); i++)
-        {
+        if ( attempt != 0u && target == domain ) break;
+        for (i = 0u; i < sizeof(ladder) / sizeof(ladder[0]); i++) {
             memset(&attributes,0,sizeof(attributes));
             attributes.send_cq = cq;
             attributes.recv_cq = cq;
@@ -2495,8 +2272,7 @@ static struct ibv_qp *SparkWeightdMeshCreateSendQp(uint32_t slot,uint32_t peer,s
             attributes.cap.max_inline_data = ladder[i];
             attributes.qp_type = IBV_QPT_RC;
             qp = ibv_create_qp(target,&attributes);
-            if ( qp != 0 )
-            {
+            if ( qp != 0 ) {
                 *granted_inline = attributes.cap.max_inline_data;
                 return qp;
             }
@@ -2517,31 +2293,26 @@ static SparkStatus SparkWeightdMeshInitQps(uint32_t rank,uint32_t rank_mask,uint
     qp_attributes.cap.max_recv_sge = 1;
     qp_attributes.cap.max_inline_data = 0;
     qp_attributes.qp_type = IBV_QPT_RC;
-    for (peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++)
-    {
+    for (peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++) {
         uint32_t peer_rank = peer < rank ? peer : peer + 1u;
         if ( (rank_mask & (1u << peer_rank)) == 0u ) continue;
-        for (slot = 0u; slot < 2u; slot++)
-        {
+        for (slot = 0u; slot < 2u; slot++) {
             struct ibv_context *ctx = slot != 0u ? weightd_mesh.pair_context : weightd_mesh.context;
             struct ibv_pd *domain = slot != 0u ? weightd_mesh.pair_protection_domain : weightd_mesh.protection_domain;
             struct ibv_cq *slot_cq = slot != 0u ? weightd_mesh.pair_cq : weightd_mesh.cq;
             if ( slot != 0u && (domain == 0 || (weightd_mesh.second_rail == 0u && peer_rank != partner)) )
                 continue;
             weightd_mesh.slot_send_qps[slot][peer] = SparkWeightdMeshCreateSendQp(slot,peer,ctx,domain,slot_cq,&weightd_mesh.slot_send_inline[slot][peer]);
-            if (weightd_mesh.slot_send_qps[slot][peer] == 0)
-            {
+            if (weightd_mesh.slot_send_qps[slot][peer] == 0) {
                 fprintf(stderr,"weightd-mesh: send qp create peer=%u slot=%u failed\n",peer,slot);
                 return SPARK_STATUS_DRIVER_LOAD_ERROR;
             }
         }
     }
-    for (peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++)
-    {
+    for (peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++) {
         uint32_t peer_rank = peer < rank ? peer : peer + 1u;
         if ( (rank_mask & (1u << peer_rank)) == 0u ) continue;
-        for (slot = 0u; slot < 2u; slot++)
-        {
+        for (slot = 0u; slot < 2u; slot++) {
             struct ibv_pd *domain = slot != 0u ? weightd_mesh.pair_protection_domain : weightd_mesh.protection_domain;
             struct ibv_cq *slot_cq = slot != 0u ? weightd_mesh.pair_cq : weightd_mesh.cq;
             if ( slot != 0u && (domain == 0 || (weightd_mesh.second_rail == 0u && peer_rank != partner)) )
@@ -2549,8 +2320,7 @@ static SparkStatus SparkWeightdMeshInitQps(uint32_t rank,uint32_t rank_mask,uint
             qp_attributes.send_cq = slot_cq;
             qp_attributes.recv_cq = slot_cq;
             weightd_mesh.slot_recv_qps[slot][peer] = ibv_create_qp(domain,&qp_attributes);
-            if (weightd_mesh.slot_recv_qps[slot][peer] == 0)
-            {
+            if (weightd_mesh.slot_recv_qps[slot][peer] == 0) {
                 fprintf(stderr,"weightd-mesh: recv qp create peer=%u slot=%u failed\n",peer,slot);
                 return SPARK_STATUS_DRIVER_LOAD_ERROR;
             }
@@ -2558,8 +2328,7 @@ static SparkStatus SparkWeightdMeshInitQps(uint32_t rank,uint32_t rank_mask,uint
         weightd_mesh.send_qps[peer] = weightd_mesh.slot_send_qps[0][peer];
         weightd_mesh.recv_qps[peer] = weightd_mesh.slot_recv_qps[0][peer];
         status = SparkWeightdMeshSendQueueInit(peer,weightd_mesh.send_qps[peer],0u,weightd_mesh.slot_send_inline[0][peer]);
-        if (status != SPARK_STATUS_OK)
-            return status;
+        if (status != SPARK_STATUS_OK) return status;
     }
     return SPARK_STATUS_OK;
 }
@@ -2577,19 +2346,14 @@ SparkStatus SparkWeightdMeshInit(uint32_t rank, const char *interface_name,
     if ( mesh_dir != 0 && mesh_dir[0] != '\0' )
         weightd_mesh_dir = mesh_dir;
     if (rank >= SPARK_WEIGHTD_MESH_RANKS || interface_name == 0 ||
-        interface_name[0] == '\0' || sgid_index > 255u || traffic_class > 255u ||
-        (rank_mask & (1u << rank)) == 0u ||
-        (rank_mask >> SPARK_WEIGHTD_MESH_RANKS) != 0u ||
-        __builtin_popcount(rank_mask) < 2)
-    {
+        interface_name[0] == '\0' || sgid_index > 255u || traffic_class > 255u || (rank_mask & (1u << rank)) == 0u ||
+        (rank_mask >> SPARK_WEIGHTD_MESH_RANKS) != 0u || __builtin_popcount(rank_mask) < 2) {
         fprintf(stderr,"weightd-mesh: bad init rank=%u interface=%s sgid=%u traffic_class=%u\n",
             rank,interface_name != 0 ? interface_name : "(null)",sgid_index,traffic_class);
         return SPARK_STATUS_INVALID_ARGUMENT;
     }
-    if (pair_interface_name != 0 && pair_interface_name[0] != '\0')
-    {
-        if (pair_sgid_index > 255u || (weightd_mesh_second_rail == 0u && (rank_mask & (1u << partner)) == 0u))
-        {
+    if (pair_interface_name != 0 && pair_interface_name[0] != '\0') {
+        if (pair_sgid_index > 255u || (weightd_mesh_second_rail == 0u && (rank_mask & (1u << partner)) == 0u)) {
             fprintf(stderr,"weightd-mesh: pair %s sgid=%u needs sgid 0..255 and, without --mesh-second-rail, partner rank %u in the mesh\n",
                 pair_interface_name,pair_sgid_index,partner);
             return SPARK_STATUS_INVALID_ARGUMENT;
@@ -2620,8 +2384,7 @@ SparkStatus SparkWeightdMeshInit(uint32_t rank, const char *interface_name,
         (void)unlink(temp_path);
     }
     for (peer = 0u; peer < SPARK_WEIGHTD_MESH_PEERS; peer++)
-        if ( (rank_mask & (1u << (peer < rank ? peer : peer + 1u))) != 0u )
-        {
+        if ( (rank_mask & (1u << (peer < rank ? peer : peer + 1u))) != 0u ) {
             weightd_mesh.peer_state[peer] = SPARK_WEIGHTD_MESH_PEER_NO_RECORD;
             weightd_mesh.peer_record_status[peer] = SPARK_STATUS_BUSY;
             weightd_mesh.peer_since_ns[peer] = SparkMonotonicNs();
@@ -2633,20 +2396,17 @@ SparkStatus SparkWeightdMeshInit(uint32_t rank, const char *interface_name,
     ports[1].sgid_index = pair_sgid_index;
     (void)setenv("MLX5_TOTAL_UUARS","64",0);
     (void)setenv("MLX5_NUM_LOW_LAT_UUARS","32",0);
-    for (port = 0u; port < count; port++)
-    {
+    for (port = 0u; port < count; port++) {
         ports[port].context = SparkWeightdMeshOpenContext(ports[port].name);
         ports[port].state = ports[port].context != 0 ? SPARK_WEIGHTD_MESH_PORT_PENDING : SPARK_WEIGHTD_MESH_PORT_UNUSED;
     }
     status = SparkWeightdMeshWaitPorts(ports,count,&usable);
     for (port = 0u; port < count; port++)
-        if (ports[port].context != 0 && (usable & (1u << port)) == 0u)
-        {
+        if (ports[port].context != 0 && (usable & (1u << port)) == 0u) {
             (void)ibv_close_device(ports[port].context);
             ports[port].context = 0;
         }
-    if (status != SPARK_STATUS_OK)
-        return status;
+    if (status != SPARK_STATUS_OK) return status;
     weightd_mesh.ports = usable;
     weightd_mesh.home_port = SparkWeightdMeshHomePort(usable);
     weightd_mesh.context = ports[weightd_mesh.home_port].context;
@@ -2654,36 +2414,29 @@ SparkStatus SparkWeightdMeshInit(uint32_t rank, const char *interface_name,
     weightd_mesh.lid = ports[weightd_mesh.home_port].lid;
     memcpy(weightd_mesh.gid,ports[weightd_mesh.home_port].gid,sizeof(weightd_mesh.gid));
     weightd_mesh.protection_domain = ibv_alloc_pd(weightd_mesh.context);
-    if (weightd_mesh.protection_domain == 0)
-    {
+    if (weightd_mesh.protection_domain == 0) {
         fprintf(stderr,"weightd-mesh: pd failed\n");
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
-    weightd_mesh.cq = ibv_create_cq(weightd_mesh.context,
-        SPARK_WEIGHTD_MESH_CQ_ENTRIES,0,0,0);
-    if (weightd_mesh.cq == 0)
-    {
+    weightd_mesh.cq = ibv_create_cq(weightd_mesh.context, SPARK_WEIGHTD_MESH_CQ_ENTRIES,0,0,0);
+    if (weightd_mesh.cq == 0) {
         fprintf(stderr,"weightd-mesh: cq failed\n");
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
     status = SparkWeightdMeshCompletionQueueInit(0u,weightd_mesh.cq);
-    if (status != SPARK_STATUS_OK)
-        return status;
+    if (status != SPARK_STATUS_OK) return status;
     weightd_mesh.memfd = memfd_create("spark-mesh",0u);
-    if (weightd_mesh.memfd < 0)
-    {
+    if (weightd_mesh.memfd < 0) {
         fprintf(stderr,"weightd-mesh: memfd failed errno=%d\n",errno);
         return SPARK_STATUS_IO_ERROR;
     }
-    if (ftruncate(weightd_mesh.memfd,SPARK_WEIGHTD_MESH_REGION_BYTES) != 0)
-    {
+    if (ftruncate(weightd_mesh.memfd,SPARK_WEIGHTD_MESH_REGION_BYTES) != 0) {
         fprintf(stderr,"weightd-mesh: ftruncate failed errno=%d\n",errno);
         return SPARK_STATUS_IO_ERROR;
     }
     weightd_mesh.recv_buffer = mmap(0,SPARK_WEIGHTD_MESH_REGION_BYTES,
         PROT_READ | PROT_WRITE,MAP_SHARED,weightd_mesh.memfd,0);
-    if (weightd_mesh.recv_buffer == MAP_FAILED)
-    {
+    if (weightd_mesh.recv_buffer == MAP_FAILED) {
         fprintf(stderr,"weightd-mesh: mmap failed errno=%d\n",errno);
         weightd_mesh.recv_buffer = 0;
         return SPARK_STATUS_IO_ERROR;
@@ -2691,82 +2444,64 @@ SparkStatus SparkWeightdMeshInit(uint32_t rank, const char *interface_name,
     {
         struct ibv_mr *burn[8];
         uint32_t burn_index;
-        for (burn_index = 0u; burn_index < 8u; burn_index++)
-        {
+        for (burn_index = 0u; burn_index < 8u; burn_index++) {
             burn[burn_index] = ibv_reg_mr(weightd_mesh.protection_domain,
                 &weightd_mesh.seq_storage,sizeof(weightd_mesh.seq_storage),
                 IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE);
-            if ( burn[burn_index] == 0 )
-                break;
+            if ( burn[burn_index] == 0 ) break;
         }
         (void)burn;
     }
     weightd_mesh.recv_mr = ibv_reg_mr(weightd_mesh.protection_domain,
-        weightd_mesh.recv_buffer,SPARK_WEIGHTD_MESH_REGION_BYTES,
-        IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE);
-    if (weightd_mesh.recv_mr == 0)
-    {
+        weightd_mesh.recv_buffer,SPARK_WEIGHTD_MESH_REGION_BYTES, IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE);
+    if (weightd_mesh.recv_mr == 0) {
         fprintf(stderr,"weightd-mesh: mr failed errno=%d\n",errno);
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
     printf("weightd-mesh region bytes=%llu (bands=%u ranks=%u slots/rank=%u rows/slot=%u slot_bytes=%u)\n",
-        (unsigned long long)SPARK_WEIGHTD_MESH_REGION_BYTES,
-        (unsigned)SPARK_WEIGHTD_MESH_BANDS,
-        (unsigned)SPARK_WEIGHTD_MESH_RANKS_PER_BAND,
-        (unsigned)SPARK_WEIGHTD_MESH_SLOTS_PER_RANK,
-        (unsigned)SPARK_WEIGHTD_MESH_SLOT_ROWS,
-        (unsigned)SPARK_WEIGHTD_MESH_SLOT_BYTES);
+        (unsigned long long)SPARK_WEIGHTD_MESH_REGION_BYTES, (unsigned)SPARK_WEIGHTD_MESH_BANDS,
+        (unsigned)SPARK_WEIGHTD_MESH_RANKS_PER_BAND, (unsigned)SPARK_WEIGHTD_MESH_SLOTS_PER_RANK,
+        (unsigned)SPARK_WEIGHTD_MESH_SLOT_ROWS, (unsigned)SPARK_WEIGHTD_MESH_SLOT_BYTES);
     fflush(stdout);
     SparkWeightdMeshPhase("recv-mr-registered");
     weightd_mesh.staging_memfd = memfd_create("spark-mesh-staging",0u);
     if (weightd_mesh.staging_memfd < 0 ||
-        ftruncate(weightd_mesh.staging_memfd,(off_t)SPARK_WEIGHTD_MESH_STAGING_BYTES) != 0)
-    {
+        ftruncate(weightd_mesh.staging_memfd,(off_t)SPARK_WEIGHTD_MESH_STAGING_BYTES) != 0) {
         fprintf(stderr,"weightd-mesh: staging memfd failed errno=%d\n",errno);
         return SPARK_STATUS_IO_ERROR;
     }
     weightd_mesh.staging_buffer = mmap(0,SPARK_WEIGHTD_MESH_STAGING_BYTES,
         PROT_READ | PROT_WRITE,MAP_SHARED,weightd_mesh.staging_memfd,0);
-    if (weightd_mesh.staging_buffer == MAP_FAILED)
-    {
+    if (weightd_mesh.staging_buffer == MAP_FAILED) {
         fprintf(stderr,"weightd-mesh: staging mmap failed errno=%d\n",errno);
         weightd_mesh.staging_buffer = 0;
         return SPARK_STATUS_IO_ERROR;
     }
     weightd_mesh.staging_mr = ibv_reg_mr(weightd_mesh.protection_domain,
         weightd_mesh.staging_buffer,SPARK_WEIGHTD_MESH_STAGING_BYTES,IBV_ACCESS_LOCAL_WRITE);
-    if (weightd_mesh.staging_mr == 0)
-    {
+    if (weightd_mesh.staging_mr == 0) {
         fprintf(stderr,"weightd-mesh: staging mr failed errno=%d\n",errno);
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
     printf("weightd-mesh staging bytes=%llu (bands=%u peers=%u slot_bytes=%llu capabilities=%u abi=%u)\n",
-        (unsigned long long)SPARK_WEIGHTD_MESH_STAGING_BYTES,
-        (unsigned)SPARK_WEIGHTD_MESH_BANDS,
-        (unsigned)SPARK_WEIGHTD_MESH_RANKS_PER_BAND,
-        (unsigned long long)SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES,
-        (unsigned)SPARK_WEIGHTD_MESH_CAPABILITIES,
-        (unsigned)SPARK_WEIGHTD_IPC_ABI_VERSION);
+        (unsigned long long)SPARK_WEIGHTD_MESH_STAGING_BYTES, (unsigned)SPARK_WEIGHTD_MESH_BANDS,
+        (unsigned)SPARK_WEIGHTD_MESH_RANKS_PER_BAND, (unsigned long long)SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES,
+        (unsigned)SPARK_WEIGHTD_MESH_CAPABILITIES, (unsigned)SPARK_WEIGHTD_IPC_ABI_VERSION);
     fflush(stdout);
     SparkWeightdMeshPhase("staging-mr-registered");
     weightd_mesh.seq_mr = ibv_reg_mr(weightd_mesh.protection_domain,
-        &weightd_mesh.seq_storage,sizeof(weightd_mesh.seq_storage),
-        IBV_ACCESS_LOCAL_WRITE);
-    if (weightd_mesh.seq_mr == 0)
-    {
+        &weightd_mesh.seq_storage,sizeof(weightd_mesh.seq_storage), IBV_ACCESS_LOCAL_WRITE);
+    if (weightd_mesh.seq_mr == 0) {
         fprintf(stderr,"weightd-mesh: seq mr failed errno=%d\n",errno);
         return SPARK_STATUS_DRIVER_LOAD_ERROR;
     }
-    if (usable == 3u)
-    {
+    if (usable == 3u) {
         status = SparkWeightdMeshOpenPair(&ports[1]);
-        if (status != SPARK_STATUS_OK)
-            return status;
+        if (status != SPARK_STATUS_OK) return status;
     }
     SparkWeightdMeshShmSlabInit(rank);
     status = SparkWeightdMeshInitQps(rank,rank_mask,partner);
-    if (status != SPARK_STATUS_OK)
-        return status;
+    if (status != SPARK_STATUS_OK) return status;
     SparkWeightdMeshHybridHeaderInit();
     SparkWeightdMeshPortsText(usable,ports_text,sizeof(ports_text));
     if (usable == 3u)
@@ -2783,8 +2518,7 @@ SparkStatus SparkWeightdMeshInit(uint32_t rank, const char *interface_name,
             (own_record.pair_send_qpn[peer] != 0u) + (own_record.pair_recv_qpn[peer] != 0u);
     printf("weightd-mesh: rank=%u publishing %u QPs traffic_class=%u\n",weightd_mesh.local_rank,port,weightd_mesh.traffic_class);
     fflush(stdout);
-    if (SparkWeightdMeshWriteRecord(&own_record) != SPARK_STATUS_OK)
-        return SPARK_STATUS_IO_ERROR;
+    if (SparkWeightdMeshWriteRecord(&own_record) != SPARK_STATUS_OK) return SPARK_STATUS_IO_ERROR;
     printf("weightd-mesh: published; wiring continues as peers appear\n");
     fflush(stdout);
     SparkWeightdMeshPhase("published");
@@ -2801,11 +2535,9 @@ uint32_t SparkWeightdMeshReady(void)
 SparkStatus SparkWeightdMeshStatusFill(SparkWeightdIpcMeshStatusResult *result)
 {
     uint32_t peer,rank,lane,index,where;
-    if ( result == 0 )
-        return SPARK_STATUS_INVALID_ARGUMENT;
+    if ( result == 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
     result->pair_rank = UINT32_MAX;
-    if ( weightd_mesh.mesh_active == 0u )
-    {
+    if ( weightd_mesh.mesh_active == 0u ) {
         result->mesh_state = SPARK_WEIGHTD_MESH_STATE_DISABLED;
         return SPARK_STATUS_OK;
     }
@@ -2817,11 +2549,9 @@ SparkStatus SparkWeightdMeshStatusFill(SparkWeightdIpcMeshStatusResult *result)
     result->now_mono_ns = SparkMonotonicNs();
     result->peers[weightd_mesh.local_rank].state = SPARK_WEIGHTD_MESH_PEER_SELF;
     result->wired_mask = 1u << weightd_mesh.local_rank;
-    for (peer=0u; peer<SPARK_WEIGHTD_MESH_PEERS; peer++)
-    {
+    for (peer=0u; peer<SPARK_WEIGHTD_MESH_PEERS; peer++) {
         rank = peer < weightd_mesh.local_rank ? peer : peer + 1u;
-        if ( (weightd_mesh.rank_mask & (1u << rank)) == 0u )
-            continue;
+        if ( (weightd_mesh.rank_mask & (1u << rank)) == 0u ) continue;
         result->peers[rank].state = weightd_mesh.peer_state[peer];
         result->peers[rank].record_status = weightd_mesh.peer_record_status[peer];
         result->peers[rank].qp_flags = weightd_mesh.peer_qp_flags[peer];
@@ -2846,11 +2576,9 @@ SparkStatus SparkWeightdMeshStatusFill(SparkWeightdIpcMeshStatusResult *result)
     result->counters[9] = weightd_mesh.stat_peer_resets;
     result->counters[10] = weightd_mesh.stat_peer_reset_bits;
     result->counters[11] = weightd_mesh.stat_lane_resets;
-    for (peer=0u; peer<SPARK_WEIGHTD_MESH_PEERS; peer++)
-    {
+    for (peer=0u; peer<SPARK_WEIGHTD_MESH_PEERS; peer++) {
         rank = peer < weightd_mesh.local_rank ? peer : peer + 1u;
-        if ( (weightd_mesh.rank_mask & (1u << rank)) == 0u )
-            continue;
+        if ( (weightd_mesh.rank_mask & (1u << rank)) == 0u ) continue;
         result->peers[rank].wired_boot_ns = weightd_mesh.wired_boot_ns[peer];
         result->peers[rank].send_pending = weightd_mesh.send_pending[peer];
         result->peers[rank].rpc_pending = weightd_mesh.rpc_pending[peer];
@@ -2858,21 +2586,18 @@ SparkStatus SparkWeightdMeshStatusFill(SparkWeightdIpcMeshStatusResult *result)
         result->peers[rank].last_err_mono_ns = weightd_mesh.peer_last_err_ns[peer];
         result->peers[rank].cq_err_since_ok = weightd_mesh.peer_cq_err_since_ok[peer];
     }
-    for (lane=0u; lane<SPARK_WEIGHTD_MESH_MAX_LANES; lane++)
-    {
+    for (lane=0u; lane<SPARK_WEIGHTD_MESH_MAX_LANES; lane++) {
         const SparkWeightdMeshTopology *topology = &weightd_mesh.lane_topology[lane];
         SparkWeightdMeshLaneStatus *status = &result->lanes[lane];
         status->rank_count = topology->rank_count;
         status->local_rank = topology->local_rank;
-        for (rank=0u; rank<topology->rank_count; rank++)
-        {
+        for (rank=0u; rank<topology->rank_count; rank++) {
             status->packed_ranks |= (uint64_t)(topology->physical_ranks[rank] & 0xfu) << (4u * rank);
             status->physical_mask |= 1u << topology->physical_ranks[rank];
         }
         status->flags = topology->rank_count != 0u ? SPARK_WEIGHTD_MESH_LANE_CONFIGURED : 0u;
         status->activity = weightd_mesh.lane_activity[lane];
-        for (index=2u * lane * SPARK_WEIGHTD_MESH_RANKS_PER_BAND; index<2u * (lane + 1u) * SPARK_WEIGHTD_MESH_RANKS_PER_BAND; index++)
-        {
+        for (index=2u * lane * SPARK_WEIGHTD_MESH_RANKS_PER_BAND; index<2u * (lane + 1u) * SPARK_WEIGHTD_MESH_RANKS_PER_BAND; index++) {
             status->failed_cells += SparkWeightdMeshCellFailed(index);
             status->pending_cells += SparkWeightdMeshCellPending(index);
         }
@@ -2887,8 +2612,7 @@ SparkStatus SparkWeightdMeshStatusFill(SparkWeightdIpcMeshStatusResult *result)
 void SparkWeightdMeshStop(void)
 {
     uint32_t removed;
-    if ( weightd_mesh.mesh_active == 0u )
-        return;
+    if ( weightd_mesh.mesh_active == 0u ) return;
     SparkWeightdMeshWireAcquire();
     SparkWeightdMeshHybridRevokeLocked();
     SparkWeightdMeshShmSlabRelease(0u);
@@ -2908,8 +2632,7 @@ static void SparkWeightdMeshShipAdvance(uint32_t record,uint64_t now_ns)
         return;
     if ( other->seq > shipped && other->seq <= weightd_mesh.issued[index] && other->pending == 0u && other->failed == 0u )
         shipped = other->seq;
-    if ( shipped <= weightd_mesh.doorbell_posted[index] )
-        return;
+    if ( shipped <= weightd_mesh.doorbell_posted[index] ) return;
     weightd_mesh.doorbell_posted[index] = shipped;
     weightd_mesh.doorbell_stuck[index] = 0u;
     __atomic_store_n((uint64_t *)((uint8_t *)weightd_mesh.recv_buffer +
@@ -2922,14 +2645,12 @@ static void SparkWeightdMeshCompleteTransfer(uint64_t work_id, int success, uint
     uint32_t record;
     uint32_t bit;
     SparkWeightdMeshTransfer *transfer;
-    if ( (work_id & SPARK_WEIGHTD_MESH_TRANSFER_ID) == 0u )
-    {
+    if ( (work_id & SPARK_WEIGHTD_MESH_TRANSFER_ID) == 0u ) {
         uint64_t peer = work_id & 0xffu;
         uint32_t retire = (work_id & SPARK_WEIGHTD_MESH_RPC_CHAINED) != 0u ? 2u : 1u;
         if ( peer < SPARK_WEIGHTD_MESH_PEERS &&
              (uint32_t)((work_id & ~SPARK_WEIGHTD_MESH_RPC_CHAINED) >> SPARK_WEIGHTD_MESH_RPC_EPOCH_SHIFT) == weightd_mesh.wire_epoch[peer] &&
-             weightd_mesh.rpc_pending[peer] != 0u )
-        {
+             weightd_mesh.rpc_pending[peer] != 0u ) {
             uint32_t drop = retire <= weightd_mesh.rpc_pending[peer] ? retire : weightd_mesh.rpc_pending[peer];
             uint32_t drop_send = drop <= weightd_mesh.send_pending[peer] ? drop : weightd_mesh.send_pending[peer];
             weightd_mesh.rpc_pending[peer] -= drop;
@@ -2941,23 +2662,18 @@ static void SparkWeightdMeshCompleteTransfer(uint64_t work_id, int success, uint
     }
     record = (uint32_t)((work_id >> 6u) & 1023u);
     bit = (uint32_t)(work_id & 63u);
-    if ( record >= SPARK_WEIGHTD_MESH_RECORDS )
-        return;
+    if ( record >= SPARK_WEIGHTD_MESH_RECORDS ) return;
     transfer = &weightd_mesh.transfers[record];
-    if ( transfer->generation != ((work_id & ~SPARK_WEIGHTD_MESH_TRANSFER_ID) >> 16u) )
-        return;
-    if ( (transfer->pending & (UINT64_C(1) << bit)) == 0u )
-    {
-        if ( success == 0 && (bit & 3u) == 2u && (transfer->chained & (1u << (bit / 4u))) != 0u && transfer->failed == 0u )
-        {
+    if ( transfer->generation != ((work_id & ~SPARK_WEIGHTD_MESH_TRANSFER_ID) >> 16u) ) return;
+    if ( (transfer->pending & (UINT64_C(1) << bit)) == 0u ) {
+        if ( success == 0 && (bit & 3u) == 2u && (transfer->chained & (1u << (bit / 4u))) != 0u && transfer->failed == 0u ) {
             transfer->failed = SPARK_WEIGHTD_MESH_TRANSFER_FAILED;
             SparkWeightdMeshChanged();
         }
         return;
     }
     transfer->pending &= ~(UINT64_C(1) << bit);
-    if ( (bit & 3u) == 3u && (transfer->chained & (1u << (bit / 4u))) != 0u )
-    {
+    if ( (bit & 3u) == 3u && (transfer->chained & (1u << (bit / 4u))) != 0u ) {
         uint32_t chained_writes = transfer->chained_writes[bit / 4u];
         transfer->chained &= ~(1u << (bit / 4u));
         weightd_mesh.send_pending[bit / 4u] -= chained_writes;
@@ -2967,8 +2683,7 @@ static void SparkWeightdMeshCompleteTransfer(uint64_t work_id, int success, uint
     weightd_mesh.send_pending[bit / 4u]--;
     weightd_mesh.send_queues[bit / 4u].wr_retired++;
     weightd_mesh.send_pending_total--;
-    if ( success == 0 && transfer->failed == 0u )
-    {
+    if ( success == 0 && transfer->failed == 0u ) {
         transfer->failed = SPARK_WEIGHTD_MESH_TRANSFER_FAILED;
         SparkWeightdMeshChanged();
     }
@@ -2979,8 +2694,7 @@ static void SparkWeightdMeshCompleteTransfer(uint64_t work_id, int success, uint
 static uint32_t SparkWeightdMeshPhysicalMask(const SparkWeightdMeshTopology *topology,uint32_t peer_rank_mask,uint8_t *logical)
 {
     uint32_t peer,physical_mask = 0u;
-    for (peer=0u; peer<topology->rank_count; peer++)
-    {
+    for (peer=0u; peer<topology->rank_count; peer++) {
         logical[topology->physical_ranks[peer]] = (uint8_t)peer;
         if ( (peer_rank_mask & (1u << peer)) != 0u )
             physical_mask |= 1u << topology->physical_ranks[peer];
@@ -2991,13 +2705,11 @@ static uint32_t SparkWeightdMeshPhysicalMask(const SparkWeightdMeshTopology *top
 static uint32_t SparkWeightdMeshSendRoom(uint32_t physical_mask,uint32_t needed,uint32_t needed_bbs)
 {
     uint32_t mask = physical_mask & ~(1u << weightd_mesh.local_rank);
-    while ( mask != 0u )
-    {
+    while ( mask != 0u ) {
         uint32_t peer_rank = (uint32_t)__builtin_ctz(mask);
         uint32_t peer = peer_rank < weightd_mesh.local_rank ? peer_rank : peer_rank - 1u;
         mask &= mask - 1u;
-        if ( peer >= SPARK_WEIGHTD_MESH_PEERS )
-            continue;
+        if ( peer >= SPARK_WEIGHTD_MESH_PEERS ) continue;
         if ( weightd_mesh.send_pending[peer] > SPARK_WEIGHTD_MESH_SEND_CAPACITY - needed ||
              (SparkWeightdMeshSqFree(&weightd_mesh.send_queues[peer]) < needed_bbs &&
               SparkWeightdMeshSqEnsureRoom(peer,needed_bbs) != SPARK_STATUS_OK) )
@@ -3013,8 +2725,7 @@ static void SparkWeightdMeshPostPeer(uint32_t record,uint32_t band,uint32_t peer
     uint32_t peer_rank = peer < weightd_mesh.local_rank ? peer : peer + 1u;
     uint64_t base = SPARK_WEIGHTD_MESH_TRANSFER_ID | (transfer->generation << 16u) | ((uint64_t)record << 6u) | (uint64_t)(peer * 4u);
     SparkStatus status = SPARK_STATUS_OK;
-    if ( route.fields.compact_tail != 0u && length != 0u )
-    {
+    if ( route.fields.compact_tail != 0u && length != 0u ) {
         uint64_t half_off = length + 8u <= SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES ?
             SPARK_WEIGHTD_MESH_STAGING_HALF_OFFSET(slot_base / SPARK_WEIGHTD_MESH_SLOT_BYTES) : 0u;
         uint64_t local_addr = route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER ?
@@ -3023,8 +2734,7 @@ static void SparkWeightdMeshPostPeer(uint32_t record,uint32_t band,uint32_t peer
         uint32_t lkey = route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER ?
             SparkWeightdMeshPeerMr(peer,weightd_mesh.staging_mr,weightd_mesh.pair_staging_mr)->lkey :
             SparkWeightdMeshPeerMr(peer,weightd_mesh.recv_mr,weightd_mesh.pair_recv_mr)->lkey;
-        if ( SparkWeightdMeshSqWrite(peer,base | 3u,1u,local_addr,lkey,(uint32_t)(length + 8u),slot_base + offset,0) != SPARK_STATUS_OK )
-        {
+        if ( SparkWeightdMeshSqWrite(peer,base | 3u,1u,local_addr,lkey,(uint32_t)(length + 8u),slot_base + offset,0) != SPARK_STATUS_OK ) {
             transfer->failed = SPARK_WEIGHTD_MESH_TRANSFER_FAILED;
             return;
         }
@@ -3041,21 +2751,18 @@ static void SparkWeightdMeshPostPeer(uint32_t record,uint32_t band,uint32_t peer
     else if ( length != 0u )
         status = SparkWeightdMeshSqWrite(peer,base | 2u,0u,(uint64_t)(uintptr_t)weightd_mesh.recv_buffer + slot_base + offset,
             SparkWeightdMeshPeerMr(peer,weightd_mesh.recv_mr,weightd_mesh.pair_recv_mr)->lkey,(uint32_t)length,slot_base + offset,0);
-    if ( status != SPARK_STATUS_OK )
-    {
+    if ( status != SPARK_STATUS_OK ) {
         transfer->failed = SPARK_WEIGHTD_MESH_TRANSFER_FAILED;
         return;
     }
-    if ( length != 0u )
-    {
+    if ( length != 0u ) {
         transfer->chained |= 1u << peer;
         transfer->chained_writes[peer] = 1u;
         weightd_mesh.send_pending[peer]++;
         weightd_mesh.send_queues[peer].wr_issued++;
         weightd_mesh.send_pending_total++;
     }
-    if ( SparkWeightdMeshSqWrite(peer,base | 3u,1u,0u,0u,0u,slot_base + SPARK_WEIGHTD_MESH_TAIL_OFFSET(route.fields.half),tag) != SPARK_STATUS_OK )
-    {
+    if ( SparkWeightdMeshSqWrite(peer,base | 3u,1u,0u,0u,0u,slot_base + SPARK_WEIGHTD_MESH_TAIL_OFFSET(route.fields.half),tag) != SPARK_STATUS_OK ) {
         transfer->failed = SPARK_WEIGHTD_MESH_TRANSFER_FAILED;
         return;
     }
@@ -3075,23 +2782,19 @@ static void SparkWeightdMeshPostPairFirstPeer(uint32_t record,uint32_t band,uint
     const uint64_t half = SPARK_WEIGHTD_MESH_STAGING_HALF_OFFSET(slot);
     const uint32_t lkey = SparkWeightdMeshPeerMr(peer,weightd_mesh.staging_mr,weightd_mesh.pair_staging_mr)->lkey;
     SparkStatus status = SPARK_STATUS_OK;
-    if ( ((target ^ local) & 1u) == 0u && group != 0u )
-    {
+    if ( ((target ^ local) & 1u) == 0u && group != 0u ) {
         status = SparkWeightdMeshSqWrite(peer,base | 2u,0u,(uint64_t)(uintptr_t)weightd_mesh.staging_buffer + SPARK_WEIGHTD_MESH_STAGING_OFFSET(band,target) + half,
             lkey,(uint32_t)group,slot_base + SPARK_WEIGHTD_MESH_HALF_OFFSET(route.fields.half),0);
         if ( status == SPARK_STATUS_OK )
             writes = 1u;
-    }
-    else if ( target == (local ^ 1u) && pair != 0u )
-        for (segment = target & 1u; segment < ranks && status == SPARK_STATUS_OK; segment += 2u)
-        {
+    } else if ( target == (local ^ 1u) && pair != 0u )
+        for (segment = target & 1u; segment < ranks && status == SPARK_STATUS_OK; segment += 2u) {
             status = SparkWeightdMeshSqWrite(peer,base | 2u,0u,(uint64_t)(uintptr_t)weightd_mesh.staging_buffer + SPARK_WEIGHTD_MESH_STAGING_OFFSET(band,segment) + half,
                 lkey,(uint32_t)pair,SparkWeightdMeshPairFirstArea(band,segment ^ 1u,slot,route.fields.half),0);
             if ( status == SPARK_STATUS_OK )
                 writes++;
         }
-    if ( writes != 0u )
-    {
+    if ( writes != 0u ) {
         transfer->chained |= 1u << peer;
         transfer->chained_writes[peer] = (uint8_t)writes;
         weightd_mesh.send_pending[peer] += writes;
@@ -3099,8 +2802,7 @@ static void SparkWeightdMeshPostPairFirstPeer(uint32_t record,uint32_t band,uint
         weightd_mesh.send_pending_total += writes;
     }
     if ( status != SPARK_STATUS_OK ||
-         SparkWeightdMeshSqWrite(peer,base | 3u,1u,0u,0u,0u,slot_base + SPARK_WEIGHTD_MESH_TAIL_OFFSET(route.fields.half),tag) != SPARK_STATUS_OK )
-    {
+         SparkWeightdMeshSqWrite(peer,base | 3u,1u,0u,0u,0u,slot_base + SPARK_WEIGHTD_MESH_TAIL_OFFSET(route.fields.half),tag) != SPARK_STATUS_OK ) {
         transfer->failed = SPARK_WEIGHTD_MESH_TRANSFER_FAILED;
         return;
     }
@@ -3118,16 +2820,14 @@ static void SparkWeightdMeshPostRoute(uint32_t record,uint32_t band,uint64_t slo
     uint8_t order[SPARK_WEIGHTD_MESH_PEERS];
     tag = route.fields.compact_tail != 0u ? 0u :
         *(volatile uint64_t *)((uint8_t *)weightd_mesh.recv_buffer + slot_base + SPARK_WEIGHTD_MESH_TAIL_OFFSET(route.fields.half));
-    for (step=1u; step<degree; step++)
-    {
+    for (step=1u; step<degree; step++) {
         target = SparkWeightdMeshSchedulePeer(local,degree,step);
         peer_rank = topology->physical_ranks[target];
         if ( (physical_mask & (1u << peer_rank)) == 0u || peer_rank == weightd_mesh.local_rank ) continue;
         peer = peer_rank < weightd_mesh.local_rank ? peer_rank : peer_rank - 1u;
         if ( route.fields.pair_first != 0u )
             SparkWeightdMeshPostPairFirstPeer(record,band,peer,slot,slot_base,bytes,route,logical,local,degree,&tag);
-        else
-        {
+        else {
             offset = SparkWeightdMeshRouteSpan(route,target,local,bytes,&length);
             SparkWeightdMeshPostPeer(record,band,peer,slot_base,offset,length,route,logical,&tag);
         }
@@ -3155,30 +2855,24 @@ static SparkStatus SparkWeightdMeshSlotPostable(uint32_t band,uint32_t rank,uint
 static uint32_t SparkWeightdMeshDoorbellShippable(uint32_t index)
 {
     uint32_t alternate,d;
-    if ( SparkWeightdMeshCellFailed(index) != 0u )
-        return 0u;
-    for (d = 0u; d < weightd_mesh.hybrid_deferred_count; d++)
-    {
+    if ( SparkWeightdMeshCellFailed(index) != 0u ) return 0u;
+    for (d = 0u; d < weightd_mesh.hybrid_deferred_count; d++) {
         const SparkWeightdMeshHybridDeferred *def = &weightd_mesh.hybrid_deferred[d];
-        if ( def->band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + def->rank == index &&
-             def->seq > weightd_mesh.issued[index] )
+        if ( def->band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + def->rank == index && def->seq > weightd_mesh.issued[index] )
             return 1u;
     }
-    if ( weightd_mesh.hybrid_active != 0u )
-    {
+    if ( weightd_mesh.hybrid_active != 0u ) {
         SparkWeightdMeshHybridCtrl *ctrl = SparkWeightdMeshHybridCtrlPtr();
         if ( ctrl != 0 && weightd_mesh.hybrid_owner_band < SPARK_WEIGHTD_MESH_BANDS &&
              ctrl->owner_rank < SPARK_WEIGHTD_MESH_RANKS_PER_BAND &&
-             index == weightd_mesh.hybrid_owner_band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + ctrl->owner_rank )
-        {
+             index == weightd_mesh.hybrid_owner_band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + ctrl->owner_rank ) {
             uint64_t issued = weightd_mesh.issued[index];
             if ( __atomic_load_n(&ctrl->trigger[0].seq,__ATOMIC_ACQUIRE) > issued ||
                  __atomic_load_n(&ctrl->trigger[1].seq,__ATOMIC_ACQUIRE) > issued )
                 return 1u;
         }
     }
-    for (alternate=0u; alternate<2u; alternate++)
-    {
+    for (alternate=0u; alternate<2u; alternate++) {
         volatile uint64_t *entry = SparkWeightdMeshDoorbellAt(index,alternate);
         uint64_t seq = __atomic_load_n(&entry[0],__ATOMIC_ACQUIRE);
         SparkWeightdMeshRoute route;
@@ -3197,14 +2891,12 @@ static uint32_t SparkWeightdMeshHybridLaneCapable(uint32_t lane,uint32_t *dbrec_
     uint32_t i,all_dbr = 1u;
     if ( dbrec_in_shm_out != 0 )
         *dbrec_in_shm_out = 0u;
-    if ( lane >= SPARK_WEIGHTD_MESH_MAX_LANES || weightd_mesh.hybrid_shm.base == 0 ||
-         SparkWeightdMeshHybridCtrlPtr() == 0 )
+    if ( lane >= SPARK_WEIGHTD_MESH_MAX_LANES || weightd_mesh.hybrid_shm.base == 0 || SparkWeightdMeshHybridCtrlPtr() == 0 )
         return 0u;
     plan = &weightd_mesh.lane_plan[lane];
     if ( plan->valid == 0u || plan->peer_count == 0u || plan->peer_count > SPARK_WEIGHTD_MESH_HYBRID_PEER_SLOTS )
         return 0u;
-    for (i = 0u; i < plan->peer_count; i++)
-    {
+    for (i = 0u; i < plan->peer_count; i++) {
         const SparkWeightdMeshSendQueue *q = &weightd_mesh.send_queues[plan->peers[i].peer];
         if ( q->buffer == 0 || q->sq_shm_off == SPARK_WEIGHTD_MESH_HYBRID_OFFSET_NONE ||
              q->depth < SPARK_WEIGHTD_MESH_SEND_CAPACITY || (q->depth & (q->depth - 1u)) != 0u )
@@ -3227,8 +2919,7 @@ static void SparkWeightdMeshHybridUpdateCreditsLocked(void)
          (ctrl = SparkWeightdMeshHybridCtrlPtr()) == 0 )
         return;
     plan = &weightd_mesh.lane_plan[weightd_mesh.hybrid_owner_lane];
-    for (i = 0u; i < plan->peer_count; i++)
-    {
+    for (i = 0u; i < plan->peer_count; i++) {
         const SparkWeightdMeshSendQueue *q = &weightd_mesh.send_queues[plan->peers[i].peer];
         uint32_t sq_lim = q->retired + q->depth,wr_lim = q->wr_retired + SPARK_WEIGHTD_MESH_SEND_CAPACITY;
         if ( ctrl->cpu_sq_limit[i] != sq_lim ) { __atomic_store_n(&ctrl->cpu_sq_limit[i],sq_lim,__ATOMIC_RELAXED); updated = 1u; }
@@ -3253,14 +2944,12 @@ static uint32_t SparkWeightdMeshHybridHeaderOkAtLocked(const SparkWeightdMeshLan
 {
     uint32_t i;
     uint64_t slot_base = ((uint64_t)band * SPARK_WEIGHTD_MESH_SLOTS_PER_BAND + slot) * SPARK_WEIGHTD_MESH_SLOT_BYTES;
-    for (i = 0u; i < plan->peer_count; i++)
-    {
+    for (i = 0u; i < plan->peer_count; i++) {
         const SparkWeightdMeshPlanPeer *p = &plan->peers[i];
         const SparkWeightdMeshSendQueue *queue;
         uint32_t prod,sq_idx,w0,w1;
         uint64_t expected_hdr,actual_hdr;
-        if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u )
-            continue;
+        if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u ) continue;
         queue = &weightd_mesh.send_queues[p->peer];
         prod = queue->produced + (sq_adv != 0 ? sq_adv[p->peer] : 0u);
         sq_idx = prod & queue->mask;
@@ -3268,25 +2957,21 @@ static uint32_t SparkWeightdMeshHybridHeaderOkAtLocked(const SparkWeightdMeshLan
         w1 = htobe32(p->qpn_shifted | ds);
         expected_hdr = (uint64_t)w0 | ((uint64_t)w1 << 32u);
         memcpy(&actual_hdr,queue->buffer + (uint64_t)sq_idx * 64u,sizeof(actual_hdr));
-        if ( actual_hdr != expected_hdr )
-        {
+        if ( actual_hdr != expected_hdr ) {
             fprintf(stderr,"WD-MESH-HYBRID-HDR-MISMATCH rank=%u peer=%u prod=%u ds=%u expected=%016llx actual=%016llx\n",
                 weightd_mesh.local_rank,p->peer,prod & 0xffffu,ds,
                 (unsigned long long)expected_hdr,(unsigned long long)actual_hdr);
             return 0u;
         }
-        if ( ds == 3u )
-        {
+        if ( ds == 3u ) {
             struct mlx5_wqe_raddr_seg rseg;
             struct mlx5_wqe_data_seg dseg;
             uint64_t expected_raddr = htobe64(p->remote_base + slot_base);
             uint32_t expected_len = htobe32((uint32_t)(bytes + 8u));
             memcpy(&rseg,queue->buffer + (uint64_t)sq_idx * 64u + 16u,sizeof(rseg));
             memcpy(&dseg,queue->buffer + (uint64_t)sq_idx * 64u + 32u,sizeof(dseg));
-            if ( rseg.raddr != expected_raddr || rseg.rkey != p->rkey_be ||
-                 dseg.byte_count != expected_len ||
-                 (dseg.lkey != p->recv_lkey_be && dseg.lkey != p->staging_lkey_be) )
-            {
+            if ( rseg.raddr != expected_raddr || rseg.rkey != p->rkey_be || dseg.byte_count != expected_len ||
+                 (dseg.lkey != p->recv_lkey_be && dseg.lkey != p->staging_lkey_be) ) {
                 fprintf(stderr,"WD-MESH-HYBRID-HDR-MISMATCH rank=%u peer=%u prod=%u ds=%u raddr=%016llx expected=%016llx len=%u\n",
                     weightd_mesh.local_rank,p->peer,prod & 0xffffu,ds,
                     (unsigned long long)be64toh(rseg.raddr),(unsigned long long)(p->remote_base + slot_base),
@@ -3304,16 +2989,14 @@ static uint32_t SparkWeightdMeshHybridOrderedTriggers(
     uint32_t count = 0u;
     seqs[0] = __atomic_load_n(&ctrl->trigger[0].seq,__ATOMIC_ACQUIRE);
     seqs[1] = __atomic_load_n(&ctrl->trigger[1].seq,__ATOMIC_ACQUIRE);
-    if ( seqs[1] > issued )
-    {
+    if ( seqs[1] > issued ) {
         uint64_t recheck0 = __atomic_load_n(&ctrl->trigger[0].seq,__ATOMIC_ACQUIRE);
         if ( recheck0 > seqs[0] )
             seqs[0] = recheck0;
     }
     if ( seqs[0] > issued ) order[count++] = 0u;
     if ( seqs[1] > issued ) order[count++] = 1u;
-    if ( count == 2u && seqs[order[0]] > seqs[order[1]] )
-    {
+    if ( count == 2u && seqs[order[0]] > seqs[order[1]] ) {
         uint32_t tmp = order[0];
         order[0] = order[1];
         order[1] = tmp;
@@ -3330,8 +3013,7 @@ static uint32_t SparkWeightdMeshHybridTriggerValid(const SparkWeightdMeshLanePla
          slot >= SPARK_WEIGHTD_MESH_SLOTS_PER_BAND || slot / SPARK_WEIGHTD_MESH_SLOTS_PER_RANK != plan->local_rank ||
          bytes == 0u || bytes > SPARK_WEIGHTD_MESH_SLOT_BYTES - 16u )
         return 0u;
-    if ( ds == 3u )
-        return num_bb == 1u ? 1u : 0u;
+    if ( ds == 3u ) return num_bb == 1u ? 1u : 0u;
     xfer_len = (uint32_t)(bytes + 8u);
     if ( xfer_len > plan->min_max_inline || ds != ((36u + xfer_len + 15u) >> 4u) ||
          num_bb == 0u || num_bb > 15u || num_bb != ((ds + 3u) >> 2u) )
@@ -3343,11 +3025,9 @@ static uint32_t SparkWeightdMeshHybridHasRoomLocked(
     const SparkWeightdMeshLanePlan *plan,uint32_t peer_mask,uint32_t all_peers,uint32_t num_bb)
 {
     uint32_t i;
-    for (i = 0u; i < plan->peer_count; i++)
-    {
+    for (i = 0u; i < plan->peer_count; i++) {
         uint32_t peer;
-        if ( all_peers == 0u && (peer_mask & (1u << plan->peers[i].target)) == 0u )
-            continue;
+        if ( all_peers == 0u && (peer_mask & (1u << plan->peers[i].target)) == 0u ) continue;
         peer = plan->peers[i].peer;
         if ( weightd_mesh.send_pending[peer] >= SPARK_WEIGHTD_MESH_SEND_CAPACITY ||
              SparkWeightdMeshSqFree(&weightd_mesh.send_queues[peer]) < num_bb )
@@ -3372,64 +3052,48 @@ static uint32_t SparkWeightdMeshHybridRingOneLocked(SparkWeightdMeshHybridCtrl *
     uint32_t index,record,all_peers,i,count = 0u;
     uint64_t wr_base,pending_mask = 0u;
     uint8_t order[SPARK_WEIGHTD_MESH_PEERS];
-    if ( __atomic_load_n(&ctrl->trigger[trig_slot].seq,__ATOMIC_ACQUIRE) != seq )
-        return 0u;
-    if ( owner_lane >= SPARK_WEIGHTD_MESH_MAX_LANES || owner_band >= SPARK_WEIGHTD_MESH_BANDS )
-        return 0u;
+    if ( __atomic_load_n(&ctrl->trigger[trig_slot].seq,__ATOMIC_ACQUIRE) != seq ) return 0u;
+    if ( owner_lane >= SPARK_WEIGHTD_MESH_MAX_LANES || owner_band >= SPARK_WEIGHTD_MESH_BANDS ) return 0u;
     plan = &weightd_mesh.lane_plan[owner_lane];
-    if ( SparkWeightdMeshHybridTriggerValid(plan,peer_mask,ds,num_bb,gen,slot,bytes) == 0u )
-        return 0u;
+    if ( SparkWeightdMeshHybridTriggerValid(plan,peer_mask,ds,num_bb,gen,slot,bytes) == 0u ) return 0u;
     index = owner_band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + plan->local_rank;
-    if ( seq <= weightd_mesh.issued[index] || SparkWeightdMeshCellFailed(index) != 0u )
-        return 0u;
+    if ( seq <= weightd_mesh.issued[index] || SparkWeightdMeshCellFailed(index) != 0u ) return 0u;
     record = SPARK_WEIGHTD_MESH_RECORD_OF(index,seq);
     transfer = &weightd_mesh.transfers[record];
-    if ( transfer->pending != 0u )
-    {
+    if ( transfer->pending != 0u ) {
         (void)SparkWeightdMeshDrainCqLocked(now_ns);
-        if ( transfer->pending != 0u )
-            return 0u;
+        if ( transfer->pending != 0u ) return 0u;
     }
-    if ( SparkWeightdMeshNextTransferGeneration == (SPARK_WEIGHTD_MESH_TRANSFER_ID >> 16u) - 1u )
-        return 0u;
+    if ( SparkWeightdMeshNextTransferGeneration == (SPARK_WEIGHTD_MESH_TRANSFER_ID >> 16u) - 1u ) return 0u;
     all_peers = peer_mask == plan->all_peers_mask ? 1u : 0u;
-    if ( SparkWeightdMeshHybridHasRoomLocked(plan,peer_mask,all_peers,num_bb) == 0u )
-    {
+    if ( SparkWeightdMeshHybridHasRoomLocked(plan,peer_mask,all_peers,num_bb) == 0u ) {
         (void)SparkWeightdMeshDrainCqLocked(now_ns);
-        if ( SparkWeightdMeshHybridHasRoomLocked(plan,peer_mask,all_peers,num_bb) == 0u )
-            return 0u;
+        if ( SparkWeightdMeshHybridHasRoomLocked(plan,peer_mask,all_peers,num_bb) == 0u ) return 0u;
     }
     if ( weightd_mesh.hybrid_verify != 0u &&
-         SparkWeightdMeshHybridHeaderOkAtLocked(plan,peer_mask,all_peers,ds,owner_band,slot,bytes,0) == 0u )
-    {
+         SparkWeightdMeshHybridHeaderOkAtLocked(plan,peer_mask,all_peers,ds,owner_band,slot,bytes,0) == 0u ) {
         transfer->seq = seq;
         transfer->failed = SPARK_WEIGHTD_MESH_TRANSFER_FAILED;
         SparkWeightdMeshChanged();
         return 0u;
     }
-    if ( ctrl->dbrec_in_shm == 0u )
-    {
-        for (i = 0u; i < plan->peer_count; i++)
-        {
+    if ( ctrl->dbrec_in_shm == 0u ) {
+        for (i = 0u; i < plan->peer_count; i++) {
             const SparkWeightdMeshPlanPeer *p = &plan->peers[i];
-            if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u )
-                continue;
+            if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u ) continue;
             weightd_mesh.send_queues[p->peer].record[MLX5_SND_DBR] =
                 htobe32((weightd_mesh.send_queues[p->peer].produced + num_bb) & 0xffffu);
         }
         SparkWeightdMeshStoreBarrier();
     }
-    if ( weightd_mesh.bf_all_unique != 0u )
-    {
-        for (i = 0u; i < plan->peer_count; i++)
-        {
+    if ( weightd_mesh.bf_all_unique != 0u ) {
+        for (i = 0u; i < plan->peer_count; i++) {
             const SparkWeightdMeshPlanPeer *p = &plan->peers[i];
             SparkWeightdMeshSendQueue *queue;
             uint32_t w0,w1;
             uint64_t ring_word;
             volatile uint64_t *doorbell;
-            if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u )
-                continue;
+            if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u ) continue;
             queue = &weightd_mesh.send_queues[p->peer];
             w0 = htobe32(((uint32_t)(uint16_t)queue->produced << 8u) | MLX5_OPCODE_RDMA_WRITE);
             w1 = htobe32(p->qpn_shifted | ds);
@@ -3449,18 +3113,15 @@ static uint32_t SparkWeightdMeshHybridRingOneLocked(SparkWeightdMeshHybridCtrl *
     weightd_mesh.issued[index] = seq;
     __atomic_store_n(&ctrl->cpu_issued_seq,seq,__ATOMIC_RELEASE);
     wr_base = SPARK_WEIGHTD_MESH_TRANSFER_ID | (transfer->generation << 16u) | ((uint64_t)record << 6u) | 3u;
-    for (i = 0u; i < plan->peer_count; i++)
-    {
+    for (i = 0u; i < plan->peer_count; i++) {
         const SparkWeightdMeshPlanPeer *p = &plan->peers[i];
         SparkWeightdMeshSendQueue *queue;
         uint32_t peer,sq_idx;
-        if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u )
-            continue;
+        if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u ) continue;
         peer = p->peer;
         queue = &weightd_mesh.send_queues[peer];
         sq_idx = queue->produced & queue->mask;
-        if ( weightd_mesh.bf_all_unique == 0u )
-        {
+        if ( weightd_mesh.bf_all_unique == 0u ) {
             uint32_t w0 = htobe32(((uint32_t)(uint16_t)queue->produced << 8u) | MLX5_OPCODE_RDMA_WRITE);
             uint32_t w1 = htobe32(p->qpn_shifted | ds);
             queue->ring_word = (uint64_t)w0 | ((uint64_t)w1 << 32u);
@@ -3477,15 +3138,13 @@ static uint32_t SparkWeightdMeshHybridRingOneLocked(SparkWeightdMeshHybridCtrl *
     weightd_mesh.send_pending_total += count;
     if ( weightd_mesh.bf_all_unique == 0u )
         SparkWeightdMeshSqRingOrder(order,count);
-    else
-    {
+    else {
         memcpy(weightd_mesh.ring_order,order,count);
         weightd_mesh.ring_count = count;
     }
     weightd_mesh.stat_hybrid_rings++;
     weightd_mesh.post_ns[record] = now_ns;
-    if ( weightd_mesh.publish_seq[record] != seq )
-    {
+    if ( weightd_mesh.publish_seq[record] != seq ) {
         weightd_mesh.publish_seq[record] = seq;
         weightd_mesh.publish_ns[record] = now_ns;
     }
@@ -3504,35 +3163,27 @@ static uint32_t SparkWeightdMeshHybridPollLocked(uint64_t now_ns)
     SparkWeightdMeshHybridCtrl *ctrl;
     uint32_t index,owner_band,owner_rank,order[2] = {0u, 0u},count,c,rung = 0u,cpu_loaded = 0u;
     uint64_t issued,seqs[2],cpu0 = 0u,cpu1 = 0u;
-    if ( weightd_mesh.hybrid_active == 0u || weightd_mesh.mesh_ready == 0u )
-        return 0u;
+    if ( weightd_mesh.hybrid_active == 0u || weightd_mesh.mesh_ready == 0u ) return 0u;
     ctrl = SparkWeightdMeshHybridCtrlPtr();
     owner_band = weightd_mesh.hybrid_owner_band;
-    if ( ctrl == 0 || owner_band >= SPARK_WEIGHTD_MESH_BANDS ||
-         ctrl->owner_rank >= SPARK_WEIGHTD_MESH_RANKS_PER_BAND )
+    if ( ctrl == 0 || owner_band >= SPARK_WEIGHTD_MESH_BANDS || ctrl->owner_rank >= SPARK_WEIGHTD_MESH_RANKS_PER_BAND )
         return 0u;
     owner_rank = ctrl->owner_rank;
     index = owner_band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + owner_rank;
     issued = weightd_mesh.issued[index];
     count = SparkWeightdMeshHybridOrderedTriggers(ctrl,issued,order,seqs);
-    if ( count == 0u )
-        return 0u;
-    for (c = 0u; c < count; c++)
-    {
+    if ( count == 0u ) return 0u;
+    for (c = 0u; c < count; c++) {
         uint64_t cand = seqs[order[c]];
-        if ( cand != issued + 1u )
-        {
-            if ( cpu_loaded == 0u )
-            {
+        if ( cand != issued + 1u ) {
+            if ( cpu_loaded == 0u ) {
                 cpu0 = __atomic_load_n(&SparkWeightdMeshDoorbellAt(index,0u)[0],__ATOMIC_ACQUIRE);
                 cpu1 = __atomic_load_n(&SparkWeightdMeshDoorbellAt(index,1u)[0],__ATOMIC_ACQUIRE);
                 cpu_loaded = 1u;
             }
-            if ( (cpu0 > issued && cpu0 < cand) || (cpu1 > issued && cpu1 < cand) )
-                break;
+            if ( (cpu0 > issued && cpu0 < cand) || (cpu1 > issued && cpu1 < cand) ) break;
         }
-        if ( SparkWeightdMeshHybridRingOneLocked(ctrl,order[c],cand,now_ns) == 0u )
-            break;
+        if ( SparkWeightdMeshHybridRingOneLocked(ctrl,order[c],cand,now_ns) == 0u ) break;
         issued = weightd_mesh.issued[index];
         rung++;
     }
@@ -3547,12 +3198,10 @@ static uint32_t SparkWeightdMeshHybridPendingTriggerLocked(const SparkWeightdMes
          ctrl->owner_rank >= SPARK_WEIGHTD_MESH_RANKS_PER_BAND )
         return 0u;
     index = owner_band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + ctrl->owner_rank;
-    if ( SparkWeightdMeshCellFailed(index) != 0u )
-        return 0u;
+    if ( SparkWeightdMeshCellFailed(index) != 0u ) return 0u;
     issued = weightd_mesh.issued[index];
     count = SparkWeightdMeshHybridOrderedTriggers(ctrl,issued,order,seqs);
-    if ( count == 0u )
-        return 0u;
+    if ( count == 0u ) return 0u;
     cpu0 = __atomic_load_n(&SparkWeightdMeshDoorbellAt(index,0u)[0],__ATOMIC_ACQUIRE);
     cpu1 = __atomic_load_n(&SparkWeightdMeshDoorbellAt(index,1u)[0],__ATOMIC_ACQUIRE);
     for (c = 0u; c < count; c++)
@@ -3573,47 +3222,37 @@ static void SparkWeightdMeshHybridCaptureDeferredLocked(SparkWeightdMeshHybridCt
          owner_lane >= SPARK_WEIGHTD_MESH_MAX_LANES || owner_band >= SPARK_WEIGHTD_MESH_BANDS )
         return;
     plan = &weightd_mesh.lane_plan[owner_lane];
-    if ( plan->valid == 0u )
-        return;
+    if ( plan->valid == 0u ) return;
     index = owner_band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + plan->local_rank;
-    if ( SparkWeightdMeshCellFailed(index) != 0u )
-        return;
+    if ( SparkWeightdMeshCellFailed(index) != 0u ) return;
     issued = weightd_mesh.issued[index];
     count = SparkWeightdMeshHybridOrderedTriggers(ctrl,issued,order,seqs);
-    if ( count == 0u )
-        return;
+    if ( count == 0u ) return;
     memset(sq_adv,0,sizeof(sq_adv));
-    for (c = 0u; c < count; c++)
-    {
+    for (c = 0u; c < count; c++) {
         uint32_t trig_slot = order[c],peer_mask,ds,num_bb,gen,all_peers,i,d,dup = 0u;
         uint64_t seq = seqs[trig_slot];
         uint64_t meta = __atomic_load_n(&ctrl->trigger[trig_slot].meta,__ATOMIC_RELAXED);
         uint64_t slot = __atomic_load_n(&ctrl->trigger[trig_slot].slot,__ATOMIC_RELAXED);
         uint64_t bytes = __atomic_load_n(&ctrl->trigger[trig_slot].bytes,__ATOMIC_RELAXED);
         SparkWeightdMeshHybridDeferred *def;
-        if ( __atomic_load_n(&ctrl->trigger[trig_slot].seq,__ATOMIC_ACQUIRE) != seq )
-            continue;
+        if ( __atomic_load_n(&ctrl->trigger[trig_slot].seq,__ATOMIC_ACQUIRE) != seq ) continue;
         peer_mask = SparkWeightdMeshHybridMetaPeerMask(meta);
         ds = SparkWeightdMeshHybridMetaDs(meta);
         num_bb = SparkWeightdMeshHybridMetaNumBb(meta);
         gen = SparkWeightdMeshHybridMetaGrantGen(meta);
-        if ( SparkWeightdMeshHybridTriggerValid(plan,peer_mask,ds,num_bb,gen,slot,bytes) == 0u )
-            continue;
+        if ( SparkWeightdMeshHybridTriggerValid(plan,peer_mask,ds,num_bb,gen,slot,bytes) == 0u ) continue;
         for (d = 0u; d < weightd_mesh.hybrid_deferred_count; d++)
             if ( weightd_mesh.hybrid_deferred[d].band == owner_band &&
-                 weightd_mesh.hybrid_deferred[d].rank == plan->local_rank &&
-                 weightd_mesh.hybrid_deferred[d].seq == seq )
+                 weightd_mesh.hybrid_deferred[d].rank == plan->local_rank && weightd_mesh.hybrid_deferred[d].seq == seq )
                 dup = 1u;
-        if ( dup != 0u )
-        {
+        if ( dup != 0u ) {
             __atomic_store_n(&ctrl->trigger[trig_slot].seq,0u,__ATOMIC_RELEASE);
             continue;
         }
-        if ( weightd_mesh.hybrid_deferred_count >= 2u )
-            break;
+        if ( weightd_mesh.hybrid_deferred_count >= 2u ) break;
         all_peers = peer_mask == plan->all_peers_mask ? 1u : 0u;
-        if ( SparkWeightdMeshHybridHeaderOkAtLocked(plan,peer_mask,all_peers,ds,owner_band,slot,bytes,sq_adv) == 0u )
-        {
+        if ( SparkWeightdMeshHybridHeaderOkAtLocked(plan,peer_mask,all_peers,ds,owner_band,slot,bytes,sq_adv) == 0u ) {
             SparkWeightdMeshTransfer *transfer = &weightd_mesh.transfers[SPARK_WEIGHTD_MESH_RECORD_OF(index,seq)];
             transfer->seq = seq;
             transfer->failed = SPARK_WEIGHTD_MESH_TRANSFER_FAILED;
@@ -3630,18 +3269,14 @@ static void SparkWeightdMeshHybridCaptureDeferredLocked(SparkWeightdMeshHybridCt
         def->peer_mask = peer_mask;
         def->is_inline = ds > 3u ? 1u : 0u;
         def->is_peer = 0u;
-        if ( def->is_inline != 0u )
-        {
+        if ( def->is_inline != 0u ) {
             uint32_t xfer_len = (uint32_t)(bytes + 8u);
-            if ( xfer_len > sizeof(def->inline_data[0]) )
-                break;
-            for (i = 0u; i < plan->peer_count; i++)
-            {
+            if ( xfer_len > sizeof(def->inline_data[0]) ) break;
+            for (i = 0u; i < plan->peer_count; i++) {
                 const SparkWeightdMeshPlanPeer *p = &plan->peers[i];
                 const SparkWeightdMeshSendQueue *q;
                 uint32_t sq_idx,sq_bytes,src_off,tail_room;
-                if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u )
-                    continue;
+                if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u ) continue;
                 q = &weightd_mesh.send_queues[p->peer];
                 sq_idx = (q->produced + sq_adv[p->peer]) & q->mask;
                 sq_bytes = q->depth * 64u;
@@ -3649,28 +3284,22 @@ static void SparkWeightdMeshHybridCaptureDeferredLocked(SparkWeightdMeshHybridCt
                 tail_room = sq_bytes - src_off;
                 if ( xfer_len <= tail_room )
                     memcpy(def->inline_data[p->peer],q->buffer + src_off,xfer_len);
-                else
-                {
+                else {
                     memcpy(def->inline_data[p->peer],q->buffer + src_off,tail_room);
                     memcpy(def->inline_data[p->peer] + tail_room,q->buffer,xfer_len - tail_room);
                 }
                 sq_adv[p->peer] += num_bb;
             }
-        }
-        else
-        {
+        } else {
             uint32_t saw_peer = 0u;
-            for (i = 0u; i < plan->peer_count; i++)
-            {
+            for (i = 0u; i < plan->peer_count; i++) {
                 const SparkWeightdMeshPlanPeer *p = &plan->peers[i];
                 const SparkWeightdMeshSendQueue *q;
                 uint32_t sq_idx;
-                if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u )
-                    continue;
+                if ( all_peers == 0u && (peer_mask & (1u << p->target)) == 0u ) continue;
                 q = &weightd_mesh.send_queues[p->peer];
                 sq_idx = (q->produced + sq_adv[p->peer]) & q->mask;
-                if ( saw_peer == 0u )
-                {
+                if ( saw_peer == 0u ) {
                     struct mlx5_wqe_data_seg dseg;
                     memcpy(&dseg,q->buffer + (uint64_t)sq_idx * 64u + 32u,sizeof(dseg));
                     def->is_peer = dseg.lkey == p->staging_lkey_be ? 1u : 0u;
@@ -3688,26 +3317,21 @@ static void SparkWeightdMeshHybridRevokeLocked(void)
 {
     SparkWeightdMeshHybridCtrl *ctrl = SparkWeightdMeshHybridCtrlPtr();
     uint64_t deadline;
-    if ( weightd_mesh.hybrid_active == 0u )
-    {
+    if ( weightd_mesh.hybrid_active == 0u ) {
         if ( ctrl != 0 )
             __atomic_store_n(&ctrl->cpu_mode,0u,__ATOMIC_SEQ_CST);
         return;
     }
-    if ( ctrl != 0 )
-    {
+    if ( ctrl != 0 ) {
         __atomic_store_n(&ctrl->cpu_mode,0u,__ATOMIC_SEQ_CST);
         SparkWeightdMeshFullBarrier();
         deadline = SparkMonotonicNs() + SPARK_WEIGHTD_MESH_HYBRID_REVOKE_NS;
-        while ( __atomic_load_n(&ctrl->gpu_busy,__ATOMIC_ACQUIRE) != 0u )
-        {
-            if ( SparkMonotonicNs() >= deadline )
-                break;
+        while ( __atomic_load_n(&ctrl->gpu_busy,__ATOMIC_ACQUIRE) != 0u ) {
+            if ( SparkMonotonicNs() >= deadline ) break;
             SparkWeightdMeshCpuRelax();
         }
         deadline = SparkMonotonicNs() + SPARK_WEIGHTD_MESH_HYBRID_REVOKE_NS;
-        while ( SparkWeightdMeshHybridPendingTriggerLocked(ctrl) != 0u )
-        {
+        while ( SparkWeightdMeshHybridPendingTriggerLocked(ctrl) != 0u ) {
             uint64_t now = SparkMonotonicNs();
             (void)SparkWeightdMeshDrainCqLocked(now);
             if ( SparkWeightdMeshHybridPollLocked(now) != 0u )
@@ -3728,8 +3352,7 @@ static void SparkWeightdMeshHybridGrantLocked(uint32_t lane,uint32_t band,uint32
     SparkWeightdMeshHybridCtrl *ctrl = SparkWeightdMeshHybridCtrlPtr();
     const SparkWeightdMeshLanePlan *plan = &weightd_mesh.lane_plan[lane];
     uint32_t i,gen;
-    if ( ctrl == 0 || plan->valid == 0u )
-        return;
+    if ( ctrl == 0 || plan->valid == 0u ) return;
     if ( weightd_mesh.hybrid_active != 0u )
         SparkWeightdMeshHybridRevokeLocked();
     memset(ctrl->trigger,0,sizeof(ctrl->trigger));
@@ -3745,8 +3368,7 @@ static void SparkWeightdMeshHybridGrantLocked(uint32_t lane,uint32_t band,uint32
     ctrl->dbrec_in_shm = dbrec_in_shm;
     ctrl->flags = (dbrec_in_shm != 0u ? SPARK_WEIGHTD_MESH_HYBRID_FLAG_DBREC_IN_SHM : 0u) |
         (weightd_mesh.bf_all_unique != 0u ? SPARK_WEIGHTD_MESH_HYBRID_FLAG_BF_UNIQUE : 0u);
-    for (i = 0u; i < plan->peer_count; i++)
-    {
+    for (i = 0u; i < plan->peer_count; i++) {
         const SparkWeightdMeshPlanPeer *p = &plan->peers[i];
         const SparkWeightdMeshSendQueue *q = &weightd_mesh.send_queues[p->peer];
         SparkWeightdMeshHybridPeer *hp = &ctrl->peers[i];
@@ -3788,28 +3410,22 @@ static void SparkWeightdMeshHybridRefreshLocked(uint32_t preferred_band)
 {
     uint32_t lane,active_count = 0u,active_lane = UINT32_MAX,cfg_count = 0u,cfg_lane = UINT32_MAX;
     uint32_t candidate = UINT32_MAX,band,dbrec_in_shm = 0u;
-    for (lane = 0u; lane < SPARK_WEIGHTD_MESH_MAX_LANES; lane++)
-    {
+    for (lane = 0u; lane < SPARK_WEIGHTD_MESH_MAX_LANES; lane++) {
         uint32_t dbr = 0u,cap = SparkWeightdMeshHybridLaneCapable(lane,&dbr);
-        if ( weightd_mesh.hybrid_lane_capable[lane] != (uint8_t)cap )
-        {
+        if ( weightd_mesh.hybrid_lane_capable[lane] != (uint8_t)cap ) {
             weightd_mesh.hybrid_lane_capable[lane] = (uint8_t)cap;
             SparkWeightdMeshAdvertiseLane(lane);
         }
-        if ( weightd_mesh.lane_activity[lane] != 0u )
-        {
+        if ( weightd_mesh.lane_activity[lane] != 0u ) {
             active_count++;
             active_lane = lane;
         }
-        if ( (weightd_mesh.configured_lane_mask & (1u << lane)) != 0u &&
-             weightd_mesh.lane_topology[lane].rank_count >= 2u )
-        {
+        if ( (weightd_mesh.configured_lane_mask & (1u << lane)) != 0u && weightd_mesh.lane_topology[lane].rank_count >= 2u ) {
             cfg_count++;
             cfg_lane = lane;
         }
     }
-    if ( weightd_mesh.mesh_ready == 0u || weightd_mesh.hybrid_shm.base == 0 )
-    {
+    if ( weightd_mesh.mesh_ready == 0u || weightd_mesh.hybrid_shm.base == 0 ) {
         SparkWeightdMeshHybridRevokeLocked();
         return;
     }
@@ -3817,18 +3433,15 @@ static void SparkWeightdMeshHybridRefreshLocked(uint32_t preferred_band)
         candidate = active_lane;
     else if ( active_count == 0u && cfg_count == 1u )
         candidate = cfg_lane;
-    if ( candidate == UINT32_MAX || SparkWeightdMeshHybridLaneCapable(candidate,&dbrec_in_shm) == 0u )
-    {
+    if ( candidate == UINT32_MAX || SparkWeightdMeshHybridLaneCapable(candidate,&dbrec_in_shm) == 0u ) {
         SparkWeightdMeshHybridRevokeLocked();
         return;
     }
-    if ( weightd_mesh.hybrid_deferred_count != 0u )
-        return;
+    if ( weightd_mesh.hybrid_deferred_count != 0u ) return;
     band = preferred_band < SPARK_WEIGHTD_MESH_BANDS && preferred_band / 2u == candidate ?
         preferred_band : (2u * candidate);
     if ( weightd_mesh.hybrid_active != 0u && weightd_mesh.hybrid_owner_lane == candidate &&
-         weightd_mesh.hybrid_owner_band == band )
-    {
+         weightd_mesh.hybrid_owner_band == band ) {
         SparkWeightdMeshHybridUpdateCreditsLocked();
         return;
     }
@@ -3858,11 +3471,9 @@ static SparkStatus SparkWeightdMeshPostCompactFast(uint32_t band,uint32_t index,
     uint64_t wr_base,pending_mask = 0u;
     uint32_t i,count = 0u;
     uint8_t order[SPARK_WEIGHTD_MESH_PEERS];
-    for (i = 0u; i < plan->peer_count; i++)
-    {
+    for (i = 0u; i < plan->peer_count; i++) {
         uint32_t peer;
-        if ( all_peers == 0u && (peer_rank_mask & (1u << plan->peers[i].target)) == 0u )
-            continue;
+        if ( all_peers == 0u && (peer_rank_mask & (1u << plan->peers[i].target)) == 0u ) continue;
         peer = plan->peers[i].peer;
         if ( weightd_mesh.send_pending[peer] >= SPARK_WEIGHTD_MESH_SEND_CAPACITY ||
              (SparkWeightdMeshSqFree(&weightd_mesh.send_queues[peer]) < num_bb &&
@@ -3877,18 +3488,15 @@ static SparkStatus SparkWeightdMeshPostCompactFast(uint32_t band,uint32_t index,
     weightd_mesh.issued[index] = seq;
     SparkWeightdMeshHybridIssuedPublishLocked(index,seq);
     wr_base = SPARK_WEIGHTD_MESH_TRANSFER_ID | (transfer->generation << 16u) | ((uint64_t)record << 6u) | 3u;
-    for (i = 0u; i < plan->peer_count; i++)
-    {
+    for (i = 0u; i < plan->peer_count; i++) {
         const SparkWeightdMeshPlanPeer *p = &plan->peers[i];
         SparkWeightdMeshSendQueue *queue;
         uint32_t peer,sq_idx,w0,w1;
         uint64_t local_addr;
         struct mlx5_wqe_ctrl_seg *control;
         struct mlx5_wqe_raddr_seg *remote;
-        if ( all_peers == 0u && (peer_rank_mask & (1u << p->target)) == 0u )
-            continue;
-        if ( inline_override == 0 && is_peer != 0u && i + 1u < plan->peer_count )
-        {
+        if ( all_peers == 0u && (peer_rank_mask & (1u << p->target)) == 0u ) continue;
+        if ( inline_override == 0 && is_peer != 0u && i + 1u < plan->peer_count ) {
             const uint8_t *next_src = (const uint8_t *)(uintptr_t)(staging_band_base + plan->peers[i + 1u].staging_peer_off);
             __builtin_prefetch(next_src,0,0);
             if ( is_inline != 0u && xfer_len > 64u )
@@ -3913,22 +3521,18 @@ static SparkStatus SparkWeightdMeshPostCompactFast(uint32_t band,uint32_t index,
         remote->rkey = p->rkey_be;
         remote->reserved = 0u;
         local_addr = is_peer != 0u ? (staging_band_base + p->staging_peer_off) : recv_src;
-        if ( is_inline != 0u )
-        {
+        if ( is_inline != 0u ) {
             const uint8_t *src = inline_override != 0 ? inline_override[peer] : (const uint8_t *)(uintptr_t)local_addr;
             struct mlx5_wqe_inl_data_seg *segment = (struct mlx5_wqe_inl_data_seg *)(remote + 1);
             uint32_t sq_bytes = queue->depth * 64u,dst_off = sq_idx * 64u + 36u,tail_room = sq_bytes - dst_off;
             segment->byte_count = inl_cnt_be;
             if ( __builtin_expect(xfer_len <= tail_room,1) )
                 memcpy(queue->buffer + dst_off,src,xfer_len);
-            else
-            {
+            else {
                 memcpy(queue->buffer + dst_off,src,tail_room);
                 memcpy(queue->buffer,src + tail_room,xfer_len - tail_room);
             }
-        }
-        else
-        {
+        } else {
             struct mlx5_wqe_data_seg *data = (struct mlx5_wqe_data_seg *)(remote + 1);
             data->byte_count = dma_len_be;
             data->lkey = is_peer != 0u ? p->staging_lkey_be : p->recv_lkey_be;
@@ -3957,8 +3561,7 @@ static SparkStatus SparkWeightdMeshPostCompactFast(uint32_t band,uint32_t index,
         weightd_mesh.timing.route_max_ns = spent > weightd_mesh.timing.route_max_ns ? spent : weightd_mesh.timing.route_max_ns;
     }
     weightd_mesh.post_ns[record] = now_ns;
-    if ( inline_override != 0 && weightd_mesh.publish_seq[record] != seq )
-    {
+    if ( inline_override != 0 && weightd_mesh.publish_seq[record] != seq ) {
         weightd_mesh.publish_seq[record] = seq;
         weightd_mesh.publish_ns[record] = now_ns;
     }
@@ -3970,8 +3573,7 @@ static SparkStatus SparkWeightdMeshPostCompactFast(uint32_t band,uint32_t index,
 static uint32_t SparkWeightdMeshHybridDrainDeferredLocked(uint64_t now_ns)
 {
     uint32_t posted = 0u,last_band = UINT32_MAX;
-    while ( weightd_mesh.hybrid_deferred_count != 0u && weightd_mesh.mesh_ready != 0u )
-    {
+    while ( weightd_mesh.hybrid_deferred_count != 0u && weightd_mesh.mesh_ready != 0u ) {
         const SparkWeightdMeshHybridDeferred *def = &weightd_mesh.hybrid_deferred[0];
         uint32_t index = def->band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + def->rank;
         uint32_t record = SPARK_WEIGHTD_MESH_RECORD_OF(index,def->seq);
@@ -3981,24 +3583,19 @@ static uint32_t SparkWeightdMeshHybridDrainDeferredLocked(uint64_t now_ns)
         SparkWeightdMeshRoute route = {0};
         last_band = def->band;
         if ( def->seq <= issued || SparkWeightdMeshCellFailed(index) != 0u ||
-             weightd_mesh.lane_plan[def->lane].valid == 0u )
-        {
+             weightd_mesh.lane_plan[def->lane].valid == 0u ) {
             if ( --weightd_mesh.hybrid_deferred_count != 0u )
                 weightd_mesh.hybrid_deferred[0] = weightd_mesh.hybrid_deferred[1];
             continue;
         }
         cpu0 = __atomic_load_n(&SparkWeightdMeshDoorbellAt(index,0u)[0],__ATOMIC_ACQUIRE);
         cpu1 = __atomic_load_n(&SparkWeightdMeshDoorbellAt(index,1u)[0],__ATOMIC_ACQUIRE);
-        if ( (cpu0 > issued && cpu0 < def->seq) || (cpu1 > issued && cpu1 < def->seq) )
-            break;
-        if ( transfer->pending != 0u )
-        {
+        if ( (cpu0 > issued && cpu0 < def->seq) || (cpu1 > issued && cpu1 < def->seq) ) break;
+        if ( transfer->pending != 0u ) {
             (void)SparkWeightdMeshDrainCqLocked(now_ns);
-            if ( transfer->pending != 0u )
-                break;
+            if ( transfer->pending != 0u ) break;
         }
-        if ( SparkWeightdMeshNextTransferGeneration == (SPARK_WEIGHTD_MESH_TRANSFER_ID >> 16u) - 1u )
-            break;
+        if ( SparkWeightdMeshNextTransferGeneration == (SPARK_WEIGHTD_MESH_TRANSFER_ID >> 16u) - 1u ) break;
         route.fields.peer_mask = def->peer_mask;
         route.fields.mode = def->is_peer != 0u ? SPARK_WEIGHTD_MESH_ROUTE_PEER : SPARK_WEIGHTD_MESH_ROUTE_FULL;
         route.fields.compact_tail = 1u;
@@ -4021,8 +3618,7 @@ static SparkStatus SparkWeightdMeshPostSlot(uint32_t band,uint32_t rank,uint64_t
     SparkWeightdMeshTransfer *transfer;
     uint8_t logical[SPARK_WEIGHTD_MESH_RANKS_PER_BAND];
     SparkStatus status = SparkWeightdMeshSlotPostable(band,rank,seq,slot,bytes,route);
-    if ( status != SPARK_STATUS_OK )
-        return status;
+    if ( status != SPARK_STATUS_OK ) return status;
     if ( weightd_mesh.mesh_ready == 0u ) return SPARK_STATUS_BUSY;
     if ( SparkWeightdMeshCellFailed(index) != 0u ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     if ( seq <= weightd_mesh.issued[index] ) return SPARK_STATUS_OK;
@@ -4030,22 +3626,18 @@ static SparkStatus SparkWeightdMeshPostSlot(uint32_t band,uint32_t rank,uint64_t
     if ( transfer->pending != 0u ) return SPARK_STATUS_BUSY;
     if ( SparkWeightdMeshNextTransferGeneration == (SPARK_WEIGHTD_MESH_TRANSFER_ID >> 16u) - 1u ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     had_hybrid = weightd_mesh.hybrid_active;
-    if ( had_hybrid != 0u )
-    {
+    if ( had_hybrid != 0u ) {
         SparkWeightdMeshHybridRevokeLocked();
-        if ( seq <= weightd_mesh.issued[index] )
-        {
+        if ( seq <= weightd_mesh.issued[index] ) {
             SparkWeightdMeshHybridRefreshLocked(band);
             return SPARK_STATUS_OK;
         }
-        if ( transfer->pending != 0u )
-        {
+        if ( transfer->pending != 0u ) {
             SparkWeightdMeshHybridRefreshLocked(band);
             return SPARK_STATUS_BUSY;
         }
     }
-    if ( route.fields.compact_tail != 0u && weightd_mesh.lane_plan[band / 2u].valid != 0u )
-    {
+    if ( route.fields.compact_tail != 0u && weightd_mesh.lane_plan[band / 2u].valid != 0u ) {
         status = SparkWeightdMeshPostCompactFast(band,index,record,seq,slot,bytes,route,now_ns,0);
         if ( had_hybrid != 0u )
             SparkWeightdMeshHybridRefreshLocked(band);
@@ -4054,8 +3646,7 @@ static SparkStatus SparkWeightdMeshPostSlot(uint32_t band,uint32_t rank,uint64_t
     physical_mask = SparkWeightdMeshPhysicalMask(&weightd_mesh.lane_topology[band / 2u],peer_rank_mask,logical);
     if ( SparkWeightdMeshSendRoom(physical_mask,route.fields.pair_first != 0u ? 2u + SPARK_WEIGHTD_MESH_RANKS_PER_BAND / 2u :
              route.fields.compact_tail != 0u ? 1u : 2u,
-             route.fields.pair_first != 0u ? 16u + SPARK_WEIGHTD_MESH_RANKS_PER_BAND * 8u : 16u) == 0u )
-    {
+             route.fields.pair_first != 0u ? 16u + SPARK_WEIGHTD_MESH_RANKS_PER_BAND * 8u : 16u) == 0u ) {
         if ( had_hybrid != 0u )
             SparkWeightdMeshHybridRefreshLocked(band);
         return SPARK_STATUS_BUSY;
@@ -4084,10 +3675,8 @@ static SparkStatus SparkWeightdMeshPostSlot(uint32_t band,uint32_t rank,uint64_t
 static void SparkWeightdMeshPeerCompletion(uint64_t work_id,int success,uint64_t now_ns)
 {
     uint32_t peer = (work_id & SPARK_WEIGHTD_MESH_TRANSFER_ID) != 0u ? (uint32_t)(work_id & 63u) / 4u : (uint32_t)(work_id & 0xffu);
-    if ( peer >= SPARK_WEIGHTD_MESH_PEERS )
-        return;
-    if ( success != 0 )
-    {
+    if ( peer >= SPARK_WEIGHTD_MESH_PEERS ) return;
+    if ( success != 0 ) {
         weightd_mesh.peer_last_ok_ns[peer] = now_ns;
         weightd_mesh.peer_cq_err_since_ok[peer] = 0u;
         return;
@@ -4101,10 +3690,8 @@ static uint32_t SparkWeightdMeshDrainCqQueueLocked(uint32_t which,uint64_t now_n
 {
     SparkWeightdMeshCompletionQueue *queue = &weightd_mesh.completion_queues[which];
     uint32_t repair_needed = 0u,drained = 0u;
-    if ( queue->buffer == 0 )
-        return 0u;
-    for (;;)
-    {
+    if ( queue->buffer == 0 ) return 0u;
+    for (;;) {
         struct mlx5_cqe64 *entry = (struct mlx5_cqe64 *)(queue->buffer + (uint64_t)(queue->consumed & (queue->count - 1u)) * queue->size + queue->size - 64u);
         uint8_t op_own = __atomic_load_n(&entry->op_own,__ATOMIC_ACQUIRE);
         uint8_t opcode = op_own >> 4u;
@@ -4117,15 +3704,13 @@ static uint32_t SparkWeightdMeshDrainCqQueueLocked(uint32_t which,uint64_t now_n
             break;
         qpn = be32toh(entry->sop_drop_qpn) & 0xffffffu;
         counter = be16toh(entry->wqe_counter);
-        if ( opcode != MLX5_CQE_REQ )
-        {
+        if ( opcode != MLX5_CQE_REQ ) {
             const struct mlx5_err_cqe *error = (const struct mlx5_err_cqe *)entry;
             status = opcode == MLX5_CQE_REQ_ERR || opcode == MLX5_CQE_RESP_ERR ? SparkWeightdMeshCqeStatus(error->syndrome) : IBV_WC_GENERAL_ERR;
             vendor_err = error->vendor_err_synd;
         }
         peer = SparkWeightdMeshPeerByQpn(which,qpn);
-        if ( peer < SPARK_WEIGHTD_MESH_PEERS )
-        {
+        if ( peer < SPARK_WEIGHTD_MESH_PEERS ) {
             SparkWeightdMeshSendQueue *send_queue = &weightd_mesh.send_queues[peer];
             uint32_t inflight = send_queue->produced - send_queue->retired;
             uint32_t bbs = send_queue->wqe_bbs[counter & send_queue->mask];
@@ -4139,27 +3724,19 @@ static uint32_t SparkWeightdMeshDrainCqQueueLocked(uint32_t which,uint64_t now_n
         drained++;
         SparkWeightdMeshCompleteTransfer(wr_id,status == IBV_WC_SUCCESS,now_ns);
         SparkWeightdMeshPeerCompletion(wr_id,status == IBV_WC_SUCCESS,now_ns);
-        if ( status == IBV_WC_SUCCESS )
-        {
+        if ( status == IBV_WC_SUCCESS ) {
             weightd_mesh.send_ok++;
             weightd_mesh.send_err_window = 0ull;
-        }
-        else
-        {
+        } else {
             weightd_mesh.send_err++;
             weightd_mesh.send_err_window++;
             if ( status != IBV_WC_WR_FLUSH_ERR )
-                fprintf(stderr,
-                    "WD-MESH-CQERR wr=%llu opcode=%u status=%u vendor=%u\n",
-                    (unsigned long long)wr_id,
-                    (unsigned)IBV_WC_RDMA_WRITE,
-                    (unsigned)status,
-                    (unsigned)vendor_err);
+                fprintf(stderr, "WD-MESH-CQERR wr=%llu opcode=%u status=%u vendor=%u\n",
+                    (unsigned long long)wr_id, (unsigned)IBV_WC_RDMA_WRITE, (unsigned)status, (unsigned)vendor_err);
             repair_needed = 1u;
         }
     }
-    if ( drained != 0u )
-    {
+    if ( drained != 0u ) {
         __atomic_store_n(&queue->record[0],htobe32(queue->consumed & 0xffffffu),__ATOMIC_RELEASE);
         SparkWeightdMeshHybridUpdateCreditsLocked();
     }
@@ -4171,16 +3748,11 @@ static uint32_t SparkWeightdMeshDrainCqLocked(uint64_t now_ns)
     uint32_t repair_needed = SparkWeightdMeshDrainCqQueueLocked(0u,now_ns);
     if ( weightd_mesh.pair_cq != 0 )
         repair_needed |= SparkWeightdMeshDrainCqQueueLocked(1u,now_ns);
-    if (weightd_mesh.send_err_window > 256ull &&
-        weightd_mesh.degraded_logged == 0u)
-    {
-        fprintf(stderr,
-            "WD-MESH-DEGRADED window=%llu total=%llu — one 100ms quiesce pass\n",
-            (unsigned long long)weightd_mesh.send_err_window,
-            (unsigned long long)weightd_mesh.send_err);
+    if (weightd_mesh.send_err_window > 256ull && weightd_mesh.degraded_logged == 0u) {
+        fprintf(stderr, "WD-MESH-DEGRADED window=%llu total=%llu — one 100ms quiesce pass\n",
+            (unsigned long long)weightd_mesh.send_err_window, (unsigned long long)weightd_mesh.send_err);
         weightd_mesh.degraded_logged = 1u;
-        weightd_mesh.quiesce_until_ns =
-            SparkWeightdMeshRealtimeNs() + 100000000ull;
+        weightd_mesh.quiesce_until_ns = SparkWeightdMeshRealtimeNs() + 100000000ull;
         weightd_mesh.send_err_window = 0ull;
     }
     return repair_needed;
@@ -4239,15 +3811,13 @@ static void SparkWeightdMeshRepairAndReport(void)
 {
     uint64_t now = SparkMonotonicNs();
     if ( __atomic_load_n(&weightd_mesh.repair_pending,__ATOMIC_ACQUIRE) != 0u &&
-         now - weightd_mesh.repair_ns >= SPARK_WEIGHTD_MESH_REPAIR_INTERVAL_NS )
-    {
+         now - weightd_mesh.repair_ns >= SPARK_WEIGHTD_MESH_REPAIR_INTERVAL_NS ) {
         weightd_mesh.repair_ns = now;
         __atomic_store_n(&weightd_mesh.repair_pending,0u,__ATOMIC_RELEASE);
         weightd_mesh.stat_repairs++;
         SparkWeightdMeshTryWire();
     }
-    if ( now - weightd_mesh.stat_logged_ns < SPARK_WEIGHTD_MESH_STATS_NS )
-        return;
+    if ( now - weightd_mesh.stat_logged_ns < SPARK_WEIGHTD_MESH_STATS_NS ) return;
     weightd_mesh.stat_logged_ns = now;
     fprintf(stderr,"WD-MESH-STATS trywire=%llu record_failures=%llu record_invalid=%llu wire_failures=%llu rewires=%llu unready=%llu repairs=%llu cq_ok=%llu cq_err=%llu ready=%u peer_resets=%llu peer_reset_bits=%llu lane_resets=%llu resyncs=%llu wire_generation=%llu degraded=0x%04x sq_full_waits=%llu hybrid_rings=%llu hybrid_revokes=%llu hybrid_active=%u\n",
         (unsigned long long)weightd_mesh.stat_trywire,(unsigned long long)weightd_mesh.stat_record_failures,
@@ -4258,10 +3828,8 @@ static void SparkWeightdMeshRepairAndReport(void)
         (unsigned long long)weightd_mesh.stat_peer_resets,(unsigned long long)weightd_mesh.stat_peer_reset_bits,
         (unsigned long long)weightd_mesh.stat_lane_resets,(unsigned long long)weightd_mesh.stat_resyncs,
         (unsigned long long)weightd_mesh.wire_generation,SparkWeightdMeshDegradedMask(),
-        (unsigned long long)weightd_mesh.stat_sq_full_waits,
-        (unsigned long long)weightd_mesh.stat_hybrid_rings,
-        (unsigned long long)weightd_mesh.stat_hybrid_revokes,
-        weightd_mesh.hybrid_active);
+        (unsigned long long)weightd_mesh.stat_sq_full_waits, (unsigned long long)weightd_mesh.stat_hybrid_rings,
+        (unsigned long long)weightd_mesh.stat_hybrid_revokes, weightd_mesh.hybrid_active);
     SparkWeightdMeshTimingReport();
 }
 
@@ -4269,14 +3837,12 @@ void SparkWeightdMeshPoll(void)
 {
     if (weightd_mesh.mesh_active == 0u) return;
     if (weightd_mesh.mesh_ready == 0u) SparkWeightdMeshTryWire();
-    else if (SparkWeightdMeshRealtimeNs() - weightd_mesh.record_check_ns >= 1000000000ull)
-    {
+    else if (SparkWeightdMeshRealtimeNs() - weightd_mesh.record_check_ns >= 1000000000ull) {
         weightd_mesh.record_check_ns = SparkWeightdMeshRealtimeNs();
         SparkWeightdMeshTryWire();
     }
     if (weightd_mesh.mesh_ready == 0u) return;
-    if (SparkWeightdMeshRealtimeNs() - weightd_mesh.artifact_check_ns >= 1000000000ull)
-    {
+    if (SparkWeightdMeshRealtimeNs() - weightd_mesh.artifact_check_ns >= 1000000000ull) {
         char artifact_path[256];
         SparkWeightdMeshRecord own_record,existing;
         int artifact_fd;
@@ -4285,8 +3851,7 @@ void SparkWeightdMeshPoll(void)
         if (SparkWeightdMeshReadyMarkerCurrent() == 0u) SparkWeightdMeshReadyMarkerWrite();
         (void)snprintf(artifact_path,sizeof(artifact_path),"%s/mesh-%x.rec",weightd_mesh_dir,weightd_mesh.local_rank);
         artifact_fd = open(artifact_path,O_RDONLY);
-        if (artifact_fd >= 0)
-        {
+        if (artifact_fd >= 0) {
             memset(&existing,0,sizeof(existing));
             if (read(artifact_fd,&existing,sizeof(existing)) == (ssize_t)sizeof(existing) &&
                 existing.magic == SPARK_WEIGHTD_MESH_MAGIC && existing.boot_ns == weightd_mesh.boot_ns &&
@@ -4295,8 +3860,7 @@ void SparkWeightdMeshPoll(void)
                 stale = 0u;
             close(artifact_fd);
         }
-        if (stale != 0u)
-        {
+        if (stale != 0u) {
             SparkWeightdMeshFillRecord(&own_record);
             (void)SparkWeightdMeshWriteRecord(&own_record);
         }
@@ -4305,8 +3869,7 @@ void SparkWeightdMeshPoll(void)
          __atomic_load_n(&weightd_mesh.activity_owners,__ATOMIC_RELAXED) == 0u )
         SparkWeightdMeshDrainCq();
     SparkWeightdMeshRepairAndReport();
-    if (weightd_mesh.send_ok - weightd_mesh.send_logged >= 2048ull)
-    {
+    if (weightd_mesh.send_ok - weightd_mesh.send_logged >= 2048ull) {
         weightd_mesh.send_logged = weightd_mesh.send_ok;
         fprintf(stderr,"WD-MESH-CQ ok=%llu err=%llu\n",(unsigned long long)weightd_mesh.send_ok,(unsigned long long)weightd_mesh.send_err);
     }
@@ -4329,26 +3892,22 @@ int SparkWeightdMeshStagingFd(void)
 static uint32_t SparkWeightdMeshDoorbellStable(uint32_t index,uint64_t snapshot[2][4])
 {
     uint32_t tries,alternate,word,agree;
-    for ( tries = 0u; tries < 64u; tries++ )
-    {
+    for ( tries = 0u; tries < 64u; tries++ ) {
         agree = 1u;
-        for (alternate=0u; alternate<2u; alternate++)
-        {
+        for (alternate=0u; alternate<2u; alternate++) {
             volatile uint64_t *cell = SparkWeightdMeshDoorbellAt(index,alternate);
             snapshot[alternate][0] = __atomic_load_n(&cell[0],__ATOMIC_ACQUIRE);
             for (word=1u; word<4u; word++)
                 snapshot[alternate][word] = cell[word];
         }
         SparkWeightdMeshLoadBarrier();
-        for (alternate=0u; alternate<2u; alternate++)
-        {
+        for (alternate=0u; alternate<2u; alternate++) {
             volatile uint64_t *cell = SparkWeightdMeshDoorbellAt(index,alternate);
             agree &= snapshot[alternate][0] == __atomic_load_n(&cell[0],__ATOMIC_ACQUIRE) ? 1u : 0u;
             for (word=1u; word<4u; word++)
                 agree &= snapshot[alternate][word] == cell[word] ? 1u : 0u;
         }
-        if ( agree != 0u )
-            return(1u);
+        if ( agree != 0u ) return(1u);
     }
     return(0u);
 }
@@ -4356,8 +3915,7 @@ static uint32_t SparkWeightdMeshDoorbellStable(uint32_t index,uint64_t snapshot[
 static uint32_t SparkWeightdMeshDoorbellStuck(uint64_t index,const char *phase,uint64_t seq,uint64_t bytes,uint64_t slot,uint64_t now_ns)
 {
     weightd_mesh.doorbell_stuck[index]++;
-    if ( seq != weightd_mesh.doorbell_seen_seq[index] )
-    {
+    if ( seq != weightd_mesh.doorbell_seen_seq[index] ) {
         weightd_mesh.doorbell_seen_seq[index] = seq;
         weightd_mesh.doorbell_seen_ns[index] = now_ns;
         return(0u);
@@ -4391,65 +3949,54 @@ static uint32_t SparkWeightdMeshDoorbellCell(uint32_t band,uint32_t rank,uint64_
     uint64_t snapshot[2][4],newest = 0u,posted = weightd_mesh.doorbell_posted[index],issued = weightd_mesh.issued[index];
     uint64_t s0 = __atomic_load_n(&SparkWeightdMeshDoorbellAt(index,0u)[0],__ATOMIC_ACQUIRE);
     uint64_t s1 = __atomic_load_n(&SparkWeightdMeshDoorbellAt(index,1u)[0],__ATOMIC_ACQUIRE);
-    if ( s0 <= posted && s1 <= posted )
-    {
+    if ( s0 <= posted && s1 <= posted ) {
         weightd_mesh.doorbell_stuck[index] = 0u;
         return(0u);
     }
-    if ( s0 <= issued && s1 <= issued )
-    {
+    if ( s0 <= issued && s1 <= issued ) {
         newest = s0 > s1 ? s0 : s1;
         if ( SparkWeightdMeshDoorbellStuck(index,"pending",newest,0u,0u,now_ns) != 0u )
             SparkWeightdMeshTransferStuck(index,newest);
         return(0u);
     }
-    if ( SparkWeightdMeshDoorbellStable(index,snapshot) == 0u )
-    {
+    if ( SparkWeightdMeshDoorbellStable(index,snapshot) == 0u ) {
         (void)SparkWeightdMeshDoorbellStuck(index,"unstable",0u,0u,0u,now_ns);
         return(weightd_mesh.doorbell_stuck[index] < SPARK_WEIGHTD_MESH_STUCK_LIVE_SWEEPS ? 1u : 0u);
     }
     for (alternate=0u; alternate<2u; alternate++)
-        if ( snapshot[alternate][0] > posted && snapshot[alternate][1] != 0u )
-        {
+        if ( snapshot[alternate][0] > posted && snapshot[alternate][1] != 0u ) {
             newest = snapshot[alternate][0] > newest ? snapshot[alternate][0] : newest;
             if ( snapshot[alternate][0] > issued )
                 order[count++] = alternate;
         }
-    if ( newest == 0u )
-        return(0u);
-    if ( count == 2u && snapshot[order[0]][0] > snapshot[order[1]][0] )
-    {
+    if ( newest == 0u ) return(0u);
+    if ( count == 2u && snapshot[order[0]][0] > snapshot[order[1]][0] ) {
         candidate = order[0];
         order[0] = order[1];
         order[1] = candidate;
     }
     if ( SparkWeightdMeshDoorbellStuck(index,"pending",newest,0u,0u,now_ns) != 0u )
         SparkWeightdMeshTransferStuck(index,newest);
-    for (candidate=0u; candidate<count; candidate++)
-    {
+    for (candidate=0u; candidate<count; candidate++) {
         const uint64_t *cell = snapshot[order[candidate]];
         uint32_t record = SPARK_WEIGHTD_MESH_RECORD_OF(index,cell[0]);
         SparkWeightdMeshRoute route;
         route.word = cell[3];
-        if ( cell[2] >= SPARK_WEIGHTD_MESH_SLOTS_PER_BAND || SparkWeightdMeshRouteFits(route,cell[1]) == 0u )
-        {
+        if ( cell[2] >= SPARK_WEIGHTD_MESH_SLOTS_PER_BAND || SparkWeightdMeshRouteFits(route,cell[1]) == 0u ) {
             (void)SparkWeightdMeshDoorbellStuck(index,"invalid",cell[0],cell[1],cell[2],now_ns);
             break;
         }
-        if ( route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER && weightd_mesh.lane_plan[band / 2u].valid != 0u )
-        {
+        if ( route.fields.mode == SPARK_WEIGHTD_MESH_ROUTE_PEER && weightd_mesh.lane_plan[band / 2u].valid != 0u ) {
             uint64_t half_off = cell[1] + 8u <= SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES ?
                 SPARK_WEIGHTD_MESH_STAGING_HALF_OFFSET(cell[2]) : 0u;
             __builtin_prefetch((const uint8_t *)weightd_mesh.staging_buffer +
                 (uint64_t)band * SPARK_WEIGHTD_MESH_STAGING_BAND_BYTES +
                 weightd_mesh.lane_plan[band / 2u].peers[0].staging_peer_off + half_off,0,0);
-        }
-        else
+        } else
             __builtin_prefetch((const uint8_t *)weightd_mesh.recv_buffer +
                 ((uint64_t)band * SPARK_WEIGHTD_MESH_SLOTS_PER_BAND + cell[2]) * SPARK_WEIGHTD_MESH_SLOT_BYTES +
                 (route.fields.compact_tail != 0u ? cell[1] : SPARK_WEIGHTD_MESH_TAIL_OFFSET(route.fields.half)),0,0);
-        if ( weightd_mesh.publish_seq[record] != cell[0] )
-        {
+        if ( weightd_mesh.publish_seq[record] != cell[0] ) {
             weightd_mesh.publish_seq[record] = cell[0];
             weightd_mesh.publish_ns[record] = now_ns;
         }
@@ -4477,15 +4024,12 @@ static uint32_t SparkWeightdMeshDoorbellSweep(uint64_t now_ns)
         SPARK_WEIGHTD_MESH_ACTIVE_FULL_SCAN_NS : SPARK_WEIGHTD_MESH_FULL_SCAN_NS;
     if ( weightd_mesh.activity_owners == 0u && now_ns - weightd_mesh.full_scan_ns >= scan_interval )
         return(SparkWeightdMeshDoorbellFullScan(now_ns));
-    while ( mask != 0u )
-    {
+    while ( mask != 0u ) {
         lane = (uint32_t)__builtin_ctz(mask);
         mask &= mask - 1u;
-        if ( weightd_mesh.lane_topology[lane].rank_count == 0u )
-            continue;
+        if ( weightd_mesh.lane_topology[lane].rank_count == 0u ) continue;
         rank = weightd_mesh.lane_topology[lane].local_rank;
-        for ( band = 2u * lane; band < 2u * lane + 2u; band++ )
-        {
+        for ( band = 2u * lane; band < 2u * lane + 2u; band++ ) {
             uint32_t posted;
             cell = band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + rank;
             work += SparkWeightdMeshWaitRequestsPollRange(now_ns,cell,cell + 1u);
@@ -4504,8 +4048,7 @@ static uint32_t SparkWeightdMeshDoorbellPollLocked(uint64_t now_ns,uint32_t *rep
 {
     uint32_t work = 0u,quiescing;
     quiescing = weightd_mesh.quiesce_until_ns != 0u && SparkWeightdMeshRealtimeNs() < weightd_mesh.quiesce_until_ns ? 1u : 0u;
-    if ( weightd_mesh.mesh_ready != 0u && quiescing == 0u )
-    {
+    if ( weightd_mesh.mesh_ready != 0u && quiescing == 0u ) {
         if ( weightd_mesh.hybrid_deferred_count != 0u )
             work = SparkWeightdMeshHybridDrainDeferredLocked(now_ns);
         if ( work == 0u && weightd_mesh.hybrid_active != 0u )
@@ -4514,17 +4057,14 @@ static uint32_t SparkWeightdMeshDoorbellPollLocked(uint64_t now_ns,uint32_t *rep
     *repair_out = SparkWeightdMeshDrainCqLocked(now_ns);
     if ( weightd_mesh.mesh_ready == 0u || quiescing != 0u )
         work += SparkWeightdMeshWaitRequestsPoll(now_ns);
-    else if ( work != 0u )
-    {
+    else if ( work != 0u ) {
         SparkWeightdMeshHybridCtrl *ctrl = SparkWeightdMeshHybridCtrlPtr();
         if ( ctrl != 0 && weightd_mesh.hybrid_owner_band < SPARK_WEIGHTD_MESH_BANDS &&
-             ctrl->owner_rank < SPARK_WEIGHTD_MESH_RANKS_PER_BAND )
-        {
+             ctrl->owner_rank < SPARK_WEIGHTD_MESH_RANKS_PER_BAND ) {
             uint32_t cell = weightd_mesh.hybrid_owner_band * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + ctrl->owner_rank;
             work += SparkWeightdMeshWaitRequestsPollRange(now_ns,cell,cell + 1u);
         }
-    }
-    else
+    } else
         work = SparkWeightdMeshDoorbellSweep(now_ns);
     if ( work != 0u || SparkWeightdMeshHasPending() != 0u )
         weightd_mesh.work_ns = now_ns;
@@ -4548,8 +4088,7 @@ static uint32_t SparkWeightdMeshCpuCapacity(uint32_t cpu)
     FILE *file;
     (void)snprintf(path,sizeof(path),"/sys/devices/system/cpu/cpu%u/cpu_capacity",cpu);
     file = fopen(path,"r");
-    if ( file == 0 )
-        return(0u);
+    if ( file == 0 ) return(0u);
     if ( fscanf(file,"%u",&capacity) != 1 )
         capacity = 0u;
     (void)fclose(file);
@@ -4562,25 +4101,21 @@ static void SparkWeightdMeshPinFastCores(int32_t doorbell_cpu)
     long configured = sysconf(_SC_NPROCESSORS_CONF);
     cpu_set_t set;
     cpus = configured > 0 && configured < CPU_SETSIZE ? (uint32_t)configured : 0u;
-    if ( doorbell_cpu >= 0 )
-    {
+    if ( doorbell_cpu >= 0 ) {
         CPU_ZERO(&set);
         CPU_SET((uint32_t)doorbell_cpu,&set);
         fprintf(stderr,"WD-MESH-PIN doorbell thread cpu=%d capacity=%u rc=%d\n",doorbell_cpu,SparkWeightdMeshCpuCapacity((uint32_t)doorbell_cpu),pthread_setaffinity_np(pthread_self(),sizeof(set),&set));
         return;
     }
-    for ( cpu = 0u; cpu < cpus; cpu++ )
-    {
+    for ( cpu = 0u; cpu < cpus; cpu++ ) {
         capacity = SparkWeightdMeshCpuCapacity(cpu);
         highest = capacity > highest ? capacity : highest;
         lowest = capacity < lowest ? capacity : lowest;
     }
-    if ( highest == 0u || highest == lowest )
-        return;
+    if ( highest == 0u || highest == lowest ) return;
     CPU_ZERO(&set);
     for ( cpu = 0u; cpu < cpus; cpu++ )
-        if ( SparkWeightdMeshCpuCapacity(cpu) == highest )
-        {
+        if ( SparkWeightdMeshCpuCapacity(cpu) == highest ) {
             CPU_SET(cpu,&set);
             count++;
         }
@@ -4598,14 +4133,11 @@ static uint32_t SparkWeightdMeshHybridFastSpinLocked(uint64_t *now_ns,uint32_t *
          hctrl->owner_rank >= SPARK_WEIGHTD_MESH_RANKS_PER_BAND )
         return 0u;
     issued = weightd_mesh.issued[hband * SPARK_WEIGHTD_MESH_RANKS_PER_BAND + hctrl->owner_rank];
-    for ( spin = 0u; spin < 64u && __atomic_load_n(&SparkWeightdMeshWireWaiters,__ATOMIC_ACQUIRE) == 0u; spin++ )
-    {
+    for ( spin = 0u; spin < 64u && __atomic_load_n(&SparkWeightdMeshWireWaiters,__ATOMIC_ACQUIRE) == 0u; spin++ ) {
         if ( __atomic_load_n(&hctrl->trigger[0].seq,__ATOMIC_ACQUIRE) > issued ||
-             __atomic_load_n(&hctrl->trigger[1].seq,__ATOMIC_ACQUIRE) > issued )
-        {
+             __atomic_load_n(&hctrl->trigger[1].seq,__ATOMIC_ACQUIRE) > issued ) {
             uint32_t work = SparkWeightdMeshHybridPollLocked(*now_ns);
-            if ( work != 0u )
-            {
+            if ( work != 0u ) {
                 *repair_out |= SparkWeightdMeshDrainCqLocked(*now_ns);
                 *now_ns = SparkMonotonicNs();
                 weightd_mesh.work_ns = *now_ns;
@@ -4621,43 +4153,35 @@ void SparkWeightdMeshDoorbellLoop(int32_t doorbell_cpu)
     SparkWeightdMeshPollingThread = 1u;
     __atomic_store_n(&SparkWeightdMeshDoorbellRunning,1u,__ATOMIC_RELEASE);
     SparkWeightdMeshPinFastCores(doorbell_cpu);
-    for (;;)
-    {
+    for (;;) {
         uint64_t now_ns;
         uint32_t empty = 0u,repair_needed = 0u;
         SparkWeightdMeshWaitForActivity();
-        if ( __atomic_load_n(&SparkWeightdMeshWireWaiters,__ATOMIC_ACQUIRE) != 0u )
-        {
+        if ( __atomic_load_n(&SparkWeightdMeshWireWaiters,__ATOMIC_ACQUIRE) != 0u ) {
             SparkWeightdMeshDoorbellPoll();
             SparkWeightdMeshCpuRelax();
             continue;
         }
         SparkWeightdMeshWireAcquire();
         now_ns = SparkMonotonicNs();
-        while ( __atomic_load_n(&SparkWeightdMeshWireWaiters,__ATOMIC_ACQUIRE) == 0u )
-        {
+        while ( __atomic_load_n(&SparkWeightdMeshWireWaiters,__ATOMIC_ACQUIRE) == 0u ) {
             uint32_t repair = 0u,work;
-            if ( SparkWeightdMeshHybridFastSpinLocked(&now_ns,&repair_needed) != 0u )
-            {
+            if ( SparkWeightdMeshHybridFastSpinLocked(&now_ns,&repair_needed) != 0u ) {
                 empty = 0u;
                 continue;
             }
             work = SparkWeightdMeshDoorbellPollLocked(now_ns,&repair);
             repair_needed |= repair;
-            if ( work != 0u )
-            {
+            if ( work != 0u ) {
                 now_ns = SparkMonotonicNs();
                 weightd_mesh.work_ns = now_ns;
                 empty = 0u;
                 continue;
             }
-            if ( weightd_mesh.mesh_ready == 0u || weightd_mesh.activity_owners == 0u )
-                break;
-            if ( (++empty & 63u) == 0u )
-            {
+            if ( weightd_mesh.mesh_ready == 0u || weightd_mesh.activity_owners == 0u ) break;
+            if ( (++empty & 63u) == 0u ) {
                 now_ns = SparkMonotonicNs();
-                if ( now_ns - weightd_mesh.work_ns >= SPARK_WEIGHTD_MESH_DORMANT_AFTER_NS )
-                    break;
+                if ( now_ns - weightd_mesh.work_ns >= SPARK_WEIGHTD_MESH_DORMANT_AFTER_NS ) break;
             }
             SparkWeightdMeshCpuRelax();
         }
@@ -4680,53 +4204,41 @@ static uint32_t SparkWeightdMeshRankCount(void)
 
 static int32_t SparkWeightdMeshPeerIndexFromRank(uint32_t peer_rank)
 {
-    if (peer_rank >= SparkWeightdMeshRankCount() ||
-        peer_rank == weightd_mesh.local_rank ||
+    if (peer_rank >= SparkWeightdMeshRankCount() || peer_rank == weightd_mesh.local_rank ||
         (weightd_mesh.rank_mask & (1u << peer_rank)) == 0u)
         return -1;
     return (int32_t)(peer_rank > weightd_mesh.local_rank
         ? peer_rank - 1u : peer_rank);
 }
 
-uint32_t SparkWeightdMeshBroadcast(
-    uint32_t peer_rank_mask,
-    uint64_t source_offset,
-    uint32_t length,
-    uint64_t remote_offset,
-    uint64_t seq_value,
-    uint64_t seq_remote_offset)
+uint32_t SparkWeightdMeshBroadcast(uint32_t peer_rank_mask, uint64_t source_offset, uint32_t length,
+    uint64_t remote_offset, uint64_t seq_value, uint64_t seq_remote_offset)
 {
     uint32_t rank,step,degree = SparkWeightdMeshRankCount(),posted = 0u,had_hybrid;
     uint8_t order[SPARK_WEIGHTD_MESH_PEERS];
 
     SparkWeightdMeshWireAcquire();
-    if (weightd_mesh.mesh_ready == 0u || peer_rank_mask == 0u ||
-        (peer_rank_mask & ~weightd_mesh.rank_mask) != 0u ||
-        (peer_rank_mask & (1u << weightd_mesh.local_rank)) != 0u)
-    {
+    if (weightd_mesh.mesh_ready == 0u || peer_rank_mask == 0u || (peer_rank_mask & ~weightd_mesh.rank_mask) != 0u ||
+        (peer_rank_mask & (1u << weightd_mesh.local_rank)) != 0u) {
         pthread_mutex_unlock(&SparkWeightdMeshWireLock);
         return 0u;
     }
     had_hybrid = weightd_mesh.hybrid_active;
     if ( had_hybrid != 0u )
         SparkWeightdMeshHybridRevokeLocked();
-    for ( rank = 0u; rank < degree; rank++ )
-    {
+    for ( rank = 0u; rank < degree; rank++ ) {
         int32_t peer = SparkWeightdMeshPeerIndexFromRank(rank);
         uint32_t needed = seq_remote_offset != 0ull ? 2u : 1u;
-        if ( peer >= 0 && (peer_rank_mask & (1u << rank)) != 0u &&
-             (weightd_mesh.wired_boot_ns[peer] == 0u ||
+        if ( peer >= 0 && (peer_rank_mask & (1u << rank)) != 0u && (weightd_mesh.wired_boot_ns[peer] == 0u ||
               weightd_mesh.send_pending[peer] > SPARK_WEIGHTD_MESH_SEND_CAPACITY - needed ||
-              SparkWeightdMeshSqEnsureRoom((uint32_t)peer,16u) != SPARK_STATUS_OK) )
-        {
+              SparkWeightdMeshSqEnsureRoom((uint32_t)peer,16u) != SPARK_STATUS_OK) ) {
             if ( had_hybrid != 0u )
                 SparkWeightdMeshHybridRefreshLocked(weightd_mesh.hybrid_owner_band);
             pthread_mutex_unlock(&SparkWeightdMeshWireLock);
             return 0u;
         }
     }
-    for (step = 1u; step < degree; step++)
-    {
+    for (step = 1u; step < degree; step++) {
         int32_t peer;
         uint64_t wr_id;
         rank = SparkWeightdMeshSchedulePeer(weightd_mesh.local_rank,degree,step);
@@ -4744,8 +4256,7 @@ uint32_t SparkWeightdMeshBroadcast(
             weightd_mesh.send_pending_total++;
             weightd_mesh.rpc_pending[peer]++;
             if ( chain_seq != 0u &&
-                 SparkWeightdMeshSqWrite((uint32_t)peer,wr_id | SPARK_WEIGHTD_MESH_RPC_CHAINED,1u,0u,0u,0u,seq_remote_offset,&seq_value) == SPARK_STATUS_OK )
-            {
+                 SparkWeightdMeshSqWrite((uint32_t)peer,wr_id | SPARK_WEIGHTD_MESH_RPC_CHAINED,1u,0u,0u,0u,seq_remote_offset,&seq_value) == SPARK_STATUS_OK ) {
                 weightd_mesh.send_pending[peer]++;
                 weightd_mesh.send_queues[peer].wr_issued++;
                 weightd_mesh.send_pending_total++;
@@ -4762,24 +4273,17 @@ uint32_t SparkWeightdMeshBroadcast(
     return posted;
 }
 
-SparkStatus SparkWeightdMeshPostWrite(
-    uint32_t peer_rank,
-    uint64_t local_addr,
-    uint32_t lkey,
-    uint32_t length,
-    uint64_t remote_offset)
+SparkStatus SparkWeightdMeshPostWrite(uint32_t peer_rank, uint64_t local_addr, uint32_t lkey,
+    uint32_t length, uint64_t remote_offset)
 {
     int32_t peer;
     uint32_t had_hybrid;
     SparkStatus status;
 
-    if (weightd_mesh.mesh_ready == 0u)
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (weightd_mesh.mesh_ready == 0u) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     peer = SparkWeightdMeshPeerIndexFromRank(peer_rank);
-    if (peer < 0)
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if (SparkWeightdMeshIsPairPeer((uint32_t)peer) != 0u)
-    {
+    if (peer < 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (SparkWeightdMeshIsPairPeer((uint32_t)peer) != 0u) {
         if (lkey == weightd_mesh.recv_mr->lkey)
             lkey = weightd_mesh.pair_recv_mr->lkey;
         else if (lkey == weightd_mesh.staging_mr->lkey)
@@ -4792,8 +4296,7 @@ SparkStatus SparkWeightdMeshPostWrite(
     if ( had_hybrid != 0u )
         SparkWeightdMeshHybridRevokeLocked();
     if ( weightd_mesh.mesh_ready == 0u || weightd_mesh.wired_boot_ns[peer] == 0u ||
-         weightd_mesh.send_pending[peer] >= SPARK_WEIGHTD_MESH_SEND_CAPACITY )
-    {
+         weightd_mesh.send_pending[peer] >= SPARK_WEIGHTD_MESH_SEND_CAPACITY ) {
         if ( had_hybrid != 0u )
             SparkWeightdMeshHybridRefreshLocked(weightd_mesh.hybrid_owner_band);
         pthread_mutex_unlock(&SparkWeightdMeshWireLock);
@@ -4801,8 +4304,7 @@ SparkStatus SparkWeightdMeshPostWrite(
     }
     status = SparkWeightdMeshSqWrite((uint32_t)peer,((uint64_t)weightd_mesh.wire_epoch[peer] << SPARK_WEIGHTD_MESH_RPC_EPOCH_SHIFT) | (uint64_t)(uint32_t)peer,
         1u,local_addr,lkey,length,remote_offset,0);
-    if ( status != SPARK_STATUS_OK )
-    {
+    if ( status != SPARK_STATUS_OK ) {
         if ( had_hybrid != 0u )
             SparkWeightdMeshHybridRefreshLocked(weightd_mesh.hybrid_owner_band);
         pthread_mutex_unlock(&SparkWeightdMeshWireLock);

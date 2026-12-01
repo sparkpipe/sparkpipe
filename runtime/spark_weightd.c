@@ -45,12 +45,10 @@ extern uint32_t SparkWeightdMeshBufferLkey(void);
 extern int SparkWeightdMeshBufferFd(void);
 extern int SparkWeightdMeshStagingFd(void);
 extern void SparkWeightdMeshPoll(void);
-extern SparkStatus SparkWeightdMeshPostWrite(uint32_t peer,
-    uint64_t local_addr, uint32_t lkey, uint32_t length,
+extern SparkStatus SparkWeightdMeshPostWrite(uint32_t peer, uint64_t local_addr, uint32_t lkey, uint32_t length,
     uint64_t remote_offset);
 extern uint32_t SparkWeightdMeshBroadcast(uint32_t peer_mask,
-    uint64_t source_offset, uint32_t length, uint64_t remote_offset,
-    uint64_t seq_value, uint64_t seq_remote_offset);
+    uint64_t source_offset, uint32_t length, uint64_t remote_offset, uint64_t seq_value, uint64_t seq_remote_offset);
 
 __attribute__((weak)) uint32_t SparkWeightdMeshReady(void) { return 0u; }
 __attribute__((weak)) uint64_t SparkWeightdMeshBufferAddress(void) { return 0ull; }
@@ -64,8 +62,7 @@ __attribute__((weak)) SparkStatus SparkWeightdMeshStatusFill(SparkWeightdIpcMesh
     (void)result;
     return SPARK_STATUS_UNSUPPORTED;
 }
-__attribute__((weak)) SparkStatus SparkWeightdMeshLaneConfigure(uint32_t lane,
-    const SparkWeightdMeshTopology *topology)
+__attribute__((weak)) SparkStatus SparkWeightdMeshLaneConfigure(uint32_t lane, const SparkWeightdMeshTopology *topology)
 {
     (void)lane; (void)topology;
     return SPARK_STATUS_UNSUPPORTED;
@@ -76,15 +73,13 @@ __attribute__((weak)) SparkStatus SparkWeightdMeshSetActivity(uint32_t lane,uint
     return SPARK_STATUS_UNSUPPORTED;
 }
 __attribute__((weak)) SparkStatus SparkWeightdMeshPostWrite(uint32_t peer,
-    uint64_t local_addr, uint32_t lkey, uint32_t length,
-    uint64_t remote_offset)
+    uint64_t local_addr, uint32_t lkey, uint32_t length, uint64_t remote_offset)
 {
     (void)peer;(void)local_addr;(void)lkey;(void)length;(void)remote_offset;
     return SPARK_STATUS_UNSUPPORTED;
 }
 __attribute__((weak)) uint32_t SparkWeightdMeshBroadcast(uint32_t peer_mask,
-    uint64_t source_offset, uint32_t length, uint64_t remote_offset,
-    uint64_t seq_value, uint64_t seq_remote_offset)
+    uint64_t source_offset, uint32_t length, uint64_t remote_offset, uint64_t seq_value, uint64_t seq_remote_offset)
 {
     (void)peer_mask;(void)source_offset;(void)length;(void)remote_offset;
     (void)seq_value;(void)seq_remote_offset;
@@ -101,8 +96,7 @@ __attribute__((weak)) uint32_t SparkWeightdMeshBroadcast(uint32_t peer_mask,
 
 #define SPARK_WEIGHTD_VMM_CHUNK_BYTES (64ull * 1024ull * 1024ull)
 
-typedef struct SparkWeightdExpertEntry
-{
+typedef struct SparkWeightdExpertEntry {
     uint64_t last_use_ns;
     uint32_t layer;
     uint32_t expert;
@@ -114,8 +108,7 @@ _Static_assert(sizeof(SparkWeightdExpertEntry) + sizeof(((SparkWeightdLeaseTable
 _Static_assert((uint64_t)SPARK_WEIGHTD_ARENA_COUNT_MAX * SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX <= SPARK_WEIGHTD_MANIFEST_DAEMON_BYTES_MAX,
     "every arena slot holding a maximal manifest must fit the daemon manifest budget");
 
-typedef struct SparkWeightdArena
-{
+typedef struct SparkWeightdArena {
     SparkWeightdIdentity identity;
     void *device_base;
     uint64_t virtual_bytes;
@@ -164,21 +157,17 @@ typedef struct SparkWeightdArena
 
 static SparkStatus SparkWeightdLoadRecordedWorkingSet(SparkWeightdArena *arena);
 
-typedef struct SparkWeightdAttachRef
-{
+typedef struct SparkWeightdAttachRef {
     uint64_t arena_generation;
     uint32_t arena_slot;
     uint32_t reserved0;
 } SparkWeightdAttachRef;
 
-typedef enum SparkWeightdConnectionState
-{
-    SPARK_WEIGHTD_CONNECTION_OPEN = 0,
-    SPARK_WEIGHTD_CONNECTION_CLOSED = 1
+typedef enum SparkWeightdConnectionState {
+    SPARK_WEIGHTD_CONNECTION_OPEN = 0, SPARK_WEIGHTD_CONNECTION_CLOSED = 1
 } SparkWeightdConnectionState;
 
-typedef struct SparkWeightdConnection
-{
+typedef struct SparkWeightdConnection {
     int fd;
     uint32_t state;
     uint32_t hello_done;
@@ -203,8 +192,7 @@ typedef struct SparkWeightdConnection
     SparkWeightdAttachRef attaches[SPARK_WEIGHTD_ATTACHES_PER_CONNECTION_MAX];
 } SparkWeightdConnection;
 
-typedef struct SparkWeightdKvPool
-{
+typedef struct SparkWeightdKvPool {
     uint8_t key[SPARK_WEIGHTD_KV_POOL_KEY_BYTES];
     uint64_t requested_bytes;
     uint64_t chunk_bytes;
@@ -226,8 +214,7 @@ typedef struct SparkWeightdKvPool
     void *metadata_map;
 } SparkWeightdKvPool;
 
-typedef struct SparkWeightdHeldPack
-{
+typedef struct SparkWeightdHeldPack {
     SparkWeightdIdentity identity;
     uint64_t generation;
     uint64_t load_ns;
@@ -235,8 +222,7 @@ typedef struct SparkWeightdHeldPack
     SparkDeviceMemoryHandle memory;
 } SparkWeightdHeldPack;
 
-struct SparkWeightdServer
-{
+struct SparkWeightdServer {
     SparkWeightdServerConfig config;
     char socket_path[SPARK_WEIGHTD_SOCKET_PATH_BYTES];
     int listen_fd;
@@ -274,8 +260,7 @@ struct SparkWeightdServer
     uint64_t next_held_generation;
 };
 
-struct SparkWeightdClient
-{
+struct SparkWeightdClient {
     atomic_int fd;
     uint64_t next_request_id;
     uint64_t daemon_generation;
@@ -289,20 +274,15 @@ uint32_t SparkWeightdClientAlive(const SparkWeightdClient *client)
     struct pollfd pfd;
     char probe;
     ssize_t got;
-    if ( client == 0 || client->fd < 0 )
-        return(0u);
+    if ( client == 0 || client->fd < 0 ) return(0u);
     memset(&pfd,0,sizeof(pfd));
     pfd.fd = client->fd;
     pfd.events = POLLIN | POLLHUP | POLLERR | POLLRDHUP;
-    if ( poll(&pfd,1,0) < 0 )
-        return(0u);
-    if ( (pfd.revents & (POLLHUP | POLLERR | POLLRDHUP)) != 0 )
-        return(0u);
-    if ( (pfd.revents & POLLIN) != 0 )
-    {
+    if ( poll(&pfd,1,0) < 0 ) return(0u);
+    if ( (pfd.revents & (POLLHUP | POLLERR | POLLRDHUP)) != 0 ) return(0u);
+    if ( (pfd.revents & POLLIN) != 0 ) {
         got = recv(client->fd,&probe,1u,MSG_PEEK | MSG_DONTWAIT);
-        if ( got == 0 )
-            return(0u);
+        if ( got == 0 ) return(0u);
     }
     return(1u);
 }
@@ -335,8 +315,7 @@ static uint64_t SparkWeightdConnectionPeerPid(int fd)
 #elif defined(__APPLE__)
     pid_t pid = 0;
     socklen_t length = sizeof(pid);
-    if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0 && pid > 0)
-        return (uint64_t)pid;
+    if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0 && pid > 0) return (uint64_t)pid;
 #endif
     return 0u;
 }
@@ -349,8 +328,7 @@ static uint32_t SparkWeightdServerServingOther(SparkWeightdServer *server)
     if (server->dispatch_connection < SPARK_WEIGHTD_CONNECTION_COUNT_MAX)
         requester = server->connections[server->dispatch_connection].peer_pid;
     for (index = 0u; index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; index++)
-        if (index != server->dispatch_connection &&
-            (requester == 0u || server->connections[index].peer_pid != requester) &&
+        if (index != server->dispatch_connection && (requester == 0u || server->connections[index].peer_pid != requester) &&
             atomic_load_explicit(&server->connections[index].serving_until_ns, memory_order_acquire) > now)
             return 1u;
     return 0u;
@@ -359,8 +337,7 @@ static uint32_t SparkWeightdServerServingOther(SparkWeightdServer *server)
 static SparkStatus SparkWeightdServerPace(SparkWeightdServer *server, uint64_t bytes)
 {
     SparkStatus status;
-    if (server == 0)
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (server == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     status = SparkWeightdPacerTake(&server->pacer, bytes, SparkWeightdServerServingOther(server));
     if (status == SPARK_STATUS_CAPACITY_EXCEEDED)
         fprintf(stderr, "weightd load refused: another lane is serving and weightd runs without --load-pace-bytes-per-second, so the load would compete unbounded (refused=%llu)\n",
@@ -371,16 +348,11 @@ static SparkStatus SparkWeightdServerPace(SparkWeightdServer *server, uint64_t b
 static SparkStatus SparkWeightdStringBounded(const char *text, uint32_t capacity)
 {
     uint32_t index;
-    for (index = 0u; index < capacity; index++)
-    {
-        if (text[index] == '\0')
-        {
-            return SPARK_STATUS_OK;
-        }
+    for (index = 0u; index < capacity; index++) {
+        if (text[index] == '\0') return SPARK_STATUS_OK;
     }
     SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 }
-
 
 SparkStatus SparkWeightdManifestIdentity(const SparkWeightdManifest *manifest,uint8_t digest[32])
 {
@@ -388,11 +360,9 @@ SparkStatus SparkWeightdManifestIdentity(const SparkWeightdManifest *manifest,ui
 	const SparkWeightdRange *range;
 	uint8_t record[48] = {0};
 	uint32_t i,j,values[4];
-	if ( manifest == 0 || digest == 0 || manifest->ranges == 0 )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( manifest == 0 || digest == 0 || manifest->ranges == 0 ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	SparkSha256Initialize(&hash);
-	for (i=0u; i<manifest->range_count; i++)
-	{
+	for (i=0u; i<manifest->range_count; i++) {
 		range = &manifest->ranges[i];
 		values[0] = range->layer;
 		values[1] = range->expert;
@@ -400,8 +370,7 @@ SparkStatus SparkWeightdManifestIdentity(const SparkWeightdManifest *manifest,ui
 		values[3] = SPARK_WEIGHTD_RANGE_MANIFEST_VERSION;
 		for (j=0u; j<16u; j++)
 			record[j] = (uint8_t)(values[j / 4u] >> ((j % 4u) * 8u));
-		for (j=0u; j<8u; j++)
-		{
+		for (j=0u; j<8u; j++) {
 			record[16u + j] = (uint8_t)(range->offset >> (j * 8u));
 			record[24u + j] = (uint8_t)(range->bytes >> (j * 8u));
 		}
@@ -418,260 +387,114 @@ SparkStatus SparkWeightdIdentityPrepare(SparkWeightdIdentity *identity)
     size_t model_bytes;
     size_t revision_bytes;
 
-    if (identity == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (identity == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (identity->abi_version == 0u || identity->arena_bytes == 0ull)
-    {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (SparkWeightdStringBounded(identity->model, SPARK_WEIGHTD_ID_BYTES) !=
-        SPARK_STATUS_OK)
-    {
+    if (SparkWeightdStringBounded(identity->model, SPARK_WEIGHTD_ID_BYTES) != SPARK_STATUS_OK)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (SparkWeightdStringBounded(identity->revision,
-            SPARK_WEIGHTD_REVISION_BYTES) != SPARK_STATUS_OK)
-    {
+    if (SparkWeightdStringBounded(identity->revision, SPARK_WEIGHTD_REVISION_BYTES) != SPARK_STATUS_OK)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (!SparkSha256HexIsValid(identity->pack_sha256))
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (!SparkSha256HexIsValid(identity->pack_sha256)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     model_bytes = strlen(identity->model) + 1u;
     revision_bytes = strlen(identity->revision) + 1u;
     identity->reserved0 = 0u;
     identity->reserved1 = 0u;
     memset(identity->reserved_tail, 0, sizeof(identity->reserved_tail));
     for (index = (uint32_t)model_bytes; index < SPARK_WEIGHTD_ID_BYTES; index++)
-    {
         identity->model[index] = '\0';
-    }
     for (index = (uint32_t)revision_bytes;
-        index < SPARK_WEIGHTD_REVISION_BYTES; index++)
-    {
+        index < SPARK_WEIGHTD_REVISION_BYTES; index++) {
         identity->revision[index] = '\0';
     }
     return SPARK_STATUS_OK;
 }
 
-bool SparkWeightdIdentityEqual(const SparkWeightdIdentity *left,
-    const SparkWeightdIdentity *right)
+bool SparkWeightdIdentityEqual(const SparkWeightdIdentity *left, const SparkWeightdIdentity *right)
 {
-    if (left == 0 || right == 0)
-    {
-        return false;
-    }
+    if (left == 0 || right == 0) return false;
     return memcmp(left, right, sizeof(*left)) == 0;
 }
 
+typedef struct SparkWeightdKindSpec {
+    uint16_t kind;
+    uint16_t result_kind;
+    uint32_t body_bytes;
+} SparkWeightdKindSpec;
+
+#define SPARK_WD_BODY(T) ((uint32_t)(sizeof(T) - SPARK_WEIGHTD_IPC_HEADER_BYTES))
+#define SPARK_WD_PAIR(REQ, RES, REQT, REST) \
+    { SPARK_WEIGHTD_IPC_KIND_##REQ, SPARK_WEIGHTD_IPC_KIND_##RES, SPARK_WD_BODY(REQT) }, \
+    { SPARK_WEIGHTD_IPC_KIND_##RES, 0u, SPARK_WD_BODY(REST) }
+
+static const SparkWeightdKindSpec spark_weightd_kind_specs[] = {
+    { SPARK_WEIGHTD_IPC_KIND_MESH_MAP, SPARK_WEIGHTD_IPC_KIND_MESH_MAP_RESULT, 0u },
+    { SPARK_WEIGHTD_IPC_KIND_MESH_MAP_RESULT, 0u, SPARK_WD_BODY(SparkWeightdIpcMeshMapResult) },
+    { SPARK_WEIGHTD_IPC_KIND_MESH_STAGING_MAP, SPARK_WEIGHTD_IPC_KIND_MESH_STAGING_MAP_RESULT, 0u },
+    { SPARK_WEIGHTD_IPC_KIND_MESH_STAGING_MAP_RESULT, 0u, SPARK_WD_BODY(SparkWeightdIpcMeshStagingMapResult) },
+    SPARK_WD_PAIR(MESH_STATUS, MESH_STATUS_RESULT, SparkWeightdIpcMeshStatus, SparkWeightdIpcMeshStatusResult),
+    SPARK_WD_PAIR(KV_POOL_ATTACH, KV_POOL_ATTACH_RESULT, SparkWeightdIpcKvPoolAttach, SparkWeightdIpcKvPoolAttachResult),
+    SPARK_WD_PAIR(KV_POOL_RESIZE, KV_POOL_RESIZE_RESULT, SparkWeightdIpcKvPoolResize, SparkWeightdIpcKvPoolResizeResult),
+    SPARK_WD_PAIR(KV_POOL_EXPORT, KV_POOL_EXPORT_RESULT, SparkWeightdIpcKvPoolExport, SparkWeightdIpcKvPoolExportResult),
+    SPARK_WD_PAIR(KV_POOL_STATUS, KV_POOL_STATUS_RESULT, SparkWeightdIpcKvPoolStatus, SparkWeightdIpcKvPoolStatusResult),
+    SPARK_WD_PAIR(KV_SHARED_ATTACH, KV_SHARED_ATTACH_RESULT, SparkWeightdIpcKvSharedAttach, SparkWeightdIpcKvSharedAttachResult),
+    SPARK_WD_PAIR(MESH_ACTIVITY, MESH_ACTIVITY_RESULT, SparkWeightdIpcMeshActivity, SparkWeightdIpcMeshActivityResult),
+    SPARK_WD_PAIR(MESH_WRITE, MESH_WRITE_RESULT, SparkWeightdIpcMeshWrite, SparkWeightdIpcMeshWriteResult),
+    SPARK_WD_PAIR(MESH_BROADCAST, MESH_BROADCAST_RESULT, SparkWeightdIpcMeshBroadcast, SparkWeightdIpcMeshBroadcastResult),
+    SPARK_WD_PAIR(SLOT_EXPORT, SLOT_EXPORT_RESULT, SparkWeightdIpcSlotExport, SparkWeightdIpcSlotExportResult),
+    SPARK_WD_PAIR(LEASE_SLOTS, LEASE_SLOTS_RESULT, SparkWeightdIpcLeaseSlots, SparkWeightdIpcLeaseSlotsResult),
+    SPARK_WD_PAIR(EXPORT_LEASE, EXPORT_LEASE_RESULT, SparkWeightdIpcExportLease, SparkWeightdIpcExportLeaseResult),
+    SPARK_WD_PAIR(EPOCH_EXPORT, EPOCH_EXPORT_RESULT, SparkWeightdIpcEpochExport, SparkWeightdIpcEpochExportResult),
+    SPARK_WD_PAIR(LANE_ACQUIRE, LANE_ACQUIRE_RESULT, SparkWeightdIpcLaneAcquire, SparkWeightdIpcLaneAcquireResult),
+    SPARK_WD_PAIR(RESIDENCY, RESIDENCY_RESULT, SparkWeightdIpcResidency, SparkWeightdIpcResidencyResult),
+    SPARK_WD_PAIR(KV_POOL_DROP, KV_POOL_DROP_RESULT, SparkWeightdIpcKvPoolDrop, SparkWeightdIpcKvPoolDropResult),
+    SPARK_WD_PAIR(ACQUIRE, ACQUIRE_RESULT, SparkWeightdIpcAcquire, SparkWeightdIpcAcquireResult),
+    SPARK_WD_PAIR(RELEASE, RELEASE_RESULT, SparkWeightdIpcRelease, SparkWeightdIpcAcquireResult),
+    { SPARK_WEIGHTD_IPC_KIND_EVICT, SPARK_WEIGHTD_IPC_KIND_EVICT_RESULT, SPARK_WEIGHTD_IPC_EVICT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_EVICT_RESULT, 0u, SPARK_WEIGHTD_IPC_EVICT_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_HOLD, SPARK_WEIGHTD_IPC_KIND_HOLD_RESULT, SPARK_WEIGHTD_IPC_HOLD_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_HOLD_RESULT, 0u, SPARK_WEIGHTD_IPC_HOLD_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_HELLO, SPARK_WEIGHTD_IPC_KIND_HELLO_ACK, SPARK_WEIGHTD_IPC_HELLO_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_HELLO_ACK, 0u, SPARK_WEIGHTD_IPC_HELLO_ACK_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_ATTACH, SPARK_WEIGHTD_IPC_KIND_ATTACH_RESULT, SPARK_WEIGHTD_IPC_ATTACH_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_ATTACH_RESULT, 0u, SPARK_WEIGHTD_IPC_ATTACH_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_DETACH, SPARK_WEIGHTD_IPC_KIND_DETACH_RESULT, SPARK_WEIGHTD_IPC_DETACH_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_DETACH_RESULT, 0u, SPARK_WEIGHTD_IPC_DETACH_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_RECLAIM, SPARK_WEIGHTD_IPC_KIND_RECLAIM_RESULT, SPARK_WEIGHTD_IPC_RECLAIM_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_RECLAIM_RESULT, 0u, SPARK_WEIGHTD_IPC_RECLAIM_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_RECLAIM_PACK, SPARK_WEIGHTD_IPC_KIND_RECLAIM_PACK_RESULT, SPARK_WEIGHTD_IPC_RECLAIM_PACK_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_RECLAIM_PACK_RESULT, 0u, SPARK_WEIGHTD_IPC_RECLAIM_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_EXPORT, SPARK_WEIGHTD_IPC_KIND_EXPORT_RESULT, SPARK_WEIGHTD_IPC_EXPORT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_EXPORT_RESULT, 0u, SPARK_WEIGHTD_IPC_EXPORT_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY, SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_RESULT, SPARK_WEIGHTD_IPC_ATTACH_LAZY_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_SHARED, SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_SHARED_RESULT, SPARK_WEIGHTD_IPC_ATTACH_LAZY_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_RESULT, 0u, SPARK_WEIGHTD_IPC_ATTACH_LAZY_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_SHARED_RESULT, 0u, SPARK_WEIGHTD_IPC_ATTACH_LAZY_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_ENSURE, SPARK_WEIGHTD_IPC_KIND_ENSURE_RESULT, SPARK_WEIGHTD_IPC_ENSURE_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+    { SPARK_WEIGHTD_IPC_KIND_ENSURE_RESULT, 0u, SPARK_WEIGHTD_IPC_ENSURE_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES },
+};
+#undef SPARK_WD_BODY
+#undef SPARK_WD_PAIR
+
+static const SparkWeightdKindSpec *SparkWeightdFindKindSpec(uint32_t kind)
+{
+    for (size_t i = 0u; i < sizeof(spark_weightd_kind_specs) / sizeof(spark_weightd_kind_specs[0]); i++)
+        if (spark_weightd_kind_specs[i].kind == kind) return &spark_weightd_kind_specs[i];
+    return 0;
+}
 
 static uint32_t SparkWeightdKindBodyBytes(uint32_t kind)
 {
-    switch (kind)
-    {
-        case SPARK_WEIGHTD_IPC_KIND_MESH_MAP:
-        case SPARK_WEIGHTD_IPC_KIND_MESH_STAGING_MAP:
-            return 0u;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_MAP_RESULT:
-            return sizeof(SparkWeightdIpcMeshMapResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_STAGING_MAP_RESULT:
-            return sizeof(SparkWeightdIpcMeshStagingMapResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_STATUS:
-            return sizeof(SparkWeightdIpcMeshStatus) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_STATUS_RESULT:
-            return sizeof(SparkWeightdIpcMeshStatusResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_ATTACH:
-            return sizeof(SparkWeightdIpcKvPoolAttach) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_ATTACH_RESULT:
-            return sizeof(SparkWeightdIpcKvPoolAttachResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_RESIZE:
-            return sizeof(SparkWeightdIpcKvPoolResize) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_RESIZE_RESULT:
-            return sizeof(SparkWeightdIpcKvPoolResizeResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_EXPORT:
-            return sizeof(SparkWeightdIpcKvPoolExport) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_EXPORT_RESULT:
-            return sizeof(SparkWeightdIpcKvPoolExportResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_STATUS:
-            return sizeof(SparkWeightdIpcKvPoolStatus) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_STATUS_RESULT:
-            return sizeof(SparkWeightdIpcKvPoolStatusResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_SHARED_ATTACH:
-            return sizeof(SparkWeightdIpcKvSharedAttach) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_SHARED_ATTACH_RESULT:
-            return sizeof(SparkWeightdIpcKvSharedAttachResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_ACTIVITY:
-            return sizeof(SparkWeightdIpcMeshActivity) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_ACTIVITY_RESULT:
-            return sizeof(SparkWeightdIpcMeshActivityResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_WRITE:
-            return sizeof(SparkWeightdIpcMeshWrite) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_WRITE_RESULT:
-            return sizeof(SparkWeightdIpcMeshWriteResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_BROADCAST:
-            return sizeof(SparkWeightdIpcMeshBroadcast) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_BROADCAST_RESULT:
-            return sizeof(SparkWeightdIpcMeshBroadcastResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_SLOT_EXPORT:
-            return sizeof(SparkWeightdIpcSlotExport) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_SLOT_EXPORT_RESULT:
-            return sizeof(SparkWeightdIpcSlotExportResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_LEASE_SLOTS:
-            return sizeof(SparkWeightdIpcLeaseSlots) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_LEASE_SLOTS_RESULT:
-            return sizeof(SparkWeightdIpcLeaseSlotsResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_EXPORT_LEASE:
-            return sizeof(SparkWeightdIpcExportLease) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_EXPORT_LEASE_RESULT:
-            return sizeof(SparkWeightdIpcExportLeaseResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_EPOCH_EXPORT:
-            return sizeof(SparkWeightdIpcEpochExport) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_LANE_ACQUIRE:
-            return sizeof(SparkWeightdIpcLaneAcquire) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_LANE_ACQUIRE_RESULT:
-            return sizeof(SparkWeightdIpcLaneAcquireResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_EVICT:
-            return SPARK_WEIGHTD_IPC_EVICT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_RESIDENCY:
-            return sizeof(SparkWeightdIpcResidency) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_DROP:
-            return sizeof(SparkWeightdIpcKvPoolDrop) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_DROP_RESULT:
-            return sizeof(SparkWeightdIpcKvPoolDropResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_RESIDENCY_RESULT:
-            return sizeof(SparkWeightdIpcResidencyResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_HOLD:
-            return SPARK_WEIGHTD_IPC_HOLD_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_HOLD_RESULT:
-            return SPARK_WEIGHTD_IPC_HOLD_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_EVICT_RESULT:
-            return SPARK_WEIGHTD_IPC_EVICT_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_EPOCH_EXPORT_RESULT:
-            return sizeof(SparkWeightdIpcEpochExportResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_ACQUIRE:
-            return sizeof(SparkWeightdIpcAcquire) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_ACQUIRE_RESULT:
-        case SPARK_WEIGHTD_IPC_KIND_RELEASE_RESULT:
-            return sizeof(SparkWeightdIpcAcquireResult) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_RELEASE:
-            return sizeof(SparkWeightdIpcRelease) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_HELLO:
-            return SPARK_WEIGHTD_IPC_HELLO_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_HELLO_ACK:
-            return SPARK_WEIGHTD_IPC_HELLO_ACK_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_ATTACH:
-            return SPARK_WEIGHTD_IPC_ATTACH_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_ATTACH_RESULT:
-            return SPARK_WEIGHTD_IPC_ATTACH_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_DETACH:
-            return SPARK_WEIGHTD_IPC_DETACH_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_DETACH_RESULT:
-            return SPARK_WEIGHTD_IPC_DETACH_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_RECLAIM:
-            return SPARK_WEIGHTD_IPC_RECLAIM_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_RECLAIM_RESULT:
-            return SPARK_WEIGHTD_IPC_RECLAIM_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_RECLAIM_PACK:
-            return SPARK_WEIGHTD_IPC_RECLAIM_PACK_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_RECLAIM_PACK_RESULT:
-            return SPARK_WEIGHTD_IPC_RECLAIM_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_EXPORT:
-            return SPARK_WEIGHTD_IPC_EXPORT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_EXPORT_RESULT:
-            return SPARK_WEIGHTD_IPC_EXPORT_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY:
-        case SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_SHARED:
-            return SPARK_WEIGHTD_IPC_ATTACH_LAZY_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_RESULT:
-        case SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_SHARED_RESULT:
-            return SPARK_WEIGHTD_IPC_ATTACH_LAZY_RESULT_BYTES -
-                SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_ENSURE:
-            return SPARK_WEIGHTD_IPC_ENSURE_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        case SPARK_WEIGHTD_IPC_KIND_ENSURE_RESULT:
-            return SPARK_WEIGHTD_IPC_ENSURE_RESULT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-        default:
-            return 0u;
-    }
+    const SparkWeightdKindSpec *spec = SparkWeightdFindKindSpec(kind);
+    return spec != 0 ? spec->body_bytes : 0u;
 }
 
 static uint32_t SparkWeightdKindResultKind(uint32_t kind)
 {
-    switch (kind)
-    {
-        case SPARK_WEIGHTD_IPC_KIND_EXPORT_LEASE:
-            return SPARK_WEIGHTD_IPC_KIND_EXPORT_LEASE_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_EPOCH_EXPORT:
-            return SPARK_WEIGHTD_IPC_KIND_EPOCH_EXPORT_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_LANE_ACQUIRE:
-            return SPARK_WEIGHTD_IPC_KIND_LANE_ACQUIRE_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_EVICT:
-            return SPARK_WEIGHTD_IPC_KIND_EVICT_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_RESIDENCY:
-            return SPARK_WEIGHTD_IPC_KIND_RESIDENCY_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_DROP:
-            return SPARK_WEIGHTD_IPC_KIND_KV_POOL_DROP_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_HOLD:
-            return SPARK_WEIGHTD_IPC_KIND_HOLD_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_ACQUIRE:
-            return SPARK_WEIGHTD_IPC_KIND_ACQUIRE_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_RELEASE:
-            return SPARK_WEIGHTD_IPC_KIND_RELEASE_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_HELLO:
-            return SPARK_WEIGHTD_IPC_KIND_HELLO_ACK;
-        case SPARK_WEIGHTD_IPC_KIND_ATTACH:
-            return SPARK_WEIGHTD_IPC_KIND_ATTACH_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_DETACH:
-            return SPARK_WEIGHTD_IPC_KIND_DETACH_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_RECLAIM:
-            return SPARK_WEIGHTD_IPC_KIND_RECLAIM_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_RECLAIM_PACK:
-            return SPARK_WEIGHTD_IPC_KIND_RECLAIM_PACK_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_EXPORT:
-            return SPARK_WEIGHTD_IPC_KIND_EXPORT_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_MAP:
-            return SPARK_WEIGHTD_IPC_KIND_MESH_MAP_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_STAGING_MAP:
-            return SPARK_WEIGHTD_IPC_KIND_MESH_STAGING_MAP_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_STATUS:
-            return SPARK_WEIGHTD_IPC_KIND_MESH_STATUS_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_ATTACH:
-            return SPARK_WEIGHTD_IPC_KIND_KV_POOL_ATTACH_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_RESIZE:
-            return SPARK_WEIGHTD_IPC_KIND_KV_POOL_RESIZE_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_EXPORT:
-            return SPARK_WEIGHTD_IPC_KIND_KV_POOL_EXPORT_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_KV_POOL_STATUS:
-            return SPARK_WEIGHTD_IPC_KIND_KV_POOL_STATUS_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_KV_SHARED_ATTACH:
-            return SPARK_WEIGHTD_IPC_KIND_KV_SHARED_ATTACH_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_SLOT_EXPORT:
-            return SPARK_WEIGHTD_IPC_KIND_SLOT_EXPORT_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_LEASE_SLOTS:
-            return SPARK_WEIGHTD_IPC_KIND_LEASE_SLOTS_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_ACTIVITY:
-            return SPARK_WEIGHTD_IPC_KIND_MESH_ACTIVITY_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_WRITE:
-            return SPARK_WEIGHTD_IPC_KIND_MESH_WRITE_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_MESH_BROADCAST:
-            return SPARK_WEIGHTD_IPC_KIND_MESH_BROADCAST_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY:
-            return SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_SHARED:
-            return SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_SHARED_RESULT;
-        case SPARK_WEIGHTD_IPC_KIND_ENSURE:
-            return SPARK_WEIGHTD_IPC_KIND_ENSURE_RESULT;
-        default:
-            return 0u;
-    }
+    const SparkWeightdKindSpec *spec = SparkWeightdFindKindSpec(kind);
+    return spec != 0 ? spec->result_kind : 0u;
 }
 
-static void SparkWeightdBuildHeader(uint8_t *response,
-    uint32_t kind,
-    uint64_t request_id)
+static void SparkWeightdBuildHeader(uint8_t *response, uint32_t kind, uint64_t request_id)
 {
     SparkWeightdIpcHeader *header = (SparkWeightdIpcHeader *)response;
     header->magic = SPARK_WEIGHTD_IPC_MAGIC;
@@ -686,79 +509,44 @@ uint32_t SparkWeightdIpcAbiServed(uint32_t abi_version)
     return abi_version == SPARK_WEIGHTD_IPC_ABI_VERSION ? 1u : 0u;
 }
 
-SparkStatus SparkWeightdIpcValidateHeader(const SparkWeightdIpcHeader *header,
-    uint32_t message_bytes,
+SparkStatus SparkWeightdIpcValidateHeader(const SparkWeightdIpcHeader *header, uint32_t message_bytes,
     uint32_t expected_kind)
 {
     return SparkWeightdIpcValidateHeaderVersion(header,message_bytes,expected_kind,SPARK_WEIGHTD_IPC_ABI_VERSION);
 }
 
-SparkStatus SparkWeightdIpcValidateHeaderVersion(const SparkWeightdIpcHeader *header,
-    uint32_t message_bytes,
-    uint32_t expected_kind,
-    uint32_t abi_version)
+SparkStatus SparkWeightdIpcValidateHeaderVersion(const SparkWeightdIpcHeader *header, uint32_t message_bytes,
+    uint32_t expected_kind, uint32_t abi_version)
 {
-    if (header == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (message_bytes < SPARK_WEIGHTD_IPC_HEADER_BYTES)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (header->magic != SPARK_WEIGHTD_IPC_MAGIC)
-    {
-        SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
-    }
-    if (header->abi_version != abi_version ||
-        SparkWeightdIpcAbiServed(abi_version) == 0u)
-    {
+    if (header == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (message_bytes < SPARK_WEIGHTD_IPC_HEADER_BYTES) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (header->magic != SPARK_WEIGHTD_IPC_MAGIC) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
+    if (header->abi_version != abi_version || SparkWeightdIpcAbiServed(abi_version) == 0u)
         SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-    }
-    if (header->kind != expected_kind)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (header->kind != expected_kind) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (header->body_bytes != SparkWeightdKindBodyBytes(expected_kind))
-    {
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-    }
     if (message_bytes != SPARK_WEIGHTD_IPC_HEADER_BYTES + header->body_bytes)
-    {
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-    }
     return SPARK_STATUS_OK;
 }
 
 static SparkStatus SparkWeightdStatusFromWire(uint32_t wire_status)
 {
-    if (wire_status > (uint32_t)SPARK_STATUS_MAXIMUM)
-    {
-        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-    }
+    if (wire_status > (uint32_t)SPARK_STATUS_MAXIMUM) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     return (SparkStatus)wire_status;
 }
 
-static uint32_t SparkWeightdConnectionLane(
-    const SparkWeightdConnection *connection)
+static uint32_t SparkWeightdConnectionLane(const SparkWeightdConnection *connection)
 {
     uint32_t lane;
-    if (connection->lane_mask == 0u ||
-        (connection->lane_mask & (connection->lane_mask - 1u)) != 0u)
-    {
+    if (connection->lane_mask == 0u || (connection->lane_mask & (connection->lane_mask - 1u)) != 0u)
         return SPARK_WEIGHTD_LANE_NONE;
-    }
-    for (lane = 0u; lane < SPARK_WEIGHTD_MESH_MAX_LANES; lane++)
-    {
-        if ((connection->lane_mask & (uint16_t)(1u << lane)) != 0u)
-        {
-            return lane;
-        }
+    for (lane = 0u; lane < SPARK_WEIGHTD_MESH_MAX_LANES; lane++) {
+        if ((connection->lane_mask & (uint16_t)(1u << lane)) != 0u) return lane;
     }
     return SPARK_WEIGHTD_LANE_NONE;
 }
-
-
 
 static uint64_t SparkWeightdVmmRoundUp(uint64_t value, uint64_t multiple)
 {
@@ -769,35 +557,20 @@ static void SparkWeightdVmmRelease(SparkWeightdArena *arena)
 {
     SparkDeviceAddress base = (SparkDeviceAddress)(uintptr_t)arena->device_base;
     uint32_t index;
-    if (base != 0)
-    {
-        if (arena->pool_export_handle != 0)
-        {
-            (void)SparkDeviceMemoryUnmap(base,
-                arena->chunk_bytes * arena->chunk_count);
-        }
-        else
-        {
-            for (index = 0u; index < arena->chunk_count; index++)
-            {
+    if (base != 0) {
+        if (arena->pool_export_handle != 0) {
+            (void)SparkDeviceMemoryUnmap(base, arena->chunk_bytes * arena->chunk_count);
+        } else {
+            for (index = 0u; index < arena->chunk_count; index++) {
                 if (arena->chunk_handles != 0 && arena->chunk_handles[index] != 0)
-                {
-                    (void)SparkDeviceMemoryUnmap(base + (SparkDeviceAddress)index * arena->chunk_bytes,
-                        arena->chunk_bytes);
-                }
+                    (void)SparkDeviceMemoryUnmap(base + (SparkDeviceAddress)index * arena->chunk_bytes, arena->chunk_bytes);
             }
         }
     }
     if (base != 0 && arena->epoch_device != 0)
-    {
-        (void)SparkDeviceMemoryUnmap(
-            (SparkDeviceAddress)(uintptr_t)arena->epoch_device,
-            arena->chunk_bytes);
-    }
-    if (arena->epoch_handle != 0)
-    {
-        (void)SparkDeviceMemoryRelease(
-            SparkWeightdMemoryOf(arena->epoch_handle));
+        (void)SparkDeviceMemoryUnmap((SparkDeviceAddress)(uintptr_t)arena->epoch_device, arena->chunk_bytes);
+    if (arena->epoch_handle != 0) {
+        (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(arena->epoch_handle));
         arena->epoch_handle = 0;
     }
     {
@@ -805,8 +578,7 @@ static void SparkWeightdVmmRelease(SparkWeightdArena *arena)
         if (pool != 0)
             (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(pool));
         arena->pool_export_handle = 0;
-        if (arena->slot_handles != 0)
-        {
+        if (arena->slot_handles != 0) {
             for (index = 0u; index < arena->slot_count; index++)
                 if (arena->slot_handles[index] != 0)
                     (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(arena->slot_handles[index]));
@@ -820,25 +592,17 @@ static void SparkWeightdVmmRelease(SparkWeightdArena *arena)
             arena->live_slot_count = 0u;
             arena->free_slot_count = 0u;
             free(arena->chunk_handles);
-        }
-        else if (arena->chunk_handles != 0)
-        {
-            for (index = 0u; index < arena->chunk_count; index++)
-            {
-                if (arena->chunk_handles[index] != 0 &&
-                    arena->chunk_handles[index] != pool)
-                {
-                    (void)SparkDeviceMemoryRelease(
-                        SparkWeightdMemoryOf(arena->chunk_handles[index]));
-                }
+        } else if (arena->chunk_handles != 0) {
+            for (index = 0u; index < arena->chunk_count; index++) {
+                if (arena->chunk_handles[index] != 0 && arena->chunk_handles[index] != pool)
+                    (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(arena->chunk_handles[index]));
             }
             free(arena->chunk_handles);
         }
     }
     free(arena->chunk_refs);
     free(arena->staging);
-    for (uint32_t worker = 0u; worker < SPARK_WEIGHTD_LOAD_WORKERS; worker++)
-    {
+    for (uint32_t worker = 0u; worker < SPARK_WEIGHTD_LOAD_WORKERS; worker++) {
         SparkWeightdDirectDestroy(arena->direct[worker]);
         arena->direct[worker] = 0;
     }
@@ -850,9 +614,7 @@ static void SparkWeightdVmmRelease(SparkWeightdArena *arena)
     arena->recorded_capacity = 0u;
     arena->staging = 0;
     if (base != 0)
-    {
         (void)SparkDeviceAddressRelease(base, arena->virtual_bytes);
-    }
     arena->chunk_handles = 0;
     arena->chunk_refs = 0;
     arena->chunk_count = 0u;
@@ -862,41 +624,32 @@ static void SparkWeightdVmmRelease(SparkWeightdArena *arena)
     arena->epoch_device = 0;
 }
 
-static SparkStatus SparkWeightdVmmReserveChunks(uint64_t arena_bytes,
-    SparkWeightdArena *arena)
+static SparkStatus SparkWeightdVmmReserveChunks(uint64_t arena_bytes, SparkWeightdArena *arena)
 {
     SparkDeviceAddress base = 0;
     uint64_t granularity = 0;
     uint64_t chunk_bytes;
     uint32_t chunk_count;
 
-    if (SparkWeightdDeviceOpen() != SPARK_STATUS_OK ||
-        SparkDeviceMemoryGranularity(SPARK_DEVICE_GRANULARITY_RECOMMENDED,
-            &granularity) != SPARK_STATUS_OK ||
-        granularity == 0u)
-    {
+    if (SparkWeightdDeviceOpen() != SPARK_STATUS_OK || SparkDeviceMemoryGranularity(SPARK_DEVICE_GRANULARITY_RECOMMENDED,
+            &granularity) != SPARK_STATUS_OK || granularity == 0u) {
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     }
-    chunk_bytes = SparkWeightdVmmRoundUp(
-        (uint64_t)granularity < SPARK_WEIGHTD_VMM_CHUNK_BYTES
+    chunk_bytes = SparkWeightdVmmRoundUp((uint64_t)granularity < SPARK_WEIGHTD_VMM_CHUNK_BYTES
             ? SPARK_WEIGHTD_VMM_CHUNK_BYTES
-            : (uint64_t)granularity,
-        (uint64_t)granularity);
+            : (uint64_t)granularity, (uint64_t)granularity);
     chunk_count = (uint32_t)((arena_bytes + chunk_bytes - 1ull) / chunk_bytes);
 
     arena->chunk_handles = (void **)calloc(chunk_count, sizeof(void *));
     arena->chunk_refs = (uint32_t *)calloc(chunk_count, sizeof(uint32_t));
-    if (arena->chunk_handles == 0 || arena->chunk_refs == 0)
-    {
+    if (arena->chunk_handles == 0 || arena->chunk_refs == 0) {
         free(arena->chunk_handles);
         free(arena->chunk_refs);
         arena->chunk_handles = 0;
         arena->chunk_refs = 0;
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
-    if (SparkDeviceAddressReserve(&base,
-            chunk_count * chunk_bytes, "weightd arena") != SPARK_STATUS_OK)
-    {
+    if (SparkDeviceAddressReserve(&base, chunk_count * chunk_bytes, "weightd arena") != SPARK_STATUS_OK) {
         free(arena->chunk_handles);
         free(arena->chunk_refs);
         arena->chunk_handles = 0;
@@ -908,36 +661,28 @@ static SparkStatus SparkWeightdVmmReserveChunks(uint64_t arena_bytes,
     arena->chunk_bytes = chunk_bytes;
     arena->chunk_count = chunk_count;
     arena->staging = (uint8_t *)malloc(SPARK_WEIGHTD_ARENA_STAGING_BYTES);
-    if (arena->staging == 0)
-    {
+    if (arena->staging == 0) {
         SparkWeightdVmmRelease(arena);
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkWeightdVmmEnsureRange(SparkWeightdArena *arena,
-    uint64_t offset, uint64_t bytes)
+static SparkStatus SparkWeightdVmmEnsureRange(SparkWeightdArena *arena, uint64_t offset, uint64_t bytes)
 {
     SparkDeviceAddress base = (SparkDeviceAddress)(uintptr_t)arena->device_base;
     uint32_t first, last, index;
 
-    if (bytes == 0u)
-        return SPARK_STATUS_OK;
+    if (bytes == 0u) return SPARK_STATUS_OK;
     first = (uint32_t)(offset / arena->chunk_bytes);
     last = (uint32_t)((offset + bytes - 1ull) / arena->chunk_bytes);
-    for (index = first; index <= last && index < arena->chunk_count; index++)
-    {
+    for (index = first; index <= last && index < arena->chunk_count; index++) {
         SparkDeviceMemoryHandle handle = 0u;
-        if (arena->chunk_handles[index] != 0)
-            continue;
-        if (SparkDeviceMemoryCreate(&handle, arena->chunk_bytes, "weightd arena") !=
-            SPARK_STATUS_OK)
+        if (arena->chunk_handles[index] != 0) continue;
+        if (SparkDeviceMemoryCreate(&handle, arena->chunk_bytes, "weightd arena") != SPARK_STATUS_OK)
             SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
         if (SparkDeviceMemoryMap(base + (SparkDeviceAddress)index * arena->chunk_bytes,
-                arena->chunk_bytes, handle, 0u, SPARK_WEIGHTD_DEVICE_READ_WRITE) !=
-            SPARK_STATUS_OK)
-        {
+                arena->chunk_bytes, handle, 0u, SPARK_WEIGHTD_DEVICE_READ_WRITE) != SPARK_STATUS_OK) {
             (void)SparkDeviceMemoryRelease(handle);
             SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
         }
@@ -946,19 +691,15 @@ static SparkStatus SparkWeightdVmmEnsureRange(SparkWeightdArena *arena,
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkWeightdVmmReserve(uint64_t arena_bytes,
-    SparkWeightdArena *arena)
+static SparkStatus SparkWeightdVmmReserve(uint64_t arena_bytes, SparkWeightdArena *arena)
 {
     uint64_t granularity = 0;
     uint64_t chunk_bytes;
     uint32_t chunk_count;
     SparkDeviceAddress base = 0;
 
-    if (SparkWeightdDeviceOpen() != SPARK_STATUS_OK ||
-        SparkDeviceMemoryGranularity(SPARK_DEVICE_GRANULARITY_MINIMUM,
-            &granularity) != SPARK_STATUS_OK ||
-        granularity == 0u)
-    {
+    if (SparkWeightdDeviceOpen() != SPARK_STATUS_OK || SparkDeviceMemoryGranularity(SPARK_DEVICE_GRANULARITY_MINIMUM,
+            &granularity) != SPARK_STATUS_OK || granularity == 0u) {
         SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
     }
     chunk_bytes = (uint64_t)granularity < SPARK_WEIGHTD_EXPERT_CHUNK_BYTES
@@ -967,8 +708,7 @@ static SparkStatus SparkWeightdVmmReserve(uint64_t arena_bytes,
     chunk_count = (uint32_t)((arena_bytes + chunk_bytes - 1ull) / chunk_bytes);
     arena->chunk_handles = (void **)calloc(chunk_count, sizeof(void *));
     arena->chunk_refs = (uint32_t *)calloc(chunk_count, sizeof(uint32_t));
-    if (arena->chunk_handles == 0 || arena->chunk_refs == 0)
-    {
+    if (arena->chunk_handles == 0 || arena->chunk_refs == 0) {
         free(arena->chunk_handles);
         free(arena->chunk_refs);
         arena->chunk_handles = 0;
@@ -977,23 +717,18 @@ static SparkStatus SparkWeightdVmmReserve(uint64_t arena_bytes,
     }
     {
         SparkDeviceMemoryHandle epoch = 0u;
-        SparkStatus reserved = SparkDeviceAddressReserve(&base,
-            (chunk_count + 1ull) * chunk_bytes, "weightd arena");
+        SparkStatus reserved = SparkDeviceAddressReserve(&base, (chunk_count + 1ull) * chunk_bytes, "weightd arena");
         if (reserved == SPARK_STATUS_OK)
             reserved = SparkDeviceMemoryCreate(&epoch,chunk_bytes,"weightd epoch");
         arena->epoch_handle = (void *)(uintptr_t)epoch;
         if (reserved == SPARK_STATUS_OK)
             reserved = SparkDeviceMemoryMap(base + (SparkDeviceAddress)chunk_count * chunk_bytes,
                 chunk_bytes,epoch,0u,SPARK_WEIGHTD_DEVICE_READ_WRITE);
-        if (reserved != SPARK_STATUS_OK)
-        {
+        if (reserved != SPARK_STATUS_OK) {
             if ( base != 0 )
-                (void)SparkDeviceAddressRelease(base,
-                    (chunk_count + 1ull) * chunk_bytes);
-            if ( arena->epoch_handle != 0 )
-            {
-                (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(
-                    arena->epoch_handle));
+                (void)SparkDeviceAddressRelease(base, (chunk_count + 1ull) * chunk_bytes);
+            if ( arena->epoch_handle != 0 ) {
+                (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(arena->epoch_handle));
                 arena->epoch_handle = 0;
             }
             free(arena->chunk_handles);
@@ -1011,25 +746,19 @@ static SparkStatus SparkWeightdVmmReserve(uint64_t arena_bytes,
     arena->chunk_bytes = chunk_bytes;
     arena->chunk_count = chunk_count;
     arena->staging = (uint8_t *)malloc(SPARK_WEIGHTD_ARENA_STAGING_BYTES);
-    if (arena->staging == 0)
-    {
+    if (arena->staging == 0) {
         SparkWeightdVmmRelease(arena);
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
     return SPARK_STATUS_OK;
 }
 
-
-static SparkWeightdArena *SparkWeightdServerFindArena(SparkWeightdServer *server,
-    const SparkWeightdIdentity *identity)
+static SparkWeightdArena *SparkWeightdServerFindArena(SparkWeightdServer *server, const SparkWeightdIdentity *identity)
 {
     uint32_t index;
-    for (index = 0u; index < server->arena_count; index++)
-    {
+    for (index = 0u; index < server->arena_count; index++) {
         if (SparkWeightdIdentityEqual(&server->arenas[index].identity, identity))
-        {
             return &server->arenas[index];
-        }
     }
     return 0;
 }
@@ -1037,8 +766,7 @@ static SparkWeightdArena *SparkWeightdServerFindArena(SparkWeightdServer *server
 static uint32_t SparkWeightdArenaHasOwnerLeases(const SparkWeightdArena *arena,uint64_t owner)
 {
 	uint32_t i;
-	if ( arena->leases == 0 )
-		return(0u);
+	if ( arena->leases == 0 ) return(0u);
 	for (i=0u; i<SPARK_WEIGHTD_LEASE_COUNT_MAX; i++)
 		if ( arena->leases->leases[i].count != 0u && (owner == 0u || arena->leases->leases[i].owner == owner) )
 			return(1u);
@@ -1056,8 +784,7 @@ static uint64_t SparkWeightdArenaResidentBytes(const SparkWeightdArena *arena)
         : (arena->slot_handles != 0 ? (uint64_t)arena->live_slot_count * arena->chunk_bytes : arena->pool_committed_bytes);
 }
 
-static void SparkWeightdServerFreeArenaSlot(SparkWeightdServer *server,
-    uint32_t slot)
+static void SparkWeightdServerFreeArenaSlot(SparkWeightdServer *server, uint32_t slot)
 {
     uint64_t moved_generation;
     uint64_t resident_bytes = SparkWeightdArenaResidentBytes(&server->arenas[slot]);
@@ -1066,8 +793,7 @@ static void SparkWeightdServerFreeArenaSlot(SparkWeightdServer *server,
         SparkWeightdVmmRelease(&server->arenas[slot]);
     server->resident_bytes -= resident_bytes;
     free(server->arenas[slot].experts);
-    if ( server->arenas[slot].leases != 0 )
-    {
+    if ( server->arenas[slot].leases != 0 ) {
         free(server->arenas[slot].leases->pins);
         free(server->arenas[slot].leases);
     }
@@ -1075,8 +801,7 @@ static void SparkWeightdServerFreeArenaSlot(SparkWeightdServer *server,
     free(server->arenas[slot].needed_chunks);
     free(server->arenas[slot].created_chunks);
     server->arena_count--;
-    if (slot == server->arena_count)
-    {
+    if (slot == server->arena_count) {
         memset(&server->arenas[slot], 0, sizeof(server->arenas[slot]));
         return;
     }
@@ -1084,21 +809,15 @@ static void SparkWeightdServerFreeArenaSlot(SparkWeightdServer *server,
     server->arenas[slot] = server->arenas[server->arena_count];
     if ( server->arenas[slot].leases != 0 )
         server->arenas[slot].leases->manifest = &server->arenas[slot].manifest;
-    memset(&server->arenas[server->arena_count], 0,
-        sizeof(server->arenas[server->arena_count]));
+    memset(&server->arenas[server->arena_count], 0, sizeof(server->arenas[server->arena_count]));
     moved_slot = slot;
-    for (index = 0u; index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; index++)
-    {
+    for (index = 0u; index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; index++) {
         SparkWeightdConnection *connection = &server->connections[index];
         uint32_t attach_index;
         for (attach_index = 0u; attach_index < connection->attach_count;
-            attach_index++)
-        {
-            if (connection->attaches[attach_index].arena_generation ==
-                    moved_generation &&
-                connection->attaches[attach_index].arena_slot !=
-                    moved_slot)
-            {
+            attach_index++) {
+            if (connection->attaches[attach_index].arena_generation == moved_generation &&
+                connection->attaches[attach_index].arena_slot != moved_slot) {
                 connection->attaches[attach_index].arena_slot = moved_slot;
             }
         }
@@ -1117,10 +836,8 @@ static uint64_t SparkWeightdArenaCeiling(const SparkWeightdServer *server)
 
 static uint64_t SparkWeightdArenaFullBytes(const SparkWeightdArena *arena)
 {
-    if (arena->lazy == 0u)
-        return(arena->identity.arena_bytes);
-    if (arena->pool_export_handle != 0)
-        return(arena->chunk_bytes * (uint64_t)arena->chunk_count);
+    if (arena->lazy == 0u) return(arena->identity.arena_bytes);
+    if (arena->pool_export_handle != 0) return(arena->chunk_bytes * (uint64_t)arena->chunk_count);
     return(arena->preload_chunk_bytes + arena->expert_pool_bytes);
 }
 
@@ -1129,8 +846,7 @@ static uint32_t SparkWeightdAttachedArenaBudget(const SparkWeightdServer *server
     uint32_t index,attached = 0u;
     *budget = 0u;
     for (index = 0u; index < server->arena_count; index++)
-        if (server->arenas[index].refcount != 0u)
-        {
+        if (server->arenas[index].refcount != 0u) {
             *budget += SparkWeightdArenaFullBytes(&server->arenas[index]);
             attached++;
         }
@@ -1149,8 +865,7 @@ static uint64_t SparkWeightdKvLimit(const SparkWeightdServer *server)
 static uint32_t SparkWeightdKvPoolOldestDetached(const SparkWeightdServer *server,const SparkWeightdKvPool *keep);
 static void SparkWeightdKvPoolRelease(SparkWeightdServer *server,uint32_t slot,const char *reason);
 
-static uint32_t SparkWeightdServerShort(const SparkWeightdServer *server,
-    uint64_t needed_bytes)
+static uint32_t SparkWeightdServerShort(const SparkWeightdServer *server, uint64_t needed_bytes)
 {
     return(server->resident_bytes > SparkWeightdArenaCeiling(server) ||
         needed_bytes > SparkWeightdArenaCeiling(server) - server->resident_bytes ? 1u : 0u);
@@ -1159,100 +874,70 @@ static uint32_t SparkWeightdServerShort(const SparkWeightdServer *server,
 static SparkStatus SparkWeightdEvictGroup(SparkWeightdServer *server,SparkWeightdArena *arena,uint32_t group_index);
 static SparkStatus SparkWeightdSlotRelease(SparkWeightdServer *server,SparkWeightdArena *arena);
 
-static void SparkWeightdServerEvictColdGroups(SparkWeightdServer *server,
-    SparkWeightdArena *arena,
-    uint64_t needed_bytes)
+static void SparkWeightdServerEvictColdGroups(SparkWeightdServer *server, SparkWeightdArena *arena, uint64_t needed_bytes)
 {
     uint32_t index,victim;
     if (arena->lazy == 0u || arena->pool_export_handle != 0 || arena->experts == 0 || arena->leases == 0)
-    {
         return;
-    }
-    while (SparkWeightdServerShort(server, needed_bytes) != 0u)
-    {
-        if (arena->slot_handles != 0 && arena->free_slot_count != 0u)
-        {
-            if (SparkWeightdSlotRelease(server, arena) != SPARK_STATUS_OK)
-                return;
+    while (SparkWeightdServerShort(server, needed_bytes) != 0u) {
+        if (arena->slot_handles != 0 && arena->free_slot_count != 0u) {
+            if (SparkWeightdSlotRelease(server, arena) != SPARK_STATUS_OK) return;
             continue;
         }
         victim = arena->manifest.group_count;
-        for (index = 0u; index < arena->manifest.group_count; index++)
-        {
-            if (arena->experts[index].present != 0u &&
-                (victim == arena->manifest.group_count ||
-                    arena->experts[index].last_use_ns < arena->experts[victim].last_use_ns))
-            {
+        for (index = 0u; index < arena->manifest.group_count; index++) {
+            if (arena->experts[index].present != 0u && (victim == arena->manifest.group_count ||
+                    arena->experts[index].last_use_ns < arena->experts[victim].last_use_ns)) {
                 victim = index;
             }
         }
-        if (victim == arena->manifest.group_count ||
-            SparkWeightdEvictGroup(server, arena, victim) != SPARK_STATUS_OK)
-        {
+        if (victim == arena->manifest.group_count || SparkWeightdEvictGroup(server, arena, victim) != SPARK_STATUS_OK)
             return;
-        }
     }
 }
 
-static void SparkWeightdServerReclaimColdWeights(SparkWeightdServer *server,
-    uint64_t needed_bytes)
+static void SparkWeightdServerReclaimColdWeights(SparkWeightdServer *server, uint64_t needed_bytes)
 {
-    while (SparkWeightdServerShort(server, needed_bytes) != 0u)
-    {
+    while (SparkWeightdServerShort(server, needed_bytes) != 0u) {
         uint32_t coldest_slot = server->arena_count;
         uint32_t index;
-        for (index = 0u; index < server->arena_count; index++)
-        {
+        for (index = 0u; index < server->arena_count; index++) {
             if (server->arenas[index].refcount == 0u && server->arenas[index].slot_handles != 0 &&
                 server->arenas[index].free_slot_count != 0u && SparkWeightdArenaHasLeases(&server->arenas[index]) == 0u &&
                 (coldest_slot == server->arena_count ||
-                    server->arenas[index].last_use_ns < server->arenas[coldest_slot].last_use_ns))
-            {
+                    server->arenas[index].last_use_ns < server->arenas[coldest_slot].last_use_ns)) {
                 coldest_slot = index;
             }
         }
         if (coldest_slot == server->arena_count ||
-            SparkWeightdSlotRelease(server, &server->arenas[coldest_slot]) != SPARK_STATUS_OK)
-        {
+            SparkWeightdSlotRelease(server, &server->arenas[coldest_slot]) != SPARK_STATUS_OK) {
             break;
         }
     }
-    while (SparkWeightdServerShort(server, needed_bytes) != 0u)
-    {
+    while (SparkWeightdServerShort(server, needed_bytes) != 0u) {
         uint32_t coldest_slot = server->arena_count;
         uint32_t index;
-        for (index = 0u; index < server->arena_count; index++)
-        {
+        for (index = 0u; index < server->arena_count; index++) {
             if (server->arenas[index].refcount == 0u && SparkWeightdArenaHasLeases(&server->arenas[index]) == 0u &&
                 (coldest_slot == server->arena_count ||
                     server->arenas[index].last_use_ns < server->arenas[coldest_slot].last_use_ns ||
                     (server->arenas[index].last_use_ns == server->arenas[coldest_slot].last_use_ns &&
-                        server->arenas[index].generation < server->arenas[coldest_slot].generation)))
-            {
+                        server->arenas[index].generation < server->arenas[coldest_slot].generation))) {
                 coldest_slot = index;
             }
         }
-        if (coldest_slot == server->arena_count)
-        {
-            return;
-        }
+        if (coldest_slot == server->arena_count) return;
         SparkWeightdServerEvictColdGroups(server, &server->arenas[coldest_slot], needed_bytes);
-        if (SparkWeightdServerShort(server, needed_bytes) == 0u)
-        {
-            return;
-        }
+        if (SparkWeightdServerShort(server, needed_bytes) == 0u) return;
         SparkWeightdServerFreeArenaSlot(server, coldest_slot);
     }
 }
 
-static void SparkWeightdServerReclaimCold(SparkWeightdServer *server,
-    uint64_t needed_bytes)
+static void SparkWeightdServerReclaimCold(SparkWeightdServer *server, uint64_t needed_bytes)
 {
-    while (SparkWeightdServerShort(server, needed_bytes) != 0u && server->kv_committed_bytes > server->config.kv_reserve_bytes)
-    {
+    while (SparkWeightdServerShort(server, needed_bytes) != 0u && server->kv_committed_bytes > server->config.kv_reserve_bytes) {
         uint32_t victim = SparkWeightdKvPoolOldestDetached(server, 0);
-        if (victim == SPARK_WEIGHTD_KV_POOL_COUNT_MAX)
-            break;
+        if (victim == SPARK_WEIGHTD_KV_POOL_COUNT_MAX) break;
         SparkWeightdKvPoolRelease(server, victim, "arena_needs_room");
     }
     SparkWeightdServerReclaimColdWeights(server, needed_bytes);
@@ -1262,77 +947,56 @@ static void SparkWeightdServerReclaimArenaSlot(SparkWeightdServer *server)
 {
     uint32_t coldest_slot = server->arena_count;
     uint32_t index;
-    if (server->arena_count < SPARK_WEIGHTD_ARENA_COUNT_MAX)
-    {
-        return;
-    }
-    for (index = 0u; index < server->arena_count; index++)
-    {
+    if (server->arena_count < SPARK_WEIGHTD_ARENA_COUNT_MAX) return;
+    for (index = 0u; index < server->arena_count; index++) {
         if (server->arenas[index].refcount == 0u && SparkWeightdArenaHasLeases(&server->arenas[index]) == 0u &&
             (coldest_slot == server->arena_count ||
                 server->arenas[index].last_use_ns < server->arenas[coldest_slot].last_use_ns ||
                 (server->arenas[index].last_use_ns == server->arenas[coldest_slot].last_use_ns &&
-                    server->arenas[index].generation < server->arenas[coldest_slot].generation)))
-        {
+                    server->arenas[index].generation < server->arenas[coldest_slot].generation))) {
             coldest_slot = index;
         }
     }
     if (coldest_slot != server->arena_count)
-    {
         SparkWeightdServerFreeArenaSlot(server, coldest_slot);
-    }
 }
 
-static SparkStatus SparkWeightdServerAttachRegister(SparkWeightdServer *server,
-    SparkWeightdConnection *connection,
+static SparkStatus SparkWeightdServerAttachRegister(SparkWeightdServer *server, SparkWeightdConnection *connection,
     uint32_t arena_slot)
 {
     SparkWeightdArena *arena = &server->arenas[arena_slot];
     uint32_t index;
-    for (index = 0u; index < connection->attach_count; index++)
-    {
+    for (index = 0u; index < connection->attach_count; index++) {
         if (connection->attaches[index].arena_generation == arena->generation)
-        {
             SPARK_FAIL(SPARK_STATUS_DUPLICATE);
-        }
     }
     if (connection->attach_count >= SPARK_WEIGHTD_ATTACHES_PER_CONNECTION_MAX)
-    {
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    }
     arena->refcount++;
     arena->last_use_ns = SparkMonotonicNs();
-    connection->attaches[connection->attach_count].arena_generation =
-        arena->generation;
+    connection->attaches[connection->attach_count].arena_generation = arena->generation;
     connection->attaches[connection->attach_count].arena_slot = arena_slot;
     connection->attach_count++;
     return SPARK_STATUS_OK;
 }
 
-static void SparkWeightdServerDetachRelease(SparkWeightdServer *server,
-    SparkWeightdConnection *connection,
+static void SparkWeightdServerDetachRelease(SparkWeightdServer *server, SparkWeightdConnection *connection,
     uint32_t attach_index)
 {
     uint32_t arena_slot = connection->attaches[attach_index].arena_slot;
     uint64_t generation = connection->attaches[attach_index].arena_generation;
     uint32_t index;
-    if (arena_slot < server->arena_count &&
-        server->arenas[arena_slot].generation == generation &&
-        server->arenas[arena_slot].refcount != 0u)
-    {
+    if (arena_slot < server->arena_count && server->arenas[arena_slot].generation == generation &&
+        server->arenas[arena_slot].refcount != 0u) {
         server->arenas[arena_slot].refcount--;
         server->arenas[arena_slot].last_use_ns = SparkMonotonicNs();
     }
     for (index = attach_index; index + 1u < connection->attach_count; index++)
-    {
         connection->attaches[index] = connection->attaches[index + 1u];
-    }
     connection->attach_count--;
 }
 
-
-static SparkStatus SparkWeightdSidecarCk128(const char *pack_path,
-    char hex[SPARK_CK128_HEX_BYTES])
+static SparkStatus SparkWeightdSidecarCk128(const char *pack_path, char hex[SPARK_CK128_HEX_BYTES])
 {
     char sidecar_path[SPARK_WEIGHTD_PATH_BYTES + 8];
     FILE *sidecar;
@@ -1340,35 +1004,23 @@ static SparkStatus SparkWeightdSidecarCk128(const char *pack_path,
     uint32_t index;
 
     written = snprintf(sidecar_path, sizeof(sidecar_path), "%s.ck128", pack_path);
-    if (written <= 0 || (size_t)written >= sizeof(sidecar_path))
-    {
-        SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-    }
+    if (written <= 0 || (size_t)written >= sizeof(sidecar_path)) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
     sidecar = fopen(sidecar_path, "rb");
-    if (sidecar == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-    }
-    if (fread(hex, 1u, 32u, sidecar) != 32u || hex[0] == '\0')
-    {
+    if (sidecar == 0) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
+    if (fread(hex, 1u, 32u, sidecar) != 32u || hex[0] == '\0') {
         (void)fclose(sidecar);
         SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
     }
     hex[32] = '\0';
     (void)fclose(sidecar);
-    for (index = 0u; index < 32u; index++)
-    {
+    for (index = 0u; index < 32u; index++) {
         char c = hex[index];
-        if ((c < '0' || c > '9') && (c < 'a' || c > 'f'))
-        {
-            SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-        }
+        if ((c < '0' || c > '9') && (c < 'a' || c > 'f')) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
     }
     return SPARK_STATUS_OK;
 }
 
-typedef struct SparkWeightdVerifySink
-{
+typedef struct SparkWeightdVerifySink {
     SparkWeightdServer *server;
     SparkWeightdArena *arena;
     const SparkWeightdManifest *spine_manifest;
@@ -1379,47 +1031,35 @@ typedef struct SparkWeightdVerifySink
     uint32_t spine_index;
 } SparkWeightdVerifySink;
 
-static SparkStatus SparkWeightdVerifySinkWrite(void *context,
-    const uint8_t *data, uint64_t offset, uint64_t bytes)
+static SparkStatus SparkWeightdVerifySinkWrite(void *context, const uint8_t *data, uint64_t offset, uint64_t bytes)
 {
     SparkWeightdVerifySink *sink = (SparkWeightdVerifySink *)context;
     SparkStatus paced = SparkWeightdServerPace(sink->server, bytes);
-    if (paced != SPARK_STATUS_OK)
-        return paced;
+    if (paced != SPARK_STATUS_OK) return paced;
     if (sink->hash == 1u)
         SparkSha256Update(&sink->sha, data, (size_t)bytes);
     if (sink->hash == 2u)
         SparkCk128Update(&sink->ck, data, (size_t)bytes);
-    if (sink->arena != 0)
-    {
+    if (sink->arena != 0) {
         SparkStatus ensured = SparkWeightdVmmEnsureRange(sink->arena, offset, bytes);
-        if (ensured != SPARK_STATUS_OK)
-            SPARK_RETURN(ensured);
+        if (ensured != SPARK_STATUS_OK) SPARK_RETURN(ensured);
     }
-    if (sink->device != 0 && sink->spine_manifest != 0)
-    {
+    if (sink->device != 0 && sink->spine_manifest != 0) {
         const uint64_t limit = offset + bytes;
-        while (sink->spine_index < sink->spine_manifest->spine_count)
-        {
+        while (sink->spine_index < sink->spine_manifest->spine_count) {
             const SparkWeightdSpan *span = &sink->spine_manifest->spine[sink->spine_index];
             uint64_t start, end;
-            if (span->offset >= limit)
-                break;
+            if (span->offset >= limit) break;
             start = span->offset > offset ? span->offset : offset;
             end = span->offset + span->bytes;
             if (end > limit)
                 end = limit;
-            if (end > start)
-            {
-                SparkStatus written = SparkWeightdDeviceWrite(
-                    (void *)(sink->device + start),
-                    data + (start - offset),
-                    end - start);
-                if (written != SPARK_STATUS_OK)
-                    SPARK_RETURN(written);
+            if (end > start) {
+                SparkStatus written = SparkWeightdDeviceWrite((void *)(sink->device + start),
+                    data + (start - offset), end - start);
+                if (written != SPARK_STATUS_OK) SPARK_RETURN(written);
             }
-            if (span->offset + span->bytes > limit)
-                break;
+            if (span->offset + span->bytes > limit) break;
             sink->spine_index++;
         }
         return SPARK_STATUS_OK;
@@ -1429,10 +1069,8 @@ static SparkStatus SparkWeightdVerifySinkWrite(void *context,
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkWeightdPackVerifiedLoad(SparkWeightdServer *server,
-    const char *pack_path,
-    int32_t fd, const SparkWeightdIdentity *identity,
-    SparkWeightdArena *arena, const SparkWeightdManifest *spine_manifest,
+static SparkStatus SparkWeightdPackVerifiedLoad(SparkWeightdServer *server, const char *pack_path,
+    int32_t fd, const SparkWeightdIdentity *identity, SparkWeightdArena *arena, const SparkWeightdManifest *spine_manifest,
     uint8_t *device, const struct stat *before, uint32_t *streamed_out)
 {
     SparkWeightdVerifySink sink;
@@ -1453,10 +1091,8 @@ static SparkStatus SparkWeightdPackVerifiedLoad(SparkWeightdServer *server,
     sink.arena = arena;
     sink.spine_manifest = spine_manifest;
     sidecar = SparkWeightdSidecarCk128(pack_path, ck_hex) == SPARK_STATUS_OK;
-    status = SparkWeightdReceiptCheck(pack_path, fd, identity->pack_sha256,
-        sidecar ? ck_hex : 0, &reason);
-    if (status != SPARK_STATUS_OK)
-    {
+    status = SparkWeightdReceiptCheck(pack_path, fd, identity->pack_sha256, sidecar ? ck_hex : 0, &reason);
+    if (status != SPARK_STATUS_OK) {
         mode = sidecar ? "ck128" : "sha256";
         sink.hash = sidecar ? 2u : 1u;
         fprintf(stderr, "weightd pack-verify path=%s receipt=%s status=%s: full %s verification\n",
@@ -1468,63 +1104,49 @@ static SparkStatus SparkWeightdPackVerifiedLoad(SparkWeightdServer *server,
     }
     sink.device = device;
     status = SPARK_STATUS_OK;
-    if (sink.hash != 0u || (device != 0 && spine_manifest == 0))
-    {
-        status = SparkWeightdPackStream(pack_path, fd,
-            identity->arena_bytes, SparkWeightdVerifySinkWrite, &sink, &stats);
+    if (sink.hash != 0u || (device != 0 && spine_manifest == 0)) {
+        status = SparkWeightdPackStream(pack_path, fd, identity->arena_bytes, SparkWeightdVerifySinkWrite, &sink, &stats);
         if (status == SPARK_STATUS_OK && streamed_out != 0)
             *streamed_out = 1u;
     }
-    if (status != SPARK_STATUS_OK)
-    {
-        fprintf(stderr, "weightd pack-verify path=%s read failed status=%s\n",
-            pack_path, SparkStatusToString(status));
+    if (status != SPARK_STATUS_OK) {
+        fprintf(stderr, "weightd pack-verify path=%s read failed status=%s\n", pack_path, SparkStatusToString(status));
         return status;
     }
-    if (sink.hash == 2u)
-    {
+    if (sink.hash == 2u) {
         SparkCk128Finalize(&sink.ck, digest);
         SparkCk128DigestToHex(digest, computed);
     }
-    if (sink.hash == 1u)
-    {
+    if (sink.hash == 1u) {
         SparkSha256Finalize(&sink.sha, digest);
         SparkSha256DigestToHex(digest, computed);
     }
-    if (sink.hash != 0u && strcmp(computed, sidecar ? ck_hex : identity->pack_sha256) != 0)
-    {
+    if (sink.hash != 0u && strcmp(computed, sidecar ? ck_hex : identity->pack_sha256) != 0) {
         fprintf(stderr, "weightd pack-verify HASH MISMATCH path=%s mode=%s expected=%s computed=%s\n",
             pack_path, mode, sidecar ? ck_hex : identity->pack_sha256, computed);
         return SPARK_STATUS_HASH_MISMATCH;
     }
-    if (fstat(fd, &after) != 0 || SparkWeightdPackStatSame(before, &after) == 0)
-    {
+    if (fstat(fd, &after) != 0 || SparkWeightdPackStatSame(before, &after) == 0) {
         fprintf(stderr, "weightd pack-verify path=%s changed while it was read\n", pack_path);
         return SPARK_STATUS_HASH_MISMATCH;
     }
-    if (sink.hash != 0u)
-    {
-        status = SparkWeightdReceiptRecord(pack_path, fd, before,
-            sink.hash == 1u ? identity->pack_sha256 : 0,
+    if (sink.hash != 0u) {
+        status = SparkWeightdReceiptRecord(pack_path, fd, before, sink.hash == 1u ? identity->pack_sha256 : 0,
             sink.hash == 2u ? ck_hex : 0, "weightd");
         if (status != SPARK_STATUS_OK)
             fprintf(stderr, "weightd pack-verify path=%s receipt not written status=%s: the next cold load verifies again\n",
                 pack_path, SparkStatusToString(status));
     }
     printf("weightd pack-verify path=%s mode=%s bytes=%llu seconds=%.3f gbps=%.2f io=%s read_wait_s=%.3f work_s=%.3f\n",
-        pack_path, mode, (unsigned long long)stats.bytes,
-        (double)stats.elapsed_ns / 1e9,
+        pack_path, mode, (unsigned long long)stats.bytes, (double)stats.elapsed_ns / 1e9,
         stats.elapsed_ns != 0u ? (double)stats.bytes / (double)stats.elapsed_ns : 0.0,
-        stats.direct != 0u ? "direct" : "buffered",
-        (double)stats.wait_ns / 1e9, (double)stats.sink_ns / 1e9);
+        stats.direct != 0u ? "direct" : "buffered", (double)stats.wait_ns / 1e9, (double)stats.sink_ns / 1e9);
     fflush(stdout);
     return SPARK_STATUS_OK;
 }
 
-static void SparkWeightdServerAttachCold(SparkWeightdServer *server,
-    SparkWeightdConnection *connection,
-    const SparkWeightdIpcAttach *request,
-    SparkWeightdIpcAttachResult *result)
+static void SparkWeightdServerAttachCold(SparkWeightdServer *server, SparkWeightdConnection *connection,
+    const SparkWeightdIpcAttach *request, SparkWeightdIpcAttachResult *result)
 {
     SparkWeightdIdentity identity = request->identity;
     SparkWeightdArena *arena;
@@ -1540,57 +1162,44 @@ static void SparkWeightdServerAttachCold(SparkWeightdServer *server,
     result->arena_count = server->arena_count;
 
     status = SparkWeightdIdentityPrepare(&identity);
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         result->status = (uint32_t)status;
         return;
     }
-    if (SparkWeightdStringBounded(request->pack_path,
-            SPARK_WEIGHTD_PATH_BYTES) != SPARK_STATUS_OK)
-    {
+    if (SparkWeightdStringBounded(request->pack_path, SPARK_WEIGHTD_PATH_BYTES) != SPARK_STATUS_OK) {
         result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
         return;
     }
 
     arena = SparkWeightdServerFindArena(server, &identity);
-    if (arena != 0)
-    {
-        if (arena->lazy != 0u)
-        {
+    if (arena != 0) {
+        if (arena->lazy != 0u) {
             result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
             return;
         }
         slot = (uint32_t)(arena - server->arenas);
         status = SparkWeightdServerAttachRegister(server, connection, slot);
         result->status = (uint32_t)status;
-        if (status == SPARK_STATUS_OK)
-        {
+        if (status == SPARK_STATUS_OK) {
             result->loaded_from_pack = 0u;
             result->refcount = server->arenas[slot].refcount;
             result->arena_generation = server->arenas[slot].generation;
-            result->device_handle =
-                (uint64_t)(uintptr_t)server->arenas[slot].device_base;
+            result->device_handle = (uint64_t)(uintptr_t)server->arenas[slot].device_base;
             result->arena_bytes = server->arenas[slot].identity.arena_bytes;
         }
         return;
     }
 
     pack_fd = open(request->pack_path, O_RDONLY | O_CLOEXEC);
-    if (pack_fd < 0)
-    {
-        fprintf(stderr, "WDATTACH open-fail path=%s errno=%d\n",
-            request->pack_path, errno);
+    if (pack_fd < 0) {
+        fprintf(stderr, "WDATTACH open-fail path=%s errno=%d\n", request->pack_path, errno);
         result->status = (uint32_t)SPARK_STATUS_IO_ERROR;
         return;
     }
-    if (fstat(pack_fd, &pack_stat_before) != 0 ||
-        S_ISREG(pack_stat_before.st_mode) == 0 ||
-        pack_stat_before.st_size < 0 ||
-        (uint64_t)pack_stat_before.st_size != identity.arena_bytes)
-    {
+    if (fstat(pack_fd, &pack_stat_before) != 0 || S_ISREG(pack_stat_before.st_mode) == 0 ||
+        pack_stat_before.st_size < 0 || (uint64_t)pack_stat_before.st_size != identity.arena_bytes) {
         fprintf(stderr, "WDATTACH size-mismatch path=%s size=%lld arena=%llu\n",
-            request->pack_path, (long long)pack_stat_before.st_size,
-            (unsigned long long)identity.arena_bytes);
+            request->pack_path, (long long)pack_stat_before.st_size, (unsigned long long)identity.arena_bytes);
         (void)close(pack_fd);
         result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
         return;
@@ -1599,9 +1208,7 @@ static void SparkWeightdServerAttachCold(SparkWeightdServer *server,
     SparkWeightdServerReclaimCold(server, identity.arena_bytes);
     SparkWeightdServerReclaimArenaSlot(server);
     if (server->resident_bytes + identity.arena_bytes >
-            SparkWeightdArenaCeiling(server) ||
-        server->arena_count >= SPARK_WEIGHTD_ARENA_COUNT_MAX)
-    {
+            SparkWeightdArenaCeiling(server) || server->arena_count >= SPARK_WEIGHTD_ARENA_COUNT_MAX) {
         fprintf(stderr,"weightd attach refused: model=%s needs %llu bytes beside %llu resident under the ceiling %llu, %u of %u arenas held by attached or leased packs, kv_committed=%llu kv_reserve=%llu held by KV pools\n",
             identity.model,(unsigned long long)identity.arena_bytes,(unsigned long long)server->resident_bytes,
             (unsigned long long)SparkWeightdArenaCeiling(server),server->arena_count,SPARK_WEIGHTD_ARENA_COUNT_MAX,
@@ -1613,8 +1220,7 @@ static void SparkWeightdServerAttachCold(SparkWeightdServer *server,
         return;
     }
     if (SparkWeightdNodeMemoryAdmit(server->meminfo_path, identity.arena_bytes,
-            "weight arena", identity.model) != SPARK_STATUS_OK)
-    {
+            "weight arena", identity.model) != SPARK_STATUS_OK) {
         (void)close(pack_fd);
         result->status = (uint32_t)SPARK_STATUS_CAPACITY_EXCEEDED;
         result->resident_bytes = server->resident_bytes;
@@ -1622,21 +1228,17 @@ static void SparkWeightdServerAttachCold(SparkWeightdServer *server,
         return;
     }
 
-    if (SparkWeightdVmmReserveChunks(identity.arena_bytes, &pending) !=
-        SPARK_STATUS_OK)
-    {
+    if (SparkWeightdVmmReserveChunks(identity.arena_bytes, &pending) != SPARK_STATUS_OK) {
         (void)close(pack_fd);
         result->status = (uint32_t)SPARK_STATUS_CAPACITY_EXCEEDED;
         return;
     }
     status = SparkWeightdPackVerifiedLoad(server, request->pack_path, pack_fd,
-        &identity, &pending, 0, (uint8_t *)pending.device_base,
-        &pack_stat_before, 0);
+        &identity, &pending, 0, (uint8_t *)pending.device_base, &pack_stat_before, 0);
     if (status == SPARK_STATUS_OK)
         status = SparkWeightdVmmEnsureRange(&pending, 0u, identity.arena_bytes);
     (void)close(pack_fd);
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         SparkWeightdVmmRelease(&pending);
         result->status = (uint32_t)status;
         return;
@@ -1656,8 +1258,7 @@ static void SparkWeightdServerAttachCold(SparkWeightdServer *server,
     server->resident_bytes += identity.arena_bytes;
 
     status = SparkWeightdServerAttachRegister(server, connection, slot);
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         SparkWeightdServerFreeArenaSlot(server, slot);
         result->status = (uint32_t)status;
         result->resident_bytes = server->resident_bytes;
@@ -1674,7 +1275,6 @@ static void SparkWeightdServerAttachCold(SparkWeightdServer *server,
     result->arena_count = server->arena_count;
 }
 
-
 static SparkStatus SparkWeightdExpertManifestLoad(const char *pack_path,uint64_t arena_bytes,SparkWeightdManifest *manifest,SparkWeightdExpertEntry **entries_out,uint32_t *count_out)
 {
 	char path[SPARK_WEIGHTD_PATH_BYTES + 10];
@@ -1683,19 +1283,15 @@ static SparkStatus SparkWeightdExpertManifestLoad(const char *pack_path,uint64_t
 	uint32_t i;
 	int32_t written;
 	written = snprintf(path,sizeof(path),"%s.experts",pack_path);
-	if ( written <= 0 || (uint32_t)written >= sizeof(path) )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( written <= 0 || (uint32_t)written >= sizeof(path) ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	status = SparkWeightdManifestLoad(path,arena_bytes,manifest);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	entries = calloc(manifest->group_count + 1u,sizeof(*entries));
-	if ( entries == 0 )
-	{
+	if ( entries == 0 ) {
 		SparkWeightdManifestDestroy(manifest);
 		return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	for (i=0u; i<manifest->group_count; i++)
-	{
+	for (i=0u; i<manifest->group_count; i++) {
 		entries[i].layer = manifest->groups[i].layer;
 		entries[i].expert = manifest->groups[i].expert;
 	}
@@ -1708,20 +1304,16 @@ static void SparkWeightdServerStageMeshFd(SparkWeightdConnection *connection)
 {
     SparkWeightdIpcAttachLazyResult *result = (SparkWeightdIpcAttachLazyResult *)connection->response;
     int fd;
-    if (result->status != (uint32_t)SPARK_STATUS_OK)
-        return;
+    if (result->status != (uint32_t)SPARK_STATUS_OK) return;
     result->mesh_ready = SparkWeightdMeshReady();
     result->mesh_send_buffer_bytes = SPARK_WEIGHTD_MESH_REGION_BYTES;
     if (result->mesh_ready != 0u)
         result->mesh_send_buffer_addr = SparkWeightdMeshBufferAddress();
     else
         result->mesh_send_buffer_addr = 0u;
-    if (result->mesh_ready == 0u)
-        return;
+    if (result->mesh_ready == 0u) return;
     fd = SparkWeightdMeshBufferFd();
-    if (fd < 0 || fcntl(fd,F_SETFD,FD_CLOEXEC) != 0 ||
-        connection->response_fd_count >= SPARK_WEIGHTD_EXPORT_BATCH_MAX)
-    {
+    if (fd < 0 || fcntl(fd,F_SETFD,FD_CLOEXEC) != 0 || connection->response_fd_count >= SPARK_WEIGHTD_EXPORT_BATCH_MAX) {
         if (fd >= 0)
             (void)close(fd);
         while (connection->response_fd_count != 0u)
@@ -1737,24 +1329,18 @@ static void SparkWeightdServerStageMeshFd(SparkWeightdConnection *connection)
     connection->response_fd_count++;
 }
 
-static SparkStatus SparkWeightdArenaChunkEnsure(
-    SparkWeightdServer *server,SparkWeightdArena *arena,
+static SparkStatus SparkWeightdArenaChunkEnsure(SparkWeightdServer *server,SparkWeightdArena *arena,
     uint32_t first_chunk,uint32_t last_chunk);
-static SparkStatus SparkWeightdSlotsFill(SparkWeightdServer *server,
-    SparkWeightdArena *arena)
+static SparkStatus SparkWeightdSlotsFill(SparkWeightdServer *server, SparkWeightdArena *arena)
 {
 	uint32_t index;
-	if ( SparkWeightdDeviceOpen() != SPARK_STATUS_OK )
-		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	for ( index = 0u; index < arena->slot_count; index++ )
-	{
+	if ( SparkWeightdDeviceOpen() != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	for ( index = 0u; index < arena->slot_count; index++ ) {
 		SparkDeviceMemoryHandle handle = 0u;
-		if ( arena->slot_handles[index] != 0 )
-			continue;
+		if ( arena->slot_handles[index] != 0 ) continue;
 		if ( server->resident_bytes > SparkWeightdArenaCeiling(server) ||
 		     arena->chunk_bytes > SparkWeightdArenaCeiling(server) - server->resident_bytes ||
-		     SparkDeviceMemoryCreate(&handle,arena->chunk_bytes,"weightd expert slot") != SPARK_STATUS_OK )
-		{
+		     SparkDeviceMemoryCreate(&handle,arena->chunk_bytes,"weightd expert slot") != SPARK_STATUS_OK ) {
 			fprintf(stderr,"weightd expert pool refused: slot %u of %u (%llu bytes) does not fit beside %llu resident bytes under the %llu-byte arena ceiling\n",
 			    index,arena->slot_count,(unsigned long long)arena->chunk_bytes,
 			    (unsigned long long)server->resident_bytes,(unsigned long long)SparkWeightdArenaCeiling(server));
@@ -1768,12 +1354,10 @@ static SparkStatus SparkWeightdSlotsFill(SparkWeightdServer *server,
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkWeightdSlotRelease(SparkWeightdServer *server,
-    SparkWeightdArena *arena)
+static SparkStatus SparkWeightdSlotRelease(SparkWeightdServer *server, SparkWeightdArena *arena)
 {
 	uint32_t index;
-	if ( arena->free_slot_count == 0u )
-		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
+	if ( arena->free_slot_count == 0u ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	index = arena->free_slots[arena->free_slot_count - 1u];
 	if ( SparkDeviceMemoryRelease(SparkWeightdMemoryOf(arena->slot_handles[index])) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
@@ -1784,24 +1368,20 @@ static SparkStatus SparkWeightdSlotRelease(SparkWeightdServer *server,
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkWeightdCreateSlots(SparkWeightdServer *server,
-    SparkWeightdArena *arena)
+static SparkStatus SparkWeightdCreateSlots(SparkWeightdServer *server, SparkWeightdArena *arena)
 {
 	uint64_t slot_bytes;
 	uint32_t index,count;
 	SparkStatus status;
 	count = (uint32_t)(arena->expert_pool_bytes / arena->chunk_bytes);
-	if ( count == 0u || count > arena->chunk_count )
-	{
+	if ( count == 0u || count > arena->chunk_count ) {
 		fprintf(stderr,"weightd lazy attach rejected: expert_pool_bytes %llu holds %u chunks of %llu bytes; the pool needs 1..%u chunks\n",
-		    (unsigned long long)arena->expert_pool_bytes,count,
-		    (unsigned long long)arena->chunk_bytes,arena->chunk_count);
+		    (unsigned long long)arena->expert_pool_bytes,count, (unsigned long long)arena->chunk_bytes,arena->chunk_count);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	slot_bytes = (uint64_t)count * arena->chunk_bytes;
 	if ( server->resident_bytes > SparkWeightdArenaCeiling(server) ||
-	     slot_bytes > SparkWeightdArenaCeiling(server) - server->resident_bytes )
-	{
+	     slot_bytes > SparkWeightdArenaCeiling(server) - server->resident_bytes ) {
 		fprintf(stderr,"weightd lazy attach refused: model=%s needs a %llu-byte expert pool beside %llu resident under the ceiling %llu, kv_committed=%llu kv_reserve=%llu held by KV pools\n",
 		    arena->identity.model,(unsigned long long)slot_bytes,(unsigned long long)server->resident_bytes,
 		    (unsigned long long)SparkWeightdArenaCeiling(server),(unsigned long long)server->kv_committed_bytes,
@@ -1809,13 +1389,11 @@ static SparkStatus SparkWeightdCreateSlots(SparkWeightdServer *server,
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	status = SparkWeightdNodeMemoryAdmit(server->meminfo_path,slot_bytes,"expert pool",arena->identity.model);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	arena->slot_handles = calloc(count,sizeof(*arena->slot_handles));
 	arena->free_slots = calloc(count,sizeof(*arena->free_slots));
 	arena->chunk_slots = calloc(arena->chunk_count,sizeof(*arena->chunk_slots));
-	if ( arena->slot_handles == 0 || arena->free_slots == 0 || arena->chunk_slots == 0 )
-	{
+	if ( arena->slot_handles == 0 || arena->free_slots == 0 || arena->chunk_slots == 0 ) {
 		free(arena->slot_handles);
 		free(arena->free_slots);
 		free(arena->chunk_slots);
@@ -1828,8 +1406,7 @@ static SparkStatus SparkWeightdCreateSlots(SparkWeightdServer *server,
 	for ( index = 0u; index < arena->chunk_count; index++ )
 		arena->chunk_slots[index] = SPARK_WEIGHTD_SLOT_NONE;
 	status = SparkWeightdSlotsFill(server,arena);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	printf("pool slots=%u chunk_bytes=%llu bytes=%llu arena=%llu (fixed physical pool; an eviction reassigns a slot)\n",
 	    count,(unsigned long long)arena->chunk_bytes,(unsigned long long)slot_bytes,
 	    (unsigned long long)arena->identity.arena_bytes);
@@ -1837,8 +1414,7 @@ static SparkStatus SparkWeightdCreateSlots(SparkWeightdServer *server,
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkWeightdPremapPool(SparkWeightdServer *server,
-    SparkWeightdArena *arena)
+static SparkStatus SparkWeightdPremapPool(SparkWeightdServer *server, SparkWeightdArena *arena)
 {
 	SparkDeviceMemoryHandle handle = 0u;
 	SparkDeviceAddress base = (SparkDeviceAddress)(uintptr_t)arena->device_base;
@@ -1848,16 +1424,13 @@ static SparkStatus SparkWeightdPremapPool(SparkWeightdServer *server,
 
 	if ( arena->expert_pool_bytes <= arena->identity.arena_bytes )
 		SPARK_RETURN(SparkWeightdCreateSlots(server,arena));
-	if ( SparkWeightdDeviceOpen() != SPARK_STATUS_OK ||
-	     SparkDeviceMemoryGranularity(SPARK_DEVICE_GRANULARITY_MINIMUM,
-	        &granularity) != SPARK_STATUS_OK ||
-	     granularity == 0u )
+	if ( SparkWeightdDeviceOpen() != SPARK_STATUS_OK || SparkDeviceMemoryGranularity(SPARK_DEVICE_GRANULARITY_MINIMUM,
+	        &granularity) != SPARK_STATUS_OK || granularity == 0u )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	span_bytes = arena->chunk_bytes * (uint64_t)arena->chunk_count;
 	create_bytes = SparkWeightdVmmRoundUp(span_bytes,(uint64_t)granularity);
 	if (server->resident_bytes > SparkWeightdArenaCeiling(server) ||
-	    create_bytes > SparkWeightdArenaCeiling(server) - server->resident_bytes)
-	{
+	    create_bytes > SparkWeightdArenaCeiling(server) - server->resident_bytes) {
 		fprintf(stderr,"weightd lazy attach refused: model=%s needs a %llu-byte pool allocation beside %llu resident under the ceiling %llu, kv_committed=%llu kv_reserve=%llu held by KV pools\n",
 		    arena->identity.model,(unsigned long long)create_bytes,(unsigned long long)server->resident_bytes,
 		    (unsigned long long)SparkWeightdArenaCeiling(server),(unsigned long long)server->kv_committed_bytes,
@@ -1867,14 +1440,11 @@ static SparkStatus SparkWeightdPremapPool(SparkWeightdServer *server,
 	if ( SparkWeightdNodeMemoryAdmit(server->meminfo_path,create_bytes,"expert pool",arena->identity.model) != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	started_ns = SparkMonotonicNs();
-	if ( SparkDeviceMemoryCreate(&handle,create_bytes,"weightd expert pool") != SPARK_STATUS_OK )
-	{
-		fprintf(stderr,"WD-POOL-PREMAP-FAIL single-alloc create span=%llu failed\n",
-		    (unsigned long long)create_bytes);
+	if ( SparkDeviceMemoryCreate(&handle,create_bytes,"weightd expert pool") != SPARK_STATUS_OK ) {
+		fprintf(stderr,"WD-POOL-PREMAP-FAIL single-alloc create span=%llu failed\n", (unsigned long long)create_bytes);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	if ( SparkDeviceMemoryMap(base,span_bytes,handle,0u,SPARK_WEIGHTD_DEVICE_READ_WRITE) != SPARK_STATUS_OK )
-	{
+	if ( SparkDeviceMemoryMap(base,span_bytes,handle,0u,SPARK_WEIGHTD_DEVICE_READ_WRITE) != SPARK_STATUS_OK ) {
 		fprintf(stderr,"WD-POOL-PREMAP-FAIL map base=%llu span=%llu\n",
 		    (unsigned long long)base,(unsigned long long)span_bytes);
 		(void)SparkDeviceMemoryRelease(handle);
@@ -1907,11 +1477,9 @@ static void SparkWeightdFillAttachLazyResult(const SparkWeightdServer *server,
     result->chunk_bytes = arena->chunk_bytes;
     result->chunk_count = arena->chunk_count;
     result->loaded_from_pack = loaded_from_pack;
-    if ( arena->pool_export_handle != 0 && connection->response_fd_count < SPARK_WEIGHTD_EXPORT_BATCH_MAX )
-    {
+    if ( arena->pool_export_handle != 0 && connection->response_fd_count < SPARK_WEIGHTD_EXPORT_BATCH_MAX ) {
         int pool_fd = -1;
-        if ( SparkDeviceMemoryExport(SparkWeightdMemoryOf(arena->pool_export_handle),&pool_fd) == SPARK_STATUS_OK && pool_fd >= 0 )
-        {
+        if ( SparkDeviceMemoryExport(SparkWeightdMemoryOf(arena->pool_export_handle),&pool_fd) == SPARK_STATUS_OK && pool_fd >= 0 ) {
             (void)fcntl(pool_fd,F_SETFD,FD_CLOEXEC);
             connection->response_fds[connection->response_fd_count++] = pool_fd;
             result->pool_fd_staged = 1u;
@@ -1920,15 +1488,11 @@ static void SparkWeightdFillAttachLazyResult(const SparkWeightdServer *server,
     (void)SparkWeightdManifestIdentity(&arena->manifest,result->manifest_sha256);
 }
 
-static SparkStatus SparkWeightdPreloadSpine(SparkWeightdServer *server,
-    SparkWeightdArena *arena,int32_t fd);
+static SparkStatus SparkWeightdPreloadSpine(SparkWeightdServer *server, SparkWeightdArena *arena,int32_t fd);
 static SparkStatus SparkWeightdArenaChunkEnsure(SparkWeightdServer *server,
     SparkWeightdArena *arena,uint32_t first_chunk,uint32_t last_chunk);
-static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
-    SparkWeightdConnection *connection,
-    const SparkWeightdIpcAttachLazy *request,
-    SparkWeightdIpcAttachLazyResult *result,
-    uint32_t share_only)
+static void SparkWeightdServerAttachLazy(SparkWeightdServer *server, SparkWeightdConnection *connection,
+    const SparkWeightdIpcAttachLazy *request, SparkWeightdIpcAttachLazyResult *result, uint32_t share_only)
 {
     SparkWeightdIdentity identity = request->identity;
     SparkWeightdArena *arena;
@@ -1944,32 +1508,24 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
     result->arena_count = server->arena_count;
 
     status = SparkWeightdIdentityPrepare(&identity);
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         result->status = (uint32_t)status;
         return;
     }
-    if (SparkWeightdStringBounded(request->pack_path,
-            SPARK_WEIGHTD_PATH_BYTES) != SPARK_STATUS_OK ||
-        request->expert_pool_bytes == 0ull ||
-        request->expert_pool_bytes == UINT64_MAX ||
-        request->expert_pool_bytes > server->config.device_bytes_max - server->config.kv_reserve_bytes)
-    {
+    if (SparkWeightdStringBounded(request->pack_path, SPARK_WEIGHTD_PATH_BYTES) != SPARK_STATUS_OK ||
+        request->expert_pool_bytes == 0ull || request->expert_pool_bytes == UINT64_MAX ||
+        request->expert_pool_bytes > server->config.device_bytes_max - server->config.kv_reserve_bytes) {
         result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
         return;
     }
 
-    if (stat(request->pack_path, &pack_stat) != 0 ||
-        pack_stat.st_size < 0 ||
-        (uint64_t)pack_stat.st_size != identity.arena_bytes)
-    {
+    if (stat(request->pack_path, &pack_stat) != 0 || pack_stat.st_size < 0 ||
+        (uint64_t)pack_stat.st_size != identity.arena_bytes) {
         result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
         return;
     }
-    status = SparkWeightdExpertManifestLoad(request->pack_path,
-        identity.arena_bytes, &manifest, &entries, &expert_count);
-    if (status != SPARK_STATUS_OK)
-    {
+    status = SparkWeightdExpertManifestLoad(request->pack_path, identity.arena_bytes, &manifest, &entries, &expert_count);
+    if (status != SPARK_STATUS_OK) {
         fprintf(stderr,"weightd lazy attach rejected: %s.experts status=%s; generate the model-specific expert manifest before loading\n",
             request->pack_path,SparkStatusToString(status));
         result->status = (uint32_t)status;
@@ -1977,8 +1533,7 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
     }
 
     arena = SparkWeightdServerFindArena(server, &identity);
-    if (arena == 0 && share_only != 0u)
-    {
+    if (arena == 0 && share_only != 0u) {
         fprintf(stderr,"weightd shared attach refused: no resident arena for model=%s revision=%s pack_sha256=%s; a share-only lane never loads its own copy\n",
             identity.model,identity.revision,identity.pack_sha256);
         free(entries);
@@ -1986,28 +1541,23 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
         result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
         return;
     }
-    if (arena != 0 && share_only == 0u && arena->lazy != 0u &&
-        request->expert_pool_bytes != arena->expert_pool_bytes &&
-        arena->refcount == 0u && SparkWeightdArenaHasLeases(arena) == 0u)
-    {
+    if (arena != 0 && share_only == 0u && arena->lazy != 0u && request->expert_pool_bytes != arena->expert_pool_bytes &&
+        arena->refcount == 0u && SparkWeightdArenaHasLeases(arena) == 0u) {
         fprintf(stderr,"weightd lazy attach replacing unreferenced arena: model=%s gen=%llu pool %llu -> %llu\n",
             identity.model,(unsigned long long)arena->generation,
             (unsigned long long)arena->expert_pool_bytes,(unsigned long long)request->expert_pool_bytes);
         SparkWeightdServerFreeArenaSlot(server,(uint32_t)(arena - server->arenas));
         arena = 0;
     }
-    if (arena != 0)
-    {
+    if (arena != 0) {
         free(entries);
         status = arena->lazy != 0u && arena->manifest.range_count == manifest.range_count && memcmp(arena->manifest.ranges,manifest.ranges,(manifest.range_count * sizeof(*manifest.ranges))) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_HASH_MISMATCH;
         SparkWeightdManifestDestroy(&manifest);
-        if ( status != SPARK_STATUS_OK )
-        {
+        if ( status != SPARK_STATUS_OK ) {
             result->status = status;
             return;
         }
-        if (request->expert_pool_bytes != arena->expert_pool_bytes)
-        {
+        if (request->expert_pool_bytes != arena->expert_pool_bytes) {
             fprintf(stderr,"weightd lazy attach rejected: model=%s pack_sha256=%s matches arena generation %llu but expert_pool_bytes %llu != the arena's %llu\n",
                 identity.model,identity.pack_sha256,(unsigned long long)arena->generation,
                 (unsigned long long)request->expert_pool_bytes,(unsigned long long)arena->expert_pool_bytes);
@@ -2016,9 +1566,7 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
         }
         slot = (uint32_t)(arena - server->arenas);
         status = SparkWeightdServerAttachRegister(server, connection, slot);
-        if (status == SPARK_STATUS_OK && arena->slot_handles != 0 &&
-            arena->live_slot_count < arena->slot_count)
-        {
+        if (status == SPARK_STATUS_OK && arena->slot_handles != 0 && arena->live_slot_count < arena->slot_count) {
             uint64_t generation = arena->generation;
             uint32_t index;
             SparkWeightdServerReclaimCold(server,
@@ -2042,16 +1590,13 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
     }
 
     pack_fd = open(request->pack_path, O_RDONLY | O_CLOEXEC);
-    status = pack_fd < 0 || fstat(pack_fd, &pack_stat) != 0 ||
-        S_ISREG(pack_stat.st_mode) == 0 ||
+    status = pack_fd < 0 || fstat(pack_fd, &pack_stat) != 0 || S_ISREG(pack_stat.st_mode) == 0 ||
         (uint64_t)pack_stat.st_size != identity.arena_bytes
         ? SPARK_STATUS_IO_ERROR
         : (request->expert_pool_bytes > identity.arena_bytes
             ? SPARK_STATUS_OK
-            : SparkWeightdPackVerifiedLoad(server, request->pack_path, pack_fd,
-                &identity, 0, 0, 0, &pack_stat, 0));
-    if (status != SPARK_STATUS_OK)
-    {
+            : SparkWeightdPackVerifiedLoad(server, request->pack_path, pack_fd, &identity, 0, 0, 0, &pack_stat, 0));
+    if (status != SPARK_STATUS_OK) {
         if (pack_fd >= 0)
             (void)close(pack_fd);
         free(entries);
@@ -2062,8 +1607,7 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
 
     SparkWeightdServerReclaimCold(server, request->expert_pool_bytes);
     SparkWeightdServerReclaimArenaSlot(server);
-    if (server->arena_count >= SPARK_WEIGHTD_ARENA_COUNT_MAX)
-    {
+    if (server->arena_count >= SPARK_WEIGHTD_ARENA_COUNT_MAX) {
         fprintf(stderr,"weightd lazy attach refused: model=%s finds all %u arenas held by attached or leased packs\n",
             identity.model,SPARK_WEIGHTD_ARENA_COUNT_MAX);
         (void)close(pack_fd);
@@ -2078,9 +1622,7 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
     slot = server->arena_count;
     memset(&server->arenas[slot], 0, sizeof(server->arenas[slot]));
     server->arenas[slot].identity = identity;
-    if (SparkWeightdVmmReserve(identity.arena_bytes,
-            &server->arenas[slot]) != SPARK_STATUS_OK)
-    {
+    if (SparkWeightdVmmReserve(identity.arena_bytes, &server->arenas[slot]) != SPARK_STATUS_OK) {
         (void)close(pack_fd);
         memset(&server->arenas[slot], 0, sizeof(server->arenas[slot]));
         free(entries);
@@ -2094,15 +1636,13 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
     server->arenas[slot].manifest = manifest;
     server->arenas[slot].expert_count = expert_count;
     server->arenas[slot].pack_stat = pack_stat;
-    memcpy(server->arenas[slot].pack_path, request->pack_path,
-        strlen(request->pack_path) + 1u);
+    memcpy(server->arenas[slot].pack_path, request->pack_path, strlen(request->pack_path) + 1u);
     server->next_arena_generation++;
     server->arenas[slot].generation = server->next_arena_generation;
     server->arena_count++;
     arena = &server->arenas[slot];
     status = SparkWeightdLoadRecordedWorkingSet(arena);
-    if ( status != SPARK_STATUS_OK )
-    {
+    if ( status != SPARK_STATUS_OK ) {
         (void)close(pack_fd);
         SparkWeightdServerFreeArenaSlot(server,slot);
         result->status = (uint32_t)status;
@@ -2112,8 +1652,7 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
     arena->needed_chunks = calloc(arena->chunk_count,1u);
     arena->created_chunks = calloc(arena->chunk_count,1u);
     status = SparkWeightdLeaseTableCreate(&arena->manifest,&arena->leases);
-    if ( status != SPARK_STATUS_OK || arena->needed_chunks == 0 || arena->created_chunks == 0 )
-    {
+    if ( status != SPARK_STATUS_OK || arena->needed_chunks == 0 || arena->created_chunks == 0 ) {
         (void)close(pack_fd);
         SparkWeightdServerFreeArenaSlot(server,slot);
         result->status = SPARK_STATUS_CAPACITY_EXCEEDED;
@@ -2126,15 +1665,13 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
         status = SparkWeightdPremapPool(server,arena);
         if (status == SPARK_STATUS_OK && arena->pool_export_handle != 0)
             status = SparkWeightdPackVerifiedLoad(server, request->pack_path, pack_fd,
-                &identity, 0, &arena->manifest, (uint8_t *)arena->device_base,
-                &pack_stat, &fused_spine);
+                &identity, 0, &arena->manifest, (uint8_t *)arena->device_base, &pack_stat, &fused_spine);
         if (status == SPARK_STATUS_OK && arena->pool_export_handle != 0 && fused_spine == 0u)
             status = SparkWeightdPreloadSpine(server,arena,pack_fd);
         if (status == SPARK_STATUS_OK && (fstat(pack_fd,&preloaded) != 0 || SparkWeightdPackStatSame(&pack_stat,&preloaded) == 0))
             status = SPARK_STATUS_HASH_MISMATCH;
         (void)close(pack_fd);
-        if (status != SPARK_STATUS_OK)
-        {
+        if (status != SPARK_STATUS_OK) {
             SparkWeightdServerFreeArenaSlot(server,slot);
             result->status = (uint32_t)status;
             result->resident_bytes = server->resident_bytes;
@@ -2145,8 +1682,7 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
     arena->preload_chunk_bytes = arena->pool_committed_bytes;
 
     status = SparkWeightdServerAttachRegister(server, connection, slot);
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         SparkWeightdServerFreeArenaSlot(server, slot);
         result->status = (uint32_t)status;
         result->resident_bytes = server->resident_bytes;
@@ -2154,10 +1690,8 @@ static void SparkWeightdServerAttachLazy(SparkWeightdServer *server,
         return;
     }
     SparkWeightdFillAttachLazyResult(server,connection,&server->arenas[slot],1u,result);
-    printf("weightd lazy-attach model=%s experts=%u arena=%llu pool=%llu\n",
-        identity.model, expert_count,
-        (unsigned long long)identity.arena_bytes,
-        (unsigned long long)request->expert_pool_bytes);
+    printf("weightd lazy-attach model=%s experts=%u arena=%llu pool=%llu\n", identity.model, expert_count,
+        (unsigned long long)identity.arena_bytes, (unsigned long long)request->expert_pool_bytes);
     fflush(stdout);
 }
 
@@ -2166,16 +1700,13 @@ static SparkStatus SparkWeightdSpinePaceServer(void *context,uint64_t bytes)
     return(SparkWeightdServerPace(context,bytes));
 }
 
-static SparkStatus SparkWeightdPreloadSpine(SparkWeightdServer *server,
-    SparkWeightdArena *arena,int32_t fd)
+static SparkStatus SparkWeightdPreloadSpine(SparkWeightdServer *server, SparkWeightdArena *arena,int32_t fd)
 {
     const SparkWeightdSpan *span;
     uint32_t first_chunk,last_chunk,chunk,index;
     uint64_t missing = 0u;
-    if (arena->manifest.spine_count == 0u)
-        return(SPARK_STATUS_OK);
-    for ( index = 0u; arena->slot_handles == 0 && index < arena->manifest.spine_count; index++ )
-    {
+    if (arena->manifest.spine_count == 0u) return(SPARK_STATUS_OK);
+    for ( index = 0u; arena->slot_handles == 0 && index < arena->manifest.spine_count; index++ ) {
         span = &arena->manifest.spine[index];
         first_chunk = (uint32_t)(span->offset / arena->chunk_bytes);
         last_chunk = (uint32_t)((span->offset + span->bytes - 1u) / arena->chunk_bytes);
@@ -2183,61 +1714,43 @@ static SparkStatus SparkWeightdPreloadSpine(SparkWeightdServer *server,
             if ( arena->chunk_handles[chunk] == 0 )
                 missing += arena->chunk_bytes;
     }
-    if ( missing != 0u )
-    {
+    if ( missing != 0u ) {
         SparkStatus admit = SparkWeightdNodeMemoryAdmit(server->meminfo_path,missing,"weight spine",arena->identity.model);
-        if ( admit != SPARK_STATUS_OK )
-            SPARK_RETURN(admit);
+        if ( admit != SPARK_STATUS_OK ) SPARK_RETURN(admit);
     }
-    for ( index = 0u; index < arena->manifest.spine_count; index++ )
-    {
+    for ( index = 0u; index < arena->manifest.spine_count; index++ ) {
         span = &arena->manifest.spine[index];
         first_chunk = (uint32_t)(span->offset / arena->chunk_bytes);
-        last_chunk = (uint32_t)((span->offset + span->bytes - 1u) /
-            arena->chunk_bytes);
-        for ( chunk = first_chunk; chunk <= last_chunk; chunk++ )
-        {
-            if ( arena->chunk_handles[chunk] == 0 )
-            {
+        last_chunk = (uint32_t)((span->offset + span->bytes - 1u) / arena->chunk_bytes);
+        for ( chunk = first_chunk; chunk <= last_chunk; chunk++ ) {
+            if ( arena->chunk_handles[chunk] == 0 ) {
                 SparkStatus chunk_status;
-                chunk_status = SparkWeightdArenaChunkEnsure(server,arena,
-                    chunk,chunk);
-                if ( chunk_status != SPARK_STATUS_OK )
-                    SPARK_RETURN(chunk_status);
+                chunk_status = SparkWeightdArenaChunkEnsure(server,arena, chunk,chunk);
+                if ( chunk_status != SPARK_STATUS_OK ) SPARK_RETURN(chunk_status);
             }
         }
     }
     return(SparkWeightdSpinePreload(fd,&arena->manifest,arena->device_base,SparkWeightdSpinePaceServer,server));
 }
 
-static SparkStatus SparkWeightdArenaChunkEnsure(SparkWeightdServer *server,SparkWeightdArena *arena,
-    uint32_t first_chunk,
+static SparkStatus SparkWeightdArenaChunkEnsure(SparkWeightdServer *server,SparkWeightdArena *arena, uint32_t first_chunk,
     uint32_t last_chunk)
 {
     SparkDeviceAddress base = (SparkDeviceAddress)(uintptr_t)arena->device_base;
     uint32_t index;
 
-    if (SparkWeightdDeviceOpen() != SPARK_STATUS_OK)
-    {
-        SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-    }
-    for (index = first_chunk; index <= last_chunk; index++)
-    {
-        if (arena->chunk_handles[index] == 0 && arena->slot_handles != 0)
-        {
+    if (SparkWeightdDeviceOpen() != SPARK_STATUS_OK) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+    for (index = first_chunk; index <= last_chunk; index++) {
+        if (arena->chunk_handles[index] == 0 && arena->slot_handles != 0) {
             uint32_t pool_slot;
-            if (arena->free_slot_count == 0u)
-            {
-                fprintf(stderr,"WD-CHUNK-FAIL no free pool slot idx=%u slots=%u\n",
-                    (unsigned)index,arena->slot_count);
+            if (arena->free_slot_count == 0u) {
+                fprintf(stderr,"WD-CHUNK-FAIL no free pool slot idx=%u slots=%u\n", (unsigned)index,arena->slot_count);
                 SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
             }
             pool_slot = arena->free_slots[arena->free_slot_count - 1u];
-            if (SparkDeviceMemoryMap(base + (SparkDeviceAddress)index * arena->chunk_bytes,
-                    arena->chunk_bytes,
+            if (SparkDeviceMemoryMap(base + (SparkDeviceAddress)index * arena->chunk_bytes, arena->chunk_bytes,
                     SparkWeightdMemoryOf(arena->slot_handles[pool_slot]), 0u,
-                    SPARK_WEIGHTD_DEVICE_READ_WRITE) != SPARK_STATUS_OK)
-            {
+                    SPARK_WEIGHTD_DEVICE_READ_WRITE) != SPARK_STATUS_OK) {
                 fprintf(stderr,"WD-CHUNK-FAIL map idx=%u slot=%u\n",(unsigned)index,pool_slot);
                 SPARK_FAIL(SPARK_STATUS_IO_ERROR);
             }
@@ -2246,23 +1759,18 @@ static SparkStatus SparkWeightdArenaChunkEnsure(SparkWeightdServer *server,Spark
             arena->chunk_slots[index] = pool_slot;
             arena->pool_committed_bytes += arena->chunk_bytes;
             arena->created_chunks[index] = 1u;
-        }
-        else if (arena->chunk_handles[index] == 0)
-        {
+        } else if (arena->chunk_handles[index] == 0) {
             SparkDeviceMemoryHandle handle = 0u;
             if (server->resident_bytes > SparkWeightdArenaCeiling(server) ||
                 arena->chunk_bytes > SparkWeightdArenaCeiling(server) - server->resident_bytes)
                 SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-            if (SparkDeviceMemoryCreate(&handle, arena->chunk_bytes,
-                    "weightd arena chunk") != SPARK_STATUS_OK)
-            {
+            if (SparkDeviceMemoryCreate(&handle, arena->chunk_bytes, "weightd arena chunk") != SPARK_STATUS_OK) {
                 fprintf(stderr,"WD-CHUNK-FAIL create idx=%u bytes=%llu\n",
                     (unsigned)index,(unsigned long long)arena->chunk_bytes);
                 SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
             }
             if (SparkDeviceMemoryMap(base + (SparkDeviceAddress)index * arena->chunk_bytes,
-                    arena->chunk_bytes, handle, 0u, SPARK_WEIGHTD_DEVICE_READ_WRITE) != SPARK_STATUS_OK)
-            {
+                    arena->chunk_bytes, handle, 0u, SPARK_WEIGHTD_DEVICE_READ_WRITE) != SPARK_STATUS_OK) {
                 (void)SparkDeviceMemoryRelease(handle);
                 fprintf(stderr,"WD-CHUNK-FAIL map idx=%u bytes=%llu\n",
                     (unsigned)index,(unsigned long long)arena->chunk_bytes);
@@ -2280,8 +1788,7 @@ static SparkStatus SparkWeightdArenaChunkEnsure(SparkWeightdServer *server,Spark
 static SparkWeightdArena *SparkWeightdAttachedArena(SparkWeightdServer *server,SparkWeightdConnection *connection,uint64_t generation)
 {
 	uint32_t i,slot;
-	for (i=0u; i<connection->attach_count; i++)
-	{
+	for (i=0u; i<connection->attach_count; i++) {
 		slot = connection->attaches[i].arena_slot;
 		if ( connection->attaches[i].arena_generation == generation && slot < server->arena_count && server->arenas[slot].generation == generation )
 			return(&server->arenas[slot]);
@@ -2294,8 +1801,7 @@ static void SparkWeightdMarkGroupChunks(SparkWeightdArena *arena,uint32_t group_
 	const SparkWeightdRangeGroup *group = &arena->manifest.groups[group_index];
 	const SparkWeightdRange *range;
 	uint32_t i,first,last;
-	for (i=0u; i<group->range_count; i++)
-	{
+	for (i=0u; i<group->range_count; i++) {
 		range = &arena->manifest.ranges[group->first_range + i];
 		first = (uint32_t)(range->offset / arena->chunk_bytes);
 		last = (uint32_t)((range->offset + range->bytes - 1u) / arena->chunk_bytes);
@@ -2305,16 +1811,12 @@ static void SparkWeightdMarkGroupChunks(SparkWeightdArena *arena,uint32_t group_
 
 static SparkStatus SparkWeightdFreeChunk(SparkWeightdServer *server,SparkWeightdArena *arena,uint32_t index)
 {
-	if ( arena->pool_export_handle != 0 &&
-	     arena->chunk_handles[index] == arena->pool_export_handle )
+	if ( arena->pool_export_handle != 0 && arena->chunk_handles[index] == arena->pool_export_handle )
 		return(SPARK_STATUS_OK);
 	SparkDeviceAddress base = (SparkDeviceAddress)(uintptr_t)arena->device_base;
-	if ( arena->chunk_handles[index] == 0 )
-		return(SPARK_STATUS_OK);
-	if ( arena->slot_handles != 0 )
-	{
-		if ( arena->chunk_slots[index] >= arena->slot_count || SparkDeviceMemoryUnmap(base + ((SparkDeviceAddress)index * arena->chunk_bytes),arena->chunk_bytes) != SPARK_STATUS_OK )
-		{
+	if ( arena->chunk_handles[index] == 0 ) return(SPARK_STATUS_OK);
+	if ( arena->slot_handles != 0 ) {
+		if ( arena->chunk_slots[index] >= arena->slot_count || SparkDeviceMemoryUnmap(base + ((SparkDeviceAddress)index * arena->chunk_bytes),arena->chunk_bytes) != SPARK_STATUS_OK ) {
 			arena->failure_status = SPARK_STATUS_IO_ERROR;
 			return(SPARK_STATUS_IO_ERROR);
 		}
@@ -2324,8 +1826,7 @@ static SparkStatus SparkWeightdFreeChunk(SparkWeightdServer *server,SparkWeightd
 		arena->pool_committed_bytes -= arena->chunk_bytes;
 		return(SPARK_STATUS_OK);
 	}
-	if ( SparkDeviceMemoryUnmap(base + ((SparkDeviceAddress)index * arena->chunk_bytes),arena->chunk_bytes) != SPARK_STATUS_OK || SparkDeviceMemoryRelease(SparkWeightdMemoryOf(arena->chunk_handles[index])) != SPARK_STATUS_OK )
-	{
+	if ( SparkDeviceMemoryUnmap(base + ((SparkDeviceAddress)index * arena->chunk_bytes),arena->chunk_bytes) != SPARK_STATUS_OK || SparkDeviceMemoryRelease(SparkWeightdMemoryOf(arena->chunk_handles[index])) != SPARK_STATUS_OK ) {
 		arena->failure_status = SPARK_STATUS_IO_ERROR;
 		return(SPARK_STATUS_IO_ERROR);
 	}
@@ -2341,23 +1842,17 @@ static SparkStatus SparkWeightdEvictGroup(SparkWeightdServer *server,SparkWeight
 	const SparkWeightdRange *range;
 	uint32_t i,j,first,last;
 	SparkStatus status;
-	if ( arena->pool_export_handle != 0 )
-		return(SPARK_STATUS_BUSY);
-	if ( arena->leases->pins[group_index] != 0u )
-		return(SPARK_STATUS_BUSY);
-	for (i=0u; i<group->range_count; i++)
-	{
+	if ( arena->pool_export_handle != 0 ) return(SPARK_STATUS_BUSY);
+	if ( arena->leases->pins[group_index] != 0u ) return(SPARK_STATUS_BUSY);
+	for (i=0u; i<group->range_count; i++) {
 		range = &arena->manifest.ranges[group->first_range + i];
 		first = (uint32_t)(range->offset / arena->chunk_bytes);
 		last = (uint32_t)((range->offset + range->bytes - 1u) / arena->chunk_bytes);
-		for (j=first; j<=last; j++)
-		{
+		for (j=first; j<=last; j++) {
 			arena->chunk_refs[j]--;
-			if ( arena->chunk_refs[j] == 0u )
-			{
+			if ( arena->chunk_refs[j] == 0u ) {
 				status = SparkWeightdFreeChunk(server,arena,j);
-				if ( status != SPARK_STATUS_OK )
-					SPARK_RETURN(status);
+				if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 			}
 		}
 		arena->expert_present_bytes -= range->bytes;
@@ -2407,13 +1902,11 @@ static SparkStatus SparkWeightdAcquireBudget(SparkWeightdServer *server,SparkWei
 	for (i=0u; i<arena->chunk_count; i++)
 		if ( arena->needed_chunks[i] != 0u )
 			retained += arena->chunk_bytes;
-	if ( retained > budget || other > SparkWeightdArenaCeiling(server) || retained > (SparkWeightdArenaCeiling(server) - other) )
-	{
+	if ( retained > budget || other > SparkWeightdArenaCeiling(server) || retained > (SparkWeightdArenaCeiling(server) - other) ) {
 		SparkWeightdLogMemoryHolders(server,arena,"budget",retained);
 		return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	for (;;)
-	{
+	for (;;) {
 		bytes = SparkWeightdAcquisitionBytes(arena);
 		if ( (bytes <= arena->preload_chunk_bytes ||
 		    bytes - arena->preload_chunk_bytes <= arena->expert_pool_bytes) && bytes <= (SparkWeightdArenaCeiling(server) - other) )
@@ -2421,22 +1914,18 @@ static SparkStatus SparkWeightdAcquireBudget(SparkWeightdServer *server,SparkWei
 		victim = arena->manifest.group_count;
 		oldest = UINT64_MAX;
 		for (i=0u; i<arena->manifest.group_count; i++)
-			if ( arena->experts[i].present != 0u && arena->leases->pins[i] == 0u && (victim == arena->manifest.group_count || arena->experts[i].last_use_ns < oldest) )
-			{
+			if ( arena->experts[i].present != 0u && arena->leases->pins[i] == 0u && (victim == arena->manifest.group_count || arena->experts[i].last_use_ns < oldest) ) {
 				victim = i;
 				oldest = arena->experts[i].last_use_ns;
 			}
-		if ( victim == arena->manifest.group_count )
-		{
+		if ( victim == arena->manifest.group_count ) {
 			SparkWeightdLogMemoryHolders(server,arena,"no_victim",bytes);
 			return(SPARK_STATUS_CAPACITY_EXCEEDED);
 		}
 		status = SparkWeightdEvictGroup(server,arena,victim);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_RETURN(status);
+		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	}
 }
-
 
 static SparkStatus SparkWeightdLoadRangeFromStaging(SparkWeightdArena *arena,
 	const SparkWeightdRange *range,const uint8_t *staging,uint64_t staging_base)
@@ -2448,20 +1937,16 @@ static SparkStatus SparkWeightdLoadRangeFromStaging(SparkWeightdArena *arena,
 	SparkCk128Initialize(&context);
 	SparkCk128Update(&context,source,(size_t)range->bytes);
 	SparkCk128Finalize(&context,digest);
-	if ( memcmp(digest,range->digest,sizeof(digest)) != 0 )
-		return(SPARK_STATUS_HASH_MISMATCH);
-	if ( SparkWeightdDeviceWrite((uint8_t *)arena->device_base + range->offset,source,range->bytes) != SPARK_STATUS_OK )
-	{
-		fprintf(stderr,"WD-LOADRANGE-FAIL write dst_off=%llu bytes=%llu gpu=%s\n",
-			(unsigned long long)range->offset,
+	if ( memcmp(digest,range->digest,sizeof(digest)) != 0 ) return(SPARK_STATUS_HASH_MISMATCH);
+	if ( SparkWeightdDeviceWrite((uint8_t *)arena->device_base + range->offset,source,range->bytes) != SPARK_STATUS_OK ) {
+		fprintf(stderr,"WD-LOADRANGE-FAIL write dst_off=%llu bytes=%llu gpu=%s\n", (unsigned long long)range->offset,
 			(unsigned long long)range->bytes,SparkGpuGetErrorString(SparkGpuGetLastError()));
 		return(SPARK_STATUS_IO_ERROR);
 	}
 	return(SPARK_STATUS_OK);
 }
 
-typedef struct SparkWeightdLeaseSink
-{
+typedef struct SparkWeightdLeaseSink {
 	SparkWeightdServer *server;
 	SparkWeightdArena *arena;
 	const SparkWeightdRange **ranges;
@@ -2469,8 +1954,7 @@ typedef struct SparkWeightdLeaseSink
 	SparkCk128Context context;
 } SparkWeightdLeaseSink;
 
-typedef struct SparkWeightdLoadWork
-{
+typedef struct SparkWeightdLoadWork {
 	SparkWeightdServer *server;
 	SparkWeightdArena *arena;
 	SparkWeightdDirect *direct;
@@ -2498,25 +1982,21 @@ static SparkStatus SparkWeightdLeaseSinkRange(void *context,uint32_t span_index,
 	pthread_mutex_lock(sink->pace);
 	paced = SparkWeightdServerPace(sink->server,bytes);
 	pthread_mutex_unlock(sink->pace);
-	if ( paced != SPARK_STATUS_OK )
-		SPARK_RETURN(paced);
+	if ( paced != SPARK_STATUS_OK ) SPARK_RETURN(paced);
 	if ( span_offset == 0u && bytes == range->bytes )
 		return(SparkWeightdLoadRangeFromStaging(sink->arena,range,data,range->offset));
 	if ( span_offset == 0u )
 		SparkCk128Initialize(&sink->context);
 	SparkCk128Update(&sink->context,data,(size_t)bytes);
-	if ( SparkWeightdDeviceWrite((uint8_t *)sink->arena->device_base + range->offset + span_offset,data,bytes) != SPARK_STATUS_OK )
-	{
+	if ( SparkWeightdDeviceWrite((uint8_t *)sink->arena->device_base + range->offset + span_offset,data,bytes) != SPARK_STATUS_OK ) {
 		fprintf(stderr,"WD-LOADRANGE-FAIL write dst_off=%llu bytes=%llu gpu=%s\n",
 			(unsigned long long)(range->offset + span_offset),
 			(unsigned long long)bytes,SparkGpuGetErrorString(SparkGpuGetLastError()));
 		return(SPARK_STATUS_IO_ERROR);
 	}
-	if ( span_offset + bytes == range->bytes )
-	{
+	if ( span_offset + bytes == range->bytes ) {
 		SparkCk128Finalize(&sink->context,digest);
-		if ( memcmp(digest,range->digest,sizeof(digest)) != 0 )
-			return(SPARK_STATUS_HASH_MISMATCH);
+		if ( memcmp(digest,range->digest,sizeof(digest)) != 0 ) return(SPARK_STATUS_HASH_MISMATCH);
 	}
 	return(SPARK_STATUS_OK);
 }
@@ -2527,13 +2007,11 @@ static void *SparkWeightdLoadWorker(void *context)
 	SparkWeightdDirectSpan *spans = calloc(work->count,sizeof(*spans));
 	SparkWeightdLeaseSink sink;
 	uint32_t i;
-	if ( spans == 0 )
-	{
+	if ( spans == 0 ) {
 		work->status = SPARK_STATUS_CAPACITY_EXCEEDED;
 		return(0);
 	}
-	for (i=0u; i<work->count; i++)
-	{
+	for (i=0u; i<work->count; i++) {
 		spans[i].offset = work->ranges[i]->offset;
 		spans[i].bytes = work->ranges[i]->bytes;
 	}
@@ -2555,8 +2033,7 @@ static SparkStatus SparkWeightdLoadRanges(SparkWeightdServer *server,SparkWeight
 	uint64_t total = 0u,share,taken = 0u;
 	uint32_t i,first = 0u,workers,used = 0u,launched = 0u;
 	SparkStatus status = SPARK_STATUS_OK;
-	if ( count == 0u )
-		return(SPARK_STATUS_OK);
+	if ( count == 0u ) return(SPARK_STATUS_OK);
 	qsort(ranges,count,sizeof(*ranges),SparkWeightdCompareRangeOffset);
 	for (i=0u; i<count; i++)
 		total += ranges[i]->bytes;
@@ -2566,22 +2043,17 @@ static SparkStatus SparkWeightdLoadRanges(SparkWeightdServer *server,SparkWeight
 	for (i=0u; i<workers && status == SPARK_STATUS_OK; i++)
 		if ( arena->direct[i] == 0 )
 			status = SparkWeightdDirectCreate(SPARK_WEIGHTD_DIRECT_BLOCK_BYTES,SPARK_WEIGHTD_DIRECT_READERS,&arena->direct[i]);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
-	for (i=0u; i<count && used < workers; i++)
-	{
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	for (i=0u; i<count && used < workers; i++) {
 		taken += ranges[i]->bytes;
-		if ( taken >= share * (used + 1u) || i + 1u == count )
-		{
+		if ( taken >= share * (used + 1u) || i + 1u == count ) {
 			works[used] = (SparkWeightdLoadWork){server,arena,arena->direct[used],&pace,&ranges[first],i + 1u - first,fd,is_direct,SPARK_STATUS_OK};
 			first = i + 1u;
 			used++;
 		}
 	}
-	for (i=1u; i<used; i++)
-	{
-		if ( pthread_create(&threads[launched],0,SparkWeightdLoadWorker,&works[i]) != 0 )
-			break;
+	for (i=1u; i<used; i++) {
+		if ( pthread_create(&threads[launched],0,SparkWeightdLoadWorker,&works[i]) != 0 ) break;
 		launched++;
 	}
 	(void)SparkWeightdLoadWorker(&works[0]);
@@ -2607,24 +2079,19 @@ static SparkStatus SparkWeightdLoadLease(SparkWeightdServer *server,SparkWeightd
 	for (i=0u; i<lease->count; i++)
 		if ( arena->experts[lease->groups[i]].present == 0u )
 			count += arena->manifest.groups[lease->groups[i]].range_count;
-	if ( count == 0u )
-		return(SPARK_STATUS_OK);
+	if ( count == 0u ) return(SPARK_STATUS_OK);
 	ranges = calloc(count,sizeof(*ranges));
-	if ( ranges == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( ranges == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	count = 0u;
-	for (i=0u; i<lease->count; i++)
-	{
-		if ( arena->experts[lease->groups[i]].present != 0u )
-			continue;
+	for (i=0u; i<lease->count; i++) {
+		if ( arena->experts[lease->groups[i]].present != 0u ) continue;
 		group = &arena->manifest.groups[lease->groups[i]];
 		for (j=0u; j<group->range_count; j++)
 			ranges[count++] = &arena->manifest.ranges[group->first_range + j];
 	}
 	status = SparkWeightdLoadRanges(server,arena,fd,is_direct,ranges,count);
 	free(ranges);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( fstat(fd,&info) != 0 || info.st_size != arena->pack_stat.st_size || SparkWeightdPackMtimeNs(&info) != SparkWeightdPackMtimeNs(&arena->pack_stat) )
 		return(SPARK_STATUS_HASH_MISMATCH);
 	return(SPARK_STATUS_OK);
@@ -2637,15 +2104,12 @@ static void SparkWeightdCommitLease(SparkWeightdArena *arena,const SparkWeightdL
 	uint32_t i,j,k,first,last,index;
 	uint64_t now = SparkMonotonicNs();
 	arena->last_use_ns = now;
-	for (i=0u; i<lease->count; i++)
-	{
+	for (i=0u; i<lease->count; i++) {
 		index = lease->groups[i];
 		arena->experts[index].last_use_ns = now;
-		if ( arena->experts[index].present != 0u )
-			continue;
+		if ( arena->experts[index].present != 0u ) continue;
 		group = &arena->manifest.groups[index];
-		for (j=0u; j<group->range_count; j++)
-		{
+		for (j=0u; j<group->range_count; j++) {
 			range = &arena->manifest.ranges[group->first_range + j];
 			first = (uint32_t)(range->offset / arena->chunk_bytes);
 			last = (uint32_t)((range->offset + range->bytes - 1u) / arena->chunk_bytes);
@@ -2661,8 +2125,7 @@ static uint32_t SparkWeightdLeasePresent(const SparkWeightdArena *arena,const Sp
 {
 	uint32_t i;
 	for (i=0u; i<lease->count; i++)
-		if ( arena->experts[lease->groups[i]].present == 0u )
-			return(0u);
+		if ( arena->experts[lease->groups[i]].present == 0u ) return(0u);
 	return(1u);
 }
 
@@ -2673,45 +2136,38 @@ static SparkStatus SparkWeightdAcquireLoad(SparkWeightdServer *server,SparkWeigh
 	SparkStatus status;
 	memset(arena->created_chunks,0,arena->chunk_count);
 	status = SparkWeightdAcquireBudget(server,arena);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		fprintf(stderr,"ACQUIRE-LOAD-STAGE stage=budget status=%u\n",(unsigned)status);
 		SPARK_RETURN(status);
 	}
-	if ( arena->slot_handles == 0 )
-	{
+	if ( arena->slot_handles == 0 ) {
 		uint64_t missing = 0u;
 		for (i=0u; i<arena->chunk_count; i++)
 			if ( arena->needed_chunks[i] != 0u && arena->chunk_handles[i] == 0 )
 				missing += arena->chunk_bytes;
 		status = missing != 0u ? SparkWeightdNodeMemoryAdmit(server->meminfo_path,missing,"expert chunks",arena->identity.model) : SPARK_STATUS_OK;
-		if ( status != SPARK_STATUS_OK )
-		{
+		if ( status != SPARK_STATUS_OK ) {
 			fprintf(stderr,"ACQUIRE-LOAD-STAGE stage=node_memory status=%u\n",(unsigned)status);
 			SPARK_RETURN(status);
 		}
 	}
 	for (i=0u; i<arena->chunk_count; i++)
-		if ( arena->needed_chunks[i] != 0u && arena->chunk_handles[i] == 0 )
-		{
+		if ( arena->needed_chunks[i] != 0u && arena->chunk_handles[i] == 0 ) {
 			status = SparkWeightdArenaChunkEnsure(server,arena,i,i);
-			if ( status != SPARK_STATUS_OK )
-			{
+			if ( status != SPARK_STATUS_OK ) {
 				fprintf(stderr,"ACQUIRE-LOAD-STAGE stage=chunk_ensure index=%u status=%u\n",i,(unsigned)status);
 				SPARK_RETURN(status);
 			}
 		}
 	fd = SparkWeightdDirectOpen(arena->pack_path,&is_direct);
-	if ( fd < 0 )
-	{
+	if ( fd < 0 ) {
 		fprintf(stderr,"ACQUIRE-LOAD-STAGE stage=open_pack path=%s errno=%d\n",arena->pack_path,errno);
 		return(SPARK_STATUS_IO_ERROR);
 	}
 	status = SparkWeightdLoadLease(server,arena,fd,is_direct,lease);
 	if ( status != SPARK_STATUS_OK )
 		fprintf(stderr,"ACQUIRE-LOAD-STAGE stage=load_lease status=%u\n",(unsigned)status);
-	else if ( SparkGpuDeviceSynchronize() != SPARK_GPU_SUCCESS )
-	{
+	else if ( SparkGpuDeviceSynchronize() != SPARK_GPU_SUCCESS ) {
 		fprintf(stderr,"ACQUIRE-LOAD-STAGE stage=load_complete cuda=%d\n",(int)SparkGpuGetLastError());
 		status = SPARK_STATUS_IO_ERROR;
 	}
@@ -2725,25 +2181,17 @@ static SparkStatus SparkWeightdRecordKey(SparkWeightdArena *arena,uint32_t layer
 {
 	const SparkWeightdRangeGroup *group = SparkWeightdManifestFind(&arena->manifest,layer,expert);
 	uint32_t index;
-	if ( group == 0 )
-		return SPARK_STATUS_SCHEMA_ERROR;
-	if ( arena->recorded_groups == 0 )
-	{
+	if ( group == 0 ) return SPARK_STATUS_SCHEMA_ERROR;
+	if ( arena->recorded_groups == 0 ) {
 		arena->recorded_groups = (uint8_t *)calloc(arena->manifest.group_count,1u);
-		if ( arena->recorded_groups == 0 )
-			return SPARK_STATUS_CAPACITY_EXCEEDED;
+		if ( arena->recorded_groups == 0 ) return SPARK_STATUS_CAPACITY_EXCEEDED;
 	}
 	index = (uint32_t)(group - arena->manifest.groups);
-	if ( arena->recorded_groups[index] != 0u )
-		return SPARK_STATUS_OK;
-	if ( arena->recorded_count == arena->recorded_capacity )
-	{
-		uint32_t capacity = arena->recorded_capacity != 0u ?
-			arena->recorded_capacity * 2u : 1024u;
-		uint64_t *grown = (uint64_t *)realloc(arena->recorded_keys,
-			(size_t)capacity * sizeof(*grown));
-		if ( grown == 0 )
-			return SPARK_STATUS_CAPACITY_EXCEEDED;
+	if ( arena->recorded_groups[index] != 0u ) return SPARK_STATUS_OK;
+	if ( arena->recorded_count == arena->recorded_capacity ) {
+		uint32_t capacity = arena->recorded_capacity != 0u ? arena->recorded_capacity * 2u : 1024u;
+		uint64_t *grown = (uint64_t *)realloc(arena->recorded_keys, (size_t)capacity * sizeof(*grown));
+		if ( grown == 0 ) return SPARK_STATUS_CAPACITY_EXCEEDED;
 		arena->recorded_keys = grown;
 		arena->recorded_capacity = capacity;
 	}
@@ -2754,8 +2202,7 @@ static SparkStatus SparkWeightdRecordKey(SparkWeightdArena *arena,uint32_t layer
 
 static void SparkWeightdForgetKeys(SparkWeightdArena *arena,uint32_t original_count)
 {
-	while ( arena->recorded_count > original_count )
-	{
+	while ( arena->recorded_count > original_count ) {
 		uint64_t key = arena->recorded_keys[--arena->recorded_count];
 		const SparkWeightdRangeGroup *group = SparkWeightdManifestFind(&arena->manifest,
 			(uint32_t)(key >> 32u),(uint32_t)key);
@@ -2764,34 +2211,29 @@ static void SparkWeightdForgetKeys(SparkWeightdArena *arena,uint32_t original_co
 	}
 }
 
-static SparkStatus SparkWeightdRecordWorkingSet(SparkWeightdArena *arena,
-	const SparkWeightdExpertKey *keys,uint32_t count)
+static SparkStatus SparkWeightdRecordWorkingSet(SparkWeightdArena *arena, const SparkWeightdExpertKey *keys,uint32_t count)
 {
 	char path[SPARK_WEIGHTD_PATH_BYTES + 8u],temporary[SPARK_WEIGHTD_PATH_BYTES + 16u] = {0};
 	uint32_t (*pairs)[2] = 0;
 	uint32_t i,index,original_count = arena->recorded_count;
 	SparkStatus status = SPARK_STATUS_IO_ERROR;
 	int fd = -1;
-	for (i=0u; i<count; i++)
-	{
+	for (i=0u; i<count; i++) {
 		status = SparkWeightdRecordKey(arena,keys[i].layer,keys[i].expert);
 		if ( status != SPARK_STATUS_OK )
 			goto failed;
 	}
 	status = SPARK_STATUS_IO_ERROR;
-	if ( arena->recorded_count == original_count )
-		return SPARK_STATUS_OK;
+	if ( arena->recorded_count == original_count ) return SPARK_STATUS_OK;
 	if ( snprintf(path,sizeof(path),"%s.wset",arena->pack_path) >= (int)sizeof(path) ||
 		snprintf(temporary,sizeof(temporary),"%s.XXXXXX",path) >= (int)sizeof(temporary) )
 		goto failed;
 	pairs = calloc((size_t)arena->recorded_count,sizeof(*pairs));
-	if ( pairs == 0 )
-	{
+	if ( pairs == 0 ) {
 		status = SPARK_STATUS_CAPACITY_EXCEEDED;
 		goto failed;
 	}
-	for (index=0u; index<arena->recorded_count; index++)
-	{
+	for (index=0u; index<arena->recorded_count; index++) {
 		pairs[index][0] = (uint32_t)(arena->recorded_keys[index] >> 32u);
 		pairs[index][1] = (uint32_t)arena->recorded_keys[index];
 	}
@@ -2802,8 +2244,7 @@ static SparkStatus SparkWeightdRecordWorkingSet(SparkWeightdArena *arena,
 	if ( close(fd) != 0 && status == SPARK_STATUS_OK )
 		status = SPARK_STATUS_IO_ERROR;
 	fd = -1;
-	if ( status != SPARK_STATUS_OK || rename(temporary,path) != 0 )
-	{
+	if ( status != SPARK_STATUS_OK || rename(temporary,path) != 0 ) {
 		(void)unlink(temporary);
 		status = SPARK_STATUS_IO_ERROR;
 		goto failed;
@@ -2811,8 +2252,7 @@ static SparkStatus SparkWeightdRecordWorkingSet(SparkWeightdArena *arena,
 	free(pairs);
 	return SPARK_STATUS_OK;
 failed:
-	if ( fd >= 0 )
-	{
+	if ( fd >= 0 ) {
 		(void)close(fd);
 		(void)unlink(temporary);
 	}
@@ -2832,38 +2272,28 @@ static SparkStatus SparkWeightdLoadRecordedWorkingSet(SparkWeightdArena *arena)
 	if ( snprintf(path,sizeof(path),"%s.wset",arena->pack_path) >= (int)sizeof(path) )
 		return SPARK_STATUS_INVALID_ARGUMENT;
 	fd = open(path,O_RDONLY | O_CLOEXEC);
-	if ( fd < 0 )
-		return errno == ENOENT ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
-	while ( status == SPARK_STATUS_OK )
-	{
+	if ( fd < 0 ) return errno == ENOENT ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
+	while ( status == SPARK_STATUS_OK ) {
 		size_t fill = 0u,index,count;
-		while ( fill < sizeof(pairs) )
-		{
+		while ( fill < sizeof(pairs) ) {
 			got = read(fd,(uint8_t *)pairs + fill,sizeof(pairs) - fill);
-			if ( got < 0 && errno == EINTR )
-				continue;
-			if ( got < 0 )
-			{
+			if ( got < 0 && errno == EINTR ) continue;
+			if ( got < 0 ) {
 				status = SPARK_STATUS_IO_ERROR;
 				break;
 			}
-			if ( got == 0 )
-				break;
+			if ( got == 0 ) break;
 			fill += (size_t)got;
 		}
-		if ( status != SPARK_STATUS_OK || fill == 0u )
-			break;
-		if ( (fill % (2u * sizeof(uint32_t))) != 0u )
-		{
+		if ( status != SPARK_STATUS_OK || fill == 0u ) break;
+		if ( (fill % (2u * sizeof(uint32_t))) != 0u ) {
 			status = SPARK_STATUS_SCHEMA_ERROR;
 			break;
 		}
 		count = fill / (2u * sizeof(uint32_t));
-		for (index=0u; index<count; index++)
-		{
+		for (index=0u; index<count; index++) {
 			status = SparkWeightdRecordKey(arena,pairs[2u * index],pairs[2u * index + 1u]);
-			if ( status != SPARK_STATUS_OK )
-				break;
+			if ( status != SPARK_STATUS_OK ) break;
 		}
 	}
 	if ( arena->recorded_count == 0u && status == SPARK_STATUS_OK )
@@ -2879,17 +2309,13 @@ static SparkStatus SparkWeightdAcquireWorkingSet(SparkWeightdServer *server,Spar
 	const SparkWeightdLease *lease;
 	SparkStatus status;
 	uint32_t i;
-	if ( arena->lazy == 0u )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( arena->failure_status != SPARK_STATUS_OK )
-	{
+	if ( arena->lazy == 0u ) return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( arena->failure_status != SPARK_STATUS_OK ) {
 		static uint64_t arena_fail_count_,arena_fail_shown_;
 		arena_fail_count_++;
 		if ( arena_fail_shown_ < 8u || (arena_fail_count_ % 100000u) == 0u )
-			fprintf(stderr,
-				"ACQUIRE-ARENA-FAILED count=%llu sticky_status=%u layer0=%u key_count=%u\n",
-				(unsigned long long)arena_fail_count_,
-				(unsigned)arena->failure_status,
+			fprintf(stderr, "ACQUIRE-ARENA-FAILED count=%llu sticky_status=%u layer0=%u key_count=%u\n",
+				(unsigned long long)arena_fail_count_, (unsigned)arena->failure_status,
 				count != 0u ? (unsigned)keys[0].layer : 0u,count);
 		arena_fail_shown_++;
 		return(arena->failure_status);
@@ -2898,17 +2324,14 @@ static SparkStatus SparkWeightdAcquireWorkingSet(SparkWeightdServer *server,Spar
 		uint32_t lease_lane = SparkWeightdConnectionLane(connection);
 		status = SparkWeightdLeaseAcquire(arena->leases,connection->owner,lease_lane,keys,count,identifier);
 	}
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	lease = SparkWeightdLeaseFind(arena->leases,connection->owner,*identifier);
-	if ( lease != 0 && SparkWeightdLeasePresent(arena,lease) != 0u )
-	{
+	if ( lease != 0 && SparkWeightdLeasePresent(arena,lease) != 0u ) {
 		SparkWeightdCommitLease(arena,lease);
 		return(SPARK_STATUS_OK);
 	}
 	status = SparkWeightdAcquireLoad(server,arena,lease);
-	if ( status == SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status == SPARK_STATUS_OK ) SPARK_RETURN(status);
 	{
 		static uint64_t acquire_fail_count_,acquire_fail_shown_;
 		uint64_t retained_bytes = 0u;
@@ -2937,9 +2360,7 @@ static void SparkWeightdServerCloseStagedFds(SparkWeightdConnection *connection)
 {
     uint32_t index;
     for (index = 0u; index < connection->response_fd_count; index++)
-    {
         (void)close(connection->response_fds[index]);
-    }
     connection->response_fd_count = 0u;
 }
 
@@ -2950,8 +2371,7 @@ static SparkStatus SparkWeightdServerExportOne(SparkWeightdConnection *connectio
 		return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( SparkDeviceMemoryExport(SparkWeightdMemoryOf(handle),&fd) != SPARK_STATUS_OK || fd < 0 )
 		return(SPARK_STATUS_IO_ERROR);
-	if ( fcntl(fd,F_SETFD,FD_CLOEXEC) != 0 )
-	{
+	if ( fcntl(fd,F_SETFD,FD_CLOEXEC) != 0 ) {
 		(void)close(fd);
 		return(SPARK_STATUS_IO_ERROR);
 	}
@@ -2959,10 +2379,8 @@ static SparkStatus SparkWeightdServerExportOne(SparkWeightdConnection *connectio
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkWeightdServerExportBatch(SparkWeightdServer *server,
-    SparkWeightdConnection *connection,
-    const SparkWeightdIpcExport *request,
-    SparkWeightdIpcExportResult *result)
+static void SparkWeightdServerExportBatch(SparkWeightdServer *server, SparkWeightdConnection *connection,
+    const SparkWeightdIpcExport *request, SparkWeightdIpcExportResult *result)
 {
     const SparkWeightdArena *arena = 0;
     uint32_t index;
@@ -2970,43 +2388,32 @@ static void SparkWeightdServerExportBatch(SparkWeightdServer *server,
 
     result->arena_generation = request->arena_generation;
     result->batch_offset = request->batch_offset;
-    for (index = 0u; index < connection->attach_count; index++)
-    {
-        if (connection->attaches[index].arena_generation ==
-                request->arena_generation &&
-            connection->attaches[index].arena_slot < server->arena_count)
-        {
+    for (index = 0u; index < connection->attach_count; index++) {
+        if (connection->attaches[index].arena_generation == request->arena_generation &&
+            connection->attaches[index].arena_slot < server->arena_count) {
             arena = &server->arenas[connection->attaches[index].arena_slot];
             break;
         }
     }
-    if (arena == 0 || arena->generation != request->arena_generation)
-    {
+    if (arena == 0 || arena->generation != request->arena_generation) {
         result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
         return;
     }
-    if (arena->lazy != 0u || request->batch_offset >= arena->chunk_count)
-    {
+    if (arena->lazy != 0u || request->batch_offset >= arena->chunk_count) {
         result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
         return;
     }
     count = arena->chunk_count - request->batch_offset;
     if (count > SPARK_WEIGHTD_EXPORT_BATCH_MAX)
-    {
         count = SPARK_WEIGHTD_EXPORT_BATCH_MAX;
-    }
-    for (index = 0u; index < count; index++)
-    {
-        if (arena->chunk_handles[request->batch_offset + index] == 0)
-        {
+    for (index = 0u; index < count; index++) {
+        if (arena->chunk_handles[request->batch_offset + index] == 0) {
             result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
             return;
         }
     }
-    for (index = 0u; index < count; index++)
-    {
-        if (SparkWeightdServerExportOne(connection,arena->chunk_handles[request->batch_offset + index]) != SPARK_STATUS_OK)
-        {
+    for (index = 0u; index < count; index++) {
+        if (SparkWeightdServerExportOne(connection,arena->chunk_handles[request->batch_offset + index]) != SPARK_STATUS_OK) {
             SparkWeightdServerCloseStagedFds(connection);
             result->status = SPARK_STATUS_IO_ERROR;
             return;
@@ -3027,16 +2434,12 @@ static void SparkWeightdServerExportLease(SparkWeightdServer *server,SparkWeight
 	result->base.batch_offset = request->batch_offset;
 	result->lease_identifier = request->lease_identifier;
 	result->base.status = SPARK_STATUS_NOT_FOUND;
-	if ( arena == 0 || arena->lazy == 0u )
-		return;
+	if ( arena == 0 || arena->lazy == 0u ) return;
 	lease = SparkWeightdLeaseFind(arena->leases,connection->owner,request->lease_identifier);
-	if ( lease == 0 )
-		return;
+	if ( lease == 0 ) return;
 	result->base.status = SPARK_STATUS_INVALID_ARGUMENT;
-	if ( request->reserved0 != 0u || arena->failure_status != SPARK_STATUS_OK )
-		return;
-	if ( arena->pool_export_handle != 0 )
-	{
+	if ( request->reserved0 != 0u || arena->failure_status != SPARK_STATUS_OK ) return;
+	if ( arena->pool_export_handle != 0 ) {
 		result->lease_chunk_count = 0u;
 		result->base.chunk_bytes = arena->chunk_bytes;
 		result->base.chunk_count = arena->chunk_count;
@@ -3049,16 +2452,12 @@ static void SparkWeightdServerExportLease(SparkWeightdServer *server,SparkWeight
 		SparkWeightdMarkGroupChunks(arena,lease->groups[i]);
 	for (i=0u; i<arena->chunk_count; i++)
 		count += arena->needed_chunks[i] != 0u;
-	if ( request->batch_offset >= count )
-		return;
+	if ( request->batch_offset >= count ) return;
 	result->lease_chunk_count = count;
-	for (i=0u; i<arena->chunk_count && connection->response_fd_count<SPARK_WEIGHTD_EXPORT_BATCH_MAX; i++)
-	{
-		if ( arena->needed_chunks[i] == 0u || ordinal++ < request->batch_offset )
-			continue;
+	for (i=0u; i<arena->chunk_count && connection->response_fd_count<SPARK_WEIGHTD_EXPORT_BATCH_MAX; i++) {
+		if ( arena->needed_chunks[i] == 0u || ordinal++ < request->batch_offset ) continue;
 		result->chunk_indices[connection->response_fd_count] = i;
-		if ( arena->chunk_handles[i] == 0 || SparkWeightdServerExportOne(connection,arena->chunk_handles[i]) != SPARK_STATUS_OK )
-		{
+		if ( arena->chunk_handles[i] == 0 || SparkWeightdServerExportOne(connection,arena->chunk_handles[i]) != SPARK_STATUS_OK ) {
 			SparkWeightdServerCloseStagedFds(connection);
 			result->base.status = SPARK_STATUS_IO_ERROR;
 			return;
@@ -3069,7 +2468,6 @@ static void SparkWeightdServerExportLease(SparkWeightdServer *server,SparkWeight
 	result->base.batch_count = connection->response_fd_count;
 	result->base.status = SPARK_STATUS_OK;
 }
-
 
 static uint32_t SparkWeightdServerOnSlotExport(SparkWeightdServer *server,SparkWeightdConnection *connection,const uint8_t *request_bytes,uint8_t *response,uint32_t result_kind,uint64_t request_id)
 {
@@ -3083,16 +2481,14 @@ static uint32_t SparkWeightdServerOnSlotExport(SparkWeightdServer *server,SparkW
 	result->slot_offset = request->slot_offset;
 	result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
 	arena = SparkWeightdAttachedArena(server,connection,request->arena_generation);
-	if ( arena == 0 || arena->lazy == 0u )
-		return(sizeof(*result));
+	if ( arena == 0 || arena->lazy == 0u ) return(sizeof(*result));
 	result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
 	if ( request->reserved0 != 0u || arena->failure_status != SPARK_STATUS_OK || (arena->slot_count != 0u && request->slot_offset >= arena->slot_count) || (arena->slot_count == 0u && request->slot_offset != 0u) )
 		return(sizeof(*result));
 	result->chunk_bytes = arena->chunk_bytes;
 	result->slot_count = arena->slot_count;
 	for ( index = request->slot_offset; index < arena->slot_count && connection->response_fd_count < SPARK_WEIGHTD_EXPORT_BATCH_MAX; index++ )
-		if ( SparkWeightdServerExportOne(connection,arena->slot_handles[index]) != SPARK_STATUS_OK )
-		{
+		if ( SparkWeightdServerExportOne(connection,arena->slot_handles[index]) != SPARK_STATUS_OK ) {
 			SparkWeightdServerCloseStagedFds(connection);
 			result->status = (uint32_t)SPARK_STATUS_IO_ERROR;
 			return(sizeof(*result));
@@ -3116,31 +2512,23 @@ static uint32_t SparkWeightdServerOnLeaseSlots(SparkWeightdServer *server,SparkW
 	result->batch_offset = request->batch_offset;
 	result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
 	arena = SparkWeightdAttachedArena(server,connection,request->arena_generation);
-	if ( arena == 0 || arena->lazy == 0u )
-		return(sizeof(*result));
+	if ( arena == 0 || arena->lazy == 0u ) return(sizeof(*result));
 	lease = SparkWeightdLeaseFind(arena->leases,connection->owner,request->lease_identifier);
-	if ( lease == 0 )
-		return(sizeof(*result));
+	if ( lease == 0 ) return(sizeof(*result));
 	result->status = (uint32_t)SPARK_STATUS_UNSUPPORTED;
-	if ( arena->slot_handles == 0 )
-		return(sizeof(*result));
+	if ( arena->slot_handles == 0 ) return(sizeof(*result));
 	result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
-	if ( request->reserved0 != 0u || arena->failure_status != SPARK_STATUS_OK )
-		return(sizeof(*result));
+	if ( request->reserved0 != 0u || arena->failure_status != SPARK_STATUS_OK ) return(sizeof(*result));
 	memset(arena->needed_chunks,0,arena->chunk_count);
 	for (i=0u; i<lease->count; i++)
 		SparkWeightdMarkGroupChunks(arena,lease->groups[i]);
 	for (i=0u; i<arena->chunk_count; i++)
 		count += arena->needed_chunks[i] != 0u;
-	if ( count == 0u || request->batch_offset >= count )
-		return(sizeof(*result));
+	if ( count == 0u || request->batch_offset >= count ) return(sizeof(*result));
 	result->lease_chunk_count = count;
-	for (i=0u; i<arena->chunk_count && result->batch_count<SPARK_WEIGHTD_LEASE_SLOTS_BATCH_MAX; i++)
-	{
-		if ( arena->needed_chunks[i] == 0u || ordinal++ < request->batch_offset )
-			continue;
-		if ( arena->chunk_slots[i] >= arena->slot_count )
-		{
+	for (i=0u; i<arena->chunk_count && result->batch_count<SPARK_WEIGHTD_LEASE_SLOTS_BATCH_MAX; i++) {
+		if ( arena->needed_chunks[i] == 0u || ordinal++ < request->batch_offset ) continue;
+		if ( arena->chunk_slots[i] >= arena->slot_count ) {
 			result->status = (uint32_t)SPARK_STATUS_IO_ERROR;
 			result->batch_count = 0u;
 			return(sizeof(*result));
@@ -3156,12 +2544,8 @@ static uint32_t SparkWeightdServerOnLeaseSlots(SparkWeightdServer *server,SparkW
 static uint32_t SparkWeightdServerOnHello(SparkWeightdServer *server, SparkWeightdConnection *connection, uint8_t *response, uint32_t result_kind, uint64_t request_id)
 {
     SparkWeightdIpcHelloAck *ack = (SparkWeightdIpcHelloAck *)response;
-    if (connection->hello_done != 0u)
-    {
-        return 0u;
-    }
-    if ( server->next_owner == UINT64_MAX )
-        return(0u);
+    if (connection->hello_done != 0u) return 0u;
+    if ( server->next_owner == UINT64_MAX ) return(0u);
     connection->owner = ++server->next_owner;
     connection->hello_done = 1u;
     SparkWeightdBuildHeader(response, result_kind, request_id);
@@ -3175,23 +2559,19 @@ static uint32_t SparkWeightdServerOnHello(SparkWeightdServer *server, SparkWeigh
 
 static uint32_t SparkWeightdServerOnAttach(SparkWeightdServer *server, SparkWeightdConnection *connection, const uint8_t *request, uint8_t *response, uint32_t result_kind, uint64_t request_id)
 {
-    SparkWeightdIpcAttachResult *result =
-        (SparkWeightdIpcAttachResult *)response;
+    SparkWeightdIpcAttachResult *result = (SparkWeightdIpcAttachResult *)response;
     memset(result, 0, sizeof(*result));
     SparkWeightdBuildHeader(response, result_kind, request_id);
-    SparkWeightdServerAttachCold(server, connection,
-        (const SparkWeightdIpcAttach *)request, result);
+    SparkWeightdServerAttachCold(server, connection, (const SparkWeightdIpcAttach *)request, result);
     return SPARK_WEIGHTD_IPC_ATTACH_RESULT_BYTES;
 }
 
 static uint32_t SparkWeightdServerOnExport(SparkWeightdServer *server, SparkWeightdConnection *connection, const uint8_t *request, uint8_t *response, uint32_t result_kind, uint64_t request_id)
 {
-    SparkWeightdIpcExportResult *result =
-        (SparkWeightdIpcExportResult *)response;
+    SparkWeightdIpcExportResult *result = (SparkWeightdIpcExportResult *)response;
     memset(result, 0, sizeof(*result));
     SparkWeightdBuildHeader(response, result_kind, request_id);
-    SparkWeightdServerExportBatch(server, connection,
-        (const SparkWeightdIpcExport *)request, result);
+    SparkWeightdServerExportBatch(server, connection, (const SparkWeightdIpcExport *)request, result);
     return SPARK_WEIGHTD_IPC_EXPORT_RESULT_BYTES;
 }
 
@@ -3206,20 +2586,17 @@ static uint32_t SparkWeightdServerOnExportLease(SparkWeightdServer *server, Spar
 
 static uint32_t SparkWeightdServerOnAttachLazy(SparkWeightdServer *server, SparkWeightdConnection *connection, const uint8_t *request, uint8_t *response, uint32_t result_kind, uint64_t request_id)
 {
-    SparkWeightdIpcAttachLazyResult *result =
-        (SparkWeightdIpcAttachLazyResult *)response;
+    SparkWeightdIpcAttachLazyResult *result = (SparkWeightdIpcAttachLazyResult *)response;
     memset(result, 0, sizeof(*result));
     SparkWeightdBuildHeader(response, result_kind, request_id);
-    SparkWeightdServerAttachLazy(server, connection,
-        (const SparkWeightdIpcAttachLazy *)request, result,
+    SparkWeightdServerAttachLazy(server, connection, (const SparkWeightdIpcAttachLazy *)request, result,
         ((const SparkWeightdIpcHeader *)request)->kind == SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_SHARED ? 1u : 0u);
     return SPARK_WEIGHTD_IPC_ATTACH_LAZY_RESULT_BYTES;
 }
 
 static uint32_t SparkWeightdServerOnEnsure(uint8_t *response, uint32_t result_kind, uint64_t request_id)
 {
-    SparkWeightdIpcEnsureResult *result =
-        (SparkWeightdIpcEnsureResult *)response;
+    SparkWeightdIpcEnsureResult *result = (SparkWeightdIpcEnsureResult *)response;
     memset(result, 0, sizeof(*result));
     SparkWeightdBuildHeader(response, result_kind, request_id);
     result->status = SPARK_STATUS_UNSUPPORTED;
@@ -3237,24 +2614,18 @@ static uint32_t SparkWeightdServerOnAcquireOrRelease(SparkWeightdServer *server,
     SparkWeightdBuildHeader(response,result_kind,request_id);
     result->arena_generation = generation;
     result->status = SPARK_STATUS_NOT_FOUND;
-    if ( arena != 0 && arena->lazy != 0u )
-    {
-        if ( request_header->kind == SPARK_WEIGHTD_IPC_KIND_RELEASE )
-        {
+    if ( arena != 0 && arena->lazy != 0u ) {
+        if ( request_header->kind == SPARK_WEIGHTD_IPC_KIND_RELEASE ) {
             result->lease_identifier = release->lease_identifier;
             result->status = SparkWeightdLeaseRelease(arena->leases,connection->owner,release->lease_identifier);
             arena->last_use_ns = SparkMonotonicNs();
-        }
-        else if ( acquire->reserved0 != 0u )
+        } else if ( acquire->reserved0 != 0u )
             result->status = SPARK_STATUS_INVALID_ARGUMENT;
-        else
-        {
+        else {
             result->status = SparkWeightdAcquireWorkingSet(server,connection,arena,acquire->keys,acquire->count,&result->lease_identifier);
-            if ( result->status == SPARK_STATUS_OK )
-            {
+            if ( result->status == SPARK_STATUS_OK ) {
                 result->status = SparkWeightdRecordWorkingSet(arena,acquire->keys,acquire->count);
-                if ( result->status != SPARK_STATUS_OK )
-                {
+                if ( result->status != SPARK_STATUS_OK ) {
                     SparkStatus released = SparkWeightdLeaseRelease(arena->leases,connection->owner,result->lease_identifier);
                     if ( released != SPARK_STATUS_OK )
                         arena->failure_status = released;
@@ -3269,35 +2640,26 @@ static uint32_t SparkWeightdServerOnAcquireOrRelease(SparkWeightdServer *server,
 
 static uint32_t SparkWeightdServerOnMeshActivity(SparkWeightdServer *server, SparkWeightdConnection *connection, const uint8_t *request, uint8_t *response, uint32_t result_kind, uint64_t request_id)
 {
-    const SparkWeightdIpcMeshActivity *activity =
-        (const SparkWeightdIpcMeshActivity *)request;
-    SparkWeightdIpcMeshActivityResult *result =
-        (SparkWeightdIpcMeshActivityResult *)response;
+    const SparkWeightdIpcMeshActivity *activity = (const SparkWeightdIpcMeshActivity *)request;
+    SparkWeightdIpcMeshActivityResult *result = (SparkWeightdIpcMeshActivityResult *)response;
     SparkStatus status;
     memset(result,0,sizeof(*result));
     SparkWeightdBuildHeader(response,result_kind,request_id);
-    if ( activity->generation == 0u || activity->active > 1u ||
-         activity->lane >= SPARK_WEIGHTD_MESH_MAX_LANES ||
+    if ( activity->generation == 0u || activity->active > 1u || activity->lane >= SPARK_WEIGHTD_MESH_MAX_LANES ||
          server->lane_owner[activity->lane] == 0u )
         status = SPARK_STATUS_INVALID_ARGUMENT;
     else if ( activity->active != 0u && (server->orphan_lanes & (1u << activity->lane)) != 0u )
         status = SPARK_STATUS_IO_ERROR;
     else if ( activity->active != 0u && connection->mesh_active != 0u )
-        status = activity->generation == connection->mesh_generation ?
-            SPARK_STATUS_DUPLICATE : SPARK_STATUS_BUSY;
-    else if ( activity->active != 0u &&
-              activity->generation <= connection->mesh_generation )
+        status = activity->generation == connection->mesh_generation ? SPARK_STATUS_DUPLICATE : SPARK_STATUS_BUSY;
+    else if ( activity->active != 0u && activity->generation <= connection->mesh_generation )
         status = SPARK_STATUS_INVALID_ARGUMENT;
-    else if ( activity->active == 0u &&
-             (connection->mesh_active == 0u ||
-              activity->generation != connection->mesh_generation ||
-              activity->lane != connection->mesh_lane) )
+    else if ( activity->active == 0u && (connection->mesh_active == 0u ||
+              activity->generation != connection->mesh_generation || activity->lane != connection->mesh_lane) )
         status = SPARK_STATUS_INVALID_ARGUMENT;
-    else
-    {
+    else {
         status = SparkWeightdMeshSetActivity(activity->lane,activity->active);
-        if ( status == SPARK_STATUS_OK )
-        {
+        if ( status == SPARK_STATUS_OK ) {
             connection->mesh_generation = activity->generation;
             connection->mesh_active = activity->active;
             connection->mesh_lane = activity->lane;
@@ -3324,8 +2686,7 @@ static uint32_t SparkWeightdServerOnMeshStatus(SparkWeightdServer *server, const
     result->pid = (uint32_t)getpid();
     result->daemon_generation = server->daemon_generation;
     result->pair_rank = UINT32_MAX;
-    if ( query->reserved != 0u || query->layout == 0u )
-    {
+    if ( query->reserved != 0u || query->layout == 0u ) {
         result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
         return sizeof(*result);
     }
@@ -3359,20 +2720,17 @@ static SparkStatus SparkWeightdMeshRangeAllowed(const SparkWeightdConnection *co
         lane = connection->mesh_lane;
     else if (connection->lane_mask != 0u && (connection->lane_mask & (connection->lane_mask - 1u)) == 0u)
         lane = (uint32_t)__builtin_ctz(connection->lane_mask);
-    if (length == 0u || SparkWeightdMeshRangeInside(offset,length,0u,SPARK_WEIGHTD_MESH_REGION_BYTES) == 0u)
-    {
+    if (length == 0u || SparkWeightdMeshRangeInside(offset,length,0u,SPARK_WEIGHTD_MESH_REGION_BYTES) == 0u) {
         fprintf(stderr,"weightd mesh request refused: %s offset=%llu length=%llu lies outside the %llu-byte registered region\n",what,
             (unsigned long long)offset,(unsigned long long)length,(unsigned long long)SPARK_WEIGHTD_MESH_REGION_BYTES);
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    if (lane >= SPARK_WEIGHTD_MESH_MAX_LANES)
-    {
+    if (lane >= SPARK_WEIGHTD_MESH_MAX_LANES) {
         fprintf(stderr,"weightd mesh request refused: %s from a connection that is neither mesh-active on a lane nor the owner of exactly one lane\n",what);
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     if (SparkWeightdMeshRangeInBand(offset,length,2u * lane) == 0u &&
-        SparkWeightdMeshRangeInBand(offset,length,2u * lane + 1u) == 0u)
-    {
+        SparkWeightdMeshRangeInBand(offset,length,2u * lane + 1u) == 0u) {
         fprintf(stderr,"weightd mesh request refused: %s offset=%llu length=%llu lies outside lane %u's bands\n",what,
             (unsigned long long)offset,(unsigned long long)length,lane);
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -3382,36 +2740,28 @@ static SparkStatus SparkWeightdMeshRangeAllowed(const SparkWeightdConnection *co
 
 static uint32_t SparkWeightdServerOnMeshWrite(const SparkWeightdConnection *connection, const uint8_t *request, uint8_t *response, uint32_t result_kind, uint64_t request_id)
 {
-    SparkWeightdIpcMeshWriteResult *result =
-        (SparkWeightdIpcMeshWriteResult *)response;
-    const SparkWeightdIpcMeshWrite *write =
-        (const SparkWeightdIpcMeshWrite *)request;
+    SparkWeightdIpcMeshWriteResult *result = (SparkWeightdIpcMeshWriteResult *)response;
+    const SparkWeightdIpcMeshWrite *write = (const SparkWeightdIpcMeshWrite *)request;
     SparkStatus status;
     memset(result, 0, sizeof(*result));
     SparkWeightdBuildHeader(response, result_kind, request_id);
     status = SparkWeightdMeshRangeAllowed(connection,"write source",write->source_offset,write->length);
     if (status == SPARK_STATUS_OK)
         status = SparkWeightdMeshRangeAllowed(connection,"write destination",write->remote_offset,write->length);
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         result->status = (uint32_t)status;
         return(sizeof(*result));
     }
-    result->status = (uint32_t)SparkWeightdMeshPostWrite(
-        write->peer_rank,
-        SparkWeightdMeshBufferAddress() + write->source_offset,
-        SparkWeightdMeshBufferLkey(),
-        write->length,
-        write->remote_offset);
+    result->status = (uint32_t)SparkWeightdMeshPostWrite(write->peer_rank,
+        SparkWeightdMeshBufferAddress() + write->source_offset, SparkWeightdMeshBufferLkey(),
+        write->length, write->remote_offset);
     return(sizeof(*result));
 }
 
 static uint32_t SparkWeightdServerOnMeshBroadcast(const SparkWeightdConnection *connection, const uint8_t *request, uint8_t *response, uint32_t result_kind, uint64_t request_id)
 {
-    SparkWeightdIpcMeshBroadcastResult *result =
-        (SparkWeightdIpcMeshBroadcastResult *)response;
-    const SparkWeightdIpcMeshBroadcast *broadcast =
-        (const SparkWeightdIpcMeshBroadcast *)request;
+    SparkWeightdIpcMeshBroadcastResult *result = (SparkWeightdIpcMeshBroadcastResult *)response;
+    const SparkWeightdIpcMeshBroadcast *broadcast = (const SparkWeightdIpcMeshBroadcast *)request;
     SparkStatus status;
     memset(result, 0, sizeof(*result));
     SparkWeightdBuildHeader(response, result_kind, request_id);
@@ -3420,54 +2770,37 @@ static uint32_t SparkWeightdServerOnMeshBroadcast(const SparkWeightdConnection *
         status = SparkWeightdMeshRangeAllowed(connection,"broadcast destination",broadcast->remote_offset,broadcast->length);
     if (status == SPARK_STATUS_OK && broadcast->seq_remote_offset != 0u)
         status = SparkWeightdMeshRangeAllowed(connection,"broadcast sequence",broadcast->seq_remote_offset,sizeof(uint64_t));
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         result->status = (uint32_t)status;
         return(sizeof(*result));
     }
-    result->posted_count = SparkWeightdMeshBroadcast(
-        broadcast->peer_mask,
-        broadcast->source_offset,
-        broadcast->length,
-        broadcast->remote_offset,
-        broadcast->seq_value,
-        broadcast->seq_remote_offset);
-    result->status = result->posted_count != 0u ?
-        (uint32_t)SPARK_STATUS_OK :
+    result->posted_count = SparkWeightdMeshBroadcast(broadcast->peer_mask, broadcast->source_offset, broadcast->length,
+        broadcast->remote_offset, broadcast->seq_value, broadcast->seq_remote_offset);
+    result->status = result->posted_count != 0u ? (uint32_t)SPARK_STATUS_OK :
         (uint32_t)SPARK_STATUS_BUSY;
     return(sizeof(*result));
 }
 
 static uint32_t SparkWeightdServerOnDetach(SparkWeightdServer *server, SparkWeightdConnection *connection, const uint8_t *request, uint8_t *response, uint32_t result_kind, uint64_t request_id)
 {
-    SparkWeightdIpcDetachResult *result =
-        (SparkWeightdIpcDetachResult *)response;
-    const SparkWeightdIpcDetach *detach =
-        (const SparkWeightdIpcDetach *)request;
+    SparkWeightdIpcDetachResult *result = (SparkWeightdIpcDetachResult *)response;
+    const SparkWeightdIpcDetach *detach = (const SparkWeightdIpcDetach *)request;
     uint32_t index;
     memset(result, 0, sizeof(*result));
     SparkWeightdBuildHeader(response, result_kind, request_id);
     result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
-    for (index = 0u; index < connection->attach_count; index++)
-    {
-        if (connection->attaches[index].arena_generation ==
-            detach->arena_generation)
-        {
+    for (index = 0u; index < connection->attach_count; index++) {
+        if (connection->attaches[index].arena_generation == detach->arena_generation) {
             uint32_t arena_slot = connection->attaches[index].arena_slot;
-            if ( arena_slot < server->arena_count && SparkWeightdArenaHasOwnerLeases(&server->arenas[arena_slot],connection->owner) != 0u )
-            {
+            if ( arena_slot < server->arena_count && SparkWeightdArenaHasOwnerLeases(&server->arenas[arena_slot],connection->owner) != 0u ) {
                 result->status = SPARK_STATUS_BUSY;
                 result->refcount = server->arenas[arena_slot].refcount;
                 break;
             }
             SparkWeightdServerDetachRelease(server, connection, index);
             result->status = (uint32_t)SPARK_STATUS_OK;
-            if (arena_slot < server->arena_count &&
-                server->arenas[arena_slot].generation ==
-                    detach->arena_generation)
-            {
+            if (arena_slot < server->arena_count && server->arenas[arena_slot].generation == detach->arena_generation)
                 result->refcount = server->arenas[arena_slot].refcount;
-            }
             break;
         }
     }
@@ -3494,8 +2827,7 @@ static void SparkWeightdKvPoolFree(SparkWeightdKvPool *pool)
 static void SparkWeightdKvPoolRelease(SparkWeightdServer *server,uint32_t slot,const char *reason)
 {
 	SparkWeightdKvPool *pool = &server->kv_pools[slot];
-	if ( pool->generation == 0u )
-		return;
+	if ( pool->generation == 0u ) return;
 	server->kv_committed_bytes -= pool->chunk_bytes * pool->chunk_count;
 	fprintf(stderr,"weightd kv pool released label=%s generation=%llu bytes=%llu reason=%s kv_committed=%llu kv_reserve=%llu\n",pool->label,
 		(unsigned long long)pool->generation,(unsigned long long)(pool->chunk_bytes * pool->chunk_count),reason,
@@ -3520,8 +2852,7 @@ uint64_t SparkWeightdServerKvMarginBytes(const SparkWeightdServer *server)
 	return(server != 0 ? server->kv_margin_bytes : UINT64_MAX);
 }
 
-typedef struct SparkWeightdKvRoom
-{
+typedef struct SparkWeightdKvRoom {
 	uint64_t limit_free;
 	uint64_t device_free;
 	uint64_t memory_free;
@@ -3553,8 +2884,7 @@ static void SparkWeightdKvPoolLogGrow(SparkWeightdServer *server,SparkWeightdKvP
 	SparkWeightdKvRoom room;
 	uint32_t reason;
 	(void)SparkWeightdKvRoomOf(server,&room);
-	if ( pool->chunk_count >= target )
-	{
+	if ( pool->chunk_count >= target ) {
 		pool->short_reason = 0u;
 		if ( pool->chunk_count > before )
 			fprintf(stderr,"weightd kv capacity label=%s generation=%llu chunks=%u->%u of %u bytes=%llu kv_committed=%llu kv_limit=%llu mem_available=%llu margin_bytes=%llu\n",pool->label,
@@ -3564,8 +2894,7 @@ static void SparkWeightdKvPoolLogGrow(SparkWeightdServer *server,SparkWeightdKvP
 		return;
 	}
 	reason = created_failed != 0u ? 4u : room.memory_free <= room.limit_free && room.memory_free <= room.device_free ? 3u : room.limit_free <= room.device_free ? 1u : 2u;
-	if ( reason == pool->short_reason && pool->chunk_count == pool->short_chunks )
-		return;
+	if ( reason == pool->short_reason && pool->chunk_count == pool->short_chunks ) return;
 	pool->short_reason = reason;
 	pool->short_chunks = pool->chunk_count;
 	fprintf(stderr,"weightd kv capacity refused label=%s generation=%llu chunks=%u->%u of %u wanted=%u reason=%s kv_committed=%llu kv_limit=%llu device_free=%llu mem_available=%llu margin_bytes=%llu\n",
@@ -3578,11 +2907,9 @@ static void SparkWeightdKvMakeRoom(SparkWeightdServer *server,const SparkWeightd
 {
 	uint32_t victim;
 	uint64_t floor;
-	while ( SparkWeightdKvFreeBytes(server) < bytes )
-	{
+	while ( SparkWeightdKvFreeBytes(server) < bytes ) {
 		victim = SparkWeightdKvPoolOldestDetached(server,keep);
-		if ( victim == SPARK_WEIGHTD_KV_POOL_COUNT_MAX )
-			break;
+		if ( victim == SPARK_WEIGHTD_KV_POOL_COUNT_MAX ) break;
 		SparkWeightdKvPoolRelease(server,victim,"evicted_detached");
 	}
 	floor = SparkWeightdKvFloor(server);
@@ -3596,21 +2923,17 @@ static uint32_t SparkWeightdKvPoolGrow(SparkWeightdServer *server,SparkWeightdKv
 	uint32_t grant,before = pool->chunk_count,created_failed = 0u;
 	if ( target > pool->chunk_capacity )
 		target = pool->chunk_capacity;
-	if ( target <= pool->chunk_count )
-	{
+	if ( target <= pool->chunk_count ) {
 		pool->wanted_chunks = 0u;
 		return(pool->chunk_count);
 	}
 	SparkWeightdKvMakeRoom(server,pool,(uint64_t)(target - pool->chunk_count) * pool->chunk_bytes);
 	room = SparkWeightdKvFreeBytes(server) / pool->chunk_bytes;
 	grant = target - pool->chunk_count < room ? target : pool->chunk_count + (uint32_t)room;
-	if ( SparkWeightdDeviceOpen() != SPARK_STATUS_OK )
-		return(pool->chunk_count);
-	while ( pool->chunk_count < grant )
-	{
+	if ( SparkWeightdDeviceOpen() != SPARK_STATUS_OK ) return(pool->chunk_count);
+	while ( pool->chunk_count < grant ) {
 		SparkDeviceMemoryHandle handle = 0u;
-		if ( SparkDeviceMemoryCreate(&handle,pool->chunk_bytes,"weightd kv chunk") != SPARK_STATUS_OK )
-		{
+		if ( SparkDeviceMemoryCreate(&handle,pool->chunk_bytes,"weightd kv chunk") != SPARK_STATUS_OK ) {
 			created_failed = 1u;
 			break;
 		}
@@ -3637,8 +2960,7 @@ static SparkStatus SparkWeightdKvPoolRequestValid(const SparkWeightdIpcKvPoolAtt
 		request->metadata_bytes > SPARK_WEIGHTD_KV_POOL_METADATA_BYTES_MAX || SparkWeightdKvChunksFor(request->device_bytes,request->chunk_bytes) > SPARK_WEIGHTD_KV_POOL_CHUNKS_MAX ||
 		memchr(request->label,'\0',sizeof(request->label)) == 0 || request->label[0] == '\0' )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( SparkWeightdDeviceOpen() != SPARK_STATUS_OK )
-		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if ( SparkWeightdDeviceOpen() != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	if ( SparkDeviceMemoryGranularity(SPARK_DEVICE_GRANULARITY_MINIMUM,&granularity) != SPARK_STATUS_OK || granularity == 0u ||
 		request->chunk_bytes % granularity != 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -3665,8 +2987,7 @@ static SparkStatus SparkWeightdKvPoolCreate(SparkWeightdServer *server,const Spa
 	SparkWeightdKvPool *pool;
 	uint32_t slot,victim,attached;
 	uint64_t budget;
-	if ( (uint64_t)SparkWeightdKvMinimumChunks(request) * request->chunk_bytes > SparkWeightdKvLimit(server) )
-	{
+	if ( (uint64_t)SparkWeightdKvMinimumChunks(request) * request->chunk_bytes > SparkWeightdKvLimit(server) ) {
 		attached = SparkWeightdAttachedArenaBudget(server,&budget);
 		fprintf(stderr,"weightd kv pool refused label=%s: the minimum %llu bytes (%u chunks of %llu) exceed the KV limit %llu: kv_reserve=%llu, and %u attached arenas hold %llu of the %llu-byte ceiling%s\n",request->label,
 			(unsigned long long)request->minimum_bytes,SparkWeightdKvMinimumChunks(request),(unsigned long long)request->chunk_bytes,(unsigned long long)SparkWeightdKvLimit(server),
@@ -3674,11 +2995,9 @@ static SparkStatus SparkWeightdKvPoolCreate(SparkWeightdServer *server,const Spa
 			server->config.kv_reserve_bytes == 0u ? "; weightd runs without --kv-reserve-bytes" : "");
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	while ( server->kv_pool_count >= SPARK_WEIGHTD_KV_POOL_COUNT_MAX )
-	{
+	while ( server->kv_pool_count >= SPARK_WEIGHTD_KV_POOL_COUNT_MAX ) {
 		victim = SparkWeightdKvPoolOldestDetached(server,0);
-		if ( victim == SPARK_WEIGHTD_KV_POOL_COUNT_MAX )
-			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+		if ( victim == SPARK_WEIGHTD_KV_POOL_COUNT_MAX ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		SparkWeightdKvPoolRelease(server,victim,"evicted_detached");
 	}
 	for (slot=0u; server->kv_pools[slot].generation != 0u; slot++)
@@ -3695,24 +3014,21 @@ static SparkStatus SparkWeightdKvPoolCreate(SparkWeightdServer *server,const Spa
 	pool->chunk_capacity = (uint32_t)((request->device_bytes + request->chunk_bytes - 1u) / request->chunk_bytes);
 	pool->chunk_handles = (void **)calloc(pool->chunk_capacity,sizeof(void *));
 	pool->generation = ++server->next_kv_pool_generation;
-	if ( pool->chunk_handles != 0 && request->metadata_bytes != 0u )
-	{
+	if ( pool->chunk_handles != 0 && request->metadata_bytes != 0u ) {
 #if defined(__linux__)
 		pool->metadata_fd = memfd_create("spark-kv-pool",MFD_CLOEXEC);
 #else
 		{
 			char path[] = "/tmp/spark-kv-pool-XXXXXX";
 			pool->metadata_fd = mkstemp(path);
-			if ( pool->metadata_fd >= 0 )
-			{
+			if ( pool->metadata_fd >= 0 ) {
 				(void)unlink(path);
 				(void)fcntl(pool->metadata_fd,F_SETFD,FD_CLOEXEC);
 			}
 		}
 #endif
 	}
-	if ( pool->chunk_handles == 0 || (request->metadata_bytes != 0u && (pool->metadata_fd < 0 || ftruncate(pool->metadata_fd,(off_t)request->metadata_bytes) != 0)) )
-	{
+	if ( pool->chunk_handles == 0 || (request->metadata_bytes != 0u && (pool->metadata_fd < 0 || ftruncate(pool->metadata_fd,(off_t)request->metadata_bytes) != 0)) ) {
 		SparkWeightdKvPoolRelease(server,slot,"create_failed");
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
@@ -3729,27 +3045,21 @@ static SparkStatus SparkWeightdKvPoolAdmit(SparkWeightdServer *server,SparkWeigh
 	SparkStatus status;
 	*reattached = 0u;
 	status = SparkWeightdKvPoolRequestValid(request);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	slot = SparkWeightdKvPoolFind(server,request->key);
-	if ( slot != SPARK_WEIGHTD_KV_POOL_COUNT_MAX && (server->kv_pools[slot].owner_connection != 0u || server->kv_pools[slot].shared != 0u) )
-	{
+	if ( slot != SPARK_WEIGHTD_KV_POOL_COUNT_MAX && (server->kv_pools[slot].owner_connection != 0u || server->kv_pools[slot].shared != 0u) ) {
 		fprintf(stderr,"weightd kv pool refused label=%s: pool generation=%llu is attached by another connection\n",request->label,(unsigned long long)server->kv_pools[slot].generation);
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	}
 	if ( slot != SPARK_WEIGHTD_KV_POOL_COUNT_MAX && (server->kv_pools[slot].requested_bytes != request->device_bytes || server->kv_pools[slot].chunk_bytes != request->chunk_bytes ||
-		server->kv_pools[slot].metadata_bytes != request->metadata_bytes || server->kv_pools[slot].chunk_count < SparkWeightdKvMinimumChunks(request)) )
-	{
+		server->kv_pools[slot].metadata_bytes != request->metadata_bytes || server->kv_pools[slot].chunk_count < SparkWeightdKvMinimumChunks(request)) ) {
 		SparkWeightdKvPoolRelease(server,slot,"resized");
 		slot = SPARK_WEIGHTD_KV_POOL_COUNT_MAX;
 	}
-	if ( slot == SPARK_WEIGHTD_KV_POOL_COUNT_MAX )
-	{
+	if ( slot == SPARK_WEIGHTD_KV_POOL_COUNT_MAX ) {
 		status = SparkWeightdKvPoolCreate(server,request,&slot);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_RETURN(status);
-	}
-	else
+		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	} else
 		*reattached = 1u;
 	pool = &server->kv_pools[slot];
 	pool->owner_connection = (uint32_t)(connection - server->connections) + 1u;
@@ -3769,8 +3079,7 @@ static void SparkWeightdKvPoolDetachConnection(SparkWeightdServer *server,uint32
 {
 	SparkWeightdConnection *connection = &server->connections[connection_index];
 	uint32_t index,holder,freed;
-	for (index=0u; index<SPARK_WEIGHTD_KV_POOL_COUNT_MAX && connection->kv_pool_count != 0u; index++)
-	{
+	for (index=0u; index<SPARK_WEIGHTD_KV_POOL_COUNT_MAX && connection->kv_pool_count != 0u; index++) {
 		SparkWeightdKvPool *pool = &server->kv_pools[index];
 		if ( pool->generation == 0u || pool->shared == 0u || (holder = SparkWeightdKvPoolHolder(pool,connection_index + 1u)) == SPARK_KV_SHARED_NO_HOLDER )
 			continue;
@@ -3780,15 +3089,13 @@ static void SparkWeightdKvPoolDetachConnection(SparkWeightdServer *server,uint32
 		connection->kv_pool_count--;
 		fprintf(stderr,"weightd kv shared pool holder left label=%s generation=%llu holder=%u writing_slots_freed=%u holders_left=%u\n",pool->label,
 			(unsigned long long)pool->generation,holder,freed,(unsigned)__builtin_popcountll(pool->holder_mask));
-		if ( pool->holder_mask == 0u )
-		{
+		if ( pool->holder_mask == 0u ) {
 			pool->detached_ns = SparkMonotonicNs();
 			fprintf(stderr,"weightd kv shared pool detached label=%s generation=%llu bytes=%llu; kept for reattach\n",pool->label,
 				(unsigned long long)pool->generation,(unsigned long long)(pool->chunk_bytes * pool->chunk_count));
 		}
 	}
-	for (index=0u; index<SPARK_WEIGHTD_KV_POOL_COUNT_MAX && connection->kv_pool_count != 0u; index++)
-	{
+	for (index=0u; index<SPARK_WEIGHTD_KV_POOL_COUNT_MAX && connection->kv_pool_count != 0u; index++) {
 		if ( server->kv_pools[index].generation == 0u || server->kv_pools[index].owner_connection != connection_index + 1u )
 			continue;
 		server->kv_pools[index].owner_connection = 0u;
@@ -3843,11 +3150,9 @@ static uint32_t SparkWeightdServerOnKvPoolAttach(SparkWeightdServer *server,Spar
 	status = SparkWeightdKvPoolAdmit(server,connection,request,&slot,&reattached);
 	result->kv_reserve_bytes = server->config.kv_reserve_bytes;
 	result->kv_committed_bytes = server->kv_committed_bytes;
-	if ( status == SPARK_STATUS_OK && server->kv_pools[slot].metadata_fd >= 0 )
-	{
+	if ( status == SPARK_STATUS_OK && server->kv_pools[slot].metadata_fd >= 0 ) {
 		fd = fcntl(server->kv_pools[slot].metadata_fd,F_DUPFD_CLOEXEC,0);
-		if ( fd < 0 )
-		{
+		if ( fd < 0 ) {
 			fprintf(stderr,"weightd kv pool attach rolled back label=%s generation=%llu: the metadata fd could not be duplicated (errno %d)\n",
 				server->kv_pools[slot].label,(unsigned long long)server->kv_pools[slot].generation,errno);
 			server->kv_pools[slot].owner_connection = 0u;
@@ -3855,12 +3160,10 @@ static uint32_t SparkWeightdServerOnKvPoolAttach(SparkWeightdServer *server,Spar
 			server->kv_pools[slot].detached_ns = SparkMonotonicNs();
 			connection->kv_pool_count--;
 			status = SPARK_STATUS_IO_ERROR;
-		}
-		else
+		} else
 			connection->response_fds[connection->response_fd_count++] = fd;
 	}
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkWeightdServerCloseStagedFds(connection);
 		result->status = (uint32_t)status;
 		return(sizeof(*result));
@@ -3891,24 +3194,21 @@ static SparkStatus SparkWeightdKvSharedAdmit(SparkWeightdServer *server,SparkWei
 	uint32_t slot_count;
 	if ( request->page_bytes == 0u || request->alignment_pages == 0u || request->reserved0 != 0u || request->chunk_bytes == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( server->config.kv_shared_window_bytes == 0u )
-	{
+	if ( server->config.kv_shared_window_bytes == 0u ) {
 		fprintf(stderr,"weightd kv shared pool off label=%s: weightd runs without --kv-shared-window-bytes, so the engine keeps its prefixes private\n",request->label);
 		return(SPARK_STATUS_UNSUPPORTED);
 	}
 	window_pages = server->config.kv_shared_window_bytes / request->page_bytes / request->alignment_pages * request->alignment_pages;
 	if ( window_pages > SPARK_KV_SHARED_INDEX_SLOTS_MAX )
 		window_pages = SPARK_KV_SHARED_INDEX_SLOTS_MAX / request->alignment_pages * request->alignment_pages;
-	if ( window_pages == 0u )
-	{
+	if ( window_pages == 0u ) {
 		fprintf(stderr,"weightd kv shared pool refused label=%s: a window of %llu bytes holds no aligned group of %u pages of %llu bytes\n",request->label,
 			(unsigned long long)server->config.kv_shared_window_bytes,request->alignment_pages,(unsigned long long)request->page_bytes);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	slot_count = (uint32_t)window_pages;
 	device_bytes = window_pages * request->page_bytes;
-	if ( device_bytes % request->chunk_bytes != 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( device_bytes % request->chunk_bytes != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	metadata_bytes = SparkKvSharedIndexBytes(slot_count);
 	memset(&pool_request,0,sizeof(pool_request));
 	memcpy(pool_request.key,request->key,sizeof(pool_request.key));
@@ -3918,34 +3218,28 @@ static SparkStatus SparkWeightdKvSharedAdmit(SparkWeightdServer *server,SparkWei
 	pool_request.metadata_bytes = metadata_bytes;
 	memcpy(pool_request.label,request->label,sizeof(pool_request.label));
 	status = SparkWeightdKvPoolRequestValid(&pool_request);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	slot = SparkWeightdKvPoolFind(server,request->key);
-	if ( slot != SPARK_WEIGHTD_KV_POOL_COUNT_MAX && server->kv_pools[slot].shared == 0u )
-	{
+	if ( slot != SPARK_WEIGHTD_KV_POOL_COUNT_MAX && server->kv_pools[slot].shared == 0u ) {
 		fprintf(stderr,"weightd kv shared pool refused label=%s: its key names a private pool\n",request->label);
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	}
 	if ( slot != SPARK_WEIGHTD_KV_POOL_COUNT_MAX && (server->kv_pools[slot].requested_bytes != device_bytes || server->kv_pools[slot].chunk_bytes != request->chunk_bytes ||
 		server->kv_pools[slot].metadata_bytes != metadata_bytes ||
-		SparkKvSharedIndexAttach(&index,server->kv_pools[slot].metadata_map,metadata_bytes,0u,request->page_bytes,request->layout_sha256) != SPARK_STATUS_OK) )
-	{
+		SparkKvSharedIndexAttach(&index,server->kv_pools[slot].metadata_map,metadata_bytes,0u,request->page_bytes,request->layout_sha256) != SPARK_STATUS_OK) ) {
 		fprintf(stderr,"weightd kv shared pool refused label=%s: the attached pool has another geometry or layout\n",request->label);
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	}
-	if ( slot == SPARK_WEIGHTD_KV_POOL_COUNT_MAX )
-	{
+	if ( slot == SPARK_WEIGHTD_KV_POOL_COUNT_MAX ) {
 		status = SparkWeightdKvPoolCreate(server,&pool_request,&slot);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_RETURN(status);
+		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		pool = &server->kv_pools[slot];
 		pool->shared = 1u;
 		pool->metadata_map = mmap(0,(size_t)metadata_bytes,PROT_READ | PROT_WRITE,MAP_SHARED,pool->metadata_fd,0);
 		if ( pool->metadata_map == MAP_FAILED )
 			pool->metadata_map = 0;
 		if ( pool->chunk_count != pool->chunk_capacity || pool->metadata_map == 0 ||
-			SparkKvSharedIndexFormat(pool->metadata_map,metadata_bytes,slot_count,request->page_bytes,request->layout_sha256) != SPARK_STATUS_OK )
-		{
+			SparkKvSharedIndexFormat(pool->metadata_map,metadata_bytes,slot_count,request->page_bytes,request->layout_sha256) != SPARK_STATUS_OK ) {
 			fprintf(stderr,"weightd kv shared pool refused label=%s: %u of %u chunks granted within the KV limit %llu (kv_reserve=%llu kv_committed=%llu)\n",request->label,pool->chunk_count,
 				pool->chunk_capacity,(unsigned long long)SparkWeightdKvLimit(server),(unsigned long long)server->config.kv_reserve_bytes,(unsigned long long)server->kv_committed_bytes);
 			SparkWeightdKvPoolRelease(server,slot,"shared_create_failed");
@@ -3981,11 +3275,9 @@ static uint32_t SparkWeightdServerOnKvSharedAttach(SparkWeightdServer *server,Sp
 	memset(result,0,sizeof(*result));
 	SparkWeightdBuildHeader(response,result_kind,request_id);
 	status = SparkWeightdKvSharedAdmit(server,connection,request,&slot,&holder,&created);
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		fd = fcntl(server->kv_pools[slot].metadata_fd,F_DUPFD_CLOEXEC,0);
-		if ( fd < 0 )
-		{
+		if ( fd < 0 ) {
 			pool = &server->kv_pools[slot];
 			fprintf(stderr,"weightd kv shared pool attach rolled back label=%s generation=%llu holder=%u: the metadata fd could not be duplicated (errno %d)\n",
 				pool->label,(unsigned long long)pool->generation,holder,errno);
@@ -3996,12 +3288,10 @@ static uint32_t SparkWeightdServerOnKvSharedAttach(SparkWeightdServer *server,Sp
 			if ( pool->holder_mask == 0u )
 				pool->detached_ns = SparkMonotonicNs();
 			status = SPARK_STATUS_IO_ERROR;
-		}
-		else
+		} else
 			connection->response_fds[connection->response_fd_count++] = fd;
 	}
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkWeightdServerCloseStagedFds(connection);
 		result->status = (uint32_t)status;
 		return(sizeof(*result));
@@ -4028,18 +3318,15 @@ static uint32_t SparkWeightdServerOnKvPoolResize(SparkWeightdServer *server,Spar
 	uint32_t before;
 	memset(result,0,sizeof(*result));
 	SparkWeightdBuildHeader(response,result_kind,request_id);
-	if ( pool == 0 || request->reserved0 != 0u || request->target_chunks > pool->chunk_capacity || pool->shared != 0u )
-	{
+	if ( pool == 0 || request->reserved0 != 0u || request->target_chunks > pool->chunk_capacity || pool->shared != 0u ) {
 		result->status = (uint32_t)(pool == 0 ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_INVALID_ARGUMENT);
 		return(sizeof(*result));
 	}
 	before = pool->chunk_count;
 	if ( request->target_chunks >= pool->chunk_count )
 		(void)SparkWeightdKvPoolGrow(server,pool,request->target_chunks);
-	else
-	{
-		while ( pool->chunk_count > request->target_chunks )
-		{
+	else {
+		while ( pool->chunk_count > request->target_chunks ) {
 			pool->chunk_count--;
 			(void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(pool->chunk_handles[pool->chunk_count]));
 			pool->chunk_handles[pool->chunk_count] = 0;
@@ -4068,15 +3355,13 @@ static uint32_t SparkWeightdServerOnKvPoolExport(SparkWeightdServer *server,Spar
 	memset(result,0,sizeof(*result));
 	SparkWeightdBuildHeader(response,result_kind,request_id);
 	if ( pool == 0 || request->chunk_count == 0u || request->chunk_count > SPARK_WEIGHTD_KV_POOL_EXPORT_MAX ||
-		request->first_chunk >= pool->chunk_count || request->chunk_count > pool->chunk_count - request->first_chunk )
-	{
+		request->first_chunk >= pool->chunk_count || request->chunk_count > pool->chunk_count - request->first_chunk ) {
 		result->status = (uint32_t)(pool == 0 ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_INVALID_ARGUMENT);
 		return(sizeof(*result));
 	}
 	for (index=0u; index<request->chunk_count && status == SPARK_STATUS_OK; index++)
 		status = SparkWeightdServerExportOne(connection,pool->chunk_handles[request->first_chunk + index]);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkWeightdServerCloseStagedFds(connection);
 		result->status = (uint32_t)status;
 		return(sizeof(*result));
@@ -4096,8 +3381,7 @@ static uint32_t SparkWeightdServerOnKvPoolStatus(SparkWeightdServer *server,Spar
 	SparkWeightdBuildHeader(response,result_kind,request_id);
 	result->kv_reserve_bytes = server->config.kv_reserve_bytes;
 	result->kv_committed_bytes = server->kv_committed_bytes;
-	if ( pool == 0 )
-	{
+	if ( pool == 0 ) {
 		result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
 		return(sizeof(*result));
 	}
@@ -4121,8 +3405,7 @@ static uint32_t SparkWeightdServerOnMeshMap(SparkWeightdConnection *connection, 
         result->status = SPARK_STATUS_BUSY;
     else if ((fd = SparkWeightdMeshBufferFd()) < 0)
         result->status = SPARK_STATUS_IO_ERROR;
-    else
-    {
+    else {
         connection->response_fds[connection->response_fd_count++] = fd;
         result->bytes = SPARK_WEIGHTD_MESH_REGION_BYTES;
     }
@@ -4141,8 +3424,7 @@ static uint32_t SparkWeightdServerOnMeshStagingMap(SparkWeightdConnection *conne
         result->status = SPARK_STATUS_BUSY;
     else if ((fd = SparkWeightdMeshStagingFd()) < 0)
         result->status = SPARK_STATUS_UNSUPPORTED;
-    else
-    {
+    else {
         connection->response_fds[connection->response_fd_count++] = fd;
         result->capabilities = SPARK_WEIGHTD_MESH_CAPABILITIES;
         result->bytes = SPARK_WEIGHTD_MESH_STAGING_BYTES;
@@ -4154,48 +3436,35 @@ static uint32_t SparkWeightdServerOnMeshStagingMap(SparkWeightdConnection *conne
 
 static uint32_t SparkWeightdServerOnLaneAcquire(SparkWeightdServer *server, SparkWeightdConnection *connection, uint8_t *response, const SparkWeightdIpcHeader *request_header, uint32_t result_kind, uint64_t request_id)
 {
-    SparkWeightdIpcLaneAcquireResult *result =
-        (SparkWeightdIpcLaneAcquireResult *)response;
-    const SparkWeightdIpcLaneAcquire *acquire =
-        (const SparkWeightdIpcLaneAcquire *)request_header;
+    SparkWeightdIpcLaneAcquireResult *result = (SparkWeightdIpcLaneAcquireResult *)response;
+    const SparkWeightdIpcLaneAcquire *acquire = (const SparkWeightdIpcLaneAcquire *)request_header;
     uint32_t lane;
     const SparkWeightdMeshTopology empty_topology = {0};
     memset(result,0,sizeof(*result));
     SparkWeightdBuildHeader(response,result_kind,request_id);
     result->lane = SPARK_WEIGHTD_LANE_NONE;
-    if (acquire->reserved != 0u ||
-        (acquire->topology.rank_count == 0u &&
+    if (acquire->reserved != 0u || (acquire->topology.rank_count == 0u &&
          memcmp(&acquire->topology,&empty_topology,sizeof(empty_topology)) != 0) ||
-        (acquire->requested_lane != SPARK_WEIGHTD_LANE_NONE &&
-         acquire->requested_lane >= SPARK_WEIGHTD_MESH_MAX_LANES))
+        (acquire->requested_lane != SPARK_WEIGHTD_LANE_NONE && acquire->requested_lane >= SPARK_WEIGHTD_MESH_MAX_LANES))
         result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
     else if (connection->lane_mask != 0u)
         result->status = (uint32_t)SPARK_STATUS_DUPLICATE;
     else
         result->status = (uint32_t)SPARK_STATUS_NO_LANE;
-    if (result->status != (uint32_t)SPARK_STATUS_NO_LANE)
-        return sizeof(*result);
+    if (result->status != (uint32_t)SPARK_STATUS_NO_LANE) return sizeof(*result);
     for (lane = 0u; lane < SPARK_WEIGHTD_MESH_MAX_LANES; lane++)
-        if (server->lane_owner[lane] == 0u &&
-            (acquire->requested_lane == SPARK_WEIGHTD_LANE_NONE ||
-             acquire->requested_lane == lane))
-        {
-            if ((server->orphan_lanes & (1u << lane)) != 0u &&
-                acquire->topology.rank_count == 0u)
-            {
+        if (server->lane_owner[lane] == 0u && (acquire->requested_lane == SPARK_WEIGHTD_LANE_NONE ||
+             acquire->requested_lane == lane)) {
+            if ((server->orphan_lanes & (1u << lane)) != 0u && acquire->topology.rank_count == 0u) {
                 result->status = (uint32_t)SPARK_STATUS_BUSY;
                 continue;
             }
-            if (acquire->topology.rank_count != 0u)
-            {
-                result->status = (uint32_t)SparkWeightdMeshLaneConfigure(
-                    lane,&acquire->topology);
-                if (result->status != (uint32_t)SPARK_STATUS_OK)
-                    break;
+            if (acquire->topology.rank_count != 0u) {
+                result->status = (uint32_t)SparkWeightdMeshLaneConfigure(lane,&acquire->topology);
+                if (result->status != (uint32_t)SPARK_STATUS_OK) break;
             }
             server->orphan_lanes &= (uint16_t)~(1u << lane);
-            server->lane_owner[lane] =
-                (uint16_t)(connection - server->connections) + 1u;
+            server->lane_owner[lane] = (uint16_t)(connection - server->connections) + 1u;
             connection->lane_mask |= (uint16_t)(1u << lane);
             result->status = (uint32_t)SPARK_STATUS_OK;
             result->lane = lane;
@@ -4206,48 +3475,32 @@ static uint32_t SparkWeightdServerOnLaneAcquire(SparkWeightdServer *server, Spar
 
 static uint32_t SparkWeightdServerOnEvict(SparkWeightdServer *server, SparkWeightdConnection *connection, uint8_t *response, const SparkWeightdIpcHeader *request_header, uint32_t result_kind, uint64_t request_id)
 {
-    SparkWeightdIpcEvictResult *result =
-        (SparkWeightdIpcEvictResult *)response;
-    const SparkWeightdIpcEvict *request =
-        (const SparkWeightdIpcEvict *)request_header;
+    SparkWeightdIpcEvictResult *result = (SparkWeightdIpcEvictResult *)response;
+    const SparkWeightdIpcEvict *request = (const SparkWeightdIpcEvict *)request_header;
     uint32_t requester_lane;
     uint32_t released;
     uint32_t arena_slot;
     memset(result,0,sizeof(*result));
     SparkWeightdBuildHeader(response,result_kind,request_id);
     requester_lane = SparkWeightdConnectionLane(connection);
-    if (request->target_lane >= SPARK_WEIGHTD_MESH_MAX_LANES ||
-        requester_lane == SPARK_WEIGHTD_LANE_NONE)
-    {
+    if (request->target_lane >= SPARK_WEIGHTD_MESH_MAX_LANES || requester_lane == SPARK_WEIGHTD_LANE_NONE) {
         result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
         return sizeof(*result);
     }
-    if (requester_lane >= request->target_lane)
-    {
+    if (requester_lane >= request->target_lane) {
         result->status = (uint32_t)SPARK_STATUS_EVICT_DENIED;
-        fprintf(stderr,
-            "weightd evict_denied requester_lane=%u target_lane=%u\n",
-            requester_lane,request->target_lane);
+        fprintf(stderr, "weightd evict_denied requester_lane=%u target_lane=%u\n", requester_lane,request->target_lane);
         return sizeof(*result);
     }
     released = 0u;
-    for (arena_slot = 0u; arena_slot < server->arena_count; arena_slot++)
-    {
-        SparkWeightdLeaseTable *leases =
-            server->arenas[arena_slot].leases;
+    for (arena_slot = 0u; arena_slot < server->arena_count; arena_slot++) {
+        SparkWeightdLeaseTable *leases = server->arenas[arena_slot].leases;
         uint32_t lane_released = 0u;
-        if (leases == 0)
-        {
-            continue;
-        }
-        if (SparkWeightdLeaseReleaseForLane(leases,request->target_lane,
-                &lane_released) == SPARK_STATUS_OK)
-        {
+        if (leases == 0) continue;
+        if (SparkWeightdLeaseReleaseForLane(leases,request->target_lane, &lane_released) == SPARK_STATUS_OK)
             released += lane_released;
-        }
     }
-    if (released == 0u && server->lane_owner[request->target_lane] == 0u)
-    {
+    if (released == 0u && server->lane_owner[request->target_lane] == 0u) {
         result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
         return sizeof(*result);
     }
@@ -4260,18 +3513,14 @@ static uint32_t SparkWeightdServerOnEvict(SparkWeightdServer *server, SparkWeigh
 
 static uint32_t SparkWeightdServerOnResidency(SparkWeightdServer *server, SparkWeightdConnection *connection, uint8_t *response, const SparkWeightdIpcHeader *request_header, uint32_t result_kind, uint64_t request_id)
 {
-    SparkWeightdIpcResidencyResult *result =
-        (SparkWeightdIpcResidencyResult *)response;
-    const SparkWeightdIpcResidency *request =
-        (const SparkWeightdIpcResidency *)request_header;
+    SparkWeightdIpcResidencyResult *result = (SparkWeightdIpcResidencyResult *)response;
+    const SparkWeightdIpcResidency *request = (const SparkWeightdIpcResidency *)request_header;
     SparkWeightdArena *arena;
     uint32_t index;
     memset(result, 0, sizeof(*result));
     SparkWeightdBuildHeader(response, result_kind, request_id);
-    arena = SparkWeightdAttachedArena(server, connection,
-        request->arena_generation);
-    if (arena == 0 || arena->lazy == 0u || arena->experts == 0)
-    {
+    arena = SparkWeightdAttachedArena(server, connection, request->arena_generation);
+    if (arena == 0 || arena->lazy == 0u || arena->experts == 0) {
         result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
         return sizeof(*result);
     }
@@ -4288,19 +3537,14 @@ static uint32_t SparkWeightdServerOnResidency(SparkWeightdServer *server, SparkW
 
 static uint32_t SparkWeightdServerOnEpochExport(SparkWeightdServer *server, SparkWeightdConnection *connection, uint8_t *response, const SparkWeightdIpcHeader *request_header, uint32_t result_kind, uint64_t request_id)
 {
-    SparkWeightdIpcEpochExportResult *result =
-        (SparkWeightdIpcEpochExportResult *)response;
-    const SparkWeightdIpcEpochExport *request =
-        (const SparkWeightdIpcEpochExport *)request_header;
+    SparkWeightdIpcEpochExportResult *result = (SparkWeightdIpcEpochExportResult *)response;
+    const SparkWeightdIpcEpochExport *request = (const SparkWeightdIpcEpochExport *)request_header;
     SparkWeightdArena *arena;
     memset(result, 0, sizeof(*result));
     SparkWeightdBuildHeader(response, result_kind, request_id);
-    arena = SparkWeightdAttachedArena(server, connection,
-        request->arena_generation);
-    if (arena == 0 || arena->epoch_handle == 0 ||
-        SparkWeightdServerExportOne(connection, arena->epoch_handle) !=
-            SPARK_STATUS_OK)
-    {
+    arena = SparkWeightdAttachedArena(server, connection, request->arena_generation);
+    if (arena == 0 || arena->epoch_handle == 0 || SparkWeightdServerExportOne(connection, arena->epoch_handle) !=
+            SPARK_STATUS_OK) {
         if (arena != 0 && arena->epoch_handle != 0)
             SparkWeightdServerCloseStagedFds(connection);
         result->status = (uint32_t)SPARK_STATUS_NOT_FOUND;
@@ -4312,18 +3556,15 @@ static uint32_t SparkWeightdServerOnEpochExport(SparkWeightdServer *server, Spar
 
 static uint32_t SparkWeightdServerReclaimMatching(SparkWeightdServer *server, uint8_t *response, uint32_t result_kind, uint64_t request_id, const char *pack_sha256)
 {
-    SparkWeightdIpcReclaimResult *result =
-        (SparkWeightdIpcReclaimResult *)response;
+    SparkWeightdIpcReclaimResult *result = (SparkWeightdIpcReclaimResult *)response;
     uint64_t resident_before = server->resident_bytes;
     uint32_t arenas_before = server->arena_count;
     uint32_t index;
     memset(result, 0, sizeof(*result));
     SparkWeightdBuildHeader(response, result_kind, request_id);
-    for (index = server->arena_count; index > 0u; index--)
-    {
+    for (index = server->arena_count; index > 0u; index--) {
         SparkWeightdArena *arena = &server->arenas[index - 1u];
-        if (pack_sha256 != 0 && strcmp(arena->identity.pack_sha256, pack_sha256) != 0)
-            continue;
+        if (pack_sha256 != 0 && strcmp(arena->identity.pack_sha256, pack_sha256) != 0) continue;
         if (arena->refcount == 0u && SparkWeightdArenaHasLeases(arena) == 0u)
             SparkWeightdServerFreeArenaSlot(server, index - 1u);
         else
@@ -4341,8 +3582,7 @@ static uint32_t SparkWeightdServerReclaimMatching(SparkWeightdServer *server, ui
     return SPARK_WEIGHTD_IPC_RECLAIM_RESULT_BYTES;
 }
 
-typedef struct SparkWeightdHeldSink
-{
+typedef struct SparkWeightdHeldSink {
     SparkWeightdServer *server;
     uint8_t *host;
     SparkSha256Context sha;
@@ -4350,13 +3590,11 @@ typedef struct SparkWeightdHeldSink
     uint32_t hash;
 } SparkWeightdHeldSink;
 
-static SparkStatus SparkWeightdHeldSinkWrite(void *context,
-    const uint8_t *data, uint64_t offset, uint64_t bytes)
+static SparkStatus SparkWeightdHeldSinkWrite(void *context, const uint8_t *data, uint64_t offset, uint64_t bytes)
 {
     SparkWeightdHeldSink *sink = (SparkWeightdHeldSink *)context;
     SparkStatus paced = SparkWeightdServerPace(sink->server, bytes);
-    if (paced != SPARK_STATUS_OK)
-        return paced;
+    if (paced != SPARK_STATUS_OK) return paced;
     if (sink->hash == 1u)
         SparkSha256Update(&sink->sha, data, (size_t)bytes);
     if (sink->hash == 2u)
@@ -4366,8 +3604,7 @@ static SparkStatus SparkWeightdHeldSinkWrite(void *context,
 }
 
 static SparkStatus SparkWeightdHeldCopy(SparkWeightdServer *server,
-    const char *pack_path, int32_t fd, const SparkWeightdIdentity *identity,
-    uint8_t *host, const struct stat *before)
+    const char *pack_path, int32_t fd, const SparkWeightdIdentity *identity, uint8_t *host, const struct stat *before)
 {
     SparkWeightdHeldSink sink;
     SparkWeightdStreamStats stats;
@@ -4384,9 +3621,7 @@ static SparkStatus SparkWeightdHeldCopy(SparkWeightdServer *server,
     sink.server = server;
     sink.host = host;
     sidecar = SparkWeightdSidecarCk128(pack_path, ck_hex) == SPARK_STATUS_OK;
-    if (SparkWeightdReceiptCheck(pack_path, fd, identity->pack_sha256,
-            sidecar ? ck_hex : 0, &reason) != SPARK_STATUS_OK)
-    {
+    if (SparkWeightdReceiptCheck(pack_path, fd, identity->pack_sha256, sidecar ? ck_hex : 0, &reason) != SPARK_STATUS_OK) {
         mode = sidecar ? "ck128" : "sha256";
         sink.hash = sidecar ? 2u : 1u;
         if (sidecar)
@@ -4394,39 +3629,30 @@ static SparkStatus SparkWeightdHeldCopy(SparkWeightdServer *server,
         else
             SparkSha256Initialize(&sink.sha);
     }
-    status = SparkWeightdPackStream(pack_path, fd, identity->arena_bytes,
-        SparkWeightdHeldSinkWrite, &sink, &stats);
-    if (status != SPARK_STATUS_OK)
-    {
-        fprintf(stderr, "weightd hold path=%s read failed status=%s\n",
-            pack_path, SparkStatusToString(status));
+    status = SparkWeightdPackStream(pack_path, fd, identity->arena_bytes, SparkWeightdHeldSinkWrite, &sink, &stats);
+    if (status != SPARK_STATUS_OK) {
+        fprintf(stderr, "weightd hold path=%s read failed status=%s\n", pack_path, SparkStatusToString(status));
         return status;
     }
-    if (sink.hash == 2u)
-    {
+    if (sink.hash == 2u) {
         SparkCk128Finalize(&sink.ck, digest);
         SparkCk128DigestToHex(digest, computed);
     }
-    if (sink.hash == 1u)
-    {
+    if (sink.hash == 1u) {
         SparkSha256Finalize(&sink.sha, digest);
         SparkSha256DigestToHex(digest, computed);
     }
-    if (sink.hash != 0u && strcmp(computed, sidecar ? ck_hex : identity->pack_sha256) != 0)
-    {
+    if (sink.hash != 0u && strcmp(computed, sidecar ? ck_hex : identity->pack_sha256) != 0) {
         fprintf(stderr, "weightd hold HASH MISMATCH path=%s mode=%s expected=%s computed=%s\n",
             pack_path, mode, sidecar ? ck_hex : identity->pack_sha256, computed);
         return SPARK_STATUS_HASH_MISMATCH;
     }
-    if (fstat(fd, &after) != 0 || SparkWeightdPackStatSame(before, &after) == 0)
-    {
+    if (fstat(fd, &after) != 0 || SparkWeightdPackStatSame(before, &after) == 0) {
         fprintf(stderr, "weightd hold path=%s changed while it was read\n", pack_path);
         return SPARK_STATUS_HASH_MISMATCH;
     }
-    if (sink.hash != 0u &&
-        SparkWeightdReceiptRecord(pack_path, fd, before,
-            sink.hash == 1u ? identity->pack_sha256 : 0,
-            sink.hash == 2u ? ck_hex : 0, "weightd") != SPARK_STATUS_OK)
+    if (sink.hash != 0u && SparkWeightdReceiptRecord(pack_path, fd, before,
+            sink.hash == 1u ? identity->pack_sha256 : 0, sink.hash == 2u ? ck_hex : 0, "weightd") != SPARK_STATUS_OK)
         fprintf(stderr, "weightd hold path=%s receipt not written: the next cold hold verifies again\n", pack_path);
     printf("weightd hold-verify path=%s mode=%s bytes=%llu seconds=%.3f\n",
         pack_path, mode, (unsigned long long)stats.bytes, (double)stats.elapsed_ns / 1e9);
@@ -4434,12 +3660,10 @@ static SparkStatus SparkWeightdHeldCopy(SparkWeightdServer *server,
     return SPARK_STATUS_OK;
 }
 
-static SparkWeightdHeldPack *SparkWeightdHeldFind(SparkWeightdServer *server,
-    const SparkWeightdIdentity *identity)
+static SparkWeightdHeldPack *SparkWeightdHeldFind(SparkWeightdServer *server, const SparkWeightdIdentity *identity)
 {
     uint32_t index;
-    for (index = 0u; index < server->held_pack_count; index++)
-    {
+    for (index = 0u; index < server->held_pack_count; index++) {
         if (SparkWeightdIdentityEqual(&server->held_packs[index].identity, identity))
             return &server->held_packs[index];
     }
@@ -4447,8 +3671,7 @@ static SparkWeightdHeldPack *SparkWeightdHeldFind(SparkWeightdServer *server,
 }
 
 static SparkStatus SparkWeightdHeldCreate(SparkWeightdServer *server,
-    const char *pack_path, const SparkWeightdIdentity *identity,
-    SparkWeightdHeldPack **held_out)
+    const char *pack_path, const SparkWeightdIdentity *identity, SparkWeightdHeldPack **held_out)
 {
     SparkWeightdHeldPack *held;
     SparkDeviceMemoryHandle memory = 0u;
@@ -4458,25 +3681,21 @@ static SparkStatus SparkWeightdHeldCreate(SparkWeightdServer *server,
     SparkStatus status = SPARK_STATUS_OK;
     uint32_t mapped = 0u;
     int32_t pack_fd;
-    if (server->held_pack_count >= SPARK_WEIGHTD_HELD_PACK_COUNT_MAX)
-    {
+    if (server->held_pack_count >= SPARK_WEIGHTD_HELD_PACK_COUNT_MAX) {
         fprintf(stderr, "weightd hold refused: model=%s finds all %u held packs taken; a held pack stays until weightd exits\n",
             identity->model, SPARK_WEIGHTD_HELD_PACK_COUNT_MAX);
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     }
     pack_fd = open(pack_path, O_RDONLY | O_CLOEXEC);
-    if (pack_fd < 0)
-        return errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR;
-    if (fstat(pack_fd, &before) != 0 || S_ISREG(before.st_mode) == 0 ||
-        (uint64_t)before.st_size != identity->arena_bytes)
+    if (pack_fd < 0) return errno == ENOENT ? SPARK_STATUS_NOT_FOUND : SPARK_STATUS_IO_ERROR;
+    if (fstat(pack_fd, &before) != 0 || S_ISREG(before.st_mode) == 0 || (uint64_t)before.st_size != identity->arena_bytes)
         status = SPARK_STATUS_INVALID_ARGUMENT;
     if (status == SPARK_STATUS_OK)
         status = SparkWeightdDeviceOpen();
     if (status == SPARK_STATUS_OK &&
         (SparkDeviceMemoryGranularity(SPARK_DEVICE_GRANULARITY_MINIMUM, &granularity) != SPARK_STATUS_OK || granularity == 0u))
         status = SPARK_STATUS_UNSUPPORTED;
-    if (status == SPARK_STATUS_OK)
-    {
+    if (status == SPARK_STATUS_OK) {
         allocation_bytes = (identity->arena_bytes + granularity - 1u) / granularity * granularity;
         status = SparkWeightdNodeMemoryAdmit(server->meminfo_path, allocation_bytes, "held pack", identity->model);
     }
@@ -4484,8 +3703,7 @@ static SparkStatus SparkWeightdHeldCreate(SparkWeightdServer *server,
         status = SparkDeviceMemoryCreateHost(&memory, allocation_bytes, "weightd held pack");
     if (status == SPARK_STATUS_OK)
         status = SparkDeviceAddressReserve(&address, allocation_bytes, "weightd held pack");
-    if (status == SPARK_STATUS_OK)
-    {
+    if (status == SPARK_STATUS_OK) {
         status = SparkDeviceMemoryMap(address, allocation_bytes, memory, 0u,
             SPARK_DEVICE_ACCESS_HOST_READ | SPARK_DEVICE_ACCESS_HOST_WRITE);
         mapped = status == SPARK_STATUS_OK ? 1u : 0u;
@@ -4499,8 +3717,7 @@ static SparkStatus SparkWeightdHeldCreate(SparkWeightdServer *server,
     if (address != 0u && SparkDeviceAddressRelease(address, allocation_bytes) != SPARK_STATUS_OK && status == SPARK_STATUS_OK)
         status = SPARK_STATUS_IO_ERROR;
     (void)close(pack_fd);
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         if (memory != 0u)
             (void)SparkDeviceMemoryRelease(memory);
         SPARK_RETURN(status);
@@ -4536,27 +3753,22 @@ static uint32_t SparkWeightdServerOnHold(SparkWeightdServer *server, SparkWeight
         status = SPARK_STATUS_INVALID_ARGUMENT;
     if (status == SPARK_STATUS_OK)
         held = SparkWeightdHeldFind(server, &identity);
-    if (status == SPARK_STATUS_OK && held == 0)
-    {
+    if (status == SPARK_STATUS_OK && held == 0) {
         status = SparkWeightdHeldCreate(server, hold->pack_path, &identity, &held);
         result->first_hold = 1u;
     }
     if (status == SPARK_STATUS_OK && connection->response_fd_count >= SPARK_WEIGHTD_EXPORT_BATCH_MAX)
         status = SPARK_STATUS_CAPACITY_EXCEEDED;
-    if (status == SPARK_STATUS_OK)
-    {
+    if (status == SPARK_STATUS_OK) {
         fd = -1;
-        if (SparkDeviceMemoryExport(held->memory, &fd) != SPARK_STATUS_OK || fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0)
-        {
+        if (SparkDeviceMemoryExport(held->memory, &fd) != SPARK_STATUS_OK || fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
             if (fd >= 0)
                 (void)close(fd);
             status = SPARK_STATUS_IO_ERROR;
-        }
-        else
+        } else
             connection->response_fds[connection->response_fd_count++] = fd;
     }
-    if (status == SPARK_STATUS_OK)
-    {
+    if (status == SPARK_STATUS_OK) {
         result->held_bytes = held->identity.arena_bytes;
         result->allocation_bytes = held->allocation_bytes;
         result->generation = held->generation;
@@ -4578,18 +3790,14 @@ static uint32_t SparkWeightdServerOnKvPoolDrop(SparkWeightdServer *server, const
     SparkWeightdBuildHeader(response, result_kind, request_id);
     memcpy(label, drop->label, sizeof(label));
     label[sizeof(label) - 1u] = '\0';
-    if ( label[0] == '\0' || memchr(drop->label, '\0', sizeof(drop->label)) == 0 )
-    {
+    if ( label[0] == '\0' || memchr(drop->label, '\0', sizeof(drop->label)) == 0 ) {
         result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
         return SPARK_WEIGHTD_IPC_KV_POOL_DROP_RESULT_BYTES;
     }
-    for (index = 0u; index < SPARK_WEIGHTD_KV_POOL_COUNT_MAX; index++)
-    {
+    for (index = 0u; index < SPARK_WEIGHTD_KV_POOL_COUNT_MAX; index++) {
         SparkWeightdKvPool *pool = &server->kv_pools[index];
-        if ( pool->generation == 0u || strcmp(pool->label, label) != 0 )
-            continue;
-        if ( pool->owner_connection != 0u || (pool->shared != 0u && pool->holder_mask != 0u) )
-        {
+        if ( pool->generation == 0u || strcmp(pool->label, label) != 0 ) continue;
+        if ( pool->owner_connection != 0u || (pool->shared != 0u && pool->holder_mask != 0u) ) {
             result->busy_count++;
             continue;
         }
@@ -4616,10 +3824,8 @@ static uint32_t SparkWeightdServerOnReclaimPack(SparkWeightdServer *server, cons
     uint32_t index;
     memcpy(pack_sha256,reclaim->pack_sha256,sizeof(pack_sha256));
     for (index = 0u; index < sizeof(reclaim->reserved); index++)
-        if (reclaim->reserved[index] != 0)
-            break;
-    if (index != sizeof(reclaim->reserved) || pack_sha256[SPARK_WEIGHTD_SHA256_HEX_BYTES - 1u] != '\0' || !SparkSha256HexIsValid(pack_sha256))
-    {
+        if (reclaim->reserved[index] != 0) break;
+    if (index != sizeof(reclaim->reserved) || pack_sha256[SPARK_WEIGHTD_SHA256_HEX_BYTES - 1u] != '\0' || !SparkSha256HexIsValid(pack_sha256)) {
         memset(result, 0, sizeof(*result));
         SparkWeightdBuildHeader(response, result_kind, request_id);
         result->status = (uint32_t)SPARK_STATUS_INVALID_ARGUMENT;
@@ -4637,10 +3843,8 @@ static uint32_t SparkWeightdServerDispatchKind(SparkWeightdServer *server, Spark
     uint64_t request_id = request_header->request_id;
     if ( request_header->kind == SPARK_WEIGHTD_IPC_KIND_HELLO )
         return(SparkWeightdServerOnHello(server,connection,response,result_kind,request_id));
-    if ( connection->hello_done == 0u )
-        return(0u);
-    switch ( request_header->kind )
-    {
+    if ( connection->hello_done == 0u ) return(0u);
+    switch ( request_header->kind ) {
         case SPARK_WEIGHTD_IPC_KIND_ATTACH:
             return(SparkWeightdServerOnAttach(server,connection,request,response,result_kind,request_id));
         case SPARK_WEIGHTD_IPC_KIND_EXPORT:
@@ -4650,8 +3854,7 @@ static uint32_t SparkWeightdServerDispatchKind(SparkWeightdServer *server, Spark
         case SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY:
         case SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_SHARED:
             return(SparkWeightdServerOnAttachLazy(server,connection,request,response,result_kind,request_id));
-        case SPARK_WEIGHTD_IPC_KIND_ENSURE:
-            return(SparkWeightdServerOnEnsure(response,result_kind,request_id));
+        case SPARK_WEIGHTD_IPC_KIND_ENSURE: return(SparkWeightdServerOnEnsure(response,result_kind,request_id));
         case SPARK_WEIGHTD_IPC_KIND_ACQUIRE:
         case SPARK_WEIGHTD_IPC_KIND_RELEASE:
             return(SparkWeightdServerOnAcquireOrRelease(server,connection,request,response,request_header,result_kind,request_id));
@@ -4677,8 +3880,7 @@ static uint32_t SparkWeightdServerDispatchKind(SparkWeightdServer *server, Spark
             return(SparkWeightdServerOnResidency(server,connection,response,request_header,result_kind,request_id));
         case SPARK_WEIGHTD_IPC_KIND_EPOCH_EXPORT:
             return(SparkWeightdServerOnEpochExport(server,connection,response,request_header,result_kind,request_id));
-        case SPARK_WEIGHTD_IPC_KIND_RECLAIM:
-            return(SparkWeightdServerOnReclaim(server,response,result_kind,request_id));
+        case SPARK_WEIGHTD_IPC_KIND_RECLAIM: return(SparkWeightdServerOnReclaim(server,response,result_kind,request_id));
         case SPARK_WEIGHTD_IPC_KIND_RECLAIM_PACK:
             return(SparkWeightdServerOnReclaimPack(server,request,response,result_kind,request_id));
         case SPARK_WEIGHTD_IPC_KIND_KV_POOL_DROP:
@@ -4699,8 +3901,7 @@ static uint32_t SparkWeightdServerDispatchKind(SparkWeightdServer *server, Spark
             return(SparkWeightdServerOnSlotExport(server,connection,request,response,result_kind,request_id));
         case SPARK_WEIGHTD_IPC_KIND_LEASE_SLOTS:
             return(SparkWeightdServerOnLeaseSlots(server,connection,request,response,result_kind,request_id));
-        default:
-            return(0u);
+        default: return(0u);
     }
 }
 
@@ -4717,8 +3918,7 @@ static void SparkWeightdServerDispatchWork(void *context)
     SparkWeightdServer *server = context;
     SparkWeightdConnection *connection = &server->connections[server->dispatch_connection];
     uint8_t byte = 1u;
-    connection->response_bytes = SparkWeightdServerDispatch(server,connection,
-        connection->request,connection->response);
+    connection->response_bytes = SparkWeightdServerDispatch(server,connection, connection->request,connection->response);
     atomic_store_explicit(&server->dispatch_state,2u,memory_order_release);
     while (write(server->dispatch_notify[1],&byte,1u) < 0 && errno == EINTR)
         ;
@@ -4741,10 +3941,8 @@ uint32_t SparkWeightdServerExpireKv(SparkWeightdServer *server,uint64_t now_ns)
 {
 	const uint64_t limit_ns = SPARK_KV_DETACHED_POOL_SECONDS * UINT64_C(1000000000);
 	uint32_t index,released = 0u;
-	if ( server == 0 )
-		return(0u);
-	for (index=0u; index<SPARK_WEIGHTD_KV_POOL_COUNT_MAX; index++)
-	{
+	if ( server == 0 ) return(0u);
+	for (index=0u; index<SPARK_WEIGHTD_KV_POOL_COUNT_MAX; index++) {
 		const SparkWeightdKvPool *pool = &server->kv_pools[index];
 		if ( pool->generation == 0u || pool->detached_ns == 0u || pool->owner_connection != 0u || (pool->shared != 0u && pool->holder_mask != 0u) ||
 			now_ns < pool->detached_ns + limit_ns )
@@ -4759,12 +3957,10 @@ uint32_t SparkWeightdServerExpireKv(SparkWeightdServer *server,uint64_t now_ns)
 
 static void SparkWeightdServerCompleteWork(SparkWeightdServer *server)
 {
-    if (atomic_load_explicit(&server->dispatch_state,memory_order_acquire) == 2u)
-    {
+    if (atomic_load_explicit(&server->dispatch_state,memory_order_acquire) == 2u) {
         SparkWeightdConnection *connection = &server->connections[server->dispatch_connection];
         const SparkWeightdIpcHeader *request = (const SparkWeightdIpcHeader *)connection->request;
-        if (connection->state == SPARK_WEIGHTD_CONNECTION_OPEN &&
-            (request->kind == SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY ||
+        if (connection->state == SPARK_WEIGHTD_CONNECTION_OPEN && (request->kind == SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY ||
              request->kind == SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_SHARED) &&
             connection->response_bytes == SPARK_WEIGHTD_IPC_ATTACH_LAZY_RESULT_BYTES)
             SparkWeightdServerStageMeshFd(connection);
@@ -4778,45 +3974,33 @@ static void SparkWeightdServerCompleteWork(SparkWeightdServer *server)
     }
 }
 
-
-static void SparkWeightdServerCloseConnection(SparkWeightdServer *server,
-    uint32_t connection_index)
+static void SparkWeightdServerCloseConnection(SparkWeightdServer *server, uint32_t connection_index)
 {
     SparkWeightdConnection *connection = &server->connections[connection_index];
     atomic_store_explicit(&connection->serving_until_ns, 0u, memory_order_release);
-    if ( connection->mesh_active != 0u )
-    {
+    if ( connection->mesh_active != 0u ) {
         server->orphan_lanes |= (uint16_t)(1u << connection->mesh_lane);
         (void)SparkWeightdMeshSetActivity(connection->mesh_lane,0u);
         fprintf(stderr,"weightd mesh owner disconnected before GPU drain: owner=%llu generation=%llu lane=%u; lane quarantined until a verified reconfigure\n",
-            (unsigned long long)connection->owner,
-            (unsigned long long)connection->mesh_generation,
-            connection->mesh_lane);
+            (unsigned long long)connection->owner, (unsigned long long)connection->mesh_generation, connection->mesh_lane);
         connection->mesh_active = 0u;
     }
     connection->mesh_generation = 0u;
-    if (connection->owner != 0u && connection->attach_count != 0u)
-    {
+    if (connection->owner != 0u && connection->attach_count != 0u) {
         uint32_t arena_index;
         for (arena_index = 0u; arena_index < server->arena_count; arena_index++)
             if (server->arenas[arena_index].leases != 0)
                 (void)SparkWeightdLeaseReleaseOwner(server->arenas[arena_index].leases,connection->owner);
     }
     while (connection->attach_count != 0u)
-    {
         SparkWeightdServerDetachRelease(server, connection, 0u);
-    }
     SparkWeightdKvPoolDetachConnection(server,connection_index);
     if (connection->fd >= 0)
-    {
         (void)close(connection->fd);
-    }
-    if (connection->lane_mask != 0u)
-    {
+    if (connection->lane_mask != 0u) {
         uint32_t lane;
         for (lane = 0u; lane < SPARK_WEIGHTD_MESH_MAX_LANES; lane++)
-            if ((connection->lane_mask & (uint16_t)(1u << lane)) != 0u &&
-                server->lane_owner[lane] ==
+            if ((connection->lane_mask & (uint16_t)(1u << lane)) != 0u && server->lane_owner[lane] ==
                     (uint16_t)(connection - server->connections) + 1u)
                 server->lane_owner[lane] = 0u;
         connection->lane_mask = 0u;
@@ -4833,69 +4017,43 @@ static void SparkWeightdServerCloseConnection(SparkWeightdServer *server,
     connection->response_written = 0u;
 }
 
-static SparkStatus SparkWeightdServerFlushResponse(
-    SparkWeightdConnection *connection)
+static SparkStatus SparkWeightdServerFlushResponse(SparkWeightdConnection *connection)
 {
-    while (connection->response_written < connection->response_bytes)
-    {
+    while (connection->response_written < connection->response_bytes) {
         ssize_t chunk;
-        if (connection->response_fd_count != 0u)
-        {
+        if (connection->response_fd_count != 0u) {
             struct msghdr message;
             struct iovec vector;
             struct cmsghdr *control_header;
-            char control[CMSG_SPACE(SPARK_WEIGHTD_EXPORT_BATCH_MAX *
-                sizeof(int))];
+            char control[CMSG_SPACE(SPARK_WEIGHTD_EXPORT_BATCH_MAX * sizeof(int))];
             memset(&message, 0, sizeof(message));
-            vector.iov_base =
-                connection->response + connection->response_written;
-            vector.iov_len =
-                connection->response_bytes - connection->response_written;
+            vector.iov_base = connection->response + connection->response_written;
+            vector.iov_len = connection->response_bytes - connection->response_written;
             message.msg_iov = &vector;
             message.msg_iovlen = 1u;
             message.msg_control = control;
-            message.msg_controllen = CMSG_SPACE(
-                connection->response_fd_count * sizeof(int));
+            message.msg_controllen = CMSG_SPACE(connection->response_fd_count * sizeof(int));
             control_header = CMSG_FIRSTHDR(&message);
             control_header->cmsg_level = SOL_SOCKET;
             control_header->cmsg_type = SCM_RIGHTS;
-            control_header->cmsg_len = CMSG_LEN(
-                connection->response_fd_count * sizeof(int));
-            memcpy(CMSG_DATA(control_header), connection->response_fds,
-                connection->response_fd_count * sizeof(int));
+            control_header->cmsg_len = CMSG_LEN(connection->response_fd_count * sizeof(int));
+            memcpy(CMSG_DATA(control_header), connection->response_fds, connection->response_fd_count * sizeof(int));
             chunk = sendmsg(connection->fd, &message, 0);
-            if (chunk >= 0)
-            {
+            if (chunk >= 0) {
                 SparkWeightdServerCloseStagedFds(connection);
-            }
-            else if (errno == EINTR)
-            {
+            } else if (errno == EINTR) {
                 continue;
-            }
-            else if (errno == EAGAIN || errno == EWOULDBLOCK)
-            {
+            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 SPARK_FAIL(SPARK_STATUS_PENDING);
-            }
-            else
-            {
+            } else {
                 return SPARK_STATUS_IO_ERROR;
             }
-        }
-        else
-        {
-            chunk = write(connection->fd,
-                connection->response + connection->response_written,
+        } else {
+            chunk = write(connection->fd, connection->response + connection->response_written,
                 connection->response_bytes - connection->response_written);
-            if (chunk < 0)
-            {
-                if (errno == EAGAIN || errno == EWOULDBLOCK)
-                {
-                    SPARK_FAIL(SPARK_STATUS_PENDING);
-                }
-                if (errno == EINTR)
-                {
-                    continue;
-                }
+            if (chunk < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) SPARK_FAIL(SPARK_STATUS_PENDING);
+                if (errno == EINTR) continue;
                 SPARK_FAIL(SPARK_STATUS_IO_ERROR);
             }
         }
@@ -4906,83 +4064,52 @@ static SparkStatus SparkWeightdServerFlushResponse(
     return SPARK_STATUS_OK;
 }
 
-static void SparkWeightdServerHandleReadable(SparkWeightdServer *server,
-    SparkWeightdConnection *connection)
+static void SparkWeightdServerHandleReadable(SparkWeightdServer *server, SparkWeightdConnection *connection)
 {
-    for (;;)
-    {
+    for (;;) {
         ssize_t chunk;
-        if (connection->request_ready != 0u || connection->response_bytes != 0u)
-        {
-            return;
-        }
-        chunk = recv(connection->fd,
-            connection->request + connection->request_bytes,
+        if (connection->request_ready != 0u || connection->response_bytes != 0u) return;
+        chunk = recv(connection->fd, connection->request + connection->request_bytes,
             sizeof(connection->request) - connection->request_bytes, 0);
-        if (chunk < 0)
-        {
-            if (errno == EAGAIN || errno == EWOULDBLOCK)
-            {
-                return;
-            }
-            if (errno == EINTR)
-            {
-                continue;
-            }
+        if (chunk < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) return;
+            if (errno == EINTR) continue;
             connection->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
             return;
         }
-        if (chunk == 0)
-        {
+        if (chunk == 0) {
             connection->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
             return;
         }
         connection->request_bytes += (uint32_t)chunk;
-        if (connection->request_bytes < SPARK_WEIGHTD_IPC_HEADER_BYTES)
+        if (connection->request_bytes < SPARK_WEIGHTD_IPC_HEADER_BYTES) continue;
         {
-            continue;
-        }
-        {
-            const SparkWeightdIpcHeader *header =
-                (const SparkWeightdIpcHeader *)connection->request;
+            const SparkWeightdIpcHeader *header = (const SparkWeightdIpcHeader *)connection->request;
             uint32_t expected_bytes;
-            if (header->magic != SPARK_WEIGHTD_IPC_MAGIC ||
-                SparkWeightdIpcAbiServed(header->abi_version) == 0u ||
+            if (header->magic != SPARK_WEIGHTD_IPC_MAGIC || SparkWeightdIpcAbiServed(header->abi_version) == 0u ||
                 (connection->abi_version != 0u && connection->abi_version != header->abi_version) ||
-                SparkWeightdKindResultKind(header->kind) == 0u ||
-                header->body_bytes >
-                    SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX -
-                        SPARK_WEIGHTD_IPC_HEADER_BYTES)
-            {
+                SparkWeightdKindResultKind(header->kind) == 0u || header->body_bytes >
+                    SPARK_WEIGHTD_IPC_MESSAGE_BYTES_MAX - SPARK_WEIGHTD_IPC_HEADER_BYTES) {
                 connection->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
                 return;
             }
-            expected_bytes =
-                SPARK_WEIGHTD_IPC_HEADER_BYTES + header->body_bytes;
-            if (connection->request_bytes < expected_bytes)
-            {
-                continue;
-            }
-            if (connection->request_bytes > expected_bytes)
-            {
+            expected_bytes = SPARK_WEIGHTD_IPC_HEADER_BYTES + header->body_bytes;
+            if (connection->request_bytes < expected_bytes) continue;
+            if (connection->request_bytes > expected_bytes) {
                 fprintf(stderr, "weightd connection closed: %u bytes arrived for a %u-byte kind %u request; requests are one at a time\n",
                     connection->request_bytes, expected_bytes, header->kind);
                 connection->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
                 return;
             }
             if (SparkWeightdIpcValidateHeaderVersion(header, expected_bytes,
-                    header->kind, header->abi_version) != SPARK_STATUS_OK)
-            {
+                    header->kind, header->abi_version) != SPARK_STATUS_OK) {
                 connection->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
                 return;
             }
             connection->abi_version = header->abi_version;
-            if (header->kind != SPARK_WEIGHTD_IPC_KIND_HELLO &&
-                header->kind != SPARK_WEIGHTD_IPC_KIND_MESH_WRITE &&
+            if (header->kind != SPARK_WEIGHTD_IPC_KIND_HELLO && header->kind != SPARK_WEIGHTD_IPC_KIND_MESH_WRITE &&
                 header->kind != SPARK_WEIGHTD_IPC_KIND_MESH_BROADCAST &&
-                header->kind != SPARK_WEIGHTD_IPC_KIND_MESH_ACTIVITY &&
-                header->kind != SPARK_WEIGHTD_IPC_KIND_MESH_STATUS)
-            {
+                header->kind != SPARK_WEIGHTD_IPC_KIND_MESH_ACTIVITY && header->kind != SPARK_WEIGHTD_IPC_KIND_MESH_STATUS) {
                 connection->request_ready = 1u;
                 return;
             }
@@ -4990,8 +4117,7 @@ static void SparkWeightdServerHandleReadable(SparkWeightdServer *server,
                 connection, connection->request, connection->response);
             connection->response_written = 0u;
             connection->request_bytes = 0u;
-            if (connection->response_bytes == 0u)
-            {
+            if (connection->response_bytes == 0u) {
                 connection->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
                 return;
             }
@@ -5002,15 +4128,10 @@ static void SparkWeightdServerHandleReadable(SparkWeightdServer *server,
 static uint32_t SparkWeightdServerClosable(SparkWeightdServer *server, uint32_t connection_index)
 {
     const SparkWeightdConnection *connection = &server->connections[connection_index];
-    if (connection->state != SPARK_WEIGHTD_CONNECTION_CLOSED || connection->fd < 0)
-        return 0u;
-    if (atomic_load_explicit(&server->dispatch_state,memory_order_acquire) == 0u)
-        return 1u;
-    return server->dispatch_connection != connection_index &&
-        connection->attach_count == 0u &&
-        connection->kv_pool_count == 0u &&
-        connection->lane_mask == 0u &&
-        connection->mesh_active == 0u ? 1u : 0u;
+    if (connection->state != SPARK_WEIGHTD_CONNECTION_CLOSED || connection->fd < 0) return 0u;
+    if (atomic_load_explicit(&server->dispatch_state,memory_order_acquire) == 0u) return 1u;
+    return server->dispatch_connection != connection_index && connection->attach_count == 0u &&
+        connection->kv_pool_count == 0u && connection->lane_mask == 0u && connection->mesh_active == 0u ? 1u : 0u;
 }
 
 static SparkStatus SparkWeightdServerFlushAndDispatch(SparkWeightdServer *server)
@@ -5019,31 +4140,23 @@ static SparkStatus SparkWeightdServerFlushAndDispatch(SparkWeightdServer *server
     uint32_t dispatched = atomic_load_explicit(&server->dispatch_state,memory_order_acquire) != 0u ? 1u : 0u;
     for (connection_index = 0u;
         connection_index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX;
-        connection_index++)
-    {
+        connection_index++) {
         SparkWeightdConnection *connection = &server->connections[connection_index];
         if (connection->state == SPARK_WEIGHTD_CONNECTION_OPEN &&
-            !(dispatched != 0u && server->dispatch_connection == connection_index) &&
-            connection->response_bytes != 0u &&
-            SparkWeightdServerFlushResponse(connection) == SPARK_STATUS_IO_ERROR)
-        {
+            !(dispatched != 0u && server->dispatch_connection == connection_index) && connection->response_bytes != 0u &&
+            SparkWeightdServerFlushResponse(connection) == SPARK_STATUS_IO_ERROR) {
             connection->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
         }
     }
     for (connection_index = 0u;
         connection_index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX;
-        connection_index++)
-    {
+        connection_index++) {
         if (SparkWeightdServerClosable(server, connection_index) != 0u)
-        {
             SparkWeightdServerCloseConnection(server, connection_index);
-        }
     }
-    if (atomic_load_explicit(&server->dispatch_state,memory_order_acquire) == 0u)
-    {
+    if (atomic_load_explicit(&server->dispatch_state,memory_order_acquire) == 0u) {
         SparkWeightdServerPublish(server);
-        for (uint32_t offset = 0u; offset < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; offset++)
-        {
+        for (uint32_t offset = 0u; offset < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; offset++) {
             uint32_t index = (server->dispatch_next + offset) % SPARK_WEIGHTD_CONNECTION_COUNT_MAX;
             SparkWeightdConnection *connection = &server->connections[index];
             if (connection->state != SPARK_WEIGHTD_CONNECTION_OPEN || connection->request_ready == 0u)
@@ -5052,8 +4165,7 @@ static SparkStatus SparkWeightdServerFlushAndDispatch(SparkWeightdServer *server
             server->dispatch_next = (index + 1u) % SPARK_WEIGHTD_CONNECTION_COUNT_MAX;
             atomic_store_explicit(&server->dispatch_state,1u,memory_order_release);
             SparkStatus status = SparkWeightdWorkerSubmit(server->worker,SparkWeightdServerDispatchWork,server);
-            if (status != SPARK_STATUS_OK)
-            {
+            if (status != SPARK_STATUS_OK) {
                 atomic_store_explicit(&server->dispatch_state,0u,memory_order_release);
                 SPARK_RETURN(status);
             }
@@ -5073,23 +4185,16 @@ SparkStatus SparkWeightdServerStep(SparkWeightdServer *server)
     SparkStatus status;
     int poll_result;
 
-    if (server == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (server == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 
     SparkWeightdServerCompleteWork(server);
     status = SparkWeightdServerFlushAndDispatch(server);
-    if (status != SPARK_STATUS_OK)
-    {
-        SPARK_RETURN(status);
-    }
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
     SparkWeightdMeshPoll();
     if (atomic_load_explicit(&server->dispatch_state,memory_order_acquire) == 0u)
         (void)SparkWeightdServerExpireKv(server,SparkMonotonicNs());
 
-    if (server->listen_fd >= 0)
-    {
+    if (server->listen_fd >= 0) {
         poll_fds[poll_count].fd = server->listen_fd;
         poll_fds[poll_count].events = POLLIN;
         poll_fds[poll_count].revents = 0;
@@ -5102,14 +4207,11 @@ SparkStatus SparkWeightdServerStep(SparkWeightdServer *server)
     dispatched = atomic_load_explicit(&server->dispatch_state,memory_order_acquire) != 0u ? 1u : 0u;
     for (connection_index = 0u;
         connection_index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX;
-        connection_index++)
-    {
+        connection_index++) {
         SparkWeightdConnection *connection = &server->connections[connection_index];
-        if (connection->state == SPARK_WEIGHTD_CONNECTION_OPEN)
-        {
+        if (connection->state == SPARK_WEIGHTD_CONNECTION_OPEN) {
             short events = connection->request_ready != 0u ? 0 : POLLIN;
-            if (connection->response_bytes != 0u &&
-                !(dispatched != 0u && server->dispatch_connection == connection_index))
+            if (connection->response_bytes != 0u && !(dispatched != 0u && server->dispatch_connection == connection_index))
                 events |= POLLOUT;
             poll_fds[poll_count].fd = connection->fd;
             poll_fds[poll_count].events = events;
@@ -5117,35 +4219,22 @@ SparkStatus SparkWeightdServerStep(SparkWeightdServer *server)
             poll_count++;
         }
     }
-    poll_result = poll(poll_fds, (nfds_t)poll_count,
-        (int)SPARK_WEIGHTD_SERVER_POLL_TIMEOUT_MS);
-    if (poll_result < 0)
-    {
-        if (errno == EINTR)
-        {
-            return SPARK_STATUS_OK;
-        }
+    poll_result = poll(poll_fds, (nfds_t)poll_count, (int)SPARK_WEIGHTD_SERVER_POLL_TIMEOUT_MS);
+    if (poll_result < 0) {
+        if (errno == EINTR) return SPARK_STATUS_OK;
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
 
     poll_index = 0u;
-    if (server->listen_fd >= 0)
-    {
-        if ((poll_fds[0].revents & POLLIN) != 0)
-        {
+    if (server->listen_fd >= 0) {
+        if ((poll_fds[0].revents & POLLIN) != 0) {
             for (connection_index = 0u;
                 connection_index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX;
-                connection_index++)
-            {
-                SparkWeightdConnection *connection =
-                    &server->connections[connection_index];
-                if (connection->fd < 0)
-                {
+                connection_index++) {
+                SparkWeightdConnection *connection = &server->connections[connection_index];
+                if (connection->fd < 0) {
                     int fd = accept(server->listen_fd, 0, 0);
-                    if (fd < 0)
-                    {
-                        break;
-                    }
+                    if (fd < 0) break;
                     (void)fcntl(fd, F_SETFL, O_NONBLOCK);
                     connection->fd = fd;
                     connection->peer_pid = SparkWeightdConnectionPeerPid(fd);
@@ -5163,8 +4252,7 @@ SparkStatus SparkWeightdServerStep(SparkWeightdServer *server)
         poll_index = 1u;
     }
 
-    if ((poll_fds[poll_index].revents & POLLIN) != 0)
-    {
+    if ((poll_fds[poll_index].revents & POLLIN) != 0) {
         uint8_t bytes[64];
         while (read(server->dispatch_notify[0],bytes,sizeof(bytes)) > 0)
             ;
@@ -5174,25 +4262,15 @@ SparkStatus SparkWeightdServerStep(SparkWeightdServer *server)
 
     for (connection_index = 0u;
         connection_index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX;
-        connection_index++)
-    {
-        SparkWeightdConnection *connection =
-            &server->connections[connection_index];
-        if (connection->state != SPARK_WEIGHTD_CONNECTION_OPEN)
-        {
-            continue;
-        }
-        if (poll_index < poll_count &&
-            poll_fds[poll_index].fd == connection->fd)
-        {
+        connection_index++) {
+        SparkWeightdConnection *connection = &server->connections[connection_index];
+        if (connection->state != SPARK_WEIGHTD_CONNECTION_OPEN) continue;
+        if (poll_index < poll_count && poll_fds[poll_index].fd == connection->fd) {
             short revents = poll_fds[poll_index].revents;
             poll_index++;
-            if ((revents & (POLLHUP | POLLERR | POLLNVAL)) != 0)
-            {
+            if ((revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
                 connection->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
-            }
-            else if ((revents & POLLIN) != 0)
-            {
+            } else if ((revents & POLLIN) != 0) {
                 SparkWeightdServerHandleReadable(server, connection);
             }
         }
@@ -5201,54 +4279,37 @@ SparkStatus SparkWeightdServerStep(SparkWeightdServer *server)
     return SparkWeightdServerFlushAndDispatch(server);
 }
 
-SparkStatus SparkWeightdServerRun(SparkWeightdServer *server,
-    const volatile sig_atomic_t *stop)
+SparkStatus SparkWeightdServerRun(SparkWeightdServer *server, const volatile sig_atomic_t *stop)
 {
-    if (server == 0 || stop == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    while (__atomic_load_n(stop, __ATOMIC_SEQ_CST) == 0)
-    {
+    if (server == 0 || stop == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    while (__atomic_load_n(stop, __ATOMIC_SEQ_CST) == 0) {
         SparkStatus status = SparkWeightdServerStep(server);
-        if (status != SPARK_STATUS_OK)
-        {
-            SPARK_RETURN(status);
-        }
+        if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
     }
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdServerCreateUnbound(const SparkWeightdServerConfig *config,
-    SparkWeightdServer **server)
+SparkStatus SparkWeightdServerCreateUnbound(const SparkWeightdServerConfig *config, SparkWeightdServer **server)
 {
     struct sockaddr_un address;
     SparkWeightdServer *instance;
     uint32_t index;
 
-    if (config == 0 || config->socket_path == 0 ||
-        config->socket_path[0] == '\0' ||
-        strlen(config->socket_path) >= sizeof(address.sun_path) ||
-        config->device_bytes_max == 0ull ||
-        config->kv_reserve_bytes >= config->device_bytes_max || server == 0)
-    {
+    if (config == 0 || config->socket_path == 0 || config->socket_path[0] == '\0' ||
+        strlen(config->socket_path) >= sizeof(address.sun_path) || config->device_bytes_max == 0ull ||
+        config->kv_reserve_bytes >= config->device_bytes_max || server == 0) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     instance = (SparkWeightdServer *)calloc(1u, sizeof(*instance));
-    if (instance == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    }
+    if (instance == 0) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     instance->config = *config;
     instance->config.socket_path = instance->socket_path;
     memset(instance->socket_path, 0, sizeof(instance->socket_path));
-    memcpy(instance->socket_path, config->socket_path,
-        strlen(config->socket_path) + 1u);
+    memcpy(instance->socket_path, config->socket_path, strlen(config->socket_path) + 1u);
     {
         const char *meminfo = config->meminfo_path != 0 ? config->meminfo_path : SPARK_WEIGHTD_MEMINFO_PATH;
         uint64_t total = 0u,available = 0u;
-        if (strlen(meminfo) >= sizeof(instance->meminfo_path))
-        {
+        if (strlen(meminfo) >= sizeof(instance->meminfo_path)) {
             free(instance);
             SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
         }
@@ -5271,8 +4332,7 @@ SparkStatus SparkWeightdServerCreateUnbound(const SparkWeightdServerConfig *conf
     atomic_init(&instance->published_lane_orphan,0u);
     atomic_init(&instance->published_kv_committed_bytes,0u);
     atomic_init(&instance->published_kv_pool_count,0u);
-    for (index = 0u; index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; index++)
-    {
+    for (index = 0u; index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; index++) {
         instance->connections[index].fd = -1;
         instance->connections[index].state = SPARK_WEIGHTD_CONNECTION_CLOSED;
     }
@@ -5281,12 +4341,9 @@ SparkStatus SparkWeightdServerCreateUnbound(const SparkWeightdServerConfig *conf
     (void)SparkWeightdPacerInitialize(&instance->pacer, config->load_pace_bytes_per_second,
         SparkWeightdPacerNow, SparkWeightdPacerSleepNs, 0);
     (void)signal(SIGPIPE, SIG_IGN);
-    if (pipe(instance->dispatch_notify) != 0 ||
-        fcntl(instance->dispatch_notify[0],F_SETFL,O_NONBLOCK) != 0 ||
-        fcntl(instance->dispatch_notify[1],F_SETFL,O_NONBLOCK) != 0 ||
-        SparkGpuFree(0) != SPARK_GPU_SUCCESS ||
-        SparkWeightdWorkerCreate(&instance->worker) != SPARK_STATUS_OK)
-    {
+    if (pipe(instance->dispatch_notify) != 0 || fcntl(instance->dispatch_notify[0],F_SETFL,O_NONBLOCK) != 0 ||
+        fcntl(instance->dispatch_notify[1],F_SETFL,O_NONBLOCK) != 0 || SparkGpuFree(0) != SPARK_GPU_SUCCESS ||
+        SparkWeightdWorkerCreate(&instance->worker) != SPARK_STATUS_OK) {
         SparkWeightdServerDestroy(instance);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
@@ -5297,26 +4354,16 @@ SparkStatus SparkWeightdServerCreateUnbound(const SparkWeightdServerConfig *conf
 SparkStatus SparkWeightdServerListen(SparkWeightdServer *server)
 {
     struct sockaddr_un address;
-    if (server == 0 || server->listen_fd >= 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (server == 0 || server->listen_fd >= 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     (void)unlink(server->socket_path);
     server->listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (server->listen_fd < 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    }
+    if (server->listen_fd < 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     memset(&address, 0, sizeof(address));
     address.sun_family = AF_UNIX;
-    memcpy(address.sun_path, server->socket_path,
-        strlen(server->socket_path) + 1u);
-    if (bind(server->listen_fd, (const struct sockaddr *)&address,
-            sizeof(address)) != 0 ||
-        listen(server->listen_fd,
-            (int)SPARK_WEIGHTD_CONNECTION_COUNT_MAX) != 0 ||
-        fcntl(server->listen_fd,F_SETFL,O_NONBLOCK) != 0)
-    {
+    memcpy(address.sun_path, server->socket_path, strlen(server->socket_path) + 1u);
+    if (bind(server->listen_fd, (const struct sockaddr *)&address, sizeof(address)) != 0 ||
+        listen(server->listen_fd, (int)SPARK_WEIGHTD_CONNECTION_COUNT_MAX) != 0 ||
+        fcntl(server->listen_fd,F_SETFL,O_NONBLOCK) != 0) {
         (void)close(server->listen_fd);
         server->listen_fd = -1;
         (void)unlink(server->socket_path);
@@ -5328,18 +4375,13 @@ SparkStatus SparkWeightdServerListen(SparkWeightdServer *server)
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdServerCreate(const SparkWeightdServerConfig *config,
-    SparkWeightdServer **server)
+SparkStatus SparkWeightdServerCreate(const SparkWeightdServerConfig *config, SparkWeightdServer **server)
 {
     SparkWeightdServer *instance = 0;
     SparkStatus status = SparkWeightdServerCreateUnbound(config,&instance);
-    if (status != SPARK_STATUS_OK)
-    {
-        SPARK_RETURN(status);
-    }
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
     status = SparkWeightdServerListen(instance);
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         SparkWeightdServerDestroy(instance);
         SPARK_RETURN(status);
     }
@@ -5350,46 +4392,28 @@ SparkStatus SparkWeightdServerCreate(const SparkWeightdServerConfig *config,
 void SparkWeightdServerDestroy(SparkWeightdServer *server)
 {
     uint32_t index;
-    if (server == 0)
-    {
-        return;
-    }
-    if (server->worker != 0)
-    {
+    if (server == 0) return;
+    if (server->worker != 0) {
         while (SparkWeightdWorkerWaitIdle(server->worker,UINT64_C(1000000000)) == SPARK_STATUS_BUSY)
             ;
-        if (SparkWeightdWorkerDestroy(server->worker) != SPARK_STATUS_OK)
-            return;
+        if (SparkWeightdWorkerDestroy(server->worker) != SPARK_STATUS_OK) return;
         server->worker = 0;
     }
-    for (index = 0u; index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; index++)
-    {
+    for (index = 0u; index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; index++) {
         if (server->connections[index].state == SPARK_WEIGHTD_CONNECTION_OPEN)
-        {
             server->connections[index].state = SPARK_WEIGHTD_CONNECTION_CLOSED;
-        }
         if (server->connections[index].fd >= 0)
-        {
             SparkWeightdServerCloseConnection(server, index);
-        }
     }
     while (server->arena_count != 0u)
-    {
         SparkWeightdServerFreeArenaSlot(server, server->arena_count - 1u);
-    }
     for (index = 0u; index < SPARK_WEIGHTD_KV_POOL_COUNT_MAX; index++)
-    {
         SparkWeightdKvPoolRelease(server, index, "daemon_exit");
-    }
     for (index = 0u; index < server->held_pack_count; index++)
-    {
         (void)SparkDeviceMemoryRelease(server->held_packs[index].memory);
-    }
     server->held_pack_count = 0u;
     if (server->listen_fd >= 0)
-    {
         (void)close(server->listen_fd);
-    }
     if (server->dispatch_notify[0] >= 0)
         (void)close(server->dispatch_notify[0]);
     if (server->dispatch_notify[1] >= 0)
@@ -5419,29 +4443,17 @@ uint32_t SparkWeightdServerKvPoolCount(const SparkWeightdServer *server)
     return server != 0 ? atomic_load_explicit(&server->published_kv_pool_count,memory_order_acquire) : 0u;
 }
 
-
-static SparkStatus SparkWeightdDeadlineRemaining(uint64_t deadline_ns,
-    int *timeout_ms)
+static SparkStatus SparkWeightdDeadlineRemaining(uint64_t deadline_ns, int *timeout_ms)
 {
     uint64_t now = SparkMonotonicNs();
-    if (now == 0ull)
-    {
-        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-    }
-    if (now >= deadline_ns)
-    {
-        SPARK_FAIL(SPARK_STATUS_BUSY);
-    }
+    if (now == 0ull) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+    if (now >= deadline_ns) SPARK_FAIL(SPARK_STATUS_BUSY);
     *timeout_ms = (int)((deadline_ns - now) / 1000000ull) + 1;
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkWeightdClientExchange(SparkWeightdClient *client,
-    const void *request,
-    uint32_t request_bytes,
-    void *response,
-    uint32_t response_bytes,
-    uint64_t timeout_nanoseconds)
+static SparkStatus SparkWeightdClientExchange(SparkWeightdClient *client, const void *request,
+    uint32_t request_bytes, void *response, uint32_t response_bytes, uint64_t timeout_nanoseconds)
 {
     const SparkWeightdIpcHeader *request_header = request;
     SparkWeightdIpcHeader *response_header = response;
@@ -5450,10 +4462,8 @@ static SparkStatus SparkWeightdClientExchange(SparkWeightdClient *client,
         ? timeout_nanoseconds : SPARK_WEIGHTD_CLIENT_TIMEOUT_DEFAULT_NS;
     uint64_t deadline;
     SparkStatus status;
-    if (client == 0 || client->fd < 0)
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-    if (now == 0ull || timeout > UINT64_MAX - now)
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (client == 0 || client->fd < 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    if (now == 0ull || timeout > UINT64_MAX - now) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     deadline = now + timeout;
     status = SparkIoSendAllBefore(client->fd,request,request_bytes,deadline);
     if (status == SPARK_STATUS_OK)
@@ -5463,54 +4473,41 @@ static SparkStatus SparkWeightdClientExchange(SparkWeightdClient *client,
             SparkWeightdKindResultKind(request_header->kind));
     if (status == SPARK_STATUS_OK && response_header->request_id != request_header->request_id)
         status = SPARK_STATUS_SCHEMA_ERROR;
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         (void)close(client->fd);
         client->fd = -1;
     }
     SPARK_RETURN(status);
 }
 
-static int SparkWeightdClientConnectSocket(int fd,
-    const struct sockaddr_un *address,
-    uint64_t deadline_ns)
+static int SparkWeightdClientConnectSocket(int fd, const struct sockaddr_un *address, uint64_t deadline_ns)
 {
     struct timespec pause = {0, 10000000L};
     struct pollfd poll_fd;
     socklen_t bytes = sizeof(int);
     int error,timeout_ms;
-    for (;;)
-    {
-        if (connect(fd, (const struct sockaddr *)address, sizeof(*address)) == 0)
-            return 0;
+    for (;;) {
+        if (connect(fd, (const struct sockaddr *)address, sizeof(*address)) == 0) return 0;
         error = errno;
-        if (error == EINTR)
-            continue;
-        if (error != EAGAIN && error != EINPROGRESS)
-            return error;
+        if (error == EINTR) continue;
+        if (error != EAGAIN && error != EINPROGRESS) return error;
         if (SparkWeightdDeadlineRemaining(deadline_ns, &timeout_ms) != SPARK_STATUS_OK)
             return error == EAGAIN ? EAGAIN : ETIMEDOUT;
-        if (error == EAGAIN)
-        {
+        if (error == EAGAIN) {
             (void)nanosleep(&pause, 0);
             continue;
         }
         poll_fd.fd = fd;
         poll_fd.events = POLLOUT;
         poll_fd.revents = 0;
-        if (poll(&poll_fd, 1u, timeout_ms) <= 0)
-            return ETIMEDOUT;
-        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &bytes) != 0)
-            return errno;
+        if (poll(&poll_fd, 1u, timeout_ms) <= 0) return ETIMEDOUT;
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &bytes) != 0) return errno;
         return error;
     }
 }
 
-static SparkStatus SparkWeightdClientOpen(const char *socket_path,
-    uint64_t timeout_nanoseconds,
-    SparkWeightdClient **client,
-    SparkWeightdHelloResult *hello_out,
-    int *connect_errno)
+static SparkStatus SparkWeightdClientOpen(const char *socket_path, uint64_t timeout_nanoseconds,
+    SparkWeightdClient **client, SparkWeightdHelloResult *hello_out, int *connect_errno)
 {
     struct sockaddr_un address;
     SparkWeightdClient *instance;
@@ -5524,38 +4521,26 @@ static SparkStatus SparkWeightdClientOpen(const char *socket_path,
     int flags,error;
 
     if (connect_errno != 0)
-    {
         *connect_errno = 0;
-    }
-    if (socket_path == 0 || socket_path[0] == '\0' ||
-        strlen(socket_path) >= sizeof(address.sun_path) ||
-        client == 0 || now == 0ull || timeout > UINT64_MAX - now)
-    {
+    if (socket_path == 0 || socket_path[0] == '\0' || strlen(socket_path) >= sizeof(address.sun_path) ||
+        client == 0 || now == 0ull || timeout > UINT64_MAX - now) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
     deadline = now + timeout;
     if (hello_out != 0)
-    {
         memset(hello_out, 0, sizeof(*hello_out));
-    }
     instance = (SparkWeightdClient *)calloc(1u, sizeof(*instance));
-    if (instance == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-    }
+    if (instance == 0) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     instance->lane = SPARK_WEIGHTD_LANE_NONE;
     instance->fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (instance->fd < 0)
-    {
+    if (instance->fd < 0) {
         free(instance);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
 #if defined(SO_NOSIGPIPE)
     {
         int enable = 1;
-        if (setsockopt(instance->fd, SOL_SOCKET, SO_NOSIGPIPE, &enable,
-                sizeof(enable)) != 0)
-        {
+        if (setsockopt(instance->fd, SOL_SOCKET, SO_NOSIGPIPE, &enable, sizeof(enable)) != 0) {
             (void)close(instance->fd);
             free(instance);
             SPARK_FAIL(SPARK_STATUS_IO_ERROR);
@@ -5570,23 +4555,16 @@ static SparkStatus SparkWeightdClientOpen(const char *socket_path,
         SparkWeightdClientConnectSocket(instance->fd, &address, deadline);
     if (error == 0 && fcntl(instance->fd, F_SETFL, flags) != 0)
         error = errno;
-    if (error != 0)
-    {
+    if (error != 0) {
         (void)close(instance->fd);
         free(instance);
         if (connect_errno != 0)
-        {
             *connect_errno = error;
-        }
-        if (error == EAGAIN || error == ETIMEDOUT)
-        {
-            SPARK_FAIL(SPARK_STATUS_BUSY);
-        }
+        if (error == EAGAIN || error == ETIMEDOUT) SPARK_FAIL(SPARK_STATUS_BUSY);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     now = SparkMonotonicNs();
-    if (now >= deadline)
-    {
+    if (now >= deadline) {
         (void)close(instance->fd);
         free(instance);
         SPARK_FAIL(SPARK_STATUS_BUSY);
@@ -5596,27 +4574,22 @@ static SparkStatus SparkWeightdClientOpen(const char *socket_path,
     wire_hello.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
     wire_hello.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
     wire_hello.header.kind = SPARK_WEIGHTD_IPC_KIND_HELLO;
-    wire_hello.header.body_bytes =
-        SPARK_WEIGHTD_IPC_HELLO_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
+    wire_hello.header.body_bytes = SPARK_WEIGHTD_IPC_HELLO_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
     wire_hello.header.request_id = ++instance->next_request_id;
     memset(&wire_ack, 0, sizeof(wire_ack));
-    status = SparkWeightdClientExchange(instance, &wire_hello,
-        SPARK_WEIGHTD_IPC_HELLO_BYTES, &wire_ack,
+    status = SparkWeightdClientExchange(instance, &wire_hello, SPARK_WEIGHTD_IPC_HELLO_BYTES, &wire_ack,
         SPARK_WEIGHTD_IPC_HELLO_ACK_BYTES, deadline - now);
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         (void)close(instance->fd);
         free(instance);
         SPARK_RETURN(status);
     }
-    if (wire_ack.status != (uint32_t)SPARK_STATUS_OK)
-    {
+    if (wire_ack.status != (uint32_t)SPARK_STATUS_OK) {
         (void)close(instance->fd);
         free(instance);
         return SparkWeightdStatusFromWire(wire_ack.status);
     }
-    if (hello_out != 0)
-    {
+    if (hello_out != 0) {
         hello_out->status = SPARK_STATUS_OK;
         hello_out->daemon_generation = wire_ack.daemon_generation;
         hello_out->resident_bytes = wire_ack.resident_bytes;
@@ -5628,66 +4601,41 @@ static SparkStatus SparkWeightdClientOpen(const char *socket_path,
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdClientConnect(const char *socket_path,
-    SparkWeightdClient **client,
+SparkStatus SparkWeightdClientConnect(const char *socket_path, SparkWeightdClient **client,
     SparkWeightdHelloResult *hello_out)
 {
     return SparkWeightdClientOpen(socket_path, 0ull, client, hello_out, 0);
 }
 
-SparkStatus SparkWeightdClientConnectWithin(const char *socket_path,
-    uint64_t timeout_nanoseconds,
-    SparkWeightdClient **client,
-    SparkWeightdHelloResult *hello_out)
+SparkStatus SparkWeightdClientConnectWithin(const char *socket_path, uint64_t timeout_nanoseconds,
+    SparkWeightdClient **client, SparkWeightdHelloResult *hello_out)
 {
-    if (timeout_nanoseconds == 0ull)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (timeout_nanoseconds == 0ull) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     return SparkWeightdClientOpen(socket_path, timeout_nanoseconds, client, hello_out, 0);
 }
 
-SparkStatus SparkWeightdClientMeshStatus(SparkWeightdClient *client,
-    SparkWeightdIpcMeshStatusResult *result,
+SparkStatus SparkWeightdClientMeshStatus(SparkWeightdClient *client, SparkWeightdIpcMeshStatusResult *result,
     uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcMeshStatus wire;
     SparkStatus status;
-    if (client == 0 || result == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (client == 0 || result == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(&wire, 0, sizeof(wire));
-    SparkWeightdBuildHeader((uint8_t *)&wire, SPARK_WEIGHTD_IPC_KIND_MESH_STATUS,
-        ++client->next_request_id);
+    SparkWeightdBuildHeader((uint8_t *)&wire, SPARK_WEIGHTD_IPC_KIND_MESH_STATUS, ++client->next_request_id);
     wire.layout = SPARK_WEIGHTD_MESH_STATUS_LAYOUT;
     memset(result, 0, sizeof(*result));
-    status = SparkWeightdClientExchange(client, &wire, sizeof(wire), result,
-        sizeof(*result), timeout_nanoseconds);
-    if (status != SPARK_STATUS_OK)
-    {
-        SPARK_RETURN(status);
-    }
-    if (result->layout == 0u || result->layout_compat == 0u ||
-        result->layout_compat > result->layout ||
-        result->daemon_generation != client->daemon_generation)
-    {
+    status = SparkWeightdClientExchange(client, &wire, sizeof(wire), result, sizeof(*result), timeout_nanoseconds);
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+    if (result->layout == 0u || result->layout_compat == 0u || result->layout_compat > result->layout ||
+        result->daemon_generation != client->daemon_generation) {
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }
-    if (result->layout_compat > SPARK_WEIGHTD_MESH_STATUS_LAYOUT)
-    {
-        SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
-    }
-    if (result->status > (uint32_t)SPARK_STATUS_MAXIMUM)
-    {
-        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-    }
+    if (result->layout_compat > SPARK_WEIGHTD_MESH_STATUS_LAYOUT) SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
+    if (result->status > (uint32_t)SPARK_STATUS_MAXIMUM) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     return SPARK_STATUS_OK;
 }
 
-static uint64_t SparkWeightdQueryRemaining(uint64_t started_ns,
-    uint64_t timeout_nanoseconds,
-    uint64_t floor_nanoseconds)
+static uint64_t SparkWeightdQueryRemaining(uint64_t started_ns, uint64_t timeout_nanoseconds, uint64_t floor_nanoseconds)
 {
     uint64_t now = SparkMonotonicNs();
     uint64_t elapsed = now > started_ns ? now - started_ns : 0ull;
@@ -5695,10 +4643,8 @@ static uint64_t SparkWeightdQueryRemaining(uint64_t started_ns,
     return remaining > floor_nanoseconds ? remaining : floor_nanoseconds;
 }
 
-SparkStatus SparkWeightdMeshStatusQuery(const char *socket_path,
-    uint64_t timeout_nanoseconds,
-    SparkWeightdIpcMeshStatusResult *result,
-    uint32_t *outcome)
+SparkStatus SparkWeightdMeshStatusQuery(const char *socket_path, uint64_t timeout_nanoseconds,
+    SparkWeightdIpcMeshStatusResult *result, uint32_t *outcome)
 {
     SparkWeightdClient *client = 0;
     SparkWeightdHelloResult hello;
@@ -5706,33 +4652,25 @@ SparkStatus SparkWeightdMeshStatusQuery(const char *socket_path,
     uint64_t started = SparkMonotonicNs();
     int connect_error = 0;
     SparkStatus status;
-    if (socket_path == 0 || result == 0 || outcome == 0 ||
-        timeout_nanoseconds == 0ull)
-    {
+    if (socket_path == 0 || result == 0 || outcome == 0 || timeout_nanoseconds == 0ull)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
     *outcome = SPARK_WEIGHTD_MESH_QUERY_FAULT;
-    status = SparkWeightdClientOpen(socket_path, timeout_nanoseconds, &client,
-        &hello, &connect_error);
-    if (status == SPARK_STATUS_OK)
-    {
+    status = SparkWeightdClientOpen(socket_path, timeout_nanoseconds, &client, &hello, &connect_error);
+    if (status == SPARK_STATUS_OK) {
         status = SparkWeightdClientMeshStatus(client, result,
             SparkWeightdQueryRemaining(started, timeout_nanoseconds, UINT64_C(1000000)));
         SparkWeightdClientClose(client);
         client = 0;
-        if (status == SPARK_STATUS_OK)
-        {
+        if (status == SPARK_STATUS_OK) {
             *outcome = SPARK_WEIGHTD_MESH_QUERY_ANSWERED;
             return SPARK_STATUS_OK;
         }
-        if (status == SPARK_STATUS_IO_ERROR)
-        {
+        if (status == SPARK_STATUS_IO_ERROR) {
             status = SparkWeightdClientOpen(socket_path,
                 SparkWeightdQueryRemaining(started, timeout_nanoseconds, UINT64_C(1000000000)),
                 &client, &again, &connect_error);
             SparkWeightdClientClose(client);
-            if (status == SPARK_STATUS_OK && again.daemon_generation == hello.daemon_generation)
-            {
+            if (status == SPARK_STATUS_OK && again.daemon_generation == hello.daemon_generation) {
                 fprintf(stderr, "WD-STATUS-UNSERVED socket=%s daemon_generation=%llu: weightd closed the connection on MESH_STATUS (kind 41); it predates the readiness surface\n",
                     socket_path, (unsigned long long)hello.daemon_generation);
                 *outcome = SPARK_WEIGHTD_MESH_QUERY_UNSERVED;
@@ -5742,69 +4680,48 @@ SparkStatus SparkWeightdMeshStatusQuery(const char *socket_path,
             *outcome = SPARK_WEIGHTD_MESH_QUERY_ABSENT;
             return SPARK_STATUS_IO_ERROR;
         }
-    }
-    else if (connect_error == ENOENT || connect_error == ECONNREFUSED)
-    {
+    } else if (connect_error == ENOENT || connect_error == ECONNREFUSED) {
         *outcome = SPARK_WEIGHTD_MESH_QUERY_ABSENT;
         return status;
     }
-    if (status == SPARK_STATUS_BUSY)
-    {
+    if (status == SPARK_STATUS_BUSY) {
         *outcome = SPARK_WEIGHTD_MESH_QUERY_UNRESPONSIVE;
         return status;
     }
-    if (status == SPARK_STATUS_ABI_MISMATCH)
-    {
+    if (status == SPARK_STATUS_ABI_MISMATCH) {
         *outcome = SPARK_WEIGHTD_MESH_QUERY_INCOMPATIBLE;
         return status;
     }
     SPARK_RETURN(status);
 }
 
-SparkStatus SparkWeightdClientAttach(SparkWeightdClient *client,
-    const SparkWeightdAttachRequest *request,
-    SparkWeightdAttachResult *result,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientAttach(SparkWeightdClient *client, const SparkWeightdAttachRequest *request,
+    SparkWeightdAttachResult *result, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcAttach wire;
     SparkWeightdIpcAttachResult wire_result;
     SparkWeightdIdentity identity;
     SparkStatus status;
 
-    if (client == 0 || request == 0 || result == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (client == 0 || request == 0 || result == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(result, 0, sizeof(*result));
     identity = request->identity;
     status = SparkWeightdIdentityPrepare(&identity);
-    if (status != SPARK_STATUS_OK)
-    {
-        SPARK_RETURN(status);
-    }
-    if (SparkWeightdStringBounded(request->pack_path,
-            SPARK_WEIGHTD_PATH_BYTES) != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+    if (SparkWeightdStringBounded(request->pack_path, SPARK_WEIGHTD_PATH_BYTES) != SPARK_STATUS_OK)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
     memset(&wire, 0, sizeof(wire));
     wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
     wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
     wire.header.kind = SPARK_WEIGHTD_IPC_KIND_ATTACH;
-    wire.header.body_bytes =
-        SPARK_WEIGHTD_IPC_ATTACH_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
+    wire.header.body_bytes = SPARK_WEIGHTD_IPC_ATTACH_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
     wire.header.request_id = ++client->next_request_id;
     wire.identity = identity;
-    memcpy(wire.pack_path, request->pack_path,
-        strlen(request->pack_path) + 1u);
+    memcpy(wire.pack_path, request->pack_path, strlen(request->pack_path) + 1u);
     memset(&wire_result, 0, sizeof(wire_result));
-    status = SparkWeightdClientExchange(client, &wire,
-        SPARK_WEIGHTD_IPC_ATTACH_BYTES, &wire_result,
+    status = SparkWeightdClientExchange(client, &wire, SPARK_WEIGHTD_IPC_ATTACH_BYTES, &wire_result,
         SPARK_WEIGHTD_IPC_ATTACH_RESULT_BYTES, timeout_nanoseconds);
-    if (status != SPARK_STATUS_OK)
-    {
-        SPARK_RETURN(status);
-    }
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
     result->status = SparkWeightdStatusFromWire(wire_result.status);
     result->arena_generation = wire_result.arena_generation;
     result->device_handle = wire_result.device_handle;
@@ -5816,13 +4733,8 @@ SparkStatus SparkWeightdClientAttach(SparkWeightdClient *client,
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkWeightdClientReadFrameWithFds(SparkWeightdClient *client,
-    uint8_t *buffer,
-    uint32_t bytes,
-    uint64_t deadline_ns,
-    int *fds_out,
-    uint32_t fds_capacity,
-    uint32_t *fds_received);
+static SparkStatus SparkWeightdClientReadFrameWithFds(SparkWeightdClient *client, uint8_t *buffer,
+    uint32_t bytes, uint64_t deadline_ns, int *fds_out, uint32_t fds_capacity, uint32_t *fds_received);
 
 static SparkStatus SparkWeightdMapSharedFd(int fd,uint64_t bytes,uint64_t expected_bytes,void **out)
 {
@@ -5859,42 +4771,29 @@ static SparkStatus SparkWeightdMapMeshFd(int fd,uint64_t bytes,void **out)
 }
 
 static SparkStatus SparkWeightdClientAttachLazyKind(SparkWeightdClient *client,
-    const SparkWeightdLazyAttachRequest *request,
-    SparkWeightdLazyAttachResult *result,
-    uint64_t timeout_nanoseconds,
-    uint32_t kind)
+    const SparkWeightdLazyAttachRequest *request, SparkWeightdLazyAttachResult *result,
+    uint64_t timeout_nanoseconds, uint32_t kind)
 {
     SparkWeightdIpcAttachLazy wire;
     SparkWeightdIpcAttachLazyResult wire_result;
     SparkWeightdIdentity identity;
     SparkStatus status;
 
-    if (client == 0 || request == 0 || result == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (client == 0 || request == 0 || result == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(result, 0, sizeof(*result));
     identity = request->identity;
     status = SparkWeightdIdentityPrepare(&identity);
-    if (status != SPARK_STATUS_OK)
-    {
-        SPARK_RETURN(status);
-    }
-    if (SparkWeightdStringBounded(request->pack_path,
-            SPARK_WEIGHTD_PATH_BYTES) != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+    if (SparkWeightdStringBounded(request->pack_path, SPARK_WEIGHTD_PATH_BYTES) != SPARK_STATUS_OK)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
     memset(&wire, 0, sizeof(wire));
     wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
     wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
     wire.header.kind = kind;
-    wire.header.body_bytes =
-        SPARK_WEIGHTD_IPC_ATTACH_LAZY_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
+    wire.header.body_bytes = SPARK_WEIGHTD_IPC_ATTACH_LAZY_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
     wire.header.request_id = ++client->next_request_id;
     wire.identity = identity;
-    memcpy(wire.pack_path, request->pack_path,
-        strlen(request->pack_path) + 1u);
+    memcpy(wire.pack_path, request->pack_path, strlen(request->pack_path) + 1u);
     wire.expert_pool_bytes = request->expert_pool_bytes;
     memset(&wire_result, 0, sizeof(wire_result));
     {
@@ -5902,38 +4801,25 @@ static SparkStatus SparkWeightdClientAttachLazyKind(SparkWeightdClient *client,
         uint64_t deadline;
         int fds[2];
         uint32_t fds_received = 0u;
-        if (now == 0ull)
-        {
-            SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-        }
+        if (now == 0ull) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
         deadline = now + (timeout_nanoseconds != 0ull
             ? timeout_nanoseconds
             : SPARK_WEIGHTD_CLIENT_TIMEOUT_DEFAULT_NS);
-        status = SparkIoSendAllBefore(client->fd,
-            (const uint8_t *)&wire, SPARK_WEIGHTD_IPC_ATTACH_LAZY_BYTES,
-            deadline);
-        if (status == SPARK_STATUS_OK)
-        {
-            status = SparkWeightdClientReadFrameWithFds(client,
-                (uint8_t *)&wire_result,
-                SPARK_WEIGHTD_IPC_ATTACH_LAZY_RESULT_BYTES, deadline,
-                fds, 2u, &fds_received);
+        status = SparkIoSendAllBefore(client->fd, (const uint8_t *)&wire, SPARK_WEIGHTD_IPC_ATTACH_LAZY_BYTES, deadline);
+        if (status == SPARK_STATUS_OK) {
+            status = SparkWeightdClientReadFrameWithFds(client, (uint8_t *)&wire_result,
+                SPARK_WEIGHTD_IPC_ATTACH_LAZY_RESULT_BYTES, deadline, fds, 2u, &fds_received);
         }
-        if (status != SPARK_STATUS_OK)
-        {
+        if (status != SPARK_STATUS_OK) {
             (void)close(client->fd);
             client->fd = -1;
             SPARK_RETURN(status);
         }
         {
-            const SparkWeightdIpcHeader *response_header =
-                (const SparkWeightdIpcHeader *)&wire_result;
-            if (SparkWeightdIpcValidateHeader(response_header,
-                    sizeof(wire_result),
-                    SparkWeightdKindResultKind(wire.header.kind)) !=
-                    SPARK_STATUS_OK ||
-                response_header->request_id != wire.header.request_id)
-            {
+            const SparkWeightdIpcHeader *response_header = (const SparkWeightdIpcHeader *)&wire_result;
+            if (SparkWeightdIpcValidateHeader(response_header, sizeof(wire_result),
+                    SparkWeightdKindResultKind(wire.header.kind)) != SPARK_STATUS_OK ||
+                response_header->request_id != wire.header.request_id) {
                 uint32_t close_index;
                 for ( close_index = 0u; close_index < fds_received;
                     close_index++ )
@@ -5944,11 +4830,9 @@ static SparkStatus SparkWeightdClientAttachLazyKind(SparkWeightdClient *client,
             }
         }
         {
-            uint32_t expected = (wire_result.mesh_ready != 0u ? 1u : 0u) +
-                (wire_result.pool_fd_staged != 0u ? 1u : 0u);
+            uint32_t expected = (wire_result.mesh_ready != 0u ? 1u : 0u) + (wire_result.pool_fd_staged != 0u ? 1u : 0u);
             int32_t mesh_fd = -1,pool_fd = -1;
-            if ( fds_received != expected )
-            {
+            if ( fds_received != expected ) {
                 uint32_t close_index;
                 for ( close_index = 0u; close_index < fds_received;
                     close_index++ )
@@ -5963,13 +4847,11 @@ static SparkStatus SparkWeightdClientAttachLazyKind(SparkWeightdClient *client,
                 pool_fd = fds[wire_result.mesh_ready != 0u ? 1u : 0u];
             if ( wire_result.mesh_ready == 0u )
                 wire_result.mesh_send_buffer_addr = 0u;
-            if ( mesh_fd >= 0 )
-            {
+            if ( mesh_fd >= 0 ) {
                 void *mapped = 0;
                 status = SparkWeightdMapMeshFd(mesh_fd,wire_result.mesh_send_buffer_bytes,&mapped);
                 (void)close(mesh_fd);
-                if (status != SPARK_STATUS_OK)
-                {
+                if (status != SPARK_STATUS_OK) {
                     if (pool_fd >= 0) (void)close(pool_fd);
                     return status;
                 }
@@ -5979,8 +4861,7 @@ static SparkStatus SparkWeightdClientAttachLazyKind(SparkWeightdClient *client,
             wire_result.pool_fd = pool_fd;
         }
     }
-    if (wire_result.status != (uint32_t)SPARK_STATUS_OK)
-    {
+    if (wire_result.status != (uint32_t)SPARK_STATUS_OK) {
         result->status = SparkWeightdStatusFromWire(wire_result.status);
         result->resident_bytes = wire_result.resident_bytes;
         result->arena_count = wire_result.arena_count;
@@ -6006,30 +4887,21 @@ static SparkStatus SparkWeightdClientAttachLazyKind(SparkWeightdClient *client,
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdClientAttachLazy(SparkWeightdClient *client,
-    const SparkWeightdLazyAttachRequest *request,
-    SparkWeightdLazyAttachResult *result,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientAttachLazy(SparkWeightdClient *client, const SparkWeightdLazyAttachRequest *request,
+    SparkWeightdLazyAttachResult *result, uint64_t timeout_nanoseconds)
 {
-    return(SparkWeightdClientAttachLazyKind(client,request,result,
-        timeout_nanoseconds,SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY));
+    return(SparkWeightdClientAttachLazyKind(client,request,result, timeout_nanoseconds,SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY));
 }
 
-SparkStatus SparkWeightdClientAttachLazyShared(SparkWeightdClient *client,
-    const SparkWeightdLazyAttachRequest *request,
-    SparkWeightdLazyAttachResult *result,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientAttachLazyShared(SparkWeightdClient *client, const SparkWeightdLazyAttachRequest *request,
+    SparkWeightdLazyAttachResult *result, uint64_t timeout_nanoseconds)
 {
     return(SparkWeightdClientAttachLazyKind(client,request,result,
         timeout_nanoseconds,SPARK_WEIGHTD_IPC_KIND_ATTACH_LAZY_SHARED));
 }
 
-
-SparkStatus SparkWeightdClientHold(SparkWeightdClient *client,
-    const SparkWeightdIdentity *identity,
-    const char *pack_path,
-    SparkWeightdHoldResult *result,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientHold(SparkWeightdClient *client, const SparkWeightdIdentity *identity,
+    const char *pack_path, SparkWeightdHoldResult *result, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcHold wire;
     SparkWeightdIpcHoldResult wire_result;
@@ -6045,23 +4917,20 @@ SparkStatus SparkWeightdClientHold(SparkWeightdClient *client,
     memset(&wire, 0, sizeof(wire));
     wire.identity = *identity;
     status = SparkWeightdIdentityPrepare(&wire.identity);
-    if (status != SPARK_STATUS_OK)
-        SPARK_RETURN(status);
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
     if (SparkWeightdStringBounded(pack_path, SPARK_WEIGHTD_PATH_BYTES) != SPARK_STATUS_OK)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     SparkWeightdBuildHeader((uint8_t *)&wire, SPARK_WEIGHTD_IPC_KIND_HOLD, ++client->next_request_id);
     memcpy(wire.pack_path, pack_path, strlen(pack_path) + 1u);
     memset(&wire_result, 0, sizeof(wire_result));
     now = SparkMonotonicNs();
-    if (now == 0ull)
-        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+    if (now == 0ull) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     deadline = now + (timeout_nanoseconds != 0ull ? timeout_nanoseconds : SPARK_WEIGHTD_CLIENT_TIMEOUT_DEFAULT_NS);
     status = SparkIoSendAllBefore(client->fd, (const uint8_t *)&wire, SPARK_WEIGHTD_IPC_HOLD_BYTES, deadline);
     if (status == SPARK_STATUS_OK)
         status = SparkWeightdClientReadFrameWithFds(client, (uint8_t *)&wire_result,
             SPARK_WEIGHTD_IPC_HOLD_RESULT_BYTES, deadline, fds, 2u, &fds_received);
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         fprintf(stderr, "weightd hold: no reply to kind %u (HOLD), status=%s; a weightd without held packs closes the connection on that kind, and a device without unified memory binds packs only through it\n",
             SPARK_WEIGHTD_IPC_KIND_HOLD, SparkStatusToString(status));
         (void)close(client->fd);
@@ -6075,8 +4944,7 @@ SparkStatus SparkWeightdClientHold(SparkWeightdClient *client,
         status = SparkWeightdStatusFromWire(wire_result.status);
     if (status == SPARK_STATUS_OK && (wire_result.fd_staged != 1u || fds_received != 1u))
         status = SPARK_STATUS_IO_ERROR;
-    if (status != SPARK_STATUS_OK)
-    {
+    if (status != SPARK_STATUS_OK) {
         for (index = 0u; index < fds_received; index++)
             (void)close(fds[index]);
         result->status = status;
@@ -6093,137 +4961,94 @@ SparkStatus SparkWeightdClientHold(SparkWeightdClient *client,
     return SPARK_STATUS_OK;
 }
 
+static void SparkWeightdCloseFds(int *fds, uint32_t count)
+{
+    while (count != 0u) (void)close(fds[--count]);
+}
+
+static SparkStatus SparkWeightdClientCall(SparkWeightdClient *client, uint32_t kind,
+    void *request, uint32_t request_bytes, void *response, uint32_t response_bytes, uint64_t timeout_nanoseconds)
+{
+    SparkWeightdBuildHeader((uint8_t *)request, kind, ++client->next_request_id);
+    memset(response, 0, response_bytes);
+    return SparkWeightdClientExchange(client, request, request_bytes, response, response_bytes, timeout_nanoseconds);
+}
+
 SparkStatus SparkWeightdClientMeshActivity(SparkWeightdClient *client,
     uint64_t generation, uint32_t active, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcMeshActivity wire;
     SparkWeightdIpcMeshActivityResult wire_result;
     SparkStatus status;
-    if ( client == 0 || generation == 0u || active > 1u ||
-         client->lane >= SPARK_WEIGHTD_MESH_MAX_LANES ||
-         client->topology.rank_count == 0u )
+    if (client == 0 || generation == 0u || active > 1u ||
+        client->lane >= SPARK_WEIGHTD_MESH_MAX_LANES || client->topology.rank_count == 0u)
         return SPARK_STATUS_INVALID_ARGUMENT;
-    memset(&wire,0,sizeof(wire));
-    SparkWeightdBuildHeader((uint8_t *)&wire,SPARK_WEIGHTD_IPC_KIND_MESH_ACTIVITY,
-        ++client->next_request_id);
+    memset(&wire, 0, sizeof(wire));
     wire.generation = generation;
     wire.active = active;
     wire.lane = client->lane;
-    memset(&wire_result,0,sizeof(wire_result));
-    status = SparkWeightdClientExchange(client,&wire,sizeof(wire),&wire_result,
-        sizeof(wire_result),timeout_nanoseconds);
-    return status == SPARK_STATUS_OK ?
-        SparkWeightdStatusFromWire(wire_result.status) : status;
+    status = SparkWeightdClientCall(client, SPARK_WEIGHTD_IPC_KIND_MESH_ACTIVITY,
+        &wire, sizeof(wire), &wire_result, sizeof(wire_result), timeout_nanoseconds);
+    return status == SPARK_STATUS_OK ? SparkWeightdStatusFromWire(wire_result.status) : status;
 }
 
-SparkStatus SparkWeightdClientMeshWrite(
-    SparkWeightdClient *client,
-    uint32_t peer_rank,
-    uint64_t source_offset,
-    uint64_t remote_offset,
-    uint32_t length,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientMeshWrite(SparkWeightdClient *client, uint32_t peer_rank,
+    uint64_t source_offset, uint64_t remote_offset, uint32_t length, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcMeshWrite wire;
     SparkWeightdIpcMeshWriteResult wire_result;
     SparkStatus status;
-
-    if ( client == 0 )
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (client == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(&wire, 0, sizeof(wire));
-    wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
-    wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
-    wire.header.kind = SPARK_WEIGHTD_IPC_KIND_MESH_WRITE;
-    wire.header.body_bytes =
-        sizeof(wire) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-    wire.header.request_id = ++client->next_request_id;
     wire.peer_rank = peer_rank;
     wire.source_offset = source_offset;
     wire.remote_offset = remote_offset;
     wire.length = length;
-    memset(&wire_result, 0, sizeof(wire_result));
-    status = SparkWeightdClientExchange(client, &wire,
-        (uint32_t)sizeof(wire), &wire_result,
-        (uint32_t)sizeof(wire_result), timeout_nanoseconds);
-    if ( status != SPARK_STATUS_OK )
-        SPARK_RETURN(status);
-    if ( wire_result.status != (uint32_t)SPARK_STATUS_OK )
-        return SparkWeightdStatusFromWire(wire_result.status);
-    return SPARK_STATUS_OK;
+    status = SparkWeightdClientCall(client, SPARK_WEIGHTD_IPC_KIND_MESH_WRITE,
+        &wire, (uint32_t)sizeof(wire), &wire_result, (uint32_t)sizeof(wire_result), timeout_nanoseconds);
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+    return SparkWeightdStatusFromWire(wire_result.status);
 }
 
-SparkStatus SparkWeightdClientMeshBroadcast(
-    SparkWeightdClient *client,
-    uint32_t peer_mask,
-    uint64_t source_offset,
-    uint64_t remote_offset,
-    uint32_t length,
-    uint64_t seq_value,
-    uint64_t seq_remote_offset,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientMeshBroadcast(SparkWeightdClient *client, uint32_t peer_mask,
+    uint64_t source_offset, uint64_t remote_offset, uint32_t length,
+    uint64_t seq_value, uint64_t seq_remote_offset, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcMeshBroadcast wire;
     SparkWeightdIpcMeshBroadcastResult wire_result;
     SparkStatus status;
-
-    if ( client == 0 )
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (client == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(&wire, 0, sizeof(wire));
-    wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
-    wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
-    wire.header.kind = SPARK_WEIGHTD_IPC_KIND_MESH_BROADCAST;
-    wire.header.body_bytes =
-        sizeof(wire) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-    wire.header.request_id = ++client->next_request_id;
     wire.peer_mask = peer_mask;
     wire.source_offset = source_offset;
     wire.remote_offset = remote_offset;
     wire.length = length;
     wire.seq_value = seq_value;
     wire.seq_remote_offset = seq_remote_offset;
-    memset(&wire_result, 0, sizeof(wire_result));
-    status = SparkWeightdClientExchange(client, &wire,
-        (uint32_t)sizeof(wire), &wire_result,
-        (uint32_t)sizeof(wire_result), timeout_nanoseconds);
-    if ( status != SPARK_STATUS_OK )
-        SPARK_RETURN(status);
-    if ( wire_result.status != (uint32_t)SPARK_STATUS_OK )
-        return SparkWeightdStatusFromWire(wire_result.status);
-    return SPARK_STATUS_OK;
+    status = SparkWeightdClientCall(client, SPARK_WEIGHTD_IPC_KIND_MESH_BROADCAST,
+        &wire, (uint32_t)sizeof(wire), &wire_result, (uint32_t)sizeof(wire_result), timeout_nanoseconds);
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+    return SparkWeightdStatusFromWire(wire_result.status);
 }
 
 SparkStatus SparkWeightdClientLaneAcquire(SparkWeightdClient *client,
-    uint32_t requested_lane,const SparkWeightdMeshTopology *topology,
-    uint32_t *lane_out,uint64_t timeout_nanoseconds)
+    uint32_t requested_lane, const SparkWeightdMeshTopology *topology, uint32_t *lane_out, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcLaneAcquire wire;
     SparkWeightdIpcLaneAcquireResult wire_result;
     SparkStatus status;
-
-    if ( client == 0 || lane_out == 0 ||
-         (requested_lane != SPARK_WEIGHTD_LANE_NONE &&
-          requested_lane >= SPARK_WEIGHTD_MESH_MAX_LANES) )
+    if (client == 0 || lane_out == 0 ||
+        (requested_lane != SPARK_WEIGHTD_LANE_NONE && requested_lane >= SPARK_WEIGHTD_MESH_MAX_LANES))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(&wire, 0, sizeof(wire));
-    wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
-    wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
-    wire.header.kind = SPARK_WEIGHTD_IPC_KIND_LANE_ACQUIRE;
-    wire.header.body_bytes =
-        sizeof(wire) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-    wire.header.request_id = ++client->next_request_id;
     wire.requested_lane = requested_lane;
     if (topology != 0) wire.topology = *topology;
-    memset(&wire_result, 0, sizeof(wire_result));
-    status = SparkWeightdClientExchange(client, &wire,
-        (uint32_t)sizeof(wire), &wire_result,
-        (uint32_t)sizeof(wire_result), timeout_nanoseconds);
-    if ( status != SPARK_STATUS_OK )
-        SPARK_RETURN(status);
-    if ( wire_result.status != (uint32_t)SPARK_STATUS_OK )
-        return SparkWeightdStatusFromWire(wire_result.status);
-    if ( wire_result.lane >= SPARK_WEIGHTD_MESH_MAX_LANES ||
-         (requested_lane != SPARK_WEIGHTD_LANE_NONE &&
-          wire_result.lane != requested_lane) )
+    status = SparkWeightdClientCall(client, SPARK_WEIGHTD_IPC_KIND_LANE_ACQUIRE,
+        &wire, (uint32_t)sizeof(wire), &wire_result, (uint32_t)sizeof(wire_result), timeout_nanoseconds);
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+    if (wire_result.status != (uint32_t)SPARK_STATUS_OK) return SparkWeightdStatusFromWire(wire_result.status);
+    if (wire_result.lane >= SPARK_WEIGHTD_MESH_MAX_LANES ||
+        (requested_lane != SPARK_WEIGHTD_LANE_NONE && wire_result.lane != requested_lane))
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     client->lane = wire_result.lane;
     client->topology = wire.topology;
@@ -6231,22 +5056,18 @@ SparkStatus SparkWeightdClientLaneAcquire(SparkWeightdClient *client,
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdClientLaneBind(SparkWeightdClient *owner,
-    SparkWeightdClient *peer,uint32_t band,
+SparkStatus SparkWeightdClientLaneBind(SparkWeightdClient *owner, SparkWeightdClient *peer,uint32_t band,
     const SparkWeightdMeshTopology *topology,uint32_t *lane_out)
 {
     uint32_t prior;
-    if ( owner == 0 || peer == 0 || topology == 0 || lane_out == 0 || band >= 2u ||
-         topology->rank_count == 0u ||
-         memcmp(&owner->topology,topology,sizeof(*topology)) != 0 ||
-         owner->lane >= SPARK_WEIGHTD_MESH_MAX_LANES ||
+    if ( owner == 0 || peer == 0 || topology == 0 || lane_out == 0 || band >= 2u || topology->rank_count == 0u ||
+         memcmp(&owner->topology,topology,sizeof(*topology)) != 0 || owner->lane >= SPARK_WEIGHTD_MESH_MAX_LANES ||
          owner->daemon_generation != peer->daemon_generation )
         return SPARK_STATUS_INVALID_ARGUMENT;
     if ( SparkWeightdClientAlive(owner) == 0u || SparkWeightdClientAlive(peer) == 0u )
         return SPARK_STATUS_IO_ERROR;
     prior = atomic_fetch_or_explicit(&owner->lane_bands,1u << band,memory_order_acq_rel);
-    if ( (prior & (1u << band)) != 0u )
-        return SPARK_STATUS_DUPLICATE;
+    if ( (prior & (1u << band)) != 0u ) return SPARK_STATUS_DUPLICATE;
     peer->lane = owner->lane;
     peer->topology = owner->topology;
     *lane_out = owner->lane;
@@ -6255,112 +5076,66 @@ SparkStatus SparkWeightdClientLaneBind(SparkWeightdClient *owner,
 
 SparkStatus SparkWeightdClientLaneUnbind(SparkWeightdClient *owner,uint32_t band)
 {
-    if ( owner == 0 || band >= 2u )
-        return SPARK_STATUS_INVALID_ARGUMENT;
-    return (atomic_fetch_and_explicit(&owner->lane_bands,~(1u << band),
-        memory_order_acq_rel) & (1u << band)) != 0u ?
+    if ( owner == 0 || band >= 2u ) return SPARK_STATUS_INVALID_ARGUMENT;
+    return (atomic_fetch_and_explicit(&owner->lane_bands,~(1u << band), memory_order_acq_rel) & (1u << band)) != 0u ?
         SPARK_STATUS_OK : SPARK_STATUS_INVALID_ARGUMENT;
 }
 
-SparkStatus SparkWeightdClientEvict(SparkWeightdClient *client,
-    uint32_t target_lane,
-    uint32_t *released_leases_out,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientEvict(SparkWeightdClient *client, uint32_t target_lane,
+    uint32_t *released_leases_out, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcEvict wire;
     SparkWeightdIpcEvictResult wire_result;
     SparkStatus status;
-
-    if ( client == 0 || released_leases_out == 0 ||
-        target_lane >= SPARK_WEIGHTD_MESH_MAX_LANES )
+    if (client == 0 || released_leases_out == 0 || target_lane >= SPARK_WEIGHTD_MESH_MAX_LANES)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(&wire, 0, sizeof(wire));
-    wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
-    wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
-    wire.header.kind = SPARK_WEIGHTD_IPC_KIND_EVICT;
-    wire.header.body_bytes =
-        sizeof(wire) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-    wire.header.request_id = ++client->next_request_id;
     wire.target_lane = target_lane;
-    memset(&wire_result, 0, sizeof(wire_result));
-    status = SparkWeightdClientExchange(client, &wire,
-        (uint32_t)sizeof(wire), &wire_result,
-        (uint32_t)sizeof(wire_result), timeout_nanoseconds);
-    if ( status != SPARK_STATUS_OK )
-        SPARK_RETURN(status);
+    status = SparkWeightdClientCall(client, SPARK_WEIGHTD_IPC_KIND_EVICT,
+        &wire, (uint32_t)sizeof(wire), &wire_result, (uint32_t)sizeof(wire_result), timeout_nanoseconds);
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
     *released_leases_out = wire_result.released_leases;
-    if ( wire_result.status != (uint32_t)SPARK_STATUS_OK )
-        return SparkWeightdStatusFromWire(wire_result.status);
-    return SPARK_STATUS_OK;
+    return SparkWeightdStatusFromWire(wire_result.status);
 }
 
-SparkStatus SparkWeightdClientKvPoolDrop(SparkWeightdClient *client,
-    const char *label,
-    SparkWeightdKvPoolDropResult *result,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientKvPoolDrop(SparkWeightdClient *client, const char *label,
+    SparkWeightdKvPoolDropResult *result, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcKvPoolDrop wire;
     SparkWeightdIpcKvPoolDropResult wire_result;
     SparkStatus status;
     size_t length;
-
-    if ( client == 0 || label == 0 || result == 0 )
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (client == 0 || label == 0 || result == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     length = strlen(label);
-    if ( length == 0u || length >= sizeof(wire.label) )
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (length == 0u || length >= sizeof(wire.label)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(result, 0, sizeof(*result));
     memset(&wire, 0, sizeof(wire));
-    wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
-    wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
-    wire.header.kind = SPARK_WEIGHTD_IPC_KIND_KV_POOL_DROP;
-    wire.header.body_bytes = sizeof(wire) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-    wire.header.request_id = ++client->next_request_id;
     memcpy(wire.label, label, length);
-    memset(&wire_result, 0, sizeof(wire_result));
-    status = SparkWeightdClientExchange(client, &wire,
-        (uint32_t)sizeof(wire), &wire_result,
-        (uint32_t)sizeof(wire_result), timeout_nanoseconds);
-    if ( status != SPARK_STATUS_OK )
-        SPARK_RETURN(status);
-    if ( wire_result.status != (uint32_t)SPARK_STATUS_OK )
-        return SparkWeightdStatusFromWire(wire_result.status);
+    status = SparkWeightdClientCall(client, SPARK_WEIGHTD_IPC_KIND_KV_POOL_DROP,
+        &wire, (uint32_t)sizeof(wire), &wire_result, (uint32_t)sizeof(wire_result), timeout_nanoseconds);
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+    if (wire_result.status != (uint32_t)SPARK_STATUS_OK) return SparkWeightdStatusFromWire(wire_result.status);
     result->released_bytes = wire_result.released_bytes;
     result->released_count = wire_result.released_count;
     result->busy_count = wire_result.busy_count;
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdClientResidency(SparkWeightdClient *client,
-    uint64_t arena_generation,
-    SparkWeightdResidency *residency,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientResidency(SparkWeightdClient *client, uint64_t arena_generation,
+    SparkWeightdResidency *residency, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcResidency wire;
     SparkWeightdIpcResidencyResult wire_result;
     SparkStatus status;
-
-    if ( client == 0 || residency == 0 )
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (client == 0 || residency == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(residency, 0, sizeof(*residency));
     memset(&wire, 0, sizeof(wire));
-    wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
-    wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
-    wire.header.kind = SPARK_WEIGHTD_IPC_KIND_RESIDENCY;
-    wire.header.body_bytes =
-        sizeof(wire) - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-    wire.header.request_id = ++client->next_request_id;
     wire.arena_generation = arena_generation;
-    memset(&wire_result, 0, sizeof(wire_result));
-    status = SparkWeightdClientExchange(client, &wire,
-        (uint32_t)sizeof(wire), &wire_result,
-        (uint32_t)sizeof(wire_result), timeout_nanoseconds);
-    if ( status != SPARK_STATUS_OK )
-        SPARK_RETURN(status);
-    if ( wire_result.status != (uint32_t)SPARK_STATUS_OK )
-        return SparkWeightdStatusFromWire(wire_result.status);
-    if ( wire_result.present_count > wire_result.group_count ||
-        wire_result.fixed_pool > 1u )
+    status = SparkWeightdClientCall(client, SPARK_WEIGHTD_IPC_KIND_RESIDENCY,
+        &wire, (uint32_t)sizeof(wire), &wire_result, (uint32_t)sizeof(wire_result), timeout_nanoseconds);
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+    if (wire_result.status != (uint32_t)SPARK_STATUS_OK) return SparkWeightdStatusFromWire(wire_result.status);
+    if (wire_result.present_count > wire_result.group_count || wire_result.fixed_pool > 1u)
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     residency->present_bytes = wire_result.present_bytes;
     residency->epoch = wire_result.epoch;
@@ -6370,40 +5145,21 @@ SparkStatus SparkWeightdClientResidency(SparkWeightdClient *client,
     return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdClientEnsure(SparkWeightdClient *client,
-    uint64_t arena_generation,
-    uint32_t layer,
-    uint32_t expert,
-    SparkWeightdEnsureResult *result,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientEnsure(SparkWeightdClient *client, uint64_t arena_generation,
+    uint32_t layer, uint32_t expert, SparkWeightdEnsureResult *result, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcEnsure wire;
     SparkWeightdIpcEnsureResult wire_result;
     SparkStatus status;
-
-    if (client == 0 || result == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (client == 0 || result == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(result, 0, sizeof(*result));
     memset(&wire, 0, sizeof(wire));
-    wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
-    wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
-    wire.header.kind = SPARK_WEIGHTD_IPC_KIND_ENSURE;
-    wire.header.body_bytes =
-        SPARK_WEIGHTD_IPC_ENSURE_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-    wire.header.request_id = ++client->next_request_id;
     wire.arena_generation = arena_generation;
     wire.layer = layer;
     wire.expert = expert;
-    memset(&wire_result, 0, sizeof(wire_result));
-    status = SparkWeightdClientExchange(client, &wire,
-        SPARK_WEIGHTD_IPC_ENSURE_BYTES, &wire_result,
-        SPARK_WEIGHTD_IPC_ENSURE_RESULT_BYTES, timeout_nanoseconds);
-    if (status != SPARK_STATUS_OK)
-    {
-        SPARK_RETURN(status);
-    }
+    status = SparkWeightdClientCall(client, SPARK_WEIGHTD_IPC_KIND_ENSURE,
+        &wire, SPARK_WEIGHTD_IPC_ENSURE_BYTES, &wire_result, SPARK_WEIGHTD_IPC_ENSURE_RESULT_BYTES, timeout_nanoseconds);
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
     result->status = SparkWeightdStatusFromWire(wire_result.status);
     result->arena_generation = wire_result.arena_generation;
     result->device_offset = wire_result.device_offset;
@@ -6414,71 +5170,53 @@ SparkStatus SparkWeightdClientEnsure(SparkWeightdClient *client,
     return result->status;
 }
 
-
 static SparkStatus SparkWeightdReceiveFds(struct msghdr *message,int *fds,uint32_t capacity,uint32_t *count)
 {
 	struct cmsghdr *header;
 	int32_t fd;
 	uint32_t i,bytes,n,bad = ((message->msg_flags & MSG_CTRUNC) != 0);
-	for (header=CMSG_FIRSTHDR(message); header!=0; header=CMSG_NXTHDR(message,header))
-	{
-		if ( header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS )
-			continue;
-		if ( header->cmsg_len < CMSG_LEN(0) )
-			return(SPARK_STATUS_IO_ERROR);
+	for (header=CMSG_FIRSTHDR(message); header!=0; header=CMSG_NXTHDR(message,header)) {
+		if ( header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS ) continue;
+		if ( header->cmsg_len < CMSG_LEN(0) ) return(SPARK_STATUS_IO_ERROR);
 		bytes = (uint32_t)(header->cmsg_len - CMSG_LEN(0));
 		n = (bytes / sizeof(int));
 		if ( (bytes % sizeof(int)) != 0u )
 			bad = 1u;
-		for (i=0u; i<n; i++)
-		{
+		for (i=0u; i<n; i++) {
 			memcpy(&fd,(uint8_t *)CMSG_DATA(header) + (i * sizeof(int)),sizeof(fd));
-			if ( *count >= capacity || fcntl(fd,F_SETFD,FD_CLOEXEC) != 0 )
-			{
+			if ( *count >= capacity || fcntl(fd,F_SETFD,FD_CLOEXEC) != 0 ) {
 				(void)close(fd);
 				bad = 1u;
-			}
-			else
+			} else
 				fds[(*count)++] = fd;
 		}
 	}
 	return(bad != 0u ? SPARK_STATUS_IO_ERROR : SPARK_STATUS_OK);
 }
 
-static SparkStatus SparkWeightdClientReadFrameWithFds(
-    SparkWeightdClient *client,
-    uint8_t *buffer,
-    uint32_t bytes,
-    uint64_t deadline_ns,
-    int *fds_out,
-    uint32_t fds_capacity,
-    uint32_t *fds_received)
+static SparkStatus SparkWeightdClientReadFrameWithFds(SparkWeightdClient *client, uint8_t *buffer, uint32_t bytes,
+    uint64_t deadline_ns, int *fds_out, uint32_t fds_capacity, uint32_t *fds_received)
 {
     char control[253u * CMSG_SPACE(sizeof(int))];
     uint32_t received = 0u;
     uint32_t fd_count = 0u;
 
     *fds_received = 0u;
-    while (received < bytes)
-    {
+    while (received < bytes) {
         ssize_t chunk;
         struct pollfd poll_fd;
         int timeout_ms;
-        SparkStatus deadline_status = SparkWeightdDeadlineRemaining(
-            deadline_ns, &timeout_ms);
-        if (deadline_status != SPARK_STATUS_OK)
-        {
+        SparkStatus deadline_status = SparkWeightdDeadlineRemaining(deadline_ns, &timeout_ms);
+        if (deadline_status != SPARK_STATUS_OK) {
             goto fail;
         }
         poll_fd.fd = client->fd;
         poll_fd.events = POLLIN;
         poll_fd.revents = 0;
-        if (poll(&poll_fd, 1u, timeout_ms) <= 0)
-        {
+        if (poll(&poll_fd, 1u, timeout_ms) <= 0) {
             goto fail;
         }
-        if (received == 0u)
-        {
+        if (received == 0u) {
             struct msghdr message;
             struct iovec vector;
             memset(&message, 0, sizeof(message));
@@ -6493,27 +5231,17 @@ static SparkStatus SparkWeightdClientReadFrameWithFds(
 #else
             chunk = recvmsg(client->fd, &message, 0);
 #endif
-            if (chunk < 0 && errno == EINTR)
-            {
-                continue;
-            }
-            if (chunk <= 0)
-            {
+            if (chunk < 0 && errno == EINTR) continue;
+            if (chunk <= 0) {
                 goto fail;
             }
             if (SparkWeightdReceiveFds(&message,fds_out,fds_capacity,&fd_count) != SPARK_STATUS_OK)
                 goto fail;
 
-        }
-        else
-        {
+        } else {
             chunk = recv(client->fd, buffer + received, bytes - received, 0);
-            if (chunk < 0 && errno == EINTR)
-            {
-                continue;
-            }
-            if (chunk <= 0)
-            {
+            if (chunk < 0 && errno == EINTR) continue;
+            if (chunk <= 0) {
                 goto fail;
             }
         }
@@ -6524,9 +5252,7 @@ static SparkStatus SparkWeightdClientReadFrameWithFds(
     return SPARK_STATUS_OK;
 fail:
     while (fd_count != 0u)
-    {
         (void)close(fds_out[--fd_count]);
-    }
     *fds_received = 0u;
     SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 }
@@ -6538,22 +5264,19 @@ static SparkStatus SparkWeightdClientExportExchange(SparkWeightdClient *client,c
 	*received = 0u;
 	if ( timeout == 0u )
 		timeout = SPARK_WEIGHTD_CLIENT_TIMEOUT_DEFAULT_NS;
-	if ( now == 0u || timeout > (UINT64_MAX - now) )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( now == 0u || timeout > (UINT64_MAX - now) ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	deadline = (now + timeout);
 	status = SparkIoSendAllBefore(client->fd,request,request_bytes,deadline);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkWeightdClientReadFrameWithFds(client,response,response_bytes,deadline,fds,SPARK_WEIGHTD_EXPORT_BATCH_MAX,received);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		(void)close(client->fd);
 		client->fd = -1;
 	}
 	SPARK_RETURN(status);
 }
 
-SparkStatus SparkWeightdClientMeshMap(SparkWeightdClient *client,
-    void **mapping,uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientMeshMap(SparkWeightdClient *client, void **mapping,uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcHeader request;
     SparkWeightdIpcMeshMapResult response;
@@ -6573,12 +5296,11 @@ SparkStatus SparkWeightdClientMeshMap(SparkWeightdClient *client,
         status = SPARK_STATUS_SCHEMA_ERROR;
     if (status == SPARK_STATUS_OK) status = SparkWeightdStatusFromWire(response.status);
     if (status == SPARK_STATUS_OK) status = SparkWeightdMapMeshFd(fds[0],response.bytes,mapping);
-    while (received != 0u) (void)close(fds[--received]);
+    SparkWeightdCloseFds(fds, received);
     return status;
 }
 
-SparkStatus SparkWeightdClientMeshStagingMap(SparkWeightdClient *client,
-    void **mapping,uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientMeshStagingMap(SparkWeightdClient *client, void **mapping,uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcHeader request;
     SparkWeightdIpcMeshStagingMapResult response;
@@ -6602,7 +5324,7 @@ SparkStatus SparkWeightdClientMeshStagingMap(SparkWeightdClient *client,
         response.band_bytes != SPARK_WEIGHTD_MESH_STAGING_BAND_BYTES))
         status = SPARK_STATUS_SCHEMA_ERROR;
     if (status == SPARK_STATUS_OK) status = SparkWeightdMapSharedFd(fds[0],response.bytes,SPARK_WEIGHTD_MESH_STAGING_BYTES,mapping);
-    while (received != 0u) (void)close(fds[--received]);
+    SparkWeightdCloseFds(fds, received);
     return status;
 }
 
@@ -6617,8 +5339,7 @@ SparkStatus SparkWeightdClientKvPoolAttach(SparkWeightdClient *client,const Spar
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(grant,0,sizeof(*grant));
 	grant->metadata_fd = -1;
-	if ( client->next_request_id == UINT64_MAX )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( client->next_request_id == UINT64_MAX ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memset(&wire,0,sizeof(wire));
 	memset(&response,0,sizeof(response));
 	SparkWeightdBuildHeader((uint8_t *)&wire,SPARK_WEIGHTD_IPC_KIND_KV_POOL_ATTACH,++client->next_request_id);
@@ -6629,8 +5350,7 @@ SparkStatus SparkWeightdClientKvPoolAttach(SparkWeightdClient *client,const Spar
 	wire.metadata_bytes = request->metadata_bytes;
 	memcpy(wire.label,request->label,strlen(request->label));
 	status = SparkWeightdClientExportExchange(client,&wire,sizeof(wire),&response,sizeof(response),fds,&received,timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkWeightdIpcValidateHeader(&response.header,sizeof(response),SPARK_WEIGHTD_IPC_KIND_KV_POOL_ATTACH_RESULT);
 	grant->kv_reserve_bytes = response.kv_reserve_bytes;
 	grant->kv_committed_bytes = response.kv_committed_bytes;
@@ -6642,8 +5362,7 @@ SparkStatus SparkWeightdClientKvPoolAttach(SparkWeightdClient *client,const Spar
 		status = SPARK_STATUS_SCHEMA_ERROR;
 	if ( status == SPARK_STATUS_OK )
 		status = SparkWeightdStatusFromWire(response.status);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		while ( received != 0u )
 			(void)close(fds[--received]);
 		SPARK_RETURN(status);
@@ -6670,8 +5389,7 @@ SparkStatus SparkWeightdClientKvSharedAttach(SparkWeightdClient *client,const Sp
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(grant,0,sizeof(*grant));
 	grant->metadata_fd = -1;
-	if ( client->next_request_id == UINT64_MAX )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( client->next_request_id == UINT64_MAX ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memset(&wire,0,sizeof(wire));
 	memset(&response,0,sizeof(response));
 	SparkWeightdBuildHeader((uint8_t *)&wire,SPARK_WEIGHTD_IPC_KIND_KV_SHARED_ATTACH,++client->next_request_id);
@@ -6682,8 +5400,7 @@ SparkStatus SparkWeightdClientKvSharedAttach(SparkWeightdClient *client,const Sp
 	wire.alignment_pages = request->alignment_pages;
 	memcpy(wire.label,request->label,strlen(request->label));
 	status = SparkWeightdClientExportExchange(client,&wire,sizeof(wire),&response,sizeof(response),fds,&received,timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkWeightdIpcValidateHeader(&response.header,sizeof(response),SPARK_WEIGHTD_IPC_KIND_KV_SHARED_ATTACH_RESULT);
 	expected = response.status == SPARK_STATUS_OK ? 1u : 0u;
 	if ( status == SPARK_STATUS_OK && (response.header.request_id != wire.header.request_id || received != expected ||
@@ -6693,12 +5410,10 @@ SparkStatus SparkWeightdClientKvSharedAttach(SparkWeightdClient *client,const Sp
 		status = SPARK_STATUS_SCHEMA_ERROR;
 	if ( status == SPARK_STATUS_OK )
 		status = SparkWeightdStatusFromWire(response.status);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		while ( received != 0u )
 			(void)close(fds[--received]);
-		if ( status == SPARK_STATUS_UNSUPPORTED )
-			return(status);
+		if ( status == SPARK_STATUS_UNSUPPORTED ) return(status);
 		SPARK_RETURN(status);
 	}
 	grant->pool_generation = response.pool_generation;
@@ -6722,8 +5437,7 @@ SparkStatus SparkWeightdClientKvPoolExport(SparkWeightdClient *client,uint64_t p
 	SparkStatus status;
 	if ( client == 0 || fds == 0 || chunk_count == 0u || chunk_count > SPARK_WEIGHTD_KV_POOL_EXPORT_MAX )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( client->next_request_id == UINT64_MAX )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( client->next_request_id == UINT64_MAX ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memset(&wire,0,sizeof(wire));
 	memset(&response,0,sizeof(response));
 	SparkWeightdBuildHeader((uint8_t *)&wire,SPARK_WEIGHTD_IPC_KIND_KV_POOL_EXPORT,++client->next_request_id);
@@ -6731,8 +5445,7 @@ SparkStatus SparkWeightdClientKvPoolExport(SparkWeightdClient *client,uint64_t p
 	wire.first_chunk = first_chunk;
 	wire.chunk_count = chunk_count;
 	status = SparkWeightdClientExportExchange(client,&wire,sizeof(wire),&response,sizeof(response),received_fds,&received,timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkWeightdIpcValidateHeader(&response.header,sizeof(response),SPARK_WEIGHTD_IPC_KIND_KV_POOL_EXPORT_RESULT);
 	if ( status == SPARK_STATUS_OK && (response.header.request_id != wire.header.request_id ||
 		received != (response.status == SPARK_STATUS_OK ? chunk_count : 0u) ||
@@ -6740,8 +5453,7 @@ SparkStatus SparkWeightdClientKvPoolExport(SparkWeightdClient *client,uint64_t p
 		status = SPARK_STATUS_SCHEMA_ERROR;
 	if ( status == SPARK_STATUS_OK )
 		status = SparkWeightdStatusFromWire(response.status);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		while ( received != 0u )
 			(void)close(received_fds[--received]);
 		SPARK_RETURN(status);
@@ -6751,114 +5463,98 @@ SparkStatus SparkWeightdClientKvPoolExport(SparkWeightdClient *client,uint64_t p
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkWeightdClientKvPoolResize(SparkWeightdClient *client,uint64_t pool_generation,uint32_t target_chunks,SparkWeightdKvPoolState *state,uint64_t timeout_nanoseconds)
+static SparkStatus SparkWeightdClientKvPoolControl(SparkWeightdClient *client, uint32_t kind, uint32_t result_kind,
+	void *wire, uint32_t wire_bytes, void *response, uint32_t response_bytes, uint32_t wire_status_offset,
+	uint64_t timeout_nanoseconds)
+{
+	SparkWeightdIpcHeader *req_hdr = (SparkWeightdIpcHeader *)wire;
+	SparkWeightdIpcHeader *res_hdr = (SparkWeightdIpcHeader *)response;
+	uint32_t wire_status;
+	SparkStatus status;
+	if ( client->next_request_id == UINT64_MAX ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	status = SparkWeightdClientCall(client, kind, wire, wire_bytes, response, response_bytes, timeout_nanoseconds);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	status = SparkWeightdIpcValidateHeader(res_hdr, response_bytes, result_kind);
+	if ( status == SPARK_STATUS_OK && res_hdr->request_id != req_hdr->request_id )
+		status = SPARK_STATUS_SCHEMA_ERROR;
+	if ( status == SPARK_STATUS_OK ) {
+		memcpy(&wire_status, (const uint8_t *)response + wire_status_offset, sizeof(wire_status));
+		status = SparkWeightdStatusFromWire(wire_status);
+	}
+	SPARK_RETURN(status);
+}
+
+SparkStatus SparkWeightdClientKvPoolResize(SparkWeightdClient *client, uint64_t pool_generation,
+	uint32_t target_chunks, SparkWeightdKvPoolState *state, uint64_t timeout_nanoseconds)
 {
 	SparkWeightdIpcKvPoolResize wire;
 	SparkWeightdIpcKvPoolResizeResult response;
 	SparkStatus status;
-	if ( client == 0 || state == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( client->next_request_id == UINT64_MAX )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	memset(&wire,0,sizeof(wire));
-	memset(&response,0,sizeof(response));
-	SparkWeightdBuildHeader((uint8_t *)&wire,SPARK_WEIGHTD_IPC_KIND_KV_POOL_RESIZE,++client->next_request_id);
+	if ( client == 0 || state == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	memset(&wire, 0, sizeof(wire));
 	wire.pool_generation = pool_generation;
 	wire.target_chunks = target_chunks;
-	status = SparkWeightdClientExchange(client,&wire,sizeof(wire),&response,sizeof(response),timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
-	status = SparkWeightdIpcValidateHeader(&response.header,sizeof(response),SPARK_WEIGHTD_IPC_KIND_KV_POOL_RESIZE_RESULT);
-	if ( status == SPARK_STATUS_OK && response.header.request_id != wire.header.request_id )
-		status = SPARK_STATUS_SCHEMA_ERROR;
-	if ( status == SPARK_STATUS_OK )
-		status = SparkWeightdStatusFromWire(response.status);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	status = SparkWeightdClientKvPoolControl(client, SPARK_WEIGHTD_IPC_KIND_KV_POOL_RESIZE,
+		SPARK_WEIGHTD_IPC_KIND_KV_POOL_RESIZE_RESULT, &wire, sizeof(wire), &response, sizeof(response),
+		(uint32_t)offsetof(SparkWeightdIpcKvPoolResizeResult, status), timeout_nanoseconds);
+	if ( status != SPARK_STATUS_OK ) return status;
 	state->chunk_count = response.chunk_count;
 	state->wanted_chunks = response.wanted_chunks;
 	state->kv_committed_bytes = response.kv_committed_bytes;
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdClientKvPoolStatus(SparkWeightdClient *client,uint64_t pool_generation,SparkWeightdKvPoolState *state,uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientKvPoolStatus(SparkWeightdClient *client, uint64_t pool_generation,
+	SparkWeightdKvPoolState *state, uint64_t timeout_nanoseconds)
 {
 	SparkWeightdIpcKvPoolStatus wire;
 	SparkWeightdIpcKvPoolStatusResult response;
 	SparkStatus status;
-	if ( client == 0 || state == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( client->next_request_id == UINT64_MAX )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	memset(&wire,0,sizeof(wire));
-	memset(&response,0,sizeof(response));
-	SparkWeightdBuildHeader((uint8_t *)&wire,SPARK_WEIGHTD_IPC_KIND_KV_POOL_STATUS,++client->next_request_id);
+	if ( client == 0 || state == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	memset(&wire, 0, sizeof(wire));
 	wire.pool_generation = pool_generation;
-	status = SparkWeightdClientExchange(client,&wire,sizeof(wire),&response,sizeof(response),timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
-	status = SparkWeightdIpcValidateHeader(&response.header,sizeof(response),SPARK_WEIGHTD_IPC_KIND_KV_POOL_STATUS_RESULT);
-	if ( status == SPARK_STATUS_OK && response.header.request_id != wire.header.request_id )
-		status = SPARK_STATUS_SCHEMA_ERROR;
-	if ( status == SPARK_STATUS_OK )
-		status = SparkWeightdStatusFromWire(response.status);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	status = SparkWeightdClientKvPoolControl(client, SPARK_WEIGHTD_IPC_KIND_KV_POOL_STATUS,
+		SPARK_WEIGHTD_IPC_KIND_KV_POOL_STATUS_RESULT, &wire, sizeof(wire), &response, sizeof(response),
+		(uint32_t)offsetof(SparkWeightdIpcKvPoolStatusResult, status), timeout_nanoseconds);
+	if ( status != SPARK_STATUS_OK ) return status;
 	state->chunk_count = response.chunk_count;
 	state->chunk_capacity = response.chunk_capacity;
 	state->wanted_chunks = response.wanted_chunks;
 	state->reclaim_wanted_bytes = response.reclaim_wanted_bytes;
 	state->kv_reserve_bytes = response.kv_reserve_bytes;
 	state->kv_committed_bytes = response.kv_committed_bytes;
-	return(SPARK_STATUS_OK);
+	return SPARK_STATUS_OK;
 }
 
-SparkStatus SparkWeightdClientExportBatch(SparkWeightdClient *client,
-    uint64_t arena_generation,
-    uint32_t batch_offset,
-    SparkWeightdExportBatch *batch,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientExportBatch(SparkWeightdClient *client, uint64_t arena_generation,
+    uint32_t batch_offset, SparkWeightdExportBatch *batch, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcExport wire;
     SparkWeightdIpcExportResult wire_result;
     uint32_t fds_received = 0u;
     SparkStatus status;
 
-    if (client == 0 || batch == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (client->next_request_id == UINT64_MAX)
-        SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+    if (client == 0 || batch == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (client->next_request_id == UINT64_MAX) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     memset(batch, 0, sizeof(*batch));
     memset(&wire, 0, sizeof(wire));
     wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
     wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
     wire.header.kind = SPARK_WEIGHTD_IPC_KIND_EXPORT;
-    wire.header.body_bytes =
-        SPARK_WEIGHTD_IPC_EXPORT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
+    wire.header.body_bytes = SPARK_WEIGHTD_IPC_EXPORT_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
     wire.header.request_id = ++client->next_request_id;
     wire.arena_generation = arena_generation;
     wire.batch_offset = batch_offset;
     memset(&wire_result, 0, sizeof(wire_result));
     status = SparkWeightdClientExportExchange(client,&wire,sizeof(wire),&wire_result,sizeof(wire_result),batch->fds,&fds_received,timeout_nanoseconds);
-    if (status != SPARK_STATUS_OK)
-    {
-        SPARK_RETURN(status);
-    }
-    status = SparkWeightdIpcValidateHeader(&wire_result.header,
-        SPARK_WEIGHTD_IPC_EXPORT_RESULT_BYTES,
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+    status = SparkWeightdIpcValidateHeader(&wire_result.header, SPARK_WEIGHTD_IPC_EXPORT_RESULT_BYTES,
         SPARK_WEIGHTD_IPC_KIND_EXPORT_RESULT);
-    if (status != SPARK_STATUS_OK ||
-        wire_result.header.request_id != wire.header.request_id ||
-        wire_result.batch_offset != batch_offset ||
-        wire_result.batch_count > SPARK_WEIGHTD_EXPORT_BATCH_MAX ||
-        wire_result.batch_count != fds_received)
-    {
+    if (status != SPARK_STATUS_OK || wire_result.header.request_id != wire.header.request_id ||
+        wire_result.batch_offset != batch_offset || wire_result.batch_count > SPARK_WEIGHTD_EXPORT_BATCH_MAX ||
+        wire_result.batch_count != fds_received) {
         while (fds_received != 0u)
-        {
             (void)close(batch->fds[--fds_received]);
-        }
         (void)close(client->fd);
         client->fd = -1;
         return status != SPARK_STATUS_OK ? status : SPARK_STATUS_SCHEMA_ERROR;
@@ -6872,15 +5568,13 @@ SparkStatus SparkWeightdClientExportBatch(SparkWeightdClient *client,
     return SPARK_STATUS_OK;
 }
 
-
 static SparkStatus SparkWeightdValidateLeaseExport(const SparkWeightdIpcExportLease *request,const SparkWeightdIpcExportLeaseResult *response,uint32_t fds_received)
 {
 	const SparkWeightdIpcExportResult *base = &response->base;
 	uint32_t i,count;
 	SparkStatus status;
 	status = SparkWeightdIpcValidateHeader(&base->header,sizeof(*response),SPARK_WEIGHTD_IPC_KIND_EXPORT_LEASE_RESULT);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( base->header.request_id != request->header.request_id || base->arena_generation != request->arena_generation || response->lease_identifier != request->lease_identifier || base->batch_offset != request->batch_offset || base->batch_count != fds_received || base->batch_count > SPARK_WEIGHTD_EXPORT_BATCH_MAX || base->reserved0 != 0u || response->reserved1 != 0u || base->status > SPARK_STATUS_UNSUPPORTED )
 		return(SPARK_STATUS_SCHEMA_ERROR);
 	if ( base->status != SPARK_STATUS_OK )
@@ -6890,8 +5584,7 @@ static SparkStatus SparkWeightdValidateLeaseExport(const SparkWeightdIpcExportLe
 	count = (response->lease_chunk_count - base->batch_offset);
 	if ( count > SPARK_WEIGHTD_EXPORT_BATCH_MAX )
 		count = SPARK_WEIGHTD_EXPORT_BATCH_MAX;
-	if ( base->batch_count != count )
-		return(SPARK_STATUS_SCHEMA_ERROR);
+	if ( base->batch_count != count ) return(SPARK_STATUS_SCHEMA_ERROR);
 	for (i=0u; i<count; i++)
 		if ( response->chunk_indices[i] >= base->chunk_count || (i != 0u && response->chunk_indices[i] <= response->chunk_indices[i - 1u]) )
 			return(SPARK_STATUS_SCHEMA_ERROR);
@@ -6904,11 +5597,9 @@ SparkStatus SparkWeightdClientExportLeaseBatch(SparkWeightdClient *client,uint64
 	SparkWeightdIpcExportLeaseResult response;
 	uint32_t received = 0u;
 	SparkStatus status;
-	if ( client == 0 || batch == 0 || lease_identifier == 0u )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( client == 0 || batch == 0 || lease_identifier == 0u ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(batch,0,sizeof(*batch));
-	if ( client->next_request_id == UINT64_MAX )
-		return(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( client->next_request_id == UINT64_MAX ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memset(&request,0,sizeof(request));
 	memset(&response,0,sizeof(response));
 	SparkWeightdBuildHeader((uint8_t *)&request,SPARK_WEIGHTD_IPC_KIND_EXPORT_LEASE,++client->next_request_id);
@@ -6916,11 +5607,9 @@ SparkStatus SparkWeightdClientExportLeaseBatch(SparkWeightdClient *client,uint64
 	request.lease_identifier = lease_identifier;
 	request.batch_offset = batch_offset;
 	status = SparkWeightdClientExportExchange(client,&request,sizeof(request),&response,sizeof(response),batch->fds,&received,timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkWeightdValidateLeaseExport(&request,&response,received);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		while ( received != 0u )
 			(void)close(batch->fds[--received]);
 		(void)close(client->fd);
@@ -6945,19 +5634,16 @@ SparkStatus SparkWeightdClientSlotExportBatch(SparkWeightdClient *client,uint64_
 	SparkWeightdIpcSlotExportResult response;
 	uint32_t received = 0u,expected;
 	SparkStatus status;
-	if ( client == 0 || batch == 0 )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( client == 0 || batch == 0 ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(batch,0,sizeof(*batch));
-	if ( client->next_request_id == UINT64_MAX )
-		return(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( client->next_request_id == UINT64_MAX ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memset(&request,0,sizeof(request));
 	memset(&response,0,sizeof(response));
 	SparkWeightdBuildHeader((uint8_t *)&request,SPARK_WEIGHTD_IPC_KIND_SLOT_EXPORT,++client->next_request_id);
 	request.arena_generation = arena_generation;
 	request.slot_offset = slot_offset;
 	status = SparkWeightdClientExportExchange(client,&request,sizeof(request),&response,sizeof(response),batch->fds,&received,timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkWeightdIpcValidateHeader(&response.header,sizeof(response),SPARK_WEIGHTD_IPC_KIND_SLOT_EXPORT_RESULT);
 	expected = response.slot_count > slot_offset ? response.slot_count - slot_offset : 0u;
 	if ( expected > SPARK_WEIGHTD_EXPORT_BATCH_MAX )
@@ -6968,8 +5654,7 @@ SparkStatus SparkWeightdClientSlotExportBatch(SparkWeightdClient *client,uint64_
 	      response.slot_count > SPARK_WEIGHTD_MAP_CHUNK_COUNT_MAX ||
 	      (response.status == (uint32_t)SPARK_STATUS_OK ? response.batch_count != expected : response.batch_count != 0u)) )
 		status = SPARK_STATUS_SCHEMA_ERROR;
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		while ( received != 0u )
 			(void)close(batch->fds[--received]);
 		(void)close(client->fd);
@@ -6990,11 +5675,9 @@ SparkStatus SparkWeightdClientLeaseSlotsBatch(SparkWeightdClient *client,uint64_
 	SparkWeightdIpcLeaseSlotsResult response;
 	SparkStatus status;
 	uint32_t i,expected;
-	if ( client == 0 || batch == 0 || lease_identifier == 0u )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( client == 0 || batch == 0 || lease_identifier == 0u ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(batch,0,sizeof(*batch));
-	if ( client->next_request_id == UINT64_MAX )
-		return(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( client->next_request_id == UINT64_MAX ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memset(&request,0,sizeof(request));
 	memset(&response,0,sizeof(response));
 	SparkWeightdBuildHeader((uint8_t *)&request,SPARK_WEIGHTD_IPC_KIND_LEASE_SLOTS,++client->next_request_id);
@@ -7002,8 +5685,7 @@ SparkStatus SparkWeightdClientLeaseSlotsBatch(SparkWeightdClient *client,uint64_
 	request.lease_identifier = lease_identifier;
 	request.batch_offset = batch_offset;
 	status = SparkWeightdClientExchange(client,&request,sizeof(request),&response,sizeof(response),timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = SparkWeightdIpcValidateHeader(&response.header,sizeof(response),SPARK_WEIGHTD_IPC_KIND_LEASE_SLOTS_RESULT);
 	expected = response.lease_chunk_count > batch_offset ? response.lease_chunk_count - batch_offset : 0u;
 	if ( expected > SPARK_WEIGHTD_LEASE_SLOTS_BATCH_MAX )
@@ -7017,8 +5699,7 @@ SparkStatus SparkWeightdClientLeaseSlotsBatch(SparkWeightdClient *client,uint64_
 	for (i=1u; status == SPARK_STATUS_OK && i<response.batch_count; i++)
 		if ( response.chunk_indices[i] <= response.chunk_indices[i - 1u] )
 			status = SPARK_STATUS_SCHEMA_ERROR;
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		(void)close(client->fd);
 		client->fd = -1;
 		SPARK_RETURN(status);
@@ -7032,34 +5713,26 @@ SparkStatus SparkWeightdClientLeaseSlotsBatch(SparkWeightdClient *client,uint64_
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkWeightdClientEpochExport(SparkWeightdClient *client,
-    uint64_t arena_generation,
-    int *fd_out,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientEpochExport(SparkWeightdClient *client, uint64_t arena_generation,
+    int *fd_out, uint64_t timeout_nanoseconds)
 {
 	SparkWeightdIpcEpochExport request;
 	SparkWeightdIpcEpochExportResult response;
 	int fds[1];
 	uint32_t received = 0u;
 	SparkStatus status;
-	if (client == 0 || fd_out == 0)
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if (client == 0 || fd_out == 0) return(SPARK_STATUS_INVALID_ARGUMENT);
 	*fd_out = -1;
-	if (client->next_request_id == UINT64_MAX)
-		return(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if (client->next_request_id == UINT64_MAX) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memset(&request,0,sizeof(request));
 	memset(&response,0,sizeof(response));
 	fds[0] = -1;
-	SparkWeightdBuildHeader((uint8_t *)&request,
-	    SPARK_WEIGHTD_IPC_KIND_EPOCH_EXPORT,++client->next_request_id);
+	SparkWeightdBuildHeader((uint8_t *)&request, SPARK_WEIGHTD_IPC_KIND_EPOCH_EXPORT,++client->next_request_id);
 	request.arena_generation = arena_generation;
-	status = SparkWeightdClientExportExchange(client,&request,
-	    sizeof(request),&response,sizeof(response),fds,&received,
+	status = SparkWeightdClientExportExchange(client,&request, sizeof(request),&response,sizeof(response),fds,&received,
 	    timeout_nanoseconds);
-	if (status != SPARK_STATUS_OK)
-		SPARK_RETURN(status);
-	if (response.status != (uint32_t)SPARK_STATUS_OK || received != 1u)
-	{
+	if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+	if (response.status != (uint32_t)SPARK_STATUS_OK || received != 1u) {
 		while (received != 0u)
 			(void)close(fds[--received]);
 		return(SPARK_STATUS_IO_ERROR);
@@ -7068,36 +5741,35 @@ SparkStatus SparkWeightdClientEpochExport(SparkWeightdClient *client,
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkWeightdClientDetach(SparkWeightdClient *client,
-    uint64_t arena_generation,
-    SparkWeightdDetachResult *result,
-    uint64_t timeout_nanoseconds)
+static SparkStatus SparkWeightdClientReclaimCommon(SparkWeightdClient *client, uint32_t kind,
+    void *wire, uint32_t wire_bytes, SparkWeightdReclaimResult *result, uint64_t timeout_nanoseconds)
+{
+    SparkWeightdIpcReclaimResult wire_result;
+    SparkStatus status = SparkWeightdClientCall(client, kind, wire, wire_bytes,
+        &wire_result, SPARK_WEIGHTD_IPC_RECLAIM_RESULT_BYTES, timeout_nanoseconds);
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
+    result->status = SparkWeightdStatusFromWire(wire_result.status);
+    result->reclaimed_bytes = wire_result.reclaimed_bytes;
+    result->resident_bytes = wire_result.resident_bytes;
+    result->reclaimed_arena_count = wire_result.reclaimed_arena_count;
+    result->arena_count = wire_result.arena_count;
+    result->busy_arena_count = wire_result.busy_arena_count;
+    return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkWeightdClientDetach(SparkWeightdClient *client, uint64_t arena_generation,
+    SparkWeightdDetachResult *result, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcDetach wire;
     SparkWeightdIpcDetachResult wire_result;
     SparkStatus status;
-
-    if (client == 0 || result == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (client == 0 || result == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(result, 0, sizeof(*result));
     memset(&wire, 0, sizeof(wire));
-    wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
-    wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
-    wire.header.kind = SPARK_WEIGHTD_IPC_KIND_DETACH;
-    wire.header.body_bytes =
-        SPARK_WEIGHTD_IPC_DETACH_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-    wire.header.request_id = ++client->next_request_id;
     wire.arena_generation = arena_generation;
-    memset(&wire_result, 0, sizeof(wire_result));
-    status = SparkWeightdClientExchange(client, &wire,
-        SPARK_WEIGHTD_IPC_DETACH_BYTES, &wire_result,
-        SPARK_WEIGHTD_IPC_DETACH_RESULT_BYTES, timeout_nanoseconds);
-    if (status != SPARK_STATUS_OK)
-    {
-        SPARK_RETURN(status);
-    }
+    status = SparkWeightdClientCall(client, SPARK_WEIGHTD_IPC_KIND_DETACH,
+        &wire, SPARK_WEIGHTD_IPC_DETACH_BYTES, &wire_result, SPARK_WEIGHTD_IPC_DETACH_RESULT_BYTES, timeout_nanoseconds);
+    if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
     result->status = SparkWeightdStatusFromWire(wire_result.status);
     result->resident_bytes = wire_result.resident_bytes;
     result->refcount = wire_result.refcount;
@@ -7106,89 +5778,34 @@ SparkStatus SparkWeightdClientDetach(SparkWeightdClient *client,
 }
 
 SparkStatus SparkWeightdClientReclaim(SparkWeightdClient *client,
-    SparkWeightdReclaimResult *result,
-    uint64_t timeout_nanoseconds)
+    SparkWeightdReclaimResult *result, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcReclaim wire;
-    SparkWeightdIpcReclaimResult wire_result;
-    SparkStatus status;
-
-    if (client == 0 || result == 0)
-    {
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (client == 0 || result == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(result, 0, sizeof(*result));
     memset(&wire, 0, sizeof(wire));
-    wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
-    wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
-    wire.header.kind = SPARK_WEIGHTD_IPC_KIND_RECLAIM;
-    wire.header.body_bytes =
-        SPARK_WEIGHTD_IPC_RECLAIM_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-    wire.header.request_id = ++client->next_request_id;
-    memset(&wire_result, 0, sizeof(wire_result));
-    status = SparkWeightdClientExchange(client, &wire,
-        SPARK_WEIGHTD_IPC_RECLAIM_BYTES, &wire_result,
-        SPARK_WEIGHTD_IPC_RECLAIM_RESULT_BYTES, timeout_nanoseconds);
-    if (status != SPARK_STATUS_OK)
-    {
-        SPARK_RETURN(status);
-    }
-    result->status = SparkWeightdStatusFromWire(wire_result.status);
-    result->reclaimed_bytes = wire_result.reclaimed_bytes;
-    result->resident_bytes = wire_result.resident_bytes;
-    result->reclaimed_arena_count = wire_result.reclaimed_arena_count;
-    result->arena_count = wire_result.arena_count;
-    result->busy_arena_count = wire_result.busy_arena_count;
-    return SPARK_STATUS_OK;
+    return SparkWeightdClientReclaimCommon(client, SPARK_WEIGHTD_IPC_KIND_RECLAIM,
+        &wire, SPARK_WEIGHTD_IPC_RECLAIM_BYTES, result, timeout_nanoseconds);
 }
 
-SparkStatus SparkWeightdClientReclaimPack(SparkWeightdClient *client,
-    const char *pack_sha256,
-    SparkWeightdReclaimResult *result,
-    uint64_t timeout_nanoseconds)
+SparkStatus SparkWeightdClientReclaimPack(SparkWeightdClient *client, const char *pack_sha256,
+    SparkWeightdReclaimResult *result, uint64_t timeout_nanoseconds)
 {
     SparkWeightdIpcReclaimPack wire;
-    SparkWeightdIpcReclaimResult wire_result;
-    SparkStatus status;
-
-    if (client == 0 || result == 0)
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (client == 0 || result == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(result, 0, sizeof(*result));
-    if (pack_sha256 == 0 || !SparkSha256HexIsValid(pack_sha256))
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (pack_sha256 == 0 || !SparkSha256HexIsValid(pack_sha256)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(&wire, 0, sizeof(wire));
-    wire.header.magic = SPARK_WEIGHTD_IPC_MAGIC;
-    wire.header.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
-    wire.header.kind = SPARK_WEIGHTD_IPC_KIND_RECLAIM_PACK;
-    wire.header.body_bytes =
-        SPARK_WEIGHTD_IPC_RECLAIM_PACK_BYTES - SPARK_WEIGHTD_IPC_HEADER_BYTES;
-    wire.header.request_id = ++client->next_request_id;
     memcpy(wire.pack_sha256, pack_sha256, SPARK_WEIGHTD_SHA256_HEX_BYTES);
-    memset(&wire_result, 0, sizeof(wire_result));
-    status = SparkWeightdClientExchange(client, &wire,
-        SPARK_WEIGHTD_IPC_RECLAIM_PACK_BYTES, &wire_result,
-        SPARK_WEIGHTD_IPC_RECLAIM_RESULT_BYTES, timeout_nanoseconds);
-    if (status != SPARK_STATUS_OK)
-        SPARK_RETURN(status);
-    result->status = SparkWeightdStatusFromWire(wire_result.status);
-    result->reclaimed_bytes = wire_result.reclaimed_bytes;
-    result->resident_bytes = wire_result.resident_bytes;
-    result->reclaimed_arena_count = wire_result.reclaimed_arena_count;
-    result->arena_count = wire_result.arena_count;
-    result->busy_arena_count = wire_result.busy_arena_count;
-    return SPARK_STATUS_OK;
+    return SparkWeightdClientReclaimCommon(client, SPARK_WEIGHTD_IPC_KIND_RECLAIM_PACK,
+        &wire, SPARK_WEIGHTD_IPC_RECLAIM_PACK_BYTES, result, timeout_nanoseconds);
 }
 
 void SparkWeightdClientClose(SparkWeightdClient *client)
 {
-    if (client == 0)
-    {
-        return;
-    }
+    if (client == 0) return;
     if (client->fd >= 0)
-    {
         (void)close(client->fd);
-    }
     free(client);
 }
 
@@ -7201,10 +5818,8 @@ static SparkStatus SparkWeightdWorkingSetExchange(SparkWeightdClient *client,voi
 	memset(&response,0,sizeof(response));
 	status = SparkWeightdClientExchange(client,wire,bytes,&response,sizeof(response),timeout);
 	result->status = status;
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
-	if ( response.arena_generation != generation || (response.status == SPARK_STATUS_OK && header->kind == SPARK_WEIGHTD_IPC_KIND_ACQUIRE && response.lease_identifier == 0u) )
-	{
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	if ( response.arena_generation != generation || (response.status == SPARK_STATUS_OK && header->kind == SPARK_WEIGHTD_IPC_KIND_ACQUIRE && response.lease_identifier == 0u) ) {
 		result->status = SPARK_STATUS_SCHEMA_ERROR;
 		return(result->status);
 	}
@@ -7220,8 +5835,7 @@ SparkStatus SparkWeightdClientAcquire(SparkWeightdClient *client,uint64_t arena_
 	SparkWeightdIpcAcquire wire;
 	if ( client == 0 || result == 0 || keys == 0 || count == 0u || count > SPARK_WEIGHTD_LEASE_GROUPS_MAX )
 		return(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( client->next_request_id == UINT64_MAX )
-		return(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( client->next_request_id == UINT64_MAX ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memset(&wire,0,sizeof(wire));
 	SparkWeightdBuildHeader((uint8_t *)&wire,SPARK_WEIGHTD_IPC_KIND_ACQUIRE,++client->next_request_id);
 	wire.arena_generation = arena_generation;
@@ -7233,10 +5847,8 @@ SparkStatus SparkWeightdClientAcquire(SparkWeightdClient *client,uint64_t arena_
 SparkStatus SparkWeightdClientRelease(SparkWeightdClient *client,uint64_t arena_generation,uint64_t lease_identifier,SparkWeightdWorkingSetResult *result,uint64_t timeout_nanoseconds)
 {
 	SparkWeightdIpcRelease wire;
-	if ( client == 0 || result == 0 || lease_identifier == 0u )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( client->next_request_id == UINT64_MAX )
-		return(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( client == 0 || result == 0 || lease_identifier == 0u ) return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( client->next_request_id == UINT64_MAX ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memset(&wire,0,sizeof(wire));
 	SparkWeightdBuildHeader((uint8_t *)&wire,SPARK_WEIGHTD_IPC_KIND_RELEASE,++client->next_request_id);
 	wire.arena_generation = arena_generation;

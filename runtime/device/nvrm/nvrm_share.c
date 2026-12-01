@@ -23,8 +23,7 @@ SparkStatus SparkNvrmShareExport(SparkNvrmGpu *gpu, uint32_t handle, int *fd, co
 	NV0000_CTRL_OS_UNIX_EXPORT_OBJECT_TO_FD_PARAMS exported;
 	const int opened = open(SHARE_CONTROL_DEVICE,O_RDWR | O_CLOEXEC);
 	SparkStatus status;
-	if ( opened < 0 )
-	{
+	if ( opened < 0 ) {
 		status = SparkDeviceRecordError(SPARK_STATUS_IO_ERROR,"memory_export",owner,errno,"cannot open " SHARE_CONTROL_DEVICE " for an exported descriptor");
 		SPARK_FAIL(status);
 	}
@@ -35,8 +34,7 @@ SparkStatus SparkNvrmShareExport(SparkNvrmGpu *gpu, uint32_t handle, int *fd, co
 	exported.object.data.rmObject.hObject = handle;
 	exported.fd = opened;
 	status = SparkNvrmRmControl(&gpu->rm,gpu->rm.client,NV0000_CTRL_CMD_OS_UNIX_EXPORT_OBJECT_TO_FD,&exported,(uint32_t)sizeof(exported),owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		close(opened);
 		SPARK_FAIL(status);
 	}
@@ -73,8 +71,7 @@ SparkStatus SparkNvrmShareImport(SparkNvrmGpu *gpu, int fd, uint32_t *handle, ui
 		__atomic_add_fetch(&gpu->rm.objects,1u,__ATOMIC_ACQ_REL);
 	status = imported.object.data.rmObject.hObject != 0u ? ShareBytes(gpu,imported.object.data.rmObject.hObject,bytes,owner) :
 		SparkDeviceRecordError(SPARK_STATUS_IO_ERROR,"memory_import",owner,0,"the module imported the descriptor without naming a handle");
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		if ( imported.object.data.rmObject.hObject != 0u )
 			(void)SparkNvrmRmFree(&gpu->rm,gpu->device,imported.object.data.rmObject.hObject,"free");
 		SPARK_FAIL(status);

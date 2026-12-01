@@ -79,29 +79,25 @@ extern "C" {
 #define SPARK_MODEL_DRIVER_EXPORT __attribute__((visibility("default")))
 #endif
 
-typedef struct SparkModelDriverBuffer
-{
+typedef struct SparkModelDriverBuffer {
     uint32_t slot;
     uint32_t flags;
     void *address;
     uint64_t bytes;
 } SparkModelDriverBuffer;
 
-typedef struct SparkModelDriverResidencyToken
-{
+typedef struct SparkModelDriverResidencyToken {
     uint64_t word0;
     uint64_t word1;
     uint64_t generation;
     uint64_t owner;
 } SparkModelDriverResidencyToken;
 
-typedef struct SparkModelDriverCacheIdentity
-{
+typedef struct SparkModelDriverCacheIdentity {
     uint8_t sha256[32];
 } SparkModelDriverCacheIdentity;
 
-typedef struct SparkModelDriverCacheProbe
-{
+typedef struct SparkModelDriverCacheProbe {
     uint32_t held_token_count;
     uint32_t resident_token_count;
     uint32_t saved_token_count;
@@ -109,8 +105,7 @@ typedef struct SparkModelDriverCacheProbe
     uint32_t read_token_count;
 } SparkModelDriverCacheProbe;
 
-typedef struct SparkModelDriverCacheLane
-{
+typedef struct SparkModelDriverCacheLane {
     uint64_t sequence_id;
     uint64_t sequence_position;
     uint64_t request_generation;
@@ -126,8 +121,7 @@ typedef struct SparkModelDriverCacheLane
     const SparkModelDriverCacheIdentity *block_identities;
 } SparkModelDriverCacheLane;
 
-typedef struct SparkModelDriverCompletion
-{
+typedef struct SparkModelDriverCompletion {
     uint64_t request_id;
     uint64_t sequence_id;
     uint64_t sequence_position;
@@ -151,8 +145,7 @@ typedef struct SparkModelDriverCompletion
 typedef void (*SparkModelDriverCompletionFunction)(void *completion_context, const SparkModelDriverCompletion *completion);
 typedef void (*SparkModelDriverWakeFunction)(void *wake_context);
 
-typedef struct SparkModelDriverFrame
-{
+typedef struct SparkModelDriverFrame {
     uint64_t request_id;
     uint64_t sequence_id;
     uint64_t sequence_position;
@@ -180,8 +173,7 @@ typedef struct SparkModelDriverFrame
     void *completion_context;
 } SparkModelDriverFrame;
 
-typedef struct SparkModelDriverProgramProfile
-{
+typedef struct SparkModelDriverProgramProfile {
     uint32_t descriptor_bytes;
     uint32_t profile_flags;
     uint32_t max_inflight;
@@ -200,18 +192,14 @@ typedef struct SparkModelDriverProgramProfile
     uint32_t reserved;
 } SparkModelDriverProgramProfile;
 
-typedef enum SparkModelDriverAdmissionRejection
-{
-    SPARK_MODEL_DRIVER_ADMISSION_ACCEPTED = 0,
-    SPARK_MODEL_DRIVER_ADMISSION_REJECTED_BUSY = 1,
-    SPARK_MODEL_DRIVER_ADMISSION_REJECTED_KV_CAPACITY = 2,
-    SPARK_MODEL_DRIVER_ADMISSION_REJECTED_DEADLINE = 3,
+typedef enum SparkModelDriverAdmissionRejection {
+    SPARK_MODEL_DRIVER_ADMISSION_ACCEPTED = 0, SPARK_MODEL_DRIVER_ADMISSION_REJECTED_BUSY = 1,
+    SPARK_MODEL_DRIVER_ADMISSION_REJECTED_KV_CAPACITY = 2, SPARK_MODEL_DRIVER_ADMISSION_REJECTED_DEADLINE = 3,
     SPARK_MODEL_DRIVER_ADMISSION_REJECTED_HOST_STAGING_REQUIRED = 4,
     SPARK_MODEL_DRIVER_ADMISSION_REJECTED_UNSUPPORTED_SHAPE = 5
 } SparkModelDriverAdmissionRejection;
 
-typedef struct SparkModelDriverAdmissionRequest
-{
+typedef struct SparkModelDriverAdmissionRequest {
     uint32_t descriptor_bytes;
     uint32_t program_id;
     uint64_t submission_id;
@@ -233,8 +221,7 @@ typedef struct SparkModelDriverAdmissionRequest
     SparkModelDriverResidencyToken residency;
 } SparkModelDriverAdmissionRequest;
 
-typedef struct SparkModelDriverAdmissionDecision
-{
+typedef struct SparkModelDriverAdmissionDecision {
     uint32_t descriptor_bytes;
     uint32_t accepted;
     uint32_t rejection_reason;
@@ -253,8 +240,7 @@ typedef struct SparkModelDriverAdmissionDecision
     SparkModelDriverCacheProbe cache_probe;
 } SparkModelDriverAdmissionDecision;
 
-typedef struct SparkModelDriverKvStoreCounters
-{
+typedef struct SparkModelDriverKvStoreCounters {
     uint32_t attached;
     uint32_t store_failed_status;
     uint64_t save_count;
@@ -303,8 +289,7 @@ typedef struct SparkModelDriverKvStoreCounters
 #define SPARK_MODEL_DRIVER_DEGRADED_EAGER_PATH 0x00000001u
 #define SPARK_MODEL_DRIVER_DEGRADED_LANE_FATAL 0x00000002u
 
-typedef struct SparkModelDriverRuntimeSnapshot
-{
+typedef struct SparkModelDriverRuntimeSnapshot {
     uint32_t descriptor_bytes;
     uint32_t program_id;
     uint32_t active_submission_count;
@@ -326,8 +311,7 @@ typedef struct SparkModelDriverRuntimeSnapshot
     SparkModelDriverKvStoreCounters kv_store;
 } SparkModelDriverRuntimeSnapshot;
 
-typedef struct SparkModelDriverCreateRequest
-{
+typedef struct SparkModelDriverCreateRequest {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t flags;
@@ -351,8 +335,7 @@ typedef struct SparkModelDriverCreateRequest
 
 typedef SparkStatus (*SparkModelDriverProgramSubmitFunction)(void *driver_instance, SparkModelDriverFrame *frame);
 
-typedef struct SparkModelDriverProgramDescriptor
-{
+typedef struct SparkModelDriverProgramDescriptor {
     uint32_t program_id;
     uint32_t flags;
     uint32_t max_inflight;
@@ -362,8 +345,7 @@ typedef struct SparkModelDriverProgramDescriptor
     SparkModelDriverProgramSubmitFunction submit;
 } SparkModelDriverProgramDescriptor;
 
-typedef struct SparkModelDriverDescriptor
-{
+typedef struct SparkModelDriverDescriptor {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     const char *model_id;
@@ -377,8 +359,7 @@ typedef struct SparkModelDriverDescriptor
     const SparkModelDriverProgramDescriptor *programs;
 } SparkModelDriverDescriptor;
 
-typedef struct SparkModelDriverInterface
-{
+typedef struct SparkModelDriverInterface {
     uint32_t abi_version;
     uint32_t interface_bytes;
     const SparkModelDriverDescriptor *descriptor;
