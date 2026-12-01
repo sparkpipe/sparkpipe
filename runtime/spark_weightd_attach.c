@@ -1,367 +1,215 @@
-
 #include "sparkpipe/spark_weightd_attach.h"
 #include "sparkpipe/spark_error_site.h"
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
 #include "sparkpipe/spark_weightd_device.h"
 #include "sparkpipe/spark_gpu.h"
-
-static void SparkWeightdAttachSetReason(char *reason, const char *text)
-{
+static void SparkWeightdAttachSetReason(char *reason, const char *text) {
     if (reason != 0) {
         memset(reason, 0, SPARK_WEIGHTD_ATTACH_REASON_BYTES);
-        memcpy(reason, text, strlen(text) + 1u <= SPARK_WEIGHTD_ATTACH_REASON_BYTES
-                ? strlen(text) + 1u
-                : SPARK_WEIGHTD_ATTACH_REASON_BYTES);
+        memcpy(reason, text, strlen(text) + 1u <= SPARK_WEIGHTD_ATTACH_REASON_BYTES ? strlen(text) + 1u : SPARK_WEIGHTD_ATTACH_REASON_BYTES);
     }
 }
 
-static const char *SparkWeightdAttachEnvText(const char *name)
-{
+static const char *SparkWeightdAttachEnvText(const char *name) {
     const char *text = getenv(name);
     return text != 0 && text[0] != '\0' ? text : 0;
 }
 
 SparkStatus SparkWeightdAttachPack(const SparkWeightdPackSlice *slice, const char *pack_path,
-    uint64_t timeout_nanoseconds, SparkWeightdAttachOutcome *outcome, char reason[SPARK_WEIGHTD_ATTACH_REASON_BYTES])
-{
+    uint64_t timeout_nanoseconds, SparkWeightdAttachOutcome *outcome, char reason[SPARK_WEIGHTD_ATTACH_REASON_BYTES]) {
     SparkWeightdIdentity identity;
     SparkWeightdAttachRequest request;
     SparkWeightdAttachResult result;
-    const char *socket;
-    const char *digest;
+    const char *socket, *digest;
     SparkStatus status;
-
-    if (outcome == 0 || slice == 0 || pack_path == 0 || pack_path[0] == '\0')
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (outcome == 0 || slice == 0 || pack_path == 0 || pack_path[0] == '\0') SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(outcome, 0, sizeof(*outcome));
-    if (reason != 0)
-        reason[0] = '\0';
-
+    if (reason != 0) reason[0] = '\0';
     socket = SparkWeightdAttachEnvText(SPARK_WEIGHTD_ATTACH_ENV_SOCKET);
-    if (socket == 0) {
-        SparkWeightdAttachSetReason(reason, "no_socket");
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (socket == 0) { SparkWeightdAttachSetReason(reason, "no_socket"); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     digest = slice->pack_sha256 != 0 ? slice->pack_sha256 :
         SparkWeightdAttachEnvText(SPARK_WEIGHTD_ATTACH_ENV_SHA256);
-    if (digest == 0) {
-        SparkWeightdAttachSetReason(reason, "no_identity");
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (digest == 0) { SparkWeightdAttachSetReason(reason, "no_identity"); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
+    memset(&identity, 0, sizeof(identity)); {
+        const char *model = SparkWeightdAttachEnvText(SPARK_WEIGHTD_ATTACH_ENV_MODEL), *revision = SparkWeightdAttachEnvText(SPARK_WEIGHTD_ATTACH_ENV_REVISION);
+        model = model != 0 ? model : slice->model; revision = revision != 0 ? revision : slice->revision; revision = revision != 0 ? revision : "";
+        if (model == 0) { SparkWeightdAttachSetReason(reason, "no_identity"); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
+        memcpy(identity.model, model, strlen(model) + 1u <= SPARK_WEIGHTD_ID_BYTES ? strlen(model) + 1u : SPARK_WEIGHTD_ID_BYTES);
+        memcpy(identity.revision, revision, strlen(revision) + 1u <= SPARK_WEIGHTD_REVISION_BYTES ? strlen(revision) + 1u : SPARK_WEIGHTD_REVISION_BYTES);
     }
-    memset(&identity, 0, sizeof(identity));
-    {
-        const char *model = SparkWeightdAttachEnvText(SPARK_WEIGHTD_ATTACH_ENV_MODEL);
-        const char *revision = SparkWeightdAttachEnvText(SPARK_WEIGHTD_ATTACH_ENV_REVISION);
-        model = model != 0 ? model : slice->model;
-        revision = revision != 0 ? revision : slice->revision;
-        revision = revision != 0 ? revision : "";
-        if (model == 0) {
-            SparkWeightdAttachSetReason(reason, "no_identity");
-            SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-        }
-        memcpy(identity.model, model, strlen(model) + 1u <= SPARK_WEIGHTD_ID_BYTES
-                ? strlen(model) + 1u
-                : SPARK_WEIGHTD_ID_BYTES);
-        memcpy(identity.revision, revision, strlen(revision) + 1u <= SPARK_WEIGHTD_REVISION_BYTES
-                ? strlen(revision) + 1u
-                : SPARK_WEIGHTD_REVISION_BYTES);
-    }
-    memcpy(identity.pack_sha256, digest, strlen(digest) + 1u <= SPARK_WEIGHTD_SHA256_HEX_BYTES
-            ? strlen(digest) + 1u
-            : SPARK_WEIGHTD_SHA256_HEX_BYTES);
-    identity.topology = slice->topology;
-    identity.geometry_fingerprint = slice->geometry_fingerprint;
-    identity.arena_bytes = slice->pack_bytes;
+    memcpy(identity.pack_sha256, digest, strlen(digest) + 1u <= SPARK_WEIGHTD_SHA256_HEX_BYTES ? strlen(digest) + 1u : SPARK_WEIGHTD_SHA256_HEX_BYTES);
+    identity.topology = slice->topology; identity.geometry_fingerprint = slice->geometry_fingerprint; identity.arena_bytes = slice->pack_bytes;
     identity.abi_version = SPARK_WEIGHTD_IPC_ABI_VERSION;
-    if (SparkWeightdIdentityPrepare(&identity) != SPARK_STATUS_OK) {
-        SparkWeightdAttachSetReason(reason, "identity");
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-
+    if (SparkWeightdIdentityPrepare(&identity) != SPARK_STATUS_OK) { SparkWeightdAttachSetReason(reason, "identity"); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     if (SparkWeightdAttachEnvText("SPARK_WEIGHTD_ATTACH_LAZY") != 0) {
         SparkWeightdLazyAttachRequest lazy_request;
         SparkWeightdLazyAttachResult lazy_result;
         SparkWeightdPoolPlan pool;
-
         status = SparkWeightdPackPoolPlan(pack_path, identity.arena_bytes, 0u, &pool);
-        if (status != SPARK_STATUS_OK) {
-            SparkWeightdAttachSetReason(reason, SparkStatusToString(status));
-            return SPARK_STATUS_INVALID_ARGUMENT;
-        }
+        if (status != SPARK_STATUS_OK) { SparkWeightdAttachSetReason(reason, SparkStatusToString(status)); return SPARK_STATUS_INVALID_ARGUMENT; }
         status = SparkWeightdClientConnect(socket, &outcome->client, 0);
         if (status != SPARK_STATUS_OK) {
-            outcome->client = 0;
-            SparkWeightdAttachSetReason(reason, "no_daemon");
+            outcome->client = 0; SparkWeightdAttachSetReason(reason, "no_daemon");
             return SPARK_STATUS_INVALID_ARGUMENT;
         }
-        memset(&lazy_request, 0, sizeof(lazy_request));
-        lazy_request.identity = identity;
-        memcpy(lazy_request.pack_path, pack_path, strlen(pack_path) + 1u <= SPARK_WEIGHTD_PATH_BYTES
-                ? strlen(pack_path) + 1u
-                : SPARK_WEIGHTD_PATH_BYTES);
-        lazy_request.expert_pool_bytes = pool.request_bytes;
-        memset(&lazy_result, 0, sizeof(lazy_result));
+        memset(&lazy_request, 0, sizeof(lazy_request)); lazy_request.identity = identity;
+        memcpy(lazy_request.pack_path, pack_path, strlen(pack_path) + 1u <= SPARK_WEIGHTD_PATH_BYTES ? strlen(pack_path) + 1u : SPARK_WEIGHTD_PATH_BYTES);
+        lazy_request.expert_pool_bytes = pool.request_bytes; memset(&lazy_result, 0, sizeof(lazy_result));
         status = SparkWeightdClientAttachLazy(outcome->client, &lazy_request, &lazy_result, timeout_nanoseconds);
         if (status != SPARK_STATUS_OK) {
-            SparkWeightdAttachSetReason(reason, SparkStatusToString(status));
-            SparkWeightdAttachRelease(outcome);
+            SparkWeightdAttachSetReason(reason, SparkStatusToString(status)); SparkWeightdAttachRelease(outcome);
             return SPARK_STATUS_INVALID_ARGUMENT;
         }
         if (lazy_result.status != SPARK_STATUS_OK) {
-            SparkWeightdAttachSetReason(reason, SparkStatusToString((SparkStatus)lazy_result.status));
-            SparkWeightdAttachRelease(outcome);
+            SparkWeightdAttachSetReason(reason, SparkStatusToString((SparkStatus)lazy_result.status)); SparkWeightdAttachRelease(outcome);
             return SPARK_STATUS_INVALID_ARGUMENT;
         }
-        outcome->device_handle = lazy_result.device_handle;
-        outcome->arena_bytes = lazy_result.arena_bytes;
-        outcome->arena_generation = lazy_result.arena_generation;
-        outcome->refcount = lazy_result.refcount;
-        outcome->loaded_from_pack = 0u;
+        outcome->device_handle = lazy_result.device_handle; outcome->arena_bytes = lazy_result.arena_bytes; outcome->arena_generation = lazy_result.arena_generation;
+        outcome->refcount = lazy_result.refcount; outcome->loaded_from_pack = 0u;
         return SPARK_STATUS_OK;
     }
-
     status = SparkWeightdClientConnect(socket, &outcome->client, 0);
     if (status != SPARK_STATUS_OK) {
-        outcome->client = 0;
-        SparkWeightdAttachSetReason(reason, "no_daemon");
-        SPARK_RETURN(status);
+        outcome->client = 0; SparkWeightdAttachSetReason(reason, "no_daemon"); SPARK_RETURN(status);
     }
-    memset(&request, 0, sizeof(request));
-    request.identity = identity;
-    memcpy(request.pack_path, pack_path, strlen(pack_path) + 1u <= SPARK_WEIGHTD_PATH_BYTES
-            ? strlen(pack_path) + 1u
-            : SPARK_WEIGHTD_PATH_BYTES);
-    memset(&result, 0, sizeof(result));
-    status = SparkWeightdClientAttach(outcome->client, &request, &result, timeout_nanoseconds);
+    memset(&request, 0, sizeof(request)); request.identity = identity;
+    memcpy(request.pack_path, pack_path, strlen(pack_path) + 1u <= SPARK_WEIGHTD_PATH_BYTES ? strlen(pack_path) + 1u : SPARK_WEIGHTD_PATH_BYTES);
+    memset(&result, 0, sizeof(result)); status = SparkWeightdClientAttach(outcome->client, &request, &result, timeout_nanoseconds);
     if (status != SPARK_STATUS_OK) {
-        SparkWeightdAttachRelease(outcome);
-        SparkWeightdAttachSetReason(reason, SparkStatusToString(status));
-        SPARK_RETURN(status);
+        SparkWeightdAttachRelease(outcome); SparkWeightdAttachSetReason(reason, SparkStatusToString(status)); SPARK_RETURN(status);
     }
     if (result.status != SPARK_STATUS_OK) {
-        SparkWeightdAttachRelease(outcome);
-        SparkWeightdAttachSetReason(reason, SparkStatusToString(result.status));
+        SparkWeightdAttachRelease(outcome); SparkWeightdAttachSetReason(reason, SparkStatusToString(result.status));
         return result.status;
     }
-    outcome->device_handle = result.device_handle;
-    outcome->arena_bytes = result.arena_bytes;
-    outcome->arena_generation = result.arena_generation;
-    outcome->loaded_from_pack = result.loaded_from_pack;
-    outcome->refcount = result.refcount;
+    outcome->device_handle = result.device_handle; outcome->arena_bytes = result.arena_bytes; outcome->arena_generation = result.arena_generation;
+    outcome->loaded_from_pack = result.loaded_from_pack; outcome->refcount = result.refcount;
     return SPARK_STATUS_OK;
 }
 
-static void SparkWeightdAttachCloseBatchFds(SparkWeightdExportBatch *batch)
-{
+static void SparkWeightdAttachCloseBatchFds(SparkWeightdExportBatch *batch) {
     uint32_t index;
-    for (index = 0u; index < batch->batch_count; index++)
-        (void)close(batch->fds[index]);
+    for (index = 0u; index < batch->batch_count; index++) (void)close(batch->fds[index]);
     batch->batch_count = 0u;
 }
 
-static int SparkWeightdAttachDeviceId(void)
-{
+static int SparkWeightdAttachDeviceId(void) {
     int device = 0;
-    (void)SparkGpuFree(0);
-    (void)SparkGpuGetDevice(&device);
+    (void)SparkGpuFree(0); (void)SparkGpuGetDevice(&device);
     return device;
 }
 
-static void SparkWeightdAttachMapUndo(SparkWeightdAttachOutcome *outcome)
-{
+static void SparkWeightdAttachMapUndo(SparkWeightdAttachOutcome *outcome) {
     if (outcome->map_base != 0) {
         SparkDeviceAddress base = (SparkDeviceAddress)(uintptr_t)outcome->map_base;
         uint32_t index;
         for (index = 0u; index < outcome->map_mapped_count; index++) {
-            (void)SparkDeviceMemoryUnmap(base + (SparkDeviceAddress)index * outcome->map_chunk_bytes,
-                outcome->map_chunk_bytes);
+            (void)SparkDeviceMemoryUnmap(base + (SparkDeviceAddress)index * outcome->map_chunk_bytes, outcome->map_chunk_bytes);
         }
-        for (index = 0u; index < outcome->map_handle_count; index++)
-            (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(outcome->map_handles[index]));
+        for (index = 0u; index < outcome->map_handle_count; index++) (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(outcome->map_handles[index]));
         (void)SparkDeviceAddressRelease(base, outcome->map_span_bytes);
     }
-    free(outcome->map_handles);
-    outcome->map_handles = 0;
-    outcome->map_base = 0;
-    outcome->map_span_bytes = 0ull;
-    outcome->map_chunk_bytes = 0ull;
-    outcome->map_chunk_count = 0u;
-    outcome->map_handle_count = 0u;
-    outcome->map_mapped_count = 0u;
+    free(outcome->map_handles); outcome->map_handles = 0; outcome->map_base = 0; outcome->map_span_bytes = 0ull; outcome->map_chunk_bytes = 0ull;
+    outcome->map_chunk_count = 0u; outcome->map_handle_count = 0u; outcome->map_mapped_count = 0u;
 }
 
 SparkStatus SparkWeightdAttachImportMap(SparkWeightdAttachOutcome *outcome, uint64_t expected_arena_bytes,
-    uint64_t timeout_nanoseconds, char reason[SPARK_WEIGHTD_ATTACH_REASON_BYTES])
-{
+    uint64_t timeout_nanoseconds, char reason[SPARK_WEIGHTD_ATTACH_REASON_BYTES]) {
     SparkWeightdExportBatch batch;
-    uint64_t chunk_bytes = 0ull;
-    uint64_t covered_bytes = 0ull;
-    uint32_t chunk_count = 0u;
-    uint32_t batch_offset = 0u;
+    uint64_t chunk_bytes = 0ull, covered_bytes = 0ull;
+    uint32_t chunk_count = 0u, batch_offset = 0u;
     SparkDeviceAddress base = 0;
     SparkStatus device_status;
-
     if (outcome == 0 || reason == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     device_status = SparkWeightdDeviceOpen();
-    if (device_status != SPARK_STATUS_OK) {
-        SparkWeightdAttachSetReason(reason, "device_open");
-        SPARK_FAIL(device_status);
-    }
+    if (device_status != SPARK_STATUS_OK) { SparkWeightdAttachSetReason(reason, "device_open"); SPARK_FAIL(device_status); }
     (void)SparkWeightdAttachDeviceId();
-    if (outcome->client == 0) {
-        SparkWeightdAttachSetReason(reason, "not_attached");
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
-    if (outcome->map_base != 0) {
-        SparkWeightdAttachSetReason(reason, "already_mapped");
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    }
+    if (outcome->client == 0) { SparkWeightdAttachSetReason(reason, "not_attached"); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
+    if (outcome->map_base != 0) { SparkWeightdAttachSetReason(reason, "already_mapped"); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     memset(&batch, 0, sizeof(batch));
-
-    if (SparkWeightdClientExportBatch(outcome->client, outcome->arena_generation, 0u, &batch, timeout_nanoseconds) !=
-        SPARK_STATUS_OK) {
-        SparkWeightdAttachRelease(outcome);
-        SparkWeightdAttachSetReason(reason, "import_exchange");
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    if (SparkWeightdClientExportBatch(outcome->client, outcome->arena_generation, 0u, &batch, timeout_nanoseconds) != SPARK_STATUS_OK) {
+        SparkWeightdAttachRelease(outcome); SparkWeightdAttachSetReason(reason, "import_exchange"); SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     if (batch.status != SPARK_STATUS_OK) {
-        SparkWeightdAttachRelease(outcome);
-        SparkWeightdAttachSetReason(reason, SparkStatusToString(batch.status));
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+        SparkWeightdAttachRelease(outcome); SparkWeightdAttachSetReason(reason, SparkStatusToString(batch.status)); SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-
-    chunk_bytes = batch.chunk_bytes;
-    chunk_count = batch.chunk_count;
-    if (chunk_bytes == 0ull || chunk_count == 0u || chunk_count > SPARK_WEIGHTD_MAP_CHUNK_COUNT_MAX ||
-        chunk_bytes > UINT64_MAX / (uint64_t)chunk_count) {
-        SparkWeightdAttachCloseBatchFds(&batch);
-        SparkWeightdAttachRelease(outcome);
-        SparkWeightdAttachSetReason(reason, "import_shape");
+    chunk_bytes = batch.chunk_bytes; chunk_count = batch.chunk_count;
+    if (chunk_bytes == 0ull || chunk_count == 0u || chunk_count > SPARK_WEIGHTD_MAP_CHUNK_COUNT_MAX || chunk_bytes > UINT64_MAX / (uint64_t)chunk_count) {
+        SparkWeightdAttachCloseBatchFds(&batch); SparkWeightdAttachRelease(outcome); SparkWeightdAttachSetReason(reason, "import_shape");
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     covered_bytes = chunk_bytes * (uint64_t)chunk_count;
     if (covered_bytes < expected_arena_bytes) {
-        SparkWeightdAttachCloseBatchFds(&batch);
-        SparkWeightdAttachRelease(outcome);
-        SparkWeightdAttachSetReason(reason, "import_short");
+        SparkWeightdAttachCloseBatchFds(&batch); SparkWeightdAttachRelease(outcome); SparkWeightdAttachSetReason(reason, "import_short");
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-
     outcome->map_handles = (void **)calloc(chunk_count, sizeof(void *));
     if (outcome->map_handles == 0) {
-        SparkWeightdAttachCloseBatchFds(&batch);
-        SparkWeightdAttachRelease(outcome);
-        SparkWeightdAttachSetReason(reason, "import_shape");
+        SparkWeightdAttachCloseBatchFds(&batch); SparkWeightdAttachRelease(outcome); SparkWeightdAttachSetReason(reason, "import_shape");
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    outcome->map_chunk_bytes = chunk_bytes;
-    outcome->map_chunk_count = chunk_count;
-
+    outcome->map_chunk_bytes = chunk_bytes; outcome->map_chunk_count = chunk_count;
     while (batch_offset < chunk_count) {
         uint32_t index;
         if (batch.batch_count == 0u) {
             memset(&batch, 0, sizeof(batch));
-            if (SparkWeightdClientExportBatch(outcome->client, outcome->arena_generation, batch_offset, &batch,
-                    timeout_nanoseconds) != SPARK_STATUS_OK) {
-                SparkWeightdAttachMapUndo(outcome);
-                SparkWeightdAttachRelease(outcome);
-                SparkWeightdAttachSetReason(reason, "import_exchange");
+            if (SparkWeightdClientExportBatch(outcome->client, outcome->arena_generation, batch_offset, &batch, timeout_nanoseconds) != SPARK_STATUS_OK) {
+                SparkWeightdAttachMapUndo(outcome); SparkWeightdAttachRelease(outcome); SparkWeightdAttachSetReason(reason, "import_exchange");
                 SPARK_FAIL(SPARK_STATUS_IO_ERROR);
             }
         }
-        if (batch.status != SPARK_STATUS_OK || batch.batch_offset != batch_offset ||
-            batch.chunk_bytes != chunk_bytes || batch.chunk_count != chunk_count ||
-            batch.batch_count == 0u || batch_offset > chunk_count - batch.batch_count) {
-            SparkWeightdAttachCloseBatchFds(&batch);
-            SparkWeightdAttachMapUndo(outcome);
-            SparkWeightdAttachRelease(outcome);
-            SparkWeightdAttachSetReason(reason, "import_shape");
-            SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+        if (batch.status != SPARK_STATUS_OK || batch.batch_offset != batch_offset || batch.chunk_bytes != chunk_bytes || batch.chunk_count != chunk_count ||
+            batch.batch_count == 0u || batch_offset > chunk_count - batch.batch_count) { SparkWeightdAttachCloseBatchFds(&batch); SparkWeightdAttachMapUndo(outcome);
+            SparkWeightdAttachRelease(outcome); SparkWeightdAttachSetReason(reason, "import_shape"); SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         }
         for (index = 0u; index < batch.batch_count; index++) {
             SparkDeviceMemoryHandle handle = 0u;
             SparkStatus import_status;
             import_status = SparkDeviceMemoryImport(&handle, batch.fds[index], "weightd attach");
             if (import_status != SPARK_STATUS_OK) {
-                fprintf(stderr,"weightd import failed: fd=%d status=%s\n",
-                    batch.fds[index], SparkStatusToString(import_status));
-                SparkWeightdAttachCloseBatchFds(&batch);
-                SparkWeightdAttachMapUndo(outcome);
-                SparkWeightdAttachRelease(outcome);
-                SparkWeightdAttachSetReason(reason, "import_handle");
-                SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+                fprintf(stderr,"weightd import failed: fd=%d status=%s\n", batch.fds[index], SparkStatusToString(import_status));
+                SparkWeightdAttachCloseBatchFds(&batch); SparkWeightdAttachMapUndo(outcome); SparkWeightdAttachRelease(outcome);
+                SparkWeightdAttachSetReason(reason, "import_handle"); SPARK_FAIL(SPARK_STATUS_IO_ERROR);
             }
-            (void)close(batch.fds[index]);
-            batch.fds[index] = -1;
-            outcome->map_handles[outcome->map_handle_count] = (void *)(uintptr_t)handle;
+            (void)close(batch.fds[index]); batch.fds[index] = -1; outcome->map_handles[outcome->map_handle_count] = (void *)(uintptr_t)handle;
             outcome->map_handle_count++;
         }
-        batch_offset += batch.batch_count;
-        memset(&batch, 0, sizeof(batch));
+        batch_offset += batch.batch_count; memset(&batch, 0, sizeof(batch));
     }
-
     outcome->map_span_bytes = covered_bytes;
     if (SparkDeviceAddressReserve(&base, covered_bytes, "weightd attach") != SPARK_STATUS_OK) {
-        SparkWeightdAttachMapUndo(outcome);
-        SparkWeightdAttachRelease(outcome);
-        SparkWeightdAttachSetReason(reason, "import_map");
-        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+        SparkWeightdAttachMapUndo(outcome); SparkWeightdAttachRelease(outcome); SparkWeightdAttachSetReason(reason, "import_map"); SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-    outcome->map_base = (void *)(uintptr_t)base;
-    {
+    outcome->map_base = (void *)(uintptr_t)base; {
         uint32_t index;
         for (index = 0u; index < chunk_count; index++) {
-            if (SparkDeviceMemoryMap(base + (SparkDeviceAddress)index * chunk_bytes, chunk_bytes,
-                    SparkWeightdMemoryOf(outcome->map_handles[index]),
-                    0u, SPARK_WEIGHTD_DEVICE_READ_WRITE) != SPARK_STATUS_OK) {
-                SparkWeightdAttachMapUndo(outcome);
-                SparkWeightdAttachRelease(outcome);
-                SparkWeightdAttachSetReason(reason, "import_map");
-                SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+            if (SparkDeviceMemoryMap(base + (SparkDeviceAddress)index * chunk_bytes, chunk_bytes, SparkWeightdMemoryOf(outcome->map_handles[index]),
+                    0u, SPARK_WEIGHTD_DEVICE_READ_WRITE) != SPARK_STATUS_OK) { SparkWeightdAttachMapUndo(outcome); SparkWeightdAttachRelease(outcome);
+                SparkWeightdAttachSetReason(reason, "import_map"); SPARK_FAIL(SPARK_STATUS_IO_ERROR);
             }
             outcome->map_mapped_count++;
         }
     }
-
-    outcome->device_handle = (uint64_t)(uintptr_t)base;
-    SparkWeightdAttachSetReason(reason, "");
+    outcome->device_handle = (uint64_t)(uintptr_t)base; SparkWeightdAttachSetReason(reason, "");
     return SPARK_STATUS_OK;
 }
 
-void SparkWeightdAttachRelease(SparkWeightdAttachOutcome *outcome)
-{
+void SparkWeightdAttachRelease(SparkWeightdAttachOutcome *outcome) {
     if (outcome == 0) return;
     if (outcome->map_base != 0 && outcome->map_handles != 0) {
         SparkDeviceAddress base = (SparkDeviceAddress)(uintptr_t)outcome->map_base;
         uint32_t index;
         for (index = 0u; index < outcome->map_mapped_count; index++) {
-            (void)SparkDeviceMemoryUnmap(base + (SparkDeviceAddress)index * outcome->map_chunk_bytes,
-                outcome->map_chunk_bytes);
+            (void)SparkDeviceMemoryUnmap(base + (SparkDeviceAddress)index * outcome->map_chunk_bytes, outcome->map_chunk_bytes);
         }
-        for (index = 0u; index < outcome->map_handle_count; index++)
-            (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(outcome->map_handles[index]));
+        for (index = 0u; index < outcome->map_handle_count; index++) (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(outcome->map_handles[index]));
         (void)SparkDeviceAddressRelease(base, outcome->map_span_bytes);
     }
-    free(outcome->map_handles);
-    outcome->map_handles = 0;
-    outcome->map_base = 0;
-    outcome->map_span_bytes = 0ull;
-    outcome->map_chunk_bytes = 0ull;
-    outcome->map_chunk_count = 0u;
-    outcome->map_handle_count = 0u;
-    outcome->map_mapped_count = 0u;
-    if (outcome->client != 0) {
-        SparkWeightdClientClose(outcome->client);
-        outcome->client = 0;
-    }
-    outcome->device_handle = 0ull;
-    outcome->arena_bytes = 0ull;
-    outcome->arena_generation = 0ull;
-    outcome->loaded_from_pack = 0u;
-    outcome->refcount = 0u;
+    free(outcome->map_handles); outcome->map_handles = 0; outcome->map_base = 0; outcome->map_span_bytes = 0ull; outcome->map_chunk_bytes = 0ull;
+    outcome->map_chunk_count = 0u; outcome->map_handle_count = 0u; outcome->map_mapped_count = 0u;
+    if (outcome->client != 0) { SparkWeightdClientClose(outcome->client); outcome->client = 0; }
+    outcome->device_handle = 0ull; outcome->arena_bytes = 0ull; outcome->arena_generation = 0ull; outcome->loaded_from_pack = 0u; outcome->refcount = 0u;
 }
