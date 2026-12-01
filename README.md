@@ -131,7 +131,7 @@ is offered ([`docs/VARIANT_GATE.md`](docs/VARIANT_GATE.md)), and the Fleet
 List gives its measured speed, accuracy and cache capacity for the user to
 choose by. A model that does not fit one fleet at full precision (Qwen 3.8
 Max) serves the best variant that does. Formats live in one codec layer per
-backend (`inference/kernels/weight_codec.cuh` on CUDA,
+backend (`inference/kernels/weight_codec.h` on CUDA,
 `inference/runner/device_layers.c` on Metal): no model stage names a format,
 so a variant is a pack and a build flag, not new code. The packer converts
 formats, quantizes, slices by topology and lays out scale planes; its codecs
@@ -297,16 +297,16 @@ not depend on the class.
     those rows.
   - The output does not depend on the plan: a row's attention is computed
     the same way on whichever node runs it.
-- The pass engine is shared (`inference/runner/pass_prefill.cuh`).
+- The pass engine is shared (`inference/runner/pass_prefill.h`).
   - It owns the pass plan and the weight window and stream. It also owns the
     streamer thread, the buffer rings, the checked collectives, the balancer,
     the embedding and the per-layer health checks.
   - A model supplies its buffers, weight binding, layer math and recurrent
     states through hooks (Kimi K3's are in
-    `model-families/k3/source/k3_streamed_prefill.cuh`).
+    `model-families/k3/source/k3_streamed_prefill.h`).
   - The plan and balancer arithmetic is in `include/sparkpipe/spark_pass_plan.h`.
   - Storing a pass's keys into the decode shards and gathering older keys back
-    is in `inference/runner/pass_keys.cuh`.
+    is in `inference/runner/pass_keys.h`.
   - A model whose layers stream no expert blocks needs no partner pack. It
     moves rows instead: a row region on a second weight stream all-gathers
     each node's rows (`LmPassRowsAllGather`) and exchanges per-destination
