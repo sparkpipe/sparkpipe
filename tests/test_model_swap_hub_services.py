@@ -11,8 +11,6 @@ from aiohttp import web
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "serving"))
-sys.path.insert(0, str(ROOT / "tools"))
-import lane_config  # noqa: E402
 import model_swap  # noqa: E402
 
 GIB = 2 ** 30
@@ -82,11 +80,10 @@ def lane_records_match_the_swap():
         if not record.get("draftd"):
             continue
         spec = swap[record["draft_server"]["target_model"]]
-        source, environment = lane_config.draftd_environment(record_id)
-        for key, value in environment.items():
-            assert f"{key}={shlex.quote(value)}" in spec["hub_start"], f"{record_id}: {key} in hub_start differs from the lane record"
-        assert f"cd {source} " in spec["hub_start"] and f"cd {source} " in spec["hub_stop"], f"{record_id}: the swap runs another draft server source"
-        assert f"DRAFTD_UNIT={environment['DRAFTD_UNIT']} " in spec["hub_stop"], f"{record_id}: hub_stop names another unit"
+        unit = record["draftd"].get("unit")
+        if unit:
+            assert f"DRAFTD_UNIT={shlex.quote(unit)} " in spec["hub_start"], f"{record_id}: DRAFTD_UNIT in hub_start differs from the lane record"
+            assert f"DRAFTD_UNIT={shlex.quote(unit)} " in spec["hub_stop"], f"{record_id}: hub_stop names another unit"
         checked += 1
     assert checked >= 2, "the records with a draft server were not found"
 

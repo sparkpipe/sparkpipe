@@ -19,40 +19,6 @@ and patent applications that cover it, and SparkPipe runs without it.
 
 SparkPipe third-party notices
 
-Files: tools/exl3_expert_dequant.py
-Upstream: https://github.com/turboderp-org/exllamav3
-Commit: d3739fd393337b1ff4d6c2a342b12f0c87a9592f
-License: MIT
-
-tools/exl3_expert_dequant.py reimplements the EXL3 weight decode (trellis state
-extraction, the 3INST/MCG/MUL1 codebooks, the 16x16 tensor-core tile
-permutation and the 128-wide Hadamard reconstruction) of exllamav3
-(https://github.com/turboderp-org/exllamav3, v1.5.3, commit
-d3739fd393337b1ff4d6c2a342b12f0c87a9592f), which is distributed under the
-following license:
-
-MIT License
-
-Copyright (c) 2025 Turboderp
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
 Files: model_contracts/references/modeling_axk2.py
 Files: model_contracts/references/modular_axk2.py
 Files: model_contracts/references/configuration_axk2.py
@@ -175,16 +141,6 @@ model_contracts/references/hy4_preview_config.json is the config.json of
 tencent/Hy4-preview-FP8 at that revision.
 Copyright (C) 2026 Tencent.
 Licensed under the Apache License, Version 2.0 (LICENSE).
-
-Files: tools/hy4_reference.py
-Upstream: https://github.com/ggml-org/llama.cpp
-Commit: 49c0dc82b849344f945b14ab997386bd793369ae
-License: MIT
-
-This file follows the Hunyuan HY4 graph and pre-tokenizer that llama.cpp
-added at that commit (src/models/hy-v4.cpp and the hy-v4 pre-tokenizer in
-src/llama-vocab.cpp), distributed under the MIT license (Copyright (c)
-2023-2026 The ggml authors; full MIT terms reproduced above).
 
 Files: text/unicode_nfc_tables.h
 Files: text/unicode_class_tables.h
@@ -367,22 +323,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-Files: tools/spec_offline/dspine_drafter.py
-Upstream: https://github.com/Tencent/DSpine
-Commit: 6450af726375cb3c6bac4de95d98ebc8df99fbd4
-License: Apache-2.0
-
-tools/spec_offline/dspine_drafter.py reimplements the DSpine draft forward of
-Tencent DSpine (https://github.com/Tencent/DSpine, commit
-6450af726375cb3c6bac4de95d98ebc8df99fbd4): the code bridge with independent
-feature writes after every draft layer (sglang_dspine/models/dspine.py), the
-serial last-write refinement tables, greedy chain and FP32 refined table
-(sglang_dspine/kernels/dspine.py, sglang_dspine/runtime/worker.py), with
-their rounding points, for the tencent/Qwen3.8-27B-DSpine-b16 checkpoint.
-No upstream code is copied.
-Copyright (C) 2026 Tencent. All rights reserved.
-Licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0).
 
 Files: runtime/device/nvrm/vendor/open-gpu-kernel-modules/580.178.04/alloc/alloc_channel.h
 Files: runtime/device/nvrm/vendor/open-gpu-kernel-modules/580.178.04/cc_drv.h

@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import ci_lanes
 
-LANE_TOKENS = re.compile(r"""(?<![\w.-])site(?:/|["']\s*[,)/])|sparkpipe_pay|sparkpipe_cli|site_terms|site_kr_networks|brand_logo|hyor-io\.conf|hyor\.io|sparkpipe-ai(?:-ssl|\.conf)|sparkpipe-chat-local\.conf|sparkpipe-lang\.conf|sparkpipe-pay\.|rspamd-(?:dkim_signing|actions|redis)|postfix-ma(?:in|ster)\.cf|dovecot-(?:10-auth|99-sparkpipe)|certbot-reload-mail|PAYMENTS\.md|LITELLM_FRONTEND|docs/brand""")
+LANE_TOKENS = re.compile(r"""(?<![\w.-])site(?:/|["']\s*[,)/])|sparkpipe_pay|site_terms|site_kr_networks|brand_logo|hyor-io\.conf|hyor\.io|sparkpipe-ai(?:-ssl|\.conf)|sparkpipe-chat-local\.conf|sparkpipe-lang\.conf|sparkpipe-pay\.|rspamd-(?:dkim_signing|actions|redis)|postfix-ma(?:in|ster)\.cf|dovecot-(?:10-auth|99-sparkpipe)|certbot-reload-mail|PAYMENTS\.md|LITELLM_FRONTEND|docs/brand""")
 WHOLE_TREE = re.compile(r"""\bROOT\s*\.rglob\(|os\.walk\(\s*ROOT\b|["']ls-files["']|\(\s*["']tests["']\s*,\s*["']tools["']""")
 
 
@@ -28,9 +28,7 @@ def check_classification(failures):
         (["Makefile"], True),
         (["deployment/vps/chat-local/index.html"], True),
         (["deployment/vps/sparkpipe-public-api.conf"], True),
-        (["tools/sparkpipe_cli.py", "tools/sparkpipe_cli_build.py", "tests/test_sparkpipe_cli.py"], False),
-        (["tools/client_release_check.py", "tests/test_client_release_check.py"], False),
-        (["tools/sparkpipe_cli.py", "tools/serving/chat_frontend.py"], True),
+        (["tools/sparkpipe_cli.c", "tools/serving/chat_frontend.py"], True),
         (["tools/ci_lanes.py"], False),
         (["tests/test_ci_lanes.py", "tools/ci_lanes.py"], False),
         (["LICENSE", "LICENSE-APACHE-2.0", "LICENSE-PERMISSION.md", "NOTICE", "CLA.md", "CONTRIBUTING.md"], False),
@@ -57,7 +55,7 @@ def check_classification(failures):
     if ci_lanes.light_tests(["docs/images/fleet.svg"]) != ci_lanes.light_tests(["docs/WORKING_STATE.md"]):
         failures.append("a non-Markdown file under docs/ does not run the Markdown readers")
     readme = ci_lanes.light_tests(["README.md"])
-    for name in ("tests/test_status_truth.py", "tests/test_lane_records.py", "tests/test_open_webui_github_tool.py", "tests/test_site.py"):
+    for name in ("tests/test_status_truth.py", "tests/test_site.py"):
         if name not in readme:
             failures.append(f"a README change does not run {name}")
     for paths, engine in cases:
@@ -194,9 +192,9 @@ def check_drafter_provenance(failures):
 
 
 def check_lane_memory_plan(failures):
-    import stage_lane
-
     lanes_doc = json.loads((ROOT / "deployment" / "lanes.json").read_text(encoding="utf-8"))
+    swap_doc = json.loads((ROOT / "deployment" / "hub" / "model_swap.json").read_text(encoding="utf-8"))
+    swap_mem = {m["id"]: m.get("node_memory_bytes", 0) for m in swap_doc.get("models", [])}
     runner_src = (ROOT / "inference" / "runner" / "stage_runner.c").read_text(encoding="utf-8")
     ar_src = (ROOT / "skl2" / "stdlib" / "allreduce.skl2").read_text(encoding="utf-8")
     m_max = re.search(r"#define\s+STAGE_RUNNER_GRAPH_MAX_ACTIVE_DEFAULT\s+(\d+)u", runner_src)
@@ -227,17 +225,16 @@ def check_lane_memory_plan(failures):
         state_budget = lane_cfg.get("state_budget_bytes")
         state_memory = lane_cfg.get("state_memory_bytes", 0)
         mem_max = parse_memory_bytes(lane_cfg.get("memory_max"))
-        model = stage_lane.MODELS.get(lane_cfg.get("model"))
+        node_mem = swap_mem.get(lane_name, 0)
         if not isinstance(state_budget, int) or state_budget <= 0:
             failures.append(f"lane {lane_name!r}: invalid state_budget_bytes={state_budget!r}")
             continue
         if mem_max is None:
             failures.append(f"lane {lane_name!r}: invalid memory_max={lane_cfg.get('memory_max')!r}")
             continue
-        if model is None or model.get("node_memory_bytes", 0) <= 0:
+        if node_mem <= 0:
             failures.append(f"lane {lane_name!r}: unknown model {lane_cfg.get('model')!r} or missing node_memory_bytes")
             continue
-        node_mem = model["node_memory_bytes"]
         full_total = node_mem + kv_reserve + state_budget + state_memory + graph_budget
         if full_total > NODE_MEMORY_ENVELOPE_BYTES:
             failures.append(

@@ -6,9 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 EXEMPT_PREFIXES = ("tests/",)
 EXEMPT_SUFFIXES = (".md",)
-ALLOWED = (
-    "tools/install_cuda13_compile_only_debian13.sh",
-)
+ALLOWED = ()
 PENDING = ()
 LINK_CALL = re.compile(
     r"os\.symlink\s*\("
