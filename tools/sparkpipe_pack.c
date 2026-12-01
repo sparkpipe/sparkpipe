@@ -1449,8 +1449,8 @@ static bool SpWriterFinalize(SpRankWriter *w, const SpContract *contract, uint32
     uint64_t pad;
     uint8_t copy_chunk[65536];
     char sha_hex[SPARK_SHA256_HEX_BYTES];
-    char sidecar_path[SP_PATH_CAP];
-    char sidecar_line[SP_PATH_CAP];
+    char sidecar_path[SP_PATH_CAP + 128u];
+    char sidecar_line[SP_PATH_CAP + 128u];
     const char *base_name;
 
     if (fflush(w->payload_fp) != 0)
