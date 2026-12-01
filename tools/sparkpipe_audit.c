@@ -71,7 +71,7 @@ static const char *const SA_PURITY_FORBIDDEN_SUFFIXES[] = {
 };
 
 static const char *const SA_PURITY_SKIP_DIRS[] = {
-    ".git", "build", "__pycache__", "tests", "qualification"
+    ".git", ".claude", ".agents", ".lane_cache", "build", "__pycache__", "tests", "qualification"
 };
 
 static const char *const SA_PURITY_HEADER_ROOTS[] = {
