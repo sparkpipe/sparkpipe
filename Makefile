@@ -266,6 +266,7 @@ MIMO26_PRO_TP16_CONTRACT := model_contracts/mimo26_pro_authoritative.json
 MIMO26_PRO_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MIMO26_PRO_TP16_CONTRACT)"; else shasum -a 256 "$(MIMO26_PRO_TP16_CONTRACT)"; fi | awk '{print $$1}')
 MIMO26_PRO_TP16_SOURCES := modules/mimo26_pro_tp16_resident_decode_stage/source/spark_mimo26_pro_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/mimo26_pro_tp16_resident_decode_stage/source/spark_mimo26_pro_tp16_stage_model.c
 STAGE_RUNNER_BINARIES := \
+	$(INKLING2_MINI_TP1_SERVING_ADAPTER) \
 	$(K3_TP16_SERVING_ADAPTER) \
 	$(K31_PRO_TP16_SERVING_ADAPTER) \
 	$(QWEN38_27B_TP16_SERVING_ADAPTER) \
@@ -1362,7 +1363,7 @@ nvrm-node: $(NVRM_WEIGHTD_PROGRAMS) $(NVRM_NODE_PROGRAMS)
 NVRM_TWIN = $(patsubst build/%,$(NVRM_BUILD_DIR)/%,$(1))
 NVRM_NVCC_DEVICE_LINK := -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs'
 NVRM_CXX_DEVICE_LINK := -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Wl,-rpath,'$$ORIGIN/runtime_libs'
-NVRM_SERVING_ADAPTERS := $(call NVRM_TWIN,$(NVRM_SERVING_ADAPTER_SOURCES) build/libqwen38_27b_bf16_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libdsv41_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT))
+NVRM_SERVING_ADAPTERS := $(call NVRM_TWIN,$(NVRM_SERVING_ADAPTER_SOURCES) $(INKLING2_MINI_TP1_SERVING_ADAPTER) build/libqwen38_27b_bf16_tp1_serving_adapter.$(SHARED_LIBRARY_EXT) build/libdsv41_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT))
 $(NVRM_SERVING_ADAPTERS): ADAPTER_LIBRARIES = $(NVRM_RUNTIME_LIBRARY) $(NVRM_MODEL_COMMON_LIBRARY)
 $(NVRM_SERVING_ADAPTERS): ADAPTER_DEVICE_LINK = $(NVRM_CXX_DEVICE_LINK)
 $(NVRM_SERVING_ADAPTERS): ADAPTER_NO_NVCC = 1

@@ -445,10 +445,11 @@ static inline SparkStatus Ink2Step(void *model, const SparkStageRunnerStep *step
 static inline SparkStatus Ink2StepBegin(void *model, const SparkStageRunnerStep *step, void *stream, void *frame_raw)
 { (void)model; Inkling2Frame *f = (Inkling2Frame *)frame_raw; f->step = step; f->stream = (SparkGpuStream)stream; return SPARK_STATUS_OK; }
 
-static inline SparkStatus Ink2StepLayer(void *model, void *frame_raw, uint32_t index)
-{ Inkling2Frame *f = (Inkling2Frame *)frame_raw; return index == 0u ? Ink2Step(model, f->step, (void *)f->stream) : SPARK_STATUS_OK; }
+static inline SparkStatus Ink2StepLayer(void *model, void *frame_raw, uint32_t index, void *stream)
+{ (void)stream; Inkling2Frame *f = (Inkling2Frame *)frame_raw; return index == 0u ? Ink2Step(model, f->step, (void *)f->stream) : SPARK_STATUS_OK; }
 
-static inline SparkStatus Ink2StepEnd(void *model, void *frame_raw, SparkStatus status) { (void)model; (void)frame_raw; return status; }
+static inline SparkStatus Ink2StepEnd(void *model, void *frame_raw, SparkStatus status, void *stream)
+{ (void)model; (void)frame_raw; (void)stream; return status; }
 
 static inline uint32_t Ink2Accepts(const SparkStageRunnerConfiguration *cfg)
 { return cfg->linear_weight_codec == SPARK_WEIGHT_CODEC_BF16 ? 1u : 0u; }
