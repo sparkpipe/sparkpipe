@@ -66,6 +66,19 @@ static const char *const SA_NON_FUNC_NAMES[] = {
     "struct", "enum", "union", "using", "namespace", "operator", "defined"
 };
 
+static const char *const SA_PURITY_FORBIDDEN_SUFFIXES[] = {
+    ".cu", ".cuh", ".cpp", ".cc", ".cxx", ".hpp", ".hh"
+};
+
+static const char *const SA_PURITY_SKIP_DIRS[] = {
+    ".git", "build", "__pycache__", "tests", "qualification"
+};
+
+static const char *const SA_PURITY_HEADER_ROOTS[] = {
+    "include", "inference", "runtime", "model-families", "modules",
+    "cache", "node", "ring", "text", "src"
+};
+
 typedef struct SaBuf
 {
     char *data;
@@ -1759,6 +1772,314 @@ static int SaCmdDup(const char *root, uint32_t min_lines, bool json_mode)
     return 0;
 }
 
+static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fails)
+{
+    char full_dir[SA_PATH_CAP];
+    DIR *dir;
+    struct dirent *ent;
+
+    if (rel_dir[0] == '\0') snprintf(full_dir, sizeof(full_dir), "%s", root);
+    else snprintf(full_dir, sizeof(full_dir), "%s/%s", root, rel_dir);
+    dir = opendir(full_dir);
+    if (dir == 0) return;
+    while ((ent = readdir(dir)) != 0)
+    {
+        char child_rel[SA_PATH_CAP];
+        char child_full[SA_PATH_CAP * 2u];
+        struct stat st;
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        if (rel_dir[0] == '\0' &&
+            SaInList(ent->d_name, SA_PURITY_SKIP_DIRS, sizeof(SA_PURITY_SKIP_DIRS) / sizeof(SA_PURITY_SKIP_DIRS[0])))
+        {
+            continue;
+        }
+        if (strcmp(ent->d_name, ".git") == 0 || strcmp(ent->d_name, "__pycache__") == 0) continue;
+        if (rel_dir[0] == '\0') snprintf(child_rel, sizeof(child_rel), "%s", ent->d_name);
+        else snprintf(child_rel, sizeof(child_rel), "%s/%s", rel_dir, ent->d_name);
+        snprintf(child_full, sizeof(child_full), "%s/%s", root, child_rel);
+        if (lstat(child_full, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode))
+        {
+            SaWalkPurityFiles(root, child_rel, fails);
+        }
+        else if (S_ISREG(st.st_mode) &&
+                 SaHasAnySuffix(ent->d_name, SA_PURITY_FORBIDDEN_SUFFIXES,
+                                sizeof(SA_PURITY_FORBIDDEN_SUFFIXES) / sizeof(SA_PURITY_FORBIDDEN_SUFFIXES[0])))
+        {
+            printf("FAIL purity: forbidden C++/CUDA file %s\n", child_rel);
+            *fails += 1u;
+        }
+    }
+    (void)closedir(dir);
+}
+
+static bool SaTrimLine(const char *s, size_t len, const char **out_ptr, size_t *out_len)
+{
+    size_t a = 0u;
+    size_t b = len;
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r')) a += 1u;
+    while (b > a && (s[b - 1u] == ' ' || s[b - 1u] == '\t' || s[b - 1u] == '\r')) b -= 1u;
+    *out_ptr = s + a;
+    *out_len = b - a;
+    return b > a;
+}
+
+static bool SaMemContains(const char *hay, size_t hay_len, const char *needle)
+{
+    size_t nlen = strlen(needle);
+    size_t i;
+    if (nlen == 0u || hay_len < nlen) return false;
+    for (i = 0u; i + nlen <= hay_len; ++i)
+    {
+        if (memcmp(hay + i, needle, nlen) == 0) return true;
+    }
+    return false;
+}
+
+static bool SaLineIsCppIf(const char *t, size_t len)
+{
+    size_t p = 0u;
+    if (len == 0u || t[0] != '#') return false;
+    p = 1u;
+    while (p < len && (t[p] == ' ' || t[p] == '\t')) p += 1u;
+    if (SaPrefixAt(t + p, len - p, "ifdef") && p + strlen("ifdef") < len &&
+        (t[p + strlen("ifdef")] == ' ' || t[p + strlen("ifdef")] == '\t'))
+    {
+        p += strlen("ifdef");
+        while (p < len && (t[p] == ' ' || t[p] == '\t')) p += 1u;
+        return SaPrefixAt(t + p, len - p, "__cplusplus") &&
+               (p + strlen("__cplusplus") == len || !SaIsIdentChar((unsigned char)t[p + strlen("__cplusplus")]));
+    }
+    if (SaPrefixAt(t + p, len - p, "if") && p + strlen("if") < len &&
+        (t[p + strlen("if")] == ' ' || t[p + strlen("if")] == '\t' || t[p + strlen("if")] == '('))
+    {
+        return SaMemContains(t + p, len - p, "__cplusplus");
+    }
+    return false;
+}
+
+static bool SaLineStartsDirective(const char *t, size_t len, const char *kw)
+{
+    size_t p = 0u;
+    size_t klen = strlen(kw);
+    if (len == 0u || t[0] != '#') return false;
+    p = 1u;
+    while (p < len && (t[p] == ' ' || t[p] == '\t')) p += 1u;
+    return SaPrefixAt(t + p, len - p, kw) &&
+           (p + klen == len || !SaIsIdentChar((unsigned char)t[p + klen]));
+}
+
+static void SaCheckPurityHeader(const char *full_path, const char *rel, size_t *headers_checked, size_t *fails)
+{
+    SaBuf buf;
+    size_t i = 0u;
+    size_t line_no = 1u;
+    bool in_cpp = false;
+    size_t cpp_start = 0u;
+    size_t cpp_depth = 0u;
+    size_t body_lines = 0u;
+    bool valid_extern = false;
+
+    if (!SaReadFile(full_path, &buf)) return;
+    *headers_checked += 1u;
+    while (i < buf.len)
+    {
+        size_t ls = i;
+        size_t le;
+        const char *t;
+        size_t tl;
+        while (i < buf.len && buf.data[i] != '\n') i += 1u;
+        le = i;
+        if (SaTrimLine(buf.data + ls, le - ls, &t, &tl))
+        {
+            if (!in_cpp)
+            {
+                if (SaLineIsCppIf(t, tl))
+                {
+                    in_cpp = true;
+                    cpp_start = line_no;
+                    cpp_depth = 1u;
+                    body_lines = 0u;
+                    valid_extern = false;
+                }
+            }
+            else if (SaLineStartsDirective(t, tl, "if") ||
+                     SaLineStartsDirective(t, tl, "ifdef") ||
+                     SaLineStartsDirective(t, tl, "ifndef"))
+            {
+                cpp_depth += 1u;
+                valid_extern = false;
+                body_lines += 1u;
+            }
+            else if (SaLineStartsDirective(t, tl, "endif"))
+            {
+                cpp_depth -= 1u;
+                if (cpp_depth == 0u)
+                {
+                    if (!valid_extern || body_lines != 1u)
+                    {
+                        printf("FAIL purity: %s:%zu: non-extern-\"C\" __cplusplus block\n", rel, cpp_start);
+                        *fails += 1u;
+                    }
+                    in_cpp = false;
+                }
+            }
+            else
+            {
+                body_lines += 1u;
+                if (cpp_depth == 1u && body_lines == 1u &&
+                    ((tl == strlen("extern \"C\" {") && memcmp(t, "extern \"C\" {", tl) == 0) ||
+                     (tl == strlen("}") && t[0] == '}')))
+                {
+                    valid_extern = true;
+                }
+                else
+                {
+                    valid_extern = false;
+                }
+            }
+        }
+        if (i < buf.len && buf.data[i] == '\n') i += 1u;
+        line_no += 1u;
+    }
+    if (in_cpp)
+    {
+        printf("FAIL purity: %s:%zu: unterminated __cplusplus block\n", rel, cpp_start);
+        *fails += 1u;
+    }
+    free(buf.data);
+}
+
+static void SaWalkPurityHeaders(const char *root, const char *rel_dir, size_t *headers_checked, size_t *fails)
+{
+    char full_dir[SA_PATH_CAP];
+    DIR *dir;
+    struct dirent *ent;
+
+    if (strcmp(rel_dir, "runtime/device/nvrm/vendor") == 0) return;
+    snprintf(full_dir, sizeof(full_dir), "%s/%s", root, rel_dir);
+    dir = opendir(full_dir);
+    if (dir == 0) return;
+    while ((ent = readdir(dir)) != 0)
+    {
+        char child_rel[SA_PATH_CAP];
+        char child_full[SA_PATH_CAP * 2u];
+        struct stat st;
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        snprintf(child_rel, sizeof(child_rel), "%s/%s", rel_dir, ent->d_name);
+        if (strcmp(child_rel, "runtime/device/nvrm/vendor") == 0) continue;
+        snprintf(child_full, sizeof(child_full), "%s/%s", root, child_rel);
+        if (lstat(child_full, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode))
+        {
+            SaWalkPurityHeaders(root, child_rel, headers_checked, fails);
+        }
+        else if (S_ISREG(st.st_mode) && SaEndsWith(ent->d_name, ".h"))
+        {
+            SaCheckPurityHeader(child_full, child_rel, headers_checked, fails);
+        }
+    }
+    (void)closedir(dir);
+}
+
+static void SaCheckPurityMakefile(const char *root, size_t *fails)
+{
+    char path[SA_PATH_CAP];
+    SaBuf buf;
+    size_t i = 0u;
+    size_t line_no = 1u;
+    bool cur_is_test = false;
+
+    snprintf(path, sizeof(path), "%s/Makefile", root);
+    if (!SaReadFile(path, &buf)) return;
+    while (i < buf.len)
+    {
+        size_t ls = i;
+        size_t le;
+        char line[SA_PATH_CAP];
+        size_t clen;
+        while (i < buf.len && buf.data[i] != '\n') i += 1u;
+        le = i;
+        if (le > ls && buf.data[le - 1u] == '\r') le -= 1u;
+        clen = le - ls;
+        if (clen >= sizeof(line)) clen = sizeof(line) - 1u;
+        memcpy(line, buf.data + ls, clen);
+        line[clen] = '\0';
+
+        if (clen > 0u && line[0] != '\t' && line[0] != ' ' && line[0] != '#')
+        {
+            char *colon = strchr(line, ':');
+            char *eq = strchr(line, '=');
+            if (colon != 0 && (eq == 0 || colon < eq))
+            {
+                *colon = '\0';
+                cur_is_test = (strstr(line, "test") != 0 ||
+                               strstr(colon + 1, "tests/") != 0 ||
+                               strstr(colon + 1, "qualification/") != 0);
+                *colon = ':';
+            }
+            else if (eq != 0)
+            {
+                *eq = '\0';
+                cur_is_test = (strstr(line, "TEST") != 0 || strstr(line, "QUALIFICATION") != 0);
+                *eq = '=';
+            }
+            else
+            {
+                cur_is_test = false;
+            }
+        }
+        if (strstr(line, "nvcc_module") != 0)
+        {
+            printf("FAIL purity: Makefile:%zu: forbidden nvcc_module reference\n", line_no);
+            *fails += 1u;
+        }
+        if (strstr(line, "NVRM_TWIN") != 0)
+        {
+            printf("FAIL purity: Makefile:%zu: forbidden NVRM_TWIN reference\n", line_no);
+            *fails += 1u;
+        }
+        if (!cur_is_test && strstr(line, "-lcudart") != 0)
+        {
+            printf("FAIL purity: Makefile:%zu: forbidden -lcudart in production rule\n", line_no);
+            *fails += 1u;
+        }
+        if (i < buf.len && buf.data[i] == '\n') i += 1u;
+        line_no += 1u;
+    }
+    free(buf.data);
+}
+
+static int SaCmdPurity(const char *root)
+{
+    size_t fails = 0u;
+    size_t headers_checked = 0u;
+    size_t r;
+    char cuda_dir[SA_PATH_CAP];
+    struct stat st;
+
+    SaWalkPurityFiles(root, "", &fails);
+    snprintf(cuda_dir, sizeof(cuda_dir), "%s/runtime/device/cuda", root);
+    if (lstat(cuda_dir, &st) == 0)
+    {
+        printf("FAIL purity: forbidden directory runtime/device/cuda exists\n");
+        fails += 1u;
+    }
+    for (r = 0u; r < sizeof(SA_PURITY_HEADER_ROOTS) / sizeof(SA_PURITY_HEADER_ROOTS[0]); ++r)
+    {
+        SaWalkPurityHeaders(root, SA_PURITY_HEADER_ROOTS[r], &headers_checked, &fails);
+    }
+    SaCheckPurityMakefile(root, &fails);
+    if (fails > 0u)
+    {
+        printf("FAIL purity: %zu violations (%zu headers checked)\n", fails, headers_checked);
+        return 1;
+    }
+    printf("PASS purity: 0 C++/CUDA files, 0 non-extern-C __cplusplus blocks, no runtime/device/cuda, clean Makefile (%zu headers checked)\n",
+           headers_checked);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *root = ".";
@@ -1768,7 +2089,7 @@ int main(int argc, char **argv)
 
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_audit <comments|defaults|size|dup|all> [root] [--min-lines N] [--json]\n");
+        fprintf(stderr, "usage: sparkpipe_audit <comments|defaults|size|dup|purity|all> [root] [--min-lines N] [--json]\n");
         return 2;
     }
     for (i = 2; i < argc; ++i)
@@ -1791,11 +2112,13 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "defaults") == 0) return SaCmdDefaults(root);
     if (strcmp(argv[1], "size") == 0) return SaCmdSize(root);
     if (strcmp(argv[1], "dup") == 0) return SaCmdDup(root, min_lines, json_mode);
+    if (strcmp(argv[1], "purity") == 0) return SaCmdPurity(root);
     if (strcmp(argv[1], "all") == 0)
     {
         int rc = 0;
         rc |= SaCmdComments(root);
         rc |= SaCmdDefaults(root);
+        rc |= SaCmdPurity(root);
         rc |= SaCmdSize(root);
         return rc != 0 ? 1 : 0;
     }
