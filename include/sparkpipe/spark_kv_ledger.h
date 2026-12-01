@@ -23,8 +23,7 @@ extern "C" {
 #define SPARK_KV_LEDGER_POLL_SECONDS 1u
 #define SPARK_KV_LEDGER_WAIT_NS UINT64_C(3000000000)
 
-typedef struct SparkKvLedgerSlot
-{
+typedef struct SparkKvLedgerSlot {
 	uint32_t kind;
 	uint32_t pid;
 	uint64_t pid_start;
@@ -34,8 +33,7 @@ typedef struct SparkKvLedgerSlot
 	char directory[SPARK_KV_LEDGER_DIRECTORY_BYTES];
 } SparkKvLedgerSlot;
 
-typedef struct SparkKvLedgerFile
-{
+typedef struct SparkKvLedgerFile {
 	uint64_t magic;
 	uint32_t version;
 	uint32_t slot_count;
@@ -44,8 +42,7 @@ typedef struct SparkKvLedgerFile
 	SparkKvLedgerSlot slots[SPARK_KV_LEDGER_SLOTS];
 } SparkKvLedgerFile;
 
-typedef struct SparkKvLedger
-{
+typedef struct SparkKvLedger {
 	int descriptor;
 	uint32_t open;
 	SparkKvLedgerFile *file;
@@ -53,8 +50,7 @@ typedef struct SparkKvLedger
 	char path[SPARK_KV_LEDGER_DIRECTORY_BYTES];
 } SparkKvLedger;
 
-typedef struct SparkKvLedgerUsage
-{
+typedef struct SparkKvLedgerUsage {
 	uint64_t quota_bytes;
 	uint64_t used_bytes;
 	uint64_t snapshot_bytes;
@@ -63,8 +59,7 @@ typedef struct SparkKvLedgerUsage
 	uint32_t backing_slots;
 } SparkKvLedgerUsage;
 
-typedef struct SparkKvLedgerVictim
-{
+typedef struct SparkKvLedgerVictim {
 	uint32_t slot;
 	uint32_t live;
 	uint64_t shortfall_bytes;

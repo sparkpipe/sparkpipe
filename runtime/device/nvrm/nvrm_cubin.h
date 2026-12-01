@@ -13,22 +13,17 @@ extern "C" {
 #define SPARK_NVRM_CUBIN_BANKS 8u
 #define SPARK_NVRM_CUBIN_SECTION_ALIGN 128u
 
-typedef enum SparkNvrmRelocationKind
-{
-	SPARK_NVRM_RELOCATION_ADDRESS64 = 1,
-	SPARK_NVRM_RELOCATION_ADDRESS_LOW32 = 2,
-	SPARK_NVRM_RELOCATION_ADDRESS_HIGH32 = 3
+typedef enum SparkNvrmRelocationKind {
+	SPARK_NVRM_RELOCATION_ADDRESS64 = 1, SPARK_NVRM_RELOCATION_ADDRESS_LOW32 = 2, SPARK_NVRM_RELOCATION_ADDRESS_HIGH32 = 3
 } SparkNvrmRelocationKind;
 
-typedef struct SparkNvrmCubinBank
-{
+typedef struct SparkNvrmCubinBank {
 	uint64_t image_offset;
 	uint64_t bytes;
 	uint32_t present;
 } SparkNvrmCubinBank;
 
-typedef struct SparkNvrmCubinKernel
-{
+typedef struct SparkNvrmCubinKernel {
 	char name[SPARK_NVRM_SHORT_NAME_BYTES];
 	const char *symbol;
 	uint64_t code_offset;
@@ -46,15 +41,13 @@ typedef struct SparkNvrmCubinKernel
 	SparkNvrmCubinBank bank[SPARK_NVRM_CUBIN_BANKS];
 } SparkNvrmCubinKernel;
 
-typedef struct SparkNvrmCubinRelocation
-{
+typedef struct SparkNvrmCubinRelocation {
 	uint64_t image_offset;
 	uint64_t target;
 	SparkNvrmRelocationKind kind;
 } SparkNvrmCubinRelocation;
 
-typedef struct SparkNvrmCubin
-{
+typedef struct SparkNvrmCubin {
 	uint8_t *image;
 	uint64_t image_bytes;
 	SparkNvrmCubinKernel *kernels;

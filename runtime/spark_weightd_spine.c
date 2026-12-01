@@ -22,31 +22,24 @@ static SparkStatus spine_copy(const SparkWeightdManifest *manifest,uint32_t *ind
 {
 	const SparkWeightdSpan *span;
 	uint64_t start,end,placed,limit = (offset + bytes);
-	while ( *index < manifest->spine_count )
-	{
+	while ( *index < manifest->spine_count ) {
 		span = &manifest->spine[*index];
-		if ( span->offset >= limit )
-			break;
+		if ( span->offset >= limit ) break;
 		start = span->offset > offset ? span->offset : offset;
 		end = (span->offset + span->bytes);
 		if ( end > limit )
 			end = limit;
 		placed = pack_offsets != 0u ? span->offset : span->compact_offset;
-		if ( end > start )
-		{
+		if ( end > start ) {
 			const uint64_t destination_offset = placed + (start - span->offset);
-			if ( ensure != 0 )
-			{
+			if ( ensure != 0 ) {
 				const SparkStatus ready = ensure(ensure_context,destination_offset,end - start);
-				if ( ready != SPARK_STATUS_OK )
-					SPARK_RETURN(ready);
+				if ( ready != SPARK_STATUS_OK ) SPARK_RETURN(ready);
 			}
 			const SparkStatus written = SparkWeightdDeviceWrite(destination + destination_offset,buffer + (start - offset),end - start);
-			if ( written != SPARK_STATUS_OK )
-				SPARK_RETURN(written);
+			if ( written != SPARK_STATUS_OK ) SPARK_RETURN(written);
 		}
-		if ( (span->offset + span->bytes) > limit )
-			break;
+		if ( (span->offset + span->bytes) > limit ) break;
 		(*index)++;
 	}
 	return(SPARK_STATUS_OK);
@@ -55,8 +48,7 @@ static SparkStatus spine_copy(const SparkWeightdManifest *manifest,uint32_t *ind
 #define SPINE_STREAM_BLOCK_BYTES (UINT64_C(16) << 20)
 #define SPINE_STREAM_READERS 4u
 
-typedef struct SpineSink
-{
+typedef struct SpineSink {
 	const SparkWeightdManifest *manifest;
 	const SparkWeightdDirectSpan *spans;
 	uint8_t *destination;
@@ -73,11 +65,9 @@ typedef struct SpineSink
 static SparkStatus spine_sink(void *context,uint32_t span_index,uint64_t span_offset,const uint8_t *data,uint64_t bytes)
 {
 	SpineSink *sink = context;
-	if ( sink->pace != 0 )
-	{
+	if ( sink->pace != 0 ) {
 		SparkStatus paced = sink->pace(sink->pace_context,bytes);
-		if ( paced != SPARK_STATUS_OK )
-			SPARK_RETURN(paced);
+		if ( paced != SPARK_STATUS_OK ) SPARK_RETURN(paced);
 	}
 	if ( sink->quick != 0 )
 		SparkCk128Update(sink->quick,data,(size_t)bytes);
@@ -93,14 +83,11 @@ static SparkStatus spine_stream_spans(int32_t fd,SpineSink *sink,const SparkWeig
 	uint32_t is_direct = 0u;
 	int32_t stream_fd;
 	SparkStatus status;
-	if ( span_count == 0u )
-		return(SPARK_STATUS_OK);
+	if ( span_count == 0u ) return(SPARK_STATUS_OK);
 	stream_fd = SparkWeightdDirectReopen(fd,&is_direct);
-	if ( stream_fd < 0 )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( stream_fd < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	status = SparkWeightdDirectCreate(SPINE_STREAM_BLOCK_BYTES,SPINE_STREAM_READERS,&direct);
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		sink->spans = spans;
 		status = SparkWeightdDirectStream(direct,stream_fd,is_direct,spans,span_count,spine_sink,sink,&stats);
 		if ( status == SPARK_STATUS_OK && stats.wall_ns != 0u )
@@ -115,10 +102,8 @@ static SparkWeightdDirectSpan *spine_direct_spans(const SparkWeightdManifest *ma
 {
 	SparkWeightdDirectSpan *spans = calloc((size_t)manifest->spine_count + 1u,sizeof(*spans));
 	uint32_t index;
-	if ( spans == 0 )
-		return(0);
-	for (index = 0u; index < manifest->spine_count; index++)
-	{
+	if ( spans == 0 ) return(0);
+	for (index = 0u; index < manifest->spine_count; index++) {
 		spans[index].offset = manifest->spine[index].offset;
 		spans[index].bytes = manifest->spine[index].bytes;
 	}
@@ -143,11 +128,9 @@ static SparkStatus spine_stream(const char *pack_path,int32_t fd,const SparkWeig
 	sink.ensure = ensure;
 	sink.ensure_context = ensure_context;
 	status = SparkWeightdReceiptCheck(pack_path,fd,expected,0,&reason);
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		spans = spine_direct_spans(manifest);
-		if ( spans == 0 )
-			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+		if ( spans == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		status = spine_stream_spans(fd,&sink,spans,manifest->spine_count);
 		free(spans);
 		SPARK_RETURN(status);
@@ -160,12 +143,10 @@ static SparkStatus spine_stream(const char *pack_path,int32_t fd,const SparkWeig
 	sink.hash = &hash;
 	sink.quick = &quick;
 	status = spine_stream_spans(fd,&sink,&whole,1u);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	SparkSha256Finalize(&hash,digest);
 	SparkSha256DigestToHex(digest,hex);
-	if ( strcmp(hex,expected) != 0 )
-	{
+	if ( strcmp(hex,expected) != 0 ) {
 		fprintf(stderr,"weightd spine HASH MISMATCH path=%s expected=%s computed=%s\n",pack_path,expected,hex);
 		return(SPARK_STATUS_HASH_MISMATCH);
 	}
@@ -188,12 +169,10 @@ SparkStatus SparkWeightdSpineLoadEnsured(const char *pack_path,int32_t fd,const 
 	if ( fstat(fd,&before) != 0 || S_ISREG(before.st_mode) == 0 || before.st_size < 0 || (uint64_t)before.st_size != pack_bytes )
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	status = spine_stream(pack_path,fd,manifest,pack_bytes,sha256,destination,ensure,ensure_context,ck_hex);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( fstat(fd,&after) != 0 || SparkWeightdPackStatSame(&before,&after) == 0 )
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	if ( ck_hex[0] != 0 )
-	{
+	if ( ck_hex[0] != 0 ) {
 		status = SparkWeightdReceiptRecord(pack_path,fd,&before,sha256,ck_hex,"client");
 		if ( status != SPARK_STATUS_OK )
 			fprintf(stderr,"weightd spine path=%s receipt not written status=%s: the next load verifies again\n",pack_path,SparkStatusToString(status));
@@ -214,8 +193,7 @@ SparkStatus SparkWeightdSpinePreload(int32_t fd,const SparkWeightdManifest *mani
 	if ( fd < 0 || manifest == 0 || device_base == 0 || pace == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	spans = spine_direct_spans(manifest);
-	if ( spans == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( spans == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memset(&sink,0,sizeof(sink));
 	sink.manifest = manifest;
 	sink.destination = device_base;

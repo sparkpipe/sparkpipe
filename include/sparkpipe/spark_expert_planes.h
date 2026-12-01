@@ -13,8 +13,7 @@
 #define SPARK_EXPERT_PLANE_TENSOR_KIND_MAX UINT32_C(0x7fff)
 #define SPARK_EXPERT_PLANE_GLOBAL_BYTES 4u
 
-typedef struct SparkExpertPlane
-{
+typedef struct SparkExpertPlane {
 	uint64_t base;
 	uint64_t stride;
 	uint64_t bytes;
@@ -22,16 +21,14 @@ typedef struct SparkExpertPlane
 	uint32_t plane;
 } SparkExpertPlane;
 
-typedef struct SparkExpertPlanes
-{
+typedef struct SparkExpertPlanes {
 	SparkExpertPlane planes[SPARK_EXPERT_PLANE_COUNT_MAX];
 	uint32_t count;
 } SparkExpertPlanes;
 
 static inline uint32_t SparkExpertPlaneKind(uint32_t tensor_kind,uint32_t plane)
 {
-	if ( plane == SPARK_EXPERT_PLANE_GLOBAL )
-		return(SPARK_EXPERT_PLANE_GLOBAL_KIND_BASE + tensor_kind);
+	if ( plane == SPARK_EXPERT_PLANE_GLOBAL ) return(SPARK_EXPERT_PLANE_GLOBAL_KIND_BASE + tensor_kind);
 	return((tensor_kind * 2u) + plane);
 }
 
@@ -45,23 +42,14 @@ static inline void SparkExpertPlaneSet(SparkExpertPlanes *out,uint32_t tensor_ki
 	target->kind = SparkExpertPlaneKind(tensor_kind,plane);
 }
 
-static inline SparkStatus SparkExpertPlanesDescribe(
-	uint32_t tensor_kind,
-	uint32_t codec,
-	uint32_t scale_encoding,
-	uint32_t group_count,
-	uint64_t payload_offset,
-	uint64_t payload_bytes,
-	uint64_t scale_offset,
-	uint64_t scale_bytes,
-	SparkExpertPlanes *out)
+static inline SparkStatus SparkExpertPlanesDescribe(uint32_t tensor_kind, uint32_t codec, uint32_t scale_encoding,
+	uint32_t group_count, uint64_t payload_offset, uint64_t payload_bytes, uint64_t scale_offset,
+	uint64_t scale_bytes, SparkExpertPlanes *out)
 {
 	uint64_t globals,block;
-	if ( out == 0 )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( out == 0 ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	out->count = 0u;
-	if ( SparkWeightCodecIsKnown(codec) == 0u )
-		return(SPARK_STATUS_UNSUPPORTED);
+	if ( SparkWeightCodecIsKnown(codec) == 0u ) return(SPARK_STATUS_UNSUPPORTED);
 	if ( tensor_kind > SPARK_EXPERT_PLANE_TENSOR_KIND_MAX || scale_encoding != SparkWeightCodecScaleEncoding(codec) )
 		return(SPARK_STATUS_SCHEMA_ERROR);
 	if ( group_count == 0u || payload_bytes == 0u || (payload_bytes % group_count) != 0u )
@@ -69,8 +57,7 @@ static inline SparkStatus SparkExpertPlanesDescribe(
 	SparkExpertPlaneSet(out,tensor_kind,SPARK_EXPERT_PLANE_PAYLOAD,payload_offset,payload_bytes / group_count,payload_bytes / group_count);
 	if ( scale_encoding == SPARK_WEIGHT_SCALE_ENCODING_NONE )
 		return(scale_bytes == 0u && scale_offset == 0u ? SPARK_STATUS_OK : SPARK_STATUS_SCHEMA_ERROR);
-	if ( scale_encoding == SPARK_WEIGHT_SCALE_ENCODING_UE4M3_F32_GLOBAL )
-	{
+	if ( scale_encoding == SPARK_WEIGHT_SCALE_ENCODING_UE4M3_F32_GLOBAL ) {
 		globals = (uint64_t)group_count * SPARK_EXPERT_PLANE_GLOBAL_BYTES;
 		if ( scale_bytes <= globals || ((scale_bytes - globals) % group_count) != 0u || scale_offset > UINT64_MAX - scale_bytes )
 			return(SPARK_STATUS_SCHEMA_ERROR);
@@ -95,15 +82,12 @@ static inline SparkStatus SparkExpertPlaneCovered(const SparkWeightdManifest *ma
 	const SparkWeightdRangeGroup *group;
 	const SparkWeightdRange *range;
 	uint32_t expert,index;
-	for (expert=0u; expert<group_count; expert++)
-	{
+	for (expert=0u; expert<group_count; expert++) {
 		group = SparkWeightdManifestFind(manifest,layer,expert);
-		if ( group == 0 )
-			return(SPARK_STATUS_SCHEMA_ERROR);
+		if ( group == 0 ) return(SPARK_STATUS_SCHEMA_ERROR);
 		range = 0;
 		for (index=0u; index<group->range_count; index++)
-			if ( manifest->ranges[group->first_range + index].kind == plane->kind )
-			{
+			if ( manifest->ranges[group->first_range + index].kind == plane->kind ) {
 				range = &manifest->ranges[group->first_range + index];
 				break;
 			}
@@ -113,25 +97,16 @@ static inline SparkStatus SparkExpertPlaneCovered(const SparkWeightdManifest *ma
 	return(SPARK_STATUS_OK);
 }
 
-static inline SparkStatus SparkExpertPlanesCovered(
-	const SparkWeightdManifest *manifest,
-	uint32_t tensor_kind,
-	uint32_t layer,
-	uint32_t codec,
-	uint32_t scale_encoding,
-	uint32_t group_count,
-	uint64_t payload_offset,
-	uint64_t payload_bytes,
-	uint64_t scale_offset,
-	uint64_t scale_bytes,
-	uint64_t *covered)
+static inline SparkStatus SparkExpertPlanesCovered(const SparkWeightdManifest *manifest,
+	uint32_t tensor_kind, uint32_t layer, uint32_t codec, uint32_t scale_encoding,
+	uint32_t group_count, uint64_t payload_offset, uint64_t payload_bytes, uint64_t scale_offset,
+	uint64_t scale_bytes, uint64_t *covered)
 {
 	SparkExpertPlanes planes;
 	SparkStatus status;
 	uint32_t plane;
 	status = SparkExpertPlanesDescribe(tensor_kind,codec,scale_encoding,group_count,payload_offset,payload_bytes,scale_offset,scale_bytes,&planes);
-	for (plane=0u; status == SPARK_STATUS_OK && plane<planes.count; plane++)
-	{
+	for (plane=0u; status == SPARK_STATUS_OK && plane<planes.count; plane++) {
 		status = SparkExpertPlaneCovered(manifest,layer,group_count,&planes.planes[plane]);
 		if ( status == SPARK_STATUS_OK )
 			*covered += group_count;

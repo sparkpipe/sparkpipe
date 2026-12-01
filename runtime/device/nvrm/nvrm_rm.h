@@ -15,8 +15,7 @@ extern "C" {
 #define SPARK_NVRM_FIELD(word, range) \
 	((((uint64_t)(word)) >> SPARK_NVRM_LOW(range)) & ((2ull << (SPARK_NVRM_HIGH(range) - SPARK_NVRM_LOW(range))) - 1u))
 
-typedef struct SparkNvrmRm
-{
+typedef struct SparkNvrmRm {
 	int control;
 	int uvm;
 	uint32_t client;

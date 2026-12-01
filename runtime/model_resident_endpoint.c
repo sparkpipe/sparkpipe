@@ -1,12 +1,10 @@
 #include "sparkpipe/spark_model_resident_endpoint.h"
 #include "sparkpipe/spark_error_site.h"
 
-SparkStatus SparkModelResidentEndpointValidate(
-	const SparkModelResidentEndpoint *endpoint)
+SparkStatus SparkModelResidentEndpointValidate(const SparkModelResidentEndpoint *endpoint)
 {
 	uint32_t unix_endpoint,tcp_endpoint;
-	if ( endpoint == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( endpoint == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( endpoint->abi_version != SPARK_MODEL_RESIDENT_ENDPOINT_ABI_VERSION || endpoint->descriptor_bytes != SPARK_MODEL_RESIDENT_ENDPOINT_BYTES )
 		SPARK_FAIL(SPARK_STATUS_ABI_MISMATCH);
 	unix_endpoint = endpoint->kind == SPARK_MODEL_RESIDENT_ENDPOINT_KIND_UNIX;

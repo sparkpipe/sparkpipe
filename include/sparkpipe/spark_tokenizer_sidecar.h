@@ -10,7 +10,6 @@
 extern "C" {
 #endif
 
-
 #define SPARK_TOKENIZER_SIDECAR_ABI_VERSION 1u
 #define SPARK_TOKENIZER_SIDECAR_DESCRIPTOR_BYTES \
     ((uint32_t)sizeof(SparkTokenizerSidecar))
@@ -22,8 +21,7 @@ extern "C" {
 #define SPARK_TOKENIZER_SIDECAR_FORMAT_TIKTOKEN_RANKS 2u
 #define SPARK_TOKENIZER_SIDECAR_FORMAT_COMPILED 3u
 
-typedef struct SparkTokenizerSidecarConfiguration
-{
+typedef struct SparkTokenizerSidecarConfiguration {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     const char *asset_path;
@@ -32,8 +30,7 @@ typedef struct SparkTokenizerSidecarConfiguration
     uint32_t reserved1;
 } SparkTokenizerSidecarConfiguration;
 
-typedef struct SparkTokenizerSidecar
-{
+typedef struct SparkTokenizerSidecar {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t format;
@@ -43,34 +40,19 @@ typedef struct SparkTokenizerSidecar
     SparkTokenizer tokenizer;
 } SparkTokenizerSidecar;
 
-void SparkTokenizerSidecarReset(
-    SparkTokenizerSidecar *sidecar);
+void SparkTokenizerSidecarReset(SparkTokenizerSidecar *sidecar);
 
-void SparkTokenizerSidecarUnload(
-    SparkTokenizerSidecar *sidecar);
+void SparkTokenizerSidecarUnload(SparkTokenizerSidecar *sidecar);
 
-SparkStatus SparkTokenizerSidecarLoad(
-    SparkTokenizerSidecar *sidecar,
+SparkStatus SparkTokenizerSidecarLoad(SparkTokenizerSidecar *sidecar,
     const SparkTokenizerSidecarConfiguration *configuration);
 
-SparkStatus SparkTokenizerSidecarEncodeText(
-    const SparkTokenizerSidecar *sidecar,
-    const char *text,
-    uint32_t text_bytes,
-    uint32_t encode_flags,
-    SparkTokenizerWorkspace *workspace,
-    SparkTokenizerEncoding *encoding);
+SparkStatus SparkTokenizerSidecarEncodeText(const SparkTokenizerSidecar *sidecar, const char *text, uint32_t text_bytes,
+    uint32_t encode_flags, SparkTokenizerWorkspace *workspace, SparkTokenizerEncoding *encoding);
 
-SparkStatus SparkTokenizerSidecarDecodeText(
-    const SparkTokenizerSidecar *sidecar,
-    const uint32_t *token_ids,
-    uint32_t token_count,
-    const uint32_t *stop_token_ids,
-    uint32_t stop_token_count,
-    uint32_t decode_flags,
-    char *text,
-    uint32_t text_capacity,
-    uint32_t *text_bytes_out);
+SparkStatus SparkTokenizerSidecarDecodeText(const SparkTokenizerSidecar *sidecar,
+    const uint32_t *token_ids, uint32_t token_count, const uint32_t *stop_token_ids, uint32_t stop_token_count,
+    uint32_t decode_flags, char *text, uint32_t text_capacity, uint32_t *text_bytes_out);
 
 #ifdef __cplusplus
 }

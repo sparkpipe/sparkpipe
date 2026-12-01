@@ -42,8 +42,7 @@ extern "C" {
 typedef uint64_t SparkModelBatchRequestHandle;
 typedef struct SparkModelBatchEngine SparkModelBatchEngine;
 
-typedef struct SparkModelBatchEvent
-{
+typedef struct SparkModelBatchEvent {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t kind;
@@ -66,12 +65,9 @@ typedef struct SparkModelBatchEvent
 	SparkSamplingLogprob logprobs[SPARK_SAMPLING_MAX_LOGPROBS];
 } SparkModelBatchEvent;
 
-typedef void (*SparkModelBatchEventFunction)(
-	void *event_context,
-	const SparkModelBatchEvent *event);
+typedef void (*SparkModelBatchEventFunction)(void *event_context, const SparkModelBatchEvent *event);
 
-typedef struct SparkModelBatchEngineConfiguration
-{
+typedef struct SparkModelBatchEngineConfiguration {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t flags;
@@ -95,8 +91,7 @@ typedef struct SparkModelBatchEngineConfiguration
 	void *stage_completion_context;
 } SparkModelBatchEngineConfiguration;
 
-typedef struct SparkModelBatchSubmitRequest
-{
+typedef struct SparkModelBatchSubmitRequest {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t priority;
@@ -119,8 +114,7 @@ typedef struct SparkModelBatchSubmitRequest
 	uint32_t cache_point_min_advance;
 } SparkModelBatchSubmitRequest;
 
-typedef struct SparkModelBatchEngineView
-{
+typedef struct SparkModelBatchEngineView {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t admission_open;
@@ -171,8 +165,7 @@ typedef struct SparkModelBatchEngineView
 	SparkModelPipelineClientView pipeline;
 } SparkModelBatchEngineView;
 
-typedef struct SparkModelBatchCacheState
-{
+typedef struct SparkModelBatchCacheState {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t prompt_token_count;
@@ -204,65 +197,34 @@ typedef struct SparkModelBatchCacheState
 #define SPARK_MODEL_BATCH_ENGINE_VIEW_BYTES \
 	((uint32_t)sizeof(SparkModelBatchEngineView))
 
-SparkStatus SparkModelBatchEngineConnect(
-	const SparkModelBatchEngineConfiguration *configuration,
+SparkStatus SparkModelBatchEngineConnect(const SparkModelBatchEngineConfiguration *configuration,
 	SparkModelBatchEngine **engine_out);
 SparkStatus SparkModelBatchEngineDestroy(SparkModelBatchEngine *engine);
-SparkStatus SparkModelBatchEngineSubmit(
-	SparkModelBatchEngine *engine,
-	const SparkModelBatchSubmitRequest *request,
-	SparkModelBatchRequestHandle *request_handle_out);
-SparkStatus SparkModelBatchEngineCancel(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchRequestHandle request_handle);
-SparkStatus SparkModelBatchEngineProgress(
-	SparkModelBatchEngine *engine,
-	uint32_t maximum_new_submission_count);
-SparkStatus SparkModelBatchEngineCloseAdmission(
-	SparkModelBatchEngine *engine);
+SparkStatus SparkModelBatchEngineSubmit(SparkModelBatchEngine *engine,
+	const SparkModelBatchSubmitRequest *request, SparkModelBatchRequestHandle *request_handle_out);
+SparkStatus SparkModelBatchEngineCancel(SparkModelBatchEngine *engine, SparkModelBatchRequestHandle request_handle);
+SparkStatus SparkModelBatchEngineProgress(SparkModelBatchEngine *engine, uint32_t maximum_new_submission_count);
+SparkStatus SparkModelBatchEngineCloseAdmission(SparkModelBatchEngine *engine);
 
-SparkStatus SparkModelBatchEngineReopenAdmission(
-	SparkModelBatchEngine *engine);
-SparkStatus SparkModelBatchEngineBeginShutdown(
-	SparkModelBatchEngine *engine);
-uint64_t SparkModelBatchEngineNextProgressNs(
-	const SparkModelBatchEngine *engine);
-SparkStatus SparkModelBatchEngineGetPollDescriptors(
-	const SparkModelBatchEngine *engine,
-	SparkModelResidentClientPollDescriptor *descriptors,
-	uint32_t descriptor_capacity,
-	uint32_t *descriptor_count_out);
-SparkStatus SparkModelBatchEngineGetView(
-	const SparkModelBatchEngine *engine,
-	SparkModelBatchEngineView *view);
-SparkStatus SparkModelBatchEngineCacheStateBegin(
-	SparkModelBatchEngine *engine,
-	const uint32_t *prompt_token_ids,
-	uint32_t token_count,
-	const SparkModelServingCacheIdentity *identity,
-	SparkModelBatchCacheState *state);
-SparkStatus SparkModelBatchEngineCacheStatePoll(
-	SparkModelBatchEngine *engine,
-	SparkModelBatchCacheState *state);
-void SparkModelBatchEngineCacheStateEnd(
-	SparkModelBatchEngine *engine);
-SparkStatus SparkModelBatchEngineGetRankStatus(
-	const SparkModelBatchEngine *engine,
-	uint32_t rank_index,
-	SparkModelResidentStatusReport *report);
-const SparkModelServingAdapterDescriptor *SparkModelBatchEngineGetAdapterDescriptor(
-	const SparkModelBatchEngine *engine);
-void SparkModelBatchEngineSeedSubmissionId(
-	SparkModelBatchEngine *engine,
-	uint64_t next_submission_id);
-uint64_t SparkModelBatchEnginePeekSubmissionId(
-	const SparkModelBatchEngine *engine);
-uint64_t SparkModelBatchEngineSessionFingerprint(
-	const SparkModelBatchEngine *engine);
-uint32_t SparkModelBatchEngineAllRanksReady(
-	const SparkModelBatchEngine *engine);
-uint64_t SparkModelBatchEngineFreeSlotTokenWords(
-	const SparkModelBatchEngine *engine);
+SparkStatus SparkModelBatchEngineReopenAdmission(SparkModelBatchEngine *engine);
+SparkStatus SparkModelBatchEngineBeginShutdown(SparkModelBatchEngine *engine);
+uint64_t SparkModelBatchEngineNextProgressNs(const SparkModelBatchEngine *engine);
+SparkStatus SparkModelBatchEngineGetPollDescriptors(const SparkModelBatchEngine *engine,
+	SparkModelResidentClientPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count_out);
+SparkStatus SparkModelBatchEngineGetView(const SparkModelBatchEngine *engine, SparkModelBatchEngineView *view);
+SparkStatus SparkModelBatchEngineCacheStateBegin(SparkModelBatchEngine *engine,
+	const uint32_t *prompt_token_ids, uint32_t token_count,
+	const SparkModelServingCacheIdentity *identity, SparkModelBatchCacheState *state);
+SparkStatus SparkModelBatchEngineCacheStatePoll(SparkModelBatchEngine *engine, SparkModelBatchCacheState *state);
+void SparkModelBatchEngineCacheStateEnd(SparkModelBatchEngine *engine);
+SparkStatus SparkModelBatchEngineGetRankStatus(const SparkModelBatchEngine *engine,
+	uint32_t rank_index, SparkModelResidentStatusReport *report);
+const SparkModelServingAdapterDescriptor *SparkModelBatchEngineGetAdapterDescriptor(const SparkModelBatchEngine *engine);
+void SparkModelBatchEngineSeedSubmissionId(SparkModelBatchEngine *engine, uint64_t next_submission_id);
+uint64_t SparkModelBatchEnginePeekSubmissionId(const SparkModelBatchEngine *engine);
+uint64_t SparkModelBatchEngineSessionFingerprint(const SparkModelBatchEngine *engine);
+uint32_t SparkModelBatchEngineAllRanksReady(const SparkModelBatchEngine *engine);
+uint64_t SparkModelBatchEngineFreeSlotTokenWords(const SparkModelBatchEngine *engine);
 
 #ifdef __cplusplus
 }

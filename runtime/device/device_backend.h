@@ -13,22 +13,17 @@ extern "C" {
 #define SPARK_DEVICE_STAMPS 8u
 #define SPARK_DEVICE_OWNER_BYTES 48u
 
-typedef enum SparkDeviceDirection
-{
-	SPARK_DEVICE_HOST_TO_HOST = 1,
-	SPARK_DEVICE_HOST_TO_DEVICE = 2,
-	SPARK_DEVICE_DEVICE_TO_HOST = 3,
-	SPARK_DEVICE_DEVICE_TO_DEVICE = 4
+typedef enum SparkDeviceDirection {
+	SPARK_DEVICE_HOST_TO_HOST = 1, SPARK_DEVICE_HOST_TO_DEVICE = 2,
+	SPARK_DEVICE_DEVICE_TO_HOST = 3, SPARK_DEVICE_DEVICE_TO_DEVICE = 4
 } SparkDeviceDirection;
 
-typedef struct SparkDeviceStamp
-{
+typedef struct SparkDeviceStamp {
 	uint64_t queue_id;
 	uint64_t sequence;
 } SparkDeviceStamp;
 
-typedef struct SparkDeviceAllocation
-{
+typedef struct SparkDeviceAllocation {
 	SparkDeviceBuffer view;
 	SparkDeviceAddress device;
 	void *host;
@@ -43,8 +38,7 @@ typedef struct SparkDeviceAllocation
 	char owner[SPARK_DEVICE_OWNER_BYTES];
 } SparkDeviceAllocation;
 
-struct SparkDeviceQueue
-{
+struct SparkDeviceQueue {
 	uint64_t id;
 	uint64_t submitted;
 	uint32_t borrows;
@@ -54,18 +48,12 @@ struct SparkDeviceQueue
 	char owner[SPARK_DEVICE_OWNER_BYTES];
 };
 
-typedef enum SparkDeviceNodeKind
-{
-	SPARK_DEVICE_NODE_COPY = 1,
-	SPARK_DEVICE_NODE_FILL = 2,
-	SPARK_DEVICE_NODE_LAUNCH = 3,
-	SPARK_DEVICE_NODE_HOST = 4,
-	SPARK_DEVICE_NODE_RECORD = 5,
-	SPARK_DEVICE_NODE_AWAIT = 6
+typedef enum SparkDeviceNodeKind {
+	SPARK_DEVICE_NODE_COPY = 1, SPARK_DEVICE_NODE_FILL = 2, SPARK_DEVICE_NODE_LAUNCH = 3, SPARK_DEVICE_NODE_HOST = 4,
+	SPARK_DEVICE_NODE_RECORD = 5, SPARK_DEVICE_NODE_AWAIT = 6
 } SparkDeviceNodeKind;
 
-typedef struct SparkDeviceNode
-{
+typedef struct SparkDeviceNode {
 	SparkDeviceNodeKind kind;
 	SparkDeviceBuffer buffers[2];
 	uint64_t offsets[2];
@@ -79,8 +67,7 @@ typedef struct SparkDeviceNode
 	SparkDeviceEvent *event;
 } SparkDeviceNode;
 
-typedef struct SparkDevicePlace
-{
+typedef struct SparkDevicePlace {
 	uint32_t node;
 	uint32_t value;
 	uint32_t target;
@@ -91,8 +78,7 @@ typedef struct SparkDevicePlace
 	void *backend;
 } SparkDevicePlace;
 
-struct SparkDeviceProgram
-{
+struct SparkDeviceProgram {
 	uint64_t id;
 	uint64_t queue_id;
 	uint32_t native;
@@ -120,8 +106,7 @@ struct SparkDeviceProgram
 	char name[SPARK_DEVICE_OWNER_BYTES];
 };
 
-struct SparkDeviceEvent
-{
+struct SparkDeviceEvent {
 	uint64_t id;
 	uint64_t queue_id;
 	uint64_t sequence;
@@ -131,8 +116,7 @@ struct SparkDeviceEvent
 	SparkDeviceStamp stamps[SPARK_DEVICE_STAMPS];
 };
 
-struct SparkDeviceLibrary
-{
+struct SparkDeviceLibrary {
 	uint64_t id;
 	uint32_t kernels;
 	void *backend;
@@ -140,8 +124,7 @@ struct SparkDeviceLibrary
 	char owner[SPARK_DEVICE_OWNER_BYTES];
 };
 
-struct SparkDeviceKernel
-{
+struct SparkDeviceKernel {
 	uint64_t id;
 	SparkDeviceLibrary *library;
 	uint32_t programs;

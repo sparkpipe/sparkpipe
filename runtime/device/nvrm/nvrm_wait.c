@@ -28,19 +28,15 @@ int SparkNvrmWaitPace(SparkNvrmWait *wait, uint64_t timeout_ns)
 	struct timespec pause;
 	uint64_t now,sleep_ns;
 	wait->napping = 0u;
-	if ( wait->sleep_ns == 0u && (wait->polls++ % SPARK_NVRM_WAIT_CLOCK_POLLS) != 0u )
-		return(0);
+	if ( wait->sleep_ns == 0u && (wait->polls++ % SPARK_NVRM_WAIT_CLOCK_POLLS) != 0u ) return(0);
 	now = SparkMonotonicNs();
 	if ( wait->start == 0u )
 		wait->start = now;
 	wait->elapsed = now - wait->start;
-	if ( wait->elapsed >= timeout_ns )
-		return(1);
-	if ( wait->predicted_ns != 0u && wait->sleep_ns == 0u )
-	{
+	if ( wait->elapsed >= timeout_ns ) return(1);
+	if ( wait->predicted_ns != 0u && wait->sleep_ns == 0u ) {
 		const uint64_t early = SPARK_NVRM_WAIT_EARLY_NS + wait->predicted_ns / SPARK_NVRM_WAIT_EARLY_SHARE;
-		if ( wait->elapsed + early < wait->predicted_ns )
-		{
+		if ( wait->elapsed + early < wait->predicted_ns ) {
 			uint64_t nap = wait->predicted_ns - early - wait->elapsed;
 			nap = nap < SPARK_NVRM_WAIT_NAP_NS ? nap : SPARK_NVRM_WAIT_NAP_NS;
 			nap = nap < timeout_ns - wait->elapsed ? nap : timeout_ns - wait->elapsed;
@@ -53,13 +49,10 @@ int SparkNvrmWaitPace(SparkNvrmWait *wait, uint64_t timeout_ns)
 			wait->napping = 1u;
 			return(0);
 		}
-		if ( wait->elapsed < wait->predicted_ns + (wait->predicted_ns >> 3) + early )
-			return(0);
-	}
-	else if ( wait->elapsed < SPARK_NVRM_WAIT_SPIN_NS )
+		if ( wait->elapsed < wait->predicted_ns + (wait->predicted_ns >> 3) + early ) return(0);
+	} else if ( wait->elapsed < SPARK_NVRM_WAIT_SPIN_NS )
 		return(0);
-	if ( wait->sleep_ns == 0u )
-	{
+	if ( wait->sleep_ns == 0u ) {
 		wait->sleep_ns = SPARK_NVRM_WAIT_SLEEP_FIRST_NS;
 		WaitLowerSlack(wait);
 	}
@@ -82,8 +75,7 @@ int SparkNvrmWaitDue(SparkNvrmWait *wait, uint64_t every_ns)
 
 int SparkNvrmWaitStalled(SparkNvrmWait *wait, uint64_t progress, uint64_t stall_ns)
 {
-	if ( wait->tracking == 0u || progress != wait->progress )
-	{
+	if ( wait->tracking == 0u || progress != wait->progress ) {
 		wait->tracking = 1u;
 		wait->progress = progress;
 		wait->progress_at = wait->elapsed;
@@ -105,10 +97,8 @@ uint64_t SparkNvrmWaitPredict(const SparkNvrmWaitHistory *history)
 {
 	uint64_t low = UINT64_MAX,high = 0u;
 	uint32_t index;
-	if ( history->count < SPARK_NVRM_WAIT_HISTORY )
-		return(0u);
-	for ( index = 0u; index < SPARK_NVRM_WAIT_HISTORY; index++ )
-	{
+	if ( history->count < SPARK_NVRM_WAIT_HISTORY ) return(0u);
+	for ( index = 0u; index < SPARK_NVRM_WAIT_HISTORY; index++ ) {
 		low = history->waited[index] < low ? history->waited[index] : low;
 		high = history->waited[index] > high ? history->waited[index] : high;
 	}
@@ -119,8 +109,7 @@ uint64_t SparkNvrmWaitPredict(const SparkNvrmWaitHistory *history)
 
 void SparkNvrmWaitLearn(SparkNvrmWaitHistory *history, const SparkNvrmWait *wait)
 {
-	if ( wait->start == 0u )
-		return;
+	if ( wait->start == 0u ) return;
 	history->waited[history->next] = SparkMonotonicNs() - wait->start;
 	history->next = (history->next + 1u) % SPARK_NVRM_WAIT_HISTORY;
 	if ( history->count < SPARK_NVRM_WAIT_HISTORY )

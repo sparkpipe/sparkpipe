@@ -9,8 +9,7 @@ extern "C" {
 
 typedef SparkStatus (*SparkExpertWorkingSetAcquire)(void *context,const uint32_t *keys,uint32_t count);
 
-typedef struct SparkExpertWorkingSet
-{
+typedef struct SparkExpertWorkingSet {
 	uint32_t *cover;
 	uint32_t layers;
 	uint32_t experts;
@@ -27,8 +26,7 @@ typedef struct SparkExpertWorkingSet
 	void *acquire_context;
 } SparkExpertWorkingSet;
 
-typedef struct SparkExpertMissHarvest
-{
+typedef struct SparkExpertMissHarvest {
 	uint32_t first_layer;
 	uint32_t entries;
 	uint32_t recorded;

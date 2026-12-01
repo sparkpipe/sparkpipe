@@ -14,21 +14,14 @@ typedef uint64_t SparkDeviceAddress;
 typedef uint64_t SparkDeviceMemoryHandle;
 typedef uint64_t SparkDeviceInstance;
 
-typedef enum SparkDeviceSpace
-{
-	SPARK_DEVICE_SPACE_DEVICE_PRIVATE = 1,
-	SPARK_DEVICE_SPACE_SHARED_COHERENT = 2,
-	SPARK_DEVICE_SPACE_HOST_PINNED = 3,
-	SPARK_DEVICE_SPACE_HOST_PAGEABLE = 4,
-	SPARK_DEVICE_SPACE_FILE_BACKED = 5
+typedef enum SparkDeviceSpace {
+	SPARK_DEVICE_SPACE_DEVICE_PRIVATE = 1, SPARK_DEVICE_SPACE_SHARED_COHERENT = 2,
+	SPARK_DEVICE_SPACE_HOST_PINNED = 3, SPARK_DEVICE_SPACE_HOST_PAGEABLE = 4, SPARK_DEVICE_SPACE_FILE_BACKED = 5
 } SparkDeviceSpace;
 
-typedef enum SparkDeviceAddressKind
-{
-	SPARK_DEVICE_ADDRESS_OUTSIDE = 0,
-	SPARK_DEVICE_ADDRESS_BUFFER = 1,
-	SPARK_DEVICE_ADDRESS_MAPPED = 2,
-	SPARK_DEVICE_ADDRESS_UNKNOWN = 3
+typedef enum SparkDeviceAddressKind {
+	SPARK_DEVICE_ADDRESS_OUTSIDE = 0, SPARK_DEVICE_ADDRESS_BUFFER = 1,
+	SPARK_DEVICE_ADDRESS_MAPPED = 2, SPARK_DEVICE_ADDRESS_UNKNOWN = 3
 } SparkDeviceAddressKind;
 
 #define SPARK_DEVICE_ACCESS_HOST_READ 1u
@@ -69,8 +62,7 @@ typedef enum SparkDeviceAddressKind
 #define SPARK_DEVICE_TENSOR_MAP_BOX_MAX 256u
 #define SPARK_DEVICE_TENSOR_MAP_BATCH_MAX 4096u
 
-typedef struct SparkDeviceBuffer
-{
+typedef struct SparkDeviceBuffer {
 	void *host;
 	SparkDeviceAddress device;
 	uint64_t bytes;
@@ -79,8 +71,7 @@ typedef struct SparkDeviceBuffer
 	uint32_t access;
 } SparkDeviceBuffer;
 
-typedef struct SparkDeviceRange
-{
+typedef struct SparkDeviceRange {
 	const SparkDeviceBuffer *buffer;
 	uint64_t offset;
 } SparkDeviceRange;
@@ -92,8 +83,7 @@ typedef struct SparkDeviceKernel SparkDeviceKernel;
 typedef struct SparkDeviceProgram SparkDeviceProgram;
 typedef void (*SparkDeviceHostFunction)(void *context);
 
-typedef struct SparkDeviceTransform
-{
+typedef struct SparkDeviceTransform {
 	int64_t multiply;
 	int64_t add;
 	uint64_t divide;
@@ -101,8 +91,7 @@ typedef struct SparkDeviceTransform
 	int64_t offset;
 } SparkDeviceTransform;
 
-typedef struct SparkDevicePatch
-{
+typedef struct SparkDevicePatch {
 	uint32_t value;
 	uint32_t target;
 	uint32_t argument;
@@ -111,8 +100,7 @@ typedef struct SparkDevicePatch
 	SparkDeviceTransform transform;
 } SparkDevicePatch;
 
-typedef struct SparkDeviceProgramInfo
-{
+typedef struct SparkDeviceProgramInfo {
 	uint32_t nodes;
 	uint32_t kernels;
 	uint32_t values;
@@ -120,22 +108,19 @@ typedef struct SparkDeviceProgramInfo
 	uint64_t digest;
 } SparkDeviceProgramInfo;
 
-typedef struct SparkDeviceGrid
-{
+typedef struct SparkDeviceGrid {
 	uint32_t x;
 	uint32_t y;
 	uint32_t z;
 } SparkDeviceGrid;
 
-typedef struct SparkDeviceBinding
-{
+typedef struct SparkDeviceBinding {
 	SparkDeviceRange range;
 	uint64_t bytes;
 	uint32_t access;
 } SparkDeviceBinding;
 
-typedef struct SparkDeviceLaunch
-{
+typedef struct SparkDeviceLaunch {
 	SparkDeviceGrid groups;
 	SparkDeviceGrid threads;
 	uint32_t shared_bytes;
@@ -147,15 +132,13 @@ typedef struct SparkDeviceLaunch
 	uint32_t dependent;
 } SparkDeviceLaunch;
 
-typedef struct SparkDeviceParameter
-{
+typedef struct SparkDeviceParameter {
 	uint32_t offset;
 	uint32_t bytes;
 	uint32_t align;
 } SparkDeviceParameter;
 
-typedef struct SparkDeviceKernelInfo
-{
+typedef struct SparkDeviceKernelInfo {
 	uint32_t max_threads;
 	uint32_t simd_width;
 	uint32_t static_shared_bytes;
@@ -164,8 +147,7 @@ typedef struct SparkDeviceKernelInfo
 	const SparkDeviceParameter *parameters;
 } SparkDeviceKernelInfo;
 
-typedef struct SparkDeviceProperties
-{
+typedef struct SparkDeviceProperties {
 	char backend[16];
 	char target[64];
 	char name[64];
@@ -180,21 +162,18 @@ typedef struct SparkDeviceProperties
 	uint32_t max_constant_bytes;
 } SparkDeviceProperties;
 
-typedef struct SparkDeviceConfiguration
-{
+typedef struct SparkDeviceConfiguration {
 	uint32_t ordinal;
 	uint64_t memory_budget_bytes;
 } SparkDeviceConfiguration;
 
 #define SPARK_DEVICE_TENSOR_MAP_ALIGN alignas(64)
 
-typedef struct SparkDeviceTensorMap
-{
+typedef struct SparkDeviceTensorMap {
 	SPARK_DEVICE_TENSOR_MAP_ALIGN uint64_t words[SPARK_DEVICE_TENSOR_MAP_BYTES / 8u];
 } SparkDeviceTensorMap;
 
-typedef struct SparkDeviceTensorMapRequest
-{
+typedef struct SparkDeviceTensorMapRequest {
 	SparkDeviceAddress address;
 	uint32_t rank;
 	uint32_t swizzle_bytes;
@@ -204,8 +183,7 @@ typedef struct SparkDeviceTensorMapRequest
 	uint32_t element_stride[SPARK_DEVICE_TENSOR_MAP_RANK_MAX];
 } SparkDeviceTensorMapRequest;
 
-typedef struct SparkDeviceError
-{
+typedef struct SparkDeviceError {
 	SparkStatus status;
 	int32_t backend_code;
 	char operation[32];

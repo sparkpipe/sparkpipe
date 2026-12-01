@@ -15,8 +15,7 @@
 #define SPARK_NVRM_WAIT_NAP_NS 1000000u
 #define SPARK_NVRM_WAIT_HISTORY 4u
 
-typedef struct SparkNvrmWait
-{
+typedef struct SparkNvrmWait {
 	uint64_t start;
 	uint64_t elapsed;
 	uint64_t watched;
@@ -31,8 +30,7 @@ typedef struct SparkNvrmWait
 	uint32_t napping;
 } SparkNvrmWait;
 
-typedef struct SparkNvrmWaitHistory
-{
+typedef struct SparkNvrmWaitHistory {
 	uint64_t waited[SPARK_NVRM_WAIT_HISTORY];
 	uint32_t count;
 	uint32_t next;

@@ -3,12 +3,10 @@
 
 #include <stdint.h>
 
-
 #define SPARK_STATE_POOL_NO_SLOT 0xffffffffu
 #define SPARK_STATE_POOL_IN_USE 0xfffffffeu
 
-typedef struct SparkStatePool
-{
+typedef struct SparkStatePool {
 	uint8_t *base;
 	uint32_t *next_free;
 	uint64_t slot_bytes;
@@ -21,9 +19,7 @@ typedef struct SparkStatePool
 static inline int32_t SparkStatePoolInitialize(SparkStatePool *pool, uint8_t *base, uint32_t *next_free, uint32_t slot_count, uint64_t slot_bytes)
 {
 	uint32_t slot;
-	if (pool == 0 || base == 0 || next_free == 0 || slot_count == 0u ||
-		slot_bytes == 0u)
-		return(-30801);
+	if (pool == 0 || base == 0 || next_free == 0 || slot_count == 0u || slot_bytes == 0u) return(-30801);
 	pool->base = base;
 	pool->next_free = next_free;
 	pool->slot_bytes = slot_bytes;
@@ -39,8 +35,7 @@ static inline int32_t SparkStatePoolInitialize(SparkStatePool *pool, uint8_t *ba
 static inline uint32_t SparkStatePoolAcquire(SparkStatePool *pool)
 {
 	uint32_t slot;
-	if (pool == 0 || pool->free_count == 0u)
-		return(SPARK_STATE_POOL_NO_SLOT);
+	if (pool == 0 || pool->free_count == 0u) return(SPARK_STATE_POOL_NO_SLOT);
 	slot = pool->free_head;
 	pool->free_head = pool->next_free[slot];
 	pool->next_free[slot] = SPARK_STATE_POOL_IN_USE;
@@ -50,8 +45,7 @@ static inline uint32_t SparkStatePoolAcquire(SparkStatePool *pool)
 
 static inline int32_t SparkStatePoolRelease(SparkStatePool *pool, uint32_t slot)
 {
-	if (pool == 0 || slot >= pool->slot_count ||
-		pool->next_free[slot] != SPARK_STATE_POOL_IN_USE)
+	if (pool == 0 || slot >= pool->slot_count || pool->next_free[slot] != SPARK_STATE_POOL_IN_USE)
 		return(-30802);
 	pool->next_free[slot] = pool->free_head;
 	pool->free_head = slot;
@@ -61,8 +55,7 @@ static inline int32_t SparkStatePoolRelease(SparkStatePool *pool, uint32_t slot)
 
 static inline uint8_t *SparkStatePoolSlot(const SparkStatePool *pool, uint32_t slot)
 {
-	if (pool == 0 || slot >= pool->slot_count)
-		return(0);
+	if (pool == 0 || slot >= pool->slot_count) return(0);
 	return(pool->base + ((uint64_t)slot * pool->slot_bytes));
 }
 

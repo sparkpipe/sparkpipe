@@ -23,8 +23,7 @@ extern "C" {
 #define SPARK_NVRM_HUGE_WAIT_NS 60000000000ull
 #define SPARK_NVRM_HUGE_POLL_NS 10000000ull
 
-typedef struct SparkNvrmHugeSource
-{
+typedef struct SparkNvrmHugeSource {
 	const char *buddyinfo;
 	const char *min_free_kbytes;
 	uint64_t page_bytes;
@@ -33,51 +32,38 @@ typedef struct SparkNvrmHugeSource
 	uint32_t pull;
 } SparkNvrmHugeSource;
 
-typedef enum SparkNvrmMemoryKind
-{
-	SPARK_NVRM_MEMORY_HOST = 1,
-	SPARK_NVRM_MEMORY_SYSTEM = 2,
-	SPARK_NVRM_MEMORY_SYSTEM_UNCACHED = 3,
-	SPARK_NVRM_MEMORY_USER = 4,
-	SPARK_NVRM_MEMORY_USER_READ_ONLY = 5,
-	SPARK_NVRM_MEMORY_VIDEO = 6,
-	SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK = 7,
-	SPARK_NVRM_MEMORY_VIDEO_MAPPED = 8
+typedef enum SparkNvrmMemoryKind {
+	SPARK_NVRM_MEMORY_HOST = 1, SPARK_NVRM_MEMORY_SYSTEM = 2,
+	SPARK_NVRM_MEMORY_SYSTEM_UNCACHED = 3, SPARK_NVRM_MEMORY_USER = 4,
+	SPARK_NVRM_MEMORY_USER_READ_ONLY = 5, SPARK_NVRM_MEMORY_VIDEO = 6,
+	SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK = 7, SPARK_NVRM_MEMORY_VIDEO_MAPPED = 8
 } SparkNvrmMemoryKind;
 
-typedef enum SparkNvrmEngine
-{
-	SPARK_NVRM_ENGINE_NONE = 0,
-	SPARK_NVRM_ENGINE_HOST = 1,
-	SPARK_NVRM_ENGINE_COMPUTE = 2,
-	SPARK_NVRM_ENGINE_COPY = 3
+typedef enum SparkNvrmEngine {
+	SPARK_NVRM_ENGINE_NONE = 0, SPARK_NVRM_ENGINE_HOST = 1, SPARK_NVRM_ENGINE_COMPUTE = 2, SPARK_NVRM_ENGINE_COPY = 3
 } SparkNvrmEngine;
 
-typedef struct SparkNvrmRange
-{
+typedef struct SparkNvrmRange {
 	uint64_t base;
 	uint64_t bytes;
 } SparkNvrmRange;
 
 #define SPARK_NVRM_KEEP_OUTS 3u
 
-typedef struct SparkNvrmKeepOut
-{
+typedef struct SparkNvrmKeepOut {
 	uint64_t base;
 	uint64_t bytes;
 	uint32_t reserved;
 	const char *name;
 } SparkNvrmKeepOut;
 
-typedef struct SparkNvrmSegment
-{
+typedef struct SparkNvrmSegment {
 	uint64_t start;
 	uint64_t end;
 	uint64_t value;
 } SparkNvrmSegment;
 
-typedef struct SparkNvrmMemory
-{
+typedef struct SparkNvrmMemory {
 	SparkNvrmMemoryKind kind;
 	uint32_t handle;
 	uint64_t address;
@@ -97,16 +83,12 @@ typedef struct SparkNvrmMemory
 #define SPARK_NVRM_WAIT_IDLE_WORDS 2u
 #define SPARK_NVRM_SEGMENT_WORDS_MAX ((1u << 21) - 1u)
 
-typedef enum SparkNvrmSemaphoreOperation
-{
-	SPARK_NVRM_SEMAPHORE_ACQUIRE = 1,
-	SPARK_NVRM_SEMAPHORE_RELEASE = 2,
-	SPARK_NVRM_SEMAPHORE_RELEASE_TIME = 3,
-	SPARK_NVRM_SEMAPHORE_MAX = 4
+typedef enum SparkNvrmSemaphoreOperation {
+	SPARK_NVRM_SEMAPHORE_ACQUIRE = 1, SPARK_NVRM_SEMAPHORE_RELEASE = 2,
+	SPARK_NVRM_SEMAPHORE_RELEASE_TIME = 3, SPARK_NVRM_SEMAPHORE_MAX = 4
 } SparkNvrmSemaphoreOperation;
 
-typedef struct SparkNvrmChannel
-{
+typedef struct SparkNvrmChannel {
 	uint32_t handle;
 	uint32_t group;
 	uint32_t compute_object;
@@ -135,8 +117,7 @@ typedef struct SparkNvrmChannel
 	SparkNvrmSegment segments[SPARK_NVRM_CHANNEL_ENTRIES];
 } SparkNvrmChannel;
 
-typedef struct SparkNvrmFault
-{
+typedef struct SparkNvrmFault {
 	uint32_t code;
 	uint32_t engine;
 	uint32_t located;
@@ -144,8 +125,7 @@ typedef struct SparkNvrmFault
 	char kind[32];
 } SparkNvrmFault;
 
-typedef struct SparkNvrmGpu
-{
+typedef struct SparkNvrmGpu {
 	SparkNvrmRm rm;
 	int device_fd;
 	int uvm_mm_fd;

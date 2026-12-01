@@ -21,8 +21,7 @@ _Static_assert((0u DEVICE_PROPERTIES(DEVICE_PROPERTY_OR)) == (0u DEVICE_PROPERTI
 static void DeviceProgramOpsLoad(void);
 static void DeviceProgramOpsUnload(void);
 
-typedef struct SparkDeviceSlot
-{
+typedef struct SparkDeviceSlot {
 	SparkDeviceAllocation *allocation;
 	uint32_t generation;
 } SparkDeviceSlot;
@@ -55,8 +54,7 @@ static uint64_t device_next_kernel_id = 1u;
 static void DeviceCopyText(char *destination, size_t capacity, const char *source)
 {
 	size_t length;
-	if ( capacity == 0u )
-		return;
+	if ( capacity == 0u ) return;
 	if ( source == 0 )
 		source = "";
 	length = strlen(source);
@@ -68,8 +66,7 @@ static void DeviceCopyText(char *destination, size_t capacity, const char *sourc
 
 SparkStatus SparkDeviceRecordError(SparkStatus status, const char *operation, const char *owner, int32_t backend_code, const char *text)
 {
-	if ( status == SPARK_STATUS_OK )
-		return(status);
+	if ( status == SPARK_STATUS_OK ) return(status);
 	device_error.status = status;
 	device_error.backend_code = backend_code;
 	DeviceCopyText(device_error.operation,sizeof(device_error.operation),operation);
@@ -105,15 +102,13 @@ SparkStatus SparkDeviceInitialize(const SparkDeviceConfiguration *configuration)
 	SparkStatus status;
 	memset(&defaults,0,sizeof(defaults));
 	pthread_mutex_lock(&device_mutex);
-	if ( device_initialized != 0u )
-	{
+	if ( device_initialized != 0u ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_DUPLICATE,"initialize","",0,"one device per process"));
 	}
 	memset(&device_properties,0,sizeof(device_properties));
 	status = SparkDeviceBackendInitialize(configuration != 0 ? configuration : &defaults,&device_properties);
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		__atomic_store_n(&device_initialized,1u,__ATOMIC_RELEASE);
 		__atomic_store_n(&device_faulted,0u,__ATOMIC_SEQ_CST);
 	}
@@ -129,19 +124,16 @@ SparkStatus SparkDeviceShutdown(void)
 	if ( __atomic_load_n(&device_initialized,__ATOMIC_ACQUIRE) != 0u )
 		DeviceProgramOpsUnload();
 	pthread_mutex_lock(&device_mutex);
-	if ( device_initialized == 0u )
-	{
+	if ( device_initialized == 0u ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"shutdown","",0,"device is not initialized"));
 	}
 	if ( device_live_allocations != 0u || device_live_events != 0u || device_libraries != 0 || device_programs != 0 ||
-		(device_queues != 0 && (device_queues != device_sync_queue || device_queues->next != 0)) )
-	{
+		(device_queues != 0 && (device_queues != device_sync_queue || device_queues->next != 0)) ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_BUSY,"shutdown","",0,"buffers, queues, events or kernel libraries are still live"));
 	}
-	if ( device_sync_queue != 0 )
-	{
+	if ( device_sync_queue != 0 ) {
 		DeviceDestroyQueueLocked(device_sync_queue);
 		device_sync_queue = 0;
 	}
@@ -167,19 +159,16 @@ static SparkDeviceQueue *DeviceQueueById(uint64_t id)
 {
 	SparkDeviceQueue *queue;
 	for ( queue = device_queues; queue != 0; queue = queue->next )
-		if ( queue->id == id )
-			return(queue);
+		if ( queue->id == id ) return(queue);
 	return(0);
 }
 
 static uint32_t DeviceStampDone(const SparkDeviceStamp *stamp)
 {
 	SparkDeviceQueue *queue;
-	if ( stamp->queue_id == 0u )
-		return(1u);
+	if ( stamp->queue_id == 0u ) return(1u);
 	queue = DeviceQueueById(stamp->queue_id);
-	if ( queue == 0 )
-		return(1u);
+	if ( queue == 0 ) return(1u);
 	return(SparkDeviceBackendQueueCompleted(queue) >= stamp->sequence ? 1u : 0u);
 }
 
@@ -187,8 +176,7 @@ static uint32_t DeviceStampsBusy(const SparkDeviceStamp *stamps)
 {
 	uint32_t index;
 	for ( index = 0u; index < SPARK_DEVICE_STAMPS; index++ )
-		if ( DeviceStampDone(&stamps[index]) == 0u )
-			return(1u);
+		if ( DeviceStampDone(&stamps[index]) == 0u ) return(1u);
 	return(0u);
 }
 
@@ -201,14 +189,11 @@ static int32_t DeviceStampsSlot(const SparkDeviceStamp *stamps, uint64_t queue_i
 {
 	uint32_t index;
 	for ( index = 0u; index < SPARK_DEVICE_STAMPS; index++ )
-		if ( stamps[index].queue_id == queue_id )
-			return((int32_t)index);
+		if ( stamps[index].queue_id == queue_id ) return((int32_t)index);
 	for ( index = 0u; index < SPARK_DEVICE_STAMPS; index++ )
-		if ( stamps[index].queue_id == 0u )
-			return((int32_t)index);
+		if ( stamps[index].queue_id == 0u ) return((int32_t)index);
 	for ( index = 0u; index < SPARK_DEVICE_STAMPS; index++ )
-		if ( DeviceStampDone(&stamps[index]) != 0u )
-			return((int32_t)index);
+		if ( DeviceStampDone(&stamps[index]) != 0u ) return((int32_t)index);
 	return(-1);
 }
 
@@ -238,12 +223,10 @@ static SparkDeviceAllocation *DeviceAllocationOf(const SparkDeviceBuffer *buffer
 	uint64_t slot;
 	uint32_t generation;
 	SparkDeviceAllocation *allocation = 0;
-	if ( buffer == 0 || buffer->handle == 0u )
-		return(0);
+	if ( buffer == 0 || buffer->handle == 0u ) return(0);
 	slot = (buffer->handle & 0xffffffffu) - 1u;
 	generation = (uint32_t)(buffer->handle >> 32);
-	if ( slot >= device_slot_count || device_slots[slot].generation != generation )
-		return(0);
+	if ( slot >= device_slot_count || device_slots[slot].generation != generation ) return(0);
 	allocation = device_slots[slot].allocation;
 	if ( allocation == 0 || allocation->device != buffer->device || allocation->host != buffer->host ||
 		allocation->bytes != buffer->bytes || allocation->space != buffer->space )
@@ -254,8 +237,7 @@ static SparkDeviceAllocation *DeviceAllocationOf(const SparkDeviceBuffer *buffer
 static uint32_t DeviceIndexFind(SparkDeviceAddress address)
 {
 	uint32_t low = 0u, high = device_index_count;
-	while ( low < high )
-	{
+	while ( low < high ) {
 		uint32_t middle = low + (high - low) / 2u;
 		if ( device_slots[device_index[middle]].allocation->device <= address )
 			low = middle + 1u;
@@ -270,24 +252,19 @@ static SparkStatus DeviceInsert(SparkDeviceAllocation *allocation, uint32_t *slo
 	uint32_t slot, position;
 	if ( device_free_count != 0u )
 		slot = device_free_slots[--device_free_count];
-	else
-	{
-		if ( device_slot_count == device_slot_capacity )
-		{
+	else {
+		if ( device_slot_count == device_slot_capacity ) {
 			uint32_t capacity = device_slot_capacity != 0u ? device_slot_capacity * 2u : 64u;
 			SparkDeviceSlot *slots = (SparkDeviceSlot *)realloc(device_slots,capacity * sizeof(*slots));
 			uint32_t *free_slots;
 			uint32_t *index;
-			if ( slots == 0 )
-				return(SPARK_STATUS_CAPACITY_EXCEEDED);
+			if ( slots == 0 ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 			device_slots = slots;
 			free_slots = (uint32_t *)realloc(device_free_slots,capacity * sizeof(*free_slots));
-			if ( free_slots == 0 )
-				return(SPARK_STATUS_CAPACITY_EXCEEDED);
+			if ( free_slots == 0 ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 			device_free_slots = free_slots;
 			index = (uint32_t *)realloc(device_index,capacity * sizeof(*index));
-			if ( index == 0 )
-				return(SPARK_STATUS_CAPACITY_EXCEEDED);
+			if ( index == 0 ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 			device_index = index;
 			memset(device_slots + device_slot_capacity,0,(capacity - device_slot_capacity) * sizeof(*slots));
 			device_slot_capacity = capacity;
@@ -298,8 +275,7 @@ static SparkStatus DeviceInsert(SparkDeviceAllocation *allocation, uint32_t *slo
 	device_slots[slot].generation++;
 	if ( device_slots[slot].generation == 0u )
 		device_slots[slot].generation = 1u;
-	if ( allocation->device != 0u )
-	{
+	if ( allocation->device != 0u ) {
 		position = DeviceIndexFind(allocation->device);
 		memmove(device_index + position + 1u,device_index + position,(device_index_count - position) * sizeof(*device_index));
 		device_index[position] = slot;
@@ -313,13 +289,10 @@ static SparkStatus DeviceInsert(SparkDeviceAllocation *allocation, uint32_t *slo
 static void DeviceRemove(SparkDeviceAllocation *allocation, uint32_t slot)
 {
 	uint32_t position;
-	if ( allocation->device != 0u )
-	{
+	if ( allocation->device != 0u ) {
 		for ( position = 0u; position < device_index_count; position++ )
-			if ( device_index[position] == slot )
-				break;
-		if ( position < device_index_count )
-		{
+			if ( device_index[position] == slot ) break;
+		if ( position < device_index_count ) {
 			memmove(device_index + position,device_index + position + 1u,(device_index_count - position - 1u) * sizeof(*device_index));
 			device_index_count--;
 		}
@@ -346,8 +319,7 @@ static SparkStatus DeviceAdmit(SparkDeviceBuffer *buffer, SparkDeviceAllocation 
 {
 	uint32_t slot;
 	SparkStatus status = DeviceInsert(allocation,&slot);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		status = SparkDeviceRecordError(status,operation,allocation->owner,0,"allocation table is full");
 		SparkDeviceBackendRelease(allocation);
 		free(allocation);
@@ -366,8 +338,7 @@ static SparkStatus DeviceAdmit(SparkDeviceBuffer *buffer, SparkDeviceAllocation 
 static SparkDeviceAllocation *DeviceNewAllocation(SparkDeviceSpace space, uint64_t bytes, uint32_t access, const char *owner)
 {
 	SparkDeviceAllocation *allocation = (SparkDeviceAllocation *)calloc(1u,sizeof(*allocation));
-	if ( allocation == 0 )
-		return(0);
+	if ( allocation == 0 ) return(0);
 	allocation->space = space;
 	allocation->bytes = bytes;
 	allocation->access = access;
@@ -386,14 +357,12 @@ SparkStatus SparkDeviceAllocate(SparkDeviceBuffer *buffer, SparkDeviceSpace spac
 	status = DeviceReady("allocate",owner);
 	if ( status == SPARK_STATUS_OK && bytes > device_properties.max_buffer_bytes )
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",owner,0,"larger than the device's largest buffer");
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(status);
 	}
 	allocation = DeviceNewAllocation(space,bytes,DeviceSpaceAccess(space),owner);
-	if ( allocation == 0 )
-	{
+	if ( allocation == 0 ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",owner,0,"out of host memory for the allocation record"));
 	}
@@ -464,8 +433,7 @@ SparkStatus SparkDeviceAdopt(SparkDeviceBuffer *buffer, SparkDeviceAddress devic
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"adopt",owner,0,
 			"needs a size, a device, coherent or pinned space, and the addresses that space reaches"));
 	allocation = DeviceNewAllocation(space,bytes,access,owner);
-	if ( allocation != 0 )
-	{
+	if ( allocation != 0 ) {
 		allocation->device = device;
 		allocation->host = host;
 		allocation->registered = 2u;
@@ -487,14 +455,12 @@ SparkStatus SparkDeviceMapFileSegments(SparkDeviceBuffer *buffer, int fd, uint64
 	memset(buffer,0,sizeof(*buffer));
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("map_file",owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(status);
 	}
 	allocation = DeviceNewAllocation(SPARK_DEVICE_SPACE_FILE_BACKED,bytes,DeviceSpaceAccess(SPARK_DEVICE_SPACE_FILE_BACKED),owner);
-	if ( allocation == 0 )
-	{
+	if ( allocation == 0 ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"map_file",owner,0,"out of host memory for the allocation record"));
 	}
@@ -515,24 +481,20 @@ SparkStatus SparkDeviceFree(SparkDeviceBuffer *buffer)
 	uint32_t slot;
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("free",0);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(status);
 	}
 	allocation = DeviceAllocationOf(buffer);
-	if ( allocation == 0 )
-	{
+	if ( allocation == 0 ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"free",0,0,"not a live buffer"));
 	}
-	if ( DeviceAllocationBusy(allocation) != 0u )
-	{
+	if ( DeviceAllocationBusy(allocation) != 0u ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_BUSY,"free",allocation->owner,0,"a queued operation still uses the buffer"));
 	}
-	if ( allocation->programs != 0u )
-	{
+	if ( allocation->programs != 0u ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_BUSY,"free",allocation->owner,0,"a program uses the buffer; destroy the program first"));
 	}
@@ -564,19 +526,16 @@ SparkStatus SparkDeviceResolve(SparkDeviceAddress address, uint64_t bytes, Spark
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"resolve",0,0,"needs an address, a size and a range"));
 	pthread_mutex_lock(&device_mutex);
 	position = device_initialized != 0u ? DeviceIndexFind(address) : 0u;
-	if ( position == 0u )
-	{
+	if ( position == 0u ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_NOT_FOUND,"resolve",0,0,"no buffer holds the address"));
 	}
 	allocation = device_slots[device_index[position - 1u]].allocation;
-	if ( address - allocation->device >= allocation->bytes )
-	{
+	if ( address - allocation->device >= allocation->bytes ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_NOT_FOUND,"resolve",0,0,"no buffer holds the address"));
 	}
-	if ( bytes > allocation->bytes - (address - allocation->device) )
-	{
+	if ( bytes > allocation->bytes - (address - allocation->device) ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"resolve",allocation->owner,0,"range runs past the end of its buffer"));
 	}
@@ -806,8 +765,7 @@ static uint32_t DeviceAnyRecordingElsewhere(void)
 {
 	const SparkDeviceQueue *queue;
 	for ( queue = device_queues; queue != 0; queue = queue->next )
-		if ( DeviceRecordingElsewhere(queue) != 0u )
-			return(1u);
+		if ( DeviceRecordingElsewhere(queue) != 0u ) return(1u);
 	return(0u);
 }
 
@@ -816,8 +774,7 @@ static SparkStatus DeviceAwaitRecordings(SparkDeviceQueue *queue, uint64_t timeo
 	struct timespec now;
 	uint64_t started = 0u,elapsed;
 	SparkStatus status = queue != 0 ? DeviceQueueValid(queue,operation) : SPARK_STATUS_OK;
-	while ( status == SPARK_STATUS_OK && (queue != 0 ? DeviceRecordingElsewhere(queue) : DeviceAnyRecordingElsewhere()) != 0u )
-	{
+	while ( status == SPARK_STATUS_OK && (queue != 0 ? DeviceRecordingElsewhere(queue) : DeviceAnyRecordingElsewhere()) != 0u ) {
 		const struct timespec pause = {0, DEVICE_RECORDING_POLL_NS};
 		clock_gettime(CLOCK_MONOTONIC,&now);
 		elapsed = (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
@@ -853,8 +810,7 @@ static void DevicePinBuffer(const SparkDeviceBuffer *buffer, int32_t delta)
 static void DeviceNodePins(const SparkDeviceNode *node, int32_t delta)
 {
 	uint32_t index;
-	switch ( node->kind )
-	{
+	switch ( node->kind ) {
 	case SPARK_DEVICE_NODE_COPY:
 		DevicePinBuffer(&node->buffers[1],delta);
 		DevicePinBuffer(&node->buffers[0],delta);
@@ -871,8 +827,7 @@ static void DeviceNodePins(const SparkDeviceNode *node, int32_t delta)
 	case SPARK_DEVICE_NODE_AWAIT:
 		node->event->programs = (uint32_t)((int32_t)node->event->programs + delta);
 		break;
-	default:
-		break;
+	default: break;
 	}
 }
 
@@ -933,15 +888,13 @@ SparkStatus SparkDeviceCopy(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"copy",target->owner,0,"source and destination overlap");
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceStampPair(target,origin,queue->id,&target_slot,&origin_slot,"copy");
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		if ( DeviceDeviceSide(origin) != 0u )
 			direction = DeviceDeviceSide(target) != 0u ? SPARK_DEVICE_DEVICE_TO_DEVICE : SPARK_DEVICE_DEVICE_TO_HOST;
 		else
 			direction = DeviceDeviceSide(target) != 0u ? SPARK_DEVICE_HOST_TO_DEVICE : SPARK_DEVICE_HOST_TO_HOST;
 	}
-	if ( status == SPARK_STATUS_OK && queue->recording != 0 )
-	{
+	if ( status == SPARK_STATUS_OK && queue->recording != 0 ) {
 		SparkDeviceNode node;
 		memset(&node,0,sizeof(node));
 		node.kind = SPARK_DEVICE_NODE_COPY;
@@ -953,15 +906,12 @@ SparkStatus SparkDeviceCopy(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 		status = DeviceRecorded(queue,&node,"copy");
 		if ( status == SPARK_STATUS_OK && queue->recording->native != 0u )
 			status = DeviceCaptured(queue,SparkDeviceBackendCopy(queue,direction,target,destination.offset,origin,source.offset,bytes));
-	}
-	else if ( status == SPARK_STATUS_OK )
-	{
+	} else if ( status == SPARK_STATUS_OK ) {
 		queue->submitted++;
 		status = SparkDeviceBackendCopy(queue,direction,target,destination.offset,origin,source.offset,bytes);
 		if ( status != SPARK_STATUS_OK )
 			queue->submitted--;
-		else
-		{
+		else {
 			DeviceStamp(target,target_slot,queue->id,queue->submitted);
 			DeviceStamp(origin,origin_slot,queue->id,queue->submitted);
 		}
@@ -974,8 +924,7 @@ static SparkDeviceAllocation *DeviceBufferHolding(SparkDeviceAddress address, ui
 {
 	const uint32_t position = device_initialized != 0u ? DeviceIndexFind(address) : 0u;
 	SparkDeviceAllocation *allocation;
-	if ( position == 0u )
-		return(0);
+	if ( position == 0u ) return(0);
 	allocation = device_slots[device_index[position - 1u]].allocation;
 	if ( allocation->device == 0u || address < allocation->device || address - allocation->device >= allocation->bytes ||
 		bytes > allocation->bytes - (address - allocation->device) )
@@ -988,11 +937,9 @@ SparkDeviceAddressKind SparkDeviceAddressLookup(SparkDeviceAddress address, uint
 {
 	SparkDeviceAddressKind kind = SPARK_DEVICE_ADDRESS_OUTSIDE;
 	uint64_t offset = 0u;
-	if ( address == 0u || bytes == 0u )
-		return(SPARK_DEVICE_ADDRESS_OUTSIDE);
+	if ( address == 0u || bytes == 0u ) return(SPARK_DEVICE_ADDRESS_OUTSIDE);
 	pthread_mutex_lock(&device_mutex);
-	if ( device_initialized != 0u )
-	{
+	if ( device_initialized != 0u ) {
 		if ( address + bytes < address )
 			kind = SPARK_DEVICE_ADDRESS_UNKNOWN;
 		else if ( DeviceBufferHolding(address,bytes,&offset) != 0 )
@@ -1044,8 +991,7 @@ SparkStatus SparkDeviceCopyAddresses(SparkDeviceQueue *queue, SparkDeviceAddress
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"copy_addresses",queue->owner,0,"both ranges are buffers; copy the buffers");
 	if ( status == SPARK_STATUS_OK && destination < source + bytes && source < destination + bytes )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"copy_addresses",queue->owner,0,"source and destination overlap");
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		queue->submitted++;
 		status = SparkDeviceBackendCopyMapped(queue,target,target_at,origin,origin_at,bytes);
 		if ( status != SPARK_STATUS_OK )
@@ -1070,8 +1016,7 @@ SparkStatus SparkDeviceFill(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"fill",target->owner,0,"destination is read only");
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceStampPair(target,0,queue->id,&target_slot,&unused_slot,"fill");
-	if ( status == SPARK_STATUS_OK && queue->recording != 0 )
-	{
+	if ( status == SPARK_STATUS_OK && queue->recording != 0 ) {
 		SparkDeviceNode node;
 		memset(&node,0,sizeof(node));
 		node.kind = SPARK_DEVICE_NODE_FILL;
@@ -1082,9 +1027,7 @@ SparkStatus SparkDeviceFill(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 		status = DeviceRecorded(queue,&node,"fill");
 		if ( status == SPARK_STATUS_OK && queue->recording->native != 0u )
 			status = DeviceCaptured(queue,SparkDeviceBackendFill(queue,target,destination.offset,value,bytes));
-	}
-	else if ( status == SPARK_STATUS_OK )
-	{
+	} else if ( status == SPARK_STATUS_OK ) {
 		queue->submitted++;
 		status = SparkDeviceBackendFill(queue,target,destination.offset,value,bytes);
 		if ( status != SPARK_STATUS_OK )
@@ -1105,8 +1048,7 @@ static SparkStatus DeviceCreateQueueLocked(SparkDeviceQueue **out, const char *o
 	queue->id = device_next_queue_id++;
 	DeviceCopyText(queue->owner,sizeof(queue->owner),owner);
 	status = native != 0 ? SparkDeviceBackendQueueAdopt(queue,native) : SparkDeviceBackendQueueCreate(queue);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		free(queue);
 		return(status);
 	}
@@ -1120,8 +1062,7 @@ static void DeviceDestroyQueueLocked(SparkDeviceQueue *queue)
 {
 	SparkDeviceQueue **link;
 	for ( link = &device_queues; *link != 0; link = &(*link)->next )
-		if ( *link == queue )
-		{
+		if ( *link == queue ) {
 			*link = queue->next;
 			break;
 		}
@@ -1139,11 +1080,9 @@ SparkStatus SparkDeviceCopySync(SparkDeviceRange destination, SparkDeviceRange s
 		status = DeviceCreateQueueLocked(&device_sync_queue,"synchronous copy",0);
 	queue = device_sync_queue;
 	pthread_mutex_unlock(&device_mutex);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	status = SparkDeviceCopy(queue,destination,source,bytes);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	return(SparkDeviceQueueWait(queue,SPARK_DEVICE_WAIT_FOREVER));
 }
 
@@ -1170,8 +1109,7 @@ static SparkDeviceQueue *DeviceQueueListed(const void *native)
 {
 	SparkDeviceQueue *queue;
 	for ( queue = device_queues; queue != 0; queue = queue->next )
-		if ( (const void *)queue == native )
-			return(queue);
+		if ( (const void *)queue == native ) return(queue);
 	return(0);
 }
 
@@ -1179,28 +1117,23 @@ SparkStatus SparkDeviceQueueAdopt(SparkDeviceQueue **queue, void *native, const 
 {
 	SparkDeviceQueue *listed = 0;
 	SparkStatus status;
-	if ( native == 0 || queue == 0 )
-	{
+	if ( native == 0 || queue == 0 ) {
 		const SparkStatus refused = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"queue_adopt",owner,0,"needs an output and the backend's own queue to adopt");
 		SPARK_FAIL(refused);
 	}
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("queue_adopt",owner);
-	if ( status == SPARK_STATUS_OK && (listed = DeviceQueueListed(native)) != 0 )
-	{
+	if ( status == SPARK_STATUS_OK && (listed = DeviceQueueListed(native)) != 0 ) {
 		if ( listed == device_sync_queue )
 			status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"queue_adopt",owner,0,"the synchronous copy queue belongs to the device");
-		else
-		{
+		else {
 			listed->borrows++;
 			*queue = listed;
 		}
 	}
 	pthread_mutex_unlock(&device_mutex);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
-	if ( listed != 0 )
-		return(SPARK_STATUS_OK);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
+	if ( listed != 0 ) return(SPARK_STATUS_OK);
 	return(DeviceQueueOpen(queue,owner,native));
 }
 
@@ -1216,8 +1149,7 @@ SparkStatus SparkDeviceQueueWait(SparkDeviceQueue *queue, uint64_t timeout_ns)
 		status = DeviceQueueSettled(queue,"queue_wait");
 	sequence = status == SPARK_STATUS_OK ? queue->submitted : 0u;
 	pthread_mutex_unlock(&device_mutex);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	return(SparkDeviceBackendQueueWait(queue,sequence,timeout_ns));
 }
 
@@ -1234,8 +1166,7 @@ SparkStatus SparkDeviceQueueCapture(SparkDeviceQueue *queue, uint32_t capturing)
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueSettled(queue,"queue_capture");
 	pthread_mutex_unlock(&device_mutex);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	return(SparkDeviceBackendQueueCapture(queue,capturing != 0u ? 1u : 0u));
 }
 
@@ -1244,17 +1175,14 @@ SparkStatus SparkDeviceQueueDestroy(SparkDeviceQueue *queue)
 	SparkStatus status;
 	uint32_t borrowed = 0u;
 	pthread_mutex_lock(&device_mutex);
-	if ( DeviceQueueListed(queue) != 0 && queue->borrows != 0u )
-	{
+	if ( DeviceQueueListed(queue) != 0 && queue->borrows != 0u ) {
 		queue->borrows--;
 		borrowed = 1u;
 	}
 	pthread_mutex_unlock(&device_mutex);
-	if ( borrowed != 0u )
-		return(SPARK_STATUS_OK);
+	if ( borrowed != 0u ) return(SPARK_STATUS_OK);
 	status = SparkDeviceQueueWait(queue,SPARK_DEVICE_WAIT_FOREVER);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	pthread_mutex_lock(&device_mutex);
 	if ( queue == device_sync_queue )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"queue_destroy",queue->owner,0,"the synchronous copy queue belongs to the device");
@@ -1273,8 +1201,7 @@ SparkStatus SparkDeviceQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHos
 	status = DeviceReady("host_callback",0);
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueValid(queue,"host_callback");
-	if ( status == SPARK_STATUS_OK && queue->recording != 0 )
-	{
+	if ( status == SPARK_STATUS_OK && queue->recording != 0 ) {
 		SparkDeviceNode node;
 		memset(&node,0,sizeof(node));
 		node.kind = SPARK_DEVICE_NODE_HOST;
@@ -1283,9 +1210,7 @@ SparkStatus SparkDeviceQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHos
 		status = DeviceRecorded(queue,&node,"host_callback");
 		if ( status == SPARK_STATUS_OK && queue->recording->native != 0u )
 			status = DeviceCaptured(queue,SparkDeviceBackendQueueHostCallback(queue,function,context));
-	}
-	else if ( status == SPARK_STATUS_OK )
-	{
+	} else if ( status == SPARK_STATUS_OK ) {
 		queue->submitted++;
 		status = SparkDeviceBackendQueueHostCallback(queue,function,context);
 		if ( status != SPARK_STATUS_OK )
@@ -1306,20 +1231,17 @@ SparkStatus SparkDeviceSynchronize(uint64_t timeout_ns)
 	status = DeviceReady("synchronize",0);
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceAwaitRecordings(0,timeout_ns,"synchronize");
-	for ( queue = device_queues; status == SPARK_STATUS_OK && queue != 0; queue = queue->next )
-	{
+	for ( queue = device_queues; status == SPARK_STATUS_OK && queue != 0; queue = queue->next ) {
 		if ( queue->recording != 0 )
 			status = SparkDeviceRecordError(SPARK_STATUS_BUSY,"synchronize",queue->owner,0,"a queue is recording a program; finish the program first");
 		count++;
 	}
-	if ( status == SPARK_STATUS_OK && count != 0u )
-	{
+	if ( status == SPARK_STATUS_OK && count != 0u ) {
 		queues = (SparkDeviceQueue **)calloc(count,sizeof(*queues));
 		sequences = (uint64_t *)calloc(count,sizeof(*sequences));
 		if ( queues == 0 || sequences == 0 )
 			status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"synchronize",0,0,"out of host memory");
-		for ( queue = device_queues, index = 0u; status == SPARK_STATUS_OK && queue != 0; queue = queue->next, index++ )
-		{
+		for ( queue = device_queues, index = 0u; status == SPARK_STATUS_OK && queue != 0; queue = queue->next, index++ ) {
 			queues[index] = queue;
 			sequences[index] = queue->submitted;
 		}
@@ -1344,14 +1266,12 @@ SparkStatus SparkDeviceEventCreate(SparkDeviceEvent **event)
 	created = status == SPARK_STATUS_OK ? (SparkDeviceEvent *)calloc(1u,sizeof(*created)) : 0;
 	if ( status == SPARK_STATUS_OK && created == 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"event_create",0,0,"out of host memory for the event");
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		created->id = device_next_event_id++;
 		status = SparkDeviceBackendEventCreate(created);
 		if ( status != SPARK_STATUS_OK )
 			free(created);
-		else
-		{
+		else {
 			device_live_events++;
 			*event = created;
 		}
@@ -1366,13 +1286,11 @@ SparkStatus SparkDeviceEventDestroy(SparkDeviceEvent *event)
 	if ( event == 0 || event->id == 0u )
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"event_destroy",0,0,"needs a live event"));
 	pthread_mutex_lock(&device_mutex);
-	if ( DeviceStampsBusy(event->stamps) != 0u )
-	{
+	if ( DeviceStampsBusy(event->stamps) != 0u ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_BUSY,"event_destroy",0,0,"a queue that records or waits on the event has not passed it"));
 	}
-	if ( event->programs != 0u )
-	{
+	if ( event->programs != 0u ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_BUSY,"event_destroy",0,0,"a program records or waits on the event; destroy the program first"));
 	}
@@ -1397,8 +1315,7 @@ SparkStatus SparkDeviceEventRecord(SparkDeviceEvent *event, SparkDeviceQueue *qu
 		status = DeviceQueueValid(queue,"event_record");
 	if ( status == SPARK_STATUS_OK && (slot = DeviceStampsSlot(event->stamps,queue->id)) < 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"event_record",queue->owner,0,"the event is in flight on too many queues");
-	if ( status == SPARK_STATUS_OK && queue->recording != 0 )
-	{
+	if ( status == SPARK_STATUS_OK && queue->recording != 0 ) {
 		SparkDeviceNode node;
 		memset(&node,0,sizeof(node));
 		node.kind = SPARK_DEVICE_NODE_RECORD;
@@ -1406,15 +1323,12 @@ SparkStatus SparkDeviceEventRecord(SparkDeviceEvent *event, SparkDeviceQueue *qu
 		status = DeviceRecorded(queue,&node,"event_record");
 		if ( status == SPARK_STATUS_OK && queue->recording->native != 0u )
 			status = DeviceCaptured(queue,SparkDeviceBackendEventRecord(event,queue));
-	}
-	else if ( status == SPARK_STATUS_OK )
-	{
+	} else if ( status == SPARK_STATUS_OK ) {
 		queue->submitted++;
 		status = SparkDeviceBackendEventRecord(event,queue);
 		if ( status != SPARK_STATUS_OK )
 			queue->submitted--;
-		else
-		{
+		else {
 			event->queue_id = queue->id;
 			event->sequence = queue->submitted;
 			event->recorded = 1u;
@@ -1437,8 +1351,7 @@ SparkStatus SparkDeviceQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent 
 		status = DeviceQueueValid(queue,"queue_wait_event");
 	if ( status == SPARK_STATUS_OK && event->recorded != 0u && (slot = DeviceStampsSlot(event->stamps,queue->id)) < 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"queue_wait_event",queue->owner,0,"the event is in flight on too many queues");
-	if ( status == SPARK_STATUS_OK && queue->recording != 0 )
-	{
+	if ( status == SPARK_STATUS_OK && queue->recording != 0 ) {
 		SparkDeviceNode node;
 		memset(&node,0,sizeof(node));
 		node.kind = SPARK_DEVICE_NODE_AWAIT;
@@ -1446,9 +1359,7 @@ SparkStatus SparkDeviceQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent 
 		status = DeviceRecorded(queue,&node,"queue_wait_event");
 		if ( status == SPARK_STATUS_OK && queue->recording->native != 0u )
 			status = DeviceCaptured(queue,SparkDeviceBackendQueueWaitEvent(queue,event));
-	}
-	else if ( status == SPARK_STATUS_OK && event->recorded != 0u )
-	{
+	} else if ( status == SPARK_STATUS_OK && event->recorded != 0u ) {
 		queue->submitted++;
 		status = SparkDeviceBackendQueueWaitEvent(queue,event);
 		if ( status != SPARK_STATUS_OK )
@@ -1468,8 +1379,7 @@ SparkStatus SparkDeviceEventWait(SparkDeviceEvent *event, uint64_t timeout_ns)
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("event_wait",0);
 	pthread_mutex_unlock(&device_mutex);
-	if ( status != SPARK_STATUS_OK || event->recorded == 0u )
-		return(status);
+	if ( status != SPARK_STATUS_OK || event->recorded == 0u ) return(status);
 	return(SparkDeviceBackendEventWait(event,timeout_ns));
 }
 
@@ -1487,8 +1397,7 @@ SparkStatus SparkDeviceEventElapsed(SparkDeviceEvent *start, SparkDeviceEvent *s
 	status = SparkDeviceEventWait(start,0u);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkDeviceEventWait(stop,0u);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	return(SparkDeviceBackendEventElapsed(start,stop,nanoseconds));
 }
 
@@ -1496,8 +1405,7 @@ static SparkDeviceLibrary *DeviceLibraryLive(const SparkDeviceLibrary *library)
 {
 	SparkDeviceLibrary *entry;
 	for ( entry = device_libraries; entry != 0; entry = entry->next )
-		if ( entry == library && entry->id != 0u )
-			return(entry);
+		if ( entry == library && entry->id != 0u ) return(entry);
 	return(0);
 }
 
@@ -1505,8 +1413,7 @@ static SparkDeviceKernel *DeviceKernelLive(const SparkDeviceKernel *kernel)
 {
 	SparkDeviceKernel *entry;
 	for ( entry = device_kernels; entry != 0; entry = entry->next )
-		if ( entry == kernel && entry->id != 0u )
-			return(entry);
+		if ( entry == kernel && entry->id != 0u ) return(entry);
 	return(0);
 }
 
@@ -1521,15 +1428,13 @@ SparkStatus SparkDeviceLibraryLoad(SparkDeviceLibrary **library, const char *pat
 	status = DeviceReady("library_load",owner);
 	if ( status == SPARK_STATUS_OK && (created = (SparkDeviceLibrary *)calloc(1u,sizeof(*created))) == 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"library_load",owner,0,"out of host memory for the library record");
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		created->id = device_next_library_id++;
 		DeviceCopyText(created->owner,sizeof(created->owner),owner);
 		status = SparkDeviceBackendLibraryLoad(created,path);
 		if ( status != SPARK_STATUS_OK )
 			free(created);
-		else
-		{
+		else {
 			created->next = device_libraries;
 			device_libraries = created;
 			*library = created;
@@ -1549,11 +1454,9 @@ SparkStatus SparkDeviceLibraryUnload(SparkDeviceLibrary *library)
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"library_unload",0,0,"not a loaded library");
 	if ( status == SPARK_STATUS_OK && library->kernels != 0u )
 		status = SparkDeviceRecordError(SPARK_STATUS_BUSY,"library_unload",library->owner,0,"kernels from the library are still live");
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		for ( link = &device_libraries; *link != 0; link = &(*link)->next )
-			if ( *link == library )
-			{
+			if ( *link == library ) {
 				*link = library->next;
 				break;
 			}
@@ -1568,8 +1471,7 @@ SparkStatus SparkDeviceLibraryUnload(SparkDeviceLibrary *library)
 static SparkStatus DeviceKernelName(SparkDeviceLibrary *library, const char *name, char stored[SPARK_DEVICE_KERNEL_NAME_LIMIT + 1u])
 {
 	char text[256];
-	if ( strlen(name) <= SPARK_DEVICE_KERNEL_NAME_LIMIT )
-	{
+	if ( strlen(name) <= SPARK_DEVICE_KERNEL_NAME_LIMIT ) {
 		memcpy(stored,name,strlen(name) + 1u);
 		return(SPARK_STATUS_OK);
 	}
@@ -1589,8 +1491,7 @@ SparkStatus SparkDeviceKernelCreate(SparkDeviceKernel **kernel, SparkDeviceLibra
 	SparkStatus status;
 	if ( kernel != 0 )
 		*kernel = 0;
-	if ( kernel == 0 || name == 0 || name[0] == '\0' )
-	{
+	if ( kernel == 0 || name == 0 || name[0] == '\0' ) {
 		const SparkStatus refused = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_create",name,0,"needs an output and a kernel name");
 		SPARK_FAIL(refused);
 	}
@@ -1602,21 +1503,18 @@ SparkStatus SparkDeviceKernelCreate(SparkDeviceKernel **kernel, SparkDeviceLibra
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_create",stored,0,"not a loaded library");
 	if ( status == SPARK_STATUS_OK && (created = (SparkDeviceKernel *)calloc(1u,sizeof(*created))) == 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"kernel_create",stored,0,"out of host memory for the kernel record");
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		created->id = device_next_kernel_id++;
 		created->library = library;
 		memcpy(created->name,stored,sizeof(created->name));
 		status = SparkDeviceBackendKernelCreate(created,stored);
-		if ( status == SPARK_STATUS_OK && (created->info.max_threads == 0u || created->info.simd_width == 0u) )
-		{
+		if ( status == SPARK_STATUS_OK && (created->info.max_threads == 0u || created->info.simd_width == 0u) ) {
 			SparkDeviceBackendKernelDestroy(created);
 			status = SparkDeviceRecordError(SPARK_STATUS_TARGET_MISMATCH,"kernel_create",stored,0,"the backend reported no thread limit for the kernel");
 		}
 		if ( status != SPARK_STATUS_OK )
 			free(created);
-		else
-		{
+		else {
 			library->kernels++;
 			created->next = device_kernels;
 			device_kernels = created;
@@ -1639,11 +1537,9 @@ SparkStatus SparkDeviceKernelDestroy(SparkDeviceKernel *kernel)
 		status = SparkDeviceRecordError(SPARK_STATUS_BUSY,"kernel_destroy",kernel->name,0,"a queued launch still uses the kernel");
 	if ( status == SPARK_STATUS_OK && kernel->programs != 0u )
 		status = SparkDeviceRecordError(SPARK_STATUS_BUSY,"kernel_destroy",kernel->name,0,"a program launches the kernel; destroy the program first");
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		for ( link = &device_kernels; *link != 0; link = &(*link)->next )
-			if ( *link == kernel )
-			{
+			if ( *link == kernel ) {
 				*link = kernel->next;
 				break;
 			}
@@ -1679,8 +1575,7 @@ static SparkStatus DeviceLaunchShape(const SparkDeviceKernel *kernel, const Spar
 		return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"kernel_launch",kernel->name,0,"more threads per group than the kernel allows"));
 	if ( (uint64_t)launch->shared_bytes + kernel->info.static_shared_bytes > device_properties.max_shared_bytes )
 		return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"kernel_launch",kernel->name,0,"more group-shared memory than the device has"));
-	if ( launch->constant_bytes > device_properties.max_constant_bytes || (launch->constant_bytes != 0u) != (launch->constants != 0) )
-	{
+	if ( launch->constant_bytes > device_properties.max_constant_bytes || (launch->constant_bytes != 0u) != (launch->constants != 0) ) {
 		char text[128];
 		snprintf(text,sizeof(text),"constants need a pointer and at most the backend's %u bytes",device_properties.max_constant_bytes);
 		{
@@ -1706,8 +1601,7 @@ static SparkStatus DeviceBind(const SparkDeviceKernel *kernel, const SparkDevice
 	SparkDeviceAllocation *allocation = 0;
 	const uint32_t access = binding->access;
 	SparkStatus status = DeviceRange("kernel_launch",binding->range,binding->bytes,&allocation);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	if ( allocation->device == 0u )
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",kernel->name,0,"a binding names memory the device cannot see"));
 	if ( access == 0u || (access & ~(SPARK_DEVICE_BIND_READ | SPARK_DEVICE_BIND_WRITE)) != 0u )
@@ -1751,8 +1645,7 @@ SparkStatus SparkDeviceKernelLaunch(SparkDeviceQueue *queue, const SparkDeviceKe
 		status = DeviceBind(live,&launch->bindings[index],&allocations[index]);
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceLaunchStamps(live,allocations,launch->binding_count,queue->id,slots);
-	if ( status == SPARK_STATUS_OK && queue->recording != 0 )
-	{
+	if ( status == SPARK_STATUS_OK && queue->recording != 0 ) {
 		SparkDeviceNode node;
 		memset(&node,0,sizeof(node));
 		node.kind = SPARK_DEVICE_NODE_LAUNCH;
@@ -1761,15 +1654,12 @@ SparkStatus SparkDeviceKernelLaunch(SparkDeviceQueue *queue, const SparkDeviceKe
 		status = DeviceRecorded(queue,&node,"kernel_launch");
 		if ( status == SPARK_STATUS_OK && queue->recording->native != 0u )
 			status = DeviceCaptured(queue,SparkDeviceBackendKernelLaunch(queue,live,launch,allocations));
-	}
-	else if ( status == SPARK_STATUS_OK )
-	{
+	} else if ( status == SPARK_STATUS_OK ) {
 		queue->submitted++;
 		status = SparkDeviceBackendKernelLaunch(queue,live,launch,allocations);
 		if ( status != SPARK_STATUS_OK )
 			queue->submitted--;
-		else
-		{
+		else {
 			for ( index = 0u; index < launch->binding_count; index++ )
 				DeviceStamp(allocations[index],slots[index],queue->id,queue->submitted);
 			DeviceStampAt(live->stamps,slots[launch->binding_count],queue->id,queue->submitted);
@@ -1783,8 +1673,7 @@ static SparkDeviceProgram *DeviceProgramLive(const SparkDeviceProgram *program)
 {
 	SparkDeviceProgram *entry;
 	for ( entry = device_programs; entry != 0; entry = entry->next )
-		if ( entry == program && entry->id != 0u )
-			return(entry);
+		if ( entry == program && entry->id != 0u ) return(entry);
 	return(0);
 }
 
@@ -1798,8 +1687,7 @@ SparkStatus SparkDeviceProgramRecord(SparkDeviceQueue *queue, const char *name)
 		status = DeviceQueueSettled(queue,"program_record");
 	if ( status == SPARK_STATUS_OK && (program = (SparkDeviceProgram *)calloc(1u,sizeof(*program))) == 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"program_record",name,0,"out of host memory for the program");
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		program->id = device_next_program_id++;
 		program->queue_id = queue->id;
 		program->native = SparkDeviceBackendProgramNative();
@@ -1836,8 +1724,7 @@ SparkStatus SparkDeviceProgramPatch(SparkDeviceQueue *queue, const SparkDevicePa
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"program_patch",queue->owner,0,"the queue is not recording a program");
 	if ( status == SPARK_STATUS_OK )
 		status = DevicePatchValid(patch,program->name);
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		memset(&place,0,sizeof(place));
 		place.node = UINT32_MAX;
 		place.value = patch->value;
@@ -1848,24 +1735,20 @@ SparkStatus SparkDeviceProgramPatch(SparkDeviceQueue *queue, const SparkDevicePa
 		place.transform = patch->transform;
 		status = program->native != 0u ? SparkDeviceBackendProgramPatch(queue,program,&place) : SparkDeviceProgramPlace(program,patch,&place,program->name);
 	}
-	if ( status == SPARK_STATUS_OK && program->place_count == program->place_capacity )
-	{
+	if ( status == SPARK_STATUS_OK && program->place_count == program->place_capacity ) {
 		SparkDevicePlace *grown = (SparkDevicePlace *)realloc(program->places,((size_t)program->place_capacity + 64u) * sizeof(*grown));
 		if ( grown == 0 )
 			status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"program_patch",program->name,0,"out of host memory for the patch table");
-		else
-		{
+		else {
 			program->places = grown;
 			program->place_capacity += 64u;
 		}
 	}
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		program->places[program->place_count++] = place;
 		if ( patch->value + 1u > program->values )
 			program->values = patch->value + 1u;
-	}
-	else if ( program != 0 )
+	} else if ( program != 0 )
 		program->broken = 1u;
 	pthread_mutex_unlock(&device_mutex);
 	return(status);
@@ -1886,8 +1769,7 @@ SparkStatus SparkDeviceProgramFinish(SparkDeviceQueue *queue, SparkDeviceProgram
 		status = DeviceQueueValid(queue,"program_finish");
 	if ( status == SPARK_STATUS_OK && (program = queue->recording) == 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"program_finish",queue->owner,0,"the queue is not recording a program");
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		queue->recording = 0;
 		if ( program->native != 0u )
 			status = SparkDeviceBackendProgramEnd(queue,program);
@@ -1896,14 +1778,11 @@ SparkStatus SparkDeviceProgramFinish(SparkDeviceQueue *queue, SparkDeviceProgram
 				"an operation recorded into the program failed, so the program is incomplete");
 		if ( status == SPARK_STATUS_OK && program->native == 0u )
 			status = SparkDeviceBackendProgramCompile(queue,program);
-		if ( status != SPARK_STATUS_OK )
-		{
+		if ( status != SPARK_STATUS_OK ) {
 			if ( program->native != 0u || program->compiled != 0u )
 				SparkDeviceBackendProgramRelease(program);
 			DeviceProgramRelease(program);
-		}
-		else
-		{
+		} else {
 			if ( program->native == 0u )
 				program->digest = SparkDeviceProgramDigest(program);
 			program->finished = 1u;
@@ -1933,8 +1812,7 @@ static void DeviceProgramRan(SparkDeviceProgram *program, SparkDeviceQueue *queu
 {
 	uint32_t index;
 	DeviceStampAt(program->stamps,slot,queue->id,queue->submitted);
-	for ( index = 0u; index < program->record_count; index++ )
-	{
+	for ( index = 0u; index < program->record_count; index++ ) {
 		SparkDeviceEvent *event = program->nodes[program->records[index]].event;
 		DeviceStampAt(event->stamps,DeviceStampsSlot(event->stamps,queue->id),queue->id,queue->submitted);
 		event->queue_id = queue->id;
@@ -1960,12 +1838,10 @@ SparkStatus SparkDeviceProgramRun(SparkDeviceProgram *program, SparkDeviceQueue 
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"program_run",program->name,0,"out of host memory for the patch values");
 	if ( status == SPARK_STATUS_OK )
 		status = SparkDeviceProgramValues(program,values,placed,program->name);
-	if ( status == SPARK_STATUS_OK && (program->native != 0u || program->compiled != 0u) )
-	{
+	if ( status == SPARK_STATUS_OK && (program->native != 0u || program->compiled != 0u) ) {
 		int32_t slot = -1;
 		status = DeviceProgramSlots(program,queue,&slot);
-		if ( status == SPARK_STATUS_OK )
-		{
+		if ( status == SPARK_STATUS_OK ) {
 			queue->submitted++;
 			status = SparkDeviceBackendProgramRun(program,queue,placed);
 			if ( status != SPARK_STATUS_OK )
@@ -1974,15 +1850,12 @@ SparkStatus SparkDeviceProgramRun(SparkDeviceProgram *program, SparkDeviceQueue 
 				DeviceProgramRan(program,queue,slot);
 		}
 		pthread_mutex_unlock(&device_mutex);
-	}
-	else if ( status == SPARK_STATUS_OK )
-	{
+	} else if ( status == SPARK_STATUS_OK ) {
 		status = SparkDeviceBackendProgramReplay(queue);
 		pthread_mutex_unlock(&device_mutex);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkDeviceProgramReplay(program,queue,placed);
-	}
-	else
+	} else
 		pthread_mutex_unlock(&device_mutex);
 	if ( placed != placed_stack )
 		free(placed);
@@ -1997,8 +1870,7 @@ SparkStatus SparkDeviceProgramGetInfo(const SparkDeviceProgram *program, SparkDe
 	pthread_mutex_lock(&device_mutex);
 	if ( DeviceProgramLive(program) == 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"program_info",0,0,"not a live program");
-	else
-	{
+	else {
 		memset(info,0,sizeof(*info));
 		info->nodes = program->native != 0u ? program->native_nodes : program->node_count;
 		info->kernels = program->kernels;
@@ -2019,11 +1891,9 @@ SparkStatus SparkDeviceProgramDestroy(SparkDeviceProgram *program)
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"program_destroy",0,0,"not a live program");
 	else if ( DeviceStampsBusy(program->stamps) != 0u )
 		status = SparkDeviceRecordError(SPARK_STATUS_BUSY,"program_destroy",program->name,0,"a queued run still uses the program");
-	else
-	{
+	else {
 		for ( link = &device_programs; *link != 0; link = &(*link)->next )
-			if ( *link == program )
-			{
+			if ( *link == program ) {
 				*link = program->next;
 				break;
 			}
@@ -2065,8 +1935,7 @@ static SparkStatus DeviceTensorMapCheck(const SparkDeviceTensorMapRequest *reque
 		return(DeviceTensorMapRefuse(owner,index,"the rank must be 2 or 3"));
 	if ( request->swizzle_bytes != 0u && request->swizzle_bytes != 32u && request->swizzle_bytes != 64u && request->swizzle_bytes != 128u )
 		return(DeviceTensorMapRefuse(owner,index,"the swizzle must be 0, 32, 64 or 128 bytes"));
-	for ( axis = 0u; axis < request->rank; axis++ )
-	{
+	for ( axis = 0u; axis < request->rank; axis++ ) {
 		if ( request->dimension[axis] == 0u || request->dimension[axis] > DEVICE_TENSOR_MAP_DIMENSION_MAX )
 			return(DeviceTensorMapRefuse(owner,index,"every dimension must be 1 to 2^32 - 1 elements"));
 		if ( request->box[axis] == 0u || request->box[axis] > SPARK_DEVICE_TENSOR_MAP_BOX_MAX )
@@ -2078,8 +1947,7 @@ static SparkStatus DeviceTensorMapCheck(const SparkDeviceTensorMapRequest *reque
 		return(DeviceTensorMapRefuse(owner,index,"the box's inner edge must be a multiple of 16 bytes"));
 	if ( request->swizzle_bytes != 0u && request->box[0] > request->swizzle_bytes )
 		return(DeviceTensorMapRefuse(owner,index,"the box's inner edge must fit in the swizzle span"));
-	for ( axis = 0u; axis + 1u < request->rank; axis++ )
-	{
+	for ( axis = 0u; axis + 1u < request->rank; axis++ ) {
 		const uint64_t below = axis == 0u ? request->dimension[0] : request->stride_bytes[axis - 1u] * request->dimension[axis];
 		if ( (request->stride_bytes[axis] % DEVICE_TENSOR_MAP_ALIGN) != 0u || request->stride_bytes[axis] >= DEVICE_TENSOR_MAP_STRIDE_LIMIT )
 			return(DeviceTensorMapRefuse(owner,index,"every stride must be a multiple of 16 bytes below 2^40"));
@@ -2119,16 +1987,14 @@ static void DeviceProgramOpsLoad(void)
 	SparkStatus status;
 	uint32_t op;
 	pthread_mutex_lock(&device_program_ops_lock);
-	if ( device_program_ops_tried == 0u )
-	{
+	if ( device_program_ops_tried == 0u ) {
 		device_program_ops_tried = 1u;
 		status = DeviceKernelImage(DEVICE_PROGRAM_OPS_IMAGE,"program_finish",path,sizeof(path),"program copies");
 		if ( status == SPARK_STATUS_OK )
 			status = SparkDeviceLibraryLoad(&device_program_ops,path,"program copies");
 		for ( op = 0u; status == SPARK_STATUS_OK && op < 2u; op++ )
 			status = SparkDeviceKernelCreate(&device_program_op_kernels[op],device_program_ops,names[op]);
-		if ( status != SPARK_STATUS_OK )
-		{
+		if ( status != SPARK_STATUS_OK ) {
 			snprintf(device_program_ops_failure,sizeof(device_program_ops_failure),"%s",SparkDeviceLastError()->text);
 			for ( op = 0u; op < 2u; op++ )
 				if ( device_program_op_kernels[op] != 0 )
@@ -2147,8 +2013,7 @@ static void DeviceProgramOpsUnload(void)
 	uint32_t op,live = 0u;
 	pthread_mutex_lock(&device_program_ops_lock);
 	for ( op = 0u; op < 2u; op++ )
-		if ( device_program_op_kernels[op] != 0 )
-		{
+		if ( device_program_op_kernels[op] != 0 ) {
 			if ( SparkDeviceKernelDestroy(device_program_op_kernels[op]) == SPARK_STATUS_OK )
 				device_program_op_kernels[op] = 0;
 			else
@@ -2188,13 +2053,11 @@ static SparkStatus DeviceTensorMapLaunch(SparkDeviceQueue *queue, const SparkDev
 	SparkStatus status;
 	memset(&info,0,sizeof(info));
 	status = SparkDeviceKernelGetInfo(kernel,&info);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	if ( info.parameters == 0 || info.parameter_count != DEVICE_TENSOR_MAP_PARAMETERS || info.parameter_bytes > sizeof(block) )
 		return(SparkDeviceRecordError(SPARK_STATUS_TARGET_MISMATCH,"tensor_map",owner,0,"the tensor map image's kernel takes other parameters"));
 	memset(block,0,sizeof(block));
-	for ( index = 0u; index < DEVICE_TENSOR_MAP_PARAMETERS; index++ )
-	{
+	for ( index = 0u; index < DEVICE_TENSOR_MAP_PARAMETERS; index++ ) {
 		const SparkDeviceParameter *parameter = &info.parameters[index];
 		if ( parameter->bytes > sizeof(values[index]) || parameter->offset + parameter->bytes > info.parameter_bytes )
 			return(SparkDeviceRecordError(SPARK_STATUS_TARGET_MISMATCH,"tensor_map",owner,0,"the tensor map image's kernel takes other parameters"));
@@ -2234,8 +2097,7 @@ static SparkStatus DeviceTensorMapBuild(const SparkDeviceTensorMapRequest *reque
 		status = SparkDeviceAllocate(&buffer,SPARK_DEVICE_SPACE_SHARED_COHERENT,map_offset + (uint64_t)count * SPARK_DEVICE_TENSOR_MAP_BYTES,owner);
 	if ( status == SPARK_STATUS_OK && buffer.host == 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"tensor_map",owner,0,"shared memory has no host view on this device");
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		memcpy(buffer.host,requests,(size_t)request_bytes);
 		status = SparkDeviceQueueCreate(&queue,owner);
 	}

@@ -11,17 +11,12 @@
 extern "C" {
 #endif
 
-typedef enum SparkJsonTokenType
-{
-    SPARK_JSON_TOKEN_UNDEFINED = 0,
-    SPARK_JSON_TOKEN_OBJECT,
-    SPARK_JSON_TOKEN_ARRAY,
-    SPARK_JSON_TOKEN_STRING,
+typedef enum SparkJsonTokenType {
+    SPARK_JSON_TOKEN_UNDEFINED = 0, SPARK_JSON_TOKEN_OBJECT, SPARK_JSON_TOKEN_ARRAY, SPARK_JSON_TOKEN_STRING,
     SPARK_JSON_TOKEN_PRIMITIVE
 } SparkJsonTokenType;
 
-typedef struct SparkJsonToken
-{
+typedef struct SparkJsonToken {
     SparkJsonTokenType type;
     int32_t start;
     int32_t end;
@@ -29,8 +24,7 @@ typedef struct SparkJsonToken
     uint32_t child_count;
 } SparkJsonToken;
 
-typedef struct SparkJsonDocument
-{
+typedef struct SparkJsonDocument {
     char *text;
     size_t text_bytes;
     SparkJsonToken *tokens;

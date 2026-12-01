@@ -8,7 +8,6 @@
 extern "C" {
 #endif
 
-
 #define SPARK_STAGEPACK_FORMAT_WEIGHT_BF16 0u
 #define SPARK_STAGEPACK_FORMAT_WEIGHT_F32 1u
 #define SPARK_STAGEPACK_FORMAT_WEIGHT_FP8_E4M3_F32B128 4u
@@ -21,39 +20,26 @@ extern "C" {
 #define SPARK_STAGEPACK_FORMAT_LAYER_CLASS_GDN_LAYER 2u
 #define SPARK_STAGEPACK_FORMAT_LAYER_CLASS_ATTN_LAYER 3u
 
-typedef enum SparkStagePackCommonTensorKind
-{
-	SPARK_STAGEPACK_TENSOR_ATTENTION_NORM = 3,
-	SPARK_STAGEPACK_TENSOR_MLP_NORM = 4,
-	SPARK_STAGEPACK_TENSOR_MOE_GATE = 5,
-	SPARK_STAGEPACK_TENSOR_MOE_W1 = 6,
-	SPARK_STAGEPACK_TENSOR_MOE_W3 = 7,
-	SPARK_STAGEPACK_TENSOR_MOE_DOWN = 8,
-	SPARK_STAGEPACK_TENSOR_MOE_SHARED_GATE = 9,
-	SPARK_STAGEPACK_TENSOR_MOE_SHARED_UP = 10,
-	SPARK_STAGEPACK_TENSOR_MOE_SHARED_DOWN = 11,
-	SPARK_STAGEPACK_TENSOR_MOE_SHARED_GATE_WEIGHT = 12,
-	SPARK_STAGEPACK_TENSOR_GDN_QKV = 13,
-	SPARK_STAGEPACK_TENSOR_GDN_GATE = 14,
-	SPARK_STAGEPACK_TENSOR_GDN_BETA = 15,
-	SPARK_STAGEPACK_TENSOR_GDN_DECAY = 16,
-	SPARK_STAGEPACK_TENSOR_GDN_OUTPUT = 17,
-	SPARK_STAGEPACK_TENSOR_GDN_CONV_WEIGHT = 18,
-	SPARK_STAGEPACK_TENSOR_GDN_A_LOG = 19,
-	SPARK_STAGEPACK_TENSOR_GDN_DT_BIAS = 20,
-	SPARK_STAGEPACK_TENSOR_GDN_NORM = 21
+typedef enum SparkStagePackCommonTensorKind {
+	SPARK_STAGEPACK_TENSOR_ATTENTION_NORM = 3, SPARK_STAGEPACK_TENSOR_MLP_NORM = 4,
+	SPARK_STAGEPACK_TENSOR_MOE_GATE = 5, SPARK_STAGEPACK_TENSOR_MOE_W1 = 6,
+	SPARK_STAGEPACK_TENSOR_MOE_W3 = 7, SPARK_STAGEPACK_TENSOR_MOE_DOWN = 8,
+	SPARK_STAGEPACK_TENSOR_MOE_SHARED_GATE = 9, SPARK_STAGEPACK_TENSOR_MOE_SHARED_UP = 10,
+	SPARK_STAGEPACK_TENSOR_MOE_SHARED_DOWN = 11, SPARK_STAGEPACK_TENSOR_MOE_SHARED_GATE_WEIGHT = 12,
+	SPARK_STAGEPACK_TENSOR_GDN_QKV = 13, SPARK_STAGEPACK_TENSOR_GDN_GATE = 14,
+	SPARK_STAGEPACK_TENSOR_GDN_BETA = 15, SPARK_STAGEPACK_TENSOR_GDN_DECAY = 16,
+	SPARK_STAGEPACK_TENSOR_GDN_OUTPUT = 17, SPARK_STAGEPACK_TENSOR_GDN_CONV_WEIGHT = 18,
+	SPARK_STAGEPACK_TENSOR_GDN_A_LOG = 19, SPARK_STAGEPACK_TENSOR_GDN_DT_BIAS = 20, SPARK_STAGEPACK_TENSOR_GDN_NORM = 21
 } SparkStagePackCommonTensorKind;
 
-typedef struct SparkStagePackTensorShape
-{
+typedef struct SparkStagePackTensorShape {
 	uint32_t rows;
 	uint32_t columns;
 	uint32_t natural_format;
 	uint32_t layer_class;
 } SparkStagePackTensorShape;
 
-typedef struct SparkStagePackGeometryTable
-{
+typedef struct SparkStagePackGeometryTable {
 	uint32_t norm_width;
 	uint32_t hidden_dimension;
 	uint32_t routed_expert_count;
@@ -67,16 +53,13 @@ typedef struct SparkStagePackGeometryTable
 
 void SparkStagePackShapeInit(SparkStagePackTensorShape *shape);
 
-int32_t SparkStagePackShapeEveryLayerCommon(uint32_t tensor_kind,
-	const SparkStagePackGeometryTable *geometry,
+int32_t SparkStagePackShapeEveryLayerCommon(uint32_t tensor_kind, const SparkStagePackGeometryTable *geometry,
 	SparkStagePackTensorShape *shape);
 
-int32_t SparkStagePackShapeGdnCommon(uint32_t tensor_kind,
-	const SparkStagePackGeometryTable *geometry,
+int32_t SparkStagePackShapeGdnCommon(uint32_t tensor_kind, const SparkStagePackGeometryTable *geometry,
 	SparkStagePackTensorShape *shape);
 
-typedef struct SparkStagePackHeaderCommon
-{
+typedef struct SparkStagePackHeaderCommon {
 	uint32_t magic;
 	uint32_t format_version;
 	uint32_t header_bytes;

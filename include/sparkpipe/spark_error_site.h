@@ -3,8 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-typedef struct SparkErrorSiteRecord
-{
+typedef struct SparkErrorSiteRecord {
 	int32_t code;
 	const char *file;
 	uint32_t line;

@@ -24,8 +24,7 @@ extern "C" {
 struct SparkWeightdLazyPack;
 struct SparkWeightdManifest;
 
-typedef struct SparkStageRunnerServices
-{
+typedef struct SparkStageRunnerServices {
 	void *context;
 	SparkStatus (*round)(void *context, void *stream, uint32_t operation, uint32_t stage, uint32_t rows,
 		uint32_t row_elements, const void *local, void *full);
@@ -38,8 +37,7 @@ typedef struct SparkStageRunnerServices
 	void (*row_state)(void *context, uint32_t layer, uint32_t phase);
 } SparkStageRunnerServices;
 
-typedef struct SparkStageRunnerStep
-{
+typedef struct SparkStageRunnerStep {
 	uint16_t *hidden_bf16;
 	const uint32_t *positions;
 	const uint32_t *context_length;
@@ -76,8 +74,7 @@ typedef struct SparkStageRunnerStep
 	const uint32_t *host_parent_rows;
 } SparkStageRunnerStep;
 
-typedef struct SparkStageRunnerModelGeometry
-{
+typedef struct SparkStageRunnerModelGeometry {
 	uint32_t hidden;
 	uint32_t vocab;
 	uint32_t total_layers;
@@ -120,22 +117,19 @@ typedef struct SparkStageRunnerModelGeometry
 	uint32_t input_width;
 } SparkStageRunnerModelGeometry;
 
-typedef struct SparkStageRunnerDeviceWeights
-{
+typedef struct SparkStageRunnerDeviceWeights {
 	uint64_t pack_address;
 	uint64_t pack_bytes;
 	uint8_t pack_sha256[32];
 } SparkStageRunnerDeviceWeights;
 
-typedef struct SparkStageRunnerModelOpen
-{
+typedef struct SparkStageRunnerModelOpen {
 	const SparkStageRunnerConfiguration *configuration;
 	const SparkStageRunnerServices *services;
 	void *stream;
 } SparkStageRunnerModelOpen;
 
-typedef struct SparkStageRunnerStreamedPrefill
-{
+typedef struct SparkStageRunnerStreamedPrefill {
 	uint64_t sequence_id;
 	uint32_t first_position;
 	uint32_t token_count;
@@ -147,8 +141,7 @@ typedef struct SparkStageRunnerStreamedPrefill
 	uint32_t *route_fault;
 } SparkStageRunnerStreamedPrefill;
 
-struct SparkStageRunnerModelInterface
-{
+struct SparkStageRunnerModelInterface {
 	uint32_t abi_version;
 	const char *tag;
 	const char *weightd_model;

@@ -7,16 +7,14 @@
 SparkStatus SparkExpertWorkingSetCreate(SparkExpertWorkingSet *set,uint32_t layers,uint32_t experts,uint32_t pack_stride,uint32_t cap_keys,SparkExpertWorkingSetAcquire acquire,void *acquire_context)
 {
 	uint64_t words;
-	if ( set == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( set == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(set,0,sizeof(*set));
 	if ( layers == 0u || experts == 0u || pack_stride <= experts || acquire == 0 || cap_keys == 0u || (uint64_t)layers * pack_stride > UINT32_MAX || cap_keys > layers * experts )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	set->stride = (experts + 31u) / 32u;
 	words = (uint64_t)layers * set->stride;
 	set->cover = (uint32_t *)calloc((size_t)words,sizeof(uint32_t));
-	if ( set->cover == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( set->cover == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	set->layers = layers;
 	set->experts = experts;
 	set->pack_stride = pack_stride;
@@ -28,16 +26,14 @@ SparkStatus SparkExpertWorkingSetCreate(SparkExpertWorkingSet *set,uint32_t laye
 
 void SparkExpertWorkingSetDestroy(SparkExpertWorkingSet *set)
 {
-	if ( set == 0 )
-		return;
+	if ( set == 0 ) return;
 	free(set->cover);
 	memset(set,0,sizeof(*set));
 }
 
 uint32_t SparkExpertWorkingSetCovered(const SparkExpertWorkingSet *set,uint32_t layer,uint32_t expert)
 {
-	if ( set == 0 || set->cover == 0 || layer >= set->layers || expert >= set->experts )
-		return(0u);
+	if ( set == 0 || set->cover == 0 || layer >= set->layers || expert >= set->experts ) return(0u);
 	return((set->cover[(uint64_t)layer * set->stride + (expert >> 5u)] >> (expert & 31u)) & 1u);
 }
 
@@ -65,12 +61,10 @@ static uint32_t SparkExpertWorkingSetUnique(uint32_t *keys,uint32_t count)
 static SparkStatus SparkExpertWorkingSetFresh(const SparkExpertWorkingSet *set,const uint32_t *keys,uint32_t count,uint32_t *fresh,uint32_t *fresh_count)
 {
 	uint32_t index,layer,expert,unique = 0u;
-	for (index=0u; index<count; index++)
-	{
+	for (index=0u; index<count; index++) {
 		layer = keys[index] / set->pack_stride;
 		expert = keys[index] % set->pack_stride;
-		if ( layer >= set->layers || expert >= set->experts )
-			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( layer >= set->layers || expert >= set->experts ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		if ( SparkExpertWorkingSetCovered(set,layer,expert) == 0u )
 			fresh[unique++] = keys[index];
 	}
@@ -84,24 +78,20 @@ SparkStatus SparkExpertWorkingSetAdd(SparkExpertWorkingSet *set,const uint32_t *
 	SparkStatus status;
 	if ( set == 0 || set->cover == 0 || (count != 0u && keys == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( count == 0u )
-		return(SPARK_STATUS_OK);
+	if ( count == 0u ) return(SPARK_STATUS_OK);
 	fresh = (uint32_t *)malloc((size_t)count * sizeof(uint32_t));
-	if ( fresh == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( fresh == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	status = SparkExpertWorkingSetFresh(set,keys,count,fresh,&fresh_count);
 	if ( status == SPARK_STATUS_OK && fresh_count > set->cap_keys - set->key_count )
 		status = SPARK_STATUS_CAPACITY_EXCEEDED;
 	if ( status == SPARK_STATUS_OK && fresh_count != 0u )
 		status = set->acquire(set->acquire_context,fresh,fresh_count);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		set->grow_denied += status != SPARK_STATUS_INVALID_ARGUMENT ? 1u : 0u;
 		free(fresh);
 		SPARK_FAIL(status);
 	}
-	for (index=0u; index<fresh_count; index++)
-	{
+	for (index=0u; index<fresh_count; index++) {
 		layer = fresh[index] / set->pack_stride;
 		expert = fresh[index] % set->pack_stride;
 		set->cover[(uint64_t)layer * set->stride + (expert >> 5u)] |= UINT32_C(1) << (expert & 31u);
@@ -119,13 +109,11 @@ SparkStatus SparkExpertWorkingSetCheckAnchors(const SparkExpertWorkingSet *set,u
 	if ( set == 0 || set->cover == 0 || missing_layer == 0 || first_layer > set->layers || layer_count > set->layers - first_layer )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*missing_layer = UINT32_MAX;
-	for (layer=first_layer; layer<first_layer + layer_count; layer++)
-	{
+	for (layer=first_layer; layer<first_layer + layer_count; layer++) {
 		held = 0u;
 		for (word=0u; word<set->stride && held == 0u; word++)
 			held = set->cover[(uint64_t)layer * set->stride + word] != 0u ? 1u : 0u;
-		if ( held == 0u )
-		{
+		if ( held == 0u ) {
 			*missing_layer = layer;
 			SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 		}
@@ -138,13 +126,11 @@ static SparkStatus SparkExpertWorkingSetFirstLayer(const SparkExpertWorkingSet *
 	uint32_t index,entry,layer,expert;
 	*first_layer = UINT32_MAX;
 	*last_layer = 0u;
-	for (index=0u; index<entries; index++)
-	{
+	for (index=0u; index<entries; index++) {
 		entry = miss[SPARK_STEP_MISS_ENTRIES + index];
 		layer = entry / set->pack_stride;
 		expert = entry % set->pack_stride;
-		if ( layer >= set->layers || expert > set->experts )
-			SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
+		if ( layer >= set->layers || expert > set->experts ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 		*first_layer = layer < *first_layer ? layer : *first_layer;
 		*last_layer = layer > *last_layer ? layer : *last_layer;
 	}
@@ -164,25 +150,19 @@ SparkStatus SparkExpertWorkingSetHarvest(SparkExpertWorkingSet *set,const volati
 	set->harvests++;
 	if ( (miss[SPARK_STEP_MISS_FLAG] != 0u) != (harvest->recorded != 0u) )
 		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
-	if ( harvest->recorded == 0u )
-		return(SPARK_STATUS_OK);
+	if ( harvest->recorded == 0u ) return(SPARK_STATUS_OK);
 	status = SparkExpertWorkingSetFirstLayer(set,miss,harvest->entries,&first_layer,&last_layer);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	harvest->first_layer = first_layer;
 	if ( harvest->recorded > ring_capacity )
 		set->harvest_overflow++;
 	if ( harvest->recorded > ring_capacity && last_layer == first_layer )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	for (index=0u; index<harvest->entries; index++)
-	{
+	for (index=0u; index<harvest->entries; index++) {
 		entry = miss[SPARK_STEP_MISS_ENTRIES + index];
-		if ( entry / set->pack_stride != first_layer )
-			continue;
-		if ( entry % set->pack_stride >= set->experts )
-			SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
-		if ( count >= key_capacity )
-			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+		if ( entry / set->pack_stride != first_layer ) continue;
+		if ( entry % set->pack_stride >= set->experts ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
+		if ( count >= key_capacity ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		keys[count++] = entry;
 	}
 	harvest->key_count = SparkExpertWorkingSetUnique(keys,count);

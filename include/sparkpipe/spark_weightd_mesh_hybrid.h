@@ -20,8 +20,7 @@ extern "C" {
 #define SPARK_WEIGHTD_MESH_HYBRID_FLAG_DBREC_IN_SHM 1u
 #define SPARK_WEIGHTD_MESH_HYBRID_FLAG_BF_UNIQUE 2u
 
-typedef struct SparkWeightdMeshHybridPeer
-{
+typedef struct SparkWeightdMeshHybridPeer {
     uint32_t sq_shm_off;
     uint32_t dbrec_shm_off;
     uint32_t sq_depth;
@@ -40,8 +39,7 @@ typedef struct SparkWeightdMeshHybridPeer
     uint32_t pad1;
 } SparkWeightdMeshHybridPeer;
 
-typedef struct SparkWeightdMeshHybridTrigger
-{
+typedef struct SparkWeightdMeshHybridTrigger {
     uint64_t seq;
     uint64_t meta;
     uint64_t slot;
@@ -49,8 +47,7 @@ typedef struct SparkWeightdMeshHybridTrigger
     uint64_t pad[4];
 } SparkWeightdMeshHybridTrigger;
 
-typedef struct SparkWeightdMeshHybridCtrl
-{
+typedef struct SparkWeightdMeshHybridCtrl {
     uint64_t magic;
     uint32_t version;
     uint32_t flags;
@@ -95,17 +92,12 @@ typedef struct SparkWeightdMeshHybridCtrl
 #define SparkWeightdMeshHybridMetaNumBb(meta) ((uint32_t)(((uint64_t)(meta) >> 24u) & 0xffu))
 #define SparkWeightdMeshHybridMetaGrantGen(meta) ((uint32_t)((uint64_t)(meta) >> 32u))
 
-static_assert(sizeof(SparkWeightdMeshHybridPeer) == 64u,
-    "hybrid peer descriptor fits one cache line");
-static_assert(sizeof(SparkWeightdMeshHybridTrigger) == 64u,
-    "hybrid trigger occupies one cache line");
+static_assert(sizeof(SparkWeightdMeshHybridPeer) == 64u, "hybrid peer descriptor fits one cache line");
+static_assert(sizeof(SparkWeightdMeshHybridTrigger) == 64u, "hybrid trigger occupies one cache line");
 static_assert(offsetof(SparkWeightdMeshHybridCtrl,cpu_mode) == 256u &&
-    offsetof(SparkWeightdMeshHybridCtrl,gpu_busy) == 320u &&
-    offsetof(SparkWeightdMeshHybridCtrl,trigger) == 384u &&
-    offsetof(SparkWeightdMeshHybridCtrl,gpu_pi) == 512u &&
-    offsetof(SparkWeightdMeshHybridCtrl,cpu_sq_limit) == 640u &&
-    offsetof(SparkWeightdMeshHybridCtrl,peers) == 768u &&
-    offsetof(SparkWeightdMeshHybridCtrl,cpu_issued_seq) == 1792u &&
+    offsetof(SparkWeightdMeshHybridCtrl,gpu_busy) == 320u && offsetof(SparkWeightdMeshHybridCtrl,trigger) == 384u &&
+    offsetof(SparkWeightdMeshHybridCtrl,gpu_pi) == 512u && offsetof(SparkWeightdMeshHybridCtrl,cpu_sq_limit) == 640u &&
+    offsetof(SparkWeightdMeshHybridCtrl,peers) == 768u && offsetof(SparkWeightdMeshHybridCtrl,cpu_issued_seq) == 1792u &&
     sizeof(SparkWeightdMeshHybridCtrl) == 1856u,
     "hybrid control block keeps CPU, GPU, trigger, credit, and peer lines isolated");
 

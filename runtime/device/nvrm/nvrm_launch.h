@@ -20,15 +20,13 @@ extern "C" {
 #define SPARK_NVRM_PROGRAM_LATCH_FIRST 0x80000000u
 #define SPARK_NVRM_LAUNCH_WORDS 4u
 
-typedef struct SparkNvrmProgram
-{
+typedef struct SparkNvrmProgram {
 	SparkNvrmCubin cubin;
 	SparkNvrmManifest manifest;
 	SparkNvrmMemory code;
 } SparkNvrmProgram;
 
-typedef struct SparkNvrmQmdCache
-{
+typedef struct SparkNvrmQmdCache {
 	SparkNvrmQmd template_qmd;
 	uint32_t block[3];
 	uint32_t cluster[3];
@@ -38,8 +36,7 @@ typedef struct SparkNvrmQmdCache
 	uint32_t state;
 } SparkNvrmQmdCache;
 
-typedef struct SparkNvrmLaunchRequest
-{
+typedef struct SparkNvrmLaunchRequest {
 	const SparkNvrmCubinKernel *kernel;
 	uint32_t grid[3];
 	uint32_t block[3];

@@ -112,8 +112,7 @@ extern "C" {
 
 typedef struct SparkHiddenTransportSession SparkHiddenTransportSession;
 
-typedef struct SparkHiddenTransportEndpoint
-{
+typedef struct SparkHiddenTransportEndpoint {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t capability_flags;
@@ -135,8 +134,7 @@ typedef struct SparkHiddenTransportEndpoint
     uint64_t route_identifier;
 } SparkHiddenTransportEndpoint;
 
-typedef struct SparkHiddenTransportPacket
-{
+typedef struct SparkHiddenTransportPacket {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t flags;
@@ -152,8 +150,7 @@ typedef struct SparkHiddenTransportPacket
     uint32_t sideband_bytes_per_sequence;
 } SparkHiddenTransportPacket;
 
-typedef struct SparkHiddenTransportCompletion
-{
+typedef struct SparkHiddenTransportCompletion {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     SparkStatus status;
@@ -164,8 +161,7 @@ typedef struct SparkHiddenTransportCompletion
     uint64_t service_time_ns;
 } SparkHiddenTransportCompletion;
 
-typedef struct SparkHiddenTransportCompletionQueue
-{
+typedef struct SparkHiddenTransportCompletionQueue {
     SparkHiddenTransportCompletion
         entries[SPARK_HIDDEN_TRANSPORT_COMPLETION_QUEUE_DEPTH];
     uint32_t head;
@@ -174,8 +170,7 @@ typedef struct SparkHiddenTransportCompletionQueue
     uint64_t dropped_count;
 } SparkHiddenTransportCompletionQueue;
 
-typedef struct SparkHiddenTransportPersistentRingStatistics
-{
+typedef struct SparkHiddenTransportPersistentRingStatistics {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint64_t send_count;
@@ -186,98 +181,52 @@ typedef struct SparkHiddenTransportPersistentRingStatistics
     uint32_t queue_depth;
 } SparkHiddenTransportPersistentRingStatistics;
 
-typedef struct SparkHiddenTransportPollDescriptor
-{
+typedef struct SparkHiddenTransportPollDescriptor {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     int32_t fd;
     uint32_t events;
 } SparkHiddenTransportPollDescriptor;
 
-typedef SparkStatus (*SparkHiddenTransportRegisterPersistentReceiveFunction)(
-    void *transport_state,
-    uint32_t credit_index,
-    SparkHiddenTransportPacket *packet_template);
-typedef SparkStatus (*SparkHiddenTransportPersistentRemoteCreditReadyFunction)(
-    void *transport_state,
+typedef SparkStatus (*SparkHiddenTransportRegisterPersistentReceiveFunction)(void *transport_state,
+    uint32_t credit_index, SparkHiddenTransportPacket *packet_template);
+typedef SparkStatus (*SparkHiddenTransportPersistentRemoteCreditReadyFunction)(void *transport_state,
     uint32_t credit_index);
-typedef SparkStatus (*SparkHiddenTransportReservePersistentSendFunction)(
-    void *transport_state,
-    uint32_t credit_index,
-    uint64_t generation,
-    const SparkHiddenTransportPacket *packet);
-typedef SparkStatus (*SparkHiddenTransportCancelPersistentSendFunction)(
-    void *transport_state,
-    uint32_t credit_index,
-    uint64_t generation);
-typedef SparkStatus (*SparkHiddenTransportActivatePersistentReceiveFunction)(
-    void *transport_state,
-    uint32_t credit_index,
-    uint64_t generation,
-    SparkHiddenTransportPacket *packet);
-typedef SparkStatus (*SparkHiddenTransportCancelPersistentReceiveFunction)(
-    void *transport_state,
-    uint32_t credit_index,
-    uint64_t generation);
-typedef SparkStatus (*SparkHiddenTransportSendPersistentFunction)(
-    void *transport_state,
-    uint32_t credit_index,
-    uint64_t generation,
-    const SparkHiddenTransportPacket *packet);
-typedef SparkStatus (*SparkHiddenTransportReleasePersistentReceiveFunction)(
-    void *transport_state,
-    uint32_t credit_index,
-    uint64_t generation,
-    void *consumer_cuda_stream);
+typedef SparkStatus (*SparkHiddenTransportReservePersistentSendFunction)(void *transport_state,
+    uint32_t credit_index, uint64_t generation, const SparkHiddenTransportPacket *packet);
+typedef SparkStatus (*SparkHiddenTransportCancelPersistentSendFunction)(void *transport_state,
+    uint32_t credit_index, uint64_t generation);
+typedef SparkStatus (*SparkHiddenTransportActivatePersistentReceiveFunction)(void *transport_state,
+    uint32_t credit_index, uint64_t generation, SparkHiddenTransportPacket *packet);
+typedef SparkStatus (*SparkHiddenTransportCancelPersistentReceiveFunction)(void *transport_state,
+    uint32_t credit_index, uint64_t generation);
+typedef SparkStatus (*SparkHiddenTransportSendPersistentFunction)(void *transport_state,
+    uint32_t credit_index, uint64_t generation, const SparkHiddenTransportPacket *packet);
+typedef SparkStatus (*SparkHiddenTransportReleasePersistentReceiveFunction)(void *transport_state,
+    uint32_t credit_index, uint64_t generation, void *consumer_cuda_stream);
 
-typedef SparkStatus (*SparkHiddenTransportInitializeFunction)(
-    const SparkHiddenTransportEndpoint *endpoint,
+typedef SparkStatus (*SparkHiddenTransportInitializeFunction)(const SparkHiddenTransportEndpoint *endpoint,
     void **transport_state);
 typedef void (*SparkHiddenTransportDestroyFunction)(void *transport_state);
-typedef SparkStatus (*SparkHiddenTransportPostReceiveFunction)(
-    void *transport_state,
-    SparkHiddenTransportPacket *packet);
-typedef SparkStatus (*SparkHiddenTransportSendFunction)(
-    void *transport_state,
-    const SparkHiddenTransportPacket *packet);
-typedef SparkStatus (*SparkHiddenTransportPollFunction)(
-    void *transport_state,
-    SparkHiddenTransportCompletion *completion);
-typedef SparkStatus (*SparkHiddenTransportPostReceiveBatchFunction)(
-    void *transport_state,
-    SparkHiddenTransportPacket *packets,
-    uint32_t packet_count);
-typedef SparkStatus (*SparkHiddenTransportSendBatchFunction)(
-    void *transport_state,
-    const SparkHiddenTransportPacket *packets,
-    uint32_t packet_count);
-typedef SparkStatus (*SparkHiddenTransportGetPollDescriptorsFunction)(
-    void *transport_state,
-    SparkHiddenTransportPollDescriptor *descriptors,
-    uint32_t descriptor_capacity,
-    uint32_t *descriptor_count_out);
+typedef SparkStatus (*SparkHiddenTransportPostReceiveFunction)(void *transport_state, SparkHiddenTransportPacket *packet);
+typedef SparkStatus (*SparkHiddenTransportSendFunction)(void *transport_state, const SparkHiddenTransportPacket *packet);
+typedef SparkStatus (*SparkHiddenTransportPollFunction)(void *transport_state, SparkHiddenTransportCompletion *completion);
+typedef SparkStatus (*SparkHiddenTransportPostReceiveBatchFunction)(void *transport_state,
+    SparkHiddenTransportPacket *packets, uint32_t packet_count);
+typedef SparkStatus (*SparkHiddenTransportSendBatchFunction)(void *transport_state,
+    const SparkHiddenTransportPacket *packets, uint32_t packet_count);
+typedef SparkStatus (*SparkHiddenTransportGetPollDescriptorsFunction)(void *transport_state,
+    SparkHiddenTransportPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count_out);
 
-typedef SparkStatus (*SparkHiddenTransportSendFixedFunction)(
-    void *transport_state,
-    const void *local_buffer,
-    uint64_t bytes,
-    uint64_t remote_offset,
-    uint32_t sequence);
-typedef SparkStatus (*SparkHiddenTransportSetFixedRemoteFunction)(
-    void *transport_state,
-    uint64_t remote_address,
-    uint64_t remote_bytes,
-    uint32_t remote_rkey);
-typedef SparkStatus (*SparkHiddenTransportSetFixedLocalFunction)(
-    void *transport_state,
-    void *local_buffer,
-    uint64_t local_bytes);
-typedef SparkStatus (*SparkHiddenTransportCancelFunction)(
-    void *transport_state,
-    const SparkHiddenTransportPacket *packet);
+typedef SparkStatus (*SparkHiddenTransportSendFixedFunction)(void *transport_state,
+    const void *local_buffer, uint64_t bytes, uint64_t remote_offset, uint32_t sequence);
+typedef SparkStatus (*SparkHiddenTransportSetFixedRemoteFunction)(void *transport_state,
+    uint64_t remote_address, uint64_t remote_bytes, uint32_t remote_rkey);
+typedef SparkStatus (*SparkHiddenTransportSetFixedLocalFunction)(void *transport_state,
+    void *local_buffer, uint64_t local_bytes);
+typedef SparkStatus (*SparkHiddenTransportCancelFunction)(void *transport_state, const SparkHiddenTransportPacket *packet);
 
-typedef struct SparkHiddenTransportInterface
-{
+typedef struct SparkHiddenTransportInterface {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t capability_flags;
@@ -311,145 +260,57 @@ typedef struct SparkHiddenTransportInterface
     SparkHiddenTransportCancelFunction cancel;
 } SparkHiddenTransportInterface;
 
-typedef const SparkHiddenTransportInterface *(*SparkHiddenTransportGetInterfaceFunction)(
-    void);
+typedef const SparkHiddenTransportInterface *(*SparkHiddenTransportGetInterfaceFunction)(void);
 
-typedef struct SparkHiddenTransportDynamicLibrary
-{
+typedef struct SparkHiddenTransportDynamicLibrary {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     void *dynamic_library;
     SparkHiddenTransportInterface transport_interface;
 } SparkHiddenTransportDynamicLibrary;
 
-SparkStatus SparkHiddenTransportValidateEndpoint(
-    const SparkHiddenTransportEndpoint *endpoint);
-SparkStatus SparkHiddenTransportConfigureEndpointOpenTimeout(
-    SparkHiddenTransportEndpoint *endpoint,
+SparkStatus SparkHiddenTransportValidateEndpoint(const SparkHiddenTransportEndpoint *endpoint);
+SparkStatus SparkHiddenTransportConfigureEndpointOpenTimeout(SparkHiddenTransportEndpoint *endpoint,
     uint32_t timeout_milli);
-SparkStatus SparkHiddenTransportValidatePacket(
-    const SparkHiddenTransportEndpoint *endpoint,
+SparkStatus SparkHiddenTransportValidatePacket(const SparkHiddenTransportEndpoint *endpoint,
     const SparkHiddenTransportPacket *packet);
-SparkStatus SparkHiddenTransportValidatePacketBatch(
-    const SparkHiddenTransportEndpoint *endpoint,
-    const SparkHiddenTransportPacket *packets,
-    uint32_t packet_count);
-SparkStatus SparkHiddenTransportValidateInterface(
-    const SparkHiddenTransportInterface *transport_interface,
+SparkStatus SparkHiddenTransportValidatePacketBatch(const SparkHiddenTransportEndpoint *endpoint,
+    const SparkHiddenTransportPacket *packets, uint32_t packet_count);
+SparkStatus SparkHiddenTransportValidateInterface(const SparkHiddenTransportInterface *transport_interface,
     uint32_t required_capability_flags);
-SparkStatus SparkHiddenTransportLoadInterfaceFromSharedObject(
-    const char *shared_object_path,
-    uint32_t required_capability_flags,
-    SparkHiddenTransportDynamicLibrary *library);
-void SparkHiddenTransportUnloadInterface(
-    SparkHiddenTransportDynamicLibrary *library);
+SparkStatus SparkHiddenTransportLoadInterfaceFromSharedObject(const char *shared_object_path,
+    uint32_t required_capability_flags, SparkHiddenTransportDynamicLibrary *library);
+void SparkHiddenTransportUnloadInterface(SparkHiddenTransportDynamicLibrary *library);
 
-SparkStatus SparkHiddenTransportOpen(
-    const SparkHiddenTransportEndpoint *endpoint,
-    const SparkHiddenTransportInterface *transport_interface,
-    uint32_t required_capability_flags,
+SparkStatus SparkHiddenTransportOpen(const SparkHiddenTransportEndpoint *endpoint,
+    const SparkHiddenTransportInterface *transport_interface, uint32_t required_capability_flags,
     SparkHiddenTransportSession **session_out);
 void SparkHiddenTransportClose(SparkHiddenTransportSession *session);
-SparkStatus SparkHiddenTransportPostReceive(
-    SparkHiddenTransportSession *session,
-    SparkHiddenTransportPacket *packet);
-SparkStatus SparkHiddenTransportSend(
-    SparkHiddenTransportSession *session,
-    const SparkHiddenTransportPacket *packet);
-SparkStatus SparkHiddenTransportCancel(
-    SparkHiddenTransportSession *session,
-    const SparkHiddenTransportPacket *packet);
-SparkStatus SparkHiddenTransportPostReceiveBatch(
-    SparkHiddenTransportSession *session,
-    SparkHiddenTransportPacket *packets,
-    uint32_t packet_count);
-SparkStatus SparkHiddenTransportSendBatch(
-    SparkHiddenTransportSession *session,
-    const SparkHiddenTransportPacket *packets,
-    uint32_t packet_count);
-SparkStatus SparkHiddenTransportPoll(
-    SparkHiddenTransportSession *session,
-    SparkHiddenTransportCompletion *completion);
-SparkStatus SparkHiddenTransportGetPollDescriptors(
-    SparkHiddenTransportSession *session,
-    SparkHiddenTransportPollDescriptor *descriptors,
-    uint32_t descriptor_capacity,
-    uint32_t *descriptor_count_out);
-SparkStatus SparkHiddenTransportRegisterPersistentReceive(
-    SparkHiddenTransportSession *session,
-    uint32_t credit_index,
-    SparkHiddenTransportPacket *packet_template);
-SparkStatus SparkHiddenTransportPersistentRemoteCreditReady(
-    SparkHiddenTransportSession *session,
-    uint32_t credit_index);
-SparkStatus SparkHiddenTransportSetFixedLocal(
-    SparkHiddenTransportSession *session,
-    void *local_buffer,
-    uint64_t local_bytes);
-SparkStatus SparkHiddenTransportSendFixed(
-    SparkHiddenTransportSession *session,
-    const void *local_buffer,
-    uint64_t bytes,
-    uint64_t remote_offset,
-    uint32_t sequence);
-SparkStatus SparkHiddenTransportReservePersistentSend(
-    SparkHiddenTransportSession *session,
-    uint32_t credit_index,
-    uint64_t generation,
-    const SparkHiddenTransportPacket *packet);
-SparkStatus SparkHiddenTransportCancelPersistentSend(
-    SparkHiddenTransportSession *session,
-    uint32_t credit_index,
-    uint64_t generation);
-SparkStatus SparkHiddenTransportActivatePersistentReceive(
-    SparkHiddenTransportSession *session,
-    uint32_t credit_index,
-    uint64_t generation,
-    SparkHiddenTransportPacket *packet);
-SparkStatus SparkHiddenTransportCancelPersistentReceive(
-    SparkHiddenTransportSession *session,
-    uint32_t credit_index,
-    uint64_t generation);
-SparkStatus SparkHiddenTransportSendPersistent(
-    SparkHiddenTransportSession *session,
-    uint32_t credit_index,
-    uint64_t generation,
-    const SparkHiddenTransportPacket *packet);
-SparkStatus SparkHiddenTransportReleasePersistentReceive(
-    SparkHiddenTransportSession *session,
-    uint32_t credit_index,
-    uint64_t generation,
-    void *consumer_cuda_stream);
-void SparkHiddenTransportCompletionQueueInitialize(
-    SparkHiddenTransportCompletionQueue *queue);
-uint32_t SparkHiddenTransportCompletionQueueIsFull(
-    const SparkHiddenTransportCompletionQueue *queue);
-SparkStatus SparkHiddenTransportCompletionQueuePush(
-    SparkHiddenTransportCompletionQueue *queue,
+SparkStatus SparkHiddenTransportPostReceive(SparkHiddenTransportSession *session, SparkHiddenTransportPacket *packet);
+SparkStatus SparkHiddenTransportSend(SparkHiddenTransportSession *session, const SparkHiddenTransportPacket *packet);
+SparkStatus SparkHiddenTransportCancel(SparkHiddenTransportSession *session, const SparkHiddenTransportPacket *packet);
+SparkStatus SparkHiddenTransportPostReceiveBatch(SparkHiddenTransportSession *session,
+    SparkHiddenTransportPacket *packets, uint32_t packet_count);
+SparkStatus SparkHiddenTransportSendBatch(SparkHiddenTransportSession *session,
+    const SparkHiddenTransportPacket *packets, uint32_t packet_count);
+SparkStatus SparkHiddenTransportPoll(SparkHiddenTransportSession *session, SparkHiddenTransportCompletion *completion);
+SparkStatus SparkHiddenTransportGetPollDescriptors(SparkHiddenTransportSession *session,
+    SparkHiddenTransportPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count_out);
+void SparkHiddenTransportCompletionQueueInitialize(SparkHiddenTransportCompletionQueue *queue);
+uint32_t SparkHiddenTransportCompletionQueueIsFull(const SparkHiddenTransportCompletionQueue *queue);
+SparkStatus SparkHiddenTransportCompletionQueuePush(SparkHiddenTransportCompletionQueue *queue,
     const SparkHiddenTransportCompletion *completion);
-SparkStatus SparkHiddenTransportCompletionQueuePushPacket(
-    SparkHiddenTransportCompletionQueue *queue,
-    const SparkHiddenTransportPacket *packet,
-    SparkStatus status,
-    uint64_t service_time_ns);
-SparkStatus SparkHiddenTransportCompletionQueuePop(
-    SparkHiddenTransportCompletionQueue *queue,
+SparkStatus SparkHiddenTransportCompletionQueuePushPacket(SparkHiddenTransportCompletionQueue *queue,
+    const SparkHiddenTransportPacket *packet, SparkStatus status, uint64_t service_time_ns);
+SparkStatus SparkHiddenTransportCompletionQueuePop(SparkHiddenTransportCompletionQueue *queue,
     SparkHiddenTransportCompletion *completion);
-SparkStatus SparkHiddenTransportPersistentRingGetInterface(
-    SparkHiddenTransportInterface *transport_interface);
-SparkStatus SparkHiddenTransportPersistentRingGetStatistics(
-    SparkHiddenTransportSession *session,
+SparkStatus SparkHiddenTransportPersistentRingGetInterface(SparkHiddenTransportInterface *transport_interface);
+SparkStatus SparkHiddenTransportPersistentRingGetStatistics(SparkHiddenTransportSession *session,
     SparkHiddenTransportPersistentRingStatistics *statistics);
-void SparkHiddenTransportInitializeSparkHostRdmaEndpoint(
-    SparkHiddenTransportEndpoint *endpoint,
-    uint32_t hidden_dimension,
-    uint32_t max_active_sequence_count,
-    uint64_t validated_latency_ns,
-    const char *route_name);
-SparkStatus SparkHiddenTransportValidateSparkHostRdmaEndpoint(
-    const SparkHiddenTransportEndpoint *endpoint);
-SparkStatus SparkHiddenTransportSparkHostRdmaVerbsPreflight(
-    const SparkHiddenTransportEndpoint *endpoint,
+void SparkHiddenTransportInitializeSparkHostRdmaEndpoint(SparkHiddenTransportEndpoint *endpoint,
+    uint32_t hidden_dimension, uint32_t max_active_sequence_count, uint64_t validated_latency_ns, const char *route_name);
+SparkStatus SparkHiddenTransportValidateSparkHostRdmaEndpoint(const SparkHiddenTransportEndpoint *endpoint);
+SparkStatus SparkHiddenTransportSparkHostRdmaVerbsPreflight(const SparkHiddenTransportEndpoint *endpoint,
     const char *infiniband_sysfs_path);
 
 #ifdef __cplusplus

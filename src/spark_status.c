@@ -2,8 +2,7 @@
 
 const char *SparkStatusToString(SparkStatus status)
 {
-    switch (status)
-    {
+    switch (status) {
         case SPARK_STATUS_OK:
         {
             return "ok";

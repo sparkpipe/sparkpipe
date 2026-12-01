@@ -49,8 +49,7 @@ extern "C" {
      SPARK_HARDWARE_TRANSPORT_RESULT_FLAG_EXACT_PRODUCTION_TRANSPORT | \
      SPARK_HARDWARE_TRANSPORT_RESULT_FLAG_REAL_TCP_PATH)
 
-typedef struct SparkHardwareTransportProbeRequest
-{
+typedef struct SparkHardwareTransportProbeRequest {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t iterations;
@@ -70,8 +69,7 @@ typedef struct SparkHardwareTransportProbeRequest
     char topology[SPARK_HARDWARE_TRANSPORT_PROBE_MAX_IDENTIFIER_BYTES];
 } SparkHardwareTransportProbeRequest;
 
-typedef struct SparkHardwareTransportProbeResult
-{
+typedef struct SparkHardwareTransportProbeResult {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     SparkStatus status;
@@ -105,12 +103,10 @@ typedef struct SparkHardwareTransportProbeResult
     uint32_t reserved_u32[6];
 } SparkHardwareTransportProbeResult;
 
-typedef SparkStatus (*SparkHardwareTransportProbeRunFunction)(
-    const SparkHardwareTransportProbeRequest *request,
+typedef SparkStatus (*SparkHardwareTransportProbeRunFunction)(const SparkHardwareTransportProbeRequest *request,
     SparkHardwareTransportProbeResult *result);
 
-typedef struct SparkHardwareTransportProbeInterface
-{
+typedef struct SparkHardwareTransportProbeInterface {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t capability_flags;
@@ -121,8 +117,7 @@ typedef struct SparkHardwareTransportProbeInterface
     uint64_t reserved_u64[4];
 } SparkHardwareTransportProbeInterface;
 
-typedef const SparkHardwareTransportProbeInterface *
-    (*SparkHardwareTransportProbeGetInterfaceFunction)(void);
+typedef const SparkHardwareTransportProbeInterface * (*SparkHardwareTransportProbeGetInterfaceFunction)(void);
 
 #ifdef __cplusplus
 }

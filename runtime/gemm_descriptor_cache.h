@@ -1,6 +1,5 @@
 #pragma once
 
-
 #include "runtime/tensor_map.h"
 #include <mutex>
 #include <stdint.h>
@@ -9,8 +8,7 @@
 #define LM_GEMM_DESCRIPTOR_CACHE_SETS 1024u
 #define LM_GEMM_DESCRIPTOR_CACHE_WAYS 4u
 
-typedef struct LmGemmDescriptorSlot
-{
+typedef struct LmGemmDescriptorSlot {
 	uint64_t last_used;
 	uint32_t valid;
 	LmTensorMapRequest key;
@@ -18,8 +16,7 @@ typedef struct LmGemmDescriptorSlot
 }
 LmGemmDescriptorSlot;
 
-typedef struct LmGemmDescriptorCache
-{
+typedef struct LmGemmDescriptorCache {
 	std::mutex mutex;
 	LmGemmDescriptorSlot
 	    slots[LM_GEMM_DESCRIPTOR_CACHE_SETS][LM_GEMM_DESCRIPTOR_CACHE_WAYS];
@@ -27,9 +24,7 @@ typedef struct LmGemmDescriptorCache
 }
 LmGemmDescriptorCache;
 
-typedef int32_t (*LmGemmDescriptorEncodeFn)(
-	CUtensorMap *map,
-	const LmTensorMapRequest *request);
+typedef int32_t (*LmGemmDescriptorEncodeFn)(CUtensorMap *map, const LmTensorMapRequest *request);
 
 static LmTensorMapRequest LmGemmDescriptorKey(const LmTensorMapRequest *request)
 {
@@ -63,16 +58,12 @@ static uint64_t LmGemmDescriptorKeyHash(const LmTensorMapRequest *key)
 	hash = LmGemmDescriptorKeyMix(key->rows,hash);
 	hash = LmGemmDescriptorKeyMix(key->columns,hash);
 	hash = LmGemmDescriptorKeyMix(key->groups,hash);
-	hash = LmGemmDescriptorKeyMix(
-		((uint64_t)key->box_rows << 32u) | key->box_columns,hash);
+	hash = LmGemmDescriptorKeyMix(((uint64_t)key->box_rows << 32u) | key->box_columns,hash);
 	return(LmGemmDescriptorKeyMix(key->element_bits,hash));
 }
 
-static int32_t LmGemmDescriptorCacheFetch(
-	LmGemmDescriptorCache *cache,
-	const LmTensorMapRequest *request,
-	LmGemmDescriptorEncodeFn encode,
-	CUtensorMap *out)
+static int32_t LmGemmDescriptorCacheFetch(LmGemmDescriptorCache *cache,
+	const LmTensorMapRequest *request, LmGemmDescriptorEncodeFn encode, CUtensorMap *out)
 {
 	LmTensorMapRequest key;
 	LmGemmDescriptorSlot *set;
@@ -81,18 +72,15 @@ static int32_t LmGemmDescriptorCacheFetch(
 	uint32_t way;
 	int32_t status;
 
-	if ( cache == 0 || request == 0 || encode == 0 || out == 0 )
-		return(LM_TM_ENCODE_ERR_NULL);
+	if ( cache == 0 || request == 0 || encode == 0 || out == 0 ) return(LM_TM_ENCODE_ERR_NULL);
 	key = LmGemmDescriptorKey(request);
 	set = cache->slots[
 		LmGemmDescriptorKeyHash(&key) % LM_GEMM_DESCRIPTOR_CACHE_SETS];
 	{
 		std::lock_guard<std::mutex> lock(cache->mutex);
-		for ( way = 0u; way < LM_GEMM_DESCRIPTOR_CACHE_WAYS; way++ )
-		{
+		for ( way = 0u; way < LM_GEMM_DESCRIPTOR_CACHE_WAYS; way++ ) {
 			if ( set[way].valid != 0u
-				&& memcmp(&set[way].key,&key,sizeof(key)) == 0 )
-			{
+				&& memcmp(&set[way].key,&key,sizeof(key)) == 0 ) {
 				memcpy(out,&set[way].map,sizeof(*out));
 				set[way].last_used = ++cache->tick;
 				return(LM_TM_ENCODE_OK);
@@ -100,15 +88,12 @@ static int32_t LmGemmDescriptorCacheFetch(
 		}
 	}
 	status = encode(&encoded,&key);
-	if ( status != LM_TM_ENCODE_OK )
-		return(status);
+	if ( status != LM_TM_ENCODE_OK ) return(status);
 	{
 		std::lock_guard<std::mutex> lock(cache->mutex);
 		victim = &set[0];
-		for ( way = 0u; way < LM_GEMM_DESCRIPTOR_CACHE_WAYS; way++ )
-		{
-			if ( set[way].valid == 0u )
-			{
+		for ( way = 0u; way < LM_GEMM_DESCRIPTOR_CACHE_WAYS; way++ ) {
+			if ( set[way].valid == 0u ) {
 				victim = &set[way];
 				break;
 			}
@@ -124,12 +109,9 @@ static int32_t LmGemmDescriptorCacheFetch(
 	return(LM_TM_ENCODE_OK);
 }
 
-static int32_t LmGemmTensorMapCached(
-	CUtensorMap *map,
-	const LmTensorMapRequest *request)
+static int32_t LmGemmTensorMapCached(CUtensorMap *map, const LmTensorMapRequest *request)
 {
 	static LmGemmDescriptorCache cache;
 
-	return(LmGemmDescriptorCacheFetch(
-		&cache,request,LmTensorMapPrepare,map));
+	return(LmGemmDescriptorCacheFetch(&cache,request,LmTensorMapPrepare,map));
 }

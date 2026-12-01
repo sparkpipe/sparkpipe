@@ -13,16 +13,11 @@ extern "C" {
 #define SPARK_NVRM_CHAIN_LATCH 1u
 #define SPARK_NVRM_CHAIN_QMD 2u
 
-typedef enum SparkNvrmStepKind
-{
-	SPARK_NVRM_STEP_LAUNCH = 1,
-	SPARK_NVRM_STEP_RECORD = 2,
-	SPARK_NVRM_STEP_AWAIT = 3,
-	SPARK_NVRM_STEP_HOST = 4
+typedef enum SparkNvrmStepKind {
+	SPARK_NVRM_STEP_LAUNCH = 1, SPARK_NVRM_STEP_RECORD = 2, SPARK_NVRM_STEP_AWAIT = 3, SPARK_NVRM_STEP_HOST = 4
 } SparkNvrmStepKind;
 
-typedef struct SparkNvrmStep
-{
+typedef struct SparkNvrmStep {
 	SparkNvrmStepKind kind;
 	uint32_t node;
 	uint64_t slot;

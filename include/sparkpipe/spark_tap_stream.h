@@ -20,14 +20,12 @@ extern "C" {
 #define SPARK_TAP_STREAM_MAX_ENTRIES 128u
 #define SPARK_TAP_STREAM_NO_TOKEN 0xffffffffu
 
-typedef struct SparkTapStreamEntry
-{
+typedef struct SparkTapStreamEntry {
 	uint16_t form;
 	uint16_t layer;
 } SparkTapStreamEntry;
 
-typedef struct SparkTapStreamHello
-{
+typedef struct SparkTapStreamHello {
 	uint32_t magic;
 	uint32_t version;
 	uint32_t kind;
@@ -44,8 +42,7 @@ typedef struct SparkTapStreamHello
 	SparkTapStreamEntry entries[SPARK_TAP_STREAM_MAX_ENTRIES];
 } SparkTapStreamHello;
 
-typedef struct SparkTapStreamFrame
-{
+typedef struct SparkTapStreamFrame {
 	uint32_t magic;
 	uint32_t version;
 	uint32_t kind;

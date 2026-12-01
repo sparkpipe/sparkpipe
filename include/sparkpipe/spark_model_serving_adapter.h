@@ -108,10 +108,8 @@ extern "C" {
 
 static inline uint32_t SparkModelServingWorkKindUsesRows(uint32_t work_kind)
 {
-	return work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL ||
-		work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE;
+	return work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL || work_kind == SPARK_MODEL_SERVING_WORK_KIND_DECODE;
 }
-
 
 #define SPARK_MODEL_SERVING_COMPLETION_FLAG_TOKEN_IDS UINT32_C(0x00000001)
 #define SPARK_MODEL_SERVING_COMPLETION_FLAG_MODEL_EXTENSION \
@@ -120,8 +118,7 @@ static inline uint32_t SparkModelServingWorkKindUsesRows(uint32_t work_kind)
 	(SPARK_MODEL_SERVING_COMPLETION_FLAG_TOKEN_IDS | \
 	 SPARK_MODEL_SERVING_COMPLETION_FLAG_MODEL_EXTENSION)
 
-typedef struct SparkModelServingAdapterDescriptor
-{
+typedef struct SparkModelServingAdapterDescriptor {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t capability_flags;
@@ -155,22 +152,19 @@ typedef struct SparkModelServingAdapterDescriptor
 	uint32_t tree_slot_grain;
 } SparkModelServingAdapterDescriptor;
 
-static inline uint32_t SparkModelServingAdapterCompletionTokenCapacity(
-	const SparkModelServingAdapterDescriptor *descriptor)
+static inline uint32_t SparkModelServingAdapterCompletionTokenCapacity(const SparkModelServingAdapterDescriptor *descriptor)
 {
 	return((descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATIVE_VERIFY) != 0u ?
 		SPARK_MODEL_SERVING_ADAPTER_MAX_OUTPUT_TOKEN_COUNT : descriptor->max_output_token_count);
 }
 
-static inline uint32_t SparkModelServingAdapterTokensPerSequenceLimit(
-	const SparkModelServingAdapterDescriptor *descriptor)
+static inline uint32_t SparkModelServingAdapterTokensPerSequenceLimit(const SparkModelServingAdapterDescriptor *descriptor)
 {
 	return((descriptor->capability_flags & SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATIVE_VERIFY) != 0u ?
 		SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE : SPARK_MODEL_SERVING_ADAPTER_MAX_TOKENS_PER_SEQUENCE);
 }
 
-typedef struct SparkModelServingRuntimeLimits
-{
+typedef struct SparkModelServingRuntimeLimits {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t max_inflight_submission_count;
@@ -183,13 +177,11 @@ typedef struct SparkModelServingRuntimeLimits
 	uint32_t reserved[3];
 } SparkModelServingRuntimeLimits;
 
-typedef struct SparkModelServingCacheIdentity
-{
+typedef struct SparkModelServingCacheIdentity {
 	uint8_t sha256[32];
 } SparkModelServingCacheIdentity;
 
-typedef struct SparkModelServingLane
-{
+typedef struct SparkModelServingLane {
 	uint64_t request_id;
 	uint64_t request_generation;
 	uint64_t step_generation;
@@ -210,8 +202,7 @@ typedef struct SparkModelServingLane
 	SparkRowSampling sampling;
 } SparkModelServingLane;
 
-typedef struct SparkModelServingSubmission
-{
+typedef struct SparkModelServingSubmission {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t work_kind;
@@ -283,8 +274,7 @@ static inline uint32_t SparkModelServingSubmissionFrameFlags(const SparkModelSer
 	return(0u);
 }
 
-typedef struct SparkModelServingCompletion
-{
+typedef struct SparkModelServingCompletion {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t status;
@@ -315,12 +305,8 @@ typedef struct SparkModelServingCompletion
 	uint64_t host_staging_bytes;
 } SparkModelServingCompletion;
 
-static inline uint32_t SparkModelServingVerifyKeptRows(
-	const uint32_t *sequence_row_begin,
-	const uint32_t *sequence_row_indices,
-	const uint32_t *output_token_ids,
-	const uint32_t *input_token_ids,
-	uint32_t lane)
+static inline uint32_t SparkModelServingVerifyKeptRows(const uint32_t *sequence_row_begin,
+	const uint32_t *sequence_row_indices, const uint32_t *output_token_ids, const uint32_t *input_token_ids, uint32_t lane)
 {
 	const uint32_t first = sequence_row_begin[lane],count = sequence_row_begin[lane + 1u] - first;
 	uint32_t kept = 1u;
@@ -329,9 +315,7 @@ static inline uint32_t SparkModelServingVerifyKeptRows(
 	return(kept);
 }
 
-static inline uint32_t SparkModelServingCompletionKeptRows(
-	const SparkModelServingCompletion *completion,
-	uint32_t lane)
+static inline uint32_t SparkModelServingCompletionKeptRows(const SparkModelServingCompletion *completion, uint32_t lane)
 {
 	uint32_t kept = 0u,base;
 	if ( (completion->completion_flags & SPARK_MODEL_SERVING_COMPLETION_FLAG_TOKEN_IDS) == 0u || completion->tokens_per_sequence == 0u ||
@@ -342,17 +326,14 @@ static inline uint32_t SparkModelServingCompletionKeptRows(
 	while ( kept < completion->tokens_per_sequence && completion->token_ids[base + kept] != SPARK_MODEL_SERVING_NO_TOKEN )
 		kept++;
 	for (uint32_t row=kept; row<completion->tokens_per_sequence; row++)
-		if ( completion->token_ids[base + row] != SPARK_MODEL_SERVING_NO_TOKEN )
-			return(0u);
+		if ( completion->token_ids[base + row] != SPARK_MODEL_SERVING_NO_TOKEN ) return(0u);
 	return(kept);
 }
 
-typedef void (*SparkModelServingCompletionFunction)(
-	void *completion_context,
+typedef void (*SparkModelServingCompletionFunction)(void *completion_context,
 	const SparkModelServingCompletion *completion);
 typedef void (*SparkModelServingWakeFunction)(void *wake_context);
-typedef struct SparkModelServingAdapterConfiguration
-{
+typedef struct SparkModelServingAdapterConfiguration {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t rank_index;
@@ -375,8 +356,7 @@ typedef struct SparkModelServingAdapterConfiguration
 	void *wake_context;
 } SparkModelServingAdapterConfiguration;
 
-typedef struct SparkModelServingAdapterSnapshot
-{
+typedef struct SparkModelServingAdapterSnapshot {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t active_submission_count;
@@ -395,43 +375,26 @@ typedef struct SparkModelServingAdapterSnapshot
 } SparkModelServingAdapterSnapshot;
 
 typedef SparkStatus (*SparkModelServingAdapterInitializeFunction)(
-	const SparkModelServingAdapterConfiguration *configuration,
-	void **adapter_state);
+	const SparkModelServingAdapterConfiguration *configuration, void **adapter_state);
 typedef void (*SparkModelServingAdapterDestroyFunction)(void *adapter_state);
-typedef SparkStatus (*SparkModelServingAdapterValidateSubmissionFunction)(
-	void *adapter_state,
+typedef SparkStatus (*SparkModelServingAdapterValidateSubmissionFunction)(void *adapter_state,
 	const SparkModelServingSubmission *submission);
-typedef SparkStatus (*SparkModelServingAdapterSubmitFunction)(
-	void *adapter_state,
+typedef SparkStatus (*SparkModelServingAdapterSubmitFunction)(void *adapter_state,
 	const SparkModelServingSubmission *submission);
-typedef SparkStatus (*SparkModelServingAdapterPrefetchFunction)(
-	void *adapter_state,
-	const SparkModelServingSubmission *submissions,
-	uint32_t submission_count);
-typedef SparkStatus (*SparkModelServingAdapterResolvePrefetchFunction)(
-	void *adapter_state,
-	const SparkModelServingSubmission *submission,
-	uint32_t resolution);
-typedef SparkStatus (*SparkModelServingAdapterProgressFunction)(
-	void *adapter_state,
-	uint32_t maximum_step_count);
-typedef SparkStatus (*SparkModelServingAdapterQuiesceFunction)(
-	void *adapter_state,
-	uint64_t deadline_time_ns);
-typedef SparkStatus (*SparkModelServingAdapterSnapshotFunction)(
-	void *adapter_state,
+typedef SparkStatus (*SparkModelServingAdapterPrefetchFunction)(void *adapter_state,
+	const SparkModelServingSubmission *submissions, uint32_t submission_count);
+typedef SparkStatus (*SparkModelServingAdapterResolvePrefetchFunction)(void *adapter_state,
+	const SparkModelServingSubmission *submission, uint32_t resolution);
+typedef SparkStatus (*SparkModelServingAdapterProgressFunction)(void *adapter_state, uint32_t maximum_step_count);
+typedef SparkStatus (*SparkModelServingAdapterQuiesceFunction)(void *adapter_state, uint64_t deadline_time_ns);
+typedef SparkStatus (*SparkModelServingAdapterSnapshotFunction)(void *adapter_state,
 	SparkModelServingAdapterSnapshot *snapshot);
-typedef SparkStatus (*SparkModelServingAdapterResetFunction)(
-	void *adapter_state,
-	uint64_t control_generation);
+typedef SparkStatus (*SparkModelServingAdapterResetFunction)(void *adapter_state, uint64_t control_generation);
 
-typedef SparkStatus (*SparkModelServingAdapterCacheHintFunction)(
-	void *adapter_state,
-	const SparkModelServingCacheIdentity *identity,
-	uint32_t token_count);
+typedef SparkStatus (*SparkModelServingAdapterCacheHintFunction)(void *adapter_state,
+	const SparkModelServingCacheIdentity *identity, uint32_t token_count);
 
-typedef struct SparkModelServingCacheProbe
-{
+typedef struct SparkModelServingCacheProbe {
 	uint32_t held_token_count;
 	uint32_t resident_token_count;
 	uint32_t saved_token_count;
@@ -439,14 +402,10 @@ typedef struct SparkModelServingCacheProbe
 	uint32_t read_token_count;
 } SparkModelServingCacheProbe;
 
-typedef SparkStatus (*SparkModelServingAdapterCacheProbeFunction)(
-	void *adapter_state,
-	const SparkModelServingCacheIdentity *identity,
-	uint32_t token_count,
-	SparkModelServingCacheProbe *probe);
+typedef SparkStatus (*SparkModelServingAdapterCacheProbeFunction)(void *adapter_state,
+	const SparkModelServingCacheIdentity *identity, uint32_t token_count, SparkModelServingCacheProbe *probe);
 
-typedef struct SparkModelServingAdapterInterface
-{
+typedef struct SparkModelServingAdapterInterface {
 	uint32_t abi_version;
 	uint32_t interface_bytes;
 	const SparkModelServingAdapterDescriptor *descriptor;
@@ -464,11 +423,9 @@ typedef struct SparkModelServingAdapterInterface
 	SparkModelServingAdapterCacheProbeFunction cache_probe;
 } SparkModelServingAdapterInterface;
 
-typedef const SparkModelServingAdapterInterface *
-	(*SparkModelServingAdapterGetInterfaceFunction)(void);
+typedef const SparkModelServingAdapterInterface * (*SparkModelServingAdapterGetInterfaceFunction)(void);
 
-typedef struct SparkModelServingAdapterDynamicLibrary
-{
+typedef struct SparkModelServingAdapterDynamicLibrary {
 	void *dynamic_library;
 	SparkModelServingAdapterInterface adapter_interface;
 } SparkModelServingAdapterDynamicLibrary;
@@ -490,78 +447,43 @@ typedef struct SparkModelServingAdapterDynamicLibrary
 #define SPARK_MODEL_SERVING_ADAPTER_INTERFACE_BYTES \
 	((uint32_t)sizeof(SparkModelServingAdapterInterface))
 
-SparkStatus SparkModelServingAdapterValidateDescriptor(
-	const SparkModelServingAdapterDescriptor *descriptor);
-SparkStatus SparkModelServingAdapterValidateRuntimeLimits(
-	const SparkModelServingAdapterDescriptor *descriptor,
+SparkStatus SparkModelServingAdapterValidateDescriptor(const SparkModelServingAdapterDescriptor *descriptor);
+SparkStatus SparkModelServingAdapterValidateRuntimeLimits(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingRuntimeLimits *runtime_limits);
-SparkStatus SparkModelServingAdapterValidateInterface(
-	const SparkModelServingAdapterInterface *adapter_interface,
+SparkStatus SparkModelServingAdapterValidateInterface(const SparkModelServingAdapterInterface *adapter_interface,
 	uint32_t required_capability_flags);
-SparkStatus SparkModelServingAdapterValidateSubmission(
-	const SparkModelServingAdapterDescriptor *descriptor,
+SparkStatus SparkModelServingAdapterValidateSubmission(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingSubmission *submission);
-SparkStatus SparkModelServingAdapterValidateRuntimeSubmission(
-	const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkModelServingRuntimeLimits *runtime_limits,
-	const SparkModelServingSubmission *submission);
+SparkStatus SparkModelServingAdapterValidateRuntimeSubmission(const SparkModelServingAdapterDescriptor *descriptor,
+	const SparkModelServingRuntimeLimits *runtime_limits, const SparkModelServingSubmission *submission);
 SparkStatus SparkModelServingAdapterValidateRuntimeSubmissionPrevalidated(
-	const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkModelServingRuntimeLimits *runtime_limits,
+	const SparkModelServingAdapterDescriptor *descriptor, const SparkModelServingRuntimeLimits *runtime_limits,
 	const SparkModelServingSubmission *submission);
-SparkStatus SparkModelServingAdapterPrepareSubmission(
-	const SparkModelServingAdapterInterface *adapter_interface,
-	void *adapter_state,
-	const SparkModelServingSubmission *submission);
-SparkStatus SparkModelServingAdapterResolvePrefetch(
-	const SparkModelServingAdapterInterface *adapter_interface,
-	void *adapter_state,
-	const SparkModelServingSubmission *submission,
-	uint32_t resolution);
-SparkStatus SparkModelServingAdapterBuildDriverCacheLanes(
-	const SparkModelServingSubmission *submission,
-	SparkModelDriverCacheLane *cache_lanes,
-	uint32_t cache_lane_capacity,
-	uint32_t *cache_lane_count_out);
-SparkStatus SparkModelServingAdapterSelectEmitRows(
-	const SparkModelServingSubmission *submission,
-	uint32_t *emit_row_indices,
-	uint32_t *emit_lane_indices,
-	uint32_t emit_capacity,
-	uint32_t *emit_count_out);
-SparkStatus SparkModelServingAdapterValidateCompletion(
-	const SparkModelServingAdapterDescriptor *descriptor,
+SparkStatus SparkModelServingAdapterPrepareSubmission(const SparkModelServingAdapterInterface *adapter_interface,
+	void *adapter_state, const SparkModelServingSubmission *submission);
+SparkStatus SparkModelServingAdapterResolvePrefetch(const SparkModelServingAdapterInterface *adapter_interface,
+	void *adapter_state, const SparkModelServingSubmission *submission, uint32_t resolution);
+SparkStatus SparkModelServingAdapterBuildDriverCacheLanes(const SparkModelServingSubmission *submission,
+	SparkModelDriverCacheLane *cache_lanes, uint32_t cache_lane_capacity, uint32_t *cache_lane_count_out);
+SparkStatus SparkModelServingAdapterSelectEmitRows(const SparkModelServingSubmission *submission,
+	uint32_t *emit_row_indices, uint32_t *emit_lane_indices, uint32_t emit_capacity, uint32_t *emit_count_out);
+SparkStatus SparkModelServingAdapterValidateCompletion(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkModelServingCompletion *completion);
-SparkStatus SparkModelServingAdapterValidateCompletionResidency(
-	const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkModelDriverResidencyToken *expected_residency,
-	const SparkModelServingCompletion *completion);
-SparkStatus SparkModelServingAdapterValidateStageCompletion(
-	const SparkModelServingAdapterDescriptor *descriptor,
-	uint32_t stage_index,
-	uint32_t work_kind,
-	uint32_t active_sequence_count,
-	uint32_t tokens_per_sequence,
-	const SparkModelDriverResidencyToken *expected_residency,
-	const SparkModelServingCompletion *completion);
+SparkStatus SparkModelServingAdapterValidateCompletionResidency(const SparkModelServingAdapterDescriptor *descriptor,
+	const SparkModelDriverResidencyToken *expected_residency, const SparkModelServingCompletion *completion);
+SparkStatus SparkModelServingAdapterValidateStageCompletion(const SparkModelServingAdapterDescriptor *descriptor,
+	uint32_t stage_index, uint32_t work_kind, uint32_t active_sequence_count, uint32_t tokens_per_sequence,
+	const SparkModelDriverResidencyToken *expected_residency, const SparkModelServingCompletion *completion);
 SparkStatus SparkModelServingAdapterValidateStageCompletionPrevalidated(
-	const SparkModelServingAdapterDescriptor *descriptor,
-	uint32_t stage_index,
-	uint32_t work_kind,
-	uint32_t active_sequence_count,
-	uint32_t tokens_per_sequence,
-	const SparkModelDriverResidencyToken *expected_residency,
+	const SparkModelServingAdapterDescriptor *descriptor, uint32_t stage_index,
+	uint32_t work_kind, uint32_t active_sequence_count,
+	uint32_t tokens_per_sequence, const SparkModelDriverResidencyToken *expected_residency,
 	const SparkModelServingCompletion *completion);
 void SparkModelServingCompletionReset(SparkModelServingCompletion *completion);
-void SparkModelServingCompletionCopy(
-	SparkModelServingCompletion *destination,
-	const SparkModelServingCompletion *source);
-SparkStatus SparkModelServingAdapterLoadInterfaceFromSharedObject(
-	const char *shared_object_path,
-	uint32_t required_capability_flags,
-	SparkModelServingAdapterDynamicLibrary *library);
-void SparkModelServingAdapterUnloadInterface(
-	SparkModelServingAdapterDynamicLibrary *library);
+void SparkModelServingCompletionCopy(SparkModelServingCompletion *destination, const SparkModelServingCompletion *source);
+SparkStatus SparkModelServingAdapterLoadInterfaceFromSharedObject(const char *shared_object_path,
+	uint32_t required_capability_flags, SparkModelServingAdapterDynamicLibrary *library);
+void SparkModelServingAdapterUnloadInterface(SparkModelServingAdapterDynamicLibrary *library);
 
 #ifdef __cplusplus
 }

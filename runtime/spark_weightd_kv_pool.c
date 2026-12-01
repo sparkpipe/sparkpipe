@@ -16,8 +16,7 @@
 SparkStatus SparkWeightdKvPoolGranularity(uint64_t *bytes)
 {
 	uint64_t granularity = 0u;
-	if ( bytes == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( bytes == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*bytes = 0u;
 	if ( SparkWeightdDeviceOpen() != SPARK_STATUS_OK ||
 		SparkDeviceMemoryGranularity(SPARK_DEVICE_GRANULARITY_MINIMUM,&granularity) != SPARK_STATUS_OK || granularity == 0u )
@@ -29,8 +28,7 @@ SparkStatus SparkWeightdKvPoolGranularity(uint64_t *bytes)
 static void SparkWeightdKvPoolUnmapFrom(SparkWeightdKvPoolMapping *mapping,uint32_t first)
 {
 	SparkDeviceAddress base = (SparkDeviceAddress)(uintptr_t)mapping->device_base;
-	while ( mapping->mapped_count > first )
-	{
+	while ( mapping->mapped_count > first ) {
 		mapping->mapped_count--;
 		(void)SparkDeviceMemoryUnmap(base + mapping->chunk_offsets[mapping->mapped_count],mapping->chunk_bytes);
 		(void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(mapping->chunk_handles[mapping->mapped_count]));
@@ -40,8 +38,7 @@ static void SparkWeightdKvPoolUnmapFrom(SparkWeightdKvPoolMapping *mapping,uint3
 
 void SparkWeightdKvPoolUnmap(SparkWeightdKvPoolMapping *mapping)
 {
-	if ( mapping == 0 )
-		return;
+	if ( mapping == 0 ) return;
 	if ( mapping->chunk_handles != 0 && mapping->chunk_offsets != 0 )
 		SparkWeightdKvPoolUnmapFrom(mapping,0u);
 	if ( mapping->device_base != 0 && mapping->external_reservation == 0u )
@@ -62,25 +59,19 @@ static SparkStatus SparkWeightdKvMapChunks(SparkWeightdClient *client,uint64_t g
 	uint32_t batch,index;
 	SparkStatus status = SparkWeightdDeviceOpen();
 	(void)device;
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
-	while ( status == SPARK_STATUS_OK && *mapped_count < end )
-	{
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	while ( status == SPARK_STATUS_OK && *mapped_count < end ) {
 		batch = end - *mapped_count < SPARK_WEIGHTD_KV_POOL_EXPORT_MAX ? end - *mapped_count : SPARK_WEIGHTD_KV_POOL_EXPORT_MAX;
 		status = SparkWeightdClientKvPoolExport(client,generation,*mapped_count,batch,fds,timeout_nanoseconds);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_RETURN(status);
-		for (index=0u; index<batch; index++)
-		{
+		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+		for (index=0u; index<batch; index++) {
 			SparkDeviceMemoryHandle handle = 0u;
 			if ( status == SPARK_STATUS_OK && SparkDeviceMemoryImport(&handle,fds[index],"weightd kv pool") != SPARK_STATUS_OK )
 				status = SPARK_STATUS_IO_ERROR;
 			(void)close(fds[index]);
-			if ( status != SPARK_STATUS_OK )
-				continue;
+			if ( status != SPARK_STATUS_OK ) continue;
 			at = (SparkDeviceAddress)device_base + offsets[*mapped_count];
-			if ( SparkDeviceMemoryMap(at,chunk_bytes,handle,0u,SPARK_WEIGHTD_DEVICE_READ_WRITE) != SPARK_STATUS_OK )
-			{
+			if ( SparkDeviceMemoryMap(at,chunk_bytes,handle,0u,SPARK_WEIGHTD_DEVICE_READ_WRITE) != SPARK_STATUS_OK ) {
 				(void)SparkDeviceMemoryRelease(handle);
 				status = SPARK_STATUS_IO_ERROR;
 				continue;
@@ -109,10 +100,8 @@ static SparkStatus SparkWeightdKvPoolAwaitMinimum(const SparkWeightdKvPoolReques
 	if ( mapping->chunk_count < minimum )
 		fprintf(stderr,"%s kv pool waits for its minimum: %u of %llu chunks granted; kv_reserve=%llu kv_committed=%llu; other pools are asked to shrink\n",request->label,
 			mapping->chunk_count,(unsigned long long)minimum,(unsigned long long)mapping->kv_reserve_bytes,(unsigned long long)mapping->kv_committed_bytes);
-	while ( mapping->chunk_count < minimum )
-	{
-		if ( SparkMonotonicNs() >= deadline )
-		{
+	while ( mapping->chunk_count < minimum ) {
+		if ( SparkMonotonicNs() >= deadline ) {
 			fprintf(stderr,"%s kv pool refused: weightd granted %u of the minimum %llu chunks of %llu bytes within %llu ms; kv_reserve=%llu kv_committed=%llu\n",request->label,
 				mapping->chunk_count,(unsigned long long)minimum,(unsigned long long)request->chunk_bytes,(unsigned long long)(timeout_nanoseconds / 1000000ull),
 				(unsigned long long)mapping->kv_reserve_bytes,(unsigned long long)state.kv_committed_bytes);
@@ -122,8 +111,7 @@ static SparkStatus SparkWeightdKvPoolAwaitMinimum(const SparkWeightdKvPoolReques
 		pause.tv_nsec = (long)(SPARK_WEIGHTD_KV_POOL_MINIMUM_POLL_NS < 5000000ull ? SPARK_WEIGHTD_KV_POOL_MINIMUM_POLL_NS : 5000000ull);
 		(void)nanosleep(&pause,0);
 		status = SparkWeightdClientKvPoolResize(mapping->client,mapping->pool_generation,(uint32_t)minimum,&state,timeout_nanoseconds);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_RETURN(status);
+		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		mapping->chunk_count = state.chunk_count;
 		mapping->kv_committed_bytes = state.kv_committed_bytes;
 	}
@@ -139,36 +127,28 @@ static SparkStatus SparkWeightdKvPoolPlace(SparkWeightdKvPoolMapping *mapping,co
 	mapping->chunk_handles = (void **)calloc(grant->chunk_capacity,sizeof(void *));
 	if ( mapping->chunk_offsets == 0 || mapping->chunk_handles == 0 )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	if ( request->device_base != 0 )
-	{
+	if ( request->device_base != 0 ) {
 		limit = request->reservation_bytes;
 		if ( SparkWeightdKvPoolGranularity(&granularity) != SPARK_STATUS_OK || limit < grant->chunk_bytes )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
-	for (index=0u; index<grant->chunk_capacity; index++)
-	{
+	for (index=0u; index<grant->chunk_capacity; index++) {
 		if ( chunk_offsets[index] % granularity != 0u || chunk_offsets[index] > limit - grant->chunk_bytes )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		mapping->chunk_offsets[index] = chunk_offsets[index];
 	}
-	if ( SparkGpuGetDevice(&mapping->device) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	if ( request->device_base != 0 )
-	{
+	if ( SparkGpuGetDevice(&mapping->device) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if ( request->device_base != 0 ) {
 		mapping->device_base = request->device_base;
 		mapping->external_reservation = 1u;
-	}
-	else
-	{
+	} else {
 		if ( SparkWeightdDeviceOpen() != SPARK_STATUS_OK || SparkDeviceAddressReserve(&base,grant->device_bytes,"weightd kv pool") != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		mapping->device_base = (void *)(uintptr_t)base;
 	}
-	if ( grant->metadata_fd >= 0 )
-	{
+	if ( grant->metadata_fd >= 0 ) {
 		void *metadata = mmap(0,(size_t)grant->metadata_bytes,PROT_READ | PROT_WRITE,MAP_SHARED,grant->metadata_fd,0);
-		if ( metadata == MAP_FAILED )
-			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		if ( metadata == MAP_FAILED ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		mapping->metadata = (uint8_t *)metadata;
 		mapping->metadata_bytes = grant->metadata_bytes;
 	}
@@ -184,14 +164,12 @@ SparkStatus SparkWeightdKvPoolMap(const char *socket,const SparkWeightdKvPoolReq
 	memset(mapping,0,sizeof(*mapping));
 	memset(&grant,0,sizeof(grant));
 	grant.metadata_fd = -1;
-	if ( socket == 0 || socket[0] == '\0' )
-	{
+	if ( socket == 0 || socket[0] == '\0' ) {
 		fprintf(stderr,"%s kv pool refused: weightd owns node KV memory and the binding names no weightd socket\n",request->label);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	status = SparkWeightdClientConnect(socket,&mapping->client,0);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		mapping->client = 0;
 		fprintf(stderr,"%s kv pool refused: cannot connect to weightd at %s status=%s\n",request->label,socket,SparkStatusToString(status));
 		SPARK_RETURN(status);
@@ -199,8 +177,7 @@ SparkStatus SparkWeightdKvPoolMap(const char *socket,const SparkWeightdKvPoolReq
 	status = SparkWeightdClientKvPoolAttach(mapping->client,request,&grant,timeout_nanoseconds);
 	mapping->kv_reserve_bytes = grant.kv_reserve_bytes;
 	mapping->kv_committed_bytes = grant.kv_committed_bytes;
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		fprintf(stderr,"%s kv pool refused: weightd attach status=%s bytes=%llu minimum=%llu kv_reserve=%llu kv_committed=%llu\n",request->label,SparkStatusToString(status),
 			(unsigned long long)request->device_bytes,(unsigned long long)request->minimum_bytes,(unsigned long long)grant.kv_reserve_bytes,(unsigned long long)grant.kv_committed_bytes);
 		SparkWeightdKvPoolUnmap(mapping);
@@ -219,8 +196,7 @@ SparkStatus SparkWeightdKvPoolMap(const char *socket,const SparkWeightdKvPoolReq
 		status = SparkWeightdKvPoolAwaitMinimum(request,mapping,timeout_nanoseconds);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkWeightdKvPoolMapRange(mapping,mapping->chunk_count,timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		fprintf(stderr,"%s kv pool refused: mapping the weightd pool failed status=%s mapped=%u of %u chunks\n",request->label,SparkStatusToString(status),mapping->mapped_count,mapping->chunk_count);
 		SparkWeightdKvPoolUnmap(mapping);
 		SPARK_RETURN(status);
@@ -235,8 +211,7 @@ SparkStatus SparkWeightdKvPoolGrow(SparkWeightdKvPoolMapping *mapping,uint32_t t
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(state,0,sizeof(*state));
 	status = SparkWeightdClientKvPoolResize(mapping->client,mapping->pool_generation,target_chunks,state,timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( state->chunk_count < mapping->mapped_count || state->chunk_count > mapping->chunk_capacity )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	mapping->chunk_count = state->chunk_count;
@@ -252,10 +227,8 @@ SparkStatus SparkWeightdKvPoolShrink(SparkWeightdKvPoolMapping *mapping,uint32_t
 	memset(state,0,sizeof(*state));
 	SparkWeightdKvPoolUnmapFrom(mapping,target_chunks);
 	status = SparkWeightdClientKvPoolResize(mapping->client,mapping->pool_generation,target_chunks,state,timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
-	if ( state->chunk_count != target_chunks )
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	if ( state->chunk_count != target_chunks ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	mapping->chunk_count = state->chunk_count;
 	mapping->kv_committed_bytes = state->kv_committed_bytes;
 	return(SPARK_STATUS_OK);
@@ -264,8 +237,7 @@ SparkStatus SparkWeightdKvPoolShrink(SparkWeightdKvPoolMapping *mapping,uint32_t
 SparkStatus SparkWeightdKvPoolStatus(SparkWeightdKvPoolMapping *mapping,SparkWeightdKvPoolState *state,uint64_t timeout_nanoseconds)
 {
 	SparkStatus status;
-	if ( mapping == 0 || state == 0 || mapping->client == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( mapping == 0 || state == 0 || mapping->client == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(state,0,sizeof(*state));
 	status = SparkWeightdClientKvPoolStatus(mapping->client,mapping->pool_generation,state,timeout_nanoseconds);
 	if ( status == SPARK_STATUS_OK )
@@ -276,11 +248,9 @@ SparkStatus SparkWeightdKvPoolStatus(SparkWeightdKvPoolMapping *mapping,SparkWei
 void SparkWeightdKvSharedUnmap(SparkWeightdKvSharedMapping *mapping)
 {
 	SparkDeviceAddress base;
-	if ( mapping == 0 )
-		return;
+	if ( mapping == 0 ) return;
 	base = (SparkDeviceAddress)(uintptr_t)mapping->device_base;
-	while ( mapping->chunk_handles != 0 && mapping->chunk_offsets != 0 && mapping->mapped_count != 0u )
-	{
+	while ( mapping->chunk_handles != 0 && mapping->chunk_offsets != 0 && mapping->mapped_count != 0u ) {
 		mapping->mapped_count--;
 		(void)SparkDeviceMemoryUnmap(base + mapping->chunk_offsets[mapping->mapped_count],mapping->chunk_bytes);
 		(void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(mapping->chunk_handles[mapping->mapped_count]));
@@ -303,21 +273,18 @@ SparkStatus SparkWeightdKvSharedAttach(const char *socket,const SparkWeightdKvSh
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(mapping,0,sizeof(*mapping));
 	status = SparkWeightdClientConnect(socket,&mapping->client,0);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		mapping->client = 0;
 		SPARK_RETURN(status);
 	}
 	status = SparkWeightdClientKvSharedAttach(mapping->client,request,&grant,timeout_nanoseconds);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkWeightdKvSharedUnmap(mapping);
 		return(status);
 	}
 	metadata = mmap(0,(size_t)grant.metadata_bytes,PROT_READ | PROT_WRITE,MAP_SHARED,grant.metadata_fd,0);
 	(void)close(grant.metadata_fd);
-	if ( metadata == MAP_FAILED )
-	{
+	if ( metadata == MAP_FAILED ) {
 		SparkWeightdKvSharedUnmap(mapping);
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
@@ -342,8 +309,7 @@ SparkStatus SparkWeightdKvSharedMapChunks(SparkWeightdKvSharedMapping *mapping,v
 	if ( mapping->chunk_offsets == 0 || mapping->chunk_handles == 0 )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memcpy(mapping->chunk_offsets,chunk_offsets,(size_t)mapping->chunk_count * sizeof(uint64_t));
-	if ( SparkGpuGetDevice(&mapping->device) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if ( SparkGpuGetDevice(&mapping->device) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	mapping->device_base = device_base;
 	return(SparkWeightdKvMapChunks(mapping->client,mapping->pool_generation,(uintptr_t)device_base,mapping->chunk_offsets,mapping->chunk_handles,mapping->chunk_bytes,
 		mapping->device,&mapping->mapped_count,mapping->chunk_count,timeout_nanoseconds));
@@ -352,8 +318,7 @@ SparkStatus SparkWeightdKvSharedMapChunks(SparkWeightdKvSharedMapping *mapping,v
 SparkStatus SparkWeightdKvReserveAddress(uint64_t bytes,void **base_out)
 {
 	SparkDeviceAddress base = 0u;
-	if ( base_out == 0 || bytes == 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( base_out == 0 || bytes == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*base_out = 0;
 	if ( SparkWeightdDeviceOpen() != SPARK_STATUS_OK || SparkDeviceAddressReserve(&base,bytes,"weightd kv reservation") != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);

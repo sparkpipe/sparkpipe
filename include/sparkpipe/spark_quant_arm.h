@@ -19,8 +19,7 @@ extern "C" {
 #define SPARK_QUANT_ARM_CANONICAL_BYTES 32768u
 #define SPARK_QUANT_ARM_KV_TEXT_BYTES 160u
 
-typedef struct SparkQuantArm
-{
+typedef struct SparkQuantArm {
 	char arm_id[SPARK_QUANT_ARM_ID_BYTES];
 	char model[SPARK_QUANT_ARM_TOKEN_BYTES];
 	char revision[SPARK_QUANT_ARM_TEXT_BYTES];

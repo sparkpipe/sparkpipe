@@ -8,8 +8,7 @@
 extern "C" {
 #endif
 
-typedef struct SparkWeightdLazyPack
-{
+typedef struct SparkWeightdLazyPack {
 	SparkWeightdManifest manifest;
 	SparkWeightdPoolPlan pool;
 	SparkWeightdLazyAttachResult attached;
@@ -32,8 +31,7 @@ SparkStatus SparkWeightdLazyPackSlice(const SparkWeightdLazyPack *pack,uint64_t 
 SparkStatus SparkWeightdLazyPackPrivateSlice(SparkWeightdLazyPack *pack,uint64_t offset,uint64_t bytes,void **pointer);
 typedef SparkStatus (*SparkWeightdManifestCheck)(const SparkWeightdManifest *manifest,void *context);
 
-typedef struct SparkWeightdLazyPackOptions
-{
+typedef struct SparkWeightdLazyPackOptions {
 	uint64_t expert_pool_cap_bytes;
 	uint64_t timeout_nanoseconds;
 	uint32_t read_only;

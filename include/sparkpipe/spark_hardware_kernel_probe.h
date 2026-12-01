@@ -47,8 +47,7 @@ extern "C" {
      SPARK_HARDWARE_KERNEL_PROBE_RESULT_FLAG_PTXAS_RECEIPT_BOUND | \
      SPARK_HARDWARE_KERNEL_PROBE_RESULT_FLAG_REFERENCE_INDEPENDENT)
 
-typedef struct SparkHardwareKernelProbeRequest
-{
+typedef struct SparkHardwareKernelProbeRequest {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t flags;
@@ -64,8 +63,7 @@ typedef struct SparkHardwareKernelProbeRequest
     char route_distribution[SPARK_HARDWARE_KERNEL_PROBE_MAX_IDENTIFIER_BYTES];
 } SparkHardwareKernelProbeRequest;
 
-typedef struct SparkHardwareKernelProbeResult
-{
+typedef struct SparkHardwareKernelProbeResult {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     SparkStatus status;
@@ -97,12 +95,10 @@ typedef struct SparkHardwareKernelProbeResult
     uint32_t reserved_u32[6];
 } SparkHardwareKernelProbeResult;
 
-typedef SparkStatus (*SparkHardwareKernelProbeRunFunction)(
-    const SparkHardwareKernelProbeRequest *request,
+typedef SparkStatus (*SparkHardwareKernelProbeRunFunction)(const SparkHardwareKernelProbeRequest *request,
     SparkHardwareKernelProbeResult *result);
 
-typedef struct SparkHardwareKernelProbeInterface
-{
+typedef struct SparkHardwareKernelProbeInterface {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t capability_flags;
@@ -113,8 +109,7 @@ typedef struct SparkHardwareKernelProbeInterface
     uint64_t reserved_u64[4];
 } SparkHardwareKernelProbeInterface;
 
-typedef const SparkHardwareKernelProbeInterface *
-    (*SparkHardwareKernelProbeGetInterfaceFunction)(void);
+typedef const SparkHardwareKernelProbeInterface * (*SparkHardwareKernelProbeGetInterfaceFunction)(void);
 
 #ifdef __cplusplus
 }

@@ -53,8 +53,7 @@ SparkStatus SparkNvrmWaitValue(const volatile uint64_t *semaphore, uint64_t valu
 	while ( __atomic_load_n(semaphore,__ATOMIC_ACQUIRE) < value && (expired = SparkNvrmWaitPace(&wait,timeout_ns)) == 0 )
 		;
 	SparkNvrmWaitEnd(&wait);
-	if ( expired != 0 )
-	{
+	if ( expired != 0 ) {
 		char text[96];
 		snprintf(text,sizeof(text),"the GPU did not reach %llu (at %llu) in time",(unsigned long long)value,
 			(unsigned long long)__atomic_load_n(semaphore,__ATOMIC_ACQUIRE));
@@ -77,8 +76,7 @@ SparkStatus SparkNvrmWaitFence(const SparkNvrmChannel *channel, uint64_t value, 
 	SparkNvrmWaitEnd(&wait);
 	if ( faulted == 0u && expired != 0 )
 		faulted = SparkNvrmChannelFault(channel,&fault);
-	if ( faulted != 0u )
-	{
+	if ( faulted != 0u ) {
 		char text[128];
 		SparkNvrmFaultText(&fault,text,sizeof(text));
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_IO_ERROR,operation,owner,(int32_t)fault.code,text);
@@ -92,8 +90,7 @@ SparkStatus SparkNvrmWaitFence(const SparkNvrmChannel *channel, uint64_t value, 
 static void SubmitRetire(SparkNvrmChannel *channel)
 {
 	const uint64_t completed = SparkNvrmChannelCompleted(channel);
-	while ( channel->segment_count != 0u && channel->segments[channel->segment_head].value <= completed )
-	{
+	while ( channel->segment_count != 0u && channel->segments[channel->segment_head].value <= completed ) {
 		channel->segment_head = (channel->segment_head + 1u) % SPARK_NVRM_CHANNEL_ENTRIES;
 		channel->segment_count--;
 	}
@@ -111,20 +108,16 @@ static SparkStatus SubmitRetireOldest(SparkNvrmChannel *channel, const char *own
 static uint32_t SubmitFree(const SparkNvrmChannel *channel, uint64_t start, uint64_t end)
 {
 	uint64_t tail;
-	if ( channel->segment_count == 0u )
-		return(1u);
+	if ( channel->segment_count == 0u ) return(1u);
 	tail = channel->segments[channel->segment_head].start;
-	if ( tail < channel->push_submitted )
-		return(start >= channel->push_submitted || end <= tail ? 1u : 0u);
-	if ( tail > channel->push_submitted )
-		return(start >= channel->push_submitted && end <= tail ? 1u : 0u);
+	if ( tail < channel->push_submitted ) return(start >= channel->push_submitted || end <= tail ? 1u : 0u);
+	if ( tail > channel->push_submitted ) return(start >= channel->push_submitted && end <= tail ? 1u : 0u);
 	return(0u);
 }
 
 static SparkStatus SubmitRoom(SparkNvrmChannel *channel, uint64_t start, uint64_t end, const char *owner)
 {
-	if ( SubmitFree(channel,start,end) != 0u )
-		return(SPARK_STATUS_OK);
+	if ( SubmitFree(channel,start,end) != 0u ) return(SPARK_STATUS_OK);
 	SubmitRetire(channel);
 	while ( SubmitFree(channel,start,end) == 0u )
 		SUBMIT_TRY(SubmitRetireOldest(channel,owner));
@@ -234,8 +227,7 @@ SparkStatus SparkNvrmSemaphoreRelease(SparkNvrmChannel *channel, uint64_t addres
 
 static uint32_t SubmitOrdered(SparkNvrmEngine previous, SparkNvrmEngine next)
 {
-	if ( previous == SPARK_NVRM_ENGINE_NONE )
-		return(1u);
+	if ( previous == SPARK_NVRM_ENGINE_NONE ) return(1u);
 	return(previous == next && (next == SPARK_NVRM_ENGINE_HOST || next == SPARK_NVRM_ENGINE_COPY) ? 1u : 0u);
 }
 
@@ -246,10 +238,8 @@ void SparkNvrmOpAbandon(SparkNvrmChannel *channel)
 
 static SparkStatus SubmitOrder(SparkNvrmChannel *channel, SparkNvrmEngine engine, const char *owner)
 {
-	if ( SubmitOrdered(channel->last_engine,engine) != 0u )
-		return(SPARK_STATUS_OK);
-	if ( channel->last_engine == SPARK_NVRM_ENGINE_COMPUTE && engine == SPARK_NVRM_ENGINE_COMPUTE )
-	{
+	if ( SubmitOrdered(channel->last_engine,engine) != 0u ) return(SPARK_STATUS_OK);
+	if ( channel->last_engine == SPARK_NVRM_ENGINE_COMPUTE && engine == SPARK_NVRM_ENGINE_COMPUTE ) {
 		uint32_t words[SPARK_NVRM_WAIT_IDLE_WORDS];
 		SparkNvrmWaitIdleWords(words);
 		return(SparkNvrmPushWords(channel,words,SPARK_NVRM_WAIT_IDLE_WORDS,owner));
@@ -259,8 +249,7 @@ static SparkStatus SubmitOrder(SparkNvrmChannel *channel, SparkNvrmEngine engine
 
 void SparkNvrmChannelAfter(SparkNvrmChannel *channel, const SparkNvrmChannel *other)
 {
-	if ( SparkNvrmChannelCompleted(other) >= other->fence_value )
-		return;
+	if ( SparkNvrmChannelCompleted(other) >= other->fence_value ) return;
 	channel->after_address = other->fence.address;
 	channel->after_value = other->fence_value;
 }
@@ -274,8 +263,7 @@ SparkStatus SparkNvrmOpBegin(SparkNvrmChannel *channel, SparkNvrmEngine engine, 
 		status = SparkNvrmSemaphoreAcquire(channel,channel->after_address,channel->after_value,owner);
 	if ( status == SPARK_STATUS_OK )
 		status = SubmitOrder(channel,engine,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmOpAbandon(channel);
 		SPARK_FAIL(status);
 	}
@@ -371,8 +359,7 @@ SparkStatus SparkNvrmSubmitSegment(SparkNvrmGpu *gpu, SparkNvrmChannel *channel,
 	SUBMIT_TRY(SubmitEntries(channel,head_bytes != 0u ? 3u : 2u,owner));
 	tail_end = channel->push_used;
 	head_end = channel->push_submitted + head_bytes;
-	if ( head_bytes != 0u )
-	{
+	if ( head_bytes != 0u ) {
 		channel->push_used = head_end;
 		SubmitEntry(channel,channel->push.address + channel->push_submitted,head_bytes / sizeof(uint32_t),value);
 	}
@@ -395,8 +382,7 @@ SparkStatus SparkNvrmOpEnd(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, SparkNv
 	channel->fence_value++;
 	channel->segment_fenced = 1u;
 	status = SparkNvrmSubmit(gpu,channel,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		channel->fence_value--;
 		channel->segment_fenced = 0u;
 		SparkNvrmOpAbandon(channel);
@@ -423,8 +409,7 @@ SparkStatus SparkNvrmOpFinishHost(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, 
 	SparkStatus status = SparkNvrmSemaphoreRelease(channel,channel->fence.address,channel->fence_value + 1u,0u,owner);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkNvrmOpEnd(gpu,channel,SPARK_NVRM_ENGINE_HOST,value,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmOpAbandon(channel);
 		SPARK_FAIL(status);
 	}
@@ -442,8 +427,7 @@ SparkStatus SparkNvrmMark(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t
 		status = SparkNvrmSemaphoreMax(channel,address,payload,owner);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkNvrmOpEnd(gpu,channel,SPARK_NVRM_ENGINE_HOST,value,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmOpAbandon(channel);
 		SPARK_FAIL(status);
 	}
@@ -455,8 +439,7 @@ SparkStatus SparkNvrmAwait(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_
 	SparkStatus status;
 	SUBMIT_TRY(SparkNvrmOpBegin(channel,SPARK_NVRM_ENGINE_HOST,owner));
 	status = SparkNvrmSemaphoreAcquire(channel,address,payload,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmOpAbandon(channel);
 		SPARK_FAIL(status);
 	}

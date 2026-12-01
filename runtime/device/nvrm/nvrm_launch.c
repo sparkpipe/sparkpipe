@@ -27,8 +27,7 @@ static SparkStatus LaunchManifest(SparkNvrmProgram *program, const uint8_t *blob
 	uint32_t index;
 	LAUNCH_TRY(SparkNvrmManifestParse(manifest,manifest_bytes,owner,&program->manifest));
 	LAUNCH_TRY(SparkNvrmManifestCheck(&program->manifest,blob,bytes,&program->cubin,owner));
-	for (index = 0u; index < program->cubin.kernel_count; index++)
-	{
+	for (index = 0u; index < program->cubin.kernel_count; index++) {
 		const SparkNvrmManifestKernel *reported = SparkNvrmManifestKernelNamed(&program->manifest,program->cubin.kernels[index].name);
 		program->cubin.kernels[index].barriers = reported->barriers;
 		program->cubin.kernels[index].frame_bytes = reported->stack_bytes;
@@ -49,8 +48,7 @@ SparkStatus SparkNvrmProgramLoad(SparkNvrmGpu *gpu, const uint8_t *blob, uint64_
 	status = LaunchManifest(program,blob,bytes,manifest,manifest_bytes,owner);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkNvrmMemoryAllocate(gpu,program->cubin.image_bytes + SPARK_NVRM_PROGRAM_PAD,SPARK_NVRM_MEMORY_HOST,&program->code,owner);
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		uint32_t index,stack = 0u;
 		memcpy(program->code.cpu,program->cubin.image,(size_t)program->cubin.image_bytes);
 		status = SparkNvrmCubinRelocate(&program->cubin,program->code.address,program->code.cpu,owner);
@@ -59,8 +57,7 @@ SparkStatus SparkNvrmProgramLoad(SparkNvrmGpu *gpu, const uint8_t *blob, uint64_
 		if ( status == SPARK_STATUS_OK )
 			status = SparkNvrmEnsureLocalMemory(gpu,stack + SPARK_NVRM_LOCAL_EXTRA_BYTES,owner);
 	}
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmProgramRelease(gpu,program);
 		SPARK_FAIL(status);
 	}
@@ -72,20 +69,17 @@ uint8_t *SparkNvrmReadFile(const char *path, uint64_t *bytes)
 	FILE *file = fopen(path,"rb");
 	uint8_t *data = 0;
 	long length = -1;
-	if ( file == 0 )
-		return(0);
+	if ( file == 0 ) return(0);
 	if ( fseek(file,0,SEEK_END) == 0 )
 		length = ftell(file);
 	if ( length >= 0 && fseek(file,0,SEEK_SET) == 0 )
 		data = (uint8_t *)malloc((size_t)length + 1u);
-	if ( data != 0 && fread(data,1u,(size_t)length,file) != (size_t)length )
-	{
+	if ( data != 0 && fread(data,1u,(size_t)length,file) != (size_t)length ) {
 		free(data);
 		data = 0;
 	}
 	fclose(file);
-	if ( data != 0 )
-	{
+	if ( data != 0 ) {
 		data[length] = 0u;
 		*bytes = (uint64_t)length;
 	}
@@ -109,26 +103,22 @@ SparkStatus SparkNvrmProgramLoadFile(SparkNvrmGpu *gpu, const char *path, SparkN
 	uint64_t bytes = 0u,manifest_bytes = 0u;
 	uint8_t *blob,*manifest;
 	SparkStatus status;
-	if ( length <= suffix || strcmp(path + length - suffix,LAUNCH_CUBIN_SUFFIX) != 0 || length - suffix + sizeof(LAUNCH_MANIFEST_SUFFIX) > sizeof(manifest_path) )
-	{
+	if ( length <= suffix || strcmp(path + length - suffix,LAUNCH_CUBIN_SUFFIX) != 0 || length - suffix + sizeof(LAUNCH_MANIFEST_SUFFIX) > sizeof(manifest_path) ) {
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"library_load",owner,0,"a kernel image is a .cubin file with its .manifest beside it");
 		SPARK_FAIL(status);
 	}
 	snprintf(manifest_path,sizeof(manifest_path),"%.*s%s",(int)(length - suffix),path,LAUNCH_MANIFEST_SUFFIX);
 	blob = SparkNvrmReadFile(path,&bytes);
-	if ( blob == 0 )
-		return(LaunchMissing(path,"the kernel image",owner));
+	if ( blob == 0 ) return(LaunchMissing(path,"the kernel image",owner));
 	manifest = SparkNvrmReadFile(manifest_path,&manifest_bytes);
-	if ( manifest == 0 )
-	{
+	if ( manifest == 0 ) {
 		free(blob);
 		return(LaunchMissing(manifest_path,"the kernel image's manifest",owner));
 	}
 	status = SparkNvrmProgramLoad(gpu,blob,bytes,(const char *)manifest,manifest_bytes,program,owner);
 	free(manifest);
 	free(blob);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	return(SPARK_STATUS_OK);
 }
 
@@ -145,8 +135,7 @@ void SparkNvrmProgramRelease(SparkNvrmGpu *gpu, SparkNvrmProgram *program)
 SparkStatus SparkNvrmKernelRunnable(const SparkNvrmCubinKernel *kernel, const char *owner)
 {
 	char text[160];
-	if ( kernel->stack_bytes <= kernel->frame_bytes )
-		return(SPARK_STATUS_OK);
+	if ( kernel->stack_bytes <= kernel->frame_bytes ) return(SPARK_STATUS_OK);
 	snprintf(text,sizeof(text),"%.40s: %u of its %u stack bytes are frames of functions it calls, which the backend cannot run yet",kernel->name,
 		kernel->stack_bytes - kernel->frame_bytes,kernel->stack_bytes);
 	{
@@ -165,8 +154,7 @@ static uint32_t LaunchResidentShared(const SparkNvrmGpu *gpu, const SparkNvrmCub
 	SparkNvrmOccupancyLimits limits;
 	const uint64_t threads = (uint64_t)request->block[0] * request->block[1] * request->block[2];
 	uint64_t resident;
-	if ( shared == 0u || threads == 0u || threads > UINT32_MAX )
-		return(shared);
+	if ( shared == 0u || threads == 0u || threads > UINT32_MAX ) return(shared);
 	limits.warps_per_sm = gpu->warps_per_sm;
 	limits.registers_per_sm = SPARK_NVRM_OCCUPANCY_REGISTERS_PER_SM;
 	limits.blocks_per_sm = SPARK_NVRM_OCCUPANCY_BLOCKS_PER_SM;
@@ -197,8 +185,7 @@ static void LaunchShape(const SparkNvrmGpu *gpu, const SparkNvrmProgram *program
 	shape->bank_bytes[0] = request->slot_bytes - SPARK_NVRM_LAUNCH_QMD_BYTES;
 	shape->bank_mask = 1u;
 	for (index = 1u; index < SPARK_NVRM_CUBIN_BANKS; index++)
-		if ( kernel->bank[index].present != 0u )
-		{
+		if ( kernel->bank[index].present != 0u ) {
 			shape->bank_address[index] = program->code.address + kernel->bank[index].image_offset;
 			shape->bank_bytes[index] = (uint32_t)kernel->bank[index].bytes;
 			shape->bank_mask |= 1u << index;
@@ -228,8 +215,7 @@ SparkStatus SparkNvrmLaunchClusterShape(const SparkNvrmLaunchRequest *request, u
 	memset(cluster,0,3u * sizeof(uint32_t));
 	if ( asked != 0u && (request->cluster[0] == 0u || request->cluster[1] == 0u || request->cluster[2] == 0u) )
 		return(LaunchRefuse(owner,"a cluster shape has three nonzero sizes"));
-	if ( asked != 0u && kernel->cluster[0] != 0u && memcmp(request->cluster,kernel->cluster,sizeof(kernel->cluster)) != 0 )
-	{
+	if ( asked != 0u && kernel->cluster[0] != 0u && memcmp(request->cluster,kernel->cluster,sizeof(kernel->cluster)) != 0 ) {
 		snprintf(text,sizeof(text),"%.40s was compiled for clusters of %ux%ux%u blocks, not %ux%ux%u",kernel->name,kernel->cluster[0],kernel->cluster[1],
 			kernel->cluster[2],request->cluster[0],request->cluster[1],request->cluster[2]);
 		return(LaunchRefuse(owner,text));
@@ -238,19 +224,16 @@ SparkStatus SparkNvrmLaunchClusterShape(const SparkNvrmLaunchRequest *request, u
 		memcpy(cluster,request->cluster,3u * sizeof(uint32_t));
 	else if ( kernel->cluster[0] != 0u )
 		memcpy(cluster,kernel->cluster,3u * sizeof(uint32_t));
-	else if ( kernel->clustered != 0u )
-	{
+	else if ( kernel->clustered != 0u ) {
 		snprintf(text,sizeof(text),"%.40s runs in clusters; launch it with a cluster shape",kernel->name);
 		return(LaunchRefuse(owner,text));
-	}
-	else
+	} else
 		return(SPARK_STATUS_OK);
 	for ( axis = 0u; axis < 3u; axis++ )
 		if ( request->grid[axis] % cluster[axis] != 0u )
 			return(LaunchRefuse(owner,"a cluster launch's grid is a whole number of clusters on every axis"));
 	groups = (uint64_t)cluster[0] * cluster[1] * cluster[2];
-	if ( groups > limit )
-	{
+	if ( groups > limit ) {
 		snprintf(text,sizeof(text),"a cluster of %llu blocks is over the limit of %u for %.40s",(unsigned long long)groups,limit,kernel->name);
 		return(LaunchRefuse(owner,text));
 	}
@@ -260,16 +243,14 @@ SparkStatus SparkNvrmLaunchClusterShape(const SparkNvrmLaunchRequest *request, u
 static SparkStatus LaunchCheck(const SparkNvrmGpu *gpu, const SparkNvrmLaunchRequest *request, uint32_t cluster[3], const char *owner)
 {
 	if ( request->kernel == 0 || request->slot == 0 || (request->slot_address & (SPARK_NVRM_QMD_ALIGN - 1u)) != 0u ||
-		request->slot_bytes < SparkNvrmLaunchSlotBytes(request->kernel) )
-	{
+		request->slot_bytes < SparkNvrmLaunchSlotBytes(request->kernel) ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,
 			"a launch needs a kernel and a 256-byte aligned slot for its descriptor and constant bank 0");
 		SPARK_FAIL(status);
 	}
 	LAUNCH_TRY(SparkNvrmKernelRunnable(request->kernel,owner));
 	LAUNCH_TRY(SparkNvrmLaunchClusterShape(request,cluster,owner));
-	if ( gpu->local_bytes_per_thread < request->kernel->stack_bytes + SPARK_NVRM_LOCAL_EXTRA_BYTES )
-	{
+	if ( gpu->local_bytes_per_thread < request->kernel->stack_bytes + SPARK_NVRM_LOCAL_EXTRA_BYTES ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,
 			"the kernel needs more local memory than its program provisioned");
 		SPARK_FAIL(status);
@@ -316,13 +297,11 @@ static SparkStatus LaunchBuild(const SparkNvrmGpu *gpu, const SparkNvrmProgram *
 	LAUNCH_TRY(SparkNvrmBank0Build(request->kernel,gpu->shared_window,gpu->local_window,request->grid,request->block,cluster,request->arguments,
 		request->argument_bytes,request->slot + SPARK_NVRM_LAUNCH_QMD_BYTES,request->slot_address + SPARK_NVRM_LAUNCH_QMD_BYTES,
 		request->slot_bytes - SPARK_NVRM_LAUNCH_QMD_BYTES,owner));
-	if ( cache != 0 )
-	{
+	if ( cache != 0 ) {
 		uint32_t state = __atomic_load_n(&cache->state,__ATOMIC_ACQUIRE);
 		if ( state == 2u && LaunchCacheMatches(cache,gpu,request,cluster) != 0u )
 			return(LaunchStampCached(cache,request,cluster,owner));
-		if ( state == 0u && __atomic_compare_exchange_n(&cache->state,&state,1u,0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED) )
-		{
+		if ( state == 0u && __atomic_compare_exchange_n(&cache->state,&state,1u,0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED) ) {
 			SparkNvrmLaunchShape base;
 			LaunchShape(gpu,program,request,&base);
 			memcpy(base.cluster,cluster,sizeof(base.cluster));
@@ -335,8 +314,7 @@ static SparkStatus LaunchBuild(const SparkNvrmGpu *gpu, const SparkNvrmProgram *
 			base.latch_arrive = 0u;
 			base.latch_wait = 0u;
 			base.next_qmd_address = 0u;
-			if ( SparkNvrmQmdBuild(&base,&cache->template_qmd,owner) == SPARK_STATUS_OK )
-			{
+			if ( SparkNvrmQmdBuild(&base,&cache->template_qmd,owner) == SPARK_STATUS_OK ) {
 				memcpy(cache->block,request->block,sizeof(cache->block));
 				memcpy(cache->cluster,cluster,sizeof(cache->cluster));
 				cache->dynamic_shared_bytes = request->dynamic_shared_bytes;
@@ -403,8 +381,7 @@ static uint32_t LaunchLatch(void)
 	return(latch);
 }
 
-typedef struct LatchRange
-{
+typedef struct LatchRange {
 	uint32_t base;
 	uint32_t count;
 } LatchRange;
@@ -420,27 +397,23 @@ SparkStatus SparkNvrmLatchRangeTake(uint32_t count, uint32_t *base, const char *
 	uint32_t index;
 	SparkStatus status = SPARK_STATUS_OK;
 	*base = 0u;
-	if ( count == 0u )
-		return(SPARK_STATUS_OK);
+	if ( count == 0u ) return(SPARK_STATUS_OK);
 	pthread_mutex_lock(&latch_ranges_lock);
 	for (index = 0u; index < latch_range_count && start + count > latch_ranges[index].base; index++)
 		start = (uint64_t)latch_ranges[index].base + latch_ranges[index].count;
 	if ( start + count > UINT64_C(1) << 32 )
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"program_finish",owner,0,"no range of latch ids is free for the program's launches");
-	else if ( latch_range_count == latch_range_capacity )
-	{
+	else if ( latch_range_count == latch_range_capacity ) {
 		const uint32_t capacity = latch_range_capacity != 0u ? 2u * latch_range_capacity : 64u;
 		LatchRange *grown = (LatchRange *)realloc(latch_ranges,(size_t)capacity * sizeof(*grown));
 		if ( grown == 0 )
 			status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"program_finish",owner,0,"out of host memory for the latch ranges");
-		else
-		{
+		else {
 			latch_ranges = grown;
 			latch_range_capacity = capacity;
 		}
 	}
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		memmove(latch_ranges + index + 1u,latch_ranges + index,(size_t)(latch_range_count - index) * sizeof(*latch_ranges));
 		latch_ranges[index].base = (uint32_t)start;
 		latch_ranges[index].count = count;
@@ -448,20 +421,17 @@ SparkStatus SparkNvrmLatchRangeTake(uint32_t count, uint32_t *base, const char *
 		*base = (uint32_t)start;
 	}
 	pthread_mutex_unlock(&latch_ranges_lock);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	return(SPARK_STATUS_OK);
 }
 
 void SparkNvrmLatchRangeGive(uint32_t base, uint32_t count)
 {
 	uint32_t index;
-	if ( count == 0u )
-		return;
+	if ( count == 0u ) return;
 	pthread_mutex_lock(&latch_ranges_lock);
 	for (index = 0u; index < latch_range_count; index++)
-		if ( latch_ranges[index].base == base && latch_ranges[index].count == count )
-		{
+		if ( latch_ranges[index].base == base && latch_ranges[index].count == count ) {
 			memmove(latch_ranges + index,latch_ranges + index + 1u,(size_t)(latch_range_count - index - 1u) * sizeof(*latch_ranges));
 			latch_range_count--;
 			break;
@@ -483,24 +453,20 @@ SparkStatus SparkNvrmLaunch(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const 
 	ordered.release_payload = channel->fence_value + 1u;
 	ordered.latch_arrive = LaunchLatch();
 	ordered.latch_wait = latched != 0u ? channel->latch : 0u;
-	if ( combined_wait != 0u )
-	{
+	if ( combined_wait != 0u ) {
 		uint32_t cluster[3],words[SPARK_NVRM_WAIT_IDLE_WORDS + SPARK_NVRM_LAUNCH_WORDS];
 		LAUNCH_TRY(LaunchCheck(gpu,&ordered,cluster,owner));
 		LAUNCH_TRY(LaunchBuild(gpu,program,&ordered,cluster,owner));
 		SparkNvrmWaitIdleWords(words);
 		SparkNvrmLaunchWords(words + SPARK_NVRM_WAIT_IDLE_WORDS,ordered.slot_address);
 		status = SparkNvrmPushWords(channel,words,SPARK_NVRM_WAIT_IDLE_WORDS + SPARK_NVRM_LAUNCH_WORDS,owner);
-	}
-	else
-	{
+	} else {
 		LAUNCH_TRY(latched != 0u ? SparkNvrmOpBeginLatched(channel,owner) : SparkNvrmOpBegin(channel,SPARK_NVRM_ENGINE_COMPUTE,owner));
 		status = SparkNvrmLaunchQueue(gpu,channel,program,&ordered,owner);
 	}
 	if ( status == SPARK_STATUS_OK )
 		status = SparkNvrmOpEnd(gpu,channel,SPARK_NVRM_ENGINE_COMPUTE,value,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmOpAbandon(channel);
 		channel->local_address = bound;
 		SPARK_FAIL(status);

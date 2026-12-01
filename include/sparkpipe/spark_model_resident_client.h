@@ -16,18 +16,11 @@ extern "C" {
 
 typedef struct SparkModelResidentClient SparkModelResidentClient;
 
-typedef void (*SparkModelResidentSubmitResultFunction)(
-	void *result_context,
-	uint64_t submission_id,
-	SparkStatus status);
-typedef void (*SparkModelResidentDecisionResultFunction)(
-	void *result_context,
-	uint64_t submission_id,
-	uint32_t decision_kind,
-	SparkStatus status);
+typedef void (*SparkModelResidentSubmitResultFunction)(void *result_context, uint64_t submission_id, SparkStatus status);
+typedef void (*SparkModelResidentDecisionResultFunction)(void *result_context,
+	uint64_t submission_id, uint32_t decision_kind, SparkStatus status);
 
-typedef struct SparkModelResidentClientConfiguration
-{
+typedef struct SparkModelResidentClientConfiguration {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t rank_index;
@@ -46,17 +39,14 @@ typedef struct SparkModelResidentClientConfiguration
 	void *completion_context;
 } SparkModelResidentClientConfiguration;
 
-
-typedef struct SparkModelResidentClientPollDescriptor
-{
+typedef struct SparkModelResidentClientPollDescriptor {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	int32_t fd;
 	uint32_t events;
 } SparkModelResidentClientPollDescriptor;
 
-typedef struct SparkModelResidentClientView
-{
+typedef struct SparkModelResidentClientView {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t connected;
@@ -82,8 +72,7 @@ typedef struct SparkModelResidentClientView
 	uint64_t completed_count;
 } SparkModelResidentClientView;
 
-typedef struct SparkModelResidentStatusReport
-{
+typedef struct SparkModelResidentStatusReport {
 	uint64_t generation;
 	uint64_t received_ns;
 	uint64_t client_generation;
@@ -94,8 +83,7 @@ typedef struct SparkModelResidentStatusReport
 	SparkModelServingAdapterSnapshot adapter_snapshot;
 } SparkModelResidentStatusReport;
 
-typedef struct SparkModelResidentCacheProbeReport
-{
+typedef struct SparkModelResidentCacheProbeReport {
 	uint64_t generation;
 	SparkModelServingCacheIdentity identity;
 	uint32_t token_count;
@@ -110,52 +98,30 @@ typedef struct SparkModelResidentCacheProbeReport
 #define SPARK_MODEL_RESIDENT_CLIENT_VIEW_BYTES \
 	((uint32_t)sizeof(SparkModelResidentClientView))
 
-SparkStatus SparkModelResidentClientConnect(
-	const SparkModelResidentClientConfiguration *configuration,
+SparkStatus SparkModelResidentClientConnect(const SparkModelResidentClientConfiguration *configuration,
 	SparkModelResidentClient **client_out);
 void SparkModelResidentClientDestroy(SparkModelResidentClient *client);
 void SparkModelResidentClientFailStop(SparkModelResidentClient *client);
-SparkStatus SparkModelResidentClientPrepare(
-	SparkModelResidentClient *client,
+SparkStatus SparkModelResidentClientPrepare(SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission);
-SparkStatus SparkModelResidentClientCanQueueContinuation(
-	const SparkModelResidentClient *client,
+SparkStatus SparkModelResidentClientCanQueueContinuation(const SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission);
-SparkStatus SparkModelResidentClientContinue(
-	SparkModelResidentClient *client,
+SparkStatus SparkModelResidentClientContinue(SparkModelResidentClient *client,
 	const SparkModelServingSubmission *submission);
-SparkStatus SparkModelResidentClientCanQueueEncodedContinuation(
-	const SparkModelResidentClient *client,
-	uint64_t submission_id,
-	uint32_t message_bytes);
-SparkStatus SparkModelResidentClientQueueEncoded(
-	SparkModelResidentClient *client,
-	const SparkModelServingSubmission *submission,
-	const void *message,
-	uint32_t message_bytes);
-SparkStatus SparkModelResidentClientCanQueueDecision(
-	const SparkModelResidentClient *client,
-	uint64_t submission_id,
-	uint32_t decision_kind);
-SparkStatus SparkModelResidentClientCommit(
-	SparkModelResidentClient *client,
-	uint64_t submission_id);
-SparkStatus SparkModelResidentClientAbort(
-	SparkModelResidentClient *client,
-	uint64_t submission_id);
-SparkStatus SparkModelResidentClientProgress(
-	SparkModelResidentClient *client,
-	uint32_t maximum_message_count);
-uint64_t SparkModelResidentClientNextProgressNs(
-	const SparkModelResidentClient *client);
-uint32_t SparkModelResidentClientNeedsProgress(
-	const SparkModelResidentClient *client);
-SparkStatus SparkModelResidentClientGetPollDescriptor(
-	const SparkModelResidentClient *client,
+SparkStatus SparkModelResidentClientCanQueueEncodedContinuation(const SparkModelResidentClient *client,
+	uint64_t submission_id, uint32_t message_bytes);
+SparkStatus SparkModelResidentClientQueueEncoded(SparkModelResidentClient *client,
+	const SparkModelServingSubmission *submission, const void *message, uint32_t message_bytes);
+SparkStatus SparkModelResidentClientCanQueueDecision(const SparkModelResidentClient *client,
+	uint64_t submission_id, uint32_t decision_kind);
+SparkStatus SparkModelResidentClientCommit(SparkModelResidentClient *client, uint64_t submission_id);
+SparkStatus SparkModelResidentClientAbort(SparkModelResidentClient *client, uint64_t submission_id);
+SparkStatus SparkModelResidentClientProgress(SparkModelResidentClient *client, uint32_t maximum_message_count);
+uint64_t SparkModelResidentClientNextProgressNs(const SparkModelResidentClient *client);
+uint32_t SparkModelResidentClientNeedsProgress(const SparkModelResidentClient *client);
+SparkStatus SparkModelResidentClientGetPollDescriptor(const SparkModelResidentClient *client,
 	SparkModelResidentClientPollDescriptor *descriptor);
-SparkStatus SparkModelResidentClientGetView(
-	const SparkModelResidentClient *client,
-	SparkModelResidentClientView *view);
+SparkStatus SparkModelResidentClientGetView(const SparkModelResidentClient *client, SparkModelResidentClientView *view);
 SparkStatus SparkModelResidentClientRequestStatus(SparkModelResidentClient *client);
 SparkStatus SparkModelResidentClientCacheHint(SparkModelResidentClient *client,const SparkModelServingCacheIdentity *identity,uint32_t token_count);
 SparkStatus SparkModelResidentClientGetStatus(const SparkModelResidentClient *client,SparkModelResidentStatusReport *report);

@@ -16,8 +16,7 @@
 #define DIRECT_SLOT_EMPTY 0u
 #define DIRECT_SLOT_FULL 1u
 
-typedef struct DirectSlot
-{
+typedef struct DirectSlot {
 	uint8_t *buffer;
 	uint64_t block;
 	uint64_t length;
@@ -25,14 +24,12 @@ typedef struct DirectSlot
 	SparkStatus status;
 } DirectSlot;
 
-typedef struct DirectBlock
-{
+typedef struct DirectBlock {
 	uint64_t start;
 	uint64_t end;
 } DirectBlock;
 
-struct SparkWeightdDirect
-{
+struct SparkWeightdDirect {
 	uint64_t block_bytes;
 	uint64_t capacity;
 	uint32_t readers;
@@ -40,8 +37,7 @@ struct SparkWeightdDirect
 	DirectSlot slots[2u * SPARK_WEIGHTD_DIRECT_READERS_MAX];
 };
 
-typedef struct DirectRun
-{
+typedef struct DirectRun {
 	SparkWeightdDirect *direct;
 	const DirectBlock *blocks;
 	uint64_t block_count;
@@ -52,8 +48,7 @@ typedef struct DirectRun
 	pthread_cond_t changed;
 } DirectRun;
 
-typedef struct DirectReader
-{
+typedef struct DirectReader {
 	DirectRun *run;
 	uint32_t index;
 } DirectReader;
@@ -69,23 +64,19 @@ SparkStatus SparkWeightdDirectCreate(uint64_t block_bytes,uint32_t readers,Spark
 {
 	SparkWeightdDirect *direct;
 	uint32_t index;
-	if ( out == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*out = 0;
 	if ( readers == 0u || readers > SPARK_WEIGHTD_DIRECT_READERS_MAX || block_bytes < SPARK_WEIGHTD_DIRECT_ALIGNMENT || (block_bytes % SPARK_WEIGHTD_DIRECT_ALIGNMENT) != 0u || block_bytes > (UINT64_C(1) << 32) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	direct = calloc(1u,sizeof(*direct));
-	if ( direct == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( direct == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	direct->block_bytes = block_bytes;
 	direct->capacity = block_bytes + 2u * SPARK_WEIGHTD_DIRECT_ALIGNMENT;
 	direct->readers = readers;
 	direct->slot_count = 2u * readers;
-	for (index = 0u; index < direct->slot_count; index++)
-	{
+	for (index = 0u; index < direct->slot_count; index++) {
 		void *buffer = 0;
-		if ( posix_memalign(&buffer,(size_t)SPARK_WEIGHTD_DIRECT_ALIGNMENT,(size_t)direct->capacity) != 0 )
-		{
+		if ( posix_memalign(&buffer,(size_t)SPARK_WEIGHTD_DIRECT_ALIGNMENT,(size_t)direct->capacity) != 0 ) {
 			SparkWeightdDirectDestroy(direct);
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		}
@@ -98,8 +89,7 @@ SparkStatus SparkWeightdDirectCreate(uint64_t block_bytes,uint32_t readers,Spark
 void SparkWeightdDirectDestroy(SparkWeightdDirect *direct)
 {
 	uint32_t index;
-	if ( direct == 0 )
-		return;
+	if ( direct == 0 ) return;
 	for (index = 0u; index < 2u * SPARK_WEIGHTD_DIRECT_READERS_MAX; index++)
 		free(direct->slots[index].buffer);
 	free(direct);
@@ -110,18 +100,15 @@ int32_t SparkWeightdDirectOpen(const char *path,uint32_t *is_direct)
 	int32_t fd = -1;
 	if ( is_direct != 0 )
 		*is_direct = 0u;
-	if ( path == 0 )
-		return(-1);
+	if ( path == 0 ) return(-1);
 #ifdef O_DIRECT
 	fd = open(path,O_RDONLY | O_DIRECT | O_CLOEXEC);
-	if ( fd >= 0 )
-	{
+	if ( fd >= 0 ) {
 		if ( is_direct != 0 )
 			*is_direct = 1u;
 		return(fd);
 	}
-	if ( errno != EINVAL )
-		return(-1);
+	if ( errno != EINVAL ) return(-1);
 #endif
 	fd = open(path,O_RDONLY | O_CLOEXEC);
 	return(fd);
@@ -131,8 +118,7 @@ int32_t SparkWeightdDirectReopen(int32_t fd,uint32_t *is_direct)
 {
 	if ( is_direct != 0 )
 		*is_direct = 0u;
-	if ( fd < 0 )
-		return(-1);
+	if ( fd < 0 ) return(-1);
 #ifdef O_DIRECT
 	{
 		char path[64];
@@ -140,10 +126,8 @@ int32_t SparkWeightdDirectReopen(int32_t fd,uint32_t *is_direct)
 		int32_t reopened;
 		(void)snprintf(path,sizeof(path),"/proc/self/fd/%d",fd);
 		reopened = open(path,O_RDONLY | O_DIRECT | O_CLOEXEC);
-		if ( reopened >= 0 )
-		{
-			if ( fstat(fd,&before) == 0 && fstat(reopened,&after) == 0 && before.st_dev == after.st_dev && before.st_ino == after.st_ino )
-			{
+		if ( reopened >= 0 ) {
+			if ( fstat(fd,&before) == 0 && fstat(reopened,&after) == 0 && before.st_dev == after.st_dev && before.st_ino == after.st_ino ) {
 				if ( is_direct != 0 )
 					*is_direct = 1u;
 				return(reopened);
@@ -160,8 +144,7 @@ static SparkStatus direct_plan(const SparkWeightdDirectSpan *spans,uint32_t span
 	DirectBlock *blocks;
 	uint64_t capacity = span_count,total = 0u,count = 0u,position = 0u,start,end,span_end;
 	uint32_t index;
-	for (index = 0u; index < span_count; index++)
-	{
+	for (index = 0u; index < span_count; index++) {
 		if ( spans[index].bytes == 0u || spans[index].offset > UINT64_MAX - spans[index].bytes )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		if ( index > 0u && spans[index].offset < spans[index - 1u].offset + spans[index - 1u].bytes )
@@ -170,25 +153,20 @@ static SparkStatus direct_plan(const SparkWeightdDirectSpan *spans,uint32_t span
 	}
 	capacity += total / block_bytes + 1u;
 	blocks = calloc((size_t)capacity,sizeof(*blocks));
-	if ( blocks == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( blocks == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	index = 0u;
-	while ( index < span_count )
-	{
+	while ( index < span_count ) {
 		start = spans[index].offset > position ? spans[index].offset : position;
 		span_end = spans[index].offset + spans[index].bytes;
 		end = (span_end - start) > block_bytes ? start + block_bytes : span_end;
-		if ( end == span_end )
-		{
+		if ( end == span_end ) {
 			index++;
-			while ( index < span_count && spans[index].offset - end <= SPARK_WEIGHTD_DIRECT_GAP_BYTES && spans[index].offset + spans[index].bytes - start <= block_bytes )
-			{
+			while ( index < span_count && spans[index].offset - end <= SPARK_WEIGHTD_DIRECT_GAP_BYTES && spans[index].offset + spans[index].bytes - start <= block_bytes ) {
 				end = spans[index].offset + spans[index].bytes;
 				index++;
 			}
 		}
-		if ( count >= capacity )
-		{
+		if ( count >= capacity ) {
 			free(blocks);
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
@@ -209,23 +187,16 @@ static SparkStatus direct_read_block(DirectRun *run,const DirectBlock *block,Dir
 	uint64_t last = run->is_direct != 0u ? ((block->end + mask) & ~mask) : block->end;
 	uint64_t want = last - first,got = 0u;
 	ssize_t moved;
-	if ( want > run->direct->capacity )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	while ( got < want )
-	{
+	if ( want > run->direct->capacity ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	while ( got < want ) {
 		moved = pread(run->fd,slot->buffer + got,(size_t)(want - got),(off_t)(first + got));
-		if ( moved < 0 && errno == EINTR )
-			continue;
-		if ( moved < 0 )
-			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		if ( moved == 0 )
-			break;
+		if ( moved < 0 && errno == EINTR ) continue;
+		if ( moved < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		if ( moved == 0 ) break;
 		got += (uint64_t)moved;
-		if ( run->is_direct != 0u && ((uint64_t)moved & mask) != 0u )
-			break;
+		if ( run->is_direct != 0u && ((uint64_t)moved & mask) != 0u ) break;
 	}
-	if ( got < block->end - first )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( got < block->end - first ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	slot->length = got;
 	return(SPARK_STATUS_OK);
 }
@@ -237,14 +208,12 @@ static void *direct_reader_main(void *argument)
 	DirectSlot *slot;
 	SparkStatus status;
 	uint64_t block;
-	for (block = reader->index; block < run->block_count; block += run->direct->readers)
-	{
+	for (block = reader->index; block < run->block_count; block += run->direct->readers) {
 		slot = &run->direct->slots[block % run->direct->slot_count];
 		pthread_mutex_lock(&run->lock);
 		while ( slot->state != DIRECT_SLOT_EMPTY && run->abort == 0u )
 			pthread_cond_wait(&run->changed,&run->lock);
-		if ( run->abort != 0u )
-		{
+		if ( run->abort != 0u ) {
 			pthread_mutex_unlock(&run->lock);
 			break;
 		}
@@ -256,8 +225,7 @@ static void *direct_reader_main(void *argument)
 		slot->state = DIRECT_SLOT_FULL;
 		pthread_cond_broadcast(&run->changed);
 		pthread_mutex_unlock(&run->lock);
-		if ( status != SPARK_STATUS_OK )
-			break;
+		if ( status != SPARK_STATUS_OK ) break;
 	}
 	return(0);
 }
@@ -267,21 +235,16 @@ static SparkStatus direct_deliver(const SparkWeightdDirectSpan *spans,uint32_t s
 	uint32_t index;
 	uint64_t span_end,piece_start,piece_end;
 	SparkStatus status;
-	for (index = *cursor; index < span_count; index++)
-	{
-		if ( spans[index].offset >= block->end )
-			break;
+	for (index = *cursor; index < span_count; index++) {
+		if ( spans[index].offset >= block->end ) break;
 		span_end = spans[index].offset + spans[index].bytes;
 		piece_start = spans[index].offset > block->start ? spans[index].offset : block->start;
 		piece_end = span_end < block->end ? span_end : block->end;
-		if ( piece_end > piece_start )
-		{
+		if ( piece_end > piece_start ) {
 			status = sink(context,index,piece_start - spans[index].offset,data + (piece_start - block->start),piece_end - piece_start);
-			if ( status != SPARK_STATUS_OK )
-				SPARK_RETURN(status);
+			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		}
-		if ( span_end > block->end )
-			break;
+		if ( span_end > block->end ) break;
 		*cursor = index + 1u;
 	}
 	return(SPARK_STATUS_OK);
@@ -301,8 +264,7 @@ SparkStatus SparkWeightdDirectStream(SparkWeightdDirect *direct,int32_t fd,uint3
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	started_ns = direct_now_ns();
 	status = direct_plan(spans,span_count,direct->block_bytes,&blocks,&block_count);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	memset(&run,0,sizeof(run));
 	run.direct = direct;
 	run.blocks = blocks;
@@ -311,32 +273,27 @@ SparkStatus SparkWeightdDirectStream(SparkWeightdDirect *direct,int32_t fd,uint3
 	run.is_direct = is_direct;
 	pthread_mutex_init(&run.lock,0);
 	pthread_cond_init(&run.changed,0);
-	for (index = 0u; index < direct->slot_count; index++)
-	{
+	for (index = 0u; index < direct->slot_count; index++) {
 		direct->slots[index].state = DIRECT_SLOT_EMPTY;
 		direct->slots[index].status = SPARK_STATUS_OK;
 	}
-	for (index = 0u; index < direct->readers && index < block_count; index++)
-	{
+	for (index = 0u; index < direct->readers && index < block_count; index++) {
 		readers[index].run = &run;
 		readers[index].index = index;
-		if ( pthread_create(&threads[index],0,direct_reader_main,&readers[index]) != 0 )
-		{
+		if ( pthread_create(&threads[index],0,direct_reader_main,&readers[index]) != 0 ) {
 			status = SPARK_STATUS_CAPACITY_EXCEEDED;
 			break;
 		}
 		launched++;
 	}
-	for (block = 0u; status == SPARK_STATUS_OK && block < block_count; block++)
-	{
+	for (block = 0u; status == SPARK_STATUS_OK && block < block_count; block++) {
 		slot = &direct->slots[block % direct->slot_count];
 		pthread_mutex_lock(&run.lock);
 		while ( !(slot->state == DIRECT_SLOT_FULL && slot->block == block) )
 			pthread_cond_wait(&run.changed,&run.lock);
 		pthread_mutex_unlock(&run.lock);
 		status = slot->status;
-		if ( status == SPARK_STATUS_OK )
-		{
+		if ( status == SPARK_STATUS_OK ) {
 			uint64_t first = is_direct != 0u ? (blocks[block].start & ~(SPARK_WEIGHTD_DIRECT_ALIGNMENT - 1u)) : blocks[block].start;
 			mark = direct_now_ns();
 			status = direct_deliver(spans,span_count,&cursor,&blocks[block],slot->buffer + (blocks[block].start - first),sink,context);
@@ -359,8 +316,7 @@ SparkStatus SparkWeightdDirectStream(SparkWeightdDirect *direct,int32_t fd,uint3
 	pthread_cond_destroy(&run.changed);
 	pthread_mutex_destroy(&run.lock);
 	free(blocks);
-	if ( stats != 0 )
-	{
+	if ( stats != 0 ) {
 		stats->bytes_read = bytes_read;
 		stats->blocks = block_count;
 		stats->wall_ns = direct_now_ns() - started_ns;

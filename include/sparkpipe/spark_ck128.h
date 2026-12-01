@@ -5,8 +5,7 @@
 
 #define SPARK_CK128_HEX_BYTES 33u
 
-typedef struct SparkCk128Context
-{
+typedef struct SparkCk128Context {
     uint64_t h1;
     uint64_t h2;
     uint64_t total_bytes;

@@ -62,25 +62,20 @@ void SparkCk128Update(SparkCk128Context *context, const void *data, size_t bytes
     uint64_t h1 = context->h1;
     uint64_t h2 = context->h2;
 
-    if (context->tail_bytes != 0u)
-    {
+    if (context->tail_bytes != 0u) {
         size_t want = 16u - context->tail_bytes;
         if (want > bytes)
-        {
             want = bytes;
-        }
         memcpy(context->tail + context->tail_bytes, cursor, want);
         context->tail_bytes += (uint32_t)want;
         cursor += want;
         whole = bytes - want;
-        if (context->tail_bytes == 16u)
-        {
+        if (context->tail_bytes == 16u) {
             SparkCk128Step(&h1, &h2, context->tail);
             context->tail_bytes = 0u;
         }
     }
-    while (whole >= 64u)
-    {
+    while (whole >= 64u) {
         SparkCk128Step(&h1, &h2, cursor);
         SparkCk128Step(&h1, &h2, cursor + 16u);
         SparkCk128Step(&h1, &h2, cursor + 32u);
@@ -88,16 +83,14 @@ void SparkCk128Update(SparkCk128Context *context, const void *data, size_t bytes
         cursor += 64u;
         whole -= 64u;
     }
-    while (whole >= 16u)
-    {
+    while (whole >= 16u) {
         SparkCk128Step(&h1, &h2, cursor);
         cursor += 16u;
         whole -= 16u;
     }
     context->h1 = h1;
     context->h2 = h2;
-    if (whole != 0u)
-    {
+    if (whole != 0u) {
         memcpy(context->tail, cursor, whole);
         context->tail_bytes = (uint32_t)whole;
     }
@@ -111,8 +104,7 @@ void SparkCk128Finalize(SparkCk128Context *context, uint8_t digest[16])
     uint64_t k1 = 0ull;
     uint64_t k2 = 0ull;
 
-    if (context->tail_bytes > 8u)
-    {
+    if (context->tail_bytes > 8u) {
         k2 = 0ull;
         memcpy(&k2, context->tail + 8, context->tail_bytes - 8u);
         k2 *= c2;
@@ -144,8 +136,7 @@ void SparkCk128DigestToHex(const uint8_t digest[16], char hex[SPARK_CK128_HEX_BY
     static const char digits[] = "0123456789abcdef";
     uint32_t index;
 
-    for (index = 0u; index < 16u; index++)
-    {
+    for (index = 0u; index < 16u; index++) {
         hex[index * 2u] = digits[digest[index] >> 4];
         hex[index * 2u + 1u] = digits[digest[index] & 0x0f];
     }

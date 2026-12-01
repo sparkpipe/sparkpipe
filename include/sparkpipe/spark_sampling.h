@@ -14,8 +14,7 @@ extern "C" {
 #define SPARK_SAMPLING_MAX_LOGPROBS (SPARK_SAMPLING_MAX_TOP_LOGPROBS + 1u)
 #define SPARK_SAMPLING_NO_TOKEN 0xffffffffu
 
-typedef struct SparkRowSampling
-{
+typedef struct SparkRowSampling {
 	uint64_t seed;
 	float inverse_temperature;
 	float nucleus;
@@ -23,8 +22,7 @@ typedef struct SparkRowSampling
 	uint32_t logprobs;
 } SparkRowSampling;
 
-typedef struct SparkSamplingLogprob
-{
+typedef struct SparkSamplingLogprob {
 	uint32_t token;
 	float logprob;
 } SparkSamplingLogprob;
