@@ -83,7 +83,7 @@ DEVICE_RPATH_FLAGS := -Wl,-rpath,'$$ORIGIN/runtime_libs'
 endif
 DEVICE_FLAVOUR_LINK := -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm $(DEVICE_RPATH_FLAGS)
 NVRM_DEVICE_LINK := $(DEVICE_FLAVOUR_LINK)
-DEVICE_HEADERS := include/sparkpipe/spark_device.h runtime/device/device_backend.h
+DEVICE_HEADERS := include/sparkpipe/spark_device.h include/sparkpipe/spark_skl2_bundle.h runtime/device/device_backend.h
 DEVICE_NVRM_INPUTS := $(DEVICE_NVRM_SOURCES) $(DEVICE_HEADERS) $(wildcard runtime/device/nvrm/*.h) $(NVRM_RELEASE_DEPENDENCIES)
 METAL_KERNEL_UNITS := inference/kernels/metal/norm.metal inference/kernels/metal/gemv.metal inference/kernels/metal/gemm.metal \
 	inference/kernels/metal/recurrent.metal inference/kernels/metal/attention.metal inference/kernels/metal/elementwise.metal \
@@ -1104,28 +1104,43 @@ SKL2_LINEAR_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_linear_embedded.h
 SKL2_ROUTE_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_route_embedded.h
 SKL2_NORM_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_norm_embedded.h
 SKL2_ATTN_SHARED_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_attn_shared_embedded.h
-SKL2_COMPILER_DEPS := $(wildcard skl2/compiler/skl2c/*.py skl2/compiler/sklc/*.py)
+SKL2C_SOURCES := $(wildcard skl2/compiler_c/*.c) src/spark_sha256.c
+SKL2C_HEADERS := $(wildcard skl2/compiler_c/*.h) include/sparkpipe/spark_skl2_bundle.h include/sparkpipe/spark_sha256.h
+SKL2C_BIN := $(SKL2_BUILD_DIR)/skl2c
+SKL2_COMPILER_DEPS := $(SKL2C_BIN)
+
+$(SKL2C_BIN): $(SKL2C_SOURCES) $(SKL2C_HEADERS) | build
+	$(CC) $(CFLAGS) -I. -Iinclude -Iskl2/compiler_c $(SKL2C_SOURCES) -lm -o $@
+
+build/sparkpipe_pack: tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+
+build/sparkpipe_audit: tools/sparkpipe_audit.c | build
+	$(CC) $(CFLAGS) tools/sparkpipe_audit.c -o $@
+
+build/test_skl2_bundle: tests/test_skl2_bundle.c runtime/device/nvrm/nvrm_bundle.c src/spark_sha256.c include/sparkpipe/spark_skl2_bundle.h runtime/device/nvrm/nvrm_bundle.h | build
+	$(CC) $(CFLAGS) -I. -Iinclude -Iruntime/device/nvrm tests/test_skl2_bundle.c runtime/device/nvrm/nvrm_bundle.c src/spark_sha256.c -o $@
 
 $(SKL2_ALLREDUCE_POLICY_H): skl2/stdlib/allreduce.skl2 $(SKL2_COMPILER_DEPS) | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --emit-policy-h $@ --emit-deps $@.d skl2/stdlib/allreduce.skl2
+	$(SKL2C_BIN) --emit-policy-h $@ --emit-deps $@.d skl2/stdlib/allreduce.skl2
 
 $(SKL2_ALLREDUCE_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/allreduce.skl2 skl2/kernels/collective.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.allreduce@latest --prefix AllReduceSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/allreduce.skl2 skl2/kernels/collective.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.allreduce@latest --prefix AllReduceSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/allreduce.skl2 skl2/kernels/collective.skl2 skl2/kernels/stage_mem.skl2
 
 $(SKL2_HEAD_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.head@latest --prefix HeadSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.head@latest --prefix HeadSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/stage_mem.skl2
 
 $(SKL2_LINEAR_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.linear@latest --prefix LinearSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.linear@latest --prefix LinearSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
 
 $(SKL2_ROUTE_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/route_quant.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.route_topk@latest --prefix RouteSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/route_quant.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.route_topk@latest --prefix RouteSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/route_quant.skl2
 
 $(SKL2_NORM_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/norm_rope.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.norm_rope@latest --prefix NormSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/norm_rope.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.norm_rope@latest --prefix NormSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/norm_rope.skl2
 
 $(SKL2_ATTN_SHARED_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/stdlib/concepts.skl2 skl2/kernels/attention.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --primitive std.attention@latest --primitive std.recurrent@latest --prefix AttnSharedSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/attention.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --primitive std.attention@latest --primitive std.recurrent@latest --prefix AttnSharedSkl2 --emit-header $@ --emit-deps $@.d skl2/stdlib/concepts.skl2 skl2/kernels/attention.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2
 
 STAGE_RUNNER_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(SKL2_NORM_EMBEDDED)
 
@@ -1615,11 +1630,11 @@ nvrm-device: $(DEVICE_NVRM_LIBRARY)
 
 $(DEVICE_TENSOR_MAP_IMAGE): skl2/kernels/stage_mem.skl2 $(SKL2_COMPILER_DEPS) | build
 	@mkdir -p $(dir $@)
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --only device_tensor_map_build_exact --rename device_tensor_map_build_exact=SparkDeviceTensorMapBuild -o $@ --manifest $(DEVICE_KERNEL_DIR)/tensor_map_build.manifest --emit-deps $@.d skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --only device_tensor_map_build_exact --rename device_tensor_map_build_exact=SparkDeviceTensorMapBuild -o $@ --manifest $(DEVICE_KERNEL_DIR)/tensor_map_build.manifest --emit-deps $@.d skl2/kernels/stage_mem.skl2
 
 $(DEVICE_PROGRAM_OPS_IMAGE): skl2/kernels/stage_mem.skl2 $(SKL2_COMPILER_DEPS) | build
 	@mkdir -p $(dir $@)
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --only device_program_copy_exact --only device_program_fill_exact --rename device_program_copy_exact=SparkDeviceProgramCopy --rename device_program_fill_exact=SparkDeviceProgramFill -o $@ --manifest $(DEVICE_KERNEL_DIR)/program_ops.manifest --emit-deps $@.d skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --only device_program_copy_exact --only device_program_fill_exact --rename device_program_copy_exact=SparkDeviceProgramCopy --rename device_program_fill_exact=SparkDeviceProgramFill -o $@ --manifest $(DEVICE_KERNEL_DIR)/program_ops.manifest --emit-deps $@.d skl2/kernels/stage_mem.skl2
 
 .PHONY: nvrm-device-kernels
 nvrm-device-kernels: $(DEVICE_TENSOR_MAP_IMAGE) $(DEVICE_PROGRAM_OPS_IMAGE)
@@ -2232,7 +2247,7 @@ build/stage_runner_single_gpu_cuda: tests/cuda/stage_runner_single_gpu_cuda.cu i
 
 SKL2_K3_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_k3_embedded.h
 $(SKL2_K3_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model kimi_k31_pro --prefix K3Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model kimi_k31_pro --prefix K3Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
 
 build/k3_tp_context_cuda: tests/cuda/k3_tp_context_cuda.cu modules/k3_resident_decode_stage/source/spark_k3_stage_model.c model-families/k3/source/k3_stage.h model-families/k3/source/k3_streamed_prefill.h model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c $(SKL2_K3_EMBEDDED) $(K3_PACK_BIND_SOURCES) ring/transport/weight_stream.c ring/transport/pack_window.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(DEVICE_NVRM_LIBRARY) $(CUDA_HEADER_DEPS) | build
 	$(NVCC) $(NVCCFLAGS) -DSPARKPIPE_SKL2_HOST_LAUNCH -DSPARK_K3_SERVING_INDEXER=0 -I. -Ibuild -Iinclude -Isrc -Imodules/k3_resident_decode_stage/include -Imodel-families/common/include -Imodel-families/k3/include tests/cuda/k3_tp_context_cuda.cu model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c model-families/k3/src/spark_k3_pack_load.c model-families/k3/src/spark_k3_bind.c model-families/k3/src/spark_k3_resident_decode_stage_module.c runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -lcuda ring/transport/weight_stream.c ring/transport/pack_window.c -libverbs -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -o $@
@@ -2248,47 +2263,47 @@ $(K31_PRO_TP16_SERVING_ADAPTER): modules/k3_resident_decode_stage/source/spark_k
 
 SKL2_QWEN38_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_qwen38_embedded.h
 $(SKL2_QWEN38_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model qwen38_27b --prefix QwenSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model qwen38_27b --prefix QwenSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2
 
 SKL2_DSV41_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_dsv41_embedded.h
 $(SKL2_DSV41_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/mxfp_gemm.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/route_quant.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model deepseek_v41_flash --prefix D41Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/mxfp_gemm.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/route_quant.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model deepseek_v41_flash --prefix D41Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/mxfp_gemm.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/route_quant.skl2 skl2/kernels/stage_mem.skl2
 
 SKL2_GLM5NEXT_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_glm5next_embedded.h
 $(SKL2_GLM5NEXT_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model glm53_flash --prefix Glm5NextSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model glm53_flash --prefix Glm5NextSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2
 
 SKL2_GLM52_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_glm52_embedded.h
 $(SKL2_GLM52_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model glm53 --prefix Glm52Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model glm53 --prefix Glm52Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
 
 SKL2_LING_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_ling_embedded.h
 $(SKL2_LING_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model ling_30_flash --prefix LingSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model ling_30_flash --prefix LingSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/stage_mem.skl2
 
 SKL2_MIMO26_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_mimo26_embedded.h
 $(SKL2_MIMO26_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model mimo26 --prefix Mimo26Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model mimo26 --prefix Mimo26Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
 
 SKL2_MOTIF_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_motif_embedded.h
 $(SKL2_MOTIF_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model motif --prefix MotifSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model motif --prefix MotifSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
 
 SKL2_GEMMA4_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_gemma4_embedded.h
 $(SKL2_GEMMA4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model gemma4_31b --prefix Gemma4Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model gemma4_31b --prefix Gemma4Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2
 
 SKL2_INKLING2_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_inkling2_embedded.h
 $(SKL2_INKLING2_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/kernels/inkling2.skl2 skl2/stdlib/math.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --prefix Inkling2Skl2 --emit-header $@ --emit-deps $@.d skl2/kernels/inkling2.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --prefix Inkling2Skl2 --emit-header $@ --emit-deps $@.d skl2/kernels/inkling2.skl2
 
 SKL2_HY4_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_hy4_embedded.h
 $(SKL2_HY4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model hy4 --prefix Hy4Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model hy4 --prefix Hy4Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
 
 SKL2_DRAFTERS_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_drafters_embedded.h
 $(SKL2_DRAFTERS_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
-	python3 -I skl2/compiler/skl2c/skl2c.py --arch $(CUDA_ARCH) --model drafters --prefix DraftersSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model drafters --prefix DraftersSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
 
 QWEN38_27B_ADAPTER_DEPS := $(QWEN38_27B_TP16_SOURCES) $(QWEN38_27B_TP16_CONTRACT) $(SKL2_QWEN38_EMBEDDED) modules/qwen38_27b_resident_decode_stage/include/sparkpipe/spark_qwen38_27b_stage_model.h model-families/qwen38/source/qwen38_hybrid_stage.h model-families/qwen38/include/sparkpipe/spark_qwen38_family.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 

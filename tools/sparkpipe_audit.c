@@ -33,7 +33,7 @@ static const char *const SA_SIZE_SUFFIXES[] = {
 };
 
 static const char *const SA_SIZE_EXCLUDED[] = {
-    "tests", ".git", "docs", "build", "qualification", "__pycache__",
+    "tests", ".git", ".claude", "docs", "build", "qualification", "__pycache__",
     ".agents", "devcycle", ".lane_cache", "experiments", "references"
 };
 
@@ -725,7 +725,8 @@ static void SaWalkComments(const char *root, const char *rel_dir, size_t *source
         char full[SA_PATH_CAP];
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        if (strcmp(ent->d_name, ".git") == 0 || strcmp(ent->d_name, "__pycache__") == 0 ||
+        if (strcmp(ent->d_name, ".git") == 0 || strcmp(ent->d_name, ".claude") == 0 ||
+            strcmp(ent->d_name, "__pycache__") == 0 ||
             strcmp(ent->d_name, ".agents") == 0 || strcmp(ent->d_name, ".lane_cache") == 0)
         {
             continue;
@@ -887,7 +888,8 @@ static void SaWalkDefaults(const char *root, const char *rel_dir, size_t *files_
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (rel_dir[0] == '\0' &&
-            (strcmp(ent->d_name, "build") == 0 || strcmp(ent->d_name, ".git") == 0 || strcmp(ent->d_name, "tests") == 0))
+            (strcmp(ent->d_name, "build") == 0 || strcmp(ent->d_name, ".git") == 0 ||
+             strcmp(ent->d_name, ".claude") == 0 || strcmp(ent->d_name, "tests") == 0))
         {
             continue;
         }
