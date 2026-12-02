@@ -445,7 +445,8 @@ SparkStatus SparkNvrmLaunch(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const 
 	SparkNvrmLaunchRequest ordered = *request;
 	const uint64_t bound = channel->local_address;
 	const uint32_t latched = request->dependent != 0u && channel->last_engine == SPARK_NVRM_ENGINE_COMPUTE && channel->latch != 0u &&
-		channel->after_value == 0u && channel->latch_run + 1u < SparkNvrmLatchSegment() ? 1u : 0u;
+		channel->after_value == 0u && channel->local_address == gpu->local_memory.address &&
+		channel->latch_run + 1u < SparkNvrmLatchSegment() ? 1u : 0u;
 	const uint32_t combined_wait = latched == 0u && channel->last_engine == SPARK_NVRM_ENGINE_COMPUTE && channel->after_value == 0u &&
 		channel->local_address == gpu->local_memory.address && channel->push_used == channel->push_submitted ? 1u : 0u;
 	SparkStatus status;

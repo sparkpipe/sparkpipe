@@ -16,9 +16,11 @@
 #include <fcntl.h>
 #include <sys/random.h>
 #include <sys/resource.h>
+#include <sys/time.h>
 
 #include "spark_filesystem.h"
 #include "sparkpipe/spark_chat_template.h"
+#include "sparkpipe/spark_io.h"
 #include "sparkpipe/spark_json.h"
 #include "sparkpipe/spark_model_batch_engine.h"
 #include "sparkpipe/spark_tp_chain_ordinal.h"
@@ -36,6 +38,8 @@
 #define API_TOKEN_TEXT_BYTES	12u
 
 #define API_MAX_INFLIGHT 16u
+#define API_MAX_CONNECTIONS 256u
+#define API_IO_TIMEOUT_SECONDS 30
 
 #define API_WAIT_SLICE_MS 10u
 #define API_STREAM_BATCH_TOKENS 64u
@@ -194,6 +198,7 @@ typedef struct ApiCacheProbe {
 
 static ApiCacheProbe Probe = {.mutex = PTHREAD_MUTEX_INITIALIZER,.cond = PTHREAD_COND_INITIALIZER};
 static volatile uint32_t ApiSessionsAccepted;
+static uint32_t ApiActiveConnections;
 
 static void api_logf(const char *format, ...)
 {
@@ -388,7 +393,7 @@ static void api_event(void *ctx, const SparkModelBatchEvent *ev)
 			r->done = 1;
 			if ( r->served_counted == 0u ) {
 				r->served_counted = 1u;
-				S.served++;
+				(void)__atomic_add_fetch(&S.served, 1u, __ATOMIC_RELEASE);
 			}
 			pthread_cond_signal(&r->cond);
 			pthread_mutex_unlock(&r->mutex);
@@ -402,10 +407,10 @@ static void api_event(void *ctx, const SparkModelBatchEvent *ev)
 static void api_orphan_cancel_after_submit(ApiRequest *r)
 {
 	SparkModelBatchRequestHandle orphan_handle = 0;
-	pthread_mutex_lock(&r->mutex);
+	pthread_mutex_lock(&S.queue_mutex);
 	if (r->orphaned)
 		orphan_handle = r->handle;
-	pthread_mutex_unlock(&r->mutex);
+	pthread_mutex_unlock(&S.queue_mutex);
 	if (orphan_handle != 0)
 		(void)SparkModelBatchEngineCancel(S.engine, orphan_handle);
 }
@@ -485,7 +490,7 @@ static void api_reap_orphans(void)
 	pthread_mutex_lock(&S.queue_mutex);
 	for (victim = S.queue_head; victim != 0; victim = next) {
 		next = victim->next;
-		if ( victim->orphaned == 0 || victim->inflight != 0 ) continue;
+		if ( victim->orphaned == 0 || victim->inflight != 0 || (victim->cancel_pending != 0u && victim->submitted != 0) ) continue;
 		api_queue_unlink(victim);
 		victim->next = reaped;
 		reaped = victim;
@@ -493,6 +498,7 @@ static void api_reap_orphans(void)
 	pthread_mutex_unlock(&S.queue_mutex);
 	for (victim = reaped; victim != 0; victim = next) {
 		next = victim->next;
+		api_log_request_measurements(victim);
 		api_request_destroy(victim);
 	}
 }
@@ -769,7 +775,8 @@ static int send_all(int fd, const char *data, size_t len)
 {
 	size_t off = 0;
 	while (off < len) {
-		ssize_t n = send(fd, data + off, len - off, MSG_NOSIGNAL);
+		ssize_t n = SparkIoSend(fd, data + off, len - off);
+		if (n < 0 && errno == EINTR) continue;
 		if (n <= 0) return 0;
 		off += (size_t)n;
 	}
@@ -841,6 +848,7 @@ static int read_http_request(int fd, char *method, size_t method_sz,
 	if (buf == 0) return 0;
 	while (total < buf_cap - 1) {
 		n = recv(fd, buf + total, buf_cap - 1 - total, 0);
+		if (n < 0 && errno == EINTR) continue;
 		if (n <= 0) {
 			free(buf);
 			return 0;
@@ -938,6 +946,7 @@ static int read_http_request(int fd, char *method, size_t method_sz,
 	while (total < header_end + content_length) {
 		api_quickack(fd);
 		n = recv(fd, buf + total, header_end + content_length - total, 0);
+		if (n < 0 && errno == EINTR) continue;
 		if (n <= 0) {
 			free(buf);
 			return 0;
@@ -1385,9 +1394,8 @@ static void api_send_completion(int fd, const ApiRequest *req, int chat_format)
 
 static void api_release_request(ApiRequest *req)
 {
-	api_log_request_measurements(req);
 	pthread_mutex_lock(&S.queue_mutex);
-	if (req->inflight || req->cancel_pending) {
+	if (req->inflight || (req->cancel_pending && req->submitted)) {
 		req->orphaned = 1;
 		pthread_mutex_unlock(&S.queue_mutex);
 		api_wake_worker();
@@ -1395,6 +1403,7 @@ static void api_release_request(ApiRequest *req)
 	}
 	api_queue_unlink(req);
 	pthread_mutex_unlock(&S.queue_mutex);
+	api_log_request_measurements(req);
 	api_request_destroy(req);
 }
 
@@ -1780,7 +1789,7 @@ static void handle_completion(int fd, char *body, uint32_t body_len, int chat_fo
 	memcpy(req->cache_points,options.cache_points,sizeof(req->cache_points));
 	req->cache_point_min_advance = options.cache_point_min_advance;
 	pthread_mutex_lock(&S.queue_mutex);
-	req->id = ++S.next_id + 100000;
+	req->id = __atomic_add_fetch(&S.next_id, 1u, __ATOMIC_ACQ_REL) + 100000;
 	req->prompt_tokens = prompt;
 	req->prompt_count = prompt_len;
 	req->max_tokens = max_tokens;
@@ -1944,7 +1953,7 @@ static uint32_t api_health_json(char *b, size_t cap)
 	const char *provider = api_env_or("SPARKPIPE_KERNEL_PROVIDER", 0, SPARK_BUILD_KERNEL_PROVIDER);
 	(void)snprintf(b, cap,
 		"{\"status\":\"%s\",\"served\":%llu,\"tokenizer\":%s,\"ranks\":%u,\"connected_ranks\":%u,\"missing_rank\":%d,\"degraded_rank\":%d,\"degraded_path\":\"%s\",\"engine_status\":\"%s\",\"live_requests\":%u,\"idle_ms\":%llu,\"kv_write_alert_rank\":%d,\"kv_capacity_tokens\":%llu,\"kv_capacity_max_tokens\":%llu,\"commit\":\"%s\",\"binary_sha256\":\"%s\",\"backend\":\"%s\",\"kernel_provider\":\"%s\"}",
-		degraded != 0u ? "degraded" : "ok", (unsigned long long)S.served, HaveSidecar ? "true" : "false", ranks, connected,
+		degraded != 0u ? "degraded" : "ok", (unsigned long long)__atomic_load_n(&S.served, __ATOMIC_ACQUIRE), HaveSidecar ? "true" : "false", ranks, connected,
 		missing != UINT32_MAX ? (int)missing : -1, eager != UINT32_MAX ? (int)eager : -1, eager != UINT32_MAX ? "eager" : "none",
 		SparkStatusToString((SparkStatus)failed), __atomic_load_n(&S.health_live_requests, __ATOMIC_ACQUIRE),
 		(unsigned long long)(api_now_ms() - __atomic_load_n(&S.last_activity_ms, __ATOMIC_ACQUIRE)),
@@ -1959,16 +1968,16 @@ static uint32_t api_health_json(char *b, size_t cap)
 static void *api_connection(void *arg)
 {
 	int fd = (int)(intptr_t)arg, on = 1;
+	struct timeval io_timeout = {API_IO_TIMEOUT_SECONDS, 0};
 	char method[8], path[128], *body = 0, *body_base = 0;
 	uint32_t body_len = 0;
 	(void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+	(void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &io_timeout, sizeof(io_timeout));
+	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &io_timeout, sizeof(io_timeout));
 	api_quickack(fd);
-	if (!read_http_request(fd, method, sizeof(method), path, sizeof(path), &body, &body_base, &body_len)) {
+	if (!read_http_request(fd, method, sizeof(method), path, sizeof(path), &body, &body_base, &body_len))
 		send_response(fd, 400, "{\"error\":\"bad request\"}");
-		close(fd);
-		return 0;
-	}
-	if (strcmp(method, "GET") == 0 && strcmp(path, "/health/live") == 0)
+	else if (strcmp(method, "GET") == 0 && strcmp(path, "/health/live") == 0)
 		send_response(fd, 200, api_engines_ready() ? "{\"status\":\"live\",\"ready\":true}" : "{\"status\":\"live\",\"ready\":false}");
 	else if (strcmp(method, "GET") == 0 && strcmp(path, "/health") == 0 && api_engines_ready() == 0) {
 		char b[256];
@@ -1987,7 +1996,7 @@ static void *api_connection(void *arg)
 			send_response(fd, 503, b);
 		} else {
 			(void)snprintf(b, sizeof(b), "{\"object\":\"list\",\"data\":[{\"id\":\"%s\",\"object\":\"model\",\"owned_by\":\"sparkpipe\",\"max_model_len\":%u,\"served\":%llu}]}",
-				id, __atomic_load_n(&S.context_limit, __ATOMIC_ACQUIRE), (unsigned long long)S.served);
+				id, __atomic_load_n(&S.context_limit, __ATOMIC_ACQUIRE), (unsigned long long)__atomic_load_n(&S.served, __ATOMIC_ACQUIRE));
 			send_response(fd, 200, b);
 		}
 	} else if (strcmp(method, "POST") == 0 && strcmp(path, "/v1/cache/state") == 0 && api_engines_ready() != 0)
@@ -2002,6 +2011,7 @@ static void *api_connection(void *arg)
 		send_response(fd, 404, "{\"error\":\"not found\"}");
 	free(body_base);
 	close(fd);
+	(void)__atomic_sub_fetch(&ApiActiveConnections, 1u, __ATOMIC_ACQ_REL);
 	return 0;
 }
 
@@ -2253,36 +2263,37 @@ int main(int argc, char **argv)
 	}
 	{
 		struct sockaddr_in addr;
+		char *port_end = 0;
+		unsigned long port_value;
 		int on = 1;
-		srv = socket(AF_INET, SOCK_STREAM, 0);
+		errno = 0; port_value = strtoul(port_s, &port_end, 10);
+		if (errno != 0 || port_end == port_s || *port_end != '\0' || port_value < 1ul || port_value > 65535ul)
+			return api_failf("model_api: invalid --port %s (expected 1..65535)\n", port_s);
+		if ((srv = socket(AF_INET, SOCK_STREAM, 0)) < 0)
+			return api_failf("model_api: socket failed: %s\n", strerror(errno));
 		(void)setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
-		memset(&addr, 0, sizeof(addr));
-		addr.sin_family = AF_INET;
-		addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-		addr.sin_port = htons((uint16_t)strtoul(port_s, 0, 10));
+		memset(&addr, 0, sizeof(addr)); addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); addr.sin_port = htons((uint16_t)port_value);
 		if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(srv, SOMAXCONN) != 0) {
-			fprintf(stderr, "model_api: listen %s: %s\n", port_s, strerror(errno));
-			return 1;
+			fprintf(stderr, "model_api: listen %s: %s\n", port_s, strerror(errno)); close(srv); return 1;
 		}
 	}
-	api_logf("model_api listening port=%s boot_pid=%d; engines come up in the background, /health answers 503 until every rank is ready",
-		port_s, (int)getpid());
-	ApiEngineConfiguration = cfg;
-	S.bringup_started_ms = api_now_ms();
-	if ( pthread_create(&bringup,0,api_bringup,0) != 0 ) {
-		api_logf("engine bringup thread create failed");
-		return 1;
-	}
+	api_logf("model_api listening port=%s boot_pid=%d; engines come up in the background, /health answers 503 until every rank is ready", port_s, (int)getpid());
+	ApiEngineConfiguration = cfg; S.bringup_started_ms = api_now_ms();
+	if ( pthread_create(&bringup,0,api_bringup,0) != 0 ) { api_logf("engine bringup thread create failed"); return 1; }
 	for (;;) {
 		int cfd = api_accept(srv);
+		uint64_t served, next_id;
 		pthread_t t;
+		if (__atomic_add_fetch(&ApiActiveConnections, 1u, __ATOMIC_ACQ_REL) > API_MAX_CONNECTIONS) {
+			(void)__atomic_sub_fetch(&ApiActiveConnections, 1u, __ATOMIC_ACQ_REL);
+			send_response(cfd, 503, "{\"error\":\"too many connections\"}"); close(cfd); continue;
+		}
 		ApiSessionsAccepted++;
+		served = __atomic_load_n(&S.served, __ATOMIC_ACQUIRE); next_id = __atomic_load_n(&S.next_id, __ATOMIC_ACQUIRE);
 		api_logf("session_accepted n=%u fd=%d queued_behind=%llu served=%llu", ApiSessionsAccepted, cfd,
-			(unsigned long long)(S.next_id - S.served), (unsigned long long)S.served);
-		if (pthread_create(&t, 0, api_connection, (void *)(intptr_t)cfd) == 0)
-			pthread_detach(t);
-		else
-			close(cfd);
+			(unsigned long long)(next_id >= served ? next_id - served : 0u), (unsigned long long)served);
+		if (pthread_create(&t, 0, api_connection, (void *)(intptr_t)cfd) == 0) pthread_detach(t);
+		else { (void)__atomic_sub_fetch(&ApiActiveConnections, 1u, __ATOMIC_ACQ_REL); close(cfd); }
 	}
 	S.running = 0;
 	(void)SparkModelBatchEngineDestroy(S.engine);

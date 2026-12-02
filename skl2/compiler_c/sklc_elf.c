@@ -29,6 +29,21 @@ typedef struct PrepKernel {
     uint32_t const0_size, info_k_idx, text_idx, smem_idx, const0_idx, const0_sym, func_sym;
 } PrepKernel;
 
+static void *elf_xmalloc(size_t n) {
+    void *p = malloc(n);
+    if (p == NULL) { fprintf(stderr, "skl2c: out of memory\n"); exit(1); }
+    return p;
+}
+static void *elf_xcalloc(size_t cnt, size_t sz) {
+    void *p = calloc(cnt, sz);
+    if (p == NULL) { fprintf(stderr, "skl2c: out of memory\n"); exit(1); }
+    return p;
+}
+static void fmt_sec_name(Skl2Err *err, char *buf, size_t cap, const char *pfx, const char *name) {
+    int n = snprintf(buf, cap, "%s%s", pfx, name);
+    if (n < 0 || (size_t)n >= cap) skl2_fail(err, "E_ELF", "<elf>", 1, "section name too long: %s%s", pfx, name);
+}
+
 static void strtab_init(ElfStrTab *t) {
     skl2_buf_init(&t->buf); skl2_map_init(&t->map);
     skl2_buf_push_u8(&t->buf, 0u);
@@ -42,7 +57,7 @@ static uint32_t strtab_add(ElfStrTab *t, const char *s) {
     size_t n = strlen(s);
     skl2_buf_push(&t->buf, s, n);
     skl2_buf_push_u8(&t->buf, 0u);
-    char *copy = (char *)malloc(n + 1u);
+    char *copy = (char *)elf_xmalloc(n + 1u);
     memcpy(copy, s, n + 1u);
     skl2_map_set(&t->map, copy, (void *)(uintptr_t)(off + 1u));
     return off;
@@ -208,13 +223,15 @@ void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count
     push_sym(&sym_locals, 0u, 0u, 0u, 0u, 0u, 0u);
     uint32_t local_count = 1u;
 
-    PrepKernel *prep = (PrepKernel *)calloc(count > 0u ? count : 1u, sizeof(PrepKernel));
+    PrepKernel *prep = (PrepKernel *)elf_xcalloc(count > 0u ? count : 1u, sizeof(PrepKernel));
     char sname[512];
     for (size_t i = 0u; i < count; ++i) {
         const Skl2KernelImage *k = images[i];
+        if (k->param_bytes > 0xFFFFu || k->param_count > 0xFFFFu || k->barriers > 0xFFu)
+            skl2_fail(err, "E_ELF", "<elf>", 1, "kernel %s exceeds ELF metadata bounds", k->name);
         prep[i].k = k;
         skl2_buf_init(&prep[i].code);
-        prep[i].exit_offs = (uint32_t *)malloc((k->insn_count > 0u ? k->insn_count : 1u) * sizeof(uint32_t));
+        prep[i].exit_offs = (uint32_t *)elf_xmalloc((k->insn_count > 0u ? k->insn_count : 1u) * sizeof(uint32_t));
         for (size_t j = 0u; j < k->insn_count; ++j) {
             if ((k->insns[j].lo & 0xFFFull) == 0x94Dull) prep[i].exit_offs[prep[i].exit_count++] = (uint32_t)(j * 16u);
             push_insn(&prep[i].code, k->insns[j]);
@@ -222,11 +239,11 @@ void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count
         push_insn(&prep[i].code, isa_encode_bra(-16, ISA_PT, 0, 0u, 1, 0u));
         while ((prep[i].code.len % 128u) != 0u) push_insn(&prep[i].code, isa_encode_nop(0u, 1, 0u));
         prep[i].const0_size = ISA_C0_PARAM_BASE + k->param_bytes;
-        snprintf(sname, sizeof(sname), ".nv.info.%s", k->name);
+        fmt_sec_name(err, sname, sizeof(sname), ".nv.info.", k->name);
         prep[i].info_k_idx = add_sec(&secs, &slen, &scap, &shstr, sname, ELF_SHT_CUDA_INFO, ELF_SHF_INFO_LINK, NULL, 0u, symtab_idx, 0u, 4u, 0u, 0u);
     }
     for (size_t i = 0u; i < count; ++i) {
-        snprintf(sname, sizeof(sname), ".text.%s", prep[i].k->name);
+        fmt_sec_name(err, sname, sizeof(sname), ".text.", prep[i].k->name);
         prep[i].text_idx = add_sec(&secs, &slen, &scap, &shstr, sname, ELF_SHT_PROGBITS, ELF_SHF_ALLOC | ELF_SHF_EXECINSTR,
                                    prep[i].code.data, prep[i].code.len, symtab_idx, 0u, 128u, 0u, 0u);
         secs[prep[i].info_k_idx - 1u].info = prep[i].text_idx;
@@ -235,14 +252,14 @@ void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count
     }
     for (size_t i = 0u; i < count; ++i) {
         if (prep[i].k->smem_bytes > 0u) {
-            snprintf(sname, sizeof(sname), ".nv.shared.%s", prep[i].k->name);
+            fmt_sec_name(err, sname, sizeof(sname), ".nv.shared.", prep[i].k->name);
             prep[i].smem_idx = add_sec(&secs, &slen, &scap, &shstr, sname, ELF_SHT_NOBITS, ELF_SHF_WRITE | ELF_SHF_ALLOC | ELF_SHF_INFO_LINK,
                                        NULL, 0u, 0u, prep[i].text_idx, 16u, 0u, prep[i].k->smem_bytes);
         }
     }
     for (size_t i = 0u; i < count; ++i) {
-        snprintf(sname, sizeof(sname), ".nv.constant0.%s", prep[i].k->name);
-        uint8_t *zbuf = (uint8_t *)calloc(prep[i].const0_size > 0u ? prep[i].const0_size : 1u, 1u);
+        fmt_sec_name(err, sname, sizeof(sname), ".nv.constant0.", prep[i].k->name);
+        uint8_t *zbuf = (uint8_t *)elf_xcalloc(prep[i].const0_size > 0u ? prep[i].const0_size : 1u, 1u);
         prep[i].const0_idx = add_sec(&secs, &slen, &scap, &shstr, sname, ELF_SHT_PROGBITS, ELF_SHF_ALLOC | ELF_SHF_INFO_LINK,
                                      zbuf, prep[i].const0_size, 0u, prep[i].text_idx, 4u, 0u, 0u);
         free(zbuf);
@@ -267,6 +284,8 @@ void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count
         for (size_t o = k->param_count; o > 0u; --o) {
             size_t ord = o - 1u;
             const Skl2ParamMeta *pm = &k->params[ord];
+            if (pm->bytes > 0x3FFFu || pm->offset > 0xFFFFu)
+                skl2_fail(err, "E_ELF", "<elf>", 1, "kernel %s param %s exceeds ELF bounds", k->name, pm->name);
             uint32_t is_ptr = strcmp(pm->kind, "ptr") == 0 ? 5u : 0u;
             uint32_t fw = ((pm->bytes & 0x3FFFu) << 18u) | (0x1Fu << 12u) | ((is_ptr & 0xFu) << 8u);
             nvinfo_hdr(&info_k, 4u, 0x17u, 12u);
@@ -342,6 +361,7 @@ void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count
     if (has_smem) push_phdr(out_cubin, ELF_PT_LOAD, ELF_PF_R | ELF_PF_W, smem_off, 0u, smem_max);
     if (has_const) push_phdr(out_cubin, ELF_PT_LOAD, ELF_PF_R, c0, c1 - c0, c1 - c0);
 
+    if (slen + 1u > 0xFFFFu) skl2_fail(err, "E_ELF", "<elf>", 1, "section count %zu exceeds ELF16 limit", slen + 1u);
     static const uint8_t kIdent[16] = { 0x7Fu, 'E', 'L', 'F', ELF_CLASS_64, ELF_DATA_LE, 1u, ELF_OSABI_CUDA, ELF_ABIVERSION_BLACKWELL };
     Skl2Buf ehdr; skl2_buf_init(&ehdr);
     skl2_buf_push(&ehdr, kIdent, sizeof(kIdent));
@@ -400,7 +420,7 @@ void sklc_build_manifest(Skl2KernelImage *const *images, size_t count, const uin
     skl2_sha256_hex(cubin != NULL ? cubin : (const uint8_t *)"", cubin_len, cub_sha);
     skl2_buf_printf(out_manifest, "nvcc sklc-4.0\nflags --arch %s\nsource %s %s\ncubin %s %zu\n",
                     canon, source_label, src_sha, cub_sha, cubin_len);
-    Skl2KernelImage **sorted = (Skl2KernelImage **)malloc((count > 0u ? count : 1u) * sizeof(Skl2KernelImage *));
+    Skl2KernelImage **sorted = (Skl2KernelImage **)elf_xmalloc((count > 0u ? count : 1u) * sizeof(Skl2KernelImage *));
     for (size_t i = 0u; i < count; ++i) sorted[i] = images[i];
     if (count > 1u) qsort(sorted, count, sizeof(Skl2KernelImage *), cmp_img_name);
     for (size_t i = 0u; i < count; ++i) {
@@ -420,10 +440,12 @@ void sklc_build_manifest(Skl2KernelImage *const *images, size_t count, const uin
     free(sorted);
 }
 
-static void push_fixed_str(Skl2Buf *b, const char *s, size_t n) {
+static void push_fixed_str(Skl2Err *err, Skl2Buf *b, const char *s, size_t n) {
     char tmp[64];
+    if (n > sizeof(tmp)) skl2_fail(err, "E_ELF", "<elf>", 1, "fixed string field %zu exceeds buffer", n);
     memset(tmp, 0, n);
-    snprintf(tmp, n, "%s", s != NULL ? s : "");
+    int w = snprintf(tmp, n, "%s", s != NULL ? s : "");
+    if (w < 0 || (size_t)w >= n) skl2_fail(err, "E_ELF", "<elf>", 1, "bundle header field truncated: %s", s != NULL ? s : "");
     skl2_buf_push(b, tmp, n);
 }
 
@@ -450,9 +472,9 @@ void sklc_emit_bundle(Skl2Err *err, Skl2KernelImage *const *images, size_t count
     skl2_buf_push(out_bundle, kMagic, sizeof(kMagic));
     skl2_buf_push_u32(out_bundle, BUNDLE_VERSION);
     skl2_buf_push_u32(out_bundle, BUNDLE_HDR_BYTES);
-    push_fixed_str(out_bundle, canon, BUNDLE_ARCH_LEN);
-    push_fixed_str(out_bundle, prim_name, BUNDLE_NAME_LEN);
-    push_fixed_str(out_bundle, prim_version, BUNDLE_VER_LEN);
+    push_fixed_str(err, out_bundle, canon, BUNDLE_ARCH_LEN);
+    push_fixed_str(err, out_bundle, prim_name, BUNDLE_NAME_LEN);
+    push_fixed_str(err, out_bundle, prim_version, BUNDLE_VER_LEN);
     skl2_buf_push(out_bundle, digest, sizeof(digest));
     skl2_buf_push_u32(out_bundle, (uint32_t)count);
     skl2_buf_push_u32(out_bundle, (uint32_t)kt.len);

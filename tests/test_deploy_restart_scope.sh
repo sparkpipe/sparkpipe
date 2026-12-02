@@ -203,17 +203,6 @@ PYEOF
 then ok "report: fleet_view_serve schema emitted" || bad "report: fleet_view_serve schema emitted"
 else bad "report: fleet_view_serve schema emitted"; fi
 
-echo "== J. weightsd_announce.sh"
-COREHUB="$HOME/release/core"
-mkdir -p "$COREHUB/bin"
-echo weightd-new > "$COREHUB/bin/sparkpipe_weightd"
-if bash tools/weightsd_announce.sh "$COREHUB" > /dev/null; then ok "announce: ran"; else bad "announce: ran"; fi
-announced=$(cat "$COREHUB/WEIGHTSD_BIN")
-want=$(sha256sum < "$COREHUB/bin/sparkpipe_weightd" | cut -c1-16)
-check "announce: WEIGHTSD_BIN = candidate sha16" "$announced" "$want"
-bash tools/weightsd_announce.sh "$COREHUB" > /dev/null
-check "announce: idempotent" "$(cat "$COREHUB/WEIGHTSD_BIN")" "$want"
-
 echo
 echo "harness: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

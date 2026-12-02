@@ -18,16 +18,13 @@
 static bool SparkPathIsRealDirectory(const char *path)
 {
     struct stat status;
-
     return path != 0 && lstat(path,&status) == 0 && S_ISDIR(status.st_mode) && !S_ISLNK(status.st_mode);
 }
 
 void SparkSetError(char *error_buffer, uint32_t error_buffer_bytes, const char *format, ...)
 {
     va_list arguments;
-
     if (error_buffer == 0 || error_buffer_bytes == 0u || format == 0) return;
-
     va_start(arguments, format);
     vsnprintf(error_buffer, error_buffer_bytes, format, arguments);
     va_end(arguments);
@@ -39,11 +36,9 @@ SparkStatus SparkReadEntireFile(const char *path, char **data, size_t *data_byte
     long file_bytes;
     char *buffer;
     size_t bytes_read;
-
     if (path == 0 || data == 0 || data_bytes == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     *data = 0;
     *data_bytes = 0u;
-
     file = fopen(path, "rb");
     if (file == 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     if (fseek(file, 0, SEEK_END) != 0) {
@@ -55,7 +50,6 @@ SparkStatus SparkReadEntireFile(const char *path, char **data, size_t *data_byte
         fclose(file);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-
     buffer = (char *)malloc((size_t)file_bytes + 1u);
     if (buffer == 0) {
         fclose(file);
@@ -71,7 +65,6 @@ SparkStatus SparkReadEntireFile(const char *path, char **data, size_t *data_byte
         free(buffer);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-
     buffer[bytes_read] = '\0';
     *data = buffer;
     *data_bytes = bytes_read;
@@ -83,9 +76,7 @@ SparkStatus SparkWriteEntireFile(const char *path, const void *data, size_t data
     FILE *file;
     size_t bytes_written;
     SparkStatus status;
-
     if (path == 0 || (data == 0 && data_bytes != 0u)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-
     file = fopen(path, "wb");
     if (file == 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     status = SPARK_STATUS_OK;
@@ -101,14 +92,26 @@ SparkStatus SparkWriteEntireFile(const char *path, const void *data, size_t data
 
 SparkStatus SparkWriteEntireFileAtomically(const char *path, const void *data, size_t data_bytes)
 {
+    static uint64_t SparkAtomicTempSequence;
     char temporary_path[SPARK_INTERNAL_PATH_BYTES];
-    SparkStatus status;
-
+    SparkStatus status = SPARK_STATUS_OK;
+    int descriptor;
+    FILE *file;
     if (path == 0 || (data == 0 && data_bytes != 0u)) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    if (snprintf(temporary_path, sizeof(temporary_path), "%s.tmp.%ld", path, (long)getpid()) >= (int)sizeof(temporary_path))
+    if (snprintf(temporary_path, sizeof(temporary_path), "%s.tmp.%ld.%llu", path, (long)getpid(),
+            (unsigned long long)__atomic_add_fetch(&SparkAtomicTempSequence, 1u, __ATOMIC_RELAXED)) >= (int)sizeof(temporary_path))
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-
-    status = SparkWriteEntireFile(temporary_path, data, data_bytes);
+    descriptor = open(temporary_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (descriptor < 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    file = fdopen(descriptor, "wb");
+    if (file == 0) {
+        (void)close(descriptor);
+        unlink(temporary_path);
+        SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    }
+    if (data_bytes != 0u && fwrite(data, 1u, data_bytes, file) != data_bytes) status = SPARK_STATUS_IO_ERROR;
+    if (fflush(file) != 0) status = SPARK_STATUS_IO_ERROR;
+    if (fclose(file) != 0) status = SPARK_STATUS_IO_ERROR;
     if (status != SPARK_STATUS_OK) {
         unlink(temporary_path);
         return status;
@@ -127,9 +130,7 @@ SparkStatus SparkCopyFile(const char *source_path, const char *destination_path)
     uint8_t buffer[SPARK_FILE_COPY_BUFFER_BYTES];
     size_t bytes_read;
     SparkStatus status;
-
     if (source_path == 0 || destination_path == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-
     source = fopen(source_path, "rb");
     if (source == 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     destination = fopen(destination_path, "wb");
@@ -137,7 +138,6 @@ SparkStatus SparkCopyFile(const char *source_path, const char *destination_path)
         fclose(source);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-
     status = SPARK_STATUS_OK;
     while ((bytes_read = fread(buffer, 1u, sizeof(buffer), source)) != 0u) {
         if (fwrite(buffer, 1u, bytes_read, destination) != bytes_read) {
@@ -163,12 +163,10 @@ SparkStatus SparkCreateDirectories(const char *path)
     char mutable_path[SPARK_INTERNAL_PATH_BYTES];
     size_t path_length;
     size_t character_index;
-
     if (path == 0 || path[0] == '\0') SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     path_length = strlen(path);
     if (path_length >= sizeof(mutable_path)) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     memcpy(mutable_path, path, path_length + 1u);
-
     for (character_index = 1u; character_index < path_length; ++character_index) {
         if (mutable_path[character_index] == '/') {
             mutable_path[character_index] = '\0';
@@ -186,7 +184,6 @@ bool SparkPathIsRealDirectoryTree(const char *path)
     char mutable_path[SPARK_INTERNAL_PATH_BYTES];
     size_t path_length;
     size_t character_index;
-
     if (path == 0 || !SparkPathIsNormalized(path,path[0] == '/')) return false;
     path_length = strlen(path);
     if (path_length >= sizeof(mutable_path)) return false;
@@ -204,24 +201,20 @@ bool SparkPathIsRealDirectoryTree(const char *path)
 SparkStatus SparkRemoveDirectoryTree(const char *path)
 {
     struct stat file_status;
-
     if (path == 0 || path[0] == '\0' || strcmp(path, "/") == 0 || strcmp(path, ".") == 0 || strcmp(path, "..") == 0)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     if (lstat(path, &file_status) != 0) return errno == ENOENT ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
     if (!S_ISDIR(file_status.st_mode)) return unlink(path) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
-
     {
         DIR *directory;
         struct dirent *directory_entry;
         SparkStatus status;
-
         directory = opendir(path);
         if (directory == 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
         status = SPARK_STATUS_OK;
         errno = 0;
         while ((directory_entry = readdir(directory)) != 0) {
             char child_path[SPARK_INTERNAL_PATH_BYTES];
-
             if (strcmp(directory_entry->d_name, ".") == 0 || strcmp(directory_entry->d_name, "..") == 0)
                 continue;
             status = SparkJoinPath(path, directory_entry->d_name, child_path, sizeof(child_path));
@@ -236,7 +229,6 @@ SparkStatus SparkRemoveDirectoryTree(const char *path)
             status = SPARK_STATUS_IO_ERROR;
         if (status != SPARK_STATUS_OK) return status;
     }
-
     return rmdir(path) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
 }
 
@@ -244,7 +236,6 @@ SparkStatus SparkJoinPath(const char *left, const char *right, char *path, uint3
 {
     int formatted_bytes;
     const char *separator;
-
     if (left == 0 || right == 0 || path == 0 || path_bytes == 0u) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     separator = left[0] != '\0' && left[strlen(left) - 1u] == '/' ? "" : "/";
     formatted_bytes = snprintf(path, path_bytes, "%s%s%s", left, separator, right);
@@ -258,7 +249,6 @@ bool SparkPathIsNormalized(const char *path, bool absolute)
     const char *cursor;
     const char *segment;
     uint32_t length;
-
     if (path == 0 || path[0] == '\0' || ((path[0] == '/') != absolute)) return false;
     cursor = path + (absolute ? 1 : 0);
     if (absolute && cursor[0] == '\0') return true;
@@ -286,7 +276,6 @@ SparkStatus SparkResolveRuntimePath(const char *runtime_root, const char *relati
 bool SparkPathExists(const char *path)
 {
     struct stat file_status;
-
     return path != 0 && stat(path, &file_status) == 0;
 }
 
@@ -294,17 +283,21 @@ SparkStatus SparkRunProcess(const char *executable, char *const arguments[], int
 {
     pid_t child_process;
     int wait_status;
-
     if (executable == 0 || arguments == 0 || exit_code == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     *exit_code = -1;
-
     child_process = fork();
     if (child_process < 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     if (child_process == 0) {
         execvp(executable, arguments);
         _exit(127);
     }
-    if (waitpid(child_process, &wait_status, 0) < 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    {
+        pid_t waited;
+        do {
+            waited = waitpid(child_process, &wait_status, 0);
+        } while (waited < 0 && errno == EINTR);
+        if (waited < 0) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+    }
     if (WIFEXITED(wait_status)) {
         *exit_code = WEXITSTATUS(wait_status);
     } else if (WIFSIGNALED(wait_status)) {
@@ -318,7 +311,6 @@ SparkStatus SparkRunProcess(const char *executable, char *const arguments[], int
 SparkStatus SparkCopyString(char *destination, uint32_t destination_bytes, const char *source)
 {
     size_t source_bytes;
-
     if (destination == 0 || destination_bytes == 0u || source == 0)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     source_bytes = strlen(source);
@@ -333,7 +325,6 @@ SparkStatus SparkCopyString(char *destination, uint32_t destination_bytes, const
 bool SparkCIdentifierIsValid(const char *identifier, bool allow_empty)
 {
     size_t character_index;
-
     if (identifier == 0) return false;
     if (identifier[0] == '\0') return allow_empty;
     if (!((identifier[0] >= 'A' && identifier[0] <= 'Z') || (identifier[0] >= 'a' && identifier[0] <= 'z') ||
@@ -342,7 +333,6 @@ bool SparkCIdentifierIsValid(const char *identifier, bool allow_empty)
     }
     for (character_index = 1u; identifier[character_index] != '\0'; ++character_index) {
         char character;
-
         character = identifier[character_index];
         if (!((character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') ||
               (character >= '0' && character <= '9') || character == '_')) {

@@ -7,7 +7,6 @@
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"
 
-#if !defined(LM_HOST_CUDA_PRELUDE)
 static inline SparkGpuError LmHeadCandidateC(uint32_t dep, uint32_t tiles, uint32_t rows, SparkGpuStream stream,
 	const uint16_t *normed_bf16, const uint16_t *head_weight_bf16, const uint32_t *token_ids,
 	float *candidate_score, uint32_t *candidate_token, uint32_t hidden, uint32_t vocabulary)
@@ -38,4 +37,3 @@ static inline SparkGpuError LmHeadSoftmaxC(uint32_t dep, uint32_t rows, SparkGpu
 	return NormSkl2_head_softmax_pdl_f32(rows, 1u, 1u, 0u, dep, stream, logits, rows, vocabulary, temperature);
 }
 
-#endif

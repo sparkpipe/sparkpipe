@@ -1006,15 +1006,5 @@ static inline void GemmaInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *s
 
 #define GEMMA_DEFINE_STAGE(PREFIX, CFG, TAG_STR, NAME_STR, INTERFACE_FN) \
 	CUDA_STAGE_DEFINE_OPEN(PREFIX, PREFIX##Open, 2u, GemmaInitSpec, CFG) \
-	const SparkStageRunnerModelInterface *INTERFACE_FN(void) \
-	{ \
-		static const SparkStageRunnerModelInterface kInterface = \
-		{ \
-			SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, TAG_STR, NAME_STR, "official", PREFIX##Open, SparkGpuStageDenseManifest, \
-			SparkGpuStageBind, SparkGpuStageClose, GemmaStep, SparkGpuStageUnsupportedSideband, SparkGpuStageAttachKv, \
-			SparkGpuStageRecurrentCopy, SparkGpuStageResetSlot, SparkGpuStageProbeBuffers, SparkGpuStageReport, \
-			0, SparkGpuStageLane, GemmaKeepRows, GemmaTapPlan, 0, SparkGpuStageCheckErrors, 0, GemmaStepBegin, 0, GemmaStepLayer, 0, GemmaStepEnd, \
-			(uint32_t)sizeof(GemmaFrame), 0u, 0 \
-		}; \
-		return &kInterface; \
-	}
+	SPARK_GPU_STAGE_DEFINE_INTERFACE(INTERFACE_FN, TAG_STR, NAME_STR, "official", PREFIX##Open, GemmaStep, GemmaStepBegin, \
+		GemmaStepLayer, GemmaStepEnd, GemmaFrame, .lane = SparkGpuStageLane, .keep_rows = GemmaKeepRows, .tap_plan = GemmaTapPlan)

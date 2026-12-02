@@ -754,7 +754,6 @@ static SparkStatus SparkKvSnapshotStoreFile(SparkKvSnapshotStore *store,const Sp
 		status = SparkKvSnapshotBuildHeader(key,parent,segments,segment_count,&header);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	pthread_mutex_lock(&runtime->mutex);
-	SparkKvSnapshotIndexForget(store,key);
 	if ( parented != 0u )
 		SparkKvSnapshotPinLocked(runtime,parent,1);
 	if ( parented != 0u && SparkKvSnapshotIndexFind(runtime,parent) != SPARK_KV_SNAPSHOT_NO_ENTRY )
@@ -780,8 +779,24 @@ static SparkStatus SparkKvSnapshotStoreFile(SparkKvSnapshotStore *store,const Sp
 	store->used_bytes -= header.file_bytes;
 	if ( parented != 0u )
 		SparkKvSnapshotPinLocked(runtime,parent,-1);
-	if ( status == SPARK_STATUS_OK )
+	if ( status == SPARK_STATUS_OK ) {
+		uint32_t existing = SparkKvSnapshotIndexFind(runtime,key),pins = 0u;
+		if ( existing != SPARK_KV_SNAPSHOT_NO_ENTRY ) {
+			char old_path[SPARK_KV_SNAPSHOT_PATH_BYTES];
+			pins = runtime->entries[existing].pins;
+			if ( SparkKvSnapshotEntryPath(store,&runtime->entries[existing],old_path,sizeof(old_path)) == SPARK_STATUS_OK && strcmp(old_path,path) != 0 )
+				(void)unlink(old_path);
+			SparkKvSnapshotIndexRemoveAt(store,existing);
+		}
 		status = SparkKvSnapshotIndexInsert(store,key,parent,header.file_bytes,++runtime->recency,used_seconds,1u);
+		if ( status != SPARK_STATUS_OK )
+			(void)unlink(path);
+		else if ( pins != 0u ) {
+			uint32_t inserted = SparkKvSnapshotIndexFind(runtime,key);
+			if ( inserted != SPARK_KV_SNAPSHOT_NO_ENTRY )
+				runtime->entries[inserted].pins = pins;
+		}
+	}
 	if ( status == SPARK_STATUS_OK ) {
 		store->write_count++;
 		store->write_bytes += header.file_bytes;
@@ -1174,17 +1189,21 @@ SparkStatus SparkKvSnapshotStoreSample(SparkKvSnapshotStore *store,SparkKvSnapsh
 SparkStatus SparkKvSnapshotPrune(SparkKvSnapshotStore *store,const uint8_t layout_sha256[SPARK_SHA256_DIGEST_BYTES])
 {
 	SparkKvSnapshotRuntime *runtime;
-	uint32_t index;
+	uint32_t index,pruned = 0u;
 	if ( SparkKvSnapshotStoreIsValid(store) == 0u || layout_sha256 == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
 	for (index=0u; index<runtime->entry_capacity; index++) {
-		if ( runtime->entries[index].live == 0u || memcmp(runtime->entries[index].key.layout_sha256,layout_sha256,SPARK_SHA256_DIGEST_BYTES) == 0 )
+		if ( runtime->entries[index].live == 0u || runtime->entries[index].pins != 0u ||
+			memcmp(runtime->entries[index].key.layout_sha256,layout_sha256,SPARK_SHA256_DIGEST_BYTES) == 0 )
 			continue;
 		store->pruned_count++;
+		pruned++;
 		SparkKvSnapshotUnlinkEntryLocked(store,index);
 	}
+	if ( pruned != 0u )
+		SparkKvSnapshotPublishLocked(store);
 	pthread_mutex_unlock(&runtime->mutex);
 	return(SPARK_STATUS_OK);
 }
@@ -1463,15 +1482,23 @@ uint32_t SparkKvSnapshotStored(SparkKvSnapshotStore *store,const SparkKvSnapshot
 SparkStatus SparkKvSnapshotRemove(SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key)
 {
 	SparkKvSnapshotRuntime *runtime;
+	SparkStatus status = SPARK_STATUS_NOT_FOUND;
 	uint32_t index;
 	if ( SparkKvSnapshotStoreIsValid(store) == 0u || key == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	runtime = SparkKvSnapshotRuntimeOf(store);
 	pthread_mutex_lock(&runtime->mutex);
 	index = SparkKvSnapshotIndexFind(runtime,key);
-	if ( index != SPARK_KV_SNAPSHOT_NO_ENTRY )
-		SparkKvSnapshotUnlinkEntryLocked(store,index);
+	if ( index != SPARK_KV_SNAPSHOT_NO_ENTRY ) {
+		if ( runtime->entries[index].pins != 0u )
+			status = SPARK_STATUS_BUSY;
+		else {
+			SparkKvSnapshotUnlinkEntryLocked(store,index);
+			SparkKvSnapshotPublishLocked(store);
+			status = SPARK_STATUS_OK;
+		}
+	}
 	pthread_mutex_unlock(&runtime->mutex);
-	return(index != SPARK_KV_SNAPSHOT_NO_ENTRY ? SPARK_STATUS_OK : SPARK_STATUS_NOT_FOUND);
+	return(status);
 }
 
 SparkStatus SparkKvSnapshotWrite(SparkKvSnapshotStore *store,const SparkKvSnapshotKey *key,const SparkKvSnapshotKey *parent,const SparkKvSnapshotSegment *segments,uint32_t segment_count)

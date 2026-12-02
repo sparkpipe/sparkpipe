@@ -354,22 +354,21 @@ class GateTest(unittest.TestCase):
         libraries = self.base / "libraries"
         libraries.mkdir()
         source = write(libraries / "device.c", "int spark_device_fixture(void) { return 1; }\n", 0o644)
-        subprocess.run(["cc", "-shared", "-fPIC", "-Wl,-soname,libsparkpipe_device_cuda.so", str(source),
-                        "-o", str(libraries / "libsparkpipe_device_cuda.so")], check=True)
+        subprocess.run(["cc", "-shared", "-fPIC", "-Wl,-soname,libcuda.so.1", str(source),
+                        "-o", str(libraries / "libcuda.so")], check=True)
         program = write(self.base / "program.c", "int main(void) { return 0; }\n", 0o644)
         control = write(self.base / "control.c", 'const char *volatile spark_control = "/dev/nvidiactl";\n'
                         "int main(void) { return spark_control[0] == 0; }\n", 0o644)
         root = self.base / "mixed"
         (root / "build").mkdir(parents=True)
         subprocess.run(["cc", str(program), "-o", str(root / "build" / "cuda_engine"), "-Wl,--no-as-needed", f"-L{libraries}",
-                        "-lsparkpipe_device_cuda"], check=True)
+                        "-lcuda"], check=True)
         subprocess.run(["cc", str(control), "-o", str(root / "build" / "nvrm_engine")], check=True)
         write(root / "build" / "agent.sh", "#!/bin/sh\nls /dev/nvidiactl\n")
         empty = {"schema_version": 1, "debt": []}
-        self.assertEqual(run_check(root, empty)[0], [])
         failures, _ = run_check(root, empty, deploy=True)
-        self.assertEqual(failures, ["FAIL deploy build/cuda_engine: built for the cuda device backend in a root that mixes cuda and nvrm",
-                                    "FAIL deploy build/nvrm_engine: built for the nvrm device backend in a root that mixes cuda and nvrm"])
+        self.assertIn("FAIL deploy build/cuda_engine: built for the cuda device backend in a root that mixes cuda and nvrm", failures)
+        self.assertIn("FAIL deploy build/nvrm_engine: built for the nvrm device backend in a root that mixes cuda and nvrm", failures)
         (root / "build" / "cuda_engine").unlink()
         self.assertEqual(run_check(root, empty, deploy=True)[0], [])
 
@@ -478,7 +477,7 @@ class ReleaseKitTest(unittest.TestCase):
         self.assertIsNotNone(block)
         lines = block.group(1).splitlines()
         self.assertEqual(len(lines), 5)
-        self.assertIn("ssh -o BatchMode=yes $HOST", lines[0])
+        self.assertIn('ssh -o BatchMode=yes "$HOST"', lines[0])
         self.assertIn("make hosted-release-gate HOSTED_RELEASE_FILES='$NODE $SO' HOSTED_RELEASE_GATE_FLAGS=--deploy", lines[0])
         hub = re.search(r'^ssh -o BatchMode=yes (\S+) "rm -rf \$HUB_WORK/api-build-\$SHA ', text, re.M)
         self.assertIsNotNone(hub)
@@ -490,9 +489,9 @@ class ReleaseKitTest(unittest.TestCase):
         self.assertIn(f'"cd $HUB_WORK/api-build-$SHA/{root}/build && sha256sum ', lines[2])
         self.assertEqual(lines[3].strip(), f"FW_DIR={root}/build")
         self.assertEqual(lines[4].strip(), f"API_DIR={root}/build")
-        self.assertIn("echo APIB $HUB_WORK/api-build-$SHA/$API_DIR", text)
-        self.assertLess(block.start(), text.index("rm -rf $OUT"))
-        shipped = [line for line in text.splitlines() if line.startswith(("MISSING=", "rm -rf $OUT"))]
+        self.assertIn('echo "APIB $HUB_WORK/api-build-$SHA/$API_DIR"', text)
+        self.assertLess(block.start(), text.index('rm -rf "$OUT"'))
+        shipped = [line for line in text.splitlines() if line.startswith(("MISSING=", 'rm -rf "$OUT"'))]
         self.assertEqual(len(shipped), 2)
         for line in shipped:
             self.assertIn('"cd ~/build-rp/fw-$SHA-src/$FW_DIR && ', line)

@@ -354,11 +354,22 @@ static SparkStatus WeightStreamWrite(SparkWeightStream *stream, uint32_t peer, u
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus WeightStreamReady(SparkWeightStream *stream, uint32_t peer, uint32_t tag)
+static SparkStatus WeightStreamPoll(SparkWeightStream *stream, WeightStreamCall *call, uint32_t link_index);
+
+static SparkStatus WeightStreamReady(SparkWeightStream *stream, WeightStreamCall *call, uint32_t peer, uint32_t tag)
 {
-	WeightStreamLink *link = &stream->links[WeightStreamLinkOf(stream,peer)];
+	const uint32_t link_index = WeightStreamLinkOf(stream,peer);
+	WeightStreamLink *link = &stream->links[link_index];
 	const SparkWeightStreamEndpoint *remote = WeightStreamEndpointOf(stream,peer);
 	struct ibv_send_wr request,*bad;
+	if ( link->outstanding[peer] >= stream->config.depth ) {
+		const uint64_t wait_start = SparkMonotonicNs();
+		for ( uint32_t polls = 0u; link->outstanding[peer] >= stream->config.depth; ) {
+			const SparkStatus poll_status = WeightStreamPoll(stream,call,link_index);
+			if ( poll_status != SPARK_STATUS_OK ) return poll_status;
+			if ( (++polls & 63u) == 0u && SparkMonotonicNs() - wait_start > SPARK_WEIGHT_STREAM_TIMEOUT_NS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		}
+	}
 	memset(&request,0,sizeof(request));
 	request.wr_id = WEIGHT_STREAM_READY_WR | peer;
 	request.num_sge = 0;
@@ -512,7 +523,7 @@ static SparkStatus WeightStreamEveryPeer(SparkWeightStream *stream, uint64_t sen
 	if ( mine != landing_offset + (uint64_t)config->rank * bytes )
 		memmove(config->region + landing_offset + (uint64_t)config->rank * bytes,config->region + mine,bytes);
 	for (step=1u; step<config->ranks && status == SPARK_STATUS_OK; step++)
-		status = WeightStreamReady(stream,WeightStreamSchedulePeer(config->rank,config->ranks,step),tag);
+		status = WeightStreamReady(stream,&call,WeightStreamSchedulePeer(config->rank,config->ranks,step),tag);
 	if ( status != SPARK_STATUS_OK ) return WeightStreamFail(stream,status);
 	start = SparkMonotonicNs();
 	while ( call.done[WEIGHT_STREAM_FABRIC] < expected[WEIGHT_STREAM_FABRIC] || call.done[WEIGHT_STREAM_PAIR] < expected[WEIGHT_STREAM_PAIR] ||
@@ -632,7 +643,7 @@ SparkStatus SparkWeightStreamRotate(SparkWeightStream *stream, uint32_t step, ui
 		expect_got[WeightStreamLinkOf(stream,writers[index])] += per_half;
 	status = WeightStreamCallBegin(stream,&call,tag);
 	for (index=0u; index<writer_count && status == SPARK_STATUS_OK; index++)
-		status = WeightStreamReady(stream,writers[index],tag);
+		status = WeightStreamReady(stream,&call,writers[index],tag);
 	if ( status != SPARK_STATUS_OK ) return WeightStreamFail(stream,status);
 	start = SparkMonotonicNs();
 	block->ready_ns = block->posted_ns = 0u;

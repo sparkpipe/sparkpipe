@@ -1328,12 +1328,9 @@ static void SparkModelResidentdReadCandidate(SparkModelResidentdRuntime *runtime
 		close(runtime->candidate_fd); runtime->candidate_fd = -1; runtime->candidate_input_bytes = 0u;
 		return;
 	}
-	bytes_read = read(runtime->candidate_fd, runtime->candidate_input + runtime->candidate_input_bytes,
-		SPARK_MODEL_RESIDENT_IPC_HELLO_BYTES - runtime->candidate_input_bytes);
-		if ( bytes_read == 0 ) { close(runtime->candidate_fd); runtime->candidate_fd = -1;
-		runtime->candidate_input_bytes = 0u;
-		return;
-	}
+	do bytes_read = read(runtime->candidate_fd, runtime->candidate_input + runtime->candidate_input_bytes, SPARK_MODEL_RESIDENT_IPC_HELLO_BYTES - runtime->candidate_input_bytes);
+	while ( bytes_read < 0 && errno == EINTR );
+	if ( bytes_read == 0 ) { close(runtime->candidate_fd); runtime->candidate_fd = -1; runtime->candidate_input_bytes = 0u; return; }
 	if ( bytes_read < 0 ) {
 		if ( errno != EAGAIN && errno != EWOULDBLOCK ) {
 			close(runtime->candidate_fd); runtime->candidate_fd = -1; runtime->candidate_input_bytes = 0u;
@@ -1711,7 +1708,7 @@ static SparkStatus SparkModelResidentdReadClient(SparkModelResidentdRuntime *run
 		if ( runtime->client.input_bytes < runtime->client.target_bytes ) {
 			if ( drained != 0u ) return(SPARK_STATUS_OK);
 			requested = runtime->client.input_capacity - runtime->client.input_bytes;
-			bytes_read = read(runtime->client.fd,runtime->client.input + runtime->client.input_bytes,requested);
+			do bytes_read = read(runtime->client.fd,runtime->client.input + runtime->client.input_bytes,requested); while ( bytes_read < 0 && errno == EINTR );
 			if ( bytes_read == 0 ) {
 				fprintf(stderr,"model_residentd client closed: peer eof fd=%d\n",runtime->client.fd); SparkModelResidentdDetachClient(runtime);
 				return(SPARK_STATUS_OK);
@@ -1754,7 +1751,7 @@ static SparkStatus SparkModelResidentdWriteClient(SparkModelResidentdRuntime *ru
 	close_client = 0u; pthread_mutex_lock(&runtime->mutex);
 	while ( runtime->client.fd >= 0 && runtime->client.output_count != 0u ) {
 		output = &runtime->client.output[runtime->client.output_head];
-		bytes_written = SparkIoSend(runtime->client.fd,output->message + output->sent_bytes,output->message_bytes - output->sent_bytes);
+		do bytes_written = SparkIoSend(runtime->client.fd,output->message + output->sent_bytes,output->message_bytes - output->sent_bytes); while ( bytes_written < 0 && errno == EINTR );
 		if ( bytes_written <= 0 ) {
 			pthread_mutex_unlock(&runtime->mutex);
 			if ( bytes_written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ) return(SPARK_STATUS_OK);

@@ -9,7 +9,7 @@ import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DAEMON = ROOT / "build" / "sparkpipe_weightd"
+DAEMON = ROOT / "build" / "test_sparkpipe_weightd"
 KIT = ("scripts", "deployment", "config", "tools")
 START_SECONDS = 60.0
 PURGE_SECONDS = 10.0

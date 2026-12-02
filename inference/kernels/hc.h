@@ -21,7 +21,6 @@ static inline uint64_t LmHcMixPartialBytes(uint64_t rows, uint32_t mixes)
 	return (rows < LM_HC_MIX_SPLIT_ROWS ? rows : LM_HC_MIX_SPLIT_ROWS) * (mixes + 1u) * LM_HC_MIX_LANES * sizeof(float);
 }
 
-#if !defined(LM_HOST_CUDA_PRELUDE)
 static inline SparkGpuError LmHcMixC(uint32_t streams_count, uint32_t mixes, uint32_t width,
 	const uint16_t *streams, const float *fn, const float *scale, const float *base,
 	float *partial, float *post, uint16_t *mixed, uint32_t rows, float norm_epsilon, float hc_epsilon,
@@ -80,4 +79,3 @@ static inline SparkGpuError LmHcPostF32SourceMajor4C(uint32_t dep, uint32_t rows
 	return NormSkl2_draft_ds41_hc_post_256((width + 255u) / 256u, rows, 1u, 0u, dep, stream,
 		sublayer, streams, post, comb, streams, width);
 }
-#endif

@@ -6,7 +6,7 @@
 
 #define LM_MOE_LOCAL_MAX_TOPK 32u
 
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 static inline SparkGpuError LmRouteLocalLaunch(uint32_t *route_expert, float *route_weight, uint32_t *route_global, uint32_t routes, uint32_t first_expert, uint32_t local_experts, SparkGpuStream stream)
 {
 	if ( routes == 0u ) return SPARK_GPU_SUCCESS;

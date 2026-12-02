@@ -5,24 +5,23 @@ import sys
 import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "k3_kda_row_order_host.cu"
+SOURCE = ROOT / "tests" / "host_c" / "k3_kda_row_order_host.c"
 
 
 def main():
     with tempfile.TemporaryDirectory() as scratch:
         binary = Path(scratch) / "lm_k3_kda_row_order_host"
-        build = subprocess.run(
-            [host_cuda_cxx(), "-std=c++17", "-O1",
-             f"-I{ROOT}/tests/host_cuda/shim", f"-I{ROOT}",
-             f"-I{ROOT}/tests/host_cuda",
-             f"-I{ROOT}/model-families/common/include", f"-I{ROOT}/include",
-             "-x", "c++", str(SOURCE), "-o", str(binary)],
-            capture_output=True, text=True)
-        if build.returncode != 0:
-            print("FAIL host build: " + build.stderr[-400:])
+        try:
+            compile_host_c(
+                SOURCE,
+                binary,
+                include_dirs=(ROOT / "model-families" / "common" / "include",),
+            )
+        except subprocess.CalledProcessError as exc:
+            print("FAIL host build: " + str(exc))
             return 1
         run = subprocess.run([str(binary)], capture_output=True, text=True)
     out = run.stdout

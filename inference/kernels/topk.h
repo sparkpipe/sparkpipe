@@ -11,7 +11,7 @@
 #define LM_TOPK_SELECT_ROUNDS 16u
 #define LM_TOPK_MAX_GROUPS 16u
 
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 static inline SparkGpuError LmTopkSmallLaunchC(uint32_t rows, const float *scores, uint32_t n, uint32_t k, uint32_t renormalise,
 	uint32_t groups, uint32_t top_groups, uint32_t score_transform, uint32_t *out_indices, float *out_values,
 	const float *selection_bias, const uint16_t *logits_bf16, float mixture_scale, uint32_t *fault, SparkGpuStream stream)

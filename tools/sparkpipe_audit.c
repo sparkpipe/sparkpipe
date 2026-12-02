@@ -71,7 +71,7 @@ static const char *const SA_PURITY_FORBIDDEN_SUFFIXES[] = {
 };
 
 static const char *const SA_PURITY_SKIP_DIRS[] = {
-    ".git", ".claude", ".agents", ".lane_cache", "build", "__pycache__", "tests", "qualification"
+    ".git", ".claude", ".agents", ".lane_cache", "build", "__pycache__", "qualification"
 };
 
 static const char *const SA_PURITY_HEADER_ROOTS[] = {
@@ -153,10 +153,14 @@ static bool SaReadFile(const char *path, SaBuf *out)
     while (got < size)
     {
         ssize_t n = read(fd, buf + got, size - got);
-        if (n <= 0)
+        if (n < 0)
         {
-            break;
+            if (errno == EINTR) continue;
+            free(buf);
+            (void)close(fd);
+            return false;
         }
+        if (n == 0) break;
         got += (size_t)n;
     }
     (void)close(fd);
@@ -1022,7 +1026,7 @@ static void SaWalkSize(const char *root, const char *rel_dir, SaSizeCounts *coun
         if (rel_dir[0] == '\0') snprintf(child_rel, sizeof(child_rel), "%s", ent->d_name);
         else snprintf(child_rel, sizeof(child_rel), "%s/%s", rel_dir, ent->d_name);
         snprintf(child_full, sizeof(child_full), "%s/%s", root, child_rel);
-        if (stat(child_full, &st) != 0) continue;
+        if (lstat(child_full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode))
         {
             SaWalkSize(root, child_rel, counts);
@@ -1552,6 +1556,29 @@ static void SaPairTableInsert(SaPairBucket **table, size_t *cap, size_t *used, u
     (*table)[idx].count += 1u;
 }
 
+static void SaPrintJsonString(const char *s)
+{
+    const unsigned char *p = (const unsigned char *)(s != 0 ? s : "");
+    putchar('"');
+    for (; *p != '\0'; ++p)
+    {
+        if (*p == '"' || *p == '\\')
+        {
+            putchar('\\');
+            putchar((int)*p);
+        }
+        else if (*p < 0x20u)
+        {
+            printf("\\u%04x", (unsigned)*p);
+        }
+        else
+        {
+            putchar((int)*p);
+        }
+    }
+    putchar('"');
+}
+
 static int SaCmdDup(const char *root, uint32_t min_lines, bool json_mode)
 {
     SaFunc *funcs = 0;
@@ -1738,10 +1765,15 @@ static int SaCmdDup(const char *root, uint32_t min_lines, bool json_mode)
         for (i = 0u; i < hit_count; ++i)
         {
             const SaDupHit *h = &hits[i];
-            printf("%s{\"matched_lines\":%u,\"a\":{\"file\":\"%s\",\"function\":\"%s\",\"lines\":[%u,%u]},\"b\":{\"file\":\"%s\",\"function\":\"%s\",\"lines\":[%u,%u]}}",
-                i == 0u ? "" : ",", h->matched,
-                funcs[h->fn_a].file, funcs[h->fn_a].name, h->a_start, h->a_end,
-                funcs[h->fn_b].file, funcs[h->fn_b].name, h->b_start, h->b_end);
+            printf("%s{\"matched_lines\":%u,\"a\":{\"file\":", i == 0u ? "" : ",", h->matched);
+            SaPrintJsonString(funcs[h->fn_a].file);
+            printf(",\"function\":");
+            SaPrintJsonString(funcs[h->fn_a].name);
+            printf(",\"lines\":[%u,%u]},\"b\":{\"file\":", h->a_start, h->a_end);
+            SaPrintJsonString(funcs[h->fn_b].file);
+            printf(",\"function\":");
+            SaPrintJsonString(funcs[h->fn_b].name);
+            printf(",\"lines\":[%u,%u]}}", h->b_start, h->b_end);
         }
         printf("]}\n");
     }
@@ -1982,13 +2014,34 @@ static void SaWalkPurityHeaders(const char *root, const char *rel_dir, size_t *h
     (void)closedir(dir);
 }
 
+static bool SaLineHasWord(const char *line, size_t len, const char *word)
+{
+    size_t wlen = strlen(word);
+    size_t pos = 0u;
+    if (wlen == 0u || len < wlen) return false;
+    while (pos + wlen <= len)
+    {
+        if (memcmp(line + pos, word, wlen) == 0)
+        {
+            bool left_ok = (pos == 0u) || !SaIsIdentChar((unsigned char)line[pos - 1u]);
+            bool right_ok = (pos + wlen == len) ||
+                            (!SaIsIdentChar((unsigned char)line[pos + wlen]) && line[pos + wlen] != '+');
+            if (left_ok && right_ok) return true;
+        }
+        pos += 1u;
+    }
+    return false;
+}
+
 static void SaCheckPurityMakefile(const char *root, size_t *fails)
 {
+    static const char *const FORBIDDEN_WORDS[] = {
+        "NVCC", "CXX", "CXXFLAGS", "HOST_CUDA_CXX", "nvcc", "g++", "c++"
+    };
     char path[SA_PATH_CAP];
     SaBuf buf;
     size_t i = 0u;
     size_t line_no = 1u;
-    bool cur_is_test = false;
 
     snprintf(path, sizeof(path), "%s/Makefile", root);
     if (!SaReadFile(path, &buf)) return;
@@ -1998,6 +2051,7 @@ static void SaCheckPurityMakefile(const char *root, size_t *fails)
         size_t le;
         char line[SA_PATH_CAP];
         size_t clen;
+        size_t k;
         while (i < buf.len && buf.data[i] != '\n') i += 1u;
         le = i;
         if (le > ls && buf.data[le - 1u] == '\r') le -= 1u;
@@ -2006,29 +2060,6 @@ static void SaCheckPurityMakefile(const char *root, size_t *fails)
         memcpy(line, buf.data + ls, clen);
         line[clen] = '\0';
 
-        if (clen > 0u && line[0] != '\t' && line[0] != ' ' && line[0] != '#')
-        {
-            char *colon = strchr(line, ':');
-            char *eq = strchr(line, '=');
-            if (colon != 0 && (eq == 0 || colon < eq))
-            {
-                *colon = '\0';
-                cur_is_test = (strstr(line, "test") != 0 ||
-                               strstr(colon + 1, "tests/") != 0 ||
-                               strstr(colon + 1, "qualification/") != 0);
-                *colon = ':';
-            }
-            else if (eq != 0)
-            {
-                *eq = '\0';
-                cur_is_test = (strstr(line, "TEST") != 0 || strstr(line, "QUALIFICATION") != 0);
-                *eq = '=';
-            }
-            else
-            {
-                cur_is_test = false;
-            }
-        }
         if (strstr(line, "nvcc_module") != 0)
         {
             printf("FAIL purity: Makefile:%zu: forbidden nvcc_module reference\n", line_no);
@@ -2039,10 +2070,23 @@ static void SaCheckPurityMakefile(const char *root, size_t *fails)
             printf("FAIL purity: Makefile:%zu: forbidden NVRM_TWIN reference\n", line_no);
             *fails += 1u;
         }
-        if (!cur_is_test && strstr(line, "-lcudart") != 0)
+        if (strstr(line, "-lcudart") != 0)
         {
-            printf("FAIL purity: Makefile:%zu: forbidden -lcudart in production rule\n", line_no);
+            printf("FAIL purity: Makefile:%zu: forbidden -lcudart reference\n", line_no);
             *fails += 1u;
+        }
+        if (strstr(line, "-lstdc++") != 0)
+        {
+            printf("FAIL purity: Makefile:%zu: forbidden -lstdc++ reference\n", line_no);
+            *fails += 1u;
+        }
+        for (k = 0u; k < sizeof(FORBIDDEN_WORDS) / sizeof(FORBIDDEN_WORDS[0]); ++k)
+        {
+            if (SaLineHasWord(line, clen, FORBIDDEN_WORDS[k]))
+            {
+                printf("FAIL purity: Makefile:%zu: forbidden %s reference\n", line_no, FORBIDDEN_WORDS[k]);
+                *fails += 1u;
+            }
         }
         if (i < buf.len && buf.data[i] == '\n') i += 1u;
         line_no += 1u;

@@ -256,6 +256,7 @@ SparkStatus SparkDeviceOpsAcquireLane(SparkDeviceOps **ops, uint32_t lane)
 		memset(instance,0,sizeof(*instance));
 		instance->library = ops_shared.library;
 		memcpy(instance->kernels,ops_shared.kernels,sizeof(instance->kernels));
+		instance->compute_units = ops_shared.compute_units;
 		instance->lane = lane;
 		status = SparkDeviceAllocate(&instance->error,SPARK_DEVICE_SPACE_SHARED_COHERENT,16u,"device ops lane error word");
 		if ( status == SPARK_STATUS_OK )

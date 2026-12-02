@@ -2,11 +2,11 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "sparkpipe/spark_weightd_lease_sets.h"
+#include "sparkpipe/spark_clock.h"
 #include "sparkpipe/spark_weightd_map.h"
 #include "sparkpipe/spark_error_site.h"
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 enum {
 	LEASE_SET_EMPTY, LEASE_SET_ACQUIRED, LEASE_SET_BEGUN, LEASE_SET_RECORDED
 };
@@ -18,12 +18,6 @@ struct SparkWeightdLeaseSets {
 	uint64_t *identifier;
 	uint32_t *phase;
 };
-
-static uint64_t lease_sets_now(void) {
-	struct timespec now;
-	if ( clock_gettime(CLOCK_MONOTONIC,&now) != 0 ) return(0u);
-	return(((uint64_t)now.tv_sec * UINT64_C(1000000000)) + (uint64_t)now.tv_nsec);
-}
 
 SparkStatus SparkWeightdLeaseSetsCreate(uint32_t set_count,uint32_t keys_max,SparkWeightdLeaseRecord record,void *context,SparkWeightdLeaseSets **out) {
 	SparkWeightdLeaseSets *sets;
@@ -72,7 +66,7 @@ static SparkStatus lease_sets_release_one(SparkWeightdLeaseSets *sets,SparkWeigh
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		sets->phase[index] = LEASE_SET_RECORDED;
 	}
-	now = lease_sets_now();
+	now = SparkMonotonicNs();
 	if ( now == 0u || now >= deadline ) SPARK_FAIL(SPARK_STATUS_BUSY);
 	status = sets->phase[index] == LEASE_SET_RECORDED
 		? SparkWeightdMapReleaseCompleted(map,sets->identifier[index],deadline - now)
@@ -83,7 +77,7 @@ static SparkStatus lease_sets_release_one(SparkWeightdLeaseSets *sets,SparkWeigh
 
 SparkStatus SparkWeightdLeaseSetsRelease(SparkWeightdLeaseSets *sets,SparkWeightdMap *map,uint32_t set,uint64_t timeout) {
 	SparkStatus status,result = SPARK_STATUS_OK;
-	uint64_t now = lease_sets_now();
+	uint64_t now = SparkMonotonicNs();
 	uint32_t slot;
 	if ( sets == 0 || set >= sets->set_count || timeout == 0u || now == 0u || timeout > (UINT64_MAX - now) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( SparkWeightdLeaseSetsHeld(sets,set) == 0u ) return(SPARK_STATUS_OK);

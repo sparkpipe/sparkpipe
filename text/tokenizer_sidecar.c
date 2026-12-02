@@ -331,7 +331,9 @@ SparkStatus SparkTokenizerSidecarDecodeText(const SparkTokenizerSidecar *sidecar
         *text_bytes_out = 0u;
     if (sidecar == 0 || sidecar->abi_version != SPARK_TOKENIZER_SIDECAR_ABI_VERSION ||
         sidecar->descriptor_bytes != SPARK_TOKENIZER_SIDECAR_DESCRIPTOR_BYTES ||
-        sidecar->format == SPARK_TOKENIZER_SIDECAR_FORMAT_AUTO)
+        sidecar->format == SPARK_TOKENIZER_SIDECAR_FORMAT_AUTO ||
+        (token_count != 0u && token_ids == 0) ||
+        (stop_token_count != 0u && stop_token_ids == 0))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     effective_count = token_count;
     for (index = 0u; index < token_count && stop_token_count != 0u; ++index) {

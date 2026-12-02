@@ -8,7 +8,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import skl2_ast_c99
 
-_, fns, _ = skl2_ast_c99.compile_and_load([("tests/cuda/u32_divmod_check.skl2", ["u32_divmod_random", "u32_divmod_sweep"])])
+_, fns, _ = skl2_ast_c99.compile_and_load([("tests/u32_divmod_check.skl2", ["u32_divmod_random", "u32_divmod_sweep"])])
 out = (ctypes.c_uint32 * 4)()
 address = ctypes.addressof(out)
 pairs = 0

@@ -152,7 +152,7 @@ SparkStatus SparkDeviceShutdown(void)
 
 const SparkDeviceProperties *SparkDeviceGetProperties(void)
 {
-	return(device_initialized != 0u ? &device_properties : 0);
+	return(__atomic_load_n(&device_initialized,__ATOMIC_ACQUIRE) != 0u ? &device_properties : 0);
 }
 
 static SparkDeviceQueue *DeviceQueueById(uint64_t id)
@@ -450,7 +450,7 @@ SparkStatus SparkDeviceMapFileSegments(SparkDeviceBuffer *buffer, int fd, uint64
 {
 	SparkDeviceAllocation *allocation = 0;
 	SparkStatus status;
-	if ( buffer == 0 || fd < 0 || bytes == 0u )
+	if ( buffer == 0 || fd < 0 || bytes == 0u || offset > (uint64_t)INT64_MAX || bytes > UINT64_MAX - offset )
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"map_file",owner,0,"needs an open file and a size"));
 	memset(buffer,0,sizeof(*buffer));
 	pthread_mutex_lock(&device_mutex);
@@ -973,6 +973,7 @@ SparkStatus SparkDeviceCopyAddresses(SparkDeviceQueue *queue, SparkDeviceAddress
 	SparkDeviceAllocation *target = 0, *origin = 0;
 	uint64_t target_at = 0u, origin_at = 0u;
 	uint32_t target_mapped = 0u, origin_mapped = 0u;
+	int32_t target_slot = 0, origin_slot = 0;
 	SparkStatus status;
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("copy_addresses",0);
@@ -991,11 +992,19 @@ SparkStatus SparkDeviceCopyAddresses(SparkDeviceQueue *queue, SparkDeviceAddress
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"copy_addresses",queue->owner,0,"both ranges are buffers; copy the buffers");
 	if ( status == SPARK_STATUS_OK && destination < source + bytes && source < destination + bytes )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"copy_addresses",queue->owner,0,"source and destination overlap");
+	if ( status == SPARK_STATUS_OK && (target != 0 || origin != 0) ) {
+		int32_t unused_slot = 0;
+		status = DeviceStampPair(target != 0 ? target : origin,0,queue->id,target != 0 ? &target_slot : &origin_slot,&unused_slot,"copy_addresses");
+	}
 	if ( status == SPARK_STATUS_OK ) {
 		queue->submitted++;
 		status = SparkDeviceBackendCopyMapped(queue,target,target_at,origin,origin_at,bytes);
 		if ( status != SPARK_STATUS_OK )
 			queue->submitted--;
+		else {
+			if ( target != 0 ) DeviceStamp(target,target_slot,queue->id,queue->submitted);
+			if ( origin != 0 ) DeviceStamp(origin,origin_slot,queue->id,queue->submitted);
+		}
 	}
 	pthread_mutex_unlock(&device_mutex);
 	return(status);
@@ -1139,7 +1148,7 @@ SparkStatus SparkDeviceQueueAdopt(SparkDeviceQueue **queue, void *native, const 
 
 SparkStatus SparkDeviceQueueWait(SparkDeviceQueue *queue, uint64_t timeout_ns)
 {
-	uint64_t sequence;
+	uint64_t sequence = 0u;
 	SparkStatus status;
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("queue_wait",0);
@@ -1147,10 +1156,17 @@ SparkStatus SparkDeviceQueueWait(SparkDeviceQueue *queue, uint64_t timeout_ns)
 		status = DeviceAwaitRecordings(queue,timeout_ns,"queue_wait");
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueSettled(queue,"queue_wait");
-	sequence = status == SPARK_STATUS_OK ? queue->submitted : 0u;
+	if ( status == SPARK_STATUS_OK ) {
+		sequence = queue->submitted;
+		queue->waiters++;
+	}
 	pthread_mutex_unlock(&device_mutex);
 	if ( status != SPARK_STATUS_OK ) return(status);
-	return(SparkDeviceBackendQueueWait(queue,sequence,timeout_ns));
+	status = SparkDeviceBackendQueueWait(queue,sequence,timeout_ns);
+	pthread_mutex_lock(&device_mutex);
+	queue->waiters--;
+	pthread_mutex_unlock(&device_mutex);
+	return(status);
 }
 
 SparkStatus SparkDeviceQueueQuery(SparkDeviceQueue *queue)
@@ -1165,9 +1181,15 @@ SparkStatus SparkDeviceQueueCapture(SparkDeviceQueue *queue, uint32_t capturing)
 	status = DeviceReady("queue_capture",0);
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueSettled(queue,"queue_capture");
+	if ( status == SPARK_STATUS_OK )
+		queue->waiters++;
 	pthread_mutex_unlock(&device_mutex);
 	if ( status != SPARK_STATUS_OK ) return(status);
-	return(SparkDeviceBackendQueueCapture(queue,capturing != 0u ? 1u : 0u));
+	status = SparkDeviceBackendQueueCapture(queue,capturing != 0u ? 1u : 0u);
+	pthread_mutex_lock(&device_mutex);
+	queue->waiters--;
+	pthread_mutex_unlock(&device_mutex);
+	return(status);
 }
 
 SparkStatus SparkDeviceQueueDestroy(SparkDeviceQueue *queue)
@@ -1184,9 +1206,12 @@ SparkStatus SparkDeviceQueueDestroy(SparkDeviceQueue *queue)
 	status = SparkDeviceQueueWait(queue,SPARK_DEVICE_WAIT_FOREVER);
 	if ( status != SPARK_STATUS_OK ) return(status);
 	pthread_mutex_lock(&device_mutex);
-	if ( queue == device_sync_queue )
+	status = DeviceQueueSettled(queue,"queue_destroy");
+	if ( status == SPARK_STATUS_OK && queue == device_sync_queue )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"queue_destroy",queue->owner,0,"the synchronous copy queue belongs to the device");
-	else
+	else if ( status == SPARK_STATUS_OK && (queue->waiters != 0u || queue->borrows != 0u) )
+		status = SparkDeviceRecordError(SPARK_STATUS_BUSY,"queue_destroy",queue->owner,0,"another thread is still waiting on or borrowing the queue");
+	else if ( status == SPARK_STATUS_OK )
 		DeviceDestroyQueueLocked(queue);
 	pthread_mutex_unlock(&device_mutex);
 	return(status);
@@ -1244,11 +1269,18 @@ SparkStatus SparkDeviceSynchronize(uint64_t timeout_ns)
 		for ( queue = device_queues, index = 0u; status == SPARK_STATUS_OK && queue != 0; queue = queue->next, index++ ) {
 			queues[index] = queue;
 			sequences[index] = queue->submitted;
+			queue->waiters++;
 		}
 	}
 	pthread_mutex_unlock(&device_mutex);
-	for ( index = 0u; status == SPARK_STATUS_OK && index < count; index++ )
-		status = SparkDeviceBackendQueueWait(queues[index],sequences[index],timeout_ns);
+	if ( status == SPARK_STATUS_OK && count != 0u ) {
+		for ( index = 0u; status == SPARK_STATUS_OK && index < count; index++ )
+			status = SparkDeviceBackendQueueWait(queues[index],sequences[index],timeout_ns);
+		pthread_mutex_lock(&device_mutex);
+		for ( index = 0u; index < count; index++ )
+			queues[index]->waiters--;
+		pthread_mutex_unlock(&device_mutex);
+	}
 	free(queues);
 	free(sequences);
 	return(status);
@@ -1283,16 +1315,20 @@ SparkStatus SparkDeviceEventCreate(SparkDeviceEvent **event)
 SparkStatus SparkDeviceEventDestroy(SparkDeviceEvent *event)
 {
 	SparkStatus status;
-	if ( event == 0 || event->id == 0u )
+	if ( event == 0 )
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"event_destroy",0,0,"needs a live event"));
 	pthread_mutex_lock(&device_mutex);
+	if ( event->id == 0u ) {
+		pthread_mutex_unlock(&device_mutex);
+		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"event_destroy",0,0,"needs a live event"));
+	}
 	if ( DeviceStampsBusy(event->stamps) != 0u ) {
 		pthread_mutex_unlock(&device_mutex);
 		return(SparkDeviceRecordError(SPARK_STATUS_BUSY,"event_destroy",0,0,"a queue that records or waits on the event has not passed it"));
 	}
-	if ( event->programs != 0u ) {
+	if ( event->programs != 0u || event->waiters != 0u ) {
 		pthread_mutex_unlock(&device_mutex);
-		return(SparkDeviceRecordError(SPARK_STATUS_BUSY,"event_destroy",0,0,"a program records or waits on the event; destroy the program first"));
+		return(SparkDeviceRecordError(SPARK_STATUS_BUSY,"event_destroy",0,0,"a program or waiter still uses the event"));
 	}
 	SparkDeviceBackendEventDestroy(event);
 	event->id = 0u;
@@ -1374,13 +1410,22 @@ SparkStatus SparkDeviceQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent 
 SparkStatus SparkDeviceEventWait(SparkDeviceEvent *event, uint64_t timeout_ns)
 {
 	SparkStatus status;
-	if ( event == 0 || event->id == 0u )
+	uint32_t recorded = 0u;
+	if ( event == 0 )
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"event_wait",0,0,"needs a live event"));
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("event_wait",0);
+	if ( status == SPARK_STATUS_OK && event->id == 0u )
+		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"event_wait",0,0,"needs a live event");
+	if ( status == SPARK_STATUS_OK && (recorded = event->recorded) != 0u )
+		event->waiters++;
 	pthread_mutex_unlock(&device_mutex);
-	if ( status != SPARK_STATUS_OK || event->recorded == 0u ) return(status);
-	return(SparkDeviceBackendEventWait(event,timeout_ns));
+	if ( status != SPARK_STATUS_OK || recorded == 0u ) return(status);
+	status = SparkDeviceBackendEventWait(event,timeout_ns);
+	pthread_mutex_lock(&device_mutex);
+	event->waiters--;
+	pthread_mutex_unlock(&device_mutex);
+	return(status);
 }
 
 SparkStatus SparkDeviceEventQuery(SparkDeviceEvent *event)
@@ -1391,14 +1436,28 @@ SparkStatus SparkDeviceEventQuery(SparkDeviceEvent *event)
 SparkStatus SparkDeviceEventElapsed(SparkDeviceEvent *start, SparkDeviceEvent *stop, uint64_t *nanoseconds)
 {
 	SparkStatus status;
-	if ( start == 0 || stop == 0 || nanoseconds == 0 || start->id == 0u || stop->id == 0u ||
-		start->recorded == 0u || stop->recorded == 0u )
+	if ( start == 0 || stop == 0 || nanoseconds == 0 )
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"event_elapsed",0,0,"needs two recorded events and an output"));
-	status = SparkDeviceEventWait(start,0u);
-	if ( status == SPARK_STATUS_OK )
-		status = SparkDeviceEventWait(stop,0u);
+	pthread_mutex_lock(&device_mutex);
+	status = DeviceReady("event_elapsed",0);
+	if ( status == SPARK_STATUS_OK && (start->id == 0u || stop->id == 0u || start->recorded == 0u || stop->recorded == 0u) )
+		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"event_elapsed",0,0,"needs two recorded events and an output");
+	if ( status == SPARK_STATUS_OK ) {
+		start->waiters++;
+		stop->waiters++;
+	}
+	pthread_mutex_unlock(&device_mutex);
 	if ( status != SPARK_STATUS_OK ) return(status);
-	return(SparkDeviceBackendEventElapsed(start,stop,nanoseconds));
+	status = SparkDeviceBackendEventWait(start,0u);
+	if ( status == SPARK_STATUS_OK )
+		status = SparkDeviceBackendEventWait(stop,0u);
+	if ( status == SPARK_STATUS_OK )
+		status = SparkDeviceBackendEventElapsed(start,stop,nanoseconds);
+	pthread_mutex_lock(&device_mutex);
+	start->waiters--;
+	stop->waiters--;
+	pthread_mutex_unlock(&device_mutex);
+	return(status);
 }
 
 static SparkDeviceLibrary *DeviceLibraryLive(const SparkDeviceLibrary *library)
@@ -1983,46 +2042,77 @@ static char device_program_ops_failure[SPARK_DEVICE_ERROR_TEXT_BYTES];
 static void DeviceProgramOpsLoad(void)
 {
 	static const char *const names[2] = {DEVICE_PROGRAM_COPY_KERNEL,DEVICE_PROGRAM_FILL_KERNEL};
-	char path[4096];
+	char path[4096],failure[SPARK_DEVICE_ERROR_TEXT_BYTES];
+	SparkDeviceLibrary *library = 0;
+	SparkDeviceKernel *kernels[2] = {0, 0};
 	SparkStatus status;
-	uint32_t op;
+	uint32_t op,tried;
 	pthread_mutex_lock(&device_program_ops_lock);
-	if ( device_program_ops_tried == 0u ) {
-		device_program_ops_tried = 1u;
+	pthread_mutex_lock(&device_mutex);
+	tried = device_program_ops_tried;
+	pthread_mutex_unlock(&device_mutex);
+	if ( tried == 0u ) {
+		failure[0] = '\0';
 		status = DeviceKernelImage(DEVICE_PROGRAM_OPS_IMAGE,"program_finish",path,sizeof(path),"program copies");
 		if ( status == SPARK_STATUS_OK )
-			status = SparkDeviceLibraryLoad(&device_program_ops,path,"program copies");
+			status = SparkDeviceLibraryLoad(&library,path,"program copies");
 		for ( op = 0u; status == SPARK_STATUS_OK && op < 2u; op++ )
-			status = SparkDeviceKernelCreate(&device_program_op_kernels[op],device_program_ops,names[op]);
+			status = SparkDeviceKernelCreate(&kernels[op],library,names[op]);
 		if ( status != SPARK_STATUS_OK ) {
-			snprintf(device_program_ops_failure,sizeof(device_program_ops_failure),"%s",SparkDeviceLastError()->text);
+			snprintf(failure,sizeof(failure),"%s",SparkDeviceLastError()->text);
 			for ( op = 0u; op < 2u; op++ )
-				if ( device_program_op_kernels[op] != 0 )
-					(void)SparkDeviceKernelDestroy(device_program_op_kernels[op]);
-			if ( device_program_ops != 0 )
-				(void)SparkDeviceLibraryUnload(device_program_ops);
-			memset(device_program_op_kernels,0,sizeof(device_program_op_kernels));
-			device_program_ops = 0;
+				if ( kernels[op] != 0 )
+					(void)SparkDeviceKernelDestroy(kernels[op]);
+			if ( library != 0 )
+				(void)SparkDeviceLibraryUnload(library);
+			memset(kernels,0,sizeof(kernels));
+			library = 0;
 		}
+		pthread_mutex_lock(&device_mutex);
+		device_program_ops = library;
+		device_program_op_kernels[0] = kernels[0];
+		device_program_op_kernels[1] = kernels[1];
+		snprintf(device_program_ops_failure,sizeof(device_program_ops_failure),"%s",failure);
+		device_program_ops_tried = 1u;
+		pthread_mutex_unlock(&device_mutex);
 	}
 	pthread_mutex_unlock(&device_program_ops_lock);
 }
 
 static void DeviceProgramOpsUnload(void)
 {
+	SparkDeviceLibrary *library = 0;
+	SparkDeviceKernel *kernels[2] = {0, 0};
 	uint32_t op,live = 0u;
 	pthread_mutex_lock(&device_program_ops_lock);
+	pthread_mutex_lock(&device_mutex);
 	for ( op = 0u; op < 2u; op++ )
-		if ( device_program_op_kernels[op] != 0 ) {
-			if ( SparkDeviceKernelDestroy(device_program_op_kernels[op]) == SPARK_STATUS_OK )
-				device_program_op_kernels[op] = 0;
-			else
-				live++;
-		}
-	if ( live == 0u && device_program_ops != 0 && SparkDeviceLibraryUnload(device_program_ops) == SPARK_STATUS_OK )
+		if ( device_program_op_kernels[op] != 0 && (device_program_op_kernels[op]->programs != 0u || DeviceStampsBusy(device_program_op_kernels[op]->stamps) != 0u) )
+			live++;
+	if ( live == 0u ) {
+		kernels[0] = device_program_op_kernels[0];
+		kernels[1] = device_program_op_kernels[1];
+		library = device_program_ops;
+		memset(device_program_op_kernels,0,sizeof(device_program_op_kernels));
 		device_program_ops = 0;
-	if ( device_program_ops == 0 )
 		device_program_ops_tried = 0u;
+	}
+	pthread_mutex_unlock(&device_mutex);
+	for ( op = 0u; op < 2u; op++ )
+		if ( kernels[op] != 0 && SparkDeviceKernelDestroy(kernels[op]) != SPARK_STATUS_OK )
+			live++;
+		else
+			kernels[op] = 0;
+	if ( live == 0u && library != 0 && SparkDeviceLibraryUnload(library) == SPARK_STATUS_OK )
+		library = 0;
+	if ( library != 0 || kernels[0] != 0 || kernels[1] != 0 ) {
+		pthread_mutex_lock(&device_mutex);
+		if ( kernels[0] != 0 ) device_program_op_kernels[0] = kernels[0];
+		if ( kernels[1] != 0 ) device_program_op_kernels[1] = kernels[1];
+		if ( library != 0 ) device_program_ops = library;
+		device_program_ops_tried = 1u;
+		pthread_mutex_unlock(&device_mutex);
+	}
 	pthread_mutex_unlock(&device_program_ops_lock);
 }
 

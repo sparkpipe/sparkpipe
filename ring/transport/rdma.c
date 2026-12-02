@@ -10,7 +10,7 @@
 typedef struct SparkHiddenSparkHostRdmaState {
     SparkWeightdClient *client;
     void *mesh_buffer;
-    uint32_t mesh_buffer_bytes;
+    uint64_t mesh_buffer_bytes;
 } SparkHiddenSparkHostRdmaState;
 
 static SparkStatus SparkHiddenSparkHostRdmaInitialize(const SparkHiddenTransportEndpoint *endpoint, void **transport_state)
@@ -49,9 +49,14 @@ static SparkStatus SparkHiddenSparkHostRdmaSend(void *transport_state, const Spa
 {
     SparkHiddenSparkHostRdmaState *state = (SparkHiddenSparkHostRdmaState *)transport_state;
     uint64_t bytes;
-    if ( state == 0 || packet == 0 || state->mesh_buffer == 0 || packet->hidden_bf16 == 0 )
+    if ( state == 0 || packet == 0 || state->mesh_buffer == 0 || packet->hidden_bf16 == 0 ||
+         packet->active_sequence_count == 0u || packet->bytes_per_sequence == 0u )
         return SPARK_STATUS_INVALID_ARGUMENT;
-    bytes = (uint64_t)packet->active_sequence_count * packet->hidden_dimension * packet->bytes_per_sequence;
+    if ( (uint64_t)packet->active_sequence_count > UINT64_MAX / (uint64_t)packet->bytes_per_sequence )
+        return SPARK_STATUS_INVALID_ARGUMENT;
+    bytes = (uint64_t)packet->active_sequence_count * (uint64_t)packet->bytes_per_sequence;
+    if ( bytes == 0u || bytes > state->mesh_buffer_bytes || bytes > UINT32_MAX )
+        return SPARK_STATUS_INVALID_ARGUMENT;
     memcpy(state->mesh_buffer,packet->hidden_bf16,(size_t)bytes);
     return SparkWeightdClientMeshBroadcast(state->client, 0x7FFFu,0,0,(uint32_t)bytes,0u,0u,5000000000ull);
 }
@@ -61,7 +66,8 @@ static SparkStatus SparkHiddenSparkHostRdmaSendFixed(void *transport_state, cons
 {
     SparkHiddenSparkHostRdmaState *state = (SparkHiddenSparkHostRdmaState *)transport_state;
     (void)sequence;
-    if ( state == 0 || local_buffer == 0 || bytes == 0u || state->mesh_buffer == 0 )
+    if ( state == 0 || local_buffer == 0 || bytes == 0u || state->mesh_buffer == 0 ||
+         bytes > state->mesh_buffer_bytes || bytes > UINT32_MAX )
         return SPARK_STATUS_INVALID_ARGUMENT;
     memcpy(state->mesh_buffer,local_buffer,(size_t)bytes);
     return SparkWeightdClientMeshBroadcast(state->client, 0x7FFFu,0,remote_offset,(uint32_t)bytes,0u,0u,5000000000ull);
@@ -78,97 +84,28 @@ static SparkStatus SparkHiddenSparkHostRdmaPoll(void *transport_state, SparkHidd
 }
 
 static SparkStatus SparkHiddenSparkHostRdmaGetPollDescriptors(void *transport_state,
-    SparkHiddenTransportPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count)
-{
+    SparkHiddenTransportPollDescriptor *descriptors, uint32_t descriptor_capacity, uint32_t *descriptor_count) {
     (void)transport_state;(void)descriptors;(void)descriptor_capacity;
-    if ( descriptor_count != 0 )
-        *descriptor_count = 0;
+    if ( descriptor_count != 0 ) *descriptor_count = 0;
     return SPARK_STATUS_OK;
 }
-
-static SparkStatus SparkHiddenSparkHostRdmaPostReceive(void *transport_state, SparkHiddenTransportPacket *packet)
-{
-    (void)transport_state;(void)packet;
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus SparkHiddenSparkHostRdmaCancel(void *transport_state, const SparkHiddenTransportPacket *packet)
-{
-    if ( transport_state == 0 || packet == 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus SparkHiddenSparkHostRdmaSetFixedLocal(void *transport_state, void *buffer, uint64_t bytes)
-{
+static SparkStatus SparkHiddenSparkHostRdmaPostReceive(void *transport_state, SparkHiddenTransportPacket *packet) { (void)transport_state;(void)packet; return SPARK_STATUS_OK; }
+static SparkStatus SparkHiddenSparkHostRdmaCancel(void *transport_state, const SparkHiddenTransportPacket *packet) { return transport_state == 0 || packet == 0 ? SPARK_STATUS_INVALID_ARGUMENT : SPARK_STATUS_OK; }
+static SparkStatus SparkHiddenSparkHostRdmaSetFixedLocal(void *transport_state, void *buffer, uint64_t bytes) {
     SparkHiddenSparkHostRdmaState *state = (SparkHiddenSparkHostRdmaState *)transport_state;
     if ( state == 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
-    state->mesh_buffer = buffer;
-    state->mesh_buffer_bytes = (uint32_t)bytes;
+    state->mesh_buffer = buffer; state->mesh_buffer_bytes = bytes;
     return SPARK_STATUS_OK;
 }
-
-static SparkStatus SparkHiddenSparkHostRdmaSetFixedRemote(void *transport_state,
-    uint64_t remote_addr, uint64_t remote_bytes, uint32_t rkey)
-{
-    (void)transport_state;(void)remote_addr;(void)remote_bytes;(void)rkey;
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus SparkHiddenSparkHostRdmaRegisterPersistent(void *transport_state,
-    uint32_t credit_index, SparkHiddenTransportPacket *packet_template)
-{
-    (void)transport_state;(void)credit_index;(void)packet_template;
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus SparkHiddenSparkHostRdmaCreditReady(void *transport_state, uint32_t credit_index)
-{
-    (void)transport_state;(void)credit_index;
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus SparkHiddenSparkHostRdmaActivatePersistent(void *transport_state,
-    uint32_t credit_index, uint64_t generation, SparkHiddenTransportPacket *packet)
-{
-    (void)transport_state;(void)credit_index;(void)generation;(void)packet;
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus SparkHiddenSparkHostRdmaCancelPersistent(void *transport_state,
-    uint32_t credit_index, uint64_t generation)
-{
-    (void)transport_state;(void)credit_index;(void)generation;
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus SparkHiddenSparkHostRdmaReleasePersistent(void *transport_state,
-    uint32_t credit_index, uint64_t generation, void *consumer_cuda_stream)
-{
-    (void)transport_state;(void)credit_index;(void)generation;
-    (void)consumer_cuda_stream;
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus SparkHiddenSparkHostRdmaSendPersistent(void *transport_state, uint32_t credit_index, uint64_t generation,
-    const SparkHiddenTransportPacket *packet)
-{
-    (void)credit_index;(void)generation;
-    return SparkHiddenSparkHostRdmaSend(transport_state,packet);
-}
-
-static SparkStatus SparkHiddenSparkHostRdmaReservePersistent(void *transport_state,
-    uint32_t credit_index, uint64_t generation, const SparkHiddenTransportPacket *packet)
-{
-    (void)transport_state;(void)credit_index;(void)generation;(void)packet;
-    return SPARK_STATUS_OK;
-}
-
-static SparkStatus SparkHiddenSparkHostRdmaCancelPersistentSend(void *transport_state,
-    uint32_t credit_index, uint64_t generation)
-{
-    (void)transport_state;(void)credit_index;(void)generation;
-    return SPARK_STATUS_OK;
-}
+static SparkStatus SparkHiddenSparkHostRdmaSetFixedRemote(void *transport_state, uint64_t remote_addr, uint64_t remote_bytes, uint32_t rkey) { (void)transport_state;(void)remote_addr;(void)remote_bytes;(void)rkey; return SPARK_STATUS_OK; }
+static SparkStatus SparkHiddenSparkHostRdmaRegisterPersistent(void *transport_state, uint32_t credit_index, SparkHiddenTransportPacket *packet_template) { (void)transport_state;(void)credit_index;(void)packet_template; return SPARK_STATUS_OK; }
+static SparkStatus SparkHiddenSparkHostRdmaCreditReady(void *transport_state, uint32_t credit_index) { (void)transport_state;(void)credit_index; return SPARK_STATUS_OK; }
+static SparkStatus SparkHiddenSparkHostRdmaActivatePersistent(void *transport_state, uint32_t credit_index, uint64_t generation, SparkHiddenTransportPacket *packet) { (void)transport_state;(void)credit_index;(void)generation;(void)packet; return SPARK_STATUS_OK; }
+static SparkStatus SparkHiddenSparkHostRdmaCancelPersistent(void *transport_state, uint32_t credit_index, uint64_t generation) { (void)transport_state;(void)credit_index;(void)generation; return SPARK_STATUS_OK; }
+static SparkStatus SparkHiddenSparkHostRdmaReleasePersistent(void *transport_state, uint32_t credit_index, uint64_t generation, void *consumer_cuda_stream) { (void)transport_state;(void)credit_index;(void)generation;(void)consumer_cuda_stream; return SPARK_STATUS_OK; }
+static SparkStatus SparkHiddenSparkHostRdmaSendPersistent(void *transport_state, uint32_t credit_index, uint64_t generation, const SparkHiddenTransportPacket *packet) { (void)credit_index;(void)generation; return SparkHiddenSparkHostRdmaSend(transport_state,packet); }
+static SparkStatus SparkHiddenSparkHostRdmaReservePersistent(void *transport_state, uint32_t credit_index, uint64_t generation, const SparkHiddenTransportPacket *packet) { (void)transport_state;(void)credit_index;(void)generation;(void)packet; return SPARK_STATUS_OK; }
+static SparkStatus SparkHiddenSparkHostRdmaCancelPersistentSend(void *transport_state, uint32_t credit_index, uint64_t generation) { (void)transport_state;(void)credit_index;(void)generation; return SPARK_STATUS_OK; }
 
 static SparkStatus SparkHiddenSparkHostRdmaPostReceiveBatch(void *transport_state,
     SparkHiddenTransportPacket *packets, uint32_t packet_count)

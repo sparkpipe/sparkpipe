@@ -29,7 +29,7 @@ typedef enum LmRopeRounding
 	LM_ROPE_BF16_TRIG = 2
 } LmRopeRounding;
 
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) || defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #include "inference/kernels/attn_shared_skl2.h"
 
 static inline SparkGpuError LmRopeLaunchC(

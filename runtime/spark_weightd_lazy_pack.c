@@ -129,6 +129,7 @@ SparkStatus SparkWeightdLazyPackDestroy(SparkWeightdLazyPack *pack) {
 		if ( SparkGpuFree(pack->spine_allocation) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		pack->spine_allocation = 0; pack->spine = 0;
 	}
+	if ( pack->attached.pool_fd >= 0 ) { (void)close(pack->attached.pool_fd); pack->attached.pool_fd = -1; }
 	if ( pack->attached.mesh_mapping != 0 ) { (void)munmap(pack->attached.mesh_mapping,pack->attached.mesh_send_buffer_bytes); pack->attached.mesh_mapping = 0; }
 	if ( pack->client != 0 ) SparkWeightdClientClose(pack->client);
 	SparkWeightdManifestDestroy(&pack->manifest); free(pack);
@@ -202,9 +203,10 @@ static SparkStatus lazy_pack_initialize(SparkWeightdLazyPack *pack,int32_t fd,co
 		status = SparkWeightdManifestLoad(path,request->identity.arena_bytes,&pack->manifest);
 		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	} {
-		int epoch_fd = -1;
+		int epoch_fd = -1,pool_fd = pack->attached.pool_fd;
+		pack->attached.pool_fd = -1;
 		(void)SparkWeightdClientEpochExport(pack->client, pack->attached.arena_generation,&epoch_fd,timeout);
-		status = SparkWeightdMapCreateAccess(pack->client, &pack->attached,epoch_fd, pack->attached.pool_fd,pack->read_only,&pack->map);
+		status = SparkWeightdMapCreateAccess(pack->client, &pack->attached,epoch_fd, pool_fd,pack->read_only,&pack->map);
 	}
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	status = lazy_spine_load(pack,fd,request);
@@ -347,16 +349,15 @@ SparkStatus SparkWeightdLazyPackCreate(const char *socket,const SparkWeightdLazy
 	}
 	pack = calloc(1u,sizeof(*pack));
 	if ( pack == 0 ) { (void)close(fd); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
-	pack->read_only = options->read_only; memcpy(pack->pack_sha256,digest,sizeof(pack->pack_sha256)); status = lazy_pack_unified(&unified);
+	pack->attached.pool_fd = -1; pack->read_only = options->read_only; memcpy(pack->pack_sha256,digest,sizeof(pack->pack_sha256)); status = lazy_pack_unified(&unified);
 	if ( status == SPARK_STATUS_OK )
 		status = unified != 0u
 			? lazy_pack_initialize(pack,fd,socket,request,options->expert_pool_cap_bytes,options->timeout_nanoseconds,options->manifest_check,options->manifest_check_context)
 			: lazy_pack_held(pack,socket,request,options->timeout_nanoseconds,options->manifest_check,options->manifest_check_context);
 	if ( close(fd) != 0 && status == SPARK_STATUS_OK ) status = SPARK_STATUS_IO_ERROR;
-	if ( status != SPARK_STATUS_OK && SparkWeightdLazyPackDestroy(pack) == SPARK_STATUS_OK ) pack = 0;
-	if ( status == SPARK_STATUS_OK ) pack->ready = 1u;
-	*out = pack;
-	SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) { (void)SparkWeightdLazyPackDestroy(pack); *out = 0; SPARK_RETURN(status); }
+	pack->ready = 1u; *out = pack;
+	return(SPARK_STATUS_OK);
 }
 
 SparkStatus SparkWeightdLazyPackSlice(const SparkWeightdLazyPack *pack,uint64_t offset,uint64_t bytes,const void **pointer) {

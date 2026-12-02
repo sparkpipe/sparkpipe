@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include "sparkpipe/spark_weightd_device.h"
 #include "sparkpipe/spark_gpu.h"
@@ -57,8 +58,10 @@ SparkStatus SparkWeightdAttachPack(const SparkWeightdPackSlice *slice, const cha
         }
         memset(&lazy_request, 0, sizeof(lazy_request)); lazy_request.identity = identity;
         memcpy(lazy_request.pack_path, pack_path, strlen(pack_path) + 1u <= SPARK_WEIGHTD_PATH_BYTES ? strlen(pack_path) + 1u : SPARK_WEIGHTD_PATH_BYTES);
-        lazy_request.expert_pool_bytes = pool.request_bytes; memset(&lazy_result, 0, sizeof(lazy_result));
+        lazy_request.expert_pool_bytes = pool.request_bytes; memset(&lazy_result, 0, sizeof(lazy_result)); lazy_result.pool_fd = -1;
         status = SparkWeightdClientAttachLazy(outcome->client, &lazy_request, &lazy_result, timeout_nanoseconds);
+        if (lazy_result.pool_fd >= 0) { (void)close(lazy_result.pool_fd); lazy_result.pool_fd = -1; }
+        if (lazy_result.mesh_mapping != 0) { (void)munmap(lazy_result.mesh_mapping, lazy_result.mesh_send_buffer_bytes); lazy_result.mesh_mapping = 0; }
         if (status != SPARK_STATUS_OK) {
             SparkWeightdAttachSetReason(reason, SparkStatusToString(status)); SparkWeightdAttachRelease(outcome);
             return SPARK_STATUS_INVALID_ARGUMENT;
@@ -92,7 +95,8 @@ SparkStatus SparkWeightdAttachPack(const SparkWeightdPackSlice *slice, const cha
 
 static void SparkWeightdAttachCloseBatchFds(SparkWeightdExportBatch *batch) {
     uint32_t index;
-    for (index = 0u; index < batch->batch_count; index++) (void)close(batch->fds[index]);
+    for (index = 0u; index < batch->batch_count; index++)
+        if (batch->fds[index] >= 0) (void)close(batch->fds[index]);
     batch->batch_count = 0u;
 }
 
@@ -103,15 +107,16 @@ static int SparkWeightdAttachDeviceId(void) {
 }
 
 static void SparkWeightdAttachMapUndo(SparkWeightdAttachOutcome *outcome) {
+    uint32_t index;
     if (outcome->map_base != 0) {
         SparkDeviceAddress base = (SparkDeviceAddress)(uintptr_t)outcome->map_base;
-        uint32_t index;
-        for (index = 0u; index < outcome->map_mapped_count; index++) {
+        for (index = 0u; index < outcome->map_mapped_count; index++)
             (void)SparkDeviceMemoryUnmap(base + (SparkDeviceAddress)index * outcome->map_chunk_bytes, outcome->map_chunk_bytes);
-        }
-        for (index = 0u; index < outcome->map_handle_count; index++) (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(outcome->map_handles[index]));
         (void)SparkDeviceAddressRelease(base, outcome->map_span_bytes);
     }
+    if (outcome->map_handles != 0)
+        for (index = 0u; index < outcome->map_handle_count; index++)
+            (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(outcome->map_handles[index]));
     free(outcome->map_handles); outcome->map_handles = 0; outcome->map_base = 0; outcome->map_span_bytes = 0ull; outcome->map_chunk_bytes = 0ull;
     outcome->map_chunk_count = 0u; outcome->map_handle_count = 0u; outcome->map_mapped_count = 0u;
 }
@@ -199,17 +204,7 @@ SparkStatus SparkWeightdAttachImportMap(SparkWeightdAttachOutcome *outcome, uint
 
 void SparkWeightdAttachRelease(SparkWeightdAttachOutcome *outcome) {
     if (outcome == 0) return;
-    if (outcome->map_base != 0 && outcome->map_handles != 0) {
-        SparkDeviceAddress base = (SparkDeviceAddress)(uintptr_t)outcome->map_base;
-        uint32_t index;
-        for (index = 0u; index < outcome->map_mapped_count; index++) {
-            (void)SparkDeviceMemoryUnmap(base + (SparkDeviceAddress)index * outcome->map_chunk_bytes, outcome->map_chunk_bytes);
-        }
-        for (index = 0u; index < outcome->map_handle_count; index++) (void)SparkDeviceMemoryRelease(SparkWeightdMemoryOf(outcome->map_handles[index]));
-        (void)SparkDeviceAddressRelease(base, outcome->map_span_bytes);
-    }
-    free(outcome->map_handles); outcome->map_handles = 0; outcome->map_base = 0; outcome->map_span_bytes = 0ull; outcome->map_chunk_bytes = 0ull;
-    outcome->map_chunk_count = 0u; outcome->map_handle_count = 0u; outcome->map_mapped_count = 0u;
+    SparkWeightdAttachMapUndo(outcome);
     if (outcome->client != 0) { SparkWeightdClientClose(outcome->client); outcome->client = 0; }
     outcome->device_handle = 0ull; outcome->arena_bytes = 0ull; outcome->arena_generation = 0ull; outcome->loaded_from_pack = 0u; outcome->refcount = 0u;
 }

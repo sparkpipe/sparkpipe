@@ -26,7 +26,6 @@ typedef struct LmSampleRows
 	uint32_t rows;
 } LmSampleRows;
 
-#if !defined(LM_HOST_CUDA_PRELUDE)
 static inline SparkGpuError LmSampleRowsLaunchPtr(const LmSampleVocab *vocab, const LmSampleRows *rows, uint32_t threads, SparkGpuStream stream)
 {
 	const uint32_t single = threads == 1u ? 1u : 0u;
@@ -36,4 +35,3 @@ static inline SparkGpuError LmSampleRowsLaunchPtr(const LmSampleVocab *vocab, co
 		SG_P(rows->rules), SG_P(rows->positions), SG_P(rows->source_rows), SG_P(rows->greedy_tokens),
 		SG_P(rows->logprob_rows), SG_P(rows->token_out), SG_P(rows->logit_out), SG_P(rows->logprobs_out), SG_U32(rows->rows));
 }
-#endif

@@ -23,7 +23,7 @@ static inline SparkGpuError LmIndexSelectLocalLaunchC(SparkKvShard shard, const 
 	if ( scores == 0 || sequence_of_row == 0 || context_length == 0 || candidates == 0 || error == 0 || rows == 0u || keep == 0u ||
 		score_stride == 0u || shard.degree == 0u || shard.grain == 0u )
 		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 	return RouteSkl2_idx_select_local_256(rows, 1u, 1u, 0u, 1u, stream,
 		scores, sequence_of_row, context_length, row_position, candidates, error,
 		shard.degree, shard.rank, shard.grain, score_stride, keep, dense_limit);
@@ -40,7 +40,7 @@ static inline SparkGpuError LmIndexSelectMergeLaunchC(const void *gathered, uint
 	if ( gathered == 0 || sequence_of_row == 0 || context_length == 0 || bitmaps == 0 || selected == 0 || error == 0 || rows == 0u || keep == 0u || k == 0u || k > 4096u || shard.degree == 0u ||
 		shard.degree > SPARK_KV_SHARD_MAX_DEGREE || shard.grain == 0u || row_words == 0u || rank_stride_candidates < (uint64_t)rows * keep )
 		SPARK_FAIL(SPARK_GPU_ERROR_INVALID_VALUE);
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 	return RouteSkl2_idx_select_merge_256(rows, 1u, 1u, 0u, 1u, stream,
 		gathered, selected, sequence_of_row, context_length, row_position, error,
 		rank_stride_candidates, shard.degree, shard.grain, keep, k, dense_limit, row_words);

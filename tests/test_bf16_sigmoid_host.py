@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 import numpy as np
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 from test_hc_post_host import bf16, fp32
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,15 +16,9 @@ def main():
     parser.add_argument('--kernel', type=Path, default=ROOT/'inference/kernels/norm.h')
     args = parser.parse_args()
     source = r'''
-#include "tests/host_cuda/lm_host_cuda.cuh"
-#include "inference/kernels/dtype.cuh"
-#include "inference/kernels/mma.cuh"
-#undef LM_WARP_LANES
-#define LM_WARP_LANES LM_HOST_WARP_LANES
+#include "tests/host_c/lm_host_c.h"
 #include "SIGMOID_KERNEL"
 #include <stdio.h>
-LmHostDim3 blockIdx,threadIdx,blockDim,gridDim;
-float lm_norm_shared[4104];
 static uint16_t input[17*257];
 static float output[17*257+2];
 int main(void)
@@ -39,7 +33,8 @@ int main(void)
 		return(3);
 	for (index=0; index<rows*width+2; index++)
 		output[index] = -123.0f;
-	LmSigmoidRows(rows, 0, input, output + 1, width);
+	if ( NormSkl2_lm_sigmoid_rows_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, 0, input, output + 1, width) != SPARK_GPU_SUCCESS )
+		return(5);
 	for (index=0; index<rows*width; index++)
 		output[1+index] = LmBf16ToFloat(LmFloatToBf16(output[1+index]));
 	return(fwrite(output,4,rows*width+2,stdout) == rows*width+2 ? 0 : 4);
@@ -49,8 +44,8 @@ int main(void)
     cases = 0
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
-        (path/'probe.cu').write_text(source)
-        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT/'tests/host_cuda/shim'), '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
+        (path/'probe.c').write_text(source)
+        compile_host_c(path/'probe.c', path/'probe')
         for rows in (1, 3, 17):
             for width in (4, 7, 257):
                 values = rng.integers(-256, 257, rows*width)/32

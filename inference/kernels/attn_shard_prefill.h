@@ -39,7 +39,7 @@ static inline uint32_t LmLatentShardPrefillMultiprocessors(void)
 	return (uint32_t)cnt;
 }
 
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) || defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #include "inference/kernels/attn_shared_skl2.h"
 
 static inline SparkGpuError LmLatentShardPrefillRowsLaunchC(uint32_t ps, uint32_t pb, uint32_t sb, uint32_t lat, uint32_t rope, uint32_t rpb, LmKvAnyView cache, const uint16_t *q, uint64_t qrs, uint32_t hpr, uint32_t th, const uint32_t *seq, const uint32_t *ctx, const uint32_t *rpos, float sc, float *pt, uint64_t prs, uint32_t rows, uint32_t spl, uint64_t sstr, SparkGpuStream sm, LmLatentShardSelection sel)

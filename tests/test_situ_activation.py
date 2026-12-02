@@ -8,7 +8,7 @@ not published; it came from the released modelling file:
     up     = linear_beta * tanh(up / linear_beta)     when linear_beta is set
     out    = situ_a * up
 
-This gate builds the kernel itself through the host CUDA shim, runs it on
+This gate builds the kernel itself through the pure C11 host harness, runs it on
 BF16 inputs and compares its BF16 output with that reference evaluated on the
 same inputs, at points chosen to separate SiTU from the things it could be
 confused with. Checking that it "looks like a tanh and a sigmoid" would pass for
@@ -28,7 +28,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
 BETA = 4.0
@@ -52,37 +52,35 @@ def bf16_value(bits):
 
 
 PROBE = r"""
-#include "tests/host_cuda/lm_host_cuda.cuh"
-#include "inference/kernels/dtype.cuh"
-#include "inference/kernels/mma.cuh"
-#undef LM_WARP_LANES
-#define LM_WARP_LANES LM_HOST_WARP_LANES
+#include "tests/host_c/h1_emu.h"
 #include "inference/kernels/norm.h"
-#include "tests/cuda/legacy_cpp_shims.cuh"
 #include <stdio.h>
 #include <stdlib.h>
-LmHostDim3 blockIdx,threadIdx,blockDim,gridDim;
-float lm_norm_shared[4104];
 static uint16_t rows_bf16[64 * 2];
 static uint16_t output_bf16[64];
 int main(int argc, char **argv)
 {
 	uint32_t count;
-	float beta = (float)atof(argv[1]), linear_beta = (float)atof(argv[2]);
-	if ( fread(&count,4,1,stdin) != 1 || count == 0 || count > 64 || fread(rows_bf16,2,count * 2,stdin) != count * 2 )
+	float beta, linear_beta;
+	if ( argc < 3 )
 		return(1);
-	LmSituMul(count, 0, rows_bf16, output_bf16, 1u, 1u, beta, linear_beta, 1u);
-	return(fwrite(output_bf16,2,count,stdout) == count ? 0 : 2);
+	beta = (float)atof(argv[1]);
+	linear_beta = (float)atof(argv[2]);
+	H1EmuInit();
+	if ( fread(&count, 4, 1, stdin) != 1 || count == 0 || count > 64 || fread(rows_bf16, 2, count * 2, stdin) != count * 2 )
+		return(1);
+	if ( NormSkl2_lm_situ_mul_pdl(count, 1u, 1u, 0u, 1u, 0, rows_bf16, output_bf16, 1u, 1u, beta, linear_beta, 1u) != SPARK_GPU_SUCCESS )
+		return(3);
+	return(fwrite(output_bf16, 2, count, stdout) == count ? 0 : 2);
 }
 """
 
 
 def build_probe(directory):
-    source = directory / "situ_probe.cu"
+    source = directory / "situ_probe.c"
     binary = directory / "situ_probe"
     source.write_text(PROBE)
-    subprocess.run([host_cuda_cxx(), "-std=c++17", "-O2", "-I" + str(ROOT / "tests/host_cuda/shim"), "-I" + str(ROOT), "-I" + str(ROOT / "include"), "-I" + str(ROOT / "tests/host_cuda"), "-x", "c++",
-                    str(source), "-o", str(binary)], check=True)
+    compile_host_c(source, binary)
     return binary
 
 

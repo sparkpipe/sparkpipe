@@ -135,7 +135,7 @@ SparkStatus SparkPrefixIndexFileRemoveStale(const char *path,uint32_t *removed_o
 		if ( strncmp(entry->d_name,prefix,prefix_bytes) != 0 ) continue;
 		errno = 0;
 		pid = strtol(entry->d_name + prefix_bytes,&end,10);
-		if ( end == entry->d_name + prefix_bytes || *end != '\0' || pid <= 0 || errno != 0 ) continue;
+		if ( end == entry->d_name + prefix_bytes || (*end != '\0' && *end != '-') || pid <= 0 || errno != 0 ) continue;
 		if ( pid == (long)getpid() || kill((pid_t)pid,0) == 0 || errno == EPERM ) continue;
 		if ( unlinkat(dirfd(directory),entry->d_name,0) == 0 )
 			(*removed_out)++;
@@ -146,14 +146,16 @@ SparkStatus SparkPrefixIndexFileRemoveStale(const char *path,uint32_t *removed_o
 
 SparkStatus SparkPrefixIndexFileWrite(const char *path,const uint8_t model_sha256[SPARK_SHA256_DIGEST_BYTES],uint32_t block_token_count,const SparkPrefixCacheCommittedRecord *records,uint32_t record_count)
 {
+	static uint64_t SparkPrefixIndexTempSequence;
 	SparkPrefixIndexFileHeader header;
 	SparkSha256Context context;
-	char temporary[SPARK_PREFIX_INDEX_FILE_PATH_BYTES + 32u];
+	char temporary[SPARK_PREFIX_INDEX_FILE_PATH_BYTES + 48u];
 	SparkStatus status;
 	int descriptor,written;
 	if ( path == 0 || model_sha256 == 0 || (record_count != 0u && records == 0) )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	written = snprintf(temporary,sizeof(temporary),"%s.tmp-%d",path,(int)getpid());
+	written = snprintf(temporary,sizeof(temporary),"%s.tmp-%d-%llu",path,(int)getpid(),
+		(unsigned long long)__atomic_add_fetch(&SparkPrefixIndexTempSequence,1u,__ATOMIC_RELAXED));
 	if ( written < 0 || (size_t)written >= sizeof(temporary) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(&header,0,sizeof(header));
 	header.magic = SPARK_PREFIX_INDEX_FILE_MAGIC;
@@ -167,7 +169,7 @@ SparkStatus SparkPrefixIndexFileWrite(const char *path,const uint8_t model_sha25
 	SparkSha256Update(&context,records,(size_t)record_count * sizeof(records[0]));
 	SparkSha256Finalize(&context,header.records_sha256);
 	SparkPrefixIndexHeaderDigest(&header,header.header_sha256);
-	descriptor = open(temporary,O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,0600);
+	descriptor = open(temporary,O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,0600);
 	if ( descriptor < 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	status = SparkIoWriteAll(descriptor,&header,sizeof(header));
 	if ( status == SPARK_STATUS_OK && record_count != 0u )
@@ -189,17 +191,19 @@ static void *SparkPrefixIndexWriterMain(void *context)
 {
 	SparkPrefixIndexWriter *writer = (SparkPrefixIndexWriter *)context;
 	uint64_t start,elapsed;
+	uint32_t record_count;
 	SparkStatus status;
 	(void)pthread_mutex_lock(&writer->mutex);
 	for (;;) {
 		while ( writer->pending == 0u && writer->stop == 0u )
 			(void)pthread_cond_wait(&writer->condition,&writer->mutex);
 		if ( writer->pending == 0u ) break;
+		record_count = writer->record_count;
 		writer->pending = 0u;
 		writer->busy = 1u;
 		(void)pthread_mutex_unlock(&writer->mutex);
 		start = SparkMonotonicNs();
-		status = SparkPrefixIndexFileWrite(writer->path,writer->model_sha256,writer->block_token_count,writer->records,writer->record_count);
+		status = SparkPrefixIndexFileWrite(writer->path,writer->model_sha256,writer->block_token_count,writer->records,record_count);
 		elapsed = SparkMonotonicNs() - start;
 		if ( status != SPARK_STATUS_OK )
 			fprintf(stderr,"batch engine prefix index save path=%s status=%s\n",writer->path,SparkStatusToString(status));
@@ -229,9 +233,10 @@ SparkStatus SparkPrefixIndexWriterStart(SparkPrefixIndexWriter *writer,const cha
 	writer->record_capacity = record_capacity;
 	writer->records = (SparkPrefixCacheCommittedRecord *)calloc(record_capacity,sizeof(writer->records[0]));
 	if ( writer->records == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	if ( pthread_mutex_init(&writer->mutex,0) != 0 || pthread_cond_init(&writer->condition,0) != 0 || pthread_create(&writer->thread,0,SparkPrefixIndexWriterMain,writer) != 0 ) {
-		free(writer->records);
-		writer->records = 0;
+	if ( pthread_mutex_init(&writer->mutex,0) != 0 ) { free(writer->records); writer->records = 0; SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
+	if ( pthread_cond_init(&writer->condition,0) != 0 ) { (void)pthread_mutex_destroy(&writer->mutex); free(writer->records); writer->records = 0; SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
+	if ( pthread_create(&writer->thread,0,SparkPrefixIndexWriterMain,writer) != 0 ) {
+		(void)pthread_cond_destroy(&writer->condition); (void)pthread_mutex_destroy(&writer->mutex); free(writer->records); writer->records = 0;
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	writer->started = 1u;
@@ -266,9 +271,11 @@ void SparkPrefixIndexWriterSubmit(SparkPrefixIndexWriter *writer,uint32_t record
 {
 	if ( writer == 0 || writer->started == 0u ) return;
 	(void)pthread_mutex_lock(&writer->mutex);
-	writer->record_count = record_count;
-	writer->pending = 1u;
-	(void)pthread_cond_broadcast(&writer->condition);
+	if ( writer->pending == 0u && writer->busy == 0u && record_count <= writer->record_capacity ) {
+		writer->record_count = record_count;
+		writer->pending = 1u;
+		(void)pthread_cond_broadcast(&writer->condition);
+	}
 	(void)pthread_mutex_unlock(&writer->mutex);
 }
 

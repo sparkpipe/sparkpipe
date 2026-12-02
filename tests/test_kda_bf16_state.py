@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Gate the bf16-state delta-rule variant against the fp32 kernel's contracts.
 
-tests/host_cuda/kda_bf16_state_host.cu includes inference/kernels/
-linear_attn.cuh UNMODIFIED and runs both state-element instantiations of the
+tests/host_c/kda_bf16_state_host.c includes inference/kernels/
+linear_attn.h UNMODIFIED and runs both state-element instantiations of the
 real kernels - float for the contract slot, uint16_t for the admission-time
 bf16 option of kimi_k3's K3_KDA_STATE_SLOT_BYTES_BF16. The numbers below came
 out of the code that will run on hardware; a reimplementation would only
@@ -32,22 +32,19 @@ import sys
 import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "kda_bf16_state_host.cu"
+SOURCE = ROOT / "tests" / "host_c" / "kda_bf16_state_host.c"
 WORK_DIRECTORY = tempfile.TemporaryDirectory()
 BINARY = Path(WORK_DIRECTORY.name) / "lm_kda_bf16_state_host"
 
 
 def build():
-    result = subprocess.run(
-        [host_cuda_cxx(), "-std=c++17", "-O0", f"-I{ROOT}/tests/host_cuda/shim", f"-I{ROOT}/tests/host_cuda", f"-I{ROOT}", f"-I{ROOT}/include",
-         "-x", "c++", str(SOURCE), "-o", str(BINARY)],
-        capture_output=True, text=True)
-    if result.returncode != 0:
-        errors = [l for l in result.stderr.split("\n") if "error" in l]
-        print("FAIL host build:", (errors or [result.stderr])[0][:200])
+    try:
+        compile_host_c(SOURCE, BINARY)
+    except subprocess.CalledProcessError as exc:
+        print("FAIL host build:", exc)
         return False
     return True
 

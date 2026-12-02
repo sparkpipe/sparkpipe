@@ -5,10 +5,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "k3_kda_rank_heads_host.cu"
+SOURCE = ROOT / "tests" / "host_c" / "k3_kda_rank_heads_host.c"
 TP_DEGREE = 4
 KDA_HEADS = 96
 
@@ -16,16 +16,14 @@ KDA_HEADS = 96
 def run_harness():
     with tempfile.TemporaryDirectory() as scratch:
         binary = Path(scratch) / "lm_k3_kda_rank_heads_host"
-        build = subprocess.run(
-            [host_cuda_cxx(), "-std=c++17", "-O1",
-             f"-I{ROOT}/tests/host_cuda/shim", f"-I{ROOT}",
-             f"-I{ROOT}/tests/host_cuda",
-             f"-I{ROOT}/model-families/common/include", f"-I{ROOT}/include",
-             "-x", "c++", str(SOURCE), "-o", str(binary)],
-            capture_output=True, text=True)
-        if build.returncode != 0:
-            errors = [l for l in build.stderr.split("\n") if "error" in l]
-            return None, "host build: " + (errors or [build.stderr])[0][:240]
+        try:
+            compile_host_c(
+                SOURCE,
+                binary,
+                include_dirs=(ROOT / "model-families" / "common" / "include",),
+            )
+        except subprocess.CalledProcessError as exc:
+            return None, f"host build: {exc}"
         run = subprocess.run([str(binary)], capture_output=True, text=True)
     if run.returncode != 0 or "done" not in run.stdout:
         return None, f"harness exit {run.returncode}: {run.stdout[-400:]}"

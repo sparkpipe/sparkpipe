@@ -4,6 +4,7 @@
 #define _FILE_OFFSET_BITS 64
 
 #include "sparkpipe/spark_kv_page_store.h"
+#include "sparkpipe/spark_clock.h"
 #include "sparkpipe/spark_error_site.h"
 #include "sparkpipe/spark_sha256.h"
 #include "sparkpipe/spark_ck128.h"
@@ -635,6 +636,19 @@ static void SparkKvPageStoreRecordJob(SparkKvPageStoreWorker *worker, SparkKvPag
 		if ( job->reserves_backing_page != 0u )
 			(void)SparkKvPageStoreReleaseBackingSlotLocked(worker, job->logical_page_index,job->backing_slot_index);
 		job->terminal_status = SPARK_STATUS_NOT_FOUND;
+	} else if ( job->superseded != 0u && job->direction == SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE ) {
+		uint32_t index,still_reading = 0u;
+		for (index=0u; index<store->transfer_capacity; index++) {
+			const SparkKvPageStoreJob *other = &worker->jobs[index];
+			if ( other != job && (other->state == SPARK_KV_PAGE_STORE_JOB_QUEUED || other->state == SPARK_KV_PAGE_STORE_JOB_ACTIVE) &&
+				other->direction == SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE && other->logical_page_index == job->logical_page_index &&
+				other->backing_slot_index == job->backing_slot_index )
+				still_reading = 1u;
+		}
+		if ( still_reading == 0u && job->logical_page_index < store->logical_page_capacity &&
+			worker->backing_slots_by_logical_page[job->logical_page_index] == job->backing_slot_index )
+			(void)SparkKvPageStoreReleaseBackingSlotLocked(worker,job->logical_page_index,job->backing_slot_index);
+		job->terminal_status = SPARK_STATUS_NOT_FOUND;
 	} else if ( status == SPARK_STATUS_OK && job->direction == SPARK_KV_PAGE_STORE_COPY_DEVICE_TO_HOST ) {
 		memcpy(worker->slot_digests + (uint64_t)job->backing_slot_index * SPARK_SHA256_DIGEST_BYTES,job->digest,SPARK_SHA256_DIGEST_BYTES);
 		store->generations[job->logical_page_index] = job->generation;
@@ -966,11 +980,8 @@ SparkStatus SparkKvPageStoreWriteback(void *context, uint32_t logical_page_index
 		store->valid_pages[logical_page_index] = SPARK_KV_PAGE_STORE_PAGE_RESERVED;
 		store->backing_page_count++;
 	}
-	if ( store->write_meter != 0 && (store->flags & SPARK_KV_PAGE_STORE_FLAG_MEMORY) == 0u ) {
-		struct timespec now;
-		(void)clock_gettime(CLOCK_MONOTONIC,&now);
-		SparkKvWriteMeterRecord(store->write_meter,store->page_bytes,(uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec);
-	}
+	if ( store->write_meter != 0 && (store->flags & SPARK_KV_PAGE_STORE_FLAG_MEMORY) == 0u )
+		SparkKvWriteMeterRecord(store->write_meter,store->page_bytes,SparkMonotonicNs());
 	SparkKvPageStoreQueueJob(worker,job);
 	(void)pthread_mutex_unlock(&worker->mutex);
 	SPARK_FAIL(SPARK_STATUS_BUSY);
@@ -1082,23 +1093,31 @@ static SparkStatus SparkKvPageStoreStartPrefetch(SparkKvPageStore *store,
 	SparkKvCacheArena *arena, uint32_t logical_page_index)
 {
 	SparkKvPageStoreWorker *worker;
-	SparkKvPageStoreJob *job;
+	SparkKvPageStoreJob *job = 0;
 	SparkKvCachePrefetchPlan plan;
-	SparkStatus status;
+	SparkStatus status,result = SPARK_STATUS_BUSY;
 	status = SparkKvCacheArenaBuildPrefetchPlan(arena,&logical_page_index,1u, 1u,&plan);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( plan.prefetch_block_count != 1u ) {
 		(void)SparkKvCacheArenaCancelPrefetchPlan(arena,&plan);
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
+	if ( arena->key_block_stride_bytes > store->page_bytes ||
+		arena->value_block_stride_bytes > store->page_bytes - arena->key_block_stride_bytes ) {
+		(void)SparkKvCacheArenaCancelPrefetchPlan(arena,&plan);
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	}
 	worker = (SparkKvPageStoreWorker *)store->worker_state;
 	if ( pthread_mutex_lock(&worker->mutex) != 0 ) {
 		(void)SparkKvCacheArenaCancelPrefetchPlan(arena,&plan);
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	job = SparkKvPageStoreFindFreeJob(worker);
-	if ( job != 0 && worker->backing_slots_by_logical_page[logical_page_index] == SPARK_KV_CACHE_NO_BLOCK )
-		job = 0;
+	if ( store->valid_pages[logical_page_index] != SPARK_KV_PAGE_STORE_PAGE_VALID ||
+		store->generations[logical_page_index] != plan.blocks[0u].generation ||
+		worker->backing_slots_by_logical_page[logical_page_index] == SPARK_KV_CACHE_NO_BLOCK )
+		result = SPARK_STATUS_NOT_FOUND;
+	else if ( SparkKvPageStoreFindJob(worker,SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE,logical_page_index,plan.blocks[0u].generation) == 0 )
+		job = SparkKvPageStoreFindFreeJob(worker);
 	if ( job != 0 ) {
 		job->direction = SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE;
 		job->read_kind = SPARK_KV_PAGE_STORE_READ_ARENA;
@@ -1117,7 +1136,7 @@ static SparkStatus SparkKvPageStoreStartPrefetch(SparkKvPageStore *store,
 	(void)pthread_mutex_unlock(&worker->mutex);
 	if ( job == 0 )
 		(void)SparkKvCacheArenaCancelPrefetchPlan(arena,&plan);
-	SPARK_FAIL(SPARK_STATUS_BUSY);
+	SPARK_FAIL(result);
 }
 
 SparkStatus SparkKvPageStoreProgress(SparkKvPageStore *store, SparkKvCacheArena *arena, uint32_t maximum_job_count)
@@ -1332,7 +1351,7 @@ SparkStatus SparkKvPageStoreSupersede(SparkKvPageStore *store,uint32_t logical_p
 	SparkKvPageStoreWorker *worker;
 	SparkKvPageStoreJob *job;
 	SparkStatus status;
-	uint32_t active;
+	uint32_t active,index,cancelled = 0u;
 	if ( SparkKvPageStoreIsValid(store) == 0u || generation == 0u || logical_page_index >= store->logical_page_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	worker = (SparkKvPageStoreWorker *)store->worker_state;
@@ -1349,6 +1368,21 @@ SparkStatus SparkKvPageStoreSupersede(SparkKvPageStore *store,uint32_t logical_p
 		active = 1u;
 	} else if ( job != 0 )
 		memset(job,0,sizeof(*job));
+	for (index=0u; index<store->transfer_capacity; index++) {
+		SparkKvPageStoreJob *read_job = &worker->jobs[index];
+		if ( read_job->direction != SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE || read_job->logical_page_index != logical_page_index )
+			continue;
+		if ( read_job->state == SPARK_KV_PAGE_STORE_JOB_QUEUED ) {
+			read_job->terminal_status = SPARK_STATUS_NOT_FOUND;
+			read_job->state = SPARK_KV_PAGE_STORE_JOB_COMPLETE;
+			cancelled = 1u;
+		} else if ( read_job->state == SPARK_KV_PAGE_STORE_JOB_ACTIVE ) {
+			read_job->superseded = 1u;
+			active = 1u;
+		}
+	}
+	if ( cancelled != 0u )
+		(void)pthread_cond_broadcast(&worker->condition);
 	if ( status == SPARK_STATUS_OK && active == 0u &&
 		store->valid_pages[logical_page_index] == SPARK_KV_PAGE_STORE_PAGE_VALID &&
 		store->generations[logical_page_index] == generation &&
@@ -1380,4 +1414,50 @@ SparkStatus SparkKvPageStoreReleaseIdle(SparkKvPageStore *store,uint32_t logical
 		status = SparkKvPageStoreReleaseBackingSlotLocked(worker,logical_page_index,worker->backing_slots_by_logical_page[logical_page_index]);
 	(void)pthread_mutex_unlock(&worker->mutex);
 	return(status);
+}
+
+SparkStatus SparkKvPageStoreSample(const SparkKvPageStore *store,SparkKvPageStore *sample)
+{
+	SparkKvPageStoreWorker *worker;
+	if ( SparkKvPageStoreIsValid(store) == 0u || sample == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	worker = (SparkKvPageStoreWorker *)store->worker_state;
+	if ( pthread_mutex_lock(&worker->mutex) != 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	*sample = *store;
+	(void)pthread_mutex_unlock(&worker->mutex);
+	sample->worker_state = 0;
+	return(SPARK_STATUS_OK);
+}
+
+SparkStatus SparkKvPageStoreListValidPages(const SparkKvPageStore *store,uint32_t limit,uint32_t *stack_pages,uint32_t stack_capacity,uint32_t **pages_out,uint32_t *count_out)
+{
+	SparkKvPageStoreWorker *worker;
+	uint32_t *pages = stack_pages,capacity = stack_capacity,count = 0u,page,end;
+	if ( pages_out == 0 || count_out == 0 || (stack_capacity != 0u && stack_pages == 0) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	*pages_out = stack_pages; *count_out = 0u;
+	if ( SparkKvPageStoreIsValid(store) == 0u || store->valid_pages == 0 ) return(SPARK_STATUS_OK);
+	worker = (SparkKvPageStoreWorker *)store->worker_state;
+	if ( limit > store->logical_page_capacity ) limit = store->logical_page_capacity;
+	if ( pthread_mutex_lock(&worker->mutex) != 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	for (page=0u; page<limit; ) {
+		if ( page + 8u <= limit ) {
+			uint64_t word;
+			memcpy(&word,store->valid_pages + page,sizeof(word));
+			if ( word == 0u ) { page += 8u; continue; }
+			end = page + 8u;
+		} else end = limit;
+		for (; page<end; page++) {
+			if ( store->valid_pages[page] == 0u ) continue;
+			if ( count == capacity ) {
+				uint32_t next = capacity != 0u ? capacity * 2u : 256u;
+				uint32_t *grown = pages == stack_pages ? (uint32_t *)malloc((size_t)next * sizeof(*grown)) : (uint32_t *)realloc(pages,(size_t)next * sizeof(*grown));
+				if ( grown == 0 ) { if ( pages != stack_pages ) free(pages); (void)pthread_mutex_unlock(&worker->mutex); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
+				if ( pages == stack_pages && count != 0u ) memcpy(grown,stack_pages,(size_t)count * sizeof(*grown));
+				pages = grown; capacity = next;
+			}
+			pages[count++] = page;
+		}
+	}
+	(void)pthread_mutex_unlock(&worker->mutex);
+	*pages_out = pages; *count_out = count;
+	return(SPARK_STATUS_OK);
 }

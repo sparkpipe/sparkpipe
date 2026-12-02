@@ -55,7 +55,7 @@ static inline SparkGpuError LmIndexKeysFp8LaunchC(uint32_t index_dim, const uint
 		return SPARK_GPU_ERROR_INVALID_VALUE;
 	if ( count == 0u )
 		return SPARK_GPU_SUCCESS;
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 	return RouteSkl2_idx_keys_fp8_256((count + 7u) / 8u, 1u, 1u, 0u, 1u, stream, keys_bf16, count, keys_fp8, key_scales, index_dim);
 #else
 	(void)index_dim; (void)stream;
@@ -70,7 +70,7 @@ static inline SparkGpuError LmIndexQueryFp8LaunchC(uint32_t index_heads, uint32_
 		return SPARK_GPU_ERROR_INVALID_VALUE;
 	if ( rows == 0u )
 		return SPARK_GPU_SUCCESS;
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 	return RouteSkl2_idx_query_fp8_256((uint32_t)((pairs + 7u) / 8u), 1u, 1u, 0u, 1u, stream, query_bf16, head_weight_bf16, (uint32_t)pairs, weight_scale, query_fp8, head_weight, index_dim);
 #else
 	(void)pairs; (void)index_dim; (void)weight_scale; (void)stream;
@@ -82,7 +82,7 @@ static inline SparkGpuError LmWeightedSparseScoreFp8LaunchC(uint32_t index_heads
 {
 	if ( rows == 0u || score_stride == 0u )
 		return SPARK_GPU_SUCCESS;
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 	const LmKvShardView shard_view = { keys.pages, { 1u, 0u, 1u } };
 	return RouteSkl2_idx_score_fp8_256(LmIndexScoreBlocks(score_stride), rows, 1u, 0u, 1u, stream,
 		query_fp8, head_weight, &shard_view, keys.values, keys.scales,
@@ -105,7 +105,7 @@ static inline SparkGpuError LmWeightedSparseScoreLaunchC(
 		return SPARK_GPU_ERROR_INVALID_VALUE;
 	if ( rows == 0u || score_stride == 0u )
 		return SPARK_GPU_SUCCESS;
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 	const uint32_t gx = LmIndexScoreBlocks(score_stride);
 	if ( packed_keys != 0 )
 	{

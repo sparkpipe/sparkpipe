@@ -26,6 +26,9 @@ static const char *const SparkStageKvLockSiteNames[SPARK_STAGE_KV_LOCK_SITE_COUN
 	"admit","reset","continuity","claim","finish","publish","save","restore"
 };
 
+extern SparkStatus SparkKvPageStoreSample(const SparkKvPageStore *store,SparkKvPageStore *sample);
+static void SparkStageKvBindingCleanup(SparkStageKvBinding *binding,uint32_t save_on_close);
+
 static SparkStatus SparkStageKvBindingLock(SparkStageKvBinding *binding,uint64_t *start_ns)
 {
 	if ( pthread_mutex_lock(&binding->mutex) != 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -630,9 +633,10 @@ static SparkStatus SparkStageKvBindingStartAsync(SparkStageKvBinding *binding)
 		status = SparkStageKvBindingAllocateCompletions(binding);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( pthread_mutex_init(&binding->completion_mutex,0) != 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( pthread_cond_init(&binding->completion_ready,0) != 0 || pthread_cond_init(&binding->completion_idle,0) != 0 ||
-		pthread_cond_init(&binding->save_ready,0) != 0 || pthread_cond_init(&binding->save_idle,0) != 0 )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	if ( pthread_cond_init(&binding->completion_ready,0) != 0 ) { (void)pthread_mutex_destroy(&binding->completion_mutex); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
+	if ( pthread_cond_init(&binding->completion_idle,0) != 0 ) { (void)pthread_cond_destroy(&binding->completion_ready); (void)pthread_mutex_destroy(&binding->completion_mutex); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
+	if ( pthread_cond_init(&binding->save_ready,0) != 0 ) { (void)pthread_cond_destroy(&binding->completion_idle); (void)pthread_cond_destroy(&binding->completion_ready); (void)pthread_mutex_destroy(&binding->completion_mutex); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
+	if ( pthread_cond_init(&binding->save_idle,0) != 0 ) { (void)pthread_cond_destroy(&binding->save_ready); (void)pthread_cond_destroy(&binding->completion_idle); (void)pthread_cond_destroy(&binding->completion_ready); (void)pthread_mutex_destroy(&binding->completion_mutex); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	binding->sync_initialized = 1u;
 	if ( pthread_create(&binding->completion_thread,0,SparkStageKvBindingCompletionMain,binding) != 0 )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -1591,7 +1595,7 @@ SparkStatus SparkStageKvBindingInitialize(SparkStageKvBinding *binding,const Spa
 	status = SparkStageKvBindingGeometry(binding,configuration);
 	if ( status == SPARK_STATUS_OK && binding->pool_source == SPARK_STAGE_KV_POOL_SOURCE_WEIGHTD )
 		status = SparkStageKvBindingAttachShared(binding,configuration);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) { SparkStageKvBindingCleanup(binding,0u); SPARK_RETURN(status); }
 	lane_entries = (uint64_t)binding->resident_sequence_capacity * binding->pages_per_sequence;
 	status = binding->pool_source == SPARK_STAGE_KV_POOL_SOURCE_WEIGHTD ? SparkStageKvBindingAttachPool(binding,configuration,lane_entries) :
 		SparkStageKvBindingAllocatePool(binding,lane_entries);
@@ -1601,7 +1605,7 @@ SparkStatus SparkStageKvBindingInitialize(SparkStageKvBinding *binding,const Spa
 		status = SparkStageKvBindingAllocateHost(binding,lane_entries);
 	if ( status == SPARK_STATUS_OK && binding->recurrent.lane_bytes != 0u )
 		status = SparkStageKvBindingAllocateStates(binding);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) { SparkStageKvBindingCleanup(binding,0u); SPARK_RETURN(status); }
 	binding->transactions.cache = &binding->page_cache;
 	binding->transactions.lanes = binding->lanes;
 	binding->transactions.logical_pages = binding->logical_pages;
@@ -1623,8 +1627,8 @@ SparkStatus SparkStageKvBindingInitialize(SparkStageKvBinding *binding,const Spa
 		SparkStageKvBindingAttachWriteMeter(binding);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkStageKvBindingAttachUnread(binding);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	if ( pthread_mutex_init(&binding->mutex,0) != 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	if ( status != SPARK_STATUS_OK ) { SparkStageKvBindingCleanup(binding,0u); SPARK_RETURN(status); }
+	if ( pthread_mutex_init(&binding->mutex,0) != 0 ) { SparkStageKvBindingCleanup(binding,0u); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	binding->mutex_initialized = 1u;
 	status = SparkStageKvBindingOpenSnapshot(binding,configuration);
 	if ( status == SPARK_STATUS_OK && binding->pool_source == SPARK_STAGE_KV_POOL_SOURCE_WEIGHTD )
@@ -1633,7 +1637,7 @@ SparkStatus SparkStageKvBindingInitialize(SparkStageKvBinding *binding,const Spa
 		status = SparkStageKvBindingStartAsync(binding);
 	if ( status == SPARK_STATUS_OK && binding->pool_source == SPARK_STAGE_KV_POOL_SOURCE_WEIGHTD )
 		status = SparkStageKvBindingStartPool(binding);
-	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) { SparkStageKvBindingCleanup(binding,0u); SPARK_RETURN(status); }
 	fprintf(stderr,"%s kv binding logical_pages=%u physical_pages=%u pages_per_sequence=%u page_bytes=%llu regions=%u context_shard=%u/%u layout=%s\n",
 		binding->module_tag,binding->logical_page_count,binding->physical_page_count,binding->pages_per_sequence,(unsigned long long)binding->page_bytes,binding->region_count,
 		binding->context_shard.degree > 1u ? binding->context_shard.rank : 0u,binding->context_shard.degree > 1u ? binding->context_shard.degree : 1u,binding->layout_hex);
@@ -1643,7 +1647,8 @@ SparkStatus SparkStageKvBindingInitialize(SparkStageKvBinding *binding,const Spa
 static void SparkStageKvBindingLogCounters(const SparkStageKvBinding *binding)
 {
 	const SparkStageKvBindingCounters *counters = &binding->counters;
-	uint32_t site;
+	SparkKvPageStore store_sample;
+	uint32_t site,sampled = SparkKvPageStoreSample(&binding->page_store,&store_sample) == SPARK_STATUS_OK ? 1u : 0u;
 	for (site=0u; site<SPARK_STAGE_KV_LOCK_SITE_COUNT; site++)
 		fprintf(stderr,"%s kv binding lock site=%s count=%llu mean_us=%.1f max_us=%.1f\n",binding->module_tag,SparkStageKvLockSiteNames[site],
 			(unsigned long long)counters->lock_sites[site].count,
@@ -1656,8 +1661,8 @@ static void SparkStageKvBindingLogCounters(const SparkStageKvBinding *binding)
 	fprintf(stderr,"%s kv binding arena evicted=%llu park_failures=%llu park_backing_full=%llu park_stalls=%llu store_writes=%llu store_reads=%llu backing_pages=%u backing_reclaims=%llu backing_full=%llu backing_full_queued=%llu degraded=%u degraded_entries=%llu degraded_discards=%llu park_stall_queued=%llu unread_discards=%llu unread_returns=%llu\n",binding->module_tag,
 		(unsigned long long)binding->arena.resident_evicted_block_count,(unsigned long long)binding->arena.park_failure_count,
 		(unsigned long long)binding->arena.park_backing_full_count,(unsigned long long)binding->arena.park_stall_count,
-		(unsigned long long)binding->page_store.write_count,(unsigned long long)binding->page_store.read_count,
-		binding->page_store.backing_page_count,(unsigned long long)binding->page_cache.backing_reclaim_count,
+		(unsigned long long)(sampled != 0u ? store_sample.write_count : 0u),(unsigned long long)(sampled != 0u ? store_sample.read_count : 0u),
+		sampled != 0u ? store_sample.backing_page_count : 0u,(unsigned long long)binding->page_cache.backing_reclaim_count,
 		(unsigned long long)binding->page_cache.backing_full_count,(unsigned long long)binding->page_cache.backing_full_queued_count,
 		binding->arena.park_degraded,(unsigned long long)binding->arena.park_degraded_count,(unsigned long long)binding->page_cache.degraded_discard_count,
 		(unsigned long long)binding->page_cache.park_stall_queued_count,(unsigned long long)binding->page_cache.unread_discard_count,
@@ -1688,10 +1693,11 @@ static void SparkStageKvBindingSaveAtDestroy(SparkStageKvBinding *binding)
 		SparkStatusToString(status));
 }
 
-void SparkStageKvBindingDestroy(SparkStageKvBinding *binding)
+static void SparkStageKvBindingCleanup(SparkStageKvBinding *binding,uint32_t save_on_close)
 {
 	if ( binding == 0 ) return;
-	SparkStageKvBindingSaveAtDestroy(binding);
+	if ( save_on_close != 0u )
+		SparkStageKvBindingSaveAtDestroy(binding);
 	SparkStageKvBindingStop(binding);
 	if ( binding->page_cache.snapshot != 0 ) {
 		uint64_t before = binding->page_cache.snapshot->save_cancelled_count;
@@ -1699,11 +1705,13 @@ void SparkStageKvBindingDestroy(SparkStageKvBinding *binding)
 		if ( binding->page_cache.snapshot->save_cancelled_count != before )
 			fprintf(stderr,"KV-SNAPSHOT pending saves cancelled count=%llu\n",(unsigned long long)(binding->page_cache.snapshot->save_cancelled_count - before));
 	}
-	if ( binding->module_tag != 0 && binding->mutex_initialized != 0u )
+	if ( save_on_close != 0u && binding->module_tag != 0 && binding->mutex_initialized != 0u )
 		SparkStageKvBindingLogCounters(binding);
 	if ( binding->state_store.abi_version == SPARK_KV_PAGE_STORE_ABI_VERSION ) {
+		SparkKvPageStore state_sample;
+		uint32_t state_pages = SparkKvPageStoreSample(&binding->state_store,&state_sample) == SPARK_STATUS_OK ? state_sample.backing_page_count : 0u;
 		fprintf(stderr,"%s kv binding states records=%u slots=%u superseded=%llu pressure_demoted=%llu spill_queued=%llu checkpoint_persists=%llu dropped_unsaved=%llu rekeyed=%llu pinned_skips=%llu dedup_lost=%llu promoted=%llu staged_drops=%llu\n",binding->module_tag,
-			binding->state_store.backing_page_count,binding->state_slot_count,(unsigned long long)binding->page_cache.state_superseded_count,
+			state_pages,binding->state_slot_count,(unsigned long long)binding->page_cache.state_superseded_count,
 			(unsigned long long)binding->page_cache.state_pressure_demoted_count,(unsigned long long)binding->page_cache.state_spill_queued_count,
 			(unsigned long long)binding->page_cache.checkpoint_persist_count,
 			(unsigned long long)binding->page_cache.state_dropped_unsaved_count,(unsigned long long)binding->page_cache.state_rekeyed_count,
@@ -1718,7 +1726,8 @@ void SparkStageKvBindingDestroy(SparkStageKvBinding *binding)
 	binding->backing_slot = SPARK_KV_LEDGER_NO_SLOT;
 	if ( binding->copier_initialized != 0u )
 		(void)SparkKvDeviceCopierDrain(&binding->copier);
-	(void)SparkDeviceSynchronize(SPARK_DEVICE_WAIT_FOREVER);
+	if ( binding->pool.bytes != 0u || binding->kv_pool.mapped_count != 0u || binding->copy_queue != 0 )
+		(void)SparkDeviceSynchronize(SPARK_DEVICE_WAIT_FOREVER);
 	if ( binding->copier_initialized != 0u )
 		SparkKvDeviceCopierDestroy(&binding->copier);
 	if ( binding->copy_queue != 0 )
@@ -1799,12 +1808,17 @@ void SparkStageKvBindingDestroy(SparkStageKvBinding *binding)
 		(void)pthread_cond_destroy(&binding->completion_idle);
 		(void)pthread_cond_destroy(&binding->save_ready);
 		(void)pthread_cond_destroy(&binding->save_idle);
-		if ( binding->restore_ready_initialized != 0u )
-			(void)pthread_cond_destroy(&binding->restore_ready);
-		if ( binding->pool_wake_initialized != 0u )
-			(void)pthread_cond_destroy(&binding->pool_wake);
 	}
+	if ( binding->restore_ready_initialized != 0u )
+		(void)pthread_cond_destroy(&binding->restore_ready);
+	if ( binding->pool_wake_initialized != 0u )
+		(void)pthread_cond_destroy(&binding->pool_wake);
 	memset(binding,0,sizeof(*binding));
+}
+
+void SparkStageKvBindingDestroy(SparkStageKvBinding *binding)
+{
+	SparkStageKvBindingCleanup(binding,1u);
 }
 
 SparkStatus SparkStageKvBindingAdmit(SparkStageKvBinding *binding,const SparkModelDriverAdmissionRequest *request,SparkModelDriverAdmissionDecision *decision)
@@ -3255,8 +3269,15 @@ SparkStatus SparkStageKvBindingHoldSaves(SparkStageKvBinding *binding,uint32_t h
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkStageKvBindingSaveOne(SparkStageKvBinding *binding,uint64_t *held)
-{
+static void SparkStageKvBindingDeadline(uint64_t timeout_ns,struct timespec *deadline);
+static void SparkStageKvBindingSaveWait(SparkStageKvBinding *binding,uint64_t *held) {
+	struct timespec wake;
+	SparkStageKvBindingAccount(binding,SPARK_STAGE_KV_LOCK_SITE_SAVE,*held);
+	SparkStageKvBindingDeadline(SPARK_STAGE_KV_SAVE_IDLE_WAKE_NS,&wake);
+	(void)pthread_cond_timedwait(&binding->save_ready,&binding->mutex,&wake);
+	*held = SparkMonotonicNs();
+}
+static void SparkStageKvBindingSaveOne(SparkStageKvBinding *binding,uint64_t *held) {
 	SparkKvPageCacheSaveWork work;
 	SparkStatus status,copy;
 	status = SparkKvPageCacheSaveTake(&binding->page_cache,&work);
@@ -3266,9 +3287,7 @@ static void SparkStageKvBindingSaveOne(SparkStageKvBinding *binding,uint64_t *he
 		(void)SparkStageKvBindingLock(binding,held);
 		status = SparkKvPageCacheSaveTake(&binding->page_cache,&work);
 		if ( status == SPARK_STATUS_BUSY ) {
-			SparkStageKvBindingAccount(binding,SPARK_STAGE_KV_LOCK_SITE_SAVE,*held);
-			(void)pthread_cond_wait(&binding->save_ready,&binding->mutex);
-			*held = SparkMonotonicNs();
+			if ( binding->save_stop == 0u ) SparkStageKvBindingSaveWait(binding,held);
 			return;
 		}
 	}
@@ -3284,21 +3303,15 @@ static void SparkStageKvBindingSaveOne(SparkStageKvBinding *binding,uint64_t *he
 	binding->save_running = 0u;
 }
 
-static void SparkStageKvBindingDeadline(uint64_t timeout_ns,struct timespec *deadline);
-
 static void *SparkStageKvBindingSaveMain(void *context)
 {
 	SparkStageKvBinding *binding = (SparkStageKvBinding *)context;
-	struct timespec wake;
 	uint64_t held;
 	(void)SparkStageKvBindingLock(binding,&held);
 	for (;;) {
 		while ( binding->save_stop == 0u && (binding->page_cache.snapshot == 0 || SparkKvPageCacheSavePending(&binding->page_cache) == 0u || binding->save_held != 0u) ) {
 			(void)pthread_cond_broadcast(&binding->save_idle);
-			SparkStageKvBindingAccount(binding,SPARK_STAGE_KV_LOCK_SITE_SAVE,held);
-			SparkStageKvBindingDeadline(SPARK_STAGE_KV_SAVE_IDLE_WAKE_NS,&wake);
-			(void)pthread_cond_timedwait(&binding->save_ready,&binding->mutex,&wake);
-			held = SparkMonotonicNs();
+			SparkStageKvBindingSaveWait(binding,&held);
 		}
 		if ( binding->save_stop != 0u ) break;
 		SparkStageKvBindingSaveOne(binding,&held);
@@ -3367,6 +3380,7 @@ static void SparkStageKvBindingPoolGrow(SparkStageKvBinding *binding)
 	SparkWeightdKvPoolState state;
 	uint32_t before = binding->kv_pool.mapped_count,pages = binding->arena.resident_block_capacity,target,limit;
 	SparkStatus status;
+	if ( binding->pool_growing != 0u ) return;
 	target = before > binding->kv_pool.chunk_capacity / 2u ? binding->kv_pool.chunk_capacity : 2u * before;
 	binding->pool_growing = 1u;
 	(void)pthread_mutex_unlock(&binding->mutex);
@@ -3416,6 +3430,7 @@ static void SparkStageKvBindingPoolShrink(SparkStageKvBinding *binding,uint64_t 
 	SparkWeightdKvPoolState state;
 	uint32_t before = binding->kv_pool.mapped_count,pages = binding->arena.resident_block_capacity,give,target,kept_pages = 0u,kept,vacated = 0u;
 	SparkStatus status;
+	if ( binding->pool_growing != 0u ) return;
 	give = (uint32_t)((reclaim_bytes + binding->kv_pool.chunk_bytes - 1u) / binding->kv_pool.chunk_bytes);
 	if ( give > before - binding->kv_pool_minimum_chunks )
 		give = before - binding->kv_pool_minimum_chunks;
@@ -3433,14 +3448,20 @@ static void SparkStageKvBindingPoolShrink(SparkStageKvBinding *binding,uint64_t 
 	if ( kept >= before ) return;
 	binding->arena.resident_block_capacity = SparkStageKvBindingPoolPageLimit(binding,kept);
 	binding->arena.next_resident_slot_scan = 0u;
+	binding->pool_growing = 1u;
 	(void)pthread_mutex_unlock(&binding->mutex);
 	status = SparkDeviceSynchronize(SPARK_DEVICE_WAIT_FOREVER);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkWeightdKvPoolShrink(&binding->kv_pool,kept,&state,SPARK_WEIGHTD_KV_POOL_TIMEOUT_DEFAULT_NS);
 	(void)pthread_mutex_lock(&binding->mutex);
+	binding->pool_growing = 0u;
+	if ( binding->pool_wake_initialized != 0u )
+		(void)pthread_cond_broadcast(&binding->pool_wake);
 	SparkStageKvBindingPoolOutcome(binding,"shrink",status);
+	binding->arena.resident_block_capacity = SparkStageKvBindingPoolPageLimit(binding,binding->kv_pool.mapped_count);
 	binding->pool_mapped_bytes = (uint64_t)binding->kv_pool.mapped_count * binding->kv_pool.chunk_bytes;
-	binding->pool_shrink_count++;
+	if ( binding->kv_pool.mapped_count < before )
+		binding->pool_shrink_count++;
 	fprintf(stderr,"%s kv pool shrank chunks=%u->%u of %u pages=%u->%u vacated_pages=%u reclaim_wanted=%llu kv_committed=%llu status=%s\n",binding->module_tag,before,binding->kv_pool.mapped_count,
 		binding->kv_pool.chunk_capacity,pages,binding->arena.resident_block_capacity,vacated,(unsigned long long)reclaim_bytes,(unsigned long long)binding->kv_pool.kv_committed_bytes,
 		SparkStatusToString(status));
@@ -3450,7 +3471,9 @@ static void SparkStageKvBindingPoolTick(SparkStageKvBinding *binding)
 {
 	SparkWeightdKvPoolState state;
 	uint64_t pressure = binding->arena.resident_capacity_stall_count + binding->arena.resident_evicted_block_count + binding->page_cache.evicted_entry_count;
+	uint32_t wanted,mapped;
 	SparkStatus status = SPARK_STATUS_OK;
+	if ( binding->pool_growing != 0u ) return;
 	if ( pressure != binding->pool_pressure_mark ) {
 		binding->pool_pressure_mark = pressure;
 		binding->pool_idle_ticks = 0u;
@@ -3462,14 +3485,20 @@ static void SparkStageKvBindingPoolTick(SparkStageKvBinding *binding)
 		binding->pool_idle_ticks++;
 		return;
 	}
+	wanted = binding->kv_pool_wanted_chunks;
+	mapped = binding->kv_pool.mapped_count;
+	binding->pool_growing = 1u;
 	(void)pthread_mutex_unlock(&binding->mutex);
-	if ( binding->kv_pool_wanted_chunks != 0u )
-		status = SparkWeightdKvPoolGrow(&binding->kv_pool,binding->kv_pool.mapped_count,&state,SPARK_WEIGHTD_KV_POOL_TIMEOUT_DEFAULT_NS);
+	if ( wanted != 0u )
+		status = SparkWeightdKvPoolGrow(&binding->kv_pool,mapped,&state,SPARK_WEIGHTD_KV_POOL_TIMEOUT_DEFAULT_NS);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkWeightdKvPoolStatus(&binding->kv_pool,&state,SPARK_WEIGHTD_KV_POOL_TIMEOUT_DEFAULT_NS);
 	(void)pthread_mutex_lock(&binding->mutex);
+	binding->pool_growing = 0u;
+	if ( binding->pool_wake_initialized != 0u )
+		(void)pthread_cond_broadcast(&binding->pool_wake);
 	SparkStageKvBindingPoolOutcome(binding,"status",status);
-	if ( status != SPARK_STATUS_OK ) return;
+	if ( status != SPARK_STATUS_OK || binding->pool_stop != 0u ) return;
 	binding->kv_pool_wanted_chunks = state.wanted_chunks;
 	if ( state.reclaim_wanted_bytes != 0u && binding->kv_pool.mapped_count > binding->kv_pool_minimum_chunks )
 		SparkStageKvBindingPoolShrink(binding,state.reclaim_wanted_bytes);
@@ -3537,14 +3566,21 @@ void SparkStageKvBindingStop(SparkStageKvBinding *binding)
 	binding->transactions.restore_async = 0u;
 }
 
+static SparkStatus SparkStageKvBindingSnapshotFailed(SparkStageKvBinding *binding)
+{
+	SparkKvSnapshotStore sample;
+	return(SparkKvSnapshotStoreSample(&binding->snapshot_store,&sample) == SPARK_STATUS_OK ? sample.failed_status : SPARK_STATUS_OK);
+}
+
 static SparkStatus SparkStageKvBindingSaveDrain(SparkStageKvBinding *binding,uint64_t deadline_ns)
 {
 	struct timespec wake;
-	SparkStatus status = SPARK_STATUS_OK;
+	SparkStatus status = SPARK_STATUS_OK,failed;
 	(void)pthread_mutex_lock(&binding->mutex);
 	while ( SparkKvPageCacheSavePending(&binding->page_cache) != 0u || binding->save_running != 0u ) {
-		if ( binding->snapshot_store.failed_status != SPARK_STATUS_OK ) {
-			status = binding->snapshot_store.failed_status;
+		failed = SparkStageKvBindingSnapshotFailed(binding);
+		if ( failed != SPARK_STATUS_OK ) {
+			status = failed;
 			break;
 		}
 		if ( SparkMonotonicNs() >= deadline_ns ) {
@@ -3562,7 +3598,7 @@ static SparkStatus SparkStageKvBindingSaveDrain(SparkStageKvBinding *binding,uin
 SparkStatus SparkStageKvBindingSaveAll(SparkStageKvBinding *binding,uint64_t deadline_ns,uint32_t *saved_out,uint32_t *unsaved_out,uint32_t *ineligible_out)
 {
 	uint32_t unsaved_start = 0u,unsaved = 0u,ineligible = 0u,marked,deferred,skipped;
-	SparkStatus status = SPARK_STATUS_OK,drain = SPARK_STATUS_OK;
+	SparkStatus status = SPARK_STATUS_OK,drain = SPARK_STATUS_OK,failed;
 	if ( binding == 0 || binding->mutex_initialized == 0u || binding->page_cache.snapshot == 0 || saved_out == 0 || unsaved_out == 0 || ineligible_out == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	(void)pthread_mutex_lock(&binding->mutex);
@@ -3580,7 +3616,7 @@ SparkStatus SparkStageKvBindingSaveAll(SparkStageKvBinding *binding,uint64_t dea
 		(void)pthread_mutex_lock(&binding->mutex);
 		status = SparkKvPageCacheCountUnsaved(&binding->page_cache,&unsaved,&ineligible);
 		(void)pthread_mutex_unlock(&binding->mutex);
-		if ( drain != SPARK_STATUS_OK || SparkMonotonicNs() >= deadline_ns || binding->snapshot_store.failed_status != SPARK_STATUS_OK || (marked == 0u && deferred == 0u) )
+		if ( drain != SPARK_STATUS_OK || SparkMonotonicNs() >= deadline_ns || SparkStageKvBindingSnapshotFailed(binding) != SPARK_STATUS_OK || (marked == 0u && deferred == 0u) )
 			break;
 	}
 	(void)SparkKvSnapshotFlush(&binding->snapshot_store);
@@ -3591,8 +3627,9 @@ SparkStatus SparkStageKvBindingSaveAll(SparkStageKvBinding *binding,uint64_t dea
 	*ineligible_out = ineligible;
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( unsaved == 0u ) return(SPARK_STATUS_OK);
-	if ( binding->snapshot_store.failed_status != SPARK_STATUS_OK )
-		SPARK_RETURN(binding->snapshot_store.failed_status);
+	failed = SparkStageKvBindingSnapshotFailed(binding);
+	if ( failed != SPARK_STATUS_OK )
+		SPARK_RETURN(failed);
 	if ( drain != SPARK_STATUS_OK ) SPARK_RETURN(drain);
 	SPARK_FAIL(SPARK_STATUS_BUSY);
 }
@@ -3601,6 +3638,7 @@ void SparkStageKvBindingKvStoreCounters(SparkStageKvBinding *binding,SparkModelD
 {
 	const SparkKvPageCacheSnapshot *snapshot;
 	SparkKvSnapshotStore sample;
+	SparkKvPageStore store_sample;
 	uint64_t matching = 0u,foreign = 0u;
 	if ( counters == 0 ) return;
 	memset(counters,0,sizeof(*counters));
@@ -3612,10 +3650,12 @@ void SparkStageKvBindingKvStoreCounters(SparkStageKvBinding *binding,SparkModelD
 	counters->pool_retained_pages = binding->arena.retained_block_count;
 	counters->pool_evicted_entries = binding->page_cache.evicted_entry_count;
 	counters->pool_resident_evictions = binding->arena.resident_evicted_block_count;
-	counters->spill_write_bytes = binding->page_store.write_bytes;
-	counters->spill_read_bytes = binding->page_store.read_bytes;
-	counters->spill_digest_mismatches = binding->page_store.read_digest_mismatch_count;
-	counters->spill_read_errors = binding->page_store.read_error_count;
+	if ( SparkKvPageStoreSample(&binding->page_store,&store_sample) == SPARK_STATUS_OK ) {
+		counters->spill_write_bytes = store_sample.write_bytes;
+		counters->spill_read_bytes = store_sample.read_bytes;
+		counters->spill_digest_mismatches = store_sample.read_digest_mismatch_count;
+		counters->spill_read_errors = store_sample.read_error_count;
+	}
 	counters->pool_device_bytes = binding->pool_mapped_bytes;
 	counters->pool_generation = binding->kv_pool.pool_generation;
 	counters->pool_reattached = binding->kv_pool.reattached;
@@ -3665,8 +3705,14 @@ SparkStatus SparkStageKvBindingSampleCounters(SparkStageKvBinding *binding,Spark
 	SparkStageKvBindingCounters sample;
 	if ( binding == 0 || counters == 0 || binding->sync_initialized == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	memset(&sample,0,sizeof(sample));
 	(void)pthread_mutex_lock(&binding->completion_mutex);
-	sample = binding->counters;
+	sample.entry_count = binding->counters.entry_count;
+	sample.entry_total_ns = binding->counters.entry_total_ns;
+	sample.entry_max_ns = binding->counters.entry_max_ns;
+	sample.completion_count = binding->counters.completion_count;
+	sample.completion_queue_total_ns = binding->counters.completion_queue_total_ns;
+	sample.completion_queue_max_ns = binding->counters.completion_queue_max_ns;
 	(void)pthread_mutex_unlock(&binding->completion_mutex);
 	(void)pthread_mutex_lock(&binding->mutex);
 	memcpy(sample.lock_sites,binding->counters.lock_sites,sizeof(sample.lock_sites));

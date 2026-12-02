@@ -65,7 +65,7 @@ static inline bool LmGqaShardTiledFitsC(uint32_t head_dim, uint32_t value_dim)
 		(head_dim == 256u && value_dim == 256u) || (head_dim == 512u && value_dim == 512u);
 }
 
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) || defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #include "inference/kernels/attn_shared_skl2.h"
 
 static inline SparkGpuError LmGqaShardPartialLaunchC(

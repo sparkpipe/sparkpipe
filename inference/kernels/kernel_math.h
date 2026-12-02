@@ -26,47 +26,43 @@ typedef uchar SparkMathU8;
 #define SPARK_MATH_FMIN(a, b) metal::fmin(a, b)
 #define SPARK_MATH_RINT(x) metal::rint(x)
 #define SPARK_MATH_COPYSIGN(x, y) metal::copysign(x, y)
-#elif defined(__CUDACC__) || defined(LM_HOST_CUDA_PRELUDE)
+#else
+#include <math.h>
 #include <stdint.h>
-#if defined(__CUDACC__)
-#include <cuda_bf16.h>
-#endif
-#define SPARK_MATH_FN static __device__ __forceinline__
+#include <string.h>
+#define SPARK_MATH_FN static inline
 typedef uint64_t SparkMathU64;
 typedef uint32_t SparkMathU32;
 typedef uint16_t SparkMathU16;
 typedef uint8_t SparkMathU8;
 #define SPARK_MATH_U64(literal) literal##ull
-#define SPARK_MATH_AS_FLOAT(bits) __uint_as_float(bits)
-#define SPARK_MATH_AS_BITS(value) __float_as_uint(value)
+static inline float SparkMathBitsToFloat(uint32_t bits) { float value; memcpy(&value, &bits, sizeof(value)); return value; }
+static inline uint32_t SparkMathFloatToBits(float value) { uint32_t bits; memcpy(&bits, &value, sizeof(bits)); return bits; }
+static inline float SparkMathRsqrt(float value) { return 1.0f / sqrtf(value); }
+#define SPARK_MATH_AS_FLOAT(bits) SparkMathBitsToFloat(bits)
+#define SPARK_MATH_AS_BITS(value) SparkMathFloatToBits(value)
 #define SPARK_MATH_EXP(x) expf(x)
-#define SPARK_MATH_EXP_FAST(x) __expf(x)
+#define SPARK_MATH_EXP_FAST(x) expf(x)
 #define SPARK_MATH_LOG(x) logf(x)
-#define SPARK_MATH_LOG_FAST(x) __logf(x)
-#define SPARK_MATH_COS_FAST(x) __cosf(x)
-#define SPARK_MATH_SIN_FAST(x) __sinf(x)
+#define SPARK_MATH_LOG_FAST(x) logf(x)
+#define SPARK_MATH_COS_FAST(x) cosf(x)
+#define SPARK_MATH_SIN_FAST(x) sinf(x)
 #define SPARK_MATH_TANH(x) tanhf(x)
 #define SPARK_MATH_LDEXP(x, e) ldexpf(x, e)
 #define SPARK_MATH_SQRT(x) sqrtf(x)
-#define SPARK_MATH_RSQRT(x) rsqrtf(x)
+#define SPARK_MATH_RSQRT(x) SparkMathRsqrt(x)
 #define SPARK_MATH_FABS(x) fabsf(x)
 #define SPARK_MATH_FMAX(a, b) fmaxf(a, b)
 #define SPARK_MATH_FMIN(a, b) fminf(a, b)
 #define SPARK_MATH_RINT(x) rintf(x)
 #define SPARK_MATH_COPYSIGN(x, y) copysignf(x, y)
-#else
-#error "kernel_math.h is kernel code for the CUDA and Metal compilers"
 #endif
 
 SPARK_MATH_FN float SparkMathBf16ToFloat(SparkMathU16 bits) { return SPARK_MATH_AS_FLOAT((SparkMathU32)bits << 16u); }
 SPARK_MATH_FN SparkMathU16 SparkMathFloatToBf16(float value)
 {
-#if defined(__CUDA_ARCH__)
-	return __bfloat16_as_ushort(__float2bfloat16_rn(value));
-#else
 	const SparkMathU32 bits = SPARK_MATH_AS_BITS(value);
 	return (bits & 0x7fffffffu) > 0x7f800000u ? (SparkMathU16)0x7fffu : (SparkMathU16)((bits + 0x7fffu + ((bits >> 16u) & 1u)) >> 16u);
-#endif
 }
 SPARK_MATH_FN float SparkMathRoundBf16(float value) { return SparkMathBf16ToFloat(SparkMathFloatToBf16(value)); }
 SPARK_MATH_FN float SparkMathRmsScale(float total, float count, float epsilon) { return SPARK_MATH_RSQRT(total / count + epsilon); }

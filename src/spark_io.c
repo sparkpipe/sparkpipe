@@ -1,6 +1,7 @@
 #include "sparkpipe/spark_io.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -68,19 +69,20 @@ SparkStatus SparkIoPwriteAll(int fd, const void *data, size_t bytes, uint64_t of
 static SparkStatus SparkIoWait(int fd, short events, uint64_t deadline_ns)
 {
 	struct pollfd descriptor;
-	const uint64_t now = SparkMonotonicNs();
-	int ready;
-	if ( now == 0u ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( now >= deadline_ns ) SPARK_FAIL(SPARK_STATUS_BUSY);
-	descriptor.fd = fd;
-	descriptor.events = events;
-	descriptor.revents = 0;
-	ready = poll(&descriptor,1u,(int)((deadline_ns - now) / UINT64_C(1000000)) + 1);
-	if ( ready < 0 && errno == EINTR ) return(SPARK_STATUS_OK);
-	if ( ready == 0 ) SPARK_FAIL(SPARK_STATUS_BUSY);
-	if ( ready < 0 || (descriptor.revents & (events | POLLHUP | POLLERR)) == 0 )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	return(SPARK_STATUS_OK);
+	for (;;) {
+		const uint64_t now = SparkMonotonicNs();
+		uint64_t remaining_ms;
+		int ready;
+		if ( now == 0u ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if ( now >= deadline_ns ) SPARK_FAIL(SPARK_STATUS_BUSY);
+		remaining_ms = (deadline_ns - now) / UINT64_C(1000000) + UINT64_C(1);
+		descriptor.fd = fd; descriptor.events = events; descriptor.revents = 0;
+		ready = poll(&descriptor,1u,remaining_ms > (uint64_t)INT_MAX ? INT_MAX : (int)remaining_ms);
+		if ( ready < 0 && errno == EINTR ) continue;
+		if ( ready == 0 ) SPARK_FAIL(SPARK_STATUS_BUSY);
+		if ( ready < 0 || (descriptor.revents & (events | POLLHUP | POLLERR)) == 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		return(SPARK_STATUS_OK);
+	}
 }
 
 SparkStatus SparkIoRecvAllBefore(int fd, void *data, size_t bytes, uint64_t deadline_ns)

@@ -7,7 +7,7 @@ import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DAEMON = ROOT / "build" / "sparkpipe_weightd"
+DAEMON = ROOT / "build" / "test_sparkpipe_weightd"
 
 
 def free_port():

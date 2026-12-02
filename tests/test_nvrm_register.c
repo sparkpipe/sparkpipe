@@ -401,6 +401,11 @@ static void TestOverlay(const char *root)
 	setenv("SPARKPIPE_KERNEL_PROVIDER","skl-overlay",1);
 	setenv("SPARKPIPE_SKL_CUBIN_DIR",bad_abi_dir,1);
 	CHECK(SparkNvrmOverlayReload() == SPARK_STATUS_OK,"bad-abi overlay parses its own manifest");
+	{
+		SparkDeviceKernel *bad_k = (SparkDeviceKernel *)&bad_k;
+		CHECK(SparkNvrmRegisteredKernel(&hosts[0],&bad_k) == SPARK_STATUS_TARGET_MISMATCH && bad_k == 0 && Says("ABI mismatch"),
+			"reloading a bad-abi overlay fails closed for previously registered kernels");
+	}
 	ModulePaths(root,"overlay_bad.so",module_path,directory);
 	PutPair(directory,"a");
 	CHECK(SparkNvrmRegisterModule(module_path,&module) == SPARK_STATUS_TARGET_MISMATCH && Says("ABI mismatch"),
@@ -409,6 +414,8 @@ static void TestOverlay(const char *root)
 	setenv("SPARKPIPE_SKL_CUBIN_DIR",overlay_dir,1);
 	unsetenv("SPARKPIPE_SKL_OVERLAY_STATS");
 	CHECK(SparkNvrmOverlayReload() == SPARK_STATUS_OK,"valid skl-overlay directory loads cleanly");
+	CHECK(SparkNvrmRegisteredOverlay(&hosts[0],&overlaid) == SPARK_STATUS_OK && overlaid == 1u,
+		"reloading a valid overlay rebinds previously registered kernels");
 	CHECK(SparkNvrmOverlayStatsEnabled() == 0u,"overlay stats are disabled when SPARKPIPE_SKL_OVERLAY_STATS is unset");
 	setenv("SPARKPIPE_SKL_OVERLAY_STATS","1",1);
 	CHECK(SparkNvrmOverlayReload() == SPARK_STATUS_OK && SparkNvrmOverlayStatsEnabled() == 1u,
@@ -433,6 +440,8 @@ static void TestOverlay(const char *root)
 	unsetenv("SPARKPIPE_SKL_CUBIN_DIR");
 	unsetenv("SPARKPIPE_SKL_OVERLAY_STATS");
 	CHECK(SparkNvrmOverlayReload() == SPARK_STATUS_OK,"reset overlay to default after overlay tests");
+	CHECK(SparkNvrmRegisteredOverlay(&hosts[8],&overlaid) == SPARK_STATUS_OK && overlaid == 0u,
+		"resetting overlay to default clears overlaid flag on previously overlaid kernels");
 }
 
 static void TestLaunchEntries(void)

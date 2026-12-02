@@ -57,7 +57,7 @@ typedef struct K31State
 	float epsilon, rope_gain, attention_scale, *rope_inverse;
 	const uint16_t *context_proj, *context_norm, *embed, *final_norm, *head, *markov_previous, *markov_next, *confidence_weight, *confidence_bias;
 	K31Layer layers[K31_LAYERS]; K31Forward forward; SparkDrafterGraphCache graphs;
-	uint16_t **ingest_rows, *host_taps, *taps, *features_raw, *features, *latent_raw;
+	uint16_t **ingest_rows, **host_ingest_rows, *host_taps, *taps, *features_raw, *features, *latent_raw;
 	uint32_t *positions, *host_positions; DsparkPagedPool paged; uint64_t frames, rows;
 } K31State;
 
@@ -128,6 +128,7 @@ static SparkStatus K31Scratch(K31State *st)
 	K31Forward *f = &st->forward; uint16_t *dests[K31_BLOCK]; int mps = 0;
 	if ( SparkGpuDeviceGetAttribute(&mps, SPARK_GPU_ATTRIBUTE_MULTIPROCESSOR_COUNT, 0) != SPARK_GPU_SUCCESS ||
 		!DSPARK_HOST(st->host_taps, (size_t)K31_INGEST_ROWS * K31_TAP_WIDTH) || !DSPARK_HOST(st->host_positions, K31_INGEST_ROWS) ||
+		!DSPARK_HOST(st->host_ingest_rows, (size_t)K31_LAYERS * K31_INGEST_ROWS) ||
 		!DSPARK_HOST(f->host_draft, 1u) || !DSPARK_HOST(f->host_pages, K31_PAGES_MAX) || !DSPARK_HOST(f->host_picks, 1u) ||
 		!DSPARK_DEVICE(st->taps, (uint64_t)K31_INGEST_ROWS * K31_TAP_WIDTH) || !DSPARK_DEVICE(st->features_raw, (uint64_t)K31_INGEST_ROWS * K31_HIDDEN) ||
 		!DSPARK_DEVICE(st->features, (uint64_t)K31_INGEST_ROWS * K31_HIDDEN) || !DSPARK_DEVICE(st->latent_raw, (uint64_t)K31_INGEST_ROWS * K31_LATENT) ||
@@ -154,11 +155,11 @@ static uint16_t *K31Row(const DsparkPagedSequence *s, uint32_t l, uint64_t pos)
 
 static SparkStatus K31WriteRows(DsparkPagedSequence *seq, uint64_t first, uint32_t rows, void *ctx)
 {
-	K31State *st = (K31State *)ctx; uint16_t *hrows[K31_LAYERS * K31_INGEST_ROWS]; SparkStatus s;
-	for ( uint32_t l = 0u; l < K31_LAYERS; l++ ) for ( uint32_t r = 0u; r < rows; r++ ) hrows[(uint64_t)l * rows + r] = K31Row(seq, l, first + r);
-	if ( SparkGpuMemcpyAsync(st->ingest_rows, hrows, (size_t)K31_LAYERS * rows * sizeof(uint16_t *), SPARK_GPU_COPY_HOST_TO_DEVICE, st->stream) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_IO_ERROR;
-	if ( (s = DsparkGemm(st->context_proj, st->taps, st->features_raw, rows, K31_TAP_WIDTH, K31_HIDDEN, st->multiprocessors, st->stream)) != SPARK_STATUS_OK ) return s;
-	if ( DsparkLaunchRmsBf16(false, st->features_raw, st->context_norm, st->features, rows, K31_HIDDEN, st->epsilon, st->stream) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
+	K31State *st = (K31State *)ctx; SparkStatus s = SPARK_STATUS_OK;
+	for ( uint32_t l = 0u; l < K31_LAYERS; l++ ) for ( uint32_t r = 0u; r < rows; r++ ) st->host_ingest_rows[(uint64_t)l * rows + r] = K31Row(seq, l, first + r);
+	if ( SparkGpuMemcpyAsync(st->ingest_rows, st->host_ingest_rows, (size_t)K31_LAYERS * rows * sizeof(uint16_t *), SPARK_GPU_COPY_HOST_TO_DEVICE, st->stream) != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_IO_ERROR;
+	if ( s == SPARK_STATUS_OK ) s = DsparkGemm(st->context_proj, st->taps, st->features_raw, rows, K31_TAP_WIDTH, K31_HIDDEN, st->multiprocessors, st->stream);
+	if ( s == SPARK_STATUS_OK && DsparkLaunchRmsBf16(false, st->features_raw, st->context_norm, st->features, rows, K31_HIDDEN, st->epsilon, st->stream) != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
 	for ( uint32_t l = 0u; l < K31_LAYERS && s == SPARK_STATUS_OK; l++ )
 	{
 		s = DsparkGemm(st->layers[l].kv_a, st->features, st->latent_raw, rows, K31_HIDDEN, K31_LATENT, st->multiprocessors, st->stream);
@@ -232,7 +233,7 @@ static SparkStatus K31Close(void *o)
 	K31State *st = (K31State *)o; if ( st == 0 ) return SPARK_STATUS_OK;
 	K31Forward *f = &st->forward;
 	void *bufs[] = { f->draft, f->pages, f->block_destinations, f->residual, f->x, f->q_a_raw, f->q_a, f->q, f->latent_raw, f->block_rows, f->queries, f->queries_f32, f->partials, f->stats, f->latent, f->values, f->attention, f->gate, f->up, f->act, f->mlp, f->y, f->logits, f->candidates, f->markov_row, f->picks, st->taps, st->features_raw, st->features, st->latent_raw, st->positions, st->ingest_rows, st->rope_inverse };
-	void *hbufs[] = { f->host_draft, f->host_picks, (void *)f->host_pages, st->host_taps, st->host_positions };
+	void *hbufs[] = { f->host_draft, f->host_picks, (void *)f->host_pages, st->host_taps, st->host_positions, (void *)st->host_ingest_rows };
 	return SparkDraftStageClose(st, st->stream, &st->graphs, &f->topk_ws, bufs, (uint32_t)(sizeof(bufs) / sizeof(bufs[0])), hbufs, (uint32_t)(sizeof(hbufs) / sizeof(hbufs[0])), st->pack, 0, &st->paged);
 }
 
@@ -280,7 +281,7 @@ static SparkStatus K31ReplayCb(void *o)
 static SparkStatus K31Propose(void *o, const SparkDraftServerRequest *req, SparkDraftBridgeNode *nodes, uint32_t cap, uint32_t *count)
 {
 	K31State *st = (K31State *)o; DsparkPagedSequence *seq = 0; SparkDraftProposePlan plan; uint32_t spl = 0u;
-	SparkStatus s = SparkDraftStageProposePagedBegin(&st->paged, req, K31_BLOCK, cap, 0, K31CopyRowsCb, st, &seq, &plan, count);
+	SparkStatus s = SparkDraftStageProposePagedBegin(&st->paged, req, K31_BLOCK, cap, st->stream, K31CopyRowsCb, st, &seq, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	const uint32_t bsteps = plan.tree != 0u ? (plan.drafts < K31_BRANCH_LEN ? plan.drafts : K31_BRANCH_LEN) : 0u, tree_en = plan.tree != 0u && bsteps >= 2u ? 1u : 0u;
 	s = K31PrepareForward(st, seq, req->anchor_token_id, req->position, K31_LAYERS, &req->sampling, plan.drafts, &spl);

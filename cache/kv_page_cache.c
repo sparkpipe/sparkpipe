@@ -11,6 +11,9 @@
 #include "sparkpipe/spark_kv_shared_index.h"
 #include "sparkpipe/spark_model_driver_support.h"
 
+extern SparkStatus SparkKvPageStoreSample(const SparkKvPageStore *store,SparkKvPageStore *sample);
+extern SparkStatus SparkKvPageStoreListValidPages(const SparkKvPageStore *store,uint32_t limit,uint32_t *stack_pages,uint32_t stack_capacity,uint32_t **pages_out,uint32_t *count_out);
+
 static uint64_t SparkKvPageCacheHashIdentity(const SparkModelDriverCacheIdentity *identity, uint32_t token_count)
 {
 	uint64_t hash = SparkFnv1a64Bytes(SparkFnv1a64Init(), identity->sha256, sizeof(identity->sha256));
@@ -763,36 +766,24 @@ static SparkStatus SparkKvPageCacheAppendStateEntry(uint32_t **entries, uint32_t
 static SparkStatus SparkKvPageCacheCollectStateEntries(const SparkKvPageCache *cache,
 	uint32_t *stack_entries, uint32_t stack_capacity, uint32_t **entries_out, uint32_t *count_out)
 {
-	const uint8_t *valid;
-	uint32_t *entries = stack_entries;
-	uint32_t capacity = stack_capacity,count = 0u,page,limit,end,entry;
+	uint32_t stack_pages[256],*pages = stack_pages,page_count = 0u,index,entry;
+	uint32_t *entries = stack_entries,capacity = stack_capacity,count = 0u;
 	SparkStatus status;
 	*entries_out = stack_entries;
 	*count_out = 0u;
-	if ( cache->state_store == 0 || cache->state_store->valid_pages == 0 ) return(SPARK_STATUS_OK);
-	valid = cache->state_store->valid_pages;
-	limit = cache->kv_cache_arena->logical_block_count;
-	if ( limit > cache->state_store->logical_page_capacity )
-		limit = cache->state_store->logical_page_capacity;
-	for (page=0u; page<limit; ) {
-		if ( page + 8u <= limit ) {
-			uint64_t word;
-			memcpy(&word,valid + page,sizeof(word));
-			if ( word == 0u ) {
-				page += 8u;
-				continue;
-			}
-			end = page + 8u;
-		} else
-			end = limit;
-		for (; page<end; page++) {
-			if ( valid[page] == 0u ) continue;
-			entry = cache->entry_indices_by_logical_page[page];
-			if ( entry >= cache->entry_capacity || SparkKvPageCacheHoldsState(cache,entry) == 0u ) continue;
-			status = SparkKvPageCacheAppendStateEntry(&entries,&count,&capacity,stack_entries,entry);
-			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	if ( cache->state_store == 0 ) return(SPARK_STATUS_OK);
+	status = SparkKvPageStoreListValidPages(cache->state_store,cache->kv_cache_arena->logical_block_count,stack_pages,256u,&pages,&page_count);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	for (index=0u; index<page_count; index++) {
+		entry = cache->entry_indices_by_logical_page[pages[index]];
+		if ( entry >= cache->entry_capacity || SparkKvPageCacheHoldsState(cache,entry) == 0u ) continue;
+		status = SparkKvPageCacheAppendStateEntry(&entries,&count,&capacity,stack_entries,entry);
+		if ( status != SPARK_STATUS_OK ) {
+			if ( pages != stack_pages ) free(pages);
+			SPARK_RETURN(status);
 		}
 	}
+	if ( pages != stack_pages ) free(pages);
 	*entries_out = entries;
 	*count_out = count;
 	return(SPARK_STATUS_OK);
@@ -850,12 +841,14 @@ SparkStatus SparkKvPageCacheDemoteState(SparkKvPageCache *cache,const uint32_t *
 
 void SparkKvPageCacheSpillStates(SparkKvPageCache *cache)
 {
+	SparkKvPageStore sample;
 	uint32_t stack_entries[256],*state_entries = stack_entries,state_count = 0u;
 	uint32_t item,entry,best,held = 0u,ready = 0u,slots,headroom;
 	if ( SparkKvPageCacheIsValid(cache) == 0u || cache->state_store == 0 || cache->snapshot == 0 ) return;
-	slots = (uint32_t)(cache->state_store->maximum_backing_bytes / cache->state_store->page_bytes);
+	if ( SparkKvPageStoreSample(cache->state_store,&sample) != SPARK_STATUS_OK ) return;
+	slots = (uint32_t)(sample.maximum_backing_bytes / sample.page_bytes);
 	headroom = cache->sequence_capacity + 2u;
-	if ( cache->state_store->backing_page_count + headroom < slots ) return;
+	if ( sample.backing_page_count + headroom < slots ) return;
 	if ( SparkKvPageCacheCollectStateEntries(cache,stack_entries,256u,&state_entries,&state_count) != SPARK_STATUS_OK )
 		return;
 	for (item=0u; item<state_count; item++) {
@@ -919,11 +912,14 @@ static void SparkKvPageCacheBackingOutcome(SparkKvPageCache *cache,SparkStatus s
 	}
 	if ( status != SPARK_STATUS_CAPACITY_EXCEEDED || backing_full == 0u ) return;
 	cache->backing_full_count++;
-	if ( cache->backing_full_logged == 0u )
+	if ( cache->backing_full_logged == 0u ) {
+		SparkKvPageStore sample;
+		uint32_t sampled = cache->page_store != 0 && SparkKvPageStoreSample(cache->page_store,&sample) == SPARK_STATUS_OK ? 1u : 0u;
 		fprintf(stderr,"KV-BACKING-FULL backing_pages=%u capacity=%llu reclaimed=%llu\n",
-			cache->page_store != 0 ? cache->page_store->backing_page_count : 0u,
-			(unsigned long long)(cache->page_store != 0 ? cache->page_store->logical_page_capacity : 0u),
+			sampled != 0u ? sample.backing_page_count : 0u,
+			(unsigned long long)(sampled != 0u ? sample.logical_page_capacity : 0u),
 			(unsigned long long)cache->backing_reclaim_count);
+	}
 	cache->backing_full_logged = 1u;
 }
 
@@ -3443,11 +3439,7 @@ static SparkStatus SparkKvLaneTransactionsPrepareLanes(SparkKvLaneTransactions *
 			memcpy(owner->block_identities,lane->block_identities,(size_t)lane->block_identity_count * sizeof(*lane->block_identities));
 		owner->lane.block_identities = lane->block_identity_count != 0u ? owner->block_identities : 0;
 		owner->phase = SPARK_KV_LANE_TRANSACTION_PREPARED;
-		{
-			struct timespec prepared_ts;
-			owner->prepared_since_ns = clock_gettime(CLOCK_MONOTONIC,&prepared_ts) == 0 ? (uint64_t)prepared_ts.tv_sec *
-			        UINT64_C(1000000000) + (uint64_t)prepared_ts.tv_nsec : 0u;
-		}
+		owner->prepared_since_ns = SparkMonotonicNs();
 	}
 	if ( index == request->cache_lane_count ) return(SPARK_STATUS_OK);
 	while ( index != 0u ) {
@@ -3582,11 +3574,8 @@ SparkStatus SparkKvLaneTransactionsClaim(SparkKvLaneTransactions *transactions,c
 		status = SparkKvLaneTransactionsRequire(transactions,&request,SPARK_KV_LANE_TRANSACTION_COMMITTED);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	for (index=0u; index<frame->cache_lane_count; index++) {
-		struct timespec executing_since;
 		transactions->lanes[frame->cache_lanes[index].resident_sequence_slot].phase = SPARK_KV_LANE_TRANSACTION_EXECUTING;
-		transactions->lanes[frame->cache_lanes[index].resident_sequence_slot].executing_since_ns =
-		    clock_gettime(CLOCK_MONOTONIC,&executing_since) == 0 ?
-		    (uint64_t)executing_since.tv_sec * UINT64_C(1000000000) + (uint64_t)executing_since.tv_nsec : 0u;
+		transactions->lanes[frame->cache_lanes[index].resident_sequence_slot].executing_since_ns = SparkMonotonicNs();
 	}
 	return(SPARK_STATUS_OK);
 }

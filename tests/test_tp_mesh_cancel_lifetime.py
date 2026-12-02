@@ -117,8 +117,9 @@ static void TpMeshWaitEmu(
 probe = r'''
 static uint64_t band[32];
 static unsigned long long tag=0x100000001ull,error_word,diag_word,expected;
-static void *WaitMain(void *)
+static void *WaitMain(void *unused)
 {
+    (void)unused;
     TpMeshWaitEmu(band,64u,&tag,2u,0u,2u,&error_word,100000000ull,&diag_word,&cancel_cell,&expected);
     return 0;
 }
@@ -153,15 +154,15 @@ int main(void)
 '''
 
 with tempfile.TemporaryDirectory(prefix="tp-mesh-cancel-") as directory:
-    fixture = pathlib.Path(directory) / "cancel.cpp"
+    fixture = pathlib.Path(directory) / "cancel.c"
     binary = pathlib.Path(directory) / "cancel"
     fixture.write_text(prelude + wait_emu + probe)
-    subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pthread", str(fixture), "-o", str(binary)], check=True)
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", str(fixture), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True, timeout=5)
     mutation = wait_emu.replace("SparkTpLdcvU64(cancel_cell_p) != exp_c", "SparkTpLdcvU64(cancel_cell_p) != SparkTpLdcvU64(cancel_expected)")
     assert mutation != wait_emu
     fixture.write_text(prelude + mutation + probe)
-    subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pthread", str(fixture), "-o", str(binary)], check=True)
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", str(fixture), "-o", str(binary)], check=True)
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5)
     assert result.returncode == 1 and "lost cancellation after rearm" in result.stderr, result
     print("PASS negative control: mutable generation times out instead of cancelling")

@@ -11,7 +11,7 @@
 #define LM_LATENT_SHARD_LIST_CAPACITY 4096u
 #define LM_LATENT_SHARD_RECORD_FLOATS(latent) ((latent) + 2u)
 
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) || defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #include "inference/kernels/attn_shared_skl2.h"
 
 static inline SparkGpuError LmLatentShardSplitLaunch(

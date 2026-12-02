@@ -74,76 +74,63 @@ static inline int32_t SparkArenaInitialize(SparkArena *arena,
     uint64_t total_bytes;
     uint32_t class_index;
     uint32_t slot_index;
-
     if (arena == 0 || descriptors == 0 || class_count == 0u || class_count > SPARK_ARENA_MAX_CLASS_COUNT)
         return -30901;
-
     memset(arena, 0, sizeof(*arena));
     slot_region_bytes = 0u;
     link_region_bytes = 0u;
     generation_region_bytes = 0u;
     previous_slot_bytes = 0u;
-
     for (class_index = 0u; class_index < class_count; ++class_index) {
         uint64_t slot_bytes;
         uint64_t slot_count;
-
         slot_bytes = SparkArenaRoundSlotBytes(descriptors[class_index].slot_bytes);
         slot_count = descriptors[class_index].slot_count;
         if (descriptors[class_index].slot_bytes == 0u || slot_count == 0u) return -30902;
         if (class_index != 0u && slot_bytes <= previous_slot_bytes) return -30903;
-        if (SparkArenaAddRegionBytes(&slot_region_bytes, slot_count, slot_bytes) != 0 ||
+        if (slot_bytes > UINT32_MAX ||
+            SparkArenaAddRegionBytes(&slot_region_bytes, slot_count, slot_bytes) != 0 ||
             SparkArenaAddRegionBytes(&link_region_bytes, slot_count, sizeof(uint32_t)) != 0 ||
             SparkArenaAddRegionBytes(&generation_region_bytes, slot_count, sizeof(uint64_t)) != 0) {
             return -30904;
         }
         previous_slot_bytes = slot_bytes;
     }
-
     if (slot_region_bytes > UINT64_MAX - link_region_bytes) return -30904;
     generation_region_offset = SparkArenaAlignBytes(slot_region_bytes + link_region_bytes, sizeof(uint64_t));
     if (generation_region_offset == UINT64_MAX || generation_region_bytes > UINT64_MAX - generation_region_offset)
         return -30904;
     total_bytes = generation_region_offset + generation_region_bytes;
     if (total_bytes > (uint64_t)SIZE_MAX) return -30910;
-
     arena->backing = (uint8_t *)malloc((size_t)total_bytes);
     if (arena->backing == 0) return -30905;
-
     arena->backing_bytes = total_bytes;
     arena->class_count = class_count;
     region_offset = 0u;
-
     for (class_index = 0u; class_index < class_count; ++class_index) {
         uint64_t slot_bytes;
-
         slot_bytes = SparkArenaRoundSlotBytes(descriptors[class_index].slot_bytes);
         arena->classes[class_index].slots = arena->backing + region_offset;
         region_offset += (uint64_t)descriptors[class_index].slot_count * slot_bytes;
     }
-
     for (class_index = 0u; class_index < class_count; ++class_index) {
         SparkArenaClass *arena_class;
         uint64_t slot_count;
-
         arena_class = &arena->classes[class_index];
         slot_count = descriptors[class_index].slot_count;
         arena_class->links = (uint32_t *)(void *)(arena->backing + region_offset);
         region_offset += slot_count * (uint64_t)sizeof(uint32_t);
     }
-
     region_offset = SparkArenaAlignBytes(region_offset, sizeof(uint64_t));
     if (region_offset != generation_region_offset) {
         free(arena->backing);
         memset(arena, 0, sizeof(*arena));
         return -30911;
     }
-
     for (class_index = 0u; class_index < class_count; ++class_index) {
         SparkArenaClass *arena_class;
         uint64_t slot_bytes;
         uint64_t slot_count;
-
         arena_class = &arena->classes[class_index];
         slot_bytes = SparkArenaRoundSlotBytes(descriptors[class_index].slot_bytes);
         slot_count = descriptors[class_index].slot_count;
@@ -154,27 +141,23 @@ static inline int32_t SparkArenaInitialize(SparkArena *arena,
         arena_class->free_head = 0u;
         arena_class->free_count = (uint32_t)slot_count;
         arena_class->generation = 0u;
-
         for (slot_index = 0u; slot_index < slot_count; ++slot_index) {
             arena_class->links[slot_index] = slot_index + 1u;
             arena_class->slot_generations[slot_index] = 0u;
         }
         arena_class->links[slot_count - 1u] = SPARK_ARENA_NO_SLOT;
     }
-
     if (region_offset != total_bytes) {
         free(arena->backing);
         memset(arena, 0, sizeof(*arena));
         return -30911;
     }
-
     return 0;
 }
 
 static inline void SparkArenaDestroy(SparkArena *arena)
 {
     if (arena == 0) return;
-
     free(arena->backing);
     memset(arena, 0, sizeof(*arena));
 }
@@ -182,34 +165,25 @@ static inline void SparkArenaDestroy(SparkArena *arena)
 static inline int32_t SparkArenaAcquire(SparkArena *arena, uint32_t bytes, SparkArenaAllocation *allocation_out)
 {
     uint32_t class_index;
-
     if (arena == 0 || bytes == 0u || allocation_out == 0) return -30912;
-
     memset(allocation_out, 0, sizeof(*allocation_out));
-
     for (class_index = 0u; class_index < arena->class_count; ++class_index) {
         SparkArenaClass *arena_class;
         uint64_t generation;
         uint32_t slot;
-
         arena_class = &arena->classes[class_index];
         if (bytes > arena_class->slot_bytes) continue;
         if (arena_class->free_count == 0u) return -30913;
-
         slot = arena_class->free_head;
         if (slot >= arena_class->slot_count) return -30914;
-
         if (arena_class->slot_generations[slot] == UINT64_MAX) return -30918;
-
         arena_class->free_head = arena_class->links[slot];
         arena_class->links[slot] = SPARK_ARENA_IN_USE;
         arena_class->free_count -= 1u;
         if (arena_class->generation != UINT64_MAX)
             arena_class->generation += 1u;
-
         generation = arena_class->slot_generations[slot] + 1u;
         arena_class->slot_generations[slot] = generation;
-
         allocation_out->pointer = arena_class->slots + ((uint64_t)slot * arena_class->slot_bytes);
         allocation_out->class_index = class_index;
         allocation_out->slot_index = slot;
@@ -217,7 +191,6 @@ static inline int32_t SparkArenaAcquire(SparkArena *arena, uint32_t bytes, Spark
         allocation_out->usable_bytes = arena_class->slot_bytes;
         return 0;
     }
-
     return -30915;
 }
 
@@ -225,20 +198,16 @@ static inline int32_t SparkArenaRelease(SparkArena *arena, const SparkArenaAlloc
 {
     SparkArenaClass *arena_class;
     uint8_t *expected_pointer;
-
     if (arena == 0 || allocation == 0 || allocation->pointer == 0) return -30906;
     if (allocation->class_index >= arena->class_count) return -30909;
-
     arena_class = &arena->classes[allocation->class_index];
     if (allocation->slot_index >= arena_class->slot_count) return -30909;
-
     expected_pointer = arena_class->slots + ((uint64_t)allocation->slot_index * arena_class->slot_bytes);
     if ((uint8_t *)allocation->pointer != expected_pointer) return -30907;
     if (allocation->usable_bytes != arena_class->slot_bytes) return -30916;
     if (arena_class->links[allocation->slot_index] != SPARK_ARENA_IN_USE) return -30908;
     if (allocation->generation == 0u || arena_class->slot_generations[allocation->slot_index] != allocation->generation)
         return -30917;
-
     arena_class->links[allocation->slot_index] = arena_class->free_head;
     arena_class->free_head = allocation->slot_index;
     arena_class->free_count += 1u;

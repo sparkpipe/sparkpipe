@@ -22,7 +22,7 @@ typedef struct LmCausalConvStreamsC { uint16_t *window[LM_CAUSAL_CONV_STREAMS]; 
 
 static inline uint64_t LmDeltaRuleSnapshotBytes(uint32_t kh, uint32_t kd, uint32_t vd) { return (uint64_t)LM_DELTA_SNAPSHOT_MAX * kh * kd * vd * sizeof(float); }
 
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) || defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #include "inference/kernels/attn_shared_skl2.h"
 
 static inline SparkGpuError LmDeltaRuleChunkDispatchC(uint32_t vd, uint32_t cs, uint8_t *sp, uint32_t sb, const uint32_t *si, const uint32_t *srb, const uint32_t *src, const uint16_t *q, const uint16_t *k, const uint16_t *v, const float *fg, const float *wg, uint16_t *o, uint32_t kh, uint32_t vhk, uint32_t seq, uint32_t cmt, const uint32_t *sri, SparkGpuStream sm)
