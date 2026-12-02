@@ -39,6 +39,22 @@
 	static void PREFIX##InitOnce(void) { (INIT_FN)(PREFIX##_kv, &PREFIX##_spec, &(CFG)); } \
 	static SparkStatus OPEN_FN(const SparkStageRunnerModelOpen *req, void **model, SparkStageRunnerModelGeometry *geom) \
 	{ pthread_once(&PREFIX##_once, PREFIX##InitOnce); return SparkGpuStageOpen(&PREFIX##_spec, req, model, geom); }
+#define SPARK_GPU_STAGE_INTERFACE_BASE(TAG_STR, NAME_STR, REV_STR, OPEN_FN, MANIFEST_FN, BIND_FN, STEP_FN, ATTACH_FN, REPORT_FN, CHECK_FN, BEGIN_FN, LAYER_FN, END_FN, FRAME_TYPE, ...) \
+	{ .abi_version = SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, .tag = (TAG_STR), .weightd_model = (NAME_STR), .weightd_revision = (REV_STR), \
+		.open = (OPEN_FN), .manifest_check = (MANIFEST_FN), .bind = (BIND_FN), .close = SparkGpuStageClose, .step = (STEP_FN), \
+		.sideband = SparkGpuStageUnsupportedSideband, .attach_kv = (ATTACH_FN), .recurrent_copy = SparkGpuStageRecurrentCopy, \
+		.reset_slot = SparkGpuStageResetSlot, .probe_buffers = SparkGpuStageProbeBuffers, .report = (REPORT_FN), .check = (CHECK_FN), \
+		.begin = (BEGIN_FN), .layer = (LAYER_FN), .end = (END_FN), .frame_bytes = (uint32_t)sizeof(FRAME_TYPE), __VA_ARGS__ }
+#define SPARK_GPU_STAGE_INTERFACE_INIT(TAG_STR, NAME_STR, REV_STR, OPEN_FN, STEP_FN, BEGIN_FN, LAYER_FN, END_FN, FRAME_TYPE, ...) \
+	SPARK_GPU_STAGE_INTERFACE_BASE(TAG_STR, NAME_STR, REV_STR, OPEN_FN, SparkGpuStageDenseManifest, SparkGpuStageBind, STEP_FN, \
+		SparkGpuStageAttachKv, SparkGpuStageReport, SparkGpuStageCheckErrors, BEGIN_FN, LAYER_FN, END_FN, FRAME_TYPE, __VA_ARGS__)
+#define SPARK_GPU_STAGE_DEFINE_INTERFACE(INTERFACE_FN, TAG_STR, NAME_STR, REV_STR, OPEN_FN, STEP_FN, BEGIN_FN, LAYER_FN, END_FN, FRAME_TYPE, ...) \
+	const SparkStageRunnerModelInterface *INTERFACE_FN(void) \
+	{ \
+		static const SparkStageRunnerModelInterface kInterface = SPARK_GPU_STAGE_INTERFACE_INIT(TAG_STR, NAME_STR, REV_STR, OPEN_FN, \
+			STEP_FN, BEGIN_FN, LAYER_FN, END_FN, FRAME_TYPE, __VA_ARGS__); \
+		return &kInterface; \
+	}
 
 struct SparkGpuStageSpec;
 

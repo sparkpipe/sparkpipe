@@ -85,6 +85,7 @@ typedef struct SparkDeviceStage
 {
 	const SparkDeviceStageShape *shape;
 	const SparkStageRunnerServices *services;
+	SparkDeviceQueue *queue;
 	SparkNamedPack pack;
 	uint32_t pack_open;
 	SparkDeviceOps *ops;

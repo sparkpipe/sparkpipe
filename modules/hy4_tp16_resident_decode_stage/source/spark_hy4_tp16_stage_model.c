@@ -23,15 +23,5 @@ static const HyConfig kHy4Config =
 
 CUDA_STAGE_DEFINE_OPEN(Hy4, Hy4Open, 2u, HyInitSpec, kHy4Config)
 
-const SparkStageRunnerModelInterface *SparkHy4Tp16StageModel(void)
-{
-	static const SparkStageRunnerModelInterface iface =
-	{
-		SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, HY4_TAG_STR, HY4_NAME_STR, "official",
-		Hy4Open, SparkGpuStageDenseManifest, SparkGpuStageBind, SparkGpuStageClose, HyStep,
-		SparkGpuStageUnsupportedSideband, SparkGpuStageAttachKv, SparkGpuStageRecurrentCopy,
-		SparkGpuStageResetSlot, SparkGpuStageProbeBuffers, SparkGpuStageReport, 0, SparkGpuStageLane,
-		HyKeepRows, 0, 0, SparkGpuStageCheckErrors, 0, HyStepBegin, 0, HyStepLayer, 0, HyStepEnd, (uint32_t)sizeof(HyFrame), 0u, 0
-	};
-	return &iface;
-}
+SPARK_GPU_STAGE_DEFINE_INTERFACE(SparkHy4Tp16StageModel, HY4_TAG_STR, HY4_NAME_STR, "official", Hy4Open, HyStep, HyStepBegin,
+	HyStepLayer, HyStepEnd, HyFrame, .lane = SparkGpuStageLane, .keep_rows = HyKeepRows)

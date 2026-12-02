@@ -35,7 +35,7 @@ static SparkStatus ServingScratch(DeviceServing *serving)
 	serving->positions = base + 3u * rows; serving->slots = base + 4u * rows; serving->heads = base + 5u * rows;
 	serving->output_tokens = base + 6u * rows; serving->output_scores = (float *)(base + 7u * rows); serving->head_of = base + 8u * rows;
 	serving->rules = (SparkSampleRow *)calloc(serving->head_rows,sizeof(*serving->rules));
-	if ( serving->rules == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( serving->rules == 0 ) { (void)SparkDeviceFree(&serving->scratch); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	return(SPARK_STATUS_OK);
 }
 
@@ -145,14 +145,14 @@ static SparkStatus ServingTree(const SparkStageRunnerDispatch *dispatch, uint32_
 	return(SPARK_STATUS_OK);
 }
 
-static void ServingCompletion(const SparkStageRunnerDispatch *dispatch, const uint32_t *tokens, uint32_t rows)
+static void ServingCompletion(const SparkStageRunnerDispatch *dispatch, const uint32_t *tokens, uint32_t rows, uint32_t steps)
 {
-	uint32_t row;
+	uint32_t index, count = rows * steps;
 	if ( dispatch->completion_function == 0 ) return;
 	SparkModelDriverCompletion completion = { .request_id = dispatch->request_id, .sequence_id = dispatch->sequence_id,
-		.sequence_position = dispatch->sequence_position, .accepted_token_count = rows, .token_count = rows,
-		.tokens_per_sequence = 1u, .status = SPARK_STATUS_OK };
-	for ( row = 0u; row < rows && row < SPARK_MODEL_DRIVER_COMPLETION_TOKEN_CAPACITY; row++ ) completion.token_ids[row] = tokens[row];
+		.sequence_position = dispatch->sequence_position, .accepted_token_count = count, .token_count = count,
+		.tokens_per_sequence = steps, .status = SPARK_STATUS_OK };
+	for ( index = 0u; index < count && index < SPARK_MODEL_DRIVER_COMPLETION_TOKEN_CAPACITY; index++ ) completion.token_ids[index] = tokens[index];
 	dispatch->completion_function(dispatch->completion_context,&completion);
 }
 
@@ -205,10 +205,11 @@ SparkStatus SparkStageRunnerSubmit(SparkStageRunner *runner, const SparkStageRun
 	}
 	if ( status == SPARK_STATUS_OK ) status = ServingWrite(queue,dispatch->output_token_ids,&serving->scratch,serving->output_tokens,(uint64_t)rows * steps * sizeof(uint32_t));
 	if ( status == SPARK_STATUS_OK ) status = ServingWrite(queue,dispatch->output_scores,&serving->scratch,serving->output_scores,(uint64_t)rows * steps * sizeof(float));
+	if ( status == SPARK_STATUS_OK ) status = SparkDeviceQueueWait(queue,SPARK_DEVICE_WAIT_FOREVER);
 	runner->stats.submitted_count++;
 	if ( status != SPARK_STATUS_OK ) { runner->stats.failed_count++; runner->stats.last_status = (uint32_t)status; return(status); }
 	runner->stats.completed_count++;
-	ServingCompletion(dispatch,serving->output_tokens,rows);
+	ServingCompletion(dispatch,serving->output_tokens,rows,steps);
 	return(SPARK_STATUS_OK);
 }
 
@@ -277,8 +278,11 @@ uint32_t SparkStageRunnerTapFirstRow(const SparkStageRunner *r) { (void)r; retur
 SparkStatus SparkStageRunnerRecurrentCopy(SparkStageRunner *runner, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, SparkDeviceQueue *queue)
 {
 	DeviceServing *serving = ServingOf(runner);
+	SparkStatus status;
 	if ( serving == 0 || (queue != 0 && queue != SparkDeviceStageRunnerQueue(serving->device)) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return(SparkDeviceStageRunnerRecurrentCopy(serving->device,to_buffer,slot,(SparkDeviceAddress)(uintptr_t)buffer,bytes));
+	status = SparkDeviceStageRunnerRecurrentCopy(serving->device,to_buffer,slot,(SparkDeviceAddress)(uintptr_t)buffer,bytes);
+	if ( status == SPARK_STATUS_OK && queue == 0 ) status = SparkDeviceQueueWait(SparkDeviceStageRunnerQueue(serving->device),SPARK_DEVICE_WAIT_FOREVER);
+	return(status);
 }
 
 SparkStatus SparkStageRunnerPackIdentity(const SparkStageRunner *runner, uint8_t *digest, uint32_t digest_bytes)

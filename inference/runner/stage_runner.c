@@ -191,7 +191,7 @@ typedef struct SparkStageRunnerState
 	SparkDeviceProgram *graph_program[STAGE_RUNNER_GRAPH_SLOTS], *keep_graph_program[STAGE_RUNNER_KEEP_GRAPH_SLOTS];
 	uint64_t graph_last_use[STAGE_RUNNER_GRAPH_SLOTS], graph_bytes[STAGE_RUNNER_GRAPH_SLOTS];
 	uint64_t keep_graph_last_use[STAGE_RUNNER_KEEP_GRAPH_SLOTS], keep_graph_bytes[STAGE_RUNNER_KEEP_GRAPH_SLOTS];
-	uint8_t graph_disabled[STAGE_RUNNER_GRAPH_SLOTS], keep_graph_disabled[STAGE_RUNNER_KEEP_GRAPH_SLOTS], keep_graph_noop[STAGE_RUNNER_KEEP_GRAPH_SLOTS];
+	uint8_t graph_disabled[STAGE_RUNNER_GRAPH_SLOTS], graph_verify[STAGE_RUNNER_GRAPH_SLOTS], keep_graph_disabled[STAGE_RUNNER_KEEP_GRAPH_SLOTS], keep_graph_noop[STAGE_RUNNER_KEEP_GRAPH_SLOTS];
 	uint64_t graph_use_tick, graph_total_bytes, graph_max_bytes, graph_mem_floor_bytes, keep_graph_use_tick, keep_graph_total_bytes;
 	uint64_t capture_ns, graph_launches, timing_steps, timing_graph_steps, timing_submit_ns, phase_ns[4], round_unmarked, timing_graph_ns;
 	uint32_t device_collective_deferred, lease_ahead, lease_calls, lease_ahead_layers, resident, tp_rank, tp_degree, sum_flags;
@@ -1676,7 +1676,7 @@ static uint64_t StageRunnerGraphEstimateBytes(uint64_t avail_before, uint32_t no
 	return delta > est ? delta : est;
 }
 
-static void StageRunnerGraphCapture(SparkStageRunnerState *state, const SparkStageRunner *runner, const SparkStageRunnerStep *in, SparkGpuStream stream)
+static void StageRunnerGraphCapture(SparkStageRunnerState *state, const SparkStageRunner *runner, const SparkStageRunnerStep *in, uint32_t flags, SparkGpuStream stream)
 {
 	const uint64_t started = SparkMonotonicNs();
 	const uint32_t rows = in->rows, slot_key = StageRunnerGraphSlotKey(in);
@@ -1693,7 +1693,7 @@ static void StageRunnerGraphCapture(SparkStageRunnerState *state, const SparkSta
 	if ( status == SPARK_STATUS_OK )
 	{
 		LmWeightPrefetchArm(prefetch, stream);
-		status = StageRunnerStepBody(state, runner, in, 0u, stream);
+		status = StageRunnerStepBody(state, runner, in, flags, stream);
 		const SparkStatus finished = SparkDeviceProgramFinish(state->queue, &program);
 		if ( status == SPARK_STATUS_OK ) status = finished;
 		if ( LmWeightPrefetchDisarm(prefetch, status == SPARK_STATUS_OK ? 1u : 0u) != SPARK_GPU_SUCCESS && status == SPARK_STATUS_OK ) status = SPARK_STATUS_CAPACITY_EXCEEDED;
@@ -1714,6 +1714,7 @@ static void StageRunnerGraphCapture(SparkStageRunnerState *state, const SparkSta
 	state->graph_bytes[slot] = gb; state->graph_total_bytes += gb;
 	StageRunnerMemoryMark(state, "graph", rows);
 	StageRunnerGraphIdentity(in, state->geometry.graph_ignores_gather, &state->graph_input[slot]);
+	state->graph_verify[slot] = (flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY) != 0u ? 1u : 0u;
 	state->graph_token_out[slot] = state->step_dispatch->output_token_ids; state->graph_score_out[slot] = state->step_dispatch->output_scores;
 	state->graph_distribution_count[slot] = state->step_dispatch->distribution_count; state->capture_ns += SparkMonotonicNs() - started;
 	uint64_t prefetch_bytes = 0u;
@@ -1798,12 +1799,14 @@ static SparkStatus StageRunnerStep(SparkStageRunnerState *state, const SparkStag
 		const uint32_t slot = StageRunnerGraphSlot(slot_key, rows, StageRunnerStepSampled(state), in->last_rows_only);
 		if ( state->graph_disabled[slot] == 0u )
 		{
+			const uint8_t verify = (flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY) != 0u ? 1u : 0u;
 			StageRunnerGraphIdentity(in, state->geometry.graph_ignores_gather, &identity);
 			if ( state->graph_program[slot] != 0 && (memcmp(&state->graph_input[slot], &identity, sizeof(identity)) != 0 ||
+				state->graph_verify[slot] != verify ||
 				state->graph_token_out[slot] != dispatch->output_token_ids || state->graph_score_out[slot] != dispatch->output_scores ||
 				state->graph_distribution_count[slot] != dispatch->distribution_count) )
 				StageRunnerProgramDrop(state, slot);
-			if ( state->graph_program[slot] == 0 ) StageRunnerGraphCapture(state, runner, in, stream);
+			if ( state->graph_program[slot] == 0 ) StageRunnerGraphCapture(state, runner, in, flags, stream);
 			if ( state->graph_program[slot] != 0 ) { state->graph_last_use[slot] = ++state->graph_use_tick; return StageRunnerGraphLaunch(state, state->graph_program[slot], stream); }
 		}
 	}

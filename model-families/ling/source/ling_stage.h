@@ -1107,13 +1107,5 @@ static inline void LingInitSpec(CudaStageKvViewDesc kv[1], SparkGpuStageSpec *sp
 
 #define LING_DEFINE_STAGE(PREFIX, CFG, TAG_STR, NAME_STR, INTERFACE_FN) \
 	CUDA_STAGE_DEFINE_OPEN(PREFIX, PREFIX##Open, 1u, LingInitSpec, CFG) \
-	const SparkStageRunnerModelInterface *INTERFACE_FN(void) \
-	{ \
-		static const SparkStageRunnerModelInterface kInterface = { \
-			SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, TAG_STR, NAME_STR, "official", PREFIX##Open, SparkGpuStageDenseManifest, \
-			SparkGpuStageBind, SparkGpuStageClose, LingStep, SparkGpuStageUnsupportedSideband, SparkGpuStageAttachKv, \
-			SparkGpuStageRecurrentCopy, SparkGpuStageResetSlot, SparkGpuStageProbeBuffers, SparkGpuStageReport, \
-			0, SparkGpuStageLane, LingKeepRows, 0, 0, SparkGpuStageCheckErrors, 0, LingStepBegin, 0, LingStepLayer, 0, LingStepEnd, (uint32_t)sizeof(LingFrame), 0u, 0 \
-		}; \
-		return &kInterface; \
-	}
+	SPARK_GPU_STAGE_DEFINE_INTERFACE(INTERFACE_FN, TAG_STR, NAME_STR, "official", PREFIX##Open, LingStep, LingStepBegin, \
+		LingStepLayer, LingStepEnd, LingFrame, .lane = SparkGpuStageLane, .keep_rows = LingKeepRows)

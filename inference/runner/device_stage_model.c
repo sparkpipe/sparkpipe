@@ -30,7 +30,7 @@ SparkStatus SparkDeviceStageOpen(SparkDeviceStage *stage, const SparkDeviceStage
 		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_INVALID_ARGUMENT,"the device model runs one stage rank with rows, sequences, KV pages and a state budget"));
 	if ( c->linear_weight_codec != SPARK_WEIGHT_CODEC_BF16 )
 		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"the device model reads the publisher's BF16 projections; this codec has no Metal kernels"));
-	stage->services = request->services; stage->tp_degree = c->tp_degree; stage->tp_rank = c->tp_rank;
+	stage->services = request->services; stage->queue = (SparkDeviceQueue *)request->stream; stage->tp_degree = c->tp_degree; stage->tp_rank = c->tp_rank;
 	stage->max_rows = c->max_input_row_count;
 	stage->verify_rows = stage->max_rows < SPARK_DEVICE_STAGE_VERIFY_ROWS ? stage->max_rows : SPARK_DEVICE_STAGE_VERIFY_ROWS;
 	stage->slots = c->resident_sequence_capacity; stage->pages_per_sequence = c->kv_pages_per_sequence;
@@ -607,12 +607,12 @@ SparkStatus SparkDeviceStageAttachKv(void *model, const SparkStageRunnerKv *kv)
 SparkStatus SparkDeviceStageRecurrentCopy(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, void *device_queue)
 {
 	SparkDeviceStage *stage = (SparkDeviceStage *)model;
-	SparkDeviceQueue *queue = (SparkDeviceQueue *)device_queue;
+	SparkDeviceQueue *q = device_queue != 0 ? (SparkDeviceQueue *)device_queue : stage->queue;
 	SparkTensor packed;
 	uint64_t cursor = 0u;
 	uint32_t pool, layer;
 	SparkStatus status;
-	if ( slot >= stage->slots || bytes != SparkDeviceStageRecurrentBytes(stage) || bytes == 0u || queue == 0 )
+	if ( slot >= stage->slots || bytes != SparkDeviceStageRecurrentBytes(stage) || bytes == 0u || q == 0 )
 		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_INVALID_ARGUMENT,"recurrent copy needs a slot, the model's recurrent size and a queue"));
 	status = StageResolve(stage,buffer,bytes,&packed);
 	for ( pool = 0u; pool < stage->recurrent_pool_count && status == SPARK_STATUS_OK; pool++ )
@@ -622,10 +622,11 @@ SparkStatus SparkDeviceStageRecurrentCopy(void *model, uint32_t to_buffer, uint3
 		{
 			const SparkDeviceRange resident = { &stage->recurrent_pools[pool].buffer,((uint64_t)layer * stage->slots + slot) * width };
 			const SparkDeviceRange staged = { packed.range.buffer,packed.range.offset + cursor };
-			status = to_buffer != 0u ? SparkDeviceCopy(queue,staged,resident,width) : SparkDeviceCopy(queue,resident,staged,width);
+			status = to_buffer != 0u ? SparkDeviceCopy(q,staged,resident,width) : SparkDeviceCopy(q,resident,staged,width);
 			cursor += width;
 		}
 	}
+	if ( status == SPARK_STATUS_OK && device_queue == 0 ) status = SparkDeviceQueueWait(q,SPARK_DEVICE_WAIT_FOREVER);
 	return(status);
 }
 

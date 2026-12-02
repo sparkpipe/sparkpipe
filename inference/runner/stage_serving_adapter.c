@@ -1339,6 +1339,7 @@ static SparkStatus StageServingSubmit(void *adapter_state, const SparkModelServi
 		if ( SparkSamplingRuleNeedsDistribution(&submission->lanes[lane].sampling) == 0u ) continue;
 		for ( uint32_t cursor = verify != 0u ? runs[lane] : runs[lane + 1u] - 1u; cursor < runs[lane + 1u]; ++cursor )
 		{
+			if ( distribution_count >= SPARK_STAGE_SERVING_MAX_ROWS ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 			distribution_rows[distribution_count] = order[cursor];
 			distribution_positions[distribution_count] = StageServingPosHost(state)[order[cursor]];
 			distribution_rules[distribution_count] = submission->lanes[lane].sampling;
@@ -1346,7 +1347,7 @@ static SparkStatus StageServingSubmit(void *adapter_state, const SparkModelServi
 		}
 		if ( submission->lanes[lane].sampling.logprobs > logprob_stride ) logprob_stride = submission->lanes[lane].sampling.logprobs;
 	}
-	if ( logprob_stride != 0u && submission->tokens_per_sequence > 1u ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if ( logprob_stride != 0u && (verify != 0u || submission->tokens_per_sequence > 1u || distribution_count > SPARK_STAGE_SERVING_MAX_LANES) ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	if ( state->streamed_failed != 0u )
 	{
 		fprintf(stderr, "%s adapter: submit refused: a streamed prefill failed and left published blocks without KV; restart the lane with its KV wiped\n", state->model->module_tag);
@@ -1366,7 +1367,7 @@ static SparkStatus StageServingSubmit(void *adapter_state, const SparkModelServi
 		StageServingDispatch(state, submission, rows, active, steps, &dispatch);
 		dispatch.distribution_count = distribution_count; dispatch.distribution_rows = distribution_rows;
 		dispatch.distribution_positions = distribution_positions; dispatch.distribution_rules = distribution_rules;
-		dispatch.distribution_logprobs = logprob_stride != 0u ? distribution_logprobs : 0;
+		dispatch.distribution_logprobs = logprob_stride != 0u && distribution_count <= SPARK_STAGE_SERVING_MAX_LANES ? distribution_logprobs : 0;
 		marks[1] = SparkMonotonicNs();
 		status = SparkStageRunnerSubmit(&state->runner, &dispatch);
 		if ( status == SPARK_STATUS_OK && (dispatch.flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_DEFER) == 0u ) state->keep_pending = 0u;

@@ -549,9 +549,5 @@ static inline void MimoInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *sp
 
 #define MIMO_DEFINE_STAGE(PREFIX, CFG, TAG_STR, NAME_STR, OPEN_FN) \
 	CUDA_STAGE_DEFINE_OPEN(PREFIX, OPEN_FN, 2u, MimoInitSpec, CFG) \
-	static const SparkStageRunnerModelInterface PREFIX##_iface = { \
-		SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, TAG_STR, NAME_STR, "official", OPEN_FN, SparkGpuStageDenseManifest, \
-		SparkGpuStageBind, SparkGpuStageClose, MimoStep, SparkGpuStageUnsupportedSideband, SparkGpuStageAttachKv, \
-		SparkGpuStageRecurrentCopy, SparkGpuStageResetSlot, SparkGpuStageProbeBuffers, SparkGpuStageReport, \
-		0, SparkGpuStageLane, MimoKeepRows, 0, 0, SparkGpuStageCheckErrors, 0, MimoStepBegin, 0, MimoStepLayer, 0, MimoStepEnd, (uint32_t)sizeof(MimoFrame), 0u, 0 \
-	}
+	static const SparkStageRunnerModelInterface PREFIX##_iface = SPARK_GPU_STAGE_INTERFACE_INIT(TAG_STR, NAME_STR, "official", \
+		OPEN_FN, MimoStep, MimoStepBegin, MimoStepLayer, MimoStepEnd, MimoFrame, .lane = SparkGpuStageLane, .keep_rows = MimoKeepRows)
