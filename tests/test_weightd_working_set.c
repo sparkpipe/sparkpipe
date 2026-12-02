@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "cuda.h"
+#include "sparkpipe/spark_gpu.h"
 #include "sparkpipe/spark_ck128.h"
 #include "sparkpipe/spark_weightd.h"
 #include "sparkpipe/spark_weightd_map.h"
@@ -642,7 +643,7 @@ static void check_map_eviction(void)
     attached.chunk_bytes = CHUNK;
     attached.chunk_count = 3u;
     assert(SparkWeightdMapCreate(a,&attached,epoch_fd,-1,&map) == SPARK_STATUS_OK);
-    assert(cudaMemcpy(&epoch,SparkWeightdMapEpochDevice(map),sizeof(epoch),cudaMemcpyDeviceToHost) == cudaSuccess && epoch > 0u);
+    assert(SparkGpuMemcpy(&epoch,SparkWeightdMapEpochDevice(map),sizeof(epoch),SPARK_GPU_COPY_DEVICE_TO_HOST) == SPARK_GPU_SUCCESS && epoch > 0u);
     assert(SparkWeightdMapAcquire(map,&key,1u,&first,TIMEOUT) == SPARK_STATUS_OK);
     assert(SparkWeightdMapBeginUse(map,first,&address) == SPARK_STATUS_OK);
     check_full_chunk(address,0u);

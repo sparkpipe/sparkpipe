@@ -3,6 +3,7 @@
 #define __device__
 #define __forceinline__ inline
 #include "inference/kernels/kv.h"
+#define LM_LEGACY_CPP_SHIMS_KV_ONLY 1
 #include "tests/cuda/legacy_cpp_shims.cuh"
 
 template<class Geometry>

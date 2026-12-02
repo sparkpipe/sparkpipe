@@ -255,6 +255,7 @@ static inline SparkGpuError LmKvStoreLaunch(LmKvView view, const uint16_t *rows_
 
 
 #endif
+#if !defined(LM_LEGACY_CPP_SHIMS_KV_ONLY)
 #if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/kv_shard.h"
@@ -1510,6 +1511,7 @@ struct MotifSchedule
 	}
 };
 
+#endif
 #endif
 
 #endif

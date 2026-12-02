@@ -73,7 +73,7 @@ static inline SparkGpuError LmIndexQueryFp8LaunchC(uint32_t index_heads, uint32_
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
 	return RouteSkl2_idx_query_fp8_256((uint32_t)((pairs + 7u) / 8u), 1u, 1u, 0u, 1u, stream, query_bf16, head_weight_bf16, (uint32_t)pairs, weight_scale, query_fp8, head_weight, index_dim);
 #else
-	(void)index_dim; (void)weight_scale; (void)stream;
+	(void)pairs; (void)index_dim; (void)weight_scale; (void)stream;
 	return SPARK_GPU_ERROR_NOT_SUPPORTED;
 #endif
 }
