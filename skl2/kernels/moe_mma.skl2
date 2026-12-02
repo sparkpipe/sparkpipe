@@ -71,12 +71,12 @@ macro moe_bf16_mma_init_ab(LAYOUT, FUSED, TILE_M, TILE_N, THREADS, act, src_map,
     unroll (q_ = 0..((TILE_M * 8) / THREADS)) {
         reg u32 r_ = r0_ + q_ * (THREADS >> 3); reg u32 pr_ = rb + r_; reg u32 va_ = (pr_ < rl) ? 1 : 0; reg u32 sr_ = 0;
         if (va_ != 0) { if constexpr ((LAYOUT & 1) == 0) { sr_ = ldg32_persist(ptr_add(src_map, pr_, 4)); } else { sr_ = pr_; } } a_sm[q_] = (r_ << 7) | ((c0_ ^ (((r_ & 1) << 2) | ((r_ >> 1) & 3))) << 4);
-        a_src[q_] = ptr_add(act, sr_ * k_d + (c0_ << 3), 2); a_mask = a_mask | (va_ << q_); }
+        a_src[q_] = ptr_add(ptr_add(act, sr_, k_d << 1), c0_, 16); a_mask = a_mask | (va_ << q_); }
     unroll (q_ = 0..(((1 + FUSED) * TILE_N * 8) / THREADS)) {
         reg u32 br_ = r0_ + q_ * (THREADS >> 3); reg u32 is_u_ = 0; if constexpr (FUSED == 1) { is_u_ = (br_ >= TILE_N) ? 1 : 0; } b_sm[q_] = (TILE_M << 7) + ((br_ << 7) | ((c0_ ^ (((br_ & 1) << 2) | ((br_ >> 1) & 3))) << 4));
-        if constexpr (LAYOUT >= 2) { b_src[q_] = ptr_add(w_a, (grp * 256 + (is_u_ << 7) + col_base + (br_ & 63)) * k_d + (c0_ << 3), 2); b_mask = b_mask | (1 << q_); } else {
+        if constexpr (LAYOUT >= 2) { b_src[q_] = ptr_add(ptr_add(w_a, grp * 256 + (is_u_ << 7) + col_base + (br_ & 63), k_d << 1), c0_, 16); b_mask = b_mask | (1 << q_); } else {
             reg u32 gn_ = col_base + ((is_u_ != 0) ? (br_ - TILE_N) : br_); reg u32 vb_ = (gn_ < n_d) ? 1 : 0; reg u64 wp_ = (FUSED == 1 && is_u_ != 0) ? w_b : w_a;
-            b_src[q_] = ptr_add(wp_, (vb_ != 0) ? ((grp * n_d + gn_) * k_d + (c0_ << 3)) : 0, 2); b_mask = b_mask | (vb_ << q_); } }
+            b_src[q_] = ptr_add(ptr_add(wp_, (vb_ != 0) ? (grp * n_d + gn_) : 0, k_d << 1), (vb_ != 0) ? c0_ : 0, 16); b_mask = b_mask | (vb_ << q_); } }
 }
 macro moe_bf16_mma_exec(FUSED, STAGES, MF, NH, NA, NB, ST_BYTES, k_tiles, sbase, a_sm, b_sm, a_src, b_src, a_mask, b_mask, a_off, bg_off, bu_off, acc_a, acc_b) {
     reg u32x4 a0_[MF]; reg u32x4 a1_[MF]; reg u32x4 bg0_[NH]; reg u32x4 bg1_[NH]; reg u32x4 bu0_[FUSED * NH + (1 - FUSED)]; reg u32x4 bu1_[FUSED * NH + (1 - FUSED)];
@@ -146,7 +146,7 @@ macro nv4_stage_tile(MAX_M_TILES, FUSED, SCALE_TILES, sa_base, sb_base, s_sc, a_
         ldgsts128_z(sa_base + st * (MAX_M_TILES << 12) + (lr << 8) + (swz << 4), ptr_add(a_ptrs[i], kt, 256), (a_valid >> i) & 1); }
     unroll (u = 0..2) {
         reg u32 idx = tid + (u << 8); reg u32 wr = idx >> 2; reg u32 bv = idx & 3; reg u32 mat = 0; reg u32 nr = n_base + wr; if constexpr (FUSED == 1) { mat = wr >> 6; nr = n_base + (wr & 63); } reg u32 ok = (nr < output_dim) ? 1 : 0;
-        reg u64 wb = (mat == 0) ? w1 : w3; ldgsts128_z(sb_base + (st << 13) + (wr << 6) + (bv << 4), (ok != 0) ? ptr_add(wb, (grp * output_dim + nr) * pay_pitch + (kt << 6) + (bv << 4), 1) : wb, ok); }
+        reg u64 wb = (mat == 0) ? w1 : w3; ldgsts128_z(sb_base + (st << 13) + (wr << 6) + (bv << 4), (ok != 0) ? ptr_add(ptr_add(wb, grp * output_dim + nr, pay_pitch), (kt << 6) + (bv << 4), 1) : wb, ok); }
     if ((kt & (SCALE_TILES - 1)) == 0) {
         reg u32 sc_off_b = kt << 3; reg u32 avail_w = (sc_off_b < scale_pitch) ? ((scale_pitch - sc_off_b) >> 2) : 0; reg u32 sb_slot = (kt >> ((SCALE_TILES == 4) ? 2 : 1)) & 1; reg u32 wpr = SCALE_TILES << 1;
         reg u32 wsh = (SCALE_TILES == 4) ? 3 : 2;

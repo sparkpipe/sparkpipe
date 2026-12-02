@@ -10,7 +10,7 @@ macro head_cert_norm_up(err_sq, wt_sq, sh_sq, ex_g, sh_g, out_bits) { reg f32 e_
     shared f32 best_score[8]; shared u32 best_cand[8]; reg u32 row = 0; reg u32 tid = 0; reg u32 wid = 0; reg u32 lane = 0;
     head_cert_prologue(BATCHED, rows, row, tid, wid, lane); reg f32 running_best = -3.0e38f; reg u32 running_cand = 0xFFFFFFFF;
     if constexpr (BATCHED == 1) {
-        reg u32 row_bytes = row_stride[0] << 2; ureg u64 row_scores = ptr_add(partial_scores, row, row_bytes); ureg u64 row_cands = ptr_add(partial_candidates, row, row_bytes);
+        reg u64 row_bytes = row_stride << 2; ureg u64 row_scores = ptr_add(partial_scores, row, row_bytes); ureg u64 row_cands = ptr_add(partial_candidates, row, row_bytes);
         for (reg u32 partial = tid; partial < partial_count; partial += BLOCK) { reg f32 sc = u32_as_f32(ldg32_stream(ptr_add(row_scores, partial, 4))); reg u32 ca = ldg32_stream(ptr_add(row_cands, partial, 4)); argmax_tiebreak_step(sc, ca, running_best, running_cand); }
     } else if (tid < 128) { reg f32 sc = u32_as_f32(ldg32_stream(ptr_add(partial_scores, tid, 4))); reg u32 ca = ldg32_stream(ptr_add(partial_candidates, tid, 4)); argmax_tiebreak_step(sc, ca, running_best, running_cand); }
     block_argmax_tiebreak_to_smem(running_best, running_cand, best_score, best_cand, wid, lane);
@@ -44,7 +44,7 @@ macro head_rescore_dot_warp(head_weight_bf16, cand, row_bytes, lane, pairs, pair
     block_argmax_tiebreak_to_smem(running_best, running_cand, best_score, best_cand, wid, lane);
     if (tid == 0) {
         reg f32 fb = 0.0f; reg u32 fc = 0; block_argmax_tiebreak_finish(best_score, best_cand, fb, fc);
-        if constexpr (BATCHED == 1) { reg u32 sb = row_stride[0] << 2; stg32(ptr_add(ptr_add(partial_scores, row, sb), bx, 4), f32_as_u32(fb)); stg32(ptr_add(ptr_add(partial_candidates, row, sb), bx, 4), fc); }
+        if constexpr (BATCHED == 1) { reg u64 sb = row_stride << 2; stg32(ptr_add(ptr_add(partial_scores, row, sb), bx, 4), f32_as_u32(fb)); stg32(ptr_add(ptr_add(partial_candidates, row, sb), bx, 4), fc); }
         else { stg32(ptr_add(partial_scores, bx, 4), f32_as_u32(fb)); stg32(ptr_add(partial_candidates, bx, 4), fc); } } }
 instantiate head_certified_rescore_t<0, 32> as head_certified_rescore_f32_bf16;
 instantiate head_certified_rescore_t<1, 40> as head_certified_rescore_batched_f32_bf16;
@@ -55,7 +55,7 @@ macro head_cert_score_tile_row(MULTI, hidden_bf16, hidden_norm_f32, hidden_dimen
     if ((lane & lane_mask) == 0) { reg u64 hnp_ = (MULTI == 1) ? ptr_add(hidden_norm_f32, r, rstride_b) : hidden_norm_f32; bnd_r = fma(u32_as_f32(ldg32_persist(ptr_add(hnp_, grp, 4))), cn, bnd_r); } }
 @concept(head) template kernel[1024, 64] head_certified_fp8_score_t<MULTI>(global u32* hidden_bf16, global u32* shadow_payload, global u32* shadow_scale_f32, global u32* cert_norm_f32, global u32* hidden_norm_f32, global u32* coarse_scores, global u32* bounds, if (MULTI == 1) u64 row_stride, if (MULTI == 1) u32 rows, u32 candidate_count, u32 hidden_dimension) {
     reg u32 neuron = (ctaid_x() << 5) + warp_id(); reg u32 lane = lane_id(); if (neuron >= candidate_count) { return; }
-    reg u32 groups_bytes = (hidden_dimension >> 5) << 2; reg u32 rstride_b = 0; reg u32 n_rows = 1; if constexpr (MULTI == 1) { rstride_b = row_stride[0] << 2; n_rows = rows; }
+    reg u32 groups_bytes = (hidden_dimension >> 5) << 2; reg u64 rstride_b = 0; reg u32 n_rows = 1; if constexpr (MULTI == 1) { rstride_b = row_stride << 2; n_rows = rows; }
     reg f32 acc[MULTI == 1 ? 8 : 1]; reg f32 bnd[MULTI == 1 ? 8 : 1]; unroll (r = 0..(MULTI == 1 ? 8 : 1)) { acc[r] = 0.0f; bnd[r] = 0.0f; }
     for (reg u32 tile = 0; tile < (hidden_dimension >> 9); tile += 1) {
         reg u32 grp = (tile << 4) + (lane >> 1); reg f32 sc = 0.0f; reg f32 cn = 0.0f;

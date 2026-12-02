@@ -1374,10 +1374,145 @@ def test_accuracy_invariants():
     assert "(lds32(red, 4) + lds32(red, 6)) + (lds32(red, 5) + lds32(red, 7))" in nr_src, "k3_fold_l2_norm_128 key norm must match (0+2)+(1+3) sum order"
 
 
+def test_audit_f1_skl2_hardening():
+    k = "kernel[32, 32] t"
+    for bad in (
+        k + "(global u32* o, global u32* p) { reg u32 x = ldg128_stream(p); stg32(o, x); }",
+        k + "(global u32* o, u32 x) { stg128(o, x); }",
+        k + "(global u32* o, global u32* p) { reg u32x4 v = ldg128_stream(p); stg256(o, v); }",
+        k + "(global u32* o, u32 x) { shared u32 s[8]; sts128(s, 0, x); stg32(o, lds32(s, 0)); }",
+        k + "(global u32* o, global u32* p) { reg u32x2 v = ldg64_stream(p); reg u32x2 h = hi_u32x2(v); stg64(o, h); }",
+    ):
+        expect_error(bad, "E_TYPE")
+
+    expect_error(
+        k + "(global u32* o, global u32* s, u64 n) { reg u32 acc = 0; pipeline for (reg u64 i = 0; i < n; i += 1) { reg u32 v = ldg32_stream(ptr_add(s, i, 4)); acc = acc + v; } stg32(o, acc); }",
+        "E_PIPELINE_SHAPE",
+    )
+    expect_error(k + "(global u32* o) { reg u32 y = y + 1; stg32(o, y); }", "E_UNDEF")
+    expect_error(k + "(global u32* o, blob[16385, 8] b) { stg32(o, param_u32(b, 0)); }", "E_ELF")
+
+    pipe_src = """
+kernel[32, 40] pipe_cond(global u32* o, global u32* s, u32 n, u32 flag) {
+    reg u32 acc = 0;
+    pipeline for (reg u32 i = 0; i < n; i += 1) {
+        reg u32 v = ldg32_stream(ptr_add(s, i, 4));
+        if (flag != 0) { acc = acc + v; }
+    }
+    stg32(o, acc);
+}
+"""
+    secs, _ = compile_src(pipe_src)
+    insns = secs[0][1]
+    waits_45 = [idx for idx, (lo, hi) in enumerate(insns) if ((hi >> 52) & 0x30) != 0]
+    assert len(waits_45) >= 4, f"expected unconditional SB4/SB5 waits in pipelined phases+epilogues, got {waits_45}"
+    for wi in waits_45:
+        lo, _ = insns[wi]
+        assert ((lo >> 12) & 0xF) == 7, f"SB4/SB5 wait at insn {wi} must be unpredicated"
+
+    u8_src = """
+kernel[32, 32] u8_params(global u32* o, u8 a, u8 b, u16 c) {
+    stg32(o, a + b + c);
+}
+"""
+    secs, _ = compile_src(u8_src)
+    insns = secs[0][1]
+    ldc_offs = [((lo >> 40) & 0xFFFF) * 4 for lo, _ in insns if (lo & 0xFFFF) == 0x7B82]
+    assert all((off & 3) == 0 for off in ldc_offs), ldc_offs
+    lop3_imms = [(lo >> 32) & 0xFFFFFFFF for lo, _ in insns if (lo & 0xFFFF) == 0x7812]
+    assert 0xFF in lop3_imms and 0xFFFF in lop3_imms, lop3_imms
+
+    cl_src = """@cluster(2, 1, 1)
+kernel[32, 32] cl_lds_addr(global u32* o) {
+    shared u32 s[32];
+    reg u32 b = smem_base(s);
+    sts32_addr(b, tid_x());
+    barrier();
+    stg32(ptr_add(o, tid_x(), 4), lds32_addr(b));
+}
+"""
+    secs, _ = compile_src(cl_src)
+    lds_ur = [(lo >> 32) & 0xFF for lo, _ in secs[0][1] if (lo & 0xFFFF) == 0x7984]
+    assert lds_ur and all(u == 8 for u in lds_ur), f"@cluster lds*_addr must use UR8 (ur_cga), got {lds_ur}"
+
+    gt_src = """
+kernel[32, 32] gt_order(global u64* o, global u32* dst, u32 v) {
+    reg u64 t0 = globaltimer_u64();
+    stg32(dst, v);
+    reg u64 t1 = globaltimer_u64();
+    stg64(o, t1 - t0);
+}
+"""
+    secs, _ = compile_src(gt_src)
+    insns = secs[0][1]
+    gts = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x7805]
+    stgs = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFF) == 0x986]
+    assert len(gts) == 2 and any(gts[0] < s < gts[1] for s in stgs), (gts, stgs)
+
+    shadow_src = """
+kernel[32, 32] shadow_ok(global u32* o, u32 a) {
+    reg u32 x = a;
+    if (a > 0) { reg u32 x = x + 1; stg32(o, x); }
+}
+"""
+    assert len(compile_src(shadow_src)[0]) == 1
+
+    i32_src = """
+kernel[32, 32] i32_ptr(global u32* o, i32 d) {
+    stg32(ptr_add(o, d, 4), 7);
+}
+"""
+    secs, _ = compile_src(i32_src)
+    assert any((lo & 0xFFFF) == 0x7819 and (hi & 0x0001FF00) == 0x00011400 and ((lo >> 32) & 0xFF) == 31 for lo, hi in secs[0][1]), "i32 ptr_add must sign-extend via SHF.R.S32.HI 31"
+
+    meta_src = """
+const A = (0 && (1 / 0));
+const B = (1 || (1 / 0));
+const C = (0x8000000000000000 > 0);
+const D = (0x8000000000000000 >> 1);
+const E = ((~0x8000000000000000) == 0x7FFFFFFFFFFFFFFF);
+kernel[32, 32] m_ok(global u32* o) { stg32(o, A + B + C + E + ((D == 0x4000000000000000) ? 1 : 0)); }
+"""
+    consts = dump_ir_src(meta_src, filename="meta_lazy.skl2")["consts"]
+    assert (consts["A"], consts["B"], consts["C"], consts["D"], consts["E"]) == (0, 1, 1, 0x4000000000000000, 1), consts
+
+    hmma_src = """
+kernel[32, 48] hmma_cf(global f32* o, u32 n) {
+    reg u32x4 a = pack_u32x4(0, 0, 0, 0);
+    reg u32x2 b = pack_u32x2(0, 0);
+    reg f32x4 c = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    for (reg u32 i = 0; i < n; i += 1) {
+        c = hmma16816_bf16(a, b, c);
+    }
+    stg32(o, f32_as_u32(c[0]));
+}
+"""
+    secs, _ = compile_src(hmma_src)
+    insns = secs[0][1]
+    hmm = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x723C]
+    assert len(hmm) == 1
+    h_idx = hmm[0]
+    bra_idx = next(i for i in range(h_idx + 1, len(insns)) if (insns[i][0] & 0xFFF) == 0x947)
+    cyc = sum((insns[j][1] >> 41) & 0xF for j in range(h_idx, bra_idx + 1))
+    assert cyc >= 28, f"cross-branch HMMA drain insufficient: {cyc} cycles"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        td = pathlib.Path(tmp)
+        emb_h = td / "emb.h"
+        out_c = td / "out.cubin"
+        res = run_skl2c([
+            "--arch", "sm_121a", "--primitive", "std.allreduce@latest",
+            "--fallback-include", "dummy.h", "--emit-embedded-h", str(emb_h), "-o", str(out_c),
+        ])
+        assert res.returncode == 0, res.stderr
+        assert out_c.exists() and out_c.stat().st_size > 0, "early fallback return must not skip -o cubin"
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
     test_skl2c_1_2_audit_hardening()
+    test_audit_f1_skl2_hardening()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()

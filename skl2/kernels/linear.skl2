@@ -53,7 +53,7 @@ macro gemv_fp4_body(IS_NV, E, w_r0, w_r1, scales_ptr, gscale_ptr, act_bf16, aux_
         unroll (g = 0..(IS_NV == 1 ? 4 : 2)) {
             reg f32 p[4]; reg f32 q[4]; unroll (z_ = 0..4) { p[z_] = 0.0f; q[z_] = 0.0f; } reg f32 sg0 = 0.0f; reg f32 sg1 = 0.0f;
             if constexpr (IS_NV == 1) {
-                reg u32x8 av = ldg256_persist(ptr_add(act_bf16, ab + g, 32)); sg0 = ue4m3_to_f32((sc0 >> (g << 3)) & 0xff); sg1 = ue4m3_to_f32((sc1 >> (g << 3)) & 0xff);
+                reg u32x8 av = ldg256_persist(ptr_add(act_bf16, ab + g, 32)); nvfp4_ue4m3_decode(sc0 >> (g << 3), 1.0f, sg0); nvfp4_ue4m3_decode(sc1 >> (g << 3), 1.0f, sg1);
                 fp4_dot16_pair(p[0], p[1], p[2], p[3], q[0], q[1], q[2], q[3], w0[g * 2], w0[g * 2 + 1], w1[g * 2], w1[g * 2 + 1], av); } else {
                 unroll (h = 0..2) {
                     reg u32x8 av = ldg256_persist(ptr_add(act_bf16, ab + g * 2 + h, 32));
@@ -74,16 +74,12 @@ macro gemv_fp4_body(IS_NV, E, w_r0, w_r1, scales_ptr, gscale_ptr, act_bf16, aux_
 instantiate skinny_gemv<BF16, plain, 112, 1> as skinny_bf16_b1; instantiate skinny_gemv<FP8_E4M3, plain, 96, 1> as skinny_fp8_b1; instantiate skinny_gemv<MXFP4_UE8M0, plain, 104, 1> as skinny_mxfp4_b1;
 instantiate skinny_gemv<NVFP4_UE4M3, plain, 128, 1> as skinny_nvfp4_b1; instantiate skinny_gemv<BF16, plain, 112, 2> as skinny_bf16_b2; instantiate skinny_gemv<BF16, plain, 120, 4> as skinny_bf16_b4;
 instantiate skinny_gemv<BF16, residual_add, 112, 1> as skinny_bf16_b1_residual; instantiate skinny_gemv<BF16, silu_mul, 112, 1> as skinny_bf16_b1_silu;
-macro bf16_dot8_step(acc, wv, av) {
-    reg f32 p0 = fma(bf16_lo(wv[0]), bf16_lo(av[0]), 0.0f); reg f32 p1 = bf16_hi(wv[0]) * bf16_hi(av[0]); unroll (k = 1..4) { p0 = fma(bf16_lo(wv[k]), bf16_lo(av[k]), p0); p1 = fma(bf16_hi(wv[k]), bf16_hi(av[k]), p1); }
-    acc = fma(p0 + p1, 1.0f, acc);
-}
 macro skinny_kloop_bf16x4(acc, w_base, a_base, sub, chunks) {
     reg u32 lim4 = chunks & 0xFFFFFF80;
     for (reg u32 c = sub; c < lim4; c += 128) {
-        reg u32x4 wv[4]; reg u32x4 av[4]; unroll (i = 0..4) { wv[i] = ldg128_stream(ptr_add(w_base, i * 32, 16)); av[i] = ldg128_persist(ptr_add(a_base, i * 32, 16)); } unroll (i = 0..4) { bf16_dot8_step(acc, wv[i], av[i]); }
+        reg u32x4 wv[4]; reg u32x4 av[4]; unroll (i = 0..4) { wv[i] = ldg128_stream(ptr_add(w_base, i * 32, 16)); av[i] = ldg128_persist(ptr_add(a_base, i * 32, 16)); } unroll (i = 0..4) { bf16_dot8_regs(acc, wv[i], av[i]); }
         w_base = ptr_add(w_base, 128, 16); a_base = ptr_add(a_base, 128, 16); }
-    for (reg u32 tc = lim4 + sub; tc < chunks; tc += 32) { reg u32x4 wt = ldg128_stream(w_base); reg u32x4 at = ldg128_persist(a_base); bf16_dot8_step(acc, wt, at); w_base = ptr_add(w_base, 32, 16); a_base = ptr_add(a_base, 32, 16); }
+    for (reg u32 tc = lim4 + sub; tc < chunks; tc += 32) { reg u32x4 wt = ldg128_stream(w_base); reg u32x4 at = ldg128_persist(a_base); bf16_dot8_regs(acc, wt, at); w_base = ptr_add(w_base, 32, 16); a_base = ptr_add(a_base, 32, 16); }
 }
 macro skinny_should_skip(skip_seq, skip_ctx, skip_pos, skip_max, rows, out_skip) {
     out_skip = 0;

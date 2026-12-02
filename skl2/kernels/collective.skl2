@@ -926,7 +926,7 @@ macro tp_round_reduce_bf16(band, slot_b, spr, full_dev, bytes, deg, parity_slot,
         stg32(ptr_add(dst_bf16, pair, 4), pack_bf16x2(acc_x, acc_y)); } }
 macro tp_tree_seed(scratch, local, per_rank, begin, count, op, rank) {
     for (reg u64 i_ = u32_to_u64(tid_x()); i_ < count; i_ += 256) { reg u64 idx_ = begin + i_;
-        if (op == 1) { stg32(ptr_add(scratch, i_ << 2, 1), u32_to_u64(ldg16_stream(ptr_add(local, idx_ << 1, 1))) << 16); }
+        if (op == 1) { stg32(ptr_add(scratch, i_ << 2, 1), ldg16_stream(ptr_add(local, idx_ << 1, 1)) << 16); }
         else if (op == 2) { stg64(ptr_add(scratch, i_ << 3, 1), ldg64_u64(ptr_add(local, idx_ << 3, 1))); }
         else { reg u32 ow_ = 0; reg u64 rem_ = idx_; while (rem_ >= per_rank) { rem_ = rem_ - per_rank; ow_ += 1; } reg u32 hv_ = 0; if (ow_ == rank) { hv_ = ldg16_stream(ptr_add(local, rem_ << 1, 1)); } stg16(ptr_add(scratch, i_ << 1, 1), hv_); } } }
 macro tp_tree_fold(scratch, src_p, count, op, do_red) {

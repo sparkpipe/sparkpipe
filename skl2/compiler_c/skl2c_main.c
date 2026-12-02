@@ -279,7 +279,8 @@ int main(int argc, char **argv) {
             if (strcmp(v1, vl) != 0) all_latest = 0;
         }
         skl2_map_free(&pinned);
-        if (emit_embedded_h != NULL && fallback_include != NULL && all_latest) {
+        if (emit_embedded_h != NULL && fallback_include != NULL && all_latest &&
+            output == NULL && emit_bundle == NULL && emit_c_header == NULL && dump_ir_path == NULL) {
             Skl2Buf fb; skl2_buf_init(&fb);
             skl2_buf_printf(&fb, "#include \"%s\"\n", fallback_include);
             write_if_changed(emit_embedded_h, fb.data, fb.len);

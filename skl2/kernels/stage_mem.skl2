@@ -64,9 +64,9 @@ macro softcap_elem_f32(v, cap, inv_cap, scale) { if (scale != 0.0f) { v = v * sc
     else { stg16(ptr_add(destination, i, 2), f32_to_bf16(bf16_lo(ldg16_stream(ptr_add(destination, i, 2))) + bf16_lo(ldg16_stream(ptr_add(source, i, 2))))); } }
 instantiate stage_combine_tpl<0> as stage_combine_pair_bf16;
 instantiate stage_combine_tpl<1> as stage_combine_u64_max;
-@concept(allreduce) kernel[BLOCK, 24] stage_tap_copy_bf16(global u32* source, global u32* destination, u32 rows, u32 dimension, u64 destination_stride) {
+@concept(allreduce) kernel[BLOCK, 32] stage_tap_copy_bf16(global u32* source, global u32* destination, u32 rows, u32 dimension, u64 destination_stride) {
     reg u32 row = ctaid_y(); reg u32 elem = ctaid_x() * ntid_x() + tid_x();
-    if (row < rows && elem < dimension) { stg16(ptr_add(ptr_add(destination, row, destination_stride[0] << 1), elem, 2), ldg16_stream(ptr_add(ptr_add(source, row, dimension << 1), elem, 2))); } }
+    if (row < rows && elem < dimension) { reg u32 v = ldg16_stream(ptr_add(ptr_add(source, row, dimension << 1), elem, 2)); stg16(ptr_add(ptr_add(destination, row, destination_stride << 1), elem, 2), v); } }
 macro stg_row_lanes_body(seq_row_begin, seq_row_indices, row_lane, row_ordinal, step) {
     reg u32 ln_ = ctaid_x(); reg u32 beg_ = ldg32_persist(ptr_add(seq_row_begin, ln_, 4)); reg u32 end_ = ldg32_persist(ptr_add(seq_row_begin, ln_ + 1, 4));
     for (reg u32 k_ = beg_ + tid_x(); k_ < end_; k_ += step) { reg u32 r_ = ldg32_persist(ptr_add(seq_row_indices, k_, 4)); stg32(ptr_add(row_lane, r_, 4), ln_); stg32(ptr_add(row_ordinal, r_, 4), k_ - beg_); } }
@@ -91,20 +91,20 @@ macro stg_row_lanes_body(seq_row_begin, seq_row_indices, row_lane, row_ordinal, 
 instantiate vec256_cast_copy_tpl<0> as tp_f32_to_bf16_vec16;
 instantiate vec256_cast_copy_tpl<1> as tp_bf16_to_f32_vec16;
 instantiate vec256_cast_copy_tpl<2> as device_program_copy_vec256;
-@concept(allreduce) template kernel[BLOCK, 32] device_program_mem_tpl<IS_FILL>(global u32* destination, if (IS_FILL == 0) global u32* source, if (IS_FILL == 1) u32 value, u64 bytes) {
-    reg u32 tid = ctaid_x() * ntid_x() + tid_x(); reg u32 stride = grid_x() * ntid_x(); reg u32 n = bytes[0];
-    reg u32 mis = (16 - (destination[0] & 15)) & 15; reg u32 lead = (n < mis) ? n : mis; reg u32 body = (n - lead) >> 4; reg u32 tail_base = lead + (body << 4);
+@concept(allreduce) template kernel[BLOCK, 40] device_program_mem_tpl<IS_FILL>(global u32* destination, if (IS_FILL == 0) global u32* source, if (IS_FILL == 1) u32 value, u64 bytes) {
+    reg u64 tid = u32_to_u64(ctaid_x() * ntid_x() + tid_x()); reg u64 stride = u32_to_u64(grid_x() * ntid_x());
+    reg u32 mis = (16 - (destination[0] & 15)) & 15; reg u32 lead = (bytes < u32_to_u64(mis)) ? bytes[0] : mis; reg u64 body = (bytes - u32_to_u64(lead)) >> 4; reg u64 tail_base = u32_to_u64(lead) + (body << 4);
     if constexpr (IS_FILL == 1) {
         reg u32 bv = value & 0xFF; reg u32 wd = bv * 0x01010101; reg u32x4 pat = pack_u32x4(wd, wd, wd, wd); ureg u64 dv = ptr_add(destination, lead, 1);
-        for (reg u32 i = tid; i < lead; i += stride) { stg8(ptr_add(destination, i, 1), bv); }
-        for (reg u32 v = tid; v < body; v += stride) { stg128(ptr_add(dv, v, 16), pat); }
-        for (reg u32 i = tail_base + tid; i < n; i += stride) { stg8(ptr_add(destination, i, 1), bv); }
+        for (reg u64 i = tid; i < u32_to_u64(lead); i += stride) { stg8(ptr_add(destination, i, 1), bv); }
+        for (reg u64 v = tid; v < body; v += stride) { stg128(ptr_add(dv, v, 16), pat); }
+        for (reg u64 i = tail_base + tid; i < bytes; i += stride) { stg8(ptr_add(destination, i, 1), bv); }
     } else if (((destination[0] ^ source[0]) & 15) == 0) {
         ureg u64 dv = ptr_add(destination, lead, 1); ureg u64 sv = ptr_add(source, lead, 1);
-        for (reg u32 i = tid; i < lead; i += stride) { stg8(ptr_add(destination, i, 1), ldg8_stream(ptr_add(source, i, 1))); }
-        for (reg u32 v = tid; v < body; v += stride) { stg128(ptr_add(dv, v, 16), ldg128_stream(ptr_add(sv, v, 16))); }
-        for (reg u32 i = tail_base + tid; i < n; i += stride) { stg8(ptr_add(destination, i, 1), ldg8_stream(ptr_add(source, i, 1))); }
-    } else { for (reg u32 i = tid; i < n; i += stride) { stg8(ptr_add(destination, i, 1), ldg8_stream(ptr_add(source, i, 1))); } } }
+        for (reg u64 i = tid; i < u32_to_u64(lead); i += stride) { stg8(ptr_add(destination, i, 1), ldg8_stream(ptr_add(source, i, 1))); }
+        for (reg u64 v = tid; v < body; v += stride) { stg128(ptr_add(dv, v, 16), ldg128_stream(ptr_add(sv, v, 16))); }
+        for (reg u64 i = tail_base + tid; i < bytes; i += stride) { stg8(ptr_add(destination, i, 1), ldg8_stream(ptr_add(source, i, 1))); }
+    } else { for (reg u64 i = tid; i < bytes; i += stride) { stg8(ptr_add(destination, i, 1), ldg8_stream(ptr_add(source, i, 1))); } } }
 instantiate device_program_mem_tpl<0> as device_program_copy_exact;
 instantiate device_program_mem_tpl<1> as device_program_fill_exact;
 @concept(stage_mem) kernel[64, 48] device_tensor_map_build_exact(global u32* requests, global u32* maps, u32 count) {
@@ -122,7 +122,7 @@ instantiate device_program_mem_tpl<1> as device_program_fill_exact;
     acqbulk(); reg u32 loc = ctaid_x(); reg u32 srank = ctaid_y(); reg u32 tid = tid_x();
     if (loc < prior_local_keys && srank < degree && tid < (ROW_BYTES >> 4)) {
         reg u32 pos = 0; kv_shard_local_pos(degree, srank, grain, loc, pos);
-        if (pos < old_ctx) { reg u32 rstr = (STRIDE_U64 == 1) ? rank_stride64[0] : rank_stride32; stg128(ptr_add(ptr_add(kv_all, pos, ROW_BYTES), tid, 16), ldg128_persist(ptr_add(ptr_add(ptr_add(gathered_bytes, srank, rstr), loc, ROW_BYTES), tid, 16))); } }
+        if (pos < old_ctx) { reg u64 sb = (STRIDE_U64 == 1) ? ptr_add(gathered_bytes, srank, rank_stride64) : ptr_add(gathered_bytes, srank, rank_stride32); stg128(ptr_add(ptr_add(kv_all, pos, ROW_BYTES), tid, 16), ldg128_persist(ptr_add(ptr_add(sb, loc, ROW_BYTES), tid, 16))); } }
     preexit(); }
 instantiate kv_unpack_prior_tpl<128, 1152, 0> as k3_unpack_prior_kv_128;
 instantiate kv_unpack_prior_tpl<64, 1024, 1> as g5n_unpack_prior_kv_64;
@@ -142,7 +142,7 @@ instantiate stage_gather_meta_tpl<3, 24> as ling_gather_meta_32;
     if constexpr (MODE == 0) { if (gidx < count_or_rows) { stg32(ptr_add(dst, gidx, 4), gidx); } }
     else if constexpr (MODE == 1) { for (reg u32 i = count_or_rows * stride1 + gidx; i < padded1 * stride1; i += step) { stg32(ptr_add(dst, i, 4), STG_NEG_INF); } }
     else if constexpr (MODE == 2) { reg u32x2 empty = pack_u32x2(0, STG_NO_ROW); for (reg u32 i = count_or_rows * keep2 + gidx; i < padded2 * keep2; i += step) { stg64(ptr_add(dst, i, 8), empty); } }
-    else { for (reg u32 d = 0; d < destinations; d += 1) { reg u64 dptr = ptr_add(dst, d, dest_stride[0] << 2); for (reg u32 off = gidx; off < span; off += step) { reg u32 q = 0; reg u32 rem = 0; u32_divmod(off, 514, q, rem); stg32(ptr_add(dptr, off, 4), (rem == 0) ? STG_NEG_INF : 0); } } }
+    else { for (reg u32 d = 0; d < destinations; d += 1) { reg u64 dptr = ptr_add(dst, d, dest_stride << 2); for (reg u32 off = gidx; off < span; off += step) { reg u32 q = 0; reg u32 rem = 0; u32_divmod(off, 514, q, rem); stg32(ptr_add(dptr, off, 4), (rem == 0) ? STG_NEG_INF : 0); } } }
     preexit(); }
 instantiate stage_pad_fill_tpl<0> as k3_identity_pages_256;
 instantiate stage_pad_fill_tpl<0> as d41_wave_row_indices_256;
