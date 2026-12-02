@@ -1,49 +1,26 @@
 #!/usr/bin/env python3
-"""Frame-error receipts through the actual kernel bodies (host oracle).
-
-Injects corrupt route maps and a wild sparse position through the real
-shared-kernel bodies and asserts the fail-frame contract: the per-frame
-error record carries the first failure's code and fields, the kernel
-returns a bounded result, and no output is manufactured over a failed
-access. The device half of the receipt - the same injections under a live
-CUDA context proving the context survives - is
-tools/hardware/spark_frame_error_probe.cu, validated on spark5.
-"""
+"""Frame-error receipts through the pure C11 host kernel path."""
 
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "frame_error_host.cu"
-BINARY = Path("/tmp") / "lm_frame_error_host"
+SOURCE = ROOT / "tests" / "host_c" / "frame_error_host.c"
 
 
 def main() -> int:
-    build = subprocess.run(
-        [
-            host_cuda_cxx(),
-            "-std=c++17",
-            "-O0",
-            f"-I{ROOT / 'tests' / 'host_cuda' / 'shim'}",
-            f"-I{ROOT / 'tests' / 'host_cuda'}",
-            f"-I{ROOT}",
-            f"-I{ROOT / 'include'}",
-            "-x",
-            "c++",
-            str(SOURCE),
-            "-o",
-            str(BINARY),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if build.returncode != 0:
-        print("FAIL host build:", build.stderr.strip()[:1000])
-        return 1
-    run = subprocess.run([str(BINARY)], capture_output=True, text=True)
+    with tempfile.TemporaryDirectory(prefix="frame-error-host-") as directory:
+        binary = Path(directory) / "lm_frame_error_host"
+        try:
+            compile_host_c(SOURCE, binary, opt="-O0")
+        except subprocess.CalledProcessError as exc:
+            print("FAIL host build:", exc)
+            return 1
+        run = subprocess.run([str(binary)], capture_output=True, text=True)
     print(run.stdout, end="")
     if run.returncode != 0:
         print(run.stderr, end="")

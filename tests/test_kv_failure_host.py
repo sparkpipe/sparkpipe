@@ -1,46 +1,26 @@
 #!/usr/bin/env python3
-"""Execute required KV access failures through the actual CUDA kernel bodies.
-
-The host shim runs one thread per block, so it cannot emulate the device trap,
-but it executes the exact mapping and first-error recording logic. On CUDA the
-same failure path records the error and emits PTX `trap`, making the stream
-terminal instead of returning an attention result over incomplete history.
-"""
+"""Execute required KV access failures through the pure C11 host kernel path."""
 
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "kv_failure_host.cu"
-BINARY = Path("/tmp") / "lm_kv_failure_host"
+SOURCE = ROOT / "tests" / "host_c" / "kv_failure_host.c"
 
 
 def main() -> int:
-    build = subprocess.run(
-        [
-            host_cuda_cxx(),
-            "-std=c++17",
-            "-O0",
-            f"-I{ROOT / 'tests' / 'host_cuda' / 'shim'}",
-            f"-I{ROOT / 'tests' / 'host_cuda'}",
-            f"-I{ROOT}",
-            f"-I{ROOT / 'include'}",
-            "-x",
-            "c++",
-            str(SOURCE),
-            "-o",
-            str(BINARY),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if build.returncode != 0:
-        print("FAIL host build:", build.stderr.strip()[:1000])
-        return 1
-    run = subprocess.run([str(BINARY)], capture_output=True, text=True)
+    with tempfile.TemporaryDirectory(prefix="kv-failure-host-") as directory:
+        binary = Path(directory) / "lm_kv_failure_host"
+        try:
+            compile_host_c(SOURCE, binary, opt="-O0")
+        except subprocess.CalledProcessError as exc:
+            print("FAIL host build:", exc)
+            return 1
+        run = subprocess.run([str(binary)], capture_output=True, text=True)
     print(run.stdout, end="")
     if run.returncode != 0:
         print(run.stderr, end="")

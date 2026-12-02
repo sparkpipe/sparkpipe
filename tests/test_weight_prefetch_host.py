@@ -1,38 +1,26 @@
 #!/usr/bin/env python3
-"""Plan weight prefetch groups past the plan capacity on the host shim and check a dropped kernel adds nothing to the previous group."""
+"""Plan weight prefetch groups past the plan capacity in pure C11 and check a dropped kernel adds nothing to the previous group."""
 
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "weight_prefetch_host.cu"
-BINARY = Path("/tmp") / "lm_weight_prefetch_host"
+SOURCE = ROOT / "tests" / "host_c" / "weight_prefetch_host.c"
 
 
 def main() -> int:
-    build = subprocess.run(
-        [
-            host_cuda_cxx(),
-            "-std=c++17",
-            "-O0",
-            f"-I{ROOT}",
-            f"-I{ROOT / 'tests' / 'host_cuda'}",
-            "-x",
-            "c++",
-            str(SOURCE),
-            "-o",
-            str(BINARY),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if build.returncode != 0:
-        print("FAIL host build:", build.stderr.strip()[:1000])
-        return 1
-    run = subprocess.run([str(BINARY)], capture_output=True, text=True)
+    with tempfile.TemporaryDirectory(prefix="weight-prefetch-") as directory:
+        binary = Path(directory) / "lm_weight_prefetch_host"
+        try:
+            compile_host_c(SOURCE, binary, skl2_headers=(), opt="-O0")
+        except subprocess.CalledProcessError as exc:
+            print("FAIL host build:", exc)
+            return 1
+        run = subprocess.run([str(binary)], capture_output=True, text=True)
     print(run.stdout, end="")
     if run.returncode != 0:
         print(run.stderr, end="")

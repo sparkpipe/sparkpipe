@@ -5,10 +5,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "sample_host.cu"
+SOURCE = ROOT / "tests" / "host_c" / "sample_host.c"
 VOCAB = 300
 ROWS = 3
 
@@ -39,10 +39,10 @@ def kept_set(logits, temperature, top_p, top_k):
 def main():
     with tempfile.TemporaryDirectory() as directory:
         binary = Path(directory) / "sample_host"
-        build = subprocess.run([host_cuda_cxx(), "-std=c++17", "-O2", f"-I{ROOT}/tests/host_cuda/shim", f"-I{ROOT}/tests/host_cuda",
-                                f"-I{ROOT}", "-x", "c++", str(SOURCE), "-o", str(binary)], capture_output=True, text=True)
-        if build.returncode != 0:
-            print("FAIL host build:", build.stderr[:2000])
+        try:
+            compile_host_c(SOURCE, binary, opt="-O2")
+        except subprocess.CalledProcessError as exc:
+            print("FAIL host build:", exc)
             return 1
         output = subprocess.run([str(binary)], capture_output=True, text=True, check=True).stdout
     failures = []

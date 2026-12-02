@@ -1,13 +1,28 @@
+#!/usr/bin/env python3
+"""Run the skinny scale validation checks in pure C11 on host threads."""
 import pathlib
 import subprocess
+import sys
 import tempfile
-from host_cuda_compiler import host_cuda_cxx
+
+from host_c_compiler import compile_host_c
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="skinny-scale-") as directory:
-    binary = str(pathlib.Path(directory) / "probe")
-    subprocess.run([host_cuda_cxx(), "-std=c++17", "-O2", "-pthread", "-Itests/host_cuda/shim",
-                    "-Itests/host_cuda", "-I.", "-Iinclude", "-Imodel-families/common/include",
-                    "-x", "c++", "tests/host_cuda/skinny_scale_host.cu",
-                    "-o", binary], cwd=ROOT, check=True)
-    subprocess.run([binary], check=True, timeout=900)
+SOURCE = ROOT / "tests" / "host_c" / "skinny_scale_host.c"
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="skinny-scale-") as directory:
+        binary = pathlib.Path(directory) / "probe"
+        compile_host_c(
+            SOURCE,
+            binary,
+            include_dirs=(ROOT / "model-families" / "common" / "include",),
+            opt="-O2",
+        )
+        subprocess.run([str(binary)], check=True, timeout=900)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
