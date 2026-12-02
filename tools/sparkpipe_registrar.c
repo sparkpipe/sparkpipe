@@ -111,18 +111,29 @@ static void die_usage(const char *message) {
     exit(2);
 }
 
+static void append_fmt(char *out, size_t out_size, size_t *used, const char *fmt, ...) {
+    if (out_size == 0 || *used >= out_size) return;
+    size_t rem = out_size - *used;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(out + *used, rem, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if ((size_t)n >= rem) *used = out_size - 1;
+    else *used += (size_t)n;
+}
+
 static void format_set(uint64_t mask, char *out, size_t out_size) {
     size_t used = 0;
-    used += (size_t)snprintf(out + used, out_size - used, "[");
+    append_fmt(out, out_size, &used, "[");
     int first = 1;
     for (int r = 0; r < SPARK_REGISTRAR_MAX_MEMBERS; r++) {
         if (!(mask & ((uint64_t)1 << r))) continue;
-        used += (size_t)snprintf(out + used, out_size - used, "%s%d",
-                                 first ? "" : ",", r);
+        append_fmt(out, out_size, &used, "%s%d", first ? "" : ",", r);
         first = 0;
         if (used + 16 >= out_size) break;
     }
-    snprintf(out + used, out_size - used, "]");
+    append_fmt(out, out_size, &used, "]");
 }
 
 static int parse_rank_list(const char *csv, uint64_t *mask, int *leader) {
@@ -344,9 +355,10 @@ static int proc_alive_and_matching(pid_t pid) {
     FILE *f = fopen(path, "r");
     if (f == NULL) return 0;
     char line[1024];
+    memset(line, 0, sizeof(line));
     if (fgets(line, sizeof(line), f) != NULL) {
         char *close_paren = strrchr(line, ')');
-        if (close_paren != NULL && close_paren + 2 < line + sizeof(line))
+        if (close_paren != NULL && close_paren[1] != '\0' && close_paren[2] != '\0')
             state = close_paren[2];
     }
     fclose(f);
@@ -435,41 +447,76 @@ static int three_levels_met(void) {
     return 1;
 }
 
+static int write_all_fd(int fd, const char *buf, size_t len, long long deadline_ms) {
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = write(fd, buf + sent, len - sent);
+        if (n > 0) { sent += (size_t)n; continue; }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            long long rem = deadline_ms - now_ms();
+            struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
+            if (rem <= 0 || poll(&pfd, 1, (int)rem) <= 0 || !(pfd.revents & POLLOUT) ||
+                (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)))
+                return -1;
+            continue;
+        }
+        return -1;
+    }
+    return 0;
+}
+
 static int send_go_once(int peer_rank, long long deadline_ms) {
     if (st.go_sent & ((uint64_t)1 << peer_rank)) return 0;
-    st.go_sent |= (uint64_t)1 << peer_rank;
     conn *c = conn_slot();
-    if (c == NULL) return -1;
-    if (dial_peer(peer_rank, deadline_ms, c) != 0) return -1;
+    if (c == NULL || dial_peer(peer_rank, deadline_ms, c) != 0) return -1;
     char msg[SPARK_REGISTRAR_MSG_MAX];
     snprintf(msg, sizeof(msg), "%s %d\n", SPARK_REGISTRAR_GO_WIRE, cfg.rank);
-    size_t len = strlen(msg);
+    long long rem = deadline_ms - now_ms();
     struct pollfd pfd = { .fd = c->fd, .events = POLLOUT, .revents = 0 };
-    if (poll(&pfd, 1, 300) > 0 && (pfd.revents & POLLOUT)) {
-        ssize_t n = write(c->fd, msg, len);
-        (void)n;
+    int err = 0;
+    socklen_t elen = sizeof(err);
+    if (rem <= 0 || poll(&pfd, 1, (int)rem) <= 0 || !(pfd.revents & POLLOUT) ||
+        (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) ||
+        getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &err, &elen) != 0 || err != 0 ||
+        write_all_fd(c->fd, msg, strlen(msg), deadline_ms) != 0) {
+        conn_close(c);
+        return -1;
     }
+    st.go_sent |= (uint64_t)1 << peer_rank;
     conn_close(c);
     return 0;
 }
 
 static void go_relay(long long now) {
-    int sent = 0, skipped_self = 0;
+    int sent = 0, need = 0;
     for (int r = 0; r < cfg.member_count; r++) {
-        if (!cfg.is_expected[r] || r == cfg.rank) { skipped_self++; continue; }
-        if (send_go_once(r, now + 300) == 0) sent++;
+        if (!cfg.is_expected[r] || r == cfg.rank) continue;
+        need++;
+    }
+    for (int attempt = 0; attempt < 3 && sent < need; attempt++) {
+        long long t = attempt == 0 ? now : now_ms();
+        for (int r = 0; r < cfg.member_count; r++) {
+            if (!cfg.is_expected[r] || r == cfg.rank) continue;
+            if (st.go_sent & ((uint64_t)1 << r)) continue;
+            if (send_go_once(r, t + 300) == 0) sent++;
+        }
     }
     log_line("relay_go rank=%d sent=%d members=%d", cfg.rank, sent,
              cfg.member_count);
-    (void)skipped_self;
 }
 
 static void fail_loud(long long elapsed, int go_wait) {
-    int expected_count = 0, view_count = 0, stale_clear = 0;
+    int expected_count = 0, view_count = 0, peer_views = 0, stale_clear = 0;
     for (int r = 0; r < cfg.member_count; r++) {
         if (!cfg.is_expected[r]) continue;
         expected_count++;
         if (st.my_view & ((uint64_t)1 << r)) view_count++;
+        if (r == cfg.rank) {
+            if (st.my_view == cfg.expected_mask) peer_views++;
+        } else if (st.peer_view_seen[r] && st.peer_view[r] == cfg.expected_mask) {
+            peer_views++;
+        }
     }
     for (int r = 0; r < cfg.member_count; r++)
         if (cfg.is_expected[r] && r != cfg.rank && st.peer_stale_seen[r] &&
@@ -480,68 +527,66 @@ static void fail_loud(long long elapsed, int go_wait) {
     printf("REGISTRAR FAIL rank=%d host=%s after_ms=%lld view=%d/%d "
            "peer_views=%d/%d stale_clear=%d/%d go_wait=%d\n",
            cfg.rank, cfg.hosts[cfg.rank], elapsed, view_count,
-           expected_count, view_count, expected_count,
+           expected_count, peer_views, expected_count,
            st.my_stale_pid == 0 ? stale_clear + 1 : stale_clear,
            expected_count, go_wait);
     fflush(stdout);
 
     char line[2048];
-    int used = snprintf(line, sizeof(line), "FAIL_DIFF rank=%d ", cfg.rank);
+    size_t used = 0;
+    append_fmt(line, sizeof(line), &used, "FAIL_DIFF rank=%d ", cfg.rank);
     char set_text[512];
 
     uint64_t missing = cfg.expected_mask & ~st.my_view;
     if (missing) {
         format_set(missing, set_text, sizeof(set_text));
-        used += snprintf(line + used, sizeof(line) - (size_t)used,
-                         "MISSING: %s ", set_text);
+        append_fmt(line, sizeof(line), &used, "MISSING: %s ", set_text);
     }
     int partial = 0;
-    used += snprintf(line + used, sizeof(line) - (size_t)used,
-                     "PARTIAL-VIEW:");
+    append_fmt(line, sizeof(line), &used, "PARTIAL-VIEW:");
     for (int r = 0; r < cfg.member_count; r++) {
         if (!cfg.is_expected[r] || r == cfg.rank) continue;
         if (!st.peer_view_seen[r]) continue;
         if (st.peer_view[r] == cfg.expected_mask) continue;
         format_set(st.peer_view[r], set_text, sizeof(set_text));
-        used += snprintf(line + used, sizeof(line) - (size_t)used,
-                         " %d->%s", r, set_text);
+        append_fmt(line, sizeof(line), &used, " %d->%s", r, set_text);
         partial = 1;
     }
     if (!partial)
-        used += snprintf(line + used, sizeof(line) - (size_t)used, " none");
+        append_fmt(line, sizeof(line), &used, " none");
     int stale_listed = 0;
-    used += snprintf(line + used, sizeof(line) - (size_t)used, " STALE:");
+    append_fmt(line, sizeof(line), &used, " STALE:");
     if (st.my_stale_pid != 0 && !st.my_stale_immune) {
-        used += snprintf(line + used, sizeof(line) - (size_t)used, " %d->%ld",
-                         cfg.rank, (long)st.my_stale_pid);
+        append_fmt(line, sizeof(line), &used, " %d->%ld",
+                   cfg.rank, (long)st.my_stale_pid);
         stale_listed = 1;
     }
     for (int r = 0; r < cfg.member_count; r++) {
         if (!cfg.is_expected[r] || r == cfg.rank) continue;
         if (!st.peer_stale_seen[r] || st.peer_stale[r] == 0) continue;
         if (st.peer_stale_immune[r]) continue;
-        used += snprintf(line + used, sizeof(line) - (size_t)used, " %d->%ld",
-                         r, (long)st.peer_stale[r]);
+        append_fmt(line, sizeof(line), &used, " %d->%ld",
+                   r, (long)st.peer_stale[r]);
         stale_listed = 1;
     }
     if (!stale_listed)
-        used += snprintf(line + used, sizeof(line) - (size_t)used, " none");
-    used += snprintf(line + used, sizeof(line) - (size_t)used, " STALE-IMMUNE:");
+        append_fmt(line, sizeof(line), &used, " none");
+    append_fmt(line, sizeof(line), &used, " STALE-IMMUNE:");
     int immune_listed = 0;
     if (st.my_stale_pid != 0 && st.my_stale_immune) {
-        used += snprintf(line + used, sizeof(line) - (size_t)used, " %d->%ld",
-                         cfg.rank, (long)st.my_stale_pid);
+        append_fmt(line, sizeof(line), &used, " %d->%ld",
+                   cfg.rank, (long)st.my_stale_pid);
         immune_listed = 1;
     }
     for (int r = 0; r < cfg.member_count; r++) {
         if (!cfg.is_expected[r] || r == cfg.rank) continue;
         if (!st.peer_stale_seen[r] || !st.peer_stale_immune[r]) continue;
-        used += snprintf(line + used, sizeof(line) - (size_t)used, " %d->%ld",
-                         r, (long)st.peer_stale[r]);
+        append_fmt(line, sizeof(line), &used, " %d->%ld",
+                   r, (long)st.peer_stale[r]);
         immune_listed = 1;
     }
     if (!immune_listed)
-        snprintf(line + used, sizeof(line) - (size_t)used, " none");
+        append_fmt(line, sizeof(line), &used, " none");
     log_prefix();
     printf("REGISTRAR %s\n", line);
     fflush(stdout);
@@ -675,28 +720,59 @@ int main(int argc, char **argv) {
                     if (err != 0) { conn_close(c); continue; }
                     char msg[SPARK_REGISTRAR_MSG_MAX];
                     compose_announce(msg, sizeof(msg));
-                    ssize_t w = write(c->fd, msg, strlen(msg));
-                    if (w < 0) { conn_close(c); continue; }
+                    if (write_all_fd(c->fd, msg, strlen(msg), now_ms() + 300) != 0) {
+                        conn_close(c);
+                        continue;
+                    }
                     c->sent_announce = 1;
+                    c->len = 0;
                     c->deadline_ms = now_ms() + 750;
                 } else if ((re & POLLIN) && c->sent_announce) {
-                    char buf[SPARK_REGISTRAR_MSG_MAX];
-                    ssize_t r = read(c->fd, buf, sizeof(buf) - 1);
-                    if (r > 0) {
-                        buf[r] = '\0';
-                        char *nl = strchr(buf, '\n');
-                        if (nl != NULL) *nl = '\0';
-                        parse_line(buf);
+                    char chunk[SPARK_REGISTRAR_MSG_MAX];
+                    ssize_t r = read(c->fd, chunk, sizeof(chunk) - 1);
+                    if (r < 0) {
+                        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+                        conn_close(c);
+                        continue;
                     }
-                    conn_close(c);
-                } else if (re & (POLLHUP)) {
+                    if (r == 0) {
+                        if (c->len > 0) {
+                            c->buf[c->len] = '\0';
+                            parse_line(c->buf);
+                        }
+                        conn_close(c);
+                        continue;
+                    }
+                    ssize_t space = (ssize_t)sizeof(c->buf) - (ssize_t)c->len - 1;
+                    if (r > space) r = space;
+                    memcpy(c->buf + c->len, chunk, (size_t)r);
+                    c->len += (size_t)r;
+                    c->buf[c->len] = '\0';
+                    char *nl = strchr(c->buf, '\n');
+                    if (nl != NULL) {
+                        *nl = '\0';
+                        parse_line(c->buf);
+                        conn_close(c);
+                    } else if (c->len >= sizeof(c->buf) - 1) {
+                        conn_close(c);
+                    }
+                } else if (re & POLLHUP) {
+                    if (c->sent_announce && c->len > 0) {
+                        c->buf[c->len] = '\0';
+                        parse_line(c->buf);
+                    }
                     conn_close(c);
                 }
             } else {
                 if (re & POLLIN) {
                     char chunk[SPARK_REGISTRAR_MSG_MAX];
                     ssize_t r = read(c->fd, chunk, sizeof(chunk) - 1);
-                    if (r <= 0) { conn_close(c); continue; }
+                    if (r < 0) {
+                        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+                        conn_close(c);
+                        continue;
+                    }
+                    if (r == 0) { conn_close(c); continue; }
                     ssize_t space = (ssize_t)sizeof(c->buf) - (ssize_t)c->len - 1;
                     if (r > space) r = space;
                     memcpy(c->buf + c->len, chunk, (size_t)r);
@@ -708,8 +784,7 @@ int main(int argc, char **argv) {
                         parse_line(c->buf);
                         char reply[SPARK_REGISTRAR_MSG_MAX];
                         compose_announce(reply, sizeof(reply));
-                        ssize_t w = write(c->fd, reply, strlen(reply));
-                        (void)w;
+                        (void)write_all_fd(c->fd, reply, strlen(reply), now_ms() + 300);
                         conn_close(c);
                     } else if (c->len >= sizeof(c->buf) - 1) {
                         conn_close(c);

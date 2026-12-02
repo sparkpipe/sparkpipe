@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <signal.h>
@@ -200,6 +201,31 @@ static int ensure_dir(const char *dir) {
     return -1;
 }
 
+static bool is_valid_node_name(const char *name) {
+    if (!name || !name[0] || !strcmp(name, ".") || !strcmp(name, "..") || strstr(name, "..")) return false;
+    for (const unsigned char *p = (const unsigned char *)name; *p; ++p)
+        if (!isalnum(*p) && *p != '.' && *p != '_' && *p != '-') return false;
+    return true;
+}
+
+static void json_escape_node(const char *src, char *dst, size_t cap) {
+    size_t w = 0;
+    for (size_t i = 0; src[i]; ++i) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') {
+            if (w + 2 >= cap) break;
+            dst[w++] = '\\'; dst[w++] = (char)c;
+        } else if (c < 0x20u) {
+            if (w + 6 >= cap) break;
+            w += (size_t)snprintf(dst + w, cap - w, "\\u%04x", (unsigned)c);
+        } else {
+            if (w + 1 >= cap) break;
+            dst[w++] = (char)c;
+        }
+    }
+    dst[w] = '\0';
+}
+
 static void print_usage(FILE *fp) {
     fprintf(fp, "usage: sparkpipe_telemetryd [--node <name>] [--interval <sec>] [--duration <sec>] [--out-dir <dir|->] [--once]\n");
 }
@@ -243,6 +269,11 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (!is_valid_node_name(node)) {
+        fprintf(stderr, "sparkpipe_telemetryd: invalid --node name '%s'\n", node);
+        return 2;
+    }
+
     if (interval_sec <= 0.0) {
         interval_sec = 5.0;
     }
@@ -271,47 +302,60 @@ int main(int argc, char **argv) {
 
     prev_cpu = read_cpu_sample();
     start_time = time(NULL);
+    {
+        char node_json[SP_TEL_NODE_CAP * 2];
+        int write_failed = 0;
+        json_escape_node(node, node_json, sizeof(node_json));
+        while (!g_stop) {
+            char ts[32];
+            sp_cpu_sample_t cur_cpu = read_cpu_sample();
+            double cpu_pct = compute_cpu_pct(&prev_cpu, &cur_cpu);
+            double l1 = 0.0;
+            double l5 = 0.0;
+            double l15 = 0.0;
+            sp_mem_sample_t mem = read_meminfo();
+            sp_thermal_sample_t therm = read_thermal();
+            struct timespec req;
 
-    while (!g_stop) {
-        char ts[32];
-        sp_cpu_sample_t cur_cpu = read_cpu_sample();
-        double cpu_pct = compute_cpu_pct(&prev_cpu, &cur_cpu);
-        double l1 = 0.0;
-        double l5 = 0.0;
-        double l15 = 0.0;
-        sp_mem_sample_t mem = read_meminfo();
-        sp_thermal_sample_t therm = read_thermal();
-        struct timespec req;
+            prev_cpu = cur_cpu;
+            read_loadavg(&l1, &l5, &l15);
+            format_utc_now(ts, sizeof(ts));
 
-        prev_cpu = cur_cpu;
-        read_loadavg(&l1, &l5, &l15);
-        format_utc_now(ts, sizeof(ts));
+            if (fprintf(out_fp,
+                "{\"ts\":\"%s\",\"node\":\"%s\",\"cpu_pct\":%.2f,\"load1\":%.2f,\"load5\":%.2f,\"load15\":%.2f,"
+                "\"mem_total_mib\":%.2f,\"mem_available_mib\":%.2f,\"mem_used_mib\":%.2f,\"mem_used_pct\":%.2f,"
+                "\"swap_total_mib\":%.2f,\"swap_used_mib\":%.2f,\"temp_max_c\":%.2f,\"temp_avg_c\":%.2f,\"temp_count\":%d}\n",
+                ts, node_json, cpu_pct, l1, l5, l15,
+                mem.total_mib, mem.avail_mib, mem.used_mib, mem.used_pct,
+                mem.swap_total_mib, mem.swap_used_mib, therm.max_c, therm.avg_c, therm.count) < 0 ||
+                fflush(out_fp) != 0) {
+                fprintf(stderr, "sparkpipe_telemetryd: write failed: %s\n", strerror(errno));
+                write_failed = 1;
+                break;
+            }
 
-        fprintf(out_fp,
-            "{\"ts\":\"%s\",\"node\":\"%s\",\"cpu_pct\":%.2f,\"load1\":%.2f,\"load5\":%.2f,\"load15\":%.2f,"
-            "\"mem_total_mib\":%.2f,\"mem_available_mib\":%.2f,\"mem_used_mib\":%.2f,\"mem_used_pct\":%.2f,"
-            "\"swap_total_mib\":%.2f,\"swap_used_mib\":%.2f,\"temp_max_c\":%.2f,\"temp_avg_c\":%.2f,\"temp_count\":%d}\n",
-            ts, node, cpu_pct, l1, l5, l15,
-            mem.total_mib, mem.avail_mib, mem.used_mib, mem.used_pct,
-            mem.swap_total_mib, mem.swap_used_mib, therm.max_c, therm.avg_c, therm.count);
-        fflush(out_fp);
-
-        if (once) {
-            break;
+            if (once) {
+                break;
+            }
+            if (duration_sec > 0.0 && difftime(time(NULL), start_time) >= duration_sec) {
+                break;
+            }
+            req.tv_sec = (time_t)interval_sec;
+            req.tv_nsec = (long)((interval_sec - (double)req.tv_sec) * 1e9);
+            if (req.tv_nsec < 0) {
+                req.tv_nsec = 0;
+            } else if (req.tv_nsec >= 1000000000L) {
+                req.tv_sec += req.tv_nsec / 1000000000L;
+                req.tv_nsec %= 1000000000L;
+            }
+            (void)nanosleep(&req, NULL);
         }
-        if (duration_sec > 0.0 && difftime(time(NULL), start_time) >= duration_sec) {
-            break;
+
+        if (out_fp != stdout) {
+            if (fclose(out_fp) != 0) {
+                write_failed = 1;
+            }
         }
-        req.tv_sec = (time_t)interval_sec;
-        req.tv_nsec = (long)((interval_sec - (double)req.tv_sec) * 1e9);
-        if (req.tv_nsec < 0) {
-            req.tv_nsec = 0;
-        }
-        (void)nanosleep(&req, NULL);
+        return write_failed ? 1 : 0;
     }
-
-    if (out_fp != stdout) {
-        fclose(out_fp);
-    }
-    return 0;
 }

@@ -1,8 +1,9 @@
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <signal.h>
@@ -11,6 +12,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -642,7 +644,9 @@ static SparkStatus SparkReleaseManagerStopRole(const SparkReleaseResolvedRole *r
         SparkReleaseManagerSleepMilliseconds(50u);
     }
     kill(pid,SIGKILL);
-    SparkReleaseManagerSleepMilliseconds(100u);
+    while (waitpid(pid,0,0) < 0 && errno == EINTR)
+    {
+    }
     unlink(resolved_role->pid_file);
     return SPARK_STATUS_OK;
 }
@@ -842,6 +846,17 @@ static SparkStatus SparkReleaseManagerStartRole(const SparkReleaseResolvedRole *
         if (status != SPARK_STATUS_OK)
         {
             kill(pid,SIGTERM);
+            if (waitpid(pid,0,WNOHANG) != pid)
+            {
+                SparkReleaseManagerSleepMilliseconds(100u);
+                if (waitpid(pid,0,WNOHANG) != pid)
+                {
+                    kill(pid,SIGKILL);
+                    while (waitpid(pid,0,0) < 0 && errno == EINTR)
+                    {
+                    }
+                }
+            }
             return status;
         }
     }
@@ -1091,38 +1106,82 @@ static int SparkReleaseManagerRunAgent(int argc,char **argv)
     while (1);
 }
 
+static int SparkReleaseManagerBindTcp(const char *bind_address,uint32_t port)
+{
+    struct addrinfo hints;
+    struct addrinfo *results;
+    struct addrinfo *candidate;
+    char service[32];
+    const char *node;
+    int listen_fd;
+
+    if (port == 0u || port > 65535u)
+    {
+        return -1;
+    }
+    memset(&hints,0,sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_PASSIVE;
+    snprintf(service,sizeof(service),"%u",port);
+    node = (bind_address != 0 && bind_address[0] != '\0') ? bind_address : "0.0.0.0";
+    if (getaddrinfo(node,service,&hints,&results) != 0)
+    {
+        return -1;
+    }
+    listen_fd = -1;
+    for (candidate = results; candidate != 0; candidate = candidate->ai_next)
+    {
+        int one;
+
+        listen_fd = socket(candidate->ai_family,candidate->ai_socktype,candidate->ai_protocol);
+        if (listen_fd < 0)
+        {
+            continue;
+        }
+        one = 1;
+        setsockopt(listen_fd,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one));
+        if (bind(listen_fd,candidate->ai_addr,candidate->ai_addrlen) == 0 && listen(listen_fd,64) == 0)
+        {
+            break;
+        }
+        close(listen_fd);
+        listen_fd = -1;
+    }
+    freeaddrinfo(results);
+    return listen_fd;
+}
+
 static int SparkReleaseManagerServe(const char *release_directory,const char *bind_address,uint32_t port)
 {
     int listen_fd;
-    struct sockaddr_in address;
-    int one;
+    char canonical_root[PATH_MAX];
+    size_t root_len;
 
-    (void)bind_address;
-    listen_fd = socket(AF_INET,SOCK_STREAM,0);
+    if (realpath(release_directory,canonical_root) == 0)
+    {
+        return 1;
+    }
+    root_len = strlen(canonical_root);
+    listen_fd = SparkReleaseManagerBindTcp(bind_address,port);
     if (listen_fd < 0)
     {
         return 1;
     }
-    one = 1;
-    setsockopt(listen_fd,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one));
-    memset(&address,0,sizeof(address));
-    address.sin_family = AF_INET;
-    address.sin_port = htons((uint16_t)port);
-    address.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(listen_fd,(struct sockaddr *)&address,sizeof(address)) != 0 || listen(listen_fd,64) != 0)
-    {
-        close(listen_fd);
-        return 1;
-    }
-    printf("sparkpipe_release_manager serving %s on port %u\n",release_directory,port);
+    printf("sparkpipe_release_manager serving %s on %s:%u\n",
+        canonical_root,
+        (bind_address != 0 && bind_address[0] != '\0') ? bind_address : "0.0.0.0",
+        port);
     while (1)
     {
         int client_fd;
+        struct timeval timeout;
         char request[2048];
         ssize_t bytes_read;
         char method[16];
         char path[1024];
         char local_path[SPARK_RELEASE_MAX_PATH_BYTES];
+        char canonical_file[PATH_MAX];
         FILE *file;
         struct stat file_status;
         char header[256];
@@ -1133,6 +1192,10 @@ static int SparkReleaseManagerServe(const char *release_directory,const char *bi
         {
             continue;
         }
+        timeout.tv_sec = 15;
+        timeout.tv_usec = 0;
+        (void)setsockopt(client_fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
+        (void)setsockopt(client_fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
         bytes_read = recv(client_fd,request,sizeof(request) - 1u,0);
         if (bytes_read <= 0)
         {
@@ -1149,14 +1212,22 @@ static int SparkReleaseManagerServe(const char *release_directory,const char *bi
             close(client_fd);
             continue;
         }
-        if (snprintf(local_path,sizeof(local_path),"%s/%s",release_directory,path + 1u) >= (int)sizeof(local_path))
+        if (snprintf(local_path,sizeof(local_path),"%s/%s",canonical_root,path + 1u) >= (int)sizeof(local_path))
         {
             SparkReleaseManagerWriteAll(client_fd,"HTTP/1.0 414 URI Too Long\r\nConnection: close\r\n\r\n",51u);
             close(client_fd);
             continue;
         }
-        file = fopen(local_path,"rb");
-        if (file == 0 || stat(local_path,&file_status) != 0 || !S_ISREG(file_status.st_mode))
+        if (realpath(local_path,canonical_file) == 0 ||
+            strncmp(canonical_file,canonical_root,root_len) != 0 ||
+            (root_len > 1u && canonical_file[root_len] != '/'))
+        {
+            SparkReleaseManagerWriteAll(client_fd,"HTTP/1.0 404 Not Found\r\nConnection: close\r\n\r\n",45u);
+            close(client_fd);
+            continue;
+        }
+        file = fopen(canonical_file,"rb");
+        if (file == 0 || fstat(fileno(file),&file_status) != 0 || !S_ISREG(file_status.st_mode))
         {
             if (file != 0)
             {
@@ -1167,12 +1238,14 @@ static int SparkReleaseManagerServe(const char *release_directory,const char *bi
             continue;
         }
         snprintf(header,sizeof(header),"HTTP/1.0 200 OK\r\nContent-Length: %llu\r\nConnection: close\r\n\r\n",(unsigned long long)file_status.st_size);
-        SparkReleaseManagerWriteAll(client_fd,header,strlen(header));
-        while ((bytes_read = fread(buffer,1u,sizeof(buffer),file)) > 0)
+        if (SparkReleaseManagerWriteAll(client_fd,header,strlen(header)) == SPARK_STATUS_OK)
         {
-            if (SparkReleaseManagerWriteAll(client_fd,buffer,(size_t)bytes_read) != SPARK_STATUS_OK)
+            while ((bytes_read = (ssize_t)fread(buffer,1u,sizeof(buffer),file)) > 0)
             {
-                break;
+                if (SparkReleaseManagerWriteAll(client_fd,buffer,(size_t)bytes_read) != SPARK_STATUS_OK)
+                {
+                    break;
+                }
             }
         }
         fclose(file);
@@ -1182,6 +1255,7 @@ static int SparkReleaseManagerServe(const char *release_directory,const char *bi
 
 int main(int argc,char **argv)
 {
+    signal(SIGPIPE,SIG_IGN);
     if (argc < 2)
     {
         SparkReleaseManagerPrintUsage();

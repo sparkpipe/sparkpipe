@@ -4,6 +4,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <netdb.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -57,6 +58,18 @@ typedef struct {
     char *body;
     size_t body_len;
 } sp_http_resp_t;
+
+static bool has_ctl_chars(const char *s, bool forbid_space) {
+    if (!s) {
+        return false;
+    }
+    for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; ++p) {
+        if (*p < 0x20u || *p == 0x7fu || (forbid_space && *p == ' ')) {
+            return true;
+        }
+    }
+    return false;
+}
 
 static int parse_http_url(const char *raw, const char *default_path, sp_url_t *out) {
     const char *p = raw;
@@ -142,6 +155,9 @@ static int parse_http_url(const char *raw, const char *default_path, sp_url_t *o
             return -1;
         }
         memcpy(out->path, path_start, path_len + 1);
+    }
+    if (has_ctl_chars(out->host, true) || has_ctl_chars(out->path, true)) {
+        return -1;
     }
     return 0;
 }
@@ -304,6 +320,10 @@ static int http_request(const char *method, const sp_url_t *u, const char *token
     int status_code = 0;
 
     memset(resp, 0, sizeof(*resp));
+    if (has_ctl_chars(u->host, true) || has_ctl_chars(u->path, true) || has_ctl_chars(token, false)) {
+        fprintf(stderr, "sparkpipe_cli: control character rejected in HTTP header field\n");
+        return -1;
+    }
     fd = connect_tcp(u->host, u->port, timeout_sec);
     if (fd < 0) {
         return -1;
@@ -851,6 +871,7 @@ int main(int argc, char **argv) {
     sp_url_t url;
     sp_http_resp_t resp;
 
+    signal(SIGPIPE, SIG_IGN);
     token[0] = '\0';
     if (argc < 2 || strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
         print_usage(argc < 2 ? stderr : stdout);
