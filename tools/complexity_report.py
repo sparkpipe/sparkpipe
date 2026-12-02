@@ -1,27 +1,5 @@
 #!/usr/bin/env python3
-"""Cyclomatic-complexity scan over the production trees (W4 redundancy lane).
-
-Counts CCN per function (lizard-compatible rule: 1 + occurrences of
-if / else-if / case / for / while / catch / && / || / ternary ?) over the
-same function extraction as tools/dup_report.py, and prints every function
-above --threshold (default 25, the house slop gate) plus the distribution
-summary the merge gate cites.
-
-SCOPING (complexity lane, 2026-08-28 — the audit's own recommendation):
-the merge-gate metric is the PRODUCTION scope only. Functions under any
-`*/validation/*` tree (the per-family CUDA validation harnesses —
-deliberately independent control-vs-candidate units per
-docs/CLEANUP_PROGRAM.md) are reported in their own scope with their own
-budget and never inflate the production numbers. The pre-split mixed
-metric averaged 8.01 over 3275 functions with 5-8 of the top-25 being
-validation-harness functions; the honest production-only baseline this
-lane committed is mean 7.90 over 2945 functions (see
-docs/AGENT_LANE_BRIEFS/reports/ccn-2026-08-28.md for the raw movement).
-
-Usage:
-    python3 tools/complexity_report.py               # hotspots > 25 on stdout
-    python3 tools/complexity_report.py --json OUT    # all functions, machine-readable
-"""
+"""Cyclomatic-complexity scan over the production trees."""
 from __future__ import annotations
 
 import argparse
@@ -30,45 +8,111 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dup_report import ROOT, SCAN_ROOTS, EXTENSIONS, extract_functions, strip_code  # noqa: E402
-
+ROOT = Path(__file__).resolve().parents[1]
+SCAN_ROOTS = ("modules", "runtime", "node", "cache", "ring", "include/sparkpipe/family")
+EXTENSIONS = {".c", ".h"}
+WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+NON_FUNCTION_NAMES = {
+    "if", "for", "while", "switch", "return", "sizeof", "typedef",
+    "struct", "enum", "union", "using", "namespace", "operator", "defined",
+}
 DECISION_RE = re.compile(r"\b(?:if|case|for|while|catch)\b|&&|\|\||\?")
 HOTSPOT_THRESHOLD = 25
-
-# The external-audit baseline (mean 7.33) was a production-code baseline;
-# the mixed scan compared it against a number inflated by validation
-# harnesses. The production scope is the honest comparator.
 BASELINE_MEAN = 7.33
 
 
-def is_validation(path_relative: str) -> bool:
-    """True when the file lives under a `validation/` harness tree.
+def strip_code(text: str) -> list[str]:
+    out: list[str] = []
+    in_block = False
+    for raw in text.splitlines():
+        line, i = [], 0
+        while i < len(raw):
+            if in_block:
+                end = raw.find("*/", i)
+                in_block, i = (False, end + 2) if end >= 0 else (True, len(raw))
+            elif raw[i:i + 2] == "/*":
+                in_block, i = True, i + 2
+            elif raw[i:i + 2] == "//":
+                break
+            elif raw[i] in "\"'":
+                q, j = raw[i], i + 1
+                while j < len(raw) and raw[j] != q:
+                    j += 2 if raw[j] == "\\" else 1
+                line.append(f"{q}S{q}")
+                i = j + 1
+            else:
+                line.append(raw[i])
+                i += 1
+        out.append("".join(line))
+    return out
 
-    These are the per-family CUDA validation units (control-vs-candidate
-    doctrine: deliberately independent, never merged, never shared).
-    They are exercised by qualification, not by serving, so they carry
-    their own complexity budget instead of inflating the production
-    merge-gate metric.
-    """
+
+def signature_name(line: str) -> str | None:
+    family = re.search(r"\b(SPARK_FAMILY(?:_CAT)?\([^()]*\))\s*\(", line)
+    if family:
+        return family.group(1)
+    words = WORD_RE.findall(line.split("(")[0])
+    return words[-1] if words else None
+
+
+def extract_functions(path: Path, lines: list[str] | None = None) -> list[tuple[str, int, int]]:
+    if lines is None:
+        lines = strip_code(path.read_text(encoding="utf-8", errors="surrogateescape"))
+    functions, depth, pending, paren, in_sig, start_line = [], 0, [], 0, False, -1
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if depth == 0 and not in_sig:
+            if stripped.startswith(("#", 'extern "C"')) or "(" not in stripped or stripped.startswith(("}", "{", ")")):
+                continue
+            words = WORD_RE.findall(stripped.split("(")[0])
+            if not words or words[-1] in NON_FUNCTION_NAMES:
+                continue
+            in_sig, pending = True, [line]
+            paren = stripped.count("(") - stripped.count(")")
+            if paren <= 0:
+                if "{" in stripped:
+                    start_line, depth = index, stripped.count("{") - stripped.count("}")
+                elif ";" in stripped:
+                    in_sig = False
+        elif depth > 0:
+            pending.append(line)
+            depth += line.count("{") - line.count("}")
+            if depth <= 0:
+                name = signature_name(pending[0]) if pending else None
+                if name and name not in NON_FUNCTION_NAMES:
+                    functions.append((name, start_line, index))
+                pending, in_sig, depth = [], False, 0
+        else:
+            pending.append(line)
+            paren += stripped.count("(") - stripped.count(")")
+            if paren > 0:
+                continue
+            if "{" in stripped:
+                start_line, depth = index, stripped.count("{") - stripped.count("}")
+                if depth <= 0:
+                    name = signature_name(pending[0]) if pending else None
+                    if name and name not in NON_FUNCTION_NAMES:
+                        functions.append((name, start_line, index))
+                    pending, in_sig = [], False
+            elif ";" in stripped or "}" in stripped:
+                pending, in_sig = [], False
+    return functions
+
+
+def is_validation(path_relative: str) -> bool:
     return "validation" in Path(path_relative).parts
 
 
 def function_ccn(path: Path) -> list[dict]:
     rows = []
-    text = path.read_text(encoding="utf-8", errors="surrogateescape")
-    for fn in extract_functions(path):
-        body = "\n".join(strip_code(text)[fn.start:fn.end + 1])
-        decisions = len(DECISION_RE.findall(body))
-        relative = str(path.relative_to(ROOT))
+    stripped = strip_code(path.read_text(encoding="utf-8", errors="surrogateescape"))
+    relative = str(path.relative_to(ROOT))
+    scope = "validation" if is_validation(relative) else "production"
+    for name, start, end in extract_functions(path, stripped):
+        decisions = len(DECISION_RE.findall("\n".join(stripped[start:end + 1])))
         rows.append({
-            "file": relative,
-            "scope": "validation" if is_validation(relative) else "production",
-            "function": fn.name,
-            "start": fn.start + 1,
-            "end": fn.end + 1,
-            "lines": fn.end - fn.start + 1,
-            "ccn": decisions + 1,
+            "file": relative, "scope": scope, "function": name,
+            "start": start + 1, "end": end + 1, "lines": end - start + 1, "ccn": decisions + 1,
         })
     return rows
 

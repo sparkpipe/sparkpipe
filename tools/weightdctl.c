@@ -4,16 +4,22 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static uint64_t file_bytes(const char *path)
 {
     FILE *f = fopen(path, "rb");
+    struct stat st;
     if (f == 0)
         return 0;
-    fseeko(f, 0, SEEK_END);
-    uint64_t n = (uint64_t)ftello(f);
+    if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+    {
+        fclose(f);
+        return 0;
+    }
     fclose(f);
-    return n;
+    return (uint64_t)st.st_size;
 }
 
 int main(int argc, char **argv)

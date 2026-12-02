@@ -540,6 +540,19 @@ static void SpCheckpointDestroy(SpCheckpoint *ckpt)
     memset(ckpt, 0, sizeof(*ckpt));
 }
 
+static bool SpIsSafeName(const char *s)
+{
+    const char *p;
+    if (s == 0 || s[0] == '\0') return false;
+    if (strcmp(s, ".") == 0 || strcmp(s, "..") == 0) return false;
+    if (strstr(s, "..") != 0) return false;
+    for (p = s; *p != '\0'; ++p)
+    {
+        if (*p == '/' || *p == '\\' || (unsigned char)*p < 0x20u) return false;
+    }
+    return true;
+}
+
 static bool SpCheckpointAddShard(SpCheckpoint *ckpt, const char *dir_path, const char *shard_name)
 {
     char full_path[SP_PATH_CAP];
@@ -553,6 +566,11 @@ static bool SpCheckpointAddShard(SpCheckpoint *ckpt, const char *dir_path, const
     int32_t root;
     int32_t key_tok;
 
+    if (!SpIsSafeName(shard_name))
+    {
+        fprintf(stderr, "sparkpipe_pack: unsafe shard name %s\n", shard_name != 0 ? shard_name : "(null)");
+        return false;
+    }
     if (SparkJoinPath(dir_path, shard_name, full_path, (uint32_t)sizeof(full_path)) != SPARK_STATUS_OK)
     {
         fprintf(stderr, "sparkpipe_pack: path too long for shard %s\n", shard_name);
@@ -656,7 +674,7 @@ static bool SpCheckpointAddShard(SpCheckpoint *ckpt, const char *dir_path, const
             if (SparkJsonGetArrayElementCount(&mf->header_doc, offs_tok) != 2u ||
                 SparkJsonGetUInt64(&mf->header_doc, SparkJsonGetArrayElement(&mf->header_doc, offs_tok, 0u), &b_off) != SPARK_STATUS_OK ||
                 SparkJsonGetUInt64(&mf->header_doc, SparkJsonGetArrayElement(&mf->header_doc, offs_tok, 1u), &e_off) != SPARK_STATUS_OK ||
-                b_off > e_off || mf->data_offset + e_off > mf->file_size)
+                b_off > e_off || e_off > (uint64_t)mf->file_size - mf->data_offset)
             {
                 fprintf(stderr, "sparkpipe_pack: out-of-range data_offsets for %s in %s\n", tname, shard_name);
                 free(tname);
@@ -1434,30 +1452,26 @@ static bool SpAppendStr(char **buf, size_t *len, size_t *cap, const char *text)
     return true;
 }
 
+static void SpWriterCleanupPayload(SpRankWriter *w)
+{
+    if (w->payload_fp != 0) { (void)fclose(w->payload_fp); w->payload_fp = 0; }
+    if (w->payload_path[0] != '\0') (void)unlink(w->payload_path);
+}
+
 static bool SpWriterFinalize(SpRankWriter *w, const SpContract *contract, uint32_t tp, SpCodec codec)
 {
     char *json = 0;
-    size_t jlen = 0u;
-    size_t jcap = 0u;
+    size_t jlen = 0u, jcap = 0u, i;
     char tmp[512];
-    size_t i;
-    FILE *out_fp;
-    FILE *in_fp;
-    uint8_t hdr[SP_PACK_HDR_SIZE];
-    uint8_t pad_zeros[SPARK_NAMED_PACK_ALIGNMENT];
-    uint64_t base_pos;
-    uint64_t pad;
-    uint8_t copy_chunk[65536];
+    FILE *out_fp = 0, *in_fp = 0;
+    uint8_t hdr[SP_PACK_HDR_SIZE], pad_zeros[SPARK_NAMED_PACK_ALIGNMENT], copy_chunk[65536];
+    uint64_t base_pos, pad;
     char sha_hex[SPARK_SHA256_HEX_BYTES];
-    char sidecar_path[SP_PATH_CAP + 128u];
-    char sidecar_line[SP_PATH_CAP + 128u];
+    char sidecar_path[SP_PATH_CAP + 128u], sidecar_line[SP_PATH_CAP + 128u];
     const char *base_name;
 
-    if (fflush(w->payload_fp) != 0)
-    {
-        return false;
-    }
-    (void)fclose(w->payload_fp);
+    if (fflush(w->payload_fp) != 0) { SpWriterCleanupPayload(w); return false; }
+    if (fclose(w->payload_fp) != 0) { w->payload_fp = 0; (void)unlink(w->payload_path); return false; }
     w->payload_fp = 0;
 
     snprintf(tmp, sizeof(tmp),
@@ -1466,130 +1480,88 @@ static bool SpWriterFinalize(SpRankWriter *w, const SpContract *contract, uint32
         "\"tensors\":{",
         SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, SPARK_NAMED_PACK_ALIGNMENT, SpCodecName(codec),
         tp, w->rank, contract->hidden_dimension, contract->layer_count, contract->vocabulary_size);
-    if (!SpAppendStr(&json, &jlen, &jcap, tmp))
-    {
-        free(json);
-        return false;
-    }
+    if (!SpAppendStr(&json, &jlen, &jcap, tmp)) goto fail;
     for (i = 0u; i < w->entry_count; ++i)
     {
         const SpOutTensor *e = &w->entries[i];
         char *esc_name = SparkJsonEscapeString(e->name);
         uint32_t d;
-        if (esc_name == 0)
+        if (esc_name == 0) goto fail;
+        if (!SpAppendStr(&json, &jlen, &jcap, i == 0u ? "\"" : ",\"") || !SpAppendStr(&json, &jlen, &jcap, esc_name))
         {
-            free(json);
-            return false;
+            free(esc_name);
+            goto fail;
         }
-        snprintf(tmp, sizeof(tmp), "%s\"%s\":{\"offset\":%llu,\"bytes\":%llu,\"align\":%u,\"kind\":\"%s\",\"shape\":[",
-            i == 0u ? "" : ",", esc_name,
+        free(esc_name);
+        snprintf(tmp, sizeof(tmp), "\":{\"offset\":%llu,\"bytes\":%llu,\"align\":%u,\"kind\":\"%s\",\"shape\":[",
             (unsigned long long)e->offset, (unsigned long long)e->payload_size,
             SPARK_NAMED_PACK_ALIGNMENT, e->kind);
-        free(esc_name);
-        if (!SpAppendStr(&json, &jlen, &jcap, tmp))
-        {
-            free(json);
-            return false;
-        }
+        if (!SpAppendStr(&json, &jlen, &jcap, tmp)) goto fail;
         for (d = 0u; d < e->shape_count; ++d)
         {
             snprintf(tmp, sizeof(tmp), "%s%u", d == 0u ? "" : ",", e->shape[d]);
-            if (!SpAppendStr(&json, &jlen, &jcap, tmp))
-            {
-                free(json);
-                return false;
-            }
+            if (!SpAppendStr(&json, &jlen, &jcap, tmp)) goto fail;
         }
-        if (e->has_global_scale)
-        {
-            snprintf(tmp, sizeof(tmp), "],\"global_scale\":%.9g}", (double)e->global_scale);
-        }
-        else
-        {
-            snprintf(tmp, sizeof(tmp), "]}");
-        }
-        if (!SpAppendStr(&json, &jlen, &jcap, tmp))
-        {
-            free(json);
-            return false;
-        }
+        if (e->has_global_scale) snprintf(tmp, sizeof(tmp), "],\"global_scale\":%.9g}", (double)e->global_scale);
+        else snprintf(tmp, sizeof(tmp), "]}");
+        if (!SpAppendStr(&json, &jlen, &jcap, tmp)) goto fail;
     }
-    if (!SpAppendStr(&json, &jlen, &jcap, "}}"))
-    {
-        free(json);
-        return false;
-    }
+    if (!SpAppendStr(&json, &jlen, &jcap, "}}")) goto fail;
 
     out_fp = fopen(w->final_path, "wb");
-    if (out_fp == 0)
-    {
-        free(json);
-        return false;
-    }
+    if (out_fp == 0) goto fail;
     SpWriteU32Le(hdr, SPARK_NAMED_PACK_MAGIC);
     SpWriteU32Le(hdr + sizeof(uint32_t), SPARK_NAMED_PACK_VERSION);
     SpWriteU64Le(hdr + sizeof(uint64_t), (uint64_t)jlen);
     if (fwrite(hdr, sizeof(uint8_t), sizeof(hdr), out_fp) != sizeof(hdr) ||
-        fwrite(json, sizeof(uint8_t), jlen, out_fp) != jlen)
-    {
-        free(json);
-        (void)fclose(out_fp);
-        return false;
-    }
+        fwrite(json, sizeof(uint8_t), jlen, out_fp) != jlen) goto fail;
     free(json);
+    json = 0;
 
     base_pos = (uint64_t)sizeof(hdr) + (uint64_t)jlen;
     pad = (SPARK_NAMED_PACK_ALIGNMENT - (base_pos % SPARK_NAMED_PACK_ALIGNMENT)) % SPARK_NAMED_PACK_ALIGNMENT;
     if (pad > 0u)
     {
         memset(pad_zeros, 0, sizeof(pad_zeros));
-        if (fwrite(pad_zeros, sizeof(uint8_t), (size_t)pad, out_fp) != (size_t)pad)
-        {
-            (void)fclose(out_fp);
-            return false;
-        }
+        if (fwrite(pad_zeros, sizeof(uint8_t), (size_t)pad, out_fp) != (size_t)pad) goto fail;
     }
 
     in_fp = fopen(w->payload_path, "rb");
-    if (in_fp == 0)
-    {
-        (void)fclose(out_fp);
-        return false;
-    }
+    if (in_fp == 0) goto fail;
     for (;;)
     {
         size_t got = fread(copy_chunk, sizeof(uint8_t), sizeof(copy_chunk), in_fp);
-        if (got > 0u && fwrite(copy_chunk, sizeof(uint8_t), got, out_fp) != got)
-        {
-            (void)fclose(in_fp);
-            (void)fclose(out_fp);
-            return false;
-        }
+        if (got > 0u && fwrite(copy_chunk, sizeof(uint8_t), got, out_fp) != got) goto fail;
         if (got < sizeof(copy_chunk))
         {
+            if (ferror(in_fp)) goto fail;
             break;
         }
     }
     (void)fclose(in_fp);
-    (void)unlink(w->payload_path);
+    in_fp = 0;
     if (fflush(out_fp) != 0 || fsync(fileno(out_fp)) != 0 || fclose(out_fp) != 0)
     {
+        out_fp = 0;
+        (void)unlink(w->payload_path);
         return false;
     }
+    out_fp = 0;
+    (void)unlink(w->payload_path);
 
-    if (SparkSha256File(w->final_path, sha_hex) != SPARK_STATUS_OK)
-    {
-        return false;
-    }
+    if (SparkSha256File(w->final_path, sha_hex) != SPARK_STATUS_OK) return false;
     base_name = strrchr(w->final_path, '/');
     base_name = base_name != 0 ? base_name + 1 : w->final_path;
     snprintf(sidecar_path, sizeof(sidecar_path), "%s.sha256", w->final_path);
     snprintf(sidecar_line, sizeof(sidecar_line), "%s  %s\n", sha_hex, base_name);
-    if (SparkWriteEntireFile(sidecar_path, sidecar_line, strlen(sidecar_line)) != SPARK_STATUS_OK)
-    {
-        return false;
-    }
-    return true;
+    return SparkWriteEntireFile(sidecar_path, sidecar_line, strlen(sidecar_line)) == SPARK_STATUS_OK;
+
+fail:
+    free(json);
+    if (in_fp != 0) (void)fclose(in_fp);
+    if (out_fp != 0) (void)fclose(out_fp);
+    SpWriterCleanupPayload(w);
+    return false;
 }
 
 static bool SpPackTensorSlice(
@@ -1976,6 +1948,11 @@ static int SpCmdPack(int argc, char **argv)
         fprintf(stderr, "usage: sparkpipe_pack pack --contract <json> --source <dir> --out <dir> --tp <N> [--codec <bf16|fp8_e4m3|mxfp8|mxfp4|nvfp4>] [--name <prefix>]\n");
         return 2;
     }
+    if (!SpIsSafeName(pack_name))
+    {
+        fprintf(stderr, "sparkpipe_pack pack: invalid --name %s\n", pack_name);
+        return 2;
+    }
     if (!SpContractLoad(contract_path, &contract))
     {
         return 1;
@@ -2039,14 +2016,28 @@ static int SpCmdPack(int argc, char **argv)
         uint32_t cols = 1u;
         bool is_2d = false;
         SpShardMode mode;
-        size_t expected_bytes;
+        uint64_t width = (uint64_t)SpSrcDtypeWidth(tm->dtype);
+        uint64_t span_bytes = tm->data_end - tm->data_begin;
 
+        if (width == 0u)
+        {
+            fprintf(stderr, "sparkpipe_pack pack: unsupported dtype for tensor %s\n", tm->name);
+            ok = false;
+            break;
+        }
         for (d = 0u; d < tm->ndim; ++d)
         {
+            if (tm->shape[d] > 0u && total_elems > UINT64_MAX / tm->shape[d])
+            {
+                fprintf(stderr, "sparkpipe_pack pack: shape overflow for tensor %s\n", tm->name);
+                ok = false;
+                break;
+            }
             total_elems *= tm->shape[d];
         }
-        expected_bytes = (size_t)total_elems * SpSrcDtypeWidth(tm->dtype);
-        if (expected_bytes != (size_t)(tm->data_end - tm->data_begin))
+        if (!ok) break;
+        if (total_elems > UINT64_MAX / width || total_elems * width != span_bytes ||
+            total_elems > (uint64_t)(SIZE_MAX / sizeof(float)))
         {
             fprintf(stderr, "sparkpipe_pack pack: byte size mismatch for tensor %s\n", tm->name);
             ok = false;
@@ -2054,12 +2045,24 @@ static int SpCmdPack(int argc, char **argv)
         }
         if (tm->ndim == 2u)
         {
+            if (tm->shape[0] > UINT32_MAX || tm->shape[1] > UINT32_MAX)
+            {
+                fprintf(stderr, "sparkpipe_pack pack: 2D shape exceeds u32 for tensor %s\n", tm->name);
+                ok = false;
+                break;
+            }
             rows = (uint32_t)tm->shape[0];
             cols = (uint32_t)tm->shape[1];
             is_2d = true;
         }
         else
         {
+            if (total_elems > UINT32_MAX)
+            {
+                fprintf(stderr, "sparkpipe_pack pack: 1D shape exceeds u32 for tensor %s\n", tm->name);
+                ok = false;
+                break;
+            }
             rows = 1u;
             cols = (uint32_t)total_elems;
             is_2d = false;

@@ -153,10 +153,14 @@ static bool SaReadFile(const char *path, SaBuf *out)
     while (got < size)
     {
         ssize_t n = read(fd, buf + got, size - got);
-        if (n <= 0)
+        if (n < 0)
         {
-            break;
+            if (errno == EINTR) continue;
+            free(buf);
+            (void)close(fd);
+            return false;
         }
+        if (n == 0) break;
         got += (size_t)n;
     }
     (void)close(fd);
@@ -1022,7 +1026,7 @@ static void SaWalkSize(const char *root, const char *rel_dir, SaSizeCounts *coun
         if (rel_dir[0] == '\0') snprintf(child_rel, sizeof(child_rel), "%s", ent->d_name);
         else snprintf(child_rel, sizeof(child_rel), "%s/%s", rel_dir, ent->d_name);
         snprintf(child_full, sizeof(child_full), "%s/%s", root, child_rel);
-        if (stat(child_full, &st) != 0) continue;
+        if (lstat(child_full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode))
         {
             SaWalkSize(root, child_rel, counts);
@@ -1552,6 +1556,29 @@ static void SaPairTableInsert(SaPairBucket **table, size_t *cap, size_t *used, u
     (*table)[idx].count += 1u;
 }
 
+static void SaPrintJsonString(const char *s)
+{
+    const unsigned char *p = (const unsigned char *)(s != 0 ? s : "");
+    putchar('"');
+    for (; *p != '\0'; ++p)
+    {
+        if (*p == '"' || *p == '\\')
+        {
+            putchar('\\');
+            putchar((int)*p);
+        }
+        else if (*p < 0x20u)
+        {
+            printf("\\u%04x", (unsigned)*p);
+        }
+        else
+        {
+            putchar((int)*p);
+        }
+    }
+    putchar('"');
+}
+
 static int SaCmdDup(const char *root, uint32_t min_lines, bool json_mode)
 {
     SaFunc *funcs = 0;
@@ -1738,10 +1765,15 @@ static int SaCmdDup(const char *root, uint32_t min_lines, bool json_mode)
         for (i = 0u; i < hit_count; ++i)
         {
             const SaDupHit *h = &hits[i];
-            printf("%s{\"matched_lines\":%u,\"a\":{\"file\":\"%s\",\"function\":\"%s\",\"lines\":[%u,%u]},\"b\":{\"file\":\"%s\",\"function\":\"%s\",\"lines\":[%u,%u]}}",
-                i == 0u ? "" : ",", h->matched,
-                funcs[h->fn_a].file, funcs[h->fn_a].name, h->a_start, h->a_end,
-                funcs[h->fn_b].file, funcs[h->fn_b].name, h->b_start, h->b_end);
+            printf("%s{\"matched_lines\":%u,\"a\":{\"file\":", i == 0u ? "" : ",", h->matched);
+            SaPrintJsonString(funcs[h->fn_a].file);
+            printf(",\"function\":");
+            SaPrintJsonString(funcs[h->fn_a].name);
+            printf(",\"lines\":[%u,%u]},\"b\":{\"file\":", h->a_start, h->a_end);
+            SaPrintJsonString(funcs[h->fn_b].file);
+            printf(",\"function\":");
+            SaPrintJsonString(funcs[h->fn_b].name);
+            printf(",\"lines\":[%u,%u]}}", h->b_start, h->b_end);
         }
         printf("]}\n");
     }

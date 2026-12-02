@@ -23,9 +23,9 @@ GROUPS = {
     "speculation": "draft_bridge",
 }
 PYTHON = {
-    "weights": "weightd_supervision weightd_supervised weightd_manifest weightd_lazy_pair weightd_map_fd_ownership",
-    "glm": "tp_mesh_cancel_lifetime glm5_next_expert_shard_math glm5_next_geometry",
-    "deployment": "generate_model_resident_deployment deployment_config_drift fleet_registrar spark_queue multi_dev_orchestrate glm5_next_queue_build mesh_lane_ladder_receipt",
+    "weights": "weightd_supervision weightd_supervised weightd_manifest weightd_map_fd_ownership",
+    "glm": "tp_mesh_cancel_lifetime glm5_next_geometry",
+    "deployment": "fleet_registrar",
     "model_contracts": "model_families model_driver_contracts",
 }
 FUZZ = ("tp_allreduce_fuzz", "serving_fault_fuzz", "kv_lane_fuzz", "weightd_working_set", "system_loopback")

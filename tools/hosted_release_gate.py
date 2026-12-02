@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -16,9 +17,9 @@ DEBT_PATH = os.path.join(REPOSITORY, DEBT_RELATIVE)
 DEBT_KINDS = ("needed", "soname", "library-string", "tool-string", "library-file", "tool-file",
               "toolkit-file", "runpath", "pytorch-cuda", "triton")
 PATTERN_CHARACTERS = frozenset("*?[]{}=")
-CUDA_DEVICE_LIBRARY = "libsparkpipe_device_cuda.so"
 NVRM_DEVICE_LIBRARY = "libsparkpipe_device_nvrm.so"
 NVRM_MARKER = b"/dev/nvidiactl"
+DEVICE_SECTIONS = frozenset((".nv_fatbin", "__nv_relfatbin", ".nvFatBinSegment"))
 
 
 def load_audit():
@@ -137,13 +138,42 @@ def directory_files(source):
         fail(f"{source} holds no files")
     return sorted(files)
 
+def elf_section_names(path):
+    try:
+        with open(path, "rb") as s:
+            ident, hdr = s.read(16), s.read(48)
+            if len(ident) < 16 or len(hdr) < 48 or ident[:4] != b"\x7fELF" or ident[4] != 2:
+                return None
+            e = "<" if ident[5] == 1 else ">"
+            shoff = struct.unpack(e + "Q", hdr[24:32])[0]
+            shent, shnum, shstrndx = struct.unpack(e + "HHH", hdr[42:48])
+            if not shoff or not shnum or shstrndx >= shnum or shent < 64:
+                return []
+            s.seek(shoff + shstrndx * shent)
+            shstr = s.read(shent)
+            if len(shstr) < 40:
+                return None
+            str_off, str_sz = struct.unpack(e + "QQ", shstr[24:40])
+            s.seek(str_off)
+            strings = s.read(str_sz)
+            s.seek(shoff)
+            table = s.read(shnum * shent)
+            if len(table) < shnum * shent:
+                return None
+            names = []
+            for i in range(shnum):
+                off = struct.unpack(e + "I", table[i * shent:i * shent + 4])[0]
+                if off < len(strings):
+                    end = strings.find(b"\0", off)
+                    names.append((strings[off:] if end < 0 else strings[off:end]).decode("utf-8", "replace"))
+            return names
+    except OSError:
+        return None
+
+
 def nvcc_module_empty(module):
-    if not os.path.isfile(module): return False
-    if HERE not in sys.path: sys.path.insert(0, HERE)
-    import staged_kernels_audit as ska; names = ska.section_names(module)
-    if names is not None and not any(n in ska.DEVICE_SECTIONS for n in names): return True
-    cu = shutil.which("cuobjdump"); r = subprocess.run([cu, "-res-usage", module], capture_output=True, text=True) if cu else None
-    return r is not None and ((r.returncode == 0 and "Fatbin elf code:" in r.stdout and not any(l.lstrip().startswith("Function ") for l in r.stdout.splitlines())) or (r.returncode != 0 and "does not contain device code" in r.stderr))
+    names = elf_section_names(module) if os.path.isfile(module) else None
+    return names is not None and not any(n in DEVICE_SECTIONS for n in names)
 
 def staged_files(source):
     if not exact_path(source): fail(f"{source!r} is not an exact path relative to the repository")
@@ -191,7 +221,7 @@ def file_flavour(path):
         except audit.ElfError:
             return None
         names = set(needed) | {soname}
-        if CUDA_DEVICE_LIBRARY in names or any(audit.forbidden_library(name) for name in names):
+        if any(audit.forbidden_library(name) for name in names):
             return "cuda"
         if NVRM_DEVICE_LIBRARY in names:
             return "nvrm"
