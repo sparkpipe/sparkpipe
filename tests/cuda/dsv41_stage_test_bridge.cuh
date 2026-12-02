@@ -2,6 +2,7 @@
 
 #include "model-families/dsv41_flash/source/dsv41_flash_stage.h"
 #include "tests/cuda/dsv41_test_bridge.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 using D41Ratio2Kv = LmKvGeometry<D41_SLOT_BYTES, D41_RATIO2_PAGE_SLOTS, true>;
 using D41Ratio1Kv = LmKvGeometry<D41_SLOT_BYTES, D41_RATIO1_PAGE_SLOTS, true>;

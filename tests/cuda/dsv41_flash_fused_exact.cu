@@ -7,6 +7,7 @@
 
 #include "sparkpipe/spark_dsv41_flash_stage_model.h"
 #include "tests/cuda/dsv41_stage_test_bridge.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define FUSED_REQUIRE(condition) do { if ( !(condition) ) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #condition); exit(1); } } while ( 0 )
 #define FUSED_CUDA(call) FUSED_REQUIRE((call) == cudaSuccess)

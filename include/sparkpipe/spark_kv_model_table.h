@@ -14,8 +14,7 @@ extern "C" {
 #define SPARK_KV_MODEL_TABLE_ABI_VERSION 2u
 #define SPARK_KV_MODEL_TABLE_BYTES ((uint32_t)sizeof(SparkKvModelTable))
 
-typedef struct SparkKvModelTable
-{
+typedef struct SparkKvModelTable {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     SparkKvCacheCapacityRequest capacity_request;
@@ -32,10 +31,7 @@ typedef struct SparkKvModelTable
 
 SparkStatus SparkKvModelTableValidate(const SparkKvModelTable *table);
 
-SparkStatus SparkKvBackendInitialize(
-    const SparkKvModelTable *table,
-    SparkKvCacheArena *arena,
-    SparkKvPageCache *page_cache,
+SparkStatus SparkKvBackendInitialize(const SparkKvModelTable *table, SparkKvCacheArena *arena, SparkKvPageCache *page_cache,
     SparkKvPageStore *page_store);
 
 #ifdef __cplusplus

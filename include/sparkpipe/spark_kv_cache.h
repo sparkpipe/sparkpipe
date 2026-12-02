@@ -53,15 +53,8 @@ extern "C" {
     ((uint32_t)sizeof(SparkKvCacheCapacityRequest))
 #define SPARK_KV_CACHE_CAPACITY_ESTIMATE_DESCRIPTOR_BYTES \
     ((uint32_t)sizeof(SparkKvCacheCapacityEstimate))
-#define SPARK_KV_JIT_STAGE_BUDGET_ABI_VERSION 3u
-#define SPARK_KV_JIT_STAGE_BUDGET_REQUEST_DESCRIPTOR_BYTES \
-    ((uint32_t)sizeof(SparkKvJitStageBudgetRequest))
-#define SPARK_KV_JIT_STAGE_BUDGET_DESCRIPTOR_BYTES \
-    ((uint32_t)sizeof(SparkKvJitStageBudget))
-#define SPARK_KV_JIT_DEFAULT_RECORD_ALIGNMENT 4096u
 
-typedef struct SparkKvCacheCapacityRequest
-{
+typedef struct SparkKvCacheCapacityRequest {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t layout;
@@ -81,8 +74,7 @@ typedef struct SparkKvCacheCapacityRequest
     uint64_t cache_bytes_per_rank;
 } SparkKvCacheCapacityRequest;
 
-typedef struct SparkKvCacheCapacityEstimate
-{
+typedef struct SparkKvCacheCapacityEstimate {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t layout;
@@ -98,58 +90,6 @@ typedef struct SparkKvCacheCapacityEstimate
     uint64_t bytes_per_context_per_rank;
     uint64_t unused_cache_bytes_per_rank;
 } SparkKvCacheCapacityEstimate;
-
-typedef struct SparkKvJitStageBudgetRequest
-{
-    uint32_t abi_version;
-    uint32_t descriptor_bytes;
-    uint32_t first_layer_index;
-    uint32_t layer_count;
-    uint32_t physical_pool_token_capacity;
-    uint32_t backing_block_capacity;
-    uint32_t active_sequence_count;
-    uint32_t backing_request_count;
-    uint32_t selected_token_count;
-    uint32_t include_auxiliary_layer;
-    uint32_t block_token_count;
-    uint32_t record_alignment_bytes;
-    uint32_t attention_cache_layout;
-    uint32_t fp8_scale_block_size;
-    uint32_t head_count;
-    uint32_t query_key_head_dimension;
-    uint32_t value_head_dimension;
-    uint32_t compressed_dimension;
-    uint32_t position_dimension;
-    uint32_t bytes_per_scalar;
-    uint32_t index_key_layer_count;
-    uint32_t index_key_dimension;
-    uint32_t index_key_bytes_per_scalar;
-} SparkKvJitStageBudgetRequest;
-
-typedef struct SparkKvJitStageBudget
-{
-    uint32_t abi_version;
-    uint32_t descriptor_bytes;
-    uint32_t first_layer_index;
-    uint32_t layer_count;
-    uint32_t local_index_key_layer_count;
-    uint32_t include_auxiliary_layer;
-    uint32_t logical_block_capacity;
-    uint32_t backing_block_capacity;
-    uint32_t maximum_average_active_context_tokens;
-    uint32_t maximum_average_backing_context_tokens;
-    uint64_t attention_bytes_per_token;
-    uint64_t index_key_bytes_per_token;
-    uint64_t auxiliary_bytes_per_token;
-    uint64_t resident_bytes_per_token;
-    uint64_t resident_summary_bytes;
-    uint64_t resident_pool_bytes;
-    uint64_t nvme_payload_bytes_per_block;
-    uint64_t nvme_record_bytes;
-    uint64_t nvme_capacity_bytes;
-    uint64_t selected_working_set_bytes;
-} SparkKvJitStageBudget;
-
 
 #define SPARK_KV_CACHE_PREFETCH_SOURCE_BLOCK_DESCRIPTOR_BYTES \
     ((uint32_t)sizeof(SparkKvCachePrefetchSourceBlock))
@@ -191,9 +131,7 @@ typedef struct SparkKvJitStageBudget
      SPARK_KV_CACHE_PREFETCH_BACKEND_FLAG_POSIX_FD_SOURCE | \
      SPARK_KV_CACHE_PREFETCH_BACKEND_DEFAULT_COPY_FLAGS)
 
-
-typedef struct SparkKvCachePrefetchSourceBlock
-{
+typedef struct SparkKvCachePrefetchSourceBlock {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t logical_block_index;
@@ -208,8 +146,7 @@ typedef struct SparkKvCachePrefetchSourceBlock
     uint64_t content_hash;
 } SparkKvCachePrefetchSourceBlock;
 
-typedef struct SparkKvCachePrefetchBlock
-{
+typedef struct SparkKvCachePrefetchBlock {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t lane_index;
@@ -228,8 +165,7 @@ typedef struct SparkKvCachePrefetchBlock
     uintptr_t value_device_address;
 } SparkKvCachePrefetchBlock;
 
-typedef struct SparkKvCachePrefetchPlan
-{
+typedef struct SparkKvCachePrefetchPlan {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t lane_count;
@@ -244,16 +180,14 @@ typedef struct SparkKvCachePrefetchPlan
         SPARK_KV_CACHE_PREFETCH_BLOCK_CAPACITY];
 } SparkKvCachePrefetchPlan;
 
-typedef struct SparkKvCachePrefetchCursor
-{
+typedef struct SparkKvCachePrefetchCursor {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t logical_block_count;
     uint32_t next_logical_block_index;
 } SparkKvCachePrefetchCursor;
 
-typedef struct SparkKvCachePrefetchBackendSourceEntry
-{
+typedef struct SparkKvCachePrefetchBackendSourceEntry {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t logical_block_index;
@@ -267,8 +201,7 @@ typedef struct SparkKvCachePrefetchBackendSourceEntry
     const void *value_source_address;
 } SparkKvCachePrefetchBackendSourceEntry;
 
-typedef struct SparkKvCacheAsyncPrefetchBackendConfiguration
-{
+typedef struct SparkKvCacheAsyncPrefetchBackendConfiguration {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t flags;
@@ -288,8 +221,7 @@ typedef struct SparkKvCacheAsyncPrefetchBackendConfiguration
     int32_t value_file_descriptor;
 } SparkKvCacheAsyncPrefetchBackendConfiguration;
 
-typedef struct SparkKvCacheAsyncPrefetchRequest
-{
+typedef struct SparkKvCacheAsyncPrefetchRequest {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t active;
@@ -300,8 +232,7 @@ typedef struct SparkKvCacheAsyncPrefetchRequest
     SparkKvCachePrefetchPlan prefetch_plan;
 } SparkKvCacheAsyncPrefetchRequest;
 
-typedef struct SparkKvCacheAsyncPrefetchBackend
-{
+typedef struct SparkKvCacheAsyncPrefetchBackend {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t flags;
@@ -329,8 +260,7 @@ typedef struct SparkKvCacheAsyncPrefetchBackend
         SPARK_KV_CACHE_PREFETCH_BACKEND_INFLIGHT_CAPACITY];
 } SparkKvCacheAsyncPrefetchBackend;
 
-typedef struct SparkKvCacheBlock
-{
+typedef struct SparkKvCacheBlock {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t flags;
@@ -350,18 +280,11 @@ typedef struct SparkKvCacheBlock
     uint64_t keep_deadline_ns;
 } SparkKvCacheBlock;
 
-typedef SparkStatus (*SparkKvCacheEvictFunction)(
-    void *context,
-    uint32_t logical_block_index,
-    uint32_t resident_slot_index,
-    uint64_t generation,
-    uintptr_t key_device_address,
-    uint64_t key_bytes,
-    uintptr_t value_device_address,
+typedef SparkStatus (*SparkKvCacheEvictFunction)(void *context, uint32_t logical_block_index, uint32_t resident_slot_index,
+    uint64_t generation, uintptr_t key_device_address, uint64_t key_bytes, uintptr_t value_device_address,
     uint64_t value_bytes);
 
-typedef struct SparkKvCacheConfiguration
-{
+typedef struct SparkKvCacheConfiguration {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t logical_block_count;
@@ -381,8 +304,7 @@ typedef struct SparkKvCacheConfiguration
     void *evict_context;
 } SparkKvCacheConfiguration;
 
-typedef struct SparkKvCacheBlockView
-{
+typedef struct SparkKvCacheBlockView {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t logical_block_index;
@@ -400,8 +322,7 @@ typedef struct SparkKvCacheBlockView
     uintptr_t value_device_address;
 } SparkKvCacheBlockView;
 
-typedef struct SparkKvBlockTableView
-{
+typedef struct SparkKvBlockTableView {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t block_token_count;
@@ -416,8 +337,7 @@ typedef struct SparkKvBlockTableView
     const uint32_t *host_lane_logical_block_counts;
 } SparkKvBlockTableView;
 
-typedef struct SparkKvCacheArena
-{
+typedef struct SparkKvCacheArena {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     uint32_t logical_block_count;
@@ -458,203 +378,107 @@ typedef struct SparkKvCacheArena
     uint32_t shared_block_count;
 } SparkKvCacheArena;
 
-SparkStatus SparkKvCacheEstimateCapacity(
-    const SparkKvCacheCapacityRequest *request,
+SparkStatus SparkKvCacheEstimateCapacity(const SparkKvCacheCapacityRequest *request,
     SparkKvCacheCapacityEstimate *estimate);
 
-uint32_t SparkKvCacheIndexSourceLayer(uint32_t layer_index);
+SparkStatus SparkKvCacheArenaInitialize(SparkKvCacheArena *arena, const SparkKvCacheConfiguration *configuration);
 
-SparkStatus SparkKvCacheCalculateJitStageBudget(
-    const SparkKvJitStageBudgetRequest *request,
-    SparkKvJitStageBudget *budget);
+SparkStatus SparkKvCacheArenaReserveUnassignedResidentBlocks(SparkKvCacheArena *arena, uint32_t block_count);
+SparkStatus SparkKvCacheArenaConsumeUnassignedResidentBlocks(SparkKvCacheArena *arena, uint32_t block_count);
+SparkStatus SparkKvCacheArenaReleaseUnassignedResidentBlocks(SparkKvCacheArena *arena, uint32_t block_count);
+uint32_t SparkKvCacheArenaUnassignedResidentBlockCount(const SparkKvCacheArena *arena);
 
-SparkStatus SparkKvCacheArenaInitialize(
-    SparkKvCacheArena *arena,
-    const SparkKvCacheConfiguration *configuration);
+SparkStatus SparkKvCacheArenaAcquireBlock(SparkKvCacheArena *arena, uint32_t *logical_block_index_out);
 
-SparkStatus SparkKvCacheArenaReserveUnassignedResidentBlocks(
-    SparkKvCacheArena *arena,
-    uint32_t block_count);
-SparkStatus SparkKvCacheArenaConsumeUnassignedResidentBlocks(
-    SparkKvCacheArena *arena,
-    uint32_t block_count);
-SparkStatus SparkKvCacheArenaReleaseUnassignedResidentBlocks(
-    SparkKvCacheArena *arena,
-    uint32_t block_count);
-uint32_t SparkKvCacheArenaUnassignedResidentBlockCount(
-    const SparkKvCacheArena *arena);
+SparkStatus SparkKvCacheArenaRecycleBlock(SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaAcquireBlock(
-    SparkKvCacheArena *arena,
-    uint32_t *logical_block_index_out);
+SparkStatus SparkKvCacheArenaRetainBlock(SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaRecycleBlock(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+SparkStatus SparkKvCacheArenaReleaseBlockReference(SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaRetainBlock(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+SparkStatus SparkKvCacheArenaPinResidentBlock(SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaReleaseBlockReference(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+SparkStatus SparkKvCacheArenaUnpinResidentBlock(SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaPinResidentBlock(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+SparkStatus SparkKvCacheArenaMarkBlockDirty(SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaUnpinResidentBlock(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+SparkStatus SparkKvCacheArenaMarkBlockResident(SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaMarkBlockDirty(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+SparkStatus SparkKvCacheArenaAdoptResidentSlot(SparkKvCacheArena *arena,
+    uint32_t logical_block_index, uint32_t resident_slot_index);
 
-SparkStatus SparkKvCacheArenaMarkBlockResident(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+SparkStatus SparkKvCacheArenaParkResidentBlock(SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaAdoptResidentSlot(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index,
-    uint32_t resident_slot_index);
+SparkStatus SparkKvCacheArenaMarkParkedBlockResident(SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaParkResidentBlock(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+uint32_t SparkKvCacheArenaBlockIsParkable(const SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaMarkParkedBlockResident(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+SparkStatus SparkKvCacheArenaSetSharedWindow(SparkKvCacheArena *arena,
+    uint32_t shared_page_base, uint32_t shared_page_count);
 
-uint32_t SparkKvCacheArenaBlockIsParkable(
-    const SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+SparkStatus SparkKvCacheArenaAdoptSharedBlock(SparkKvCacheArena *arena,
+    uint32_t window_slot, uint32_t *logical_block_index_out);
 
-SparkStatus SparkKvCacheArenaSetSharedWindow(
-    SparkKvCacheArena *arena,
-    uint32_t shared_page_base,
-    uint32_t shared_page_count);
+SparkStatus SparkKvCacheArenaFreeBlock(SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaAdoptSharedBlock(
-    SparkKvCacheArena *arena,
-    uint32_t window_slot,
-    uint32_t *logical_block_index_out);
+SparkStatus SparkKvCacheArenaMarkBlockNonResident(SparkKvCacheArena *arena, uint32_t logical_block_index);
 
-SparkStatus SparkKvCacheArenaFreeBlock(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+SparkStatus SparkKvCacheArenaBuildPrefetchPlan(SparkKvCacheArena *arena,
+    const uint32_t *logical_block_indices, uint32_t logical_block_count,
+    uint32_t lane_count, SparkKvCachePrefetchPlan *prefetch_plan);
 
+SparkStatus SparkKvCachePrefetchCursorInitialize(SparkKvCachePrefetchCursor *cursor, uint32_t logical_block_count);
 
-SparkStatus SparkKvCacheArenaMarkBlockNonResident(
-    SparkKvCacheArena *arena,
-    uint32_t logical_block_index);
+SparkStatus SparkKvCacheArenaBuildNextPrefetchPlan(SparkKvCacheArena *arena,
+    const uint32_t *logical_block_indices, uint32_t lane_count,
+    SparkKvCachePrefetchCursor *cursor, SparkKvCachePrefetchPlan *prefetch_plan);
 
-SparkStatus SparkKvCacheArenaBuildPrefetchPlan(
-    SparkKvCacheArena *arena,
-    const uint32_t *logical_block_indices,
-    uint32_t logical_block_count,
-    uint32_t lane_count,
-    SparkKvCachePrefetchPlan *prefetch_plan);
+SparkStatus SparkKvCacheArenaBuildPrefetchPlanFromSourceBlocks(SparkKvCacheArena *arena,
+    const SparkKvCachePrefetchSourceBlock *source_blocks, uint32_t source_block_count,
+    uint32_t lane_count, SparkKvCachePrefetchPlan *prefetch_plan);
 
-SparkStatus SparkKvCachePrefetchCursorInitialize(
-    SparkKvCachePrefetchCursor *cursor,
-    uint32_t logical_block_count);
-
-SparkStatus SparkKvCacheArenaBuildNextPrefetchPlan(
-    SparkKvCacheArena *arena,
-    const uint32_t *logical_block_indices,
-    uint32_t lane_count,
-    SparkKvCachePrefetchCursor *cursor,
-    SparkKvCachePrefetchPlan *prefetch_plan);
-
-SparkStatus SparkKvCacheArenaBuildPrefetchPlanFromSourceBlocks(
-    SparkKvCacheArena *arena,
-    const SparkKvCachePrefetchSourceBlock *source_blocks,
-    uint32_t source_block_count,
-    uint32_t lane_count,
-    SparkKvCachePrefetchPlan *prefetch_plan);
-
-SparkStatus SparkKvCacheArenaMarkPrefetchPlanResident(
-    SparkKvCacheArena *arena,
+SparkStatus SparkKvCacheArenaMarkPrefetchPlanResident(SparkKvCacheArena *arena,
     const SparkKvCachePrefetchPlan *prefetch_plan);
 
-SparkStatus SparkKvCacheArenaMarkPrefetchPlanResidentWithProtectedBlocks(
-    SparkKvCacheArena *arena,
-    const SparkKvCachePrefetchPlan *prefetch_plan,
-    const uint32_t *protected_logical_block_indices,
+SparkStatus SparkKvCacheArenaMarkPrefetchPlanResidentWithProtectedBlocks(SparkKvCacheArena *arena,
+    const SparkKvCachePrefetchPlan *prefetch_plan, const uint32_t *protected_logical_block_indices,
     uint32_t protected_logical_block_count);
 
-SparkStatus SparkKvCacheArenaCancelPrefetchPlan(
-    SparkKvCacheArena *arena,
-    const SparkKvCachePrefetchPlan *prefetch_plan);
+SparkStatus SparkKvCacheArenaCancelPrefetchPlan(SparkKvCacheArena *arena, const SparkKvCachePrefetchPlan *prefetch_plan);
 
-SparkStatus SparkKvCacheArenaTrimResidentBlocks(
-    SparkKvCacheArena *arena,
-    const uint32_t *protected_logical_block_indices,
-    uint32_t protected_logical_block_count,
-    uint32_t target_resident_block_count,
-    uint32_t *evicted_block_count_out);
+SparkStatus SparkKvCacheArenaTrimResidentBlocks(SparkKvCacheArena *arena,
+    const uint32_t *protected_logical_block_indices, uint32_t protected_logical_block_count,
+    uint32_t target_resident_block_count, uint32_t *evicted_block_count_out);
 
-SparkStatus SparkKvCacheArenaEvictResidentBlocksToLimit(
-    SparkKvCacheArena *arena,
-    uint32_t max_resident_block_count,
-    const uint32_t *protected_logical_block_indices,
-    uint32_t protected_logical_block_count,
-    uint32_t *evicted_block_count_out);
+SparkStatus SparkKvCacheArenaResolveBlock(const SparkKvCacheArena *arena,
+    uint32_t logical_block_index, SparkKvCacheBlockView *block_view);
 
-SparkStatus SparkKvCacheArenaResolveBlock(
-    const SparkKvCacheArena *arena,
-    uint32_t logical_block_index,
-    SparkKvCacheBlockView *block_view);
+SparkStatus SparkKvCacheArenaPinResidentTable(SparkKvCacheArena *arena,
+    const uint32_t *logical_block_indices, uint32_t block_count, uint32_t *resident_slot_indices);
+SparkStatus SparkKvCacheArenaUnpinResidentTable(SparkKvCacheArena *arena,
+    const uint32_t *logical_block_indices, uint32_t block_count);
 
-SparkStatus SparkKvCacheArenaPinResidentTable(
-    SparkKvCacheArena *arena,
-    const uint32_t *logical_block_indices,
-    uint32_t block_count,
-    uint32_t *resident_slot_indices);
-SparkStatus SparkKvCacheArenaUnpinResidentTable(
-    SparkKvCacheArena *arena,
-    const uint32_t *logical_block_indices,
-    uint32_t block_count);
-
-SparkStatus SparkKvCacheAsyncPrefetchBackendInitialize(
-    SparkKvCacheAsyncPrefetchBackend *backend,
+SparkStatus SparkKvCacheAsyncPrefetchBackendInitialize(SparkKvCacheAsyncPrefetchBackend *backend,
     const SparkKvCacheAsyncPrefetchBackendConfiguration *configuration);
 
-SparkStatus SparkKvCacheAsyncPrefetchBackendStart(
-    void *context,
-    uint64_t prefetch_id,
-    const SparkKvCachePrefetchPlan *prefetch_plan);
+SparkStatus SparkKvCacheAsyncPrefetchBackendStart(void *context,
+    uint64_t prefetch_id, const SparkKvCachePrefetchPlan *prefetch_plan);
 
-SparkStatus SparkKvCacheAsyncPrefetchBackendPoll(
-    void *context,
-    uint64_t prefetch_id,
-    const SparkKvCachePrefetchPlan *prefetch_plan);
+SparkStatus SparkKvCacheAsyncPrefetchBackendPoll(void *context,
+    uint64_t prefetch_id, const SparkKvCachePrefetchPlan *prefetch_plan);
 
-SparkStatus SparkKvCacheAsyncPrefetchBackendSubmitSynchronous(
-    void *context,
-    const SparkKvCachePrefetchPlan *prefetch_plan);
-
-SparkStatus SparkKvCacheArenaReset(
-    SparkKvCacheArena *arena);
+SparkStatus SparkKvCacheArenaReset(SparkKvCacheArena *arena);
 
 #ifdef __cplusplus
 }
 #endif
 
-
 static inline uint32_t SparkKvProtectedBlockListContainsBlock(const uint32_t *protected_logical_block_indices, uint32_t protected_logical_block_count, uint32_t logical_block_index)
 {
 	uint32_t protected_block_index;
-	if ( protected_logical_block_count != 0u && protected_logical_block_indices == 0 )
-		return 0u;
-	for (protected_block_index = 0u; protected_block_index < protected_logical_block_count; ++protected_block_index)
-	{
-		if ( protected_logical_block_indices[protected_block_index] == logical_block_index )
-			return 1u;
+	if ( protected_logical_block_count != 0u && protected_logical_block_indices == 0 ) return 0u;
+	for (protected_block_index = 0u; protected_block_index < protected_logical_block_count; ++protected_block_index) {
+		if ( protected_logical_block_indices[protected_block_index] == logical_block_index ) return 1u;
 	}
 	return 0u;
 }

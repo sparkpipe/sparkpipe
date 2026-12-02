@@ -61,7 +61,7 @@ int main(void)
 }
 '''
     if args.cuda:
-        prefix = '#include <cuda_runtime.h>\n#include "inference/kernels/norm.cuh"\n'
+        prefix = '#include <cuda_runtime.h>\n#include "inference/kernels/norm.h"\n#include "tests/cuda/legacy_cpp_shims.cuh"\n'
         source_text = prefix + body.replace('STORAGE', '__device__ __managed__').replace(
             'LAUNCH',
             'assert(LmClampedUpGate(3u, 0, input, output + 1, 49u, 10.0f) == SPARK_GPU_SUCCESS); assert(cudaDeviceSynchronize() == cudaSuccess);',
@@ -74,7 +74,8 @@ int main(void)
             '#include "inference/kernels/mma.cuh"\n'
             '#undef LM_WARP_LANES\n'
             '#define LM_WARP_LANES LM_HOST_WARP_LANES\n'
-            '#include "inference/kernels/norm.cuh"\n'
+            '#include "inference/kernels/norm.h"\n'
+            '#include "tests/cuda/legacy_cpp_shims.cuh"\n'
             'LmHostDim3 blockIdx,threadIdx,blockDim,gridDim;\n'
             'float lm_norm_shared[4104];\n'
         )
@@ -82,7 +83,7 @@ int main(void)
             'LAUNCH',
             'LmClampedUpGate(3u, 0, input, output + 1, 49u, 10.0f);',
         )
-        compiler = [host_cuda_cxx(), '-std=c++17', '-I' + str(ROOT / 'tests/host_cuda/shim'), '-I' + str(ROOT), '-I' + str(ROOT / 'tests/host_cuda')]
+        compiler = [host_cuda_cxx(), '-std=c++17', '-I' + str(ROOT / 'tests/host_cuda/shim'), '-I' + str(ROOT), '-I' + str(ROOT / 'include'), '-I' + str(ROOT / 'tests/host_cuda')]
     with tempfile.TemporaryDirectory() as directory:
         source = pathlib.Path(directory) / ('probe.cu' if args.cuda else 'probe.cpp')
         binary = pathlib.Path(directory) / 'probe'

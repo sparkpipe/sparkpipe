@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <vector>
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/kernel_math.cuh"
+#include "inference/kernels/kernel_math.h"
 #include "sparkpipe/spark_gpu.h"
 
 enum NormSkl2Id
@@ -57,6 +57,7 @@ enum NormSkl2Id
 	NORMSKL2_lm_stream_mean_rows_pdl = 45,
 	NORMSKL2_COUNT = 46
 };
+#define LM_HAS_NORMSKL2 1
 
 template<bool Dependent = true, class Weight>
 static inline SparkGpuError LmNormSkl2Launch(uint32_t id, dim3 grid, uint32_t block, uint32_t shared, SparkGpuStream stream,

@@ -103,7 +103,8 @@ def present(pid, start):
 
 
 def is_residentd(pid):
-    return exe_of(pid).endswith("/" + RESIDENTD)
+    exe = exe_of(pid)
+    return exe.endswith("/" + RESIDENTD) or exe.endswith("/test_" + RESIDENTD)
 
 
 def reap(pid):

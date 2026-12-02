@@ -21,18 +21,15 @@ SparkStatus SparkPackWindowInitialize(SparkPackWindow *window, const SparkPackWi
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(window,0,sizeof(*window));
 	window->config = *config;
-	for (buffer=0u; buffer<config->dense_buffers; buffer++)
-	{
+	for (buffer=0u; buffer<config->dense_buffers; buffer++) {
 		window->dense_base[buffer] = cursor;
 		cursor += (uint64_t)config->ranks * config->dense_capacity;
 	}
-	for (slot=0u; slot<config->expert_slots; slot++)
-	{
+	for (slot=0u; slot<config->expert_slots; slot++) {
 		window->expert_slot[slot] = cursor;
 		cursor += config->expert_capacity;
 	}
-	for (stage=0u; stage<SPARK_PACK_WINDOW_STAGES; stage++)
-	{
+	for (stage=0u; stage<SPARK_PACK_WINDOW_STAGES; stage++) {
 		window->stage_own[stage] = cursor;
 		cursor += config->expert_capacity;
 		window->stage_partner[stage] = cursor;
@@ -70,17 +67,14 @@ SparkStatus SparkPackWindowDense(SparkPackWindow *window, const SparkPackWindowL
 		bytes == 0u || bytes > window->config.dense_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	own = window->dense_base[buffer] + (uint64_t)window->config.rank * bytes;
-	for (range=0u; range<layer->dense_count; range++)
-	{
+	for (range=0u; range<layer->dense_count; range++) {
 		status = window->config.read_own(window->config.own_context,layer->dense[range].offset,layer->dense[range].bytes,
 			window->config.region + own + placed);
-		if ( status != SPARK_STATUS_OK )
-			SPARK_RETURN(status);
+		if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 		placed += layer->dense[range].bytes;
 	}
 	status = SparkWeightStreamBroadcast(window->config.stream,own,bytes,window->dense_base[buffer],tag);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	for (rank=0u; rank<window->config.ranks; rank++)
 		rank_base[rank] = window->config.region + window->dense_base[buffer] + (uint64_t)rank * bytes;
 	return SPARK_STATUS_OK;
@@ -96,14 +90,12 @@ SparkStatus SparkPackWindowExpertStep(SparkPackWindow *window, const SparkPackWi
 		layer->experts.bytes > window->config.expert_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	half = layer->experts.bytes / 2u;
-	if ( window->staged == 0u || window->staged_layer_offset != layer->experts.offset )
-	{
+	if ( window->staged == 0u || window->staged_layer_offset != layer->experts.offset ) {
 		status = window->config.read_own(window->config.own_context,layer->experts.offset,half,window->config.region + window->own_staging);
 		if ( status == SPARK_STATUS_OK )
 			status = window->config.read_partner(window->config.partner_context,layer->experts.offset + half,half,
 				window->config.region + window->partner_staging + half);
-		if ( status != SPARK_STATUS_OK )
-		{
+		if ( status != SPARK_STATUS_OK ) {
 			window->staged = 0u;
 			SPARK_RETURN(status);
 		}
@@ -112,12 +104,10 @@ SparkStatus SparkPackWindowExpertStep(SparkPackWindow *window, const SparkPackWi
 	}
 	slot = window->expert_slot[slot_index];
 	status = SparkWeightStreamRotate(window->config.stream,step,window->own_staging,window->partner_staging,layer->experts.bytes,slot,window->partner_staging,tag,&arrived);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	window->last_rotation = arrived;
 	*source = arrived.source;
-	if ( arrived.source == window->config.rank )
-	{
+	if ( arrived.source == window->config.rank ) {
 		*block = 0;
 		return SPARK_STATUS_OK;
 	}

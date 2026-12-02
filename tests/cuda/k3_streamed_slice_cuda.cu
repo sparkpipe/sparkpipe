@@ -10,6 +10,7 @@
 #include "tests/cuda/k3_test_bridge.cuh"
 #include "tests/cuda/node_collective_emulation.cuh"
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define SL_SHARDS 16u
 #define SL_ROWS 256u

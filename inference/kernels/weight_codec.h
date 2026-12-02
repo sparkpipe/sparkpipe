@@ -63,32 +63,3 @@ static inline LmScaleTensor LmWeightCodecScaleTensorC(
 	}
 	return LmScaleTensorBuild(data, enc, group_count, row_count, input_dimension, 1u, grp);
 }
-
-#ifdef __cplusplus
-template<uint32_t Codec>
-struct LmWeightCodec;
-
-#define LM_WEIGHT_CODEC(code,format,scale_encoding) \
-	template<> struct LmWeightCodec<code> \
-	{ \
-		using Format = format; \
-		static constexpr uint32_t kCodec = code; \
-		static constexpr uint32_t kScaleEncoding = scale_encoding; \
-	}
-
-LM_WEIGHT_CODEC(SPARK_WEIGHT_CODEC_BF16,LmBf16Format,LM_SCALE_ENCODING_NONE);
-LM_WEIGHT_CODEC(SPARK_WEIGHT_CODEC_INT6,LmInt6,LM_SCALE_ENCODING_F32);
-LM_WEIGHT_CODEC(SPARK_WEIGHT_CODEC_INT7,LmInt7,LM_SCALE_ENCODING_F32);
-LM_WEIGHT_CODEC(SPARK_WEIGHT_CODEC_INT8,LmInt8,LM_SCALE_ENCODING_F32);
-LM_WEIGHT_CODEC(SPARK_WEIGHT_CODEC_FP8_E4M3,LmFp8,LM_SCALE_ENCODING_F32);
-LM_WEIGHT_CODEC(SPARK_WEIGHT_CODEC_NVFP4_E2M1,LmNvfp4,LM_SCALE_ENCODING_UE4M3_F32_GLOBAL);
-LM_WEIGHT_CODEC(SPARK_WEIGHT_CODEC_MXFP4_E2M1,LmMxfp4,LM_SCALE_ENCODING_UE8M0);
-
-#undef LM_WEIGHT_CODEC
-
-template<uint32_t Codec>
-static LmScaleTensor LmWeightCodecScaleTensor(const void *data, uint32_t group_count, uint32_t row_count, uint32_t input_dimension)
-{
-	return LmWeightCodecScaleTensorC(Codec, data, group_count, row_count, input_dimension);
-}
-#endif

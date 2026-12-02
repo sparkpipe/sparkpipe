@@ -34,14 +34,12 @@ extern "C" {
 
 typedef struct SparkStageRunnerModelInterface SparkStageRunnerModelInterface;
 
-typedef struct SparkStageRunnerTapEntry
-{
+typedef struct SparkStageRunnerTapEntry {
 	uint16_t form;
 	uint16_t layer;
 } SparkStageRunnerTapEntry;
 
-typedef struct SparkStageRunnerTapPlan
-{
+typedef struct SparkStageRunnerTapPlan {
 	uint32_t entry_count;
 	SparkStageRunnerTapEntry entries[SPARK_STAGE_RUNNER_TAP_MAX_ENTRIES];
 	uint32_t capture;
@@ -51,16 +49,14 @@ typedef struct SparkStageRunnerTapPlan
 	uint32_t *first_row;
 } SparkStageRunnerTapPlan;
 
-typedef struct SparkStageRunnerWeights
-{
+typedef struct SparkStageRunnerWeights {
 	const char *socket_path;
 	char pack_sha256[SPARK_STAGE_RUNNER_DIGEST_HEX + 1u];
 	uint64_t expert_pool_cap_bytes;
 	uint32_t read_only;
 } SparkStageRunnerWeights;
 
-typedef struct SparkStageRunnerStreamedPrefillConfig
-{
+typedef struct SparkStageRunnerStreamedPrefillConfig {
 	uint32_t node_rows;
 	uint32_t gid_index;
 	uint32_t pair_gid_index;
@@ -74,8 +70,7 @@ typedef struct SparkStageRunnerStreamedPrefillConfig
 	const char *pair_device;
 } SparkStageRunnerStreamedPrefillConfig;
 
-typedef struct SparkStageRunnerConfiguration
-{
+typedef struct SparkStageRunnerConfiguration {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t flags;
@@ -106,8 +101,7 @@ typedef struct SparkStageRunnerConfiguration
 	void *kv_pool_context;
 } SparkStageRunnerConfiguration;
 
-typedef struct SparkStageRunnerDispatch
-{
+typedef struct SparkStageRunnerDispatch {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t flags;
@@ -158,8 +152,7 @@ typedef struct SparkStageRunnerDispatch
 	const uint32_t *host_parent_rows;
 } SparkStageRunnerDispatch;
 
-typedef struct SparkStageRunnerKv
-{
+typedef struct SparkStageRunnerKv {
 	uint8_t *pool;
 	uint64_t layer_stride_bytes;
 	uint64_t layer_page_bytes;
@@ -175,8 +168,7 @@ typedef struct SparkStageRunnerKv
 	uint32_t second_layer_count;
 } SparkStageRunnerKv;
 
-typedef struct SparkStageRunnerStats
-{
+typedef struct SparkStageRunnerStats {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t last_status;
@@ -187,8 +179,7 @@ typedef struct SparkStageRunnerStats
 	uint32_t lane_fatal;
 } SparkStageRunnerStats;
 
-typedef struct SparkStageRunner
-{
+typedef struct SparkStageRunner {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t flags;

@@ -45,8 +45,8 @@ ROOT = Path(__file__).resolve().parent.parent
 K3 = ROOT / "model-families" / "k3" / "source"
 
 
-def defines(path):
-    text = path.read_text().replace("\\\n", " ")
+def defines(*paths):
+    text = "\n".join(p.read_text() for p in paths).replace("\\\n", " ")
     values = {}
     for name, value in re.findall(r"#define (K3_\w+)[ \t]+([^\n]+)", text):
         expression = re.sub(r"\(u?int\d+_t\)", "", value.strip())
@@ -78,7 +78,7 @@ def function_body(text, name):
 
 
 def main():
-    config = defines(K3 / "config.h")
+    config = defines(K3 / "generated_config.h", K3 / "config.h")
     layer = (K3 / "layer.h").read_text()
     slice_ = (K3 / "slice.h").read_text()
     failures = 0
@@ -95,16 +95,16 @@ def main():
         failures += 1
 
     # -- the flag exists on both structs and the bind propagates it -----------
-    if "uint32_t kda_state_bf16;" not in layer:
+    if not re.search(r"\buint32_t\b[^;]*\bkda_state_bf16\b", layer):
         print("  FAIL K3LayerBuffers lost the bf16-state flag")
         failures += 1
-    if "uint32_t kda_state_bf16;" not in slice_:
+    if not re.search(r"\buint32_t\b[^;]*\bkda_state_bf16\b", slice_):
         print("  FAIL K3SliceState lost the bf16-state flag")
         failures += 1
-    if "buffers->kda_state_bf16 = state->kda_state_bf16;" not in slice_:
+    if not re.search(r"\b(?:buffers|b)->kda_state_bf16 = (?:state|st)->kda_state_bf16;", slice_):
         print("  FAIL the bind no longer propagates the state dtype flag")
         failures += 1
-    if not re.search(r"K3_KDA_RANK_STATE_SLOT_BYTES\(state->kda_rank_heads,\s*state->kda_state_bf16\)", slice_):
+    if not re.search(r"K3_KDA_RANK_STATE_SLOT_BYTES\((?:state|st)->kda_rank_heads,\s*(?:state|st)->kda_state_bf16\)", slice_):
         print("  FAIL the bind does not stride the pool by the flag; a pool "
               "bound at one width and launched at another aliases sequences")
         failures += 1
@@ -114,7 +114,7 @@ def main():
             ("layer.h", layer, "K3LayerKdaC"),
             ("slice.h", slice_, "K3FoldAcceptedC")):
         if not re.search(
-                r"kda_state_bf16 != 0u \)\s*\n\s*(?:return\(LM_LAUNCH_ERR_SHAPE\)|SPARK_FAIL\(LM_LAUNCH_ERR_SHAPE\))",
+                r"kda_state_bf16 != 0u[^;\n]*\)\s*(?:return\(?LM_LAUNCH_ERR_SHAPE\)?|SPARK_FAIL\(LM_LAUNCH_ERR_SHAPE\))",
                 text):
             print(f"  FAIL {name}: {where} does not fail closed on the "
                   f"bf16-state flag; the delta kernel addresses the pool as "
@@ -126,7 +126,7 @@ def main():
         text = re.sub(r"//[^\n]*", "", (K3 / name).read_text())
         for match in re.finditer(r"kda_state_bf16\s*=\s*([^;\n]+);", text):
             value = match.group(1).strip()
-            if value not in ("state->kda_state_bf16",):
+            if value not in ("state->kda_state_bf16", "st->kda_state_bf16"):
                 print(f"  FAIL {name} sets kda_state_bf16 to {value!r}; the "
                       f"option is admission-time and off by default, and no "
                       f"driver source may turn it on while launches refuse it")
@@ -151,13 +151,16 @@ def main():
         failures += 1
     stripped = re.sub(r"//[^\n]*", "", layer)
     moe = "".join(function_body(stripped, name) for name in
-                  ("K3LayerLatentMoeC", "K3LayerMoeRouteC", "K3LayerMoeWeightedC"))
-    if "gemm.source_row_map = b->route_source_token;" not in moe:
+                  ("K3ExpertGemmDispatch", "K3LayerLatentMoeC", "K3LayerMoeRouteC", "K3LayerMoeWeightedC"))
+    has_direct_map = "gemm.source_row_map = b->route_source_token;" in moe
+    has_dispatch_map = ("gemm.source_row_map = src_map;" in moe and
+                        re.search(r"K3ExpertGemmDispatch\([^;]*b->expert_w1_weight[^;]*b->route_source_token", moe) is not None)
+    if not (has_direct_map or has_dispatch_map):
         print("  FAIL the w1 launch does not read A rows through "
               "route_source_token; the map the route build writes is exactly "
               "the indirect-A consumer contract")
         failures += 1
-    if "LmGemmWeightOnlyLaunchModeC(LM_FMT_MXFP4, K3_LAYER_TILE_N, K3_LAYER_STAGES, 1u," not in moe:
+    if not re.search(r"LmGemmWeightOnlyLaunchModeC\(LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*K3_LAYER_STAGES,\s*(?:1u|is_w2 == 0u \? 1u : 0u),", moe):
         print("  FAIL the w1 expert GEMM is not the indirect launch; without "
               "INDIRECT_A the source_row_map word is refused by the launcher")
         failures += 1
@@ -173,15 +176,17 @@ def main():
                 failures += 1
     for field in ("kda_qkv_beta_weight", "kda_decay_down_weight",
                   "kda_gate_weight"):
-        if f"const void *{field};" not in layer:
+        if not re.search(r"\bconst void\s*\*[^;]*\b" + field + r"\b", layer):
             print(f"  FAIL K3LayerBuffers lost {field}")
             failures += 1
-        if f"buffers->{field} = weights->{field};" not in slice_:
+        if (f"buffers->{field} = weights->{field};" not in slice_ and
+                f"K3_BF({field});" not in slice_):
             print(f"  FAIL the bind no longer propagates {field}; a layer "
                   f"would project through a stale pointer")
             failures += 1
     for field in ("expert_interleave", "expert_tile_k"):
-        if f"buffers->{field} = weights->{field};" not in slice_:
+        if (f"buffers->{field} = weights->{field};" not in slice_ and
+                f"K3_BF({field});" not in slice_):
             print(f"  FAIL the bind no longer propagates {field}; an "
                   f"interleaved pack would launch the wrong GEMM layout")
             failures += 1
@@ -198,25 +203,34 @@ def main():
         print("  FAIL the fused projections lost their section split; every "
               "consumer reads dense rows, so the wide GEMM needs the split")
         failures += 1
-    if "uint16_t *fused_qkvb_bf16;" not in layer:
+    if not re.search(r"\buint16_t\s*\*[^;]*\bfused_qkvb_bf16\b", layer):
         print("  FAIL K3LayerBuffers lost the fused_qkvb_bf16 wide scratch")
         failures += 1
 
+    dispatch = function_body(stripped, "K3ExpertGemmDispatch")
     weighted = function_body(stripped, "K3LayerMoeWeightedC")
-    branches = re.findall(
-        r"if \( b->expert_interleave != 0u \)\s*\{(.*?)\n\t\}",
-        weighted, re.S)
-    launches = [re.findall(r"LmGemmLaunchAsymmetricC\(LM_FMT_BF16,\s*LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*tk,\s*K3_LAYER_STAGES,\s*([01])u,\s*SPARK_ACTIVATION_CODEC_NONE,\s*1u",
-                           branch) for branch in branches]
-    want = [["1"], ["0"]]
-    if launches != want or not all("b->expert_tile_k == 32u ? 32u : 128u" in branch for branch in branches):
-        print(f"  FAIL the interleave flag does not dispatch w1 and w2 to the "
-              f"interleaved weight-only GEMMs at tile_k 32 and 128: {launches}")
-        failures += 1
-    if any("LM_LAUNCH_ERR" in branch for branch in branches):
-        print("  FAIL an interleaved branch returns a launch error; the pack "
-              "V2 interleave is the only expert layout and must launch")
-        failures += 1
+    has_unified_interleave = (
+        re.search(
+            r"if \( b->expert_interleave != 0u \)\s*\n?\s*return LmGemmLaunchAsymmetricC\(LM_FMT_BF16,\s*LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*b->expert_tile_k == 32u \? 32u : 128u,\s*K3_LAYER_STAGES,\s*is_w2 == 0u \? 1u : 0u,\s*SPARK_ACTIVATION_CODEC_NONE,\s*1u",
+            dispatch, re.S) is not None
+        and "K3ExpertGemmDispatch(b, b->expert_w1_weight" in weighted
+        and "K3ExpertGemmDispatch(b, b->expert_w2_weight" in weighted
+    )
+    if not has_unified_interleave:
+        branches = re.findall(
+            r"if \( b->expert_interleave != 0u \)\s*\{(.*?)\n\t\}",
+            weighted, re.S)
+        launches = [re.findall(r"LmGemmLaunchAsymmetricC\(LM_FMT_BF16,\s*LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*tk,\s*K3_LAYER_STAGES,\s*([01])u,\s*SPARK_ACTIVATION_CODEC_NONE,\s*1u",
+                               branch) for branch in branches]
+        want = [["1"], ["0"]]
+        if launches != want or not all("b->expert_tile_k == 32u ? 32u : 128u" in branch for branch in branches):
+            print(f"  FAIL the interleave flag does not dispatch w1 and w2 to the "
+                  f"interleaved weight-only GEMMs at tile_k 32 and 128: {launches}")
+            failures += 1
+        if any("LM_LAUNCH_ERR" in branch for branch in branches):
+            print("  FAIL an interleaved branch returns a launch error; the pack "
+                  "V2 interleave is the only expert layout and must launch")
+            failures += 1
     if "LmScaleTensorBlockUe8m0" in re.sub(r"//[^\n]*", "", layer):
         print("  FAIL a far-plane scale descriptor survives; pack V2 co-tiles "
               "the scales with the payload and the interleaved GEMMs decode "

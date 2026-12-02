@@ -11,6 +11,7 @@
 
 #include "sparkpipe/spark_error_site.h"
 #include "runtime/device/device_backend.h"
+#include "runtime/device/nvrm/nvrm_bundle.h"
 #include "runtime/device/nvrm/nvrm_launch.h"
 #include "runtime/device/nvrm/nvrm_manifest.h"
 #include "runtime/device/nvrm/nvrm_names.h"
@@ -119,7 +120,7 @@ static uint64_t register_generation = 1u;
 
 uint64_t SparkNvrmRegisteredGeneration(void)
 {
-	return(__atomic_load_n(&register_generation,__ATOMIC_ACQUIRE));
+	return(__atomic_load_n(&register_generation,__ATOMIC_ACQUIRE) + SparkNvrmBundleGeneration());
 }
 
 static SparkStatus RegisterRefuse(SparkStatus code, const char *operation, const char *owner, const char *text)
@@ -847,6 +848,15 @@ static SparkStatus RegisterResolve(RegisterEntry *entry)
 	}
 	if ( entry->status != SPARK_STATUS_OK )
 		return(RegisterRefuse(entry->status,"kernel_launch",REGISTER_OWNER,entry->failure));
+	{
+		SparkDeviceLibrary *bundle_lib = SparkNvrmBundleLookupLibrary(entry->name);
+		if ( bundle_lib != 0 )
+		{
+			if ( SparkDeviceKernelCreate(&entry->kernel,bundle_lib,entry->name) != SPARK_STATUS_OK )
+				SPARK_FAIL(SparkDeviceLastError()->status);
+			return(SPARK_STATUS_OK);
+		}
+	}
 	cubin = entry->overlaid != 0u ? &register_overlay.cubins[entry->cubin] : &entry->module->cubins[entry->cubin];
 	if ( cubin->library == 0 && SparkDeviceLibraryLoad(&cubin->library,cubin->path,REGISTER_OWNER) != SPARK_STATUS_OK )
 		SPARK_FAIL(SparkDeviceLastError()->status);
@@ -916,10 +926,12 @@ SparkStatus SparkNvrmRegisteredOverlay(const void *host, uint32_t *overlaid)
 SparkStatus SparkNvrmOverlayReload(void)
 {
 	SparkStatus status;
+	SparkStatus bundle_status = SPARK_STATUS_OK;
 	uint32_t slot;
 	pthread_mutex_lock(&register_mutex);
 	for (slot = 0u; slot < register_capacity; slot++)
-		if ( register_table[slot] != 0 && register_table[slot]->overlaid != 0u && register_table[slot]->kernel != 0 )
+		if ( register_table[slot] != 0 && register_table[slot]->kernel != 0 &&
+			(register_table[slot]->overlaid != 0u || SparkNvrmBundleLookupLibrary(register_table[slot]->name) != 0) )
 		{
 			(void)SparkDeviceKernelDestroy(register_table[slot]->kernel);
 			register_table[slot]->kernel = 0;
@@ -928,8 +940,12 @@ SparkStatus SparkNvrmOverlayReload(void)
 	status = RegisterOverlayEnsure();
 	(void)__atomic_add_fetch(&register_generation,1u,__ATOMIC_RELEASE);
 	pthread_mutex_unlock(&register_mutex);
+	if ( SparkNvrmBundleOverrideDirGet() != 0 )
+		bundle_status = SparkNvrmBundleReloadAll(0);
 	if ( status != SPARK_STATUS_OK )
 		SPARK_FAIL(status);
+	if ( bundle_status != SPARK_STATUS_OK )
+		SPARK_FAIL(bundle_status);
 	return(SPARK_STATUS_OK);
 }
 

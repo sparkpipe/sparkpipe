@@ -9,7 +9,8 @@
 #include "inference/kernels/formats/nvfp4.h"
 #include "inference/kernels/formats/fp8.h"
 #include "inference/kernels/formats/int8.h"
-#include "inference/kernels/norm.cuh"
+#include "inference/kernels/norm.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 static int probe_failures;
 

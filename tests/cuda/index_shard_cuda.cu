@@ -6,11 +6,12 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/index_score.cuh"
-#include "inference/kernels/topk_exact.cuh"
+#include "inference/kernels/index_score.h"
+#include "inference/kernels/topk_exact.h"
 #include "inference/kernels/topk_exact_plan.h"
-#include "inference/kernels/index_shard.cuh"
-#include "inference/kernels/kv_shard.cuh"
+#include "inference/kernels/index_shard.h"
+#include "inference/kernels/kv_shard.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_PAGE 64u
 #define PROBE_HEADS 32u

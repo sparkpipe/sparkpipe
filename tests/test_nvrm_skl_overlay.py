@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SKLC = ROOT / "skl2" / "compiler" / "sklc" / "sklc.py"
+SKL2C = ROOT / "build" / "skl2c"
 SKL2_KDIR = ROOT / "skl2" / "kernels"
 OVERLAY_SKL2_SUITES = (
     SKL2_KDIR / "linear.skl2",
@@ -245,18 +245,24 @@ SKL_BAD_ABI = """kernel[128, 32] _Z10HostedStepILj7EEvPjj(global u32* output, u3
 """
 
 
+def ensure_skl2c():
+    if not SKL2C.exists():
+        subprocess.run(["make", "-s", "build/skl2c"], cwd=ROOT, check=True)
+    return str(SKL2C)
+
+
 def compile_overlay(directory, stem, source):
     skl_path = directory / f"{stem}.skl"
     cubin_path = directory / f"{stem}.cubin"
     manifest_path = directory / f"{stem}.manifest"
     skl_path.write_text(source, encoding="utf-8")
     res = subprocess.run(
-        [sys.executable, str(SKLC), "--arch", "sm121", str(skl_path), "-o", str(cubin_path), "--manifest", str(manifest_path)],
+        [ensure_skl2c(), "--arch", "sm121", str(skl_path), "-o", str(cubin_path), "--manifest", str(manifest_path)],
         capture_output=True,
         text=True,
         check=False,
     )
-    assert res.returncode == 0, f"sklc failed for {stem}: {res.stderr}"
+    assert res.returncode == 0, f"skl2c failed for {stem}: {res.stderr}"
     skl_path.unlink()
 
 
@@ -280,12 +286,12 @@ def run_hosted(env_extra):
 def verify_multi_kernel_overlay_bundle(directory):
     cubin_path = directory / "prod_overlay.cubin"
     manifest_path = directory / "prod_overlay.manifest"
-    cmd = [sys.executable, str(SKLC), "--arch", "sm121a"]
+    cmd = [ensure_skl2c(), "--arch", "sm121a"]
     for src_name, dst_name in PROD_OVERLAY_KERNELS:
         cmd.extend(["--only", src_name, "--rename", f"{src_name}={dst_name}"])
     cmd.extend([*[str(p) for p in OVERLAY_SKL2_SUITES], "-o", str(cubin_path), "--manifest", str(manifest_path)])
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    assert res.returncode == 0, f"sklc multi-kernel overlay bundle failed: {res.stderr}"
+    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
+    assert res.returncode == 0, f"skl2c multi-kernel overlay bundle failed: {res.stderr}"
     mtxt = manifest_path.read_text(encoding="utf-8")
     params_by_kernel = {}
     for line in mtxt.splitlines():

@@ -45,8 +45,8 @@ from pathlib import Path
 # The D10 graph/gather/head wave adds the stage-side CUDA graph cache and
 # replay contract (inference/stage/graph_replay.h, 451), the dispatch.cu
 # capture wiring (+202 net), the head's chunked top-k pair with its launcher
-# (inference/kernels/head.cuh, +231), the route row-indirection consumer
-# contract (inference/kernels/route.cuh, +65), the slot-state field docs
+# (inference/kernels/head.h, +231), the route row-indirection consumer
+# contract (inference/kernels/route.h, +65), the slot-state field docs
 # (+9), and their build/gate wiring (Makefile +6, tools/gates.sh +10,
 # tools/build_head_topk.sh 25). Ceiling moves by those 999 lines; concurrent
 # agents' in-flight growth remains theirs to account.
@@ -1111,7 +1111,7 @@ CEILING = 228248
 # +8; the host proof tests/test_jit_kv_c3c4.c is excluded by construction.
 # 226466 exact (re-measured after the RestoreBlock BUSY-contract note in the pager header; +1 doc line).
 # The r3-flashdecode lane (2026-08-29) lands PERF_PROGRAM2's R3: flash-decode
-# for the shared latent decode attention (inference/kernels/attn.cuh), the
+# for the shared latent decode attention (inference/kernels/attn.h), the
 # kernel the perf program pinned as "24-64 CTA grids, block reduction per
 # position, KV read twice, no split-K". The split kernel partitions the
 # position range across a third grid axis, runs the IDENTICAL per-position
@@ -1499,7 +1499,7 @@ CEILING = 268809
 # muse #902 round 2, second hop onto 167cde7 (main moved 190 commits under
 # the lane during validation): the muse glimmer family stack (module + cuda
 # tier + stagepack/deployment tooling + the two shared norm kernels in
-# inference/kernels/norm.cuh) adds 4672 authored lines over main's measured
+# inference/kernels/norm.h) adds 4672 authored lines over main's measured
 # 233419 at 167cde7. Measured exact: 238091.
 CEILING = 238091
 # convergence-window landings after the muse pin: the async collective
@@ -1565,10 +1565,10 @@ CEILING = 379779
 CEILING = 381622
 CEILING = 381652
 CEILING = 381715
-CEILING = 317144
-INFERENCE_CEILING = 200003
-SKL2_CEILING = 35697
-TOOLS_CEILING = 148618
+CEILING = 204461
+INFERENCE_CEILING = 149086
+SKL2_CEILING = 25009
+TOOLS_CEILING = 30366
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1583,7 +1583,7 @@ EXTENSIONS = {'.c', '.h', '.cu', '.cuh', '.py', '.mk', '.sh', '.skl2'}
 # build. The PRODUCTION version, once results say what we want, moves
 # out of experiments/ into the real tree and counts normally.
 EXCLUDED_COMPONENTS = {'tests', '.git', 'docs', 'build', 'qualification',
-                      '__pycache__', '.agents', 'devcycle', '.lane_cache',
+                      '__pycache__', '.agents', '.claude', 'devcycle', '.lane_cache',
                       'experiments', 'references'}
 # tools/devcycle holds host-recovery / fleet-ops scripts (GRUB staging,
 # fstab fastboot fix): operational infrastructure, not serving-engine

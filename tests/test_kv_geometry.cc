@@ -2,7 +2,9 @@
 #define __host__
 #define __device__
 #define __forceinline__ inline
-#include "inference/kernels/kv.cuh"
+#include "inference/kernels/kv.h"
+#define LM_LEGACY_CPP_SHIMS_KV_ONLY 1
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 template<class Geometry>
 static inline const uint8_t *LmKvSlot(const LmKvView &view, uint32_t sequence, uint32_t position)

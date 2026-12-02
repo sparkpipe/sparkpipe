@@ -27,8 +27,9 @@ if shutil.which(NVCC) is None:
     raise SystemExit("FAIL test_tp_mesh_fast_b1_cuda: an sm_121 device is present but nvcc is unavailable")
 
 (ROOT / "build").mkdir(parents=True, exist_ok=True)
-subprocess.run([sys.executable, "-I", str(ROOT / "skl2/compiler/skl2c/skl2c.py"), "--emit-policy-h", str(ROOT / "build/skl2_allreduce_policy.h"), str(ROOT / "skl2/stdlib/allreduce.skl2")], cwd=ROOT, check=True)
-subprocess.run([sys.executable, "-I", str(ROOT / "skl2/compiler/skl2c/skl2c.py"), "--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "AllReduceSkl2", "--emit-header", str(ROOT / "build/skl2_allreduce_embedded.h")], cwd=ROOT, check=True)
+subprocess.run(["make", "-s", "build/skl2c"], cwd=ROOT, check=True)
+subprocess.run([str(ROOT / "build/skl2c"), "--emit-policy-h", str(ROOT / "build/skl2_allreduce_policy.h"), str(ROOT / "skl2/stdlib/allreduce.skl2")], cwd=ROOT, check=True)
+subprocess.run([str(ROOT / "build/skl2c"), "--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "AllReduceSkl2", "--emit-header", str(ROOT / "build/skl2_allreduce_embedded.h")], cwd=ROOT, check=True)
 
 for target in ("tp_mesh_fast_b1_cuda", "tp_mesh_prefill_collective_cuda", "tp_mesh_mxfp8_wire_cuda", "tp_mesh_fast_disable_cuda"):
     binary = ROOT / "build" / target

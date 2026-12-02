@@ -9,6 +9,7 @@
 #include <string.h>
 #include <vector>
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define XR_RANKS 16u
 #define XR_CONTEXT 40000u

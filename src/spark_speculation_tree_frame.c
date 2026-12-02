@@ -21,25 +21,19 @@ SparkStatus SparkSpeculationTreeLayoutBuild(const uint32_t *parent_rows,const ui
 	layout->anchor_position = anchor_position;
 	for (row=0u; row<rows; row++)
 		first_child[row] = SPARK_SPECULATION_TREE_FRAME_NO_ROW;
-	for (row=1u; row<rows; row++)
-	{
+	for (row=1u; row<rows; row++) {
 		parent = parent_rows[row];
-		if ( parent >= row )
-			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( parent >= row ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		for (sibling=parent + 1u; sibling<row; sibling++)
 			if ( parent_rows[sibling] == parent && token_ids[sibling] == token_ids[row] )
 				SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		layout->row[row].depth = layout->row[parent].depth + 1u;
-		if ( first_child[parent] == SPARK_SPECULATION_TREE_FRAME_NO_ROW )
-		{
-			if ( parent != row - 1u )
-				SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+		if ( first_child[parent] == SPARK_SPECULATION_TREE_FRAME_NO_ROW ) {
+			if ( parent != row - 1u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 			first_child[parent] = row;
 			layout->row[row].branch = layout->row[parent].branch;
 			layout->row[row].fork_position = layout->row[parent].fork_position;
-		}
-		else
-		{
+		} else {
 			if ( layout->row[parent].branch != 0u || layout->branches >= SPARK_SPECULATION_TREE_FRAME_MAX_BRANCHES )
 				SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 			layout->branches++;
@@ -55,8 +49,7 @@ SparkStatus SparkSpeculationTreeLayoutBuild(const uint32_t *parent_rows,const ui
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	layout->stride = SparkSpeculationTreeRoundUp(layout->max_depth + 1u,slot_grain);
 	extent = 0u;
-	for (row=0u; row<rows; row++)
-	{
+	for (row=0u; row<rows; row++) {
 		SparkSpeculationTreeRow *entry = &layout->row[row];
 		entry->slot_offset = entry->branch * layout->stride;
 		entry->slot = anchor_position + entry->depth + entry->slot_offset;
@@ -86,8 +79,7 @@ uint32_t SparkSpeculationTreeIsChain(const uint32_t *parent_rows,uint32_t rows)
 	if ( parent_rows == 0 || rows == 0u || parent_rows[0] != SPARK_SPECULATION_TREE_FRAME_NO_ROW )
 		return(0u);
 	for (row=1u; row<rows; row++)
-		if ( parent_rows[row] != row - 1u )
-			return(0u);
+		if ( parent_rows[row] != row - 1u ) return(0u);
 	return(1u);
 }
 
@@ -102,11 +94,9 @@ uint32_t SparkSpeculationTreeResolvePath(const uint32_t *parent_rows,const uint3
 		return(0u);
 	depth[0] = 0u;
 	accepted[0] = 1u;
-	for (row=1u; row<rows; row++)
-	{
+	for (row=1u; row<rows; row++) {
 		parent = parent_rows[row];
-		if ( parent >= row )
-			return(0u);
+		if ( parent >= row ) return(0u);
 		depth[row] = depth[parent] + 1u;
 		accepted[row] = accepted[parent] != 0u && output_token_ids[parent] == input_token_ids[row] ? 1u : 0u;
 		if ( accepted[row] != 0u && depth[row] > depth[deepest] )

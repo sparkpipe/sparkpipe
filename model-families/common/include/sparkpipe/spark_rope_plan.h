@@ -1,118 +1,46 @@
 #pragma once
-
 #include <math.h>
 #include <stdint.h>
 
 #define SPARK_ROPE_TABLE_ELEMENTS(rotary_dimension) ((rotary_dimension) / 2u)
 
-typedef struct SparkRopeDomain
-{
-	uint32_t head_dimension;
-	uint32_t rope_dimension;
-	uint32_t rope_offset;
-	float theta;
-	float attention_scale;
-	const float *inv_freq_table;
-} SparkRopeDomain;
+typedef struct SparkRopePlanDomain { float theta, yarn_factor, original_positions, beta_fast, beta_slow, attention_factor; uint32_t rotary_dimension; } SparkRopePlanDomain;
+typedef struct SparkRopePlan { SparkRopePlanDomain full, sliding; } SparkRopePlan;
 
-static inline void SparkRopeDomainInitTheta(SparkRopeDomain *domain, uint32_t head_dimension, uint32_t rope_dimension, float theta, float attention_scale)
+static inline void SparkRopePlanBuildYarnInvFrequency(const SparkRopePlanDomain *d, float *inv)
 {
-	domain->head_dimension = head_dimension;
-	domain->rope_dimension = rope_dimension;
-	domain->rope_offset = head_dimension - rope_dimension;
-	domain->theta = theta;
-	domain->attention_scale = attention_scale;
-	domain->inv_freq_table = 0;
-}
-
-static inline void SparkRopeDomainInitTable(SparkRopeDomain *domain, uint32_t head_dimension, uint32_t rope_dimension, const float *inv_freq_table, float table_base_theta, float attention_scale)
-{
-	domain->head_dimension = head_dimension;
-	domain->rope_dimension = rope_dimension;
-	domain->rope_offset = head_dimension - rope_dimension;
-	domain->theta = table_base_theta;
-	domain->attention_scale = attention_scale;
-	domain->inv_freq_table = inv_freq_table;
-}
-
-typedef struct SparkRopePlanDomain
-{
-	float theta;
-	float yarn_factor;
-	float original_positions;
-	float beta_fast;
-	float beta_slow;
-	float attention_factor;
-	uint32_t rotary_dimension;
-} SparkRopePlanDomain;
-
-typedef struct SparkRopePlan
-{
-	SparkRopePlanDomain full;
-	SparkRopePlanDomain sliding;
-} SparkRopePlan;
-
-static inline void SparkRopePlanBuildYarnInvFrequency(
-	const SparkRopePlanDomain *domain,
-	float *inv_freq)
-{
-	float low_exact,high_exact;
-	float low,high;
-	uint32_t half,index;
-	if ( domain == 0 || inv_freq == 0 || domain->rotary_dimension < 2u ||
-		domain->yarn_factor <= 1.0f )
-		return;
-	low_exact = ((float)domain->rotary_dimension *
-		logf(domain->original_positions /
-			(domain->beta_fast * 6.283185307179586f))) /
-		(2.0f * logf(domain->theta));
-	high_exact = ((float)domain->rotary_dimension *
-		logf(domain->original_positions /
-			(domain->beta_slow * 6.283185307179586f))) /
-		(2.0f * logf(domain->theta));
-	low = floorf(fmaxf(fminf(low_exact,(float)domain->rotary_dimension - 1.0f),0.0f));
-	high = ceilf(fmaxf(fminf(high_exact,(float)domain->rotary_dimension - 1.0f),0.0f));
-	half = domain->rotary_dimension / 2u;
-	for (index = 0u; index < half; ++index)
+	if ( d == 0 || inv == 0 || d->rotary_dimension < 2u || d->yarn_factor <= 1.0f ) return;
+	const float denom = 2.0f * logf(d->theta), rdim = (float)d->rotary_dimension;
+	const float lo = floorf(fmaxf(fminf(rdim * logf(d->original_positions / (d->beta_fast * 6.283185307179586f)) / denom, rdim - 1.0f), 0.0f));
+	const float hi = ceilf(fmaxf(fminf(rdim * logf(d->original_positions / (d->beta_slow * 6.283185307179586f)) / denom, rdim - 1.0f), 0.0f));
+	const float span = fmaxf(hi - lo, 1e-6f);
+	for ( uint32_t i = 0u; i < d->rotary_dimension / 2u; ++i )
 	{
-		float base = powf(domain->theta,-2.0f * (float)index / (float)domain->rotary_dimension);
-		float ramp = ((float)index - low) / fmaxf(high - low,1e-6f);
-		float blend = fminf(fmaxf(ramp,0.0f),1.0f);
-		inv_freq[index] = (base * (1.0f - blend)) + ((base / domain->yarn_factor) * blend);
+		const float base = powf(d->theta, -2.0f * (float)i / rdim);
+		const float b = fminf(fmaxf(((float)i - lo) / span, 0.0f), 1.0f);
+		inv[i] = base * (1.0f - b) + (base / d->yarn_factor) * b;
 	}
 }
 
 static inline void SparkRopeYarnRampTable(float *table, uint32_t rope, float theta, float factor, float beta_fast, float beta_slow, uint32_t original_positions)
 {
-	const double pi = 3.14159265358979323846;
-	double low = floor((double)rope * log((double)original_positions / ((double)beta_fast * 2.0 * pi)) / (2.0 * log((double)theta)));
-	double high = ceil((double)rope * log((double)original_positions / ((double)beta_slow * 2.0 * pi)) / (2.0 * log((double)theta)));
-	low = low > 0.0 ? low : 0.0;
-	high = high < (double)(rope - 1u) ? high : (double)(rope - 1u);
-	if ( low == high )
-		high += 0.001;
-	for ( uint32_t index = 0u; index < rope / 2u; index++ )
+	const double pi2 = 2.0 * 3.14159265358979323846, denom = 2.0 * log((double)theta);
+	double lo = floor((double)rope * log((double)original_positions / ((double)beta_fast * pi2)) / denom);
+	double hi = ceil((double)rope * log((double)original_positions / ((double)beta_slow * pi2)) / denom);
+	lo = lo > 0.0 ? lo : 0.0;
+	hi = hi < (double)(rope - 1u) ? hi : (double)(rope - 1u);
+	if ( lo == hi ) hi += 0.001;
+	for ( uint32_t i = 0u; i < rope / 2u; ++i )
 	{
-		const float frequency = powf(theta, (float)(2u * index) / (float)rope);
-		const float extrapolation = 1.0f / frequency, interpolation = 1.0f / (factor * frequency);
-		float ramp = ((float)index - (float)low) / ((float)high - (float)low);
-		ramp = ramp < 0.0f ? 0.0f : ramp > 1.0f ? 1.0f : ramp;
-		const float extrapolation_factor = 1.0f - ramp;
-		table[index] = interpolation * (1.0f - extrapolation_factor) + extrapolation * extrapolation_factor;
+		const float freq = powf(theta, (float)(2u * i) / (float)rope), ext = 1.0f / freq, interp = 1.0f / (factor * freq);
+		float r = ((float)i - (float)lo) / ((float)hi - (float)lo);
+		r = r < 0.0f ? 0.0f : r > 1.0f ? 1.0f : r;
+		const float ef = 1.0f - r;
+		table[i] = interp * (1.0f - ef) + ext * ef;
 	}
 }
 
-static inline uint32_t SparkRopePlanYarnTableIsValid(
-	const SparkRopePlanDomain *domain,
-	const float *inv_freq)
+static inline uint32_t SparkRopePlanYarnTableIsValid(const SparkRopePlanDomain *d, const float *inv)
 {
-	uint32_t half;
-	if ( domain == 0 || inv_freq == 0 || domain->rotary_dimension < 2u )
-		return(0u);
-	if ( inv_freq[0] != 1.0f )
-		return(0u);
-	half = domain->rotary_dimension / 2u;
-	if ( inv_freq[half - 1u] >= 1.0f )
-		return(0u);
-	return(1u);
+	return d != 0 && inv != 0 && d->rotary_dimension >= 2u && inv[0] == 1.0f && inv[d->rotary_dimension / 2u - 1u] < 1.0f ? 1u : 0u;
 }

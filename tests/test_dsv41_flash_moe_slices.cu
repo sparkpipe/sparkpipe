@@ -5,11 +5,12 @@
 #include <string.h>
 #include <vector>
 #include "runtime/launch.h"
-#include "inference/kernels/cell_mma.cuh"
-#include "inference/kernels/route.cuh"
-#include "inference/kernels/skinny.cuh"
+#include "inference/kernels/cell_mma.h"
+#include "inference/kernels/route.h"
+#include "inference/kernels/skinny.h"
 #include "tests/cuda/dsv41_test_bridge.cuh"
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define EXPERTS 64u
 #define TOPK 6u

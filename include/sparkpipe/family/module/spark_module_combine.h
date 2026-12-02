@@ -30,8 +30,7 @@ static SparkStatus SPARK_FAMILY(ModuleCombineGatherBf16)(void *combine_context, 
 	SparkGpuError error;
 	uint64_t elements = (uint64_t)active_sequence_count * row_elements;
 	(void)combine_context;
-	if ( elements == 0u || elements > UINT32_MAX )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( elements == 0u || elements > UINT32_MAX ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	error = SparkTpLaunchGatherRanks((SparkGpuStream)cuda_stream,destination_device,source_devices,source_count,(uint32_t)elements);
 	return(SparkStageModuleCudaStatus(SPARK_FAMILY_CONST(MODULE_TAG),error,"tp_all_gather"));
 }

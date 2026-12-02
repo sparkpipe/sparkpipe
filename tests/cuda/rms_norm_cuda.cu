@@ -5,8 +5,9 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/norm.cuh"
+#include "inference/kernels/norm.h"
 #include "inference/kernels/vec.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 static int probe_failures;
 

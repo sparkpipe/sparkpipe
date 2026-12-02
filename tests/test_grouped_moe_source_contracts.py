@@ -19,7 +19,7 @@ def reject(text: str, needle: str, label: str) -> None:
 
 
 def main() -> None:
-    route = read("inference/kernels/route.cuh")
+    route = read("inference/kernels/route.h")
     require(route, "packed_rows != rows * top_k", "route cardinality validation")
     require(route, "LmLaunchGroupedTileM(rows, top_k, experts)", "token-priced grouped tile")
 
@@ -41,16 +41,18 @@ def main() -> None:
         reject(text, "LmLaunchGroupedTileM(packed_rows", f"{family} route-priced tile")
 
     k3 = read("model-families/k3/source/layer.h")
-    require(k3, "b->expert_w1_weight, packed_rows, rows,", "K3 W1 token count")
-    require(k3, "b->expert_w2_weight, packed_rows, rows,", "K3 W2 token count")
-    # K3 consumes the indirect form (route.cuh's contract), so the gather and
+    require(k3, "K3ExpertGemmDispatch(b, b->expert_w1_weight, b->latent_bf16, b->group_tile_prefix_w1,\n\t\t\tb->route_source_token, rows, packed_rows, rows,", "K3 W1 token count and route map")
+    require(k3, "K3ExpertGemmDispatch(b, b->expert_w2_weight, b->intermediate_bf16, b->group_tile_prefix_w2,\n\t\t0, 0u, packed_rows, rows,", "K3 W2 token count")
+    # K3 consumes the indirect form (route.h's contract), so the gather and
     # its packed copy are deleted. The deletion comment narrates what stood
     # here, so the rejects read the code with comments stripped.
     k3_code = "\n".join(line.split("//")[0] for line in k3.split("\n"))
-    require(k3, "gemm.source_row_map = b->route_source_token;",
+    require(k3, "gemm.source_row_map = src_map;",
             "K3 W1 route-map A rows")
-    require(k3, "LmGemmWeightOnlyLaunchModeC(LM_FMT_MXFP4, K3_LAYER_TILE_N, K3_LAYER_STAGES, 1u,",
+    require(k3, "LmGemmWeightOnlyLaunchModeC(LM_FMT_MXFP4, K3_LAYER_TILE_N, K3_LAYER_STAGES, is_w2 == 0u ? 1u : 0u,",
             "K3 indirect routed W1")
+    require(k3, "&gemm, act, weight, packed_rows, rows, K3_TOP_K,",
+            "K3 grouped GEMM token count")
     reject(k3_code, "LmGatherRowsKernel", "K3 gathered routed activation")
     reject(k3_code, "route_gather_bf16", "K3 packed activation copy")
 
@@ -67,7 +69,7 @@ def main() -> None:
             raise SystemExit(f"forbidden legacy GLM expert queue: {relative}")
 
     # -- the kernel half of the gather deletion (route.cuh's contract) --------
-    gemm = read("inference/kernels/gemm.cuh")
+    gemm = read("inference/kernels/gemm.h")
     mma_stdlib = read("skl2/stdlib/mma.skl2")
     require(gemm, "const uint32_t *source_row_map;", "indirect-A row map word")
     require(mma_stdlib, "std_mma_load_a_tile(", "skl2 indirect-A staging path")

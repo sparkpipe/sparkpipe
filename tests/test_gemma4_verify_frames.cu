@@ -4,6 +4,7 @@
 #include "modules/laguna_tp16_resident_decode_stage/source/spark_laguna_tp16_stage_model.c"
 #include "modules/kexaone2_tp16_resident_decode_stage/source/spark_kexaone2_tp16_stage_model.c"
 #include "tests/cuda/test_family_geometries.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 template<class G>
 struct GemmaShape : GemmaLayout<G>

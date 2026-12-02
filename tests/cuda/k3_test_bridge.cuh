@@ -1,3 +1,4 @@
+#include "tests/cuda/legacy_cpp_shims.cuh"
 #pragma once
 
 #if defined(SPARKPIPE_K3_FAST_H)

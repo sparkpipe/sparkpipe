@@ -8,8 +8,7 @@
 #include "sparkpipe/spark_error_site.h"
 #include "sparkpipe/spark_json.h"
 
-typedef struct SparkQuantArmWriter
-{
+typedef struct SparkQuantArmWriter {
 	char *buffer;
 	uint32_t capacity;
 	uint32_t length;
@@ -37,8 +36,7 @@ static const char *const SparkQuantArmDrafterHeads[] = { "bf16","fp8" };
 static SparkStatus SparkQuantArmRefuse(char *error_buffer, uint32_t error_buffer_bytes, SparkStatus status, const char *format, ...)
 {
 	va_list arguments;
-	if ( error_buffer != 0 && error_buffer_bytes != 0u )
-	{
+	if ( error_buffer != 0 && error_buffer_bytes != 0u ) {
 		va_start(arguments,format);
 		(void)vsnprintf(error_buffer,error_buffer_bytes,format,arguments);
 		va_end(arguments);
@@ -49,10 +47,8 @@ static SparkStatus SparkQuantArmRefuse(char *error_buffer, uint32_t error_buffer
 static int32_t SparkQuantArmTextIsPlain(const char *text)
 {
 	const uint8_t *cursor;
-	for (cursor=(const uint8_t *)text; *cursor!=0u; cursor++)
-	{
-		if ( *cursor < 0x20u || *cursor > 0x7eu || *cursor == '"' || *cursor == '\\' )
-			return(0);
+	for (cursor=(const uint8_t *)text; *cursor!=0u; cursor++) {
+		if ( *cursor < 0x20u || *cursor > 0x7eu || *cursor == '"' || *cursor == '\\' ) return(0);
 	}
 	return(1);
 }
@@ -60,14 +56,10 @@ static int32_t SparkQuantArmTextIsPlain(const char *text)
 static int32_t SparkQuantArmTextIsLabel(const char *text,uint32_t allow_dash)
 {
 	const char *cursor;
-	if ( text[0] == '\0' )
-		return(0);
-	for (cursor=text; *cursor!='\0'; cursor++)
-	{
-		if ( (*cursor >= 'a' && *cursor <= 'z') || (*cursor >= '0' && *cursor <= '9') )
-			continue;
-		if ( allow_dash != 0u && (*cursor == '-' || *cursor == '_') )
-			continue;
+	if ( text[0] == '\0' ) return(0);
+	for (cursor=text; *cursor!='\0'; cursor++) {
+		if ( (*cursor >= 'a' && *cursor <= 'z') || (*cursor >= '0' && *cursor <= '9') ) continue;
+		if ( allow_dash != 0u && (*cursor == '-' || *cursor == '_') ) continue;
 		return(0);
 	}
 	return(1);
@@ -76,8 +68,7 @@ static int32_t SparkQuantArmTextIsLabel(const char *text,uint32_t allow_dash)
 static int32_t SparkQuantArmTextIsHex(const char *text)
 {
 	uint32_t index;
-	for (index=0u; index<64u; index++)
-	{
+	for (index=0u; index<64u; index++) {
 		if ( !((text[index] >= '0' && text[index] <= '9') || (text[index] >= 'a' && text[index] <= 'f')) )
 			return(0);
 	}
@@ -93,10 +84,8 @@ static int32_t SparkQuantArmTextIsSource(const char *text)
 static int32_t SparkQuantArmTokenIn(const char *text,const char *const *values,uint32_t count)
 {
 	uint32_t index;
-	for (index=0u; index<count; index++)
-	{
-		if ( strcmp(text,values[index]) == 0 )
-			return(1);
+	for (index=0u; index<count; index++) {
+		if ( strcmp(text,values[index]) == 0 ) return(1);
 	}
 	return(0);
 }
@@ -120,8 +109,7 @@ static SparkStatus SparkQuantArmCopyTokenText(const SparkJsonDocument *document,
 	if ( SparkJsonCopyString(document,token,&text) != SPARK_STATUS_OK )
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_PARSE_ERROR,"arm: %s is not a valid string",name));
 	length = strlen(text);
-	if ( length == 0u || length >= output_bytes || SparkQuantArmTextIsPlain(text) == 0 )
-	{
+	if ( length == 0u || length >= output_bytes || SparkQuantArmTextIsPlain(text) == 0 ) {
 		free(text);
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_SCHEMA_ERROR,"arm: %s must be 1-%u printable ASCII characters without quote or backslash",name,output_bytes - 1u));
 	}
@@ -138,8 +126,7 @@ static SparkStatus SparkQuantArmString(const SparkJsonDocument *document,int32_t
 static SparkStatus SparkQuantArmEnum(const SparkJsonDocument *document,int32_t object,const char *name,const char *const *values,uint32_t count,char *output,char *error_buffer,uint32_t error_buffer_bytes)
 {
 	SparkStatus status = SparkQuantArmString(document,object,name,output,SPARK_QUANT_ARM_TOKEN_BYTES,error_buffer,error_buffer_bytes);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	if ( SparkQuantArmTokenIn(output,values,count) == 0 )
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_SCHEMA_ERROR,"arm: %s value %s is not a known token",name,output));
 	return(SPARK_STATUS_OK);
@@ -148,8 +135,7 @@ static SparkStatus SparkQuantArmEnum(const SparkJsonDocument *document,int32_t o
 static SparkStatus SparkQuantArmHex(const SparkJsonDocument *document,int32_t token,const char *name,char *output,char *error_buffer,uint32_t error_buffer_bytes)
 {
 	SparkStatus status = SparkQuantArmCopyTokenText(document,token,name,output,SPARK_SHA256_HEX_BYTES,error_buffer,error_buffer_bytes);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	if ( SparkQuantArmTextIsHex(output) == 0 )
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_SCHEMA_ERROR,"arm: %s must be 64 lowercase hex digits",name));
 	return(SPARK_STATUS_OK);
@@ -163,10 +149,8 @@ static SparkStatus SparkQuantArmUnsigned(const SparkJsonDocument *document,int32
 	uint32_t index;
 	if ( token < 0 || !SparkJsonTokenIsType(document,token,SPARK_JSON_TOKEN_PRIMITIVE) || SparkJsonCopyRawValue(document,token,&raw,&raw_bytes) != SPARK_STATUS_OK )
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_SCHEMA_ERROR,"arm: %s must be an unsigned integer",name));
-	for (index=0u; index<raw_bytes; index++)
-	{
-		if ( raw[index] < '0' || raw[index] > '9' || (index == 0u && raw[index] == '0' && raw_bytes > 1u) )
-		{
+	for (index=0u; index<raw_bytes; index++) {
+		if ( raw[index] < '0' || raw[index] > '9' || (index == 0u && raw[index] == '0' && raw_bytes > 1u) ) {
 			free(raw);
 			return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_SCHEMA_ERROR,"arm: %s must be a canonical unsigned integer",name));
 		}
@@ -186,11 +170,9 @@ static SparkStatus SparkQuantArmHexArray(const SparkJsonDocument *document,int32
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_SCHEMA_ERROR,"arm: %s must be an array",name));
 	if ( SparkJsonGetArrayElementCount(document,array) != expected_count )
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_SCHEMA_ERROR,"arm: %s has %u entries, expected %u",name,SparkJsonGetArrayElementCount(document,array),expected_count));
-	for (index=0u; index<expected_count; index++)
-	{
+	for (index=0u; index<expected_count; index++) {
 		status = SparkQuantArmHex(document,SparkJsonGetArrayElement(document,array,index),name,output[index],error_buffer,error_buffer_bytes);
-		if ( status != SPARK_STATUS_OK )
-			return(status);
+		if ( status != SPARK_STATUS_OK ) return(status);
 	}
 	return(SPARK_STATUS_OK);
 }
@@ -212,14 +194,12 @@ static void SparkQuantArmAppend(SparkQuantArmWriter *writer,const char *format,.
 	va_list arguments;
 	int written;
 	uint32_t room;
-	if ( writer->overflow != 0u )
-		return;
+	if ( writer->overflow != 0u ) return;
 	room = writer->capacity - writer->length;
 	va_start(arguments,format);
 	written = vsnprintf(writer->buffer + writer->length,room,format,arguments);
 	va_end(arguments);
-	if ( written < 0 || (uint32_t)written >= room )
-	{
+	if ( written < 0 || (uint32_t)written >= room ) {
 		writer->overflow = 1u;
 		return;
 	}
@@ -248,21 +228,18 @@ SparkStatus SparkQuantArmExpectedId(const SparkQuantArm *arm,char *buffer,uint32
 	char latent[SPARK_QUANT_ARM_TOKEN_BYTES + 16u];
 	char index[SPARK_QUANT_ARM_TOKEN_BYTES + 16u];
 	int written;
-	if ( arm == 0 || buffer == 0 || buffer_bytes == 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( arm == 0 || buffer == 0 || buffer_bytes == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	SparkQuantArmKvToken(arm,arm->kv_latent,latent,(uint32_t)sizeof(latent));
 	SparkQuantArmKvToken(arm,arm->kv_index,index,(uint32_t)sizeof(index));
 	written = snprintf(buffer,buffer_bytes,"%s.%s.e-%s.k-%s/%s/%s.d-%s",arm->model,arm->spine_frame,arm->expert_label,latent,index,arm->kv_state,arm->drafter_label);
-	if ( written < 0 || (uint32_t)written >= buffer_bytes )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( written < 0 || (uint32_t)written >= buffer_bytes ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	return(SPARK_STATUS_OK);
 }
 
 SparkStatus SparkQuantArmCanonicalize(const SparkQuantArm *arm,char *buffer,uint32_t buffer_bytes,uint32_t *written_bytes)
 {
 	SparkQuantArmWriter writer;
-	if ( arm == 0 || buffer == 0 || buffer_bytes == 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( arm == 0 || buffer == 0 || buffer_bytes == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	writer.buffer = buffer;
 	writer.capacity = buffer_bytes;
 	writer.length = 0u;
@@ -283,8 +260,7 @@ SparkStatus SparkQuantArmCanonicalize(const SparkQuantArm *arm,char *buffer,uint
 	SparkQuantArmAppend(&writer,",\"revision\":\"%s\",\"spine\":{\"frame\":\"%s\",\"source\":\"%s\",\"spine_digest\":",arm->revision,arm->spine_frame,arm->spine_source);
 	SparkQuantArmAppendHexArray(&writer,(const char (*)[SPARK_SHA256_HEX_BYTES])arm->spine_digest,arm->rank_count);
 	SparkQuantArmAppend(&writer,"},\"topology\":{\"kv_shard\":%u,\"pp\":%u,\"tp\":%u}}",arm->kv_shard,arm->pipeline_parallel,arm->tensor_parallel);
-	if ( writer.overflow != 0u )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( writer.overflow != 0u ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( written_bytes != 0 )
 		*written_bytes = writer.length;
 	return(SPARK_STATUS_OK);
@@ -337,8 +313,7 @@ static SparkStatus SparkQuantArmParseDrafter(const SparkJsonDocument *document,i
 		status = SparkQuantArmString(document,object,"codec",arm->drafter_codec,SPARK_QUANT_ARM_TOKEN_BYTES,error_buffer,error_buffer_bytes);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkQuantArmString(document,object,"head",arm->drafter_head,SPARK_QUANT_ARM_TOKEN_BYTES,error_buffer,error_buffer_bytes);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	array = SparkJsonFindObjectMember(document,object,"sidecar_sha256");
 	if ( array < 0 || !SparkJsonTokenIsType(document,array,SPARK_JSON_TOKEN_ARRAY) )
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_SCHEMA_ERROR,"arm: sidecar_sha256 must be an array"));
@@ -374,8 +349,7 @@ static SparkStatus SparkQuantArmParseDocument(const SparkJsonDocument *document,
 		status = SparkQuantArmUnsigned(document,object,"pp",&arm->pipeline_parallel,error_buffer,error_buffer_bytes);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkQuantArmUnsigned(document,object,"kv_shard",&arm->kv_shard,error_buffer,error_buffer_bytes);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	if ( arm->tensor_parallel == 0u || arm->pipeline_parallel == 0u || arm->tensor_parallel > SPARK_QUANT_ARM_MAX_RANKS || arm->pipeline_parallel > SPARK_QUANT_ARM_MAX_RANKS || arm->tensor_parallel * arm->pipeline_parallel > SPARK_QUANT_ARM_MAX_RANKS )
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_SCHEMA_ERROR,"arm: topology tp=%u pp=%u is outside 1..%u ranks",arm->tensor_parallel,arm->pipeline_parallel,SPARK_QUANT_ARM_MAX_RANKS));
 	arm->rank_count = arm->tensor_parallel * arm->pipeline_parallel;
@@ -396,8 +370,7 @@ static SparkStatus SparkQuantArmParseDocument(const SparkJsonDocument *document,
 		status = SparkQuantArmEnum(document,object,"producer",SparkQuantArmProducers,SPARK_QUANT_ARM_COUNT(SparkQuantArmProducers),arm->expert_producer,error_buffer,error_buffer_bytes);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkQuantArmString(document,object,"source",arm->expert_source,SPARK_QUANT_ARM_TEXT_BYTES,error_buffer,error_buffer_bytes);
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		token = SparkJsonFindObjectMember(document,object,"recipe_sha256");
 		arm->expert_recipe_present = SparkQuantArmTokenIsNull(document,token) != 0 ? 0u : 1u;
 		if ( arm->expert_recipe_present != 0u )
@@ -443,18 +416,15 @@ static SparkStatus SparkQuantArmFinish(SparkQuantArm *arm,char *error_buffer,uin
 	SparkQuantArmWriter writer;
 	uint32_t canonical_bytes = 0u;
 	SparkStatus status = SparkQuantArmValidateAxes(arm,error_buffer,error_buffer_bytes);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
+	if ( status != SPARK_STATUS_OK ) return(status);
 	if ( SparkQuantArmExpectedId(arm,expected,(uint32_t)sizeof(expected)) != SPARK_STATUS_OK || strcmp(expected,arm->arm_id) != 0 )
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_SCHEMA_ERROR,"arm: arm_id %s does not match its fields (expected %s)",arm->arm_id,expected));
 	canonical = (char *)malloc(SPARK_QUANT_ARM_CANONICAL_BYTES);
-	if ( canonical == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( canonical == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	status = SparkQuantArmCanonicalize(arm,canonical,SPARK_QUANT_ARM_CANONICAL_BYTES,&canonical_bytes);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkSha256Bytes(canonical,canonical_bytes,arm->arm_digest);
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		writer.buffer = canonical;
 		writer.capacity = SPARK_QUANT_ARM_CANONICAL_BYTES;
 		writer.length = 0u;
@@ -463,8 +433,7 @@ static SparkStatus SparkQuantArmFinish(SparkQuantArm *arm,char *error_buffer,uin
 		status = writer.overflow != 0u ? SPARK_STATUS_CAPACITY_EXCEEDED : SparkSha256Bytes(canonical,writer.length,arm->pack_set_sha256);
 	}
 	free(canonical);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	(void)snprintf(arm->kv_text,sizeof(arm->kv_text),"%s/%s/%s/%u/%s",arm->kv_latent,arm->kv_index,arm->kv_state,arm->kv_group,arm->kv_mode);
 	return(SPARK_STATUS_OK);
 }
@@ -475,14 +444,12 @@ SparkStatus SparkQuantArmParseText(const char *text,size_t text_bytes,SparkQuant
 	SparkStatus status;
 	if ( error_buffer != 0 && error_buffer_bytes != 0u )
 		error_buffer[0] = '\0';
-	if ( text == 0 || arm == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( text == 0 || arm == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	SparkQuantArmReset(arm);
 	if ( text_bytes > SPARK_QUANT_ARM_MAX_FILE_BYTES )
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_CAPACITY_EXCEEDED,"arm: %zu bytes exceeds the %u byte limit",text_bytes,SPARK_QUANT_ARM_MAX_FILE_BYTES));
 	SparkJsonDocumentReset(&document);
-	if ( SparkJsonParseText(text,text_bytes,&document) != SPARK_STATUS_OK )
-	{
+	if ( SparkJsonParseText(text,text_bytes,&document) != SPARK_STATUS_OK ) {
 		SparkJsonDocumentDestroy(&document);
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_PARSE_ERROR,"arm: not valid JSON (duplicate members are refused)"));
 	}
@@ -502,31 +469,26 @@ SparkStatus SparkQuantArmLoadFile(const char *path,SparkQuantArm *arm,char *erro
 	long length;
 	size_t read_bytes;
 	SparkStatus status;
-	if ( path == 0 || arm == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( path == 0 || arm == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	file = fopen(path,"rb");
 	if ( file == 0 )
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_IO_ERROR,"arm: cannot open %s",path));
-	if ( fseek(file,0,SEEK_END) != 0 || (length = ftell(file)) < 0 || fseek(file,0,SEEK_SET) != 0 )
-	{
+	if ( fseek(file,0,SEEK_END) != 0 || (length = ftell(file)) < 0 || fseek(file,0,SEEK_SET) != 0 ) {
 		fclose(file);
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_IO_ERROR,"arm: cannot size %s",path));
 	}
-	if ( (unsigned long)length > SPARK_QUANT_ARM_MAX_FILE_BYTES )
-	{
+	if ( (unsigned long)length > SPARK_QUANT_ARM_MAX_FILE_BYTES ) {
 		fclose(file);
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_CAPACITY_EXCEEDED,"arm: %s exceeds the %u byte limit",path,SPARK_QUANT_ARM_MAX_FILE_BYTES));
 	}
 	text = (char *)malloc((size_t)length + 1u);
-	if ( text == 0 )
-	{
+	if ( text == 0 ) {
 		fclose(file);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	read_bytes = fread(text,1u,(size_t)length,file);
 	fclose(file);
-	if ( read_bytes != (size_t)length )
-	{
+	if ( read_bytes != (size_t)length ) {
 		free(text);
 		return(SparkQuantArmRefuse(error_buffer,error_buffer_bytes,SPARK_STATUS_IO_ERROR,"arm: short read of %s",path));
 	}

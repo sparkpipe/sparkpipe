@@ -24,30 +24,26 @@
 #define SPARK_ROW_FILE_SLOTS 1u
 #endif
 
-typedef struct SparkRowFileMiss
-{
+typedef struct SparkRowFileMiss {
 	uint64_t index;
 	uint64_t row;
 } SparkRowFileMiss;
 
-typedef struct SparkRowFileSpan
-{
+typedef struct SparkRowFileSpan {
 	uint64_t first;
 	uint64_t bytes;
 	uint64_t miss_begin;
 	uint64_t miss_end;
 } SparkRowFileSpan;
 
-typedef struct SparkRowFileJob
-{
+typedef struct SparkRowFileJob {
 	const SparkRowFileSpan *spans;
 	uint8_t *out;
 	uint64_t stride, next, end;
 } SparkRowFileJob;
 
 #if defined(__linux__)
-typedef struct SparkRowFileRing
-{
+typedef struct SparkRowFileRing {
 	int descriptor;
 	void *map, *sqe_map;
 	size_t map_bytes, sqe_bytes;
@@ -57,8 +53,7 @@ typedef struct SparkRowFileRing
 } SparkRowFileRing;
 #endif
 
-struct SparkRowFile
-{
+struct SparkRowFile {
 	int descriptor;
 	uint64_t offset, rows, file_bytes;
 	uint32_t row_bytes, cache_rows, workers, started;
@@ -83,8 +78,7 @@ struct SparkRowFile
 	SparkRowFileCounters counters;
 };
 
-typedef struct SparkRowFileWorker
-{
+typedef struct SparkRowFileWorker {
 	SparkRowFile *file;
 	uint32_t index;
 } SparkRowFileWorker;
@@ -92,12 +86,10 @@ typedef struct SparkRowFileWorker
 static int32_t SparkRowFileCopy(const SparkRowFile *file, const SparkRowFileSpan *span, const uint8_t *block, uint64_t done, uint8_t *out,
 	uint64_t stride)
 {
-	for ( uint64_t at = span->miss_begin; at < span->miss_end; ++at )
-	{
+	for ( uint64_t at = span->miss_begin; at < span->miss_end; ++at ) {
 		const SparkRowFileMiss *miss = &file->sorted[at];
 		const uint64_t start = file->offset + miss->row * file->row_bytes - span->first;
-		if ( start + file->row_bytes > done )
-			return(-3);
+		if ( start + file->row_bytes > done ) return(-3);
 		memcpy(out + miss->index * stride, block + start, file->row_bytes);
 	}
 	return(0);
@@ -106,8 +98,7 @@ static int32_t SparkRowFileCopy(const SparkRowFile *file, const SparkRowFileSpan
 static uint32_t SparkRowFileTake(SparkRowFile *file, SparkRowFileJob *job)
 {
 	pthread_mutex_lock(&file->job_lock);
-	if ( file->span_next < file->span_count )
-	{
+	if ( file->span_next < file->span_count ) {
 		uint64_t take = (file->span_count - file->span_next) / (4u * file->workers);
 		take = take == 0u ? 1u : take > SPARK_ROW_FILE_BATCH_SPANS ? SPARK_ROW_FILE_BATCH_SPANS : take;
 		job->spans = file->spans;
@@ -139,8 +130,7 @@ static int32_t SparkRowFileRingOpen(SparkRowFileRing *ring)
 	memset(&params, 0, sizeof(params));
 	memset(ring, 0, sizeof(*ring));
 	ring->descriptor = (int)syscall(__NR_io_uring_setup, SPARK_ROW_FILE_SLOTS, &params);
-	if ( ring->descriptor < 0 || (params.features & IORING_FEAT_SINGLE_MMAP) == 0u )
-	{
+	if ( ring->descriptor < 0 || (params.features & IORING_FEAT_SINGLE_MMAP) == 0u ) {
 		SparkRowFileRingClose(ring);
 		return(-1);
 	}
@@ -150,8 +140,7 @@ static int32_t SparkRowFileRingOpen(SparkRowFileRing *ring)
 	ring->sqe_bytes = params.sq_entries * sizeof(struct io_uring_sqe);
 	ring->map = mmap(0, ring->map_bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, ring->descriptor, IORING_OFF_SQ_RING);
 	ring->sqe_map = mmap(0, ring->sqe_bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, ring->descriptor, IORING_OFF_SQES);
-	if ( ring->map == MAP_FAILED || ring->sqe_map == MAP_FAILED )
-	{
+	if ( ring->map == MAP_FAILED || ring->sqe_map == MAP_FAILED ) {
 		SparkRowFileRingClose(ring);
 		return(-1);
 	}
@@ -191,12 +180,9 @@ static uint32_t SparkRowFileReadSpans(SparkRowFile *file, uint32_t worker, uint6
 	uint32_t idle[SPARK_ROW_FILE_SLOTS], idle_count = SPARK_ROW_FILE_SLOTS, inflight = 0u, unsubmitted = 0u, failed = 0u, more = 1u;
 	for ( uint32_t slot = 0u; slot < SPARK_ROW_FILE_SLOTS; ++slot )
 		idle[slot] = slot;
-	for ( ;; )
-	{
-		while ( idle_count != 0u && more != 0u )
-		{
-			if ( job.next == job.end && SparkRowFileTake(file, &job) == 0u )
-			{
+	for ( ;; ) {
+		while ( idle_count != 0u && more != 0u ) {
+			if ( job.next == job.end && SparkRowFileTake(file, &job) == 0u ) {
 				more = 0u;
 				break;
 			}
@@ -208,21 +194,17 @@ static uint32_t SparkRowFileReadSpans(SparkRowFile *file, uint32_t worker, uint6
 			++inflight;
 			++unsubmitted;
 		}
-		if ( inflight == 0u )
-			return failed;
+		if ( inflight == 0u ) return failed;
 		const long entered = syscall(__NR_io_uring_enter, ring->descriptor, unsubmitted, 1u, IORING_ENTER_GETEVENTS, 0, 0);
-		if ( entered < 0 )
-		{
-			if ( errno == EINTR || errno == EAGAIN || errno == EBUSY )
-				continue;
+		if ( entered < 0 ) {
+			if ( errno == EINTR || errno == EAGAIN || errno == EBUSY ) continue;
 			*finished += inflight + (job.end - job.next);
 			return 1u;
 		}
 		unsubmitted -= (uint32_t)entered;
 		uint32_t head = *ring->cq_head;
 		const uint32_t tail = __atomic_load_n(ring->cq_tail, __ATOMIC_ACQUIRE);
-		for ( ; head != tail; ++head )
-		{
+		for ( ; head != tail; ++head ) {
 			const struct io_uring_cqe *cqe = &ring->cqes[head & *ring->cq_mask];
 			const uint32_t slot = (uint32_t)cqe->user_data;
 			const int32_t result = cqe->res;
@@ -230,8 +212,7 @@ static uint32_t SparkRowFileReadSpans(SparkRowFile *file, uint32_t worker, uint6
 			uint8_t *block = buffers + (uint64_t)slot * SPARK_ROW_FILE_SLOT_BYTES;
 			if ( result > 0 )
 				done_of[slot] += (uint64_t)result;
-			if ( result == -EINTR || result == -EAGAIN || (result > 0 && done_of[slot] < span->bytes && span->first + done_of[slot] < file->file_bytes) )
-			{
+			if ( result == -EINTR || result == -EAGAIN || (result > 0 && done_of[slot] < span->bytes && span->first + done_of[slot] < file->file_bytes) ) {
 				SparkRowFileRingRead(ring, file->descriptor, block + done_of[slot], span->first + done_of[slot], span->bytes - done_of[slot], slot);
 				++unsubmitted;
 				continue;
@@ -251,23 +232,18 @@ static uint32_t SparkRowFileReadSpans(SparkRowFile *file, uint32_t worker, uint6
 	SparkRowFileJob job = { 0, 0, 0u, 0u, 0u };
 	uint32_t failed = 0u;
 	while ( SparkRowFileTake(file, &job) != 0u )
-		for ( ; job.next < job.end; ++job.next, ++*finished )
-		{
+		for ( ; job.next < job.end; ++job.next, ++*finished ) {
 			const SparkRowFileSpan *span = &job.spans[job.next];
 			uint64_t done = 0u;
-			while ( done < span->bytes )
-			{
+			while ( done < span->bytes ) {
 				const ssize_t got = pread(file->descriptor, file->blocks[worker] + done, (size_t)(span->bytes - done), (off_t)(span->first + done));
-				if ( got < 0 && errno == EINTR )
-					continue;
-				if ( got <= 0 )
-				{
+				if ( got < 0 && errno == EINTR ) continue;
+				if ( got <= 0 ) {
 					failed |= got < 0 ? 1u : 0u;
 					break;
 				}
 				done += (uint64_t)got;
-				if ( span->first + done >= file->file_bytes )
-					break;
+				if ( span->first + done >= file->file_bytes ) break;
 			}
 			if ( SparkRowFileCopy(file, span, file->blocks[worker], done, job.out, job.stride) != 0 )
 				failed = 1u;
@@ -283,12 +259,10 @@ static void *SparkRowFileWork(void *argument)
 	const uint32_t index = worker->index;
 	free(worker);
 	pthread_mutex_lock(&file->job_lock);
-	for ( ;; )
-	{
+	for ( ;; ) {
 		while ( file->stop == 0u && file->span_next >= file->span_count )
 			pthread_cond_wait(&file->job_ready, &file->job_lock);
-		if ( file->stop != 0u )
-			break;
+		if ( file->stop != 0u ) break;
 		pthread_mutex_unlock(&file->job_lock);
 		uint64_t finished = 0u;
 		const uint32_t failed = SparkRowFileReadSpans(file, index, &finished);
@@ -310,14 +284,12 @@ static void SparkRowFileSortMisses(SparkRowFile *file, uint64_t count)
 	SparkRowFileMiss *from = file->misses, *to = file->sorted;
 	while ( bits < 64u && (file->rows - 1u) >> bits != 0u )
 		++bits;
-	for ( uint32_t shift = 0u; shift < bits; shift += SPARK_ROW_FILE_RADIX_BITS )
-	{
+	for ( uint32_t shift = 0u; shift < bits; shift += SPARK_ROW_FILE_RADIX_BITS ) {
 		uint64_t total = 0u;
 		memset(file->radix_counts, 0, (size_t)buckets * sizeof(uint64_t));
 		for ( uint64_t at = 0u; at < count; ++at )
 			++file->radix_counts[(from[at].row >> shift) & (buckets - 1u)];
-		for ( uint64_t bucket = 0u; bucket < buckets; ++bucket )
-		{
+		for ( uint64_t bucket = 0u; bucket < buckets; ++bucket ) {
 			const uint64_t here = file->radix_counts[bucket];
 			file->radix_counts[bucket] = total;
 			total += here;
@@ -335,21 +307,18 @@ static void SparkRowFileSortMisses(SparkRowFile *file, uint64_t count)
 static uint64_t SparkRowFilePlanSpans(SparkRowFile *file, uint64_t count)
 {
 	uint64_t spans = 0u;
-	for ( uint64_t at = 0u; at < count; ++at )
-	{
+	for ( uint64_t at = 0u; at < count; ++at ) {
 		const uint64_t begin = file->offset + file->sorted[at].row * file->row_bytes, end = begin + file->row_bytes;
 		const uint64_t first = begin - begin % SPARK_ROW_FILE_BLOCK_BYTES;
 		const uint64_t last = (end + SPARK_ROW_FILE_BLOCK_BYTES - 1u) / SPARK_ROW_FILE_BLOCK_BYTES * SPARK_ROW_FILE_BLOCK_BYTES;
 		SparkRowFileSpan *span = spans != 0u ? &file->spans[spans - 1u] : 0;
-		if ( span != 0 && first < span->first + span->bytes )
-		{
+		if ( span != 0 && first < span->first + span->bytes ) {
 			if ( last > span->first + span->bytes )
 				span->bytes = last - span->first;
 			span->miss_end = at + 1u;
 			continue;
 		}
-		if ( span != 0 && first == span->first + span->bytes && last - span->first <= SPARK_ROW_FILE_SPAN_BYTES )
-		{
+		if ( span != 0 && first == span->first + span->bytes && last - span->first <= SPARK_ROW_FILE_SPAN_BYTES ) {
 			span->bytes = last - span->first;
 			span->miss_end = at + 1u;
 			continue;
@@ -365,8 +334,7 @@ static uint64_t SparkRowFilePlanSpans(SparkRowFile *file, uint64_t count)
 
 void SparkRowFileClose(SparkRowFile *file)
 {
-	if ( file == 0 )
-		return;
+	if ( file == 0 ) return;
 	pthread_mutex_lock(&file->job_lock);
 	file->stop = 1u;
 	pthread_cond_broadcast(&file->job_ready);
@@ -403,8 +371,7 @@ SparkStatus SparkRowFileOpen(const char *path, const SparkRowFileOptions *option
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*out = 0;
 	file = (SparkRowFile *)calloc(1u, sizeof(*file));
-	if ( file == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( file == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	pthread_mutex_init(&file->fetch_lock, 0);
 	pthread_mutex_init(&file->job_lock, 0);
 	pthread_cond_init(&file->job_ready, 0);
@@ -423,60 +390,50 @@ SparkStatus SparkRowFileOpen(const char *path, const SparkRowFileOptions *option
 		(void)fcntl(file->descriptor, F_NOCACHE, 1);
 #endif
 #endif
-	if ( file->descriptor < 0 || fstat(file->descriptor, &status) != 0 )
-	{
+	if ( file->descriptor < 0 || fstat(file->descriptor, &status) != 0 ) {
 		SparkRowFileClose(file);
 		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	}
 	file->file_bytes = (uint64_t)status.st_size;
-	if ( file->offset > file->file_bytes || file->rows > (file->file_bytes - file->offset) / file->row_bytes )
-	{
+	if ( file->offset > file->file_bytes || file->rows > (file->file_bytes - file->offset) / file->row_bytes ) {
 		SparkRowFileClose(file);
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	}
-	if ( file->cache_rows != 0u )
-	{
+	if ( file->cache_rows != 0u ) {
 		file->tags = (uint64_t *)calloc(file->cache_rows, sizeof(uint64_t));
 		file->cache = (uint8_t *)malloc((size_t)file->cache_rows * file->row_bytes);
-		if ( file->tags == 0 || file->cache == 0 )
-		{
+		if ( file->tags == 0 || file->cache == 0 ) {
 			SparkRowFileClose(file);
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		}
 	}
 	file->radix_counts = (uint64_t *)malloc(((size_t)1u << SPARK_ROW_FILE_RADIX_BITS) * sizeof(uint64_t));
-	if ( file->radix_counts == 0 )
-	{
+	if ( file->radix_counts == 0 ) {
 		SparkRowFileClose(file);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	for ( uint32_t index = 0u; index < file->workers; ++index )
-		if ( posix_memalign((void **)&file->blocks[index], SPARK_ROW_FILE_BLOCK_BYTES, (size_t)SPARK_ROW_FILE_SLOTS * SPARK_ROW_FILE_SLOT_BYTES) != 0 )
-		{
+		if ( posix_memalign((void **)&file->blocks[index], SPARK_ROW_FILE_BLOCK_BYTES, (size_t)SPARK_ROW_FILE_SLOTS * SPARK_ROW_FILE_SLOT_BYTES) != 0 ) {
 			file->blocks[index] = 0;
 			SparkRowFileClose(file);
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		}
 #if defined(__linux__)
 	for ( ; file->rings_open < file->workers; ++file->rings_open )
-		if ( SparkRowFileRingOpen(&file->rings[file->rings_open]) != 0 )
-		{
+		if ( SparkRowFileRingOpen(&file->rings[file->rings_open]) != 0 ) {
 			SparkRowFileClose(file);
 			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		}
 #endif
-	for ( uint32_t index = 0u; index < file->workers; ++index )
-	{
+	for ( uint32_t index = 0u; index < file->workers; ++index ) {
 		SparkRowFileWorker *worker = (SparkRowFileWorker *)malloc(sizeof(*worker));
-		if ( worker == 0 )
-		{
+		if ( worker == 0 ) {
 			SparkRowFileClose(file);
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		}
 		worker->file = file;
 		worker->index = index;
-		if ( pthread_create(&file->threads[index], 0, SparkRowFileWork, worker) != 0 )
-		{
+		if ( pthread_create(&file->threads[index], 0, SparkRowFileWork, worker) != 0 ) {
 			free(worker);
 			SparkRowFileClose(file);
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -493,8 +450,7 @@ SparkStatus SparkRowFileFetch(SparkRowFile *file, const int64_t *ids, uint64_t c
 	if ( file == 0 || (count != 0u && (ids == 0 || out == 0)) || out_stride < file->row_bytes )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	pthread_mutex_lock(&file->fetch_lock);
-	if ( count > file->miss_capacity )
-	{
+	if ( count > file->miss_capacity ) {
 		SparkRowFileMiss *grown = (SparkRowFileMiss *)realloc(file->misses, (size_t)count * sizeof(*grown));
 		SparkRowFileMiss *grown_sorted = grown != 0 ? (SparkRowFileMiss *)realloc(file->sorted, (size_t)count * sizeof(*grown_sorted)) : 0;
 		SparkRowFileSpan *grown_spans = grown_sorted != 0 ? (SparkRowFileSpan *)realloc(file->spans, (size_t)count * sizeof(*grown_spans)) : 0;
@@ -504,8 +460,7 @@ SparkStatus SparkRowFileFetch(SparkRowFile *file, const int64_t *ids, uint64_t c
 			file->sorted = grown_sorted;
 		if ( grown_spans != 0 )
 			file->spans = grown_spans;
-		if ( grown == 0 || grown_sorted == 0 || grown_spans == 0 )
-		{
+		if ( grown == 0 || grown_sorted == 0 || grown_spans == 0 ) {
 			pthread_mutex_unlock(&file->fetch_lock);
 			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		}
@@ -513,14 +468,11 @@ SparkStatus SparkRowFileFetch(SparkRowFile *file, const int64_t *ids, uint64_t c
 		file->span_capacity = count;
 	}
 	uint64_t missing = 0u, wanted = 0u;
-	for ( uint64_t index = 0u; index < count; ++index )
-	{
-		if ( ids[index] < first_id || (uint64_t)(ids[index] - first_id) >= file->rows )
-			continue;
+	for ( uint64_t index = 0u; index < count; ++index ) {
+		if ( ids[index] < first_id || (uint64_t)(ids[index] - first_id) >= file->rows ) continue;
 		const uint64_t row = (uint64_t)(ids[index] - first_id);
 		++wanted;
-		if ( file->cache_rows != 0u && file->tags[row % file->cache_rows] == row + 1u )
-		{
+		if ( file->cache_rows != 0u && file->tags[row % file->cache_rows] == row + 1u ) {
 			memcpy(out + index * out_stride, file->cache + (row % file->cache_rows) * file->row_bytes, file->row_bytes);
 			continue;
 		}
@@ -528,8 +480,7 @@ SparkStatus SparkRowFileFetch(SparkRowFile *file, const int64_t *ids, uint64_t c
 		file->misses[missing].row = row;
 		++missing;
 	}
-	if ( missing != 0u )
-	{
+	if ( missing != 0u ) {
 		SparkRowFileSortMisses(file, missing);
 		const uint64_t spans = SparkRowFilePlanSpans(file, missing);
 		pthread_mutex_lock(&file->job_lock);
@@ -551,8 +502,7 @@ SparkStatus SparkRowFileFetch(SparkRowFile *file, const int64_t *ids, uint64_t c
 		file->span_count = 0u;
 		pthread_mutex_unlock(&file->job_lock);
 		if ( status == SPARK_STATUS_OK && file->cache_rows != 0u )
-			for ( uint64_t index = 0u; index < missing; ++index )
-			{
+			for ( uint64_t index = 0u; index < missing; ++index ) {
 				const uint64_t row = file->sorted[index].row, slot = row % file->cache_rows;
 				memcpy(file->cache + slot * file->row_bytes, out + file->sorted[index].index * out_stride, file->row_bytes);
 				file->tags[slot] = row + 1u;
@@ -562,15 +512,13 @@ SparkStatus SparkRowFileFetch(SparkRowFile *file, const int64_t *ids, uint64_t c
 	file->counters.cached += wanted - missing;
 	file->counters.read += missing;
 	pthread_mutex_unlock(&file->fetch_lock);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	return(SPARK_STATUS_OK);
 }
 
 void SparkRowFileCount(SparkRowFile *file, SparkRowFileCounters *counters)
 {
-	if ( file == 0 || counters == 0 )
-		return;
+	if ( file == 0 || counters == 0 ) return;
 	pthread_mutex_lock(&file->fetch_lock);
 	*counters = file->counters;
 	pthread_mutex_unlock(&file->fetch_lock);

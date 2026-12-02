@@ -18,18 +18,19 @@ float lm_quant_shared[LM_HOST_SHARED_BYTES / sizeof(float)];
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
 
-#include "runtime/gemm.cuh"
+#include "runtime/gemm.h"
 std::vector<LmRecordedGemm> lm_recorded_gemms;
 
 #define __CUDACC__ 1
-#include "inference/kernels/kv.cuh"
-#include "inference/kernels/kv_shard.cuh"
+#include "inference/kernels/kv.h"
+#include "inference/kernels/kv_shard.h"
 #undef __CUDACC__
 
 #include "tests/host_cuda/lm_host_skinny_recorder.cuh"
 #include "tests/host_cuda/k3_host_skl2_emu.cuh"
 #include "model-families/k3/source/layer.h"
 #include "tests/cuda/k3_test_bridge.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define TP_DEGREE 16u
 #define RANK_HEADS (K3_KDA_HEADS / TP_DEGREE)

@@ -5,16 +5,14 @@
 extern "C" {
 #endif
 #define SPARK_PASS_PLAN_MAX_RANKS 16u
-typedef struct SparkPassPlan
-{
+typedef struct SparkPassPlan {
 	uint32_t passes;
 	uint32_t reserved0;
 	uint64_t pass_share;
 	uint64_t last_tokens;
 	uint64_t padded_keys;
 } SparkPassPlan;
-typedef struct SparkPassBalance
-{
+typedef struct SparkPassBalance {
 	uint32_t ranks;
 	uint32_t help_active;
 	uint64_t help_capacity;
@@ -37,8 +35,7 @@ static inline int SparkPassPlanTokens(uint64_t first_position, uint64_t token_co
 	plan->pass_share = (token_count + unit - 1u) / unit;
 	plan->pass_share = (plan->pass_share + passes - 1u) / passes * unit;
 	passes = (token_count + plan->pass_share - 1u) / plan->pass_share;
-	if ( passes > UINT32_MAX )
-		return -1;
+	if ( passes > UINT32_MAX ) return -1;
 	plan->passes = (uint32_t)passes;
 	plan->last_tokens = token_count - (passes - 1u) * plan->pass_share;
 	plan->padded_keys = first_position + token_count - plan->last_tokens + (uint64_t)ranks * SparkPassNodeRows(plan->last_tokens, ranks, row_align);
@@ -71,35 +68,27 @@ static inline void SparkPassPlanHelp(SparkPassBalance *balance, uint64_t first_k
 	uint32_t node, helper;
 	memset(balance->help, 0, sizeof(balance->help));
 	balance->help_active = 0u;
-	if ( ranks == 0u || ranks > SPARK_PASS_PLAN_MAX_RANKS )
-		return;
-	for (node = 0u; node < ranks; node++)
-	{
-		if ( !(balance->node_speed[node] > 0.0) )
-			return;
+	if ( ranks == 0u || ranks > SPARK_PASS_PLAN_MAX_RANKS ) return;
+	for (node = 0u; node < ranks; node++) {
+		if ( !(balance->node_speed[node] > 0.0) ) return;
 		speed += balance->node_speed[node];
 	}
 	balanced = (double)ranks * work / speed;
-	for (node = 0u; node < ranks; node++)
-	{
+	for (node = 0u; node < ranks; node++) {
 		excess[node] = work - balanced * balance->node_speed[node];
 		room[node] = excess[node] < 0.0 ? -excess[node] : 0.0;
 		room_total += room[node];
 	}
-	for (node = 0u; node < ranks && room_total > 0.0; node++)
-	{
-		if ( excess[node] <= min_share * work )
-			continue;
-		for (helper = 0u; helper < ranks; helper++)
-		{
+	for (node = 0u; node < ranks && room_total > 0.0; node++) {
+		if ( excess[node] <= min_share * work ) continue;
+		for (helper = 0u; helper < ranks; helper++) {
 			const double tail = SparkPassVisibleKeys(first_key, pass_tokens, (uint64_t)(helper + 1u) * rows - 1u, (uint64_t)(helper + 1u) * rows);
 			const double share = room[helper] > 0.0 ? excess[node] * room[helper] / room_total : 0.0;
 			const double take = tail > 0.0 ? share / tail : 0.0;
 			balance->help[node * ranks + helper] = take >= (double)rows ? rows : (uint32_t)take;
 		}
 	}
-	for (helper = 0u; helper < ranks; helper++)
-	{
+	for (helper = 0u; helper < ranks; helper++) {
 		uint64_t taken = 0u;
 		for (node = 0u; node < ranks; node++)
 			taken += balance->help[node * ranks + helper];

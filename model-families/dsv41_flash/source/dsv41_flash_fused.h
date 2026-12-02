@@ -1,8 +1,8 @@
 #pragma once
 #define SPARKPIPE_DSV41_FLASH_FUSED_H 1
 
-#include "inference/kernels/hc.cuh"
-#include "inference/kernels/topk_warp.cuh"
+#include "inference/kernels/hc.h"
+#include "inference/kernels/topk_warp.h"
 #include "runtime/launch.h"
 
 #define D41FusedMixNormRows 16u

@@ -1,2 +1,0 @@
-+323
-gemma4 P3/P1 Blackwell MMA tile dispatch, zero-smem sliding GQA decode, and compile-time-specialized fast MoE kernels (+288); reduced by -606 after retiring all 12 motif CUDA kernels (and all 20 mimo26 CUDA kernels) to unified skl2 stdlib.

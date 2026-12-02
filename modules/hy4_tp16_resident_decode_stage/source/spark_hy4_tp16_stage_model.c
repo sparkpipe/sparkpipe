@@ -21,13 +21,7 @@ static const HyConfig kHy4Config =
 	SPARK_HY4_TP16_STAGE_PAGE_SLOTS
 };
 
-static SparkStatus Hy4Open(const SparkStageRunnerModelOpen *req, void **model, SparkStageRunnerModelGeometry *geom)
-{
-	static CudaStageKvViewDesc kv[2];
-	static SparkGpuStageSpec spec;
-	HyInitSpec(kv, &spec, &kHy4Config);
-	return SparkGpuStageOpen(&spec, req, model, geom);
-}
+CUDA_STAGE_DEFINE_OPEN(Hy4, Hy4Open, 2u, HyInitSpec, kHy4Config)
 
 const SparkStageRunnerModelInterface *SparkHy4Tp16StageModel(void)
 {
@@ -37,7 +31,7 @@ const SparkStageRunnerModelInterface *SparkHy4Tp16StageModel(void)
 		Hy4Open, SparkGpuStageDenseManifest, SparkGpuStageBind, SparkGpuStageClose, HyStep,
 		SparkGpuStageUnsupportedSideband, SparkGpuStageAttachKv, SparkGpuStageRecurrentCopy,
 		SparkGpuStageResetSlot, SparkGpuStageProbeBuffers, SparkGpuStageReport, 0, SparkGpuStageLane,
-		HyKeepRows, 0, 0, 0, 0, HyStepBegin, 0, HyStepLayer, 0, HyStepEnd, (uint32_t)sizeof(HyFrame), 0u, 0
+		HyKeepRows, 0, 0, SparkGpuStageCheckErrors, 0, HyStepBegin, 0, HyStepLayer, 0, HyStepEnd, (uint32_t)sizeof(HyFrame), 0u, 0
 	};
 	return &iface;
 }

@@ -7,6 +7,7 @@
 #include "sparkpipe/spark_device.h"
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 
 #define CHAIN_MAX_NODES 2627u
 #define CHAIN_RUNS 10

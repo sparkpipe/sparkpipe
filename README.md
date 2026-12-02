@@ -114,9 +114,7 @@ storage tier. A pack directory holds the pack and every file the engine opens
 beside it, all real files, and a lane names the pack by that path: no lane,
 launcher or harness reaches a weight file or a configuration through a
 symlink ([`docs/LANES.md`](docs/LANES.md)). A node keeps only the files a lane
-names, their companions and a short reasoned keep list of staged packs;
-`tools/node_pack_prune.py` lists everything else and deletes it on the
-owner's order.
+names, their companions and a short reasoned keep list of staged packs.
 
 Every model serves at its publisher's full precision by default whenever it
 fits one fleet: BF16, or the format it was trained or released in (A.X K2's
@@ -336,10 +334,9 @@ change its tokens. Decode graphs are captured for each row count. A frame
 that no graph covers enqueues the same launches in one pass and checks its
 collective rounds once, at the end of the frame.
 
-**The roofline.** `tools/roofline_estimator.py` derives each lane's bytes
-per token from the pack layouts and prints receipted tokens per second
-against the measured memory bound, so the gap to the bound can be read off
-per lane.
+**The roofline.** Each lane's bytes per token are derived from its pack
+layouts so receipted tokens per second can be compared against the measured
+memory bound per lane.
 
 ## KV cache and model state
 
@@ -696,8 +693,7 @@ model's cached prefixes come back from the KV snapshot store.
 
 - **Context** is the window the chat layer serves
   (`deployment/hub/chat_frontend.json`), from the lane records in
-  `deployment/lanes.json`; `tests/test_lane_records.py` keeps this column equal
-  to them.
+  `deployment/lanes.json`.
 - **Speculation** is yes where the serving adapter verifies drafts
   (`SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_SPECULATIVE_VERIFY`): drafts copied
   from the request's own context, up to 255 per frame, and on Kimi K3 also the

@@ -9,8 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-struct SparkNamedPackPrivate
-{
+struct SparkNamedPackPrivate {
 	SparkJsonDocument document;
 };
 
@@ -36,10 +35,8 @@ static SparkStatus SparkNamedPackReadManifest(const char *path, SparkNamedPack *
 	uint64_t manifest_bytes, base;
 	SparkStatus status;
 	int32_t fd = open(path, O_RDONLY);
-	if ( fd < 0 )
-		return(SPARK_STATUS_IO_ERROR);
-	if ( fstat(fd, &stat_buffer) != 0 || pread(fd, header, sizeof(header), 0) != (ssize_t)sizeof(header) )
-	{
+	if ( fd < 0 ) return(SPARK_STATUS_IO_ERROR);
+	if ( fstat(fd, &stat_buffer) != 0 || pread(fd, header, sizeof(header), 0) != (ssize_t)sizeof(header) ) {
 		(void)close(fd);
 		return(SPARK_STATUS_IO_ERROR);
 	}
@@ -48,19 +45,16 @@ static SparkStatus SparkNamedPackReadManifest(const char *path, SparkNamedPack *
 	pack->version = SparkNamedPackReadU32Le(header + 4u);
 	manifest_bytes = SparkNamedPackReadU64Le(header + 8u);
 	if ( pack->magic != magic || pack->version != version || manifest_bytes == 0u ||
-		sizeof(header) + manifest_bytes > pack->file_bytes )
-	{
+		sizeof(header) + manifest_bytes > pack->file_bytes ) {
 		(void)close(fd);
 		return(SPARK_STATUS_VALIDATION_FAILED);
 	}
 	manifest_text = (char *)malloc((size_t)manifest_bytes);
-	if ( manifest_text == 0 )
-	{
+	if ( manifest_text == 0 ) {
 		(void)close(fd);
 		return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	if ( pread(fd, manifest_text, (size_t)manifest_bytes, (off_t)sizeof(header)) != (ssize_t)manifest_bytes )
-	{
+	if ( pread(fd, manifest_text, (size_t)manifest_bytes, (off_t)sizeof(header)) != (ssize_t)manifest_bytes ) {
 		free(manifest_text);
 		(void)close(fd);
 		return(SPARK_STATUS_IO_ERROR);
@@ -76,16 +70,13 @@ static SparkStatus SparkNamedPackReadManifest(const char *path, SparkNamedPack *
 SparkStatus SparkNamedPackOpen(const char *path, uint32_t magic, uint32_t version, uint32_t alignment, SparkNamedPack *pack)
 {
 	SparkStatus status;
-	if ( pack == 0 || path == 0 || alignment == 0u )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( pack == 0 || path == 0 || alignment == 0u ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(pack, 0, sizeof(*pack));
 	pack->private_state = (struct SparkNamedPackPrivate *)calloc(1u, sizeof(*pack->private_state));
-	if ( pack->private_state == 0 )
-		return(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( pack->private_state == 0 ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	SparkJsonDocumentReset(&pack->private_state->document);
 	status = SparkNamedPackReadManifest(path, pack, magic, version, alignment);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNamedPackClose(pack);
 		SPARK_RETURN(status);
 	}
@@ -94,8 +85,7 @@ SparkStatus SparkNamedPackOpen(const char *path, uint32_t magic, uint32_t versio
 
 void SparkNamedPackClose(SparkNamedPack *pack)
 {
-	if ( pack == 0 || pack->private_state == 0 )
-		return;
+	if ( pack == 0 || pack->private_state == 0 ) return;
 	SparkJsonDocumentDestroy(&pack->private_state->document);
 	free(pack->private_state);
 	pack->private_state = 0;
@@ -117,12 +107,10 @@ SparkStatus SparkNamedPackEntryLoad(const SparkNamedPack *pack, const char *name
 		return(SPARK_STATUS_INVALID_ARGUMENT);
 	document = &pack->private_state->document;
 	memset(entry, 0, sizeof(*entry));
-	if ( strlen(name) >= sizeof(entry->name) )
-		return(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( strlen(name) >= sizeof(entry->name) ) return(SPARK_STATUS_INVALID_ARGUMENT);
 	memcpy(entry->name, name, strlen(name) + 1u);
 	member = SparkNamedPackTensor(pack, name);
-	if ( member < 0 )
-		return(SPARK_STATUS_NOT_FOUND);
+	if ( member < 0 ) return(SPARK_STATUS_NOT_FOUND);
 	field = SparkJsonFindObjectMember(document, member, "offset");
 	if ( field < 0 || SparkJsonGetUInt64(document, field, &entry->payload_offset) != SPARK_STATUS_OK )
 		return(SPARK_STATUS_VALIDATION_FAILED);
@@ -132,21 +120,17 @@ SparkStatus SparkNamedPackEntryLoad(const SparkNamedPack *pack, const char *name
 	field = SparkJsonFindObjectMember(document, member, "kind");
 	if ( field < 0 || SparkJsonCopyString(document, field, &kind) != SPARK_STATUS_OK )
 		return(SPARK_STATUS_VALIDATION_FAILED);
-	if ( strlen(kind) >= sizeof(entry->kind) )
-	{
+	if ( strlen(kind) >= sizeof(entry->kind) ) {
 		free(kind);
 		return(SPARK_STATUS_VALIDATION_FAILED);
 	}
 	memcpy(entry->kind, kind, strlen(kind) + 1u);
 	free(kind);
 	shape = SparkJsonFindObjectMember(document, member, "shape");
-	if ( shape < 0 )
-		return(SPARK_STATUS_VALIDATION_FAILED);
+	if ( shape < 0 ) return(SPARK_STATUS_VALIDATION_FAILED);
 	entry->shape_count = SparkJsonGetArrayElementCount(document, shape);
-	if ( entry->shape_count > SPARK_NAMED_PACK_MAX_SHAPE )
-		return(SPARK_STATUS_VALIDATION_FAILED);
-	for ( uint32_t index = 0u; index < entry->shape_count; index++ )
-	{
+	if ( entry->shape_count > SPARK_NAMED_PACK_MAX_SHAPE ) return(SPARK_STATUS_VALIDATION_FAILED);
+	for ( uint32_t index = 0u; index < entry->shape_count; index++ ) {
 		element = SparkJsonGetArrayElement(document, shape, index);
 		if ( element < 0 || SparkJsonGetUInt32(document, element, &entry->shape[index]) != SPARK_STATUS_OK )
 			return(SPARK_STATUS_VALIDATION_FAILED);
@@ -189,8 +173,7 @@ SparkStatus SparkNamedPackTensorFieldU32(const SparkNamedPack *pack, const char 
 		return(SPARK_STATUS_INVALID_ARGUMENT);
 	document = &pack->private_state->document;
 	member = SparkNamedPackTensor(pack, name);
-	if ( member < 0 )
-		return(SPARK_STATUS_NOT_FOUND);
+	if ( member < 0 ) return(SPARK_STATUS_NOT_FOUND);
 	inner = SparkJsonFindObjectMember(document, member, object);
 	token = inner < 0 ? -1 : SparkJsonFindObjectMember(document, inner, field);
 	if ( token < 0 || SparkJsonGetUInt32(document, token, value) != SPARK_STATUS_OK )

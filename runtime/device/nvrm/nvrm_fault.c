@@ -15,11 +15,9 @@ uint32_t SparkNvrmChannelFault(const SparkNvrmChannel *channel, SparkNvrmFault *
 {
 	const volatile NvNotification *note;
 	memset(fault,0,sizeof(*fault));
-	if ( channel == 0 || channel->notifier.cpu == 0 )
-		return(0u);
+	if ( channel == 0 || channel->notifier.cpu == 0 ) return(0u);
 	note = (const volatile NvNotification *)(const void *)channel->notifier.cpu + NV_CHANNELGPFIFO_NOTIFICATION_TYPE_ERROR;
-	if ( note->status != FAULT_NOTIFIER_RAISED )
-		return(0u);
+	if ( note->status != FAULT_NOTIFIER_RAISED ) return(0u);
 	__atomic_thread_fence(__ATOMIC_ACQUIRE);
 	fault->code = (uint32_t)note->info32;
 	fault->engine = (uint32_t)note->info16;
@@ -35,8 +33,7 @@ void SparkNvrmFaultLocate(SparkNvrmGpu *gpu, const SparkNvrmChannel *channel, Sp
 	if ( SparkNvrmRmControl(&gpu->rm,channel->handle,NV906F_CTRL_CMD_GET_MMU_FAULT_INFO,&info,(uint32_t)sizeof(info),"fault") != SPARK_STATUS_OK )
 		return;
 	info.faultString[sizeof(info.faultString) - 1u] = '\0';
-	if ( info.faultString[0] == '\0' || strcmp(info.faultString,FAULT_KIND_NONE) == 0 )
-		return;
+	if ( info.faultString[0] == '\0' || strcmp(info.faultString,FAULT_KIND_NONE) == 0 ) return;
 	fault->located = 1u;
 	fault->address = (uint64_t)info.addrHi << 32 | (uint64_t)info.addrLo;
 	snprintf(fault->kind,sizeof(fault->kind),"%s",info.faultString);
@@ -44,35 +41,23 @@ void SparkNvrmFaultLocate(SparkNvrmGpu *gpu, const SparkNvrmChannel *channel, Sp
 
 const char *SparkNvrmFaultName(uint32_t code)
 {
-	if ( ROBUST_CHANNEL_IS_CE_ERROR(code) )
-		return("copy engine error");
-	switch ( code )
-	{
-	case ROBUST_CHANNEL_GR_EXCEPTION:
-		return("graphics engine exception");
-	case ROBUST_CHANNEL_FIFO_ERROR_MMU_ERR_FLT:
-		return("MMU fault");
-	case ROBUST_CHANNEL_PBDMA_ERROR:
-		return("push buffer error");
-	case ROBUST_CHANNEL_RESETCHANNEL_VERIF_ERROR:
-		return("channel reset");
-	case ROBUST_CHANNEL_GR_FAULT_DURING_CTXSW:
-		return("fault during a context switch");
-	case ROBUST_CHANNEL_PREEMPTIVE_REMOVAL:
-		return("removed after an earlier error");
-	case ROBUST_CHANNEL_GR_CLASS_ERROR:
-		return("graphics class error");
-	case ROBUST_CHANNEL_GPU_ECC_DBE:
-		return("double-bit ECC error");
-	case ROBUST_CHANNEL_CONTAINED_ERROR:
-		return("contained error");
-	case ROBUST_CHANNEL_UNCONTAINED_ERROR:
-		return("uncontained error");
-	case ROBUST_CHANNEL_GPU_HAS_FALLEN_OFF_THE_BUS:
-		return("GPU fell off the bus");
-	default:
-		return("channel error");
-	}
+	static const struct { uint32_t code; const char *name; } table[] = {
+		{ ROBUST_CHANNEL_GR_EXCEPTION, "graphics engine exception" },
+		{ ROBUST_CHANNEL_FIFO_ERROR_MMU_ERR_FLT, "MMU fault" },
+		{ ROBUST_CHANNEL_PBDMA_ERROR, "push buffer error" },
+		{ ROBUST_CHANNEL_RESETCHANNEL_VERIF_ERROR, "channel reset" },
+		{ ROBUST_CHANNEL_GR_FAULT_DURING_CTXSW, "fault during a context switch" },
+		{ ROBUST_CHANNEL_PREEMPTIVE_REMOVAL, "removed after an earlier error" },
+		{ ROBUST_CHANNEL_GR_CLASS_ERROR, "graphics class error" },
+		{ ROBUST_CHANNEL_GPU_ECC_DBE, "double-bit ECC error" },
+		{ ROBUST_CHANNEL_CONTAINED_ERROR, "contained error" },
+		{ ROBUST_CHANNEL_UNCONTAINED_ERROR, "uncontained error" },
+		{ ROBUST_CHANNEL_GPU_HAS_FALLEN_OFF_THE_BUS, "GPU fell off the bus" },
+	};
+	if ( ROBUST_CHANNEL_IS_CE_ERROR(code) ) return "copy engine error";
+	for (size_t i = 0u; i < sizeof(table) / sizeof(table[0]); i++)
+		if ( table[i].code == code ) return table[i].name;
+	return "channel error";
 }
 
 void SparkNvrmFaultText(const SparkNvrmFault *fault, char *text, uint32_t capacity)

@@ -36,10 +36,8 @@ static uint32_t HostReached(SparkNvrmHostWorker *worker, uint64_t ticket)
 	SparkNvrmWait wait;
 	uint32_t reached = 1u;
 	SparkNvrmWaitBegin(&wait);
-	while ( __atomic_load_n(HostGate(worker,HOST_REACHED_OFFSET),__ATOMIC_ACQUIRE) < ticket )
-	{
-		if ( __atomic_load_n(&worker->stopping,__ATOMIC_ACQUIRE) != 0u )
-		{
+	while ( __atomic_load_n(HostGate(worker,HOST_REACHED_OFFSET),__ATOMIC_ACQUIRE) < ticket ) {
+		if ( __atomic_load_n(&worker->stopping,__ATOMIC_ACQUIRE) != 0u ) {
 			reached = 0u;
 			break;
 		}
@@ -52,21 +50,18 @@ static uint32_t HostReached(SparkNvrmHostWorker *worker, uint64_t ticket)
 static void *HostRun(void *argument)
 {
 	SparkNvrmHostWorker *worker = (SparkNvrmHostWorker *)argument;
-	for ( ;; )
-	{
+	for ( ;; ) {
 		SparkNvrmHostItem item;
 		pthread_mutex_lock(&worker->lock);
 		while ( worker->count == 0u && worker->stopping == 0u )
 			pthread_cond_wait(&worker->changed,&worker->lock);
-		if ( worker->count == 0u )
-		{
+		if ( worker->count == 0u ) {
 			pthread_mutex_unlock(&worker->lock);
 			return(0);
 		}
 		item = worker->items[worker->head];
 		pthread_mutex_unlock(&worker->lock);
-		if ( HostReached(worker,item.ticket) == 0u )
-			return(0);
+		if ( HostReached(worker,item.ticket) == 0u ) return(0);
 		HostRunItem(&item);
 		__atomic_store_n(HostGate(worker,HOST_DONE_OFFSET),item.ticket,__ATOMIC_RELEASE);
 		__atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -87,8 +82,7 @@ SparkStatus SparkNvrmHostOpen(SparkNvrmGpu *gpu, SparkNvrmHostWorker *worker, co
 	pthread_mutex_init(&worker->lock,0);
 	pthread_cond_init(&worker->changed,0);
 	error = pthread_create(&worker->thread,0,HostRun,worker);
-	if ( error != 0 )
-	{
+	if ( error != 0 ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"queue_create",owner,error,"cannot start the queue's host worker");
 		pthread_cond_destroy(&worker->changed);
 		pthread_mutex_destroy(&worker->lock);
@@ -101,8 +95,7 @@ SparkStatus SparkNvrmHostOpen(SparkNvrmGpu *gpu, SparkNvrmHostWorker *worker, co
 
 void SparkNvrmHostClose(SparkNvrmGpu *gpu, SparkNvrmHostWorker *worker)
 {
-	if ( worker->started != 0u )
-	{
+	if ( worker->started != 0u ) {
 		pthread_mutex_lock(&worker->lock);
 		__atomic_store_n(&worker->stopping,1u,__ATOMIC_RELEASE);
 		pthread_cond_broadcast(&worker->changed);
@@ -124,8 +117,7 @@ static SparkStatus HostSubmit(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, Spar
 	status = SparkNvrmSemaphoreRelease(channel,worker->gates.address + HOST_REACHED_OFFSET,ticket,0u,owner);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkNvrmSemaphoreAcquire(channel,worker->gates.address + HOST_DONE_OFFSET,ticket,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmOpAbandon(channel);
 		SPARK_FAIL(status);
 	}
@@ -163,8 +155,7 @@ SparkStatus SparkNvrmHostWork(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, Spar
 	SparkStatus status;
 	HostRoom(worker);
 	status = HostSubmit(gpu,channel,worker,worker->ticket + 1u,value,owner);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	SparkNvrmHostQueue(worker,item);
 	return(SPARK_STATUS_OK);
 }

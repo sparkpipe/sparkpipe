@@ -76,35 +76,4 @@ static const DsparkStandardConfig kx2_config = {
 	"mtp.confidence_head.proj.weight", "mtp.confidence_head.proj.bias", "mtp.layers.%u.%s", KX2CheckShape,
 };
 
-static SparkStatus KX2Open(const SparkDrafterModuleLane *lane, void **state_out, SparkDrafterModuleBind *bind)
-{
-	return DsparkStandardOpen(&kx2_config, lane, state_out, bind);
-}
-
-static const SparkDrafterModuleInterface kx2_interface = {
-	SPARK_DRAFTER_MODULE_ABI_VERSION, (uint32_t)sizeof(SparkDrafterModuleInterface), "kexaone2-dspark",
-	KX2Open, DsparkStandardIngest, DsparkStandardPropose, DsparkStandardClose,
-};
-
-__attribute__((visibility("default"))) const SparkDrafterModuleInterface *spark_drafter_module_interface(void)
-{
-	return &kx2_interface;
-}
-
-__attribute__((visibility("default"))) SparkStatus spark_kexaone2_dspark_cache(void *opaque, uint64_t sequence_id, uint32_t layer,
-	uint64_t first, uint32_t count, uint16_t *keys, uint16_t *values)
-{
-	return DsparkStandardCachePaged(opaque, sequence_id, layer, first, count, keys, values);
-}
-
-__attribute__((visibility("default"))) SparkStatus spark_kexaone2_dspark_forward(void *opaque, uint64_t sequence_id, uint32_t anchor,
-	uint64_t position, uint16_t *y, uint64_t *elapsed_ns)
-{
-	return DsparkStandardForwardDiag(opaque, sequence_id, anchor, position, y, elapsed_ns);
-}
-
-__attribute__((visibility("default"))) SparkStatus spark_kexaone2_dspark_trace(void *opaque, uint64_t sequence_id, uint32_t anchor,
-	uint64_t position, uint32_t layers, uint16_t *hidden)
-{
-	return DsparkStandardTraceDiag(opaque, sequence_id, anchor, position, layers, hidden);
-}
+SPARK_DRAFT_STAGE_EXPORT_STANDARD_PAGED(KX2, "kexaone2-dspark", kx2_config, kexaone2_dspark)

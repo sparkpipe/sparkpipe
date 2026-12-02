@@ -11,8 +11,7 @@ extern "C" {
 typedef uint64_t (*SparkWeightdPacerClock)(void *context);
 typedef void (*SparkWeightdPacerSleep)(void *context,uint64_t nanoseconds);
 
-typedef struct SparkWeightdPacer
-{
+typedef struct SparkWeightdPacer {
 	uint64_t bytes_per_second;
 	uint64_t next_ns;
 	uint64_t paced_bytes;

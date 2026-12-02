@@ -45,7 +45,7 @@ tools/roofline_meter.py --api-log API.log [--rank-log RANK.log ...]
   bytes=` line of its log is an upper bound), or the spine plus the active
   experts.
   The floor is that over `--read-gb-s`, which defaults to the measured read
-  rate in `tools/spec_offline/models.json`.
+  rate for the target hardware.
 
 For `single`, `chain` and `verify` it splits a pass into the memory floor,
 collectives (the share of its step that the rank with the most own work
@@ -61,7 +61,7 @@ every kind of step, so read the split from a log of one kind of traffic when
 the kinds differ much.
 
 Exit codes: 0; 1 when the API log has no `batch_step` line; 2 on a usage
-error. `tests/test_roofline_meter.py` covers it.
+error.
 
 ### arrival_probe.py (tools/)
 
@@ -121,7 +121,6 @@ It serves one connection at a time, as the drafters do, and prints
 every `--report-every` requests and when a connection closes. A request with
 another magic closes its connection; one whose anchor is not its last
 committed token, or that names no source, is answered with status 1.
-`tests/test_draft_replay_server.py` covers it.
 
 ### host_turn_bench.c (tests/)
 
@@ -186,126 +185,3 @@ Exit codes: 0 on success; 2 on a usage error, a setup failure (work
 directory, deployment, ranks, connection) or a request that fails or is
 cancelled, which keeps the work directory and prints its path. A run still
 going after 300 seconds is killed by `SIGALRM`, together with its ranks.
-
-### hy4_wo_fleet_apply.c
-
-Writes a repair payload into byte regions of one deployed hy4 rank GGUF, then
-refreshes that pack's digest records. The regions are meant to be the
-`blk.N.attn_output.weight` tensors; the tool does not check tensor names.
-
-```sh
-hy4_wo_fleet_apply <rank.gguf> <blob.bin> <offsets.txt>
-```
-
-- `offsets.txt`: whitespace-separated decimal pairs `<file offset> <length>`,
-  read until the input stops parsing as integer pairs.
-- `blob.bin`: the new bytes of every region, concatenated in `offsets.txt`
-  order. Its size must equal the sum of the lengths.
-- A region whose current bytes already equal its slice of the blob is
-  skipped. Every other region is overwritten in place.
-- The tool then computes SHA-256 over the whole GGUF, writes
-  `<rank.gguf>.sha256` as `<hex>  <basename>`, and overwrites the 64 hex
-  characters after the first `"gguf_sha256": "` in `manifest.json` in the
-  GGUF's directory. The key must match that spelling, with one space after
-  the colon.
-- The GGUF is fsynced. The sidecar and manifest are rewritten in place without
-  fsync.
-
-Output: `applied N bytes, skipped M bytes, sha256 <hex>`.
-
-Exit codes: 0 on success; 2 on usage error; 1 on any other failure: no
-regions, an offsets file, blob, GGUF or manifest that cannot be opened or
-read, a blob size that does not match, a failed region read or write, a
-digest pass that reads fewer bytes than the file size, a sidecar or manifest
-that cannot be opened for writing, or a manifest key that is missing or
-followed by fewer than 64 characters.
-
-### mesh_register_attach_repro.c
-
-Reproduces the resident's host registration of the weightd mesh region. It
-connects to a running weightd, lazily attaches a pack, then calls
-`cudaHostRegister` on the mesh send buffer that the attach mapped.
-
-```sh
-make build/mesh_register_attach_repro
-build/mesh_register_attach_repro SOCKET PACK SHA256 REVISION TOPOLOGY [EXPERT_POOL_CAP_BYTES]
-```
-
-The make target links the real CUDA runtime only when
-`$(CUDA_HOME)/include/cuda_runtime.h` exists; otherwise it links
-`tests/cuda_stub/cuda_runtime_stub.c` and the registrations never reach CUDA.
-
-Arguments:
-
-- `SOCKET`: weightd socket path.
-- `PACK`: a regular, non-empty file. `<PACK>.experts` must load with
-  `SparkWeightdManifestLoad`.
-- `SHA256`: 64 characters, the pack identity digest.
-- `REVISION`: the identity revision.
-- `TOPOLOGY`: 1 to 65535.
-- `EXPERT_POOL_CAP_BYTES`: optional, 1 to 2^40-1, the explicit expert pool
-  cap. The request's `expert_pool_bytes` is `SparkWeightdManifestPoolPlan` of
-  the loaded manifest and that cap (see Pool sizing in
-  [WEIGHTD_DESIGN.md](WEIGHTD_DESIGN.md#pool-sizing)); a cap the plan refuses
-  exits 2.
-
-The identity model is fixed to `glm5_next_stage`. `arena_bytes` is the pack
-file size and `abi_version` is `SPARK_WEIGHTD_IPC_ABI_VERSION`.
-
-Sequence:
-
-1. `SparkWeightdClientConnect`, then `SparkWeightdClientAttachLazy` with a
-   120 s timeout. `tools/weightd_warm.c` makes the same call. The client maps
-   the daemon's mesh memfd at a 64 KiB-aligned fixed address
-   (`SparkWeightdMapSharedFd`).
-2. The tool requires a non-null `mesh_send_buffer_addr` and
-   `mesh_send_buffer_bytes == SPARK_WEIGHTD_MESH_REGION_BYTES`, then creates
-   the CUDA context.
-3. It calls `cudaHostRegister` on the whole region three times: with
-   `cudaHostRegisterPortable | cudaHostRegisterMapped` (the flags
-   `SparkTpDeviceCollectivePrepareReceiveBf16` uses), with
-   `cudaHostRegisterPortable`, and with no flags. After each success it prints
-   the `cudaHostGetDevicePointer` result and unregisters.
-
-Exit codes: 0 when all three registrations succeed; 1 on attach failure, an
-unusable mesh region, or any failed registration; 2 on usage error, invalid
-pack or identity, or manifest load failure.
-
-How the transport handles the same call: `SparkTpDeviceCollectivePrepareReceiveBf16`
-in `ring/transport/tp_device_collective.c` registers the region with
-`cudaHostRegister(..., SPARK_WEIGHTD_MESH_REGION_BYTES, PORTABLE | MAPPED)`,
-unless another collective in the process already prepared the same buffer.
-If the call returns `cudaErrorInvalidValue` and the device reports pageable
-memory access through host page tables, it logs `MESH-REGISTER-SKIP` and
-continues unregistered. Otherwise a failure logs `MESH-REGISTER-FAIL` and
-returns `SPARK_STATUS_IO_ERROR`. `TECHDEBT.md` (Mesh collectives) tracks the
-open question of why CUDA refuses to host-register a shared weightd's
-RDMA-registered pages.
-
-### mesh_register_repro.c
-
-Control probe without weightd. It creates a memfd (`memfd_create`, then
-`ftruncate` to `REGION_BYTES`) and runs six attempts. Each attempt maps the
-memfd `MAP_SHARED | MAP_FIXED` at a 64 KiB- or 2 MiB-aligned address, writes
-the first 4096 bytes, and calls `cudaHostRegister` with
-`cudaHostRegisterPortable | cudaHostRegisterMapped`,
-`cudaHostRegisterPortable` or no flags.
-
-```sh
-bash tools/mesh_register_repro_run.sh
-```
-
-Run the script from the repository root: it compiles the tool with `cc`
-against `/usr/local/cuda` and runs it. The tool takes no arguments.
-
-Output: one line per attempt,
-`<label> ptr=... aligned=... flags=... -> <cuda error> (<code>)`, then
-`failures=N`.
-
-Exit codes: 0 when every attempt succeeds, 1 when any fails, 2 when the memfd
-setup fails.
-
-`REGION_BYTES` is hard-coded to 134283264. That is not
-`SPARK_WEIGHTD_MESH_REGION_BYTES`, which `include/sparkpipe/spark_weightd.h`
-defines as 1073938432, so the probe registers a smaller region than the
-transport does.

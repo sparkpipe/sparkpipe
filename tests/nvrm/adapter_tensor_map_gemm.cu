@@ -6,6 +6,7 @@
 
 #include "sparkpipe/spark_gpu.h"
 #include "tests/nvrm/tensor_map_gemms.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define ADAPTER_HOT_EXPERTS 16u
 #define ADAPTER_WEIGHT_BF16 0u

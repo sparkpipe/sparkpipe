@@ -105,7 +105,7 @@ static uint32_t Glm5NextScratchSlices(void *raw, SparkDeviceStageSlice *slices)
 			SparkDeviceStageMax(hidden, (uint64_t)kQueryLora) * 2u, &s->dequant }
 	};
 	uint32_t count = SPARK_DEVICE_STAGE_APPEND_SLICES(slices, 0u, plan);
-	count = SparkDeviceStageAppendChannelDeltaScratch(s, width, kda_heads, kKdaDim, SparkDeviceStageMax(kKdaRank, 64u), &state->delta, slices, count);
+	count = SparkDeviceStageAppendChannelDeltaScratch(s, &state->delta_shape, kKdaLayers, SparkDeviceStageMax(kKdaRank, 64u), &state->delta, slices, count);
 	return SparkDeviceStageAppendRoutedScratch(&state->experts, routes, moe, hidden, slices, count);
 }
 
@@ -316,10 +316,23 @@ static SparkStatus Glm5NextStep(void *model, const SparkStageRunnerStep *step, v
 	return status;
 }
 
+static SparkStatus Glm5NextKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *queue)
+{
+	Glm5NextState *state = (Glm5NextState *)model;
+	SparkDeviceStage *s = &state->base.stage;
+	SparkDeviceQueue *q = (SparkDeviceQueue *)queue;
+	SparkDeviceKeepTensors keep;
+	SparkStatus status = SparkDeviceStageKeepTables(s, step, kept, &keep);
+	for ( uint32_t i = 0u; i < GD_LAYERS && status == SPARK_STATUS_OK; i++ )
+		if ( Glm5NextIsKda(i) )
+			status = SparkDeviceChannelDeltaKeep(s, q, &state->delta_shape, &keep, &state->layers[i].delta, state->layers[i].recurrent_index, &state->delta);
+	return status;
+}
+
 static const SparkDeviceStageSpec glm5_next_device_spec = { sizeof(Glm5NextState), 0u, Glm5NextPreInit, Glm5NextShapes, Glm5NextConfigure,
 	Glm5NextRecurrentPools, Glm5NextScratchSlices, Glm5NextAfterReserve, Glm5NextBindWeights, 0, 0 };
 static SparkStatus Glm5NextBindDevice(void *m, const SparkStageRunnerDeviceWeights *w, SparkStageRunnerModelGeometry *g)
 { return SparkDeviceStageModelBindDevice(&glm5_next_device_spec, m, w, g); }
 
 static const uint32_t glm5_next_tp_degrees[4] = { 1u, 2u, 4u, 8u };
-SPARK_DEVICE_STAGE_DEFINE_TP4(SparkGlm53FlashDeviceStageModelAt, Glm5Next, flash, "sparkpipe_glm53_flash_device", "glm-5.3-flash", &glm5_next_device_spec, glm5_next_tp_degrees, SparkDeviceStageClose, Glm5NextStep, 0, Glm5NextBindDevice)
+SPARK_DEVICE_STAGE_DEFINE_TP4(SparkGlm53FlashDeviceStageModelAt, Glm5Next, flash, "sparkpipe_glm53_flash_device", "glm-5.3-flash", &glm5_next_device_spec, glm5_next_tp_degrees, SparkDeviceStageClose, Glm5NextStep, Glm5NextKeepRows, Glm5NextBindDevice)

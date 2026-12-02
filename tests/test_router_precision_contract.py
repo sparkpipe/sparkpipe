@@ -9,9 +9,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def main():
-    gemm = (ROOT / "inference/kernels/gemm.cuh").read_text()
-    launch = (ROOT / "runtime/gemm.cuh").read_text()
-    stream = (ROOT / "inference/kernels/stream_gemm.cuh").read_text()
+    gemm = (ROOT / "inference/kernels/gemm.h").read_text()
+    launch = (ROOT / "runtime/gemm.h").read_text()
+    stream = (ROOT / "inference/kernels/stream_gemm.h").read_text()
     models = {
         "kimi_k3": "model-families/k3/source/layer.h",
     }
@@ -24,14 +24,13 @@ def main():
         failures.append("stream GEMM output selection is not fail-closed")
     arg = r"\s*[\w>-]+\s*,"
     f32_router = {
-        "kimi_k3": (r"K3SkinnyRows\(\s*b->router_weight\s*,\s*b->normed_bf16\s*,\s*\(uint16_t \*\)0\s*,\s*b->router_logits\s*,",
-                    r"K3SkinnyRows\(\s*slice\s*,\s*b->normed_bf16\s*,\s*\(uint16_t \*\)0\s*,\s*K3_ROUTER_SLICE\(b,rows\)\s*,",
-                    r"LmStreamGemmDenseC\(\s*LM_FMT_BF16\s*,\s*slice\s*,\s*LmScaleTensorNone\(\)\s*,\s*b->normed_bf16\s*,\s*\(uint16_t \*\)0\s*,"
-                    r"\s*K3_ROUTER_SLICE\(b,rows\)\s*,",
-                    r"#define K3_ROUTER_SLICE\(b,rows\)\s*\\\s*\(\(float \*\)"),
+        "kimi_k3": (r"float\s+\*out\s*=\s*cells\s*!=\s*0u\s*\?\s*K3_ROUTER_SLICE\(b,\s*rows\)\s*:\s*b->router_logits\s*;",
+                    r"K3SkinnyRows\(\s*w\s*,\s*b->normed_bf16\s*,\s*\(uint16_t \*\)0\s*,\s*out\s*,",
+                    r"LmStreamGemmDenseC\(\s*LM_FMT_BF16\s*,\s*w\s*,\s*LmScaleTensorNone\(\)\s*,\s*b->normed_bf16\s*,\s*\(uint16_t \*\)0\s*,\s*out\s*,",
+                    r"#define K3_ROUTER_SLICE\(b,\s*rows\)\s+(?:\\\s*)?\(\(float \*\)"),
     }
     bf16_router = {
-        "kimi_k3": (r"K3SkinnyRows\([^;]*?,[^;]*?,\s*(?:\([\w\s*]+\)\s*)?(?:\w+->router_logits|K3_ROUTER_SLICE\(b,rows\))\s*,\s*\(float \*\)0",),
+        "kimi_k3": (r"K3SkinnyRows\([^;]*?,[^;]*?,\s*(?:\([\w\s*]+\)\s*)?(?:\w+->router_logits|K3_ROUTER_SLICE\(b,\s*rows\)|out)\s*,\s*\(float \*\)0",),
     }
     for model,path in models.items():
         source = (ROOT / path).read_text()

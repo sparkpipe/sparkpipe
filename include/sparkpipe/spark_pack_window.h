@@ -16,22 +16,19 @@ extern "C" {
 
 typedef SparkStatus (*SparkPackWindowRead)(void *context, uint64_t pack_offset, uint64_t bytes, uint8_t *destination);
 
-typedef struct SparkPackWindowRange
-{
+typedef struct SparkPackWindowRange {
 	uint64_t offset;
 	uint64_t bytes;
 } SparkPackWindowRange;
 
-typedef struct SparkPackWindowLayer
-{
+typedef struct SparkPackWindowLayer {
 	SparkPackWindowRange dense[SPARK_PACK_WINDOW_MAX_DENSE_RANGES];
 	uint32_t dense_count;
 	uint32_t reserved0;
 	SparkPackWindowRange experts;
 } SparkPackWindowLayer;
 
-typedef struct SparkPackWindowConfig
-{
+typedef struct SparkPackWindowConfig {
 	SparkWeightStream *stream;
 	uint8_t *region;
 	uint64_t region_bytes;
@@ -47,8 +44,7 @@ typedef struct SparkPackWindowConfig
 	void *partner_context;
 } SparkPackWindowConfig;
 
-typedef struct SparkPackWindow
-{
+typedef struct SparkPackWindow {
 	SparkPackWindowConfig config;
 	uint64_t dense_base[SPARK_PACK_WINDOW_MAX_DENSE_BUFFERS];
 	uint64_t expert_slot[SPARK_PACK_WINDOW_MAX_EXPERT_SLOTS];

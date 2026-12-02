@@ -14,8 +14,7 @@ extern "C" {
 #define SPARK_KV_DEVICE_COPY_PAGE_MAJOR 1u
 #define SPARK_KV_DEVICE_COPY_LAYER_MAJOR 2u
 
-typedef struct SparkKvDeviceCopyRegion
-{
+typedef struct SparkKvDeviceCopyRegion {
 	uint32_t layout;
 	uint32_t layer_count;
 	SparkDeviceRange base;
@@ -23,8 +22,7 @@ typedef struct SparkKvDeviceCopyRegion
 	uint64_t layer_stride_bytes;
 } SparkKvDeviceCopyRegion;
 
-typedef struct SparkKvDeviceCopyConfiguration
-{
+typedef struct SparkKvDeviceCopyConfiguration {
 	const char *module_tag;
 	SparkDeviceQueue *queue;
 	SparkKvCacheArena *arena;
@@ -35,8 +33,7 @@ typedef struct SparkKvDeviceCopyConfiguration
 	uint32_t reserved0;
 } SparkKvDeviceCopyConfiguration;
 
-typedef struct SparkKvDeviceCopyPending
-{
+typedef struct SparkKvDeviceCopyPending {
 	SparkDeviceEvent *event;
 	uint32_t source_logical_page;
 	uint32_t destination_logical_page;
@@ -44,8 +41,7 @@ typedef struct SparkKvDeviceCopyPending
 	uint32_t active;
 } SparkKvDeviceCopyPending;
 
-typedef struct SparkKvDeviceCopier
-{
+typedef struct SparkKvDeviceCopier {
 	const char *module_tag;
 	SparkDeviceQueue *queue;
 	SparkDeviceEvent *fence_event;

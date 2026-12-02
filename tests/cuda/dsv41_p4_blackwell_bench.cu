@@ -9,8 +9,9 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/kv_shard.cuh"
+#include "inference/kernels/kv_shard.h"
 #include "tests/cuda/dsv41_test_bridge.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define BENCH_CHECK(call) do { \
 	cudaError_t _e = (call); \

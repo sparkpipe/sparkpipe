@@ -1,7 +1,8 @@
 #pragma once
 
-#include "inference/kernels/skinny.cuh"
-#include "runtime/gemm.cuh"
+#include "inference/kernels/skinny.h"
+#include "runtime/gemm.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 template<>
 int32_t LmSkinnyDense<LmBf16Format>(const void *weight, const uint16_t *activation, uint16_t *output_bf16, float *output_f32, uint32_t rows, uint32_t input_dimension, uint32_t output_dimension, uint32_t output_row_stride, uint32_t output_column_offset, cudaStream_t stream, uint32_t any_rows)

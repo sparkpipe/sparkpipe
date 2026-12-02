@@ -3,7 +3,7 @@
 #include "runtime/launch.h"
 #include "inference/runner/allreduce_skl2.h"
 #include "sparkpipe/spark_tp_device_collective.h"
-#include "inference/kernels/kv_shard.cuh"
+#include "inference/kernels/kv_shard.h"
 #include "sparkpipe/spark_gpu.h"
 
 typedef void (*LmPassCollective)(void *context, void *stream, uint32_t operation, uint32_t rows, uint32_t row_elements, const void *send, void *receive);
@@ -49,8 +49,8 @@ static inline int32_t LmPassKeysGatherC(uint32_t slot_bytes, uint32_t page_slots
 	for (first_local = 0u; first_local < older_rows; first_local += chunk_rows)
 	{
 		const uint32_t count = older_rows - first_local < chunk_rows ? older_rows - first_local : chunk_rows;
-		if ( LmKvShardGatherPackRangeLaunchC(x->store, x->older_sequence, x->older_offset, x->older_context, 1u, first_local, first_local + count, count,
-				x->older_send - (uint64_t)first_local * slot_bytes, page_slots, page_bytes, slot_bytes, stream) != SPARK_GPU_SUCCESS )
+		if ( LmKvShardGatherPackRangeBaseLaunchC(x->store, x->older_sequence, x->older_offset, x->older_context, 1u, first_local, first_local + count, first_local, count,
+				x->older_send, page_slots, page_bytes, slot_bytes, stream) != SPARK_GPU_SUCCESS )
 			return(LM_LAUNCH_ERR_LAUNCH);
 		x->collective(x->context, (void *)(uintptr_t)stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, count, slot_bytes / 2u, x->older_send, x->older_receive);
 		if ( AllReduceSkl2_runner_pass_older_keys_u128(LM_KV_SHARD_UNPACK_BLOCKS, degree, 1u, 0u, 1u, stream,

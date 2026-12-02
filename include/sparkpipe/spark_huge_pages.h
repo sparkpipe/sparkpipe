@@ -12,10 +12,8 @@ static inline uint64_t SparkHugePageBytes(const void *address, uint64_t bytes)
 	uint32_t inside = 0u;
 	char line[256];
 	FILE *maps = fopen("/proc/self/smaps","r");
-	if ( maps == 0 )
-		return 0u;
-	while ( fgets(line,sizeof(line),maps) != 0 )
-	{
+	if ( maps == 0 ) return 0u;
+	while ( fgets(line,sizeof(line),maps) != 0 ) {
 		if ( sscanf(line,"%" SCNx64 "-%" SCNx64 " ",&begin,&end) == 2 )
 			inside = begin < last && end > first ? 1u : 0u;
 		else if ( inside != 0u && sscanf(line,"AnonHugePages: %" SCNu64 " kB",&kilobytes) == 1 )

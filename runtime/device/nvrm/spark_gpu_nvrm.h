@@ -7,10 +7,7 @@
 #include "sparkpipe/spark_device.h"
 
 #ifdef __cplusplus
-#define SPARK_GPU_DEFAULT(value) = value
 extern "C" {
-#else
-#define SPARK_GPU_DEFAULT(value)
 #endif
 
 typedef int SparkGpuError;
@@ -26,8 +23,7 @@ typedef int SparkGpuCaptureMode;
 typedef int SparkGpuDeviceAttribute;
 typedef int SparkGpuFunctionAttribute;
 
-typedef struct SparkGpuDeviceProperties
-{
+typedef struct SparkGpuDeviceProperties {
 	char name[256];
 	size_t totalGlobalMem;
 	size_t sharedMemPerBlock;
@@ -45,8 +41,7 @@ typedef struct SparkGpuDeviceProperties
 	int pageableMemoryAccessUsesHostPageTables;
 } SparkGpuDeviceProperties;
 
-typedef struct SparkGpuFunctionAttributes
-{
+typedef struct SparkGpuFunctionAttributes {
 	int maxThreadsPerBlock;
 	int numRegs;
 	size_t sharedSizeBytes;
@@ -107,7 +102,7 @@ SparkGpuError SparkGpuDeviceSynchronize(void);
 SparkGpuError SparkGpuMemGetInfo(size_t *free_bytes, size_t *total_bytes);
 
 SparkGpuError SparkGpuMalloc(void **pointer, size_t bytes);
-SparkGpuError SparkGpuMallocManaged(void **pointer, size_t bytes, unsigned int flags SPARK_GPU_DEFAULT(SPARK_GPU_MEM_ATTACH_GLOBAL));
+SparkGpuError SparkGpuMallocManaged(void **pointer, size_t bytes, unsigned int flags);
 SparkGpuError SparkGpuMallocHost(void **pointer, size_t bytes);
 SparkGpuError SparkGpuHostAlloc(void **pointer, size_t bytes, unsigned int flags);
 SparkGpuError SparkGpuHostGetDevicePointer(void **device_pointer, void *host_pointer, unsigned int flags);
@@ -117,19 +112,19 @@ SparkGpuError SparkGpuFree(void *pointer);
 SparkGpuError SparkGpuFreeHost(void *pointer);
 
 SparkGpuError SparkGpuMemcpy(void *destination, const void *source, size_t bytes, SparkGpuCopyKind kind);
-SparkGpuError SparkGpuMemcpyAsync(void *destination, const void *source, size_t bytes, SparkGpuCopyKind kind, SparkGpuStream stream SPARK_GPU_DEFAULT(0));
+SparkGpuError SparkGpuMemcpyAsync(void *destination, const void *source, size_t bytes, SparkGpuCopyKind kind, SparkGpuStream stream);
 SparkGpuError SparkGpuMemcpy2DAsync(void *destination, size_t destination_pitch, const void *source, size_t source_pitch, size_t width, size_t height,
-	SparkGpuCopyKind kind, SparkGpuStream stream SPARK_GPU_DEFAULT(0));
+	SparkGpuCopyKind kind, SparkGpuStream stream);
 SparkGpuError SparkGpuMemset(void *destination, int value, size_t bytes);
-SparkGpuError SparkGpuMemsetAsync(void *destination, int value, size_t bytes, SparkGpuStream stream SPARK_GPU_DEFAULT(0));
-SparkGpuError SparkGpuMemset2DAsync(void *destination, size_t pitch, int value, size_t width, size_t height, SparkGpuStream stream SPARK_GPU_DEFAULT(0));
+SparkGpuError SparkGpuMemsetAsync(void *destination, int value, size_t bytes, SparkGpuStream stream);
+SparkGpuError SparkGpuMemset2DAsync(void *destination, size_t pitch, int value, size_t width, size_t height, SparkGpuStream stream);
 
 SparkGpuError SparkGpuStreamCreateWithFlags(SparkGpuStream *stream, unsigned int flags);
 SparkGpuError SparkGpuStreamCreateWithPriority(SparkGpuStream *stream, unsigned int flags, int priority);
 SparkGpuError SparkGpuStreamDestroy(SparkGpuStream stream);
 SparkGpuError SparkGpuStreamSynchronize(SparkGpuStream stream);
 SparkGpuError SparkGpuStreamQuery(SparkGpuStream stream);
-SparkGpuError SparkGpuStreamWaitEvent(SparkGpuStream stream, SparkGpuEvent event, unsigned int flags SPARK_GPU_DEFAULT(0));
+SparkGpuError SparkGpuStreamWaitEvent(SparkGpuStream stream, SparkGpuEvent event, unsigned int flags);
 SparkGpuError SparkGpuStreamIsCapturing(SparkGpuStream stream, SparkGpuCaptureStatus *status);
 SparkGpuError SparkGpuStreamBeginCapture(SparkGpuStream stream, SparkGpuCaptureMode mode);
 SparkGpuError SparkGpuStreamEndCapture(SparkGpuStream stream, SparkGpuGraph *graph);
@@ -138,12 +133,12 @@ SparkGpuError SparkGpuLaunchHostFunc(SparkGpuStream stream, SparkGpuHostFunction
 SparkGpuError SparkGpuEventCreate(SparkGpuEvent *event);
 SparkGpuError SparkGpuEventCreateWithFlags(SparkGpuEvent *event, unsigned int flags);
 SparkGpuError SparkGpuEventDestroy(SparkGpuEvent event);
-SparkGpuError SparkGpuEventRecord(SparkGpuEvent event, SparkGpuStream stream SPARK_GPU_DEFAULT(0));
+SparkGpuError SparkGpuEventRecord(SparkGpuEvent event, SparkGpuStream stream);
 SparkGpuError SparkGpuEventQuery(SparkGpuEvent event);
 SparkGpuError SparkGpuEventSynchronize(SparkGpuEvent event);
 SparkGpuError SparkGpuEventElapsedTime(float *milliseconds, SparkGpuEvent start, SparkGpuEvent stop);
 
-SparkGpuError SparkGpuGraphInstantiate(SparkGpuGraphExec *exec, SparkGpuGraph graph, unsigned long long flags SPARK_GPU_DEFAULT(0));
+SparkGpuError SparkGpuGraphInstantiate(SparkGpuGraphExec *exec, SparkGpuGraph graph, unsigned long long flags);
 SparkGpuError SparkGpuGraphUpload(SparkGpuGraphExec exec, SparkGpuStream stream);
 SparkGpuError SparkGpuGraphLaunch(SparkGpuGraphExec exec, SparkGpuStream stream);
 SparkGpuError SparkGpuGraphGetNodes(SparkGpuGraph graph, SparkGpuGraphNode *nodes, size_t *count);
@@ -174,16 +169,6 @@ SparkStatus SparkNvrmVideoMemoryInfo(uint64_t *free_bytes, uint64_t *total_bytes
 
 #ifdef __cplusplus
 }
-
-static inline SparkGpuError SparkGpuEventCreate(SparkGpuEvent *event, unsigned int flags) { return(SparkGpuEventCreateWithFlags(event,flags)); }
-template<typename T> static inline SparkGpuError SparkGpuMalloc(T **pointer, size_t bytes) { return(SparkGpuMalloc((void **)pointer,bytes)); }
-template<typename T> static inline SparkGpuError SparkGpuMallocManaged(T **pointer, size_t bytes, unsigned int flags = SPARK_GPU_MEM_ATTACH_GLOBAL) { return(SparkGpuMallocManaged((void **)pointer,bytes,flags)); }
-template<typename T> static inline SparkGpuError SparkGpuMallocHost(T **pointer, size_t bytes) { return(SparkGpuMallocHost((void **)pointer,bytes)); }
-template<typename T> static inline SparkGpuError SparkGpuHostAlloc(T **pointer, size_t bytes, unsigned int flags) { return(SparkGpuHostAlloc((void **)pointer,bytes,flags)); }
-template<typename T> static inline SparkGpuError SparkGpuHostGetDevicePointer(T **device_pointer, void *host_pointer, unsigned int flags) { return(SparkGpuHostGetDevicePointer((void **)device_pointer,host_pointer,flags)); }
-template<typename T> static inline SparkGpuError SparkGpuFuncSetAttribute(T *function, SparkGpuFunctionAttribute attribute, int value) { return(SparkGpuFuncSetAttribute((const void *)function,attribute,value)); }
-template<typename T> static inline SparkGpuError SparkGpuFuncGetAttributes(SparkGpuFunctionAttributes *attributes, T *function) { return(SparkGpuFuncGetAttributes(attributes,(const void *)function)); }
-template<typename T> static inline SparkGpuError SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(int *blocks, T function, int block_threads, size_t shared_bytes) { return(SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(blocks,(const void *)function,block_threads,shared_bytes)); }
 #endif
 
 #endif

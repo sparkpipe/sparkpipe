@@ -31,8 +31,7 @@ _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "the DFT3 wire format 
 #define DRAFT_SERVER_PHASE_ANSWER 3u
 #define DRAFT_SERVER_PHASE_SEND 4u
 
-struct SparkDraftServer
-{
+struct SparkDraftServer {
 	char target_model[SPARK_DRAFT_BRIDGE_TARGET_MODEL_BYTES];
 	uint32_t port;
 	uint32_t tap_row_bytes;
@@ -100,8 +99,7 @@ static float DraftServerF32(const uint8_t *source)
 static SparkStatus DraftServerNonBlocking(int fd)
 {
 	const int flags = fcntl(fd, F_GETFL, 0);
-	if ( flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	return SPARK_STATUS_OK;
 }
 
@@ -117,8 +115,7 @@ static void DraftServerQuickAck(int fd)
 
 static void DraftServerDrop(SparkDraftServer *server)
 {
-	if ( server->socket_fd != DRAFT_SERVER_CLOSED )
-	{
+	if ( server->socket_fd != DRAFT_SERVER_CLOSED ) {
 		if ( server->phase != DRAFT_SERVER_PHASE_HEADER || server->header_got != 0u )
 			server->stats.dropped++;
 		(void)close(server->socket_fd);
@@ -156,11 +153,9 @@ static void DraftServerAccept(SparkDraftServer *server)
 	int enabled = 1;
 	int buf_bytes = DRAFT_SERVER_SOCKBUF_BYTES;
 	const int fd = accept(server->listen_fd, 0, 0);
-	if ( fd < 0 )
-		return;
+	if ( fd < 0 ) return;
 	if ( DraftServerNonBlocking(fd) != SPARK_STATUS_OK ||
-		setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, (socklen_t)sizeof(enabled)) != 0 )
-	{
+		setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, (socklen_t)sizeof(enabled)) != 0 ) {
 		(void)close(fd);
 		return;
 	}
@@ -184,34 +179,26 @@ static void DraftServerBuildReply(SparkDraftServer *server, uint32_t status, con
 	const uint64_t record_bytes = SPARK_DRAFT_BRIDGE_RESPONSE_HEADER_BYTES +
 		(uint64_t)node_count * SPARK_DRAFT_BRIDGE_NODE_RECORD_BYTES + SPARK_DRAFT_BRIDGE_RESPONSE_FOOTER_BYTES;
 	uint8_t *cursor;
-	if ( server->reply_sent == server->reply_bytes )
-	{
+	if ( server->reply_sent == server->reply_bytes ) {
 		server->reply_sent = 0u;
 		server->reply_bytes = 0u;
 	}
-	if ( server->reply_bytes + record_bytes > server->reply_capacity )
-	{
-		if ( server->reply_sent != 0u )
-		{
+	if ( server->reply_bytes + record_bytes > server->reply_capacity ) {
+		if ( server->reply_sent != 0u ) {
 			const uint64_t pending = server->reply_bytes - server->reply_sent;
 			memmove(server->reply, server->reply + server->reply_sent, (size_t)pending);
 			server->reply_bytes = pending;
 			server->reply_sent = 0u;
 		}
-		if ( server->reply_bytes + record_bytes > server->reply_capacity )
-		{
+		if ( server->reply_bytes + record_bytes > server->reply_capacity ) {
 			const uint64_t needed = server->reply_bytes + record_bytes;
 			uint8_t *grown = (uint8_t *)realloc(server->reply, (size_t)needed);
-			if ( grown != 0 )
-			{
+			if ( grown != 0 ) {
 				server->reply = grown;
 				server->reply_capacity = needed;
-			}
-			else if ( server->reply_bytes != 0u )
-			{
+			} else if ( server->reply_bytes != 0u ) {
 				DraftServerSend(server);
-				if ( server->socket_fd == DRAFT_SERVER_CLOSED )
-					return;
+				if ( server->socket_fd == DRAFT_SERVER_CLOSED ) return;
 			}
 		}
 	}
@@ -223,8 +210,7 @@ static void DraftServerBuildReply(SparkDraftServer *server, uint32_t status, con
 	DraftServerPutU64(cursor + 8u, sequence_id);
 	DraftServerPutU64(cursor + 16u, generation);
 	cursor += 24u;
-	for ( uint32_t index = 0u; index < node_count; ++index )
-	{
+	for ( uint32_t index = 0u; index < node_count; ++index ) {
 		DraftServerPutU32(cursor, nodes[index].token_id);
 		DraftServerPutU32(cursor + 4u, nodes[index].parent_index);
 		DraftServerPutU32(cursor + 8u, nodes[index].depth);
@@ -242,8 +228,7 @@ static void DraftServerBuildReply(SparkDraftServer *server, uint32_t status, con
 	cursor += 16u;
 	server->reply_bytes = (uint64_t)(cursor - server->reply);
 	server->reply_pending_counts += server->reply_counts;
-	if ( server->batch_cork != 0u && server->rx_head < server->rx_tail && server->close_after_send == 0u )
-	{
+	if ( server->batch_cork != 0u && server->rx_head < server->rx_tail && server->close_after_send == 0u ) {
 		DraftServerAwaitHeader(server);
 		return;
 	}
@@ -264,14 +249,12 @@ static void DraftServerRefuse(SparkDraftServer *server, uint32_t close_after_sen
 static void DraftServerHeaderDone(SparkDraftServer *server)
 {
 	const uint32_t committed = DraftServerU32(server->header + 72u), tap_rows = DraftServerU32(server->header + 76u);
-	if ( memcmp(server->header, DRAFT_SERVER_MAGIC, DRAFT_SERVER_MAGIC_BYTES) != 0 )
-	{
+	if ( memcmp(server->header, DRAFT_SERVER_MAGIC, DRAFT_SERVER_MAGIC_BYTES) != 0 ) {
 		fprintf(stderr, "sparkpipe_draft_server: port %u dropped a connection whose request does not start with DFT3\n", server->port);
 		DraftServerDrop(server);
 		return;
 	}
-	if ( committed == 0u || committed > server->max_committed_tokens || tap_rows > server->max_tap_rows || (tap_rows != 0u && server->tap_row_bytes == 0u) )
-	{
+	if ( committed == 0u || committed > server->max_committed_tokens || tap_rows > server->max_tap_rows || (tap_rows != 0u && server->tap_row_bytes == 0u) ) {
 		DraftServerRefuse(server, 1u, "its committed tokens or tap rows exceed the server's limits");
 		return;
 	}
@@ -321,8 +304,7 @@ static uint32_t DraftServerBodyDone(SparkDraftServer *server, SparkDraftServerRe
 		DraftServerRefuse(server, 0u, "its depth, tree depth, node capacity or time budget is out of range");
 	else if ( SparkSamplingRuleValid(&parsed.sampling) == 0u )
 		DraftServerRefuse(server, 0u, "its sampling rule is not valid");
-	else
-	{
+	else {
 		server->request = parsed;
 		server->stats.requests++;
 		server->phase = DRAFT_SERVER_PHASE_ANSWER;
@@ -336,21 +318,18 @@ static uint32_t DraftServerBodyDone(SparkDraftServer *server, SparkDraftServerRe
 static uint32_t DraftServerReceive(SparkDraftServer *server, uint8_t *destination, uint64_t want, uint64_t *got)
 {
 	uint32_t received_any = 0u;
-	while ( *got < want )
-	{
+	while ( *got < want ) {
 		const uint64_t need = want - *got;
 		const uint64_t avail = server->rx_tail - server->rx_head;
 		ssize_t part;
-		if ( avail != 0u )
-		{
+		if ( avail != 0u ) {
 			const uint64_t take = avail < need ? avail : need;
 			if ( server->deadline_ns == 0u )
 				server->deadline_ns = DraftServerDeadline(server);
 			memcpy(destination + *got, server->rx_buffer + server->rx_head, (size_t)take);
 			*got += take;
 			server->rx_head += take;
-			if ( server->rx_head == server->rx_tail )
-			{
+			if ( server->rx_head == server->rx_tail ) {
 				server->rx_head = 0u;
 				server->rx_tail = 0u;
 			}
@@ -362,8 +341,7 @@ static uint32_t DraftServerReceive(SparkDraftServer *server, uint8_t *destinatio
 			part = recv(server->socket_fd, destination + *got, (size_t)need, 0);
 		else
 			part = recv(server->socket_fd, server->rx_buffer, DRAFT_SERVER_RX_BUFFER_BYTES, 0);
-		if ( part > 0 )
-		{
+		if ( part > 0 ) {
 			received_any = 1u;
 			if ( server->deadline_ns == 0u )
 				server->deadline_ns = DraftServerDeadline(server);
@@ -373,10 +351,8 @@ static uint32_t DraftServerReceive(SparkDraftServer *server, uint8_t *destinatio
 				server->rx_tail = (uint64_t)part;
 			continue;
 		}
-		if ( part < 0 && errno == EINTR )
-			continue;
-		if ( part < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) )
-		{
+		if ( part < 0 && errno == EINTR ) continue;
+		if ( part < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ) {
 			if ( received_any != 0u )
 				DraftServerQuickAck(server->socket_fd);
 			return 0u;
@@ -391,18 +367,14 @@ static uint32_t DraftServerReceive(SparkDraftServer *server, uint8_t *destinatio
 
 static void DraftServerSend(SparkDraftServer *server)
 {
-	while ( server->reply_sent < server->reply_bytes )
-	{
+	while ( server->reply_sent < server->reply_bytes ) {
 		const ssize_t put = SparkIoSend(server->socket_fd, server->reply + server->reply_sent, (size_t)(server->reply_bytes - server->reply_sent));
-		if ( put > 0 )
-		{
+		if ( put > 0 ) {
 			server->reply_sent += (uint64_t)put;
 			continue;
 		}
-		if ( put < 0 && errno == EINTR )
-			continue;
-		if ( put < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) )
-		{
+		if ( put < 0 && errno == EINTR ) continue;
+		if ( put < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ) {
 			server->phase = DRAFT_SERVER_PHASE_SEND;
 			if ( server->deadline_ns == 0u )
 				server->deadline_ns = DraftServerDeadline(server);
@@ -415,8 +387,7 @@ static void DraftServerSend(SparkDraftServer *server)
 	server->reply_sent = 0u;
 	server->stats.answered += server->reply_pending_counts;
 	server->reply_pending_counts = 0u;
-	if ( server->close_after_send != 0u )
-	{
+	if ( server->close_after_send != 0u ) {
 		server->close_after_send = 0u;
 		server->phase = DRAFT_SERVER_PHASE_HEADER;
 		server->header_got = 0u;
@@ -445,8 +416,7 @@ SparkStatus SparkDraftServerCreate(const SparkDraftServerConfig *config, SparkDr
 		memchr(config->target_model, '\0', sizeof(config->target_model)) == 0 )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	server = (SparkDraftServer *)calloc(1u, sizeof(*server));
-	if ( server == 0 )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( server == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memcpy(server->target_model, config->target_model, sizeof(server->target_model));
 	server->tap_row_bytes = config->tap_row_bytes;
 	server->max_committed_tokens = config->max_committed_tokens;
@@ -466,8 +436,7 @@ SparkStatus SparkDraftServerCreate(const SparkDraftServerConfig *config, SparkDr
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_PASSIVE | AI_NUMERICSERV;
 	(void)snprintf(port_text, sizeof(port_text), "%u", config->port);
-	if ( server->body == 0 || server->rx_buffer == 0 || server->reply == 0 || getaddrinfo(config->host, port_text, &hints, &addresses) != 0 || addresses == 0 )
-	{
+	if ( server->body == 0 || server->rx_buffer == 0 || server->reply == 0 || getaddrinfo(config->host, port_text, &hints, &addresses) != 0 || addresses == 0 ) {
 		if ( addresses != 0 )
 			freeaddrinfo(addresses);
 		SparkDraftServerDestroy(server);
@@ -477,8 +446,7 @@ SparkStatus SparkDraftServerCreate(const SparkDraftServerConfig *config, SparkDr
 	if ( server->listen_fd < 0 || setsockopt(server->listen_fd, SOL_SOCKET, SO_REUSEADDR, &enabled, (socklen_t)sizeof(enabled)) != 0 ||
 		bind(server->listen_fd, addresses->ai_addr, addresses->ai_addrlen) != 0 || listen(server->listen_fd, 4) != 0 ||
 		DraftServerNonBlocking(server->listen_fd) != SPARK_STATUS_OK ||
-		getsockname(server->listen_fd, (struct sockaddr *)&bound, &bound_bytes) != 0 )
-	{
+		getsockname(server->listen_fd, (struct sockaddr *)&bound, &bound_bytes) != 0 ) {
 		fprintf(stderr, "sparkpipe_draft_server: cannot listen on %s:%u: %s\n", config->host, config->port, strerror(errno));
 		freeaddrinfo(addresses);
 		SparkDraftServerDestroy(server);
@@ -493,8 +461,7 @@ SparkStatus SparkDraftServerCreate(const SparkDraftServerConfig *config, SparkDr
 
 void SparkDraftServerDestroy(SparkDraftServer *server)
 {
-	if ( server == 0 )
-		return;
+	if ( server == 0 ) return;
 	if ( server->socket_fd != DRAFT_SERVER_CLOSED )
 		(void)close(server->socket_fd);
 	if ( server->listen_fd != DRAFT_SERVER_CLOSED )
@@ -513,12 +480,10 @@ uint32_t SparkDraftServerPort(const SparkDraftServer *server)
 uint32_t SparkDraftServerPollFds(const SparkDraftServer *server, int *fds, uint32_t *events, uint64_t *deadline_ns)
 {
 	uint32_t count = 0u;
-	if ( server == 0 || fds == 0 || events == 0 )
-		return 0u;
+	if ( server == 0 || fds == 0 || events == 0 ) return 0u;
 	fds[count] = server->listen_fd;
 	events[count++] = SPARK_DRAFT_BRIDGE_POLL_READ;
-	if ( server->socket_fd != DRAFT_SERVER_CLOSED && server->phase != DRAFT_SERVER_PHASE_ANSWER )
-	{
+	if ( server->socket_fd != DRAFT_SERVER_CLOSED && server->phase != DRAFT_SERVER_PHASE_ANSWER ) {
 		fds[count] = server->socket_fd;
 		events[count++] = server->phase == DRAFT_SERVER_PHASE_SEND ? SPARK_DRAFT_BRIDGE_POLL_WRITE : SPARK_DRAFT_BRIDGE_POLL_READ;
 	}
@@ -529,60 +494,45 @@ uint32_t SparkDraftServerPollFds(const SparkDraftServer *server, int *fds, uint3
 
 SparkStatus SparkDraftServerAdvance(SparkDraftServer *server, SparkDraftServerRequest *request_out)
 {
-	if ( server == 0 || request_out == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( server == 0 || request_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( server->socket_fd == DRAFT_SERVER_CLOSED || server->rx_head == server->rx_tail )
 		DraftServerAccept(server);
-	for ( ;; )
-	{
+	for ( ;; ) {
 		const uint32_t phase = server->phase;
 		if ( server->socket_fd == DRAFT_SERVER_CLOSED || phase == DRAFT_SERVER_PHASE_ANSWER )
 			return SPARK_STATUS_PENDING;
-		if ( server->deadline_ns != 0u && SparkMonotonicNs() > server->deadline_ns )
-		{
+		if ( server->deadline_ns != 0u && SparkMonotonicNs() > server->deadline_ns ) {
 			fprintf(stderr, "sparkpipe_draft_server: port %u dropped a connection that stalled for %u ms inside an exchange\n", server->port,
 				server->io_timeout_ms);
 			DraftServerDrop(server);
 			return SPARK_STATUS_PENDING;
 		}
-		if ( phase == DRAFT_SERVER_PHASE_HEADER )
-		{
-			if ( DraftServerReceive(server, server->header, sizeof(server->header), &server->header_got) == 0u )
-			{
+		if ( phase == DRAFT_SERVER_PHASE_HEADER ) {
+			if ( DraftServerReceive(server, server->header, sizeof(server->header), &server->header_got) == 0u ) {
 				if ( server->socket_fd != DRAFT_SERVER_CLOSED && server->reply_sent < server->reply_bytes )
 					DraftServerSend(server);
 				return SPARK_STATUS_PENDING;
 			}
 			DraftServerHeaderDone(server);
-		}
-		else if ( phase == DRAFT_SERVER_PHASE_BODY )
-		{
+		} else if ( phase == DRAFT_SERVER_PHASE_BODY ) {
 			if ( server->body_got == 0u && server->rx_buffer != 0 &&
 				server->rx_tail - server->rx_head >= server->body_expected &&
-				(((uintptr_t)(server->rx_buffer + server->rx_head)) & (sizeof(uint32_t) - 1u)) == 0u )
-			{
+				(((uintptr_t)(server->rx_buffer + server->rx_head)) & (sizeof(uint32_t) - 1u)) == 0u ) {
 				server->body_view = server->rx_buffer + server->rx_head;
 				server->rx_head += server->body_expected;
 				server->body_got = server->body_expected;
-			}
-			else
-			{
-				if ( DraftServerReceive(server, server->body, server->body_expected, &server->body_got) == 0u )
-				{
+			} else {
+				if ( DraftServerReceive(server, server->body, server->body_expected, &server->body_got) == 0u ) {
 					if ( server->socket_fd != DRAFT_SERVER_CLOSED && server->reply_sent < server->reply_bytes )
 						DraftServerSend(server);
 					return SPARK_STATUS_PENDING;
 				}
 				server->body_view = server->body;
 			}
-			if ( DraftServerBodyDone(server, request_out) != 0u )
-				return SPARK_STATUS_OK;
-		}
-		else if ( phase == DRAFT_SERVER_PHASE_SEND )
-		{
+			if ( DraftServerBodyDone(server, request_out) != 0u ) return SPARK_STATUS_OK;
+		} else if ( phase == DRAFT_SERVER_PHASE_SEND ) {
 			DraftServerSend(server);
-			if ( server->phase == DRAFT_SERVER_PHASE_SEND )
-				return SPARK_STATUS_PENDING;
+			if ( server->phase == DRAFT_SERVER_PHASE_SEND ) return SPARK_STATUS_PENDING;
 		}
 	}
 }
@@ -595,8 +545,7 @@ void SparkDraftServerBeginBatch(SparkDraftServer *server)
 
 void SparkDraftServerFlushBatch(SparkDraftServer *server)
 {
-	if ( server == 0 )
-		return;
+	if ( server == 0 ) return;
 	server->batch_cork = 0u;
 	if ( server->socket_fd != DRAFT_SERVER_CLOSED && server->reply_sent < server->reply_bytes )
 		DraftServerSend(server);
@@ -606,12 +555,9 @@ SparkStatus SparkDraftServerAnswer(SparkDraftServer *server, uint32_t server_sta
 	const SparkDraftBridgeProposalInfo *info)
 {
 	uint64_t elapsed;
-	if ( server == 0 || (node_count != 0u && nodes == 0) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( server->phase != DRAFT_SERVER_PHASE_ANSWER )
-		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
-	if ( node_count > server->request.node_capacity || (server_status != SPARK_DRAFT_BRIDGE_SERVER_STATUS_OK && node_count != 0u) )
-	{
+	if ( server == 0 || (node_count != 0u && nodes == 0) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( server->phase != DRAFT_SERVER_PHASE_ANSWER ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
+	if ( node_count > server->request.node_capacity || (server_status != SPARK_DRAFT_BRIDGE_SERVER_STATUS_OK && node_count != 0u) ) {
 		fprintf(stderr, "sparkpipe_draft_server: port %u: a drafter answered %u nodes with status %u for a request of capacity %u; sent INTERNAL\n",
 			server->port, node_count, server_status, server->request.node_capacity);
 		server->reply_counts = 0u;
@@ -631,8 +577,7 @@ SparkStatus SparkDraftServerAnswer(SparkDraftServer *server, uint32_t server_sta
 
 void SparkDraftServerGetStats(const SparkDraftServer *server, SparkDraftServerStats *stats_out)
 {
-	if ( stats_out == 0 )
-		return;
+	if ( stats_out == 0 ) return;
 	memset(stats_out, 0, sizeof(*stats_out));
 	if ( server != 0 )
 		*stats_out = server->stats;

@@ -4,11 +4,12 @@
 #include <vector>
 
 #include "runtime/launch.h"
-#include "inference/kernels/index_score.cuh"
+#include "inference/kernels/index_score.h"
 #include "tests/cuda_helpers/kv_device.cuh"
 #include "tests/cuda_helpers/inference/kernels/mma.cuh"
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/mma.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_HEADS 32u
 #define PROBE_DIM 128u

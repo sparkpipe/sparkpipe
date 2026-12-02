@@ -11,6 +11,7 @@
 
 #include "tests/cuda/verify_frames_common.cuh"
 #include "tests/cuda/test_family_geometries.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 template<class G>
 struct QwenHybridShape : QwenHybridLayout<G>

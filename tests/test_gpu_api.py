@@ -28,8 +28,7 @@ gpu_api_sites = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gpu_api_sites)
 
 FRONT = ROOT / "include" / "sparkpipe" / "spark_gpu.h"
-CUDA_FLAVOUR = ROOT / "runtime" / "device" / "cuda" / "spark_gpu_cuda.h"
-STUB = ROOT / "tests" / "cuda_stub"
+NVRM_FLAVOUR = ROOT / "runtime" / "device" / "nvrm" / "spark_gpu_nvrm.h"
 ROOTS = (
     "api",
     "cache",
@@ -47,7 +46,7 @@ ROOTS = (
     "src",
     "text",
 )
-BACKEND_DIRS = ("runtime/device/cuda", "runtime/device/metal", "runtime/device/nvrm")
+BACKEND_DIRS = ("runtime/device/metal", "runtime/device/nvrm")
 EXCLUDED_PARTS = ("validation", "tools", "__pycache__")
 
 PENDING = {
@@ -94,16 +93,16 @@ def compare(found, pending):
 
 def check_definitions():
     failures = []
-    text = CUDA_FLAVOUR.read_text()
+    text = NVRM_FLAVOUR.read_text()
     for cuda_name, name in sorted(gpu_api_sites.NAMES.items()):
         if name.startswith("SPARK_GPU_"):
             pattern = r"^#define %s " % re.escape(name)
         elif cuda_name[4:] in gpu_api_sites.FUNCTIONS:
-            pattern = r"^static inline [^\n(]*\b%s\(" % re.escape(name)
+            pattern = r"^(?:static inline |const char \*|SparkGpuError )[^\n(]*\b%s\(" % re.escape(name)
         else:
-            pattern = r"^typedef [^\n;]*\b%s;" % re.escape(name)
+            pattern = r"^(?:typedef [^\n;]*\b%s;|}\s*%s;)" % (re.escape(name), re.escape(name))
         if not re.search(pattern, text, re.M):
-            failures.append("%s: %s is not defined for %s" % (CUDA_FLAVOUR.relative_to(ROOT), name, cuda_name))
+            failures.append("%s: %s is not defined for %s" % (NVRM_FLAVOUR.relative_to(ROOT), name, cuda_name))
     front = FRONT.read_text()
     if gpu_api_sites.remaining(front) or re.search(r"#\s*include\s*<", front):
         failures.append("%s names a device API itself" % FRONT.relative_to(ROOT))
@@ -150,10 +149,10 @@ def compile_probe(compiler, language, source):
         probe = Path(scratch) / ("probe." + ("c" if language == "c" else "cc"))
         probe.write_text(source)
         command = [compiler, "-x", language, "-std=c11" if language == "c" else "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                   "-I" + str(STUB), "-I" + str(ROOT), "-I" + str(ROOT / "include"), "-fsyntax-only", str(probe)]
+                   "-I" + str(ROOT), "-I" + str(ROOT / "include"), "-fsyntax-only", str(probe)]
         result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode != 0:
-            return ["%s probe does not compile against the CUDA stub:\n%s" % (language, result.stderr.strip())]
+            return ["%s probe does not compile against spark_gpu.h:\n%s" % (language, result.stderr.strip())]
     return []
 
 
@@ -163,7 +162,7 @@ def check_compile():
     c_source += "".join("\t(GpuApiProbeFunction)%s,\n" % name for name in functions) + "};\n"
     c_source += "int gpu_api_probe_constants[] = {\n" + "".join(
         "\t(int)%s,\n" % name for name in sorted(set(gpu_api_sites.CONSTANTS.values()))) + "};\n"
-    cc_source = "#include \"sparkpipe/spark_gpu.h\"\nstatic SparkGpuError Probe(SparkGpuStream stream)\n{\n\tint *pointer = 0;\n"
+    cc_source = "#include \"sparkpipe/spark_gpu.h\"\nstatic SparkGpuError Probe(SparkGpuStream stream)\n{\n\tvoid *pointer = 0;\n"
     cc_source += "\treturn SparkGpuMalloc(&pointer, 4u) != SPARK_GPU_SUCCESS ? SparkGpuGetLastError() : SparkGpuMemsetAsync(pointer, 0, 4u, stream);\n}\n"
     cc_source += "SparkGpuError (*gpu_api_probe)(SparkGpuStream) = Probe;\n"
     failures = []
@@ -183,11 +182,11 @@ def self_check():
         host = root / "ring" / "control.c"
         host.parent.mkdir(parents=True)
         host.write_text("#include \"sparkpipe/spark_gpu.h\"\nint control(void) { return SparkGpuDeviceSynchronize(); }\n")
-        backend = root / "runtime" / "device" / "cuda" / "control.h"
+        backend = root / "runtime" / "device" / "nvrm" / "control.h"
         backend.parent.mkdir(parents=True)
         backend.write_text("static inline int control(void) { return cudaDeviceSynchronize(); }\n")
         if scan(root):
-            failures.append("self-check: spark_gpu.h code or the CUDA backend was counted")
+            failures.append("self-check: spark_gpu.h code or the NVRM backend was counted")
         host.write_text("int control(void) { /* cudaMalloc */ return cudaDeviceSynchronize() == cudaSuccess; }\n")
         if scan(root) != {"ring/control.c": 2}:
             failures.append("self-check: CUDA runtime names in host code counted as %r" % scan(root))

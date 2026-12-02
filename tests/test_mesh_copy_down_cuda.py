@@ -28,7 +28,8 @@ if REQUIRED_COMPUTE_CAPABILITY not in capabilities:
 if shutil.which(NVCC) is None:
     raise SystemExit("FAIL test_mesh_copy_down_cuda: an sm_121 device is present but nvcc is unavailable")
 (ROOT / "build").mkdir(parents=True, exist_ok=True)
-subprocess.run([sys.executable, "-I", str(ROOT / "skl2/compiler/skl2c/skl2c.py"), "--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "AllReduceSkl2", "--emit-header", str(ROOT / "build/skl2_allreduce_embedded.h")], cwd=ROOT, check=True)
+subprocess.run(["make", "-s", "build/skl2c"], cwd=ROOT, check=True)
+subprocess.run([str(ROOT / "build/skl2c"), "--arch", "sm_121a", "--primitive", "std.allreduce@latest", "--prefix", "AllReduceSkl2", "--emit-header", str(ROOT / "build/skl2_allreduce_embedded.h")], cwd=ROOT, check=True)
 with tempfile.TemporaryDirectory(prefix="mesh-copy-down-cuda-") as directory:
     binary = str(pathlib.Path(directory) / "probe")
     subprocess.run([NVCC, "-O3", "-std=c++17", "-gencode", "arch=compute_121a,code=sm_121a",

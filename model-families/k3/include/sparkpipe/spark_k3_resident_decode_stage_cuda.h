@@ -144,6 +144,7 @@ typedef struct SparkK3Dispatch
 	struct K3LayerBuffers *buffers_host;
 	struct LmKvView *mla_cache;
 	struct LmFrameError *access_error;
+	struct LmFrameError *access_error_host;
 	uint8_t *kv_pool;
 	uint32_t *page_table;
 	uint8_t *kda_state_pool;
@@ -176,6 +177,7 @@ typedef struct SparkK3Dispatch
 	uint32_t indexed;
 	struct LmKvView *index_cache;
 	struct LmFrameError *index_access_error;
+	struct LmFrameError *index_access_error_host;
 	uint8_t *index_scratch;
 	uint64_t index_scratch_bytes;
 	int device;

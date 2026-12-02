@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOC = ROOT / "docs" / "UPLOAD_ORDERING.md"
-FLAVOUR = ROOT / "runtime" / "device" / "cuda" / "spark_gpu_cuda.h"
+FLAVOUR = ROOT / "runtime" / "device" / "nvrm" / "spark_gpu_nvrm.h"
 ASYNC = {"MemcpyAsync": 5, "Memcpy2DAsync": 8, "MemsetAsync": 4, "Memset2DAsync": 6, "EventRecord": 2}
 SYNC = ("Memcpy", "Memset")
 LEGACY = {"0", "0u", "NULL", "nullptr", "(SparkGpuStream)0"}
@@ -25,7 +25,7 @@ SITES = {
     "model-families/gemma4/source/gemma4_stage.h": 1,
     "model-families/glm52/source/glm52_stage.h": 2,
     "model-families/glm5_next/source/glm5_next_stage.h": 1,
-    "model-families/k3/source/k3_resident_decode_stage_cuda.c": 10,
+    "model-families/k3/source/k3_resident_decode_stage_cuda.c": 8,
     "model-families/k3/source/k3_stage.h": 2,
     "model-families/k3/source/k3_streamed_prefill.h": 1,
     "model-families/mimo26/source/mimo26_stage.h": 2,
@@ -40,6 +40,7 @@ HOST_VISIBLE = {
     "inference/kernels/dspark_draft_stage_common.h": 1,
     "inference/runner/mesh_fast_kernels.h": 2,
     "inference/runner/pass_prefill.h": 5,
+    "inference/runner/stage_model_gpu.h": 2,
     "inference/runner/stage_runner.c": 13,
     "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h": 1,
     "model-families/dsv41_flash/source/dsv41_flash_stage.h": 15,
@@ -104,9 +105,9 @@ def main():
     for kind in ASYNC:
         m = re.search(r"SparkGpuError SparkGpu" + kind + r"\(([^)]*)\)", flavour)
         if m is None:
-            failures.append(f"the CUDA flavour defines no SparkGpu{kind}")
-        elif re.search(r"SparkGpuStream\s+stream\s+SPARK_GPU_DEFAULT", m.group(1)):
-            failures.append(f"the CUDA flavour's SparkGpu{kind} defaults its stream; a caller that leaves it out runs on the legacy stream")
+            failures.append(f"the NVRM flavour defines no SparkGpu{kind}")
+        elif re.search(r"SparkGpuStream\s+stream\s*(?:=|SPARK_GPU_DEFAULT)", m.group(1)):
+            failures.append(f"the NVRM flavour's SparkGpu{kind} defaults its stream; a caller that leaves it out runs on the legacy stream")
     files = production_files()
     if files is None:
         failures.append("git ls-files failed")

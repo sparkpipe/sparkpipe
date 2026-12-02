@@ -14,8 +14,7 @@ extern "C" {
 
 typedef struct SparkRowFile SparkRowFile;
 
-typedef struct SparkRowFileOptions
-{
+typedef struct SparkRowFileOptions {
 	uint64_t offset;
 	uint64_t rows;
 	uint32_t row_bytes;
@@ -24,8 +23,7 @@ typedef struct SparkRowFileOptions
 	uint32_t buffered;
 } SparkRowFileOptions;
 
-typedef struct SparkRowFileCounters
-{
+typedef struct SparkRowFileCounters {
 	uint64_t requested;
 	uint64_t cached;
 	uint64_t read;

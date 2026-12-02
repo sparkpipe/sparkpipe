@@ -9,7 +9,7 @@ added to the logit in fp32 before the scale, and g_min is fixed at -5.
 
 The bound keeps every retention factor above exp(-5), so the cumulative
 log-decay over a 16-token tile stays inside (-80, 0) and its reciprocal inside
-BF16 range. The test runs the real kernel from inference/kernels/linear_attn.cuh
+BF16 range. The test runs the real kernel from inference/kernels/linear_attn.h
 on the CPU through the host CUDA shim and checks that every output matches the
 reference, stays inside [exp(g_min), 1] even at saturating logits, and still
 moves with the per-head scale and the channel bias, so a clamp cannot pass.

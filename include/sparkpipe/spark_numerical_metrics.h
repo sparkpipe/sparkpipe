@@ -3,8 +3,7 @@
 #include <math.h>
 #include <stdint.h>
 
-typedef struct SparkNumericalMetrics
-{
+typedef struct SparkNumericalMetrics {
 	double relative_l2;
 	double cosine;
 	double max_absolute;
@@ -16,14 +15,11 @@ static inline SparkNumericalMetrics SparkNumericalMeasureF32(const float *actual
 	double dot = 0.0,actual_norm = 0.0,reference_norm = 0.0,error_norm = 0.0,maximum = 0.0;
 	double a,r,error;
 	uint64_t index;
-	if ( actual == 0 || reference == 0 || count == 0u )
-		return(result);
-	for (index=0u; index<count; index++)
-	{
+	if ( actual == 0 || reference == 0 || count == 0u ) return(result);
+	for (index=0u; index<count; index++) {
 		a = actual[index];
 		r = reference[index];
-		if ( isfinite(a) == 0 || isfinite(r) == 0 )
-			return(result);
+		if ( isfinite(a) == 0 || isfinite(r) == 0 ) return(result);
 		error = a - r;
 		dot += a * r;
 		actual_norm += a * a;

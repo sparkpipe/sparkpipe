@@ -28,16 +28,14 @@ uint64_t SparkKvLedgerProcessStart(uint32_t pid)
 	FILE *file;
 	(void)snprintf(path,sizeof(path),"/proc/%u/stat",pid);
 	file = fopen(path,"r");
-	if ( file == 0 )
-		return(0u);
+	if ( file == 0 ) return(0u);
 	cursor = fgets(line,sizeof(line),file);
 	(void)fclose(file);
 	if ( cursor == 0 || (cursor = strrchr(line,')')) == 0 )
 		return(0u);
 	for (field=2u; field<22u && cursor != 0; field++)
 		cursor = strchr(cursor + 1,' ');
-	if ( cursor == 0 || sscanf(cursor + 1,"%llu",&start) != 1 )
-		return(0u);
+	if ( cursor == 0 || sscanf(cursor + 1,"%llu",&start) != 1 ) return(0u);
 	return((uint64_t)start + 1u);
 #else
 	return(pid != 0u && kill((pid_t)pid,0) == 0 ? 1u : 0u);
@@ -77,22 +75,16 @@ SparkStatus SparkKvNodeRoot(char *path,uint32_t capacity)
 	const char *root = getenv(SPARK_KV_NODE_ROOT_VARIABLE);
 	const struct passwd *owner;
 	struct stat info;
-	if ( path == 0 || capacity == 0u )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( root != 0 )
-	{
+	if ( path == 0 || capacity == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( root != 0 ) {
 		if ( root[0] != '/' || lstat(root,&info) != 0 || !S_ISDIR(info.st_mode) )
 			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	}
-	else
-	{
+	} else {
 		owner = getpwuid(geteuid());
 		root = owner != 0 ? owner->pw_dir : 0;
-		if ( root == 0 || root[0] != '/' )
-			SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
+		if ( root == 0 || root[0] != '/' ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	}
-	if ( strlen(root) >= capacity )
-		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( strlen(root) >= capacity ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memcpy(path,root,strlen(root) + 1u);
 	return(SPARK_STATUS_OK);
 }
@@ -101,11 +93,9 @@ SparkStatus SparkKvLedgerDefaultPath(char *path,uint32_t capacity)
 {
 	char root[SPARK_KV_LEDGER_DIRECTORY_BYTES];
 	SparkStatus status;
-	if ( path == 0 )
-		SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
+	if ( path == 0 ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	status = SparkKvNodeRoot(root,sizeof(root));
-	if ( status != SPARK_STATUS_OK )
-		SPARK_RETURN(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	if ( (size_t)snprintf(path,capacity,"%s/%s",root,SPARK_KV_LEDGER_NAME) >= capacity )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	return(SPARK_STATUS_OK);
@@ -121,8 +111,7 @@ SparkStatus SparkKvLedgerOpen(SparkKvLedger *ledger,const char *path,uint64_t qu
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(ledger,0,sizeof(*ledger));
 	ledger->descriptor = open(path,O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW,0600);
-	if ( ledger->descriptor < 0 )
-	{
+	if ( ledger->descriptor < 0 ) {
 		fprintf(stderr,"kv ledger %s cannot be opened: %s\n",path,strerror(errno));
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
@@ -134,13 +123,11 @@ SparkStatus SparkKvLedgerOpen(SparkKvLedger *ledger,const char *path,uint64_t qu
 	else if ( fresh == 0u && (fstat(ledger->descriptor,&info) != 0 || (uint64_t)info.st_size != sizeof(SparkKvLedgerFile)) )
 		status = SPARK_STATUS_SCHEMA_ERROR;
 	file = status == SPARK_STATUS_OK ? (SparkKvLedgerFile *)mmap(0,sizeof(SparkKvLedgerFile),PROT_READ | PROT_WRITE,MAP_SHARED,ledger->descriptor,0) : 0;
-	if ( status == SPARK_STATUS_OK && file == MAP_FAILED )
-	{
+	if ( status == SPARK_STATUS_OK && file == MAP_FAILED ) {
 		file = 0;
 		status = SPARK_STATUS_IO_ERROR;
 	}
-	if ( status == SPARK_STATUS_OK && fresh != 0u )
-	{
+	if ( status == SPARK_STATUS_OK && fresh != 0u ) {
 		memset(file,0,sizeof(*file));
 		file->magic = SPARK_KV_LEDGER_MAGIC;
 		file->version = SPARK_KV_LEDGER_VERSION;
@@ -154,8 +141,7 @@ SparkStatus SparkKvLedgerOpen(SparkKvLedger *ledger,const char *path,uint64_t qu
 	(void)flock(ledger->descriptor,LOCK_UN);
 	if ( status == SPARK_STATUS_OK && pthread_mutex_init(&ledger->mutex,0) != 0 )
 		status = SPARK_STATUS_INTERNAL_ERROR;
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		fprintf(stderr,"kv ledger %s refused: status=%s (a ledger is %llu bytes of version %u)\n",path,SparkStatusToString(status),
 			(unsigned long long)sizeof(SparkKvLedgerFile),SPARK_KV_LEDGER_VERSION);
 		if ( file != 0 )
@@ -173,8 +159,7 @@ SparkStatus SparkKvLedgerOpen(SparkKvLedger *ledger,const char *path,uint64_t qu
 
 void SparkKvLedgerClose(SparkKvLedger *ledger)
 {
-	if ( ledger == 0 || ledger->open == 0u )
-		return;
+	if ( ledger == 0 || ledger->open == 0u ) return;
 	(void)munmap(ledger->file,sizeof(*ledger->file));
 	(void)close(ledger->descriptor);
 	(void)pthread_mutex_destroy(&ledger->mutex);
@@ -185,10 +170,8 @@ void SparkKvLedgerClose(SparkKvLedger *ledger)
 static uint32_t SparkKvLedgerReusable(const SparkKvLedgerSlot *slot)
 {
 	struct stat info;
-	if ( slot->kind == 0u )
-		return(1u);
-	if ( SparkKvLedgerSlotLive(slot) != 0u )
-		return(0u);
+	if ( slot->kind == 0u ) return(1u);
+	if ( SparkKvLedgerSlotLive(slot) != 0u ) return(0u);
 	return(slot->kind == SPARK_KV_LEDGER_KIND_BACKING || stat(slot->directory,&info) != 0 ? 1u : 0u);
 }
 
@@ -205,8 +188,7 @@ static uint32_t SparkKvLedgerAllocate(SparkKvLedgerFile *file,uint32_t kind,cons
 {
 	uint32_t index;
 	for (index=0u; index<SPARK_KV_LEDGER_SLOTS; index++)
-		if ( SparkKvLedgerReusable(&file->slots[index]) != 0u )
-		{
+		if ( SparkKvLedgerReusable(&file->slots[index]) != 0u ) {
 			memset(&file->slots[index],0,sizeof(file->slots[index]));
 			file->slots[index].kind = kind;
 			file->slots[index].oldest_used_seconds = SPARK_KV_LEDGER_NO_OLDEST;
@@ -225,16 +207,14 @@ SparkStatus SparkKvLedgerJoin(SparkKvLedger *ledger,uint32_t kind,const char *di
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	SparkKvLedgerLock(ledger);
 	index = SparkKvLedgerFind(ledger->file,kind,directory);
-	if ( index != SPARK_KV_LEDGER_NO_SLOT && SparkKvLedgerSlotLive(&ledger->file->slots[index]) != 0u )
-	{
+	if ( index != SPARK_KV_LEDGER_NO_SLOT && SparkKvLedgerSlotLive(&ledger->file->slots[index]) != 0u ) {
 		SparkKvLedgerUnlock(ledger);
 		fprintf(stderr,"kv ledger %s: %s is held by live process %u\n",ledger->path,directory,ledger->file->slots[index].pid);
 		SPARK_FAIL(SPARK_STATUS_BUSY);
 	}
 	if ( index == SPARK_KV_LEDGER_NO_SLOT )
 		index = SparkKvLedgerAllocate(ledger->file,kind,directory);
-	if ( index == SPARK_KV_LEDGER_NO_SLOT )
-	{
+	if ( index == SPARK_KV_LEDGER_NO_SLOT ) {
 		SparkKvLedgerUnlock(ledger);
 		fprintf(stderr,"kv ledger %s: all %u slots hold live or present stores; %s cannot join\n",ledger->path,SPARK_KV_LEDGER_SLOTS,directory);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -243,8 +223,7 @@ SparkStatus SparkKvLedgerJoin(SparkKvLedger *ledger,uint32_t kind,const char *di
 	slot->pid = (uint32_t)getpid();
 	slot->pid_start = SparkKvLedgerProcessStart(slot->pid);
 	slot->evict_request_bytes = 0u;
-	if ( kind == SPARK_KV_LEDGER_KIND_BACKING )
-	{
+	if ( kind == SPARK_KV_LEDGER_KIND_BACKING ) {
 		slot->bytes = 0u;
 		slot->oldest_used_seconds = SPARK_KV_LEDGER_NO_OLDEST;
 	}
@@ -255,13 +234,11 @@ SparkStatus SparkKvLedgerJoin(SparkKvLedger *ledger,uint32_t kind,const char *di
 
 void SparkKvLedgerLeave(SparkKvLedger *ledger,uint32_t slot)
 {
-	if ( SparkKvLedgerValid(ledger,slot) == 0u )
-		return;
+	if ( SparkKvLedgerValid(ledger,slot) == 0u ) return;
 	SparkKvLedgerLock(ledger);
 	if ( ledger->file->slots[slot].kind == SPARK_KV_LEDGER_KIND_BACKING )
 		memset(&ledger->file->slots[slot],0,sizeof(ledger->file->slots[slot]));
-	else
-	{
+	else {
 		ledger->file->slots[slot].pid = 0u;
 		ledger->file->slots[slot].pid_start = 0u;
 	}
@@ -270,8 +247,7 @@ void SparkKvLedgerLeave(SparkKvLedger *ledger,uint32_t slot)
 
 void SparkKvLedgerPublish(SparkKvLedger *ledger,uint32_t slot,uint64_t bytes,uint64_t oldest_used_seconds)
 {
-	if ( SparkKvLedgerValid(ledger,slot) == 0u )
-		return;
+	if ( SparkKvLedgerValid(ledger,slot) == 0u ) return;
 	SparkKvLedgerLock(ledger);
 	ledger->file->slots[slot].bytes = bytes;
 	ledger->file->slots[slot].oldest_used_seconds = oldest_used_seconds;
@@ -287,8 +263,7 @@ SparkStatus SparkKvLedgerRecord(SparkKvLedger *ledger,const char *directory,uint
 	index = SparkKvLedgerFind(ledger->file,SPARK_KV_LEDGER_KIND_SNAPSHOT,directory);
 	if ( index == SPARK_KV_LEDGER_NO_SLOT && bytes != 0u )
 		index = SparkKvLedgerAllocate(ledger->file,SPARK_KV_LEDGER_KIND_SNAPSHOT,directory);
-	if ( index != SPARK_KV_LEDGER_NO_SLOT && SparkKvLedgerSlotLive(&ledger->file->slots[index]) == 0u )
-	{
+	if ( index != SPARK_KV_LEDGER_NO_SLOT && SparkKvLedgerSlotLive(&ledger->file->slots[index]) == 0u ) {
 		ledger->file->slots[index].pid = 0u;
 		ledger->file->slots[index].pid_start = 0u;
 		ledger->file->slots[index].bytes = bytes;
@@ -296,8 +271,7 @@ SparkStatus SparkKvLedgerRecord(SparkKvLedger *ledger,const char *directory,uint
 		ledger->file->slots[index].evict_request_bytes = 0u;
 	}
 	SparkKvLedgerUnlock(ledger);
-	if ( index == SPARK_KV_LEDGER_NO_SLOT && bytes != 0u )
-	{
+	if ( index == SPARK_KV_LEDGER_NO_SLOT && bytes != 0u ) {
 		fprintf(stderr,"kv ledger %s: all %u slots hold live or present stores; %s holds %llu uncounted bytes\n",ledger->path,SPARK_KV_LEDGER_SLOTS,directory,
 			(unsigned long long)bytes);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -310,17 +284,12 @@ static uint64_t SparkKvLedgerUsedLocked(const SparkKvLedgerFile *file,SparkKvLed
 	uint32_t index;
 	memset(usage,0,sizeof(*usage));
 	usage->quota_bytes = file->quota_bytes;
-	for (index=0u; index<SPARK_KV_LEDGER_SLOTS; index++)
-	{
-		if ( SparkKvLedgerSlotCounted(&file->slots[index]) == 0u )
-			continue;
-		if ( file->slots[index].kind == SPARK_KV_LEDGER_KIND_SNAPSHOT )
-		{
+	for (index=0u; index<SPARK_KV_LEDGER_SLOTS; index++) {
+		if ( SparkKvLedgerSlotCounted(&file->slots[index]) == 0u ) continue;
+		if ( file->slots[index].kind == SPARK_KV_LEDGER_KIND_SNAPSHOT ) {
 			usage->snapshot_bytes += file->slots[index].bytes;
 			usage->snapshot_slots++;
-		}
-		else
-		{
+		} else {
 			usage->backing_bytes += file->slots[index].bytes;
 			usage->backing_slots++;
 		}
@@ -334,22 +303,19 @@ SparkStatus SparkKvLedgerReserve(SparkKvLedger *ledger,uint32_t slot,uint64_t ow
 	SparkKvLedgerUsage usage;
 	SparkKvLedgerSlot *candidate;
 	uint32_t index,chosen = SPARK_KV_LEDGER_NO_SLOT;
-	if ( SparkKvLedgerValid(ledger,slot) == 0u || victim == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( SparkKvLedgerValid(ledger,slot) == 0u || victim == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(victim,0,sizeof(*victim));
 	victim->slot = SPARK_KV_LEDGER_NO_SLOT;
 	SparkKvLedgerLock(ledger);
 	ledger->file->slots[slot].bytes = own_bytes;
 	ledger->file->slots[slot].oldest_used_seconds = own_oldest_seconds;
 	(void)SparkKvLedgerUsedLocked(ledger->file,&usage);
-	if ( incoming_bytes <= usage.quota_bytes && usage.used_bytes <= usage.quota_bytes - incoming_bytes )
-	{
+	if ( incoming_bytes <= usage.quota_bytes && usage.used_bytes <= usage.quota_bytes - incoming_bytes ) {
 		ledger->file->slots[slot].bytes = own_bytes + incoming_bytes;
 		SparkKvLedgerUnlock(ledger);
 		return(SPARK_STATUS_OK);
 	}
-	for (index=0u; index<SPARK_KV_LEDGER_SLOTS; index++)
-	{
+	for (index=0u; index<SPARK_KV_LEDGER_SLOTS; index++) {
 		candidate = &ledger->file->slots[index];
 		if ( candidate->kind != SPARK_KV_LEDGER_KIND_SNAPSHOT || candidate->bytes == 0u || candidate->oldest_used_seconds == SPARK_KV_LEDGER_NO_OLDEST )
 			continue;
@@ -357,8 +323,7 @@ SparkStatus SparkKvLedgerReserve(SparkKvLedger *ledger,uint32_t slot,uint64_t ow
 			chosen = index;
 	}
 	victim->shortfall_bytes = incoming_bytes > usage.quota_bytes ? incoming_bytes : usage.used_bytes + incoming_bytes - usage.quota_bytes;
-	if ( incoming_bytes <= usage.quota_bytes && chosen != SPARK_KV_LEDGER_NO_SLOT )
-	{
+	if ( incoming_bytes <= usage.quota_bytes && chosen != SPARK_KV_LEDGER_NO_SLOT ) {
 		victim->slot = chosen;
 		victim->live = chosen == slot ? 1u : SparkKvLedgerSlotLive(&ledger->file->slots[chosen]);
 		victim->oldest_used_seconds = ledger->file->slots[chosen].oldest_used_seconds;
@@ -371,8 +336,7 @@ SparkStatus SparkKvLedgerReserve(SparkKvLedger *ledger,uint32_t slot,uint64_t ow
 void SparkKvLedgerRequest(SparkKvLedger *ledger,const SparkKvLedgerVictim *victim)
 {
 	SparkKvLedgerSlot *slot;
-	if ( victim == 0 || SparkKvLedgerValid(ledger,victim->slot) == 0u )
-		return;
+	if ( victim == 0 || SparkKvLedgerValid(ledger,victim->slot) == 0u ) return;
 	SparkKvLedgerLock(ledger);
 	slot = &ledger->file->slots[victim->slot];
 	if ( slot->kind == SPARK_KV_LEDGER_KIND_SNAPSHOT && strcmp(slot->directory,victim->directory) == 0 && slot->evict_request_bytes < victim->shortfall_bytes )
@@ -384,8 +348,7 @@ uint64_t SparkKvLedgerTakeRequest(SparkKvLedger *ledger,uint32_t slot,uint64_t *
 {
 	uint64_t request,oldest = SPARK_KV_LEDGER_NO_OLDEST;
 	uint32_t index;
-	if ( SparkKvLedgerValid(ledger,slot) == 0u )
-		return(0u);
+	if ( SparkKvLedgerValid(ledger,slot) == 0u ) return(0u);
 	SparkKvLedgerLock(ledger);
 	request = ledger->file->slots[slot].evict_request_bytes;
 	ledger->file->slots[slot].evict_request_bytes = 0u;
@@ -401,8 +364,7 @@ uint64_t SparkKvLedgerTakeRequest(SparkKvLedger *ledger,uint32_t slot,uint64_t *
 
 SparkStatus SparkKvLedgerSample(SparkKvLedger *ledger,SparkKvLedgerUsage *usage)
 {
-	if ( ledger == 0 || ledger->open == 0u || usage == 0 )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( ledger == 0 || ledger->open == 0u || usage == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	SparkKvLedgerLock(ledger);
 	(void)SparkKvLedgerUsedLocked(ledger->file,usage);
 	SparkKvLedgerUnlock(ledger);
@@ -413,8 +375,7 @@ void SparkKvLedgerForgetMissing(SparkKvLedger *ledger)
 {
 	struct stat info;
 	uint32_t index;
-	if ( ledger == 0 || ledger->open == 0u )
-		return;
+	if ( ledger == 0 || ledger->open == 0u ) return;
 	SparkKvLedgerLock(ledger);
 	for (index=0u; index<SPARK_KV_LEDGER_SLOTS; index++)
 		if ( ledger->file->slots[index].kind != 0u && SparkKvLedgerSlotLive(&ledger->file->slots[index]) == 0u &&
@@ -430,29 +391,23 @@ SparkStatus SparkKvLedgerMakeRoom(SparkKvLedger *ledger,uint32_t slot,uint64_t i
 	SparkKvLedgerVictim victim;
 	uint64_t deadline = SparkMonotonicNs() + wait_ns,freed;
 	SparkStatus status;
-	for (;;)
-	{
+	for (;;) {
 		status = SparkKvLedgerReserve(ledger,slot,own_bytes(context),incoming_bytes,own_oldest(context),&victim);
 		if ( status != SPARK_STATUS_CAPACITY_EXCEEDED || victim.slot == SPARK_KV_LEDGER_NO_SLOT )
 			SPARK_RETURN(status);
-		if ( victim.slot == slot )
-		{
+		if ( victim.slot == slot ) {
 			if ( evict_own == 0 || evict_own(context,SPARK_KV_LEDGER_NO_OLDEST) == 0u )
 				SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 			continue;
 		}
-		if ( victim.live == 0u )
-		{
+		if ( victim.live == 0u ) {
 			freed = 0u;
 			status = SparkKvSnapshotPurgeOldest(ledger,victim.directory,victim.shortfall_bytes,&freed);
-			if ( status == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND )
-				continue;
-			if ( status != SPARK_STATUS_BUSY )
-				SPARK_RETURN(status);
+			if ( status == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND ) continue;
+			if ( status != SPARK_STATUS_BUSY ) SPARK_RETURN(status);
 		}
 		SparkKvLedgerRequest(ledger,&victim);
-		if ( SparkMonotonicNs() >= deadline )
-			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+		if ( SparkMonotonicNs() >= deadline ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		(void)nanosleep(&pause,0);
 	}
 }

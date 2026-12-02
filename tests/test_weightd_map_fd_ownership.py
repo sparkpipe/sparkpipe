@@ -125,7 +125,7 @@ static int test_close(int fd)
     assert(fd==fds[i] && closes[i]++==0);
     return close(fd);
 }
-cudaError_t cudaGetDevice(int *device) { *device=0;return cudaSuccess; }
+SparkGpuError SparkGpuGetDevice(int *device) { *device=0;return SPARK_GPU_SUCCESS; }
 SparkStatus SparkDeviceInitialize(const SparkDeviceConfiguration *configuration) { (void)configuration;return SPARK_STATUS_OK; }
 SparkStatus SparkDeviceThreadInstance(SparkDeviceInstance *instance) { *instance=1u;return SPARK_STATUS_OK; }
 SparkStatus SparkWeightdClientSlotExportBatch(SparkWeightdClient *client,uint64_t arena_generation,uint32_t slot_offset,SparkWeightdSlotBatch *batch,uint64_t timeout_nanoseconds)
@@ -138,18 +138,18 @@ SparkStatus SparkWeightdClientLeaseSlotsBatch(SparkWeightdClient *client,uint64_
     (void)client;(void)arena_generation;(void)lease_identifier;(void)batch_offset;(void)batch;(void)timeout_nanoseconds;
     abort();
 }
-cudaError_t cudaEventCreateWithFlags(cudaEvent_t *event,unsigned flags)
+SparkGpuError SparkGpuEventCreateWithFlags(SparkGpuEvent *event,unsigned int flags)
 {
-    assert(flags==cudaEventDisableTiming && events<SPARK_WEIGHTD_LEASE_COUNT_MAX);
-    live_events[events]=1u;*event=(cudaEvent_t)(uintptr_t)(++events);
-    return cudaSuccess;
+    assert(flags==SPARK_GPU_EVENT_DISABLE_TIMING && events<SPARK_WEIGHTD_LEASE_COUNT_MAX);
+    live_events[events]=1u;*event=(SparkGpuEvent)(uintptr_t)(++events);
+    return SPARK_GPU_SUCCESS;
 }
-cudaError_t cudaEventDestroy(cudaEvent_t event)
+SparkGpuError SparkGpuEventDestroy(SparkGpuEvent event)
 {
     unsigned i=(unsigned)(uintptr_t)event-1u;
     assert(i<events && live_events[i]);
-    if (cleanup(5u)) return 1;
-    live_events[i]=0u;return cudaSuccess;
+    if (cleanup(5u)) return SPARK_GPU_ERROR_UNKNOWN;
+    live_events[i]=0u;return SPARK_GPU_SUCCESS;
 }
 SparkStatus SparkDeviceMemoryGranularity(uint32_t granularity,uint64_t *bytes)
 {

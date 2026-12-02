@@ -18,8 +18,7 @@
 extern "C" {
 #endif
 
-typedef struct SparkWeightdReceipt
-{
+typedef struct SparkWeightdReceipt {
 	uint64_t device;
 	uint64_t inode;
 	uint64_t size;
@@ -33,8 +32,7 @@ typedef struct SparkWeightdReceipt
 
 typedef SparkStatus (*SparkWeightdStreamSink)(void *context,const uint8_t *data,uint64_t offset,uint64_t bytes);
 
-typedef struct SparkWeightdStreamStats
-{
+typedef struct SparkWeightdStreamStats {
 	uint64_t bytes;
 	uint64_t elapsed_ns;
 	uint64_t wait_ns;

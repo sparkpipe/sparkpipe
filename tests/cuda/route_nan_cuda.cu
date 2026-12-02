@@ -6,9 +6,10 @@
 #include <vector>
 
 #include "runtime/launch.h"
-#include "inference/kernels/route.cuh"
-#include "inference/kernels/topk_group.cuh"
-#include "inference/kernels/topk_warp.cuh"
+#include "inference/kernels/route.h"
+#include "inference/kernels/topk_group.h"
+#include "inference/kernels/topk_warp.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_K 8u
 #define PROBE_PATTERNS 8u

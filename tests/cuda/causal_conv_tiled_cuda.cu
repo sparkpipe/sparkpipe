@@ -3,7 +3,8 @@
 #include <string.h>
 #include <vector>
 
-#include "inference/kernels/linear_attn.cuh"
+#include "inference/kernels/linear_attn.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define REQUIRE(condition) do { if ( !(condition) ) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #condition); exit(1); } } while ( 0 )
 #define CUDA(call) REQUIRE((call) == cudaSuccess)

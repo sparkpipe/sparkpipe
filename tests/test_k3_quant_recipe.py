@@ -39,8 +39,13 @@ def main():
     failures = 0
     for match in re.finditer(r"LmGemm(?:LaunchAsymmetricC|WeightOnlyLaunchModeC)\([^;]*?LM_FMT_MXFP4[^;]*?\);", text, re.S):
         call = match.group(0)
-        if not any(q in call for q in QUANTISED):
+        if not any(q in call for q in QUANTISED) and "is_w2 == 0u ? 1u : 0u" not in call:
             print(f"  FAIL non-expert GEMM uses LM_FMT_MXFP4: {call[:80]}")
+            failures += 1
+    dispatch_calls = [c for c in re.findall(r"K3ExpertGemmDispatch\([^;]*?\);", text, re.S) if "const K3LayerBuffers" not in c]
+    for call in dispatch_calls:
+        if not any(q in call for q in QUANTISED):
+            print(f"  FAIL non-expert GEMM calls K3ExpertGemmDispatch: {call[:80]}")
             failures += 1
     if "K3Quantise" in text:
         print("  FAIL an activation quantiser still exists in the layer; the "
@@ -52,6 +57,14 @@ def main():
         failures += 1
     w1_ind = re.findall(r"LmGemm(?:WeightOnlyLaunchModeC\(LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*K3_LAYER_STAGES,\s*1u|LaunchAsymmetricC\(LM_FMT_BF16,\s*LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*tk,\s*K3_LAYER_STAGES,\s*1u)", text)
     w2_pk = re.findall(r"LmGemm(?:WeightOnlyLaunchModeC\(LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*K3_LAYER_STAGES,\s*0u|LaunchAsymmetricC\(LM_FMT_BF16,\s*LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*tk,\s*K3_LAYER_STAGES,\s*0u)", text)
+    if not w1_ind and not w2_pk:
+        has_asym = bool(re.search(r"LmGemmLaunchAsymmetricC\(LM_FMT_BF16,\s*LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*b->expert_tile_k == 32u \? 32u : 128u,\s*K3_LAYER_STAGES,\s*is_w2 == 0u \? 1u : 0u", text))
+        has_wo = bool(re.search(r"LmGemmWeightOnlyLaunchModeC\(LM_FMT_MXFP4,\s*K3_LAYER_TILE_N,\s*K3_LAYER_STAGES,\s*is_w2 == 0u \? 1u : 0u", text))
+        w1_sites = [c for c in dispatch_calls if "expert_w1_weight" in c and "route_source_token" in c]
+        w2_sites = [c for c in dispatch_calls if "expert_w2_weight" in c]
+        if has_asym and has_wo and len(w1_sites) == 1 and len(w2_sites) == 1:
+            w1_ind = ["asym", "wo"]
+            w2_pk = ["asym", "wo"]
     expert_gemms = len(w1_ind) + len(w2_pk)
     if len(w1_ind) < 2 or len(w2_pk) < 2 or len(w1_ind) != len(w2_pk):
         print(f"  FAIL {len(w1_ind)} indirect w1 launches against {len(w2_pk)} packed "

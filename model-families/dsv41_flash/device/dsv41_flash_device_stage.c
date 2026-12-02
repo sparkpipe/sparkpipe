@@ -398,7 +398,10 @@ static SparkStatus D41EngramRows(D41State *s, const SparkDeviceFrame *f)
 				memcpy(scale + slot * DD_ENGRAM_SCALES, s->engram[w].scale + (uint64_t)ids[slot] * DD_ENGRAM_SCALES, DD_ENGRAM_SCALES);
 			}
 			else
+			{
 				status = SparkDeviceStageRefuse(&s->base.stage, SPARK_STATUS_INTERNAL_ERROR, "an engram hash left its module's table");
+				break;
+			}
 	}
 	return status;
 }
@@ -408,7 +411,8 @@ static SparkStatus D41Begin(void *raw, const SparkStageRunnerStep *step, void *q
 	D41State *s = (D41State *)raw;
 	SparkDeviceFrame *f = (SparkDeviceFrame *)raw_frame;
 	SparkStatus status = SparkDeviceStageBeginFrame(&s->base.stage, step, queue, f);
-	for ( uint32_t r = 0u; status == SPARK_STATUS_OK && r < f->t.rows; r++ ) s->host_last[r] = (f->t.host_positions[r] + 1u) / 2u - 1u;
+	for ( uint32_t r = 0u; status == SPARK_STATUS_OK && r < f->t.rows; r++ )
+		s->host_last[r] = f->t.host_positions[r] >= 1u ? (f->t.host_positions[r] + 1u) / 2u - 1u : SPARK_KV_SKIP;
 	if ( status == SPARK_STATUS_OK && f->t.token_ids.bytes == 0u )
 		status = SparkDeviceStageRefuse(&s->base.stage, SPARK_STATUS_INVALID_ARGUMENT, "the engram hash needs the step's token ids");
 	if ( status != SPARK_STATUS_OK ) return status;

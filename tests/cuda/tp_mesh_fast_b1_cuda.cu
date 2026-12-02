@@ -8,8 +8,9 @@
 
 #include "sparkpipe/spark_tp_mesh_kernels.h"
 #include "inference/runner/mesh_fast_kernels.h"
-#include "inference/kernels/hc.cuh"
-#include "inference/kernels/norm.cuh"
+#include "inference/kernels/hc.h"
+#include "inference/kernels/norm.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 static uint32_t g_checks = 0u;
 static uint32_t g_failures = 0u;

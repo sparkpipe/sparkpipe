@@ -14,9 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LINK_SITE = re.compile(r"(^|[^A-Za-z_.])ln\s+(-[A-Za-z]*s[A-Za-z]*\b|--symbolic)|os\.symlink\(|\.symlink_to\(|(^|[^A-Za-z_.])symlink(at)?\(")
 UNSCANNED = ("tests/", "qualification/", "docs/", "references/", "experiments/")
-ALLOWED = {
-    "tools/install_cuda13_compile_only_debian13.sh": "points the system /usr/local/cuda at the installed CUDA 13.3 toolkit",
-}
+ALLOWED = {}
 
 
 def tracked():

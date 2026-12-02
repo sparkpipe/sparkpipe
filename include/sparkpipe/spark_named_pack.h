@@ -16,8 +16,7 @@ extern "C" {
 #define SPARK_NAMED_PACK_MAX_KIND_BYTES 32u
 #define SPARK_NAMED_PACK_MAX_SHAPE 4u
 
-typedef struct SparkNamedPackEntry
-{
+typedef struct SparkNamedPackEntry {
 	char name[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	char kind[SPARK_NAMED_PACK_MAX_KIND_BYTES];
 	uint64_t payload_offset;
@@ -26,8 +25,7 @@ typedef struct SparkNamedPackEntry
 	uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE];
 } SparkNamedPackEntry;
 
-typedef struct SparkNamedPack
-{
+typedef struct SparkNamedPack {
 	uint64_t file_bytes;
 	uint64_t payload_base;
 	uint32_t magic;

@@ -64,7 +64,7 @@ static long SparkK3ProbeWritePack(const char *path)
 		char entry[192];
 		snprintf(entry, sizeof(entry),
 			"%s\"model.layers.0.%s\":{\"offset\":%u,\"bytes\":8,"
-			"\"kind\":\"bf16\",\"shape\":[1,1]}",
+			"\"kind\":\"bf16\",\"shape\":[32,32]}",
 			index != 0u ? "," : "", k3_layer0_tensors[index],
 			(uint32_t)(index * 8u));
 		strcat(tensors, entry);
@@ -167,17 +167,24 @@ int main(void)
 	failures += expect(SparkK3ProbeInitialize(init, model, pack_path, &settings, &runner) ==
 		SPARK_STATUS_CAPACITY_EXCEEDED && runner.private_state == 0,
 		"a rank state plan over the budget is refused before any allocation");
-	settings.budget = UINT64_C(34359738368);
-	failures += expect(SparkK3ProbeInitialize(init, model, pack_path, &settings, &runner) ==
-		SPARK_STATUS_INVALID_ARGUMENT,
-		"a configuration that names no weightd socket fails closed (no direct load)");
-	if ( runner.private_state != 0 )
-		failures += expect(0, "runner state leaked on failure");
-	settings.socket = "/tmp/k3attach-probe-absent.sock";
-	settings.digest = digest;
-	failures += expect(SparkK3ProbeInitialize(init, model, pack_path, &settings, &runner) ==
-		SPARK_STATUS_IO_ERROR,
-		"configured weightd with dead socket fails closed (no direct load)");
+	if ( access("/dev/nvidiactl", F_OK) == 0 )
+	{
+		settings.budget = UINT64_C(34359738368);
+		failures += expect(SparkK3ProbeInitialize(init, model, pack_path, &settings, &runner) ==
+			SPARK_STATUS_INVALID_ARGUMENT,
+			"a configuration that names no weightd socket fails closed (no direct load)");
+		if ( runner.private_state != 0 )
+			failures += expect(0, "runner state leaked on failure");
+		settings.socket = "/tmp/k3attach-probe-absent.sock";
+		settings.digest = digest;
+		failures += expect(SparkK3ProbeInitialize(init, model, pack_path, &settings, &runner) ==
+			SPARK_STATUS_IO_ERROR,
+			"configured weightd with dead socket fails closed (no direct load)");
+	}
+	else
+	{
+		printf("SKIP: weightd-attach GPU cases (no /dev/nvidiactl on this host)\n");
+	}
 	dlclose(adapter);
 	remove(pack_path);
 	printf("test_k3_attach_contract: %d failures\n", failures);

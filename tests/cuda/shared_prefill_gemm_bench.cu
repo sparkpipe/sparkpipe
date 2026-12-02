@@ -5,12 +5,13 @@
 #include <string.h>
 #include <vector>
 
-#include "runtime/gemm.cuh"
-#include "inference/kernels/attn_shard_prefill.cuh"
+#include "runtime/gemm.h"
+#include "inference/kernels/attn_shard_prefill.h"
 #include "model-families/k3/source/k3_fast.h"
 #include "tests/cuda/k3_test_bridge.cuh"
 #include "inference/kernels/mma.cuh"
 #include "inference/kernels/vec.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define BENCH_WARMUP 5u
 #define BENCH_ITERS 20u

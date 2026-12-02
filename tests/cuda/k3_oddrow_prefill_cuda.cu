@@ -9,6 +9,7 @@
 #include "model-families/k3/source/k3_stage.h"
 #include "tests/cuda/k3_test_bridge.cuh"
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define ODD_TP 16u
 #define ODD_HEADS (K3_KDA_HEADS / ODD_TP)

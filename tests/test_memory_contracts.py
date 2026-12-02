@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 import pathlib
 import re
 import sys
@@ -15,7 +16,7 @@ from glm52_model_contract import (
 )
 
 SOURCE_SUFFIXES = {".c", ".cu", ".h", ".py"}
-SKIP_PARTS = {".git", "__pycache__", "build", "docs", "tests", "third_party"}
+SKIP_PARTS = {".git", ".claude", ".agents", ".lane_cache", "__pycache__", "build", "docs", "tests", "third_party"}
 CALL_NAME = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 MEMORY_CALL = re.compile(
     r"alloc|malloc|calloc|realloc|memcpy|memset|copy|zero", re.I)
@@ -127,11 +128,14 @@ def glm_model_literal_scope(relative_path):
 
 
 def source_paths():
-    for path in sorted(ROOT.rglob("*")):
-        if path.suffix not in SOURCE_SUFFIXES:
-            continue
-        if any(part in SKIP_PARTS for part in path.parts):
-            continue
+    paths = []
+    for root, dirs, files in os.walk(ROOT):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_PARTS)
+        for name in sorted(files):
+            path = pathlib.Path(root) / name
+            if path.suffix in SOURCE_SUFFIXES:
+                paths.append(path)
+    for path in sorted(paths):
         yield path
 
 

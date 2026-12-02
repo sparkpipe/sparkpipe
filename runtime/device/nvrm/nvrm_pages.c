@@ -34,12 +34,10 @@ static uint32_t PagesLine(const char *line, uint32_t order, uint64_t *blocks)
 	if ( zone == 0 || sscanf(zone,"zone %31s%n",name,&used) != 1 || strcmp(name,PAGES_ZONE) != 0 )
 		return(0u);
 	zone += used;
-	while ( index < PAGES_ORDERS_MAX )
-	{
+	while ( index < PAGES_ORDERS_MAX ) {
 		char *end = 0;
 		const unsigned long long count = strtoull(zone,&end,10);
-		if ( end == zone )
-			break;
+		if ( end == zone ) break;
 		if ( index >= order )
 			*blocks += (uint64_t)count << (index - order);
 		zone = end;
@@ -56,13 +54,11 @@ uint32_t SparkNvrmFreeHugeBlocks(const char *buddyinfo, uint64_t page_bytes, uin
 	*blocks = 0u;
 	if ( buddyinfo == 0 || page_bytes == 0u || huge_bytes == 0u || order >= PAGES_ORDERS_MAX || (page_bytes << order) != huge_bytes )
 		return(0u);
-	while ( line != 0 && *line != '\0' )
-	{
+	while ( line != 0 && *line != '\0' ) {
 		const char *next = strchr(line,'\n');
 		char copy[512];
 		const size_t length = next != 0 ? (size_t)(next - line) : strlen(line);
-		if ( length < sizeof(copy) )
-		{
+		if ( length < sizeof(copy) ) {
 			memcpy(copy,line,length);
 			copy[length] = '\0';
 			zones += PagesLine(copy,order,blocks);
@@ -78,13 +74,10 @@ static int PagesRead(const char *path, char *text, size_t capacity)
 {
 	const int fd = open(path,O_RDONLY | O_CLOEXEC);
 	size_t done = 0u;
-	if ( fd < 0 )
-		return(0);
-	while ( done + 1u < capacity )
-	{
+	if ( fd < 0 ) return(0);
+	while ( done + 1u < capacity ) {
 		const ssize_t got = read(fd,text + done,capacity - 1u - done);
-		if ( got <= 0 )
-			break;
+		if ( got <= 0 ) break;
 		done += (size_t)got;
 	}
 	(void)close(fd);
@@ -94,8 +87,7 @@ static int PagesRead(const char *path, char *text, size_t capacity)
 
 static uint64_t PagesReserve(const char *path, char *text)
 {
-	if ( !PagesRead(path,text,PAGES_TEXT_BYTES) )
-		return(0u);
+	if ( !PagesRead(path,text,PAGES_TEXT_BYTES) ) return(0u);
 	return((strtoull(text,0,10) * 1024u + SPARK_NVRM_HUGE_PAGE_BYTES - 1u) / SPARK_NVRM_HUGE_PAGE_BYTES);
 }
 
@@ -107,11 +99,9 @@ uint64_t SparkNvrmHugePagesPull(uint64_t blocks)
 	volatile uint8_t *base;
 	uint8_t *raw;
 	uint64_t index;
-	if ( blocks == 0u )
-		return(0u);
+	if ( blocks == 0u ) return(0u);
 	raw = (uint8_t *)mmap(0,bytes,PROT_READ | PROT_WRITE,MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,-1,0);
-	if ( raw == MAP_FAILED )
-		return(0u);
+	if ( raw == MAP_FAILED ) return(0u);
 	base = (volatile uint8_t *)(((uintptr_t)raw + huge - 1u) & ~(uintptr_t)(huge - 1u));
 	if ( madvise((void *)(uintptr_t)base,(size_t)(blocks * huge),MADV_HUGEPAGE) != 0 )
 		blocks = 0u;
@@ -138,23 +128,18 @@ SparkStatus SparkNvrmHugePagesWait(const SparkNvrmHugeSource *source, uint64_t b
 	uint32_t pulled = 0u;
 	if ( text == 0 )
 		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",owner,0,"out of host memory to read the free page lists"));
-	for (;;)
-	{
-		if ( page == 0u || !PagesRead(source->buddyinfo,text,PAGES_TEXT_BYTES) || SparkNvrmFreeHugeBlocks(text,page,SPARK_NVRM_HUGE_PAGE_BYTES,&blocks) == 0u )
-		{
+	for (;;) {
+		if ( page == 0u || !PagesRead(source->buddyinfo,text,PAGES_TEXT_BYTES) || SparkNvrmFreeHugeBlocks(text,page,SPARK_NVRM_HUGE_PAGE_BYTES,&blocks) == 0u ) {
 			free(text);
 			return(SPARK_STATUS_OK);
 		}
 		reserve = PagesReserve(source->min_free_kbytes,text);
-		if ( blocks >= needed + reserve )
-		{
+		if ( blocks >= needed + reserve ) {
 			free(text);
 			return(SPARK_STATUS_OK);
 		}
-		if ( SparkMonotonicNs() - start >= source->wait_ns )
-			break;
-		if ( source->pull != 0u && pulled == 0u )
-		{
+		if ( SparkMonotonicNs() - start >= source->wait_ns ) break;
+		if ( source->pull != 0u && pulled == 0u ) {
 			(void)SparkNvrmHugePagesPull(needed + reserve);
 			pulled = 1u;
 			continue;

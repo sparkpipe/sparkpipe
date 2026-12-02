@@ -1,4 +1,4 @@
-#include "inference/kernels/skinny.cuh"
+#include "inference/kernels/skinny.h"
 #include "inference/kernels/weight_codec.h"
 
 #include <stdio.h>
@@ -9,6 +9,7 @@
 
 #include "tests/cuda/verify_frames_common.cuh"
 #include "inference/kernels/dtype.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define EG_TOP_K_MAX 10u
 #define EG_MAX_ROWS 512u

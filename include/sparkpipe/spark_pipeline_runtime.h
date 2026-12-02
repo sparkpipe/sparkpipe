@@ -25,8 +25,7 @@ extern "C" {
 	 SPARK_PIPELINE_RUNTIME_RANK_FLAG_FINAL_STAGE | \
 	 SPARK_PIPELINE_RUNTIME_RANK_FLAG_PARALLEL_FANOUT)
 
-typedef struct SparkPipelineRuntimeLinearNode
-{
+typedef struct SparkPipelineRuntimeLinearNode {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t rank_index;
@@ -40,8 +39,7 @@ typedef struct SparkPipelineRuntimeLinearNode
 	const char *next_host_name;
 } SparkPipelineRuntimeLinearNode;
 
-typedef struct SparkPipelineRuntimeFanoutNode
-{
+typedef struct SparkPipelineRuntimeFanoutNode {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t rank_index;
@@ -51,8 +49,7 @@ typedef struct SparkPipelineRuntimeFanoutNode
 	const char *host_name;
 } SparkPipelineRuntimeFanoutNode;
 
-typedef struct SparkPipelineRuntimeRankPlan
-{
+typedef struct SparkPipelineRuntimeRankPlan {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	uint32_t rank_index;
@@ -95,42 +92,23 @@ typedef struct SparkPipelineRuntimeRankPlan
 #define SPARK_PIPELINE_RUNTIME_FANOUT_NODE_BYTES \
 	((uint32_t)sizeof(SparkPipelineRuntimeFanoutNode))
 
-SparkStatus SparkPipelineRuntimeBuildLinearRankPlan(
-	const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkPipelineRuntimeLinearNode *node,
-	uint32_t max_active_sequence_count,
-	uint32_t max_input_row_count,
-	uint32_t transport_capability_flags,
-	uint32_t transport_control_port_base,
-	const char *transport_module_id,
-	SparkPipelineRuntimeRankPlan *rank_plan);
-SparkStatus SparkPipelineRuntimeBuildFanoutRankPlan(
-	const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkPipelineRuntimeFanoutNode *node,
-	uint32_t max_active_sequence_count,
-	uint32_t max_input_row_count,
-	uint32_t transport_control_port_base,
-	SparkPipelineRuntimeRankPlan *rank_plan);
-SparkStatus SparkPipelineRuntimeBuildHybridRankPlan(
-	const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkPipelineRuntimeLinearNode *node,
-	uint32_t max_active_sequence_count,
-	uint32_t max_input_row_count,
-	uint32_t transport_capability_flags,
-	uint32_t transport_control_port_base,
-	const char *transport_module_id,
-	SparkPipelineRuntimeRankPlan *rank_plan);
-SparkStatus SparkPipelineRuntimeValidateRankPlan(
-	const SparkModelServingAdapterDescriptor *descriptor,
+SparkStatus SparkPipelineRuntimeBuildLinearRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
+	const SparkPipelineRuntimeLinearNode *node, uint32_t max_active_sequence_count,
+	uint32_t max_input_row_count, uint32_t transport_capability_flags,
+	uint32_t transport_control_port_base, const char *transport_module_id, SparkPipelineRuntimeRankPlan *rank_plan);
+SparkStatus SparkPipelineRuntimeBuildFanoutRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
+	const SparkPipelineRuntimeFanoutNode *node, uint32_t max_active_sequence_count,
+	uint32_t max_input_row_count, uint32_t transport_control_port_base, SparkPipelineRuntimeRankPlan *rank_plan);
+SparkStatus SparkPipelineRuntimeBuildHybridRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
+	const SparkPipelineRuntimeLinearNode *node, uint32_t max_active_sequence_count,
+	uint32_t max_input_row_count, uint32_t transport_capability_flags,
+	uint32_t transport_control_port_base, const char *transport_module_id, SparkPipelineRuntimeRankPlan *rank_plan);
+SparkStatus SparkPipelineRuntimeValidateRankPlan(const SparkModelServingAdapterDescriptor *descriptor,
 	const SparkPipelineRuntimeRankPlan *rank_plan);
-SparkStatus SparkPipelineRuntimeBuildInputEndpoint(
-	const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkPipelineRuntimeRankPlan *rank_plan,
-	SparkHiddenTransportEndpoint *endpoint);
-SparkStatus SparkPipelineRuntimeBuildOutputEndpoint(
-	const SparkModelServingAdapterDescriptor *descriptor,
-	const SparkPipelineRuntimeRankPlan *rank_plan,
-	SparkHiddenTransportEndpoint *endpoint);
+SparkStatus SparkPipelineRuntimeBuildInputEndpoint(const SparkModelServingAdapterDescriptor *descriptor,
+	const SparkPipelineRuntimeRankPlan *rank_plan, SparkHiddenTransportEndpoint *endpoint);
+SparkStatus SparkPipelineRuntimeBuildOutputEndpoint(const SparkModelServingAdapterDescriptor *descriptor,
+	const SparkPipelineRuntimeRankPlan *rank_plan, SparkHiddenTransportEndpoint *endpoint);
 
 #ifdef __cplusplus
 }

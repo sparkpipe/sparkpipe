@@ -9,11 +9,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
-sys.path.insert(0, str(ROOT / "skl2" / "compiler" / "skl2c"))
 
 import skl2_ast_c99
-from skl2_frontend import load_unit
-from skl2_lower import lower_unit
 
 
 def f32_to_bf16_u16(x):
@@ -103,8 +100,7 @@ def assert_close(name, got, exp, atol=2e-2, rtol=2e-2):
 def test_all_shipped_kernels_emit_c99():
     total = 0
     for path in sorted(glob.glob(str(ROOT / "skl2" / "kernels" / "*.skl2"))):
-        unit = load_unit([path], [str(ROOT / "skl2")])
-        prog = lower_unit(unit, allow_unused_lib=True)
+        prog = skl2_ast_c99.dump_ir([path])
         for k in prog["kernels"]:
             c_src = skl2_ast_c99.KernelC99Emitter(k, prog["consts"]).emit()
             assert f"void skl2_exec_{k['name']}(" in c_src
@@ -114,8 +110,7 @@ def test_all_shipped_kernels_emit_c99():
 
 
 def test_mutation_detection():
-    unit = load_unit([str(ROOT / "skl2" / "kernels" / "norm_rope.skl2")], [str(ROOT / "skl2")])
-    prog = lower_unit(unit, only_set={"bf16_rmsnorm_pdl_bf16x8"}, allow_unused_lib=True)
+    prog = skl2_ast_c99.dump_ir([str(ROOT / "skl2" / "kernels" / "norm_rope.skl2")], only_names=["bf16_rmsnorm_pdl_bf16x8"])
     k = prog["kernels"][0]
 
     def flip_rsqrt(node):
@@ -156,6 +151,65 @@ def test_mutation_detection():
         caught = True
     assert caught, "mutation detector failed to catch 2x rsqrt bug in bf16_rmsnorm_pdl_bf16x8"
     print("  PASS mutation detection caught injected bug in lowered skl2 AST")
+
+
+def test_c99_shared_offsets_and_cluster_lds32():
+    import os
+    import subprocess
+    import tempfile
+
+    src = """@cluster(4, 1, 1)
+kernel[32, 32] c99_cluster_shared_check(global u32* out_bases, global u32* out_ring) {
+    shared u8 su8[3];
+    shared u16 su16[2];
+    shared u32x8 su32x8[1];
+    shared u32 s_ring[32];
+    reg u32 tid = tid_x();
+    reg u32 rk = ctaid_x();
+    sts32(s_ring, tid, (rk + 1) * 100 + tid);
+    barrier();
+    cluster_sync();
+    reg u32 nb = cluster_lds32(s_ring, (rk + 1) & 3, tid);
+    cluster_sync();
+    stg32(ptr_add(out_ring, rk * 32 + tid, 4), nb);
+    if (rk == 0 && tid == 0) {
+        stg32(ptr_add(out_bases, 0, 4), smem_base(su8));
+        stg32(ptr_add(out_bases, 1, 4), smem_base(su16));
+        stg32(ptr_add(out_bases, 2, 4), smem_base(su32x8));
+        stg32(ptr_add(out_bases, 3, 4), smem_base(s_ring));
+    }
+}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        p = pathlib.Path(tmp) / "c99_cl.skl2"
+        cubin = pathlib.Path(tmp) / "c99_cl.cubin"
+        p.write_text(src, encoding="utf-8")
+        res = subprocess.run(
+            [str(skl2_ast_c99.ensure_skl2c()), "--arch", "sm_121a", str(p), "-o", str(cubin), "--stats"],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )
+        assert res.returncode == 0, res.stderr
+        assert "smem=1216 " in res.stdout or "smem=1216\n" in res.stdout, res.stdout
+        blob = cubin.read_bytes()
+        e_shoff = struct.unpack_from("<Q", blob, 40)[0]
+        e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", blob, 58)
+        shdrs = [struct.unpack_from("<IIQQQQIIQQ", blob, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+        str_off = shdrs[e_shstrndx][4]
+        text_sh = [sh for sh in shdrs if blob[str_off + sh[0]:blob.index(b"\x00", str_off + sh[0])] == b".text.c99_cluster_shared_check"][0]
+        insns = [struct.unpack_from("<QQ", blob, text_sh[4] + off) for off in range(0, text_sh[5], 16)]
+        mov_imms = [(lo >> 32) & 0xFFFFFFFF for lo, _ in insns if (lo & 0xFFF) == 0x802]
+        exp_bases = [0x400, 0x40C, 0x420, 0x440]
+        for off_v in exp_bases:
+            assert off_v in mov_imms, f"native skl2c cubin missing smem_base immediate {off_v:#x} in {mov_imms}"
+        rel = os.path.relpath(str(p), str(ROOT))
+        _, fns, _ = skl2_ast_c99.compile_and_load([(rel, ["c99_cluster_shared_check"])])
+        bases_b, bases_p = make_u32_buf([0] * 4)
+        ring_b, ring_p = make_u32_buf([0] * (4 * 32))
+        fns["c99_cluster_shared_check"](4, 1, 1, 0, bases_p, ring_p)
+        assert list(bases_b) == exp_bases, f"C99 smem_base mismatch: got {list(bases_b)} vs codegen {exp_bases}"
+        exp_ring = [(((rk + 1) & 3) + 1) * 100 + t for rk in range(4) for t in range(32)]
+        assert list(ring_b) == exp_ring, f"C99 cluster_lds32 mismatch: got {list(ring_b)[:8]} vs {exp_ring[:8]}"
+    print("  PASS SP-COMP-06 C99 shared array offsets match codegen and multi-rank cluster_lds32 verified")
 
 
 def main():
@@ -554,6 +608,7 @@ def main():
     checked += 2
 
     test_mutation_detection()
+    test_c99_shared_offsets_and_cluster_lds32()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 

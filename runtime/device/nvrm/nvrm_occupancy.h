@@ -13,8 +13,7 @@ extern "C" {
 #define SPARK_NVRM_OCCUPANCY_SHARED_UNIT 128u
 #define SPARK_NVRM_WARP_THREADS 32u
 
-typedef struct SparkNvrmOccupancyLimits
-{
+typedef struct SparkNvrmOccupancyLimits {
 	uint32_t warps_per_sm;
 	uint32_t registers_per_sm;
 	uint32_t blocks_per_sm;

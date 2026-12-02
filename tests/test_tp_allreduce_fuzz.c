@@ -9,6 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <cuda_runtime_api.h>
 #include "sparkpipe/spark_tp_device_collective.h"
 #include "sparkpipe/spark_weightd.h"
 #include "sparkpipe/spark_gpu.h"

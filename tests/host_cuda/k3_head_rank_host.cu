@@ -17,12 +17,13 @@ float lm_quant_shared[LM_HOST_SHARED_BYTES / sizeof(float)];
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
 
-#include "runtime/gemm.cuh"
+#include "runtime/gemm.h"
 std::vector<LmRecordedGemm> lm_recorded_gemms;
 
 #define __CUDACC__ 1
-#include "inference/kernels/kv.cuh"
-#include "inference/kernels/kv_shard.cuh"
+#include "inference/kernels/kv.h"
+#include "inference/kernels/kv_shard.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 #undef __CUDACC__
 
 struct LmHostRecorderFormat

@@ -24,8 +24,7 @@
 #define BANK0_WORD_LAST 223u
 #define BANK0_LAST_VALUE 0xfffdc0u
 
-typedef struct QmdBuilder
-{
+typedef struct QmdBuilder {
 	SparkNvrmQmd *qmd;
 	const char *refused;
 } QmdBuilder;
@@ -38,8 +37,7 @@ static inline uint64_t QmdMask(uint32_t width)
 static inline void QmdStore(SparkNvrmQmd *qmd, uint32_t high, uint32_t low, uint64_t value)
 {
 	const uint32_t first = low >> 5u,last = high >> 5u,shift = low & 31u,width = high - low + 1u;
-	if ( first == last )
-	{
+	if ( first == last ) {
 		const uint32_t mask = (width == 32u ? UINT32_MAX : ((1u << width) - 1u)) << shift;
 		qmd->word[first] = (qmd->word[first] & ~mask) | (((uint32_t)value << shift) & mask);
 		return;
@@ -51,14 +49,12 @@ static inline void QmdStore(SparkNvrmQmd *qmd, uint32_t high, uint32_t low, uint
 		uint64_t rest = value >> low_bits;
 		uint32_t word = first + 1u;
 		qmd->word[first] = (qmd->word[first] & ~low_mask) | ((uint32_t)value << shift);
-		while ( remaining >= 32u )
-		{
+		while ( remaining >= 32u ) {
 			qmd->word[word++] = (uint32_t)rest;
 			rest >>= 32u;
 			remaining -= 32u;
 		}
-		if ( remaining != 0u )
-		{
+		if ( remaining != 0u ) {
 			const uint32_t high_mask = (1u << remaining) - 1u;
 			qmd->word[word] = (qmd->word[word] & ~high_mask) | ((uint32_t)rest & high_mask);
 		}
@@ -67,10 +63,8 @@ static inline void QmdStore(SparkNvrmQmd *qmd, uint32_t high, uint32_t low, uint
 
 static inline void QmdPut(QmdBuilder *builder, uint32_t high, uint32_t low, uint64_t value, const char *field)
 {
-	if ( builder->refused != 0 )
-		return;
-	if ( high < low || high >= QMD_BITS || high - low >= 64u || (value & ~QmdMask(high - low + 1u)) != 0u )
-	{
+	if ( builder->refused != 0 ) return;
+	if ( high < low || high >= QMD_BITS || high - low >= 64u || (value & ~QmdMask(high - low + 1u)) != 0u ) {
 		builder->refused = field;
 		return;
 	}
@@ -80,14 +74,12 @@ static inline void QmdPut(QmdBuilder *builder, uint32_t high, uint32_t low, uint
 SparkStatus SparkNvrmQmdWrite(SparkNvrmQmd *qmd, uint32_t high, uint32_t low, uint64_t value, const char *owner)
 {
 	QmdBuilder builder = {qmd,0};
-	if ( qmd == 0 )
-	{
+	if ( qmd == 0 ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,"needs a launch descriptor");
 		SPARK_FAIL(status);
 	}
 	QmdPut(&builder,high,low,value,"field");
-	if ( builder.refused != 0 )
-	{
+	if ( builder.refused != 0 ) {
 		char text[96];
 		snprintf(text,sizeof(text),"%#llx does not fit launch descriptor bits %u:%u",(unsigned long long)value,high,low);
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,text);
@@ -100,8 +92,7 @@ uint64_t SparkNvrmQmdRead(const SparkNvrmQmd *qmd, uint32_t high, uint32_t low)
 {
 	uint32_t first,last,shift,width;
 	uint64_t value;
-	if ( qmd == 0 || high < low || high >= QMD_BITS || high - low >= 64u )
-		return(0u);
+	if ( qmd == 0 || high < low || high >= QMD_BITS || high - low >= 64u ) return(0u);
 	first = low >> 5u;
 	last = high >> 5u;
 	shift = low & 31u;
@@ -111,8 +102,7 @@ uint64_t SparkNvrmQmdRead(const SparkNvrmQmd *qmd, uint32_t high, uint32_t low)
 	value = qmd->word[first] >> shift;
 	{
 		uint32_t taken = 32u - shift,word = first + 1u;
-		while ( word < last )
-		{
+		while ( word < last ) {
 			value |= (uint64_t)qmd->word[word++] << taken;
 			taken += 32u;
 		}
@@ -126,8 +116,7 @@ static uint32_t QmdSharedConfig(uint32_t shared_bytes)
 	static const uint32_t choices[] = {32u, 64u, SPARK_NVRM_SHARED_CONFIG_KIB_MAX};
 	uint32_t index;
 	for (index = 0u; index < sizeof(choices) / sizeof(choices[0]); index++)
-		if ( choices[index] * 1024u >= shared_bytes )
-			return(choices[index] * 1024u / 4096u + 1u);
+		if ( choices[index] * 1024u >= shared_bytes ) return(choices[index] * 1024u / 4096u + 1u);
 	return(0u);
 }
 
@@ -165,11 +154,9 @@ static void QmdBanks(QmdBuilder *builder, const SparkNvrmLaunchShape *shape)
 {
 	uint32_t index;
 	QMD_PUT(builder,NVCEC0_QMDV05_00_CONSTANT_BUFFER_INVALIDATE(0),NVCEC0_QMDV05_00_CONSTANT_BUFFER_INVALIDATE_TRUE);
-	for (index = 0u; index < SPARK_NVRM_CUBIN_BANKS; index++)
-	{
+	for (index = 0u; index < SPARK_NVRM_CUBIN_BANKS; index++) {
 		const uint64_t shifted = shape->bank_address[index] >> 6;
-		if ( (shape->bank_mask >> index & 1u) == 0u )
-			continue;
+		if ( (shape->bank_mask >> index & 1u) == 0u ) continue;
 		QMD_PUT(builder,NVCEC0_QMDV05_00_CONSTANT_BUFFER_ADDR_LOWER_SHIFTED6(index),shifted & 0xffffffffu);
 		QMD_PUT(builder,NVCEC0_QMDV05_00_CONSTANT_BUFFER_ADDR_UPPER_SHIFTED6(index),shifted >> 32);
 		QMD_PUT(builder,NVCEC0_QMDV05_00_CONSTANT_BUFFER_SIZE_SHIFTED4(index),((uint64_t)shape->bank_bytes[index] + 15u) >> 4);
@@ -213,8 +200,7 @@ static void QmdShape(QmdBuilder *builder, const SparkNvrmLaunchShape *shape)
 
 static void QmdRelease(QmdBuilder *builder, const SparkNvrmLaunchShape *shape)
 {
-	if ( shape->release_address == 0u )
-		return;
+	if ( shape->release_address == 0u ) return;
 	QMD_PUT(builder,NVCEC0_QMDV05_00_RELEASE_SEMAPHORE0_ADDR_LOWER,shape->release_address & 0xffffffffu);
 	QMD_PUT(builder,NVCEC0_QMDV05_00_RELEASE_SEMAPHORE0_ADDR_UPPER,shape->release_address >> 32);
 	QMD_PUT(builder,NVCEC0_QMDV05_00_RELEASE_SEMAPHORE0_PAYLOAD_LOWER,shape->release_payload & 0xffffffffu);
@@ -228,8 +214,7 @@ static void QmdRelease(QmdBuilder *builder, const SparkNvrmLaunchShape *shape)
 
 static void QmdCluster(QmdBuilder *builder, const SparkNvrmLaunchShape *shape)
 {
-	if ( shape->cluster[0] == 0u )
-		return;
+	if ( shape->cluster[0] == 0u ) return;
 	QMD_PUT(builder,NVCEC0_QMDV05_00_QMD_TYPE,NVCEC0_QMDV05_00_QMD_TYPE_GRID_GPC_CGA);
 	QMD_PUT(builder,NVCEC0_QMDV05_00_GPC_CGA_WIDTH,shape->cluster[0]);
 	QMD_PUT(builder,NVCEC0_QMDV05_00_GPC_CGA_HEIGHT,shape->cluster[1]);
@@ -238,20 +223,17 @@ static void QmdCluster(QmdBuilder *builder, const SparkNvrmLaunchShape *shape)
 
 static void QmdLatch(QmdBuilder *builder, const SparkNvrmLaunchShape *shape)
 {
-	if ( shape->latch_arrive != 0u )
-	{
+	if ( shape->latch_arrive != 0u ) {
 		QMD_PUT(builder,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_VALID,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_VALID_TRUE);
 		QMD_PUT(builder,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_ID,shape->latch_arrive);
 	}
-	if ( shape->next_qmd_address != 0u )
-	{
+	if ( shape->next_qmd_address != 0u ) {
 		QMD_PUT(builder,NVCEC0_QMDV05_00_DEPENDENT_QMD0_ENABLE,NVCEC0_QMDV05_00_DEPENDENT_QMD0_ENABLE_TRUE);
 		QMD_PUT(builder,NVCEC0_QMDV05_00_DEPENDENT_QMD0_ACTION,NVCEC0_QMDV05_00_DEPENDENT_QMD0_ACTION_QMD_SCHEDULE);
 		QMD_PUT(builder,NVCEC0_QMDV05_00_DEPENDENT_QMD0_PREFETCH,NVCEC0_QMDV05_00_DEPENDENT_QMD0_PREFETCH_TRUE);
 		QMD_PUT(builder,NVCEC0_QMDV05_00_DEPENDENT_QMD0_POINTER,shape->next_qmd_address >> 8);
 	}
-	if ( shape->latch_wait == 0u )
-		return;
+	if ( shape->latch_wait == 0u ) return;
 	QMD_PUT(builder,NVCEC0_QMDV05_00_WAIT_ON_LATCH_VALID,NVCEC0_QMDV05_00_WAIT_ON_LATCH_VALID_TRUE);
 	QMD_PUT(builder,NVCEC0_QMDV05_00_WAIT_ON_LATCH_ID,shape->latch_wait);
 	QMD_PUT(builder,NVCEC0_QMDV05_00_HOLD_MEMBAR_UNTIL_LATCH_ACQUIRE,NVCEC0_QMDV05_00_HOLD_MEMBAR_UNTIL_LATCH_ACQUIRE_TRUE);
@@ -263,14 +245,12 @@ SparkStatus SparkNvrmQmdBuild(const SparkNvrmLaunchShape *shape, SparkNvrmQmd *q
 {
 	QmdBuilder builder = {qmd,0};
 	const char *problem;
-	if ( shape == 0 || qmd == 0 )
-	{
+	if ( shape == 0 || qmd == 0 ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,"needs a launch shape and a descriptor");
 		SPARK_FAIL(status);
 	}
 	problem = QmdShapeProblem(shape);
-	if ( problem != 0 )
-	{
+	if ( problem != 0 ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,problem);
 		SPARK_FAIL(status);
 	}
@@ -293,8 +273,7 @@ SparkStatus SparkNvrmQmdBuild(const SparkNvrmLaunchShape *shape, SparkNvrmQmd *q
 	QmdRelease(&builder,shape);
 	QmdCluster(&builder,shape);
 	QmdLatch(&builder,shape);
-	if ( builder.refused != 0 )
-	{
+	if ( builder.refused != 0 ) {
 		char text[128];
 		snprintf(text,sizeof(text),"the launch value for %s does not fit its field",builder.refused + strlen("NVCEC0_QMDV05_00_"));
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,text);
@@ -327,14 +306,12 @@ SparkStatus SparkNvrmQmdStamp(const SparkNvrmQmd *template_qmd, const SparkNvrmL
 	const char *problem;
 	uint64_t shifted;
 	uint32_t clustered;
-	if ( template_qmd == 0 || shape == 0 || qmd == 0 )
-	{
+	if ( template_qmd == 0 || shape == 0 || qmd == 0 ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,"needs a launch shape and a descriptor");
 		SPARK_FAIL(status);
 	}
 	problem = QmdStampProblem(shape);
-	if ( problem != 0 )
-	{
+	if ( problem != 0 ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,problem);
 		SPARK_FAIL(status);
 	}
@@ -346,8 +323,7 @@ SparkStatus SparkNvrmQmdStamp(const SparkNvrmQmd *template_qmd, const SparkNvrmL
 	shifted = shape->bank_address[0] >> 6;
 	QMD_PUT(&builder,NVCEC0_QMDV05_00_CONSTANT_BUFFER_ADDR_LOWER_SHIFTED6(0),shifted & 0xffffffffu);
 	QMD_PUT(&builder,NVCEC0_QMDV05_00_CONSTANT_BUFFER_ADDR_UPPER_SHIFTED6(0),shifted >> 32);
-	if ( shape->release_address == 0u )
-	{
+	if ( shape->release_address == 0u ) {
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_RELEASE_SEMAPHORE0_ADDR_LOWER,0u);
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_RELEASE_SEMAPHORE0_ADDR_UPPER,0u);
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_RELEASE_SEMAPHORE0_PAYLOAD_LOWER,0u);
@@ -356,23 +332,19 @@ SparkStatus SparkNvrmQmdStamp(const SparkNvrmQmd *template_qmd, const SparkNvrmL
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_RELEASE_MEMBAR_TYPE(0),0u);
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_RELEASE_PAYLOAD64B(0),0u);
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_RELEASE_STRUCTURE_SIZE(0),0u);
-	}
-	else
+	} else
 		QmdRelease(&builder,shape);
-	if ( shape->latch_arrive == 0u )
-	{
+	if ( shape->latch_arrive == 0u ) {
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_VALID,0u);
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_ID,0u);
 	}
-	if ( shape->next_qmd_address == 0u )
-	{
+	if ( shape->next_qmd_address == 0u ) {
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_DEPENDENT_QMD0_ENABLE,0u);
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_DEPENDENT_QMD0_ACTION,0u);
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_DEPENDENT_QMD0_PREFETCH,0u);
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_DEPENDENT_QMD0_POINTER,0u);
 	}
-	if ( shape->latch_wait == 0u )
-	{
+	if ( shape->latch_wait == 0u ) {
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_WAIT_ON_LATCH_VALID,0u);
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_WAIT_ON_LATCH_ID,0u);
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_HOLD_MEMBAR_UNTIL_LATCH_ACQUIRE,0u);
@@ -380,8 +352,7 @@ SparkStatus SparkNvrmQmdStamp(const SparkNvrmQmd *template_qmd, const SparkNvrmL
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_LATCH_ACQUIRE_INVALIDATE_TEXTURE_DATA_CACHE,0u);
 	}
 	QmdLatch(&builder,shape);
-	if ( builder.refused != 0 )
-	{
+	if ( builder.refused != 0 ) {
 		char text[128];
 		snprintf(text,sizeof(text),"the launch value for %s does not fit its field",builder.refused + strlen("NVCEC0_QMDV05_00_"));
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,text);
@@ -432,8 +403,7 @@ int SparkNvrmBank0WordClaimed(uint32_t word)
 		word == SPARK_NVRM_BANK0_WORD_PARAMETERS + 1u || Bank0ClusterWord(word) != 0u )
 		return(1);
 	for (index = 0u; index < sizeof(bank0_dimension_words) / sizeof(bank0_dimension_words[0]); index++)
-		if ( bank0_dimension_words[index] == word )
-			return(1);
+		if ( bank0_dimension_words[index] == word ) return(1);
 	return(0);
 }
 
@@ -458,8 +428,7 @@ SparkStatus SparkNvrmBank0Build(const SparkNvrmCubinKernel *kernel, uint64_t sha
 		problem = "the argument block is not the size of the kernel's parameters";
 	else if ( (uint64_t)kernel->parameter_offset + kernel->parameter_bytes > bank_bytes )
 		problem = "the constant bank is smaller than the kernel's parameters";
-	if ( problem != 0 )
-	{
+	if ( problem != 0 ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,problem);
 		SPARK_FAIL(status);
 	}
@@ -472,10 +441,8 @@ SparkStatus SparkNvrmBank0Build(const SparkNvrmCubinKernel *kernel, uint64_t sha
 	parameters = bank_address + kernel->parameter_offset;
 	Bank0Word(bank,SPARK_NVRM_BANK0_WORD_PARAMETERS,(uint32_t)parameters);
 	Bank0Word(bank,SPARK_NVRM_BANK0_WORD_PARAMETERS + 1u,(uint32_t)(parameters >> 32));
-	if ( shape == single )
-	{
-		for (index = 0u; index < 3u; index++)
-		{
+	if ( shape == single ) {
+		for (index = 0u; index < 3u; index++) {
 			Bank0Word(bank,bank0_dimension_words[index],block[index]);
 			Bank0Word(bank,bank0_dimension_words[3u + index],grid[index]);
 			Bank0Word(bank,SPARK_NVRM_BANK0_WORD_CLUSTER_DIM + index,1u);
@@ -483,11 +450,8 @@ SparkStatus SparkNvrmBank0Build(const SparkNvrmCubinKernel *kernel, uint64_t sha
 			Bank0Word(bank,SPARK_NVRM_BANK0_WORD_CLUSTER_COUNT + index,grid[index]);
 		}
 		Bank0Word(bank,SPARK_NVRM_BANK0_WORD_CLUSTER_RANKS,1u);
-	}
-	else
-	{
-		for (index = 0u; index < 3u; index++)
-		{
+	} else {
+		for (index = 0u; index < 3u; index++) {
 			Bank0Word(bank,bank0_dimension_words[index],block[index]);
 			Bank0Word(bank,bank0_dimension_words[3u + index],grid[index]);
 			Bank0Word(bank,SPARK_NVRM_BANK0_WORD_CLUSTER_DIM + index,shape[index]);

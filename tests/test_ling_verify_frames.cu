@@ -1,6 +1,7 @@
 #include "modules/solar_open2_tp16_resident_decode_stage/source/spark_solar_open2_tp16_stage_model.c"
 #include "modules/ling3_resident_decode_stage/source/spark_ling3_stage_model.c"
 #include "tests/cuda/test_family_geometries.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 template<class G>
 struct LingShape : LingLayout<G>

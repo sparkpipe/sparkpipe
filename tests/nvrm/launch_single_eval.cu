@@ -4,6 +4,7 @@
 
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 
 __global__ void SingleEvalDirectKernel(uint32_t *out, uint32_t value)
 {

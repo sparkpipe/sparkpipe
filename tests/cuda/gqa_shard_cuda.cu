@@ -5,7 +5,8 @@
 #include <vector>
 
 #include "runtime/launch.h"
-#include "inference/kernels/gqa_shard.cuh"
+#include "inference/kernels/gqa_shard.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define PROBE_PAGE 64u
 

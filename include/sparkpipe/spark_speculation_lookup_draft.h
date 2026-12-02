@@ -10,8 +10,7 @@ extern "C" {
 
 #define SPARK_SPECULATION_LOOKUP_UNKNOWN_TOKEN UINT32_MAX
 
-typedef struct SparkSpeculationLookupDraft
-{
+typedef struct SparkSpeculationLookupDraft {
 	uint32_t lane_count;
 	uint32_t lane_capacity;
 	uint32_t min_match;
@@ -21,16 +20,14 @@ typedef struct SparkSpeculationLookupDraft
 	uint64_t *sequence_ids;
 } SparkSpeculationLookupDraft;
 
-typedef struct SparkSpeculationLookupMatch
-{
+typedef struct SparkSpeculationLookupMatch {
 	uint32_t match_length;
 	uint32_t source_end;
 } SparkSpeculationLookupMatch;
 
 #define SPARK_SPECULATION_LOOKUP_NO_POSITION UINT32_MAX
 
-typedef struct SparkSpeculationLookupIndex
-{
+typedef struct SparkSpeculationLookupIndex {
 	uint32_t gram;
 	uint32_t bucket_mask;
 	uint32_t capacity;

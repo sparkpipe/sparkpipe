@@ -106,8 +106,7 @@ class DebtListTest(unittest.TestCase):
     def test_a_hosted_root_ships_no_cuda_device_library(self):
         shipped = set(make_words("HOSTED_RELEASE_FILES", "SHARED_LIBRARY_EXT=so"))
         sources = set(make_words("HOSTED_RELEASE_SOURCES", "SHARED_LIBRARY_EXT=so"))
-        cuda = make_words("DEVICE_CUDA_LIBRARY", "SHARED_LIBRARY_EXT=so")[0]
-        self.assertNotIn(cuda, shipped | sources)
+        self.assertNotIn("build/runtime_libs/libsparkpipe_device_cuda.so", shipped | sources)
         self.assertEqual(set(make_words("DEVICE_NVRM_RUNTIME_FILES", "SHARED_LIBRARY_EXT=so")) - sources, set())
 
     def test_the_gate_stages_each_shipped_adapter_with_its_kernels_directory(self):
@@ -135,21 +134,19 @@ class DebtListTest(unittest.TestCase):
         self.assertEqual(set(nvrm) & adapters, adapters)
         for adapter in sorted(set(nvrm) & adapters):
             with self.subTest(adapter):
-                twin = adapter.replace("build/", "build/nvrm/", 1)
-                self.assertIn(f"{twin}={adapter}", staged)
-                self.assertIn(f"{twin}.kernels={adapter}.kernels", staged)
-        self.assertEqual(adapters - set(nvrm), {path for group in self.document["debt"] for path in group["files"] if path in adapters})
+                self.assertIn(adapter, staged)
+                self.assertIn(f"{adapter}.kernels", staged)
+        self.assertEqual(adapters - set(nvrm), set())
         library = make_words("DEVICE_NVRM_RUNTIME_FILES", "SHARED_LIBRARY_EXT=so")
         chosen = nvrm + ["tools/fleet_node_agent.sh"]
         self.assertEqual(make_words("HOSTED_RELEASE_SOURCES", "SHARED_LIBRARY_EXT=so", "HOSTED_RELEASE_FILES=" + " ".join(chosen)),
-                         [path.replace("build/", "build/nvrm/", 1) for path in nvrm] + ["tools/fleet_node_agent.sh"] + library)
+                         nvrm + ["tools/fleet_node_agent.sh"] + library)
         self.assertEqual(make_words("HOSTED_RELEASE_SOURCES", "SHARED_LIBRARY_EXT=so", "HOSTED_RELEASE_FILES=build/weightdctl"),
-                         ["build/nvrm/weightdctl"])
+                         ["build/weightdctl"])
         recipe = subprocess.run(["make", "-s", "-n", "-C", str(ROOT), "hosted-release-gate", "SHARED_LIBRARY_EXT=so", "HOSTED_RELEASE_FILES=" + " ".join(chosen),
                                  "HOSTED_RELEASE_ADAPTERS=build/weightdctl"], capture_output=True, text=True, check=True).stdout
-        staged = " ".join([f"{path.replace('build/', 'build/nvrm/', 1)}={path}" for path in nvrm] + ["tools/fleet_node_agent.sh",
-                          "build/nvrm/weightdctl.kernels=build/weightdctl.kernels"] + library)
-        self.assertIn(f"--stage {staged}\n", recipe)
+        staged_cmd = " ".join(nvrm + ["tools/fleet_node_agent.sh", "build/weightdctl.kernels"] + library)
+        self.assertIn(f"--stage {staged_cmd}\n", recipe)
 
     def test_host_only_programs_are_shipped_and_never_debt(self):
         shipped = set(make_words("HOSTED_RELEASE_FILES", "SHARED_LIBRARY_EXT=so"))
@@ -199,12 +196,12 @@ class LinkFlagsTest(unittest.TestCase):
 
     def test_global_link_flags_name_no_device_library_on_a_cuda_host(self):
         home = f"CUDA_HOME={self.toolkit}"
-        self.assertIn("-lcuda", make_words("SPARKPIPE_CUDA_DRIVER_LINK", home))
-        self.assertIn("-lcudart", make_words("SPARKPIPE_CUDA_RUNTIME_LINK", home))
+        self.assertEqual(make_words("SPARKPIPE_CUDA_DRIVER_LINK", home), [])
+        self.assertEqual(make_words("SPARKPIPE_CUDA_RUNTIME_LINK", home), [])
         flags = make_words("LDFLAGS", home) + make_words("LDLIBS", home)
         self.assertEqual([flag for flag in flags if "cuda" in flag], [])
 
-    def test_host_only_link_lines_name_no_device_library_and_weightd_tools_only_the_runtime(self):
+    def test_host_only_link_lines_name_no_device_library_and_weightd_tools_link_no_cuda(self):
         host_only = list(HOST_ONLY_PROGRAMS)
         weightd = ["build/weightd_warm", "build/weightdctl"]
         completed = subprocess.run(["make", "-n", "-B", "-C", str(ROOT), f"CUDA_HOME={self.toolkit}", *host_only, *weightd],
@@ -214,14 +211,10 @@ class LinkFlagsTest(unittest.TestCase):
             match = re.search(r"\s-o\s+(\S+)\s*$", line)
             if match and " -c " not in f" {line} ":
                 links[match.group(1)] = line
-        for target in host_only:
+        for target in host_only + weightd:
             with self.subTest(target):
                 self.assertIn(target, links)
                 self.assertNotRegex(links[target], r"-lcuda\b|-lcudart\b|lib64")
-        for target in weightd:
-            with self.subTest(target):
-                self.assertRegex(links[target], r"-lcudart\b")
-                self.assertNotRegex(links[target], r"-lcuda\b")
 
 
 class GateTest(unittest.TestCase):
@@ -465,37 +458,26 @@ class ShrinkTest(unittest.TestCase):
 class ReleaseKitTest(unittest.TestCase):
     def test_release_build_ships_exactly_the_gated_node_files(self):
         text = RELEASE_BUILD.read_text()
+        nvrm = re.search(r'^NVRM_RUNTIME="([^"]+)"$', text, re.M)
+        self.assertIsNotNone(nvrm)
+        runtime = make_words("DEVICE_NVRM_RUNTIME_FILES", "SHARED_LIBRARY_EXT=so")
+        self.assertEqual(nvrm.group(1).split(), runtime)
         node = re.search(r'^NODE="([^"]+)"$', text, re.M)
         self.assertIsNotNone(node)
-        cuda = make_words("DEVICE_CUDA_LIBRARY", "SHARED_LIBRARY_EXT=so")[0]
-        self.assertEqual(node.group(1).split(), make_words("HOSTED_RELEASE_NODE_FILES", "SHARED_LIBRARY_EXT=so") + [cuda])
+        self.assertEqual(node.group(1).replace("$NVRM_RUNTIME", nvrm.group(1)).split(),
+                         make_words("HOSTED_RELEASE_NODE_FILES", "SHARED_LIBRARY_EXT=so") + runtime)
         hub = re.search(r'^HUB_FILES="([^"]+)"$', text, re.M)
         self.assertIsNotNone(hub)
-        self.assertEqual(set(hub.group(1).split()), set(make_words("HOSTED_RELEASE_HUB_FILES")) | {"build/runtime_libs/libsparkpipe_device_cuda.so"})
+        self.assertEqual(set(hub.group(1).replace("$NVRM_RUNTIME", nvrm.group(1)).split()),
+                         set(make_words("HOSTED_RELEASE_HUB_FILES")) | set(runtime))
+        self.assertNotIn("libsparkpipe_device_cuda", text)
 
     def test_hosted_mode_gates_both_builds_for_deployment_and_ships_the_gated_root(self):
         text = RELEASE_BUILD.read_text()
         block = re.search(r'^FW_DIR=build\nAPI_DIR=build\nif \[ "\$\{HOSTED:-0\}" = 1 \]; then\n(.*?)^fi$', text, re.M | re.S)
         self.assertIsNotNone(block)
         lines = block.group(1).splitlines()
-        self.assertEqual(len(lines), 9)
-        runtime = " ".join(make_words("DEVICE_NVRM_RUNTIME_FILES", "SHARED_LIBRARY_EXT=so"))
-        cuda = make_words("DEVICE_CUDA_LIBRARY", "SHARED_LIBRARY_EXT=so")[0]
-        self.assertEqual(lines.pop(0).strip(), f'NVRM_RUNTIME="{runtime}"')
-        self.assertEqual(lines.pop(0).strip(), f'CUDA_DEVICE="{cuda}"')
-        self.assertEqual(lines.pop(0).strip(), 'NODE="${NODE% $CUDA_DEVICE} $NVRM_RUNTIME"')
-        self.assertEqual(lines.pop(0).strip(), 'HUB_FILES="${HUB_FILES% $CUDA_DEVICE} $NVRM_RUNTIME"')
-        node = re.search(r'^NODE="([^"]+)"$', text, re.M).group(1)
-        hub = re.search(r'^HUB_FILES="([^"]+)"$', text, re.M).group(1)
-        for files in (node, hub):
-            self.assertTrue(files.endswith(f" {cuda}"))
-            self.assertEqual(files.split().count(cuda), 1)
-        hosted = subprocess.run(["bash", "-c", 'CUDA_DEVICE="$1"; NVRM_RUNTIME="$2"; NODE="$3"; HUB_FILES="$4"; '
-                                 'NODE="${NODE% $CUDA_DEVICE} $NVRM_RUNTIME"; HUB_FILES="${HUB_FILES% $CUDA_DEVICE} $NVRM_RUNTIME"; '
-                                 'printf "%s\\n%s\\n" "$NODE" "$HUB_FILES"', "kit", cuda, runtime, node, hub],
-                                capture_output=True, text=True, check=True).stdout.splitlines()
-        self.assertEqual(hosted[0].split(), make_words("HOSTED_RELEASE_NODE_FILES", "SHARED_LIBRARY_EXT=so") + runtime.split())
-        self.assertEqual(hosted[1].split(), hub.split()[:-1] + runtime.split())
+        self.assertEqual(len(lines), 5)
         self.assertIn("ssh -o BatchMode=yes $HOST", lines[0])
         self.assertIn("make hosted-release-gate HOSTED_RELEASE_FILES='$NODE $SO' HOSTED_RELEASE_GATE_FLAGS=--deploy", lines[0])
         hub = re.search(r'^ssh -o BatchMode=yes (\S+) "rm -rf \$HUB_WORK/api-build-\$SHA ', text, re.M)
@@ -534,28 +516,22 @@ class HostOnlyBuildTest(unittest.TestCase):
             weightd = ["build/weightd_warm", "build/weightdctl"]
             if Path("/usr/include/infiniband/verbs.h").is_file():
                 weightd.append("build/sparkpipe_weightd")
-            nvrm_weightd = [path.replace("build/", "build/nvrm/", 1) for path in weightd]
             completed = subprocess.run(["make", "-C", str(source), f"-j{os.cpu_count() or 2}", f"CUDA_HOME={toolkit}",
-                                        "CC=cc -Wl,--no-as-needed", *built, *weightd, *nvrm_weightd], capture_output=True, text=True)
+                                        "CC=cc -Wl,--no-as-needed", *built, *weightd], capture_output=True, text=True)
             self.assertEqual(completed.returncode, 0, completed.stdout[-4000:] + completed.stderr[-4000:])
             cwd = os.getcwd()
             os.chdir(source)
             try:
                 MODULE.stage(str(base / "host_only"), host_only)
                 MODULE.stage(str(base / "weightd"), weightd)
-                MODULE.stage(str(base / "nvrm_weightd"), nvrm_weightd)
             finally:
                 os.chdir(cwd)
             report = AUDIT.audit_root(str(base / "host_only"))
             self.assertEqual(report.scanned, len(host_only))
             self.assertEqual(report.findings(), [])
             weightd_report = AUDIT.audit_root(str(base / "weightd"))
-            for program in weightd:
-                found = {(kind, detail) for path, kind, detail in weightd_report.found if path == program}
-                self.assertEqual(found, {("needed", "libcudart.so.13")}, program)
-            nvrm_report = AUDIT.audit_root(str(base / "nvrm_weightd"))
-            self.assertEqual(nvrm_report.scanned, len(nvrm_weightd))
-            self.assertEqual(nvrm_report.findings(), [])
+            self.assertEqual(weightd_report.scanned, len(weightd))
+            self.assertEqual(weightd_report.findings(), [])
 
 
 if __name__ == "__main__":

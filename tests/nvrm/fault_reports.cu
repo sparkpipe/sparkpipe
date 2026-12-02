@@ -6,6 +6,7 @@
 #include "sparkpipe/spark_device.h"
 #include "sparkpipe/spark_gpu.h"
 #include "runtime/launch.h"
+#include "runtime/device/nvrm/launch_nvrm.h"
 
 #define FAULTS_UNMAPPED 0x7f0000001000ull
 #define FAULTS_PROMPT_NS 1000000000ull

@@ -7,7 +7,7 @@
 
 #include "inference/kernels/dtype.cuh"
 #include "inference/kernels/frame_error.h"
-#include "inference/kernels/kernel_math.cuh"
+#include "inference/kernels/kernel_math.h"
 #include "sparkpipe/spark_gpu.h"
 #include "include/sparkpipe/spark_kv_shard.h"
 
@@ -216,7 +216,7 @@ template<bool Dependent = true, class ViewT>
 static inline SparkGpuError AttnSharedSkl2Launch(
 	uint32_t id, dim3 grid, uint32_t block, uint32_t shared, SparkGpuStream stream,
 	ViewT view_in, const uint32_t *sequences, const uint32_t *key_offset, const uint32_t *key_context,
-	uint32_t key_begin, uint32_t key_end, uint8_t *keys, uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes)
+	uint32_t key_begin, uint32_t key_end, uint32_t out_base, uint8_t *keys, uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes)
 {
 	(void)id; (void)block; (void)shared; (void)stream;
 	HostKvShardViewRaw v;
@@ -230,7 +230,7 @@ static inline SparkGpuError AttnSharedSkl2Launch(
 		{
 			const uint32_t pos = SparkKvShardLocalPosition(v.shard, loc);
 			const uint8_t *slot = pos < ctx ? HostKvShardSlot(v, seq, pos, entry, 1u, page_slots, page_bytes, slot_bytes) : 0;
-			uint8_t *dst = keys + ((uint64_t)off + loc) * slot_bytes;
+			uint8_t *dst = keys + ((uint64_t)off + (loc - out_base)) * slot_bytes;
 			if (slot != 0) memcpy(dst, slot, slot_bytes); else memset(dst, 0, slot_bytes);
 		}
 	}
@@ -688,8 +688,8 @@ static inline SparkGpuError AttnSharedSkl2_sh_kv_shard_store_256(uint32_t gx, ui
 { (void)dep; HostKvShardViewRaw raw; memcpy(&raw, v, sizeof(raw)); return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_shard_store_256, dim3(gx, gy, gz), 256u, (uint32_t)sh, s, raw, (const uint16_t *)rows_bf16, (const uint32_t *)seq, (const uint32_t *)pos, row_count, elements, page_slots, page_bytes, slot_bytes); }
 static inline SparkGpuError AttnSharedSkl2_sh_kv_shard_path_move_256(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s, const void *v, const void *seq, const void *pr, const void *pc, const void *slots, uint32_t elements, uint32_t page_slots, uint32_t page_bytes, uint32_t slot_bytes)
 { (void)dep; HostKvShardViewRaw raw; memcpy(&raw, v, sizeof(raw)); return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_shard_path_move_256, dim3(gx, gy, gz), 256u, (uint32_t)sh, s, raw, (const uint32_t *)seq, (const uint32_t *)pr, (const uint32_t *)pc, (const uint32_t *)slots, elements, page_slots, page_bytes, slot_bytes); }
-static inline SparkGpuError AttnSharedSkl2_sh_kv_shard_gather_pack_256(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s, const void *v, const void *seqs, const void *koff, const void *kctx, uint32_t kb, uint32_t ke, const void *keys, uint32_t ps, uint32_t pb, uint32_t sb)
-{ (void)dep; HostKvShardViewRaw raw; memcpy(&raw, v, sizeof(raw)); return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_shard_gather_pack_256, dim3(gx, gy, gz), 256u, (uint32_t)sh, s, raw, (const uint32_t *)seqs, (const uint32_t *)koff, (const uint32_t *)kctx, kb, ke, (uint8_t *)keys, ps, pb, sb); }
+static inline SparkGpuError AttnSharedSkl2_sh_kv_shard_gather_pack_256(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s, const void *v, const void *seqs, const void *koff, const void *kctx, uint32_t kb, uint32_t ke, uint32_t ob, const void *keys, uint32_t ps, uint32_t pb, uint32_t sb)
+{ (void)dep; HostKvShardViewRaw raw; memcpy(&raw, v, sizeof(raw)); return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_shard_gather_pack_256, dim3(gx, gy, gz), 256u, (uint32_t)sh, s, raw, (const uint32_t *)seqs, (const uint32_t *)koff, (const uint32_t *)kctx, kb, ke, ob, (uint8_t *)keys, ps, pb, sb); }
 static inline SparkGpuError AttnSharedSkl2_sh_kv_shard_remap_256(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s, uint32_t deg, uint32_t grain, uint32_t cs, const void *ob, uint32_t cap, const void *tbl)
 { (void)dep; return AttnSharedSkl2Launch(ATTNSHAREDSKL2_sh_kv_shard_remap_256, dim3(gx, gy, gz), 256u, (uint32_t)sh, s, deg, grain, cs, (const uint32_t *)ob, cap, (uint32_t *)tbl); }
 static inline SparkGpuError AttnSharedSkl2_sh_kv_rows_remap_256(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s, const void *pos, uint32_t rc, uint32_t ts, uint32_t cap, const void *tbl, const void *err)

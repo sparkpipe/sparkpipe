@@ -71,19 +71,15 @@ static SparkStatus GpuSelectCard(SparkNvrmGpu *gpu, uint32_t ordinal, const char
 	if ( cards == 0 )
 		GPU_REFUSE(SPARK_STATUS_CAPACITY_EXCEEDED,"initialize",owner,"out of host memory for the card table");
 	status = SparkNvrmRmIoctl(gpu->rm.control,NV_ESC_CARD_INFO,cards,(uint32_t)(GPU_CARDS * sizeof(nv_ioctl_card_info_t)),"initialize",owner);
-	for (index = 0u; status == SPARK_STATUS_OK && index < GPU_CARDS && found == 0u; index++)
-	{
-		if ( cards[index].valid == 0u )
-			continue;
-		if ( seen++ != ordinal )
-			continue;
+	for (index = 0u; status == SPARK_STATUS_OK && index < GPU_CARDS && found == 0u; index++) {
+		if ( cards[index].valid == 0u ) continue;
+		if ( seen++ != ordinal ) continue;
 		gpu->gpu_id = cards[index].gpu_id;
 		gpu->minor = cards[index].minor_number;
 		found = 1u;
 	}
 	free(cards);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	if ( found == 0u )
 		GPU_REFUSE(SPARK_STATUS_NOT_FOUND,"initialize",owner,"the open kernel module lists no GPU with that ordinal");
 	return(SPARK_STATUS_OK);
@@ -120,8 +116,7 @@ static uint32_t GpuPick(const uint32_t *classes, uint32_t count, const uint32_t 
 	uint32_t choice,index;
 	for (choice = 0u; choice < choices; choice++)
 		for (index = 0u; index < count; index++)
-			if ( classes[index] == wanted[choice] )
-				return(wanted[choice]);
+			if ( classes[index] == wanted[choice] ) return(wanted[choice]);
 	return(0u);
 }
 
@@ -141,16 +136,14 @@ static SparkStatus GpuClasses(SparkNvrmGpu *gpu, const char *owner)
 		GPU_REFUSE(SPARK_STATUS_CAPACITY_EXCEEDED,"initialize",owner,"out of host memory for the class list");
 	list.classList = (NvP64)(uintptr_t)classes;
 	status = SparkNvrmRmControl(&gpu->rm,gpu->device,NV0080_CTRL_CMD_GPU_GET_CLASSLIST,&list,(uint32_t)sizeof(list),owner);
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		gpu->compute_class = GpuPick(classes,list.numClasses,compute,1u);
 		gpu->gpfifo_class = GpuPick(classes,list.numClasses,gpfifo,1u);
 		gpu->copy_class = GpuPick(classes,list.numClasses,copy,1u);
 		gpu->usermode_class = GpuPick(classes,list.numClasses,usermode,1u);
 	}
 	free(classes);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	if ( gpu->compute_class == 0u || gpu->gpfifo_class == 0u || gpu->copy_class == 0u || gpu->usermode_class == 0u )
 		GPU_REFUSE(SPARK_STATUS_TARGET_MISMATCH,"initialize",owner,"the GPU lacks the Blackwell compute, channel, copy or usermode class");
 	return(SPARK_STATUS_OK);
@@ -199,15 +192,12 @@ static SparkStatus GpuMapToCpu(SparkNvrmGpu *gpu, uint32_t handle, uint64_t offs
 	void *mapped;
 	int map_fd = -1;
 	SparkStatus status;
-	if ( system != 0u )
-	{
+	if ( system != 0u ) {
 		map_fd = open("/dev/nvidiactl",O_RDWR | O_CLOEXEC);
 		status = map_fd >= 0 ? SPARK_STATUS_OK : SparkDeviceRecordError(SPARK_STATUS_IO_ERROR,"map",owner,errno,"cannot open /dev/nvidiactl for a mapping");
-	}
-	else
+	} else
 		status = SparkNvrmRmOpenDevice(&gpu->rm,gpu->minor,&map_fd,owner);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	memset(&map,0,sizeof(map));
 	map.fd = map_fd;
 	map.params.hClient = gpu->rm.client;
@@ -219,8 +209,7 @@ static SparkStatus GpuMapToCpu(SparkNvrmGpu *gpu, uint32_t handle, uint64_t offs
 	status = SparkNvrmRmIoctl(gpu->rm.control,NV_ESC_RM_MAP_MEMORY,&map,(uint32_t)sizeof(map),"map",owner);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkNvrmRmStatus(map.params.status,"map",owner);
-	if ( status == SPARK_STATUS_OK )
-	{
+	if ( status == SPARK_STATUS_OK ) {
 		mapped = mmap(target,(size_t)bytes,PROT_READ | (SPARK_NVRM_FIELD(flags,NVOS33_FLAGS_ACCESS) == NVOS33_FLAGS_ACCESS_READ_ONLY ? 0 : PROT_WRITE),
 			MAP_SHARED | (target != 0 ? MAP_FIXED : 0),map_fd,0);
 		if ( mapped == MAP_FAILED )
@@ -228,8 +217,7 @@ static SparkStatus GpuMapToCpu(SparkNvrmGpu *gpu, uint32_t handle, uint64_t offs
 		else
 			*cpu = (uint8_t *)mapped;
 	}
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		close(map_fd);
 		SPARK_FAIL(status);
 	}
@@ -253,12 +241,10 @@ static SparkStatus GpuUnifiedMemory(SparkNvrmGpu *gpu, const char *owner)
 	mm.uvmFd = gpu->rm.uvm;
 	if ( ioctl(gpu->uvm_mm_fd,UVM_MM_INITIALIZE,&mm) != 0 )
 		GPU_REFUSE(SPARK_STATUS_IO_ERROR,"initialize",owner,"the unified memory address space did not initialize");
-	if ( mm.rmStatus == NV_WARN_NOTHING_TO_DO )
-	{
+	if ( mm.rmStatus == NV_WARN_NOTHING_TO_DO ) {
 		close(gpu->uvm_mm_fd);
 		gpu->uvm_mm_fd = -1;
-	}
-	else if ( mm.rmStatus != NV_OK )
+	} else if ( mm.rmStatus != NV_OK )
 		GPU_TRY(SparkNvrmRmStatus(mm.rmStatus,"initialize",owner));
 	memset(&gid,0,sizeof(gid));
 	gid.flags = NV2080_GPU_CMD_GPU_GET_GID_FLAGS_FORMAT_BINARY;
@@ -326,8 +312,7 @@ static SparkStatus GpuExternalMap(SparkNvrmGpu *gpu, uint64_t address, uint64_t 
 	map->perGpuAttributes[0].gpuMappingType = read_only != 0u ? UvmGpuMappingTypeReadOnly : UvmGpuMappingTypeReadWriteAtomic;
 	status = SparkNvrmRmUvm(&gpu->rm,-1,UVM_MAP_EXTERNAL_ALLOCATION,map,(uint32_t)sizeof(*map),&map->rmStatus,"allocate",owner);
 	free(map);
-	if ( status != SPARK_STATUS_OK )
-		SPARK_FAIL(status);
+	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	return(SPARK_STATUS_OK);
 }
 
@@ -340,8 +325,7 @@ SparkStatus SparkNvrmGpuMap(SparkNvrmGpu *gpu, uint64_t address, uint64_t bytes,
 	range.length = bytes;
 	GPU_TRY(SparkNvrmRmUvm(&gpu->rm,-1,UVM_CREATE_EXTERNAL_RANGE,&range,(uint32_t)sizeof(range),&range.rmStatus,"allocate",owner));
 	status = GpuExternalMap(gpu,address,bytes,handle,offset,read_only,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		GpuRangeFree(gpu,address,bytes);
 		SPARK_FAIL(status);
 	}
@@ -398,11 +382,9 @@ int SparkNvrmModuleZeroesMemory(const char *parameters_path)
 	unsigned int value = 0u;
 	int found = 0;
 	FILE *parameters = parameters_path != 0 ? fopen(parameters_path,"r") : 0;
-	if ( parameters == 0 )
-		return(0);
+	if ( parameters == 0 ) return(0);
 	while ( fgets(line,sizeof(line),parameters) != 0 )
-		if ( sscanf(line,"InitializeSystemMemoryAllocations: %u",&value) == 1 )
-		{
+		if ( sscanf(line,"InitializeSystemMemoryAllocations: %u",&value) == 1 ) {
 			found = 1;
 			break;
 		}
@@ -412,8 +394,7 @@ int SparkNvrmModuleZeroesMemory(const char *parameters_path)
 
 uint32_t SparkNvrmSystemPageBytes(uint64_t bytes)
 {
-	if ( bytes >= SPARK_NVRM_HUGE_OBJECT_LIMIT )
-		return(SPARK_NVRM_BIG_PAGE_BYTES);
+	if ( bytes >= SPARK_NVRM_HUGE_OBJECT_LIMIT ) return(SPARK_NVRM_BIG_PAGE_BYTES);
 	return(bytes >= 4u * SPARK_NVRM_HUGE_PAGE_BYTES ? SPARK_NVRM_HUGE_PAGE_BYTES : SPARK_NVRM_PAGE_BYTES);
 }
 
@@ -529,8 +510,7 @@ static uint32_t GpuPageBytes(SparkNvrmMemoryKind kind, uint64_t bytes)
 		return(SPARK_NVRM_PAGE_BYTES);
 	if ( kind == SPARK_NVRM_MEMORY_VIDEO )
 		return(bytes >= 4u * SPARK_NVRM_HUGE_PAGE_BYTES ? SPARK_NVRM_HUGE_PAGE_BYTES : SPARK_NVRM_PAGE_BYTES);
-	if ( kind == SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK )
-		return(SparkNvrmWriteBackPageBytes(bytes));
+	if ( kind == SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK ) return(SparkNvrmWriteBackPageBytes(bytes));
 	return(SparkNvrmSystemPageBytes(bytes));
 }
 
@@ -547,18 +527,15 @@ SparkStatus SparkNvrmMemoryAllocate(SparkNvrmGpu *gpu, uint64_t bytes, SparkNvrm
 		GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,"allocate",owner,"the module allocates host, system, uncached system, write-back system or video memory");
 	status = SparkNvrmVirtual(gpu,memory->bytes,memory->page_bytes,&memory->address,owner);
 	memory->virtual_reserved = status == SPARK_STATUS_OK ? 1u : 0u;
-	if ( status == SPARK_STATUS_OK && (kind == SPARK_NVRM_MEMORY_VIDEO || kind == SPARK_NVRM_MEMORY_VIDEO_MAPPED) )
-	{
+	if ( status == SPARK_STATUS_OK && (kind == SPARK_NVRM_MEMORY_VIDEO || kind == SPARK_NVRM_MEMORY_VIDEO_MAPPED) ) {
 		status = SparkNvrmVideoAllocate(gpu,memory->bytes,memory->page_bytes,&memory->handle,owner);
 		if ( status == SPARK_STATUS_OK && kind == SPARK_NVRM_MEMORY_VIDEO_MAPPED )
 			status = GpuVideoCpu(gpu,memory,owner);
-	}
-	else if ( status == SPARK_STATUS_OK )
+	} else if ( status == SPARK_STATUS_OK )
 		status = kind == SPARK_NVRM_MEMORY_HOST ? GpuHostMemory(gpu,memory,owner) : GpuSystemMemory(gpu,memory,owner);
 	if ( status == SPARK_STATUS_OK )
 		status = GpuUvmMap(gpu,memory,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmMemoryRelease(gpu,memory);
 		SPARK_FAIL(status);
 	}
@@ -584,8 +561,7 @@ SparkStatus SparkNvrmMemoryAttach(SparkNvrmGpu *gpu, void *host, uint64_t bytes,
 		status = GpuOsDescriptor(gpu,memory,owner);
 	if ( status == SPARK_STATUS_OK )
 		status = GpuUvmMap(gpu,memory,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmMemoryRelease(gpu,memory);
 		SPARK_FAIL(status);
 	}
@@ -594,8 +570,7 @@ SparkStatus SparkNvrmMemoryAttach(SparkNvrmGpu *gpu, void *host, uint64_t bytes,
 
 void SparkNvrmMemoryRelease(SparkNvrmGpu *gpu, SparkNvrmMemory *memory)
 {
-	if ( memory->uvm_range != 0u )
-	{
+	if ( memory->uvm_range != 0u ) {
 		UVM_FREE_PARAMS release;
 		memset(&release,0,sizeof(release));
 		release.base = memory->address;
@@ -645,8 +620,7 @@ SparkStatus SparkNvrmGpuOpen(SparkNvrmGpu *gpu, uint32_t ordinal, SparkNvrmMemor
 		status = GpuAddressSpace(gpu,owner);
 	if ( status == SPARK_STATUS_OK )
 		status = SparkNvrmChannelOpen(gpu,control_kind,owner);
-	if ( status != SPARK_STATUS_OK )
-	{
+	if ( status != SPARK_STATUS_OK ) {
 		SparkNvrmGpuClose(gpu);
 		SPARK_FAIL(status);
 	}

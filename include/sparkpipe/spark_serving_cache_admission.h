@@ -5,8 +5,7 @@
 #include "sparkpipe/spark_admission.h"
 #include "sparkpipe/spark_error_site.h"
 
-typedef struct SparkServingCacheAdmission
-{
+typedef struct SparkServingCacheAdmission {
 	uint32_t program_id;
 	uint32_t lane_capacity;
 	SparkModelDriverCacheLane *lanes;
@@ -23,10 +22,8 @@ static inline SparkStatus SparkServingCacheBuildRequest(const SparkServingCacheA
 	if ( cache == 0 || submission == 0 || request == 0 || cache->lanes == 0 || cache->lane_capacity == 0u || cache->program_id == 0u || submission->lane_count < submission->active_sequence_count )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	status = SparkModelServingAdapterBuildDriverCacheLanes(submission,cache->lanes,cache->lane_capacity,&count);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
-	if ( count != submission->active_sequence_count )
-		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( status != SPARK_STATUS_OK ) return(status);
+	if ( count != submission->active_sequence_count ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	return(SparkAdmissionRequestFromSubmission(cache->program_id,submission,cache->lanes,flags,request));
 }
 
@@ -42,21 +39,16 @@ static inline SparkStatus SparkServingCacheAdmissionRun(const SparkServingCacheA
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( flags != SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_PREPARE && count != 1u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	for (index=0u; index<count; index++)
-	{
+	for (index=0u; index<count; index++) {
 		status = cache->validate(cache->adapter_state,&submissions[index]);
-		if ( status != SPARK_STATUS_OK )
-			return(status);
+		if ( status != SPARK_STATUS_OK ) return(status);
 	}
-	for (index=0u; index<count; index++)
-	{
-		if ( submissions[index].work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE )
-			continue;
+	for (index=0u; index<count; index++) {
+		if ( submissions[index].work_kind == SPARK_MODEL_SERVING_WORK_KIND_RELEASE ) continue;
 		status = SparkServingCacheBuildRequest(cache,&submissions[index],flags,&request);
 		if ( status == SPARK_STATUS_OK )
 			status = SparkAdmissionEvaluate(cache->driver,cache->driver_instance,&request,&decision);
-		if ( status != SPARK_STATUS_OK )
-			return(status);
+		if ( status != SPARK_STATUS_OK ) return(status);
 	}
 	return(SPARK_STATUS_OK);
 }
@@ -80,10 +72,8 @@ static inline SparkStatus SparkServingCacheProbeRun(const SparkServingCacheAdmis
 	request.cache_lanes = &lane;
 	request.cache_lane_count = 1u;
 	status = SparkAdmissionEvaluate(cache->driver,cache->driver_instance,&request,&decision);
-	if ( status != SPARK_STATUS_OK )
-		return(status);
-	if ( decision.accepted == 0u )
-		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if ( status != SPARK_STATUS_OK ) return(status);
+	if ( decision.accepted == 0u ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	SparkModelDriverLoadCacheProbe(&decision,probe);
 	return(SPARK_STATUS_OK);
 }

@@ -43,8 +43,7 @@ extern "C" {
 
 typedef struct SparkDraftBridge SparkDraftBridge;
 
-typedef struct SparkDraftBridgeConfig
-{
+typedef struct SparkDraftBridgeConfig {
     uint32_t abi_version;
     uint32_t descriptor_bytes;
     const char *host;
@@ -58,8 +57,7 @@ typedef struct SparkDraftBridgeConfig
     uint32_t io_timeout_ms;
 } SparkDraftBridgeConfig;
 
-typedef struct SparkDraftBridgeNode
-{
+typedef struct SparkDraftBridgeNode {
     uint32_t token_id;
     uint32_t parent_index;
     uint32_t depth;
@@ -67,8 +65,7 @@ typedef struct SparkDraftBridgeNode
     float score;
 } SparkDraftBridgeNode;
 
-typedef struct SparkDraftBridgeProposalInfo
-{
+typedef struct SparkDraftBridgeProposalInfo {
     uint32_t server_status;
     uint32_t drafter_us[SPARK_DRAFT_BRIDGE_DRAFTER_STAGE_COUNT];
     uint32_t graft_us;
@@ -76,61 +73,23 @@ typedef struct SparkDraftBridgeProposalInfo
     uint32_t elapsed_us;
 } SparkDraftBridgeProposalInfo;
 
-SparkStatus SparkDraftBridgeValidateConfig(
-    const SparkDraftBridgeConfig *config);
-SparkStatus SparkDraftBridgeInitialize(
-    const SparkDraftBridgeConfig *config,
-    SparkDraftBridge **bridge_out);
-void SparkDraftBridgeDestroy(
-    SparkDraftBridge *bridge);
-SparkStatus SparkDraftBridgeRequestTree(
-    SparkDraftBridge *bridge,
-    uint32_t speculator_mask,
-    uint64_t sequence_id,
-    uint64_t generation,
-    uint64_t position,
-    uint32_t anchor_token_id,
-    const uint32_t *committed_token_ids,
-    uint32_t committed_token_count,
-    const void *tap_rows,
-    uint32_t tap_row_count,
-    uint32_t depth,
-    uint32_t time_budget_ms,
-    uint32_t max_depth,
-    const SparkRowSampling *sampling,
-    uint32_t node_capacity);
-SparkStatus SparkDraftBridgeEnqueueTree(
-    SparkDraftBridge *bridge,
-    uint32_t speculator_mask,
-    uint64_t sequence_id,
-    uint64_t generation,
-    uint64_t position,
-    uint32_t anchor_token_id,
-    const uint32_t *committed_token_ids,
-    uint32_t committed_token_count,
-    const void *tap_rows,
-    uint32_t tap_row_count,
-    uint32_t depth,
-    uint32_t time_budget_ms,
-    uint32_t max_depth,
-    const SparkRowSampling *sampling,
-    uint32_t node_capacity);
-void SparkDraftBridgeBeginBatch(
-    SparkDraftBridge *bridge);
-SparkStatus SparkDraftBridgeFlushBatch(
-    SparkDraftBridge *bridge);
-SparkStatus SparkDraftBridgeReply(
-    SparkDraftBridge *bridge,
-    SparkDraftBridgeNode *nodes_out,
-    uint32_t *node_count_out,
+SparkStatus SparkDraftBridgeValidateConfig(const SparkDraftBridgeConfig *config);
+SparkStatus SparkDraftBridgeInitialize(const SparkDraftBridgeConfig *config, SparkDraftBridge **bridge_out);
+void SparkDraftBridgeDestroy(SparkDraftBridge *bridge);
+SparkStatus SparkDraftBridgeRequestTree(SparkDraftBridge *bridge, uint32_t speculator_mask, uint64_t sequence_id,
+    uint64_t generation, uint64_t position, uint32_t anchor_token_id, const uint32_t *committed_token_ids,
+    uint32_t committed_token_count, const void *tap_rows, uint32_t tap_row_count, uint32_t depth,
+    uint32_t time_budget_ms, uint32_t max_depth, const SparkRowSampling *sampling, uint32_t node_capacity);
+SparkStatus SparkDraftBridgeEnqueueTree(SparkDraftBridge *bridge, uint32_t speculator_mask, uint64_t sequence_id,
+    uint64_t generation, uint64_t position, uint32_t anchor_token_id, const uint32_t *committed_token_ids,
+    uint32_t committed_token_count, const void *tap_rows, uint32_t tap_row_count, uint32_t depth,
+    uint32_t time_budget_ms, uint32_t max_depth, const SparkRowSampling *sampling, uint32_t node_capacity);
+void SparkDraftBridgeBeginBatch(SparkDraftBridge *bridge);
+SparkStatus SparkDraftBridgeFlushBatch(SparkDraftBridge *bridge);
+SparkStatus SparkDraftBridgeReply(SparkDraftBridge *bridge, SparkDraftBridgeNode *nodes_out, uint32_t *node_count_out,
     SparkDraftBridgeProposalInfo *info_out);
-void SparkDraftBridgeCancel(
-    SparkDraftBridge *bridge);
-uint32_t SparkDraftBridgePoll(
-    const SparkDraftBridge *bridge,
-    int *fd_out,
-    uint32_t *events_out,
-    uint64_t *deadline_ns_out);
+void SparkDraftBridgeCancel(SparkDraftBridge *bridge);
+uint32_t SparkDraftBridgePoll(const SparkDraftBridge *bridge, int *fd_out, uint32_t *events_out, uint64_t *deadline_ns_out);
 
 #ifdef __cplusplus
 }

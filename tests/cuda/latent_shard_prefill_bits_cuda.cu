@@ -6,10 +6,11 @@
 
 #include "runtime/launch.h"
 #include "inference/kernels/dtype.cuh"
-#include "inference/kernels/attn_shard_prefill.cuh"
+#include "inference/kernels/attn_shard_prefill.h"
 #include "tests/cuda_helpers/kv_device.cuh"
 #include "tests/cuda_helpers/inference/kernels/mma.cuh"
 #include "inference/kernels/mma.cuh"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 static __device__ __forceinline__ uint32_t LmPrefillSwizzle(uint32_t row, uint32_t chunk)
 {

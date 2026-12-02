@@ -12,8 +12,7 @@ extern "C" {
 
 #define SPARK_DRIVER_COMPILER_PATH_BYTES 1024u
 
-typedef struct SparkDriverCompileRequest
-{
+typedef struct SparkDriverCompileRequest {
     const char *model_description_path;
     const char *stage_name;
     const char *module_library_root;
@@ -24,8 +23,7 @@ typedef struct SparkDriverCompileRequest
     uint32_t extra_compiler_argument_count;
 } SparkDriverCompileRequest;
 
-typedef struct SparkDriverCompileReport
-{
+typedef struct SparkDriverCompileReport {
     uint32_t program_count;
     uint32_t operation_count;
     uint32_t unique_link_unit_count;
@@ -37,8 +35,7 @@ typedef struct SparkDriverCompileReport
     char manifest_path[SPARK_DRIVER_COMPILER_PATH_BYTES];
 } SparkDriverCompileReport;
 
-typedef struct SparkModelPackageCompileRequest
-{
+typedef struct SparkModelPackageCompileRequest {
     const char *model_description_path;
     const char *module_library_root;
     const char *output_directory;
@@ -48,8 +45,7 @@ typedef struct SparkModelPackageCompileRequest
     uint32_t extra_compiler_argument_count;
 } SparkModelPackageCompileRequest;
 
-typedef struct SparkModelPackageCompileReport
-{
+typedef struct SparkModelPackageCompileReport {
     uint32_t stage_count;
     uint32_t total_program_count;
     uint32_t total_operation_count;

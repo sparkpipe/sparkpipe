@@ -18,8 +18,7 @@ extern "C" {
 #define SPARK_DRAFTER_MODULE_PROPOSE_AWAIT_TAPS SPARK_STATUS_PENDING
 #define SPARK_DRAFTER_MODULE_PROPOSE_NO_CONTEXT SPARK_STATUS_NOT_FOUND
 
-typedef struct SparkDrafterModuleLane
-{
+typedef struct SparkDrafterModuleLane {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	const char *lane_name;
@@ -33,8 +32,7 @@ typedef struct SparkDrafterModuleLane
 	uint64_t timeout_ns;
 } SparkDrafterModuleLane;
 
-typedef struct SparkDrafterModuleBind
-{
+typedef struct SparkDrafterModuleBind {
 	uint64_t device_bytes;
 	uint64_t device_free_bytes;
 	uint64_t device_total_bytes;
@@ -44,8 +42,7 @@ typedef struct SparkDrafterModuleBind
 	char text[SPARK_DRAFTER_MODULE_TEXT_BYTES];
 } SparkDrafterModuleBind;
 
-typedef struct SparkDrafterModuleInterface
-{
+typedef struct SparkDrafterModuleInterface {
 	uint32_t abi_version;
 	uint32_t descriptor_bytes;
 	const char *name;

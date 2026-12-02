@@ -2,9 +2,9 @@
 
 #include <stdint.h>
 #include "inference/kernels/frame_error.h"
-#include "inference/kernels/kv.cuh"
-#include "inference/kernels/kv_shard.cuh"
-#include "inference/kernels/topk.cuh"
+#include "inference/kernels/kv.h"
+#include "inference/kernels/kv_shard.h"
+#include "inference/kernels/topk.h"
 #include "tests/cuda_helpers/inference/kernels/dtype.cuh"
 
 template<class Geometry>

@@ -17,8 +17,9 @@ float lm_quant_shared[LM_HOST_SHARED_BYTES / sizeof(float)];
 #define LM_WARP_LANES LM_HOST_WARP_LANES
 
 #define __CUDACC__ 1
-#include "inference/kernels/kv.cuh"
-#include "inference/kernels/attn.cuh"
+#include "inference/kernels/kv.h"
+#include "inference/kernels/attn.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define LATENT 8u
 #define ROPE 8u

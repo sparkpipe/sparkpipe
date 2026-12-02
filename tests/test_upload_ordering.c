@@ -1,4 +1,5 @@
 #include "sparkpipe/spark_gpu.h"
+#include "cuda_runtime_api.h"
 
 #include <stdint.h>
 #include <stdio.h>

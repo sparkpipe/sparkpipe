@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <assert.h>
 #include "sparkpipe/spark_status.h"
 
 #define SPARK_WEIGHTD_RANGE_MANIFEST_VERSION 2u
@@ -9,8 +10,7 @@
 #define SPARK_WEIGHTD_RANGES_PER_EXPERT_MAX 16u
 #define SPARK_WEIGHTD_EXPERT_CHUNK_BYTES (2ull * 1024ull * 1024ull)
 
-typedef struct SparkWeightdRange
-{
+typedef struct SparkWeightdRange {
 	uint64_t offset;
 	uint64_t bytes;
 	uint8_t digest[16];
@@ -19,23 +19,20 @@ typedef struct SparkWeightdRange
 	uint32_t kind;
 } SparkWeightdRange;
 
-typedef struct SparkWeightdRangeGroup
-{
+typedef struct SparkWeightdRangeGroup {
 	uint32_t layer;
 	uint32_t expert;
 	uint32_t first_range;
 	uint32_t range_count;
 } SparkWeightdRangeGroup;
 
-typedef struct SparkWeightdSpan
-{
+typedef struct SparkWeightdSpan {
 	uint64_t offset;
 	uint64_t bytes;
 	uint64_t compact_offset;
 } SparkWeightdSpan;
 
-typedef struct SparkWeightdManifest
-{
+typedef struct SparkWeightdManifest {
 	SparkWeightdRange *ranges;
 	SparkWeightdRangeGroup *groups;
 	uint32_t range_count;
@@ -46,8 +43,7 @@ typedef struct SparkWeightdManifest
 	uint64_t spine_allocation_bytes;
 } SparkWeightdManifest;
 
-typedef struct SparkWeightdPoolPlan
-{
+typedef struct SparkWeightdPoolPlan {
 	uint64_t exact_bytes;
 	uint64_t cap_bytes;
 	uint64_t request_bytes;
@@ -57,14 +53,12 @@ typedef struct SparkWeightdPoolPlan
 
 #define SPARK_WEIGHTD_MANIFEST_RANGE_TABLE_BYTES (sizeof(SparkWeightdRange) + sizeof(SparkWeightdRangeGroup) + sizeof(SparkWeightdSpan) + SPARK_WEIGHTD_MANIFEST_GROUP_STATE_BYTES_MAX)
 
-#if !defined(__cplusplus)
-_Static_assert((uint64_t)SPARK_WEIGHTD_RANGE_COUNT_MAX * SPARK_WEIGHTD_MANIFEST_RANGE_TABLE_BYTES <= SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX,
+static_assert((uint64_t)SPARK_WEIGHTD_RANGE_COUNT_MAX * SPARK_WEIGHTD_MANIFEST_RANGE_TABLE_BYTES <= SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX,
     "SPARK_WEIGHTD_RANGE_COUNT_MAX must keep one manifest's host tables inside SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX");
-_Static_assert((uint64_t)SPARK_WEIGHTD_RANGE_COUNT_MAX * 2u * SPARK_WEIGHTD_MANIFEST_RANGE_TABLE_BYTES > SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX,
+static_assert((uint64_t)SPARK_WEIGHTD_RANGE_COUNT_MAX * 2u * SPARK_WEIGHTD_MANIFEST_RANGE_TABLE_BYTES > SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX,
     "SPARK_WEIGHTD_RANGE_COUNT_MAX is the largest power of two inside SPARK_WEIGHTD_MANIFEST_TABLE_BYTES_MAX");
-_Static_assert((SPARK_WEIGHTD_RANGE_COUNT_MAX & (SPARK_WEIGHTD_RANGE_COUNT_MAX - 1u)) == 0u,
+static_assert((SPARK_WEIGHTD_RANGE_COUNT_MAX & (SPARK_WEIGHTD_RANGE_COUNT_MAX - 1u)) == 0u,
     "SPARK_WEIGHTD_RANGE_COUNT_MAX is a power of two");
-#endif
 
 #ifdef __cplusplus
 extern "C" {

@@ -9,7 +9,8 @@
 
 #include "tests/host_cuda/lm_host_threads.cuh"
 LmHostDim3 blockDim,gridDim;
-#include "inference/kernels/attn_shard.cuh"
+#include "inference/kernels/attn_shard.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define HOST_PAGE 64u
 #define HOST_LATENT 512u

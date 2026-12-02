@@ -41,8 +41,7 @@ static inline void LmPackValue(uint8_t *packed, const SparkDeviceParameter *layo
 }
 
 template<typename... Parameters>
-struct LmParameterTable
-{
+struct LmParameterTable {
 	SparkDeviceParameter items[sizeof...(Parameters) + 1u];
 	uint32_t bytes;
 };
