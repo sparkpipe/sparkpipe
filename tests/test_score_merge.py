@@ -30,7 +30,7 @@ def read_rank_dump(path):
     assert len(blob) >= hdr_size, f"truncated header in {path}"
     hdr = struct.unpack_from(HEADER_FMT, blob, 0)
     magic, version, header_bytes, tp_rank, tp_degree, shard_begin, shard_end, vocab, hidden, top_k, tier2 = hdr[:11]
-    assert magic.startswith(b"SPSD"), f"bad magic {magic!r}"
+    assert magic == b"SPSCORE1", f"bad magic {magic!r}"
     assert version == 1 and header_bytes == hdr_size and top_k == TOP_K
     off = header_bytes
     prefix_size = struct.calcsize(ROW_PREFIX_FMT)
@@ -158,7 +158,7 @@ def check_c11_writer(work):
     logits = (hid.astype(np.float32) @ head.astype(np.float32).T).astype(np.float32)
     dumps = []
     for rank in range(tp):
-        d = read_rank_dump(out_dir / f"rows.r{rank:02d}.bin")
+        d = read_rank_dump(out_dir / f"score.r{rank:02d}.bin")
         assert d["end"] is not None and d["end"][2] == rows, f"rank {rank} missing or wrong end record"
         assert len(d["rows"]) == rows
         dumps.append(d)
@@ -176,7 +176,7 @@ def check_c11_writer(work):
         [str(binary), str(fail_dir), str(tp), str(rows), str(hidden), str(width), str(doc_rows), str(seed), "-", "-", "2"],
         check=True,
     )
-    failed = read_rank_dump(fail_dir / "rows.r02.bin")
+    failed = read_rank_dump(fail_dir / "score.r02.bin")
     assert failed["end"] is None, "failed rank unexpectedly wrote end record"
 
 
