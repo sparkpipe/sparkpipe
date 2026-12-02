@@ -717,10 +717,16 @@ static int DraftdControlListen(const char *path)
 		return -1;
 	}
 	memcpy(address.sun_path, path, strlen(path) + 1u);
-	if ( lstat(path, &info) == 0 && S_ISSOCK(info.st_mode) )
+	if ( lstat(path, &info) == 0 ) {
+		if ( !S_ISSOCK(info.st_mode) || info.st_uid != geteuid() ) {
+			fprintf(stderr, "sparkpipe_draftd: refusing to replace control socket %s not owned by uid %u\n", path, (unsigned)geteuid());
+			return -1;
+		}
 		(void)unlink(path);
+	}
 	fd = socket(AF_UNIX, SOCK_STREAM, 0);
-	if ( fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || bind(fd, (const struct sockaddr *)&address, sizeof(address)) != 0 || listen(fd, 4) != 0 ||
+	if ( fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || bind(fd, (const struct sockaddr *)&address, sizeof(address)) != 0 ||
+		chmod(path, 0600) != 0 || listen(fd, 4) != 0 ||
 		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) != 0 ) {
 		fprintf(stderr, "sparkpipe_draftd: the control socket %s does not listen: %s\n", path, strerror(errno));
 		if ( fd >= 0 )
@@ -739,26 +745,42 @@ static void DraftdControlTimeouts(int fd, int seconds)
 	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 }
 
+static size_t DraftdControlRead(int fd, char *buffer, size_t capacity, int stop_on_newline)
+{
+	size_t used = 0u;
+	ssize_t got;
+	while ( used + 1u < capacity ) {
+		got = read(fd, buffer + used, capacity - 1u - used);
+		if ( got < 0 && errno == EINTR ) continue;
+		if ( got <= 0 ) break;
+		used += (size_t)got;
+		if ( stop_on_newline != 0 && memchr(buffer, '\n', used) != 0 ) break;
+	}
+	buffer[used] = '\0';
+	return used;
+}
+
+static int DraftdControlSendAll(int fd, const char *data, size_t length)
+{
+	for ( size_t sent = 0u; sent < length; ) {
+		const ssize_t got = send(fd, data + sent, length - sent, MSG_NOSIGNAL);
+		if ( got < 0 && errno == EINTR ) continue;
+		if ( got <= 0 ) return 0;
+		sent += (size_t)got;
+	}
+	return 1;
+}
+
 static void DraftdControlServe(int listen_fd, DraftdLane *lanes, uint32_t lane_count)
 {
 	char line[DRAFTD_CONTROL_LINE_BYTES], reply[DRAFTD_CONTROL_REPLY_BYTES];
-	size_t used = 0u;
-	ssize_t got;
 	const int fd = accept(listen_fd, 0, 0);
 	if ( fd < 0 ) return;
 	(void)fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
 	DraftdControlTimeouts(fd, DRAFTD_CONTROL_IO_SECONDS);
-	while ( used + 1u < sizeof(line) && (got = read(fd, line + used, sizeof(line) - 1u - used)) > 0 ) {
-		used += (size_t)got;
-		if ( memchr(line, '\n', used) != 0 ) break;
-	}
-	line[used] = '\0';
+	(void)DraftdControlRead(fd, line, sizeof(line), 1);
 	DraftdControlCommand(lanes, lane_count, line, reply, sizeof(reply));
-	for ( size_t sent = 0u, length = strlen(reply); sent < length; ) {
-		got = send(fd, reply + sent, length - sent, MSG_NOSIGNAL);
-		if ( got <= 0 ) break;
-		sent += (size_t)got;
-	}
+	(void)DraftdControlSendAll(fd, reply, strlen(reply));
 	(void)close(fd);
 }
 
@@ -766,8 +788,7 @@ static int DraftdControlClient(const char *path, const char *command, const char
 {
 	struct sockaddr_un address;
 	char request[DRAFTD_CONTROL_LINE_BYTES], reply[DRAFTD_CONTROL_REPLY_BYTES];
-	size_t used = 0u;
-	ssize_t got;
+	size_t used;
 	int fd;
 	memset(&address, 0, sizeof(address));
 	address.sun_family = AF_UNIX;
@@ -780,20 +801,17 @@ static int DraftdControlClient(const char *path, const char *command, const char
 	fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if ( fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || connect(fd, (const struct sockaddr *)&address, sizeof(address)) != 0 ) {
 		fprintf(stderr, "sparkpipe_draftd: no sparkpipe_draftd answers on %s: %s\n", path, strerror(errno));
-		if ( fd >= 0 )
-			(void)close(fd);
+		if ( fd >= 0 ) (void)close(fd);
 		return 1;
 	}
 	DraftdControlTimeouts(fd, DRAFTD_CONTROL_WAIT_SECONDS);
-	if ( send(fd, request, strlen(request), MSG_NOSIGNAL) != (ssize_t)strlen(request) ) {
+	if ( DraftdControlSendAll(fd, request, strlen(request)) == 0 ) {
 		fprintf(stderr, "sparkpipe_draftd: the control request did not send: %s\n", strerror(errno));
 		(void)close(fd);
 		return 1;
 	}
-	while ( used + 1u < sizeof(reply) && (got = read(fd, reply + used, sizeof(reply) - 1u - used)) > 0 )
-		used += (size_t)got;
+	used = DraftdControlRead(fd, reply, sizeof(reply), 0);
 	(void)close(fd);
-	reply[used] = '\0';
 	fputs(reply, stdout);
 	if ( used == 0u ) {
 		fprintf(stderr, "sparkpipe_draftd: no control reply from %s within %d s\n", path, DRAFTD_CONTROL_WAIT_SECONDS);
