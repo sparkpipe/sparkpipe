@@ -2,7 +2,7 @@
 """SparkMathFloatToBf16 rounds to nearest even and keeps every NaN a NaN.
 
 The shared conversion (inference/kernels/kernel_math.h, used by every CUDA
-and Metal kernel through LmFloatToBf16) is built through the host CUDA shim
+and Metal kernel through LmFloatToBf16) is built with pure C11
 and run on a set of float32 bit patterns: the NaNs whose payload sits only
 in the low 16 bits (which the bare round-to-nearest-even formula carries into
 the exponent and turns into infinity), quiet and signalling NaNs of both
@@ -22,26 +22,25 @@ import tempfile
 from fractions import Fraction
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
 
 PROBE = r"""
-#include "tests/host_cuda/lm_host_cuda.cuh"
 #include "inference/kernels/kernel_math.h"
 #include <stdio.h>
 #include <string.h>
 int main(void)
 {
 	uint32_t bits;
-	while ( fread(&bits,4,1,stdin) == 1 )
+	while ( fread(&bits, 4, 1, stdin) == 1 )
 	{
 		float value;
-		uint16_t shared,bare;
-		memcpy(&value,&bits,4);
+		uint16_t shared, bare;
+		memcpy(&value, &bits, 4);
 		shared = SparkMathFloatToBf16(value);
 		bare = (uint16_t)((bits + 0x7fffu + ((bits >> 16u) & 1u)) >> 16u);
-		if ( fwrite(&shared,2,1,stdout) != 1 || fwrite(&bare,2,1,stdout) != 1 )
+		if ( fwrite(&shared, 2, 1, stdout) != 1 || fwrite(&bare, 2, 1, stdout) != 1 )
 			return(2);
 	}
 	return(0);
@@ -106,11 +105,10 @@ def patterns():
 def main():
     cases = patterns()
     with tempfile.TemporaryDirectory() as directory:
-        source = Path(directory) / "bf16_probe.cu"
+        source = Path(directory) / "bf16_probe.c"
         binary = Path(directory) / "bf16_probe"
         source.write_text(PROBE)
-        subprocess.run([host_cuda_cxx(), "-std=c++17", "-O2", "-I" + str(ROOT), "-I" + str(ROOT / "tests/host_cuda"), "-x", "c++",
-                        str(source), "-o", str(binary)], check=True)
+        compile_host_c(source, binary, link_emu=False, skl2_headers=())
         output = subprocess.run([str(binary)], input=struct.pack("<%dI" % len(cases), *cases), capture_output=True, check=True, timeout=120).stdout
     results = struct.unpack("<%dH" % (2 * len(cases)), output)
     failures = 0

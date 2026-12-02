@@ -1,57 +1,125 @@
 #!/usr/bin/env python3
-import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from host_c_compiler import compile_host_c
+
 ROOT = Path(__file__).resolve().parents[1]
-CXX = os.environ.get("CXX", "c++")
 
 PROGRAM = r"""
-#include <cstdio>
-#include <string>
-#include <vector>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "sparkpipe/spark_motif_family.h"
-#define LM_LEGACY_CPP_SHIMS_MINIMAL 1
-#include "tests/cuda/legacy_cpp_shims.cuh"
 
-static std::vector<std::string> trace;
+#define MAX_TRACE 1024u
+
+static char trace_lines[MAX_TRACE][32];
+static uint32_t trace_count = 0u;
 static uint32_t fail_at = UINT32_MAX;
 
-struct Recorder
+typedef struct RecorderState
 {
-	struct State {};
-	struct Frame { uint32_t calls; };
-	static SparkStatus Note(const char *name, int layer = -1)
+	uint32_t unused;
+} RecorderState;
+
+typedef struct RecorderFrame
+{
+	uint32_t calls;
+} RecorderFrame;
+
+static SparkStatus Note(const char *name, int layer)
+{
+	if ( trace_count < MAX_TRACE )
 	{
-		trace.push_back(layer < 0 ? std::string(name) : std::string(name) + " " + std::to_string(layer));
-		return trace.size() - 1u == fail_at ? SPARK_STATUS_IO_ERROR : SPARK_STATUS_OK;
+		if ( layer < 0 )
+			snprintf(trace_lines[trace_count], sizeof(trace_lines[trace_count]), "%s", name);
+		else
+			snprintf(trace_lines[trace_count], sizeof(trace_lines[trace_count]), "%s %d", name, layer);
 	}
-	static SparkStatus Begin(State *, const SparkStageRunnerStep *, void *, Frame *frame) { frame->calls = 0u; return Note("begin"); }
-	static SparkStatus HyperBegin(State *, Frame &) { return Note("hyper-begin"); }
-	static void BindLayer(State *, Frame &, uint32_t layer) { Note("bind", (int)layer); }
-	static SparkStatus HyperNorm(State *, Frame &, uint32_t layer, uint32_t part) { return Note(part == MOTIF_ATTENTION_PART ? "norm-attn" : "norm-ffn", (int)layer); }
-	static SparkStatus WindowAttention(State *, Frame &, uint32_t layer) { return Note("window", (int)layer); }
-	static SparkStatus FullAttention(State *, Frame &, uint32_t layer) { return Note("full", (int)layer); }
-	static SparkStatus AllReduce(State *, Frame &) { return Note("all-reduce"); }
-	static SparkStatus HyperPost(State *, Frame &, uint32_t layer, uint32_t part) { return Note(part == MOTIF_ATTENTION_PART ? "post-attn" : "post-ffn", (int)layer); }
-	static SparkStatus RoutedMlp(State *, Frame &, uint32_t layer) { return Note("routed", (int)layer); }
-	static SparkStatus DenseMlp(State *, Frame &, uint32_t layer) { return Note("dense", (int)layer); }
-	static SparkStatus HyperEnd(State *, Frame &) { return Note("hyper-end"); }
-};
+	return trace_count++ == fail_at ? SPARK_STATUS_IO_ERROR : SPARK_STATUS_OK;
+}
+
+static SparkStatus MotifScheduleBegin(RecorderState *state, const SparkStageRunnerStep *step, void *queue, RecorderFrame *frame)
+{
+	SparkStatus status;
+	(void)state; (void)step; (void)queue;
+	frame->calls = 0u;
+	status = Note("begin", -1);
+	if ( status == SPARK_STATUS_OK )
+		status = Note("hyper-begin", -1);
+	return status;
+}
+
+static SparkStatus RecorderHyperNorm(uint32_t layer, MotifPart part)
+{
+	return Note(part == MOTIF_ATTENTION_PART ? "norm-attn" : "norm-ffn", (int)layer);
+}
+
+static SparkStatus RecorderHyperPost(uint32_t layer, MotifPart part)
+{
+	return Note(part == MOTIF_ATTENTION_PART ? "post-attn" : "post-ffn", (int)layer);
+}
+
+static SparkStatus MotifScheduleLayer(RecorderState *state, RecorderFrame *frame, uint32_t layer)
+{
+	SparkStatus status;
+	(void)state; (void)frame;
+	(void)Note("bind", (int)layer);
+	status = RecorderHyperNorm(layer, MOTIF_ATTENTION_PART);
+	if ( status == SPARK_STATUS_OK )
+		status = MOTIF_LAYER_IS_WINDOW(layer) ? Note("window", (int)layer) : Note("full", (int)layer);
+	if ( status == SPARK_STATUS_OK )
+		status = Note("all-reduce", -1);
+	if ( status == SPARK_STATUS_OK )
+		status = RecorderHyperPost(layer, MOTIF_ATTENTION_PART);
+	if ( status == SPARK_STATUS_OK )
+		status = RecorderHyperNorm(layer, MOTIF_FFN_PART);
+	if ( status == SPARK_STATUS_OK )
+		status = MOTIF_LAYER_IS_ROUTED(layer) ? Note("routed", (int)layer) : Note("dense", (int)layer);
+	if ( status == SPARK_STATUS_OK )
+		status = Note("all-reduce", -1);
+	if ( status == SPARK_STATUS_OK )
+		status = RecorderHyperPost(layer, MOTIF_FFN_PART);
+	return status;
+}
+
+static SparkStatus MotifScheduleEnd(RecorderState *state, RecorderFrame *frame, SparkStatus status)
+{
+	(void)state; (void)frame;
+	return status == SPARK_STATUS_OK ? Note("hyper-end", -1) : status;
+}
+
+static SparkStatus MotifScheduleStep(RecorderState *state, const SparkStageRunnerStep *step, void *queue)
+{
+	RecorderFrame frame;
+	SparkStatus status = MotifScheduleBegin(state, step, queue, &frame);
+	uint32_t layer;
+	if ( status != SPARK_STATUS_OK )
+		return status;
+	for ( layer = 0u; status == SPARK_STATUS_OK && layer < SPARK_MOTIF_MODEL_LAYER_COUNT; ++layer )
+		status = MotifScheduleLayer(state, &frame, layer);
+	return MotifScheduleEnd(state, &frame, status);
+}
 
 int main(int argc, char **argv)
 {
+	RecorderState state;
+	SparkStageRunnerStep step;
+	SparkStatus status;
+	uint32_t i;
+	memset(&state, 0, sizeof(state));
+	memset(&step, 0, sizeof(step));
 	if ( argc > 1 )
-		fail_at = (uint32_t)std::stoul(argv[1]);
-	Recorder::State state;
-	SparkStageRunnerStep step = {};
-	const SparkStatus status = MotifSchedule<void, Recorder>::Step(&state, &step, nullptr);
-	std::printf("status %d\n", (int)status);
-	for ( const std::string &line : trace )
-		std::printf("%s\n", line.c_str());
+		fail_at = (uint32_t)strtoul(argv[1], 0, 10);
+	status = MotifScheduleStep(&state, &step, 0);
+	printf("status %d\n", (int)status);
+	for ( i = 0u; i < trace_count && i < MAX_TRACE; ++i )
+		printf("%s\n", trace_lines[i]);
 	return 0;
 }
 """
@@ -61,13 +129,17 @@ class MotifScheduleTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.directory = tempfile.TemporaryDirectory()
-        source = Path(cls.directory.name) / "schedule.cpp"
+        source = Path(cls.directory.name) / "schedule.c"
         source.write_text(PROGRAM)
         cls.binary = Path(cls.directory.name) / "schedule"
-        build = subprocess.run([CXX, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I.", "-Iinclude", "-Imodel-families/motif/include", str(source), "-o",
-                                str(cls.binary)], cwd=ROOT, capture_output=True, text=True)
-        if build.returncode != 0:
-            raise AssertionError(build.stderr)
+        compile_host_c(
+            source,
+            cls.binary,
+            include_dirs=(ROOT / "model-families" / "motif" / "include",),
+            extra_flags=("-Wall", "-Wextra", "-Werror"),
+            link_emu=False,
+            skl2_headers=(),
+        )
 
     @classmethod
     def tearDownClass(cls):

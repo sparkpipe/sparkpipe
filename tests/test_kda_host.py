@@ -6,21 +6,18 @@ import sys
 import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "kda_host.cu"
+SOURCE = ROOT / "tests" / "host_c" / "kda_host.c"
 WORK_DIRECTORY = tempfile.TemporaryDirectory()
 BINARY = Path(WORK_DIRECTORY.name) / "lm_kda_host"
 
 def build():
-    result = subprocess.run(
-        [host_cuda_cxx(), "-std=c++17", "-O0", f"-I{ROOT}/tests/host_cuda/shim", f"-I{ROOT}/tests/host_cuda", f"-I{ROOT}", f"-I{ROOT}/include",
-         "-x", "c++", str(SOURCE), "-o", str(BINARY)],
-        capture_output=True, text=True)
-    if result.returncode != 0:
-        errors = [l for l in result.stderr.split("\n") if "error" in l]
-        print("FAIL host build:", (errors or [result.stderr])[0][:200])
+    try:
+        compile_host_c(SOURCE, BINARY)
+    except subprocess.CalledProcessError as exc:
+        print("FAIL host build:", exc)
         return False
     return True
 
