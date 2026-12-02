@@ -42,6 +42,7 @@ struct SparkDeviceQueue {
 	uint64_t id;
 	uint64_t submitted;
 	uint32_t borrows;
+	uint32_t waiters;
 	void *backend;
 	SparkDeviceProgram *recording;
 	SparkDeviceQueue *next;
@@ -112,6 +113,7 @@ struct SparkDeviceEvent {
 	uint64_t sequence;
 	uint32_t recorded;
 	uint32_t programs;
+	uint32_t waiters;
 	void *backend;
 	SparkDeviceStamp stamps[SPARK_DEVICE_STAMPS];
 };

@@ -185,16 +185,35 @@ static void TestLatch(const SparkNvrmCubinKernel *kernel)
 	shape.latch_arrive = 41u;
 	CHECK(SparkNvrmQmdBuild(&shape,&qmd,"latch") == SPARK_STATUS_OK && FIELD(&qmd,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_VALID) == 1u &&
 		FIELD(&qmd,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_ID) == 41u && FIELD(&qmd,NVCEC0_QMDV05_00_WAIT_ON_LATCH_VALID) == 0u &&
-		FIELD(&qmd,NVCEC0_QMDV05_00_HOLD_CTA_LAUNCH_UNTIL_PARENT_LATCH_ACQUIRE_AND_CTA_COMPLETE) == 0u,
-		"every launch arrives at its own latch and waits on none");
+		FIELD(&qmd,NVCEC0_QMDV05_00_HOLD_CTA_LAUNCH_UNTIL_PARENT_LATCH_ACQUIRE_AND_CTA_COMPLETE) == 0u &&
+		FIELD(&qmd,NVCEC0_QMDV05_00_RELEASE_REDUCTION_ENABLE(0)) == NVCEC0_QMDV05_00_RELEASE_REDUCTION_ENABLE_TRUE &&
+		FIELD(&qmd,NVCEC0_QMDV05_00_RELEASE_REDUCTION_OP(0)) == NVCEC0_QMDV05_00_RELEASE_REDUCTION_OP_RED_MAX &&
+		FIELD(&qmd,NVCEC0_QMDV05_00_RELEASE_REDUCTION_FORMAT(0)) == NVCEC0_QMDV05_00_RELEASE_REDUCTION_FORMAT_UNSIGNED,
+		"every launch arrives at its own latch, waits on none, and releases its fence with unsigned RED_MAX");
 	shape.latch_wait = 40u;
 	CHECK(SparkNvrmQmdBuild(&shape,&qmd,"latch") == SPARK_STATUS_OK && FIELD(&qmd,NVCEC0_QMDV05_00_WAIT_ON_LATCH_VALID) == 1u &&
 		FIELD(&qmd,NVCEC0_QMDV05_00_WAIT_ON_LATCH_ID) == 40u &&
 		FIELD(&qmd,NVCEC0_QMDV05_00_HOLD_CTA_LAUNCH_UNTIL_PARENT_LATCH_ACQUIRE_AND_CTA_COMPLETE) == 0u &&
 		FIELD(&qmd,NVCEC0_QMDV05_00_HOLD_MEMBAR_UNTIL_LATCH_ACQUIRE) == 1u &&
 		FIELD(&qmd,NVCEC0_QMDV05_00_LATCH_ACQUIRE_INVALIDATE_SHADER_DATA_CACHE) == 1u &&
-		FIELD(&qmd,NVCEC0_QMDV05_00_LATCH_ACQUIRE_INVALIDATE_TEXTURE_DATA_CACHE) == 1u && FIELD(&qmd,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_ID) == 41u,
-		"a dependent launch waits on the launch before it, overlaps block launch with griddepcontrol.wait, holds its membar and invalidates data caches");
+		FIELD(&qmd,NVCEC0_QMDV05_00_LATCH_ACQUIRE_INVALIDATE_TEXTURE_DATA_CACHE) == 1u && FIELD(&qmd,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_ID) == 41u &&
+		FIELD(&qmd,NVCEC0_QMDV05_00_RELEASE_REDUCTION_ENABLE(0)) == NVCEC0_QMDV05_00_RELEASE_REDUCTION_ENABLE_TRUE &&
+		FIELD(&qmd,NVCEC0_QMDV05_00_RELEASE_REDUCTION_OP(0)) == NVCEC0_QMDV05_00_RELEASE_REDUCTION_OP_RED_MAX,
+		"a dependent launch waits on the launch before it, overlaps block launch with griddepcontrol.wait, holds its membar, invalidates data caches and uses RED_MAX release");
+	{
+		SparkNvrmLaunchShape base = ShapeFor(kernel),stamped_shape = shape;
+		SparkNvrmQmd tpl,stamped;
+		base.release_address = 0u;
+		CHECK(SparkNvrmQmdBuild(&base,&tpl,"tpl") == SPARK_STATUS_OK &&
+			SparkNvrmQmdStamp(&tpl,&stamped_shape,&stamped,"stamp") == SPARK_STATUS_OK &&
+			FIELD(&stamped,NVCEC0_QMDV05_00_RELEASE_REDUCTION_ENABLE(0)) == NVCEC0_QMDV05_00_RELEASE_REDUCTION_ENABLE_TRUE &&
+			FIELD(&stamped,NVCEC0_QMDV05_00_RELEASE_REDUCTION_OP(0)) == NVCEC0_QMDV05_00_RELEASE_REDUCTION_OP_RED_MAX,
+			"stamping a latched launch from a template enables RED_MAX release");
+		stamped_shape.release_address = 0u;
+		CHECK(SparkNvrmQmdStamp(&stamped,&stamped_shape,&tpl,"clear") == SPARK_STATUS_OK &&
+			FIELD(&tpl,NVCEC0_QMDV05_00_RELEASE_REDUCTION_ENABLE(0)) == 0u,
+			"stamping without a release clears RED_MAX reduction");
+	}
 	shape.latch_wait = 0u;
 	shape.next_qmd_address = 0x1000700400ull;
 	CHECK(SparkNvrmQmdBuild(&shape,&qmd,"chain") == SPARK_STATUS_OK && FIELD(&qmd,NVCEC0_QMDV05_00_DEPENDENT_QMD0_ENABLE) == 1u &&
