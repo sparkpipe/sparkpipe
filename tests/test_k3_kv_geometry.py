@@ -21,8 +21,19 @@ SHIMS = [
 ]
 
 
-def defines(path, pattern):
+def read_with_local_includes(path):
     text = path.read_text().replace("\\\n", " ")
+    chunks = []
+    for inc in re.findall(r'#include\s+"([^"]+)"', text):
+        inc_path = ROOT / inc
+        if inc_path.is_file() and inc_path.parent == path.parent:
+            chunks.append(inc_path.read_text().replace("\\\n", " "))
+    chunks.append(text)
+    return "\n".join(chunks)
+
+
+def defines(path, pattern):
+    text = read_with_local_includes(path)
     values = {}
     for name, value in re.findall(pattern, text):
         expression = re.sub(r"\(u?int\d+_t\)", "", value.strip())

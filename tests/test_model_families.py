@@ -61,8 +61,9 @@ FAMILIES = {
 
 def defines(path: Path) -> dict[str, str]:
 	texts = [path.read_text(errors="surrogateescape")]
-	if (path.parent / "llm_defines.h").is_file():
-		texts.append((path.parent / "llm_defines.h").read_text(errors="surrogateescape"))
+	for sibling in ("llm_defines.h", "generated_config.h"):
+		if (path.parent / sibling).is_file():
+			texts.append((path.parent / sibling).read_text(errors="surrogateescape"))
 	values = {}
 	for text in texts:
 		values.update(re.findall(r"#define (\w+) (\d+)u", text))

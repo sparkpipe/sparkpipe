@@ -171,8 +171,8 @@ ADAPTERS = (
         ["modules/ling3_resident_decode_stage/include", "model-families/ling/include"],
         [f'-DLING3_CONTRACT_SHA256="{SHA}"'],
         "SparkLing3StageModel",
-        0,
-        0,
+        16,
+        1,
     ),
     (
         "ling31_flash",
@@ -180,8 +180,8 @@ ADAPTERS = (
         ["modules/ling3_resident_decode_stage/include", "model-families/ling/include"],
         [f'-DLING3_CONTRACT_SHA256="{SHA}"', "-DLING31_FLASH=1"],
         "SparkLing3StageModel",
-        0,
-        0,
+        16,
+        1,
     ),
     (
         "ling32_air",
@@ -189,8 +189,8 @@ ADAPTERS = (
         ["modules/ling3_resident_decode_stage/include", "model-families/ling/include"],
         [f'-DLING3_CONTRACT_SHA256="{SHA}"', "-DLING32_AIR=1"],
         "SparkLing3StageModel",
-        0,
-        0,
+        16,
+        1,
     ),
     (
         "motif3",
@@ -198,8 +198,8 @@ ADAPTERS = (
         ["modules/motif3_tp16_resident_decode_stage/include", "model-families/motif/include"],
         [f'-DMOTIF3_TP16_CONTRACT_SHA256="{SHA}"'],
         "SparkMotif3Tp16StageModel",
-        0,
-        0,
+        16,
+        1,
     ),
 )
 

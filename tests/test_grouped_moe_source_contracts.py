@@ -41,16 +41,18 @@ def main() -> None:
         reject(text, "LmLaunchGroupedTileM(packed_rows", f"{family} route-priced tile")
 
     k3 = read("model-families/k3/source/layer.h")
-    require(k3, "b->expert_w1_weight, packed_rows, rows,", "K3 W1 token count")
-    require(k3, "b->expert_w2_weight, packed_rows, rows,", "K3 W2 token count")
-    # K3 consumes the indirect form (route.cuh's contract), so the gather and
+    require(k3, "K3ExpertGemmDispatch(b, b->expert_w1_weight, b->latent_bf16, b->group_tile_prefix_w1,\n\t\t\tb->route_source_token, rows, packed_rows, rows,", "K3 W1 token count and route map")
+    require(k3, "K3ExpertGemmDispatch(b, b->expert_w2_weight, b->intermediate_bf16, b->group_tile_prefix_w2,\n\t\t0, 0u, packed_rows, rows,", "K3 W2 token count")
+    # K3 consumes the indirect form (route.h's contract), so the gather and
     # its packed copy are deleted. The deletion comment narrates what stood
     # here, so the rejects read the code with comments stripped.
     k3_code = "\n".join(line.split("//")[0] for line in k3.split("\n"))
-    require(k3, "gemm.source_row_map = b->route_source_token;",
+    require(k3, "gemm.source_row_map = src_map;",
             "K3 W1 route-map A rows")
-    require(k3, "LmGemmWeightOnlyLaunchModeC(LM_FMT_MXFP4, K3_LAYER_TILE_N, K3_LAYER_STAGES, 1u,",
+    require(k3, "LmGemmWeightOnlyLaunchModeC(LM_FMT_MXFP4, K3_LAYER_TILE_N, K3_LAYER_STAGES, is_w2 == 0u ? 1u : 0u,",
             "K3 indirect routed W1")
+    require(k3, "&gemm, act, weight, packed_rows, rows, K3_TOP_K,",
+            "K3 grouped GEMM token count")
     reject(k3_code, "LmGatherRowsKernel", "K3 gathered routed activation")
     reject(k3_code, "route_gather_bf16", "K3 packed activation copy")
 

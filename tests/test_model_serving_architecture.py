@@ -484,6 +484,7 @@ def main() -> int:
     poll_input_after = resident.index(poll_input, submit_one + 1)
     poll_output_after = resident.index(poll_output, poll_input_after + 1)
     drain_after = resident.index(drain_routes, poll_output_after + 1)
+    resident_flat = re.sub(r"\s+", " ", resident)
     require(
         drain_before < poll_input_before < poll_output_before < drain_middle
         < submit_one < poll_input_after < poll_output_after < drain_after
@@ -491,7 +492,7 @@ def main() -> int:
         and resident.count(submit_route) == 1
         and resident.count(poll_input) == 2
         and resident.count(poll_output) == 2
-        and "uint32_t next_adapter_route;" in resident
+        and re.search(r"\buint32_t\b[^;]*\bnext_adapter_route\b", resident) is not None
         and "start = allow_adapter != 0u ? runtime->next_adapter_route : 0u;"
         in resident
         # p1d2 step-loop: adapter-contract admission. The budget is the
@@ -501,22 +502,20 @@ def main() -> int:
         # adapter refuses (BUSY), so the serving loop no longer admits
         # at most one frame per pass regardless of device depth.
         and "typedef struct SparkModelResidentdAdapterBudget" in resident
-        and "uint32_t allowed;" in resident
-        and "uint32_t serial;" in resident
-        and "uint32_t refused;" in resident
+        and re.search(
+            r"typedef struct SparkModelResidentdAdapterBudget\s*\{[^}]*\ballowed\b[^}]*\bserial\b[^}]*\brefused\b[^}]*\bops\b",
+            resident,
+            re.S,
+        ) is not None
         and "SPARK_MODEL_SERVING_ADAPTER_CAPABILITY_ASYNC_COMPLETION) != 0u ?"
         in resident
         and "allow_adapter != 0u ? &budget : 0" in resident
         and "budget.refused == 0u; offset++)" in resident
-        and (
-            "if ( budget == 0 || budget->allowed == 0u ||\n\t\t\t\tbudget->refused != 0u ||\n\t\t\t\t(budget->serial != 0u && budget->ops != 0u) )\n\t\t\t\treturn(SPARK_STATUS_OK);"
-            in resident
-            or "if ( budget == 0 || budget->allowed == 0u || budget->refused != 0u || (budget->serial != 0u && budget->ops != 0u) )\n\t\t\t\treturn(SPARK_STATUS_OK);"
-            in resident
-        )
-        and "if ( status == SPARK_STATUS_BUSY )\n\t\t\t{\n\t\t\t\tbudget->refused = 1u;\n\t\t\t\treturn(SPARK_STATUS_OK);\n\t\t\t}"
-        in resident
-        and "budget->ops++;\n\t\t\truntime->adapter_op_count++" in resident,
+        and "if ( budget == 0 || budget->allowed == 0u || budget->refused != 0u || (budget->serial != 0u && budget->ops != 0u) ) return(SPARK_STATUS_OK);"
+        in resident_flat
+        and "if ( status == SPARK_STATUS_BUSY ) { budget->refused = 1u; return(SPARK_STATUS_OK); }"
+        in resident_flat
+        and "budget->ops++; runtime->adapter_op_count++" in resident_flat,
         "resident reactor does not bound adapter work by the adapter contract",
     )
     require(

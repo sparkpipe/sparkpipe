@@ -31,17 +31,36 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def tile_depths():
     depths = {}
-    for path in sorted(glob.glob(os.path.join(ROOT, "inference/kernels/formats/*.h"))):
-        text = open(path).read()
-        match = re.search(r"kTileK\s*=\s*(\d+)u", text)
-        if match:
-            depths[os.path.splitext(os.path.basename(path))[0]] = int(match.group(1))
+    gemm_h = open(os.path.join(ROOT, "inference/kernels/gemm.h")).read()
+    bf16_h = open(os.path.join(ROOT, "inference/kernels/formats/bf16.h")).read()
+    names = [m.group(1) for m in re.finditer(r"(LM_FMT_\w+)\s*=\s*\d+u", bf16_h)]
+    table_match = re.search(r"kTable\[\d+\]\s*=\s*\{(.*?)\};", gemm_h, re.S)
+    if not names or not table_match:
+        return depths
+    rows = re.findall(r"\{\s*(\d+)u\s*,\s*(\d+)u\s*,", table_match.group(1))
+    for name, (bits_s, group_s) in zip(names, rows):
+        bits = int(bits_s)
+        group = int(group_s)
+        tile_k = 64
+        for candidate in (64, 128, 256):
+            pitch = (candidate * bits) // 8
+            if (candidate * bits) % 8 == 0 and any(pitch % s == 0 for s in (128, 64, 32)):
+                tile_k = candidate
+                break
+        depths[name.lower().removeprefix("lm_fmt_")] = max(tile_k, group)
     return depths
 
 
 def config_defines(path):
     values = {}
-    for name, value in re.findall(r"#define\s+(\w+)\s+([^\n/]+)", open(path).read()):
+    if not os.path.exists(path):
+        return values
+    text = open(path).read()
+    for inc in re.findall(r'#include\s+"([^"]+)"', text):
+        inc_path = os.path.join(ROOT, inc)
+        if os.path.exists(inc_path) and os.path.dirname(inc_path) == os.path.dirname(path):
+            values.update(config_defines(inc_path))
+    for name, value in re.findall(r"#define\s+(\w+)\s+([^\n/]+)", text):
         values[name] = value.strip()
     return values
 
@@ -68,20 +87,22 @@ def evaluate(expression, values):
 
 def k_extents():
     found = []
-    for layer in sorted(glob.glob(os.path.join(ROOT, "model-families/*/source/layer.cuh"))):
+    for layer in sorted(glob.glob(os.path.join(ROOT, "model-families/*/source/layer.h"))):
         model = os.path.basename(os.path.dirname(os.path.dirname(layer)))
         values = config_defines(os.path.join(os.path.dirname(layer), "config.h"))
-        # widths derived in layer.cuh count too: QWEN38_27B_Q_DIM and
-        # QWEN38_27B_GDN_V_DIM are K extents and live there, not in config.h
         values.update(config_defines(layer))
         source = re.sub(r"\s+", " ", open(layer).read())
-        for match in re.finditer(r"LmGemmLaunch(?:TileK)?<[^(]*\(([^;]*?)\);", source):
-            arguments = [a.strip() for a in match.group(1).split(",")]
-            if len(arguments) < 10:
-                continue
-            expression = arguments[7]
-            extent = evaluate(expression, values)
-            found.append((model, expression, extent))
+        for pattern, k_index in (
+            (r"LmGemmLaunchAsymmetricC\(([^;]*?)\);", 15),
+            (r"LmGemmWeightOnlyLaunchModeC\(([^;]*?)\);", 12),
+        ):
+            for match in re.finditer(pattern, source):
+                arguments = [a.strip() for a in match.group(1).split(",")]
+                if len(arguments) <= k_index:
+                    continue
+                expression = arguments[k_index]
+                extent = evaluate(expression, values)
+                found.append((model, expression, extent))
     return found
 
 
@@ -111,10 +132,11 @@ def main():
         # tile and would have computed zero tiles.
         still_open = []
         for model, expression in unresolved:
-            layer = os.path.join(ROOT, "model-families", model, "source", "layer.cuh")
-            asserted = (os.path.exists(layer) and
-                        open(layer).read().count("static_assert") >= 4)
-            if not asserted:
+            layer = os.path.join(ROOT, "model-families", model, "source", "layer.h")
+            text = open(layer).read() if os.path.exists(layer) else ""
+            assert_count = (text.count("static_assert(") + text.count("_Static_assert(")
+                            + text.count("K3_LAYER_ASSERT("))
+            if assert_count < 4:
                 still_open.append((model, expression))
         if still_open:
             print(f"\n{len(still_open)} K extent(s) neither resolvable nor asserted:")
