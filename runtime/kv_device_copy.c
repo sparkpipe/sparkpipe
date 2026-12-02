@@ -10,7 +10,12 @@ static uint32_t SparkKvDeviceCopyRegionIsValid(const SparkKvDeviceCopyRegion *re
 	if ( (region->layout != SPARK_KV_DEVICE_COPY_PAGE_MAJOR && region->layout != SPARK_KV_DEVICE_COPY_LAYER_MAJOR) ||
 		region->layer_count == 0u || region->layer_page_bytes == 0u || region->base.buffer == 0 )
 		return(0u);
-	if ( region->layer_page_bytes > UINT64_MAX / region->layer_count ) return(0u);
+	if ( region->layer_page_bytes > UINT64_MAX / region->layer_count ||
+		region->layer_page_bytes > UINT64_MAX / physical_page_count )
+		return(0u);
+	if ( region->layout == SPARK_KV_DEVICE_COPY_PAGE_MAJOR &&
+		region->layer_page_bytes * region->layer_count > UINT64_MAX / physical_page_count )
+		return(0u);
 	if ( region->layout == SPARK_KV_DEVICE_COPY_LAYER_MAJOR &&
 		(region->layer_stride_bytes < region->layer_page_bytes * physical_page_count ||
 		 region->layer_stride_bytes > UINT64_MAX / region->layer_count) )
@@ -159,24 +164,22 @@ SparkStatus SparkKvDeviceCopierCopyPage(void *context, uint32_t source_logical_p
 
 static SparkStatus SparkKvDeviceCopierRetireEntry(SparkKvDeviceCopier *copier, SparkKvDeviceCopyPending *entry)
 {
-	SparkStatus status;
-	status = SparkKvCacheArenaUnpinResidentBlock(copier->arena,entry->source_logical_page);
-	if ( status == SPARK_STATUS_OK )
-		status = SparkKvCacheArenaUnpinResidentBlock(copier->arena,entry->destination_logical_page);
-	if ( status == SPARK_STATUS_OK && entry->free_destination != 0u ) {
-		status = SparkKvCacheArenaFreeBlock(copier->arena,entry->destination_logical_page);
-		if ( status != SPARK_STATUS_OK ) {
+	SparkStatus source_status,destination_status,free_status = SPARK_STATUS_OK;
+	source_status = SparkKvCacheArenaUnpinResidentBlock(copier->arena,entry->source_logical_page);
+	destination_status = SparkKvCacheArenaUnpinResidentBlock(copier->arena,entry->destination_logical_page);
+	if ( destination_status == SPARK_STATUS_OK && entry->free_destination != 0u ) {
+		free_status = SparkKvCacheArenaFreeBlock(copier->arena,entry->destination_logical_page);
+		if ( free_status != SPARK_STATUS_OK )
 			fprintf(stderr,"%s kv copy-on-write retire free failed page=%u status=%s\n",
-				copier->module_tag,entry->destination_logical_page,SparkStatusToString(status));
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		}
+				copier->module_tag,entry->destination_logical_page,SparkStatusToString(free_status));
 	}
-	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	entry->active = 0u;
 	entry->free_destination = 0u;
 	copier->pending_count--;
 	copier->retire_count++;
 	copier->full_logged = 0u;
+	if ( source_status != SPARK_STATUS_OK || destination_status != SPARK_STATUS_OK || free_status != SPARK_STATUS_OK )
+		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return(SPARK_STATUS_OK);
 }
 

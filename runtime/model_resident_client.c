@@ -296,15 +296,15 @@ static SparkStatus SparkModelResidentClientOpenEndpoint(SparkModelResidentClient
 static SparkStatus SparkModelResidentClientResolveSessionEpoch(SparkModelResidentClient *client,
 	const SparkModelResidentClientConfiguration *configuration)
 {
-	struct timespec now_ts;
+	uint64_t now_ns;
 	if ( client->session_epoch != 0u ) return(SPARK_STATUS_OK);
 	if ( configuration != 0 && configuration->session_epoch != 0u ) {
 		client->session_epoch = configuration->session_epoch;
 		return(SPARK_STATUS_OK);
 	}
-	if ( clock_gettime(CLOCK_MONOTONIC,&now_ts) != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	client->session_epoch = (uint64_t)now_ts.tv_sec * UINT64_C(1000000000) + (uint64_t)now_ts.tv_nsec;
-	client->session_epoch ^= (uint64_t)(client->rank_index + 1u) << 48;
+	now_ns = SparkMonotonicNs();
+	if ( now_ns == 0u ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	client->session_epoch = now_ns ^ ((uint64_t)(client->rank_index + 1u) << 48);
 	if ( client->session_epoch == 0u )
 		client->session_epoch = 1u;
 	return(SPARK_STATUS_OK);
@@ -417,12 +417,10 @@ static SparkStatus SparkModelResidentClientEnsureConnected(SparkModelResidentCli
 {
 	SparkModelResidentClientConfiguration configuration;
 	SparkStatus status;
-	struct timespec now_ts;
 	uint64_t now_ns;
 	if ( client == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( client->connected != 0u ) return(SPARK_STATUS_OK);
-	now_ns = clock_gettime(CLOCK_MONOTONIC,&now_ts) == 0 ?
-		(uint64_t)now_ts.tv_sec * UINT64_C(1000000000) + (uint64_t)now_ts.tv_nsec : 0u;
+	now_ns = SparkMonotonicNs();
 	if ( now_ns != 0u && client->reconnect_not_before_ns != 0u && now_ns < client->reconnect_not_before_ns )
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	status = SparkModelResidentClientOpenEndpoint(client,&client->endpoint, client->connect_timeout_ms);
@@ -461,9 +459,7 @@ static SparkStatus SparkModelResidentClientEnsureConnected(SparkModelResidentCli
 	}
 	client->connected = 1u;
 	{
-		struct timespec up_ts;
-		uint64_t up_ns = clock_gettime(CLOCK_MONOTONIC,&up_ts) == 0 ?
-		    (uint64_t)up_ts.tv_sec * UINT64_C(1000000000) + (uint64_t)up_ts.tv_nsec : 0u;
+		uint64_t up_ns = SparkMonotonicNs();
 		client->connected_since_ns = up_ns;
 		if ( up_ns != 0u && client->reconnect_backoff_ms != 0u &&
 		     (up_ns - client->reconnect_not_before_ns) < UINT64_C(20000000000) ) {
@@ -874,14 +870,12 @@ static SparkStatus SparkModelResidentClientProcessDecisionResult(SparkModelResid
 static SparkStatus SparkModelResidentClientProcessStatus(SparkModelResidentClient *client,
 	const SparkModelResidentIpcStatusReport *report, uint32_t message_bytes)
 {
-	struct timespec now;
 	SparkStatus status;
 	if ( client->status_outstanding == 0u ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	status = SparkModelResidentIpcValidateStatusReport(report,message_bytes,client->status_message_id,client->rank_index,client->stage_index);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
-	(void)clock_gettime(CLOCK_MONOTONIC,&now);
 	client->status_report.generation++;
-	client->status_report.received_ns = (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
+	client->status_report.received_ns = SparkMonotonicNs();
 	client->status_report.client_generation = report->client_generation;
 	client->status_report.status = report->status;
 	client->status_report.rank_index = report->rank_index;
@@ -1033,7 +1027,9 @@ static SparkStatus SparkModelResidentClientRead(SparkModelResidentClient *client
 		if ( message_bytes == 0u || client->input_bytes < message_bytes ) {
 			if ( drained != 0u ) return(SPARK_STATUS_OK);
 			requested = client->input_capacity - client->input_bytes;
-			received = recv(client->fd,client->input + client->input_bytes,requested,0);
+			do {
+				received = recv(client->fd,client->input + client->input_bytes,requested,0);
+			} while ( received < 0 && errno == EINTR );
 			if ( received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ) return(SPARK_STATUS_OK);
 			if ( received <= 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 			SparkModelResidentArmQuickAck(client->fd);

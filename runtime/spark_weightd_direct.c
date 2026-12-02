@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 #include "sparkpipe/spark_weightd_direct.h"
+#include "sparkpipe/spark_clock.h"
 #include "sparkpipe/spark_error_site.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -10,7 +11,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 #define DIRECT_SLOT_EMPTY 0u
 #define DIRECT_SLOT_FULL 1u
@@ -45,12 +45,6 @@ typedef struct DirectReader {
 	DirectRun *run;
 	uint32_t index;
 } DirectReader;
-
-static uint64_t direct_now_ns(void) {
-	struct timespec now;
-	(void)clock_gettime(CLOCK_MONOTONIC,&now);
-	return((uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec);
-}
 
 SparkStatus SparkWeightdDirectCreate(uint64_t block_bytes,uint32_t readers,SparkWeightdDirect **out) {
 	SparkWeightdDirect *direct;
@@ -212,7 +206,7 @@ SparkStatus SparkWeightdDirectStream(SparkWeightdDirect *direct,int32_t fd,uint3
 	uint32_t index,launched = 0u,cursor = 0u;
 	SparkStatus status;
 	if ( direct == 0 || fd < 0 || sink == 0 || (spans == 0 && span_count != 0u) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	started_ns = direct_now_ns(); status = direct_plan(spans,span_count,direct->block_bytes,&blocks,&block_count);
+	started_ns = SparkMonotonicNs(); status = direct_plan(spans,span_count,direct->block_bytes,&blocks,&block_count);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
 	memset(&run,0,sizeof(run)); run.direct = direct; run.blocks = blocks; run.block_count = block_count; run.fd = fd; run.is_direct = is_direct;
 	pthread_mutex_init(&run.lock,0); pthread_cond_init(&run.changed,0);
@@ -230,8 +224,8 @@ SparkStatus SparkWeightdDirectStream(SparkWeightdDirect *direct,int32_t fd,uint3
 		pthread_mutex_unlock(&run.lock); status = slot->status;
 		if ( status == SPARK_STATUS_OK ) {
 			uint64_t first = is_direct != 0u ? (blocks[block].start & ~(SPARK_WEIGHTD_DIRECT_ALIGNMENT - 1u)) : blocks[block].start;
-			mark = direct_now_ns(); status = direct_deliver(spans,span_count,&cursor,&blocks[block],slot->buffer + (blocks[block].start - first),sink,context);
-			sink_ns += direct_now_ns() - mark; bytes_read += slot->length;
+			mark = SparkMonotonicNs(); status = direct_deliver(spans,span_count,&cursor,&blocks[block],slot->buffer + (blocks[block].start - first),sink,context);
+			sink_ns += SparkMonotonicNs() - mark; bytes_read += slot->length;
 		}
 		pthread_mutex_lock(&run.lock); slot->state = DIRECT_SLOT_EMPTY;
 		if ( status != SPARK_STATUS_OK ) run.abort = 1u;
@@ -241,7 +235,7 @@ SparkStatus SparkWeightdDirectStream(SparkWeightdDirect *direct,int32_t fd,uint3
 	for (index = 0u; index < launched; index++) pthread_join(threads[index],0);
 	pthread_cond_destroy(&run.changed); pthread_mutex_destroy(&run.lock); free(blocks);
 	if ( stats != 0 ) {
-		stats->bytes_read = bytes_read; stats->blocks = block_count; stats->wall_ns = direct_now_ns() - started_ns; stats->sink_ns = sink_ns; stats->direct = is_direct;
+		stats->bytes_read = bytes_read; stats->blocks = block_count; stats->wall_ns = SparkMonotonicNs() - started_ns; stats->sink_ns = sink_ns; stats->direct = is_direct;
 		stats->readers = direct->readers;
 	}
 	SPARK_RETURN(status);

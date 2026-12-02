@@ -1,10 +1,10 @@
 #include "sparkpipe/spark_weightd_worker.h"
+#include "sparkpipe/spark_clock.h"
 #include "sparkpipe/spark_error_site.h"
 #include "sparkpipe/spark_weightd_device.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
-#include <time.h>
 typedef struct SparkWeightdWork {
 	SparkWeightdWorkFunction function;
 	void *context;
@@ -13,7 +13,7 @@ typedef struct SparkWeightdWork {
 struct SparkWeightdWorker {
 	pthread_t thread;
 	pthread_mutex_t mutex;
-	pthread_cond_t changed;
+	pthread_cond_t work_ready,idle_changed;
 	SparkDeviceInstance instance;
 	SparkStatus startup;
 	uint32_t ready,stop,active,head,count;
@@ -25,20 +25,20 @@ static void *worker_main(void *argument) {
 	SparkWeightdWork job;
 	SparkStatus status;
 	status = SparkDeviceThreadBind(worker->instance) == SPARK_STATUS_OK ? SPARK_STATUS_OK : SPARK_STATUS_TARGET_MISMATCH; pthread_mutex_lock(&worker->mutex);
-	worker->startup = status; worker->ready = 1u; pthread_cond_broadcast(&worker->changed);
+	worker->startup = status; worker->ready = 1u; pthread_cond_broadcast(&worker->idle_changed);
 	while ( status == SPARK_STATUS_OK && worker->stop == 0u ) {
-		while ( worker->count == 0u && worker->stop == 0u ) pthread_cond_wait(&worker->changed,&worker->mutex);
+		while ( worker->count == 0u && worker->stop == 0u ) pthread_cond_wait(&worker->work_ready,&worker->mutex);
 		if ( worker->stop != 0u ) break;
 		job = worker->jobs[worker->head]; worker->head = ((worker->head + 1u) % SPARK_WEIGHTD_WORK_QUEUE_CAPACITY); worker->count--; worker->active = 1u;
 		pthread_mutex_unlock(&worker->mutex); job.function(job.context); pthread_mutex_lock(&worker->mutex); worker->active = 0u;
-		if ( worker->count == 0u ) pthread_cond_broadcast(&worker->changed);
+		if ( worker->count == 0u ) pthread_cond_broadcast(&worker->idle_changed);
 	}
 	pthread_mutex_unlock(&worker->mutex);
 	return(0);
 }
 
 static void worker_free(SparkWeightdWorker *worker) {
-	pthread_cond_destroy(&worker->changed); pthread_mutex_destroy(&worker->mutex); free(worker);
+	pthread_cond_destroy(&worker->idle_changed); pthread_cond_destroy(&worker->work_ready); pthread_mutex_destroy(&worker->mutex); free(worker);
 }
 
 SparkStatus SparkWeightdWorkerCreate(SparkWeightdWorker **out) {
@@ -52,12 +52,15 @@ SparkStatus SparkWeightdWorkerCreate(SparkWeightdWorker **out) {
 	if ( worker == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	worker->instance = instance;
 	if ( pthread_mutex_init(&worker->mutex,0) != 0 ) { free(worker); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
-	if ( pthread_cond_init(&worker->changed,0) != 0 ) {
+	if ( pthread_cond_init(&worker->work_ready,0) != 0 ) {
 		pthread_mutex_destroy(&worker->mutex); free(worker); SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	}
+	if ( pthread_cond_init(&worker->idle_changed,0) != 0 ) {
+		pthread_cond_destroy(&worker->work_ready); pthread_mutex_destroy(&worker->mutex); free(worker); SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
 	if ( pthread_create(&worker->thread,0,worker_main,worker) != 0 ) { worker_free(worker); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
 	pthread_mutex_lock(&worker->mutex);
-	while ( worker->ready == 0u ) pthread_cond_wait(&worker->changed,&worker->mutex);
+	while ( worker->ready == 0u ) pthread_cond_wait(&worker->idle_changed,&worker->mutex);
 	status = worker->startup; pthread_mutex_unlock(&worker->mutex);
 	if ( status != SPARK_STATUS_OK ) {
 		pthread_join(worker->thread,0); worker_free(worker); SPARK_RETURN(status);
@@ -72,31 +75,33 @@ SparkStatus SparkWeightdWorkerSubmit(SparkWeightdWorker *worker,SparkWeightdWork
 	pthread_mutex_lock(&worker->mutex);
 	if ( worker->stop != 0u || worker->count == SPARK_WEIGHTD_WORK_QUEUE_CAPACITY ) { pthread_mutex_unlock(&worker->mutex); SPARK_FAIL(SPARK_STATUS_BUSY); }
 	tail = ((worker->head + worker->count) % SPARK_WEIGHTD_WORK_QUEUE_CAPACITY); worker->jobs[tail].function = function; worker->jobs[tail].context = context;
-	worker->count++; pthread_cond_signal(&worker->changed); pthread_mutex_unlock(&worker->mutex);
+	worker->count++; pthread_cond_signal(&worker->work_ready); pthread_mutex_unlock(&worker->mutex);
 	return(SPARK_STATUS_OK);
 }
 
 SparkStatus SparkWeightdWorkerWaitIdle(SparkWeightdWorker *worker,uint64_t timeout_nanoseconds) {
-	struct timespec now,wall,deadline;
+	struct timespec wall,deadline;
 	uint64_t start,current,remaining,target_ns;
 	if ( worker == 0 || pthread_equal(pthread_self(),worker->thread) != 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( clock_gettime(CLOCK_MONOTONIC,&now) != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	start = (((uint64_t)now.tv_sec * UINT64_C(1000000000)) + (uint64_t)now.tv_nsec); pthread_mutex_lock(&worker->mutex);
+	start = SparkMonotonicNs();
+	if ( start == 0u ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	pthread_mutex_lock(&worker->mutex);
 	for (;;) {
 		int wait_error;
 		if ( worker->count == 0u && worker->active == 0u ) { pthread_mutex_unlock(&worker->mutex); return(SPARK_STATUS_OK); }
-		if ( clock_gettime(CLOCK_MONOTONIC,&now) != 0 ) { pthread_mutex_unlock(&worker->mutex); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
-		current = (((uint64_t)now.tv_sec * UINT64_C(1000000000)) + (uint64_t)now.tv_nsec);
+		current = SparkMonotonicNs();
+		if ( current == 0u ) { pthread_mutex_unlock(&worker->mutex); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
 		if ( current < start || (current - start) >= timeout_nanoseconds ) { pthread_mutex_unlock(&worker->mutex); SPARK_FAIL(SPARK_STATUS_BUSY); }
 		remaining = (timeout_nanoseconds - (current - start));
 		if ( clock_gettime(CLOCK_REALTIME,&wall) != 0 ) { pthread_mutex_unlock(&worker->mutex); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
 		target_ns = (uint64_t)wall.tv_nsec + (remaining % UINT64_C(1000000000));
 		deadline.tv_sec = wall.tv_sec + (time_t)(remaining / UINT64_C(1000000000)) + (time_t)(target_ns / UINT64_C(1000000000));
-		deadline.tv_nsec = (long)(target_ns % UINT64_C(1000000000)); wait_error = pthread_cond_timedwait(&worker->changed,&worker->mutex,&deadline);
+		deadline.tv_nsec = (long)(target_ns % UINT64_C(1000000000)); wait_error = pthread_cond_timedwait(&worker->idle_changed,&worker->mutex,&deadline);
 		if ( wait_error == ETIMEDOUT ) {
 			if ( worker->count == 0u && worker->active == 0u ) { pthread_mutex_unlock(&worker->mutex); return(SPARK_STATUS_OK); }
 			pthread_mutex_unlock(&worker->mutex); SPARK_FAIL(SPARK_STATUS_BUSY);
 		}
+		if ( wait_error != 0 ) { pthread_mutex_unlock(&worker->mutex); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
 	}
 }
 
@@ -104,7 +109,7 @@ SparkStatus SparkWeightdWorkerDestroy(SparkWeightdWorker *worker) {
 	if ( worker == 0 || pthread_equal(pthread_self(),worker->thread) != 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	pthread_mutex_lock(&worker->mutex);
 	if ( worker->count != 0u || worker->active != 0u ) { pthread_mutex_unlock(&worker->mutex); SPARK_FAIL(SPARK_STATUS_BUSY); }
-	worker->stop = 1u; pthread_cond_signal(&worker->changed); pthread_mutex_unlock(&worker->mutex);
+	worker->stop = 1u; pthread_cond_signal(&worker->work_ready); pthread_mutex_unlock(&worker->mutex);
 	if ( pthread_join(worker->thread,0) != 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	worker_free(worker);
 	return(SPARK_STATUS_OK);
