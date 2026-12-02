@@ -43,8 +43,8 @@ HOST_VISIBLE = {
     "inference/runner/stage_model_gpu.h": 2,
     "inference/runner/stage_runner.c": 13,
     "model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h": 1,
-    "model-families/dsv41_flash/source/dsv41_flash_stage.h": 15,
-    "model-families/glm52/source/glm52_stage.h": 3,
+    "model-families/dsv41_flash/source/dsv41_flash_stage.h": 13,
+    "model-families/glm52/source/glm52_stage.h": 1,
     "node/model_residentd.c": 2,
     "ring/transport/tp_device_collective.c": 3,
 }
