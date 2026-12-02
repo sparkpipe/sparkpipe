@@ -144,7 +144,7 @@ static SparkStatus SparkTokenizerAllocateStringTable(SparkTokenizerStringEntry *
     if (entry_count == 0u) return SPARK_STATUS_OK;
     if (entry_count > (UINT32_MAX / 2u - 1u) / SPARK_TOKENIZER_HASH_LOAD_FACTOR) return SPARK_STATUS_CAPACITY_EXCEEDED;
     bucket_count = SparkTokenizerNextPowerOfTwo(entry_count * SPARK_TOKENIZER_HASH_LOAD_FACTOR + 1u);
-    if (bucket_count == 0u || (uint64_t)bucket_count > (uint64_t)SIZE_MAX / sizeof(*buckets)) return SPARK_STATUS_CAPACITY_EXCEEDED;
+    if (bucket_count == 0u) return SPARK_STATUS_CAPACITY_EXCEEDED;
     entries = (SparkTokenizerStringEntry *)calloc(entry_count, sizeof(*entries)); buckets = (uint32_t *)malloc((size_t)bucket_count * sizeof(*buckets));
     if (entries == 0 || buckets == 0) {
         free(entries); free(buckets);
@@ -190,8 +190,7 @@ static SparkStatus SparkTokenizerAllocateMergePairTable(SparkTokenizer *tokenize
     if (entry_capacity == 0u) return SPARK_STATUS_OK;
     if (entry_capacity > (UINT32_MAX / 2u - 1u) / SPARK_TOKENIZER_HASH_LOAD_FACTOR) return SPARK_STATUS_CAPACITY_EXCEEDED;
     tokenizer->fast_merge_bucket_count = SparkTokenizerNextPowerOfTwo(entry_capacity * SPARK_TOKENIZER_HASH_LOAD_FACTOR + 1u);
-    if (tokenizer->fast_merge_bucket_count == 0u ||
-        (uint64_t)tokenizer->fast_merge_bucket_count > (uint64_t)SIZE_MAX / sizeof(*tokenizer->fast_merge_buckets)) {
+    if (tokenizer->fast_merge_bucket_count == 0u) {
         tokenizer->fast_merge_bucket_count = 0u;
         return SPARK_STATUS_CAPACITY_EXCEEDED;
     }
