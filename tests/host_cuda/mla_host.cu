@@ -19,6 +19,7 @@ float lm_quant_shared[LM_HOST_SHARED_BYTES / sizeof(float)];
 #define __CUDACC__ 1
 #include "inference/kernels/kv.h"
 #include "inference/kernels/attn.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 
 #define LATENT 8u
 #define ROPE 8u

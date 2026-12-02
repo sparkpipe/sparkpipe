@@ -37,6 +37,8 @@ static inline SparkGpuError SparkGpuLaunchPack(const void *k, const uint8_t *c, 
 #define SPARK_GPU_LAUNCH(k, c, cb, m, mb, ns, kc, ki, gx, gy, gz, bx, by, bz, dep, sh, s, ...) \
 	SparkGpuLaunchPack((k), (c), (cb), (m), (mb), (ns), (kc), (ki), (gx), (gy), (gz), (bx), (by), (bz), (dep), (sh), (s), __VA_ARGS__)
 
+#ifndef LM_LEGACY_FORMAT_STRUCTS_DEFINED
+#define LM_LEGACY_FORMAT_STRUCTS_DEFINED 1
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/formats/bf16.h"
 #endif
@@ -173,6 +175,7 @@ struct LmNvfp4
 	static constexpr float kMax = LM_E2M1_MAX;
 	static constexpr LmWeightFormat kFormat = LM_FMT_NVFP4;
 };
+#endif
 
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/weight_codec.h"
@@ -212,7 +215,6 @@ static LmScaleTensor LmWeightCodecScaleTensor(const void *data, uint32_t group_c
 template<uint32_t THREADS>
 static inline uint32_t LmVecBlocks(uint64_t elements) { return LmVecBlocksC(elements, THREADS); }
 
-#if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/kv.h"
 #endif
@@ -254,9 +256,7 @@ static inline SparkGpuError LmKvStoreLaunch(LmKvView view, const uint16_t *rows_
 #endif
 
 
-#endif
 #if !defined(LM_LEGACY_CPP_SHIMS_KV_ONLY)
-#if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/kv_shard.h"
 #endif
@@ -331,7 +331,6 @@ static inline SparkGpuError LmKvShardGatherPackRangeLaunch(LmKvShardView view, c
 #endif
 
 
-#endif
 #if !defined(LM_HOST_CUDA_PRELUDE) && (__has_include("build/skl2_norm_embedded.h") && __has_include("build/skl2_linear_embedded.h") && __has_include("build/skl2_head_embedded.h") && __has_include("build/skl2_attn_shared_embedded.h") && __has_include("build/skl2_route_embedded.h"))
 #if defined(ATTNSHAREDSKL2_COUNT)
 
@@ -391,6 +390,7 @@ static inline SparkGpuError RouteSkl2Launch(uint32_t id, dim3 grid, uint32_t blo
 		kRouteSkl2Names, (uint32_t)ROUTESKL2_COUNT, id, grid, dim3(block, 1u, 1u), 0u, stream, args...);
 }
 
+#endif
 #endif
 
 #if !defined(LM_HOST_CUDA_PRELUDE)
@@ -509,6 +509,7 @@ template<class Format> static inline int32_t LmSkinnyDenseMulti(const LmSkinnyDe
 
 
 #endif
+#if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/dense_rows.h"
 #endif
@@ -517,8 +518,9 @@ template<class Format>
 static inline int32_t LmDenseRows(const void *weight, LmScaleTensor scale, const uint16_t *activation, uint16_t *output_bf16, float *output_f32,
 	uint32_t rows, uint32_t input_dimension, uint32_t output_dimension, uint32_t row_exact, uint32_t multiprocessors, SparkGpuStream stream)
 { return LmDenseRowsC(Format::kFormat, weight, scale, activation, output_bf16, output_f32, rows, input_dimension, output_dimension, row_exact, multiprocessors, stream); }
+#endif
 
-#if defined(NORMSKL2_COUNT)
+#if defined(NORMSKL2_COUNT) || defined(LM_HAS_NORMSKL2)
 
 template<class Weight, bool ROUND_FIRST = false, bool Dependent = true>
 static inline SparkGpuError LmFusedResidualRmsNorm(uint32_t rows, SparkGpuStream stream,
@@ -650,7 +652,7 @@ static inline SparkGpuError LmScaleElements(uint32_t blocks, SparkGpuStream stre
 
 #endif
 
-#if defined(NORMSKL2_COUNT)
+#if (defined(NORMSKL2_COUNT) || defined(LM_HAS_NORMSKL2)) && defined(LM_HC_SINKHORN_MIX)
 
 template<uint32_t STREAMS>
 struct LmHcSinkhornShape
@@ -723,8 +725,46 @@ static inline SparkGpuError LmHeadSoftmax(uint32_t rows, SparkGpuStream stream,
 	return LmHeadSoftmaxC(Dependent ? 1u : 0u, rows, stream, logits, vocabulary, temperature);
 }
 
+#elif defined(LM_HOST_CUDA_PRELUDE) && defined(LM_HAS_NORMSKL2)
+
+template<bool Dependent = true>
+static inline SparkGpuError LmHeadCandidate(uint32_t tiles, uint32_t rows, SparkGpuStream stream,
+	const uint16_t *normed_bf16, const uint16_t *head_weight_bf16, const uint32_t *token_ids,
+	float *candidate_score, uint32_t *candidate_token, uint32_t hidden, uint32_t vocabulary)
+{
+	return NormSkl2_head_candidate_256_1024_pdl_bf16(tiles, rows, 1u, 0u, Dependent ? 1u : 0u, stream,
+		normed_bf16, head_weight_bf16, token_ids, candidate_score, candidate_token, rows, hidden, vocabulary);
+}
+
+template<bool Dependent = true>
+static inline SparkGpuError LmHeadCommit(uint32_t rows, SparkGpuStream stream,
+	const float *candidate_score, const uint32_t *candidate_token, uint32_t tiles,
+	uint32_t *token_out, float *score_out)
+{
+	return NormSkl2_head_commit_argmax_pdl_f32(rows, 1u, 1u, 0u, Dependent ? 1u : 0u, stream,
+		candidate_score, candidate_token, tiles, token_out, score_out, rows);
+}
+
+template<bool Dependent = true>
+static inline SparkGpuError LmHeadLogitsRows(uint32_t rows, uint32_t vocabulary, SparkGpuStream stream,
+	const uint16_t *normed_bf16, const uint16_t *head_weight_bf16, float *logits,
+	uint32_t hidden, uint32_t logit_stride)
+{
+	return NormSkl2_head_logits_rows_pdl_bf16((vocabulary + 127u) / 128u, rows, 1u, 0u, Dependent ? 1u : 0u, stream,
+		normed_bf16, head_weight_bf16, logits, rows, hidden, vocabulary, logit_stride);
+}
+
+template<bool Dependent = true>
+static inline SparkGpuError LmHeadSoftmax(uint32_t rows, SparkGpuStream stream,
+	float *logits, uint32_t vocabulary, float temperature)
+{
+	return NormSkl2_head_softmax_pdl_f32(rows, 1u, 1u, 0u, Dependent ? 1u : 0u, stream,
+		logits, rows, vocabulary, temperature);
+}
+
 #endif
 
+#if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/sample.h"
 #endif
@@ -740,6 +780,7 @@ static inline SparkGpuError LmSampleRowsLaunch(const LmSampleVocab &vocab, const
 
 static inline int32_t LmStageHeadSlice(const LmStageHeadRows &head, uint32_t rows, SparkGpuStream stream)
 { return LmStageHeadSlicePtr(&head, rows, stream); }
+#endif
 
 #if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
@@ -762,6 +803,7 @@ static inline SparkGpuError LmAttentionDecodeLaunch(
 
 
 #endif
+#if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/attn_prefill.h"
 #endif
@@ -811,8 +853,8 @@ static inline SparkGpuError LmLatentAttentionSparsePrefillLaunch(const uint16_t 
 		selected_positions, selected_count, union_positions, union_masks, union_counts, union_entries, stream);
 }
 #endif
+#endif
 
-#if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/attn_shard.h"
 #endif
@@ -855,8 +897,6 @@ static inline SparkGpuError LmLatentShardMergeLaunch(const float *partials, uint
 	return LmLatentShardMergeLaunchC(LATENT, partials, source_stride, sources, heads_per_rank, output_bf16, rows, stream, sinks);
 }
 
-
-#endif
 #if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/attn_shard_prefill.h"
@@ -1052,6 +1092,7 @@ static inline SparkGpuError LmCausalConvStreamsLaunch(const LmCausalConvStreams<
 
 
 #endif
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/topk.h"
 #endif
@@ -1059,7 +1100,9 @@ static inline SparkGpuError LmCausalConvStreamsLaunch(const LmCausalConvStreams<
 template<uint32_t THREADS, uint32_t K, bool RENORMALISE = false, uint32_t GROUPS = 1u, uint32_t TOP_GROUPS = 1u, uint32_t SCORE_TRANSFORM = LM_TOPK_SCORE_IDENTITY>
 static inline SparkGpuError LmTopkSmallLaunch(uint32_t rows, const float *scores, uint32_t n, uint32_t *out_indices, float *out_values, const float *selection_bias, const uint16_t *logits_bf16, float mixture_scale, uint32_t *fault, SparkGpuStream stream)
 { (void)THREADS; return LmTopkSmallLaunchC(rows, scores, n, K, RENORMALISE ? 1u : 0u, GROUPS, TOP_GROUPS, SCORE_TRANSFORM, out_indices, out_values, selection_bias, logits_bf16, mixture_scale, fault, stream); }
+#endif
 
+#if !defined(LM_HOST_CUDA_PRELUDE) || defined(ROUTE_HOST_SKL2_EMU_TOPK_GUARD)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/topk_exact.h"
 #endif
@@ -1089,7 +1132,9 @@ static inline SparkGpuError LmTopkExactLaunch(const float *scores, uint32_t rows
 	(void)THREADS;
 	return LmTopkExactLaunchC(scores, rows, n, k, chunk, chunked_rows, scratch_values, scratch_positions, scratch_entries, out_indices, stream, sequence_of_row, context_length, row_position, dense_limit, pool_stride);
 }
+#endif
 
+#if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/topk_group.h"
 #endif
@@ -1102,6 +1147,7 @@ static inline SparkGpuError LmTopkGroupLimitedLaunch(uint32_t rows, const float 
 		THREADS % 32u == 0u && GROUPS <= THREADS, "groups tile the experts and every pick has a candidate");
 	return LmTopkGroupLimitedLaunchC(rows, EXPERTS, GROUPS, TOPK_GROUPS, TOPK, logits, selection_bias, out_indices, out_values, scale, fault, stream);
 }
+#endif
 
 #if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
@@ -1114,6 +1160,7 @@ static inline SparkGpuError LmTopkRouteLaunch(uint32_t rows, const float *scores
 
 
 #endif
+#if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/index_score.h"
 #endif
@@ -1180,7 +1227,9 @@ static inline SparkGpuError LmIndexSelectMergeLaunch(const uint2 *gathered, uint
 	(void)THREADS;
 	return LmIndexSelectMergeLaunchC(gathered, rank_stride_candidates, shard, keep, sequence_of_row, context_length, row_position, k, dense_limit, rows, row_words, bitmaps, selected, error, stream);
 }
+#endif
 
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/index_shard.h"
 #endif
@@ -1206,6 +1255,7 @@ static inline SparkGpuError LmIndexShardCandidateTopkLaunch(const uint2 *gathere
 	(void)THREADS;
 	return LmIndexShardCandidateTopkLaunchC(CAPACITY, gathered, rank_stride_candidates, degree, keep, rows, positions, k, fill, selected, stream);
 }
+#endif
 
 #if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
@@ -1224,6 +1274,7 @@ static inline int32_t LmRouteBuild(const uint32_t *re, uint32_t rows, uint32_t p
 
 
 #endif
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/moe_local.h"
 #endif
@@ -1231,7 +1282,9 @@ static inline int32_t LmRouteBuild(const uint32_t *re, uint32_t rows, uint32_t p
 template<uint32_t THREADS, uint32_t WIDTH>
 static inline SparkGpuError LmRouterSoftmaxLaunch(const uint16_t *logits, float *probs, uint32_t rows, SparkGpuStream stream)
 { (void)THREADS; return LmRouterSoftmaxLaunchC(logits, probs, rows, WIDTH, stream); }
+#endif
 
+#if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
 #include "inference/kernels/moe_experts.h"
 #endif
@@ -1240,6 +1293,7 @@ template<class Format> static inline int32_t LmLocalExpertsUp(const LmLocalExper
 { return LmLocalExpertsUpC(Format::kFormat, &r, w, sc, act, out, k, n, s, ex); }
 template<class Format> static inline int32_t LmLocalExpertsDown(const LmLocalExpertRoutes &r, const void *w, LmScaleTensor sc, const uint16_t *act, uint16_t *out, uint32_t k, uint32_t n, SparkGpuStream s, uint32_t ex = 0u)
 { return LmLocalExpertsDownC(Format::kFormat, &r, w, sc, act, out, k, n, s, ex); }
+#endif
 
 #if !defined(LM_HOST_CUDA_PRELUDE)
 #if !defined(LM_LEGACY_CPP_SHIMS_ONLY_INCLUDED)
@@ -1511,7 +1565,6 @@ struct MotifSchedule
 	}
 };
 
-#endif
 #endif
 
 #endif

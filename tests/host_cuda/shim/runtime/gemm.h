@@ -5,6 +5,7 @@
 
 #include "inference/kernels/gemm.h"
 #include "inference/kernels/formats/bf16.h"
+#include "tests/host_cuda/lm_host_formats.cuh"
 #include "runtime/launch.h"
 
 struct LmRecordedGemm

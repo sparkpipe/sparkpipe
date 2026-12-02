@@ -58,6 +58,7 @@ PROBE = r"""
 #undef LM_WARP_LANES
 #define LM_WARP_LANES LM_HOST_WARP_LANES
 #include "inference/kernels/norm.h"
+#include "tests/cuda/legacy_cpp_shims.cuh"
 #include <stdio.h>
 #include <stdlib.h>
 LmHostDim3 blockIdx,threadIdx,blockDim,gridDim;
@@ -80,7 +81,7 @@ def build_probe(directory):
     source = directory / "situ_probe.cu"
     binary = directory / "situ_probe"
     source.write_text(PROBE)
-    subprocess.run([host_cuda_cxx(), "-std=c++17", "-O2", "-I" + str(ROOT / "tests/host_cuda/shim"), "-I" + str(ROOT), "-I" + str(ROOT / "tests/host_cuda"), "-x", "c++",
+    subprocess.run([host_cuda_cxx(), "-std=c++17", "-O2", "-I" + str(ROOT / "tests/host_cuda/shim"), "-I" + str(ROOT), "-I" + str(ROOT / "include"), "-I" + str(ROOT / "tests/host_cuda"), "-x", "c++",
                     str(source), "-o", str(binary)], check=True)
     return binary
 

@@ -6,6 +6,7 @@
 #include "inference/kernels/formats/mxfp4.h"
 #include "inference/kernels/formats/mxfp8.h"
 #include "inference/kernels/formats/nvfp4.h"
+#include "tests/host_cuda/lm_host_formats.cuh"
 #include "inference/kernels/scale.h"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_gpu.h"
