@@ -24,6 +24,22 @@ def body(source, name):
     return match.group(1) if match else None
 
 
+def braced_body(source, pattern):
+    match = re.search(pattern, source, re.S)
+    if match is None:
+        return None
+    start = match.end()
+    depth = 1
+    index = start
+    while index < len(source) and depth > 0:
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+        index += 1
+    return source[start:index - 1] if depth == 0 else None
+
+
 def main():
     failures = []
     runner = RUNNER.read_text()
@@ -35,15 +51,15 @@ def main():
     if "wide_config" in runner:
         failures.append("the runner still configures a second device collective")
     launcher = re.search(r"SparkTpLaunchSumRanksF32\((.*?)\n\}", KERNELS.read_text(), re.S)
-    skl2_kernel = re.search(r"kernel\[256, 40\] tp_sum_ranks_f32\((.*?)\n\}", SKL2_COLLECTIVE.read_text(), re.S)
+    skl2_kernel = braced_body(SKL2_COLLECTIVE.read_text(), r"kernel\[256, 40\] tp_sum_ranks_f32\([^)]*\)\s*\{")
     rank_loop = (
         launcher is not None
         and "ALLREDUCESKL2_tp_sum_ranks_f32" in launcher.group(1)
         and skl2_kernel is not None
-        and "unroll (s = 0..16)" in skl2_kernel.group(1)
-        and "if (s < source_count)" in skl2_kernel.group(1)
-        and "reg f32 acc_x = 0.0f; reg f32 acc_y = 0.0f;" in skl2_kernel.group(1)
-        and "pack_bf16x2(acc_x, acc_y)" in skl2_kernel.group(1)
+        and "unroll (s = 0..16)" in skl2_kernel
+        and "if (s < source_count)" in skl2_kernel
+        and "reg f32 acc_x = 0.0f; reg f32 acc_y = 0.0f;" in skl2_kernel
+        and "pack_bf16x2(acc_x, acc_y)" in skl2_kernel
     )
     if not rank_loop:
         failures.append("the shared rank sum is not an fp32 accumulation in rank order")

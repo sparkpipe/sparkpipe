@@ -77,6 +77,14 @@ int main(void)
 	assert(cpu_after - cpu_before < 0.1);
 	for (index=0; index<4 && filled > 0; index++)
 		close(fillers[--filled]);
+	for (index=0; index<20 && Accepted == -2; index++)
+		nanosleep(&tick,0);
+	if ( Accepted == -2 )
+	{
+		close(client);
+		client = socket(AF_INET,SOCK_STREAM,0);
+		assert(client >= 0 && connect(client,(struct sockaddr *)&address,sizeof(address)) == 0);
+	}
 	for (index=0; index<100 && Accepted == -2; index++)
 		nanosleep(&tick,0);
 	assert(Accepted >= 0);

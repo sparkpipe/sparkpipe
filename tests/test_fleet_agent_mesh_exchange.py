@@ -56,6 +56,13 @@ curl() {
     constant("MESH_VERIFY_SECONDS") + constant("MESH_REFRESH_SECONDS") + "".join(function(name) for name in NAMES)
 
 
+def bash_version():
+    out = subprocess.run(["bash", "-c", "echo ${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"], capture_output=True, text=True)
+    parts = out.stdout.split()
+    return tuple(int(p) for p in parts[:2]) if out.returncode == 0 and len(parts) >= 2 and all(p.isdigit() for p in parts[:2]) else (0, 0)
+
+
+@unittest.skipUnless(bash_version() >= (4, 4), "tools/fleet_node_agent.sh requires bash >= 4.4")
 class FleetAgentMeshExchange(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

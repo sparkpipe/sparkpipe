@@ -17,16 +17,16 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 def main() -> int:
     failures = 0
-    models = sorted({p.parent for name in ("config.h", "unity.cu") for p in (ROOT / "model-families").glob("*/source/" + name)})
+    models = sorted({p.parent for name in ("config.h", "unity.c", "unity.cu") for p in (ROOT / "model-families").glob("*/source/" + name)})
     if not models:
         print("  FAIL no model family source is a config header and a unity build")
         return 1
     for model in models:
         name = model.parent.name
         config = model / "config.h"
-        unity = model / "unity.cu"
+        unity = model / "unity.c" if (model / "unity.c").exists() else model / "unity.cu"
         if not config.exists() or not unity.exists():
-            print(f"  FAIL {name}: needs config.h and unity.cu")
+            print(f"  FAIL {name}: needs config.h and unity.c")
             failures += 1
             continue
         config_text = config.read_text(encoding="utf-8")
@@ -42,17 +42,17 @@ def main() -> int:
         defines = len(re.findall(r"^\s*(static\s+)?__global__", unity_text, re.M))
         explicit_instantiations = unity_text.count("template __global__")
         templated_launch_bindings = len(re.findall(
-            r"\b(?:LmGemmLaunch|LmGemmWeightOnlyLaunch)\s*<",
+            r"\b(?:LmGemmLaunch|LmGemmWeightOnlyLaunch)\w*\s*[<(]",
             unity_text))
         exported_entry_points = len(re.findall(
-            r'extern\s+"C"\s+int32_t\s+[A-Za-z_][A-Za-z0-9_]*\s*\(',
+            r'(?:extern\s+"C"\s+)?int32_t\s+[A-Za-z_][A-Za-z0-9_]*\s*\(',
             unity_text))
         binding_sites = explicit_instantiations + templated_launch_bindings
         if defines:
-            print(f"  FAIL {name}: unity.cu defines {defines} kernels; it should only bind shared kernels")
+            print(f"  FAIL {name}: {unity.name} defines {defines} kernels; it should only bind shared kernels")
             failures += 1
         if binding_sites == 0 and exported_entry_points == 0:
-            print(f"  FAIL {name}: unity.cu binds no shared kernel or model entry point")
+            print(f"  FAIL {name}: {unity.name} binds no shared kernel or model entry point")
             failures += 1
         print(f"  ok   {name}: {len(config_text.splitlines())} line config, "
               f"{explicit_instantiations} explicit instantiations, "

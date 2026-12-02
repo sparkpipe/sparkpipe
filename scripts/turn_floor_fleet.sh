@@ -16,7 +16,7 @@ TF_WAVE=${TF_WAVE:-20000}
 TF_POLL=${TF_POLL:-15}
 TF_DRY=${TF_DRY:-0}
 [ $# -ge 1 ] || { echo "usage: TF_RUN=<name> TF_OUT=<dir> TF_TOKENS=<hub dir> $0 MODEL=FAMILY=LEVELS[=ARMS] ..." >&2; exit 2; }
-row() { python3 "$KIT/../tools/lane_config.py" release-row "$1" 2>/dev/null; }
+row() { release_row "$KIT/.." "$1"; }
 field() { local r k="$2"; r=$(row "$1") || return 1; set -- $r; case "$k" in lane) echo "$1";; api) echo "$4";; port) echo "$5";; esac; }
 dry() { [ "$TF_DRY" = 1 ]; }
 copy() { if command -v sparkcp > /dev/null 2>&1; then sparkcp "$@"; else python3 "$KIT/../tools/sparkcp.py" "$@"; fi; }

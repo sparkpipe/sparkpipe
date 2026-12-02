@@ -18,7 +18,7 @@ def main():
     )
     with tempfile.TemporaryDirectory(
             prefix="sparkpipe_release_agent_") as directory:
-        root = Path(directory)
+        root = Path(directory).resolve()
         release = root / "release"
         daemon = release / "bin" / "exit_immediately"
         marker = root / "starts"

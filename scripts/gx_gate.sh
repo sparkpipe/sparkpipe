@@ -11,7 +11,7 @@ GX_POLL=${GX_POLL:-20}
 GX_REST=${GX_REST:-0}
 GX_REST_OVER=${GX_REST_OVER:-60}
 [ $# -ge 1 ] || { echo "usage: GX_RELEASE=<sha> GX_OUT=<dir> $0 MODEL..." >&2; exit 2; }
-row() { python3 "$KIT/../tools/lane_config.py" release-row "$1" 2>/dev/null; }
+row() { release_row "$KIT/.." "$1"; }
 field() { local r k="$2"; r=$(row "$1") || return 1; set -- $r; case "$k" in lane) echo "$1";; api) echo "$4";; port) echo "$5";; esac; }
 lane_engines() { fan "pgrep -f '^[^ ]*bin/sparkpipe_model_[r]esidentd( |\$)' | wc -l" | awk '{s+=$2} END {print s+0}'; }
 

@@ -8,6 +8,7 @@
     "glm-5.3": {
       "launcher": "stage_lane",
       "model": "glm53_full",
+      "adapter": "libglm53_full_bf16_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/glm53_full/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -53,6 +54,7 @@
     "glm-5.3-fp8": {
       "launcher": "stage_lane",
       "model": "glm53_full_fp8",
+      "adapter": "libglm53_full_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/glm53_full_fp8/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -98,6 +100,7 @@
     "glm-5.3-flash": {
       "launcher": "stage_lane",
       "model": "glm53_flash",
+      "adapter": "libglm53_flash_bf16_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/glm53_flash/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -144,6 +147,7 @@
     "glm-5.3-flash-fp8": {
       "launcher": "stage_lane",
       "model": "glm53_flash_fp8",
+      "adapter": "libglm53_flash_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/glm53_flash_fp8/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -190,6 +194,7 @@
     "sage-s2.1-flash": {
       "launcher": "stage_lane",
       "model": "sage21_flash",
+      "adapter": "libsage21_flash_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/sage21_flash/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -206,6 +211,8 @@
     "kimi-k3": {
       "launcher": "k3_lane",
       "model": "k3",
+      "adapter": "libk3_serving_adapter.so",
+      "firmware_adapter": "libk3_tp16_serving_adapter.so",
       "lane": 2,
       "runtime_root": "/home/{host}/k3-lanes/lane2/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -247,6 +254,7 @@
     "kimi-k3.1-pro": {
       "launcher": "stage_lane",
       "model": "k31_pro",
+      "adapter": "libk31_pro_tp16_serving_adapter.so",
       "lane": 2,
       "runtime_root": "/home/{host}/stage-lanes/k31_pro/lane2/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -294,6 +302,7 @@
     "qwen3.8-27b": {
       "launcher": "stage_lane",
       "model": "qwen38_27b",
+      "adapter": "libqwen38_27b_bf16_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/qwen38_27b/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -345,6 +354,7 @@
     "qwen3.8-27b-fp8": {
       "launcher": "stage_lane",
       "model": "qwen38_27b_fp8",
+      "adapter": "libqwen38_27b_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/qwen38_27b_fp8/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -396,6 +406,7 @@
     "deepseek-v4.1-flash": {
       "launcher": "stage_lane",
       "model": "dsv41_flash_rows16",
+      "adapter": "libdsv41_flash_rows16_serving_adapter.so",
       "lane": 1,
       "runtime_root": "/home/{host}/stage-lanes/dsv41_flash_rows16/lane1/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -442,6 +453,7 @@
     "qwen3.8-max": {
       "launcher": "stage_lane",
       "model": "qwen38_max",
+      "adapter": "libqwen38_max_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/qwen38_max/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -489,6 +501,7 @@
     "qwen3.8-flash": {
       "launcher": "stage_lane",
       "model": "qwen38_flash",
+      "adapter": "libqwen38_flash_bf16_tp16_serving_adapter.so",
       "lane": 1,
       "runtime_root": "/home/{host}/stage-lanes/qwen38_flash/lane1/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -504,6 +517,7 @@
     "gemma-4-31b": {
       "launcher": "stage_lane",
       "model": "gemma4_31b",
+      "adapter": "libgemma4_31b_tp16_serving_adapter.so",
       "lane": 2,
       "runtime_root": "/home/{host}/stage-lanes/gemma4_31b/lane2/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -522,6 +536,7 @@
     "gemma-4-26b-a4b": {
       "launcher": "stage_lane",
       "model": "gemma4_26b",
+      "adapter": "libgemma4_26b_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/gemma4_26b/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -539,6 +554,7 @@
     "ling-3.0-flash": {
       "launcher": "stage_lane",
       "model": "ling3_flash",
+      "adapter": "libling3_flash_tp16_serving_adapter.so",
       "lane": 2,
       "runtime_root": "/home/{host}/stage-lanes/ling3_flash/lane2/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -554,6 +570,7 @@
     "ling-3.2-air": {
       "launcher": "stage_lane",
       "model": "ling32_air",
+      "adapter": "libling32_air_tp16_serving_adapter.so",
       "lane": 2,
       "runtime_root": "/home/{host}/stage-lanes/ling32_air/lane2/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -569,6 +586,7 @@
     "ling-3.1-flash": {
       "launcher": "stage_lane",
       "model": "ling31_flash",
+      "adapter": "libling31_flash_tp16_serving_adapter.so",
       "lane": 2,
       "runtime_root": "/home/{host}/stage-lanes/ling31_flash/lane2/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -584,6 +602,7 @@
     "hy4-preview": {
       "launcher": "stage_lane",
       "model": "hy4",
+      "adapter": "libhy4_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/hy4/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -600,6 +619,7 @@
     "hy4-fp8": {
       "launcher": "stage_lane",
       "model": "hy4_fp8",
+      "adapter": "libhy4_fp8_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/hy4_fp8/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -615,6 +635,7 @@
     "muse-glimmer-30b": {
       "launcher": "stage_lane",
       "model": "muse_glimmer",
+      "adapter": "libmuse_glimmer_tp16_serving_adapter.so",
       "lane": 1,
       "runtime_root": "/home/{host}/stage-lanes/muse_glimmer/lane1/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -632,6 +653,7 @@
     "ling-3.0-flash-fin": {
       "launcher": "stage_lane",
       "model": "ling3_fin",
+      "adapter": "libling3_fin_tp16_serving_adapter.so",
       "lane": 2,
       "runtime_root": "/home/{host}/stage-lanes/ling3_fin/lane2/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -647,6 +669,7 @@
     "laguna-s-2.1": {
       "launcher": "stage_lane",
       "model": "laguna",
+      "adapter": "liblaguna_tp16_serving_adapter.so",
       "lane": 2,
       "runtime_root": "/home/{host}/stage-lanes/laguna/lane2/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -665,6 +688,7 @@
     "mimo-v2.6-flash": {
       "launcher": "stage_lane",
       "model": "mimo26_flash",
+      "adapter": "libmimo26_flash_tp16_serving_adapter.so",
       "lane": 1,
       "runtime_root": "/home/{host}/stage-lanes/mimo26_flash/lane1/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -681,6 +705,7 @@
     "mimo-v2.6-pro": {
       "launcher": "stage_lane",
       "model": "mimo26_pro",
+      "adapter": "libmimo26_pro_tp16_serving_adapter.so",
       "lane": 1,
       "runtime_root": "/home/{host}/stage-lanes/mimo26_pro/lane1/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -697,6 +722,7 @@
     "k-exaone-2.0": {
       "launcher": "stage_lane",
       "model": "kexaone2",
+      "adapter": "libkexaone2_tp16_serving_adapter.so",
       "lane": 2,
       "runtime_root": "/home/{host}/stage-lanes/kexaone2/lane2/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -742,6 +768,7 @@
     "a.x-k2": {
       "launcher": "stage_lane",
       "model": "axk2",
+      "adapter": "libaxk2_tp16_serving_adapter.so",
       "lane": 0,
       "runtime_root": "/home/{host}/stage-lanes/axk2/lane0/root",
       "weightd_socket": "/tmp/spark_weightd.sock",
@@ -787,6 +814,7 @@
     "solar-open-2": {
       "launcher": "stage_lane",
       "model": "solar_open2",
+      "adapter": "libsolar_open2_tp16_serving_adapter.so",
       "lane": 1,
       "runtime_root": "/home/{host}/stage-lanes/solar_open2/lane1/root",
       "weightd_socket": "/tmp/spark_weightd.sock",

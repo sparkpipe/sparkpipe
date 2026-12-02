@@ -37,19 +37,20 @@ EXPECTED = {
 
 SOURCES = {"kimi_k3": ROOT / "model-families" / "k3" / "source"}
 
-ROPE_CALL = re.compile(r"LmRope(?:PerHead|Yarn)?Kernel\s*<([^>]*)>")
+ROPE_CALL = re.compile(r"LmRope(?:PerHead|Yarn)?(?:Kernel\s*<([^>]*)>|LaunchC\s*\(([^,)]+))")
 
 
 def pairings_used(model):
     """Every pairing the model's sources instantiate, by reading the template
-    arguments. A default argument means half-split, which is what the kernel
-    declares."""
+    or launch arguments. A default argument means half-split, which is what the
+    kernel declares."""
     found = set()
-    for name in ("unity.cu", "layer.cuh"):
+    for name in ("unity.c", "layer.h", "slice.h", "unity.cu", "layer.cuh"):
         path = SOURCES.get(model, ROOT / "inference" / "llms" / model) / name
         if not path.exists():
             continue
-        for arguments in ROPE_CALL.findall(path.read_text()):
+        for tmpl_args, c_arg in ROPE_CALL.findall(path.read_text()):
+            arguments = tmpl_args or c_arg
             if "LM_ROPE_INTERLEAVED" in arguments:
                 found.add("LM_ROPE_INTERLEAVED")
             elif "LM_ROPE_HALF_SPLIT" in arguments:
@@ -62,15 +63,17 @@ def pairings_used(model):
 def kernel_offers_both():
     """The kernel must actually implement two distinct pairings. If someone
     collapses them back to one, every expectation below passes vacuously."""
-    text = (ROOT / "inference" / "kernels" / "attn.cuh").read_text()
+    text = (ROOT / "inference" / "kernels" / "attn.h").read_text()
     if "LM_ROPE_INTERLEAVED" not in text or "LM_ROPE_HALF_SPLIT" not in text:
-        return "attn.cuh does not declare both pairings"
-    if "PAIRING == LM_ROPE_INTERLEAVED" not in text:
-        return "attn.cuh no longer forwards the RoPE pairing flag"
+        return "attn.h does not declare both pairings"
+    if "pairing == LM_ROPE_INTERLEAVED" not in text:
+        return "attn.h no longer forwards the RoPE pairing flag"
     skl2 = (ROOT / "skl2" / "kernels" / "norm_rope.skl2").read_text()
-    body = re.search(r"sh_attn_rope_row_256\b.*?\n\}", skl2, re.S)
+    if "instantiate rope_rows_256_tpl<2> as sh_attn_rope_row_256;" not in skl2:
+        return "sh_attn_rope_row_256 instantiation is gone"
+    body = re.search(r"rope_rows_256_tpl<MODE>\(.*?\n\}", skl2, re.S)
     if not body:
-        return "sh_attn_rope_row_256 is gone; the pairing is hardcoded again"
+        return "rope_rows_256_tpl is gone; the pairing is hardcoded again"
     if "(idx << 1)" not in body.group(0) or "(half + idx)" not in body.group(0):
         return "sh_attn_rope_row_256 no longer computes two distinct offsets"
     return None

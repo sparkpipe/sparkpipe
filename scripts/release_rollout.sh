@@ -18,7 +18,7 @@ NEW_WD=$(shasum -a 256 "$FW/sparkpipe_weightd" | cut -c1-16)
 MODELS="qwen3.8-max glm-5.3 glm-5.3-fp8 kimi-k3 kimi-k3.1-pro glm-5.3-flash glm-5.3-flash-fp8 sage-s2.1-flash qwen3.8-27b qwen3.8-27b-fp8 qwen3.8-flash deepseek-v4.1-flash gemma-4-31b gemma-4-26b-a4b ling-3.0-flash ling-3.0-flash-fin ling-3.1-flash ling-3.2-air hy4-preview hy4-fp8 muse-glimmer-30b laguna-s-2.1 mimo-v2.6-flash mimo-v2.6-pro k-exaone-2.0 a.x-k2 solar-open-2"
 GX_MODELS="kimi-k3.1-pro kimi-k3 glm-5.3 glm-5.3-flash qwen3.8-27b qwen3.8-max deepseek-v4.1-flash"
 for id in $GX_MODELS; do case " $MODELS " in *" $id "*) ;; *) echo "GX_MODELS names $id, which MODELS does not: refusing to run" >&2; exit 1;; esac; done
-row() { python3 "$KIT/../tools/lane_config.py" release-row "$1" 2>/dev/null; }
+row() { release_row "$KIT/.." "$1"; }
 python3 -c "import json,sys; sys.exit(sorted(sys.argv[2].split()) != sorted(json.load(open(sys.argv[1]))['lanes']))" "$KIT/../deployment/lanes.json" "$MODELS" || { echo "MODELS differ from the records in deployment/lanes.json: refusing to run" >&2; exit 1; }
 field() { local r k="$2"; r=$(row "$1") || return 1; set -- $r; case "$k" in lane) echo "$1";; fwlib) echo "$2";; lib) echo "$3";; api) echo "$4";; port) echo "$5";; label) echo "$6";; esac; }
 for id in $MODELS; do for k in lane fwlib lib api port label; do v=$(field "$id" "$k"); case "$k:$v" in *:|*" "*|lane:/*|lane:*..*|[!l]*:*/*|l[!a]*:*/*) echo "field $k of $id is '$v': refusing to run" >&2; exit 1;; esac; done; case "$(field "$id" lane)" in */lane[0-9]*) ;; *) echo "lane of $id is not <dir>/lane<N>: refusing to run" >&2; exit 1;; esac; done
@@ -124,7 +124,7 @@ case "$step" in
       missing=$(fan "test -d \$HOME/$L/root || echo missing" | grep -c ': missing$')
       [ "$missing" = 0 ] && continue
       [ -n "${PREV_TREE:-}" ] || { echo "ROOTS-FAILED $id: $L/root is missing on $missing nodes; set PREV_TREE to the running release's source tree to copy the root it names"; exit 1; }
-      P=$(cd "$PREV_TREE" && python3 tools/lane_config.py release-row "$id" 2>/dev/null | awk '{print $1}')
+      P=$(release_row "$PREV_TREE" "$id" | awk '{print $1}')
       [ -n "$P" ] && [ "$P" != "$L" ] || { echo "ROOTS-FAILED $id: the release in $PREV_TREE names no other root for it"; exit 1; }
       fan_all "root $id" "test -d \$HOME/$P/root && { test -d \$HOME/$L/root || { mkdir -p \$HOME/$L && rsync -a '--exclude=/kvsnapshot/*' '--exclude=/kvcache/*' '--exclude=/logs/*' \$HOME/$P/root/ \$HOME/$L/root/; }; }" || { echo "ROOTS-FAILED $id"; exit 1; }
       echo "root $id: $P/root copied to $L/root on 16 nodes"
