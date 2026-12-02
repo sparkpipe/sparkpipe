@@ -399,7 +399,6 @@ typedef struct D41ModelState
 	uint32_t shared_first, shared_width, moe_whole;
 	uint8_t *recurrent;
 	uint64_t ring_bytes, compressor_bytes, history_bytes, recurrent_bytes;
-	LmKvAccessError *host_error;
 	LmKvShardView latent_views[4], index_views[4];
 	FILE *dump;
 	uint16_t *dump_streams;
@@ -2099,11 +2098,9 @@ static uint32_t D41StageReportFields(const void *m, CudaStageReportField *f)
 }
 static SparkStatus D41StageCheckErrors(void *m)
 {
-	const D41ModelState *s = (const D41ModelState *)m; const volatile LmKvAccessError *e = s->host_error;
+	const D41ModelState *s = (const D41ModelState *)m;
 	if ( s->engram_failed != 0u ) { fprintf(stderr, "sparkpipe_dsv41_flash: a row of the engram tables could not be read from %s\n", s->engram_path); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
-	if ( e == 0 || e->error_code == 0u ) return SPARK_STATUS_OK;
-	fprintf(stderr, "sparkpipe_dsv41_flash: KV access error code=%u kind=%u row=%u sequence=%u position=%u page=%u\n", e->error_code, e->access_kind, e->row, e->sequence, e->position, e->page);
-	SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	return SparkGpuStageCheckErrors(m);
 }
 static uint32_t D41ContiguousPrefillWaves(const SparkStageRunnerStep *step)
 {
@@ -2650,7 +2647,7 @@ static void D41StageRelease(void *m)
 	if ( s->engram_pack != 0 ) SparkWeightdLazyPackDestroy(s->engram_pack);
 	if ( s->engram_ahead.started != 0u ) { pthread_mutex_lock(&s->engram_ahead.lock); s->engram_ahead.stop = 1u; pthread_cond_signal(&s->engram_ahead.wake); pthread_mutex_unlock(&s->engram_ahead.lock); pthread_join(s->engram_ahead.thread, 0); pthread_cond_destroy(&s->engram_ahead.done); pthread_cond_destroy(&s->engram_ahead.wake); pthread_mutex_destroy(&s->engram_ahead.lock); }
 	for ( uint32_t w = 0u; w < 2u; ++w ) SparkRowFileClose(s->engram_file[w]);
-	void *hp[] = { s->engram_ahead_ids_host[0], s->engram_ahead_ids_host[1], s->engram_ahead_rows_host[0], s->engram_ahead_rows_host[1], s->engram_ids_host, s->engram_rows_host, s->host_error, s->exchange_counts_host, s->exchange_totals_host };
+	void *hp[] = { s->engram_ahead_ids_host[0], s->engram_ahead_ids_host[1], s->engram_ahead_rows_host[0], s->engram_ahead_rows_host[1], s->engram_ids_host, s->engram_rows_host, s->exchange_counts_host, s->exchange_totals_host };
 	void *dp[] = { s->engram_resident, s->backup_cells, s->expert_owner, s->fp8_side, s->cells, s->token_map, s->full_frequency, s->engram[0].multipliers, s->engram[0].primes, s->engram[0].offsets, s->engram[1].multipliers, s->engram[1].primes, s->engram[1].offsets };
 	SparkGpuEvent ev[] = { s->counts_ready, s->shared_join, s->shared_fork };
 	void *cp[] = { s->engram_calls, s->owner_host, s->expert_at_host, s->dump_streams, s->dump_routes, s->dump_weights, s->entries };
@@ -2914,29 +2911,34 @@ static SparkStatus D41PackCells(D41ModelState *s, SparkWeightdLazyPack *lp)
 	if ( (sep != 0u && SparkGpuMalloc((void **)&s->cells, sep) != SPARK_GPU_SUCCESS) || (inp != 0u && SparkGpuMalloc((void **)&scratch, bytes[0] > bytes[1] ? bytes[0] : bytes[1]) != SPARK_GPU_SUCCESS) )
 	{ fprintf(stderr, "sparkpipe_dsv41_flash: %llu bytes for the expert cells could not be allocated\n", (unsigned long long)sep); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	sep = 0u;
-	for ( uint32_t i = 0u; i < D41_LAYERS; ++i )
+	SparkStatus st = SPARK_STATUS_OK;
+	for ( uint32_t i = 0u; i < D41_LAYERS && st == SPARK_STATUS_OK; ++i )
 	{
 		D41Layer *l = &s->layers[i]; const uint8_t *pl[2] = { l->e_w13, l->e_w2 }, *sc[2] = { l->e_w13_scale, l->e_w2_scale }; const uint8_t **cl[2] = { &l->e_w13_cells, &l->e_w2_cells };
 		for ( uint32_t m = 0u; m < 2u; ++m )
 		{
 			uint8_t *tgt = place[i][m];
-			if ( tgt != 0 ) { const uint64_t pb = (uint64_t)groups * rows[m] * cols[m] / 2u; if ( SparkGpuMemcpy(scratch, tgt, bytes[m], SPARK_GPU_COPY_DEVICE_TO_DEVICE) != SPARK_GPU_SUCCESS || D41CellPackMxfp4(scratch, scratch + pb, tgt, groups, rows[m], cols[m], 0) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
-			else { tgt = s->cells + sep; sep += bytes[m]; if ( D41CellPackMxfp4(pl[m], sc[m], tgt, groups, rows[m], cols[m], 0) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
+			if ( tgt != 0 ) { const uint64_t pb = (uint64_t)groups * rows[m] * cols[m] / 2u; if ( SparkGpuMemcpy(scratch, tgt, bytes[m], SPARK_GPU_COPY_DEVICE_TO_DEVICE) != SPARK_GPU_SUCCESS || D41CellPackMxfp4(scratch, scratch + pb, tgt, groups, rows[m], cols[m], 0) != LM_LAUNCH_OK ) { st = SPARK_STATUS_INTERNAL_ERROR; break; } }
+			else { tgt = s->cells + sep; sep += bytes[m]; if ( D41CellPackMxfp4(pl[m], sc[m], tgt, groups, rows[m], cols[m], 0) != LM_LAUNCH_OK ) { st = SPARK_STATUS_INTERNAL_ERROR; break; } }
 			*cl[m] = tgt;
 		}
 		l->e_w13 = l->e_w13_scale = l->e_w2 = l->e_w2_scale = 0;
 	}
-	if ( D41_BACKUP_LAYERS != 0u && whole != 0u )
+	if ( st == SPARK_STATUS_OK && D41_BACKUP_LAYERS != 0u && whole != 0u )
 	{
 		const uint32_t bl = D41_BACKUP_LAYERS; const uint64_t g13 = bytes[0] / groups, g2 = bytes[1] / groups, cb = (uint64_t)D41_LOCAL_EXPERTS * (g13 + g2);
 		uint64_t tc = 0u, off = 0u;
 		for ( uint32_t i = 0u; i < bl; ++i ) tc += D41BackupCopies(i);
-		if ( SparkGpuMalloc((void **)&s->backup_cells, tc * cb) != SPARK_GPU_SUCCESS ) { s->backup_cells = 0; fprintf(stderr, "sparkpipe_dsv41_flash: %llu bytes for backup expert copies could not be allocated\n", (unsigned long long)(tc * cb)); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
-		for ( uint32_t i = 0u; i < bl; ++i ) { const uint64_t cp = D41BackupCopies(i); s->layers[i].e_w13_backup = s->backup_cells + off; s->layers[i].e_w2_backup = s->backup_cells + off + cp * D41_LOCAL_EXPERTS * g13; off += cp * cb; }
-		s->backup_group13 = g13; s->backup_group2 = g2; s->backup_filled = 0u;
+		if ( SparkGpuMalloc((void **)&s->backup_cells, tc * cb) != SPARK_GPU_SUCCESS ) { s->backup_cells = 0; fprintf(stderr, "sparkpipe_dsv41_flash: %llu bytes for backup expert copies could not be allocated\n", (unsigned long long)(tc * cb)); st = SPARK_STATUS_CAPACITY_EXCEEDED; }
+		else
+		{
+			for ( uint32_t i = 0u; i < bl; ++i ) { const uint64_t cp = D41BackupCopies(i); s->layers[i].e_w13_backup = s->backup_cells + off; s->layers[i].e_w2_backup = s->backup_cells + off + cp * D41_LOCAL_EXPERTS * g13; off += cp * cb; }
+			s->backup_group13 = g13; s->backup_group2 = g2; s->backup_filled = 0u;
+		}
 	}
-	if ( SparkGpuDeviceSynchronize() != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	if ( SparkGpuDeviceSynchronize() != SPARK_GPU_SUCCESS && st == SPARK_STATUS_OK ) st = SPARK_STATUS_INTERNAL_ERROR;
 	if ( scratch != 0 ) (void)SparkGpuFree(scratch);
+	if ( st != SPARK_STATUS_OK ) SPARK_FAIL(st);
 	fprintf(stderr, "DSV41-CELLS rank=%u experts=%s in_place_bytes=%llu separate_bytes=%llu\n", s->base.tp_rank, whole != 0u ? "whole" : "slices", (unsigned long long)inp, (unsigned long long)s->cells_bytes);
 	return SPARK_STATUS_OK;
 }
@@ -2959,14 +2961,11 @@ static SparkStatus D41StageBind(void *m, SparkWeightdLazyPack *lp, SparkStageRun
 	if ( st == SPARK_STATUS_OK && D41_ENGRAM_DISK ) st = D41OpenEngramRows(s);
 	if ( st == SPARK_STATUS_OK ) st = D41PackCells(s, lp);
 	if ( st != SPARK_STATUS_OK ) return st;
-	if ( SparkGpuHostAlloc((void **)&s->host_error, sizeof(LmKvAccessError), SPARK_GPU_HOST_ALLOC_PORTABLE | SPARK_GPU_HOST_ALLOC_MAPPED) != SPARK_GPU_SUCCESS ) { s->host_error = 0; SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
-	memset(s->host_error, 0, sizeof(LmKvAccessError));
 	if ( D41_ROWS && SparkGpuHostAlloc((void **)&s->exchange_counts_host, chb, SPARK_GPU_HOST_ALLOC_PORTABLE) != SPARK_GPU_SUCCESS ) { s->exchange_counts_host = 0; SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	if ( D41_ROWS && SparkGpuHostAlloc((void **)&s->exchange_totals_host, thb, SPARK_GPU_HOST_ALLOC_PORTABLE) != SPARK_GPU_SUCCESS ) { s->exchange_totals_host = 0; SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	s->exchange_quota_host = D41_ROWS ? (uint16_t *)(s->exchange_totals_host + 1) : 0;
 	if ( D41_ROWS && SparkGpuEventCreateWithFlags(&s->counts_ready, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS ) { s->counts_ready = 0; SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	if ( SparkGpuStreamCreateWithFlags(&s->shared_stream, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS || SparkGpuEventCreateWithFlags(&s->shared_fork, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS || SparkGpuEventCreateWithFlags(&s->shared_join, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	if ( SparkGpuHostGetDevicePointer((void **)&s->base.kv_error, s->host_error, 0u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	if ( SparkGpuDeviceSynchronize() != SPARK_GPU_SUCCESS ) { fprintf(stderr, "sparkpipe_dsv41_flash: the %llu-byte rank state could not be allocated\n", (unsigned long long)s->base.arena_bytes); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	st = SparkGpuStageAllocate(&kD41StageSpec, s);
 	if ( st == SPARK_STATUS_OK && D41_ENGRAM_DISK ) st = D41EngramBuffers(s);
@@ -3032,6 +3031,9 @@ static SparkStatus D41StageStepWaveEnd(void *m, void *f, void *stream) { (void)s
 static SparkStatus D41StageStepEnd(void *m, void *f, SparkStatus st, void *stream) { (void)stream; return D41StageEnd(m, f, st); }
 static inline const SparkStageRunnerModelInterface *D41StageInterface(void)
 {
-	static const SparkStageRunnerModelInterface t = { SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, "sparkpipe_dsv41_flash", "deepseek-v4.1-flash", "official", D41StageOpen, SparkGpuStageDenseManifest, D41StageBind, SparkGpuStageClose, D41StageStep, SparkGpuStageUnsupportedSideband, SparkGpuStageAttachKv, SparkGpuStageRecurrentCopy, SparkGpuStageResetSlot, SparkGpuStageProbeBuffers, SparkGpuStageReport, D41StageGraphKey, 0, D41StageKeepRows, D41StageTapPlan, 0, D41StageCheckErrors, 0, D41StageStepBegin, D41StageStepWave, D41StageStepLayer, D41StageStepWaveEnd, D41StageStepEnd, (uint32_t)sizeof(D41Frame), 0u, 0 };
+	static const SparkStageRunnerModelInterface t = SPARK_GPU_STAGE_INTERFACE_BASE("sparkpipe_dsv41_flash", "deepseek-v4.1-flash", "official",
+		D41StageOpen, SparkGpuStageDenseManifest, D41StageBind, D41StageStep, SparkGpuStageAttachKv, SparkGpuStageReport, D41StageCheckErrors,
+		D41StageStepBegin, D41StageStepLayer, D41StageStepEnd, D41Frame, .graph_key = D41StageGraphKey, .keep_rows = D41StageKeepRows,
+		.tap_plan = D41StageTapPlan, .wave = D41StageStepWave, .wave_end = D41StageStepWaveEnd);
 	return &t;
 }

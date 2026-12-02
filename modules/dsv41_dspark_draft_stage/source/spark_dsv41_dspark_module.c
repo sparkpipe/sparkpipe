@@ -253,24 +253,23 @@ static SparkStatus Ds41Linear(Ds41State *st, const Ds41Matrix *m, uint32_t outs,
 	return SPARK_STATUS_OK;
 }
 
-static void Ds41Qdq(Ds41State *st, const uint16_t *in, uint16_t *out, uint32_t r, uint32_t p, uint32_t pw, uint32_t tpm)
+static SparkGpuError Ds41Qdq(Ds41State *st, const uint16_t *in, uint16_t *out, uint32_t r, uint32_t p, uint32_t pw, uint32_t tpm)
 {
 	const uint64_t blks = ((uint64_t)r * p * pw / DS41_QDQ + DSPARK_WARPS - 1u) / DSPARK_WARPS;
 	const uint32_t grid = blks < 4u * st->multiprocessors ? (uint32_t)blks : 4u * st->multiprocessors;
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_qdq_transpose_256, grid, 1u, DSPARK_THREADS, 0u, st->stream, DA_P(in), DA_P(0), DA_P(out), DA_U32(r), DA_U32(p), DA_U32(pw), DA_U32(tpm));
+	return DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_qdq_transpose_256, grid, 1u, DSPARK_THREADS, 0u, st->stream, DA_P(in), DA_P(0), DA_P(out), DA_U32(r), DA_U32(p), DA_U32(pw), DA_U32(tpm));
 }
 
 static SparkStatus Ds41IngestRows(DsparkRingSequence *seq, uint32_t rows, void *ctx)
 {
-	Ds41State *st = (Ds41State *)ctx; SparkStatus s;
-	Ds41Qdq(st, st->taps, st->taps_quant, rows, 1u, DS41_TAP_WIDTH, 0u);
-	if ( (s = Ds41Linear(st, &st->main_proj, DS41_HIDDEN, st->taps_quant, st->main_raw, rows)) != SPARK_STATUS_OK ) return s;
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_rms_qdq_256, rows, 1u, DSPARK_THREADS, 0u, st->stream, DA_P(st->main_raw), DA_P(0), DA_P(0), DA_P(st->main_norm), DA_P(st->main_quant), DA_P(0), DA_U32(DS41_HIDDEN), DA_F32(st->epsilon));
+	Ds41State *st = (Ds41State *)ctx;
+	SparkStatus s = Ds41Qdq(st, st->taps, st->taps_quant, rows, 1u, DS41_TAP_WIDTH, 0u) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	if ( s == SPARK_STATUS_OK ) s = Ds41Linear(st, &st->main_proj, DS41_HIDDEN, st->taps_quant, st->main_raw, rows);
+	if ( s == SPARK_STATUS_OK && DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_rms_qdq_256, rows, 1u, DSPARK_THREADS, 0u, st->stream, DA_P(st->main_raw), DA_P(0), DA_P(0), DA_P(st->main_norm), DA_P(st->main_quant), DA_P(0), DA_U32(DS41_HIDDEN), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
 	for ( uint32_t stg = 0u; stg < DS41_STAGES && s == SPARK_STATUS_OK; stg++ )
 	{
 		s = Ds41Linear(st, &st->stages[stg].wkv, DS41_HEAD_DIM, st->main_quant, st->key_raw, rows);
-		if ( s == SPARK_STATUS_OK )
-			(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_key_rows_256, rows, 1u, DSPARK_THREADS, 0u, st->stream, DA_P(st->key_raw), DA_P(st->stages[stg].kv_norm), DA_P(st->rope_inverse), DA_P(st->positions), DA_P(seq->cache + (uint64_t)stg * DS41_STAGE_RING), DA_P(0), DA_U32(DS41_HEAD_DIM), DA_U32(DS41_ROPE), DA_F32(0.0f), DA_F32(st->epsilon));
+		if ( s == SPARK_STATUS_OK && DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_key_rows_256, rows, 1u, DSPARK_THREADS, 0u, st->stream, DA_P(st->key_raw), DA_P(st->stages[stg].kv_norm), DA_P(st->rope_inverse), DA_P(st->positions), DA_P(seq->cache + (uint64_t)stg * DS41_STAGE_RING), DA_P(0), DA_U32(DS41_HEAD_DIM), DA_U32(DS41_ROPE), DA_F32(0.0f), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
 	}
 	if ( s == SPARK_STATUS_OK && SparkGpuGetLastError() != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
 	return DsparkSettle(st->stream, s);
@@ -284,35 +283,34 @@ static SparkStatus Ds41Attention(Ds41State *st, uint32_t stg)
 	Ds41Forward *f = &st->forward; const Ds41Stage *d = &st->stages[stg]; const SparkGpuStream sm = st->stream;
 	const uint32_t rg = (DS41_BLOCK * DS41_HEADS * (DS41_ROPE / 2u) + DSPARK_THREADS - 1u) / DSPARK_THREADS; SparkStatus s;
 	if ( (s = Ds41Linear(st, &d->wq_a, DS41_QUERY_RANK, f->xq, f->q_raw, DS41_BLOCK)) != SPARK_STATUS_OK ) return s;
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_rms_qdq_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->q_raw), DA_P(0), DA_P(0), DA_P(d->q_norm), DA_P(f->q_quant), DA_P(0), DA_U32(DS41_QUERY_RANK), DA_F32(st->epsilon));
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_rms_qdq_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->q_raw), DA_P(0), DA_P(0), DA_P(d->q_norm), DA_P(f->q_quant), DA_P(0), DA_U32(DS41_QUERY_RANK), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
 	s = Ds41Linear(st, &d->wq_b, DS41_QUERY_WIDTH, f->q_quant, f->q, DS41_BLOCK);
 	if ( s == SPARK_STATUS_OK ) s = Ds41Linear(st, &d->wkv, DS41_HEAD_DIM, f->xq, f->kv_raw, DS41_BLOCK);
 	if ( s != SPARK_STATUS_OK ) return s;
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_rope_256, rg, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->q), DA_P(0), DA_P(st->rope_inverse), DA_P(f->draft->positions), DA_P(0), DA_P(0), DA_U32(DS41_BLOCK), DA_U32(DS41_HEADS), DA_F32(1.0f), DA_F32(0.0f));
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_key_rows_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->kv_raw), DA_P(d->kv_norm), DA_P(st->rope_inverse), DA_P(f->draft->positions), DA_P(0), DA_P(f->kv), DA_U32(DS41_HEAD_DIM), DA_U32(DS41_ROPE), DA_F32(0.0f), DA_F32(st->epsilon));
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_attn_256, DS41_HEADS, DS41_BLOCK, DSPARK_THREADS, 0u, sm, DA_P(f->q), DA_P(f->kv), DA_P((const uint64_t *)(const void *)&f->draft->ring), DA_P(f->draft->valid), DA_P(d->sink), DA_P(f->attended), DA_U32(stg), DA_F32(st->softmax_scale));
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_rope_256, rg, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->attended), DA_P(0), DA_P(st->rope_inverse), DA_P(f->draft->positions), DA_P(0), DA_P(0), DA_U32(DS41_BLOCK), DA_U32(DS41_HEADS), DA_F32(-1.0f), DA_F32(0.0f));
-	Ds41Qdq(st, f->attended, f->grouped, DS41_BLOCK, DS41_GROUPS, DS41_GROUP_WIDTH, 1u);
-	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_wo_a_256, DS41_O_RANK / DSPARK_WARPS, DS41_GROUPS, DSPARK_THREADS, 0u, sm, DA_P(d->wo_a.weight), DA_P(d->wo_a.rows_scale), DA_P(f->grouped), DA_P(f->projected)) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
-	Ds41Qdq(st, f->projected, f->projected_quant, DS41_BLOCK, DS41_GROUPS, DS41_O_RANK, 0u);
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_rope_256, rg, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->q), DA_P(0), DA_P(st->rope_inverse), DA_P(f->draft->positions), DA_P(0), DA_P(0), DA_U32(DS41_BLOCK), DA_U32(DS41_HEADS), DA_F32(1.0f), DA_F32(0.0f)) != SPARK_GPU_SUCCESS ||
+		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_key_rows_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->kv_raw), DA_P(d->kv_norm), DA_P(st->rope_inverse), DA_P(f->draft->positions), DA_P(0), DA_P(f->kv), DA_U32(DS41_HEAD_DIM), DA_U32(DS41_ROPE), DA_F32(0.0f), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS ||
+		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_attn_256, DS41_HEADS, DS41_BLOCK, DSPARK_THREADS, 0u, sm, DA_P(f->q), DA_P(f->kv), DA_P((const uint64_t *)(const void *)&f->draft->ring), DA_P(f->draft->valid), DA_P(d->sink), DA_P(f->attended), DA_U32(stg), DA_F32(st->softmax_scale)) != SPARK_GPU_SUCCESS ||
+		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_rope_256, rg, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->attended), DA_P(0), DA_P(st->rope_inverse), DA_P(f->draft->positions), DA_P(0), DA_P(0), DA_U32(DS41_BLOCK), DA_U32(DS41_HEADS), DA_F32(-1.0f), DA_F32(0.0f)) != SPARK_GPU_SUCCESS ||
+		Ds41Qdq(st, f->attended, f->grouped, DS41_BLOCK, DS41_GROUPS, DS41_GROUP_WIDTH, 1u) != SPARK_GPU_SUCCESS ||
+		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_wo_a_256, DS41_O_RANK / DSPARK_WARPS, DS41_GROUPS, DSPARK_THREADS, 0u, sm, DA_P(d->wo_a.weight), DA_P(d->wo_a.rows_scale), DA_P(f->grouped), DA_P(f->projected)) != SPARK_GPU_SUCCESS ||
+		Ds41Qdq(st, f->projected, f->projected_quant, DS41_BLOCK, DS41_GROUPS, DS41_O_RANK, 0u) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
 	return Ds41Linear(st, &d->wo_b, DS41_HIDDEN, f->projected_quant, f->attn_out, DS41_BLOCK);
 }
 
 static SparkStatus Ds41Moe(Ds41State *st, uint32_t stg)
 {
 	Ds41Forward *f = &st->forward; const Ds41Stage *d = &st->stages[stg]; const SparkGpuStream sm = st->stream; SparkStatus s;
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_gate_score_256, DS41_EXPERTS / DSPARK_WARPS, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->x), DA_P(d->gate), DA_P(f->gate_scores));
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_gate_top_160, 1u, 1u, DS41_BLOCK * DSPARK_WARP, 0u, sm, DA_P(f->gate_scores), DA_P(d->gate_bias), DA_F32(st->route_scale), DA_P(f->route_expert), DA_P(f->route_weight), DA_P(f->route_plan->expert), DA_P(f->route_plan->count), DA_P(&f->route_plan->pairs[0][0]));
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_expert_up_256, DS41_PAIRS, DS41_MOE / DS41_EXPERT_NEURONS, DSPARK_THREADS, 0u, sm, DA_P(f->xq), DA_P(d->experts), DA_P(f->route_plan->expert), DA_P(f->route_plan->count), DA_P(&f->route_plan->pairs[0][0]), DA_P(f->pair_gate), DA_P(f->pair_up));
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_swiglu_qdq_256, (DS41_PAIRS * DS41_MOE / DS41_QDQ + DSPARK_WARPS - 1u) / DSPARK_WARPS, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->pair_gate), DA_P(f->pair_up), DA_P(f->route_weight), DA_P(f->pair_hidden), DA_U32(DS41_MOE), DA_U32(DS41_PAIRS), DA_F32(st->swiglu_limit));
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_expert_down_256, DS41_PAIRS, DS41_HIDDEN / DS41_EXPERT_NEURONS, DSPARK_THREADS, 0u, sm, DA_P(f->pair_hidden), DA_P(d->experts), DA_P(f->route_plan->expert), DA_P(f->route_plan->count), DA_P(&f->route_plan->pairs[0][0]), DA_P(f->pair_down), DA_P(f->pair_down));
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_gate_score_256, DS41_EXPERTS / DSPARK_WARPS, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->x), DA_P(d->gate), DA_P(f->gate_scores)) != SPARK_GPU_SUCCESS ||
+		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_gate_top_160, 1u, 1u, DS41_BLOCK * DSPARK_WARP, 0u, sm, DA_P(f->gate_scores), DA_P(d->gate_bias), DA_F32(st->route_scale), DA_P(f->route_expert), DA_P(f->route_weight), DA_P(f->route_plan->expert), DA_P(f->route_plan->count), DA_P(&f->route_plan->pairs[0][0])) != SPARK_GPU_SUCCESS ||
+		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_expert_up_256, DS41_PAIRS, DS41_MOE / DS41_EXPERT_NEURONS, DSPARK_THREADS, 0u, sm, DA_P(f->xq), DA_P(d->experts), DA_P(f->route_plan->expert), DA_P(f->route_plan->count), DA_P(&f->route_plan->pairs[0][0]), DA_P(f->pair_gate), DA_P(f->pair_up)) != SPARK_GPU_SUCCESS ||
+		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_swiglu_qdq_256, (DS41_PAIRS * DS41_MOE / DS41_QDQ + DSPARK_WARPS - 1u) / DSPARK_WARPS, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->pair_gate), DA_P(f->pair_up), DA_P(f->route_weight), DA_P(f->pair_hidden), DA_U32(DS41_MOE), DA_U32(DS41_PAIRS), DA_F32(st->swiglu_limit)) != SPARK_GPU_SUCCESS ||
+		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_expert_down_256, DS41_PAIRS, DS41_HIDDEN / DS41_EXPERT_NEURONS, DSPARK_THREADS, 0u, sm, DA_P(f->pair_hidden), DA_P(d->experts), DA_P(f->route_plan->expert), DA_P(f->route_plan->count), DA_P(&f->route_plan->pairs[0][0]), DA_P(f->pair_down), DA_P(f->pair_down)) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
 	s = Ds41Linear(st, &d->shared_w1, DS41_MOE, f->xq, f->shared_gate, DS41_BLOCK);
 	if ( s == SPARK_STATUS_OK ) s = Ds41Linear(st, &d->shared_w3, DS41_MOE, f->xq, f->shared_up, DS41_BLOCK);
 	if ( s != SPARK_STATUS_OK ) return s;
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_swiglu_qdq_256, (DS41_BLOCK * DS41_MOE / DS41_QDQ + DSPARK_WARPS - 1u) / DSPARK_WARPS, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->shared_gate), DA_P(f->shared_up), DA_P(0), DA_P(f->shared_hidden), DA_U32(DS41_MOE), DA_U32(DS41_BLOCK), DA_F32(st->swiglu_limit));
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_swiglu_qdq_256, (DS41_BLOCK * DS41_MOE / DS41_QDQ + DSPARK_WARPS - 1u) / DSPARK_WARPS, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->shared_gate), DA_P(f->shared_up), DA_P(0), DA_P(f->shared_hidden), DA_U32(DS41_MOE), DA_U32(DS41_BLOCK), DA_F32(st->swiglu_limit)) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
 	if ( (s = Ds41Linear(st, &d->shared_w2, DS41_HIDDEN, f->shared_hidden, f->shared_out, DS41_BLOCK)) != SPARK_STATUS_OK ) return s;
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_moe_sum_256, DS41_HIDDEN / DSPARK_THREADS, DS41_BLOCK, DSPARK_THREADS, 0u, sm, DA_P(f->pair_down), DA_P(f->shared_out), DA_P(f->moe_out), DA_U32(DS41_HIDDEN), DA_U32(0u), DA_U32(0u), DA_U32(0u));
-	return SPARK_STATUS_OK;
+	return DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_moe_sum_256, DS41_HIDDEN / DSPARK_THREADS, DS41_BLOCK, DSPARK_THREADS, 0u, sm, DA_P(f->pair_down), DA_P(f->shared_out), DA_P(f->moe_out), DA_U32(DS41_HIDDEN), DA_U32(0u), DA_U32(0u), DA_U32(0u)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 static SparkStatus Ds41Mixes(Ds41State *st, const uint16_t *streams, const float *fn, const float *sc, const float *base, float *pre, float *post, float *comb)
@@ -325,26 +323,26 @@ static SparkStatus Ds41Mixes(Ds41State *st, const uint16_t *streams, const float
 static SparkStatus Ds41RunForward(Ds41State *st, uint32_t stages, const uint16_t **s_out, const float **p_out)
 {
 	Ds41Forward *f = &st->forward; const SparkGpuStream sm = st->stream; const float *pre = f->pre_initial; uint32_t cur_i = 0u; SparkStatus s = SPARK_STATUS_OK;
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_embed_hc4_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(st->embed), DA_P(&f->draft->anchor), DA_P(&f->draft->noise), DA_P(f->streams[0]), DA_U32(DS41_HIDDEN));
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_embed_hc4_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(st->embed), DA_P(&f->draft->anchor), DA_P(&f->draft->noise), DA_P(f->streams[0]), DA_U32(DS41_HIDDEN)) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
 	for ( uint32_t stg = 0u; stg < stages && s == SPARK_STATUS_OK; stg++ )
 	{
 		const Ds41Stage *d = &st->stages[stg]; uint16_t *cur = f->streams[cur_i], *nxt = f->streams[1u - cur_i];
 		if ( (s = Ds41Mixes(st, cur, d->hc_attn_fn, d->hc_attn_scale, d->hc_attn_base, f->attn_pre, f->attn_post, f->attn_comb)) != SPARK_STATUS_OK ) break;
-		(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_collapse_rms_qdq_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(cur), DA_P(pre), DA_P(d->attn_norm), DA_P(0), DA_P(f->xq), DA_U32(DS41_HIDDEN), DA_F32(st->epsilon));
+		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_collapse_rms_qdq_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(cur), DA_P(pre), DA_P(d->attn_norm), DA_P(0), DA_P(f->xq), DA_U32(DS41_HIDDEN), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS ) { s = SPARK_STATUS_INTERNAL_ERROR; break; }
 		if ( (s = Ds41Attention(st, stg)) != SPARK_STATUS_OK ) break;
-		(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_hc_post_256, DS41_HIDDEN / DSPARK_THREADS, DS41_BLOCK, DSPARK_THREADS, 0u, sm, DA_P(f->attn_out), DA_P(cur), DA_P(f->attn_post), DA_P(f->attn_comb), DA_P(nxt), DA_U32(DS41_HIDDEN));
+		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_hc_post_256, DS41_HIDDEN / DSPARK_THREADS, DS41_BLOCK, DSPARK_THREADS, 0u, sm, DA_P(f->attn_out), DA_P(cur), DA_P(f->attn_post), DA_P(f->attn_comb), DA_P(nxt), DA_U32(DS41_HIDDEN)) != SPARK_GPU_SUCCESS ) { s = SPARK_STATUS_INTERNAL_ERROR; break; }
 		cur_i = 1u - cur_i; cur = f->streams[cur_i]; nxt = f->streams[1u - cur_i];
 		if ( (s = Ds41Mixes(st, cur, d->hc_ffn_fn, d->hc_ffn_scale, d->hc_ffn_base, f->ffn_pre[stg % 2u], f->ffn_post, f->ffn_comb)) != SPARK_STATUS_OK ) break;
-		(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_collapse_rms_qdq_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(cur), DA_P(f->attn_pre), DA_P(d->ffn_norm), DA_P(f->x), DA_P(f->xq), DA_U32(DS41_HIDDEN), DA_F32(st->epsilon));
+		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_collapse_rms_qdq_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(cur), DA_P(f->attn_pre), DA_P(d->ffn_norm), DA_P(f->x), DA_P(f->xq), DA_U32(DS41_HIDDEN), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS ) { s = SPARK_STATUS_INTERNAL_ERROR; break; }
 		if ( (s = Ds41Moe(st, stg)) != SPARK_STATUS_OK ) break;
-		(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_hc_post_256, DS41_HIDDEN / DSPARK_THREADS, DS41_BLOCK, DSPARK_THREADS, 0u, sm, DA_P(f->moe_out), DA_P(cur), DA_P(f->ffn_post), DA_P(f->ffn_comb), DA_P(nxt), DA_U32(DS41_HIDDEN));
+		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_hc_post_256, DS41_HIDDEN / DSPARK_THREADS, DS41_BLOCK, DSPARK_THREADS, 0u, sm, DA_P(f->moe_out), DA_P(cur), DA_P(f->ffn_post), DA_P(f->ffn_comb), DA_P(nxt), DA_U32(DS41_HIDDEN)) != SPARK_GPU_SUCCESS ) { s = SPARK_STATUS_INTERNAL_ERROR; break; }
 		cur_i = 1u - cur_i; pre = f->ffn_pre[stg % 2u];
 	}
 	if ( s != SPARK_STATUS_OK ) return s;
 	if ( s_out != 0 ) *s_out = f->streams[cur_i];
 	if ( p_out != 0 ) *p_out = pre;
 	if ( stages < DS41_STAGES ) return SparkGpuGetLastError() == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_collapse_rms_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->streams[cur_i]), DA_P(pre), DA_P(st->final_norm), DA_P(f->hidden), DA_P(f->normed), DA_U32(DS41_HIDDEN), DA_F32(st->epsilon));
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_collapse_rms_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->streams[cur_i]), DA_P(pre), DA_P(st->final_norm), DA_P(f->hidden), DA_P(f->normed), DA_U32(DS41_HIDDEN), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
 	s = DsparkGemmF32(st->head, f->normed, f->logits, DS41_BLOCK, DS41_HIDDEN, DS41_VOCAB, st->multiprocessors, sm);
 	return s != SPARK_STATUS_OK ? s : (SparkGpuGetLastError() == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR);
 }
@@ -356,20 +354,18 @@ static SparkStatus Ds41Heads(Ds41State *st, uint32_t greedy, uint32_t drafts, ui
 	if ( SparkGpuMemsetAsync(f->picks, 0, sizeof(Ds41Picks), sm) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_IO_ERROR;
 	for ( uint32_t step = 0u; step < DS41_BLOCK; step++ )
 	{
-		(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_markov_row_256, blks, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->anchor), DA_P(&f->draft->greedy), DA_P(&f->draft->tree), DA_P(&f->draft->inverse_temperature), DA_P(f->picks->keys), DA_P(f->picks->alt_keys), DA_P(f->picks->tokens), DA_P(f->logits), DA_P(st->markov_embed), DA_P(st->markov_head), DA_P(f->row), DA_P(f->softmax_partials), DA_U32(step));
+		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_markov_row_256, blks, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->anchor), DA_P(&f->draft->greedy), DA_P(&f->draft->tree), DA_P(&f->draft->inverse_temperature), DA_P(f->picks->keys), DA_P(f->picks->alt_keys), DA_P(f->picks->tokens), DA_P(f->logits), DA_P(st->markov_embed), DA_P(st->markov_head), DA_P(f->row), DA_P(f->softmax_partials), DA_U32(step)) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
 		if ( greedy != 0u ) continue;
-		if ( Ds41TopkExactLaunch(f->row, 1u, DS41_VOCAB, DS41_SAMPLED, DS41_TOPK_CHUNK, LM_TOPK_EXACT_CHUNKED_ROWS, f->topk_values, f->topk_positions, entries, f->candidates, sm) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
-		(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_sample_1024, 1u, 1u, DSPARK_PICK_THREADS, 0u, sm, DA_P(&f->draft->seed), DA_P(f->draft->positions), DA_P(&f->draft->top_k), DA_P(&f->draft->inverse_temperature), DA_P(&f->draft->nucleus), DA_P(f->row), DA_P(f->candidates), DA_P(f->softmax_partials + (uint64_t)step * 2u * blks), DA_P(f->picks->tokens), DA_P(f->picks->alt_tokens), DA_P(f->picks->alt_scores), DA_U32(step), DA_U32(blks));
+		if ( Ds41TopkExactLaunch(f->row, 1u, DS41_VOCAB, DS41_SAMPLED, DS41_TOPK_CHUNK, LM_TOPK_EXACT_CHUNKED_ROWS, f->topk_values, f->topk_positions, entries, f->candidates, sm) != SPARK_GPU_SUCCESS ||
+			DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_sample_1024, 1u, 1u, DSPARK_PICK_THREADS, 0u, sm, DA_P(&f->draft->seed), DA_P(f->draft->positions), DA_P(&f->draft->top_k), DA_P(&f->draft->inverse_temperature), DA_P(&f->draft->nucleus), DA_P(f->row), DA_P(f->candidates), DA_P(f->softmax_partials + (uint64_t)step * 2u * blks), DA_P(f->picks->tokens), DA_P(f->picks->alt_tokens), DA_P(f->picks->alt_scores), DA_U32(step), DA_U32(blks)) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
 	}
-	(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_confidence_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->anchor), DA_P(&f->draft->greedy), DA_P(&f->draft->tree), DA_P(f->picks->keys), DA_P(f->picks->alt_keys), DA_P(f->picks->tokens), DA_P(f->picks->scores), DA_P(f->picks->alt_tokens), DA_P(f->picks->alt_scores), DA_P(f->hidden), DA_P(st->markov_embed), DA_P(st->confidence), DA_P(f->softmax_partials), DA_U32(blks));
+	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_confidence_256, DS41_BLOCK, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->anchor), DA_P(&f->draft->greedy), DA_P(&f->draft->tree), DA_P(f->picks->keys), DA_P(f->picks->alt_keys), DA_P(f->picks->tokens), DA_P(f->picks->scores), DA_P(f->picks->alt_tokens), DA_P(f->picks->alt_scores), DA_P(f->hidden), DA_P(st->markov_embed), DA_P(st->confidence), DA_P(f->softmax_partials), DA_U32(blks)) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
 	if ( tree != 0u && drafts >= 2u )
 	{
-		(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_branch_select_32, 1u, 1u, DSPARK_WARP, 0u, sm, DA_P(&f->draft->drafts), DA_P(f->picks->tokens), DA_P(f->picks->alt_tokens), DA_P(f->picks->alt_scores), DA_P(f->picks->branch_fork), DA_P(f->picks->branch_len), DA_P(&f->picks->branch_tokens[0][0]), DA_P(&f->picks->branch_scores[0][0]), DA_U32(DS41_BLOCK), DA_U32(DS41_BRANCHES), DA_U32(DS41_BRANCH_LEN), DA_F32(SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE));
+		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_branch_select_32, 1u, 1u, DSPARK_WARP, 0u, sm, DA_P(&f->draft->drafts), DA_P(f->picks->tokens), DA_P(f->picks->alt_tokens), DA_P(f->picks->alt_scores), DA_P(f->picks->branch_fork), DA_P(f->picks->branch_len), DA_P(&f->picks->branch_tokens[0][0]), DA_P(&f->picks->branch_scores[0][0]), DA_U32(DS41_BLOCK), DA_U32(DS41_BRANCHES), DA_U32(DS41_BRANCH_LEN), DA_F32(SPARK_DRAFT_TREE_DEFAULT_MIN_SCORE)) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
 		for ( uint32_t off = 1u; off < DS41_BRANCH_LEN && off < drafts; off++ )
-		{
-			(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_branch_row_256, blks, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->greedy), DA_P(&f->draft->inverse_temperature), DA_P(f->picks->branch_fork), DA_P(&f->picks->branch_tokens[0][0]), DA_P(f->picks->branch_keys), DA_P(f->logits), DA_P(st->markov_embed), DA_P(st->markov_head), DA_P(f->softmax_partials), DA_U32(off), DA_U32(drafts));
-			(void)DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_branch_reduce_256, DS41_BRANCHES, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->greedy), DA_P(&f->draft->inverse_temperature), DA_P(f->picks->branch_fork), DA_P(f->picks->branch_len), DA_P(&f->picks->branch_tokens[0][0]), DA_P(&f->picks->branch_scores[0][0]), DA_P(f->picks->branch_keys), DA_P(f->softmax_partials), DA_U32(off), DA_U32(drafts), DA_U32(blks));
-		}
+			if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_branch_row_256, blks, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->greedy), DA_P(&f->draft->inverse_temperature), DA_P(f->picks->branch_fork), DA_P(&f->picks->branch_tokens[0][0]), DA_P(f->picks->branch_keys), DA_P(f->logits), DA_P(st->markov_embed), DA_P(st->markov_head), DA_P(f->softmax_partials), DA_U32(off), DA_U32(drafts)) != SPARK_GPU_SUCCESS ||
+				DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ds41_branch_reduce_256, DS41_BRANCHES, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->greedy), DA_P(&f->draft->inverse_temperature), DA_P(f->picks->branch_fork), DA_P(f->picks->branch_len), DA_P(&f->picks->branch_tokens[0][0]), DA_P(&f->picks->branch_scores[0][0]), DA_P(f->picks->branch_keys), DA_P(f->softmax_partials), DA_U32(off), DA_U32(drafts), DA_U32(blks)) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_INTERNAL_ERROR;
 	}
 	if ( SparkGpuMemcpyAsync(f->host_picks, f->picks, sizeof(Ds41Picks), SPARK_GPU_COPY_DEVICE_TO_HOST, sm) != SPARK_GPU_SUCCESS ) return SPARK_STATUS_IO_ERROR;
 	return SparkGpuGetLastError() == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;

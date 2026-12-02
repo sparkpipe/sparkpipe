@@ -38,6 +38,7 @@ static inline uint64_t SparkDeviceStageMax(uint64_t a, uint64_t b) { return a > 
 static inline uint32_t SparkDeviceStageAppendSlicesN(SparkDeviceStageSlice *slices, uint32_t count,
 	const SparkDeviceStageSlice *plan, uint32_t plan_count)
 {
+	if ( count > SPARK_DEVICE_STAGE_MAX_SLICES || plan_count > SPARK_DEVICE_STAGE_MAX_SLICES - count ) return SPARK_DEVICE_STAGE_MAX_SLICES + 1u;
 	for ( uint32_t index = 0u; index < plan_count; index++ ) slices[count++] = plan[index];
 	return count;
 }
@@ -49,7 +50,9 @@ static inline uint32_t SparkDeviceStageAppendExpertsScratch(const SparkDeviceSta
 		&scratch->routed, &scratch->logits, &scratch->experts, &scratch->weights,
 		&scratch->normed, &scratch->gate_up, &scratch->act, &scratch->out, &scratch->sorted
 	};
-	for ( uint32_t i = 0u; i < (uint32_t)(sizeof(targets) / sizeof(targets[0])); i++ )
+	const uint32_t n = (uint32_t)(sizeof(targets) / sizeof(targets[0]));
+	if ( count > SPARK_DEVICE_STAGE_MAX_SLICES || n > SPARK_DEVICE_STAGE_MAX_SLICES - count ) return SPARK_DEVICE_STAGE_MAX_SLICES + 1u;
+	for ( uint32_t i = 0u; i < n; i++ )
 		slices[count++] = (SparkDeviceStageSlice){ SparkDeviceExpertsScratchBytes(stage, shape, i), targets[i] };
 	return count;
 }
@@ -278,9 +281,12 @@ static inline SparkStatus SparkDeviceStageModelOpen(const SparkDeviceStageSpec *
 	if ( status == SPARK_STATUS_OK && spec->configure != 0 ) status = spec->configure(base, request);
 	if ( status == SPARK_STATUS_OK )
 	{
+		const uint32_t slice_count = spec->scratch_slices(base, slices);
 		const uint32_t pool_count = spec->recurrent_pools != 0 ? spec->recurrent_pools(base, pools) : 0u;
-		status = SparkDeviceStageReserve(&base->stage, SparkDeviceStagePlan(0, slices, spec->scratch_slices(base, slices)),
-			pool_count != 0u ? pools : 0, pool_count, request->configuration->state_budget_bytes);
+		status = slice_count > SPARK_DEVICE_STAGE_MAX_SLICES
+			? SparkDeviceStageRefuse(&base->stage, SPARK_STATUS_CAPACITY_EXCEEDED, "scratch plan exceeds SPARK_DEVICE_STAGE_MAX_SLICES")
+			: SparkDeviceStageReserve(&base->stage, SparkDeviceStagePlan(0, slices, slice_count),
+				pool_count != 0u ? pools : 0, pool_count, request->configuration->state_budget_bytes);
 	}
 	if ( status == SPARK_STATUS_OK && spec->after_reserve != 0 ) status = spec->after_reserve(base, request);
 	if ( status != SPARK_STATUS_OK ) return status;
@@ -299,7 +305,10 @@ static inline SparkStatus SparkDeviceStageModelBindDevice(const SparkDeviceStage
 	(void)geometry;
 	if ( status == SPARK_STATUS_OK && spec->bind_weights != 0 ) status = spec->bind_weights(base, weights);
 	if ( status != SPARK_STATUS_OK ) return status;
-	status = SparkDeviceStageAllocate(&base->stage, slices, spec->scratch_slices(base, slices));
+	const uint32_t slice_count = spec->scratch_slices(base, slices);
+	if ( slice_count > SPARK_DEVICE_STAGE_MAX_SLICES )
+		return SparkDeviceStageRefuse(&base->stage, SPARK_STATUS_CAPACITY_EXCEEDED, "scratch plan exceeds SPARK_DEVICE_STAGE_MAX_SLICES");
+	status = SparkDeviceStageAllocate(&base->stage, slices, slice_count);
 	if ( status == SPARK_STATUS_OK && spec->after_allocate != 0 ) spec->after_allocate(base);
 	return status;
 }

@@ -168,7 +168,6 @@ typedef struct GlmState
 	uint64_t *select_candidates, *select_received, shard_coop_floats, kv_layer_stride, index_layer_stride, steps, waves, gather_waves, tap_stride;
 	unsigned long long *digest;
 	uint32_t *host_order, *host_positions, *host_slots, *host_staging;
-	LmKvAccessError *error_words, *error_device;
 	const uint32_t *page_table;
 	uint32_t page_table_stride, pool_page_count, sequence_count, taps;
 	int16_t tap_output[GLM_MAX_LAYERS];
@@ -952,7 +951,6 @@ static inline void GlmRelease(void *m)
 	GlmState *s = (GlmState *)m;
 	if ( s->rope_table ) (void)SparkGpuFree(s->rope_table);
 	if ( s->host_staging ) (void)SparkGpuFreeHost(s->host_staging);
-	if ( s->error_words ) (void)SparkGpuFreeHost(s->error_words);
 }
 
 static inline SparkStatus GlmArrange(void *m)
@@ -971,10 +969,6 @@ static inline SparkStatus GlmUpload(void *m)
 	const GlmConfig *c = s->cfg;
 	if ( SparkGpuHostAlloc((void **)&s->host_staging, 3u * (uint64_t)s->base.max_rows * sizeof(uint32_t) + 64u, SPARK_GPU_HOST_ALLOC_PORTABLE) != SPARK_GPU_SUCCESS ) { s->host_staging = 0; SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
 	s->host_order = s->host_staging; s->host_positions = s->host_staging + s->base.max_rows; s->host_slots = s->host_positions + s->base.max_rows;
-	if ( SparkGpuHostAlloc((void **)&s->error_words, SPARK_STAGE_RUNNER_LANES * sizeof(LmKvAccessError), SPARK_GPU_HOST_ALLOC_PORTABLE | SPARK_GPU_HOST_ALLOC_MAPPED) != SPARK_GPU_SUCCESS ) { s->error_words = 0; SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
-	memset(s->error_words, 0, SPARK_STAGE_RUNNER_LANES * sizeof(LmKvAccessError));
-	if ( SparkGpuHostGetDevicePointer((void **)&s->error_device, s->error_words, 0u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	s->base.kv_error = s->error_device;
 	if ( GlmRopeTable(c) )
 	{
 		float freqs[128];
@@ -1430,12 +1424,6 @@ static inline SparkStatus GlmStep(void *m, const SparkStageRunnerStep *step, voi
 	return GlmStepEnd(m, &frame, st, sv);
 }
 
-static inline SparkStatus GlmCheckErrors(void *m)
-{
-	const GlmState *s = (const GlmState *)m;
-	return CudaStageCheckKvErrorN(s->cfg->tag, s->error_words, SPARK_STAGE_RUNNER_LANES);
-}
-
 static inline SparkStatus GlmKeepRows(void *m, const SparkStageRunnerStep *step, const uint32_t *kept, void *sv)
 {
 	GlmState *s = (GlmState *)m;
@@ -1479,13 +1467,7 @@ static inline void GlmReport(void *m, uint32_t rank)
 static inline void GlmFillInterface(SparkStageRunnerModelInterface *iface, const GlmConfig *c,
 	SparkStatus (*open_fn)(const SparkStageRunnerModelOpen *, void **, SparkStageRunnerModelGeometry *))
 {
-	memset(iface, 0, sizeof(*iface));
-	iface->abi_version = SPARK_STAGE_RUNNER_MODEL_ABI_VERSION;
-	iface->tag = c->tag; iface->weightd_model = c->weightd_model; iface->weightd_revision = c->revision;
-	iface->open = open_fn; iface->manifest_check = GlmManifestCheck; iface->bind = GlmBind; iface->close = SparkGpuStageClose;
-	iface->attach_kv = GlmAttachKv; iface->step = GlmStep; iface->check = GlmCheckErrors; iface->graph_key = GlmGraphKey;
-	iface->keep_rows = GlmKeepRows; iface->tap_plan = GlmTapPlan; iface->probe_buffers = SparkGpuStageProbeBuffers;
-	iface->sideband = SparkGpuStageUnsupportedSideband; iface->report = GlmReport;
-	iface->begin = GlmStepBegin; iface->wave = GlmStepWave; iface->layer = GlmStepLayer; iface->wave_end = GlmStepWaveEnd; iface->end = GlmStepEnd;
-	iface->frame_bytes = (uint32_t)sizeof(GlmFrame);
+	*iface = (SparkStageRunnerModelInterface)SPARK_GPU_STAGE_INTERFACE_BASE(c->tag, c->weightd_model, c->revision, open_fn,
+		GlmManifestCheck, GlmBind, GlmStep, GlmAttachKv, GlmReport, SparkGpuStageCheckErrors, GlmStepBegin, GlmStepLayer, GlmStepEnd,
+		GlmFrame, .graph_key = GlmGraphKey, .keep_rows = GlmKeepRows, .tap_plan = GlmTapPlan, .wave = GlmStepWave, .wave_end = GlmStepWaveEnd);
 }

@@ -1409,15 +1409,6 @@ static inline void QwenInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *sp
 
 #define QWEN_DEFINE_STAGE(PREFIX, CFG, TAG_STR, NAME_STR, INTERFACE_FN, CHUNK_ROWS_VAL, HAS_LANES_VAL, HAS_KEEP_VAL) \
 	CUDA_STAGE_DEFINE_OPEN(PREFIX, PREFIX##Open, 2u, QwenInitSpec, CFG) \
-	const SparkStageRunnerModelInterface *INTERFACE_FN(void) \
-	{ \
-		static const SparkStageRunnerModelInterface kInterface = \
-		{ \
-			SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, TAG_STR, NAME_STR, "official", PREFIX##Open, SparkGpuStageDenseManifest, \
-			SparkGpuStageBind, SparkGpuStageClose, QwenStep, SparkGpuStageUnsupportedSideband, SparkGpuStageAttachKv, \
-			SparkGpuStageRecurrentCopy, SparkGpuStageResetSlot, SparkGpuStageProbeBuffers, SparkGpuStageReport, \
-			QwenGraphKey, (HAS_LANES_VAL) ? SparkGpuStageLane : 0, (HAS_KEEP_VAL) ? QwenKeepRows : 0, QwenTapPlan, 0, SparkGpuStageCheckErrors, 0, \
-			QwenStepBegin, 0, QwenStepLayer, 0, QwenStepEnd, (uint32_t)sizeof(QwenHybridFrame), (CHUNK_ROWS_VAL), 0 \
-		}; \
-		return &kInterface; \
-	}
+	SPARK_GPU_STAGE_DEFINE_INTERFACE(INTERFACE_FN, TAG_STR, NAME_STR, "official", PREFIX##Open, QwenStep, QwenStepBegin, QwenStepLayer, \
+		QwenStepEnd, QwenHybridFrame, .graph_key = QwenGraphKey, .lane = (HAS_LANES_VAL) ? SparkGpuStageLane : 0, \
+		.keep_rows = (HAS_KEEP_VAL) ? QwenKeepRows : 0, .tap_plan = QwenTapPlan, .chunk_rows = (CHUNK_ROWS_VAL))

@@ -702,13 +702,16 @@ static SparkStatus ExpertsLocalBind(SparkDeviceStage *stage, const SparkStageRun
 	return(status);
 }
 
-static SparkStatus ExpertsShapeCheck(SparkDeviceStage *stage, const SparkDeviceExpertsShape *shape)
+static SparkStatus ExpertsBoundsCheck(SparkDeviceStage *stage, uint32_t experts, uint32_t top_k, uint32_t intermediate, uint32_t check_tp)
 {
-	if ( shape->top_k == 0u || shape->top_k > SPARK_ROUTE_MAX_TOP_K || shape->experts > SPARK_ROUTE_MAX_EXPERTS || shape->intermediate % 8u != 0u ||
-		shape->experts % stage->tp_degree != 0u )
+	if ( experts == 0u || top_k == 0u || top_k > SPARK_ROUTE_MAX_TOP_K || experts > SPARK_ROUTE_MAX_EXPERTS || intermediate % 8u != 0u ||
+		(check_tp != 0u && experts % stage->tp_degree != 0u) )
 		return(SparkDeviceStageRefuse(stage,SPARK_STATUS_UNSUPPORTED,"device experts need at most 512 experts split evenly over the ranks, a top-k of at most 16 and an 8-aligned width"));
 	return(SPARK_STATUS_OK);
 }
+
+static SparkStatus ExpertsShapeCheck(SparkDeviceStage *stage, const SparkDeviceExpertsShape *shape)
+{ return(ExpertsBoundsCheck(stage,shape->experts,shape->top_k,shape->intermediate,1u)); }
 
 SparkStatus SparkDeviceExpertsBind(SparkDeviceStage *stage, const SparkStageRunnerDeviceWeights *weights, uint32_t layer,
 	const SparkDeviceExpertsShape *shape, SparkDeviceExpertsWeights *bound)
@@ -963,7 +966,9 @@ static SparkStatus RoutedFfn(SparkDeviceStage *stage, SparkDeviceQueue *queue, c
 	const uint32_t hidden = RoutedWidth(stage,shape), routes = rows * shape->top_k, inter = shape->intermediate;
 	const SparkGemvParams first = ExpertsRouted(routes,shape->top_k,hidden,hidden,up != 0 ? inter : 2u * inter,2u * inter);
 	const SparkGemvParams second = ExpertsRouted(routes,1u,inter,inter,hidden,hidden);
-	SparkStatus status;
+	SparkStatus status = ExpertsBoundsCheck(stage,shape->experts,shape->top_k,shape->intermediate,0u);
+	if ( status != SPARK_STATUS_OK ) return(status);
+	if ( rows > stage->max_rows ) return(SparkDeviceStageRefuse(stage,SPARK_STATUS_CAPACITY_EXCEEDED,"routed FFN rows exceed stage max_rows"));
 	if ( scratch->sorted.bytes != 0u && ((rows > SPARK_OPS_DECODE_MAX_ROWS && stage->step_exact == 0u) || SparkDeviceSegmented(gate->values.range) != 0u) )
 		return(RoutedFfnGrouped(stage,queue,shape,act_qdq,rows,gate,up,down,poly,scratch,input));
 	status = RoutedLinear(stage,queue,gate,input,scratch->gate_up,scratch->experts,shape->experts,&first);
