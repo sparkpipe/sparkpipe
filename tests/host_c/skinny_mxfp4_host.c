@@ -36,7 +36,7 @@ static void HostDecoders(void)
 	for ( code = 0u; code < 16u; code++ )
 	{
 		const float decoded = SparkMathE2m1ToFloat(code);
-		if ( (double)decoded != host_e2m1[code] || signbit(decoded) != signbit(host_e2m1[code]) )
+		if ( (double)decoded != host_e2m1[code] || (signbit(decoded) != 0) != (signbit(host_e2m1[code]) != 0) )
 		{
 			fprintf(stderr, "FAIL e2m1 code %u decodes to %g, OCP MX value %g\n", code, (double)decoded, host_e2m1[code]);
 			exit(1);
