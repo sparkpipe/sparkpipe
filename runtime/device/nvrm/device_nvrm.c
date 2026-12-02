@@ -94,6 +94,7 @@ typedef struct NvrmImage {
 } NvrmImage;
 
 typedef struct NvrmQueue {
+	pthread_mutex_t history_lock;
 	SparkNvrmWaitHistory history;
 	SparkNvrmChannel channel;
 	SparkNvrmChannel copy;
@@ -131,6 +132,7 @@ typedef struct NvrmKernel {
 } NvrmKernel;
 
 typedef struct NvrmEvent {
+	pthread_mutex_t lock;
 	uint32_t slot;
 	uint64_t address;
 	uint8_t *cpu;
@@ -335,10 +337,14 @@ SparkStatus SparkDeviceBackendAdopt(SparkDeviceAllocation *allocation)
 SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int fd, uint64_t offset)
 {
 	NvrmAllocation *nvrm = NvrmNew(allocation,"map_file");
-	const uint64_t aligned = offset / SPARK_NVRM_PAGE_BYTES * SPARK_NVRM_PAGE_BYTES;
+	const uint64_t aligned = offset / SPARK_NVRM_PAGE_BYTES * SPARK_NVRM_PAGE_BYTES,lead = offset - aligned;
 	SparkStatus status;
 	if ( nvrm == 0 ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
-	nvrm->mapping_bytes = (offset - aligned + allocation->bytes + SPARK_NVRM_PAGE_BYTES - 1u) / SPARK_NVRM_PAGE_BYTES * SPARK_NVRM_PAGE_BYTES;
+	if ( allocation->bytes > UINT64_MAX - lead || lead + allocation->bytes > UINT64_MAX - (SPARK_NVRM_PAGE_BYTES - 1u) ) {
+		free(nvrm);
+		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"map_file",allocation->owner,0,"the mapped file range overflows"));
+	}
+	nvrm->mapping_bytes = (lead + allocation->bytes + SPARK_NVRM_PAGE_BYTES - 1u) / SPARK_NVRM_PAGE_BYTES * SPARK_NVRM_PAGE_BYTES;
 	nvrm->mapping = mmap(0,(size_t)nvrm->mapping_bytes,PROT_READ,MAP_SHARED,fd,(off_t)aligned);
 	if ( nvrm->mapping == MAP_FAILED ) {
 		const int error = errno;
@@ -677,6 +683,7 @@ SparkStatus SparkDeviceBackendQueueCreate(SparkDeviceQueue *queue)
 	}
 	nvrm->ends[0] = nvrm->channel.fence_value;
 	nvrm->queue = queue;
+	pthread_mutex_init(&nvrm->history_lock,0);
 	queue->backend = nvrm;
 	pthread_mutex_lock(&nvrm_queues_lock);
 	nvrm->next = nvrm_queues;
@@ -714,6 +721,7 @@ void SparkDeviceBackendQueueDestroy(SparkDeviceQueue *queue)
 		SparkNvrmMemoryRelease(&nvrm_gpu,&nvrm->bounce);
 	if ( nvrm->slots.bytes != 0u )
 		SparkNvrmMemoryRelease(&nvrm_gpu,&nvrm->slots);
+	pthread_mutex_destroy(&nvrm->history_lock);
 	free(nvrm);
 	queue->backend = 0;
 }
@@ -727,12 +735,17 @@ SparkStatus SparkDeviceBackendQueueWait(SparkDeviceQueue *queue, uint64_t sequen
 	SparkNvrmWaitBegin(&wait);
 	if ( NvrmCompletedSequence(nvrm) >= sequence ) return(SPARK_STATUS_OK);
 	wait.start = SparkMonotonicNs();
+	pthread_mutex_lock(&nvrm->history_lock);
 	wait.predicted_ns = SparkNvrmWaitPredict(&nvrm->history);
+	pthread_mutex_unlock(&nvrm->history_lock);
 	while ( NvrmCompletedSequence(nvrm) < sequence && (expired = SparkNvrmWaitPace(&wait,timeout_ns)) == 0 )
 		if ( SparkNvrmWaitDue(&wait,SPARK_NVRM_WAIT_WATCH_NS) != 0 && (status = NvrmWatch(queue->id,&wait,"queue_wait")) != SPARK_STATUS_OK )
 			break;
-	if ( status == SPARK_STATUS_OK && expired == 0 )
+	if ( status == SPARK_STATUS_OK && expired == 0 ) {
+		pthread_mutex_lock(&nvrm->history_lock);
 		SparkNvrmWaitLearn(&nvrm->history,&wait);
+		pthread_mutex_unlock(&nvrm->history_lock);
+	}
 	SparkNvrmWaitEnd(&wait);
 	if ( status == SPARK_STATUS_OK && expired != 0 )
 		status = NvrmWatch(queue->id,0,"queue_wait");
@@ -798,6 +811,7 @@ SparkStatus SparkDeviceBackendEventCreate(SparkDeviceEvent *event)
 	nvrm->cpu = chunk->cpu + (uint64_t)(nvrm->slot % NVRM_EVENT_SLOTS_PER_CHUNK) * SPARK_NVRM_MARK_BYTES;
 	memset(nvrm->cpu,0,SPARK_NVRM_MARK_BYTES);
 	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	pthread_mutex_init(&nvrm->lock,0);
 	event->backend = nvrm;
 	return(SPARK_STATUS_OK);
 }
@@ -807,6 +821,7 @@ void SparkDeviceBackendEventDestroy(SparkDeviceEvent *event)
 	NvrmEvent *nvrm = (NvrmEvent *)event->backend;
 	if ( nvrm != 0 ) {
 		nvrm_events.free_slots[nvrm_events.free_count++] = nvrm->slot;
+		pthread_mutex_destroy(&nvrm->lock);
 		free(nvrm);
 	}
 	event->backend = 0;
@@ -818,8 +833,10 @@ SparkStatus SparkDeviceBackendEventRecord(SparkDeviceEvent *event, SparkDeviceQu
 	NvrmQueue *owner = (NvrmQueue *)queue->backend;
 	NVRM_TRY(NvrmRoom(queue,"event_record"));
 	NVRM_TRY(SparkNvrmMark(&nvrm_gpu,NvrmOn(owner,&owner->channel),nvrm->address,nvrm->generation + 1u,0,queue->owner));
+	pthread_mutex_lock(&nvrm->lock);
 	nvrm->generation++;
 	nvrm->queue_id = queue->id;
+	pthread_mutex_unlock(&nvrm->lock);
 	NvrmEnd(queue,NVRM_OPERATION_RECORD,0);
 	return(SPARK_STATUS_OK);
 }
@@ -841,18 +858,22 @@ static uint64_t NvrmEventReached(const NvrmEvent *nvrm)
 
 SparkStatus SparkDeviceBackendEventWait(SparkDeviceEvent *event, uint64_t timeout_ns)
 {
-	const NvrmEvent *nvrm = (const NvrmEvent *)event->backend;
-	const uint64_t generation = nvrm->generation;
+	NvrmEvent *nvrm = (NvrmEvent *)event->backend;
+	uint64_t generation,queue_id;
 	SparkNvrmWait wait;
 	SparkStatus status = SPARK_STATUS_OK;
 	int expired = 0;
+	pthread_mutex_lock(&nvrm->lock);
+	generation = nvrm->generation;
+	queue_id = nvrm->queue_id;
+	pthread_mutex_unlock(&nvrm->lock);
 	SparkNvrmWaitBegin(&wait);
 	while ( NvrmEventReached(nvrm) < generation && (expired = SparkNvrmWaitPace(&wait,timeout_ns)) == 0 )
-		if ( SparkNvrmWaitDue(&wait,SPARK_NVRM_WAIT_WATCH_NS) != 0 && (status = NvrmWatch(nvrm->queue_id,&wait,"event_wait")) != SPARK_STATUS_OK )
+		if ( SparkNvrmWaitDue(&wait,SPARK_NVRM_WAIT_WATCH_NS) != 0 && (status = NvrmWatch(queue_id,&wait,"event_wait")) != SPARK_STATUS_OK )
 			break;
 	SparkNvrmWaitEnd(&wait);
 	if ( status == SPARK_STATUS_OK && expired != 0 )
-		status = NvrmWatch(nvrm->queue_id,0,"event_wait");
+		status = NvrmWatch(queue_id,0,"event_wait");
 	if ( status != SPARK_STATUS_OK ) return(status);
 	return(expired != 0 ? SPARK_STATUS_PENDING : SPARK_STATUS_OK);
 }
@@ -1212,6 +1233,11 @@ static void NvrmSharedSettle(NvrmShared *shared)
 
 static void NvrmSharedClose(void)
 {
+	uint32_t index;
+	pthread_mutex_lock(&nvrm_shared_lock);
+	for (index = 0u; index < nvrm_mappings.count; index++)
+		if ( nvrm_mappings.items[index].cpu_fd >= 0 )
+			close(nvrm_mappings.items[index].cpu_fd);
 	free(nvrm_shared);
 	free(nvrm_reservations.items);
 	free(nvrm_mappings.items);
@@ -1220,6 +1246,7 @@ static void NvrmSharedClose(void)
 	nvrm_shared_capacity = 0u;
 	memset(&nvrm_reservations,0,sizeof(nvrm_reservations));
 	memset(&nvrm_mappings,0,sizeof(nvrm_mappings));
+	pthread_mutex_unlock(&nvrm_shared_lock);
 }
 
 static uint32_t NvrmReservationHolds(uint64_t address, uint64_t bytes)
@@ -1788,9 +1815,11 @@ static void NvrmImageEvents(const SparkDeviceProgram *program, NvrmImage *image,
 	for ( index = 0u; index < image->step_count; index++ )
 		if ( image->steps[index].kind == SPARK_NVRM_STEP_RECORD ) {
 			NvrmEvent *event = (NvrmEvent *)program->nodes[index].event->backend;
+			pthread_mutex_lock(&event->lock);
 			event->generation++;
 			SparkNvrmImagePatch(words,image->steps[index].payload,event->generation);
 			SparkNvrmImagePatch(words,image->steps[index].second,event->generation);
+			pthread_mutex_unlock(&event->lock);
 		} else if ( image->steps[index].kind == SPARK_NVRM_STEP_AWAIT )
 			SparkNvrmImagePatch(words,image->steps[index].payload,((const NvrmEvent *)program->nodes[index].event->backend)->generation);
 }
@@ -1799,8 +1828,12 @@ static void NvrmImageEventsUndo(const SparkDeviceProgram *program, const NvrmIma
 {
 	uint32_t index;
 	for ( index = 0u; index < image->step_count; index++ )
-		if ( image->steps[index].kind == SPARK_NVRM_STEP_RECORD )
-			((NvrmEvent *)program->nodes[index].event->backend)->generation--;
+		if ( image->steps[index].kind == SPARK_NVRM_STEP_RECORD ) {
+			NvrmEvent *event = (NvrmEvent *)program->nodes[index].event->backend;
+			pthread_mutex_lock(&event->lock);
+			event->generation--;
+			pthread_mutex_unlock(&event->lock);
+		}
 }
 
 static void NvrmImageHosts(NvrmImage *image, uint32_t ring, const SparkNvrmHostWorker *worker)
@@ -1870,8 +1903,12 @@ SparkStatus SparkDeviceBackendProgramRun(SparkDeviceProgram *program, SparkDevic
 				item.function = program->nodes[index].function;
 				item.context = program->nodes[index].context;
 				SparkNvrmHostQueue(&nvrm->worker,&item);
-			} else if ( image->steps[index].kind == SPARK_NVRM_STEP_RECORD )
-				((NvrmEvent *)program->nodes[index].event->backend)->queue_id = queue->id;
+			} else if ( image->steps[index].kind == SPARK_NVRM_STEP_RECORD ) {
+				NvrmEvent *event = (NvrmEvent *)program->nodes[index].event->backend;
+				pthread_mutex_lock(&event->lock);
+				event->queue_id = queue->id;
+				pthread_mutex_unlock(&event->lock);
+			}
 	}
 	if ( image->overlay_count != 0u )
 		for ( index = 0u; index < image->overlay_count; index++ )

@@ -134,8 +134,9 @@ static void HostRoom(SparkNvrmHostWorker *worker)
 
 void SparkNvrmHostQueue(SparkNvrmHostWorker *worker, const SparkNvrmHostItem *item)
 {
-	HostRoom(worker);
 	pthread_mutex_lock(&worker->lock);
+	while ( worker->count == SPARK_NVRM_HOST_ITEMS )
+		pthread_cond_wait(&worker->changed,&worker->lock);
 	worker->ticket++;
 	worker->items[(worker->head + worker->count) % SPARK_NVRM_HOST_ITEMS] = *item;
 	worker->items[(worker->head + worker->count) % SPARK_NVRM_HOST_ITEMS].ticket = worker->ticket;

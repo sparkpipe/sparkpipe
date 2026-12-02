@@ -269,6 +269,12 @@ void SparkNvrmVirtualRelease(SparkNvrmGpu *gpu, uint64_t address, uint64_t bytes
 
 void SparkNvrmReserveCpu(SparkNvrmGpu *gpu, uint64_t address, uint64_t bytes)
 {
+	void *reserved;
 	(void)gpu;
-	(void)mmap((void *)(uintptr_t)address,(size_t)bytes,PROT_NONE,ADDRESS_RESERVE_FLAGS | MAP_FIXED,-1,0);
+	reserved = mmap((void *)(uintptr_t)address,(size_t)bytes,PROT_NONE,ADDRESS_RESERVE_FLAGS | MAP_FIXED,-1,0);
+	if ( reserved == MAP_FAILED ) {
+		fprintf(stderr,"nvrm: failed to re-reserve cpu range [0x%llx, 0x%llx): %s\n",
+			(unsigned long long)address,(unsigned long long)(address + bytes),strerror(errno));
+		(void)munmap((void *)(uintptr_t)address,(size_t)bytes);
+	}
 }

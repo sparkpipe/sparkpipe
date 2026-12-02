@@ -187,7 +187,11 @@ static SparkStatus CubinLayout(CubinReader *reader, SparkNvrmCubin *cubin)
 			CUBIN_REFUSE(SPARK_STATUS_UNSUPPORTED,reader,"a loaded section asks for a fixed address");
 		if ( (align & (align - 1u)) != 0u )
 			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a loaded section's alignment is not a power of two");
+		if ( cursor > UINT64_MAX - (align - 1u) )
+			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a loaded section alignment overflows the image size");
 		section->placed = (cursor + align - 1u) & ~(align - 1u);
+		if ( section->bytes > UINT64_MAX - section->placed )
+			CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a loaded section overflows the image size");
 		section->loaded = 1u;
 		cursor = section->placed + section->bytes;
 	}
@@ -293,6 +297,8 @@ static SparkStatus CubinKernel(const CubinReader *reader, const char *name, uint
 		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a kernel has no loaded code section");
 	if ( shared != 0 && shared->type != ELF_SECTION_NOBITS )
 		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a kernel's shared memory section carries data");
+	if ( shared != 0 && shared->bytes > UINT32_MAX )
+		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a kernel's shared memory section exceeds 4 GiB");
 	kernel->code_offset = text->placed;
 	kernel->code_bytes = text->bytes;
 	kernel->shared_bytes = shared != 0 ? (uint32_t)shared->bytes : 0u;
@@ -302,6 +308,8 @@ static SparkStatus CubinKernel(const CubinReader *reader, const char *name, uint
 	if ( status != SPARK_STATUS_OK ) SPARK_FAIL(status);
 	if ( kernel->bank[0].present == 0u )
 		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a kernel has no constant bank 0");
+	if ( kernel->bank[0].bytes > UINT32_MAX )
+		CUBIN_REFUSE(SPARK_STATUS_PARSE_ERROR,reader,"a kernel's constant bank 0 exceeds 4 GiB");
 	if ( has_parameters == 0u )
 		parameter_offset = (uint32_t)kernel->bank[0].bytes;
 	if ( parameter_offset > kernel->bank[0].bytes )

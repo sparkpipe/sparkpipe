@@ -330,12 +330,18 @@ static SparkStatus SubmitPushReachable(const SparkNvrmChannel *channel, const ch
 
 SparkStatus SparkNvrmSubmit(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const char *owner)
 {
-	if ( channel->push_used == channel->push_submitted )
+	const uint64_t open = channel->push_used - channel->push_submitted;
+	if ( open == 0u )
 		SUBMIT_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,"a submission needs methods pushed since the previous one");
 	SUBMIT_TRY(SubmitPushReachable(channel,owner));
-	if ( channel->segment_fenced == 0u )
-		SUBMIT_TRY(SubmitHostFence(channel,owner));
 	SUBMIT_TRY(SubmitEntries(channel,1u,owner));
+	if ( channel->segment_fenced == 0u ) {
+		const SparkStatus status = SubmitHostFence(channel,owner);
+		if ( status != SPARK_STATUS_OK ) {
+			channel->push_used = channel->push_submitted + open;
+			SPARK_FAIL(status);
+		}
+	}
 	SubmitEntry(channel,channel->push.address + channel->push_submitted,(channel->push_used - channel->push_submitted) / sizeof(uint32_t),channel->fence_value);
 	channel->segment_fenced = 0u;
 	SubmitRing(gpu,channel);
@@ -399,8 +405,20 @@ SparkStatus SparkNvrmOpEnd(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, SparkNv
 
 SparkStatus SparkNvrmChannelSync(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t timeout_ns, const char *owner)
 {
-	SUBMIT_TRY(SubmitHostFence(channel,owner));
-	SUBMIT_TRY(SparkNvrmSubmit(gpu,channel,owner));
+	const uint64_t prev_fence = channel->fence_value;
+	const SparkNvrmEngine prev_engine = channel->last_engine;
+	const uint32_t prev_latch = channel->latch,prev_fenced = channel->segment_fenced;
+	SparkStatus status = SubmitHostFence(channel,owner);
+	if ( status == SPARK_STATUS_OK )
+		status = SparkNvrmSubmit(gpu,channel,owner);
+	if ( status != SPARK_STATUS_OK ) {
+		channel->fence_value = prev_fence;
+		channel->last_engine = prev_engine;
+		channel->latch = prev_latch;
+		channel->segment_fenced = prev_fenced;
+		SparkNvrmOpAbandon(channel);
+		SPARK_FAIL(status);
+	}
 	return(SparkNvrmWaitFence(channel,channel->fence_value,timeout_ns,"synchronize",owner));
 }
 

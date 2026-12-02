@@ -130,9 +130,12 @@ static void MetalDeadline(uint64_t timeout_ns, struct timespec *deadline)
 	deadline->tv_nsec = (long)(nanoseconds % 1000000000ull);
 }
 
-static uint64_t MetalRound(uint64_t bytes)
+static int MetalRoundChecked(uint64_t bytes, uint64_t *out)
 {
-	return((bytes + metal_page_bytes - 1u) / metal_page_bytes * metal_page_bytes);
+	if ( metal_page_bytes == 0u || bytes > UINT64_MAX - (metal_page_bytes - 1u) )
+		return(0);
+	*out = (bytes + metal_page_bytes - 1u) / metal_page_bytes * metal_page_bytes;
+	return(1);
 }
 
 static uint32_t MetalGpuCores(void)
@@ -228,15 +231,19 @@ static SparkStatus MetalWrapSegments(SparkDeviceAllocation *allocation, MetalAll
 
 static id<MTLBuffer> MetalRange(MetalQueue *queue, const MetalAllocation *metal, uint64_t offset, uint64_t bytes, NSUInteger *at)
 {
-	const uint64_t position = metal->offset + offset, first = position / metal_page_bytes * metal_page_bytes,
-		last = MetalRound(position + (bytes != 0u ? bytes : 1u));
+	const uint64_t span_bytes = bytes != 0u ? bytes : 1u;
+	uint64_t position, first, last = 0u;
 	id<MTLBuffer> span;
+	if ( offset > UINT64_MAX - metal->offset )
+		return(nil);
+	position = metal->offset + offset;
 	if ( metal->segment_stride == 0u )
 	{
 		*at = (NSUInteger)position;
 		return((__bridge id<MTLBuffer>)metal->buffer);
 	}
-	if ( last > metal->memory_bytes )
+	first = position / metal_page_bytes * metal_page_bytes;
+	if ( span_bytes > UINT64_MAX - position || !MetalRoundChecked(position + span_bytes,&last) || last > metal->memory_bytes )
 		return(nil);
 	span = [metal_device newBufferWithBytesNoCopy:(uint8_t *)metal->memory + first length:(NSUInteger)(last - first) options:MTLResourceStorageModeShared
 		deallocator:nil];
@@ -276,8 +283,8 @@ SparkStatus SparkDeviceBackendAllocate(SparkDeviceAllocation *allocation)
 		if ( allocation->space == SPARK_DEVICE_SPACE_HOST_PAGEABLE )
 		{
 			metal->kind = METAL_MEMORY_HEAP;
-			metal->memory_bytes = MetalRound(allocation->bytes);
-			if ( posix_memalign(&metal->memory,(size_t)metal_page_bytes,(size_t)metal->memory_bytes) != 0 )
+			if ( !MetalRoundChecked(allocation->bytes,&metal->memory_bytes) ||
+				posix_memalign(&metal->memory,(size_t)metal_page_bytes,(size_t)metal->memory_bytes) != 0 )
 			{
 				metal->memory = 0;
 				MetalReleaseRecord(metal);
@@ -337,9 +344,17 @@ SparkStatus SparkDeviceBackendRegister(SparkDeviceAllocation *allocation, void *
 		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"register",allocation->owner,ENOMEM,"out of host memory"));
 	metal->kind = METAL_MEMORY_BORROWED;
 	metal->offset = (uint64_t)((uintptr_t)host - base);
-	@autoreleasepool
 	{
-		status = MetalWrap(allocation,metal,(void *)base,MetalRound(metal->offset + allocation->bytes),"register");
+		uint64_t wrapped = 0u;
+		if ( allocation->bytes > UINT64_MAX - metal->offset || !MetalRoundChecked(metal->offset + allocation->bytes,&wrapped) )
+		{
+			MetalReleaseRecord(metal);
+			return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"register",allocation->owner,0,"the registered range overflows"));
+		}
+		@autoreleasepool
+		{
+			status = MetalWrap(allocation,metal,(void *)base,wrapped,"register");
+		}
 	}
 	if ( status != SPARK_STATUS_OK )
 	{
@@ -361,7 +376,11 @@ SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int fd,
 		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"map_file",allocation->owner,ENOMEM,"out of host memory"));
 	metal->kind = METAL_MEMORY_FILE;
 	metal->offset = offset - aligned;
-	metal->memory_bytes = MetalRound(metal->offset + allocation->bytes);
+	if ( allocation->bytes > UINT64_MAX - metal->offset || !MetalRoundChecked(metal->offset + allocation->bytes,&metal->memory_bytes) )
+	{
+		MetalReleaseRecord(metal);
+		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"map_file",allocation->owner,0,"the mapped file range overflows"));
+	}
 	metal->memory = mmap(0,(size_t)metal->memory_bytes,PROT_READ,MAP_SHARED,fd,(off_t)aligned);
 	if ( metal->memory == MAP_FAILED )
 	{
@@ -548,13 +567,6 @@ static void *MetalWorker(void *argument)
 		pthread_mutex_unlock(&queue->mutex);
 		if ( batch->code != 0 )
 			SparkDeviceRecordError(SPARK_STATUS_IO_ERROR,"queue_worker",queue->owner,batch->code,batch->error);
-		if ( batch->mark.kind == METAL_MARK_EVENT )
-		{
-			pthread_mutex_lock(&queue->mutex);
-			queue->completed = batch->sequence;
-			pthread_cond_broadcast(&queue->progress);
-			pthread_mutex_unlock(&queue->mutex);
-		}
 		@autoreleasepool
 		{
 			MetalFinishMark(queue,batch);

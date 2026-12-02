@@ -146,7 +146,7 @@ static inline SparkStatus SparkSkl2BundleOpenMemory(const uint8_t *data, size_t 
             return SPARK_STATUS_PARSE_ERROR;
         }
         const void *nul = memchr(kt + cursor, '\0', kt_len - cursor);
-        if (nul == NULL)
+        if (nul == NULL || (const char *)nul == kt + cursor)
         {
             SparkSkl2BundleClose(out);
             return SPARK_STATUS_PARSE_ERROR;
