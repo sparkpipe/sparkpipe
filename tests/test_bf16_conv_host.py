@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 import numpy as np
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 from test_hc_post_host import bf16, fp32
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,21 +32,16 @@ def main():
     parser.add_argument('--kernel', type=Path, default=ROOT/'inference/kernels/linear_attn.h')
     args = parser.parse_args()
     source = r'''
-#include "tests/host_cuda/lm_host_cuda.cuh"
-#include "inference/kernels/dtype.cuh"
-#include "inference/kernels/mma.cuh"
-#undef LM_WARP_LANES
-#define LM_WARP_LANES LM_HOST_WARP_LANES
+#include "tests/host_c/h1_emu.h"
 #include "CONV_KERNEL"
 #include <stdio.h>
-LmHostDim3 blockIdx,threadIdx,blockDim,gridDim;
-float lm_norm_shared[LM_HOST_SHARED_BYTES/sizeof(float)],state_s[LM_HOST_SHARED_BYTES/sizeof(float)];
 static uint16_t window[19*257*4],input[85*257],weight[257*4],output[85*257];
 static float weight_f32[257*4];
 static uint32_t slots[17],starts[18],counts[17];
 int main(void)
 {
 	uint32_t h[5],sequences,channels,rows,commit,i;
+	H1EmuInit();
 	if ( fread(h,sizeof(uint32_t),5,stdin) != 5 )
 		return(1);
 	sequences = h[0]; channels = h[1]; rows = h[2]; commit = h[3];
@@ -59,10 +54,9 @@ int main(void)
 	memset(output,0xa5,sizeof(output));
 	for (i=0; i<channels*4; i++)
 		weight_f32[i] = LmBf16ToFloat(weight[i]);
-	if ( h[4] == 0 )
-		LmCausalConvLaunch<4,LM_CONV_SWISH,uint16_t>(window,slots,starts,counts,input,weight,output,channels,sequences,commit,0,rows,0);
-	else
-		LmCausalConvLaunch<4,LM_CONV_SWISH,float>(window,slots,starts,counts,input,weight_f32,output,channels,sequences,commit,0,rows,0);
+	if ( LmCausalConvLaunchC(4u, LM_CONV_SWISH, h[4] != 0u ? 1u : 0u, 1u, window, slots, starts, counts, input,
+			h[4] == 0u ? (const void *)weight : (const void *)weight_f32, output, channels, sequences, commit, 0, rows, 0, 0) != SPARK_GPU_SUCCESS )
+		return(7);
 	if ( fwrite(output,2,rows*channels,stdout) != rows*channels )
 		return(5);
 	return(fwrite(window,2,19*channels*4,stdout) == 19*channels*4 ? 0 : 6);
@@ -72,8 +66,8 @@ int main(void)
     cases = 0
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
-        (path/'probe.cu').write_text(source)
-        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT/'tests/host_cuda/shim'), '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
+        (path/'probe.c').write_text(source)
+        compile_host_c(path/'probe.c', path/'probe')
         for sequences in (1, 3, 17):
             for channels in (7, 257):
                 slots = rng.permutation(19)[:sequences].astype(np.uint32)

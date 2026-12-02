@@ -19,13 +19,13 @@ half is also the value.
 import math
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "mla_host.cu"
-BINARY = Path("/tmp") / "lm_mla_host"
+SOURCE = ROOT / "tests" / "host_c" / "mla_host.c"
 PAGE_SLOTS = 2
 PAGES_PER_SEQUENCE = 2
 PAGE_TABLE = [0, 2, 1, 3]
@@ -33,15 +33,14 @@ SCALE = 0.25
 
 
 def build_and_run():
-    result = subprocess.run(
-        [host_cuda_cxx(), "-std=c++17", "-O0", f"-I{ROOT}/tests/host_cuda/shim", f"-I{ROOT}/tests/host_cuda", f"-I{ROOT}", f"-I{ROOT}/include",
-         "-x", "c++", str(SOURCE), "-o", str(BINARY)],
-        capture_output=True, text=True)
-    if result.returncode != 0:
-        errors = [l for l in result.stderr.split("\n") if "error" in l]
-        print("FAIL host build:", (errors or [result.stderr])[0][:200])
-        return None
-    run = subprocess.run([str(BINARY)], capture_output=True, text=True)
+    with tempfile.TemporaryDirectory() as directory:
+        binary = Path(directory) / "lm_mla_host"
+        try:
+            compile_host_c(SOURCE, binary)
+        except subprocess.CalledProcessError as exc:
+            print("FAIL host build:", exc)
+            return None
+        run = subprocess.run([str(binary)], capture_output=True, text=True)
     if run.returncode != 0:
         print("FAIL host run:", run.stderr.strip()[:200])
         return None

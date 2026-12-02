@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 import numpy as np
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,10 +24,9 @@ def main():
     parser.add_argument('--kernel', type=Path, default=ROOT/'inference/kernels/hc.h')
     args = parser.parse_args()
     source = r'''
-#include "tests/host_cuda/lm_host_cuda.cuh"
+#include "tests/host_c/lm_host_c.h"
 #include "HC_KERNEL"
 #include <stdio.h>
-LmHostDim3 blockIdx,threadIdx,blockDim,gridDim;
 static uint16_t out[17*4096],snapshot[17*4*4096],result[17*4*4096];
 static float post[17*4],comb[17*16];
 int main(void)
@@ -42,7 +41,8 @@ int main(void)
 	if ( fread(out,sizeof(uint16_t),rows*width,stdin) != rows*width || fread(snapshot,sizeof(uint16_t),rows*hc*width,stdin) != rows*hc*width || fread(post,sizeof(float),rows*hc,stdin) != rows*hc || fread(comb,sizeof(float),rows*hc*hc,stdin) != rows*hc*hc )
 		return(3);
 	destination = alias != 0 ? snapshot : result;
-	LmHcPostBf16<4u>(rows, 3u, 0, out, snapshot, post, comb, destination, width);
+	if ( LmHcPostBf16_4C(1u, rows, (width + 255u) / 256u, 0, out, snapshot, post, comb, destination, width) != SPARK_GPU_SUCCESS )
+		return(5);
 	return(fwrite(destination,sizeof(uint16_t),rows*hc*width,stdout) == rows*hc*width ? 0 : 4);
 }
 '''.replace('HC_KERNEL', str(args.kernel.resolve()))
@@ -50,8 +50,8 @@ int main(void)
     count = 0
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
-        (path/'probe.cu').write_text(source)
-        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT/'tests/host_cuda/shim'), '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-I'+str(ROOT/'inference/kernels'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
+        (path/'probe.c').write_text(source)
+        compile_host_c(path/'probe.c', path/'probe')
         for rows in (1, 3, 17):
             for hc in (4,):
                 for width in (7, 257, 4096):

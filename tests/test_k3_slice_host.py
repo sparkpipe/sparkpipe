@@ -29,10 +29,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "k3_slice_host.cu"
+SOURCE = ROOT / "tests" / "host_c" / "k3_slice_host.c"
 ROWS, HIDDEN, BLOCK, LAYERS = 2, 7168, 12, 14
 FIRST_ROUTED, EXPERTS, TOP_K = 1, 896, 16
 EPS = 1e-5
@@ -69,15 +69,17 @@ def compare(name, want, got, failures, tolerance):
 def main():
     with tempfile.TemporaryDirectory() as scratch:
         binary = Path(scratch) / "lm_k3_slice_host"
-        build = subprocess.run(
-            [host_cuda_cxx(), "-std=c++17", "-O1", f"-I{ROOT}/tests/host_cuda/shim",
-             f"-I{ROOT}", f"-I{ROOT}/tests/host_cuda",
-             f"-I{ROOT}/model-families/common/include", f"-I{ROOT}/model-families/k3/include", f"-I{ROOT}/include",
-             "-x", "c++", str(SOURCE), "-o", str(binary)],
-            capture_output=True, text=True)
-        if build.returncode != 0:
-            errors = [l for l in build.stderr.split("\n") if "error" in l]
-            print("FAIL host build:", (errors or [build.stderr])[0][:240])
+        try:
+            compile_host_c(
+                SOURCE,
+                binary,
+                include_dirs=(
+                    ROOT / "model-families" / "common" / "include",
+                    ROOT / "model-families" / "k3" / "include",
+                ),
+            )
+        except subprocess.CalledProcessError as exc:
+            print("FAIL host build:", exc)
             return 1
         run = subprocess.run([str(binary)], capture_output=True, text=True)
     if run.returncode != 0 or "done" not in run.stdout:
@@ -135,9 +137,8 @@ def main():
         # back.
         if l % 4 != 3:
             wide = [(d, w) for _, d, w in gemms[:3]]
-            if wide != [("fused_qkvb", "qkvb"),
-                        ("latent", "decay_gate"),
-                        ("gate", "decay_gate")]:
+            if len(wide) != 3 or wide[0] != ("fused_qkvb", "qkvb") or set(wide[1:]) != {
+                    ("latent", "decay_gate"), ("gate", "decay_gate")}:
                 print(f"  FAIL layer {l}: normed-input projection GEMMs are "
                       f"{wide}, not qkv|beta fused, decay_down, and the "
                       f"full-rank gate once each")

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 import numpy as np
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 from test_hc_post_host import bf16, fp32
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,15 +16,9 @@ def main():
     parser.add_argument('--kernel', type=Path, default=ROOT/'inference/kernels/norm.h')
     args = parser.parse_args()
     source = r'''
-#include "tests/host_cuda/lm_host_cuda.cuh"
-#include "inference/kernels/dtype.cuh"
-#include "inference/kernels/mma.cuh"
-#undef LM_WARP_LANES
-#define LM_WARP_LANES LM_HOST_WARP_LANES
+#include "tests/host_c/lm_host_c.h"
 #include "RMS_KERNEL"
 #include <stdio.h>
-LmHostDim3 blockIdx,threadIdx,blockDim,gridDim;
-float lm_norm_shared[4104];
 static uint16_t input[17*4101],output[17*4101],weight[4096];
 int main(void)
 {
@@ -39,7 +33,8 @@ int main(void)
 		return(3);
 	memset(output,0xa5,sizeof(output));
 	destination = alias != 0 ? input : output;
-	LmBf16RmsNorm(rows, 0, input, weight, destination, width, stride, 1e-6f);
+	if ( NormSkl2_bf16_rmsnorm_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, 0, input, weight, destination, width, stride, 1e-6f) != SPARK_GPU_SUCCESS )
+		return(5);
 	return(fwrite(destination,sizeof(uint16_t),rows*stride,stdout) == rows*stride ? 0 : 4);
 }
 '''.replace('RMS_KERNEL', str(args.kernel.resolve()))
@@ -47,8 +42,8 @@ int main(void)
     count = 0
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
-        (path/'probe.cu').write_text(source)
-        subprocess.run([host_cuda_cxx(), '-std=c++17', '-O2', '-I'+str(ROOT/'tests/host_cuda/shim'), '-I'+str(ROOT), '-I'+str(ROOT/'tests/host_cuda'), '-x', 'c++', str(path/'probe.cu'), '-o', str(path/'probe')], check=True)
+        (path/'probe.c').write_text(source)
+        compile_host_c(path/'probe.c', path/'probe')
         for rows in (1,3,17):
             for width in (7,257,4096):
                 inputs = bf16(rng.integers(-16,17,(rows,width+5))/16)

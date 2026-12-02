@@ -21,10 +21,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "kda_decay_host.cu"
+SOURCE = ROOT / "tests" / "host_c" / "kda_decay_host.c"
 G_MIN = -5.0
 CASES = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (20.0, 0.0, 0.0),
          (-20.0, 0.0, 0.0), (1000.0, 0.0, 0.0), (-1000.0, 0.0, 0.0),
@@ -52,12 +52,10 @@ def reference(logit, head_log_scale, bias):
 def run():
     with tempfile.TemporaryDirectory() as directory:
         binary = Path(directory) / "kda_decay_host"
-        build = subprocess.run(
-            [host_cuda_cxx(), "-std=c++17", "-O0", f"-I{ROOT}/tests/host_cuda/shim", f"-I{ROOT}/tests/host_cuda", f"-I{ROOT}", f"-I{ROOT}/include",
-             "-x", "c++", str(SOURCE), "-o", str(binary)],
-            capture_output=True, text=True)
-        if build.returncode != 0:
-            print("FAIL host build:", build.stderr.strip()[:400])
+        try:
+            compile_host_c(SOURCE, binary)
+        except subprocess.CalledProcessError as exc:
+            print("FAIL host build:", exc)
             return None
         arguments = ["%.9g" % G_MIN] + ["%.9g" % value for case in CASES for value in case]
         result = subprocess.run([str(binary), *arguments], capture_output=True, text=True)
