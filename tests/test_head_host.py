@@ -1,44 +1,20 @@
 #!/usr/bin/env python3
-"""Run the head's chunked top-k on a CPU and score it against float32.
-
-tests/host_cuda/head_host.cu includes head.cuh unmodified and runs the
-candidate/commit pair at THREADS == 1 - the sequential schedule a correct
-kernel must also be valid under.
-
-What is checked, beyond the set: the order (descending score), the tie rule
-(lower token id, the same rule the argmax commit uses - the harness plants
-two identical weight rows at tokens 4 and 13), the scores themselves in
-float32, and a restricted set that is unsorted and excludes the vocabulary's
-best, so following row order instead of the id map fails loudly.
-"""
+"""Run the head's chunked top-k in pure C11 on CPU and score it against float32."""
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "head_host.cu"
-BINARY = Path("/tmp") / "lm_head_host"
+SOURCE = ROOT / "tests" / "host_c" / "head_host.c"
 RESTRICTED_IDS = [20, 3, 14, 1, 22, 7, 9, 0, 17]
 
 
 def f32(x):
     return struct.unpack("f", struct.pack("f", x))[0]
-
-
-def build():
-    result = subprocess.run(
-        [host_cuda_cxx(), "-std=c++17", "-O0", f"-I{ROOT}/tests/host_cuda/shim",
-         f"-I{ROOT}/tests/host_cuda", f"-I{ROOT}",
-         "-x", "c++", str(SOURCE), "-o", str(BINARY)],
-        capture_output=True, text=True)
-    if result.returncode != 0:
-        errors = [l for l in result.stderr.split("\n") if "error" in l]
-        print("FAIL host build:", (errors or [result.stderr])[0][:200])
-        return False
-    return True
 
 
 def topk(row, vocab_ids, normed, weight, hidden, k):
@@ -55,9 +31,14 @@ def topk(row, vocab_ids, normed, weight, hidden, k):
 
 
 def main():
-    if not build():
-        return 1
-    run = subprocess.run([str(BINARY)], capture_output=True, text=True)
+    with tempfile.TemporaryDirectory(prefix="head-host-") as directory:
+        binary = Path(directory) / "lm_head_host"
+        try:
+            compile_host_c(SOURCE, binary, opt="-O0")
+        except subprocess.CalledProcessError as exc:
+            print("FAIL host build:", exc)
+            return 1
+        run = subprocess.run([str(binary)], capture_output=True, text=True)
     if run.returncode != 0:
         print("FAIL host run:", (run.stdout + run.stderr).strip()[:200])
         return 1
@@ -90,9 +71,6 @@ def main():
                 print(f"  FAIL row {r} k {k}: got ({token}, {score:.9g}), "
                       f"reference ({exp_token}, {exp_score:.9g})")
                 failures += 1
-    # The planted tie (identical weight rows at tokens 4 and 13) must order
-    # the lower id first wherever both make the shortlist - and it must have
-    # shown up at least once, or the test proves nothing about ties.
     for r in range(rows):
         row_tokens = [t for _, t, _ in full[r * top_k:(r + 1) * top_k]]
         if 4 in row_tokens and 13 in row_tokens:
@@ -110,7 +88,7 @@ def main():
     if failures:
         print(f"\nFAIL ({failures})")
         return 1
-    print("\nthe real head top-k kernels, run on a CPU, match float32 "
+    print("\nPASS the real head top-k kernels, run on a CPU, match float32 "
           "reference including ties")
     return 0
 

@@ -1,52 +1,26 @@
 #!/usr/bin/env python3
-"""Run the real routing kernels on a CPU and score them against KimiMoEGate.
-
-This path had three defects, all found by reading and none by running: the bias
-folded into the mixture weight, the bias a scalar where 896 are needed, and no
-renormalisation. Reading found them; nothing had executed them.
-
-tests/host_cuda/router_host.cu includes norm.cuh and topk.cuh unmodified.
-
-The reference, from KimiMoEGate.forward:
-
-    scores            = sigmoid(logits)
-    scores_for_choice = scores + e_score_correction_bias
-    topk_idx          = topk(scores_for_choice, k)
-    topk_weight       = scores.gather(topk_idx)        <- unbiased
-    topk_weight      /= topk_weight.sum()              <- moe_renormalize
-
-Three properties are checked, not one comparison. The chosen set must match.
-The weights must come from the unbiased scores. And they must sum to one - a
-kernel that skipped the renormalisation would still pick the right experts.
-"""
+"""Run the real routing kernels in pure C11 on CPU and score them against KimiMoEGate."""
 import math
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "tests" / "host_cuda" / "router_host.cu"
-BINARY = Path("/tmp") / "lm_router_host"
-
-
-def build():
-    result = subprocess.run(
-        [host_cuda_cxx(), "-std=c++17", "-O0", f"-I{ROOT}/tests/host_cuda/shim", f"-I{ROOT}", f"-I{ROOT}/tests/host_cuda",
-         "-x", "c++", str(SOURCE), "-o", str(BINARY)],
-        capture_output=True, text=True)
-    if result.returncode != 0:
-        errors = [l for l in result.stderr.split("\n") if "error" in l]
-        print("FAIL host build:", (errors or [result.stderr])[0][:200])
-        return False
-    return True
+SOURCE = ROOT / "tests" / "host_c" / "router_host.c"
 
 
 def main():
-    if not build():
-        return 1
-    run = subprocess.run([str(BINARY)], capture_output=True, text=True)
+    with tempfile.TemporaryDirectory(prefix="router-host-") as directory:
+        binary = Path(directory) / "lm_router_host"
+        try:
+            compile_host_c(SOURCE, binary, opt="-O0")
+        except subprocess.CalledProcessError as exc:
+            print("FAIL host build:", exc)
+            return 1
+        run = subprocess.run([str(binary)], capture_output=True, text=True)
     if run.returncode != 0:
         print("FAIL host run:", run.stderr.strip()[:200])
         return 1
@@ -69,7 +43,6 @@ def main():
         if set(got) != set(want):
             print(f"  FAIL row {row}: chose {sorted(got)}, reference {sorted(want)}")
             failures += 1
-        # weights from the UNBIASED scores, renormalised
         raw = [scores[i] for i in got]
         total = sum(raw) + 1e-20
         want_weights = [r / total for r in raw]
@@ -82,7 +55,6 @@ def main():
         if abs(sum(got_weights) - 1.0) > 1e-5:
             print(f"  FAIL row {row}: weights sum to {sum(got_weights):.9g}, not 1")
             failures += 1
-        # would using the biased score as the weight have been visible here?
         biased_weights = [biased[i] for i in got]
         biased_total = sum(biased_weights)
         if any(abs(b / biased_total - w) > 1e-4
@@ -99,7 +71,7 @@ def main():
     if failures:
         print(f"\nFAIL ({failures})")
         return 1
-    print("\nthe real routing kernels, run on a CPU, match KimiMoEGate")
+    print("\nPASS the real routing kernels, run on a CPU, match KimiMoEGate")
     return 0
 
 

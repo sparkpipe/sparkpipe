@@ -13,7 +13,7 @@ import tempfile
 
 import numpy as np
 
-from host_cuda_compiler import host_cuda_cxx
+from host_c_compiler import compile_host_c
 import score_dump_oracle
 import score_merge
 import score_kl_partial
@@ -269,15 +269,18 @@ def test_arm_metrics(work):
 
 def test_host_kernel_pipeline(work):
     binary = work / "head_score_host"
-    objects = []
-    for source in ("src/spark_score_dump.c", "src/spark_sha256.c"):
-        target = work / (pathlib.Path(source).stem + ".o")
-        subprocess.run([host_cuda_cxx(), "-x", "c", "-std=c11", "-O1", "-D_POSIX_C_SOURCE=200809L", "-D_DARWIN_C_SOURCE", "-Iinclude", "-c", source, "-o", str(target)],
-                       cwd=ROOT, check=True)
-        objects.append(str(target))
-    subprocess.run([host_cuda_cxx(), "-std=c++17", "-O1", "-Itests/host_cuda/shim", "-I.", "-Itests/host_cuda", "-Iinclude",
-                    "-x", "c++", "tests/host_cuda/head_score_host.cu", "-x", "none", *objects, "-o", str(binary)],
-                   cwd=ROOT, check=True)
+    compile_host_c(
+        ROOT / "tests" / "host_c" / "head_score_host.c",
+        binary,
+        extra_sources=(
+            ROOT / "src" / "spark_score_dump.c",
+            ROOT / "src" / "spark_sha256.c",
+        ),
+        extra_flags=("-D_POSIX_C_SOURCE=200809L",),
+        link_emu=False,
+        skl2_headers=(),
+        opt="-O1",
+    )
     return score_dump_oracle.check_pipeline(binary, work / "pipeline")
 
 
