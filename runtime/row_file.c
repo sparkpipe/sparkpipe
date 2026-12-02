@@ -312,7 +312,7 @@ static uint64_t SparkRowFilePlanSpans(SparkRowFile *file, uint64_t count)
 		const uint64_t first = begin - begin % SPARK_ROW_FILE_BLOCK_BYTES;
 		const uint64_t last = (end + SPARK_ROW_FILE_BLOCK_BYTES - 1u) / SPARK_ROW_FILE_BLOCK_BYTES * SPARK_ROW_FILE_BLOCK_BYTES;
 		SparkRowFileSpan *span = spans != 0u ? &file->spans[spans - 1u] : 0;
-		if ( span != 0 && first < span->first + span->bytes ) {
+		if ( span != 0 && first < span->first + span->bytes && last - span->first <= SPARK_ROW_FILE_SLOT_BYTES ) {
 			if ( last > span->first + span->bytes )
 				span->bytes = last - span->first;
 			span->miss_end = at + 1u;

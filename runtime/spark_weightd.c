@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -182,6 +183,8 @@ struct SparkWeightdServer {
     uint32_t arena_count;
     uint64_t resident_bytes;
     uint16_t lane_owner[SPARK_WEIGHTD_MESH_MAX_LANES];
+    pthread_mutex_t lane_lock;
+    uint32_t lane_lock_initialized;
     uint32_t kv_pool_count;
     uint64_t kv_committed_bytes, kv_margin_bytes;
     char meminfo_path[SPARK_WEIGHTD_SOCKET_PATH_BYTES];
@@ -1910,9 +1913,11 @@ static uint32_t SparkWeightdServerOnAcquireOrRelease(SparkWeightdServer *server,
 static uint32_t SparkWeightdServerOnMeshActivity(SparkWeightdServer *server, SparkWeightdConnection *connection, const uint8_t *request, uint8_t *response, uint32_t result_kind, uint64_t request_id) {
     const SparkWeightdIpcMeshActivity *activity = (const SparkWeightdIpcMeshActivity *)request;
     SparkWeightdIpcMeshActivityResult *result = (SparkWeightdIpcMeshActivityResult *)response;
+    uint16_t self_owner = (uint16_t)(connection - server->connections) + 1u;
     SparkStatus status;
     memset(result,0,sizeof(*result)); SparkWeightdBuildHeader(response,result_kind,request_id);
-    if ( activity->generation == 0u || activity->active > 1u || activity->lane >= SPARK_WEIGHTD_MESH_MAX_LANES || server->lane_owner[activity->lane] == 0u )
+    (void)pthread_mutex_lock(&server->lane_lock);
+    if ( activity->generation == 0u || activity->active > 1u || activity->lane >= SPARK_WEIGHTD_MESH_MAX_LANES || server->lane_owner[activity->lane] != self_owner )
         status = SPARK_STATUS_INVALID_ARGUMENT;
     else if ( activity->active != 0u && (server->orphan_lanes & (1u << activity->lane)) != 0u )
         status = SPARK_STATUS_IO_ERROR;
@@ -1922,7 +1927,7 @@ static uint32_t SparkWeightdServerOnMeshActivity(SparkWeightdServer *server, Spa
         status = SPARK_STATUS_INVALID_ARGUMENT;
     else if ( activity->active == 0u && (connection->mesh_active == 0u ||
               activity->generation != connection->mesh_generation || activity->lane != connection->mesh_lane) ) status = SPARK_STATUS_INVALID_ARGUMENT;
-              else {
+    else {
         status = SparkWeightdMeshSetActivity(activity->lane,activity->active);
         if ( status == SPARK_STATUS_OK ) {
             connection->mesh_generation = activity->generation; connection->mesh_active = activity->active; connection->mesh_lane = activity->lane;
@@ -1930,6 +1935,7 @@ static uint32_t SparkWeightdServerOnMeshActivity(SparkWeightdServer *server, Spa
                 memory_order_release);
         }
     }
+    (void)pthread_mutex_unlock(&server->lane_lock);
     result->status = (uint32_t)status;
     return sizeof(*result);
 }
@@ -2528,6 +2534,7 @@ static uint32_t SparkWeightdServerOnLaneAcquire(SparkWeightdServer *server, Spar
     else
         result->status = (uint32_t)SPARK_STATUS_NO_LANE;
     if (result->status != (uint32_t)SPARK_STATUS_NO_LANE) return sizeof(*result);
+    (void)pthread_mutex_lock(&server->lane_lock);
     for (lane = 0u; lane < SPARK_WEIGHTD_MESH_MAX_LANES; lane++)
         if (server->lane_owner[lane] == 0u && (acquire->requested_lane == SPARK_WEIGHTD_LANE_NONE || acquire->requested_lane == lane)) {
             if ((server->orphan_lanes & (1u << lane)) != 0u && acquire->topology.rank_count == 0u) { result->status = (uint32_t)SPARK_STATUS_BUSY; continue; }
@@ -2539,6 +2546,7 @@ static uint32_t SparkWeightdServerOnLaneAcquire(SparkWeightdServer *server, Spar
             connection->lane_mask |= (uint16_t)(1u << lane); result->status = (uint32_t)SPARK_STATUS_OK; result->lane = lane;
             break;
         }
+    (void)pthread_mutex_unlock(&server->lane_lock);
     return(sizeof(*result));
 }
 
@@ -2563,7 +2571,12 @@ static uint32_t SparkWeightdServerOnEvict(SparkWeightdServer *server, SparkWeigh
         if (leases == 0) continue;
         if (SparkWeightdLeaseReleaseForLane(leases,request->target_lane, &lane_released) == SPARK_STATUS_OK) released += lane_released;
     }
-    if (released == 0u && server->lane_owner[request->target_lane] == 0u) { result->status = (uint32_t)SPARK_STATUS_NOT_FOUND; return sizeof(*result); }
+    (void)pthread_mutex_lock(&server->lane_lock);
+    {
+        uint16_t target_owner = server->lane_owner[request->target_lane];
+        (void)pthread_mutex_unlock(&server->lane_lock);
+        if (released == 0u && target_owner == 0u) { result->status = (uint32_t)SPARK_STATUS_NOT_FOUND; return sizeof(*result); }
+    }
     fprintf(stderr,"weightd evict requester_lane=%u target_lane=%u released=%u\n", requester_lane,request->target_lane,released);
     result->status = (uint32_t)SPARK_STATUS_OK; result->released_leases = released;
     return sizeof(*result);
@@ -2830,12 +2843,15 @@ static void SparkWeightdServerDispatchWork(void *context) {
 }
 
 static void SparkWeightdServerPublish(SparkWeightdServer *server) {
-    uint32_t lane,owned = 0u;
+    uint32_t lane,owned = 0u,orphan;
+    (void)pthread_mutex_lock(&server->lane_lock);
     for (lane=0u; lane<SPARK_WEIGHTD_MESH_MAX_LANES; lane++) owned |= server->lane_owner[lane] != 0u ? 1u << lane : 0u;
+    orphan = server->orphan_lanes;
+    (void)pthread_mutex_unlock(&server->lane_lock);
     atomic_store_explicit(&server->published_resident_bytes,server->resident_bytes,memory_order_release);
     atomic_store_explicit(&server->published_arena_count,server->arena_count,memory_order_release);
     atomic_store_explicit(&server->published_lane_owned,owned,memory_order_release);
-    atomic_store_explicit(&server->published_lane_orphan,server->orphan_lanes,memory_order_release);
+    atomic_store_explicit(&server->published_lane_orphan,orphan,memory_order_release);
     atomic_store_explicit(&server->published_kv_committed_bytes,server->kv_committed_bytes,memory_order_release);
     atomic_store_explicit(&server->published_kv_pool_count,server->kv_pool_count,memory_order_release);
 }
@@ -2870,13 +2886,15 @@ static void SparkWeightdServerCompleteWork(SparkWeightdServer *server) {
 static void SparkWeightdServerCloseConnection(SparkWeightdServer *server, uint32_t connection_index) {
     SparkWeightdConnection *connection = &server->connections[connection_index];
     atomic_store_explicit(&connection->serving_until_ns, 0u, memory_order_release);
+    (void)pthread_mutex_lock(&server->lane_lock);
     if ( connection->mesh_active != 0u ) {
         server->orphan_lanes |= (uint16_t)(1u << connection->mesh_lane); (void)SparkWeightdMeshSetActivity(connection->mesh_lane,0u);
         fprintf(stderr,"weightd mesh owner disconnected before GPU drain: owner=%llu generation=%llu lane=%u; lane quarantined until a verified reconfigure\n",
             (unsigned long long)connection->owner, (unsigned long long)connection->mesh_generation, connection->mesh_lane);
-            connection->mesh_active = 0u;
+        connection->mesh_active = 0u;
     }
     connection->mesh_generation = 0u;
+    (void)pthread_mutex_unlock(&server->lane_lock);
     if (connection->owner != 0u && connection->attach_count != 0u) {
         uint32_t arena_index;
         for (arena_index = 0u; arena_index < server->arena_count; arena_index++)
@@ -2887,10 +2905,12 @@ static void SparkWeightdServerCloseConnection(SparkWeightdServer *server, uint32
     if (connection->fd >= 0) (void)close(connection->fd);
     if (connection->lane_mask != 0u) {
         uint32_t lane;
+        (void)pthread_mutex_lock(&server->lane_lock);
         for (lane = 0u; lane < SPARK_WEIGHTD_MESH_MAX_LANES; lane++)
             if ((connection->lane_mask & (uint16_t)(1u << lane)) != 0u && server->lane_owner[lane] == (uint16_t)(connection - server->connections) + 1u)
                 server->lane_owner[lane] = 0u;
         connection->lane_mask = 0u;
+        (void)pthread_mutex_unlock(&server->lane_lock);
     }
     SparkWeightdServerCloseStagedFds(connection); connection->fd = -1; connection->peer_pid = 0u; connection->state = SPARK_WEIGHTD_CONNECTION_CLOSED;
     connection->hello_done = 0u; connection->abi_version = 0u; connection->request_bytes = 0u; connection->request_ready = 0u; connection->response_bytes = 0u;
@@ -3016,7 +3036,7 @@ static SparkStatus SparkWeightdServerFlushAndDispatch(SparkWeightdServer *server
 
 SparkStatus SparkWeightdServerStep(SparkWeightdServer *server) {
     struct pollfd poll_fds[SPARK_WEIGHTD_CONNECTION_COUNT_MAX + 2u];
-    uint32_t poll_count = 0u, connection_index, poll_index, dispatched;
+    uint32_t poll_count = 0u, connection_index, poll_index, dispatched, listen_polled = 0u;
     SparkStatus status;
     int poll_result;
     if (server == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -3024,7 +3044,9 @@ SparkStatus SparkWeightdServerStep(SparkWeightdServer *server) {
     if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
     SparkWeightdMeshPoll();
     if (atomic_load_explicit(&server->dispatch_state,memory_order_acquire) == 0u) (void)SparkWeightdServerExpireKv(server,SparkMonotonicNs());
-    if (server->listen_fd >= 0) {
+    for (connection_index = 0u; server->listen_fd >= 0 && connection_index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; connection_index++)
+        if (server->connections[connection_index].fd < 0) { listen_polled = 1u; break; }
+    if (listen_polled != 0u) {
         poll_fds[poll_count].fd = server->listen_fd; poll_fds[poll_count].events = POLLIN; poll_fds[poll_count].revents = 0; poll_count++;
     }
     poll_fds[poll_count].fd = server->dispatch_notify[0]; poll_fds[poll_count].events = POLLIN; poll_fds[poll_count].revents = 0; poll_count++;
@@ -3043,7 +3065,7 @@ SparkStatus SparkWeightdServerStep(SparkWeightdServer *server) {
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     poll_index = 0u;
-    if (server->listen_fd >= 0) {
+    if (listen_polled != 0u) {
         if ((poll_fds[0].revents & POLLIN) != 0) {
             for (connection_index = 0u; connection_index < SPARK_WEIGHTD_CONNECTION_COUNT_MAX; connection_index++) {
                 SparkWeightdConnection *connection = &server->connections[connection_index];
@@ -3120,6 +3142,8 @@ SparkStatus SparkWeightdServerCreateUnbound(const SparkWeightdServerConfig *conf
     for (index = 0u; index < SPARK_WEIGHTD_KV_POOL_COUNT_MAX; index++) instance->kv_pools[index].metadata_fd = -1;
     (void)SparkWeightdPacerInitialize(&instance->pacer, config->load_pace_bytes_per_second, SparkWeightdPacerNow, SparkWeightdPacerSleepNs, 0);
     (void)signal(SIGPIPE, SIG_IGN);
+    if (pthread_mutex_init(&instance->lane_lock, 0) != 0) { free(instance); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
+    instance->lane_lock_initialized = 1u;
     if (pipe(instance->dispatch_notify) != 0 || fcntl(instance->dispatch_notify[0],F_SETFL,O_NONBLOCK) != 0 ||
         fcntl(instance->dispatch_notify[1],F_SETFL,O_NONBLOCK) != 0 || SparkGpuFree(0) != SPARK_GPU_SUCCESS ||
         SparkWeightdWorkerCreate(&instance->worker) != SPARK_STATUS_OK) { SparkWeightdServerDestroy(instance); SPARK_FAIL(SPARK_STATUS_IO_ERROR);
@@ -3173,6 +3197,7 @@ void SparkWeightdServerDestroy(SparkWeightdServer *server) {
     if (server->dispatch_notify[0] >= 0) (void)close(server->dispatch_notify[0]);
     if (server->dispatch_notify[1] >= 0) (void)close(server->dispatch_notify[1]);
     if (server->bound != 0u) (void)unlink(server->config.socket_path);
+    if (server->lane_lock_initialized != 0u) (void)pthread_mutex_destroy(&server->lane_lock);
     free(server);
 }
 
@@ -3466,7 +3491,7 @@ static SparkStatus SparkWeightdClientAttachLazyKind(SparkWeightdClient *client, 
     uint32_t fds_received = 0u, expected;
     int32_t mesh_fd = -1, pool_fd = -1;
     if (client == 0 || request == 0 || result == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    memset(result, 0, sizeof(*result)); memset(&wire, 0, sizeof(wire));
+    memset(result, 0, sizeof(*result)); result->pool_fd = -1; memset(&wire, 0, sizeof(wire));
     status = SparkWeightdClientPrepareAttach(&request->identity, request->pack_path, &wire.identity, wire.pack_path);
     if (status != SPARK_STATUS_OK) SPARK_RETURN(status);
     wire.expert_pool_bytes = request->expert_pool_bytes;
@@ -3490,6 +3515,8 @@ static SparkStatus SparkWeightdClientAttachLazyKind(SparkWeightdClient *client, 
     }
     wire_result.pool_fd = pool_fd;
     if (wire_result.status != (uint32_t)SPARK_STATUS_OK) {
+        if (pool_fd >= 0) (void)close(pool_fd);
+        if (result->mesh_mapping != 0) { (void)munmap(result->mesh_mapping, wire_result.mesh_send_buffer_bytes); result->mesh_mapping = 0; }
         result->status = SparkWeightdStatusFromWire(wire_result.status); result->resident_bytes = wire_result.resident_bytes;
         result->arena_count = wire_result.arena_count;
         return result->status;

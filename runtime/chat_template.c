@@ -12,12 +12,16 @@ typedef struct SparkChatTemplateText {
 
 static int SparkChatTemplateAppend(SparkChatTemplateText *text, const char *piece)
 {
-	size_t piece_bytes = strlen(piece);
-	if ( text->length + piece_bytes + 1u > text->capacity ) {
-		size_t capacity = text->capacity;
+	size_t piece_bytes,needed;
+	if ( piece == 0 ) return(1);
+	piece_bytes = strlen(piece);
+	if ( piece_bytes > SIZE_MAX - 1u || text->length > SIZE_MAX - 1u - piece_bytes ) return(0);
+	needed = text->length + piece_bytes + 1u;
+	if ( needed > text->capacity ) {
+		size_t capacity = text->capacity != 0u ? text->capacity : 4096u;
 		char *grown;
-		while ( text->length + piece_bytes + 1u > capacity )
-			capacity *= 2u;
+		while ( needed > capacity )
+			capacity = capacity <= SIZE_MAX / 2u ? capacity * 2u : needed;
 		grown = realloc(text->bytes,capacity);
 		if ( grown == 0 ) return(0);
 		text->bytes = grown;
@@ -194,9 +198,11 @@ const char *SparkChatTemplateOutcomeMessage(SparkChatTemplateOutcome outcome)
 
 static uint32_t SparkChatTemplateIsControlMarker(const SparkModelResidentChatTemplate *chat_template, const char *marker)
 {
-	uint32_t index;
-	for ( index = 0u; index < chat_template->control_marker_count; index++ )
-		if ( strcmp(chat_template->control_markers[index],marker) == 0 ) return(1u);
+	uint32_t index,limit = chat_template->control_marker_count;
+	if ( limit > SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS )
+		limit = SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS;
+	for ( index = 0u; index < limit; index++ )
+		if ( chat_template->control_markers[index] != 0 && strcmp(chat_template->control_markers[index],marker) == 0 ) return(1u);
 	return(0u);
 }
 
@@ -207,13 +213,16 @@ SparkStatus SparkChatTemplateResolveStops(const SparkModelResidentChatTemplate *
 	uint32_t marker_index,token_index,matches;
 	if ( chat_template == 0 || stop_ids == 0 || stop_count == 0 || unresolved_marker == 0 ||
 		chat_template->declared == 0u ||
-		chat_template->stop_marker_count > SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS )
+		chat_template->stop_marker_count > SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS ||
+		chat_template->control_marker_count > SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*stop_count = 0u;
 	*unresolved_marker = 0;
 	for ( marker_index = 0u; marker_index < chat_template->stop_marker_count; marker_index++ ) {
 		const char *marker = chat_template->stop_markers[marker_index];
-		size_t marker_bytes = strlen(marker);
+		size_t marker_bytes;
+		if ( marker == 0 ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+		marker_bytes = strlen(marker);
 		matches = 0u;
 		for ( token_index = 0u; special_tokens != 0 && token_index < special_token_count; token_index++ )
 			if ( (special_tokens[token_index].is_special != 0u ||

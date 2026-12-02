@@ -185,28 +185,40 @@ static int32_t compare_chunk_span(const void *a,const void *b) {
 	return(left->first < right->first ? -1 : left->first > right->first);
 }
 
-SparkStatus SparkWeightdManifestPoolBytes(const SparkWeightdManifest *manifest,uint64_t chunk_bytes,uint64_t *bytes_out) {
+static SparkStatus SparkWeightdManifestCountChunks(const SparkWeightdManifest *manifest,uint64_t chunk_bytes,uint32_t filter_layers,uint32_t first_layer,uint32_t layer_count,uint64_t *chunks_out) {
 	const SparkWeightdRange *range;
 	ChunkSpan *spans;
-	uint64_t count = 0u,next = 0u,first;
-	uint32_t i;
-	if ( bytes_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	*bytes_out = 0u;
+	uint64_t next = 0u,first,chunks = 0u;
+	uint32_t i,count = 0u;
+	*chunks_out = 0u;
 	if ( manifest == 0 || chunk_bytes == 0u || (manifest->range_count != 0u && manifest->ranges == 0) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( manifest->range_count == 0u ) { *bytes_out = chunk_bytes; return(SPARK_STATUS_OK); }
+	if ( manifest->range_count == 0u ) return(SPARK_STATUS_OK);
 	spans = calloc(manifest->range_count,sizeof(*spans));
 	if ( spans == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	for (i=0u; i<manifest->range_count; i++) {
 		range = &manifest->ranges[i];
+		if ( filter_layers != 0u && (range->layer < first_layer || range->layer - first_layer >= layer_count) ) continue;
 		if ( range->bytes == 0u || range->bytes > (UINT64_MAX - range->offset) ) { free(spans); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
-		spans[i].first = (range->offset / chunk_bytes); spans[i].last = ((range->offset + range->bytes - 1u) / chunk_bytes);
+		spans[count].first = (range->offset / chunk_bytes); spans[count].last = ((range->offset + range->bytes - 1u) / chunk_bytes); count++;
 	}
-	qsort(spans,manifest->range_count,sizeof(*spans),compare_chunk_span);
-	for (i=0u; i<manifest->range_count; i++) {
+	qsort(spans,count,sizeof(*spans),compare_chunk_span);
+	for (i=0u; i<count; i++) {
 		first = spans[i].first < next ? next : spans[i].first;
-		if ( spans[i].last >= first ) { count += (spans[i].last - first + 1u); next = (spans[i].last + 1u); }
+		if ( spans[i].last >= first ) { chunks += (spans[i].last - first + 1u); next = (spans[i].last + 1u); }
 	}
 	free(spans);
+	*chunks_out = chunks;
+	return(SPARK_STATUS_OK);
+}
+
+SparkStatus SparkWeightdManifestPoolBytes(const SparkWeightdManifest *manifest,uint64_t chunk_bytes,uint64_t *bytes_out) {
+	uint64_t count = 0u;
+	SparkStatus status;
+	if ( bytes_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	*bytes_out = 0u;
+	status = SparkWeightdManifestCountChunks(manifest,chunk_bytes,0u,0u,0u,&count);
+	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
+	if ( manifest->range_count == 0u ) { *bytes_out = chunk_bytes; return(SPARK_STATUS_OK); }
 	if ( count > (UINT64_MAX / chunk_bytes) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	*bytes_out = (count * chunk_bytes);
 	return(SPARK_STATUS_OK);
@@ -257,28 +269,8 @@ SparkStatus SparkWeightdPackPoolPlan(const char *pack_path,uint64_t arena_bytes,
 }
 
 SparkStatus SparkWeightdManifestLayerChunks(const SparkWeightdManifest *manifest,uint64_t chunk_bytes,uint32_t first_layer,uint32_t layer_count,uint64_t *chunks) {
-	const SparkWeightdRange *range;
-	ChunkSpan *spans;
-	uint64_t next = 0u,first;
-	uint32_t i,count = 0u;
 	if ( chunks == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*chunks = 0u;
-	if ( manifest == 0 || chunk_bytes == 0u || layer_count == 0u || first_layer > (UINT32_MAX - layer_count) || (manifest->range_count != 0u && manifest->ranges == 0) )
-		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( manifest->range_count == 0u ) return(SPARK_STATUS_OK);
-	spans = calloc(manifest->range_count,sizeof(*spans));
-	if ( spans == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	for (i=0u; i<manifest->range_count; i++) {
-		range = &manifest->ranges[i];
-		if ( range->layer < first_layer || range->layer - first_layer >= layer_count ) continue;
-		if ( range->bytes == 0u || range->bytes > (UINT64_MAX - range->offset) ) { free(spans); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
-		spans[count].first = (range->offset / chunk_bytes); spans[count].last = ((range->offset + range->bytes - 1u) / chunk_bytes); count++;
-	}
-	qsort(spans,count,sizeof(*spans),compare_chunk_span);
-	for (i=0u; i<count; i++) {
-		first = spans[i].first < next ? next : spans[i].first;
-		if ( spans[i].last >= first ) { *chunks += (spans[i].last - first + 1u); next = (spans[i].last + 1u); }
-	}
-	free(spans);
-	return(SPARK_STATUS_OK);
+	if ( layer_count == 0u || first_layer > (UINT32_MAX - layer_count) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return(SparkWeightdManifestCountChunks(manifest,chunk_bytes,1u,first_layer,layer_count,chunks));
 }

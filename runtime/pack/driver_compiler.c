@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "spark_filesystem.h"
+#include "sparkpipe/spark_json.h"
 #include "sparkpipe/spark_model_description.h"
 #include "sparkpipe/spark_model_driver.h"
 #include "sparkpipe/spark_module_abi.h"
@@ -57,7 +58,6 @@ static void SparkDriverBuildImageReset(SparkDriverBuildImage *driver_image)
 static void SparkDriverBuildImageDestroy(SparkDriverBuildImage *driver_image)
 {
     uint32_t link_unit_index;
-
     if (driver_image == 0) return;
     for (link_unit_index = 0u; link_unit_index < driver_image->unique_link_unit_count; ++link_unit_index) {
         free(driver_image->unique_link_unit_paths[link_unit_index]);
@@ -74,7 +74,6 @@ static char *SparkDuplicateText(const char *text)
 {
     size_t text_bytes;
     char *copy;
-
     if (text == 0) return 0;
     text_bytes = strlen(text);
     copy = (char *)malloc(text_bytes + 1u);
@@ -87,7 +86,6 @@ static uint32_t SparkCountStageOperations(const SparkModelStageDescription *stag
 {
     uint32_t program_index;
     uint32_t operation_count;
-
     operation_count = 0u;
     for (program_index = 0u; program_index < stage->program_count; ++program_index) {
         if (UINT32_MAX - operation_count < stage->programs[program_index].operation_count)
@@ -101,7 +99,6 @@ static SparkStatus SparkDriverBuildImageAddUniqueLinkUnit(SparkDriverBuildImage 
     const SparkModuleArtifact *artifact)
 {
     uint32_t link_unit_index;
-
     for (link_unit_index = 0u; link_unit_index < driver_image->unique_link_unit_count; ++link_unit_index) {
         if (strcmp(driver_image->unique_link_unit_hashes[link_unit_index], artifact->artifact_sha256) == 0) {
             if (strcmp(driver_image->unique_link_unit_paths[link_unit_index], artifact->link_unit_path) != 0 ||
@@ -111,7 +108,6 @@ static SparkStatus SparkDriverBuildImageAddUniqueLinkUnit(SparkDriverBuildImage 
             return SPARK_STATUS_OK;
         }
     }
-
     driver_image->unique_link_unit_paths[driver_image->unique_link_unit_count] = SparkDuplicateText(artifact->link_unit_path);
     driver_image->unique_link_unit_hashes[driver_image->unique_link_unit_count] = SparkDuplicateText(artifact->artifact_sha256);
     driver_image->unique_link_unit_kinds[driver_image->unique_link_unit_count] = artifact->link_unit_kind;
@@ -130,7 +126,6 @@ static SparkStatus SparkDriverBuildImageAddUniqueLinkUnit(SparkDriverBuildImage 
 static void SparkHashTextField(SparkSha256Context *hash_context, const char *text)
 {
     const char *value;
-
     value = text != 0 ? text : "";
     SparkSha256Update(hash_context, value, strlen(value));
     SparkSha256Update(hash_context,&SparkDriverHashFieldTerminator, sizeof(SparkDriverHashFieldTerminator));
@@ -139,7 +134,6 @@ static void SparkHashTextField(SparkSha256Context *hash_context, const char *tex
 static void SparkHashUInt32Field(SparkSha256Context *hash_context, uint32_t value)
 {
     uint8_t encoded[sizeof(uint32_t)];
-
     encoded[0] = (uint8_t)(value >> 24u);
     encoded[1] = (uint8_t)(value >> 16u);
     encoded[2] = (uint8_t)(value >> 8u);
@@ -151,7 +145,6 @@ static void SparkHashUInt64Field(SparkSha256Context *hash_context, uint64_t valu
 {
     uint8_t encoded[sizeof(uint64_t)];
     uint32_t byte_index;
-
     for (byte_index = 0u; byte_index < (uint32_t)sizeof(encoded); ++byte_index) {
         encoded[byte_index] = (uint8_t)(value >>
             ((((uint32_t)sizeof(encoded) - 1u) - byte_index) * 8u));
@@ -167,7 +160,6 @@ static SparkStatus SparkComputeCompiledProgramHash(const SparkDriverCompileReque
     uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
     uint32_t extra_argument_index;
     uint32_t operation_index;
-
     if (request == 0 || description == 0 || driver_image == 0 || compiled_program_sha256 == 0)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     SparkSha256Initialize(&hash_context);
@@ -189,7 +181,6 @@ static SparkStatus SparkComputeCompiledProgramHash(const SparkDriverCompileReque
     SparkHashTextField(&hash_context, driver_image->stage->target);
     for (operation_index = 0u; operation_index < driver_image->operation_count; ++operation_index) {
         const SparkDriverBuildOperation *resolved_operation;
-
         resolved_operation = &driver_image->operations[operation_index];
         SparkHashTextField(&hash_context, resolved_operation->program->name);
         SparkHashUInt32Field(&hash_context, resolved_operation->program->program_id);
@@ -233,10 +224,8 @@ static const SparkModuleArtifact *SparkFindPreviouslyResolvedModule(const SparkD
     uint32_t resolved_operation_count, const char *module_id)
 {
     uint32_t operation_index;
-
     for (operation_index = 0u; operation_index < resolved_operation_count; ++operation_index) {
         const SparkDriverBuildOperation *resolved_operation;
-
         resolved_operation = &driver_image->operations[operation_index];
         if (strcmp(resolved_operation->operation->module_id, module_id) == 0)
             return &resolved_operation->artifact;
@@ -251,7 +240,6 @@ static SparkStatus SparkResolveDriverBuildImage(const SparkModelStageDescription
     uint32_t operation_index;
     uint32_t flattened_operation_index;
     SparkStatus status;
-
     SparkDriverBuildImageReset(driver_image);
     driver_image->stage = stage;
     driver_image->operation_count = SparkCountStageOperations(stage);
@@ -268,11 +256,9 @@ static SparkStatus SparkResolveDriverBuildImage(const SparkModelStageDescription
         SparkDriverBuildImageDestroy(driver_image);
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
-
     flattened_operation_index = 0u;
     for (program_index = 0u; program_index < stage->program_count; ++program_index) {
         const SparkModelProgramDescription *program;
-
         program = &stage->programs[program_index];
         if (program->completion_mode == SPARK_MODEL_PROGRAM_COMPLETION_EXTERNAL && program->operation_count != 1u) {
             SparkSetError(error_buffer, error_buffer_bytes,
@@ -284,7 +270,6 @@ static SparkStatus SparkResolveDriverBuildImage(const SparkModelStageDescription
         for (operation_index = 0u; operation_index < program->operation_count; ++operation_index) {
             SparkDriverBuildOperation *resolved_operation;
             const SparkModuleArtifact *previously_resolved_artifact;
-
             resolved_operation = &driver_image->operations[flattened_operation_index];
             resolved_operation->program = program;
             resolved_operation->operation = &program->operations[operation_index];
@@ -318,18 +303,15 @@ static SparkStatus SparkResolveDriverBuildImage(const SparkModelStageDescription
             flattened_operation_index += 1u;
         }
     }
-
     return SPARK_STATUS_OK;
 }
 
 static void SparkWriteCStringLiteral(FILE *file, const char *text, size_t text_bytes)
 {
     size_t character_index;
-
     fputc('"', file);
     for (character_index = 0u; character_index < text_bytes; ++character_index) {
         unsigned char character;
-
         character = (unsigned char)text[character_index];
         switch (character) {
             case '"': fputs("\\\"", file); break;
@@ -356,7 +338,6 @@ static void SparkWriteCStringLiteral(FILE *file, const char *text, size_t text_b
 static void SparkWriteGeneratedExterns(FILE *file, const SparkDriverBuildImage *driver_image)
 {
     uint32_t operation_index;
-
     fputs("#if defined(_WIN32)\n"
         "#define SPARK_GENERATED_MODULE_HIDDEN\n"
         "#else\n"
@@ -364,7 +345,6 @@ static void SparkWriteGeneratedExterns(FILE *file, const SparkDriverBuildImage *
         "#endif\n\n", file);
     for (operation_index = 0u; operation_index < driver_image->operation_count; ++operation_index) {
         const SparkModuleArtifact *artifact;
-
         artifact = &driver_image->operations[operation_index].artifact;
         if (artifact->initialize_symbol[0] != '\0') {
             fprintf(file,
@@ -386,10 +366,8 @@ static void SparkWriteGeneratedConfigurations(FILE *file,
     const SparkModelDescription *description, const SparkDriverBuildImage *driver_image)
 {
     uint32_t operation_index;
-
     for (operation_index = 0u; operation_index < driver_image->operation_count; ++operation_index) {
         const SparkDriverBuildOperation *resolved_operation;
-
         resolved_operation = &driver_image->operations[operation_index];
         fprintf(file, "static const char SparkGeneratedConfigurationJson_%u[] = ", operation_index);
         SparkWriteCStringLiteral(file,
@@ -420,7 +398,6 @@ static void SparkWriteGeneratedConfigurations(FILE *file,
 static void SparkWriteGeneratedInstance(FILE *file, const SparkDriverBuildImage *driver_image)
 {
     uint32_t operation_index;
-
     fputs("typedef struct SparkGeneratedDriverInstance\n{\n", file);
     fputs("    SparkModelDriverCompletionFunction completion_function;\n", file);
     fputs("    void *completion_context;\n", file);
@@ -433,7 +410,6 @@ static void SparkWriteGeneratedInstance(FILE *file, const SparkDriverBuildImage 
 static void SparkWriteGeneratedDestroy(FILE *file, const SparkDriverBuildImage *driver_image)
 {
     uint32_t reverse_index;
-
     fputs("static void SparkGeneratedDriverDestroy(void *driver_instance)\n{\n", file);
     fputs("    SparkGeneratedDriverInstance *instance;\n\n", file);
     fputs("    instance = (SparkGeneratedDriverInstance *)driver_instance;\n", file);
@@ -442,7 +418,6 @@ static void SparkWriteGeneratedDestroy(FILE *file, const SparkDriverBuildImage *
     while (reverse_index != 0u) {
         const SparkModuleArtifact *artifact;
         uint32_t operation_index;
-
         operation_index = reverse_index - 1u;
         artifact = &driver_image->operations[operation_index].artifact;
         if (artifact->destroy_symbol[0] != '\0') {
@@ -460,7 +435,6 @@ static void SparkWriteGeneratedCreate(FILE *file, const SparkDriverBuildImage *d
     uint32_t operation_index;
     uint32_t program_index;
     int requires_external_completion;
-
     requires_external_completion = 0;
     for (program_index = 0u; program_index < driver_image->stage->program_count; ++program_index) {
         if (driver_image->stage->programs[program_index].completion_mode == SPARK_MODEL_PROGRAM_COMPLETION_EXTERNAL) {
@@ -468,7 +442,6 @@ static void SparkWriteGeneratedCreate(FILE *file, const SparkDriverBuildImage *d
             break;
         }
     }
-
     fputs("static SparkStatus SparkGeneratedDriverCreate(const SparkModelDriverCreateRequest *request, void **driver_instance)\n{\n", file);
     fputs("    SparkGeneratedDriverInstance *instance;\n    SparkStatus status;\n\n", file);
     fputs("    if (driver_instance == 0 || SparkModelDriverCreateRequestIsValid(request) == 0u)\n    {\n        return SPARK_STATUS_INVALID_ARGUMENT;\n    }\n", file);
@@ -497,10 +470,8 @@ static void SparkWriteGeneratedCreate(FILE *file, const SparkDriverBuildImage *d
     fputs("    instance->host_services.kv_snapshot_maximum_bytes = request->kv_snapshot_maximum_bytes;\n", file);
     fputs("    instance->host_services.execution_stream = request->execution_stream;\n", file);
     fputs("    status = SPARK_STATUS_OK;\n", file);
-
     for (operation_index = 0u; operation_index < driver_image->operation_count; ++operation_index) {
         const SparkModuleArtifact *artifact;
-
         artifact = &driver_image->operations[operation_index].artifact;
         if (artifact->initialize_symbol[0] != '\0') {
             fprintf(file,
@@ -516,7 +487,6 @@ static uint32_t SparkFindFlattenedProgramStart(const SparkDriverBuildImage *driv
     const SparkModelProgramDescription *program)
 {
     uint32_t operation_index;
-
     for (operation_index = 0u; operation_index < driver_image->operation_count; ++operation_index) {
         if (driver_image->operations[operation_index].program == program) return operation_index;
     }
@@ -529,7 +499,6 @@ static void SparkWriteGeneratedProgramFunction(FILE *file,
     const SparkModelProgramDescription *program;
     uint32_t flattened_operation_index;
     uint32_t program_operation_index;
-
     program = &driver_image->stage->programs[program_index];
     flattened_operation_index = SparkFindFlattenedProgramStart(driver_image, program);
     fprintf(file, "static SparkStatus SparkGeneratedSubmitProgram_%u(void *driver_instance, SparkModelDriverFrame *frame)\n{\n", program_index);
@@ -542,11 +511,9 @@ static void SparkWriteGeneratedProgramFunction(FILE *file,
     fputs("        frame->completion_context = instance->completion_context;\n", file);
     fputs("    }\n", file);
     fputs("    execution_status = SPARK_STATUS_OK;\n", file);
-
     for (program_operation_index = 0u; program_operation_index < program->operation_count; ++program_operation_index) {
         const SparkDriverBuildOperation *resolved_operation;
         uint32_t operation_index;
-
         operation_index = flattened_operation_index + program_operation_index;
         resolved_operation = &driver_image->operations[operation_index];
         fprintf(file, "    execution_status = %s(instance->operation_%u_state, frame);\n",
@@ -580,7 +547,6 @@ static void SparkWriteGeneratedAdmissionHelpers(FILE *file)
     fputs("static uint64_t SparkGeneratedSaturatingAddU64(uint64_t left, uint64_t right)\n{\n", file);
     fputs("    if (UINT64_MAX - left < right)\n    {\n        return UINT64_MAX;\n    }\n", file);
     fputs("    return left + right;\n}\n\n", file);
-
     fputs("static void SparkGeneratedInitializeAdmissionDecision(SparkModelDriverAdmissionDecision *decision)\n{\n", file);
     fputs("    memset(decision, 0, sizeof(*decision));\n", file);
     fputs("    decision->descriptor_bytes = sizeof(*decision);\n", file);
@@ -590,12 +556,10 @@ static void SparkWriteGeneratedAdmissionHelpers(FILE *file)
     fputs("    decision->residency_match_score = UINT64_MAX;\n", file);
     fputs("    decision->available_dispatch_slot_count = UINT32_MAX;\n", file);
     fputs("}\n\n", file);
-
     fputs("static void SparkGeneratedFinalizeAdmissionDecision(SparkModelDriverAdmissionDecision *decision)\n{\n", file);
     fputs("    if (decision->residency_match_score == UINT64_MAX)\n    {\n        decision->residency_match_score = 0u;\n    }\n", file);
     fputs("    if (decision->available_dispatch_slot_count == UINT32_MAX)\n    {\n        decision->available_dispatch_slot_count = 0u;\n    }\n", file);
     fputs("}\n\n", file);
-
     fputs("static SparkStatus SparkGeneratedRejectAdmission(SparkModelDriverAdmissionDecision *decision, uint32_t reason)\n{\n", file);
     fputs("    SparkGeneratedInitializeAdmissionDecision(decision);\n", file);
     fputs("    decision->accepted = 0u;\n", file);
@@ -603,7 +567,6 @@ static void SparkWriteGeneratedAdmissionHelpers(FILE *file)
     fputs("    SparkGeneratedFinalizeAdmissionDecision(decision);\n", file);
     fputs("    return SPARK_STATUS_OK;\n", file);
     fputs("}\n\n", file);
-
     fputs("static SparkStatus SparkGeneratedMergeAdmissionDecision(SparkModelDriverAdmissionDecision *destination, const SparkModelDriverAdmissionDecision *source)\n{\n", file);
     fputs("    if (SparkModelDriverAdmissionDecisionIsValid(source) == 0u || source->accepted == 0u)\n    {\n", file);
     fputs("        return SPARK_STATUS_ABI_MISMATCH;\n    }\n", file);
@@ -632,7 +595,6 @@ static void SparkWriteGeneratedAdmissionHelpers(FILE *file)
     fputs("        destination->available_dispatch_slot_count = source->available_dispatch_slot_count;\n    }\n", file);
     fputs("    return SPARK_STATUS_OK;\n", file);
     fputs("}\n\n", file);
-
     fputs("static void SparkGeneratedInitializeRuntimeSnapshot(SparkModelDriverRuntimeSnapshot *snapshot, uint32_t program_id)\n{\n", file);
     fputs("    memset(snapshot, 0, sizeof(*snapshot));\n", file);
     fputs("    snapshot->descriptor_bytes = sizeof(*snapshot);\n", file);
@@ -642,18 +604,15 @@ static void SparkWriteGeneratedAdmissionHelpers(FILE *file)
     fputs("    snapshot->resident_token_count = UINT64_MAX;\n", file);
     fputs("    snapshot->kv_token_capacity = UINT64_MAX;\n", file);
     fputs("}\n\n", file);
-
     fputs("static void SparkGeneratedFinalizeRuntimeSnapshot(SparkModelDriverRuntimeSnapshot *snapshot)\n{\n", file);
     fputs("    if (snapshot->available_dispatch_slot_count == UINT32_MAX)\n    {\n        snapshot->available_dispatch_slot_count = 0u;\n    }\n", file);
     fputs("    if (snapshot->resident_sequence_count == UINT64_MAX)\n    {\n        snapshot->resident_sequence_count = 0u;\n    }\n", file);
     fputs("    if (snapshot->resident_token_count == UINT64_MAX)\n    {\n        snapshot->resident_token_count = 0u;\n    }\n", file);
     fputs("    if (snapshot->kv_token_capacity == UINT64_MAX)\n    {\n        snapshot->kv_token_capacity = 0u;\n    }\n", file);
     fputs("}\n\n", file);
-
     fputs("static int SparkGeneratedRuntimeSnapshotIsValid(const SparkModelDriverRuntimeSnapshot *snapshot, uint32_t program_id)\n{\n", file);
     fputs("    return snapshot->descriptor_bytes >= sizeof(*snapshot) && snapshot->program_id == program_id && (snapshot->degraded_flags & ~SPARK_MODEL_DRIVER_DEGRADED_EAGER_PATH) == 0u;\n", file);
     fputs("}\n\n", file);
-
     fputs("static void SparkGeneratedMergeKvStoreCounters(SparkModelDriverKvStoreCounters *destination, const SparkModelDriverKvStoreCounters *source)\n{\n", file);
     fputs("    destination->attached |= source->attached;\n", file);
     fputs("    if (destination->store_failed_status == 0u)\n    {\n        destination->store_failed_status = source->store_failed_status;\n    }\n", file);
@@ -705,7 +664,6 @@ static void SparkWriteGeneratedAdmissionHelpers(FILE *file)
 static void SparkWriteGeneratedAdmitFunction(FILE *file, const SparkDriverBuildImage *driver_image)
 {
     uint32_t program_index;
-
     SparkWriteGeneratedAdmissionHelpers(file);
     fputs("static SparkStatus SparkGeneratedDriverAdmit(void *driver_instance, const SparkModelDriverAdmissionRequest *request, SparkModelDriverAdmissionDecision *decision)\n{\n", file);
     fputs("    SparkGeneratedDriverInstance *instance;\n\n", file);
@@ -719,13 +677,11 @@ static void SparkWriteGeneratedAdmitFunction(FILE *file, const SparkDriverBuildI
         uint32_t flattened_operation_index;
         uint32_t program_operation_index;
         int has_module_admission;
-
         program = &driver_image->stage->programs[program_index];
         flattened_operation_index = SparkFindFlattenedProgramStart(driver_image, program);
         has_module_admission = 0;
         for (program_operation_index = 0u; program_operation_index < program->operation_count; ++program_operation_index) {
             const SparkDriverBuildOperation *candidate_operation;
-
             candidate_operation = &driver_image->operations[flattened_operation_index + program_operation_index];
             if (candidate_operation->artifact.admit_symbol[0] != '\0') {
                 has_module_admission = 1;
@@ -754,7 +710,6 @@ static void SparkWriteGeneratedAdmitFunction(FILE *file, const SparkDriverBuildI
         for (program_operation_index = 0u; program_operation_index < program->operation_count; ++program_operation_index) {
             const SparkDriverBuildOperation *resolved_operation;
             uint32_t operation_index;
-
             operation_index = flattened_operation_index + program_operation_index;
             resolved_operation = &driver_image->operations[operation_index];
             if (resolved_operation->artifact.admit_symbol[0] != '\0') {
@@ -783,7 +738,6 @@ static void SparkWriteGeneratedAdmitFunction(FILE *file, const SparkDriverBuildI
 static void SparkWriteGeneratedSnapshotFunction(FILE *file, const SparkDriverBuildImage *driver_image)
 {
     uint32_t program_index;
-
     fputs("static SparkStatus SparkGeneratedDriverSnapshot(void *driver_instance, uint32_t program_id, SparkModelDriverRuntimeSnapshot *snapshot)\n{\n", file);
     fputs("    SparkGeneratedDriverInstance *instance;\n\n", file);
     fputs("    if (driver_instance == 0 || snapshot == 0)\n    {\n        return SPARK_STATUS_INVALID_ARGUMENT;\n    }\n", file);
@@ -794,7 +748,6 @@ static void SparkWriteGeneratedSnapshotFunction(FILE *file, const SparkDriverBui
         const SparkModelProgramDescription *program;
         uint32_t flattened_operation_index;
         uint32_t program_operation_index;
-
         program = &driver_image->stage->programs[program_index];
         flattened_operation_index = SparkFindFlattenedProgramStart(driver_image, program);
         fprintf(file, "        case %uu:\n        {\n", program->program_id);
@@ -802,7 +755,6 @@ static void SparkWriteGeneratedSnapshotFunction(FILE *file, const SparkDriverBui
         for (program_operation_index = 0u; program_operation_index < program->operation_count; ++program_operation_index) {
             const SparkDriverBuildOperation *resolved_operation;
             uint32_t operation_index;
-
             operation_index = flattened_operation_index + program_operation_index;
             resolved_operation = &driver_image->operations[operation_index];
             if (resolved_operation->artifact.snapshot_symbol[0] != '\0') {
@@ -826,7 +778,6 @@ static void SparkWriteGeneratedDescriptors(FILE *file,
     const SparkModelDescription *description, const SparkDriverBuildImage *driver_image)
 {
     uint32_t program_index;
-
     fputs("static const SparkModelDriverProgramProfile SparkGeneratedProgramProfiles[] =\n{\n", file);
     for (program_index = 0u; program_index < driver_image->stage->program_count; ++program_index) {
         const SparkModelProgramDescription *program;
@@ -846,12 +797,10 @@ static void SparkWriteGeneratedDescriptors(FILE *file,
             program->scheduling.private_queue_count, program_index + 1u == driver_image->stage->program_count ? "" : ",");
     }
     fputs("};\n\n", file);
-
     fputs("static const SparkModelDriverProgramDescriptor SparkGeneratedPrograms[] =\n{\n", file);
     for (program_index = 0u; program_index < driver_image->stage->program_count; ++program_index) {
         const SparkModelProgramDescription *program;
         uint32_t flags;
-
         program = &driver_image->stage->programs[program_index];
         flags = program->scheduling.flags;
         if (program->completion_mode == SPARK_MODEL_PROGRAM_COMPLETION_EXTERNAL)
@@ -861,7 +810,6 @@ static void SparkWriteGeneratedDescriptors(FILE *file,
         fprintf(file, ", &SparkGeneratedProgramProfiles[%u], SparkGeneratedSubmitProgram_%u }%s\n", program_index, program_index, program_index + 1u == driver_image->stage->program_count ? "" : ",");
     }
     fputs("};\n\n", file);
-
     fputs("static const SparkModelDriverDescriptor SparkGeneratedDescriptor =\n{\n", file);
     fputs("    SPARK_MODEL_DRIVER_ABI_VERSION,\n    sizeof(SparkModelDriverDescriptor),\n    ", file);
     SparkWriteCStringLiteral(file, description->model_id, strlen(description->model_id));
@@ -877,7 +825,6 @@ static void SparkWriteGeneratedDescriptors(FILE *file,
     SparkWriteCStringLiteral(file, driver_image->compiled_program_sha256, strlen(driver_image->compiled_program_sha256));
     fprintf(file, ",\n    %uu,\n    %uu,\n    SparkGeneratedPrograms\n};\n\n", driver_image->stage->program_count,
         driver_image->operation_count);
-
     fputs("static const SparkModelDriverInterface SparkGeneratedInterface =\n{\n", file);
     fputs("    SPARK_MODEL_DRIVER_ABI_VERSION,\n", file);
     fputs("    sizeof(SparkModelDriverInterface),\n", file);
@@ -896,7 +843,6 @@ static SparkStatus SparkGenerateDriverSource(const char *source_path,
 {
     FILE *file;
     uint32_t program_index;
-
     file = fopen(source_path, "wb");
     if (file == 0) {
         SparkSetError(error_buffer, error_buffer_bytes, "cannot create generated driver source '%s'", source_path);
@@ -919,11 +865,9 @@ static SparkStatus SparkGenerateDriverSource(const char *source_path,
     SparkWriteGeneratedAdmitFunction(file, driver_image);
     SparkWriteGeneratedSnapshotFunction(file, driver_image);
     SparkWriteGeneratedDescriptors(file, description, driver_image);
-
     {
         int flush_result;
         int close_result;
-
         flush_result = fflush(file);
         close_result = fclose(file);
         if (flush_result != 0 || close_result != 0) {
@@ -945,11 +889,9 @@ static bool SparkDriverLinkUnitFilenameIsContentAddressed(const char *filename)
 {
     size_t character_index;
     char extension;
-
     if (filename == 0 || strlen(filename) != (SPARK_SHA256_HEX_BYTES - 1u) + 2u) return false;
     for (character_index = 0u; character_index < SPARK_SHA256_HEX_BYTES - 1u; ++character_index) {
         char character;
-
         character = filename[character_index];
         if (!((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')))
             return false;
@@ -964,18 +906,15 @@ static SparkStatus SparkClearDriverLinkUnitDirectory(const char *link_unit_direc
     DIR *directory;
     struct dirent *directory_entry;
     SparkStatus status;
-
     directory = opendir(link_unit_directory);
     if (directory == 0) {
         SparkSetError(error_buffer, error_buffer_bytes, "cannot open driver link unit directory '%s'", link_unit_directory);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-
     status = SPARK_STATUS_OK;
     errno = 0;
     while ((directory_entry = readdir(directory)) != 0) {
         char link_unit_path[SPARK_DRIVER_COMPILER_PATH_BYTES];
-
         if (strcmp(directory_entry->d_name, ".") == 0 || strcmp(directory_entry->d_name, "..") == 0)
             continue;
         if (!SparkDriverLinkUnitFilenameIsContentAddressed(directory_entry->d_name)) {
@@ -1015,7 +954,6 @@ static SparkStatus SparkCollectValidatedLinkUnits(const SparkDriverBuildImage *d
     char **paths;
     uint32_t link_unit_index;
     SparkStatus status;
-
     if (SparkJoinPath(output_directory, SPARK_DRIVER_LINK_UNIT_DIRECTORY_NAME, link_unit_directory, sizeof(link_unit_directory)) != SPARK_STATUS_OK)
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     status = SparkCreateDirectories(link_unit_directory);
@@ -1027,13 +965,11 @@ static SparkStatus SparkCollectValidatedLinkUnits(const SparkDriverBuildImage *d
     if (status != SPARK_STATUS_OK) return status;
     paths = (char **)calloc(driver_image->unique_link_unit_count, sizeof(*paths));
     if (paths == 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-
     for (link_unit_index = 0u; link_unit_index < driver_image->unique_link_unit_count; ++link_unit_index) {
         char link_unit_name[SPARK_SHA256_HEX_BYTES + 3u];
         char destination_path[SPARK_DRIVER_COMPILER_PATH_BYTES];
         char copied_hash[SPARK_SHA256_HEX_BYTES];
         const char *link_unit_extension;
-
         link_unit_extension = SparkDriverLinkUnitExtension(driver_image->unique_link_unit_kinds[link_unit_index]);
         if (link_unit_extension == 0 || snprintf(link_unit_name, sizeof(link_unit_name),
                 "%s.%s", driver_image->unique_link_unit_hashes[link_unit_index],
@@ -1067,10 +1003,8 @@ static SparkStatus SparkCollectValidatedLinkUnits(const SparkDriverBuildImage *d
             goto fail;
         }
     }
-
     *collected_link_unit_paths = paths;
     return SPARK_STATUS_OK;
-
 fail:
     for (link_unit_index = 0u; link_unit_index < driver_image->unique_link_unit_count; ++link_unit_index)
         free(paths[link_unit_index]);
@@ -1081,7 +1015,6 @@ fail:
 static void SparkDestroyCollectedLinkUnitPaths(char **paths, uint32_t path_count)
 {
     uint32_t path_index;
-
     if (paths == 0) return;
     for (path_index = 0u; path_index < path_count; ++path_index)
         free(paths[path_index]);
@@ -1100,13 +1033,11 @@ static SparkStatus SparkLinkGeneratedDriver(const SparkDriverCompileRequest *req
     char include_argument[SPARK_DRIVER_COMPILER_PATH_BYTES + 3u];
     int exit_code;
     SparkStatus status;
-
     if (snprintf(include_argument, sizeof(include_argument), "-I%s", request->sparkpipe_include_directory) >= (int)sizeof(include_argument))
         SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
     argument_capacity = 17u + request->extra_compiler_argument_count + driver_image->unique_link_unit_count;
     arguments = (char **)calloc(argument_capacity, sizeof(*arguments));
     if (arguments == 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-
     argument_index = 0u;
     arguments[argument_index++] = (char *)request->compiler_path;
     arguments[argument_index++] = "-std=c11";
@@ -1134,7 +1065,6 @@ static SparkStatus SparkLinkGeneratedDriver(const SparkDriverCompileRequest *req
     arguments[argument_index++] = "-o";
     arguments[argument_index++] = (char *)driver_path;
     arguments[argument_index] = 0;
-
     status = SparkRunProcess(request->compiler_path, arguments, &exit_code);
     free(arguments);
     if (status != SPARK_STATUS_OK) {
@@ -1148,62 +1078,14 @@ static SparkStatus SparkLinkGeneratedDriver(const SparkDriverCompileRequest *req
     return SPARK_STATUS_OK;
 }
 
-static char *SparkEscapeManifestString(const char *text)
-{
-    size_t source_bytes;
-    size_t source_index;
-    size_t destination_index;
-    char *escaped_text;
-
-    if (text == 0) return 0;
-    source_bytes = strlen(text);
-    if (source_bytes > (SIZE_MAX - 1u) / 6u) return 0;
-    escaped_text = (char *)malloc((source_bytes * 6u) + 1u);
-    if (escaped_text == 0) return 0;
-    destination_index = 0u;
-    for (source_index = 0u; source_index < source_bytes; ++source_index) {
-        unsigned char character;
-
-        character = (unsigned char)text[source_index];
-        if (character == '"' || character == '\\') {
-            escaped_text[destination_index++] = '\\';
-            escaped_text[destination_index++] = (char)character;
-        } else if (character == '\n') {
-            escaped_text[destination_index++] = '\\';
-            escaped_text[destination_index++] = 'n';
-        } else if (character == '\r') {
-            escaped_text[destination_index++] = '\\';
-            escaped_text[destination_index++] = 'r';
-        } else if (character == '\t') {
-            escaped_text[destination_index++] = '\\';
-            escaped_text[destination_index++] = 't';
-        } else if (character < 0x20u) {
-            static const char HexDigits[] = "0123456789abcdef";
-
-            escaped_text[destination_index++] = '\\';
-            escaped_text[destination_index++] = 'u';
-            escaped_text[destination_index++] = '0';
-            escaped_text[destination_index++] = '0';
-            escaped_text[destination_index++] = HexDigits[character >> 4u];
-            escaped_text[destination_index++] = HexDigits[character & 0x0fu];
-        } else {
-            escaped_text[destination_index++] = (char)character;
-        }
-    }
-    escaped_text[destination_index] = '\0';
-    return escaped_text;
-}
-
 static SparkStatus SparkWriteCompiledModuleEntries(FILE *file, const SparkDriverBuildImage *driver_image)
 {
     char *target;
     uint32_t operation_index;
     SparkStatus status;
-
     if (file == 0 || driver_image == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    target = SparkEscapeManifestString(driver_image->stage->target);
+    target = SparkJsonEscapeString(driver_image->stage->target);
     if (target == 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-
     fputs("[\n", file);
     status = SPARK_STATUS_OK;
     for (operation_index = 0u; operation_index < driver_image->operation_count; ++operation_index) {
@@ -1212,12 +1094,11 @@ static SparkStatus SparkWriteCompiledModuleEntries(FILE *file, const SparkDriver
         char *operation_name;
         char *module_id;
         char *validation_recipe;
-
         resolved_operation = &driver_image->operations[operation_index];
-        program_name = SparkEscapeManifestString(resolved_operation->program->name);
-        operation_name = SparkEscapeManifestString(resolved_operation->operation->name);
-        module_id = SparkEscapeManifestString(resolved_operation->operation->module_id);
-        validation_recipe = SparkEscapeManifestString(resolved_operation->artifact.validation_recipe);
+        program_name = SparkJsonEscapeString(resolved_operation->program->name);
+        operation_name = SparkJsonEscapeString(resolved_operation->operation->name);
+        module_id = SparkJsonEscapeString(resolved_operation->operation->module_id);
+        validation_recipe = SparkJsonEscapeString(resolved_operation->artifact.validation_recipe);
         if (program_name == 0 || operation_name == 0 || module_id == 0 || validation_recipe == 0) {
             free(program_name);
             free(operation_name);
@@ -1247,7 +1128,6 @@ static SparkStatus SparkWriteCompiledModuleEntries(FILE *file, const SparkDriver
             status = SPARK_STATUS_IO_ERROR;
         } else {
             const char *link_unit_extension;
-
             link_unit_extension = SparkDriverLinkUnitExtension(resolved_operation->artifact.link_unit_kind);
             if (link_unit_extension == 0) {
                 status = SPARK_STATUS_INTERNAL_ERROR;
@@ -1292,11 +1172,10 @@ static SparkStatus SparkWriteCompiledManifest(const char *manifest_path,
     char *stage_name;
     char *target;
     SparkStatus status;
-
-    model_id = SparkEscapeManifestString(description->model_id);
-    model_revision = SparkEscapeManifestString(description->model_revision);
-    stage_name = SparkEscapeManifestString(driver_image->stage->name);
-    target = SparkEscapeManifestString(driver_image->stage->target);
+    model_id = SparkJsonEscapeString(description->model_id);
+    model_revision = SparkJsonEscapeString(description->model_revision);
+    stage_name = SparkJsonEscapeString(driver_image->stage->name);
+    target = SparkJsonEscapeString(driver_image->stage->target);
     if (model_id == 0 || model_revision == 0 || stage_name == 0 || target == 0) {
         free(model_id);
         free(model_revision);
@@ -1304,7 +1183,6 @@ static SparkStatus SparkWriteCompiledManifest(const char *manifest_path,
         free(target);
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
-
     file = fopen(manifest_path, "wb");
     if (file == 0) {
         free(model_id);
@@ -1326,7 +1204,6 @@ static SparkStatus SparkWriteCompiledManifest(const char *manifest_path,
     if (status == SPARK_STATUS_OK) {
         fputs("\n}\n", file);
     }
-
     free(model_id);
     free(model_revision);
     free(stage_name);
@@ -1334,7 +1211,6 @@ static SparkStatus SparkWriteCompiledManifest(const char *manifest_path,
     {
         int flush_result;
         int close_result;
-
         flush_result = fflush(file);
         close_result = fclose(file);
         if (status == SPARK_STATUS_OK && (flush_result != 0 || close_result != 0))
@@ -1359,7 +1235,6 @@ static SparkStatus SparkInvalidatePreviousDriverOutput(const char *output_direct
 {
     char link_unit_directory[SPARK_DRIVER_COMPILER_PATH_BYTES];
     SparkStatus status;
-
     status = SparkRemoveDriverOutputFile(report->driver_path, error_buffer, error_buffer_bytes);
     if (status != SPARK_STATUS_OK) return status;
     status = SparkRemoveDriverOutputFile(report->manifest_path, error_buffer, error_buffer_bytes);
@@ -1376,7 +1251,6 @@ static SparkStatus SparkValidateCompilerArguments(const char *const *extra_compi
     uint32_t extra_compiler_argument_count, char *error_buffer, uint32_t error_buffer_bytes)
 {
     uint32_t extra_argument_index;
-
     if (extra_compiler_argument_count != 0u && extra_compiler_arguments == 0) {
         SparkSetError(error_buffer, error_buffer_bytes, "driver compiler arguments are missing");
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -1431,7 +1305,6 @@ static SparkStatus SparkPrepareDriverOutput(const char *output_directory,
     SparkDriverCompileReport *report, char *error_buffer, uint32_t error_buffer_bytes)
 {
     SparkStatus status;
-
     status = SparkCreateDirectories(output_directory);
     if (status != SPARK_STATUS_OK) {
         SparkSetError(error_buffer, error_buffer_bytes, "cannot create driver output directory '%s'", output_directory);
@@ -1452,11 +1325,9 @@ static SparkStatus SparkBuildLoadedModelStage(const SparkDriverCompileRequest *r
 {
     char **collected_link_unit_paths;
     SparkStatus status;
-
     memset(report, 0, sizeof(*report));
     SparkDriverBuildImageReset(driver_image);
     collected_link_unit_paths = 0;
-
     status = SparkPrepareDriverOutput(request->output_directory, report, error_buffer, error_buffer_bytes);
     if (status != SPARK_STATUS_OK) {
         goto cleanup;
@@ -1492,13 +1363,11 @@ static SparkStatus SparkBuildLoadedModelStage(const SparkDriverCompileRequest *r
             goto cleanup;
         }
     }
-
     report->program_count = stage->program_count;
     report->operation_count = driver_image->operation_count;
     report->unique_link_unit_count = driver_image->unique_link_unit_count;
     memcpy(report->model_description_sha256, description->source_sha256, sizeof(report->model_description_sha256));
     memcpy(report->compiled_program_sha256, driver_image->compiled_program_sha256, sizeof(report->compiled_program_sha256));
-
 cleanup:
     SparkDestroyCollectedLinkUnitPaths(collected_link_unit_paths, driver_image->unique_link_unit_count);
     if (status != SPARK_STATUS_OK) {
@@ -1506,7 +1375,6 @@ cleanup:
         if (report->driver_path[0] != '\0') {
             char cleanup_error[256];
             SparkStatus cleanup_status;
-
             cleanup_error[0] = '\0';
             cleanup_status = SparkInvalidatePreviousDriverOutput(request->output_directory, report, cleanup_error,
                 sizeof(cleanup_error));
@@ -1528,14 +1396,12 @@ SparkStatus SparkCompileModelDriver(const SparkDriverCompileRequest *request,
     const SparkModelStageDescription *stage;
     SparkDriverBuildImage driver_image;
     SparkStatus status;
-
     if (report == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(report, 0, sizeof(*report));
     if (error_buffer != 0 && error_buffer_bytes != 0u)
         error_buffer[0] = '\0';
     status = SparkValidateDriverCompileRequest(request, error_buffer, error_buffer_bytes);
     if (status != SPARK_STATUS_OK) return status;
-
     SparkModelDescriptionReset(&description);
     status = SparkLoadModelDescription(request->model_description_path, &description, error_buffer, error_buffer_bytes);
     if (status != SPARK_STATUS_OK) return status;
@@ -1545,7 +1411,6 @@ SparkStatus SparkCompileModelDriver(const SparkDriverCompileRequest *request,
         SparkModelDescriptionDestroy(&description);
         SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
     }
-
     SparkDriverBuildImageReset(&driver_image);
     status = SparkBuildLoadedModelStage(request, &description, stage, true, &driver_image, report, error_buffer,
         error_buffer_bytes);
@@ -1567,7 +1432,6 @@ static SparkStatus SparkWriteModelPackageManifest(const char *manifest_path,
     size_t model_description_json_bytes;
     uint32_t stage_index;
     SparkStatus status;
-
     status = SparkReadEntireFile(model_description_path, &model_description_json, &model_description_json_bytes);
     if (status != SPARK_STATUS_OK) {
         SparkSetError(error_buffer, error_buffer_bytes, "cannot read model description '%s' for package manifest", model_description_path);
@@ -1583,9 +1447,8 @@ static SparkStatus SparkWriteModelPackageManifest(const char *manifest_path,
         SparkSetError(error_buffer, error_buffer_bytes, "cannot create model package manifest '%s'", manifest_path);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
-
-    model_id = SparkEscapeManifestString(description->model_id);
-    model_revision = SparkEscapeManifestString(description->model_revision);
+    model_id = SparkJsonEscapeString(description->model_id);
+    model_revision = SparkJsonEscapeString(description->model_revision);
     if (model_id == 0 || model_revision == 0) {
         free(model_id);
         free(model_revision);
@@ -1594,7 +1457,6 @@ static SparkStatus SparkWriteModelPackageManifest(const char *manifest_path,
         unlink(temporary_path);
         SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
     }
-
     fprintf(file, "{\n"
         "  \"schema_version\": %u,\n"
         "  \"model_id\": \"%s\",\n"
@@ -1617,17 +1479,15 @@ static SparkStatus SparkWriteModelPackageManifest(const char *manifest_path,
     free(model_id);
     free(model_revision);
     free(model_description_json);
-
     for (stage_index = 0u; stage_index < description->stage_count && status == SPARK_STATUS_OK; ++stage_index) {
         const SparkModelStageDescription *stage;
         const SparkDriverCompileReport *stage_report;
         char *stage_name;
         char *target;
-
         stage = &description->stages[stage_index];
         stage_report = &stage_reports[stage_index];
-        stage_name = SparkEscapeManifestString(stage->name);
-        target = SparkEscapeManifestString(stage->target);
+        stage_name = SparkJsonEscapeString(stage->name);
+        target = SparkJsonEscapeString(stage->target);
         if (stage_name == 0 || target == 0) {
             free(stage_name);
             free(target);
@@ -1652,11 +1512,9 @@ static SparkStatus SparkWriteModelPackageManifest(const char *manifest_path,
     if (status == SPARK_STATUS_OK) {
         fputs("  ]\n}\n", file);
     }
-
     {
         int flush_result;
         int close_result;
-
         flush_result = fflush(file);
         close_result = fclose(file);
         if (status == SPARK_STATUS_OK && (flush_result != 0 || close_result != 0))
@@ -1692,7 +1550,6 @@ SparkStatus SparkCompileModelPackage(const SparkModelPackageCompileRequest *requ
     char stages_directory[SPARK_DRIVER_COMPILER_PATH_BYTES];
     uint32_t stage_index;
     SparkStatus status;
-
     if (report == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     memset(report, 0, sizeof(*report));
     if (error_buffer != 0 && error_buffer_bytes != 0u)
@@ -1715,7 +1572,6 @@ SparkStatus SparkCompileModelPackage(const SparkModelPackageCompileRequest *requ
         SparkSetError(error_buffer, error_buffer_bytes, "cannot clear previous model package stages '%s'", stages_directory);
         return status;
     }
-
     SparkModelDescriptionReset(&description);
     stage_images = 0;
     stage_reports = 0;
@@ -1734,13 +1590,11 @@ SparkStatus SparkCompileModelPackage(const SparkModelPackageCompileRequest *requ
         status = SPARK_STATUS_INTERNAL_ERROR;
         goto cleanup;
     }
-
     report->stage_count = description.stage_count;
     for (stage_index = 0u; stage_index < description.stage_count; ++stage_index) {
         SparkDriverCompileRequest stage_request;
         char stage_directory_name[32];
         char stage_output_directory[SPARK_DRIVER_COMPILER_PATH_BYTES];
-
         if (snprintf(stage_directory_name, sizeof(stage_directory_name), "stage_%03u", stage_index) >= (int)sizeof(stage_directory_name) ||
             SparkJoinPath(stages_directory, stage_directory_name, stage_output_directory, sizeof(stage_output_directory)) != SPARK_STATUS_OK) {
             status = SPARK_STATUS_CAPACITY_EXCEEDED;
@@ -1755,7 +1609,6 @@ SparkStatus SparkCompileModelPackage(const SparkModelPackageCompileRequest *requ
         stage_request.sparkpipe_include_directory = request->sparkpipe_include_directory;
         stage_request.extra_compiler_arguments = request->extra_compiler_arguments;
         stage_request.extra_compiler_argument_count = request->extra_compiler_argument_count;
-
         status = SparkBuildLoadedModelStage(&stage_request, &description, &description.stages[stage_index],
             false, &stage_images[stage_index], &stage_reports[stage_index], error_buffer, error_buffer_bytes);
         if (status != SPARK_STATUS_OK) {
@@ -1774,7 +1627,6 @@ SparkStatus SparkCompileModelPackage(const SparkModelPackageCompileRequest *requ
             goto cleanup;
         }
     }
-
     memcpy(report->model_description_sha256, description.source_sha256, sizeof(report->model_description_sha256));
     status = SparkWriteModelPackageManifest(report->package_manifest_path, request->model_description_path, &description,
         stage_images, stage_reports, report, error_buffer, error_buffer_bytes);
@@ -1786,7 +1638,6 @@ SparkStatus SparkCompileModelPackage(const SparkModelPackageCompileRequest *requ
         SparkSetError(error_buffer, error_buffer_bytes, "cannot hash model package manifest '%s'", report->package_manifest_path);
         goto cleanup;
     }
-
 cleanup:
     if (stage_images != 0) {
         for (stage_index = 0u; stage_index < description.stage_count; ++stage_index)
