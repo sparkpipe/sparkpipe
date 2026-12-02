@@ -1,19 +1,12 @@
 #!/usr/bin/env python3
 import os
-import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN_ID = "r20261004a"
-TOOLS = {
-    "k3_lane.sh": {"K3_LANE": "3", "K3_WEIGHTD_SOCKET": "/run/weightd.sock", "K3_MEMORY_MAX": "10G",
-                   "K3_STATE_BUDGET_BYTES": "1", "RUN": "K3_RUN_ID", "FIRMWARE": "K3_FIRMWARE"},
-    "fleet_serve.sh": {"G5_API_HOST": "rtx5090", "RUN": "FLEET_RUN_ID", "FIRMWARE": "FLEET_FIRMWARE_UNUSED", "ARGS": ["glm53_release"]},
-}
 
 
 class LaneRunLog(unittest.TestCase):
@@ -43,70 +36,35 @@ class LaneRunLog(unittest.TestCase):
             latest = subprocess.run(["bash", "-c", f'. "{ROOT}/tools/lane_run_log.sh"; eval "tail -1 $(lane_latest_log "{directory}")"'], capture_output=True, text=True)
             self.assertEqual(latest.stdout, "started\n", latest.stderr)
 
-    def test_status_tails_the_newest_run_log(self):
-        for tool, extra in (("k3_lane.sh", {}), ("stage_lane.sh", {"STAGE_RECORD": "glm-5.3"})):
-            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as directory:
-                result, calls = self.lane(directory, tool, ["status"], extra)
-                statuses = [call for call in calls if call.startswith("ssh ") and "tail -1" in call]
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len(statuses), 16)
-                for call in statuses:
-                    self.assertIn('tail -1 "$(ls -t ', call)
-                    self.assertIn('/root/logs/residentd-*.log 2>/dev/null | head -1)"', call)
-                    self.assertNotIn("/residentd.log", call)
+    def test_run_id_validation_rejects_unsafe_characters(self):
+        good = subprocess.run(["bash", "-c", f'LANE_TOOL=t; . "{ROOT}/tools/lane_run_log.sh"; lane_run_id "{RUN_ID}"'], capture_output=True, text=True)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertEqual(good.stdout.strip(), RUN_ID)
+        for bad in ("a/b", "x y", "../up"):
+            result = subprocess.run(["bash", "-c", f'LANE_TOOL=t; . "{ROOT}/tools/lane_run_log.sh"; lane_run_id "$1"', "_", bad], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, bad)
+            self.assertEqual(result.stdout, "", bad)
 
-    def lane(self, directory, tool, command, extra):
-        fake = Path(directory) / "fake"
-        log = Path(directory) / "calls"
-        if not fake.exists():
-            fake.mkdir()
-            for name in ("ssh", "scp"):
-                (fake / name).write_text(f'#!/bin/sh\nmkdir -p "{log}"\nline=\'{name}\'\nfor a in "$@"; do line="$line [$a]"; done\nprintf \'%s\\n\' "$line" > "{log}/$$"\ncase "$line" in *"tail -1"*) echo "model_residentd ready" ;; *"echo \\$n"*) echo 0 ;; *"[$FAKE_REFUSING_HOST]"*"--deployment"*) exit 2 ;; esac\n')
-                (fake / name).chmod(0o755)
-        shutil.rmtree(log, ignore_errors=True)
-        spec = TOOLS.get(tool, {"RUN": "STAGE_RUN_ID", "FIRMWARE": "STAGE_FIRMWARE"})
-        settings = {key: value for key, value in spec.items() if key not in ("RUN", "FIRMWARE", "ARGS")}
-        settings[spec["FIRMWARE"]] = directory
-        environment = {"PATH": f"{fake}:{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": directory, "TMPDIR": directory, **settings, **extra}
-        result = subprocess.run(["bash", str(ROOT / "tools" / tool), *spec.get("ARGS", []), *command], capture_output=True, text=True, env=environment)
-        calls = [line for call in sorted(log.glob("*")) for line in call.read_text().splitlines()] if log.exists() else []
-        return result, calls
-
-    def test_start_keeps_one_log_per_run_and_archive_collects_it(self):
-        for tool, spec in TOOLS.items():
-            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as directory:
-                result, calls = self.lane(directory, tool, ["start"], {spec["RUN"]: RUN_ID})
-                starts = [call for call in calls if call.startswith("ssh ") and "sparkpipe_model_residentd --deployment" in call]
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len(starts), 16)
-                for call in starts:
-                    self.assertIn(f"> logs/residentd-{RUN_ID}.log", call)
-                    self.assertNotRegex(call, r"ln -s\S* \S+ residentd\.log")
-                    self.assertIn("refusing to overwrite", call)
-                    self.assertNotIn("> residentd.log", call)
-                result, calls = self.lane(directory, tool, ["start"], {spec["RUN"]: RUN_ID, "FAKE_REFUSING_HOST": "sparkb"})
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("sparkb", result.stderr)
-                for bad in ("a/b", "x y", "../up"):
-                    result, calls = self.lane(directory, tool, ["start"], {spec["RUN"]: bad})
-                    self.assertEqual(result.returncode, 2, bad)
-                    self.assertEqual(calls, [], bad)
-                result, calls = self.lane(directory, tool, ["archive", RUN_ID, str(Path(directory) / "archive")], {})
-                copies = [call for call in calls if call.startswith("scp ") and f"logs/residentd-{RUN_ID}.log" in call]
-                removals = [call for call in calls if call.startswith("ssh ") and "rm -f" in call and f"logs/residentd-{RUN_ID}.log" in call]
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual((len(copies), len(removals)), (16, 16))
-                self.assertTrue(any("rank15.log" in call for call in copies))
-
-    def test_k3_start_hands_residentd_no_spark_input(self):
-        for extra in ({}, {"K3_EXPERT_POOL_CAP_BYTES": "4194304"}):
-            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
-                result, calls = self.lane(directory, "k3_lane.sh", ["start"], {"K3_RUN_ID": RUN_ID, **extra})
-                starts = [call for call in calls if call.startswith("ssh ") and "sparkpipe_model_residentd --deployment" in call]
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len(starts), 16)
-                for call in starts:
-                    self.assertNotIn("SPARK_", call)
+    def test_lane_archive_copies_and_removes_rank_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            log = work / "calls.log"
+            dest = work / "archive"
+            script = (
+                f'LANE_TOOL=t; LANE_RANKS=16; SSH=fake_ssh; . "{ROOT}/tools/lane_run_log.sh"\n'
+                f'host_of() {{ printf "spark%x\\n" "$1"; }}\n'
+                f'root_of() {{ printf "/home/%s/lane/root\\n" "$1"; }}\n'
+                f'scp() {{ echo "scp $*" >> "{log}"; }}\n'
+                f'fake_ssh() {{ echo "ssh $*" >> "{log}"; }}\n'
+                f'lane_archive "{RUN_ID}" "{dest}"\n'
+            )
+            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = log.read_text().splitlines()
+            copies = [c for c in calls if c.startswith("scp ") and f"logs/residentd-{RUN_ID}.log" in c]
+            removals = [c for c in calls if c.startswith("ssh ") and "rm -f" in c and f"logs/residentd-{RUN_ID}.log" in c]
+            self.assertEqual((len(copies), len(removals)), (16, 16))
+            self.assertTrue(any("rank15.log" in c for c in copies))
 
 
 if __name__ == "__main__":

@@ -13,11 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 WARM = ROOT / "tools" / "weightd_warm.c"
 MODULE_TAGS = {
     None: (ROOT / "modules" / "glm53_flash_tp16_resident_decode_stage" /
-           "include" / "sparkpipe" / "spark_glm53_flash_tp16_stage_model.h",
-           r'WeightdModel\(void\) \{ return "([^"]+)"'),
+           "source" / "spark_glm53_flash_tp16_stage_model.c",
+           r'"sparkpipe_glm53_flash",\s*"([^"]+)"'),
     "glm52": (ROOT / "modules" / "glm53_full_tp16_resident_decode_stage" /
               "source" / "spark_glm53_full_tp16_stage_model.c",
-              r'"GLM53-FULL-STATE",\s*"([^"]+)"'),
+              r'\.report_tag\s*=\s*"GLM53-FULL-STATE",\s*\.weightd_model\s*=\s*"([^"]+)"'),
     "dsv41_flash": (ROOT / "Makefile",
                     r'DSV41_FLASH_LINK,16u,[^,)]+,([a-z0-9_]+)\)'),
 }

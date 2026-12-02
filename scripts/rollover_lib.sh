@@ -69,3 +69,4 @@ restore_max() {
   sleep 30; activate qwen3.8-max && return 0
   echo "RESTORE FAILED: qwen3.8-max is not active"; return 1
 }
+release_row() { python3 -c 'import json,sys; d,i=sys.argv[1],sys.argv[2]; l=json.load(open(d+"/deployment/lanes.json"))["lanes"][i]; s={m["id"]:m for m in json.load(open(d+"/deployment/hub/model_swap.json"))["models"]}[i]; r=l["runtime_root"].format(host="HOST"); assert r.startswith("/home/HOST/") and r.endswith("/root"); a=l["adapter"]; print(r[11:-5],l.get("firmware_adapter",a),a,l["model"]+"-kv-api",s["health"].split(":")[2].split("/")[0],s["kv_label"])' "$1" "$2" 2>/dev/null; }

@@ -60,6 +60,13 @@ def run(times, pair_state="PORT_DOWN", pair_flags="NO-CARRIER,BROADCAST,MULTICAS
     return flaps
 
 
+def bash_version():
+    out = subprocess.run(["bash", "-c", "echo ${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"], capture_output=True, text=True)
+    parts = out.stdout.split()
+    return tuple(int(p) for p in parts[:2]) if out.returncode == 0 and len(parts) >= 2 and all(p.isdigit() for p in parts[:2]) else (0, 0)
+
+
+@unittest.skipUnless(bash_version() >= (4, 0), "tools/fleet_node_agent.sh requires bash >= 4")
 class FleetAgentDoctor(unittest.TestCase):
     def test_a_pair_partner_reboot_never_flaps_the_active_switch_port(self):
         flaps = run([1000, 1030, 1061, 1100, 1362])

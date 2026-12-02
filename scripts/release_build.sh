@@ -12,7 +12,7 @@ cd $REPO
 COPYFILE_DISABLE=1 git archive --format=tar $SHA > $S/src-$SHA.tar || exit 1
 rm -rf $S/tree-$SHA && mkdir -p $S/tree-$SHA && tar -C $S/tree-$SHA -xf $S/src-$SHA.tar || exit 1
 SO=$(cd $S/tree-$SHA && for id in $(python3 -c "import json; print(' '.join(sorted(json.load(open('deployment/lanes.json'))['lanes'])))"); do
-  set -- $(python3 tools/lane_config.py release-row "$id") && echo "build/$2" || echo "RELEASE-ROW-FAILED:$id"; done | sort -u | tr '\n' ' ')
+  r=$(release_row . "$id") && set -- $r && echo "build/$2" || echo "RELEASE-ROW-FAILED:$id"; done | sort -u | tr '\n' ' ')
 case "$SO" in ""|*RELEASE-ROW-FAILED*) echo "release_build: could not derive every adapter from deployment/lanes.json at $SHA: $SO" >&2; exit 1 ;; esac
 echo "release_build: adapters from deployment/lanes.json at $SHA: $SO"
 KERNELS=$(for adapter in $SO; do printf '%s.kernels ' "${adapter#build/}"; done)
