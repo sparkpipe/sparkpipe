@@ -625,7 +625,7 @@ PYTHON_TESTS := \
 PYTHON_TEST_BINARIES := build/test_tiktoken_compiled \
 	build/host_turn_bench \
 	build/test_child_guard_thread \
-	build/sparkpipe_weightd \
+	build/test_sparkpipe_weightd \
 	build/sparkpipe_mesh_status \
 	build/sparkpipe_draftd \
 	build/test_dsv41_flash_pack_contract

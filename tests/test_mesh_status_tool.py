@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "build" / "sparkpipe_mesh_status"
-DAEMON = ROOT / "build" / "sparkpipe_weightd"
+DAEMON = ROOT / "build" / "test_sparkpipe_weightd"
 MAGIC = 0x57444953
 HEADER = struct.Struct("<IIIIQ")
 
