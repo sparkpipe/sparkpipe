@@ -3269,8 +3269,15 @@ SparkStatus SparkStageKvBindingHoldSaves(SparkStageKvBinding *binding,uint32_t h
 	return(SPARK_STATUS_OK);
 }
 
-static void SparkStageKvBindingSaveOne(SparkStageKvBinding *binding,uint64_t *held)
-{
+static void SparkStageKvBindingDeadline(uint64_t timeout_ns,struct timespec *deadline);
+static void SparkStageKvBindingSaveWait(SparkStageKvBinding *binding,uint64_t *held) {
+	struct timespec wake;
+	SparkStageKvBindingAccount(binding,SPARK_STAGE_KV_LOCK_SITE_SAVE,*held);
+	SparkStageKvBindingDeadline(SPARK_STAGE_KV_SAVE_IDLE_WAKE_NS,&wake);
+	(void)pthread_cond_timedwait(&binding->save_ready,&binding->mutex,&wake);
+	*held = SparkMonotonicNs();
+}
+static void SparkStageKvBindingSaveOne(SparkStageKvBinding *binding,uint64_t *held) {
 	SparkKvPageCacheSaveWork work;
 	SparkStatus status,copy;
 	status = SparkKvPageCacheSaveTake(&binding->page_cache,&work);
@@ -3280,9 +3287,7 @@ static void SparkStageKvBindingSaveOne(SparkStageKvBinding *binding,uint64_t *he
 		(void)SparkStageKvBindingLock(binding,held);
 		status = SparkKvPageCacheSaveTake(&binding->page_cache,&work);
 		if ( status == SPARK_STATUS_BUSY ) {
-			SparkStageKvBindingAccount(binding,SPARK_STAGE_KV_LOCK_SITE_SAVE,*held);
-			(void)pthread_cond_wait(&binding->save_ready,&binding->mutex);
-			*held = SparkMonotonicNs();
+			if ( binding->save_stop == 0u ) SparkStageKvBindingSaveWait(binding,held);
 			return;
 		}
 	}
@@ -3298,21 +3303,15 @@ static void SparkStageKvBindingSaveOne(SparkStageKvBinding *binding,uint64_t *he
 	binding->save_running = 0u;
 }
 
-static void SparkStageKvBindingDeadline(uint64_t timeout_ns,struct timespec *deadline);
-
 static void *SparkStageKvBindingSaveMain(void *context)
 {
 	SparkStageKvBinding *binding = (SparkStageKvBinding *)context;
-	struct timespec wake;
 	uint64_t held;
 	(void)SparkStageKvBindingLock(binding,&held);
 	for (;;) {
 		while ( binding->save_stop == 0u && (binding->page_cache.snapshot == 0 || SparkKvPageCacheSavePending(&binding->page_cache) == 0u || binding->save_held != 0u) ) {
 			(void)pthread_cond_broadcast(&binding->save_idle);
-			SparkStageKvBindingAccount(binding,SPARK_STAGE_KV_LOCK_SITE_SAVE,held);
-			SparkStageKvBindingDeadline(SPARK_STAGE_KV_SAVE_IDLE_WAKE_NS,&wake);
-			(void)pthread_cond_timedwait(&binding->save_ready,&binding->mutex,&wake);
-			held = SparkMonotonicNs();
+			SparkStageKvBindingSaveWait(binding,&held);
 		}
 		if ( binding->save_stop != 0u ) break;
 		SparkStageKvBindingSaveOne(binding,&held);
