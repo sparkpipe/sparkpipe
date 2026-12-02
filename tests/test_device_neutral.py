@@ -88,8 +88,6 @@ PENDING = {
     "include/sparkpipe/spark_tp_device_collective.h": {"handle": 22},
     "ring/transport/rdma.c": {"handle": 1},
     "ring/transport/tp_device_collective.c": {"handle": 10},
-    "runtime/gemm_descriptor_cache.h": {"token": 5},
-    "runtime/tensor_map.h": {"header": 1, "token": 14},
 }
 PENDING_BUILD = (
     "build/sparkpipe_glm52_batchplane_model",

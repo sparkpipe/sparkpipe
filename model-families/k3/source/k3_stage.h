@@ -251,7 +251,7 @@ static void K3RunnerRowShard(SparkK3ModelState *state, K3LayerBuffers *b, SparkG
 		uint32_t sources = (layer / K3_ATTNRES_BLOCK_SIZE) + 2u;
 		const uint32_t set_partial = base == 0u && (layer % K3_ATTNRES_BLOCK_SIZE) == 0u ? 1u : 0u;
 		if ( sources > K3_ATTNRES_MAX_SOURCES ) sources = K3_ATTNRES_MAX_SOURCES;
-#if !defined(LM_HOST_CUDA_PRELUDE) && defined(LM_GPU_LAUNCH_ACTIVE)
+#if defined(LM_GPU_LAUNCH_ACTIVE)
 		if ( score_weight != 0 && LmIsAligned16(b->attnres_bank_bf16) && LmIsAligned16(b->attnres_partial_bf16) &&
 			LmIsAligned16(state->row_share_device) && LmIsAligned16(score_weight) )
 		{

@@ -19,13 +19,7 @@ static inline SparkGpuError LmTopkExactRowsLaunchC(const float *scores, uint32_t
 {
 	if ( rows == 0u || k == 0u )
 		return SPARK_GPU_SUCCESS;
-#if defined(LM_HOST_CUDA_PRELUDE)
-	(void)stream;
-	for ( uint32_t r = 0u; r < rows; ++r )
-		RouteHostTopkExactRow(scores + (uint64_t)r * n, n, k, out_indices + (uint64_t)r * k,
-			sequence_of_row, context_length, row_position, dense_limit, pool_stride, r);
-	return SPARK_GPU_SUCCESS;
-#elif defined(SPARKPIPE_SKL2_HOST_LAUNCH)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 	return RouteSkl2_d41_topk_exact_fast_256(rows, 1u, 1u, 0u, 1u, stream,
 		scores, (const float *)0, (uint32_t *)0, n, k, n, 1u, out_indices,
 		sequence_of_row, context_length, row_position, dense_limit, pool_stride);
@@ -42,7 +36,7 @@ static inline SparkGpuError LmTopkExactLaunchC(const float *scores, uint32_t row
 		return LmTopkExactRowsLaunchC(scores, rows, n, k, out_indices, stream, sequence_of_row, context_length, row_position, dense_limit, pool_stride);
 	if ( scratch_values == 0 || scratch_positions == 0 || (uint64_t)rows * level * 2u > scratch_entries )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 	if ( LmTopkExactCandidateEntries((uint32_t)level, k, chunk) == 0u )
 	{
 		const uint32_t chunks = (n + chunk - 1u) / chunk;

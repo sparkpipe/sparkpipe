@@ -15,19 +15,17 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CC = os.environ.get("CC", "cc")
-CXX = os.environ.get("CXX", "c++")
 FLAGS = ["-Wall", "-Wextra", "-Werror", "-Wmissing-field-initializers", "-I.", "-Iinclude", "-Isrc", "-Iinference/runner", "-Imodel-families/common/include"]
 MODULE_INCLUDES = ["-I" + str(path) for path in sorted(ROOT.glob("modules/*/include"))]
 
 
 def compile_source(path, extra, before=()):
-    compiler, standard = (CXX, "-std=c++20") if path.suffix == ".cpp" else (CC, "-std=c11")
-    return subprocess.run([compiler, standard, *before, *FLAGS, *MODULE_INCLUDES, *extra, "-c", str(path), "-o", os.devnull], cwd=ROOT,
+    return subprocess.run([CC, "-std=c11", *before, *FLAGS, *MODULE_INCLUDES, *extra, "-c", str(path), "-o", os.devnull], cwd=ROOT,
                           capture_output=True, text=True)
 
 
 def main():
-    sources = sorted(ROOT.glob("model-families/*/device/*.c")) + sorted(ROOT.glob("model-families/*/device/*.cpp"))
+    sources = sorted(ROOT.glob("model-families/*/device/*.c"))
     if not sources:
         print("FAIL test_device_stage_tables: no device stage sources found")
         return 1

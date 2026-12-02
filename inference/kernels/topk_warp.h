@@ -12,7 +12,7 @@ static inline SparkGpuError LmTopkRouteLaunchC(uint32_t rows, uint32_t k, uint32
 {
 	if ( fault == 0 || n < k || n > LM_TOPK_SMALL_LIMIT ) return SPARK_GPU_ERROR_INVALID_VALUE;
 	if ( rows == 0u ) return SPARK_GPU_SUCCESS;
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 	return RouteSkl2_route_topk_select_256(rows, 1u, 1u, 0u, 1u, stream,
 		scores, logits_bf16, selection_bias, n, k, 1u, 1u, score_transform, renormalise, mixture_scale, out_indices, out_values, fault);
 #else

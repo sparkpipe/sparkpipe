@@ -51,7 +51,6 @@ typedef struct LmGemmArguments
 }
 LmGemmArguments;
 
-#if !defined(LM_HOST_CUDA_PRELUDE)
 #include "build/skl2_linear_embedded.h"
 
 static inline uint32_t LmLinearSkl2DenseId(LmWeightFormat fmt)
@@ -83,4 +82,3 @@ static inline uint32_t LmLinearSkl2GemmId(LmWeightFormat fmt)
 	};
 	return ids[(uint32_t)fmt < 6u ? (uint32_t)fmt : 0u];
 }
-#endif

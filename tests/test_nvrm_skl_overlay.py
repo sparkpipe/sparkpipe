@@ -17,9 +17,6 @@ OVERLAY_SKL2_SUITES = (
     SKL2_KDIR / "head.skl2",
     SKL2_KDIR / "stage_mem.skl2",
 )
-HOSTED_BIN = ROOT / "build" / "test_nvrm_hosted_launch"
-NVRM_LIB = ROOT / "build" / "runtime_libs" / "libsparkpipe_device_nvrm.so"
-FORBIDDEN_LIBS = ("libcuda", "libcudart", "libnvidia")
 PROD_OVERLAY_KERNELS = (
     ("skinny_bf16_dense_l32_r1_n1_pdl", "_Z14LmSkinnyKernelI12LmBf16FormatLj32ELj1ELj1EEv17LmSkinnyArguments"),
     ("skinny_bf16_multi_l32_r1_n1_pdl", "_Z19LmSkinnyMultiKernelI12LmBf16FormatLj32ELj1ELj1EEv22LmSkinnyMultiArguments"),
@@ -223,64 +220,10 @@ PROD_OVERLAY_ABI_BYTES = {
     "_Z24QwenGdnScalarChunkKernelILj128ELj128ELj128ELj256EEvPhjPKjS2_S2_S2_PKtS4_S4_S4_PKfS6_PtjjjjS2_": (18, 128),
 }
 
-SKL_EXACT = """kernel[128, 32] _Z10HostedStepILj7EEvPjj(global u32* output, u32 base) {
-    reg u32 index = ctaid_x() * 128 + tid_x();
-    reg u32 val = base + index * 7;
-    stg32(ptr_add(output, index, 4), val);
-}
-"""
-
-SKL_SENTINEL = """kernel[128, 32] _Z10HostedStepILj7EEvPjj(global u32* output, u32 base) {
-    reg u32 index = ctaid_x() * 128 + tid_x();
-    reg u32 val = base + index * 7 + 1;
-    stg32(ptr_add(output, index, 4), val);
-}
-"""
-
-SKL_BAD_ABI = """kernel[128, 32] _Z10HostedStepILj7EEvPjj(global u32* output, u32 base, u32 extra) {
-    reg u32 index = ctaid_x() * 128 + tid_x();
-    reg u32 val = base + index * 7 + extra;
-    stg32(ptr_add(output, index, 4), val);
-}
-"""
-
-
 def ensure_skl2c():
     if not SKL2C.exists():
         subprocess.run(["make", "-s", "build/skl2c"], cwd=ROOT, check=True)
     return str(SKL2C)
-
-
-def compile_overlay(directory, stem, source):
-    skl_path = directory / f"{stem}.skl"
-    cubin_path = directory / f"{stem}.cubin"
-    manifest_path = directory / f"{stem}.manifest"
-    skl_path.write_text(source, encoding="utf-8")
-    res = subprocess.run(
-        [ensure_skl2c(), "--arch", "sm121", str(skl_path), "-o", str(cubin_path), "--manifest", str(manifest_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res.returncode == 0, f"skl2c failed for {stem}: {res.stderr}"
-    skl_path.unlink()
-
-
-def check_zero_nvidia_ldd(path):
-    res = subprocess.run(["ldd", str(path)], capture_output=True, text=True, check=False)
-    assert res.returncode == 0, f"ldd failed for {path}: {res.stderr}"
-    lower = res.stdout.lower()
-    for bad in FORBIDDEN_LIBS:
-        assert bad not in lower, f"forbidden library {bad} linked in {path}:\n{res.stdout}"
-
-
-def run_hosted(env_extra):
-    env = dict(os.environ)
-    env.pop("SPARKPIPE_KERNEL_PROVIDER", None)
-    env.pop("SPARKPIPE_SKL_CUBIN_DIR", None)
-    env.pop("SPARKPIPE_SKL_OVERLAY_STATS", None)
-    env.update(env_extra)
-    return subprocess.run([str(HOSTED_BIN)], env=env, capture_output=True, text=True, check=False)
 
 
 def verify_multi_kernel_overlay_bundle(directory):
@@ -315,86 +258,9 @@ def verify_multi_kernel_overlay_bundle(directory):
 
 
 def main():
-    if not pathlib.Path("/dev/nvidiactl").exists():
-        with tempfile.TemporaryDirectory(prefix="spark-skl-overlay-bundle-") as tmp:
-            verify_multi_kernel_overlay_bundle(pathlib.Path(tmp))
-        print(f"PASS skl-overlay production bundle verified {len(PROD_OVERLAY_KERNELS)} kernels with exact ABI and 0 spills")
-        print("SKIP live skl-overlay silicon test (no /dev/nvidiactl on this host)")
-        return 0
-    if not HOSTED_BIN.exists() or not NVRM_LIB.exists():
-        built = subprocess.run(["make", "-s", "build/test_nvrm_hosted_launch"], cwd=ROOT, capture_output=True, text=True, check=False)
-        assert built.returncode == 0, f"failed to build build/test_nvrm_hosted_launch:\n{built.stdout}\n{built.stderr}"
-    assert HOSTED_BIN.exists(), f"missing {HOSTED_BIN}; build build/test_nvrm_hosted_launch first"
-    assert NVRM_LIB.exists(), f"missing {NVRM_LIB}; build nvrm-device first"
-    check_zero_nvidia_ldd(HOSTED_BIN)
-    check_zero_nvidia_ldd(NVRM_LIB)
-
-    with tempfile.TemporaryDirectory(prefix="spark-skl-overlay-") as tmp:
-        root = pathlib.Path(tmp)
-        exact_dir = root / "exact"
-        sentinel_dir = root / "sentinel"
-        bad_abi_dir = root / "bad_abi"
-        exact_dir.mkdir()
-        sentinel_dir.mkdir()
-        bad_abi_dir.mkdir()
-        compile_overlay(exact_dir, "hosted_step", SKL_EXACT)
-        compile_overlay(sentinel_dir, "hosted_step", SKL_SENTINEL)
-        compile_overlay(bad_abi_dir, "hosted_step", SKL_BAD_ABI)
-        verify_multi_kernel_overlay_bundle(exact_dir)
-
-        res_exact = run_hosted({
-            "SPARKPIPE_KERNEL_PROVIDER": "skl-overlay",
-            "SPARKPIPE_SKL_CUBIN_DIR": str(exact_dir),
-            "LD_DEBUG": "files",
-        })
-        assert res_exact.returncode == 0 and "PASS LM_LAUNCH" in res_exact.stdout, (
-            f"exact skl-overlay run failed:\nstdout={res_exact.stdout}\nstderr={res_exact.stderr}"
-        )
-        assert "skl-overlay stats:" not in res_exact.stderr, f"stats printed while unset:\n{res_exact.stderr}"
-        lower_dbg = res_exact.stderr.lower()
-        for bad in FORBIDDEN_LIBS:
-            assert bad not in lower_dbg, f"forbidden library {bad} mapped at runtime:\n{res_exact.stderr}"
-
-        res_stats = run_hosted({
-            "SPARKPIPE_KERNEL_PROVIDER": "skl-overlay",
-            "SPARKPIPE_SKL_CUBIN_DIR": str(exact_dir),
-            "SPARKPIPE_SKL_OVERLAY_STATS": "1",
-        })
-        assert res_stats.returncode == 0 and "PASS LM_LAUNCH" in res_stats.stdout, (
-            f"stats skl-overlay run failed:\nstdout={res_stats.stdout}\nstderr={res_stats.stderr}"
-        )
-        assert "nvrm: skl-overlay: bound _Z10HostedStepILj7EEvPjj ->" in res_stats.stderr, (
-            f"missing overlay bind line:\n{res_stats.stderr}"
-        )
-        assert "nvrm: skl-overlay stats: kernel=_Z10HostedStepILj7EEvPjj direct=3 program=0 total=3" in res_stats.stderr, (
-            f"missing overlay stats launch count:\n{res_stats.stderr}"
-        )
-
-        res_sentinel = run_hosted({
-            "SPARKPIPE_KERNEL_PROVIDER": "skl-overlay",
-            "SPARKPIPE_SKL_CUBIN_DIR": str(sentinel_dir),
-        })
-        assert res_sentinel.returncode != 0 and "FAIL the template kernel ran on the queue it was given" in res_sentinel.stdout, (
-            f"sentinel skl-overlay did not replace the kernel:\nstdout={res_sentinel.stdout}\nstderr={res_sentinel.stderr}"
-        )
-
-        res_bad_abi = run_hosted({
-            "SPARKPIPE_KERNEL_PROVIDER": "skl-overlay",
-            "SPARKPIPE_SKL_CUBIN_DIR": str(bad_abi_dir),
-        })
-        assert res_bad_abi.returncode != 0 and "ABI mismatch" in (res_bad_abi.stdout + res_bad_abi.stderr), (
-            f"bad ABI overlay did not fail closed:\nstdout={res_bad_abi.stdout}\nstderr={res_bad_abi.stderr}"
-        )
-
-        res_default = run_hosted({
-            "SPARKPIPE_KERNEL_PROVIDER": "default",
-            "SPARKPIPE_SKL_CUBIN_DIR": str(sentinel_dir),
-        })
-        assert res_default.returncode == 0 and "PASS LM_LAUNCH" in res_default.stdout, (
-            f"default provider did not bypass sentinel overlay:\nstdout={res_default.stdout}\nstderr={res_default.stderr}"
-        )
-
-    print("PASS skl-overlay transparently replaces nvcc kernels at runtime with 0 bit diffs, fail-closed ABI checks, and 0 libcuda/libcudart/libnvidia")
+    with tempfile.TemporaryDirectory(prefix="spark-skl-overlay-bundle-") as tmp:
+        verify_multi_kernel_overlay_bundle(pathlib.Path(tmp))
+    print(f"PASS skl-overlay production bundle verified {len(PROD_OVERLAY_KERNELS)} kernels with exact ABI and 0 spills")
     return 0
 
 

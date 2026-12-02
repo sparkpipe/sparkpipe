@@ -65,7 +65,7 @@ static inline LmKvAnyView LmKvShardGatherAllToAnyView(LmKvShardGatherAllView v)
 	return out;
 }
 
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) || defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #include "inference/kernels/attn_shared_skl2.h"
 
 static inline SparkGpuError LmKvShardStoreLaunchC(LmKvShardView view, const uint16_t *rows_bf16, const uint32_t *sequence_of_row,

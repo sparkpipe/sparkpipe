@@ -7,7 +7,7 @@
 
 #define LM_ROUTE_SMALL_MAX 64u
 
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) && !defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 static inline int32_t LmRouteBuildC(uint32_t experts, const uint32_t *route_expert, uint32_t rows, uint32_t packed_rows,
 	uint32_t top_k, uint32_t *group_row_offset, uint32_t *route_packed_row, uint32_t *route_source_token,
 	uint32_t output_dimension_up, uint32_t output_dimension_down, uint32_t tile_n_up, uint32_t tile_n_down,

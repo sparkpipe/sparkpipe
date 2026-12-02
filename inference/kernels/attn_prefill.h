@@ -36,7 +36,7 @@ static inline uint64_t LmPrefillSparseUnionEntriesC(uint32_t queries, uint32_t t
 	return heads == 0u || heads > queries ? 0u : (uint64_t)table_blocks * (queries / heads) * selected_count;
 }
 
-#if defined(SPARKPIPE_SKL2_HOST_LAUNCH) || defined(LM_HOST_CUDA_PRELUDE)
+#if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
 #include "inference/kernels/attn_shared_skl2.h"
 #include "inference/kernels/kv_shard.h"
 

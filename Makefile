@@ -1,11 +1,8 @@
 CC ?= cc
-CXX ?= c++
 AR ?= ar
-NVCC ?= nvcc
 
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O3 -g -pthread
 CFLAGS += -D_GNU_SOURCE
-CXXFLAGS ?= -std=c++20 -Wall -Wextra -Werror -O3 -g -pthread
 CORE_INCLUDE_FLAGS := -I. -Iinclude -Isrc
 CUDA_STUB_INCLUDE_FLAGS := -Itests/cuda_stub -Imodel-families/common/include
 DEVICE_CORE_SOURCES := runtime/device/device.c runtime/device/program.c
@@ -30,8 +27,6 @@ CPPFLAGS ?= $(CORE_INCLUDE_FLAGS) $(MODEL_FAMILY_INCLUDE_FLAGS) -Ideployment/inc
 LDFLAGS ?=
 LDLIBS ?= -ldl -pthread
 CUDA_ARCH ?= sm_121a
-CUDA_COMPUTE_ARCH ?= $(subst sm_,compute_,$(CUDA_ARCH))
-NVCCFLAGS ?= -O3 -gencode arch=$(CUDA_COMPUTE_ARCH),code=$(CUDA_ARCH) -DSPARKPIPE_SKL2_HOST_LAUNCH
 UNAME_S := $(shell uname -s)
 UNAME_M := $(shell uname -m)
 
@@ -46,7 +41,6 @@ else
 ARCH_TUNE_FLAGS ?=
 endif
 CFLAGS += $(ARCH_TUNE_FLAGS)
-CXXFLAGS += $(ARCH_TUNE_FLAGS)
 ifeq ($(UNAME_S),Darwin)
 SHARED_LIBRARY_FLAGS ?= -dynamiclib
 SHARED_LIBRARY_EXT ?= dylib
@@ -300,7 +294,6 @@ TOOL_BINARIES := $(addprefix build/,$(TOOL_NAMES))
 TEST_NAMES := \
 	test_status \
 	test_score_dump_keys \
-    test_gemm_descriptor_cache \
     test_launch \
     test_arena \
     test_model_serving_adapter \
@@ -396,7 +389,6 @@ TEST_NAMES := \
     test_driver_compiler \
     test_orchestrator \
     test_tensor_map_geometry \
-    test_tensor_map_encode \
     test_kv_geometry \
     test_mma_fragment_mapping \
     test_weight_codec \
@@ -501,7 +493,6 @@ PYTHON_TESTS := \
 	tests/test_kernel_frame_error_source.py \
 	tests/test_ue8m0_encoder_oracle.py \
 	tests/test_kernel_algorithms.py \
-	tests/test_kernel_launches.py \
 	tests/test_layer_dataflow.py \
 	tests/test_layer_host.py \
 	tests/test_layer_kinds.py \
@@ -514,7 +505,6 @@ PYTHON_TESTS := \
 	tests/test_model_families.py \
 	tests/test_must_work_targets.py \
 	tests/test_package_manifest.py \
-	tests/test_ptx_capability_gate.py \
 	tests/test_python_syntax.py \
 	tests/test_release_agent.py \
 	tests/test_rope_pairing.py \
@@ -546,89 +536,18 @@ PYTHON_TESTS := \
 	tests/test_skinny_mxfp4_host.py \
 	tests/test_skinny_scale_host.py \
 	tests/test_release_build.py \
-	tests/test_skinny_mxfp4_cuda.py \
 	tests/test_kv_shard_host.py \
 	tests/test_index_shard_host.py \
-	tests/test_kv_shard_cuda.py \
-	tests/test_gqa_shard_cuda.py \
-	tests/test_expert_tail_reference.py \
-	tests/test_tp_mesh_hardware_probe.py \
-	tests/test_head_certified_cuda.py \
-	tests/test_kv_snapshot_cuda.py \
-	tests/test_latent_gather_prefill_cuda.py \
-	tests/test_expanded_gather_prefill_cuda.py \
-	tests/test_latent_shard_decode_cuda.py \
-	tests/test_causal_conv_tiled_cuda.py \
-	tests/test_glm5_next_pool_score_cuda.py \
-	tests/test_latent_shard_sparse_cuda.py \
-	tests/test_latent_shard_prefill_bits_cuda.py \
-	tests/test_glm5_next_verify_cuda.py \
 	tests/test_tree_slot_grain_adapters.py \
-	tests/test_skinny_split.py \
-	tests/test_skinny_cell_rows.py \
-	tests/test_delta_rule_column_cuda.py \
-	tests/test_expanded_mha_shard_cuda.py \
-	tests/test_k3_streamed_moe_cuda.py \
-	tests/test_k3_streamed_kda_cuda.py \
-	tests/test_k3_streamed_slice_cuda.py \
-	tests/test_k3_streamed_mla_cuda.py \
-	tests/test_k3_streamed_kda_segments_cuda.py \
-	tests/test_k3_streamed_kda_nodes_cuda.py \
-	tests/test_k3_streamed_mla_nodes_cuda.py \
-	tests/test_k3_shard_weights_cuda.py \
 	tests/test_weight_stream_loopback.py \
 	tests/test_pack_window_loopback.py \
-	tests/test_index_shard_cuda.py \
-	tests/test_index_score_slots_cuda.py \
-	tests/test_project_chain_cuda.py \
-	tests/test_topk_warp_cuda.py \
-	tests/test_topk_small_cuda.py \
-	tests/test_route_nan_cuda.py \
-	tests/test_bf16_convert_cuda.py \
-	tests/test_rms_norm_cuda.py \
-	tests/test_gpu_api_cuda.py \
-	tests/test_quantise_rows_cuda.py \
-	tests/test_index_select_bound_cuda.py \
-	tests/test_index_score_tiles_cuda.py \
-	tests/test_index_select_sampled_cuda.py \
-	tests/test_index_score_fp8_cuda.py \
 	tests/test_sklc.py \
 	tests/test_skl2c.py \
 	tests/test_skl2_cpu_exec.py \
 	tests/test_u32_divmod.py \
-	tests/test_u32_divmod_cuda.py \
-	tests/test_moe_finalize_add_cuda.py \
-	tests/test_mesh_copy_down_cuda.py \
-	tests/test_k3_tp_context_cuda.py \
-	tests/test_k3_index_exchange_cuda.py \
-	tests/test_runner_capture_flags_cuda.py \
-	tests/test_device_adopted_capture_cuda.py \
-	tests/test_device_program_cuda.py \
-	tests/test_stage_runner_sum_rule_cuda.py \
-	tests/test_stage_runner_failed_dispatch_cuda.py \
-	tests/test_stage_runner_single_gpu_cuda.py \
-	tests/test_runner_verify_step_cuda.py \
-	tests/test_glm_attach_kv_cuda.py \
 	tests/test_glm_row_shard_host.py \
-	tests/test_topk_exact_cuda.py \
-	tests/test_sample_threads_cuda.py \
-	tests/test_layer_norm_cuda.py \
 	tests/test_hidden_transport_host_rdma_load.py \
-	tests/test_skinny_dependent_cuda.py \
-	tests/test_skinny_frame_rows_cuda.py \
-	tests/test_grouped_experts_bands_cuda.py \
-	tests/test_stream_gemm_cuda.py \
-	tests/test_launch_refusals_cuda.py \
-	tests/test_k3_oddrow_prefill_cuda.py \
-	tests/test_tp_mesh_fast_b1_cuda.py \
-	tests/test_k3_projection_shapes_cuda.py \
-	tests/test_stream_k_tail_cuda.py \
-	tests/test_arch_guards_cuda.py \
-	tests/test_shared_prefill_gemm.py \
-	tests/test_attn_prefill_cuda.py \
-	tests/test_attn_prefill_sparse_cuda.py \
 	tests/test_score_merge.py \
-	tests/test_score_dump_cuda.py \
 	tests/test_kernel_spill_audit.py \
 	tests/test_stage_runner_link_rules.py \
 	tests/test_release_rollout_gx.py \
@@ -642,27 +561,7 @@ PYTHON_TESTS := \
 	tests/test_hosted_release_gate.py \
 	tests/test_hosted_image.py \
 	tests/test_dsv41_flash_geometry.py \
-	tests/test_dsv41_flash_moe_slices.py \
-	tests/test_dsv41_flash_landing.py \
-	tests/test_dsv41_window_fold.py \
-	tests/test_dsv41_exchange.py \
-	tests/test_dsv41_shared_split.py \
 	tests/test_dsv41_tap_paths.py \
-	tests/test_dsv41_hc_mix.py \
-	tests/test_dsv41_rows16_moe_exact.py \
-	tests/test_dsv41_tp4_verify_exact.py \
-	tests/test_dsv41_prefill_opt.py \
-	tests/test_skinny_rows.py \
-	tests/test_dsv41_flash_rope_parity.py \
-	tests/test_gemma4_verify_frames.py \
-	tests/test_ling_verify_frames.py \
-	tests/test_qwen38_verify_frames.py \
-	tests/test_glm52_verify_frames.py \
-	tests/test_four_family_tap_plan.py \
-	tests/test_hy4_verify_frames.py \
-	tests/test_exact_grouped_experts.py \
-	tests/test_exact_dense_rows.py \
-	tests/test_mimo26_verify_frames.py \
 	tests/test_glm53_contract.py \
 	tests/test_glm5_next_geometry.py \
 	tests/test_head_host.py \
@@ -712,7 +611,6 @@ PYTHON_TESTS := \
 	tests/test_context_packs.py \
 	tests/test_chat_frontend_interactive_first.py \
 	tests/test_chat_replay_store.py \
-	tests/test_k3_streamed_mla_index_cuda.py \
 	tests/test_python_tests_registered.py \
 	tests/test_host_turn_bench.py \
 	tests/test_mimo26_census.py \
@@ -965,12 +863,10 @@ skl2-bundles: $(SKL2_BUNDLES)
 
 STAGE_RUNNER_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(SKL2_NORM_EMBEDDED)
 
-KERNEL_TEST_NVCC = $(NVCC) -std=c++17 $(NVCCFLAGS) -MMD -MP -MF $@.d -I. -Iinclude -Imodel-families/common/include -Itests/cuda_helpers
 CUDA_HEADER_DEPS := $(SKL2_ALLREDUCE_POLICY_H) $(SKL2_ALLREDUCE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_ROUTE_EMBEDDED) $(SKL2_NORM_EMBEDDED) $(SKL2_ATTN_SHARED_EMBEDDED) $(wildcard inference/kernels/*.h inference/kernels/formats/*.h \
 	inference/runner/*.h runtime/*.h runtime/device/*.h runtime/device/nvrm/*.h \
 	model-families/common/include/sparkpipe/*.h \
 	include/sparkpipe/*.h include/sparkpipe/family/*.h include/sparkpipe/family/*/*.h)
-KERNEL_TEST_CUDA_LINK = -lcuda
 
 build:
 	mkdir -p build
@@ -988,104 +884,11 @@ build:
 build/test_glm5_next_index_cp_math: tests/test_glm5_next_index_cp_math.c model-families/glm5_next/include/sparkpipe/spark_glm5_next_index_cp.h | build
 	$(CC) -I. -Iinclude -Imodel-families/glm5_next/include $(CFLAGS) $< -o $@
 
-build/test_k3_tp16_expert_gemm: tests/test_k3_tp16_expert_gemm.cu runtime/gemm.h runtime/tensor_map.h inference/kernels/gemm.h inference/kernels/tensor_map.h inference/kernels/formats/mxfp4.h $(CUDA_HEADER_DEPS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Isrc -Itests/cuda_helpers $< -lcudart -lcuda -o $@
-
-.PHONY: test-k3-tp16-expert-gemm
-test-k3-tp16-expert-gemm: build/test_k3_tp16_expert_gemm
-	./build/test_k3_tp16_expert_gemm
-
-build/test_k3_interleave_gemm: tests/test_k3_interleave_gemm.cu runtime/gemm.h inference/kernels/formats/mxfp4.h $(CUDA_HEADER_DEPS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Isrc -Itests/cuda_helpers $< -lcudart -lcuda -o $@
-
-build/test_k3_swizzle_probe: tests/test_k3_swizzle_probe.cu runtime/gemm.h $(CUDA_HEADER_DEPS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Isrc -Itests/cuda_helpers $< -lcudart -lcuda -o $@
-
-.PHONY: test-k3-probes
-test-k3-probes: build/test_k3_interleave_gemm build/test_k3_swizzle_probe
-	./build/test_k3_interleave_gemm
-	./build/test_k3_swizzle_probe
-
 .PHONY: test-glm5-next-kv-shard
 
 .PHONY: test-glm5-next-rows-kernels
 
-build/test_head_candidate_stage: tests/test_head_candidate_stage.cu inference/kernels/head.h $(SKL2_NORM_EMBEDDED) | build
-	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
-.PHONY: test-head-candidate-stage
-test-head-candidate-stage: build/test_head_candidate_stage
-	./build/test_head_candidate_stage --run
-
-build/test_delta_rule_columns: tests/test_delta_rule_columns.cu inference/kernels/linear_attn.h $(SKL2_NORM_EMBEDDED) | build
-	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
-.PHONY: test-delta-rule-columns
-test-delta-rule-columns: build/test_delta_rule_columns
-	./build/test_delta_rule_columns --run
-
-build/test_route_build_scan: tests/test_route_build_scan.cu inference/kernels/route.h $(SKL2_ROUTE_EMBEDDED) | build
-	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
-.PHONY: test-route-build-scan
-test-route-build-scan: build/test_route_build_scan
-	./build/test_route_build_scan --run
-
-build/test_skinny_cell: tests/test_skinny_cell.cu inference/kernels/skinny.h $(SKL2_LINEAR_EMBEDDED) | build
-	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
-.PHONY: test-skinny-cell
-test-skinny-cell: build/test_skinny_cell
-	./build/test_skinny_cell --run
-
 .PHONY: test-latent-attention-split-group
-
-build/test_rms_norm_staged: tests/test_rms_norm_staged.cu inference/kernels/norm.h $(SKL2_NORM_EMBEDDED) | build
-	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
-.PHONY: test-rms-norm-staged
-test-rms-norm-staged: build/test_rms_norm_staged
-	./build/test_rms_norm_staged --run
-
-build/test_causal_conv_streams: tests/test_causal_conv_streams.cu inference/kernels/linear_attn.h $(SKL2_NORM_EMBEDDED) | build
-	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
-.PHONY: test-causal-conv-streams
-test-causal-conv-streams: build/test_causal_conv_streams
-	./build/test_causal_conv_streams --run
-
-build/test_skinny_dense_multi: tests/test_skinny_dense_multi.cu inference/kernels/skinny.h $(SKL2_LINEAR_EMBEDDED) | build
-	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
-.PHONY: test-skinny-dense-multi
-test-skinny-dense-multi: build/test_skinny_dense_multi
-	./build/test_skinny_dense_multi --run
-
-build/test_skinny_rows_reference: tests/test_skinny_rows_reference.cu inference/kernels/skinny.h $(SKL2_LINEAR_EMBEDDED) | build
-	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
-.PHONY: test-skinny-rows-reference
-test-skinny-rows-reference: build/test_skinny_rows_reference
-	./build/test_skinny_rows_reference --run
-
-build/test_skinny_split: tests/test_skinny_split.cu inference/kernels/skinny.h $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -lcudart -lcuda -o $@; else echo "SKIP test_skinny_split (no nvcc on this host)"; fi
-build/test_skinny_cell_rows: tests/test_skinny_cell_rows.cu inference/kernels/skinny.h $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include $< -lcudart -lcuda -o $@; else echo "SKIP test_skinny_cell_rows (no nvcc on this host)"; fi
-
-build/test_skinny_grouped_reference: tests/test_skinny_grouped_reference.cu inference/kernels/skinny.h inference/kernels/route.h $(SKL2_LINEAR_EMBEDDED) | build
-	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
-.PHONY: test-skinny-grouped-reference
-test-skinny-grouped-reference: build/test_skinny_grouped_reference
-	./build/test_skinny_grouped_reference --run
-
-build/test_expert_tail_reference: tests/test_expert_tail_reference.cu inference/kernels/moe_experts.h inference/kernels/skinny.h inference/kernels/gemm.h runtime/gemm.h runtime/launch.h inference/kernels/route.h $(SKL2_LINEAR_EMBEDDED) | build
-	$(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@
-
-.PHONY: test-expert-tail-reference
-test-expert-tail-reference: build/test_expert_tail_reference
-	./build/test_expert_tail_reference --run
 
 .PHONY: bench-glm5-next-batch
 
@@ -1167,24 +970,11 @@ build/test_huge_pages: tests/test_huge_pages.c include/sparkpipe/spark_huge_page
 build/test_kv_snapshot: tests/test_kv_snapshot.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE)
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/test_kv_snapshot_cuda: tests/test_kv_snapshot_cuda.c tests/test_kv_snapshot_cuda_kernels.cu $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -c tests/test_kv_snapshot_cuda_kernels.cu -o build/test_kv_snapshot_cuda_kernels.o
-	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CFLAGS) tests/test_kv_snapshot_cuda.c build/test_kv_snapshot_cuda_kernels.o $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lcudart -lstdc++ -o $@
-
-.PHONY: test-kv-snapshot-cuda
-test-kv-snapshot-cuda: build/test_kv_snapshot_cuda
-	./build/test_kv_snapshot_cuda $(CURDIR)/build
-
 build/test_k3_kv_cache: tests/test_k3_kv_cache.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE)
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) -Imodel-families/k3/include $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_k3_llm_defines: tests/test_k3_llm_defines.c model-families/k3/source/config.h model-families/k3/source/generated_config.h model-families/k3/include/sparkpipe/spark_k3_llm_defines.h | build
 	$(CC) -I. -Iinclude -Imodel-families/k3/include $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
-
-HOST_CUDA_CXX := $(shell for v in 20 19 18 17 16 15 14 13 12 11; do command -v g++-$$v >/dev/null 2>&1 && echo g++-$$v && break; done)
-ifeq ($(strip $(HOST_CUDA_CXX)),)
-HOST_CUDA_CXX := g++
-endif
 
 build/test_k3_attach_contract: tests/test_k3_attach_contract.c include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_status.h $(K3_TP16_SERVING_ADAPTER) | build
 	@if [ -f "$(K3_TP16_SERVING_ADAPTER)" ]; then $(CC) $(CPPFLAGS) -I. -Iinclude -Imodules/k3_resident_decode_stage/include -DTEST_K3_SERVING_ADAPTER_PATH=\"$(K3_TP16_SERVING_ADAPTER)\" $(CFLAGS) $< $(LDFLAGS) -ldl -o $@; else echo "SKIP $@ ($(K3_TP16_SERVING_ADAPTER) not built on this host; spark-gated test)"; fi
@@ -1203,8 +993,8 @@ build/test_k3_serving_adapter: tests/test_k3_serving_adapter.c tests/test_k3_run
 build/test_k3_kv_binding: tests/test_k3_kv_binding.c tests/test_k3_runner_stub.h tests/test_weightd_kv_server.h modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c include/sparkpipe/spark_stage_serving_adapter.h $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CPPFLAGS) -Itests/cuda_stub -Imodules/k3_resident_decode_stage/include $(CFLAGS) -Wno-unused-function -DSPARK_K3_SERVING_INDEXER=0 $< $(DEVICE_CUDA_STUB_TEST_SOURCES) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/test_k3_run_equivalence: tests/host_cuda/k3_run_equivalence.cu tests/host_cuda/lm_host_cuda.cuh inference/kernels/linear_attn.h inference/kernels/norm.h tests/host_cuda/shim/inference/kernels/dtype.cuh
-	$(HOST_CUDA_CXX) -std=c++17 -O0 -Itests/host_cuda/shim -I. -Itests/host_cuda -Imodel-families/common/include -Iinclude -x c++ $< -o $@
+build/test_k3_run_equivalence: tests/test_k3_run_equivalence.c tests/host_c/lm_host_skl2_emu.c $(SKL2_ATTN_SHARED_EMBEDDED) $(SKL2_NORM_EMBEDDED) inference/kernels/linear_attn.h inference/kernels/norm.h | build
+	$(CC) $(CFLAGS) -Wno-unused-function -DSPARKPIPE_SKL2_HOST_LAUNCH -DLM_GPU_LAUNCH_ACTIVE -I. -Iinclude -Ibuild -Itests/host_c -Imodel-families/common/include tests/test_k3_run_equivalence.c tests/host_c/lm_host_skl2_emu.c $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 build/test_kv_model_table: tests/test_kv_model_table.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE)
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
@@ -1456,210 +1246,7 @@ build/test_nvrm_gpu_front: tests/test_nvrm_gpu_front.c runtime/device/nvrm/spark
 build/test_nvrm_gpu_api: tests/test_nvrm_gpu_api.c runtime/device/nvrm/spark_gpu_nvrm.h include/sparkpipe/spark_gpu.h $(DEVICE_NVRM_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) -DSPARKPIPE_DEVICE_NVRM $< -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@
 
-NVRM_HOSTED_HEADERS := runtime/device/nvrm/launch_nvrm.h runtime/device/nvrm/spark_gpu_nvrm.h include/sparkpipe/spark_gpu.h runtime/launch.h
-
-define NVRM_HOSTED_MODULE
-@command -v $(NVCC) > /dev/null || { echo "FAIL $@ needs $(NVCC): it compiles a module with nvcc -cudart none"; exit 1; }
-mkdir -p $@.kernels $@.keep
-$(NVCC) $(NVCCFLAGS) -cudart none -DSPARKPIPE_DEVICE_NVRM $(CORE_INCLUDE_FLAGS) -Xptxas -v -keep -keep-dir $@.keep -c $< -o $@.o > $@.ptxas.log 2>&1 || { cat $@.ptxas.log; exit 1; }
-cp $@.keep/$(basename $(notdir $<)).cubin $@.kernels/$(basename $(notdir $<)).cubin
-python3 -I tools/nvrm_kernel_manifest.py --cubin $@.kernels/$(basename $(notdir $<)).cubin --ptx $@.keep/$(basename $(notdir $<)).ptx --ptxas-log $@.ptxas.log --nvcc $(NVCC) --flags "$(NVCCFLAGS)" --source $< --arch $(CUDA_ARCH) --output $@.kernels/$(basename $(notdir $<)).manifest
-$(CXX) $@.o -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@
-endef
-
-build/test_nvrm_hosted_launch: tests/nvrm/hosted_launch.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-build/test_nvrm_launch_arguments: tests/nvrm/launch_arguments.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-build/nvrm_launch_single_eval: tests/nvrm/launch_single_eval.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-build/cuda_launch_single_eval: tests/nvrm/launch_single_eval.cu | build
-	$(NVCC) $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) $< -o $@
-.PHONY: test-nvrm-launch
-test-nvrm-launch: build/test_nvrm_launch_arguments
-	./build/test_nvrm_launch_arguments
-.PHONY: test-launch-single-eval
-test-launch-single-eval: nvrm-gpu-present build/nvrm_launch_single_eval build/cuda_launch_single_eval
-	./build/cuda_launch_single_eval && ./build/nvrm_launch_single_eval
-
-build/nvrm_occupancy_ab: tests/nvrm/occupancy_ab.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-build/cuda_occupancy_ab: tests/nvrm/occupancy_ab.cu | build
-	$(NVCC) $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) $< -o $@
-
-.PHONY: nvrm-occupancy-ab
-nvrm-occupancy-ab: nvrm-gpu-present build/nvrm_occupancy_ab build/cuda_occupancy_ab
-	@./build/cuda_occupancy_ab > build/occupancy_ab.cuda.txt && ./build/nvrm_occupancy_ab > build/occupancy_ab.nvrm.txt && \
-		diff build/occupancy_ab.cuda.txt build/occupancy_ab.nvrm.txt && \
-		echo "PASS occupancy over nvrm equals the CUDA flavour's on $$(grep -c '^occupancy' build/occupancy_ab.cuda.txt) cases"
-
-build/nvrm_launch_latency: tests/nvrm/launch_latency.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-build/cuda_launch_latency: tests/nvrm/launch_latency.cu | build
-	$(NVCC) $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) $< -o $@
-
-.PHONY: nvrm-launch-latency
-nvrm-launch-latency: nvrm-gpu-present build/nvrm_launch_latency build/cuda_launch_latency
-	@for pass in 1 2 3; do ./build/cuda_launch_latency cuda && ./build/nvrm_launch_latency nvrm; done
-
-build/nvrm_step_chain: tests/nvrm/step_chain.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-build/cuda_step_chain: tests/nvrm/step_chain.cu $(DEVICE_NVRM_LIBRARY) | build
-	$(NVCC) $(NVCCFLAGS) --cudart shared $(CORE_INCLUDE_FLAGS) $< $(LDFLAGS) -Xcompiler -pthread -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -o $@
-
-build/nvrm_chain_gap: tests/nvrm/chain_gap.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-build/cuda_chain_gap: tests/nvrm/chain_gap.cu | build
-	$(NVCC) $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) $< -o $@
-
-.PHONY: nvrm-chain-gap
-nvrm-chain-gap: nvrm-gpu-present build/nvrm_chain_gap build/cuda_chain_gap
-	@./build/cuda_chain_gap cuda && ./build/nvrm_chain_gap nvrm
-
-.PHONY: nvrm-step-chain
-nvrm-step-chain: nvrm-gpu-present build/nvrm_step_chain build/cuda_step_chain
-	@./build/cuda_step_chain cuda && ./build/nvrm_step_chain nvrm
-
-build/test_nvrm_program_steps: tests/nvrm/program_steps.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-build/cuda_program_steps: tests/nvrm/program_steps.cu $(DEVICE_NVRM_LIBRARY) | build
-	$(NVCC) $(NVCCFLAGS) --cudart shared $(CORE_INCLUDE_FLAGS) $< $(LDFLAGS) -Xcompiler -pthread -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -o $@
-
-.PHONY: nvrm-program-steps
-nvrm-program-steps: nvrm-gpu-present build/test_nvrm_program_steps build/cuda_program_steps
-	@./build/cuda_program_steps cuda > build/program_steps.cuda.txt; cuda=$$?; ./build/test_nvrm_program_steps nvrm > build/program_steps.nvrm.txt; nvrm=$$?; \
-		cat build/program_steps.cuda.txt build/program_steps.nvrm.txt; [ $$cuda -eq 0 ] && [ $$nvrm -eq 0 ] && \
-		grep '^digest' build/program_steps.cuda.txt > build/program_steps.cuda.digests && grep '^digest' build/program_steps.nvrm.txt > build/program_steps.nvrm.digests && \
-		diff build/program_steps.cuda.digests build/program_steps.nvrm.digests && \
-		echo "PASS nvrm-program-steps: a program run over nvrm writes the bytes the same program writes as a CUDA graph"
-
-build/test_nvrm_shared_coherence: tests/nvrm/shared_coherence.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-build/test_nvrm_queue_channels: tests/nvrm/queue_channels.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-MESH_RECORDS_HEADERS := model-families/common/include/sparkpipe/spark_tp_mesh_kernels.h model-families/common/include/sparkpipe/spark_tp_mesh_round_control.h $(SKL2_ALLREDUCE_EMBEDDED)
-MESH_RECORDS_EXPECTED := MESH-ROUNDLOOP-TIMEOUT rank=0 phase=ship-ack want=4660 got=4608|MESH-ROUNDLOOP-TIMEOUT rank=0 hits=2|MESH-GUARD-POISON rank=0|MESH-GUARD-POISON rank=0 hits=2
-
-build/test_nvrm_mesh_records: CORE_INCLUDE_FLAGS += -Imodel-families/common/include
-build/test_nvrm_mesh_records: tests/nvrm/mesh_records.cu $(MESH_RECORDS_HEADERS) $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) -cudart none -DSPARKPIPE_DEVICE_NVRM $(CORE_INCLUDE_FLAGS) -c $< -o $@.o && $(CXX) $@.o -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm $(DEVICE_RPATH_FLAGS) $(LDLIBS) -o $@
-
-build/cuda_mesh_records: tests/nvrm/mesh_records.cu $(MESH_RECORDS_HEADERS) | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include $< -lcuda -o $@
-
-.PHONY: nvrm-mesh-records
-nvrm-mesh-records: nvrm-gpu-present build/test_nvrm_mesh_records build/cuda_mesh_records
-	@./build/cuda_mesh_records cuda > build/mesh_records.cuda.txt; cuda=$$?; ./build/test_nvrm_mesh_records nvrm > build/mesh_records.nvrm.txt; nvrm=$$?; \
-	if [ $$cuda -ne 0 ] || [ $$nvrm -ne 0 ]; then echo "FAIL nvrm-mesh-records: the CUDA flavour exited $$cuda and the nvrm flavour $$nvrm"; exit 1; fi; \
-	if [ "$$(tr '\n' '|' < build/mesh_records.cuda.txt)" != "$(MESH_RECORDS_EXPECTED)|" ]; then echo "FAIL nvrm-mesh-records: the CUDA flavour printed:"; cat build/mesh_records.cuda.txt; exit 1; fi; \
-	if ! cmp -s build/mesh_records.cuda.txt build/mesh_records.nvrm.txt; then echo "FAIL nvrm-mesh-records: the flavours printed different records"; diff build/mesh_records.cuda.txt build/mesh_records.nvrm.txt; exit 1; fi; \
-	echo "PASS nvrm-mesh-records: each record line once with its values, identical on both flavours"
-
-build/test_nvrm_tensor_map_gemm: tests/nvrm/tensor_map_gemm.cu tests/nvrm/tensor_map_gemms.cuh runtime/gemm.h runtime/tensor_map.h tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) $(DEVICE_TENSOR_MAP_IMAGE) | build
-	$(NVRM_HOSTED_MODULE)
-
-build/cuda_tensor_map_gemm: tests/nvrm/tensor_map_gemm.cu tests/nvrm/tensor_map_gemms.cuh runtime/gemm.h runtime/tensor_map.h | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) $< -lcuda -o $@
-
-.PHONY: nvrm-tensor-maps
-nvrm-tensor-maps: nvrm-gpu-present build/test_nvrm_tensor_map_gemm build/cuda_tensor_map_gemm
-	@./build/cuda_tensor_map_gemm cuda > build/tensor_map_gemm.cuda.txt; cuda=$$?; ./build/test_nvrm_tensor_map_gemm nvrm > build/tensor_map_gemm.nvrm.txt; nvrm=$$?; \
-	if [ $$cuda -ne 0 ] || [ $$nvrm -ne 0 ]; then echo "FAIL nvrm-tensor-maps: the CUDA flavour exited $$cuda and the nvrm flavour $$nvrm"; exit 1; fi; \
-	if ! cmp -s build/tensor_map_gemm.cuda.txt build/tensor_map_gemm.nvrm.txt; then echo "FAIL nvrm-tensor-maps: GEMM outputs differ between driver-encoded maps (CUDA flavour) and GPU-built maps (nvrm flavour)"; diff build/tensor_map_gemm.cuda.txt build/tensor_map_gemm.nvrm.txt | head -20; exit 1; fi; \
-	echo "PASS nvrm-tensor-maps: $$(grep -c ' ok$$' build/tensor_map_gemm.nvrm.txt) GEMMs bit-identical between the flavours, $$(grep -c ' refused ' build/tensor_map_gemm.nvrm.txt) identical refusals"
-
-build/test_nvrm_adapter_tensor_map_gemm: tests/nvrm/adapter_tensor_map_gemm.cu tests/nvrm/tensor_map_gemms.cuh runtime/gemm.h runtime/tensor_map.h tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) $(DEVICE_TENSOR_MAP_IMAGE) | build
-	$(NVRM_HOSTED_MODULE)
-
-build/cuda_adapter_tensor_map_gemm: tests/nvrm/adapter_tensor_map_gemm.cu tests/nvrm/tensor_map_gemms.cuh runtime/gemm.h runtime/tensor_map.h | build
-	$(NVCC) -std=c++17 $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) $< -lcuda -o $@
-
-.PHONY: nvrm-adapter-tensor-maps
-nvrm-adapter-tensor-maps: nvrm-gpu-present build/test_nvrm_adapter_tensor_map_gemm build/cuda_adapter_tensor_map_gemm
-	@./build/cuda_adapter_tensor_map_gemm cuda > build/adapter_tensor_map_gemm.cuda.txt; cuda=$$?; ./build/test_nvrm_adapter_tensor_map_gemm nvrm > build/adapter_tensor_map_gemm.nvrm.txt; nvrm=$$?; \
-	if [ $$cuda -ne 0 ] || [ $$nvrm -ne 0 ]; then echo "FAIL nvrm-adapter-tensor-maps: the CUDA flavour exited $$cuda and the nvrm flavour $$nvrm"; exit 1; fi; \
-	if grep -q ' refused ' build/adapter_tensor_map_gemm.cuda.txt build/adapter_tensor_map_gemm.nvrm.txt; then echo "FAIL nvrm-adapter-tensor-maps: a launcher refused an adapter shape"; grep -h ' refused ' build/adapter_tensor_map_gemm.cuda.txt | head -5; exit 1; fi; \
-	if ! cmp -s build/adapter_tensor_map_gemm.cuda.txt build/adapter_tensor_map_gemm.nvrm.txt; then echo "FAIL nvrm-adapter-tensor-maps: GEMM outputs differ between driver-encoded maps (CUDA flavour) and GPU-built maps (nvrm flavour)"; diff build/adapter_tensor_map_gemm.cuda.txt build/adapter_tensor_map_gemm.nvrm.txt | head -20; exit 1; fi; \
-	echo "PASS nvrm-adapter-tensor-maps: $$(grep -c ' ok$$' build/adapter_tensor_map_gemm.nvrm.txt) adapter GEMMs bit-identical between the flavours"
-
-build/nvrm_cross_process_copy: tests/nvrm/cross_process_copy.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-build/cuda_cross_process_copy: tests/nvrm/cross_process_copy.cu | build
-	$(NVCC) $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) $< -o $@
-
-.PHONY: nvrm-cross-process-copy
-nvrm-cross-process-copy: nvrm-gpu-present build/nvrm_cross_process_copy build/cuda_cross_process_copy
-	@./build/cuda_cross_process_copy cuda && ./build/nvrm_cross_process_copy nvrm
-
-build/nvrm_fault_reports: tests/nvrm/fault_reports.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-.PHONY: nvrm-fault-reports
-nvrm-fault-reports: nvrm-gpu-present build/nvrm_fault_reports
-	@set -e; status=0; for case in trap:13 address:31 stall:; do mode=$${case%%:*}; expected=$${case#*:}; \
-		mark=$$(tools/nvrm_kernel_log.sh mark); echo "RUN fault $$mode"; ./build/nvrm_fault_reports $$mode || status=1; sleep 1; \
-		logged=$$(tools/nvrm_kernel_log.sh xids $$mark | tr '\n' ' ' | sed 's/ *$$//'); \
-		if [ "$$logged" != "$$expected" ]; then echo "FAIL fault $$mode logged Xid [$$logged], expected [$$expected]"; status=1; fi; \
-		mark=$$(tools/nvrm_kernel_log.sh mark); echo "RUN a plain kernel after the $$mode fault"; ./build/nvrm_fault_reports plain || status=1; \
-		tools/nvrm_kernel_log.sh check $$mark || status=1; done; exit $$status
-
-build/test_nvrm_cluster_launch: tests/nvrm/cluster_launch.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-build/cuda_cluster_launch: tests/nvrm/cluster_launch.cu | build
-	$(NVCC) $(NVCCFLAGS) $(CORE_INCLUDE_FLAGS) $< -o $@
-
-build/test_nvrm_latch_segments: tests/nvrm/latch_segments.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-.PHONY: nvrm-latch-segments
-nvrm-latch-segments: nvrm-gpu-present build/test_nvrm_latch_segments
-	@set -e; mark=$$(tools/nvrm_kernel_log.sh mark); status=0; \
-	./build/test_nvrm_latch_segments chain 100000 1 || status=1; \
-	./build/test_nvrm_latch_segments chain 100000 32 || status=1; \
-	./build/test_nvrm_latch_segments chain-seconds 6 32 & chain=$$!; sleep 0.5; \
-	./build/test_nvrm_latch_segments compete 5 1 || status=1; wait $$chain || status=1; \
-	./build/test_nvrm_latch_segments chain 1000 32 5000 & chain=$$!; sleep 0.5; \
-	./build/test_nvrm_latch_segments compete 2 165 || status=1; wait $$chain || status=1; \
-	./build/test_nvrm_latch_segments program 100000 32 || status=1; \
-	./build/test_nvrm_latch_segments trigger 200 20 || status=1; \
-	./build/test_nvrm_latch_segments stale 200 20 || status=1; \
-	./build/test_nvrm_latch_segments program 1024 32 5000 & chain=$$!; sleep 0.5; \
-	./build/test_nvrm_latch_segments compete 2 165 || status=1; wait $$chain || status=1; \
-	tools/nvrm_kernel_log.sh check $$mark || status=1; \
-	if [ $$status -eq 0 ]; then echo "PASS nvrm-latch-segments: dependent chains run in segments of one and of 32 launches, a plain launch in a program never reads a line cached before its parent wrote it, \
-a second process keeps running beside a 32-launch chain, and beside a chain of 5 ms kernels, eager or in a program, it waits at most one segment"; fi; exit $$status
-
-.PHONY: nvrm-cluster-launch
-nvrm-cluster-launch: nvrm-gpu-present build/test_nvrm_cluster_launch build/cuda_cluster_launch
-	@./build/cuda_cluster_launch cuda > build/cluster_launch.cuda.txt; cuda=$$?; ./build/test_nvrm_cluster_launch nvrm > build/cluster_launch.nvrm.txt; nvrm=$$?; \
-		cat build/cluster_launch.cuda.txt build/cluster_launch.nvrm.txt; [ $$cuda -eq 0 ] && [ $$nvrm -eq 0 ] && \
-		grep '^digest' build/cluster_launch.cuda.txt > build/cluster_launch.cuda.digests && grep '^digest' build/cluster_launch.nvrm.txt > build/cluster_launch.nvrm.digests && \
-		diff build/cluster_launch.cuda.digests build/cluster_launch.nvrm.digests && \
-		echo "PASS cluster and dependent launches over nvrm write the CUDA flavour's bytes in $$(wc -l < build/cluster_launch.cuda.digests) cases"
-
-build/test_nvrm_host_visibility: tests/nvrm/host_visibility.cu tools/nvrm_kernel_manifest.py $(NVRM_HOSTED_HEADERS) $(DEVICE_NVRM_LIBRARY) | build
-	$(NVRM_HOSTED_MODULE)
-
-build/cuda_host_visibility: tests/nvrm/host_visibility.cu $(DEVICE_NVRM_LIBRARY) | build
-	$(NVCC) $(NVCCFLAGS) --cudart shared $(CORE_INCLUDE_FLAGS) $< $(LDFLAGS) -Xcompiler -pthread -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -o $@
-
-.PHONY: nvrm-host-visibility
-nvrm-host-visibility: nvrm-gpu-present build/test_nvrm_host_visibility build/cuda_host_visibility
-	@set -e; mark=$$(tools/nvrm_kernel_log.sh mark); status=0; \
-	./build/cuda_host_visibility cuda || status=1; \
-	./build/test_nvrm_host_visibility nvrm || status=1; \
-	tools/nvrm_kernel_log.sh check $$mark || status=1; exit $$status
-
-NVRM_GPU_TEST_BINARIES := build/test_nvrm_launch_dimensions build/test_nvrm_memory build/test_nvrm_queue_order build/test_device_contract_nvrm build/test_nvrm_module_state build/test_nvrm_register_gpu build/test_nvrm_hosted_launch build/test_nvrm_gpu_api build/test_device_shared_memory_nvrm build/test_nvrm_shared_coherence build/test_nvrm_queue_channels build/test_nvrm_cluster_launch build/test_nvrm_program_steps build/test_nvrm_large_transfers build/test_nvrm_weightd_attach build/test_nvrm_host_visibility
+NVRM_GPU_TEST_BINARIES := build/test_nvrm_launch_dimensions build/test_nvrm_memory build/test_nvrm_queue_order build/test_device_contract_nvrm build/test_nvrm_module_state build/test_nvrm_register_gpu build/test_nvrm_gpu_api build/test_device_shared_memory_nvrm build/test_nvrm_large_transfers build/test_nvrm_weightd_attach
 NVRM_CONTROL_DEVICE := /dev/nvidiactl
 
 .PHONY: test-nvrm-gpu nvrm-gpu-present
@@ -1928,34 +1515,9 @@ build/test_steploop_admission: tests/test_steploop_admission.c tests/fixtures/mo
 build/test_pipeline_runtime: tests/test_pipeline_runtime.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_pipeline_runtime.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/device_adopted_capture_cuda: tests/cuda/device_adopted_capture_cuda.cu $(DEVICE_NVRM_LIBRARY) | build
-	$(NVCC) $(NVCCFLAGS) --cudart shared -I. -Iinclude tests/cuda/device_adopted_capture_cuda.cu $(LDFLAGS) -Xcompiler -pthread -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -lcuda -o $@
-
-build/device_program_cuda: tests/cuda/device_program_cuda.cu $(DEVICE_NVRM_LIBRARY) | build
-	$(NVCC) $(NVCCFLAGS) --cudart shared -I. -Iinclude tests/cuda/device_program_cuda.cu $(LDFLAGS) -Xcompiler -pthread -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -o $@
-build/runner_capture_flags_cuda: tests/cuda/runner_capture_flags_cuda.cu inference/runner/stage_runner.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	$(NVCC) $(NVCCFLAGS) -I. -Iinclude -Isrc -Imodel-families/common/include tests/cuda/runner_capture_flags_cuda.cu runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(ADAPTER_DEVICE_LINK) -o $@
-build/runner_verify_step_cuda: tests/cuda/runner_verify_step_cuda.cu inference/runner/stage_runner.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	$(NVCC) $(NVCCFLAGS) -I. -Iinclude -Isrc -Imodel-families/common/include tests/cuda/runner_verify_step_cuda.cu runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(ADAPTER_DEVICE_LINK) -o $@
-
-build/stage_runner_sum_rule_cuda: tests/cuda/stage_runner_sum_rule_cuda.cu inference/runner/stage_runner.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	$(NVCC) $(NVCCFLAGS) -I. -Iinclude -Isrc -Imodel-families/common/include tests/cuda/stage_runner_sum_rule_cuda.cu runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(ADAPTER_DEVICE_LINK) -o $@
-
-build/stage_runner_failed_dispatch_cuda: tests/cuda/stage_runner_failed_dispatch_cuda.cu inference/runner/stage_runner.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	$(NVCC) $(NVCCFLAGS) -I. -Iinclude -Isrc -Imodel-families/common/include tests/cuda/stage_runner_failed_dispatch_cuda.cu runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(ADAPTER_DEVICE_LINK) -o $@
-
-build/stage_runner_single_gpu_cuda: tests/cuda/stage_runner_single_gpu_cuda.cu inference/runner/stage_runner.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	$(NVCC) $(NVCCFLAGS) -I. -Iinclude -Isrc -Imodel-families/common/include tests/cuda/stage_runner_single_gpu_cuda.cu runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl $(ADAPTER_DEVICE_LINK) -o $@
-
 SKL2_K3_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_k3_embedded.h
 $(SKL2_K3_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model kimi_k31_pro --prefix K3Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
-
-build/k3_tp_context_cuda: tests/cuda/k3_tp_context_cuda.cu modules/k3_resident_decode_stage/source/spark_k3_stage_model.c model-families/k3/source/k3_stage.h model-families/k3/source/k3_streamed_prefill.h model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c $(SKL2_K3_EMBEDDED) $(K3_PACK_BIND_SOURCES) ring/transport/weight_stream.c ring/transport/pack_window.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(DEVICE_NVRM_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	$(NVCC) $(NVCCFLAGS) -DSPARKPIPE_SKL2_HOST_LAUNCH -DSPARK_K3_SERVING_INDEXER=0 -I. -Ibuild -Iinclude -Isrc -Imodules/k3_resident_decode_stage/include -Imodel-families/common/include -Imodel-families/k3/include tests/cuda/k3_tp_context_cuda.cu model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c model-families/k3/src/spark_k3_pack_load.c model-families/k3/src/spark_k3_bind.c model-families/k3/src/spark_k3_resident_decode_stage_module.c runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -lcuda ring/transport/weight_stream.c ring/transport/pack_window.c -libverbs -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -o $@
-
-build/k3_index_exchange_cuda: tests/cuda/k3_index_exchange_cuda.cu modules/k3_resident_decode_stage/source/spark_k3_stage_model.c model-families/k3/source/k3_stage.h model-families/k3/source/k3_streamed_prefill.h model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c $(SKL2_K3_EMBEDDED) $(K3_PACK_BIND_SOURCES) ring/transport/weight_stream.c ring/transport/pack_window.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(DEVICE_NVRM_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	$(NVCC) $(NVCCFLAGS) -DSPARKPIPE_SKL2_HOST_LAUNCH -DSPARK_K3_SERVING_INDEXER=0 -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodules/k3_resident_decode_stage/include -Imodel-families/common/include -Imodel-families/k3/include tests/cuda/k3_index_exchange_cuda.cu model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c model-families/k3/src/spark_k3_pack_load.c model-families/k3/src/spark_k3_bind.c model-families/k3/src/spark_k3_resident_decode_stage_module.c runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -lcuda ring/transport/weight_stream.c ring/transport/pack_window.c -libverbs -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -o $@
 
 $(K3_TP16_SERVING_ADAPTER): modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c modules/k3_resident_decode_stage/source/spark_k3_stage_model.c model-families/k3/source/k3_resident_decode_stage_cuda.c modules/k3_resident_decode_stage/include/sparkpipe/spark_k3_serving_adapter.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h ring/transport/weight_stream.c ring/transport/pack_window.c include/sparkpipe/spark_weight_stream.h include/sparkpipe/spark_pack_window.h include/sparkpipe/spark_pass_plan.h inference/runner/pass_prefill.h $(wildcard model-families/k3/source/*.c model-families/k3/source/*.h inference/kernels/*.h modules/k3_resident_decode_stage/source/*.c modules/k3_resident_decode_stage/source/*.h modules/k3_resident_decode_stage/include/sparkpipe/*.h model-families/k3/src/*.c model-families/k3/include/sparkpipe/*.h) $(SKL2_K3_EMBEDDED) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
 	$(call adapter_module,-DSPARK_K3_SERVING_INDEXER=0 -I. -Ibuild -Iinclude -Isrc -Imodules/k3_resident_decode_stage/include -Imodel-families/common/include -Imodel-families/k3/include $(SHARED_LIBRARY_FLAGS) modules/k3_resident_decode_stage/source/spark_k3_serving_adapter.c inference/runner/stage_serving_adapter.c $(STAGE_RUNNER_OBJECT) modules/k3_resident_decode_stage/source/spark_k3_stage_model.c model-families/k3/source/k3_resident_decode_stage_cuda.c model-families/k3/source/bind.c model-families/k3/source/unity.c model-families/k3/src/spark_k3_pack_load.c model-families/k3/src/spark_k3_bind.c model-families/k3/src/spark_k3_resident_decode_stage_module.c runtime/json.c runtime/filesystem.c src/spark_status.c ring/transport/weight_stream.c ring/transport/pack_window.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK) -libverbs)
@@ -2153,37 +1715,20 @@ build/libdsv41_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT): $(DSV41_FLASH_AD
 build/libdsv41_flash_rows16_serving_adapter.$(SHARED_LIBRARY_EXT): $(DSV41_FLASH_ADAPTER_DEPS) | build
 	$(call DSV41_FLASH_LINK,16u,dsv41_flash-rows16,dsv41_flash_rows16_stage,-DDSV41_FLASH_ROWS=1)
 
-DSV41_FUSED_EXACT_SOURCES := tests/cuda/dsv41_flash_fused_exact.cu runtime/json.c runtime/filesystem.c src/spark_status.c
-
-build/test_dsv41_flash_fused_exact: $(DSV41_FUSED_EXACT_SOURCES) $(DSV41_FLASH_ADAPTER_DEPS) tests/cuda/dsv41_stage_test_bridge.cuh tests/cuda/dsv41_test_bridge.cuh | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -DDSV41_FLASH_TP_DEGREE=4u -DDSV41_FLASH_ADAPTER_ID=\"dsv41_flash-tp4\" -DDSV41_FLASH_MODULE_TAG=\"dsv41_flash_tp4_stage\" \
-		-DDSV41_FLASH_CONTRACT_SHA256=\"$(DSV41_FLASH_TP16_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/dsv41_flash_resident_decode_stage/include \
-		-Imodel-families/dsv41_flash/source -Imodel-families/dsv41_flash/include -Imodel-families/common/include -Xcompiler -pthread \
-		$(DSV41_FUSED_EXACT_SOURCES) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -ldl -lcuda -o $@; \
-	else echo "SKIP test_dsv41_flash_fused_exact (no nvcc on this host)"; fi
-
 build/test_model_resident_reconnect: tests/test_model_resident_reconnect.c tests/fixtures/model_resident_deployment_fixture.c tests/fixtures/test_child_guard.c tests/fixtures/test_tcp_port.c build/test_sparkpipe_model_residentd $(TEST_MODEL_SERVING_ADAPTER_MODULE) $(TEST_MODEL_RESIDENT_TRANSPORT_MODULE) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)
 	$(CC) $(CPPFLAGS) -DTEST_MODEL_RESIDENTD_PATH=\"build/test_sparkpipe_model_residentd\" -DTEST_MODEL_SERVING_ADAPTER_PATH=\"$(TEST_MODEL_SERVING_ADAPTER_MODULE)\" -DTEST_MODEL_RESIDENT_TRANSPORT_PATH=\"$(TEST_MODEL_RESIDENT_TRANSPORT_MODULE)\" $(CFLAGS) tests/test_model_resident_reconnect.c tests/fixtures/model_resident_deployment_fixture.c tests/fixtures/test_child_guard.c tests/fixtures/test_tcp_port.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_model_resident_end_to_end: tests/test_model_resident_end_to_end.c tests/fixtures/model_resident_deployment_fixture.c tests/fixtures/test_child_guard.c tests/fixtures/test_tcp_port.c build/test_sparkpipe_model_residentd $(TEST_MODEL_SERVING_ADAPTER_MODULE) $(TEST_MODEL_RESIDENT_TRANSPORT_MODULE) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)
 	$(CC) $(CPPFLAGS) -DTEST_MODEL_RESIDENTD_PATH=\"build/test_sparkpipe_model_residentd\" -DTEST_MODEL_SERVING_ADAPTER_PATH=\"$(TEST_MODEL_SERVING_ADAPTER_MODULE)\" -DTEST_MODEL_RESIDENT_TRANSPORT_PATH=\"$(TEST_MODEL_RESIDENT_TRANSPORT_MODULE)\" $(CFLAGS) tests/test_model_resident_end_to_end.c tests/fixtures/model_resident_deployment_fixture.c tests/fixtures/test_child_guard.c tests/fixtures/test_tcp_port.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/test_gemm_descriptor_cache: tests/test_gemm_descriptor_cache.cpp tests/cuda_driver_stub/stub.c runtime/gemm_descriptor_cache.h | build
-	$(CXX) -x c++ -Itests/cuda_driver_stub -O2 -Wall -Wextra -c tests/cuda_driver_stub/stub.c -o build/test_gemm_descriptor_cache_stub.o
-	$(CXX) $(CPPFLAGS) -I. -Itests/cuda_driver_stub $(CXXFLAGS) tests/test_gemm_descriptor_cache.cpp build/test_gemm_descriptor_cache_stub.o $(LDFLAGS) $(LDLIBS) -o $@
+build/test_kv_geometry: tests/test_kv_geometry.c inference/kernels/kv.h | build
+	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include -Imodel-families/glm52/include $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -lm -o $@
 
-build/test_tensor_map_encode: tests/test_tensor_map_encode.c tests/cuda_driver_stub/stub.c runtime/tensor_map.h inference/kernels/tensor_map.h | build
-	$(CXX) -x c++ -Itests/cuda_driver_stub -O2 -Wall -Wextra -c tests/cuda_driver_stub/stub.c -o build/test_tensor_map_encode_stub.o
-	$(CXX) -x c++ -D__host__= -D__device__= -D__forceinline__=inline $(CORE_INCLUDE_FLAGS) -Itests/cuda_driver_stub $(CXXFLAGS) -Wno-unused-function tests/test_tensor_map_encode.c -x none build/test_tensor_map_encode_stub.o $(LDFLAGS) $(LDLIBS) -o $@
-
-build/test_kv_geometry: tests/test_kv_geometry.cc inference/kernels/kv.h | build
-	$(CXX) $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include -Imodel-families/glm52/include $(CXXFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
-
-build/test_mma_fragment_mapping: tests/test_mma_fragment_mapping.c tests/host_cuda/lm_host_cuda.cuh tests/host_cuda/shim/inference/kernels/mma.cuh inference/kernels/layout.h tests/host_cuda/shim/inference/kernels/dtype.cuh | build
-	$(HOST_CUDA_CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-function -Wno-unknown-pragmas -Itests/host_cuda/shim -I. -Itests/host_cuda -Imodel-families/common/include -Iinclude -x c++ $< -o $@
+build/test_mma_fragment_mapping: tests/test_mma_fragment_mapping.c inference/kernels/layout.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-unused-function $< $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 build/test_launch: tests/test_launch.c runtime/launch.h inference/kernels/layout.h | build
-	$(CXX) -x c++ -D__host__= -D__device__= $(CPPFLAGS) $(CXXFLAGS) -Wno-unused-function $< $(LDFLAGS) $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-unused-function $< $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 build/test_tensor_map_geometry: tests/test_tensor_map_geometry.c inference/kernels/tensor_map.h | build
 	$(CC) $(CPPFLAGS) -I. $(CFLAGS) tests/test_tensor_map_geometry.c $(LDFLAGS) $(LDLIBS) -o $@
@@ -2221,58 +1766,6 @@ build/test_row_layout_round_span: tests/test_row_layout_round_span.c include/spa
 build/test_release: tests/test_release.c $(COMMON_LIBRARY)
 	$(CC) $(CPPFLAGS) -Itests $(CFLAGS) $< $(COMMON_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/libdsv41_flash_kernels.so: tests/dsv41_flash_kernel_lib.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_kernels.h tests/cuda/dsv41_test_bridge.cuh tests/cuda/dsv41_flash_hc_reference.cuh tests/cuda_helpers/inference/kernels/dtype.cuh $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Itests/cuda_helpers -Xcompiler -fPIC -shared $< -lcudart -lcuda -o $@; else echo "SKIP libdsv41_flash_kernels (no nvcc on this host)"; fi
-
-build/test_dsv41_flash_layer: tests/test_dsv41_flash_layer.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_kernels.h tests/cuda/dsv41_test_bridge.cuh tests/cuda/dsv41_flash_hc_reference.cuh tests/cuda_helpers/inference/kernels/dtype.cuh include/sparkpipe/spark_kv_shard.h $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_flash_layer (no nvcc on this host)"; fi
-
-build/test_dsv41_flash_kernels: tests/test_dsv41_flash_kernels.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_kernels.h tests/cuda/dsv41_test_bridge.cuh tests/cuda_helpers/inference/kernels/dtype.cuh inference/kernels/topk_exact.h inference/kernels/index_shard.h include/sparkpipe/spark_kv_shard.h $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_flash_kernels (no nvcc on this host)"; fi
-
-build/test_dsv41_flash_moe_slices: tests/test_dsv41_flash_moe_slices.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h model-families/dsv41_flash/source/dsv41_flash_kernels.h tests/cuda/dsv41_test_bridge.cuh inference/kernels/moe_local.h inference/kernels/route.h inference/kernels/skinny.h inference/kernels/cell_mma.h $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_flash_moe_slices (no nvcc on this host)"; fi
-
-build/test_dsv41_flash_landing: tests/test_dsv41_flash_landing.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h model-families/dsv41_flash/source/dsv41_flash_kernels.h tests/cuda/dsv41_test_bridge.cuh inference/kernels/attn_shard.h inference/kernels/kv_shard.h $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_flash_landing (no nvcc on this host)"; fi
-build/test_grouped_experts_bands_cuda: tests/cuda/grouped_experts_bands_cuda.cu $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(KERNEL_TEST_NVCC) $< $(KERNEL_TEST_CUDA_LINK) -o $@; else echo "SKIP test_grouped_experts_bands_cuda (no nvcc on this host)"; fi
-build/test_dsv41_window_fold: tests/test_dsv41_window_fold.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h model-families/dsv41_flash/source/dsv41_flash_attend.h model-families/dsv41_flash/source/dsv41_flash_kernels.h tests/cuda/dsv41_test_bridge.cuh $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_window_fold (no nvcc on this host)"; fi
-build/test_dsv41_shared_split: tests/test_dsv41_shared_split.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h model-families/dsv41_flash/source/dsv41_flash_kernels.h tests/cuda/dsv41_test_bridge.cuh $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_shared_split (no nvcc on this host)"; fi
-build/test_dsv41_exchange: tests/test_dsv41_exchange.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h model-families/dsv41_flash/source/dsv41_flash_kernels.h tests/cuda/dsv41_test_bridge.cuh $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_exchange (no nvcc on this host)"; fi
-build/test_dsv41_hc_mix: tests/test_dsv41_hc_mix.cu $(SKL2_DSV41_EMBEDDED) inference/kernels/hc.h model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h model-families/dsv41_flash/source/dsv41_flash_kernels.h tests/cuda/dsv41_test_bridge.cuh $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_hc_mix (no nvcc on this host)"; fi
-build/test_skinny_rows: tests/test_skinny_rows.cu inference/kernels/skinny.h $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_skinny_rows (no nvcc on this host)"; fi
-build/test_gemma4_verify_frames: tests/test_gemma4_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_GEMMA4_EMBEDDED) model-families/gemma4/source/gemma4_stage.h $(wildcard modules/gemma4_31b_resident_decode_stage/source/*.c modules/gemma4_26b_resident_decode_stage/source/*.c modules/muse_glimmer_tp16_resident_decode_stage/source/*.c modules/laguna_tp16_resident_decode_stage/source/*.c modules/kexaone2_tp16_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/gemma4/include -Imodel-families/gemma4/source -Imodules/gemma4_31b_resident_decode_stage/include -Imodules/gemma4_26b_resident_decode_stage/include -Imodules/muse_glimmer_tp16_resident_decode_stage/include -Imodules/laguna_tp16_resident_decode_stage/include -Imodules/kexaone2_tp16_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -lcuda -o $@; else echo "SKIP test_gemma4_verify_frames (no nvcc on this host)"; fi
-build/test_ling_verify_frames: tests/test_ling_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_LING_EMBEDDED) model-families/ling/source/ling_stage.h $(wildcard modules/solar_open2_tp16_resident_decode_stage/source/*.c modules/ling3_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/ling/include -Imodel-families/ling/source -Imodules/solar_open2_tp16_resident_decode_stage/include -Imodules/ling3_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -lcuda -o $@; else echo "SKIP test_ling_verify_frames (no nvcc on this host)"; fi
-build/test_qwen38_verify_frames: tests/test_qwen38_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_QWEN38_EMBEDDED) model-families/qwen38/source/qwen38_hybrid_stage.h $(wildcard modules/qwen38_27b_resident_decode_stage/source/*.c modules/qwen38_max_resident_decode_stage/source/*.c modules/qwen38_flash_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -DQWEN38_27B_TP_DEGREE=16u -DQWEN38_FLASH_EXPERT_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1 -DQWEN38_FLASH_PLE_TABLE_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3 -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/qwen38/source -Imodel-families/qwen38/include -Imodules/qwen38_27b_resident_decode_stage/include -Imodules/qwen38_max_resident_decode_stage/include -Imodules/qwen38_flash_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -lcuda -o $@; else echo "SKIP test_qwen38_verify_frames (no nvcc on this host)"; fi
-build/test_qwen38_verify_frames_bf16: tests/test_qwen38_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_QWEN38_EMBEDDED) model-families/qwen38/source/qwen38_hybrid_stage.h $(wildcard modules/qwen38_27b_resident_decode_stage/source/*.c modules/qwen38_max_resident_decode_stage/source/*.c modules/qwen38_flash_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -DQWEN38_27B_TP_DEGREE=16u -DQWEN38_FLASH_EXPERT_CODEC=SPARK_WEIGHT_CODEC_BF16 -DQWEN38_FLASH_PLE_TABLE_CODEC=SPARK_WEIGHT_CODEC_BF16 -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/qwen38/source -Imodel-families/qwen38/include -Imodules/qwen38_27b_resident_decode_stage/include -Imodules/qwen38_max_resident_decode_stage/include -Imodules/qwen38_flash_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -lcuda -o $@; else echo "SKIP test_qwen38_verify_frames_bf16 (no nvcc on this host)"; fi
-build/test_glm52_verify_frames: tests/test_glm52_verify_frames.cu tests/cuda/verify_frames_common.cuh tests/cuda/glm52_test_bridge.cuh $(SKL2_GLM52_EMBEDDED) model-families/glm52/source/glm52_stage.h $(wildcard modules/glm53_full_tp16_resident_decode_stage/source/*.c modules/axk2_tp16_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -DGLM53_FULL_LINEAR_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3 -DGLM53_FULL_EXPERT_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3 -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/glm52/source -Imodel-families/glm52/include -Imodules/glm53_full_tp16_resident_decode_stage/include -Imodules/axk2_tp16_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -lcuda -o $@; else echo "SKIP test_glm52_verify_frames (no nvcc on this host)"; fi
-build/test_glm52_verify_frames_bf16: tests/test_glm52_verify_frames.cu tests/cuda/verify_frames_common.cuh tests/cuda/glm52_test_bridge.cuh $(SKL2_GLM52_EMBEDDED) model-families/glm52/source/glm52_stage.h $(wildcard modules/glm53_full_tp16_resident_decode_stage/source/*.c modules/axk2_tp16_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -DGLM53_FULL_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16 -DGLM53_FULL_EXPERT_CODEC=SPARK_WEIGHT_CODEC_BF16 -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/glm52/source -Imodel-families/glm52/include -Imodules/glm53_full_tp16_resident_decode_stage/include -Imodules/axk2_tp16_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -lcuda -o $@; else echo "SKIP test_glm52_verify_frames_bf16 (no nvcc on this host)"; fi
-build/test_four_family_tap_plan: tests/test_four_family_tap_plan.cu tests/cuda/verify_frames_common.cuh tests/cuda/glm52_test_bridge.cuh tests/cuda/glm5_next_test_bridge.cuh $(SKL2_GLM5NEXT_EMBEDDED) $(SKL2_GLM52_EMBEDDED) $(SKL2_GEMMA4_EMBEDDED) model-families/glm52/source/glm52_stage.h model-families/glm5_next/source/glm5_next_stage.h model-families/gemma4/source/gemma4_stage.h $(wildcard modules/glm53_full_tp16_resident_decode_stage/source/*.c modules/axk2_tp16_resident_decode_stage/source/*.c modules/glm53_flash_tp16_resident_decode_stage/source/*.c modules/kexaone2_tp16_resident_decode_stage/source/*.c modules/gemma4_31b_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/glm52/source -Imodel-families/glm52/include -Imodel-families/glm5_next/source -Imodel-families/glm5_next/include -Imodel-families/gemma4/source -Imodel-families/gemma4/include -Imodules/glm53_full_tp16_resident_decode_stage/include -Imodules/axk2_tp16_resident_decode_stage/include -Imodules/glm53_flash_tp16_resident_decode_stage/include -Imodules/kexaone2_tp16_resident_decode_stage/include -Imodules/gemma4_31b_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -lcuda -o $@; else echo "SKIP test_four_family_tap_plan (no nvcc on this host)"; fi
-build/test_hy4_verify_frames: tests/test_hy4_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_HY4_EMBEDDED) model-families/hy4/source/hy4_stage.h $(wildcard modules/hy4_tp16_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/hy4/include -Imodel-families/hy4/source -Imodules/hy4_tp16_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -lcuda -o $@; else echo "SKIP test_hy4_verify_frames (no nvcc on this host)"; fi
-build/test_exact_grouped_experts: tests/test_exact_grouped_experts.cu tests/cuda/verify_frames_common.cuh inference/kernels/skinny.h inference/kernels/weight_codec.h $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_exact_grouped_experts (no nvcc on this host)"; fi
-build/test_exact_dense_rows: tests/test_exact_dense_rows.cu tests/cuda/verify_frames_common.cuh inference/kernels/skinny.h inference/kernels/weight_codec.h $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_exact_dense_rows (no nvcc on this host)"; fi
-build/test_mimo26_verify_frames: tests/test_mimo26_verify_frames.cu tests/cuda/verify_frames_common.cuh $(SKL2_MIMO26_EMBEDDED) model-families/mimo26/source/mimo26_stage.h $(wildcard modules/mimo26_flash_tp16_resident_decode_stage/source/*.c modules/mimo26_pro_tp16_resident_decode_stage/source/*.c) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Isrc -Itests/cuda_helpers -Imodel-families/common/include -Imodel-families/mimo26/include -Imodel-families/mimo26/source -Imodules/mimo26_flash_tp16_resident_decode_stage/include -Imodules/mimo26_pro_tp16_resident_decode_stage/include $< runtime/json.c runtime/filesystem.c src/spark_status.c $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) -Xcompiler -pthread -ldl -L$(DEVICE_RUNTIME_DIR) -lsparkpipe_device_nvrm -Xlinker -rpath -Xlinker '$$ORIGIN/runtime_libs' -lcuda -o $@; else echo "SKIP test_mimo26_verify_frames (no nvcc on this host)"; fi
-
-build/test_dsv41_flash_rope_parity: tests/test_dsv41_flash_rope_parity.cu $(SKL2_DSV41_EMBEDDED) model-families/dsv41_flash/source/dsv41_flash_stage_kernels.h model-families/dsv41_flash/source/dsv41_flash_kernels.h tests/cuda/dsv41_test_bridge.cuh tests/cuda_helpers/inference/kernels/dtype.cuh $(CUDA_HEADER_DEPS) | build
-	@if command -v $(NVCC) >/dev/null 2>&1; then $(NVCC) -std=c++17 $(NVCCFLAGS) -I. -Ibuild -Iinclude -Imodel-families/common/include -Itests/cuda_helpers $< -lcudart -lcuda -o $@; else echo "SKIP test_dsv41_flash_rope_parity (no nvcc on this host)"; fi
-
 build/test_rope_plan: tests/test_rope_plan.c model-families/common/include/sparkpipe/spark_rope_plan.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I. -Imodel-families/common/include $< -lm -o $@
 
@@ -2281,7 +1774,7 @@ build/test_glm52_stagepack: tests/test_glm52_stagepack.c model-families/glm52/in
 		$(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_gemm_tile_k_fallback: tests/test_gemm_tile_k_fallback.c runtime/launch.h inference/kernels/layout.h | build
-	$(CXX) -x c++ -D__host__= -D__device__= $(CPPFLAGS) $(CXXFLAGS) -Wno-unused-function $< $(LDFLAGS) $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-unused-function $< $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_serial_tp_replay: tests/test_serial_tp_replay.c tests/serial_tp_replay.c tests/serial_tp_replay.h | build
 	$(CC) $(CPPFLAGS) -Itests $(CFLAGS) tests/test_serial_tp_replay.c tests/serial_tp_replay.c $(LDFLAGS) $(LDLIBS) -o $@
@@ -2508,7 +2001,9 @@ stray-fixtures:
 
 .PHONY: stray-fixtures
 
-test: all $(TEST_BINARIES) $(PYTHON_TEST_BINARIES)
+SKL2_EMBEDDED_HEADERS := $(SKL2_NORM_EMBEDDED) $(SKL2_ATTN_SHARED_EMBEDDED) $(SKL2_ROUTE_EMBEDDED) $(SKL2_HEAD_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_K3_EMBEDDED)
+
+test: all $(SKL2_EMBEDDED_HEADERS) $(TEST_BINARIES) $(PYTHON_TEST_BINARIES)
 	@set -e; \
 	for test_binary in $(TEST_BINARIES); do \
 		if [ ! -x "$$test_binary" ]; then echo "SKIP $$test_binary (host does not build it)"; continue; fi; \

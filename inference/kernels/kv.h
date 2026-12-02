@@ -62,7 +62,7 @@ static inline int32_t LmKvViewIsConfigured(LmKvView view)
 #define LM_GPU_LAUNCH_ACTIVE 1
 #endif
 
-#if defined(LM_GPU_LAUNCH_ACTIVE) || defined(LM_HOST_CUDA_PRELUDE)
+#if defined(LM_GPU_LAUNCH_ACTIVE)
 #include "inference/kernels/attn_shared_skl2.h"
 
 static inline SparkGpuError LmKvStoreLaunchC(LmKvView view, const uint16_t *rows_bf16, const uint32_t *sequence_of_row,
