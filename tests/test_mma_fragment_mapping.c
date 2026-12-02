@@ -1,12 +1,94 @@
 
-#include "tests/host_cuda/lm_host_cuda.cuh"
-#include "inference/kernels/mma.cuh"
+#include "inference/kernels/layout.h"
 
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
-LmHostDim3 blockIdx, threadIdx, blockDim, gridDim;
+static inline uint32_t LmMmaAccumulatorRow(uint32_t lane, uint32_t entry)
+{
+	return((lane / 4u) + (8u * (entry / 2u)));
+}
+
+static inline uint32_t LmMmaAccumulatorColumn(uint32_t lane, uint32_t entry)
+{
+	return((2u * (lane % 4u)) + (entry % 2u));
+}
+
+static inline uint32_t LmMma8OperandARow(uint32_t lane, uint32_t reg)
+{
+	return((lane / 4u) + (8u * (reg % 2u)));
+}
+
+static inline uint32_t LmMma8OperandAByte(uint32_t lane, uint32_t reg)
+{
+	return((4u * (lane % 4u)) + (16u * (reg / 2u)));
+}
+
+static inline uint32_t LmMma8OperandBRow(uint32_t lane)
+{
+	return(lane / 4u);
+}
+
+static inline uint32_t LmMma8OperandBByte(uint32_t lane, uint32_t reg)
+{
+	return((4u * (lane % 4u)) + (16u * reg));
+}
+
+static inline uint32_t LmMma4OperandARow(uint32_t lane, uint32_t reg)
+{
+	return((lane / 4u) + (8u * (reg % 2u)));
+}
+
+static inline uint32_t LmMma4OperandAByte(uint32_t lane, uint32_t reg)
+{
+	return((4u * (lane % 4u)) + (16u * (reg / 2u)));
+}
+
+static inline uint32_t LmMma4OperandBRow(uint32_t lane)
+{
+	return(lane / 4u);
+}
+
+static inline uint32_t LmMma4OperandBByte(uint32_t lane, uint32_t reg)
+{
+	return((4u * (lane % 4u)) + (16u * reg));
+}
+
+static inline uint32_t LmMma4ScaleARow(uint32_t lane)
+{
+	return((8u * (lane % 2u)) + (lane / 4u));
+}
+
+static inline uint32_t LmMma4ScaleBRow(uint32_t lane)
+{
+	return(lane / 4u);
+}
+
+static inline uint32_t LmMma16OperandARow(uint32_t lane, uint32_t reg)
+{
+	return((lane / 4u) + (8u * (reg % 2u)));
+}
+
+static inline uint32_t LmMma16OperandAK(uint32_t lane, uint32_t reg)
+{
+	return((2u * (lane % 4u)) + (8u * (reg / 2u)));
+}
+
+static inline uint32_t LmMma16OperandBRow(uint32_t lane)
+{
+	return(lane / 4u);
+}
+
+static inline uint32_t LmMma16OperandBK(uint32_t lane, uint32_t reg)
+{
+	return((2u * (lane % 4u)) + (8u * reg));
+}
+
+static inline uint32_t LmSwizzleChunk(uint32_t chunk, uint32_t row, uint32_t row_pitch_bytes, uint32_t span_bytes)
+{
+	return(chunk ^ LmSwizzleRowSelector(row,row_pitch_bytes,span_bytes));
+}
 
 #define VERIFY_LANES 32u
 #define VERIFY_TILE_K 128u
