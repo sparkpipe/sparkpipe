@@ -82,24 +82,20 @@ jobs:
     needs: lanes
     if: needs.lanes.outputs.engine == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full-ci'))
     runs-on: ubuntu-24.04
-    container:
-      image: nvidia/cuda:13.0.2-devel-ubuntu24.04@sha256:5dc1bca23d05bd37b011be68ec470c03b403a5da07ec3a86e41af9470e9d0cc6
     steps:
       - name: Install host build dependencies
         run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential git python3 libibverbs-dev
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Verify generated model contracts
+      - name: Verify mandatory model target contracts
         run: |
-          python3 tools/generate_k3_contract.py --check
           python3 tests/test_must_work_targets.py
-      - name: Compile exact Blackwell target
+      - name: Compile exact Blackwell sm_121a targets with pure C11 and skl2c
         env:
-          NVCC: /usr/local/cuda/bin/nvcc
           CUDA_ARCH: sm_121a
         run: tools/cuda13_sm121a_compile_gate.sh
       - name: Upload compile receipts

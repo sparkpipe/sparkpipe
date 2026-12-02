@@ -65,8 +65,7 @@ Each step answers a measured cost:
    graph completion off residentd's thread. Resident decode chains, up to 8
    steps per decode frame, came first: they divide the per-frame cost by the
    chain length without changing it. Measured by `idle`, `key`, `setup` and
-   `post` in `G5N-WAVE-TIMING`, divided by `steps/decode` from
-   `tools/wave_timeline_report.py` for the cost per step.
+   `post` in `G5N-WAVE-TIMING`, divided by `steps/decode` for the cost per step.
 3. **Collective waits at most 3 ms per wave.** GPU-initiated RDMA, and the
    pair link for the first reduction level. Measured by `peer_wait_ms`.
 4. **Kernels at 80% of bandwidth or better** at B1 and B8. Measured by
