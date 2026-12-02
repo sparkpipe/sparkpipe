@@ -120,12 +120,25 @@ static SparkStatus SparkWeightdKvPurgeStart(void)
     return SPARK_STATUS_OK;
 }
 
+static pthread_t weightd_mesh_thread;
+static uint32_t weightd_mesh_thread_started;
+
+static void SparkWeightdStopMesh(void)
+{
+    SparkWeightdMeshStop();
+    if (weightd_mesh_thread_started != 0u) { (void)pthread_join(weightd_mesh_thread, 0); weightd_mesh_thread_started = 0u; }
+}
+
 static SparkStatus SparkWeightdStartThreads(int mesh_enabled)
 {
-    static pthread_t mesh_thread;
-    if (mesh_enabled && pthread_create(&mesh_thread, 0, SparkWeightdMeshThread, 0) != 0) {
-        fprintf(stderr, "weightd-mesh: thread create failed; startup failed\n");
-        SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+    if (mesh_enabled) {
+        pthread_t empty;
+        memset(&empty, 0, sizeof(empty)); memset(&weightd_mesh_thread, 0, sizeof(weightd_mesh_thread));
+        if (pthread_create(&weightd_mesh_thread, 0, SparkWeightdMeshThread, 0) != 0) {
+            fprintf(stderr, "weightd-mesh: thread create failed; startup failed\n");
+            SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+        }
+        if (memcmp(&weightd_mesh_thread, &empty, sizeof(empty)) != 0) weightd_mesh_thread_started = 1u;
     }
     return SparkWeightdKvPurgeStart();
 }
@@ -499,12 +512,12 @@ int main(int argument_count, char **arguments)
     status = SparkWeightdServerListen(server);
     if (status != SPARK_STATUS_OK) {
         fprintf(stderr, "weightd listen=%s socket=%s\n", SparkStatusToString(status), socket_path);
-        SparkWeightdMeshStop();
+        SparkWeightdStopMesh();
         SparkWeightdServerDestroy(server);
         return 1;
     }
     if (SparkWeightdStartThreads(mesh_fields == 15u) != SPARK_STATUS_OK) {
-        SparkWeightdMeshStop();
+        SparkWeightdStopMesh();
         SparkWeightdServerDestroy(server);
         return 1;
     }
@@ -516,7 +529,7 @@ int main(int argument_count, char **arguments)
     fflush(stdout);
 
     status = SparkWeightdServerRun(server, &SparkWeightdStop);
-    SparkWeightdMeshStop();
+    SparkWeightdStopMesh();
 
     arena_count = SparkWeightdServerArenaCount(server);
     resident_bytes = SparkWeightdServerResidentBytes(server);

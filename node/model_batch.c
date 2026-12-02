@@ -39,8 +39,8 @@ typedef struct SparkModelBatchOutput {
 	uint32_t dropped_stage_completion_count;
 	SparkModelPipelineStageCompletion *stage_completions;
 	uint8_t *pending_output;
-	uint32_t pending_output_bytes;
-	uint32_t pending_output_capacity;
+	size_t pending_output_bytes;
+	size_t pending_output_capacity;
 } SparkModelBatchOutput;
 
 static const char *const SparkModelBatchFileMembers[] =
@@ -291,15 +291,15 @@ static const char *SparkModelBatchEventName(uint32_t kind)
 	}
 }
 
-static int32_t SparkModelBatchOutputReserve(SparkModelBatchOutput *output, uint32_t bytes)
+static int32_t SparkModelBatchOutputReserve(SparkModelBatchOutput *output, size_t bytes)
 {
-	uint32_t capacity,required;
+	size_t capacity,required;
 	uint8_t *grown;
 	if ( bytes <= output->pending_output_capacity - output->pending_output_bytes ) return(0);
+	if ( bytes > SIZE_MAX - output->pending_output_bytes ) return(-1);
 	required = output->pending_output_bytes + bytes;
 	capacity = output->pending_output_capacity != 0u ? output->pending_output_capacity : 4096u;
-	while ( capacity < required )
-		capacity *= 2u;
+	while ( capacity < required ) capacity = capacity > SIZE_MAX / 2u ? required : capacity * 2u;
 	grown = (uint8_t *)realloc(output->pending_output,capacity);
 	if ( grown == 0 ) return(-1);
 	output->pending_output = grown;
@@ -315,10 +315,11 @@ static void SparkModelBatchFlushOutput(SparkModelBatchOutput *output)
 		written = write(STDOUT_FILENO,output->pending_output,output->pending_output_bytes);
 		if ( written > 0 ) {
 			memmove(output->pending_output,output->pending_output + written,
-				output->pending_output_bytes - (uint32_t)written);
-			output->pending_output_bytes -= (uint32_t)written;
+				output->pending_output_bytes - (size_t)written);
+			output->pending_output_bytes -= (size_t)written;
 			continue;
 		}
+		if ( written < 0 && errno == EINTR ) continue;
 		if ( written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ) return;
 		output->write_failed = 1u;
 		return;
@@ -336,11 +337,11 @@ static void SparkModelBatchWriteEvent(void *event_context, const SparkModelBatch
 		length += snprintf(line + length,sizeof(line) - (size_t)length,",\"monotonic_ns\":%llu,\"cached_prompt_tokens\":%u",(unsigned long long)event->monotonic_ns,event->cached_prompt_token_count);
 	if ( length >= 0 && (size_t)length < sizeof(line) )
 		length += snprintf(line + length,sizeof(line) - (size_t)length,"}\n");
-	if ( length < 0 || (size_t)length >= sizeof(line) || SparkModelBatchOutputReserve(output,(uint32_t)length) != 0 )
+	if ( length < 0 || (size_t)length >= sizeof(line) || SparkModelBatchOutputReserve(output,(size_t)length) != 0 )
 		output->write_failed = 1u;
 	else {
 		memcpy(output->pending_output + output->pending_output_bytes,line,(size_t)length);
-		output->pending_output_bytes += (uint32_t)length;
+		output->pending_output_bytes += (size_t)length;
 		SparkModelBatchFlushOutput(output);
 	}
 	if ( event->kind == SPARK_MODEL_BATCH_EVENT_REQUEST_COMPLETED || event->kind == SPARK_MODEL_BATCH_EVENT_REQUEST_CANCELLED || event->kind == SPARK_MODEL_BATCH_EVENT_ERROR )
@@ -614,6 +615,8 @@ int main(int argc,char **argv)
 		status = SparkModelBatchRun(engine,&file,&output,&submitted_count,admission_closed);
 	(void)fcntl(STDOUT_FILENO,F_SETFL,fcntl(STDOUT_FILENO,F_GETFL,0) & ~O_NONBLOCK);
 	SparkModelBatchFlushOutput(&output);
+	if ( status == SPARK_STATUS_OK && (output.write_failed != 0u || output.pending_output_bytes != 0u) )
+		status = SPARK_STATUS_IO_ERROR;
 	if ( engine != 0 && SparkModelBatchEngineGetView(engine,&engine_view) == SPARK_STATUS_OK ) {
 		view_valid = 1u;
 		if ( status != SPARK_STATUS_OK )

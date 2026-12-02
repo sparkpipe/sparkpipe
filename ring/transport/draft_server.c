@@ -173,32 +173,36 @@ static void DraftServerAccept(SparkDraftServer *server)
 
 static void DraftServerSend(SparkDraftServer *server);
 
-static void DraftServerBuildReply(SparkDraftServer *server, uint32_t status, const SparkDraftBridgeNode *nodes, uint32_t node_count,
+static void DraftServerCompactReply(SparkDraftServer *server)
+{
+	if ( server->reply_sent != 0u ) {
+		const uint64_t pending = server->reply_bytes - server->reply_sent;
+		memmove(server->reply, server->reply + server->reply_sent, (size_t)pending);
+		server->reply_bytes = pending;
+		server->reply_sent = 0u;
+	}
+}
+
+static SparkStatus DraftServerBuildReply(SparkDraftServer *server, uint32_t status, const SparkDraftBridgeNode *nodes, uint32_t node_count,
 	const SparkDraftBridgeProposalInfo *info, uint64_t sequence_id, uint64_t generation, uint32_t elapsed_us)
 {
 	const uint64_t record_bytes = SPARK_DRAFT_BRIDGE_RESPONSE_HEADER_BYTES +
 		(uint64_t)node_count * SPARK_DRAFT_BRIDGE_NODE_RECORD_BYTES + SPARK_DRAFT_BRIDGE_RESPONSE_FOOTER_BYTES;
 	uint8_t *cursor;
-	if ( server->reply_sent == server->reply_bytes ) {
-		server->reply_sent = 0u;
-		server->reply_bytes = 0u;
-	}
-	if ( server->reply_bytes + record_bytes > server->reply_capacity ) {
-		if ( server->reply_sent != 0u ) {
-			const uint64_t pending = server->reply_bytes - server->reply_sent;
-			memmove(server->reply, server->reply + server->reply_sent, (size_t)pending);
-			server->reply_bytes = pending;
-			server->reply_sent = 0u;
-		}
-		if ( server->reply_bytes + record_bytes > server->reply_capacity ) {
+	if ( server->reply_sent == server->reply_bytes ) { server->reply_sent = 0u; server->reply_bytes = 0u; }
+	if ( record_bytes > server->reply_capacity || server->reply_bytes > server->reply_capacity - record_bytes ) {
+		DraftServerCompactReply(server);
+		if ( record_bytes > server->reply_capacity || server->reply_bytes > server->reply_capacity - record_bytes ) {
 			const uint64_t needed = server->reply_bytes + record_bytes;
-			uint8_t *grown = (uint8_t *)realloc(server->reply, (size_t)needed);
-			if ( grown != 0 ) {
-				server->reply = grown;
-				server->reply_capacity = needed;
-			} else if ( server->reply_bytes != 0u ) {
+			uint8_t *grown = needed >= server->reply_bytes ? (uint8_t *)realloc(server->reply, (size_t)needed) : 0;
+			if ( grown != 0 ) { server->reply = grown; server->reply_capacity = needed; }
+			else if ( server->reply_bytes != 0u ) {
 				DraftServerSend(server);
-				if ( server->socket_fd == DRAFT_SERVER_CLOSED ) return;
+				if ( server->socket_fd == DRAFT_SERVER_CLOSED ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+				DraftServerCompactReply(server);
+			}
+			if ( record_bytes > server->reply_capacity || server->reply_bytes > server->reply_capacity - record_bytes ) {
+				DraftServerDrop(server); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 			}
 		}
 	}
@@ -230,10 +234,11 @@ static void DraftServerBuildReply(SparkDraftServer *server, uint32_t status, con
 	server->reply_pending_counts += server->reply_counts;
 	if ( server->batch_cork != 0u && server->rx_head < server->rx_tail && server->close_after_send == 0u ) {
 		DraftServerAwaitHeader(server);
-		return;
+		return SPARK_STATUS_OK;
 	}
 	server->phase = DRAFT_SERVER_PHASE_SEND;
 	server->deadline_ns = DraftServerDeadline(server);
+	return SPARK_STATUS_OK;
 }
 
 static void DraftServerRefuse(SparkDraftServer *server, uint32_t close_after_send, const char *reason)
@@ -242,7 +247,7 @@ static void DraftServerRefuse(SparkDraftServer *server, uint32_t close_after_sen
 	server->stats.bad_requests++;
 	server->reply_counts = 0u;
 	server->close_after_send = close_after_send;
-	DraftServerBuildReply(server, SPARK_DRAFT_BRIDGE_SERVER_STATUS_BAD_REQUEST, 0, 0u, 0, DraftServerU64(server->header + 44u),
+	(void)DraftServerBuildReply(server, SPARK_DRAFT_BRIDGE_SERVER_STATUS_BAD_REQUEST, 0, 0u, 0, DraftServerU64(server->header + 44u),
 		DraftServerU64(server->header + 52u), 0u);
 }
 
@@ -561,15 +566,18 @@ SparkStatus SparkDraftServerAnswer(SparkDraftServer *server, uint32_t server_sta
 		fprintf(stderr, "sparkpipe_draft_server: port %u: a drafter answered %u nodes with status %u for a request of capacity %u; sent INTERNAL\n",
 			server->port, node_count, server_status, server->request.node_capacity);
 		server->reply_counts = 0u;
-		DraftServerBuildReply(server, SPARK_DRAFT_BRIDGE_SERVER_STATUS_INTERNAL, 0, 0u, 0, server->request.sequence_id, server->request.generation, 0u);
+		(void)DraftServerBuildReply(server, SPARK_DRAFT_BRIDGE_SERVER_STATUS_INTERNAL, 0, 0u, 0, server->request.sequence_id, server->request.generation, 0u);
 		if ( server->phase == DRAFT_SERVER_PHASE_SEND )
 			DraftServerSend(server);
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	elapsed = (SparkMonotonicNs() - server->request.received_ns) / 1000u;
 	server->reply_counts = 1u;
-	DraftServerBuildReply(server, server_status, nodes, node_count, info, server->request.sequence_id, server->request.generation,
-		elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed);
+	{
+		const SparkStatus build_status = DraftServerBuildReply(server, server_status, nodes, node_count, info, server->request.sequence_id, server->request.generation,
+			elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed);
+		if ( build_status != SPARK_STATUS_OK ) return build_status;
+	}
 	if ( server->phase == DRAFT_SERVER_PHASE_SEND )
 		DraftServerSend(server);
 	return SPARK_STATUS_OK;

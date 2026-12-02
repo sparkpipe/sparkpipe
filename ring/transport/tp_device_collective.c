@@ -1584,7 +1584,7 @@ static SparkStatus SparkTpDeviceCollectiveEnqueueRoundsInternal(SparkTpDeviceCol
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     {
-        uint64_t zero_pair[2] = {0ull,0ull};
+        static const uint64_t zero_pair[2] = {0ull,0ull};
         if ( SparkGpuMemcpyAsync((uint8_t *)implementation->round_control +
                 SPARK_TP_MESH_ROUND_CONTROL_WORD_ERROR * sizeof(uint64_t), zero_pair,sizeof(zero_pair),
                 SPARK_GPU_COPY_HOST_TO_DEVICE,submission->cuda_stream) != 0 ) {
@@ -1735,6 +1735,8 @@ static SparkStatus SparkTpDeviceCollectivePrepareHardware(SparkTpDeviceCollectiv
                 fprintf(stderr,"MESH-STAGING-REGISTER-FAIL rank=%u ptr=%p staging_bytes=%llu cuda=%d (%s): without pageable host access the staging export must be registered\n",
                     implementation->tp_rank,implementation->staging_mapping,(unsigned long long)SPARK_WEIGHTD_MESH_STAGING_BYTES,result,
                     SparkGpuGetErrorString(result));
+                (void)munmap(implementation->staging_mapping,SPARK_WEIGHTD_MESH_STAGING_BYTES);
+                implementation->staging_mapping = 0;
                 SPARK_FAIL(SPARK_STATUS_IO_ERROR);
             }
             implementation->staging_registered = 1u;
@@ -1782,9 +1784,9 @@ SparkStatus SparkTpDeviceCollectivePrepareReceiveBf16(SparkTpDeviceCollective *c
     pthread_mutex_lock(&SparkTpDeviceCollectiveRegistrationLock);
     if ( implementation->mesh_buffer != 0 ) {
         SparkStatus status = implementation->mesh_buffer == receive_device ? SPARK_STATUS_OK : SPARK_STATUS_UNSUPPORTED;
+        pthread_mutex_unlock(&SparkTpDeviceCollectiveRegistrationLock);
         if ( status == SPARK_STATUS_OK )
             status = SparkTpDeviceCollectivePrepareHardware(implementation);
-        pthread_mutex_unlock(&SparkTpDeviceCollectiveRegistrationLock);
         return status;
     }
     {
@@ -1856,9 +1858,7 @@ SparkStatus SparkTpDeviceCollectiveReady(SparkTpDeviceCollective *collective)
         if ( implementation->owned_mesh_mapping == 0 ) return SparkTpDeviceCollectiveAttachMesh(collective);
         return SparkTpDeviceCollectivePrepareReceiveBf16(collective,implementation->owned_mesh_mapping,0u,0u,0u,0);
     }
-    pthread_mutex_lock(&SparkTpDeviceCollectiveRegistrationLock);
     status = SparkTpDeviceCollectivePrepareHardware(implementation);
-    pthread_mutex_unlock(&SparkTpDeviceCollectiveRegistrationLock);
     return status;
 }
 
@@ -2290,45 +2290,28 @@ SparkStatus SparkTpDeviceCollectiveGraphArrivalDump(
     return(SPARK_STATUS_OK);
 }
 
-uint64_t SparkTpDeviceCollectiveGraphDiag(
-    SparkTpDeviceCollective *collective)
+uint64_t SparkTpDeviceCollectiveGraphDiag(SparkTpDeviceCollective *collective)
 {
-    SparkTpDeviceCollectiveImplementation *implementation;
+    SparkTpDeviceCollectiveImplementation *imp;
     uint64_t diag = 0u;
-    if ( collective == 0 || collective->implementation == 0 )
-        return(0ull);
-    implementation = collective->implementation;
-    if ( implementation->diag_word == 0 )
-        return(0ull);
-    if ( SparkGpuMemcpy(&diag,implementation->diag_word,sizeof(uint64_t),
-            SPARK_GPU_COPY_DEVICE_TO_HOST) != 0 )
-        return(0ull);
-    return(diag);
+    if ( collective == 0 || (imp = collective->implementation) == 0 || imp->diag_word == 0 ) return(0ull);
+    return SparkGpuMemcpy(&diag,imp->diag_word,sizeof(uint64_t),SPARK_GPU_COPY_DEVICE_TO_HOST) == 0 ? diag : 0ull;
 }
 
 uint64_t SparkTpDeviceCollectiveGraphError(SparkTpDeviceCollective *collective)
 {
-    SparkTpDeviceCollectiveImplementation *implementation;
+    SparkTpDeviceCollectiveImplementation *imp;
     uint64_t error = 0u;
-    if ( collective == 0 || collective->implementation == 0 ) return(0ull);
-    implementation = collective->implementation;
-    if ( implementation->error_word == 0 ) return(0ull);
-    if ( SparkGpuMemcpy(&error,implementation->error_word,sizeof(uint64_t), SPARK_GPU_COPY_DEVICE_TO_HOST) != 0 )
-        return(1ull);
-    return(error);
+    if ( collective == 0 || (imp = collective->implementation) == 0 || imp->error_word == 0 ) return(0ull);
+    return SparkGpuMemcpy(&error,imp->error_word,sizeof(uint64_t),SPARK_GPU_COPY_DEVICE_TO_HOST) == 0 ? error : 1ull;
 }
 
-void SparkTpDeviceCollectiveClearGraphError(
-    SparkTpDeviceCollective *collective)
+void SparkTpDeviceCollectiveClearGraphError(SparkTpDeviceCollective *collective)
 {
-    SparkTpDeviceCollectiveImplementation *implementation;
+    SparkTpDeviceCollectiveImplementation *imp;
     uint64_t zero = 0u;
-    if ( collective == 0 || collective->implementation == 0 )
-        return;
-    implementation = collective->implementation;
-    if ( implementation->error_word != 0 )
-        (void)SparkGpuMemcpy(implementation->error_word,&zero,sizeof(uint64_t),
-            SPARK_GPU_COPY_HOST_TO_DEVICE);
+    if ( collective != 0 && (imp = collective->implementation) != 0 && imp->error_word != 0 )
+        (void)SparkGpuMemcpy(imp->error_word,&zero,sizeof(uint64_t),SPARK_GPU_COPY_HOST_TO_DEVICE);
 }
 
 void SparkTpDeviceCollectiveDestroy(SparkTpDeviceCollective *collective)
@@ -2372,25 +2355,30 @@ void SparkTpDeviceCollectiveDestroy(SparkTpDeviceCollective *collective)
         implementation->diag_word = 0;
         implementation->cancel_expected = 0;
     }
-    {
-        void *buffers[3] = {implementation->arrival_ring,implementation->f32_scratch,implementation->pair_share};
-        for ( uint32_t index = 0u; index < 3u; index++ )
-            if ( buffers[index] != 0 )
-                (void)SparkGpuFree(buffers[index]);
-    }
-    if ( implementation->published_host_cell != 0 )
+    if ( implementation->arrival_ring != 0 ) { (void)SparkGpuFree(implementation->arrival_ring); implementation->arrival_ring = 0; }
+    if ( implementation->f32_scratch != 0 ) { (void)SparkGpuFree(implementation->f32_scratch); implementation->f32_scratch = 0; }
+    if ( implementation->pair_share != 0 ) { (void)SparkGpuFree(implementation->pair_share); implementation->pair_share = 0; }
+    if ( implementation->published_host_cell != 0 ) {
         (void)SparkGpuFreeHost((void *)implementation->published_host_cell);
+        implementation->published_host_cell = 0;
+    }
     pthread_cond_destroy(&implementation->completion_wake);
     pthread_mutex_destroy(&implementation->completion_lock);
-    if (implementation->owned_mesh_mapping != 0 &&
-        munmap(implementation->owned_mesh_mapping,SPARK_WEIGHTD_MESH_REGION_BYTES) != 0)
-        return;
-    if (implementation->staging_registered != 0u)
+    if (implementation->owned_mesh_mapping != 0) {
+        (void)munmap(implementation->owned_mesh_mapping,SPARK_WEIGHTD_MESH_REGION_BYTES);
+        implementation->owned_mesh_mapping = 0;
+    }
+    if (implementation->staging_registered != 0u) {
         (void)SparkGpuHostUnregister(implementation->staging_mapping);
-    if (implementation->staging_mapping != 0 &&
-        munmap(implementation->staging_mapping,SPARK_WEIGHTD_MESH_STAGING_BYTES) != 0)
-        return;
+        implementation->staging_registered = 0u;
+    }
+    if (implementation->staging_mapping != 0) {
+        (void)munmap(implementation->staging_mapping,SPARK_WEIGHTD_MESH_STAGING_BYTES);
+        implementation->staging_mapping = 0;
+    }
+    implementation->staging_device = 0;
     SparkWeightdClientClose(implementation->client);
+    implementation->client = 0;
     free(implementation);
     collective->implementation = 0;
 }

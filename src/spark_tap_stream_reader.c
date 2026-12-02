@@ -23,6 +23,7 @@ _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "the tap stream is lit
 #define TAP_READER_FORM_OUTPUT 1u
 #define TAP_READER_FORM_FINAL 3u
 #define TAP_READER_FINAL_NAME "final"
+#define TAP_READER_MAX_PAYLOAD_BYTES (UINT64_C(2) * 1024u * 1024u * 1024u)
 
 #define TAP_READER_PHASE_IDLE 0u
 #define TAP_READER_PHASE_HELLO 1u
@@ -178,17 +179,22 @@ static uint32_t TapReaderHelloDone(SparkTapStreamReader *reader)
 		TapReaderRefuse(reader, reason);
 		return 0u;
 	}
-	reader->row_bytes = (uint64_t)hello->entry_count * hello->hidden * sizeof(uint16_t);
-	if ( reader->payload_capacity < (uint64_t)reader->max_rows * (sizeof(uint32_t) + reader->row_bytes) ) {
-		uint8_t *grown;
-		const uint64_t capacity = (uint64_t)reader->max_rows * (sizeof(uint32_t) + reader->row_bytes);
-		grown = (uint8_t *)realloc(reader->payload, (size_t)capacity);
-		if ( grown == 0 ) {
-			TapReaderRefuse(reader, "its largest frame does not fit in host memory");
+	{
+		uint64_t row_bytes, stride, capacity;
+		if ( (uint64_t)hello->hidden > UINT64_MAX / sizeof(uint16_t) / (uint64_t)hello->entry_count ||
+			(row_bytes = (uint64_t)hello->entry_count * (uint64_t)hello->hidden * sizeof(uint16_t)) > UINT64_MAX - sizeof(uint32_t) ||
+			reader->max_rows == 0u || (stride = sizeof(uint32_t) + row_bytes) > TAP_READER_MAX_PAYLOAD_BYTES / (uint64_t)reader->max_rows ||
+			(capacity = (uint64_t)reader->max_rows * stride) > (uint64_t)SIZE_MAX ) {
+			TapReaderRefuse(reader, "its largest frame exceeds the reader payload limit");
 			return 0u;
 		}
-		reader->payload = grown;
-		reader->payload_capacity = capacity;
+		if ( reader->payload_capacity < capacity ) {
+			uint8_t *grown = (uint8_t *)realloc(reader->payload, (size_t)capacity);
+			if ( grown == 0 ) { TapReaderRefuse(reader, "its largest frame does not fit in host memory"); return 0u; }
+			reader->payload = grown;
+			reader->payload_capacity = capacity;
+		}
+		reader->row_bytes = row_bytes;
 	}
 	reader->stats.streams++;
 	reader->phase = TAP_READER_PHASE_HEADER;
