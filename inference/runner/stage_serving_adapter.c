@@ -1304,7 +1304,7 @@ static SparkStatus StageServingComplete(SparkStageServingState *state, const Spa
 static SparkStatus StageServingSubmit(void *adapter_state, const SparkModelServingSubmission *submission)
 {
 	SparkStageServingState *state = (SparkStageServingState *)adapter_state;
-	SparkStageRunnerDispatch dispatch;
+	SparkStageRunnerDispatch dispatch = { 0 };
 	SparkModelDriverFrame frame;
 	uint32_t *row_slots = state != 0 ? state->row_slots : 0;
 	uint8_t bound[SPARK_STAGE_SERVING_MAX_LANES];
