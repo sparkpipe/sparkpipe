@@ -1,0 +1,47 @@
+{
+ "schema_version": 1,
+ "family": "muse_spark",
+ "contract": "model_contracts/muse_spark_authoritative.json",
+ "model_id": "meta-models/Muse-Spark-Open-816B-A42B-NVFP4",
+ "source_revision": "4239e4db1937",
+ "scope": {
+  "text_decode_only": true,
+  "prefix": "model.language_model.",
+  "vision_excluded": ["model.vision_tower.", "model.vision_adapter.", "model.multi_modal_projector.", "model.audio_tower.", "model.audio_adapter."],
+  "embedding_norm": "scale-less runtime step (tok_embeddings_norm, eps=1e-5); never folded"
+ },
+ "layer_classes": {
+  "full_attention_layers": [1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61],
+  "bf16_expert_layers": [0, 61],
+  "nvfp4_expert_layers": "1..60",
+  "kind_dispatch": "(layer % 4) == 1 is full_attention (NoPE); others are sliding_attention (window=2048, rope_theta=500000); L0 and L61 experts are BF16, L1..L60 experts are NVFP4"
+ },
+ "named_tensors": {
+  "global": [
+   "embed",
+   "head_norm",
+   "head"
+  ],
+  "per_layer": [
+   "input_layernorm",
+   "pre_ffn_norm",
+   "pre_expert_norm",
+   "post_expert_norm",
+   "post_ffn_norm",
+   "attn_res_ab",
+   "ffn_res_ab",
+   "self_attn.qkv_gate_proj",
+   "self_attn.o_proj",
+   "mlp.router_w",
+   "mlp.router_bias",
+   "mlp.pre_expert_proj",
+   "mlp.post_expert_proj",
+   "mlp.w1",
+   "mlp.w1_scale",
+   "mlp.w3",
+   "mlp.w3_scale",
+   "mlp.w2",
+   "mlp.w2_scale"
+  ]
+ }
+}

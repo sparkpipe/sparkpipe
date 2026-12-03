@@ -233,6 +233,11 @@ model inkling2_mini extends ReferenceMoeTransformer@latest {
     bundle_select = ["ink2_*"];
 }
 
+model muse_spark extends ReferenceMoeTransformer@latest {
+    hidden = 8192; layers = 62; vocab = 202048; heads = 128; kv_heads = 16; head_dim = 64; sliding_window = 2048;
+    moe_experts = 256; moe_topk = 8; moe_intermediate = 4096; moe_codec = NVFP4_UE4M3; tp_degree = 16; logit_softcap = 20.0; rms_eps = 1e-5;
+    bundle_select = ["ms_*", "g4_moe_sigmoid_topk_local_256", "g4_moe_sigmoid_route_small_256", "moe_route_build_packed_256", "moe_nvfp4_*", "moe_bf16_*"];
+}
 model drafters extends ReferenceTransformer@latest {
     hidden = 4096;
     layers = 5;

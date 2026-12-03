@@ -46,6 +46,15 @@ ADAPTERS = (
         1,
     ),
     (
+        "muse_spark",
+        "modules/muse_spark_tp16_resident_decode_stage/source/spark_muse_spark_tp16_stage_serving.c",
+        ["modules/muse_spark_tp16_resident_decode_stage/include"],
+        [f'-DMUSE_SPARK_TP16_CONTRACT_SHA256="{SHA}"'],
+        "SparkMuseSparkTp16StageModel",
+        1,
+        1,
+    ),
+    (
         "laguna",
         "modules/laguna_tp16_resident_decode_stage/source/spark_laguna_tp16_stage_serving.c",
         ["modules/laguna_tp16_resident_decode_stage/include"],
