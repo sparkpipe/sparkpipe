@@ -564,6 +564,16 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
         assert res.returncode != 0, f"SP-COMP-08 expected E_UNINIT for {label}, but succeeded"
         assert "error[E_UNINIT]:" in res.stderr, f"SP-COMP-08 {label}: expected E_UNINIT, got {res.stderr}"
 
+    # SM121 IADD3 forbids negating both Ra (hi bit 8) and Rb (lo bit 63) simultaneously (Xid 13 Illegal Instruction Encoding)
+    dneg_insns = compile_one_insns("""kernel[32, 32] iadd3_dneg(u32 a, u32 b, u32 c, global u32* out) {
+    reg u32 x = (c - a) - b;
+    if (tid_x() == 0) { stg32(out, x); }
+}
+""", "iadd3_dneg")
+    for lo, hi in dneg_insns:
+        if (lo & 0xFFF) == 0x210:
+            assert not (((lo >> 63) & 1) and ((hi >> 8) & 1)), f"illegal IADD3 -Ra,-Rb encoding: lo={lo:#x} hi={hi:#x}"
+
 
 def main():
     verify_arch("sm121", 121)
