@@ -233,6 +233,11 @@ model inkling2_mini extends ReferenceMoeTransformer@latest {
     bundle_select = ["ink2_*"];
 }
 
+model step5_preview extends ReferenceMoeTransformer@latest {
+    hidden = 4096; layers = 92; vocab = 128896; heads = 64; kv_heads = 4; head_dim = 192; sliding_window = 512; attention_period = 4; moe_experts = 352; moe_topk = 8;
+    moe_intermediate = 1536; shared_experts = 1; dense_layers = 4; index_heads = 16; index_topk = 512; moe_codec = FP8_E4M3; rms_eps = 1e-5; bundle_select = ["step5_*"];
+}
+
 model drafters extends ReferenceTransformer@latest {
     hidden = 4096;
     layers = 5;
