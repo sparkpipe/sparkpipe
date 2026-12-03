@@ -771,7 +771,7 @@ static inline SparkStatus GemmaStepEnd(void *m, void *f, SparkStatus st, void *q
 
 CUDA_STAGE_DEFINE_STEP(GemmaStep, GemmaStepBegin, GemmaStepLayer, GemmaStepEnd, GemmaFrame, GemmaCfg((const GemmaState *)model)->layers)
 
-static inline SparkStatus GemmaKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
+static inline SparkStatus GemmaKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	GemmaState *s = (GemmaState *)model;
 	const GemmaConfig *c = GemmaCfg(s);

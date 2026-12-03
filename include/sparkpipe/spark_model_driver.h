@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 
+#include "sparkpipe/spark_device.h"
 #include "sparkpipe/spark_status.h"
 
 #ifdef __cplusplus
@@ -159,7 +160,7 @@ typedef struct SparkModelDriverFrame {
     uint64_t driver_dispatch_generation;
     uint64_t driver_dispatch_cookie0;
     uint64_t driver_dispatch_cookie1;
-    void *execution_stream;
+    SparkDeviceQueue *execution_stream;
     SparkModelDriverBuffer *buffers;
     uint32_t buffer_count;
     uint32_t tokens_per_sequence;
@@ -325,7 +326,7 @@ typedef struct SparkModelDriverCreateRequest {
     uint64_t kv_backing_maximum_bytes;
     const char *kv_snapshot_directory;
     uint64_t kv_snapshot_maximum_bytes;
-    void *execution_stream;
+    SparkDeviceQueue *execution_stream;
     SparkModelDriverCompletionFunction completion_function;
     void *completion_context;
     SparkModelDriverWakeFunction wake_function;

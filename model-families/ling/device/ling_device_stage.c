@@ -206,7 +206,7 @@ static SparkStatus LingDeviceExperts(LingDeviceState *state, const SparkDeviceFr
 	return status;
 }
 
-static SparkStatus LingDeviceStep(void *model, const SparkStageRunnerStep *step, void *queue) {
+static SparkStatus LingDeviceStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue) {
 	LingDeviceState *state = (LingDeviceState *)model;
 	SparkDeviceStage *s = &state->base.stage;
 	const LingDeviceVariant *v = state->v;
@@ -234,7 +234,7 @@ static SparkStatus LingDeviceStep(void *model, const SparkStageRunnerStep *step,
 	return status;
 }
 
-static SparkStatus LingDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *queue) {
+static SparkStatus LingDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue) {
 	LingDeviceState *state = (LingDeviceState *)model;
 	SparkDeviceStage *s = &state->base.stage;
 	SparkDeviceQueue *q = (SparkDeviceQueue *)queue;

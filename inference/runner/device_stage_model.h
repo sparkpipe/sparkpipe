@@ -193,10 +193,10 @@ void SparkDeviceStageClose(void *model);
 SparkStatus SparkDeviceStageManifestCheck(void *model, const struct SparkWeightdManifest *manifest);
 SparkStatus SparkDeviceStageBindWeightd(void *model, struct SparkWeightdLazyPack *lazy_pack, SparkStageRunnerModelGeometry *geometry);
 SparkStatus SparkDeviceStageSideband(void *model, uint32_t to_buffer, const void *hidden, void *buffer, uint64_t bytes, uint32_t rows,
-	void *device_queue);
+	SparkDeviceQueue *device_queue);
 SparkStatus SparkDeviceStageAttachKv(void *model, const SparkStageRunnerKv *kv);
-SparkStatus SparkDeviceStageRecurrentCopy(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, void *device_queue);
-SparkStatus SparkDeviceStageResetSlot(void *model, uint32_t slot, void *device_queue);
+SparkStatus SparkDeviceStageRecurrentCopy(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, SparkDeviceQueue *device_queue);
+SparkStatus SparkDeviceStageResetSlot(void *model, uint32_t slot, SparkDeviceQueue *device_queue);
 const void *SparkDeviceStageProbeBuffers(void *model);
 void SparkDeviceStageReport(void *model, uint32_t rank);
 SparkStatus SparkDeviceStageLane(void *model, uint32_t lane, const SparkStageRunnerStep *step, const SparkStageRunnerServices *services,

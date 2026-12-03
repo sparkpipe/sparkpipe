@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -495,6 +496,91 @@ class ReleaseKitTest(unittest.TestCase):
         self.assertEqual(len(shipped), 2)
         for line in shipped:
             self.assertIn('"cd ~/build-rp/fw-$SHA-src/$FW_DIR && ', line)
+
+
+def synthetic_elf(needed=(), symbols=(), wide=True, order="<"):
+    ident = b"\x7fELF" + bytes((2 if wide else 1, 1 if order == "<" else 2, 1, 0)) + bytes(8)
+    strtab = bytearray(b"\0")
+    needed_offsets = []
+    for name in needed:
+        needed_offsets.append(len(strtab))
+        strtab.extend(name.encode("utf-8") + b"\0")
+    sym_offsets = []
+    for name in symbols:
+        sym_offsets.append(len(strtab))
+        strtab.extend(name.encode("utf-8") + b"\0")
+    ehdr_size = 64 if wide else 52
+    phdr_size = 56 if wide else 32
+    shdr_size = 64 if wide else 40
+    dyn_fmt = order + ("qQ" if wide else "iI")
+    sym_fmt = order + ("IBBHQQ" if wide else "IIIBBH")
+    dyn_entries = [(1, off) for off in needed_offsets]
+    phoff = ehdr_size
+    str_offset = phoff + 2 * phdr_size
+    dyn_entries += [(5, str_offset), (10, len(strtab)), (0, 0)]
+    dyn_bytes = b"".join(struct.pack(dyn_fmt, tag, value) for tag, value in dyn_entries)
+    dyn_offset = str_offset + len(strtab)
+    sym_bytes = struct.pack(sym_fmt, 0, 0, 0, 0, 0, 0) + b"".join(
+        struct.pack(sym_fmt, off, 0, 0, 0, 0, 0) for off in sym_offsets
+    )
+    sym_offset = dyn_offset + len(dyn_bytes)
+    shoff = sym_offset + len(sym_bytes)
+    if wide:
+        ehdr = struct.pack(order + "HHIQQQIHHHHHH", 3, 183, 1, 0, phoff, shoff, 0, ehdr_size, phdr_size, 2, shdr_size, 3, 0)
+        ph_load = struct.pack(order + "IIQQQQQQ", 1, 5, 0, 0, 0, shoff, shoff, 8)
+        ph_dyn = struct.pack(order + "IIQQQQQQ", 2, 6, dyn_offset, dyn_offset, dyn_offset, len(dyn_bytes), len(dyn_bytes), 8)
+        sh_null = struct.pack(order + "IIQQQQIIQQ", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        sh_str = struct.pack(order + "IIQQQQIIQQ", 0, 3, 0, 0, str_offset, len(strtab), 0, 0, 1, 0)
+        sh_sym = struct.pack(order + "IIQQQQIIQQ", 0, 11, 0, 0, sym_offset, len(sym_bytes), 1, 1, 8, 24)
+    else:
+        ehdr = struct.pack(order + "HHIIIIIHHHHHH", 3, 40, 1, 0, phoff, shoff, 0, ehdr_size, phdr_size, 2, shdr_size, 3, 0)
+        ph_load = struct.pack(order + "IIIIIIII", 1, 0, 0, 0, shoff, shoff, 5, 4)
+        ph_dyn = struct.pack(order + "IIIIIIII", 2, dyn_offset, dyn_offset, dyn_offset, len(dyn_bytes), len(dyn_bytes), 6, 4)
+        sh_null = struct.pack(order + "IIIIIIIIII", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        sh_str = struct.pack(order + "IIIIIIIIII", 0, 3, 0, 0, str_offset, len(strtab), 0, 0, 1, 0)
+        sh_sym = struct.pack(order + "IIIIIIIIII", 0, 11, 0, 0, sym_offset, len(sym_bytes), 1, 1, 4, 16)
+    return ident + ehdr + ph_load + ph_dyn + bytes(strtab) + dyn_bytes + sym_bytes + sh_null + sh_str + sh_sym
+
+
+class CppReleaseAuditTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.base = Path(self.directory.name)
+
+    def test_audit_root_flags_cpp_needed_library_file_and_mangled_symbols(self):
+        clean = self.base / "clean"
+        (clean / "bin").mkdir(parents=True)
+        (clean / "bin" / "engine").write_bytes(synthetic_elf(needed=("libc.so.6",), symbols=("spark_clean_fn",)))
+        self.assertEqual(AUDIT.audit_root(str(clean)).findings(), [])
+        dirty = self.base / "dirty"
+        (dirty / "bin").mkdir(parents=True)
+        (dirty / "lib").mkdir(parents=True)
+        (dirty / "bin" / "with_stdcpp").write_bytes(synthetic_elf(needed=("libstdc++.so.6",), symbols=("spark_clean_fn",)))
+        (dirty / "bin" / "with_mangled").write_bytes(synthetic_elf(needed=("libc.so.6",), symbols=("_ZN9sparkpipe4testEv",)))
+        (dirty / "lib" / "libc++.so.1").write_bytes(b"\x7fELF")
+        found = {(f["kind"], f["path"], f["detail"]) for f in AUDIT.audit_root(str(dirty)).findings()}
+        self.assertEqual(found, {
+            ("needed", "bin/with_stdcpp", "libstdc++.so.6"),
+            ("cpp-symbol", "bin/with_mangled", "_ZN9sparkpipe4testEv"),
+            ("library-file", "lib/libc++.so.1", "libc++.so.1"),
+        })
+
+    def test_audit_image_allows_system_libstdcpp_but_checks_release_root(self):
+        rootfs = self.base / "rootfs"
+        write(rootfs / "var" / "lib" / "dpkg" / "status",
+              "Package: libstdc++6\nStatus: install ok installed\nArchitecture: arm64\nVersion: 14.2.0-4ubuntu2\n", 0o644)
+        (rootfs / "usr" / "lib").mkdir(parents=True)
+        (rootfs / "usr" / "lib" / "libstdc++.so.6").write_bytes(synthetic_elf(needed=("libc.so.6",), symbols=("_ZN9sparkpipe4testEv",)))
+        (rootfs / "opt" / "release" / "bin").mkdir(parents=True)
+        (rootfs / "opt" / "release" / "bin" / "clean").write_bytes(synthetic_elf(needed=("libc.so.6",), symbols=("spark_clean_fn",)))
+        self.assertEqual(AUDIT.audit_image(str(rootfs), None, ["opt/release"]).findings(), [])
+        (rootfs / "opt" / "release" / "bin" / "dirty").write_bytes(synthetic_elf(needed=("libstdc++.so.6",), symbols=("_ZN9sparkpipe4testEv",)))
+        found = {(f["kind"], f["path"], f["detail"]) for f in AUDIT.audit_image(str(rootfs), None, ["opt/release"]).findings()}
+        self.assertEqual(found, {
+            ("needed", "opt/release/bin/dirty", "libstdc++.so.6"),
+            ("cpp-symbol", "opt/release/bin/dirty", "_ZN9sparkpipe4testEv"),
+        })
 
 
 @unittest.skipUnless(ELF_HOST and sys.platform.startswith("linux") and shutil.which("make"), "builds ELF programs with GNU make on Linux")

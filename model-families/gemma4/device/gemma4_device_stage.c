@@ -160,7 +160,7 @@ static SparkStatus GemmaDeviceBindWeights(void *raw, const SparkStageRunnerDevic
 	return status;
 }
 
-static SparkStatus GemmaDeviceStep(void *model, const SparkStageRunnerStep *step, void *queue) {
+static SparkStatus GemmaDeviceStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue) {
 	GemmaDeviceState *state = (GemmaDeviceState *)model;
 	SparkDeviceStage *s = &state->base.stage;
 	const GemmaDeviceVariant *v = state->v;
@@ -210,7 +210,7 @@ static SparkStatus GemmaDeviceStep(void *model, const SparkStageRunnerStep *step
 }
 
 static const SparkDeviceAttentionShape *GemmaDeviceKeepShape(const void *raw, uint32_t i) { const GemmaDeviceState *s = (const GemmaDeviceState *)raw; return GemmaDeviceFull(s->v, i) ? &s->full : &s->sliding; }
-static SparkStatus GemmaDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *queue) { GemmaDeviceState *s = (GemmaDeviceState *)model; return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, s->v->layers, GemmaDeviceKeepShape, s); }
+static SparkStatus GemmaDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue) { GemmaDeviceState *s = (GemmaDeviceState *)model; return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, s->v->layers, GemmaDeviceKeepShape, s); }
 static const SparkDeviceStageSpec gemma_device_spec = { sizeof(GemmaDeviceState), 1u, GemmaDevicePreInit, GemmaDeviceShapes, GemmaDeviceConfigure, 0, GemmaDeviceScratchSlices, GemmaDeviceAfterReserve, GemmaDeviceBindWeights, 0, 0 };
 static SparkStatus GemmaDeviceBindDevice(void *model, const SparkStageRunnerDeviceWeights *weights, SparkStageRunnerModelGeometry *geometry) { return SparkDeviceStageModelBindDevice(&gemma_device_spec, model, weights, geometry); }
 

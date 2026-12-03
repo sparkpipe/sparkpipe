@@ -1409,7 +1409,7 @@ static inline SparkStatus GlmStepEnd(void *m, void *fv, SparkStatus st, void *sv
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus GlmStep(void *m, const SparkStageRunnerStep *step, void *sv)
+static inline SparkStatus GlmStep(void *m, const SparkStageRunnerStep *step, SparkDeviceQueue *sv)
 {
 	GlmState *s = (GlmState *)m;
 	GlmFrame frame;
@@ -1424,7 +1424,7 @@ static inline SparkStatus GlmStep(void *m, const SparkStageRunnerStep *step, voi
 	return GlmStepEnd(m, &frame, st, sv);
 }
 
-static inline SparkStatus GlmKeepRows(void *m, const SparkStageRunnerStep *step, const uint32_t *kept, void *sv)
+static inline SparkStatus GlmKeepRows(void *m, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *sv)
 {
 	GlmState *s = (GlmState *)m;
 	const GlmConfig *c = s->cfg;

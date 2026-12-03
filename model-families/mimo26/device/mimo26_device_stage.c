@@ -144,7 +144,7 @@ static SparkStatus MimoDeviceExperts(MimoDeviceState *state, const SparkDeviceFr
 	return status;
 }
 
-static SparkStatus MimoDeviceStep(void *model, const SparkStageRunnerStep *step, void *queue) {
+static SparkStatus MimoDeviceStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue) {
 	MimoDeviceState *state = (MimoDeviceState *)model;
 	SparkDeviceStage *s = &state->base.stage;
 	const MimoDeviceVariant *v = state->v;
@@ -171,7 +171,7 @@ static SparkStatus MimoDeviceStep(void *model, const SparkStageRunnerStep *step,
 
 static const SparkDeviceAttentionShape *MimoDeviceKeepShape(const void *raw, uint32_t i)
 { const MimoDeviceState *s = (const MimoDeviceState *)raw; return MimoDeviceFull(s->v, i) ? &s->full : &s->sliding; }
-static SparkStatus MimoDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *queue)
+static SparkStatus MimoDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
 { MimoDeviceState *s = (MimoDeviceState *)model; return SparkDeviceStageKeepAttentionKv(&s->base.stage, queue, step, kept, s->v->layers, MimoDeviceKeepShape, s); }
 static const SparkDeviceStageSpec mimo_device_spec = { sizeof(MimoDeviceState), 1u, MimoDevicePreInit, MimoDeviceShapes, MimoDeviceConfigure, 0,
 	MimoDeviceScratchSlices, MimoDeviceAfterReserve, MimoDeviceBindWeights, 0, 0 };

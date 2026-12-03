@@ -43,7 +43,7 @@ typedef struct SparkFirmwareModuleHostServices {
     uint64_t kv_backing_maximum_bytes;
     const char *kv_snapshot_directory;
     uint64_t kv_snapshot_maximum_bytes;
-    void *execution_stream;
+    SparkDeviceQueue *execution_stream;
     uint64_t reserved[1];
 } SparkFirmwareModuleHostServices;
 

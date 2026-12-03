@@ -197,12 +197,12 @@ static inline SparkStatus SparkDeviceStageRouteSigmoid(SparkDeviceStage *stage, 
 	return status;
 }
 
-static inline SparkStatus SparkDeviceStageKeepRelocateOnly(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *queue)
+static inline SparkStatus SparkDeviceStageKeepRelocateOnly(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
 {
 	SparkDeviceStage *stage = (SparkDeviceStage *)model;
 	SparkDeviceKeepTensors keep;
 	SparkStatus status = SparkDeviceStageKeepTables(stage, step, kept, &keep);
-	if ( status == SPARK_STATUS_OK && step->tree != 0u ) status = SparkDeviceStageKeepRelocate(stage, (SparkDeviceQueue *)queue, step, &keep);
+	if ( status == SPARK_STATUS_OK && step->tree != 0u ) status = SparkDeviceStageKeepRelocate(stage, queue, step, &keep);
 	return status;
 }
 

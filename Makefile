@@ -771,7 +771,7 @@ MODEL_COMMON_LINK_TARGETS := \
     $(HIDDEN_TRANSPORT_SPARK_HOST_RDMA)
 GLM52_LINK_TARGETS := \
     $(filter build/sparkpipe_glm52_% build/test_glm52_%,$(TOOL_BINARIES) $(TEST_BINARIES)) \
-    build/sparkpipe_glm52_batchplane_model \
+    build/test_glm52_batchplane_model \
     build/test_model_description
 
 DEPLOYMENT_LINK_TARGETS := build/sparkpipe_release_manager build/test_release
@@ -1087,7 +1087,7 @@ build/test_k3_run_equivalence: tests/test_k3_run_equivalence.c tests/host_c/lm_h
 build/test_kv_model_table: tests/test_kv_model_table.c $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) | build
 	$(CC) $(MODEL_COMMON_INCLUDE_FLAGS) $(CUDA_STUB_INCLUDE_FLAGS) $(CFLAGS) $< $(SPARKPIPE_TEST_CUDA_STUB_SOURCE) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
 
-build/sparkpipe_glm52_batchplane_model: tests/studies/sparkpipe_glm52_batchplane_model.c | build
+build/test_glm52_batchplane_model: tests/studies/sparkpipe_glm52_batchplane_model.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 build/sparkpipe_tokenize_prompt: tools/sparkpipe_tokenize_prompt.c $(COMMON_LIBRARY) | build

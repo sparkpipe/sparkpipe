@@ -673,7 +673,7 @@ static SparkStatus D41End(void *raw, void *raw_frame, SparkStatus status)
 
 static const D41ScheduleOps d41_schedule = { 0u, D41Begin, 0, 0, D41LayerRows, D41HasRows, D41Engram, D41HyperMix, D41CollapseNorm,
 	D41Attention, D41AttentionReduce, D41HyperPost, D41Moe, D41Tap, D41Finish, D41LayerEnd, D41End };
-static SparkStatus D41Step(void *model, const SparkStageRunnerStep *step, void *queue) { SparkDeviceFrame f; return D41ScheduleRun(&d41_schedule, model, step, queue, &f); }
+static SparkStatus D41Step(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue) { SparkDeviceFrame f; return D41ScheduleRun(&d41_schedule, model, step, queue, &f); }
 
 static const SparkDeviceStageSpec d41_spec = { sizeof(D41State), 0u, D41PreInit, D41Shapes, D41Configure, D41RecurrentPools, D41ScratchSlices,
 	D41AfterReserve, D41BindWeights, 0, 0 };

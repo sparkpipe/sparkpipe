@@ -406,7 +406,7 @@ static inline SparkStatus ErgoStepEnd(void *model, void *frame_void, SparkStatus
 
 CUDA_STAGE_DEFINE_STEP(ErgoStep, ErgoStepBegin, ErgoStepLayer, ErgoStepEnd, ErgoFrame, ERGO_LAYERS)
 
-static inline SparkStatus ErgoKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
+static inline SparkStatus ErgoKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	ErgoState *s = (ErgoState *)model;
 	const uint32_t kv_elems = 2u * ERGO_KV_HEADS * ERGO_HEAD_DIM;

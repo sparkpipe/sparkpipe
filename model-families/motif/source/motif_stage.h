@@ -344,7 +344,7 @@ static inline SparkStatus MotifStepEnd(void *model, void *frame_void, SparkStatu
 
 CUDA_STAGE_DEFINE_STEP(MotifStep, MotifStepBegin, MotifStepLayer, MotifStepEnd, MotifFrame, MO_LAYERS)
 
-static inline SparkStatus MotifKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
+static inline SparkStatus MotifKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	MotifState *state = (MotifState *)model;
 	return CudaStageKeepMoveTwoViewsC(MO_KV_PAGE_SLOTS, MO_KV_SLOT_BYTES, state->views, MO_LAYERS, MO_SLOT, 0u, 0, 0u, 0u, MotifBaseC(state), step, kept, stream_void, true);

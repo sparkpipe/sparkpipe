@@ -84,7 +84,7 @@ static inline SparkStatus SparkTpChainArm(const SparkTpChainCollectives *collect
 	return(SPARK_STATUS_OK);
 }
 
-static inline SparkStatus SparkTpChainGraphPreLaunch(const SparkTpChainCollectives *collectives,void *stream)
+static inline SparkStatus SparkTpChainGraphPreLaunch(const SparkTpChainCollectives *collectives,SparkDeviceQueue *stream)
 {
 	uint32_t index;
 	SparkStatus status;
@@ -105,7 +105,7 @@ static inline void SparkTpChainCancel(const SparkTpChainCollectives *collectives
 		SparkTpDeviceCollectiveBroadcastCancel(collectives->items[index]);
 }
 
-static inline SparkStatus SparkTpChainSettle(const SparkTpChainCollectives *collectives,void *stream,uint32_t graph)
+static inline SparkStatus SparkTpChainSettle(const SparkTpChainCollectives *collectives,SparkDeviceQueue *stream,uint32_t graph)
 {
 	uint32_t index;
 	SparkStatus status = SPARK_STATUS_OK;

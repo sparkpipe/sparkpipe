@@ -324,7 +324,7 @@ static inline SparkStatus CudaStageKeepMoveTwoViewsC(uint32_t page_slots, uint32
 }
 
 #define CUDA_STAGE_DEFINE_STEP(STEP_FN, BEGIN_FN, LAYER_FN, END_FN, FRAME_TYPE, LAYERS_EXPR) \
-	static inline SparkStatus STEP_FN(void *model, const SparkStageRunnerStep *step, void *stream) \
+	static inline SparkStatus STEP_FN(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *stream) \
 	{ \
 		FRAME_TYPE frame; \
 		SparkStatus status = BEGIN_FN(model, step, &frame, stream); \
@@ -723,14 +723,14 @@ static inline SparkStatus SparkGpuStageAttachKv(void *model, const SparkStageRun
 	return CudaStageKvAttachC(spec->tag, spec->kv, spec->kv_count, model, kv);
 }
 
-static inline SparkStatus SparkGpuStageRecurrentCopy(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, void *stream)
+static inline SparkStatus SparkGpuStageRecurrentCopy(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, SparkDeviceQueue *stream)
 {
 	const CudaStageState *state = (const CudaStageState *)model;
 	CudaStageRecurrent parts[CUDA_STAGE_MAX_RECURRENT];
 	return CudaStageRecurrentCopy(state->spec->tag, parts, state->spec->recurrent_parts != 0 ? state->spec->recurrent_parts(model, parts) : 0u, state->slots, to_buffer, slot, buffer, bytes, stream);
 }
 
-static inline SparkStatus SparkGpuStageResetSlot(void *model, uint32_t slot, void *stream)
+static inline SparkStatus SparkGpuStageResetSlot(void *model, uint32_t slot, SparkDeviceQueue *stream)
 {
 	const CudaStageState *state = (const CudaStageState *)model;
 	CudaStageRecurrent parts[CUDA_STAGE_MAX_RECURRENT];
@@ -739,7 +739,7 @@ static inline SparkStatus SparkGpuStageResetSlot(void *model, uint32_t slot, voi
 
 static inline const void *SparkGpuStageProbeBuffers(void *model) { return model; }
 
-static inline SparkStatus SparkGpuStageUnsupportedSideband(void *model, uint32_t to_buffer, const void *hidden, void *buffer, uint64_t bytes, uint32_t rows, void *stream)
+static inline SparkStatus SparkGpuStageUnsupportedSideband(void *model, uint32_t to_buffer, const void *hidden, void *buffer, uint64_t bytes, uint32_t rows, SparkDeviceQueue *stream)
 {
 	(void)model; (void)to_buffer; (void)hidden; (void)buffer; (void)bytes; (void)rows; (void)stream;
 	SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);

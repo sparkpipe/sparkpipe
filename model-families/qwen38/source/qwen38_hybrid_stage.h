@@ -1352,7 +1352,7 @@ static inline uint32_t QwenGraphKey(void *m, const SparkStageRunnerStep *step)
 	return 1u;
 }
 
-static inline SparkStatus QwenKeepRows(void *m, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
+static inline SparkStatus QwenKeepRows(void *m, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	QwenHybridState *s = (QwenHybridState *)m;
 	const CudaStageState *base = QwenBaseC(s);

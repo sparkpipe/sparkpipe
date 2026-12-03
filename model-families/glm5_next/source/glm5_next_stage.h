@@ -1314,14 +1314,14 @@ static inline SparkStatus Glm5NextAttachKv(void *m, const SparkStageRunnerKv *kv
 	return CudaStageKvAttachC(((const Glm5NextModelState *)m)->cfg->tag, d, 2u, m, kv);
 }
 
-static inline SparkStatus Glm5NextRecurrentCopy(void *m, uint32_t tb, uint32_t slot, void *buf, uint64_t bytes, void *st)
+static inline SparkStatus Glm5NextRecurrentCopy(void *m, uint32_t tb, uint32_t slot, void *buf, uint64_t bytes, SparkDeviceQueue *st)
 {
 	const Glm5NextModelState *s = (const Glm5NextModelState *)m;
 	CudaStageRecurrent p[4];
 	return CudaStageRecurrentCopy(s->cfg->tag, p, Glm5NextRecurrentParts(s, p), s->base.slots, tb, slot, buf, bytes, st);
 }
 
-static inline SparkStatus Glm5NextResetSlot(void *m, uint32_t slot, void *st)
+static inline SparkStatus Glm5NextResetSlot(void *m, uint32_t slot, SparkDeviceQueue *st)
 {
 	const Glm5NextModelState *s = (const Glm5NextModelState *)m;
 	CudaStageRecurrent p[4];
@@ -1376,7 +1376,7 @@ static inline void Glm5NextReport(void *m, uint32_t rank)
 	CudaStageReport(s->cfg->report_tag, rank, f, 3u);
 }
 
-static inline SparkStatus Glm5NextKeepRows(void *m, const SparkStageRunnerStep *step, const uint32_t *kept, void *sv)
+static inline SparkStatus Glm5NextKeepRows(void *m, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *sv)
 {
 	Glm5NextModelState *s = (Glm5NextModelState *)m;
 	Glm5NextLayerBuffers b;

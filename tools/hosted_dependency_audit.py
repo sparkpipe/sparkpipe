@@ -26,6 +26,11 @@ LIBRARY_STEMS = (
 LIBRARY_ALTERNATION = "|".join(LIBRARY_STEMS)
 LIBRARY_FILE = re.compile(rf"lib(?:{LIBRARY_ALTERNATION})\.(?:so(?:\.[0-9][0-9.]*)?|a)")
 LIBRARY_STRING = re.compile(rf"lib(?:{LIBRARY_ALTERNATION})\.so(?:\.[0-9]+)*(?![A-Za-z0-9_])".encode())
+CPP_LIBRARY_STEMS = (r"stdc\+\+", r"c\+\+", r"c\+\+abi")
+CPP_LIBRARY_ALTERNATION = "|".join(CPP_LIBRARY_STEMS)
+CPP_LIBRARY_FILE = re.compile(rf"lib(?:{CPP_LIBRARY_ALTERNATION})\.(?:so(?:\.[0-9][0-9.]*)?|a)")
+CPP_LIBRARY_STRING = re.compile(rf"lib(?:{CPP_LIBRARY_ALTERNATION})\.so(?:\.[0-9]+)*(?![A-Za-z0-9_])".encode())
+CPP_MANGLED_SYMBOL = re.compile(r"^_Z[0-9NLGTZIKDVU]")
 TOOL_FILES = (
     "nvidia-smi", "nvidia-persistenced", "nvidia-debugdump", "nvidia-cuda-mps-control",
     "nvidia-cuda-mps-server", "nvidia-bug-report.sh", "nvidia-ctk", "nvidia-cdi-hook",
@@ -73,6 +78,7 @@ APT_VENDOR_SOURCE = re.compile(
 IMAGE_SKIPPED_DIRECTORIES = ("proc", "sys", "dev")
 IMAGE_NAME_ONLY_PREFIXES = ("lib/firmware/", "usr/lib/firmware/", "lib/modules/", "usr/lib/modules/", "usr/src/")
 DT_NEEDED, DT_STRTAB, DT_STRSZ, DT_SONAME, DT_RPATH, DT_RUNPATH = 1, 5, 10, 14, 15, 29
+SHT_SYMTAB, SHT_STRTAB, SHT_DYNSYM = 2, 3, 11
 LINK_HOPS = 40
 SCAN_CHUNK = 1 << 22
 SCAN_OVERLAP = 256
@@ -112,8 +118,9 @@ def usage_failure(message):
     raise SystemExit(2)
 
 
-def forbidden_library(name):
-    return LIBRARY_FILE.fullmatch(os.path.basename(name)) is not None
+def forbidden_library(name, check_cpp=False):
+    base = os.path.basename(name)
+    return LIBRARY_FILE.fullmatch(base) is not None or (check_cpp and CPP_LIBRARY_FILE.fullmatch(base) is not None)
 
 
 def read_at(source, offset, size):
@@ -182,12 +189,49 @@ def elf_dynamic(source):
     return needed, soname, paths
 
 
+def elf_cpp_symbols(source):
+    ident = read_at(source, 0, 16)
+    if ident[:4] != b"\x7fELF" or ident[4] not in (1, 2) or ident[5] not in (1, 2):
+        raise ElfError("bad ELF identification")
+    wide = ident[4] == 2
+    order = "<" if ident[5] == 1 else ">"
+    header = struct.unpack(order + ("HHIQQQIHHHHHH" if wide else "HHIIIIIHHHHHH"), read_at(source, 16, 48 if wide else 36))
+    shoff, shentsize, shnum = header[5], header[10], header[11]
+    if shoff == 0 or shnum == 0:
+        return []
+    section_format = order + ("IIQQQQIIQQ" if wide else "IIIIIIIIII")
+    section_size = struct.calcsize(section_format)
+    if shnum == 0xffff or shentsize < section_size:
+        raise ElfError("unsupported section header table")
+    table = read_at(source, shoff, shnum * shentsize)
+    sections = [struct.unpack_from(section_format, table, index * shentsize) for index in range(shnum)]
+    min_sym = 24 if wide else 16
+    found = set()
+    for section in sections:
+        if section[1] not in (SHT_SYMTAB, SHT_DYNSYM) or section[5] == 0:
+            continue
+        sym_offset, sym_size, sh_link, entsize = section[4], section[5], section[6], section[9]
+        if entsize < min_sym or sh_link >= len(sections) or sections[sh_link][1] != SHT_STRTAB:
+            continue
+        strtab = read_at(source, sections[sh_link][4], sections[sh_link][5])
+        symtab = read_at(source, sym_offset, sym_size)
+        for offset in range(0, len(symtab) - entsize + 1, entsize):
+            st_name = struct.unpack_from(order + "I", symtab, offset)[0]
+            if st_name == 0 or st_name >= len(strtab) or strtab[st_name:st_name + 2] != b"_Z":
+                continue
+            end = strtab.find(b"\0", st_name)
+            name = (strtab[st_name:] if end < 0 else strtab[st_name:end]).decode("utf-8", "replace")
+            if CPP_MANGLED_SYMBOL.match(name):
+                found.add(name)
+    return sorted(found)
+
+
 def standalone(window, matches):
     return {match.group(0).decode() for match in matches
             if match.start() == 0 or window[match.start() - 1] not in NAME_CHARACTERS}
 
 
-def scan_strings(source):
+def scan_strings(source, check_cpp=False):
     libraries, tools = set(), set()
     source.seek(0)
     tail = b""
@@ -197,15 +241,17 @@ def scan_strings(source):
             break
         window = tail + chunk
         libraries |= standalone(window, LIBRARY_STRING.finditer(window))
+        if check_cpp:
+            libraries |= standalone(window, CPP_LIBRARY_STRING.finditer(window))
         for pattern in TOOL_STRINGS:
             tools |= standalone(window, pattern.finditer(window))
         tail = window[-SCAN_OVERLAP:]
     return libraries, tools
 
 
-def forbidden_name(path):
+def forbidden_name(path, check_cpp=False):
     name = os.path.basename(path.rstrip("/"))
-    if LIBRARY_FILE.fullmatch(name):
+    if LIBRARY_FILE.fullmatch(name) or (check_cpp and CPP_LIBRARY_FILE.fullmatch(name)):
         return "library-file"
     if name in TOOL_FILES:
         return "tool-file"
@@ -215,7 +261,7 @@ def forbidden_name(path):
 
 
 def classify_name(report, relative, name):
-    kind = forbidden_name(relative)
+    kind = forbidden_name(relative, report.mode == "root")
     if kind:
         report.add(kind, relative, name)
     return bool(kind)
@@ -243,8 +289,9 @@ def link_targets(top, path, rooted):
 
 
 def classify_link(report, top, relative, path, rooted):
+    check_cpp = report.mode == "root"
     for target in link_targets(top, path, rooted):
-        kind = forbidden_name(target)
+        kind = forbidden_name(target, check_cpp)
         if kind:
             report.add(kind, relative, f"link to {target}")
 
@@ -259,20 +306,25 @@ def classify_python_package(report, relative, source):
 
 
 def classify_elf(report, relative, source):
+    check_cpp = report.mode == "root"
     needed, soname, paths = elf_dynamic(source)
     for name in needed:
-        if forbidden_library(name):
+        if forbidden_library(name, check_cpp):
             report.add("needed", relative, name)
     for path in paths:
         if CUDA_DIRECTORY.search(path):
             report.add("runpath", relative, path)
-    if forbidden_library(soname):
+    if check_cpp:
+        for symbol in elf_cpp_symbols(source):
+            report.add("cpp-symbol", relative, symbol)
+    if forbidden_library(soname, check_cpp):
         report.add("soname", relative, soname)
         return None
     return set(needed) | {soname}
 
 
 def audit_file(report, relative, path, scan):
+    check_cpp = report.mode == "root"
     with open(path, "rb") as source:
         classify_python_package(report, relative, source)
         source.seek(0)
@@ -283,7 +335,7 @@ def audit_file(report, relative, path, scan):
                 return
         if not scan:
             return
-        libraries, tools = scan_strings(source)
+        libraries, tools = scan_strings(source, check_cpp)
     for name in sorted(libraries - known):
         report.add("library-string", relative, name)
     for name in sorted(tools):
