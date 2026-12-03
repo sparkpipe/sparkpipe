@@ -1887,6 +1887,34 @@ kernel[32, 32] self_mod_no_double_fold(global u32* o, u32 d, u32 r, u32 c) {
     iadd3_i_imms = [(lo >> 32) & 0xFFFFFFFF for lo, _ in insns if (lo & 0xFFFF) == 0x7810]
     assert iadd3_i_imms.count(1) == 1, f"self-modifying k += 1 must not fold +1 into r + k: {iadd3_i_imms}"
 
+    warp_store_src = """
+kernel[32, 32] warp_store_drain(global u32* o, u32 x) {
+    shared u32 s[4];
+    reg u32 lane = lane_id();
+    if (lane == 0) {
+        reg u32 y = ldg32_stream(o);
+        sts32(s, 0, 0);
+        sts32(s, 1, x ^ y);
+    }
+    reg u32 m0 = ballot(0);
+    reg u32 v = lds32(s, 1);
+    stg32_sys(ptr_add(o, lane, 4), v ^ m0);
+    reg u32 m1 = ballot(0);
+    if (lane == 0) {
+        stg32_sys(ptr_add(o, 32, 4), m1);
+    }
+}
+"""
+    secs, _ = compile_src(warp_store_src)
+    insns = secs[0][1]
+    sts_rds = [((hi >> 49) & 7) for lo, hi in insns if (lo & 0xFFF) in (0x388, 0x988)]
+    assert len(sts_rds) >= 2 and all(rd < 6 for rd in sts_rds), f"every STS including STS [0x0], RZ must assign rd < 6: {sts_rds}"
+    rd_bit = 1 << sts_rds[0]
+    bsync_waits = [((hi >> 52) & 0x3F) for lo, hi in insns if (lo & 0xFFFF) == 0x7941]
+    ws_waits = [((hi >> 52) & 0x3F) for lo, hi in insns if (lo & 0xFFFF) == 0x7948]
+    assert any((w & rd_bit) != 0 for w in bsync_waits), f"BSYNC after divergent STS must drain store rd bit {hex(rd_bit)}: {bsync_waits}"
+    assert any((w & rd_bit) != 0 for w in ws_waits), f"WARPSYNC.ALL (ballot) after STG must drain store rd bit {hex(rd_bit)}: {ws_waits}"
+
 
 def main():
     test_anti_slop_hard_errors()

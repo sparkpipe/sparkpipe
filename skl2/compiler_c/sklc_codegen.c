@@ -3678,7 +3678,7 @@ static Skl2Insn encode_one_op(const CodeOp *op, int64_t delta) {
 
 typedef struct BarState {
     uint8_t wr_bar[256], rd_bar[256], uwr_bar[SKL2_UREG_LIMIT];
-    uint8_t live_mask, acq_mask, has_bar_batch[SKL2_BAR_COUNT];
+    uint8_t live_mask, acq_mask, store_mask, has_bar_batch[SKL2_BAR_COUNT];
     uint16_t bar_count[SKL2_BAR_COUNT];
     uint32_t bar_batch[SKL2_BAR_COUNT];
 } BarState;
@@ -3686,7 +3686,7 @@ static void bar_clear_mask(BarState *bs, uint8_t mask) {
     uint8_t inv = (uint8_t)~mask;
     for (int r = 0; r < 255; ++r) { bs->wr_bar[r] &= inv; bs->rd_bar[r] &= inv; }
     for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u) bs->uwr_bar[u] &= inv;
-    bs->live_mask &= inv; bs->acq_mask &= inv;
+    bs->live_mask &= inv; bs->acq_mask &= inv; bs->store_mask &= inv;
     for (uint32_t b = 0u; b < SKL2_BAR_COUNT; ++b)
         if ((mask & (1u << b)) != 0u) { bs->has_bar_batch[b] = 0u; bs->bar_batch[b] = 0u; bs->bar_count[b] = 0u; }
 }
@@ -3701,9 +3701,9 @@ static int bar_meet(BarState *dst, const BarState *src, uint16_t cap) {
         uint8_t nu = (uint8_t)(dst->uwr_bar[u] | src->uwr_bar[u]);
         if (nu != dst->uwr_bar[u]) { dst->uwr_bar[u] = nu; ch = 1; }
     }
-    uint8_t nl = (uint8_t)(dst->live_mask | src->live_mask), na = (uint8_t)(dst->acq_mask | src->acq_mask);
+    uint8_t nl = (uint8_t)(dst->live_mask | src->live_mask), na = (uint8_t)(dst->acq_mask | src->acq_mask), ns = (uint8_t)(dst->store_mask | src->store_mask);
     if (nl != dst->live_mask) { dst->live_mask = nl; ch = 1; }
-    if (na != dst->acq_mask) { dst->acq_mask = na; ch = 1; }
+    if (na != dst->acq_mask) { dst->acq_mask = na; ch = 1; } if (ns != dst->store_mask) { dst->store_mask = ns; ch = 1; }
     for (uint32_t b = 0u; b < SKL2_BAR_COUNT; ++b) {
         uint16_t sc = src->bar_count[b] > cap ? cap : src->bar_count[b];
         if (dst->bar_count[b] == 0u && sc > 0u) {
@@ -3765,6 +3765,8 @@ typedef struct BarPassCfg {
     uint8_t dyn_mask;
     int assign_bars;
 } BarPassCfg;
+static int op_is_sync_store(const CodeOp *op) { return op->kind == OP_STS || op->kind == OP_STG || op->kind == OP_STG256 || op->kind == OP_ATOMG_U32 || op->kind == OP_ATOMG_CAS_U64; }
+static int op_uses_rd_bar(const CodeOp *op) { return !rset_empty(&op->mem_addr_reads) || op->kind == OP_STS || op->kind == OP_STG || op->kind == OP_STG256; }
 static void bar_step_block(KernelCompiler *kc, size_t bs_idx, size_t be_idx, BarState *bs, BarPassCfg *cfg, uint8_t back_gen, Skl2Vec *real_ops) {
     for (size_t i = bs_idx; i < be_idx; ++i) {
         CodeOp *op = kc->ops[i];
@@ -3783,9 +3785,9 @@ static void bar_step_block(KernelCompiler *kc, size_t bs_idx, size_t be_idx, Bar
             if (bs->uwr_bar[u] != 0u && (urw & (1ull << u)) != 0u) wait_mask |= bs->uwr_bar[u];
         if (op->is_bar) {
             if (op->kind == OP_CCTL_IVALL && op->flags == 1) wait_mask |= bs->acq_mask;
-            else if (op->kind == OP_WARPSYNC_ALL) { if (op->flags == 0) wait_mask |= (uint8_t)(bs->live_mask & cfg->dyn_mask); }
-            else if (op->kind != OP_BSYNC && op->kind != OP_LDGDEPBAR && op->kind != OP_DEPBAR_LE &&
-                     op->kind != OP_NANOSLEEP && op->kind != OP_CS2R_GT)
+            else if (op->kind == OP_WARPSYNC_ALL) wait_mask |= (uint8_t)((op->flags == 0 ? bs->live_mask : bs->store_mask) & cfg->dyn_mask);
+            else if (op->kind == OP_BSYNC) wait_mask |= (uint8_t)(bs->store_mask & cfg->dyn_mask);
+            else if (op->kind != OP_LDGDEPBAR && op->kind != OP_DEPBAR_LE && op->kind != OP_NANOSLEEP && op->kind != OP_CS2R_GT)
                 wait_mask |= bs->live_mask;
         } else if (op->is_exit) wait_mask |= bs->live_mask;
         else if (op->kind == OP_BRA && back_gen != 0u) {
@@ -3816,12 +3818,12 @@ static void bar_step_block(KernelCompiler *kc, size_t bs_idx, size_t be_idx, Bar
             } else if (bs->bar_count[w] >= cfg->bar_cap) wait_mask |= (uint8_t)(1u << w);
             if (cfg->assign_bars) op->wr = (uint8_t)w;
         }
-        if (!rset_empty(&op->mem_addr_reads)) {
+        if (op_uses_rd_bar(op)) {
             if (cfg->assign_bars) op->rd = (uint8_t)cfg->rd_slot;
             if (bs->bar_count[op->rd] >= cfg->bar_cap) wait_mask |= (uint8_t)(1u << op->rd);
         }
         uint8_t self_conflict = (uint8_t)((op->var_lat && (wait_mask & (1u << op->wr)) ? (1u << op->wr) : 0u) |
-            (!rset_empty(&op->mem_addr_reads) && (wait_mask & (1u << op->rd)) ? (1u << op->rd) : 0u));
+            (op_uses_rd_bar(op) && (wait_mask & (1u << op->rd)) ? (1u << op->rd) : 0u));
         if (self_conflict != 0u) {
             if (real_ops != NULL) attach_or_emit_wait(real_ops, kc->a, self_conflict);
             wait_mask &= (uint8_t)~self_conflict; bar_clear_mask(bs, self_conflict);
@@ -3836,17 +3838,17 @@ static void bar_step_block(KernelCompiler *kc, size_t bs_idx, size_t be_idx, Bar
             }
             for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u)
                 if ((op->uwrites & (1ull << u)) != 0u) { if (op->pred == ISA_PT) bs->uwr_bar[u] = wm; else bs->uwr_bar[u] |= wm; }
-            bs->live_mask |= wm;
+            bs->live_mask |= wm; if (op_is_sync_store(op)) bs->store_mask |= wm;
             if ((op->kind == OP_LDG || op->kind == OP_LDG256) && op->flags == 1) bs->acq_mask |= wm;
             bs->has_bar_batch[op->wr] = (uint8_t)(op->batch_id != 0u &&
                 (bs->bar_count[op->wr] == 0u || (bs->has_bar_batch[op->wr] && bs->bar_batch[op->wr] == op->batch_id)) ? 1u : 0u);
             bs->bar_batch[op->wr] = bs->has_bar_batch[op->wr] ? op->batch_id : 0u;
             if (bs->bar_count[op->wr] < cfg->bar_cap) bs->bar_count[op->wr]++;
         }
-        if (!rset_empty(&op->mem_addr_reads)) {
+        if (op_uses_rd_bar(op)) {
             uint8_t rm = (uint8_t)(1u << op->rd);
             for (int r = 0; r < 255; ++r) if (rset_has(&op->mem_addr_reads, (uint32_t)r)) bs->rd_bar[r] |= rm;
-            bs->live_mask |= rm;
+            bs->live_mask |= rm; if (op_is_sync_store(op)) bs->store_mask |= rm;
             if ((op->kind == OP_LDG || op->kind == OP_LDG256) && op->flags == 1) bs->acq_mask |= rm;
             bs->has_bar_batch[op->rd] = 0u; bs->bar_batch[op->rd] = 0u;
             if (bs->bar_count[op->rd] < cfg->bar_cap) bs->bar_count[op->rd]++;
@@ -3913,7 +3915,7 @@ static void resolve_scoreboards(KernelCompiler *kc, Skl2Vec *real_ops) {
         uint8_t bg = 0u;
         for (size_t k = blk_s[tb]; k < blk_e[b]; ++k) {
             if (kc->ops[k]->var_lat) bg |= (uint8_t)(1u << kc->ops[k]->wr);
-            if (!rset_empty(&kc->ops[k]->mem_addr_reads)) bg |= (uint8_t)(1u << kc->ops[k]->rd);
+            if (op_uses_rd_bar(kc->ops[k])) bg |= (uint8_t)(1u << kc->ops[k]->rd);
         }
         back_gen[b] = (uint8_t)(bg & cfg.dyn_mask);
     }
