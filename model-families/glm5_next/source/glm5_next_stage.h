@@ -652,7 +652,7 @@ static inline int32_t Glm5NextMoeExpertsC(uint32_t codec, const Glm5NextLayerBuf
 				};
 				const SparkGpuArg af[7] = { SparkGpuArgP(b->expert_w1_weight), SparkGpuArgP(b->expert_w1_scale), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w1), SparkGpuArgP(b->route_source_token), SparkGpuArgP(b->intermediate_bf16) };
 				const SparkGpuArg ab[6] = { SparkGpuArgP(b->expert_w1_weight), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w1), SparkGpuArgP(b->route_source_token), SparkGpuArgP(b->intermediate_bf16) };
-				st = Glm5NextSkl2LaunchArgs(kW1[fp8][CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, sh), 1u, 1u, 256u, 1u, sh, stream, fp8 ? af : ab, fp8 ? 7u : 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+				st = Glm5NextSkl2LaunchArgs(kW1[fp8][CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, sh), 1u, 1u, (!fp8 && tm == 16u) ? 128u : 256u, 1u, sh, stream, fp8 ? af : ab, fp8 ? 7u : 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 			}
 			else if ( fp8 )
 				st = Glm5NextSkl2_g5n_moe_exact_w1_act_fp8(b->expert_intermediate / 4u, G5N_EXPERTS, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->normed_bf16, b->group_row_offset, b->route_source_token, b->intermediate_bf16) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;

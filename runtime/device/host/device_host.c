@@ -734,6 +734,13 @@ SparkStatus SparkDeviceBackendQueueCapture(SparkDeviceQueue *queue, uint32_t cap
 	return(SparkDeviceRecordError(SPARK_STATUS_UNSUPPORTED,"queue_capture",queue->owner,0,"the host backend records no queue into a graph"));
 }
 
+uint32_t SparkDeviceBackendQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence)
+{
+	(void)queue;
+	(void)target_sequence;
+	return(0u);
+}
+
 uint64_t SparkDeviceBackendQueueCompleted(SparkDeviceQueue *queue)
 {
 	HostQueue *host = (HostQueue *)queue->backend;

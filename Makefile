@@ -11,7 +11,7 @@ SPARKPIPE_TEST_CUDA_STUB_SOURCE := tests/cuda_stub/cuda_runtime_stub.c
 MODEL_COMMON_INCLUDE_FLAGS := $(CORE_INCLUDE_FLAGS) -Imodel-families/common/include
 SPARKPIPE_DEVICE ?= nvrm
 SPARKPIPE_DEVICE_FLAVOURS := nvrm
-SPARK_BUILD_COMMIT ?= $(shell git rev-parse --short=9 HEAD 2>/dev/null || printf unknown)
+SPARK_BUILD_COMMIT ?= $(shell git rev-parse --short=9 HEAD 2>/dev/null || (test -r BUILD_COMMIT && cat BUILD_COMMIT) || printf unknown)
 SPARK_BUILD_KERNEL_PROVIDER ?= skl2
 ifneq ($(words $(SPARKPIPE_DEVICE)) $(filter $(SPARKPIPE_DEVICE),$(SPARKPIPE_DEVICE_FLAVOURS)),1 $(SPARKPIPE_DEVICE))
 $(error SPARKPIPE_DEVICE=$(SPARKPIPE_DEVICE) is not a device flavour; the flavours are $(SPARKPIPE_DEVICE_FLAVOURS))
@@ -483,6 +483,7 @@ PYTHON_TESTS := \
 	tests/test_geometry_required_switches.py \
 	tests/test_graph_ignores_gather.py \
 	tests/test_family_defines_single_source.py \
+	tests/test_skl2_launch_shapes.py \
 	tests/test_no_source_comments.py \
 	tests/test_ci_supply_chain.py \
 	tests/test_cuda_gate_toolkit.py \
