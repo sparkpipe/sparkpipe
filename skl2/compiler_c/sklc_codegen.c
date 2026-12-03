@@ -513,7 +513,7 @@ static int try_val_call_const(KernelCompiler *kc, const Skl2Expr *e, Skl2MetaVal
     if (strcmp(e->sval, "f32_as_u32") == 0 && av.kind == META_FLOAT) { mv->kind = META_INT; mv->ival = (int64_t)isa_f32_bits(av.fval); return 1; }
     if (av.kind != META_INT || is_wide_int(&av)) return 0;
     uint32_t x = (uint32_t)av.ival;
-    if (strcmp(e->sval, "u32_as_f32") == 0) { float f = 0.0f; memcpy(&f, &x, 4u); mv->kind = META_FLOAT; mv->fval = (double)f; return 1; }
+    if (strcmp(e->sval, "u32_as_f32") == 0) { float f = 0.0f; memcpy(&f, &x, sizeof(f)); mv->kind = META_FLOAT; mv->fval = (double)f; return 1; }
     if (strcmp(e->sval, "u32_to_f32") == 0 && !is_i32_expr(kc, e->args[0])) { mv->kind = META_FLOAT; mv->fval = (double)(float)x; return 1; }
     if (strcmp(e->sval, "ctz") == 0 && x != 0u) { mv->kind = META_INT; mv->ival = __builtin_ctz(x); return 1; }
     if (strcmp(e->sval, "popc") == 0) { mv->kind = META_INT; mv->ival = __builtin_popcount(x); return 1; }
@@ -2960,7 +2960,7 @@ static int opt_try_const_reg(uint32_t r, CodeOp *const def_op[256], uint32_t *ou
 
 static int opt_bits_to_fval(uint32_t bits, double *out_fv) {
     float f = 0.0f;
-    memcpy(&f, &bits, 4u);
+    memcpy(&f, &bits, sizeof(f));
     if (isa_f32_bits((double)f) != bits) return 0;
     *out_fv = (double)f;
     return 1;
