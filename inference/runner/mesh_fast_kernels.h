@@ -495,7 +495,7 @@ SparkGpuError SparkTpLaunchMeshHardwareFast(SparkGpuStream stream,void *band,uin
     if ( stage == SPARK_TP_MESH_STAGE_ALL && operation == SPARK_TP_MESH_OPERATION_ALL_TO_ALL && (slice_routes & SPARK_TP_MESH_ROUTES_PEER) != 0u && staging != 0 && sm_ok != 0u )
     {
         const uint64_t sl = SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES / sizeof(uint16_t);
-        if ( elements <= sl && sl * sizeof(uint16_t) <= slot_bytes - SPARK_WEIGHTD_MESH_SLOT_TRAILER_BYTES && SparkTpMeshAllToAllPipelined(elements,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u )
+        if ( elements <= (SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES - 8u) / sizeof(uint16_t) && sl * sizeof(uint16_t) <= slot_bytes - SPARK_WEIGHTD_MESH_SLOT_TRAILER_BYTES && SparkTpMeshAllToAllPipelined(elements,SPARK_WEIGHTD_MESH_HALF_PAYLOAD_BYTES) == 0u )
         {
             const uint64_t sb = (elements * sizeof(uint16_t) + 7u) & ~UINT64_C(7);
             rt.fields.mode = SPARK_WEIGHTD_MESH_ROUTE_PEER; rt.fields.slice_bytes = sb;
