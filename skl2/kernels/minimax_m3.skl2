@@ -16,15 +16,17 @@ macro mm3_swigluoai_f32(g_in, u_in, alpha, limit, out_v) {
 @pdl @concept(norm) template kernel[256, 48] mm3_gemma_rmsnorm_tpl<ADD_RES>(
     global u16* x_io, if (ADD_RES == 1) global u16* delta_bf16, global u16* weight_bf16, global u16* out_bf16,
     u32 rows, u32 hidden, f32 eps) {
-    shared f32 sh_red[8]; reg u32 row = 0; reg u32 tid = 0; reg u32 wid = 0; reg u32 lane = 0;
+    shared f32 sh_red[8]; reg u32 vec8 = hidden >> 3;
+    reg u32 row = 0; reg u32 tid = 0; reg u32 wid = 0; reg u32 lane = 0;
     pdl_row_prologue(rows, row, tid, wid, lane);
-    reg u32 vec8 = hidden >> 3; reg u64 xrow = ptr_add(x_io, mul_wide_u32(row, vec8), 16);
-    reg u64 orow = ptr_add(out_bf16, mul_wide_u32(row, vec8), 16);
+    reg u64 row_off = mul_wide_u32(row, vec8);
+    reg u64 xrow = ptr_add(x_io, row_off, 16);
+    reg u64 orow = ptr_add(out_bf16, row_off, 16);
     reg f32 sq = 0.0f;
     for (reg u32 c = tid; c < vec8; c += 256) {
         reg u32x4 xv = ldg128_stream(ptr_add(xrow, c, 16));
         if constexpr (ADD_RES == 1) {
-            reg u32x4 dv = ldg128_stream(ptr_add(delta_bf16, mul_wide_u32(row, vec8) + c, 16));
+            reg u32x4 dv = ldg128_stream(ptr_add(delta_bf16, row_off + c, 16));
             reg u32 r0 = pack_bf16x2(bf16_lo(xv[0]) + bf16_lo(dv[0]), bf16_hi(xv[0]) + bf16_hi(dv[0]));
             reg u32 r1 = pack_bf16x2(bf16_lo(xv[1]) + bf16_lo(dv[1]), bf16_hi(xv[1]) + bf16_hi(dv[1]));
             reg u32 r2 = pack_bf16x2(bf16_lo(xv[2]) + bf16_lo(dv[2]), bf16_hi(xv[2]) + bf16_hi(dv[2]));
