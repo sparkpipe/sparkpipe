@@ -1546,13 +1546,14 @@ kernel[32, 64] qmma_ur_haz(global f32* o) {
 """
     secs, _ = compile_src(qmma_src)
     insns = secs[0][1]
-    umovs = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x7882 and ((lo >> 16) & 0xFF) == 6]
+    umovs = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x7882]
     qmmas = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x747A]
-    assert len(umovs) >= 2 and len(qmmas) == 2, (umovs, qmmas)
-    raw_cyc = sum((insns[j][1] >> 41) & 0xF for j in range(umovs[0], qmmas[0]))
-    war_cyc = sum((insns[j][1] >> 41) & 0xF for j in range(qmmas[0], umovs[1]))
-    assert raw_cyc >= 9, f"UR->PIPE_MMA RAW stall too short: {raw_cyc}"
-    assert war_cyc >= 18, f"PIPE_MMA->UR WAR stall too short: {war_cyc}"
+    assert len(umovs) == 2 and len(qmmas) == 2, (umovs, qmmas)
+    umov_urs = [(insns[i][0] >> 16) & 0xFF for i in umovs]
+    assert umov_urs == [6, 9] and umovs[1] < qmmas[0], (umov_urs, umovs, qmmas)
+    raw0 = sum((insns[j][1] >> 41) & 0xF for j in range(umovs[0], qmmas[0]))
+    raw1 = sum((insns[j][1] >> 41) & 0xF for j in range(umovs[1], qmmas[1]))
+    assert raw0 >= 9 and raw1 >= 9, f"UR->PIPE_MMA RAW stall too short: {raw0}, {raw1}"
 
     pipe_shfl_src = """
 kernel[32, 48] pipe_shfl(global u32* o, global u32* s, u32 n) {
@@ -1652,12 +1653,87 @@ kernel[32, 32] ws_smem(global u32* o, u32 v) {
         assert bnd_f.read_bytes()[16:32].split(b"\x00", 1)[0] == b"sm_121a"
 
 
+def test_codegen_perf_optimizations():
+    fuse_src = """
+kernel[32, 32] fuse3(global u32* o, u32 a, u32 b, u32 c) {
+    stg32(o, (a + b) + c);
+    stg32(ptr_add(o, 1, 4), (a * b) + c);
+    stg32(ptr_add(o, 2, 4), (a & b) | c);
+}
+"""
+    secs, _ = compile_src(fuse_src)
+    insns = secs[0][1]
+    iadd3s = [(lo, hi) for lo, hi in insns if (lo & 0xFFF) == 0x210]
+    imads = [(lo, hi) for lo, hi in insns if (lo & 0xFFFF) == 0x7224]
+    lop3s = [(lo, hi) for lo, hi in insns if (lo & 0xFFFF) == 0x7212]
+    assert len(iadd3s) == 1 and (iadd3s[0][1] & 0xFF) != 0xFF, iadd3s
+    assert len(imads) == 1 and (imads[0][1] & 0xFF) != 0xFF, imads
+    assert len(lop3s) == 1 and (lop3s[0][1] & 0xFF) != 0xFF and ((lop3s[0][1] >> 8) & 0xFF) == 0xF8, lop3s
+
+    ifconv_src = """
+kernel[32, 48] if_conv_tie(global u32* oi, global u32* ov, f32 cand, u32 ci, f32 best, u32 bi) {
+    reg f32 bv = best;
+    reg u32 bk = bi;
+    if (cand > bv) { bv = cand; bk = ci; }
+    else if (cand == bv) { if (ci < bk) { bk = ci; } }
+    stg32(oi, bk);
+    stg32(ov, f32_as_u32(bv));
+}
+"""
+    secs, _ = compile_src(ifconv_src)
+    insns = secs[0][1]
+    body = insns[:next(i for i, (lo, _) in enumerate(insns) if (lo & 0xFFF) == 0x94D)]
+    assert not any((lo & 0xFFFF) in (0x7945, 0x7941) or (lo & 0xFFF) == 0x947 for lo, _ in body)
+    assert sum(1 for lo, _ in body if (lo & 0xFFFF) == 0x7207) == 4
+
+    dce_src = """
+kernel[32, 32] dce_alias(global u32* o, f32 a, f32 b, u32 x) {
+    reg f32 r = 0.0f;
+    reg u32 alias = x;
+    r = a + b;
+    stg32(o, f32_as_u32(r) + alias);
+}
+"""
+    secs, _ = compile_src(dce_src)
+    insns = secs[0][1]
+    assert not any((lo & 0xFFF) in (0x802, 0x202) for lo, _ in insns), insns
+
+    qmma_loop_src = """
+kernel[32, 64] qmma_hoist(global f32* o, u32 n) {
+    reg u32x4 a = pack_u32x4(0, 0, 0, 0);
+    reg u32x2 b = pack_u32x2(0, 0);
+    reg f32x4 c = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    reg u32 sa = 0; reg u32 sb = 0;
+    for (reg u32 i = 0; i < n; i += 1) {
+        c = qmma_mxf8_e4m3(a, b, c, sa, sb, 1, 0);
+        c = qmma_mxf8_e4m3(a, b, c, sa, sb, 1, 0);
+    }
+    stg32(o, f32_as_u32(c[0]));
+}
+"""
+    secs, _ = compile_src(qmma_loop_src)
+    insns = secs[0][1]
+    assert sum(1 for lo, _ in insns if (lo & 0xFFFF) == 0x7882) == 1
+
+    ieee_src = """
+kernel[32, 32] ieee_exact(global u32* o, f32 x, f32 y, f32 z) {
+    stg32(o, f32_as_u32((x * y) + z));
+    stg32(ptr_add(o, 1, 4), f32_as_u32(-0.0f));
+}
+"""
+    secs, _ = compile_src(ieee_src)
+    insns = secs[0][1]
+    assert not any((lo & 0xFFF) == 0x223 for lo, _ in insns)
+    assert any((lo & 0xFFF) == 0x802 and ((lo >> 32) & 0xFFFFFFFF) == 0x80000000 for lo, _ in insns)
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
     test_skl2c_1_2_audit_hardening()
     test_audit_f1_skl2_hardening()
     test_audit_c_compiler_fixes()
+    test_codegen_perf_optimizations()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()
