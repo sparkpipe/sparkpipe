@@ -1,0 +1,26 @@
+{
+  "prefix": "",
+  "plain_prefix": "",
+  "thinking_prefix": "",
+  "system": "<|im_start|>system\n",
+  "system_thinking": "<|im_start|>system\n",
+  "user": "<|im_start|>user\n",
+  "observation": "<|im_start|>tool\n",
+  "assistant": "<|im_start|>assistant\n",
+  "assistant_thinking": "<|im_start|>assistant\n",
+  "assistant_suffix": "<|im_end|>\n",
+  "turn_suffix": "<|im_end|>\n",
+  "generation": "<|im_start|>assistant\n<think>\n</think>\n",
+  "generation_thinking": "<|im_start|>assistant\n<think>\n",
+  "stop_markers": [
+    "<|im_end|>",
+    "<｜end▁of▁sentence｜>",
+    "<｜▁pad▁｜>"
+  ],
+  "control_markers": [
+    "<|im_start|>",
+    "<|im_end|>",
+    "<think>",
+    "</think>"
+  ]
+}
