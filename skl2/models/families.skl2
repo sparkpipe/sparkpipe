@@ -236,6 +236,9 @@ model step5_preview extends ReferenceMoeTransformer@latest {
     hidden = 4096; layers = 92; vocab = 128896; heads = 64; kv_heads = 4; head_dim = 192; sliding_window = 512; attention_period = 4; moe_experts = 352; moe_topk = 8;
     moe_intermediate = 1536; shared_experts = 1; dense_layers = 4; index_heads = 16; index_topk = 512; moe_codec = FP8_E4M3; rms_eps = 1e-5; bundle_select = ["step5_*"];
 }
+model nemotron_h extends ReferenceHybridTransformer@latest {
+    hidden = 4096; layers = 88; vocab = 131072; heads = 32; kv_heads = 2; head_dim = 128; rope = false; conv_kernel = 4; moe_experts = 512; moe_topk = 22; moe_intermediate = 2688; shared_experts = 1; weight_codec = FP8_E4M3; moe_codec = NVFP4_UE4M3; rms_eps = 1e-5; bundle_select = ["nem_*"];
+}
 
 model drafters extends ReferenceTransformer@latest {
     hidden = 4096; layers = 5; vocab = 151936; heads = 32; kv_heads = 8; head_dim = 128; rms_eps = 1e-6;

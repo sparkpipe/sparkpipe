@@ -1,0 +1,24 @@
+#include "sparkpipe/spark_nemotron_h_stage_model.h"
+#include "nemotron_h_stage.h"
+
+_Static_assert(NEM_HEAD_DIM == 128u, "Nemotron-H uses head_dim=128");
+_Static_assert(NEM_TP == 1u || NEM_TP == 4u || NEM_TP == 8u || NEM_TP == 16u, "Nemotron-H supports TP1, TP4, TP8, TP16");
+
+const SparkStageRunnerModelInterface *SparkNemotronHStageModel(void)
+{
+	static const SparkStageRunnerModelInterface kInterface = SPARK_GPU_STAGE_INTERFACE_BASE(
+		NEM_TAG, NEM_NAME, "official", NemOpen, SparkGpuStageDenseManifest, NemBind, NemStep,
+		NemAttachKv, SparkGpuStageReport, SparkGpuStageCheckErrors, NemStepBegin, NemStepLayer, NemStepEnd,
+		NemFrame, .lane = 0, .keep_rows = NemKeepRows);
+	return &kInterface;
+}
+
+SparkStatus SparkNemotronHMtpDraft(void *model, const SparkNemotronHMtpDraftRequest *request, SparkNemotronHMtpDraftResult *result, void *queue)
+{ return NemMtpDraftImpl(model, request, result, queue); }
+
+SparkStatus SparkNemotronHMtpVerify(void *model, uint32_t sequence_slot, uint32_t anchor_position, const uint32_t *draft_tokens,
+	const uint32_t *target_tokens, uint32_t draft_count, SparkNemotronHMtpVerifyResult *result)
+{ return NemMtpVerifyImpl(model, sequence_slot, anchor_position, draft_tokens, target_tokens, draft_count, result); }
+
+SparkStatus SparkNemotronHMtpReset(void *model, uint32_t sequence_slot, void *queue)
+{ return NemMtpResetImpl(model, sequence_slot, queue); }

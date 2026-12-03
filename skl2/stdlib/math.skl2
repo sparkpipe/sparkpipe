@@ -792,3 +792,9 @@
         nvfp4_dot16_lowreg(_w1[2], _w1[3], _a2, _a3, _d0); out_d = fma(_d0, _sf.y, out_d);
     }
 }
+@export macro online_softmax_step_f32(sc, rmax, rsum, out_rf, out_w) {
+    reg f32 _nm = maxf(rmax, sc);
+    out_rf = (f32_as_u32(rmax) == 0xFF800000) ? 0.0f : exp2_ftz((rmax - _nm) * 1.4426950408889634f);
+    out_w = exp2_ftz((sc - _nm) * 1.4426950408889634f);
+    rmax = _nm; rsum = fma(rsum, out_rf, out_w);
+}

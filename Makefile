@@ -174,6 +174,13 @@ STEP5_PREVIEW_TP16_SERVING_ADAPTER := build/libstep5_preview_tp16_serving_adapte
 STEP5_PREVIEW_CONTRACT := model_contracts/step5_preview_authoritative.json
 STEP5_PREVIEW_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(STEP5_PREVIEW_CONTRACT)"; else shasum -a 256 "$(STEP5_PREVIEW_CONTRACT)"; fi | awk '{print $$1}')
 STEP5_PREVIEW_SOURCES := modules/step5_preview_resident_decode_stage/source/spark_step5_preview_stage_serving.c inference/runner/stage_serving_adapter.c modules/step5_preview_resident_decode_stage/source/spark_step5_preview_stage_model.c
+NEMOTRON_H_TP1_SERVING_ADAPTER := build/libnemotron_h_tp1_serving_adapter.$(SHARED_LIBRARY_EXT)
+NEMOTRON_H_TP4_SERVING_ADAPTER := build/libnemotron_h_tp4_serving_adapter.$(SHARED_LIBRARY_EXT)
+NEMOTRON_H_TP8_SERVING_ADAPTER := build/libnemotron_h_tp8_serving_adapter.$(SHARED_LIBRARY_EXT)
+NEMOTRON_H_TP16_SERVING_ADAPTER := build/libnemotron_h_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
+NEMOTRON_H_CONTRACT := model_contracts/nemotron_h_authoritative.json
+NEMOTRON_H_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(NEMOTRON_H_CONTRACT)"; else shasum -a 256 "$(NEMOTRON_H_CONTRACT)"; fi | awk '{print $$1}')
+NEMOTRON_H_SOURCES := modules/nemotron_h_resident_decode_stage/source/spark_nemotron_h_stage_serving.c inference/runner/stage_serving_adapter.c modules/nemotron_h_resident_decode_stage/source/spark_nemotron_h_stage_model.c
 LING3_FLASH_TP16_SERVING_ADAPTER := build/libling3_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 LING3_FIN_TP16_SERVING_ADAPTER := build/libling3_fin_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 LING31_FLASH_TP16_SERVING_ADAPTER := build/libling31_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -254,6 +261,10 @@ STAGE_RUNNER_BINARIES := \
 	$(STEP5_PREVIEW_TP4_SERVING_ADAPTER) \
 	$(STEP5_PREVIEW_TP8_SERVING_ADAPTER) \
 	$(STEP5_PREVIEW_TP16_SERVING_ADAPTER) \
+	$(NEMOTRON_H_TP1_SERVING_ADAPTER) \
+	$(NEMOTRON_H_TP4_SERVING_ADAPTER) \
+	$(NEMOTRON_H_TP8_SERVING_ADAPTER) \
+	$(NEMOTRON_H_TP16_SERVING_ADAPTER) \
 	$(K3_TP16_SERVING_ADAPTER) \
 	$(K31_PRO_TP16_SERVING_ADAPTER) \
 	$(QWEN38_27B_TP16_SERVING_ADAPTER) \
@@ -490,6 +501,7 @@ PYTHON_TESTS := \
 	tests/test_muse_spark_skl2_cpu.py \
 	tests/test_minimax_m3_skl2_cpu.py \
 	tests/test_step5_skl2_cpu.py \
+	tests/test_nemotron_h_skl2_cpu.py \
 	tests/test_sparkpipe_fsck_health_automount.py \
 	tests/test_gemm_k_alignment.py \
 	tests/test_grouped_moe_source_contracts.py \
@@ -778,7 +790,7 @@ HOSTED_RELEASE_FILES ?= $(sort $(HOSTED_RELEASE_NODE_FILES) $(HOSTED_RELEASE_HUB
 HOSTED_RELEASE_KERNELS = $(addsuffix .kernels,$(filter $(HOSTED_RELEASE_ADAPTERS),$(HOSTED_RELEASE_FILES)))
 HOSTED_RELEASE_ROOT ?= build/hosted_release_root
 HOSTED_RELEASE_GATE_FLAGS ?=
-NVRM_SERVING_ADAPTER_SOURCES := $(AXK2_TP16_SERVING_ADAPTER) $(DSV41_FLASH_TP16_SERVING_ADAPTER) $(ERGO_TP16_SERVING_ADAPTER) $(GEMMA4_31B_TP16_SERVING_ADAPTER) $(GLM53_FULL_BF16_TP16_SERVING_ADAPTER) $(GLM53_FULL_TP16_SERVING_ADAPTER) $(HY4_FP8_TP16_SERVING_ADAPTER) $(HY4_TP16_SERVING_ADAPTER) $(INKLING2_MINI_TP1_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER) $(STEP5_PREVIEW_TP4_SERVING_ADAPTER) $(STEP5_PREVIEW_TP8_SERVING_ADAPTER) $(STEP5_PREVIEW_TP16_SERVING_ADAPTER) $(MIMO26_FLASH_TP16_SERVING_ADAPTER) $(MIMO26_PRO_TP16_SERVING_ADAPTER) $(MUSE_TP16_SERVING_ADAPTER) $(MUSE_SPARK_TP16_SERVING_ADAPTER) $(QWEN38_27B_BF16_TP16_SERVING_ADAPTER) $(QWEN38_27B_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_TP16_SERVING_ADAPTER) $(QWEN38_MAX_TP16_SERVING_ADAPTER) $(GEMMA4_26B_TP16_SERVING_ADAPTER) $(GLM53_FLASH_BF16_TP16_SERVING_ADAPTER) $(GLM53_FLASH_TP16_SERVING_ADAPTER) $(K31_PRO_TP16_SERVING_ADAPTER) $(K3_TP16_SERVING_ADAPTER) $(KEXAONE2_TP16_SERVING_ADAPTER) $(LAGUNA_TP16_SERVING_ADAPTER) $(LING31_FLASH_TP16_SERVING_ADAPTER) $(LING32_AIR_TP16_SERVING_ADAPTER) $(LING3_FIN_TP16_SERVING_ADAPTER) $(LING3_FLASH_TP16_SERVING_ADAPTER) $(MOTIF3_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_BF16_TP16_SERVING_ADAPTER) $(SAGE21_FLASH_TP16_SERVING_ADAPTER) $(SOLAR_OPEN2_TP16_SERVING_ADAPTER)
+NVRM_SERVING_ADAPTER_SOURCES := $(AXK2_TP16_SERVING_ADAPTER) $(DSV41_FLASH_TP16_SERVING_ADAPTER) $(ERGO_TP16_SERVING_ADAPTER) $(GEMMA4_31B_TP16_SERVING_ADAPTER) $(GLM53_FULL_BF16_TP16_SERVING_ADAPTER) $(GLM53_FULL_TP16_SERVING_ADAPTER) $(HY4_FP8_TP16_SERVING_ADAPTER) $(HY4_TP16_SERVING_ADAPTER) $(INKLING2_MINI_TP1_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER) $(STEP5_PREVIEW_TP4_SERVING_ADAPTER) $(STEP5_PREVIEW_TP8_SERVING_ADAPTER) $(STEP5_PREVIEW_TP16_SERVING_ADAPTER) $(NEMOTRON_H_TP1_SERVING_ADAPTER) $(NEMOTRON_H_TP4_SERVING_ADAPTER) $(NEMOTRON_H_TP8_SERVING_ADAPTER) $(NEMOTRON_H_TP16_SERVING_ADAPTER) $(MIMO26_FLASH_TP16_SERVING_ADAPTER) $(MIMO26_PRO_TP16_SERVING_ADAPTER) $(MUSE_TP16_SERVING_ADAPTER) $(MUSE_SPARK_TP16_SERVING_ADAPTER) $(QWEN38_27B_BF16_TP16_SERVING_ADAPTER) $(QWEN38_27B_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_TP16_SERVING_ADAPTER) $(QWEN38_MAX_TP16_SERVING_ADAPTER) $(GEMMA4_26B_TP16_SERVING_ADAPTER) $(GLM53_FLASH_BF16_TP16_SERVING_ADAPTER) $(GLM53_FLASH_TP16_SERVING_ADAPTER) $(K31_PRO_TP16_SERVING_ADAPTER) $(K3_TP16_SERVING_ADAPTER) $(KEXAONE2_TP16_SERVING_ADAPTER) $(LAGUNA_TP16_SERVING_ADAPTER) $(LING31_FLASH_TP16_SERVING_ADAPTER) $(LING32_AIR_TP16_SERVING_ADAPTER) $(LING3_FIN_TP16_SERVING_ADAPTER) $(LING3_FLASH_TP16_SERVING_ADAPTER) $(MOTIF3_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_BF16_TP16_SERVING_ADAPTER) $(SAGE21_FLASH_TP16_SERVING_ADAPTER) $(SOLAR_OPEN2_TP16_SERVING_ADAPTER)
 HOSTED_RELEASE_NVRM_FILES := build/sparkpipe_weightd build/weightd_warm build/weightdctl build/sparkpipe_model_residentd $(HIDDEN_TRANSPORT_SPARK_HOST_RDMA) $(NVRM_SERVING_ADAPTER_SOURCES)
 HOSTED_RELEASE_NVRM_LINKED := build/sparkpipe_model_residentd $(HIDDEN_TRANSPORT_SPARK_HOST_RDMA) $(NVRM_SERVING_ADAPTER_SOURCES)
 DEVICE_NVRM_RUNTIME_FILES := $(DEVICE_NVRM_LIBRARY) $(DEVICE_TENSOR_MAP_IMAGE) $(DEVICE_KERNEL_DIR)/tensor_map_build.manifest $(DEVICE_PROGRAM_OPS_IMAGE) $(DEVICE_KERNEL_DIR)/program_ops.manifest
@@ -817,7 +829,7 @@ SKL2_COMPILER_DEPS := $(SKL2C_BIN)
 $(SKL2C_BIN): $(SKL2C_SOURCES) $(SKL2C_HEADERS) | build
 	$(CC) $(CFLAGS) -I. -Iinclude -Iskl2/compiler_c $(SKL2C_SOURCES) -lm -o $@
 
-build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_minimax_m3.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 build/sparkpipe_audit: tools/sparkpipe_audit.c | build
@@ -876,6 +888,7 @@ SKL2_BUNDLES := \
 	$(SKL2_BUNDLE_DIR)/MuseSparkSkl2.skl2bin \
 	$(SKL2_BUNDLE_DIR)/MinimaxM31Skl2.skl2bin \
 	$(SKL2_BUNDLE_DIR)/Step5Skl2.skl2bin \
+	$(SKL2_BUNDLE_DIR)/NemotronHSkl2.skl2bin \
 	$(SKL2_BUNDLE_DIR)/DraftersSkl2.skl2bin
 
 $(SKL2_BUNDLE_DIR):
@@ -943,6 +956,9 @@ $(SKL2_BUNDLE_DIR)/MinimaxM31Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/fam
 
 $(SKL2_BUNDLE_DIR)/Step5Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/step5.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model step5_preview --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/step5.skl2
+
+$(SKL2_BUNDLE_DIR)/NemotronHSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/nemotron_h.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model nemotron_h --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/nemotron_h.skl2
 
 $(SKL2_BUNDLE_DIR)/DraftersSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/muse_spark.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model drafters --emit-bundle $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
@@ -1639,6 +1655,10 @@ SKL2_STEP5_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_step5_embedded.h
 $(SKL2_STEP5_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/kernels/step5.skl2 skl2/stdlib/math.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --prefix Step5Skl2 --emit-header $@ --emit-deps $@.d skl2/kernels/step5.skl2
 
+SKL2_NEMOTRON_H_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_nemotron_h_embedded.h
+$(SKL2_NEMOTRON_H_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/nemotron_h.skl2 skl2/stdlib/math.skl2 | build
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model nemotron_h --prefix NemotronHSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/nemotron_h.skl2
+
 SKL2_HY4_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_hy4_embedded.h
 $(SKL2_HY4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model hy4 --prefix Hy4Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
@@ -1794,6 +1814,23 @@ $(STEP5_PREVIEW_TP8_SERVING_ADAPTER): $(STEP5_PREVIEW_ADAPTER_DEPS) | build
 
 $(STEP5_PREVIEW_TP16_SERVING_ADAPTER): $(STEP5_PREVIEW_ADAPTER_DEPS) | build
 	$(call STEP5_PREVIEW_LINK,16u,step5_preview-tp16,step5_preview_tp16_stage)
+
+NEMOTRON_H_ADAPTER_DEPS := $(NEMOTRON_H_SOURCES) $(NEMOTRON_H_CONTRACT) $(SKL2_NEMOTRON_H_EMBEDDED) modules/nemotron_h_resident_decode_stage/include/sparkpipe/spark_nemotron_h_stage_model.h model-families/nemotron_h/source/nemotron_h_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)
+define NEMOTRON_H_LINK
+	$(call adapter_module,-DNEMOTRON_H_TP_DEGREE=$(1) -DNEMOTRON_H_ADAPTER_ID=\"$(2)\" -DNEMOTRON_H_MODULE_TAG=\"$(3)\" -DNEMOTRON_H_CONTRACT_SHA256=\"$(NEMOTRON_H_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/nemotron_h_resident_decode_stage/include -Imodel-families/nemotron_h/source -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(NEMOTRON_H_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
+endef
+
+$(NEMOTRON_H_TP1_SERVING_ADAPTER): $(NEMOTRON_H_ADAPTER_DEPS) | build
+	$(call NEMOTRON_H_LINK,1u,nemotron_h-tp1,nemotron_h_tp1_stage)
+
+$(NEMOTRON_H_TP4_SERVING_ADAPTER): $(NEMOTRON_H_ADAPTER_DEPS) | build
+	$(call NEMOTRON_H_LINK,4u,nemotron_h-tp4,nemotron_h_tp4_stage)
+
+$(NEMOTRON_H_TP8_SERVING_ADAPTER): $(NEMOTRON_H_ADAPTER_DEPS) | build
+	$(call NEMOTRON_H_LINK,8u,nemotron_h-tp8,nemotron_h_tp8_stage)
+
+$(NEMOTRON_H_TP16_SERVING_ADAPTER): $(NEMOTRON_H_ADAPTER_DEPS) | build
+	$(call NEMOTRON_H_LINK,16u,nemotron_h-tp16,nemotron_h_tp16_stage)
 
 define LING3_TP16_LINK
 	$(call adapter_module,$(1) -I. -Ibuild -Iinclude -Isrc -Imodules/ling3_resident_decode_stage/include -Imodel-families/ling/source -Imodel-families/ling/include -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(LING3_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
