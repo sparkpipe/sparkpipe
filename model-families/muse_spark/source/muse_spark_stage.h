@@ -70,6 +70,8 @@ typedef struct MuseSparkState
 	CudaStagePackState pack_state;
 	const float *head_norm;
 	float *inv_freq, *ones_f32;
+	float inv_freq_host[MS_HEAD_DIM / 2u];
+	uint32_t tables_uploaded;
 	MuseSparkLayer layers[MS_LAYERS];
 	LmKvShardView sliding_views[MS_SLIDING_LAYERS];
 	LmKvShardView full_views[MS_FULL_LAYERS];
@@ -274,6 +276,23 @@ static inline SparkStatus MsRunMoe(MuseSparkState *s, uint32_t layer_idx, const 
 	return SPARK_STATUS_OK;
 }
 
+static inline SparkStatus MsUploadTables(MuseSparkState *s, SparkGpuStream stream)
+{
+	if ( s->tables_uploaded != 0u ) return SPARK_STATUS_OK;
+	if ( SparkGpuMemcpyAsync(s->inv_freq, s->inv_freq_host, sizeof(s->inv_freq_host), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	const uint64_t rtk = (uint64_t)MsBaseC(s)->max_rows * MS_TOP_K;
+	float *ones = (float *)malloc(rtk * sizeof(float));
+	if ( !ones ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	for ( uint64_t i = 0u; i < rtk; ++i ) ones[i] = 1.0f;
+	const SparkGpuError oe = SparkGpuMemcpyAsync(s->ones_f32, ones, rtk * sizeof(float), SPARK_GPU_COPY_HOST_TO_DEVICE, stream);
+	const SparkGpuError se = oe == SPARK_GPU_SUCCESS ? SparkGpuStreamSynchronize(stream) : oe;
+	free(ones);
+	if ( se != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	s->tables_uploaded = 1u;
+	return SPARK_STATUS_OK;
+}
+
 static inline SparkStatus MsStepBegin(void *model, const SparkStageRunnerStep *step, void *frame_raw, void *stream_ptr)
 {
 	MuseSparkState *s = (MuseSparkState *)model;
@@ -282,7 +301,9 @@ static inline SparkStatus MsStepBegin(void *model, const SparkStageRunnerStep *s
 	SparkGpuStream stream = (SparkGpuStream)stream_ptr;
 	if ( !s || !step || !f || step->rows == 0u || step->rows > b->max_rows || step->sequences == 0u || step->sequences > b->slots || b->kv_attached == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	SparkStatus st = CudaStageCheckTreeBeginC(step, false, 0);
+	SparkStatus st = MsUploadTables(s, stream);
+	if ( st != SPARK_STATUS_OK ) return st;
+	st = CudaStageCheckTreeBeginC(step, false, 0);
 	if ( st != SPARK_STATUS_OK ) return st;
 	f->step = step;
 	if ( MuseSparkSkl2_ms_embed_norm_pre_norm_256(step->rows, 1u, 1u, 0u, 1u, stream,
@@ -455,18 +476,9 @@ static inline SparkStatus MsArrangeFn(void *model)
 static inline SparkStatus MsUploadFn(void *model)
 {
 	MuseSparkState *s = (MuseSparkState *)model;
-	float inv_freq[MS_HEAD_DIM / 2u];
 	for ( uint32_t p = 0u; p < MS_HEAD_DIM / 2u; ++p )
-		inv_freq[p] = (float)(1.0 / pow(MS_ROPE_THETA, 2.0 * (double)p / (double)MS_HEAD_DIM));
-	if ( SparkGpuMemcpy(s->inv_freq, inv_freq, sizeof(inv_freq), SPARK_GPU_COPY_HOST_TO_DEVICE) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	const uint64_t rtk = (uint64_t)MsBaseC(s)->max_rows * MS_TOP_K;
-	float *ones = (float *)malloc(rtk * sizeof(float));
-	if ( !ones ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	for ( uint64_t i = 0u; i < rtk; ++i ) ones[i] = 1.0f;
-	const SparkGpuError oe = SparkGpuMemcpy(s->ones_f32, ones, rtk * sizeof(float), SPARK_GPU_COPY_HOST_TO_DEVICE);
-	free(ones);
-	if ( oe != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		s->inv_freq_host[p] = (float)(1.0 / pow(MS_ROPE_THETA, 2.0 * (double)p / (double)MS_HEAD_DIM));
+	s->tables_uploaded = 0u;
 	return SPARK_STATUS_OK;
 }
 
@@ -476,6 +488,8 @@ static inline void MsLaneSharedCopy(void *to, const void *from)
 	const MuseSparkState *src = (const MuseSparkState *)from;
 	dst->inv_freq = src->inv_freq;
 	dst->ones_f32 = src->ones_f32;
+	memcpy(dst->inv_freq_host, src->inv_freq_host, sizeof(dst->inv_freq_host));
+	dst->tables_uploaded = src->tables_uploaded;
 	dst->pack_state.base.kv_error = src->pack_state.base.kv_error;
 }
 
