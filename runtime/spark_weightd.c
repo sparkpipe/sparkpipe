@@ -1913,11 +1913,13 @@ static uint32_t SparkWeightdServerOnAcquireOrRelease(SparkWeightdServer *server,
 static uint32_t SparkWeightdServerOnMeshActivity(SparkWeightdServer *server, SparkWeightdConnection *connection, const uint8_t *request, uint8_t *response, uint32_t result_kind, uint64_t request_id) {
     const SparkWeightdIpcMeshActivity *activity = (const SparkWeightdIpcMeshActivity *)request;
     SparkWeightdIpcMeshActivityResult *result = (SparkWeightdIpcMeshActivityResult *)response;
-    uint16_t self_owner = (uint16_t)(connection - server->connections) + 1u;
+    uint16_t self_owner = (uint16_t)(connection - server->connections) + 1u, lane_owner;
     SparkStatus status;
     memset(result,0,sizeof(*result)); SparkWeightdBuildHeader(response,result_kind,request_id);
     (void)pthread_mutex_lock(&server->lane_lock);
-    if ( activity->generation == 0u || activity->active > 1u || activity->lane >= SPARK_WEIGHTD_MESH_MAX_LANES || server->lane_owner[activity->lane] != self_owner )
+    lane_owner = activity->lane < SPARK_WEIGHTD_MESH_MAX_LANES ? server->lane_owner[activity->lane] : 0u;
+    if ( activity->generation == 0u || activity->active > 1u || lane_owner == 0u ||
+         (lane_owner != self_owner && (connection->peer_pid == 0u || server->connections[lane_owner - 1u].peer_pid != connection->peer_pid)) )
         status = SPARK_STATUS_INVALID_ARGUMENT;
     else if ( activity->active != 0u && (server->orphan_lanes & (1u << activity->lane)) != 0u )
         status = SPARK_STATUS_IO_ERROR;
