@@ -115,6 +115,14 @@ uint64_t SparkNvrmHugePagesPull(uint64_t blocks)
 #endif
 }
 
+static int PagesCheck(const SparkNvrmHugeSource *source, uint64_t page, uint64_t needed, char *text, uint64_t *blocks, uint64_t *reserve)
+{
+	if ( page == 0u || !PagesRead(source->buddyinfo,text,PAGES_TEXT_BYTES) || SparkNvrmFreeHugeBlocks(text,page,SPARK_NVRM_HUGE_PAGE_BYTES,blocks) == 0u )
+		return(1);
+	*reserve = PagesReserve(source->min_free_kbytes,text);
+	return(*blocks >= needed + *reserve);
+}
+
 SparkStatus SparkNvrmHugePagesWait(const SparkNvrmHugeSource *source, uint64_t bytes, const char *owner)
 {
 	const long system_page = sysconf(_SC_PAGESIZE);
@@ -129,12 +137,7 @@ SparkStatus SparkNvrmHugePagesWait(const SparkNvrmHugeSource *source, uint64_t b
 	if ( text == 0 )
 		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",owner,0,"out of host memory to read the free page lists"));
 	for (;;) {
-		if ( page == 0u || !PagesRead(source->buddyinfo,text,PAGES_TEXT_BYTES) || SparkNvrmFreeHugeBlocks(text,page,SPARK_NVRM_HUGE_PAGE_BYTES,&blocks) == 0u ) {
-			free(text);
-			return(SPARK_STATUS_OK);
-		}
-		reserve = PagesReserve(source->min_free_kbytes,text);
-		if ( blocks >= needed + reserve ) {
+		if ( PagesCheck(source,page,needed,text,&blocks,&reserve) ) {
 			free(text);
 			return(SPARK_STATUS_OK);
 		}
@@ -152,6 +155,18 @@ SparkStatus SparkNvrmHugePagesWait(const SparkNvrmHugeSource *source, uint64_t b
 		(unsigned long long)((bytes + (1u << 20) - 1u) >> 20),(unsigned long long)needed,(unsigned long long)reserve,(unsigned long long)blocks,
 		(unsigned long long)(source->wait_ns / 1000000000u));
 	return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",owner,0,reason));
+}
+
+uint32_t SparkNvrmHugePagesAvailable(uint64_t bytes)
+{
+	static const SparkNvrmHugeSource kernel = { "/proc/buddyinfo","/proc/sys/vm/min_free_kbytes",0u,0u,0u,0u };
+	const long system_page = sysconf(_SC_PAGESIZE);
+	char *text = (char *)malloc(PAGES_TEXT_BYTES);
+	uint64_t blocks = 0u,reserve = 0u;
+	const uint32_t ok = text != 0 && PagesCheck(&kernel,system_page > 0 ? (uint64_t)system_page : 0u,
+		(bytes + SPARK_NVRM_HUGE_PAGE_BYTES - 1u) / SPARK_NVRM_HUGE_PAGE_BYTES,text,&blocks,&reserve) ? 1u : 0u;
+	free(text);
+	return(ok);
 }
 
 SparkStatus SparkNvrmHugePagesReady(uint64_t bytes, const char *owner)
