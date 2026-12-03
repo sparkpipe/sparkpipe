@@ -110,6 +110,7 @@ static int ra_partial_score(const RegAlloc *ra, uint32_t r, uint32_t count) {
 }
 
 static int ra_alloc(RegAlloc *ra, uint32_t count, uint32_t align, int prefer_lru, const RegSet *avoid, uint8_t out_regs[SKL2_MAX_REGS_PER_VAL]) {
+    if (count == 0u || count > SKL2_MAX_REGS_PER_VAL) return 0;
     if (prefer_lru && ra->peak >= count) {
         int has_best = 0, best_av = 2, best_pq = -1;
         uint32_t best_tick = 0u, best_r = 0u;

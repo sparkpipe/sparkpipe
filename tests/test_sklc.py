@@ -472,7 +472,7 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
     sts_idxs = [i for i, (lo, _) in enumerate(cl_insns) if (lo & 0xFFF) == 0x988]
     assert ulea_idxs and sts_idxs and stall_between(cl_insns, ulea_idxs[0], sts_idxs[0]) >= 6
 
-    # SP-COMP-02: CS2R 64-bit globaltimer HI/LO/HI wraparound-safe read into even register pair
+    # SP-COMP-02: CS2R.32 32-bit globaltimer HI/LO/HI wraparound-safe read (bit 16 = 0 so odd rd is legal on sm_121a)
     gt_insns = compile_one_insns("""kernel[32, 32] gt_check(global u64* out) {
     reg u64 t = globaltimer_u64();
     if (tid_x() == 0) { stg64(out, t); }
@@ -480,7 +480,7 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
 """, "gt_check")
     cs2r = [(lo, hi) for lo, hi in gt_insns if (lo & 0xFFFF) == 0x7805]
     assert len(cs2r) == 3
-    assert [hi & 0xFFFFFF for _, hi in cs2r] == [0x015300, 0x015200, 0x015300]
+    assert [hi & 0xFFFFFF for _, hi in cs2r] == [0x005300, 0x005200, 0x005300]
     rd_hi, rd_lo = ((cs2r[0][0] >> 16) & 0xFF), ((cs2r[1][0] >> 16) & 0xFF)
     assert (rd_lo & 1) == 0 and rd_hi == rd_lo + 1
 
