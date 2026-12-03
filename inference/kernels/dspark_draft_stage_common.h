@@ -681,10 +681,10 @@ static inline uint32_t DsparkPagedTokensMatch(const DsparkPagedPool *p, DsparkPa
 	return 1u;
 }
 
-static inline SparkStatus DsparkPagedBuildRuns(const DsparkPagedPool *p, const DsparkPagedSequence *s, uint64_t pos, uint32_t *runs_out, uint32_t *rf, uint32_t *rp, uint32_t *held_out)
+static inline SparkStatus DsparkPagedBuildRunsFrom(const DsparkPagedPool *p, const DsparkPagedSequence *s, uint64_t from_pos, uint64_t pos, uint32_t *runs_out, uint32_t *rf, uint32_t *rp, uint32_t *held_out)
 {
 	const uint64_t cap = s != 0 ? (uint64_t)s->page_count * p->page_positions : 0u, lim = pos < cap ? pos : cap;
-	uint64_t at = 0u, held = 0u; *runs_out = 0u;
+	uint64_t at = from_pos < lim ? from_pos : lim, held = 0u; *runs_out = 0u;
 	while ( at < lim )
 	{
 		const uint8_t *st = (const uint8_t *)memchr(s->held + at, 1, (size_t)(lim - at)), *sp;
@@ -697,6 +697,11 @@ static inline SparkStatus DsparkPagedBuildRuns(const DsparkPagedPool *p, const D
 	}
 	*held_out = (uint32_t)held;
 	return SPARK_STATUS_OK;
+}
+
+static inline SparkStatus DsparkPagedBuildRuns(const DsparkPagedPool *p, const DsparkPagedSequence *s, uint64_t pos, uint32_t *runs_out, uint32_t *rf, uint32_t *rp, uint32_t *held_out)
+{
+	return DsparkPagedBuildRunsFrom(p, s, 0u, pos, runs_out, rf, rp, held_out);
 }
 
 typedef SparkStatus (*DsparkPagedCopyRowsFn)(DsparkPagedSequence *dst, const DsparkPagedSequence *src, uint64_t at, uint64_t stop, void *ctx);

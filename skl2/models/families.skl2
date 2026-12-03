@@ -215,31 +215,22 @@ model hy4 extends ReferenceMlaTransformer@latest {
 }
 
 model inkling2_mini extends ReferenceMoeTransformer@latest {
-    hidden = 2304;
-    layers = 24;
-    logical_layers = 48;
-    vocab = 201024;
-    heads = 24;
-    kv_heads = 8;
-    head_dim = 128;
-    sliding_window = 1024;
-    conv_kernel = 4;
-    moe_experts = 128;
-    moe_topk = 8;
-    moe_intermediate = 1152;
-    moe_codec = NVFP4_UE4M3;
-    tp_degree = 1;
-    logit_softcap = 30.0;
-    bundle_select = ["ink2_*"];
+    hidden = 2304; layers = 24; logical_layers = 48; vocab = 201024; heads = 24; kv_heads = 8; head_dim = 128; sliding_window = 1024; conv_kernel = 4;
+    moe_experts = 128; moe_topk = 8; moe_intermediate = 1152; moe_codec = NVFP4_UE4M3; tp_degree = 1; logit_softcap = 30.0; bundle_select = ["ink2_*"];
+}
+
+model muse_spark extends ReferenceMoeTransformer@latest {
+    hidden = 8192; layers = 62; vocab = 202048; heads = 128; kv_heads = 16; head_dim = 64; sliding_window = 2048;
+    moe_experts = 256; moe_topk = 8; moe_intermediate = 4096; moe_codec = NVFP4_UE4M3; tp_degree = 16; logit_softcap = 20.0; rms_eps = 1e-5;
+    bundle_select = ["ms_*", "g4_moe_sigmoid_topk_local_256", "g4_moe_sigmoid_route_small_256", "moe_route_build_packed_256", "moe_nvfp4_*", "moe_bf16_*"];
+}
+
+model ergo extends ReferenceMoeTransformer@latest {
+    hidden = 8192; layers = 64; vocab = 262144; heads = 64; kv_heads = 8; head_dim = 128; sliding_window = 512; attention_period = 4; moe_experts = 256; moe_topk = 8; moe_intermediate = 4096; moe_codec = MXFP4_UE8M0; tp_degree = 16; rms_eps = 1e-12;
+    bundle_select = ["ergo_*", "mimo_sigmoid_route_small_e256_256", "mimo_sigmoid_topk_local_e256_256", "mimo_route_build_packed_256", "mimo_moe_fast_w2_128", "mimo_mxfp4_experts_m1_w2_256", "mimo_mxfp4_experts_m4_w2_256", "mimo_gqa_shard_merge_h4_128", "g4_prior_kv_*", "g4_local_prefill_attn_128_*", "g4_local_prefill_merge_128"];
 }
 
 model drafters extends ReferenceTransformer@latest {
-    hidden = 4096;
-    layers = 5;
-    vocab = 151936;
-    heads = 32;
-    kv_heads = 8;
-    head_dim = 128;
-    rms_eps = 1e-6;
+    hidden = 4096; layers = 5; vocab = 151936; heads = 32; kv_heads = 8; head_dim = 128; rms_eps = 1e-6;
     bundle_select = ["draft_*", "bf16_rmsnorm_pdl_bf16x8", "fused_residual_rmsnorm_bf16_pdl_bf16x8", "fused_residual_rmsnorm_bf16_round_pdl_bf16x8"];
 }

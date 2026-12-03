@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "family": "ergo",
+  "model_id": "Amazon-FMR/Ergo",
+  "source_revision": "5700ec7df58e",
+  "architecture": "ErgoForCausalLM",
+  "model_type": "ergo",
+  "source": {
+    "config_sha256": "898f80bc1fd903ea427308eba3c1f0a67bc30f6e58cf31455ccbdf76ec9538f5",
+    "index_sha256": "0765a4df079ca7441a5663f8a9e3949aa51041e1d5f063ae6da95a5d73a500ba",
+    "dspark_config_sha256": "38942926d974e23d70d97892c3dfe293933fd0e74dbf83cade0ac8252110c5c7"
+  },
+  "model": {
+    "hidden_dimension": 8192,
+    "layer_count": 64,
+    "vocabulary_size": 262144,
+    "maximum_context_tokens": 1048576,
+    "rms_norm_epsilon": 1e-12,
+    "num_dense_blocks": 1,
+    "first_dense_intermediate_size": 32768,
+    "activation": "relu2",
+    "tie_word_embeddings": false
+  },
+  "hybrid_attention": {
+    "global_attention_every_n_layers": 4,
+    "full_layer_count": 16,
+    "swa_layer_count": 48,
+    "full_layer_condition": "(layer_idx + 1) % 4 == 0",
+    "sliding_window_tokens": 512,
+    "global_attention_scale": null,
+    "global_uses_rope": false,
+    "sliding_uses_rope": true
+  },
+  "attention": {
+    "query_head_count": 64,
+    "kv_head_count": 8,
+    "head_dimension": 128,
+    "rope_theta": 1000000.0,
+    "rope_convention": "interleaved_even_odd_fp64_angle",
+    "qk_norm": "f32_per_head_rms_norm",
+    "fused_qkv_rows": 10240
+  },
+  "moe": {
+    "routed_expert_count": 256,
+    "experts_per_token": 8,
+    "moe_intermediate_size": 4096,
+    "shared_intermediate_size": 8192,
+    "routing_method": "sigmoid_topk",
+    "routed_scaling_factor": 2.8284271247461903,
+    "expert_output_rms_norm": true,
+    "shared_expert_output_rms_norm": true,
+    "expert_weight_format": "mxfp4_e2m1_e8m0_block32"
+  },
+  "special_tokens": {
+    "pad_token_id": 0,
+    "eos_token_ids": [1, 248],
+    "bos_token_id": 2,
+    "unk_token_id": 3
+  },
+  "drafter": {
+    "architecture": "DSparkDraftModel",
+    "revision": "dd6ea8923818",
+    "hidden_size": 8192,
+    "num_hidden_layers": 5,
+    "num_attention_heads": 64,
+    "num_key_value_heads": 8,
+    "head_dim": 128,
+    "intermediate_size": 16384,
+    "vocab_size": 262144,
+    "block_size": 8,
+    "mask_token_id": 4,
+    "target_layer_ids": [1, 16, 31, 46, 61],
+    "sliding_window": 32768,
+    "markov_rank": 256,
+    "confidence_head_with_markov": true,
+    "rms_norm_eps": 1e-12,
+    "rope_theta": 1000000.0
+  }
+}
