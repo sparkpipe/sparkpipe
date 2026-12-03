@@ -2902,9 +2902,9 @@ static void opt_try_fuse_int_add(CodeOp *op, CodeOp *const def_op[256], const ui
             }
             if (df->kind == OP_IADD3_R && df->d == ISA_RZ) {
                 uint32_t tr[3] = { df->b, df->c, ro };
-                int ts[3] = { sx * ((df->flags & 1) ? -1 : 1), sx * ((df->flags & 2) ? -1 : 1), so }, pi = -1;
-                for (int k = 0; k < 3; ++k) if (ts[k] > 0) pi = k;
-                if (pi >= 0) {
+                int ts[3] = { sx * ((df->flags & 1) ? -1 : 1), sx * ((df->flags & 2) ? -1 : 1), so }, pi = -1, negs = 0;
+                for (int k = 0; k < 3; ++k) { if (ts[k] > 0) pi = k; else ++negs; }
+                if (pi >= 0 && negs <= 1) {
                     int i0 = (pi + 1) % 3, i1 = (pi + 2) % 3;
                     op->b = tr[i0]; op->c = tr[i1]; op->d = tr[pi];
                     op->flags = (ts[i0] < 0 ? 1 : 0) | (ts[i1] < 0 ? 2 : 0);
