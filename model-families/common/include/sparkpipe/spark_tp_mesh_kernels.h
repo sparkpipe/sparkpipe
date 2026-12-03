@@ -1,4 +1,5 @@
 #pragma once
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -51,12 +52,15 @@ static inline uint32_t SparkTpPeerMask(uint32_t degree,uint32_t rank) { return (
 
 static inline uint32_t SparkTpMeshMultiprocessors(void)
 {
-    static int mps = 0;
-    int dev = 0,cnt = 0;
-    if ( mps == 0 && SparkGpuGetDevice(&dev) == SPARK_GPU_SUCCESS &&
+    static _Atomic int mps = 0;
+    int cached = atomic_load_explicit(&mps,memory_order_relaxed),dev = 0,cnt = 0;
+    if ( cached == 0 && SparkGpuGetDevice(&dev) == SPARK_GPU_SUCCESS &&
          SparkGpuDeviceGetAttribute(&cnt,SPARK_GPU_ATTRIBUTE_MULTIPROCESSOR_COUNT,dev) == SPARK_GPU_SUCCESS && cnt > 0 )
-        mps = cnt;
-    return mps > 0 ? (uint32_t)mps : 1u;
+    {
+        atomic_store_explicit(&mps,cnt,memory_order_relaxed);
+        cached = cnt;
+    }
+    return cached > 0 ? (uint32_t)cached : 1u;
 }
 
 static inline uint32_t SparkTpMeshDirectBlocks(uint64_t elems,uint32_t peers)

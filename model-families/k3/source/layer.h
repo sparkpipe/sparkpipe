@@ -182,19 +182,20 @@ typedef struct K3LayerBuffers
 		"experts on it when the input is a multiple of %u and the output of %u, so the weights and activation need 16-byte alignment and the route " \
 		"tables must be bound\n", (rows), (pairs), (outputs), (inputs), LM_SKINNY_CELL_TILE_K, LM_SKINNY_CELL_TILE_K, LM_SKINNY_CELL_NEURONS)
 
-static inline void K3RmsNorm(const uint16_t *src, const void *w, uint16_t *dst, uint32_t rows, uint32_t dim, uint32_t stride, double eps, SparkGpuStream stream)
+static inline int32_t K3RmsNorm(const uint16_t *src, const void *w, uint16_t *dst, uint32_t rows, uint32_t dim, uint32_t stride, double eps, SparkGpuStream stream)
 {
-	(void)NormSkl2_fused_residual_rmsnorm_bf16_round_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, stream,
-		src, (const uint16_t *)0, w, (uint16_t *)0, dst, dim, stride, (float)eps);
+	return NormSkl2_fused_residual_rmsnorm_bf16_round_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, stream,
+		src, (const uint16_t *)0, w, (uint16_t *)0, dst, dim, stride, (float)eps) == SPARK_GPU_SUCCESS
+		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
-static inline void K3EnsureNormed(const K3LayerBuffers *b, const void *norm_w, uint32_t rows, SparkGpuStream stream)
+static inline int32_t K3EnsureNormed(const K3LayerBuffers *b, const void *norm_w, uint32_t rows, SparkGpuStream stream)
 {
-	if ( b->normed_ready != 0u ) return;
+	if ( b->normed_ready != 0u ) return LM_LAUNCH_OK;
 #if defined(LM_GPU_LAUNCH_ACTIVE)
 	LmWeightPrefetchNote(stream, norm_w, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
 #endif
-	K3RmsNorm(b->hidden_bf16, norm_w, b->normed_bf16, rows, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON, stream);
+	return K3RmsNorm(b->hidden_bf16, norm_w, b->normed_bf16, rows, K3_HIDDEN, K3_HIDDEN, K3_RMS_EPSILON, stream);
 }
 
 static inline void K3SkinnyTargetSet(LmSkinnyDenseTarget *t, const void *w, uint16_t *bf16, float *f32, uint32_t dim, uint32_t stride, uint32_t col_off)
@@ -590,7 +591,7 @@ static inline int32_t K3LayerKdaC(const K3LayerBuffers *b, uint32_t rows, uint32
 {
 	const uint32_t rank_heads = K3_RANK_DIM(b, kda_heads_rank, K3_KDA_HEADS);
 	if ( b->kda_state_bf16 != 0u || b->tp_rank * rank_heads + rank_heads > K3_KDA_HEADS ) SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-	K3EnsureNormed(b, b->attn_norm_weight, rows, stream);
+	if ( K3EnsureNormed(b, b->attn_norm_weight, rows, stream) != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return K3LayerKdaBodyC(b, rows, sequences, commit, b->hidden_bf16, acc, mps, stream);
 }
 
@@ -604,7 +605,7 @@ static inline int32_t K3LayerMlaDownSlice(const K3LayerBuffers *b, uint32_t rows
 	const uint32_t degree = b->kv_shard.degree, query = K3_Q_LORA_RANK / degree, key = K3_MLA_KV_A_DIM / degree;
 	const uint8_t *qw = (const uint8_t *)b->mla_q_down_weight + (uint64_t)b->tp_rank * query * K3_HIDDEN * sizeof(uint16_t);
 	const uint8_t *kw = (const uint8_t *)b->mla_kv_a_weight + (uint64_t)b->tp_rank * key * K3_HIDDEN * sizeof(uint16_t);
-	K3EnsureNormed(b, b->attn_norm_weight, rows, stream);
+	if ( K3EnsureNormed(b, b->attn_norm_weight, rows, stream) != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 #if defined(LM_GPU_LAUNCH_ACTIVE)
 	if ( rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
 		LmIsAligned16(qw) && LmIsAligned16(kw) && LmIsAligned16(b->normed_bf16) && (query & 1u) == 0u && (key & 1u) == 0u )
@@ -627,8 +628,8 @@ static inline int32_t K3LayerMlaDownSlice(const K3LayerBuffers *b, uint32_t rows
 
 static inline int32_t K3LayerMlaDownC(const K3LayerBuffers *b, uint32_t rows, uint32_t multiprocessors, SparkGpuStream stream)
 {
-	int32_t status;
-	K3EnsureNormed(b, b->attn_norm_weight, rows, stream);
+	int32_t status = K3EnsureNormed(b, b->attn_norm_weight, rows, stream);
+	if ( status != LM_LAUNCH_OK ) return status;
 	if ( b->row_invariant != 0u && K3_MLA_DOWN_SLICED(b, 1u) &&
 		(K3_Q_LORA_RANK / b->kv_shard.degree <= LM_SKINNY_SPLIT_MAX_OUTPUTS || K3_MLA_KV_A_DIM / b->kv_shard.degree <= LM_SKINNY_SPLIT_MAX_OUTPUTS) )
 	{
@@ -652,7 +653,7 @@ static inline int32_t K3LayerMlaDownC(const K3LayerBuffers *b, uint32_t rows, ui
 
 static inline int32_t K3LayerMlaUpC(const K3LayerBuffers *b, uint32_t rows, uint32_t multiprocessors, SparkGpuStream stream)
 {
-	K3RmsNorm(b->latent_bf16, b->mla_q_norm_weight, b->latent_bf16, rows, K3_Q_LORA_RANK, K3_Q_LORA_RANK, K3_LORA_RMS_EPSILON, stream);
+	if ( K3RmsNorm(b->latent_bf16, b->mla_q_norm_weight, b->latent_bf16, rows, K3_Q_LORA_RANK, K3_Q_LORA_RANK, K3_LORA_RMS_EPSILON, stream) != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	const int32_t status = K3ProjectC(b, b->latent_bf16, b->mla_q_up_weight, b->mla_q_up_scale, b->query_bf16, rows, K3_Q_LORA_RANK,
 		K3_RANK_DIM(b, mla_q_up_rows, K3_MLA_Q_DIM), multiprocessors, stream);
 	if ( status != LM_LAUNCH_OK ) return status;
@@ -669,8 +670,8 @@ static inline int32_t K3LayerMlaUpC(const K3LayerBuffers *b, uint32_t rows, uint
 	}
 	else
 	{
-		K3RmsNorm(b->kv_slot_bf16, b->mla_kv_a_norm_weight, b->kv_slot_bf16, rows, K3_KV_LORA_RANK, K3_MLA_KV_A_DIM, K3_LORA_RMS_EPSILON, stream);
-		if ( LmKvStoreLaunchC(b->cache, b->kv_slot_bf16, b->sequence_of_row, write_slots, rows, K3_GLOBAL_KV_SLOT_BYTES / 2u,
+		if ( K3RmsNorm(b->kv_slot_bf16, b->mla_kv_a_norm_weight, b->kv_slot_bf16, rows, K3_KV_LORA_RANK, K3_MLA_KV_A_DIM, K3_LORA_RMS_EPSILON, stream) != LM_LAUNCH_OK ||
+			LmKvStoreLaunchC(b->cache, b->kv_slot_bf16, b->sequence_of_row, write_slots, rows, K3_GLOBAL_KV_SLOT_BYTES / 2u,
 				K3_GLOBAL_KV_PAGE_SLOTS, K3_GLOBAL_KV_PAGE_BYTES, K3_GLOBAL_KV_SLOT_BYTES, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
@@ -854,8 +855,8 @@ static inline int32_t K3LayerMlaGatedC(const K3LayerBuffers *b, uint32_t rows, u
 	int32_t status = K3LayerMlaExpandValueProj(b, K3_RANK_DIM(b, mla_heads_rank, K3_MLA_HEADS), rows, b->prefill_wave, stream);
 	if ( status == LM_LAUNCH_OK && gate_ready == 0u ) status = K3LayerMlaGate(b, rows, multiprocessors, stream);
 	if ( status != LM_LAUNCH_OK ) return status;
-	(void)NormSkl2_lm_output_gate_pdl_exact_bf16x8(rows, 1u, 1u, 0u, 1u, stream, b->value_bf16, b->gate_bf16, K3_RANK_DIM(b, mla_gate_rows, K3_MLA_OUT_DIM));
-	return LM_LAUNCH_OK;
+	return NormSkl2_lm_output_gate_pdl_exact_bf16x8(rows, 1u, 1u, 0u, 1u, stream, b->value_bf16, b->gate_bf16, K3_RANK_DIM(b, mla_gate_rows, K3_MLA_OUT_DIM)) == SPARK_GPU_SUCCESS
+		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t K3LayerMlaOutputC(const K3LayerBuffers *b, uint32_t rows, uint16_t *partial_accumulate, uint32_t gate_ready, uint32_t multiprocessors, SparkGpuStream stream)
@@ -1190,7 +1191,7 @@ static inline uint32_t K3LayerMhaReady(const K3LayerBuffers *b, uint32_t rows)
 static inline int32_t K3LayerMhaUpC(const K3LayerBuffers *b, uint32_t rows, uint32_t multiprocessors, SparkGpuStream stream)
 {
 	if ( K3LayerIndexed(b) != 0u ) SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-	K3RmsNorm(b->latent_bf16, b->mla_q_norm_weight, b->latent_bf16, rows, K3_Q_LORA_RANK, K3_Q_LORA_RANK, K3_LORA_RMS_EPSILON, stream);
+	if ( K3RmsNorm(b->latent_bf16, b->mla_q_norm_weight, b->latent_bf16, rows, K3_Q_LORA_RANK, K3_Q_LORA_RANK, K3_LORA_RMS_EPSILON, stream) != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	const int32_t status = K3ProjectC(b, b->latent_bf16, b->mla_q_b_weight, 0, b->query_bf16, rows, K3_Q_LORA_RANK,
 		K3_RANK_DIM(b, mla_heads_rank, K3_MLA_HEADS) * K3_MHA_QK, multiprocessors, stream);
 	if ( status != LM_LAUNCH_OK ) return status;
@@ -1208,8 +1209,9 @@ static inline int32_t K3LayerMhaPartialsC(const K3LayerBuffers *b, uint32_t rows
 	const uint32_t heads = K3_RANK_DIM(b, mla_heads_rank, K3_MLA_HEADS);
 	LmKvShardGatherView view;
 	if ( K3LayerMhaReady(b, rows) == 0u ) SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-	(void)NormSkl2_lm_rank_major_rows_pdl_bf16x8((K3_MLA_HEADS * K3_MHA_QK + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
-		b->shard_query_gathered_bf16, b->shard_mha_query_bf16, rows, heads * K3_MHA_QK, b->kv_shard.degree, 0u);
+	if ( NormSkl2_lm_rank_major_rows_pdl_bf16x8((K3_MLA_HEADS * K3_MHA_QK + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
+			b->shard_query_gathered_bf16, b->shard_mha_query_bf16, rows, heads * K3_MHA_QK, b->kv_shard.degree, 0u) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 #if defined(LM_GPU_LAUNCH_ACTIVE)
 	if ( LmKvShardGatherPackRangeLaunchC(b->cache_shard, b->shard_gather_list, b->shard_gather_offset, b->shard_gather_context, 1u,
 			0u, LM_KV_SHARD_KEYS_ALL, b->shard_gather_most_keys, b->shard_gather_send, K3_GLOBAL_KV_PAGE_SLOTS, K3_GLOBAL_KV_PAGE_BYTES, K3_GLOBAL_KV_SLOT_BYTES, stream) != SPARK_GPU_SUCCESS ||
@@ -1296,7 +1298,7 @@ static inline int32_t K3LayerMoeRouteC(const K3LayerBuffers *b, uint32_t rows, u
 {
 	int32_t status;
 	const uint32_t moe_in = K3_RANK_DIM(b, routed_down_rows, K3_ROUTED_EXPERT_HIDDEN);
-	K3EnsureNormed(b, b->mlp_norm_weight, rows, stream);
+	if ( (status = K3EnsureNormed(b, b->mlp_norm_weight, rows, stream)) != LM_LAUNCH_OK ) return status;
 	const uint32_t cells = K3_EXPERT_CELLS(b) ? 1u : 0u;
 	const uint32_t experts = cells != 0u ? K3_EXPERTS / (K3_ROUTED_EXPERT_HIDDEN / moe_in) : K3_EXPERTS;
 	const void *w = cells != 0u ? (const uint8_t *)b->router_weight + (uint64_t)b->tp_rank * experts * K3_HIDDEN * sizeof(uint16_t) : b->router_weight;
@@ -1340,8 +1342,8 @@ static inline int32_t K3LayerSharedUpC(const K3LayerBuffers *b, uint32_t rows, u
 #endif
 	const int32_t status = K3ProjectC(b, b->normed_bf16, b->shared_w1_weight, b->shared_w1_scale, b->gate_up_bf16, rows, K3_HIDDEN, w1_rows, multiprocessors, stream);
 	if ( status != LM_LAUNCH_OK ) return status;
-	(void)NormSkl2_lm_situ_mul_pdl(rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, intermediate, ch, (uint64_t)ch, (float)K3_SITU_BETA, (float)K3_SITU_LINEAR_BETA, 1u);
-	return LM_LAUNCH_OK;
+	return NormSkl2_lm_situ_mul_pdl(rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, intermediate, ch, (uint64_t)ch, (float)K3_SITU_BETA, (float)K3_SITU_LINEAR_BETA, 1u) == SPARK_GPU_SUCCESS
+		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t K3LayerSharedDownC(const K3LayerBuffers *b, uint32_t rows, const uint16_t *intermediate, uint32_t mps, SparkGpuStream stream)
@@ -1392,14 +1394,15 @@ static inline int32_t K3LayerMoeCellsC(const K3LayerBuffers *b, uint32_t rows, u
 		? LmCellMmaExperts(b->expert_w1_weight, b->latent_full_bf16, b->gate_up_bf16, b->group_row_offset, b->route_source_token, K3_EXPERTS, packed_rows, 0u, K3_ROUTED_EXPERT_HIDDEN, b->expert_w1_output, b->expert_tile_k, stream)
 		: LmSkinnyCellExperts(b->expert_w1_weight, b->latent_full_bf16, b->gate_up_bf16, b->group_row_offset, b->route_source_token, K3_EXPERTS, packed_rows, rows, 0u, K3_ROUTED_EXPERT_HIDDEN, b->expert_w1_output, b->expert_tile_k, stream);
 	if ( status != LM_LAUNCH_OK ) return status;
-	(void)NormSkl2_lm_situ_mul_pdl(packed_rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, channels, (uint64_t)channels, (float)K3_SITU_BETA, (float)K3_SITU_LINEAR_BETA, 1u);
+	if ( NormSkl2_lm_situ_mul_pdl(packed_rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, channels, (uint64_t)channels, (float)K3_SITU_BETA, (float)K3_SITU_LINEAR_BETA, 1u) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	status = mma != 0u
 		? LmCellMmaExperts(b->expert_w2_weight, b->intermediate_bf16, b->gate_up_bf16, b->group_row_offset, 0, K3_EXPERTS, packed_rows, 1u, channels, K3_ROUTED_EXPERT_HIDDEN, b->expert_tile_k, stream)
 		: LmSkinnyCellExperts(b->expert_w2_weight, b->intermediate_bf16, b->gate_up_bf16, b->group_row_offset, 0, K3_EXPERTS, packed_rows, rows, 1u, channels, K3_ROUTED_EXPERT_HIDDEN, b->expert_tile_k, stream);
 	if ( status != LM_LAUNCH_OK ) return status;
-	(void)NormSkl2_lm_moe_finalize_pdl(K3VecGrid2(K3_ROUTED_EXPERT_HIDDEN, b->gate_up_bf16, b->latent_bf16), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
-		b->gate_up_bf16, b->route_packed_row, b->route_weight, b->latent_bf16, rows, K3_TOP_K, K3_ROUTED_EXPERT_HIDDEN);
-	return LM_LAUNCH_OK;
+	return NormSkl2_lm_moe_finalize_pdl(K3VecGrid2(K3_ROUTED_EXPERT_HIDDEN, b->gate_up_bf16, b->latent_bf16), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
+		b->gate_up_bf16, b->route_packed_row, b->route_weight, b->latent_bf16, rows, K3_TOP_K, K3_ROUTED_EXPERT_HIDDEN) == SPARK_GPU_SUCCESS
+		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t K3ExpertGemmDispatch(const K3LayerBuffers *b, const void *weight, const uint16_t *act, uint32_t *tile_prefix,
@@ -1448,20 +1451,22 @@ static inline int32_t K3LayerMoeWeightedC(const K3LayerBuffers *b, uint32_t rows
 #endif
 		return K3LayerMoeOutputC(b, rows, multiprocessors, stream);
 	}
-	(void)NormSkl2_lm_situ_mul_pdl(packed_rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16,
-		K3_EXPERT_INTERMEDIATE, (uint64_t)K3_EXPERT_INTERMEDIATE, (float)K3_SITU_BETA, (float)K3_SITU_LINEAR_BETA, 1u);
+	if ( NormSkl2_lm_situ_mul_pdl(packed_rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16,
+		K3_EXPERT_INTERMEDIATE, (uint64_t)K3_EXPERT_INTERMEDIATE, (float)K3_SITU_BETA, (float)K3_SITU_LINEAR_BETA, 1u) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	const int32_t st = K3ExpertGemmDispatch(b, b->expert_w2_weight, b->intermediate_bf16, b->group_tile_prefix_w2,
 		0, 0u, packed_rows, rows, K3_EXPERT_INTERMEDIATE, moe_in, 1u, multiprocessors, stream);
 	if ( st != LM_LAUNCH_OK ) return st;
-	(void)NormSkl2_lm_moe_finalize_pdl(K3VecGrid2(moe_in, b->gate_up_bf16, b->latent_bf16), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
-		b->gate_up_bf16, b->route_packed_row, b->route_weight, b->latent_bf16, rows, K3_TOP_K, moe_in);
+	if ( NormSkl2_lm_moe_finalize_pdl(K3VecGrid2(moe_in, b->gate_up_bf16, b->latent_bf16), LmLaunchGridRows(rows), 1u, 0u, 1u, stream,
+		b->gate_up_bf16, b->route_packed_row, b->route_weight, b->latent_bf16, rows, K3_TOP_K, moe_in) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	if ( b->tp_sharded != 0u )
 	{
 		if ( moe_in == 0u || K3_ROUTED_EXPERT_HIDDEN % moe_in != 0u || b->tp_rank >= K3_ROUTED_EXPERT_HIDDEN / moe_in )
 			SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 		return LM_LAUNCH_OK;
 	}
-	K3RmsNorm(b->latent_bf16, b->routed_norm_weight, b->latent_bf16, rows, moe_in, moe_in, K3_RMS_EPSILON, stream);
+	if ( K3RmsNorm(b->latent_bf16, b->routed_norm_weight, b->latent_bf16, rows, moe_in, moe_in, K3_RMS_EPSILON, stream) != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return K3LayerMoeOutputC(b, rows, multiprocessors, stream);
 }
 
@@ -1481,13 +1486,13 @@ static inline int32_t K3LayerLatentMoeC(const K3LayerBuffers *b, uint32_t rows, 
 				LmIsAligned16(b->routed_down_weight) && LmIsAligned16(rslice) && LmIsAligned16(b->normed_bf16) &&
 				LmIsAligned16(b->latent_bf16) && LmIsAligned16(K3_ROUTER_SLICE(b, rows)) && (slice & 1u) == 0u && (experts & 1u) == 0u )
 			{
-				K3EnsureNormed(b, b->mlp_norm_weight, rows, stream);
+				if ( (status = K3EnsureNormed(b, b->mlp_norm_weight, rows, stream)) != LM_LAUNCH_OK ) return status;
 				return K3MoeDownRoutePrefillMmaLaunch(b->routed_down_weight, rslice, b->normed_bf16, b->latent_bf16, K3_ROUTER_SLICE(b, rows), rows, slice, experts, stream);
 			}
 #endif
 			if ( rows <= 64u || b->row_invariant != 0u )
 			{
-				K3EnsureNormed(b, b->mlp_norm_weight, rows, stream);
+				if ( (status = K3EnsureNormed(b, b->mlp_norm_weight, rows, stream)) != LM_LAUNCH_OK ) return status;
 #if defined(LM_GPU_LAUNCH_ACTIVE)
 				if ( rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
 					LmIsAligned16(b->routed_down_weight) && LmIsAligned16(rslice) && LmIsAligned16(b->normed_bf16) && (slice & 1u) == 0u && (experts & 1u) == 0u )
@@ -1528,15 +1533,16 @@ static inline int32_t K3LayerDenseMlpBodyC(const K3LayerBuffers *b, uint32_t row
 	const int32_t st = K3ProjectC(b, b->normed_bf16, b->dense_gate_up_weight, b->dense_gate_up_scale, b->gate_up_bf16, rows, K3_HIDDEN,
 		K3_RANK_DIM(b, dense_gate_up_rows, K3_DENSE_INTERMEDIATE * 2u), multiprocessors, stream);
 	if ( st != LM_LAUNCH_OK ) return st;
-	(void)NormSkl2_lm_situ_mul_pdl(rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, mid, (uint64_t)mid, (float)K3_SITU_BETA, (float)K3_SITU_LINEAR_BETA, 1u);
+	if ( NormSkl2_lm_situ_mul_pdl(rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, mid, (uint64_t)mid, (float)K3_SITU_BETA, (float)K3_SITU_LINEAR_BETA, 1u) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return K3ProjectAcc(b, b->intermediate_bf16, b->dense_down_weight, b->dense_down_scale, destination,
 		b->tp_sharded != 0u ? (uint16_t *)0 : b->attnres_partial_bf16, rows, mid, K3_HIDDEN, multiprocessors, stream);
 }
 
 static inline int32_t K3LayerDenseMlpC(const K3LayerBuffers *b, uint32_t rows, uint32_t mps, SparkGpuStream stream)
 {
-	K3EnsureNormed(b, b->mlp_norm_weight, rows, stream);
-	return K3LayerDenseMlpBodyC(b, rows, b->hidden_bf16, mps, stream);
+	const int32_t st = K3EnsureNormed(b, b->mlp_norm_weight, rows, stream);
+	return st != LM_LAUNCH_OK ? st : K3LayerDenseMlpBodyC(b, rows, b->hidden_bf16, mps, stream);
 }
 
 static inline int32_t K3Head(const K3LayerBuffers *b, const void *head_norm_weight, const void *head_weight,

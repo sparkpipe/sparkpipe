@@ -360,6 +360,7 @@ TEST_NAMES := \
 	    test_json \
 	    test_quant_arm \
 	    test_hidden_transport \
+	    test_hidden_transport_rdma \
 	    test_hidden_transport_rdma_control \
 	    test_draft_bridge \
 	    test_draft_server \
@@ -1904,6 +1905,9 @@ build/test_fabric_topology: tests/test_fabric_topology.c $(MODEL_COMMON_LIBRARY)
 
 build/test_hidden_transport: tests/test_hidden_transport.c $(COMMON_LIBRARY) $(TEST_HIDDEN_TRANSPORT_MODULE) | build
 	$(CC) $(CPPFLAGS) -Itests -DSPARK_TEST_HIDDEN_TRANSPORT_MODULE_PATH=\"$(TEST_HIDDEN_TRANSPORT_MODULE)\" $(CFLAGS) $< $(COMMON_LIBRARY) $(LDFLAGS) $(LDLIBS) -o $@
+
+build/test_hidden_transport_rdma: tests/test_hidden_transport_rdma.c ring/transport/rdma.c include/sparkpipe/spark_hidden_transport.h include/sparkpipe/spark_weightd.h include/sparkpipe/spark_weightd_attach.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_hidden_transport_rdma.c ring/transport/rdma.c $(LDFLAGS) $(LDLIBS) -o $@
 
 build/test_hidden_transport_rdma_control: tests/test_hidden_transport_rdma_control.c ring/transport/rdma_control.c include/sparkpipe/spark_hidden_transport_rdma_control.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/test_hidden_transport_rdma_control.c ring/transport/rdma_control.c $(LDFLAGS) $(LDLIBS) -lpthread -o $@
