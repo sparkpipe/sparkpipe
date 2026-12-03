@@ -241,3 +241,6 @@ model drafters extends ReferenceTransformer@latest {
     hidden = 4096; layers = 5; vocab = 151936; heads = 32; kv_heads = 8; head_dim = 128; rms_eps = 1e-6;
     bundle_select = ["draft_*", "bf16_rmsnorm_pdl_bf16x8", "fused_residual_rmsnorm_bf16_pdl_bf16x8", "fused_residual_rmsnorm_bf16_round_pdl_bf16x8"];
 }
+model nemotron_sigma extends ReferenceTransformer@latest {
+    hidden = 4096; layers = 34; vocab = 131072; heads = 32; kv_heads = 8; head_dim = 128; intermediate = 14336; rms_eps = 1e-5; bundle_select = ["nsig_*"];
+}
