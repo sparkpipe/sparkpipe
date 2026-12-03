@@ -480,8 +480,7 @@ macro mpart_select(desc, tile_id, out_w, out_d, out_col0, out_n) {
     qmma_setup_and_run(STAGES, 0, TILE_M, TILE_N, 256, WARPS_M, 1, 0, activation, w_ptr, row0, col0, rows, k_dim, out_dim, tid_x(), wm_r0, wn_n0, lane, acc_g, acc_u);
     qmma_store_bf16_tile(0, 1, (TILE_N / (8 / WARPS_M)) / 8, d_ptr, row0, col0, wm_r0, wn_n0, rows, out_dim, lane, acc_g, acc_u); preexit();
 }
-instantiate bf16_multipart_mma_tpl<32, 2, 64, 3, 96> as g5n_multipart_mma_32x64; instantiate bf16_multipart_mma_tpl<64, 4, 64, 3, 128> as g5n_multipart_mma_64x64;
-instantiate bf16_multipart_mma_tpl<64, 4, 128, 3, 128> as g5n_multipart_mma_64x128;
+instantiate bf16_multipart_mma_tpl<32, 2, 64, 3, 96> as g5n_multipart_mma_32x64; instantiate bf16_multipart_mma_tpl<64, 4, 128, 3, 128> as g5n_multipart_mma_64x128;
 macro bf16_mma_k64_step(NF_H, st_off, a_off, b_off, acc) {
     unroll (ks = 0..4) {
         reg u32x4 af = ldsm_x4(st_off + (a_off ^ (ks << 5)));

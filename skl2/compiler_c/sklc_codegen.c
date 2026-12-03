@@ -133,10 +133,8 @@ static void ra_free_regs(RegAlloc *ra, const uint8_t *regs, uint8_t n) {
         if (regs[i] < 255u) { ra->used[regs[i]] = 0u; ra->free_tick[regs[i]] = ra->tick; }
 }
 
-static int str_in(const char *s, const char *const *list, size_t n) {
-    for (size_t i = 0u; i < n; ++i) if (strcmp(list[i], s) == 0) return 1;
-    return 0;
-}
+#define str_in skl2_str_in_list
+#define meta_truthy skl2_meta_truthy
 
 static const LoadSpec *find_load_spec(const char *name) {
     static const LoadSpec kLoads[] = {
@@ -201,7 +199,7 @@ static void check_arity(KernelCompiler *kc, const char *name, size_t n) {
     else {
         static const char *const kA0[] = {
             "pdl_wait", "acqbulk", "pdl_release", "preexit", "membar_sys", "membar_all_sys", "membar_all_gpu",
-            "membar_gpu", "errbar", "cctl_ivall", "globaltimer_u64", "ldgdepbar", "cluster_sync", "barrier", "dyn_smem_base"
+            "membar_gpu", "errbar", "cctl_ivall", "globaltimer_u64", "ldgdepbar", "cluster_sync", "barrier", "warpsync", "dyn_smem_base"
         };
         static const char *const kA1[] = {
             "ballot", "popc", "brev", "ctz", "bswap32", "bswap64", "nanosleep", "u64_lo", "u64_hi", "u32_to_u64",
@@ -242,9 +240,8 @@ static CodeOp *emit_op(KernelCompiler *kc, OpKind kind) {
     op->forced_wr = -1; op->wr = 7u; op->rd = 7u; op->stall = 1u;
     if (kc->op_len >= kc->op_cap) {
         size_t ncap = kc->op_cap > 0u ? kc->op_cap + kc->op_cap : 128u;
-        CodeOp **ni = (CodeOp **)realloc(kc->ops, ncap * sizeof(CodeOp *));
-        if (ni == NULL) { fprintf(stderr, "skl2c: out of memory\n"); exit(1); }
-        kc->ops = ni; kc->op_cap = ncap;
+        kc->ops = (CodeOp **)skl2_xrealloc(kc->ops, ncap * sizeof(CodeOp *));
+        kc->op_cap = ncap;
     }
     kc->ops[kc->op_len++] = op;
     return op;
@@ -380,7 +377,10 @@ static void free_dead_val(RegAlloc *ra, const RegSet *live, const Val *v) {
     if (dn > 0u) ra_free_regs(ra, dead, dn);
 }
 static void free_if_unreferenced(KernelCompiler *kc, const Val *v) { RegSet live = all_live_regs(kc); free_dead_val(&kc->alloc, &live, v); }
-static void push_temps(KernelCompiler *kc) { skl2_vec_init(&kc->temp_stack[kc->temp_depth++]); }
+static void push_temps(KernelCompiler *kc) {
+    if (kc->temp_depth >= 64u) skl2_fail(kc->err, "E_COMPLEXITY", kc->file, kc->cur_line, "expression nesting exceeds 64");
+    skl2_vec_init(&kc->temp_stack[kc->temp_depth++]);
+}
 static void pop_temps(KernelCompiler *kc, const Val *keep) {
     Skl2Vec popped = kc->temp_stack[--kc->temp_depth];
     if (popped.len > 0u) {
@@ -390,7 +390,10 @@ static void pop_temps(KernelCompiler *kc, const Val *keep) {
     }
     skl2_vec_free(&popped);
 }
-static void push_scope(KernelCompiler *kc) { skl2_map_init(&kc->scopes[kc->scope_depth++]); }
+static void push_scope(KernelCompiler *kc) {
+    if (kc->scope_depth >= 64u) skl2_fail(kc->err, "E_COMPLEXITY", kc->file, kc->cur_line, "scope nesting exceeds 64");
+    skl2_map_init(&kc->scopes[kc->scope_depth++]);
+}
 static void pop_scope(KernelCompiler *kc) {
     Skl2Map frame = kc->scopes[--kc->scope_depth];
     for (size_t i = 0u; i < frame.len; ++i) {
@@ -440,9 +443,6 @@ static int try_eval_num(KernelCompiler *kc, const Skl2Expr *e, Skl2MetaVal *mv) 
 static int try_eval_int(KernelCompiler *kc, const Skl2Expr *e, Skl2MetaVal *mv) {
     return skl2_try_eval_meta(kc->a, e, &kc->consts, mv) && mv->kind == META_INT;
 }
-static int meta_truthy(const Skl2MetaVal *cv) {
-    return (cv->kind == META_INT && cv->ival != 0) || (cv->kind == META_FLOAT && cv->fval != 0.0);
-}
 static int is_wide_int(const Skl2MetaVal *mv) {
     return mv->kind == META_INT && (mv->is_u64 || mv->ival > 0xFFFFFFFFll || mv->ival < -0x80000000ll);
 }
@@ -450,6 +450,14 @@ static int64_t const_int(KernelCompiler *kc, const Skl2Expr *e, const char *what
     Skl2MetaVal mv;
     if (!try_eval_int(kc, e, &mv))
         skl2_fail(kc->err, "E_CONST", kc->file, kc->cur_line, "%s must be a compile-time integer constant", what);
+    return mv.ival;
+}
+static int64_t const_int_range(KernelCompiler *kc, const Skl2Expr *e, int64_t lo, int64_t hi, const char *what) {
+    Skl2MetaVal mv;
+    if (!try_eval_int(kc, e, &mv))
+        skl2_fail(kc->err, "E_CONST", kc->file, kc->cur_line, "%s must be a compile-time integer constant", what);
+    if (mv.is_u64 || mv.ival < lo || mv.ival > hi)
+        skl2_fail(kc->err, "E_CONST", kc->file, kc->cur_line, "%s %" PRId64 " out of range %" PRId64 "..%" PRId64, what, mv.ival, lo, hi);
     return mv.ival;
 }
 static SmemEntry *smem_lookup(KernelCompiler *kc, const Skl2Expr *arg) {
@@ -589,21 +597,17 @@ static Val *emit_u64_shift_const(KernelCompiler *kc, Val *lhs, int64_t sh, Val *
     return d;
 }
 
-static int expr_has_load(const Skl2Expr *e) {
-    if (e == NULL) return 0;
-    if (e->kind == EXPR_CALL) {
-        static const char *const kMemLoads[] = {
-            "lds32", "lds64", "lds128", "lds32_addr", "lds8_addr", "lds128_addr", "ldsm_x4", "ldsm_x4_t",
-            "ldsm_x2", "cluster_lds32", "dyn_lds32", "dyn_lds128", "dyn_lds32_f32", "dyn_lds32_bf32",
-            "dyn_lds128_f32", "atomg_add_u32", "atomg_max_u32", "atomg_exch_u32", "atomg_add_u64",
-            "atomg_max_u64", "atomg_cas_u64"
-        };
-        if (find_load_spec(e->sval) != NULL || str_in(e->sval, kMemLoads, sizeof(kMemLoads) / sizeof(kMemLoads[0]))) return 1;
-        for (size_t i = 0u; i < e->arg_count; ++i) if (expr_has_load(e->args[i])) return 1;
-        return 0;
-    }
-    return expr_has_load(e->a) || expr_has_load(e->b) || expr_has_load(e->c);
+static void has_load_cb(const Skl2Expr *e, void *ctx) {
+    static const char *const kMemLoads[] = {
+        "lds32", "lds64", "lds128", "lds32_addr", "lds8_addr", "lds128_addr", "ldsm_x4", "ldsm_x4_t",
+        "ldsm_x2", "cluster_lds32", "dyn_lds32", "dyn_lds128", "dyn_lds32_f32", "dyn_lds32_bf32",
+        "dyn_lds128_f32", "atomg_add_u32", "atomg_max_u32", "atomg_exch_u32", "atomg_add_u64",
+        "atomg_max_u64", "atomg_cas_u64", "globaltimer_u64"
+    };
+    if (e->kind == EXPR_CALL && (find_load_spec(e->sval) != NULL || str_in(e->sval, kMemLoads, sizeof(kMemLoads) / sizeof(kMemLoads[0]))))
+        *(int *)ctx = 1;
 }
+static int expr_has_load(const Skl2Expr *e) { int f = 0; skl2_walk_expr(e, has_load_cb, &f); return f; }
 
 static void begin_bssy(KernelCompiler *kc, uint32_t *out_bar, const char **out_lbl) {
     if (kc->bssy_depth >= SKL2_BSSY_MAX_DEPTH)
@@ -655,7 +659,7 @@ static size_t snap_unset_masks(KernelCompiler *kc, UnsetSnap **out_snaps) {
     size_t total = 0u, k = 0u;
     for (size_t s = 0u; s < kc->scope_depth; ++s) total += kc->scopes[s].len;
     if (total == 0u) { *out_snaps = NULL; return 0u; }
-    UnsetSnap *arr = (UnsetSnap *)malloc(total * sizeof(UnsetSnap));
+    UnsetSnap *arr = (UnsetSnap *)skl2_xmalloc(total * sizeof(UnsetSnap));
     for (size_t s = 0u; s < kc->scope_depth; ++s)
         for (size_t i = 0u; i < kc->scopes[s].len; ++i) {
             Val *v = (Val *)skl2_map_get(&kc->scopes[s], kc->scopes[s].order[i]);
@@ -710,7 +714,7 @@ static void compile_runtime_if(KernelCompiler *kc, const Skl2Expr *cond, const S
     emit_branch_cond(kc, cond, else_body->len > 0u ? lbl_else : lbl_end, 0);
     UnsetSnap *snap = NULL;
     size_t snap_n = snap_unset_masks(kc, &snap);
-    uint8_t *then_masks = snap_n > 0u ? (uint8_t *)malloc(snap_n * sizeof(uint8_t)) : NULL;
+    uint8_t *then_masks = snap_n > 0u ? (uint8_t *)skl2_xmalloc(snap_n * sizeof(uint8_t)) : NULL;
     int then_term = stmts_definitely_terminate(kc, then_body);
     int else_term = else_body->len > 0u ? stmts_definitely_terminate(kc, else_body) : 0;
     push_scope(kc); compile_scoped_stmts(kc, then_body); pop_scope(kc);
@@ -731,19 +735,31 @@ static void compile_runtime_if(KernelCompiler *kc, const Skl2Expr *cond, const S
     end_bssy(kc, lbl_end, bar, lbl_reconv);
 }
 
-static const Skl2Expr *split_smem_idx(KernelCompiler *kc, const Skl2Expr *idx_e, uint32_t elem_bytes, int32_t *out_off) {
+static int32_t check_smem_off(KernelCompiler *kc, int64_t off, const char *what) {
+    if (off < -0x800000ll || off > 0x7FFFFFll)
+        skl2_fail(kc->err, "E_CONST", kc->file, kc->cur_line, "%s shared offset %" PRId64 " exceeds 24-bit signed range", what, off);
+    return (int32_t)off;
+}
+
+static const Skl2Expr *split_smem_idx(KernelCompiler *kc, const Skl2Expr *idx_e, uint32_t elem_bytes, int64_t *out_off) {
     Skl2MetaVal mv;
-    if (try_eval_int(kc, idx_e, &mv)) { *out_off = (int32_t)(mv.ival * (int64_t)elem_bytes); return NULL; }
+    if (try_eval_int(kc, idx_e, &mv)) {
+        if (!mv.is_u64 && mv.ival >= -0x800000ll && mv.ival <= 0x7FFFFFll) *out_off = mv.ival * (int64_t)elem_bytes;
+        else *out_off = (mv.is_u64 || mv.ival > 0) ? 0x1000000ll : -0x1000000ll;
+        return NULL;
+    }
     if (idx_e->kind == EXPR_BIN && strcmp(idx_e->op, "+") == 0) {
         Skl2MetaVal c;
-        int32_t o = 0;
-        if (try_eval_int(kc, idx_e->b, &c)) {
+        int64_t o = 0;
+        if (try_eval_int(kc, idx_e->b, &c) && !c.is_u64 && c.ival >= -0x800000ll && c.ival <= 0x7FFFFFll) {
             const Skl2Expr *b = split_smem_idx(kc, idx_e->a, elem_bytes, &o);
-            *out_off = o + (int32_t)(c.ival * (int64_t)elem_bytes); return b;
+            int64_t tot = o + c.ival * (int64_t)elem_bytes;
+            if (tot >= -0x800000ll && tot <= 0x7FFFFFll) { *out_off = tot; return b; }
         }
-        if (try_eval_int(kc, idx_e->a, &c)) {
+        if (try_eval_int(kc, idx_e->a, &c) && !c.is_u64 && c.ival >= -0x800000ll && c.ival <= 0x7FFFFFll) {
             const Skl2Expr *b = split_smem_idx(kc, idx_e->b, elem_bytes, &o);
-            *out_off = o + (int32_t)(c.ival * (int64_t)elem_bytes); return b;
+            int64_t tot = o + c.ival * (int64_t)elem_bytes;
+            if (tot >= -0x800000ll && tot <= 0x7FFFFFll) { *out_off = tot; return b; }
         }
     }
     *out_off = 0;
@@ -767,21 +783,25 @@ static void emit_sts_op(KernelCompiler *kc, uint32_t ra, const Val *val, uint32_
 }
 
 static void emit_smem_store(KernelCompiler *kc, uint32_t base_off, uint32_t elem_bytes, const Skl2Expr *idx_e, const Skl2Expr *val_e, uint32_t pred, int is_128, int is_64) {
-    int32_t c_off = 0;
+    const char *nm = is_128 ? "sts128" : (is_64 ? "sts64" : "sts32");
+    int64_t c_off = 0;
     const Skl2Expr *base_e = split_smem_idx(kc, idx_e, elem_bytes, &c_off);
+    int32_t soff = check_smem_off(kc, (int64_t)base_off + c_off, nm);
     Val *val = eval_expr(kc, val_e, NULL);
     if (is_64 && val->nregs == 1u) val = as_u64(kc, val);
-    require_nregs(kc, val, is_128 ? 4u : (is_64 ? 2u : 1u), is_128 ? "sts128" : (is_64 ? "sts64" : "sts32"));
-    emit_sts_op(kc, eval_smem_addr(kc, base_e, elem_bytes), val, kc->ur_cga, (int32_t)base_off + c_off, pred, is_128 ? 2 : (is_64 ? 1 : 0));
+    require_nregs(kc, val, is_128 ? 4u : (is_64 ? 2u : 1u), nm);
+    emit_sts_op(kc, eval_smem_addr(kc, base_e, elem_bytes), val, kc->ur_cga, soff, pred, is_128 ? 2 : (is_64 ? 1 : 0));
 }
 
 static Val *emit_smem_load(KernelCompiler *kc, uint32_t base_off, uint32_t elem_bytes, const Skl2Expr *idx_e, Val *dst, int is_128, int is_64) {
-    require_nregs(kc, dst, is_128 ? 4u : (is_64 ? 2u : 1u), is_128 ? "lds128" : (is_64 ? "lds64" : "lds32"));
-    int32_t c_off = 0;
+    const char *nm = is_128 ? "lds128" : (is_64 ? "lds64" : "lds32");
+    require_nregs(kc, dst, is_128 ? 4u : (is_64 ? 2u : 1u), nm);
+    int64_t c_off = 0;
     const Skl2Expr *base_e = split_smem_idx(kc, idx_e, elem_bytes, &c_off);
+    int32_t soff = check_smem_off(kc, (int64_t)base_off + c_off, nm);
     uint32_t ra = eval_smem_addr(kc, base_e, elem_bytes), ub = kc->ur_cga;
     CodeOp *op = emit_op(kc, OP_LDS_W);
-    op->a = dst->regs[0]; op->b = ra; op->c = ub; op->offset = (int32_t)base_off + c_off;
+    op->a = dst->regs[0]; op->b = ra; op->c = ub; op->offset = soff;
     op->d = is_128 ? 0x08000C00u : (is_64 ? 0x08000A00u : 0x08000800u);
     op_add_r(&op->reads, ra); op_add_r(&op->mem_addr_reads, ra); op_add_ur(&op->ureads, ub);
     op_add_val(&op->writes, dst); op->var_lat = 1u;
@@ -793,8 +813,12 @@ static Val *eval_addr_offset(KernelCompiler *kc, const Skl2Expr *e, int is_16bit
         check_arity(kc, "ptr_add", e->arg_count);
         Skl2MetaVal ic, sc;
         if (try_eval_int(kc, e->args[1], &ic) && try_eval_int(kc, e->args[2], &sc)) {
-            int64_t bo = ic.ival * sc.ival, lim = is_16bit_disp ? 0x8000ll : 0x800000ll;
-            if (bo >= -lim && bo < lim) { *out_off = (int32_t)bo; return eval_expr(kc, e->args[0], NULL); }
+            int64_t lim = is_16bit_disp ? 0x8000ll : 0x800000ll;
+            if (ic.ival == 0 || sc.ival == 0) { *out_off = 0; return eval_expr(kc, e->args[0], NULL); }
+            if (!ic.is_u64 && !sc.is_u64 && ic.ival >= -lim && ic.ival <= lim && sc.ival >= -lim && sc.ival <= lim) {
+                int64_t bo = ic.ival * sc.ival;
+                if (bo >= -lim && bo < lim) { *out_off = (int32_t)bo; return eval_expr(kc, e->args[0], NULL); }
+            }
         }
     }
     *out_off = 0;
@@ -806,7 +830,7 @@ static void emit_store(KernelCompiler *kc, const char *name, Skl2Expr *const *ar
     if (strcmp(name, "sts32_addr") == 0 || strcmp(name, "sts128_addr") == 0) {
         int is128 = strcmp(name, "sts128_addr") == 0;
         Val *ra = eval_expr(kc, args[0], NULL), *val = eval_expr(kc, args[1], NULL);
-        require_nregs(kc, val, is128 ? 4u : 1u, name);
+        require_nregs(kc, ra, 1u, name); require_nregs(kc, val, is128 ? 4u : 1u, name);
         emit_sts_op(kc, ra->regs[0], val, kc->ur_cga, 0, pred, is128 ? 2 : 0);
         return;
     }
@@ -927,8 +951,11 @@ static uint32_t eval_cond(KernelCompiler *kc, const Skl2Expr *e, uint32_t pred) 
         return eval_cmp_val(kc, eval_expr(kc, e->a, NULL), e->b, e->op, pred);
     Val *v = eval_expr(kc, e, NULL);
     uint32_t r = v->regs[0];
-    if (strcmp(v->vtype, "u64") == 0) { r = tmp_r(kc, "u32"); emit_lop3_r(kc, r, v->regs[0], v->regs[1], ISA_RZ, 0xFCu); }
-    emit_isetp_i(kc, pred, r, 0u, ISA_CMP_NE, 1, 13u);
+    if (strcmp(v->vtype, "f32") == 0) emit_fsetp_i(kc, pred, r, 0.0, ISA_CMP_NE, 13u);
+    else {
+        if (strcmp(v->vtype, "u64") == 0) { r = tmp_r(kc, "u32"); emit_lop3_r(kc, r, v->regs[0], v->regs[1], ISA_RZ, 0xFCu); }
+        emit_isetp_i(kc, pred, r, 0u, ISA_CMP_NE, 1, 13u);
+    }
     return pred;
 }
 
@@ -1089,12 +1116,13 @@ static Val *eval_ptr_add(KernelCompiler *kc, Skl2Expr *const *args, Val *hint) {
     Skl2MetaVal ic, sc;
     int has_ic = try_eval_int(kc, args[1], &ic), has_sc = try_eval_int(kc, args[2], &sc);
     if (has_ic && has_sc) {
-        int64_t bo = ic.ival * sc.ival;
-        if (bo == 0) return base;
+        uint64_t ubo = (uint64_t)ic.ival * (uint64_t)sc.ival;
+        int64_t bo = (int64_t)ubo;
+        if (ubo == 0ull) return base;
         Val *d = (hint != NULL && strcmp(hint->vtype, "u64") == 0) ? hint : alloc_val(kc, "u64", 1, &kc->recent_mem_addr);
-        if (bo < 0 || bo > 0xFFFFFFFFll) { emit_iadd64(kc, d, base, const_u64(kc, bo), 0); return d; }
+        if (ubo > 0xFFFFFFFFull) { emit_iadd64(kc, d, base, const_u64(kc, bo), 0); return d; }
         uint32_t tmp = tmp_r(kc, "u32");
-        emit_mov_i(kc, tmp, (uint32_t)bo); emit_imad_wide(kc, d, tmp, 1u, 1, base);
+        emit_mov_i(kc, tmp, (uint32_t)ubo); emit_imad_wide(kc, d, tmp, 1u, 1, base);
         return d;
     }
     Val *idx_v = eval_expr(kc, args[1], NULL), *str_v = has_sc ? NULL : eval_expr(kc, args[2], NULL);
@@ -1144,7 +1172,7 @@ static Val *eval_fp_cvt(KernelCompiler *kc, const char *name, Skl2Expr *const *a
     }
     if (strcmp(name, "cvt_e2m1x4_f32x4") == 0) {
         uint32_t wr = eval_expr(kc, args[0], NULL)->regs[0];
-        uint32_t sh = (uint32_t)const_int(kc, args[1], "cvt_e2m1x4_f32x4 shift");
+        uint32_t sh = (uint32_t)const_int_range(kc, args[1], 0, 16, "cvt_e2m1x4_f32x4 shift");
         Val *d = dst_for(kc, "f32x4", hint, 0, 0);
         uint32_t h0 = tmp_r(kc, "u32"), h1 = tmp_r(kc, "u32");
         uint32_t b0 = sh ? tmp_r(kc, "u32") : wr, b1 = tmp_r(kc, "u32");
@@ -1230,7 +1258,7 @@ static Val *eval_shfl_reduce(KernelCompiler *kc, const char *name, Skl2Expr *con
     }
     if (strcmp(name, "shfl_xor_u64") == 0) {
         Val *v = as_u64(kc, eval_expr(kc, args[0], NULL));
-        uint32_t mask = (uint32_t)const_int(kc, args[1], "shfl_xor_u64 mask");
+        uint32_t mask = (uint32_t)const_int_range(kc, args[1], 0, 31, "shfl_xor_u64 mask");
         Val *d = dst_for(kc, "u64", hint, 0, 0);
         emit_bar_op(kc, OP_WARPSYNC_ALL, 0u, 0u, 0u);
         for (int i = 0; i < 2; ++i) emit_shfl(kc, OP_SHFL_BFLY, d->regs[i], v->regs[i], mask, 0);
@@ -1240,7 +1268,7 @@ static Val *eval_shfl_reduce(KernelCompiler *kc, const char *name, Skl2Expr *con
     for (size_t i = 0u; i < 3u; ++i)
         if (strcmp(name, kShfl[i].n) == 0) {
             Val *v = eval_expr(kc, args[0], NULL);
-            uint32_t m = (uint32_t)const_int(kc, args[1], "shfl lane arg");
+            uint32_t m = (uint32_t)const_int_range(kc, args[1], 0, 31, "shfl lane arg");
             Val *d = dst_for(kc, v->vtype, hint, 0, 0);
             emit_shfl(kc, kShfl[i].k, d->regs[0], v->regs[0], m, 0);
             return d;
@@ -1268,7 +1296,7 @@ static Val *eval_bar_intrinsic(KernelCompiler *kc, const char *name, Skl2Expr *c
     if (strcmp(name, "pdl_release") == 0 || strcmp(name, "preexit") == 0) { kc->has_preexit = 1; return make_rz_val(kc); }
     if (strcmp(name, "prefetch_l2") == 0) return make_rz_val(kc);
     if (strcmp(name, "ldgdepbar") == 0) { emit_bar_op(kc, OP_LDGDEPBAR, 0u, 0u, 0u)->forced_wr = 0; return make_rz_val(kc); }
-    if (strcmp(name, "depbar_le") == 0) { emit_bar_op(kc, OP_DEPBAR_LE, (uint32_t)const_int(kc, args[0], "depbar_le count"), 7u, 0u); return make_rz_val(kc); }
+    if (strcmp(name, "depbar_le") == 0) { emit_bar_op(kc, OP_DEPBAR_LE, (uint32_t)const_int_range(kc, args[0], 0, 63, "depbar_le count"), 7u, 0u); return make_rz_val(kc); }
     if (strcmp(name, "nanosleep") == 0) { emit_bar_op(kc, OP_NANOSLEEP, 0u, 5u, 0u)->imm = (uint32_t)const_int(kc, args[0], "nanosleep duration"); return make_rz_val(kc); }
     static const struct { OpKind k; uint32_t a; uint8_t st, yld; } kSteps[] = {
         {OP_ACQBULK, 0u, 0u, 0u}, {OP_MEMBAR, ISA_MEMBAR_SC_SYS, 6u, 0u}, {OP_MEMBAR, ISA_MEMBAR_ALL_SYS, 6u, 0u},
@@ -1279,7 +1307,7 @@ static Val *eval_bar_intrinsic(KernelCompiler *kc, const char *name, Skl2Expr *c
     };
     static const struct { const char *n; uint8_t off, len, set_bar; } kSeq[] = {
         {"pdl_wait", 0u, 1u, 0u}, {"acqbulk", 0u, 1u, 0u}, {"membar_sys", 1u, 1u, 0u}, {"membar_all_sys", 2u, 1u, 0u},
-        {"membar_gpu", 3u, 2u, 0u}, {"cctl_ivall", 4u, 1u, 0u}, {"cluster_sync", 5u, 7u, 0u},
+        {"membar_gpu", 3u, 2u, 0u}, {"cctl_ivall", 4u, 1u, 0u}, {"warpsync", 5u, 1u, 0u}, {"cluster_sync", 5u, 7u, 0u},
         {"membar_all_gpu", 6u, 1u, 0u}, {"errbar", 7u, 2u, 0u}, {"barrier", 12u, 3u, 1u}
     };
     for (size_t i = 0u; i < sizeof(kSeq) / sizeof(kSeq[0]); ++i)
@@ -1311,7 +1339,20 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
     }
     if (strcmp(name, "globaltimer_u64") == 0) {
         Val *d = dst_for(kc, "u64", hint, 0, 0);
-        CodeOp *op = emit_op(kc, OP_CS2R_GT); op->a = d->regs[0]; op_add_val(&op->writes, d); op->fixed_lat = 15u; op->is_bar = 1u;
+        uint32_t hi2 = tmp_r(kc, "u32");
+        const char *lbl_retry = new_label(kc, "GT_RETRY"), *lbl_end = new_label(kc, "GT_END"), *lbl_reconv = NULL;
+        uint32_t bar = 0u;
+        begin_bssy(kc, &bar, &lbl_reconv);
+        emit_label(kc, lbl_retry);
+        CodeOp *op_hi1 = emit_op(kc, OP_CS2R_GT); op_hi1->a = d->regs[1]; op_hi1->b = ISA_SR_GLOBALTIMERHI;
+        op_add_r(&op_hi1->writes, d->regs[1]); op_hi1->fixed_lat = 15u; op_hi1->is_bar = 1u;
+        CodeOp *op_lo = emit_op(kc, OP_CS2R_GT); op_lo->a = d->regs[0]; op_lo->b = ISA_SR_GLOBALTIMERLO;
+        op_add_r(&op_lo->writes, d->regs[0]); op_lo->fixed_lat = 15u; op_lo->is_bar = 1u;
+        CodeOp *op_hi2 = emit_op(kc, OP_CS2R_GT); op_hi2->a = hi2; op_hi2->b = ISA_SR_GLOBALTIMERHI;
+        op_add_r(&op_hi2->writes, hi2); op_hi2->fixed_lat = 15u; op_hi2->is_bar = 1u;
+        emit_setp_r(kc, OP_ISETP_R, 5u, d->regs[1], hi2, ISA_CMP_NE, 1);
+        emit_bra(kc, lbl_retry, 5u, 0);
+        end_bssy(kc, lbl_end, bar, lbl_reconv);
         return d;
     }
     static const struct { const char *n; int is64; uint32_t ob; } kAtom[] = {
@@ -1321,7 +1362,8 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
     for (size_t i = 0u; i < sizeof(kAtom) / sizeof(kAtom[0]); ++i)
         if (strcmp(name, kAtom[i].n) == 0) {
             Val *ptr = eval_expr(kc, args[0], NULL), *val = eval_expr(kc, args[1], NULL);
-            if (kAtom[i].is64) val = as_u64(kc, val);
+            if (kAtom[i].is64 && val->nregs == 1u) val = as_u64(kc, val);
+            require_nregs(kc, ptr, 2u, name); require_nregs(kc, val, kAtom[i].is64 ? 2u : 1u, name);
             Val *d = dst_for(kc, kAtom[i].is64 ? "u64" : "u32", hint, 0, 0);
             set_recent_ptr(kc, ptr);
             if (kAtom[i].is64) op_add_val(&kc->recent_mem_addr, val); else rset_add(&kc->recent_mem_addr, val->regs[0]);
@@ -1334,7 +1376,8 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
         }
     if (strcmp(name, "atomg_cas_u64") == 0) {
         int32_t off = 0;
-        Val *ptr = eval_addr_offset(kc, args[0], 0, &off), *cmpv = as_u64(kc, eval_expr(kc, args[1], NULL)), *val = as_u64(kc, eval_expr(kc, args[2], NULL));
+        Val *ptr = eval_addr_offset(kc, args[0], 1, &off), *cmpv = as_u64(kc, eval_expr(kc, args[1], NULL)), *val = as_u64(kc, eval_expr(kc, args[2], NULL));
+        require_nregs(kc, ptr, 2u, name);
         Val *d = dst_for(kc, "u64", hint, 0, 0);
         rset_clear(&kc->recent_mem_addr); op_add_val(&kc->recent_mem_addr, ptr); op_add_val(&kc->recent_mem_addr, cmpv); op_add_val(&kc->recent_mem_addr, val);
         CodeOp *op = emit_op(kc, OP_ATOMG_CAS_U64);
@@ -1417,8 +1460,9 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
         int has_ic = try_eval_int(kc, args[1], &ic);
         int32_t goff = 0;
         Val *ptr = eval_addr_offset(kc, args[2], 0, &goff);
+        require_nregs(kc, ptr, 2u, name);
         uint32_t rsm = tmp_r(kc, "u32");
-        if (has_ic) emit_mov_i(kc, rsm, (uint32_t)((int64_t)se->offset + ic.ival * (int64_t)se->elem_bytes));
+        if (has_ic) emit_mov_i(kc, rsm, (uint32_t)((uint64_t)se->offset + (uint64_t)ic.ival * (uint64_t)se->elem_bytes));
         else {
             emit_ri(kc, OP_IMAD_I, rsm, eval_expr(kc, args[1], NULL)->regs[0], se->elem_bytes, ISA_RZ);
             if (se->offset != 0u) emit_ri(kc, OP_IADD3_I, rsm, rsm, se->offset, ISA_RZ);
@@ -1430,6 +1474,7 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
         uint32_t rsm = eval_expr(kc, args[0], NULL)->regs[0], zp = ISA_PT;
         int32_t goff = 0;
         Val *ptr = eval_addr_offset(kc, args[1], 0, &goff);
+        require_nregs(kc, ptr, 2u, name);
         if (strcmp(name, "ldgsts128_z") == 0) {
             Skl2MetaVal zc;
             if (!(try_eval_int(kc, args[2], &zc) && zc.ival == 1)) zp = eval_cond(kc, args[2], 1u + (kc->zpred++ & 3u));
@@ -1466,9 +1511,12 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
         Skl2MetaVal cmv;
         Val *c = (!is_hmma && try_eval_int(kc, args[2], &cmv) && cmv.ival == 0) ? NULL : eval_expr(kc, args[2], NULL);
         Val *sa = is_hmma ? NULL : eval_expr(kc, args[3], NULL), *sb = is_hmma ? NULL : eval_expr(kc, args[4], NULL);
+        require_nregs(kc, a, 4u, name); require_nregs(kc, b, 2u, name);
+        if (c != NULL) require_nregs(kc, c, 4u, name);
         uint32_t ur_s = ISA_URZ;
         if (!is_hmma) {
-            int64_t ba = argc > 5u ? const_int(kc, args[5], "mma ba") : 0, bb = argc > 6u ? const_int(kc, args[6], "mma bb") : 0;
+            require_nregs(kc, sa, 1u, name); require_nregs(kc, sb, 1u, name);
+            int64_t ba = argc > 5u ? const_int_range(kc, args[5], 0, 3, "mma ba") : 0, bb = argc > 6u ? const_int_range(kc, args[6], 0, 3, "mma bb") : 0;
             uint32_t sel_imm = (uint32_t)(((bb & 3) << 3) | (ba & 3));
             if (sel_imm != 0u) {
                 ur_s = kc->ur_mma_sel;
@@ -1729,6 +1777,31 @@ static void compile_assign(KernelCompiler *kc, const char *op, const Skl2Expr *l
     if (root != NULL) root->unset_mask = lane >= 0 ? (uint8_t)(root->unset_mask & ~(1u << (unsigned)lane)) : 0u;
 }
 
+static void mark_assign_lhs(const Skl2Stmt *st, Skl2Map *assigned) {
+    const Skl2Expr *lhs = st->e1;
+    while (lhs != NULL && (lhs->kind == EXPR_INDEX || lhs->kind == EXPR_FIELD)) lhs = lhs->a;
+    if (lhs != NULL && lhs->kind == EXPR_IDENT) skl2_map_set(assigned, lhs->sval, (void *)1);
+}
+static int collect_assigned_cb(const Skl2Stmt *st, void *ctx) {
+    Skl2Map *assigned = (Skl2Map *)ctx;
+    if (st->kind == STMT_ASSIGN) mark_assign_lhs(st, assigned);
+    else if (st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR) {
+        skl2_map_set(assigned, st->name, (void *)1);
+        if (st->step != NULL && st->step->kind == STMT_ASSIGN) mark_assign_lhs(st->step, assigned);
+    }
+    return 0;
+}
+static void collect_assigned_stmts(const Skl2StmtList *stmts, Skl2Map *assigned) { (void)skl2_walk_stmts(stmts, collect_assigned_cb, assigned); }
+
+typedef struct PipeDepCtx { const Skl2Map *forbid1, *forbid2; const char *forbid_nm; int bad; } PipeDepCtx;
+static void pipe_dep_cb(const Skl2Expr *e, void *ctx) {
+    PipeDepCtx *pd = (PipeDepCtx *)ctx;
+    if (e->kind != EXPR_IDENT) return;
+    if ((pd->forbid1 && skl2_map_has(pd->forbid1, e->sval)) ||
+        (pd->forbid2 && skl2_map_has(pd->forbid2, e->sval)) ||
+        (pd->forbid_nm && strcmp(e->sval, pd->forbid_nm) == 0)) pd->bad = 1;
+}
+
 static int can_pipeline_loop(const char *vtype, const char *var, const Skl2Expr *cond, const Skl2Stmt *step, const Skl2StmtList *body) {
     if (type_regs(vtype) != 1u || strcmp(vtype, "f32") == 0) return 0;
     if (cond->kind != EXPR_BIN || strcmp(cond->op, "<") != 0 || cond->a->kind != EXPR_IDENT || strcmp(cond->a->sval, var) != 0) return 0;
@@ -1739,7 +1812,20 @@ static int can_pipeline_loop(const char *vtype, const char *var, const Skl2Expr 
         if (st->kind == STMT_DECL && st->e1 != NULL && st->e1->kind == EXPR_CALL && find_load_spec(st->e1->sval) != NULL) loads++;
         else break;
     }
-    return loads >= 1u && loads < body->len;
+    if (loads < 1u || loads >= body->len) return 0;
+    Skl2Map body_mut = {0}, load_names = {0};
+    collect_assigned_stmts(body, &body_mut);
+    PipeDepCtx hc = { &body_mut, NULL, var, skl2_map_has(&body_mut, var) };
+    skl2_walk_expr(cond->b, pipe_dep_cb, &hc);
+    skl2_walk_expr(step->e2, pipe_dep_cb, &hc);
+    for (size_t i = 0u; !hc.bad && i < loads; ++i) {
+        PipeDepCtx lc = { &body_mut, &load_names, NULL, 0 };
+        skl2_walk_expr(body->items[i]->e1, pipe_dep_cb, &lc);
+        if (lc.bad) hc.bad = 1;
+        skl2_map_set(&load_names, body->items[i]->name, (void *)1);
+    }
+    skl2_map_free(&body_mut); skl2_map_free(&load_names);
+    return !hc.bad;
 }
 
 static void emit_step_add(KernelCompiler *kc, Val *dst_v, Val *src_v, const Skl2Expr *step_expr) {
@@ -1765,6 +1851,7 @@ static void compile_pipe_body(KernelCompiler *kc, const Skl2Stmt *st, size_t loa
     for (size_t i = 0u; i < bank->len; ++i) bind_var(kc, bank->order[i], (Val *)skl2_map_get(bank, bank->order[i]));
     push_scope(kc);
     size_t start_idx = kc->op_len;
+    if (kc->loop_depth >= 64u) skl2_fail(kc->err, "E_COMPLEXITY", kc->file, kc->cur_line, "loop nesting exceeds 64");
     kc->loop_end_stack[kc->loop_depth++] = "__PIPELINE__";
     for (size_t i = load_count; i < st->body.len; ++i) compile_stmt(kc, st->body.items[i]);
     kc->loop_depth--;
@@ -1773,8 +1860,8 @@ static void compile_pipe_body(KernelCompiler *kc, const Skl2Stmt *st, size_t loa
     int placed = 0;
     for (size_t oi = start_idx; oi < kc->op_len; ++oi) {
         CodeOp *op = kc->ops[oi];
-        if (op->kind == OP_LABEL || op->is_branch || op->is_exit || rset_intersects(&op->reads, &bregs)) {
-            if (op->kind != OP_LABEL && op->preads == 0u && !op->is_branch && !op->is_exit) op->forced_wait |= (uint8_t)(1u << (unsigned)bar);
+        if (op->kind == OP_LABEL || op->is_branch || op->is_exit || op->is_bar || rset_intersects(&op->reads, &bregs) || rset_intersects(&op->writes, &bregs)) {
+            if (op->kind != OP_LABEL && op->pred == ISA_PT && !op->is_branch && !op->is_exit && !op->is_bar) op->forced_wait |= (uint8_t)(1u << (unsigned)bar);
             else {
                 CodeOp *nop = make_nop_op(kc->a, (uint8_t)(1u << (unsigned)bar), 1u);
                 emit_op(kc, OP_NOP);
@@ -1832,6 +1919,7 @@ static void compile_pipelined_for(KernelCompiler *kc, const Skl2Stmt *st) {
         if (phase == 0) emit_bra(kc, lbl_end, ISA_PT, 0);
     }
     end_bssy(kc, lbl_end, bar, lbl_reconv);
+    if (kc->op_len >= 2u && kc->ops[kc->op_len - 2u]->kind == OP_BSYNC) kc->ops[kc->op_len - 2u]->forced_wait |= 0x30u;
     for (int b = 0; b < 2; ++b) {
         for (size_t i = 0u; i < cur_banks[b]->len; ++i) { Val *v = (Val *)skl2_map_get(cur_banks[b], cur_banks[b]->order[i]); ra_free_regs(&kc->alloc, v->regs, v->nregs); }
         skl2_map_free(cur_banks[b]);
@@ -1839,28 +1927,22 @@ static void compile_pipelined_for(KernelCompiler *kc, const Skl2Stmt *st) {
     ra_free_regs(&kc->alloc, inext->regs, inext->nregs); pop_scope(kc);
 }
 
-static void collect_stmt_uses(const Skl2Stmt *st, Skl2Map *used_idents, Skl2Map *used_srs);
-
-static void collect_expr_uses(const Skl2Expr *e, Skl2Map *used_idents, Skl2Map *used_srs) {
-    if (e == NULL) return;
-    if (e->kind == EXPR_IDENT) { skl2_map_set(used_idents, e->sval, (void *)1); return; }
-    if (e->kind == EXPR_CALL) {
-        if (is_sr_call(e->sval)) {
-            skl2_map_set(used_srs, e->sval, (void *)1);
-            if (strcmp(e->sval, "warp_id") == 0) skl2_map_set(used_srs, "tid_x", (void *)1);
-        }
-        for (size_t i = 0u; i < e->arg_count; ++i) collect_expr_uses(e->args[i], used_idents, used_srs);
-        return;
+typedef struct UseWalk { Skl2Map *idents, *srs; } UseWalk;
+static void collect_use_expr_cb(const Skl2Expr *e, void *ctx) {
+    UseWalk *uw = (UseWalk *)ctx;
+    if (e->kind == EXPR_IDENT) skl2_map_set(uw->idents, e->sval, (void *)1);
+    else if (e->kind == EXPR_CALL && is_sr_call(e->sval)) {
+        skl2_map_set(uw->srs, e->sval, (void *)1);
+        if (strcmp(e->sval, "warp_id") == 0) skl2_map_set(uw->srs, "tid_x", (void *)1);
     }
-    collect_expr_uses(e->a, used_idents, used_srs); collect_expr_uses(e->b, used_idents, used_srs); collect_expr_uses(e->c, used_idents, used_srs);
 }
-
+static int collect_use_stmt_cb(const Skl2Stmt *st, void *ctx) { skl2_walk_stmt_exprs(st, 0, collect_use_expr_cb, ctx); return 0; }
 static void collect_stmt_uses(const Skl2Stmt *st, Skl2Map *used_idents, Skl2Map *used_srs) {
     if (st == NULL) return;
-    collect_expr_uses(st->e1, used_idents, used_srs); collect_expr_uses(st->e2, used_idents, used_srs); collect_expr_uses(st->e3, used_idents, used_srs);
-    if (st->step != NULL) collect_stmt_uses(st->step, used_idents, used_srs);
-    for (size_t i = 0u; i < st->body.len; ++i) collect_stmt_uses(st->body.items[i], used_idents, used_srs);
-    for (size_t i = 0u; i < st->else_body.len; ++i) collect_stmt_uses(st->else_body.items[i], used_idents, used_srs);
+    Skl2Stmt *one = (Skl2Stmt *)st;
+    Skl2StmtList sl = { &one, 1u, 1u };
+    UseWalk uw = { used_idents, used_srs };
+    (void)skl2_walk_stmts(&sl, collect_use_stmt_cb, &uw);
 }
 
 static void prune_dead_map(KernelCompiler *kc, Skl2Map *m, const Skl2Map *last_use, size_t cur, int le) {
@@ -1897,6 +1979,7 @@ static void compile_scoped_stmts(KernelCompiler *kc, const Skl2StmtList *stmts) 
 }
 
 static void compile_loop_body(KernelCompiler *kc, const Skl2StmtList *body, const char *lbl_end) {
+    if (kc->loop_depth >= 64u) skl2_fail(kc->err, "E_COMPLEXITY", kc->file, kc->cur_line, "loop nesting exceeds 64");
     UnsetSnap *snap = NULL;
     size_t snap_n = snap_unset_masks(kc, &snap);
     kc->loop_end_stack[kc->loop_depth++] = lbl_end;
@@ -1910,8 +1993,12 @@ static void compile_stmt(KernelCompiler *kc, const Skl2Stmt *st) {
     switch (st->kind) {
     case STMT_SHARED: {
         int64_t cnt = const_int(kc, st->e1, "shared array size");
+        if (cnt <= 0)
+            skl2_fail(kc->err, "E_SHARED", kc->file, kc->cur_line, "shared array '%s' size must be positive (got %" PRId64 ")", st->name, cnt);
         uint32_t eb = 4u * (uint32_t)type_regs(st->vtype), align = eb > 4u ? eb : 4u;
         uint32_t off = (kc->smem_bytes + align - 1u) / align * align;
+        if (off > 131072u || (uint64_t)cnt > (131072ull - (uint64_t)off) / (uint64_t)eb)
+            skl2_fail(kc->err, "E_SHARED", kc->file, kc->cur_line, "static shared memory exceeds 131072 bytes at '%s'", st->name);
         SmemEntry *se = (SmemEntry *)skl2_arena_alloc(kc->a, sizeof(SmemEntry));
         se->offset = off; se->vtype = st->vtype; se->elem_bytes = eb; se->count = (uint32_t)cnt;
         skl2_map_set(&kc->smem, st->name, se);
@@ -2000,48 +2087,25 @@ static void compile_stmt(KernelCompiler *kc, const Skl2Stmt *st) {
     }
 }
 
-static int body_has_call(const Skl2StmtList *stmts, const char *n1, const char *n2);
-
-static int expr_has_call_2(const Skl2Expr *e, const char *n1, const char *n2) {
-    if (e == NULL) return 0;
-    if (e->kind == EXPR_CALL) {
-        if (strcmp(e->sval, n1) == 0 || strcmp(e->sval, n2) == 0) return 1;
-        for (size_t i = 0u; i < e->arg_count; ++i) if (expr_has_call_2(e->args[i], n1, n2)) return 1;
-        return 0;
-    }
-    return expr_has_call_2(e->a, n1, n2) || expr_has_call_2(e->b, n1, n2) || expr_has_call_2(e->c, n1, n2);
+typedef struct CallFind { const char *n1, *n2; int found; } CallFind;
+static void find_call_expr_cb(const Skl2Expr *e, void *ctx) {
+    CallFind *cf = (CallFind *)ctx;
+    if (e->kind == EXPR_CALL && (strcmp(e->sval, cf->n1) == 0 || strcmp(e->sval, cf->n2) == 0)) cf->found = 1;
 }
-
+static int find_call_stmt_cb(const Skl2Stmt *st, void *ctx) { skl2_walk_stmt_exprs(st, 0, find_call_expr_cb, ctx); return ((CallFind *)ctx)->found; }
 static int body_has_call(const Skl2StmtList *stmts, const char *n1, const char *n2) {
-    for (size_t i = 0u; i < stmts->len; ++i) {
-        const Skl2Stmt *st = stmts->items[i];
-        if (expr_has_call_2(st->e1, n1, n2) || expr_has_call_2(st->e2, n1, n2) || expr_has_call_2(st->e3, n1, n2)) return 1;
-        if (body_has_call(&st->body, n1, n2) || body_has_call(&st->else_body, n1, n2)) return 1;
-    }
-    return 0;
-}
-
-static void collect_assigned_stmts(const Skl2StmtList *stmts, Skl2Map *assigned) {
-    for (size_t i = 0u; i < stmts->len; ++i) {
-        const Skl2Stmt *st = stmts->items[i];
-        if (st->kind == STMT_ASSIGN) {
-            const Skl2Expr *lhs = st->e1;
-            while (lhs != NULL && (lhs->kind == EXPR_INDEX || lhs->kind == EXPR_FIELD)) lhs = lhs->a;
-            if (lhs != NULL && lhs->kind == EXPR_IDENT) skl2_map_set(assigned, lhs->sval, (void *)1);
-        } else if (st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR) skl2_map_set(assigned, st->name, (void *)1);
-        collect_assigned_stmts(&st->body, assigned);
-        collect_assigned_stmts(&st->else_body, assigned);
-    }
+    CallFind cf = { n1, n2, 0 };
+    return skl2_walk_stmts(stmts, find_call_stmt_cb, &cf);
 }
 
 static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out) {
     if (n <= 2u) { for (size_t i = 0u; i < n; ++i) out[i] = block[i]; return; }
     typedef struct Edge { size_t to; int lat; struct Edge *next; } Edge;
-    Edge **adj = (Edge **)calloc(n, sizeof(Edge *));
+    Edge **adj = (Edge **)skl2_xcalloc(n, sizeof(Edge *));
     size_t max_edges = n * (n - 1u) / 2u, eused = 0u, rlen = 0u, out_n = 0u;
-    Edge *epool = (Edge *)malloc((max_edges > 0u ? max_edges : 1u) * sizeof(Edge));
-    int *indeg = (int *)calloc(n, sizeof(int)), *earliest = (int *)calloc(n, sizeof(int)), *height = (int *)malloc(n * sizeof(int));
-    size_t *ready = (size_t *)malloc(n * sizeof(size_t));
+    Edge *epool = (Edge *)skl2_xmalloc((max_edges > 0u ? max_edges : 1u) * sizeof(Edge));
+    int *indeg = (int *)skl2_xcalloc(n, sizeof(int)), *earliest = (int *)skl2_xcalloc(n, sizeof(int)), *height = (int *)skl2_xmalloc(n * sizeof(int));
+    size_t *ready = (size_t *)skl2_xmalloc(n * sizeof(size_t));
     for (size_t i = 0u; i < n; ++i) {
         const CodeOp *oi = block[i];
         for (size_t j = i + 1u; j < n; ++j) {
@@ -2055,8 +2119,13 @@ static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out) {
                 else lat = (int)oi->fixed_lat;
             }
             if ((oi->pwrites & oj->preads) != 0u) lat = imax(lat, 13);
-            if (rset_intersects(&oi->reads, &oj->writes) || (oi->ureads & oj->uwrites) != 0u || (oi->preads & oj->pwrites) != 0u)
-                lat = imax(lat, (rset_intersects(&oi->mem_addr_reads, &oj->writes) || (oi->var_lat && rset_intersects(&oi->reads, &oj->writes))) ? 6 : 1);
+            if (rset_intersects(&oi->reads, &oj->writes) || (oi->ureads & oj->uwrites) != 0u || (oi->preads & oj->pwrites) != 0u) {
+                int war = (rset_intersects(&oi->mem_addr_reads, &oj->writes) ||
+                           (oi->var_lat && (rset_intersects(&oi->reads, &oj->writes) || (oi->ureads & oj->uwrites) != 0u)) ||
+                           ((oi->var_lat || !rset_empty(&oi->mem_addr_reads)) && (oi->preads & oj->pwrites) != 0u)) ? 6 : 1;
+                if (oi->pipe == PIPE_MMA && (rset_intersects(&oi->reads, &oj->writes) || (oi->ureads & oj->uwrites) != 0u)) war = 18;
+                lat = imax(lat, war);
+            }
             if (rset_intersects(&oi->writes, &oj->writes) || (oi->uwrites & oj->uwrites) != 0u || (oi->pwrites & oj->pwrites) != 0u ||
                 (oi->is_store && (oj->is_store || oj->var_lat)) || (oi->var_lat && oj->is_store) ||
                 (oi->forced_wr >= 0 && oj->forced_wr >= 0 && oi->forced_wr != oj->forced_wr))
@@ -2095,7 +2164,7 @@ static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out) {
 
 static void reorder_ops(KernelCompiler *kc) {
     if (kc->op_len == 0u) return;
-    CodeOp **out = (CodeOp **)malloc(kc->op_len * sizeof(CodeOp *));
+    CodeOp **out = (CodeOp **)skl2_xmalloc(kc->op_len * sizeof(CodeOp *));
     size_t olen = 0u, bstart = 0u;
     for (size_t i = 0u; i < kc->op_len; ++i) {
         CodeOp *op = kc->ops[i];
@@ -2128,7 +2197,7 @@ static Skl2Insn encode_one_op(const CodeOp *op, int64_t delta) {
     case OP_MOV_R: return isa_encode_mov_r(op->a, op->b, op->pred, op->pred_neg, st, op->wait);
     case OP_MOV_I: return isa_encode_mov_i(op->a, op->imm, op->pred, op->pred_neg, st, op->wait);
     case OP_MOV_U: return isa_encode_mov_u(op->a, op->b, op->pred, op->pred_neg, st, op->wait);
-    case OP_CS2R_GT: return isa_encode_cs2r_globaltimer(op->a, st, op->wait);
+    case OP_CS2R_GT: return isa_encode_cs2r(op->a, op->b, st, op->wait);
     case OP_VOTE_ANY: return isa_encode_vote_any(op->a, op->b, 0, st, op->wait);
     case OP_POPC: return isa_encode_popc(op->a, op->b, op->wr, st, op->wait);
     case OP_BREV: return isa_encode_brev(op->a, op->b, op->wr, st, op->wait);
@@ -2231,7 +2300,7 @@ typedef struct SchedState {
     int ready_r_has[256], ready_r_cyc[256], ready_r_lat[256], war_ready_r[256];
     PipeKind ready_r_pipe[256];
     int ready_ur_has[SKL2_UREG_LIMIT], ready_ur_cyc[SKL2_UREG_LIMIT], ready_ur_lat[SKL2_UREG_LIMIT], war_ready_ur[SKL2_UREG_LIMIT];
-    int ready_p[SKL2_PRED_LIMIT];
+    int ready_p[SKL2_PRED_LIMIT], war_ready_p[SKL2_PRED_LIMIT];
 } SchedState;
 
 static int sched_max_ready(const SchedState *ss, const int bar_has[SKL2_BAR_COUNT], const int bar_cyc[SKL2_BAR_COUNT], int cur_cycle) {
@@ -2241,10 +2310,10 @@ static int sched_max_ready(const SchedState *ss, const int bar_has[SKL2_BAR_COUN
         mr = imax(mr, ss->war_ready_r[r]);
     }
     for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u) {
-        if (ss->ready_ur_has[u]) mr = imax(mr, ss->ready_ur_cyc[u] + ss->ready_ur_lat[u]);
+        if (ss->ready_ur_has[u]) mr = imax(mr, ss->ready_ur_cyc[u] + ss->ready_ur_lat[u] + 3);
         mr = imax(mr, ss->war_ready_ur[u]);
     }
-    for (uint32_t p = 0u; p < SKL2_PRED_LIMIT; ++p) mr = imax(mr, ss->ready_p[p]);
+    for (uint32_t p = 0u; p < SKL2_PRED_LIMIT; ++p) { mr = imax(mr, ss->ready_p[p]); mr = imax(mr, ss->war_ready_p[p]); }
     for (uint32_t b = 0u; b < SKL2_BAR_COUNT; ++b) if (bar_has[b]) mr = imax(mr, bar_cyc[b] + 5);
     return mr;
 }
@@ -2279,7 +2348,7 @@ static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
             uint8_t pending_dyn = (uint8_t)(all_b & dyn_mask);
             if (pending_dyn != 0u) {
                 CodeOp *prev = real_ops.len > 0u ? (CodeOp *)real_ops.items[real_ops.len - 1u] : NULL;
-                if (prev != NULL && prev->kind != OP_LABEL && prev->preads == 0u && !prev->var_lat && rset_empty(&prev->mem_addr_reads) && !prev->is_branch)
+                if (prev != NULL && prev->kind != OP_LABEL && prev->pred == ISA_PT && !prev->var_lat && rset_empty(&prev->mem_addr_reads) && !prev->is_branch)
                     prev->wait |= pending_dyn;
                 else skl2_vec_push(&real_ops, make_nop_op(kc->a, pending_dyn, 1u));
             }
@@ -2294,10 +2363,12 @@ static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
         uint64_t urw = op->ureads | op->uwrites;
         for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u)
             if (bs.ureg_bar[u] >= 0 && (urw & (1ull << u)) != 0u) wait_mask |= (uint8_t)(1u << (unsigned)bs.ureg_bar[u]);
-        if ((op->is_bar && op->forced_wr != 0) || (op->is_exit && op->preads == 0u)) wait_mask |= all_b;
+        if (op->is_bar && op->forced_wr != 0)
+            wait_mask |= (op->kind == OP_WARPSYNC_ALL || op->kind == OP_BSYNC) ? (uint8_t)(all_b & dyn_mask) : all_b;
+        else if (op->is_exit) wait_mask |= all_b;
         else if (op->is_branch) {
             uint8_t pending_b = (uint8_t)(all_b & dyn_mask);
-            if (op->preads == 0u) wait_mask |= pending_b;
+            if (op->pred == ISA_PT) wait_mask |= pending_b;
             else if (pending_b != 0u) { skl2_vec_push(&real_ops, make_nop_op(kc->a, pending_b, 1u)); bar_clear_mask(&bs, pending_b); }
         }
         if (op->var_lat) {
@@ -2328,7 +2399,7 @@ static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
             wait_mask &= (uint8_t)~self_conflict; bar_clear_mask(&bs, self_conflict);
         }
         op->wait = wait_mask;
-        if (wait_mask != 0u && op->preads == 0u) bar_clear_mask(&bs, wait_mask);
+        if (wait_mask != 0u && op->pred == ISA_PT) bar_clear_mask(&bs, wait_mask);
         if (op->var_lat) {
             for (int r = 0; r < 255; ++r) {
                 if (rset_has(&op->writes, (uint32_t)r)) bs.reg_bar[r] = (int8_t)op->wr;
@@ -2369,10 +2440,14 @@ static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
             if (ss.ready_r_has[r] && rset_has(&op->mem_addr_reads, (uint32_t)r)) need = imax(need, ss.ready_r_cyc[r] + ss.ready_r_lat[r] + 1);
         }
         for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u) {
-            if ((op->ureads & (1ull << u)) != 0u && ss.ready_ur_has[u]) need = imax(need, ss.ready_ur_cyc[u] + ss.ready_ur_lat[u]);
+            if ((op->ureads & (1ull << u)) != 0u && ss.ready_ur_has[u])
+                need = imax(need, ss.ready_ur_cyc[u] + ss.ready_ur_lat[u] + (op->pipe == PIPE_MMA ? 3 : 0));
             if ((op->uwrites & (1ull << u)) != 0u) need = imax(need, ss.war_ready_ur[u]);
         }
-        for (uint32_t p = 0u; p < SKL2_PRED_LIMIT; ++p) if ((op->preads & (1u << p)) != 0u) need = imax(need, ss.ready_p[p]);
+        for (uint32_t p = 0u; p < SKL2_PRED_LIMIT; ++p) {
+            if ((op->preads & (1u << p)) != 0u) need = imax(need, ss.ready_p[p]);
+            if ((op->pwrites & (1u << p)) != 0u) need = imax(need, ss.war_ready_p[p]);
+        }
         if (op->wait != 0u)
             for (uint32_t b = 0u; b < SKL2_BAR_COUNT; ++b)
                 if ((op->wait & (1u << b)) != 0u && bar_issue_has[b]) need = imax(need, bar_issue_cyc[b] + 5);
@@ -2388,9 +2463,14 @@ static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
         }
         for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u) {
             if ((op->uwrites & (1ull << u)) != 0u) { ss.ready_ur_has[u] = 1; ss.ready_ur_cyc[u] = cur_cycle; ss.ready_ur_lat[u] = (int)op->fixed_lat; }
-            if ((op->var_lat || op->pipe == PIPE_MMA) && (op->ureads & (1ull << u)) != 0u) ss.war_ready_ur[u] = imax(ss.war_ready_ur[u], cur_cycle + 6);
+            if ((op->var_lat || op->pipe == PIPE_MMA) && (op->ureads & (1ull << u)) != 0u)
+                ss.war_ready_ur[u] = imax(ss.war_ready_ur[u], cur_cycle + (op->pipe == PIPE_MMA ? 18 : 6));
         }
-        for (uint32_t p = 0u; p < SKL2_PRED_LIMIT; ++p) if ((op->pwrites & (1u << p)) != 0u) ss.ready_p[p] = cur_cycle + 13;
+        for (uint32_t p = 0u; p < SKL2_PRED_LIMIT; ++p) {
+            if ((op->pwrites & (1u << p)) != 0u) ss.ready_p[p] = cur_cycle + 13;
+            if ((op->var_lat || !rset_empty(&op->mem_addr_reads)) && (op->preads & (1u << p)) != 0u)
+                ss.war_ready_p[p] = imax(ss.war_ready_p[p], cur_cycle + 6);
+        }
         if (op->var_lat) { bar_issue_has[op->wr] = 1; bar_issue_cyc[op->wr] = cur_cycle; }
         if (!rset_empty(&op->mem_addr_reads)) { bar_issue_has[op->rd] = 1; bar_issue_cyc[op->rd] = cur_cycle; }
         cur_cycle += (int)op->stall; skl2_vec_push(&sched_ops, op); last_real = op;
@@ -2439,6 +2519,8 @@ static Skl2KernelImage *compile_one_kernel(Skl2Arena *a, Skl2Err *err, const Skl
         else if (strcmp(p->type, "u16") == 0) palign = pbytes = 2u;
         else if (strcmp(p->type, "u64") == 0) palign = pbytes = 8u;
         off = (off + palign - 1u) / palign * palign;
+        if ((uint64_t)ISA_C0_PARAM_BASE + (uint64_t)off + (uint64_t)pbytes > 0x10000ull)
+            skl2_fail(err, "E_ELF", kc.file, kc.cur_line, "kernel '%s' parameter bank exceeds 64 KiB", kdef->name);
         ParamSlot *ps = (ParamSlot *)skl2_arena_alloc(a, sizeof(ParamSlot));
         ps->c_off = ISA_C0_PARAM_BASE + off; ps->vtype = vtype; ps->pbytes = pbytes;
         skl2_map_set(&kc.param_offsets, p->name, ps);

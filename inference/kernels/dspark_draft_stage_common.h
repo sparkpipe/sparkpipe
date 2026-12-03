@@ -45,8 +45,8 @@
 #define DA_U32(x) SG_U32(x)
 #define DA_U64(x) SG_U64(x)
 #define DA_F32(x) SG_F32(x)
-#define DSPARK_DRAFTERS(id, gx, gy, bx, sh, stream, ...) SPARK_GPU_LAUNCH(kDraftersSkl2Cubin, kDraftersSkl2Cubin, sizeof(kDraftersSkl2Cubin), (const char *)kDraftersSkl2Manifest, sizeof(kDraftersSkl2Manifest) - 1u, kDraftersSkl2Names, (uint32_t)DRAFTERSSKL2_COUNT, (id), (gx), (gy), 1u, (bx), 1u, 1u, 1u, (sh), (stream), __VA_ARGS__)
-#define DSPARK_LINEAR(id, gx, gy, bx, stream, ...) SPARK_GPU_LAUNCH(kLinearSkl2Cubin, kLinearSkl2Cubin, sizeof(kLinearSkl2Cubin), (const char *)kLinearSkl2Manifest, sizeof(kLinearSkl2Manifest) - 1u, kLinearSkl2Names, (uint32_t)LINEARSKL2_COUNT, (id), (gx), (gy), 1u, (bx), 1u, 1u, 1u, 0u, (stream), __VA_ARGS__)
+#define DSPARK_DRAFTERS(id, gx, gy, bx, sh, stream, ...) DRAFTERSSKL2_LAUNCH((id), (gx), (gy), 1u, (bx), 1u, (sh), (stream), __VA_ARGS__)
+#define DSPARK_LINEAR(id, gx, gy, bx, stream, ...) LINEARSKL2_LAUNCH((id), (gx), (gy), 1u, (bx), 1u, 0u, (stream), __VA_ARGS__)
 
 typedef struct SparkDrafterGraphSlot { uint64_t key, last_used; SparkGpuGraphExec exec; uint32_t valid, warmed; } SparkDrafterGraphSlot;
 typedef struct SparkDrafterGraphCache { uint64_t clock; uint32_t disabled, reserved; SparkDrafterGraphSlot slots[SPARK_DRAFTER_GRAPH_SLOTS]; } SparkDrafterGraphCache;

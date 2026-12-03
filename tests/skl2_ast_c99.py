@@ -985,6 +985,8 @@ class KernelC99Emitter:
             return "0u", "u32"
         if name in ("membar_sys", "membar_all_sys", "membar_all_gpu", "membar_gpu"):
             return "(__sync_synchronize(), 0u)", "u32"
+        if name == "warpsync":
+            return "(skl2_bar_wait(&_cta->warp_bar[_wid]), 0u)", "u32"
         if name == "barrier":
             return "(skl2_bar_wait(&_cta->cta_bar), 0u)", "u32"
         if name == "cluster_sync":

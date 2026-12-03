@@ -478,7 +478,7 @@ macro moe_fin_gather_active(MODE, route_expert, route_packed_row, route_wt, shar
             n_ = n_ + 1;
         }
     }
-    sts32(active_count, 0, n_);
+    sts32(active_count, 0, (n_ < 32) ? n_ : 32);
 }
 macro moe_fin_vec_pass(MODE, packed, active_rows, active_wts, count, shared_buf, gate, output, row, width, weighted, gtid, gstr) {
     for (reg u32 q_ = gtid; q_ < (width >> 3); q_ += gstr) {

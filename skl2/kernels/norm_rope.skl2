@@ -635,14 +635,14 @@ macro poly_norm_wave_acc(gate, raw_wave, wb, tid, width, clamp, g0, sq, fo, sx) 
 instantiate motif_polynorm_tpl<1> as motif_polynorm_active_256; instantiate motif_polynorm_tpl<0> as motif_polynorm_dense_256;
 macro mimo_rank_major_load(gathered, rows, row, local_v, logical_v, out_v) { reg u32 rk_ = 0; reg u32 el_ = 0; u32_divmod(logical_v, local_v, rk_, el_); out_v = ldg128_persist(ptr_add(gathered, (rk_ * rows + row) * local_v + el_, 16)); }
 macro mimo_rope_warp_head(rope_smem, s_sin, s_cos, wid, lane, v) {
-    reg u32 wbase = wid << 5; if (lane < 8) { sts128(rope_smem, wbase + (lane << 2), v); }
+    reg u32 wbase = wid << 5; if (lane < 8) { sts128(rope_smem, wbase + (lane << 2), v); } warpsync();
     reg u32 wlo = lds32(rope_smem, wbase + (lane >> 1)); reg u32 whi = lds32(rope_smem, wbase + 16 + (lane >> 1));
     reg f32 x0 = ((lane & 1) == 0) ? bf16_lo(wlo) : bf16_hi(wlo); reg f32 x1 = ((lane & 1) == 0) ? bf16_lo(whi) : bf16_hi(whi);
     reg f32 cr = bf16_lo(f32_to_bf16(lds32(s_cos, lane))); reg f32 sr = bf16_lo(f32_to_bf16(lds32(s_sin, lane)));
     reg f32 y0 = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(x0 * cr)) + bf16_lo(f32_to_bf16((0.0f - x1) * sr))));
     reg f32 y1 = bf16_lo(f32_to_bf16(bf16_lo(f32_to_bf16(x1 * cr)) + bf16_lo(f32_to_bf16(x0 * sr))));
     reg f32 y0n = shfl_xor(y0, 1); reg f32 y1n = shfl_xor(y1, 1);
-    if ((lane & 1) == 0) { sts32(rope_smem, wbase + (lane >> 1), pack_bf16x2(y0, y0n)); sts32(rope_smem, wbase + 16 + (lane >> 1), pack_bf16x2(y1, y1n)); }
+    if ((lane & 1) == 0) { sts32(rope_smem, wbase + (lane >> 1), pack_bf16x2(y0, y0n)); sts32(rope_smem, wbase + 16 + (lane >> 1), pack_bf16x2(y1, y1n)); } warpsync();
     if (lane < 8) { v = lds128(rope_smem, wbase + (lane << 2)); }
 }
 macro mimo_prep_load_rope_head(gathered, rows, row, local_v, base_v, rope_smem, s_sin, s_cos, wid, lane, out_v) {
@@ -701,8 +701,8 @@ macro g4_post_norm_next_pass(SLOTS, staged, next_w, next_out, router_scale, rout
 }
 macro g4_norm_row_init(residual, next_out, width, st, res_row) { acqbulk(); preexit(); st[0] = ctaid_x(); st[1] = tid_x(); st[2] = warp_id(); st[3] = lane_id(); st[4] = width >> 3; st[5] = next_out[0] | next_out[1]; res_row = ptr_add(residual, st[0] * st[4], 16); }
 macro g4_post_add_and_next(NS, staged, res_row, post_w, scale1, has_scalar, mult, next_w, next_out, router_scale, router_out, moe_w, moe_out, width, norm_eps, router_root, round_first, has_router, reduction, st) {
-    reg f32 total2_ = 0.0f;
-    unroll (s_ = 0..NS) { reg u32 v_ = s_ * BLOCK + st[1]; if (v_ < st[4]) { reg u32x4 rv_ = ldg128_stream(ptr_add(res_row, v_, 16)); reg u32x4 pk_; g4_post_add_vec(staged[s_], rv_, post_w, v_, scale1, has_scalar, mult, pk_); stg128(ptr_add(res_row, v_, 16), pk_); staged[s_] = pk_; if (st[5] != 0) { bf16x8_sumsq(pk_, total2_); } } }
+    reg f32 _s_mult = mult; reg f32 total2_ = 0.0f;
+    unroll (s_ = 0..NS) { reg u32 v_ = s_ * BLOCK + st[1]; if (v_ < st[4]) { reg u32x4 rv_ = ldg128_stream(ptr_add(res_row, v_, 16)); reg u32x4 pk_; g4_post_add_vec(staged[s_], rv_, post_w, v_, scale1, has_scalar, _s_mult, pk_); stg128(ptr_add(res_row, v_, 16), pk_); staged[s_] = pk_; if (st[5] != 0) { bf16x8_sumsq(pk_, total2_); } } }
     if (st[5] != 0) { g4_post_norm_next_pass(NS, staged, next_w, next_out, router_scale, router_out, moe_w, moe_out, width, norm_eps, router_root, round_first, has_router, reduction, st[0], st[1], st[2], st[3], total2_); }
 }
 @pdl @concept(norm_rope) kernel[BLOCK, 80] g4_post_norm_add_next_256(global u32* residual, global u32* partial, global f32* post_weight, global f32* scalar, global f32* next_weight, global u32* next_out, global f32* router_scale, global u32* router_out, global f32* moe_weight, global u32* moe_out, u32 width, f32 post_eps, f32 norm_eps, f32 router_root, u32 flags) {

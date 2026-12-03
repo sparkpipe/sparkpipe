@@ -72,8 +72,8 @@ typedef struct Ds41State
 	uint32_t *host_positions, *positions; DsparkRingPool ring; uint64_t frames, rows;
 } Ds41State;
 
-#define DS41_NORM(id, gx, gy, bx, s, ...) SPARK_GPU_LAUNCH(kNormSkl2Cubin, kNormSkl2Cubin, sizeof(kNormSkl2Cubin), (const char *)kNormSkl2Manifest, sizeof(kNormSkl2Manifest) - 1u, kNormSkl2Names, (uint32_t)NORMSKL2_COUNT, (id), (gx), (gy), 1u, (bx), 1u, 1u, 1u, 0u, (s), __VA_ARGS__)
-#define DS41_ROUTE(id, gx, gy, bx, s, ...) SPARK_GPU_LAUNCH(kRouteSkl2Cubin, kRouteSkl2Cubin, sizeof(kRouteSkl2Cubin), (const char *)kRouteSkl2Manifest, sizeof(kRouteSkl2Manifest) - 1u, kRouteSkl2Names, (uint32_t)ROUTESKL2_COUNT, (id), (gx), (gy), 1u, (bx), 1u, 1u, 1u, 0u, (s), __VA_ARGS__)
+#define DS41_NORM(id, gx, gy, bx, s, ...) NORMSKL2_LAUNCH((id), (gx), (gy), 1u, (bx), 1u, 0u, (s), __VA_ARGS__)
+#define DS41_ROUTE(id, gx, gy, bx, s, ...) ROUTESKL2_LAUNCH((id), (gx), (gy), 1u, (bx), 1u, 0u, (s), __VA_ARGS__)
 
 static SparkGpuError Ds41TopkExactLaunch(const float *sc, uint32_t r, uint32_t n, uint32_t k, uint32_t ch, uint32_t chr, float *sv, uint32_t *sp, uint64_t se, uint32_t *out, SparkGpuStream sm)
 {
@@ -86,8 +86,8 @@ static SparkGpuError Ds41TopkExactLaunch(const float *sc, uint32_t r, uint32_t n
 		{
 			const uint32_t chunks = (n + ch - 1u) / ch;
 			const SparkGpuArg a[] = { DA_P(sc), DA_P(sv), DA_P(sp), DA_U32(n), DA_U32(k), DA_U32(ch), DA_U32(chunks), DA_P(out), DA_P(0), DA_P(0), DA_P(0), DA_U32(0u), DA_U32(1u) };
-			SparkGpuError e = SparkGpuLaunchArgs(kRouteSkl2Cubin, kRouteSkl2Cubin, sizeof(kRouteSkl2Cubin), (const char *)kRouteSkl2Manifest, sizeof(kRouteSkl2Manifest) - 1u, kRouteSkl2Names, (uint32_t)ROUTESKL2_COUNT, ROUTESKL2_d41_topk_exact_chunk_reg_256, chunks, r, 1u, DSPARK_THREADS, 1u, 1u, 1u, 0u, sm, a, (uint32_t)(sizeof(a) / sizeof(a[0])));
-			return e != SPARK_GPU_SUCCESS ? e : SparkGpuLaunchArgs(kRouteSkl2Cubin, kRouteSkl2Cubin, sizeof(kRouteSkl2Cubin), (const char *)kRouteSkl2Manifest, sizeof(kRouteSkl2Manifest) - 1u, kRouteSkl2Names, (uint32_t)ROUTESKL2_COUNT, ROUTESKL2_d41_topk_exact_gather_reg_256, r, 1u, 1u, DSPARK_THREADS, 1u, 1u, 1u, 0u, sm, a, (uint32_t)(sizeof(a) / sizeof(a[0])));
+			SparkGpuError e = RouteSkl2LaunchArgs(ROUTESKL2_d41_topk_exact_chunk_reg_256, chunks, r, 1u, DSPARK_THREADS, 1u, 0u, sm, a, (uint32_t)(sizeof(a) / sizeof(a[0])));
+			return e != SPARK_GPU_SUCCESS ? e : RouteSkl2LaunchArgs(ROUTESKL2_d41_topk_exact_gather_reg_256, r, 1u, 1u, DSPARK_THREADS, 1u, 0u, sm, a, (uint32_t)(sizeof(a) / sizeof(a[0])));
 		}
 	}
 	return DS41_ROUTE(ROUTESKL2_d41_topk_exact_fast_256, r, 1u, DSPARK_THREADS, sm, DA_P(sc), DA_P(0), DA_P(0), DA_U32(n), DA_U32(k), DA_U32(n), DA_U32(1u), DA_P(out), DA_P(0), DA_P(0), DA_P(0), DA_U32(0u), DA_U32(1u));

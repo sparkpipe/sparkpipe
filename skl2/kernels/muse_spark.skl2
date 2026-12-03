@@ -438,7 +438,7 @@ instantiate ms_gather_norm_tpl<1> as ms_post_ffn_gather_res_next_norm_256;
         reg u32 cnt = 0;
         for (reg u32 k = 0; k < top_k; k += 1) {
             reg u32 rt = row * top_k + k;
-            if (ldg32_persist(ptr_add(route_expert, rt, 4)) < local_experts) {
+            if (cnt < 8 && ldg32_persist(ptr_add(route_expert, rt, 4)) < local_experts) {
                 sts32(s_pr, cnt, ldg32_persist(ptr_add(route_packed_row, rt, 4)));
                 sts32(s_sc, cnt, u32_as_f32(ldg32_persist(ptr_add(route_weight, rt, 4))));
                 cnt = cnt + 1;
@@ -496,8 +496,8 @@ macro draft_ms_gqa64_stage(MODE, s_kv, s_vis, hk, hv, valid, tfirst, stop, maske
         sts128(s_kv, 1024 + dst, pack_u32x4(0, 0, 0, 0));
     }
     if (tid < 32) {
-        reg u32 vc = tfirst + tid; reg u32 vis = 0;
-        if (vc < stop) { vis = (masked == 0) ? ((MODE == 2) ? 255 : 1) : ldg8_persist(ptr_add(valid, vc, 1)); }
+        reg u32 vc = tfirst + tid; reg u32 vis = (vc < stop) ? ((MODE == 2) ? 255 : 1) : 0;
+        if (vc < stop && masked != 0) { vis = ldg8_persist(ptr_add(valid, vc, 1)); }
         sts32(s_vis, tid, vis);
     }
 }

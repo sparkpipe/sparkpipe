@@ -717,8 +717,8 @@ instantiate moe_finalize_k16_tpl<1, 224> as k3_moe_finalize_token224_224;
     acqbulk(); reg u32 row = ctaid_x(); reg u32 lane = lane_id(); reg u32 qown = 0; reg u32 rown = 0; u32_divmod(row, own, qown, rown);
     for (reg u32 col = warp_id(); col < columns; col += 8) {
         reg u32 entry = row * columns + col; reg u64 idv = ldg64_persist(ptr_add(ids, entry, 8));
-        if ((idv[1] >> 31) == 0 && idv[1] == 0 && idv[0] >= first_row[0] && idv[0] < first_row[0] + local_rows[0]) {
-            reg u32 loc = idv[0] - first_row[0]; reg u64 rec = ptr_add(send, qown * capacity + ldg32_persist(ptr_add(slot, entry, 4)), 272);
+        if ((idv[1] >> 31) == 0 && idv >= first_row && (idv - first_row) < local_rows) {
+            reg u64 loc = idv - first_row; reg u64 rec = ptr_add(send, qown * capacity + ldg32_persist(ptr_add(slot, entry, 4)), 272);
             if (lane < 16) { stg128(ptr_add(rec, lane, 16), ldg128_stream(ptr_add(ptr_add(payload, loc, 256), lane, 16))); } else if (lane == 16) { stg64(ptr_add(rec, 256, 1), ldg64_stream(ptr_add(scale, loc, 8))); } } }
     preexit(); }
 @pdl @concept(elementwise) kernel[BLOCK, 40] d41_engram_unpack_256(global u64* ids, global u32* slot, global u8* received, u32 rows, u32 first, u32 columns, u64 part, u64 table_rows, u32 capacity, global u32* embed) {

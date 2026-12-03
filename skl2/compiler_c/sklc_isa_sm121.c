@@ -1,6 +1,7 @@
 #include "sklc_isa_sm121.h"
 
 #define B8(v, s) (((uint64_t)((v) & 0xFFu)) << (s))
+#define B16(v, s) (((uint64_t)((uint32_t)(v) & 0xFFFFu)) << (s))
 #define B24(v, s) (((uint64_t)((uint32_t)(v) & 0xFFFFFFu)) << (s))
 #define PRED(p, n) (pred_bits((p), (n)) << 12u)
 #define CTRL(st, wr, rd, w) isa_ctrl_bits((st), 0, (wr), (rd), (w), 0u)
@@ -140,7 +141,8 @@ Skl2Insn isa_encode_ldcu(uint32_t urd, uint32_t off, uint32_t width, uint32_t wr
 Skl2Insn isa_encode_mov_r(uint32_t rd, uint32_t rb, uint32_t p, int n, uint32_t st, uint32_t w) { return enc_mov(0x202ull, 0xF00ull, rd, rb & 0xFFu, p, n, st, w); }
 Skl2Insn isa_encode_mov_i(uint32_t rd, uint32_t imm32, uint32_t p, int n, uint32_t st, uint32_t w) { return enc_mov(0x802ull, 0xF00ull, rd, imm32, p, n, st, w); }
 Skl2Insn isa_encode_mov_u(uint32_t rd, uint32_t urb, uint32_t p, int n, uint32_t st, uint32_t w) { return enc_mov(0xC02ull, 0x08000F00ull, rd, urb & 0xFFu, p, n, st, w); }
-Skl2Insn isa_encode_cs2r_globaltimer(uint32_t rd, uint32_t st, uint32_t w) { return mk(0x7805ull | B8(rd, 16), 0x00015200ull | C0(st, w)); }
+Skl2Insn isa_encode_cs2r(uint32_t rd, uint32_t sr, uint32_t st, uint32_t w) { return mk(0x7805ull | B8(rd, 16), 0x00010000ull | B8(sr, 8) | C0(st, w)); }
+Skl2Insn isa_encode_cs2r_globaltimer(uint32_t rd, uint32_t st, uint32_t w) { return isa_encode_cs2r(rd, ISA_SR_GLOBALTIMERLO, st, w); }
 Skl2Insn isa_encode_vote_any(uint32_t rd, uint32_t pp, int neg_p, uint32_t st, uint32_t w) { return mk(0x7806ull | B8(rd, 16), 0x000E0100ull | (((uint64_t)(neg_p ? 1u : 0u)) << 26u) | (((uint64_t)(pp & 0x7u)) << 23u) | C0(st, w)); }
 Skl2Insn isa_encode_popc(uint32_t rd, uint32_t rb, uint32_t wr, uint32_t st, uint32_t w) { return enc_rr(0x7309ull, 0ull, rd, rb, wr, st, w); }
 Skl2Insn isa_encode_brev(uint32_t rd, uint32_t rb, uint32_t wr, uint32_t st, uint32_t w) { return enc_rr(0x7301ull, 0ull, rd, rb, wr, st, w); }
@@ -246,5 +248,5 @@ Skl2Insn isa_encode_atomg_u32(uint32_t rd, uint32_t raddr, uint32_t rval, uint32
 }
 
 Skl2Insn isa_encode_atomg_cas_u64(uint32_t rd, uint32_t raddr, uint32_t rcmp, uint32_t rval, int32_t off, uint32_t p, int n, uint32_t wr, uint32_t rd_bar, uint32_t st, uint32_t w) {
-    return mk(0x03A9ull | PRED(p, n) | B8(rd, 16) | B8(raddr, 24) | B8(rcmp, 32) | B24(off, 40), 0x001EE500ull | B8(rval, 0) | CTRL(st, wr, rd_bar, w));
+    return mk(0x03A9ull | PRED(p, n) | B8(rd, 16) | B8(raddr, 24) | B8(rcmp, 32) | B16(off, 40), 0x001EE500ull | B8(rval, 0) | CTRL(st, wr, rd_bar, w));
 }

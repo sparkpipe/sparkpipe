@@ -2,43 +2,40 @@
 
 #include <dirent.h>
 #include <sys/stat.h>
-
-static int str_cmp_cli(const void *a, const void *b) {
-    return strcmp(*(const char *const *)a, *(const char *const *)b);
-}
-
-static char *read_file_all(const char *path, size_t *out_len) {
-    FILE *f = fopen(path, "rb");
-    if (f == NULL) return NULL;
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
-    long sz = ftell(f);
-    if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
-    size_t n = (size_t)sz;
-    char *buf = (char *)malloc(n + 1u);
-    if (buf == NULL) { fclose(f); return NULL; }
-    if (n > 0u && fread(buf, 1u, n, f) != n) { free(buf); fclose(f); return NULL; }
-    buf[n] = '\0';
-    fclose(f);
-    if (out_len != NULL) *out_len = n;
-    return buf;
-}
+#include <unistd.h>
 
 static void write_if_changed(const char *path, const void *data, size_t len) {
     size_t old_len = 0u;
-    char *old = read_file_all(path, &old_len);
+    char *old = skl2_read_file(path, &old_len);
     if (old != NULL) {
         int same = old_len == len && (len == 0u || memcmp(old, data, len) == 0);
         free(old);
         if (same) return;
     }
-    FILE *wf = fopen(path, "wb");
-    if (wf == NULL) { fprintf(stderr, "skl2c: cannot write '%s': %s\n", path, strerror(errno)); exit(1); }
-    if (len > 0u && fwrite(data, 1u, len, wf) != len) {
-        fclose(wf);
-        fprintf(stderr, "skl2c: short write to '%s'\n", path);
+    char tmp_path[SKL2_PATH_CAP + 64u];
+    int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld", path, (long)getpid());
+    if (n < 0 || (size_t)n >= sizeof(tmp_path)) {
+        fprintf(stderr, "skl2c: output path too long: '%s'\n", path);
         exit(1);
     }
-    fclose(wf);
+    FILE *wf = fopen(tmp_path, "wb");
+    if (wf == NULL) { fprintf(stderr, "skl2c: cannot write '%s': %s\n", tmp_path, strerror(errno)); exit(1); }
+    if (len > 0u && fwrite(data, 1u, len, wf) != len) {
+        fclose(wf);
+        remove(tmp_path);
+        fprintf(stderr, "skl2c: short write to '%s'\n", tmp_path);
+        exit(1);
+    }
+    if (fclose(wf) != 0) {
+        remove(tmp_path);
+        fprintf(stderr, "skl2c: close failed for '%s': %s\n", tmp_path, strerror(errno));
+        exit(1);
+    }
+    if (rename(tmp_path, path) != 0) {
+        remove(tmp_path);
+        fprintf(stderr, "skl2c: cannot rename '%s' to '%s': %s\n", tmp_path, path, strerror(errno));
+        exit(1);
+    }
 }
 
 static int dir_exists(const char *path) {
@@ -82,7 +79,7 @@ static void append_skl2_glob(Skl2Arena *a, const char *dir, Skl2Vec *out) {
             skl2_vec_push(&tmp, skl2_arena_sprintf(a, "%s/%s", dir, de->d_name));
     }
     closedir(dp);
-    if (tmp.len > 1u) qsort(tmp.items, tmp.len, sizeof(void *), str_cmp_cli);
+    if (tmp.len > 1u) qsort(tmp.items, tmp.len, sizeof(void *), skl2_str_cmp_ptr);
     for (size_t i = 0u; i < tmp.len; ++i) skl2_vec_push(out, tmp.items[i]);
     skl2_vec_free(&tmp);
 }
@@ -130,13 +127,14 @@ int main(int argc, char **argv) {
         const char *arg = argv[idx++];
         int matched = 0;
         for (size_t i = 0u; i < sizeof(str_opts) / sizeof(str_opts[0]); ++i) {
-            if ((strcmp(arg, str_opts[i].a) == 0 || (str_opts[i].b != NULL && strcmp(arg, str_opts[i].b) == 0)) && idx < argc) {
+            if ((strcmp(arg, str_opts[i].a) == 0 || (str_opts[i].b != NULL && strcmp(arg, str_opts[i].b) == 0)) &&
+                idx < argc && !(argv[idx][0] == '-' && argv[idx][1] != '\0')) {
                 *str_opts[i].dst = argv[idx++]; matched = 1; break;
             }
         }
         if (matched) continue;
         for (size_t i = 0u; i < sizeof(vec_opts) / sizeof(vec_opts[0]); ++i) {
-            if (strcmp(arg, vec_opts[i].a) == 0 && idx < argc) {
+            if (strcmp(arg, vec_opts[i].a) == 0 && idx < argc && argv[idx][0] != '-') {
                 skl2_vec_push(vec_opts[i].dst, argv[idx++]); matched = 1; break;
             }
         }
@@ -147,9 +145,12 @@ int main(int argc, char **argv) {
         else skl2_vec_push(&inputs, (void *)arg);
     }
 
-    if (strncmp(arch, "sm_", sizeof("sm_") - 1u) == 0) arch = skl2_arena_sprintf(&arena, "sm%s", arch + (sizeof("sm_") - 1u));
-    if (strcmp(arch, "sm121") != 0 && strcmp(arch, "sm121a") != 0 && strcmp(arch, "sm120") != 0 && strcmp(arch, "sm120a") != 0) {
+    if (!sklc_arch_info(arch, NULL, &arch, NULL)) {
         fprintf(stderr, "skl2c: invalid --arch: %s\n", arch);
+        return 2;
+    }
+    if (!skl2_is_c_ident(prefix)) {
+        fprintf(stderr, "skl2c: invalid --prefix (must be C identifier): %s\n", prefix);
         return 2;
     }
 
@@ -203,7 +204,7 @@ int main(int argc, char **argv) {
     Skl2Unit *unit = skl2_load_unit(&arena, &err, in_paths, inputs.len, roots, 1u);
 
     if (verify_lock_path != NULL) {
-        char *ltxt = read_file_all(verify_lock_path, NULL);
+        char *ltxt = skl2_read_file(verify_lock_path, NULL);
         if (ltxt == NULL) skl2_fail(&err, "E_IO", verify_lock_path, 1, "cannot read lockfile");
         skl2_verify_lockfile(&arena, &err, unit, ltxt);
         free(ltxt);
@@ -232,11 +233,8 @@ int main(int argc, char **argv) {
 
     if (emit_policy_h != NULL) {
         const char *p_name = NULL, *p_ver = "latest";
-        if (prim_list.len == 1u) {
-            const char *s = (const char *)prim_list.items[0], *at = strchr(s, '@');
-            p_name = at != NULL ? skl2_arena_strndup(&arena, s, (size_t)(at - s)) : s;
-            p_ver = at != NULL ? at + 1 : "latest";
-        }
+        if (prim_list.len > 1u) skl2_fail(&err, "E_REF", "<cli>", 1, "--emit-policy-h accepts at most one --primitive");
+        if (prim_list.len == 1u) skl2_split_ver_spec(&arena, (const char *)prim_list.items[0], &p_name, &p_ver);
         Skl2Buf pout; skl2_buf_init(&pout);
         skl2_emit_policy_header(&arena, &err, unit, p_name, p_ver, model_plan, fallback_include, &pout);
         write_if_changed(emit_policy_h, pout.data, pout.len);
@@ -247,9 +245,13 @@ int main(int argc, char **argv) {
 
     Skl2Map only_set, avail;
     skl2_map_init(&only_set); skl2_map_init(&avail);
-    for (size_t i = 0u; i < only_list.len; ++i) skl2_map_set(&only_set, (const char *)only_list.items[i], (void *)1);
     for (size_t i = 0u; i < unit->kernels.len; ++i) skl2_map_set(&avail, ((Skl2KernelDef *)unit->kernels.items[i])->name, (void *)1);
     for (size_t i = 0u; i < unit->instantiations.len; ++i) skl2_map_set(&avail, ((Skl2InstDef *)unit->instantiations.items[i])->name, (void *)1);
+    for (size_t i = 0u; i < only_list.len; ++i) {
+        const char *onm = (const char *)only_list.items[i];
+        if (!skl2_map_has(&avail, onm)) skl2_fail(&err, "E_UNDEF", "<cli>", 1, "unknown --only kernel '%s'", onm);
+        skl2_map_set(&only_set, onm, (void *)1);
+    }
 
     const char *bundle_prim_name = "", *bundle_prim_ver = "";
     if (only_set.len == 0u && prim_list.len > 0u) {
@@ -345,7 +347,7 @@ int main(int argc, char **argv) {
         for (size_t i = 0u; i < unit->files.len; ++i) {
             if (i > 0u) skl2_buf_push_u8(&combined, '\n');
             size_t flen = 0u;
-            char *fdata = read_file_all((const char *)unit->files.items[i], &flen);
+            char *fdata = skl2_read_file((const char *)unit->files.items[i], &flen);
             if (fdata != NULL) { skl2_buf_push(&combined, fdata, flen); free(fdata); }
         }
         for (size_t i = 0u; i < inputs.len; ++i) {

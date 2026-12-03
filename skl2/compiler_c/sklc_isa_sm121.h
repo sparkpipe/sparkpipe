@@ -16,6 +16,8 @@ enum
     ISA_SR_CTAID_Y = 0x26u,
     ISA_SR_CTAID_Z = 0x27u,
     ISA_SR_SWINHI = 0x2Fu,
+    ISA_SR_GLOBALTIMERLO = 0x52u,
+    ISA_SR_GLOBALTIMERHI = 0x53u,
     ISA_SR_CGA_CTAID = 0x88u,
 
     ISA_C0_GLOBAL_DESC = 0x358u,
@@ -98,6 +100,7 @@ Skl2Insn isa_encode_ldcu(uint32_t urd, uint32_t offset, uint32_t width, uint32_t
 Skl2Insn isa_encode_mov_r(uint32_t rd, uint32_t rb, uint32_t pred, int neg, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_mov_i(uint32_t rd, uint32_t imm32, uint32_t pred, int neg, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_mov_u(uint32_t rd, uint32_t urb, uint32_t pred, int neg, uint32_t stall, uint32_t wait);
+Skl2Insn isa_encode_cs2r(uint32_t rd, uint32_t sr, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_cs2r_globaltimer(uint32_t rd, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_vote_any(uint32_t rd, uint32_t pp, int neg_p, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_popc(uint32_t rd, uint32_t rb, uint32_t wr, uint32_t stall, uint32_t wait);

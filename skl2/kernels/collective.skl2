@@ -101,9 +101,9 @@ macro mesh_wide_gather_self_copy(output, local, band, slot_bytes, slots_per_rank
 macro mesh_stream_gather_self_poll(IS_MXFP8, band, slot_bytes, slots_per_rank, control, rank, degree, timeout_ns, mbox, total_count, slice_elems, is_sg, tag, ring, mb_ok, mb_fl, cap, s_ctl, s_ws, arr_base, arr_end, arr_landed, ok_out) {
     reg u64 toff_ = slot_bytes - 8;
     if constexpr (IS_MXFP8 == 0) { reg u64 pl_ = 0; reg u64 _d0 = 0; mesh_gather_slice_bounds(tid_x(), slice_elems, total_count, 0, is_sg, pl_, _d0); mesh_wide_gather_tail_off(cap, pl_, slice_elems, slot_bytes, is_sg, toff_); }
-    reg u64 tp_ = 0; mesh_peer_slot(band, tid_x(), slots_per_rank, ring, slot_bytes, toff_, tp_); reg u32 miss_ = (tid_x() < degree && tid_x() != rank) ? 1 : 0; arr_base = ldg64_sys(ptr_add(control, 112, 1));
-    if constexpr (IS_MXFP8 == 1) { mesh_warp_poll_all(tp_, tag, miss_, 0, tid_x(), 0, 0, 0, ldg64_sys(ptr_add(control, 168, 1)), ldg64_sys(ptr_add(control, 32, 1)), globaltimer_u64(), timeout_ns, control, arr_landed, arr_end, ok_out); }
-    else { mesh_warp_poll_all(tp_, tag, miss_, mbox, tid_x(), mb_ok, mb_fl, 1, ldg64_sys(ptr_add(control, 168, 1)), ldg64_sys(ptr_add(control, 32, 1)), lds64(s_ws, 0), timeout_ns, control, arr_landed, arr_end, ok_out); }
+    reg u64 tp_ = 0; mesh_peer_slot(band, tid_x(), slots_per_rank, ring, slot_bytes, toff_, tp_); reg u32 miss_ = (tid_x() < degree && tid_x() != rank) ? 1 : 0; arr_base = ldg64_sys(ptr_add(control, 112, 1)); reg u64 cnp_ = ldg64_sys(ptr_add(control, 168, 1)); reg u64 cne_ = ldg64_sys(ptr_add(control, 32, 1));
+    if constexpr (IS_MXFP8 == 1) { mesh_warp_poll_all(tp_, tag, miss_, 0, tid_x(), 0, 0, 0, cnp_, cne_, globaltimer_u64(), timeout_ns, control, arr_landed, arr_end, ok_out); }
+    else { mesh_warp_poll_all(tp_, tag, miss_, mbox, tid_x(), mb_ok, mb_fl, 1, cnp_, cne_, lds64(s_ws, 0), timeout_ns, control, arr_landed, arr_end, ok_out); }
     if (tid_x() == 0) { sts32(s_ctl, 1, 1); } }
 macro mesh_stream_gather_self(IS_MXFP8, band, slot_bytes, slots_per_rank, control, rank, degree, timeout_ns, prefetch, resume, local, output, mbox, total_count, slice_elems, is_sg, skip_self, dst_off, len, tag, ring, mb_ok, mb_fl, cap, lane, lanes, s_ctl, s_ws, arr_base, arr_end, arr_landed, ok_out, BLOCK, SCALE_BYTES) {
     if constexpr (IS_MXFP8 == 1) { if (skip_self == 0 && len != 0) { reg u64 sb_ = 0; mesh_peer_slot(band, rank, slots_per_rank, ring, slot_bytes, 0, sb_); mesh_wire_dequant_range(ptr_add(output, dst_off << 1, 1), sb_, len, len, lane, lanes, BLOCK, SCALE_BYTES); } }
@@ -153,10 +153,10 @@ instantiate mesh_stream_gather_t<0, 256, 128, 0, 0> as mesh_fast_wide_stream_gat
 instantiate mesh_mxfp8_reduce_out<32, 1> as mesh_mxfp8_reduce_out_b32_s1;
 instantiate mesh_mxfp8_reduce_out<32, 2> as mesh_mxfp8_reduce_out_b32_s2;
 instantiate mesh_mxfp8_reduce_out<16, 2> as mesh_mxfp8_reduce_out_b16_s2;
-macro mesh_hybrid_write_dma_warps(peers_p, shm_p, s_hyb, pmask, is_peer, slot_base, base_iova, xfer_len, wid, warps) { reg u64 _s_base_iova = base_iova;
+macro mesh_hybrid_write_dma_warps(peers_p, shm_p, s_hyb, pmask, is_peer, slot_base, base_iova, xfer_len, wid, warps) { reg u64 _s_base_iova = base_iova; reg u32 _s_pmask = pmask;
     reg u32 pcnt_ = lds32(s_hyb, 5);
     for (reg u32 i_ = wid; i_ < pcnt_; i_ += warps) { reg u64 hp_ = ptr_add(peers_p, i_ << 6, 1);
-        if ((pmask & (1 << ldg8_persist(ptr_add(hp_, 53, 1)))) != 0) { mesh_hybrid_write_dma_wqe(shm_p, hp_, lds32(s_hyb, 16 + i_), slot_base, is_peer, _s_base_iova, _s_base_iova, xfer_len); } } }
+        if ((_s_pmask & (1 << ldg8_persist(ptr_add(hp_, 53, 1)))) != 0) { mesh_hybrid_write_dma_wqe(shm_p, hp_, lds32(s_hyb, 16 + i_), slot_base, is_peer, _s_base_iova, _s_base_iova, xfer_len); } } }
 macro mesh_publish_init(slot_bytes, slots_per_rank, control, rank, bytes, route, gate, timeout_ns, copy_self, hctrl, hshm, hcache_base, hband, s64, s32) {
     reg u64 started_ = globaltimer_u64(); reg u64 prev_seq_ = ldg64_sys(ptr_add(control, 48, 1)); reg u64 epoch_ = ldg64_sys(ptr_add(control, 56, 1));
     reg u32 failed_ = (ldg64_sys(ptr_add(control, 64, 1)) != 0 || prev_seq_ > 0xFFFFFFFE) ? 1 : 0; reg u64 seq_ = prev_seq_ + 1; reg u64 tag_ = (epoch_ << 32) | seq_;
@@ -285,12 +285,12 @@ macro mesh_stream_follower_check_err(mbox_p, mb_fail, cnp, cne, wstart, timeout_
     else if ((sp_v & 63) == 0) { if (cnp != 0 && ldg64_acq_sys(cnp) != cne) { atomg_cas_u64(ptr_add(control, 64, 1), 0, MESH_ERR_CANCEL | tag_v); ff_out = 1; }
         reg u64 wn_ = globaltimer_u64(); if (ff_out == 0 && wn_ > wstart && wn_ - wstart > timeout_ns) { atomg_cas_u64(ptr_add(control, 64, 1), 0, tag_v); ff_out = 1; } } }
 macro mesh_stream_follower_wait(tail_p, mbox_p, miss_v, tag_v, mb_ok, mb_fail, cnp, cne, wstart, timeout_ns, control, newly_out, fault_out) {
-    newly_out = 0; fault_out = 0; reg u32 tid_ = tid_x(); reg u32 sp_ = 0;
+    newly_out = 0; fault_out = 0; reg u32 tid_ = tid_x(); reg u32 sp_ = 0; reg u64 _s_ws = wstart;
     while (1) { reg u32 just_ = 0;
         if (miss_v != 0) { reg u32 hit_ = ldg64_acq_gpu(ptr_add(mbox_p, tid_, 8)) == mb_ok ? 1 : 0;
             if (hit_ == 0 && (sp_ & 63) == 63 && ldg64_acq_sys(tail_p) == tag_v) { hit_ = 1; } if (hit_ != 0) { miss_v = 0; just_ = 1; } }
         newly_out = ballot(just_ != 0); if (newly_out != 0) { break; } sp_ += 1;
-        if ((sp_ & 15) == 0) { reg u32 ff_ = 0; if (tid_ == 0) { mesh_stream_follower_check_err(mbox_p, mb_fail, cnp, cne, wstart, timeout_ns, control, tag_v, sp_, ff_); } if (shfl_idx(ff_, 0) != 0) { fault_out = 1; break; } nanosleep(50); } } }
+        if ((sp_ & 15) == 0) { reg u32 ff_ = 0; if (tid_ == 0) { mesh_stream_follower_check_err(mbox_p, mb_fail, cnp, cne, _s_ws, timeout_ns, control, tag_v, sp_, ff_); } if (shfl_idx(ff_, 0) != 0) { fault_out = 1; break; } nanosleep(50); } } }
 macro mesh_stream_master_wait(tail_p, mbox_p, miss_v, rem_mask, tag_v, mb_ok, mb_fail, cnp, cne, wstart, timeout_ns, control, arr_landed, s_meta, s_aend) {
     reg u32 newly_ = 0; reg u32 flt_ = 0; mesh_warp_poll_batch(tail_p, tag_v, miss_v, mbox_p, mb_ok, mb_fail, cnp, cne, wstart, timeout_ns, control, arr_landed, newly_, flt_);
     if (tid_x() == 0) { sts32(s_meta, 0, newly_); if (flt_ != 0) { sts32(s_meta, 1, 1); }
@@ -680,12 +680,12 @@ macro mesh_fused_finish_combine_ns(control, s64, s32, ae_idx, extra_idx) {
     mesh_fused_publish_stage(1, band, slot_bytes, entry, control, staging, stg_slot_elems, ptr_add(local, begin << 1, 1), degree, rank, count, slice, in_bytes, rs_route, 0, hctrl, hshm, hcache_base, hband, s64, s32, s_hyb, s_ws);
     if (tid == 0) { sts32(s32, 7, lds32(s_hyb, 0)); } reg u64 stride = mul_wide_u32(u64_lo(slots_per_rank), u64_lo(slot_bytes));
     reg u64 rs_base = ptr_add(band, mul_wide_u32(u64_lo((lds64(s64, 1) - 1) & (slots_per_rank - 1)), u64_lo(slot_bytes)), 1);
-    reg u32 vecs = u64_lo(span >> 3); reg u64 own_local = ptr_add(local, (begin + first) << 1, 1); if (tid < 32) { ballot(0); }
+    reg u32 vecs = u64_lo(span >> 3); reg u64 own_local = ptr_add(local, (begin + first) << 1, 1); if (tid < 32) { warpsync(); }
     mesh_rsag_fused_rs_loop(band, slot_bytes, slots_per_rank, control, own_local, degree, rank, vecs, vecs < 128 ? vecs : 128, rs_base, stride, ag_route, timeout_ns, prefetch, (flags >> 24) & 1, hctrl, hcache_base, hband, staged, s64, s_land, s_ws, s32, s_hyb);
     if (lds32(s32, 0) != 0) { if (tid == 0) { membar_gpu(); } preexit(); return; } barrier(); reg u64 ag_dst = 0; mesh_own_slot(band, lds64(s64, 6), slot_bytes, 0, ag_dst);
     mesh_rsag_fused_rs_reduce(own_local, output, begin, first, degree, rank, vecs, rs_base, stride, ag_dst, staged, (flags >> 26) & 3, ep_width, ep_dst, ep_post, ep_comb);
     reg u32 ag_ok_ = 0; if (vecs <= 128) { ag_ok_ = lds32(s32, 5); } mesh_rsag_fused_pub_ag(band, slot_bytes, entry, gate, control, degree, rank, vecs, staged, ag_db, ag_route, timeout_ns, lds32(s32, 7), ag_ok_, hctrl, hshm, hcache_base, hband, s64, s32, s_hyb, s_ws);
-    if (tid < 32) { ballot(0); } if (lds32(s32, 0) != 0) { if (tid == 0) { membar_gpu(); } preexit(); return; }
+    if (tid < 32) { warpsync(); } if (lds32(s32, 0) != 0) { if (tid == 0) { membar_gpu(); } preexit(); return; }
     mesh_rsag_fused_ag_loop(band, slot_bytes, slots_per_rank, control, output, degree, rank, begin, count, slice, first, vecs, timeout_ns, prefetch, (flags >> 25) & 1, staged, s64, s_land, s_ws, s32, (flags >> 26) & 3, ep_width, ep_dst, ep_post, ep_comb);
     barrier(); mesh_fused_finish_combine_ns(control, s64, s32, 11, 12); preexit(); }
 macro mesh_gather_apply_peer(output, ep_kind, ep_width, ep_dst, ep_post, ep_comb, src_p, is_band, peer, deg, loc_elems, ln, lns) {
@@ -734,10 +734,10 @@ macro mesh_gather_fused_loop(band, slot_bytes, slots_per_rank, control, local, o
         mesh_gather_apply_step(band, slot_bytes, slots_per_rank, control, output, rank, degree, loc_elems, fused_op, seq_, ring_, mk_, rem_m_, wid_, lane_, s64, s_land, s_ws, ep_kind, ep_width, ep_dst, ep_post, ep_comb);
         if (rem_m_ != 0) { barrier(); } } }
 macro mesh_gather_max_u64_epilogue(band, slot_bytes, slots_per_rank, output, rank, degree, loc_elems, ring, s_own_max) {
-    reg u32 wid_ = tid_x() >> 5; reg u32 lane_ = tid_x() & 31;
+    reg u64 _s_ring = ring; reg u32 wid_ = tid_x() >> 5; reg u32 lane_ = tid_x() & 31;
     for (reg u32 k_ = 0; k_ < 4; k_ += 1) { reg u32 e_ = wid_ + (k_ << 4); if (u32_to_u64(e_) >= loc_elems) { break; }
         reg u64 v_ = 0;
-        if (lane_ < degree) { if (lane_ == rank) { v_ = lds64(s_own_max, e_); } else { reg u64 sp_ = 0; mesh_peer_slot(band, lane_, slots_per_rank, ring, slot_bytes, mul_wide_u32(e_, 8), sp_); v_ = ldg64_sys(sp_); } }
+        if (lane_ < degree) { if (lane_ == rank) { v_ = lds64(s_own_max, e_); } else { reg u64 sp_ = 0; mesh_peer_slot(band, lane_, slots_per_rank, _s_ring, slot_bytes, mul_wide_u32(e_, 8), sp_); v_ = ldg64_sys(sp_); } }
         mesh_warp_max_u64(v_); if (lane_ == 0) { stg64(ptr_add(output, mul_wide_u32(e_, 8), 1), v_); } } }
 @concept(allreduce) @pdl kernel[512, 128] mesh_fast_gather_fused(global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* gate, global u8* control, global u16* staging, u64 stg_slot_elems, u32 flags, global u16* local, global u16* output, u64 loc_elems, u64 route, u64 timeout_ns, global u8* prefetch, global u8* hctrl, global u8* hshm, global u8* hcache_base, u32 ep_width, global u16* ep_dst, global f32* ep_post, global f32* ep_comb) {
     shared u32 s_hyb[48]; shared u32 s32[7]; shared u64 s_own_max[64]; shared u64 s64[10]; shared u64 s_land[16]; shared u64 s_ws[1];
@@ -747,7 +747,7 @@ macro mesh_gather_max_u64_epilogue(band, slot_bytes, slots_per_rank, output, ran
     if (tid < 32) { mesh_gather_fused_setup(slot_bytes, slots_per_rank, gate, control, rank, degree, bytes, route, timeout_ns, fused_op, hctrl, hshm, hcache_base, hband, s64, s32, s_hyb); }
     barrier(); if (lds32(s32, 0) != 0) { mesh_fused_abort_epilogue(control); preexit(); return; }
     mesh_fused_publish_stage(0, band, slot_bytes, entry, control, staging, stg_slot_elems, local, degree, rank, loc_elems, 0, bytes, 0, fused_op, hctrl, hshm, hcache_base, hband, s64, s32, s_hyb, s_ws);
-    if (tid < 32) { ballot(0); }
+    if (tid < 32) { warpsync(); }
     mesh_gather_fused_loop(band, slot_bytes, slots_per_rank, control, local, output, rank, degree, loc_elems, timeout_ns, prefetch, (flags >> 24) & 1, fused_op, s64, s_land, s_ws, s32, (flags >> 29) & 7, ep_width, ep_dst, ep_post, ep_comb);
     if (lds32(s32, 0) == 0 && fused_op == 3) { mesh_gather_max_u64_epilogue(band, slot_bytes, slots_per_rank, output, rank, degree, loc_elems, (lds64(s64, 1) - 1) & (slots_per_rank - 1), s_own_max); }
     barrier(); mesh_fused_finish_combine_ns(control, s64, s32, 8, 0); preexit(); }
@@ -822,9 +822,9 @@ macro tp_ship_gate(gate_p, ctrl_p, mode_v, timeout_ns) {
     if ((mode_v & 4) != 0) { tp_already_shipped(ctrl_p, prior_, done_); if (done_ == 0 && prior_ != 0) { tp_ship_poll(ctrl_p, done_); } if (done_ == 0) { tp_gate_req(gate_p, ctrl_p, 1, 0, 0, timeout_ns); mesh_gate_await(gate_p, ctrl_p); } }
     if (done_ == 0 && (mode_v & 1) != 0) { tp_gate_guard(gate_p, ctrl_p); } }
 macro tp_arrival_poll_warp(tail_p, cancel_p, expected_v, tag_v, started_ns, timeout_ns, missing_v, landed_v, flt_out, diag_out) {
-    reg u64 seen_ = 0; flt_out = 0; diag_out = 0;
-    while (1) { if (missing_v != 0) { seen_ = ldg64_acq_sys(tail_p); if (seen_ == tag_v) { missing_v = 0; landed_v = globaltimer_u64(); } }
-        if (ballot(missing_v != 0) == 0) { break; } mesh_warp_timeout_check(cancel_p, expected_v, started_ns, timeout_ns, tag_v, missing_v, seen_, flt_out, diag_out); if (flt_out != 0) { break; } } }
+    reg u64 _s_cnp = cancel_p; reg u64 _s_exp = expected_v; reg u64 _s_tag = tag_v; reg u64 _s_st = started_ns; reg u64 seen_ = 0; flt_out = 0; diag_out = 0;
+    while (1) { if (missing_v != 0) { seen_ = ldg64_acq_sys(tail_p); if (seen_ == _s_tag) { missing_v = 0; landed_v = globaltimer_u64(); } }
+        if (ballot(missing_v != 0) == 0) { break; } mesh_warp_timeout_check(_s_cnp, _s_exp, _s_st, timeout_ns, _s_tag, missing_v, seen_, flt_out, diag_out); if (flt_out != 0) { break; } } }
 macro tp_arrival_wait_warp0(band, slot_b, spr, ctrl_p, rank, deg, timeout_ns, view, reset_math, s_arr, base_o, end_o, land_o) {
     reg u32 ln_ = tid_x(); reg u64 st_ = shfl_idx_u64(globaltimer_u64(), 0); reg u64 tag_ = ldg64_sys(ptr_add(ctrl_p, 24, 1)) - ((view & 2) != 0 ? 1 : 0); reg u64 ring_ = (tag_ - 1) & (spr - 1);
     reg u32 half_ = 1 + (((u64_lo(tag_) - 1) >> 2) & 1); reg u64 toff_ = ((view & 1) != 0 && half_ == 1) ? (slot_b - 16) : (slot_b - 8);
@@ -897,13 +897,13 @@ macro tp_round_copy_and_pub(band, slot_b, entry, ctrl, local, bytes, deg, rank, 
         stg64_sys(ptr_add(ctrl, 48, 1), ldg64_sys(ptr_add(ctrl, 48, 1)) + 1); stg64_sys(ptr_add(ctrl, 24, 1), _s_s_tag); membar_sys();
         stg64_sys(ptr_add(dst_, slot_b - 8, 1), _s_s_tag); membar_sys(); stg64_sys(entry, _s_s_tag); } }
 macro tp_round_wait_all_peers(band, slot_b, spr, cancel, ctrl, deg, rank, cur, sidx, tag, exp_c, stop_at, scap, dc_o) {
-    reg u64 sp_ = 0; dc_o = 0; reg u64 ring_ = cur & (spr - 1);
+    reg u64 _s_sidx = sidx; reg u64 _s_tag = tag; reg u64 sp_ = 0; dc_o = 0; reg u64 ring_ = cur & (spr - 1);
     for (reg u32 p_ = 0; p_ < deg - 1; p_ += 1) { reg u32 prk_ = p_ < rank ? p_ : (p_ + 1); reg u64 ep_ = 0; mesh_peer_slot(band, prk_, spr, ring_, slot_b, slot_b - 8, ep_);
-        tp_round_peer_wait_one(ep_, tag, cancel, ctrl, prk_, cur, sidx, exp_c, stop_at, scap, sp_, dc_o); if (dc_o != 0) { break; } } }
+        tp_round_peer_wait_one(ep_, _s_tag, cancel, ctrl, prk_, cur, _s_sidx, exp_c, stop_at, scap, sp_, dc_o); if (dc_o != 0) { break; } } }
 macro tp_round_reduce_bf16(band, slot_b, spr, full_dev, bytes, deg, parity_slot, tid) {
-    membar_gpu(); reg u64 pairs_ = bytes >> 2; reg u64 rstride_ = mul_wide_u32(u64_lo(spr), u64_lo(slot_b));
+    membar_gpu(); reg u64 _s_pslot = parity_slot; reg u64 pairs_ = bytes >> 2; reg u64 rstride_ = mul_wide_u32(u64_lo(spr), u64_lo(slot_b));
     for (reg u64 pr_ = u32_to_u64(tid); pr_ < pairs_; pr_ += 256) { reg f32 ax_ = 0.0f; reg f32 ay_ = 0.0f;
-        for (reg u32 s_ = 0; s_ < deg; s_ += 1) { reg u32 pk_ = ldg32_sys(ptr_add(band, mul_wide_u32(s_, u64_lo(rstride_)) + parity_slot + (pr_ << 2), 1)); ax_ = ax_ + bf16_lo(pk_); ay_ = ay_ + bf16_hi(pk_); }
+        for (reg u32 s_ = 0; s_ < deg; s_ += 1) { reg u32 pk_ = ldg32_sys(ptr_add(band, mul_wide_u32(s_, u64_lo(rstride_)) + _s_pslot + (pr_ << 2), 1)); ax_ = ax_ + bf16_lo(pk_); ay_ = ay_ + bf16_hi(pk_); }
         stg32(ptr_add(full_dev, pr_ << 2, 1), pack_bf16x2(ax_, ay_)); } }
 @concept(allreduce) kernel[256, 64] tp_mesh_round_loop(global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u64* shipped, global u64* cancel, global u8* ctrl, u32 rank, u32 degree, global u8* local_dev, global u8* full_dev, u64 bytes) {
     shared u32 s_st[2]; shared u64 s_v[4]; reg u32 tid = tid_x(); reg u64 cur = 0; reg u64 ptag = 0; reg u64 stop_at = 0; reg u64 scap = 0; reg u64 exp_c = ldg64_sys(ptr_add(ctrl, 32, 1));

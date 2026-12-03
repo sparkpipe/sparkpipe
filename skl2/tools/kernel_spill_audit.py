@@ -1,29 +1,4 @@
 #!/usr/bin/env python3
-"""Report every kernel that keeps a stack frame or local memory, and refuse one
-in a hot-path family.
-
-    python3 -I skl2/tools/kernel_spill_audit.py [--cuobjdump PATH] [--print-pending] ARTIFACT...
-    python3 -I skl2/tools/kernel_spill_audit.py [--cuobjdump PATH] --kernel NAME ARTIFACT...
-
-cuobjdump's resource report gives every function of the artifacts (serving
-adapters, CUDA programs) its registers, stack frame and local memory. A frame
-holds registers that ptxas spilled or an array the kernel indexes at run time;
-either way the kernel moves data through local memory, and in a loop that can
-make it several times slower. The audit lists every function with a frame,
-grouped by kernel family. The skinny GEMV, cell, stream GEMM and attention
-families run on every decode or prefill step, so a frame in any of them is
-refused, except the attention kernels in PENDING, which record the frames they
-carry today. PENDING must match the artifacts exactly, so it can only shrink: a
-new frame or a larger one is refused, a smaller one fails until its entry is
-lowered, and an entry whose kernel has no frame or is gone fails until it is
-removed. Frames in other families are reported, not refused. --print-pending
-prints the attention frames the artifacts carry as a PENDING literal. With
---kernel NAME (repeatable) the audit instead refuses a frame in every function
-whose name contains one of the names, whatever its family; an empty name
-matches every function, which is how a module's build rule refuses any frame
-in it. The exit status is 0 when nothing is refused, 1 when something is, and
-2 when an artifact cannot be read.
-"""
 import argparse
 import re
 import shutil
@@ -33,12 +8,13 @@ import sys
 FUNCTION = re.compile(r'^\s*Function (\S+):')
 RESOURCE = re.compile(r'^\s*REG:(\d+) STACK:(\d+) SHARED:(\d+) LOCAL:(\d+)')
 FAMILIES = (
-    ('skinny', ('LmSkinny',)),
-    ('cell', ('LmCell',)),
-    ('stream GEMM', ('LmStreamGemm',)),
-    ('attention', ('Attention', 'Attend', 'LmGqaShard', 'LmLatentShard', 'LmLatentWarpSplit', 'WindowFold', 'MergeSink')),
-    ('tensor-map GEMM', ('LmGemm', 'LmMxGemm')),
-    ('collective', ('SparkTp', 'StageRunner')),
+    ('skinny', ('LmSkinny', 'skinny_', 'std_linear_')),
+    ('cell', ('LmCell', 'std_cell_', '_cell_mma_')),
+    ('stream GEMM', ('LmStreamGemm', 'stream_gemm')),
+    ('attention', ('Attention', 'Attend', 'LmGqaShard', 'LmLatentShard', 'LmLatentWarpSplit', 'WindowFold', 'MergeSink',
+                   'attn_', '_attn_', '_attend_', '_gqa_', '_mla_', 'window_fold', 'merge_sink')),
+    ('tensor-map GEMM', ('LmGemm', 'LmMxGemm', 'std_gemm_', '_mma_gemm_', '_mx_gemm_')),
+    ('collective', ('SparkTp', 'StageRunner', 'tp_', 'mesh_', 'stage_combine_')),
 )
 REFUSED = ('skinny', 'cell', 'stream GEMM', 'attention')
 PENDING_FAMILY = 'attention'

@@ -19,11 +19,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "sparkpipe/spark_sha256.h"
+
 enum
 {
     SKL2_ARENA_BLOCK_CAP = 262144u,
-    SKL2_SHA256_BYTES = 32u,
-    SKL2_SHA256_HEX_LEN = 65u,
+    SKL2_SHA256_BYTES = SPARK_SHA256_DIGEST_BYTES,
+    SKL2_SHA256_HEX_LEN = SPARK_SHA256_HEX_BYTES,
     SKL2_ERR_MSG_CAP = 1024u,
     SKL2_ERR_CODE_CAP = 64u,
     SKL2_PATH_CAP = 4096u,
@@ -83,14 +85,6 @@ typedef struct Skl2Map
     const char **order;
     size_t order_cap;
 } Skl2Map;
-
-typedef struct Skl2Sha256
-{
-    uint32_t state[8];
-    uint64_t total;
-    uint8_t block[64];
-    uint32_t blen;
-} Skl2Sha256;
 
 typedef struct Skl2Err
 {
@@ -521,10 +515,33 @@ int skl2_map_has(const Skl2Map *m, const char *key);
 void skl2_map_set(Skl2Map *m, const char *key, void *val);
 void skl2_map_del(Skl2Map *m, const char *key);
 
-void skl2_sha256_init(Skl2Sha256 *ctx);
-void skl2_sha256_update(Skl2Sha256 *ctx, const void *data, size_t len);
-void skl2_sha256_final(Skl2Sha256 *ctx, uint8_t out[SKL2_SHA256_BYTES]);
-void skl2_sha256_hex(const void *data, size_t len, char out[SKL2_SHA256_HEX_LEN]);
+void *skl2_xmalloc(size_t sz);
+void *skl2_xcalloc(size_t cnt, size_t sz);
+void *skl2_xrealloc(void *p, size_t sz);
+char *skl2_read_file(const char *path, size_t *out_len);
+void skl2_stmt_list_push(Skl2StmtList *list, Skl2Stmt *st);
+int skl2_str_in_list(const char *s, const char *const *list, size_t n);
+int skl2_str_cmp_ptr(const void *a, const void *b);
+int skl2_is_c_ident(const char *s);
+void skl2_split_ver_spec(Skl2Arena *a, const char *spec, const char **out_name, const char **out_ver);
+void skl2_walk_expr(const Skl2Expr *e, void (*fn)(const Skl2Expr *, void *), void *ctx);
+void skl2_walk_stmt_exprs(const Skl2Stmt *st, int skip_plain_lhs, void (*fn)(const Skl2Expr *, void *), void *ctx);
+int skl2_walk_stmts(const Skl2StmtList *stmts, int (*fn)(const Skl2Stmt *, void *), void *ctx);
+int sklc_arch_info(const char *arch, uint32_t *out_flags, const char **out_canon, uint32_t *out_sm);
+
+static inline void skl2_sha256_hex(const void *data, size_t len, char out[SKL2_SHA256_HEX_LEN]) {
+    (void)SparkSha256Bytes(data, len, out);
+}
+static inline int skl2_stmt_has_body(Skl2StmtKind k) {
+    return k == STMT_IF || k == STMT_IF_CONSTEXPR || k == STMT_WHILE ||
+           k == STMT_UNROLL || k == STMT_FOR || k == STMT_PIPELINE_FOR;
+}
+static inline int skl2_meta_truthy(const Skl2MetaVal *v) {
+    if (v->kind == META_INT) return v->ival != 0;
+    if (v->kind == META_FLOAT) return v->fval != 0.0;
+    if (v->kind == META_STR) return v->sval != NULL && v->sval[0] != '\0';
+    return v->kind == META_DICT;
+}
 
 void skl2_fail(Skl2Err *err, const char *code, const char *file, int line, const char *fmt, ...);
 
