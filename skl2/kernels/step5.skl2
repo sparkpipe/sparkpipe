@@ -338,13 +338,9 @@ instantiate s5_kv_store_192_tpl<1> as step5_kv_ring_store_192;
     shared f32 s_m[8]; shared f32 s_l[8]; shared f32 s_o[1536];
     acqbulk(); reg u32 row = ctaid_x(); reg u32 head = ctaid_y();
     if (row >= rows || head >= q_heads) { preexit(); return; }
+    reg u32 kv_h = 0; reg u32 seq = 0; reg u32 lim = 0;
+    gqa_row_kv_header(q_heads, kv_heads, head, seq_of_row, row_pos, ctx_len, row, kv_h, seq, lim);
     reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
-    reg u32 g_ratio = 0; reg u32 rem = 0; u32_divmod(q_heads, kv_heads, g_ratio, rem);
-    reg u32 kv_h = 0; u32_divmod(head, g_ratio, kv_h, rem);
-    reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4));
-    reg u32 qpos = ldg32_persist(ptr_add(row_pos, row, 4));
-    reg u32 clen = ldg32_persist(ptr_add(ctx_len, seq, 4));
-    reg u32 lim = (qpos + 1 < clen) ? (qpos + 1) : clen;
     reg f32 q0 = 0.0f; reg f32 q1 = 0.0f; reg f32 q2 = 0.0f; reg f32 q3 = 0.0f; reg f32 q4 = 0.0f; reg f32 q5 = 0.0f;
     s5_attn192_load_q(q_bf16, row, head, q_heads, lane, q0, q1, q2, q3, q4, q5);
     reg f32 rmax = u32_as_f32(S5_NEG_INF); reg f32 rsum = 0.0f; reg f32 eff_scale = qk_scale;
@@ -637,44 +633,10 @@ macro s5_radix_scatter(srow, dst, hist_regs, thresh, pos_thresh, topk, s_wc, wid
     preexit();
 }
 
-macro s5_route_pick_one(raw, sc, lane, k, ch_e, ch_w, wsum) {
-    reg f32 best_s = u32_as_f32(S5_NEG_INF); reg u32 best_i = 0xFFFFFFFF; reg f32 pw = 0.0f;
-    unroll (j = 0..12) { argmax_tiebreak_step(sc[j], lane + (j << 5), best_s, best_i); }
-    warp_argmax_tiebreak(best_s, best_i); best_i = shfl_idx(best_i, 0);
-    unroll (j = 0..12) {
-        reg u32 hit = (lane + (j << 5) == best_i) ? 1 : 0;
-        pw = (hit != 0) ? raw[j] : pw;
-        sc[j] = (hit != 0) ? u32_as_f32(S5_NEG_INF) : sc[j];
-    }
-    reg f32 win_w = shfl_idx(pw, best_i & 31);
-    wsum = wsum + win_w;
-    if (lane == k) { ch_e = best_i; ch_w = win_w; }
-}
-
 @pdl @concept(route_topk) kernel[32, 64] step5_moe_route_f32(
     global f32* logits_f32, global f32* bias_f32, global u32* out_idx, global f32* out_wt,
     u32 rows, u32 experts, u32 top_k, f32 route_scale, u32 first_expert, u32 local_experts) {
-    acqbulk(); reg u32 row = ctaid_x(); reg u32 lane = lane_id();
-    if (row >= rows) { preexit(); return; }
-    reg u32 ch_e = 0xFFFFFFFF; reg f32 ch_w = 0.0f; reg f32 wsum = 0.0f;
-    reg f32 raw[12]; reg f32 sc[12];
-    unroll (j = 0..12) {
-        reg u32 e = lane + (j << 5); raw[j] = 0.0f; sc[j] = u32_as_f32(S5_NEG_INF);
-        if (e < experts) {
-            reg f32 lv = u32_as_f32(ldg32_stream(ptr_add(logits_f32, row * experts + e, 4)));
-            reg f32 sv = 0.0f; sigmoid_exact_f32(lv, sv);
-            raw[j] = sv;
-            sc[j] = sv + u32_as_f32(ldg32_persist(ptr_add(bias_f32, e, 4)));
-        }
-    }
-    for (reg u32 k = 0; k < top_k; k += 1) { s5_route_pick_one(raw, sc, lane, k, ch_e, ch_w, wsum); }
-    reg f32 inv_w = 0.0f; rcp_nr2_f32(wsum + 1.0e-20f, inv_w);
-    if (lane < top_k) {
-        reg u32 loc = (ch_e >= first_expert && ch_e < first_expert + local_experts) ? (ch_e - first_expert) : 0xFFFFFFFF;
-        stg32(ptr_add(out_idx, row * top_k + lane, 4), loc);
-        stg32(ptr_add(out_wt, row * top_k + lane, 4), f32_as_u32(ch_w * inv_w * route_scale));
-    }
-    preexit();
+    warp_sigmoid_topk_kernel_body(0, 12, 1, logits_f32, bias_f32, out_idx, out_wt, rows, experts, top_k, route_scale, first_expert, local_experts);
 }
 
 @pdl @concept(moe) template kernel[256, 80] s5_moe_w1w3_tpl<IS_FP8>(

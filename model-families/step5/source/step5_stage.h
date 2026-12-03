@@ -100,6 +100,8 @@ typedef struct Step5State {
 	Step5MtpLayer mtp[STEP5_MTP_LAYERS];
 	LmKvShardView kv_views[STEP5_LAYERS];
 	float *inv_freq_sliding, *inv_freq_full, *inv_freq_index;
+	float h_sl[STEP5_ROPE_SLIDING_HALF], h_fu[STEP5_ROPE_FULL_HALF], h_ix[STEP5_ROPE_INDEX_HALF];
+	uint32_t rope_uploaded;
 	float *hidden_f32, *mtp_anchor_f32, *mtp_h_f32, *router_logits_f32, *route_wt, *indexer_w_f32, *csa_scores_f32, *mtp_logits_f32, *mtp_val_f32;
 	uint16_t *norm_bf16, *q_bf16, *k_bf16, *v_bf16, *gate_bf16, *attn_out_bf16, *proj_bf16;
 	uint16_t *dense_g_bf16, *dense_u_bf16, *share_g_bf16, *share_u_bf16, *share_out_bf16, *moe_inter_bf16;
@@ -252,6 +254,14 @@ static inline SparkStatus Step5StepBegin(void *model, const SparkStageRunnerStep
 	if ( !s || !step || !step->hidden_bf16 || !step->positions || !step->context_length || !step->sequence_of_row ||
 		step->rows == 0u || step->rows > b->max_rows || step->sequences == 0u || step->sequences > b->slots || b->kv_attached == 0u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( s->rope_uploaded == 0u )
+	{
+		if ( SparkGpuMemcpyAsync(s->inv_freq_sliding, s->h_sl, sizeof(s->h_sl), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
+			SparkGpuMemcpyAsync(s->inv_freq_full, s->h_fu, sizeof(s->h_fu), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
+			SparkGpuMemcpyAsync(s->inv_freq_index, s->h_ix, sizeof(s->h_ix), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		s->rope_uploaded = 1u;
+	}
 	f->step = step;
 	const uint32_t elems = step->rows * STEP5_HIDDEN;
 	if ( Step5Skl2_step5_bf16_to_f32(((elems >> 2u) + 255u) / 256u, 1u, 1u, 0u, 1u, stream, step->hidden_bf16, s->hidden_f32, elems) != SPARK_GPU_SUCCESS )
@@ -502,14 +512,10 @@ static inline uint64_t Step5PlanFn(void *model, uint8_t *base, uint32_t lane)
 static inline SparkStatus Step5UploadFn(void *model)
 {
 	Step5State *s = (Step5State *)model;
-	float h_sl[STEP5_ROPE_SLIDING_HALF], h_fu[STEP5_ROPE_FULL_HALF], h_ix[STEP5_ROPE_INDEX_HALF];
-	Step5BuildInvFreq(h_sl, STEP5_ROPE_SLIDING_HALF, 10000.0, false);
-	Step5BuildInvFreq(h_fu, STEP5_ROPE_FULL_HALF, 10000000.0, true);
-	Step5BuildInvFreq(h_ix, STEP5_ROPE_INDEX_HALF, 10000000.0, true);
-	if ( SparkGpuMemcpy(s->inv_freq_sliding, h_sl, sizeof(h_sl), SPARK_GPU_COPY_HOST_TO_DEVICE) != SPARK_GPU_SUCCESS ||
-		SparkGpuMemcpy(s->inv_freq_full, h_fu, sizeof(h_fu), SPARK_GPU_COPY_HOST_TO_DEVICE) != SPARK_GPU_SUCCESS ||
-		SparkGpuMemcpy(s->inv_freq_index, h_ix, sizeof(h_ix), SPARK_GPU_COPY_HOST_TO_DEVICE) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	Step5BuildInvFreq(s->h_sl, STEP5_ROPE_SLIDING_HALF, 10000.0, false);
+	Step5BuildInvFreq(s->h_fu, STEP5_ROPE_FULL_HALF, 10000000.0, true);
+	Step5BuildInvFreq(s->h_ix, STEP5_ROPE_INDEX_HALF, 10000000.0, true);
+	s->rope_uploaded = 0u;
 	if ( s->mtp_layers > 0u )
 	{
 		s->mtp_ring_pos = (uint32_t *)calloc(Step5BaseC(s)->slots, sizeof(uint32_t));

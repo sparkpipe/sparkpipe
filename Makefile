@@ -476,6 +476,8 @@ PYTHON_TESTS := \
 	tests/test_fleet_registrar.py \
 	tests/test_expert_grouping.py \
 	tests/test_inkling2_skl2_cpu.py \
+	tests/test_minimax_m3_skl2_cpu.py \
+	tests/test_step5_skl2_cpu.py \
 	tests/test_sparkpipe_fsck_health_automount.py \
 	tests/test_gemm_k_alignment.py \
 	tests/test_grouped_moe_source_contracts.py \

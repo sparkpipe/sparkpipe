@@ -227,10 +227,8 @@ macro mm3_idx_scan_warps(idx_kv_view, s_q, s_wsc, s_wid, seq, num_blocks, bound,
     reg u32 row = ctaid_x(); reg u32 ih = ctaid_y();
     if (row >= rows || ih >= kv_heads) { preexit(); return; }
     reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
-    reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4));
-    reg u32 pos = ldg32_persist(ptr_add(row_pos, row, 4));
-    reg u32 clen = ldg32_persist(ptr_add(ctx_len, seq, 4));
-    reg u32 bound = (pos + 1 < clen) ? (pos + 1) : clen;
+    reg u32 seq = 0; reg u32 bound = 0;
+    row_ctx_bounds(seq_of_row, row_pos, ctx_len, row, seq, bound);
     reg u32 num_blocks = (bound + 127) >> 7;
     reg u32 out_base = (row * kv_heads + ih) * topk_blocks;
     if (num_blocks <= topk_blocks) {
@@ -245,7 +243,8 @@ macro mm3_idx_scan_warps(idx_kv_view, s_q, s_wsc, s_wid, seq, num_blocks, bound,
     reg u32 has_fork = ((fork_positions[0] | fork_positions[1]) != 0) ? 1 : 0;
     reg u32 fork_p = 0xFFFFFFFF; reg u32 slot_off = 0;
     if (has_fork != 0) { fork_p = ldg32_persist(ptr_add(fork_positions, row, 4)); slot_off = ldg32_persist(ptr_add(slot_offsets, row, 4)); }
-    mm3_idx_scan_warps(idx_kv_view, s_q, s_wsc, s_wid, seq, num_blocks, bound, pos >> 7, init_blocks, local_blocks, has_fork, fork_p, slot_off, wid, lane);
+    reg u32 q_blk = ldg32_persist(ptr_add(row_pos, row, 4)) >> 7;
+    mm3_idx_scan_warps(idx_kv_view, s_q, s_wsc, s_wid, seq, num_blocks, bound, q_blk, init_blocks, local_blocks, has_fork, fork_p, slot_off, wid, lane);
     barrier();
     if (wid == 0) { mm3_idx_select_final(s_wsc, s_wid, out_topk, out_base, topk_blocks, lane); }
     preexit();
@@ -312,12 +311,8 @@ macro mm3_gqa_load_q4(q_bf16, row, q_heads, qh, lane, q0, q1, q2, q3, rmax, rsum
     shared f32 s_acc[512]; shared f32 s_ms[8]; acqbulk();
     reg u32 row = ctaid_x(); reg u32 qh = ctaid_y(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 tid = tid_x();
     if (row >= rows || qh >= q_heads) { preexit(); return; }
-    reg u32 grp = 0; reg u32 g_rem = 0; u32_divmod(q_heads, kv_heads, grp, g_rem);
-    reg u32 kv_h = 0; u32_divmod(qh, grp, kv_h, g_rem);
-    reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4));
-    reg u32 pos = ldg32_persist(ptr_add(row_pos, row, 4));
-    reg u32 clen = ldg32_persist(ptr_add(ctx_len, seq, 4));
-    reg u32 bound = (pos + 1 < clen) ? (pos + 1) : clen;
+    reg u32 kv_h = 0; reg u32 seq = 0; reg u32 bound = 0;
+    gqa_row_kv_header(q_heads, kv_heads, qh, seq_of_row, row_pos, ctx_len, row, kv_h, seq, bound);
     reg u32 has_fork = ((fork_positions[0] | fork_positions[1]) != 0) ? 1 : 0;
     reg u32 fork_p = 0xFFFFFFFF; reg u32 slot_off = 0;
     if (has_fork != 0) { fork_p = ldg32_persist(ptr_add(fork_positions, row, 4)); slot_off = ldg32_persist(ptr_add(slot_offsets, row, 4)); }

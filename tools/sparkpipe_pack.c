@@ -2025,14 +2025,14 @@ static bool SpStep5MapTensor(const char *src_name, char *dst_name, size_t dst_ca
         *mode = SP_SHARD_ROW;
         return true;
     }
-    if (strncmp(src_name, "model.layers.", 13u) != 0) return false;
+    if (strncmp(src_name, "model.layers.", sizeof("model.layers.") - 1u) != 0) return false;
     {
         char *endp = 0;
-        layer = strtoul(src_name + 13u, &endp, 10);
-        if (endp == src_name + 13u || *endp != '.') return false;
+        layer = strtoul(src_name + sizeof("model.layers.") - 1u, &endp, 10);
+        if (endp == src_name + sizeof("model.layers.") - 1u || *endp != '.') return false;
         rest = endp + 1u;
     }
-    if (strncmp(rest, "transformer.", 12u) == 0) rest += 12u;
+    if (strncmp(rest, "transformer.", sizeof("transformer.") - 1u) == 0) rest += sizeof("transformer.") - 1u;
     for (i = 0u; i < sizeof(kSpStep5LayerRules) / sizeof(kSpStep5LayerRules[0]); ++i)
     {
         if (strcmp(rest, kSpStep5LayerRules[i].src_suffix) == 0)

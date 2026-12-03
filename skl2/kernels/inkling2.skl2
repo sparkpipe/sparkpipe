@@ -730,12 +730,7 @@ macro ink2_fa_init_rows(row_pos, row_first, row_end, lim_seq, window, wid, lane,
 @pdl @concept(moe) kernel[32, 48] ink2_moe_route_f32(
     global u16* logits_bf16, global f32* bias_f32, global u32* out_idx, global f32* out_wt,
     u32 rows, u32 experts, u32 top_k, f32 route_scale) {
-    acqbulk(); reg u32 row = ctaid_x(); reg u32 lane = lane_id();
-    if (row >= rows) { preexit(); return; }
-    reg u32 ch_e = 0; reg f32 ch_w = 0.0f; reg f32 inv_w = 0.0f;
-    warp_sigmoid_topk_e128(1, logits_bf16, bias_f32, row, experts, top_k, lane, ch_e, ch_w, inv_w);
-    if (lane < top_k) { stg32(ptr_add(out_idx, row * top_k + lane, 4), ch_e); stg32(ptr_add(out_wt, row * top_k + lane, 4), f32_as_u32(ch_w * inv_w * route_scale)); }
-    preexit();
+    warp_sigmoid_topk_kernel_body(1, 4, 0, logits_bf16, bias_f32, out_idx, out_wt, rows, experts, top_k, route_scale, 0, experts);
 }
 
 @pdl @concept(memory) template kernel[256, REGS] ink2_elem_tpl<MODE, REGS>(

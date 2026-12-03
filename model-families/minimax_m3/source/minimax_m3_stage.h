@@ -88,6 +88,8 @@ typedef struct MinimaxM3State
 	uint64_t tap_stride;
 	uint32_t has_tap;
 	float *rope_inv_freq;
+	float rope_inv_host[MM3_ROTARY_DIM / 2u];
+	uint32_t rope_uploaded;
 	uint16_t *x_norm, *q_bf16, *k_bf16, *v_bf16, *idx_q_bf16, *idx_k_bf16;
 	uint16_t *attn_out, *delta_bf16, *mlp_gate, *mlp_up, *mlp_act, *shared_out;
 	uint32_t *topk_blocks;
@@ -269,6 +271,12 @@ static inline SparkStatus Mm3StepBegin(void *model, const SparkStageRunnerStep *
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	SparkStatus st = CudaStageCheckTreeBeginC(step, false, 0);
 	if ( st != SPARK_STATUS_OK ) return st;
+	if ( s->rope_uploaded == 0u )
+	{
+		if ( SparkGpuMemcpyAsync(s->rope_inv_freq, s->rope_inv_host, sizeof(s->rope_inv_host), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		s->rope_uploaded = 1u;
+	}
 	f->step = step;
 	f->rows = step->rows;
 	f->sms = step->multiprocessors != 0u ? step->multiprocessors : 48u;
@@ -408,11 +416,9 @@ static inline uint64_t Mm3PlanFn(void *model, uint8_t *base, uint32_t lane)
 static inline SparkStatus Mm3UploadFn(void *model)
 {
 	MinimaxM3State *s = (MinimaxM3State *)model;
-	float inv[MM3_ROTARY_DIM / 2u];
 	for ( uint32_t i = 0u; i < MM3_ROTARY_DIM / 2u; ++i )
-		inv[i] = (float)(1.0 / pow((double)MM3_ROPE_THETA, (double)(2u * i) / (double)MM3_ROTARY_DIM));
-	if ( SparkGpuMemcpy(s->rope_inv_freq, inv, sizeof(inv), SPARK_GPU_COPY_HOST_TO_DEVICE) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		s->rope_inv_host[i] = (float)(1.0 / pow((double)MM3_ROPE_THETA, (double)(2u * i) / (double)MM3_ROTARY_DIM));
+	s->rope_uploaded = 0u;
 	return SPARK_STATUS_OK;
 }
 

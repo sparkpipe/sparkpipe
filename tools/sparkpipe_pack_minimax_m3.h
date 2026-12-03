@@ -172,8 +172,8 @@ static bool SpMm3EmitNvfp4(SpRankWriter *writers, uint32_t tp, const SpCheckpoin
             memcpy(&gval, rg, sizeof(gval));
             inv_g = gval != 0.0f ? (1.0f / gval) : 1.0f;
             memcpy(wbuf + (uint64_t)le * one_w, rw, (size_t)one_w);
-            memcpy(sbuf + (uint64_t)le * 4u, &inv_g, 4u);
-            memcpy(sbuf + (uint64_t)local_e * 4u + (uint64_t)le * one_s, rs, (size_t)one_s);
+            memcpy(sbuf + (uint64_t)le * sizeof(float), &inv_g, sizeof(inv_g));
+            memcpy(sbuf + (uint64_t)local_e * sizeof(float) + (uint64_t)le * one_s, rs, (size_t)one_s);
         }
         if (ok)
         {

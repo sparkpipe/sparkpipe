@@ -1,8 +1,8 @@
 #include "inference/runner/draft_stage.h"
 #include "skl2_minimax_m31_embedded.h"
 
-#define MM3D_HIDDEN 6144u
-#define MM3D_MLP 12288u
+#define MM3D_HIDDEN (48u * 128u)
+#define MM3D_MLP (96u * 128u)
 #define MM3D_LAYERS 5u
 #define MM3D_HEADS 64u
 #define MM3D_HEAD_DIM 128u
