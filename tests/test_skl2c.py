@@ -1075,13 +1075,14 @@ def test_skl2c_1_2_audit_hardening():
         "E_PIPELINE_BREAK",
     )
 
-    # #2463: BSSY/BSYNC depth > 16 raises E_SYNC_DEPTH
-    deep_src = ""
+    # #2463: BSSY/BSYNC depth > 16 raises E_SYNC_DEPTH on divergent conditions, while warp-uniform conditions elide BSSY/BSYNC
+    deep_macros = ""
     for m in range(5, 0, -1):
         inner = f"m{m + 1}(p, a);" if m < 5 else "stg32(p, a); reg u32 z = a + 1; stg32(p, z);"
-        deep_src += f"macro m{m}(p, a) {{ if (a > {m}0) {{ if (a > {m}1) {{ if (a > {m}2) {{ if (a > {m}3) {{ {inner} }} }} }} }} }}\n"
-    deep_src += "kernel[32, 32] too_deep_bssy(global u32* out, u32 a) { m1(out, a); }\n"
-    expect_error(deep_src, "E_SYNC_DEPTH")
+        deep_macros += f"macro m{m}(p, a) {{ if (a > {m}0) {{ if (a > {m}1) {{ if (a > {m}2) {{ if (a > {m}3) {{ {inner} }} }} }} }} }}\n"
+    expect_error(deep_macros + "kernel[32, 32] too_deep_bssy(global u32* out, u32 a) { reg u32 v = a + lane_id(); m1(out, v); }\n", "E_SYNC_DEPTH")
+    wuni_secs, _ = compile_src(deep_macros + "kernel[32, 32] deep_wuni_ok(global u32* out, u32 a) { m1(out, a); }\n")
+    assert not any((lo & 0xFFFF) in (0x7945, 0x7941) for lo, _ in wuni_secs[0][1])
 
     # #2464: early if (c) { return; } in @pdl kernel branches to EPILOGUE PREEXIT+EXIT (never bare predicated EXIT)
     pdl_early = """
@@ -1788,10 +1789,80 @@ kernel[32, 32] hoist_loop_consts(global u32* o, u32 n, f32 x) {
 """
     secs, _ = compile_src(r2_hoist_loop)
     insns = secs[0][1]
-    bssy_pc = next(i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x7945)
+    ffma_pc = next(i for i, (lo, _) in enumerate(insns) if (lo & 0xFFF) == 0x223)
     movi_pcs = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x7802 and ((lo >> 32) & 0xFFFFFFFF) in (0x3F800000, 0xC2B00000)]
-    assert len(movi_pcs) == 2 and all(pc < bssy_pc for pc in movi_pcs), (movi_pcs, bssy_pc)
+    assert len(movi_pcs) == 2 and all(pc < ffma_pc for pc in movi_pcs), (movi_pcs, ffma_pc)
+    assert not any((lo & 0xFFFF) in (0x7945, 0x7941) for lo, _ in insns)
     assert not any((lo & 0xFFFF) == 0x7918 and ((hi >> 52) & 0x3F) != 0 for lo, hi in insns)
+
+    r3_rdma_prefetch_overlap = """
+kernel[64, 40] rdma_prefetch_overlap(global u32* o, global u32* w_ptr, global u64* flag_p, u64 expect) {
+    reg u32x4 w = ldg128_stream(ptr_add(w_ptr, tid_x(), 16));
+    if (tid_x() < 32) {
+        while (ldg64_acq_sys(flag_p) != expect) {
+            nanosleep(64);
+        }
+    }
+    stg32(ptr_add(o, tid_x(), 4), w.x + w.y + w.z + w.w);
+}
+"""
+    secs, _ = compile_src(r3_rdma_prefetch_overlap)
+    raw_insns = secs[0][1]
+    exit_pc = next(i for i, (lo, _) in enumerate(raw_insns) if (lo & 0xFFF) == 0x94D)
+    insns = raw_insns[:exit_pc + 1]
+    assert not any((lo & 0xFFFF) in (0x7945, 0x7941) for lo, _ in insns), "warp-uniform split + poll loop must elide BSSY/BSYNC"
+    ldg128_pc = next(i for i, (lo, _) in enumerate(insns) if (lo & 0xFFF) == 0x981)
+    sb_w = (insns[ldg128_pc][1] >> 46) & 7
+    assert sb_w < 6, f"expected scoreboard on ldg128_stream, got {sb_w}"
+    back_bras = [i for i, (lo, hi) in enumerate(insns) if (lo & 0xFFF) == 0x947 and (hi & 0x3FFFF) == 0x3FFFF]
+    assert len(back_bras) == 1, back_bras
+    assert any((lo & 0xFFFF) == 0x795D for lo, _ in insns[ldg128_pc:back_bras[0]]), "expected NANOSLEEP inside poll loop"
+    early_waits = [i for i in range(ldg128_pc + 1, back_bras[0] + 1) if ((insns[i][1] >> 52) & (1 << sb_w)) != 0]
+    assert not early_waits, f"ldg128_stream SB{sb_w} waited prematurely inside if/RDMA poll loop at PCs {early_waits}"
+    post_waits = [i for i in range(back_bras[0] + 1, len(insns)) if ((insns[i][1] >> 52) & (1 << sb_w)) != 0]
+    assert post_waits, f"ldg128_stream SB{sb_w} must be waited when w is consumed after poll loop"
+
+    r3_div_guards = """
+kernel[32, 32] div_if_and_break(global u32* o, global u32* s, u32 n) {
+    reg u32 acc = 0;
+    if (lane_id() < 4) { acc = ldg32_stream(ptr_add(s, lane_id(), 4)); }
+    for (reg u32 i = 0; i < n; i += 1) {
+        if (lane_id() == i) { break; }
+        acc += 1;
+    }
+    stg32(ptr_add(o, lane_id(), 4), acc);
+}
+"""
+    secs, _ = compile_src(r3_div_guards)
+    insns = secs[0][1]
+    assert sum(1 for lo, _ in insns if (lo & 0xFFFF) == 0x7945) == 2, "divergent if + divergent-break loop must keep BSSY"
+    assert sum(1 for lo, _ in insns if (lo & 0xFFFF) == 0x7941) == 2, "divergent if + divergent-break loop must keep BSYNC"
+
+    for stages, want_wrs, want_mask in ((3, {3, 4, 5}, 0x38), (4, {2, 3, 4, 5}, 0x3C)):
+        p_src = f"""
+kernel[32, 48] pipe_k{stages}(global u32* o, global u32* s, u32 n) {{
+    reg u32 acc = 0;
+    pipeline({stages}) for (reg u32 i = 0; i < n; i += 1) {{
+        reg u32 v = ldg32_stream(ptr_add(s, i, 4));
+        acc = acc + (v ^ i);
+    }}
+    stg32(o, acc);
+}}
+"""
+        secs, _ = compile_src(p_src)
+        insns = secs[0][1]
+        ldg_wrs = {((hi >> 46) & 7) for lo, hi in insns if (lo & 0xFFF) == 0x981}
+        assert ldg_wrs == want_wrs, f"pipeline({stages}) expected wr {want_wrs}, got {ldg_wrs}"
+        bs_waits = [((hi >> 52) & want_mask) for lo, hi in insns if (lo & 0xFFFF) == 0x7941]
+        assert any(w == want_mask for w in bs_waits), f"pipeline({stages}) BSYNC must drain {hex(want_mask)}: {bs_waits}"
+    expect_error(
+        "kernel[32, 32] bad_p1(global u32* p, u32 n) { reg u32 a = 0; pipeline(1) for (reg u32 i = 0; i < n; i += 1) { reg u32 v = ldg32_stream(ptr_add(p, i, 4)); a += v; } stg32(p, a); }",
+        "E_CONST",
+    )
+    expect_error(
+        "kernel[32, 32] bad_p5(global u32* p, u32 n) { reg u32 a = 0; pipeline(5) for (reg u32 i = 0; i < n; i += 1) { reg u32 v = ldg32_stream(ptr_add(p, i, 4)); a += v; } stg32(p, a); }",
+        "E_CONST",
+    )
 
 
 def main():

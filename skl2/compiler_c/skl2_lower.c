@@ -172,7 +172,9 @@ static void norm_stmt(Skl2Arena *a, const Skl2Stmt *st, Skl2Map *vmap, int nc, S
         norm_expr(a, st->e1, vmap, nc, out); skl2_buf_puts(out, ".."); norm_expr(a, st->e2, vmap, nc, out);
         skl2_buf_push_u8(out, ')'); norm_stmt_block(a, &st->body, vmap, nc, out); break;
     case STMT_FOR: case STMT_PIPELINE_FOR:
-        skl2_buf_printf(out, "%s(%s %s=", st->kind == STMT_FOR ? "for" : "pipeline_for", st->vtype, vmap_get(a, vmap, st->name));
+        skl2_buf_puts(out, st->kind == STMT_FOR ? "for" : "pipeline_for");
+        if (st->e3) { skl2_buf_push_u8(out, '['); norm_expr(a, st->e3, vmap, nc, out); skl2_buf_push_u8(out, ']'); }
+        skl2_buf_printf(out, "(%s %s=", st->vtype, vmap_get(a, vmap, st->name));
         norm_expr(a, st->e1, vmap, nc, out); skl2_buf_push_u8(out, ';');
         norm_expr(a, st->e2, vmap, nc, out); skl2_buf_push_u8(out, ';');
         if (st->step) norm_stmt(a, st->step, vmap, nc, out);
@@ -445,7 +447,10 @@ static void hygiene_walk(Skl2Err *err, const Skl2StmtList *stmts, const char *ow
                         skl2_map_set(&bd, st->e1->args[ai]->sval, (void *)1);
                     else walk_expr_refs(st->e1->args[ai], &rs, NULL, NULL, NULL);
                 }
-            } else if (st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR) walk_expr_refs(st->e1, &rs, NULL, NULL, NULL);
+            } else if (st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR) {
+                walk_expr_refs(st->e1, &rs, NULL, NULL, NULL);
+                if (st->e3) walk_expr_refs(st->e3, &rs, NULL, NULL, NULL);
+            }
             else walk_stmt_exprs(st, 0, ref_expr_cb, &(RefCtx){ &rs, NULL, NULL, NULL });
             const char *bad = find_unbound_ref(&rs, &bd); skl2_vec_free(&rs);
             if (bad) HYG_FAIL("E_MACRO_HYGIENE", "%s references free variable '%s'; pass it as a parameter", owner, bad);
@@ -859,6 +864,7 @@ static Skl2StmtList expand_stmts(Expander *ex, const Skl2StmtList *stmts, const 
             Skl2Stmt *ns = mk_stmt(ex->a, st->kind, ln);
             ns->storage = st->storage; ns->vtype = st->vtype; ns->name = vname;
             ns->e1 = sub_expr(ex, st->e1, rename, ln); ns->e2 = sub_expr(ex, st->e2, &sub_ren, ln);
+            ns->e3 = st->e3 ? sub_expr(ex, st->e3, rename, ln) : NULL;
             ns->step = mk_stmt(ex->a, STMT_ASSIGN, ln); ns->step->op = st->step->op;
             ns->step->e1 = sub_expr(ex, st->step->e1, &sub_ren, ln); ns->step->e2 = sub_expr(ex, st->step->e2, &sub_ren, ln);
             ns->body = expand_stmts(ex, &st->body, &sub_ren);
@@ -1294,6 +1300,7 @@ static void canon_stmt_json(const Skl2Stmt *st, Skl2Buf *out, int with_line) {
     case STMT_FOR: case STMT_PIPELINE_FOR:
         canon_fmt(out, "[%s,%s,%s,%s,%e,%e,%t,%L", st->kind == STMT_FOR ? "for" : "pipeline_for",
                   stg, st->vtype, st->name, st->e1, st->e2, st->step, with_line, &st->body, with_line);
+        if (st->e3) canon_fmt(out, ",%e", st->e3);
         break; }
     if (with_line) skl2_buf_printf(out, ",%d]", st->line);
     else skl2_buf_push_u8(out, ']');

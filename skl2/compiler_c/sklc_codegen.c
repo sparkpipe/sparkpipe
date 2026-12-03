@@ -57,7 +57,7 @@ typedef struct Val {
     const char *vtype;
     Skl2MetaVal cval;
     uint8_t regs[SKL2_MAX_REGS_PER_VAL];
-    uint8_t nregs, is_temp, unset_mask, has_cval;
+    uint8_t nregs, is_temp, unset_mask, has_cval, is_wuni, is_tidx;
 } Val;
 
 typedef struct RegAlloc {
@@ -645,7 +645,7 @@ fail:
 
 static CodeOp *make_nop_op(Skl2Arena *a, uint8_t wait, uint8_t stall) {
     CodeOp *nop = (CodeOp *)skl2_arena_alloc(a, sizeof(CodeOp));
-    nop->kind = OP_NOP; nop->pred = ISA_PT; nop->wr = 7u; nop->rd = 7u;
+    nop->kind = OP_NOP; nop->pred = ISA_PT; nop->forced_wr = -1; nop->wr = 7u; nop->rd = 7u;
     nop->wait = wait; nop->forced_wait = wait; nop->stall = stall; nop->yield_flag = 1u;
     return nop;
 }
@@ -660,6 +660,7 @@ static Val *get_param(KernelCompiler *kc, const char *name) {
     if (ex != NULL) return ex;
     ParamSlot *ps = (ParamSlot *)skl2_map_get(&kc->param_offsets, name);
     Val *v = alloc_val(kc, ps->vtype, 0, NULL);
+    v->is_wuni = 1u;
     if (ps->pbytes < 4u) {
         uint32_t bit_off = (ps->c_off & 3u) * 8u, mask = ps->pbytes == 1u ? 0xFFu : 0xFFFFu;
         emit_ldc(kc, v, ps->c_off & ~3u, 32u);
@@ -684,12 +685,15 @@ static Val *get_sr(KernelCompiler *kc, const char *key) {
             v = alloc_val(kc, "u32", 0, NULL);
             if (kSr[i].is_c0) emit_ldc(kc, v, kSr[i].id, 32u);
             else { CodeOp *op = emit_op(kc, OP_S2R); op->a = v->regs[0]; op->b = kSr[i].id; op_add_val(&op->writes, v); op->var_lat = 1u; }
+            if (strcmp(key, "tid_x") == 0) v->is_tidx = 1u;
+            else if (strcmp(key, "lane_id") != 0) v->is_wuni = 1u;
             break;
         }
     }
     if (v == NULL && strcmp(key, "warp_id") == 0) {
         Val *tid = get_sr(kc, "tid_x");
         v = alloc_val(kc, "u32", 0, NULL);
+        v->is_wuni = 1u;
         emit_shf_r_i(kc, v->regs[0], 5u, tid->regs[0], 0);
     }
     skl2_map_set(&kc->cached_sr, key, v);
@@ -947,6 +951,57 @@ static int is_early_return_body(const Skl2StmtList *b, int *sets_preexit) {
     return 0;
 }
 
+static int expr_is_tidx(KernelCompiler *kc, const Skl2Expr *e) {
+    if (e == NULL) return 0;
+    if (e->kind == EXPR_CALL && strcmp(e->sval, "tid_x") == 0 && e->arg_count == 0u) return 1;
+    if (e->kind == EXPR_IDENT) { Val *v = lookup_var(kc, e->sval); return v != NULL && v->is_tidx != 0u; }
+    return 0;
+}
+
+static int expr_is_warp_uniform(KernelCompiler *kc, const Skl2Expr *e) {
+    if (e == NULL) return 0;
+    if (e->kind == EXPR_INT || e->kind == EXPR_FLOAT) return 1;
+    if (e->kind == EXPR_IDENT) {
+        if (skl2_map_has(&kc->consts, e->sval) || skl2_map_has(&kc->param_offsets, e->sval)) return 1;
+        Val *v = lookup_var(kc, e->sval);
+        return v != NULL && v->is_wuni != 0u;
+    }
+    if (e->kind == EXPR_UN || e->kind == EXPR_FIELD) return expr_is_warp_uniform(kc, e->a);
+    if (e->kind == EXPR_INDEX) return expr_is_warp_uniform(kc, e->a) && expr_is_warp_uniform(kc, e->b);
+    if (e->kind == EXPR_TERNARY) return expr_is_warp_uniform(kc, e->a) && expr_is_warp_uniform(kc, e->b) && expr_is_warp_uniform(kc, e->c);
+    if (e->kind == EXPR_BIN) {
+        if (expr_is_warp_uniform(kc, e->a) && expr_is_warp_uniform(kc, e->b)) return 1;
+        Skl2MetaVal c;
+        if (expr_is_tidx(kc, e->a) && try_val_int(kc, e->b, &c) && !c.is_u64 && c.ival >= 0) {
+            if (strcmp(e->op, ">>") == 0 && c.ival >= 5 && c.ival < 32) return 1;
+            if ((strcmp(e->op, "<") == 0 || strcmp(e->op, ">=") == 0) && (c.ival & 31) == 0) return 1;
+            if ((strcmp(e->op, "<=") == 0 || strcmp(e->op, ">") == 0) && ((c.ival + 1) & 31) == 0) return 1;
+        }
+        if (expr_is_tidx(kc, e->b) && try_val_int(kc, e->a, &c) && !c.is_u64 && c.ival >= 0) {
+            if ((strcmp(e->op, ">") == 0 || strcmp(e->op, "<=") == 0) && (c.ival & 31) == 0) return 1;
+            if ((strcmp(e->op, ">=") == 0 || strcmp(e->op, "<") == 0) && ((c.ival + 1) & 31) == 0) return 1;
+        }
+        return 0;
+    }
+    if (e->kind == EXPR_CALL) {
+        static const char *const kWuni0[] = { "ctaid_x", "ctaid_y", "ctaid_z", "ntid_x", "ntid_y", "grid_x", "grid_y", "warp_id", "dyn_smem_base", "globaltimer_u64" };
+        static const char *const kWuniPure[] = {
+            "u32_to_u64", "i32_to_u64", "u64_lo", "u64_hi", "u64_pack", "f32_as_u32", "u32_as_f32",
+            "u32_to_f32", "i32_to_f32", "ctz", "popc", "bswap32", "bswap64", "min_u32", "max_u32", "min_i32",
+            "max_i32", "maxf", "minf", "fma", "rcp", "rsqrt", "ptr_add", "mul_wide_u32",
+            "lds32", "lds64", "lds128"
+        };
+        if (str_in(e->sval, kWuni0, sizeof(kWuni0) / sizeof(kWuni0[0])) || strcmp(e->sval, "smem_base") == 0 ||
+            strcmp(e->sval, "param_u32") == 0 || strcmp(e->sval, "param_f32") == 0 || strcmp(e->sval, "param_u64") == 0 ||
+            strcmp(e->sval, "ballot") == 0) return 1;
+        if (strcmp(e->sval, "shfl_idx") == 0 && e->arg_count == 2u) return expr_is_warp_uniform(kc, e->args[1]);
+        if (!str_in(e->sval, kWuniPure, sizeof(kWuniPure) / sizeof(kWuniPure[0])) && find_load_spec(e->sval) == NULL) return 0;
+        for (size_t i = 0u; i < e->arg_count; ++i) if (!expr_is_warp_uniform(kc, e->args[i])) return 0;
+        return 1;
+    }
+    return 0;
+}
+
 static void compile_runtime_if(KernelCompiler *kc, const Skl2Expr *cond, const Skl2StmtList *then_body, const Skl2StmtList *else_body) {
     int sets_pe = 0;
     if (else_body->len == 0u && is_early_return_body(then_body, &sets_pe)) {
@@ -983,9 +1038,10 @@ static void compile_runtime_if(KernelCompiler *kc, const Skl2Expr *cond, const S
         }
     }
     if (try_if_convert(kc, cond, then_body, else_body)) return;
+    int wuni = expr_is_warp_uniform(kc, cond);
     const char *lbl_else = new_label(kc, "ELSE"), *lbl_end = new_label(kc, "ENDIF"), *lbl_reconv = NULL;
     uint32_t bar = 0u;
-    begin_bssy(kc, &bar, &lbl_reconv);
+    if (!wuni) begin_bssy(kc, &bar, &lbl_reconv);
     emit_branch_cond(kc, cond, else_body->len > 0u ? lbl_else : lbl_end, 0);
     UnsetSnap *snap = NULL;
     size_t snap_n = snap_unset_masks(kc, &snap);
@@ -1007,7 +1063,8 @@ static void compile_runtime_if(KernelCompiler *kc, const Skl2Expr *cond, const S
         }
     } else restore_unset_masks(snap, snap_n);
     free(then_masks); free(snap);
-    end_bssy(kc, lbl_end, bar, lbl_reconv);
+    if (!wuni) end_bssy(kc, lbl_end, bar, lbl_reconv);
+    else emit_label(kc, lbl_end);
 }
 
 static int32_t check_smem_off(KernelCompiler *kc, int64_t off, const char *what) {
@@ -1158,8 +1215,8 @@ static void emit_load_call(KernelCompiler *kc, const char *fn_name, Skl2Expr *co
     if (ls->is_256) { op->a = dst->regs[0]; op->b = dst->regs[4]; op->c = ptr->regs[0]; op->d = kc->ur_desc; op->e = ls->cbits; }
     else { op->a = dst->regs[0]; op->b = ptr->regs[0]; op->c = kc->ur_desc; op->d = ls->wbits; op->e = ls->cbits; op->offset = off; }
     op_add_gptr(op, ptr, kc->ur_desc); op_add_val(&op->writes, dst);
-    op->var_lat = 1u; op->forced_wr = forced_wr; op->batch_id = batch_id;
-    if (ls->is_acq) emit_bar_op(kc, OP_CCTL_IVALL, 0u, 6u, 0u);
+    op->var_lat = 1u; op->forced_wr = forced_wr; op->batch_id = batch_id; op->flags = ls->is_acq ? 1 : 0;
+    if (ls->is_acq) emit_bar_op(kc, OP_CCTL_IVALL, 0u, 6u, 0u)->flags = 1;
 }
 
 static uint32_t emit_cmp_u64(KernelCompiler *kc, Val *lv64, const Skl2Expr *rhs_e, int has_rc, int64_t rc, const char *op_str, uint32_t pred, Val *rhs_v) {
@@ -1713,7 +1770,7 @@ static Val *eval_shfl_reduce(KernelCompiler *kc, const char *name, Skl2Expr *con
         int is_zero = try_eval_int(kc, args[1], &lc) && lc.ival == 0;
         Val *d = dst_for(kc, is64 ? "u64" : v->vtype, hint, 0, 0);
         uint32_t lane = is_zero ? ISA_RZ : eval_expr(kc, args[1], NULL)->regs[0];
-        emit_bar_op(kc, OP_WARPSYNC_ALL, 0u, 0u, 0u);
+        emit_bar_op(kc, OP_WARPSYNC_ALL, 0u, 0u, 0u)->flags = 1;
         for (int i = 0; i < (is64 ? 2 : 1); ++i) emit_shfl(kc, OP_SHFL_IDX, d->regs[i], v->regs[i], lane, !is_zero);
         return d;
     }
@@ -1721,7 +1778,7 @@ static Val *eval_shfl_reduce(KernelCompiler *kc, const char *name, Skl2Expr *con
         Val *v = as_u64(kc, eval_expr(kc, args[0], NULL));
         uint32_t mask = (uint32_t)const_int_range(kc, args[1], 0, 31, "shfl_xor_u64 mask");
         Val *d = dst_for(kc, "u64", hint, 0, 0);
-        emit_bar_op(kc, OP_WARPSYNC_ALL, 0u, 0u, 0u);
+        emit_bar_op(kc, OP_WARPSYNC_ALL, 0u, 0u, 0u)->flags = 1;
         for (int i = 0; i < 2; ++i) emit_shfl(kc, OP_SHFL_BFLY, d->regs[i], v->regs[i], mask, 0);
         return d;
     }
@@ -1801,9 +1858,7 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
     if (strcmp(name, "globaltimer_u64") == 0) {
         Val *d = dst_for(kc, "u64", hint, 0, 0);
         uint32_t hi2 = tmp_r(kc, "u32");
-        const char *lbl_retry = new_label(kc, "GT_RETRY"), *lbl_end = new_label(kc, "GT_END"), *lbl_reconv = NULL;
-        uint32_t bar = 0u;
-        begin_bssy(kc, &bar, &lbl_reconv);
+        const char *lbl_retry = new_label(kc, "GT_RETRY");
         emit_label(kc, lbl_retry);
         CodeOp *op_hi1 = emit_op(kc, OP_CS2R_GT); op_hi1->a = d->regs[1]; op_hi1->b = ISA_SR_GLOBALTIMERHI;
         op_add_r(&op_hi1->writes, d->regs[1]); op_hi1->fixed_lat = 15u; op_hi1->is_bar = 1u;
@@ -1813,7 +1868,6 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
         op_add_r(&op_hi2->writes, hi2); op_hi2->fixed_lat = 15u; op_hi2->is_bar = 1u;
         emit_setp_r(kc, OP_ISETP_R, 5u, d->regs[1], hi2, ISA_CMP_NE, 1);
         emit_bra(kc, lbl_retry, 5u, 0);
-        end_bssy(kc, lbl_end, bar, lbl_reconv);
         return d;
     }
     static const struct { const char *n; int is64; uint32_t ob; } kAtom[] = {
@@ -1849,7 +1903,7 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
     if (strcmp(name, "ballot") == 0) {
         uint32_t pred = eval_cond(kc, args[0], 2u);
         Val *d = dst_for(kc, "u32", hint, 0, 1);
-        emit_bar_op(kc, OP_WARPSYNC_ALL, 0u, 0u, 0u);
+        emit_bar_op(kc, OP_WARPSYNC_ALL, 0u, 0u, 0u)->flags = 1;
         CodeOp *vt = emit_op(kc, OP_VOTE_ANY);
         vt->a = d->regs[0]; vt->b = pred; op_add_pr(&vt->preads, pred); op_add_r(&vt->writes, d->regs[0]); vt->fixed_lat = 13u;
         return d;
@@ -2376,6 +2430,7 @@ static void compile_pipe_body(KernelCompiler *kc, const Skl2Stmt *st, size_t loa
     restore_unset_masks(psnap, psnap_n); free(psnap);
 }
 static void compile_pipelined_for(KernelCompiler *kc, const Skl2Stmt *st) {
+    int stages = st->e3 != NULL ? (int)const_int_range(kc, st->e3, 2, 4, "pipeline stages") : 2;
     size_t load_count = 0u;
     while (load_count < st->body.len) {
         const Skl2Stmt *ls = st->body.items[load_count];
@@ -2387,42 +2442,57 @@ static void compile_pipelined_for(KernelCompiler *kc, const Skl2Stmt *st) {
     bind_var(kc, st->name, ivar);
     push_temps(kc); eval_into(kc, st->e1, ivar); pop_temps(kc, ivar);
     const Skl2Expr *limit_e = st->e2->b, *step_e = st->step->e2;
-    Skl2Map bank0, bank1; skl2_map_init(&bank0); skl2_map_init(&bank1);
+    Skl2Map banks[4]; int8_t bars[4]; const char *epi_lbl[4][3];
+    for (int s = 0; s < stages; ++s) { skl2_map_init(&banks[s]); bars[s] = (int8_t)(6 - stages + s); }
     for (size_t i = 0u; i < load_count; ++i) {
         const Skl2Stmt *ls = st->body.items[i];
-        skl2_map_set(&bank0, ls->name, alloc_val(kc, ls->vtype, 0, NULL));
-        skl2_map_set(&bank1, ls->name, alloc_val(kc, ls->vtype, 0, NULL));
+        for (int s = 0; s < stages; ++s) skl2_map_set(&banks[s], ls->name, alloc_val(kc, ls->vtype, 0, NULL));
     }
-    const char *lbl_loop = new_label(kc, "PLOOP"), *lbl_epi0 = new_label(kc, "PEPI0"), *lbl_epi1 = new_label(kc, "PEPI1"), *lbl_end = new_label(kc, "PEND"), *lbl_reconv = NULL;
+    const char *lbl_loop = new_label(kc, "PLOOP"), *lbl_end = new_label(kc, "PEND"), *lbl_reconv = NULL;
+    for (int p = 0; p < stages; ++p) for (int d = 0; d < stages - 1; ++d) epi_lbl[p][d] = new_label(kc, "PEPI");
     uint32_t bar = 0u; begin_bssy(kc, &bar, &lbl_reconv);
     push_temps(kc);
     Skl2Expr var_id = { .kind = EXPR_IDENT, .sval = st->name };
     Skl2Expr init_cmp = { .kind = EXPR_BIN, .op = "<", .a = &var_id, .b = (Skl2Expr *)limit_e };
     emit_bra(kc, lbl_end, eval_cond(kc, &init_cmp, 0u), 1);
     pop_temps(kc, NULL);
-    emit_pipe_loads(kc, st, load_count, &bank0, 4); emit_step_add(kc, inext, ivar, step_e); emit_label(kc, lbl_loop);
-    Skl2Map *cur_banks[2] = { &bank0, &bank1 }, *nxt_banks[2] = { &bank1, &bank0 };
-    int8_t cur_bars[2] = { 4, 5 }, nxt_bars[2] = { 5, 4 };
-    const char *epi_lbls[2] = { lbl_epi0, lbl_epi1 };
-    for (int phase = 0; phase < 2; ++phase) {
-        push_temps(kc); emit_bra(kc, epi_lbls[phase], eval_cmp_val(kc, inext, limit_e, "<", 0u), 1); pop_temps(kc, NULL);
+    emit_pipe_loads(kc, st, load_count, &banks[0], bars[0]); emit_step_add(kc, inext, ivar, step_e);
+    for (int s = 1; s < stages - 1; ++s) {
+        push_temps(kc); emit_bra(kc, epi_lbl[(s + 1) % stages][stages - 1 - s], eval_cmp_val(kc, inext, limit_e, "<", 0u), 1); pop_temps(kc, NULL);
         Val *saved = (Val *)skl2_map_get(&kc->scopes[kc->scope_depth - 1u], st->name);
         skl2_map_set(&kc->scopes[kc->scope_depth - 1u], st->name, inext);
-        emit_pipe_loads(kc, st, load_count, nxt_banks[phase], nxt_bars[phase]);
+        emit_pipe_loads(kc, st, load_count, &banks[s], bars[s]);
         skl2_map_set(&kc->scopes[kc->scope_depth - 1u], st->name, saved);
-        compile_pipe_body(kc, st, load_count, cur_banks[phase], cur_bars[phase]);
-        emit_mov_r(kc, ivar->regs[0], inext->regs[0]); emit_step_add(kc, inext, inext, step_e);
+        emit_step_add(kc, inext, inext, step_e);
+    }
+    emit_label(kc, lbl_loop);
+    for (int phase = 0; phase < stages; ++phase) {
+        int nxt = (phase + stages - 1) % stages;
+        push_temps(kc); emit_bra(kc, epi_lbl[phase][0], eval_cmp_val(kc, inext, limit_e, "<", 0u), 1); pop_temps(kc, NULL);
+        Val *saved = (Val *)skl2_map_get(&kc->scopes[kc->scope_depth - 1u], st->name);
+        skl2_map_set(&kc->scopes[kc->scope_depth - 1u], st->name, inext);
+        emit_pipe_loads(kc, st, load_count, &banks[nxt], bars[nxt]);
+        skl2_map_set(&kc->scopes[kc->scope_depth - 1u], st->name, saved);
+        compile_pipe_body(kc, st, load_count, &banks[phase], bars[phase]);
+        if (stages == 2) emit_mov_r(kc, ivar->regs[0], inext->regs[0]);
+        else emit_step_add(kc, ivar, ivar, step_e);
+        emit_step_add(kc, inext, inext, step_e);
     }
     emit_bra(kc, lbl_loop, ISA_PT, 0);
-    for (int phase = 0; phase < 2; ++phase) {
-        emit_label(kc, epi_lbls[phase]); compile_pipe_body(kc, st, load_count, cur_banks[phase], cur_bars[phase]);
-        if (phase == 0) emit_bra(kc, lbl_end, ISA_PT, 0);
+    for (int phase = 0; phase < stages; ++phase) {
+        for (int d = 0; d < stages - 1; ++d) {
+            int b = (phase + d) % stages;
+            emit_label(kc, epi_lbl[phase][d]); compile_pipe_body(kc, st, load_count, &banks[b], bars[b]);
+            if (d + 1 < stages - 1) emit_step_add(kc, ivar, ivar, step_e);
+        }
+        if (phase + 1 < stages) emit_bra(kc, lbl_end, ISA_PT, 0);
     }
     end_bssy(kc, lbl_end, bar, lbl_reconv);
-    if (kc->op_len >= 2u && kc->ops[kc->op_len - 2u]->kind == OP_BSYNC) kc->ops[kc->op_len - 2u]->forced_wait |= 0x30u;
-    for (int b = 0; b < 2; ++b) {
-        for (size_t i = 0u; i < cur_banks[b]->len; ++i) { Val *v = (Val *)skl2_map_get(cur_banks[b], cur_banks[b]->order[i]); ra_free_regs(&kc->alloc, v->regs, v->nregs); }
-        skl2_map_free(cur_banks[b]);
+    uint8_t pipe_mask = (uint8_t)(0x3Fu & ~((1u << (unsigned)(6 - stages)) - 1u));
+    if (kc->op_len >= 2u && kc->ops[kc->op_len - 2u]->kind == OP_BSYNC) kc->ops[kc->op_len - 2u]->forced_wait |= pipe_mask;
+    for (int s = 0; s < stages; ++s) {
+        for (size_t i = 0u; i < banks[s].len; ++i) { Val *v = (Val *)skl2_map_get(&banks[s], banks[s].order[i]); ra_free_regs(&kc->alloc, v->regs, v->nregs); }
+        skl2_map_free(&banks[s]);
     }
     ra_free_regs(&kc->alloc, inext->regs, inext->nregs); pop_scope(kc);
 }
@@ -2534,6 +2604,18 @@ static Val *try_alias_immut(KernelCompiler *kc, const Skl2Expr *e, const char *w
         return try_alias_pack(kc, want_vt, e->args, want_n, 1);
     return NULL;
 }
+static int stmts_have_loop_exit(const Skl2StmtList *sl, int inner) {
+    for (size_t i = 0u; i < sl->len; ++i) {
+        const Skl2Stmt *st = sl->items[i];
+        if (st->kind == STMT_RETURN || (!inner && st->kind == STMT_BREAK)) return 1;
+        if ((st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) &&
+            (stmts_have_loop_exit(&st->body, inner) || stmts_have_loop_exit(&st->else_body, inner))) return 1;
+        if (st->kind == STMT_UNROLL && stmts_have_loop_exit(&st->body, inner)) return 1;
+        if ((st->kind == STMT_FOR || st->kind == STMT_WHILE || st->kind == STMT_PIPELINE_FOR) && stmts_have_loop_exit(&st->body, 1)) return 1;
+    }
+    return 0;
+}
+
 static void compile_loop_body(KernelCompiler *kc, const Skl2StmtList *body, const char *lbl_end) {
     if (kc->loop_depth >= 64u) skl2_fail(kc->err, "E_COMPLEXITY", kc->file, kc->cur_line, "loop nesting exceeds 64");
     UnsetSnap *snap = NULL;
@@ -2589,11 +2671,20 @@ static void compile_stmt(KernelCompiler *kc, const Skl2Stmt *st) {
         }
         if (is_immut) {
             Val *av = try_alias_immut(kc, st->e1, st->vtype);
-            if (av != NULL) { bind_var(kc, st->name, av); return; }
+            if (av != NULL) {
+                if (expr_is_warp_uniform(kc, st->e1)) av->is_wuni = 1u;
+                if (strcmp(av->vtype, "u32") == 0 && expr_is_tidx(kc, st->e1)) av->is_tidx = 1u;
+                bind_var(kc, st->name, av);
+                return;
+            }
         }
         Val *v = alloc_val(kc, st->vtype, 0, NULL);
         if (st->e1 != NULL) {
             push_temps(kc); eval_into(kc, st->e1, v); pop_temps(kc, v);
+            if (is_immut) {
+                if (expr_is_warp_uniform(kc, st->e1)) v->is_wuni = 1u;
+                if (strcmp(v->vtype, "u32") == 0 && expr_is_tidx(kc, st->e1)) v->is_tidx = 1u;
+            }
             Skl2MetaVal cv;
             if (is_immut && v->nregs == 1u && try_val_num(kc, st->e1, &cv)) {
                 if (strcmp(v->vtype, "f32") == 0 && cv.kind == META_FLOAT) {
@@ -2635,33 +2726,42 @@ static void compile_stmt(KernelCompiler *kc, const Skl2Stmt *st) {
             ivar->has_cval = 0u;
         }
         if (known_cond && !cond_true) { pop_scope(kc); break; }
+        Skl2Map bmut = {0}; collect_assigned_stmts(&st->body, &bmut);
+        int iv_clean = !skl2_map_has(&bmut, st->name) && st->step != NULL && st->step->kind == STMT_ASSIGN &&
+                       st->step->e1->kind == EXPR_IDENT && strcmp(st->step->e1->sval, st->name) == 0;
+        skl2_map_free(&bmut);
+        if (iv_clean && expr_is_warp_uniform(kc, st->e1)) {
+            ivar->is_wuni = 1u;
+            if (!expr_is_warp_uniform(kc, st->step->e2)) ivar->is_wuni = 0u;
+        }
+        int wuni = ivar->is_wuni && !stmts_have_loop_exit(&st->body, 0) && expr_is_warp_uniform(kc, st->e2);
         const char *lbl_head = new_label(kc, "LOOP"), *lbl_end = new_label(kc, "ENDLOOP"), *lbl_reconv = NULL;
         uint32_t bar = 0u;
-        begin_bssy(kc, &bar, &lbl_reconv);
+        if (!wuni) begin_bssy(kc, &bar, &lbl_reconv);
         if (!known_cond) emit_branch_cond(kc, st->e2, lbl_end, 0);
         emit_label(kc, lbl_head);
         compile_loop_body(kc, &st->body, lbl_end);
         push_temps(kc); compile_stmt(kc, st->step); pop_temps(kc, NULL);
         emit_branch_cond(kc, st->e2, lbl_head, 1);
-        end_bssy(kc, lbl_end, bar, lbl_reconv);
+        if (!wuni) end_bssy(kc, lbl_end, bar, lbl_reconv);
+        else emit_label(kc, lbl_end);
         pop_scope(kc);
         break;
     }
     case STMT_WHILE: {
+        Skl2MetaVal cv, vcv;
+        int has_cv = skl2_try_eval_meta(kc->a, st->e1, &kc->consts, &cv);
+        if ((has_cv && !meta_truthy(&cv)) || (!has_cv && try_val_num(kc, st->e1, &vcv) && !meta_truthy(&vcv))) break;
+        int wuni = !stmts_have_loop_exit(&st->body, 0) && (has_cv || expr_is_warp_uniform(kc, st->e1));
         const char *lbl_head = new_label(kc, "WLOOP"), *lbl_end = new_label(kc, "WEND"), *lbl_reconv = NULL;
         uint32_t bar = 0u;
-        begin_bssy(kc, &bar, &lbl_reconv);
-        Skl2MetaVal cv;
-        int has_cv = skl2_try_eval_meta(kc->a, st->e1, &kc->consts, &cv);
-        if (!has_cv) {
-            Skl2MetaVal vcv;
-            if (try_val_num(kc, st->e1, &vcv) && !meta_truthy(&vcv)) { end_bssy(kc, lbl_end, bar, lbl_reconv); return; }
-            emit_branch_cond(kc, st->e1, lbl_end, 0);
-        } else if (!meta_truthy(&cv)) { end_bssy(kc, lbl_end, bar, lbl_reconv); return; }
+        if (!wuni) begin_bssy(kc, &bar, &lbl_reconv);
+        if (!has_cv) emit_branch_cond(kc, st->e1, lbl_end, 0);
         emit_label(kc, lbl_head);
         compile_loop_body(kc, &st->body, lbl_end);
         if (has_cv) emit_bra(kc, lbl_head, ISA_PT, 0); else emit_branch_cond(kc, st->e1, lbl_head, 1);
-        end_bssy(kc, lbl_end, bar, lbl_reconv);
+        if (!wuni) end_bssy(kc, lbl_end, bar, lbl_reconv);
+        else emit_label(kc, lbl_end);
         break;
     }
     case STMT_BREAK: check_break_valid(kc); emit_bra(kc, kc->loop_end_stack[kc->loop_depth - 1u], ISA_PT, 0); break;
@@ -3577,37 +3677,52 @@ static Skl2Insn encode_one_op(const CodeOp *op, int64_t delta) {
 }
 
 typedef struct BarState {
-    int8_t reg_bar[256], ureg_bar[SKL2_UREG_LIMIT];
-    uint8_t rd_bar[256];
-    uint32_t bar_batch[SKL2_BAR_COUNT], bar_count[SKL2_BAR_COUNT];
-    int has_bar_batch[SKL2_BAR_COUNT];
+    uint8_t wr_bar[256], rd_bar[256], uwr_bar[SKL2_UREG_LIMIT];
+    uint8_t live_mask, acq_mask, has_bar_batch[SKL2_BAR_COUNT];
+    uint16_t bar_count[SKL2_BAR_COUNT];
+    uint32_t bar_batch[SKL2_BAR_COUNT];
 } BarState;
-
 static void bar_clear_mask(BarState *bs, uint8_t mask) {
-    for (int r = 0; r < 255; ++r) {
-        if (bs->reg_bar[r] >= 0 && (mask & (1u << (unsigned)bs->reg_bar[r])) != 0u) bs->reg_bar[r] = -1;
-        bs->rd_bar[r] &= (uint8_t)~mask;
-    }
-    for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u)
-        if (bs->ureg_bar[u] >= 0 && (mask & (1u << (unsigned)bs->ureg_bar[u])) != 0u) bs->ureg_bar[u] = -1;
+    uint8_t inv = (uint8_t)~mask;
+    for (int r = 0; r < 255; ++r) { bs->wr_bar[r] &= inv; bs->rd_bar[r] &= inv; }
+    for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u) bs->uwr_bar[u] &= inv;
+    bs->live_mask &= inv; bs->acq_mask &= inv;
     for (uint32_t b = 0u; b < SKL2_BAR_COUNT; ++b)
-        if ((mask & (1u << b)) != 0u) { bs->has_bar_batch[b] = 0; bs->bar_count[b] = 0u; }
+        if ((mask & (1u << b)) != 0u) { bs->has_bar_batch[b] = 0u; bs->bar_batch[b] = 0u; bs->bar_count[b] = 0u; }
 }
-
-static uint8_t bar_all_mask(const BarState *bs) {
-    uint8_t m = 0u;
-    for (int r = 0; r < 255; ++r) { if (bs->reg_bar[r] >= 0) m |= (uint8_t)(1u << (unsigned)bs->reg_bar[r]); m |= bs->rd_bar[r]; }
-    for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u) if (bs->ureg_bar[u] >= 0) m |= (uint8_t)(1u << (unsigned)bs->ureg_bar[u]);
-    return m;
+static int bar_meet(BarState *dst, const BarState *src, uint16_t cap) {
+    int ch = 0;
+    for (int r = 0; r < 255; ++r) {
+        uint8_t nw = (uint8_t)(dst->wr_bar[r] | src->wr_bar[r]), nr = (uint8_t)(dst->rd_bar[r] | src->rd_bar[r]);
+        if (nw != dst->wr_bar[r]) { dst->wr_bar[r] = nw; ch = 1; }
+        if (nr != dst->rd_bar[r]) { dst->rd_bar[r] = nr; ch = 1; }
+    }
+    for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u) {
+        uint8_t nu = (uint8_t)(dst->uwr_bar[u] | src->uwr_bar[u]);
+        if (nu != dst->uwr_bar[u]) { dst->uwr_bar[u] = nu; ch = 1; }
+    }
+    uint8_t nl = (uint8_t)(dst->live_mask | src->live_mask), na = (uint8_t)(dst->acq_mask | src->acq_mask);
+    if (nl != dst->live_mask) { dst->live_mask = nl; ch = 1; }
+    if (na != dst->acq_mask) { dst->acq_mask = na; ch = 1; }
+    for (uint32_t b = 0u; b < SKL2_BAR_COUNT; ++b) {
+        uint16_t sc = src->bar_count[b] > cap ? cap : src->bar_count[b];
+        if (dst->bar_count[b] == 0u && sc > 0u) {
+            dst->bar_count[b] = sc; dst->has_bar_batch[b] = src->has_bar_batch[b]; dst->bar_batch[b] = src->bar_batch[b]; ch = 1;
+        } else if (dst->bar_count[b] > 0u && sc > 0u) {
+            if (sc > dst->bar_count[b]) { dst->bar_count[b] = sc; ch = 1; }
+            if (dst->has_bar_batch[b] && (!src->has_bar_batch[b] || dst->bar_batch[b] != src->bar_batch[b])) {
+                dst->has_bar_batch[b] = 0u; dst->bar_batch[b] = 0u; ch = 1;
+            }
+        }
+    }
+    return ch;
 }
-
 typedef struct SchedState {
     int ready_r_has[256], ready_r_cyc[256], ready_r_lat[256], war_ready_r[256];
     PipeKind ready_r_pipe[256];
     int ready_ur_has[SKL2_UREG_LIMIT], ready_ur_cyc[SKL2_UREG_LIMIT], ready_ur_lat[SKL2_UREG_LIMIT], war_ready_ur[SKL2_UREG_LIMIT];
     int ready_p[SKL2_PRED_LIMIT], war_ready_p[SKL2_PRED_LIMIT];
 } SchedState;
-
 static int sched_max_ready(const SchedState *ss, const int bar_has[SKL2_BAR_COUNT], const int bar_cyc[SKL2_BAR_COUNT], int cur_cycle) {
     int mr = cur_cycle;
     for (int r = 0; r < 255; ++r) {
@@ -3622,7 +3737,6 @@ static int sched_max_ready(const SchedState *ss, const int bar_has[SKL2_BAR_COUN
     for (uint32_t b = 0u; b < SKL2_BAR_COUNT; ++b) if (bar_has[b]) mr = imax(mr, bar_cyc[b] + 5);
     return mr;
 }
-
 static void drain_stall_gap(Skl2Arena *a, Skl2Vec *sched_ops, CodeOp **last_real, int *cur_cycle, int gap) {
     if (gap > 0 && *last_real != NULL) {
         int add = gap < (15 - (int)(*last_real)->stall) ? gap : (15 - (int)(*last_real)->stall);
@@ -3634,7 +3748,6 @@ static void drain_stall_gap(Skl2Arena *a, Skl2Vec *sched_ops, CodeOp **last_real
         skl2_vec_push(sched_ops, nop); *cur_cycle += ns; gap -= ns; *last_real = nop;
     }
 }
-
 static int try_piggyback_wait(Skl2Vec *real_ops, uint8_t mask) {
     CodeOp *prev = real_ops->len > 0u ? (CodeOp *)real_ops->items[real_ops->len - 1u] : NULL;
     if (prev == NULL || prev->kind == OP_LABEL || prev->pred != ISA_PT || prev->is_branch || prev->is_exit || prev->kind == OP_BAR_SYNC) return 0;
@@ -3643,97 +3756,192 @@ static int try_piggyback_wait(Skl2Vec *real_ops, uint8_t mask) {
     prev->wait |= mask;
     return 1;
 }
-
 static void attach_or_emit_wait(Skl2Vec *real_ops, Skl2Arena *a, uint8_t mask) {
     if (!try_piggyback_wait(real_ops, mask)) skl2_vec_push(real_ops, make_nop_op(a, mask, 1u));
+}
+typedef struct BarPassCfg {
+    uint32_t min_wr, wr_bars, rd_slot, next_bar;
+    uint16_t bar_cap;
+    uint8_t dyn_mask;
+    int assign_bars;
+} BarPassCfg;
+static void bar_step_block(KernelCompiler *kc, size_t bs_idx, size_t be_idx, BarState *bs, BarPassCfg *cfg, uint8_t back_gen, Skl2Vec *real_ops) {
+    for (size_t i = bs_idx; i < be_idx; ++i) {
+        CodeOp *op = kc->ops[i];
+        if (op->kind == OP_LABEL) {
+            if (real_ops != NULL) skl2_vec_push(real_ops, op);
+            continue;
+        }
+        uint8_t wait_mask = op->forced_wait;
+        RegSet rw = op->reads; rset_or(&rw, &op->writes);
+        for (int r = 0; r < 255; ++r) {
+            if (bs->wr_bar[r] != 0u && rset_has(&rw, (uint32_t)r)) wait_mask |= bs->wr_bar[r];
+            if (bs->rd_bar[r] != 0u && rset_has(&op->writes, (uint32_t)r)) wait_mask |= bs->rd_bar[r];
+        }
+        uint64_t urw = op->ureads | op->uwrites;
+        for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u)
+            if (bs->uwr_bar[u] != 0u && (urw & (1ull << u)) != 0u) wait_mask |= bs->uwr_bar[u];
+        if (op->is_bar) {
+            if (op->kind == OP_CCTL_IVALL && op->flags == 1) wait_mask |= bs->acq_mask;
+            else if (op->kind == OP_WARPSYNC_ALL) { if (op->flags == 0) wait_mask |= (uint8_t)(bs->live_mask & cfg->dyn_mask); }
+            else if (op->kind != OP_BSYNC && op->kind != OP_LDGDEPBAR && op->kind != OP_DEPBAR_LE &&
+                     op->kind != OP_NANOSLEEP && op->kind != OP_CS2R_GT)
+                wait_mask |= bs->live_mask;
+        } else if (op->is_exit) wait_mask |= bs->live_mask;
+        else if (op->kind == OP_BRA && back_gen != 0u) {
+            uint8_t pb = (uint8_t)(bs->live_mask & cfg->dyn_mask & back_gen);
+            if (op->pred == ISA_PT) wait_mask |= pb;
+            else if (pb != 0u) {
+                if (real_ops != NULL) attach_or_emit_wait(real_ops, kc->a, pb);
+                bar_clear_mask(bs, pb);
+            }
+        }
+        if (op->var_lat) {
+            uint32_t w = op->wr;
+            if (op->forced_wr >= 0) {
+                w = (uint32_t)op->forced_wr;
+                if (!(op->batch_id != 0u && bs->has_bar_batch[w] && bs->bar_batch[w] == op->batch_id) && (bs->live_mask & (1u << w)) != 0u)
+                    wait_mask |= (uint8_t)(1u << w);
+            } else if (cfg->assign_bars) {
+                int found = 0; uint32_t span = cfg->wr_bars - cfg->min_wr;
+                for (uint32_t step = 0u; step < span; ++step) {
+                    uint32_t cand = cfg->min_wr + ((cfg->next_bar - cfg->min_wr + step) % span);
+                    if ((bs->live_mask & (1u << cand)) == 0u && (wait_mask & (1u << cand)) == 0u) {
+                        w = cand; cfg->next_bar = cfg->min_wr + ((cand - cfg->min_wr + 1u) % span); found = 1; break;
+                    }
+                }
+                for (uint32_t cand = cfg->wr_bars; !found && cand > cfg->min_wr; --cand)
+                    if (bs->bar_count[cand - 1u] < cfg->bar_cap && (wait_mask & (1u << (cand - 1u))) == 0u) { w = cand - 1u; found = 1; break; }
+                if (!found) { w = cfg->next_bar; cfg->next_bar = cfg->min_wr + ((cfg->next_bar - cfg->min_wr + 1u) % span); wait_mask |= (uint8_t)(1u << w); }
+            } else if (bs->bar_count[w] >= cfg->bar_cap) wait_mask |= (uint8_t)(1u << w);
+            if (cfg->assign_bars) op->wr = (uint8_t)w;
+        }
+        if (!rset_empty(&op->mem_addr_reads)) {
+            if (cfg->assign_bars) op->rd = (uint8_t)cfg->rd_slot;
+            if (bs->bar_count[op->rd] >= cfg->bar_cap) wait_mask |= (uint8_t)(1u << op->rd);
+        }
+        uint8_t self_conflict = (uint8_t)((op->var_lat && (wait_mask & (1u << op->wr)) ? (1u << op->wr) : 0u) |
+            (!rset_empty(&op->mem_addr_reads) && (wait_mask & (1u << op->rd)) ? (1u << op->rd) : 0u));
+        if (self_conflict != 0u) {
+            if (real_ops != NULL) attach_or_emit_wait(real_ops, kc->a, self_conflict);
+            wait_mask &= (uint8_t)~self_conflict; bar_clear_mask(bs, self_conflict);
+        }
+        if (real_ops != NULL) op->wait = wait_mask;
+        if (wait_mask != 0u && op->pred == ISA_PT) bar_clear_mask(bs, wait_mask);
+        if (op->var_lat) {
+            uint8_t wm = (uint8_t)(1u << op->wr);
+            for (int r = 0; r < 255; ++r) {
+                if (rset_has(&op->writes, (uint32_t)r)) { if (op->pred == ISA_PT) bs->wr_bar[r] = wm; else bs->wr_bar[r] |= wm; }
+                if (rset_empty(&op->mem_addr_reads) && rset_has(&op->reads, (uint32_t)r)) bs->rd_bar[r] |= wm;
+            }
+            for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u)
+                if ((op->uwrites & (1ull << u)) != 0u) { if (op->pred == ISA_PT) bs->uwr_bar[u] = wm; else bs->uwr_bar[u] |= wm; }
+            bs->live_mask |= wm;
+            if ((op->kind == OP_LDG || op->kind == OP_LDG256) && op->flags == 1) bs->acq_mask |= wm;
+            bs->has_bar_batch[op->wr] = (uint8_t)(op->batch_id != 0u &&
+                (bs->bar_count[op->wr] == 0u || (bs->has_bar_batch[op->wr] && bs->bar_batch[op->wr] == op->batch_id)) ? 1u : 0u);
+            bs->bar_batch[op->wr] = bs->has_bar_batch[op->wr] ? op->batch_id : 0u;
+            if (bs->bar_count[op->wr] < cfg->bar_cap) bs->bar_count[op->wr]++;
+        }
+        if (!rset_empty(&op->mem_addr_reads)) {
+            uint8_t rm = (uint8_t)(1u << op->rd);
+            for (int r = 0; r < 255; ++r) if (rset_has(&op->mem_addr_reads, (uint32_t)r)) bs->rd_bar[r] |= rm;
+            bs->live_mask |= rm;
+            if ((op->kind == OP_LDG || op->kind == OP_LDG256) && op->flags == 1) bs->acq_mask |= rm;
+            bs->has_bar_batch[op->rd] = 0u; bs->bar_batch[op->rd] = 0u;
+            if (bs->bar_count[op->rd] < cfg->bar_cap) bs->bar_count[op->rd]++;
+        }
+        if (real_ops != NULL) skl2_vec_push(real_ops, op);
+    }
+}
+
+static void resolve_scoreboards(KernelCompiler *kc, Skl2Vec *real_ops) {
+    if (kc->op_len == 0u) return;
+    int min_forced = 6, reserve_sb0 = 0;
+    for (size_t i = 0u; i < kc->op_len; ++i) {
+        int8_t fw = kc->ops[i]->forced_wr;
+        if (fw == 0) reserve_sb0 = 1;
+        else if (fw > 0 && fw < min_forced) min_forced = fw;
+    }
+    uint32_t dyn_bars = (uint32_t)min_forced, min_wr = reserve_sb0 ? 1u : 0u;
+    if (dyn_bars <= min_wr + 1u)
+        skl2_fail(kc->err, "E_PIPELINE_SHAPE", kc->file, kc->cur_line, "pipeline stage count leaves no dynamic scoreboard when ldgdepbar reserves SB0");
+    BarPassCfg cfg = { min_wr, dyn_bars - 1u, dyn_bars - 1u, min_wr, 16u, (uint8_t)((1u << dyn_bars) - 1u), 1 };
+    size_t cap_b = kc->op_len + 1u, nb = 0u, cur_s = 0u;
+    size_t *blk_s = (size_t *)skl2_xmalloc(cap_b * sizeof(size_t)), *blk_e = (size_t *)skl2_xmalloc(cap_b * sizeof(size_t));
+    Skl2Map lbl_blk; skl2_map_init(&lbl_blk);
+    int seen_real = 0;
+    for (size_t i = 0u; i < kc->op_len; ++i) {
+        CodeOp *op = kc->ops[i];
+        if (op->kind == OP_LABEL) {
+            if (seen_real) { blk_s[nb] = cur_s; blk_e[nb++] = i; cur_s = i; seen_real = 0; }
+            skl2_map_set(&lbl_blk, op->label, (void *)(intptr_t)(nb + 1u));
+        } else {
+            seen_real = 1;
+            if ((op->kind == OP_BRA || op->is_exit) && i + 1u < kc->op_len) {
+                blk_s[nb] = cur_s; blk_e[nb++] = i + 1u; cur_s = i + 1u; seen_real = 0;
+            }
+        }
+    }
+    if (cur_s < kc->op_len) { blk_s[nb] = cur_s; blk_e[nb++] = kc->op_len; }
+    int *succ0 = (int *)skl2_xmalloc(nb * sizeof(int)), *succ1 = (int *)skl2_xmalloc(nb * sizeof(int));
+    uint8_t *back_gen = (uint8_t *)skl2_xcalloc(nb, sizeof(uint8_t));
+    for (size_t b = 0u; b < nb; ++b) {
+        CodeOp *last = kc->ops[blk_e[b] - 1u];
+        int ft = (b + 1u < nb) ? (int)(b + 1u) : -1;
+        succ0[b] = -1; succ1[b] = -1;
+        if (last->is_exit) { if (last->pred != ISA_PT) succ0[b] = ft; }
+        else if (last->kind == OP_BRA) {
+            int tb = (int)(intptr_t)skl2_map_get(&lbl_blk, last->target_label) - 1;
+            if (last->pred == ISA_PT) succ0[b] = tb;
+            else { succ0[b] = ft; succ1[b] = tb; }
+        } else succ0[b] = ft;
+    }
+    BarState *in_a = (BarState *)skl2_xcalloc(nb, sizeof(BarState));
+    for (size_t b = 0u; b < nb; ++b) {
+        BarState cur = in_a[b];
+        bar_step_block(kc, blk_s[b], blk_e[b], &cur, &cfg, 0u, NULL);
+        if (succ0[b] > (int)b) (void)bar_meet(&in_a[succ0[b]], &cur, cfg.bar_cap);
+        if (succ1[b] > (int)b) (void)bar_meet(&in_a[succ1[b]], &cur, cfg.bar_cap);
+    }
+    free(in_a);
+    for (size_t b = 0u; b < nb; ++b) {
+        CodeOp *last = kc->ops[blk_e[b] - 1u];
+        if (last->kind != OP_BRA) continue;
+        int tb = (int)(intptr_t)skl2_map_get(&lbl_blk, last->target_label) - 1;
+        if (tb < 0 || tb > (int)b) continue;
+        uint8_t bg = 0u;
+        for (size_t k = blk_s[tb]; k < blk_e[b]; ++k) {
+            if (kc->ops[k]->var_lat) bg |= (uint8_t)(1u << kc->ops[k]->wr);
+            if (!rset_empty(&kc->ops[k]->mem_addr_reads)) bg |= (uint8_t)(1u << kc->ops[k]->rd);
+        }
+        back_gen[b] = (uint8_t)(bg & cfg.dyn_mask);
+    }
+    cfg.assign_bars = 0;
+    BarState *in_b = (BarState *)skl2_xcalloc(nb, sizeof(BarState));
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        for (size_t b = 0u; b < nb; ++b) {
+            BarState cur = in_b[b];
+            bar_step_block(kc, blk_s[b], blk_e[b], &cur, &cfg, back_gen[b], NULL);
+            if (succ0[b] >= 0 && bar_meet(&in_b[succ0[b]], &cur, cfg.bar_cap)) changed = 1;
+            if (succ1[b] >= 0 && bar_meet(&in_b[succ1[b]], &cur, cfg.bar_cap)) changed = 1;
+        }
+    }
+    for (size_t b = 0u; b < nb; ++b) {
+        BarState cur = in_b[b];
+        bar_step_block(kc, blk_s[b], blk_e[b], &cur, &cfg, back_gen[b], real_ops);
+    }
+    free(in_b); free(back_gen); free(succ0); free(succ1); free(blk_s); free(blk_e);
+    skl2_map_free(&lbl_blk);
 }
 
 static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
     optimize_ops(kc);
     reorder_ops(kc);
-    BarState bs;
-    memset(&bs, 0, sizeof(bs)); memset(bs.reg_bar, -1, sizeof(bs.reg_bar)); memset(bs.ureg_bar, -1, sizeof(bs.ureg_bar));
-    int has_forced = 0, reserve_sb0 = 0;
-    for (size_t i = 0u; i < kc->op_len; ++i) { if (kc->ops[i]->forced_wr >= 4) has_forced = 1; if (kc->ops[i]->forced_wr == 0) reserve_sb0 = 1; }
-    uint32_t dyn_bars = has_forced ? 4u : 6u, rd_slot = dyn_bars - 1u, wr_bars = dyn_bars - 1u;
-    uint32_t min_wr = reserve_sb0 ? 1u : 0u, bar_cap = 28u, next_bar = min_wr;
-    uint8_t dyn_mask = has_forced ? 0x0Fu : 0x3Fu;
     Skl2Vec real_ops; skl2_vec_init(&real_ops);
-
-    for (size_t i = 0u; i < kc->op_len; ++i) {
-        CodeOp *op = kc->ops[i];
-        uint8_t all_b = bar_all_mask(&bs);
-        if (op->kind == OP_LABEL) {
-            uint8_t pending_dyn = (uint8_t)(all_b & dyn_mask);
-            if (pending_dyn != 0u && !try_piggyback_wait(&real_ops, pending_dyn)) {
-                size_t j = i + 1u;
-                while (j < kc->op_len && kc->ops[j]->kind == OP_LABEL) j++;
-                if (j < kc->op_len && kc->ops[j]->pred == ISA_PT && !kc->ops[j]->var_lat && rset_empty(&kc->ops[j]->mem_addr_reads))
-                    kc->ops[j]->forced_wait |= pending_dyn;
-                else skl2_vec_push(&real_ops, make_nop_op(kc->a, pending_dyn, 1u));
-            }
-            bar_clear_mask(&bs, dyn_mask); skl2_vec_push(&real_ops, op); continue;
-        }
-        uint8_t wait_mask = op->forced_wait;
-        RegSet rw = op->reads; rset_or(&rw, &op->writes);
-        for (int r = 0; r < 255; ++r) {
-            if (bs.reg_bar[r] >= 0 && rset_has(&rw, (uint32_t)r)) wait_mask |= (uint8_t)(1u << (unsigned)bs.reg_bar[r]);
-            if (bs.rd_bar[r] != 0u && rset_has(&op->writes, (uint32_t)r)) wait_mask |= bs.rd_bar[r];
-        }
-        uint64_t urw = op->ureads | op->uwrites;
-        for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u)
-            if (bs.ureg_bar[u] >= 0 && (urw & (1ull << u)) != 0u) wait_mask |= (uint8_t)(1u << (unsigned)bs.ureg_bar[u]);
-        if (op->is_bar && op->forced_wr != 0)
-            wait_mask |= (op->kind == OP_WARPSYNC_ALL || op->kind == OP_BSYNC) ? (uint8_t)(all_b & dyn_mask) : all_b;
-        else if (op->is_exit) wait_mask |= all_b;
-        else if (op->is_branch) {
-            uint8_t pending_b = (uint8_t)(all_b & dyn_mask);
-            if (op->pred == ISA_PT) wait_mask |= pending_b;
-            else if (pending_b != 0u) { attach_or_emit_wait(&real_ops, kc->a, pending_b); bar_clear_mask(&bs, pending_b); }
-        }
-        if (op->var_lat) {
-            uint32_t b = 0u;
-            if (op->forced_wr >= 0) {
-                b = (uint32_t)op->forced_wr;
-                if (!(op->batch_id != 0u && bs.has_bar_batch[b] && bs.bar_batch[b] == op->batch_id) && (all_b & (1u << b)) != 0u) wait_mask |= (uint8_t)(1u << b);
-            } else {
-                int found = 0; uint32_t span = wr_bars - min_wr;
-                for (uint32_t step = 0u; step < span; ++step) {
-                    uint32_t cand = min_wr + ((next_bar - min_wr + step) % span);
-                    if (bs.bar_count[cand] == 0u && (wait_mask & (1u << cand)) == 0u) { b = cand; next_bar = min_wr + ((cand - min_wr + 1u) % span); found = 1; break; }
-                }
-                for (uint32_t cand = wr_bars; !found && cand > min_wr; --cand)
-                    if (bs.bar_count[cand - 1u] < bar_cap && (wait_mask & (1u << (cand - 1u))) == 0u) { b = cand - 1u; found = 1; break; }
-                if (!found) { b = next_bar; next_bar = min_wr + ((next_bar - min_wr + 1u) % span); wait_mask |= (uint8_t)(1u << b); }
-            }
-            op->wr = (uint8_t)b;
-        }
-        if (!rset_empty(&op->mem_addr_reads)) {
-            if (bs.bar_count[rd_slot] >= bar_cap && (wait_mask & (1u << rd_slot)) == 0u) wait_mask |= (uint8_t)(1u << rd_slot);
-            op->rd = (uint8_t)rd_slot;
-        }
-        uint8_t self_conflict = (uint8_t)((op->var_lat && (wait_mask & (1u << op->wr)) ? (1u << op->wr) : 0u) |
-            (!rset_empty(&op->mem_addr_reads) && (wait_mask & (1u << op->rd)) ? (1u << op->rd) : 0u));
-        if (self_conflict != 0u) {
-            attach_or_emit_wait(&real_ops, kc->a, self_conflict);
-            wait_mask &= (uint8_t)~self_conflict; bar_clear_mask(&bs, self_conflict);
-        }
-        op->wait = wait_mask;
-        if (wait_mask != 0u && op->pred == ISA_PT) bar_clear_mask(&bs, wait_mask);
-        if (op->var_lat) {
-            for (int r = 0; r < 255; ++r) {
-                if (rset_has(&op->writes, (uint32_t)r)) bs.reg_bar[r] = (int8_t)op->wr;
-                if (rset_empty(&op->mem_addr_reads) && rset_has(&op->reads, (uint32_t)r)) bs.rd_bar[r] |= (uint8_t)(1u << op->wr);
-            }
-            for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u) if ((op->uwrites & (1ull << u)) != 0u) bs.ureg_bar[u] = (int8_t)op->wr;
-            bs.bar_batch[op->wr] = op->batch_id; bs.has_bar_batch[op->wr] = op->batch_id != 0u; bs.bar_count[op->wr]++;
-        }
-        if (!rset_empty(&op->mem_addr_reads)) {
-            for (int r = 0; r < 255; ++r) if (rset_has(&op->mem_addr_reads, (uint32_t)r)) bs.rd_bar[r] |= (uint8_t)(1u << op->rd);
-            bs.bar_count[op->rd]++;
-        }
-        skl2_vec_push(&real_ops, op);
-    }
+    resolve_scoreboards(kc, &real_ops);
 
     SchedState ss; memset(&ss, 0, sizeof(ss));
     int bar_issue_has[SKL2_BAR_COUNT], bar_issue_cyc[SKL2_BAR_COUNT], cur_cycle = 0;
