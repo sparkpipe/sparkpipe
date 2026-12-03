@@ -1126,7 +1126,14 @@ def test_skl2c_1_2_audit_hardening():
     """
     pk_secs, _ = compile_src(pack_src, filename="pack.skl2")
     mov_pairs = [((lo >> 16) & 0xFF, (lo >> 32) & 0xFF) for lo, _ in pk_secs[0][1] if (lo & 0xFFF) == 0x202]
-    assert len(mov_pairs) >= 6, f"expected temp-staged MOVs for self-referential packs, got {mov_pairs}"
+    assert len(mov_pairs) >= 5 and all(rd != rb for rd, rb in mov_pairs), f"expected non-clobbering temp-staged MOVs, got {mov_pairs}"
+    sim = {r: f"init_{r}" for r in range(32)}
+    for rd, rb in mov_pairs[:3]:
+        sim[rd] = sim[rb]
+    v_base = next(((lo >> 16) & 0xFF) for lo, _ in pk_secs[0][1] if (lo & 0xFFF) == 0x981)
+    assert (sim[v_base], sim[v_base + 1], sim[v_base + 2], sim[v_base + 3]) == (
+        f"init_{v_base + 1}", f"init_{v_base}", f"init_{v_base + 2}", f"init_{v_base + 3}"
+    ), sim
 
     # #2467: strict type checker rejects f32/int mixing & preserves i32 signedness
     for bad in (
@@ -1411,8 +1418,8 @@ kernel[32, 40] pipe_cond(global u32* o, global u32* s, u32 n, u32 flag) {
         assert ((lo >> 12) & 0xF) == 7, f"SB4/SB5 wait at insn {wi} must be unpredicated"
 
     u8_src = """
-kernel[32, 32] u8_params(global u32* o, u8 a, u8 b, u16 c) {
-    stg32(o, a + b + c);
+kernel[32, 32] u8_params(global u32* o, u8 a, u8 b, u16 c, u16 d) {
+    stg32(o, a + b + c + d);
 }
 """
     secs, _ = compile_src(u8_src)
@@ -1420,7 +1427,7 @@ kernel[32, 32] u8_params(global u32* o, u8 a, u8 b, u16 c) {
     ldc_offs = [((lo >> 40) & 0xFFFF) * 4 for lo, _ in insns if (lo & 0xFFFF) == 0x7B82]
     assert all((off & 3) == 0 for off in ldc_offs), ldc_offs
     lop3_imms = [(lo >> 32) & 0xFFFFFFFF for lo, _ in insns if (lo & 0xFFFF) == 0x7812]
-    assert 0xFF in lop3_imms and 0xFFFF in lop3_imms, lop3_imms
+    assert lop3_imms.count(0xFF) == 2 and lop3_imms.count(0xFFFF) == 1, lop3_imms
 
     cl_src = """@cluster(2, 1, 1)
 kernel[32, 32] cl_lds_addr(global u32* o) {
@@ -1725,6 +1732,66 @@ kernel[32, 32] ieee_exact(global u32* o, f32 x, f32 y, f32 z) {
     insns = secs[0][1]
     assert not any((lo & 0xFFF) == 0x223 for lo, _ in insns)
     assert any((lo & 0xFFF) == 0x802 and ((lo >> 32) & 0xFFFFFFFF) == 0x80000000 for lo, _ in insns)
+
+    r2_pack_hmma = """
+kernel[32, 32] hmma_zero_alias(global u32* o, global u32* pa) {
+    reg u32x4 a = ldg128_stream(pa);
+    reg u32x2 b = pack_u32x2(a[0], a[1]);
+    reg f32x4 c = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    c = hmma16816_bf16(a, b, c);
+    stg32(o, f32_as_u32(c[0]));
+}
+"""
+    secs, _ = compile_src(r2_pack_hmma)
+    insns = secs[0][1]
+    hmmas = [(lo, hi) for lo, hi in insns if (lo & 0xFFFF) == 0x723C]
+    assert len(hmmas) == 1 and (hmmas[0][1] & 0xFF) == 0xFF, hmmas
+    assert not any((lo & 0xFFF) in (0x802, 0x202) for lo, _ in insns), insns
+
+    r2_bf16_shf = """
+kernel[32, 32] bf16_round_shf(global u32* o, f32 x, u32 u) {
+    reg f32 r = bf16_lo(f32_to_bf16(x));
+    stg32(o, f32_as_u32(r) ^ ((u & 0xFFFF) << 16));
+}
+"""
+    secs, _ = compile_src(r2_bf16_shf)
+    insns = secs[0][1]
+    f2fps = [lo for lo, _ in insns if (lo & 0xFFFF) == 0x723E]
+    assert len(f2fps) == 1 and ((f2fps[0] >> 32) & 0xFF) == 0xFF, f2fps
+    assert sum(1 for lo, _ in insns if (lo & 0xFFFF) == 0x7819) == 1
+    assert not any((lo & 0xFFFF) == 0x7812 and ((lo >> 32) & 0xFFFFFFFF) == 0xFFFF for lo, _ in insns)
+
+    r2_pdl_cval = """@pdl
+kernel[32, 32] pdl_early_cval(global u32* o, u32 idx, u32 n) {
+    acqbulk();
+    if (idx >= n) { preexit(); return; }
+    reg u32 dv = 64;
+    reg u32 q = 0;
+    if ((dv & (dv - 1)) == 0) { q = idx >> ctz(dv); }
+    else { q = f32_as_u32(rcp(u32_to_f32(dv))); }
+    stg32(o, q);
+    preexit();
+}
+"""
+    secs, _ = compile_src(r2_pdl_cval)
+    insns = secs[0][1]
+    assert not any((lo & 0xFFFF) in (0x7945, 0x7941, 0x7308) for lo, _ in insns), insns
+
+    r2_hoist_loop = """
+kernel[32, 32] hoist_loop_consts(global u32* o, u32 n, f32 x) {
+    reg f32 s = x;
+    for (reg u32 i = 0; i < n; i += 1) {
+        s = fma(-s, maxf(s, -88.0f), 1.0f);
+    }
+    stg32(o, f32_as_u32(s));
+}
+"""
+    secs, _ = compile_src(r2_hoist_loop)
+    insns = secs[0][1]
+    bssy_pc = next(i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x7945)
+    movi_pcs = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x7802 and ((lo >> 32) & 0xFFFFFFFF) in (0x3F800000, 0xC2B00000)]
+    assert len(movi_pcs) == 2 and all(pc < bssy_pc for pc in movi_pcs), (movi_pcs, bssy_pc)
+    assert not any((lo & 0xFFFF) == 0x7918 and ((hi >> 52) & 0x3F) != 0 for lo, hi in insns)
 
 
 def main():
