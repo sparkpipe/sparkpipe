@@ -44,7 +44,7 @@ kernel[256, 32] axpy_bf16(
 Save this as `axpy.skl2` and compile it for `sm_121a`:
 
 ```sh
-python3 -I skl2/compiler/skl2c/skl2c.py \
+./build/skl2c \
     --arch sm_121a --stats \
     -o axpy.cubin \
     --manifest axpy.manifest \
@@ -55,7 +55,7 @@ python3 -I skl2/compiler/skl2c/skl2c.py \
 The compiler prints a one-line resource summary for each kernel:
 
 ```text
-skl2c: 1 kernels compiled for sm121a (3008B, sha256=...)
+skl2c: 1 kernels compiled for sm_121a (3008B, sha256=...)
   axpy_bf16: insns=23 regs=32 block=256 smem=0 barriers=0
 ```
 
@@ -241,9 +241,9 @@ u8   u16   u32   i32   u64   f32   f32x2   f32x4   u32x2   u32x4   u32x8
 ```
 
 **Literals:**
-- Decimal integers: `0`, `42`, `256u` (optional trailing `u`, parsed as Python `int`).
+- Decimal integers: `0`, `42`, `256u` (optional trailing `u`/`U`, 64-bit integer literals).
 - Hexadecimal integers: `0x7FFFFFFF`, `0xFFFF0000u`.
-- Floating-point literals: `0.0f`, `1.4426950408889634`, `1e-6`, `1e-20f` (must contain a decimal point or exponent; optional trailing `f`).
+- Floating-point literals: `0.0f`, `1.4426950408889634`, `1e-6`, `1e-20f` (must contain a decimal point or exponent; optional trailing `f`/`F`).
 - Boolean literals: `true` (evaluates to integer `1`), `false` (evaluates to integer `0`).
 - String literals: `"..."` (used in `import`, `policy`, `codec`, `epilogue`, `primitive`, and `model` blocks).
 
@@ -310,7 +310,7 @@ Meta-expressions support:
 - `const` names, template parameters, `unroll` variables, and `codec`/`epilogue` objects.
 - Field access on `codec`/`epilogue` definitions (e.g., `BF16.code`, `BF16.group`, `E.needs_aux`).
 - Unary `-`, `~`, `!`; binary `+`, `-`, `*`, `/` (integer division truncating toward zero when both operands are `int`, float division if either is `float`), `<<`, `>>`, `&`, `|`, `^`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`; and ternary `c ? a : b`.
-- Integers are unbounded while folding and are cut to 32 or 64 bits only when a value is emitted. Two cases where that would change an answer are refused instead of folded: integer division by zero, and a comparison between a negative constant and a constant of `0x80000000` or more (`~0 == 0xFFFFFFFF` is true on a register and false on integers). Inside a kernel body such a comparison is left to run on registers; where a constant is required it is `E_CONST`.
+- Integer constant folding uses 64-bit two's-complement wrapping arithmetic and propagates an unsigned 64-bit (`is_u64`) tag from `u`-suffixed literals and constants above `INT64_MAX`, using unsigned shifts, comparisons, and division whenever either operand is `is_u64`. Two cases where folding would change 32-bit register semantics are refused instead of folded: integer division by zero, and a comparison between a negative signed constant and a non-`u64` constant in `[0x80000000, 0xFFFFFFFF]` (`~0 == 0xFFFFFFFF` is true on a 32-bit register and false in 64-bit signed arithmetic). Inside a kernel body such a comparison runs on registers; where a constant is required it is `E_CONST`.
 
 Any subexpression in a kernel body that evaluates to a compile-time constant is folded automatically before code generation.
 
@@ -551,7 +551,7 @@ Attributes precede `macro`, `template kernel`, or `kernel`:
 
 ### 4.5 Compiler-Enforced Anti-Slop Discipline
 
-Before lowering any kernel to SASS, `skl2_lint.py` enforces hard structural laws:
+Before lowering any kernel to SASS, `skl2c` enforces hard structural laws:
 
 | Rule | Error Code | Limit / Policy |
 | :--- | :--- | :--- |
@@ -578,7 +578,7 @@ reg u64 p = ptr_add(base, index, stride_bytes);
 
 `ptr_add(base, idx, stride)` computes `base + (u64)idx * stride` using Blackwell 64-bit `IMAD.WIDE` (or `IADD64` when `idx` is `u64` and `stride == 1`).
 
-**Immediate-offset folding:** When `ptr_add(base, const_idx, const_stride)` is passed directly as the address argument to `ldg8..ldg128`, `stg8..stg128`, `stg*_rel_*`, `atomg_cas_u64`, `ldgsts32`, or `ldgsts128*`, and the byte offset lies in `[-0x800000, +0x800000)`, the compiler folds the offset directly into the load/store instruction's 24-bit immediate displacement—emitting **zero** address-arithmetic instructions! (Note: `ldg256_*` and `stg256*` take a base register only, so `ptr_add` computes the address register.)
+**Immediate-offset folding:** When `ptr_add(base, const_idx, const_stride)` is passed directly as the address argument to `ldg8..ldg128`, `stg8..stg128`, `stg*_rel_*`, `ldgsts32`, or `ldgsts128*`, and the byte offset lies in `[-0x800000, +0x800000)` (`[-0x8000, +0x8000)` for 16-bit displacement on `atomg_cas_u64`), the compiler folds the offset directly into the instruction's immediate displacement—emitting **zero** address-arithmetic instructions! (Note: `ldg256_*` and `stg256*` take a base register only, so `ptr_add` computes the address register.)
 
 ### 5.2 Global Loads and Stores
 
@@ -677,7 +677,7 @@ kernel[256, 64] decode_step(blob[56, 8] kv_view, u32 rows) {
 | `membar_sys()` / `membar_all_sys()` | — | `MEMBAR.SC.SYS` / `MEMBAR.ALL.SYS` (for RDMA / host visibility). |
 | `errbar()` | — | `ERRBAR` + `CGAERRBAR` (memory-error barrier). |
 | `cctl_ivall()` | — | Invalidate all L1 data cache lines (`CCTL.IVALL`). |
-| `globaltimer_u64()` | `u64` | Reads Blackwell 64-bit nanosecond global clock (`CS2R SR_GLOBALTIMER`). |
+| `globaltimer_u64()` | `u64` | Reads Blackwell 64-bit nanosecond global clock (`CS2R SR_GLOBALTIMERHI`/`LO` with wraparound retry). |
 | `nanosleep(ns_const)` | — | Sleeps warp for compile-time constant `ns_const` nanoseconds (`NANOSLEEP`). |
 
 ### 5.7 Warp Primitives, Block Barriers, and Cluster DSMEM
@@ -695,6 +695,7 @@ kernel[256, 64] decode_step(blob[56, 8] kv_view, u32 rows) {
 - `shfl_idx(val, lane)` — emits `WARPSYNC.ALL` + indexed shuffle (`lane` may be `0` or runtime register).
 - `shfl_idx_u64(val64, lane)` / `shfl_xor_u64(val64, mask_const)` — 64-bit warp shuffles (`shfl_idx_u64` emits `WARPSYNC.ALL`; `shfl_xor_u64` does not).
 - `ballot(cond)` — emits `WARPSYNC.ALL` + `VOTE.ANY`, returning 32-bit lane mask (`u32`).
+- `warpsync()` — emits `WARPSYNC.ALL` (`0xFFFFFFFF` mask) to synchronize intra-warp shared-memory accesses without a full CTA `barrier()`.
 - Built-in butterfly reductions (`f32`, no implicit `WARPSYNC.ALL`):
   - `warp_sum(v)`, `warp_max(v)` (masks `16, 8, 4, 2, 1` — 32 lanes)
   - `oct_sum(v)`, `oct_max(v)` (masks `4, 2, 1` — 8-lane groups)
@@ -976,8 +977,8 @@ model deepseek_v41_flash extends ReferenceMlaTransformer@latest {
 ### 7.4 Lockfiles (`skl2c lock` and `--verify-lock`)
 
 ```sh
-python3 -I skl2/compiler/skl2c/skl2c.py lock -o skl2.lock.json skl2/models/families.skl2
-python3 -I skl2/compiler/skl2c/skl2c.py --verify-lock skl2.lock.json ...
+./build/skl2c lock -o skl2.lock.json skl2/models/families.skl2
+./build/skl2c --verify-lock skl2.lock.json ...
 ```
 
 Lockfiles (`schema: "skl2.lock.v1"`) record canonical SHA-256 digests of every primitive, model, codec, epilogue, `const`, `macro`, `template`, `instantiate`, `kernel` AST, and resolved model plan in the compilation unit, and `--verify-lock` verifies all sections bidirectionally (missing, added, or modified definitions all fail with `E_LOCK_MISMATCH`). The repository commits no lockfile: a lock is generated on demand, and a release is pinned by the cubin digest in each embedded manifest.
@@ -1022,16 +1023,20 @@ offset += pbytes
 
 Every `.cubin` emitted by `sklc` is a standard 64-bit little-endian NVIDIA CUDA ELF (`EM_CUDA = 190`, `EI_OSABI = 0x41`, `EI_ABIVERSION = 8`, `e_flags = 0x06007902` for `sm_121a` or `0x06007802` for `sm_120a`) containing `.note.nv.tkinfo`, `.note.nv.cuinfo`, `.nv.compat`, `.nv.info`, per-kernel `.nv.info.<k>`, 128-byte-aligned `.text.<k>` (terminated with a self-branch `BRA -16` and padded to 128 bytes), optional `SHT_NOBITS` `.nv.shared.<k>`, and `.nv.constant0.<k>`. It loads natively through both Sparkpipe's `nvrm` backend and NVIDIA's `cuModuleLoadData` / `nvdisasm`.
 
-### 8.4 Generated C99 Outputs
+### 8.4 Generated C99 Outputs and `.skl2bin` Hot-Swap Bundles
 
 | Flag | Output | Contents |
 | :--- | :--- | :--- |
 | `-o file.cubin` | Binary ELF | Compiled Blackwell cubin. |
 | `--manifest file.manifest` | Text | `nvcc sklc-4.0` manifest with SHA-256 digests, register/barrier/smem counts, parameter offsets, `maxntid`, and cluster bounds. |
+| `--emit-bundle file.skl2bin` | Binary bundle | Self-contained `SKL2BIN` container (header + SHA-256 + kernel table + manifest + cubin) for NVRM hot-swapping via `SPARKPIPE_SKL2_BUNDLE_DIR` and `sparkpipe_cli verify-bundle`. |
 | `--emit-c-header file.h` | C99 header | `Skl2KernelOrdinal`, `Skl2Module`, `Skl2ModuleLoad`/`Unload`, `Skl2KernelLayout`, typed `Skl2Launch_<kernel>(...)` wrappers, model `#define`s, and `Skl2Select_<concept>` policy selectors. |
-| `--emit-embedded-h file.h` | C99 header | Embedded `k<Prefix>Names[]`, `k<Prefix>Cubin[]`, `k<Prefix>Manifest[]`, and `enum <Prefix>Id` (with `--prefix`). |
+| `--emit-embedded-h file.h` | C99 header | Embedded `k<Prefix>Names[]`, `k<Prefix>Cubin[]`, `k<Prefix>Manifest[]`, `enum <Prefix>Id`, `<Prefix>LaunchArgs(...)`, `<UPPER>_LAUNCH(...)`, and typed `<Prefix>_<kernel>(...)` launchers (with `--prefix`). |
 | `--emit-policy-h file.h` | C99 header | Standalone policy selector enums, `#define` constants, and `Skl2Select_<concept>` functions without compiling SASS. |
+| `--dump-ir file.json` | JSON | Canonical lowered AST / `consts` / `kernels` IR dump for CPU backend execution (`tests/skl2_ast_c99.py`) and compiler inspection. |
 | `--emit-deps file.d` | Makefile dep | `target: file1.skl2 file2.skl2 ...` dependency rule. |
+
+For post-link binary verification across mixed CUDA and `skl2` artifacts, `python3 -I skl2/tools/kernel_spill_audit.py [--cuobjdump PATH] [--print-pending] [--kernel NAME] ARTIFACT...` parses `cuobjdump -res-usage` output and refuses stack frames or local memory in hot-path kernel families (`skinny`, `cell`, `stream GEMM`, `attention`).
 
 ---
 
@@ -1116,7 +1121,7 @@ token         ::= IDENT | KEYWORD | TYPE | INT | HEX | FLOAT | STRING ;
 | **Shared Memory** | `lds32`, `lds64`, `lds128`, `sts32`, `sts64`, `sts128`, `lds8_addr`, `lds32_addr`, `lds128_addr`, `sts32_addr`, `sts128_addr`, `dyn_lds32`, `dyn_lds32_f32`, `dyn_lds32_bf32`, `dyn_lds128`, `dyn_lds128_f32`, `dyn_sts32`, `dyn_sts128` |
 | **Async Copy** | `ldgsts128(arr, idx, p)`, `ldgsts128_addr(sm_off, p)`, `ldgsts128_z(sm_off, p, valid)`, `ldgsts32(sm_off, p)`, `ldgdepbar()`, `depbar_le(n)` |
 | **Atomics & Sync** | `atomg_{add,max,exch}_u32`, `atomg_{add,max}_u64`, `atomg_cas_u64`, `barrier()`, `cluster_sync()`, `cluster_lds32(arr, rank, idx)`, `membar_gpu()`, `membar_all_gpu()`, `membar_sys()`, `membar_all_sys()`, `errbar()`, `cctl_ivall()`, `acqbulk()` / `pdl_wait()`, `preexit()` / `pdl_release()`, `globaltimer_u64()`, `nanosleep(ns)`, `prefetch_l2(p)` |
-| **Warp Ops** | `shfl_xor`, `shfl_down`, `shfl_up`, `shfl_idx`, `shfl_idx_u64`, `shfl_xor_u64`, `ballot`, `warp_sum`, `warp_max`, `oct_sum`, `oct_max`, `quad_sum`, `quad_max` |
+| **Warp Ops** | `warpsync`, `shfl_xor`, `shfl_down`, `shfl_up`, `shfl_idx`, `shfl_idx_u64`, `shfl_xor_u64`, `ballot`, `warp_sum`, `warp_max`, `oct_sum`, `oct_max`, `quad_sum`, `quad_max` |
 | **Tensor Cores** | `ldsm_x4`, `ldsm_x4_t`, `ldsm_x2`, `hmma16816_bf16`, `hmma1688_tf32`, `qmma_mxf8_e4m3`, `qmma_mxf8_e2m1`, `omma_mxf4` |
 | **Math** | `fma`, `maxf`, `minf`, `fmul_rz`, `fabsf`, `rcp`, `rsqrt`, `exp2_ftz`, `lg2_ftz`, `sin_ftz`, `cos_ftz`, `expf_fast`, `silu` |
 | **Conversions / Pack** | `u32_to_f32`, `u32_as_f32`, `f32_as_u32`, `bf16_lo`, `bf16_to_f32`, `bf16_hi`, `f32_to_bf16`, `pack_bf16x2`, `pack_u16x2`, `cvt_f32x2_e4m3x2`, `cvt_e4m3x4_f32x4`, `cvt_e2m1x2_f32x2`, `cvt_e2m1x4_f32x4`, `e4m3_to_f32`, `ue4m3_to_f32`, `ue8m0_to_f32`, `pow2_ceil_e8m0_bits`, `pack_u32x2`, `pack_u32x4`, `pack_f32x4`, `pack_u32x8`, `lo_u32x2`, `hi_u32x2`, `u64_pack`, `u64_lo`, `u64_hi`, `u32_to_u64` |
@@ -1152,7 +1157,9 @@ skl2c [lock] [inputs...]
   --emit-model-manifest PATH  Write resolved model plan JSON
   --emit-c-header PATH        Emit standalone C99 loader/launcher/policy header
   --emit-embedded-h PATH      Emit embedded cubin+manifest C99 header (alias: --emit-header)
+  --emit-bundle PATH          Emit self-contained SKL2BIN hot-swap bundle (.skl2bin)
   --emit-policy-h PATH        Emit policy-only C99 header
+  --dump-ir PATH              Emit canonical lowered IR JSON
   --fallback-include PATH     Emit 1-line #include forwarder when model resolves to @latest
   --prefix NAME               Symbol prefix for --emit-embedded-h (default: Skl2Embedded)
   --emit-deps PATH            Emit Makefile .d dependency file
@@ -1189,7 +1196,8 @@ All compile-time diagnostics include `file:line` source locations where availabl
 | `E_PIPELINE_SHAPE` | Codegen | `pipeline for` does not match the double-buffered eligibility shape. |
 | `E_PIPELINE_BREAK` | Lint / Codegen | `break` inside a `pipeline for` loop. |
 | `E_SYNC_DEPTH` | Codegen | Structured reconvergence (`BSSY`/`BSYNC`) nesting exceeds hardware limit 16. |
-| `E_PARAM_BOUNDS` | Codegen | Constant-bank `param_*` offset exceeds `blob` bounds. |
+| `E_PARAM_BOUNDS` | Codegen | Constant-bank `param_*` offset exceeds `blob` bounds or 64 KiB `c[0]` limit. |
+| `E_SHARED` | Codegen | `shared` array element count `<= 0` or total static shared memory exceeds 131,072 bytes. |
 | `E_MACRO_ARITY` | Lowering | Macro called with wrong number of arguments. |
 | `E_MACRO_RECURSION` | Lowering | Cyclic or recursive macro expansion. |
 | `E_MACRO_HYGIENE` | Linter | Free undeclared identifier referenced inside a macro body. |

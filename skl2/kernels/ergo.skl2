@@ -125,8 +125,8 @@ macro ergo_norm_apply_vec4(MODE, srow, wptr, res_gate_w, rrow, drow, c, inv) {
 @pdl @concept(norm) kernel[256, 32] ergo_f32_to_bf16_strided(global u32* src_f32, global u32* dst_bf16, u32 rows, u32 hidden, u64 dst_stride) {
     acqbulk(); reg u32 row = ctaid_y(); reg u32 vec4 = hidden >> 2;
     if (row < rows) {
-        reg u64 srow = ptr_add(src_f32, row * hidden, 4);
-        reg u64 drow = ptr_add(dst_bf16, row * dst_stride[0], 2);
+        reg u64 srow = ptr_add(src_f32, mul_wide_u32(row, hidden) << 2, 1);
+        reg u64 drow = ptr_add(dst_bf16, (u64_pack(0, row * dst_stride[1]) + mul_wide_u32(row, dst_stride[0])) << 1, 1);
         for (reg u32 c = ctaid_x() * 256 + tid_x(); c < vec4; c += grid_x() * 256) {
             reg u32x4 v = ldg128_stream(ptr_add(srow, c, 16));
             stg64(ptr_add(drow, c, 8), pack_u32x2(pack_bf16x2(u32_as_f32(v[0]), u32_as_f32(v[1])), pack_bf16x2(u32_as_f32(v[2]), u32_as_f32(v[3]))));

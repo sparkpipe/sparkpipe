@@ -471,16 +471,17 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
     sts_idxs = [i for i, (lo, _) in enumerate(cl_insns) if (lo & 0xFFF) == 0x988]
     assert ulea_idxs and sts_idxs and stall_between(cl_insns, ulea_idxs[0], sts_idxs[0]) >= 6
 
-    # SP-COMP-02: CS2R 64-bit globaltimer modifier bit (0x00015200) and even register pair
+    # SP-COMP-02: CS2R 64-bit globaltimer HI/LO/HI wraparound-safe read into even register pair
     gt_insns = compile_one_insns("""kernel[32, 32] gt_check(global u64* out) {
     reg u64 t = globaltimer_u64();
     if (tid_x() == 0) { stg64(out, t); }
 }
 """, "gt_check")
     cs2r = [(lo, hi) for lo, hi in gt_insns if (lo & 0xFFFF) == 0x7805]
-    assert len(cs2r) == 1
-    assert (cs2r[0][1] & 0xFFFFFF) == 0x015200
-    assert (((cs2r[0][0] >> 16) & 0xFF) & 1) == 0
+    assert len(cs2r) == 3
+    assert [hi & 0xFFFFFF for _, hi in cs2r] == [0x015300, 0x015200, 0x015300]
+    rd_hi, rd_lo = ((cs2r[0][0] >> 16) & 0xFF), ((cs2r[1][0] >> 16) & 0xFF)
+    assert (rd_lo & 1) == 0 and rd_hi == rd_lo + 1
 
     # SP-COMP-03: ptr_add 64-bit constant (negative and >= 4 GiB) and runtime u64 index with stride != 1
     ptr_insns = compile_one_insns("""kernel[32, 48] ptr_add_64(u64 base, u64 idx64, u32 str32, global u64* out) {
@@ -496,21 +497,23 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
     iadd64_cnt = sum(1 for lo, _ in ptr_insns if (lo & 0xFFFF) == 0x7235)
     assert iadd64_cnt >= 5, f"expected >=5 IADD64 in 64-bit ptr_add cases, got {iadd64_cnt}"
 
-    # SP-COMP-04: atomg_cas_u64 signed 24-bit encoding & out-of-range fallback
+    # SP-COMP-04: atomg_cas_u64 signed 16-bit encoding (preserves bits [63:56]) & out-of-range fallback
     cas_insns = compile_one_insns("""kernel[32, 32] cas_wide_off(global u64* p, global u64* out) {
     if (tid_x() == 0) {
         reg u64 a = atomg_cas_u64(ptr_add(p, -1, 8), 1, 2);
         reg u64 b = atomg_cas_u64(ptr_add(p, 1200000, 8), 1, 2);
         reg u64 c = atomg_cas_u64(ptr_add(p, 10001, 8), 1, 2);
-        stg64(out, a + b + c);
+        reg u64 d = atomg_cas_u64(ptr_add(p, 1000, 8), 1, 2);
+        stg64(out, a + b + c + d);
     }
 }
 """, "cas_wide_off")
     cas_ops = [lo for lo, _ in cas_insns if (lo & 0xFFF) == 0x3A9]
-    assert len(cas_ops) == 3
-    assert ((cas_ops[0] >> 40) & 0xFFFFFF) == 0xFFFFF8
+    assert len(cas_ops) == 4
+    assert ((cas_ops[0] >> 40) & 0xFFFFFF) == 0x00FFF8
     assert ((cas_ops[1] >> 40) & 0xFFFFFF) == 0
-    assert ((cas_ops[2] >> 40) & 0xFFFFFF) == 80008
+    assert ((cas_ops[2] >> 40) & 0xFFFFFF) == 0
+    assert ((cas_ops[3] >> 40) & 0xFFFFFF) == 8000
 
     # SP-COMP-05: IMAD.WIDE latency (fixed_lat=8, pipe="int64")
     mw_insns = compile_one_insns("""kernel[32, 32] imad_wide_lat(u32 a, u32 b, global u32* out) {

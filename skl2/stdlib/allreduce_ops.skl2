@@ -161,24 +161,25 @@ macro mesh_warp_timeout_check(cancel_p, expected_v, started_ns, timeout_ns, tag_
     flt_out = shfl_idx_u64(flt_out, 0);
     if (flt_out == tag_v) { reg u32 first_ = ctz(ballot(missing_v != 0)); diag_out = shfl_idx_u64(seen_v, first_); }
 }
-macro mesh_warp_poll_batch(tail_p, tag_v, missing_v, mbox_p, mb_ok, mb_fail, cancel_p, expected_v, started_ns, timeout_ns, ctrl_p, landed_v, newly_out, fault_out) {
-    newly_out = 0; fault_out = 0; reg u32 wp_sp_ = 0; reg u64 wp_seen_ = 0; reg u64 wp_diag_ = 0; reg u64 wp_flt_ = 0;
+macro mesh_warp_poll_loop(WAIT_ALL, tail_p, tag_v, missing_v, mbox_p, p_lane, mb_ok, do_sig, cancel_p, expected_v, started_ns, timeout_ns, landed_v, newly_out, flt_out, diag_out) {
+    newly_out = 0; flt_out = 0; diag_out = 0; reg u32 wp_sp_ = 0; reg u64 wp_seen_ = 0; reg u64 wp_tag_ = tag_v; reg u64 wp_cnp_ = cancel_p; reg u64 wp_exp_ = expected_v; reg u64 wp_st_ = started_ns;
     while (1) {
         reg u32 just_ = 0;
         if (missing_v != 0) {
             wp_seen_ = ldg64_acq_sys(tail_p);
-            if (wp_seen_ == tag_v) {
-                missing_v = 0; just_ = 1; if (mbox_p != 0) { stg64_rel_gpu(ptr_add(mbox_p, tid_x(), 8), mb_ok); }
+            if (wp_seen_ == wp_tag_) {
+                missing_v = 0; just_ = 1; if (do_sig != 0 && mbox_p != 0) { stg64_rel_gpu(ptr_add(mbox_p, p_lane, 8), mb_ok); }
                 landed_v = globaltimer_u64();
             }
         }
-        newly_out = ballot(just_ != 0); if (newly_out != 0) { break; }
+        if constexpr (WAIT_ALL != 0) { if (ballot(missing_v != 0) == 0) { break; } } else { newly_out = ballot(just_ != 0); if (newly_out != 0) { break; } }
         wp_sp_ += 1;
-        if ((wp_sp_ & 31) == 0) {
-            mesh_warp_timeout_check(cancel_p, expected_v, started_ns, timeout_ns, tag_v, missing_v, wp_seen_, wp_flt_, wp_diag_);
-            if (wp_flt_ != 0) { break; }
-        }
+        if ((wp_sp_ & 31) == 0) { mesh_warp_timeout_check(wp_cnp_, wp_exp_, wp_st_, timeout_ns, wp_tag_, missing_v, wp_seen_, flt_out, diag_out); if (flt_out != 0) { break; } }
     }
+}
+macro mesh_warp_poll_batch(tail_p, tag_v, missing_v, mbox_p, mb_ok, mb_fail, cancel_p, expected_v, started_ns, timeout_ns, ctrl_p, landed_v, newly_out, fault_out) {
+    fault_out = 0; reg u64 wp_flt_ = 0; reg u64 wp_diag_ = 0;
+    mesh_warp_poll_loop(0, tail_p, tag_v, missing_v, mbox_p, tid_x(), mb_ok, 1, cancel_p, expected_v, started_ns, timeout_ns, landed_v, newly_out, wp_flt_, wp_diag_);
     if (wp_flt_ != 0) {
         fault_out = 1;
         if (tid_x() == 0) {
@@ -198,21 +199,8 @@ macro mesh_poll_all_commit(ctrl_p, mbox_p, mb_ok, mb_fail, sig_mode, pa_flt, pa_
     }
 }
 macro mesh_warp_poll_all(tail_p, tag_v, missing_v, mbox_p, p_lane, mb_ok, mb_fail, sig_mode, cancel_p, expected_v, started_ns, timeout_ns, ctrl_p, landed_v, end_out, ok_out) {
-    reg u32 pa_sp_ = 0; reg u64 pa_seen_ = 0; reg u64 pa_diag_ = 0; reg u64 pa_flt_ = 0; reg u64 pa_st_ = started_ns;
-    while (1) {
-        if (missing_v != 0) {
-            pa_seen_ = ldg64_acq_sys(tail_p);
-            if (pa_seen_ == tag_v) {
-                missing_v = 0; if (sig_mode == 1 && mbox_p != 0) { stg64_rel_gpu(ptr_add(mbox_p, p_lane, 8), mb_ok); }
-                landed_v = globaltimer_u64();
-            }
-        }
-        if (ballot(missing_v != 0) == 0) { break; } pa_sp_ += 1;
-        if ((pa_sp_ & 31) == 0) {
-            mesh_warp_timeout_check(cancel_p, expected_v, pa_st_, timeout_ns, tag_v, missing_v, pa_seen_, pa_flt_, pa_diag_);
-            if (pa_flt_ != 0) { break; }
-        }
-    }
+    reg u32 _nw = 0; reg u64 pa_flt_ = 0; reg u64 pa_diag_ = 0;
+    mesh_warp_poll_loop(1, tail_p, tag_v, missing_v, mbox_p, p_lane, mb_ok, sig_mode == 1 ? 1 : 0, cancel_p, expected_v, started_ns, timeout_ns, landed_v, _nw, pa_flt_, pa_diag_);
     ok_out = pa_flt_ == 0 ? 1 : 0; if (tid_x() == 0) { mesh_poll_all_commit(ctrl_p, mbox_p, mb_ok, mb_fail, sig_mode, pa_flt_, pa_diag_, end_out); }
 }
 macro mesh_mbox_wait_slow(tail_p, ctrl_p, mcnp, mcne, mb_st, tag_v, timeout_ns, go_out, stop_out) {
@@ -456,13 +444,13 @@ macro mesh_hybrid_inline_slow(sq_vec, vec_base, sq_vm, n_vec, n_u32, inl_hdr, sr
     }
 }
 macro mesh_hybrid_write_inline_hdr(shm_p, hp_p, pi_v, ds_v, slot_base, nbytes, ln, sq_vec_o, vec_base_o, sq_vm_o, n_u32_o, n_vec_o, inl_hdr_o) {
-    reg u32 sq_off_ = ldg32_persist(hp_p); reg u32 sq_depth_ = ldg32_persist(ptr_add(hp_p, 8, 1));
+    reg u32 _s_pi = pi_v; reg u32 sq_off_ = ldg32_persist(hp_p); reg u32 sq_depth_ = ldg32_persist(ptr_add(hp_p, 8, 1));
     reg u32 sq_mask_ = ldg32_persist(ptr_add(hp_p, 12, 1)); reg u32 qpn_sh_ = ldg32_persist(ptr_add(hp_p, 16, 1));
     reg u32 rkey_be_ = ldg32_persist(ptr_add(hp_p, 20, 1)); reg u64 rbase_ = ldg64_u64(ptr_add(hp_p, 32, 1));
-    sq_vec_o = ptr_add(shm_p, u32_to_u64(sq_off_), 1); reg u32 sq_idx_ = pi_v & sq_mask_; sq_vm_o = (sq_depth_ << 2) - 1;
+    sq_vec_o = ptr_add(shm_p, u32_to_u64(sq_off_), 1); reg u32 sq_idx_ = _s_pi & sq_mask_; sq_vm_o = (sq_depth_ << 2) - 1;
     vec_base_o = (sq_idx_ << 2) + 2; n_u32_o = u64_lo(nbytes) >> 2;
     n_vec_o = (n_u32_o + 6) >> 2; inl_hdr_o = bswap32((u64_lo(nbytes) + 8) | 0x80000000);
-    if (ln == 0) { stg128(ptr_add(sq_vec_o, mul_wide_u32(sq_idx_, 64), 1), pack_u32x4(bswap32(((pi_v & 65535) << 8) | 8), bswap32(qpn_sh_ | ds_v), 0x08000000, 0)); }
+    if (ln == 0) { stg128(ptr_add(sq_vec_o, mul_wide_u32(sq_idx_, 64), 1), pack_u32x4(bswap32(((_s_pi & 65535) << 8) | 8), bswap32(qpn_sh_ | ds_v), 0x08000000, 0)); }
     if (ln == 1) {
         reg u64 rab_ = bswap64(rbase_ + slot_base);
         stg128(ptr_add(sq_vec_o, mul_wide_u32(sq_idx_, 64) + 16, 1), pack_u32x4(u64_lo(rab_), u64_hi(rab_), rkey_be_, 0));
@@ -540,11 +528,11 @@ macro mesh_hybrid_cache_match(mode_v, gen_v, hctrl_p, hc_p, skip_cpu, rseq_v, sg
     ghit_o = 0; if (sgen_o != 0 && skip_cpu != 0) { ghit_o = 1; }
     if (sgen_o != 0 && rseq_v != 0 && ldg64_gpu(ptr_add(hc_p, 8, 1)) == rseq_v) { ghit_o = 1; } if (mode_v == 1 && ghit_o == 0) { membar_sys(); }
 }
-macro mesh_hybrid_acquire_lane0(ctrl_p, hctrl_p, hc_p, hband, deg, rnk, pmask, xlen, al_inl, al_dma, skip_cpu, ag_xlen, ag_al_inl, ag_al_dma, prev_rs, pk_out, ds_out, inl_out, gen_out, dbr_out, ag_ds_out, ag_inl_out) {
+macro mesh_hybrid_acquire_lane0(ctrl_p, hctrl_p, hc_p, hband, deg, rnk, pmask, xlen, al_inl, al_dma, skip_cpu, ag_xlen, ag_al_inl, ag_al_dma, prev_rs, pk_out, ds_out, inl_out, gen_out, dbr_out, ag_ds_out, ag_inl_out) { reg u32 _s_skip = skip_cpu;
     reg u32x4 mg_ = ldg128_sys(ptr_add(hctrl_p, 256, 1)); reg u64 mode_ = u64_pack(mg_.x, mg_.y); gen_out = mg_.z; reg u64 rseq_ = 0;
-    if (skip_cpu == 0 && ctrl_p != 0) { if (prev_rs != MESH_U64_MAX) { rseq_ = prev_rs; } else { rseq_ = ldg64_sys(ptr_add(ctrl_p, 24, 1)); } }
-    reg u32 sgen_ = 0; reg u32 ghit_ = 0; mesh_hybrid_cache_match(mode_, gen_out, hctrl_p, hc_p, skip_cpu, rseq_, sgen_, ghit_);
-    reg u32 cpu_p_ = 0; mesh_hybrid_check_cpu_pending(ctrl_p, hctrl_p, rseq_, ghit_, skip_cpu, cpu_p_);
+    if (_s_skip == 0 && ctrl_p != 0) { if (prev_rs != MESH_U64_MAX) { rseq_ = prev_rs; } else { rseq_ = ldg64_sys(ptr_add(ctrl_p, 24, 1)); } }
+    reg u32 sgen_ = 0; reg u32 ghit_ = 0; mesh_hybrid_cache_match(mode_, gen_out, hctrl_p, hc_p, _s_skip, rseq_, sgen_, ghit_);
+    reg u32 cpu_p_ = 0; mesh_hybrid_check_cpu_pending(ctrl_p, hctrl_p, rseq_, ghit_, _s_skip, cpu_p_);
     reg u32 ob_ = 0; reg u32 dg_ = 0; reg u32 ork_ = 0; reg u32 am_ = 0; reg u32 mi_ = 0; reg u32 pcnt_ = 0; dbr_out = 0;
     mesh_hybrid_load_hdr(hctrl_p, hc_p, sgen_, ob_, dg_, ork_, am_, mi_, pcnt_, dbr_out); reg u32 hdr_ok_ = 0;
     mesh_hybrid_hdr_valid(mode_, gen_out, cpu_p_, ob_, hband, dg_, deg, ork_, rnk, pcnt_, pmask, am_, hdr_ok_);
@@ -614,7 +602,7 @@ macro mesh_hybrid_acquire_warp0(ctrl_p, hctrl_p, hcache_base, hband, deg, rnk, p
     reg u32 pm_ = _s_pmask; reg u32 xl_ = xlen; reg u32 go_ = (hctrl_p != 0 && pm_ != 0 && xl_ != 0) ? 1 : 0; if (go_ != 0) {
         reg u64 hc_p_ = ptr_add(hcache_base, mul_wide_u32(hband & MESH_BANDS_MASK, MESH_HCACHE_STRIDE), 1);
         if (ln_ == 0) { stg64_sys(ptr_add(hctrl_p, 320, 1), 1); membar_sys(); }
-        ballot(0); reg u32 pk0_ = 0; reg u32 ds_ = 0; reg u32 inl_ = 0; reg u32 gen_ = 0; reg u32 dbr_ = 0; reg u32 ag_ds_ = 0; reg u32 ag_inl_ = 0;
+        warpsync(); reg u32 pk0_ = 0; reg u32 ds_ = 0; reg u32 inl_ = 0; reg u32 gen_ = 0; reg u32 dbr_ = 0; reg u32 ag_ds_ = 0; reg u32 ag_inl_ = 0;
         if (ln_ == 0) {
             mesh_hybrid_acquire_lane0(ctrl_p, hctrl_p, hc_p_, hband, deg, rnk, _s_pmask, xlen, al_inl, al_dma, skip_cpu, ag_xlen, ag_al_inl, ag_al_dma, prev_rs, pk0_, ds_, inl_, gen_, dbr_, ag_ds_, ag_inl_);
         }

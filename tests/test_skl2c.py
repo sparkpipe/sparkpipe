@@ -413,7 +413,7 @@ def test_full_cubin_emission_and_cli():
             assert blob[:4] == b"\x7fELF"
             sections = list(cubin_code(blob))
             misaligned = {name: found[:3] for name, code in sections if (found := misaligned_wide_operands(code))}
-            assert len(sections) >= 1247 and not misaligned, f"{arch}: {len(sections)} code sections, misaligned wide operands in {misaligned}"
+            assert len(sections) >= 1281 and not misaligned, f"{arch}: {len(sections)} code sections, misaligned wide operands in {misaligned}"
             assert struct.unpack_from("<H", blob, 18)[0] == 190
             assert ((struct.unpack_from("<I", blob, 48)[0] >> 8) & 0xFF) == expected_sm
             mtxt = manifest_path.read_text(encoding="utf-8")
@@ -1446,8 +1446,10 @@ kernel[32, 32] gt_order(global u64* o, global u32* dst, u32 v) {
     secs, _ = compile_src(gt_src)
     insns = secs[0][1]
     gts = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x7805]
+    gt_srs = [((insns[i][1] >> 8) & 0xFF) for i in gts]
     stgs = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFF) == 0x986]
-    assert len(gts) == 2 and any(gts[0] < s < gts[1] for s in stgs), (gts, stgs)
+    assert gt_srs == [0x53, 0x52, 0x53, 0x53, 0x52, 0x53], (gts, gt_srs)
+    assert any(gts[2] < s < gts[3] for s in stgs), (gts, stgs)
 
     shadow_src = """
 kernel[32, 32] shadow_ok(global u32* o, u32 a) {
@@ -1508,11 +1510,154 @@ kernel[32, 48] hmma_cf(global f32* o, u32 n) {
         assert out_c.exists() and out_c.stat().st_size > 0, "early fallback return must not skip -o cubin"
 
 
+def test_audit_c_compiler_fixes():
+    cas_src = """
+kernel[32, 32] cas_disp(global u64* o, u64 cmp, u64 val) {
+    reg u64 r0 = atomg_cas_u64(ptr_add(o, -8, 1), cmp, val);
+    reg u64 r1 = atomg_cas_u64(ptr_add(o, 40000, 1), cmp, val);
+    stg64(o, r0 + r1);
+}
+"""
+    secs, _ = compile_src(cas_src)
+    cas_insns = [(lo, hi) for lo, hi in secs[0][1] if (lo & 0xFFF) == 0x3A9]
+    assert len(cas_insns) == 2, cas_insns
+    assert (cas_insns[0][0] >> 56) == 0 and ((cas_insns[0][0] >> 40) & 0xFFFF) == 0xFFF8, hex(cas_insns[0][0])
+    assert (cas_insns[1][0] >> 56) == 0 and ((cas_insns[1][0] >> 40) & 0xFFFF) == 0, hex(cas_insns[1][0])
+
+    gt_cond_src = """
+kernel[32, 32] gt_cond(global u64* o, u32 flag) {
+    if (flag != 0) { stg64(o, globaltimer_u64()); }
+}
+"""
+    secs, _ = compile_src(gt_cond_src)
+    gt_srs = [((hi >> 8) & 0xFF) for lo, hi in secs[0][1] if (lo & 0xFFFF) == 0x7805]
+    assert gt_srs == [0x53, 0x52, 0x53], gt_srs
+
+    qmma_src = """
+kernel[32, 64] qmma_ur_haz(global f32* o) {
+    reg u32x4 a = pack_u32x4(0, 0, 0, 0);
+    reg u32x2 b = pack_u32x2(0, 0);
+    reg f32x4 c = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    reg u32 sa = 0; reg u32 sb = 0;
+    c = qmma_mxf8_e4m3(a, b, c, sa, sb, 1, 0);
+    c = qmma_mxf8_e4m3(a, b, c, sa, sb, 2, 1);
+    stg32(o, f32_as_u32(c[0]));
+}
+"""
+    secs, _ = compile_src(qmma_src)
+    insns = secs[0][1]
+    umovs = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x7882 and ((lo >> 16) & 0xFF) == 6]
+    qmmas = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x747A]
+    assert len(umovs) >= 2 and len(qmmas) == 2, (umovs, qmmas)
+    raw_cyc = sum((insns[j][1] >> 41) & 0xF for j in range(umovs[0], qmmas[0]))
+    war_cyc = sum((insns[j][1] >> 41) & 0xF for j in range(qmmas[0], umovs[1]))
+    assert raw_cyc >= 9, f"UR->PIPE_MMA RAW stall too short: {raw_cyc}"
+    assert war_cyc >= 18, f"PIPE_MMA->UR WAR stall too short: {war_cyc}"
+
+    pipe_shfl_src = """
+kernel[32, 48] pipe_shfl(global u32* o, global u32* s, u32 n) {
+    reg u32 acc = 0;
+    pipeline for (reg u32 i = 0; i < n; i += 1) {
+        reg u32 v = ldg32_stream(ptr_add(s, i, 4));
+        acc = acc + ballot(v != 0);
+    }
+    stg32(o, acc);
+}
+"""
+    secs, _ = compile_src(pipe_shfl_src)
+    insns = secs[0][1]
+    ws_waits = [((hi >> 52) & 0x30) for lo, hi in insns if (lo & 0xFFFF) == 0x7948]
+    assert ws_waits and all(w == 0 for w in ws_waits), f"interior WARPSYNC must not wait on SB4/SB5: {ws_waits}"
+    bsync_waits = [((hi >> 52) & 0x30) for lo, hi in insns if (lo & 0xFFFF) == 0x7941]
+    assert any(w == 0x30 for w in bsync_waits), f"PEND BSYNC must drain SB4/SB5 (0x30): {bsync_waits}"
+
+    div_src = """
+const MIN64 = (-9223372036854775807 - 1);
+const Q = (MIN64 / -1);
+const WIDE = (0xFFFFFFFF80000000u | 0u);
+kernel[32, 32] const_ok(global u64* o) { stg64(o, WIDE); stg64(ptr_add(o, 8, 1), Q); }
+"""
+    assert len(compile_src(div_src)[0]) == 1
+    expect_error("kernel[32, 32] bad_sh0(global u32* o) { shared u32 s[0]; stg32(o, lds32(s, 0)); }", "E_SHARED")
+    expect_error("kernel[32, 32] bad_sh_big(global u32* o) { shared u32 s[40000]; stg32(o, lds32(s, 0)); }", "E_SHARED")
+
+    expect_error(
+        "kernel[32, 32] pdl_if_cas(global u64* o) { if (atomg_cas_u64(o, 0, 1) == 0) {} acqbulk(); preexit(); }",
+        "E_PDL_HAZARD",
+    )
+    expect_error(
+        "kernel[32, 32] pdl_while_cas(global u64* o) { while (atomg_cas_u64(o, 0, 1) != 0) {} acqbulk(); preexit(); }",
+        "E_PDL_HAZARD",
+    )
+    zpred_src = """
+kernel[32, 48] zpred_war(global u32* g, u32 n) {
+    shared u32 s[64];
+    reg u32 b = smem_base(s);
+    ldgsts128_z(b, ptr_add(g, 0, 16), 0 < n);
+    ldgsts128_z(b + 16, ptr_add(g, 1, 16), 1 < n);
+    ldgsts128_z(b + 32, ptr_add(g, 2, 16), 2 < n);
+    ldgsts128_z(b + 48, ptr_add(g, 3, 16), 3 < n);
+    ldgsts128_z(b + 64, ptr_add(g, 4, 16), 4 < n);
+    ldgdepbar();
+    depbar_le(0);
+    stg32(g, lds32(s, 0));
+}
+"""
+    secs, _ = compile_src(zpred_src)
+    insns = secs[0][1]
+    ldgsts_p1 = [i for i, (lo, hi) in enumerate(insns) if (lo & 0xFFF) == 0xFAE and ((hi >> 23) & 7) == 1]
+    isetp_p1 = [i for i, (lo, hi) in enumerate(insns) if (lo & 0xFFFF) in (0x720C, 0x780C) and ((hi >> 17) & 7) == 1]
+    assert len(ldgsts_p1) >= 2 and len(isetp_p1) >= 2, (ldgsts_p1, isetp_p1)
+    next_write = next(i for i in isetp_p1 if i > ldgsts_p1[0])
+    pwar_cyc = sum((insns[j][1] >> 41) & 0xF for j in range(ldgsts_p1[0], next_write))
+    assert pwar_cyc >= 6, f"ldgsts128_z P1 WAR stall too short: {pwar_cyc}"
+
+    ws_src = """
+kernel[32, 32] ws_smem(global u32* o, u32 v) {
+    shared u32 s[32];
+    sts32(s, lane_id(), v);
+    warpsync();
+    stg32(ptr_add(o, lane_id(), 4), lds32(s, lane_id() ^ 1));
+}
+"""
+    secs, _ = compile_src(ws_src)
+    assert any((lo & 0xFFFF) == 0x7948 for lo, _ in secs[0][1])
+    expect_error(
+        "macro in2(x, o) { o = x + x; } macro out2(y, o) { in2(y, o); } "
+        "kernel[32, 32] k(global u32* p) { reg u32 o = 0; out2(ldg32_stream(p), o); stg32(p, o); }",
+        "E_MACRO_MULTI_EVAL",
+    )
+    expect_error(
+        "macro lp(x, n, o) { for (reg u32 i = 0; i < n; i += 1) { o = o + x; } } "
+        "kernel[32, 32] k(global u32* p, u32 n) { reg u32 o = 0; lp(ldg32_stream(p), n, o); stg32(p, o); }",
+        "E_MACRO_MULTI_EVAL",
+    )
+    expect_error(
+        "kernel[32, 32] bad_pipe(global u32* p, u32 n) { reg u32 idx = 0; reg u32 a = 0; "
+        "pipeline for (reg u32 i = 0; i < n; i += 1) { reg u32 v = ldg32_stream(ptr_add(p, idx, 4)); idx = v; a = a + v; } "
+        "stg32(p, a); }",
+        "E_PIPELINE_SHAPE",
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        td = pathlib.Path(tmp)
+        src_f = td / "tiny.skl2"
+        emb_h = td / "tiny.h"
+        bnd_f = td / "tiny.skl2bin"
+        src_f.write_text("kernel[32, 32] tk(global u32* o) { stg32(o, 1); }\n", encoding="utf-8")
+        res = run_skl2c(["--arch", "sm121a", "--prefix", "TinySkl2", "--emit-header", str(emb_h), "--emit-bundle", str(bnd_f), str(src_f)])
+        assert res.returncode == 0, res.stderr
+        htxt = emb_h.read_text(encoding="utf-8")
+        assert 'SparkNvrmBundleResolveEmbedded("TinySkl2", "sm_121a"' in htxt
+        assert "#define TINYSKL2_LAUNCH(" in htxt
+        assert bnd_f.read_bytes()[16:32].split(b"\x00", 1)[0] == b"sm_121a"
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
     test_skl2c_1_2_audit_hardening()
     test_audit_f1_skl2_hardening()
+    test_audit_c_compiler_fixes()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()
@@ -1524,7 +1669,7 @@ def main():
     test_full_cubin_emission_and_cli()
     test_pdl_preexit_and_mio_war_invariants()
     test_repo_wide_dry_policy_and_model_cubin()
-    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, .skl2bin bundles, and 1247 sm_121a/sm_120a kernels")
+    print("PASS skl2c anti-slop gates, hill-climbed stdlib policy/versioning/lockfile, live C99 policy gen, repo-wide DRY ratchet, model-driven cubin emission, .skl2bin bundles, and 1281 sm_121a/sm_120a kernels")
     return 0
 
 

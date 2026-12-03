@@ -205,7 +205,7 @@ macro rq_ex_counts_expert(RANKS, my_e, my_own, cnt, top_k, s_re, s_twice, s_tgt,
 }
 @pdl @concept(route_topk) template kernel[1024, 64] d41_exchange_counts_tpl<RANKS>(global u32* route_expert, u32 rows, u32 first, u32 top_k, global u8* owner, u32 backups, global u8* counts) {
     shared u32 s_mask[256]; shared u32 s_twice[256]; shared u32 s_tgt[256]; shared u32 s_re[2048]; shared u32 s_pair[RANKS * RANKS]; acqbulk();
-    reg u32 tid = tid_x(); reg u32 pair_acc = 0; reg u32 rt_acc = 0; reg u32 ds_acc = 0; reg u32 is_ex = 0; if (backups != 0 && tid >= 256 && tid < 256 + RQ_EXPERTS) { is_ex = 1; }
+    reg u32 tid = tid_x(); reg u32 pair_acc = 0; reg u32 rt_acc = 0; reg u32 ds_acc = 0; reg u32 is_ex = 0; reg u32 my_own = 0; if (backups != 0 && tid >= 256 && tid < 256 + RQ_EXPERTS) { is_ex = 1; my_own = ldg8_persist(ptr_add(owner, tid - 256, 1)); }
     reg u32 sole_acc[RANKS]; unroll (r = 0..RANKS) { sole_acc[r] = 0; }
     for (reg u32 base = 0; base < rows; base += 256) {
         reg u32 cnt = (rows - base < 256) ? (rows - base) : 256;
@@ -216,7 +216,7 @@ macro rq_ex_counts_expert(RANKS, my_e, my_own, cnt, top_k, s_re, s_twice, s_tgt,
         }
         barrier();
         if (tid < RANKS * RANKS) { reg u32 my_t = 0; reg u32 my_r = 0; u32_divmod(tid, RANKS, my_t, my_r); for (reg u32 t = 0; t < cnt; t += 1) { if (lds32(s_tgt, t) == my_t && ((lds32(s_mask, t) >> my_r) & 1) != 0) { pair_acc = pair_acc + 1; } } }
-        if (is_ex != 0) { reg u32 my_e = tid - 256; rq_ex_counts_expert(RANKS, my_e, ldg8_persist(ptr_add(owner, my_e, 1)), cnt, top_k, s_re, s_twice, s_tgt, rt_acc, ds_acc, sole_acc); } barrier();
+        if (is_ex != 0) { rq_ex_counts_expert(RANKS, tid - 256, my_own, cnt, top_k, s_re, s_twice, s_tgt, rt_acc, ds_acc, sole_acc); } barrier();
     }
     if (tid < RANKS * RANKS) { sts32(s_pair, tid, pair_acc); stg32(ptr_add(counts, tid, 4), pair_acc); } barrier();
     if (tid < RANKS) { reg u32 dp = 0; unroll (t = 0..RANKS) { dp = dp + lds32(s_pair, t * RANKS + tid); } stg32(ptr_add(counts, RANKS * RANKS + tid, 4), dp); }

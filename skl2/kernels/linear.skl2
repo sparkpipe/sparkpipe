@@ -414,8 +414,8 @@ macro ling_lr_row_dot(RG, ab, s_a, dst, base_row, r, out_dim, col0, has1, sub, v
 }
 instantiate ling_kda_low_rank_pair_tpl<1, 48> as ling_kda_low_rank_pair_r1; instantiate ling_kda_low_rank_pair_tpl<4, 64> as ling_kda_low_rank_pair_r4;
 macro ling_staged_fp8_dot_rg(RG, s_in, c, cnt, fsc, vw, acc_arr) {
-    reg f32x4 d0_ = cvt_e4m3x4_f32x4(vw[0]); reg f32x4 d1_ = cvt_e4m3x4_f32x4(vw[1]); reg f32x4 d2_ = cvt_e4m3x4_f32x4(vw[2]); reg f32x4 d3_ = cvt_e4m3x4_f32x4(vw[3]);
-    unroll (r_ = 0..RG) { if (r_ < cnt) { reg u32 off_ = (r_ << 9) + (c << 3); reg u32x4 alo_ = lds128(s_in, off_); reg u32x4 ahi_ = lds128(s_in, off_ + 4); fp8_e4m3_dot16_dec_acc(acc_arr[r_], fsc, d0_, d1_, d2_, d3_, alo_, ahi_); } }
+    reg f32 _s_fsc = fsc; reg f32x4 d0_ = cvt_e4m3x4_f32x4(vw[0]); reg f32x4 d1_ = cvt_e4m3x4_f32x4(vw[1]); reg f32x4 d2_ = cvt_e4m3x4_f32x4(vw[2]); reg f32x4 d3_ = cvt_e4m3x4_f32x4(vw[3]);
+    unroll (r_ = 0..RG) { if (r_ < cnt) { reg u32 off_ = (r_ << 9) + (c << 3); reg u32x4 alo_ = lds128(s_in, off_); reg u32x4 ahi_ = lds128(s_in, off_ + 4); fp8_e4m3_dot16_dec_acc(acc_arr[r_], _s_fsc, d0_, d1_, d2_, d3_, alo_, ahi_); } }
 }
 macro ling_staged_norm_gate(primary, gate, norm_w, s_in, s_wsum, base_row, cnt, k_dim, mode, eps, tid) {
     reg u32 heads_ = k_dim >> 7; reg u32 passes_ = (heads_ + 1) >> 1; reg u32 half_id_ = tid >> 7; reg u32 within_ = tid & 127; reg f32 nw_ = bf16_lo(ldg16_persist(ptr_add(norm_w, within_, 2)));

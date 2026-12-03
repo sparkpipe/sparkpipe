@@ -1,5 +1,4 @@
 #include "skl2_common.h"
-#include "sparkpipe/spark_sha256.h"
 
 enum {
     SKL2_INIT_BUF_CAP = 256u,
@@ -13,42 +12,87 @@ static void *xcheck(void *p) {
     return p;
 }
 
-static void sha_to_spark(const Skl2Sha256 *s, SparkSha256Context *d) {
-    memcpy(d->state, s->state, sizeof(d->state));
-    d->total_bytes = s->total;
-    memcpy(d->block, s->block, sizeof(d->block));
-    d->block_bytes = s->blen;
+void *skl2_xmalloc(size_t sz) { return xcheck(malloc(sz > 0u ? sz : 1u)); }
+void *skl2_xcalloc(size_t cnt, size_t sz) { return xcheck(calloc(cnt > 0u ? cnt : 1u, sz > 0u ? sz : 1u)); }
+void *skl2_xrealloc(void *p, size_t sz) { return xcheck(realloc(p, sz > 0u ? sz : 1u)); }
+
+char *skl2_read_file(const char *path, size_t *out_len) {
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+    long sz = ftell(f);
+    if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
+    size_t n = (size_t)sz;
+    char *buf = (char *)malloc(n + 1u);
+    if (buf == NULL) { fclose(f); return NULL; }
+    if (n > 0u && fread(buf, 1u, n, f) != n) { free(buf); fclose(f); return NULL; }
+    buf[n] = '\0';
+    fclose(f);
+    if (out_len != NULL) *out_len = n;
+    return buf;
 }
 
-static void sha_from_spark(Skl2Sha256 *d, const SparkSha256Context *s) {
-    memcpy(d->state, s->state, sizeof(d->state));
-    d->total = s->total_bytes;
-    memcpy(d->block, s->block, sizeof(d->block));
-    d->blen = s->block_bytes;
+void skl2_stmt_list_push(Skl2StmtList *list, Skl2Stmt *st) {
+    if (list->len >= list->cap) {
+        size_t ncap = list->cap > 0u ? list->cap + list->cap : 8u;
+        list->items = (Skl2Stmt **)skl2_xrealloc(list->items, ncap * sizeof(Skl2Stmt *));
+        list->cap = ncap;
+    }
+    list->items[list->len++] = st;
 }
 
-void skl2_sha256_init(Skl2Sha256 *ctx) {
-    SparkSha256Context s;
-    SparkSha256Initialize(&s);
-    sha_from_spark(ctx, &s);
+int skl2_str_in_list(const char *s, const char *const *list, size_t n) {
+    for (size_t i = 0u; i < n; ++i) if (strcmp(s, list[i]) == 0) return 1;
+    return 0;
 }
 
-void skl2_sha256_update(Skl2Sha256 *ctx, const void *data, size_t len) {
-    SparkSha256Context s;
-    sha_to_spark(ctx, &s);
-    SparkSha256Update(&s, data, len);
-    sha_from_spark(ctx, &s);
+int skl2_str_cmp_ptr(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
+
+int skl2_is_c_ident(const char *s) {
+    if (s == NULL || s[0] == '\0' || (!isalpha((unsigned char)s[0]) && s[0] != '_')) return 0;
+    for (size_t i = 1u; s[i] != '\0'; ++i) if (!isalnum((unsigned char)s[i]) && s[i] != '_') return 0;
+    return 1;
 }
 
-void skl2_sha256_final(Skl2Sha256 *ctx, uint8_t out[SKL2_SHA256_BYTES]) {
-    SparkSha256Context s;
-    sha_to_spark(ctx, &s);
-    SparkSha256Finalize(&s, out);
-    sha_from_spark(ctx, &s);
+void skl2_split_ver_spec(Skl2Arena *a, const char *spec, const char **out_name, const char **out_ver) {
+    const char *at = strchr(spec, '@');
+    *out_name = at != NULL ? skl2_arena_strndup(a, spec, (size_t)(at - spec)) : spec;
+    *out_ver = at != NULL ? at + 1 : "latest";
 }
 
-void skl2_sha256_hex(const void *data, size_t len, char out[SKL2_SHA256_HEX_LEN]) {
-    (void)SparkSha256Bytes(data, len, out);
+void skl2_walk_expr(const Skl2Expr *e, void (*fn)(const Skl2Expr *, void *), void *ctx) {
+    if (e == NULL) return;
+    fn(e, ctx);
+    switch (e->kind) {
+    case EXPR_CALL: for (size_t i = 0u; i < e->arg_count; ++i) skl2_walk_expr(e->args[i], fn, ctx); break;
+    case EXPR_TERNARY: skl2_walk_expr(e->a, fn, ctx); skl2_walk_expr(e->b, fn, ctx); skl2_walk_expr(e->c, fn, ctx); break;
+    case EXPR_BIN: case EXPR_INDEX: skl2_walk_expr(e->a, fn, ctx); skl2_walk_expr(e->b, fn, ctx); break;
+    case EXPR_UN: case EXPR_FIELD: skl2_walk_expr(e->a, fn, ctx); break;
+    default: break;
+    }
+}
+
+void skl2_walk_stmt_exprs(const Skl2Stmt *st, int skip_plain_lhs, void (*fn)(const Skl2Expr *, void *), void *ctx) {
+    if (st->kind == STMT_ASSIGN) {
+        if (!skip_plain_lhs || strcmp(st->op, "=") != 0 || st->e1->kind != EXPR_IDENT) skl2_walk_expr(st->e1, fn, ctx);
+        skl2_walk_expr(st->e2, fn, ctx);
+        return;
+    }
+    if (st->e1) skl2_walk_expr(st->e1, fn, ctx);
+    if (st->e2) skl2_walk_expr(st->e2, fn, ctx);
+    if (st->e3) skl2_walk_expr(st->e3, fn, ctx);
+    if (st->step) skl2_walk_stmt_exprs(st->step, skip_plain_lhs, fn, ctx);
+}
+
+int skl2_walk_stmts(const Skl2StmtList *stmts, int (*fn)(const Skl2Stmt *, void *), void *ctx) {
+    for (size_t i = 0u; i < stmts->len; ++i) {
+        const Skl2Stmt *st = stmts->items[i];
+        if (fn(st, ctx)) return 1;
+        if (st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) {
+            if (skl2_walk_stmts(&st->body, fn, ctx) || skl2_walk_stmts(&st->else_body, fn, ctx)) return 1;
+        } else if (skl2_stmt_has_body(st->kind) && skl2_walk_stmts(&st->body, fn, ctx)) return 1;
+    }
+    return 0;
 }
 
 void skl2_arena_init(Skl2Arena *a) { a->head = NULL; }
@@ -310,11 +354,6 @@ void skl2_cid_upper(const char *s, char *out, size_t cap) {
     for (size_t i = 0u; out[i] != '\0'; ++i) out[i] = (char)toupper((unsigned char)out[i]);
 }
 
-static int str_in_list(const char *s, const char *const *list, size_t n) {
-    for (size_t i = 0u; i < n; ++i) if (strcmp(s, list[i]) == 0) return 1;
-    return 0;
-}
-
 Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *file, size_t *out_count) {
     static const char *const kKw[] = {
         "import", "use", "const", "codec", "epilogue", "concept", "primitive",
@@ -378,10 +417,16 @@ Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *
         }
         if (isdigit((unsigned char)c)) {
             size_t start = pos;
-            if (c == '0' && pos + 2u < len && (src[pos + 1u] == 'x' || src[pos + 1u] == 'X') && isxdigit((unsigned char)src[pos + 2u])) {
+            if (c == '0' && pos + 1u < len && (src[pos + 1u] == 'x' || src[pos + 1u] == 'X')) {
+                if (pos + 2u >= len || !isxdigit((unsigned char)src[pos + 2u])) {
+                    free(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "malformed hex literal");
+                }
                 pos += 2u;
                 while (pos < len && isxdigit((unsigned char)src[pos])) pos++;
-                if (pos < len && src[pos] == 'u') pos++;
+                if (pos < len && (src[pos] == 'u' || src[pos] == 'U')) pos++;
+                if (pos < len && (isalnum((unsigned char)src[pos]) || src[pos] == '_' || src[pos] == '.')) {
+                    free(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "invalid suffix on hex literal");
+                }
                 toks[count++] = (Skl2Tok){ TOK_HEX, skl2_arena_strndup(a, src + start, pos - start), tok_line };
                 continue;
             }
@@ -392,15 +437,19 @@ Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *
                 while (pos < len && isdigit((unsigned char)src[pos])) pos++;
             }
             if (pos < len && (src[pos] == 'e' || src[pos] == 'E')) {
-                size_t save = pos++;
+                pos++;
                 if (pos < len && (src[pos] == '+' || src[pos] == '-')) pos++;
-                if (pos < len && isdigit((unsigned char)src[pos])) {
-                    is_float = 1;
-                    while (pos < len && isdigit((unsigned char)src[pos])) pos++;
-                } else pos = save;
+                if (pos >= len || !isdigit((unsigned char)src[pos])) {
+                    free(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "malformed float exponent");
+                }
+                is_float = 1;
+                while (pos < len && isdigit((unsigned char)src[pos])) pos++;
             }
-            if (is_float) { if (pos < len && src[pos] == 'f') pos++; }
-            else if (pos < len && src[pos] == 'u') pos++;
+            if (is_float) { if (pos < len && (src[pos] == 'f' || src[pos] == 'F')) pos++; }
+            else if (pos < len && (src[pos] == 'u' || src[pos] == 'U')) pos++;
+            if (pos < len && (isalnum((unsigned char)src[pos]) || src[pos] == '_' || (src[pos] == '.' && (pos + 1u >= len || src[pos + 1u] != '.')))) {
+                free(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "invalid suffix on numeric literal");
+            }
             toks[count++] = (Skl2Tok){ is_float ? TOK_FLOAT : TOK_INT, skl2_arena_strndup(a, src + start, pos - start), tok_line };
             continue;
         }
@@ -408,8 +457,8 @@ Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *
             size_t start = pos++;
             while (pos < len && (isalnum((unsigned char)src[pos]) || src[pos] == '_')) pos++;
             char *word = skl2_arena_strndup(a, src + start, pos - start);
-            Skl2TokKind k = str_in_list(word, kKw, sizeof(kKw) / sizeof(kKw[0])) ? TOK_KW
-                          : (str_in_list(word, kTypes, sizeof(kTypes) / sizeof(kTypes[0])) ? TOK_TYPE : TOK_IDENT);
+            Skl2TokKind k = skl2_str_in_list(word, kKw, sizeof(kKw) / sizeof(kKw[0])) ? TOK_KW
+                          : (skl2_str_in_list(word, kTypes, sizeof(kTypes) / sizeof(kTypes[0])) ? TOK_TYPE : TOK_IDENT);
             toks[count++] = (Skl2Tok){ k, word, tok_line };
             continue;
         }

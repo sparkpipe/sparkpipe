@@ -1,4 +1,5 @@
 #include "sklc_isa_sm121.h"
+#include "sparkpipe/spark_skl2_bundle.h"
 
 enum {
     ELF_CLASS_64 = 2u, ELF_DATA_LE = 1u, ELF_OSABI_CUDA = 0x41u, ELF_ABIVERSION_BLACKWELL = 8u,
@@ -8,10 +9,10 @@ enum {
     ELF_SHF_WRITE = 0x1u, ELF_SHF_ALLOC = 0x2u, ELF_SHF_EXECINSTR = 0x4u, ELF_SHF_INFO_LINK = 0x40u,
     ELF_SHF_NV_CUINFO = 0x01000040u, ELF_SHF_NV_TKINFO = 0x02000000u,
     ELF_PT_LOAD = 1u, ELF_PT_PHDR = 6u, ELF_PF_X = 1u, ELF_PF_W = 2u, ELF_PF_R = 4u,
-    ELF_EHDR_SIZE = 64u, ELF_SHDR_SIZE = 64u, ELF_PHDR_SIZE = 56u, ELF_SYM_SIZE = 24u,
-    BUNDLE_MAGIC_LEN = 8u, BUNDLE_VERSION = 1u, BUNDLE_ARCH_LEN = 16u,
-    BUNDLE_NAME_LEN = 64u, BUNDLE_VER_LEN = 16u, BUNDLE_HDR_BYTES = 168u
+    ELF_EHDR_SIZE = 64u, ELF_SHDR_SIZE = 64u, ELF_PHDR_SIZE = 56u, ELF_SYM_SIZE = 24u
 };
+
+_Static_assert(sizeof(SparkSkl2BundleHeader) == 168u, "SparkSkl2BundleHeader layout");
 
 typedef struct ElfStrTab { Skl2Buf buf; Skl2Map map; } ElfStrTab;
 
@@ -29,16 +30,6 @@ typedef struct PrepKernel {
     uint32_t const0_size, info_k_idx, text_idx, smem_idx, const0_idx, const0_sym, func_sym;
 } PrepKernel;
 
-static void *elf_xmalloc(size_t n) {
-    void *p = malloc(n);
-    if (p == NULL) { fprintf(stderr, "skl2c: out of memory\n"); exit(1); }
-    return p;
-}
-static void *elf_xcalloc(size_t cnt, size_t sz) {
-    void *p = calloc(cnt, sz);
-    if (p == NULL) { fprintf(stderr, "skl2c: out of memory\n"); exit(1); }
-    return p;
-}
 static void fmt_sec_name(Skl2Err *err, char *buf, size_t cap, const char *pfx, const char *name) {
     int n = snprintf(buf, cap, "%s%s", pfx, name);
     if (n < 0 || (size_t)n >= cap) skl2_fail(err, "E_ELF", "<elf>", 1, "section name too long: %s%s", pfx, name);
@@ -57,7 +48,7 @@ static uint32_t strtab_add(ElfStrTab *t, const char *s) {
     size_t n = strlen(s);
     skl2_buf_push(&t->buf, s, n);
     skl2_buf_push_u8(&t->buf, 0u);
-    char *copy = (char *)elf_xmalloc(n + 1u);
+    char *copy = (char *)skl2_xmalloc(n + 1u);
     memcpy(copy, s, n + 1u);
     skl2_map_set(&t->map, copy, (void *)(uintptr_t)(off + 1u));
     return off;
@@ -109,21 +100,24 @@ static void push_shdr(Skl2Buf *b, uint32_t name, uint32_t type, uint64_t flags, 
     skl2_buf_push_u32(b, link); skl2_buf_push_u32(b, info); skl2_buf_push_u64(b, align); skl2_buf_push_u64(b, esz);
 }
 
-static void push_phdr(Skl2Buf *b, uint32_t ptype, uint32_t pflags, uint64_t poff, uint64_t filesz, uint64_t memsz) {
+static void push_phdr(Skl2Buf *b, uint32_t ptype, uint32_t pflags, uint64_t poff, uint64_t filesz, uint64_t memsz, uint64_t palign) {
     skl2_buf_push_u32(b, ptype); skl2_buf_push_u32(b, pflags); skl2_buf_push_u64(b, poff);
     skl2_buf_push_u64(b, 0u); skl2_buf_push_u64(b, 0u); skl2_buf_push_u64(b, filesz);
-    skl2_buf_push_u64(b, memsz); skl2_buf_push_u64(b, 8u);
+    skl2_buf_push_u64(b, memsz); skl2_buf_push_u64(b, palign);
 }
 
-static int arch_info(const char *arch, uint32_t *out_flags, const char **out_canon, uint32_t *out_sm) {
+int sklc_arch_info(const char *arch, uint32_t *out_flags, const char **out_canon, uint32_t *out_sm) {
     static const struct { const char *a, *b, *c, *d, *canon; uint32_t flags, sm; } kArch[] = {
         { "sm121", "sm121a", "sm_121", "sm_121a", "sm_121a", 0x06007902u, 121u },
         { "sm120", "sm120a", "sm_120", "sm_120a", "sm_120a", 0x06007802u, 120u }
     };
+    if (arch == NULL) return 0;
     for (size_t i = 0u; i < 2u; ++i) {
         if (strcmp(arch, kArch[i].a) == 0 || strcmp(arch, kArch[i].b) == 0 ||
             strcmp(arch, kArch[i].c) == 0 || strcmp(arch, kArch[i].d) == 0) {
-            *out_flags = kArch[i].flags; *out_canon = kArch[i].canon; *out_sm = kArch[i].sm;
+            if (out_flags != NULL) *out_flags = kArch[i].flags;
+            if (out_canon != NULL) *out_canon = kArch[i].canon;
+            if (out_sm != NULL) *out_sm = kArch[i].sm;
             return 1;
         }
     }
@@ -168,9 +162,8 @@ static uint32_t add_sec(ElfSec **secs, size_t *len, size_t *cap, ElfStrTab *shst
                         uint32_t link, uint32_t info, uint64_t align, uint64_t entsize, uint64_t nobits_size) {
     if (*len >= *cap) {
         size_t ncap = *cap > 0u ? *cap + *cap : 32u;
-        ElfSec *ns = (ElfSec *)realloc(*secs, ncap * sizeof(ElfSec));
-        if (ns == NULL) { fprintf(stderr, "skl2c: out of memory\n"); exit(1); }
-        *secs = ns; *cap = ncap;
+        *secs = (ElfSec *)skl2_xrealloc(*secs, ncap * sizeof(ElfSec));
+        *cap = ncap;
     }
     uint32_t idx = (uint32_t)(*len + 1u);
     ElfSec *s = &(*secs)[(*len)++];
@@ -191,7 +184,7 @@ static void sec_set(ElfSec *s, const Skl2Buf *src) {
 void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count, const char *arch, Skl2Buf *out_cubin) {
     uint32_t e_flags = 0u, sm_num = 0u;
     const char *canon_arch = NULL;
-    if (!arch_info(arch, &e_flags, &canon_arch, &sm_num))
+    if (!sklc_arch_info(arch, &e_flags, &canon_arch, &sm_num))
         skl2_fail(err, "E_ARCH", "<cli>", 1, "unsupported arch: %s", arch);
 
     ElfStrTab shstr, strtab;
@@ -223,15 +216,15 @@ void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count
     push_sym(&sym_locals, 0u, 0u, 0u, 0u, 0u, 0u);
     uint32_t local_count = 1u;
 
-    PrepKernel *prep = (PrepKernel *)elf_xcalloc(count > 0u ? count : 1u, sizeof(PrepKernel));
+    PrepKernel *prep = (PrepKernel *)skl2_xcalloc(count, sizeof(PrepKernel));
     char sname[512];
     for (size_t i = 0u; i < count; ++i) {
         const Skl2KernelImage *k = images[i];
-        if (k->param_bytes > 0xFFFFu || k->param_count > 0xFFFFu || k->barriers > 0xFFu)
+        if ((uint64_t)ISA_C0_PARAM_BASE + (uint64_t)k->param_bytes > 0x10000ull || k->param_count > 0xFFFFu || k->barriers > 0xFFu)
             skl2_fail(err, "E_ELF", "<elf>", 1, "kernel %s exceeds ELF metadata bounds", k->name);
         prep[i].k = k;
         skl2_buf_init(&prep[i].code);
-        prep[i].exit_offs = (uint32_t *)elf_xmalloc((k->insn_count > 0u ? k->insn_count : 1u) * sizeof(uint32_t));
+        prep[i].exit_offs = (uint32_t *)skl2_xmalloc(k->insn_count * sizeof(uint32_t));
         for (size_t j = 0u; j < k->insn_count; ++j) {
             if ((k->insns[j].lo & 0xFFFull) == 0x94Dull) prep[i].exit_offs[prep[i].exit_count++] = (uint32_t)(j * 16u);
             push_insn(&prep[i].code, k->insns[j]);
@@ -259,7 +252,7 @@ void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count
     }
     for (size_t i = 0u; i < count; ++i) {
         fmt_sec_name(err, sname, sizeof(sname), ".nv.constant0.", prep[i].k->name);
-        uint8_t *zbuf = (uint8_t *)elf_xcalloc(prep[i].const0_size > 0u ? prep[i].const0_size : 1u, 1u);
+        uint8_t *zbuf = (uint8_t *)skl2_xcalloc(prep[i].const0_size, 1u);
         prep[i].const0_idx = add_sec(&secs, &slen, &scap, &shstr, sname, ELF_SHT_PROGBITS, ELF_SHF_ALLOC | ELF_SHF_INFO_LINK,
                                      zbuf, prep[i].const0_size, 0u, prep[i].text_idx, 4u, 0u, 0u);
         free(zbuf);
@@ -355,11 +348,11 @@ void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count
     }
     uint16_t phnum = (uint16_t)(2 + has_text + has_smem + has_const);
     uint64_t ph_bytes = (uint64_t)phnum * ELF_PHDR_SIZE;
-    push_phdr(out_cubin, ELF_PT_PHDR, ELF_PF_R, (uint64_t)phoff, ph_bytes, ph_bytes);
-    push_phdr(out_cubin, ELF_PT_LOAD, ELF_PF_R, (uint64_t)phoff, ph_bytes, ph_bytes);
-    if (has_text) push_phdr(out_cubin, ELF_PT_LOAD, ELF_PF_R | ELF_PF_X, t0, t1 - t0, t1 - t0);
-    if (has_smem) push_phdr(out_cubin, ELF_PT_LOAD, ELF_PF_R | ELF_PF_W, smem_off, 0u, smem_max);
-    if (has_const) push_phdr(out_cubin, ELF_PT_LOAD, ELF_PF_R, c0, c1 - c0, c1 - c0);
+    push_phdr(out_cubin, ELF_PT_PHDR, ELF_PF_R, (uint64_t)phoff, ph_bytes, ph_bytes, 8u);
+    push_phdr(out_cubin, ELF_PT_LOAD, ELF_PF_R, (uint64_t)phoff, ph_bytes, ph_bytes, 8u);
+    if (has_text) push_phdr(out_cubin, ELF_PT_LOAD, ELF_PF_R | ELF_PF_X, t0, t1 - t0, t1 - t0, 128u);
+    if (has_smem) push_phdr(out_cubin, ELF_PT_LOAD, ELF_PF_R | ELF_PF_W, smem_off, 0u, smem_max, 16u);
+    if (has_const) push_phdr(out_cubin, ELF_PT_LOAD, ELF_PF_R, c0, c1 - c0, c1 - c0, 8u);
 
     if (slen + 1u > 0xFFFFu) skl2_fail(err, "E_ELF", "<elf>", 1, "section count %zu exceeds ELF16 limit", slen + 1u);
     static const uint8_t kIdent[16] = { 0x7Fu, 'E', 'L', 'F', ELF_CLASS_64, ELF_DATA_LE, 1u, ELF_OSABI_CUDA, ELF_ABIVERSION_BLACKWELL };
@@ -412,15 +405,14 @@ static int cmp_img_name(const void *a, const void *b) {
 
 void sklc_build_manifest(Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len,
                          const char *source_label, const uint8_t *source_bytes, size_t source_len, const char *arch, Skl2Buf *out_manifest) {
-    uint32_t fl = 0u, sm = 0u;
     const char *canon = "sm_121a";
-    (void)arch_info(arch, &fl, &canon, &sm);
+    (void)sklc_arch_info(arch, NULL, &canon, NULL);
     char src_sha[SKL2_SHA256_HEX_LEN], cub_sha[SKL2_SHA256_HEX_LEN];
     skl2_sha256_hex(source_bytes != NULL ? source_bytes : (const uint8_t *)"", source_len, src_sha);
     skl2_sha256_hex(cubin != NULL ? cubin : (const uint8_t *)"", cubin_len, cub_sha);
     skl2_buf_printf(out_manifest, "nvcc sklc-4.0\nflags --arch %s\nsource %s %s\ncubin %s %zu\n",
                     canon, source_label, src_sha, cub_sha, cubin_len);
-    Skl2KernelImage **sorted = (Skl2KernelImage **)elf_xmalloc((count > 0u ? count : 1u) * sizeof(Skl2KernelImage *));
+    Skl2KernelImage **sorted = (Skl2KernelImage **)skl2_xmalloc(count * sizeof(Skl2KernelImage *));
     for (size_t i = 0u; i < count; ++i) sorted[i] = images[i];
     if (count > 1u) qsort(sorted, count, sizeof(Skl2KernelImage *), cmp_img_name);
     for (size_t i = 0u; i < count; ++i) {
@@ -451,37 +443,38 @@ static void push_fixed_str(Skl2Err *err, Skl2Buf *b, const char *s, size_t n) {
 
 void sklc_emit_bundle(Skl2Err *err, Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len,
                       const char *manifest, size_t manifest_len, const char *arch, const char *prim_name, const char *prim_version, Skl2Buf *out_bundle) {
-    uint32_t fl = 0u, sm = 0u;
     const char *canon = "sm_121a";
-    if (!arch_info(arch, &fl, &canon, &sm))
+    if (!sklc_arch_info(arch, NULL, &canon, NULL))
         skl2_fail(err, "E_ARCH", "<cli>", 1, "unsupported arch: %s", arch);
+    if (count == 0u || count > SPARK_SKL2_BUNDLE_MAX_KERNELS || manifest_len == 0u || cubin_len == 0u)
+        skl2_fail(err, "E_ELF", "<elf>", 1, "bundle kernel/payload counts out of bounds");
     Skl2Buf kt; skl2_buf_init(&kt);
     for (size_t i = 0u; i < count; ++i) {
         skl2_buf_push(&kt, images[i]->name, strlen(images[i]->name));
         skl2_buf_push_u8(&kt, 0u);
     }
-    Skl2Sha256 sha;
-    uint8_t digest[SKL2_SHA256_BYTES];
-    skl2_sha256_init(&sha);
-    if (kt.len > 0u) skl2_sha256_update(&sha, kt.data, kt.len);
-    if (manifest_len > 0u) skl2_sha256_update(&sha, manifest, manifest_len);
-    if (cubin_len > 0u) skl2_sha256_update(&sha, cubin, cubin_len);
-    skl2_sha256_final(&sha, digest);
+    SparkSha256Context sha;
+    uint8_t digest[SPARK_SHA256_DIGEST_BYTES];
+    SparkSha256Initialize(&sha);
+    SparkSha256Update(&sha, kt.data, kt.len);
+    SparkSha256Update(&sha, manifest, manifest_len);
+    SparkSha256Update(&sha, cubin, cubin_len);
+    SparkSha256Finalize(&sha, digest);
 
-    static const uint8_t kMagic[BUNDLE_MAGIC_LEN] = { 'S', 'K', 'L', '2', 'B', 'I', 'N', '\0' };
+    static const uint8_t kMagic[SPARK_SKL2_BUNDLE_MAGIC_LEN] = { 'S', 'K', 'L', '2', 'B', 'I', 'N', '\0' };
     skl2_buf_push(out_bundle, kMagic, sizeof(kMagic));
-    skl2_buf_push_u32(out_bundle, BUNDLE_VERSION);
-    skl2_buf_push_u32(out_bundle, BUNDLE_HDR_BYTES);
-    push_fixed_str(err, out_bundle, canon, BUNDLE_ARCH_LEN);
-    push_fixed_str(err, out_bundle, prim_name, BUNDLE_NAME_LEN);
-    push_fixed_str(err, out_bundle, prim_version, BUNDLE_VER_LEN);
+    skl2_buf_push_u32(out_bundle, SPARK_SKL2_BUNDLE_VERSION);
+    skl2_buf_push_u32(out_bundle, (uint32_t)sizeof(SparkSkl2BundleHeader));
+    push_fixed_str(err, out_bundle, canon, SPARK_SKL2_BUNDLE_ARCH_LEN);
+    push_fixed_str(err, out_bundle, prim_name, SPARK_SKL2_BUNDLE_NAME_LEN);
+    push_fixed_str(err, out_bundle, prim_version, SPARK_SKL2_BUNDLE_VER_LEN);
     skl2_buf_push(out_bundle, digest, sizeof(digest));
     skl2_buf_push_u32(out_bundle, (uint32_t)count);
     skl2_buf_push_u32(out_bundle, (uint32_t)kt.len);
     skl2_buf_push_u64(out_bundle, (uint64_t)manifest_len);
     skl2_buf_push_u64(out_bundle, (uint64_t)cubin_len);
-    if (kt.len > 0u) skl2_buf_push(out_bundle, kt.data, kt.len);
-    if (manifest_len > 0u) skl2_buf_push(out_bundle, manifest, manifest_len);
-    if (cubin_len > 0u) skl2_buf_push(out_bundle, cubin, cubin_len);
+    skl2_buf_push(out_bundle, kt.data, kt.len);
+    skl2_buf_push(out_bundle, manifest, manifest_len);
+    skl2_buf_push(out_bundle, cubin, cubin_len);
     skl2_buf_free(&kt);
 }

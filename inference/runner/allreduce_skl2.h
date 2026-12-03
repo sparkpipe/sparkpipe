@@ -9,6 +9,4 @@
 #endif
 
 #define ALLREDUCE_SKL2_LAUNCH(id, dep, gx, gy, gz, bx, s, ...) \
-	SPARK_GPU_LAUNCH(kAllReduceSkl2Cubin, kAllReduceSkl2Cubin, (uint64_t)sizeof(kAllReduceSkl2Cubin), \
-		(const char *)kAllReduceSkl2Manifest, (uint64_t)sizeof(kAllReduceSkl2Manifest), kAllReduceSkl2Names, \
-		(uint32_t)ALLREDUCESKL2_COUNT, (id), (gx), (gy), (gz), (bx), 1u, 1u, (dep), 0u, (s), __VA_ARGS__)
+	ALLREDUCESKL2_LAUNCH((id), (gx), (gy), (gz), (bx), (dep), 0u, (s), __VA_ARGS__)

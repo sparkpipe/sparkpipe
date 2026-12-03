@@ -74,12 +74,16 @@ def main():
         failures.append("the listing parsed into %d functions, not 10" % len(found))
     expected_families = {SKINNY: "skinny", CELL: "cell", STREAM: "stream GEMM", ATTEND_NEW: "attention", ATTEND_SAME: "attention",
                          ATTEND_GREW: "attention", ATTEND_FELL: "attention", ATTEND_CLEAN: "attention", ATTEND_GONE: "attention",
-                         GATHER: "collective", STATIC_GEMM: "tensor-map GEMM", NESTED: "stream GEMM"}
+                         GATHER: "collective", STATIC_GEMM: "tensor-map GEMM", NESTED: "stream GEMM",
+                         "skinny_bf16_dense_l32_r1_n1_pdl": "skinny", "std_cell_mma_bf16_m16": "cell",
+                         "qwen_gqa_split_decode_24_4_256": "attention", "d41_mla_decode_256": "attention",
+                         "std_gemm_bf16_64x64": "tensor-map GEMM", "mesh_allreduce_bf16": "collective"}
     for name, label in expected_families.items():
         if audit.family(name) != label:
             failures.append("%s is in family %s, not %s" % (name, audit.family(name), label))
-    if audit.family(mangled("LmRouteBuildKernel")) != "other":
-        failures.append("a routing kernel was put in a named family")
+    for rname in (mangled("LmRouteBuildKernel"), "moe_route_build_packed_256"):
+        if audit.family(rname) != "other":
+            failures.append("a routing kernel (%s) was put in a named family" % rname)
     refused, reported = audit.judge(audit.frames(found), PENDING)
     refused_names = {name for name, _ in refused}
     reported_names = {name for name, _ in reported}
