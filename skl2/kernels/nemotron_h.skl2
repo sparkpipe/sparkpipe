@@ -449,10 +449,7 @@ macro nem_gqa128_step(slot, koff, voff, q0, q1, q2, q3, qk_scale, rmax, rsum, a0
 }
 
 macro nem_gqa128_merge_store(s_m, s_l, s_o, rmax, rsum, a0, a1, a2, a3, out_bf16, row, head, q_heads, tid, wid, lane) {
-    if (lane == 0) { sts32(s_m, wid, rmax); sts32(s_l, wid, rsum); }
-    reg u32 _ob = (wid << 7) + (lane << 2);
-    sts32(s_o, _ob, a0); sts32(s_o, _ob + 1, a1); sts32(s_o, _ob + 2, a2); sts32(s_o, _ob + 3, a3);
-    barrier();
+    warp_gqa128_spill_smem(s_m, s_l, s_o, wid, lane, rmax, rsum, a0, a1, a2, a3);
     if (tid < 128) {
         reg f32 _gm = lds32(s_m, 0);
         for (reg u32 _w = 1; _w < 8; _w += 1) { _gm = maxf(_gm, lds32(s_m, _w)); }

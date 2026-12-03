@@ -798,3 +798,9 @@
     out_w = exp2_ftz((sc - _nm) * 1.4426950408889634f);
     rmax = _nm; rsum = fma(rsum, out_rf, out_w);
 }
+@export macro warp_gqa128_spill_smem(s_m, s_l, s_o, wid, lane, rmax, rsum, a0, a1, a2, a3) {
+    if (lane == 0) { sts32(s_m, wid, rmax); sts32(s_l, wid, rsum); }
+    reg u32 _ob = (wid << 7) + (lane << 2);
+    sts32(s_o, _ob, a0); sts32(s_o, _ob + 1, a1); sts32(s_o, _ob + 2, a2); sts32(s_o, _ob + 3, a3);
+    barrier();
+}
