@@ -1,0 +1,27 @@
+{
+  "prefix": "",
+  "thinking_prefix": "",
+  "plain_prefix": "",
+  "system": "System<ctrl0>",
+  "system_thinking": "System<ctrl0>",
+  "user": "\nUser<ctrl0>",
+  "observation": "\nCodeExecutor<ctrl0>",
+  "assistant": "\nAssistant<ctrl0><ctrl1><ctrl2>",
+  "assistant_thinking": "\nAssistant<ctrl0><ctrl1>",
+  "turn_suffix": "<ctrl100>",
+  "assistant_suffix": "<ctrl100>",
+  "generation": "\nAssistant<ctrl0><ctrl1><ctrl2>",
+  "generation_thinking": "\nAssistant<ctrl0><ctrl1>",
+  "stop_markers": [
+    "<ctrl100>",
+    "<eos>"
+  ],
+  "control_markers": [
+    "<ctrl0>",
+    "<ctrl1>",
+    "<ctrl2>",
+    "<ctrl3>",
+    "<ctrl4>",
+    "<ctrl100>"
+  ]
+}

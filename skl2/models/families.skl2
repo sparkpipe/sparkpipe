@@ -243,3 +243,8 @@ model drafters extends ReferenceTransformer@latest {
     rms_eps = 1e-6;
     bundle_select = ["draft_*", "bf16_rmsnorm_pdl_bf16x8", "fused_residual_rmsnorm_bf16_pdl_bf16x8", "fused_residual_rmsnorm_bf16_round_pdl_bf16x8"];
 }
+
+model ergo extends ReferenceMoeTransformer@latest {
+    hidden = 8192; layers = 64; vocab = 262144; heads = 64; kv_heads = 8; head_dim = 128; sliding_window = 512; attention_period = 4; moe_experts = 256; moe_topk = 8; moe_intermediate = 4096; moe_codec = MXFP4_UE8M0; tp_degree = 16; rms_eps = 1e-12;
+    bundle_select = ["ergo_*", "mimo_sigmoid_route_small_e256_256", "mimo_sigmoid_topk_local_e256_256", "mimo_route_build_packed_256", "mimo_moe_fast_w2_128", "mimo_mxfp4_experts_m1_w2_256", "mimo_mxfp4_experts_m4_w2_256", "mimo_gqa_shard_merge_h4_128", "g4_prior_kv_*", "g4_local_prefill_attn_128_*", "g4_local_prefill_merge_128"];
+}

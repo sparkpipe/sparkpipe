@@ -225,7 +225,12 @@ MIMO26_PRO_TP16_SERVING_ADAPTER := build/libmimo26_pro_tp16_serving_adapter.$(SH
 MIMO26_PRO_TP16_CONTRACT := model_contracts/mimo26_pro_authoritative.json
 MIMO26_PRO_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MIMO26_PRO_TP16_CONTRACT)"; else shasum -a 256 "$(MIMO26_PRO_TP16_CONTRACT)"; fi | awk '{print $$1}')
 MIMO26_PRO_TP16_SOURCES := modules/mimo26_pro_tp16_resident_decode_stage/source/spark_mimo26_pro_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/mimo26_pro_tp16_resident_decode_stage/source/spark_mimo26_pro_tp16_stage_model.c
+ERGO_TP16_SERVING_ADAPTER := build/libergo_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
+ERGO_TP16_CONTRACT := model_contracts/ergo_authoritative.json
+ERGO_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(ERGO_TP16_CONTRACT)"; else shasum -a 256 "$(ERGO_TP16_CONTRACT)"; fi | awk '{print $$1}')
+ERGO_TP16_SOURCES := modules/ergo_tp16_resident_decode_stage/source/spark_ergo_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/ergo_tp16_resident_decode_stage/source/spark_ergo_tp16_stage_model.c
 STAGE_RUNNER_BINARIES := \
+	$(ERGO_TP16_SERVING_ADAPTER) \
 	$(INKLING2_MINI_TP1_SERVING_ADAPTER) \
 	$(K3_TP16_SERVING_ADAPTER) \
 	$(K31_PRO_TP16_SERVING_ADAPTER) \
@@ -458,6 +463,7 @@ PYTHON_TESTS := \
 	tests/test_fleet_registrar.py \
 	tests/test_expert_grouping.py \
 	tests/test_inkling2_skl2_cpu.py \
+	tests/test_ergo_skl2_cpu.py \
 	tests/test_sparkpipe_fsck_health_automount.py \
 	tests/test_gemm_k_alignment.py \
 	tests/test_grouped_moe_source_contracts.py \
@@ -648,7 +654,8 @@ QWEN38_MAX_DSPARK_DRAFTER_MODULE := build/modules/qwen38_max_dspark_draft_stage.
 KEXAONE2_DSPARK_DRAFTER_MODULE := build/modules/kexaone2_dspark_draft_stage.$(SHARED_LIBRARY_EXT)
 GLM53_FLASH_DFLASH2_DRAFTER_MODULE := build/modules/glm53_flash_dflash2_draft_stage.$(SHARED_LIBRARY_EXT)
 AXK2_DSPARK_DRAFTER_MODULE := build/modules/axk2_dspark_draft_stage.$(SHARED_LIBRARY_EXT)
-DRAFTER_MODULES := $(K31_DSPARK_DRAFTER_MODULE) $(DSV41_DSPARK_DRAFTER_MODULE) $(QWEN38_DSPINE_DRAFTER_MODULE) $(GLM53_DSPARK_DRAFTER_MODULE) $(QWEN38_MAX_DSPARK_DRAFTER_MODULE) $(KEXAONE2_DSPARK_DRAFTER_MODULE) $(GLM53_FLASH_DFLASH2_DRAFTER_MODULE) $(AXK2_DSPARK_DRAFTER_MODULE)
+ERGO_DSPARK_DRAFTER_MODULE := build/modules/ergo_dspark_draft_stage.$(SHARED_LIBRARY_EXT)
+DRAFTER_MODULES := $(K31_DSPARK_DRAFTER_MODULE) $(DSV41_DSPARK_DRAFTER_MODULE) $(QWEN38_DSPINE_DRAFTER_MODULE) $(GLM53_DSPARK_DRAFTER_MODULE) $(QWEN38_MAX_DSPARK_DRAFTER_MODULE) $(KEXAONE2_DSPARK_DRAFTER_MODULE) $(GLM53_FLASH_DFLASH2_DRAFTER_MODULE) $(AXK2_DSPARK_DRAFTER_MODULE) $(ERGO_DSPARK_DRAFTER_MODULE)
 STAGE_RUNNER_BINARIES += $(DRAFTER_MODULES)
 TEST_DRAFTER_PROBE_MODULE := build/test_modules/drafter_probe.$(SHARED_LIBRARY_EXT)
 TEST_DRAFTER_PROBE_ABI_MODULE := build/test_modules/drafter_probe_abi.$(SHARED_LIBRARY_EXT)
@@ -836,6 +843,7 @@ SKL2_BUNDLES := \
 	$(SKL2_BUNDLE_DIR)/Gemma4Skl2.skl2bin \
 	$(SKL2_BUNDLE_DIR)/Hy4Skl2.skl2bin \
 	$(SKL2_BUNDLE_DIR)/Inkling2Skl2.skl2bin \
+	$(SKL2_BUNDLE_DIR)/ErgoSkl2.skl2bin \
 	$(SKL2_BUNDLE_DIR)/DraftersSkl2.skl2bin
 
 $(SKL2_BUNDLE_DIR):
@@ -891,6 +899,9 @@ $(SKL2_BUNDLE_DIR)/Hy4Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.s
 
 $(SKL2_BUNDLE_DIR)/Inkling2Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/inkling2.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model inkling2_mini --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/inkling2.skl2
+
+$(SKL2_BUNDLE_DIR)/ErgoSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/ergo.skl2 skl2/kernels/attention.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model ergo --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/ergo.skl2 skl2/kernels/attention.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2
 
 $(SKL2_BUNDLE_DIR)/DraftersSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model drafters --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
@@ -1575,6 +1586,10 @@ SKL2_INKLING2_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_inkling2_embedded.h
 $(SKL2_INKLING2_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/kernels/inkling2.skl2 skl2/stdlib/math.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --prefix Inkling2Skl2 --emit-header $@ --emit-deps $@.d skl2/kernels/inkling2.skl2
 
+SKL2_ERGO_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_ergo_embedded.h
+$(SKL2_ERGO_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/ergo.skl2 skl2/kernels/attention.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/stdlib/math.skl2 | build
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model ergo --prefix ErgoSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/ergo.skl2 skl2/kernels/attention.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2
+
 SKL2_HY4_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_hy4_embedded.h
 $(SKL2_HY4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model hy4 --prefix Hy4Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2
@@ -1695,6 +1710,9 @@ $(GEMMA4_26B_TP16_SERVING_ADAPTER): $(GEMMA4_26B_TP16_SOURCES) $(GEMMA4_26B_TP16
 
 $(INKLING2_MINI_TP1_SERVING_ADAPTER): $(INKLING2_MINI_TP1_SOURCES) $(INKLING2_MINI_TP1_CONTRACT) $(SKL2_INKLING2_EMBEDDED) modules/inkling2_mini_resident_decode_stage/include/sparkpipe/spark_inkling2_mini_stage_model.h model-families/inkling2/source/inkling2_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(call adapter_module,-DINKLING2_MINI_CONTRACT_SHA256=\"$(INKLING2_MINI_TP1_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/inkling2_mini_resident_decode_stage/include -Imodel-families/inkling2/source -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(INKLING2_MINI_TP1_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
+
+$(ERGO_TP16_SERVING_ADAPTER): $(ERGO_TP16_SOURCES) $(ERGO_TP16_CONTRACT) $(SKL2_ERGO_EMBEDDED) modules/ergo_tp16_resident_decode_stage/include/sparkpipe/spark_ergo_tp16_stage_model.h model-families/ergo/source/ergo_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
+	$(call adapter_module,-DERGO_TP16_CONTRACT_SHA256=\"$(ERGO_TP16_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/ergo_tp16_resident_decode_stage/include -Imodel-families/ergo/source -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(ERGO_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
 
 define LING3_TP16_LINK
 	$(call adapter_module,$(1) -I. -Ibuild -Iinclude -Isrc -Imodules/ling3_resident_decode_stage/include -Imodel-families/ling/source -Imodel-families/ling/include -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(LING3_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
@@ -1920,6 +1938,10 @@ $(AXK2_DSPARK_DRAFTER_MODULE): modules/axk2_dspark_draft_stage/source/spark_axk2
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
+$(ERGO_DSPARK_DRAFTER_MODULE): modules/ergo_dspark_draft_stage/source/spark_ergo_dspark_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h inference/kernels/dspark_standard_transformer.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	@mkdir -p $(@D)
+	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
+
 $(DRAFTER_MODULES): inference/runner/draft_stage.h
 
 drafter-modules: $(DRAFTER_MODULES)
@@ -1937,6 +1959,9 @@ build/glm53_flash_dflash2_block_probe: tests/glm53_flash_dflash2_block_probe.c i
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -ldl -o $@
 
 build/axk2_dspark_block_probe: tests/axk2_dspark_block_probe.c include/sparkpipe/spark_drafter_module.h | build
+	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -ldl -o $@
+
+build/ergo_dspark_block_probe: tests/ergo_dspark_block_probe.c include/sparkpipe/spark_drafter_module.h | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) $< -ldl -o $@
 
 build/test_draftd_engine: tests/test_draftd_engine.c $(DEVICE_CUDA_STUB_TEST_SOURCES) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) tests/cuda_stub/cuda_runtime_stub.c build/sparkpipe_draftd $(TEST_DRAFTER_PROBE_MODULE) $(TEST_DRAFTER_PROBE_ABI_MODULE) | build
