@@ -2303,7 +2303,7 @@ static bool SpErgoPackOneTensor(SpRankWriter *writers, uint32_t tp, const SpChec
             if (!SpWriterAppendEntry(&writers[r], "head_norm", "f32", sh, 1u, raw, (size_t)sh[0] * 4u, false, 0.0f)) return false;
         return true;
     }
-    if (strncmp(tm->name, "layers.", 7u) != 0) return true;
+    if (strncmp(tm->name, "layers.", sizeof("layers.") - 1u) != 0) return true;
     layer = (uint32_t)strtoul(tm->name + 7, (char **)&rest, 10);
     if (rest == 0 || rest[0] != '.') return false;
     ++rest;
@@ -2603,10 +2603,10 @@ static bool SpMsEmitQkvGate(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t 
     if (!tq || !tk || !tv || !tg) return false;
     buf = (uint16_t *)malloc((size_t)total_r * H * sizeof(uint16_t));
     if (!buf) return false;
-    memcpy(buf, ckpt->shards[tq->shard_index].base + tq->data_begin + (size_t)(rank * q_r) * H * 2u, (size_t)q_r * H * 2u);
-    memcpy(buf + (size_t)q_r * H, ckpt->shards[tk->shard_index].base + tk->data_begin + (size_t)(rank * kv_r) * H * 2u, (size_t)kv_r * H * 2u);
-    memcpy(buf + (size_t)(q_r + kv_r) * H, ckpt->shards[tv->shard_index].base + tv->data_begin + (size_t)(rank * kv_r) * H * 2u, (size_t)kv_r * H * 2u);
-    memcpy(buf + (size_t)(q_r + 2u * kv_r) * H, ckpt->shards[tg->shard_index].base + tg->data_begin + (size_t)(rank * q_r) * H * 2u, (size_t)q_r * H * 2u);
+    memcpy(buf, ckpt->shards[tq->shard_index].base + tq->data_begin + (size_t)(rank * q_r) * H * sizeof(uint16_t), (size_t)q_r * H * sizeof(uint16_t));
+    memcpy(buf + (size_t)q_r * H, ckpt->shards[tk->shard_index].base + tk->data_begin + (size_t)(rank * kv_r) * H * sizeof(uint16_t), (size_t)kv_r * H * sizeof(uint16_t));
+    memcpy(buf + (size_t)(q_r + kv_r) * H, ckpt->shards[tv->shard_index].base + tv->data_begin + (size_t)(rank * kv_r) * H * sizeof(uint16_t), (size_t)kv_r * H * sizeof(uint16_t));
+    memcpy(buf + (size_t)(q_r + 2u * kv_r) * H, ckpt->shards[tg->shard_index].base + tg->data_begin + (size_t)(rank * q_r) * H * sizeof(uint16_t), (size_t)q_r * H * sizeof(uint16_t));
     ok = SpWriterAppendEntry(w, dst_n, "bf16", shape, 2u, buf, (size_t)total_r * H * sizeof(uint16_t), false, 0.0f);
     free(buf);
     return ok;
@@ -2668,14 +2668,15 @@ static bool SpMsEmitExperts(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t 
             const float *gus2_raw = (const float *)(ckpt->shards[tgus2->shard_index].base + tgus2->data_begin);
             const uint8_t *dns_raw = ckpt->shards[tdns->shard_index].base + tdns->data_begin;
             const float *dns2_raw = (const float *)(ckpt->shards[tdns2->shard_index].base + tdns2->data_begin);
-            memcpy(w1 + (size_t)e * half_b, gu_raw + (size_t)(e0 + e) * 2u * half_b, half_b);
-            memcpy(w3 + (size_t)e * half_b, gu_raw + (size_t)(e0 + e) * 2u * half_b + half_b, half_b);
-            memcpy(s1 + (size_t)e * sizeof(float), &gus2_raw[(e0 + e) * 2u], sizeof(float));
-            memcpy(s3 + (size_t)e * sizeof(float), &gus2_raw[(e0 + e) * 2u + 1u], sizeof(float));
-            memcpy(s2 + (size_t)e * sizeof(float), &dns2_raw[e0 + e], sizeof(float));
-            memcpy(s1 + (size_t)loc * sizeof(float) + (size_t)e * sc_half_b, gus_raw + (size_t)(e0 + e) * 2u * sc_half_b, sc_half_b);
-            memcpy(s3 + (size_t)loc * sizeof(float) + (size_t)e * sc_half_b, gus_raw + (size_t)(e0 + e) * 2u * sc_half_b + sc_half_b, sc_half_b);
-            memcpy(s2 + (size_t)loc * sizeof(float) + (size_t)e * sc_half_b, dns_raw + (size_t)(e0 + e) * sc_half_b, sc_half_b);
+            const size_t ge = (size_t)(e0 + e), gs_idx = ge + ge, gu_e_b = half_b + half_b, sc_e_b = sc_half_b + sc_half_b;
+            memcpy(w1 + (size_t)e * half_b, gu_raw + ge * gu_e_b, half_b);
+            memcpy(w3 + (size_t)e * half_b, gu_raw + ge * gu_e_b + half_b, half_b);
+            memcpy(s1 + (size_t)e * sizeof(float), &gus2_raw[gs_idx], sizeof(float));
+            memcpy(s3 + (size_t)e * sizeof(float), &gus2_raw[gs_idx + 1u], sizeof(float));
+            memcpy(s2 + (size_t)e * sizeof(float), &dns2_raw[ge], sizeof(float));
+            memcpy(s1 + (size_t)loc * sizeof(float) + (size_t)e * sc_half_b, gus_raw + ge * sc_e_b, sc_half_b);
+            memcpy(s3 + (size_t)loc * sizeof(float) + (size_t)e * sc_half_b, gus_raw + ge * sc_e_b + sc_half_b, sc_half_b);
+            memcpy(s2 + (size_t)loc * sizeof(float) + (size_t)e * sc_half_b, dns_raw + ge * sc_half_b, sc_half_b);
         }
         ok = SpWriterAppendEntry(w, n1, "u8", sh_w, 3u, w1, (size_t)loc * half_b, false, 0.0f) &&
              SpWriterAppendEntry(w, ns1, "u8", sh_s, 1u, s1, sc_blob_b, false, 0.0f) &&
