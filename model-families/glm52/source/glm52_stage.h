@@ -309,7 +309,7 @@ static inline int32_t GlmMoeMmaW1ActLaunchC(const GlmBuffers *b, uint32_t packed
 	};
 	const SparkGpuArg af[9] = { SparkGpuArgP(b->expert_w1_weight), SparkGpuArgP(b->expert_w1_scale), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w1), SparkGpuArgP(b->route_source_token), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->experts) };
 	const SparkGpuArg ab[8] = { SparkGpuArgP(b->expert_w1_weight), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w1), SparkGpuArgP(b->route_source_token), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->experts) };
-	return Glm52Skl2LaunchArgs(kIds[fp8][CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, sh), 1u, 1u, 256u, 1u, sh, stream, fp8 ? af : ab, fp8 ? 9u : 8u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return Glm52Skl2LaunchArgs(kIds[fp8][CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, sh), 1u, 1u, (!fp8 && tm == 16u) ? 128u : 256u, 1u, sh, stream, fp8 ? af : ab, fp8 ? 9u : 8u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t GlmMoeMmaW2LaunchSliceC(const GlmBuffers *b, uint32_t sms, uint32_t tm, uint32_t ct, uint32_t snt, uint32_t sout, SparkGpuStream stream)
@@ -372,7 +372,7 @@ static inline int32_t GlmIndexerQueryC(const GlmBuffers *b, uint32_t rows, uint3
 			const uint32_t kid = c->index_heads == 32u ? (tm == 64u ? (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_64x32 : (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_32x32)
 				: (tm == 64u ? (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_64x64 : (tm == 32u ? (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_32x64 : (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_16x64));
 			const SparkGpuArg a[5] = { SparkGpuArgP(b->weights->index_head), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->index_head_weight), SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden) };
-			st = Glm52Skl2LaunchArgs(kid, gx, 1u, 1u, 256u, 1u, sh, stream, a, 5u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+			st = Glm52Skl2LaunchArgs(kid, gx, 1u, 1u, 128u, 1u, sh, stream, a, 5u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 		}
 		else st = GlmLinearBf16Into(b->normed_bf16, b->weights->index_head, 0, b->index_head_weight, rows, c->hidden, c->index_heads, c->index_heads, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 	}
@@ -410,7 +410,7 @@ static inline int32_t GlmAttentionProjectC(const GlmBuffers *b, uint32_t rows, u
 				{ GLM52SKL2_glm52_prefill_qkv_idx_fp8_m16, GLM52SKL2_glm52_prefill_qkv_idx_fp8_m32, GLM52SKL2_glm52_prefill_qkv_idx_fp8_m64 }
 			};
 			const SparkGpuArg a[17] = { SparkGpuArgP(b->normed_bf16), SparkGpuArgP(qa.weight), SparkGpuArgP(qa.scale), SparkGpuArgU32(qc), SparkGpuArgP(kva.weight), SparkGpuArgP(kva.scale), SparkGpuArgU32(kvc), SparkGpuArgP(fik ? b->weights->index_k.weight : 0), SparkGpuArgP(fik ? b->weights->index_k.scale : 0), SparkGpuArgU32(fik), SparkGpuArgU32(c->index_dim), SparkGpuArgP(b->projection_local_bf16), SparkGpuArgU32(w), SparkGpuArgU32(qm), SparkGpuArgP(b->index_key_bf16), SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden) };
-			if ( Glm52Skl2LaunchArgs(kIds[fp8][CudaStageTileShift(tm) - 4u], nt, (rows + tm - 1u) / tm, 1u, 256u, 1u, sh, stream, a, 17u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+			if ( Glm52Skl2LaunchArgs(kIds[fp8][CudaStageTileShift(tm) - 4u], nt, (rows + tm - 1u) / tm, 1u, (!fp8 && tm == 16u) ? 128u : 256u, 1u, sh, stream, a, 17u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			if ( fik && ik_done ) *ik_done = 1u;
 			return LM_LAUNCH_OK;
 		}
@@ -479,8 +479,10 @@ static inline int32_t GlmAttentionPrologueC(const GlmBuffers *b, uint32_t rows, 
 		if ( c->latent % 16u == 0u && !b->single_sequence_rows && rows > 1u && (rows <= 8u || b->row_exact) )
 		{
 			static const uint32_t kIds[4] = { GLM52SKL2_glm52_kv_b_key_rope_chain_r2, GLM52SKL2_glm52_kv_b_key_rope_chain_r4, GLM52SKL2_glm52_kv_b_key_rope_chain_r8, GLM52SKL2_glm52_kv_b_key_rope_chain_multi };
+			static const uint32_t kTh[4] = { 32u, 64u, 128u, 128u };
+			const uint32_t ri = rows == 2u ? 0u : (rows <= 4u ? 1u : (rows <= 8u ? 2u : 3u));
 			const SparkGpuArg a[13] = { SparkGpuArgP(b->q_bf16), SparkGpuArgP(kv_w), SparkGpuArgP(b->positions), SparkGpuArgP(b->rope_table), SparkGpuArgP(pq), SparkGpuArgU32(b->attn_heads), SparkGpuArgU32(rows), SparkGpuArgU32(c->nope), SparkGpuArgU32(c->latent), SparkGpuArgU32(qh), SparkGpuArgU32(ut), SparkGpuArgU32(rt), SparkGpuArgF32(l2t) };
-			return Glm52Skl2LaunchArgs(kIds[rows == 2u ? 0u : (rows <= 4u ? 1u : (rows <= 8u ? 2u : 3u))], c->latent / 16u, b->attn_heads, 1u, 32u, 1u, 0u, stream, a, 13u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+			return Glm52Skl2LaunchArgs(kIds[ri], c->latent / 16u, b->attn_heads, 1u, kTh[ri], 1u, 0u, stream, a, 13u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 		}
 	}
 	uint16_t *rope_dst = pq ? pq : b->query_rope_bf16, *lat_dst = pq ? pq : b->query_latent_bf16;
@@ -505,8 +507,10 @@ static inline int32_t GlmAttentionOutputC(const GlmBuffers *b, uint32_t rows, ui
 		else if ( !b->single_sequence_rows && rows > 1u && (rows <= 8u || b->row_exact) && (c->query_gate || rows > 8u) )
 		{
 			static const uint32_t kIds[3] = { GLM52SKL2_glm52_kv_b_value_chain_r2, GLM52SKL2_glm52_kv_b_value_chain_r4, GLM52SKL2_glm52_kv_b_value_chain_r8 };
+			static const uint32_t kTh[3] = { 64u, 128u, 128u };
+			const uint32_t ri = rows == 2u ? 0u : (rows <= 4u ? 1u : 2u);
 			const SparkGpuArg a[11] = { SparkGpuArgP(b->attention_latent_bf16), SparkGpuArgP(kv_v), SparkGpuArgP(b->q_bf16), SparkGpuArgP(b->attention_value_bf16), SparkGpuArgU32(b->attn_heads), SparkGpuArgU32(rows), SparkGpuArgU32(c->latent), SparkGpuArgU32(c->value), SparkGpuArgU32(qh), SparkGpuArgU32(go), SparkGpuArgU32(hg) };
-			if ( Glm52Skl2LaunchArgs(kIds[rows == 2u ? 0u : (rows <= 4u ? 1u : 2u)], c->value / 16u, b->attn_heads, 1u, 32u, 1u, 0u, stream, a, 11u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+			if ( Glm52Skl2LaunchArgs(kIds[ri], c->value / 16u, b->attn_heads, 1u, kTh[ri], 1u, 0u, stream, a, 11u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			gated = 1u;
 		}
 		else if ( c->query_gate && c->value % 64u == 0u && !b->row_exact && (b->single_sequence_rows || rows > 8u) )

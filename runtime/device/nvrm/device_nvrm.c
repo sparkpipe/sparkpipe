@@ -23,9 +23,13 @@
 #define NVRM_GROUP_THREADS 1024u
 #define NVRM_GROUP_SHARED_BYTES 101376u
 #define NVRM_PARAMETER_BYTES 32764u
-#define NVRM_SEQUENCES 4096u
-#define NVRM_SLOT_RING_BYTES (8ull << 20)
-#define NVRM_SLOT_RECORDS 4096u
+#define NVRM_SEQUENCES 8192u
+#define NVRM_SLOT_RING_BYTES (16ull << 20)
+#define NVRM_SLOT_RECORDS 8192u
+#define NVRM_DRAIN_HEADROOM 8u
+#define NVRM_DRAIN_STEP 64u
+#define NVRM_DRAIN_SLOT_RESERVE 65536u
+#define NVRM_DRAIN_PUSH_RESERVE 16384u
 #define NVRM_IMAGE_RINGS_MAX 2u
 #define NVRM_IMAGE_DOUBLE_LIMIT (16ull << 20)
 #define NVRM_DEFAULT_THREADS 1024u
@@ -504,6 +508,7 @@ static SparkStatus NvrmReportLocked(NvrmQueue *nvrm, const SparkNvrmFault *fault
 	snprintf(text,sizeof(text),"%.96s%.159s",head,where);
 	{
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_IO_ERROR,operation,name,fault != 0 ? (int32_t)fault->code : 0,text);
+		fprintf(stderr,"NVRM-ERROR op=%s owner=%s code=%d %s\n",operation,name,fault != 0 ? (int32_t)fault->code : 0,text);
 		SPARK_FAIL(status);
 	}
 }
@@ -751,6 +756,73 @@ SparkStatus SparkDeviceBackendQueueWait(SparkDeviceQueue *queue, uint64_t sequen
 		status = NvrmWatch(queue->id,0,"queue_wait");
 	if ( status != SPARK_STATUS_OK ) return(status);
 	return(expired != 0 ? SPARK_STATUS_PENDING : SPARK_STATUS_OK);
+}
+
+static uint32_t NvrmSlotFree(const NvrmQueue *nvrm, uint64_t start, uint64_t end);
+
+static void NvrmRetireChannelSegments(SparkNvrmChannel *channel)
+{
+	const uint64_t completed = SparkNvrmChannelCompleted(channel);
+	while ( channel->segment_count != 0u && channel->segments[channel->segment_head].value <= completed ) {
+		channel->segment_head = (channel->segment_head + 1u) % SPARK_NVRM_CHANNEL_ENTRIES;
+		channel->segment_count--;
+	}
+}
+
+static uint32_t NvrmChannelPushFits(const SparkNvrmChannel *channel, uint64_t start, uint64_t end)
+{
+	uint64_t tail;
+	if ( channel->segment_count == 0u ) return(1u);
+	tail = channel->segments[channel->segment_head].start;
+	if ( tail < channel->push_submitted ) return(start >= channel->push_submitted || end <= tail ? 1u : 0u);
+	if ( tail > channel->push_submitted ) return(start >= channel->push_submitted && end <= tail ? 1u : 0u);
+	return(0u);
+}
+
+static uint32_t NvrmChannelLowRoom(SparkNvrmChannel *channel)
+{
+	uint64_t start,end;
+	if ( channel->entries == 0u || channel->push.bytes == 0u ) return(0u);
+	if ( channel->segment_count + NVRM_DRAIN_HEADROOM >= channel->entries || channel->segment_count + NVRM_DRAIN_HEADROOM >= SPARK_NVRM_CHANNEL_ENTRIES ) {
+		NvrmRetireChannelSegments(channel);
+		if ( channel->segment_count + NVRM_DRAIN_HEADROOM >= channel->entries || channel->segment_count + NVRM_DRAIN_HEADROOM >= SPARK_NVRM_CHANNEL_ENTRIES )
+			return(1u);
+	}
+	start = channel->push_used + NVRM_DRAIN_PUSH_RESERVE <= channel->push.bytes ? channel->push_used : 0u;
+	end = start + NVRM_DRAIN_PUSH_RESERVE;
+	if ( NvrmChannelPushFits(channel,start,end) != 0u ) return(0u);
+	NvrmRetireChannelSegments(channel);
+	return(NvrmChannelPushFits(channel,start,end) == 0u ? 1u : 0u);
+}
+
+static uint32_t NvrmSlotsLowRoom(NvrmQueue *nvrm)
+{
+	uint64_t start,completed;
+	if ( nvrm->slots.bytes == 0u ) return(0u);
+	start = nvrm->slot_head + NVRM_DRAIN_SLOT_RESERVE <= nvrm->slots.bytes ? nvrm->slot_head : 0u;
+	if ( nvrm->slot_count + NVRM_DRAIN_HEADROOM < NVRM_SLOT_RECORDS && NvrmSlotFree(nvrm,start,start + NVRM_DRAIN_SLOT_RESERVE) != 0u )
+		return(0u);
+	completed = SparkNvrmChannelCompleted(&nvrm->channel);
+	while ( nvrm->slot_count != 0u && nvrm->slot_records[nvrm->slot_first].value <= completed ) {
+		nvrm->slot_first = (nvrm->slot_first + 1u) % NVRM_SLOT_RECORDS;
+		nvrm->slot_count--;
+	}
+	if ( nvrm->slot_count + NVRM_DRAIN_HEADROOM >= NVRM_SLOT_RECORDS ) return(1u);
+	return(NvrmSlotFree(nvrm,start,start + NVRM_DRAIN_SLOT_RESERVE) == 0u ? 1u : 0u);
+}
+
+uint32_t SparkDeviceBackendQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *target_sequence)
+{
+	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
+	const uint64_t done = NvrmCompletedSequence(nvrm);
+	uint32_t need = 0u;
+	if ( done >= queue->submitted ) return(0u);
+	if ( queue->submitted - done >= NVRM_SEQUENCES - NVRM_DRAIN_HEADROOM ) need = 1u;
+	else if ( NvrmSlotsLowRoom(nvrm) != 0u ) need = 1u;
+	else if ( NvrmChannelLowRoom(&nvrm->channel) != 0u || NvrmChannelLowRoom(&nvrm->copy) != 0u ) need = 1u;
+	if ( need == 0u ) return(0u);
+	*target_sequence = queue->submitted - done > NVRM_DRAIN_STEP ? done + NVRM_DRAIN_STEP : queue->submitted;
+	return(1u);
 }
 
 uint64_t SparkDeviceBackendQueueCompleted(SparkDeviceQueue *queue)

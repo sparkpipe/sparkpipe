@@ -831,9 +831,11 @@ static SparkStatus SparkTpDeviceCollectiveRunDeviceRounds(SparkTpDeviceCollectiv
             submission->local_device,submission->full_device,implementation->f32_scratch, elements,operation,rounds,
             implementation->round_timeout_ns);
     if ( launch_result != 0 ) {
-        fprintf(stderr,"MESH-LAUNCH-FAIL rank=%u wait=%s cuda=%d (%s)\n",
+        const SparkDeviceError *dev_err = SparkDeviceLastError();
+        fprintf(stderr,"MESH-LAUNCH-FAIL rank=%u wait=%s cuda=%d (%s) detail=%s\n",
             implementation->tp_rank,implementation->hardware_wait != 0u ? "hardware" : "spin",
-            launch_result,SparkGpuGetErrorString(launch_result));
+            launch_result,SparkGpuGetErrorString(launch_result),
+            (dev_err != 0 && dev_err->text[0] != '\0') ? dev_err->text : "none");
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
     if ( stage == SPARK_TP_MESH_STAGE_PUBLISH ) return SPARK_STATUS_OK;

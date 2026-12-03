@@ -800,6 +800,24 @@ static SparkStatus DeviceQueueSettled(SparkDeviceQueue *queue, const char *opera
 	return(status);
 }
 
+static SparkStatus DeviceQueueEnsureRoom(SparkDeviceQueue *queue, const char *operation)
+{
+	uint64_t target = 0u;
+	while ( queue->recording == 0 && SparkDeviceBackendQueueNeedsDrain(queue,&target) != 0u ) {
+		SparkStatus status;
+		queue->waiters++;
+		pthread_mutex_unlock(&device_mutex);
+		status = SparkDeviceBackendQueueWait(queue,target,SPARK_DEVICE_WAIT_FOREVER);
+		pthread_mutex_lock(&device_mutex);
+		queue->waiters--;
+		if ( status != SPARK_STATUS_OK ) return(status);
+		status = DeviceReady(operation,0);
+		if ( status == SPARK_STATUS_OK ) status = DeviceQueueValid(queue,operation);
+		if ( status != SPARK_STATUS_OK ) return(status);
+	}
+	return(SPARK_STATUS_OK);
+}
+
 static void DevicePinBuffer(const SparkDeviceBuffer *buffer, int32_t delta)
 {
 	SparkDeviceAllocation *allocation = DeviceAllocationOf(buffer);
@@ -877,6 +895,8 @@ SparkStatus SparkDeviceCopy(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 	status = DeviceReady("copy",0);
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueValid(queue,"copy");
+	if ( status == SPARK_STATUS_OK )
+		status = DeviceQueueEnsureRoom(queue,"copy");
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceRange("copy",destination,bytes,&target);
 	if ( status == SPARK_STATUS_OK )
@@ -979,6 +999,8 @@ SparkStatus SparkDeviceCopyAddresses(SparkDeviceQueue *queue, SparkDeviceAddress
 	status = DeviceReady("copy_addresses",0);
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueValid(queue,"copy_addresses");
+	if ( status == SPARK_STATUS_OK && queue->recording == 0 )
+		status = DeviceQueueEnsureRoom(queue,"copy_addresses");
 	if ( status == SPARK_STATUS_OK && (destination == 0u || source == 0u || bytes == 0u || destination + bytes < destination || source + bytes < source) )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"copy_addresses",queue->owner,0,"needs two device addresses and a size");
 	if ( status == SPARK_STATUS_OK && queue->recording != 0 )
@@ -1019,6 +1041,8 @@ SparkStatus SparkDeviceFill(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 	status = DeviceReady("fill",0);
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueValid(queue,"fill");
+	if ( status == SPARK_STATUS_OK )
+		status = DeviceQueueEnsureRoom(queue,"fill");
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceRange("fill",destination,bytes,&target);
 	if ( status == SPARK_STATUS_OK && DeviceWritable(target) == 0u )
@@ -1226,6 +1250,8 @@ SparkStatus SparkDeviceQueueHostCallback(SparkDeviceQueue *queue, SparkDeviceHos
 	status = DeviceReady("host_callback",0);
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueValid(queue,"host_callback");
+	if ( status == SPARK_STATUS_OK )
+		status = DeviceQueueEnsureRoom(queue,"host_callback");
 	if ( status == SPARK_STATUS_OK && queue->recording != 0 ) {
 		SparkDeviceNode node;
 		memset(&node,0,sizeof(node));
@@ -1349,6 +1375,10 @@ SparkStatus SparkDeviceEventRecord(SparkDeviceEvent *event, SparkDeviceQueue *qu
 	status = DeviceReady("event_record",0);
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueValid(queue,"event_record");
+	if ( status == SPARK_STATUS_OK )
+		status = DeviceQueueEnsureRoom(queue,"event_record");
+	if ( status == SPARK_STATUS_OK && event->id == 0u )
+		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"event_record",0,0,"needs a live event");
 	if ( status == SPARK_STATUS_OK && (slot = DeviceStampsSlot(event->stamps,queue->id)) < 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"event_record",queue->owner,0,"the event is in flight on too many queues");
 	if ( status == SPARK_STATUS_OK && queue->recording != 0 ) {
@@ -1385,6 +1415,10 @@ SparkStatus SparkDeviceQueueWaitEvent(SparkDeviceQueue *queue, SparkDeviceEvent 
 	status = DeviceReady("queue_wait_event",0);
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueValid(queue,"queue_wait_event");
+	if ( status == SPARK_STATUS_OK )
+		status = DeviceQueueEnsureRoom(queue,"queue_wait_event");
+	if ( status == SPARK_STATUS_OK && event->id == 0u )
+		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"queue_wait_event",0,0,"needs a live event");
 	if ( status == SPARK_STATUS_OK && event->recorded != 0u && (slot = DeviceStampsSlot(event->stamps,queue->id)) < 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"queue_wait_event",queue->owner,0,"the event is in flight on too many queues");
 	if ( status == SPARK_STATUS_OK && queue->recording != 0 ) {
@@ -1696,6 +1730,8 @@ SparkStatus SparkDeviceKernelLaunch(SparkDeviceQueue *queue, const SparkDeviceKe
 	status = DeviceReady("kernel_launch",0);
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueValid(queue,"kernel_launch");
+	if ( status == SPARK_STATUS_OK )
+		status = DeviceQueueEnsureRoom(queue,"kernel_launch");
 	if ( status == SPARK_STATUS_OK && ((live = DeviceKernelLive(kernel)) == 0 || launch == 0) )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",0,0,"needs a live kernel and a launch");
 	if ( status == SPARK_STATUS_OK )
@@ -1886,10 +1922,14 @@ SparkStatus SparkDeviceProgramRun(SparkDeviceProgram *program, SparkDeviceQueue 
 	SparkStatus status;
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("program_run",0);
-	if ( status == SPARK_STATUS_OK && DeviceProgramLive(program) == 0 )
-		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"program_run",0,0,"not a live program");
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceQueueSettled(queue,"program_run");
+	if ( status == SPARK_STATUS_OK )
+		status = DeviceQueueEnsureRoom(queue,"program_run");
+	if ( status == SPARK_STATUS_OK )
+		status = DeviceQueueSettled(queue,"program_run");
+	if ( status == SPARK_STATUS_OK && DeviceProgramLive(program) == 0 )
+		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"program_run",0,0,"not a live program");
 	if ( status == SPARK_STATUS_OK && (count != program->values || (count != 0u && values == 0)) )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"program_run",program->name,0,"a run passes exactly the program's patch values");
 	if ( status == SPARK_STATUS_OK && program->place_count > sizeof(placed_stack) / sizeof(placed_stack[0]) &&
