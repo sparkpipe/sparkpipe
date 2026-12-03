@@ -215,22 +215,8 @@ model hy4 extends ReferenceMlaTransformer@latest {
 }
 
 model inkling2_mini extends ReferenceMoeTransformer@latest {
-    hidden = 2304;
-    layers = 24;
-    logical_layers = 48;
-    vocab = 201024;
-    heads = 24;
-    kv_heads = 8;
-    head_dim = 128;
-    sliding_window = 1024;
-    conv_kernel = 4;
-    moe_experts = 128;
-    moe_topk = 8;
-    moe_intermediate = 1152;
-    moe_codec = NVFP4_UE4M3;
-    tp_degree = 1;
-    logit_softcap = 30.0;
-    bundle_select = ["ink2_*"];
+    hidden = 2304; layers = 24; logical_layers = 48; vocab = 201024; heads = 24; kv_heads = 8; head_dim = 128; sliding_window = 1024; conv_kernel = 4;
+    moe_experts = 128; moe_topk = 8; moe_intermediate = 1152; moe_codec = NVFP4_UE4M3; tp_degree = 1; logit_softcap = 30.0; bundle_select = ["ink2_*"];
 }
 
 model minimax_m31_flash extends ReferenceMoeTransformer@latest {
@@ -238,13 +224,12 @@ model minimax_m31_flash extends ReferenceMoeTransformer@latest {
     dense_layers = 3; intermediate = 12288; moe_experts = 128; moe_topk = 4; moe_intermediate = 3072; shared_experts = 1; weight_codec = MXFP8_UE8M0; moe_codec = NVFP4_UE4M3; index_heads = 4; index_topk = 16; bundle_select = ["mm3_*"];
 }
 
+model step5_preview extends ReferenceMoeTransformer@latest {
+    hidden = 4096; layers = 92; vocab = 128896; heads = 64; kv_heads = 4; head_dim = 192; sliding_window = 512; attention_period = 4; moe_experts = 352; moe_topk = 8;
+    moe_intermediate = 1536; shared_experts = 1; dense_layers = 4; index_heads = 16; index_topk = 512; moe_codec = FP8_E4M3; rms_eps = 1e-5; bundle_select = ["step5_*"];
+}
+
 model drafters extends ReferenceTransformer@latest {
-    hidden = 4096;
-    layers = 5;
-    vocab = 151936;
-    heads = 32;
-    kv_heads = 8;
-    head_dim = 128;
-    rms_eps = 1e-6;
+    hidden = 4096; layers = 5; vocab = 151936; heads = 32; kv_heads = 8; head_dim = 128; rms_eps = 1e-6;
     bundle_select = ["draft_*", "bf16_rmsnorm_pdl_bf16x8", "fused_residual_rmsnorm_bf16_pdl_bf16x8", "fused_residual_rmsnorm_bf16_round_pdl_bf16x8"];
 }

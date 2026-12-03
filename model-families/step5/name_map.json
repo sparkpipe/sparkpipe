@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "family": "step5",
+  "contract": "model_contracts/step5_preview_authoritative.json",
+  "layer_classes": {
+    "sliding_layers": [
+      0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22,
+      24, 25, 26, 28, 29, 30, 32, 33, 34, 36, 37, 38, 40, 41, 42, 44, 45, 46,
+      48, 49, 50, 52, 53, 54, 56, 57, 58, 60, 61, 62, 64, 65, 66, 68, 69, 70,
+      72, 73, 74, 76, 77, 78, 80, 81, 82, 84, 85, 86, 88, 89, 90
+    ],
+    "csa_full_layers": [
+      3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43, 47, 51, 55, 59, 63, 67, 71, 75, 79, 83, 87, 91
+    ],
+    "dense_mlp_layers": [0, 1, 2, 91],
+    "fp8_moe_layers": [
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+      21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+      39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56,
+      57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+      75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87
+    ],
+    "bf16_moe_layers": [88, 89, 90],
+    "mtp_layers": [92, 93, 94]
+  },
+  "dispatch": {
+    "sliding": "layer < 92 and layer % 4 != 3 (69 layers, window=512, theta=10000, rotary=192)",
+    "csa_full": "layer < 92 and layer % 4 == 3 (23 layers, theta=10000000, rotary=64, llama3 scaling, CSA topk=512 regions of 8 tokens)",
+    "dense_mlp": "layer in {0, 1, 2, 91} or layer >= 92 (inter=13824, clamped SwiGLU limit=7.0)",
+    "fp8_moe": "3 <= layer <= 87 (352 FP8 block-128 experts, top_k=8, inter=1536, shared=1536 BF16)",
+    "bf16_moe": "88 <= layer <= 90 (352 BF16 experts, top_k=8, inter=1536, shared=1536 BF16)",
+    "mtp": "92 <= layer <= 94 (3 native MTP heads: enorm + hnorm + eh_proj + sliding dense block + shared_head)"
+  },
+  "reference_semantics": {
+    "residual": "FP32 residual stream throughout all 92 layers and 3 MTP layers",
+    "rmsnorm": "zero-centered F32 RMSNorm y = (x / rms(x)) * (1.0 + w), eps=1e-5; final/MTP-hnorm narrow FP32->BF16 before RMSNorm",
+    "swiglu": "asymmetric clamped SwiGLU in FP32: bf16(min(silu(gate), 7.0) * clamp(up, -7.0, 7.0))",
+    "attention": "head_dim=192, 64 Q heads, 4 KV heads, zero-centered QK-norm rounded to BF16 before NeoX RoPE, head-wise sigmoid(g_proj(x)) gate",
+    "csa_indexer": "proxy_dim=256, 16 Q heads (4 per KV group), Q zero-centered RMSNorm + 32d RoPE, K standard LayerNorm + 32d RoPE, scalar-max exp(z) region compression (8 tokens -> BF16 -> FP8 E4M3), E4M3 weighted-ReLU scoring, top-512 history regions + current region",
+    "moe_routing": "F32 gate logits -> sigmoid -> + router_bias -> top-8 (lower-index tiebreak) -> unbiased prob renorm * 3.0",
+    "mtp": "concat(enorm(emb), hnorm(bf16(prev_h))) -> eh_proj -> sliding dense block -> shared_head.norm + shared_head.output"
+  },
+  "tensors": {
+    "global": {
+      "embed": "model.embed_tokens.weight",
+      "head_norm": "model.norm.weight",
+      "head": "lm_head.weight"
+    },
+    "layer_common": {
+      "attn_norm": "model.layers.{L}.input_layernorm.weight",
+      "mlp_norm": "model.layers.{L}.post_attention_layernorm.weight",
+      "attn.q_proj": "model.layers.{L}.self_attn.q_proj.weight",
+      "attn.k_proj": "model.layers.{L}.self_attn.k_proj.weight",
+      "attn.v_proj": "model.layers.{L}.self_attn.v_proj.weight",
+      "attn.g_proj": "model.layers.{L}.self_attn.g_proj.weight",
+      "attn.o_proj": "model.layers.{L}.self_attn.o_proj.weight",
+      "attn.q_norm": "model.layers.{L}.self_attn.q_norm.weight",
+      "attn.k_norm": "model.layers.{L}.self_attn.k_norm.weight"
+    },
+    "layer_csa_extra": {
+      "attn.ssmax_s": "model.layers.{L}.self_attn.ssmax_s",
+      "attn.indexer_q": "model.layers.{L}.self_attn.sparse_indexer_q.weight",
+      "attn.indexer_q_norm": "model.layers.{L}.self_attn.sparse_indexer_q_norm.weight",
+      "attn.indexer_k": "model.layers.{L}.self_attn.sparse_indexer_k.weight",
+      "attn.indexer_k_norm_w": "model.layers.{L}.self_attn.sparse_indexer_k_norm.weight",
+      "attn.indexer_k_norm_b": "model.layers.{L}.self_attn.sparse_indexer_k_norm.bias",
+      "attn.indexer_z": "model.layers.{L}.self_attn.sparse_indexer_z.weight",
+      "attn.indexer_w": "model.layers.{L}.self_attn.sparse_indexer_w.weight"
+    },
+    "layer_dense_mlp": {
+      "mlp.gate_proj": "model.layers.{L}.mlp.gate_proj.weight",
+      "mlp.up_proj": "model.layers.{L}.mlp.up_proj.weight",
+      "mlp.down_proj": "model.layers.{L}.mlp.down_proj.weight"
+    },
+    "layer_moe": {
+      "moe.gate": "model.layers.{L}.moe.gate.weight",
+      "moe.router_bias": "model.layers.{L}.moe.router_bias",
+      "moe.w1": "model.layers.{L}.moe.gate_proj.weight",
+      "moe.w1.scale": "model.layers.{L}.moe.gate_proj.weight_scale_inv",
+      "moe.w3": "model.layers.{L}.moe.up_proj.weight",
+      "moe.w3.scale": "model.layers.{L}.moe.up_proj.weight_scale_inv",
+      "moe.w2": "model.layers.{L}.moe.down_proj.weight",
+      "moe.w2.scale": "model.layers.{L}.moe.down_proj.weight_scale_inv",
+      "share.gate_proj": "model.layers.{L}.share_expert.gate_proj.weight",
+      "share.up_proj": "model.layers.{L}.share_expert.up_proj.weight",
+      "share.down_proj": "model.layers.{L}.share_expert.down_proj.weight"
+    },
+    "layer_mtp_extra": {
+      "mtp.enorm": "model.layers.{L}.enorm.weight",
+      "mtp.hnorm": "model.layers.{L}.hnorm.weight",
+      "mtp.eh_proj": "model.layers.{L}.eh_proj.weight",
+      "mtp.head_norm": "model.layers.{L}.transformer.shared_head.norm.weight",
+      "mtp.head_output": "model.layers.{L}.transformer.shared_head.output.weight"
+    }
+  }
+}
