@@ -453,9 +453,10 @@ def verify_compiler_audit_fixes():
     umov_idxs = [i for i, (lo, _) in enumerate(qmma_insns) if (lo & 0xFFFF) == 0x7882]
     qmma_idxs = [i for i, (lo, _) in enumerate(qmma_insns) if (lo & 0xFFFF) == 0x747A]
     assert len(umov_idxs) == 2 and len(qmma_idxs) == 2
-    assert stall_between(qmma_insns, umov_idxs[0], qmma_idxs[0]) >= 6
-    assert stall_between(qmma_insns, qmma_idxs[0], umov_idxs[1]) >= 6
-    assert stall_between(qmma_insns, umov_idxs[1], qmma_idxs[1]) >= 6
+    umov_urs = [(qmma_insns[i][0] >> 16) & 0xFF for i in umov_idxs]
+    assert umov_urs == [6, 9] and umov_idxs[1] < qmma_idxs[0], (umov_urs, umov_idxs, qmma_idxs)
+    assert stall_between(qmma_insns, umov_idxs[0], qmma_idxs[0]) >= 9
+    assert stall_between(qmma_insns, umov_idxs[1], qmma_idxs[1]) >= 9
     mov_sc = [i for i, (lo, _) in enumerate(qmma_insns) if (lo & 0xFFF) == 0x802 and ((lo >> 32) & 0xFFFFFFFF) == 0x8281807F]
     assert mov_sc and stall_between(qmma_insns, mov_sc[0], qmma_idxs[0]) >= 8
 

@@ -21,469 +21,121 @@
 
 #include "sparkpipe/spark_sha256.h"
 
-enum
-{
-    SKL2_ARENA_BLOCK_CAP = 262144u,
-    SKL2_SHA256_BYTES = SPARK_SHA256_DIGEST_BYTES,
-    SKL2_SHA256_HEX_LEN = SPARK_SHA256_HEX_BYTES,
-    SKL2_ERR_MSG_CAP = 1024u,
-    SKL2_ERR_CODE_CAP = 64u,
-    SKL2_PATH_CAP = 4096u,
-    SKL2_MAX_REGS_PER_VAL = 8u,
-    SKL2_REG_LIMIT = 248u,
-    SKL2_UREG_LIMIT = 64u,
-    SKL2_PRED_LIMIT = 8u,
-    SKL2_BAR_COUNT = 6u,
-    SKL2_BSSY_MAX_DEPTH = 16u,
-    SKL2_MAX_CCN = 16u,
-    SKL2_MAX_NESTING = 4u,
-    SKL2_MAX_KERNEL_STMTS = 80u,
-    SKL2_DUP_WINDOW = 8u
+enum {
+    SKL2_ARENA_BLOCK_CAP = 262144u, SKL2_SHA256_BYTES = SPARK_SHA256_DIGEST_BYTES,
+    SKL2_SHA256_HEX_LEN = SPARK_SHA256_HEX_BYTES, SKL2_ERR_MSG_CAP = 1024u,
+    SKL2_ERR_CODE_CAP = 64u, SKL2_PATH_CAP = 4096u, SKL2_MAX_REGS_PER_VAL = 8u,
+    SKL2_REG_LIMIT = 248u, SKL2_UREG_LIMIT = 64u, SKL2_PRED_LIMIT = 8u,
+    SKL2_BAR_COUNT = 6u, SKL2_BSSY_MAX_DEPTH = 16u, SKL2_MAX_CCN = 16u,
+    SKL2_MAX_NESTING = 4u, SKL2_MAX_KERNEL_STMTS = 80u, SKL2_DUP_WINDOW = 8u
 };
 
-typedef struct Skl2ArenaChunk
-{
-    struct Skl2ArenaChunk *next;
-    size_t used;
-    size_t cap;
-    uint8_t data[];
-} Skl2ArenaChunk;
+typedef struct Skl2ArenaChunk { struct Skl2ArenaChunk *next; size_t used; size_t cap; uint8_t data[]; } Skl2ArenaChunk;
+typedef struct Skl2Arena { Skl2ArenaChunk *head; } Skl2Arena;
+typedef struct Skl2Buf { uint8_t *data; size_t len; size_t cap; } Skl2Buf;
+typedef struct Skl2Vec { void **items; size_t len; size_t cap; } Skl2Vec;
+typedef struct Skl2MapEntry { const char *key; uint64_t hash; void *val; int used; } Skl2MapEntry;
+typedef struct Skl2Map { Skl2MapEntry *entries; size_t cap; size_t len; size_t filled; const char **order; size_t order_cap; } Skl2Map;
 
-typedef struct Skl2Arena
-{
-    Skl2ArenaChunk *head;
-} Skl2Arena;
-
-typedef struct Skl2Buf
-{
-    uint8_t *data;
-    size_t len;
-    size_t cap;
-} Skl2Buf;
-
-typedef struct Skl2Vec
-{
-    void **items;
-    size_t len;
-    size_t cap;
-} Skl2Vec;
-
-typedef struct Skl2MapEntry
-{
-    const char *key;
-    uint64_t hash;
-    void *val;
-    int used;
-} Skl2MapEntry;
-
-typedef struct Skl2Map
-{
-    Skl2MapEntry *entries;
-    size_t cap;
-    size_t len;
-    size_t filled;
-    const char **order;
-    size_t order_cap;
-} Skl2Map;
-
-typedef struct Skl2Err
-{
-    int has_jmp;
-    jmp_buf jmp;
-    char code[SKL2_ERR_CODE_CAP];
-    char file[SKL2_PATH_CAP];
-    int line;
-    char msg[SKL2_ERR_MSG_CAP];
+typedef struct Skl2Err {
+    int has_jmp; jmp_buf jmp; char code[SKL2_ERR_CODE_CAP]; char file[SKL2_PATH_CAP]; int line; char msg[SKL2_ERR_MSG_CAP];
 } Skl2Err;
 
-typedef enum Skl2TokKind
-{
-    TOK_EOF = 0,
-    TOK_IDENT,
-    TOK_KW,
-    TOK_TYPE,
-    TOK_INT,
-    TOK_HEX,
-    TOK_FLOAT,
-    TOK_STRING,
-    TOK_DOTDOT,
-    TOK_FATARROW,
-    TOK_ARROW,
-    TOK_COLON2,
-    TOK_OP2,
-    TOK_OP1
+typedef enum Skl2TokKind {
+    TOK_EOF = 0, TOK_IDENT, TOK_KW, TOK_TYPE, TOK_INT, TOK_HEX, TOK_FLOAT,
+    TOK_STRING, TOK_DOTDOT, TOK_FATARROW, TOK_ARROW, TOK_COLON2, TOK_OP2, TOK_OP1
 } Skl2TokKind;
 
-typedef struct Skl2Tok
-{
-    Skl2TokKind kind;
-    const char *val;
-    int line;
-} Skl2Tok;
+typedef struct Skl2Tok { Skl2TokKind kind; const char *val; int line; } Skl2Tok;
 
-typedef enum Skl2ExprKind
-{
-    EXPR_INT = 0,
-    EXPR_FLOAT,
-    EXPR_STR,
-    EXPR_IDENT,
-    EXPR_UN,
-    EXPR_BIN,
-    EXPR_TERNARY,
-    EXPR_CALL,
-    EXPR_INDEX,
-    EXPR_FIELD
+typedef enum Skl2ExprKind {
+    EXPR_INT = 0, EXPR_FLOAT, EXPR_STR, EXPR_IDENT, EXPR_UN,
+    EXPR_BIN, EXPR_TERNARY, EXPR_CALL, EXPR_INDEX, EXPR_FIELD
 } Skl2ExprKind;
 
 typedef struct Skl2Expr Skl2Expr;
-
-struct Skl2Expr
-{
-    Skl2ExprKind kind;
-    int64_t ival;
-    uint8_t is_u64;
-    double fval;
-    const char *sval;
-    const char *op;
-    Skl2Expr *a;
-    Skl2Expr *b;
-    Skl2Expr *c;
-    Skl2Expr **args;
-    size_t arg_count;
+struct Skl2Expr {
+    Skl2ExprKind kind; int64_t ival; uint8_t is_u64; double fval; const char *sval; const char *op;
+    Skl2Expr *a; Skl2Expr *b; Skl2Expr *c; Skl2Expr **args; size_t arg_count;
 };
 
-typedef enum Skl2StmtKind
-{
-    STMT_SHARED = 0,
-    STMT_REG_ARRAY,
-    STMT_DECL,
-    STMT_RETURN,
-    STMT_BREAK,
-    STMT_WHILE,
-    STMT_ASSIGN,
-    STMT_EXPR,
-    STMT_IF,
-    STMT_IF_CONSTEXPR,
-    STMT_UNROLL,
-    STMT_FOR,
-    STMT_PIPELINE_FOR
+typedef enum Skl2StmtKind {
+    STMT_SHARED = 0, STMT_REG_ARRAY, STMT_DECL, STMT_RETURN, STMT_BREAK, STMT_WHILE, STMT_ASSIGN,
+    STMT_EXPR, STMT_IF, STMT_IF_CONSTEXPR, STMT_UNROLL, STMT_FOR, STMT_PIPELINE_FOR
 } Skl2StmtKind;
 
 typedef struct Skl2Stmt Skl2Stmt;
-
-typedef struct Skl2StmtList
-{
-    Skl2Stmt **items;
-    size_t len;
-    size_t cap;
-} Skl2StmtList;
-
-struct Skl2Stmt
-{
-    Skl2StmtKind kind;
-    int line;
-    const char *storage;
-    const char *vtype;
-    const char *name;
-    const char *op;
-    Skl2Expr *e1;
-    Skl2Expr *e2;
-    Skl2Expr *e3;
-    Skl2Stmt *step;
-    Skl2StmtList body;
-    Skl2StmtList else_body;
+typedef struct Skl2StmtList { Skl2Stmt **items; size_t len; size_t cap; } Skl2StmtList;
+struct Skl2Stmt {
+    Skl2StmtKind kind; int line; const char *storage; const char *vtype; const char *name; const char *op;
+    Skl2Expr *e1; Skl2Expr *e2; Skl2Expr *e3; Skl2Stmt *step; Skl2StmtList body; Skl2StmtList else_body;
 };
 
-typedef struct Skl2Attr
-{
-    int has_pdl;
-    int has_export;
-    int has_cluster;
-    int cluster[3];
-    const char *concept_name;
-} Skl2Attr;
+typedef struct Skl2Attr { int has_pdl; int has_export; int has_cluster; int cluster[3]; const char *concept_name; } Skl2Attr;
+typedef struct Skl2ParamDef { const char *name; const char *type; int is_ptr; int is_blob; Skl2Expr *blob_bytes; Skl2Expr *blob_align; Skl2Expr *cond; } Skl2ParamDef;
 
-typedef struct Skl2ParamDef
-{
-    const char *name;
-    const char *type;
-    int is_ptr;
-    int is_blob;
-    Skl2Expr *blob_bytes;
-    Skl2Expr *blob_align;
-    Skl2Expr *cond;
-} Skl2ParamDef;
-
-typedef struct Skl2KernelDef
-{
-    const char *name;
-    const char **tparams;
-    size_t tparam_count;
-    Skl2Expr *block_expr;
-    Skl2Expr *regs_expr;
-    Skl2ParamDef *params;
-    size_t param_count;
-    Skl2StmtList body;
-    Skl2Attr attrs;
-    int is_template;
-    int is_private;
-    const char *file;
-    int line;
+typedef struct Skl2KernelDef {
+    const char *name; const char **tparams; size_t tparam_count; Skl2Expr *block_expr; Skl2Expr *regs_expr;
+    Skl2ParamDef *params; size_t param_count; Skl2StmtList body; Skl2Attr attrs;
+    int is_template; int is_private; const char *file; int line;
 } Skl2KernelDef;
 
-typedef struct Skl2MacroDef
-{
-    const char *name;
-    const char **params;
-    size_t param_count;
-    Skl2StmtList body;
-    Skl2Attr attrs;
-    const char *file;
-    int line;
-} Skl2MacroDef;
+typedef struct Skl2MacroDef { const char *name; const char **params; size_t param_count; Skl2StmtList body; Skl2Attr attrs; const char *file; int line; } Skl2MacroDef;
+typedef struct Skl2InstDef { const char *tpl_name; Skl2Expr **args; size_t arg_count; const char *name; const char *file; int line; } Skl2InstDef;
+typedef struct Skl2ConstDef { const char *name; Skl2Expr *expr; const char *file; int line; } Skl2ConstDef;
+typedef struct Skl2UseDef { const char *ref; const char *version; const char *file; int line; } Skl2UseDef;
+typedef struct Skl2PolicyRule { Skl2Expr *cond; const char *target; } Skl2PolicyRule;
+typedef struct Skl2Policy { Skl2PolicyRule *rules; size_t rule_count; const char *default_target; } Skl2Policy;
+typedef struct Skl2Fusion { const char **lhs; size_t lhs_count; const char *rhs; } Skl2Fusion;
 
-typedef struct Skl2InstDef
-{
-    const char *tpl_name;
-    Skl2Expr **args;
-    size_t arg_count;
-    const char *name;
-    const char *file;
-    int line;
-} Skl2InstDef;
-
-typedef struct Skl2ConstDef
-{
-    const char *name;
-    Skl2Expr *expr;
-    const char *file;
-    int line;
-} Skl2ConstDef;
-
-typedef struct Skl2UseDef
-{
-    const char *ref;
-    const char *version;
-    const char *file;
-    int line;
-} Skl2UseDef;
-
-typedef struct Skl2PolicyRule
-{
-    Skl2Expr *cond;
-    const char *target;
-} Skl2PolicyRule;
-
-typedef struct Skl2Policy
-{
-    Skl2PolicyRule *rules;
-    size_t rule_count;
-    const char *default_target;
-} Skl2Policy;
-
-typedef struct Skl2Fusion
-{
-    const char **lhs;
-    size_t lhs_count;
-    const char *rhs;
-} Skl2Fusion;
-
-typedef enum Skl2KvKind
-{
-    KV_NULL = 0,
-    KV_BOOL,
-    KV_INT,
-    KV_FLOAT,
-    KV_STR,
-    KV_LIST,
-    KV_BLOCK,
-    KV_CALL,
-    KV_POLICY,
-    KV_USES,
-    KV_FUSIONS
+typedef enum Skl2KvKind {
+    KV_NULL = 0, KV_BOOL, KV_INT, KV_FLOAT, KV_STR, KV_LIST, KV_BLOCK, KV_CALL, KV_POLICY, KV_USES, KV_FUSIONS
 } Skl2KvKind;
 
 typedef struct Skl2KvVal Skl2KvVal;
-typedef struct Skl2KvBlock Skl2KvBlock;
-
-struct Skl2KvBlock
-{
-    Skl2Map fields;
-    const char *file;
-    int line;
+typedef struct Skl2KvBlock { Skl2Map fields; const char *file; int line; } Skl2KvBlock;
+struct Skl2KvVal {
+    Skl2KvKind kind; int bval; int64_t ival; double fval; const char *sval;
+    Skl2KvVal **items; size_t count; Skl2KvBlock *block; Skl2Policy *policy;
+    Skl2UseDef *uses; size_t use_count; Skl2Fusion *fusions; size_t fusion_count;
 };
 
-struct Skl2KvVal
-{
-    Skl2KvKind kind;
-    int bval;
-    int64_t ival;
-    double fval;
-    const char *sval;
-    Skl2KvVal **items;
-    size_t count;
-    Skl2KvBlock *block;
-    Skl2Policy *policy;
-    Skl2UseDef *uses;
-    size_t use_count;
-    Skl2Fusion *fusions;
-    size_t fusion_count;
-};
+typedef struct Skl2PrimDef { const char *name; const char *version; Skl2KvBlock *spec; const char *file; int line; } Skl2PrimDef;
+typedef struct Skl2ModelDef { const char *name; const char *version; const char *extends; const char *extends_version; Skl2KvBlock *spec; const char *file; int line; } Skl2ModelDef;
+typedef struct Skl2Import { const char *path; int line; } Skl2Import;
 
-typedef struct Skl2PrimDef
-{
-    const char *name;
-    const char *version;
-    Skl2KvBlock *spec;
-    const char *file;
-    int line;
-} Skl2PrimDef;
-
-typedef struct Skl2ModelDef
-{
-    const char *name;
-    const char *version;
-    const char *extends;
-    const char *extends_version;
-    Skl2KvBlock *spec;
-    const char *file;
-    int line;
-} Skl2ModelDef;
-
-typedef struct Skl2Import
-{
-    const char *path;
-    int line;
-} Skl2Import;
-
-typedef struct Skl2Unit
-{
-    Skl2Vec files;
-    Skl2Vec imports;
-    Skl2Vec uses;
-    Skl2Map consts;
-    Skl2Map codecs;
-    Skl2Map epilogues;
-    Skl2Map concepts;
-    Skl2Map primitives;
-    Skl2Map macros;
-    Skl2Map templates;
-    Skl2Vec instantiations;
-    Skl2Vec kernels;
-    Skl2Map models;
+typedef struct Skl2Unit {
+    Skl2Vec files; Skl2Vec imports; Skl2Vec uses; Skl2Map consts; Skl2Map codecs; Skl2Map epilogues; Skl2Map concepts;
+    Skl2Map primitives; Skl2Map macros; Skl2Map templates; Skl2Vec instantiations; Skl2Vec kernels; Skl2Map models;
 } Skl2Unit;
 
-typedef enum Skl2MetaKind
-{
-    META_NONE = 0,
-    META_INT,
-    META_FLOAT,
-    META_STR,
-    META_DICT
-} Skl2MetaKind;
+typedef enum Skl2MetaKind { META_NONE = 0, META_INT, META_FLOAT, META_STR, META_DICT } Skl2MetaKind;
+typedef struct Skl2MetaVal { Skl2MetaKind kind; int64_t ival; uint8_t is_u64; double fval; const char *sval; Skl2Map *dict; } Skl2MetaVal;
+typedef struct Skl2LoweredParam { const char *name; const char *type; int is_ptr; int is_blob; uint32_t blob_bytes; uint32_t blob_align; } Skl2LoweredParam;
 
-typedef struct Skl2MetaVal
-{
-    Skl2MetaKind kind;
-    int64_t ival;
-    uint8_t is_u64;
-    double fval;
-    const char *sval;
-    Skl2Map *dict;
-} Skl2MetaVal;
-
-typedef struct Skl2LoweredParam
-{
-    const char *name;
-    const char *type;
-    int is_ptr;
-    int is_blob;
-    uint32_t blob_bytes;
-    uint32_t blob_align;
-} Skl2LoweredParam;
-
-typedef struct Skl2LoweredKernel
-{
-    const char *name;
-    const char *file;
-    int line;
-    int pdl;
-    uint32_t block;
-    uint32_t regs;
-    Skl2LoweredParam *params;
-    size_t param_count;
-    Skl2StmtList body;
-    int has_cluster;
-    uint32_t cluster[3];
-    Skl2Map reg_arrays;
+typedef struct Skl2LoweredKernel {
+    const char *name; const char *file; int line; int pdl; uint32_t block; uint32_t regs;
+    Skl2LoweredParam *params; size_t param_count; Skl2StmtList body;
+    int has_cluster; uint32_t cluster[3]; Skl2Map reg_arrays;
 } Skl2LoweredKernel;
 
-typedef struct Skl2LoweredProg
-{
-    Skl2Map consts;
-    Skl2LoweredKernel **kernels;
-    size_t kernel_count;
-} Skl2LoweredProg;
+typedef struct Skl2LoweredProg { Skl2Map consts; Skl2LoweredKernel **kernels; size_t kernel_count; } Skl2LoweredProg;
+typedef struct Skl2ParamMeta { const char *name; const char *kind; uint32_t align; uint32_t bytes; uint32_t offset; } Skl2ParamMeta;
+typedef struct Skl2Insn { uint64_t lo; uint64_t hi; } Skl2Insn;
 
-typedef struct Skl2ParamMeta
-{
-    const char *name;
-    const char *kind;
-    uint32_t align;
-    uint32_t bytes;
-    uint32_t offset;
-} Skl2ParamMeta;
-
-typedef struct Skl2Insn
-{
-    uint64_t lo;
-    uint64_t hi;
-} Skl2Insn;
-
-typedef struct Skl2KernelImage
-{
-    const char *name;
-    Skl2Insn *insns;
-    size_t insn_count;
-    Skl2ParamMeta *params;
-    size_t param_count;
-    uint32_t param_bytes;
-    uint32_t registers;
-    uint32_t max_threads;
-    uint32_t barriers;
-    uint32_t smem_bytes;
-    uint32_t stack_bytes;
-    int has_cluster;
-    uint32_t cluster[3];
+typedef struct Skl2KernelImage {
+    const char *name; Skl2Insn *insns; size_t insn_count; Skl2ParamMeta *params; size_t param_count;
+    uint32_t param_bytes; uint32_t registers; uint32_t max_threads; uint32_t barriers;
+    uint32_t smem_bytes; uint32_t stack_bytes; int has_cluster; uint32_t cluster[3];
 } Skl2KernelImage;
 
-typedef struct Skl2ResolvedModel
-{
-    const char *name;
-    const char *version;
-    Skl2Vec inheritance;
-    uint32_t resolved_fields;
-    uint32_t diff_fields;
-    Skl2Map resolved_primitives;
-    Skl2KvBlock *spec;
-    Skl2Vec fusions;
-    Skl2Vec kernels;
-    Skl2Vec compiled_kernels;
+typedef struct Skl2ResolvedModel {
+    const char *name; const char *version; Skl2Vec inheritance; uint32_t resolved_fields; uint32_t diff_fields;
+    Skl2Map resolved_primitives; Skl2KvBlock *spec; Skl2Vec fusions; Skl2Vec kernels; Skl2Vec compiled_kernels;
 } Skl2ResolvedModel;
 
-typedef struct Skl2ModelPlan
-{
-    Skl2Map models;
-    Skl2Vec unique_kernels;
-    Skl2Map shared_kernels;
-    double dedup_ratio;
-} Skl2ModelPlan;
-
-typedef struct Skl2Rename
-{
-    const char *src;
-    const char *dst;
-} Skl2Rename;
+typedef struct Skl2ModelPlan { Skl2Map models; Skl2Vec unique_kernels; Skl2Map shared_kernels; double dedup_ratio; } Skl2ModelPlan;
+typedef struct Skl2Rename { const char *src; const char *dst; } Skl2Rename;
 
 void skl2_arena_init(Skl2Arena *a);
 void skl2_arena_free(Skl2Arena *a);
