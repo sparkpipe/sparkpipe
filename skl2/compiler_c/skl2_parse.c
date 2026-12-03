@@ -351,6 +351,8 @@ static Skl2Stmt *parse_stmt(Skl2Parser *p) {
     }
     if (t->kind == TOK_KW && (strcmp(t->val, "for") == 0 || strcmp(t->val, "pipeline") == 0)) {
         int is_pipe = p_match(p, TOK_KW, "pipeline");
+        Skl2Expr *stages = NULL;
+        if (is_pipe && p_match(p, TOK_OP1, "(")) { stages = parse_expr(p); p_eat(p, TOK_OP1, ")"); }
         p_eat(p, TOK_KW, "for"); p_eat(p, TOK_OP1, "(");
         const char *storage = "reg";
         if (p_cur(p)->kind == TOK_KW && (strcmp(p_cur(p)->val, "reg") == 0 || strcmp(p_cur(p)->val, "ureg") == 0)) storage = p_eat(p, TOK_KW, NULL)->val;
@@ -362,7 +364,7 @@ static Skl2Stmt *parse_stmt(Skl2Parser *p) {
         static const char *const kAsgOps[] = { "=", "+=", "-=", "*=", "&=", "|=" };
         if (!skl2_str_in_list(sopt->val, kAsgOps, 6u)) skl2_fail(p->err, "E_SYNTAX", p->file, sopt->line, "expected assignment operator in for step, got '%s'", sopt->val);
         step->op = sopt->val; step->e2 = parse_expr(p); p_eat(p, TOK_OP1, ")");
-        st->step = step; st->body = parse_block(p); return st;
+        st->e3 = stages; st->step = step; st->body = parse_block(p); return st;
     }
     Skl2Expr *lhs = parse_expr(p); const Skl2Tok *nt = p_cur(p);
     if ((nt->kind == TOK_OP1 || nt->kind == TOK_OP2) &&

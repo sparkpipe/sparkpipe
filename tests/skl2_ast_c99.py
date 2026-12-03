@@ -817,7 +817,8 @@ def _sub_unroll_stmts(stmts, var, val):
         elif k in ("for", "pipeline_for"):
             step = st[6]
             step2 = ("assign", step[1], _sub_unroll_var(step[2], var, val), _sub_unroll_var(step[3], var, val), step[-1])
-            out.append((k, st[1], st[2], st[3], _sub_unroll_var(st[4], var, val), _sub_unroll_var(st[5], var, val), step2, _sub_unroll_stmts(st[7], var, val), st[-1]))
+            extra = (_sub_unroll_var(st[8], var, val),) if len(st) == 10 else ()
+            out.append((k, st[1], st[2], st[3], _sub_unroll_var(st[4], var, val), _sub_unroll_var(st[5], var, val), step2, _sub_unroll_stmts(st[7], var, val), *extra, st[-1]))
         else:
             out.append(st)
     return out

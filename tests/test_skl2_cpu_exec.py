@@ -609,6 +609,30 @@ def main():
 
     test_mutation_detection()
     test_c99_shared_offsets_and_cluster_lds32()
+    with __import__("tempfile").TemporaryDirectory() as td:
+        p = pathlib.Path(td) / "pipe_k.skl2"
+        p.write_text(
+            "template kernel[32, 48] pk<K>(global u32* out, global u32* src, u32 n) {\n"
+            "    reg u32 acc = 0;\n"
+            "    pipeline(K) for (reg u32 i = tid_x(); i < n; i += 32) {\n"
+            "        reg u32 v = ldg32_stream(ptr_add(src, i, 4));\n"
+            "        acc = acc + (v ^ (i * 3));\n"
+            "    }\n"
+            "    stg32(ptr_add(out, tid_x(), 4), acc);\n"
+            "}\n"
+            "instantiate pk<2> as pk2;\ninstantiate pk<3> as pk3;\ninstantiate pk<4> as pk4;\n",
+            encoding="utf-8",
+        )
+        rel = __import__("os").path.relpath(str(p), str(ROOT))
+        _, pfns, _ = skl2_ast_c99.compile_and_load([(rel, ["pk2", "pk3", "pk4"])])
+        s_vals = [(i * 2654435761) & 0xFFFFFFFF for i in range(512)]
+        s_b, s_p = make_u32_buf(s_vals)
+        for kn in ("pk2", "pk3", "pk4"):
+            for n_trip in (0, 1, 32, 33, 64, 96, 128, 352):
+                o_b, o_p = make_u32_buf([0] * 32)
+                pfns[kn](1, 1, 1, 0, o_p, s_p, n_trip)
+                exp = [sum((s_vals[i] ^ (i * 3)) for i in range(t, n_trip, 32)) & 0xFFFFFFFF for t in range(32)]
+                assert list(o_b) == exp, f"{kn} mismatch at n={n_trip}"
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
