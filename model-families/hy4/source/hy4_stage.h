@@ -692,7 +692,7 @@ static inline SparkStatus HyStepEnd(void *model, void *frame_void, SparkStatus s
 
 CUDA_STAGE_DEFINE_STEP(HyStep, HyStepBegin, HyStepLayer, HyStepEnd, HyFrame, HyCfg((const HyState *)model)->layers)
 
-static inline SparkStatus HyKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
+static inline SparkStatus HyKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	HyState *state = (HyState *)model;
 	const HyConfig *g = HyCfg(state);

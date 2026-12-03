@@ -413,7 +413,7 @@ static inline SparkStatus Ink2StepEnd(void *model, void *frame_raw, SparkStatus 
 
 CUDA_STAGE_DEFINE_STEP(Ink2Step, Ink2StepBegin, Ink2StepLayer, Ink2StepEnd, Inkling2Frame, INK2_LAYERS)
 
-static inline SparkStatus Ink2KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_ptr)
+static inline SparkStatus Ink2KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_ptr)
 {
 	Inkling2State *s = (Inkling2State *)model;
 	const CudaStageState *b = Ink2BaseC(s);

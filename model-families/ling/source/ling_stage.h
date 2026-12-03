@@ -864,7 +864,7 @@ static inline SparkStatus LingStepEnd(void *model, void *frame_void, SparkStatus
 
 CUDA_STAGE_DEFINE_STEP(LingStep, LingStepBegin, LingStepLayer, LingStepEnd, LingFrame, LingCfg((const LingState *)model)->layers)
 
-static inline SparkStatus LingKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
+static inline SparkStatus LingKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	LingState *state = (LingState *)model;
 	const CudaStageState *base = LingBaseC(state);

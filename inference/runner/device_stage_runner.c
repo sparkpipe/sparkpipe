@@ -93,11 +93,10 @@ static SparkStatus RunnerLanes(SparkDeviceStageRunner *runner, uint64_t bytes)
 	return(status);
 }
 
-static SparkStatus RunnerRound(void *context, void *device_queue, uint32_t operation, uint32_t stage, uint32_t rows, uint32_t row_elements,
+static SparkStatus RunnerRound(void *context, SparkDeviceQueue *queue, uint32_t operation, uint32_t stage, uint32_t rows, uint32_t row_elements,
 	const void *local, void *full)
 {
 	SparkDeviceStageRunner *runner = (SparkDeviceStageRunner *)context;
-	SparkDeviceQueue *queue = (SparkDeviceQueue *)device_queue;
 	const uint32_t degree = runner->tp_degree, wide = operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_F32 ? 1u : 0u;
 	const uint64_t elements = (uint64_t)rows * (row_elements != 0u ? row_elements : runner->geometry.hidden);
 	const uint64_t lane_bytes = operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64 ? (uint64_t)rows * 8u :

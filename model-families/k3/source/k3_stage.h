@@ -76,7 +76,7 @@ struct SparkK3ModelState
 	uint32_t *group_row_offset, *group_tile_prefix_w1, *group_tile_prefix_w2, *dense_row_offset, *dense_tile_prefix;
 	float *kda_snapshots;
 	SparkK3RunnerLane lanes[2];
-	void (*layer_collective_override)(void *context, void *stream, uint32_t layer, uint32_t phase);
+	void (*layer_collective_override)(void *context, SparkDeviceQueue *stream, uint32_t layer, uint32_t phase);
 	void *layer_collective_context;
 	SparkStageRunnerStreamedPrefillConfig streamed_config;
 	K3Streamed *streamed;
@@ -271,7 +271,7 @@ static void K3RunnerRowShard(SparkK3ModelState *state, K3LayerBuffers *b, SparkG
 	if ( base == 1u ) K3RunnerRowShardTap(state, b, stream, rows, layer, row_offset, share, first, count);
 }
 
-static void K3RunnerLayerCollective(void *context, void *stream_void, uint32_t layer, uint32_t phase)
+static void K3RunnerLayerCollective(void *context, SparkDeviceQueue *stream_void, uint32_t layer, uint32_t phase)
 {
 	const SparkK3RunnerLane *lane = (const SparkK3RunnerLane *)context;
 	SparkK3ModelState *state = lane->state;
@@ -757,7 +757,7 @@ static uint32_t K3StepContext(const SparkK3ModelState *st, const SparkStageRunne
 	return ctx;
 }
 
-static SparkStatus K3ModelStep(void *model, const SparkStageRunnerStep *step, void *stream_void)
+static SparkStatus K3ModelStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *stream_void)
 {
 	SparkK3ModelState *st = (SparkK3ModelState *)model;
 	SparkGpuStream stream = (SparkGpuStream)stream_void;
@@ -797,7 +797,7 @@ static SparkStatus K3ModelStep(void *model, const SparkStageRunnerStep *step, vo
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus K3ModelSideband(void *model, uint32_t to_buffer, const void *hidden, void *buffer, uint64_t bytes, uint32_t rows, void *stream_void)
+static SparkStatus K3ModelSideband(void *model, uint32_t to_buffer, const void *hidden, void *buffer, uint64_t bytes, uint32_t rows, SparkDeviceQueue *stream_void)
 {
 	K3LayerBuffers *b = ((SparkK3ModelState *)model)->dispatch.buffers;
 	SparkGpuStream stream = (SparkGpuStream)stream_void;
@@ -819,7 +819,7 @@ static SparkStatus K3ModelAttachKv(void *model, const SparkStageRunnerKv *kv)
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus K3ModelRecurrentCopy(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, void *stream)
+static SparkStatus K3ModelRecurrentCopy(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, SparkDeviceQueue *stream)
 {
 	SparkK3ModelState *st = (SparkK3ModelState *)model;
 	SparkK3KdaRankLayout l;
@@ -832,7 +832,7 @@ static SparkStatus K3ModelRecurrentCopy(void *model, uint32_t to_buffer, uint32_
 	return CudaStageRecurrentCopy("sparkpipe_k3", parts, SPARK_K3_SLOT_POOLS, st->dispatch.sequences, to_buffer, slot, buffer, bytes, stream);
 }
 
-static SparkStatus K3ModelResetSlot(void *model, uint32_t slot, void *stream)
+static SparkStatus K3ModelResetSlot(void *model, uint32_t slot, SparkDeviceQueue *stream)
 {
 	SparkK3ModelState *st = (SparkK3ModelState *)model;
 	const int32_t s = SparkK3DispatchResetSlot(&st->dispatch, slot, st->tp_degree, (SparkGpuStream)stream);
@@ -854,7 +854,7 @@ static uint32_t K3ModelGraphKey(void *model, const SparkStageRunnerStep *s)
 	return s->last_rows_only == 0u && s->commit == 0u && s->sequences == 1u && s->rows > 1u && s->rows <= SPARK_STAGE_RUNNER_GRAPH_ROWS ? 2u : 1u;
 }
 
-static SparkStatus K3ModelKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream)
+static SparkStatus K3ModelKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream)
 {
 	SparkK3ModelState *st = (SparkK3ModelState *)model;
 	SparkGpuStream gs = (SparkGpuStream)stream;

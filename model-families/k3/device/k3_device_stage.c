@@ -347,7 +347,7 @@ static SparkStatus K3DeviceRound(K3DeviceContext *c, uint32_t layer, bool replac
 	return (st = K3DeviceNote(c, st)) != SPARK_STATUS_OK ? K3DeviceFailure(c, layer, phase, st) : SPARK_STATUS_OK;
 }
 
-static SparkStatus K3DeviceStep(void *model, const SparkStageRunnerStep *step, void *queue)
+static SparkStatus K3DeviceStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue)
 {
 	K3DeviceState *s = (K3DeviceState *)model;
 	SparkDeviceStage *st = &s->base.stage;
@@ -385,7 +385,7 @@ static SparkStatus K3DeviceStep(void *model, const SparkStageRunnerStep *step, v
 	return SPARK_STATUS_OK;
 }
 
-static SparkStatus K3DeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *queue)
+static SparkStatus K3DeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
 {
 	K3DeviceState *s = (K3DeviceState *)model;
 	SparkDeviceStage *st = &s->base.stage;

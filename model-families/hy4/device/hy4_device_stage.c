@@ -235,7 +235,7 @@ static SparkStatus HyDeviceExperts(HyDeviceState *state, const HyDeviceFrame *fr
 	return status;
 }
 
-static SparkStatus HyDeviceStep(void *model, const SparkStageRunnerStep *step, void *queue) {
+static SparkStatus HyDeviceStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue) {
 	HyDeviceState *state = (HyDeviceState *)model;
 	SparkDeviceStage *s = &state->base.stage;
 	HyDeviceFrame frame = { .queue = (SparkDeviceQueue *)queue };
@@ -274,7 +274,7 @@ static SparkStatus HyDeviceStep(void *model, const SparkStageRunnerStep *step, v
 	return status;
 }
 
-static SparkStatus HyDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *queue)
+static SparkStatus HyDeviceKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
 { return SparkDeviceStageKeepIndexKv(&((HyDeviceState *)model)->base.stage, queue, step, kept, kIndexLayers, kIndexDim); }
 static const SparkDeviceStageSpec hy_device_spec = { sizeof(HyDeviceState), 1u, HyDevicePreInit, HyDeviceShapes, HyDeviceConfigure, 0,
 	HyDeviceScratchSlices, HyDeviceAfterReserve, HyDeviceBindWeights, 0, 0 };

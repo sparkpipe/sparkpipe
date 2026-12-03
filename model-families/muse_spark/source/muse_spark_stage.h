@@ -332,7 +332,7 @@ static inline SparkStatus MsStepEnd(void *model, void *frame_raw, SparkStatus st
 
 CUDA_STAGE_DEFINE_STEP(MsStep, MsStepBegin, MsStepLayer, MsStepEnd, MuseSparkFrame, MS_LAYERS)
 
-static inline SparkStatus MsKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
+static inline SparkStatus MsKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	MuseSparkState *s = (MuseSparkState *)model;
 	const uint32_t elems = MS_LOCAL_KV_WIDTH * 2u;

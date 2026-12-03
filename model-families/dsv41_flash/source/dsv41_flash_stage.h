@@ -2422,7 +2422,7 @@ static SparkStatus D41StageFinish(void *m, void *fv, uint32_t i)
 }
 static const D41ScheduleOps kD41ScheduleOps = { 1u, D41StageBegin, D41StageWave, D41StageWaveEnd, D41StageLayerRows, D41StageHasRows, D41StageEngram, D41StageHyperMix, D41StageCollapseNorm, D41StageAttention, D41StageAttentionReduce, D41StageHyperPost, D41StageMoe, D41StageTap, D41StageFinish, D41StageLayerEnd, D41StageEnd };
 
-static SparkStatus D41StageKeepRows(void *m, const SparkStageRunnerStep *step, const uint32_t *kept, void *sp)
+static SparkStatus D41StageKeepRows(void *m, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *sp)
 {
 	D41ModelState *s = (D41ModelState *)m; SparkGpuStream stream = (SparkGpuStream)sp;
 	const uint32_t rows = step->rows, ss = (uint32_t)(s->recurrent_bytes / sizeof(float));
@@ -3023,7 +3023,7 @@ static SparkStatus D41StageOpen(const SparkStageRunnerModelOpen *req, void **m, 
 	memset(g, 0, sizeof(*g));
 	return D41StageConfigure(s, c, g);
 }
-static SparkStatus D41StageStep(void *m, const SparkStageRunnerStep *step, void *stream) { D41Frame f; return D41ScheduleRun(&kD41ScheduleOps, m, step, stream, &f); }
+static SparkStatus D41StageStep(void *m, const SparkStageRunnerStep *step, SparkDeviceQueue *stream) { D41Frame f; return D41ScheduleRun(&kD41ScheduleOps, m, step, stream, &f); }
 static SparkStatus D41StageStepBegin(void *m, const SparkStageRunnerStep *step, void *f, void *stream) { return D41StageBegin(m, step, stream, f); }
 static SparkStatus D41StageStepWave(void *m, void *f, void *stream, uint32_t *more) { (void)stream; return D41StageWave(m, f, more); }
 static SparkStatus D41StageStepLayer(void *m, void *f, uint32_t l, void *stream) { (void)stream; return D41ScheduleLayerC(&kD41ScheduleOps, m, f, l); }

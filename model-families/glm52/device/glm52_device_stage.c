@@ -273,7 +273,7 @@ static SparkStatus Glm52DeviceRoutedMlp(Glm52DeviceState *state, Glm52DeviceFram
 	return status;
 }
 
-static SparkStatus Glm52DeviceStep(void *model, const SparkStageRunnerStep *step, void *queue)
+static SparkStatus Glm52DeviceStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue)
 {
 	Glm52DeviceState *state = (Glm52DeviceState *)model;
 	const Glm52DeviceVariant *v = state->v;
@@ -304,7 +304,7 @@ static SparkStatus Glm52DeviceStep(void *model, const SparkStageRunnerStep *step
 	return status;
 }
 
-static SparkStatus Glm52DeviceKeepRows(void *m, const SparkStageRunnerStep *st, const uint32_t *k, void *q)
+static SparkStatus Glm52DeviceKeepRows(void *m, const SparkStageRunnerStep *st, const uint32_t *k, SparkDeviceQueue *q)
 { Glm52DeviceState *s = (Glm52DeviceState *)m; return SparkDeviceStageKeepIndexKv(&s->base.stage, q, st, k, s->index_layers, s->v->index_dim); }
 
 static const SparkDeviceStageSpec glm52_device_spec = { sizeof(Glm52DeviceState), 1u, Glm52DevicePreInit, Glm52DeviceShapes, Glm52DeviceConfigure,

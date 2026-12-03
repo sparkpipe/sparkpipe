@@ -66,7 +66,7 @@ typedef struct K3SliceState
 	uint32_t tap_active;
 	int16_t tap_output[K3_LAYERS];
 	uint32_t sequences, kda_rank_heads, kda_state_bf16, first_mla_index, first_kda_index;
-	void (*layer_collective)(void *context, void *stream, uint32_t layer, uint32_t phase);
+	void (*layer_collective)(void *context, SparkDeviceQueue *stream, uint32_t layer, uint32_t phase);
 	uint32_t (*collective_published)(void *context);
 	void *collective_context, *collective_pair_context;
 	void *pair_stream_a, *pair_stream_b, *pair_fence, *load_stream, *load_fork, *load_join, *lazy_context;
@@ -156,11 +156,10 @@ static inline void K3L2PlanAttention(const K3LayerBuffers *b, uint32_t layer, Lm
 
 static inline int32_t K3L2LoadRound(const K3SliceState *st, uint32_t layer, uint32_t phase, const LmL2LoadPlan *plan, SparkGpuStream stream)
 {
-	void *sw = (void *)(uintptr_t)stream;
 	SparkGpuStream side = (SparkGpuStream)(uintptr_t)st->load_stream;
 	uint32_t forked = 0u;
 	SparkGpuError err = SPARK_GPU_SUCCESS;
-	st->layer_collective(st->collective_context, sw, layer, phase | K3_COLLECTIVE_BEGIN);
+	st->layer_collective(st->collective_context, stream, layer, phase | K3_COLLECTIVE_BEGIN);
 	if ( plan != 0 && plan->count != 0u && side != 0 && st->collective_published != 0 && st->collective_published(st->collective_context) != 0u )
 	{
 		err = SparkGpuEventRecord((SparkGpuEvent)st->load_fork, stream);
@@ -169,7 +168,7 @@ static inline int32_t K3L2LoadRound(const K3SliceState *st, uint32_t layer, uint
 		if ( err == SPARK_GPU_SUCCESS ) err = SparkGpuEventRecord((SparkGpuEvent)st->load_join, side);
 		forked = err == SPARK_GPU_SUCCESS ? 1u : 0u;
 	}
-	st->layer_collective(st->collective_context, sw, layer, phase | K3_COLLECTIVE_FINISH);
+	st->layer_collective(st->collective_context, stream, layer, phase | K3_COLLECTIVE_FINISH);
 	if ( forked != 0u ) err = SparkGpuStreamWaitEvent(stream, (SparkGpuEvent)st->load_join, 0u);
 	return err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
@@ -195,10 +194,9 @@ static inline int32_t K3PairFence(const K3SliceState *st, SparkGpuStream waiter,
 
 static inline int32_t K3PairRound(const K3SliceState *st, void *lane, SparkGpuStream main, SparkGpuStream prod, SparkGpuStream cons, uint32_t layer, uint32_t phase, uint32_t split)
 {
-	void *const word = (void *)(uintptr_t)main;
 	if ( K3PairFence(st, main, prod) != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-	st->layer_collective(lane, word, layer, phase);
-	if ( split != 0u ) st->layer_collective(lane, word, layer, phase | K3_COLLECTIVE_FINISH);
+	st->layer_collective(lane, main, layer, phase);
+	if ( split != 0u ) st->layer_collective(lane, main, layer, phase | K3_COLLECTIVE_FINISH);
 	return cons != 0 ? K3PairFence(st, cons, main) : LM_LAUNCH_OK;
 }
 
@@ -226,7 +224,7 @@ static inline void *K3CtxCollectiveLane(const K3SliceCtx *c, uint32_t lane) { re
 static inline uint16_t *K3CtxAccum(const K3LayerBuffers *b, uint32_t acc) { return acc != 0u ? b->attnres_partial_bf16 : (uint16_t *)0; }
 static inline int32_t K3CtxClearNorm(K3LayerBuffers *b, int32_t status) { b->normed_ready = 0u; return status; }
 static inline void K3CtxBind(K3SliceCtx *c, uint32_t lane, uint32_t off, uint32_t layer) { K3BindLayer(&c->weights[off], c->buffers[lane]); K3BindLayerState(c->state, layer, c->buffers[lane]); }
-static inline void K3CtxCollective(K3SliceCtx *c, uint32_t lane, uint32_t s, uint32_t layer, uint32_t phase) { c->state->layer_collective(K3CtxCollectiveLane(c, lane), (void *)(uintptr_t)K3CtxStream(c, s), layer, phase); }
+static inline void K3CtxCollective(K3SliceCtx *c, uint32_t lane, uint32_t s, uint32_t layer, uint32_t phase) { c->state->layer_collective(K3CtxCollectiveLane(c, lane), K3CtxStream(c, s), layer, phase); }
 
 static inline int32_t K3CtxAttnRes(K3SliceCtx *c, uint32_t lane, uint32_t site, uint32_t sources, uint32_t s)
 {

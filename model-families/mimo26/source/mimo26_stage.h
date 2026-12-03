@@ -354,7 +354,7 @@ static inline SparkStatus MimoStepEnd(void *model, void *frame_void, SparkStatus
 
 CUDA_STAGE_DEFINE_STEP(MimoStep, MimoStepBegin, MimoStepLayer, MimoStepEnd, MimoFrame, MimoCfg((const MimoState *)model)->layers)
 
-static inline SparkStatus MimoKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_void)
+static inline SparkStatus MimoKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_void)
 {
 	MimoState *state = (MimoState *)model;
 	const MimoConfig *g = MimoCfg(state);

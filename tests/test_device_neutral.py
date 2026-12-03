@@ -1,12 +1,13 @@
-"""Keep device APIs out of shared host code.
+"""Keep device APIs and C++ out of shared host code.
 
-Host files (.c .h .cc .cpp .hpp .m .mm) outside the backend directories may
-not include a device API header, call or name a device API (CUDA, NCCL, Metal,
-Objective-C runtime, MLX), carry a type-erased device stream, graph or event
-handle, or include a device translation unit. Device translation units (.cu
-.cuh .metal) live only in kernel, model and backend directories and contain
-device code. Production build rules never take sources, include paths or
-variables from tests/.
+Host files (.c .h .m .mm) outside the backend directories may not include a
+device API header, call or name a device API (CUDA, NCCL, Metal, Objective-C
+runtime, MLX), carry a type-erased device stream, graph or event handle,
+include a device translation unit, or use C++ constructs. C++ source files
+(.cc .cpp .hpp .cxx .hh) are forbidden anywhere in the gated roots. Device
+translation units (.cu .cuh .metal) live only in kernel, model and backend
+directories and contain device code. Production build rules never take sources,
+include paths or variables from tests/.
 
 PENDING records today's debt per file and rule, and PENDING_BUILD the
 production rules that still use test stubs. Every entry must match the tree
@@ -43,7 +44,8 @@ BACKEND_DIRS = ("runtime/device/metal", "runtime/device/nvrm")
 DEVICE_SHADER_HEADERS = ("inference/kernels/kernel_math.h",)
 DEVICE_DIRS = ("inference/kernels", "inference/runner", "model-families", "modules") + BACKEND_DIRS
 EXCLUDED_PARTS = ("validation", "tools", "__pycache__")
-HOST_SUFFIXES = {".c", ".h", ".cc", ".cpp", ".hpp", ".m", ".mm"}
+HOST_SUFFIXES = {".c", ".h", ".m", ".mm"}
+CPP_SUFFIXES = {".cc", ".cpp", ".hpp", ".cxx", ".hh"}
 DEVICE_SUFFIXES = {".cu", ".cuh", ".metal"}
 
 HEADER = re.compile(
@@ -61,6 +63,10 @@ TOKEN = re.compile(
 )
 DEVICE_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"][^>"]+\.(?:cu|cuh|metal)[>"]', re.MULTILINE)
 HANDLE = re.compile(r"\bvoid\s*\*+\s*(?:const\s*\**\s*)?(?:\w*_)?(?:stream|streams|graph|graphs|event|events)\b(?!\s*\()", re.IGNORECASE)
+CPP_TOKEN = re.compile(
+    r"std::|template\s*<|(?<![A-Za-z0-9_])(?:constexpr|nullptr|namespace)\b"
+    r"|#\s*include\s*<(?:mutex|vector|string|memory|atomic|thread|unordered_map|map|set|algorithm|utility|type_traits|functional|iostream|sstream|fstream|optional|variant|span|array|deque|queue|list)>"
+)
 DEVICE_CODE = re.compile(
     r"__global__|__device__|__host__|__forceinline__|__shared__|<<<|\bLM_LAUNCH|\b\w*Skl2Launch\b|\b\w*Skl2_\w+\b|\bLmLaunchEmbedded\b|\basm\s*(?:volatile\s*)?\(|"
     r"threadIdx|blockIdx|__syncthreads|__shfl|\bcuda[A-Z]|\bCU[a-zA-Z_]|\b(?:u?int|float|half|bfloat)[24]\b|__nv_|"
@@ -76,22 +82,8 @@ ASSIGNMENT = re.compile(r"^(?:override\s+|export\s+)?([A-Za-z0-9_]+)\s*(?::=|\+=
 RULE = re.compile(r"^([^\t#=:][^=:]*?)\s*:(?![=])\s*(.*)$")
 VARIABLE_REFERENCE = re.compile(r"\$\(([A-Za-z0-9_]+)\)")
 
-PENDING = {
-    "include/sparkpipe/family/module/spark_module_combine.h": {"handle": 4},
-    "include/sparkpipe/spark_hidden_transport.h": {"handle": 2},
-    "include/sparkpipe/spark_model_driver.h": {"handle": 2},
-    "include/sparkpipe/spark_model_serving_adapter.h": {"handle": 1},
-    "include/sparkpipe/spark_module_abi.h": {"handle": 1},
-    "include/sparkpipe/spark_stage_runner.h": {"handle": 2},
-    "include/sparkpipe/spark_stage_runner_model.h": {"handle": 7},
-    "include/sparkpipe/spark_tp_chain_graph.h": {"handle": 2},
-    "include/sparkpipe/spark_tp_device_collective.h": {"handle": 22},
-    "ring/transport/rdma.c": {"handle": 1},
-    "ring/transport/tp_device_collective.c": {"handle": 10},
-}
-PENDING_BUILD = (
-    "build/sparkpipe_glm52_batchplane_model",
-)
+PENDING = {}
+PENDING_BUILD = ()
 
 
 def relative_parts(relative):
@@ -134,9 +126,11 @@ def is_gpu_stage(relative):
 def scan_file(relative, text):
     suffix = Path(relative).suffix
     found = {}
-    if suffix in HOST_SUFFIXES and not in_dirs(relative, BACKEND_DIRS) and relative not in DEVICE_SHADER_HEADERS:
-        rules = (("header", HEADER), ("token", TOKEN)) if is_gpu_stage(relative) else (
-            ("header", HEADER), ("token", TOKEN), ("device-include", DEVICE_INCLUDE), ("handle", HANDLE)
+    if suffix in CPP_SUFFIXES:
+        found["cpp-file"] = 1
+    elif suffix in HOST_SUFFIXES and not in_dirs(relative, BACKEND_DIRS) and relative not in DEVICE_SHADER_HEADERS:
+        rules = (("header", HEADER), ("token", TOKEN), ("cpp-token", CPP_TOKEN)) if is_gpu_stage(relative) else (
+            ("header", HEADER), ("token", TOKEN), ("device-include", DEVICE_INCLUDE), ("handle", HANDLE), ("cpp-token", CPP_TOKEN)
         )
         for rule, pattern in rules:
             count = len(pattern.findall(text))
@@ -257,6 +251,10 @@ CONTROLS = (
     ("handle", "typedef struct SparkControl { void *execution_stream; } SparkControl;\n"),
     ("handle", "int spark_control_wait(void *cuda_graph);\n"),
     ("handle", "int spark_control_join(void *const *streams, unsigned count);\n"),
+    ("cpp-token", "static std::mutex lock;\n"),
+    ("cpp-token", "template<int N> static int scale(int x) { return x * N; }\n"),
+    ("cpp-token", "static constexpr int limit = 8;\n"),
+    ("cpp-token", "#include <mutex>\n"),
 )
 
 
@@ -274,10 +272,16 @@ def self_check():
             host.write_text(clean + injection)
             if rule not in scan_tree(root).get(CONTROL_HOST, {}):
                 failures.append(f"self-check: injected {rule} contamination was not caught: {injection.strip()}")
-        host.write_text(clean + "typedef struct SparkControlEvents { void *event_context; } SparkControlEvents;\nstatic void *stream_reader(void *argument);\n")
+        host.write_text(clean + 'typedef struct SparkControlEvents { void *event_context; } SparkControlEvents;\nstatic void *stream_reader(void *argument);\n#ifdef __cplusplus\nextern "C" {\n#endif\n#ifdef __cplusplus\n}\n#endif\n')
         if scan_tree(root):
-            failures.append("self-check: a host callback context or a function named after a stream was flagged")
+            failures.append("self-check: a host callback context, stream function, or extern C guard was flagged")
         host.write_text(clean)
+        cpp_file = root / "runtime/control.cpp"
+        cpp_file.parent.mkdir(parents=True)
+        cpp_file.write_text("int spark_control(void) { return 0; }\n")
+        if "cpp-file" not in scan_tree(root).get("runtime/control.cpp", {}):
+            failures.append("self-check: a .cpp file under runtime/ was not caught")
+        cpp_file.unlink()
         misplaced = root / "ring/transport/control.cu"
         misplaced.parent.mkdir(parents=True)
         misplaced.write_text("#include <stdint.h>\nint spark_control(void) { return 0; }\n")

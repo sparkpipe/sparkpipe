@@ -242,7 +242,7 @@ static float FuzzBf16ToFloat(uint16_t value)
 	return(out);
 }
 
-static SparkStatus FuzzCombineBf16(void *combine_context, void *destination_device, const void *source_device, uint32_t active_sequence_count, uint32_t hidden_dimension, void *cuda_stream)
+static SparkStatus FuzzCombineBf16(void *combine_context, void *destination_device, const void *source_device, uint32_t active_sequence_count, uint32_t hidden_dimension, SparkDeviceQueue *cuda_stream)
 {
 	uint16_t *destination = (uint16_t *)destination_device;
 	const uint16_t *source = (const uint16_t *)source_device;
@@ -259,7 +259,7 @@ static SparkStatus FuzzCombineBf16(void *combine_context, void *destination_devi
 }
 
 static SparkStatus FuzzCombineU64(void *context, uint64_t *destination,
-    const uint64_t *source, uint32_t count, void *stream)
+    const uint64_t *source, uint32_t count, SparkDeviceQueue *stream)
 {
     uint32_t i;
     (void)context; (void)stream;
@@ -271,7 +271,7 @@ static SparkStatus FuzzCombineU64(void *context, uint64_t *destination,
 
 static SparkStatus FuzzGather(void *context, void *destination,
     const void *const *sources, uint32_t count, uint32_t rows,
-    uint32_t hidden, void *stream)
+    uint32_t hidden, SparkDeviceQueue *stream)
 {
     uint32_t i;
     size_t bytes = (size_t)rows * hidden * sizeof(uint16_t);

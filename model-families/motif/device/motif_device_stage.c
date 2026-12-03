@@ -183,7 +183,7 @@ static SparkStatus MotifDeviceRoutedMlp(MotifDeviceState *state, const SparkDevi
 	return status;
 }
 
-static SparkStatus MotifDeviceStep(void *model, const SparkStageRunnerStep *step, void *queue) {
+static SparkStatus MotifDeviceStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue) {
 	MotifDeviceState *state = (MotifDeviceState *)model;
 	SparkDeviceStage *s = &state->base.stage;
 	SparkDeviceFrame frame;

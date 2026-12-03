@@ -394,12 +394,12 @@ def main() -> int:
     require(
         "uint32_t abi_version;" in driver_header
         and "uint32_t descriptor_bytes;" in driver_header
-        and "void *execution_stream;" in driver_header
+        and "SparkDeviceQueue *execution_stream;" in driver_header
         and "SparkModelDriverCreateRequestIsValid" in driver_support,
         "model-driver creation is not a versioned resource contract",
     )
     require(
-        "void *execution_stream;" in module_abi
+        "SparkDeviceQueue *execution_stream;" in module_abi
         and "host_services.execution_stream = request->execution_stream"
         in driver_compiler
         and "SparkModelDriverCreateRequestIsValid(request)" in driver_compiler,

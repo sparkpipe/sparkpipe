@@ -88,9 +88,9 @@ typedef struct SparkStageRunnerConfiguration {
 	const char *stray_working_set_path;
 	SparkStageRunnerWeights weights;
 	uint32_t multiprocessors;
-	void *execution_stream;
+	SparkDeviceQueue *execution_stream;
 	const SparkTpDeviceCollectiveConfig *device_collective;
-	void (*layer_collective_override)(void *context, void *stream, uint32_t layer, uint32_t phase);
+	void (*layer_collective_override)(void *context, SparkDeviceQueue *stream, uint32_t layer, uint32_t phase);
 	void *layer_collective_context;
 	uint32_t linear_weight_codec;
 	uint32_t max_shared_row_count;

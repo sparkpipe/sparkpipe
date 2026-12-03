@@ -309,7 +309,7 @@ static inline SparkStatus Step5StepEnd(void *model, void *frame_ptr, SparkStatus
 	return CudaStageLaunched();
 }
 
-static inline SparkStatus Step5Step(void *model, const SparkStageRunnerStep *step, void *stream_ptr)
+static inline SparkStatus Step5Step(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *stream_ptr)
 {
 	Step5Frame frame;
 	SparkStatus st = Step5StepBegin(model, step, &frame, stream_ptr);
@@ -317,7 +317,7 @@ static inline SparkStatus Step5Step(void *model, const SparkStageRunnerStep *ste
 	return Step5StepEnd(model, &frame, st, stream_ptr);
 }
 
-static inline SparkStatus Step5KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_ptr)
+static inline SparkStatus Step5KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_ptr)
 {
 	Step5State *s = (Step5State *)model;
 	const CudaStageState *b = Step5BaseC(s);

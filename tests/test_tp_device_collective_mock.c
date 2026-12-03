@@ -186,7 +186,7 @@ SparkStatus SparkWeightdClientMeshBroadcast(SparkWeightdClient *client, uint32_t
 
 static uint32_t mock_combine_calls;
 
-static SparkStatus TestCombineFusedBf16(void *combine_context, void *destination_device, const void *const *source_devices, uint32_t source_count, uint32_t active_sequence_count, uint32_t hidden_dimension, void *cuda_stream)
+static SparkStatus TestCombineFusedBf16(void *combine_context, void *destination_device, const void *const *source_devices, uint32_t source_count, uint32_t active_sequence_count, uint32_t hidden_dimension, SparkDeviceQueue *cuda_stream)
 {
 	(void)combine_context; (void)destination_device; (void)source_devices;
 	(void)source_count; (void)active_sequence_count; (void)hidden_dimension; (void)cuda_stream;
@@ -194,13 +194,13 @@ static SparkStatus TestCombineFusedBf16(void *combine_context, void *destination
 	return(SPARK_STATUS_OK);
 }
 
-static SparkStatus TestCombineBf16(void *combine_context, void *destination_device, const void *source_device, uint32_t active_sequence_count, uint32_t hidden_dimension, void *cuda_stream)
+static SparkStatus TestCombineBf16(void *combine_context, void *destination_device, const void *source_device, uint32_t active_sequence_count, uint32_t hidden_dimension, SparkDeviceQueue *cuda_stream)
 {
 	(void)source_device;
 	return(TestCombineFusedBf16(combine_context,destination_device,0,0,active_sequence_count,hidden_dimension,cuda_stream));
 }
 
-static SparkStatus TestCombineU64Max(void *combine_context, uint64_t *destination_device, const uint64_t *source_device, uint32_t element_count, void *cuda_stream)
+static SparkStatus TestCombineU64Max(void *combine_context, uint64_t *destination_device, const uint64_t *source_device, uint32_t element_count, SparkDeviceQueue *cuda_stream)
 {
 	(void)combine_context; (void)destination_device; (void)source_device; (void)element_count; (void)cuda_stream;
 	mock_combine_calls++;

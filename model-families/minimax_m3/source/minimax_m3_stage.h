@@ -333,7 +333,7 @@ static inline SparkStatus Mm3TapPlan(void *model, const SparkStageRunnerTapPlan 
 	return CudaStageTapPlanApplyC(MM3_TAG, 0, plan, s->tap_output, MM3_LAYERS, &s->tap_slab, &s->tap_stride, &s->has_tap);
 }
 
-static inline SparkStatus Mm3KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream)
+static inline SparkStatus Mm3KeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream)
 {
 	MinimaxM3State *s = (MinimaxM3State *)model;
 	return CudaStageKeepMoveTwoViewsC(MM3_PAGE_SLOTS, MM3_KV_SLOT_BYTES, s->kv_views, MM3_LAYERS, 2u * MM3_KV_WIDTH,

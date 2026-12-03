@@ -81,7 +81,7 @@ typedef struct SparkTpDeviceCollectiveImplementation {
     uint64_t mesh_activity_generation;
     uint32_t mesh_activity_active;
     uint32_t active_stream_valid;
-    void *active_stream,*seed_stream;
+    SparkDeviceQueue *active_stream,*seed_stream;
     uint8_t *mesh_buffer;
     void *owned_mesh_mapping;
     uint8_t *mesh_device;
@@ -450,7 +450,7 @@ static SparkStatus SparkTpDeviceCollectiveRebase(SparkTpDeviceCollectiveImplemen
 static SparkStatus SparkTpDeviceCollectiveEnsureCells(SparkTpDeviceCollectiveImplementation *implementation);
 static SparkStatus SparkTpDeviceCollectivePrepareHardware(SparkTpDeviceCollectiveImplementation *implementation);
 
-static SparkStatus SparkTpDeviceCollectiveStreamTerminal(void *stream)
+static SparkStatus SparkTpDeviceCollectiveStreamTerminal(SparkDeviceQueue *stream)
 {
     int result;
     result = SparkGpuStreamQuery(stream);
@@ -474,7 +474,7 @@ static SparkStatus SparkTpDeviceCollectiveBeginActivity(SparkTpDeviceCollectiveI
     return status;
 }
 
-static SparkStatus SparkTpDeviceCollectiveUseStream(SparkTpDeviceCollectiveImplementation *implementation,void *stream)
+static SparkStatus SparkTpDeviceCollectiveUseStream(SparkTpDeviceCollectiveImplementation *implementation,SparkDeviceQueue *stream)
 {
     SparkStatus status;
     if ( implementation->seed_stream != 0 && implementation->seed_stream != stream && SparkGpuStreamSynchronize(implementation->seed_stream) != 0 )
@@ -506,7 +506,7 @@ static SparkStatus SparkTpDeviceCollectiveEndActivity(SparkTpDeviceCollectiveImp
     return status;
 }
 
-SparkStatus SparkTpDeviceCollectiveEndChain(SparkTpDeviceCollective *collective,void *stream)
+SparkStatus SparkTpDeviceCollectiveEndChain(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     SparkStatus status;
@@ -631,7 +631,7 @@ static void SparkTpDeviceCollectiveReportRecords(SparkTpDeviceCollectiveImplemen
         fprintf(stderr,"MESH-RECORD-CLEAR-FAIL rank=%u cuda=%s\n",implementation->tp_rank,SparkGpuGetErrorString(SparkGpuGetLastError()));
 }
 
-static SparkStatus SparkTpDeviceCollectiveReadControl(SparkTpDeviceCollectiveImplementation *implementation,void *stream)
+static SparkStatus SparkTpDeviceCollectiveReadControl(SparkTpDeviceCollectiveImplementation *implementation,SparkDeviceQueue *stream)
 {
     if ( SparkGpuMemcpyAsync((void *)implementation->published_host_cell,implementation->round_control,SPARK_TP_MESH_ROUND_CONTROL_BYTES,SPARK_GPU_COPY_DEVICE_TO_HOST,stream) != 0 || SparkGpuStreamSynchronize(stream) != 0 )
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
@@ -1770,7 +1770,7 @@ SparkStatus SparkTpDeviceCollectiveAttachMesh(SparkTpDeviceCollective *collectiv
 }
 
 SparkStatus SparkTpDeviceCollectivePrepareReceiveBf16(SparkTpDeviceCollective *collective,
-    void *receive_device, uint32_t active_sequence_count, uint32_t hidden_dimension, uint32_t step_index, void *cuda_stream)
+    void *receive_device, uint32_t active_sequence_count, uint32_t hidden_dimension, uint32_t step_index, SparkDeviceQueue *cuda_stream)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
 
@@ -1992,7 +1992,7 @@ SparkStatus SparkTpDeviceCollectiveArmCapture(SparkTpDeviceCollective *collectiv
     return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkTpDeviceCollectiveGraphPreLaunch(SparkTpDeviceCollective *collective,void *stream)
+SparkStatus SparkTpDeviceCollectiveGraphPreLaunch(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     uint64_t cell = 0ull;
@@ -2036,7 +2036,7 @@ SparkStatus SparkTpDeviceCollectiveGraphPreLaunch(SparkTpDeviceCollective *colle
     return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkTpDeviceCollectiveGraphCancelSeed(SparkTpDeviceCollective *collective,void *stream)
+SparkStatus SparkTpDeviceCollectiveGraphCancelSeed(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     uint64_t *seed;
@@ -2126,7 +2126,7 @@ SparkStatus SparkTpDeviceCollectiveGraphSettleFinish(SparkTpDeviceCollective *co
     return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkTpDeviceCollectiveGraphSettle(SparkTpDeviceCollective *collective,void *stream,uint64_t *error_out)
+SparkStatus SparkTpDeviceCollectiveGraphSettle(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream,uint64_t *error_out)
 {
     SparkStatus status;
     if ( error_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -2431,7 +2431,7 @@ uint32_t SparkTpDeviceCollectiveAllToAllSupported(const SparkTpDeviceCollective 
     return SparkTpDeviceCollectiveSliceRoutes(collective->implementation);
 }
 
-SparkStatus SparkTpDeviceCollectiveVerifyDeferred(SparkTpDeviceCollective *collective,void *stream)
+SparkStatus SparkTpDeviceCollectiveVerifyDeferred(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
     SparkTpDeviceCollectiveImplementation *implementation;
     uint64_t expected;

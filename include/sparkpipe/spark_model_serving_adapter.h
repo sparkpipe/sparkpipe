@@ -349,7 +349,7 @@ typedef struct SparkModelServingAdapterConfiguration {
 	uint64_t kv_backing_maximum_bytes;
 	const char *kv_snapshot_directory;
 	const char *kv_ledger_path;
-	void *execution_stream;
+	SparkDeviceQueue *execution_stream;
 	SparkModelServingCompletionFunction completion_function;
 	void *completion_context;
 	SparkModelServingWakeFunction wake_function;

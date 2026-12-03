@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 
+#include "sparkpipe/spark_device.h"
 #include "sparkpipe/spark_status.h"
 
 #ifdef __cplusplus
@@ -144,7 +145,7 @@ typedef struct SparkHiddenTransportPacket {
     uint64_t sequence_id;
     uint64_t token_index;
     const void *hidden_bf16;
-    void *cuda_stream;
+    SparkDeviceQueue *cuda_stream;
     const void *sideband_payload;
     uint32_t sideband_kind;
     uint32_t sideband_bytes_per_sequence;
@@ -203,7 +204,7 @@ typedef SparkStatus (*SparkHiddenTransportCancelPersistentReceiveFunction)(void 
 typedef SparkStatus (*SparkHiddenTransportSendPersistentFunction)(void *transport_state,
     uint32_t credit_index, uint64_t generation, const SparkHiddenTransportPacket *packet);
 typedef SparkStatus (*SparkHiddenTransportReleasePersistentReceiveFunction)(void *transport_state,
-    uint32_t credit_index, uint64_t generation, void *consumer_cuda_stream);
+    uint32_t credit_index, uint64_t generation, SparkDeviceQueue *consumer_cuda_stream);
 
 typedef SparkStatus (*SparkHiddenTransportInitializeFunction)(const SparkHiddenTransportEndpoint *endpoint,
     void **transport_state);

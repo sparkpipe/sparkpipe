@@ -518,7 +518,7 @@ static inline SparkStatus NemStepEnd(void *model, void *frame_ptr, SparkStatus s
 	return CudaStageLaunched();
 }
 
-static inline SparkStatus NemStep(void *model, const SparkStageRunnerStep *step, void *stream_ptr)
+static inline SparkStatus NemStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *stream_ptr)
 {
 	NemFrame frame;
 	const NemState *s = (const NemState *)model;
@@ -527,7 +527,7 @@ static inline SparkStatus NemStep(void *model, const SparkStageRunnerStep *step,
 	return NemStepEnd(model, &frame, st, stream_ptr);
 }
 
-static inline SparkStatus NemKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream_ptr)
+static inline SparkStatus NemKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream_ptr)
 {
 	NemState *s = (NemState *)model;
 	const NemConfig *c = &s->cfg;

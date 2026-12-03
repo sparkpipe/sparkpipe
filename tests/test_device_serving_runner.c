@@ -168,7 +168,7 @@ void *SparkDeviceStageRunnerModel(const SparkDeviceStageRunner *runner)
 	return (void *)runner;
 }
 
-static SparkStatus TestKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *stream)
+static SparkStatus TestKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *stream)
 {
 	(void)model;
 	(void)step;

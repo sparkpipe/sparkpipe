@@ -68,14 +68,14 @@ SparkStatus SparkTpDeviceCollectiveDisarmCapture(SparkTpDeviceCollective *collec
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkTpDeviceCollectiveGraphPreLaunch(SparkTpDeviceCollective *collective,void *stream)
+SparkStatus SparkTpDeviceCollectiveGraphPreLaunch(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
 	(void)stream;
 	Log("pre",Which(collective));
 	return(PRELAUNCH_STATUS[Which(collective)]);
 }
 
-SparkStatus SparkTpDeviceCollectiveGraphCancelSeed(SparkTpDeviceCollective *collective,void *stream)
+SparkStatus SparkTpDeviceCollectiveGraphCancelSeed(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
 	(void)stream;
 	Log("seed",Which(collective));
@@ -87,7 +87,7 @@ void SparkTpDeviceCollectiveBroadcastCancel(SparkTpDeviceCollective *collective)
 	Log("cancel",Which(collective));
 }
 
-SparkStatus SparkTpDeviceCollectiveVerifyDeferred(SparkTpDeviceCollective *collective,void *stream)
+SparkStatus SparkTpDeviceCollectiveVerifyDeferred(SparkTpDeviceCollective *collective,SparkDeviceQueue *stream)
 {
 	(void)stream;
 	Log("verify",Which(collective));

@@ -283,7 +283,7 @@ static SparkStatus Glm5NextRoutedMlp(Glm5NextState *state, const Glm5NextFrame *
 	return status;
 }
 
-static SparkStatus Glm5NextStep(void *model, const SparkStageRunnerStep *step, void *queue)
+static SparkStatus Glm5NextStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue)
 {
 	Glm5NextState *state = (Glm5NextState *)model;
 	SparkDeviceStage *s = &state->base.stage;
@@ -316,7 +316,7 @@ static SparkStatus Glm5NextStep(void *model, const SparkStageRunnerStep *step, v
 	return status;
 }
 
-static SparkStatus Glm5NextKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *queue)
+static SparkStatus Glm5NextKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
 {
 	Glm5NextState *state = (Glm5NextState *)model;
 	SparkDeviceStage *s = &state->base.stage;

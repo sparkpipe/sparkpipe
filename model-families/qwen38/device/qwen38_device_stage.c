@@ -507,7 +507,7 @@ static SparkStatus QdPlainLayer(QdState *state, const QdFrame *frame, uint32_t i
 	return status;
 }
 
-static SparkStatus QdStep(void *model, const SparkStageRunnerStep *step, void *queue)
+static SparkStatus QdStep(void *model, const SparkStageRunnerStep *step, SparkDeviceQueue *queue)
 {
 	QdState *state = (QdState *)model;
 	const bool hyper = QdIsHyper(state->v);
@@ -519,7 +519,7 @@ static SparkStatus QdStep(void *model, const SparkStageRunnerStep *step, void *q
 	return hyper ? QdHyperMix(state, &frame, &state->final_hyper, frame.base.t.hidden, 0u) : SparkDeviceStageAddRows(&state->base.stage, &frame.base, state->partial);
 }
 
-static SparkStatus QdKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, void *queue)
+static SparkStatus QdKeepRows(void *model, const SparkStageRunnerStep *step, const uint32_t *kept, SparkDeviceQueue *queue)
 {
 	QdState *state = (QdState *)model;
 	SparkDeviceStage *s = &state->base.stage;

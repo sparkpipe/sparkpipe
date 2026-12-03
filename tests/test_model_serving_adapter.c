@@ -1169,7 +1169,7 @@ static void TestDynamicAdapterResetAbortsPrepared(void)
 	config.adapter_configuration_path = "tests/fixtures/model_serving_adapter_config.json";
 	config.driver_shared_object_path = TEST_MODEL_SERVING_ADAPTER_MODULE_PATH;
 	config.driver_program_name = library.adapter_interface.descriptor->driver_program_name;
-	config.execution_stream = &dummy_stream;
+	config.execution_stream = (SparkDeviceQueue *)&dummy_stream;
 	config.completion_function = TestDynamicAdapterCompletion;
 	config.completion_context = &completed;
 	assert(library.adapter_interface.initialize(&config,&state) == SPARK_STATUS_OK && state != 0);

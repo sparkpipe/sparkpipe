@@ -573,7 +573,7 @@ SparkStatus SparkDeviceStageBindWeightd(void *model, struct SparkWeightdLazyPack
 	return(SparkDeviceStageRefuse((const SparkDeviceStage *)model,SPARK_STATUS_UNSUPPORTED,"weightd lazy packs are CUDA arenas; the device model binds the device runner's mapping through bind_device"));
 }
 
-SparkStatus SparkDeviceStageSideband(void *model, uint32_t to_buffer, const void *hidden, void *buffer, uint64_t bytes, uint32_t rows, void *device_queue)
+SparkStatus SparkDeviceStageSideband(void *model, uint32_t to_buffer, const void *hidden, void *buffer, uint64_t bytes, uint32_t rows, SparkDeviceQueue *device_queue)
 {
 	(void)to_buffer; (void)hidden; (void)buffer; (void)bytes; (void)rows; (void)device_queue;
 	return(SparkDeviceStageRefuse((const SparkDeviceStage *)model,SPARK_STATUS_UNSUPPORTED,"the device model has no sideband"));
@@ -604,10 +604,10 @@ SparkStatus SparkDeviceStageAttachKv(void *model, const SparkStageRunnerKv *kv)
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkDeviceStageRecurrentCopy(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, void *device_queue)
+SparkStatus SparkDeviceStageRecurrentCopy(void *model, uint32_t to_buffer, uint32_t slot, void *buffer, uint64_t bytes, SparkDeviceQueue *device_queue)
 {
 	SparkDeviceStage *stage = (SparkDeviceStage *)model;
-	SparkDeviceQueue *q = device_queue != 0 ? (SparkDeviceQueue *)device_queue : stage->queue;
+	SparkDeviceQueue *q = device_queue != 0 ? device_queue : stage->queue;
 	SparkTensor packed;
 	uint64_t cursor = 0u;
 	uint32_t pool, layer;
@@ -630,10 +630,9 @@ SparkStatus SparkDeviceStageRecurrentCopy(void *model, uint32_t to_buffer, uint3
 	return(status);
 }
 
-SparkStatus SparkDeviceStageResetSlot(void *model, uint32_t slot, void *device_queue)
+SparkStatus SparkDeviceStageResetSlot(void *model, uint32_t slot, SparkDeviceQueue *queue)
 {
 	SparkDeviceStage *stage = (SparkDeviceStage *)model;
-	SparkDeviceQueue *queue = (SparkDeviceQueue *)device_queue;
 	uint32_t pool, layer;
 	SparkStatus status = SPARK_STATUS_OK;
 	if ( slot >= stage->slots || queue == 0 ) return(SparkDeviceStageRefuse(stage,SPARK_STATUS_INVALID_ARGUMENT,"reset needs a slot and a queue"));
