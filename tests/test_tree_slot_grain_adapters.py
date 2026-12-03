@@ -10,6 +10,15 @@ SHA = "0" * 64
 
 ADAPTERS = (
     (
+        "ergo",
+        "modules/ergo_tp16_resident_decode_stage/source/spark_ergo_tp16_stage_serving.c",
+        ["modules/ergo_tp16_resident_decode_stage/include"],
+        [f'-DERGO_TP16_CONTRACT_SHA256="{SHA}"'],
+        "SparkErgoTp16StageModel",
+        16,
+        1,
+    ),
+    (
         "kexaone2",
         "modules/kexaone2_tp16_resident_decode_stage/source/spark_kexaone2_tp16_stage_serving.c",
         ["modules/kexaone2_tp16_resident_decode_stage/include"],
@@ -43,6 +52,15 @@ ADAPTERS = (
         [f'-DMUSE_TP16_CONTRACT_SHA256="{SHA}"'],
         "SparkMuseTp16StageModel",
         16,
+        1,
+    ),
+    (
+        "muse_spark",
+        "modules/muse_spark_tp16_resident_decode_stage/source/spark_muse_spark_tp16_stage_serving.c",
+        ["modules/muse_spark_tp16_resident_decode_stage/include"],
+        [f'-DMUSE_SPARK_TP16_CONTRACT_SHA256="{SHA}"'],
+        "SparkMuseSparkTp16StageModel",
+        1,
         1,
     ),
     (

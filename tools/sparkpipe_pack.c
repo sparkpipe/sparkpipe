@@ -1496,7 +1496,7 @@ static void SpWriterCleanupPayload(SpRankWriter *w)
     if (w->payload_path[0] != '\0') (void)unlink(w->payload_path);
 }
 
-static bool SpWriterFinalizeJson(SpRankWriter *w, const char *config_json, const char *codec_name)
+static bool SpWriterFinalizeRaw(SpRankWriter *w, const char *config_obj_json, const char *codec_name)
 {
     char *json = 0;
     size_t jlen = 0u, jcap = 0u, i;
@@ -1513,10 +1513,11 @@ static bool SpWriterFinalizeJson(SpRankWriter *w, const char *config_json, const
     w->payload_fp = 0;
 
     snprintf(tmp, sizeof(tmp),
-        "{\"format\":{\"magic\":%u,\"version\":%u,\"alignment\":%u,\"codec\":\"%s\"},\"config\":{",
+        "{\"format\":{\"magic\":%u,\"version\":%u,\"alignment\":%u,\"codec\":\"%s\"},\"config\":",
         SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, SPARK_NAMED_PACK_ALIGNMENT, codec_name);
-    if (!SpAppendStr(&json, &jlen, &jcap, tmp) || !SpAppendStr(&json, &jlen, &jcap, config_json) ||
-        !SpAppendStr(&json, &jlen, &jcap, "},\"tensors\":{")) goto fail;
+    if (!SpAppendStr(&json, &jlen, &jcap, tmp) ||
+        !SpAppendStr(&json, &jlen, &jcap, config_obj_json) ||
+        !SpAppendStr(&json, &jlen, &jcap, ",\"tensors\":{")) goto fail;
     for (i = 0u; i < w->entry_count; ++i)
     {
         const SpOutTensor *e = &w->entries[i];
@@ -1600,15 +1601,31 @@ fail:
     return false;
 }
 
+static bool SpWriterFinalizeWithConfig(SpRankWriter *w, const char *config_json, SpCodec codec)
+{
+    return SpWriterFinalizeRaw(w, config_json, SpCodecName(codec));
+}
+
+static bool SpWriterFinalizeJson(SpRankWriter *w, const char *config_fields, const char *codec_name)
+{
+    char *wrapped = 0;
+    size_t wlen = 0u, wcap = 0u;
+    bool ok = SpAppendStr(&wrapped, &wlen, &wcap, "{") && SpAppendStr(&wrapped, &wlen, &wcap, config_fields) && SpAppendStr(&wrapped, &wlen, &wcap, "}");
+    if (ok) ok = SpWriterFinalizeRaw(w, wrapped, codec_name);
+    else SpWriterCleanupPayload(w);
+    free(wrapped);
+    return ok;
+}
+
 static bool SpWriterFinalize(SpRankWriter *w, const SpContract *contract, uint32_t tp, SpCodec codec)
 {
     char cfg[512];
     if (contract->is_step5)
     {
         snprintf(cfg, sizeof(cfg),
-            "\"tp_degree\":%u,\"tp_rank\":%u,\"rank\":%u,\"hidden\":%u,\"hidden_dimension\":%u,"
+            "{\"tp_degree\":%u,\"tp_rank\":%u,\"rank\":%u,\"hidden\":%u,\"hidden_dimension\":%u,"
             "\"layers\":%u,\"layer_count\":%u,\"vocab\":%u,\"vocabulary_size\":%u,\"experts\":%u,"
-            "\"top_k\":%u,\"intermediate\":%u,\"moe_intermediate\":%u,\"mtp_layers\":%u",
+            "\"top_k\":%u,\"intermediate\":%u,\"moe_intermediate\":%u,\"mtp_layers\":%u}",
             tp, w->rank, w->rank, contract->hidden_dimension, contract->hidden_dimension,
             contract->layer_count, contract->layer_count, contract->vocabulary_size, contract->vocabulary_size,
             contract->experts, contract->top_k, contract->intermediate, contract->moe_intermediate, contract->mtp_layers);
@@ -1616,10 +1633,10 @@ static bool SpWriterFinalize(SpRankWriter *w, const SpContract *contract, uint32
     else
     {
         snprintf(cfg, sizeof(cfg),
-            "\"tp_degree\":%u,\"rank\":%u,\"hidden_dimension\":%u,\"layer_count\":%u,\"vocabulary_size\":%u",
+            "{\"tp_degree\":%u,\"rank\":%u,\"hidden_dimension\":%u,\"layer_count\":%u,\"vocabulary_size\":%u}",
             tp, w->rank, contract->hidden_dimension, contract->layer_count, contract->vocabulary_size);
     }
-    return SpWriterFinalizeJson(w, cfg, SpCodecName(codec));
+    return SpWriterFinalizeWithConfig(w, cfg, codec);
 }
 
 static bool SpPackTensorSlice(
@@ -2416,33 +2433,683 @@ static int SpCmdPack(int argc, char **argv)
 
 #include "sparkpipe_pack_minimax_m3.h"
 
+static const SpTensorMeta *SpFindTensor(const SpCheckpoint *ckpt, const char *name)
+{
+    size_t i;
+    for (i = 0u; i < ckpt->tensor_count; ++i)
+    {
+        if (strcmp(ckpt->tensors[i].name, name) == 0) return &ckpt->tensors[i];
+    }
+    return 0;
+}
+
+static bool SpErgoEmitF32ToBf16RowShard(SpRankWriter *writers, uint32_t tp, const char *out_name,
+    const uint8_t *raw, uint32_t rows, uint32_t cols)
+{
+    uint32_t srows = rows / tp, r;
+    size_t elems = (size_t)srows * (size_t)cols;
+    uint16_t *buf = (uint16_t *)malloc(elems * sizeof(uint16_t));
+    uint32_t shape[2] = { srows, cols };
+    bool ok = buf != 0;
+    for (r = 0u; ok && r < tp; ++r)
+    {
+        const float *src = (const float *)raw + (size_t)r * elems;
+        size_t k;
+        for (k = 0u; k < elems; ++k) buf[k] = SpF32ToBf16(src[k]);
+        ok = SpWriterAppendEntry(&writers[r], out_name, "bf16", shape, 2u, buf, elems * sizeof(uint16_t), false, 0.0f);
+    }
+    free(buf);
+    return ok;
+}
+
+static bool SpErgoEmitBf16Shard(SpRankWriter *writers, uint32_t tp, const char *out_name,
+    const uint16_t *src, uint32_t rows, uint32_t cols, SpShardMode mode, bool transpose)
+{
+    uint32_t out_r = transpose ? cols : rows, out_c = transpose ? rows : cols, r;
+    if (mode == SP_SHARD_REPLICATED)
+    {
+        uint32_t shape[2] = { out_r, out_c };
+        size_t elems = (size_t)out_r * (size_t)out_c;
+        uint16_t *tmp = transpose ? (uint16_t *)malloc(elems * sizeof(uint16_t)) : 0;
+        const uint16_t *ptr = src;
+        bool ok = !transpose || tmp != 0;
+        if (ok && transpose)
+        {
+            uint32_t i, j;
+            for (i = 0u; i < rows; ++i)
+                for (j = 0u; j < cols; ++j) tmp[(size_t)j * rows + i] = src[(size_t)i * cols + j];
+            ptr = tmp;
+        }
+        for (r = 0u; ok && r < tp; ++r)
+            ok = SpWriterAppendEntry(&writers[r], out_name, "bf16", shape, 2u, ptr, elems * sizeof(uint16_t), false, 0.0f);
+        free(tmp);
+        return ok;
+    }
+    if (mode == SP_SHARD_ROW)
+    {
+        uint32_t sr = out_r / tp;
+        size_t elems = (size_t)sr * (size_t)out_c;
+        uint16_t *buf = transpose ? (uint16_t *)malloc(elems * sizeof(uint16_t)) : 0;
+        uint32_t shape[2] = { sr, out_c };
+        bool ok = !transpose || buf != 0;
+        for (r = 0u; ok && r < tp; ++r)
+        {
+            const uint16_t *ptr = src + (size_t)r * elems;
+            if (transpose)
+            {
+                uint32_t i, j, c0 = r * sr;
+                for (i = 0u; i < sr; ++i)
+                    for (j = 0u; j < out_c; ++j) buf[(size_t)i * out_c + j] = src[(size_t)j * cols + (c0 + i)];
+                ptr = buf;
+            }
+            ok = SpWriterAppendEntry(&writers[r], out_name, "bf16", shape, 2u, ptr, elems * sizeof(uint16_t), false, 0.0f);
+        }
+        free(buf);
+        return ok;
+    }
+    {
+        uint32_t sc = out_c / tp;
+        size_t elems = (size_t)out_r * (size_t)sc;
+        uint16_t *buf = (uint16_t *)malloc(elems * sizeof(uint16_t));
+        uint32_t shape[2] = { out_r, sc };
+        bool ok = buf != 0;
+        for (r = 0u; ok && r < tp; ++r)
+        {
+            uint32_t i, j, k0 = r * sc;
+            for (i = 0u; i < out_r; ++i)
+                for (j = 0u; j < sc; ++j)
+                    buf[(size_t)i * sc + j] = transpose ? src[(size_t)(k0 + j) * cols + i] : src[(size_t)i * cols + (k0 + j)];
+            ok = SpWriterAppendEntry(&writers[r], out_name, "bf16", shape, 2u, buf, elems * sizeof(uint16_t), false, 0.0f);
+        }
+        free(buf);
+        return ok;
+    }
+}
+
+static bool SpErgoEmitAxis0Raw(SpRankWriter *writers, uint32_t tp, const char *out_name, const char *kind,
+    const uint8_t *raw, uint32_t d0, uint32_t d1, uint32_t d2, uint32_t ndim, size_t elem_bytes)
+{
+    uint32_t s0 = d0 / tp, r;
+    uint32_t shape[3] = { s0, d1, d2 };
+    size_t slice_bytes = (size_t)s0 * (size_t)d1 * (ndim == 3u ? (size_t)d2 : 1u) * elem_bytes;
+    for (r = 0u; r < tp; ++r)
+    {
+        if (!SpWriterAppendEntry(&writers[r], out_name, kind, shape, ndim, raw + (size_t)r * slice_bytes, slice_bytes, false, 0.0f))
+            return false;
+    }
+    return true;
+}
+
+static bool SpErgoPackOneTensor(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt, const SpTensorMeta *tm)
+{
+    const uint8_t *raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
+    uint32_t layer = 0u;
+    const char *rest = 0;
+    char out_name[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    uint32_t r;
+    if (strcmp(tm->name, "tok_embeddings.weight") == 0)
+        return SpErgoEmitF32ToBf16RowShard(writers, tp, "embed", raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1]);
+    if (strcmp(tm->name, "output.weight") == 0)
+        return SpErgoEmitBf16Shard(writers, tp, "head", (const uint16_t *)raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], SP_SHARD_ROW, false);
+    if (strcmp(tm->name, "norm.weight") == 0)
+    {
+        uint32_t sh[1] = { (uint32_t)tm->shape[0] };
+        for (r = 0u; r < tp; ++r)
+            if (!SpWriterAppendEntry(&writers[r], "head_norm", "f32", sh, 1u, raw, (size_t)sh[0] * 4u, false, 0.0f)) return false;
+        return true;
+    }
+    if (strncmp(tm->name, "layers.", sizeof("layers.") - 1u) != 0) return true;
+    layer = (uint32_t)strtoul(tm->name + 7, (char **)&rest, 10);
+    if (rest == 0 || rest[0] != '.') return false;
+    ++rest;
+    {
+        static const struct { const char *src; const char *dst; } kRepF32[] = {
+            { "attention_norm.weight", "input_norm" }, { "post_attention_norm.weight", "post_attn_norm" },
+            { "post_attention_residual.scale", "post_attn_res_scale" }, { "ffn_norm.weight", "ffn_norm" },
+            { "post_ffn_norm.weight", "post_ffn_norm" }, { "post_ffn_residual.scale", "post_ffn_res_scale" },
+            { "attention.q_norm.weight", "q_norm" }, { "attention.k_norm.weight", "k_norm" },
+            { "feed_forward.router_bias", "router_bias" }, { "feed_forward.shared_expert_output_norm.scale", "shared_output_norm" }
+        };
+        size_t k;
+        for (k = 0u; k < sizeof(kRepF32) / sizeof(kRepF32[0]); ++k)
+        {
+            if (strcmp(rest, kRepF32[k].src) == 0)
+            {
+                uint32_t sh[1] = { (uint32_t)tm->shape[0] };
+                snprintf(out_name, sizeof(out_name), "layers.%u.%s", layer, kRepF32[k].dst);
+                for (r = 0u; r < tp; ++r)
+                    if (!SpWriterAppendEntry(&writers[r], out_name, "f32", sh, 1u, raw, (size_t)sh[0] * 4u, false, 0.0f)) return false;
+                return true;
+            }
+        }
+    }
+    if (strcmp(rest, "attention.wqkv.weight") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.attn_qkv", layer);
+        return SpErgoEmitBf16Shard(writers, tp, out_name, (const uint16_t *)raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], SP_SHARD_ROW, false);
+    }
+    if (strcmp(rest, "attention.wo.weight") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.attn_out", layer);
+        return SpErgoEmitBf16Shard(writers, tp, out_name, (const uint16_t *)raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], SP_SHARD_COL, false);
+    }
+    if (strcmp(rest, "feed_forward.up.weight") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.ffn_up", layer);
+        return SpErgoEmitBf16Shard(writers, tp, out_name, (const uint16_t *)raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], SP_SHARD_ROW, false);
+    }
+    if (strcmp(rest, "feed_forward.down.weight") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.ffn_down", layer);
+        return SpErgoEmitBf16Shard(writers, tp, out_name, (const uint16_t *)raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], SP_SHARD_COL, false);
+    }
+    if (strcmp(rest, "feed_forward.gate_kernel") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.router", layer);
+        return SpErgoEmitBf16Shard(writers, tp, out_name, (const uint16_t *)raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], SP_SHARD_REPLICATED, true);
+    }
+    if (strcmp(rest, "feed_forward.shared_up_proj") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.shared_up", layer);
+        return SpErgoEmitBf16Shard(writers, tp, out_name, (const uint16_t *)raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], SP_SHARD_ROW, true);
+    }
+    if (strcmp(rest, "feed_forward.shared_down_proj") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.shared_down", layer);
+        return SpErgoEmitBf16Shard(writers, tp, out_name, (const uint16_t *)raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], SP_SHARD_COL, true);
+    }
+    if (strcmp(rest, "feed_forward.up_proj") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.moe_up", layer);
+        return SpErgoEmitAxis0Raw(writers, tp, out_name, "mxfp4_e2m1", raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], (uint32_t)tm->shape[2], 3u, 1u);
+    }
+    if (strcmp(rest, "feed_forward.up_proj_scale") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.moe_up.scale", layer);
+        return SpErgoEmitAxis0Raw(writers, tp, out_name, "e8m0", raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], (uint32_t)tm->shape[2], 3u, 1u);
+    }
+    if (strcmp(rest, "feed_forward.down_proj") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.moe_down", layer);
+        return SpErgoEmitAxis0Raw(writers, tp, out_name, "mxfp4_e2m1", raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], (uint32_t)tm->shape[2], 3u, 1u);
+    }
+    if (strcmp(rest, "feed_forward.down_proj_scale") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.moe_down.scale", layer);
+        return SpErgoEmitAxis0Raw(writers, tp, out_name, "e8m0", raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], (uint32_t)tm->shape[2], 3u, 1u);
+    }
+    if (strcmp(rest, "feed_forward.expert_output_norm.scale") == 0)
+    {
+        snprintf(out_name, sizeof(out_name), "layers.%u.expert_output_norm", layer);
+        return SpErgoEmitAxis0Raw(writers, tp, out_name, "f32", raw, (uint32_t)tm->shape[0], (uint32_t)tm->shape[1], 1u, 2u, 4u);
+    }
+    return true;
+}
+
+static int SpCmdPackErgo(int argc, char **argv)
+{
+    const char *source_dir = 0, *out_dir = 0, *pack_name = "ergo";
+    uint32_t tp = 16u, r;
+    int i;
+    SpCheckpoint ckpt;
+    SpRankWriter *writers = 0;
+    size_t ti;
+    bool ok = true;
+    for (i = 0; i < argc; ++i)
+    {
+        if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
+        else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
+        else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) tp = (uint32_t)strtoul(argv[++i], 0, 10);
+        else { fprintf(stderr, "sparkpipe_pack pack-ergo: unexpected argument %s\n", argv[i]); return 2; }
+    }
+    if (!source_dir || !out_dir || !SpIsSafeName(pack_name) || tp == 0u || tp > SP_MAX_TP_DEGREE || (256u % tp) != 0u)
+    {
+        fprintf(stderr, "usage: sparkpipe_pack pack-ergo --source <dir> --out <dir> [--tp 16] [--name ergo]\n");
+        return 2;
+    }
+    if (!SpCheckpointLoad(source_dir, &ckpt) || !SpMakeDirs(out_dir)) { SpCheckpointDestroy(&ckpt); return 1; }
+    writers = (SpRankWriter *)calloc(tp, sizeof(*writers));
+    if (writers == 0) { SpCheckpointDestroy(&ckpt); return 1; }
+    for (r = 0u; r < tp; ++r)
+    {
+        writers[r].rank = r;
+        snprintf(writers[r].final_path, sizeof(writers[r].final_path), "%s/%s.mxfp4.tp%u.rank%u.sp", out_dir, pack_name, tp, r);
+        snprintf(writers[r].payload_path, sizeof(writers[r].payload_path), "%s/%s.mxfp4.tp%u.rank%u.sp.payload", out_dir, pack_name, tp, r);
+        writers[r].payload_fp = fopen(writers[r].payload_path, "wb");
+        if (writers[r].payload_fp == 0) { ok = false; break; }
+    }
+    for (ti = 0u; ok && ti < ckpt.tensor_count; ++ti)
+        ok = SpErgoPackOneTensor(writers, tp, &ckpt, &ckpt.tensors[ti]);
+    for (r = 0u; r < tp; ++r)
+    {
+        if (ok)
+        {
+            char cfg[512];
+            snprintf(cfg, sizeof(cfg),
+                "{\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":8192,\"layers\":64,\"full_layers\":16,"
+                "\"vocab_rows\":%u,\"dense_rows\":%u,\"shared_rows\":%u,\"sliding_window\":512,"
+                "\"experts\":256,\"local_experts\":%u,\"expert_first\":%u,\"top_k\":8,\"moe_intermediate\":4096}",
+                tp, r, 262144u / tp, 32768u / tp, 8192u / tp, 256u / tp, r * (256u / tp));
+            ok = SpWriterFinalizeWithConfig(&writers[r], cfg, SP_CODEC_MXFP4);
+            if (ok) printf("WROTE %s tensors=%zu\n", writers[r].final_path, writers[r].entry_count);
+        }
+        else SpWriterCleanupPayload(&writers[r]);
+        free(writers[r].entries);
+    }
+    free(writers);
+    SpCheckpointDestroy(&ckpt);
+    return ok ? 0 : 1;
+}
+
+static int SpCmdPackErgoDspark(int argc, char **argv)
+{
+    const char *source_dir = 0, *target_dir = 0, *out_dir = 0, *pack_name = "ergodspark";
+    int i;
+    SpCheckpoint draft_ckpt, target_ckpt;
+    SpRankWriter w;
+    char cfg_path[SP_PATH_CAP], *cfg_raw = 0, *cfg_wrap = 0;
+    size_t cfg_len = 0u, ti;
+    bool ok = true;
+    memset(&draft_ckpt, 0, sizeof(draft_ckpt));
+    memset(&target_ckpt, 0, sizeof(target_ckpt));
+    memset(&w, 0, sizeof(w));
+    for (i = 0; i < argc; ++i)
+    {
+        if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
+        else if (strcmp(argv[i], "--target") == 0 && i + 1 < argc) target_dir = argv[++i];
+        else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
+        else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
+        else { fprintf(stderr, "sparkpipe_pack pack-ergo-dspark: unexpected argument %s\n", argv[i]); return 2; }
+    }
+    if (!source_dir || !target_dir || !out_dir || !SpIsSafeName(pack_name))
+    {
+        fprintf(stderr, "usage: sparkpipe_pack pack-ergo-dspark --source <drafter_dir> --target <ergo_dir> --out <dir> [--name ergodspark]\n");
+        return 2;
+    }
+    snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", source_dir);
+    if (SparkReadEntireFile(cfg_path, &cfg_raw, &cfg_len) != SPARK_STATUS_OK ||
+        !SpCheckpointLoad(source_dir, &draft_ckpt) || !SpCheckpointLoad(target_dir, &target_ckpt) || !SpMakeDirs(out_dir))
+    {
+        free(cfg_raw); SpCheckpointDestroy(&draft_ckpt); SpCheckpointDestroy(&target_ckpt); return 1;
+    }
+    snprintf(w.final_path, sizeof(w.final_path), "%s/%s.bf16.tp1.rank0.sp", out_dir, pack_name);
+    snprintf(w.payload_path, sizeof(w.payload_path), "%s/%s.bf16.tp1.rank0.sp.payload", out_dir, pack_name);
+    w.payload_fp = fopen(w.payload_path, "wb");
+    if (w.payload_fp == 0) ok = false;
+    if (ok)
+    {
+        const SpTensorMeta *emb = SpFindTensor(&target_ckpt, "tok_embeddings.weight");
+        const SpTensorMeta *hd = SpFindTensor(&target_ckpt, "output.weight");
+        if (!emb || !hd) ok = false;
+        if (ok) ok = SpErgoEmitF32ToBf16RowShard(&w, 1u, "target.embed", target_ckpt.shards[emb->shard_index].base + emb->data_begin, (uint32_t)emb->shape[0], (uint32_t)emb->shape[1]);
+        if (ok) ok = SpErgoEmitBf16Shard(&w, 1u, "target.head", (const uint16_t *)(target_ckpt.shards[hd->shard_index].base + hd->data_begin), (uint32_t)hd->shape[0], (uint32_t)hd->shape[1], SP_SHARD_REPLICATED, false);
+    }
+    for (ti = 0u; ok && ti < draft_ckpt.tensor_count; ++ti)
+    {
+        const SpTensorMeta *tm = &draft_ckpt.tensors[ti];
+        uint32_t sh[SP_MAX_SHAPE_DIMS], d;
+        for (d = 0u; d < tm->ndim; ++d) sh[d] = (uint32_t)tm->shape[d];
+        ok = SpWriterAppendEntry(&w, tm->name, "bf16", sh, tm->ndim,
+            draft_ckpt.shards[tm->shard_index].base + tm->data_begin, (size_t)(tm->data_end - tm->data_begin), false, 0.0f);
+    }
+    if (ok)
+    {
+        size_t wrap_cap = cfg_len + 64u;
+        cfg_wrap = (char *)malloc(wrap_cap);
+        if (cfg_wrap == 0) ok = false;
+        else
+        {
+            snprintf(cfg_wrap, wrap_cap, "{\"checkpoint_config\":%.*s}", (int)cfg_len, cfg_raw);
+            ok = SpWriterFinalizeWithConfig(&w, cfg_wrap, SP_CODEC_BF16);
+            if (ok) printf("WROTE %s tensors=%zu\n", w.final_path, w.entry_count);
+        }
+    }
+    else SpWriterCleanupPayload(&w);
+    free(cfg_wrap); free(cfg_raw); free(w.entries);
+    SpCheckpointDestroy(&draft_ckpt); SpCheckpointDestroy(&target_ckpt);
+    return ok ? 0 : 1;
+}
+
+static const SpTensorMeta *SpMsFindTensor(const SpCheckpoint *ckpt, const char *name)
+{
+    const SpTensorMeta *tm = SpFindTensor(ckpt, name);
+    if (!tm) fprintf(stderr, "sparkpipe_pack: missing tensor %s\n", name);
+    return tm;
+}
+
+static bool SpMsEmitF32Norm(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src_name, const char *dst_name, uint32_t dim, float scale)
+{
+    const SpTensorMeta *tm = SpMsFindTensor(ckpt, src_name);
+    if (!tm) return false;
+    const uint8_t *raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
+    float *buf = (float *)malloc((size_t)dim * sizeof(float));
+    uint32_t i, shape[1] = { dim };
+    bool ok;
+    if (!buf) return false;
+    for (i = 0u; i < dim; ++i) buf[i] = SpLoadElementF32(raw, tm->dtype, i) * scale;
+    ok = SpWriterAppendEntry(w, dst_name, "f32", shape, 1u, buf, (size_t)dim * sizeof(float), false, 0.0f);
+    free(buf);
+    return ok;
+}
+
+static bool SpMsEmitResAb(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src_name, const char *dst_name, uint32_t dim)
+{
+    const SpTensorMeta *tm = SpMsFindTensor(ckpt, src_name);
+    if (!tm) return false;
+    const uint8_t *raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
+    float *ab = (float *)malloc(2u * (size_t)dim * sizeof(float));
+    uint32_t i, shape[2] = { 2u, dim };
+    bool ok;
+    if (!ab) return false;
+    for (i = 0u; i < dim; ++i)
+    {
+        const double gv = (double)SpLoadElementF32(raw, tm->dtype, i) / 0.3;
+        const double beta = 1.0 / (1.0 + exp(-gv));
+        const double one_m_beta = 1.0 / (1.0 + exp(gv));
+        const double sq = one_m_beta * (1.0 + beta);
+        ab[i] = (float)sqrt(sq > 1.0e-3 ? sq : 1.0e-3);
+        ab[dim + i] = (float)beta;
+    }
+    ok = SpWriterAppendEntry(w, dst_name, "f32", shape, 2u, ab, 2u * (size_t)dim * sizeof(float), false, 0.0f);
+    free(ab);
+    return ok;
+}
+
+static bool SpMsEmitBf16RowSlice(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src_name, const char *dst_name, uint32_t row0, uint32_t rows, uint32_t cols)
+{
+    const SpTensorMeta *tm = SpMsFindTensor(ckpt, src_name);
+    if (!tm || tm->dtype != SP_DTYPE_BF16) return false;
+    const uint8_t *raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
+    const uint32_t shape[2] = { rows, cols };
+    const size_t bytes = (size_t)rows * (size_t)cols * sizeof(uint16_t);
+    return SpWriterAppendEntry(w, dst_name, "bf16", shape, 2u, raw + (size_t)row0 * (size_t)cols * sizeof(uint16_t), bytes, false, 0.0f);
+}
+
+static bool SpMsEmitBf16ColSlice(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src_name, const char *dst_name, uint32_t rows, uint32_t total_cols, uint32_t col0, uint32_t cols)
+{
+    const SpTensorMeta *tm = SpMsFindTensor(ckpt, src_name);
+    if (!tm || tm->dtype != SP_DTYPE_BF16) return false;
+    const uint16_t *src = (const uint16_t *)(ckpt->shards[tm->shard_index].base + tm->data_begin);
+    uint16_t *dst = (uint16_t *)malloc((size_t)rows * (size_t)cols * sizeof(uint16_t));
+    uint32_t r, shape[2] = { rows, cols };
+    bool ok;
+    if (!dst) return false;
+    for (r = 0u; r < rows; ++r) memcpy(dst + (size_t)r * cols, src + (size_t)r * total_cols + col0, (size_t)cols * sizeof(uint16_t));
+    ok = SpWriterAppendEntry(w, dst_name, "bf16", shape, 2u, dst, (size_t)rows * (size_t)cols * sizeof(uint16_t), false, 0.0f);
+    free(dst);
+    return ok;
+}
+
+static bool SpMsEmitQkvGate(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t layer, uint32_t rank, uint32_t tp)
+{
+    char nq[SP_NAME_CAP], nk[SP_NAME_CAP], nv[SP_NAME_CAP], ng[SP_NAME_CAP], dst_n[SP_NAME_CAP];
+    const uint32_t H = 8192u, q_r = 8192u / tp, kv_r = 1024u / tp, total_r = 2u * q_r + 2u * kv_r;
+    const SpTensorMeta *tq, *tk, *tv, *tg;
+    uint16_t *buf;
+    uint32_t shape[2] = { total_r, H };
+    bool ok;
+    snprintf(nq, sizeof(nq), "model.language_model.layers.%u.self_attn.q_proj.weight", layer);
+    snprintf(nk, sizeof(nk), "model.language_model.layers.%u.self_attn.k_proj.weight", layer);
+    snprintf(nv, sizeof(nv), "model.language_model.layers.%u.self_attn.v_proj.weight", layer);
+    snprintf(ng, sizeof(ng), "model.language_model.layers.%u.self_attn.gate_proj.weight", layer);
+    snprintf(dst_n, sizeof(dst_n), "layers.%u.self_attn.qkv_gate_proj", layer);
+    tq = SpMsFindTensor(ckpt, nq); tk = SpMsFindTensor(ckpt, nk); tv = SpMsFindTensor(ckpt, nv); tg = SpMsFindTensor(ckpt, ng);
+    if (!tq || !tk || !tv || !tg) return false;
+    buf = (uint16_t *)malloc((size_t)total_r * H * sizeof(uint16_t));
+    if (!buf) return false;
+    memcpy(buf, ckpt->shards[tq->shard_index].base + tq->data_begin + (size_t)(rank * q_r) * H * sizeof(uint16_t), (size_t)q_r * H * sizeof(uint16_t));
+    memcpy(buf + (size_t)q_r * H, ckpt->shards[tk->shard_index].base + tk->data_begin + (size_t)(rank * kv_r) * H * sizeof(uint16_t), (size_t)kv_r * H * sizeof(uint16_t));
+    memcpy(buf + (size_t)(q_r + kv_r) * H, ckpt->shards[tv->shard_index].base + tv->data_begin + (size_t)(rank * kv_r) * H * sizeof(uint16_t), (size_t)kv_r * H * sizeof(uint16_t));
+    memcpy(buf + (size_t)(q_r + 2u * kv_r) * H, ckpt->shards[tg->shard_index].base + tg->data_begin + (size_t)(rank * q_r) * H * sizeof(uint16_t), (size_t)q_r * H * sizeof(uint16_t));
+    ok = SpWriterAppendEntry(w, dst_n, "bf16", shape, 2u, buf, (size_t)total_r * H * sizeof(uint16_t), false, 0.0f);
+    free(buf);
+    return ok;
+}
+
+static bool SpMsEmitExperts(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t layer, uint32_t rank, uint32_t tp)
+{
+    char ngu[SP_NAME_CAP], ndn[SP_NAME_CAP], n1[SP_NAME_CAP], n3[SP_NAME_CAP], n2[SP_NAME_CAP];
+    const uint32_t loc = 256u / tp, e0 = rank * loc, M = 4096u, I = 4096u;
+    const bool is_bf16 = (layer == 0u || layer == 61u);
+    const SpTensorMeta *tgu, *tdn;
+    snprintf(ngu, sizeof(ngu), "model.language_model.layers.%u.mlp.experts.gate_up_proj", layer);
+    snprintf(ndn, sizeof(ndn), "model.language_model.layers.%u.mlp.experts.down_proj", layer);
+    snprintf(n1, sizeof(n1), "layers.%u.mlp.w1", layer);
+    snprintf(n3, sizeof(n3), "layers.%u.mlp.w3", layer);
+    snprintf(n2, sizeof(n2), "layers.%u.mlp.w2", layer);
+    tgu = SpMsFindTensor(ckpt, ngu); tdn = SpMsFindTensor(ckpt, ndn);
+    if (!tgu || !tdn) return false;
+    if (is_bf16)
+    {
+        const size_t half_b = (size_t)I * M * sizeof(uint16_t), e_b = 2u * half_b;
+        const uint8_t *gu_raw = ckpt->shards[tgu->shard_index].base + tgu->data_begin;
+        const uint8_t *dn_raw = ckpt->shards[tdn->shard_index].base + tdn->data_begin;
+        uint8_t *w1 = (uint8_t *)malloc((size_t)loc * half_b);
+        uint8_t *w3 = (uint8_t *)malloc((size_t)loc * half_b);
+        uint32_t e, sh[3] = { loc, I, M };
+        bool ok;
+        if (!w1 || !w3) { free(w1); free(w3); return false; }
+        for (e = 0u; e < loc; ++e)
+        {
+            memcpy(w1 + (size_t)e * half_b, gu_raw + (size_t)(e0 + e) * e_b, half_b);
+            memcpy(w3 + (size_t)e * half_b, gu_raw + (size_t)(e0 + e) * e_b + half_b, half_b);
+        }
+        ok = SpWriterAppendEntry(w, n1, "bf16", sh, 3u, w1, (size_t)loc * half_b, false, 0.0f) &&
+             SpWriterAppendEntry(w, n3, "bf16", sh, 3u, w3, (size_t)loc * half_b, false, 0.0f) &&
+             SpWriterAppendEntry(w, n2, "bf16", sh, 3u, dn_raw + (size_t)e0 * half_b, (size_t)loc * half_b, false, 0.0f);
+        free(w1); free(w3);
+        return ok;
+    }
+    {
+        char ngus[SP_NAME_CAP], ngus2[SP_NAME_CAP], ndns[SP_NAME_CAP], ndns2[SP_NAME_CAP], ns1[SP_NAME_CAP], ns3[SP_NAME_CAP], ns2[SP_NAME_CAP];
+        const SpTensorMeta *tgus, *tgus2, *tdns, *tdns2;
+        const size_t half_b = (size_t)I * (M / 2u), sc_half_b = (size_t)I * (M / 16u), sc_blob_b = (size_t)loc * sizeof(float) + (size_t)loc * sc_half_b;
+        uint8_t *w1 = (uint8_t *)malloc((size_t)loc * half_b), *w3 = (uint8_t *)malloc((size_t)loc * half_b);
+        uint8_t *s1 = (uint8_t *)malloc(sc_blob_b), *s3 = (uint8_t *)malloc(sc_blob_b), *s2 = (uint8_t *)malloc(sc_blob_b);
+        uint32_t e, sh_w[3] = { loc, I, M / 2u }, sh_s[1] = { (uint32_t)sc_blob_b };
+        bool ok;
+        snprintf(ngus, sizeof(ngus), "model.language_model.layers.%u.mlp.experts.gate_up_proj_weight_scale", layer);
+        snprintf(ngus2, sizeof(ngus2), "model.language_model.layers.%u.mlp.experts.gate_up_proj_weight_scale_2", layer);
+        snprintf(ndns, sizeof(ndns), "model.language_model.layers.%u.mlp.experts.down_proj_weight_scale", layer);
+        snprintf(ndns2, sizeof(ndns2), "model.language_model.layers.%u.mlp.experts.down_proj_weight_scale_2", layer);
+        snprintf(ns1, sizeof(ns1), "layers.%u.mlp.w1_scale", layer); snprintf(ns3, sizeof(ns3), "layers.%u.mlp.w3_scale", layer); snprintf(ns2, sizeof(ns2), "layers.%u.mlp.w2_scale", layer);
+        tgus = SpMsFindTensor(ckpt, ngus); tgus2 = SpMsFindTensor(ckpt, ngus2); tdns = SpMsFindTensor(ckpt, ndns); tdns2 = SpMsFindTensor(ckpt, ndns2);
+        if (!tgus || !tgus2 || !tdns || !tdns2 || !w1 || !w3 || !s1 || !s3 || !s2) { free(w1); free(w3); free(s1); free(s3); free(s2); return false; }
+        for (e = 0u; e < loc; ++e)
+        {
+            const uint8_t *gu_raw = ckpt->shards[tgu->shard_index].base + tgu->data_begin;
+            const uint8_t *gus_raw = ckpt->shards[tgus->shard_index].base + tgus->data_begin;
+            const float *gus2_raw = (const float *)(ckpt->shards[tgus2->shard_index].base + tgus2->data_begin);
+            const uint8_t *dns_raw = ckpt->shards[tdns->shard_index].base + tdns->data_begin;
+            const float *dns2_raw = (const float *)(ckpt->shards[tdns2->shard_index].base + tdns2->data_begin);
+            const size_t ge = (size_t)(e0 + e), gs_idx = ge + ge, gu_e_b = half_b + half_b, sc_e_b = sc_half_b + sc_half_b;
+            memcpy(w1 + (size_t)e * half_b, gu_raw + ge * gu_e_b, half_b);
+            memcpy(w3 + (size_t)e * half_b, gu_raw + ge * gu_e_b + half_b, half_b);
+            memcpy(s1 + (size_t)e * sizeof(float), &gus2_raw[gs_idx], sizeof(float));
+            memcpy(s3 + (size_t)e * sizeof(float), &gus2_raw[gs_idx + 1u], sizeof(float));
+            memcpy(s2 + (size_t)e * sizeof(float), &dns2_raw[ge], sizeof(float));
+            memcpy(s1 + (size_t)loc * sizeof(float) + (size_t)e * sc_half_b, gus_raw + ge * sc_e_b, sc_half_b);
+            memcpy(s3 + (size_t)loc * sizeof(float) + (size_t)e * sc_half_b, gus_raw + ge * sc_e_b + sc_half_b, sc_half_b);
+            memcpy(s2 + (size_t)loc * sizeof(float) + (size_t)e * sc_half_b, dns_raw + ge * sc_half_b, sc_half_b);
+        }
+        ok = SpWriterAppendEntry(w, n1, "u8", sh_w, 3u, w1, (size_t)loc * half_b, false, 0.0f) &&
+             SpWriterAppendEntry(w, ns1, "u8", sh_s, 1u, s1, sc_blob_b, false, 0.0f) &&
+             SpWriterAppendEntry(w, n3, "u8", sh_w, 3u, w3, (size_t)loc * half_b, false, 0.0f) &&
+             SpWriterAppendEntry(w, ns3, "u8", sh_s, 1u, s3, sc_blob_b, false, 0.0f) &&
+             SpWriterAppendEntry(w, n2, "u8", sh_w, 3u, ckpt->shards[tdn->shard_index].base + tdn->data_begin + (size_t)e0 * half_b, (size_t)loc * half_b, false, 0.0f) &&
+             SpWriterAppendEntry(w, ns2, "u8", sh_s, 1u, s2, sc_blob_b, false, 0.0f);
+        free(w1); free(w3); free(s1); free(s3); free(s2);
+        return ok;
+    }
+}
+
+static bool SpMsPackRank(const SpCheckpoint *ckpt, const char *out_dir, const char *pack_name, uint32_t tp, uint32_t rank)
+{
+    SpRankWriter w;
+    char cfg[512], sn[SP_NAME_CAP], dn[SP_NAME_CAP];
+    const uint32_t H = 8192u, M = 4096u, V = 202048u, vr = V / tp;
+    uint32_t l;
+    bool ok;
+    memset(&w, 0, sizeof(w));
+    w.rank = rank;
+    snprintf(w.final_path, sizeof(w.final_path), "%s/%s.nvfp4.tp%u.rank%02u.sp", out_dir, pack_name, tp, rank);
+    snprintf(w.payload_path, sizeof(w.payload_path), "%s/%s.nvfp4.tp%u.rank%02u.sp.payload", out_dir, pack_name, tp, rank);
+    w.payload_fp = fopen(w.payload_path, "wb");
+    if (!w.payload_fp) return false;
+    ok = SpMsEmitBf16RowSlice(&w, ckpt, "model.language_model.embed_tokens.weight", "embed", rank * vr, vr, H) &&
+         SpMsEmitF32Norm(&w, ckpt, "model.language_model.norm.weight", "head_norm", H, 1.0f) &&
+         SpMsEmitBf16RowSlice(&w, ckpt, "lm_head.weight", "head", rank * vr, vr, H);
+    for (l = 0u; ok && l < 62u; ++l)
+    {
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.input_layernorm.weight", l);
+        snprintf(dn, sizeof(dn), "layers.%u.input_layernorm", l);
+        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, H, 1.0f);
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.pre_feedforward_layernorm.weight", l);
+        snprintf(dn, sizeof(dn), "layers.%u.pre_ffn_norm", l);
+        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, H, 1.0f);
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.mlp.pre_expert_norm.weight", l);
+        snprintf(dn, sizeof(dn), "layers.%u.pre_expert_norm", l);
+        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, M, 1.0f);
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.mlp.experts.post_expert_norm.weight", l);
+        snprintf(dn, sizeof(dn), "layers.%u.post_expert_norm", l);
+        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, M, 1.0f);
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.post_feedforward_layernorm.weight", l);
+        snprintf(dn, sizeof(dn), "layers.%u.post_ffn_norm", l);
+        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, H, 1.0f);
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.post_attention_residual_gate.gate", l);
+        snprintf(dn, sizeof(dn), "layers.%u.attn_res_ab", l);
+        ok = ok && SpMsEmitResAb(&w, ckpt, sn, dn, H);
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.post_feedforward_residual_gate.gate", l);
+        snprintf(dn, sizeof(dn), "layers.%u.ffn_res_ab", l);
+        ok = ok && SpMsEmitResAb(&w, ckpt, sn, dn, H);
+        ok = ok && SpMsEmitQkvGate(&w, ckpt, l, rank, tp);
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.self_attn.o_proj.weight", l);
+        snprintf(dn, sizeof(dn), "layers.%u.self_attn.o_proj", l);
+        ok = ok && SpMsEmitBf16ColSlice(&w, ckpt, sn, dn, H, H, rank * (H / tp), H / tp);
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.mlp.gate.weight", l);
+        snprintf(dn, sizeof(dn), "layers.%u.mlp.router_w", l);
+        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, 256u * H, 0.17677669529663687f);
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.mlp.gate.e_score_correction_bias", l);
+        snprintf(dn, sizeof(dn), "layers.%u.mlp.router_bias", l);
+        ok = ok && SpMsEmitF32Norm(&w, ckpt, sn, dn, 256u, 1.0f);
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.mlp.pre_expert_proj.weight", l);
+        snprintf(dn, sizeof(dn), "layers.%u.mlp.pre_expert_proj", l);
+        ok = ok && SpMsEmitBf16RowSlice(&w, ckpt, sn, dn, rank * (M / tp), M / tp, H);
+        snprintf(sn, sizeof(sn), "model.language_model.layers.%u.mlp.post_expert_proj.weight", l);
+        snprintf(dn, sizeof(dn), "layers.%u.mlp.post_expert_proj", l);
+        ok = ok && SpMsEmitBf16RowSlice(&w, ckpt, sn, dn, rank * (H / tp), H / tp, M);
+        ok = ok && SpMsEmitExperts(&w, ckpt, l, rank, tp);
+    }
+    snprintf(cfg, sizeof(cfg),
+        "{\"tp_degree\":%u,\"tp_rank\":%u,\"hidden\":8192,\"layers\":62,\"vocab\":202048,\"heads\":128,\"kv_heads\":16,\"head_dim\":64,\"sliding_window\":2048,\"moe_hidden\":4096,\"moe_inter\":4096,\"experts\":256,\"top_k\":8}",
+        tp, rank);
+    if (ok) ok = SpWriterFinalizeWithConfig(&w, cfg, SP_CODEC_NVFP4);
+    else SpWriterCleanupPayload(&w);
+    if (ok) printf("WROTE %s tensors=%zu\n", w.final_path, w.entry_count);
+    free(w.entries);
+    return ok;
+}
+
+static int SpCmdPackMuseSpark(int argc, char **argv)
+{
+    const char *source_dir = 0, *out_dir = 0, *pack_name = "musespark";
+    uint32_t tp = 16u;
+    int single_rank = -1, i;
+    SpCheckpoint ckpt;
+    bool ok = true;
+    for (i = 0; i < argc; ++i)
+    {
+        if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
+        else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
+        else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) tp = (uint32_t)strtoul(argv[++i], 0, 10);
+        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) single_rank = atoi(argv[++i]);
+        else { fprintf(stderr, "sparkpipe_pack pack-muse-spark: unexpected argument %s\n", argv[i]); return 2; }
+    }
+    if (!source_dir || !out_dir || (tp != 16u && tp != 1u) || !SpIsSafeName(pack_name))
+    {
+        fprintf(stderr, "usage: sparkpipe_pack pack-muse-spark --source <dir> --out <dir> [--tp 16] [--rank R] [--name <prefix>]\n");
+        return 2;
+    }
+    if (!SpCheckpointLoad(source_dir, &ckpt) || !SpMakeDirs(out_dir)) { SpCheckpointDestroy(&ckpt); return 1; }
+    if (single_rank >= 0) ok = SpMsPackRank(&ckpt, out_dir, pack_name, tp, (uint32_t)single_rank);
+    else for (uint32_t r = 0u; ok && r < tp; ++r) ok = SpMsPackRank(&ckpt, out_dir, pack_name, tp, r);
+    SpCheckpointDestroy(&ckpt);
+    return ok ? 0 : 1;
+}
+
+static int SpCmdPackMuseSparkDrafter(int argc, char **argv)
+{
+    const char *source_dir = 0, *target_dir = 0, *out_dir = 0, *pack_name = "musesparkdraft";
+    int i;
+    char cfg_path[SP_PATH_CAP], *cfg_raw = 0, *cfg_wrap = 0;
+    size_t cfg_len = 0u, wlen = 0u, wcap = 0u, ti;
+    SpCheckpoint draft_ckpt, target_ckpt;
+    SpRankWriter w;
+    bool has_head = false, ok = true;
+    memset(&draft_ckpt, 0, sizeof(draft_ckpt)); memset(&target_ckpt, 0, sizeof(target_ckpt)); memset(&w, 0, sizeof(w));
+    for (i = 0; i < argc; ++i)
+    {
+        if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
+        else if (strcmp(argv[i], "--target-source") == 0 && i + 1 < argc) target_dir = argv[++i];
+        else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
+        else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
+        else { fprintf(stderr, "sparkpipe_pack pack-muse-spark-drafter: unexpected argument %s\n", argv[i]); return 2; }
+    }
+    if (!source_dir || !target_dir || !out_dir || !SpIsSafeName(pack_name))
+    {
+        fprintf(stderr, "usage: sparkpipe_pack pack-muse-spark-drafter --source <dir> --target-source <dir> --out <dir> [--name <prefix>]\n");
+        return 2;
+    }
+    snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", source_dir);
+    if (SparkReadEntireFile(cfg_path, &cfg_raw, &cfg_len) != SPARK_STATUS_OK ||
+        !SpCheckpointLoad(source_dir, &draft_ckpt) || !SpCheckpointLoad(target_dir, &target_ckpt) || !SpMakeDirs(out_dir))
+    {
+        free(cfg_raw); SpCheckpointDestroy(&draft_ckpt); SpCheckpointDestroy(&target_ckpt); return 1;
+    }
+    snprintf(w.final_path, sizeof(w.final_path), "%s/%s.bf16.tp1.rank0.sp", out_dir, pack_name);
+    snprintf(w.payload_path, sizeof(w.payload_path), "%s/%s.bf16.tp1.rank0.sp.payload", out_dir, pack_name);
+    w.payload_fp = fopen(w.payload_path, "wb");
+    ok = (w.payload_fp != 0);
+    for (ti = 0u; ok && ti < draft_ckpt.tensor_count; ++ti)
+    {
+        const SpTensorMeta *tm = &draft_ckpt.tensors[ti];
+        const uint8_t *raw = draft_ckpt.shards[tm->shard_index].base + tm->data_begin;
+        uint32_t sh[SPARK_NAMED_PACK_MAX_SHAPE], d;
+        const char *kind = tm->dtype == SP_DTYPE_I64 ? "i64" : (tm->dtype == SP_DTYPE_F32 ? "f32" : "bf16");
+        if (strcmp(tm->name, "lm_head.weight") == 0) has_head = true;
+        for (d = 0u; d < tm->ndim && d < SPARK_NAMED_PACK_MAX_SHAPE; ++d) sh[d] = (uint32_t)tm->shape[d];
+        ok = SpWriterAppendEntry(&w, tm->name, kind, sh, tm->ndim, raw, (size_t)(tm->data_end - tm->data_begin), false, 0.0f);
+    }
+    ok = ok && SpMsEmitBf16RowSlice(&w, &target_ckpt, "model.language_model.embed_tokens.weight", "target.embed", 0u, 202048u, 8192u);
+    if (ok && !has_head) ok = SpMsEmitBf16RowSlice(&w, &target_ckpt, "lm_head.weight", "target.head", 0u, 202048u, 8192u);
+    ok = ok && SpAppendStr(&cfg_wrap, &wlen, &wcap, "{\"checkpoint_config\":") &&
+         SpAppendStr(&cfg_wrap, &wlen, &wcap, cfg_raw) && SpAppendStr(&cfg_wrap, &wlen, &wcap, "}");
+    if (ok) ok = SpWriterFinalizeWithConfig(&w, cfg_wrap, SP_CODEC_BF16);
+    else SpWriterCleanupPayload(&w);
+    if (ok) printf("WROTE %s tensors=%zu\n", w.final_path, w.entry_count);
+    free(cfg_raw); free(cfg_wrap); free(w.entries);
+    SpCheckpointDestroy(&draft_ckpt); SpCheckpointDestroy(&target_ckpt);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-minimax-m3|pack-minimax-m3-dflash2> [options]\n");
+        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2> [options]\n");
         return 2;
     }
-    if (strcmp(argv[1], "inspect") == 0)
-    {
-        return SpCmdInspect(argc - 2, argv + 2);
-    }
-    if (strcmp(argv[1], "verify") == 0)
-    {
-        return SpCmdVerify(argc - 2, argv + 2);
-    }
-    if (strcmp(argv[1], "pack") == 0)
-    {
-        return SpCmdPack(argc - 2, argv + 2);
-    }
-    if (strcmp(argv[1], "pack-minimax-m3") == 0)
-    {
-        return SpCmdPackMinimaxM3(argc - 2, argv + 2);
-    }
-    if (strcmp(argv[1], "pack-minimax-m3-dflash2") == 0)
-    {
-        return SpCmdPackMinimaxM3Dflash2(argc - 2, argv + 2);
-    }
+    if (strcmp(argv[1], "inspect") == 0) return SpCmdInspect(argc - 2, argv + 2);
+    if (strcmp(argv[1], "verify") == 0) return SpCmdVerify(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack") == 0) return SpCmdPack(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-ergo") == 0) return SpCmdPackErgo(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-ergo-dspark") == 0) return SpCmdPackErgoDspark(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-muse-spark") == 0) return SpCmdPackMuseSpark(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-muse-spark-drafter") == 0) return SpCmdPackMuseSparkDrafter(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-minimax-m3") == 0) return SpCmdPackMinimaxM3(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-minimax-m3-dflash2") == 0) return SpCmdPackMinimaxM3Dflash2(argc - 2, argv + 2);
     fprintf(stderr, "sparkpipe_pack: unknown subcommand '%s'\n", argv[1]);
     return 2;
 }

@@ -219,11 +219,19 @@ model inkling2_mini extends ReferenceMoeTransformer@latest {
     moe_experts = 128; moe_topk = 8; moe_intermediate = 1152; moe_codec = NVFP4_UE4M3; tp_degree = 1; logit_softcap = 30.0; bundle_select = ["ink2_*"];
 }
 
+model muse_spark extends ReferenceMoeTransformer@latest {
+    hidden = 8192; layers = 62; vocab = 202048; heads = 128; kv_heads = 16; head_dim = 64; sliding_window = 2048;
+    moe_experts = 256; moe_topk = 8; moe_intermediate = 4096; moe_codec = NVFP4_UE4M3; tp_degree = 16; logit_softcap = 20.0; rms_eps = 1e-5;
+    bundle_select = ["ms_*", "g4_moe_sigmoid_topk_local_256", "g4_moe_sigmoid_route_small_256", "moe_route_build_packed_256", "moe_nvfp4_*", "moe_bf16_*"];
+}
+model ergo extends ReferenceMoeTransformer@latest {
+    hidden = 8192; layers = 64; vocab = 262144; heads = 64; kv_heads = 8; head_dim = 128; sliding_window = 512; attention_period = 4; moe_experts = 256; moe_topk = 8; moe_intermediate = 4096; moe_codec = MXFP4_UE8M0; tp_degree = 16; rms_eps = 1e-12;
+    bundle_select = ["ergo_*", "mimo_sigmoid_route_small_e256_256", "mimo_sigmoid_topk_local_e256_256", "mimo_route_build_packed_256", "mimo_moe_fast_w2_128", "mimo_mxfp4_experts_m1_w2_256", "mimo_mxfp4_experts_m4_w2_256", "mimo_gqa_shard_merge_h4_128", "g4_prior_kv_*", "g4_local_prefill_attn_128_*", "g4_local_prefill_merge_128"];
+}
 model minimax_m31_flash extends ReferenceMoeTransformer@latest {
     hidden = 6144; layers = 60; vocab = 200064; heads = 64; kv_heads = 4; head_dim = 128; qk_rope_dim = 64; rms_eps = 1e-6; tp_degree = 4;
     dense_layers = 3; intermediate = 12288; moe_experts = 128; moe_topk = 4; moe_intermediate = 3072; shared_experts = 1; weight_codec = MXFP8_UE8M0; moe_codec = NVFP4_UE4M3; index_heads = 4; index_topk = 16; bundle_select = ["mm3_*"];
 }
-
 model step5_preview extends ReferenceMoeTransformer@latest {
     hidden = 4096; layers = 92; vocab = 128896; heads = 64; kv_heads = 4; head_dim = 192; sliding_window = 512; attention_period = 4; moe_experts = 352; moe_topk = 8;
     moe_intermediate = 1536; shared_experts = 1; dense_layers = 4; index_heads = 16; index_topk = 512; moe_codec = FP8_E4M3; rms_eps = 1e-5; bundle_select = ["step5_*"];
