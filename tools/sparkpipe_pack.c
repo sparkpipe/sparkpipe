@@ -1458,7 +1458,7 @@ static void SpWriterCleanupPayload(SpRankWriter *w)
     if (w->payload_path[0] != '\0') (void)unlink(w->payload_path);
 }
 
-static bool SpWriterFinalize(SpRankWriter *w, const SpContract *contract, uint32_t tp, SpCodec codec)
+static bool SpWriterFinalizeJson(SpRankWriter *w, const char *config_json, const char *codec_name)
 {
     char *json = 0;
     size_t jlen = 0u, jcap = 0u, i;
@@ -1475,12 +1475,10 @@ static bool SpWriterFinalize(SpRankWriter *w, const SpContract *contract, uint32
     w->payload_fp = 0;
 
     snprintf(tmp, sizeof(tmp),
-        "{\"format\":{\"magic\":%u,\"version\":%u,\"alignment\":%u,\"codec\":\"%s\"},"
-        "\"config\":{\"tp_degree\":%u,\"rank\":%u,\"hidden_dimension\":%u,\"layer_count\":%u,\"vocabulary_size\":%u},"
-        "\"tensors\":{",
-        SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, SPARK_NAMED_PACK_ALIGNMENT, SpCodecName(codec),
-        tp, w->rank, contract->hidden_dimension, contract->layer_count, contract->vocabulary_size);
-    if (!SpAppendStr(&json, &jlen, &jcap, tmp)) goto fail;
+        "{\"format\":{\"magic\":%u,\"version\":%u,\"alignment\":%u,\"codec\":\"%s\"},\"config\":{",
+        SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, SPARK_NAMED_PACK_ALIGNMENT, codec_name);
+    if (!SpAppendStr(&json, &jlen, &jcap, tmp) || !SpAppendStr(&json, &jlen, &jcap, config_json) ||
+        !SpAppendStr(&json, &jlen, &jcap, "},\"tensors\":{")) goto fail;
     for (i = 0u; i < w->entry_count; ++i)
     {
         const SpOutTensor *e = &w->entries[i];
@@ -1562,6 +1560,15 @@ fail:
     if (out_fp != 0) (void)fclose(out_fp);
     SpWriterCleanupPayload(w);
     return false;
+}
+
+static bool SpWriterFinalize(SpRankWriter *w, const SpContract *contract, uint32_t tp, SpCodec codec)
+{
+    char cfg[256];
+    snprintf(cfg, sizeof(cfg),
+        "\"tp_degree\":%u,\"rank\":%u,\"hidden_dimension\":%u,\"layer_count\":%u,\"vocabulary_size\":%u",
+        tp, w->rank, contract->hidden_dimension, contract->layer_count, contract->vocabulary_size);
+    return SpWriterFinalizeJson(w, cfg, SpCodecName(codec));
 }
 
 static bool SpPackTensorSlice(
@@ -2170,11 +2177,13 @@ static int SpCmdPack(int argc, char **argv)
     return ok ? 0 : 1;
 }
 
+#include "sparkpipe_pack_minimax_m3.h"
+
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack> [options]\n");
+        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-minimax-m3|pack-minimax-m3-dflash2> [options]\n");
         return 2;
     }
     if (strcmp(argv[1], "inspect") == 0)
@@ -2188,6 +2197,14 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "pack") == 0)
     {
         return SpCmdPack(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "pack-minimax-m3") == 0)
+    {
+        return SpCmdPackMinimaxM3(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "pack-minimax-m3-dflash2") == 0)
+    {
+        return SpCmdPackMinimaxM3Dflash2(argc - 2, argv + 2);
     }
     fprintf(stderr, "sparkpipe_pack: unknown subcommand '%s'\n", argv[1]);
     return 2;
