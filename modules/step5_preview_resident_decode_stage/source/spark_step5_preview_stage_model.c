@@ -17,12 +17,12 @@ const SparkStageRunnerModelInterface *SparkStep5PreviewStageModel(void)
 	return &kInterface;
 }
 
-SparkStatus SparkStep5PreviewMtpDraft(void *model, const SparkStep5MtpDraftRequest *request, SparkStep5MtpDraftResult *result, void *stream)
-{ return Step5MtpDraftImpl(model, request, result, stream); }
+SparkStatus SparkStep5PreviewMtpDraft(void *model, const SparkStep5MtpDraftRequest *request, SparkStep5MtpDraftResult *result, void *queue)
+{ return Step5MtpDraftImpl(model, request, result, queue); }
 
 SparkStatus SparkStep5PreviewMtpVerify(void *model, uint32_t sequence_slot, uint32_t anchor_position, const uint32_t *draft_tokens,
 	const uint32_t *target_tokens, uint32_t draft_count, SparkStep5MtpVerifyResult *result)
 { return Step5MtpVerifyImpl(model, sequence_slot, anchor_position, draft_tokens, target_tokens, draft_count, result); }
 
-SparkStatus SparkStep5PreviewMtpReset(void *model, uint32_t sequence_slot, void *stream)
-{ return Step5MtpResetImpl(model, sequence_slot, stream); }
+SparkStatus SparkStep5PreviewMtpReset(void *model, uint32_t sequence_slot, void *queue)
+{ return Step5MtpResetImpl(model, sequence_slot, queue); }

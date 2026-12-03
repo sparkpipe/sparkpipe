@@ -48,10 +48,10 @@ typedef struct SparkStep5MtpVerifyResult {
 } SparkStep5MtpVerifyResult;
 
 const SparkStageRunnerModelInterface *SparkStep5PreviewStageModel(void);
-SparkStatus SparkStep5PreviewMtpDraft(void *model, const SparkStep5MtpDraftRequest *request, SparkStep5MtpDraftResult *result, void *stream);
+SparkStatus SparkStep5PreviewMtpDraft(void *model, const SparkStep5MtpDraftRequest *request, SparkStep5MtpDraftResult *result, void *queue);
 SparkStatus SparkStep5PreviewMtpVerify(void *model, uint32_t sequence_slot, uint32_t anchor_position, const uint32_t *draft_tokens,
 	const uint32_t *target_tokens, uint32_t draft_count, SparkStep5MtpVerifyResult *result);
-SparkStatus SparkStep5PreviewMtpReset(void *model, uint32_t sequence_slot, void *stream);
+SparkStatus SparkStep5PreviewMtpReset(void *model, uint32_t sequence_slot, void *queue);
 
 #ifdef __cplusplus
 }
