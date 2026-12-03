@@ -172,8 +172,8 @@ PAGES = [
 
 NOTICE = {
     "booking": {
-        "en": "<b>Published for review.</b> Hours on Hour Fleets can be booked from 1 December 2026 and weeks on a pinned fleet from 4 January 2027. This text may still change. Send comments to <a href=\"mailto:hyor@sparkpipe.ai\">hyor@sparkpipe.ai</a>.",
-        "ko": "<b>검토용으로 공개한 문안입니다.</b> 시간 플릿의 시간은 2026년 12월 1일부터, 고정 플릿의 주는 2027년 1월 4일부터 예약할 수 있습니다. 문안은 바뀔 수 있습니다. 의견은 <a href=\"mailto:hyor@sparkpipe.ai\">hyor@sparkpipe.ai</a>로 보내 주십시오.",
+        "en": "<b>Published for review ahead of launch.</b> Bookings for hours on Hour Fleets and weeks on a pinned fleet open on 4 January 2027. This text may still change before launch. Send comments to <a href=\"mailto:hyor@sparkpipe.ai\">hyor@sparkpipe.ai</a>.",
+        "ko": "<b>출시 전 검토용으로 공개한 문안입니다.</b> 시간 플릿의 시간과 고정 플릿의 주는 모두 2027년 1월 4일부터 예약할 수 있습니다. 출시 전까지 문안은 바뀔 수 있습니다. 의견은 <a href=\"mailto:hyor@sparkpipe.ai\">hyor@sparkpipe.ai</a>로 보내 주십시오.",
     },
     "review": {
         "en": "<b>Published for review.</b> This text may still change. To have it countersigned, or to send comments, write to <a href=\"mailto:hyor@sparkpipe.ai\">hyor@sparkpipe.ai</a>.",

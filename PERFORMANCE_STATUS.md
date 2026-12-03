@@ -175,41 +175,45 @@ At B8, K3's model drafts change nothing measurable (62.5-64.8 against
 
 ## All served models
 
-| Served name | Swap in | Decode, B1 | Of ideal floor | Prefill, 7-8K prompt | COMPSEC-17 |
+| Served name | Swap in | Decode, B1 | Of ideal floor | Prefill, 7-8K prompt | RAIS v1.1 (VALID) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `glm-5.3` | 38 s | 28.9 tok/s | 27% | 1,162 tok/s | 15 |
-| `glm-5.3-flash` | 24 s | 55.0 tok/s | 23% | 876 tok/s | 13 |
-| `kimi-k3` | 46 s | 16.2 tok/s | 51% | 590 tok/s | 17 |
-| `deepseek-v4.1-flash` | 24 s | 29.5 tok/s | – | 182 tok/s | 16 |
-| `mimo-v2.6-pro` | 24 s | 19.0 tok/s † | – | 55 tok/s † | 17 |
-| `mimo-v2.6-flash` | 19 s | 40.9 tok/s † | – | 157 tok/s † | 16 |
-| `hy4-preview` | 28 s | 14.2 tok/s | 16% | 53 tok/s | 17 |
-| `gemma-4-31b` | 17 s | 34.4 tok/s | 48% | 834 tok/s | 16 |
-| `gemma-4-26b-a4b` | 16 s | 89.5 tok/s | 16% | 1,848 tok/s | 16 |
-| `ling-3.0-flash` | 20 s | 80.4 tok/s | 19% | 1,514 tok/s | 13 |
-| `ling-3.0-flash-fin` | 20 s | 79.2 tok/s | 18% | 1,550 tok/s | 13 |
-| `laguna-s-2.1` | 20 s | 51.0 tok/s | – | 773 tok/s | 13 |
-| `muse-glimmer-30b` | 16 s | 37.9 tok/s | 51% | 1,186 tok/s | 17 |
-| `qwen3.8-max` | 35 s | 10.4 tok/s | – | 35 tok/s | 5 |
-| `qwen3.8-27b` | 19 s | 57.4 tok/s | 35% | 1,852 tok/s | 14 |
-| `qwen3.8-flash` | 20 s | 45.0 tok/s | – | 358 tok/s | 15 |
+| `kimi-k3.1-pro` | 28.8 s | 13.1 tok/s | 41% | 556 tok/s | 60.75 |
+| `kimi-k3` | 25.4 s | 16.5 tok/s | 52% | 770 tok/s | 61.88 |
+| `glm-5.3` | 25.7 s | 24.2 tok/s | 22% | 1,139 tok/s | 43.86 |
+| `glm-5.3-flash` | 12.5 s | 53.7 tok/s | 22% | 2,840 tok/s | 50.91 |
+| `deepseek-v4.1-flash` | 12.9 s | 56.1 tok/s | 60% | 12,014 tok/s | 56.22 |
+| `k-exaone-2.0` | 20.7 s | 27.6 tok/s | 49% | 966 tok/s | 64.50 |
+| `a.x-k2` | 14.5 s | 33.3 tok/s | 31% | 1,352 tok/s | 45.74 |
+| `solar-open-2` | 9.5 s | 62.0 tok/s | 36% | 3,026 tok/s | 53.88 |
+| `mimo-v2.6-pro` | 10.3 s | 30.0 tok/s | 20% | 1,048 tok/s | 42.73 |
+| `mimo-v2.6-flash` | 6.0 s | 60.0 tok/s | 15% | 2,614 tok/s | 42.52 |
+| `hy4-preview` | 13.8 s | 16.3 tok/s | 19% | 1,068 tok/s | 48.96 |
+| `hy4-fp8` | 32.0 s | 15.4 tok/s | 21% | 1,185 tok/s | 44.16 |
+| `gemma-4-31b` | 4.8 s | 35.8 tok/s | 50% | 1,816 tok/s | 39.51 |
+| `gemma-4-26b-a4b` | 4.8 s | 97.3 tok/s | 17% | 5,203 tok/s | 41.50 |
+| `ling-3.0-flash` | 7.1 s | 78.8 tok/s | 18% | 6,507 tok/s | 43.84 |
+| `ling-3.0-flash-fin` | 27.6 s | 85.8 tok/s | 20% | 7,255 tok/s | 51.07 |
+| `ling-3.1-flash` | 31.1 s | 38.2 tok/s | 22% | 2,486 tok/s | 48.20 |
+| `ling-3.2-air` | 25.9 s | 112.4 tok/s | 16% | 7,766 tok/s | 44.40 |
+| `sage-s2.1-flash` | 28.3 s | 68.3 tok/s | 29% | 3,059 tok/s | 53.30 |
+| `laguna-s-2.1` | 6.8 s | 49.6 tok/s | 17% | 3,244 tok/s | 48.11 |
+| `muse-glimmer-30b` | 4.8 s | 41.1 tok/s | 55% | 2,317 tok/s | 53.12 |
+| `qwen3.8-max` | 19.8 s | 14.2 tok/s | 40% | 789 tok/s | 61.14 |
+| `qwen3.8-27b` | 4.8 s | 43.7 tok/s | 54% | 2,427 tok/s | 53.07 |
+| `qwen3.8-flash` | 9.1 s | 48.9 tok/s | 9% | 3,466 tok/s | 30.87 |
 
-- Non-core rows are the release `91c0e6be3` qualification on a quiet fleet
-  ([`qualification/releases/91c0e6be3/`](qualification/releases/91c0e6be3/)),
-  except DeepSeek V4.1 Flash: 29.5 tok/s and 182 tok/s prefill after its
-  shared-expert split on 2026-10-13.
-- † MiMo was measured only under a CPU tenant that kept 16 cores busy per
-  node ([`qualification/releases/1d89e0377/`](qualification/releases/1d89e0377/)),
-  so its numbers are lower bounds; that load cut K3 from 16.2 to 10.0 tok/s.
-- Swap in is the median time from a swap request until the model serves, over
-  the swaps the controller logged on 2026-10-13 and 2026-10-14, including
-  stopping the previous model. The slowest single swap was K3's, at 79 s.
-- COMPSEC-17 is the release qualification's 17-question security set. Qwen
-  3.8 Max always thinks and ran with a 2,048-token budget.
-- No floor is shown where the split of active parameters between formats is
-  not verified (DeepSeek V4.1 Flash, the Qwen 3.8 MoE models) or not
-  computed (MiMo, Laguna). Qwen 3.8 Flash is internal only, by its
-  license.
+- Rows are certified VALID RAIS v1.1 fleet sweeps on a quiet 16-Spark fleet:
+  Wave-9 ([`qualification/releases/wave9-f86338362/`](qualification/releases/wave9-f86338362/))
+  for 15 models, Wave-7H ([`qualification/releases/wave7h-b33686ea2/`](qualification/releases/wave7h-b33686ea2/))
+  for `k-exaone-2.0`, `gemma-4-31b`, `gemma-4-26b-a4b` and `laguna-s-2.1`, and
+  Wave-6 ([`qualification/releases/wave6-ededce093/`](qualification/releases/wave6-ededce093/))
+  for `hy4-fp8`, `ling-3.0-flash-fin`, `ling-3.1-flash`, `ling-3.2-air` and `sage-s2.1-flash`.
+- Cold boot / swap in across the Wave-9 / Wave-7H canonical basket spans 4.8-28.8 s
+  (`cold_boot_s`, 4.8-32.0 s including the five Wave-6 models), down from 16-46 s (79 s max) on the October swaps.
+  Warm cached follow-up turns at 137.7K take 4.7-5.1 s to first token (0.3-0.9 s
+  for a short cached turn; 0.05-0.31 s on the Wave-9 `warm_8k` sweep), and a
+  990,881-token Kimi K3 prompt prefills from cold in 16.2 minutes (971.6 s).
+- Qwen 3.8 Flash is internal only, by its license.
 
 Ideal floors, from the active parameters each rank reads per token (K3:
 104.2B active, of which 48.6B are routed experts, per its model contract):

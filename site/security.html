@@ -48,7 +48,7 @@
 <main id="main" class="wrap policy">
   <section>
     <h1>Security</h1>
-    <p class="effective">Published 13 November 2026</p>
+    <p class="effective">Updated 3 December 2026</p>
     <p>A fleet you hold is yours alone. This page explains how we keep it that way: what we put on it, what happens when it changes hands, what we record, and who can reach the machines. The <a href="agreement.html">Customer Agreement</a>, our <a href="dpa.html">data processing agreement</a> (DPA) and our <a href="privacy.html">privacy policy</a> are the binding texts; where this page and they differ, they govern. The DPA commits us to the measures this page describes. We may change them, but never so that they protect the personal data we process for you less (DPA clause 12.1).</p>
   </section>
 
@@ -85,7 +85,7 @@
   <section id="own-software">
     <h2>4. Our base image and your software</h2>
     <ul>
-      <li>We put only our base image on each fleet's machines: the operating system, device drivers, general development tools and administration software that the <a href="fleets.html#base-image">Fleet List</a> states, with no AI model and no software whose purpose is to run one (clause 7.1).</li>
+      <li>We put only our base image on each fleet's machines: Ubuntu 24.04, Canonical's signed open GPU kernel module and network/drive drivers, general development tools and administration software as the <a href="fleets.html#base-image">Fleet List</a> states, with zero NVIDIA user-space packages, no AI model and no software whose purpose is to run one (clause 7.1).</li>
       <li>When you first start a fleet you hold, a menu shows the Catalogue, the software our website lists for you to install. Our SparkPipe inference engine is one choice there, beside other publishers' software. You can also install anything else you have the right to use, from anywhere, such as your own build of vLLM or of our engine. You choose, install and run every model you use, and the software that runs it; we run no model for you (clause 5.2).</li>
       <li>On a fleet you hold you have your own account on every machine, without administrative rights, to install and run your software. You operate what you install as your own, under each item's licence, and run, stop and remove it as you decide; you alone decide what runs on the fleets you hold (clauses 5.1 and 7.1).</li>
       <li>A firewall on each machine, which your account cannot change, lets your software reach the internet and the machines of your own fleet, and nothing else: not our other machines and not other customers' fleets. What your software sends, and where, is up to you.</li>
@@ -140,7 +140,7 @@
   <section id="source">
     <h2>9. Read our engine's code</h2>
     <ul>
-      <li>The source of our inference engine in the Catalogue is public at <a href="https://github.com/sparkpipe/sparkpipe">github.com/sparkpipe/sparkpipe</a>, under the Functional Source License with an added permission, so you can read its code before you install it (DPA clause 12.8). You can also build it and run it on your own hardware, or install it, or your own build of it, on a fleet you hold.</li>
+      <li>The source of our inference engine in the Catalogue is public at <a href="https://github.com/sparkpipe/sparkpipe">github.com/sparkpipe/sparkpipe</a>, under the Functional Source License with an added permission, so you can read its code before you install it (DPA clause 12.8). Because the entire engine and its <code>skl2</code> GPU kernel compiler (<code>skl2c</code>) are written in pure C and talk directly to the open GPU kernel module—with no closed user-space CUDA runtime, PTX JIT, cuBLAS or NCCL—you can audit the complete user-space execution path down to GPU machine-code generation, build it and run it on your own hardware, or install it, or your own build of it, on a fleet you hold.</li>
       <li>Our software in the Catalogue may include separately licensed modules, which are not public. A module runs only where you install it, on the fleets you hold and the Extras you use, all of them machines we operate in Korea; it processes only the data you give it and sends it nowhere you do not choose (Agreement clause 7.8). The Catalogue lists each module with its own terms, which you accept before you install it.</li>
       <li>You can always leave with your data: export the files in your Customer storage through our API while they are kept, including any model a Function trained, and restore them to any fleet you hold, or take them home. Only our software whose source we do not publish cannot be exported (clause 7.5).</li>
     </ul>
