@@ -2144,6 +2144,10 @@ static bool SpStep5WriteTensor(SpRankWriter *writers, uint32_t tp, const SpTenso
     return true;
 }
 
+static bool SpNemIsNemotronConfig(const char *source_dir);
+static int SpPackNemotronRun(const char *source_dir, const char *out_dir, const char *pack_name, uint32_t tp);
+#include "sparkpipe_pack_nemotron_sigma.h"
+
 static int SpCmdPack(int argc, char **argv)
 {
     const char *contract_path = 0;
@@ -2198,6 +2202,19 @@ static int SpCmdPack(int argc, char **argv)
             fprintf(stderr, "sparkpipe_pack pack: unexpected argument %s\n", argv[i]);
             return 2;
         }
+    }
+    if (source_dir != 0 && out_dir != 0 && SpIsSafeName(pack_name) && SpNemIsNemotronConfig(source_dir))
+    {
+        return SpPackNemotronRun(source_dir, out_dir, pack_name, tp);
+    }
+    if (source_dir != 0 && out_dir != 0 && contract_path == 0 && SpNsigIsSourceDir(source_dir))
+    {
+        if (!SpIsSafeName(pack_name))
+        {
+            fprintf(stderr, "sparkpipe_pack pack: invalid --name %s\n", pack_name);
+            return 2;
+        }
+        return SpPackNemotronSigma(source_dir, out_dir, pack_name);
     }
     if (contract_path == 0 || source_dir == 0 || out_dir == 0)
     {
@@ -2432,6 +2449,7 @@ static int SpCmdPack(int argc, char **argv)
 }
 
 #include "sparkpipe_pack_minimax_m3.h"
+#include "sparkpipe_pack_nemotron.h"
 
 static const SpTensorMeta *SpFindTensor(const SpCheckpoint *ckpt, const char *name)
 {
@@ -3098,7 +3116,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2> [options]\n");
+        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-nemotron|pack-nemotron-sigma> [options]\n");
         return 2;
     }
     if (strcmp(argv[1], "inspect") == 0) return SpCmdInspect(argc - 2, argv + 2);
@@ -3110,6 +3128,8 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "pack-muse-spark-drafter") == 0) return SpCmdPackMuseSparkDrafter(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-minimax-m3") == 0) return SpCmdPackMinimaxM3(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-minimax-m3-dflash2") == 0) return SpCmdPackMinimaxM3Dflash2(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-nemotron") == 0) return SpCmdPackNemotron(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-nemotron-sigma") == 0) return SpCmdPackNemotronSigma(argc - 2, argv + 2);
     fprintf(stderr, "sparkpipe_pack: unknown subcommand '%s'\n", argv[1]);
     return 2;
 }
