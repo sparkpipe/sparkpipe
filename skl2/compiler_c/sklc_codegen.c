@@ -2431,6 +2431,7 @@ static void compile_pipe_body(KernelCompiler *kc, const Skl2Stmt *st, size_t loa
 }
 static void compile_pipelined_for(KernelCompiler *kc, const Skl2Stmt *st) {
     int stages = st->e3 != NULL ? (int)const_int_range(kc, st->e3, 2, 4, "pipeline stages") : 2;
+    if (stages < 2 || stages > 4) return;
     size_t load_count = 0u;
     while (load_count < st->body.len) {
         const Skl2Stmt *ls = st->body.items[load_count];
@@ -3310,17 +3311,16 @@ static void opt_process_block(CodeOp **blk, size_t n, const uint32_t tot_reads[2
         }
         if (op->pwrites != 0u)
             for (uint32_t p = 0u; p < 7u; ++p) if ((op->pwrites & (1u << p)) != 0u) { p_ver[p]++; p_src[p] = -1; }
+        if (op->pwrites != 0u || op->uwrites != 0u)
+            for (uint32_t k = 0u; k < 255u; ++k) if (def_op[k] != NULL && ((def_op[k]->preads & op->pwrites) != 0u || (def_op[k]->ureads & op->uwrites) != 0u)) def_op[k] = NULL;
         if (new_psrc_ok) { p_src[new_pd] = (int8_t)new_psrc; p_inv[new_pd] = new_pinv; p_alias_ver[new_pd] = new_pver; }
         for (uint32_t w = 0u; w < 255u; ++w) {
             if (!rset_has(&op->writes, w)) continue;
             def_op[w] = NULL; def_uc[w] = 0u; mov_imm_eq[w] = 0xFFu; r_bool_p[w] = 0xFFu;
-            for (uint32_t k = 0u; k < 255u; ++k) {
-                if (def_op[k] != NULL && rset_has(&def_op[k]->reads, w)) def_op[k] = NULL;
-                if (mov_imm_eq[k] == w) mov_imm_eq[k] = 0xFFu;
-            }
+            for (uint32_t k = 0u; k < 255u; ++k) { if (def_op[k] != NULL && rset_has(&def_op[k]->reads, w)) def_op[k] = NULL; if (mov_imm_eq[k] == w) mov_imm_eq[k] = 0xFFu; }
         }
         if (op->pred == ISA_PT && !op->var_lat && !op->is_store && !op->is_bar && !op->is_branch && !op->is_exit &&
-            op->a < 255u && rset_has(&op->writes, op->a)) {
+            op->a < 255u && rset_has(&op->writes, op->a) && !rset_has(&op->reads, op->a)) {
             int single_w = 1;
             for (uint32_t w = 0u; w < 255u; ++w) if (w != op->a && rset_has(&op->writes, w)) { single_w = 0; break; }
             if (single_w) {

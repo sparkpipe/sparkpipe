@@ -1864,6 +1864,29 @@ kernel[32, 48] pipe_k{stages}(global u32* o, global u32* s, u32 n) {{
         "E_CONST",
     )
 
+    self_mod_src = """
+kernel[32, 32] self_mod_no_double_fold(global u32* o, u32 d, u32 r, u32 c) {
+    reg u32 x = ldg32_stream(o);
+    x = x * d;
+    reg u32 y = x + r;
+    reg u32 s = ldg32_stream(ptr_add(o, 1, 4));
+    s = s << 6;
+    reg u32 z = s * 64 + c;
+    reg u32 k = ldg32_stream(ptr_add(o, 2, 4));
+    k += 1;
+    reg u32 w = r + k;
+    stg32(o, y ^ z ^ w);
+}
+"""
+    secs, _ = compile_src(self_mod_src)
+    insns = secs[0][1]
+    imad_r_ops = [(lo, hi) for lo, hi in insns if (lo & 0xFFFF) == 0x7224]
+    assert len(imad_r_ops) == 1, f"self-modifying x = x * d must not fold into second IMAD: {len(imad_r_ops)}"
+    imad_i_imms = [(lo >> 32) & 0xFFFFFFFF for lo, _ in insns if (lo & 0xFFFF) == 0x7824]
+    assert imad_i_imms == [64], f"self-modifying s = s << 6 must not fold into IMAD * 4096: {imad_i_imms}"
+    iadd3_i_imms = [(lo >> 32) & 0xFFFFFFFF for lo, _ in insns if (lo & 0xFFFF) == 0x7810]
+    assert iadd3_i_imms.count(1) == 1, f"self-modifying k += 1 must not fold +1 into r + k: {iadd3_i_imms}"
+
 
 def main():
     test_anti_slop_hard_errors()
