@@ -58,7 +58,7 @@
 <main id="main" class="wrap policy">
   <section>
     <h1>Catalogue</h1>
-    <p class="effective">Updated 13 November 2026</p>
+    <p class="effective">Updated 3 December 2026</p>
     <p>The Catalogue is the software, including ours, that our website lists for you to install on a fleet you hold (<a href="agreement.html">Customer Agreement</a>, clauses 1.1 and 7.1). This page is that list. Every fleet starts each Booking with only our base image and your own working state, if any (<a href="fleets.html#base-image">Fleet List</a>). You choose what to install on it: an item below, nothing at all, or any other software you have the right to use. You operate what you install as your own, under its license, and run, stop and remove it as you decide (clauses 7.1 and 7.2). The Korean version (<a href="catalogue-ko.html" hreflang="ko">catalogue-ko.html</a>) has the same content and prevails if they differ.</p>
   </section>
 
@@ -69,7 +69,7 @@
         <h3>SparkPipe <span class="mono">sparkpipe</span></h3>
         <dl>
           <dt>Publisher</dt><dd>HYOR AI Tech Ltd.</dd>
-          <dt>What it installs</dt><dd>Our inference engine, with its API and Functions. It runs the open-source models listed on the Fleet List on all the machines of your fleet, and your tools reach it through the Anthropic Messages API, the OpenAI Responses API and OpenAI chat completions.</dd>
+          <dt>What it installs</dt><dd>Our inference engine, written in pure C and skl2, with its API and Functions. It drives your fleet's GPUs directly through the base image's open kernel module—with no CUDA runtime or NVIDIA user-space software—runs the open-source models listed on the Fleet List across all the machines of your fleet, and speaks the Anthropic Messages API, the OpenAI Responses API (HTTP and WebSocket) and OpenAI chat completions.</dd>
           <dt>License</dt><dd>Functional Source License 1.1 (ALv2 future license) with an additional permission: <a href="licenses/sparkpipe/LICENSE.txt">LICENSE.txt</a>, <a href="licenses/sparkpipe/LICENSE-PERMISSION.txt">LICENSE-PERMISSION.txt</a></dd>
           <dt>Acceptance</dt><dd>Choosing it for a fleet asks you to accept its license for your company. The license governs the copy installed on that fleet.</dd>
         </dl>
@@ -99,6 +99,7 @@
     <h2>Our inference engine</h2>
     <p>Installing SparkPipe, our inference engine, on a fleet asks you to accept its license, the Functional Source License 1.1 (ALv2 future license) with an additional permission. You accept it for your company by ticking the box on your account page that names your company, SparkPipe, the fleet and the license, or by adding <code>--accept-license</code> to <code>sparkpipe install</code>, and the license then governs the copy installed on that fleet. We record the statement you accepted with the SHA-256 hash of each license text as we serve it, who accepted it, the time, your IP address and your browser or command-line tool, as our <a href="privacy.html">privacy policy</a> states.</p>
     <p>The engine runs the open-source models listed on the <a href="fleets.html#models">Fleet List</a>. You obtain each model you choose from its publisher, under its license, into your Customer storage: we run no AI model for you (clauses 5.2 and 7.1). A model listed when you make a Booking stays runnable with Catalogue software for that Booking, and other models while they are listed.</p>
+    <p>Because SparkPipe is written from scratch in pure C and <code>skl2</code> (whose C11 compiler <code>skl2c</code> emits native Blackwell machine code directly over the Linux open GPU kernel module), installing it pulls zero CUDA runtime or NVIDIA user-space packages. That means no third-party GPU vendor EULAs to vet alongside SparkPipe's license (clause 7.2), installation in seconds rather than multi-gigabyte toolkit downloads inside your booked hours (clause 14.3), more unified memory left free for KV cache, and live <code>.skl2bin</code> kernel compilation and hot-swap on the fleet.</p>
     <p>The engine's source is public at <a href="https://github.com/sparkpipe/sparkpipe">github.com/sparkpipe/sparkpipe</a>, under the same license, so you can read its code before you install it.</p>
   </section>
 

@@ -332,6 +332,8 @@ def write_pricing(path, pricing):
 def site_copy(work):
     (work / "site" / "terms").mkdir(parents=True)
     pricing = read_pricing(ROOT / "site" / "pricing.js")
+    pricing["hoursFrom"] = "2026-12-01"
+    pricing["weeksFrom"] = "2027-01-04"
     pricing["hc"]["prices"] = HC_LADDER
     pricing["fleets"] = [dict(fleet) for fleet in TEST_FLEETS]
     write_pricing(work / "site" / "pricing.js", pricing)

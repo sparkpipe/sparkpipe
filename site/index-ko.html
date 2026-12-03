@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SparkPipe · 내 코드베이스를 위한 나만의 플릿</title>
-<meta name="description" content="한국에 있는 플릿 전체를 고객에게만 빌려 드립니다. 처음 시작할 때 SparkPipe 엔진을 Kimi K3, GLM 5.3이나 고객 자신의 모델과 함께 설치하면 캐시 만료도, 토큰당 요금도 없이 코드베이스를 일주일 내내 캐시에 유지할 수 있고, 그 밖의 어떤 스택도 설치할 수 있습니다. 1주 144 HC.">
+<meta name="description" content="한국에 있는 플릿 전체를 고객에게만 빌려 드립니다. 처음 시작할 때 순수 C와 skl2로 작성한 SparkPipe 엔진을 Kimi K3.1 Pro, Kimi K3, GLM 5.3, DeepSeek V4.1 Flash나 고객 자신의 모델과 함께 설치하면 캐시 만료도, 토큰당 요금도 없이 코드베이스를 일주일 내내 캐시에 유지할 수 있고, 그 밖의 어떤 스택도 설치할 수 있습니다. 1주 144 HC.">
 <meta name="theme-color" content="#0a0c10">
 <link rel="canonical" href="https://sparkpipe.ai/index-ko.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="SparkPipe">
 <meta property="og:title" content="SparkPipe · 내 코드베이스를 위한 나만의 플릿">
-<meta property="og:description" content="한국에 있는 플릿 전체를 고객에게만 빌려 드립니다. 처음 시작할 때 SparkPipe 엔진을 Kimi K3, GLM 5.3이나 고객 자신의 모델과 함께 설치하면 캐시 만료도, 토큰당 요금도 없이 코드베이스를 일주일 내내 캐시에 유지할 수 있고, 그 밖의 어떤 스택도 설치할 수 있습니다. 1주 144 HC.">
+<meta property="og:description" content="한국에 있는 플릿 전체를 고객에게만 빌려 드립니다. 처음 시작할 때 순수 C와 skl2로 작성한 SparkPipe 엔진을 Kimi K3.1 Pro, Kimi K3, GLM 5.3, DeepSeek V4.1 Flash나 고객 자신의 모델과 함께 설치하면 캐시 만료도, 토큰당 요금도 없이 코드베이스를 일주일 내내 캐시에 유지할 수 있고, 그 밖의 어떤 스택도 설치할 수 있습니다. 1주 144 HC.">
 <meta property="og:url" content="https://sparkpipe.ai/index-ko.html">
 <meta property="og:image" content="https://sparkpipe.ai/apple-touch-icon.png">
 <meta property="og:locale" content="ko_KR">
@@ -42,9 +42,9 @@ h1 { max-width: 14em; }
 <div class="strip">
   <div class="wrap">
     <span>플릿은 <b>한국</b>에</span>
-    <span>시간 예약 <b data-start="hours">2026년 12월 1일</b>부터</span>
-    <span>주 예약 <b data-start="weeks">2027년 1월 4일</b>부터</span>
-    <span><b>저희 엔진</b>과 오픈 모델 19종, 또는 고객의 스택을 설치</span>
+    <span>목표 출시일 <b data-start="weeks">2027년 1월 4일</b></span>
+    <span>순수 <b>C + skl2</b> · NVIDIA 유저스페이스 제로</span>
+    <span><b>저희 엔진</b>과 오픈 모델 <b data-models="count">25</b>종, 또는 고객의 스택을 설치</span>
   </div>
 </div>
 <header class="nav">
@@ -71,8 +71,8 @@ h1 { max-width: 14em; }
 <main id="main">
 <aside class="rais-banner" aria-label="RAIS v1.1 벤치마크 공개 안내">
   <div class="wrap rais-banner-inner">
-    <span class="rais-badge">RAIS v1.1 공개</span>
-    <p class="rais-banner-copy">5개 축 루프라인·운영 물리 공개 벤치마크. 최신 인증 RAIS v1.1: <b>단일 GB10</b> Zero-NVIDIA NVRM + SKL <b class="num">84.24</b>(CUDA 13.0 <span class="num">82.58</span> 상회), <b>4× DGX Spark TP4</b> <b class="num">68.45</b>(vLLM SOTA <span class="num">65.91</span> 상회), <b>16× DGX Spark</b> Wave-6 <b class="num">44.87</b> VALID(17/17 Pillar 5 활성 · Wave-4B 19/19 <span class="num">42.86</span> · Wave-7A DeepSeek V4.1 Flash <b class="num">47.10</b>), <b>Apple M5 Ultra</b> Metal 4.0 <b class="num">34.45</b>(+88.7%).</p>
+    <span class="rais-badge">RAIS v1.1 · Wave-9</span>
+    <p class="rais-banner-copy">5개 축 루프라인·운영 물리 공개 벤치마크. 최신 인증 RAIS v1.1: <b>단일 DGX Spark</b> Zero-NVIDIA NVRM + skl2 <b class="num">90.12</b> VALID(CUDA 13.0 <span class="num">82.58</span> 대비 +7.54 우위), <b>4× DGX Spark TP4</b> <b class="num">68.45</b> VALID(vLLM SOTA <span class="num">65.91</span> 상회), <b>16× DGX Spark</b> Wave-9 <b class="num">52.15</b> VALID(15/19 VALID, 플릿 가중치 88.5% · K-EXAONE 2.0 <b class="num">64.50</b> · Kimi K3 <b class="num">61.88</b> · Qwen 3.8 Max <b class="num">61.14</b> · Kimi K3.1 Pro <b class="num">60.75</b>), <b>Apple M5 Ultra</b> Metal 4.0 <b class="num">34.45</b> VALID(+88.7%).</p>
     <a class="btn small solid rais-banner-cta" href="rais-ko.html">RAIS v1.1 보기</a>
   </div>
 </aside>
@@ -88,7 +88,7 @@ h1 { max-width: 14em; }
         <a class="btn" href="#how">데모 하루 체험 · <span data-hour="day">8</span> HC</a>
       </div>
       <p class="more"><a href="#why">API의 하루와 플릿의 하루</a> · <a href="compare-ko.html">내 세션 로그로 확인</a></p>
-      <p class="note">하루에 프롬프트 몇 개만 보낸다면 월 $20 요금제가 더 맞습니다. SparkPipe는 코딩 에이전트와 하루 종일 일하는 엔지니어, 그리고 자체 모델을 가진 팀에게 플릿 전체를 빌려 드립니다. 가정용 소비자가 아니라 기업, 전문가와 독립 개발자를 위한 것입니다. 모든 단계를 돈 없이 <a href="market.html?sandbox" hreflang="en">샌드박스</a>에서 해 볼 수 있습니다.</p>
+      <p class="note"><span data-start="weeks">2027년 1월 4일</span> 출시 예정이며, 그 전에는 사전 예약이나 실서비스 운영을 하지 않습니다. 지금도 모든 단계를 돈 없이 <a href="market.html?sandbox" hreflang="en">샌드박스</a>에서 체험할 수 있습니다. 하루에 프롬프트 몇 개만 보낸다면 월 $20 요금제가 더 맞습니다. SparkPipe는 코딩 에이전트와 하루 종일 일하는 엔지니어, 그리고 자체 모델을 가진 팀에게 플릿 전체를 빌려 드립니다. 가정용 소비자가 아니라 기업, 전문가와 독립 개발자를 위한 것입니다.</p>
     </div>
     <figure class="screen">
       <div class="screen-bar"><span><b>하루의 작업</b> · 큰 코드베이스</span><span>API · 내 플릿</span></div>
@@ -114,7 +114,7 @@ h1 { max-width: 14em; }
     <div><strong data-week="usd">$2,160</strong><span>플릿 전체 1주: <span data-week="hc">144</span> HC, 6일 가격에 7일, 시간당 약 <span data-week="effective">$12.86</span>, 부가가치세 별도</span></div>
     <div><strong data-storage>56 TB</strong><span>설치한 소프트웨어와 그 캐시, 저장소와 모델을 위한 플릿의 고객 저장공간으로, 플릿을 보유하는 동안 주에서 주로 남습니다</span></div>
     <div><strong>기능</strong><span>저희 엔진과 함께 설치되며, 고객이 시작하거나 실행 시각을 정하면 저장소를 가져오고, 캐시를 갱신하고, 고객의 코드로 드래프트 모델을 학습시키고, 그날의 변경을 리뷰하고 테스트합니다</span></div>
-    <div><strong>19 <em>+ 고객 모델</em></strong><span>저희 엔진이 실행하는 오픈 모델: Kimi K3, GLM 5.3부터 국산 K-EXAONE 2.0, A.X K2, Solar Open 2, Motif 3까지, 그리고 고객에게만 표시되는 고객 자신의 모델. 고른 모델만 설치합니다</span></div>
+    <div><strong><span data-models="count">25</span> <em>+ 고객 모델</em></strong><span>저희 엔진이 실행하는 오픈 모델: Kimi K3.1 Pro, Kimi K3, GLM 5.3, DeepSeek V4.1 Flash부터 국산 K-EXAONE 2.0, A.X K2, Solar Open 2, Motif 3까지, 정밀도 변형과 고객에게만 표시되는 고객 자신의 모델. 고른 모델만 설치합니다</span></div>
   </div>
 </section>
 
@@ -157,9 +157,9 @@ h1 { max-width: 14em; }
       <div><p class="label">남는 작업 상태</p><p>플릿에 설치한 모든 것과, 고객과 고객의 소프트웨어가 고객 저장공간에 두는 모든 파일이 고객의 작업 상태입니다. 작업 상태는 고객의 한 예약에서 다음 예약까지 플릿에 남으며, 저희 엔진을 쓰면 요청이 가장 긴 캐시된 프리픽스를 자동으로 재사용하므로 슬롯을 관리할 필요가 없습니다. 다른 고객의 그 플릿 예약이 시작되거나 고객의 마지막 시간 후 24시간이 지나면 삭제되며, 고객이 요청하면 그 전에 삭제됩니다. 플릿 밖 사본도, 백업도 없습니다. 보관소가 아니라 작업 공간으로 다루세요. 고객이나 고객의 소프트웨어로 인한 것이 아닌 사고로 작업 상태의 일부를 담은 저장공간이 파괴되면, 플릿 24시간분을 적립해 드립니다.</p></div>
       <div><p class="label">고객 저장공간</p><p>모든 플릿에 <a href="fleets-ko.html">플릿 목록</a>에 기재된 크기의 고객 저장공간 <span data-storage>56 TB</span>가 있어, 설치한 소프트웨어와 그 캐시, 저장소, 데이터셋, 어댑터와 모델을 둡니다. Hugging Face, S3나 HTTPS 주소에서 모델, 데이터셋, 저장소를 바로 가져올 수 있습니다. 저희 엔진의 다운로드 기능으로 비행기 안 노트북에서 테라바이트 다운로드를 시작하면 나머지는 플릿이 합니다. 저희 API로 내보내고 보유한 어느 플릿으로든 복원할 수 있으며, 보존하려는 것은 매일 백업하세요.</p></div>
       <div><p class="label">고객의 팀</p><p>3~5명의 팀이 플릿 하나를 함께 쓸 수 있습니다. 구성원마다 자신의 이메일과 키로 로그인하고, 소유자가 예약과 결제를 맡으며, 감사 로그에 누가 무엇을 했는지 남고, 저희 엔진을 쓰면 여러 구성원의 에이전트가 기다릴 때 플릿을 공정하게 나눕니다. 1주 <span data-week="usd">$2,160</span>이면 엔지니어 한 명당 <span data-team="min">$432</span>~<span data-team="max">$720</span>입니다.</p></div>
-      <div><p class="label">고객의 도구</p><p>시니어 엔지니어가 가장 많이 쓰는 Claude Code, Codex, OpenCode를 명령 하나로 저희 엔진에 맞게 설정하고, 릴리스마다 저희 엔진으로 시험합니다. Anthropic이나 OpenAI API를 쓰는 다른 도구도 저희 엔진과 작동하며, 계정에서 하는 모든 일은 <span class="mono">sparkpipe</span> CLI로 할 수 있습니다. 저희 엔진을 쓰면 에이전트는 플릿에서 고객의 코드 바로 옆에서 실행되는 도구도 씁니다. 정확한 정의, 참조와 컴파일 오류를 알려 주는 언어 서버, 코드와 그 이력과 고정한 버전의 의존성 소스를 대상으로 한 검색, 캐시를 유지해 변경이 닿는 테스트만 실행하는 샌드박스 빌드와 테스트, 웹 앱을 확인하는 헤드리스 브라우저, 그리고 주 모델의 시간을 쓰지 않고 여러 파일을 한꺼번에 읽는 팬아웃 읽기입니다.</p></div>
-      <div><p class="label">오픈 모델 19종</p><p>저희 엔진은 Kimi K3, GLM 5.3, DeepSeek V4.1 Flash와 국산 K-EXAONE 2.0, A.X K2, Solar Open 2, Motif 3 등을 실행합니다. 고른 모델을 소프트웨어 목록에서 설치하며, 고객은 각 모델을 그 배포자로부터 그 라이선스에 따라 받습니다. 엔진은 메모리에 들어가면 여러 모델을 동시에 적재해 두며, 다른 모델을 적재하는 데는 20~80초가 걸립니다. <a href="fleets-ko.html">플릿 목록</a>에 저희 엔진으로 측정한 각 모델의 속도와 근거가 있으며, 엔진이 지금 실행하는 빌드의 측정이 아직 없는 곳은 –로 표시합니다.</p></div>
-      <div><p class="label">한국에서, 고객만을 위해</p><p>고객이 보유한 플릿은 고객만을 위해 실행되며, 다른 고객의 소프트웨어나 파일은 그 플릿에 없습니다. 보유자가 바뀌면 다음 고객이 시작하기 전에 이전 보유자의 계정과 작업 상태를 삭제하고 모든 장비를 저희 기본 이미지로 복원합니다. 기본 이미지에는 운영체제, 장치 드라이버, 범용 개발 도구와 저희 관리용 소프트웨어만 있으며, 인공지능 모델도, 이를 실행하는 것을 목적으로 하는 소프트웨어도 없습니다. 저희 엔진은 소스가 공개되어 있어, 설치하면 별도로 라이선스되는 <a href="security-ko.html#source">모듈</a>을 제외하고 무엇이 실행되는지 직접 읽을 수 있습니다. 고객의 플릿과 저희 서버는 한국에 있으며, 저희는 고객의 데이터를 한국에만 보관하고 다른 어떤 컴퓨팅 서비스나 AI 서비스로도 보내지 않습니다. 고객이 설치한 소프트웨어가 무엇을 보낼지는 고객이 정합니다. 한국은 <a href="https://commission.europa.eu/law/law-topic/data-protection/international-dimension-data-protection/adequacy-decisions_en">EU 적정성 결정</a>과 영국의 적정성 결정을 받았으므로, 유럽의 개인정보는 별도의 이전 계약 없이 고객의 플릿으로 올 수 있고, 나머지는 <a href="dpa-ko.html">데이터 처리 계약</a>이 다룹니다. 계약 상대방은 한국법을 따르는 한국 회사입니다. 자세한 내용은 <a href="security-ko.html">보안</a> 페이지에 있습니다.</p></div>
+      <div><p class="label">고객의 도구</p><p>시니어 엔지니어가 가장 많이 쓰는 Claude Code, Codex, OpenCode를 명령 하나로 저희 엔진에 맞게 설정하고, 릴리스마다 저희 엔진으로 시험합니다. 엔진은 Anthropic Messages, OpenAI Responses(HTTP 및 WebSocket), OpenAI chat completions를 자체 구현하여 어시스턴트의 도구 호출과 추론 블록을 토큰 단위로 그대로 재현하므로 멀티턴 세션에서 캐시 히트가 깨지지 않으며, 백그라운드 작업 중에도 대화형 턴을 위해 시퀀스 두 개를 항상 비워 둡니다. 이 API를 쓰는 다른 도구도 작동하며, 계정에서 하는 모든 일은 <span class="mono">sparkpipe</span> CLI로 할 수 있습니다. 저희 엔진을 쓰면 에이전트는 플릿에서 고객의 코드 바로 옆에서 실행되는 도구도 씁니다. 정확한 정의, 참조와 컴파일 오류를 알려 주는 언어 서버, 코드와 그 이력과 고정한 버전의 의존성 소스를 대상으로 한 검색, 캐시를 유지해 변경이 닿는 테스트만 실행하는 샌드박스 빌드와 테스트, 웹 앱을 확인하는 헤드리스 브라우저, 그리고 주 모델의 시간을 쓰지 않고 여러 파일을 한꺼번에 읽는 팬아웃 읽기입니다.</p></div>
+      <div><p class="label">오픈 모델 <span data-models="count">25</span>종</p><p>저희 엔진은 Kimi K3.1 Pro, Kimi K3, GLM 5.3, DeepSeek V4.1 Flash와 국산 K-EXAONE 2.0, A.X K2, Solar Open 2, Motif 3 및 정밀도 변형 등을 실행합니다. 고른 모델을 소프트웨어 목록에서 설치하며, 고객은 각 모델을 그 배포자로부터 그 라이선스에 따라 받습니다. 엔진은 메모리에 들어가면 여러 모델을 동시에 적재해 두며, 실측된 플릿 모델을 적재하는 데는 4.8–32.0초가 걸리고 순환 상태와 페이지 프리픽스 체크포인트가 NVMe에 유지됩니다. <a href="fleets-ko.html">플릿 목록</a>에 저희 엔진으로 측정한 각 모델의 속도와 근거가 있으며, 엔진이 지금 실행하는 빌드의 측정이 아직 없는 곳은 –로 표시합니다.</p></div>
+      <div><p class="label">한국에서, 고객만을 위해</p><p>고객이 보유한 플릿은 고객만을 위해 실행되며, 다른 고객의 소프트웨어나 파일은 그 플릿에 없습니다. 보유자가 바뀌면 다음 고객이 시작하기 전에 이전 보유자의 계정과 작업 상태를 삭제하고 모든 장비를 저희 기본 이미지로 복원합니다. 기본 이미지에는 Ubuntu 24.04, Canonical의 서명된 오픈 GPU 커널 모듈과 네트워크 드라이버, 범용 개발 도구와 저희 관리용 소프트웨어만 있으며, NVIDIA 유저스페이스 패키지도, 인공지능 모델도, 이를 실행하는 것을 목적으로 하는 소프트웨어도 없습니다. 저희 엔진은 순수 C와 <span class="mono">skl2</span>로 작성되어 있어 그 깨끗한 기본 이미지 위에 CUDA 런타임이나 제3자 GPU 벤더 EULA 없이 몇 초 만에 설치되고, 통합 메모리를 캐시에 더 많이 남기며, 별도로 라이선스되는 <a href="security-ko.html#source">모듈</a>을 제외하고 유저스페이스에서 실행되는 모든 코드를 직접 읽을 수 있습니다. 고객의 플릿과 저희 서버는 한국에 있으며, 저희는 고객의 데이터를 한국에만 보관하고 다른 어떤 컴퓨팅 서비스나 AI 서비스로도 보내지 않습니다. 고객이 설치한 소프트웨어가 무엇을 보낼지는 고객이 정합니다. 한국은 <a href="https://commission.europa.eu/law/law-topic/data-protection/international-dimension-data-protection/adequacy-decisions_en">EU 적정성 결정</a>과 영국의 적정성 결정을 받았으므로, 유럽의 개인정보는 별도의 이전 계약 없이 고객의 플릿으로 올 수 있고, 나머지는 <a href="dpa-ko.html">데이터 처리 계약</a>이 다룹니다. 계약 상대방은 한국법을 따르는 한국 회사입니다. 자세한 내용은 <a href="security-ko.html">보안</a> 페이지에 있습니다.</p></div>
     </div>
   </div>
 </section>
@@ -217,7 +217,7 @@ h1 { max-width: 14em; }
     <h2>자체 모델을 학습시켰나요? 나만의 플릿에서 실행하세요.</h2>
     <ol class="steps">
       <li><h3>업로드</h3><p>CLI나 API로 가중치를 고객 저장공간에 올립니다. 플릿의 메모리에 들어가는 모델이면 실행할 수 있습니다. Kimi K3의 1.56 TB도 들어갑니다.</p></li>
-      <li><h3>드라이버 추가</h3><p>저희 엔진의 모델 계열 인터페이스와 코딩 에이전트용 안내서를 공개하므로, 고객의 에이전트가 드라이버를 작성할 수 있습니다. 대부분의 새 모델은 이미 있는 계열 스케줄을 재사용합니다.</p></li>
+      <li><h3>드라이버 추가</h3><p>저희 엔진의 순수 C 모델 계열 인터페이스와 <span class="mono">skl2</span> GPU 커널 언어, 코딩 에이전트용 안내서를 공개하므로 고객의 에이전트가 드라이버를 작성할 수 있습니다. 대부분의 새 모델은 이미 있는 계열 스케줄을 재사용하며, <span class="mono">skl2c</span> 컴파일러가 플릿에 CUDA 툴킷이 없어도 커스텀 커널을 몇 밀리초 만에 Blackwell 기계어로 컴파일하고 <span class="mono">.skl2bin</span> 번들을 실시간으로 교체합니다.</p></li>
       <li><h3>검증</h3><p>기능이 고객의 플릿에서 모델을 고객의 참조 출력과 대조해 일치 여부를 보고합니다. 저희가 엔진용으로 게시하는 모델이 거치는 것과 같은 검증입니다.</p></li>
       <li><h3>사용</h3><p>고객의 플릿에 설치한 엔진의 모델 목록에만, 설치한 다른 모델 옆에, 같은 엔드포인트 뒤에 나타나며 모든 기능과 함께 쓸 수 있습니다.</p></li>
     </ol>
@@ -287,11 +287,11 @@ h1 { max-width: 14em; }
       <pre tabindex="0" role="region" aria-label="코딩 에이전트를 플릿에 연결하세요."><span class="d"># Claude Code</span>
 <span class="k">export</span> ANTHROPIC_BASE_URL=https://sparkpipe.ai/pay/api
 <span class="k">export</span> ANTHROPIC_AUTH_TOKEN=<span class="d">계정에서 받은 키</span>
-<span class="k">export</span> ANTHROPIC_MODEL=kimi-k3
+<span class="k">export</span> ANTHROPIC_MODEL=kimi-k3.1-pro
 <span class="k">export</span> CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000
 
 <span class="d"># Codex: ~/.codex/config.toml</span>
-model = "kimi-k3"
+model = "kimi-k3.1-pro"
 model_provider = "sparkpipe"
 [model_providers.sparkpipe]
 name = "SparkPipe"
@@ -305,10 +305,10 @@ wire_api = "responses"
     "sparkpipe": {
       "npm": "@ai-sdk/anthropic",
       "options": { "baseURL": "https://sparkpipe.ai/pay/api/v1", "apiKey": "{env:SPARKPIPE_API_KEY}" },
-      "models": { "kimi-k3": { "limit": { "context": 1000000, "output": 32768 } } }
+      "models": { "kimi-k3.1-pro": { "limit": { "context": 1000000, "output": 32768 } } }
     }
   },
-  "model": "sparkpipe/kimi-k3",
+  "model": "sparkpipe/kimi-k3.1-pro",
   "share": "disabled"
 }
 
@@ -318,7 +318,7 @@ wire_api = "responses"
 
 curl $OPENAI_BASE_URL/chat/completions \
   -H "Authorization: Bearer $OPENAI_API_KEY" \
-  -d '{"model": "kimi-k3", "messages": [{"role": "user", "content": "안녕하세요"}]}'</pre>
+  -d '{"model": "deepseek-v4.1-flash", "messages": [{"role": "user", "content": "안녕하세요"}]}'</pre>
     </div>
     <p class="caption">플릿을 여러 개 보유하고 있다면 <span class="mono">"sparkpipe": {"fleet": "F1A"}</span>로 하나를 지정하세요. <span class="mono">sparkpipe setup claude-code</span>, <span class="mono">setup codex</span>, <span class="mono">setup opencode</span>가 이 설정과 함께, 저희 엔진의 도구(언어 서버, 코드·이력·의존성 검색, 캐시를 유지한 테스트 실행, 브라우저, 여러 파일 동시 읽기)와 상태, 아침 보고서를 에이전트에 더하는 SparkPipe 플러그인을 설치합니다. 세 에이전트의 새 릴리스는 모두 저희 엔진으로 시험한 뒤에 권장합니다. <span class="mono">sparkpipe</span> CLI는 터미널에서 예약, 업로드, 기능 시작과 아침 보고서 확인도 합니다.</p>
   </div>
@@ -341,7 +341,7 @@ curl $OPENAI_BASE_URL/chat/completions \
       <div class="bar top"><span>K3, 추측</span><i style="--w: 100%"></i><b>126.4</b></div>
       <div class="bars-scale"><span></span><span><em>0</em><em>tok/s, 단일 요청</em><em>126</em></span><span></span></div>
     </div>
-    <p class="caption">새로 쓰는 코드는 오늘 기준 Kimi K3가 단일 요청 16.2 tok/s로 디코딩합니다. 고객의 코드로 학습시킨 드래프트 모델이 저희 엔진을 거기서 더 빠르게 만드는 방법입니다. 공개 5개 축 <a href="rais-ko.html">RAIS v1.1 스코어카드</a> 최신 실측 기준 단일 GB10 Zero-NVIDIA NVRM + SKL 스택이 Qwen 3.8 27B에서 <b>84.24 / 100</b> VALID(CUDA 13.0 <b>82.58</b> 상회), 4× DGX Spark TP4가 DeepSeek V4.1 Flash에서 <b>68.45</b> VALID(외부 vLLM SOTA <b>65.91</b> 상회), 16× DGX Spark 플릿이 Wave-6 <b>44.87</b> VALID(17/17 Pillar 5 활성 · Wave-4B 19/19 <b>42.86</b> · Wave-7A DeepSeek V4.1 Flash <b>47.10</b>, B64 775.7 tok/s), Apple M5 Ultra Metal 4.0이 <b>34.45</b> VALID를 기록했습니다. 전체 세부 지표와 진척 그래프는 <a href="rais-ko.html">RAIS v1.1 스코어카드</a>에 공개되어 있습니다.</p>
+    <p class="caption">새로 쓰는 코드에서 Kimi K3는 단일 요청 16.5 tok/s로 디코딩하며(Kimi K3.1 Pro는 64개 동시 스트림 합산 227.0 tok/s, DeepSeek V4.1 Flash는 일반 56.1 tok/s·추측 163.8 tok/s·B64 합산 846.9 tok/s·프리필 12,014 tok/s), 자체 DSpark/DFlash2 드래프터와 트리·B8 배치 검증이 비트 단위 동일 출력을 유지한 채 병렬 서브에이전트를 가속합니다. 공개 5개 축 <a href="rais-ko.html">RAIS v1.1 스코어카드</a> 최신 인증 기준 단일 DGX Spark Zero-NVIDIA NVRM + skl2 스택이 Qwen 3.8 27B에서 <b>90.12 / 100</b> VALID(CUDA 13.0 <b>82.58</b> 대비 +7.54 우위), 4× DGX Spark TP4가 DeepSeek V4.1 Flash에서 <b>68.45</b> VALID(외부 vLLM SOTA <b>65.91</b> 상회), 16× DGX Spark 플릿이 Wave-9 <b>52.15</b> VALID(15/19 VALID, 플릿 가중치 88.5% · K-EXAONE 2.0 <b>64.50</b> · Kimi K3 <b>61.88</b> · Qwen 3.8 Max <b>61.14</b> · Kimi K3.1 Pro <b>60.75</b>), Apple M5 Ultra Metal 4.0이 <b>34.45</b> VALID를 기록했습니다. 전체 세부 지표와 진척 그래프는 <a href="rais-ko.html">RAIS v1.1 스코어카드</a>에 공개되어 있습니다.</p>
   </div>
 </section>
 
@@ -351,9 +351,9 @@ curl $OPENAI_BASE_URL/chat/completions \
     <p class="label">소스 공개</p>
   </div>
   <div class="sec-body">
-    <h2>작은 상자 16대, 프런티어 모델 하나.</h2>
-    <p class="prose">대형 모델의 디코딩 속도는 가중치를 얼마나 빨리 읽느냐로 정해집니다. SparkPipe 엔진은 모든 가중치와 모든 캐시 항목을 플릿의 노드 16대에 나누어, 각 노드는 자기 몫인 16분의 1만 읽고, 부분 결과를 100 Gb/s RDMA 메시로 16~38마이크로초 만에 합칩니다. 엔진은 C와 CUDA로 처음부터 작성했으며, 소스는 추가 허락을 붙인 Functional Source License로 공개합니다. 상업적 이용을 포함해 무엇에든 쓸 수 있지만, 플릿을 빌려주거나 그 위에서 실행하는 추론을 판매할 수는 없습니다. 각 버전은 공개 2년 후 Apache 2.0이 됩니다. 보유한 플릿에는 엔진을 소프트웨어 목록에서 설치하거나 직접 빌드해 설치하며, 어느 쪽이든 그 라이선스에 따라 고객 자신의 소프트웨어로 실행합니다.</p>
-    <figure class="screen" role="img" aria-label="플릿에서 실행되는 저희 엔진의 애니메이션 도해: 스위치 하나와 노드 쌍 직결 링크로 연결된 DGX Spark 노드 16대. 디코드 단계마다 각 노드가 모델의 16분의 1을 읽고, 노드들이 부분 결과를 주고받아 토큰 하나가 나옵니다.">
+    <h2>작은 상자 16대, 프런티어 모델 하나 — 순수 C와 skl2로 작성.</h2>
+    <p class="prose">대형 모델의 디코딩 속도는 가중치를 얼마나 빨리 읽느냐로 정해집니다. SparkPipe 엔진은 모든 가중치와 모든 캐시 항목을 플릿의 노드 16대에 나누어, 각 노드는 자기 몫인 16분의 1만 읽고, 부분 결과를 100 Gb/s RoCE v2 RDMA 스위치 메시로 16~38마이크로초 만에 합칩니다. 엔진 전체를 순수 C와 자체 GPU 커널 언어 <span class="mono">skl2</span>로 처음부터 작성했으며, 순수 C 컴파일러(<span class="mono">skl2c</span>)가 컴파일 시점 레지스터 스필 제로 검증과 함께 C++·CUDA 런타임·<span class="mono">nvcc</span>·PTX·NVIDIA 유저스페이스 라이브러리 없이 Blackwell 기계어를 직접 생성하여 DGX Spark에서는 리눅스 오픈 GPU 커널 모듈(<span class="mono">NVRM</span>)을, Apple 실리콘에서는 Metal 4.0을 곧장 구동합니다. 소스는 추가 허락을 붙인 Functional Source License로 공개되어 상업적 이용을 포함해 무엇에든 쓸 수 있지만, 플릿을 빌려주거나 그 위에서 실행하는 추론을 판매할 수는 없습니다. 각 버전은 공개 2년 후 Apache 2.0이 됩니다. 보유한 플릿에는 제3자 GPU 벤더 EULA 없이 KV 캐시 메모리를 최대한 남긴 채 소프트웨어 목록에서 몇 초 만에 설치하거나 직접 빌드해 설치하며, 그 라이선스에 따라 고객 자신의 소프트웨어로 실행합니다.</p>
+    <figure class="screen" role="img" aria-label="플릿에서 실행되는 저희 엔진의 애니메이션 도해: 100 Gb/s RoCE v2 RDMA 스위치 패브릭으로 연결된 DGX Spark 노드 16대. 디코드 단계마다 각 노드가 모델의 16분의 1을 읽고, 스위치를 통해 부분 결과를 합쳐 토큰 하나가 나옵니다.">
       <div class="screen-bar"><span><b>플릿 1</b> · DGX Spark 16대 · 한국</span><span id="phase">각 노드가 가중치의 1/16을 읽습니다</span></div>
       <canvas id="fleet-canvas" width="1600" height="700"></canvas>
     </figure>
@@ -430,29 +430,19 @@ curl $OPENAI_BASE_URL/chat/completions \
     ctx.lineWidth = 3; ctx.strokeStyle = line;
     ctx.beginPath(); ctx.moveTo(90, switchY); ctx.lineTo(1430, switchY); ctx.stroke();
     ctx.fillStyle = dim; ctx.font = "500 22px " + mono;
-    ctx.fillText("100 Gb/s 스위치", 96, switchY - 14);
+    ctx.fillText("100 Gb/s RoCE v2 스위치 · NVRM + skl2", 96, switchY - 14);
     for (var i = 0; i < 16; i++) {
       var n = nodes[i];
       ctx.strokeStyle = line; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(n.x, n.y + (n.y < switchY ? 50 : -50)); ctx.lineTo(n.x, switchY); ctx.stroke();
     }
-    for (var k = 0; k < 16; k += 2) {
-      var a = nodes[k], b = nodes[k + 1];
-      ctx.strokeStyle = line; ctx.lineWidth = 5;
-      var yy = a.y + (a.y < switchY ? -62 : 62);
-      ctx.beginPath(); ctx.moveTo(a.x, yy); ctx.lineTo(b.x, yy); ctx.stroke();
-    }
     ctx.strokeStyle = line; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.moveTo(nodes[15].x + 60, nodes[15].y); ctx.lineTo(hub.x - 50, hub.y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(1430, switchY); ctx.lineTo(hub.x, switchY); ctx.lineTo(hub.x, hub.y - 50); ctx.stroke();
     if (p === 1) {
       for (var i = 0; i < 16; i++) {
         var n = nodes[i], dir = n.y < switchY ? 1 : -1;
         var y0 = n.y + dir * 50, travel = Math.min(1, f * 1.6);
         ctx.fillStyle = hot; ctx.beginPath(); ctx.arc(n.x, y0 + (switchY - y0) * travel, 7, 0, Math.PI * 2); ctx.fill();
-      }
-      for (var k = 0; k < 16; k += 2) {
-        var a = nodes[k], b = nodes[k + 1], yy = a.y + (a.y < switchY ? -62 : 62);
-        ctx.fillStyle = hot; ctx.beginPath(); ctx.arc(a.x + (b.x - a.x) * ((f * 2) % 1), yy, 6, 0, Math.PI * 2); ctx.fill();
       }
     }
     for (var i = 0; i < 16; i++) {

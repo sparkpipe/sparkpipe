@@ -158,7 +158,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
         <a class="btn" href="#reproduce">Run on your engine</a>
         <a class="btn" href="#pillars">Read methodology</a>
       </div>
-      <p class="note">Open reference runner &amp; scorer for any OpenAI-compatible inference engine. Live certified RAIS v1.1 scoreboard below: <b>1× GB10</b> <span class="rais-stack-badge compact">Zero-NVIDIA NVRM + SKL</span> <b>84.24 VALID</b> (beats apples-to-apples <span class="rais-stack-badge compact">CUDA 13.0</span> 82.58 by +1.66, +27.24 vs baseline), <b>4× DGX Spark TP4</b> <b>68.45 VALID</b> (beats external vLLM SOTA 65.91 by +2.54), <b>16× DGX Spark</b> Wave-6 <b>44.87 VALID</b> (17/17 swept with Pillar 5 operational physics; Wave-4B 19/19 <b>42.86</b>; Wave-7A DeepSeek V4.1 Flash <b>47.10</b>), and <b>1× Apple M5 Ultra</b> <span class="rais-stack-badge compact">Apple Metal 4.0</span> <b>34.45 VALID</b> (+88.7%).</p>
+      <p class="note">Open reference runner &amp; scorer for any OpenAI-compatible inference engine. Live certified RAIS v1.1 scoreboard below: <b>1× DGX Spark</b> <span class="rais-stack-badge compact">Zero-NVIDIA NVRM + skl2</span> <b>90.12 VALID</b> (beats apples-to-apples <span class="rais-stack-badge compact">CUDA 13.0</span> 82.58 by +7.54, +33.12 vs baseline), <b>4× DGX Spark TP4</b> <b>68.45 VALID</b> (beats external vLLM SOTA 65.91 by +2.54), <b>16× DGX Spark</b> Wave-9 <b>52.15 VALID</b> (15/19 VALID, 88.5% fleet weight; +1.81 vs Wave-7H <b>50.34</b>, +7.28 vs Wave-6 <b>44.87</b>, +12.32 vs baseline <b>39.83</b>), and <b>1× Apple M5 Ultra</b> <span class="rais-stack-badge compact">Apple Metal 4.0</span> <b>34.45 VALID</b> (+88.7%).</p>
     </div>
     <figure class="screen">
       <div class="screen-bar"><span><b>RAIS v1.1</b> · Physical Law</span><span>0–100 scale</span></div>
@@ -307,7 +307,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
         </dl>
       </div>
     </div>
-    <p class="prose">Alongside standalone <b>RAIS</b>, every scorecard reports <b>Base Roofline R = (P1 + P3 + P4) / 3</b> (unchanged pure non-speculative kernel efficiency), speculation tuple <b>(α, 1/V<sub>B1</sub>, 1/V<sub>B8</sub>)</b>, display-only <b>Stack Badges</b> (<span class="rais-stack-badge compact">Zero-NVIDIA NVRM + SKL</span> <span class="rais-stack-badge compact">CUDA 13.0</span> <span class="rais-stack-badge compact">Apple Metal 4.0</span> — zero impact on numeric score), and fleet-weighted aggregates across all 19 canonical models (<b>Tier 1 = 55%</b>, <b>Tier 2 = 25%</b>, <b>Tier 3 = 20%</b>).</p>
+    <p class="prose">Alongside standalone <b>RAIS</b>, every scorecard reports <b>Base Roofline R = (P1 + P3 + P4) / 3</b> (unchanged pure non-speculative kernel efficiency), speculation tuple <b>(α, 1/V<sub>B1</sub>, 1/V<sub>B8</sub>)</b>, display-only <b>Stack Badges</b> (<span class="rais-stack-badge compact">Zero-NVIDIA NVRM + skl2</span> <span class="rais-stack-badge compact">CUDA 13.0</span> <span class="rais-stack-badge compact">Apple Metal 4.0</span> — zero impact on numeric score), and fleet-weighted aggregates across all 19 canonical basket models (<b>Tier 1 = 55%</b>, <b>Tier 2 = 25%</b>, <b>Tier 3 = 20%</b>).</p>
   </div>
 </section>
 
@@ -318,7 +318,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
   </div>
   <div class="sec-body">
     <h2>RAIS hill-climb trajectory with full sub-metric detail.</h2>
-    <p class="prose">Every certified RAIS v1.1 run across 1× GB10 (Zero-NVIDIA NVRM + SKL), 4× DGX Spark TP4, 16× DGX Spark fleet waves, and Apple M5 Ultra Metal 4.0 is recorded in the time-series ledger with all 5 pillars, 15 sub-metrics, and per-model raw measurements. Inspect the multi-hardware progress graphic below, switch chart views for the 16-Spark fleet curve, all 15 sub-metrics, or any individual model over time, and click any release point to inspect exact deltas vs baseline.</p>
+    <p class="prose">Every certified RAIS v1.1 run across 1× DGX Spark (Zero-NVIDIA NVRM + skl2), 4× DGX Spark TP4, 16× DGX Spark fleet waves, and Apple M5 Ultra Metal 4.0 is recorded in the time-series ledger with all 5 pillars, 15 sub-metrics, and per-model raw measurements. Inspect the multi-hardware progress graphic below, switch chart views for the 16-Spark fleet curve, all 15 sub-metrics, or any individual model over time, and click any release point to inspect exact deltas vs baseline.</p>
 
     <div class="rais-hist-box">
       <div class="rais-meta-row">
@@ -382,7 +382,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
   </div>
   <div class="sec-body">
     <h2>Fleet scorecard and hardware rooflines.</h2>
-    <p class="prose">Scored directly by the RAIS v1.1 reference scorer from verbatim single-release live measurements on 16× DGX Spark (Wave-6 <b>44.87</b> VALID 17/17 swept with Pillar 5; Wave-4B 19/19 <b>42.86</b> VALID; Wave-7A DeepSeek V4.1 Flash <b>47.10</b> VALID), 4× DGX Spark TP4 (<b>68.45</b> VALID, +2.54 over external vLLM SOTA 65.91), single-GB10 Zero-NVIDIA NVRM + SKL (<b>84.24</b> VALID vs CUDA 13.0 <b>82.58</b>), and Apple M5 Ultra Metal 4.0 (<b>34.45</b> VALID). Missing sub-metrics always score 0 until swept — never interpolated.</p>
+    <p class="prose">Scored directly by the RAIS v1.1 reference scorer from verbatim single-release live measurements on 16× DGX Spark (Wave-9 <b>52.15</b> VALID across 15/19 certified basket models covering 88.5% fleet weight; Wave-7H <b>50.34</b> VALID; Wave-6 <b>44.87</b> VALID), 4× DGX Spark TP4 (<b>68.45</b> VALID, +2.54 over external vLLM SOTA 65.91), single DGX Spark Zero-NVIDIA NVRM + skl2 (<b>90.12</b> VALID vs CUDA 13.0 <b>82.58</b>), and Apple M5 Ultra Metal 4.0 (<b>34.45</b> VALID). Missing sub-metrics always score 0 until swept — never interpolated.</p>
 
     <div class="rais-toolbar">
       <div class="rais-control">
@@ -463,7 +463,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
       </table>
     </div>
 
-    <p class="caption">Scores reflect verbatim live measurements on the selected profile: missing sub-metrics (including Pillar 5 operational physics on v1.0 sweeps) contribute 0 until measured, and scores marked with <span class="mono">*</span> failed a binary gate (<span class="mono">INVALID</span>). Two variant lanes (<span class="mono">qwen3.8-27b-fp8</span> at 39.1 VALID and <span class="mono">ling-3.0-flash-fin</span> at 43.3 VALID) score standalone without double-counting in the 19-model fleet aggregate. See also the <a href="fleets.html">Fleet List</a> for per-model licenses and served context windows.</p>
+    <p class="caption">Scores reflect verbatim live measurements on the selected profile: missing sub-metrics (including Pillar 5 operational physics on v1.0 sweeps) contribute 0 until measured, and scores marked with <span class="mono">*</span> failed a binary gate (<span class="mono">INVALID</span>). While the RAIS v1.1 composite index basket stays fixed at 19 canonical models for longitudinal continuity, additional listed models and precision variants (<span class="mono">hy4-fp8</span>, <span class="mono">ling-3.0-flash-fin</span>, <span class="mono">ling-3.1-flash</span>, <span class="mono">ling-3.2-air</span>, <span class="mono">sage-s2.1-flash</span>, <span class="mono">qwen3.8-27b-fp8</span>) score standalone without double-counting in the 19-model aggregate. See the <a href="fleets.html">Fleet List</a> for all 25 listed open models, their licenses and served context windows.</p>
   </div>
 </section>
 
@@ -534,7 +534,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
   --tier fast \
   --hardware 16x-gb10-1x100g \
   --engine sparkpipe \
-  --stack-badge "Zero-NVIDIA NVRM + SKL" \
+  --stack-badge "Zero-NVIDIA NVRM + skl2" \
   --cold-boot-s 8.4 \
   --usable-kv-gib 72.0 \
   --spec-toggle speculation \
@@ -566,6 +566,6 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
     <nav aria-label="Footer"><a href="index.html">Home</a><a href="fleets.html">Fleet List</a><a href="rais.html" aria-current="page">RAIS v1.1</a><a href="availability.html">Availability</a><a href="compare.html">Cost check</a><a href="buy.html">Buy HC</a><a href="terms.html">Terms</a><a href="security.html">Security</a><a href="privacy.html">Privacy</a><a href="rais-ko.html?lang=ko" hreflang="ko" lang="ko">한국어</a><a href="https://github.com/sparkpipe/sparkpipe">GitHub</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
   </div>
 </footer>
-<script src="rais.js?v=9"></script>
+<script src="rais.js?v=10"></script>
 </body>
 </html>

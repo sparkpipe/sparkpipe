@@ -6,8 +6,8 @@ window.SP_CATALOGUE = {
       "nameKo": "SparkPipe",
       "publisher": "HYOR AI Tech Ltd.",
       "kind": "engine",
-      "summary": "Our inference engine, with its API and Functions. It runs the open-source models listed on the Fleet List on all the machines of your fleet, and your tools reach it through the Anthropic Messages API, the OpenAI Responses API and OpenAI chat completions.",
-      "summaryKo": "저희 추론 엔진과 그 API 및 기능. 플릿 목록에 게시된 오픈소스 모델을 플릿의 모든 장비에서 실행하며, 고객의 도구는 Anthropic Messages API, OpenAI Responses API, OpenAI chat completions로 엔진을 사용합니다.",
+      "summary": "Our inference engine, written in pure C and skl2, with its API and Functions. It drives your fleet's GPUs directly through the base image's open kernel module—with no CUDA runtime or NVIDIA user-space software—runs the open-source models listed on the Fleet List across all the machines of your fleet, and speaks the Anthropic Messages API, the OpenAI Responses API (HTTP and WebSocket) and OpenAI chat completions.",
+      "summaryKo": "순수 C와 skl2로 작성한 저희 추론 엔진과 그 API 및 기능. CUDA 런타임이나 NVIDIA 유저스페이스 소프트웨어 없이 기본 이미지의 오픈 커널 모듈로 플릿의 GPU를 직접 구동하며, 플릿 목록에 게시된 오픈소스 모델을 플릿의 모든 장비에서 실행하고, 고객의 도구는 Anthropic Messages API, OpenAI Responses API(HTTP 및 WebSocket), OpenAI chat completions로 엔진을 사용합니다.",
       "license": {
         "name": "Functional Source License 1.1 (ALv2 future license) with an additional permission",
         "nameKo": "Functional Source License 1.1(ALv2 장래 라이선스) 및 추가 허가",
