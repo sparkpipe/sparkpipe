@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "family": "minimax_m3",
+  "contract": "model_contracts/minimax_m31_flash_authoritative.json",
+  "checkpoint_prefix": "language_model.",
+  "layer_classes": {
+    "msa_sparse_layers": [
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+      10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+      20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
+      30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+      40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+      50, 51, 52, 53, 54, 55, 56, 57, 58, 59
+    ],
+    "dense_layers": [0, 1, 2],
+    "moe_layers": [
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+      13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+      23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+      33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
+      43, 44, 45, 46, 47, 48, 49, 50, 51, 52,
+      53, 54, 55, 56, 57, 58, 59
+    ]
+  },
+  "global_tensors": {
+    "embed": {
+      "hf_name": "language_model.model.embed_tokens.weight",
+      "kind": "bf16",
+      "shard": "row"
+    },
+    "head": {
+      "hf_name": "language_model.lm_head.weight",
+      "kind": "bf16",
+      "shard": "row"
+    },
+    "head_norm": {
+      "hf_name": "language_model.model.norm.weight",
+      "kind": "bf16",
+      "shard": "replicated",
+      "gemma_norm": true
+    }
+  },
+  "layer_tensors": {
+    "input_norm": {
+      "hf_suffix": "input_layernorm.weight",
+      "kind": "bf16",
+      "shard": "replicated",
+      "gemma_norm": true
+    },
+    "post_norm": {
+      "hf_suffix": "post_attention_layernorm.weight",
+      "kind": "bf16",
+      "shard": "replicated",
+      "gemma_norm": true
+    },
+    "q_norm": {
+      "hf_suffix": "self_attn.q_norm.weight",
+      "kind": "bf16",
+      "shard": "replicated",
+      "gemma_norm": true
+    },
+    "k_norm": {
+      "hf_suffix": "self_attn.k_norm.weight",
+      "kind": "bf16",
+      "shard": "replicated",
+      "gemma_norm": true
+    },
+    "index_q_norm": {
+      "hf_suffix": "self_attn.indexer.index_q_norm.weight",
+      "kind": "bf16",
+      "shard": "replicated",
+      "gemma_norm": true
+    },
+    "index_k_norm": {
+      "hf_suffix": "self_attn.indexer.index_k_norm.weight",
+      "kind": "bf16",
+      "shard": "replicated",
+      "gemma_norm": true
+    },
+    "q": {
+      "hf_suffix": "self_attn.q_proj.weight",
+      "hf_scale_suffix": "self_attn.q_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "row"
+    },
+    "k": {
+      "hf_suffix": "self_attn.k_proj.weight",
+      "hf_scale_suffix": "self_attn.k_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "kv_head"
+    },
+    "v": {
+      "hf_suffix": "self_attn.v_proj.weight",
+      "hf_scale_suffix": "self_attn.v_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "kv_head"
+    },
+    "o": {
+      "hf_suffix": "self_attn.o_proj.weight",
+      "hf_scale_suffix": "self_attn.o_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "col"
+    },
+    "index_q": {
+      "hf_suffix": "self_attn.indexer.index_q_proj.weight",
+      "hf_scale_suffix": "self_attn.indexer.index_q_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "kv_head"
+    },
+    "index_k": {
+      "hf_suffix": "self_attn.indexer.index_k_proj.weight",
+      "hf_scale_suffix": "self_attn.indexer.index_k_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "replicated"
+    },
+    "dense_gate": {
+      "hf_suffix": "mlp.gate_proj.weight",
+      "hf_scale_suffix": "mlp.gate_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "row",
+      "layers": "dense"
+    },
+    "dense_up": {
+      "hf_suffix": "mlp.up_proj.weight",
+      "hf_scale_suffix": "mlp.up_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "row",
+      "layers": "dense"
+    },
+    "dense_down": {
+      "hf_suffix": "mlp.down_proj.weight",
+      "hf_scale_suffix": "mlp.down_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "col",
+      "layers": "dense"
+    },
+    "router": {
+      "hf_suffix": "block_sparse_moe.gate.weight",
+      "kind": "f32",
+      "shard": "replicated",
+      "layers": "moe"
+    },
+    "router_bias": {
+      "hf_suffix": "block_sparse_moe.e_score_correction_bias",
+      "kind": "f32",
+      "shard": "replicated",
+      "layers": "moe"
+    },
+    "shared_gate": {
+      "hf_suffix": "block_sparse_moe.shared_experts.gate_proj.weight",
+      "hf_scale_suffix": "block_sparse_moe.shared_experts.gate_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "row",
+      "layers": "moe"
+    },
+    "shared_up": {
+      "hf_suffix": "block_sparse_moe.shared_experts.up_proj.weight",
+      "hf_scale_suffix": "block_sparse_moe.shared_experts.up_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "row",
+      "layers": "moe"
+    },
+    "shared_down": {
+      "hf_suffix": "block_sparse_moe.shared_experts.down_proj.weight",
+      "hf_scale_suffix": "block_sparse_moe.shared_experts.down_proj.weight_scale_inv",
+      "kind": "fp8_e4m3",
+      "scale_kind": "u8",
+      "scale_block": [1, 32],
+      "shard": "col",
+      "layers": "moe"
+    },
+    "w1": {
+      "hf_expert_suffix": "block_sparse_moe.experts.{e}.w1.weight_packed",
+      "hf_expert_scale_suffix": "block_sparse_moe.experts.{e}.w1.weight_scale",
+      "hf_expert_global_scale_suffix": "block_sparse_moe.experts.{e}.w1.weight_global_scale",
+      "kind": "nvfp4",
+      "scale_kind": "u8",
+      "scale_layout": "f32_inv_global_then_e4m3_group16",
+      "shard": "expert",
+      "layers": "moe"
+    },
+    "w3": {
+      "hf_expert_suffix": "block_sparse_moe.experts.{e}.w3.weight_packed",
+      "hf_expert_scale_suffix": "block_sparse_moe.experts.{e}.w3.weight_scale",
+      "hf_expert_global_scale_suffix": "block_sparse_moe.experts.{e}.w3.weight_global_scale",
+      "kind": "nvfp4",
+      "scale_kind": "u8",
+      "scale_layout": "f32_inv_global_then_e4m3_group16",
+      "shard": "expert",
+      "layers": "moe"
+    },
+    "w2": {
+      "hf_expert_suffix": "block_sparse_moe.experts.{e}.w2.weight_packed",
+      "hf_expert_scale_suffix": "block_sparse_moe.experts.{e}.w2.weight_scale",
+      "hf_expert_global_scale_suffix": "block_sparse_moe.experts.{e}.w2.weight_global_scale",
+      "kind": "nvfp4",
+      "scale_kind": "u8",
+      "scale_layout": "f32_inv_global_then_e4m3_group16",
+      "shard": "expert",
+      "layers": "moe"
+    }
+  }
+}

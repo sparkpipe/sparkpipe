@@ -1,0 +1,27 @@
+{
+  "prefix": "]~!b[",
+  "plain_prefix": "]~!b[]~b]system\nYou are a helpful assistant.[e~[\n",
+  "thinking_prefix": "]~!b[]~b]system\nYou are a helpful assistant.[e~[\n",
+  "system": "]~b]system\n",
+  "system_thinking": "]~b]system\n",
+  "user": "]~b]user\n",
+  "observation": "]~b]tool\n",
+  "assistant": "]~b]ai\n",
+  "assistant_thinking": "]~b]ai\n",
+  "assistant_suffix": "[e~[\n",
+  "turn_suffix": "[e~[\n",
+  "generation": "]~b]ai\n<mm:think>\n\n</mm:think>\n\n",
+  "generation_thinking": "]~b]ai\n<mm:think>\n",
+  "stop_markers": [
+    "[e~[",
+    "]~b]"
+  ],
+  "control_markers": [
+    "]~!b[",
+    "]~b]",
+    "[e~[",
+    "<mm:think>",
+    "</mm:think>",
+    "]<]minimax[>["
+  ]
+}

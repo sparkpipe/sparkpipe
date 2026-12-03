@@ -233,6 +233,11 @@ model inkling2_mini extends ReferenceMoeTransformer@latest {
     bundle_select = ["ink2_*"];
 }
 
+model minimax_m31_flash extends ReferenceMoeTransformer@latest {
+    hidden = 6144; layers = 60; vocab = 200064; heads = 64; kv_heads = 4; head_dim = 128; qk_rope_dim = 64; rms_eps = 1e-6; tp_degree = 4;
+    dense_layers = 3; intermediate = 12288; moe_experts = 128; moe_topk = 4; moe_intermediate = 3072; shared_experts = 1; weight_codec = MXFP8_UE8M0; moe_codec = NVFP4_UE4M3; index_heads = 4; index_topk = 16; bundle_select = ["mm3_*"];
+}
+
 model drafters extends ReferenceTransformer@latest {
     hidden = 4096;
     layers = 5;
