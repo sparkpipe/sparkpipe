@@ -231,10 +231,10 @@ static inline SparkGpuError D41IndexScoreMxfp4LaunchC(uint32_t r16, D41Grid g, S
 static inline SparkGpuError D41IndexScoreDirectLaunchC(uint32_t ps, uint32_t sb, D41Grid g, SparkGpuStream s, const uint16_t *iq, const uint16_t *hw, LmKvShardView iv, const uint32_t *seq, const uint32_t *cl, const uint32_t *rp, const uint8_t *bm, uint32_t bs, uint32_t rows, uint32_t ss, float qk, float *sc, const uint32_t *fp, const uint32_t *so, uint32_t dl)
 { return D41_G(D41Skl2_d41_index_score_direct_256, g, s, iq, hw, &iv, seq, cl, rp, bm, bs, rows, ss, qk, sc, fp, so, dl, ps, sb); }
 
-static inline void D41InitRecords(float *records, uint64_t destination_stride, uint32_t rows, uint32_t heads_per_destination, uint32_t destinations, SparkGpuStream stream)
+static inline SparkGpuError D41InitRecords(float *records, uint64_t destination_stride, uint32_t rows, uint32_t heads_per_destination, uint32_t destinations, SparkGpuStream stream)
 {
 	const uint32_t span = rows * heads_per_destination * D41K_RECORD, blocks = (span + D41K_THREADS - 1u) / D41K_THREADS;
-	(void)D41Skl2_d41_init_records_256(blocks < 1024u ? (blocks == 0u ? 1u : blocks) : 1024u, 1u, 1u, 0u, 1u, stream, records, destination_stride, span, destinations);
+	return D41Skl2_d41_init_records_256(blocks < 1024u ? (blocks == 0u ? 1u : blocks) : 1024u, 1u, 1u, 0u, 1u, stream, records, destination_stride, span, destinations);
 }
 
 static inline uint32_t D41ShuffleLive(uint32_t source, uint32_t rows, uint32_t own)

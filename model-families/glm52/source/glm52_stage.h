@@ -269,10 +269,10 @@ static inline int32_t GlmLinearC(const GlmConfig *c, const uint16_t *act, GlmLin
 	return GlmLinearDispatch(LmWeightCodecFormatC(c->linear_codec), w.weight, GlmLinearScaleC(c, w, k, n), GlmLinearScaledC(c) ? w.scale : 0, act, out, 0, rows, k, n, os, oc, sms, ex, s, fs);
 }
 
-static inline void GlmFusedResidualNorm(const GlmConfig *c, uint32_t rows, SparkGpuStream s, const uint16_t *in, const uint16_t *res, const uint16_t *w, uint16_t *ro, uint16_t *out)
+static inline SparkGpuError GlmFusedResidualNorm(const GlmConfig *c, uint32_t rows, SparkGpuStream s, const uint16_t *in, const uint16_t *res, const uint16_t *w, uint16_t *ro, uint16_t *out)
 {
-	if ( c->norm_round_first ) (void)NormSkl2_fused_residual_rmsnorm_bf16_round_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, s, in, res, w, ro, out, c->hidden, c->hidden, c->rms_epsilon);
-	else (void)NormSkl2_fused_residual_rmsnorm_bf16_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, s, in, res, w, ro, out, c->hidden, c->hidden, c->rms_epsilon);
+	if ( c->norm_round_first ) return NormSkl2_fused_residual_rmsnorm_bf16_round_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, s, in, res, w, ro, out, c->hidden, c->hidden, c->rms_epsilon);
+	return NormSkl2_fused_residual_rmsnorm_bf16_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, s, in, res, w, ro, out, c->hidden, c->hidden, c->rms_epsilon);
 }
 
 static inline int32_t GlmNormGateC(const GlmConfig *c, uint16_t *r_bf16, const uint16_t *down, const uint16_t *up, float *bn, uint32_t rows, SparkGpuStream s)
@@ -291,8 +291,8 @@ static inline int32_t GlmNormGateC(const GlmConfig *c, uint16_t *r_bf16, const u
 				Glm52Skl2LaunchArgs(kAp[ri], ax, ry, 1u, 256u, 1u, 0u, s, aa, 5u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			return LM_LAUNCH_OK;
 		}
-		(void)NormSkl2_lm_low_rank_gate_down_pdl(c->norm_gate_rank, rows, 1u, 0u, 1u, s, r_bf16, down, bn, c->hidden, c->norm_gate_rank);
-		(void)NormSkl2_lm_low_rank_gate_apply_pdl((c->hidden + 255u) / 256u, rows, 1u, 0u, 1u, s, r_bf16, bn, up, c->hidden, c->norm_gate_rank);
+		if ( NormSkl2_lm_low_rank_gate_down_pdl(c->norm_gate_rank, rows, 1u, 0u, 1u, s, r_bf16, down, bn, c->hidden, c->norm_gate_rank) != SPARK_GPU_SUCCESS ||
+			NormSkl2_lm_low_rank_gate_apply_pdl((c->hidden + 255u) / 256u, rows, 1u, 0u, 1u, s, r_bf16, bn, up, c->hidden, c->norm_gate_rank) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	return GlmLaunched();
 }
@@ -334,8 +334,8 @@ static inline int32_t GlmIndexerKeysC(const GlmBuffers *b, uint32_t rows, uint32
 		const uint32_t flags = (c->index_pairing == LM_ROPE_HALF_SPLIT ? 1u : 0u) | (GlmRopeTable(c) ? 2u : 0u) | (c->rope_rounded_terms ? 4u : 0u);
 		return Glm52Skl2_glm52_index_key_norm_rope_store_32(rows, 1u, 1u, 0u, 1u, stream, b->index_key_bf16, b->weights->index_norm_weight, b->weights->index_norm_bias, b->positions, b->rope_table, &b->index_shard, b->sequence_of_row, b->slots ? b->slots : b->positions, log2f(c->rope_theta), c->index_epsilon, flags) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
-	(void)NormSkl2_lm_layer_norm_bf16_pdl(rows, 1u, 1u, 0u, 1u, stream, b->index_key_bf16, b->weights->index_norm_weight, b->weights->index_norm_bias, b->index_key_bf16, c->index_dim, c->index_dim, c->index_epsilon);
-	if ( LmRopeLaunchC(c->index_pairing, GlmRopeTable(c), c->rope_rounded_terms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32, b->index_key_bf16, b->positions, rows, c->index_dim, 0u, c->rope, c->rope_theta, b->rope_table, stream) != SPARK_GPU_SUCCESS ||
+	if ( NormSkl2_lm_layer_norm_bf16_pdl(rows, 1u, 1u, 0u, 1u, stream, b->index_key_bf16, b->weights->index_norm_weight, b->weights->index_norm_bias, b->index_key_bf16, c->index_dim, c->index_dim, c->index_epsilon) != SPARK_GPU_SUCCESS ||
+		LmRopeLaunchC(c->index_pairing, GlmRopeTable(c), c->rope_rounded_terms ? LM_ROPE_ROUNDED_TERMS : LM_ROPE_FP32, b->index_key_bf16, b->positions, rows, c->index_dim, 0u, c->rope, c->rope_theta, b->rope_table, stream) != SPARK_GPU_SUCCESS ||
 		LmKvShardStoreLaunchC(b->index_shard, b->index_key_bf16, b->sequence_of_row, b->slots ? b->slots : b->positions, rows, c->index_dim, GLM_PAGE_SLOTS, GlmIndexKvPageBytes(c), GlmIndexKvSlotBytes(c), stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return GlmLaunched();
@@ -391,8 +391,8 @@ static inline int32_t GlmAttentionProjectC(const GlmBuffers *b, uint32_t rows, u
 	if ( ik_done ) *ik_done = 0u;
 	if ( !b->prenormed )
 	{
-		GlmFusedResidualNorm(c, rows, stream, b->hidden_bf16, b->residual_bf16, b->weights->attn_norm, b->residual_bf16, b->normed_bf16);
-		if ( GlmNormGateC(c, b->normed_bf16, b->weights->attn_gate_down, b->weights->attn_gate_up, b->gate_bottleneck, rows, stream) != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+		if ( GlmFusedResidualNorm(c, rows, stream, b->hidden_bf16, b->residual_bf16, b->weights->attn_norm, b->residual_bf16, b->normed_bf16) != SPARK_GPU_SUCCESS ||
+			GlmNormGateC(c, b->normed_bf16, b->weights->attn_gate_down, b->weights->attn_gate_up, b->gate_bottleneck, rows, stream) != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	GlmProjectionSlice(c->query_a, b->tp_degree, b->tp_rank, &qf, &qc);
 	GlmProjectionSlice(GlmSlot(c), b->tp_degree, b->tp_rank, &kvf, &kvc);
@@ -515,7 +515,7 @@ static inline int32_t GlmAttentionOutputC(const GlmBuffers *b, uint32_t rows, ui
 	if ( !gated )
 	{
 		if ( LmPerHeadProjectChainLaunchC(c->latent, c->value, c->latent, 0u, c->value, b->attention_latent_bf16, kv_v, b->attention_value_bf16, b->attn_heads, rows, stream, b->row_exact, b->single_sequence_rows) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-		if ( c->query_gate ) (void)NormSkl2_lm_head_sigmoid_gate_pdl(rows, b->attn_heads, 1u, 0u, 1u, stream, b->attention_value_bf16, b->q_bf16, c->value, b->attn_heads, qh, go);
+		if ( c->query_gate && NormSkl2_lm_head_sigmoid_gate_pdl(rows, b->attn_heads, 1u, 0u, 1u, stream, b->attention_value_bf16, b->q_bf16, c->value, b->attn_heads, qh, go) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	return GlmLinearC(c, b->attention_value_bf16, b->weights->o_proj, b->attention_out_bf16, rows, b->attn_output_columns, c->hidden, c->hidden, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 }
@@ -626,7 +626,7 @@ static inline int32_t GlmShardGatherPostC(const GlmBuffers *b, uint32_t rows, ui
 static inline int32_t GlmPostNormGate(const GlmBuffers *b, uint32_t rows, SparkGpuStream stream)
 {
 	if ( b->prenormed ) return LM_LAUNCH_OK;
-	GlmFusedResidualNorm(b->cfg, rows, stream, b->attention_out_bf16, b->residual_bf16, b->weights->post_norm, b->residual_bf16, b->normed_bf16);
+	if ( GlmFusedResidualNorm(b->cfg, rows, stream, b->attention_out_bf16, b->residual_bf16, b->weights->post_norm, b->residual_bf16, b->normed_bf16) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return GlmNormGateC(b->cfg, b->normed_bf16, b->weights->post_gate_down, b->weights->post_gate_up, b->gate_bottleneck, rows, stream);
 }
 
@@ -636,7 +636,7 @@ static inline int32_t GlmDenseMlpC(const GlmBuffers *b, uint32_t rows, uint32_t 
 	if ( GlmPostNormGate(b, rows, stream) != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	const int32_t st = GlmLinearC(c, b->normed_bf16, b->weights->dense_gate_up, b->gate_up_bf16, rows, c->hidden, b->dense_gate_up_rows, b->dense_gate_up_rows, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 	if ( st != LM_LAUNCH_OK ) return st;
-	(void)NormSkl2_lm_silu_mul_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, b->dense_intermediate, 0u);
+	if ( NormSkl2_lm_silu_mul_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, b->dense_intermediate, 0u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return GlmLinearC(c, b->intermediate_bf16, b->weights->dense_down, b->hidden_bf16, rows, b->dense_intermediate, c->hidden, c->hidden, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 }
 
@@ -691,7 +691,7 @@ static inline int32_t GlmMoeSharedProjectC(const GlmBuffers *b, uint32_t rows, u
 	if ( st != LM_LAUNCH_OK ) return st;
 	if ( b->shared_intermediate == 128u && LmIsAligned16(b->gate_up_bf16) && LmIsAligned16(b->intermediate_bf16) )
 	{ if ( Glm52Skl2_glm52_silu_mul_packed128_256((rows + 15u) / 16u, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, rows) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH); }
-	else (void)NormSkl2_lm_silu_mul_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, b->shared_intermediate, 0u);
+	else if ( NormSkl2_lm_silu_mul_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, b->shared_intermediate, 0u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return GlmLinearC(c, b->intermediate_bf16, b->weights->shared_down, b->shared_out_bf16, rows, b->shared_intermediate, c->hidden, c->hidden, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 }
 
@@ -766,7 +766,7 @@ static inline int32_t GlmMoeExpertsC(const GlmBuffers *b, uint32_t rows, uint32_
 		if ( st != LM_LAUNCH_OK ) return st;
 		if ( b->expert_intermediate == 128u && LmIsAligned16(b->gate_up_bf16) && LmIsAligned16(b->intermediate_bf16) )
 		{ if ( Glm52Skl2_glm52_silu_mul_packed128_256((packed + 15u) / 16u, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, packed) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH); }
-		else (void)NormSkl2_lm_silu_mul_pdl_bf16x8(packed, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, b->expert_intermediate, 0u);
+		else if ( NormSkl2_lm_silu_mul_pdl_bf16x8(packed, 1u, 1u, 0u, 1u, stream, b->gate_up_bf16, b->intermediate_bf16, b->expert_intermediate, 0u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		st = GlmExpertsProjectC(b, b->expert_w2_weight, b->expert_w2_scale, b->intermediate_bf16, b->expert_out_bf16, rows, packed, 1u, b->expert_intermediate, c->hidden, sms, stream);
 	}
 	if ( st != LM_LAUNCH_OK ) return st;
@@ -1175,8 +1175,8 @@ static inline SparkStatus GlmRowShard(GlmState *s, const GlmWave *w, uint32_t la
 	const GlmRowShare row = GlmRowShareOf(w->rows, s->base.tp_degree, s->base.tp_rank);
 	SparkStatus st = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16, row.share * s->base.tp_degree, 0u, partial, s->row_share);
 	if ( st != SPARK_STATUS_OK ) return st;
-	GlmRowShareNormC(c->norm_round_first, &row, s->row_share, s->residual, weight, keep, s->row_normed, c->hidden, c->rms_epsilon, stream);
-	if ( GlmLaunched() != LM_LAUNCH_OK || GlmNormGateC(c, s->row_normed, gd, gu, s->gate_bottleneck, row.count, stream) != LM_LAUNCH_OK )
+	if ( GlmRowShareNormC(c->norm_round_first, &row, s->row_share, s->residual, weight, keep, s->row_normed, c->hidden, c->rms_epsilon, stream) != SPARK_GPU_SUCCESS ||
+		GlmLaunched() != LM_LAUNCH_OK || GlmNormGateC(c, s->row_normed, gd, gu, s->gate_bottleneck, row.count, stream) != LM_LAUNCH_OK )
 		return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "row shard norm", layer, 0u);
 	return CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, row.share, 0u, s->row_normed, s->normed);
 }
@@ -1254,7 +1254,7 @@ static inline SparkStatus GlmStepWave(void *m, void *fv, void *sv, uint32_t *mor
 	uint16_t *hidden = w->ordered ? s->hidden : step->hidden_bf16 + (uint64_t)w->first * c->hidden;
 	const uint32_t *pos = w->ordered ? s->positions + w->first : step->positions + w->first;
 	const uint32_t *slots = w->ordered ? s->wave_slots + w->first : step->sequence_of_row + w->first;
-	if ( w->ordered ) (void)NormSkl2_lm_gather_rows_pdl_bf16x8(1u, rows, 1u, 0u, 1u, stream, step->hidden_bf16, s->order + w->first, hidden, rows, c->hidden);
+	if ( w->ordered && NormSkl2_lm_gather_rows_pdl_bf16x8(1u, rows, 1u, 0u, 1u, stream, step->hidden_bf16, s->order + w->first, hidden, rows, c->hidden) != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "gather rows", 0u, 0u);
 	if ( SparkGpuMemsetAsync(s->residual, 0, (size_t)rows * c->hidden * sizeof(uint16_t), stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	if ( Glm52Skl2_glm52_wave_context_32(1u, 1u, 1u, 0u, 1u, stream, slots, pos, s->context_lengths, rows) != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "wave metadata", 0u, 0u);
 	if ( w->gather && (Glm52Skl2_glm52_gather_plan_32(1u, 1u, 1u, 0u, 1u, stream, slots, pos, rows, s->base.slots, s->plan, s->base.kv_error) != SPARK_GPU_SUCCESS ||
@@ -1390,8 +1390,11 @@ static inline SparkStatus GlmStepWaveEnd(void *m, void *fv, void *sv)
 		if ( (st = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64, 2u * GLM_DIGESTS, 0u, s->digest + GLM_DIGESTS, s->digest + GLM_DIGESTS)) != SPARK_STATUS_OK ) return st;
 		if ( Glm52Skl2_glm52_row_digest_check_32(1u, 1u, 1u, 0u, 1u, stream, s->digest + GLM_DIGESTS, GLM_DIGESTS, s->base.kv_error) != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "kv digest check", c->layers, 0u);
 	}
-	if ( !GlmRowSharded(w) ) GlmFusedResidualNorm(c, w->rows, stream, f->hidden, s->residual, s->final_norm, 0, s->normed);
-	if ( w->ordered ) (void)NormSkl2_lm_scatter_rows_pdl_bf16x8(1u, w->rows, 1u, 0u, 1u, stream, s->normed, s->order + w->first, f->step->hidden_bf16, w->rows, c->hidden);
+	if ( !GlmRowSharded(w) && GlmFusedResidualNorm(c, w->rows, stream, f->hidden, s->residual, s->final_norm, 0, s->normed) != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "final norm", c->layers, 0u);
+	if ( w->ordered )
+	{
+		if ( NormSkl2_lm_scatter_rows_pdl_bf16x8(1u, w->rows, 1u, 0u, 1u, stream, s->normed, s->order + w->first, f->step->hidden_bf16, w->rows, c->hidden) != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "scatter rows", c->layers, 0u);
+	}
 	else if ( SparkGpuMemcpyAsync(f->hidden, s->normed, (size_t)w->rows * c->hidden * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "final norm", c->layers, 0u);
 	s->waves++; s->gather_waves += w->gather;

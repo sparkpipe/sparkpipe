@@ -204,15 +204,14 @@ static inline SparkGpuError SparkDsv41FlashLaunchFp4Pow2QdqScalar(SparkGpuStream
 	return D41Skl2_d41_fp4_pow2_qdq_256((uint32_t)((group_count + 255u) / 256u), 1u, 1u, 0u, 1u, stream, data_bf16, (uint32_t)group_count, group_size);
 }
 
-static inline void SparkDsv41FlashLaunchFp4Pow2Qdq(SparkGpuStream stream, uint16_t *data_bf16, uint64_t group_count, uint32_t group_size)
+static inline SparkGpuError SparkDsv41FlashLaunchFp4Pow2Qdq(SparkGpuStream stream, uint16_t *data_bf16, uint64_t group_count, uint32_t group_size)
 {
 	if ( group_size == 32u && (((uintptr_t)data_bf16) & 15u) == 0u )
 	{
 		const uint64_t octets = group_count * 4u;
-		(void)D41Skl2_d41_fp4_pow2_qdq_vec_256((uint32_t)((octets + 255u) / 256u), 1u, 1u, 0u, 1u, stream, data_bf16, octets);
-		return;
+		return D41Skl2_d41_fp4_pow2_qdq_vec_256((uint32_t)((octets + 255u) / 256u), 1u, 1u, 0u, 1u, stream, data_bf16, octets);
 	}
-	(void)SparkDsv41FlashLaunchFp4Pow2QdqScalar(stream, data_bf16, group_count, group_size);
+	return SparkDsv41FlashLaunchFp4Pow2QdqScalar(stream, data_bf16, group_count, group_size);
 }
 
 static inline SparkGpuError SparkDsv41FlashLaunchIndexScore(SparkGpuStream stream, const uint16_t *query_bf16, const uint16_t *keys_bf16, const uint16_t *head_weights_bf16, float *scores_f32, uint32_t key_count, uint32_t head_count, uint32_t head_dimension)

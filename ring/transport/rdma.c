@@ -11,6 +11,7 @@ typedef struct SparkHiddenSparkHostRdmaState {
     SparkWeightdClient *client;
     void *mesh_buffer;
     uint64_t mesh_buffer_bytes;
+    uint32_t peer_mask;
 } SparkHiddenSparkHostRdmaState;
 
 static SparkStatus SparkHiddenSparkHostRdmaInitialize(const SparkHiddenTransportEndpoint *endpoint, void **transport_state)
@@ -18,7 +19,8 @@ static SparkStatus SparkHiddenSparkHostRdmaInitialize(const SparkHiddenTransport
     SparkHiddenSparkHostRdmaState *state;
     const char *socket;
 
-    if ( endpoint == 0 || transport_state == 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
+    if ( endpoint == 0 || transport_state == 0 || endpoint->sink_rank_index >= SPARK_WEIGHTD_MESH_RANKS )
+        return SPARK_STATUS_INVALID_ARGUMENT;
     *transport_state = 0;
     state = (SparkHiddenSparkHostRdmaState *)calloc(1u,sizeof(*state));
     if ( state == 0 ) return SPARK_STATUS_CAPACITY_EXCEEDED;
@@ -33,6 +35,7 @@ static SparkStatus SparkHiddenSparkHostRdmaInitialize(const SparkHiddenTransport
         free(state);
         return SPARK_STATUS_IO_ERROR;
     }
+    state->peer_mask = 1u << endpoint->sink_rank_index;
     *transport_state = state;
     return SPARK_STATUS_OK;
 }
@@ -52,13 +55,17 @@ static SparkStatus SparkHiddenSparkHostRdmaSend(void *transport_state, const Spa
     if ( state == 0 || packet == 0 || state->mesh_buffer == 0 || packet->hidden_bf16 == 0 ||
          packet->active_sequence_count == 0u || packet->bytes_per_sequence == 0u )
         return SPARK_STATUS_INVALID_ARGUMENT;
+    if ( packet->hidden_dimension != 0u &&
+         (uint64_t)packet->hidden_dimension * SPARK_HIDDEN_TRANSPORT_BF16_BYTES_PER_ELEMENT !=
+             (uint64_t)packet->bytes_per_sequence )
+        return SPARK_STATUS_INVALID_ARGUMENT;
     if ( (uint64_t)packet->active_sequence_count > UINT64_MAX / (uint64_t)packet->bytes_per_sequence )
         return SPARK_STATUS_INVALID_ARGUMENT;
     bytes = (uint64_t)packet->active_sequence_count * (uint64_t)packet->bytes_per_sequence;
     if ( bytes == 0u || bytes > state->mesh_buffer_bytes || bytes > UINT32_MAX )
         return SPARK_STATUS_INVALID_ARGUMENT;
     memcpy(state->mesh_buffer,packet->hidden_bf16,(size_t)bytes);
-    return SparkWeightdClientMeshBroadcast(state->client, 0x7FFFu,0,0,(uint32_t)bytes,0u,0u,5000000000ull);
+    return SparkWeightdClientMeshBroadcast(state->client, state->peer_mask,0,0,(uint32_t)bytes,0u,0u,5000000000ull);
 }
 
 static SparkStatus SparkHiddenSparkHostRdmaSendFixed(void *transport_state, const void *local_buffer, uint64_t bytes,
@@ -70,7 +77,7 @@ static SparkStatus SparkHiddenSparkHostRdmaSendFixed(void *transport_state, cons
          bytes > state->mesh_buffer_bytes || bytes > UINT32_MAX )
         return SPARK_STATUS_INVALID_ARGUMENT;
     memcpy(state->mesh_buffer,local_buffer,(size_t)bytes);
-    return SparkWeightdClientMeshBroadcast(state->client, 0x7FFFu,0,remote_offset,(uint32_t)bytes,0u,0u,5000000000ull);
+    return SparkWeightdClientMeshBroadcast(state->client, state->peer_mask,0,remote_offset,(uint32_t)bytes,0u,0u,5000000000ull);
 }
 
 static SparkStatus SparkHiddenSparkHostRdmaPoll(void *transport_state, SparkHiddenTransportCompletion *completion)
@@ -93,7 +100,7 @@ static SparkStatus SparkHiddenSparkHostRdmaPostReceive(void *transport_state, Sp
 static SparkStatus SparkHiddenSparkHostRdmaCancel(void *transport_state, const SparkHiddenTransportPacket *packet) { return transport_state == 0 || packet == 0 ? SPARK_STATUS_INVALID_ARGUMENT : SPARK_STATUS_OK; }
 static SparkStatus SparkHiddenSparkHostRdmaSetFixedLocal(void *transport_state, void *buffer, uint64_t bytes) {
     SparkHiddenSparkHostRdmaState *state = (SparkHiddenSparkHostRdmaState *)transport_state;
-    if ( state == 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
+    if ( state == 0 || (buffer == 0 && bytes != 0u) || bytes > UINT32_MAX ) return SPARK_STATUS_INVALID_ARGUMENT;
     state->mesh_buffer = buffer; state->mesh_buffer_bytes = bytes;
     return SPARK_STATUS_OK;
 }

@@ -217,8 +217,8 @@ static void K3RunnerGatherLatent(SparkK3ModelState *state, K3LayerBuffers *b, Sp
 			gathered, b->latent_full_bf16, b->router_logits, rows, slice, experts, ranks) != SPARK_GPU_SUCCESS )
 			K3ModelFail(state);
 	}
-	else if ( rows > 1u )
-		(void)NormSkl2_lm_rank_major_rows_pdl_bf16x8(LmVecBlocksC(K3_ROUTED_EXPERT_HIDDEN, 256u), rows, 1u, 0u, 1u, stream, gathered, b->latent_full_bf16, rows, slice, ranks, 0u);
+	else if ( rows > 1u && NormSkl2_lm_rank_major_rows_pdl_bf16x8(LmVecBlocksC(K3_ROUTED_EXPERT_HIDDEN, 256u), rows, 1u, 0u, 1u, stream, gathered, b->latent_full_bf16, rows, slice, ranks, 0u) != SPARK_GPU_SUCCESS )
+		K3ModelFail(state);
 }
 
 static void K3RunnerRowShardTap(SparkK3ModelState *state, K3LayerBuffers *b, SparkGpuStream stream,
@@ -226,13 +226,13 @@ static void K3RunnerRowShardTap(SparkK3ModelState *state, K3LayerBuffers *b, Spa
 {
 	const K3SliceState *slice = state->dispatch.slice_state;
 	if ( slice == 0 || slice->tap_active == 0u || layer >= K3_LAYERS || slice->tap_output[layer] < 0 ) return;
-	if ( count != 0u )
-		(void)NormSkl2_lm_copy_rows_pdl_bf16x8((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, count, 1u, 0u, 1u, stream,
-			b->attnres_partial_bf16 + (uint64_t)first * K3_HIDDEN, state->row_share_device, count, K3_HIDDEN);
+	if ( count != 0u && NormSkl2_lm_copy_rows_pdl_bf16x8((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, count, 1u, 0u, 1u, stream,
+			b->attnres_partial_bf16 + (uint64_t)first * K3_HIDDEN, state->row_share_device, count, K3_HIDDEN) != SPARK_GPU_SUCCESS )
+		K3ModelFail(state);
 	K3RunnerRound(state, stream, share, state->row_share_device, state->fused_device, 0u, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, K3_RUNNER_STAGE_ALL);
-	if ( slice->tap_slab != 0 )
-		(void)NormSkl2_lm_copy_rows_strided_pdl_bf16x8((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, rows, 1u, 0u, 1u, stream,
-			state->fused_device, slice->tap_slab + (uint64_t)row_offset * slice->tap_row_stride + (uint64_t)slice->tap_output[layer] * K3_HIDDEN, rows, K3_HIDDEN, slice->tap_row_stride);
+	if ( slice->tap_slab != 0 && NormSkl2_lm_copy_rows_strided_pdl_bf16x8((K3_HIDDEN + K3_LAYER_THREADS - 1u) / K3_LAYER_THREADS, rows, 1u, 0u, 1u, stream,
+			state->fused_device, slice->tap_slab + (uint64_t)row_offset * slice->tap_row_stride + (uint64_t)slice->tap_output[layer] * K3_HIDDEN, rows, K3_HIDDEN, slice->tap_row_stride) != SPARK_GPU_SUCCESS )
+		K3ModelFail(state);
 	if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ) K3ModelFail(state);
 }
 

@@ -127,7 +127,8 @@ static uint64_t Run(uint32_t rows, uint32_t reverse)
 			Reduce(partials, stride, rank * share, share, reverse, row_share);
 			for ( index = 0u; index < (uint64_t)share * T_HIDDEN; index++ )
 				row_normed[rank][index] = 0xffc3u;
-			GlmRowShareNormC(0u, &row, row_share, rank_residual[rank], weight, keep, row_normed[rank], T_HIDDEN, T_EPSILON, 0);
+			if ( GlmRowShareNormC(0u, &row, row_share, rank_residual[rank], weight, keep, row_normed[rank], T_HIDDEN, T_EPSILON, 0) != SPARK_GPU_SUCCESS )
+				mismatches++;
 		}
 		for ( rank = 0u; rank < T_DEGREE; rank++ )
 			memcpy(gathered + (uint64_t)rank * share * T_HIDDEN, row_normed[rank], (size_t)(share * row_bytes));
