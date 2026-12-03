@@ -154,6 +154,23 @@ SparkStatus SparkNvrmHugePagesWait(const SparkNvrmHugeSource *source, uint64_t b
 	return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",owner,0,reason));
 }
 
+uint32_t SparkNvrmHugePagesAvailable(uint64_t bytes)
+{
+	const long system_page = sysconf(_SC_PAGESIZE);
+	const uint64_t page = system_page > 0 ? (uint64_t)system_page : 0u;
+	const uint64_t needed = (bytes + SPARK_NVRM_HUGE_PAGE_BYTES - 1u) / SPARK_NVRM_HUGE_PAGE_BYTES;
+	char *text = (char *)malloc(PAGES_TEXT_BYTES);
+	uint64_t blocks = 0u,reserve = 0u;
+	uint32_t ok = 1u;
+	if ( text == 0 ) return(0u);
+	if ( page != 0u && PagesRead("/proc/buddyinfo",text,PAGES_TEXT_BYTES) && SparkNvrmFreeHugeBlocks(text,page,SPARK_NVRM_HUGE_PAGE_BYTES,&blocks) != 0u ) {
+		reserve = PagesReserve("/proc/sys/vm/min_free_kbytes",text);
+		ok = blocks >= needed + reserve ? 1u : 0u;
+	}
+	free(text);
+	return(ok);
+}
+
 SparkStatus SparkNvrmHugePagesReady(uint64_t bytes, const char *owner)
 {
 	static const SparkNvrmHugeSource kernel = { "/proc/buddyinfo","/proc/sys/vm/min_free_kbytes",0u,SPARK_NVRM_HUGE_WAIT_NS,SPARK_NVRM_HUGE_POLL_NS,1u };

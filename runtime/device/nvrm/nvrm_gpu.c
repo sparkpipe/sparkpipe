@@ -422,14 +422,12 @@ uint32_t SparkNvrmWriteBackPageBytes(uint64_t bytes)
 	return(bytes >= SPARK_NVRM_HUGE_PAGE_BYTES && bytes < SPARK_NVRM_HUGE_OBJECT_LIMIT ? SPARK_NVRM_HUGE_PAGE_BYTES : SPARK_NVRM_PAGE_BYTES);
 }
 
-SparkStatus SparkNvrmSystemAllocate(SparkNvrmGpu *gpu, uint64_t bytes, uint64_t page_bytes, SparkNvrmMemoryKind kind, uint32_t *handle, const char *owner)
+static SparkStatus GpuSystemAllocatePage(SparkNvrmGpu *gpu, uint64_t bytes, uint64_t page_bytes, uint32_t force_4k, SparkNvrmMemoryKind kind, uint32_t *handle,
+	const char *owner)
 {
 	NV_MEMORY_ALLOCATION_PARAMS made;
 	const uint32_t huge = page_bytes == SPARK_NVRM_HUGE_PAGE_BYTES,big = page_bytes == SPARK_NVRM_BIG_PAGE_BYTES;
-	if ( kind != SPARK_NVRM_MEMORY_SYSTEM && kind != SPARK_NVRM_MEMORY_SYSTEM_UNCACHED && kind != SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK )
-		GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,"allocate",owner,"module system memory is GPU-cached, uncached or CPU write-back");
-	if ( huge != 0u && bytes >= SPARK_NVRM_HUGE_OBJECT_LIMIT )
-		GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,"allocate",owner,"an object of 2 MiB pages stays below 4 GiB: at 4 GiB or more its mapping misses the 64 KiB at 4 GiB - 64 KiB");
+	const uint32_t page_attr = huge != 0u ? NVOS32_ATTR_PAGE_SIZE_HUGE : big != 0u ? NVOS32_ATTR_PAGE_SIZE_BIG : force_4k != 0u ? NVOS32_ATTR_PAGE_SIZE_4KB : 0u;
 	memset(&made,0,sizeof(made));
 	made.owner = gpu->rm.client;
 	made.type = kind == SPARK_NVRM_MEMORY_SYSTEM_UNCACHED ? NVOS32_TYPE_NOTIFIER : NVOS32_TYPE_IMAGE;
@@ -438,8 +436,7 @@ SparkStatus SparkNvrmSystemAllocate(SparkNvrmGpu *gpu, uint64_t bytes, uint64_t 
 	made.attr = (NvU32)(SPARK_NVRM_VALUE(NVOS32_ATTR_PHYSICALITY,NVOS32_ATTR_PHYSICALITY_ALLOW_NONCONTIGUOUS) |
 		SPARK_NVRM_VALUE(NVOS32_ATTR_LOCATION,NVOS32_ATTR_LOCATION_PCI) |
 		SPARK_NVRM_VALUE(NVOS32_ATTR_COHERENCY,kind == SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK ? NVOS32_ATTR_COHERENCY_WRITE_BACK : NVOS32_ATTR_COHERENCY_UNCACHED) |
-		(huge != 0u ? SPARK_NVRM_VALUE(NVOS32_ATTR_PAGE_SIZE,NVOS32_ATTR_PAGE_SIZE_HUGE) : 0u) |
-		(big != 0u ? SPARK_NVRM_VALUE(NVOS32_ATTR_PAGE_SIZE,NVOS32_ATTR_PAGE_SIZE_BIG) : 0u));
+		SPARK_NVRM_VALUE(NVOS32_ATTR_PAGE_SIZE,page_attr));
 	made.attr2 = (NvU32)(SPARK_NVRM_VALUE(NVOS32_ATTR2_GPU_CACHEABLE,kind == SPARK_NVRM_MEMORY_SYSTEM ? NVOS32_ATTR2_GPU_CACHEABLE_YES : NVOS32_ATTR2_GPU_CACHEABLE_NO) |
 		SPARK_NVRM_VALUE(NVOS32_ATTR2_ZBC,NVOS32_ATTR2_ZBC_PREFER_NO_ZBC) |
 		(huge != 0u ? SPARK_NVRM_VALUE(NVOS32_ATTR2_PAGE_SIZE_HUGE,NVOS32_ATTR2_PAGE_SIZE_HUGE_2MB) : 0u));
@@ -447,9 +444,38 @@ SparkStatus SparkNvrmSystemAllocate(SparkNvrmGpu *gpu, uint64_t bytes, uint64_t 
 	made.size = bytes;
 	made.alignment = page_bytes;
 	made.limit = bytes - 1u;
-	if ( huge != 0u && gpu->integrated != 0u )
-		GPU_TRY(SparkNvrmHugePagesReady(bytes,owner));
-	GPU_TRY(SparkNvrmRmAlloc(&gpu->rm,gpu->device,NV01_MEMORY_SYSTEM,&made,(uint32_t)sizeof(made),handle,owner));
+	return(SparkNvrmRmAlloc(&gpu->rm,gpu->device,NV01_MEMORY_SYSTEM,&made,(uint32_t)sizeof(made),handle,owner));
+}
+
+SparkStatus SparkNvrmSystemAllocate(SparkNvrmGpu *gpu, uint64_t bytes, uint64_t page_bytes, SparkNvrmMemoryKind kind, uint32_t *handle, const char *owner)
+{
+	const uint32_t huge = page_bytes == SPARK_NVRM_HUGE_PAGE_BYTES,big = page_bytes == SPARK_NVRM_BIG_PAGE_BYTES;
+	SparkStatus status;
+	if ( kind != SPARK_NVRM_MEMORY_SYSTEM && kind != SPARK_NVRM_MEMORY_SYSTEM_UNCACHED && kind != SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK )
+		GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,"allocate",owner,"module system memory is GPU-cached, uncached or CPU write-back");
+	if ( huge != 0u && bytes >= SPARK_NVRM_HUGE_OBJECT_LIMIT )
+		GPU_REFUSE(SPARK_STATUS_INVALID_ARGUMENT,"allocate",owner,"an object of 2 MiB pages stays below 4 GiB: at 4 GiB or more its mapping misses the 64 KiB at 4 GiB - 64 KiB");
+	if ( huge != 0u && gpu->integrated != 0u ) {
+		status = SparkNvrmHugePagesAvailable(bytes) != 0u ? GpuSystemAllocatePage(gpu,bytes,SPARK_NVRM_HUGE_PAGE_BYTES,0u,kind,handle,owner) :
+			SPARK_STATUS_CAPACITY_EXCEEDED;
+		if ( status == SPARK_STATUS_OK ) return(SPARK_STATUS_OK);
+		if ( status != SPARK_STATUS_CAPACITY_EXCEEDED ) SPARK_FAIL(status);
+		if ( kind != SPARK_NVRM_MEMORY_SYSTEM_WRITE_BACK ) {
+			status = GpuSystemAllocatePage(gpu,bytes,SPARK_NVRM_BIG_PAGE_BYTES,0u,kind,handle,owner);
+			if ( status == SPARK_STATUS_OK ) return(SPARK_STATUS_OK);
+			if ( status != SPARK_STATUS_CAPACITY_EXCEEDED ) SPARK_FAIL(status);
+		}
+		GPU_TRY(GpuSystemAllocatePage(gpu,bytes,SPARK_NVRM_PAGE_BYTES,1u,kind,handle,owner));
+		return(SPARK_STATUS_OK);
+	}
+	if ( big != 0u && gpu->integrated != 0u ) {
+		status = GpuSystemAllocatePage(gpu,bytes,SPARK_NVRM_BIG_PAGE_BYTES,0u,kind,handle,owner);
+		if ( status == SPARK_STATUS_OK ) return(SPARK_STATUS_OK);
+		if ( status != SPARK_STATUS_CAPACITY_EXCEEDED ) SPARK_FAIL(status);
+		GPU_TRY(GpuSystemAllocatePage(gpu,bytes,SPARK_NVRM_PAGE_BYTES,1u,kind,handle,owner));
+		return(SPARK_STATUS_OK);
+	}
+	GPU_TRY(GpuSystemAllocatePage(gpu,bytes,page_bytes,0u,kind,handle,owner));
 	return(SPARK_STATUS_OK);
 }
 
