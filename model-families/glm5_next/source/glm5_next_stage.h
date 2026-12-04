@@ -667,12 +667,19 @@ static inline int32_t Glm5NextMoeExpertsC(uint32_t codec, const Glm5NextLayerBuf
 			if ( b->prefill_unified && rows >= 512u && b->gate_up_bf16 && LmIsAligned16(b->gate_up_bf16) )
 			{
 				if ( (st = Glm5NextSharedMmaW1ActLaunch(b, rows, stream, b->gate_up_bf16)) != LM_LAUNCH_OK ) return st;
-				const uint32_t tm = mean > 24u ? 64u : (mean > 8u ? 32u : 16u), sh = 2u * (tm * (fp8 ? 256u : 128u) + 16384u), bl = CudaStagePersistentBlocks(sms, sh);
-				if ( Glm5NextSkl2_g5n_build_tile_prefix_32(1u, 1u, 1u, 0u, 1u, stream, b->group_row_offset, b->group_tile_prefix_w2, CudaStageTileShift(tm), 2u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-				for ( uint32_t co = 0u; co < G5N_HIDDEN; co += 256u )
-					if ( Glm5NextMoeMmaW2Call(fp8, tm, bl, sh, b, co, 2u, 0u, stream) != LM_LAUNCH_OK ||
-						Glm5NextSkl2_g5n_shared_down_finalize_add_mma_m32(2u, (rows + 31u) / 32u, 1u, 2u * (32u * 128u + 16384u), 1u, stream, b->w->shared_down, b->gate_up_bf16, b->expert_out_bf16, b->route_packed_row, b->route_weight, b->attention_out_bf16, rows, co, 256u) != SPARK_GPU_SUCCESS )
+				const uint32_t tnt = G5N_HIDDEN / 128u, tm = mean > 16u ? 128u : (mean > 8u ? 64u : (mean > 4u ? 32u : 16u));
+				const uint32_t sh = 2u * (tm * (fp8 ? 256u : 128u) + 16384u), bl = CudaStagePersistentBlocks(sms, sh);
+				uint32_t snt = (uint32_t)((16u * 1024u * 1024u) / ((uint64_t)packed * 256u)), prev = 0u;
+				if ( snt < 2u ) snt = 2u;
+				if ( snt > tnt ) snt = tnt;
+				for ( uint32_t ct = 0u; ct < tnt; ct += snt )
+				{
+					const uint32_t cur = tnt - ct < snt ? tnt - ct : snt;
+					if ( cur != prev ) { if ( Glm5NextSkl2_g5n_build_tile_prefix_32(1u, 1u, 1u, 0u, 1u, stream, b->group_row_offset, b->group_tile_prefix_w2, CudaStageTileShift(tm), cur) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH); prev = cur; }
+					if ( Glm5NextMoeMmaW2Call(fp8, tm, bl, sh, b, ct * 128u, cur, cur == tnt ? 1u : 0u, stream) != LM_LAUNCH_OK ||
+						Glm5NextSkl2_g5n_shared_down_finalize_add_mma_m64(cur, (rows + 63u) / 64u, 1u, 2u * (64u * 128u + 16384u), 1u, stream, b->w->shared_down, b->gate_up_bf16, b->expert_out_bf16, b->route_packed_row, b->route_weight, b->attention_out_bf16, rows, ct * 128u, cur * 128u) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+				}
 				return LM_LAUNCH_OK;
 			}
 			if ( Glm5NextStreamExpertsC(fmt, b, rows, G5N_STREAM_EXPERT_W2_ROWS) )
