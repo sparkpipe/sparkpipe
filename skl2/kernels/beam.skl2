@@ -1,0 +1,168 @@
+import "stdlib/math.skl2";
+
+macro beam_rope_half_pair(fpos, turns_hi, turns_lo, pair_idx, x_lo, x_hi, out_lo, out_hi) {
+    reg f32 _sn = 0.0f; reg f32 _cs = 0.0f; rope_turns_sincos_f32(fpos, turns_hi, turns_lo, pair_idx, _sn, _cs);
+    out_lo = fma(x_lo, _cs, 0.0f - x_hi * _sn);
+    out_hi = fma(x_hi, _cs, x_lo * _sn);
+}
+
+macro beam_load_head128_halves(gathered, rows, row, tp_deg, local_hpr, head_idx, lane, out_lo, out_hi) {
+    reg u32 _rk = 0; reg u32 _lh = head_idx;
+    if (tp_deg > 1) { u32_divmod(head_idx, local_hpr, _rk, _lh); }
+    reg u32 _base = ((_rk * rows + row) * local_hpr + _lh) << 6;
+    out_lo = ldg32_persist(ptr_add(gathered, _base + lane, 4));
+    out_hi = ldg32_persist(ptr_add(gathered, _base + 32 + lane, 4));
+}
+
+macro beam_prep_qk_head128(USE_ROPE, IS_Q, gathered, norm_w, turns_hi, turns_lo, rows, row, tp_deg, local_hpr, head_idx, fpos, eps, lane, out_lo, out_hi) {
+    reg u32 _r0 = 0; reg u32 _r1 = 0;
+    beam_load_head128_halves(gathered, rows, row, tp_deg, local_hpr, head_idx, lane, _r0, _r1);
+    reg f32 _x0 = bf16_lo(_r0); reg f32 _x1 = bf16_hi(_r0); reg f32 _x2 = bf16_lo(_r1); reg f32 _x3 = bf16_hi(_r1);
+    reg f32 _sq = warp_sum(fma(_x0, _x0, fma(_x1, _x1, fma(_x2, _x2, _x3 * _x3))));
+    reg f32 _inv = rsqrt(fma(_sq, 0.0078125f, eps));
+    reg u32x2 _w0 = ldg64_persist(ptr_add(norm_w, lane, 8));
+    reg u32x2 _w1 = ldg64_persist(ptr_add(norm_w, 32 + lane, 8));
+    reg f32 _y0 = bf16_lo(f32_to_bf16((_x0 * _inv) * u32_as_f32(_w0[0])));
+    reg f32 _y1 = bf16_lo(f32_to_bf16((_x1 * _inv) * u32_as_f32(_w0[1])));
+    reg f32 _y2 = bf16_lo(f32_to_bf16((_x2 * _inv) * u32_as_f32(_w1[0])));
+    reg f32 _y3 = bf16_lo(f32_to_bf16((_x3 * _inv) * u32_as_f32(_w1[1])));
+    if constexpr (USE_ROPE == 1) {
+        reg u32 _p0 = lane << 1;
+        reg f32 _o0 = 0.0f; reg f32 _o1 = 0.0f; reg f32 _o2 = 0.0f; reg f32 _o3 = 0.0f;
+        beam_rope_half_pair(fpos, turns_hi, turns_lo, _p0, _y0, _y2, _o0, _o2);
+        beam_rope_half_pair(fpos, turns_hi, turns_lo, _p0 + 1, _y1, _y3, _o1, _o3);
+        out_lo = pack_bf16x2(_o0, _o1); out_hi = pack_bf16x2(_o2, _o3);
+    } else if constexpr (IS_Q == 1) {
+        reg f32 _lp = 0.0f; log1p_exact_f32((fpos + 1.0f) * 0.00048828125f, _lp);
+        reg f32 _sc = 0.0f; exp_exact_f32(0.1f * _lp, _sc);
+        out_lo = pack_bf16x2(_y0 * _sc, _y1 * _sc); out_hi = pack_bf16x2(_y2 * _sc, _y3 * _sc);
+    } else {
+        out_lo = pack_bf16x2(_y0, _y1); out_hi = pack_bf16x2(_y2, _y3);
+    }
+}
+
+macro beam_store_head128_halves(dst, head_idx, lane, v_lo, v_hi) {
+    reg u32 _b = head_idx << 6;
+    stg32(ptr_add(dst, _b + lane, 4), v_lo);
+    stg32(ptr_add(dst, _b + 32 + lane, 4), v_hi);
+}
+
+macro beam_prep_store_kv_task(USE_ROPE, gathered, k_norm, turns_hi, turns_lo, slot, rows, row, tp_deg, local_hpr, heads, kvh, sub_t, fpos, eps, lane) {
+    reg u32 _v0 = 0; reg u32 _v1 = 0;
+    if (sub_t < kvh) {
+        beam_prep_qk_head128(USE_ROPE, 0, gathered, k_norm, turns_hi, turns_lo, rows, row, tp_deg, local_hpr, heads + sub_t, fpos, eps, lane, _v0, _v1);
+        beam_store_head128_halves(slot, sub_t, lane, _v0, _v1);
+    } else {
+        reg u32 _vh = sub_t - kvh;
+        beam_load_head128_halves(gathered, rows, row, tp_deg, local_hpr, heads + kvh + _vh, lane, _v0, _v1);
+        beam_store_head128_halves(slot, kvh + _vh, lane, _v0, _v1);
+    }
+}
+
+macro beam_prep_local_one(USE_ROPE, task, gathered, q_norm, k_norm, turns_hi, turns_lo, query_out, kv_cur, slot, ok, rows, row, tp_deg, local_hpr, heads, kvh, q_first, rank_heads, kv_first, local_kvh, active_kvh, fpos, eps, lane) {
+    reg u32 _v0 = 0; reg u32 _v1 = 0;
+    if (task < rank_heads) {
+        beam_prep_qk_head128(USE_ROPE, 1, gathered, q_norm, turns_hi, turns_lo, rows, row, tp_deg, local_hpr, q_first + task, fpos, eps, lane, _v0, _v1);
+        beam_store_head128_halves(query_out, row * rank_heads + task, lane, _v0, _v1);
+    } else if (task < rank_heads + active_kvh) {
+        reg u32 _kh = (ok != 0) ? (task - rank_heads) : (kv_first + task - rank_heads);
+        beam_prep_qk_head128(USE_ROPE, 0, gathered, k_norm, turns_hi, turns_lo, rows, row, tp_deg, local_hpr, heads + _kh, fpos, eps, lane, _v0, _v1);
+        if (ok != 0) { beam_store_head128_halves(slot, _kh, lane, _v0, _v1); }
+        if (_kh >= kv_first && _kh < kv_first + local_kvh) { beam_store_head128_halves(kv_cur, ((_kh - kv_first) * rows + row) << 1, lane, _v0, _v1); }
+    } else {
+        reg u32 _vh = (ok != 0) ? (task - rank_heads - active_kvh) : (kv_first + task - rank_heads - active_kvh);
+        beam_load_head128_halves(gathered, rows, row, tp_deg, local_hpr, heads + kvh + _vh, lane, _v0, _v1);
+        if (ok != 0) { beam_store_head128_halves(slot, kvh + _vh, lane, _v0, _v1); }
+        if (_vh >= kv_first && _vh < kv_first + local_kvh) { beam_store_head128_halves(kv_cur, (((_vh - kv_first) * rows + row) << 1) + 1, lane, _v0, _v1); }
+    }
+}
+
+@pdl @concept(attention) template kernel[(IS_LOCAL == 1) ? 128 : 256, 80] beam_attn_prep_store_tpl<IS_LOCAL, USE_ROPE>(
+    global u32* gathered, global f32* q_norm, global f32* k_norm, global u32* positions, global u32* store_positions,
+    global u32* seq_of_row, global f32* turns_hi, global f32* turns_lo, blob[56, 8] kv_view, global u32* query_out,
+    if (IS_LOCAL == 1) global u32* kv_cur, u32 rows, u32 heads, u32 kvh, u32 tp_deg, u32 local_hpr,
+    if (IS_LOCAL == 1) u32 q_first, if (IS_LOCAL == 1) u32 rank_heads, if (IS_LOCAL == 1) u32 kv_first, if (IS_LOCAL == 1) u32 local_kvh, f32 eps) {
+    acqbulk(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 slot_bytes = kvh << 9;
+    if constexpr (IS_LOCAL == 0) {
+        reg u32 task = (ctaid_x() << 3) + wid; reg u32 row = ctaid_y();
+        if (task < heads + (kvh << 1) && row < rows) {
+            reg f32 fpos = u32_to_f32(ldg32_persist(ptr_add(positions, row, 4)));
+            if (task < heads) {
+                reg u32 q0 = 0; reg u32 q1 = 0;
+                beam_prep_qk_head128(USE_ROPE, 1, gathered, q_norm, turns_hi, turns_lo, rows, row, tp_deg, local_hpr, task, fpos, eps, lane, q0, q1);
+                beam_store_head128_halves(query_out, row * heads + task, lane, q0, q1);
+            } else {
+                reg u64 slot = 0; reg u32 ok = 0;
+                kv_shard_slot_addr(kv_view, ldg32_persist(ptr_add(seq_of_row, row, 4)), ldg32_persist(ptr_add(store_positions, row, 4)), slot_bytes, slot, ok);
+                if (ok != 0) { beam_prep_store_kv_task(USE_ROPE, gathered, k_norm, turns_hi, turns_lo, slot, rows, row, tp_deg, local_hpr, heads, kvh, task - heads, fpos, eps, lane); }
+            }
+        }
+    } else {
+        reg u32 row = ctaid_x();
+        if (row < rows) {
+            reg f32 fpos = u32_to_f32(ldg32_persist(ptr_add(positions, row, 4)));
+            reg u64 slot = 0; reg u32 ok = 0;
+            kv_shard_slot_addr(kv_view, ldg32_persist(ptr_add(seq_of_row, row, 4)), ldg32_persist(ptr_add(store_positions, row, 4)), slot_bytes, slot, ok);
+            reg u32 active_kvh = (ok != 0) ? kvh : local_kvh; reg u32 total_tasks = rank_heads + (active_kvh << 1);
+            for (reg u32 task = wid; task < total_tasks; task += 4) {
+                beam_prep_local_one(USE_ROPE, task, gathered, q_norm, k_norm, turns_hi, turns_lo, query_out, kv_cur, slot, ok, rows, row, tp_deg, local_hpr, heads, kvh, q_first, rank_heads, kv_first, local_kvh, active_kvh, fpos, eps, lane);
+            }
+        }
+    }
+    preexit();
+}
+instantiate beam_attn_prep_store_tpl<0, 1> as beam_attn_prep_store_rope;
+instantiate beam_attn_prep_store_tpl<0, 0> as beam_attn_prep_store_nope;
+instantiate beam_attn_prep_store_tpl<1, 1> as beam_attn_prep_store_local_rope;
+instantiate beam_attn_prep_store_tpl<1, 0> as beam_attn_prep_store_local_nope;
+
+@pdl @concept(attention) kernel[128, 48] beam_attn_gate_bias_128(
+    global u32* merged_bf16, global u32* gate_bf16, global f32* gate_bias, u32 rows, u32 local_heads) {
+    acqbulk(); reg u32 row = ctaid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    if (row < rows) {
+        for (reg u32 lh = wid; lh < local_heads; lh += 4) {
+            reg f32 b = u32_as_f32(ldg32_persist(ptr_add(gate_bias, lh, 4)));
+            reg u32 off = ((row * local_heads + lh) << 5) + lane;
+            reg u32x2 mv = ldg64_stream(ptr_add(merged_bf16, off, 8));
+            reg u32x2 gv = ldg64_stream(ptr_add(gate_bf16, off, 8));
+            unroll (k = 0..2) {
+                reg f32 s0 = 0.0f; reg f32 s1 = 0.0f;
+                sigmoid_exact_f32(bf16_lo(f32_to_bf16(bf16_lo(gv[k]) + b)), s0);
+                sigmoid_exact_f32(bf16_lo(f32_to_bf16(bf16_hi(gv[k]) + b)), s1);
+                mv[k] = pack_bf16x2(bf16_lo(mv[k]) * bf16_lo(f32_to_bf16(s0)), bf16_hi(mv[k]) * bf16_lo(f32_to_bf16(s1)));
+            }
+            stg64(ptr_add(merged_bf16, off, 8), mv);
+        }
+    }
+    preexit();
+}
+
+@pdl @concept(norm) kernel[256, 48] beam_post_norm_depth_add_256(
+    global u32* branch_bf16, global f32* norm_w, global u32* residual_bf16, u32 rows, u32 hidden, f32 eps, f32 h_scale, f32 r_scale) {
+    shared f32 sh_red[8]; acqbulk();
+    reg u32 row = ctaid_x();
+    if (row < rows) {
+        reg u32 tid = tid_x(); reg u32 vec4 = hidden >> 2;
+        reg u64 brow = ptr_add(branch_bf16, mul_wide_u32(row, hidden), 2);
+        reg u64 rrow = ptr_add(residual_bf16, mul_wide_u32(row, hidden), 2);
+        reg f32 sq = 0.0f;
+        for (reg u32 c = tid; c < vec4; c += 256) {
+            reg u32x2 bv = ldg64_stream(ptr_add(brow, c, 8));
+            sq = fma(bf16_lo(bv[0]), bf16_lo(bv[0]), fma(bf16_hi(bv[0]), bf16_hi(bv[0]), fma(bf16_lo(bv[1]), bf16_lo(bv[1]), fma(bf16_hi(bv[1]), bf16_hi(bv[1]), sq))));
+        }
+        reg f32 tot = 0.0f; block_reduce_sum_exact(sq, sh_red, warp_id(), lane_id(), tot);
+        reg f32 inv = 0.0f; rsqrt_exact_div(tot, u32_to_f32(hidden), eps, inv);
+        for (reg u32 c = tid; c < vec4; c += 256) {
+            reg u32x2 bv = ldg64_stream(ptr_add(brow, c, 8));
+            reg u32x4 wt = ldg128_persist(ptr_add(norm_w, c, 16));
+            reg u32x2 rv = ldg64_stream(ptr_add(rrow, c, 8));
+            unroll (k = 0..2) {
+                reg f32 n0 = bf16_lo(f32_to_bf16((bf16_lo(bv[k]) * inv) * u32_as_f32(wt[k << 1])));
+                reg f32 n1 = bf16_lo(f32_to_bf16((bf16_hi(bv[k]) * inv) * u32_as_f32(wt[(k << 1) + 1])));
+                rv[k] = pack_bf16x2(fma(n0, h_scale, bf16_lo(rv[k]) * r_scale), fma(n1, h_scale, bf16_hi(rv[k]) * r_scale));
+            }
+            stg64(ptr_add(rrow, c, 8), rv);
+        }
+    }
+    preexit();
+}

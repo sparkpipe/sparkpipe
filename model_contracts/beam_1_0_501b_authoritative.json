@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "family": "beam",
+  "model_id": "reflection/Beam-1.0-501B-A23B",
+  "source_revision": "d98eeedd9db4",
+  "architecture": "BeamForCausalLM",
+  "model_type": "beam",
+  "source": {
+    "config_sha256": "c5dcc35e5f0135faaf50f91cedde15f66a50859663b4f669b077b3bc75bb65fd",
+    "index_sha256": "b93dcaad5b69f74d3b448bd4150d63f6fad1361da57fd3a021b9eadd63366a6b",
+    "tokenizer_sha256": "0327721d51d744a802ba638105e92adf603f1f9cd7ce7b3a3defc7c518c708c1"
+  },
+  "supported_codecs": {
+    "bf16": {
+      "linear_codec": "bf16",
+      "expert_codec": "bf16"
+    },
+    "fp8": {
+      "linear_codec": "fp8_e4m3_block128",
+      "expert_codec": "fp8_e4m3_block128"
+    }
+  },
+  "model": {
+    "hidden_dimension": 5120,
+    "layer_count": 52,
+    "vocabulary_size": 151936,
+    "maximum_context_tokens": 1048576,
+    "rms_norm_epsilon": 1e-6,
+    "norm_type": "BeamRMSNorm",
+    "layernorm_type": "pre_post_depth_scaled_residual",
+    "num_dense_blocks": 3,
+    "dense_intermediate_size": 20480,
+    "activation": "silu",
+    "final_logit_softcapping": 30.0,
+    "tie_word_embeddings": false
+  },
+  "hybrid_attention": {
+    "full_attention_layers": [5, 11, 17, 23, 29, 35, 41, 47, 51],
+    "full_layer_count": 9,
+    "swa_layer_count": 43,
+    "sliding_window_tokens": 512,
+    "global_uses_rope": false,
+    "global_query_position_scaling": "exp(0.1 * log1p((position + 1) / 2048))",
+    "sliding_uses_rope": true
+  },
+  "attention": {
+    "query_head_count": 48,
+    "kv_head_count": 8,
+    "head_dimension": 128,
+    "rope_theta": 10000.0,
+    "rope_convention": "half_split_fp32_cos_sin",
+    "qk_norm": "f32_per_head_rms_norm",
+    "output_gate": "sigmoid_head_bias",
+    "fused_qkv_rows": 8192
+  },
+  "moe": {
+    "routed_expert_count": 256,
+    "experts_per_token": 8,
+    "n_group": 8,
+    "topk_group": 4,
+    "moe_intermediate_size": 2560,
+    "num_shared_experts": 0,
+    "routing_method": "sigmoid_group_topk_bias",
+    "router_weight_dtype": "f32",
+    "norm_topk_prob": true,
+    "routed_scaling_factor": 2.5
+  },
+  "special_tokens": {
+    "bos_token_id": null,
+    "eos_token_ids": [151674, 151675],
+    "pad_token_id": 151643
+  }
+}
