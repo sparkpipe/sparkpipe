@@ -49,9 +49,9 @@ static inline uint32_t SparkEmbeddedManifestParse(const char *manifest, uint64_t
 			char kind[16];
 			unsigned idx = 0u, al = 0u, sz = 0u, off = 0u;
 			if ( strlen(names[cur]) != tlen || memcmp(tok, names[cur], tlen) != 0 ) continue;
-			if ( sscanf(tok + tlen, " %u %15s align %u bytes %u offset %u", &idx, kind, &al, &sz, &off) != 5 ||
-				idx != layouts[cur].param_count || idx >= SPARK_EMBEDDED_MAX_PARAMS ||
-				al == 0u || (al & (al - 1u)) != 0u || sz == 0u || (off % al) != 0u || off < layouts[cur].param_bytes )
+			if ( strchr(tok + tlen, '-') != 0 || sscanf(tok + tlen, " %u %15s align %u bytes %u offset %u", &idx, kind, &al, &sz, &off) != 5 ||
+				idx != layouts[cur].param_count || idx >= SPARK_EMBEDDED_MAX_PARAMS || al > UINT16_MAX || sz > UINT16_MAX ||
+				al == 0u || (al & (al - 1u)) != 0u || sz == 0u || (off % al) != 0u || off < layouts[cur].param_bytes || off > UINT16_MAX - sz )
 			{ layouts[cur].valid = 0u; return 0u; }
 			layouts[cur].params[idx].offset = (uint16_t)off;
 			layouts[cur].params[idx].bytes = (uint16_t)sz;

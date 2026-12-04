@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "sparkpipe/spark_device.h"
+#include "sparkpipe/spark_sha256.h"
 #include "runtime/device/nvrm/nvrm_cubin.h"
 #include "runtime/device/nvrm/nvrm_manifest.h"
 #include "runtime/device/nvrm/nvrm_names.h"
@@ -260,6 +261,22 @@ static void TestManifest(void)
 			"bound K reqnctapercluster 0 1 1\n",
 			"cubin 333ac825ff31bb2f8e6e9f0e93e7768578f6cfbe05826078b5beb98fbb8b11f0 1\nkernel K short K registers 1 barriers 0 stack 0 spill_stores 0 spill_loads 0 smem 0\n"
 			"bound K maxclusterrank\n",
+			"cubin 333ac825ff31bb2f8e6e9f0e93e7768578f6cfbe05826078b5beb98fbb8b11f0 1\nkernel K short K registers 1 barriers 0 stack 0 spill_stores 0 spill_loads 0 smem 0\n"
+			"param K 0 u32 align 4 bytes 4294967292 offset 4\nparam K 1 u32 align 4 bytes 8 offset 0\n",
+			"cubin 333ac825ff31bb2f8e6e9f0e93e7768578f6cfbe05826078b5beb98fbb8b11f0 1\nkernel K short K registers 1 barriers 0 stack 0 spill_stores 0 spill_loads 0 smem 0\n"
+			"param K 0 u32 align 4 bytes 8 offset 4294967292\n",
+			"cubin 333ac825ff31bb2f8e6e9f0e93e7768578f6cfbe05826078b5beb98fbb8b11f0 1\nkernel K short K registers 1 barriers 0 stack 0 spill_stores 0 spill_loads 0 smem 0\n"
+			"param K 0 u32 align 4 bytes -4 offset 0\n",
+			"cubin 333ac825ff31bb2f8e6e9f0e93e7768578f6cfbe05826078b5beb98fbb8b11f0 1\nkernel K short K registers 1 barriers 0 stack 0 spill_stores 0 spill_loads 0 smem 0\n"
+			"param K 0 u32 align 4 bytes 4 offset 0 extra\n",
+			"cubin 333ac825ff31bb2f8e6e9f0e93e7768578f6cfbe05826078b5beb98fbb8b11f0 1\nkernel K short K registers 1 barriers 0 stack 0 spill_stores 0 spill_loads 0 smem 0\n"
+			"bound K reqntid 42949673 100 1\n",
+			"cubin 333ac825ff31bb2f8e6e9f0e93e7768578f6cfbe05826078b5beb98fbb8b11f0 1\nkernel K short K registers 1 barriers 0 stack 0 spill_stores 0 spill_loads 0 smem 0\n"
+			"bound K maxntid 65536 65536 1\n",
+			"cubin 333ac825ff31bb2f8e6e9f0e93e7768578f6cfbe05826078b5beb98fbb8b11f0 1\nkernel K short K registers 1 barriers 0 stack 0 spill_stores 0 spill_loads 0 smem 0\n"
+			"bound K reqnctapercluster 65536 65536 1\n",
+			"cubin 333ac825ff31bb2f8e6e9f0e93e7768578f6cfbe05826078b5beb98fbb8b11f0 1\nkernel K short K registers 1 barriers 0 stack 0 spill_stores 0 spill_loads 0 smem 0\n"
+			"bound K maxntid -32 1 1\n",
 		};
 		uint32_t refused = 0u;
 		for (index = 0u; index < sizeof(broken) / sizeof(broken[0]); index++)
@@ -267,7 +284,26 @@ static void TestManifest(void)
 				manifest.kernels == 0;
 		CHECK(refused == sizeof(broken) / sizeof(broken[0]),
 			"a manifest without its cubin, a parameter before its kernel or out of order, a bad alignment, an unknown bound or line, a cumulative stack below the "
-			"frame, trailing words, an empty cluster size or a cluster rank bound without its size are refused");
+			"frame, trailing words, overflowing parameter or bound arithmetic, negative unsigned tokens, an empty cluster size or a cluster rank bound without its size are refused");
+	}
+	{
+		SparkNvrmParameter wrapped[2] = { { 4u, 4294967292u, 4u }, { 4u, 8u, 0u } };
+		SparkNvrmManifestKernel bad_k;
+		SparkNvrmCubinKernel ck;
+		SparkNvrmCubin fake_cubin;
+		SparkNvrmManifest fake_manifest;
+		const uint8_t tiny[4] = { 1u, 2u, 3u, 4u };
+		memset(&bad_k,0,sizeof(bad_k)); memset(&ck,0,sizeof(ck)); memset(&fake_cubin,0,sizeof(fake_cubin)); memset(&fake_manifest,0,sizeof(fake_manifest));
+		memcpy(bad_k.name,"k1",3u); bad_k.registers = 16u; bad_k.parameter_count = 2u; bad_k.parameters = wrapped;
+		memcpy(ck.name,"k1",3u); ck.registers = 16u; ck.parameter_bytes = 8u;
+		fake_cubin.kernels = &ck; fake_cubin.kernel_count = 1u;
+		(void)SparkSha256Bytes(tiny,sizeof(tiny),fake_manifest.cubin_digest);
+		fake_manifest.cubin_bytes = sizeof(tiny); fake_manifest.kernels = &bad_k; fake_manifest.kernel_count = 1u;
+		CHECK(SparkNvrmManifestCheck(&fake_manifest,tiny,sizeof(tiny),&fake_cubin,"manifest") == SPARK_STATUS_TARGET_MISMATCH,
+			"an in-memory parameter table whose earlier parameter wraps uint32_t offset+bytes is refused by SparkNvrmManifestCheck");
+		wrapped[0].offset = 4294967292u; wrapped[0].bytes = 8u; bad_k.parameter_count = 1u;
+		CHECK(SparkNvrmManifestParameterEnd(&bad_k) == UINT32_MAX,
+			"SparkNvrmManifestParameterEnd saturates at UINT32_MAX instead of wrapping modulo 2^32");
 	}
 	{
 		static const char clusters[] = "cubin 333ac825ff31bb2f8e6e9f0e93e7768578f6cfbe05826078b5beb98fbb8b11f0 1\n"

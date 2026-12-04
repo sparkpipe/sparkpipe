@@ -23,10 +23,8 @@ static SparkStatus ManifestRefuse(SparkStatus code, const char *owner, const cha
 {
 	char text[128];
 	snprintf(text,sizeof(text),"kernel manifest line \"%.40s\": %s",line,what);
-	{
-		const SparkStatus status = SparkDeviceRecordError(code,"library_load",owner,0,text);
-		SPARK_FAIL(status);
-	}
+	const SparkStatus status = SparkDeviceRecordError(code,"library_load",owner,0,text);
+	SPARK_FAIL(status);
 }
 
 static SparkStatus ManifestGrow(void **table, uint32_t *capacity, uint32_t count, size_t element, const char *owner)
@@ -34,31 +32,26 @@ static SparkStatus ManifestGrow(void **table, uint32_t *capacity, uint32_t count
 	void *grown;
 	uint32_t wanted;
 	if ( count < *capacity ) return(SPARK_STATUS_OK);
-	wanted = *capacity != 0u ? *capacity * 2u : MANIFEST_TABLE;
-	grown = realloc(*table,(size_t)wanted * element);
-	if ( grown == 0 )
+	if ( count == UINT32_MAX || *capacity > UINT32_MAX / 2u )
 		return(ManifestRefuse(SPARK_STATUS_CAPACITY_EXCEEDED,owner,"","out of host memory for the kernel manifest"));
-	*table = grown;
-	*capacity = wanted;
-	return(SPARK_STATUS_OK);
+	wanted = *capacity != 0u ? *capacity * 2u : MANIFEST_TABLE;
+	if ( (element != 0u && (size_t)wanted > SIZE_MAX / element) || (grown = realloc(*table,(size_t)wanted * element)) == 0 )
+		return(ManifestRefuse(SPARK_STATUS_CAPACITY_EXCEEDED,owner,"","out of host memory for the kernel manifest"));
+	*table = grown; *capacity = wanted; return(SPARK_STATUS_OK);
 }
 
 static SparkStatus ManifestName(const char *line, const char *keyword, const char *owner, const char **name, size_t *length,
 	char short_name[SPARK_NVRM_SHORT_NAME_BYTES])
 {
 	char symbol[MANIFEST_SYMBOL_BYTES + 1u];
-	const char *at = line + strlen(keyword);
-	const char *end = strchr(at,' ');
+	const char *at = line + strlen(keyword), *end = strchr(at,' ');
 	if ( end == 0 || end == at )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"the line needs a kernel name"));
 	if ( (size_t)(end - at) > MANIFEST_SYMBOL_BYTES )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"the kernel symbol is longer than a manifest takes"));
-	memcpy(symbol,at,(size_t)(end - at));
-	symbol[end - at] = '\0';
+	memcpy(symbol,at,(size_t)(end - at)); symbol[end - at] = '\0';
 	SparkNvrmShortName(symbol,short_name);
-	*name = at;
-	*length = (size_t)(end - at);
-	return(SPARK_STATUS_OK);
+	*name = at; *length = (size_t)(end - at); return(SPARK_STATUS_OK);
 }
 
 static SparkStatus ManifestKernel(SparkNvrmManifest *manifest, const char *line, const char *owner)
@@ -73,8 +66,8 @@ static SparkStatus ManifestKernel(SparkNvrmManifest *manifest, const char *line,
 	MANIFEST_TRY(ManifestName(line,"kernel ",owner,&name,&length,short_name));
 	if ( sscanf(name + length," short %65s%n",listed,&named) != 1 || strcmp(listed,short_name) != 0 )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a kernel line names its short name, which must be the runtime's for the symbol"));
-	if ( sscanf(name + length + named," registers %u barriers %u stack %u spill_stores %u spill_loads %u smem %u%n",&registers,&barriers,&stack,&stores,&loads,
-		&shared,&consumed) != 6 )
+	if ( strchr(name + length + named,'-') != 0 || sscanf(name + length + named," registers %u barriers %u stack %u spill_stores %u spill_loads %u smem %u%n",
+		&registers,&barriers,&stack,&stores,&loads,&shared,&consumed) != 6 )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a kernel line needs its name and the compiler's seven numbers"));
 	consumed += named;
 	if ( name[length + (size_t)consumed] != '\0' ) {
@@ -88,14 +81,9 @@ static SparkStatus ManifestKernel(SparkNvrmManifest *manifest, const char *line,
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"two kernels of the manifest share one short name"));
 	MANIFEST_TRY(ManifestGrow((void **)&manifest->kernels,&manifest->kernel_capacity,manifest->kernel_count,sizeof(*manifest->kernels),owner));
 	kernel = &manifest->kernels[manifest->kernel_count++];
-	memset(kernel,0,sizeof(*kernel));
-	memcpy(kernel->name,short_name,sizeof(kernel->name));
-	kernel->registers = registers;
-	kernel->barriers = barriers;
-	kernel->stack_bytes = stack;
-	kernel->cumulative_bytes = cumulative;
-	kernel->cumulative_reported = reported;
-	kernel->shared_bytes = shared;
+	memset(kernel,0,sizeof(*kernel)); memcpy(kernel->name,short_name,sizeof(kernel->name));
+	kernel->registers = registers; kernel->barriers = barriers; kernel->stack_bytes = stack;
+	kernel->cumulative_bytes = cumulative; kernel->cumulative_reported = reported; kernel->shared_bytes = shared;
 	return(SPARK_STATUS_OK);
 }
 
@@ -107,35 +95,41 @@ static SparkNvrmManifestKernel *ManifestCurrent(SparkNvrmManifest *manifest, con
 
 static SparkStatus ManifestParameter(SparkNvrmManifest *manifest, const char *line, const char *owner)
 {
-	char short_name[SPARK_NVRM_SHORT_NAME_BYTES];
+	char short_name[SPARK_NVRM_SHORT_NAME_BYTES],kind[16];
 	SparkNvrmManifestKernel *kernel;
 	SparkNvrmParameter *parameter;
 	const char *name = 0;
-	char kind[16];
 	size_t length = 0u;
 	unsigned index,align,bytes,offset;
+	int consumed = 0;
 	MANIFEST_TRY(ManifestName(line,"param ",owner,&name,&length,short_name));
-	if ( sscanf(name + length," %u %15s align %u bytes %u offset %u",&index,kind,&align,&bytes,&offset) != 5 )
+	if ( strchr(name + length,'-') != 0 || sscanf(name + length," %u %15s align %u bytes %u offset %u%n",&index,kind,&align,&bytes,&offset,&consumed) != 5 ||
+		name[length + (size_t)consumed] != '\0' )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a parameter line needs its kernel, index, type, alignment, size and offset"));
 	kernel = ManifestCurrent(manifest,short_name);
 	if ( kernel == 0 || index != kernel->parameter_count )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"parameters follow their kernel's line in declaration order"));
-	if ( align == 0u || (align & (align - 1u)) != 0u || offset % align != 0u || bytes == 0u || offset < SparkNvrmManifestParameterEnd(kernel) )
+	if ( align == 0u || (align & (align - 1u)) != 0u || offset % align != 0u || bytes == 0u ||
+		offset < SparkNvrmManifestParameterEnd(kernel) || offset > UINT32_MAX - bytes )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a parameter needs a power-of-two alignment, a size and an aligned offset past the one before"));
 	MANIFEST_TRY(ManifestGrow((void **)&kernel->parameters,&kernel->parameter_capacity,kernel->parameter_count,sizeof(*kernel->parameters),owner));
 	parameter = &kernel->parameters[kernel->parameter_count++];
-	parameter->align = align;
-	parameter->bytes = bytes;
-	parameter->offset = offset;
+	parameter->align = align; parameter->bytes = bytes; parameter->offset = offset;
 	return(SPARK_STATUS_OK);
+}
+
+static int ManifestAxesBad(const char *tail, unsigned values[MANIFEST_AXES])
+{
+	if ( strchr(tail,'-') != 0 || sscanf(tail,"%u %u %u",&values[0],&values[1],&values[2]) < 1 || values[0] == 0u || values[1] == 0u || values[2] == 0u )
+		return(1);
+	return((uint64_t)values[0] * (uint64_t)values[1] > UINT32_MAX || (uint64_t)values[0] * (uint64_t)values[1] * (uint64_t)values[2] > UINT32_MAX ? 1 : 0);
 }
 
 static SparkStatus ManifestBound(SparkNvrmManifest *manifest, const char *line, const char *owner)
 {
-	char short_name[SPARK_NVRM_SHORT_NAME_BYTES];
+	char short_name[SPARK_NVRM_SHORT_NAME_BYTES],directive[32];
 	SparkNvrmManifestKernel *kernel;
 	const char *name = 0;
-	char directive[32];
 	size_t length = 0u;
 	unsigned values[MANIFEST_AXES] = {1u, 1u, 1u};
 	int consumed = 0;
@@ -143,16 +137,16 @@ static SparkStatus ManifestBound(SparkNvrmManifest *manifest, const char *line, 
 	if ( sscanf(name + length," %31s%n",directive,&consumed) != 1 || (kernel = ManifestCurrent(manifest,short_name)) == 0 )
 		return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a bound line follows its kernel's line"));
 	if ( strcmp(directive,"maxntid") == 0 || strcmp(directive,"reqntid") == 0 ) {
-		if ( sscanf(name + length + consumed,"%u %u %u",&values[0],&values[1],&values[2]) < 1 || values[0] == 0u || values[1] == 0u || values[2] == 0u )
+		if ( ManifestAxesBad(name + length + consumed,values) != 0 )
 			return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a thread bound needs one to three nonzero sizes"));
 		kernel->max_threads = values[0] * values[1] * values[2];
 	} else if ( strcmp(directive,"reqnctapercluster") == 0 ) {
-		if ( sscanf(name + length + consumed,"%u %u %u",&values[0],&values[1],&values[2]) < 1 || values[0] == 0u || values[1] == 0u || values[2] == 0u )
+		if ( ManifestAxesBad(name + length + consumed,values) != 0 )
 			return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a cluster shape needs one to three nonzero sizes"));
 		memcpy(kernel->cluster,values,sizeof(kernel->cluster));
 		kernel->clustered = 1u;
 	} else if ( strcmp(directive,"maxclusterrank") == 0 ) {
-		if ( sscanf(name + length + consumed,"%u",&values[0]) != 1 || values[0] == 0u )
+		if ( strchr(name + length + consumed,'-') != 0 || sscanf(name + length + consumed,"%u",&values[0]) != 1 || values[0] == 0u )
 			return(ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,line,"a cluster rank bound needs a nonzero size"));
 		kernel->cluster_limit = values[0];
 		kernel->clustered = 1u;
@@ -193,25 +187,19 @@ SparkStatus SparkNvrmManifestParse(const char *text, uint64_t bytes, const char 
 	while ( at < bytes ) {
 		uint64_t end = at;
 		SparkStatus status;
-		while ( end < bytes && text[end] != '\n' )
-			end++;
+		while ( end < bytes && text[end] != '\n' ) end++;
 		if ( end - at >= sizeof(line) )
 			status = ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,text + at,"the line is longer than a kernel manifest line can be");
 		else {
-			memcpy(line,text + at,(size_t)(end - at));
-			line[end - at] = '\0';
+			memcpy(line,text + at,(size_t)(end - at)); line[end - at] = '\0';
 			status = ManifestLine(manifest,line,owner);
 		}
-		if ( status != SPARK_STATUS_OK ) {
-			SparkNvrmManifestRelease(manifest);
-			SPARK_FAIL(status);
-		}
+		if ( status != SPARK_STATUS_OK ) { SparkNvrmManifestRelease(manifest); SPARK_FAIL(status); }
 		at = end + 1u;
 	}
 	if ( manifest->cubin_digest[0] == '\0' || manifest->kernel_count == 0u ) {
 		const SparkStatus status = ManifestRefuse(SPARK_STATUS_PARSE_ERROR,owner,"","a kernel manifest names its cubin and at least one kernel");
-		SparkNvrmManifestRelease(manifest);
-		SPARK_FAIL(status);
+		SparkNvrmManifestRelease(manifest); SPARK_FAIL(status);
 	}
 	return(SPARK_STATUS_OK);
 }
@@ -219,38 +207,47 @@ SparkStatus SparkNvrmManifestParse(const char *text, uint64_t bytes, const char 
 const SparkNvrmManifestKernel *SparkNvrmManifestKernelNamed(const SparkNvrmManifest *manifest, const char *name)
 {
 	char short_name[SPARK_NVRM_SHORT_NAME_BYTES];
-	uint32_t index;
 	SparkNvrmShortName(name,short_name);
-	for (index = 0u; index < manifest->kernel_count; index++)
+	for (uint32_t index = 0u; index < manifest->kernel_count; index++)
 		if ( strcmp(manifest->kernels[index].name,short_name) == 0 ) return(&manifest->kernels[index]);
 	return(0);
 }
 
 uint32_t SparkNvrmManifestStackNeed(const SparkNvrmManifestKernel *kernel)
-{
-	return(kernel->cumulative_reported != 0u ? kernel->cumulative_bytes : kernel->stack_bytes);
-}
+{ return(kernel->cumulative_reported != 0u ? kernel->cumulative_bytes : kernel->stack_bytes); }
 
 uint32_t SparkNvrmManifestParameterEnd(const SparkNvrmManifestKernel *kernel)
 {
 	const SparkNvrmParameter *last = kernel->parameter_count != 0u ? &kernel->parameters[kernel->parameter_count - 1u] : 0;
-	return(last != 0 ? last->offset + last->bytes : 0u);
+	return(last == 0 ? 0u : (last->offset > UINT32_MAX - last->bytes ? UINT32_MAX : last->offset + last->bytes));
+}
+
+static int ManifestParametersValid(const SparkNvrmManifestKernel *kernel)
+{
+	uint32_t end = 0u;
+	for (uint32_t i = 0u; i < kernel->parameter_count; i++) {
+		const SparkNvrmParameter *p = &kernel->parameters[i];
+		if ( p->align == 0u || (p->align & (p->align - 1u)) != 0u || p->bytes == 0u || p->offset % p->align != 0u || p->offset < end || p->offset > UINT32_MAX - p->bytes )
+			return(0);
+		end = p->offset + p->bytes;
+	}
+	return(1);
 }
 
 SparkStatus SparkNvrmManifestCheck(const SparkNvrmManifest *manifest, const uint8_t *blob, uint64_t bytes, const SparkNvrmCubin *cubin, const char *owner)
 {
 	char digest[SPARK_SHA256_HEX_BYTES];
-	uint32_t index;
-	if ( SparkSha256Bytes(blob,(size_t)bytes,digest) != SPARK_STATUS_OK || bytes != manifest->cubin_bytes || strcmp(digest,manifest->cubin_digest) != 0 )
+	if ( bytes > (uint64_t)SIZE_MAX || SparkSha256Bytes(blob,(size_t)bytes,digest) != SPARK_STATUS_OK || bytes != manifest->cubin_bytes ||
+		strcmp(digest,manifest->cubin_digest) != 0 )
 		return(ManifestRefuse(SPARK_STATUS_TARGET_MISMATCH,owner,"","the manifest describes another cubin than the one loaded"));
 	if ( cubin->kernel_count != manifest->kernel_count )
 		return(ManifestRefuse(SPARK_STATUS_TARGET_MISMATCH,owner,"","the manifest and the cubin list different kernels"));
-	for (index = 0u; index < cubin->kernel_count; index++) {
+	for (uint32_t index = 0u; index < cubin->kernel_count; index++) {
 		const SparkNvrmCubinKernel *kernel = &cubin->kernels[index];
 		const SparkNvrmManifestKernel *reported = SparkNvrmManifestKernelNamed(manifest,kernel->name);
 		if ( reported == 0 )
 			return(ManifestRefuse(SPARK_STATUS_TARGET_MISMATCH,owner,kernel->name,"the cubin has a kernel the manifest does not list"));
-		if ( reported->registers != kernel->registers || SparkNvrmManifestStackNeed(reported) != kernel->stack_bytes ||
+		if ( reported->registers != kernel->registers || SparkNvrmManifestStackNeed(reported) != kernel->stack_bytes || !ManifestParametersValid(reported) ||
 			SparkNvrmManifestParameterEnd(reported) != kernel->parameter_bytes )
 			return(ManifestRefuse(SPARK_STATUS_TARGET_MISMATCH,owner,kernel->name,
 				"the compiler's registers, call-chain stack or parameter table disagree with the cubin"));

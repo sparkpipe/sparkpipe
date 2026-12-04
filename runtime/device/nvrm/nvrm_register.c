@@ -124,12 +124,12 @@ static SparkStatus RegisterGrow(void **table, uint32_t *capacity, uint32_t count
 	void *grown;
 	uint32_t wanted;
 	if ( count < *capacity ) return(SPARK_STATUS_OK);
-	wanted = *capacity != 0u ? *capacity * 2u : REGISTER_GROW_START;
-	if ( (grown = realloc(*table,(size_t)wanted * element)) == 0 )
+	if ( count == UINT32_MAX || *capacity > UINT32_MAX / 2u )
 		return(RegisterRefuse(SPARK_STATUS_CAPACITY_EXCEEDED,"kernel_register",REGISTER_OWNER,"out of host memory for the kernel registry"));
-	*table = grown;
-	*capacity = wanted;
-	return(SPARK_STATUS_OK);
+	wanted = *capacity != 0u ? *capacity * 2u : REGISTER_GROW_START;
+	if ( (element != 0u && (size_t)wanted > SIZE_MAX / element) || (grown = realloc(*table,(size_t)wanted * element)) == 0 )
+		return(RegisterRefuse(SPARK_STATUS_CAPACITY_EXCEEDED,"kernel_register",REGISTER_OWNER,"out of host memory for the kernel registry"));
+	*table = grown; *capacity = wanted; return(SPARK_STATUS_OK);
 }
 
 static uint32_t RegisterEnds(const char *text, const char *suffix)
@@ -162,11 +162,11 @@ static int RegisterAbiCopy(const SparkNvrmManifestKernel *src, RegisterAbi *dst)
 {
 	memset(dst,0,sizeof(*dst));
 	if ( src->parameter_count != 0u ) {
-		if ( (dst->parameters = (SparkNvrmParameter *)malloc((size_t)src->parameter_count * sizeof(*dst->parameters))) == 0 ) return(0);
+		if ( (size_t)src->parameter_count > SIZE_MAX / sizeof(*dst->parameters) ||
+			(dst->parameters = (SparkNvrmParameter *)malloc((size_t)src->parameter_count * sizeof(*dst->parameters))) == 0 ) return(0);
 		memcpy(dst->parameters,src->parameters,(size_t)src->parameter_count * sizeof(*dst->parameters));
 	}
-	dst->parameter_count = src->parameter_count;
-	dst->parameter_bytes = SparkNvrmManifestParameterEnd(src);
+	dst->parameter_count = src->parameter_count; dst->parameter_bytes = SparkNvrmManifestParameterEnd(src);
 	dst->max_threads = src->max_threads;
 	dst->clustered = src->clustered;
 	memcpy(dst->cluster,src->cluster,sizeof(dst->cluster));
