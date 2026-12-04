@@ -454,7 +454,7 @@ static inline SparkStatus Step5ConfigFn(void *model, const SparkStageRunnerConfi
 static inline SparkStatus Step5HeadFn(void *model, SparkStageRunnerModelGeometry *geometry)
 {
 	Step5State *s = (Step5State *)model;
-	geometry->tree_verify = 1u; geometry->head_prenormed = 1u; geometry->logit_softcap = 0.0f; geometry->logit_scale = 1.0f;
+	geometry->tree_verify = 1u; geometry->head_prenormed = 1u; geometry->logit_softcap = 0.0f; geometry->logit_scale = 1.0f; geometry->kv_shard = (SparkKvShard){ 1u, 0u, 1u };
 	return CudaStageHeadCheckC(STEP5_TAG, &s->pack_state.pack, STEP5_TP, STEP5_VOCAB, STEP5_HIDDEN, geometry, false, false, true);
 }
 

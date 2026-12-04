@@ -710,7 +710,7 @@ static SparkStatus StageRunnerCreateHead(SparkStageRunnerState *state, const Spa
 	const uint64_t scratch_rows = state->head_capacity < 64u ? state->head_capacity : 64u;
 	if ( StageRunnerSliceHead(state, runner) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	if ( runner->owns_final_head == 0u ) return SPARK_STATUS_OK;
-	state->head_scratch_capacity = (uint32_t)scratch_rows;
+	state->head_scratch_capacity = (uint32_t)scratch_rows; if ( (dim % 256u) != 0u ) return SPARK_STATUS_OK;
 	const StageRunnerGpuAllocSpec specs[] = {
 		{ (void **)&state->head_certified_fp8_payload, shard_rows * dim },
 		{ (void **)&state->head_certified_fp8_scale_f32, shard_rows * (dim / 32u) * sizeof(float) },
@@ -1241,7 +1241,7 @@ static SparkStatus StageRunnerHeadRows(SparkStageRunnerState *state, const uint1
 		head.hidden_bf16 = hidden + (uint64_t)first * head.hidden;
 		head.normed_bf16 = state->geometry.head_prenormed != 0u ? (uint16_t *)head.hidden_bf16 : state->head_normed;
 		head.output_token = token + first; head.output_score = score + first;
-		const int32_t status = LmStageHeadCertifiedSlicePtr(&head, &certified, chunk, stream);
+		const int32_t status = state->head_certified_fp8_payload != 0 ? LmStageHeadCertifiedSlicePtr(&head, &certified, chunk, stream) : LmStageHeadSlicePtr(&head, chunk, stream);
 		if ( status != LM_LAUNCH_OK ) { fprintf(stderr, "sparkpipe_stage_runner: final head launch failed %d\n", status); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 		first += chunk;
 	}

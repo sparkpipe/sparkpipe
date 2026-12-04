@@ -367,7 +367,7 @@ static inline SparkStatus MsConfigFn(void *model, const SparkStageRunnerConfigur
 static inline SparkStatus MsHeadFn(void *model, SparkStageRunnerModelGeometry *geometry)
 {
 	MuseSparkState *s = (MuseSparkState *)model;
-	geometry->tree_verify = 1u; geometry->head_prenormed = 1u;
+	geometry->tree_verify = 1u; geometry->head_prenormed = 1u; geometry->kv_shard = (SparkKvShard){ 1u, 0u, 1u };
 	geometry->logit_softcap = MS_LOGIT_SOFTCAP; geometry->logit_scale = MS_LOGIT_SCALE;
 	return CudaStageHeadCheckC(MS_TAG, &s->pack_state.pack, MS_TP, MS_VOCAB, MS_HIDDEN, geometry, false, false, true);
 }

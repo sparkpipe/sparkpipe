@@ -767,7 +767,7 @@ static inline SparkStatus NemHeadFn(void *model, SparkStageRunnerModelGeometry *
 	const NemConfig *c = &s->cfg;
 	const SparkNamedPack *p = &s->pack_state.pack;
 	g->hidden = c->hidden; g->vocab = c->vocab; g->total_layers = c->layers; g->layer_count = c->layers; g->rms_epsilon = c->eps;
-	g->kv_layer_count = c->attn_layers; g->kv_layer_page_bytes = c->attn_layers > 0u ? s->kv_page_bytes : 0u;
+	g->kv_layer_count = c->attn_layers; g->kv_layer_page_bytes = c->attn_layers > 0u ? s->kv_page_bytes : 0u; g->kv_shard = (SparkKvShard){ 1u, 0u, 1u };
 	g->tree_verify = 1u; g->head_prenormed = 1u; g->logit_softcap = 0.0f; g->logit_scale = 1.0f;
 	if ( SparkNamedPackTensorRange(p, NEM_TAG, "embed", "bf16", &g->embed_offset, &g->embed_bytes, &g->embed_rows) != SPARK_STATUS_OK ||
 		SparkNamedPackTensorRange(p, NEM_TAG, "head", "bf16", &g->head_offset, &g->head_bytes, &g->head_rows) != SPARK_STATUS_OK )
