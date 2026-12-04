@@ -593,13 +593,5 @@ static const SparkGpuStageSpec kErgoSpec = {
 
 static inline SparkStatus ErgoOpen(const SparkStageRunnerModelOpen *request, void **model, SparkStageRunnerModelGeometry *geometry)
 {
-	SparkStatus status = SparkGpuStageOpen(&kErgoSpec, request, model, geometry);
-	if ( status == SPARK_STATUS_OK && request != 0 && request->stream != 0 )
-	{
-		ErgoState *s = (ErgoState *)*model;
-		if ( SparkGpuMemcpyAsync(s->rope_turns, s->rope_host, sizeof(s->rope_host), SPARK_GPU_COPY_HOST_TO_DEVICE, (SparkGpuStream)request->stream) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-		s->rope_uploaded = 1u;
-	}
-	return status;
+	return SparkGpuStageOpen(&kErgoSpec, request, model, geometry);
 }
