@@ -308,6 +308,38 @@ ADAPTERS = (
         1,
         1,
     ),
+    (
+        "mistral4_1t_nvfp4",
+        "modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_serving.c",
+        ["modules/mistral4_tp16_resident_decode_stage/include", "model-families/mistral4/include"],
+        [
+            f'-DMISTRAL4_1T_CONTRACT_SHA256="{SHA}"',
+            '-DMISTRAL4_1T_MODEL_REVISION="b8897f6fc5e8"',
+            "-DMISTRAL4_1T_EXPERT_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1",
+            '-DMISTRAL4_1T_ADAPTER_ID="mistral4-1t-nvfp4-tp16"',
+            '-DMISTRAL4_1T_MODEL_ID="mistralai/Mistral-Large-4-1T-A52B-NVFP4"',
+            '-DMISTRAL4_1T_MODULE_TAG="mistral4_1t_nvfp4_tp16_stage"',
+        ],
+        "SparkMistral4Tp16StageModel",
+        16,
+        1,
+    ),
+    (
+        "mistral4_1t_mxfp4",
+        "modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_serving.c",
+        ["modules/mistral4_tp16_resident_decode_stage/include", "model-families/mistral4/include"],
+        [
+            f'-DMISTRAL4_1T_CONTRACT_SHA256="{SHA}"',
+            '-DMISTRAL4_1T_MODEL_REVISION="793c850b6b81"',
+            "-DMISTRAL4_1T_EXPERT_CODEC=SPARK_WEIGHT_CODEC_MXFP4_E2M1",
+            '-DMISTRAL4_1T_ADAPTER_ID="mistral4-1t-mxfp4-tp16"',
+            '-DMISTRAL4_1T_MODEL_ID="mistralai/Mistral-Large-4-1T-A52B-MXFP4"',
+            '-DMISTRAL4_1T_MODULE_TAG="mistral4_1t_mxfp4_tp16_stage"',
+        ],
+        "SparkMistral4Tp16StageModel",
+        16,
+        1,
+    ),
 )
 
 HARNESS = """

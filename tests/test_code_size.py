@@ -1583,10 +1583,16 @@ CEILING = 381715
 # inkling2_stage.h + inkling2_small_tp16 adapter, 8-block AttnRes + kv1 attention
 # + e384 EP router + 0xFFFFFFFF MoE guards in inkling2.skl2, and pure-C
 # pack-inkling2 packer (+164 inference, +15 skl2, +542 tools; exact counts).
-CEILING = 219395
-INFERENCE_CEILING = 154980
-SKL2_CEILING = 29663
-TOOLS_CEILING = 34752
+# Mistral Large 4 1T-A52B TP16 (NVFP4 + Quark MXFP4) & embedded 3-layer DSpark
+# MTP drafter: mistral4_stage.h (3:1 RoPE:NoPE, LeRoPE+YaRN, SSMax, 63-layer KV
+# sharing, 44-layer DSA indexer sharing, softmax-top4 NVFP4/MXFP4 MoE, logit
+# softcap=30, target taps), mistral4_dspark_draft_stage (3-layer MLA + RNN
+# Markov head), mistral4.skl2, and pure-C pack-mistral4 + pack-mistral4-dspark
+# (+1220 inference, +452 skl2, +494 tools; exact counts).
+CEILING = 221561
+INFERENCE_CEILING = 156200
+SKL2_CEILING = 30115
+TOOLS_CEILING = 35246
 
 
 ROOT = Path(__file__).resolve().parent.parent

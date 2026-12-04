@@ -171,6 +171,11 @@ INKLING2_SMALL_TP16_SERVING_ADAPTER := build/libinkling2_small_tp16_serving_adap
 INKLING2_SMALL_TP16_CONTRACT := model_contracts/inkling2_small_authoritative.json
 INKLING2_SMALL_TP16_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(INKLING2_SMALL_TP16_CONTRACT)"; else shasum -a 256 "$(INKLING2_SMALL_TP16_CONTRACT)"; fi | awk '{print $$1}')
 INKLING2_SMALL_TP16_SOURCES := modules/inkling2_small_tp16_resident_decode_stage/source/spark_inkling2_small_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/inkling2_small_tp16_resident_decode_stage/source/spark_inkling2_small_tp16_stage_model.c
+MISTRAL4_1T_NVFP4_TP16_SERVING_ADAPTER := build/libmistral4_1t_nvfp4_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
+MISTRAL4_1T_MXFP4_TP16_SERVING_ADAPTER := build/libmistral4_1t_mxfp4_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
+MISTRAL4_1T_CONTRACT := model_contracts/mistral4_1t_authoritative.json
+MISTRAL4_1T_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(MISTRAL4_1T_CONTRACT)"; else shasum -a 256 "$(MISTRAL4_1T_CONTRACT)"; fi | awk '{print $$1}')
+MISTRAL4_1T_TP16_SOURCES := modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_model.c
 MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER := build/libminimax_m31_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT)
 MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER := build/libminimax_m31_flash_tp8_serving_adapter.$(SHARED_LIBRARY_EXT)
 MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER := build/libminimax_m31_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -274,6 +279,8 @@ STAGE_RUNNER_BINARIES := \
 	$(ERGO_TP16_SERVING_ADAPTER) \
 	$(INKLING2_MINI_TP1_SERVING_ADAPTER) \
 	$(INKLING2_SMALL_TP16_SERVING_ADAPTER) \
+	$(MISTRAL4_1T_NVFP4_TP16_SERVING_ADAPTER) \
+	$(MISTRAL4_1T_MXFP4_TP16_SERVING_ADAPTER) \
 	$(MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER) \
 	$(MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER) \
 	$(MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER) \
@@ -728,7 +735,8 @@ NEMOTRON_SIGMA_DRAFTER_MODULE := build/modules/nemotron_sigma_draft_stage.$(SHAR
 QWEN4_35B_DFLASH2_DRAFTER_MODULE := build/modules/qwen4_35b_dflash2_draft_stage.$(SHARED_LIBRARY_EXT)
 INKLING2_MINI_DFLASH2_DRAFTER_MODULE := build/modules/inkling2_mini_dflash2_draft_stage.$(SHARED_LIBRARY_EXT)
 RAON1_MINI_DFLASH2_DRAFTER_MODULE := build/modules/raon1_mini_dflash2_draft_stage.$(SHARED_LIBRARY_EXT)
-DRAFTER_MODULES := $(K31_DSPARK_DRAFTER_MODULE) $(DSV41_DSPARK_DRAFTER_MODULE) $(QWEN38_DSPINE_DRAFTER_MODULE) $(GLM53_DSPARK_DRAFTER_MODULE) $(QWEN38_MAX_DSPARK_DRAFTER_MODULE) $(KEXAONE2_DSPARK_DRAFTER_MODULE) $(GLM53_FLASH_DFLASH2_DRAFTER_MODULE) $(MINIMAX_M31_FLASH_DFLASH2_DRAFTER_MODULE) $(AXK2_DSPARK_DRAFTER_MODULE) $(ERGO_DSPARK_DRAFTER_MODULE) $(MUSE_SPARK_DFLASH2_DRAFTER_MODULE) $(MUSE_SPARK_DSPARK_DRAFTER_MODULE) $(NEMOTRON_SIGMA_DRAFTER_MODULE) $(QWEN4_35B_DFLASH2_DRAFTER_MODULE) $(INKLING2_MINI_DFLASH2_DRAFTER_MODULE) $(RAON1_MINI_DFLASH2_DRAFTER_MODULE)
+MISTRAL4_DSPARK_DRAFTER_MODULE := build/modules/mistral4_dspark_draft_stage.$(SHARED_LIBRARY_EXT)
+DRAFTER_MODULES := $(K31_DSPARK_DRAFTER_MODULE) $(DSV41_DSPARK_DRAFTER_MODULE) $(QWEN38_DSPINE_DRAFTER_MODULE) $(GLM53_DSPARK_DRAFTER_MODULE) $(QWEN38_MAX_DSPARK_DRAFTER_MODULE) $(KEXAONE2_DSPARK_DRAFTER_MODULE) $(GLM53_FLASH_DFLASH2_DRAFTER_MODULE) $(MINIMAX_M31_FLASH_DFLASH2_DRAFTER_MODULE) $(AXK2_DSPARK_DRAFTER_MODULE) $(ERGO_DSPARK_DRAFTER_MODULE) $(MUSE_SPARK_DFLASH2_DRAFTER_MODULE) $(MUSE_SPARK_DSPARK_DRAFTER_MODULE) $(NEMOTRON_SIGMA_DRAFTER_MODULE) $(QWEN4_35B_DFLASH2_DRAFTER_MODULE) $(INKLING2_MINI_DFLASH2_DRAFTER_MODULE) $(RAON1_MINI_DFLASH2_DRAFTER_MODULE) $(MISTRAL4_DSPARK_DRAFTER_MODULE)
 STAGE_RUNNER_BINARIES += $(DRAFTER_MODULES)
 TEST_DRAFTER_PROBE_MODULE := build/test_modules/drafter_probe.$(SHARED_LIBRARY_EXT)
 TEST_DRAFTER_PROBE_ABI_MODULE := build/test_modules/drafter_probe_abi.$(SHARED_LIBRARY_EXT)
@@ -822,7 +830,7 @@ HOSTED_RELEASE_FILES ?= $(sort $(HOSTED_RELEASE_NODE_FILES) $(HOSTED_RELEASE_HUB
 HOSTED_RELEASE_KERNELS = $(addsuffix .kernels,$(filter $(HOSTED_RELEASE_ADAPTERS),$(HOSTED_RELEASE_FILES)))
 HOSTED_RELEASE_ROOT ?= build/hosted_release_root
 HOSTED_RELEASE_GATE_FLAGS ?=
-NVRM_SERVING_ADAPTER_SOURCES := $(AXK2_TP16_SERVING_ADAPTER) $(DSV41_FLASH_TP16_SERVING_ADAPTER) $(ERGO_TP16_SERVING_ADAPTER) $(GEMMA4_31B_TP16_SERVING_ADAPTER) $(GLM53_FULL_BF16_TP16_SERVING_ADAPTER) $(GLM53_FULL_TP16_SERVING_ADAPTER) $(HY4_FP8_TP16_SERVING_ADAPTER) $(HY4_TP16_SERVING_ADAPTER) $(INKLING2_MINI_TP1_SERVING_ADAPTER) $(INKLING2_SMALL_TP16_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER) $(STEP5_PREVIEW_TP4_SERVING_ADAPTER) $(STEP5_PREVIEW_TP8_SERVING_ADAPTER) $(STEP5_PREVIEW_TP16_SERVING_ADAPTER) $(NEMOTRON_H_TP1_SERVING_ADAPTER) $(NEMOTRON_H_TP4_SERVING_ADAPTER) $(NEMOTRON_H_TP8_SERVING_ADAPTER) $(NEMOTRON_H_TP16_SERVING_ADAPTER) $(NEMOTRON_3_NANO_OMNI_TP16_SERVING_ADAPTER) $(RAON1_MINI_TP16_SERVING_ADAPTER) $(RAON1_NANO_TP1_SERVING_ADAPTER) $(RAON1_NANO_TP16_SERVING_ADAPTER) $(MIMO26_FLASH_TP16_SERVING_ADAPTER) $(MIMO26_PRO_TP16_SERVING_ADAPTER) $(MUSE_TP16_SERVING_ADAPTER) $(MUSE_SPARK_TP16_SERVING_ADAPTER) $(QWEN38_27B_BF16_TP16_SERVING_ADAPTER) $(QWEN38_27B_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_TP16_SERVING_ADAPTER) $(QWEN38_MAX_TP16_SERVING_ADAPTER) $(QWEN4_35B_TP16_SERVING_ADAPTER) $(QWEN4_35B_BF16_TP16_SERVING_ADAPTER) $(GEMMA4_26B_TP16_SERVING_ADAPTER) $(GLM53_FLASH_BF16_TP16_SERVING_ADAPTER) $(GLM53_FLASH_TP16_SERVING_ADAPTER) $(K31_PRO_TP16_SERVING_ADAPTER) $(K3_TP16_SERVING_ADAPTER) $(KEXAONE2_TP16_SERVING_ADAPTER) $(LAGUNA_TP16_SERVING_ADAPTER) $(LING31_FLASH_TP16_SERVING_ADAPTER) $(LING32_AIR_TP16_SERVING_ADAPTER) $(LING3_FIN_TP16_SERVING_ADAPTER) $(LING3_FLASH_TP16_SERVING_ADAPTER) $(MOTIF3_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_BF16_TP16_SERVING_ADAPTER) $(SAGE21_FLASH_TP16_SERVING_ADAPTER) $(SOLAR_OPEN2_TP16_SERVING_ADAPTER)
+NVRM_SERVING_ADAPTER_SOURCES := $(AXK2_TP16_SERVING_ADAPTER) $(DSV41_FLASH_TP16_SERVING_ADAPTER) $(ERGO_TP16_SERVING_ADAPTER) $(GEMMA4_31B_TP16_SERVING_ADAPTER) $(GLM53_FULL_BF16_TP16_SERVING_ADAPTER) $(GLM53_FULL_TP16_SERVING_ADAPTER) $(HY4_FP8_TP16_SERVING_ADAPTER) $(HY4_TP16_SERVING_ADAPTER) $(INKLING2_MINI_TP1_SERVING_ADAPTER) $(INKLING2_SMALL_TP16_SERVING_ADAPTER) $(MISTRAL4_1T_NVFP4_TP16_SERVING_ADAPTER) $(MISTRAL4_1T_MXFP4_TP16_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER) $(STEP5_PREVIEW_TP4_SERVING_ADAPTER) $(STEP5_PREVIEW_TP8_SERVING_ADAPTER) $(STEP5_PREVIEW_TP16_SERVING_ADAPTER) $(NEMOTRON_H_TP1_SERVING_ADAPTER) $(NEMOTRON_H_TP4_SERVING_ADAPTER) $(NEMOTRON_H_TP8_SERVING_ADAPTER) $(NEMOTRON_H_TP16_SERVING_ADAPTER) $(NEMOTRON_3_NANO_OMNI_TP16_SERVING_ADAPTER) $(RAON1_MINI_TP16_SERVING_ADAPTER) $(RAON1_NANO_TP1_SERVING_ADAPTER) $(RAON1_NANO_TP16_SERVING_ADAPTER) $(MIMO26_FLASH_TP16_SERVING_ADAPTER) $(MIMO26_PRO_TP16_SERVING_ADAPTER) $(MUSE_TP16_SERVING_ADAPTER) $(MUSE_SPARK_TP16_SERVING_ADAPTER) $(QWEN38_27B_BF16_TP16_SERVING_ADAPTER) $(QWEN38_27B_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_TP16_SERVING_ADAPTER) $(QWEN38_MAX_TP16_SERVING_ADAPTER) $(QWEN4_35B_TP16_SERVING_ADAPTER) $(QWEN4_35B_BF16_TP16_SERVING_ADAPTER) $(GEMMA4_26B_TP16_SERVING_ADAPTER) $(GLM53_FLASH_BF16_TP16_SERVING_ADAPTER) $(GLM53_FLASH_TP16_SERVING_ADAPTER) $(K31_PRO_TP16_SERVING_ADAPTER) $(K3_TP16_SERVING_ADAPTER) $(KEXAONE2_TP16_SERVING_ADAPTER) $(LAGUNA_TP16_SERVING_ADAPTER) $(LING31_FLASH_TP16_SERVING_ADAPTER) $(LING32_AIR_TP16_SERVING_ADAPTER) $(LING3_FIN_TP16_SERVING_ADAPTER) $(LING3_FLASH_TP16_SERVING_ADAPTER) $(MOTIF3_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_BF16_TP16_SERVING_ADAPTER) $(SAGE21_FLASH_TP16_SERVING_ADAPTER) $(SOLAR_OPEN2_TP16_SERVING_ADAPTER)
 HOSTED_RELEASE_NVRM_FILES := build/sparkpipe_weightd build/weightd_warm build/weightdctl build/sparkpipe_model_residentd $(HIDDEN_TRANSPORT_SPARK_HOST_RDMA) $(NVRM_SERVING_ADAPTER_SOURCES)
 HOSTED_RELEASE_NVRM_LINKED := build/sparkpipe_model_residentd $(HIDDEN_TRANSPORT_SPARK_HOST_RDMA) $(NVRM_SERVING_ADAPTER_SOURCES)
 DEVICE_NVRM_RUNTIME_FILES := $(DEVICE_NVRM_LIBRARY) $(DEVICE_TENSOR_MAP_IMAGE) $(DEVICE_KERNEL_DIR)/tensor_map_build.manifest $(DEVICE_PROGRAM_OPS_IMAGE) $(DEVICE_KERNEL_DIR)/program_ops.manifest
@@ -861,8 +869,8 @@ SKL2_COMPILER_DEPS := $(SKL2C_BIN)
 $(SKL2C_BIN): $(SKL2C_SOURCES) $(SKL2C_HEADERS) | build
 	$(CC) $(CFLAGS) -I. -Iinclude -Iskl2/compiler_c $(SKL2C_SOURCES) -lm -o $@
 
-build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_dflash2.h tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h tools/sparkpipe_pack_nemotron_sigma.h tools/sparkpipe_pack_qwen4.h tools/sparkpipe_pack_raon1.h tools/sparkpipe_pack_inkling2.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
-	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_dflash2.h tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h tools/sparkpipe_pack_nemotron_sigma.h tools/sparkpipe_pack_qwen4.h tools/sparkpipe_pack_raon1.h tools/sparkpipe_pack_inkling2.h tools/sparkpipe_pack_mistral4.h model-families/mistral4/include/sparkpipe/spark_mistral4_model.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/mistral4/include $(CFLAGS) tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 build/sparkpipe_audit: tools/sparkpipe_audit.c | build
 	$(CC) $(CFLAGS) tools/sparkpipe_audit.c -o $@
@@ -923,7 +931,8 @@ SKL2_BUNDLES := \
 	$(SKL2_BUNDLE_DIR)/NemotronHSkl2.skl2bin \
 	$(SKL2_BUNDLE_DIR)/DraftersSkl2.skl2bin \
 	$(SKL2_BUNDLE_DIR)/NemotronSigmaSkl2.skl2bin \
-	$(SKL2_BUNDLE_DIR)/Raon1Skl2.skl2bin
+	$(SKL2_BUNDLE_DIR)/Raon1Skl2.skl2bin \
+	$(SKL2_BUNDLE_DIR)/Mistral4Skl2.skl2bin
 
 $(SKL2_BUNDLE_DIR):
 	mkdir -p $@
@@ -994,8 +1003,11 @@ $(SKL2_BUNDLE_DIR)/Step5Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families
 $(SKL2_BUNDLE_DIR)/NemotronHSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/nemotron_h.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model nemotron_h --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/nemotron_h.skl2
 
-$(SKL2_BUNDLE_DIR)/DraftersSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/muse_spark.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
+$(SKL2_BUNDLE_DIR)/DraftersSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/linear.skl2 skl2/kernels/mistral4.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/muse_spark.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model drafters --emit-bundle $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
+
+$(SKL2_BUNDLE_DIR)/Mistral4Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/mistral4.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model mistral4 --emit-bundle $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 $(SKL2_BUNDLE_DIR)/NemotronSigmaSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model nemotron_sigma --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2
@@ -1708,8 +1720,12 @@ $(SKL2_MUSE_SPARK_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model muse_spark --prefix MuseSparkSkl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 SKL2_DRAFTERS_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_drafters_embedded.h
-$(SKL2_DRAFTERS_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/linear.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/muse_spark.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
+$(SKL2_DRAFTERS_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/attention.skl2 skl2/kernels/head.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/linear.skl2 skl2/kernels/mistral4.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/muse_spark.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model drafters --prefix DraftersSkl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
+
+SKL2_MISTRAL4_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_mistral4_embedded.h
+$(SKL2_MISTRAL4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/mistral4.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model mistral4 --prefix Mistral4Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
 SKL2_NEMOTRON_SIGMA_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_nemotron_sigma_embedded.h
 $(SKL2_NEMOTRON_SIGMA_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2 skl2/stdlib/math.skl2 | build
@@ -1847,6 +1863,18 @@ $(INKLING2_MINI_TP1_SERVING_ADAPTER): $(INKLING2_MINI_TP1_SOURCES) $(INKLING2_MI
 
 $(INKLING2_SMALL_TP16_SERVING_ADAPTER): $(INKLING2_SMALL_TP16_SOURCES) $(INKLING2_SMALL_TP16_CONTRACT) $(SKL2_INKLING2_EMBEDDED) modules/inkling2_small_tp16_resident_decode_stage/include/sparkpipe/spark_inkling2_small_tp16_stage_model.h model-families/inkling2/source/inkling2_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(call adapter_module,-DINKLING2_SMALL_TP16_CONTRACT_SHA256=\"$(INKLING2_SMALL_TP16_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/inkling2_small_tp16_resident_decode_stage/include -Imodel-families/inkling2/source -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(INKLING2_SMALL_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
+
+MISTRAL4_1T_ADAPTER_DEPS := $(MISTRAL4_1T_TP16_SOURCES) $(MISTRAL4_1T_CONTRACT) $(SKL2_MISTRAL4_EMBEDDED) modules/mistral4_tp16_resident_decode_stage/include/sparkpipe/spark_mistral4_tp16_stage_model.h model-families/mistral4/include/sparkpipe/spark_mistral4_model.h model-families/mistral4/source/mistral4_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)
+
+define MISTRAL4_1T_ADAPTER_RECIPE
+$(call adapter_module,-DMISTRAL4_1T_CONTRACT_SHA256=\"$(MISTRAL4_1T_CONTRACT_SHA256)\" -DMISTRAL4_1T_MODEL_REVISION=\"$(1)\" -DMISTRAL4_1T_EXPERT_CODEC=$(2) -DMISTRAL4_1T_ADAPTER_ID=\"$(3)\" -DMISTRAL4_1T_MODEL_ID=\"$(4)\" -DMISTRAL4_1T_MODULE_TAG=\"$(5)\" -I. -Ibuild -Iinclude -Isrc -Imodules/mistral4_tp16_resident_decode_stage/include -Imodel-families/mistral4/include -Imodel-families/mistral4/source -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(MISTRAL4_1T_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
+endef
+
+$(MISTRAL4_1T_NVFP4_TP16_SERVING_ADAPTER): $(MISTRAL4_1T_ADAPTER_DEPS) | build
+	$(call MISTRAL4_1T_ADAPTER_RECIPE,b8897f6fc5e8,SPARK_WEIGHT_CODEC_NVFP4_E2M1,mistral4-1t-nvfp4-tp16,mistralai/Mistral-Large-4-1T-A52B-NVFP4,mistral4_1t_nvfp4_tp16_stage)
+
+$(MISTRAL4_1T_MXFP4_TP16_SERVING_ADAPTER): $(MISTRAL4_1T_ADAPTER_DEPS) | build
+	$(call MISTRAL4_1T_ADAPTER_RECIPE,793c850b6b81,SPARK_WEIGHT_CODEC_MXFP4_E2M1,mistral4-1t-mxfp4-tp16,mistralai/Mistral-Large-4-1T-A52B-MXFP4,mistral4_1t_mxfp4_tp16_stage)
 
 $(ERGO_TP16_SERVING_ADAPTER): $(ERGO_TP16_SOURCES) $(ERGO_TP16_CONTRACT) $(SKL2_ERGO_EMBEDDED) modules/ergo_tp16_resident_decode_stage/include/sparkpipe/spark_ergo_tp16_stage_model.h model-families/ergo/source/ergo_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(call adapter_module,-DERGO_TP16_CONTRACT_SHA256=\"$(ERGO_TP16_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/ergo_tp16_resident_decode_stage/include -Imodel-families/ergo/source -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(ERGO_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
@@ -2172,6 +2200,10 @@ $(MUSE_SPARK_DSPARK_DRAFTER_MODULE): modules/muse_spark_dspark_draft_stage/sourc
 $(NEMOTRON_SIGMA_DRAFTER_MODULE): modules/nemotron_sigma_draft_stage/source/spark_nemotron_sigma_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NEMOTRON_SIGMA_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h include/sparkpipe/spark_named_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
+
+$(MISTRAL4_DSPARK_DRAFTER_MODULE): modules/mistral4_dspark_draft_stage/source/spark_mistral4_dspark_module.c model-families/mistral4/include/sparkpipe/spark_mistral4_model.h $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	@mkdir -p $(@D)
+	$(CC) $(DRAFTER_C99_FLAGS) -Imodel-families/mistral4/include $< $(DRAFTER_C99_LINK) -o $@
 
 $(DRAFTER_MODULES): inference/runner/draft_stage.h
 
