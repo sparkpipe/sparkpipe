@@ -459,7 +459,7 @@ static void SparkWeightdVmmRelease(SparkWeightdArena *arena) {
     }
     free(arena->recorded_keys); arena->recorded_keys = 0; free(arena->recorded_groups); arena->recorded_groups = 0; arena->recorded_count = 0u;
     arena->recorded_capacity = 0u; arena->staging = 0;
-    if (base != 0) (void)SparkDeviceAddressRelease(base, arena->virtual_bytes);
+    if (base != 0) (void)SparkDeviceAddressRelease(base, arena->virtual_bytes + (arena->epoch_device != 0 ? arena->chunk_bytes : 0ull));
     arena->chunk_handles = 0; arena->chunk_refs = 0; arena->chunk_count = 0u; arena->device_base = 0; arena->virtual_bytes = 0ull; arena->chunk_bytes = 0ull;
     arena->epoch_device = 0;
 }
