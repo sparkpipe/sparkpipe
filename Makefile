@@ -181,6 +181,14 @@ ERNIE55_FLASH_FP8_TP16_SERVING_ADAPTER := build/libernie55_flash_fp8_tp16_servin
 ERNIE55_FLASH_CONTRACT := model_contracts/ernie55_flash_authoritative.json
 ERNIE55_FLASH_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(ERNIE55_FLASH_CONTRACT)"; else shasum -a 256 "$(ERNIE55_FLASH_CONTRACT)"; fi | awk '{print $$1}')
 ERNIE55_FLASH_TP16_SOURCES := modules/ernie55_tp16_resident_decode_stage/source/spark_ernie55_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/ernie55_tp16_resident_decode_stage/source/spark_ernie55_tp16_stage_model.c
+GIGACHAT4_37B_FP8_TP16_SERVING_ADAPTER := build/libgigachat4_37b_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
+GIGACHAT4_37B_BF16_TP16_SERVING_ADAPTER := build/libgigachat4_37b_bf16_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
+GIGACHAT4_708B_FP8_TP16_SERVING_ADAPTER := build/libgigachat4_708b_fp8_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
+GIGACHAT4_37B_CONTRACT := model_contracts/gigachat4_37b_authoritative.json
+GIGACHAT4_708B_CONTRACT := model_contracts/gigachat4_708b_authoritative.json
+GIGACHAT4_37B_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(GIGACHAT4_37B_CONTRACT)"; else shasum -a 256 "$(GIGACHAT4_37B_CONTRACT)"; fi | awk '{print $$1}')
+GIGACHAT4_708B_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(GIGACHAT4_708B_CONTRACT)"; else shasum -a 256 "$(GIGACHAT4_708B_CONTRACT)"; fi | awk '{print $$1}')
+GIGACHAT4_TP16_SOURCES := modules/gigachat4_tp16_resident_decode_stage/source/spark_gigachat4_tp16_stage_serving.c inference/runner/stage_serving_adapter.c modules/gigachat4_tp16_resident_decode_stage/source/spark_gigachat4_tp16_stage_model.c
 MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER := build/libminimax_m31_flash_tp4_serving_adapter.$(SHARED_LIBRARY_EXT)
 MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER := build/libminimax_m31_flash_tp8_serving_adapter.$(SHARED_LIBRARY_EXT)
 MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER := build/libminimax_m31_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -288,6 +296,9 @@ STAGE_RUNNER_BINARIES := \
 	$(MISTRAL4_1T_MXFP4_TP16_SERVING_ADAPTER) \
 	$(ERNIE55_FLASH_MXFP4_TP16_SERVING_ADAPTER) \
 	$(ERNIE55_FLASH_FP8_TP16_SERVING_ADAPTER) \
+	$(GIGACHAT4_37B_FP8_TP16_SERVING_ADAPTER) \
+	$(GIGACHAT4_37B_BF16_TP16_SERVING_ADAPTER) \
+	$(GIGACHAT4_708B_FP8_TP16_SERVING_ADAPTER) \
 	$(MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER) \
 	$(MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER) \
 	$(MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER) \
@@ -744,7 +755,8 @@ INKLING2_MINI_DFLASH2_DRAFTER_MODULE := build/modules/inkling2_mini_dflash2_draf
 RAON1_MINI_DFLASH2_DRAFTER_MODULE := build/modules/raon1_mini_dflash2_draft_stage.$(SHARED_LIBRARY_EXT)
 MISTRAL4_DSPARK_DRAFTER_MODULE := build/modules/mistral4_dspark_draft_stage.$(SHARED_LIBRARY_EXT)
 ERNIE55_DSPARK_DRAFTER_MODULE := build/modules/ernie55_dspark_draft_stage.$(SHARED_LIBRARY_EXT)
-DRAFTER_MODULES := $(K31_DSPARK_DRAFTER_MODULE) $(DSV41_DSPARK_DRAFTER_MODULE) $(QWEN38_DSPINE_DRAFTER_MODULE) $(GLM53_DSPARK_DRAFTER_MODULE) $(QWEN38_MAX_DSPARK_DRAFTER_MODULE) $(KEXAONE2_DSPARK_DRAFTER_MODULE) $(GLM53_FLASH_DFLASH2_DRAFTER_MODULE) $(MINIMAX_M31_FLASH_DFLASH2_DRAFTER_MODULE) $(AXK2_DSPARK_DRAFTER_MODULE) $(ERGO_DSPARK_DRAFTER_MODULE) $(MUSE_SPARK_DFLASH2_DRAFTER_MODULE) $(MUSE_SPARK_DSPARK_DRAFTER_MODULE) $(NEMOTRON_SIGMA_DRAFTER_MODULE) $(QWEN4_35B_DFLASH2_DRAFTER_MODULE) $(INKLING2_MINI_DFLASH2_DRAFTER_MODULE) $(RAON1_MINI_DFLASH2_DRAFTER_MODULE) $(MISTRAL4_DSPARK_DRAFTER_MODULE) $(ERNIE55_DSPARK_DRAFTER_MODULE)
+GIGACHAT4_MTP_DRAFTER_MODULE := build/modules/gigachat4_mtp_draft_stage.$(SHARED_LIBRARY_EXT)
+DRAFTER_MODULES := $(K31_DSPARK_DRAFTER_MODULE) $(DSV41_DSPARK_DRAFTER_MODULE) $(QWEN38_DSPINE_DRAFTER_MODULE) $(GLM53_DSPARK_DRAFTER_MODULE) $(QWEN38_MAX_DSPARK_DRAFTER_MODULE) $(KEXAONE2_DSPARK_DRAFTER_MODULE) $(GLM53_FLASH_DFLASH2_DRAFTER_MODULE) $(MINIMAX_M31_FLASH_DFLASH2_DRAFTER_MODULE) $(AXK2_DSPARK_DRAFTER_MODULE) $(ERGO_DSPARK_DRAFTER_MODULE) $(MUSE_SPARK_DFLASH2_DRAFTER_MODULE) $(MUSE_SPARK_DSPARK_DRAFTER_MODULE) $(NEMOTRON_SIGMA_DRAFTER_MODULE) $(QWEN4_35B_DFLASH2_DRAFTER_MODULE) $(INKLING2_MINI_DFLASH2_DRAFTER_MODULE) $(RAON1_MINI_DFLASH2_DRAFTER_MODULE) $(MISTRAL4_DSPARK_DRAFTER_MODULE) $(ERNIE55_DSPARK_DRAFTER_MODULE) $(GIGACHAT4_MTP_DRAFTER_MODULE)
 STAGE_RUNNER_BINARIES += $(DRAFTER_MODULES)
 TEST_DRAFTER_PROBE_MODULE := build/test_modules/drafter_probe.$(SHARED_LIBRARY_EXT)
 TEST_DRAFTER_PROBE_ABI_MODULE := build/test_modules/drafter_probe_abi.$(SHARED_LIBRARY_EXT)
@@ -838,7 +850,7 @@ HOSTED_RELEASE_FILES ?= $(sort $(HOSTED_RELEASE_NODE_FILES) $(HOSTED_RELEASE_HUB
 HOSTED_RELEASE_KERNELS = $(addsuffix .kernels,$(filter $(HOSTED_RELEASE_ADAPTERS),$(HOSTED_RELEASE_FILES)))
 HOSTED_RELEASE_ROOT ?= build/hosted_release_root
 HOSTED_RELEASE_GATE_FLAGS ?=
-NVRM_SERVING_ADAPTER_SOURCES := $(AXK2_TP16_SERVING_ADAPTER) $(DSV41_FLASH_TP16_SERVING_ADAPTER) $(ERGO_TP16_SERVING_ADAPTER) $(GEMMA4_31B_TP16_SERVING_ADAPTER) $(GLM53_FULL_BF16_TP16_SERVING_ADAPTER) $(GLM53_FULL_TP16_SERVING_ADAPTER) $(HY4_FP8_TP16_SERVING_ADAPTER) $(HY4_TP16_SERVING_ADAPTER) $(INKLING2_MINI_TP1_SERVING_ADAPTER) $(INKLING2_SMALL_TP16_SERVING_ADAPTER) $(MISTRAL4_1T_NVFP4_TP16_SERVING_ADAPTER) $(MISTRAL4_1T_MXFP4_TP16_SERVING_ADAPTER) $(ERNIE55_FLASH_MXFP4_TP16_SERVING_ADAPTER) $(ERNIE55_FLASH_FP8_TP16_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER) $(STEP5_PREVIEW_TP4_SERVING_ADAPTER) $(STEP5_PREVIEW_TP8_SERVING_ADAPTER) $(STEP5_PREVIEW_TP16_SERVING_ADAPTER) $(NEMOTRON_H_TP1_SERVING_ADAPTER) $(NEMOTRON_H_TP4_SERVING_ADAPTER) $(NEMOTRON_H_TP8_SERVING_ADAPTER) $(NEMOTRON_H_TP16_SERVING_ADAPTER) $(NEMOTRON_3_NANO_OMNI_TP16_SERVING_ADAPTER) $(RAON1_MINI_TP16_SERVING_ADAPTER) $(RAON1_NANO_TP1_SERVING_ADAPTER) $(RAON1_NANO_TP16_SERVING_ADAPTER) $(MIMO26_FLASH_TP16_SERVING_ADAPTER) $(MIMO26_PRO_TP16_SERVING_ADAPTER) $(MUSE_TP16_SERVING_ADAPTER) $(MUSE_SPARK_TP16_SERVING_ADAPTER) $(QWEN38_27B_BF16_TP16_SERVING_ADAPTER) $(QWEN38_27B_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_TP16_SERVING_ADAPTER) $(QWEN38_MAX_TP16_SERVING_ADAPTER) $(QWEN4_35B_TP16_SERVING_ADAPTER) $(QWEN4_35B_BF16_TP16_SERVING_ADAPTER) $(GEMMA4_26B_TP16_SERVING_ADAPTER) $(GLM53_FLASH_BF16_TP16_SERVING_ADAPTER) $(GLM53_FLASH_TP16_SERVING_ADAPTER) $(K31_PRO_TP16_SERVING_ADAPTER) $(K3_TP16_SERVING_ADAPTER) $(KEXAONE2_TP16_SERVING_ADAPTER) $(LAGUNA_TP16_SERVING_ADAPTER) $(LING31_FLASH_TP16_SERVING_ADAPTER) $(LING32_AIR_TP16_SERVING_ADAPTER) $(LING3_FIN_TP16_SERVING_ADAPTER) $(LING3_FLASH_TP16_SERVING_ADAPTER) $(MOTIF3_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_BF16_TP16_SERVING_ADAPTER) $(SAGE21_FLASH_TP16_SERVING_ADAPTER) $(SOLAR_OPEN2_TP16_SERVING_ADAPTER)
+NVRM_SERVING_ADAPTER_SOURCES := $(AXK2_TP16_SERVING_ADAPTER) $(DSV41_FLASH_TP16_SERVING_ADAPTER) $(ERGO_TP16_SERVING_ADAPTER) $(GEMMA4_31B_TP16_SERVING_ADAPTER) $(GLM53_FULL_BF16_TP16_SERVING_ADAPTER) $(GLM53_FULL_TP16_SERVING_ADAPTER) $(HY4_FP8_TP16_SERVING_ADAPTER) $(HY4_TP16_SERVING_ADAPTER) $(INKLING2_MINI_TP1_SERVING_ADAPTER) $(INKLING2_SMALL_TP16_SERVING_ADAPTER) $(MISTRAL4_1T_NVFP4_TP16_SERVING_ADAPTER) $(MISTRAL4_1T_MXFP4_TP16_SERVING_ADAPTER) $(ERNIE55_FLASH_MXFP4_TP16_SERVING_ADAPTER) $(ERNIE55_FLASH_FP8_TP16_SERVING_ADAPTER) $(GIGACHAT4_37B_FP8_TP16_SERVING_ADAPTER) $(GIGACHAT4_37B_BF16_TP16_SERVING_ADAPTER) $(GIGACHAT4_708B_FP8_TP16_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER) $(STEP5_PREVIEW_TP4_SERVING_ADAPTER) $(STEP5_PREVIEW_TP8_SERVING_ADAPTER) $(STEP5_PREVIEW_TP16_SERVING_ADAPTER) $(NEMOTRON_H_TP1_SERVING_ADAPTER) $(NEMOTRON_H_TP4_SERVING_ADAPTER) $(NEMOTRON_H_TP8_SERVING_ADAPTER) $(NEMOTRON_H_TP16_SERVING_ADAPTER) $(NEMOTRON_3_NANO_OMNI_TP16_SERVING_ADAPTER) $(RAON1_MINI_TP16_SERVING_ADAPTER) $(RAON1_NANO_TP1_SERVING_ADAPTER) $(RAON1_NANO_TP16_SERVING_ADAPTER) $(MIMO26_FLASH_TP16_SERVING_ADAPTER) $(MIMO26_PRO_TP16_SERVING_ADAPTER) $(MUSE_TP16_SERVING_ADAPTER) $(MUSE_SPARK_TP16_SERVING_ADAPTER) $(QWEN38_27B_BF16_TP16_SERVING_ADAPTER) $(QWEN38_27B_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_TP16_SERVING_ADAPTER) $(QWEN38_MAX_TP16_SERVING_ADAPTER) $(QWEN4_35B_TP16_SERVING_ADAPTER) $(QWEN4_35B_BF16_TP16_SERVING_ADAPTER) $(GEMMA4_26B_TP16_SERVING_ADAPTER) $(GLM53_FLASH_BF16_TP16_SERVING_ADAPTER) $(GLM53_FLASH_TP16_SERVING_ADAPTER) $(K31_PRO_TP16_SERVING_ADAPTER) $(K3_TP16_SERVING_ADAPTER) $(KEXAONE2_TP16_SERVING_ADAPTER) $(LAGUNA_TP16_SERVING_ADAPTER) $(LING31_FLASH_TP16_SERVING_ADAPTER) $(LING32_AIR_TP16_SERVING_ADAPTER) $(LING3_FIN_TP16_SERVING_ADAPTER) $(LING3_FLASH_TP16_SERVING_ADAPTER) $(MOTIF3_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_BF16_TP16_SERVING_ADAPTER) $(SAGE21_FLASH_TP16_SERVING_ADAPTER) $(SOLAR_OPEN2_TP16_SERVING_ADAPTER)
 HOSTED_RELEASE_NVRM_FILES := build/sparkpipe_weightd build/weightd_warm build/weightdctl build/sparkpipe_model_residentd $(HIDDEN_TRANSPORT_SPARK_HOST_RDMA) $(NVRM_SERVING_ADAPTER_SOURCES)
 HOSTED_RELEASE_NVRM_LINKED := build/sparkpipe_model_residentd $(HIDDEN_TRANSPORT_SPARK_HOST_RDMA) $(NVRM_SERVING_ADAPTER_SOURCES)
 DEVICE_NVRM_RUNTIME_FILES := $(DEVICE_NVRM_LIBRARY) $(DEVICE_TENSOR_MAP_IMAGE) $(DEVICE_KERNEL_DIR)/tensor_map_build.manifest $(DEVICE_PROGRAM_OPS_IMAGE) $(DEVICE_KERNEL_DIR)/program_ops.manifest
@@ -877,8 +889,8 @@ SKL2_COMPILER_DEPS := $(SKL2C_BIN)
 $(SKL2C_BIN): $(SKL2C_SOURCES) $(SKL2C_HEADERS) | build
 	$(CC) $(CFLAGS) -I. -Iinclude -Iskl2/compiler_c $(SKL2C_SOURCES) -lm -o $@
 
-build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_dflash2.h tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h tools/sparkpipe_pack_nemotron_sigma.h tools/sparkpipe_pack_qwen4.h tools/sparkpipe_pack_raon1.h tools/sparkpipe_pack_inkling2.h tools/sparkpipe_pack_mistral4.h tools/sparkpipe_pack_ernie55.h model-families/mistral4/include/sparkpipe/spark_mistral4_model.h model-families/ernie55/include/sparkpipe/spark_ernie55_model.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
-	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/mistral4/include -Imodel-families/ernie55/include $(CFLAGS) tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
+build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_dflash2.h tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h tools/sparkpipe_pack_nemotron_sigma.h tools/sparkpipe_pack_qwen4.h tools/sparkpipe_pack_raon1.h tools/sparkpipe_pack_inkling2.h tools/sparkpipe_pack_mistral4.h tools/sparkpipe_pack_ernie55.h tools/sparkpipe_pack_gigachat4.h model-families/mistral4/include/sparkpipe/spark_mistral4_model.h model-families/ernie55/include/sparkpipe/spark_ernie55_model.h model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	$(CC) $(CORE_INCLUDE_FLAGS) -Imodel-families/mistral4/include -Imodel-families/ernie55/include -Imodel-families/gigachat4/include $(CFLAGS) tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 build/sparkpipe_audit: tools/sparkpipe_audit.c | build
 	$(CC) $(CFLAGS) tools/sparkpipe_audit.c -o $@
@@ -1743,6 +1755,10 @@ SKL2_ERNIE55_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_ernie55_embedded.h
 $(SKL2_ERNIE55_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/ernie55.skl2 skl2/kernels/hyperconn.skl2 skl2/kernels/mistral4.skl2 skl2/kernels/indexer.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 skl2/kernels/moe_mma.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/stage_mem.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model ernie55 --prefix Ernie55Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
 
+SKL2_GIGACHAT4_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_gigachat4_embedded.h
+$(SKL2_GIGACHAT4_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/gigachat4.skl2 skl2/kernels/recurrent.skl2 skl2/kernels/norm_rope.skl2 skl2/kernels/indexer.skl2 skl2/kernels/moe_route.skl2 skl2/kernels/stage_mem.skl2 skl2/kernels/mistral4.skl2 skl2/kernels/linear.skl2 skl2/kernels/mma_gemm.skl2 | build
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model gigachat4 --prefix GigaChat4Skl2 --emit-header $@ --emit-deps $@.d $(filter skl2/%.skl2,$^)
+
 SKL2_NEMOTRON_SIGMA_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_nemotron_sigma_embedded.h
 $(SKL2_NEMOTRON_SIGMA_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2 skl2/stdlib/math.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model nemotron_sigma --prefix NemotronSigmaSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2
@@ -1903,6 +1919,21 @@ $(ERNIE55_FLASH_MXFP4_TP16_SERVING_ADAPTER): $(ERNIE55_FLASH_ADAPTER_DEPS) | bui
 
 $(ERNIE55_FLASH_FP8_TP16_SERVING_ADAPTER): $(ERNIE55_FLASH_ADAPTER_DEPS) | build
 	$(call ERNIE55_FLASH_ADAPTER_RECIPE,be26a1d08b61,SPARK_WEIGHT_CODEC_FP8_E4M3,ernie55-flash-fp8-tp16,baidu/ERNIE-5.5-Flash-Preview-FP8,ernie55_flash_fp8_tp16_stage)
+
+GIGACHAT4_ADAPTER_DEPS := $(GIGACHAT4_TP16_SOURCES) $(GIGACHAT4_37B_CONTRACT) $(GIGACHAT4_708B_CONTRACT) $(SKL2_GIGACHAT4_EMBEDDED) modules/gigachat4_tp16_resident_decode_stage/include/sparkpipe/spark_gigachat4_tp16_stage_model.h model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h model-families/gigachat4/source/gigachat4_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)
+
+define GIGACHAT4_ADAPTER_RECIPE
+$(call adapter_module,-DGIGACHAT4_CONTRACT_SHA256=\"$(1)\" -DGIGACHAT4_MODEL_REVISION=\"$(2)\" -DGIGACHAT4_WEIGHT_CODEC=$(3) -DGIGACHAT4_ADAPTER_ID=\"$(4)\" -DGIGACHAT4_MODEL_ID=\"$(5)\" -DGIGACHAT4_MODULE_TAG=\"$(6)\" -DGIGACHAT4_PROGRAM=\"$(7)\" -DGIGACHAT4_VARIANT_HIDDEN=$(8) -DGIGACHAT4_VARIANT_LAYERS=$(9) -DGIGACHAT4_VARIANT_FULL_LAYERS=$(10) -DGIGACHAT4_VARIANT_RUNNER=$(11) -I. -Ibuild -Iinclude -Isrc -Imodules/gigachat4_tp16_resident_decode_stage/include -Imodel-families/gigachat4/include -Imodel-families/gigachat4/source -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(GIGACHAT4_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
+endef
+
+$(GIGACHAT4_37B_FP8_TP16_SERVING_ADAPTER): $(GIGACHAT4_ADAPTER_DEPS) | build
+	$(call GIGACHAT4_ADAPTER_RECIPE,$(GIGACHAT4_37B_CONTRACT_SHA256),1b4ca599016a,SPARK_WEIGHT_CODEC_FP8_E4M3,gigachat4-37b-fp8-tp16,ai-sage/GigaChat4-37B-A4B,gigachat4_37b_fp8_tp16_stage,gigachat4_37b,SPARK_GIGACHAT4_37B_HIDDEN,SPARK_GIGACHAT4_37B_LAYERS,SPARK_GIGACHAT4_37B_FULL_LAYERS,SparkGigaChat437bTp16StageModel)
+
+$(GIGACHAT4_37B_BF16_TP16_SERVING_ADAPTER): $(GIGACHAT4_ADAPTER_DEPS) | build
+	$(call GIGACHAT4_ADAPTER_RECIPE,$(GIGACHAT4_37B_CONTRACT_SHA256),1d0e8225215d,SPARK_WEIGHT_CODEC_BF16,gigachat4-37b-bf16-tp16,ai-sage/GigaChat4-37B-A4B-bf16,gigachat4_37b_bf16_tp16_stage,gigachat4_37b,SPARK_GIGACHAT4_37B_HIDDEN,SPARK_GIGACHAT4_37B_LAYERS,SPARK_GIGACHAT4_37B_FULL_LAYERS,SparkGigaChat437bTp16StageModel)
+
+$(GIGACHAT4_708B_FP8_TP16_SERVING_ADAPTER): $(GIGACHAT4_ADAPTER_DEPS) | build
+	$(call GIGACHAT4_ADAPTER_RECIPE,$(GIGACHAT4_708B_CONTRACT_SHA256),4606462222c9,SPARK_WEIGHT_CODEC_FP8_E4M3,gigachat4-708b-fp8-tp16,ai-sage/GigaChat4-708B-A41B,gigachat4_708b_fp8_tp16_stage,gigachat4_708b,SPARK_GIGACHAT4_708B_HIDDEN,SPARK_GIGACHAT4_708B_LAYERS,SPARK_GIGACHAT4_708B_FULL_LAYERS,SparkGigaChat4708bTp16StageModel)
 
 $(ERGO_TP16_SERVING_ADAPTER): $(ERGO_TP16_SOURCES) $(ERGO_TP16_CONTRACT) $(SKL2_ERGO_EMBEDDED) modules/ergo_tp16_resident_decode_stage/include/sparkpipe/spark_ergo_tp16_stage_model.h model-families/ergo/source/ergo_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 	$(call adapter_module,-DERGO_TP16_CONTRACT_SHA256=\"$(ERGO_TP16_CONTRACT_SHA256)\" -I. -Ibuild -Iinclude -Isrc -Imodules/ergo_tp16_resident_decode_stage/include -Imodel-families/ergo/source -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(ERGO_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
@@ -2236,6 +2267,10 @@ $(MISTRAL4_DSPARK_DRAFTER_MODULE): modules/mistral4_dspark_draft_stage/source/sp
 $(ERNIE55_DSPARK_DRAFTER_MODULE): modules/ernie55_dspark_draft_stage/source/spark_ernie55_dspark_module.c model-families/ernie55/include/sparkpipe/spark_ernie55_model.h $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_ERNIE55_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NORM_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) -Imodel-families/ernie55/include $< $(DRAFTER_C99_LINK) -o $@
+
+$(GIGACHAT4_MTP_DRAFTER_MODULE): modules/gigachat4_mtp_draft_stage/source/spark_gigachat4_mtp_module.c model-families/gigachat4/include/sparkpipe/spark_gigachat4_model.h $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_GIGACHAT4_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) $(SKL2_NORM_EMBEDDED) inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	@mkdir -p $(@D)
+	$(CC) $(DRAFTER_C99_FLAGS) -Imodel-families/gigachat4/include $< $(DRAFTER_C99_LINK) -o $@
 
 $(DRAFTER_MODULES): inference/runner/draft_stage.h
 

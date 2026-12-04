@@ -1596,10 +1596,17 @@ CEILING = 381715
 # target taps), ernie55_dspark_draft_stage (3-layer SWA HCA+mHC+512E Latent MoE
 # + Markov+MultiMax head), ernie55.skl2, and pure-C pack-ernie55 +
 # pack-ernie55-dspark (+1498 inference, +859 skl2, +760 tools; exact counts).
-CEILING = 224678
-INFERENCE_CEILING = 157698
-SKL2_CEILING = 30974
-TOOLS_CEILING = 36006
+# GigaChat4 family (37B-A4B FP8/BF16 & 708B-A41B FP8) TP16 & embedded 1-layer
+# MTP drafter: unified gigachat4_stage.h (3:1 GatedDeltaNet + MLA/DSA with
+# GatedNorm pre/post residual scaling, YaRN RoPE, gated attention, sigmoid-top8
+# SwiGLU-limit=10 MoE + shared expert, final logit softcap=30, target taps),
+# gigachat4_mtp_draft_stage (1-layer MLA+dense MTP drafter), gigachat4.skl2,
+# and pure-C pack-gigachat4 + pack-gigachat4-mtp (+1416 inference, +262 skl2,
+# +480 tools; exact counts).
+CEILING = 226836
+INFERENCE_CEILING = 159114
+SKL2_CEILING = 31236
+TOOLS_CEILING = 36486
 
 
 ROOT = Path(__file__).resolve().parent.parent
