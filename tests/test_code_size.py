@@ -1609,10 +1609,16 @@ CEILING = 381715
 # {1,11,21,31}), concept-file skl2 kernels, hy4_tp16_resident_decode_stage
 # FP8/BF16 variants, and pure-C pack-hy4-flash (+332 inference, +199 skl2,
 # +625 tools; exact counts).
-CEILING = 227992
-INFERENCE_CEILING = 159446
-SKL2_CEILING = 31435
-TOOLS_CEILING = 37111
+# Beam-1.0-501B-A23B (BF16 & FP8) TP16 support: spark_beam_model.h + beam_stage.h
+# (43 sliding RoPE window=512 + 9 full NoPE scalable-softmax GQA layers with
+# QK-norm, head-biased output gate, pre/post RMSNorm depth-scaled residual add,
+# 3 dense + 49 256E/top-8 n_group=8/topk_group=4 F32-router MoE layers, final
+# logit softcap=30), beam.skl2, beam_tp16_resident_decode_stage BF16/FP8
+# adapters, and pure-C pack-beam (+752 inference, +158 skl2, +375 tools; exact).
+CEILING = 229277
+INFERENCE_CEILING = 160198
+SKL2_CEILING = 31593
+TOOLS_CEILING = 37486
 
 
 ROOT = Path(__file__).resolve().parent.parent

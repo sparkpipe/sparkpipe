@@ -316,7 +316,7 @@ def test_differential_models_and_dedup():
         "deepseek_v41_flash", "kimi_k31_pro",
         "glm53", "glm53_flash",
         "gemma4_31b", "gemma4_26b_a4b", "ling_30_flash",
-        "mimo26", "motif", "hy4", "inkling2_mini", "inkling2_small", "ergo", "muse_spark", "minimax_m31_flash", "step5_preview", "nemotron_h", "drafters", "nemotron_sigma", "raon1", "mistral4", "ernie55", "gigachat4",
+        "mimo26", "motif", "hy4", "inkling2_mini", "inkling2_small", "ergo", "muse_spark", "minimax_m31_flash", "step5_preview", "nemotron_h", "drafters", "nemotron_sigma", "raon1", "mistral4", "ernie55", "gigachat4", "beam",
     }
     assert set(plan["models"].keys()) == expected_models, plan["models"].keys()
     assert plan["models"]["deepseek_v41_flash"]["inheritance"] == [
@@ -518,6 +518,7 @@ def test_full_cubin_emission_and_cli():
                 "hy4_multi_linear_mxfp8_128x128", "hy4_moe_mma_w1w3_mxfp8_m64", "hy4_moe_mma_w2_fp8_m96",
                 "hy4_flash_index_pool_group_128", "hy4_flash_index_score_groups_256",
                 "hy4_flash_engram_gather_norm_fp8_128", "hy4_flash_engram_gate_add_256", "hy4_flash_sigmoid_topk16_32",
+                "beam_attn_prep_store_rope", "beam_attn_prep_store_nope", "beam_attn_gate_bias_128", "beam_post_norm_depth_add_256",
                 "draft_topk_bf16_pass1_256", "draft_markov_row_256", "draft_split_gqa128_ring_256",
                 "draft_ring_single_pass_160", "draft_k31_ctx_attn_256", "draft_q38_attn_split_128",
                 "draft_ds41_expert_down_256", "draft_g53f_conv_fin_rms_256",

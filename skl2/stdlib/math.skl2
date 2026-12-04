@@ -820,3 +820,13 @@
     unroll (j = 0..4) { reg f32x4 _d = cvt_e4m3x4_f32x4(w[j]); reg u32 _v0 = (j < 2) ? a0[j << 1] : a1[(j - 2) << 1]; reg u32 _v1 = (j < 2) ? a0[(j << 1) + 1] : a1[((j - 2) << 1) + 1]; _p0 = fma(_d.x, bf16_lo(_v0), _p0); _p1 = fma(_d.y, bf16_hi(_v0), _p1); _p2 = fma(_d.z, bf16_lo(_v1), _p2); _p3 = fma(_d.w, bf16_hi(_v1), _p3); }
     acc = fma(sc, (_p0 + _p1) + (_p2 + _p3), acc);
 }
+@export macro rope_turns_sincos_f32(fpos, turns_hi, turns_lo, pair_idx, out_sin, out_cos) {
+    reg f32 _th = u32_as_f32(ldg32_persist(ptr_add(turns_hi, pair_idx, 4)));
+    reg f32 _tl = u32_as_f32(ldg32_persist(ptr_add(turns_lo, pair_idx, 4)));
+    reg f32 _ph = fpos * _th;
+    reg f32 _pe = fma(fpos, _th, 0.0f - _ph);
+    reg f32 _kf = fma(_ph, 1.0f, 12582912.0f) - 12582912.0f;
+    reg f32 _tr = (_ph - _kf) + fma(fpos, _tl, _pe);
+    reg f32 _ang = fma(_tr, 6.2831854820251465f, _tr * -1.7484555314695172e-7f);
+    sincos_exact_f32(_ang, out_sin, out_cos);
+}

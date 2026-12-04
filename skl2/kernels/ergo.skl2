@@ -16,14 +16,7 @@ macro ergo_res_gate_step(br_val, inv_rms, nw_val, gw_val, res_val, out_res) {
 }
 
 macro ergo_rope_pair_hi_lo(fpos, turns_hi, turns_lo, pair_idx, x_even, x_odd, out_even, out_odd) {
-    reg f32 _th = u32_as_f32(ldg32_persist(ptr_add(turns_hi, pair_idx, 4)));
-    reg f32 _tl = u32_as_f32(ldg32_persist(ptr_add(turns_lo, pair_idx, 4)));
-    reg f32 _ph = fpos * _th;
-    reg f32 _pe = fma(fpos, _th, 0.0f - _ph);
-    reg f32 _kf = fma(_ph, 1.0f, 12582912.0f) - 12582912.0f;
-    reg f32 _tr = (_ph - _kf) + fma(fpos, _tl, _pe);
-    reg f32 _ang = fma(_tr, 6.2831854820251465f, _tr * -1.7484555314695172e-7f);
-    reg f32 _sn = 0.0f; reg f32 _cs = 0.0f; sincos_exact_f32(_ang, _sn, _cs);
+    reg f32 _sn = 0.0f; reg f32 _cs = 0.0f; rope_turns_sincos_f32(fpos, turns_hi, turns_lo, pair_idx, _sn, _cs);
     reg f32 _cb = bf16_lo(f32_to_bf16(_cs)); reg f32 _sb = bf16_lo(f32_to_bf16(_sn));
     out_even = fma(x_even, _cb, 0.0f - x_odd * _sb);
     out_odd = fma(x_odd, _cb, x_even * _sb);

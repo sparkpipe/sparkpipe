@@ -453,6 +453,34 @@ ADAPTERS = (
         0,
         0,
     ),
+    (
+        "beam_bf16",
+        "modules/beam_tp16_resident_decode_stage/source/spark_beam_tp16_stage_serving.c",
+        ["modules/beam_tp16_resident_decode_stage/include", "model-families/beam/include"],
+        [
+            f'-DBEAM_TP16_CONTRACT_SHA256="{SHA}"',
+            "-DBEAM_TP16_WEIGHT_CODEC=SPARK_WEIGHT_CODEC_BF16",
+            '-DBEAM_TP16_ADAPTER_ID="beam-bf16-tp16"',
+            '-DBEAM_TP16_MODULE_TAG="beam_bf16_tp16_stage"',
+        ],
+        "SparkBeamTp16StageModel",
+        16,
+        1,
+    ),
+    (
+        "beam_fp8",
+        "modules/beam_tp16_resident_decode_stage/source/spark_beam_tp16_stage_serving.c",
+        ["modules/beam_tp16_resident_decode_stage/include", "model-families/beam/include"],
+        [
+            f'-DBEAM_TP16_CONTRACT_SHA256="{SHA}"',
+            "-DBEAM_TP16_WEIGHT_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3",
+            '-DBEAM_TP16_ADAPTER_ID="beam-fp8-tp16"',
+            '-DBEAM_TP16_MODULE_TAG="beam_fp8_tp16_stage"',
+        ],
+        "SparkBeamTp16StageModel",
+        16,
+        1,
+    ),
 )
 
 HARNESS = """
