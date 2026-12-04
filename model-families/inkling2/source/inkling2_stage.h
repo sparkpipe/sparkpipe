@@ -94,6 +94,9 @@ typedef struct Inkling2State
 	uint16_t *router_logits_bf16, *moe_inter_bf16, *moe_packed_out;
 	uint32_t *route_idx, *group_row_offset, *route_packed_row, *route_source_token, *tile_prefix_up, *tile_prefix_down;
 	float *route_wt, *attn_split_buf;
+	uint16_t *tap_slab;
+	uint64_t tap_stride;
+	int16_t tap_output[INK2_LOGICAL_LAYERS + 1u];
 } Inkling2State;
 
 typedef struct Inkling2Frame { const SparkStageRunnerStep *step; uint32_t n_blocks, pre_loop_blocks; } Inkling2Frame;
@@ -364,6 +367,24 @@ static inline SparkStatus Ink2StepBegin(void *model, const SparkStageRunnerStep 
 	return SPARK_STATUS_OK;
 }
 
+static inline SparkStatus Ink2MaybeTap(const Inkling2State *s, const SparkStageRunnerStep *step, uint32_t visit, const void *src, bool in_f32, SparkGpuStream stream)
+{
+	if ( s->tap_slab == 0 || visit > INK2_LOGICAL_LAYERS || s->tap_output[visit] < 0 ) return SPARK_STATUS_OK;
+	uint16_t *dst = s->tap_slab + (uint64_t)step->dispatch_row_offset * s->tap_stride + (uint64_t)s->tap_output[visit] * INK2_HIDDEN;
+	const uint32_t gx = (INK2_HIDDEN + 255u) / 256u;
+	const SparkGpuError err = in_f32
+		? Inkling2Skl2_ink2_tap_f32_to_bf16(gx, step->rows, 1u, 0u, 1u, stream, src, dst, step->rows, INK2_HIDDEN, s->tap_stride)
+		: Inkling2Skl2_ink2_tap_bf16(gx, step->rows, 1u, 0u, 1u, stream, src, dst, step->rows, INK2_HIDDEN, s->tap_stride);
+	return err == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+}
+
+static inline SparkStatus Ink2TapPlan(void *model, const SparkStageRunnerTapPlan *plan)
+{
+	Inkling2State *s = (Inkling2State *)model;
+	if ( !s ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return CudaStageTapPlanApplyC(INK2_TAG, "logical layer outputs 0..47 are post-MLP hidden states and 48 is post-final-norm", plan, s->tap_output, INK2_LOGICAL_LAYERS + 1u, &s->tap_slab, &s->tap_stride, 0);
+}
+
 static inline SparkStatus Ink2StepLayer(void *model, void *frame_raw, uint32_t index, void *stream_ptr)
 {
 	Inkling2State *s = (Inkling2State *)model;
@@ -371,6 +392,7 @@ static inline SparkStatus Ink2StepLayer(void *model, void *frame_raw, uint32_t i
 	SparkGpuStream stream = (SparkGpuStream)stream_ptr;
 	const SparkStageRunnerStep *step = f->step;
 	const uint32_t row_floats = step->rows * INK2_HIDDEN, copy_grid = ((row_floats >> 2u) + 255u) / 256u;
+	const uint32_t visit = index < INK2_LOOP_END ? index : INK2_LOOP_END + (INK2_LOOP_PASSES - 1u) * INK2_LOOP_LAYERS + (index - INK2_LOOP_END);
 	SparkStatus st;
 	if ( index >= INK2_LAYERS ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( index == INK2_LOOP_START )
@@ -380,18 +402,23 @@ static inline SparkStatus Ink2StepLayer(void *model, void *frame_raw, uint32_t i
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( (st = Ink2RunLayer(s, index, index, false, &f->n_blocks, step, stream)) != SPARK_STATUS_OK ) return st;
+	if ( (st = Ink2MaybeTap(s, step, visit, s->hidden_f32, true, stream)) != SPARK_STATUS_OK ) return st;
 	if ( index == INK2_LOOP_END - 1u )
 	{
 		for ( uint32_t pass = 1u; pass < INK2_LOOP_PASSES; ++pass )
 		{
 			const uint32_t cache_base = INK2_LAYERS + (pass - 1u) * INK2_LOOP_LAYERS;
+			const uint32_t visit_base = INK2_LOOP_END + (pass - 1u) * INK2_LOOP_LAYERS;
 			if ( Inkling2Skl2_ink2_copy_f32(copy_grid, 1u, 1u, 0u, 1u, stream, s->block_states + (uint64_t)(f->pre_loop_blocks + 1u) * row_floats, s->prev_block_state, row_floats) != SPARK_GPU_SUCCESS ||
 				Inkling2Skl2_ink2_copy_f32(copy_grid, 1u, 1u, 0u, 1u, stream, s->hidden_f32, s->prev_hidden, row_floats) != SPARK_GPU_SUCCESS ||
 				Inkling2Skl2_ink2_copy_f32(copy_grid, 1u, 1u, 0u, 1u, stream, s->pre_loop_hidden, s->hidden_f32, row_floats) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			f->n_blocks = f->pre_loop_blocks;
 			for ( uint32_t l = INK2_LOOP_START; l < INK2_LOOP_END; ++l )
+			{
 				if ( (st = Ink2RunLayer(s, l, cache_base + (l - INK2_LOOP_START), true, &f->n_blocks, step, stream)) != SPARK_STATUS_OK ) return st;
+				if ( (st = Ink2MaybeTap(s, step, visit_base + (l - INK2_LOOP_START), s->hidden_f32, true, stream)) != SPARK_STATUS_OK ) return st;
+			}
 		}
 	}
 	CudaStageLayerDone(Ink2BaseC(s), index);
@@ -408,7 +435,8 @@ static inline SparkStatus Ink2StepEnd(void *model, void *frame_raw, SparkStatus 
 	if ( Inkling2Skl2_ink2_attn_res_f32(rows, 1u, 1u, 0u, 1u, stream, s->block_states, s->hidden_f32, s->output_query, s->attn_res_out, rows, rows, H, f->n_blocks, 1u, INK2_EPSILON, 1.0f / sqrtf((float)H)) != SPARK_GPU_SUCCESS ||
 		Inkling2Skl2_ink2_rmsnorm_f32_to_bf16(rows, 1u, 1u, 0u, 1u, stream, s->attn_res_out, s->head_norm, f->step->hidden_bf16, rows, H, INK2_EPSILON) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return CudaStageLaunched();
+	status = Ink2MaybeTap(s, f->step, INK2_LOGICAL_LAYERS, f->step->hidden_bf16, false, stream);
+	return status == SPARK_STATUS_OK ? CudaStageLaunched() : status;
 }
 
 CUDA_STAGE_DEFINE_STEP(Ink2Step, Ink2StepBegin, Ink2StepLayer, Ink2StepEnd, Inkling2Frame, INK2_LAYERS)
@@ -452,6 +480,7 @@ static inline SparkStatus Ink2ConfigFn(void *model, const SparkStageRunnerConfig
 	if ( st != SPARK_STATUS_OK ) return st;
 	s->mxfp8_layer_mask = 0u;
 	(void)SparkNamedPackConfigU32(&s->pack_state.pack, "mxfp8_layer_mask", &s->mxfp8_layer_mask);
+	for ( uint32_t i = 0u; i <= INK2_LOGICAL_LAYERS; ++i ) s->tap_output[i] = -1;
 	return SPARK_STATUS_OK;
 }
 

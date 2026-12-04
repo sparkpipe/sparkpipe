@@ -1565,10 +1565,14 @@ CEILING = 379779
 CEILING = 381622
 CEILING = 381652
 CEILING = 381715
-CEILING = 215372
-INFERENCE_CEILING = 153856
-SKL2_CEILING = 28562
-TOOLS_CEILING = 32954
+# Qwen4-35B-A3B (NVFP4+FP8-PLE and BF16) serving adapter, HC/Inkling2 tap
+# support, shared DFlash2 stage + qwen4_35b/inkling2_mini DFlash2 drafters,
+# and pure-C pack-qwen4 + generic pack-dflash2 packers (+44 inference, +10 skl2,
+# +681 tools; exact counts).
+CEILING = 216072
+INFERENCE_CEILING = 153895
+SKL2_CEILING = 28563
+TOOLS_CEILING = 33614
 
 
 ROOT = Path(__file__).resolve().parent.parent

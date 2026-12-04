@@ -878,3 +878,13 @@ instantiate ink2_moe_mma_tpl<1, 1, 2, 0, 2, 128> as ink2_moe_mxfp8_mma_w1w3_m32;
 instantiate ink2_moe_mma_tpl<1, 0, 2, 0, 2, 128> as ink2_moe_mxfp8_mma_w2_m32;
 instantiate ink2_moe_mma_tpl<1, 1, 4, 1, 2, 128> as ink2_moe_mxfp8_mma_w1w3_m64;
 instantiate ink2_moe_mma_tpl<1, 0, 4, 1, 3, 128> as ink2_moe_mxfp8_mma_w2_m64;
+@pdl @concept(memory) template kernel[256, 32] ink2_tap_copy_tpl<IN_F32>(global u32* src, global u16* dst, u32 rows, u32 dim, u64 dst_stride) {
+    acqbulk(); reg u32 row = ctaid_y(); reg u32 col = ctaid_x() * 256 + tid_x(); reg u32 ds = dst_stride[0];
+    if (row < rows && col < dim) {
+        reg u32 v = 0;
+        if constexpr (IN_F32 == 1) { v = f32_to_bf16(u32_as_f32(ldg32_stream(ptr_add(src, row * dim + col, 4)))); }
+        else { v = ldg16_stream(ptr_add(src, row * dim + col, 2)); }
+        stg16(ptr_add(dst, row * ds + col, 2), v);
+    } preexit(); }
+instantiate ink2_tap_copy_tpl<1> as ink2_tap_f32_to_bf16;
+instantiate ink2_tap_copy_tpl<0> as ink2_tap_bf16;

@@ -1,0 +1,66 @@
+{
+ "schema_version": 1,
+ "lane": "qwen4-35b-a3b",
+ "model_id": "Qwen/Qwen4-35B-A3B",
+ "architecture": "Qwen4MoeForConditionalGeneration (model_type qwen4_moe; text model_type qwen4_moe_text)",
+ "source_revision": "7d83fac3c8f0",
+ "bf16_revision": "849378c8db0d",
+ "model": {
+  "hidden_dimension": 2048,
+  "layer_count": 40,
+  "vocabulary_size": 248320,
+  "attention_head_count": 16,
+  "kv_head_count": 2,
+  "head_dimension": 256,
+  "mtp_layer_count": 1,
+  "maximum_context_tokens": 1048576,
+  "full_attention_interval": 4,
+  "rms_norm_epsilon": 1e-06,
+  "moe_intermediate_dimension": 512,
+  "shared_expert_intermediate_dimension": 512,
+  "routed_expert_count": 256,
+  "experts_per_token": 8,
+  "bos_token_id": 248044,
+  "eos_token_id": 248044
+ },
+ "hybrid_attention": {
+  "period": 4,
+  "full_phase": 3,
+  "linear_layer_count": 30,
+  "full_layer_count": 10
+ },
+ "linear_attn": {
+  "key_head_count": 16,
+  "value_head_count": 32,
+  "key_dimension": 128,
+  "value_dimension": 128,
+  "short_conv_kernel": 4
+ },
+ "attention": {
+  "query_rows": 8192,
+  "kv_rows": 512,
+  "rope_dimension": 64,
+  "rope_theta": 10000000.0,
+  "partial_rotary_factor": 0.25
+ },
+ "hyper_connection": {
+  "stream_count": 4,
+  "lowrank_dimension": 256
+ },
+ "indexer": {
+  "head_count": 4,
+  "kv_head_count": 1,
+  "head_dimension": 128,
+  "budget": 2048,
+  "compress_ratio": 4
+ },
+ "ple": {
+  "layer_index_weights": 1,
+  "ngram_size": 3,
+  "heads_per_ngram": 8,
+  "head_dimension": 128,
+  "shard_count": 128,
+  "conv_kernel": 4,
+  "conv_dilation": 3
+ }
+}

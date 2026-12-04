@@ -1403,20 +1403,20 @@ static int SpCmdVerify(int argc, char **argv)
     return 0;
 }
 
-static bool SpWriterAppendEntry(
+static bool SpWriterAppendChunks(
     SpRankWriter *w,
     const char *name,
     const char *kind,
     const uint32_t *shape,
     uint32_t shape_count,
-    const void *data,
-    size_t data_size,
-    bool has_global_scale,
-    float global_scale)
+    const void *const *chunks,
+    const size_t *sizes,
+    size_t chunk_count)
 {
-    uint64_t pad;
+    uint64_t pad, total = 0u;
     uint8_t zeros[SPARK_NAMED_PACK_ALIGNMENT];
     SpOutTensor *e;
+    size_t i;
 
     if (strlen(name) >= SPARK_NAMED_PACK_MAX_NAME_BYTES ||
         strlen(kind) >= SPARK_NAMED_PACK_MAX_KIND_BYTES ||
@@ -1435,9 +1435,13 @@ static bool SpWriterAppendEntry(
         }
         w->payload_offset += pad;
     }
-    if (data_size > 0u && fwrite(data, sizeof(uint8_t), data_size, w->payload_fp) != data_size)
+    for (i = 0u; i < chunk_count; ++i)
     {
-        return false;
+        if (sizes[i] > 0u && fwrite(chunks[i], sizeof(uint8_t), sizes[i], w->payload_fp) != sizes[i])
+        {
+            return false;
+        }
+        total += (uint64_t)sizes[i];
     }
     if (w->entry_count == w->entry_cap)
     {
@@ -1455,15 +1459,35 @@ static bool SpWriterAppendEntry(
     (void)SparkCopyString(e->name, (uint32_t)sizeof(e->name), name);
     (void)SparkCopyString(e->kind, (uint32_t)sizeof(e->kind), kind);
     e->offset = w->payload_offset;
-    e->payload_size = (uint64_t)data_size;
+    e->payload_size = total;
     e->shape_count = shape_count;
     if (shape_count > 0u)
     {
         memcpy(e->shape, shape, shape_count * sizeof(uint32_t));
     }
-    e->has_global_scale = has_global_scale;
-    e->global_scale = global_scale;
-    w->payload_offset += (uint64_t)data_size;
+    w->payload_offset += total;
+    return true;
+}
+
+static bool SpWriterAppendEntry(
+    SpRankWriter *w,
+    const char *name,
+    const char *kind,
+    const uint32_t *shape,
+    uint32_t shape_count,
+    const void *data,
+    size_t data_size,
+    bool has_global_scale,
+    float global_scale)
+{
+    const void *chunks[1] = { data };
+    const size_t sizes[1] = { data_size };
+    if (!SpWriterAppendChunks(w, name, kind, shape, shape_count, chunks, sizes, data_size > 0u ? 1u : 0u))
+    {
+        return false;
+    }
+    w->entries[w->entry_count - 1u].has_global_scale = has_global_scale;
+    w->entries[w->entry_count - 1u].global_scale = global_scale;
     return true;
 }
 
@@ -2456,18 +2480,19 @@ static int SpCmdPack(int argc, char **argv)
     return ok ? 0 : 1;
 }
 
-#include "sparkpipe_pack_minimax_m3.h"
-#include "sparkpipe_pack_nemotron.h"
+static int SpCmpTensorKey(const void *key, const void *elem)
+{
+    return strcmp((const char *)key, ((const SpTensorMeta *)elem)->name);
+}
 
 static const SpTensorMeta *SpFindTensor(const SpCheckpoint *ckpt, const char *name)
 {
-    size_t i;
-    for (i = 0u; i < ckpt->tensor_count; ++i)
-    {
-        if (strcmp(ckpt->tensors[i].name, name) == 0) return &ckpt->tensors[i];
-    }
-    return 0;
+    return (const SpTensorMeta *)bsearch(name, ckpt->tensors, ckpt->tensor_count, sizeof(*ckpt->tensors), SpCmpTensorKey);
 }
+
+#include "sparkpipe_pack_dflash2.h"
+#include "sparkpipe_pack_minimax_m3.h"
+#include "sparkpipe_pack_nemotron.h"
 
 static bool SpErgoEmitF32ToBf16RowShard(SpRankWriter *writers, uint32_t tp, const char *out_name,
     const uint8_t *raw, uint32_t rows, uint32_t cols)
@@ -3120,11 +3145,13 @@ static int SpCmdPackMuseSparkDrafter(int argc, char **argv)
     return ok ? 0 : 1;
 }
 
+#include "sparkpipe_pack_qwen4.h"
+
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-nemotron|pack-nemotron-sigma> [options]\n");
+        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-nemotron|pack-nemotron-sigma> [options]\n");
         return 2;
     }
     if (strcmp(argv[1], "inspect") == 0) return SpCmdInspect(argc - 2, argv + 2);
@@ -3136,6 +3163,8 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "pack-muse-spark-drafter") == 0) return SpCmdPackMuseSparkDrafter(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-minimax-m3") == 0) return SpCmdPackMinimaxM3(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-minimax-m3-dflash2") == 0) return SpCmdPackMinimaxM3Dflash2(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-dflash2") == 0) return SpCmdPackDflash2(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-qwen4") == 0) return SpCmdPackQwen4(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-nemotron") == 0) return SpCmdPackNemotron(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-nemotron-sigma") == 0) return SpCmdPackNemotronSigma(argc - 2, argv + 2);
     fprintf(stderr, "sparkpipe_pack: unknown subcommand '%s'\n", argv[1]);
