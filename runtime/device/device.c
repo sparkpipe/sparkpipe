@@ -21,7 +21,8 @@ _Static_assert((0u DEVICE_PROPERTIES(DEVICE_PROPERTY_OR)) == (0u DEVICE_PROPERTI
 static void DeviceProgramOpsEnsure(void);
 static void DeviceProgramOpsLoad(void);
 static void DeviceProgramOpsUnload(void);
-static void DeviceProgramOpStamp(uint32_t op, SparkDeviceQueue *queue);
+static SparkStatus DeviceProgramOpSlot(uint32_t op, uint64_t queue_id, const char *operation, int32_t *slot);
+static void DeviceProgramOpStamp(uint32_t op, int32_t slot, SparkDeviceQueue *queue);
 
 typedef struct SparkDeviceSlot {
 	SparkDeviceAllocation *allocation;
@@ -891,7 +892,7 @@ SparkStatus SparkDeviceCopy(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 {
 	SparkDeviceAllocation *target = 0, *origin = 0;
 	SparkDeviceDirection direction;
-	int32_t target_slot, origin_slot;
+	int32_t target_slot, origin_slot, op_slot = -1;
 	SparkStatus status;
 	DeviceProgramOpsEnsure();
 	pthread_mutex_lock(&device_mutex);
@@ -911,6 +912,8 @@ SparkStatus SparkDeviceCopy(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"copy",target->owner,0,"source and destination overlap");
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceStampPair(target,origin,queue->id,&target_slot,&origin_slot,"copy");
+	if ( status == SPARK_STATUS_OK && queue->recording == 0 )
+		status = DeviceProgramOpSlot(SPARK_DEVICE_PROGRAM_OP_COPY,queue->id,"copy",&op_slot);
 	if ( status == SPARK_STATUS_OK ) {
 		if ( DeviceDeviceSide(origin) != 0u )
 			direction = DeviceDeviceSide(target) != 0u ? SPARK_DEVICE_DEVICE_TO_DEVICE : SPARK_DEVICE_DEVICE_TO_HOST;
@@ -932,13 +935,8 @@ SparkStatus SparkDeviceCopy(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 	} else if ( status == SPARK_STATUS_OK ) {
 		queue->submitted++;
 		status = SparkDeviceBackendCopy(queue,direction,target,destination.offset,origin,source.offset,bytes);
-		if ( status != SPARK_STATUS_OK )
-			queue->submitted--;
-		else {
-			DeviceStamp(target,target_slot,queue->id,queue->submitted);
-			DeviceStamp(origin,origin_slot,queue->id,queue->submitted);
-			DeviceProgramOpStamp(SPARK_DEVICE_PROGRAM_OP_COPY,queue);
-		}
+		if ( status != SPARK_STATUS_OK ) queue->submitted--;
+		else { DeviceStamp(target,target_slot,queue->id,queue->submitted); DeviceStamp(origin,origin_slot,queue->id,queue->submitted); DeviceProgramOpStamp(SPARK_DEVICE_PROGRAM_OP_COPY,op_slot,queue); }
 	}
 	pthread_mutex_unlock(&device_mutex);
 	return(status);
@@ -997,7 +995,7 @@ SparkStatus SparkDeviceCopyAddresses(SparkDeviceQueue *queue, SparkDeviceAddress
 	SparkDeviceAllocation *target = 0, *origin = 0;
 	uint64_t target_at = 0u, origin_at = 0u;
 	uint32_t target_mapped = 0u, origin_mapped = 0u;
-	int32_t target_slot = 0, origin_slot = 0;
+	int32_t target_slot = 0, origin_slot = 0, op_slot = -1;
 	SparkStatus status;
 	DeviceProgramOpsEnsure();
 	pthread_mutex_lock(&device_mutex);
@@ -1023,15 +1021,16 @@ SparkStatus SparkDeviceCopyAddresses(SparkDeviceQueue *queue, SparkDeviceAddress
 		int32_t unused_slot = 0;
 		status = DeviceStampPair(target != 0 ? target : origin,0,queue->id,target != 0 ? &target_slot : &origin_slot,&unused_slot,"copy_addresses");
 	}
+	if ( status == SPARK_STATUS_OK )
+		status = DeviceProgramOpSlot(SPARK_DEVICE_PROGRAM_OP_COPY,queue->id,"copy_addresses",&op_slot);
 	if ( status == SPARK_STATUS_OK ) {
 		queue->submitted++;
 		status = SparkDeviceBackendCopyMapped(queue,target,target_at,origin,origin_at,bytes);
-		if ( status != SPARK_STATUS_OK )
-			queue->submitted--;
+		if ( status != SPARK_STATUS_OK ) queue->submitted--;
 		else {
 			if ( target != 0 ) DeviceStamp(target,target_slot,queue->id,queue->submitted);
 			if ( origin != 0 ) DeviceStamp(origin,origin_slot,queue->id,queue->submitted);
-			DeviceProgramOpStamp(SPARK_DEVICE_PROGRAM_OP_COPY,queue);
+			DeviceProgramOpStamp(SPARK_DEVICE_PROGRAM_OP_COPY,op_slot,queue);
 		}
 	}
 	pthread_mutex_unlock(&device_mutex);
@@ -1041,7 +1040,7 @@ SparkStatus SparkDeviceCopyAddresses(SparkDeviceQueue *queue, SparkDeviceAddress
 SparkStatus SparkDeviceFill(SparkDeviceQueue *queue, SparkDeviceRange destination, uint8_t value, uint64_t bytes)
 {
 	SparkDeviceAllocation *target = 0;
-	int32_t target_slot, unused_slot;
+	int32_t target_slot, unused_slot, op_slot = -1;
 	SparkStatus status;
 	DeviceProgramOpsEnsure();
 	pthread_mutex_lock(&device_mutex);
@@ -1056,6 +1055,8 @@ SparkStatus SparkDeviceFill(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"fill",target->owner,0,"destination is read only");
 	if ( status == SPARK_STATUS_OK )
 		status = DeviceStampPair(target,0,queue->id,&target_slot,&unused_slot,"fill");
+	if ( status == SPARK_STATUS_OK && queue->recording == 0 )
+		status = DeviceProgramOpSlot(SPARK_DEVICE_PROGRAM_OP_FILL,queue->id,"fill",&op_slot);
 	if ( status == SPARK_STATUS_OK && queue->recording != 0 ) {
 		SparkDeviceNode node;
 		memset(&node,0,sizeof(node));
@@ -1070,12 +1071,8 @@ SparkStatus SparkDeviceFill(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 	} else if ( status == SPARK_STATUS_OK ) {
 		queue->submitted++;
 		status = SparkDeviceBackendFill(queue,target,destination.offset,value,bytes);
-		if ( status != SPARK_STATUS_OK )
-			queue->submitted--;
-		else {
-			DeviceStamp(target,target_slot,queue->id,queue->submitted);
-			DeviceProgramOpStamp(SPARK_DEVICE_PROGRAM_OP_FILL,queue);
-		}
+		if ( status != SPARK_STATUS_OK ) queue->submitted--;
+		else { DeviceStamp(target,target_slot,queue->id,queue->submitted); DeviceProgramOpStamp(SPARK_DEVICE_PROGRAM_OP_FILL,op_slot,queue); }
 	}
 	pthread_mutex_unlock(&device_mutex);
 	return(status);
@@ -2091,11 +2088,18 @@ static void DeviceProgramOpsEnsure(void)
 {
 	if ( __atomic_load_n(&device_initialized,__ATOMIC_ACQUIRE) != 0u && SparkDeviceBackendProgramLowersCopies() != 0u && __atomic_load_n(&device_program_ops_tried,__ATOMIC_ACQUIRE) == 0u ) DeviceProgramOpsLoad();
 }
-static void DeviceProgramOpStamp(uint32_t op, SparkDeviceQueue *queue)
+static SparkStatus DeviceProgramOpSlot(uint32_t op, uint64_t queue_id, const char *operation, int32_t *slot)
 {
 	SparkDeviceKernel *k = op < 2u ? device_program_op_kernels[op] : 0;
-	int32_t slot = k != 0 ? DeviceStampsSlot(k->stamps,queue->id) : -1;
-	if ( slot >= 0 ) DeviceStampAt(k->stamps,slot,queue->id,queue->submitted);
+	*slot = k != 0 ? DeviceStampsSlot(k->stamps,queue_id) : -1;
+	if ( k != 0 && *slot < 0 )
+		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,operation,k->name,0,"a binding is in flight on too many queues"));
+	return(SPARK_STATUS_OK);
+}
+static void DeviceProgramOpStamp(uint32_t op, int32_t slot, SparkDeviceQueue *queue)
+{
+	if ( slot >= 0 && op < 2u && device_program_op_kernels[op] != 0 )
+		DeviceStampAt(device_program_op_kernels[op]->stamps,slot,queue->id,queue->submitted);
 }
 
 static void DeviceProgramOpsLoad(void)

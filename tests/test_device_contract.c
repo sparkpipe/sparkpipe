@@ -512,13 +512,29 @@ typedef struct ContractParams
 static void TestHostMemoryShare(void)
 {
 	const SparkDeviceProperties *properties = SparkDeviceGetProperties();
-	SparkDeviceMemoryHandle host = 0u, imported = 0u, device = 0u;
-	SparkDeviceAddress filled = 0u, mapped = 0u, refused = 0u;
+	SparkDeviceMemoryHandle host = 0u, imported = 0u, device = 0u, zero_mem = 1u, one_mem = 0u;
+	SparkDeviceAddress filled = 0u, mapped = 0u, refused = 0u, zero_addr = 1u, one_addr = 0u;
 	SparkDeviceBuffer view, readback;
 	char expected[SPARK_DEVICE_ERROR_TEXT_BYTES];
-	uint64_t granularity = 0u;
+	uint64_t granularity = 0u, min_gran = 0u;
 	uint8_t *pattern;
 	int fd = -1;
+	CHECK(SparkDeviceMemoryGranularity(SPARK_DEVICE_GRANULARITY_MINIMUM,&min_gran) == SPARK_STATUS_OK && min_gran != 0u,"minimum granularity");
+	CHECK(SparkDeviceMemoryCreate(&zero_mem,0u,"contract zero mem") == SPARK_STATUS_INVALID_ARGUMENT && zero_mem == 0u,"zero-byte memory handle refused");
+	CHECK(SparkDeviceMemoryCreate(&zero_mem,UINT64_MAX & ~(min_gran - 1u),"contract overflow mem") != SPARK_STATUS_OK,"overflow memory size refused");
+	CHECK(SparkDeviceAddressReserve(&zero_addr,0u,"contract zero reserve") == SPARK_STATUS_INVALID_ARGUMENT && zero_addr == 0u,"zero-byte address reserve refused");
+	CHECK(SparkDeviceAddressReserve(&zero_addr,UINT64_MAX & ~(min_gran - 1u),"contract overflow reserve") != SPARK_STATUS_OK,"overflow address reserve refused");
+	CHECK(SparkDeviceAllocate(&view,SPARK_DEVICE_SPACE_DEVICE_PRIVATE,UINT64_MAX,"contract overflow alloc") == SPARK_STATUS_CAPACITY_EXCEEDED,"overflow allocation refused");
+	if ( SparkDeviceMemoryCreate(&one_mem,min_gran,"contract one mem") == SPARK_STATUS_OK &&
+		SparkDeviceAddressReserve(&one_addr,min_gran,"contract one addr") == SPARK_STATUS_OK )
+	{
+		CHECK(SparkDeviceMemoryMap(one_addr,0u,one_mem,0u,SPARK_DEVICE_ACCESS_DEVICE_READ) == SPARK_STATUS_INVALID_ARGUMENT,"zero-byte memory map refused");
+		CHECK(SparkDeviceMemoryMap(UINT64_MAX - 15u,min_gran,one_mem,0u,SPARK_DEVICE_ACCESS_DEVICE_READ) == SPARK_STATUS_INVALID_ARGUMENT,"wrapping memory map address refused");
+	}
+	if ( one_addr != 0u )
+		CHECK(SparkDeviceAddressRelease(one_addr,min_gran) == SPARK_STATUS_OK,"release one addr");
+	if ( one_mem != 0u )
+		CHECK(SparkDeviceMemoryRelease(one_mem) == SPARK_STATUS_OK,"release one mem");
 	if ( (properties->properties & SPARK_DEVICE_PROPERTY_HOST_MEMORY_SHARE) == 0u )
 	{
 		snprintf(expected,sizeof(expected),"the %s backend has no exportable host memory",properties->backend);
@@ -1330,6 +1346,9 @@ static void TestPrograms(SparkDeviceQueue *queue)
 static void TestTransforms(void)
 {
 	SparkDeviceTransform rows = {1, 0, 64u, 1, 0}, affine = {3, -2, 1u, 2, 5}, both = {2, 1, 8u, 3, 1}, negative = {1, -10, 1u, 1, 0};
+	SparkDeviceTransform ovf_pos = {INT32_MAX, INT32_MAX, 1u, INT32_MAX, INT32_MAX};
+	SparkDeviceTransform ovf_neg = {INT32_MIN, INT32_MIN, 1u, INT32_MAX, 0};
+	SparkDeviceTransform ovf_scl = {1, 0, 1u, INT32_MAX, INT32_MAX};
 	uint32_t fits = 0u;
 	CHECK(SparkDeviceTransformApply(0,77u,&fits) == 77u && fits == 1u,"no transform keeps the value");
 	CHECK(SparkDeviceTransformApply(&rows,1u,&fits) == 1u && fits == 1u && SparkDeviceTransformApply(&rows,64u,&fits) == 1u &&
@@ -1337,6 +1356,9 @@ static void TestTransforms(void)
 	CHECK(SparkDeviceTransformApply(&affine,4u,&fits) == 25u && fits == 1u,"value times a plus b, scaled and offset");
 	CHECK(SparkDeviceTransformApply(&both,7u,&fits) == 7u && fits == 1u,"ceil((7 * 2 + 1) / 8) * 3 + 1 is 7");
 	CHECK(SparkDeviceTransformApply(&negative,3u,&fits) == 0u && fits == 0u,"a negative intermediate does not fit");
+	CHECK(SparkDeviceTransformApply(&ovf_pos,UINT64_MAX,&fits) == 0u && fits == 0u,"positive overflow in transform arithmetic is rejected without UB");
+	CHECK(SparkDeviceTransformApply(&ovf_neg,UINT64_MAX,&fits) == 0u && fits == 0u,"negative overflow in transform arithmetic is rejected without UB");
+	CHECK(SparkDeviceTransformApply(&ovf_scl,UINT64_MAX,&fits) == 0u && fits == 0u,"scale overflow in transform arithmetic is rejected without UB");
 }
 
 static SparkDeviceTensorMapRequest TensorMapRequest(SparkDeviceAddress address)

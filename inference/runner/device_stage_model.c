@@ -90,11 +90,13 @@ SparkStatus SparkDeviceStageReserve(SparkDeviceStage *stage, uint64_t scratch_by
 		stage->recurrent_pools[pool].layers = recurrent_pools[pool].layers;
 		stage->recurrent_pools[pool].width = recurrent_pools[pool].width;
 	}
-	const uint64_t state_bytes = (uint64_t)stage->slots * SparkDeviceStageRecurrentBytes(stage);
-	if ( scratch_bytes + state_bytes > state_budget_bytes )
+	const uint64_t rec_bytes = SparkDeviceStageRecurrentBytes(stage);
+	const uint64_t state_bytes = stage->slots != 0u && rec_bytes > UINT64_MAX / stage->slots ? UINT64_MAX : (uint64_t)stage->slots * rec_bytes;
+	if ( scratch_bytes > state_budget_bytes || state_bytes > state_budget_bytes - scratch_bytes )
 	{
+		const uint64_t total_req = scratch_bytes > UINT64_MAX - state_bytes ? UINT64_MAX : scratch_bytes + state_bytes;
 		fprintf(stderr,"%s: state %llu bytes is over the %llu-byte budget (rows %u, slots %u)\n",stage->shape->tag,
-			(unsigned long long)(scratch_bytes + state_bytes),(unsigned long long)state_budget_bytes,stage->max_rows,stage->slots);
+			(unsigned long long)total_req,(unsigned long long)state_budget_bytes,stage->max_rows,stage->slots);
 		return(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	return(SPARK_STATUS_OK);
@@ -103,13 +105,13 @@ SparkStatus SparkDeviceStageReserve(SparkDeviceStage *stage, uint64_t scratch_by
 SparkStatus SparkDeviceStageEntry(SparkDeviceStage *stage, const char *name, const char *kind, uint64_t *offset, uint64_t *bytes, uint32_t *rows)
 {
 	SparkNamedPackEntry entry;
-	if ( SparkNamedPackEntryLoad(&stage->pack,name,&entry) != SPARK_STATUS_OK || strcmp(entry.kind,kind) != 0 || entry.shape_count < 1u )
+	if ( SparkNamedPackEntryLoad(&stage->pack,name,&entry) != SPARK_STATUS_OK || strcmp(entry.kind,kind) != 0 ||
+		entry.shape_count < 1u || entry.payload_offset > UINT64_MAX - stage->pack.payload_base )
 	{
 		fprintf(stderr,"%s: pack tensor %s missing or not %s\n",stage->shape->tag,name,kind);
 		return(SPARK_STATUS_PARSE_ERROR);
 	}
-	*offset = stage->pack.payload_base + entry.payload_offset;
-	*bytes = entry.bytes;
+	*offset = stage->pack.payload_base + entry.payload_offset; *bytes = entry.bytes;
 	if ( rows != 0 ) *rows = entry.shape[0];
 	return(SPARK_STATUS_OK);
 }
@@ -155,7 +157,8 @@ SparkStatus SparkDeviceStageTensor(SparkDeviceStage *stage, const SparkStageRunn
 	uint64_t offset = 0u, bytes = 0u;
 	SparkStatus status = SparkDeviceStageEntry(stage,name,kind,&offset,&bytes,0);
 	if ( status != SPARK_STATUS_OK ) return(status);
-	if ( bytes != expected_bytes || offset + bytes > weights->pack_bytes || offset % 16u != 0u )
+	if ( bytes != expected_bytes || offset > weights->pack_bytes || bytes > weights->pack_bytes - offset ||
+		offset % 16u != 0u || offset > UINT64_MAX - weights->pack_address )
 	{
 		fprintf(stderr,"%s: pack tensor %s holds %llu bytes at %llu; the model needs %llu aligned bytes inside the pack\n",stage->shape->tag,name,
 			(unsigned long long)bytes,(unsigned long long)offset,(unsigned long long)expected_bytes);

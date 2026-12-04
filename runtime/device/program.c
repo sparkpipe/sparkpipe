@@ -14,17 +14,12 @@ uint64_t SparkDeviceTransformApply(const SparkDeviceTransform *transform, uint64
 	__int128 total;
 	*fits = 1u;
 	if ( transform == 0 || transform->divide == 0u ) return(value);
-	total = (__int128)value * transform->multiply + transform->add;
-	if ( total < 0 ) {
-		*fits = 0u;
-		return(0u);
-	}
-	total = (total + (__int128)transform->divide - 1) / (__int128)transform->divide;
-	total = total * transform->scale + transform->offset;
-	if ( total < 0 || total > (__int128)UINT64_MAX ) {
-		*fits = 0u;
-		return(0u);
-	}
+	if ( __builtin_mul_overflow((__int128)value,(__int128)transform->multiply,&total) ||
+		__builtin_add_overflow(total,(__int128)transform->add,&total) || total < 0 ||
+		__builtin_add_overflow(total,(__int128)transform->divide - 1,&total) ) { *fits = 0u; return(0u); }
+	total /= (__int128)transform->divide;
+	if ( __builtin_mul_overflow(total,(__int128)transform->scale,&total) ||
+		__builtin_add_overflow(total,(__int128)transform->offset,&total) || total < 0 || total > (__int128)UINT64_MAX ) { *fits = 0u; return(0u); }
 	return((uint64_t)total);
 }
 
@@ -32,11 +27,11 @@ static SparkStatus ProgramRoom(void **items, uint32_t *capacity, uint32_t count,
 {
 	void *grown;
 	if ( count < *capacity ) return(SPARK_STATUS_OK);
-	grown = realloc(*items,((size_t)*capacity + PROGRAM_GROWTH) * item_bytes);
-	if ( grown == 0 )
+	if ( *capacity > UINT32_MAX - PROGRAM_GROWTH || (item_bytes != 0u && (size_t)(*capacity + PROGRAM_GROWTH) > SIZE_MAX / item_bytes) )
 		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,operation,owner,0,"out of host memory for the program"));
-	*items = grown;
-	*capacity += PROGRAM_GROWTH;
+	grown = realloc(*items,(size_t)(*capacity + PROGRAM_GROWTH) * item_bytes);
+	if ( grown == 0 ) return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,operation,owner,0,"out of host memory for the program"));
+	*items = grown; *capacity += PROGRAM_GROWTH;
 	return(SPARK_STATUS_OK);
 }
 

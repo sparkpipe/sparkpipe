@@ -12,108 +12,77 @@ enum {
 _Static_assert(sizeof(SparkSkl2BundleHeader) == 168u, "SparkSkl2BundleHeader layout");
 typedef struct ElfStrTab { Skl2Buf buf; Skl2Map map; } ElfStrTab;
 typedef struct ElfSec { uint32_t idx, name_off, type, link, info; uint64_t flags, size, align, entsize, offset; Skl2Buf data; } ElfSec;
-typedef struct PrepKernel {
-    const Skl2KernelImage *k; Skl2Buf code; uint32_t *exit_offs; size_t exit_count;
-    uint32_t const0_size, info_k_idx, text_idx, smem_idx, const0_idx, const0_sym, func_sym;
-} PrepKernel;
+typedef struct PrepKernel { const Skl2KernelImage *k; Skl2Buf code; uint32_t *exit_offs; size_t exit_count; uint32_t const0_size, info_k_idx, text_idx, smem_idx, const0_idx, const0_sym, func_sym; } PrepKernel;
 static void fmt_sec_name(Skl2Err *err, char *buf, size_t cap, const char *pfx, const char *name) {
     int n = snprintf(buf, cap, "%s%s", pfx, name);
-    if (n < 0 || (size_t)n >= cap) skl2_fail(err, "E_ELF", "<elf>", 1, "section name too long: %s%s", pfx, name);
-}
-static void strtab_init(ElfStrTab *t) {
-    skl2_buf_init(&t->buf); skl2_map_init(&t->map); skl2_buf_push_u8(&t->buf, 0u); skl2_map_set(&t->map, "", (void *)(uintptr_t)1u);
-}
+    if (n < 0 || (size_t)n >= cap) skl2_fail(err, "E_ELF", "<elf>", 1, "section name too long: %s%s", pfx, name); }
+static void strtab_init(ElfStrTab *t) { skl2_buf_init(&t->buf); skl2_map_init(&t->map); skl2_buf_push_u8(&t->buf, 0u); skl2_map_set(&t->map, "", (void *)(uintptr_t)1u); }
 static uint32_t strtab_add(ElfStrTab *t, const char *s) {
     uintptr_t ex = (uintptr_t)skl2_map_get(&t->map, s);
     if (ex != 0u) return (uint32_t)(ex - 1u);
     uint32_t off = (uint32_t)t->buf.len; size_t n = strlen(s);
     skl2_buf_push(&t->buf, s, n); skl2_buf_push_u8(&t->buf, 0u);
     char *copy = (char *)skl2_xmalloc(n + 1u); memcpy(copy, s, n + 1u);
-    skl2_map_set(&t->map, copy, (void *)(uintptr_t)(off + 1u));
-    return off;
-}
+    skl2_map_set(&t->map, copy, (void *)(uintptr_t)(off + 1u)); return off; }
 static void strtab_free_keys(ElfStrTab *t) {
     for (size_t i = 0u; i < t->map.len; ++i) if (t->map.order[i][0] != '\0') skl2_xfree((void *)t->map.order[i]);
-    skl2_buf_free(&t->buf); skl2_map_free(&t->map);
-}
+    skl2_buf_free(&t->buf); skl2_map_free(&t->map); }
 static size_t align_buf(Skl2Buf *b, size_t align) {
     size_t off = align <= 1u ? b->len : (b->len + align - 1u) / align * align;
     if (off > b->len) skl2_buf_push_zeros(b, off - b->len);
-    return off;
-}
+    return off; }
 static void nvinfo_hdr(Skl2Buf *b, uint8_t fmt, uint8_t attr, uint16_t val) { skl2_buf_push_u8(b, fmt); skl2_buf_push_u8(b, attr); skl2_buf_push_u16(b, val); }
 static void nvinfo_byte(Skl2Buf *b, uint8_t attr, uint8_t val) { nvinfo_hdr(b, 2u, attr, val); }
 static void nvinfo_hword(Skl2Buf *b, uint8_t attr, uint16_t val) { nvinfo_hdr(b, 3u, attr, val); }
 static void nvinfo_val(Skl2Buf *b, uint8_t attr, const void *data, uint16_t len) { nvinfo_hdr(b, 4u, attr, len); skl2_buf_push(b, data, len); }
-static void nvinfo_u32s(Skl2Buf *b, uint8_t attr, const uint32_t *vals, size_t n) {
-    nvinfo_hdr(b, 4u, attr, (uint16_t)(n * 4u));
-    for (size_t i = 0u; i < n; ++i) skl2_buf_push_u32(b, vals[i]);
-}
+static void nvinfo_u32s(Skl2Buf *b, uint8_t attr, const uint32_t *vals, size_t n) { nvinfo_hdr(b, 4u, attr, (uint16_t)(n * 4u)); for (size_t i = 0u; i < n; ++i) skl2_buf_push_u32(b, vals[i]); }
 static void nvinfo_u32(Skl2Buf *b, uint8_t attr, uint32_t v) { nvinfo_u32s(b, attr, &v, 1u); }
 static void nvinfo_2u32(Skl2Buf *b, uint8_t attr, uint32_t a, uint32_t c) { uint32_t v[2] = { a, c }; nvinfo_u32s(b, attr, v, 2u); }
 static void push_insn(Skl2Buf *b, Skl2Insn in) { skl2_buf_push_u64(b, in.lo); skl2_buf_push_u64(b, in.hi); }
 static void push_sym(Skl2Buf *b, uint32_t name, uint8_t info, uint8_t other, uint16_t shndx, uint64_t val, uint64_t sz) {
-    skl2_buf_push_u32(b, name); skl2_buf_push_u8(b, info); skl2_buf_push_u8(b, other);
-    skl2_buf_push_u16(b, shndx); skl2_buf_push_u64(b, val); skl2_buf_push_u64(b, sz);
-}
+    skl2_buf_push_u32(b, name); skl2_buf_push_u8(b, info); skl2_buf_push_u8(b, other); skl2_buf_push_u16(b, shndx); skl2_buf_push_u64(b, val); skl2_buf_push_u64(b, sz); }
 static void push_shdr(Skl2Buf *b, uint32_t name, uint32_t type, uint64_t flags, uint64_t addr, uint64_t off, uint64_t sz, uint32_t link, uint32_t info, uint64_t align, uint64_t esz) {
     skl2_buf_push_u32(b, name); skl2_buf_push_u32(b, type); skl2_buf_push_u64(b, flags); skl2_buf_push_u64(b, addr); skl2_buf_push_u64(b, off);
-    skl2_buf_push_u64(b, sz); skl2_buf_push_u32(b, link); skl2_buf_push_u32(b, info); skl2_buf_push_u64(b, align); skl2_buf_push_u64(b, esz);
-}
+    skl2_buf_push_u64(b, sz); skl2_buf_push_u32(b, link); skl2_buf_push_u32(b, info); skl2_buf_push_u64(b, align); skl2_buf_push_u64(b, esz); }
 static void push_phdr(Skl2Buf *b, uint32_t ptype, uint32_t pflags, uint64_t poff, uint64_t filesz, uint64_t memsz, uint64_t palign) {
     skl2_buf_push_u32(b, ptype); skl2_buf_push_u32(b, pflags); skl2_buf_push_u64(b, poff);
-    skl2_buf_push_u64(b, 0u); skl2_buf_push_u64(b, 0u); skl2_buf_push_u64(b, filesz); skl2_buf_push_u64(b, memsz); skl2_buf_push_u64(b, palign);
-}
+    skl2_buf_push_u64(b, 0u); skl2_buf_push_u64(b, 0u); skl2_buf_push_u64(b, filesz); skl2_buf_push_u64(b, memsz); skl2_buf_push_u64(b, palign); }
 int sklc_arch_info(const char *arch, uint32_t *out_flags, const char **out_canon, uint32_t *out_sm) {
     static const struct { const char *a, *b, *c, *d, *canon; uint32_t flags, sm; } kArch[] = {
-        { "sm121", "sm121a", "sm_121", "sm_121a", "sm_121a", 0x06007902u, 121u },
-        { "sm120", "sm120a", "sm_120", "sm_120a", "sm_120a", 0x06007802u, 120u }
-    };
+        { "sm121", "sm121a", "sm_121", "sm_121a", "sm_121a", 0x06007902u, 121u }, { "sm120", "sm120a", "sm_120", "sm_120a", "sm_120a", 0x06007802u, 120u } };
     if (arch == NULL) return 0;
     for (size_t i = 0u; i < 2u; ++i)
         if (strcmp(arch, kArch[i].a) == 0 || strcmp(arch, kArch[i].b) == 0 || strcmp(arch, kArch[i].c) == 0 || strcmp(arch, kArch[i].d) == 0) {
             if (out_flags != NULL) *out_flags = kArch[i].flags;
             if (out_canon != NULL) *out_canon = kArch[i].canon;
             if (out_sm != NULL) *out_sm = kArch[i].sm;
-            return 1;
-        }
-    return 0;
-}
+            return 1; }
+    return 0; }
 static void push_nv_note(Skl2Buf *out, uint32_t type, const void *desc, size_t dlen) {
     static const char kVendor[12] = "NVIDIA Corp";
     skl2_buf_push_u32(out, (uint32_t)sizeof(kVendor)); skl2_buf_push_u32(out, (uint32_t)dlen); skl2_buf_push_u32(out, type);
-    skl2_buf_push(out, kVendor, sizeof(kVendor)); skl2_buf_push(out, desc, dlen);
-}
+    skl2_buf_push(out, kVendor, sizeof(kVendor)); skl2_buf_push(out, desc, dlen); }
 static void build_tkinfo_note(const char *canon_arch, Skl2Buf *out) {
     char opts[64]; snprintf(opts, sizeof(opts), "-arch %s -m 64 ", canon_arch);
     const char *strs[4] = { "sklc", "Cuda compilation tools, release 13.0, V13.0.88", "Build sklc-4.0", opts };
-    size_t lens[4];
+    size_t lens[4]; uint32_t off = 1u; Skl2Buf desc; skl2_buf_init(&desc);
     for (size_t i = 0u; i < 4u; ++i) lens[i] = strlen(strs[i]) + 1u;
-    Skl2Buf desc; skl2_buf_init(&desc);
     skl2_buf_push_u32(&desc, 2u); skl2_buf_push_u32(&desc, 0u);
-    uint32_t off = 1u;
     for (size_t i = 0u; i < 4u; ++i) { skl2_buf_push_u32(&desc, off); off += (uint32_t)lens[i]; }
     skl2_buf_push_u8(&desc, 0u);
     for (size_t i = 0u; i < 4u; ++i) skl2_buf_push(&desc, strs[i], lens[i]);
     while ((desc.len & 3u) != 0u) skl2_buf_push_u8(&desc, 0u);
-    push_nv_note(out, 2000u, desc.data, desc.len); skl2_buf_free(&desc);
-}
+    push_nv_note(out, 2000u, desc.data, desc.len); skl2_buf_free(&desc); }
 static void build_cuinfo_note(uint32_t sm_num, Skl2Buf *out) {
-    Skl2Buf desc; skl2_buf_init(&desc);
-    skl2_buf_push_u16(&desc, 2u); skl2_buf_push_u16(&desc, (uint16_t)sm_num); skl2_buf_push_u32(&desc, 130u);
-    push_nv_note(out, 1000u, desc.data, desc.len); skl2_buf_free(&desc);
-}
-static uint32_t add_sec(ElfSec **secs, size_t *len, size_t *cap, ElfStrTab *shstr, const char *name, uint32_t type, uint64_t flags,
-                        const void *data, size_t dlen, uint32_t link, uint32_t info, uint64_t align, uint64_t entsize, uint64_t nobits_size) {
+    Skl2Buf desc; skl2_buf_init(&desc); skl2_buf_push_u16(&desc, 2u); skl2_buf_push_u16(&desc, (uint16_t)sm_num); skl2_buf_push_u32(&desc, 130u);
+    push_nv_note(out, 1000u, desc.data, desc.len); skl2_buf_free(&desc); }
+static uint32_t add_sec(ElfSec **secs, size_t *len, size_t *cap, ElfStrTab *shstr, const char *name, uint32_t type, uint64_t flags, const void *data, size_t dlen, uint32_t link, uint32_t info, uint64_t align, uint64_t entsize, uint64_t nobits_size) {
     if (*len >= *cap) { size_t ncap = *cap > 0u ? *cap + *cap : 32u; *secs = (ElfSec *)skl2_xrealloc(*secs, ncap * sizeof(ElfSec)); *cap = ncap; }
-    uint32_t idx = (uint32_t)(*len + 1u);
-    ElfSec *s = &(*secs)[(*len)++]; memset(s, 0, sizeof(*s));
+    uint32_t idx = (uint32_t)(*len + 1u); ElfSec *s = &(*secs)[(*len)++]; memset(s, 0, sizeof(*s));
     s->idx = idx; s->name_off = strtab_add(shstr, name); s->type = type; s->flags = flags;
     skl2_buf_init(&s->data); if (dlen > 0u) skl2_buf_push(&s->data, data, dlen);
-    s->size = type == ELF_SHT_NOBITS ? nobits_size : (uint64_t)dlen;
-    s->link = link; s->info = info; s->align = align; s->entsize = entsize;
-    return idx;
-}
+    s->size = type == ELF_SHT_NOBITS ? nobits_size : (uint64_t)dlen; s->link = link; s->info = info; s->align = align; s->entsize = entsize;
+    return idx; }
 static void sec_set(ElfSec *s, const Skl2Buf *src) { skl2_buf_push(&s->data, src->data, src->len); s->size = src->len; }
 void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count, const char *arch, Skl2Buf *out_cubin) {
     uint32_t e_flags = 0u, sm_num = 0u; const char *canon_arch = NULL; char sname[512];

@@ -1119,10 +1119,11 @@ class KernelC99Emitter:
             return f"skl2_qmma_mxf8(_cta, _wid, _lane, {ac}, {bc}, {cc}, (uint32_t)({sa}), (uint32_t)({sb}), {ba}u, {bb}u, {fp4_b})", "f32x4"
         if name in ("param_u32", "param_f32", "param_u64"):
             bname = args[0][1]
-            off = int(try_eval_meta(args[1], self.consts))
+            mv = try_eval_meta(args[1], self.consts)
+            off_c = f"{int(mv)}u" if mv is not None else f"(uint32_t)({self.emit_expr(args[1])[0]})"
             vt = {"param_u32": "u32", "param_f32": "f32", "param_u64": "u64"}[name]
             ct = C_TYPES[vt]
-            return f"(*({ct} *)(_args->p_{bname} + {off}u))", vt
+            return f"(*({ct} *)(_args->p_{bname} + {off_c}))", vt
         if name == "fma":
             a, _ = self.emit_expr(args[0]); b, _ = self.emit_expr(args[1]); c, _ = self.emit_expr(args[2])
             return f"fmaf((float)({a}), (float)({b}), (float)({c}))", "f32"

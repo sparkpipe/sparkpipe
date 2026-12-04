@@ -3,86 +3,53 @@ enum { SKL2_INIT_BUF_CAP = 256u, SKL2_INIT_VEC_CAP = 16u, SKL2_INIT_MAP_CAP = 32
 #define SKL2_PTR_TOMB ((void *)(uintptr_t)1u)
 static _Thread_local Skl2Arena *g_skl2_arena = NULL;
 static void *xcheck(void *p) { if (p == NULL) { fprintf(stderr, "skl2c: out of memory\n"); exit(1); } return p; }
-static size_t ptr_hash(const void *p) {
-    uint64_t x = ((uint64_t)(uintptr_t)p ^ ((uint64_t)(uintptr_t)p >> 30u)) * 0xbf58476d1ce4e5b9ull;
-    return (size_t)((x ^ (x >> 27u)) * 0x94d049bb133111ebull);
-}
+static size_t ptr_hash(const void *p) { uint64_t x = ((uint64_t)(uintptr_t)p ^ ((uint64_t)(uintptr_t)p >> 30u)) * 0xbf58476d1ce4e5b9ull; return (size_t)((x ^ (x >> 27u)) * 0x94d049bb133111ebull); }
 static void arena_reg_ptr(Skl2Arena *a, void *p) {
     if (a == NULL || p == NULL) return;
     if (a->pcap == 0u || (a->pfill + 1u) * 10u >= a->pcap * 6u) {
         size_t ncap = a->pcap == 0u ? 64u : ((a->plen + 1u) * 10u >= a->pcap * 5u ? a->pcap + a->pcap : a->pcap);
         void **np = (void **)xcheck(calloc(ncap, sizeof(void *))); size_t mask = ncap - 1u;
-        for (size_t i = 0u; i < a->pcap; ++i)
-            if (a->ptrs[i] != NULL && a->ptrs[i] != SKL2_PTR_TOMB) {
-                size_t idx = ptr_hash(a->ptrs[i]) & mask;
-                while (np[idx] != NULL) idx = (idx + 1u) & mask;
-                np[idx] = a->ptrs[i];
-            }
-        free(a->ptrs); a->ptrs = np; a->pcap = ncap; a->pfill = a->plen;
-    }
+        for (size_t i = 0u; i < a->pcap; ++i) if (a->ptrs[i] != NULL && a->ptrs[i] != SKL2_PTR_TOMB) {
+            size_t idx = ptr_hash(a->ptrs[i]) & mask; while (np[idx] != NULL) idx = (idx + 1u) & mask;
+            np[idx] = a->ptrs[i]; }
+        free(a->ptrs); a->ptrs = np; a->pcap = ncap; a->pfill = a->plen; }
     size_t mask = a->pcap - 1u, idx = ptr_hash(p) & mask, tomb = a->pcap;
     while (a->ptrs[idx] != NULL) {
         if (a->ptrs[idx] == p) return;
         if (a->ptrs[idx] == SKL2_PTR_TOMB && tomb == a->pcap) tomb = idx;
-        idx = (idx + 1u) & mask;
-    }
+        idx = (idx + 1u) & mask; }
     size_t slot = tomb < a->pcap ? tomb : idx;
     if (a->ptrs[slot] == NULL) a->pfill++;
-    a->ptrs[slot] = p; a->plen++;
-}
+    a->ptrs[slot] = p; a->plen++; }
 static void arena_unreg_ptr(Skl2Arena *a, void *p) {
     for (Skl2Arena *cur = a; cur != NULL && p != NULL; cur = cur->prev) {
         if (cur->pcap == 0u) continue;
         size_t mask = cur->pcap - 1u, idx = ptr_hash(p) & mask;
         while (cur->ptrs[idx] != NULL) {
             if (cur->ptrs[idx] == p) { cur->ptrs[idx] = SKL2_PTR_TOMB; cur->plen--; return; }
-            idx = (idx + 1u) & mask;
-        }
-    }
-}
+            idx = (idx + 1u) & mask; } } }
 void *skl2_xmalloc(size_t sz) { void *q = xcheck(malloc(sz > 0u ? sz : 1u)); arena_reg_ptr(g_skl2_arena, q); return q; }
 void *skl2_xcalloc(size_t cnt, size_t sz) { void *q = xcheck(calloc(cnt > 0u ? cnt : 1u, sz > 0u ? sz : 1u)); arena_reg_ptr(g_skl2_arena, q); return q; }
-void *skl2_xrealloc(void *p, size_t sz) {
-    if (p != NULL) arena_unreg_ptr(g_skl2_arena, p);
-    void *q = xcheck(realloc(p, sz > 0u ? sz : 1u)); arena_reg_ptr(g_skl2_arena, q); return q;
-}
+void *skl2_xrealloc(void *p, size_t sz) { if (p != NULL) arena_unreg_ptr(g_skl2_arena, p); void *q = xcheck(realloc(p, sz > 0u ? sz : 1u)); arena_reg_ptr(g_skl2_arena, q); return q; }
 void skl2_xfree(void *p) { if (p != NULL) { arena_unreg_ptr(g_skl2_arena, p); free(p); } }
 char *skl2_read_file(const char *path, size_t *out_len) {
-    FILE *f = fopen(path, "rb");
-    if (f == NULL) return NULL;
+    FILE *f = fopen(path, "rb"); if (f == NULL) return NULL;
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
-    long sz = ftell(f);
-    if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
-    size_t n = (size_t)sz;
-    char *buf = (char *)skl2_xmalloc(n + 1u);
+    long sz = ftell(f); if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
+    size_t n = (size_t)sz; char *buf = (char *)skl2_xmalloc(n + 1u);
     if (n > 0u && fread(buf, 1u, n, f) != n) { skl2_xfree(buf); fclose(f); return NULL; }
-    buf[n] = '\0'; fclose(f);
-    if (out_len != NULL) *out_len = n;
-    return buf;
-}
+    buf[n] = '\0'; fclose(f); if (out_len != NULL) *out_len = n; return buf; }
 void skl2_stmt_list_push(Skl2StmtList *list, Skl2Stmt *st) {
-    if (list->len >= list->cap) {
-        size_t ncap = list->cap > 0u ? list->cap + list->cap : 8u;
-        list->items = (Skl2Stmt **)skl2_xrealloc(list->items, ncap * sizeof(Skl2Stmt *));
-        list->cap = ncap;
-    }
-    list->items[list->len++] = st;
-}
-int skl2_str_in_list(const char *s, const char *const *list, size_t n) {
-    for (size_t i = 0u; i < n; ++i) if (strcmp(s, list[i]) == 0) return 1;
-    return 0;
-}
+    if (list->len >= list->cap) { size_t ncap = list->cap > 0u ? list->cap + list->cap : 8u; list->items = (Skl2Stmt **)skl2_xrealloc(list->items, ncap * sizeof(Skl2Stmt *)); list->cap = ncap; }
+    list->items[list->len++] = st; }
+int skl2_str_in_list(const char *s, const char *const *list, size_t n) { for (size_t i = 0u; i < n; ++i) if (strcmp(s, list[i]) == 0) return 1; return 0; }
 int skl2_str_cmp_ptr(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 int skl2_is_c_ident(const char *s) {
     if (s == NULL || s[0] == '\0' || (!isalpha((unsigned char)s[0]) && s[0] != '_')) return 0;
     for (size_t i = 1u; s[i] != '\0'; ++i) if (!isalnum((unsigned char)s[i]) && s[i] != '_') return 0;
-    return 1;
-}
+    return 1; }
 void skl2_split_ver_spec(Skl2Arena *a, const char *spec, const char **out_name, const char **out_ver) {
-    const char *at = strchr(spec, '@');
-    *out_name = at != NULL ? skl2_arena_strndup(a, spec, (size_t)(at - spec)) : spec;
-    *out_ver = at != NULL ? at + 1 : "latest";
-}
+    const char *at = strchr(spec, '@'); *out_name = at != NULL ? skl2_arena_strndup(a, spec, (size_t)(at - spec)) : spec; *out_ver = at != NULL ? at + 1 : "latest"; }
 void skl2_walk_expr(const Skl2Expr *e, void (*fn)(const Skl2Expr *, void *), void *ctx) {
     if (e == NULL) return;
     fn(e, ctx);
@@ -91,135 +58,78 @@ void skl2_walk_expr(const Skl2Expr *e, void (*fn)(const Skl2Expr *, void *), voi
     case EXPR_TERNARY: skl2_walk_expr(e->a, fn, ctx); skl2_walk_expr(e->b, fn, ctx); skl2_walk_expr(e->c, fn, ctx); break;
     case EXPR_BIN: case EXPR_INDEX: skl2_walk_expr(e->a, fn, ctx); skl2_walk_expr(e->b, fn, ctx); break;
     case EXPR_UN: case EXPR_FIELD: skl2_walk_expr(e->a, fn, ctx); break;
-    default: break;
-    }
-}
+    default: break; } }
 void skl2_walk_stmt_exprs(const Skl2Stmt *st, int skip_plain_lhs, void (*fn)(const Skl2Expr *, void *), void *ctx) {
     if (st->kind == STMT_ASSIGN) {
         if (!skip_plain_lhs || strcmp(st->op, "=") != 0 || st->e1->kind != EXPR_IDENT) skl2_walk_expr(st->e1, fn, ctx);
-        skl2_walk_expr(st->e2, fn, ctx); return;
-    }
+        skl2_walk_expr(st->e2, fn, ctx); return; }
     if (st->e1) skl2_walk_expr(st->e1, fn, ctx);
     if (st->e2) skl2_walk_expr(st->e2, fn, ctx);
     if (st->e3) skl2_walk_expr(st->e3, fn, ctx);
-    if (st->step) skl2_walk_stmt_exprs(st->step, skip_plain_lhs, fn, ctx);
-}
+    if (st->step) skl2_walk_stmt_exprs(st->step, skip_plain_lhs, fn, ctx); }
 int skl2_walk_stmts(const Skl2StmtList *stmts, int (*fn)(const Skl2Stmt *, void *), void *ctx) {
     for (size_t i = 0u; i < stmts->len; ++i) {
-        const Skl2Stmt *st = stmts->items[i];
-        if (fn(st, ctx)) return 1;
-        if (st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) {
-            if (skl2_walk_stmts(&st->body, fn, ctx) || skl2_walk_stmts(&st->else_body, fn, ctx)) return 1;
-        } else if (skl2_stmt_has_body(st->kind) && skl2_walk_stmts(&st->body, fn, ctx)) return 1;
-    }
-    return 0;
-}
+        const Skl2Stmt *st = stmts->items[i]; if (fn(st, ctx)) return 1;
+        if (st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) { if (skl2_walk_stmts(&st->body, fn, ctx) || skl2_walk_stmts(&st->else_body, fn, ctx)) return 1; }
+        else if (skl2_stmt_has_body(st->kind) && skl2_walk_stmts(&st->body, fn, ctx)) return 1; }
+    return 0; }
 void skl2_arena_init(Skl2Arena *a) { memset(a, 0, sizeof(*a)); a->prev = g_skl2_arena; g_skl2_arena = a; }
 void skl2_arena_free(Skl2Arena *a) {
     for (Skl2ArenaChunk *c = a->head, *nxt; c != NULL; c = nxt) { nxt = c->next; free(c); }
     for (size_t i = 0u; i < a->pcap; ++i) if (a->ptrs[i] != NULL && a->ptrs[i] != SKL2_PTR_TOMB) free(a->ptrs[i]);
-    free(a->ptrs);
-    if (g_skl2_arena == a) g_skl2_arena = a->prev;
-    memset(a, 0, sizeof(*a));
-}
+    free(a->ptrs); if (g_skl2_arena == a) g_skl2_arena = a->prev; memset(a, 0, sizeof(*a)); }
 void *skl2_arena_alloc(Skl2Arena *a, size_t sz) {
-    size_t align = sizeof(void *), aligned = (sz + align - 1u) & ~(align - 1u);
-    if (aligned == 0u) aligned = align;
+    size_t align = sizeof(void *), aligned = (sz + align - 1u) & ~(align - 1u); if (aligned == 0u) aligned = align;
     if (a->head == NULL || a->head->cap - a->head->used < aligned) {
         size_t cap = aligned > SKL2_ARENA_BLOCK_CAP ? aligned : SKL2_ARENA_BLOCK_CAP;
         Skl2ArenaChunk *c = (Skl2ArenaChunk *)xcheck(malloc(sizeof(Skl2ArenaChunk) + cap));
-        c->next = a->head; c->used = 0u; c->cap = cap; a->head = c;
-    }
-    void *ptr = a->head->data + a->head->used;
-    a->head->used += aligned; memset(ptr, 0, aligned);
-    return ptr;
-}
-char *skl2_arena_strndup(Skl2Arena *a, const char *s, size_t n) {
-    char *dst = (char *)skl2_arena_alloc(a, n + 1u);
-    if (n > 0u) memcpy(dst, s, n);
-    dst[n] = '\0'; return dst;
-}
+        c->next = a->head; c->used = 0u; c->cap = cap; a->head = c; }
+    void *ptr = a->head->data + a->head->used; a->head->used += aligned; memset(ptr, 0, aligned); return ptr; }
+char *skl2_arena_strndup(Skl2Arena *a, const char *s, size_t n) { char *dst = (char *)skl2_arena_alloc(a, n + 1u); if (n > 0u) memcpy(dst, s, n); dst[n] = '\0'; return dst; }
 char *skl2_arena_strdup(Skl2Arena *a, const char *s) { return s != NULL ? skl2_arena_strndup(a, s, strlen(s)) : NULL; }
 char *skl2_arena_sprintf(Skl2Arena *a, const char *fmt, ...) {
-    va_list ap, ap2; va_start(ap, fmt); va_copy(ap2, ap);
-    int n = vsnprintf(NULL, 0u, fmt, ap); va_end(ap);
+    va_list ap, ap2; va_start(ap, fmt); va_copy(ap2, ap); int n = vsnprintf(NULL, 0u, fmt, ap); va_end(ap);
     if (n < 0) { va_end(ap2); return skl2_arena_strdup(a, ""); }
-    char *out = (char *)skl2_arena_alloc(a, (size_t)n + 1u);
-    vsnprintf(out, (size_t)n + 1u, fmt, ap2); va_end(ap2);
-    return out;
-}
+    char *out = (char *)skl2_arena_alloc(a, (size_t)n + 1u); vsnprintf(out, (size_t)n + 1u, fmt, ap2); va_end(ap2); return out; }
 void skl2_buf_init(Skl2Buf *b) { memset(b, 0, sizeof(*b)); }
 void skl2_buf_free(Skl2Buf *b) { skl2_xfree(b->data); memset(b, 0, sizeof(*b)); }
 void skl2_buf_reserve(Skl2Buf *b, size_t extra) {
-    size_t need = b->len + extra + 1u;
-    if (need <= b->cap) return;
-    size_t ncap = b->cap > 0u ? b->cap : SKL2_INIT_BUF_CAP;
-    while (ncap < need) ncap += ncap;
-    b->data = (uint8_t *)skl2_xrealloc(b->data, ncap); b->cap = ncap;
-}
-void skl2_buf_push(Skl2Buf *b, const void *data, size_t n) {
-    if (n == 0u) return;
-    skl2_buf_reserve(b, n); memcpy(b->data + b->len, data, n); b->len += n; b->data[b->len] = '\0';
-}
+    size_t need = b->len + extra + 1u; if (need <= b->cap) return;
+    size_t ncap = b->cap > 0u ? b->cap : SKL2_INIT_BUF_CAP; while (ncap < need) ncap += ncap;
+    b->data = (uint8_t *)skl2_xrealloc(b->data, ncap); b->cap = ncap; }
+void skl2_buf_push(Skl2Buf *b, const void *data, size_t n) { if (n == 0u) return; skl2_buf_reserve(b, n); memcpy(b->data + b->len, data, n); b->len += n; b->data[b->len] = '\0'; }
 void skl2_buf_push_u8(Skl2Buf *b, uint8_t v) { skl2_buf_reserve(b, 1u); b->data[b->len++] = v; b->data[b->len] = '\0'; }
-static void buf_push_le(Skl2Buf *b, uint64_t v, size_t n) {
-    uint8_t tmp[8];
-    for (size_t i = 0u; i < n; ++i) tmp[i] = (uint8_t)((v >> (i * 8u)) & 0xffu);
-    skl2_buf_push(b, tmp, n);
-}
+static void buf_push_le(Skl2Buf *b, uint64_t v, size_t n) { uint8_t tmp[8]; for (size_t i = 0u; i < n; ++i) tmp[i] = (uint8_t)((v >> (i * 8u)) & 0xffu); skl2_buf_push(b, tmp, n); }
 void skl2_buf_push_u16(Skl2Buf *b, uint16_t v) { buf_push_le(b, v, 2u); }
 void skl2_buf_push_u32(Skl2Buf *b, uint32_t v) { buf_push_le(b, v, 4u); }
 void skl2_buf_push_u64(Skl2Buf *b, uint64_t v) { buf_push_le(b, v, 8u); }
-void skl2_buf_push_zeros(Skl2Buf *b, size_t n) {
-    if (n == 0u) return;
-    skl2_buf_reserve(b, n); memset(b->data + b->len, 0, n); b->len += n; b->data[b->len] = '\0';
-}
+void skl2_buf_push_zeros(Skl2Buf *b, size_t n) { if (n == 0u) return; skl2_buf_reserve(b, n); memset(b->data + b->len, 0, n); b->len += n; b->data[b->len] = '\0'; }
 void skl2_buf_puts(Skl2Buf *b, const char *s) { if (s != NULL) skl2_buf_push(b, s, strlen(s)); }
 void skl2_buf_printf(Skl2Buf *b, const char *fmt, ...) {
-    va_list ap, ap2; va_start(ap, fmt); va_copy(ap2, ap);
-    int n = vsnprintf(NULL, 0u, fmt, ap); va_end(ap);
+    va_list ap, ap2; va_start(ap, fmt); va_copy(ap2, ap); int n = vsnprintf(NULL, 0u, fmt, ap); va_end(ap);
     if (n <= 0) { va_end(ap2); return; }
-    skl2_buf_reserve(b, (size_t)n);
-    vsnprintf((char *)(b->data + b->len), (size_t)n + 1u, fmt, ap2); va_end(ap2);
-    b->len += (size_t)n;
-}
+    skl2_buf_reserve(b, (size_t)n); vsnprintf((char *)(b->data + b->len), (size_t)n + 1u, fmt, ap2); va_end(ap2); b->len += (size_t)n; }
 void skl2_vec_init(Skl2Vec *v) { memset(v, 0, sizeof(*v)); }
 void skl2_vec_free(Skl2Vec *v) { skl2_xfree(v->items); memset(v, 0, sizeof(*v)); }
 void skl2_vec_push(Skl2Vec *v, void *item) {
-    if (v->len >= v->cap) {
-        size_t ncap = v->cap > 0u ? v->cap + v->cap : SKL2_INIT_VEC_CAP;
-        v->items = (void **)skl2_xrealloc(v->items, ncap * sizeof(void *)); v->cap = ncap;
-    }
-    v->items[v->len++] = item;
-}
-static uint64_t fnv1a_str(const char *s) {
-    uint64_t h = 14695981039346656037ull;
-    while (*s != '\0') { h ^= (uint64_t)(unsigned char)(*s++); h *= 1099511628211ull; }
-    return h == 0u ? 1u : h;
-}
+    if (v->len >= v->cap) { size_t ncap = v->cap > 0u ? v->cap + v->cap : SKL2_INIT_VEC_CAP; v->items = (void **)skl2_xrealloc(v->items, ncap * sizeof(void *)); v->cap = ncap; }
+    v->items[v->len++] = item; }
+static uint64_t fnv1a_str(const char *s) { uint64_t h = 14695981039346656037ull; while (*s != '\0') { h ^= (uint64_t)(unsigned char)(*s++); h *= 1099511628211ull; } return h == 0u ? 1u : h; }
 void skl2_map_init(Skl2Map *m) { memset(m, 0, sizeof(*m)); }
 void skl2_map_free(Skl2Map *m) { skl2_xfree(m->entries); skl2_xfree(m->order); memset(m, 0, sizeof(*m)); }
 static void map_rehash(Skl2Map *m, size_t ncap) {
-    Skl2MapEntry *ne = (Skl2MapEntry *)skl2_xcalloc(ncap, sizeof(Skl2MapEntry));
-    size_t mask = ncap - 1u;
-    for (size_t i = 0u; i < m->cap; ++i)
-        if (m->entries[i].used == 1) {
-            size_t idx = (size_t)(m->entries[i].hash & mask);
-            while (ne[idx].used != 0) idx = (idx + 1u) & mask;
-            ne[idx] = m->entries[i];
-        }
-    skl2_xfree(m->entries); m->entries = ne; m->cap = ncap; m->filled = m->len;
-}
+    Skl2MapEntry *ne = (Skl2MapEntry *)skl2_xcalloc(ncap, sizeof(Skl2MapEntry)); size_t mask = ncap - 1u;
+    for (size_t i = 0u; i < m->cap; ++i) if (m->entries[i].used == 1) {
+        size_t idx = (size_t)(m->entries[i].hash & mask); while (ne[idx].used != 0) idx = (idx + 1u) & mask;
+        ne[idx] = m->entries[i]; }
+    skl2_xfree(m->entries); m->entries = ne; m->cap = ncap; m->filled = m->len; }
 static Skl2MapEntry *map_find(const Skl2Map *m, const char *key) {
     if (m->cap == 0u || key == NULL) return NULL;
-    uint64_t h = fnv1a_str(key);
-    size_t mask = m->cap - 1u, idx = (size_t)(h & mask);
+    uint64_t h = fnv1a_str(key); size_t mask = m->cap - 1u, idx = (size_t)(h & mask);
     while (m->entries[idx].used != 0) {
         if (m->entries[idx].used == 1 && m->entries[idx].hash == h && strcmp(m->entries[idx].key, key) == 0) return &m->entries[idx];
-        idx = (idx + 1u) & mask;
-    }
-    return NULL;
-}
+        idx = (idx + 1u) & mask; }
+    return NULL; }
 void *skl2_map_get(const Skl2Map *m, const char *key) { Skl2MapEntry *e = map_find(m, key); return e != NULL ? e->val : NULL; }
 int skl2_map_has(const Skl2Map *m, const char *key) { return map_find(m, key) != NULL; }
 void skl2_map_set(Skl2Map *m, const char *key, void *val) {

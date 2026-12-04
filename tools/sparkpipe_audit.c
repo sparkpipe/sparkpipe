@@ -726,14 +726,22 @@ static size_t SaScanShell(const char *rel, const char *raw, size_t raw_len)
     return fails;
 }
 
+static bool SaJoinPath(char *dst, size_t cap, const char *a, const char *b, size_t *fails)
+{
+    int n = (a[0] == '\0') ? snprintf(dst, cap, "%s", b) : (b[0] == '\0' ? snprintf(dst, cap, "%s", a) : snprintf(dst, cap, "%s/%s", a, b));
+    if (n >= 0 && (size_t)n < cap) return true;
+    printf("FAIL path overflow: %.64s/%.64s\n", a, b);
+    if (fails != 0) *fails += 1u;
+    return false;
+}
+
 static void SaWalkComments(const char *root, const char *rel_dir, size_t *source_count, size_t *shell_count, size_t *make_count, size_t *total_fails)
 {
     char full_dir[SA_PATH_CAP];
     DIR *dir;
     struct dirent *ent;
 
-    if (rel_dir[0] == '\0') snprintf(full_dir, sizeof(full_dir), "%s", root);
-    else snprintf(full_dir, sizeof(full_dir), "%s/%s", root, rel_dir);
+    if (!SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir, total_fails)) return;
     dir = opendir(full_dir);
     if (dir == 0) return;
     while ((ent = readdir(dir)) != 0)
@@ -744,17 +752,10 @@ static void SaWalkComments(const char *root, const char *rel_dir, size_t *source
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (strcmp(ent->d_name, ".git") == 0 || strcmp(ent->d_name, ".claude") == 0 ||
             strcmp(ent->d_name, "__pycache__") == 0 ||
-            strcmp(ent->d_name, ".agents") == 0 || strcmp(ent->d_name, ".lane_cache") == 0)
-        {
-            continue;
-        }
-        if (rel_dir[0] == '\0' && (strcmp(ent->d_name, "tests") == 0 || strcmp(ent->d_name, "build") == 0))
-        {
-            continue;
-        }
-        if (rel_dir[0] == '\0') snprintf(rel, sizeof(rel), "%s", ent->d_name);
-        else snprintf(rel, sizeof(rel), "%s/%s", rel_dir, ent->d_name);
-        if (snprintf(full, sizeof(full), "%s/%s", root, rel) >= (int)sizeof(full)) continue;
+            strcmp(ent->d_name, ".agents") == 0 || strcmp(ent->d_name, ".lane_cache") == 0) continue;
+        if (rel_dir[0] == '\0' && (strcmp(ent->d_name, "tests") == 0 || strcmp(ent->d_name, "build") == 0)) continue;
+        if (!SaJoinPath(rel, sizeof(rel), rel_dir, ent->d_name, total_fails) ||
+            !SaJoinPath(full, sizeof(full), root, rel, total_fails)) continue;
         if (lstat(full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode))
         {
@@ -888,14 +889,7 @@ static void SaWalkDefaults(const char *root, const char *rel_dir, size_t *files_
     DIR *dir;
     struct dirent *ent;
 
-    if (rel_dir[0] == '\0')
-    {
-        snprintf(full_dir, sizeof(full_dir), "%s", root);
-    }
-    else
-    {
-        snprintf(full_dir, sizeof(full_dir), "%s/%s", root, rel_dir);
-    }
+    if (!SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir, fails)) return;
     dir = opendir(full_dir);
     if (dir == 0) return;
     while ((ent = readdir(dir)) != 0)
@@ -906,13 +900,9 @@ static void SaWalkDefaults(const char *root, const char *rel_dir, size_t *files_
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (rel_dir[0] == '\0' &&
             (strcmp(ent->d_name, "build") == 0 || strcmp(ent->d_name, ".git") == 0 ||
-             strcmp(ent->d_name, ".claude") == 0 || strcmp(ent->d_name, "tests") == 0))
-        {
-            continue;
-        }
-        if (rel_dir[0] == '\0') snprintf(child_rel, sizeof(child_rel), "%s", ent->d_name);
-        else snprintf(child_rel, sizeof(child_rel), "%s/%s", rel_dir, ent->d_name);
-        snprintf(child_full, sizeof(child_full), "%s/%s", root, child_rel);
+             strcmp(ent->d_name, ".claude") == 0 || strcmp(ent->d_name, "tests") == 0)) continue;
+        if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, ent->d_name, fails) ||
+            !SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) continue;
         if (lstat(child_full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode))
         {
@@ -1003,14 +993,13 @@ static uint64_t SaCountFileLines(const char *path)
     return lines;
 }
 
-static void SaWalkSize(const char *root, const char *rel_dir, SaSizeCounts *counts)
+static void SaWalkSize(const char *root, const char *rel_dir, SaSizeCounts *counts, size_t *fails)
 {
     char full_dir[SA_PATH_CAP];
     DIR *dir;
     struct dirent *ent;
 
-    if (rel_dir[0] == '\0') snprintf(full_dir, sizeof(full_dir), "%s", root);
-    else snprintf(full_dir, sizeof(full_dir), "%s/%s", root, rel_dir);
+    if (!SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir, fails)) return;
     dir = opendir(full_dir);
     if (dir == 0) return;
     while ((ent = readdir(dir)) != 0)
@@ -1019,17 +1008,13 @@ static void SaWalkSize(const char *root, const char *rel_dir, SaSizeCounts *coun
         char child_full[SA_PATH_CAP * 2u];
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        if (SaInList(ent->d_name, SA_SIZE_EXCLUDED, sizeof(SA_SIZE_EXCLUDED) / sizeof(SA_SIZE_EXCLUDED[0])))
-        {
-            continue;
-        }
-        if (rel_dir[0] == '\0') snprintf(child_rel, sizeof(child_rel), "%s", ent->d_name);
-        else snprintf(child_rel, sizeof(child_rel), "%s/%s", rel_dir, ent->d_name);
-        snprintf(child_full, sizeof(child_full), "%s/%s", root, child_rel);
+        if (SaInList(ent->d_name, SA_SIZE_EXCLUDED, sizeof(SA_SIZE_EXCLUDED) / sizeof(SA_SIZE_EXCLUDED[0]))) continue;
+        if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, ent->d_name, fails) ||
+            !SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) continue;
         if (lstat(child_full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode))
         {
-            SaWalkSize(root, child_rel, counts);
+            SaWalkSize(root, child_rel, counts, fails);
         }
         else if (S_ISREG(st.st_mode) &&
                  (strcmp(ent->d_name, "Makefile") == 0 ||
@@ -1048,16 +1033,17 @@ static void SaWalkSize(const char *root, const char *rel_dir, SaSizeCounts *coun
 static int SaCmdSize(const char *root)
 {
     SaSizeCounts c;
+    size_t fails = 0u;
     uint64_t total;
     memset(&c, 0, sizeof(c));
-    SaWalkSize(root, "", &c);
+    SaWalkSize(root, "", &c, &fails);
     total = c.inference + c.skl2 + c.tools;
     printf("inference lines: %llu\n", (unsigned long long)c.inference);
     printf("vendor lines:    %llu\n", (unsigned long long)c.vendor);
     printf("skl2 lines:      %llu\n", (unsigned long long)c.skl2);
     printf("tools lines:     %llu\n", (unsigned long long)c.tools);
     printf("total non-test authored lines: %llu\n", (unsigned long long)total);
-    return 0;
+    return fails > 0u ? 1 : 0;
 }
 
 typedef struct SaNormLine
@@ -1405,13 +1391,13 @@ static void SaExtractFuncsFromFile(const char *rel, const char *full, SaFunc **f
     free(stripped);
 }
 
-static void SaWalkDup(const char *root, const char *rel_dir, SaFunc **funcs, size_t *fn_count, size_t *fn_cap, size_t *files_scanned)
+static void SaWalkDup(const char *root, const char *rel_dir, SaFunc **funcs, size_t *fn_count, size_t *fn_cap, size_t *files_scanned, size_t *fails)
 {
     char full_dir[SA_PATH_CAP];
     DIR *dir;
     struct dirent *ent;
 
-    snprintf(full_dir, sizeof(full_dir), "%s/%s", root, rel_dir);
+    if (!SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir, fails)) return;
     dir = opendir(full_dir);
     if (dir == 0) return;
     while ((ent = readdir(dir)) != 0)
@@ -1421,12 +1407,12 @@ static void SaWalkDup(const char *root, const char *rel_dir, SaFunc **funcs, siz
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (strcmp(ent->d_name, "vendor") == 0 || strcmp(ent->d_name, "tests") == 0 || strcmp(ent->d_name, "build") == 0) continue;
-        snprintf(child_rel, sizeof(child_rel), "%s/%s", rel_dir, ent->d_name);
-        snprintf(child_full, sizeof(child_full), "%s/%s", root, child_rel);
+        if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, ent->d_name, fails) ||
+            !SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) continue;
         if (lstat(child_full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode))
         {
-            SaWalkDup(root, child_rel, funcs, fn_count, fn_cap, files_scanned);
+            SaWalkDup(root, child_rel, funcs, fn_count, fn_cap, files_scanned, fails);
         }
         else if (S_ISREG(st.st_mode) &&
                  SaHasAnySuffix(ent->d_name, SA_DUP_SUFFIXES, sizeof(SA_DUP_SUFFIXES) / sizeof(SA_DUP_SUFFIXES[0])))
@@ -1595,11 +1581,12 @@ static int SaCmdDup(const char *root, uint32_t min_lines, bool json_mode)
     SaDupHit *hits = 0;
     size_t hit_count = 0u;
     size_t hit_cap = 0u;
+    size_t fails = 0u;
     size_t i;
 
     for (r = 0u; r < sizeof(SA_DUP_ROOTS) / sizeof(SA_DUP_ROOTS[0]); ++r)
     {
-        SaWalkDup(root, SA_DUP_ROOTS[r], &funcs, &fn_count, &fn_cap, &files_scanned);
+        SaWalkDup(root, SA_DUP_ROOTS[r], &funcs, &fn_count, &fn_cap, &files_scanned, &fails);
     }
 
     for (i = 0u; i < fn_count; ++i)
@@ -1801,7 +1788,7 @@ static int SaCmdDup(const char *root, uint32_t min_lines, bool json_mode)
         free(funcs[i].lines);
     }
     free(funcs);
-    return 0;
+    return fails > 0u ? 1 : 0;
 }
 
 static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fails)
@@ -1810,8 +1797,7 @@ static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fai
     DIR *dir;
     struct dirent *ent;
 
-    if (rel_dir[0] == '\0') snprintf(full_dir, sizeof(full_dir), "%s", root);
-    else snprintf(full_dir, sizeof(full_dir), "%s/%s", root, rel_dir);
+    if (!SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir, fails)) return;
     dir = opendir(full_dir);
     if (dir == 0) return;
     while ((ent = readdir(dir)) != 0)
@@ -1821,14 +1807,10 @@ static void SaWalkPurityFiles(const char *root, const char *rel_dir, size_t *fai
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (rel_dir[0] == '\0' &&
-            SaInList(ent->d_name, SA_PURITY_SKIP_DIRS, sizeof(SA_PURITY_SKIP_DIRS) / sizeof(SA_PURITY_SKIP_DIRS[0])))
-        {
-            continue;
-        }
+            SaInList(ent->d_name, SA_PURITY_SKIP_DIRS, sizeof(SA_PURITY_SKIP_DIRS) / sizeof(SA_PURITY_SKIP_DIRS[0]))) continue;
         if (strcmp(ent->d_name, ".git") == 0 || strcmp(ent->d_name, "__pycache__") == 0) continue;
-        if (rel_dir[0] == '\0') snprintf(child_rel, sizeof(child_rel), "%s", ent->d_name);
-        else snprintf(child_rel, sizeof(child_rel), "%s/%s", rel_dir, ent->d_name);
-        snprintf(child_full, sizeof(child_full), "%s/%s", root, child_rel);
+        if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, ent->d_name, fails) ||
+            !SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) continue;
         if (lstat(child_full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode))
         {
@@ -1988,8 +1970,7 @@ static void SaWalkPurityHeaders(const char *root, const char *rel_dir, size_t *h
     DIR *dir;
     struct dirent *ent;
 
-    if (strcmp(rel_dir, "runtime/device/nvrm/vendor") == 0) return;
-    snprintf(full_dir, sizeof(full_dir), "%s/%s", root, rel_dir);
+    if (strcmp(rel_dir, "runtime/device/nvrm/vendor") == 0 || !SaJoinPath(full_dir, sizeof(full_dir), root, rel_dir, fails)) return;
     dir = opendir(full_dir);
     if (dir == 0) return;
     while ((ent = readdir(dir)) != 0)
@@ -1998,9 +1979,9 @@ static void SaWalkPurityHeaders(const char *root, const char *rel_dir, size_t *h
         char child_full[SA_PATH_CAP * 2u];
         struct stat st;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        snprintf(child_rel, sizeof(child_rel), "%s/%s", rel_dir, ent->d_name);
+        if (!SaJoinPath(child_rel, sizeof(child_rel), rel_dir, ent->d_name, fails)) continue;
         if (strcmp(child_rel, "runtime/device/nvrm/vendor") == 0) continue;
-        snprintf(child_full, sizeof(child_full), "%s/%s", root, child_rel);
+        if (!SaJoinPath(child_full, sizeof(child_full), root, child_rel, fails)) continue;
         if (lstat(child_full, &st) != 0) continue;
         if (S_ISDIR(st.st_mode))
         {
@@ -2103,8 +2084,7 @@ static int SaCmdPurity(const char *root)
     struct stat st;
 
     SaWalkPurityFiles(root, "", &fails);
-    snprintf(cuda_dir, sizeof(cuda_dir), "%s/runtime/device/cuda", root);
-    if (lstat(cuda_dir, &st) == 0)
+    if (SaJoinPath(cuda_dir, sizeof(cuda_dir), root, "runtime/device/cuda", &fails) && lstat(cuda_dir, &st) == 0)
     {
         printf("FAIL purity: forbidden directory runtime/device/cuda exists\n");
         fails += 1u;
@@ -2144,8 +2124,10 @@ int main(int argc, char **argv)
         }
         else if (strcmp(argv[i], "--min-lines") == 0 && i + 1 < argc)
         {
-            long v = strtol(argv[++i], 0, 10);
-            if (v >= 8) min_lines = (uint32_t)v;
+            char *end = 0;
+            unsigned long v = (errno = 0, strtoul(argv[++i], &end, 10));
+            if (end != argv[i] && *end == '\0' && errno == 0 && v >= 8ul)
+                min_lines = v > (unsigned long)UINT32_MAX ? UINT32_MAX : (uint32_t)v;
         }
         else
         {

@@ -3,44 +3,31 @@
 #include <unistd.h>
 typedef struct Skl2Parser { Skl2Arena *a; Skl2Err *err; const Skl2Tok *toks; size_t count, idx; const char *file; } Skl2Parser;
 static const Skl2Tok *p_cur(Skl2Parser *p) { return &p->toks[p->idx < p->count ? p->idx : p->count - 1u]; }
-static int p_is(Skl2Parser *p, Skl2TokKind kind, const char *val) {
-    const Skl2Tok *t = p_cur(p);
-    return t->kind == kind && (val == NULL || strcmp(t->val, val) == 0);
-}
+static int p_is(Skl2Parser *p, Skl2TokKind kind, const char *val) { const Skl2Tok *t = p_cur(p); return t->kind == kind && (val == NULL || strcmp(t->val, val) == 0); }
 static const Skl2Tok *p_eat_any(Skl2Parser *p) { const Skl2Tok *t = p_cur(p); if (p->idx + 1u < p->count) p->idx++; return t; }
 static const Skl2Tok *p_eat(Skl2Parser *p, Skl2TokKind kind, const char *val) {
     const Skl2Tok *t = p_cur(p);
     if (t->kind != kind) skl2_fail(p->err, "E_SYNTAX", p->file, t->line, "unexpected token '%s'", t->val);
     if (val != NULL && strcmp(t->val, val) != 0) skl2_fail(p->err, "E_SYNTAX", p->file, t->line, "expected '%s', got '%s'", val, t->val);
     if (p->idx + 1u < p->count) p->idx++;
-    return t;
-}
+    return t; }
 static const Skl2Tok *p_eat_word(Skl2Parser *p) {
     const Skl2Tok *t = p_cur(p);
-    if (t->kind != TOK_IDENT && t->kind != TOK_KW && t->kind != TOK_TYPE)
-        skl2_fail(p->err, "E_SYNTAX", p->file, t->line, "expected identifier, got '%s'", t->val);
+    if (t->kind != TOK_IDENT && t->kind != TOK_KW && t->kind != TOK_TYPE) skl2_fail(p->err, "E_SYNTAX", p->file, t->line, "expected identifier, got '%s'", t->val);
     if (p->idx + 1u < p->count) p->idx++;
-    return t;
-}
-static int p_match(Skl2Parser *p, Skl2TokKind kind, const char *val) {
-    if (!p_is(p, kind, val)) return 0;
-    if (p->idx + 1u < p->count) p->idx++;
-    return 1;
-}
+    return t; }
+static int p_match(Skl2Parser *p, Skl2TokKind kind, const char *val) { if (!p_is(p, kind, val)) return 0; if (p->idx + 1u < p->count) p->idx++; return 1; }
 static const char *unquote_tok(Skl2Arena *a, const char *s) {
-    size_t n = strlen(s);
-    if (n < 2u || s[0] != '"' || s[n - 1u] != '"') return skl2_arena_strdup(a, s);
+    size_t n = strlen(s); if (n < 2u || s[0] != '"' || s[n - 1u] != '"') return skl2_arena_strdup(a, s);
     char *out = (char *)skl2_arena_alloc(a, n - 1u); size_t w = 0u;
     for (size_t i = 1u; i + 1u < n; ++i)
         if (s[i] == '\\' && i + 2u < n) { char esc = s[++i]; out[w++] = esc == 'n' ? '\n' : (esc == 'r' ? '\r' : (esc == 't' ? '\t' : esc)); }
         else out[w++] = s[i];
-    out[w] = '\0'; return out;
-}
+    out[w] = '\0'; return out; }
 static void *copy_ptrs(Skl2Arena *a, Skl2Vec *v, size_t *out_n) {
     void *dst = NULL; *out_n = v->len;
     if (v->len > 0u) { dst = skl2_arena_alloc(a, v->len * sizeof(void *)); memcpy(dst, v->items, v->len * sizeof(void *)); }
-    skl2_vec_free(v); return dst;
-}
+    skl2_vec_free(v); return dst; }
 static Skl2Expr *parse_expr(Skl2Parser *p);
 static Skl2Expr *parse_bin(Skl2Parser *p, int lvl);
 static Skl2StmtList parse_block(Skl2Parser *p);

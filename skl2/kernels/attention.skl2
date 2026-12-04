@@ -118,7 +118,7 @@ macro gqa_gate_pair(a0, a1, denom, inv_d, gate_word, out_word) {
 }
 instantiate gqa_split_reduce_tpl<0> as gqa_split_reduce_sigmoid_gate_pdl_exact_bf16;
 instantiate gqa_split_reduce_tpl<1> as qwen_gqa_split_reduce_gate_gen;
-macro plan_read_u32(plan, base_off, idx, out_val) { out_val = param_u32(plan, base_off); unroll (i = 1..64) { out_val = (idx == i) ? param_u32(plan, base_off + i * 4) : out_val; } }
+macro plan_read_u32(plan, base_off, idx, out_val) { reg u32 _pi = idx; out_val = param_u32(plan, base_off + ((_pi < 64) ? (_pi << 2) : 0)); }
 macro attn_norm_rope_head256(v, norm_w, rope_smem, wid, lane, pos_f, rounded_rope, out_v) {
     reg f32 sq = 0.0f; unroll (k = 0..4) { reg f32 x0 = bf16_lo(v[k]); reg f32 x1 = bf16_hi(v[k]); sq = fma(x0, x0, sq); sq = fma(x1, x1, sq); } reg f32 total = warp_sum(sq); reg f32 scale = rsqrt(fma(total, 0.00390625f, 1.0e-6f)); reg u32x8 wv = ldg256_persist(ptr_add(norm_w, lane, 32));
     unroll (k = 0..4) { reg f32 y0 = bf16_lo(v[k]) * scale * u32_as_f32(wv[k * 2]); reg f32 y1 = bf16_hi(v[k]) * scale * u32_as_f32(wv[k * 2 + 1]); out_v[k] = pack_bf16x2(y0, y1); } reg u32 rbase = wid << 6;
