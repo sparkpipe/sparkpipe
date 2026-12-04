@@ -184,7 +184,7 @@ static inline int32_t QwenLaunchBf16Mma(const uint16_t *w, const uint16_t *src, 
 			((rows + tm - 1u) / tm) * ((N + 15u) / 16u), 1u, 1u, 128u, 1u, wide ? 49152u : 0u, s, a, 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 	if ( N < 512u ) return LM_LAUNCH_ERR_SHAPE;
-	if ( rows > 96u && ((rows + 127u) / 128u) * ((N + 127u) / 128u) >= 48u )
+	if ( rows > 96u && ((rows + 127u) / 128u) * ((N + 127u) / 128u) >= 24u )
 		return LinearSkl2LaunchArgs(LINEARSKL2_std_gemm_bf16_128x128, ((rows + 127u) / 128u) * ((N + 127u) / 128u), 1u, 1u, 256u, 1u, 98304u, s, a, 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	static const uint32_t kIds[4] = { QWENSKL2_qwen_bf16_dense_mma_16x64, QWENSKL2_qwen_bf16_dense_mma_32x64, QWENSKL2_qwen_bf16_dense_mma_64x64, QWENSKL2_qwen_bf16_dense_mma_128x64 };
 	const uint32_t idx = rows <= 16u ? 0u : (rows <= 32u ? 1u : (rows <= 64u ? 2u : 3u)), tm = 16u << idx;
@@ -503,7 +503,7 @@ static inline SparkStatus QwenAttention(QwenHybridState *state, const QwenHybrid
 			if ( kv_only )
 			{
 				const uint32_t kvl = 2u * kv_w / deg;
-				if ( QwenSkl2_qwen_pack_local_kv_256(LmGridBlocksC(QH_THREADS, (uint64_t)rows * (kvl >> 3u)), 1u, 1u, 0u, 1u, stream, state->attn_local, state->attn_query, rows, state->attn_rows, (2u * q_w / deg) >> 3u, kvl >> 3u) != SPARK_GPU_SUCCESS )
+				if ( QwenSkl2_qwen_pack_local_kv_256(LmGridBlocksC((uint64_t)rows * (kvl >> 3u), QH_THREADS), 1u, 1u, 0u, 1u, stream, state->attn_local, state->attn_query, rows, state->attn_rows, (2u * q_w / deg) >> 3u, kvl >> 3u) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, kvl, state->attn_query, state->attn_gathered);
 			}
@@ -552,7 +552,7 @@ static inline SparkStatus QwenAttention(QwenHybridState *state, const QwenHybrid
 		if ( qkv_ng )
 		{
 			const uint32_t ql = (q_w + 2u * kv_w) / deg;
-			if ( QwenSkl2_qwen_pack_local_qkv_no_gate_256(LmGridBlocksC(QH_THREADS, (uint64_t)rows * (ql >> 3u)), 1u, 1u, 0u, 1u, stream, state->attn_local, state->attn_query, rows, state->attn_rows, (q_w / deg) >> 3u, (2u * kv_w / deg) >> 3u) != SPARK_GPU_SUCCESS )
+			if ( QwenSkl2_qwen_pack_local_qkv_no_gate_256(LmGridBlocksC((uint64_t)rows * (ql >> 3u), QH_THREADS), 1u, 1u, 0u, 1u, stream, state->attn_local, state->attn_query, rows, state->attn_rows, (q_w / deg) >> 3u, (2u * kv_w / deg) >> 3u) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, ql, state->attn_query, state->attn_gathered);
 		}
@@ -739,7 +739,7 @@ static inline SparkStatus QwenMoe(QwenHybridState *state, const QwenHybridLayer 
 		const LmScaleTensor w2s = LmWeightCodecScaleTensorC(c->expert_codec, layer->moe_w2_scale, c->local_experts, c->hidden, c->moe_inter);
 		const int32_t s1 = us ? LmStreamGemmGroupedC(efmt, layer->moe_w1, w1s, normed, state->expert_gate, state->group_row_offset, state->route_source_token, c->local_experts, routes, c->hidden, c->moe_inter, sms, stream) : LmLocalExpertsUpC(efmt, &er, layer->moe_w1, w1s, normed, state->expert_gate, c->hidden, c->moe_inter, stream, exact);
 		const int32_t s3 = s1 == LM_LAUNCH_OK ? (us ? LmStreamGemmGroupedC(efmt, layer->moe_w3, w3s, normed, state->expert_up, state->group_row_offset, state->route_source_token, c->local_experts, routes, c->hidden, c->moe_inter, sms, stream) : LmLocalExpertsUpC(efmt, &er, layer->moe_w3, w3s, normed, state->expert_up, c->hidden, c->moe_inter, stream, exact)) : s1;
-		if ( s3 != LM_LAUNCH_OK || QwenSkl2_moe_swiglu_packed_256(LmGridBlocksC(QH_THREADS, c->moe_inter), routes, 1u, 0u, 1u, stream, state->expert_gate, state->expert_up, state->packed_weight, state->group_row_offset, c->local_experts, state->expert_act, c->moe_inter) != SPARK_GPU_SUCCESS ||
+		if ( s3 != LM_LAUNCH_OK || QwenSkl2_moe_swiglu_packed_256(LmGridBlocksC(c->moe_inter, QH_THREADS), routes, 1u, 0u, 1u, stream, state->expert_gate, state->expert_up, state->packed_weight, state->group_row_offset, c->local_experts, state->expert_act, c->moe_inter) != SPARK_GPU_SUCCESS ||
 			(us ? LmStreamGemmGroupedC(efmt, layer->moe_w2, w2s, state->expert_act, state->expert_out, state->group_row_offset, 0, c->local_experts, routes, c->moe_inter, c->hidden, sms, stream) : LmLocalExpertsDownC(efmt, &er, layer->moe_w2, w2s, state->expert_act, state->expert_out, c->moe_inter, c->hidden, stream, exact)) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
@@ -1030,7 +1030,7 @@ static inline SparkStatus QwenStepLayer(void *model, void *frame_void, uint32_t 
 	}
 	if ( st == SPARK_STATUS_OK && s->dump != 0 ) st = QwenDumpLayer(s, index, f->step, QwenIsHyper(c) ? s->residual : f->step->hidden_bf16, s->partial, f->stream);
 	if ( st == SPARK_STATUS_OK && s->tap_slab != 0 && s->tap_output[index] >= 0 )
-		st = NormSkl2_lm_add_rows_strided_pdl_bf16x8(LmGridBlocksC(QH_THREADS, c->hidden), f->step->rows, 1u, 0u, 1u, f->stream, f->step->hidden_bf16, s->partial, s->tap_slab + (uint64_t)f->step->dispatch_row_offset * s->tap_stride + (uint64_t)s->tap_output[index] * c->hidden, f->step->rows, c->hidden, s->tap_stride) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+		st = NormSkl2_lm_add_rows_strided_pdl_bf16x8(LmGridBlocksC(c->hidden, QH_THREADS), f->step->rows, 1u, 0u, 1u, f->stream, f->step->hidden_bf16, s->partial, s->tap_slab + (uint64_t)f->step->dispatch_row_offset * s->tap_stride + (uint64_t)s->tap_output[index] * c->hidden, f->step->rows, c->hidden, s->tap_stride) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 	if ( st == SPARK_STATUS_OK ) CudaStageLayerDone(base, index);
 	return st;
 }

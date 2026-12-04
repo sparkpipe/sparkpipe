@@ -268,11 +268,11 @@ macro moe_fp8_w1w3_run_tile(MODE, TILE_M, WARPS_M, act, a_sr, a_mask, w1, w3, s1
         else { moe_fp8_w1w3_run_tile(2, TILE_M, WARPS_M, act, a_sr, a_mask, w1, w3, s1, s3, grp, col_base, hid, n_dim, k_tiles, st_bytes, tid, a_foff, b_row0, b_swz, sh, wn_n0, lane, acc_a, acc_b); ling_mma_store_w1w3((TILE_M / WARPS_M) / 16, (64 / (8 / WARPS_M)) / 8, out_ptr, packed_w, rb, rl, wm_r0, col_base, wn_n0, n_dim, flags, limit, lane, acc_a, acc_b); }
         if (tile + gdim < total_tiles) { barrier(); } }
     preexit(); }
-instantiate moe_fp8_mma_w1w3_tpl<0, 16, 1, 4, 128> as g5n_moe_mma_w1_act_fp8_m16; instantiate moe_fp8_mma_w1w3_tpl<0, 32, 1, 5, 160> as g5n_moe_mma_w1_act_fp8_m32;
-instantiate moe_fp8_mma_w1w3_tpl<0, 64, 1, 6, 192> as g5n_moe_mma_w1_act_fp8_m64; instantiate moe_fp8_mma_w1w3_tpl<1, 16, 1, 4, 128> as glm52_moe_mma_w1_act_fp8_m16;
-instantiate moe_fp8_mma_w1w3_tpl<1, 32, 1, 5, 160> as glm52_moe_mma_w1_act_fp8_m32; instantiate moe_fp8_mma_w1w3_tpl<1, 64, 1, 6, 192> as glm52_moe_mma_w1_act_fp8_m64;
-instantiate moe_fp8_mma_w1w3_tpl<2, 16, 1, 4, 128> as ling_moe_mma_w1w3_fp8_m16; instantiate moe_fp8_mma_w1w3_tpl<2, 32, 1, 5, 160> as ling_moe_mma_w1w3_fp8_m32;
-instantiate moe_fp8_mma_w1w3_tpl<2, 64, 1, 6, 192> as ling_moe_mma_w1w3_fp8_m64;
+instantiate moe_fp8_mma_w1w3_tpl<0, 16, 1, 4, 128> as g5n_moe_mma_w1_act_fp8_m16; instantiate moe_fp8_mma_w1w3_tpl<0, 32, 2, 5, 192> as g5n_moe_mma_w1_act_fp8_m32;
+instantiate moe_fp8_mma_w1w3_tpl<0, 64, 4, 6, 224> as g5n_moe_mma_w1_act_fp8_m64; instantiate moe_fp8_mma_w1w3_tpl<1, 16, 1, 4, 128> as glm52_moe_mma_w1_act_fp8_m16;
+instantiate moe_fp8_mma_w1w3_tpl<1, 32, 2, 5, 192> as glm52_moe_mma_w1_act_fp8_m32; instantiate moe_fp8_mma_w1w3_tpl<1, 64, 4, 6, 224> as glm52_moe_mma_w1_act_fp8_m64;
+instantiate moe_fp8_mma_w1w3_tpl<2, 16, 1, 4, 128> as ling_moe_mma_w1w3_fp8_m16; instantiate moe_fp8_mma_w1w3_tpl<2, 32, 2, 5, 160> as ling_moe_mma_w1w3_fp8_m32;
+instantiate moe_fp8_mma_w1w3_tpl<2, 64, 4, 6, 192> as ling_moe_mma_w1w3_fp8_m64;
 macro moe_k128_fp8_issue(TILE_M, A_BYTES, exp_w2, inter_in, grp, hidden, rb, rl, col_base, st_off, tid) {
     reg u32 ar0 = tid >> 4; reg u32 ac0 = tid & 15; reg u32 ah = ac0 >> 3; reg u32 asub = ac0 & 7;
     unroll (q = 0..(TILE_M / 16)) {
@@ -337,12 +337,12 @@ macro moe_fp8_k128_mma_single(MF, NF, A_BYTES, cur_off, wm_r0, wn_n0, lane, acc)
                 if (r0 + 8 < cur_rl) { moe_store_bf16_pair_opt(stream_store, ptr_add(ptr_add(out_bf16, r0 + 8, n_tiles_slice << 8), oc, 2), pack_bf16x2(acc[i * ((128 / (8 / WARPS_M)) / 8) + j][2] * s0, acc[i * ((128 / (8 / WARPS_M)) / 8) + j][3] * s1)); } } }
         cur_grp = nxt_grp; cur_rb = nxt_rb; cur_rl = nxt_rl; cur_nt = nxt_nt; }
     depbar_le(0); preexit(); }
-instantiate moe_g5n_mma_w2_k128_tpl<1, FP8_E4M3, 16, 1, 4, 112> as g5n_moe_mma_w2_k128_fp8_m16; instantiate moe_g5n_mma_w2_k128_tpl<1, FP8_E4M3, 32, 1, 5, 128> as g5n_moe_mma_w2_k128_fp8_m32;
-instantiate moe_g5n_mma_w2_k128_tpl<1, FP8_E4M3, 64, 1, 6, 160> as g5n_moe_mma_w2_k128_fp8_m64; instantiate moe_g5n_mma_w2_k128_tpl<1, FP8_E4M3, 128, 2, 7, 192> as g5n_moe_mma_w2_k128_fp8_m128;
+instantiate moe_g5n_mma_w2_k128_tpl<1, FP8_E4M3, 16, 1, 4, 112> as g5n_moe_mma_w2_k128_fp8_m16; instantiate moe_g5n_mma_w2_k128_tpl<1, FP8_E4M3, 32, 2, 5, 128> as g5n_moe_mma_w2_k128_fp8_m32;
+instantiate moe_g5n_mma_w2_k128_tpl<1, FP8_E4M3, 64, 4, 6, 160> as g5n_moe_mma_w2_k128_fp8_m64; instantiate moe_g5n_mma_w2_k128_tpl<1, FP8_E4M3, 128, 4, 7, 192> as g5n_moe_mma_w2_k128_fp8_m128;
 instantiate moe_g5n_mma_w2_k128_tpl<1, BF16, 16, 1, 4, 112> as g5n_moe_mma_w2_k128_bf16_m16; instantiate moe_g5n_mma_w2_k128_tpl<1, BF16, 32, 2, 5, 128> as g5n_moe_mma_w2_k128_bf16_m32;
 instantiate moe_g5n_mma_w2_k128_tpl<1, BF16, 64, 4, 6, 144> as g5n_moe_mma_w2_k128_bf16_m64; instantiate moe_g5n_mma_w2_k128_tpl<1, BF16, 128, 4, 7, 176> as g5n_moe_mma_w2_k128_bf16_m128;
-instantiate moe_g5n_mma_w2_k128_tpl<0, FP8_E4M3, 16, 1, 4, 112> as glm52_moe_mma_w2_k128_fp8_m16; instantiate moe_g5n_mma_w2_k128_tpl<0, FP8_E4M3, 32, 1, 5, 128> as glm52_moe_mma_w2_k128_fp8_m32;
-instantiate moe_g5n_mma_w2_k128_tpl<0, FP8_E4M3, 64, 1, 6, 160> as glm52_moe_mma_w2_k128_fp8_m64; instantiate moe_g5n_mma_w2_k128_tpl<0, BF16, 16, 1, 4, 112> as glm52_moe_mma_w2_k128_bf16_m16;
+instantiate moe_g5n_mma_w2_k128_tpl<0, FP8_E4M3, 16, 1, 4, 112> as glm52_moe_mma_w2_k128_fp8_m16; instantiate moe_g5n_mma_w2_k128_tpl<0, FP8_E4M3, 32, 2, 5, 128> as glm52_moe_mma_w2_k128_fp8_m32;
+instantiate moe_g5n_mma_w2_k128_tpl<0, FP8_E4M3, 64, 4, 6, 160> as glm52_moe_mma_w2_k128_fp8_m64; instantiate moe_g5n_mma_w2_k128_tpl<0, BF16, 16, 1, 4, 112> as glm52_moe_mma_w2_k128_bf16_m16;
 instantiate moe_g5n_mma_w2_k128_tpl<0, BF16, 32, 2, 5, 128> as glm52_moe_mma_w2_k128_bf16_m32; instantiate moe_g5n_mma_w2_k128_tpl<0, BF16, 64, 4, 6, 144> as glm52_moe_mma_w2_k128_bf16_m64;
 @pdl @concept(moe) template kernel[MMOE_BLK256, REGS] moe_g5n_shared_down_finalize_add_mma_tpl<TILE_M, REGS>(global u32* shared_w2, global u32* shared_inter, global u32* expert_out, global u32* packed_row_of_token_route, global f32* route_weight, global u32* output_bf16, u32 rows, u32 col_offset, u32 expert_stride) {
     acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 wm_r0 = ((TILE_M == 32) ? (wid >> 2) : (wid >> 1)) << 4; reg u32 wn_n0 = (wid & (((TILE_M == 32) ? 4 : 2) - 1)) * ((TILE_M == 32) ? 32 : 64);
