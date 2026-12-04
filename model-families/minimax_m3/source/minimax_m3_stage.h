@@ -371,7 +371,6 @@ static inline SparkStatus Mm3HeadFn(void *model, SparkStageRunnerModelGeometry *
 {
 	MinimaxM3State *s = (MinimaxM3State *)model;
 	g->tree_verify = 1u; g->tree_slot_grain = 1u; g->head_prenormed = 1u; g->logit_scale = 1.0f;
-	g->experts = MM3_EXPERTS; g->top_k = MM3_TOP_K;
 	g->kv_shard.degree = 1u; g->kv_shard.rank = 0u; g->kv_shard.grain = 1u;
 	return CudaStageHeadCheckC(MM3_TAG, &s->pack_state.pack, MM3_TP, MM3_VOCAB, MM3_HIDDEN, g, false, true, true);
 }

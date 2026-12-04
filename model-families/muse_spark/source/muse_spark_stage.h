@@ -106,16 +106,17 @@ static inline uint32_t MsLaneBucket(uint32_t chunks)
 
 static inline SparkStatus MsRunAttention(MuseSparkState *s, const MuseSparkLayer *L, const SparkStageRunnerStep *step, SparkGpuStream stream)
 {
-	const uint32_t rows = step->rows;
+	const uint32_t rows = step->rows, win = L->is_full != 0u ? 0u : MS_SLIDING_WINDOW;
 	const LmKvShardView *kv = L->is_full != 0u ? &s->full_views[L->kv_index] : &s->sliding_views[L->kv_index];
-	const uint32_t win = L->is_full != 0u ? 0u : MS_SLIDING_WINDOW;
 	SparkStatus st = MsLinear(L->qkv_gate_proj, s->normed_bf16, s->qkvg_bf16, rows, MS_HIDDEN, MS_LOCAL_QKVG_WIDTH, step, stream);
 	if ( st != SPARK_STATUS_OK ) return st;
 	const uint32_t *store_pos = step->tree != 0u ? step->slots : step->positions;
+	CudaStageRowState(MsBaseC(s), L->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
 	if ( MuseSparkSkl2_ms_attn_prep_store_64(rows, MS_LOCAL_HEADS + MS_LOCAL_KV_HEADS, 1u, 0u, 1u, stream,
 		kv, s->qkvg_bf16, s->inv_freq, step->sequence_of_row, step->positions, store_pos, s->q_bf16,
 		rows, MS_LOCAL_HEADS, MS_LOCAL_KV_HEADS, L->is_full == 0u ? 1u : 0u, MS_RMS_EPS) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	CudaStageRowState(MsBaseC(s), L->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 	if ( step->tree != 0u )
 	{
 		if ( MuseSparkSkl2_ms_gqa64_tree(rows, MS_LOCAL_KV_HEADS, 1u, 0u, 1u, stream,

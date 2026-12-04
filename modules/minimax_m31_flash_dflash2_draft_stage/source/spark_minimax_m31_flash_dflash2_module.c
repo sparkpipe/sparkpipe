@@ -76,7 +76,7 @@ static SparkStatus Mm3DReadConfig(Mm3DState *st, const SparkJsonDocument *doc)
 	};
 	const DsparkExpectedBool fl[] = { {ckpt, "is_causal", false} };
 	SparkStatus s = DsparkCheckU64Table(doc, "minimax m31 flash dflash2", exp, (uint32_t)(sizeof(exp) / sizeof(exp[0])));
-	if ( s == SPARK_STATUS_OK ) s = DsparkCheckBoolTable(doc, "minimax m31 flash dflash2", fl, 1u);
+	if ( s == SPARK_STATUS_OK && DsparkMember(doc, ckpt, "is_causal") >= 0 ) s = DsparkCheckBoolTable(doc, "minimax m31 flash dflash2", fl, 1u);
 	if ( s != SPARK_STATUS_OK ) return s;
 	const int32_t tid_tok = DsparkMember(doc, dflash, "target_layer_ids");
 	st->taps_count = tid_tok >= 0 ? SparkJsonGetArrayElementCount(doc, tid_tok) : 0u;
