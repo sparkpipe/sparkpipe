@@ -23,6 +23,7 @@ typedef struct SparkNvrmBundle
 	uint32_t kernel_count;
 	uint32_t refcount;
 	uint64_t generation;
+	struct SparkNvrmBundle *live_next;
 } SparkNvrmBundle;
 
 typedef struct SparkNvrmBundleSlot
@@ -55,13 +56,13 @@ const char *SparkNvrmBundleOverrideDirGet(void);
 size_t SparkNvrmBundleOverrideDirCopy(char *out, size_t out_cap);
 SparkStatus SparkNvrmBundleRegisterPrefix(const char *prefix, const char *arch, const char *const *names, uint32_t kernel_count, SparkNvrmBundleSlot **out_slot);
 SparkNvrmBundleSlot *SparkNvrmBundleFindPrefix(const char *prefix);
-int SparkNvrmBundleResolveEmbedded(const char *prefix, const char *arch, const char *const *names, uint32_t kernel_count,
+SparkNvrmBundle *SparkNvrmBundleAcquireEmbedded(const char *prefix, const char *arch, const char *const *names, uint32_t kernel_count,
 	const void **key_io, const uint8_t **cubin_io, uint64_t *cubin_bytes_io, const char **manifest_io, uint64_t *manifest_bytes_io);
 SparkNvrmBundle *SparkNvrmBundleAcquireByKey(const void *key);
 SparkNvrmBundle *SparkNvrmBundleAcquireForKernel(const char *kernel_name);
 SparkStatus SparkNvrmBundleReloadAll(SparkGpuStream stream);
 uint64_t SparkNvrmBundleGeneration(void);
-SparkDeviceLibrary *SparkNvrmBundleLookupLibrary(const char *kernel_name);
+SparkDeviceLibrary *SparkNvrmBundleAcquireLibrary(const char *kernel_name, SparkNvrmBundle **out_bundle);
 void SparkNvrmBundleSetHooks(SparkStatus (*sync_all)(uint64_t), void (*on_reload)(void));
 void SparkNvrmBundleRegistryReset(void);
 

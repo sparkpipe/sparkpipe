@@ -713,23 +713,23 @@ macro g4_dense_act_store_pair(out_ptr, r, col, n_dim, act_mode, limit, g0, g1, u
     else if (col < n_dim) { reg f32 y0_ = 0.0f; g4_dense_act_f32(act_mode, g0, u0, limit, y0_); stg16(ptr_add(ptr_add(out_ptr, r, n_dim << 1), col, 2), f32_to_bf16(y0_)); }
 }
 @pdl @concept(linear) template kernel[THREADS, REGS] g4_dense_gate_up_act_mma_tpl<TILE_M, TILE_N, THREADS, WARPS_M, STAGES, DYN_SMEM, HAS_ROUTER, REGS>(global u32* gate_up_w, global u32* router_w, global u32* act, global u32* out_inter, global f32* router_f32, u32 rows, u32 k_dim, u32 ffn_rows, u32 experts, u32 act_mode, f32 limit) {
-    if constexpr (DYN_SMEM == 0) { shared u32 smem[STAGES * (TILE_M + 2 * TILE_N) * 32]; } acqbulk(); preexit(); reg u32 row0 = ctaid_x() * TILE_M; reg u32 nt = ctaid_y(); if (row0 >= rows) { return; }
+    if constexpr (DYN_SMEM == 0) { shared u32 smem[STAGES * (TILE_M + 2 * TILE_N) * 32]; } acqbulk(); reg u32 row0 = ctaid_x() * TILE_M; reg u32 nt = ctaid_y(); if (row0 >= rows) { preexit(); return; }
     reg u32 gu_t = (ffn_rows + TILE_N - 1) >> ((TILE_N == 16) ? 4 : ((TILE_N == 32) ? 5 : 6)); reg u32 is_rt = (HAS_ROUTER == 1 && nt >= gu_t) ? 1 : 0; reg u32 col0 = ((is_rt != 0) ? (nt - gu_t) : nt) * TILE_N;
-    reg u32 cur_n = (is_rt != 0) ? experts : ffn_rows; if (col0 >= cur_n) { return; } reg u32 tid = tid_x(); reg u32 lane = lane_id(); reg u32 wm_r0 = 0; reg u32 wn_n0 = 0;
+    reg u32 cur_n = (is_rt != 0) ? experts : ffn_rows; if (col0 >= cur_n) { preexit(); return; } reg u32 tid = tid_x(); reg u32 lane = lane_id(); reg u32 wm_r0 = 0; reg u32 wn_n0 = 0;
     qmma_warp_coords(TILE_M, TILE_N, THREADS, WARPS_M, warp_id(), wm_r0, wn_n0); reg f32x4 acc_g[((TILE_M / WARPS_M) / 16) * ((TILE_N / ((THREADS / 32) / WARPS_M)) / 8)];
     reg f32x4 acc_u[((TILE_M / WARPS_M) / 16) * ((TILE_N / ((THREADS / 32) / WARPS_M)) / 8)];
     unroll (z = 0..(((TILE_M / WARPS_M) / 16) * ((TILE_N / ((THREADS / 32) / WARPS_M)) / 8))) { acc_g[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); acc_u[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
     if constexpr (HAS_ROUTER == 1) {
         if (is_rt != 0) {
             qmma_setup_and_run(STAGES, 0, TILE_M, TILE_N, THREADS, WARPS_M, DYN_SMEM, smem, act, router_w, row0, col0, rows, k_dim, experts, tid, wm_r0, wn_n0, lane, acc_g, acc_u);
-            qmma_store_f32_tile((TILE_M / WARPS_M) / 16, (TILE_N / ((THREADS / 32) / WARPS_M)) / 8, router_f32, row0, col0, wm_r0, wn_n0, rows, experts, lane, acc_g); return; } }
+            qmma_store_f32_tile((TILE_M / WARPS_M) / 16, (TILE_N / ((THREADS / 32) / WARPS_M)) / 8, router_f32, row0, col0, wm_r0, wn_n0, rows, experts, lane, acc_g); preexit(); return; } }
     qmma_setup_and_run(STAGES, 1, TILE_M, TILE_N, THREADS, WARPS_M, DYN_SMEM, smem, act, gate_up_w, row0, col0, rows, k_dim, ffn_rows, tid, wm_r0, wn_n0, lane, acc_g, acc_u);
     unroll (i = 0..((TILE_M / WARPS_M) / 16)) {
         reg u32 r0 = row0 + wm_r0 + (i << 4) + (lane >> 2);
         unroll (j = 0..((TILE_N / ((THREADS / 32) / WARPS_M)) / 8)) {
             reg u32 col = col0 + wn_n0 + (j << 3) + ((lane & 3) << 1); reg f32x4 gv = acc_g[i * ((TILE_N / ((THREADS / 32) / WARPS_M)) / 8) + j]; reg f32x4 uv = acc_u[i * ((TILE_N / ((THREADS / 32) / WARPS_M)) / 8) + j];
             if (r0 < rows) { g4_dense_act_store_pair(out_inter, r0, col, ffn_rows, act_mode, limit, gv[0], gv[1], uv[0], uv[1]); }
-            if (r0 + 8 < rows) { g4_dense_act_store_pair(out_inter, r0 + 8, col, ffn_rows, act_mode, limit, gv[2], gv[3], uv[2], uv[3]); } } }
+            if (r0 + 8 < rows) { g4_dense_act_store_pair(out_inter, r0 + 8, col, ffn_rows, act_mode, limit, gv[2], gv[3], uv[2], uv[3]); } } } preexit();
 }
 instantiate g4_dense_gate_up_act_mma_tpl<16, 16, 32, 1, 3, 0, 0, 112> as g4_dense_gu_mma_16x16; instantiate g4_dense_gate_up_act_mma_tpl<32, 16, 64, 2, 3, 0, 0, 112> as g4_dense_gu_mma_32x16;
 instantiate g4_dense_gate_up_act_mma_tpl<64, 16, 128, 4, 3, 0, 0, 112> as g4_dense_gu_mma_64x16; instantiate g4_dense_gate_up_act_mma_tpl<64, 32, 128, 2, 3, 1, 0, 128> as g4_dense_gu_mma_64x32;

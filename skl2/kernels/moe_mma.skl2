@@ -1167,14 +1167,14 @@ macro g4_moe_b1_w2_accum(HALF_WARP, w2, expert_act, s_exp, s_pr, count, col0, kv
             warp_sum_down(a0_); warp_sum_down(a1_); if (sub == 0) { tot[0] = tot[0] + bf16_lo(f32_to_bf16(a0_)); tot[1] = tot[1] + bf16_lo(f32_to_bf16(a1_)); } } }
 }
 @pdl @concept(moe) template kernel[MMOE_BLK128, 80] g4_moe_b1_w2_finalize_tpl<HALF_WARP>(global u32* w2, global u32* expert_act, global u32* route_packed_row, global u32* route_expert, global u16* shared_in, global u16* output, u32 top_k, u32 local_experts, u32 k_dim, u32 n_dim, u32 has_shared) {
-    shared u32 s_exp[32]; shared u32 s_pr[32]; shared u32 s_cnt[1]; acqbulk(); preexit(); reg u32 tid = tid_x();
+    shared u32 s_exp[32]; shared u32 s_pr[32]; shared u32 s_cnt[1]; acqbulk(); reg u32 tid = tid_x();
     if (tid == 0) { moe_stage_row_experts(0, route_expert, route_packed_row, route_expert, s_exp, s_pr, s_exp, s_cnt, 0, top_k, local_experts); } barrier(); reg u32 sub = tid & ((HALF_WARP == 1) ? 15 : 31);
-    reg u32 col0 = (ctaid_x() * ((HALF_WARP == 1) ? 8 : 4) + (tid >> ((HALF_WARP == 1) ? 4 : 5))) * ((HALF_WARP == 1) ? 4 : 2); if (col0 >= n_dim) { return; } reg u32 count = lds32(s_cnt, 0);
+    reg u32 col0 = (ctaid_x() * ((HALF_WARP == 1) ? 8 : 4) + (tid >> ((HALF_WARP == 1) ? 4 : 5))) * ((HALF_WARP == 1) ? 4 : 2); if (col0 >= n_dim) { preexit(); return; } reg u32 count = lds32(s_cnt, 0);
     if (count == 0) {
-        if (sub != 0) { return; }
-        unroll (n = 0..((HALF_WARP == 1) ? 4 : 2)) { if (col0 + n < n_dim) { reg u32 sv = 0; if (has_shared != 0) { sv = ldg16_persist(ptr_add(shared_in, col0 + n, 2)); } stg16(ptr_add(output, col0 + n, 2), sv); } } return; }
+        if (sub != 0) { preexit(); return; }
+        unroll (n = 0..((HALF_WARP == 1) ? 4 : 2)) { if (col0 + n < n_dim) { reg u32 sv = 0; if (has_shared != 0) { sv = ldg16_persist(ptr_add(shared_in, col0 + n, 2)); } stg16(ptr_add(output, col0 + n, 2), sv); } } preexit(); return; }
     reg f32 tot[(HALF_WARP == 1) ? 4 : 2]; unroll (n = 0..((HALF_WARP == 1) ? 4 : 2)) { tot[n] = 0.0f; } g4_moe_b1_w2_accum(HALF_WARP, w2, expert_act, s_exp, s_pr, count, col0, k_dim >> 3, n_dim, sub, tot);
-    if (sub == 0) { unroll (n = 0..((HALF_WARP == 1) ? 4 : 2)) { if (has_shared != 0) { tot[n] = tot[n] + bf16_lo(ldg16_persist(ptr_add(shared_in, col0 + n, 2))); } stg16(ptr_add(output, col0 + n, 2), f32_to_bf16(tot[n])); } }
+    if (sub == 0) { unroll (n = 0..((HALF_WARP == 1) ? 4 : 2)) { if (has_shared != 0) { tot[n] = tot[n] + bf16_lo(ldg16_persist(ptr_add(shared_in, col0 + n, 2))); } stg16(ptr_add(output, col0 + n, 2), f32_to_bf16(tot[n])); } } preexit();
 }
 instantiate g4_moe_b1_w2_finalize_tpl<1> as g4_moe_b1_w2_fin_hw_128; instantiate g4_moe_b1_w2_finalize_tpl<0> as g4_moe_b1_w2_fin_fw_128;
 macro g4_moe_w1_pass(IS_B1, MAX_R, w1_0, w3_0, w1_1, w3_1, has1, act, packed_weight, route_source_token, output, r0, cnt, col0, kv, n_dim, is_gelu, limit, lane) {
@@ -1193,18 +1193,18 @@ macro g4_moe_w1_pass(IS_B1, MAX_R, w1_0, w3_0, w1_1, w3_1, has1, act, packed_wei
                 if (has1 != 0) { reg f32 y1_ = 0.0f; g4_moe_act_f32(is_gelu, g1_[r_], u1_[r_], wt_, limit, y1_); stg16(ptr_add(output, (r0 + r_) * n_dim + col0 + 1, 2), f32_to_bf16(y1_)); } } } }
 }
 @pdl @concept(moe) template kernel[MMOE_BLK128, REGS] g4_moe_exact_w1_w3_act_tpl<IS_B1, MAX_R, REGS>(global u32* w1, global u32* w3, global u32* act, global f32* packed_weight, if (IS_B1 == 1) global u32* packed_expert, global u32* group_row_offset, if (IS_B1 == 0) global u32* route_source_token, global u16* output, if (IS_B1 == 1) u32 local_experts, u32 k_dim, u32 n_dim, u32 is_gelu, f32 limit) {
-    acqbulk(); preexit(); reg u32 grp = ctaid_y(); reg u32 r_beg = grp; reg u32 r_end = grp + 1;
-    if constexpr (IS_B1 == 1) { if (grp >= ldg32_persist(ptr_add(group_row_offset, local_experts, 4))) { return; } grp = ldg32_persist(ptr_add(packed_expert, r_beg, 4)); }
-    else { r_beg = ldg32_persist(ptr_add(group_row_offset, grp, 4)); r_end = ldg32_persist(ptr_add(group_row_offset, grp + 1, 4)); if (r_beg >= r_end) { return; } }
-    reg u32 col0 = (ctaid_x() * 4 + warp_id()) << 1; if (col0 >= n_dim) { return; } reg u32 kv = k_dim >> 3; reg u32 has1 = (col0 + 1 < n_dim) ? 1 : 0; reg u32 lane = lane_id(); reg u32 woff = (grp * n_dim + col0) * kv;
+    acqbulk(); reg u32 grp = ctaid_y(); reg u32 r_beg = grp; reg u32 r_end = grp + 1;
+    if constexpr (IS_B1 == 1) { if (grp >= ldg32_persist(ptr_add(group_row_offset, local_experts, 4))) { preexit(); return; } grp = ldg32_persist(ptr_add(packed_expert, r_beg, 4)); }
+    else { r_beg = ldg32_persist(ptr_add(group_row_offset, grp, 4)); r_end = ldg32_persist(ptr_add(group_row_offset, grp + 1, 4)); if (r_beg >= r_end) { preexit(); return; } }
+    reg u32 col0 = (ctaid_x() * 4 + warp_id()) << 1; if (col0 >= n_dim) { preexit(); return; } reg u32 kv = k_dim >> 3; reg u32 has1 = (col0 + 1 < n_dim) ? 1 : 0; reg u32 lane = lane_id(); reg u32 woff = (grp * n_dim + col0) * kv;
     reg u64 w1_0 = ptr_add(w1, woff, 16); reg u64 w3_0 = ptr_add(w3, woff, 16); reg u64 w1_1 = (has1 != 0) ? ptr_add(w1_0, kv, 16) : w1_0; reg u64 w3_1 = (has1 != 0) ? ptr_add(w3_0, kv, 16) : w3_0;
     if constexpr (IS_B1 == 1) { g4_moe_w1_pass(1, 1, w1_0, w3_0, w1_1, w3_1, has1, act, packed_weight, group_row_offset, output, r_beg, 1, col0, kv, n_dim, is_gelu, limit, lane); } else {
         for (reg u32 r0 = r_beg; r0 < r_end; r0 += MAX_R) {
-            reg u32 cnt = (r_end - r0 < MAX_R) ? (r_end - r0) : MAX_R; g4_moe_w1_pass(0, MAX_R, w1_0, w3_0, w1_1, w3_1, has1, act, packed_weight, route_source_token, output, r0, cnt, col0, kv, n_dim, is_gelu, limit, lane); } }
+            reg u32 cnt = (r_end - r0 < MAX_R) ? (r_end - r0) : MAX_R; g4_moe_w1_pass(0, MAX_R, w1_0, w3_0, w1_1, w3_1, has1, act, packed_weight, route_source_token, output, r0, cnt, col0, kv, n_dim, is_gelu, limit, lane); } } preexit();
 }
 instantiate g4_moe_exact_w1_w3_act_tpl<1, 1, 64> as g4_moe_b1_w1_w3_act_128; instantiate g4_moe_exact_w1_w3_act_tpl<0, 4, 96> as g4_moe_exact_w1_w3_r4; instantiate g4_moe_exact_w1_w3_act_tpl<0, 8, 128> as g4_moe_exact_w1_w3_r8;
 macro g4_moe_w2_grp_init(group_row_offset, grp, r_beg, r_end, tid) {
-    acqbulk(); preexit(); grp = ctaid_y(); r_beg = ldg32_persist(ptr_add(group_row_offset, grp, 4)); r_end = ldg32_persist(ptr_add(group_row_offset, grp + 1, 4)); tid = tid_x();
+    acqbulk(); grp = ctaid_y(); r_beg = ldg32_persist(ptr_add(group_row_offset, grp, 4)); r_end = ldg32_persist(ptr_add(group_row_offset, grp + 1, 4)); if (r_beg >= r_end) { preexit(); return; } tid = tid_x();
 }
 macro g4_moe_w2_k128_pass(w2, s_act, out_bf16, grp, col_base, r0, cnt, n_dim, lane) {
     unroll (ci_ = 0..4) {
@@ -1216,11 +1216,11 @@ macro g4_moe_w2_k128_pass(w2, s_act, out_bf16, grp, col_base, r0, cnt, n_dim, la
                     reg f32 dot_ = 0.0f; bf16_dot8_acc(dot_, wv_, lds128(s_act, ((r_ << 4) + lane) << 2)); g4_half_warp_sum_down(dot_); if (lane == 0) { stg16(ptr_add(out_bf16, (r0 + r_) * n_dim + col_, 2), f32_to_bf16(dot_)); } } } } }
 }
 @pdl @concept(moe) kernel[MMOE_BLK256, 64] g4_moe_exact_w2_k128_256(global u32* w2, global u32* act, global u32* group_row_offset, global u16* out_bf16, u32 n_dim) {
-    shared u32 s_act[512]; reg u32 grp = 0; reg u32 r_beg = 0; reg u32 r_end = 0; reg u32 tid = 0; g4_moe_w2_grp_init(group_row_offset, grp, r_beg, r_end, tid); if (r_beg >= r_end) { return; } reg u32 lane = tid & 15;
+    shared u32 s_act[512]; reg u32 grp = 0; reg u32 r_beg = 0; reg u32 r_end = 0; reg u32 tid = 0; g4_moe_w2_grp_init(group_row_offset, grp, r_beg, r_end, tid); reg u32 lane = tid & 15;
     reg u32 col_base = ctaid_x() * 64 + (tid >> 4);
     for (reg u32 r0 = r_beg; r0 < r_end; r0 += 8) {
         reg u32 cnt = (r_end - r0 < 8) ? (r_end - r0) : 8; if (tid < (cnt << 4)) { sts128(s_act, tid << 2, ldg128_persist(ptr_add(act, (r0 << 4) + tid, 16))); } barrier();
-        g4_moe_w2_k128_pass(w2, s_act, out_bf16, grp, col_base, r0, cnt, n_dim, lane); if (r0 + 8 < r_end) { barrier(); } }
+        g4_moe_w2_k128_pass(w2, s_act, out_bf16, grp, col_base, r0, cnt, n_dim, lane); if (r0 + 8 < r_end) { barrier(); } } preexit();
 }
 macro g4_moe_w2_gen_pass(w0, w1, out_bf16, r0, cnt, col0, kv, n_dim, stream_w, lane) {
     reg f32 a0_[8]; reg f32 a1_[8]; unroll (r_ = 0..8) { a0_[r_] = 0.0f; a1_[r_] = 0.0f; }
@@ -1231,11 +1231,11 @@ macro g4_moe_w2_gen_pass(w0, w1, out_bf16, r0, cnt, col0, kv, n_dim, stream_w, l
     unroll (r_ = 0..8) { if (r_ < cnt) { warp_sum_down(a0_[r_]); warp_sum_down(a1_[r_]); if (lane == 0) { stg32(ptr_add(out_bf16, (r0 + r_) * n_dim + col0, 2), pack_bf16x2(a0_[r_], a1_[r_])); } } }
 }
 @pdl @concept(moe) kernel[MMOE_BLK128, 64] g4_moe_exact_w2_gen_128(global u32* w2, global u32* act, global u32* group_row_offset, global u32* out_bf16, u32 k_dim, u32 n_dim, u32 stream_w) {
-    reg u32 grp = 0; reg u32 r_beg = 0; reg u32 r_end = 0; reg u32 tid = 0; g4_moe_w2_grp_init(group_row_offset, grp, r_beg, r_end, tid); if (r_beg >= r_end) { return; } reg u32 lane = lane_id();
+    reg u32 grp = 0; reg u32 r_beg = 0; reg u32 r_end = 0; reg u32 tid = 0; g4_moe_w2_grp_init(group_row_offset, grp, r_beg, r_end, tid); reg u32 lane = lane_id();
     reg u32 col0 = (ctaid_x() * 4 + warp_id()) << 1; reg u32 kv = k_dim >> 3; reg u64 w0 = ptr_add(w2, (grp * n_dim + ((col0 < n_dim) ? col0 : 0)) * kv, 16); reg u64 w1 = ptr_add(w0, kv, 16);
     for (reg u32 r0 = r_beg; r0 < r_end; r0 += 8) {
         reg u32 cnt = (r_end - r0 < 8) ? (r_end - r0) : 8; for (reg u32 idx = tid; idx < cnt * kv; idx += 128) { dyn_sts128(idx << 2, ldg128_persist(ptr_add(act, r0 * kv + idx, 16))); } barrier();
-        if (col0 < n_dim) { g4_moe_w2_gen_pass(w0, w1, out_bf16, r0, cnt, col0, kv, n_dim, stream_w, lane); } if (r0 + 8 < r_end) { barrier(); } }
+        if (col0 < n_dim) { g4_moe_w2_gen_pass(w0, w1, out_bf16, r0, cnt, col0, kv, n_dim, stream_w, lane); } if (r0 + 8 < r_end) { barrier(); } } preexit();
 }
 macro hy4_moe_sc_load(IS_FP8, sc_base, c, out_sc) { if constexpr (IS_FP8 == 1) { out_sc = u32_as_f32(ldg32_persist(ptr_add(sc_base, c >> 3, 4))); } else { out_sc = ue8m0_to_f32(ldg8_persist(ptr_add(sc_base, c >> 1, 1))); } }
 macro hy4_moe_fp8_dot_rg(RG, w_ptr, sc_val, alo, ahi, cnt, acc) {
