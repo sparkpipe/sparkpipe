@@ -594,7 +594,7 @@ PYTHON_TESTS := \
 	tests/test_minimax_m3_skl2_cpu.py \
 	tests/test_step5_skl2_cpu.py \
 	tests/test_nemotron_h_skl2_cpu.py \
-	tests/test_nemotron_sigma_skl2_cpu.py \
+	tests/test_nemotron_sigma_skl2_cpu.py tests/test_hy4_flash_pack.py tests/test_beam_pack.py tests/test_keye_vl_pack.py tests/test_lingsante_dropins_pack.py \
 	tests/test_sparkpipe_fsck_health_automount.py \
 	tests/test_gemm_k_alignment.py \
 	tests/test_grouped_moe_source_contracts.py \
