@@ -100,6 +100,7 @@ static inline int32_t LmStreamGemmLaunchC(LmWeightFormat fmt, const LmStreamGemm
 			SparkGpuArgU32(1u), SparkGpuArgU32(mode_flags), SparkGpuArgU32(rows_or_groups), SparkGpuArgU32(0xffffffffu),
 			SparkGpuArgU32(args->input_dimension), SparkGpuArgU32(args->output_dimension), SparkGpuArgU32(args->output_row_stride), SparkGpuArgU32(args->output_column_offset)
 		};
+		LmLinearSkl2CheckGemmArgs(ga, 21u);
 		if ( LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt), gx, gy, gz, 128u, 1u, 0u, stream, ga, 21u) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}

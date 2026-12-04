@@ -82,3 +82,6 @@ static inline uint32_t LmLinearSkl2GemmId(LmWeightFormat fmt)
 	};
 	return ids[(uint32_t)fmt < 6u ? (uint32_t)fmt : 0u];
 }
+SPARK_GPU_AI void LmLinearSkl2CheckDenseArgs(const SparkGpuArg *a, uint32_t n) { LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_bf16, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_fp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_mxfp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_nvfp4, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_dense_mxfp4, a, n); }
+SPARK_GPU_AI void LmLinearSkl2CheckGroupedArgs(const SparkGpuArg *a, uint32_t n) { LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_bf16, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_fp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_mxfp8, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_nvfp4, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_linear_skinny_grouped_mxfp4, a, n); }
+SPARK_GPU_AI void LmLinearSkl2CheckGemmArgs(const SparkGpuArg *a, uint32_t n) { LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_bf16_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_fp8_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_mxfp8_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_nvfp4_128, a, n); LinearSkl2CheckArgs(LINEARSKL2_std_gemm_mma_mxfp4_128, a, n); }

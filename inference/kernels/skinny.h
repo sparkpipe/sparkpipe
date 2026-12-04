@@ -96,7 +96,7 @@ static inline int32_t LmSkinnyLaunchGroupedCommonC(LmWeightFormat fmt, const LmS
 		SparkGpuArgU32(a->input_dimension), SparkGpuArgU32(a->output_dimension), SparkGpuArgU32(a->output_row_stride), SparkGpuArgU32(a->output_column_offset),
 		SparkGpuArgU32((uint32_t)a->scale.group_stride_entries), SparkGpuArgU32((uint32_t)a->scale.row_group_stride_entries)
 	};
-	return LinearSkl2LaunchArgs(LmLinearSkl2GroupedId(fmt), (a->output_dimension + 7u) / 8u, gy, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 18u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	LmLinearSkl2CheckGroupedArgs(ga, 18u); return LinearSkl2LaunchArgs(LmLinearSkl2GroupedId(fmt), (a->output_dimension + 7u) / 8u, gy, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 18u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t LmSkinnyLaunchSplitBf16(const LmSkinnyArguments *a, SparkGpuStream sm)
@@ -119,7 +119,7 @@ static inline int32_t LmSkinnyLaunchC(LmWeightFormat fmt, LmSkinnyArguments *a, 
 		SparkGpuArgP(a->skip_sequence_of_row), SparkGpuArgP(a->skip_context_length), SparkGpuArgP(a->skip_row_position), SparkGpuArgU32(a->skip_max_context),
 		SparkGpuArgU32(a->rows), SparkGpuArgU32(a->input_dimension), SparkGpuArgU32(a->output_dimension), SparkGpuArgU32(a->output_row_stride), SparkGpuArgU32(a->output_column_offset), SparkGpuArgU32((uint32_t)a->scale.row_group_stride_entries)
 	};
-	return LinearSkl2LaunchArgs(LmLinearSkl2DenseId(fmt), (a->output_dimension + 7u) / 8u, (a->rows + 3u) / 4u, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 16u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	LmLinearSkl2CheckDenseArgs(ga, 16u); return LinearSkl2LaunchArgs(LmLinearSkl2DenseId(fmt), (a->output_dimension + 7u) / 8u, (a->rows + 3u) / 4u, 1u, LM_SKINNY_THREADS, 1u, 0u, sm, ga, 16u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t LmSkinnyDenseC(LmWeightFormat fmt, const void *w, const uint16_t *act, uint16_t *ob, float *of, uint32_t r, uint32_t k, uint32_t n, uint32_t st, uint32_t off, SparkGpuStream sm, uint32_t any)
