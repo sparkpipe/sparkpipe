@@ -481,6 +481,15 @@ ADAPTERS = (
         16,
         1,
     ),
+    (
+        "keye_vl",
+        "modules/keye_vl_tp16_resident_decode_stage/source/spark_keye_vl_tp16_stage_serving.c",
+        ["modules/keye_vl_tp16_resident_decode_stage/include", "model-families/keye_vl/include"],
+        [f'-DKEYE_VL_CONTRACT_SHA256="{SHA}"'],
+        "SparkKeyeVlTp16StageModel",
+        16,
+        1,
+    ),
 )
 
 HARNESS = """
