@@ -602,6 +602,21 @@ static void TestPlatformVerifyEfficiency(void)
 	assert(new_r == 0u);
 }
 
+static void TestSlopePoisoningGuard(void)
+{
+	SparkSpeculationFrameModel model;
+	float b8_cost,single_ext;
+	memset(&model,0,sizeof(model));
+	SparkSpeculationFrameObserveChain(&model,1u,2048u,21000000ull);
+	SparkSpeculationFrameObserveFrame(&model,2u,2048u,21000000ull);
+	SparkSpeculationFrameObserveFrame(&model,3u,2048u,49000000ull);
+	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 28000000ull);
+	single_ext = SparkSpeculationFrameCost(&model,16u,2048u);
+	assert(single_ext > 49e6f && single_ext < 120e6f);
+	b8_cost = SparkSpeculationFrameBatchCost(&model,8u,16u,2048u);
+	assert(fabsf(b8_cost - 28e6f * 1.5f) < 256.0f);
+}
+
 int main(void)
 {
 	TestBuckets();
@@ -618,6 +633,7 @@ int main(void)
 	TestBatchFrameCalibration();
 	TestColdClassInheritanceCap();
 	TestPlatformVerifyEfficiency();
+	TestSlopePoisoningGuard();
 	printf("speculation frame: hazards per match class, interpolated frame costs and the chain price decide every frame; a frame shared by several lanes prices drafts against the rows and tokens already in it, with the extra cost of separate sequences learned from batch steps; a cost not refreshed for %u frames yields to its fresh neighbours and is replaced when measured again: ok\n",SPARK_SPECULATION_FRAME_STALE_FRAMES);
 	return(0);
 }

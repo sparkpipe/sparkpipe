@@ -31,7 +31,7 @@
 #define NVRM_DRAIN_SLOT_RESERVE 65536u
 #define NVRM_DRAIN_PUSH_RESERVE 16384u
 #define NVRM_IMAGE_RINGS_MAX 2u
-#define NVRM_IMAGE_DOUBLE_LIMIT (16ull << 20)
+#define NVRM_IMAGE_DOUBLE_LIMIT (128ull << 20)
 #define NVRM_DEFAULT_THREADS 1024u
 #define NVRM_BOUNCE_BYTES (16ull << 20)
 #define NVRM_EVENT_CHUNK_BYTES (64u << 10)
@@ -1799,13 +1799,18 @@ SparkStatus SparkDeviceBackendProgramCompile(SparkDeviceQueue *queue, SparkDevic
 	single_bytes = image->segment + (uint64_t)image->words * sizeof(uint32_t);
 	image->ring_stride = (single_bytes + SPARK_NVRM_QMD_ALIGN - 1u) / SPARK_NVRM_QMD_ALIGN * SPARK_NVRM_QMD_ALIGN;
 	image->ring_count = image->per_run != 0u && image->ring_stride <= NVRM_IMAGE_DOUBLE_LIMIT ? NVRM_IMAGE_RINGS_MAX : 1u;
-	if ( status == SPARK_STATUS_OK && (status = SparkNvrmLatchRangeTake(image->ring_count * image->step_count,&image->latch,program->name)) == SPARK_STATUS_OK )
-		image->latch_count = image->ring_count * image->step_count;
 	if ( status == SPARK_STATUS_OK && image->words > SPARK_NVRM_SEGMENT_WORDS_MAX )
 		status = NvrmImageRefuse(program,"the program's segment is over the 2^21 - 1 words one submission holds");
-	if ( status == SPARK_STATUS_OK )
+	if ( status == SPARK_STATUS_OK ) {
 		status = SparkNvrmMemoryAllocate(&nvrm_gpu,(uint64_t)image->ring_count * image->ring_stride,SparkNvrmLaunchControlKind(&nvrm_gpu),&image->memory,
 			program->name);
+		if ( status != SPARK_STATUS_OK && image->ring_count > 1u ) {
+			image->ring_count = 1u;
+			status = SparkNvrmMemoryAllocate(&nvrm_gpu,image->ring_stride,SparkNvrmLaunchControlKind(&nvrm_gpu),&image->memory,program->name);
+		}
+	}
+	if ( status == SPARK_STATUS_OK && (status = SparkNvrmLatchRangeTake(image->ring_count * image->step_count,&image->latch,program->name)) == SPARK_STATUS_OK )
+		image->latch_count = image->ring_count * image->step_count;
 	for ( ring = 0u; status == SPARK_STATUS_OK && ring < image->ring_count; ring++ ) {
 		const uint64_t base = (uint64_t)ring * image->ring_stride;
 		for ( index = 0u; status == SPARK_STATUS_OK && index < image->step_count; index++ ) {

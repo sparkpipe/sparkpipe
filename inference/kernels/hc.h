@@ -50,8 +50,8 @@ static inline int32_t LmHcSinkhornMixes4C(const uint16_t *streams, const float *
 	float *partials, float *pre, float *post, float *comb, uint32_t rows, uint32_t width,
 	float rms_epsilon, uint32_t iterations, float epsilon, SparkGpuStream stream)
 {
-	if ( NormSkl2_hc_sinkhorn_partial_4_256(LM_HC_SINKHORN_TASKS(4u), rows, 1u, 0u, 1u, stream,
-			streams, fn, partials, width) != SPARK_GPU_SUCCESS )
+	if ( NormSkl2_hc_sinkhorn_partial_4_256(8u, (rows + 15u) / 16u, 1u, 0u, 1u, stream,
+			streams, fn, partials, width, rows) != SPARK_GPU_SUCCESS )
 		return LM_LAUNCH_ERR_LAUNCH;
 	if ( NormSkl2_hc_sinkhorn_row_4_32(rows, 1u, 1u, 0u, 1u, stream,
 			partials, scale, base, pre, post, comb, width, rms_epsilon, iterations, epsilon) != SPARK_GPU_SUCCESS )

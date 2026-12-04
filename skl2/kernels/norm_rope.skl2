@@ -228,20 +228,21 @@ macro g5n_dsa_rmsnorm_inplace(buf, w_ptr, row, dim, dim_f, eps, s_red, tid, wid,
     preexit();
 }
 instantiate rope_pair_tpl<0> as d41_rope_table_32; instantiate rope_pair_tpl<1> as d41_rope_rows_32; instantiate rope_pair_tpl<2> as motif_query_rope_store_32;
-macro attnres_score_load(src_ptr, add_ptr, do_add, do_set, cache_smem, do_cache, score_w, hidden, eps, reduction, tid, wid, lane, out_dot) {
-    reg u32x4 staged[4]; reg f32 sq = 0.0f;
+macro attnres_load_sw_smem(score_w, hidden, tid, s_sw) { unroll (ch = 0..4) { reg u32 idx = ((ch << 8) + tid) << 3; if (idx < hidden) { sts128(s_sw, idx >> 1, ldg128_persist(ptr_add(score_w, idx, 2))); } } }
+macro attnres_score_load(src_ptr, add_ptr, do_add, do_set, cache_smem, do_cache, persist_src, sw_in_smem, sw_src, hidden, eps, reduction, red_off, tid, wid, lane, out_dot) {
+    reg f32 sq = 0.0f; reg f32 dot = 0.0f;
     unroll (ch = 0..4) {
-        reg u32 idx = ((ch << 8) + tid) << 3; staged[ch] = pack_u32x4(0, 0, 0, 0);
+        reg u32 idx = ((ch << 8) + tid) << 3;
         if (idx < hidden) {
-            if constexpr (do_set == 1) { staged[ch] = ldg128_stream(ptr_add(add_ptr, idx, 2)); stg128(ptr_add(src_ptr, idx, 2), staged[ch]); }
-            else if constexpr (do_add == 1) { staged[ch] = ldg128_stream(ptr_add(src_ptr, idx, 2)); reg u32x4 av = ldg128_stream(ptr_add(add_ptr, idx, 2)); bf16x8_add(staged[ch], av); stg128(ptr_add(src_ptr, idx, 2), staged[ch]); }
-            else { staged[ch] = ldg128_stream(ptr_add(src_ptr, idx, 2)); }
-            if constexpr (do_cache == 1) { sts128(cache_smem, idx >> 1, staged[ch]); } bf16x8_sumsq(staged[ch], sq);
-        }
-    }
-    reg f32 sum_sq = 0.0f; reg f32 inv = 0.0f; reg f32 dot = 0.0f; block_reduce_sum_exact(sq, reduction, wid, lane, sum_sq); barrier(); rsqrt_exact_div(sum_sq, u32_to_f32(hidden), eps, inv);
-    unroll (ch = 0..4) { reg u32 idx = ((ch << 8) + tid) << 3; if (idx < hidden) { reg u32x4 wv = ldg128_persist(ptr_add(score_w, idx, 2)); unroll (k = 0..4) { dot = fma(bf16_lo(staged[ch][k]) * inv, bf16_lo(wv[k]), dot); dot = fma(bf16_hi(staged[ch][k]) * inv, bf16_hi(wv[k]), dot); } } }
-    block_reduce_sum_exact(dot, reduction, wid, lane, out_dot); barrier();
+            reg u32x4 v = pack_u32x4(0, 0, 0, 0); reg u32x4 wv = pack_u32x4(0, 0, 0, 0);
+            if constexpr (do_set == 1) { v = ldg128_stream(ptr_add(add_ptr, idx, 2)); stg128(ptr_add(src_ptr, idx, 2), v); }
+            else if constexpr (do_add == 1) { v = ldg128_stream(ptr_add(src_ptr, idx, 2)); reg u32x4 av = ldg128_stream(ptr_add(add_ptr, idx, 2)); bf16x8_add(v, av); stg128(ptr_add(src_ptr, idx, 2), v); }
+            else if constexpr (persist_src == 1) { v = ldg128_persist(ptr_add(src_ptr, idx, 2)); } else { v = ldg128_stream(ptr_add(src_ptr, idx, 2)); }
+            if constexpr (do_cache == 1) { sts128(cache_smem, idx >> 1, v); }
+            if constexpr (sw_in_smem == 1) { wv = lds128(sw_src, idx >> 1); } else { wv = ldg128_persist(ptr_add(sw_src, idx, 2)); }
+            unroll (k = 0..4) { reg f32 x0 = bf16_lo(v[k]); reg f32 x1 = bf16_hi(v[k]); sq = fma(x0, x0, fma(x1, x1, sq)); dot = fma(x0, bf16_lo(wv[k]), fma(x1, bf16_hi(wv[k]), dot)); } } }
+    warp_sum_down(sq); warp_sum_down(dot); if (lane == 0) { sts32(reduction, red_off + wid, sq); sts32(reduction, red_off + 8 + wid, dot); } barrier();
+    if (tid == 0) { reg f32 sum_sq = 0.0f; reg f32 sum_dot = 0.0f; reg f32 inv = 0.0f; unroll (w = 0..8) { sum_sq = sum_sq + lds32(reduction, red_off + w); sum_dot = sum_dot + lds32(reduction, red_off + 8 + w); } rsqrt_exact_div(sum_sq, u32_to_f32(hidden), eps, inv); out_dot = sum_dot * inv; }
 }
 macro attnres_softmax(IS_SMEM, score_buf, weight_smem, sources, tid) {
     if (tid == 0) {
@@ -268,28 +269,29 @@ macro attnres_mix_and_out(USE_SROW, bank, partial, s_row, weight, norm_w, hidden
     }
 }
 @pdl @concept(norm_rope) template kernel[BLOCK, 80] attnres_stage_tpl<IS_MIX>(global u32* bank_bf16, global u32* partial_bf16, if (IS_MIX == 0) global u32* addend_bf16, if (IS_MIX == 0) global u32* score_w, global f32* score_f32, if (IS_MIX == 1) global u32* norm_w, if (IS_MIX == 1) global u32* hidden_bf16, if (IS_MIX == 1) global u32* normed_bf16, u32 sources, u32 rows, u32 hidden, u32 max_sources, f32 eps) {
-    shared f32 reduction[8]; if constexpr (IS_MIX == 1) { shared f32 weight[16]; } acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    shared f32 reduction[16]; if constexpr (IS_MIX == 1) { shared f32 weight[16]; } acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     if constexpr (IS_MIX == 0) {
         reg u32 source = ctaid_y(); reg f32 dot = 0.0f; reg u32 is_add = 0; if (source + 1 == sources) { if ((addend_bf16[0] | addend_bf16[1]) != 0) { is_add = 1; } }
-        if (is_add != 0) { attnres_score_load(ptr_add(partial_bf16, row * hidden, 2), ptr_add(addend_bf16, row * hidden, 2), 1, 0, reduction, 0, score_w, hidden, eps, reduction, tid, wid, lane, dot); }
-        else { reg u64 sp = (source + 1 == sources) ? ptr_add(partial_bf16, row * hidden, 2) : ptr_add(bank_bf16, (source * rows + row) * hidden, 2); attnres_score_load(sp, sp, 0, 0, reduction, 0, score_w, hidden, eps, reduction, tid, wid, lane, dot); }
+        if (is_add != 0) { attnres_score_load(ptr_add(partial_bf16, row * hidden, 2), ptr_add(addend_bf16, row * hidden, 2), 1, 0, reduction, 0, 0, 0, score_w, hidden, eps, reduction, 0, tid, wid, lane, dot); }
+        else { reg u64 sp = (source + 1 == sources) ? ptr_add(partial_bf16, row * hidden, 2) : ptr_add(bank_bf16, (source * rows + row) * hidden, 2); attnres_score_load(sp, sp, 0, 0, reduction, 0, 1, 0, score_w, hidden, eps, reduction, 0, tid, wid, lane, dot); }
         if (tid == 0) { stg32(ptr_add(score_f32, row * max_sources + source, 4), f32_as_u32(dot)); }
     } else { attnres_softmax(0, ptr_add(score_f32, row * max_sources, 4), weight, sources, tid); attnres_mix_and_out(0, bank_bf16, partial_bf16, weight, weight, norm_w, hidden_bf16, normed_bf16, sources, rows, row, hidden, eps, reduction, tid, wid, lane); }
     preexit();
 }
 instantiate attnres_stage_tpl<0> as k3_attnres_score_add_256; instantiate attnres_stage_tpl<1> as k3_attnres_mix_norm_256;
 @pdl @concept(norm_rope) template kernel[BLOCK, 80] attnres_fused_tpl<IS_SLICE>(global u32* bank_bf16, global u32* partial_bf16, global u32* io_add_bf16, global u32* score_w, if (IS_SLICE == 0) global u32* norm_w, if (IS_SLICE == 0) global u32* hidden_bf16, if (IS_SLICE == 0) global u32* normed_bf16, u32 sources, u32 total_rows, if (IS_SLICE == 1) u32 first, if (IS_SLICE == 1) u32 count, if (IS_SLICE == 1) u32 set_partial, u32 hidden, f32 eps) {
-    shared f32 reduction[8]; shared f32 score[16]; shared f32 weight[16]; shared u32 s_row[3584]; acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    shared f32 reduction[32]; shared f32 score[16]; shared f32 weight[16]; shared u32 s_row[3584]; shared u32 s_sw[3584]; acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    attnres_load_sw_smem(score_w, hidden, tid, s_sw);
     reg u32 gstep = grid_x(); reg u32 end_r = total_rows; reg u32 has_add = 1; reg u32 base_first = 0;
     if constexpr (IS_SLICE == 1) { gstep = total_rows; end_r = count; base_first = first; } else { has_add = ((io_add_bf16[0] | io_add_bf16[1]) != 0) ? 1 : 0; }
     for (reg u32 local = ctaid_x(); local < end_r; local += gstep) {
         reg u32 row = base_first + local; reg u64 p_row = ptr_add(partial_bf16, row * hidden, 2); reg u64 io_row = ptr_add(io_add_bf16, local * hidden, 2);
         for (reg u32 s = 0; s < sources; s += 1) {
-            reg f32 dot = 0.0f;
-            if (s + 1 != sources) { reg u64 sp = ptr_add(bank_bf16, (s * total_rows + row) * hidden, 2); attnres_score_load(sp, sp, 0, 0, s_row, 0, score_w, hidden, eps, reduction, tid, wid, lane, dot); }
-            else if constexpr (IS_SLICE == 1) { if (set_partial != 0) { attnres_score_load(p_row, io_row, 0, 1, s_row, 1, score_w, hidden, eps, reduction, tid, wid, lane, dot); } else { attnres_score_load(p_row, io_row, 1, 0, s_row, 1, score_w, hidden, eps, reduction, tid, wid, lane, dot); } }
-            else { if (has_add != 0) { attnres_score_load(p_row, io_row, 1, 0, s_row, 1, score_w, hidden, eps, reduction, tid, wid, lane, dot); } else { attnres_score_load(p_row, partial_bf16, 0, 0, s_row, 1, score_w, hidden, eps, reduction, tid, wid, lane, dot); } }
-            if (tid == 0) { sts32(score, s, dot); } barrier();
+            reg f32 dot = 0.0f; reg u32 ro = (s & 1) << 4;
+            if (s + 1 != sources) { reg u64 sp = ptr_add(bank_bf16, (s * total_rows + row) * hidden, 2); attnres_score_load(sp, sp, 0, 0, s_row, 0, 1, 1, s_sw, hidden, eps, reduction, ro, tid, wid, lane, dot); }
+            else if constexpr (IS_SLICE == 1) { if (set_partial != 0) { attnres_score_load(p_row, io_row, 0, 1, s_row, 1, 0, 1, s_sw, hidden, eps, reduction, ro, tid, wid, lane, dot); } else { attnres_score_load(p_row, io_row, 1, 0, s_row, 1, 0, 1, s_sw, hidden, eps, reduction, ro, tid, wid, lane, dot); } }
+            else { if (has_add != 0) { attnres_score_load(p_row, io_row, 1, 0, s_row, 1, 0, 1, s_sw, hidden, eps, reduction, ro, tid, wid, lane, dot); } else { attnres_score_load(p_row, partial_bf16, 0, 0, s_row, 1, 0, 1, s_sw, hidden, eps, reduction, ro, tid, wid, lane, dot); } }
+            if (tid == 0) { sts32(score, s, dot); }
         }
         attnres_softmax(1, score, weight, sources, tid);
         if constexpr (IS_SLICE == 1) { unroll (ch = 0..4) { reg u32 idx = ((ch << 8) + tid) << 3; if (idx < hidden) { reg u32x4 mv; attnres_mix_chunk(1, bank_bf16, partial_bf16, s_row, weight, sources, total_rows, row, hidden, idx, mv); stg128(ptr_add(io_row, idx, 2), mv); } } }

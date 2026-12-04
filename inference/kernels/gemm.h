@@ -73,7 +73,8 @@ static inline uint32_t LmLinearSkl2DenseId(LmWeightFormat fmt, uint32_t rows, ui
 	uint32_t idx = (uint32_t)fmt < 6u ? (uint32_t)fmt : 0u;
 	if ( rows <= 4u ) { if ( tile ) *tile = 4u; return kR4[idx]; }
 	if ( rows <= 8u || idx == 3u || idx == 4u ) { if ( tile ) *tile = 8u; return kR8[idx]; }
-	if ( tile ) *tile = 16u; return kR16[idx];
+	if ( tile ) *tile = 16u;
+	return kR16[idx];
 }
 
 static inline uint32_t LmLinearSkl2MultiId(LmWeightFormat fmt, uint32_t rows, uint32_t *tile)
@@ -84,7 +85,8 @@ static inline uint32_t LmLinearSkl2MultiId(LmWeightFormat fmt, uint32_t rows, ui
 	};
 	uint32_t fi = fmt == LM_FMT_FP8 ? 1u : 0u, ri = rows <= 1u ? 0u : (rows <= 4u ? 1u : (rows <= 8u ? 2u : 3u));
 	static const uint32_t kT[4] = { 1u, 4u, 8u, 16u };
-	if ( tile ) *tile = kT[ri]; return kIds[fi][ri];
+	if ( tile ) *tile = kT[ri];
+	return kIds[fi][ri];
 }
 
 static inline uint32_t LmLinearSkl2GroupedId(LmWeightFormat fmt)
