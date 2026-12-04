@@ -2541,7 +2541,7 @@ static int opt_bits_to_fval(uint32_t bits, double *out_fv) {
     return 1;
 }
 static void opt_fold_1var_lop3(CodeOp *op, CodeOp *df) {
-    uint8_t codes[32], uniq[4], nu = 0u;
+    uint8_t codes[32], uniq[4] = {0}, nu = 0u;
     for (uint32_t b = 0u; b < 32u; ++b) {
         uint32_t m1 = (df->imm >> b) & 1u, m2 = (op->imm >> b) & 1u, c = 0u;
         for (uint32_t x = 0u; x < 2u; ++x) {
@@ -3749,9 +3749,9 @@ static void opt_hoist_dom_alu(KernelCompiler *kc) {
         for (size_t b = a + 1u; b < nins; ++b) if (ins[b].pos >= pos) ins[b].pos++; }
     skl2_xfree(bwr); cfg_free_liveness(&cl);
 }
-static void opt_sim_dom_block(KernelCompiler *kc, size_t bs, size_t be, EntryDom *ed) {
+static void opt_sim_dom_block(KernelCompiler *kc, CodeOp *snap, size_t bs, size_t be, EntryDom *ed) {
     for (size_t i = bs; i < be; ++i) {
-        CodeOp *op = kc->ops[i];
+        CodeOp *op = &snap[i];
         if (op->kind == OP_LABEL || op->kind == OP_BSSY || op->kind == OP_BSYNC) continue;
         if (op->kind == OP_BRA || op->is_exit) break;
         if (op->pred == ISA_PT && op->kind == OP_MOV_R && op->a == op->b) continue;
@@ -3772,7 +3772,7 @@ static void opt_sim_dom_block(KernelCompiler *kc, size_t bs, size_t be, EntryDom
             for (uint32_t w = 0u; w < 255u; ++w) if (w != op->a && rset_has(&op->writes, w)) { sw = 0; break; }
             if (sw) { ed->kz[op->a] = nkz; if (rd_ok && !rset_has(&op->reads, op->a)) ed->def[op->a] = op; } } }
 }
-static void opt_build_cfg_dom(KernelCompiler *kc, const CfgLive *cl, EntryDom *bd_in, RegSet *bwr, int full_dom) {
+static void opt_build_cfg_dom(KernelCompiler *kc, CodeOp *snap, const CfgLive *cl, EntryDom *bd_in, RegSet *bwr) {
     for (size_t b = 0u; b < cl->nb; ++b)
         for (size_t i = cl->bb_s[b]; i < cl->bb_e[b]; ++i)
             if (!(kc->ops[i]->pred == ISA_PT && kc->ops[i]->kind == OP_MOV_R && kc->ops[i]->a == kc->ops[i]->b)) rset_or(&bwr[b], &kc->ops[i]->writes);
@@ -3783,14 +3783,13 @@ static void opt_build_cfg_dom(KernelCompiler *kc, const CfgLive *cl, EntryDom *b
     for (uint8_t dp = 1u; dp <= cl->nb; ++dp)
         for (size_t b = 0u; b < cl->nb; ++b) if (depth[b] == dp) {
             if (b > 0u && idom[b] >= 0) {
-                size_t d = (size_t)idom[b]; int d_ok = full_dom || d == 0u;
-                RegSet clb = cfg_path_clobber(cl, bwr, d, b); const EntryDom *src = &bd_out[d];
+                size_t d = (size_t)idom[b]; RegSet clb = cfg_path_clobber(cl, bwr, d, b); const EntryDom *src = &bd_out[d];
                 for (uint32_t r = 0u; r < 255u; ++r) {
                     if (rset_has(&clb, r)) continue;
                     bd_in[b].kz[r] = src->kz[r];
-                    if (d_ok && src->def[r] != NULL && !rset_intersects(&src->def[r]->reads, &clb)) bd_in[b].def[r] = src->def[r];
-                    if (d_ok && (r & 1u) == 0u && r < 254u && src->wdef[r] != NULL && !rset_has(&clb, r + 1u) && !rset_intersects(&src->wdef[r]->reads, &clb)) bd_in[b].wdef[r] = src->wdef[r]; } }
-            bd_out[b] = bd_in[b]; opt_sim_dom_block(kc, cl->bb_s[b], cl->bb_e[b], &bd_out[b]); }
+                    if (d == 0u && src->def[r] != NULL && !rset_intersects(&src->def[r]->reads, &clb)) bd_in[b].def[r] = src->def[r];
+                    if (d == 0u && (r & 1u) == 0u && r < 254u && src->wdef[r] != NULL && !rset_has(&clb, r + 1u) && !rset_intersects(&src->wdef[r]->reads, &clb)) bd_in[b].wdef[r] = src->wdef[r]; } }
+            bd_out[b] = bd_in[b]; opt_sim_dom_block(kc, snap, cl->bb_s[b], cl->bb_e[b], &bd_out[b]); }
     skl2_xfree(bd_out);
 }
 static void opt_run_span(KernelCompiler *kc, size_t s, size_t e, const uint32_t use_cnt[256], const CfgLive *cl, const EntryDom *bd_in, const RegSet *bwr) {
@@ -3814,9 +3813,10 @@ static void optimize_ops(KernelCompiler *kc, int mode) {
             for (size_t i = 0u; i < kc->op_len; ++i)
                 for (uint32_t r = 0u; r < 255u; ++r) if (rset_has(&kc->ops[i]->reads, r)) use_cnt[r]++; }
         CfgLive cl; cfg_build_liveness(kc, &cl);
+        CodeOp *dom_snap = (CodeOp *)skl2_xmalloc((kc->op_len > 0u ? kc->op_len : 1u) * sizeof(CodeOp)); for (size_t i = 0u; i < kc->op_len; ++i) dom_snap[i] = *kc->ops[i];
         EntryDom *bd_in = (EntryDom *)skl2_xcalloc(cl.nb > 0u ? cl.nb : 1u, sizeof(EntryDom));
         RegSet *bwr = (RegSet *)skl2_xcalloc(cl.nb > 0u ? cl.nb : 1u, sizeof(RegSet));
-        opt_build_cfg_dom(kc, &cl, bd_in, bwr, mode >= 2);
+        opt_build_cfg_dom(kc, dom_snap, &cl, bd_in, bwr);
         size_t bs = 0u;
         for (size_t i = 0u; i < kc->op_len; ++i) {
             CodeOp *op = kc->ops[i];
@@ -3824,7 +3824,7 @@ static void optimize_ops(KernelCompiler *kc, int mode) {
                 opt_run_span(kc, bs, (op->kind == OP_BRA || op->kind == OP_EXIT) ? (i + 1u) : i, use_cnt, &cl, bd_in, bwr);
                 bs = i + 1u; } }
         opt_run_span(kc, bs, kc->op_len, use_cnt, &cl, bd_in, bwr);
-        skl2_xfree(bd_in); skl2_xfree(bwr); cfg_free_liveness(&cl);
+        skl2_xfree(dom_snap); skl2_xfree(bd_in); skl2_xfree(bwr); cfg_free_liveness(&cl);
         opt_eliminate_dead_writes(kc); opt_clean_cfg(kc); }
     opt_compact_regs(kc, 0); opt_clean_cfg(kc);
 }
