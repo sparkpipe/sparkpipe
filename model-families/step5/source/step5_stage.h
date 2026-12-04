@@ -645,7 +645,7 @@ static const CudaStageKvViewDesc kStep5Kv[] = {
 };
 
 static const SparkGpuStageSpec kStep5Spec = {
-	STEP5_TAG, STEP5_REPORT_TAG, 0, STEP5_TP, STEP5_HIDDEN, STEP5_VOCAB, STEP5_LAYERS, STEP5_EPSILON, 256u, 0u, 1u, (uint32_t)sizeof(Step5State),
+	STEP5_TAG, STEP5_REPORT_TAG, 0, STEP5_TP, STEP5_HIDDEN, STEP5_VOCAB, STEP5_LAYERS, STEP5_EPSILON, SPARK_NAMED_PACK_ALIGNMENT, 0u, 1u, (uint32_t)sizeof(Step5State),
 	SPARK_STATUS_UNSUPPORTED, kStep5Kv, (uint32_t)CUDA_STAGE_ARRAY_LEN(kStep5Kv),
 	Step5Accepts, 0, Step5ConfigFn, 0, Step5PlanFn, Step5HeadFn, Step5GlobalTensorsFn, Step5LayerTensorsFn, 0, 0, 0, Step5UploadFn, Step5ReleaseFn, Step5RecurrentPartsFn,
 	Step5ReportFieldsFn, 0, 0, 0, 0, 0

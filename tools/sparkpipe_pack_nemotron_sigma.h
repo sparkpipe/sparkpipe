@@ -144,18 +144,6 @@ static bool SpNsigPathHasPackExt(const char *path)
     return false;
 }
 
-static bool SpNsigWriteDenseExperts(const char *pack_path)
-{
-    char exp_path[SP_PATH_CAP + 16u];
-    uint8_t hdr[16];
-    SpWriteU32Le(hdr, 0x58504557u);
-    SpWriteU32Le(hdr + sizeof(uint32_t), 2u);
-    SpWriteU32Le(hdr + sizeof(uint32_t) * 2u, 0u);
-    SpWriteU32Le(hdr + sizeof(uint32_t) * 3u, 0u);
-    snprintf(exp_path, sizeof(exp_path), "%s.experts", pack_path);
-    return SparkWriteEntireFile(exp_path, hdr, sizeof(hdr)) == SPARK_STATUS_OK;
-}
-
 static int SpPackNemotronSigma(const char *source_dir, const char *out_arg, const char *pack_name)
 {
     char cfg_path[SP_PATH_CAP], *cfg_raw = 0, *cfg_wrap = 0;
@@ -203,7 +191,7 @@ static int SpPackNemotronSigma(const char *source_dir, const char *out_arg, cons
              SpAppendStr(&cfg_wrap, &wlen, &wcap, cfg_raw) &&
              SpAppendStr(&cfg_wrap, &wlen, &wcap, "}");
     }
-    if (ok) ok = SpWriterFinalizeWithConfig(&w, cfg_wrap, SP_CODEC_BF16) && SpNsigWriteDenseExperts(w.final_path);
+    if (ok) ok = SpWriterFinalizeWithConfig(&w, cfg_wrap, SP_CODEC_BF16);
     else SpWriterCleanupPayload(&w);
     if (ok) printf("WROTE %s tensors=%zu\n", w.final_path, w.entry_count);
     free(cfg_wrap);
