@@ -91,10 +91,10 @@ static inline LmScaleTensor LmScaleTensorBlockUe8m0(const void *data, uint32_t g
 static inline uint64_t LmScaleTensorIndex(const LmScaleTensor *scale, uint32_t group_index, uint32_t row_index, uint32_t k_index)
 {
 	const uint32_t rg = scale->row_group_size, kg = scale->k_group_size;
+	if ( rg == 0u || kg == 0u ) return 0u;
 	const uint32_t row_group = rg == 1u ? row_index : (((rg & (rg - 1u)) == 0u) ? (row_index >> (uint32_t)__builtin_ctz(rg)) : (row_index / rg));
 	const uint32_t k_group = ((kg & (kg - 1u)) == 0u) ? (k_index >> (uint32_t)__builtin_ctz(kg)) : (k_index / kg);
-	return ((uint64_t)group_index * scale->group_stride_entries) +
-		((uint64_t)row_group * scale->row_group_stride_entries) + (uint64_t)k_group;
+	return ((uint64_t)group_index * scale->group_stride_entries) + ((uint64_t)row_group * scale->row_group_stride_entries) + (uint64_t)k_group;
 }
 
 static inline uint32_t LmScaleTensorIsValid(const LmScaleTensor *scale)
