@@ -90,9 +90,16 @@ def main():
         "ink2_moe_mxfp8_mma_w2_m32",
         "ink2_moe_mxfp8_mma_w1w3_m64",
         "ink2_moe_mxfp8_mma_w2_m64",
+        "ink2_kv1_gqa_rel_sink",
+        "ink2_kv1_gqa_rel_sink_tree",
+        "ink2_kv1_gqa_rel_sink_splitk",
+        "ink2_kv1_gqa_rel_sink_reduce",
+        "ink2_kv1_gqa_rel_sink_prefill",
+        "ink2_kv1_fa_prefill_tc",
+        "ink2_moe_route_e384_ep_f32",
     ]
     _, fns, _ = skl2_ast_c99.compile_and_load([("skl2/kernels/inkling2.skl2", all_kernels)])
-    assert len(fns) == 42
+    assert len(fns) == 49
 
     # 1. ink2_rmsnorm_{bf16_to_f32,f32_to_bf16,f32_to_f32}
     rows, hidden, eps = 3, 256, 1e-6
@@ -676,7 +683,95 @@ def main():
         fns[kname](g_cnt * (g_n // 128), 1, 1, 0, xw2[1], xw2[3], xw2[1], xw2[3], inter_pk_p, out_p, grp_offs_p, src_tok_p, g_cnt, g_k, g_n, 0.0, 0.0)
         assert_close(kname, read_bf16_buf(out_b), exp_x_w2, atol=6e-2, rtol=3e-2)
     print("  PASS ink2_moe_mxfp8_mma_{w1w3,w2}_{m16,m32,m64} (REAL hmma16816_bf16!)")
-    print("ALL 42 Inkling-2 skl2 kernels (NVFP4 + MXFP8 + Tensor Core MMA m16/m32/m64 + FlashAttention-2 TC + SplitK32 + ParSConv + Tree) CPU-VERIFIED!")
+
+    # 12. Inkling-2-Small TP16 extensions: 8-block AttnRes (total_s=9), kv1 attention (3Q/1KV), e384 EP router, and 0xFFFFFFFF MoE guards
+    nb8, nq3 = 8, 3
+    bs8_vals = [rng.uniform(-2.0, 2.0) for _ in range(nb8 * rows * hidden)]
+    pt8_vals = [rng.uniform(-2.0, 2.0) for _ in range(rows * hidden)]
+    q3_vals = [rng.uniform(-1.0, 1.0) for _ in range(nq3 * hidden)]
+    bs8_b, bs8_p = make_f32_buf(bs8_vals)
+    pt8_b, pt8_p = make_f32_buf(pt8_vals)
+    q3_b, q3_p = make_f32_buf(q3_vals)
+    ao8_b, ao8_p = make_f32_buf([0.0] * (nq3 * rows * hidden))
+    fns["ink2_attn_res_f32"](rows, 1, 1, 0, bs8_p, pt8_p, q3_p, ao8_p, rows, rows, hidden, nb8, nq3, eps, inv_sqrt_h)
+    for r in range(rows):
+        sts = [rmsnorm_vec(bs8_vals[(b * rows + r) * hidden:(b * rows + r + 1) * hidden], eps) for b in range(nb8)]
+        sts.append(rmsnorm_vec(pt8_vals[r * hidden:(r + 1) * hidden], eps))
+        for q in range(nq3):
+            qv = q3_vals[q * hidden:(q + 1) * hidden]
+            wts = softmax([sum(qv[c] * st[c] for c in range(hidden)) * inv_sqrt_h for st in sts])
+            exp_q = [sum(wts[b] * sts[b][c] for b in range(nb8 + 1)) for c in range(hidden)]
+            off = (q * rows + r) * hidden
+            assert_close(f"ink2_attn_res_f32.8block[r={r},q={q}]", list(ao8_b)[off:off + hidden], exp_q, atol=1e-4, rtol=1e-4)
+
+    # 12b. kv1 attention (3 Q heads, 1 KV head, 512-byte slot) across 2 pages (ctx=70)
+    kv1_w = 128
+    kv1_pool = (ctypes.c_uint16 * (3 * 64 * 2 * kv1_w))()
+    kv1_blob, kv1_blob_p = make_kv_view_blob(ctypes.addressof(kv1_pool), pt_p2, 2, 2, 3)
+    k1_b, k1_p = make_bf16_buf([rng.uniform(-0.3, 0.3) for _ in range(seq_l2 * kv1_w)])
+    v1_b, v1_p = make_bf16_buf([rng.uniform(-0.3, 0.3) for _ in range(seq_l2 * kv1_w)])
+    fns["ink2_kv_store_bf16"](seq_l2, 1, 1, 0, kv1_blob_p, k1_p, v1_p, sor2_p, rpos2_p, seq_l2, kv1_w)
+    q1_b, q1_p = make_bf16_buf([rng.uniform(-0.3, 0.3) for _ in range(seq_l2 * 3 * 128)])
+    rel1_b, rel1_p = make_bf16_buf([rng.uniform(-0.3, 0.3) for _ in range(seq_l2 * 3 * 16)])
+    sink1_b, sink1_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(seq_l2 * 3)])
+    gate1_b, gate1_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(seq_l2 * 3 * 128)])
+    ao1_ref_b, ao1_ref_p = make_bf16_buf([0.0] * (seq_l2 * 3 * 128))
+    ao1_tc_b, ao1_tc_p = make_bf16_buf([0.0] * (seq_l2 * 3 * 128))
+    ao1_pf_b, ao1_pf_p = make_bf16_buf([0.0] * (seq_l2 * 3 * 128))
+    fns["ink2_kv1_gqa_rel_sink"](seq_l2, 1, 1, 0, kv1_blob_p, q1_p, rel1_p, rp2_p, sink1_p, gate1_p, sor2_p, ctx2_p, rpos2_p, ao1_ref_p, seq_l2, 20, 1024, qk_scale)
+    fns["ink2_kv1_fa_prefill_tc"](3, (seq_l2 + 63) // 64, 1, 0, kv1_blob_p, q1_p, rel1_p, rp2_p, sink1_p, gate1_p, sor2_p, ctx2_p, rpos2_p, ao1_tc_p, seq_l2, 20, 1024, qk_scale)
+    fns["ink2_kv1_gqa_rel_sink_prefill"]((seq_l2 + 3) // 4, 1, 1, 0, kv1_blob_p, q1_p, rel1_p, rp2_p, sink1_p, gate1_p, sor2_p, ctx2_p, rpos2_p, ao1_pf_p, seq_l2, 20, 1024, qk_scale)
+    assert_close("ink2_kv1_fa_prefill_tc (ctx=70)", read_bf16_buf(ao1_tc_b), read_bf16_buf(ao1_ref_b), atol=3e-2, rtol=3e-2)
+    assert_close("ink2_kv1_gqa_rel_sink_prefill (ctx=70)", read_bf16_buf(ao1_pf_b), read_bf16_buf(ao1_ref_b), atol=2e-2, rtol=2e-2)
+    sp1_buf, sp1_p = make_f32_buf([0.0] * (2 * 3 * 32 * 130))
+    ao1_sk_b, ao1_sk_p = make_bf16_buf([0.0] * (2 * 3 * 128))
+    ao1_sk_ref_b, ao1_sk_ref_p = make_bf16_buf([0.0] * (2 * 3 * 128))
+    fns["ink2_kv1_gqa_rel_sink"](2, 1, 1, 0, kv1_blob_p, q1_p, rel1_p, rp2_p, sink1_p, gate1_p, sor_tail_p, ctx2_p, rpos_tail_p, ao1_sk_ref_p, 2, 0, 1024, qk_scale)
+    fns["ink2_kv1_gqa_rel_sink_splitk"](2, 1, 32, 0, kv1_blob_p, q1_p, rel1_p, rp2_p, sor_tail_p, ctx2_p, rpos_tail_p, sp1_p, 2, 0, 1024, qk_scale)
+    fns["ink2_kv1_gqa_rel_sink_reduce"](2, 3, 1, 0, sp1_p, sink1_p, gate1_p, ao1_sk_p, 2)
+    assert_close("ink2_kv1_gqa_rel_sink_splitk+reduce", read_bf16_buf(ao1_sk_b), read_bf16_buf(ao1_sk_ref_b), atol=2e-2, rtol=2e-2)
+    ao1_tr_b, ao1_tr_p = make_bf16_buf([0.0] * (2 * 3 * 128))
+    fk0_b, fk0_p = make_u32_buf([70, 70])
+    so0_b, so0_p = make_u32_buf([0, 0])
+    fns["ink2_kv1_gqa_rel_sink_tree"](2, 1, 1, 0, kv1_blob_p, q1_p, rel1_p, rp2_p, sink1_p, gate1_p, sor_tail_p, ctx2_p, rpos_tail_p, fk0_p, so0_p, ao1_tr_p, 2, 0, 1024, qk_scale)
+    assert_close("ink2_kv1_gqa_rel_sink_tree", read_bf16_buf(ao1_tr_b), read_bf16_buf(ao1_sk_ref_b), atol=2e-2, rtol=2e-2)
+
+    # 12c. ink2_moe_route_e384_ep_f32 (384 experts, EP rank 5: experts 120..143) + EP-filtered 0xFFFFFFFF w1w3/w2_acc
+    exps384, first_e, loc_e = 384, 120, 24
+    rl384_b, rl384_p = make_bf16_buf([rng.uniform(-3.0, 3.0) for _ in range(rows * exps384)])
+    rb384_vals = [rng.uniform(-0.5, 0.5) for _ in range(exps384)]
+    rb384_b, rb384_p = make_f32_buf(rb384_vals)
+    ri384_b, ri384_p = make_u32_buf([0] * (rows * tk))
+    rw384_b, rw384_p = make_f32_buf([0.0] * (rows * tk))
+    fns["ink2_moe_route_e384_ep_f32"](rows, 1, 1, 0, rl384_p, rb384_p, ri384_p, rw384_p, rows, exps384, tk, rscale, first_e, loc_e)
+    rl384f = read_bf16_buf(rl384_b)
+    for r in range(rows):
+        raw = [1.0 / (1.0 + math.exp(-rl384f[r * exps384 + e])) for e in range(exps384)]
+        scored = sorted([(raw[e] + rb384_vals[e], e) for e in range(exps384)], key=lambda x: (-x[0], x[1]))
+        top_g = [e for _, e in scored[:tk]]
+        top_ep = [e - first_e if first_e <= e < first_e + loc_e else 0xFFFFFFFF for e in top_g]
+        top_raw = [raw[e] for e in top_g]
+        s = sum(top_raw) + 1e-20
+        top_wt = [w / s * rscale for w in top_raw]
+        assert list(ri384_b)[r * tk:(r + 1) * tk] == top_ep, f"e384 ep route idx mismatch row {r}"
+        assert_close(f"ink2_moe_route_e384_ep_f32.wt[{r}]", list(rw384_b)[r * tk:(r + 1) * tk], top_wt, atol=1e-4, rtol=1e-4)
+
+    ep_idx = [0xFFFFFFFF, 3, 0xFFFFFFFF, 0xFFFFFFFF]
+    ep_idx_b, ep_idx_p = make_u32_buf(ep_idx)
+    ep_i_b, ep_i_p = make_bf16_buf([0.0] * (m_rows * m_tk * m_i))
+    ep_o_b, ep_o_p = make_bf16_buf([0.0] * (m_rows * m_h))
+    fns["ink2_moe_nvfp4_w1w3"](m_rows * m_tk, (m_i + 31) // 32, 1, 0, w1[1], w1[3], w3[1], w3[3], act_p, ep_idx_p, ep_i_p, m_rows, m_exps, m_tk, m_h, m_i, 4.0, 25.0)
+    fns["ink2_moe_nvfp4_w2_acc"](m_rows, (m_h + 15) // 16, 1, 0, w2[1], w2[3], ep_i_p, ep_idx_p, rwt_p, ep_o_p, m_rows, m_exps, m_tk, m_h, m_i)
+    got_ep = read_bf16_buf(ep_o_b)
+    assert all(v == 0.0 for v in got_ep[m_h:]), "row 1 with all 0xFFFFFFFF experts must output exact zeros"
+    ep_mi_b, ep_mi_p = make_bf16_buf([0.0] * (m_rows * m_tk * m_i))
+    ep_mo_b, ep_mo_p = make_bf16_buf([0.0] * (m_rows * m_h))
+    fns["ink2_moe_mxfp8_w1w3"](m_rows * m_tk, (m_i + 31) // 32, 1, 0, mw1[1], mw1[3], mw3[1], mw3[3], act_p, ep_idx_p, ep_mi_p, m_rows, m_exps, m_tk, m_h, m_i, 4.0, 25.0)
+    fns["ink2_moe_mxfp8_w2_acc"](m_rows, (m_h + 15) // 16, 1, 0, mw2[1], mw2[3], ep_mi_p, ep_idx_p, rwt_p, ep_mo_p, m_rows, m_exps, m_tk, m_h, m_i)
+    got_ep_mx = read_bf16_buf(ep_mo_b)
+    assert all(v == 0.0 for v in got_ep_mx[m_h:]), "mxfp8 row 1 with all 0xFFFFFFFF experts must output exact zeros"
+    print("  PASS Inkling-2-Small TP16 (8-block AttnRes, kv1 attention+FA2-TC+SplitK+Tree, e384 EP route, 0xFFFFFFFF MoE guards)")
+    print("ALL 49 Inkling-2 skl2 kernels (Mini TP1 + Small TP16 NVFP4/MXFP8) CPU-VERIFIED!")
 
 
 if __name__ == "__main__":
