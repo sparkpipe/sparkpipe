@@ -466,7 +466,7 @@ def test_full_cubin_emission_and_cli():
                 "d41_exchange_pack_256", "d41_exchange_unpack_r16", "d41_shuffle_sum_r16",
                 "d41_hc_post_fused_m1_256", "d41_moe_send_vec_256", "d41_finalize_slice_256",
                 "d41_moe_finalize_f32_bf16_256", "d41_whole_block_max_256", "d41_compact_active_experts_256",
-                "k3_splitk_mma_32x32", "k3_wide_mma_32x32", "k3_kda_proj_mma_32x32",
+                "k3_splitk_mma_32x64", "k3_wide_mma_32x64", "k3_kda_proj_mma_32x64",
                 "k3_index_head_mma_skip_32x32", "k3_index_q_mma_wide_skip_128x128",
                 "k3_kda_proj_prefill_mma_128x128", "k3_moe_down_route_prefill_mma_64x64",
                 "k3_shared_w1_situ_prefill_mma_128x128", "k3_routed_up_add_prefill_mma_128x128",
@@ -716,7 +716,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         res_k3 = run_skl2c(["--arch", "sm_121a", "--model", "kimi_k31_pro", "--prefix", "K3Auto", "--emit-header", str(k3_hdr)])
         assert res_k3.returncode == 0, res_k3.stderr
         k3_txt = k3_hdr.read_text(encoding="utf-8")
-        for tok in ("K3AUTO_k3_splitk_mma_32x32", "K3AUTO_k3_attn_block_partial_192_128_256", "K3AUTO_k3_expanded_gather_prefill_256", "K3AUTO_k3_dispatch_pair_256"):
+        for tok in ("K3AUTO_k3_splitk_mma_32x64", "K3AUTO_k3_attn_block_partial_192_128_256", "K3AUTO_k3_expanded_gather_prefill_256", "K3AUTO_k3_dispatch_pair_256"):
             assert tok in k3_txt, f"missing {tok!r} in kimi_k31_pro embedded header"
         mimo_hdr = pathlib.Path(tmp) / "mimo26_auto.h"
         res_mimo = run_skl2c(["--arch", "sm_121a", "--model", "mimo26", "--prefix", "Mimo26Auto", "--emit-header", str(mimo_hdr)])
@@ -734,7 +734,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         res_lin = run_skl2c(["--arch", "sm_121a", "--primitive", "std.linear@latest", "--prefix", "LinearTest", "--emit-header", str(lin_hdr)])
         assert res_lin.returncode == 0, res_lin.stderr
         lintxt = lin_hdr.read_text(encoding="utf-8")
-        for tok in ("LINEARTEST_std_linear_skinny_dense_bf16", "LINEARTEST_std_linear_skinny_split_bf16_256", "LINEARTEST_std_linear_skinny_cell_256", "LINEARTEST_std_gemm_mma_bf16_128", "LINEARTEST_std_gemm_bf16_128x128", "LINEARTEST_std_gemm_bf16_f32_128x128", "LINEARTEST_std_gemm_multi_fp8_128x128", "LINEARTEST_std_gemm_multi_mxfp8_128x128", "LINEARTEST_std_cell_mma_128", "LINEARTEST_std_proj_head_mma_128", "LINEARTEST_std_proj_split2_256", "kLinearTestNames[51]"):
+        for tok in ("LINEARTEST_std_linear_skinny_dense_bf16", "LINEARTEST_std_linear_skinny_split_bf16_256", "LINEARTEST_std_linear_skinny_cell_256", "LINEARTEST_std_gemm_mma_bf16_128", "LINEARTEST_std_gemm_bf16_128x128", "LINEARTEST_std_gemm_bf16_f32_128x128", "LINEARTEST_std_gemm_fp8_128x128", "LINEARTEST_std_gemm_mxfp4_128x128", "LINEARTEST_std_gemm_nvfp4_128x128", "LINEARTEST_std_gemm_b32_bf16_128", "LINEARTEST_std_gemm_b32_mxfp4_128", "LINEARTEST_std_gemm_b32_nvfp4_128", "LINEARTEST_std_gemm_multi_fp8_128x128", "LINEARTEST_std_gemm_multi_mxfp8_128x128", "LINEARTEST_std_cell_mma_128", "LINEARTEST_std_proj_head_mma_128", "LINEARTEST_std_proj_split2_256", "kLinearTestNames[60]"):
             assert tok in lintxt, f"missing {tok!r} in std.linear@latest embedded header"
         cc_lin = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(lin_hdr)], capture_output=True, text=True, check=False)
         assert cc_lin.returncode == 0, cc_lin.stderr
@@ -742,7 +742,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         res_rt = run_skl2c(["--arch", "sm_121a", "--primitive", "std.route_topk@latest", "--prefix", "RouteTest", "--emit-header", str(rt_hdr)])
         assert res_rt.returncode == 0, res_rt.stderr
         rttxt = rt_hdr.read_text(encoding="utf-8")
-        for tok in ("ROUTETEST_route_topk_select_256", "ROUTETEST_route_build_generic_256", "ROUTETEST_idx_select_local_256", "ROUTETEST_idx_select_merge_256", "ROUTETEST_idx_score_bf16_paged_f32_w16", "ROUTETEST_idx_score_fp8_256", "kRouteTestNames[28]"):
+        for tok in ("ROUTETEST_route_topk_select_256", "ROUTETEST_route_topk_warp_256", "ROUTETEST_route_build_generic_256", "ROUTETEST_idx_select_local_256", "ROUTETEST_idx_select_merge_256", "ROUTETEST_idx_score_bf16_paged_f32_w16", "ROUTETEST_idx_score_fp8_256", "kRouteTestNames[29]"):
             assert tok in rttxt, f"missing {tok!r} in std.route_topk@latest embedded header"
         cc_rt = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(rt_hdr)], capture_output=True, text=True, check=False)
         assert cc_rt.returncode == 0, cc_rt.stderr

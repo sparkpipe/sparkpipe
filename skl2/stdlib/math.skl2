@@ -174,6 +174,40 @@
         }
     }
 }
+@export macro route_warp_hist_count_vec(route_expert, routes, num_groups, wid, lane, w_hist, w_beg, w_end) {
+    reg u32 slice = (routes + 7) >> 3; w_beg = wid * slice; w_end = (w_beg + slice < routes) ? (w_beg + slice) : routes;
+    for (reg u32 base = w_beg; base < w_end; base += 32) {
+        reg u32 e = num_groups; if (base + lane < w_end) { e = ldg32_persist(ptr_add(route_expert, base + lane, 4)); }
+        for (reg u32 k = 0; k < 32; k += 1) {
+            reg u32 ek = shfl_idx(e, k);
+            if (lane == 0 && ek < num_groups) { reg u32 idx = wid * num_groups + ek; sts32(w_hist, idx, lds32(w_hist, idx) + 1); }
+        }
+    }
+    barrier();
+}
+@export macro route_warp_scatter_vec(WRITE_EW, route_expert, route_weight, num_groups, top_k, wid, lane, w_beg, w_end, w_hist, route_packed_row, route_source_token, packed_expert, packed_weight) {
+    for (reg u32 base = w_beg; base < w_end; base += 32) {
+        reg u32 live = (base + lane < w_end) ? 1 : 0;
+        reg u32 e = num_groups; if (live != 0) { e = ldg32_persist(ptr_add(route_expert, base + lane, 4)); }
+        reg u32 wt = 0;
+        if constexpr (WRITE_EW == 1) { if (live != 0 && e < num_groups) { wt = ldg32_persist(ptr_add(route_weight, base + lane, 4)); } }
+        reg u32 my_packed = 0;
+        for (reg u32 k = 0; k < 32; k += 1) {
+            reg u32 ek = shfl_idx(e, k); reg u32 pk = 0;
+            if (lane == 0 && ek < num_groups) { reg u32 idx = wid * num_groups + ek; pk = lds32(w_hist, idx); sts32(w_hist, idx, pk + 1); }
+            pk = shfl_idx(pk, 0); if (lane == k) { my_packed = pk; }
+        }
+        if (live != 0 && e < num_groups) {
+            stg32(ptr_add(route_packed_row, base + lane, 4), my_packed);
+            reg u32 src_tok = 0; reg u32 sr = 0; u32_divmod(base + lane, top_k, src_tok, sr);
+            stg32(ptr_add(route_source_token, my_packed, 4), src_tok);
+            if constexpr (WRITE_EW == 1) {
+                stg32(ptr_add(packed_weight, my_packed, 4), wt);
+                stg32(ptr_add(packed_expert, my_packed, 4), e);
+            }
+        }
+    }
+}
 @export macro route_warp_hist_count(route_expert, routes, num_groups, wid, lane, w_hist, w_beg, w_end) {
     reg u32 slice = (routes + 7) >> 3; w_beg = wid * slice; w_end = (w_beg + slice < routes) ? (w_beg + slice) : routes;
     if (lane == 0) {

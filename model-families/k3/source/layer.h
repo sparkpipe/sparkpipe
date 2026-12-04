@@ -463,12 +463,12 @@ static inline int32_t K3LayerKdaProjectC(const K3LayerBuffers *b, uint32_t rows,
 			mma.tiles_qkvb = (qkvb_rows + 127u) / 128u; mma.tiles_gate = (gate_rows + 127u) / 128u;
 			return K3KdaProjPrefillMmaLaunch(&mma, stream);
 		}
-		mma.tiles_qkvb = (qkvb_rows + 31u) / 32u; mma.tiles_gate = (gate_rows + 31u) / 32u;
-		const uint32_t tiles = mma.tiles_qkvb + mma.tiles_gate + (decay_rows + 31u) / 32u;
+		mma.tiles_qkvb = (qkvb_rows + 63u) / 64u; mma.tiles_gate = (gate_rows + 63u) / 64u;
+		const uint32_t tiles = mma.tiles_qkvb + mma.tiles_gate + (decay_rows + 63u) / 64u;
 		LmWeightPrefetchNote(stream, b->kda_qkv_beta_weight, (uint64_t)qkvb_rows * K3_HIDDEN * sizeof(uint16_t));
 		LmWeightPrefetchNote(stream, b->kda_gate_weight, (uint64_t)gate_rows * K3_HIDDEN * sizeof(uint16_t));
 		if ( decay != 0u ) LmWeightPrefetchNote(stream, b->kda_decay_down_weight, (uint64_t)decay_rows * K3_HIDDEN * sizeof(uint16_t));
-		return (rows <= 32u ? K3Skl2_k3_kda_proj_mma_32x32 : K3Skl2_k3_kda_proj_mma_64x32)(tiles, 1u, 1u, 0u, 1u, stream, &mma, K3_HIDDEN) == SPARK_GPU_SUCCESS
+		return (rows <= 32u ? K3Skl2_k3_kda_proj_mma_32x64 : K3Skl2_k3_kda_proj_mma_64x64)(tiles, 1u, 1u, 0u, 1u, stream, &mma, K3_HIDDEN) == SPARK_GPU_SUCCESS
 			? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 #endif

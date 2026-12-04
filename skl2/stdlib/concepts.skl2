@@ -162,6 +162,7 @@ primitive std.route_topk @v1 {
         "route_moe_finalize_256",
         "route_build_generic_256",
         "route_topk_select_256",
+        "route_topk_warp_256",
         "d41_topk_exact_fast_256",
         "d41_topk_exact_chunk_reg_256",
         "d41_topk_exact_gather_reg_256",

@@ -617,6 +617,57 @@ static void TestSlopePoisoningGuard(void)
 	assert(fabsf(b8_cost - 28e6f * 1.5f) < 256.0f);
 }
 
+static void TestColdCaptureOutlierGuard(void)
+{
+	SparkSpeculationFrameModel model;
+	SparkSpeculationFrameRequest request;
+	SparkSpeculationFrameChoice choice;
+	uint32_t index;
+	/* ling-3.0-flash: cold rows=2 (36.01ms vs 16.5ms single) must not poison predict_ms or B=8 */
+	memset(&model,0,sizeof(model));
+	memset(&request,0,sizeof(request));
+	SparkSpeculationFrameObserveChain(&model,1u,2048u,16500000ull);
+	SparkSpeculationFrameObserveChain(&model,8u,2048u,8u * 16500000ull);
+	for (index=0u; index<20u; index++)
+		SparkSpeculationHazardObserve(&model.classes[SparkSpeculationFrameClass(64u,0u)],16u,16u,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
+	SparkSpeculationFrameObserveFrame(&model,2u,2048u,36010000ull);
+	assert(SparkSpeculationFrameCost(&model,2u,2048u) < 20000000.0f);
+	request.feasible = 16u;
+	request.context = 2048u;
+	request.match_length = 64u;
+	SparkSpeculationFrameChoose(&model,0,&request,&choice);
+	assert(choice.drafts >= 4u);
+	SparkSpeculationFrameObserveFrame(&model,2u,2048u,16960000ull);
+	assert(fabsf(SparkSpeculationFrameCost(&model,2u,2048u) - 16960000.0f) < 2.0f);
+	/* qwen3.8-max: moderate cold first sample (138.37ms) snaps down immediately on steady second sample (112.62ms) */
+	memset(&model,0,sizeof(model));
+	SparkSpeculationFrameObserveChain(&model,1u,2048u,108000000ull);
+	SparkSpeculationFrameObserveFrame(&model,3u,2048u,138370000ull);
+	SparkSpeculationFrameObserveFrame(&model,3u,2048u,112620000ull);
+	assert(fabsf(SparkSpeculationFrameCost(&model,3u,2048u) - 112620000.0f) < 2.0f);
+	/* Genuine slow shape: second high sample is accepted after warmup */
+	memset(&model,0,sizeof(model));
+	SparkSpeculationFrameObserveChain(&model,1u,2048u,16500000ull);
+	SparkSpeculationFrameObserveFrame(&model,2u,2048u,36000000ull);
+	assert(SparkSpeculationFrameCost(&model,2u,2048u) < 20000000.0f);
+	SparkSpeculationFrameObserveFrame(&model,2u,2048u,35000000ull);
+	assert(fabsf(SparkSpeculationFrameCost(&model,2u,2048u) - 35000000.0f) < 2.0f);
+	/* B=8 cold verify spike must not poison batch cost or anchor */
+	memset(&model,0,sizeof(model));
+	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 50000000ull);
+	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,140000000ull);
+	assert(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) < 80000000.0f);
+	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,62000000ull);
+	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) - 62000000.0f) < 2.0f);
+	/* B=8 moderate cold sample snaps down on second steady sample and refreshes anchor */
+	memset(&model,0,sizeof(model));
+	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 50000000ull);
+	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,82000000ull);
+	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,60000000ull);
+	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) - 60000000.0f) < 2.0f);
+	assert(SparkSpeculationFrameBatchCost(&model,8u,8u,2048u) < 56000000.0f);
+}
+
 int main(void)
 {
 	TestBuckets();
@@ -634,6 +685,7 @@ int main(void)
 	TestColdClassInheritanceCap();
 	TestPlatformVerifyEfficiency();
 	TestSlopePoisoningGuard();
+	TestColdCaptureOutlierGuard();
 	printf("speculation frame: hazards per match class, interpolated frame costs and the chain price decide every frame; a frame shared by several lanes prices drafts against the rows and tokens already in it, with the extra cost of separate sequences learned from batch steps; a cost not refreshed for %u frames yields to its fresh neighbours and is replaced when measured again: ok\n",SPARK_SPECULATION_FRAME_STALE_FRAMES);
 	return(0);
 }

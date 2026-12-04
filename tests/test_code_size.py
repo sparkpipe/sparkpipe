@@ -1629,9 +1629,14 @@ CEILING = 381715
 # 0 new skl2 lines (families.skl2 unchanged at 248 <= 250), pure-C pack-ling
 # (tools/sparkpipe_pack_ling.h), and dense/FP8/BF16 Qwen3.5 support in
 # tools/sparkpipe_pack_qwen4.h (+175 inference, +0 skl2, +582 tools).
-CEILING = 230898
-INFERENCE_CEILING = 160995
-SKL2_CEILING = 31594
+# Wave 5I: speculation cold-capture outlier guard, GLM-5.3-Flash B8/B32 MoE MMA
+# + 8-row tiled Hyper-Connections + warp top-k + 32-lane vectorized route build,
+# Kimi-K3 32x64/64x64 MMA + 3-stage MXFP4 c1/c2/c4 cell MMA + single-launch W2,
+# shared 128x128 FP8/MXFP8/MXFP4/NVFP4 prefill & 32x64 small-batch GEMMs, and
+# Qwen3.8-Flash exact batch invariance (+77 inference, +230 skl2; exact).
+CEILING = 231205
+INFERENCE_CEILING = 161072
+SKL2_CEILING = 31824
 TOOLS_CEILING = 38309
 
 
