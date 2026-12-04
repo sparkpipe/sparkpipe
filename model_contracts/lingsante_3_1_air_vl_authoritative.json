@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "model_id": "lingsante-3.1-air-vl",
+  "architecture": "BailingMoeV3VLForConditionalGeneration (text backbone: KDA + MLA hybrid, 2 dense + 40 MoE layers, 512E top-8 + 1 shared; vision prefix stripped)",
+  "variants": {
+    "mxfp4": {
+      "checkpoint_dir": "/mnt/cold-raid5/models/lingsante-3.1-air-vl-mxfp4-be6dd27338cd",
+      "config_sha256": "d8649e2e2849723fecb198ca2ace433d4705e9632cc26e37be2eda5748822886",
+      "index_sha256": "b204705ef84d366c08bcc8ee8368986772d9db2c1e2f497c92f6b81a07050668",
+      "tensor_count": 124353,
+      "linear_codec": "fp8_e4m3",
+      "expert_codec": "mxfp4_e2m1",
+      "adapter": "liblingsante31_air_mxfp4_tp16_serving_adapter"
+    },
+    "bf16": {
+      "checkpoint_dir": "/mnt/cold-raid5/models/lingsante-3.1-air-vl-1f398c937d60",
+      "config_sha256": "5bf44c150dda0ae11975dc923174eed9118b903bada8cd2a158b13a2266a108a",
+      "index_sha256": "574b3dfb985075ceba4ce2e6f7d4d497a4dd9ca903afd8c376fc847d5a7962fb",
+      "tensor_count": 62563,
+      "linear_codec": "bf16",
+      "expert_codec": "bf16",
+      "adapter": "liblingsante31_air_bf16_tp16_serving_adapter"
+    }
+  },
+  "model": {
+    "hidden_dimension": 2560,
+    "layer_count": 42,
+    "first_k_dense_replace": 2,
+    "dense_intermediate_dimension": 6144,
+    "vocabulary_size": 157184,
+    "rms_norm_epsilon": 1e-06,
+    "maximum_context_tokens": 131072,
+    "mrope_section": [8, 12, 12]
+  },
+  "hybrid_attention": {
+    "layer_group_size": 6,
+    "mla_phase": 5,
+    "kda_layer_count": 35,
+    "mla_layer_count": 7,
+    "kda_heads": 32,
+    "kda_head_dim": 128,
+    "kda_short_conv_kernel": 4,
+    "kda_lower_bound": -5.0,
+    "mla_heads": 32,
+    "q_lora_rank": 0,
+    "kv_lora_rank": 512,
+    "qk_nope_head_dim": 128,
+    "qk_rope_head_dim": 64,
+    "v_head_dim": 128,
+    "rope_theta": 6000000.0,
+    "rope_interleave": true
+  },
+  "moe": {
+    "expert_count": 512,
+    "top_k": 8,
+    "n_group": 8,
+    "topk_group": 4,
+    "routed_scaling_factor": 2.5,
+    "moe_intermediate_size": 768,
+    "shared_expert_intermediate_size": 768,
+    "routed_swiglu_limit_from_layer": 35,
+    "routed_swiglu_limit_value": 4.0,
+    "shared_swiglu_limit_tiers": [
+      {"from_layer": 34, "value": 5.0},
+      {"from_layer": 40, "value": 7.0}
+    ]
+  }
+}

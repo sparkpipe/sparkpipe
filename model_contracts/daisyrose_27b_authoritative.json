@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "model_id": "daisyrose-27b",
+  "architecture": "Qwen3_5ForConditionalGeneration (GatedDeltaNet 3:1 hybrid, dense FFN, multimodal; text backbone extracted via model.language_model.*)",
+  "variants": {
+    "fp8": {
+      "checkpoint_dir": "/mnt/cold-raid5/models/daisyrose-27b-fp8-f0aceacead8b",
+      "config_sha256": "74227dd615bf1ea975aa676bdf355a0379858c12f394b5365cd9dfa5fc2c70bc",
+      "index_sha256": "ee0917cb4a6665d0cb07337dbc1bfe497dd1e15982dd4ffed16a052abade33f9",
+      "tensor_count": 1606,
+      "linear_codec": "fp8_e4m3",
+      "adapter": "libdaisyrose_27b_fp8_tp16_serving_adapter"
+    },
+    "bf16": {
+      "checkpoint_dir": "/mnt/cold-raid5/models/daisyrose-27b-bf16-64a4ec665091",
+      "config_sha256": "191e0af232104ed8b65258cf3fb2b842e288008baca7633c11b82a1ac7203aab",
+      "index_sha256": "77042094076611b69791a610065f28b7013b8c621795fa86ddccc8bac7d1b9df",
+      "tensor_count": 1199,
+      "linear_codec": "bf16",
+      "adapter": "libdaisyrose_27b_bf16_tp16_serving_adapter"
+    }
+  },
+  "model": {
+    "hidden_dimension": 5120,
+    "layer_count": 64,
+    "dense_intermediate_dimension": 17408,
+    "vocabulary_size": 248320,
+    "rms_norm_epsilon": 1e-06,
+    "maximum_context_tokens": 262144,
+    "mtp_layer_count": 1
+  },
+  "hybrid_attention": {
+    "period": 4,
+    "full_phase": 3,
+    "gdn_layer_count": 48,
+    "full_layer_count": 16,
+    "gdn_key_heads": 16,
+    "gdn_value_heads": 48,
+    "gdn_key_dim": 128,
+    "gdn_value_dim": 128,
+    "gdn_conv_kernel": 4,
+    "query_heads": 24,
+    "kv_heads": 4,
+    "head_dim": 256,
+    "rope_dim": 64,
+    "rope_theta": 10000000.0
+  }
+}

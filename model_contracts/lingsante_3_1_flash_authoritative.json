@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "model_id": "lingsante-3.1-flash",
+  "architecture": "BailingMoeV3ForCausalLM (KDA + MLA hybrid, 4 dense + 68 MoE layers, 512E top-8 + 1 shared)",
+  "variants": {
+    "mxfp4": {
+      "checkpoint_dir": "/mnt/cold-raid5/models/lingsante-3.1-flash-mxfp4-56229393c303",
+      "config_sha256": "a59e8d88cbf8352cccdbc974c99e58e9b60a5a52083ece645e4e60ef8058b76b",
+      "index_sha256": "275de9d5cafa9580a49d7b89f7fd9ecf1b33706a4ffff83ef9ff40f330c2c7d2",
+      "tensor_count": 214025,
+      "linear_codec": "fp8_e4m3",
+      "expert_codec": "mxfp4_e2m1",
+      "adapter": "liblingsante31_flash_mxfp4_tp16_serving_adapter"
+    },
+    "fp8": {
+      "checkpoint_dir": "/mnt/cold-raid5/models/lingsante-3.1-flash-9d92993a197c",
+      "config_sha256": "df3f9883ca478ceefc4ffb0058815fdf33f5ef9b03e0a41f913f1095b0c34604",
+      "index_sha256": "63fc8b2b1c4bc03b39cf0511912f50437a32c79651468975794bdc1b025d7900",
+      "tensor_count": 214025,
+      "linear_codec": "fp8_e4m3",
+      "expert_codec": "fp8_e4m3",
+      "adapter": "liblingsante31_flash_tp16_serving_adapter"
+    }
+  },
+  "model": {
+    "hidden_dimension": 4096,
+    "layer_count": 72,
+    "first_k_dense_replace": 4,
+    "dense_intermediate_dimension": 10240,
+    "vocabulary_size": 157184,
+    "rms_norm_epsilon": 1e-06,
+    "maximum_context_tokens": 262144,
+    "mtp_layer_count": 1
+  },
+  "hybrid_attention": {
+    "layer_group_size": 8,
+    "mla_phase": 7,
+    "kda_layer_count": 63,
+    "mla_layer_count": 9,
+    "kda_heads": 64,
+    "kda_head_dim": 128,
+    "kda_short_conv_kernel": 4,
+    "kda_lower_bound": -5.0,
+    "mla_heads": 64,
+    "q_lora_rank": 1536,
+    "kv_lora_rank": 512,
+    "qk_nope_head_dim": 128,
+    "qk_rope_head_dim": 64,
+    "v_head_dim": 128,
+    "rope_theta": 6000000.0,
+    "rope_interleave": true
+  },
+  "moe": {
+    "expert_count": 512,
+    "top_k": 8,
+    "n_group": 8,
+    "topk_group": 4,
+    "routed_scaling_factor": 2.5,
+    "moe_intermediate_size": 1280,
+    "shared_expert_intermediate_size": 1280,
+    "routed_swiglu_limit_from_layer": 65,
+    "routed_swiglu_limit_value": 10.0,
+    "shared_swiglu_limit_from_layer": 64,
+    "shared_swiglu_limit_value": 10.0
+  }
+}
