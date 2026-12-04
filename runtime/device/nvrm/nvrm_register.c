@@ -162,9 +162,11 @@ static int RegisterAbiCopy(const SparkNvrmManifestKernel *src, RegisterAbi *dst)
 {
 	memset(dst,0,sizeof(*dst));
 	if ( src->parameter_count != 0u ) {
-		if ( (size_t)src->parameter_count > SIZE_MAX / sizeof(*dst->parameters) ||
-			(dst->parameters = (SparkNvrmParameter *)malloc((size_t)src->parameter_count * sizeof(*dst->parameters))) == 0 ) return(0);
-		memcpy(dst->parameters,src->parameters,(size_t)src->parameter_count * sizeof(*dst->parameters));
+		const size_t param_count = (size_t)src->parameter_count;
+		const size_t max_params = SIZE_MAX / sizeof(*dst->parameters);
+		if ( param_count > max_params ||
+			(dst->parameters = (SparkNvrmParameter *)malloc(param_count * sizeof(*dst->parameters))) == 0 ) return(0);
+		memcpy(dst->parameters,src->parameters,param_count * sizeof(*dst->parameters));
 	}
 	dst->parameter_count = src->parameter_count; dst->parameter_bytes = SparkNvrmManifestParameterEnd(src);
 	dst->max_threads = src->max_threads;

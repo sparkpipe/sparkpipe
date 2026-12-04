@@ -96,7 +96,7 @@ Skl2Insn isa_encode_imad_wide_i(uint32_t rd, uint32_t ra, uint32_t imm32, uint32
 Skl2Insn isa_encode_imad_wide_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t st, uint32_t w, uint32_t r) { return enc_imad(0x7225ull, rd, ra, rb & 0xFFu, rc, st, w, r); }
 Skl2Insn isa_encode_shf_r_u32_hi_i(uint32_t rd, uint32_t sh, uint32_t rc, uint32_t st, uint32_t w, int sgn, uint32_t r) { return enc_shf(0x7819ull, rd, 0xFFu, sh, sgn ? 0x00011400ull : 0x00011600ull, rc, st, w, r); }
 Skl2Insn isa_encode_shf_r_u32_hi_r(uint32_t rd, uint32_t rs, uint32_t rc, uint32_t st, uint32_t w, int sgn, uint32_t r) { return enc_shf(0x7219ull, rd, 0xFFu, rs & 0xFFu, sgn ? 0x00011400ull : 0x00011600ull, rc, st, w, r); }
-Skl2Insn isa_encode_shf_l_i(uint32_t rd, uint32_t ra, uint32_t sh, uint32_t rc, uint32_t st, uint32_t w, uint32_t r) { return enc_shf(0x7819ull, rd, ra, sh, 0x00000600ull, rc, st, w, r); }
+Skl2Insn isa_encode_shf_l_i(uint32_t rd, uint32_t ra, uint32_t sh, uint32_t rc, int hi, uint32_t st, uint32_t w, uint32_t r) { return enc_shf(0x7819ull, rd, ra, sh, hi ? 0x00010600ull : 0x00000600ull, rc, st, w, r); }
 Skl2Insn isa_encode_shf_l_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t st, uint32_t w, uint32_t r) { return enc_shf(0x7219ull, rd, ra, rb & 0xFFu, 0x00000600ull, rc, st, w, r); }
 Skl2Insn isa_encode_lop3_i(uint32_t rd, uint32_t ra, uint32_t imm32, uint32_t rc, uint32_t lut, uint32_t pd, uint32_t st, uint32_t w, uint32_t r) { return enc_lop3(0x7812ull, rd, ra, imm32, rc, lut, pd, st, w, r); }
 Skl2Insn isa_encode_lop3_r(uint32_t rd, uint32_t ra, uint32_t rb, uint32_t rc, uint32_t lut, uint32_t pd, uint32_t st, uint32_t w, uint32_t r) { return enc_lop3(0x7212ull, rd, ra, rb & 0xFFu, rc, lut, pd, st, w, r); }

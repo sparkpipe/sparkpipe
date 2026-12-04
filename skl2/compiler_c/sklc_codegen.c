@@ -517,8 +517,8 @@ static Val *emit_u64_shift_const(KernelCompiler *kc, Val *lhs, int64_t sh, Val *
         else { if (sh == 32) emit_mov_r(kc, d->regs[0], lhs->regs[1]); else emit_shf_r_i(kc, d->regs[0], (uint32_t)(sh - 32), lhs->regs[1], 0); emit_mov_i(kc, d->regs[1], 0u); }
         return d; }
     uint32_t alo = lhs->regs[0], ahi = lhs->regs[1];
-    if (is_shl) { emit_ri(kc, OP_SHF_L_I, d->regs[1], ahi, (uint32_t)sh, alo); emit_ri(kc, OP_SHF_L_I, d->regs[0], alo, (uint32_t)sh, ISA_RZ); }
-    else { emit_ri(kc, OP_SHF_L_I, d->regs[0], ahi, (uint32_t)(32 - sh), alo); emit_shf_r_i(kc, d->regs[1], (uint32_t)sh, ahi, 0); }
+    if (is_shl) { emit_ri(kc, OP_SHF_L_I, d->regs[1], alo, (uint32_t)sh, ahi)->flags = 1; emit_ri(kc, OP_SHF_L_I, d->regs[0], alo, (uint32_t)sh, ISA_RZ); }
+    else { emit_ri(kc, OP_SHF_L_I, d->regs[0], alo, (uint32_t)(32 - sh), ahi)->flags = 1; emit_shf_r_i(kc, d->regs[1], (uint32_t)sh, ahi, 0); }
     return d; }
 static void has_load_cb(const Skl2Expr *e, void *ctx) {
     static const char *const kMemLoads[] = { "lds32", "lds64", "lds128", "lds32_addr", "lds8_addr", "lds128_addr", "ldsm_x4", "ldsm_x4_t", "ldsm_x2", "cluster_lds32", "dyn_lds32", "dyn_lds128", "dyn_lds32_f32", "dyn_lds32_bf32", "dyn_lds128_f32", "atomg_add_u32", "atomg_max_u32", "atomg_exch_u32", "atomg_add_u64", "atomg_max_u64", "atomg_cas_u64", "globaltimer_u64" };
@@ -2480,10 +2480,10 @@ static void opt_try_fuse_int_add(CodeOp *op, CodeOp *const def_op[256], const ui
             CodeOp *df = def_op[rx];
             if (so > 0 && sx > 0 && df->kind == OP_IMAD_R && df->d == ISA_RZ) {
                 op->kind = OP_IMAD_R; op->b = df->b; op->c = df->c; op->d = ro; op->flags = 0; opt_refresh_scalar_reads(op); return; }
-            if (so > 0 && ((df->kind == OP_IMAD_I && df->c == ISA_RZ) || (df->kind == OP_SHF_L_I && df->c == ISA_RZ && df->imm < 32u && use_cnt[rx] <= 1u))) {
+            if (so > 0 && ((df->kind == OP_IMAD_I && df->c == ISA_RZ) || (df->kind == OP_SHF_L_I && df->flags == 0 && df->c == ISA_RZ && df->imm < 32u && use_cnt[rx] <= 1u))) {
                 uint32_t mc = df->kind == OP_SHF_L_I ? (1u << df->imm) : df->imm;
                 op->kind = OP_IMAD_I; op->b = df->b; op->imm = sx > 0 ? mc : (0u - mc); op->c = ro; op->flags = 0; opt_refresh_scalar_reads(op); return; }
-            if (sx > 0 && so < 0 && df->kind == OP_SHF_L_I && df->c == ISA_RZ && df->imm == 1u && use_cnt[rx] <= 1u) {
+            if (sx > 0 && so < 0 && df->kind == OP_SHF_L_I && df->flags == 0 && df->c == ISA_RZ && df->imm == 1u && use_cnt[rx] <= 1u) {
                 op->b = ro; op->c = df->b; op->d = df->b; op->flags = 1; opt_refresh_scalar_reads(op); return; }
             if (df->kind == OP_IADD3_R && df->d == ISA_RZ) {
                 uint32_t tr[3] = { df->b, df->c, ro };
@@ -2507,7 +2507,7 @@ static void opt_try_fuse_int_add(CodeOp *op, CodeOp *const def_op[256], const ui
             op->b = fb; op->imm += sa > 0 ? fi : (0u - fi); op->flags = (sa * ((df->kind == OP_IADD3_I && (df->flags & 1)) ? -1 : 1)) < 0 ? 1 : 0; opt_refresh_scalar_reads(op);
         } else if (df->kind == OP_IADD3_I && df->c != ISA_RZ && sa > 0) {
             op->b = df->b; op->c = df->c; op->imm += df->imm; op->flags = df->flags; opt_refresh_scalar_reads(op);
-        } else if (sa > 0 && df->kind == OP_SHF_L_I && df->c == ISA_RZ && df->imm == 1u && use_cnt[op->b] <= 1u) {
+        } else if (sa > 0 && df->kind == OP_SHF_L_I && df->flags == 0 && df->c == ISA_RZ && df->imm == 1u && use_cnt[op->b] <= 1u) {
             op->b = df->b; op->c = df->b; op->flags = 0; opt_refresh_scalar_reads(op);
         } else if (df->kind == OP_IADD3_R && df->d == ISA_RZ) {
             int s0 = sa * ((df->flags & 1) ? -1 : 1), s1 = sa * ((df->flags & 2) ? -1 : 1);
@@ -2664,11 +2664,11 @@ static void opt_peephole_alu(CodeOp *op, CodeOp *const def_op[256], const uint32
         if (op->b < 255u && opt_is_fabsf(def_op[op->b])) { op->b = def_op[op->b]->b; op->flags |= 4; opt_refresh_scalar_reads(op); }
         if ((op->flags & 4) != 0 && op->b < 255u && opt_is_fneg(def_op[op->b])) { op->b = def_op[op->b]->b; opt_refresh_scalar_reads(op); }
     }
-    if (op->kind == OP_SHF_L_I && op->c == ISA_RZ && op->imm < 32u && op->b < 255u && def_op[op->b]) {
+    if (op->kind == OP_SHF_L_I && op->flags == 0 && op->c == ISA_RZ && op->imm < 32u && op->b < 255u && def_op[op->b]) {
         CodeOp *df = def_op[op->b];
         uint32_t sh = op->imm, keep = sh == 0u ? ~0u : ((1u << (32u - sh)) - 1u);
         if (df->kind == OP_F2FP_BF16_PACK && sh == 16u && df->b == ISA_RZ) { op->kind = OP_F2FP_BF16_PACK; op->b = df->c; op->c = ISA_RZ; op->imm = 0u; op->flags = 0; opt_refresh_scalar_reads(op); return; }
-        if (df->kind == OP_SHF_L_I && df->c == ISA_RZ && df->imm < 32u) { if (df->imm + sh >= 32u) opt_set_mov(op, ISA_RZ); else { op->b = df->b; op->imm = df->imm + sh; opt_refresh_scalar_reads(op); } return; }
+        if (df->kind == OP_SHF_L_I && df->flags == 0 && df->c == ISA_RZ && df->imm < 32u) { if (df->imm + sh >= 32u) opt_set_mov(op, ISA_RZ); else { op->b = df->b; op->imm = df->imm + sh; opt_refresh_scalar_reads(op); } return; }
         if (df->kind == OP_LOP3_I && df->c == ISA_RZ && df->d == 0xC0u) {
             if ((df->imm & keep) == keep) { op->b = df->b; opt_refresh_scalar_reads(op); return; }
             if (df->b < 255u && def_op[df->b] && def_op[df->b]->kind == OP_SHF_R_I && def_op[df->b]->flags == 0 && def_op[df->b]->b == sh) { op->kind = OP_LOP3_I; op->b = def_op[df->b]->c; op->imm = df->imm << sh; op->c = ISA_RZ; op->d = 0xC0u; opt_refresh_scalar_reads(op); return; }
@@ -2678,20 +2678,20 @@ static void opt_peephole_alu(CodeOp *op, CodeOp *const def_op[256], const uint32
     if (op->kind == OP_SHF_R_I && op->b < 32u && op->c < 255u && def_op[op->c]) {
         CodeOp *df = def_op[op->c];
         if (df->kind == OP_SHF_R_I && df->flags == op->flags && df->b < 32u) { if (!op->flags && df->b + op->b >= 32u) opt_set_mov(op, ISA_RZ); else { op->c = df->c; op->b = (op->flags && df->b + op->b > 31u) ? 31u : (df->b + op->b); opt_refresh_scalar_reads(op); } return; }
-        if (!op->flags && df->kind == OP_SHF_L_I && df->c == ISA_RZ && df->imm == op->b) { op->kind = OP_LOP3_I; op->b = df->b; op->imm = ~0u >> df->imm; op->c = ISA_RZ; op->d = 0xC0u; op->flags = 0; opt_refresh_scalar_reads(op); return; }
+        if (!op->flags && df->kind == OP_SHF_L_I && df->flags == 0 && df->c == ISA_RZ && df->imm == op->b) { op->kind = OP_LOP3_I; op->b = df->b; op->imm = ~0u >> df->imm; op->c = ISA_RZ; op->d = 0xC0u; op->flags = 0; opt_refresh_scalar_reads(op); return; }
     }
     if (op->kind == OP_IMAD_I) {
-        if (op->b < 255u && def_op[op->b] != NULL && def_op[op->b]->kind == OP_SHF_L_I && def_op[op->b]->c == ISA_RZ && def_op[op->b]->imm < 32u) {
+        if (op->b < 255u && def_op[op->b] != NULL && def_op[op->b]->kind == OP_SHF_L_I && def_op[op->b]->flags == 0 && def_op[op->b]->c == ISA_RZ && def_op[op->b]->imm < 32u) {
             CodeOp *df = def_op[op->b]; op->b = df->b; op->imm <<= df->imm; opt_refresh_scalar_reads(op); }
         if (op->imm > 1u && (op->imm & (op->imm - 1u)) == 0u && op->c < 255u && use_cnt[op->c] <= 1u && def_op[op->c] != NULL) {
             uint32_t sh = (uint32_t)__builtin_ctz(op->imm); CodeOp *dc = def_op[op->c];
             if (dc->kind == OP_SHF_R_I && dc->flags == 0 && dc->b == 32u - sh) {
-                op->kind = OP_SHF_L_I; op->imm = sh; op->c = dc->c; op->flags = 0; opt_refresh_scalar_reads(op); return; } } }
+                uint32_t hi_r = op->b; op->kind = OP_SHF_L_I; op->b = dc->c; op->imm = sh; op->c = hi_r; op->flags = 1; opt_refresh_scalar_reads(op); return; } } }
     if (op->kind == OP_LOP3_R && op->d == ISA_RZ && (op->e == 0xFCu || op->e == 0x3Cu) && op->b < 255u && op->c < 255u && def_op[op->b] && def_op[op->c]) {
         for (int s = 0; s < 2; ++s) {
             uint32_t rl = s ? op->c : op->b, rr = s ? op->b : op->c; CodeOp *dl = def_op[rl], *dr = def_op[rr];
-            if (use_cnt[rl] <= 1u && use_cnt[rr] <= 1u && dl->kind == OP_SHF_L_I && dl->c == ISA_RZ && dl->imm > 0u && dl->imm < 32u && dr->kind == OP_SHF_R_I && dr->flags == 0 && dr->b == 32u - dl->imm) {
-                op->kind = OP_SHF_L_I; op->b = dl->b; op->imm = dl->imm; op->c = dr->c; op->flags = 0; opt_refresh_scalar_reads(op); return; } } }
+            if (use_cnt[rl] <= 1u && use_cnt[rr] <= 1u && dl->kind == OP_SHF_L_I && dl->flags == 0 && dl->c == ISA_RZ && dl->imm > 0u && dl->imm < 32u && dr->kind == OP_SHF_R_I && dr->flags == 0 && dr->b == 32u - dl->imm) {
+                op->kind = OP_SHF_L_I; op->b = dr->c; op->imm = dl->imm; op->c = dl->b; op->flags = 1; opt_refresh_scalar_reads(op); return; } } }
     if (op->kind == OP_LOP3_I && op->c == ISA_RZ && op->b < 255u && def_op[op->b] != NULL) {
         CodeOp *df = def_op[op->b];
         if (df->kind == OP_LOP3_I && df->c == ISA_RZ) { opt_fold_1var_lop3(op, df); return; }
@@ -2699,7 +2699,7 @@ static void opt_peephole_alu(CodeOp *op, CodeOp *const def_op[256], const uint32
             uint32_t mb = (1u << (32u - df->b)) - 1u;
             if ((op->imm & mb) == mb) { opt_set_mov(op, op->b); return; }
         }
-        if (op->d == 0xC0u && df->kind == OP_SHF_L_I && df->c == ISA_RZ && df->imm > 0u && df->imm < 32u) {
+        if (op->d == 0xC0u && df->kind == OP_SHF_L_I && df->flags == 0 && df->c == ISA_RZ && df->imm > 0u && df->imm < 32u) {
             uint32_t lz = ~0u << df->imm;
             if ((op->imm & lz) == lz) { opt_set_mov(op, op->b); return; }
         }
@@ -2767,7 +2767,7 @@ static void opt_wide_peephole(CodeOp *op, const RegSet *wr_after, CodeOp *const 
             else if (mov_imm_eq[r] < 255u) { *wsl[k].reg = mov_imm_eq[r]; chg = 1; } }
         uint32_t c_imm = 0u;
         if (op->kind == OP_IMAD_WIDE_R && opt_try_const_reg(op->c, def_op, &c_imm)) { op->kind = OP_IMAD_WIDE_I; op->imm = c_imm; op->c = op->d; chg = 1; wn = op_wide_gpr_operands(op, wsl); }
-        if (op->kind == OP_IMAD_WIDE_I && op->b < 255u && use_cnt[op->b] <= 1u && def_op[op->b] && def_op[op->b]->kind == OP_SHF_L_I && def_op[op->b]->c == ISA_RZ && def_op[op->b]->imm > 0u && def_op[op->b]->imm < 32u) {
+        if (op->kind == OP_IMAD_WIDE_I && op->b < 255u && use_cnt[op->b] <= 1u && def_op[op->b] && def_op[op->b]->kind == OP_SHF_L_I && def_op[op->b]->flags == 0 && def_op[op->b]->c == ISA_RZ && def_op[op->b]->imm > 0u && def_op[op->b]->imm < 32u) {
             CodeOp *df = def_op[op->b]; uint32_t sh = df->imm;
             if (((uint64_t)op->imm << sh) <= 0xFFFFFFFFull && (reg_kz(kz, df->b) >> (32u - sh)) == ((1u << sh) - 1u)) { op->b = df->b; op->imm <<= sh; chg = 1; } } }
     for (size_t k = 0u; k < wn; ++k) {
@@ -2801,7 +2801,10 @@ static uint32_t opt_op_kz(const CodeOp *op, const uint32_t kz[256], uint32_t blk
         return 0u;
     case OP_IADD3_R: return op->flags == 0 ? opt_bound_kz((uint64_t)(~kb) + (uint64_t)(~kc0) + (uint64_t)(~reg_kz(kz, op->d)), (~kb) | (~kc0) | (~reg_kz(kz, op->d))) : 0u;
     case OP_IADD3_I: return op->flags == 0 ? opt_bound_kz((uint64_t)(~kb) + (uint64_t)op->imm + (uint64_t)(~kc0), (~kb) | op->imm | (~kc0)) : 0u;
-    case OP_SHF_L_I: return op->imm < 32u ? (op->imm == 0u ? kb : ((kb << op->imm) | (kc0 >> (32u - op->imm)))) : 0u;
+    case OP_SHF_L_I:
+        if (op->imm >= 32u) return 0u;
+        if (op->flags != 0) return op->imm == 0u ? kc0 : ((kc0 << op->imm) | (kb >> (32u - op->imm)));
+        return op->imm == 0u ? kb : ((kb << op->imm) | ((1u << op->imm) - 1u));
     case OP_SHF_R_I:
         if (op->b >= 32u) return 0u;
         if (op->flags == 0 || (kc0 & 0x80000000u) != 0u) return op->b == 0u ? kc0 : ((kc0 >> op->b) | (~0u << (32u - op->b)));
@@ -2828,7 +2831,7 @@ static void opt_apply_kz(CodeOp *op, const uint32_t kz[256], CodeOp *const def_o
             uint32_t rx = rs[s], ro = rs[1 - s];
             CodeOp *df = rx < 255u ? def_op[rx] : NULL;
             if (df == NULL || use_cnt[rx] > 1u) continue;
-            if (df->kind == OP_SHF_L_I && df->c == ISA_RZ && df->imm < 32u) {
+            if (df->kind == OP_SHF_L_I && df->flags == 0 && df->c == ISA_RZ && df->imm < 32u) {
                 op->kind = OP_IMAD_I; op->b = df->b; op->imm = 1u << df->imm; op->c = ro; op->flags = 0; op->pipe = PIPE_GEN; opt_refresh_scalar_reads(op); return; }
             if (df->kind == OP_IMAD_I && df->c == ISA_RZ) {
                 op->kind = OP_IMAD_I; op->b = df->b; op->imm = df->imm; op->c = ro; op->flags = 0; op->pipe = PIPE_GEN; opt_refresh_scalar_reads(op); return; } } }
@@ -3862,7 +3865,7 @@ static Skl2Insn encode_one_op(const CodeOp *op, int64_t delta, uint32_t reuse) {
     case OP_IMAD_I: return isa_encode_imad_i(op->a, op->b, op->imm, op->c, st, op->wait, reuse); case OP_IMAD_R: return isa_encode_imad_r(op->a, op->b, op->c, op->d, st, op->wait, reuse);
     case OP_IMAD_WIDE_I: return isa_encode_imad_wide_i(op->a, op->b, op->imm, op->c, st, op->wait, reuse); case OP_IMAD_WIDE_R: return isa_encode_imad_wide_r(op->a, op->b, op->c, op->d, st, op->wait, reuse);
     case OP_SHF_R_I: return isa_encode_shf_r_u32_hi_i(op->a, op->b, op->c, st, op->wait, op->flags, reuse); case OP_SHF_R_R: return isa_encode_shf_r_u32_hi_r(op->a, op->b, op->c, st, op->wait, op->flags, reuse);
-    case OP_SHF_L_I: return isa_encode_shf_l_i(op->a, op->b, op->imm, op->c, st, op->wait, reuse); case OP_SHF_L_R: return isa_encode_shf_l_r(op->a, op->b, op->c, op->d, st, op->wait, reuse);
+    case OP_SHF_L_I: return isa_encode_shf_l_i(op->a, op->b, op->imm, op->c, op->flags, st, op->wait, reuse); case OP_SHF_L_R: return isa_encode_shf_l_r(op->a, op->b, op->c, op->d, st, op->wait, reuse);
     case OP_LOP3_I: return isa_encode_lop3_i(op->a, op->b, op->imm, op->c, op->d, ISA_PT, st, op->wait, reuse); case OP_LOP3_R: return isa_encode_lop3_r(op->a, op->b, op->c, op->d, op->e, ISA_PT, st, op->wait, reuse);
     case OP_PRMT_I: return isa_encode_prmt_i(op->a, op->b, op->imm, op->c, st, op->wait);
     case OP_ISETP_R: return isa_encode_isetp_r(op->a, op->b, op->c, op->d, op->flags, 0, st, op->wait, reuse); case OP_ISETP_I: return isa_encode_isetp_i(op->a, op->b, op->imm, op->c, op->flags, st, op->wait, reuse);

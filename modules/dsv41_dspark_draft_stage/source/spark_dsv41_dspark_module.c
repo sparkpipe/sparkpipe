@@ -315,7 +315,7 @@ static SparkStatus Ds41Moe(Ds41State *st, uint32_t stg)
 
 static SparkStatus Ds41Mixes(Ds41State *st, const uint16_t *streams, const float *fn, const float *sc, const float *base, float *pre, float *post, float *comb)
 {
-	return DS41_NORM(NORMSKL2_hc_sinkhorn_partial_4_256, DS41_HC_TASKS, DS41_BLOCK, DSPARK_THREADS, st->stream, DA_P(streams), DA_P(fn), DA_P(st->forward.mix_partials), DA_U32(DS41_HIDDEN)) == SPARK_GPU_SUCCESS &&
+	return DS41_NORM(NORMSKL2_hc_sinkhorn_partial_4_256, 8u, (DS41_BLOCK + 15u) / 16u, DSPARK_THREADS, st->stream, DA_P(streams), DA_P(fn), DA_P(st->forward.mix_partials), DA_U32(DS41_HIDDEN), DA_U32(DS41_BLOCK)) == SPARK_GPU_SUCCESS &&
 		DS41_NORM(NORMSKL2_hc_sinkhorn_row_4_32, DS41_BLOCK, 1u, DSPARK_WARP, st->stream, DA_P(st->forward.mix_partials), DA_P(sc), DA_P(base), DA_P(pre), DA_P(post), DA_P(comb), DA_U32(DS41_HIDDEN), DA_F32(st->epsilon), DA_U32(DS41_SINKHORN), DA_F32(st->hc_epsilon)) == SPARK_GPU_SUCCESS
 		? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
