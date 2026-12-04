@@ -76,7 +76,7 @@ static inline int32_t LmStreamGemmValidateC(LmWeightFormat fmt, const LmStreamGe
 typedef struct { const uint8_t *w[4]; const void *sc[4]; uint16_t *out[4]; uint32_t n[4]; uint32_t tp[5]; uint32_t cnt; } LmStreamMulti128Args;
 static inline int32_t LmStreamGemmMulti128LaunchC(LmWeightFormat fmt, const LmStreamMulti128Args *ma, const uint16_t *act, uint32_t rows, uint32_t in_dim, SparkGpuStream s) {
 	const SparkGpuArg ga[4] = { SparkGpuArgBuf(ma, 136u, 8u), SparkGpuArgP(act), SparkGpuArgU32(rows), SparkGpuArgU32(in_dim) };
-	return LinearSkl2LaunchArgs(fmt == LM_FMT_FP8 ? LINEARSKL2_std_gemm_multi_fp8_128x128 : LINEARSKL2_std_gemm_multi_mxfp8_128x128, ma->tp[ma->cnt], (rows + 127u) / 128u, 1u, 256u, 1u, 98304u, s, ga, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return LinearSkl2LaunchArgs(fmt == LM_FMT_FP8 ? LINEARSKL2_std_gemm_multi_fp8_128x128 : LINEARSKL2_std_gemm_multi_mxfp8_128x128, (rows + 127u) / 128u, ma->tp[ma->cnt], 1u, 256u, 1u, 98304u, s, ga, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t LmStreamGemmFast128C(LmWeightFormat fmt, const LmStreamGemmArguments *a, uint32_t mps, SparkGpuStream s)

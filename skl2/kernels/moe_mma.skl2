@@ -272,7 +272,7 @@ instantiate moe_fp8_mma_w1w3_tpl<0, 16, 1, 4, 128> as g5n_moe_mma_w1_act_fp8_m16
 instantiate moe_fp8_mma_w1w3_tpl<0, 64, 4, 6, 224> as g5n_moe_mma_w1_act_fp8_m64; instantiate moe_fp8_mma_w1w3_tpl<1, 16, 1, 4, 128> as glm52_moe_mma_w1_act_fp8_m16;
 instantiate moe_fp8_mma_w1w3_tpl<1, 32, 2, 5, 192> as glm52_moe_mma_w1_act_fp8_m32; instantiate moe_fp8_mma_w1w3_tpl<1, 64, 4, 6, 224> as glm52_moe_mma_w1_act_fp8_m64;
 instantiate moe_fp8_mma_w1w3_tpl<2, 16, 1, 4, 128> as ling_moe_mma_w1w3_fp8_m16; instantiate moe_fp8_mma_w1w3_tpl<2, 32, 2, 5, 160> as ling_moe_mma_w1w3_fp8_m32;
-instantiate moe_fp8_mma_w1w3_tpl<2, 64, 4, 6, 192> as ling_moe_mma_w1w3_fp8_m64;
+instantiate moe_fp8_mma_w1w3_tpl<2, 64, 1, 6, 192> as ling_moe_mma_w1w3_fp8_m64;
 macro moe_k128_fp8_issue(TILE_M, A_BYTES, exp_w2, inter_in, grp, hidden, rb, rl, col_base, st_off, tid) {
     reg u32 ar0 = tid >> 4; reg u32 ac0 = tid & 15; reg u32 ah = ac0 >> 3; reg u32 asub = ac0 & 7;
     unroll (q = 0..(TILE_M / 16)) {
