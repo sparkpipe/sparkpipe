@@ -184,6 +184,20 @@ ADAPTERS = (
         0,
     ),
     (
+        "qwen4_35b",
+        "modules/qwen4_35b_resident_decode_stage/source/spark_qwen4_35b_stage_serving.c",
+        ["modules/qwen4_35b_resident_decode_stage/include"],
+        [
+            f'-DQWEN4_35B_CONTRACT_SHA256="{SHA}"',
+            "-DQWEN4_35B_EXPERT_CODEC=SPARK_WEIGHT_CODEC_NVFP4_E2M1",
+            '-DQWEN4_35B_ADAPTER_ID="qwen4_35b-tp16"',
+            '-DQWEN4_35B_MODULE_TAG="qwen4_35b"',
+        ],
+        "SparkQwen4_35bStageModel",
+        0,
+        0,
+    ),
+    (
         "ling3",
         "modules/ling3_resident_decode_stage/source/spark_ling3_stage_serving.c",
         ["modules/ling3_resident_decode_stage/include", "model-families/ling/include"],

@@ -1030,7 +1030,17 @@ static inline SparkStatus QwenStepLayer(void *model, void *frame_void, uint32_t 
 	}
 	if ( st == SPARK_STATUS_OK && s->dump != 0 ) st = QwenDumpLayer(s, index, f->step, QwenIsHyper(c) ? s->residual : f->step->hidden_bf16, s->partial, f->stream);
 	if ( st == SPARK_STATUS_OK && s->tap_slab != 0 && s->tap_output[index] >= 0 )
-		st = NormSkl2_lm_add_rows_strided_pdl_bf16x8(LmGridBlocksC(c->hidden, QH_THREADS), f->step->rows, 1u, 0u, 1u, f->stream, f->step->hidden_bf16, s->partial, s->tap_slab + (uint64_t)f->step->dispatch_row_offset * s->tap_stride + (uint64_t)s->tap_output[index] * c->hidden, f->step->rows, c->hidden, s->tap_stride) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	{
+		uint16_t *dst = s->tap_slab + (uint64_t)f->step->dispatch_row_offset * s->tap_stride + (uint64_t)s->tap_output[index] * c->hidden;
+		if ( QwenIsHyper(c) )
+		{
+			if ( s->hc_pending_inject != 0u ) { s->hc_pending_inject = 0u; st = QwenHcInject(s, f->step->rows, f->stream); }
+			if ( st == SPARK_STATUS_OK && NormSkl2_lm_stream_mean_rows_pdl(LmGridBlocksC(c->hidden, QH_THREADS), f->step->rows, 1u, 0u, 1u, f->stream, s->residual, dst, f->step->rows, c->streams, c->hidden, s->tap_stride) != SPARK_GPU_SUCCESS )
+				st = SPARK_STATUS_INTERNAL_ERROR;
+		}
+		else if ( NormSkl2_lm_add_rows_strided_pdl_bf16x8(LmGridBlocksC(c->hidden, QH_THREADS), f->step->rows, 1u, 0u, 1u, f->stream, f->step->hidden_bf16, s->partial, dst, f->step->rows, c->hidden, s->tap_stride) != SPARK_GPU_SUCCESS )
+			st = SPARK_STATUS_INTERNAL_ERROR;
+	}
 	if ( st == SPARK_STATUS_OK ) CudaStageLayerDone(base, index);
 	return st;
 }
@@ -1344,8 +1354,7 @@ static inline SparkStatus QwenTapPlan(void *m, const SparkStageRunnerTapPlan *p)
 	QwenHybridState *s = (QwenHybridState *)m;
 	if ( !s ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const QwenHybridConfig *c = QwenCfg(s);
-	if ( QwenIsHyper(c) ) { fprintf(stderr, "%s: taps refused: a layer output here is several hyper-connection streams, not one residual row\n", c->tag); SPARK_FAIL(SPARK_STATUS_UNSUPPORTED); }
-	return CudaStageTapPlanApplyC(c->tag, "a layer output is its residual after the feed-forward add", p, s->tap_output, c->layers, &s->tap_slab, &s->tap_stride, 0);
+	return CudaStageTapPlanApplyC(c->tag, QwenIsHyper(c) ? "layer outputs are the mean of the hyper-connection streams" : "a layer output is its residual after the feed-forward add", p, s->tap_output, c->layers, &s->tap_slab, &s->tap_stride, 0);
 }
 
 static inline uint32_t QwenGraphKey(void *m, const SparkStageRunnerStep *step)
