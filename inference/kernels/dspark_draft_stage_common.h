@@ -8,6 +8,7 @@
 #include "sparkpipe/spark_error_site.h"
 #include "sparkpipe/spark_gpu.h"
 #include "sparkpipe/spark_json.h"
+#include "sparkpipe/spark_named_pack.h"
 #include "sparkpipe/spark_weightd.h"
 #include "sparkpipe/spark_weightd_lazy_pack.h"
 #include "skl2_drafters_embedded.h"
@@ -187,7 +188,7 @@ static inline SparkStatus DsparkLoadManifest(const char *path, SparkJsonDocument
 	if ( f == 0 ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	if ( fread(hdr, 1u, sizeof(hdr), f) != sizeof(hdr) ) { (void)fclose(f); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
 	memcpy(&magic, hdr, sizeof(magic)); memcpy(&ver, hdr + sizeof(magic), sizeof(ver)); memcpy(&bytes, hdr + sizeof(magic) + sizeof(ver), sizeof(bytes));
-	if ( magic != DSPARK_PACK_MAGIC || ver != DSPARK_PACK_VERSION || bytes == 0u || bytes > (UINT64_C(64) << 20) ) { (void)fclose(f); SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED); }
+	if ( (magic != DSPARK_PACK_MAGIC && magic != SPARK_NAMED_PACK_MAGIC) || ver != DSPARK_PACK_VERSION || bytes == 0u || bytes > (UINT64_C(64) << 20) ) { (void)fclose(f); SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED); }
 	txt = (char *)malloc((size_t)bytes);
 	if ( txt == 0 || fread(txt, 1u, (size_t)bytes, f) != (size_t)bytes ) { free(txt); (void)fclose(f); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
 	(void)fclose(f);
