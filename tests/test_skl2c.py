@@ -316,7 +316,7 @@ def test_differential_models_and_dedup():
         "deepseek_v41_flash", "kimi_k31_pro",
         "glm53", "glm53_flash",
         "gemma4_31b", "gemma4_26b_a4b", "ling_30_flash",
-        "mimo26", "motif", "hy4", "inkling2_mini", "ergo", "muse_spark", "minimax_m31_flash", "step5_preview", "nemotron_h", "drafters", "nemotron_sigma",
+        "mimo26", "motif", "hy4", "inkling2_mini", "ergo", "muse_spark", "minimax_m31_flash", "step5_preview", "nemotron_h", "drafters", "nemotron_sigma", "raon1",
     }
     assert set(plan["models"].keys()) == expected_models, plan["models"].keys()
     assert plan["models"]["deepseek_v41_flash"]["inheritance"] == [

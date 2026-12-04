@@ -1524,7 +1524,7 @@ static SparkStatus StageRunnerStepRun(SparkStageRunnerState *state, const SparkS
 	if ( status != SPARK_STATUS_OK ) { fprintf(stderr, "sparkpipe_stage_runner: %s step failed status=%d\n", state->model_interface->tag, (int)status); return status; }
 	if ( state->tap_slab_device != 0 && state->tap_final_entry != UINT32_MAX &&
 		ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_tap_copy_bf16, 0, (state->geometry.hidden + 255u) / 256u, in->rows, 1u, 256u, stream,
-			SG_P(in->hidden_bf16), SG_P(state->tap_slab_device + (uint64_t)state->tap_final_entry * state->geometry.hidden),
+			SG_P(in->hidden_bf16), SG_P(state->tap_slab_device + (uint64_t)state->tap_final_entry * (state->geometry.tap_width != 0u ? state->geometry.tap_width : state->geometry.hidden)),
 			SG_U32(in->rows), SG_U32(state->geometry.hidden), SG_U64(state->tap_plan.row_stride_elements)) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( runner->owns_final_head != 0u && state->head_weight != 0 )
@@ -2269,7 +2269,8 @@ SparkStatus SparkStageRunnerSetTaps(SparkStageRunner *runner, const SparkStageRu
 		else SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
 	if ( model_entries != 0u && state->model_interface->tap_plan == 0 ) { fprintf(stderr, "sparkpipe_stage_runner: taps refused: %s exports no layer outputs\n", state->model_interface->tag); SPARK_FAIL(SPARK_STATUS_UNSUPPORTED); }
-	const uint64_t stride = (uint64_t)entry_count * state->geometry.hidden, slab_bytes = (uint64_t)state->max_rows * stride * sizeof(uint16_t);
+	const uint32_t tap_w = state->geometry.tap_width != 0u ? state->geometry.tap_width : state->geometry.hidden;
+	const uint64_t stride = (uint64_t)entry_count * tap_w, slab_bytes = (uint64_t)state->max_rows * stride * sizeof(uint16_t);
 	const uint64_t chain_bytes = (uint64_t)SPARK_STAGE_RUNNER_TAP_CHAIN_STEPS * state->sequence_capacity * stride * sizeof(uint16_t);
 	if ( capture != 0u && (SparkGpuHostAlloc((void **)&state->tap_slab_host, slab_bytes, SPARK_GPU_HOST_ALLOC_MAPPED) != SPARK_GPU_SUCCESS ||
 		SparkGpuHostGetDevicePointer((void **)&state->tap_slab_device, state->tap_slab_host, 0) != SPARK_GPU_SUCCESS ||
@@ -2295,7 +2296,7 @@ SparkStatus SparkStageRunnerTapShape(const SparkStageRunner *r, uint32_t *hidden
 {
 	if ( r == 0 || r->private_state == 0 || hidden == 0 || total_layers == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const SparkStageRunnerState *s = (const SparkStageRunnerState *)r->private_state;
-	*hidden = s->geometry.hidden; *total_layers = s->geometry.total_layers;
+	*hidden = s->geometry.tap_width != 0u ? s->geometry.tap_width : s->geometry.hidden; *total_layers = s->geometry.total_layers;
 	return SPARK_STATUS_OK;
 }
 

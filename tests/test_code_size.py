@@ -1575,10 +1575,14 @@ CEILING = 381715
 # invariance fix, glm-5.3-flash wide prefill W2 slices + vectorized pool score,
 # dsv41-flash direct-accumulate qmma_mxf8 + 2x K-unroll + no-sync engram, and
 # k3 prefill attention/MoE register trim (+72 inference, +194 skl2; exact).
-CEILING = 216338
-INFERENCE_CEILING = 153967
-SKL2_CEILING = 28757
-TOOLS_CEILING = 33614
+# Krafton Raon-1 family (Raon-1-Mini 28.8B/4.3B MXFP8 MoE + 4-stream DFlash2
+# drafter, Raon-1-Nano 3.1B dense BF16 + PLE, unified raon1_stage.h + 31 SKL2
+# kernels for Raon_mHC/RDA/NoPE-MLA/SiTU-MXFP8-MoE/PLE + multi-stream tap_width
+# support + pure-C pack-raon1 packer; +849 inference, +891 skl2, +596 tools).
+CEILING = 218674
+INFERENCE_CEILING = 154816
+SKL2_CEILING = 29648
+TOOLS_CEILING = 34210
 
 
 ROOT = Path(__file__).resolve().parent.parent

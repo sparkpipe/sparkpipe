@@ -810,3 +810,8 @@
     barrier();
 }
 @export macro active_expert_bounds_or_exit(active_idx, active_experts, experts, group_row_offset, group, start, end) { if (active_idx >= ldg32_persist(ptr_add(active_experts, experts, 4))) { preexit(); return; } group = ldg32_persist(ptr_add(active_experts, active_idx, 4)); start = ldg32_persist(ptr_add(group_row_offset, group, 4)); end = ldg32_persist(ptr_add(group_row_offset, group + 1, 4)); if (start >= end) { preexit(); return; } }
+@export macro mxfp8_dot16_bf16_acc(acc, sc, w, a0, a1) {
+    reg f32 _p0 = 0.0f; reg f32 _p1 = 0.0f; reg f32 _p2 = 0.0f; reg f32 _p3 = 0.0f;
+    unroll (j = 0..4) { reg f32x4 _d = cvt_e4m3x4_f32x4(w[j]); reg u32 _v0 = (j < 2) ? a0[j << 1] : a1[(j - 2) << 1]; reg u32 _v1 = (j < 2) ? a0[(j << 1) + 1] : a1[((j - 2) << 1) + 1]; _p0 = fma(_d.x, bf16_lo(_v0), _p0); _p1 = fma(_d.y, bf16_hi(_v0), _p1); _p2 = fma(_d.z, bf16_lo(_v1), _p2); _p3 = fma(_d.w, bf16_hi(_v1), _p3); }
+    acc = fma(sc, (_p0 + _p1) + (_p2 + _p3), acc);
+}

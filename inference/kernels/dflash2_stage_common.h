@@ -21,11 +21,13 @@
 
 typedef struct Dflash2Config
 {
-	uint32_t hidden, mlp, layers, taps, heads, kv_heads, head_dim, q_width, kv_width, vocab;
+	uint32_t hidden, tap_hidden, mlp, layers, taps, heads, kv_heads, head_dim, q_width, kv_width, vocab;
 	bool causal, default_softcap_after;
 	float default_output_multiplier, default_softcap;
 	const char *log_tag, *bad_pack_fmt;
 } Dflash2Config;
+
+static inline uint32_t Dflash2TapHidden(const Dflash2Config *c) { return c->tap_hidden != 0u ? c->tap_hidden : c->hidden; }
 
 typedef struct Dflash2Layer
 {
@@ -107,6 +109,12 @@ static inline SparkStatus Dflash2ReadShape(Dflash2State *st, const SparkJsonDocu
 	st->sequence_elements = (uint64_t)2u * c->layers * st->layer_kv;
 	if ( DsparkMember(doc, dflash, "target_layer_ids") < 0 || SparkJsonGetArrayElementCount(doc, DsparkMember(doc, dflash, "target_layer_ids")) != c->taps )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( c->tap_hidden != 0u )
+	{
+		uint64_t th = 0u;
+		if ( SparkJsonGetUInt64(doc, DsparkMember(doc, ckpt, "target_hidden_size"), &th) != SPARK_STATUS_OK || th != c->tap_hidden )
+			SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	}
 	s = DsparkCheckStrArray(doc, DsparkMember(doc, ckpt, "layer_types"), c->layers, "sliding_attention");
 	if ( s == SPARK_STATUS_OK ) s = DsparkGetU32Bound(doc, dflash, "mask_token_id", c->vocab, &st->mask_token);
 	if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &st->epsilon, false);
@@ -144,7 +152,7 @@ static inline SparkStatus Dflash2Weights(Dflash2State *st, const char *path)
 	if ( s == SPARK_STATUS_OK )
 	{
 		const DsparkBf16Spec plain[] = {
-			{"fc.weight", (uint64_t)c->hidden * c->taps * c->hidden, &st->fc},
+			{"fc.weight", (uint64_t)c->hidden * c->taps * Dflash2TapHidden(c), &st->fc},
 			{"hidden_norm.weight", c->hidden, &st->hidden_norm}, {"norm.weight", c->hidden, &st->norm},
 			{"target.embed", (uint64_t)c->vocab * c->hidden, &st->embed}, {"target.head", (uint64_t)c->vocab * c->hidden, &st->head},
 			{"candidate_selector.hidden_projection.weight", (uint64_t)DFLASH2_SELECTOR_RANK * c->hidden, &st->selector_hidden},
@@ -177,7 +185,7 @@ static inline SparkStatus Dflash2Weights(Dflash2State *st, const char *path)
 static inline SparkStatus Dflash2Scratch(Dflash2State *st, uint64_t ctx_b)
 {
 	const Dflash2Config *c = st->cfg;
-	const uint32_t tw = c->taps * c->hidden;
+	const uint32_t tw = c->taps * Dflash2TapHidden(c);
 	Dflash2Forward *f = &st->forward; int mps = 0;
 	if ( !DsparkRingPoolInit(&st->ring, DFLASH2_WINDOW, DFLASH2_SEQUENCES_MAX, ctx_b, st->sequence_elements, &st->caches) ||
 		SparkGpuDeviceGetAttribute(&mps, SPARK_GPU_ATTRIBUTE_MULTIPROCESSOR_COUNT, 0) != SPARK_GPU_SUCCESS ||
@@ -207,7 +215,7 @@ static inline SparkStatus Dflash2Scratch(Dflash2State *st, uint64_t ctx_b)
 static inline SparkStatus Dflash2IngestRows(DsparkRingSequence *seq, uint32_t rows, void *ctx)
 {
 	Dflash2State *st = (Dflash2State *)ctx; const Dflash2Config *c = st->cfg;
-	SparkStatus s = DsparkGemmF32(st->fc, st->taps, st->features_raw, rows, c->taps * c->hidden, c->hidden, st->multiprocessors, st->stream);
+	SparkStatus s = DsparkGemmF32(st->fc, st->taps, st->features_raw, rows, c->taps * Dflash2TapHidden(c), c->hidden, st->multiprocessors, st->stream);
 	if ( s == SPARK_STATUS_OK && DsparkLaunchRmsF32(st->features_raw, (const uint16_t *)0, st->hidden_norm, st->features, rows, c->hidden, st->epsilon, st->stream) != SPARK_GPU_SUCCESS )
 		s = SPARK_STATUS_INTERNAL_ERROR;
 	for ( uint32_t l = 0u; l < c->layers && s == SPARK_STATUS_OK; l++ )
@@ -226,7 +234,7 @@ static inline SparkStatus Dflash2IngestRows(DsparkRingSequence *seq, uint32_t ro
 static inline SparkStatus Dflash2Ingest(void *o, const SparkTapStreamReaderFrame *fr)
 {
 	Dflash2State *st = (Dflash2State *)o;
-	return DsparkRingIngestFrame(&st->ring, st->cfg->taps, st->cfg->hidden, DFLASH2_INGEST_ROWS, fr, st->host_taps, st->host_positions, st->taps, st->positions, st->stream, &st->frames, &st->rows, Dflash2IngestRows, st);
+	return DsparkRingIngestFrame(&st->ring, st->cfg->taps, Dflash2TapHidden(st->cfg), DFLASH2_INGEST_ROWS, fr, st->host_taps, st->host_positions, st->taps, st->positions, st->stream, &st->frames, &st->rows, Dflash2IngestRows, st);
 }
 
 static inline SparkStatus Dflash2Prepare(Dflash2State *st, DsparkRingSequence *seq, uint32_t anchor, uint64_t pos, uint64_t chk,
