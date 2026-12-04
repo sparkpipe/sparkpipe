@@ -1401,6 +1401,40 @@ static void SparkTestCasedSingleDigitAndInvertedRemovedSplit(void)
     printf("PASS cased single-digit split (Nemotron) and inverted-Removed cased split (MiniMax M3.1) match expected pieces and round-trip compiled\n");
 }
 
+static void SparkTestMetaspaceNonSpecialAddedTokenDecodes(void)
+{
+    SparkTokenizer tokenizer;
+    SparkTokenizerHuggingFaceJsonConfiguration configuration;
+    FILE *file;
+    const uint32_t ids[] = { 1u, 2u, 3u };
+    char decoded[64];
+    uint32_t decoded_bytes = 0u;
+
+    file = fopen("build/test_tokenizer_metaspace_added.json", "wb");
+    assert(file != 0);
+    assert(fputs(
+        "{\"normalizer\":{\"type\":\"Replace\",\"pattern\":{\"String\":\" \"},\"content\":\"\xE2\x96\x81\"},"
+        "\"pre_tokenizer\":null,"
+        "\"added_tokens\":["
+        "{\"id\":2,\"content\":\"\xE2\x96\x81\xE2\x96\x81\xE2\x96\x81\xE2\x96\x81\",\"special\":false},"
+        "{\"id\":3,\"content\":\"<|end|>\",\"special\":true}],"
+        "\"model\":{\"type\":\"BPE\",\"vocab\":{\"<unk>\":0,\"a\":1,\"\xE2\x96\x81\xE2\x96\x81\xE2\x96\x81\xE2\x96\x81\":2,\"<|end|>\":3},\"merges\":[]}}",
+        file) >= 0);
+    assert(fclose(file) == 0);
+    SparkTokenizerReset(&tokenizer);
+    memset(&configuration, 0, sizeof(configuration));
+    configuration.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    configuration.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;
+    configuration.tokenizer_json_path = "build/test_tokenizer_metaspace_added.json";
+    assert(SparkTokenizerLoadHuggingFaceJson(&tokenizer, &configuration) == SPARK_STATUS_OK);
+    assert(SparkTokenizerDecodeTokenIds(&tokenizer, ids, 3u, SPARK_TOKENIZER_DECODE_FLAG_SKIP_SPECIAL_TOKENS, decoded, sizeof(decoded), &decoded_bytes) == SPARK_STATUS_OK);
+    assert(decoded_bytes == 5u && strcmp(decoded, "a    ") == 0);
+    assert(SparkTokenizerDecodeTokenIds(&tokenizer, ids, 3u, 0u, decoded, sizeof(decoded), &decoded_bytes) == SPARK_STATUS_OK);
+    assert(decoded_bytes == 12u && strcmp(decoded, "a    <|end|>") == 0);
+    SparkTokenizerDestroy(&tokenizer);
+    printf("PASS metaspace non-special added tokens decode metaspace to spaces while special tokens stay raw\n");
+}
+
 int main(void)
 {
     SparkTestTokenizerRefusesUnimplementedShapes();
@@ -1427,5 +1461,6 @@ int main(void)
     SparkTestNewlineRunSequencePretokenizes();
     SparkTestTokenizerRefusesPrefixSpaceAfterSplits();
     SparkTestCasedSingleDigitAndInvertedRemovedSplit();
+    SparkTestMetaspaceNonSpecialAddedTokenDecodes();
     return 0;
 }

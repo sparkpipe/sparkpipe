@@ -2510,7 +2510,9 @@ SparkStatus SparkTokenizerDecodeTokenIds(const SparkTokenizer *tokenizer, const 
         const SparkTokenizerSpecialToken *added_token = SparkTokenizerFindAddedTokenById(tokenizer, token_id);
         if ((decode_flags & SPARK_TOKENIZER_DECODE_FLAG_SKIP_SPECIAL_TOKENS) != 0u && added_token != 0 && added_token->is_special != 0u) continue;
         if (added_token != 0) {
-            status = SparkTokenizerAppendRawTokenText(added_token->text, added_token->text_bytes, text, text_capacity, &text_bytes);
+            status = (added_token->is_special == 0u && tokenizer->model_kind == SPARK_TOKENIZER_BPE_MODEL_KIND_METASPACE)
+                ? SparkTokenizerDecodeMetaspaceTokenText(added_token->text, added_token->text_bytes, text, text_capacity, &text_bytes)
+                : SparkTokenizerAppendRawTokenText(added_token->text, added_token->text_bytes, text, text_capacity, &text_bytes);
             if (status != SPARK_STATUS_OK) return status;
             continue;
         }
