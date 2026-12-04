@@ -2814,6 +2814,116 @@ kernel[32, 32] k_bssy_backedge(global u32* dst, global u32* src, u32 n) {
     assert not any((lo & 0xFFFF) == 0x7802 and ((lo >> 32) & 0xFFFFFFFF) == 0x13579BDF for lo, _ in ins_bl), "constant defined before BSSY must fold across BSSY without MOV_I"
 
 
+def test_cycle6_predicate_cse_and_reg_compaction():
+    src = """
+kernel[32, 32] k_pred_cse(global u32* out, u32 n, i32 a, i32 b) {
+    reg u32 ln = lane_id();
+    if (ln < n) { stg32(ptr_add(out, ln, 4), 100 + ln); }
+    if (ln < n) { stg32(ptr_add(out, 32 + ln, 4), 200 + ln); }
+    reg u32 v1 = (ln >= n) ? 7u : 9u;
+    reg u32 c1 = (a < b) ? 1u : 0u;
+    reg u32 c2 = (b > a) ? 2u : 0u;
+    reg u32 c3 = (a >= b) ? 4u : 0u;
+    stg32(ptr_add(out, 64 + ln, 4), (v1 << 8) | c1 | c2 | c3);
+}
+kernel[32, 32] k_fsetp_nan(global u32* out, f32 x, f32 y) {
+    if (lane_id() == 0) {
+        reg u32 lt = (x < y) ? 1u : 0u;
+        reg u32 gt_sw = (y > x) ? 2u : 0u;
+        reg u32 ge = (x >= y) ? 4u : 0u;
+        stg32(out, lt | gt_sw | ge);
+    }
+}
+kernel[32, 32] k_sel_and_clobber(global u32* out, u32 x, u32 y, u32 z, u32 flag) {
+    if (lane_id() == 0) {
+        reg u32 s1 = (flag != 0) ? x : y;
+        reg u32 s2 = (flag != 0) ? s1 : z;
+        reg u32 m = x;
+        reg u32 b1 = (m < 10) ? 1u : 0u;
+        m = m + 10;
+        reg u32 b2 = (m < 10) ? 2u : 0u;
+        stg32(out, s2);
+        stg32(ptr_add(out, 1, 4), b1 | b2);
+    }
+}
+kernel[32, 32] k_sub_hole(global u32* out, global u32* src, u32 s) {
+    reg u32 ln = lane_id();
+    reg u64 sp = ptr_add(src, ln * 8, 4);
+    reg u32x4 q0 = ldg128_stream(sp);
+    reg u32x4 q1 = ldg128_stream(ptr_add(sp, 4, 4));
+    reg u32 base = q0.x + q0.y + q0.z + q0.w + q1.x + q1.y + q1.z + q1.w;
+    reg u32 t0 = base + s;
+    reg u32 t1 = (t0 ^ 0x11111111u) + ln;
+    reg u32 t2 = (t1 ^ 0x22222222u) + s;
+    reg u32 t3 = (t2 ^ 0x33333333u) + base;
+    reg u32 t4 = (t3 ^ 0x44444444u) + t0;
+    reg u32 t5 = (t4 ^ 0x55555555u) + t1;
+    reg u32 t6 = (t5 ^ 0x66666666u) + t2;
+    reg u32 t7 = (t6 ^ 0x77777777u) + t3;
+    reg u32 t8 = (t7 ^ 0x88888888u) + t4;
+    stg32(ptr_add(out, ln, 4), t0 + t1 + t2 + t3 + t4 + t5 + t6 + t7 + t8);
+}
+"""
+    secs, raw = compile_src(src)
+    by_nm = {nm: ins for nm, ins in secs}
+
+    ins_p = by_nm[".text.k_pred_cse"]
+    isetp_r = [ins for ins in ins_p if (ins[0] & 0xFFFF) == 0x720C]
+    assert len(isetp_r) == 2, f"expected 2 ISETP_R after CSE/inversion/commute, got {len(isetp_r)}"
+    for n_val, a_val, b_val, exp_ab in [(12, -5, 3, 3), (12, 3, 3, 4), (12, 9, -2, 4)]:
+        gp = bytearray(1024)
+        cbp = bytearray(0x400)
+        struct.pack_into("<Qiii", cbp, 0x380, 0, n_val, a_val, b_val)
+        for ln in range(32):
+            sim_sm121_lane(ins_p, ln, cbp, gp)
+        for ln in range(32):
+            assert struct.unpack_from("<I", gp, ln * 4)[0] == (100 + ln if ln < n_val else 0)
+            assert struct.unpack_from("<I", gp, (32 + ln) * 4)[0] == (200 + ln if ln < n_val else 0)
+            exp_v1 = 7 if ln >= n_val else 9
+            assert struct.unpack_from("<I", gp, (64 + ln) * 4)[0] == ((exp_v1 << 8) | exp_ab)
+
+    ins_fn = by_nm[".text.k_fsetp_nan"]
+    fsetp_r = [((hi >> 12) & 0xF) for lo, hi in ins_fn if (lo & 0xFFFF) == 0x720B]
+    assert len(fsetp_r) == 2 and sorted(fsetp_r) == [1, 6], f"FSETP_R must commute (y>x)==(x<y) but NEVER invert (x>=y): got {fsetp_r}"
+
+    ins_sc = by_nm[".text.k_sel_and_clobber"]
+    sel_r = [lo for lo, _ in ins_sc if (lo & 0xFFFF) == 0x7207]
+    assert len(sel_r) == 1, f"single-use SEL chain must fold to 1 SEL_R, got {len(sel_r)}"
+    for flg, exp_s in [(0, 99), (1, 5)]:
+        gsc = bytearray(64)
+        cbsc = bytearray(0x400)
+        struct.pack_into("<QIIII", cbsc, 0x380, 0, 5, 77, 99, flg)
+        sim_sm121_lane(ins_sc, 0, cbsc, gsc)
+        assert struct.unpack_from("<I", gsc, 0)[0] == exp_s
+        assert struct.unpack_from("<I", gsc, 4)[0] == 1
+
+    ins_sh = by_nm[".text.k_sub_hole"]
+    quad_rds = [((lo >> 16) & 0xFF) for lo, hi in ins_sh if (lo & 0xFFF) == 0x981 and (hi & 0x1F00) == 0x1D00]
+    assert len(quad_rds) == 2 and all((r & 3) == 0 for r in quad_rds), f"LDG128 destinations must remain 4-aligned: {quad_rds}"
+    quad_lanes = {q + u for q in quad_rds for u in range(4)}
+    alu_rds = [((lo >> 16) & 0xFF) for lo, _ in ins_sh if (lo & 0xFFFF) in (0x7812, 0x7212) or (lo & 0xFFF) in (0x210, 0x810)]
+    assert any(r in quad_lanes for r in alu_rds) and max(alu_rds) < 16, f"scalars must reuse dead quad lanes: quad={quad_rds}, alu={alu_rds}"
+    gsh = bytearray(4096)
+    cbsh = bytearray(0x400)
+    struct.pack_into("<QQI", cbsh, 0x380, 0, 1024, 17)
+    for i in range(256):
+        struct.pack_into("<I", gsh, 1024 + i * 4, i + 1)
+    for ln in range(32):
+        sim_sm121_lane(ins_sh, ln, cbsh, gsh)
+        vals = [ln * 8 + k + 1 for k in range(8)]
+        base = sum(vals) & 0xFFFFFFFF
+        t0 = (base + 17) & 0xFFFFFFFF
+        t1 = ((t0 ^ 0x11111111) + ln) & 0xFFFFFFFF
+        t2 = ((t1 ^ 0x22222222) + 17) & 0xFFFFFFFF
+        t3 = ((t2 ^ 0x33333333) + base) & 0xFFFFFFFF
+        t4 = ((t3 ^ 0x44444444) + t0) & 0xFFFFFFFF
+        t5 = ((t4 ^ 0x55555555) + t1) & 0xFFFFFFFF
+        t6 = ((t5 ^ 0x66666666) + t2) & 0xFFFFFFFF
+        t7 = ((t6 ^ 0x77777777) + t3) & 0xFFFFFFFF
+        t8 = ((t7 ^ 0x88888888) + t4) & 0xFFFFFFFF
+        assert struct.unpack_from("<I", gsh, ln * 4)[0] == ((t0 + t1 + t2 + t3 + t4 + t5 + t6 + t7 + t8) & 0xFFFFFFFF)
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -2826,6 +2936,7 @@ def main():
     test_cycle3_compiler_optimizations()
     test_cycle4_fixes_and_optimizations()
     test_cycle5_fixes_and_optimizations()
+    test_cycle6_predicate_cse_and_reg_compaction()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()
