@@ -1603,10 +1603,16 @@ CEILING = 381715
 # gigachat4_mtp_draft_stage (1-layer MLA+dense MTP drafter), gigachat4.skl2,
 # and pure-C pack-gigachat4 + pack-gigachat4-mtp (+1416 inference, +262 skl2,
 # +480 tools; exact counts).
-CEILING = 226836
-INFERENCE_CEILING = 159114
-SKL2_CEILING = 31236
-TOOLS_CEILING = 36486
+# HY4-Flash (FP8 & BF16) TP16 support extending hy4: hy4_stage.h (hybrid
+# 32-head sparse compressed-indexer kpool=4 MLA + 64-head window=512 SWA MLA,
+# sandwich norms, 512E/top-16 LatentMoE, head-sharded FP8/BF16 Engram on layers
+# {1,11,21,31}), concept-file skl2 kernels, hy4_tp16_resident_decode_stage
+# FP8/BF16 variants, and pure-C pack-hy4-flash (+332 inference, +199 skl2,
+# +625 tools; exact counts).
+CEILING = 227992
+INFERENCE_CEILING = 159446
+SKL2_CEILING = 31435
+TOOLS_CEILING = 37111
 
 
 ROOT = Path(__file__).resolve().parent.parent

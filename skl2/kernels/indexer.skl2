@@ -615,3 +615,67 @@ instantiate idx_score_bf16_tpl<2, 0, 1> as idx_score_fp8_256;
 }
 instantiate idx_quant_fp8_tpl<0> as idx_keys_fp8_256;
 instantiate idx_quant_fp8_tpl<1> as idx_query_fp8_256;
+@pdl @concept(attention) kernel[IDX_BLK256, 32] hy4_flash_window_list_256(global u32* positions, global u32* selected, u32 rows, u32 window) {
+    acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x();
+    if (row >= rows) { preexit(); return; }
+    reg u32 pos = ldg32_persist(ptr_add(positions, row, 4));
+    reg u32 start = (pos + 1 > window) ? (pos + 1 - window) : 0; reg u32 len = pos + 1 - start;
+    for (reg u32 i = tid; i < window; i += IDX_BLK256) { stg32(ptr_add(selected, row * window + i, 4), (i < len) ? (start + i) : 0xFFFFFFFF); }
+    preexit();
+}
+@pdl @concept(attention) kernel[IDX_BLK256, 80] hy4_flash_index_score_groups_256(global u16* index_q, global f32* head_weight, blob[56, 8] grp_view, global u32* seq_of_row, global u32* ctx_len, global u32* row_pos, u32 rows, u32 local_groups, u32 score_stride, global f32* scores, global u32* fork_pos, global u32* slot_off_p, u32 dense_limit) {
+    acqbulk(); reg u32 row = ctaid_y(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    if (row >= rows) { preexit(); return; }
+    reg u32 bound = 0; row_active_keys(row, seq_of_row, ctx_len, row_pos, bound);
+    if (dense_limit != 0 && bound <= dense_limit) { preexit(); return; }
+    reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4)); reg u32 own_g = ldg32_persist(ptr_add(row_pos, row, 4)) >> 2;
+    reg u32 deg = param_u32(grp_view, 40); reg u32 rk = param_u32(grp_view, 44);
+    reg u32 fk = 0xFFFFFFFF; if ((fork_pos[0] | fork_pos[1]) != 0) { fk = ldg32_persist(ptr_add(fork_pos, row, 4)); }
+    reg u32 soff = 0; if ((slot_off_p[0] | slot_off_p[1]) != 0) { soff = ldg32_persist(ptr_add(slot_off_p, row, 4)); }
+    for (reg u32 lg = (ctaid_x() << 3) + wid; lg < local_groups; lg += grid_x() << 3) {
+        reg u32 g = lg * deg + rk;
+        if (g >= own_g) { if (lane == 0) { stg32(ptr_add(scores, row * score_stride + lg, 4), 0xFF800000); } }
+        else {
+            reg u32 pos = g << 2; reg u32 spos = (pos >= fk) ? (pos + soff) : pos;
+            reg u64 kslot = 0; reg u32 kok = 0; kv_shard_slot_addr(grp_view, seq, spos, 256, kslot, kok);
+            reg f32 k0 = 0.0f; reg f32 k1 = 0.0f; reg f32 k2 = 0.0f; reg f32 k3 = 0.0f;
+            if (kok != 0) {
+                reg u32 p0 = ldg32_persist(ptr_add(kslot, lane << 2, 2)); reg u32 p1 = ldg32_persist(ptr_add(kslot, (lane << 2) + 2, 2));
+                k0 = bf16_lo(p0); k1 = bf16_hi(p0); k2 = bf16_lo(p1); k3 = bf16_hi(p1);
+            }
+            reg f32 total = 0.0f;
+            for (reg u32 h = 0; h < 16; h += 1) {
+                reg u64 qp = ptr_add(index_q, (row * 16 + h) * 128 + (lane << 2), 2);
+                reg u32 q0 = ldg32_persist(qp); reg u32 q1 = ldg32_persist(ptr_add(qp, 2, 2));
+                reg f32 d = fma(bf16_hi(q1), k3, fma(bf16_lo(q1), k2, fma(bf16_hi(q0), k1, bf16_lo(q0) * k0)));
+                warp_sum_down(d);
+                if (lane == 0) { total = fma(u32_as_f32(ldg32_persist(ptr_add(head_weight, row * 16 + h, 4))), maxf(d, 0.0f), total); }
+            }
+            if (lane == 0) { stg32(ptr_add(scores, row * score_stride + lg, 4), f32_as_u32(total)); }
+        }
+    }
+    preexit();
+}
+@pdl @concept(attention) kernel[IDX_BLK256, 32] hy4_flash_group_bounds_256(global u32* positions, global u32* ctx_len, global u32* g_pos, global u32* g_ctx, u32 rows, u32 slots) {
+    acqbulk(); reg u32 gid = ctaid_x() * IDX_BLK256 + tid_x();
+    if (gid < rows) { reg u32 og = ldg32_persist(ptr_add(positions, gid, 4)) >> 2; stg32(ptr_add(g_pos, gid, 4), (og > 0) ? (og - 1) : 0); }
+    if (gid < slots) { stg32(ptr_add(g_ctx, gid, 4), ldg32_persist(ptr_add(ctx_len, gid, 4)) >> 2); }
+    preexit();
+}
+@pdl @concept(attention) kernel[IDX_BLK256, 48] hy4_flash_expand_groups_256(global u32* recalled_groups, global u32* seq_of_row, global u32* ctx_len, global u32* row_pos, global u32* selected, u32 rows, u32 group_recall, u32 index_topk) {
+    acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x();
+    if (row >= rows) { preexit(); return; }
+    reg u32 bound = 0; row_active_keys(row, seq_of_row, ctx_len, row_pos, bound);
+    reg u32 pos = ldg32_persist(ptr_add(row_pos, row, 4)); reg u32 own_g = pos >> 2;
+    if (bound <= index_topk) {
+        for (reg u32 i = tid; i < index_topk; i += IDX_BLK256) { stg32(ptr_add(selected, row * index_topk + i, 4), (i < bound) ? i : 0xFFFFFFFF); }
+        preexit(); return;
+    }
+    for (reg u32 i = tid; i < index_topk; i += IDX_BLK256) {
+        reg u32 gi = i >> 2; reg u32 sub = i & 3; reg u32 val = 0xFFFFFFFF;
+        if (gi < group_recall) { reg u32 g = ldg32_persist(ptr_add(recalled_groups, row * group_recall + gi, 4)); if (g != 0xFFFFFFFF) { val = (g << 2) + sub; } }
+        else if (gi == group_recall) { reg u32 t = (own_g << 2) + sub; if (t <= pos && t < bound) { val = t; } }
+        stg32(ptr_add(selected, row * index_topk + i, 4), val);
+    }
+    preexit();
+}

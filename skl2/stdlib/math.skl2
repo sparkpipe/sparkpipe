@@ -6,6 +6,10 @@
     } out_q = qv; out_r = rv;
 }
 @export macro warp_sum_down(val) { unroll (d_ = 0..5) { val = val + shfl_down(val, 16 >> d_); } }
+@export macro block_sum_128_exact(val, red4, wid, lane, out_sum) {
+    reg f32 ws_ = warp_sum(val); if (lane == 0) { sts32(red4, wid, ws_); } barrier();
+    if (wid == 0) { reg f32 v_ = 0.0f; if (lane < 4) { v_ = lds32(red4, lane); } v_ = v_ + shfl_down(v_, 2); v_ = v_ + shfl_down(v_, 1); if (lane == 0) { sts32(red4, 0, v_); } } barrier(); out_sum = lds32(red4, 0);
+}
 @export macro block_reduce_sum_exact(total, reduction, wid, lane, out_sum) {
     warp_sum_down(total); if (lane == 0) { sts32(reduction, wid, total); }
     barrier(); reg f32 b = 0.0f; if (lane < 8) { b = lds32(reduction, lane); }
@@ -764,6 +768,7 @@
     warp_sigmoid_topk_slots(IS_BF16, N_SLOTS, logits, bias_f32, _row, experts, top_k, _lane, _ce, _cw, _iw);
     if (_lane < top_k) {
         if constexpr (EP_FILTER == 1) { _ce = (_ce >= first_expert && _ce < first_expert + local_experts) ? (_ce - first_expert) : 0xFFFFFFFF; }
+        if constexpr (EP_FILTER == 2) { _ce = (_ce >= first_expert && _ce < first_expert + local_experts) ? (_ce - first_expert) : local_experts; if (_ce == local_experts) { _cw = 0.0f; } }
         stg32(ptr_add(out_idx, _row * top_k + _lane, 4), _ce);
         stg32(ptr_add(out_wt, _row * top_k + _lane, 4), f32_as_u32(_cw * _iw * route_scale));
     }

@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "model_id": "tencent/Hy4-flash-FP8",
+  "architecture": "HYV4FlashForConditionalGeneration",
+  "text_architecture": "HYV4FlashForCausalLM",
+  "license": "apache-2.0",
+  "source_revision": "bd0e136e89a9ecd5ea17668cd89cf54fa127e795",
+  "source_verified_utc": "2026-12-05",
+  "source_selection_note": "Text backbone extracted from tencent/Hy4-flash-FP8 (revision bd0e136e89a9ecd5ea17668cd89cf54fa127e795) and tencent/Hy4-flash BF16 sibling (revision b2498eba6a1a3f9bbcab4190bc1313a3c7010c2f). Layers 1..41 carry FP8 block-128x128 weights for q_b_proj, linear_gate, o_proj, experts.gate_up_proj, and experts.down_proj with BF16 block scales converted to F32 at pack time; layer 0 and all other projections remain BF16/F32. Engram tables on 0-based layers {1, 11, 21, 31} are head-sharded across TP16 (1 head per rank) and pre-quantized to per-row FP8 E4M3 matching engram_fp8_embedding=true (or kept BF16 when false).",
+  "model": {
+    "hidden_dimension": 3072,
+    "layer_count": 42,
+    "vocabulary_size": 120832,
+    "bos_token_id": 120000,
+    "eos_token_id": 120025,
+    "pad_token_id": 120002,
+    "maximum_context_tokens": 1048576,
+    "rms_norm_epsilon": 1e-05,
+    "attention_head_count": 32,
+    "swa_attention_head_count": 64,
+    "qk_nope_head_dimension": 192,
+    "qk_rope_head_dimension": 64,
+    "v_head_dimension": 256,
+    "kv_lora_rank": 512,
+    "query_lora_rank": 1024,
+    "lm_head_fp32": true,
+    "sandwich_norm": true,
+    "tie_word_embeddings": false
+  },
+  "attention": {
+    "gated_mla": true,
+    "hybrid_mla_swa": true,
+    "sliding_window": 512,
+    "swa_rope_theta": 10000,
+    "sparse_rope_theta": 10000000,
+    "index_head_count": 16,
+    "index_head_dimension": 128,
+    "index_kpool": 4,
+    "index_top_k": 2048,
+    "indexer_full_layers": [
+      0,
+      1,
+      5,
+      9,
+      13,
+      17,
+      21,
+      25,
+      29,
+      33,
+      37,
+      41
+    ],
+    "learnable_sink": true,
+    "rope_type": "default"
+  },
+  "hyper_connections": {
+    "stream_count": 4,
+    "magnitude": 2.0,
+    "epsilon": 1e-06,
+    "enable_ihc": true
+  },
+  "engram": {
+    "layer_ids_one_based": [
+      2,
+      12,
+      22,
+      32
+    ],
+    "layer_ids_zero_based": [
+      1,
+      11,
+      21,
+      31
+    ],
+    "max_ngram_size": 3,
+    "heads_per_ngram": 8,
+    "embed_per_ngram": 768,
+    "head_dim": 96,
+    "seed": 0,
+    "pad_id": 120002,
+    "lookup_table_size": 120818,
+    "compressed_vocab_size": 92620,
+    "fp8_embedding": true
+  },
+  "moe": {
+    "latent_moe": true,
+    "routed_expert_hidden_dimension": 1536,
+    "routed_expert_count": 512,
+    "shared_expert_count": 1,
+    "experts_per_token": 16,
+    "expert_intermediate_dimension": 1536,
+    "dense_ffn_intermediate_dimension": 13824,
+    "dense_ffn_layer_count": 1,
+    "score_function": "elementwise",
+    "swiglu_limit": 10.0,
+    "routed_scaling_factor": 3.998,
+    "norm_topk_prob": true
+  },
+  "source_precision": {
+    "format": "fp8_block128",
+    "payload_dtype": "F8_E4M3",
+    "scale_dtype": "BF16",
+    "scale_block_size": [
+      128,
+      128
+    ],
+    "fp8_tensors_per_moe_layer": [
+      "self_attn.q_b_proj",
+      "self_attn.linear_gate",
+      "self_attn.o_proj",
+      "mlp.experts.gate_up_proj",
+      "mlp.experts.down_proj"
+    ],
+    "unquantized_dtypes": [
+      "BF16",
+      "F32",
+      "I32"
+    ]
+  },
+  "source_bytes": 287083527630,
+  "source_safetensors_count": 148,
+  "source_config_sha256": "25c33298be04f349f3220fbd73b5024c7943cb5a8b17747951d3d2a1cd69d2e7",
+  "source_index_sha256": "50927d159b771ccffd4bb3d076751c2d63850d475c1287f8b15268e4398a3421",
+  "bf16_sibling": {
+    "model_id": "tencent/Hy4-flash",
+    "source_revision": "b2498eba6a1a3f9bbcab4190bc1313a3c7010c2f",
+    "source_bytes": 440531130317,
+    "source_safetensors_count": 148,
+    "source_config_sha256": "a59ea10f98683e83c6515e340c85e24eb2e48c91d75af491ed3d6e88c3bc1b3c",
+    "source_index_sha256": "0cd31d2ffceb989e4d465d0c80be5731f6941dbf434ad84506e30930fa02e192"
+  },
+  "qualification": {
+    "cuda_target": "sm_121a",
+    "status": "NOT_MEASURED",
+    "production_ready": false
+  }
+}

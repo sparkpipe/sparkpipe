@@ -516,6 +516,8 @@ def test_full_cubin_emission_and_cli():
                 "mimo_gqa_decode_g16_tree_512", "mimo_moe_fast_w1w3_silu_128", "mimo_mxfp4_experts_m4_w13_256",
                 "hy4_hc_fused_single_pass_p1", "hy4_gather_prefill_sparse_256",
                 "hy4_multi_linear_mxfp8_128x128", "hy4_moe_mma_w1w3_mxfp8_m64", "hy4_moe_mma_w2_fp8_m96",
+                "hy4_flash_index_pool_group_128", "hy4_flash_index_score_groups_256",
+                "hy4_flash_engram_gather_norm_fp8_128", "hy4_flash_engram_gate_add_256", "hy4_flash_sigmoid_topk16_32",
                 "draft_topk_bf16_pass1_256", "draft_markov_row_256", "draft_split_gqa128_ring_256",
                 "draft_ring_single_pass_160", "draft_k31_ctx_attn_256", "draft_q38_attn_split_128",
                 "draft_ds41_expert_down_256", "draft_g53f_conv_fin_rms_256",
