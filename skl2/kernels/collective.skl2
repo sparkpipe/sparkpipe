@@ -756,7 +756,7 @@ macro mesh_gather_max_u64_epilogue(band, slot_bytes, slots_per_rank, output, ran
     preexit(); }
 @concept(allreduce) @pdl kernel[256, 32] runner_gather_stripes_bf16(blob[128, 8] sources, global u16* dst, u32 rank_count, u32 elements_per_rank) {
     acqbulk(); reg u32 r = ctaid_y(); reg u32 e = ctaid_x() * 256 + tid_x();
-    if (r < rank_count && e < elements_per_rank) { reg u64 src = 0; unroll (k = 0..16) { if (r == k) { src = param_u64(sources, k * 8); } } stg16(ptr_add(dst, (mul_wide_u32(r, elements_per_rank) + u32_to_u64(e)) << 1, 1), ldg16_stream(ptr_add(src, e, 2))); }
+    if (r < rank_count && e < elements_per_rank) { reg u64 src = (r < 16) ? param_u64(sources, r << 3) : 0; stg16(ptr_add(dst, (mul_wide_u32(r, elements_per_rank) + u32_to_u64(e)) << 1, 1), ldg16_stream(ptr_add(src, e, 2))); }
     preexit(); }
 @concept(allreduce) @pdl kernel[256, 48] runner_pass_sum_u64(global u8* blocks, u64 block_bytes, u64 pitch, global u64* sums) {
     shared u64 partial[256]; acqbulk(); reg u32 tid = tid_x(); reg u32 bx = ctaid_x();
@@ -771,7 +771,7 @@ macro mesh_gather_max_u64_epilogue(band, slot_bytes, slots_per_rank, output, ran
 @concept(allreduce) @pdl kernel[256, 40] runner_pass_embed_bf16(blob[128, 8] slices, u32 slice_rows, u32 num_slices, u32 width, global u32* tokens, global u16* hidden, u32 rows) {
     acqbulk(); reg u32 row = ctaid_x();
     if (row < rows) { reg u32 rem = ldg32_stream(ptr_add(tokens, row, 4)); reg u32 sl = 0; while (sl < num_slices && rem >= slice_rows) { rem -= slice_rows; sl += 1; }
-        reg u64 src = 0; if (sl < num_slices) { unroll (k = 0..16) { if (sl == k) { src = param_u64(slices, k * 8); } } }
+        reg u64 src = (sl < num_slices && sl < 16) ? param_u64(slices, sl << 3) : 0;
         if (src != 0) { src = ptr_add(src, mul_wide_u32(rem, width) << 1, 1); } reg u64 dst = ptr_add(hidden, mul_wide_u32(row, width) << 1, 1); reg u32 q = width >> 3;
         for (reg u32 i = tid_x(); i < q; i += 256) { reg u32x4 v = pack_u32x4(0, 0, 0, 0); if (src != 0) { v = ldg128_stream(ptr_add(src, i, 16)); } stg128(ptr_add(dst, i, 16), v); } } preexit(); }
 @concept(allreduce) @pdl kernel[256, 40] runner_pass_sum_blocks_bf16(global u16* blocks, u64 block_elements, u64 elements, global u16* out_bf16, global f32* out_f32, u32 accumulate) {

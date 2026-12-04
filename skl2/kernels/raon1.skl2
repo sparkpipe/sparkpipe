@@ -75,7 +75,7 @@ macro r1_gelu_tanh_f32(x, out_y) {
     acqbulk();
     reg u32 row = ctaid_y(); reg u32 c = ctaid_x() * 256 + tid_x(); reg u32 vec8 = width >> 3;
     if (row < rows && c < vec8) {
-        reg u64 dst_row = ptr_add(dst_bf16, mul_wide_u32(row, dst_stride[0]), 2);
+        reg u64 dst_row = ptr_add(dst_bf16, u32_to_u64(row) * dst_stride, 2);
         stg128(ptr_add(dst_row, c, 16), ldg128_stream(ptr_add(src_bf16, mul_wide_u32(row, vec8) + u32_to_u64(c), 16)));
     }
     preexit();

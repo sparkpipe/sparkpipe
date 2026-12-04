@@ -181,8 +181,8 @@ static inline int32_t GemmaDualDenseMma(const uint16_t *w0, const uint16_t *w1, 
 	if ( rows <= 16u ) { tm = 16u; tn = sn ? 16u : 32u; th = sn ? 32u : 64u; id = sn ? (uint32_t)GEMMA4SKL2_g4_dense_mma_16x16 : (uint32_t)GEMMA4SKL2_g4_dense_mma_16x32; }
 	else if ( rows <= 32u ) { tm = 32u; tn = sn ? 16u : 32u; th = sn ? 64u : 128u; id = sn ? (uint32_t)GEMMA4SKL2_g4_dense_mma_32x16 : (uint32_t)GEMMA4SKL2_g4_dense_mma_32x32; }
 	else if ( rows <= 64u && sn ) { tn = 16u; th = 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_64x16; }
-	else if ( rows <= 128u ) { tn = 32u; th = 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_64x32; }
 	else if ( rows > 96u && ((rows + 127u) / 128u) * ((n0 + 127u) / 128u + (n1 != 0u ? (n1 + 127u) / 128u : 0u)) >= 24u ) { tm = 128u; tn = 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_128x128; }
+	else if ( rows <= 128u ) { tn = 32u; th = 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_64x32; }
 	else if ( rows > 1024u ) { tm = 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_128x64; }
 	return GemmaLaunchMma(tm, tn, th, id, w0, w1, src, o0, o1, rows, K, n0, n1, s);
 }

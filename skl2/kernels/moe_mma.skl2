@@ -1524,7 +1524,7 @@ macro draft_ds41_expert_neuron(IS_DOWN, input, s_act, s_pairs, wt, sc, out_p, ch
     preexit();
 }
 instantiate draft_ds41_expert_rows_tpl<0> as draft_ds41_expert_up_256; instantiate draft_ds41_expert_rows_tpl<1> as draft_ds41_expert_down_256;
-macro std_cell_pick_seg(seg_ptrs, seg_idx, out_ptr) { out_ptr = param_u64(seg_ptrs, 0); unroll (s_ = 1..16) { if (seg_idx == s_) { out_ptr = param_u64(seg_ptrs, s_ * 8); } } }
+macro std_cell_pick_seg(seg_ptrs, seg_idx, out_ptr) { reg u32 _si = seg_idx; out_ptr = param_u64(seg_ptrs, (_si < 16) ? (_si << 3) : 0); }
 macro std_cell_load_b_tile(s_b, seg_ptrs, grp_off, col_seg, col_cell0, seg_cells, seg_tiles, cell_k, nbase, out_dim, kt, tid) {
     if (tid < 64) {
         reg u32 gn_ = nbase + tid;

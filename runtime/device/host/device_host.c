@@ -78,10 +78,7 @@ static void HostDeadline(uint64_t timeout_ns, struct timespec *deadline)
 	deadline->tv_nsec = (long)(nanoseconds % 1000000000ull);
 }
 
-static uint64_t HostRound(uint64_t bytes)
-{
-	return((bytes + host_page_bytes - 1u) / host_page_bytes * host_page_bytes);
-}
+static uint64_t HostRound(uint64_t bytes) { return(bytes == 0u || bytes > (uint64_t)SIZE_MAX - (host_page_bytes - 1u) ? 0u : (bytes + host_page_bytes - 1u) / host_page_bytes * host_page_bytes); }
 
 SparkStatus SparkDeviceBackendInitialize(const SparkDeviceConfiguration *configuration, SparkDeviceProperties *properties)
 {
@@ -105,36 +102,20 @@ SparkStatus SparkDeviceBackendInitialize(const SparkDeviceConfiguration *configu
 	return(SPARK_STATUS_OK);
 }
 
-SparkStatus SparkDeviceBackendShutdown(void)
-{
-	return(SPARK_STATUS_OK);
-}
+SparkStatus SparkDeviceBackendShutdown(void) { return(SPARK_STATUS_OK); }
 
 #define HOST_INSTANCE 1u
 #define HOST_RECOMMENDED_GRANULARITY (2ull << 20)
 
-typedef struct HostRange {
-	uint64_t base;
-	uint64_t bytes;
-	uint32_t writable;
-} HostRange;
-
-typedef struct HostRanges {
-	HostRange *ranges;
-	uint32_t count;
-	uint32_t capacity;
-} HostRanges;
+typedef struct HostRange { uint64_t base, bytes; uint32_t writable; } HostRange;
+typedef struct HostRanges { HostRange *ranges; uint32_t count, capacity; } HostRanges;
 
 static pthread_mutex_t host_shared_mutex = PTHREAD_MUTEX_INITIALIZER;
 static HostRanges host_reservations;
 static HostRanges host_mappings;
 static uint32_t host_shared_serial;
 
-SparkStatus SparkDeviceBackendThreadInstance(SparkDeviceInstance *instance)
-{
-	*instance = HOST_INSTANCE;
-	return(SPARK_STATUS_OK);
-}
+SparkStatus SparkDeviceBackendThreadInstance(SparkDeviceInstance *instance) { *instance = HOST_INSTANCE; return(SPARK_STATUS_OK); }
 
 SparkStatus SparkDeviceBackendThreadBind(SparkDeviceInstance instance)
 {
@@ -143,10 +124,7 @@ SparkStatus SparkDeviceBackendThreadBind(SparkDeviceInstance instance)
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t HostAligned(uint64_t value)
-{
-	return(value % host_page_bytes == 0u ? 1u : 0u);
-}
+static uint32_t HostAligned(uint64_t value) { return(value % host_page_bytes == 0u ? 1u : 0u); }
 
 static int32_t HostRangeAt(const HostRanges *ranges, uint64_t base, uint64_t bytes, uint32_t exact)
 {
@@ -162,9 +140,11 @@ static int32_t HostRangeAt(const HostRanges *ranges, uint64_t base, uint64_t byt
 static uint32_t HostRangeOverlaps(const HostRanges *ranges, uint64_t base, uint64_t bytes)
 {
 	uint32_t index;
-	for (index=0u; index<ranges->count; index++)
-		if ( base < ranges->ranges[index].base + ranges->ranges[index].bytes && ranges->ranges[index].base < base + bytes )
-			return(1u);
+	if ( bytes == 0u ) return(0u);
+	for (index=0u; index<ranges->count; index++) {
+		const HostRange *r = &ranges->ranges[index];
+		if ( r->bytes != 0u && (base <= r->base ? r->base - base < bytes : base - r->base < r->bytes) ) return(1u);
+	}
 	return(0u);
 }
 
@@ -194,10 +174,11 @@ static uint32_t HostMappingsCover(uint64_t base, uint64_t bytes)
 {
 	uint64_t covered = 0u;
 	uint32_t index;
+	if ( bytes == 0u || base > UINT64_MAX - bytes ) return(0u);
 	for (index=0u; index<host_mappings.count; index++) {
 		const HostRange *range = &host_mappings.ranges[index];
-		if ( range->base < base + bytes && base < range->base + range->bytes ) {
-			if ( range->base < base || range->base + range->bytes > base + bytes ) return(0u);
+		if ( range->bytes != 0u && (base <= range->base ? range->base - base < bytes : base - range->base < range->bytes) ) {
+			if ( range->base < base || range->bytes > bytes - (range->base - base) ) return(0u);
 			covered += range->bytes;
 		}
 	}
@@ -206,14 +187,15 @@ static uint32_t HostMappingsCover(uint64_t base, uint64_t bytes)
 
 static uint32_t HostMappingsSpan(uint64_t base, uint64_t bytes)
 {
-	uint64_t covered = 0u;
+	uint64_t covered = 0u, limit;
 	uint32_t index;
+	if ( bytes == 0u || base > UINT64_MAX - bytes ) return(0u);
+	limit = base + bytes;
 	for (index=0u; index<host_mappings.count; index++) {
 		const HostRange *range = &host_mappings.ranges[index];
-		const uint64_t start = range->base > base ? range->base : base;
-		const uint64_t end = range->base + range->bytes < base + bytes ? range->base + range->bytes : base + bytes;
-		if ( end > start )
-			covered += end - start;
+		const uint64_t r_end = range->bytes <= UINT64_MAX - range->base ? range->base + range->bytes : UINT64_MAX;
+		const uint64_t start = range->base > base ? range->base : base, end = r_end < limit ? r_end : limit;
+		if ( end > start ) covered += end - start;
 	}
 	return(covered == bytes ? 1u : 0u);
 }
@@ -239,7 +221,7 @@ SparkStatus SparkDeviceBackendMemoryCreate(SparkDeviceMemoryHandle *memory, uint
 {
 	char name[32];
 	int fd;
-	if ( HostAligned(bytes) == 0u )
+	if ( bytes == 0u || HostAligned(bytes) == 0u )
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_create",owner,0,"the size is not a multiple of the minimum granularity"));
 	snprintf(name,sizeof(name),"/spk%ld.%u",(long)getpid(),__atomic_add_fetch(&host_shared_serial,1u,__ATOMIC_RELAXED));
 	fd = shm_open(name,O_RDWR | O_CREAT | O_EXCL,0600);
@@ -293,7 +275,7 @@ SparkStatus SparkDeviceBackendAddressReserve(SparkDeviceAddress *address, uint64
 {
 	void *base;
 	uint32_t recorded;
-	if ( HostAligned(bytes) == 0u )
+	if ( bytes == 0u || bytes > (uint64_t)SIZE_MAX || HostAligned(bytes) == 0u )
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"address_reserve",owner,0,"the size is not a multiple of the minimum granularity"));
 	base = mmap(0,(size_t)bytes,PROT_NONE,MAP_PRIVATE | MAP_ANON | MAP_NORESERVE,-1,0);
 	if ( base == MAP_FAILED )
@@ -336,7 +318,7 @@ SparkStatus SparkDeviceBackendMemoryMap(SparkDeviceAddress address, uint64_t byt
 	pthread_mutex_lock(&host_shared_mutex);
 	if ( object_bytes == 0u )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"not a memory handle");
-	else if ( HostAligned(address) == 0u || HostAligned(bytes) == 0u || HostAligned(offset) == 0u || offset > object_bytes || bytes > object_bytes - offset )
+	else if ( bytes == 0u || bytes > (uint64_t)SIZE_MAX || HostAligned(address) == 0u || HostAligned(bytes) == 0u || HostAligned(offset) == 0u || offset > object_bytes || bytes > object_bytes - offset )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"the range is unaligned or runs past the memory");
 	else if ( HostRangeAt(&host_reservations,address,bytes,0u) < 0 )
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"the range is not inside one reservation");
@@ -376,10 +358,10 @@ SparkStatus SparkDeviceBackendMemoryUnmap(SparkDeviceAddress address, uint64_t b
 static SparkStatus HostReserve(SparkDeviceAllocation *allocation, HostAllocation *host, const char *operation)
 {
 	host->reservation_bytes = HostRound(allocation->bytes);
-	host->reservation = mmap(0,(size_t)host->reservation_bytes,PROT_NONE,MAP_PRIVATE | MAP_ANON,-1,0);
+	host->reservation = host->reservation_bytes != 0u ? mmap(0,(size_t)host->reservation_bytes,PROT_NONE,MAP_PRIVATE | MAP_ANON,-1,0) : MAP_FAILED;
 	if ( host->reservation == MAP_FAILED ) {
 		host->reservation = 0;
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,operation,allocation->owner,errno,"cannot reserve the device address range"));
+		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,operation,allocation->owner,host->reservation_bytes != 0u ? errno : ENOMEM,"cannot reserve the device address range"));
 	}
 	allocation->device = (SparkDeviceAddress)(uintptr_t)host->reservation;
 	return(SPARK_STATUS_OK);
@@ -417,11 +399,11 @@ SparkStatus SparkDeviceBackendAllocate(SparkDeviceAllocation *allocation)
 	}
 	host->kind = HOST_MEMORY_ANONYMOUS;
 	host->mapping_bytes = HostRound(allocation->bytes);
-	host->mapping = mmap(0,(size_t)host->mapping_bytes,PROT_READ | PROT_WRITE,MAP_PRIVATE | MAP_ANON,-1,0);
+	host->mapping = host->mapping_bytes != 0u ? mmap(0,(size_t)host->mapping_bytes,PROT_READ | PROT_WRITE,MAP_PRIVATE | MAP_ANON,-1,0) : MAP_FAILED;
 	if ( host->mapping == MAP_FAILED ) {
-		host->mapping = 0;
-		HostReleaseRecord(host);
-		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",allocation->owner,errno,"out of host memory"));
+		int err = host->mapping_bytes != 0u ? errno : ENOMEM;
+		host->mapping = 0; HostReleaseRecord(host);
+		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"allocate",allocation->owner,err,"out of host memory"));
 	}
 	host->data = (uint8_t *)host->mapping;
 	status = HostReserve(allocation,host,"allocate");
@@ -480,12 +462,11 @@ SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int fd,
 	if ( host == 0 )
 		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"map_file",allocation->owner,ENOMEM,"out of host memory"));
 	host->kind = HOST_MEMORY_FILE;
-	host->mapping_bytes = HostRound(offset - aligned + allocation->bytes);
-	host->mapping = mmap(0,(size_t)host->mapping_bytes,PROT_READ,MAP_SHARED,fd,(off_t)aligned);
+	host->mapping_bytes = offset - aligned <= UINT64_MAX - allocation->bytes ? HostRound(offset - aligned + allocation->bytes) : 0u;
+	host->mapping = host->mapping_bytes != 0u ? mmap(0,(size_t)host->mapping_bytes,PROT_READ,MAP_SHARED,fd,(off_t)aligned) : MAP_FAILED;
 	if ( host->mapping == MAP_FAILED ) {
-		int error = errno;
-		host->mapping = 0;
-		HostReleaseRecord(host);
+		int error = host->mapping_bytes != 0u ? errno : ENOMEM;
+		host->mapping = 0; HostReleaseRecord(host);
 		return(SparkDeviceRecordError(error == ENOMEM ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_INVALID_ARGUMENT,
 			"map_file",allocation->owner,error,"cannot map the file range"));
 	}
@@ -640,17 +621,18 @@ static uint32_t HostSpanned(const HostRanges *ranges, uint64_t base, uint64_t by
 {
 	uint64_t reached = base;
 	uint32_t index,moved = 1u;
+	if ( bytes == 0u || base > UINT64_MAX - bytes ) return(0u);
 	while ( reached < base + bytes && moved != 0u ) {
 		moved = 0u;
 		for (index=0u; index<ranges->count && moved == 0u; index++) {
 			const HostRange *range = &ranges->ranges[index];
 			if ( range->base <= reached && reached - range->base < range->bytes && (write == 0u || range->writable != 0u) ) {
-				reached = range->base + range->bytes;
+				reached = range->bytes <= UINT64_MAX - range->base ? range->base + range->bytes : UINT64_MAX;
 				moved = 1u;
 			}
 		}
 	}
-	return(bytes != 0u && reached >= base + bytes ? 1u : 0u);
+	return(reached >= base + bytes ? 1u : 0u);
 }
 
 uint32_t SparkDeviceBackendAddressMapped(SparkDeviceAddress address, uint64_t bytes, uint32_t write)

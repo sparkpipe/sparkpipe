@@ -2211,7 +2211,7 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
             sr_id = (hi >> 8) & 0xFF
             sr_wr(rd, lane_id if sr_id in (0x00, 0x21) else 0)
         elif opc16 == 0x7B82:
-            coff = ((lo >> 40) & 0xFFFF) << 2
+            coff = ((((lo >> 40) & 0x3FFF) << 2) + gr(ra)) & 0xFFFFFFFF
             sr_wr(rd, struct.unpack_from("<I", cbank, coff)[0])
             if (hi & 0xFF00) == 0x0A00:
                 sr_wr(rd + 1, struct.unpack_from("<I", cbank, coff + 4)[0])
@@ -3138,6 +3138,89 @@ kernel[32, 32] k_c8_kz_wide_and_smem(global u32* out, global u32* tab, u32 wrap_
         assert got_k == (ln + 100) + exp_safe + exp_wrap, (ln, got_k, (ln + 100) + exp_safe + exp_wrap)
 
 
+def test_cycle9_dynamic_ldc_dom_cse_rd_bar_and_regressions():
+    src = """
+kernel[32, 32] k_c9_dyn_ldc_and_eq_sel(blob[128, 8] desc, global u64* out64, global u32* out32, global u32* in32) {
+    reg u32 ln = lane_id();
+    reg u32 idx = ln & 7;
+    reg u32 u = param_u32(desc, idx << 2);
+    reg f32 f = param_f32(desc, 32 + (idx << 2));
+    reg u64 p = param_u64(desc, 64 + (idx << 3));
+    reg u32 ld = ldg32_stream(ptr_add(in32, ln, 4));
+    reg u32 s1 = (u == ld) ? u : ld;
+    reg u32 s2 = (u == ld) ? ((ln < 16) ? u : ld) : ld;
+    reg u32 s3 = (u == 77) ? 77 : u;
+    if ((ln & 1) != 0) {
+        stg32(ptr_add(out32, ln, 4), s1 + s2 + s3 + (((u ^ 0x5A5A5A5Au) + 19) ^ ld));
+    } else {
+        stg32(ptr_add(out32, ln, 4), s1 + s2 + s3 + (((u ^ 0x5A5A5A5Au) + 19) + 3));
+    }
+    stg64(ptr_add(out64, ln, 8), p + u32_to_u64(u + f32_as_u32(f)));
+}
+"""
+    secs, _ = compile_src(src)
+    insns = dict(secs)[".text.k_c9_dyn_ldc_and_eq_sel"]
+    assert misaligned_wide_operands(insns) == []
+    dyn_ldcs = [(lo, hi) for lo, hi in insns if (lo & 0xFFFF) == 0x7B82 and ((lo >> 24) & 0xFF) != 0xFF]
+    assert len(dyn_ldcs) == 3, f"expected 3 indexed LDCs (u32, f32, u64), got {len(dyn_ldcs)}"
+    dyn_offs = sorted((((lo >> 40) & 0x3FFF) << 2) - 0x380 for lo, _ in dyn_ldcs)
+    assert dyn_offs == [0, 32, 64], f"expected folded static base offsets [0, 32, 64], got {dyn_offs}"
+    sels = [lo for lo, _ in insns if (lo & 0xFFFF) in (0x7207, 0x7807)]
+    assert sels == [], f"expected equality-predicate SEL chains to fold away completely, got {len(sels)}"
+    xor_5a = [lo for lo, _ in insns if (lo & 0xFFFF) == 0x7812 and ((lo >> 32) & 0xFFFFFFFF) == 0x5A5A5A5A]
+    assert len(xor_5a) == 1, f"expected opt_hoist_dom_alu to hoist shared LOP3_I across diamond, got {len(xor_5a)}"
+    ldg_rds = [((hi >> 49) & 0x7) for lo, hi in insns if (lo & 0xFFF) in (0x381, 0x981)]
+    stg_rds = [((hi >> 49) & 0x7) for lo, hi in insns if (lo & 0xFFF) in (0x386, 0x986)]
+    assert all(r == 7 for r in ldg_rds), f"expected unpredicated ro-addr LDG rd_bar elision (7), got {ldg_rds}"
+    assert all(r < 6 for r in stg_rds), f"expected STG to retain sync rd_bar (<6), got {stg_rds}"
+
+    gmem = bytearray(4096)
+    cb = bytearray(0x500)
+    u_vals = [10 * k + 77 for k in range(8)]
+    f_vals = [1.5 * k + 0.25 for k in range(8)]
+    p_vals = [0x1000000000000000 + k * 0x100000007 for k in range(8)]
+    for k in range(8):
+        struct.pack_into("<I", cb, 0x380 + k * 4, u_vals[k])
+        struct.pack_into("<f", cb, 0x380 + 32 + k * 4, f_vals[k])
+        struct.pack_into("<Q", cb, 0x380 + 64 + k * 8, p_vals[k])
+    struct.pack_into("<QQQ", cb, 0x380 + 128, 0, 512, 1024)
+    for ln in range(32):
+        struct.pack_into("<I", gmem, 1024 + ln * 4, 77 if ln == 0 else (ln * 9 + 3))
+    for ln in range(32):
+        sim_sm121_lane(insns, ln, cb, gmem)
+        idx = ln & 7
+        uv = u_vals[idx]
+        fbits = struct.unpack("<I", struct.pack("<f", f_vals[idx]))[0]
+        ldv = 77 if ln == 0 else (ln * 9 + 3)
+        exp64 = (p_vals[idx] + ((uv + fbits) & 0xFFFFFFFF)) & 0xFFFFFFFFFFFFFFFF
+        base_dom = ((uv ^ 0x5A5A5A5A) + 19) & 0xFFFFFFFF
+        dom_v = (base_dom ^ ldv) if (ln & 1) else ((base_dom + 3) & 0xFFFFFFFF)
+        exp32 = (ldv + ldv + uv + dom_v) & 0xFFFFFFFF
+        assert struct.unpack_from("<Q", gmem, ln * 8)[0] == exp64
+        assert struct.unpack_from("<I", gmem, 512 + ln * 4)[0] == exp32
+
+    expect_error("kernel[32,16] b(blob[16,8] d, global u32* o){ stg32(o, param_u32(d, 16)); }", "E_PARAM_BOUNDS")
+    expect_error("kernel[32,16] b(blob[16,8] d, global u32* o, f32 x){ stg32(o, param_u32(d, x)); }", "E_TYPE")
+    expect_error("kernel[32,16] b(blob[16,8] d, global u32* o, u64 x){ stg32(o, param_u32(d, x)); }", "E_TYPE")
+
+    gemma_hdr = (ROOT / "model-families" / "gemma4" / "source" / "gemma4_stage.h").read_text()
+    i_128x128 = gemma_hdr.index("GEMMA4SKL2_g4_dense_mma_128x128")
+    i_64x32 = gemma_hdr.index("GEMMA4SKL2_g4_dense_mma_64x32")
+    assert i_128x128 < i_64x32, "GemmaDualDenseMma must check rows > 96u (128x128) before rows <= 128u (64x32)"
+
+    audit_bin = ROOT / "build" / "sparkpipe_audit"
+    if audit_bin.exists():
+        with tempfile.TemporaryDirectory() as td:
+            sm = pathlib.Path(td) / "a.c"
+            sm.write_text("int x = 1;\nint y = 2;\nint z = 3;\n")
+            r_clamp = subprocess.run([str(audit_bin), "dup", td, "--min-lines", "4294967297"], capture_output=True, text=True)
+            assert r_clamp.returncode == 0, r_clamp.stderr
+            long_root = ("./" * 2050) + td
+            for subcmd in ("size", "comments", "dup", "purity", "defaults"):
+                r_ovf = subprocess.run([str(audit_bin), subcmd, long_root], capture_output=True, text=True)
+                assert r_ovf.returncode != 0 and "path overflow" in (r_ovf.stdout + r_ovf.stderr), (subcmd, r_ovf.returncode, r_ovf.stdout, r_ovf.stderr)
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -3153,6 +3236,7 @@ def main():
     test_cycle6_predicate_cse_and_reg_compaction()
     test_cycle7_jump_threading_dominator_cse_and_fneg()
     test_cycle8_u64_mul_funnel_shf_kz_and_reuse()
+    test_cycle9_dynamic_ldc_dom_cse_rd_bar_and_regressions()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()
