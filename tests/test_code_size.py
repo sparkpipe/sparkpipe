@@ -1634,10 +1634,15 @@ CEILING = 381715
 # Kimi-K3 32x64/64x64 MMA + 3-stage MXFP4 c1/c2/c4 cell MMA + single-launch W2,
 # shared 128x128 FP8/MXFP8/MXFP4/NVFP4 prefill & 32x64 small-batch GEMMs, and
 # Qwen3.8-Flash exact batch invariance (+77 inference, +230 skl2; exact).
-CEILING = 231205
-INFERENCE_CEILING = 161072
-SKL2_CEILING = 31824
-TOOLS_CEILING = 38309
+# Raon-1 ideograph-phrase pre-tokenizer (text/tokenizer.c +86), DFlash2
+# block_reduce_sum_small barrier + JSON null guard, MiniMax M3.1-Flash
+# verify/chain row-exactness (minimax_m3_stage.h +1), and Muse Spark
+# ms_gqa64_tree_splitk + verify/chain row-exactness (muse_spark_stage.h +14,
+# muse_spark.skl2 +15): +97 inference, +8 skl2, -12 tools net on main.
+CEILING = 231298
+INFERENCE_CEILING = 161169
+SKL2_CEILING = 31832
+TOOLS_CEILING = 38297
 
 
 ROOT = Path(__file__).resolve().parent.parent

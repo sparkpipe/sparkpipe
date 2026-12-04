@@ -527,7 +527,7 @@
 @export macro block_reduce_sum_small(WARPS, val, s_red, wid, lane, out_sum) {
     reg f32 ws_ = warp_sum(val); if (lane == 0) { sts32(s_red, wid, ws_); }
     barrier(); reg f32 acc_ = lds32(s_red, 0) + lds32(s_red, 1); if constexpr (WARPS == 4) { acc_ = acc_ + lds32(s_red, 2) + lds32(s_red, 3); }
-    out_sum = acc_;
+    barrier(); out_sum = acc_;
 }
 @export macro draft_subwarp16_rank_prob(val, lane, out_rank, out_pnorm, out_before) {
     reg u32 rank_ = 0;
