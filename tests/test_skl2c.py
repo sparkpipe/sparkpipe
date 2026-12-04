@@ -2299,6 +2299,17 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem):
                 fa = struct.unpack("<f", struct.pack("<I", ab))[0]
                 fb = struct.unpack("<f", struct.pack("<I", bb))[0]
                 sr_wr(rd, struct.unpack("<I", struct.pack("<f", fa + fb))[0])
+        elif opc12 in (0x223, 0x823):
+            if p_ok:
+                fa = struct.unpack("<f", struct.pack("<I", gr(ra)))[0]
+                fb = struct.unpack("<f", struct.pack("<I", gr(op32 & 0xFF) if opc12 == 0x223 else op32))[0]
+                fc = struct.unpack("<f", struct.pack("<I", gr(hi & 0xFF)))[0]
+                sr_wr(rd, struct.unpack("<I", struct.pack("<f", fa * fb + fc))[0])
+        elif opc12 in (0x220, 0x820):
+            if p_ok:
+                fa = struct.unpack("<f", struct.pack("<I", gr(ra)))[0]
+                fb = struct.unpack("<f", struct.pack("<I", gr(op32 & 0xFF) if opc12 == 0x220 else op32))[0]
+                sr_wr(rd, struct.unpack("<I", struct.pack("<f", fa * fb))[0])
         elif opc12 == 0x981:
             if p_ok:
                 nw = {0x1B00: 2, 0x1D00: 4}.get(hi & 0x1F00, 1)
@@ -2924,6 +2935,91 @@ kernel[32, 32] k_sub_hole(global u32* out, global u32* src, u32 s) {
         assert struct.unpack_from("<I", gsh, ln * 4)[0] == ((t0 + t1 + t2 + t3 + t4 + t5 + t6 + t7 + t8) & 0xFFFFFFFF)
 
 
+def test_cycle7_jump_threading_dominator_cse_and_fneg():
+    src = """
+kernel[32, 32] k_c7_fneg_and_reuse(global u32* out, f32 x, f32 y, f32 z, f32 w) {
+    if (lane_id() == 0) {
+        reg f32 a = fma(-x, 2.5f, z);
+        reg f32 b = fma(-y, 1.0f, z);
+        reg f32 c = (-x) * 3.0f;
+        reg f32 r0 = fma(x, y, z);
+        reg f32 r1 = fma(x, w, z);
+        stg32(out, f32_as_u32(a + b + c + r0 + r1));
+    }
+}
+kernel[64, 32] k_c7_dom_ldc64_and_jmp(blob[32, 8] desc, u32 n, u32 mode) {
+    reg u32 tid = tid_x();
+    reg u32 ln = lane_id();
+    reg u64 out_base = param_u64(desc, 0);
+    reg u32 acc = 0;
+    for (reg u32 i = 0; i < n; i += 1) {
+        reg u64 src_p = param_u64(desc, 8);
+        reg u32 idx = (i << 5) | ln;
+        reg u32 m_tid = tid & 63u;
+        acc += ldg32_stream(ptr_add(src_p, idx, 4)) + m_tid;
+    }
+    if (mode == 1) {
+        if (n > 2) { acc += 10u; } else { acc += 20u; }
+    } else {
+        acc += 30u;
+    }
+    stg32(ptr_add(out_base, tid, 4), acc);
+}
+"""
+    secs, _ = compile_src(src)
+    by_nm = {nm: ins for nm, ins in secs}
+
+    ins_f = by_nm[".text.k_c7_fneg_and_reuse"]
+    assert not any((lo & 0xFFFF) == 0x7812 and ((lo >> 32) & 0xFFFFFFFF) == 0x80000000 for lo, _ in ins_f), (
+        "fneg into FFMA_I / FMUL_I must fold into constant sign without LOP3_I ^0x80000000"
+    )
+    ffma_r = [(lo, hi) for lo, hi in ins_f if (lo & 0xFFF) == 0x223]
+    assert len(ffma_r) == 2 and (((ffma_r[0][1] >> 58) & 0x7) == 0x5), (
+        f"first FFMA_R sharing ra and rc with next FFMA_R must set reuse=0x5, got {[hex((h >> 58) & 0xF) for _, h in ffma_r]}"
+    )
+    gf = bytearray(64)
+    cbf = bytearray(0x400)
+    struct.pack_into("<Qffff", cbf, 0x380, 0, 2.0, -4.0, 1.5, 3.0)
+    sim_sm121_lane(ins_f, 0, cbf, gf)
+    exp_f = (-2.0 * 2.5 + 1.5) + (4.0 * 1.0 + 1.5) + (-2.0 * 3.0) + (2.0 * -4.0 + 1.5) + (2.0 * 3.0 + 1.5)
+    got_f = struct.unpack_from("<f", gf, 0)[0]
+    assert abs(got_f - exp_f) < 1e-5, (got_f, exp_f)
+
+    ins_d = by_nm[".text.k_c7_dom_ldc64_and_jmp"]
+    ldc64_offs = [((lo >> 40) & 0xFFFF) * 4 for lo, hi in ins_d if (lo & 0xFFF) == 0xB82 and ((hi >> 8) & 0xF) == 10]
+    assert ldc64_offs.count(0x388) == 1, f"loop-invariant param_u64(desc, 8) must hoist to 1 LDC.64, got {ldc64_offs}"
+    assert not any((lo & 0xFFFF) == 0x7812 and ((lo >> 32) & 0xFFFFFFFF) == 63 for lo, _ in ins_d), (
+        "entry-dominator kz for tid_x in block=64 must eliminate (tid & 63) inside loop"
+    )
+    assert any((lo & 0xFFFF) == 0x7824 and ((lo >> 32) & 0xFFFFFFFF) == 32 for lo, _ in ins_d), (
+        "entry-dominator kz for lane_id must fuse (i << 5) | ln -> IMAD_I * 32 + ln inside loop"
+    )
+    uncond_bra_targets = set()
+    pcs_uncond_bra = set()
+    for idx, (lo, _) in enumerate(ins_d):
+        if (lo & 0xFFF) == 0x947 and ((lo >> 12) & 0xF) == 7:
+            pcs_uncond_bra.add(idx)
+    for idx, (lo, _) in enumerate(ins_d):
+        if (lo & 0xFFF) == 0x947:
+            rel = ((lo >> 16) & 0xFFFFFFFFFFFF)
+            if rel & (1 << 47):
+                rel -= (1 << 48)
+            tgt = idx + 1 + (rel // 16)
+            uncond_bra_targets.add(tgt)
+    assert not (uncond_bra_targets & pcs_uncond_bra), f"jump threading must eliminate BRA -> unconditional BRA hops: {uncond_bra_targets & pcs_uncond_bra}"
+
+    gd = bytearray(4096)
+    cbd = bytearray(0x400)
+    struct.pack_into("<QQ", cbd, 0x380, 0, 1024)
+    struct.pack_into("<II", cbd, 0x3A0, 3, 1)
+    for k in range(128):
+        struct.pack_into("<I", gd, 1024 + k * 4, k + 5)
+    for ln in range(32):
+        sim_sm121_lane(ins_d, ln, cbd, gd)
+        exp_acc = sum(((it * 32 + ln) + 5) + ln for it in range(3)) + 10
+        assert struct.unpack_from("<I", gd, ln * 4)[0] == exp_acc
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -2937,6 +3033,7 @@ def main():
     test_cycle4_fixes_and_optimizations()
     test_cycle5_fixes_and_optimizations()
     test_cycle6_predicate_cse_and_reg_compaction()
+    test_cycle7_jump_threading_dominator_cse_and_fneg()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()
