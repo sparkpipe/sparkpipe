@@ -2339,10 +2339,15 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
                 sr_wr(rd, struct.unpack("<I", struct.pack("<f", fa * fb))[0])
         elif opc12 == 0x981:
             if p_ok:
-                nw = {0x1B00: 2, 0x1D00: 4}.get(hi & 0x1F00, 1)
+                wb = hi & 0x1F00
                 addr = ((gr(ra) | (gr(ra + 1) << 32)) + sxt(lo >> 40, 24)) & 0xFFFFFFFFFFFFFFFF
-                for w in range(nw):
-                    sr_wr(rd + w, struct.unpack_from("<I", gmem, addr + w * 4)[0])
+                if wb == 0x1100:
+                    sr_wr(rd, gmem[addr])
+                elif wb == 0x1500:
+                    sr_wr(rd, struct.unpack_from("<H", gmem, addr)[0])
+                else:
+                    for w in range({0x1B00: 2, 0x1D00: 4}.get(wb, 1)):
+                        sr_wr(rd + w, struct.unpack_from("<I", gmem, addr + w * 4)[0])
         elif opc12 == 0x986:
             if p_ok:
                 nw = {0x1B00: 2, 0x1D00: 4}.get(hi & 0x1F00, 1)
@@ -2358,6 +2363,11 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
             sr_wr(rd, struct.unpack("<I", struct.pack("<f", rv))[0])
         elif opc16 == 0x7301:
             sr_wr(rd, int(f"{gr(op32 & 0xFF):032b}"[::-1], 2))
+        elif opc16 == 0x7309:
+            sr_wr(rd, bin(gr(op32 & 0xFF)).count("1"))
+        elif opc16 == 0x723E and (hi & 0xFFFFFFFF) == 0x000010FF:
+            f2bf16 = lambda w: 0x7FC0 if (w & 0x7FFFFFFF) > 0x7F800000 else (((w + 0x7FFF + ((w >> 16) & 1)) >> 16) & 0xFFFF)
+            sr_wr(rd, (f2bf16(gr(ra)) << 16) | f2bf16(gr(op32 & 0xFF)))
         elif opc16 == 0x7984:
             if p_ok:
                 nw = {0x0A00: 2, 0x0C00: 4}.get(hi & 0x0F00, 1)
@@ -3627,6 +3637,292 @@ kernel[32, 32] k_coff_gt_7ffc(blob[16000, 8] b0, blob[16000, 8] b1, u32 tail, gl
         subprocess.run([str(c_bin), str(tdp / "bad_glm.pack")], cwd=str(ROOT), check=True)
 
 
+def test_cycle11_peepholes_kz_ernie55_and_packer_regressions():
+    secs_w, _ = compile_src("""
+kernel[32, 32] k_c11_wide(global u32* src, global u64* out64, global u32* out32, u64 base, u32 off) {
+    reg u32 ln = lane_id();
+    reg u32 idx = ln & 7;
+    reg u64 sum64 = base + u32_to_u64(off);
+    reg u32 v0 = ldg32_stream(ptr_add(src, idx * 6, 4));
+    reg u32 v1 = ldg32_stream(ptr_add(src, idx << 3, 4));
+    stg64(ptr_add(out64, ln, 8), sum64);
+    stg32(ptr_add(out32, ln, 4), v0 ^ v1);
+}
+""")
+    ins_w = secs_w[0][1]
+    assert not any((lo & 0xFFFF) == 0x7235 for lo, _ in ins_w), "base + u32_to_u64(off) must fold IADD64 -> IMAD_WIDE_I"
+    assert not any((lo & 0xFFFF) == 0x7824 for lo, _ in ins_w), "idx * 6 into ptr_add(..., 4) must fuse into IMAD_WIDE_I 24"
+    imad_w_imms = [((lo >> 32) & 0xFFFFFFFF) for lo, _ in ins_w if (lo & 0xFFFF) == 0x7825]
+    assert 1 in imad_w_imms and 24 in imad_w_imms and 32 in imad_w_imms, imad_w_imms
+    cbw, gmw = bytearray(0x400), bytearray(4096)
+    for k in range(80):
+        struct.pack_into("<I", gmw, 256 + k * 4, (0x13579BDF * (k + 1)) & 0xFFFFFFFF)
+    struct.pack_into("<QQQQI", cbw, 0x380, 256, 1024, 2048, 0x123456789ABCDEF0, 0xFEDCBA98)
+    for ln in range(32):
+        sim_sm121_lane(ins_w, ln, cbw, gmw)
+        idx = ln & 7
+        exp32 = struct.unpack_from("<I", gmw, 256 + idx * 24)[0] ^ struct.unpack_from("<I", gmw, 256 + idx * 32)[0]
+        assert struct.unpack_from("<Q", gmw, 1024 + ln * 8)[0] == (0x123456789ABCDEF0 + 0xFEDCBA98) & 0xFFFFFFFFFFFFFFFF
+        assert struct.unpack_from("<I", gmw, 2048 + ln * 4)[0] == exp32
+
+    secs_is, _ = compile_src("""
+kernel[32, 32] k_c11_isetp(global u32* out, u32 x, u32 y) {
+    reg u32 ln = lane_id();
+    reg u32 c0 = ((x + 17) == 50) ? 1 : 0;
+    reg u32 c1 = ((x + 2) == 1) ? 2 : 0;
+    reg u32 c2 = ((x - 9) != 4) ? 4 : 0;
+    reg u32 c3 = (((y & 0xFF) + 10) < 30) ? 8 : 0;
+    reg u32 c4 = ((x + 10) < 30) ? 16 : 0;
+    reg u32 c5 = ((x ^ 0xA5A500FF) == 0x12340055) ? 32 : 0;
+    reg u32 c6 = ((x >> 5) >= 7) ? 64 : 0;
+    stg32(ptr_add(out, ln, 4), c0 | c1 | c2 | c3 | c4 | c5 | c6);
+}
+""")
+    ins_is = secs_is[0][1]
+    isetp_imms = [((lo >> 32) & 0xFFFFFFFF) for lo, _ in ins_is if (lo & 0xFFFF) == 0x780C]
+    assert 33 in isetp_imms and 0xFFFFFFFF in isetp_imms and 13 in isetp_imms, isetp_imms
+    assert 20 in isetp_imms and (0xA5A500FF ^ 0x12340055) in isetp_imms and (7 << 5) in isetp_imms, isetp_imms
+    cbis, gmis = bytearray(0x400), bytearray(512)
+    for xv, yv in ((33, 0x105), (0xFFFFFFFF, 0x114), (0xFFFFFFFC, 0x113), (13, 0x100), (0xA5A500FF ^ 0x12340055, 25), (223, 19), (224, 20)):
+        struct.pack_into("<QII", cbis, 0x380, 0, xv, yv)
+        sim_sm121_lane(ins_is, 0, cbis, gmis)
+        exp = ((1 if ((xv + 17) & 0xFFFFFFFF) == 50 else 0) |
+               (2 if ((xv + 2) & 0xFFFFFFFF) == 1 else 0) |
+               (4 if ((xv - 9) & 0xFFFFFFFF) != 4 else 0) |
+               (8 if ((yv & 0xFF) + 10) < 30 else 0) |
+               (16 if ((xv + 10) & 0xFFFFFFFF) < 30 else 0) |
+               (32 if (xv ^ 0xA5A500FF) == 0x12340055 else 0) |
+               (64 if (xv >> 5) >= 7 else 0))
+        assert struct.unpack_from("<I", gmis, 0)[0] == exp, (hex(xv), hex(yv), struct.unpack_from("<I", gmis, 0)[0], exp)
+
+    secs_kz, _ = compile_src("""
+kernel[32, 32] k_c11_kz_bf16(global u8* b8, global u16* b16, global u32* out, u32 x, f32 fa, f32 fb) {
+    reg u32 ln = lane_id();
+    reg u32 u = ldg8_stream(ptr_add(b8, ln, 1));
+    reg u32 h = ldg16_stream(ptr_add(b16, ln, 2));
+    reg u32 pc = popc(x ^ ln);
+    reg u32 z = (u >> 8) + (u & 0xFF00) + (h >> 16) + (pc >> 6) + ((x - x) * 9);
+    reg u32 id = (u & 0xFF) + (h & 0xFFFF) + (pc & 0x3F);
+    reg u32 lo_b = f32_as_u32(bf16_lo(pack_bf16x2(fa, fb)));
+    reg u32 hi_b = f32_as_u32(bf16_hi(pack_bf16x2(fa, fb)));
+    stg32(ptr_add(out, ln, 4), z + id + (lo_b ^ hi_b));
+}
+""")
+    ins_kz = secs_kz[0][1]
+    assert not any((lo & 0xFFFF) == 0x7819 for lo, _ in ins_kz), "known-zero shifts and bf16_lo SHF_L_I 16 must fold away"
+    assert not any((lo & 0xFFFF) == 0x7812 and ((lo >> 32) & 0xFFFFFFFF) in (0xFF, 0xFFFF, 0x3F, 0xFF00, 0xFFFF0000) for lo, _ in ins_kz)
+    cbkz, gmkz = bytearray(0x400), bytearray(1024)
+    for k in range(32):
+        gmkz[64 + k] = (k * 7 + 3) & 0xFF
+        struct.pack_into("<H", gmkz, 128 + k * 2, (k * 513 + 17) & 0xFFFF)
+    fa_v, fb_v = 1.3759765625, -2.62890625
+    struct.pack_into("<QQQIff", cbkz, 0x380, 64, 128, 256, 0xF0F0A5A5, fa_v, fb_v)
+    bf16_rne = lambda fv: ((struct.unpack("<I", struct.pack("<f", fv))[0] + 0x7FFF + ((struct.unpack("<I", struct.pack("<f", fv))[0] >> 16) & 1)) & 0xFFFF0000)
+    for ln in range(32):
+        sim_sm121_lane(ins_kz, ln, cbkz, gmkz)
+        uv = gmkz[64 + ln]
+        hv = struct.unpack_from("<H", gmkz, 128 + ln * 2)[0]
+        pcv = bin((0xF0F0A5A5 ^ ln) & 0xFFFFFFFF).count("1")
+        exp = (uv + hv + pcv + ((bf16_rne(fa_v) >> 16 << 16) ^ (bf16_rne(fb_v) >> 16 << 16))) & 0xFFFFFFFF
+        assert struct.unpack_from("<I", gmkz, 256 + ln * 4)[0] == exp
+
+    secs_clob, _ = compile_src("""
+kernel[32, 32] k_c11_bf16_clob(global u32* out, f32 fa, f32 fb) {
+    reg u32 pk = pack_bf16x2(fa, fb);
+    reg u32 lo_b = f32_as_u32(bf16_lo(pk));
+    reg u32 hi_b = f32_as_u32(bf16_hi(pk));
+    stg32(ptr_add(out, lane_id(), 4), lo_b ^ hi_b);
+}
+""")
+    cbcl, gmcl = bytearray(0x400), bytearray(256)
+    struct.pack_into("<Qff", cbcl, 0x380, 0, fa_v, fb_v)
+    sim_sm121_lane(secs_clob[0][1], 0, cbcl, gmcl)
+    assert struct.unpack_from("<I", gmcl, 0)[0] == (bf16_rne(fa_v) ^ bf16_rne(fb_v))
+
+    secs_2620, _ = compile_src("""
+kernel[32, 32] k_2620_sel_lop3(global u32* out, u32 flag, blob[8, 4] b, u32 off) {
+    reg u32 ln = lane_id();
+    reg u32 x1 = (flag != 0) ? 5 : 0;
+    reg u32 x2 = (flag != 0) ? 5 : 0;
+    reg u32 x3 = (flag != 0) ? 5 : 0;
+    reg i32 sn = (flag != 0) ? -7 : 0;
+    reg u32 v_or = x1 | 0xF0;
+    reg u32 v_all = x2 | 0xFF;
+    reg u32 v_xor = x3 ^ 0xFF;
+    reg u32 v_s0 = sn >> 0;
+    reg u32 v_dyn = param_u32(b, off + 1);
+    stg32(ptr_add(out, ln, 4), (v_or ^ v_all ^ v_xor ^ v_s0) + v_dyn);
+}
+""")
+    ins_2620 = secs_2620[0][1]
+    assert sum(1 for lo, _ in ins_2620 if (lo & 0xFFFF) == 0x7B82 and (((lo >> 40) & 0x3FFF) << 2) == 0x38C) == 1
+    assert not any((lo & 0xFFFF) == 0x7816 for lo, _ in ins_2620), "param_u32(b, off + 1) on aligned blob must not split unaligned +1 into PRMT"
+    cb2620, gm2620 = bytearray(0x400), bytearray(256)
+    for flg in (0, 1):
+        struct.pack_into("<QIIII", cb2620, 0x380, 0, flg, 0x11111111, 0x22334455, 3)
+        sim_sm121_lane(ins_2620, 0, cb2620, gm2620)
+        xv = 5 if flg else 0
+        snv = (-7 & 0xFFFFFFFF) if flg else 0
+        exp2620 = (((xv | 0xF0) ^ (xv | 0xFF) ^ (xv ^ 0xFF) ^ snv) + 0x22334455) & 0xFFFFFFFF
+        assert struct.unpack_from("<I", gm2620, 0)[0] == exp2620, (flg, hex(struct.unpack_from("<I", gm2620, 0)[0]), hex(exp2620))
+
+    e55_src = (SKL2_DIR / "kernels" / "ernie55.skl2").read_text(encoding="utf-8")
+    assert "u64 count" in e55_src and "u64 rec_stride" in e55_src and "u64 layer_off" in e55_src
+    secs_e55, _ = compile_src(e55_src, filename="ernie55.skl2")
+    e55_map = dict(secs_e55)
+    for kn in ("e55_multimax_f32_256", "e55_hca_ring_compress_256", "e55_hca_attend_shard_256", "draft_e55_kv_ring_store_256", "draft_e55_swa_attn_256"):
+        ins_k = e55_map[f".text.{kn}"]
+        assert any((lo & 0xFFFF) in (0x7235, 0x7825, 0x7225) for lo, _ in ins_k), kn
+
+    from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
+    ensure_skl2_embedded((*DEFAULT_SKL2_HEADERS, "build/skl2_nemotron_h_embedded.h"))
+    for lib_tgt in ("build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a", "build/sparkpipe_pack"):
+        if not (ROOT / lib_tgt).is_file():
+            subprocess.run(["make", "-j4", lib_tgt], cwd=str(ROOT), check=True)
+
+    def write_st(path: pathlib.Path, meta: dict, payload_bytes: int = 64):
+        hdr = json.dumps(meta, separators=(",", ":")).encode("utf-8")
+        hdr += b" " * ((8 - (len(hdr) % 8)) % 8)
+        path.write_bytes(struct.pack("<Q", len(hdr)) + hdr + b"\x00" * payload_bytes)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-c11-bugs-") as td:
+        tdp = pathlib.Path(td)
+        pack_bin = ROOT / "build" / "sparkpipe_pack"
+        out_dir = tdp / "out"
+        out_dir.mkdir()
+        ck = tdp / "ck"
+        ck.mkdir()
+        write_st(ck / "model.safetensors", {"embed_tokens.weight": {"dtype": "BF16", "shape": [256, 64], "data_offsets": [0, 32768]}}, 32768)
+
+        for bad_cli in (
+            ["pack-nemotron", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "16"],
+            ["pack-nemotron", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "-2"],
+            ["pack-ernie55", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "16"],
+            ["pack-mistral4", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "16"],
+            ["pack-inkling2", "--source", str(ck), "--out", str(out_dir), "--tp", "0"],
+            ["pack-inkling2", "--source", str(ck), "--out", str(out_dir), "--tp", "2", "--rank", "2"],
+            ["pack-qwen4", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "16"],
+            ["pack-muse-spark", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "16"],
+            ["pack-muse-spark", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "-1"],
+        ):
+            r_cli = subprocess.run([str(pack_bin), *bad_cli], capture_output=True, text=True)
+            assert r_cli.returncode == 2, (bad_cli, r_cli.returncode, r_cli.stderr)
+
+        (ck / "config.json").write_text(json.dumps({
+            "hidden_size": 128, "num_hidden_layers": 200, "vocab_size": 256,
+            "hybrid_override_pattern": "M" * 200, "mamba_num_heads": 16, "mamba_head_dim": 8,
+            "ssm_state_size": 16, "n_groups": 8, "num_attention_heads": 16, "num_key_value_heads": 8, "head_dim": 64,
+        }), encoding="utf-8")
+        r_nem = subprocess.run([str(pack_bin), "pack-nemotron", "--source", str(ck), "--out", str(out_dir), "--tp", "1"], capture_output=True, text=True)
+        assert r_nem.returncode != 0, r_nem.stderr
+
+        (ck / "config.json").write_text(json.dumps({
+            "hidden_size": 4096, "num_hidden_layers": 2, "vocab_size": 131072,
+            "num_attention_heads": 32, "head_dim": 128, "o_proj_groups": 0, "compress_rope_theta": 1.0,
+        }), encoding="utf-8")
+        r_e55 = subprocess.run([str(pack_bin), "pack-ernie55", "--source", str(ck), "--out", str(out_dir)], capture_output=True, text=True)
+        assert r_e55.returncode != 0, r_e55.stderr
+
+        (ck / "params.json").write_text(json.dumps({
+            "dim": 4096, "n_layers": 2, "vocab_size": 131072, "n_heads": 32,
+            "rope_theta": 1.0, "mtp": {"depth": 0},
+        }), encoding="utf-8")
+        r_m4 = subprocess.run([str(pack_bin), "pack-mistral4", "--source", str(ck), "--out", str(out_dir)], capture_output=True, text=True)
+        assert r_m4.returncode != 0, r_m4.stderr
+
+        (ck / "config.json").write_text(json.dumps({
+            "model_type": "inkling2", "hidden_size": 2048, "num_hidden_layers": 4, "vocab_size": 65536,
+            "num_attention_heads": 16, "num_key_value_heads": 4, "head_dim": 128, "intermediate_size": 4096,
+            "loop_config": {"prelude": 3, "recurrence": 2, "coda": 1, "mean_recurrence": 2},
+        }), encoding="utf-8")
+        r_ink = subprocess.run([str(pack_bin), "pack-inkling2", "--source", str(ck), "--out", str(out_dir), "--tp", "1"], capture_output=True, text=True)
+        assert r_ink.returncode != 0, r_ink.stderr
+
+        (ck / "config.json").write_text("{not valid json", encoding="utf-8")
+        df_out = out_dir / "bad_dflash2.sp"
+        r_df = subprocess.run([str(pack_bin), "pack-dflash2", "--draft-source", str(ck), "--target-source", str(ck), "--out", str(df_out)], capture_output=True, text=True)
+        assert r_df.returncode != 0 and not df_out.exists() and not pathlib.Path(f"{df_out}.payload").exists()
+
+        (ck / "config.json").write_text('{"hidden_size": 128}\n', encoding="utf-8")
+        write_st(ck / "model.safetensors", {"bad.weight": {"dtype": "BF16", "shape": [65536, 65536], "data_offsets": [0, 32]}}, 64)
+        r_df2 = subprocess.run([str(pack_bin), "pack-dflash2", "--draft-source", str(ck), "--target-source", str(ck), "--out", str(df_out)], capture_output=True, text=True)
+        assert r_df2.returncode != 0 and not df_out.exists() and not pathlib.Path(f"{df_out}.payload").exists()
+
+        (ck / "config.json").write_text(json.dumps({
+            "text_config": {"hidden_size": 2048, "num_hidden_layers": 4, "vocab_size": 151936, "full_attention_interval": 0}
+        }), encoding="utf-8")
+        r_q4 = subprocess.run([str(pack_bin), "pack-qwen4", "--source", str(ck), "--out", str(out_dir), "--tp", "1"], capture_output=True, text=True)
+        assert r_q4.returncode != 0, r_q4.stderr
+
+        (ck / "config.json").write_text(json.dumps({
+            "hidden_size": 128, "num_hidden_layers": 1, "vocab_size": 256,
+            "replaid_vocab_size": 64, "replaid_dim": 16,
+        }), encoding="utf-8")
+        write_st(ck / "model.safetensors", {
+            "replaid_embedding_matrix.matrix": {"dtype": "I64", "shape": [64, 16], "data_offsets": [0, 8192]},
+        }, 8192)
+        r_sig = subprocess.run([str(pack_bin), "pack-nemotron-sigma", "--source", str(ck), "--out", str(out_dir / "sig.sp")], capture_output=True, text=True)
+        assert r_sig.returncode != 0, r_sig.stderr
+
+        msd_out = out_dir / "msdraft"
+        msd_out.mkdir()
+        (ck / "config.json").write_text("{broken json", encoding="utf-8")
+        r_msd = subprocess.run([str(pack_bin), "pack-muse-spark-drafter", "--source", str(ck), "--target-source", str(ck), "--out", str(msd_out)], capture_output=True, text=True)
+        assert r_msd.returncode != 0 and not list(msd_out.iterdir())
+
+        c_probe = tdp / "c11_nem_cfg.c"
+        c_bin = tdp / "c11_nem_cfg"
+        c_probe.write_text(
+            '#include <assert.h>\n'
+            '#include <stdint.h>\n'
+            '#include <stdio.h>\n'
+            '#include <string.h>\n'
+            '#include "sparkpipe/spark_nemotron_h_stage_model.h"\n'
+            '#include "model-families/nemotron_h/source/nemotron_h_stage.h"\n'
+            'static SparkStatus run_nem_cfg(const char *path, const char *jtxt) {\n'
+            '    uint8_t img[1024]; uint32_t m = SPARK_NAMED_PACK_MAGIC, v = SPARK_NAMED_PACK_VERSION; uint64_t jb = strlen(jtxt);\n'
+            '    memset(img, 0, sizeof(img)); memcpy(img, &m, 4u); memcpy(img + 4u, &v, 4u); memcpy(img + 8u, &jb, 8u); memcpy(img + 16u, jtxt, jb);\n'
+            '    FILE *f = fopen(path, "wb"); assert(f != 0); assert(fwrite(img, 1u, sizeof(img), f) == sizeof(img)); fclose(f);\n'
+            '    static NemState ns; SparkStageRunnerConfiguration rc;\n'
+            '    memset(&ns, 0, sizeof(ns)); memset(&rc, 0, sizeof(rc)); rc.tp_degree = NEM_TP; rc.tp_rank = 0u;\n'
+            '    assert(SparkNamedPackOpen(path, SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, SPARK_NAMED_PACK_ALIGNMENT, &ns.pack_state.pack) == SPARK_STATUS_OK);\n'
+            '    SparkStatus st = NemConfigFn(&ns, &rc);\n'
+            '    SparkNamedPackClose(&ns.pack_state.pack);\n'
+            '    return st;\n'
+            '}\n'
+            'int main(const int argc, const char **argv) {\n'
+            '    assert(argc == 2);\n'
+            '    assert(run_nem_cfg(argv[1], "{\\"format\\":\\"bf16\\",\\"config\\":{\\"tp_degree\\":16,\\"tp_rank\\":0,\\"hidden\\":128,\\"layers\\":2,\\"vocab\\":256,\\"n_groups\\":0},\\"tensors\\":{}}") == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    assert(run_nem_cfg(argv[1], "{\\"format\\":\\"bf16\\",\\"config\\":{\\"tp_degree\\":16,\\"tp_rank\\":0,\\"hidden\\":128,\\"layers\\":2,\\"vocab\\":256,\\"use_rope\\":1,\\"rope_theta_bits\\":0},\\"tensors\\":{}}") == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    assert(run_nem_cfg(argv[1], "{\\"format\\":\\"bf16\\",\\"config\\":{\\"tp_degree\\":16,\\"tp_rank\\":0,\\"hidden\\":128,\\"layers\\":2,\\"vocab\\":256,\\"mtp_layers\\":1,\\"mtp_sublayers\\":0},\\"tensors\\":{}}") == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    assert(run_nem_cfg(argv[1], "{\\"format\\":\\"bf16\\",\\"config\\":{\\"tp_degree\\":16,\\"tp_rank\\":0,\\"hidden\\":128,\\"layers\\":193,\\"vocab\\":256},\\"tensors\\":{}}") == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    assert(run_nem_cfg(argv[1], "{\\"format\\":\\"bf16\\",\\"config\\":{\\"tp_degree\\":16,\\"tp_rank\\":0,\\"hidden\\":128,\\"layers\\":2,\\"vocab\\":256},\\"tensors\\":{}}") == SPARK_STATUS_OK);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        cc_cmd = [
+            host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+            "-DLM_GPU_LAUNCH_ACTIVE", "-DSPARKPIPE_SKL2_HOST_LAUNCH", "-DNEMOTRON_H_TP_DEGREE=16",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'build'}",
+            f"-I{ROOT / 'tests' / 'cuda_stub'}", f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+            f"-I{ROOT / 'model-families' / 'nemotron_h' / 'include'}",
+            f"-I{ROOT / 'modules' / 'nemotron_h_resident_decode_stage' / 'include'}",
+            str(c_probe),
+            str(ROOT / "runtime" / "device" / "device.c"),
+            str(ROOT / "runtime" / "device" / "program.c"),
+            str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+            str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+            str(ROOT / "build" / "libsparkpipe_model_common.a"),
+            str(ROOT / "build" / "libsparkpipe_runtime.a"),
+            str(ROOT / "build" / "libsparkpipe_core.a"),
+            "-lm", "-o", str(c_bin),
+        ]
+        subprocess.run(cc_cmd, cwd=str(ROOT), check=True)
+        subprocess.run([str(c_bin), str(tdp / "nem.pack")], cwd=str(ROOT), check=True)
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -3644,6 +3940,7 @@ def main():
     test_cycle8_u64_mul_funnel_shf_kz_and_reuse()
     test_cycle9_dynamic_ldc_dom_cse_rd_bar_and_regressions()
     test_cycle10_smem_wide_sel_reuse_and_regressions()
+    test_cycle11_peepholes_kz_ernie55_and_packer_regressions()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()

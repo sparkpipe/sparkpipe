@@ -9,23 +9,6 @@ typedef struct SpInk2Cfg
     char default_name[32];
 } SpInk2Cfg;
 
-static const SpTensorMeta *SpInk2Need(const SpCheckpoint *ckpt, const char *name, uint64_t expect_bytes)
-{
-    const SpTensorMeta *tm = SpFindTensor(ckpt, name);
-    if (tm == 0)
-    {
-        fprintf(stderr, "sparkpipe_pack pack-inkling2: missing tensor %s\n", name);
-        return 0;
-    }
-    if (expect_bytes != 0u && (tm->data_end - tm->data_begin) != expect_bytes)
-    {
-        fprintf(stderr, "sparkpipe_pack pack-inkling2: tensor %s bytes=%llu expected=%llu\n",
-            name, (unsigned long long)(tm->data_end - tm->data_begin), (unsigned long long)expect_bytes);
-        return 0;
-    }
-    return tm;
-}
-
 static bool SpInk2ParseConfig(const char *source_dir, SpInk2Cfg *c)
 {
     char path[SP_PATH_CAP];
@@ -33,6 +16,7 @@ static bool SpInk2ParseConfig(const char *source_dir, SpInk2Cfg *c)
     int32_t root, tc, arr, lp, tok;
     uint64_t u = 0u;
     uint32_t i, n;
+    bool jok = true;
     memset(c, 0, sizeof(*c));
     c->head_dim = 128u; c->d_rel = 16u; c->rel_extent = 1024u;
     c->sliding_window = 1024u; c->sconv_kernel = 4u; c->attn_res_block = 6u; c->loop_passes = 1u;
@@ -42,21 +26,21 @@ static bool SpInk2ParseConfig(const char *source_dir, SpInk2Cfg *c)
     root = SparkJsonGetRootToken(&doc);
     tc = SparkJsonFindObjectMember(&doc, root, "text_config");
     if (tc < 0) tc = root;
-    SpR1JsonU32(&doc, tc, "hidden_size", &c->hidden);
-    SpR1JsonU32(&doc, tc, "num_hidden_layers", &c->layers);
-    SpR1JsonU32(&doc, tc, "vocab_size", &c->vocab);
-    SpR1JsonU32(&doc, tc, "unpadded_vocab_size", &c->unpadded_vocab);
-    SpR1JsonU32(&doc, tc, "num_attention_heads", &c->heads);
-    SpR1JsonU32(&doc, tc, "num_key_value_heads", &c->kv_heads);
-    SpR1JsonU32(&doc, tc, "head_dim", &c->head_dim);
-    SpR1JsonU32(&doc, tc, "d_rel", &c->d_rel);
-    SpR1JsonU32(&doc, tc, "rel_extent", &c->rel_extent);
-    SpR1JsonU32(&doc, tc, "sliding_window_size", &c->sliding_window);
-    SpR1JsonU32(&doc, tc, "sconv_kernel_size", &c->sconv_kernel);
-    SpR1JsonU32(&doc, tc, "n_layers_per_attn_res_block", &c->attn_res_block);
-    SpR1JsonU32(&doc, tc, "n_routed_experts", &c->experts);
-    SpR1JsonU32(&doc, tc, "num_experts_per_tok", &c->top_k);
-    SpR1JsonU32(&doc, tc, "intermediate_size", &c->inter);
+    jok = SpR1JsonU32(&doc, tc, "hidden_size", &c->hidden) && jok;
+    jok = SpR1JsonU32(&doc, tc, "num_hidden_layers", &c->layers) && jok;
+    jok = SpR1JsonU32(&doc, tc, "vocab_size", &c->vocab) && jok;
+    jok = SpR1JsonU32(&doc, tc, "unpadded_vocab_size", &c->unpadded_vocab) && jok;
+    jok = SpR1JsonU32(&doc, tc, "num_attention_heads", &c->heads) && jok;
+    jok = SpR1JsonU32(&doc, tc, "num_key_value_heads", &c->kv_heads) && jok;
+    jok = SpR1JsonU32(&doc, tc, "head_dim", &c->head_dim) && jok;
+    jok = SpR1JsonU32(&doc, tc, "d_rel", &c->d_rel) && jok;
+    jok = SpR1JsonU32(&doc, tc, "rel_extent", &c->rel_extent) && jok;
+    jok = SpR1JsonU32(&doc, tc, "sliding_window_size", &c->sliding_window) && jok;
+    jok = SpR1JsonU32(&doc, tc, "sconv_kernel_size", &c->sconv_kernel) && jok;
+    jok = SpR1JsonU32(&doc, tc, "n_layers_per_attn_res_block", &c->attn_res_block) && jok;
+    jok = SpR1JsonU32(&doc, tc, "n_routed_experts", &c->experts) && jok;
+    jok = SpR1JsonU32(&doc, tc, "num_experts_per_tok", &c->top_k) && jok;
+    jok = SpR1JsonU32(&doc, tc, "intermediate_size", &c->inter) && jok;
     arr = SparkJsonFindObjectMember(&doc, tc, "local_layer_ids");
     if (arr >= 0)
     {
@@ -76,10 +60,10 @@ static bool SpInk2ParseConfig(const char *source_dir, SpInk2Cfg *c)
     lp = SparkJsonFindObjectMember(&doc, tc, "loop_config");
     if (lp >= 0)
     {
-        SpR1JsonU32(&doc, lp, "core_start", &c->loop_start);
-        SpR1JsonU32(&doc, lp, "core_end", &c->loop_end);
-        SpR1JsonU32(&doc, lp, "num_passes", &c->loop_passes);
-        SpR1JsonU32(&doc, lp, "gate_rank", &c->gate_rank);
+        jok = SpR1JsonU32(&doc, lp, "core_start", &c->loop_start) && jok;
+        jok = SpR1JsonU32(&doc, lp, "core_end", &c->loop_end) && jok;
+        jok = SpR1JsonU32(&doc, lp, "num_passes", &c->loop_passes) && jok;
+        jok = SpR1JsonU32(&doc, lp, "gate_rank", &c->gate_rank) && jok;
         snprintf(c->default_name, sizeof(c->default_name), "inkling2_mini");
         c->default_tp = 1u;
     }
@@ -90,72 +74,28 @@ static bool SpInk2ParseConfig(const char *source_dir, SpInk2Cfg *c)
     }
     if (c->unpadded_vocab == 0u) c->unpadded_vocab = c->vocab;
     SparkJsonDocumentDestroy(&doc);
-    return c->hidden > 0u && c->layers > 0u && c->layers <= 64u && c->vocab > 0u &&
-           c->heads > 0u && c->kv_heads > 0u && c->experts > 0u && c->inter > 0u;
-}
-
-static bool SpInk2EmitBf16RowSlice(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src, const char *dst,
-    uint32_t total_rows, uint32_t cols, uint32_t r0, uint32_t nrows)
-{
-    const SpTensorMeta *tm = SpInk2Need(ckpt, src, 0u);
-    const uint8_t *raw;
-    uint32_t sh[2] = { nrows, cols }, r, c;
-    if (tm == 0 || SpR1Elems(tm) != (uint64_t)total_rows * cols || r0 + nrows > total_rows) return false;
-    raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
-    if (tm->dtype == SP_DTYPE_BF16)
-    {
-        const size_t bytes = (size_t)nrows * cols * sizeof(uint16_t);
-        return SpWriterAppendEntry(w, dst, "bf16", sh, 2u, raw + (size_t)r0 * cols * sizeof(uint16_t), bytes, false, 0.0f);
-    }
-    {
-        uint16_t *buf = (uint16_t *)malloc((size_t)nrows * cols * sizeof(uint16_t));
-        bool ok;
-        if (buf == 0) return false;
-        for (r = 0u; r < nrows; ++r)
-            for (c = 0u; c < cols; ++c)
-                buf[(size_t)r * cols + c] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, (size_t)(r0 + r) * cols + c));
-        ok = SpWriterAppendEntry(w, dst, "bf16", sh, 2u, buf, (size_t)nrows * cols * sizeof(uint16_t), false, 0.0f);
-        free(buf);
-        return ok;
-    }
+    return jok && c->hidden >= 32u && (c->hidden % 32u) == 0u && c->layers > 0u && c->layers <= 64u &&
+           c->vocab > 0u && c->heads > 0u && c->kv_heads > 0u && c->head_dim > 0u &&
+           c->d_rel > 0u && c->rel_extent > 0u && c->sconv_kernel > 0u &&
+           c->experts > 0u && c->top_k > 0u && c->top_k <= c->experts && c->inter >= 32u && (c->inter % 32u) == 0u &&
+           c->loop_passes >= 1u && (c->loop_passes == 1u || (c->loop_start < c->loop_end && c->loop_end <= c->layers && c->gate_rank > 0u));
 }
 
 static bool SpInk2EmitF32ColSlice(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src, const char *dst,
     uint32_t rows, uint32_t total_cols, uint32_t c0, uint32_t ncols)
 {
-    const SpTensorMeta *tm = SpInk2Need(ckpt, src, 0u);
+    const SpTensorMeta *tm = 0;
     const uint8_t *raw;
     float *buf;
     uint32_t sh[2] = { rows, ncols }, r, c;
     bool ok;
-    if (tm == 0 || SpR1Elems(tm) != (uint64_t)rows * total_cols || c0 + ncols > total_cols) return false;
-    raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
-    buf = (float *)malloc((size_t)rows * ncols * sizeof(float));
-    if (buf == 0) return false;
+    if (c0 > total_cols || ncols > total_cols - c0) return false;
+    raw = SpNeedFloatRaw(ckpt, src, (uint64_t)rows * total_cols, &tm);
+    if (raw == 0 || (buf = (float *)malloc((size_t)rows * ncols * sizeof(float))) == 0) return false;
     for (r = 0u; r < rows; ++r)
         for (c = 0u; c < ncols; ++c)
             buf[(size_t)r * ncols + c] = SpLoadElementF32(raw, tm->dtype, (size_t)r * total_cols + c0 + c);
     ok = SpWriterAppendEntry(w, dst, "f32", sh, 2u, buf, (size_t)rows * ncols * sizeof(float), false, 0.0f);
-    free(buf);
-    return ok;
-}
-
-static bool SpInk2EmitRelProjT(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src, const char *dst,
-    uint32_t d_rel, uint32_t rel_extent)
-{
-    const SpTensorMeta *tm = SpInk2Need(ckpt, src, 0u);
-    const uint8_t *raw;
-    float *buf;
-    uint32_t sh[2] = { rel_extent, d_rel }, r, c;
-    bool ok;
-    if (tm == 0 || SpR1Elems(tm) != (uint64_t)d_rel * rel_extent) return false;
-    raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
-    buf = (float *)malloc((size_t)rel_extent * d_rel * sizeof(float));
-    if (buf == 0) return false;
-    for (r = 0u; r < d_rel; ++r)
-        for (c = 0u; c < rel_extent; ++c)
-            buf[(size_t)c * d_rel + r] = SpLoadElementF32(raw, tm->dtype, (size_t)r * rel_extent + c);
-    ok = SpWriterAppendEntry(w, dst, "f32", sh, 2u, buf, (size_t)rel_extent * d_rel * sizeof(float), false, 0.0f);
     free(buf);
     return ok;
 }
@@ -215,15 +155,18 @@ static bool SpInk2EmitNvfp4ScBlob(SpRankWriter *w, const uint8_t *sc_base, const
 static bool SpInk2LoadGlobalScales(const SpCheckpoint *ckpt, const char *amax_name, const char *den_name,
     uint32_t experts, uint32_t exp0, uint32_t local_e, float *gs_out)
 {
-    const SpTensorMeta *ta = SpInk2Need(ckpt, amax_name, (uint64_t)experts * sizeof(float));
-    const SpTensorMeta *td = SpInk2Need(ckpt, den_name, sizeof(float));
-    float den;
+    const SpTensorMeta *ta = 0;
+    const uint8_t *ra = SpNeedFloatRaw(ckpt, amax_name, (uint64_t)experts, &ta);
+    float den = 0.0f;
     uint32_t i;
-    if (ta == 0 || td == 0) return false;
-    den = SpLoadElementF32(ckpt->shards[td->shard_index].base + td->data_begin, td->dtype, 0u);
-    if (!(den > 0.0f)) return false;
+    if (ra == 0 || exp0 > experts || local_e > experts - exp0 ||
+        !SpLoadScalarF32(ckpt, SpNeedTensor(ckpt, den_name), &den) || !(den > 0.0f))
+        return false;
     for (i = 0u; i < local_e; ++i)
-        gs_out[i] = SpLoadElementF32(ckpt->shards[ta->shard_index].base + ta->data_begin, ta->dtype, (size_t)(exp0 + i)) / den;
+    {
+        gs_out[i] = SpLoadElementF32(ra, ta->dtype, (size_t)(exp0 + i)) / den;
+        if (!isfinite(gs_out[i])) return false;
+    }
     return true;
 }
 
@@ -234,57 +177,59 @@ static bool SpInk2EmitExperts(SpRankWriter *w, const SpCheckpoint *ckpt, const S
     char sn[SP_NAME_CAP], s2[SP_NAME_CAP], d1[SPARK_NAMED_PACK_MAX_NAME_BYTES], d3[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     const SpTensorMeta *tw13, *ts13, *tw2, *ts2;
     snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w13_weight", l);
-    tw13 = SpInk2Need(ckpt, sn, 0u);
+    tw13 = SpNeedTensor(ckpt, sn);
     if (tw13 == 0) return false;
     if (tw13->dtype == SP_DTYPE_F8_E4M3)
     {
         const uint64_t w13_eb = (uint64_t)(2u * I) * H, s13_eb = (uint64_t)(2u * I) * (H / 32u);
         const uint64_t w2_eb = (uint64_t)H * I, s2_eb = (uint64_t)H * (I / 32u);
+        const uint8_t *rw13 = SpRawBytes(ckpt, tw13, (uint64_t)E * w13_eb), *rs13, *rw2, *rs2;
         uint32_t sh_w2[3] = { local_e, H, I }, sh_s2[3] = { local_e, H, I / 32u };
         *mxfp8_mask |= (1ull << l);
-        if ((tw13->data_end - tw13->data_begin) != (uint64_t)E * w13_eb) return false;
-        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w13_weight_scale", l);
-        ts13 = SpInk2Need(ckpt, sn, (uint64_t)E * s13_eb);
-        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight", l);
-        tw2 = SpInk2Need(ckpt, sn, (uint64_t)E * w2_eb);
-        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight_scale", l);
-        ts2 = SpInk2Need(ckpt, sn, (uint64_t)E * s2_eb);
-        if (ts13 == 0 || tw2 == 0 || ts2 == 0) return false;
+        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w13_weight_scale", l); ts13 = SpNeedTensor(ckpt, sn);
+        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight", l); tw2 = SpNeedTensor(ckpt, sn);
+        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight_scale", l); ts2 = SpNeedTensor(ckpt, sn);
+        rs13 = (ts13 && ts13->dtype == SP_DTYPE_U8) ? SpRawBytes(ckpt, ts13, (uint64_t)E * s13_eb) : 0;
+        rw2 = (tw2 && tw2->dtype == SP_DTYPE_F8_E4M3) ? SpRawBytes(ckpt, tw2, (uint64_t)E * w2_eb) : 0;
+        rs2 = (ts2 && ts2->dtype == SP_DTYPE_U8) ? SpRawBytes(ckpt, ts2, (uint64_t)E * s2_eb) : 0;
+        if (!rw13 || !rs13 || !rw2 || !rs2) return false;
         snprintf(d1, sizeof(d1), "layers.%u.mlp.w1", l); snprintf(d3, sizeof(d3), "layers.%u.mlp.w3", l);
-        if (!SpInk2DeinterleaveAppend(w, ckpt->shards[tw13->shard_index].base + tw13->data_begin + (uint64_t)exp0 * w13_eb, d1, d3, local_e, I, H, 0)) return false;
+        if (!SpInk2DeinterleaveAppend(w, rw13 + (uint64_t)exp0 * w13_eb, d1, d3, local_e, I, H, 0)) return false;
         snprintf(d1, sizeof(d1), "layers.%u.mlp.w1_scale", l); snprintf(d3, sizeof(d3), "layers.%u.mlp.w3_scale", l);
-        if (!SpInk2DeinterleaveAppend(w, ckpt->shards[ts13->shard_index].base + ts13->data_begin + (uint64_t)exp0 * s13_eb, d1, d3, local_e, I, H / 32u, 0)) return false;
+        if (!SpInk2DeinterleaveAppend(w, rs13 + (uint64_t)exp0 * s13_eb, d1, d3, local_e, I, H / 32u, 0)) return false;
         snprintf(d1, sizeof(d1), "layers.%u.mlp.w2", l); snprintf(d3, sizeof(d3), "layers.%u.mlp.w2_scale", l);
-        return SpWriterAppendEntry(w, d1, "u8", sh_w2, 3u, ckpt->shards[tw2->shard_index].base + tw2->data_begin + (uint64_t)exp0 * w2_eb, (size_t)((uint64_t)local_e * w2_eb), false, 0.0f) &&
-               SpWriterAppendEntry(w, d3, "u8", sh_s2, 3u, ckpt->shards[ts2->shard_index].base + ts2->data_begin + (uint64_t)exp0 * s2_eb, (size_t)((uint64_t)local_e * s2_eb), false, 0.0f);
+        return SpWriterAppendEntry(w, d1, "u8", sh_w2, 3u, rw2 + (uint64_t)exp0 * w2_eb, (size_t)((uint64_t)local_e * w2_eb), false, 0.0f) &&
+               SpWriterAppendEntry(w, d3, "u8", sh_s2, 3u, rs2 + (uint64_t)exp0 * s2_eb, (size_t)((uint64_t)local_e * s2_eb), false, 0.0f);
     }
     if (tw13->dtype == SP_DTYPE_U8)
     {
         const uint64_t w13_eb = (uint64_t)(2u * I) * (H / 2u), s13_eb = (uint64_t)(2u * I) * (H / 16u);
         const uint64_t w2_eb = (uint64_t)H * (I / 2u), s2_eb = (uint64_t)H * (I / 16u);
+        const uint8_t *rw13 = SpRawBytes(ckpt, tw13, (uint64_t)E * w13_eb), *rs13, *rw2, *rs2;
         uint32_t sh_w2[3] = { local_e, H, I / 2u };
         float *gs13 = (float *)malloc((size_t)local_e * sizeof(float));
         float *gs2 = (float *)malloc((size_t)local_e * sizeof(float));
-        bool ok = (gs13 != 0 && gs2 != 0 && (tw13->data_end - tw13->data_begin) == (uint64_t)E * w13_eb);
-        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w13_weight_scale", l);
-        ts13 = ok ? SpInk2Need(ckpt, sn, (uint64_t)E * s13_eb) : 0;
-        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight", l);
-        tw2 = ok ? SpInk2Need(ckpt, sn, (uint64_t)E * w2_eb) : 0;
-        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight_scale", l);
-        ts2 = ok ? SpInk2Need(ckpt, sn, (uint64_t)E * s2_eb) : 0;
+        bool ok;
+        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w13_weight_scale", l); ts13 = SpNeedTensor(ckpt, sn);
+        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight", l); tw2 = SpNeedTensor(ckpt, sn);
+        snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight_scale", l); ts2 = SpNeedTensor(ckpt, sn);
+        rs13 = (ts13 && ts13->dtype == SP_DTYPE_U8) ? SpRawBytes(ckpt, ts13, (uint64_t)E * s13_eb) : 0;
+        rw2 = (tw2 && tw2->dtype == SP_DTYPE_U8) ? SpRawBytes(ckpt, tw2, (uint64_t)E * w2_eb) : 0;
+        rs2 = (ts2 && ts2->dtype == SP_DTYPE_U8) ? SpRawBytes(ckpt, ts2, (uint64_t)E * s2_eb) : 0;
+        ok = (gs13 != 0 && gs2 != 0 && rw13 != 0 && rs13 != 0 && rw2 != 0 && rs2 != 0);
         snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w13_weight_amax", l);
         snprintf(s2, sizeof(s2), "model.llm.layers.%u.mlp.experts.w13_weight_outer_scale_denominator", l);
-        ok = ok && ts13 != 0 && tw2 != 0 && ts2 != 0 && SpInk2LoadGlobalScales(ckpt, sn, s2, E, exp0, local_e, gs13);
+        ok = ok && SpInk2LoadGlobalScales(ckpt, sn, s2, E, exp0, local_e, gs13);
         snprintf(sn, sizeof(sn), "model.llm.layers.%u.mlp.experts.w2_weight_amax", l);
         snprintf(s2, sizeof(s2), "model.llm.layers.%u.mlp.experts.w2_weight_outer_scale_denominator", l);
         ok = ok && SpInk2LoadGlobalScales(ckpt, sn, s2, E, exp0, local_e, gs2);
         snprintf(d1, sizeof(d1), "layers.%u.mlp.w1", l); snprintf(d3, sizeof(d3), "layers.%u.mlp.w3", l);
-        ok = ok && SpInk2DeinterleaveAppend(w, ckpt->shards[tw13->shard_index].base + tw13->data_begin + (uint64_t)exp0 * w13_eb, d1, d3, local_e, I, H / 2u, 0);
+        ok = ok && SpInk2DeinterleaveAppend(w, rw13 + (uint64_t)exp0 * w13_eb, d1, d3, local_e, I, H / 2u, 0);
         snprintf(d1, sizeof(d1), "layers.%u.mlp.w1_scale", l); snprintf(d3, sizeof(d3), "layers.%u.mlp.w3_scale", l);
-        ok = ok && SpInk2DeinterleaveAppend(w, ckpt->shards[ts13->shard_index].base + ts13->data_begin + (uint64_t)exp0 * s13_eb, d1, d3, local_e, I, H / 16u, gs13);
+        ok = ok && SpInk2DeinterleaveAppend(w, rs13 + (uint64_t)exp0 * s13_eb, d1, d3, local_e, I, H / 16u, gs13);
         snprintf(d1, sizeof(d1), "layers.%u.mlp.w2", l); snprintf(d3, sizeof(d3), "layers.%u.mlp.w2_scale", l);
-        ok = ok && SpWriterAppendEntry(w, d1, "u8", sh_w2, 3u, ckpt->shards[tw2->shard_index].base + tw2->data_begin + (uint64_t)exp0 * w2_eb, (size_t)((uint64_t)local_e * w2_eb), false, 0.0f) &&
-             SpInk2EmitNvfp4ScBlob(w, ckpt->shards[ts2->shard_index].base + ts2->data_begin + (uint64_t)exp0 * s2_eb, gs2, d3, local_e, s2_eb);
+        ok = ok && SpWriterAppendEntry(w, d1, "u8", sh_w2, 3u, rw2 + (uint64_t)exp0 * w2_eb, (size_t)((uint64_t)local_e * w2_eb), false, 0.0f) &&
+             SpInk2EmitNvfp4ScBlob(w, rs2 + (uint64_t)exp0 * s2_eb, gs2, d3, local_e, s2_eb);
         free(gs13); free(gs2);
         return ok;
     }
@@ -295,18 +240,15 @@ static bool SpInk2EmitExperts(SpRankWriter *w, const SpCheckpoint *ckpt, const S
 static bool SpInk2EmitLoopMsgs(SpRankWriter *w, const SpCheckpoint *ckpt, const SpInk2Cfg *c)
 {
     const uint32_t nl = c->loop_end - c->loop_start, H = c->hidden, qcnt = 4u;
-    const SpTensorMeta *tqm = SpInk2Need(ckpt, "model.llm.middle_cycle_cross_pass_queries", 0u);
-    const SpTensorMeta *tkv = SpInk2Need(ckpt, "model.llm.middle_cycle_cross_pass_kv_queries", 0u);
+    const SpTensorMeta *tqm = 0, *tkv = 0;
+    const uint8_t *rqm = SpNeedFloatRaw(ckpt, "model.llm.middle_cycle_cross_pass_queries", (uint64_t)2u * nl * H, &tqm);
+    const uint8_t *rkv = SpNeedFloatRaw(ckpt, "model.llm.middle_cycle_cross_pass_kv_queries", (uint64_t)2u * nl * H, &tkv);
     float *buf;
     uint32_t sh[3] = { nl, qcnt, H }, i, j;
     bool ok;
-    if (tqm == 0 || tkv == 0 || SpR1Elems(tqm) != (uint64_t)2u * nl * H || SpR1Elems(tkv) != (uint64_t)2u * nl * H) return false;
-    buf = (float *)malloc((size_t)nl * qcnt * H * sizeof(float));
-    if (buf == 0) return false;
+    if (rqm == 0 || rkv == 0 || (buf = (float *)malloc((size_t)nl * qcnt * H * sizeof(float))) == 0) return false;
     for (i = 0u; i < nl; ++i)
     {
-        const uint8_t *rqm = ckpt->shards[tqm->shard_index].base + tqm->data_begin;
-        const uint8_t *rkv = ckpt->shards[tkv->shard_index].base + tkv->data_begin;
         float *dst = buf + (size_t)i * qcnt * H;
         for (j = 0u; j < H; ++j)
         {
@@ -391,7 +333,7 @@ static bool SpInk2EmitLayer(SpRankWriter *w, const SpCheckpoint *ckpt, const SpI
     ok = ok && SpR1EmitF32(w, ckpt, sn, dn, rw, qh0 * dr, lh, dr);
     snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.rel_logits_proj.proj", l);
     snprintf(dn, sizeof(dn), "layers.%u.attn.rel_proj_t", l);
-    ok = ok && SpInk2EmitRelProjT(w, ckpt, sn, dn, dr, c->rel_extent);
+    ok = ok && SpEmitTranspose(w, ckpt, sn, dn, dr, c->rel_extent, false);
     if (is_full)
     {
         snprintf(sn, sizeof(sn), "model.llm.layers.%u.attn.k_sconv.static_w", l);
@@ -492,7 +434,7 @@ static bool SpInk2PackRank(const SpCheckpoint *ckpt, const SpInk2Cfg *c, const c
         if (ok) printf("WROTE %s tensors=%zu codec=%s mxfp8_lo=0x%08x mxfp8_hi=0x%08x\n",
             w.final_path, w.entry_count, codec, (uint32_t)(mxfp8_mask & 0xffffffffull), (uint32_t)(mxfp8_mask >> 32u));
     }
-    else SpWriterCleanupPayload(&w);
+    if (!ok) SpWriterCleanupPayload(&w);
     free(w.entries);
     return ok;
 }
@@ -505,23 +447,24 @@ static int SpCmdPackInkling2(int argc, char **argv)
     int i;
     SpInk2Cfg cfg;
     SpCheckpoint ckpt;
-    bool ok = true;
+    bool ok = true, aok = true, has_tp = false;
     for (i = 0; i < argc; ++i)
     {
         if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
-        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) tp = (uint32_t)strtoul(argv[++i], 0, 10);
-        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) only_rank = (int32_t)strtol(argv[++i], 0, 10);
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) { aok = aok && SpParseArgU32(argv[++i], &tp); has_tp = true; }
+        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &only_rank);
         else { fprintf(stderr, "sparkpipe_pack pack-inkling2: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (source_dir == 0 || out_dir == 0)
+    if (!aok || source_dir == 0 || out_dir == 0 || (pack_name != 0 && !SpIsSafeName(pack_name)) ||
+        (has_tp && ((tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || only_rank >= (int32_t)tp)))
     {
         fprintf(stderr, "usage: sparkpipe_pack pack-inkling2 --source <dir> --out <dir> [--tp 1|2|4|8|16] [--rank R] [--name <prefix>]\n");
         return 2;
     }
     if (!SpInk2ParseConfig(source_dir, &cfg)) return 1;
-    if (tp == 0u) tp = cfg.default_tp;
+    if (!has_tp) tp = cfg.default_tp;
     if (pack_name == 0) pack_name = cfg.default_name;
     if ((tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || only_rank >= (int32_t)tp ||
         !SpIsSafeName(pack_name) || (cfg.vocab % tp) != 0u || (cfg.experts % tp) != 0u || (cfg.heads % tp) != 0u ||

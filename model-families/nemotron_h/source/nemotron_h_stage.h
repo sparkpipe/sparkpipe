@@ -689,35 +689,31 @@ static inline SparkStatus NemConfigFn(void *model, const SparkStageRunnerConfigu
 	c->hidden = NemReadU32Opt(p, "hidden", SPARK_NEMOTRON_H_STAGE_DEFAULT_HIDDEN);
 	c->layers = NemReadU32Opt(p, "layers", SPARK_NEMOTRON_H_STAGE_DEFAULT_LAYERS);
 	c->vocab = NemReadU32Opt(p, "vocab", SPARK_NEMOTRON_H_STAGE_DEFAULT_VOCAB);
-	if ( c->layers == 0u || c->layers > NEM_MAX_LAYERS || (c->vocab % NEM_TP) != 0u ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( c->hidden == 0u || c->layers == 0u || c->layers > NEM_MAX_LAYERS || c->vocab == 0u || (c->vocab % NEM_TP) != 0u ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	c->local_vocab = c->vocab / NEM_TP;
-	c->mamba_num_heads = NemReadU32Opt(p, "mamba_num_heads", 128u);
-	c->mamba_head_dim = NemReadU32Opt(p, "mamba_head_dim", 64u);
-	c->ssm_state_size = NemReadU32Opt(p, "ssm_state_size", 128u);
-	c->n_groups = NemReadU32Opt(p, "n_groups", 8u);
-	c->conv_kernel = NemReadU32Opt(p, "conv_kernel", 4u);
-	c->num_attn_heads = NemReadU32Opt(p, "num_attention_heads", 32u);
-	c->num_kv_heads = NemReadU32Opt(p, "num_key_value_heads", 2u);
-	c->head_dim = NemReadU32Opt(p, "head_dim", NEM_HEAD_DIM);
-	c->use_rope = NemReadU32Opt(p, "use_rope", 0u);
-	c->rotary_dim = NemReadU32Opt(p, "rotary_dim", c->use_rope != 0u ? c->head_dim : 0u);
-	c->dense_inter = NemReadU32Opt(p, "intermediate_size", 0u);
-	c->moe_latent_size = NemReadU32Opt(p, "moe_latent_size", 0u);
-	c->moe_inter = NemReadU32Opt(p, "moe_intermediate_size", 0u);
-	c->share_inter = NemReadU32Opt(p, "moe_shared_expert_intermediate_size", 0u);
-	c->n_routed_experts = NemReadU32Opt(p, "n_routed_experts", 0u);
-	c->top_k = NemReadU32Opt(p, "num_experts_per_tok", 0u);
-	c->n_group = NemReadU32Opt(p, "n_group", 1u);
-	c->topk_group = NemReadU32Opt(p, "topk_group", 1u);
-	c->norm_topk_prob = NemReadU32Opt(p, "norm_topk_prob", 1u);
-	c->mtp_layers = NemReadU32Opt(p, "mtp_layers", 0u);
-	c->mtp_sublayers = NemReadU32Opt(p, "mtp_sublayers", 0u);
-	c->mtp_use_repeated = NemReadU32Opt(p, "mtp_use_repeated_layer", 0u);
-	c->eps = NemReadF32BitsOpt(p, "eps_bits", 1.0e-5f);
-	c->rope_theta = NemReadF32BitsOpt(p, "rope_theta_bits", 500000.0f);
-	c->route_scale = NemReadF32BitsOpt(p, "routed_scaling_bits", 1.0f);
-	c->dt_min = NemReadF32BitsOpt(p, "dt_min_bits", 0.0f);
+	c->mamba_num_heads = NemReadU32Opt(p, "mamba_num_heads", 128u); c->mamba_head_dim = NemReadU32Opt(p, "mamba_head_dim", 64u);
+	c->ssm_state_size = NemReadU32Opt(p, "ssm_state_size", 128u); c->n_groups = NemReadU32Opt(p, "n_groups", 8u);
+	c->conv_kernel = NemReadU32Opt(p, "conv_kernel", 4u); c->num_attn_heads = NemReadU32Opt(p, "num_attention_heads", 32u);
+	c->num_kv_heads = NemReadU32Opt(p, "num_key_value_heads", 2u); c->head_dim = NemReadU32Opt(p, "head_dim", NEM_HEAD_DIM);
+	c->use_rope = NemReadU32Opt(p, "use_rope", 0u); c->rotary_dim = NemReadU32Opt(p, "rotary_dim", c->use_rope != 0u ? c->head_dim : 0u);
+	c->dense_inter = NemReadU32Opt(p, "intermediate_size", 0u); c->moe_latent_size = NemReadU32Opt(p, "moe_latent_size", 0u);
+	c->moe_inter = NemReadU32Opt(p, "moe_intermediate_size", 0u); c->share_inter = NemReadU32Opt(p, "moe_shared_expert_intermediate_size", 0u);
+	c->n_routed_experts = NemReadU32Opt(p, "n_routed_experts", 0u); c->top_k = NemReadU32Opt(p, "num_experts_per_tok", 0u);
+	c->n_group = NemReadU32Opt(p, "n_group", 1u); c->topk_group = NemReadU32Opt(p, "topk_group", 1u);
+	c->norm_topk_prob = NemReadU32Opt(p, "norm_topk_prob", 1u); c->mtp_layers = NemReadU32Opt(p, "mtp_layers", 0u);
+	c->mtp_sublayers = NemReadU32Opt(p, "mtp_sublayers", 0u); c->mtp_use_repeated = NemReadU32Opt(p, "mtp_use_repeated_layer", 0u);
+	c->eps = NemReadF32BitsOpt(p, "eps_bits", 1.0e-5f); c->rope_theta = NemReadF32BitsOpt(p, "rope_theta_bits", 500000.0f);
+	c->route_scale = NemReadF32BitsOpt(p, "routed_scaling_bits", 1.0f); c->dt_min = NemReadF32BitsOpt(p, "dt_min_bits", 0.0f);
 	c->dt_max = NemReadF32BitsOpt(p, "dt_max_bits", 1.0e30f);
+	if ( c->mamba_num_heads == 0u || (c->mamba_num_heads % NEM_TP) != 0u || c->mamba_head_dim == 0u || c->ssm_state_size == 0u ||
+		c->n_groups == 0u || ((c->n_groups % NEM_TP) != 0u && (NEM_TP % c->n_groups) != 0u) || ((c->mamba_num_heads * c->mamba_head_dim) % c->n_groups) != 0u ||
+		c->conv_kernel == 0u || c->num_attn_heads == 0u || (c->num_attn_heads % NEM_TP) != 0u || c->num_kv_heads == 0u ||
+		((c->num_kv_heads % NEM_TP) != 0u && (NEM_TP % c->num_kv_heads) != 0u) || c->head_dim == 0u || c->head_dim > NEM_HEAD_DIM ||
+		(c->dense_inter % NEM_TP) != 0u || (c->share_inter % NEM_TP) != 0u || (c->n_routed_experts % NEM_TP) != 0u ||
+		!isfinite(c->eps) || c->eps <= 0.0f || !isfinite(c->route_scale) || !isfinite(c->dt_min) || !isfinite(c->dt_max) ||
+		(c->use_rope != 0u && (c->rotary_dim < 2u || (c->rotary_dim % 2u) != 0u || c->rotary_dim > c->head_dim || !isfinite(c->rope_theta) || c->rope_theta <= 0.0f)) ||
+		(c->mtp_layers > 0u && c->mtp_sublayers == 0u) )
+		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	c->qk_scale = 1.0f / sqrtf((float)c->head_dim);
 	c->local_mamba_heads = c->mamba_num_heads / NEM_TP;
 	c->local_groups = NEM_TP <= c->n_groups ? (c->n_groups / NEM_TP) : 1u;

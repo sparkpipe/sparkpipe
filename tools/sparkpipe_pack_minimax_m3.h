@@ -1,32 +1,7 @@
 #pragma once
 
-static int SpMm3CmpKey(const void *key, const void *elem)
-{
-    return strcmp((const char *)key, ((const SpTensorMeta *)elem)->name);
-}
-
-static const SpTensorMeta *SpMm3Find(const SpCheckpoint *ckpt, const char *name)
-{
-    const SpTensorMeta *tm = (const SpTensorMeta *)bsearch(
-        name, ckpt->tensors, ckpt->tensor_count, sizeof(*ckpt->tensors), SpMm3CmpKey);
-    if (tm == 0)
-    {
-        fprintf(stderr, "sparkpipe_pack minimax_m3: missing tensor %s\n", name);
-    }
-    return tm;
-}
-
-static const uint8_t *SpMm3Raw(const SpCheckpoint *ckpt, const SpTensorMeta *tm, uint64_t expected_bytes)
-{
-    const uint64_t got = tm->data_end - tm->data_begin;
-    if (got != expected_bytes)
-    {
-        fprintf(stderr, "sparkpipe_pack minimax_m3: tensor %s bytes=%llu expected=%llu\n",
-            tm->name, (unsigned long long)got, (unsigned long long)expected_bytes);
-        return 0;
-    }
-    return ckpt->shards[tm->shard_index].base + tm->data_begin;
-}
+#define SpMm3Find SpNeedTensor
+#define SpMm3Raw SpRawBytes
 
 static bool SpMm3EmitRep(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
     const char *src_name, const char *dst_name, const char *kind, uint32_t d0, uint32_t d1, uint32_t elem_bytes)
@@ -190,7 +165,7 @@ static void SpMm3IndexerPrefix(char *out, size_t cap, const SpCheckpoint *ckpt, 
     char check[SP_NAME_CAP];
     snprintf(check, sizeof(check), "language_model.model.layers.%u.self_attn.%s%s", l, leaf, probe);
     snprintf(out, cap, "language_model.model.layers.%u.self_attn.%s%s", l,
-        bsearch(check, ckpt->tensors, ckpt->tensor_count, sizeof(*ckpt->tensors), SpMm3CmpKey) != 0 ? "" : "indexer.", leaf);
+        SpFindTensor(ckpt, check) != 0 ? "" : "indexer.", leaf);
 }
 
 static bool SpMm3EmitLayer(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt, uint32_t l)
@@ -252,16 +227,16 @@ static int SpCmdPackMinimaxM3(int argc, char **argv)
     int i;
     SpCheckpoint ckpt;
     SpRankWriter *writers = 0;
-    bool ok = true;
+    bool ok = true, aok = true;
     for (i = 0; i < argc; ++i)
     {
         if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
-        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) tp = (uint32_t)strtoul(argv[++i], 0, 10);
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) aok = aok && SpParseArgU32(argv[++i], &tp);
         else { fprintf(stderr, "sparkpipe_pack pack-minimax-m3: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name) || (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u))
+    if (!aok || source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name) || (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u))
     {
         fprintf(stderr, "usage: sparkpipe_pack pack-minimax-m3 --source <dir> --out <dir> --tp <1|2|4|8|16> [--name <prefix>]\n");
         return 2;
