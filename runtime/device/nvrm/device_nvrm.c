@@ -1638,9 +1638,13 @@ static SparkStatus NvrmImageDescribe(NvrmImage *image, uint32_t ring, const Spar
 	request.slot = image->memory.cpu + base + image->slots + step->slot;
 	request.slot_address = image->memory.address + base + image->slots + step->slot;
 	request.slot_bytes = step->slot_bytes;
-	request.release_address = image->memory.address + base;
-	request.release_payload = (uint64_t)node + 1u;
-	request.latch_arrive = latch_base + node;
+	const uint32_t need_release = (node + 1u == image->step_count || image->steps[node + 1u].kind != SPARK_NVRM_STEP_LAUNCH) ? 1u : 0u;
+	const uint32_t next_latched = (node + 1u < image->step_count && image->steps[node + 1u].chained == SPARK_NVRM_CHAIN_LATCH) ? 1u : 0u;
+	if ( need_release != 0u ) {
+		request.release_address = image->memory.address + base;
+		request.release_payload = (uint64_t)node + 1u;
+	}
+	request.latch_arrive = next_latched != 0u ? latch_base + node : 0u;
 	request.latch_wait = step->chained == SPARK_NVRM_CHAIN_LATCH ? latch_base + node - 1u : 0u;
 	if ( node + 1u < image->step_count && image->steps[node + 1u].chained == SPARK_NVRM_CHAIN_QMD )
 		request.next_qmd_address = image->memory.address + base + image->slots + image->steps[node + 1u].slot;
