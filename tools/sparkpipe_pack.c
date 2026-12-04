@@ -3153,12 +3153,13 @@ static int SpCmdPackMuseSparkDrafter(int argc, char **argv)
 #include "sparkpipe_pack_gigachat4.h"
 #include "sparkpipe_pack_hy4_flash.h"
 #include "sparkpipe_pack_beam.h"
+#include "sparkpipe_pack_keye_vl.h"
 
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-nemotron|pack-nemotron-sigma|pack-raon1|pack-inkling2|pack-mistral4|pack-mistral4-dspark|pack-ernie55|pack-ernie55-dspark|pack-gigachat4|pack-gigachat4-mtp|pack-hy4-flash|pack-beam> [options]\n");
+        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-nemotron|pack-nemotron-sigma|pack-raon1|pack-inkling2|pack-mistral4|pack-mistral4-dspark|pack-ernie55|pack-ernie55-dspark|pack-gigachat4|pack-gigachat4-mtp|pack-hy4-flash|pack-beam|pack-keye-vl> [options]\n");
         return 2;
     }
     if (strcmp(argv[1], "inspect") == 0) return SpCmdInspect(argc - 2, argv + 2);
@@ -3184,6 +3185,7 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "pack-gigachat4-mtp") == 0) return SpCmdPackGigaChat4Mtp(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-hy4-flash") == 0) return SpCmdPackHy4Flash(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-beam") == 0) return SpCmdPackBeam(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-keye-vl") == 0) return SpCmdPackKeyeVl(argc - 2, argv + 2);
     fprintf(stderr, "sparkpipe_pack: unknown subcommand '%s'\n", argv[1]);
     return 2;
 }

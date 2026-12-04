@@ -1615,10 +1615,17 @@ CEILING = 381715
 # 3 dense + 49 256E/top-8 n_group=8/topk_group=4 F32-router MoE layers, final
 # logit softcap=30), beam.skl2, beam_tp16_resident_decode_stage BF16/FP8
 # adapters, and pure-C pack-beam (+752 inference, +158 skl2, +375 tools; exact).
-CEILING = 229277
-INFERENCE_CEILING = 160198
-SKL2_CEILING = 31593
-TOOLS_CEILING = 37486
+# Keye-VL-671B-A37B (FP8 E4M3 128x128) TP16 support: spark_keye_vl_model.h +
+# keye_vl_stage.h (61-layer dense MLA with q_lora=1536, kv_lora=512, 128 heads,
+# interleaved YaRN RoPE factor=40 mscale=1.0, 3 dense + 58 256E/top-8
+# n_group=8/topk_group=4 sigmoid+bias + 1 shared expert MoE layers, tree-verify
+# grain=16), 1-line keye_vl entry in skl2/models/families.skl2 reusing existing
+# skl2 kernels, keye_vl_tp16_resident_decode_stage adapter, and pure-C
+# pack-keye-vl stripping visual.*/mlp_AR.* (+622 inference, +1 skl2, +241 tools).
+CEILING = 230141
+INFERENCE_CEILING = 160820
+SKL2_CEILING = 31594
+TOOLS_CEILING = 37727
 
 
 ROOT = Path(__file__).resolve().parent.parent
