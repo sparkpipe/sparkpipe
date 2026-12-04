@@ -889,3 +889,6 @@ macro route_topk_pick_rounds(rk, ri, k, tid, wid, lane, fault, s_wk, s_wi, s_cho
     }
     preexit();
 }
+@pdl @concept(route_topk) kernel[32, 96] hy4_flash_sigmoid_topk16_32(global f32* logits, global f32* bias_f32, u32 rows, u32 experts, u32 top_k, u32 expert_first, u32 local_experts, f32 route_scale, global u32* route_expert, global f32* route_weight) {
+    warp_sigmoid_topk_kernel_body(0, 16, 2, logits, bias_f32, route_expert, route_weight, rows, experts, top_k, route_scale, expert_first, local_experts);
+}
