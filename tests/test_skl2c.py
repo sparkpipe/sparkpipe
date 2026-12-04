@@ -2183,7 +2183,7 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem):
         ra = (lo >> 24) & 0xFF
         op32 = (lo >> 32) & 0xFFFFFFFF
         rc = hi & 0xFF
-        if opc16 in (0x7918, 0x79C3, 0x77AC, 0x7945, 0x7941, 0x782E, 0x782D):
+        if opc16 in (0x7918, 0x79C3, 0x77AC, 0x7945, 0x7941, 0x782E, 0x782D, 0x7948, 0x798D, 0x7954):
             pc += 1
             continue
         if opc12 == 0x94D:
@@ -2271,15 +2271,39 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem):
             sp = (hi >> 23) & 7
             cond = (not preds[sp]) if ((hi >> 26) & 1) else preds[sp]
             sr_wr(rd, gr(ra) if cond else vb)
+        elif opc16 == 0x7209:
+            ab = gr(ra) & (0x7FFFFFFF if ((hi >> 9) & 1) else 0xFFFFFFFF)
+            bb = gr(op32 & 0xFF) & (0x7FFFFFFF if ((lo >> 62) & 1) else 0xFFFFFFFF)
+            fa = struct.unpack("<f", struct.pack("<I", ab))[0]
+            fb = struct.unpack("<f", struct.pack("<I", bb))[0]
+            res = max(fa, fb) if ((hi >> 23) & 0xF) == 0xF else min(fa, fb)
+            sr_wr(rd, struct.unpack("<I", struct.pack("<f", res))[0])
+        elif opc12 in (0x221, 0x421):
+            if p_ok:
+                ab = gr(ra)
+                if (hi >> 9) & 1:
+                    ab &= 0x7FFFFFFF
+                if (hi >> 8) & 1:
+                    ab ^= 0x80000000
+                bb = gr(op32 & 0xFF) if opc12 == 0x221 else op32
+                if opc12 == 0x221 and ((lo >> 63) & 1):
+                    bb ^= 0x80000000
+                fa = struct.unpack("<f", struct.pack("<I", ab))[0]
+                fb = struct.unpack("<f", struct.pack("<I", bb))[0]
+                sr_wr(rd, struct.unpack("<I", struct.pack("<f", fa + fb))[0])
         elif opc12 == 0x981:
             if p_ok:
+                nw = {0x1B00: 2, 0x1D00: 4}.get(hi & 0x1F00, 1)
                 addr = ((gr(ra) | (gr(ra + 1) << 32)) + sxt(lo >> 40, 24)) & 0xFFFFFFFFFFFFFFFF
-                sr_wr(rd, struct.unpack_from("<I", gmem, addr)[0])
+                for w in range(nw):
+                    sr_wr(rd + w, struct.unpack_from("<I", gmem, addr + w * 4)[0])
         elif opc12 == 0x986:
             if p_ok:
+                nw = {0x1B00: 2, 0x1D00: 4}.get(hi & 0x1F00, 1)
                 rval = (lo >> 32) & 0xFF
                 addr = ((gr(ra) | (gr(ra + 1) << 32)) + sxt(lo >> 40, 24)) & 0xFFFFFFFFFFFFFFFF
-                struct.pack_into("<I", gmem, addr, gr(rval))
+                for w in range(nw):
+                    struct.pack_into("<I", gmem, addr + w * 4, gr(rval + w))
         else:
             raise AssertionError(f"unhandled SASS op at pc={pc}: lo={lo:#x} hi={hi:#x}")
         pc += 1
@@ -2391,6 +2415,196 @@ def test_issues_2506_2507_2508():
             assert got == acc, f"SASS VM lane {lane} mismatch: got {got:#x} expected {acc:#x}"
 
 
+def test_cycle3_compiler_optimizations():
+    u_meta = """
+const TOP_POS = ((1u << 63) > 0) ? 1 : 0;
+const SHR_TOP = (((1u << 63) >> 1) == 0x4000000000000000) ? 1 : 0;
+const SHR_ONE = (1u << 63) >> 63;
+const MUL_BIG = ((0xFFFFFFFFu * 0xFFFFFFFFu) > 0x7FFFFFFFFFFFFFFF) ? 1 : 0;
+const ADD_BIG = ((0x7FFFFFFFFFFFFFFFu + 1) > 0) ? 1 : 0;
+const NEG_HEX = (-0x10 < 0) ? 1 : 0;
+kernel[32, 24] k_umeta(global u32* o, u32 x) {
+    reg u32 acc = x & ~0xFFu;
+    unroll (k = 0..SHR_ONE) { acc += k + 1; }
+    stg32(o, acc + TOP_POS * 16 + SHR_TOP * 8 + MUL_BIG * 4 + ADD_BIG * 2 + NEG_HEX);
+}
+"""
+    ir_u = dump_ir_src(u_meta)
+    assert ir_u["consts"]["TOP_POS"] == 1 and ir_u["consts"]["SHR_TOP"] == 1, ir_u["consts"]
+    assert ir_u["consts"]["SHR_ONE"] == 1 and ir_u["consts"]["MUL_BIG"] == 1 and ir_u["consts"]["ADD_BIG"] == 1, ir_u["consts"]
+    assert ir_u["consts"]["NEG_HEX"] == 1, ir_u["consts"]
+    secs_u, _ = compile_src(u_meta)
+    gmem_u = bytearray(256)
+    cb_u = bytearray(0x400)
+    struct.pack_into("<QI", cb_u, 0x380, 64, 0x123456AB)
+    sim_sm121_lane(secs_u[0][1], 0, cb_u, gmem_u)
+    assert struct.unpack_from("<I", gmem_u, 64)[0] == (0x12345600 + 1 + 31), struct.unpack_from("<I", gmem_u, 64)[0]
+
+    fabs_src = """
+kernel[32, 32] k_fabs_fuse(global u32* dst, global u32* sx, global u32* sy) {
+    reg u32 tid = tid_x();
+    reg f32 x = u32_as_f32(ldg32_stream(ptr_add(sx, tid, 4)));
+    reg f32 y = u32_as_f32(ldg32_stream(ptr_add(sy, tid, 4)));
+    reg f32 m1 = maxf(y, fabsf(x));
+    reg f32 m2 = minf(fabsf(x), fabsf(y));
+    reg f32 a1 = fabsf(x) + y;
+    reg f32 a2 = y + fabsf(x);
+    reg f32 a3 = fabsf(x) + 2.5f;
+    reg f32 a4 = -fabsf(x) + y;
+    reg u32x4 out4 = pack_u32x4(f32_as_u32(m1), f32_as_u32(m2), f32_as_u32(a1 + a2), f32_as_u32(a3 + a4));
+    stg128(ptr_add(dst, tid, 16), out4);
+}
+"""
+    secs_f, _ = compile_src(fabs_src)
+    ins_f = secs_f[0][1]
+    assert not any((lo & 0xFFFF) == 0x7812 and ((lo >> 32) & 0xFFFFFFFF) == 0x7FFFFFFF for lo, _ in ins_f), "fabsf LOP3 must fuse into FMNMX/FADD"
+    assert sum(1 for lo, hi in ins_f if (lo & 0xFFFF) == 0x7209 and (((lo >> 62) & 1) or ((hi >> 9) & 1))) == 2
+    assert sum(1 for lo, hi in ins_f if (lo & 0xFFF) in (0x221, 0x421) and ((hi >> 9) & 1)) >= 3
+    gf = bytearray(4096)
+    cbf = bytearray(0x400)
+    dst_o, sx_o, sy_o = 512, 128, 256
+    struct.pack_into("<QQQ", cbf, 0x380, dst_o, sx_o, sy_o)
+    xs = [(-0.0 if i == 0 else ((-1.25 * i) if (i & 1) else (0.75 * i + 0.5))) for i in range(32)]
+    ys = [((2.0 * i - 15.0) if (i & 2) else (-0.5 * i - 1.0)) for i in range(32)]
+    for i in range(32):
+        struct.pack_into("<f", gf, sx_o + i * 4, xs[i])
+        struct.pack_into("<f", gf, sy_o + i * 4, ys[i])
+    for lane in range(32):
+        sim_sm121_lane(ins_f, lane, cbf, gf)
+        f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]
+        ax, ay, yv = abs(f32(xs[lane])), abs(f32(ys[lane])), f32(ys[lane])
+        em1 = max(yv, ax)
+        em2 = min(ax, ay)
+        ea12 = f32(f32(ax + yv) + f32(yv + ax))
+        ea34 = f32(f32(ax + 2.5) + f32(-ax + yv))
+        got4 = struct.unpack_from("<4I", gf, dst_o + lane * 16)
+        exp4 = struct.unpack("<4I", struct.pack("<4f", em1, em2, ea12, ea34))
+        assert got4 == exp4, (lane, got4, exp4)
+
+    bar_ptr_src = """@pdl
+kernel[32, 32] k_bar_ptr_cse(global u32* base, u32 salt) {
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 s = salt ^ 3;
+    reg u64 row = ptr_add(base, tid, 16);
+    reg u64 p_in = ptr_add(row, 3, 16);
+    reg u32x4 v = ldg128_stream(p_in);
+    warpsync();
+    reg u64 row2 = ptr_add(base, tid, 16);
+    reg u64 p_out = ptr_add(row2, 3, 16);
+    stg64(p_out, u64_pack(v.x ^ s, v.y + s + (v.z ^ (v.w + 7))));
+    preexit();
+}
+"""
+    secs_bp, _ = compile_src(bar_ptr_src)
+    ins_bp = secs_bp[0][1]
+    assert misaligned_wide_operands(ins_bp) == []
+    imad_w_bp = [(lo, hi) for lo, hi in ins_bp if (lo & 0xFFFF) in (0x7825, 0x7225)]
+    assert len(imad_w_bp) == 1, f"expected 1 IMAD.WIDE after barrier CSE + 24b offset fold, got {len(imad_w_bp)}"
+    ldg_offs = [((lo >> 40) & 0xFFFFFF) for lo, _ in ins_bp if (lo & 0xFFF) == 0x981]
+    stg_offs = [((lo >> 40) & 0xFFFFFF) for lo, _ in ins_bp if (lo & 0xFFF) == 0x986]
+    assert ldg_offs == [48] and stg_offs == [48], (ldg_offs, stg_offs)
+    gbp = bytearray(2048)
+    cbbp = bytearray(0x400)
+    struct.pack_into("<QI", cbbp, 0x380, 128, 0xCAFEBABE)
+    for i in range(40 * 4):
+        struct.pack_into("<I", gbp, 128 + i * 4, (i * 1009 + 3) & 0xFFFFFFFF)
+    for lane in range(32):
+        sim_sm121_lane(ins_bp, lane, cbbp, gbp)
+    for lane in range(32):
+        b = 4 * (lane + 3)
+        ev = [(b * 1009 + 3) & 0xFFFFFFFF, ((b + 1) * 1009 + 3) & 0xFFFFFFFF, ((b + 2) * 1009 + 3) & 0xFFFFFFFF, ((b + 3) * 1009 + 3) & 0xFFFFFFFF]
+        sv = 0xCAFEBABE ^ 3
+        want = (ev[0] ^ sv, (ev[1] + sv + (ev[2] ^ ((ev[3] + 7) & 0xFFFFFFFF))) & 0xFFFFFFFF)
+        got = struct.unpack_from("<2I", gbp, 128 + (lane + 3) * 16)
+        assert got == want, (lane, got, want)
+
+    with tempfile.TemporaryDirectory() as td:
+        wq_skl = pathlib.Path(td) / "web_quad.skl2"
+        wq_cub = pathlib.Path(td) / "web_quad.cubin"
+        wq_man = pathlib.Path(td) / "web_quad.manifest"
+        wq_skl.write_text(
+            "kernel[128, 96] k_web_quad(global u32* a, global u32* b, global u32* out, u32 n) {\n"
+            "    reg u32 tid = tid_x();\n"
+            "    reg u32 acc = 0;\n"
+            "    for (reg u32 i = tid; i < n; i += 32) {\n"
+            "        reg u32x4 qa = ldg128_stream(ptr_add(a, i, 16));\n"
+            "        reg u32 sa = (qa.x ^ qa.y) + (qa.z ^ qa.w);\n"
+            "        reg u32x4 qb = ldg128_stream(ptr_add(b, i, 16));\n"
+            "        reg u32 sb = (qb.x + qb.y) ^ (qb.z + qb.w);\n"
+            "        if ((i & 1) == 0) { acc += sa ^ (sb + 0x11111111); }\n"
+            "        else { acc = acc ^ (sb + (sa ^ 0x22222222)); }\n"
+            "    }\n"
+            "    stg32(ptr_add(out, tid, 4), acc);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        r_wq = run_skl2c(["--arch", "sm_121a", str(wq_skl), "-o", str(wq_cub), "--manifest", str(wq_man)])
+        assert r_wq.returncode == 0, r_wq.stderr
+        m_wq = re.search(r"^kernel k_web_quad short k_web_quad registers (\d+)\b", wq_man.read_text(encoding="utf-8"), re.M)
+        assert m_wq is not None and int(m_wq.group(1)) <= 24, wq_man.read_text(encoding="utf-8")
+        ins_wq = list(cubin_code(wq_cub.read_bytes()))[0][1]
+        assert misaligned_wide_operands(ins_wq) == []
+        gwq = bytearray(8192)
+        cbwq = bytearray(0x400)
+        ao, bo, oo = 256, 2304, 4352
+        struct.pack_into("<QQQI", cbwq, 0x380, ao, bo, oo, 64)
+        for idx in range(64 * 4):
+            struct.pack_into("<I", gwq, ao + idx * 4, (idx * 7919 + 11) & 0xFFFFFFFF)
+            struct.pack_into("<I", gwq, bo + idx * 4, (idx * 65537 + 29) & 0xFFFFFFFF)
+        for lane in range(32):
+            sim_sm121_lane(ins_wq, lane, cbwq, gwq)
+            acc = 0
+            for i in range(lane, 64, 32):
+                qa = [struct.unpack_from("<I", gwq, ao + (i * 4 + k) * 4)[0] for k in range(4)]
+                qb = [struct.unpack_from("<I", gwq, bo + (i * 4 + k) * 4)[0] for k in range(4)]
+                sa = ((qa[0] ^ qa[1]) + (qa[2] ^ qa[3])) & 0xFFFFFFFF
+                sb = ((qb[0] + qb[1]) & 0xFFFFFFFF) ^ ((qb[2] + qb[3]) & 0xFFFFFFFF)
+                if (i & 1) == 0:
+                    acc = (acc + (sa ^ ((sb + 0x11111111) & 0xFFFFFFFF))) & 0xFFFFFFFF
+                else:
+                    acc = acc ^ ((sb + (sa ^ 0x22222222)) & 0xFFFFFFFF)
+            assert struct.unpack_from("<I", gwq, oo + lane * 4)[0] == acc
+
+    far_stall_src = """
+kernel[32, 32] k_far_stall(global u32* o, u32 n, u32 a, u32 b) {
+    reg u32 s = a;
+    reg u64 p = mul_wide_u32(a, b);
+    for (reg u32 i = 0; i < n; i += 1) {
+        s = ((s + 1) ^ 3) + 5;
+        s = ((s ^ 7) + 11) ^ 13;
+        s = s + u64_lo(p) + u64_hi(p);
+        p = mul_wide_u32(s, b);
+    }
+    stg32(o, s + u64_lo(p));
+}
+"""
+    secs_fs, _ = compile_src(far_stall_src)
+    ins_fs = secs_fs[0][1]
+    exit_fs = next(i for i, (lo, _) in enumerate(ins_fs) if (lo & 0xFFF) == 0x94D)
+    body_fs = ins_fs[:exit_fs + 1]
+    assert not any((lo & 0xFFFF) == 0x7918 and ((hi >> 52) & 0x3F) == 0 for lo, hi in body_fs), "expected zero pure stall NOPs"
+    mw_stalls = [((hi >> 41) & 0xF) for lo, hi in body_fs if (lo & 0xFFFF) in (0x7825, 0x7225)]
+    assert len(mw_stalls) == 2 and mw_stalls[1] <= 3, f"distant consumer across backedge must not pad IMAD.WIDE stall: {mw_stalls}"
+
+    near_bsync_src = """
+kernel[32, 32] k_near_bsync(global u64* o, global u32* flag, u32 a, u32 b, u64 base) {
+    reg u64 p = 0;
+    if (lane_id() < 16) { stg32(flag, a); p = mul_wide_u32(a, b); }
+    else { p = mul_wide_u32(b, a + 1); }
+    stg64(o, p + base);
+}
+"""
+    secs_nb, _ = compile_src(near_bsync_src)
+    ins_nb = secs_nb[0][1]
+    bsync_i = next(i for i, (lo, _) in enumerate(ins_nb) if (lo & 0xFFFF) == 0x7941)
+    iadd64_i = next(i for i, (lo, _) in enumerate(ins_nb) if (lo & 0xFFFF) == 0x7235 and i > bsync_i)
+    mws_nb = [i for i, (lo, _) in enumerate(ins_nb) if (lo & 0xFFFF) in (0x7825, 0x7225) and i < bsync_i]
+    assert len(mws_nb) == 2
+    else_cyc = sum((ins_nb[k][1] >> 41) & 0xF for k in range(mws_nb[1], iadd64_i))
+    assert else_cyc >= 11, f"IMAD.WIDE -> BSYNC -> IADD64 must preserve >=11 cycles, got {else_cyc}"
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -2400,6 +2614,7 @@ def main():
     test_codegen_perf_optimizations()
     test_issues_2528_to_2538_regressions()
     test_issues_2506_2507_2508()
+    test_cycle3_compiler_optimizations()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()
