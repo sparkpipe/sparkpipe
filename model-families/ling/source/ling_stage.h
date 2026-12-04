@@ -256,6 +256,14 @@ static inline int32_t LingLinearMultiFp8(const LmSkinnyDenseTarget *targets, uin
 		const int32_t st = LmSkinnyDenseMultiC(LM_FMT_FP8, targets, count, src, rows, in_dim, stream, exact, 0u, LM_SKINNY_MULTI_MAX, 0, 0, 0, 0u);
 		if ( st != LM_LAUNCH_ERR_SHAPE ) return st;
 	}
+	if ( exact == 0u && count >= 2u && count <= 4u && rows > 96u && (in_dim & 127u) == 0u && (((uintptr_t)src) & 15u) == 0u ) {
+		LmStreamMulti128Args ma; uint32_t ok = 1u; memset(&ma, 0, sizeof(ma)); ma.cnt = count;
+		for ( uint32_t i = 0u; i < count; ++i ) {
+			if ( !targets[i].weight || !targets[i].output_bf16 || targets[i].output_f32 || targets[i].output_column_offset || (targets[i].output_row_stride && targets[i].output_row_stride != targets[i].output_dimension) || (targets[i].output_dimension & 1u) || (((uintptr_t)targets[i].weight) & 15u) || (((uintptr_t)targets[i].output_bf16) & 7u) || !LmStreamScaleFitsC(LM_FMT_FP8, &targets[i].scale, 1u, targets[i].output_dimension, in_dim) || targets[i].scale.row_group_stride_entries != in_dim / 128u ) { ok = 0u; break; }
+			ma.w[i] = (const uint8_t *)targets[i].weight; ma.sc[i] = targets[i].scale.data; ma.out[i] = targets[i].output_bf16; ma.n[i] = targets[i].output_dimension; ma.tp[i + 1u] = ma.tp[i] + (targets[i].output_dimension + 127u) / 128u;
+		}
+		if ( ok && ((rows + 127u) / 128u) * ma.tp[count] * 2u >= step->multiprocessors ) return LmStreamGemmMulti128LaunchC(LM_FMT_FP8, &ma, src, rows, in_dim, stream);
+	}
 	for ( uint32_t i = 0u; i < count; ++i )
 	{
 		if ( exact == 0u && rows > LM_SKINNY_ROWS_WIDE ) LmWeightPrefetchNote(stream, targets[i].weight, (uint64_t)targets[i].output_dimension * in_dim);

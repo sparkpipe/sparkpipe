@@ -582,8 +582,7 @@ macro glm52_qkv_fp8_issue(TILE_M, A_BYTES, act, w_base, row0, col_base, rows, co
         for (reg u32 kt = 0; kt < k_tiles; kt += 1) {
             if (kt + 2 < k_tiles) { depbar_le(1); barrier(); glm52_qkv_fp8_issue(TILE_M, TILE_M * 256, act, w_base, row0, col_base, rows, col_lim, k_dim, kt + 2, sp_off, tid); qmma_adv_stage(3, st_bytes, sp_off); }
             else { depbar_le(0); barrier(); }
-            moe_fp8_mma_k128_scale_acc((TILE_M / WARPS_M) / 16, (64 / ((THREADS / 32) / WARPS_M)) / 8, sc_off, sc_off + TILE_M * 256, wm_r0, wn_n0, col_base, col_lim, s_base, k_tiles, kt, lane, acc); qmma_adv_stage(3, st_bytes, sc_off);
-            barrier(); } }
+            moe_fp8_mma_k128_scale_acc((TILE_M / WARPS_M) / 16, (64 / ((THREADS / 32) / WARPS_M)) / 8, sc_off, sc_off + TILE_M * 256, wm_r0, wn_n0, col_base, col_lim, s_base, k_tiles, kt, lane, acc); qmma_adv_stage(3, st_bytes, sc_off); } }
     unroll (i = 0..((TILE_M / WARPS_M) / 16)) {
         reg u32 r0 = row0 + wm_r0 + (i << 4) + (lane >> 2);
         unroll (j = 0..((64 / ((THREADS / 32) / WARPS_M)) / 8)) {
@@ -595,7 +594,7 @@ macro glm52_qkv_fp8_issue(TILE_M, A_BYTES, act, w_base, row0, col_base, rows, co
 }
 instantiate glm52_prefill_qkv_index_mma_tpl<0, 16, 128, 1, 96> as glm52_prefill_qkv_idx_bf16_m16; instantiate glm52_prefill_qkv_index_mma_tpl<0, 32, 256, 2, 112> as glm52_prefill_qkv_idx_bf16_m32;
 instantiate glm52_prefill_qkv_index_mma_tpl<0, 64, 256, 4, 128> as glm52_prefill_qkv_idx_bf16_m64; instantiate glm52_prefill_qkv_index_mma_tpl<1, 16, 256, 1, 112> as glm52_prefill_qkv_idx_fp8_m16;
-instantiate glm52_prefill_qkv_index_mma_tpl<1, 32, 256, 2, 128> as glm52_prefill_qkv_idx_fp8_m32; instantiate glm52_prefill_qkv_index_mma_tpl<1, 64, 256, 2, 160> as glm52_prefill_qkv_idx_fp8_m64;
+instantiate glm52_prefill_qkv_index_mma_tpl<1, 32, 256, 2, 128> as glm52_prefill_qkv_idx_fp8_m32; instantiate glm52_prefill_qkv_index_mma_tpl<1, 64, 256, 2, 128> as glm52_prefill_qkv_idx_fp8_m64;
 macro ling_multi_dense_pick(plan, TILE_N, cnt, tp1, tp2, nt, out_col0, out_w, out_b16, out_f32, out_n) {
     reg u32 t_ = 0; if (cnt > 1 && nt >= tp1) { t_ = (cnt > 2 && nt >= tp2) ? 2 : 1; } out_col0 = (nt - ((t_ == 0) ? 0 : ((t_ == 1) ? tp1 : tp2))) * TILE_N;
     out_w = (t_ == 0) ? param_u64(plan, 24) : ((t_ == 1) ? param_u64(plan, 32) : param_u64(plan, 40)); out_b16 = (t_ == 0) ? param_u64(plan, 48) : ((t_ == 1) ? param_u64(plan, 56) : param_u64(plan, 64));
@@ -779,10 +778,10 @@ macro hy4_mlin_run_kloop(IS_FP8, TILE_M, TILE_N, WARPS_M, WARPS_N, STAGES, a_src
     preexit();
 }
 instantiate hy4_multi_linear_mma_tpl<0, 16, 64, 1, 8, 3, 112> as hy4_multi_linear_mxfp8_16x64; instantiate hy4_multi_linear_mma_tpl<0, 32, 64, 2, 4, 3, 128> as hy4_multi_linear_mxfp8_32x64;
-instantiate hy4_multi_linear_mma_tpl<0, 64, 64, 2, 4, 2, 160> as hy4_multi_linear_mxfp8_64x64; instantiate hy4_multi_linear_mma_tpl<0, 128, 128, 2, 4, 2, 224> as hy4_multi_linear_mxfp8_128x128;
+instantiate hy4_multi_linear_mma_tpl<0, 64, 64, 2, 4, 2, 128> as hy4_multi_linear_mxfp8_64x64; instantiate hy4_multi_linear_mma_tpl<0, 128, 128, 1, 8, 2, 160> as hy4_multi_linear_mxfp8_128x128;
 instantiate hy4_multi_linear_mma_tpl<1, 16, 64, 1, 8, 3, 112> as hy4_multi_linear_fp8_16x64; instantiate hy4_multi_linear_mma_tpl<1, 32, 64, 2, 4, 3, 128> as hy4_multi_linear_fp8_32x64;
-instantiate hy4_multi_linear_mma_tpl<1, 64, 64, 2, 4, 2, 160> as hy4_multi_linear_fp8_64x64; instantiate hy4_multi_linear_mma_tpl<1, 128, 128, 2, 4, 2, 240> as hy4_multi_linear_fp8_128x128;
-instantiate hy4_multi_linear_mma_tpl<1, 128, 128, 2, 4, 2, 240> as std_gemm_multi_fp8_128x128; instantiate hy4_multi_linear_mma_tpl<0, 128, 128, 2, 4, 2, 224> as std_gemm_multi_mxfp8_128x128;
+instantiate hy4_multi_linear_mma_tpl<1, 64, 64, 2, 4, 2, 128> as hy4_multi_linear_fp8_64x64; instantiate hy4_multi_linear_mma_tpl<1, 128, 128, 1, 8, 2, 160> as hy4_multi_linear_fp8_128x128;
+instantiate hy4_multi_linear_mma_tpl<1, 128, 128, 1, 8, 2, 160> as std_gemm_multi_fp8_128x128; instantiate hy4_multi_linear_mma_tpl<0, 128, 128, 1, 8, 2, 160> as std_gemm_multi_mxfp8_128x128;
 @pdl @concept(linear) kernel[128, 128] std_proj_head_mma_128(global u16* input_bf16, global u16* weight_bf16, global u16* output_bf16, u32 heads, u32 rows, u32 in_dim, u32 out_dim, u32 in_head_dim, u32 in_off, u32 out_head_stride) {
     shared u32 smem[2 * 128 * 32]; acqbulk(); reg u32 col0 = ctaid_x() << 6; reg u32 head = ctaid_y(); reg u32 row0 = ctaid_z() << 6; if (col0 >= out_dim || head >= heads || row0 >= rows) { preexit(); return; } reg u32 tid = tid_x();
     reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 a_sm[4]; reg u32 b_sm[4]; reg u64 a_src[4]; reg u64 b_src[4]; reg u32 a_mask = 0; reg u32 b_mask = 0; reg u32 r0 = tid >> 3; reg u32 c0 = tid & 7;

@@ -732,8 +732,16 @@ macro moe_g5n_w2_fin_shared_dot(FIXED_G5N, C, shared_w2, shared_s2, s_inter, out
     if (tid < 128) {
         if constexpr (IS_B1 == 1) { sts128(s_inter, tid << 2, ldg128_persist(ptr_add(inter_in, tid, 16))); } else { sts128(s_inter, tid << 2, ldg128_persist(ptr_add(ptr_add(inter_in, lds32(s_packed, tid >> 4), 256), tid & 15, 16))); } }
     if (tid < 16) { sts128(s_inter, 512 + (tid << 2), ldg128_persist(ptr_add(ptr_add(shared_inter_in, row, 256), tid, 16))); } barrier(); reg f32 acc = 0.0f;
+    reg u32 r0 = lds32(s_expert, 0) * hid + out_row; reg u32x4 w_cur = ldg128_stream(ptr_add(ptr_add(exp_w2, r0, (C.code == 1) ? 128 : 256), lane, 16));
+    reg f32 sc_cur = 1.0f; if constexpr (C.code == 1) { sc_cur = u32_as_f32(ldg32_persist(ptr_add(exp_s2, r0, 4))); }
     for (reg u32 slot = 0; slot < 8; slot += 1) {
-        reg f32 dot_a[1]; moe_g5n_w2_smem_dot(C, 1, exp_w2, exp_s2, s_inter, slot, lds32(s_expert, slot) * hid + out_row, lane, dot_a); if (lane == 0) { acc = fma(bf16_lo(f32_to_bf16(dot_a[0])), lds32(s_weight, slot), acc); } }
+        reg u32x4 w_nxt = pack_u32x4(0, 0, 0, 0); reg f32 sc_nxt = 1.0f;
+        if (slot + 1 < 8) { reg u32 rn = lds32(s_expert, slot + 1) * hid + out_row; w_nxt = ldg128_stream(ptr_add(ptr_add(exp_w2, rn, (C.code == 1) ? 128 : 256), lane, 16)); if constexpr (C.code == 1) { sc_nxt = u32_as_f32(ldg32_persist(ptr_add(exp_s2, rn, 4))); } }
+        reg f32 dot = 0.0f;
+        if constexpr (C.code == 1) { reg f32x4 d0; reg f32x4 d1; reg f32x4 d2; reg f32x4 d3; moe_fp8_dec4(w_cur, d0, d1, d2, d3); reg u32x4 alo_ = lds128(s_inter, (slot << 6) + (lane << 3)); reg u32x4 ahi_ = lds128(s_inter, (slot << 6) + (lane << 3) + 4); moe_fp8_dot16_dec(d0, d1, d2, d3, alo_, ahi_, dot); dot = oct_sum(fma(sc_cur, dot, 0.0f)); }
+        else { bf16_dot8_acc(dot, w_cur, lds128(s_inter, (slot << 6) + (lane << 2))); lanes_reduce_sum(16, dot); }
+        if (lane == 0) { acc = fma(bf16_lo(f32_to_bf16(dot)), lds32(s_weight, slot), acc); }
+        if (slot + 1 < 8) { w_cur = w_nxt; sc_cur = sc_nxt; } }
     reg f32 sdot = 0.0f;
     if constexpr (FIXED_G5N == 0 && C.code == 1) { moe_g5n_w2_fin_shared_dot(0, FP8_E4M3, shared_w2, shared_s2, s_inter, out_row, lane, sdot); } else { moe_g5n_w2_fin_shared_dot(1, C, shared_w2, exp_s2, s_inter, out_row, lane, sdot); }
     if (lane == 0) { stg16(ptr_add(ptr_add(out_bf16, row, hid << 1), out_row, 2), f32_to_bf16(bf16_lo(f32_to_bf16(acc)) + bf16_lo(f32_to_bf16(sdot)))); } preexit();
