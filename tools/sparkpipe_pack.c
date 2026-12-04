@@ -1591,7 +1591,13 @@ static bool SpWriterFinalizeRaw(SpRankWriter *w, const char *config_obj_json, co
     base_name = base_name != 0 ? base_name + 1 : w->final_path;
     snprintf(sidecar_path, sizeof(sidecar_path), "%s.sha256", w->final_path);
     snprintf(sidecar_line, sizeof(sidecar_line), "%s  %s\n", sha_hex, base_name);
-    return SparkWriteEntireFile(sidecar_path, sidecar_line, strlen(sidecar_line)) == SPARK_STATUS_OK;
+    if (SparkWriteEntireFile(sidecar_path, sidecar_line, strlen(sidecar_line)) != SPARK_STATUS_OK) return false;
+    SpWriteU32Le(hdr, 0x58504557u);
+    SpWriteU32Le(hdr + sizeof(uint32_t), 2u);
+    SpWriteU32Le(hdr + sizeof(uint32_t) * 2u, 0u);
+    SpWriteU32Le(hdr + sizeof(uint32_t) * 3u, 0u);
+    snprintf(sidecar_path, sizeof(sidecar_path), "%s.experts", w->final_path);
+    return SparkWriteEntireFile(sidecar_path, hdr, sizeof(hdr)) == SPARK_STATUS_OK;
 
 fail:
     free(json);

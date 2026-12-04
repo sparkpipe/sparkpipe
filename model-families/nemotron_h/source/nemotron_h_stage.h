@@ -957,7 +957,7 @@ static const CudaStageKvViewDesc kNemKv[] = {
 };
 
 static const SparkGpuStageSpec kNemSpec = {
-	NEM_TAG, NEM_REPORT_TAG, 0, NEM_TP, SPARK_NEMOTRON_H_STAGE_DEFAULT_HIDDEN, SPARK_NEMOTRON_H_STAGE_DEFAULT_VOCAB, SPARK_NEMOTRON_H_STAGE_DEFAULT_LAYERS, 1.0e-5f, 256u, 0u, 1u, (uint32_t)sizeof(NemState),
+	NEM_TAG, NEM_REPORT_TAG, 0, NEM_TP, SPARK_NEMOTRON_H_STAGE_DEFAULT_HIDDEN, SPARK_NEMOTRON_H_STAGE_DEFAULT_VOCAB, SPARK_NEMOTRON_H_STAGE_DEFAULT_LAYERS, 1.0e-5f, SPARK_NAMED_PACK_ALIGNMENT, 0u, 1u, (uint32_t)sizeof(NemState),
 	SPARK_STATUS_UNSUPPORTED, kNemKv, (uint32_t)CUDA_STAGE_ARRAY_LEN(kNemKv),
 	NemAccepts, 0, NemConfigFn, 0, NemPlanFn, NemHeadFn, 0, 0, 0, 0, 0, NemUploadFn, 0, NemRecurrentPartsFn,
 	NemReportFieldsFn, 0, 0, 0, 0, 0

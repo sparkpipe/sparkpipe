@@ -506,7 +506,7 @@ static const CudaStageKvViewDesc kMsKv[] = {
 
 static const SparkGpuStageSpec kMsSpec = {
 	.tag = MS_TAG, .report_tag = MS_REPORT_TAG, .tp_degree = MS_TP, .hidden = MS_HIDDEN, .vocab = MS_VOCAB,
-	.layers = MS_LAYERS, .epsilon = MS_RMS_EPS, .pack_alignment = 256u, .has_lanes = 1u, .has_pack = 1u,
+	.layers = MS_LAYERS, .epsilon = MS_RMS_EPS, .pack_alignment = SPARK_NAMED_PACK_ALIGNMENT, .has_lanes = 1u, .has_pack = 1u,
 	.state_bytes = (uint32_t)sizeof(MuseSparkState), .lane_refusal = SPARK_STATUS_UNSUPPORTED,
 	.kv = kMsKv, .kv_count = (uint32_t)CUDA_STAGE_ARRAY_LEN(kMsKv),
 	.accepts = MsAccepts, .config = MsConfigFn, .plan = MsPlanFn, .head = MsHeadFn,

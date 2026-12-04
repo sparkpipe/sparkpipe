@@ -644,9 +644,10 @@ static inline SparkStatus SparkGpuStageOpen(const SparkGpuStageSpec *spec, const
 	if ( spec->prepare != 0 && (status = spec->prepare(state, conf)) != SPARK_STATUS_OK ) return status;
 	if ( spec->has_pack != 0u )
 	{
-		CudaStagePackStateC *ps = (CudaStagePackStateC *)state;
+		CudaStagePackStateC *ps = (CudaStagePackStateC *)state; uint32_t alignment = 0u;
 		if ( (status = SparkNamedPackOpen(conf->rank_pack_path, SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, spec->pack_alignment, &ps->pack)) != SPARK_STATUS_OK ) return status;
 		ps->pack_open = 1u; g->pack_bytes = ps->pack.file_bytes;
+		if ( SparkNamedPackFormatU32(&ps->pack, "alignment", &alignment) == SPARK_STATUS_OK && alignment != spec->pack_alignment ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	}
 	status = spec->config != 0 ? spec->config(state, conf) : SPARK_STATUS_OK;
 	if ( status == SPARK_STATUS_OK ) status = SparkGpuStageSize(spec, state);

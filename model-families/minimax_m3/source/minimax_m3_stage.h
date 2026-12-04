@@ -488,7 +488,7 @@ static const CudaStageKvViewDesc kMm3Kv[] = {
 };
 
 static const SparkGpuStageSpec kMm3Spec = {
-	MM3_TAG, MM3_REPORT_TAG, 0, MM3_TP, MM3_HIDDEN, MM3_VOCAB, MM3_LAYERS, MM3_EPS, 256u, 0u, 1u, (uint32_t)sizeof(MinimaxM3State),
+	MM3_TAG, MM3_REPORT_TAG, 0, MM3_TP, MM3_HIDDEN, MM3_VOCAB, MM3_LAYERS, MM3_EPS, SPARK_NAMED_PACK_ALIGNMENT, 0u, 1u, (uint32_t)sizeof(MinimaxM3State),
 	SPARK_STATUS_UNSUPPORTED, kMm3Kv, (uint32_t)CUDA_STAGE_ARRAY_LEN(kMm3Kv),
 	Mm3Accepts, 0, Mm3ConfigFn, 0, Mm3PlanFn, Mm3HeadFn, Mm3GlobalTensorsFn, Mm3LayerTensorsFn, 0, 0, 0, Mm3UploadFn, 0, 0,
 	Mm3ReportFieldsFn, 0, 0, 0, 0, 0
