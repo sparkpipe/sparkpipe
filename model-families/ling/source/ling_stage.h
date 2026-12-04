@@ -30,6 +30,7 @@
 #include "inference/kernels/route.h"
 #include "inference/kernels/topk.h"
 #include "inference/kernels/topk_group.h"
+#include "inference/kernels/weight_codec.h"
 #include "inference/kernels/weight_prefetch.h"
 #include "runtime/gemm.h"
 #include "sparkpipe/spark_ling_family.h"
@@ -95,7 +96,7 @@ static_assert(sizeof(LingMultiDensePlan) == 112u && alignof(LingMultiDensePlan) 
 	offsetof(LingMultiDensePlan, out_f32) == 72u && offsetof(LingMultiDensePlan, out_dim) == 96u,
 	"LingMultiDensePlan matches skl2 blob[112, 8] ABI");
 
-typedef struct LingWeight { const void *weight; const float *scale; } LingWeight;
+typedef struct LingWeight { const void *weight; const void *scale; uint32_t codec; } LingWeight;
 
 typedef struct LingLayer
 {
@@ -132,7 +133,7 @@ static inline const CudaStageState *LingBaseC(const LingState *s) { return &s->p
 static inline const LingConfig *LingCfg(const LingState *s) { return (const LingConfig *)s->pack.base.spec->cfg; }
 
 static inline SparkStatus LingLaunchStagedGateOut(const uint16_t *primary, const uint16_t *gate, const uint16_t *norm_w,
-	const void *out_w, const float *out_s, uint16_t *output, uint32_t rows, uint32_t k_dim, uint32_t n_dim, uint32_t mode, float eps, SparkGpuStream stream)
+	const void *out_w, const void *out_s, uint16_t *output, uint32_t rows, uint32_t k_dim, uint32_t n_dim, uint32_t mode, float eps, SparkGpuStream stream)
 {
 	const bool is_fp8 = out_s != 0;
 	const uint32_t lanes = is_fp8 ? ((k_dim >> 4u) >= 32u ? 32u : 16u) : 32u;
@@ -156,7 +157,7 @@ static inline SparkStatus LingLaunchStagedGateOut(const uint16_t *primary, const
 
 static inline LmScaleTensor LingScaleOf(LingWeight w, uint32_t groups, uint32_t rows, uint32_t in_dim)
 {
-	return w.scale != 0 ? LmScaleTensorBuild(w.scale, LM_SCALE_ENCODING_F32, groups, rows, in_dim, 1u, LG_FP8_BLOCK) : LmScaleTensorNone();
+	return LmWeightCodecScaleTensorC(w.codec, w.scale, groups, rows, in_dim);
 }
 
 static inline int32_t LingLinearBf16Ex(const LingConfig *c, const uint16_t *w, const uint16_t *src, uint16_t *dst, float *dst_f32,
@@ -276,9 +277,9 @@ static inline int32_t LingLinearMultiFp8(const LmSkinnyDenseTarget *targets, uin
 static inline int32_t LingExpertProjection(const LingConfig *c, const LmLocalExpertRoutes *routes, LingWeight w, const uint16_t *src, uint16_t *dst,
 	uint32_t down, uint32_t in_dim, uint32_t out_dim, uint32_t exact, SparkGpuStream stream, bool force_stream)
 {
-	const LmWeightFormat fmt = w.scale != 0 ? LM_FMT_FP8 : LM_FMT_BF16;
+	const LmWeightFormat fmt = LmWeightCodecFormatC(w.codec);
 	const LmScaleTensor scale = LingScaleOf(w, c->local_experts, out_dim, in_dim);
-	if ( exact == 0u && (force_stream || (c->local_experts == c->experts ? routes->rows >= 64u : routes->rows >= 32u)) )
+	if ( w.codec != SPARK_WEIGHT_CODEC_MXFP4_E2M1 && exact == 0u && (force_stream || (c->local_experts == c->experts ? routes->rows >= 64u : routes->rows >= 32u)) )
 	{
 		const uint32_t expected_local = (uint32_t)(((uint64_t)routes->routes * c->local_experts + c->experts - 1u) / c->experts);
 		const int32_t launch = LmStreamGemmGroupedC(fmt, w.weight, scale, src, dst, routes->group_row_offset,
@@ -768,7 +769,8 @@ static inline SparkStatus LingExperts(LingState *state, const SparkStageRunnerSt
 		LingSkl2_ling_route_build_256(1u, 1u, 1u, 0u, 1u, stream, state->route_expert, state->route_weight, routes, c->local_experts, c->top_k, state->group_row_offset, state->route_packed_row, state->route_source_token, state->packed_weight, state->route_global, state->active_experts) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	const bool pw = CudaStagePrefillWave(step);
-	if ( !pw && rows <= (c->local_experts < c->experts ? 8u : 4u) && (layer->moe_w1.scale == 0) == (layer->moe_w3.scale == 0) && (layer->moe_w1.scale == 0) == (layer->moe_w2.scale == 0) )
+	const bool is_mxfp4 = layer->moe_w1.codec == SPARK_WEIGHT_CODEC_MXFP4_E2M1 || layer->moe_w3.codec == SPARK_WEIGHT_CODEC_MXFP4_E2M1 || layer->moe_w2.codec == SPARK_WEIGHT_CODEC_MXFP4_E2M1;
+	if ( !is_mxfp4 && !pw && rows <= (c->local_experts < c->experts ? 8u : 4u) && (layer->moe_w1.scale == 0) == (layer->moe_w3.scale == 0) && (layer->moe_w1.scale == 0) == (layer->moe_w2.scale == 0) )
 	{
 		const bool is_fp8 = layer->moe_w1.scale != 0;
 		if ( !is_fp8 || ((c->hidden % LG_FP8_BLOCK) == 0u && (c->moe_inter % LG_FP8_BLOCK) == 0u) )
@@ -801,7 +803,7 @@ static inline SparkStatus LingExperts(LingState *state, const SparkStageRunnerSt
 	const bool use_exact_moe = !pw && (exact != 0u || (c->local_experts == c->experts ? rows <= 64u : expected_local <= c->local_experts));
 	const bool use_solar_mma = exact == 0u && c->moe_inter == 80u && (pw || rows >= 256u);
 	bool fused_up_done = false;
-	if ( (layer->moe_w1.scale == 0) == (layer->moe_w3.scale == 0) )
+	if ( !is_mxfp4 && (layer->moe_w1.scale == 0) == (layer->moe_w3.scale == 0) )
 	{
 		if ( !use_exact_moe && (c->moe_inter != 80u || use_solar_mma) )
 			fused_up_done = LingLaunchMmaW1W3(state, layer, normed, expected_local, step->multiprocessors, rlim, stream);
@@ -812,8 +814,8 @@ static inline SparkStatus LingExperts(LingState *state, const SparkStageRunnerSt
 		LingExpertProjection(c, &er, layer->moe_w3, normed, state->expert_up, 0u, c->hidden, c->moe_inter, exact, stream, pw) != LM_LAUNCH_OK ||
 		LingSkl2_ling_silu_clamp_packed_256(LmVecBlocksC(c->moe_inter, LG_THREADS), routes, 1u, 0u, 1u, stream, state->expert_gate, state->expert_up, state->packed_weight, state->group_row_offset, c->local_experts, state->expert_act, c->moe_inter, (c->ffn_silu_rounded != 0u ? 1u : 0u) | (c->expert_weight_after_down == 0u ? 2u : 0u), rlim) != SPARK_GPU_SUCCESS) )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( use_solar_mma && !layer->moe_w2.scale && LingLaunchSolarW2AndFinalize(state, layer, rows, routes, step->multiprocessors, stream) ) return SPARK_STATUS_OK;
-	if ( use_exact_moe && (!layer->moe_w2.scale || (c->moe_inter % LG_FP8_BLOCK) == 0u) ) LingLaunchExactW2(state, layer, routes, stream);
+	if ( !is_mxfp4 && use_solar_mma && !layer->moe_w2.scale && LingLaunchSolarW2AndFinalize(state, layer, rows, routes, step->multiprocessors, stream) ) return SPARK_STATUS_OK;
+	if ( !is_mxfp4 && use_exact_moe && (!layer->moe_w2.scale || (c->moe_inter % LG_FP8_BLOCK) == 0u) ) LingLaunchExactW2(state, layer, routes, stream);
 	else if ( LingExpertProjection(c, &er, layer->moe_w2, state->expert_act, state->expert_out, 1u, c->moe_inter, c->hidden, exact, stream, pw) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return LingSkl2_ling_moe_local_finalize_256(LmVecBlocksC(c->hidden, LG_THREADS), rows, 1u, 0u, 1u, stream, state->expert_out, state->route_packed_row, state->route_expert, state->route_weight, state->shared_out, state->partial, c->top_k, c->local_experts, c->hidden, c->expert_weight_after_down != 0u ? 1u : 0u) == SPARK_GPU_SUCCESS
@@ -1005,8 +1007,22 @@ static inline SparkStatus LingAddWeight(LingState *state, CudaStageTensors *t, u
 	char full_name[SPARK_NAMED_PACK_MAX_NAME_BYTES];
 	SparkNamedPackEntry entry;
 	snprintf(full_name, sizeof(full_name), "layers.%u.%s", index, name);
-	if ( SparkNamedPackEntryLoad(&state->pack.pack, full_name, &entry) == SPARK_STATUS_OK && strcmp(entry.kind, "fp8_e4m3") == 0 )
-		return CudaStageTensorsAddFp8BlockChecked(t, c->tag, index, name, rows, cols, LG_FP8_BLOCK, &field->weight, (const void **)&field->scale);
+	if ( SparkNamedPackEntryLoad(&state->pack.pack, full_name, &entry) == SPARK_STATUS_OK )
+	{
+		if ( strcmp(entry.kind, "mxfp4_e2m1") == 0 )
+		{
+			field->codec = SPARK_WEIGHT_CODEC_MXFP4_E2M1;
+			CudaStageTensorsAdd(t, name, "mxfp4_e2m1", SparkWeightCodecPayloadBytes(SPARK_WEIGHT_CODEC_MXFP4_E2M1, rows, cols), &field->weight, 0u);
+			CudaStageTensorsAddScaled(t, name, ".scale", "e8m0", SparkWeightCodecScaleBytes(SPARK_WEIGHT_CODEC_MXFP4_E2M1, 1u, rows, cols), &field->scale, 0u);
+			return SPARK_STATUS_OK;
+		}
+		if ( strcmp(entry.kind, "fp8_e4m3") == 0 )
+		{
+			field->codec = SPARK_WEIGHT_CODEC_FP8_E4M3;
+			return CudaStageTensorsAddFp8BlockChecked(t, c->tag, index, name, rows, cols, LG_FP8_BLOCK, &field->weight, &field->scale);
+		}
+	}
+	field->codec = SPARK_WEIGHT_CODEC_BF16;
 	field->scale = 0;
 	CudaStageTensorsAdd(t, name, "bf16", rows * cols * sizeof(uint16_t), &field->weight, 0u);
 	return SPARK_STATUS_OK;

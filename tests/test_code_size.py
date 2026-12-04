@@ -1622,10 +1622,17 @@ CEILING = 381715
 # grain=16), 1-line keye_vl entry in skl2/models/families.skl2 reusing existing
 # skl2 kernels, keye_vl_tp16_resident_decode_stage adapter, and pure-C
 # pack-keye-vl stripping visual.*/mlp_AR.* (+622 inference, +1 skl2, +241 tools).
-CEILING = 230141
-INFERENCE_CEILING = 160820
+# LingSante-3.1-Flash (MXFP4/FP8), LingSante-3.1-Air-VL (MXFP4/BF16),
+# DaisyRose-27B (FP8/BF16), and Intern-S2-397B (BF16) drop-in extensions:
+# MXFP4 routed expert support in model-families/ling/source/ling_stage.h,
+# 7 TP16 serving adapters across ling3, qwen38_27b, and qwen38_max modules,
+# 0 new skl2 lines (families.skl2 unchanged at 248 <= 250), pure-C pack-ling
+# (tools/sparkpipe_pack_ling.h), and dense/FP8/BF16 Qwen3.5 support in
+# tools/sparkpipe_pack_qwen4.h (+175 inference, +0 skl2, +582 tools).
+CEILING = 230898
+INFERENCE_CEILING = 160995
 SKL2_CEILING = 31594
-TOOLS_CEILING = 37727
+TOOLS_CEILING = 38309
 
 
 ROOT = Path(__file__).resolve().parent.parent

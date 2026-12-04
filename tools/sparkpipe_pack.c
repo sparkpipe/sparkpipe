@@ -3145,7 +3145,6 @@ static int SpCmdPackMuseSparkDrafter(int argc, char **argv)
     return ok ? 0 : 1;
 }
 
-#include "sparkpipe_pack_qwen4.h"
 #include "sparkpipe_pack_raon1.h"
 #include "sparkpipe_pack_inkling2.h"
 #include "sparkpipe_pack_mistral4.h"
@@ -3154,12 +3153,14 @@ static int SpCmdPackMuseSparkDrafter(int argc, char **argv)
 #include "sparkpipe_pack_hy4_flash.h"
 #include "sparkpipe_pack_beam.h"
 #include "sparkpipe_pack_keye_vl.h"
+#include "sparkpipe_pack_qwen4.h"
+#include "sparkpipe_pack_ling.h"
 
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-nemotron|pack-nemotron-sigma|pack-raon1|pack-inkling2|pack-mistral4|pack-mistral4-dspark|pack-ernie55|pack-ernie55-dspark|pack-gigachat4|pack-gigachat4-mtp|pack-hy4-flash|pack-beam|pack-keye-vl> [options]\n");
+        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-qwen38|pack-ling|pack-nemotron|pack-nemotron-sigma|pack-raon1|pack-inkling2|pack-mistral4|pack-mistral4-dspark|pack-ernie55|pack-ernie55-dspark|pack-gigachat4|pack-gigachat4-mtp|pack-hy4-flash|pack-beam|pack-keye-vl> [options]\n");
         return 2;
     }
     if (strcmp(argv[1], "inspect") == 0) return SpCmdInspect(argc - 2, argv + 2);
@@ -3172,7 +3173,8 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "pack-minimax-m3") == 0) return SpCmdPackMinimaxM3(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-minimax-m3-dflash2") == 0) return SpCmdPackMinimaxM3Dflash2(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-dflash2") == 0) return SpCmdPackDflash2(argc - 2, argv + 2);
-    if (strcmp(argv[1], "pack-qwen4") == 0) return SpCmdPackQwen4(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-qwen4") == 0 || strcmp(argv[1], "pack-qwen38") == 0) return SpCmdPackQwen4(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-ling") == 0) return SpCmdPackLing(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-nemotron") == 0) return SpCmdPackNemotron(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-nemotron-sigma") == 0) return SpCmdPackNemotronSigma(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-raon1") == 0) return SpCmdPackRaon1(argc - 2, argv + 2);

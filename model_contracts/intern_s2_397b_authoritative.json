@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "model_id": "intern-s2-397b-bf16",
+  "architecture": "Qwen3_5MoeForConditionalGeneration (GatedDeltaNet 3:1 hybrid, 512E top-10 + 1 shared MoE, BF16; text backbone extracted via model.language_model.*)",
+  "variants": {
+    "bf16": {
+      "checkpoint_dir": "/mnt/cold-raid5/models/intern-s2-397b-bf16-85c1f58844e6",
+      "config_sha256": "87e279658b786051f0429e9512d9bf5d3d2ea06c04afcb3956f9915079987835",
+      "index_sha256": "08cb6f4e5301a903724662ce824929772ee39df3102b0d7968351891076f816c",
+      "tensor_count": 94964,
+      "linear_codec": "bf16",
+      "expert_codec": "bf16",
+      "adapter": "libintern_s2_397b_bf16_tp16_serving_adapter"
+    }
+  },
+  "model": {
+    "hidden_dimension": 4096,
+    "layer_count": 60,
+    "vocabulary_size": 251392,
+    "rms_norm_epsilon": 1e-06,
+    "maximum_context_tokens": 262144,
+    "mtp_layer_count": 1
+  },
+  "hybrid_attention": {
+    "period": 4,
+    "full_phase": 3,
+    "gdn_layer_count": 45,
+    "full_layer_count": 15,
+    "gdn_key_heads": 16,
+    "gdn_value_heads": 64,
+    "gdn_key_dim": 128,
+    "gdn_value_dim": 128,
+    "gdn_conv_kernel": 4,
+    "query_heads": 32,
+    "kv_heads": 2,
+    "head_dim": 256,
+    "rope_dim": 64,
+    "rope_theta": 10000000.0
+  },
+  "moe": {
+    "expert_count": 512,
+    "top_k": 10,
+    "moe_intermediate_size": 1024,
+    "shared_expert_intermediate_size": 1024
+  }
+}

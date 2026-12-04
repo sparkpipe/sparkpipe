@@ -43,12 +43,20 @@ static uint32_t Qwen38_27bServingCollectiveSequences(uint32_t rows, uint32_t tp_
 	return SparkStageCollectiveWidthRows(rows, SPARK_QWEN38_27B_STAGE_QKV_WIDTH, SPARK_QWEN38_27B_STAGE_HIDDEN);
 }
 
+#ifdef DAISYROSE_27B
+#define SPARK_QWEN38_27B_SERVING_MODEL_ID "daisyrose-27b"
+#define SPARK_QWEN38_27B_SERVING_PROGRAM "daisyrose_27b"
+#else
+#define SPARK_QWEN38_27B_SERVING_MODEL_ID "Qwen/Qwen3.8-27B"
+#define SPARK_QWEN38_27B_SERVING_PROGRAM "qwen38_27b"
+#endif
+
 static const SparkStageServingModel Qwen38_27bStageServing =
 {
 	.adapter_id = SPARK_QWEN38_27B_SERVING_ADAPTER_ID,
-	.model_id = "Qwen/Qwen3.8-27B",
+	.model_id = SPARK_QWEN38_27B_SERVING_MODEL_ID,
 	.model_revision = SPARK_QWEN38_27B_SERVING_ADAPTER_ID,
-	.program = "qwen38_27b",
+	.program = SPARK_QWEN38_27B_SERVING_PROGRAM,
 	.contract_sha256 = QWEN38_27B_CONTRACT_SHA256,
 	.module_tag = SPARK_QWEN38_27B_SERVING_MODULE_TAG,
 	.runner_model = SPARK_QWEN38_27B_SERVING_RUNNER_MODEL,
