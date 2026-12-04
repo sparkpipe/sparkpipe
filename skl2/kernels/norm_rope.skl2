@@ -7,7 +7,7 @@ macro norm_vec16_sum_pass(HAS_RES, x_row, r_row, tid, chunks16, s0, s1, s2, s3) 
         unroll (k = 0..4) { reg f32 v0 = bf16_lo(xv[k * 2]); reg f32 v1 = bf16_hi(xv[k * 2]); reg f32 v2 = bf16_lo(xv[k * 2 + 1]); reg f32 v3 = bf16_hi(xv[k * 2 + 1]); s0 = fma(v0, v0, s0); s1 = fma(v1, v1, s1); s2 = fma(v2, v2, s2); s3 = fma(v3, v3, s3); }
     }
 }
-@concept(norm_rope) template kernel[BLOCK, 96] norm_rope_vec16<HAS_RES, HAS_ROPE, QUANT_FP8>(global u32* x_bf16, if (HAS_RES == 1) global u32* res_bf16, global u32* weight_bf16, if (HAS_ROPE == 1) global u32* cos_sin_bf16, global u32* out_ptr, u32 rows, u32 chunks16, f32 eps, f32 inv_dim) {
+@concept(norm_rope) template kernel[BLOCK, 64] norm_rope_vec16<HAS_RES, HAS_ROPE, QUANT_FP8>(global u32* x_bf16, if (HAS_RES == 1) global u32* res_bf16, global u32* weight_bf16, if (HAS_ROPE == 1) global u32* cos_sin_bf16, global u32* out_ptr, u32 rows, u32 chunks16, f32 eps, f32 inv_dim) {
     shared f32 smem[8]; reg u32 row = ctaid_x(); if (row >= rows) { return; }
     reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); ureg u64 x_row = ptr_add(x_bf16, row * chunks16, 32);
     ureg u64 o_row = ptr_add(out_ptr, row * chunks16, QUANT_FP8 == 1 ? 16 : 32); reg f32 s0 = 0.0f; reg f32 s1 = 0.0f; reg f32 s2 = 0.0f; reg f32 s3 = 0.0f;
