@@ -81,5 +81,5 @@ static inline int32_t LmCellMmaStridedExpertsC(LmWeightFormat fmt, const void *w
 		SparkGpuArgP(w), SparkGpuArgP(act), SparkGpuArgP(ob), SparkGpuArgP(0), SparkGpuArgP(0), SparkGpuArgP(sc.data), SparkGpuArgP(sc.global_data), SparkGpuArgP(gro), SparkGpuArgP(ap != 0u ? (const uint32_t *)0 : rst), SparkGpuArgP(0),
 		SparkGpuArgU32(wc), SparkGpuArgU32((uint32_t)sc.group_stride_entries), SparkGpuArgU32((uint32_t)sc.row_group_stride_entries), SparkGpuArgU32(1u), SparkGpuArgU32(1u | (sl << 8u)), SparkGpuArgU32(gr), SparkGpuArgU32(0xffffffffu), SparkGpuArgU32(k), SparkGpuArgU32(n), SparkGpuArgU32(n), SparkGpuArgU32(0u)
 	};
-	return LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt), (n + 63u) / 64u, gr, sl, 128u, 1u, 0u, sm, ga, 21u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	LmLinearSkl2CheckGemmArgs(ga, 21u); return LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt), (n + 63u) / 64u, gr, sl, 128u, 1u, 0u, sm, ga, 21u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }

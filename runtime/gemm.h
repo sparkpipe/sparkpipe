@@ -100,7 +100,7 @@ static inline int32_t LmGemmDispatchC(LmWeightFormat fmt_b, LmFormatMeta mb, uin
 				SparkGpuArgU32(rg), SparkGpuArgU32(grid.mode_flags), SparkGpuArgU32(grid.rows_or_groups), SparkGpuArgU32(src_cnt),
 				SparkGpuArgU32(input_dimension), SparkGpuArgU32(output_dimension), SparkGpuArgU32(args->output_row_stride), SparkGpuArgU32(args->output_column_offset)
 			};
-			return LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt_b), grid.gx, grid.gy, grid.gz, 128u, 1u, 0u, stream, ga, 21u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+			LmLinearSkl2CheckGemmArgs(ga, 21u); return LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt_b), grid.gx, grid.gy, grid.gz, 128u, 1u, 0u, stream, ga, 21u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 		}
 	}
 }

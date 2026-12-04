@@ -2152,6 +2152,245 @@ int main(void) {
         assert run_asan.returncode == 0, run_asan.stderr
 
 
+def sim_sm121_lane(insns, lane_id, cbank, gmem):
+    regs = [0] * 256
+    preds = [False] * 8
+    preds[7] = True
+
+    def gr(r):
+        return 0 if (r & 0xFF) == 0xFF else (regs[r & 0xFF] & 0xFFFFFFFF)
+
+    def sr_wr(r, v):
+        if (r & 0xFF) != 0xFF:
+            regs[r & 0xFF] = v & 0xFFFFFFFF
+
+    def sxt(v, bits):
+        m = 1 << (bits - 1)
+        return ((v & ((1 << bits) - 1)) ^ m) - m
+
+    pc = 0
+    steps = 0
+    while 0 <= pc < len(insns):
+        steps += 1
+        assert steps < 10000, f"SASS VM infinite loop at pc={pc}"
+        lo, hi = insns[pc]
+        opc12 = lo & 0xFFF
+        opc16 = lo & 0xFFFF
+        p_idx = (lo >> 12) & 7
+        p_neg = ((lo >> 15) & 1) != 0
+        p_ok = (not preds[p_idx]) if p_neg else preds[p_idx]
+        rd = (lo >> 16) & 0xFF
+        ra = (lo >> 24) & 0xFF
+        op32 = (lo >> 32) & 0xFFFFFFFF
+        rc = hi & 0xFF
+        if opc16 in (0x7918, 0x79C3, 0x77AC, 0x7945, 0x7941, 0x782E, 0x782D):
+            pc += 1
+            continue
+        if opc12 == 0x94D:
+            if p_ok:
+                break
+            pc += 1
+            continue
+        if opc12 == 0x947:
+            if p_ok:
+                off4 = ((lo >> 16) & 0xFF) | (((lo >> 34) & 0x3FFFFFFF) << 8) | ((hi & 0x3FFFF) << 38)
+                delta = sxt(off4, 56) << 2
+                pc += 1 + (delta // 16)
+            else:
+                pc += 1
+            continue
+        if opc16 == 0x7919:
+            sr_id = (hi >> 8) & 0xFF
+            sr_wr(rd, lane_id if sr_id in (0x00, 0x21) else 0)
+        elif opc16 == 0x7B82:
+            coff = ((lo >> 40) & 0xFFFF) << 2
+            sr_wr(rd, struct.unpack_from("<I", cbank, coff)[0])
+            if (hi & 0xFF00) == 0x0A00:
+                sr_wr(rd + 1, struct.unpack_from("<I", cbank, coff + 4)[0])
+        elif opc12 in (0x202, 0x802):
+            if p_ok:
+                sr_wr(rd, gr(op32 & 0xFF) if opc12 == 0x202 else op32)
+        elif opc12 in (0x210, 0x810):
+            if p_ok:
+                va = (-gr(ra) if ((hi >> 8) & 1) else gr(ra)) & 0xFFFFFFFF
+                vb = (gr(op32 & 0xFF) if opc12 == 0x210 else op32) & 0xFFFFFFFF
+                if opc12 == 0x210 and ((lo >> 63) & 1):
+                    vb = (-vb) & 0xFFFFFFFF
+                sr_wr(rd, (va + vb + gr(rc)) & 0xFFFFFFFF)
+        elif opc16 == 0x7235:
+            a64 = gr(ra) | (gr(ra + 1) << 32)
+            rb = op32 & 0xFF
+            b64 = gr(rb) | (gr(rb + 1) << 32)
+            if (hi >> 8) & 1:
+                a64 = -a64
+            if (lo >> 63) & 1:
+                b64 = -b64
+            r64 = (a64 + b64) & 0xFFFFFFFFFFFFFFFF
+            sr_wr(rd, r64 & 0xFFFFFFFF)
+            sr_wr(rd + 1, r64 >> 32)
+        elif opc16 in (0x7824, 0x7224):
+            vb = gr(op32 & 0xFF) if opc16 == 0x7224 else op32
+            sr_wr(rd, (gr(ra) * vb + gr(rc)) & 0xFFFFFFFF)
+        elif opc16 in (0x7825, 0x7225):
+            vb = gr(op32 & 0xFF) if opc16 == 0x7225 else op32
+            c64 = 0 if rc == 0xFF else (gr(rc) | (gr(rc + 1) << 32))
+            r64 = (gr(ra) * vb + c64) & 0xFFFFFFFFFFFFFFFF
+            sr_wr(rd, r64 & 0xFFFFFFFF)
+            sr_wr(rd + 1, r64 >> 32)
+        elif opc16 in (0x7819, 0x7219):
+            sh = (gr(op32 & 0xFF) if opc16 == 0x7219 else op32) & 31
+            if (hi & 0x10000) != 0:
+                cv = gr(rc)
+                if (hi & 0x200) == 0 and (cv & 0x80000000):
+                    sr_wr(rd, ((cv - 0x100000000) >> sh) & 0xFFFFFFFF)
+                else:
+                    sr_wr(rd, cv >> sh)
+            else:
+                sr_wr(rd, ((gr(ra) << sh) | (0 if sh == 0 else (gr(rc) >> (32 - sh)))) & 0xFFFFFFFF)
+        elif opc16 in (0x7812, 0x7212):
+            vb = gr(op32 & 0xFF) if opc16 == 0x7212 else op32
+            va, vc, lut = gr(ra), gr(rc), (hi >> 8) & 0xFF
+            out = 0
+            for b in range(8):
+                t = va if (b & 4) else (~va & 0xFFFFFFFF)
+                t &= vb if (b & 2) else (~vb & 0xFFFFFFFF)
+                t &= vc if (b & 1) else (~vc & 0xFFFFFFFF)
+                if (lut >> b) & 1:
+                    out |= t
+            sr_wr(rd, out)
+        elif opc16 in (0x780C, 0x720C):
+            vb = gr(op32 & 0xFF) if opc16 == 0x720C else op32
+            va = gr(ra)
+            if (hi >> 9) & 1:
+                va, vb = sxt(va, 32), sxt(vb, 32)
+            cmp_op = (hi >> 12) & 7
+            pd = (hi >> 17) & 7
+            preds[pd] = {1: va < vb, 2: va == vb, 3: va <= vb, 4: va > vb, 5: va != vb, 6: va >= vb}[cmp_op]
+        elif opc16 in (0x7807, 0x7207):
+            vb = gr(op32 & 0xFF) if opc16 == 0x7207 else op32
+            sp = (hi >> 23) & 7
+            cond = (not preds[sp]) if ((hi >> 26) & 1) else preds[sp]
+            sr_wr(rd, gr(ra) if cond else vb)
+        elif opc12 == 0x981:
+            if p_ok:
+                addr = ((gr(ra) | (gr(ra + 1) << 32)) + sxt(lo >> 40, 24)) & 0xFFFFFFFFFFFFFFFF
+                sr_wr(rd, struct.unpack_from("<I", gmem, addr)[0])
+        elif opc12 == 0x986:
+            if p_ok:
+                rval = (lo >> 32) & 0xFF
+                addr = ((gr(ra) | (gr(ra + 1) << 32)) + sxt(lo >> 40, 24)) & 0xFFFFFFFFFFFFFFFF
+                struct.pack_into("<I", gmem, addr, gr(rval))
+        else:
+            raise AssertionError(f"unhandled SASS op at pc={pc}: lo={lo:#x} hi={hi:#x}")
+        pc += 1
+
+
+def test_issues_2506_2507_2508():
+    coll_txt = (SKL2_DIR / "kernels" / "collective.skl2").read_text(encoding="utf-8")
+    assert "mesh_u32_divmod" not in coll_txt and "u32_divmod(" in coll_txt
+
+    with tempfile.TemporaryDirectory() as td:
+        abi_skl = pathlib.Path(td) / "abi_test.skl2"
+        abi_hdr = pathlib.Path(td) / "abi_test_embedded.h"
+        abi_skl.write_text(
+            "kernel[128, 32] k_abi(global u32* p, u32 n, u64 stride, blob[128, 64] tmap) {\n"
+            "    if (tid_x() < n) { stg32(ptr_add(p, tid_x(), 4), u64_lo(stride) + param_u32(tmap, 0)); }\n"
+            "}\n"
+            "kernel[32, 16] k_zero() { return; }\n",
+            encoding="utf-8",
+        )
+        r_hdr = run_skl2c(["--arch", "sm_121a", "--prefix", "AbiTest", "--emit-header", str(abi_hdr), str(abi_skl)])
+        assert r_hdr.returncode == 0, r_hdr.stderr
+
+        c_src = pathlib.Path(td) / "host_abi.c"
+        c_src.write_text(
+            f'#include "sparkpipe/spark_gpu.h"\n#include "{abi_hdr}"\n'
+            "SparkGpuError test_ok(const void *p, uint32_t n, uint64_t st, const uint8_t (*tm)[128], uint32_t dyn, SparkGpuStream s) {\n"
+            "    const SparkGpuArg ga[4] = { SG_P(p), SG_U32(n), SG_U64(st), SG_V_ALIGN(*tm, 64u) };\n"
+            "    (void)AbiTest_k_abi(1u, 1u, 1u, 0u, 0u, s, p, n, st, *tm);\n"
+            "    (void)AbiTest_k_zero(1u, 1u, 1u, 0u, 0u, s);\n"
+            "    (void)AbiTestLaunchArgs(dyn, 1u, 1u, 1u, 128u, 0u, 0u, s, ga, 4u);\n"
+            "    return ABITEST_LAUNCH(ABITEST_k_abi, 1u, 1u, 1u, 128u, 0u, 0u, s, SG_P(p), SG_U32(n), SG_U64(st), SG_V_ALIGN(*tm, 64u));\n"
+            "}\n"
+            "#if BAD_CASE == 1\n"
+            "SparkGpuError b1(const void *p, uint32_t n, SparkGpuStream s) { return ABITEST_LAUNCH(ABITEST_k_abi, 1u, 1u, 1u, 128u, 0u, 0u, s, SG_P(p), SG_U32(n)); }\n"
+            "#elif BAD_CASE == 2\n"
+            "SparkGpuError b2(const void *p, uint64_t n, uint64_t st, const uint8_t (*tm)[128], SparkGpuStream s) { return ABITEST_LAUNCH(ABITEST_k_abi, 1u, 1u, 1u, 128u, 0u, 0u, s, SG_P(p), SG_U64(n), SG_U64(st), SG_V_ALIGN(*tm, 64u)); }\n"
+            "#elif BAD_CASE == 3\n"
+            "SparkGpuError b3(const void *p, uint32_t n, uint64_t st, const uint8_t (*tm)[128], SparkGpuStream s) { return ABITEST_LAUNCH(ABITEST_k_abi, 1u, 1u, 1u, 128u, 0u, 0u, s, SG_P(p), SG_U32(n), SG_U64(st), SG_V_ALIGN(*tm, 8u)); }\n"
+            "#elif BAD_CASE == 4\n"
+            "SparkGpuError b4(SparkGpuStream s) { return ABITEST_LAUNCH(ABITEST_k_zero, 1u, 1u, 1u, 32u, 0u, 0u, s, SG_U32(1u)); }\n"
+            "#elif BAD_CASE == 5\n"
+            "SparkGpuError b5(SparkGpuStream s) { return AbiTestLaunchArgs(99u, 1u, 1u, 1u, 32u, 0u, 0u, s, 0, 0u); }\n"
+            "#endif\n",
+            encoding="utf-8",
+        )
+        cc_base = ["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I.", "-Iinclude", "-c", str(c_src), "-o", "/dev/null"]
+        ok_res = subprocess.run(cc_base, cwd=ROOT, capture_output=True, text=True)
+        assert ok_res.returncode == 0, ok_res.stderr
+        for bad_id, exp_sym in ((1, "SparkGpuAbiCountFail"), (2, "SparkGpuAbiParamFail"), (3, "SparkGpuAbiParamFail"), (4, "SparkGpuAbiCountFail"), (5, "SparkGpuAbiIdFail")):
+            bad_res = subprocess.run([*cc_base, f"-DBAD_CASE={bad_id}"], cwd=ROOT, capture_output=True, text=True)
+            assert bad_res.returncode != 0 and exp_sym in bad_res.stderr, (bad_id, bad_res.returncode, bad_res.stderr)
+
+        reg_skl = pathlib.Path(td) / "reg_compact.skl2"
+        reg_cub = pathlib.Path(td) / "reg_compact.cubin"
+        reg_man = pathlib.Path(td) / "reg_compact.manifest"
+        reg_skl.write_text(
+            "kernel[256, 96] k_compact(global u32* src, global u32* dst, u32 n, u32 salt) {\n"
+            "    reg u32 tid = tid_x();\n"
+            "    reg u32 acc = salt ^ 0x13579BDF;\n"
+            "    for (reg u32 i = tid; i < n; i += 32) {\n"
+            "        reg u32 v = ldg32_stream(ptr_add(src, i, 4));\n"
+            "        if ((i & 1) != 0) {\n"
+            "            reg u32 zext = (v << 12) >> 12;\n"
+            "            reg u32 t1 = (zext + 0x13579BDF) ^ (i * 5);\n"
+            "            acc = acc + t1;\n"
+            "        } else {\n"
+            "            reg u32 t2 = (v ^ 0x2468ACE1) + (i * 3);\n"
+            "            acc = acc ^ t2;\n"
+            "        }\n"
+            "    }\n"
+            "    reg u64 out_p = ptr_add(dst, mul_wide_u32(tid, 4), 1);\n"
+            "    stg32(out_p, acc);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        r_reg = run_skl2c(["--arch", "sm_121a", str(reg_skl), "-o", str(reg_cub), "--manifest", str(reg_man)])
+        assert r_reg.returncode == 0, r_reg.stderr
+        m_reg = re.search(r"^kernel k_compact short k_compact registers (\d+)\b", reg_man.read_text(encoding="utf-8"), re.M)
+        assert m_reg is not None
+        used_regs = int(m_reg.group(1))
+        assert 16 <= used_regs <= 28, f"expected compacted registers <= 28 (6 CTAs/SM on SM121), got {used_regs}"
+        blob = reg_cub.read_bytes()
+        sections = list(cubin_code(blob))
+        insns = sections[0][1]
+        assert misaligned_wide_operands(insns) == []
+
+        n_elems, salt = 96, 0xA5A55A5A
+        src_vals = [((i * 2654435761) + 17) & 0xFFFFFFFF for i in range(n_elems)]
+        gmem = bytearray(4096)
+        src_off, dst_off = 256, 1024
+        for i, v in enumerate(src_vals):
+            struct.pack_into("<I", gmem, src_off + i * 4, v)
+        cbank = bytearray(0x400)
+        struct.pack_into("<QQII", cbank, 0x380, src_off, dst_off, n_elems, salt)
+        for lane in range(32):
+            sim_sm121_lane(insns, lane, cbank, gmem)
+        for lane in range(32):
+            acc = (salt ^ 0x13579BDF) & 0xFFFFFFFF
+            for i in range(lane, n_elems, 32):
+                v = src_vals[i]
+                if i & 1:
+                    zext = v & 0x000FFFFF
+                    t1 = ((zext + 0x13579BDF) & 0xFFFFFFFF) ^ ((i * 5) & 0xFFFFFFFF)
+                    acc = (acc + t1) & 0xFFFFFFFF
+                else:
+                    t2 = ((v ^ 0x2468ACE1) + ((i * 3) & 0xFFFFFFFF)) & 0xFFFFFFFF
+                    acc = (acc ^ t2) & 0xFFFFFFFF
+            got = struct.unpack_from("<I", gmem, dst_off + lane * 4)[0]
+            assert got == acc, f"SASS VM lane {lane} mismatch: got {got:#x} expected {acc:#x}"
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -2160,6 +2399,7 @@ def main():
     test_audit_c_compiler_fixes()
     test_codegen_perf_optimizations()
     test_issues_2528_to_2538_regressions()
+    test_issues_2506_2507_2508()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()

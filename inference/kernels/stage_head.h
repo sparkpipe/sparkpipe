@@ -25,9 +25,12 @@ typedef struct LmStageHeadCertified { const uint8_t *payload; const float *scale
 
 static inline SparkGpuError LmStageRmsNormDispatch(uint32_t nf32, uint32_t rnd, uint32_t r, SparkGpuStream s, const uint16_t *in, const void *w, uint16_t *out, uint32_t dim, float eps)
 {
+	const SparkGpuArg a[8] = { SG_P(in), SG_P(0), SG_P(w), SG_P(0), SG_P(out), SG_U32(dim), SG_U32(dim), SG_F32(eps) };
 	const uint32_t id = nf32 != 0u ? (rnd != 0u ? NORMSKL2_fused_residual_rmsnorm_f32_round_pdl_bf16x8 : NORMSKL2_fused_residual_rmsnorm_f32_generic_pdl_exact_bf16x8)
 		: (rnd != 0u ? NORMSKL2_fused_residual_rmsnorm_bf16_round_pdl_bf16x8 : NORMSKL2_fused_residual_rmsnorm_bf16_pdl_bf16x8);
-	return NORM_SKL2_LAUNCH(1u, id, r, 1u, 256u, 0u, s, SG_P(in), SG_P(0), SG_P(w), SG_P(0), SG_P(out), SG_U32(dim), SG_U32(dim), SG_F32(eps));
+	NormSkl2CheckArgs(NORMSKL2_fused_residual_rmsnorm_f32_round_pdl_bf16x8, a, 8u); NormSkl2CheckArgs(NORMSKL2_fused_residual_rmsnorm_f32_generic_pdl_exact_bf16x8, a, 8u);
+	NormSkl2CheckArgs(NORMSKL2_fused_residual_rmsnorm_bf16_round_pdl_bf16x8, a, 8u); NormSkl2CheckArgs(NORMSKL2_fused_residual_rmsnorm_bf16_pdl_bf16x8, a, 8u);
+	return NormSkl2LaunchArgs(id, r, 1u, 1u, 256u, 1u, 0u, s, a, 8u);
 }
 
 static inline SparkGpuError LmStageHeadLogitsRows(uint32_t r, uint32_t voc, SparkGpuStream s, const uint16_t *n, const uint16_t *hw, float *lg, uint32_t hid, uint32_t ls)

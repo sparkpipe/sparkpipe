@@ -239,6 +239,7 @@ def main():
             "k3_split_fused_proj_256",
         ]),
         ("skl2/kernels/hyperconn.skl2", ["hc_expand_streams_256", "hc_streams_mean_256"]),
+        ("skl2/kernels/collective.skl2", ["runner_pass_older_keys_u128"]),
     ]
 
     test_all_shipped_kernels_emit_c99()
@@ -606,6 +607,26 @@ def main():
     hhf = read_bf16_buf(hh_b)
     assert_close("hc_streams_mean_256", read_bf16_buf(hm_b), hhf, atol=1e-2, rtol=1e-2)
     checked += 2
+
+    # 24. runner_pass_older_keys_u128 (#2508 exact O(1) reciprocal u32_divmod on non-pow2 grain + large quotient)
+    for deg_k, grain_k, first_loc in ((3, 3, 4096), (4, 7, 2051), (2, 4, 512)):
+        rpr_k, sb_k = 18, 16
+        tot_keys = first_loc + deg_k * rpr_k + 32
+        gath_vals = [(i * 17 + 5) & 0xFF for i in range(deg_k * rpr_k * sb_k)]
+        gath_b, gath_p = make_u8_buf(gath_vals)
+        lat_b, lat_p = make_u8_buf([0] * (tot_keys * sb_k))
+        fns["runner_pass_older_keys_u128"](2, deg_k, 1, 0, deg_k, grain_k, sb_k, gath_p, first_loc, rpr_k, tot_keys, lat_p)
+        exp_lat = [0] * (tot_keys * sb_k)
+        for rk in range(deg_k):
+            for rem in range(rpr_k):
+                loc = first_loc + rem
+                q, r = divmod(loc, grain_k)
+                pos = (q * deg_k + rk) * grain_k + r
+                if pos < tot_keys:
+                    src_o = (rk * rpr_k + rem) * sb_k
+                    exp_lat[pos * sb_k:(pos + 1) * sb_k] = gath_vals[src_o:src_o + sb_k]
+        assert list(lat_b) == exp_lat, f"runner_pass_older_keys_u128 mismatch for deg={deg_k}, grain={grain_k}"
+    checked += 1
 
     test_mutation_detection()
     test_c99_shared_offsets_and_cluster_lds32()
