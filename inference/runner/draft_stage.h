@@ -38,7 +38,7 @@ static inline void SparkDraftPlanFinish(uint32_t max_drafts, SparkDraftProposePl
 {
 	plan->drafts = plan->requested < max_drafts ? plan->requested : max_drafts;
 	if ( plan->drafts > plan->limit - 1u ) plan->drafts = plan->limit - 1u;
-	plan->tree = plan->limit > (plan->requested > plan->drafts ? plan->requested : plan->drafts) + 1u ? 1u : 0u;
+	plan->tree = (uint64_t)plan->limit > (uint64_t)(plan->requested > plan->drafts ? plan->requested : plan->drafts) + 1u ? 1u : 0u;
 }
 
 static inline SparkStatus SparkDraftStageProposeRingBegin(DsparkRingPool *ring, const SparkDraftServerRequest *req, uint64_t first,
@@ -82,7 +82,7 @@ static inline SparkStatus SparkDraftStageProposePagedBegin(DsparkPagedPool *page
 #define DSPARK_GRID_PREPARE_RING(FN, STATE_T, DRAFT_T, VOCAB, BLK, WIN, SLID, PER_ROW, SPL_KEYS) \
 	static SparkStatus FN(STATE_T *st, DsparkRingSequence *seq, uint32_t anchor, uint64_t pos, uint64_t chk, const SparkRowSampling *samp, uint32_t tree, uint32_t *spl_out) { \
 		DRAFT_T *d = st->forward.host_draft; \
-		if ( anchor >= (VOCAB) || pos + (BLK) > UINT32_MAX ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); \
+		if ( anchor >= (VOCAB) || pos > UINT32_MAX - (uint32_t)(BLK) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); \
 		memset(d, 0, offsetof(DRAFT_T, valid)); d->cache = seq->cache; \
 		for ( uint32_t r = 0u; r < (BLK); r++ ) d->positions[r] = (uint32_t)(pos + r); \
 		d->anchor = anchor; d->mask = st->mask_token; d->greedy = samp->inverse_temperature > 0.0f ? 0u : 1u; d->seed = samp->seed; \

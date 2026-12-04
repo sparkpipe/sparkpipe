@@ -10,46 +10,36 @@ typedef struct SpR1Cfg
     char default_name[64];
 } SpR1Cfg;
 
-static uint32_t SpR1F32Bits(float v)
-{
-    uint32_t b = 0u;
-    memcpy(&b, &v, sizeof(b));
-    return b;
-}
-
-static uint32_t SpR1Pad128(uint32_t v)
-{
-    return v == 0u ? 0u : ((v + 127u) / 128u) * 128u;
-}
-
-static const SpTensorMeta *SpR1Need(const SpCheckpoint *ckpt, const char *name)
-{
+static uint32_t SpR1F32Bits(float v) { uint32_t b = 0u; memcpy(&b, &v, sizeof(b)); return b; }
+static uint32_t SpR1Pad128(uint32_t v) { return (v == 0u || v > UINT32_MAX - 127u) ? 0u : ((v + 127u) / 128u) * 128u; }
+static const SpTensorMeta *SpR1Need(const SpCheckpoint *ckpt, const char *name) {
     const SpTensorMeta *tm = SpFindTensor(ckpt, name);
     if (tm == 0) fprintf(stderr, "sparkpipe_pack pack-raon1: missing tensor %s\n", name);
     return tm;
 }
 
-static uint64_t SpR1Elems(const SpTensorMeta *tm)
-{
+static uint64_t SpR1Elems(const SpTensorMeta *tm) {
     uint64_t n = 1u;
-    uint32_t d;
-    for (d = 0u; d < tm->ndim; ++d) n *= tm->shape[d];
-    return n;
-}
-
-static void SpR1JsonU32(const SparkJsonDocument *doc, int32_t obj, const char *key, uint32_t *out)
-{
-    int32_t tok = SparkJsonFindObjectMember(doc, obj, key);
-    uint64_t u = 0u;
-    if (tok >= 0 && SparkJsonGetUInt64(doc, tok, &u) == SPARK_STATUS_OK) *out = (uint32_t)u;
-}
-
-static void SpR1JsonF32(const SparkJsonDocument *doc, int32_t obj, const char *key, float *out)
-{
-    int32_t tok = SparkJsonFindObjectMember(doc, obj, key);
-    float fv = 0.0f;
-    if (tok >= 0 && SparkJsonGetFloat(doc, tok, &fv) == SPARK_STATUS_OK) *out = fv;
-}
+    for (uint32_t d = 0u; d < tm->ndim; ++d) {
+        if (tm->shape[d] != 0u && n > UINT64_MAX / tm->shape[d]) return UINT64_MAX;
+        n *= tm->shape[d]; }
+    return n; }
+static const uint8_t *SpR1Raw(const SpCheckpoint *ckpt, const char *name, uint64_t elems, const SpTensorMeta **out_tm) {
+    const SpTensorMeta *tm = SpR1Need(ckpt, name);
+    const size_t w = tm != 0 ? SpSrcDtypeWidth(tm->dtype) : 0u;
+    if (tm == 0 || w == 0u || elems > UINT64_MAX / w || SpR1Elems(tm) != elems || (tm->data_end - tm->data_begin) != elems * w) {
+        if (tm != 0) fprintf(stderr, "sparkpipe_pack pack-raon1: bad tensor span or shape for %s\n", name);
+        return 0; }
+    if (out_tm != 0) *out_tm = tm;
+    return ckpt->shards[tm->shard_index].base + tm->data_begin; }
+static bool SpR1JsonU32(const SparkJsonDocument *doc, int32_t obj, const char *key, uint32_t *out) {
+    int32_t tok = SparkJsonFindObjectMember(doc, obj, key); uint64_t u = 0u;
+    if (tok < 0) return true;
+    if (SparkJsonGetUInt64(doc, tok, &u) != SPARK_STATUS_OK || u > UINT32_MAX) return false;
+    *out = (uint32_t)u; return true; }
+static void SpR1JsonF32(const SparkJsonDocument *doc, int32_t obj, const char *key, float *out) {
+    int32_t tok = SparkJsonFindObjectMember(doc, obj, key); float fv = 0.0f;
+    if (tok >= 0 && SparkJsonGetFloat(doc, tok, &fv) == SPARK_STATUS_OK) *out = fv; }
 
 static bool SpR1ParseConfig(const char *source_dir, SpR1Cfg *c)
 {
@@ -58,7 +48,7 @@ static bool SpR1ParseConfig(const char *source_dir, SpR1Cfg *c)
     int32_t root, tok, rda, arr, steer, al;
     char *mtype = 0, *act = 0, *def_eff = 0;
     uint64_t u = 0u;
-    bool bv = false;
+    bool bv = false, jok = true;
     uint32_t i, n;
     memset(c, 0, sizeof(*c));
     c->rms_eps = 1.0e-5f; c->mla_eps = 1.0e-6f; c->mhc_eps = 1.0e-5f;
@@ -75,38 +65,37 @@ static bool SpR1ParseConfig(const char *source_dir, SpR1Cfg *c)
         free(mtype); SparkJsonDocumentDestroy(&doc); return false;
     }
     snprintf(c->default_name, sizeof(c->default_name), "%s", mtype);
-    SpR1JsonU32(&doc, root, "hidden_size", &c->hidden);
-    SpR1JsonU32(&doc, root, "num_hidden_layers", &c->layers);
-    SpR1JsonU32(&doc, root, "vocab_size", &c->vocab);
-    SpR1JsonU32(&doc, root, "num_attention_heads", &c->mla_heads);
-    SpR1JsonU32(&doc, root, "q_lora_rank", &c->q_lora);
-    SpR1JsonU32(&doc, root, "kv_lora_rank", &c->kv_lora);
-    SpR1JsonU32(&doc, root, "intermediate_size", &c->dense_inter);
+    jok = SpR1JsonU32(&doc, root, "hidden_size", &c->hidden) && jok;
+    jok = SpR1JsonU32(&doc, root, "num_hidden_layers", &c->layers) && jok;
+    jok = SpR1JsonU32(&doc, root, "vocab_size", &c->vocab) && jok;
+    jok = SpR1JsonU32(&doc, root, "num_attention_heads", &c->mla_heads) && jok;
+    jok = SpR1JsonU32(&doc, root, "q_lora_rank", &c->q_lora) && jok;
+    jok = SpR1JsonU32(&doc, root, "kv_lora_rank", &c->kv_lora) && jok;
+    jok = SpR1JsonU32(&doc, root, "intermediate_size", &c->dense_inter) && jok;
     tok = SparkJsonFindObjectMember(&doc, root, "tie_word_embeddings");
     if (tok >= 0 && SparkJsonGetBoolean(&doc, tok, &bv) == SPARK_STATUS_OK) c->is_tied = bv ? 1u : 0u;
     SpR1JsonF32(&doc, root, "rms_norm_eps", &c->rms_eps);
     SpR1JsonF32(&doc, root, "mla_latent_norm_eps", &c->mla_eps);
-    SpR1JsonU32(&doc, root, "per_layer_embedding_dim", &c->ple_dim);
+    jok = SpR1JsonU32(&doc, root, "per_layer_embedding_dim", &c->ple_dim) && jok;
     tok = SparkJsonFindObjectMember(&doc, root, "hidden_act");
     if (tok >= 0 && SparkJsonCopyString(&doc, tok, &act) == SPARK_STATUS_OK && strcmp(act, "situ") == 0) c->use_situ = 1u;
     c->first_moe_layer = c->layers;
-    SpR1JsonU32(&doc, root, "num_experts", &c->experts);
+    jok = SpR1JsonU32(&doc, root, "num_experts", &c->experts) && jok;
     if (c->experts > 0u)
     {
         uint32_t nsh = 1u;
-        SpR1JsonU32(&doc, root, "num_experts_per_token", &c->top_k);
-        SpR1JsonU32(&doc, root, "moe_intermediate_size", &c->src_moe_inter);
-        SpR1JsonU32(&doc, root, "num_shared_experts", &nsh);
-        SpR1JsonU32(&doc, root, "first_k_dense_replace", &c->first_moe_layer);
+        jok = SpR1JsonU32(&doc, root, "num_experts_per_token", &c->top_k) && jok;
+        jok = SpR1JsonU32(&doc, root, "moe_intermediate_size", &c->src_moe_inter) && jok;
+        jok = SpR1JsonU32(&doc, root, "num_shared_experts", &nsh) && jok;
+        jok = SpR1JsonU32(&doc, root, "first_k_dense_replace", &c->first_moe_layer) && jok;
         SpR1JsonF32(&doc, root, "routed_scaling_factor", &c->route_scale);
-        c->src_shared_inter = c->src_moe_inter * nsh;
-        c->moe_inter = SpR1Pad128(c->src_moe_inter);
-        c->shared_inter = SpR1Pad128(c->src_shared_inter);
+        if (nsh == 0u || c->src_moe_inter == 0u || c->src_moe_inter > (UINT32_MAX - 127u) / nsh) jok = false;
+        else { c->src_shared_inter = c->src_moe_inter * nsh; c->moe_inter = SpR1Pad128(c->src_moe_inter); c->shared_inter = SpR1Pad128(c->src_shared_inter); }
     }
     rda = SparkJsonFindObjectMember(&doc, root, "rda_config");
     if (rda >= 0)
     {
-        SpR1JsonU32(&doc, rda, "num_heads", &c->rda_heads);
+        jok = SpR1JsonU32(&doc, rda, "num_heads", &c->rda_heads) && jok;
         arr = SparkJsonFindObjectMember(&doc, rda, "rda_layers");
         if (arr >= 0)
         {
@@ -134,26 +123,23 @@ static bool SpR1ParseConfig(const char *source_dir, SpR1Cfg *c)
     }
     free(mtype); free(act); free(def_eff);
     SparkJsonDocumentDestroy(&doc);
-    return c->hidden > 0u && c->layers > 0u && c->layers <= 32u && c->vocab > 0u && c->rda_heads > 0u && c->mla_heads > 0u;
+    return jok && c->hidden > 0u && (c->hidden % 32u) == 0u && c->hidden <= UINT32_MAX / 4u && c->layers > 0u && c->layers <= 32u &&
+           c->vocab > 0u && c->rda_heads > 0u && c->rda_heads <= UINT32_MAX / 384u && c->mla_heads > 0u && c->mla_heads <= UINT32_MAX / 256u &&
+           (c->ple_dim == 0u || (c->ple_dim <= UINT32_MAX / c->layers && ((c->layers * c->ple_dim) % c->hidden) == 0u));
 }
 
 static bool SpR1CopyBf16Rows(const SpCheckpoint *ckpt, const char *src_name, uint32_t src_rows, uint32_t cols,
     uint32_t row0, uint32_t rows, uint16_t *dst)
 {
-    const SpTensorMeta *tm = SpR1Need(ckpt, src_name);
-    const uint8_t *raw;
+    const SpTensorMeta *tm = 0;
+    const uint8_t *raw = SpR1Raw(ckpt, src_name, (uint64_t)src_rows * cols, &tm);
     uint32_t r, c;
-    if (tm == 0 || SpR1Elems(tm) != (uint64_t)src_rows * cols) return false;
-    raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
+    if (raw == 0) return false;
     memset(dst, 0, (size_t)rows * cols * sizeof(uint16_t));
     if (row0 >= src_rows) return true;
     {
-        const uint32_t avail = (row0 + rows <= src_rows) ? rows : (src_rows - row0);
-        if (tm->dtype == SP_DTYPE_BF16)
-        {
-            memcpy(dst, raw + (size_t)row0 * cols * sizeof(uint16_t), (size_t)avail * cols * sizeof(uint16_t));
-            return true;
-        }
+        const uint32_t avail = (src_rows - row0 > rows) ? rows : (src_rows - row0);
+        if (tm->dtype == SP_DTYPE_BF16) { memcpy(dst, raw + (size_t)row0 * cols * sizeof(uint16_t), (size_t)avail * cols * sizeof(uint16_t)); return true; }
         for (r = 0u; r < avail; ++r)
             for (c = 0u; c < cols; ++c)
                 dst[(size_t)r * cols + c] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, (size_t)(row0 + r) * cols + c));
@@ -166,10 +152,8 @@ static bool SpR1EmitBf16Rows(SpRankWriter *w, const SpCheckpoint *ckpt, const ch
 {
     uint16_t *buf = (uint16_t *)malloc((size_t)rows * cols * sizeof(uint16_t));
     uint32_t sh[2] = { rows, cols };
-    bool ok;
-    if (buf == 0) return false;
-    ok = SpR1CopyBf16Rows(ckpt, src_name, src_rows, cols, row0, rows, buf) &&
-         SpWriterAppendEntry(w, dst_name, "bf16", sh, is_1d ? 1u : 2u, buf, (size_t)rows * cols * sizeof(uint16_t), false, 0.0f);
+    bool ok = buf != 0 && SpR1CopyBf16Rows(ckpt, src_name, src_rows, cols, row0, rows, buf) &&
+              SpWriterAppendEntry(w, dst_name, "bf16", sh, is_1d ? 1u : 2u, buf, (size_t)rows * cols * sizeof(uint16_t), false, 0.0f);
     free(buf);
     return ok;
 }
@@ -177,24 +161,19 @@ static bool SpR1EmitBf16Rows(SpRankWriter *w, const SpCheckpoint *ckpt, const ch
 static bool SpR1EmitBf16Cols(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src_name, const char *dst_name,
     uint32_t rows, uint32_t src_cols, uint32_t col0, uint32_t cols)
 {
-    const SpTensorMeta *tm = SpR1Need(ckpt, src_name);
-    const uint8_t *raw;
+    const SpTensorMeta *tm = 0;
+    const uint8_t *raw = SpR1Raw(ckpt, src_name, (uint64_t)rows * src_cols, &tm);
     uint16_t *buf;
     uint32_t sh[2] = { rows, cols }, r, c, avail = 0u;
     bool ok;
-    if (tm == 0 || SpR1Elems(tm) != (uint64_t)rows * src_cols) return false;
-    raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
+    if (raw == 0) return false;
     buf = (uint16_t *)calloc((size_t)rows * cols, sizeof(uint16_t));
     if (buf == 0) return false;
-    if (col0 < src_cols) avail = (col0 + cols <= src_cols) ? cols : (src_cols - col0);
-    for (r = 0u; r < rows; ++r)
+    if (col0 < src_cols) avail = (src_cols - col0 > cols) ? cols : (src_cols - col0);
+    for (r = 0u; r < rows && avail > 0u; ++r)
     {
-        if (avail == 0u) break;
-        if (tm->dtype == SP_DTYPE_BF16)
-            memcpy(buf + (size_t)r * cols, raw + ((size_t)r * src_cols + col0) * sizeof(uint16_t), (size_t)avail * sizeof(uint16_t));
-        else
-            for (c = 0u; c < avail; ++c)
-                buf[(size_t)r * cols + c] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, (size_t)r * src_cols + col0 + c));
+        if (tm->dtype == SP_DTYPE_BF16) memcpy(buf + (size_t)r * cols, raw + ((size_t)r * src_cols + col0) * sizeof(uint16_t), (size_t)avail * sizeof(uint16_t));
+        else for (c = 0u; c < avail; ++c) buf[(size_t)r * cols + c] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, (size_t)r * src_cols + col0 + c));
     }
     ok = SpWriterAppendEntry(w, dst_name, "bf16", sh, 2u, buf, (size_t)rows * cols * sizeof(uint16_t), false, 0.0f);
     free(buf);
@@ -204,17 +183,16 @@ static bool SpR1EmitBf16Cols(SpRankWriter *w, const SpCheckpoint *ckpt, const ch
 static bool SpR1EmitF32(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src_name, const char *dst_name,
     uint32_t src_elems, uint32_t off, uint32_t d0, uint32_t d1)
 {
-    const SpTensorMeta *tm = SpR1Need(ckpt, src_name);
-    const uint8_t *raw;
-    const uint32_t cnt = d0 * (d1 != 0u ? d1 : 1u);
-    uint32_t sh[2] = { d0, d1 }, i, avail = 0u;
+    const SpTensorMeta *tm = 0;
+    const uint8_t *raw = SpR1Raw(ckpt, src_name, (uint64_t)src_elems, &tm);
+    const uint64_t cnt64 = (uint64_t)d0 * (d1 != 0u ? d1 : 1u);
+    uint32_t sh[2] = { d0, d1 }, cnt = (uint32_t)cnt64, i, avail = 0u;
     float *buf;
     bool ok;
-    if (tm == 0 || SpR1Elems(tm) != (uint64_t)src_elems) return false;
-    raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
+    if (raw == 0 || cnt64 > UINT32_MAX) return false;
     buf = (float *)calloc(cnt, sizeof(float));
     if (buf == 0) return false;
-    if (off < src_elems) avail = (off + cnt <= src_elems) ? cnt : (src_elems - off);
+    if (off < src_elems) avail = (src_elems - off > cnt) ? cnt : (src_elems - off);
     for (i = 0u; i < avail; ++i) buf[i] = SpLoadElementF32(raw, tm->dtype, (size_t)(off + i));
     ok = SpWriterAppendEntry(w, dst_name, "f32", sh, d1 != 0u ? 2u : 1u, buf, (size_t)cnt * sizeof(float), false, 0.0f);
     free(buf);
@@ -223,20 +201,19 @@ static bool SpR1EmitF32(SpRankWriter *w, const SpCheckpoint *ckpt, const char *s
 
 static bool SpR1LoadScalarF32(const SpCheckpoint *ckpt, const char *name, float *out)
 {
-    const SpTensorMeta *tm = SpR1Need(ckpt, name);
-    if (tm == 0 || SpR1Elems(tm) != 1u) return false;
-    *out = SpLoadElementF32(ckpt->shards[tm->shard_index].base + tm->data_begin, tm->dtype, 0u);
+    const SpTensorMeta *tm = 0;
+    const uint8_t *raw = SpR1Raw(ckpt, name, 1u, &tm);
+    if (raw == 0) return false;
+    *out = SpLoadElementF32(raw, tm->dtype, 0u);
     return true;
 }
 
 static bool SpR1LoadVecF32(const SpCheckpoint *ckpt, const char *name, uint32_t n, float *dst)
 {
-    const SpTensorMeta *tm = SpR1Need(ckpt, name);
-    const uint8_t *raw;
-    uint32_t i;
-    if (tm == 0 || SpR1Elems(tm) != (uint64_t)n) return false;
-    raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
-    for (i = 0u; i < n; ++i) dst[i] = SpLoadElementF32(raw, tm->dtype, i);
+    const SpTensorMeta *tm = 0;
+    const uint8_t *raw = SpR1Raw(ckpt, name, (uint64_t)n, &tm);
+    if (raw == 0) return false;
+    for (uint32_t i = 0u; i < n; ++i) dst[i] = SpLoadElementF32(raw, tm->dtype, i);
     return true;
 }
 
@@ -552,25 +529,37 @@ static bool SpR1PackRank(const SpCheckpoint *ckpt, const SpR1Cfg *c, const char 
     return ok;
 }
 
+static bool SpR1ParseArgU32(const char *s, uint32_t *out)
+{
+    char *ep = 0;
+    unsigned long v;
+    if (s == 0 || s[0] == '\0' || s[0] == '-' || s[0] == '+') return false;
+    errno = 0;
+    v = strtoul(s, &ep, 10);
+    if (errno != 0 || ep == s || *ep != '\0' || v > UINT32_MAX) return false;
+    *out = (uint32_t)v;
+    return true;
+}
+
 static int SpCmdPackRaon1(int argc, char **argv)
 {
     const char *source_dir = 0, *out_dir = 0, *pack_name = 0;
-    uint32_t tp = 16u, r, r_beg, r_end;
+    uint32_t tp = 16u, r, r_beg, r_end, rk = 0u;
     int32_t only_rank = -1;
     int i;
     SpR1Cfg cfg;
     SpCheckpoint ckpt;
-    bool ok = true;
+    bool ok = true, aok = true;
     for (i = 0; i < argc; ++i)
     {
         if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
-        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) tp = (uint32_t)strtoul(argv[++i], 0, 10);
-        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) only_rank = (int32_t)strtol(argv[++i], 0, 10);
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) aok = aok && SpR1ParseArgU32(argv[++i], &tp);
+        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) { aok = aok && SpR1ParseArgU32(argv[++i], &rk) && rk <= INT32_MAX; only_rank = (int32_t)rk; }
         else { fprintf(stderr, "sparkpipe_pack pack-raon1: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (source_dir == 0 || out_dir == 0 || (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) ||
+    if (!aok || source_dir == 0 || out_dir == 0 || (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) ||
         only_rank >= (int32_t)tp)
     {
         fprintf(stderr, "usage: sparkpipe_pack pack-raon1 --source <dir> --out <dir> [--tp 1|2|4|8|16] [--rank R] [--name <prefix>]\n");

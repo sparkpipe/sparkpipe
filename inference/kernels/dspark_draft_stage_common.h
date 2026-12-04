@@ -53,44 +53,31 @@ typedef struct SparkDrafterGraphSlot { uint64_t key, last_used; SparkGpuGraphExe
 typedef struct SparkDrafterGraphCache { uint64_t clock; uint32_t disabled, reserved; SparkDrafterGraphSlot slots[SPARK_DRAFTER_GRAPH_SLOTS]; } SparkDrafterGraphCache;
 typedef SparkStatus (*SparkDrafterReplayFn)(void *ctx);
 
-static inline void SparkDrafterGraphCacheDestroy(SparkDrafterGraphCache *cache)
-{
+static inline void SparkDrafterGraphCacheDestroy(SparkDrafterGraphCache *cache) {
 	if ( cache == 0 ) return;
-	for ( uint32_t i = 0u; i < SPARK_DRAFTER_GRAPH_SLOTS; i++ )
-	{
+	for ( uint32_t i = 0u; i < SPARK_DRAFTER_GRAPH_SLOTS; i++ ) {
 		if ( cache->slots[i].valid != 0u && cache->slots[i].exec != 0 ) (void)SparkGpuGraphExecDestroy(cache->slots[i].exec);
-		memset(&cache->slots[i], 0, sizeof(cache->slots[i]));
-	}
+		memset(&cache->slots[i], 0, sizeof(cache->slots[i])); }
 }
-
-static inline SparkStatus SparkDrafterGraphRun(SparkDrafterGraphCache *cache, SparkGpuStream stream, uint64_t key, SparkDrafterReplayFn replay, void *ctx)
-{
-	SparkDrafterGraphSlot *slot = 0;
-	SparkGpuGraph graph = 0;
-	SparkGpuGraphExec exec = 0;
+static inline SparkStatus SparkDrafterGraphRun(SparkDrafterGraphCache *cache, SparkGpuStream stream, uint64_t key, SparkDrafterReplayFn replay, void *ctx) {
+	SparkDrafterGraphSlot *slot = 0; SparkGpuGraph graph = 0; SparkGpuGraphExec exec = 0;
 	if ( cache == 0 || cache->disabled != 0u ) return replay(ctx);
 	for ( uint32_t i = 0u; i < SPARK_DRAFTER_GRAPH_SLOTS; i++ )
 		if ( (cache->slots[i].valid != 0u || cache->slots[i].warmed != 0u) && cache->slots[i].key == key ) { slot = &cache->slots[i]; break; }
-	if ( slot != 0 && slot->valid != 0u )
-	{
+	if ( slot != 0 && slot->valid != 0u ) {
 		slot->last_used = ++cache->clock;
-		return SparkGpuGraphLaunch(slot->exec, stream) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
-	}
-	if ( slot == 0 )
-	{
+		return SparkGpuGraphLaunch(slot->exec, stream) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR; }
+	if ( slot == 0 ) {
 		for ( uint32_t i = 0u; i < SPARK_DRAFTER_GRAPH_SLOTS && slot == 0; i++ )
 			if ( cache->slots[i].valid == 0u && cache->slots[i].warmed == 0u ) slot = &cache->slots[i];
-		if ( slot == 0 )
-		{
+		if ( slot == 0 ) {
 			slot = &cache->slots[0];
 			for ( uint32_t i = 1u; i < SPARK_DRAFTER_GRAPH_SLOTS; i++ )
 				if ( cache->slots[i].last_used < slot->last_used ) slot = &cache->slots[i];
 			if ( slot->valid != 0u && slot->exec != 0 ) (void)SparkGpuGraphExecDestroy(slot->exec);
-			memset(slot, 0, sizeof(*slot));
-		}
+			memset(slot, 0, sizeof(*slot)); }
 		slot->key = key; slot->warmed = 1u; slot->last_used = ++cache->clock;
-		return replay(ctx);
-	}
+		return replay(ctx); }
 	slot->last_used = ++cache->clock;
 	if ( SparkGpuStreamBeginCapture(stream, SPARK_GPU_CAPTURE_MODE_THREAD_LOCAL) != SPARK_GPU_SUCCESS ) { cache->disabled = 1u; return replay(ctx); }
 	SparkStatus status = replay(ctx);
@@ -143,20 +130,9 @@ static inline SparkStatus SparkDrafterTopkBf16Launch(const uint16_t *logits, uin
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus DsparkReadback(void *host, const void *device, size_t bytes)
-{
-	if ( SparkGpuMemcpy(host, device, bytes, SPARK_GPU_COPY_DEVICE_TO_HOST) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	return SPARK_STATUS_OK;
-}
-
-static inline SparkStatus DsparkSettle(SparkGpuStream s, SparkStatus st)
-{
-	if ( SparkGpuStreamSynchronize(s) != SPARK_GPU_SUCCESS && st == SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	return st;
-}
-
-static inline SparkStatus DsparkRefuse(SparkDrafterModuleBind *b, SparkStatus st, const char *fmt, const char *d)
-{ if ( b != 0 ) snprintf(b->text, sizeof(b->text), fmt, d); SPARK_FAIL(st); }
+static inline SparkStatus DsparkReadback(void *host, const void *device, size_t bytes) { if ( SparkGpuMemcpy(host, device, bytes, SPARK_GPU_COPY_DEVICE_TO_HOST) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR); return SPARK_STATUS_OK; }
+static inline SparkStatus DsparkSettle(SparkGpuStream s, SparkStatus st) { if ( SparkGpuStreamSynchronize(s) != SPARK_GPU_SUCCESS && st == SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_IO_ERROR); return st; }
+static inline SparkStatus DsparkRefuse(SparkDrafterModuleBind *b, SparkStatus st, const char *fmt, const char *d) { if ( b != 0 ) snprintf(b->text, sizeof(b->text), fmt, d); SPARK_FAIL(st); }
 
 static inline int32_t DsparkMember(const SparkJsonDocument *d, int32_t o, const char *n) { return o < 0 ? -1 : SparkJsonFindObjectMember(d, o, n); }
 static inline double DsparkYarnScale(double s, double w) { return s <= 1.0 || w == 0.0 ? 1.0 : 0.1 * w * log(s) + 1.0; }
@@ -207,7 +183,7 @@ static inline SparkStatus DsparkTensorBytes(SparkWeightdLazyPack *pack, const Sp
 	const int32_t off_t = entry < 0 ? -1 : SparkJsonFindObjectMember(doc, entry, "offset");
 	const int32_t byt_t = entry < 0 ? -1 : SparkJsonFindObjectMember(doc, entry, "bytes");
 	uint64_t off = 0u, bytes = 0u; const void *slice = 0;
-	if ( off_t < 0 || byt_t < 0 || SparkJsonGetUInt64(doc, off_t, &off) != SPARK_STATUS_OK || SparkJsonGetUInt64(doc, byt_t, &bytes) != SPARK_STATUS_OK || bytes != expected_bytes )
+	if ( off_t < 0 || byt_t < 0 || SparkJsonGetUInt64(doc, off_t, &off) != SPARK_STATUS_OK || SparkJsonGetUInt64(doc, byt_t, &bytes) != SPARK_STATUS_OK || bytes != expected_bytes || off > UINT64_MAX - base )
 	{ fprintf(stderr, "%s: pack tensor %s is missing or is not %llu bytes\n", tag, name, (unsigned long long)expected_bytes); SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR); }
 	if ( SparkWeightdLazyPackSlice(pack, base + off, bytes, &slice) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	*ptr = slice;
@@ -215,7 +191,7 @@ static inline SparkStatus DsparkTensorBytes(SparkWeightdLazyPack *pack, const Sp
 }
 
 static inline SparkStatus DsparkTensorBf16(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, const char *t, const char *n, uint64_t elems, const uint16_t **ptr)
-{ const void *s = 0; SparkStatus st = DsparkTensorBytes(p, d, b, t, n, elems * sizeof(uint16_t), &s); if ( st == SPARK_STATUS_OK ) *ptr = (const uint16_t *)s; return st; }
+{ if ( elems > UINT64_MAX / sizeof(uint16_t) ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR); const void *s = 0; SparkStatus st = DsparkTensorBytes(p, d, b, t, n, elems * sizeof(uint16_t), &s); if ( st == SPARK_STATUS_OK ) *ptr = (const uint16_t *)s; return st; }
 
 typedef struct DsparkExpectedU64 { int32_t object; const char *name; uint64_t value; } DsparkExpectedU64;
 typedef struct DsparkExpectedBool { int32_t object; const char *name; bool value; } DsparkExpectedBool;
@@ -303,8 +279,8 @@ static inline SparkStatus DsparkValidateLaneAndBindPack(const SparkDrafterModule
 	if ( (st != SPARK_STATUS_OK && st != SPARK_STATUS_DUPLICATE) || SparkGpuMemGetInfo(&fb, &tb) != SPARK_GPU_SUCCESS )
 		return DsparkRefuse(bind, SPARK_STATUS_IO_ERROR, "lane %s cannot read the device's free memory", lane->lane_name);
 	bind->device_free_bytes = (uint64_t)fb; bind->device_total_bytes = (uint64_t)tb;
-	need = lane->pack_bytes + 255u + lane->context_bytes;
-	if ( need > (uint64_t)fb )
+	need = (lane->pack_bytes > UINT64_MAX - 255u || lane->context_bytes > UINT64_MAX - (lane->pack_bytes + 255u)) ? UINT64_MAX : (lane->pack_bytes + 255u + lane->context_bytes);
+	if ( need > (uint64_t)fb || lane->pack_bytes > UINT64_MAX - 255u || lane->context_bytes > UINT64_MAX - (lane->pack_bytes + 255u) )
 	{
 		snprintf(bind->text, sizeof(bind->text), "lane %s needs %llu bytes of device memory (pack %llu + context cap %llu), %llu of %llu free",
 			lane->lane_name, (unsigned long long)need, (unsigned long long)lane->pack_bytes, (unsigned long long)lane->context_bytes, (unsigned long long)fb, (unsigned long long)tb);
@@ -553,10 +529,11 @@ static inline SparkStatus DsparkRingIngestFrame(DsparkRingPool *p, uint32_t taps
 	uint16_t *htaps, uint32_t *hpos, uint16_t *dtaps, uint32_t *dpos, SparkGpuStream stream, uint64_t *fc, uint64_t *rc, DsparkRingIngestRowsFn fn, void *ctx)
 {
 	const uint32_t w = p->window, rows = fr->header.row_count, skip = rows > w ? rows - w : 0u;
-	const uint64_t first = fr->header.first_position + skip; DsparkRingSequence *s; SparkStatus st;
+	DsparkRingSequence *s; SparkStatus st;
 	if ( rows == 0u ) return SPARK_STATUS_OK;
 	st = DsparkCheckTapFrame(fr, taps, hid); if ( st != SPARK_STATUS_OK ) return st;
-	if ( fr->header.first_position + rows > UINT32_MAX ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( fr->header.first_position > UINT32_MAX - rows ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	const uint64_t first = fr->header.first_position + skip;
 	s = DsparkRingLive(p, fr->header.sequence_id);
 	if ( s != 0 && fr->header.first_position != 0u && (s->control_generation != fr->header.control_generation || s->request_id != fr->header.request_id) )
 		{ s->retired = 1u; s->last_used = ++p->clock; s = 0; }
@@ -631,7 +608,7 @@ static inline DsparkPagedSequence *DsparkPagedFind(DsparkPagedPool *p, uint64_t 
 		if ( s->pages == 0 && emp == 0 ) emp = s;
 		if ( s->pages != 0 && (old == 0 || s->last_used < old->last_used) ) old = s;
 	}
-	if ( create == 0u ) return 0;
+	if ( create == 0u || p->pages_max == 0u || (emp == 0 && old == 0) ) return 0;
 	if ( emp == 0 ) { DsparkPagedFree(p, old); emp = old; }
 	emp->pages = (uint16_t **)calloc(p->pages_max, sizeof(uint16_t *));
 	if ( emp->pages == 0 ) return 0;
@@ -641,6 +618,7 @@ static inline DsparkPagedSequence *DsparkPagedFind(DsparkPagedPool *p, uint64_t 
 
 static inline SparkStatus DsparkPagedEnsurePages(DsparkPagedPool *p, DsparkPagedSequence *s, uint64_t end, const DsparkPagedSequence *donor)
 {
+	if ( p->page_positions == 0u || end > UINT64_MAX - (p->page_positions - 1u) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint64_t need = (end + p->page_positions - 1u) / p->page_positions, had = (uint64_t)s->page_count * p->page_positions;
 	if ( need > p->pages_max ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( need <= s->page_count ) return SPARK_STATUS_OK;
@@ -652,7 +630,7 @@ static inline SparkStatus DsparkPagedEnsurePages(DsparkPagedPool *p, DsparkPaged
 	s->tokens = toks; memset(toks + had, 0, (size_t)(need * p->page_positions - had) * sizeof(uint32_t));
 	for ( uint64_t pg = s->page_count; pg < need; pg++ )
 	{
-		while ( (p->pages_used + 1u) * p->page_bytes > p->context_bytes )
+		while ( p->page_bytes == 0u || p->page_bytes > p->context_bytes || p->pages_used > (p->context_bytes - p->page_bytes) / p->page_bytes )
 		{
 			DsparkPagedSequence *old = 0;
 			for ( uint32_t i = 0u; i < p->sequences_max; i++ )
@@ -741,10 +719,11 @@ typedef SparkStatus (*DsparkPagedWriteChunkFn)(DsparkPagedSequence *sequence, ui
 static inline SparkStatus DsparkPagedIngestFrame(DsparkPagedPool *p, uint32_t taps, uint32_t hid, uint32_t cap, const SparkTapStreamReaderFrame *fr,
 	uint16_t *htaps, uint32_t *hpos, uint16_t *dtaps, uint32_t *dpos, SparkGpuStream stream, uint64_t *fc, uint64_t *rc, DsparkPagedBeforeChunksFn bef, DsparkPagedWriteChunkFn wr, void *ctx)
 {
-	const uint32_t rows = fr->header.row_count; const uint64_t first = fr->header.first_position, end = first + rows; DsparkPagedSequence *s; SparkStatus st;
+	const uint32_t rows = fr->header.row_count; const uint64_t first = fr->header.first_position, cap_pos = (uint64_t)p->pages_max * p->page_positions; DsparkPagedSequence *s; SparkStatus st;
 	if ( rows == 0u ) return SPARK_STATUS_OK;
 	st = DsparkCheckTapFrame(fr, taps, hid); if ( st != SPARK_STATUS_OK ) return st;
-	if ( end > (uint64_t)p->pages_max * p->page_positions ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( first > cap_pos || rows > cap_pos - first ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	const uint64_t end = first + rows;
 	s = DsparkPagedFind(p, fr->header.sequence_id, 0u);
 	if ( s != 0 && first != 0u && (s->control_generation != fr->header.control_generation || s->request_id != fr->header.request_id) ) { s->retired = 1u; s = 0; }
 	if ( s == 0 ) { s = DsparkPagedFind(p, fr->header.sequence_id, 1u); if ( s == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); s->control_generation = fr->header.control_generation; s->request_id = fr->header.request_id; }

@@ -189,7 +189,7 @@ static inline void DsparkStdDraftCommon(DsparkStandardDraft *d, const DsparkStan
 static inline SparkStatus DsparkStandardPrepareRing(DsparkStandardState *st, DsparkRingSequence *seq, uint32_t anchor, uint64_t pos, uint64_t chk, const SparkRowSampling *samp, uint32_t drafts, uint32_t *spl_out)
 {
 	const DsparkStandardConfig *c = st->cfg; DsparkStandardDraft *d = st->forward.host_draft; uint32_t spl = 0u;
-	if ( anchor >= c->vocab || pos + c->block > UINT32_MAX ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( anchor >= c->vocab || c->block > UINT32_MAX || pos > UINT32_MAX - c->block ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(d, 0, offsetof(DsparkStandardDraft, valid)); d->cache = seq->cache;
 	DsparkStdDraftCommon(d, c, anchor, st->mask_token, pos, samp, drafts);
 	DsparkRingSpan(c->window, c->block, c->sliding, false, seq, chk, pos, &d->start, &d->block_at, &d->masked, d->valid, c->window);
@@ -203,7 +203,8 @@ static inline SparkStatus DsparkStandardPreparePaged(DsparkStandardState *st, co
 {
 	const DsparkStandardConfig *c = st->cfg; DsparkStandardForward *f = &st->forward;
 	const uint32_t pages = seq != 0 ? seq->page_count : 0u; uint32_t held = 0u, spl = 0u, sr = 0u; SparkStatus status;
-	if ( anchor >= c->vocab || pos + c->block > (uint64_t)c->pages_max * c->page_positions ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	const uint64_t cap_pos = (uint64_t)c->pages_max * c->page_positions;
+	if ( anchor >= c->vocab || c->block > cap_pos || pos > cap_pos - c->block ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(f->host_draft, 0, offsetof(DsparkStandardDraft, valid));
 	const uint64_t from_pos = (c->sliding > c->block && pos > (uint64_t)(c->sliding - c->block)) ? (pos - (uint64_t)(c->sliding - c->block)) : 0u;
 	status = DsparkPagedBuildRunsFrom(&st->paged, seq, from_pos, pos, &f->host_draft->runs, f->host_draft->run_first, f->host_draft->run_position, &held);

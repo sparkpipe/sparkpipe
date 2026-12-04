@@ -159,10 +159,11 @@ SparkStatus SparkWeightdManifestSpineSlice(const SparkWeightdManifest *manifest,
 	uint64_t relative;
 	if ( compact_offset == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*compact_offset = 0u;
-	if ( manifest == 0 || bytes == 0u || bytes > (UINT64_MAX - offset) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( manifest == 0 || (manifest->spine_count != 0u && manifest->spine == 0) || bytes == 0u || bytes > (UINT64_MAX - offset) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	high = manifest->spine_count;
 	while ( low < high ) {
 		middle = (low + ((high - low) / 2u)); span = &manifest->spine[middle];
+		if ( span->bytes > (UINT64_MAX - span->offset) || span->bytes > (UINT64_MAX - span->compact_offset) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		if ( offset < span->offset ) high = middle;
 		else if ( (offset - span->offset) >= span->bytes )
 			low = (middle + 1u);

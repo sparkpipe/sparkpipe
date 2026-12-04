@@ -745,12 +745,14 @@ static inline SparkStatus Glm5NextPackOpen(Glm5NextModelState *s, const char *pa
 	if ( !file ) { fprintf(stderr, "sparkpipe_glm5_next: rank pack %s cannot be opened\n", path); SPARK_FAIL(SPARK_STATUS_NOT_FOUND); }
 	memset(&h, 0, sizeof(h));
 	st = fseeko(file, 0, SEEK_END) == 0 ? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
-	if ( st == SPARK_STATUS_OK ) { s->file_bytes = (uint64_t)ftello(file); st = Glm5NextPackRead(file, 0u, &h, sizeof(h)); }
+	off_t fend = st == SPARK_STATUS_OK ? ftello(file) : -1;
+	if ( fend < 0 ) st = SPARK_STATUS_IO_ERROR;
+	else { s->file_bytes = (uint64_t)fend; st = Glm5NextPackRead(file, 0u, &h, sizeof(h)); }
 	if ( st == SPARK_STATUS_OK )
 	{
 		if ( h.magic != GLM5_NEXT_PACK_MAGIC || h.format_version != GLM5_NEXT_PACK_VERSION || h.header_bytes != sizeof(h) || h.directory_entry_bytes != sizeof(Glm5NextPackEntry) || h.codec_abi_version != SPARK_WEIGHT_CODEC_ABI_VERSION )
 		{ fprintf(stderr, "sparkpipe_glm5_next: not GLM stage pack v1 (magic 0x%08x v%u)\n", h.magic, h.format_version); st = SPARK_STATUS_ABI_MISMATCH; }
-		else if ( (h.flags & ~GLM5_NEXT_PACK_FLAG_MTP) != 0u || h.tp_degree != s->base.tp_degree || h.tp_rank != s->base.tp_rank || h.stage_count != 1u || h.stage_index != 0u || h.first_layer_index != 0u || h.layer_count != G5N_LAYERS || h.total_layer_count != G5N_LAYERS || h.hidden_dimension != G5N_HIDDEN || h.vocab_count != G5N_VOCAB || h.routed_expert_count != G5N_EXPERTS || h.tensor_count == 0u || h.tensor_count > GLM5_NEXT_PACK_MAX_TENSORS || h.file_bytes != s->file_bytes || h.directory_offset < h.header_bytes || h.directory_offset % GLM5_NEXT_PACK_ALIGNMENT != 0u || h.directory_offset + (uint64_t)h.tensor_count * sizeof(Glm5NextPackEntry) > s->file_bytes )
+		else if ( (h.flags & ~GLM5_NEXT_PACK_FLAG_MTP) != 0u || h.tp_degree != s->base.tp_degree || h.tp_rank != s->base.tp_rank || h.stage_count != 1u || h.stage_index != 0u || h.first_layer_index != 0u || h.layer_count != G5N_LAYERS || h.total_layer_count != G5N_LAYERS || h.hidden_dimension != G5N_HIDDEN || h.vocab_count != G5N_VOCAB || h.routed_expert_count != G5N_EXPERTS || h.tensor_count == 0u || h.tensor_count > GLM5_NEXT_PACK_MAX_TENSORS || h.file_bytes != s->file_bytes || h.directory_offset < h.header_bytes || h.directory_offset % GLM5_NEXT_PACK_ALIGNMENT != 0u || h.directory_offset > s->file_bytes || (uint64_t)h.tensor_count * sizeof(Glm5NextPackEntry) > s->file_bytes - h.directory_offset )
 			st = SPARK_STATUS_SCHEMA_ERROR;
 		else if ( h.linear_weight_codec != SPARK_WEIGHT_CODEC_BF16 || h.expert_weight_codec != codec || h.kv_cache_codec != SPARK_WEIGHT_CODEC_BF16 )
 			st = SPARK_STATUS_TARGET_MISMATCH;
@@ -765,8 +767,8 @@ static inline SparkStatus Glm5NextPackOpen(Glm5NextModelState *s, const char *pa
 	for ( i = 0u; st == SPARK_STATUS_OK && i < s->entry_count; ++i )
 	{
 		const Glm5NextPackEntry *e = &s->entries[i];
+		if ( Glm5NextPackEntryCheck(e, codec, s->base.tp_degree, s->file_bytes) != 0 || e->tensor_kind >= GLM5_NEXT_T_COUNT ) { st = SPARK_STATUS_SCHEMA_ERROR; break; }
 		const uint64_t bit = UINT64_C(1) << e->tensor_kind;
-		if ( Glm5NextPackEntryCheck(e, codec, s->base.tp_degree, s->file_bytes) != 0 ) { st = SPARK_STATUS_SCHEMA_ERROR; break; }
 		if ( e->layer_index == SPARK_GLM5_NEXT_MODEL_MTP_LAYER_INDEX ) { if ( mtp_seen & bit ) { st = SPARK_STATUS_DUPLICATE; break; } mtp_seen |= bit; mtp = 1u; }
 		else if ( e->layer_index == GLM5_NEXT_PACK_GLOBAL_LAYER )
 		{

@@ -17,9 +17,20 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "sparkpipe/spark_gpu.h"
+static int spine_valid(const SparkWeightdManifest *m,uint64_t pack_bytes,uint32_t pack_offsets) {
+	uint32_t i;
+	if ( m->spine_count != 0u && m->spine == 0 ) return(0);
+	for (i = 0u; i < m->spine_count; i++) {
+		const SparkWeightdSpan *s = &m->spine[i];
+		if ( s->bytes == 0u || s->bytes > (UINT64_MAX - s->offset) || s->bytes > (UINT64_MAX - s->compact_offset) ) return(0);
+		if ( (pack_bytes != 0u && (s->offset + s->bytes) > pack_bytes) || (pack_offsets == 0u && (s->compact_offset + s->bytes) > m->spine_allocation_bytes) ) return(0);
+		if ( i > 0u && s->offset < (m->spine[i - 1u].offset + m->spine[i - 1u].bytes) ) return(0);
+	}
+	return(1);
+}
 static SparkStatus spine_copy(const SparkWeightdManifest *manifest,uint32_t *index,const uint8_t *buffer,uint64_t offset,uint32_t bytes,uint8_t *destination,uint32_t pack_offsets,SparkWeightdSpineEnsure ensure,void *ensure_context) {
 	const SparkWeightdSpan *span;
-	uint64_t start,end,placed,limit = (offset + bytes);
+	uint64_t start,end,placed,limit = bytes > (UINT64_MAX - offset) ? UINT64_MAX : (offset + bytes);
 	while ( *index < manifest->spine_count ) {
 		span = &manifest->spine[*index];
 		if ( span->offset >= limit ) break;
@@ -128,7 +139,7 @@ SparkStatus SparkWeightdSpineLoadEnsured(const char *pack_path,int32_t fd,const 
 	struct stat before,after;
 	char ck_hex[SPARK_CK128_HEX_BYTES];
 	SparkStatus status;
-	if ( pack_path == 0 || fd < 0 || manifest == 0 || sha256 == 0 || SparkSha256HexIsValid(sha256) == 0 || pack_bytes == 0u || pack_bytes > INT64_MAX )
+	if ( pack_path == 0 || fd < 0 || manifest == 0 || !spine_valid(manifest,pack_bytes,0u) || sha256 == 0 || SparkSha256HexIsValid(sha256) == 0 || pack_bytes == 0u || pack_bytes > INT64_MAX )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( manifest->spine_allocation_bytes > capacity || capacity > SIZE_MAX ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( manifest->spine_allocation_bytes != 0u && (destination == 0 || ((uintptr_t)destination & 255u) != 0u) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
@@ -138,21 +149,18 @@ SparkStatus SparkWeightdSpineLoadEnsured(const char *pack_path,int32_t fd,const 
 	if ( fstat(fd,&after) != 0 || SparkWeightdPackStatSame(&before,&after) == 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	if ( ck_hex[0] != 0 ) {
 		status = SparkWeightdReceiptRecord(pack_path,fd,&before,sha256,ck_hex,"client");
-		if ( status != SPARK_STATUS_OK )
-			fprintf(stderr,"weightd spine path=%s receipt not written status=%s: the next load verifies again\n",pack_path,SparkStatusToString(status));
+		if ( status != SPARK_STATUS_OK ) fprintf(stderr,"weightd spine path=%s receipt not written status=%s: the next load verifies again\n",pack_path,SparkStatusToString(status));
 	}
 	return(SPARK_STATUS_OK);
 }
-
 SparkStatus SparkWeightdSpineLoad(const char *pack_path,int32_t fd,const SparkWeightdManifest *manifest,uint64_t pack_bytes,const char *sha256,void *destination,uint64_t capacity) {
 	return(SparkWeightdSpineLoadEnsured(pack_path,fd,manifest,pack_bytes,sha256,destination,capacity,0,0));
 }
-
 SparkStatus SparkWeightdSpinePreload(int32_t fd,const SparkWeightdManifest *manifest,void *device_base,SparkWeightdSpinePace pace,void *pace_context) {
 	SparkWeightdDirectSpan *spans;
 	SpineSink sink;
 	SparkStatus status;
-	if ( fd < 0 || manifest == 0 || device_base == 0 || pace == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( fd < 0 || manifest == 0 || !spine_valid(manifest,0u,1u) || device_base == 0 || pace == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	spans = spine_direct_spans(manifest);
 	if ( spans == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	memset(&sink,0,sizeof(sink)); sink.manifest = manifest; sink.destination = device_base; sink.pace = pace; sink.pace_context = pace_context; sink.pack_offsets = 1u;
