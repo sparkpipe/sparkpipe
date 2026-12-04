@@ -90,7 +90,7 @@ static void SpHy4fDrawMultipliers(uint64_t seed, uint64_t compressed_vocab, int6
 
 static bool SpHy4fParseConfig(const char *source_dir, SpHy4fCfg *c)
 {
-    char path[SP_PATH_CAP], lkey[16];
+    char path[SP_PATH_CAP], lkey[32];
     SparkJsonDocument doc;
     int32_t root, tc, tok, arr, map_tok;
     uint32_t embed_per_ngram = 768u, i;
@@ -177,7 +177,7 @@ static bool SpHy4fParseConfig(const char *source_dir, SpHy4fCfg *c)
 
 static bool SpHy4fIsFp8(const SpCheckpoint *ckpt, const char *pfx)
 {
-    char wn[SP_NAME_CAP];
+    char wn[SP_NAME_CAP + 16];
     const SpTensorMeta *tm;
     snprintf(wn, sizeof(wn), "%s.weight", pfx);
     tm = SpFindTensor(ckpt, wn);
