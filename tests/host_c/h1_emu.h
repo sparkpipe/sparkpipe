@@ -942,7 +942,30 @@ static inline SparkGpuError H1EmuSkinnyRecord(const char *name, const SparkGpuAr
 	uint32_t rows, in_dim, out_dim, out_stride, col_off;
 	float value;
 	memset(&rec, 0, sizeof(rec));
-	if ( strcmp(name, "std_linear_skinny_split_bf16_256") == 0 )
+	if ( strncmp(name, "std_linear_skinny_multi_", 24u) == 0 )
+	{
+		const uint8_t *desc = (const uint8_t *)a[0].ext;
+		uint32_t count = 0u, p;
+		memcpy(&count, desc + 208u, 4u);
+		for ( p = 0u; p < count; ++p )
+		{
+			uint64_t wp = 0u, obp = 0u, ofp = 0u;
+			memcpy(&wp, desc + p * 8u, 8u); memcpy(&obp, desc + 32u + p * 8u, 8u); memcpy(&ofp, desc + 64u + p * 8u, 8u);
+			memcpy(&out_dim, desc + 128u + p * 4u, 4u); memcpy(&out_stride, desc + 144u + p * 4u, 4u); memcpy(&col_off, desc + 160u + p * 4u, 4u);
+			memset(&rec, 0, sizeof(rec));
+			rec.weight = (const void *)(uintptr_t)wp; rec.activation = a[1].v.p;
+			out_bf16 = (uint16_t *)(uintptr_t)obp; out_f32 = (float *)(uintptr_t)ofp;
+			rec.output = out_f32 != 0 ? (const void *)out_f32 : (const void *)out_bf16;
+			rec.activation_scale = LmScaleTensorNone(); rec.weight_scale = LmScaleTensorNone();
+			rec.input_dimension = a[7].v.u32; rec.output_dimension = out_dim; rec.packed_rows = a[6].v.u32;
+			rec.activation_stored_bits = 16u; rec.weight_stored_bits = 16u;
+			strncpy(rec.kernel_name, name, sizeof(rec.kernel_name) - 1u);
+			LmHostGemmPush(rec);
+			H1FillRecordedOutput(out_bf16, out_f32, (uint16_t *)0, a[6].v.u32, out_dim, out_stride, col_off, 0.125f * (float)lm_recorded_gemm_count);
+		}
+		return SPARK_GPU_SUCCESS;
+	}
+	if ( strncmp(name, "std_linear_skinny_split_bf16_", 29u) == 0 )
 	{
 		rec.weight = a[0].v.p;
 		rec.activation = a[1].v.p;
@@ -1131,7 +1154,7 @@ static inline int H1LaunchHook(
 	{ *out_err = H1EmuProjHead(args); return 1; }
 	if ( LmHostGemmIsRecordOnly() != 0 )
 	{
-		if ( strcmp(name, "std_linear_skinny_dense_bf16") == 0 || strcmp(name, "std_linear_skinny_split_bf16_256") == 0 )
+		if ( strncmp(name, "std_linear_skinny_dense_bf16", 28u) == 0 || strncmp(name, "std_linear_skinny_split_bf16_", 29u) == 0 || strncmp(name, "std_linear_skinny_multi_", 24u) == 0 )
 		{ *out_err = H1EmuSkinnyRecord(name, args); return 1; }
 		if ( strncmp(name, "k3_shared_w1_situ_skinny_", 25u) == 0 )
 		{ *out_err = H1EmuK3SharedW1SituRecord(name, args); return 1; }

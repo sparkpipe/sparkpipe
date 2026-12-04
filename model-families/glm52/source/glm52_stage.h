@@ -300,29 +300,33 @@ static inline int32_t GlmNormGateC(const GlmConfig *c, uint16_t *r_bf16, const u
 static inline int32_t GlmMoeMmaW1ActLaunchC(const GlmBuffers *b, uint32_t packed, uint32_t sms, SparkGpuStream stream)
 {
 	const GlmConfig *c = b->cfg;
-	const uint32_t fp8 = c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u, mean = (packed + c->experts - 1u) / c->experts, tm = mean >= 22u ? 64u : (mean >= 10u ? 32u : 16u);
-	const uint32_t sh = 3u * (tm * (fp8 ? 256u : 128u) + 16384u);
+	const uint32_t ci = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ? 2u : (c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u);
+	const uint32_t mean = (packed + c->experts - 1u) / c->experts, tm = mean >= 22u ? 64u : (mean >= 10u ? 32u : 16u);
+	const uint32_t sh = ci == 2u ? (tm == 64u ? 2u : 3u) * (tm * 256u + 8192u) : 3u * (tm * (ci ? 256u : 128u) + 16384u);
 	if ( Glm52Skl2_glm52_build_tile_prefix_32(1u, 1u, 1u, 0u, 1u, stream, b->group_row_offset, b->group_tile_prefix_w1, CudaStageTileShift(tm), 2u, c->experts) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-	static const uint32_t kIds[2][3] = {
+	static const uint32_t kIds[3][3] = {
 		{ GLM52SKL2_glm52_moe_mma_w1_act_bf16_m16, GLM52SKL2_glm52_moe_mma_w1_act_bf16_m32, GLM52SKL2_glm52_moe_mma_w1_act_bf16_m64 },
-		{ GLM52SKL2_glm52_moe_mma_w1_act_fp8_m16, GLM52SKL2_glm52_moe_mma_w1_act_fp8_m32, GLM52SKL2_glm52_moe_mma_w1_act_fp8_m64 }
+		{ GLM52SKL2_glm52_moe_mma_w1_act_fp8_m16, GLM52SKL2_glm52_moe_mma_w1_act_fp8_m32, GLM52SKL2_glm52_moe_mma_w1_act_fp8_m64 },
+		{ GLM52SKL2_glm52_moe_mma_w1_act_nvfp4_m16, GLM52SKL2_glm52_moe_mma_w1_act_nvfp4_m32, GLM52SKL2_glm52_moe_mma_w1_act_nvfp4_m64 }
 	};
 	const SparkGpuArg af[9] = { SparkGpuArgP(b->expert_w1_weight), SparkGpuArgP(b->expert_w1_scale), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w1), SparkGpuArgP(b->route_source_token), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->experts) };
 	const SparkGpuArg ab[8] = { SparkGpuArgP(b->expert_w1_weight), SparkGpuArgP(b->normed_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w1), SparkGpuArgP(b->route_source_token), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->experts) };
-	return Glm52Skl2LaunchArgs(kIds[fp8][CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, sh), 1u, 1u, (!fp8 && tm == 16u) ? 128u : 256u, 1u, sh, stream, fp8 ? af : ab, fp8 ? 9u : 8u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return Glm52Skl2LaunchArgs(kIds[ci][CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, sh), 1u, 1u, (!ci && tm == 16u) ? 128u : 256u, 1u, sh, stream, ci ? af : ab, ci ? 9u : 8u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t GlmMoeMmaW2LaunchSliceC(const GlmBuffers *b, uint32_t sms, uint32_t tm, uint32_t ct, uint32_t snt, uint32_t sout, SparkGpuStream stream)
 {
 	const GlmConfig *c = b->cfg;
-	const uint32_t fp8 = c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u, sh = 2u * (tm * (fp8 ? 256u : 128u) + 16384u);
-	static const uint32_t kIds[2][3] = {
+	const uint32_t ci = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ? 2u : (c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u);
+	const uint32_t sh = 2u * (tm * (ci ? 256u : 128u) + (ci == 2u ? 8192u : 16384u));
+	static const uint32_t kIds[3][3] = {
 		{ GLM52SKL2_glm52_moe_mma_w2_k128_bf16_m16, GLM52SKL2_glm52_moe_mma_w2_k128_bf16_m32, GLM52SKL2_glm52_moe_mma_w2_k128_bf16_m64 },
-		{ GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m16, GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m32, GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m64 }
+		{ GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m16, GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m32, GLM52SKL2_glm52_moe_mma_w2_k128_fp8_m64 },
+		{ GLM52SKL2_glm52_moe_mma_w2_k128_nvfp4_m16, GLM52SKL2_glm52_moe_mma_w2_k128_nvfp4_m32, GLM52SKL2_glm52_moe_mma_w2_k128_nvfp4_m64 }
 	};
 	const SparkGpuArg af[11] = { SparkGpuArgP(b->expert_w2_weight), SparkGpuArgP(b->expert_w2_scale), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w2), SparkGpuArgP(b->expert_out_bf16), SparkGpuArgU32(ct * 128u), SparkGpuArgU32(snt), SparkGpuArgU32(sout), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->experts) };
 	const SparkGpuArg ab[10] = { SparkGpuArgP(b->expert_w2_weight), SparkGpuArgP(b->intermediate_bf16), SparkGpuArgP(b->group_row_offset), SparkGpuArgP(b->group_tile_prefix_w2), SparkGpuArgP(b->expert_out_bf16), SparkGpuArgU32(ct * 128u), SparkGpuArgU32(snt), SparkGpuArgU32(sout), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->experts) };
-	return Glm52Skl2LaunchArgs(kIds[fp8][CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, sh), 1u, 1u, 256u, 1u, sh, stream, fp8 ? af : ab, fp8 ? 11u : 10u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return Glm52Skl2LaunchArgs(kIds[ci][CudaStageTileShift(tm) - 4u], CudaStagePersistentBlocks(sms, sh), 1u, 1u, 256u, 1u, sh, stream, ci ? af : ab, ci ? 11u : 10u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t GlmIndexerKeysC(const GlmBuffers *b, uint32_t rows, uint32_t sms, SparkGpuStream stream, uint32_t ik_done)
@@ -683,11 +687,12 @@ static inline int32_t GlmExpertsProjectC(const GlmBuffers *b, const void *w, con
 static inline int32_t GlmMoeSharedProjectC(const GlmBuffers *b, uint32_t rows, uint32_t sms, SparkGpuStream stream)
 {
 	const GlmConfig *c = b->cfg;
-	if ( (c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 || c->linear_codec == SPARK_WEIGHT_CODEC_BF16) && c->hidden % 128u == 0u && c->hidden / 16u >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES && !b->single_sequence_rows && rows <= 4u && b->shared_intermediate == 128u && b->weights->shared_gate_up.weight && (!GlmLinearScaledC(c) || b->weights->shared_gate_up.scale) && LmIsAligned16(b->weights->shared_gate_up.weight) && LmIsAligned16(b->normed_bf16) && LmIsAligned16(b->intermediate_bf16) )
+	if ( (c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 || c->linear_codec == SPARK_WEIGHT_CODEC_BF16) && c->hidden % 128u == 0u && c->hidden / 16u >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES && !b->single_sequence_rows && (rows <= 16u || b->row_exact) && b->shared_intermediate == 128u && b->weights->shared_gate_up.weight && (!GlmLinearScaledC(c) || b->weights->shared_gate_up.scale) && LmIsAligned16(b->weights->shared_gate_up.weight) && LmIsAligned16(b->normed_bf16) && LmIsAligned16(b->intermediate_bf16) )
 	{
+		const uint32_t gy = (rows + 3u) / 4u;
 		const SparkGpuError e = c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3
-			? Glm52Skl2_glm52_shared_w1_act_tile_fp8_r4(b->shared_intermediate / 2u, 1u, 1u, 0u, 1u, stream, b->weights->shared_gate_up.weight, b->weights->shared_gate_up.scale, b->normed_bf16, b->intermediate_bf16, rows, c->hidden)
-			: Glm52Skl2_glm52_shared_w1_act_tile_bf16_r4(b->shared_intermediate / 2u, 1u, 1u, 0u, 1u, stream, b->weights->shared_gate_up.weight, b->normed_bf16, b->intermediate_bf16, rows, c->hidden);
+			? Glm52Skl2_glm52_shared_w1_act_tile_fp8_r4(b->shared_intermediate / 2u, gy, 1u, 0u, 1u, stream, b->weights->shared_gate_up.weight, b->weights->shared_gate_up.scale, b->normed_bf16, b->intermediate_bf16, rows, c->hidden)
+			: Glm52Skl2_glm52_shared_w1_act_tile_bf16_r4(b->shared_intermediate / 2u, gy, 1u, 0u, 1u, stream, b->weights->shared_gate_up.weight, b->normed_bf16, b->intermediate_bf16, rows, c->hidden);
 		if ( e != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		return GlmLinearC(c, b->intermediate_bf16, b->weights->shared_down, b->shared_out_bf16, rows, b->shared_intermediate, c->hidden, c->hidden, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 	}
@@ -703,26 +708,29 @@ static inline int32_t GlmMoeExpertsC(const GlmBuffers *b, uint32_t rows, uint32_
 {
 	const GlmConfig *c = b->cfg;
 	const uint32_t fin_gx = (c->hidden / LM_MOE_FINALIZE_ADD_ELEMENTS + 127u) / 128u;
-	if ( ((c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 && c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3) || (c->expert_codec == SPARK_WEIGHT_CODEC_BF16 && c->linear_codec == SPARK_WEIGHT_CODEC_BF16)) &&
+	if ( ((c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 && c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3) ||
+		((c->expert_codec == SPARK_WEIGHT_CODEC_BF16 || c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1) && c->linear_codec == SPARK_WEIGHT_CODEC_BF16)) &&
 		c->hidden % 128u == 0u && c->hidden / 16u >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES && !b->single_sequence_rows && rows == 1u && b->expert_intermediate == 128u && b->shared_intermediate == 128u &&
 		b->expert_w1_weight && (!GlmExpertScaledC(c) || b->expert_w1_scale) && b->expert_w2_weight && (!GlmExpertScaledC(c) || b->expert_w2_scale) &&
 		b->weights->shared_gate_up.weight && (!GlmLinearScaledC(c) || b->weights->shared_gate_up.scale) && b->weights->shared_down.weight && (!GlmLinearScaledC(c) || b->weights->shared_down.scale) &&
 		LmIsAligned16(b->expert_w1_weight) && LmIsAligned16(b->expert_w2_weight) && LmIsAligned16(b->weights->shared_gate_up.weight) && LmIsAligned16(b->weights->shared_down.weight) && LmIsAligned16(b->normed_bf16) )
 	{
 		const uint32_t w1b = c->top_k * (b->expert_intermediate / LM_SKINNY_SPLIT_WARPS) + b->shared_intermediate / 2u;
-		const bool fp8 = c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3;
+		const bool fp8 = c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3, nv4 = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1;
 		const SparkGpuError e1 = fp8 ? Glm52Skl2_glm52_moe_b1_w1_act_fp8(w1b, 1u, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->weights->shared_gate_up.weight, b->weights->shared_gate_up.scale, b->normed_bf16, b->route_expert, b->intermediate_bf16, b->gate_up_bf16, b->expert_intermediate, c->hidden)
-			: Glm52Skl2_glm52_moe_b1_w1_act_bf16(w1b, 1u, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->weights->shared_gate_up.weight, b->normed_bf16, b->route_expert, b->intermediate_bf16, b->gate_up_bf16, b->expert_intermediate, c->hidden);
+			: (nv4 ? Glm52Skl2_glm52_moe_b1_w1_act_nvfp4(w1b, 1u, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->weights->shared_gate_up.weight, b->normed_bf16, b->route_expert, b->intermediate_bf16, b->gate_up_bf16, b->expert_intermediate, c->hidden, c->experts)
+			: Glm52Skl2_glm52_moe_b1_w1_act_bf16(w1b, 1u, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->weights->shared_gate_up.weight, b->normed_bf16, b->route_expert, b->intermediate_bf16, b->gate_up_bf16, b->expert_intermediate, c->hidden));
 		const SparkGpuError e2 = fp8 ? Glm52Skl2_glm52_moe_b1_w2_finalize_fp8(c->hidden / 32u, 1u, 1u, 0u, 1u, stream, b->expert_w2_weight, b->expert_w2_scale, b->weights->shared_down.weight, b->weights->shared_down.scale, b->intermediate_bf16, b->gate_up_bf16, b->route_expert, b->route_weight, b->hidden_bf16, c->hidden)
-			: Glm52Skl2_glm52_moe_b1_w2_finalize_bf16(c->hidden / 16u, 1u, 1u, 0u, 1u, stream, b->expert_w2_weight, b->expert_w2_scale, b->weights->shared_down.weight, b->intermediate_bf16, b->gate_up_bf16, b->route_expert, b->route_weight, b->hidden_bf16, c->hidden);
+			: (nv4 ? Glm52Skl2_glm52_moe_b1_w2_finalize_nvfp4(c->hidden / 64u, 1u, 1u, 0u, 1u, stream, b->expert_w2_weight, b->expert_w2_scale, b->weights->shared_down.weight, b->intermediate_bf16, b->gate_up_bf16, b->route_expert, b->route_weight, b->hidden_bf16, c->hidden, c->experts)
+			: Glm52Skl2_glm52_moe_b1_w2_finalize_bf16(c->hidden / 16u, 1u, 1u, 0u, 1u, stream, b->expert_w2_weight, b->expert_w2_scale, b->weights->shared_down.weight, b->intermediate_bf16, b->gate_up_bf16, b->route_expert, b->route_weight, b->hidden_bf16, c->hidden));
 		if ( e1 != SPARK_GPU_SUCCESS || e2 != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 		return LM_LAUNCH_OK;
 	}
 	int32_t st = LM_LAUNCH_OK;
-	if ( (c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 || c->expert_codec == SPARK_WEIGHT_CODEC_BF16) && c->hidden % 128u == 0u && (rows > 1u || b->single_sequence_rows) && b->expert_intermediate == 128u &&
+	if ( (c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 || c->expert_codec == SPARK_WEIGHT_CODEC_BF16 || c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1) && c->hidden % 128u == 0u && (rows > 1u || b->single_sequence_rows || c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1) && b->expert_intermediate == 128u &&
 		b->expert_w1_weight && (!GlmExpertScaledC(c) || b->expert_w1_scale) && b->expert_w2_weight && (!GlmExpertScaledC(c) || b->expert_w2_scale) && LmIsAligned16(b->expert_w1_weight) && LmIsAligned16(b->expert_w2_weight) && LmIsAligned16(b->normed_bf16) && LmIsAligned16(b->intermediate_bf16) && LmIsAligned16(b->expert_out_bf16) )
 	{
-		const uint32_t fp8 = c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u;
+		const uint32_t fp8 = c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u, nv4 = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ? 1u : 0u;
 		const uint32_t w2m = !b->row_exact && (b->single_sequence_rows || rows >= GLM_STREAM_EXPERT_W2_ROWS) ? 1u : 0u;
 		const uint32_t w2s = w2m && (uint64_t)packed * c->hidden * 2u > 16u * 1024u * 1024u ? 1u : 0u;
 		if ( w2s && (st = GlmMoeSharedProjectC(b, rows, sms, stream)) != LM_LAUNCH_OK ) return st;
@@ -735,7 +743,8 @@ static inline int32_t GlmMoeExpertsC(const GlmBuffers *b, uint32_t rows, uint32_
 			}
 		}
 		else st = (fp8 ? Glm52Skl2_glm52_moe_exact_w1_act_fp8(b->expert_intermediate / 4u, c->experts, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->normed_bf16, b->group_row_offset, b->route_source_token, b->intermediate_bf16, c->hidden)
-			: Glm52Skl2_glm52_moe_exact_w1_act_bf16(b->expert_intermediate / 4u, c->experts, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->normed_bf16, b->group_row_offset, b->route_source_token, b->intermediate_bf16, c->hidden)) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+			: (nv4 ? Glm52Skl2_glm52_moe_exact_w1_act_nvfp4(b->expert_intermediate / 4u, c->experts, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->normed_bf16, b->group_row_offset, b->route_source_token, b->intermediate_bf16, c->hidden, c->experts)
+			: Glm52Skl2_glm52_moe_exact_w1_act_bf16(b->expert_intermediate / 4u, c->experts, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->normed_bf16, b->group_row_offset, b->route_source_token, b->intermediate_bf16, c->hidden))) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 		if ( st != LM_LAUNCH_OK ) return st;
 		if ( w2s )
 		{
@@ -758,9 +767,9 @@ static inline int32_t GlmMoeExpertsC(const GlmBuffers *b, uint32_t rows, uint32_
 			if ( Glm52Skl2_glm52_build_tile_prefix_32(1u, 1u, 1u, 0u, 1u, stream, b->group_row_offset, b->group_tile_prefix_w2, CudaStageTileShift(tm), tnt, c->experts) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			st = GlmMoeMmaW2LaunchSliceC(b, sms, tm, 0u, tnt, 1u, stream);
 		}
-		else if ( rows <= 8u ) st = GlmExpertsProjectC(b, b->expert_w2_weight, b->expert_w2_scale, b->intermediate_bf16, b->expert_out_bf16, rows, packed, 1u, b->expert_intermediate, c->hidden, sms, stream);
 		else st = (fp8 ? Glm52Skl2_glm52_moe_exact_w2_fp8(c->hidden / 64u, c->experts, 1u, 0u, 1u, stream, b->expert_w2_weight, b->expert_w2_scale, b->intermediate_bf16, b->group_row_offset, b->expert_out_bf16, c->hidden)
-			: Glm52Skl2_glm52_moe_exact_w2_bf16(c->hidden / 32u, c->experts, 1u, 0u, 1u, stream, b->expert_w2_weight, b->expert_w2_scale, b->intermediate_bf16, b->group_row_offset, b->expert_out_bf16, c->hidden)) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+			: (nv4 ? Glm52Skl2_glm52_moe_exact_w2_nvfp4(c->hidden / 128u, c->experts, 1u, 0u, 1u, stream, b->expert_w2_weight, b->expert_w2_scale, b->intermediate_bf16, b->group_row_offset, b->expert_out_bf16, c->hidden, c->experts)
+			: Glm52Skl2_glm52_moe_exact_w2_bf16(c->hidden / 32u, c->experts, 1u, 0u, 1u, stream, b->expert_w2_weight, b->expert_w2_scale, b->intermediate_bf16, b->group_row_offset, b->expert_out_bf16, c->hidden))) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 		if ( st == LM_LAUNCH_OK ) st = GlmMoeSharedProjectC(b, rows, sms, stream);
 	}
 	else

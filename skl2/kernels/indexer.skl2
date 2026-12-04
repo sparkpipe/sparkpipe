@@ -359,10 +359,16 @@ macro g5n_pool_mma_load_keys(keys_in, first_l, tid) {
 macro g5n_pool_mma_score_row(query_bf16, hw_bf16, row, ctx, first_l, local_stride, pools, owner_rank, owner_degree, sm_scale, h_scale, scores, tid, wm, wn, gid, tg, h_lo, h_hi) {
     reg u64 qrow = ptr_add(query_bf16, row << 12, 2); for (reg u32 v = tid; v < 512; v += 256) { dyn_sts128(16896 + (v >> 4) * 68 + ((v & 15) << 2), ldg128_persist(ptr_add(qrow, v, 16))); }
     if (tid < 32) { dyn_sts32(19136 + tid, f32_as_u32(bf16_lo(ldg16_persist(ptr_add(hw_bf16, (row << 5) + tid, 2))) * h_scale)); } barrier(); reg f32x4 acc[2]; acc[0] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); acc[1] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    reg u32 q_blo = 16896 + h_lo * 68; reg u32 q_bhi = q_blo + 544; reg u32 q_sh = ((tg & 1) == 0) ? 16 : 0; reg u32 q_hi2 = tg & 2;
+    reg u32 pbo0 = ((wn << 4) + gid) * 132 + tg; reg u32 pbo1 = pbo0 + 1056;
     for (reg u32 ks = 0; ks < 16; ks += 1) {
-        reg u32 k0 = (ks << 3) + tg; reg u32 k1 = k0 + 4; reg u32 q_lo0 = dyn_lds32(16896 + h_lo * 68 + (k0 >> 1)); reg u32 q_hi0 = dyn_lds32(16896 + h_hi * 68 + (k0 >> 1)); reg u32 q_lo1 = dyn_lds32(16896 + h_lo * 68 + (k1 >> 1)); reg u32 q_hi1 = dyn_lds32(16896 + h_hi * 68 + (k1 >> 1));
-        reg u32x4 af = pack_u32x4(((k0 & 1) == 0) ? (q_lo0 << 16) : (q_lo0 & 0xFFFF0000), ((k0 & 1) == 0) ? (q_hi0 << 16) : (q_hi0 & 0xFFFF0000), ((k1 & 1) == 0) ? (q_lo1 << 16) : (q_lo1 & 0xFFFF0000), ((k1 & 1) == 0) ? (q_hi1 << 16) : (q_hi1 & 0xFFFF0000));
-        unroll (j = 0..2) { reg u32 pbo = ((wn << 4) + (j << 3) + gid) * 132; acc[j] = hmma1688_tf32(af, pack_u32x2(dyn_lds32(pbo + k0), dyn_lds32(pbo + k1)), acc[j]); acc[j] = hmma1688_tf32(af, pack_u32x2(dyn_lds32(8448 + pbo + k0), dyn_lds32(8448 + pbo + k1)), acc[j]); }
+        reg u32 ks3 = ks << 3; reg u32x4 qlo = dyn_lds128(q_blo + (ks << 2)); reg u32x4 qhi = dyn_lds128(q_bhi + (ks << 2));
+        reg u32 q_lo0 = (q_hi2 == 0) ? qlo[0] : qlo[1]; reg u32 q_lo1 = (q_hi2 == 0) ? qlo[2] : qlo[3];
+        reg u32 q_hi0 = (q_hi2 == 0) ? qhi[0] : qhi[1]; reg u32 q_hi1 = (q_hi2 == 0) ? qhi[2] : qhi[3];
+        reg u32x4 af = pack_u32x4((q_lo0 << q_sh) & 0xFFFF0000, (q_hi0 << q_sh) & 0xFFFF0000, (q_lo1 << q_sh) & 0xFFFF0000, (q_hi1 << q_sh) & 0xFFFF0000);
+        reg u32 p0 = pbo0 + ks3; reg u32 p1 = pbo1 + ks3;
+        acc[0] = hmma1688_tf32(af, pack_u32x2(dyn_lds32(p0), dyn_lds32(p0 + 4)), acc[0]); acc[0] = hmma1688_tf32(af, pack_u32x2(dyn_lds32(8448 + p0), dyn_lds32(8448 + p0 + 4)), acc[0]);
+        acc[1] = hmma1688_tf32(af, pack_u32x2(dyn_lds32(p1), dyn_lds32(p1 + 4)), acc[1]); acc[1] = hmma1688_tf32(af, pack_u32x2(dyn_lds32(8448 + p1), dyn_lds32(8448 + p1 + 4)), acc[1]);
     }
     reg f32 hw_lo = dyn_lds32_f32(19136 + h_lo); reg f32 hw_hi = dyn_lds32_f32(19136 + h_hi);
     unroll (j = 0..2) {

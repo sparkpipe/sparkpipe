@@ -1320,7 +1320,7 @@ static inline SparkGpuError H2EmuSkinnyDense(const char *name, const SparkGpuArg
 	const uint16_t *act = (const uint16_t *)a[1].v.p;
 	uint16_t *out_bf16 = (uint16_t *)a[2].v.p;
 	float *out_f32 = (float *)a[3].v.p;
-	const uint32_t is_split = strcmp(name, "std_linear_skinny_split_bf16_256") == 0 ? 1u : 0u;
+	const uint32_t is_split = strncmp(name, "std_linear_skinny_split_bf16_", 29u) == 0 ? 1u : 0u;
 	const uint8_t *scale_data = is_split != 0u ? 0 : (const uint8_t *)a[4].v.p;
 	const float *scale_global = is_split != 0u ? 0 : (const float *)a[5].v.p;
 	const uint32_t base_i = is_split != 0u ? 8u : 10u;
@@ -1348,6 +1348,35 @@ static inline SparkGpuError H2EmuSkinnyDense(const char *name, const SparkGpuArg
 			else
 				out_bf16[(uint64_t)r * out_row_stride + out_col_off + col] = LmFloatToBf16(v);
 		}
+	return SPARK_GPU_SUCCESS;
+}
+
+static inline SparkGpuError H2EmuSkinnyMulti(const char *name, const SparkGpuArg *a)
+{
+	const uint8_t *desc = (const uint8_t *)a[0].ext;
+	const uint16_t *act = (const uint16_t *)a[1].v.p;
+	const uint32_t rows = a[6].v.u32, in_dim = a[7].v.u32, codec = H2SkinnyCodecOf(name);
+	const uint64_t row_w_bytes = codec == 0u ? (uint64_t)in_dim * 2u : (uint64_t)in_dim;
+	uint32_t count = 0u, p;
+	memcpy(&count, desc + 208u, 4u);
+	for ( p = 0u; p < count; ++p )
+	{
+		uint64_t wp = 0u, obp = 0u, ofp = 0u, scp = 0u;
+		uint32_t od = 0u, os = 0u, oc = 0u, scs = 0u, r, col;
+		memcpy(&wp, desc + p * 8u, 8u); memcpy(&obp, desc + 32u + p * 8u, 8u);
+		memcpy(&ofp, desc + 64u + p * 8u, 8u); memcpy(&scp, desc + 96u + p * 8u, 8u);
+		memcpy(&od, desc + 128u + p * 4u, 4u); memcpy(&os, desc + 144u + p * 4u, 4u);
+		memcpy(&oc, desc + 160u + p * 4u, 4u); memcpy(&scs, desc + 176u + p * 4u, 4u);
+		for ( r = 0u; r < rows; ++r )
+			for ( col = 0u; col < od; ++col )
+			{
+				const uint8_t *w_row = (const uint8_t *)(uintptr_t)wp + (uint64_t)col * row_w_bytes;
+				const uint8_t *sc_row = scp != 0u ? ((const uint8_t *)(uintptr_t)scp + (uint64_t)col * scs * 4u) : 0;
+				const float v = H2SkinnyDotRow(codec, w_row, sc_row, 1.0f, act + (uint64_t)r * in_dim, in_dim);
+				if ( ofp != 0u ) ((float *)(uintptr_t)ofp)[(uint64_t)r * os + oc + col] = v;
+				else ((uint16_t *)(uintptr_t)obp)[(uint64_t)r * os + oc + col] = LmFloatToBf16(v);
+			}
+	}
 	return SPARK_GPU_SUCCESS;
 }
 
@@ -1472,7 +1501,8 @@ static int H2EmuLaunchHook(
 	if ( strcmp(name, "idx_shard_pack_256") == 0 ) { *out_err = H2EmuIdxShardPack(gx, args); return 1; }
 	if ( strcmp(name, "idx_shard_scatter_256") == 0 ) { *out_err = H2EmuIdxShardScatter(gx, args); return 1; }
 	if ( strcmp(name, "idx_shard_topk_256") == 0 ) { *out_err = H2EmuIdxShardTopk(gx, args); return 1; }
-	if ( strncmp(name, "std_linear_skinny_dense_", 24u) == 0 || strcmp(name, "std_linear_skinny_split_bf16_256") == 0 ) { *out_err = H2EmuSkinnyDense(name, args); return 1; }
+	if ( strncmp(name, "std_linear_skinny_dense_", 24u) == 0 || strncmp(name, "std_linear_skinny_split_bf16_", 29u) == 0 ) { *out_err = H2EmuSkinnyDense(name, args); return 1; }
+	if ( strncmp(name, "std_linear_skinny_multi_", 24u) == 0 ) { *out_err = H2EmuSkinnyMulti(name, args); return 1; }
 	if ( strncmp(name, "std_linear_skinny_grouped_", 26u) == 0 ) { *out_err = H2EmuSkinnyGrouped(name, args); return 1; }
 	if ( strcmp(name, "std_proj_head_gemv_128") == 0 ) { *out_err = H2EmuProjHeadGemv(args); return 1; }
 	return 0;

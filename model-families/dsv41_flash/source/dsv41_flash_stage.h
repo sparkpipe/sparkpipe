@@ -700,7 +700,9 @@ static SparkStatus D41EngramPlanExchange(D41ModelState *s, const SparkStageRunne
 	const size_t cb = 2u * D41_TP * D41_TP * sizeof(uint32_t);
 	for ( uint32_t w = 0u; w < 2u; ++w )
 		(void)D41EngramSlotsLaunchC(D41_TP, D41Grid1(D41_TP), stream, w == 0u ? s->engram_ids : s->engram_ids_next, step->rows, s->own_rows, D41_ENGRAM_COLUMNS, s->engram[w].part, s->engram[w].table_rows, s->engram_slot + (uint64_t)w * s->base.max_rows * D41_ENGRAM_COLUMNS, s->engram_counts + w * D41_TP * D41_TP);
-	if ( D41Launched() != SPARK_STATUS_OK || SparkGpuMemcpyAsync(ch, s->engram_counts, cb, SPARK_GPU_COPY_DEVICE_TO_HOST, stream) != SPARK_GPU_SUCCESS || SparkGpuStreamSynchronize(stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( D41Launched() != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( step->rows <= 128u ) { s->engram_capacity[0] = s->engram_capacity[1] = s->own_rows * D41_ENGRAM_COLUMNS; return SPARK_STATUS_OK; }
+	if ( SparkGpuMemcpyAsync(ch, s->engram_counts, cb, SPARK_GPU_COPY_DEVICE_TO_HOST, stream) != SPARK_GPU_SUCCESS || SparkGpuStreamSynchronize(stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	for ( uint32_t w = 0u; w < 2u; ++w )
 	{
 		uint32_t cap = 0u;

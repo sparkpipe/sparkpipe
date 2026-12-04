@@ -1569,9 +1569,15 @@ CEILING = 381715
 # support, shared DFlash2 stage + qwen4_35b/inkling2_mini DFlash2 drafters,
 # and pure-C pack-qwen4 + generic pack-dflash2 packers (+44 inference, +10 skl2,
 # +681 tools; exact counts).
-CEILING = 216072
-INFERENCE_CEILING = 153895
-SKL2_CEILING = 28563
+# Wave 5G performance kernels & stage wiring: ROWS=8/16 dense/split skinny with
+# hoisted FP4 dequant + fused std_linear_skinny_multi_{bf16,fp8}_r{1,4,8,16},
+# glm-5.3 dedicated NVFP4 MoE exact/B1/MMA kernels & glm52_stage.h batch
+# invariance fix, glm-5.3-flash wide prefill W2 slices + vectorized pool score,
+# dsv41-flash direct-accumulate qmma_mxf8 + 2x K-unroll + no-sync engram, and
+# k3 prefill attention/MoE register trim (+72 inference, +194 skl2; exact).
+CEILING = 216338
+INFERENCE_CEILING = 153967
+SKL2_CEILING = 28757
 TOOLS_CEILING = 33614
 
 
