@@ -599,7 +599,7 @@ typedef struct {
 } sp_sha256_t;
 
 static uint32_t sp_rotr32(uint32_t x, uint32_t n) {
-    return (x >> n) | (x << (32u - n));
+    return (x >> (n & 31u)) | (x << ((0u - n) & 31u));
 }
 
 static void sp_sha256_transform(sp_sha256_t *ctx, const uint8_t block[SP_SKL2_SHA256_BLOCK]) {

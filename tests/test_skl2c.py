@@ -2160,7 +2160,7 @@ int main(void) {
         assert run_asan.returncode == 0, run_asan.stderr
 
 
-def sim_sm121_lane(insns, lane_id, cbank, gmem):
+def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
     regs = [0] * 256
     preds = [False] * 8
     preds[7] = True
@@ -2191,7 +2191,7 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem):
         ra = (lo >> 24) & 0xFF
         op32 = (lo >> 32) & 0xFFFFFFFF
         rc = hi & 0xFF
-        if opc16 in (0x7918, 0x79C3, 0x77AC, 0x7945, 0x7941, 0x782E, 0x782D, 0x7948, 0x798D, 0x7954):
+        if opc16 in (0x7918, 0x79C3, 0x77AC, 0x7945, 0x7941, 0x782E, 0x782D, 0x7948, 0x798D, 0x7954, 0x7B1D):
             pc += 1
             continue
         if opc12 == 0x94D:
@@ -2331,6 +2331,19 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem):
             sr_wr(rd, struct.unpack("<I", struct.pack("<f", rv))[0])
         elif opc16 == 0x7301:
             sr_wr(rd, int(f"{gr(op32 & 0xFF):032b}"[::-1], 2))
+        elif opc16 == 0x7984:
+            if p_ok:
+                nw = {0x0A00: 2, 0x0C00: 4}.get(hi & 0x0F00, 1)
+                saddr = (gr(ra) + sxt(lo >> 40, 24)) & 0xFFFFFFFF
+                for w in range(nw):
+                    sr_wr(rd + w, struct.unpack_from("<I", smem, saddr + w * 4)[0])
+        elif opc12 in (0x388, 0x988):
+            if p_ok:
+                nw = {0x0A00: 2, 0x0C00: 4}.get(hi & 0x0F00, 1)
+                rval = (lo >> 32) & 0xFF
+                saddr = (gr(ra) + sxt(lo >> 40, 24)) & 0xFFFFFFFF
+                for w in range(nw):
+                    struct.pack_into("<I", smem, saddr + w * 4, gr(rval + w))
         elif opc16 == 0x7300:
             v = gr(op32 & 0xFF)
             sr_wr(rd, 0xFFFFFFFF if v == 0 else (32 - v.bit_length()))
@@ -3020,6 +3033,111 @@ kernel[64, 32] k_c7_dom_ldc64_and_jmp(blob[32, 8] desc, u32 n, u32 mode) {
         assert struct.unpack_from("<I", gd, ln * 4)[0] == exp_acc
 
 
+def test_cycle8_u64_mul_funnel_shf_kz_and_reuse():
+    expect_error("kernel[32, 32] bad_u64_f32(global u64* o, u64 a, f32 b) { stg64(o, a * b); }", "E_TYPE")
+
+    src = """
+kernel[32, 32] k_c8_u64_and_funnel(global u64* out64, global u32* out32, u64 a, u64 b, u32 x, u32 y) {
+    reg u32 ln = lane_id();
+    reg u64 v = a + u32_to_u64(ln);
+    reg u64 p_var = v * b;
+    reg u64 p_wc = v * 0x100000003;
+    reg u64 p_cm = 0x200000005 * v;
+    reg u64 p_p2 = v * 8;
+    reg u64 p_one = v * 1;
+    reg u64 p_zero = v * 0;
+    reg u64 shl7 = p_var << 7;
+    reg u64 shr11 = p_wc >> 11;
+    stg64(ptr_add(out64, ln, 8), shl7 ^ shr11 ^ p_cm ^ p_p2 ^ p_one ^ p_zero);
+
+    reg u32 f1 = (x << 13) | (y >> 19);
+    reg u32 f2 = (y * 8192) + (x >> 19);
+    reg u32 d1 = (x << 1) + 7;
+    reg u32 d2 = (y << 1) - x;
+    reg u32 r1 = (x + 11) ^ (x + 23);
+    stg32(ptr_add(out32, ln, 4), f1 ^ f2 ^ d1 ^ d2 ^ r1);
+}
+kernel[32, 32] k_c8_kz_wide_and_smem(global u32* out, global u32* tab, u32 wrap_x) {
+    shared u32 sm[64];
+    reg u32 ln = lane_id();
+    sts32_addr(smem_base(sm) + ((ln << 4) | 4), ln + 50);
+    sts32_addr(smem_base(sm) + ((ln << 4) | 8), ln + 100);
+    barrier();
+    reg u32 sm_v = lds32_addr(smem_base(sm) + ((ln << 4) | 8));
+    reg u32 safe_ld = ldg32_stream(ptr_add(tab, (ln + 3) << 2, 12));
+    reg u32 wrap_ld = ldg32_stream(ptr_add(tab, wrap_x << 2, 4));
+    stg32(ptr_add(out, ln, 4), sm_v + safe_ld + wrap_ld);
+}
+"""
+    secs, _ = compile_src(src)
+    by_nm = {nm: ins for nm, ins in secs}
+
+    ins_u = by_nm[".text.k_c8_u64_and_funnel"]
+    assert misaligned_wide_operands(ins_u) == []
+    funnel_shfs = [(lo, hi) for lo, hi in ins_u if (lo & 0xFFFF) == 0x7819 and (hi & 0x10000) == 0 and (hi & 0xFF) != 0xFF]
+    assert len(funnel_shfs) >= 4, f"expected >=4 hardware funnel SHF.L.U32.HI (rc!=RZ) ops, got {len(funnel_shfs)}"
+    iadd3_i_dup = [
+        (lo, hi) for lo, hi in ins_u
+        if (lo & 0xFFF) == 0x810 and ((lo >> 24) & 0xFF) == (hi & 0xFF) and ((lo >> 32) & 0xFFFFFFFF) == 7
+    ]
+    assert len(iadd3_i_dup) == 1, "(x << 1) + 7 must fuse into single IADD3_I(x, 7, x)"
+    iadd3_r_sub = [
+        (lo, hi) for lo, hi in ins_u
+        if (lo & 0xFFF) == 0x210 and ((lo >> 32) & 0xFF) == (hi & 0xFF) and ((hi >> 8) & 1) == 1
+    ]
+    assert len(iadd3_r_sub) == 1, "(y << 1) - x must fuse into single IADD3_R(-x + y + y)"
+    assert any(((hi >> 58) & 0x7) != 0 and (lo & 0xFFF) in (0x810, 0x210, 0x812, 0x824, 0x224, 0x819) for lo, hi in ins_u), (
+        "expected generalized SM121 .reuse flags on integer ALU ops"
+    )
+
+    gu = bytearray(2048)
+    cbu = bytearray(0x400)
+    av, bv, xv, yv = 0x0123456789ABCDEF, 0x0000000300000007, 0xCAFEBABE, 0x87654321
+    struct.pack_into("<QQQQII", cbu, 0x380, 0, 512, av, bv, xv, yv)
+    m64 = 0xFFFFFFFFFFFFFFFF
+    m32 = 0xFFFFFFFF
+    for ln in range(32):
+        sim_sm121_lane(ins_u, ln, cbu, gu)
+        vv = (av + ln) & m64
+        pv = (vv * bv) & m64
+        pw = (vv * 0x100000003) & m64
+        pc = (0x200000005 * vv) & m64
+        pp = (vv * 8) & m64
+        exp64 = (((pv << 7) & m64) ^ (pw >> 11) ^ pc ^ pp ^ vv ^ 0) & m64
+        got64 = struct.unpack_from("<Q", gu, ln * 8)[0]
+        assert got64 == exp64, (ln, hex(got64), hex(exp64))
+        f1 = (((xv << 13) | (yv >> 19)) & m32)
+        f2 = (((yv * 8192) + (xv >> 19)) & m32)
+        d1 = (((xv << 1) + 7) & m32)
+        d2 = (((yv << 1) - xv) & m32)
+        r1 = (((xv + 11) & m32) ^ ((xv + 23) & m32))
+        got32 = struct.unpack_from("<I", gu, 512 + ln * 4)[0]
+        assert got32 == (f1 ^ f2 ^ d1 ^ d2 ^ r1), (ln, hex(got32))
+
+    ins_k = by_nm[".text.k_c8_kz_wide_and_smem"]
+    assert misaligned_wide_operands(ins_k) == []
+    imad_w_imms = [((lo >> 32) & 0xFFFFFFFF) for lo, _ in ins_k if (lo & 0xFFFF) == 0x7825]
+    assert 48 in imad_w_imms, f"kz-bounded ((ln + 3) << 2) * 12 must fuse into IMAD.WIDE_I * 48, got {imad_w_imms}"
+    assert 16 not in imad_w_imms, f"unbounded (wrap_x << 2) * 4 must NOT unsafely fuse across 32-bit wrap: {imad_w_imms}"
+    lds_offs = [((lo >> 40) & 0xFFFFFF) for lo, _ in ins_k if (lo & 0xFFFF) == 0x7984]
+    sts_offs = sorted(((lo >> 40) & 0xFFFFFF) for lo, _ in ins_k if (lo & 0xFFF) in (0x388, 0x988))
+    assert lds_offs == [8] and sts_offs == [4, 8], f"disjoint ((ln << 4) | 4/8) must fold into LDS/STS offsets: lds={lds_offs}, sts={sts_offs}"
+
+    gk = bytearray(8192)
+    cbk = bytearray(0x400)
+    wrap_x = 0x40000002
+    struct.pack_into("<QQI", cbk, 0x380, 0, 512, wrap_x)
+    for k in range(512):
+        struct.pack_into("<I", gk, 512 + k * 4, k * 3 + 7)
+    for ln in range(32):
+        sm_buf = bytearray(512)
+        sim_sm121_lane(ins_k, ln, cbk, gk, smem=sm_buf)
+        exp_safe = struct.unpack_from("<I", gk, 512 + ((ln + 3) << 2) * 12)[0]
+        exp_wrap = struct.unpack_from("<I", gk, 512 + ((wrap_x << 2) & 0xFFFFFFFF) * 4)[0]
+        got_k = struct.unpack_from("<I", gk, ln * 4)[0]
+        assert got_k == (ln + 100) + exp_safe + exp_wrap, (ln, got_k, (ln + 100) + exp_safe + exp_wrap)
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -3034,6 +3152,7 @@ def main():
     test_cycle5_fixes_and_optimizations()
     test_cycle6_predicate_cse_and_reg_compaction()
     test_cycle7_jump_threading_dominator_cse_and_fneg()
+    test_cycle8_u64_mul_funnel_shf_kz_and_reuse()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()

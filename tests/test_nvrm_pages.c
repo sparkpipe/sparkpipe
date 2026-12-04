@@ -52,8 +52,12 @@ static void TestCount(void)
 		Blocks("garbage\nNode 0, zone Normal x 1 2\n",4096u,2u << 20,&zones) == 0u && zones == 0u &&
 		Blocks("Node 0, zone      DMA      1      1      1      1      1      1      1      1      1      2      3\n",4096u,2u << 20,&zones) == 0u && zones == 0u,
 		"empty, malformed and Normal-less lists count no zone");
-	Check(Blocks(four_kib,4096u,3u << 20,&zones) == 0u && zones == 0u && Blocks(four_kib,0u,2u << 20,&zones) == 0u && zones == 0u,
+	Check(Blocks(four_kib,4096u,3u << 20,&zones) == 0u && zones == 0u && Blocks(four_kib,0u,2u << 20,&zones) == 0u && zones == 0u &&
+		Blocks(four_kib,1ull << 60,UINT64_MAX,&zones) == 0u && zones == 0u,
 		"a block size that is not a power-of-two number of pages counts nothing");
+	Check(Blocks("Node 0, zone   Normal      0      0      0      0      0      0      0      0      0      0 18446744073709551615\n",4096u,2u << 20,&zones) == UINT64_MAX && zones == 1u &&
+		Blocks("Node 0, zone   Normal      0      0      0      0      0      0      0      0      0     -1      1\n",4096u,2u << 20,&zones) == 0u && zones == 0u,
+		"overflowing buddy counts saturate at UINT64_MAX and negative tokens are rejected");
 }
 
 typedef struct PagesFiles
@@ -164,6 +168,19 @@ static void TestWait(void)
 	PagesNormal(files.buddyinfo,53u);
 	Check(SparkNvrmHugePagesWait(&source,64u << 20,"pages") == SPARK_STATUS_CAPACITY_EXCEEDED &&
 		strstr(SparkDeviceLastError()->text,"needs 32 free 2 MiB blocks above the 22-block min_free reserve; 53 were free") != 0,"and 53 blocks are one short");
+	PagesNormal(files.buddyinfo,544u);
+	Check(SparkNvrmHugePagesWait(&source,UINT64_MAX,"pages") == SPARK_STATUS_CAPACITY_EXCEEDED &&
+		SparkNvrmHugePagesWait(&source,UINT64_MAX - 1024u,"pages") == SPARK_STATUS_CAPACITY_EXCEEDED,
+		"UINT64_MAX byte requests do not wrap ceiling division to zero blocks");
+	PagesWrite(files.reserve,"18014398509481984\n");
+	Check(SparkNvrmHugePagesWait(&source,64u << 20,"pages") == SPARK_STATUS_CAPACITY_EXCEEDED,
+		"min_free_kbytes values that overflow kbytes*1024 saturate instead of wrapping reserve to zero");
+	PagesWrite(files.reserve,"999999999999999999999999999999\n");
+	Check(SparkNvrmHugePagesWait(&source,64u << 20,"pages") == SPARK_STATUS_CAPACITY_EXCEEDED,
+		"ERANGE min_free_kbytes values saturate instead of wrapping");
+	PagesWrite(files.reserve,"-1\n");
+	Check(SparkNvrmHugePagesWait(&source,64u << 20,"pages") == SPARK_STATUS_OK,
+		"negative min_free_kbytes text is rejected cleanly without wrapping");
 	PagesWrite(files.buddyinfo,"Node 0, zone      DMA      0      0      0      0      0      0      0      0      0    900      0\n");
 	Check(SparkNvrmHugePagesWait(&source,64u << 20,"pages") == SPARK_STATUS_OK,"lists without a Normal zone leave the decision to the module");
 	(void)unlink(files.buddyinfo);
@@ -178,6 +195,8 @@ static void TestPull(void)
 #else
 	Check(SparkNvrmHugePagesPull(4u) == 0u,"without huge-page advice the pull makes nothing");
 #endif
+	Check(SparkNvrmHugePagesPull(1ull << 43) == 0u && SparkNvrmHugePagesPull(UINT64_MAX) == 0u,
+		"overflowing block counts are rejected before (blocks + 1) * 2 MiB wraps");
 }
 
 int main(void)

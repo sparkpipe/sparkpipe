@@ -86,6 +86,16 @@ int main(void)
 	scale = LmScaleTensorBlockUe4m3F32Global(host_block_scale, host_global_scale, HOST_EXPERTS, HOST_OUTPUT, HOST_INPUT, 16u);
 	scale.global_data = 0;
 	HostExpect("nvfp4 experts with a null global scale", HostExperts(LM_FMT_NVFP4, scale), 0);
+	{
+		LmScaleTensor none = LmScaleTensorNone();
+		LmScaleTensor pow2 = LmScaleTensorBlockF32(host_block_scale, 2u, 16u, 64u, 4u, 16u);
+		LmScaleTensor npow2 = LmScaleTensorBlockF32(host_block_scale, 2u, 15u, 60u, 3u, 12u);
+		HostExpect("LmScaleTensorNone is valid and indexes cleanly to zero",
+			(LmScaleTensorIsValid(&none) == 1u && LmScaleTensorIndex(&none, 0u, 17u, 5u) == 0u) ? LM_LAUNCH_OK : -1, 1);
+		HostExpect("LmScaleTensorIndex matches power-of-two and general group sizes",
+			(LmScaleTensorIndex(&pow2, 1u, 9u, 33u) == 16ull + 2ull * 4ull + 2ull &&
+			 LmScaleTensorIndex(&npow2, 1u, 7u, 25u) == 25ull + 2ull * 5ull + 2ull) ? LM_LAUNCH_OK : -1, 1);
+	}
 
 	if ( host_failures != 0 )
 	{
