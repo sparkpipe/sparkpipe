@@ -44,14 +44,6 @@
 #define HY_MAX_LAYERS 80u
 #define HY_MAX_INDEX_LAYERS 24u
 
-typedef struct HyMultiLinearSkl2Args
-{
-	const uint8_t *w[4];
-	const void *sc[4];
-	uint16_t *out[4];
-	uint32_t n[4], tprefix[5], count;
-} HyMultiLinearSkl2Args;
-
 typedef enum HyWeightCodec { HY_CODEC_MXFP8 = 0u, HY_CODEC_FP8_BLOCK128 = 1u, HY_CODEC_BF16 = 2u } HyWeightCodec;
 
 typedef struct HyConfig
@@ -127,23 +119,18 @@ static inline int32_t HyDispatchMultiLinearMma(bool fp8_f32, const HyScaled *wei
 {
 	uint32_t n64 = 0u, n128 = 0u;
 	for ( uint32_t t = 0u; t < count; ++t ) { n64 += (dims[t] + 63u) / 64u; n128 += (dims[t] + 127u) / 128u; }
-	const bool use_128 = rows > 96u && n128 * ((rows + 127u) / 128u) >= 48u;
+	const bool use_128 = rows > 96u && n128 * ((rows + 127u) / 128u) >= 24u;
 	const uint32_t tile_n = use_128 ? 128u : 64u;
-	HyMultiLinearSkl2Args args;
+	LmStreamMulti128Args args;
 	memset(&args, 0, sizeof(args));
-	args.count = count;
-	for ( uint32_t t = 0u; t < count; ++t )
-	{
-		args.w[t] = (const uint8_t *)weights[t].weight; args.sc[t] = weights[t].scale; args.out[t] = dests[t];
-		args.n[t] = dims[t]; args.tprefix[t + 1u] = args.tprefix[t] + (dims[t] + tile_n - 1u) / tile_n;
-	}
+	args.cnt = count;
+	for ( uint32_t t = 0u; t < count; ++t ) { args.w[t] = (const uint8_t *)weights[t].weight; args.sc[t] = weights[t].scale; args.out[t] = dests[t]; args.n[t] = dims[t]; args.tp[t + 1u] = args.tp[t] + (dims[t] + tile_n - 1u) / tile_n; }
 	uint32_t tm = 64u, stg = 2u, id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_64x64 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_64x64;
 	if ( use_128 ) { tm = 128u; id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_128x128 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_128x128; }
 	else if ( rows <= 16u ) { tm = 16u; stg = 3u; id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_16x64 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_16x64; }
 	else if ( rows <= 48u || n64 * ((rows + 63u) / 64u) < 48u ) { tm = 32u; stg = 3u; id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_32x64 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_32x64; }
 	const SparkGpuArg a[4] = { SparkGpuArgBuf(&args, 136u, 8u), SparkGpuArgP(source), SparkGpuArgU32(rows), SparkGpuArgU32(K) };
-	return Hy4Skl2LaunchArgs(id, args.tprefix[args.count], (rows + tm - 1u) / tm, 1u, 256u, 1u, stg * (tm * 256u + tile_n * 128u), stream, a, 4u) == SPARK_GPU_SUCCESS
-		? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return Hy4Skl2LaunchArgs(id, args.tp[args.cnt], (rows + tm - 1u) / tm, 1u, 256u, 1u, stg * (tm * 256u + tile_n * 128u), stream, a, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t HyLinear(const HyScaled *w, const uint16_t *src, uint16_t *dst, uint32_t rows, uint32_t in_dim,

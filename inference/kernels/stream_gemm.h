@@ -73,6 +73,12 @@ static inline int32_t LmStreamGemmValidateC(LmWeightFormat fmt, const LmStreamGe
 	return LM_LAUNCH_OK;
 }
 
+typedef struct { const uint8_t *w[4]; const void *sc[4]; uint16_t *out[4]; uint32_t n[4]; uint32_t tp[5]; uint32_t cnt; } LmStreamMulti128Args;
+static inline int32_t LmStreamGemmMulti128LaunchC(LmWeightFormat fmt, const LmStreamMulti128Args *ma, const uint16_t *act, uint32_t rows, uint32_t in_dim, SparkGpuStream s) {
+	const SparkGpuArg ga[4] = { SparkGpuArgBuf(ma, 136u, 8u), SparkGpuArgP(act), SparkGpuArgU32(rows), SparkGpuArgU32(in_dim) };
+	return LinearSkl2LaunchArgs(fmt == LM_FMT_FP8 ? LINEARSKL2_std_gemm_multi_fp8_128x128 : LINEARSKL2_std_gemm_multi_mxfp8_128x128, ma->tp[ma->cnt], (rows + 127u) / 128u, 1u, 256u, 1u, 98304u, s, ga, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+}
+
 static inline int32_t LmStreamGemmFast128C(LmWeightFormat fmt, const LmStreamGemmArguments *a, uint32_t mps, SparkGpuStream s)
 {
 	const uint32_t mt = (a->rows + 127u) / 128u, nt = (a->output_dimension + 127u) / 128u;
@@ -82,10 +88,9 @@ static inline int32_t LmStreamGemmFast128C(LmWeightFormat fmt, const LmStreamGem
 		return LinearSkl2LaunchArgs(LINEARSKL2_std_gemm_bf16_128x128, mt * nt, 1u, 1u, 256u, 1u, 98304u, s, ga, 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 	if ( (fmt == LM_FMT_FP8 || fmt == LM_FMT_MXFP8) && (a->input_dimension & 127u) == 0u && a->scale.row_group_stride_entries == a->input_dimension / (fmt == LM_FMT_FP8 ? 128u : 32u) && (fmt == LM_FMT_FP8 || ((uintptr_t)a->scale.data & 3u) == 0u) ) {
-		struct { const uint8_t *w[4]; const void *sc[4]; uint16_t *out[4]; uint32_t n[4]; uint32_t tp[5]; uint32_t cnt; } ma;
+		LmStreamMulti128Args ma;
 		memset(&ma, 0, sizeof(ma)); ma.w[0] = a->weight; ma.sc[0] = a->scale.data; ma.out[0] = a->output_bf16; ma.n[0] = a->output_dimension; ma.tp[1] = nt; ma.cnt = 1u;
-		const SparkGpuArg ga[4] = { SparkGpuArgBuf(&ma, 136u, 8u), SparkGpuArgP(a->activation), SparkGpuArgU32(a->rows), SparkGpuArgU32(a->input_dimension) };
-		return LinearSkl2LaunchArgs(fmt == LM_FMT_FP8 ? LINEARSKL2_std_gemm_multi_fp8_128x128 : LINEARSKL2_std_gemm_multi_mxfp8_128x128, nt, mt, 1u, 256u, 1u, 98304u, s, ga, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		return LmStreamGemmMulti128LaunchC(fmt, &ma, a->activation, a->rows, a->input_dimension, s);
 	}
 	return LM_LAUNCH_ERR_SHAPE;
 }
