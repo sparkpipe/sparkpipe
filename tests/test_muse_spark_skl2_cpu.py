@@ -387,11 +387,12 @@ def main():
         st_in = [rng.uniform(-1.5, 1.5) for _ in range(rows * full_c)]
         st_b, st_p = make_f32_buf(st_in)
         nxt_out_b, nxt_out_p = make_bf16_buf([0.0] * (rows * full_c))
-        tap_b, tap_p = make_bf16_buf([0.0] * (rows * full_c))
+        tap_stride = 2 * full_c
+        tap_b, tap_p = make_bf16_buf([0.0] * (rows * tap_stride))
         fns["ms_post_ffn_gather_res_next_norm_256"](
             rows, 1, 1, 0,
-            gath_p, pe_w_p, res_ab_f_p, st_p, next_w_p, nxt_out_p, tap_p,
-            rows, tp_deg, local_c, post_eps, eps, next_center,
+            gath_p, pe_w_p, res_ab_f_p, st_p, next_w_p, nxt_out_p, tap_p + full_c * 2,
+            rows, tp_deg, local_c, post_eps, eps, next_center, tap_stride,
         )
         exp_st, exp_nxt = [], []
         for r in range(rows):
@@ -406,7 +407,11 @@ def main():
             nn = rmsnorm_vec(sr, eps)
             exp_nxt.extend(nn[c] * (next_center + next_w[c]) for c in range(full_c))
         assert_close(f"ms_post_ffn.{label}.stream", list(st_b), exp_st, atol=1e-4, rtol=1e-4)
-        assert_close(f"ms_post_ffn.{label}.tap", read_bf16_buf(tap_b), exp_st, atol=2e-2, rtol=2e-2)
+        tap_vals = read_bf16_buf(tap_b)
+        got_tap = [v for r in range(rows) for v in tap_vals[r * tap_stride + full_c:(r + 1) * tap_stride]]
+        zero_tap = [v for r in range(rows) for v in tap_vals[r * tap_stride:r * tap_stride + full_c]]
+        assert_close(f"ms_post_ffn.{label}.tap", got_tap, exp_st, atol=2e-2, rtol=2e-2)
+        assert_close(f"ms_post_ffn.{label}.tap_pad", zero_tap, [0.0] * (rows * full_c), atol=0.0, rtol=0.0)
         assert_close(f"ms_post_ffn.{label}.next", read_bf16_buf(nxt_out_b), exp_nxt, atol=2e-2, rtol=2e-2)
     print("  PASS ms_post_ffn_gather_res_next_norm_256 (next-layer + final-norm + tap)")
 

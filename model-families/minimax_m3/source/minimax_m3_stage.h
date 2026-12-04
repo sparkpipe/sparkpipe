@@ -304,7 +304,7 @@ static inline SparkStatus Mm3StepLayer(void *model, void *frame_raw, uint32_t la
 	if ( s->tap_slab != 0 && s->tap_output[layer] >= 0 )
 	{
 		const uint32_t tap_gx = ((MM3_HIDDEN >> 2u) + 255u) / 256u;
-		uint16_t *dst = s->tap_slab + (uint64_t)(uint32_t)s->tap_output[layer] * MM3_HIDDEN;
+		uint16_t *dst = s->tap_slab + (uint64_t)f->step->dispatch_row_offset * s->tap_stride + (uint64_t)(uint32_t)s->tap_output[layer] * MM3_HIDDEN;
 		if ( MinimaxM31Skl2_mm3_copy_tap_bf16(tap_gx, rows, 1u, 0u, 1u, stream,
 				f->step->hidden_bf16, dst, rows, MM3_HIDDEN, (uint32_t)s->tap_stride) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
