@@ -2795,7 +2795,7 @@ static size_t op_gpr_operands(CodeOp *op, OpGprSlot o[6]) {
     if (n > 0u) return n;
     if (!rset_empty(&op->writes)) o[n++] = (OpGprSlot){&op->a, 1u, 1u};
     uint32_t *sl = opt_scalar_slots(op, &sn, &slow);
-    for (size_t k = 0u; k < sn; ++k) o[n++] = (OpGprSlot){&sl[k], 1u, 0u};
+    for (size_t k = 0u; k < sn && n < 6u; ++k) o[n++] = (OpGprSlot){&sl[k], 1u, 0u};
     return n;
 }
 static void opt_refresh_wide_rw(CodeOp *op) {
