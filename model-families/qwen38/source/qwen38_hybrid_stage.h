@@ -184,6 +184,8 @@ static inline int32_t QwenLaunchBf16Mma(const uint16_t *w, const uint16_t *src, 
 			((rows + tm - 1u) / tm) * ((N + 15u) / 16u), 1u, 1u, 128u, 1u, wide ? 49152u : 0u, s, a, 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 	if ( N < 512u ) return LM_LAUNCH_ERR_SHAPE;
+	if ( rows > 96u && ((rows + 127u) / 128u) * ((N + 127u) / 128u) >= 48u )
+		return LinearSkl2LaunchArgs(LINEARSKL2_std_gemm_bf16_128x128, ((rows + 127u) / 128u) * ((N + 127u) / 128u), 1u, 1u, 256u, 1u, 98304u, s, a, 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	static const uint32_t kIds[4] = { QWENSKL2_qwen_bf16_dense_mma_16x64, QWENSKL2_qwen_bf16_dense_mma_32x64, QWENSKL2_qwen_bf16_dense_mma_64x64, QWENSKL2_qwen_bf16_dense_mma_128x64 };
 	const uint32_t idx = rows <= 16u ? 0u : (rows <= 32u ? 1u : (rows <= 64u ? 2u : 3u)), tm = 16u << idx;
 	return QwenSkl2LaunchArgs(kIds[idx], ((rows + tm - 1u) / tm) * ((N + 63u) / 64u), 1u, 1u, rows <= 16u ? 128u : 256u, 1u, 0u, s, a, 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;

@@ -714,6 +714,11 @@
         ldgdepbar(); nvfp4_moe_kstep_compute(IS_MXFP8, K_HALF, MAX_M_TILES, st_c, a_off0, b_off0, b_off1, s0_row, s1_row, kt, k_tiles, lane, sc0, sc1, acc0, acc1);
         nvfp4_moe_ring_adv(STAGES, STAGE_B, sbase, st_c); if constexpr (STAGES == 2) { barrier(); }
     } depbar_le(0); }
+@export macro attn_pv_ldsm_pipe(NP, rb, cb, wit, ah, b0, out) {
+    reg u32x4 b1_ = pack_u32x4(0, 0, 0, 0);
+    unroll (fp_ = 0..NP) {
+        if constexpr ((fp_ & 1) == 0) { if constexpr (fp_ + 1 < NP) { b1_ = ldsm_x4_t(rb + (((cb + ((fp_ + 1) << 1)) ^ wit) << 4)); } out[fp_ * 2] = hmma16816_bf16(ah, lo_u32x2(b0), out[fp_ * 2]); out[fp_ * 2 + 1] = hmma16816_bf16(ah, hi_u32x2(b0), out[fp_ * 2 + 1]); }
+        else { if constexpr (fp_ + 1 < NP) { b0 = ldsm_x4_t(rb + (((cb + ((fp_ + 1) << 1)) ^ wit) << 4)); } out[fp_ * 2] = hmma16816_bf16(ah, lo_u32x2(b1_), out[fp_ * 2]); out[fp_ * 2 + 1] = hmma16816_bf16(ah, hi_u32x2(b1_), out[fp_ * 2 + 1]); } } }
 @export macro row_ctx_bounds(seq_of_row, row_pos, ctx_len, row, out_seq, out_bound) {
     out_seq = ldg32_persist(ptr_add(seq_of_row, row, 4));
     reg u32 _pos = ldg32_persist(ptr_add(row_pos, row, 4));
