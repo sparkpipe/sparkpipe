@@ -451,11 +451,11 @@ static inline int32_t D41MxGemmLaunchTile(uint32_t id, uint32_t tile_m, uint32_t
 
 static inline int32_t D41MxGemmDispatch(const D41MxGemmDesc *desc, uint16_t *out, uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t out_stride, uint32_t sms, uint32_t grid, SparkGpuStream stream)
 {
-	const uint64_t n128 = (uint64_t)((out_dim + 127u) / 128u) * desc->count, n64 = (uint64_t)((out_dim + 63u) / 64u) * desc->count;
+	const uint64_t n128 = (uint64_t)((out_dim + 127u) / 128u) * desc->count, n64 = (uint64_t)((out_dim + 63u) / 64u) * desc->count, t128 = (uint64_t)((rows + 127u) / 128u) * n128;
 	uint32_t id = D41SKL2_d41_mx_gemm_dense_64x64, tm = 64u, tn = 64u;
 	if ( rows <= 16u ) { tm = 16u; tn = n64 < 2u * sms ? 32u : 64u; id = n64 < 2u * sms ? D41SKL2_d41_mx_gemm_dense_16x32 : D41SKL2_d41_mx_gemm_dense_16x64; }
 	else if ( rows <= 32u ) { tm = 32u; tn = n64 < 2u * sms ? 32u : 64u; id = n64 < 2u * sms ? D41SKL2_d41_mx_gemm_dense_32x32 : D41SKL2_d41_mx_gemm_dense_32x64; }
-	else if ( (uint64_t)((rows + 127u) / 128u) * n128 >= 2u * sms ) { tm = 128u; tn = 128u; id = D41SKL2_d41_mx_gemm_dense_128x128; }
+	else if ( t128 >= 2u * sms && (t128 >= 4u * sms || (t128 % sms) == 0u) ) { tm = 128u; tn = 128u; id = D41SKL2_d41_mx_gemm_dense_128x128; }
 	else if ( (uint64_t)((rows + 63u) / 64u) * n128 >= 2u * sms ) { tm = 64u; tn = 128u; id = D41SKL2_d41_mx_gemm_dense_64x128; }
 	else if ( (uint64_t)((rows + 63u) / 64u) * n64 < sms && rows <= 64u ) { tm = 32u; tn = 32u; id = D41SKL2_d41_mx_gemm_dense_32x32; }
 	return D41MxGemmLaunchTile(id, tm, tn, desc, out, rows, in_dim, out_dim, out_stride, grid, stream);

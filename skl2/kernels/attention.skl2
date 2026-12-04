@@ -365,8 +365,10 @@ macro prefill_probe_tile(blk0, tile_blks, bits_mask, row_first, row_end, tid, bl
     if (tid == 0) { dyn_sts32(10240, 0); } barrier(); if (tid < row_end - row_first) { reg u32 mw = ldg32_persist(ptr_add(block_mask, (row_first + tid) * mask_words + (blk0 >> 5), 4)); if (((mw >> (blk0 & 31)) & bits_mask) != 0) { dyn_sts32(10240, 1); } } barrier(); if (dyn_lds32(10240) != 0) { done = 1; } else { cur_t = cur_t + 1; }
 }
 macro prefill_advance_live(seq_masked, tile_end, tile_blks, min_lim_blk, bits_mask, row_first, row_end, tid, block_mask, mask_words, cur_t) {
-    reg u32 done = (seq_masked == 0) ? 1 : 0;
-    for (reg u32 step = 0; step < tile_end; step += 1) { if (done == 0) { reg u32 blk0 = cur_t * tile_blks; if (cur_t >= tile_end) { done = 1; } else if (blk0 + tile_blks > min_lim_blk) { done = 1; } else { prefill_probe_tile(blk0, tile_blks, bits_mask, row_first, row_end, tid, block_mask, mask_words, cur_t, done); } } }
+    if (seq_masked != 0) {
+        reg u32 done = 0;
+        while (done == 0) { reg u32 blk0 = cur_t * tile_blks; if (cur_t >= tile_end || blk0 + tile_blks > min_lim_blk) { done = 1; } else { prefill_probe_tile(blk0, tile_blks, bits_mask, row_first, row_end, tid, block_mask, mask_words, cur_t, done); } }
+    }
 }
 macro prefill_init_mask_params(IS_GEN, flags, block_tokens, total_kv, index_blocks, min_pos, out_masked, out_blks, out_lim, out_bits) {
     out_masked = 0; out_blks = 8; out_lim = 0; out_bits = 255;
@@ -375,13 +377,11 @@ macro prefill_init_mask_params(IS_GEN, flags, block_tokens, total_kv, index_bloc
 macro prefill_run_tiles(direct_paged, seq_masked, tile_end, tile_blks, min_lim_blk, bits_mask, row_first, row_end, tid, lane, qw, vw, mat, wit, kv_view, kv_prior, kv_cur, seq_id, kh_g, kvh, lkvh, s_prior, s_prior_off, total_prior, s_row_begin, total_kv, rows, query_bf16, block_mask, mask_words, block_tokens, r_lo, r_hi, rp0, rp1, v0, v1, scale_log2, q_frag, rmax0, rmax1, rsum0, rsum1, out_acc) {
     reg u32 cur_tile = 0; prefill_advance_live(seq_masked, tile_end, tile_blks, min_lim_blk, bits_mask, row_first, row_end, tid, block_mask, mask_words, cur_tile);
     if (cur_tile < tile_end) { prefill_copy_kv32(0, direct_paged, kv_view, kv_prior, kv_cur, seq_id, kh_g, kvh, lkvh, s_prior, s_prior_off, total_prior, s_row_begin, total_kv, rows, cur_tile, 0, tid, query_bf16); }
-    for (reg u32 step_i = 0; step_i < tile_end; step_i += 1) {
-        if (cur_tile < tile_end) {
-            prefill_copy_kv32(1, direct_paged, kv_view, kv_prior, kv_cur, seq_id, kh_g, kvh, lkvh, s_prior, s_prior_off, total_prior, s_row_begin, total_kv, rows, cur_tile, 16384, tid, query_bf16);
-            depbar_le(1); barrier(); reg f32x4 score[4]; attn_prefill_qk_mma(256, 32, 2, q_frag, qw, vw, mat, wit, lane, score); depbar_le(0); barrier(); reg u32 nt = cur_tile + 1; prefill_advance_live(seq_masked, tile_end, tile_blks, min_lim_blk, bits_mask, row_first, row_end, tid, block_mask, mask_words, nt);
-            if (nt < tile_end) { prefill_copy_kv32(0, direct_paged, kv_view, kv_prior, kv_cur, seq_id, kh_g, kvh, lkvh, s_prior, s_prior_off, total_prior, s_row_begin, total_kv, rows, nt, 0, tid, query_bf16); }
-            prefill_reduce_softmax32(qw, lane, cur_tile << 5, r_lo, r_hi, rp0, rp1, v0, v1, lane & 3, scale_log2, seq_masked, block_mask, mask_words, block_tokens, score, rmax0, rmax1, rsum0, rsum1, out_acc); attn_pv_mma_bf16(2, 512, 16384, vw << 4, mat, wit, score, out_acc); cur_tile = nt; if (cur_tile < tile_end) { barrier(); }
-        }
+    while (cur_tile < tile_end) {
+        prefill_copy_kv32(1, direct_paged, kv_view, kv_prior, kv_cur, seq_id, kh_g, kvh, lkvh, s_prior, s_prior_off, total_prior, s_row_begin, total_kv, rows, cur_tile, 16384, tid, query_bf16);
+        depbar_le(1); barrier(); reg f32x4 score[4]; attn_prefill_qk_mma(256, 32, 2, q_frag, qw, vw, mat, wit, lane, score); depbar_le(0); barrier(); reg u32 nt = cur_tile + 1; prefill_advance_live(seq_masked, tile_end, tile_blks, min_lim_blk, bits_mask, row_first, row_end, tid, block_mask, mask_words, nt);
+        if (nt < tile_end) { prefill_copy_kv32(0, direct_paged, kv_view, kv_prior, kv_cur, seq_id, kh_g, kvh, lkvh, s_prior, s_prior_off, total_prior, s_row_begin, total_kv, rows, nt, 0, tid, query_bf16); }
+        prefill_reduce_softmax32(qw, lane, cur_tile << 5, r_lo, r_hi, rp0, rp1, v0, v1, lane & 3, scale_log2, seq_masked, block_mask, mask_words, block_tokens, score, rmax0, rmax1, rsum0, rsum1, out_acc); attn_pv_mma_bf16(2, 512, 16384, vw << 4, mat, wit, score, out_acc); cur_tile = nt; if (cur_tile < tile_end) { barrier(); }
     }
 }
 @pdl @concept(attention) template kernel[128, 224] qwen_local_prefill_attn_tpl<IS_GEN>(global u32* query_bf16, global u32* kv_prior, global u32* kv_cur, blob[56, 8] kv_view, global u32* sequence_of_row, global u32* gate_base, u32 gate_stride, global u32* positions, blob[1804, 4] plan, u32 rows, u32 rank_heads, u32 q_first, u32 group, u32 kv_first, u32 elem_first, u32 attn_width, f32 qk_scale, global u32* block_mask, u32 mask_words, u32 block_tokens, u32 index_blocks, global u32* merged_out, if (IS_GEN == 1) u32 kv_heads_in, if (IS_GEN == 1) u32 flags_in) {
