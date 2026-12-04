@@ -31,7 +31,7 @@ enum {
 };
 
 typedef struct Skl2ArenaChunk { struct Skl2ArenaChunk *next; size_t used; size_t cap; uint8_t data[]; } Skl2ArenaChunk;
-typedef struct Skl2Arena { Skl2ArenaChunk *head; } Skl2Arena;
+typedef struct Skl2Arena { Skl2ArenaChunk *head; void **ptrs; size_t pcap, plen, pfill; struct Skl2Arena *prev; } Skl2Arena;
 typedef struct Skl2Buf { uint8_t *data; size_t len; size_t cap; } Skl2Buf;
 typedef struct Skl2Vec { void **items; size_t len; size_t cap; } Skl2Vec;
 typedef struct Skl2MapEntry { const char *key; uint64_t hash; void *val; int used; } Skl2MapEntry;
@@ -55,7 +55,7 @@ typedef enum Skl2ExprKind {
 
 typedef struct Skl2Expr Skl2Expr;
 struct Skl2Expr {
-    Skl2ExprKind kind; int64_t ival; uint8_t is_u64; double fval; const char *sval; const char *op;
+    Skl2ExprKind kind; int64_t ival; uint8_t is_u64; uint8_t explicit_u; double fval; const char *sval; const char *op;
     Skl2Expr *a; Skl2Expr *b; Skl2Expr *c; Skl2Expr **args; size_t arg_count;
 };
 
@@ -95,7 +95,7 @@ typedef enum Skl2KvKind {
 typedef struct Skl2KvVal Skl2KvVal;
 typedef struct Skl2KvBlock { Skl2Map fields; const char *file; int line; } Skl2KvBlock;
 struct Skl2KvVal {
-    Skl2KvKind kind; int bval; int64_t ival; double fval; const char *sval;
+    Skl2KvKind kind; int bval; int64_t ival; uint8_t is_u64; double fval; const char *sval;
     Skl2KvVal **items; size_t count; Skl2KvBlock *block; Skl2Policy *policy;
     Skl2UseDef *uses; size_t use_count; Skl2Fusion *fusions; size_t fusion_count;
 };
@@ -110,7 +110,7 @@ typedef struct Skl2Unit {
 } Skl2Unit;
 
 typedef enum Skl2MetaKind { META_NONE = 0, META_INT, META_FLOAT, META_STR, META_DICT } Skl2MetaKind;
-typedef struct Skl2MetaVal { Skl2MetaKind kind; int64_t ival; uint8_t is_u64; double fval; const char *sval; Skl2Map *dict; } Skl2MetaVal;
+typedef struct Skl2MetaVal { Skl2MetaKind kind; int64_t ival; uint8_t is_u64; uint8_t explicit_u; double fval; const char *sval; Skl2Map *dict; } Skl2MetaVal;
 typedef struct Skl2LoweredParam { const char *name; const char *type; int is_ptr; int is_blob; uint32_t blob_bytes; uint32_t blob_align; } Skl2LoweredParam;
 
 typedef struct Skl2LoweredKernel {
@@ -169,7 +169,7 @@ void skl2_map_del(Skl2Map *m, const char *key);
 
 void *skl2_xmalloc(size_t sz);
 void *skl2_xcalloc(size_t cnt, size_t sz);
-void *skl2_xrealloc(void *p, size_t sz);
+void *skl2_xrealloc(void *p, size_t sz); void skl2_xfree(void *p);
 char *skl2_read_file(const char *path, size_t *out_len);
 void skl2_stmt_list_push(Skl2StmtList *list, Skl2Stmt *st);
 int skl2_str_in_list(const char *s, const char *const *list, size_t n);
@@ -219,7 +219,7 @@ void skl2_verify_lockfile(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, cons
 void skl2_emit_model_plan_json(Skl2Arena *a, const Skl2ModelPlan *plan, Skl2Buf *out_json);
 void skl2_emit_policy_header(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char *prim_name, const char *version, const Skl2ModelPlan *plan, const char *fallback_include, Skl2Buf *out);
 void skl2_emit_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count, const Skl2ModelPlan *plan, const char *arch, const Skl2Unit *unit, Skl2Buf *out);
-void skl2_emit_embedded_c_header(Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len, const char *manifest, size_t manifest_len, const char *prefix, const char *arch, Skl2Buf *out);
+void skl2_emit_embedded_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len, const char *manifest, size_t manifest_len, const char *prefix, const char *arch, Skl2Buf *out);
 void skl2_dump_ir_json(const Skl2LoweredProg *prog, Skl2Buf *out);
 
 Skl2KernelImage **sklc_compile_program(Skl2Arena *a, Skl2Err *err, const Skl2LoweredProg *prog, int strict_reg_budget, size_t *out_count);

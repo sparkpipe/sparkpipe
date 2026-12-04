@@ -24,7 +24,7 @@ enum {
     SP_CLI_MAX_BUNDLE = 256 * 1024 * 1024,
     SP_CLI_DEFAULT_TIMEOUT = 15,
     SP_SKL2_MAGIC_LEN = 8,
-    SP_SKL2_VERSION = 1,
+    SP_SKL2_VERSION = 2,
     SP_SKL2_ARCH_LEN = 16,
     SP_SKL2_NAME_LEN = 64,
     SP_SKL2_VER_LEN = 16,
@@ -743,70 +743,58 @@ static int cmd_verify_bundle(const char *path) {
     memcpy(hdr.arch, raw + off, sizeof(hdr.arch)); off += sizeof(hdr.arch);
     memcpy(hdr.primitive_name, raw + off, sizeof(hdr.primitive_name)); off += sizeof(hdr.primitive_name);
     memcpy(hdr.primitive_version, raw + off, sizeof(hdr.primitive_version)); off += sizeof(hdr.primitive_version);
+    size_t sha_off = off;
     memcpy(hdr.sha256, raw + off, sizeof(hdr.sha256)); off += sizeof(hdr.sha256);
     hdr.kernel_count = sp_read_le32(raw + off); off += sizeof(uint32_t);
     hdr.kernel_table_bytes = sp_read_le32(raw + off); off += sizeof(uint32_t);
     hdr.manifest_bytes = sp_read_le64(raw + off); off += sizeof(uint64_t);
     hdr.cubin_bytes = sp_read_le64(raw + off);
-    hdr.arch[SP_SKL2_ARCH_LEN - 1] = '\0';
-    hdr.primitive_name[SP_SKL2_NAME_LEN - 1] = '\0';
-    hdr.primitive_version[SP_SKL2_VER_LEN - 1] = '\0';
-
     if (memcmp(hdr.magic, expected_magic, sizeof(expected_magic)) != 0) {
-        free(raw);
-        fprintf(stderr, "FAIL %s: bad magic\n", path);
-        return 1;
+        free(raw); fprintf(stderr, "FAIL %s: bad magic\n", path); return 1;
     }
     if (hdr.version != (uint32_t)SP_SKL2_VERSION) {
-        free(raw);
-        fprintf(stderr, "FAIL %s: unsupported version %u\n", path, hdr.version);
-        return 1;
+        free(raw); fprintf(stderr, "FAIL %s: unsupported version %u\n", path, hdr.version); return 1;
     }
     if (hdr.header_bytes != (uint32_t)sizeof(sp_skl2_header_t)) {
-        free(raw);
-        fprintf(stderr, "FAIL %s: bad header_bytes %u\n", path, hdr.header_bytes);
-        return 1;
+        free(raw); fprintf(stderr, "FAIL %s: bad header_bytes %u\n", path, hdr.header_bytes); return 1;
+    }
+    if (memchr(hdr.arch, '\0', sizeof(hdr.arch)) == NULL ||
+        memchr(hdr.primitive_name, '\0', sizeof(hdr.primitive_name)) == NULL ||
+        memchr(hdr.primitive_version, '\0', sizeof(hdr.primitive_version)) == NULL) {
+        free(raw); fprintf(stderr, "FAIL %s: unterminated header string\n", path); return 1;
     }
     if (hdr.kernel_count == 0u || hdr.kernel_count > (uint32_t)SP_SKL2_MAX_KERNELS) {
-        free(raw);
-        fprintf(stderr, "FAIL %s: invalid kernel_count %u\n", path, hdr.kernel_count);
-        return 1;
+        free(raw); fprintf(stderr, "FAIL %s: invalid kernel_count %u\n", path, hdr.kernel_count); return 1;
     }
     rem = (uint64_t)n - (uint64_t)hdr.header_bytes;
-    kt = (uint64_t)hdr.kernel_table_bytes;
-    mb = hdr.manifest_bytes;
-    cb = hdr.cubin_bytes;
-    if (kt > rem || mb > rem - kt || cb != rem - kt - mb || mb == 0u || cb == 0u) {
-        free(raw);
-        fprintf(stderr, "FAIL %s: payload section bounds mismatch\n", path);
-        return 1;
+    kt = (uint64_t)hdr.kernel_table_bytes; mb = hdr.manifest_bytes; cb = hdr.cubin_bytes;
+    if (kt > rem || mb > rem - kt || cb != rem - kt - mb || mb < 2u || cb == 0u) {
+        free(raw); fprintf(stderr, "FAIL %s: payload section bounds mismatch\n", path); return 1;
+    }
+    const uint8_t *mp = raw + hdr.header_bytes + (size_t)kt;
+    if (memchr(mp, '\0', (size_t)mb) != mp + (size_t)mb - 1u) {
+        free(raw); fprintf(stderr, "FAIL %s: manifest not NUL-terminated\n", path); return 1;
     }
     kt_ptr = (const char *)(raw + hdr.header_bytes);
     for (uint32_t i = 0u; i < hdr.kernel_count; ++i) {
-        const void *nul;
-        if (cursor >= (size_t)kt || (nul = memchr(kt_ptr + cursor, '\0', (size_t)kt - cursor)) == NULL) {
-            free(raw);
-            fprintf(stderr, "FAIL %s: malformed kernel name table\n", path);
-            return 1;
+        const void *nul = cursor < (size_t)kt ? memchr(kt_ptr + cursor, '\0', (size_t)kt - cursor) : NULL;
+        if (nul == NULL || (const char *)nul == kt_ptr + cursor) {
+            free(raw); fprintf(stderr, "FAIL %s: malformed kernel name table\n", path); return 1;
         }
         cursor = (size_t)((const char *)nul - kt_ptr) + 1u;
     }
     if (cursor != (size_t)kt) {
-        free(raw);
-        fprintf(stderr, "FAIL %s: trailing bytes in kernel name table\n", path);
-        return 1;
+        free(raw); fprintf(stderr, "FAIL %s: trailing bytes in kernel name table\n", path); return 1;
     }
-
-    sp_sha256_compute(raw + hdr.header_bytes, (size_t)rem, digest);
+    memset(raw + sha_off, 0, sizeof(hdr.sha256));
+    sp_sha256_compute(raw, n, digest);
     if (memcmp(digest, hdr.sha256, sizeof(digest)) != 0) {
-        free(raw);
-        fprintf(stderr, "FAIL %s: SHA-256 mismatch\n", path);
-        return 1;
+        free(raw); fprintf(stderr, "FAIL %s: SHA-256 mismatch\n", path); return 1;
     }
     free(raw);
     printf("PASS %s: version=%u arch=%s primitive=%s@%s kernels=%u manifest=%lluB cubin=%lluB sha256=",
            path, hdr.version, hdr.arch, hdr.primitive_name, hdr.primitive_version,
-           hdr.kernel_count, (unsigned long long)mb, (unsigned long long)cb);
+           hdr.kernel_count, (unsigned long long)(mb - 1u), (unsigned long long)cb);
     for (size_t i = 0u; i < sizeof(digest); ++i) {
         printf("%02x", (unsigned)digest[i]);
     }

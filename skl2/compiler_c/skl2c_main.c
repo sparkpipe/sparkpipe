@@ -5,7 +5,7 @@
 static void write_if_changed(const char *path, const void *data, size_t len) {
     size_t old_len = 0u; char *old = skl2_read_file(path, &old_len);
     if (old != NULL) {
-        int same = old_len == len && (len == 0u || memcmp(old, data, len) == 0); free(old);
+        int same = old_len == len && (len == 0u || memcmp(old, data, len) == 0); skl2_xfree(old);
         if (same) return;
     } char tmp_path[SKL2_PATH_CAP + 64u];
     int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld", path, (long)getpid());
@@ -92,13 +92,13 @@ int main(int argc, char **argv) {
         if (matched) continue;
         if (strcmp(arg, "--check") == 0) check_flag = 1;
         else if (strcmp(arg, "--stats") == 0) stats_flag = 1;
-        else if (arg[0] == '-') { fprintf(stderr, "skl2c: unknown or incomplete option: %s\n", arg); return 2; }
+        else if (arg[0] == '-') { fprintf(stderr, "skl2c: unknown or incomplete option: %s\n", arg); skl2_arena_free(&arena); return 2; }
         else skl2_vec_push(&inputs, (void *)arg);
     }
     if (!sklc_arch_info(arch, NULL, &arch, NULL)) {
-        fprintf(stderr, "skl2c: invalid --arch: %s\n", arch); return 2; }
+        fprintf(stderr, "skl2c: invalid --arch: %s\n", arch); skl2_arena_free(&arena); return 2; }
     if (!skl2_is_c_ident(prefix)) {
-        fprintf(stderr, "skl2c: invalid --prefix (must be C identifier): %s\n", prefix); return 2; }
+        fprintf(stderr, "skl2c: invalid --prefix (must be C identifier): %s\n", prefix); skl2_arena_free(&arena); return 2; }
     err.has_jmp = 1;
     if (setjmp(err.jmp) != 0) {
         fprintf(stderr, "%s:%d: error[%s]: %s\n", err.file, err.line, err.code, err.msg); skl2_arena_free(&arena);
@@ -117,12 +117,12 @@ int main(int argc, char **argv) {
             append_skl2_glob(&arena, skl2_arena_sprintf(&arena, "%s/stdlib", skl2_root), &inputs);
             if (need_lower) append_skl2_glob(&arena, skl2_arena_sprintf(&arena, "%s/kernels", skl2_root), &inputs);
         } else {
-            fprintf(stderr, "skl2c: error: the following arguments are required: inputs\n"); return 2; } }
+            fprintf(stderr, "skl2c: error: the following arguments are required: inputs\n"); skl2_arena_free(&arena); return 2; } }
     Skl2Map renames; skl2_map_init(&renames);
     for (size_t i = 0u; i < rename_list.len; ++i) {
         const char *spec = (const char *)rename_list.items[i], *eq = strchr(spec, '=');
         if (eq == NULL || eq == spec || eq[1] == '\0') {
-            fprintf(stderr, "invalid --rename spec (expected SRC=DST): '%s'\n", spec); return 1; }
+            fprintf(stderr, "invalid --rename spec (expected SRC=DST): '%s'\n", spec); skl2_arena_free(&arena); return 1; }
         skl2_map_set(&renames, skl2_arena_strndup(&arena, spec, (size_t)(eq - spec)), (void *)(eq + 1)); }
     const char *roots[1] = { skl2_root };
     const char **in_paths = (const char **)skl2_arena_alloc(&arena, inputs.len * sizeof(const char *));
@@ -131,7 +131,7 @@ int main(int argc, char **argv) {
     if (verify_lock_path != NULL) {
         char *ltxt = skl2_read_file(verify_lock_path, NULL);
         if (ltxt == NULL) skl2_fail(&err, "E_IO", verify_lock_path, 1, "cannot read lockfile");
-        skl2_verify_lockfile(&arena, &err, unit, ltxt); free(ltxt); }
+        skl2_verify_lockfile(&arena, &err, unit, ltxt); skl2_xfree(ltxt); }
     Skl2ModelPlan *model_plan = NULL; int has_all_model = 0;
     for (size_t i = 0u; i < model_list.len; ++i)
         if (strcmp((const char *)model_list.items[i], "all") == 0) has_all_model = 1;
@@ -233,7 +233,7 @@ int main(int argc, char **argv) {
         for (size_t i = 0u; i < unit->files.len; ++i) {
             if (i > 0u) skl2_buf_push_u8(&combined, '\n');
             size_t flen = 0u; char *fdata = skl2_read_file((const char *)unit->files.items[i], &flen);
-            if (fdata != NULL) { skl2_buf_push(&combined, fdata, flen); free(fdata); } }
+            if (fdata != NULL) { skl2_buf_push(&combined, fdata, flen); skl2_xfree(fdata); } }
         for (size_t i = 0u; i < inputs.len; ++i) {
             if (i > 0u) skl2_buf_push_u8(&src_lbl, ',');
             skl2_buf_puts(&src_lbl, (const char *)inputs.items[i]); }
@@ -241,7 +241,7 @@ int main(int argc, char **argv) {
         if (manifest_path != NULL) write_if_changed(manifest_path, manifest.data, manifest.len);
         if (emit_embedded_h != NULL) {
             Skl2Buf eh; skl2_buf_init(&eh);
-            skl2_emit_embedded_c_header(images, img_count, cubin.data, cubin.len, (const char *)manifest.data, manifest.len, prefix, arch, &eh);
+            skl2_emit_embedded_c_header(&arena, &err, images, img_count, cubin.data, cubin.len, (const char *)manifest.data, manifest.len, prefix, arch, &eh);
             write_if_changed(emit_embedded_h, eh.data, eh.len); skl2_buf_free(&eh); }
         if (emit_bundle != NULL) {
             Skl2Buf bnd; skl2_buf_init(&bnd);

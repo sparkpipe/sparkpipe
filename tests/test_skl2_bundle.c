@@ -112,12 +112,36 @@ int main(void)
 	SparkSkl2Bundle raw1;
 	assert(SparkSkl2BundleOpen(b1_path, &raw1) == SPARK_STATUS_OK);
 	assert(SparkSkl2BundleVerify(&raw1) == SPARK_STATUS_OK);
+	assert(raw1.header.version == SPARK_SKL2_BUNDLE_VERSION && raw1.header.version == 2u);
 	assert(strcmp(raw1.header.arch, "sm_121a") == 0);
 	assert(raw1.header.kernel_count == 1u);
 	assert(strcmp(raw1.kernel_names[0], "SparkDeviceTensorMapBuild") == 0);
 	assert(raw1.cubin_bytes >= 64u);
 	assert(memcmp(raw1.cubin, "\x7f" "ELF", 4u) == 0);
+	assert(raw1.manifest_bytes + 1u == raw1.header.manifest_bytes);
+	assert(strlen(raw1.manifest) == raw1.manifest_bytes);
 	assert(strstr(raw1.manifest, "kernel SparkDeviceTensorMapBuild") != NULL);
+
+	uint8_t *exact_mem = (uint8_t *)malloc(raw1.raw_bytes);
+	assert(exact_mem != NULL);
+	memcpy(exact_mem, raw1.raw, raw1.raw_bytes);
+	SparkSkl2Bundle mem1;
+	assert(SparkSkl2BundleOpenMemory(exact_mem, raw1.raw_bytes, &mem1) == SPARK_STATUS_OK);
+	assert(strlen(mem1.manifest) == mem1.manifest_bytes);
+	SparkSkl2BundleClose(&mem1);
+
+	exact_mem[16] = 'X';
+	assert(SparkSkl2BundleOpenMemory(exact_mem, raw1.raw_bytes, &mem1) == SPARK_STATUS_TARGET_MISMATCH);
+	memcpy(exact_mem, raw1.raw, raw1.raw_bytes);
+	exact_mem[32] ^= 0x01u;
+	assert(SparkSkl2BundleOpenMemory(exact_mem, raw1.raw_bytes, &mem1) == SPARK_STATUS_TARGET_MISMATCH);
+	memcpy(exact_mem, raw1.raw, raw1.raw_bytes);
+	memset(exact_mem + 16, 'a', SPARK_SKL2_BUNDLE_ARCH_LEN);
+	assert(SparkSkl2BundleOpenMemory(exact_mem, raw1.raw_bytes, &mem1) == SPARK_STATUS_PARSE_ERROR);
+	memcpy(exact_mem, raw1.raw, raw1.raw_bytes);
+	exact_mem[raw1.header.header_bytes + raw1.header.kernel_table_bytes + raw1.header.manifest_bytes - 1u] = 'X';
+	assert(SparkSkl2BundleOpenMemory(exact_mem, raw1.raw_bytes, &mem1) == SPARK_STATUS_PARSE_ERROR);
+	free(exact_mem);
 
 	uint8_t *corrupt = (uint8_t *)malloc(raw1.raw_bytes);
 	assert(corrupt != NULL);
