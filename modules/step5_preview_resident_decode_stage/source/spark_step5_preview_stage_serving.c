@@ -12,7 +12,7 @@ static void Step5PreviewServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, Sp
 		SPARK_STEP5_PREVIEW_STAGE_LAYERS,
 		SPARK_STEP5_PREVIEW_STAGE_LOCAL_KV_HEADS,
 		SPARK_STEP5_PREVIEW_STAGE_HEAD_DIM,
-		SPARK_STEP5_PREVIEW_STAGE_HEAD_DIM);
+		SPARK_STEP5_PREVIEW_STAGE_HEAD_DIM); SparkStageKvSetShard(kv, 1u, 0u, 1u);
 }
 
 static uint32_t Step5PreviewServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
@@ -37,7 +37,7 @@ static const SparkStageServingModel Step5PreviewStageServing =
 	.expert_weight_codec = SPARK_WEIGHT_CODEC_FP8_E4M3,
 	.max_rows = 2048u,
 	.verify_rows = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE,
-	.tree_slot_grain = SPARK_STEP5_PREVIEW_STAGE_TP_DEGREE,
+	.tree_slot_grain = 1u,
 	.speculative_tokens = SPARK_STEP5_PREVIEW_STAGE_MTP_LAYERS,
 	.cache_block_token_count = SPARK_STEP5_PREVIEW_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,

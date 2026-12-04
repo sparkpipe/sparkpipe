@@ -7,7 +7,7 @@
 
 static void NemotronHServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
-	SparkStageKvInitFull(kv, tp_rank, tp_degree, (uint64_t)SPARK_NEMOTRON_H_STAGE_PAGE_SLOTS * SPARK_NEMOTRON_H_STAGE_SLOT_BYTES, NEMOTRON_H_ATTN_LAYERS, SPARK_NEMOTRON_H_STAGE_LOCAL_KV_HEADS, SPARK_NEMOTRON_H_STAGE_HEAD_DIM, SPARK_NEMOTRON_H_STAGE_HEAD_DIM);
+	SparkStageKvInitFull(kv, tp_rank, tp_degree, (uint64_t)SPARK_NEMOTRON_H_STAGE_PAGE_SLOTS * SPARK_NEMOTRON_H_STAGE_SLOT_BYTES, NEMOTRON_H_ATTN_LAYERS, SPARK_NEMOTRON_H_STAGE_LOCAL_KV_HEADS, SPARK_NEMOTRON_H_STAGE_HEAD_DIM, SPARK_NEMOTRON_H_STAGE_HEAD_DIM); SparkStageKvSetShard(kv, 1u, 0u, 1u);
 }
 
 static uint32_t NemotronHServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
@@ -22,7 +22,7 @@ static const SparkStageServingModel NemotronHStageServing = {
 	.layer_count = NEMOTRON_H_LAYERS, .hidden = NEMOTRON_H_HIDDEN,
 	.linear_weight_codec = NEMOTRON_H_LINEAR_CODEC, .expert_weight_codec = NEMOTRON_H_EXPERT_CODEC,
 	.max_rows = 2048u, .verify_rows = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE,
-	.tree_slot_grain = SPARK_NEMOTRON_H_STAGE_TP_DEGREE,
+	.tree_slot_grain = 1u,
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.cache_block_token_count = SPARK_NEMOTRON_H_STAGE_PAGE_SLOTS, .cache_checkpoint_token_count = 16384u,
 	.kv_layout = NemotronHServingKvLayout, .collective_sequences = NemotronHServingCollectiveSequences,
