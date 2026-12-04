@@ -2,10 +2,53 @@
 
 enum { SKL2_INIT_BUF_CAP = 256u, SKL2_INIT_VEC_CAP = 16u, SKL2_INIT_MAP_CAP = 32u, SKL2_SNIPPET_LEN = 24u };
 
+#define SKL2_PTR_TOMB ((void *)(uintptr_t)1u)
+static _Thread_local Skl2Arena *g_skl2_arena = NULL;
 static void *xcheck(void *p) { if (p == NULL) { fprintf(stderr, "skl2c: out of memory\n"); exit(1); } return p; }
-void *skl2_xmalloc(size_t sz) { return xcheck(malloc(sz > 0u ? sz : 1u)); }
-void *skl2_xcalloc(size_t cnt, size_t sz) { return xcheck(calloc(cnt > 0u ? cnt : 1u, sz > 0u ? sz : 1u)); }
-void *skl2_xrealloc(void *p, size_t sz) { return xcheck(realloc(p, sz > 0u ? sz : 1u)); }
+static size_t ptr_hash(const void *p) {
+    uint64_t x = ((uint64_t)(uintptr_t)p ^ ((uint64_t)(uintptr_t)p >> 30u)) * 0xbf58476d1ce4e5b9ull;
+    return (size_t)((x ^ (x >> 27u)) * 0x94d049bb133111ebull);
+}
+static void arena_reg_ptr(Skl2Arena *a, void *p) {
+    if (a == NULL || p == NULL) return;
+    if (a->pcap == 0u || (a->pfill + 1u) * 10u >= a->pcap * 6u) {
+        size_t ncap = a->pcap == 0u ? 64u : ((a->plen + 1u) * 10u >= a->pcap * 5u ? a->pcap + a->pcap : a->pcap);
+        void **np = (void **)xcheck(calloc(ncap, sizeof(void *))); size_t mask = ncap - 1u;
+        for (size_t i = 0u; i < a->pcap; ++i)
+            if (a->ptrs[i] != NULL && a->ptrs[i] != SKL2_PTR_TOMB) {
+                size_t idx = ptr_hash(a->ptrs[i]) & mask;
+                while (np[idx] != NULL) idx = (idx + 1u) & mask;
+                np[idx] = a->ptrs[i];
+            }
+        free(a->ptrs); a->ptrs = np; a->pcap = ncap; a->pfill = a->plen;
+    }
+    size_t mask = a->pcap - 1u, idx = ptr_hash(p) & mask, tomb = a->pcap;
+    while (a->ptrs[idx] != NULL) {
+        if (a->ptrs[idx] == p) return;
+        if (a->ptrs[idx] == SKL2_PTR_TOMB && tomb == a->pcap) tomb = idx;
+        idx = (idx + 1u) & mask;
+    }
+    size_t slot = tomb < a->pcap ? tomb : idx;
+    if (a->ptrs[slot] == NULL) a->pfill++;
+    a->ptrs[slot] = p; a->plen++;
+}
+static void arena_unreg_ptr(Skl2Arena *a, void *p) {
+    for (Skl2Arena *cur = a; cur != NULL && p != NULL; cur = cur->prev) {
+        if (cur->pcap == 0u) continue;
+        size_t mask = cur->pcap - 1u, idx = ptr_hash(p) & mask;
+        while (cur->ptrs[idx] != NULL) {
+            if (cur->ptrs[idx] == p) { cur->ptrs[idx] = SKL2_PTR_TOMB; cur->plen--; return; }
+            idx = (idx + 1u) & mask;
+        }
+    }
+}
+void *skl2_xmalloc(size_t sz) { void *q = xcheck(malloc(sz > 0u ? sz : 1u)); arena_reg_ptr(g_skl2_arena, q); return q; }
+void *skl2_xcalloc(size_t cnt, size_t sz) { void *q = xcheck(calloc(cnt > 0u ? cnt : 1u, sz > 0u ? sz : 1u)); arena_reg_ptr(g_skl2_arena, q); return q; }
+void *skl2_xrealloc(void *p, size_t sz) {
+    if (p != NULL) arena_unreg_ptr(g_skl2_arena, p);
+    void *q = xcheck(realloc(p, sz > 0u ? sz : 1u)); arena_reg_ptr(g_skl2_arena, q); return q;
+}
+void skl2_xfree(void *p) { if (p != NULL) { arena_unreg_ptr(g_skl2_arena, p); free(p); } }
 
 char *skl2_read_file(const char *path, size_t *out_len) {
     FILE *f = fopen(path, "rb");
@@ -14,9 +57,8 @@ char *skl2_read_file(const char *path, size_t *out_len) {
     long sz = ftell(f);
     if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
     size_t n = (size_t)sz;
-    char *buf = (char *)malloc(n + 1u);
-    if (buf == NULL) { fclose(f); return NULL; }
-    if (n > 0u && fread(buf, 1u, n, f) != n) { free(buf); fclose(f); return NULL; }
+    char *buf = (char *)skl2_xmalloc(n + 1u);
+    if (n > 0u && fread(buf, 1u, n, f) != n) { skl2_xfree(buf); fclose(f); return NULL; }
     buf[n] = '\0'; fclose(f);
     if (out_len != NULL) *out_len = n;
     return buf;
@@ -84,10 +126,13 @@ int skl2_walk_stmts(const Skl2StmtList *stmts, int (*fn)(const Skl2Stmt *, void 
     return 0;
 }
 
-void skl2_arena_init(Skl2Arena *a) { a->head = NULL; }
+void skl2_arena_init(Skl2Arena *a) { memset(a, 0, sizeof(*a)); a->prev = g_skl2_arena; g_skl2_arena = a; }
 void skl2_arena_free(Skl2Arena *a) {
     for (Skl2ArenaChunk *c = a->head, *nxt; c != NULL; c = nxt) { nxt = c->next; free(c); }
-    a->head = NULL;
+    for (size_t i = 0u; i < a->pcap; ++i) if (a->ptrs[i] != NULL && a->ptrs[i] != SKL2_PTR_TOMB) free(a->ptrs[i]);
+    free(a->ptrs);
+    if (g_skl2_arena == a) g_skl2_arena = a->prev;
+    memset(a, 0, sizeof(*a));
 }
 
 void *skl2_arena_alloc(Skl2Arena *a, size_t sz) {
@@ -120,14 +165,14 @@ char *skl2_arena_sprintf(Skl2Arena *a, const char *fmt, ...) {
 }
 
 void skl2_buf_init(Skl2Buf *b) { memset(b, 0, sizeof(*b)); }
-void skl2_buf_free(Skl2Buf *b) { free(b->data); memset(b, 0, sizeof(*b)); }
+void skl2_buf_free(Skl2Buf *b) { skl2_xfree(b->data); memset(b, 0, sizeof(*b)); }
 
 void skl2_buf_reserve(Skl2Buf *b, size_t extra) {
     size_t need = b->len + extra + 1u;
     if (need <= b->cap) return;
     size_t ncap = b->cap > 0u ? b->cap : SKL2_INIT_BUF_CAP;
     while (ncap < need) ncap += ncap;
-    b->data = (uint8_t *)xcheck(realloc(b->data, ncap)); b->cap = ncap;
+    b->data = (uint8_t *)skl2_xrealloc(b->data, ncap); b->cap = ncap;
 }
 
 void skl2_buf_push(Skl2Buf *b, const void *data, size_t n) {
@@ -161,11 +206,11 @@ void skl2_buf_printf(Skl2Buf *b, const char *fmt, ...) {
 }
 
 void skl2_vec_init(Skl2Vec *v) { memset(v, 0, sizeof(*v)); }
-void skl2_vec_free(Skl2Vec *v) { free(v->items); memset(v, 0, sizeof(*v)); }
+void skl2_vec_free(Skl2Vec *v) { skl2_xfree(v->items); memset(v, 0, sizeof(*v)); }
 void skl2_vec_push(Skl2Vec *v, void *item) {
     if (v->len >= v->cap) {
         size_t ncap = v->cap > 0u ? v->cap + v->cap : SKL2_INIT_VEC_CAP;
-        v->items = (void **)xcheck(realloc(v->items, ncap * sizeof(void *))); v->cap = ncap;
+        v->items = (void **)skl2_xrealloc(v->items, ncap * sizeof(void *)); v->cap = ncap;
     }
     v->items[v->len++] = item;
 }
@@ -177,10 +222,10 @@ static uint64_t fnv1a_str(const char *s) {
 }
 
 void skl2_map_init(Skl2Map *m) { memset(m, 0, sizeof(*m)); }
-void skl2_map_free(Skl2Map *m) { free(m->entries); free(m->order); memset(m, 0, sizeof(*m)); }
+void skl2_map_free(Skl2Map *m) { skl2_xfree(m->entries); skl2_xfree(m->order); memset(m, 0, sizeof(*m)); }
 
 static void map_rehash(Skl2Map *m, size_t ncap) {
-    Skl2MapEntry *ne = (Skl2MapEntry *)xcheck(calloc(ncap, sizeof(Skl2MapEntry)));
+    Skl2MapEntry *ne = (Skl2MapEntry *)skl2_xcalloc(ncap, sizeof(Skl2MapEntry));
     size_t mask = ncap - 1u;
     for (size_t i = 0u; i < m->cap; ++i)
         if (m->entries[i].used == 1) {
@@ -188,7 +233,7 @@ static void map_rehash(Skl2Map *m, size_t ncap) {
             while (ne[idx].used != 0) idx = (idx + 1u) & mask;
             ne[idx] = m->entries[i];
         }
-    free(m->entries); m->entries = ne; m->cap = ncap; m->filled = m->len;
+    skl2_xfree(m->entries); m->entries = ne; m->cap = ncap; m->filled = m->len;
 }
 
 static Skl2MapEntry *map_find(const Skl2Map *m, const char *key) {
@@ -220,7 +265,7 @@ void skl2_map_set(Skl2Map *m, const char *key, void *val) {
     m->entries[slot] = (Skl2MapEntry){ key, h, val, 1 };
     if (m->len >= m->order_cap) {
         size_t noc = m->order_cap > 0u ? m->order_cap + m->order_cap : SKL2_INIT_VEC_CAP;
-        m->order = (const char **)xcheck(realloc(m->order, noc * sizeof(const char *))); m->order_cap = noc;
+        m->order = (const char **)skl2_xrealloc(m->order, noc * sizeof(const char *)); m->order_cap = noc;
     }
     m->order[m->len++] = key;
 }
@@ -247,36 +292,33 @@ void skl2_fail(Skl2Err *err, const char *code, const char *file, int line, const
     exit(1);
 }
 
-int skl2_fnmatch(const char *pat, const char *str) {
-    while (*pat != '\0') {
-        if (*pat == '*') {
-            while (*pat == '*') pat++;
-            if (*pat == '\0') return 1;
-            for (; *str != '\0'; ++str) if (skl2_fnmatch(pat, str)) return 1;
-            return 0;
+static int match_one_pat(const char *pat, char ch, const char **next_pat) {
+    if (*pat == '?') { *next_pat = pat + 1; return 1; }
+    if (*pat == '[') {
+        const char *p = pat + 1; int neg = (*p == '!' || *p == '^'), matched = 0;
+        if (neg) p++;
+        const char *first = p;
+        while (*p != '\0' && (p == first || *p != ']')) {
+            if (p[1] == '-' && p[2] != '\0' && p[2] != ']') {
+                if ((unsigned char)ch >= (unsigned char)p[0] && (unsigned char)ch <= (unsigned char)p[2]) matched = 1;
+                p += 3;
+            } else { if (ch == *p) matched = 1; p++; }
         }
-        if (*str == '\0') return 0;
-        if (*pat == '?') { pat++; str++; continue; }
-        if (*pat == '[') {
-            const char *p = pat + 1;
-            int neg = (*p == '!' || *p == '^'), matched = 0;
-            if (neg) p++;
-            while (*p != '\0' && *p != ']') {
-                if (p[1] == '-' && p[2] != '\0' && p[2] != ']') {
-                    if ((unsigned char)*str >= (unsigned char)p[0] && (unsigned char)*str <= (unsigned char)p[2]) matched = 1;
-                    p += 3;
-                } else { if (*str == *p) matched = 1; p++; }
-            }
-            if (*p == ']') {
-                if (neg) matched = !matched;
-                if (!matched) return 0;
-                pat = p + 1; str++; continue;
-            }
-        }
-        if (*pat != *str) return 0;
-        pat++; str++;
+        if (*p == ']') { *next_pat = p + 1; return neg ? !matched : matched; }
     }
-    return *str == '\0';
+    if (*pat != ch) return 0;
+    *next_pat = pat + 1; return 1;
+}
+int skl2_fnmatch(const char *pat, const char *str) {
+    const char *star_p = NULL, *star_s = NULL, *np = NULL;
+    while (*str != '\0') {
+        if (*pat == '*') { while (*pat == '*') pat++; star_p = pat; star_s = str; continue; }
+        if (*pat != '\0' && match_one_pat(pat, *str, &np)) { pat = np; str++; continue; }
+        if (star_p != NULL) { pat = star_p; str = ++star_s; continue; }
+        return 0;
+    }
+    while (*pat == '*') pat++;
+    return *pat == '\0';
 }
 
 void skl2_cid(const char *s, char *out, size_t cap) {
@@ -304,7 +346,7 @@ Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *
     };
     static const char kOp1[] = "+-*/%&|^~!<>?:=.,;()[]{}@";
     size_t cap = SKL2_INIT_BUF_CAP, count = 0u, pos = 0u, len = strlen(src);
-    Skl2Tok *toks = (Skl2Tok *)xcheck(malloc(cap * sizeof(Skl2Tok)));
+    Skl2Tok *toks = (Skl2Tok *)skl2_xmalloc(cap * sizeof(Skl2Tok));
     int line = 1;
     while (pos < len) {
         char c = src[pos];
@@ -317,15 +359,10 @@ Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *
                 if (src[pos] == '*' && src[pos + 1u] == '/') { pos += 2u; closed = 1; break; }
                 pos++;
             }
-            if (!closed) { free(toks); skl2_fail(err, "E_SYNTAX", file, start_line, "unterminated block comment"); }
+            if (!closed) { skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, start_line, "unterminated block comment"); }
             continue;
         }
-        if (count + 2u >= cap) {
-            cap += cap;
-            Skl2Tok *nt = (Skl2Tok *)realloc(toks, cap * sizeof(Skl2Tok));
-            if (nt == NULL) { free(toks); fprintf(stderr, "skl2c: out of memory\n"); exit(1); }
-            toks = nt;
-        }
+        if (count + 2u >= cap) { cap += cap; toks = (Skl2Tok *)skl2_xrealloc(toks, cap * sizeof(Skl2Tok)); }
         int tok_line = line;
         if (c == '"') {
             size_t start = pos++; int closed = 0;
@@ -335,18 +372,18 @@ Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *
                 if (src[pos] == '\n') line++;
                 pos++;
             }
-            if (!closed) { free(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "unterminated string literal"); }
+            if (!closed) { skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "unterminated string literal"); }
             toks[count++] = (Skl2Tok){ TOK_STRING, skl2_arena_strndup(a, src + start, pos - start), tok_line };
             continue;
         }
         if (isdigit((unsigned char)c)) {
             size_t start = pos;
             if (c == '0' && pos + 1u < len && (src[pos + 1u] == 'x' || src[pos + 1u] == 'X')) {
-                if (pos + 2u >= len || !isxdigit((unsigned char)src[pos + 2u])) { free(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "malformed hex literal"); }
+                if (pos + 2u >= len || !isxdigit((unsigned char)src[pos + 2u])) { skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "malformed hex literal"); }
                 pos += 2u;
                 while (pos < len && isxdigit((unsigned char)src[pos])) pos++;
                 if (pos < len && (src[pos] == 'u' || src[pos] == 'U')) pos++;
-                if (pos < len && (isalnum((unsigned char)src[pos]) || src[pos] == '_' || src[pos] == '.')) { free(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "invalid suffix on hex literal"); }
+                if (pos < len && (isalnum((unsigned char)src[pos]) || src[pos] == '_' || src[pos] == '.')) { skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "invalid suffix on hex literal"); }
                 toks[count++] = (Skl2Tok){ TOK_HEX, skl2_arena_strndup(a, src + start, pos - start), tok_line };
                 continue;
             }
@@ -357,13 +394,13 @@ Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *
             }
             if (pos < len && (src[pos] == 'e' || src[pos] == 'E')) {
                 pos++; if (pos < len && (src[pos] == '+' || src[pos] == '-')) pos++;
-                if (pos >= len || !isdigit((unsigned char)src[pos])) { free(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "malformed float exponent"); }
+                if (pos >= len || !isdigit((unsigned char)src[pos])) { skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "malformed float exponent"); }
                 is_float = 1; while (pos < len && isdigit((unsigned char)src[pos])) pos++;
             }
             if (is_float) { if (pos < len && (src[pos] == 'f' || src[pos] == 'F')) pos++; }
             else if (pos < len && (src[pos] == 'u' || src[pos] == 'U')) pos++;
             if (pos < len && (isalnum((unsigned char)src[pos]) || src[pos] == '_' || (src[pos] == '.' && (pos + 1u >= len || src[pos + 1u] != '.')))) {
-                free(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "invalid suffix on numeric literal");
+                skl2_xfree(toks); skl2_fail(err, "E_SYNTAX", file, tok_line, "invalid suffix on numeric literal");
             }
             toks[count++] = (Skl2Tok){ is_float ? TOK_FLOAT : TOK_INT, skl2_arena_strndup(a, src + start, pos - start), tok_line };
             continue;
@@ -390,12 +427,12 @@ Skl2Tok *skl2_tokenize(Skl2Arena *a, Skl2Err *err, const char *src, const char *
         }
         char snip[SKL2_SNIPPET_LEN + 1u];
         size_t slen = len - pos < SKL2_SNIPPET_LEN ? len - pos : SKL2_SNIPPET_LEN;
-        memcpy(snip, src + pos, slen); snip[slen] = '\0'; free(toks);
+        memcpy(snip, src + pos, slen); snip[slen] = '\0'; skl2_xfree(toks);
         skl2_fail(err, "E_SYNTAX", file, tok_line, "unexpected token: '%s'", snip);
     }
     toks[count++] = (Skl2Tok){ TOK_EOF, "", line };
     Skl2Tok *out = (Skl2Tok *)skl2_arena_alloc(a, count * sizeof(Skl2Tok));
-    memcpy(out, toks, count * sizeof(Skl2Tok)); free(toks);
+    memcpy(out, toks, count * sizeof(Skl2Tok)); skl2_xfree(toks);
     *out_count = count;
     return out;
 }

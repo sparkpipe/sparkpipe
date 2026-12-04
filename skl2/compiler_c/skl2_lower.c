@@ -600,7 +600,7 @@ static void json_str_vec_pretty(Skl2Buf *out, const Skl2Vec *v, int indent) {
         json_escape(out, ks[i]); skl2_buf_puts(out, ": "); json_escape(out, (const char *)skl2_map_get(m, ks[i])); }
     if (n) skl2_buf_printf(out, "\n%*s}", indent, "");
     else skl2_buf_push_u8(out, '}');
-    free(ks); }
+    skl2_xfree(ks); }
 void skl2_audit_repo(Skl2Arena *a, Skl2Err *err, const char *root_dir, Skl2Buf *out_json) {
     static const char *const kModelPfx[] = {
         "dsv41_", "k3_", "glm5next_", "glm52_", "ling_", "gemma4_", "hy4_", "mimo26_", "motif_"
@@ -615,7 +615,7 @@ void skl2_audit_repo(Skl2Arena *a, Skl2Err *err, const char *root_dir, Skl2Buf *
         if (n && txt[n - 1u] != '\n') total_lines++;
         const char *rel = (strlen(p) > root_len && p[root_len] == '/') ? p + root_len + 1u : p, *base = strrchr(p, '/');
         if (has_prefix_in(base ? base + 1 : p, kModelPfx, ARRAY_LEN(kModelPfx))) skl2_vec_push(&model_files, (void *)rel);
-        Skl2Unit *u = skl2_parse_file(a, err, txt, p); free(txt); UnitOwner o;
+        Skl2Unit *u = skl2_parse_file(a, err, txt, p); skl2_xfree(txt); UnitOwner o;
         for (size_t oi = 0u; unit_owner_at(u, oi, &o); ++oi)
             push_dup_item(a, &items, skl2_arena_sprintf(a, "%s %s", o.is_macro ? "macro" : "kernel", o.name), rel, o.body);
     } Skl2Map dup_pairs = {0}; size_t dup_total = 0u, dup_cross = 0u;
@@ -634,35 +634,45 @@ void skl2_audit_repo(Skl2Arena *a, Skl2Err *err, const char *root_dir, Skl2Buf *
         skl2_buf_printf(out_json, ",\n      %zu\n    ]", pcs[i].count); }
     skl2_buf_printf(out_json, "%s,\n  \"total_lines\": %zu\n}\n", top_n ? "\n  ]" : "]", total_lines);
     skl2_vec_free(&paths); skl2_vec_free(&items); skl2_vec_free(&model_files); skl2_map_free(&dup_pairs); }
-static char *policy_c_expr(Skl2Arena *a, Skl2Err *err, const Skl2Expr *e, Skl2Vec *params, Skl2Vec *tags, const char *file, int line) {
+static char *policy_c_expr(Skl2Arena *a, Skl2Err *err, const Skl2Expr *e, Skl2Vec *params, Skl2Vec *tags, Skl2Map *tag_src, const char *file, int line) {
     static const char *const kVars[] = { "msg_bytes", "ranks", "topology", "batch", "mixer", "head_codec", "fuse_rope", "fuse_residual" };
     static const char *const kBin[] = { "&&", "||", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "&", "|", "^", "<<", ">>" };
     static const char *const kUn[] = { "-", "!", "~" }; switch (e->kind) {
-    case EXPR_INT: return skl2_arena_sprintf(a, "%" PRId64 "u", e->ival); case EXPR_STR: {
+    case EXPR_INT:
+        if (e->is_u64) return skl2_arena_sprintf(a, "%" PRIu64 "ull", (uint64_t)e->ival);
+        if (e->ival == INT64_MIN) return skl2_arena_strdup(a, "(-9223372036854775807ll - 1ll)");
+        if (e->ival < 0) return skl2_arena_sprintf(a, "%" PRId64 "%s", e->ival, e->ival < INT32_MIN ? "ll" : "");
+        return skl2_arena_sprintf(a, "%" PRId64 "%s", e->ival, e->ival > 0xFFFFFFFFll ? "ull" : "u");
+    case EXPR_STR: {
         char cid[128]; skl2_cid_upper(e->sval, cid, sizeof(cid)); char *tag = skl2_arena_sprintf(a, "SKL2_TAG_%s", cid);
+        if (tag_src) {
+            const char *prev = (const char *)skl2_map_get(tag_src, tag);
+            if (prev && strcmp(prev, e->sval) != 0) skl2_fail(err, "E_DUP_DEF", file, line, "C tag collision on %s ('%s' vs '%s')", tag, prev, e->sval);
+            skl2_map_set(tag_src, tag, (void *)e->sval);
+        }
         vec_push_unique_str(tags, tag); return tag; }
     case EXPR_IDENT:
         if (!is_in_list(e->sval, kVars, ARRAY_LEN(kVars))) skl2_fail(err, "E_POLICY_EXPR", file, line, "unknown policy variable '%s'", e->sval);
         vec_push_unique_str(params, e->sval); return skl2_arena_strdup(a, e->sval);
     case EXPR_UN:
         if (!is_in_list(e->op, kUn, ARRAY_LEN(kUn))) skl2_fail(err, "E_POLICY_EXPR", file, line, "unsupported unary op '%s' in policy expression", e->op);
-        return skl2_arena_sprintf(a, "(%s%s)", e->op, policy_c_expr(a, err, e->a, params, tags, file, line));
+        return skl2_arena_sprintf(a, "(%s%s)", e->op, policy_c_expr(a, err, e->a, params, tags, tag_src, file, line));
     case EXPR_BIN: {
         if (!is_in_list(e->op, kBin, ARRAY_LEN(kBin))) skl2_fail(err, "E_POLICY_EXPR", file, line, "unsupported binary op '%s' in policy expression", e->op);
-        char *l = policy_c_expr(a, err, e->a, params, tags, file, line);
-        return skl2_arena_sprintf(a, "(%s %s %s)", l, e->op, policy_c_expr(a, err, e->b, params, tags, file, line)); }
+        char *l = policy_c_expr(a, err, e->a, params, tags, tag_src, file, line);
+        return skl2_arena_sprintf(a, "(%s %s %s)", l, e->op, policy_c_expr(a, err, e->b, params, tags, tag_src, file, line)); }
     default: skl2_fail(err, "E_POLICY_EXPR", file, line, "unsupported policy expression kind"); return ""; } }
 static void validate_policy(Skl2Arena *a, Skl2Err *err, const Skl2Policy *pol, const Skl2KvVal *vars, const char *file, int line) {
-    Skl2Vec tp = {0}, tt = {0};
+    Skl2Vec tp = {0}, tt = {0}; Skl2Map ts = {0};
     for (size_t r = 0u; r < pol->rule_count; ++r) {
-        (void)policy_c_expr(a, err, pol->rules[r].cond, &tp, &tt, file, line);
+        (void)policy_c_expr(a, err, pol->rules[r].cond, &tp, &tt, &ts, file, line);
         if (vars && vars->kind == KV_BLOCK && vars->block->fields.len && !skl2_map_has(&vars->block->fields, pol->rules[r].target)) {
-            skl2_vec_free(&tp); skl2_vec_free(&tt);
+            skl2_vec_free(&tp); skl2_vec_free(&tt); skl2_map_free(&ts);
             skl2_fail(err, "E_POLICY_EXPR", file, line, "unknown policy target variant '%s'", pol->rules[r].target); } }
     if (pol->default_target && vars && vars->kind == KV_BLOCK && vars->block->fields.len && !skl2_map_has(&vars->block->fields, pol->default_target)) {
-        skl2_vec_free(&tp); skl2_vec_free(&tt);
+        skl2_vec_free(&tp); skl2_vec_free(&tt); skl2_map_free(&ts);
         skl2_fail(err, "E_POLICY_EXPR", file, line, "unknown policy default variant '%s'", pol->default_target); }
-    skl2_vec_free(&tp); skl2_vec_free(&tt); }
+    skl2_vec_free(&tp); skl2_vec_free(&tt); skl2_map_free(&ts); }
 static void add_kv_dicts_to_env(Skl2Arena *a, const Skl2Map *src, Skl2Map *env) {
     for (size_t i = 0u; i < src->len; ++i) {
         const char *k = src->order[i]; Skl2KvBlock *blk = (Skl2KvBlock *)skl2_map_get(src, k);
@@ -671,7 +681,7 @@ static void add_kv_dicts_to_env(Skl2Arena *a, const Skl2Map *src, Skl2Map *env) 
             const char *fk = blk->fields.order[j];
             if (fk[0] == '_') continue;
             Skl2KvVal *fv = (Skl2KvVal *)skl2_map_get(&blk->fields, fk); Skl2MetaVal *mv = ARENA_NEW(a, Skl2MetaVal);
-            if (fv->kind == KV_INT) *mv = (Skl2MetaVal){ .kind = META_INT, .ival = fv->ival };
+            if (fv->kind == KV_INT) *mv = (Skl2MetaVal){ .kind = META_INT, .ival = fv->ival, .is_u64 = fv->is_u64 };
             else if (fv->kind == KV_BOOL) *mv = (Skl2MetaVal){ .kind = META_INT, .ival = fv->bval };
             else if (fv->kind == KV_FLOAT) *mv = (Skl2MetaVal){ .kind = META_FLOAT, .fval = fv->fval };
             else if (fv->kind == KV_STR) *mv = (Skl2MetaVal){ .kind = META_STR, .sval = fv->sval };
@@ -691,10 +701,11 @@ static void resolve_consts(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, Skl
 static int eval_meta_int(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env, int64_t *out, char *ebuf, size_t ecap) {
     Skl2MetaVal mv;
     if (!skl2_eval_meta(a, e, env, &mv, ebuf, ecap) || mv.kind != META_INT) return 0;
+    if (mv.is_u64) { if (ebuf) snprintf(ebuf, ecap, "value exceeds signed 64-bit range"); return 0; }
     *out = mv.ival; return 1; }
 typedef struct {
     Skl2Arena *a; Skl2Err *err; const Skl2Map *macros; Skl2Map *env; const char *file;
-    uint32_t uid; Skl2Map reg_arrays; const char *mstack[64]; size_t mdepth;
+    uint32_t uid; size_t expanded_stmts; Skl2Map active_arrays, all_arrays; const char *mstack[64]; size_t mdepth;
 } Expander;
 static Skl2Expr *mk_int(Skl2Arena *a, int64_t v, uint8_t u) { Skl2Expr *e = ARENA_NEW(a, Skl2Expr); *e = (Skl2Expr){ .kind = EXPR_INT, .ival = v, .is_u64 = u }; return e; }
 static Skl2Expr *mk_float(Skl2Arena *a, double v) { Skl2Expr *e = ARENA_NEW(a, Skl2Expr); *e = (Skl2Expr){ .kind = EXPR_FLOAT, .fval = v }; return e; }
@@ -734,11 +745,12 @@ static Skl2Expr *sub_expr(Expander *ex, const Skl2Expr *e, const Skl2Map *rename
         } break;
     case EXPR_INDEX: {
         Skl2Expr *base = sub_expr(ex, e->a, rename, line), *idx = sub_expr(ex, e->b, rename, line);
-        if (base->kind == EXPR_IDENT && skl2_map_has(&ex->reg_arrays, base->sval)) {
+        const char *pfx = base->kind == EXPR_IDENT ? (const char *)skl2_map_get(&ex->active_arrays, base->sval) : NULL;
+        if (pfx != NULL) {
             Skl2MetaVal iv;
-            if (!skl2_try_eval_meta(a, idx, ex->env, &iv) || iv.kind != META_INT)
+            if (!skl2_try_eval_meta(a, idx, ex->env, &iv) || iv.kind != META_INT || iv.is_u64)
                 skl2_fail(ex->err, "E_CONST", ex->file, line, "register array %s index must be compile-time integer constant", base->sval);
-            return mk_sval(a, EXPR_IDENT, skl2_arena_sprintf(a, "%s__%" PRId64, base->sval, iv.ival)); }
+            return mk_sval(a, EXPR_IDENT, skl2_arena_sprintf(a, "%s__%" PRId64, pfx, iv.ival)); }
         out->a = base; out->b = idx; break; }
     default: break; } Skl2MetaVal mv;
     Skl2Expr *me = skl2_try_eval_meta(a, out, ex->env, &mv) ? meta_to_expr(a, &mv, e->kind == EXPR_FIELD) : NULL;
@@ -746,7 +758,7 @@ static Skl2Expr *sub_expr(Expander *ex, const Skl2Expr *e, const Skl2Map *rename
 static const char *ren_name(const Skl2Map *rename, const char *nm) {
     Skl2Expr *rep = (Skl2Expr *)skl2_map_get(rename, nm); return (rep && rep->kind == EXPR_IDENT) ? rep->sval : nm; }
 static void sl_extend(Skl2StmtList *dst, const Skl2StmtList *src) { for (size_t i = 0u; i < src->len; ++i) sl_append(dst, src->items[i]); }
-static void sl_consume(Skl2StmtList *dst, Skl2StmtList src) { sl_extend(dst, &src); free(src.items); }
+static void sl_consume(Skl2StmtList *dst, Skl2StmtList src) { sl_extend(dst, &src); skl2_xfree(src.items); }
 static void sl_append_maybe_wrap(Skl2Arena *a, Skl2StmtList *dst, Skl2StmtList sub, int allow_wrap, int ln) {
     int has_decl = 0;
     for (size_t i = 0u; allow_wrap && i < sub.len; ++i) if (sub.items[i]->kind == STMT_DECL) { has_decl = 1; break; }
@@ -797,8 +809,17 @@ static void lower_loop_cond(Expander *ex, Skl2Expr **cond_io, Skl2StmtList *body
     ifs->e1 = mk_bin(ex->a, "==", mk_sval(ex->a, EXPR_IDENT, emit_sc_flag(ex, cond, ln, &nb)), mk_int(ex->a, 0, 0u));
     sl_append(&ifs->body, mk_stmt(ex->a, STMT_BREAK, ln)); sl_append(&nb, ifs); sl_consume(&nb, *body_io);
     *body_io = nb; *cond_io = mk_int(ex->a, 1, 0u); }
+static Skl2StmtList expand_stmts(Expander *ex, const Skl2StmtList *stmts, const Skl2Map *rename);
+static Skl2StmtList expand_scoped_stmts(Expander *ex, const Skl2StmtList *stmts, const Skl2Map *rename, const char *shadow) {
+    Skl2Map saved = {0}; map_copy_vals(&ex->active_arrays, &saved, NULL);
+    if (shadow) skl2_map_del(&ex->active_arrays, shadow);
+    Skl2StmtList res = expand_stmts(ex, stmts, rename);
+    skl2_map_free(&ex->active_arrays); ex->active_arrays = saved; return res;
+}
 static Skl2StmtList expand_stmts(Expander *ex, const Skl2StmtList *stmts, const Skl2Map *rename) {
     Skl2StmtList out = {0};
+    ex->expanded_stmts += stmts->len;
+    if (ex->expanded_stmts > 16384u) skl2_fail(ex->err, "E_COMPLEXITY", ex->file, stmts->len ? stmts->items[0]->line : 1, "expanded statement count exceeds 16384");
     for (size_t i = 0u; i < stmts->len; ++i) {
         const Skl2Stmt *st = stmts->items[i]; int ln = st->line;
         if (st->kind == STMT_EXPR && st->e1->kind == EXPR_CALL && skl2_map_has(ex->macros, st->e1->sval)) {
@@ -824,38 +845,43 @@ static Skl2StmtList expand_stmts(Expander *ex, const Skl2StmtList *stmts, const 
                 skl2_fail(ex->err, "E_CONST", ex->file, ln, "register array %s size must be compile-time constant: %s", nm, ebuf);
             if (szv <= 0 || szv > 248)
                 skl2_fail(ex->err, "E_VEC_INDEX", ex->file, ln, "register array %s size %" PRId64 " out of range 1..248", nm, szv);
-            int64_t *nptr = ARENA_NEW(ex->a, int64_t); *nptr = szv; skl2_map_set(&ex->reg_arrays, nm, nptr);
+            const char *pfx = skl2_map_has(&ex->all_arrays, nm) ? skl2_arena_sprintf(ex->a, "__ra%u_%s", ++ex->uid, nm) : nm;
+            int64_t *nptr = ARENA_NEW(ex->a, int64_t); *nptr = szv;
+            skl2_map_set(&ex->active_arrays, nm, (void *)pfx); skl2_map_set(&ex->all_arrays, pfx, nptr);
             for (int64_t k = 0; k < szv; ++k) {
                 Skl2Stmt *ns = mk_stmt(ex->a, STMT_DECL, ln);
-                ns->storage = st->storage; ns->vtype = st->vtype; ns->name = skl2_arena_sprintf(ex->a, "%s__%" PRId64, nm, k);
+                ns->storage = st->storage; ns->vtype = st->vtype; ns->name = skl2_arena_sprintf(ex->a, "%s__%" PRId64, pfx, k);
                 sl_append(&out, ns); }
         } else if (st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) {
             Skl2Expr *cond = sub_expr(ex, st->e1, rename, ln); Skl2MetaVal cv;
             if (skl2_try_eval_meta(ex->a, cond, ex->env, &cv)) {
-                sl_append_maybe_wrap(ex->a, &out, expand_stmts(ex, skl2_meta_truthy(&cv) ? &st->body : &st->else_body, rename), st->kind == STMT_IF, ln);
+                const Skl2StmtList *chosen = skl2_meta_truthy(&cv) ? &st->body : &st->else_body;
+                sl_append_maybe_wrap(ex->a, &out, st->kind == STMT_IF ? expand_scoped_stmts(ex, chosen, rename, NULL) : expand_stmts(ex, chosen, rename), st->kind == STMT_IF, ln);
             } else if (st->kind == STMT_IF_CONSTEXPR) {
                 skl2_fail(ex->err, "E_CONST", ex->file, ln, "if constexpr condition is not compile-time constant");
             } else {
-                sl_consume(&out, lower_cond_if(ex, cond, expand_stmts(ex, &st->body, rename), expand_stmts(ex, &st->else_body, rename), ln));
+                sl_consume(&out, lower_cond_if(ex, cond, expand_scoped_stmts(ex, &st->body, rename, NULL), expand_scoped_stmts(ex, &st->else_body, rename, NULL), ln));
             }
         } else if (st->kind == STMT_UNROLL) {
             const char *var = ren_name(rename, st->name);
             Skl2Expr *se = sub_expr(ex, st->e1, rename, ln), *ee = sub_expr(ex, st->e2, rename, ln); Skl2MetaVal sv, ev;
             Skl2Map sub_ren = {0}; map_copy_vals(rename, &sub_ren, st->name);
-            if (skl2_try_eval_meta(ex->a, se, ex->env, &sv) && skl2_try_eval_meta(ex->a, ee, ex->env, &ev) &&
-                sv.kind == META_INT && ev.kind == META_INT &&
-                (walk_stmts(&st->body, has_macro_or_constexpr_cb, ex) || ex->reg_arrays.len > 0u)) {
+            int const_bounds = skl2_try_eval_meta(ex->a, se, ex->env, &sv) && skl2_try_eval_meta(ex->a, ee, ex->env, &ev) && sv.kind == META_INT && ev.kind == META_INT;
+            if (const_bounds && (sv.is_u64 || ev.is_u64)) skl2_fail(ex->err, "E_CONST", ex->file, ln, "unroll bounds exceed signed 64-bit range");
+            if (const_bounds && ev.ival > sv.ival && (uint64_t)ev.ival - (uint64_t)sv.ival > 256ull)
+                skl2_fail(ex->err, "E_COMPLEXITY", ex->file, ln, "unroll trip count exceeds max 256");
+            if (const_bounds && (walk_stmts(&st->body, has_macro_or_constexpr_cb, ex) || ex->active_arrays.len > 0u)) {
                 int had = skl2_map_has(ex->env, var); void *old = skl2_map_get(ex->env, var);
                 for (int64_t iv = sv.ival; iv < ev.ival; ++iv) {
                     Skl2MetaVal *imv = ARENA_NEW(ex->a, Skl2MetaVal);
                     *imv = (Skl2MetaVal){ .kind = META_INT, .ival = iv }; skl2_map_set(ex->env, var, imv);
                     skl2_map_set(&sub_ren, st->name, mk_int(ex->a, iv, 0u));
-                    sl_append_maybe_wrap(ex->a, &out, expand_stmts(ex, &st->body, &sub_ren), 1, ln); }
+                    sl_append_maybe_wrap(ex->a, &out, expand_scoped_stmts(ex, &st->body, &sub_ren, var), 1, ln); }
                 if (had) skl2_map_set(ex->env, var, old); else skl2_map_del(ex->env, var);
             } else {
                 skl2_map_set(&sub_ren, st->name, mk_sval(ex->a, EXPR_IDENT, var));
                 Skl2Stmt *ns = mk_stmt(ex->a, STMT_UNROLL, ln);
-                ns->name = var; ns->e1 = se; ns->e2 = ee; ns->body = expand_stmts(ex, &st->body, &sub_ren);
+                ns->name = var; ns->e1 = se; ns->e2 = ee; ns->body = expand_scoped_stmts(ex, &st->body, &sub_ren, var);
                 sl_append(&out, ns); }
             skl2_map_free(&sub_ren);
         } else if (st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR) {
@@ -863,11 +889,14 @@ static Skl2StmtList expand_stmts(Expander *ex, const Skl2StmtList *stmts, const 
             skl2_map_set(&sub_ren, st->name, mk_sval(ex->a, EXPR_IDENT, vname));
             Skl2Stmt *ns = mk_stmt(ex->a, st->kind, ln);
             ns->storage = st->storage; ns->vtype = st->vtype; ns->name = vname;
-            ns->e1 = sub_expr(ex, st->e1, rename, ln); ns->e2 = sub_expr(ex, st->e2, &sub_ren, ln);
+            ns->e1 = sub_expr(ex, st->e1, rename, ln);
+            Skl2Map saved_a = {0}; map_copy_vals(&ex->active_arrays, &saved_a, NULL); skl2_map_del(&ex->active_arrays, vname);
+            ns->e2 = sub_expr(ex, st->e2, &sub_ren, ln);
             ns->e3 = st->e3 ? sub_expr(ex, st->e3, rename, ln) : NULL;
             ns->step = mk_stmt(ex->a, STMT_ASSIGN, ln); ns->step->op = st->step->op;
             ns->step->e1 = sub_expr(ex, st->step->e1, &sub_ren, ln); ns->step->e2 = sub_expr(ex, st->step->e2, &sub_ren, ln);
             ns->body = expand_stmts(ex, &st->body, &sub_ren);
+            skl2_map_free(&ex->active_arrays); ex->active_arrays = saved_a;
             if (st->kind == STMT_FOR) lower_loop_cond(ex, &ns->e2, &ns->body, ln);
             skl2_map_free(&sub_ren); sl_append(&out, ns);
         } else {
@@ -876,7 +905,8 @@ static Skl2StmtList expand_stmts(Expander *ex, const Skl2StmtList *stmts, const 
             if (st->name) ns->name = ren_name(rename, st->name);
             if (st->e1) ns->e1 = sub_expr(ex, st->e1, rename, ln);
             if (st->e2) ns->e2 = sub_expr(ex, st->e2, rename, ln);
-            if (st->kind == STMT_WHILE) { ns->body = expand_stmts(ex, &st->body, rename); lower_loop_cond(ex, &ns->e1, &ns->body, ln); }
+            if (st->kind == STMT_DECL || st->kind == STMT_SHARED) skl2_map_del(&ex->active_arrays, ns->name);
+            if (st->kind == STMT_WHILE) { ns->body = expand_scoped_stmts(ex, &st->body, rename, NULL); lower_loop_cond(ex, &ns->e1, &ns->body, ln); }
             sl_append(&out, ns); } }
     return out; }
 static Skl2LoweredKernel *lower_kernel(Skl2Arena *a, Skl2Err *err, const Skl2KernelDef *kdef, const char *name, Skl2Map *env, const Skl2Map *macros) {
@@ -913,7 +943,7 @@ static Skl2LoweredKernel *lower_kernel(Skl2Arena *a, Skl2Err *err, const Skl2Ker
         skl2_fail(err, "E_SYNTAX", kdef->file, kdef->line, "kernel %s invalid launch bounds [%" PRId64 ", %" PRId64 "]", name, bv, rv);
     lk->block = (uint32_t)bv; lk->regs = (uint32_t)rv;
     Expander ex = { .a = a, .err = err, .macros = macros, .env = env, .file = kdef->file }; Skl2Map empty_ren = {0};
-    lk->body = expand_stmts(&ex, &kdef->body, &empty_ren); lk->reg_arrays = ex.reg_arrays; Skl2Map tern_consts = {0};
+    lk->body = expand_stmts(&ex, &kdef->body, &empty_ren); skl2_map_free(&ex.active_arrays); lk->reg_arrays = ex.all_arrays; Skl2Map tern_consts = {0};
     map_copy_keys(env, &tern_consts);
     walk_stmt_tern(err, &lk->body, &tern_consts, skl2_arena_sprintf(a, "kernel %s", name), kdef->file);
     skl2_map_free(&tern_consts); return lk; }
@@ -965,21 +995,26 @@ Skl2LoweredProg *skl2_lower_unit(Skl2Arena *a, Skl2Err *err, const Skl2Unit *uni
         prog->kernels = ARENA_ARR(a, Skl2LoweredKernel *, lowered.len);
         memcpy(prog->kernels, lowered.items, lowered.len * sizeof(Skl2LoweredKernel *)); }
     skl2_vec_free(&lowered); return prog; }
-static int parse_ver_num(const char *v, int *out_num) {
+static int parse_ver_num(Skl2Err *err, const char *v, uint64_t *out_num) {
     if (!v || v[0] != 'v' || !v[1]) return 0;
     for (size_t i = 1u; v[i]; ++i) if (!isdigit((unsigned char)v[i])) return 0;
-    *out_num = atoi(v + 1); return 1; }
-static int ver_gt(const char *a, const char *b) {
-    int na = 0, nb = 0, ia = parse_ver_num(a, &na), ib = parse_ver_num(b, &nb);
+    char *end = NULL; errno = 0; uint64_t n = strtoull(v + 1, &end, 10);
+    if (errno == ERANGE || !end || *end != '\0') skl2_fail(err, "E_VERSION", "<input>", 1, "version '%s' exceeds 64-bit range", v);
+    *out_num = n; return 1; }
+static int ver_gt(Skl2Err *err, const char *a, const char *b) {
+    uint64_t na = 0u, nb = 0u; int ia = parse_ver_num(err, a, &na), ib = parse_ver_num(err, b, &nb);
     return ia != ib ? (ia > ib) : ((ia && na != nb) ? (na > nb) : (strcmp(a, b) > 0)); }
 const char *skl2_resolve_version(Skl2Err *err, const Skl2Map *table, const char *name, const char *version, const char *kind, void **out_obj) {
     Skl2Map *vers = (Skl2Map *)skl2_map_get(table, name);
     if (!vers || !vers->len) skl2_fail(err, "E_REF", "<input>", 1, "unknown %s '%s'", kind, name);
-    const char *pick = version;
+    const char *pick = version; uint64_t vdummy = 0u;
     if (!version || strcmp(version, "latest") == 0) {
-        pick = vers->order[0];
-        for (size_t i = 1u; i < vers->len; ++i) if (ver_gt(vers->order[i], pick)) pick = vers->order[i];
-    } else if (!skl2_map_has(vers, version)) skl2_fail(err, "E_VERSION", "<input>", 1, "%s %s@%s not found", kind, name, version);
+        pick = vers->order[0]; (void)parse_ver_num(err, pick, &vdummy);
+        for (size_t i = 1u; i < vers->len; ++i) if (ver_gt(err, vers->order[i], pick)) pick = vers->order[i];
+    } else {
+        (void)parse_ver_num(err, version, &vdummy);
+        if (!skl2_map_has(vers, version)) skl2_fail(err, "E_VERSION", "<input>", 1, "%s %s@%s not found", kind, name, version);
+    }
     if (out_obj) *out_obj = skl2_map_get(vers, pick);
     return pick; }
 void skl2_match_bundle_patterns(const Skl2Map *avail, Skl2KvVal *const *patterns, size_t pat_count, Skl2Map *out_picked) {
@@ -1195,7 +1230,7 @@ Skl2ModelPlan *skl2_resolve_models(Skl2Arena *a, Skl2Err *err, const Skl2Unit *u
     for (size_t i = 0u; i < un; ++i) {
         skl2_vec_push(&plan->unique_kernels, (void *)uks[i]); Skl2Vec *ml = (Skl2Vec *)skl2_map_get(&kernel_reg, uks[i]);
         if (ml->len > 1u) skl2_map_set(&plan->shared_kernels, uks[i], ml);
-    } free(uks); double raw = 1.0 - ((double)plan->unique_kernels.len / (double)(total_slots ? total_slots : 1u));
+    } skl2_xfree(uks); double raw = 1.0 - ((double)plan->unique_kernels.len / (double)(total_slots ? total_slots : 1u));
     plan->dedup_ratio = floor(raw * 10000.0 + 0.5) / 10000.0; skl2_map_free(&kernel_reg); return plan; }
 static void canon_expr_json(const Skl2Expr *e, Skl2Buf *out);
 static void canon_stmt_json(const Skl2Stmt *st, Skl2Buf *out, int with_line);
@@ -1231,7 +1266,8 @@ static void canon_fmt(Skl2Buf *out, const char *fmt, ...) {
 static void canon_kv_val_json(const Skl2KvVal *v, Skl2Buf *out) {
     if (!v || v->kind == KV_NULL) { skl2_buf_puts(out, "null"); return; }
     switch (v->kind) { case KV_BOOL: skl2_buf_puts(out, v->bval ? "true" : "false"); break;
-    case KV_INT: skl2_buf_printf(out, "%" PRId64, v->ival); break; case KV_FLOAT: canon_double_json(v->fval, out); break;
+    case KV_INT: if (v->is_u64) skl2_buf_printf(out, "%" PRIu64, (uint64_t)v->ival); else skl2_buf_printf(out, "%" PRId64, v->ival); break;
+    case KV_FLOAT: canon_double_json(v->fval, out); break;
     case KV_STR: json_escape(out, v->sval); break; case KV_BLOCK: canon_kv_block_json(v->block, out); break;
     case KV_LIST: case KV_CALL:
         if (v->kind == KV_CALL) skl2_buf_puts(out, "{\"args\":");
@@ -1263,7 +1299,7 @@ static void canon_kv_block_json(const Skl2KvBlock *blk, Skl2Buf *out) {
         if (i) skl2_buf_push_u8(out, ',');
         json_escape(out, keys[i]); skl2_buf_push_u8(out, ':');
         canon_kv_val_json((const Skl2KvVal *)skl2_map_get(&blk->fields, keys[i]), out); }
-    skl2_buf_push_u8(out, '}'); free(keys); }
+    skl2_buf_push_u8(out, '}'); skl2_xfree(keys); }
 static void canon_expr_json(const Skl2Expr *e, Skl2Buf *out) {
     if (!e) { skl2_buf_puts(out, "null"); return; }
     switch (e->kind) { case EXPR_INT:
@@ -1347,7 +1383,7 @@ static void emit_sorted_kv_sha_map(const Skl2Map *m, int kind, Skl2Buf *out) {
         skl2_sha256_hex(cb.data ? cb.data : (const uint8_t *)"", cb.len, hex); skl2_buf_free(&cb);
         skl2_buf_puts(out, i ? ",\n    " : "\n    ");
         json_escape(out, keys[i]); skl2_buf_puts(out, ": "); json_escape(out, hex); }
-    skl2_buf_puts(out, n ? "\n  }" : "}"); free(keys); }
+    skl2_buf_puts(out, n ? "\n  }" : "}"); skl2_xfree(keys); }
 static void emit_versioned_lock_map(Skl2Arena *a, Skl2Err *err, const Skl2Map *tbl, const char *kind, int is_model, Skl2Buf *out) {
     size_t n = 0u; const char **ks = map_sorted_keys(tbl, 0, &n); skl2_buf_push_u8(out, '{');
     for (size_t i = 0u; i < n; ++i) {
@@ -1371,9 +1407,9 @@ static void emit_versioned_lock_map(Skl2Arena *a, Skl2Err *err, const Skl2Map *t
                 canon_sha256_kv_block(is_model ? ((Skl2ModelDef *)vo)->spec : ((Skl2PrimDef *)vo)->spec, vhex);
                 skl2_buf_puts(out, j ? ", " : " ");
                 json_escape(out, vks[j]); skl2_buf_puts(out, ": "); json_escape(out, vhex); }
-            skl2_buf_puts(out, " }"); free(vks); }
+            skl2_buf_puts(out, " }"); skl2_xfree(vks); }
         skl2_buf_puts(out, "\n    }"); }
-    skl2_buf_puts(out, n ? "\n  }" : "}"); free(ks); }
+    skl2_buf_puts(out, n ? "\n  }" : "}"); skl2_xfree(ks); }
 void skl2_build_lockfile_json(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char **model_names, size_t model_count, Skl2Buf *out_json) {
     Skl2ModelPlan *plan = unit->models.len ? skl2_resolve_models(a, err, unit, model_names, model_count) : NULL;
     skl2_buf_puts(out_json, "{\n  \"codecs\": "); emit_sorted_kv_sha_map(&unit->codecs, 0, out_json);
@@ -1398,7 +1434,7 @@ void skl2_build_lockfile_json(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, 
             skl2_buf_puts(out_json, ",\n      \"kernels\": "); json_str_vec_pretty(out_json, &rm->kernels, 6);
             skl2_buf_puts(out_json, ",\n      \"resolved_primitives\": "); json_str_map_pretty(out_json, &rm->resolved_primitives, 6);
             skl2_buf_puts(out_json, "\n    }"); }
-        skl2_buf_puts(out_json, rn ? "\n  }" : "}"); free(rmk); }
+        skl2_buf_puts(out_json, rn ? "\n  }" : "}"); skl2_xfree(rmk); }
     skl2_buf_puts(out_json, ",\n  \"schema\": \"skl2.lock.v1\",\n  \"templates\": ");
     emit_sorted_kv_sha_map(&unit->templates, 3, out_json); skl2_buf_puts(out_json, "\n}\n"); }
 static void strip_json_ws(const char *src, Skl2Buf *out) {
@@ -1431,7 +1467,7 @@ void skl2_verify_lockfile(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, cons
         json_str_map_pretty(out_json, &rm->resolved_primitives, 6);
         skl2_buf_puts(out_json, ",\n      \"version\": "); json_escape(out_json, rm->version);
         skl2_buf_puts(out_json, "\n    }"); }
-    free(mk); skl2_buf_puts(out_json, mn ? "\n  },\n  \"shared_kernels\": {" : "},\n  \"shared_kernels\": {");
+    skl2_xfree(mk); skl2_buf_puts(out_json, mn ? "\n  },\n  \"shared_kernels\": {" : "},\n  \"shared_kernels\": {");
     for (size_t i = 0u; i < plan->shared_kernels.len; ++i) {
         const char *kn = plan->shared_kernels.order[i]; skl2_buf_puts(out_json, i ? ",\n    " : "\n    ");
         json_escape(out_json, kn); skl2_buf_puts(out_json, ": ");
@@ -1448,21 +1484,26 @@ static const char *resolve_pinned_prim(Skl2Err *err, const Skl2Unit *unit, const
                                        const char *pn, const char *def_ver, void **out_obj) {
     const char *pver = skl2_map_has(pinned, pn) ? (const char *)skl2_map_get(pinned, pn) : def_ver;
     return skl2_resolve_version(err, &unit->primitives, pn, pver, "primitive", out_obj); }
-static void emit_kv_defines(Skl2Buf *out, const Skl2KvBlock *blk, const char *pfx, int skip_priv, int is_policy) {
-    size_t fn = 0u; const char **fks = map_sorted_keys(&blk->fields, skip_priv, &fn);
+static void emit_kv_defines(Skl2Arena *a, Skl2Err *err, Skl2Buf *out, const Skl2KvBlock *blk, const char *pfx, int skip_priv, int is_policy) {
+    size_t fn = 0u; const char **fks = map_sorted_keys(&blk->fields, skip_priv, &fn); Skl2Map seen = {0};
     for (size_t i = 0u; i < fn; ++i) {
         Skl2KvVal *fv = (Skl2KvVal *)skl2_map_get(&blk->fields, fks[i]);
+        if (fv->kind != KV_BOOL && fv->kind != KV_INT && (is_policy || fv->kind != KV_FLOAT)) continue;
         char fk_u[128]; skl2_cid_upper(fks[i], fk_u, sizeof(fk_u));
+        if (skl2_map_has(&seen, fk_u)) skl2_fail(err, "E_DUP_DEF", blk->file ? blk->file : "<header>", blk->line, "C define collision on SKL2_%s_%s ('%s')", pfx, fk_u, fks[i]);
+        skl2_map_set(&seen, skl2_arena_strdup(a, fk_u), (void *)1);
         if (fv->kind == KV_BOOL) skl2_buf_printf(out, "#define SKL2_%s_%s %du\n", pfx, fk_u, fv->bval ? 1 : 0);
-        else if (fv->kind == KV_INT)
-            skl2_buf_printf(out, "#define SKL2_%s_%s %" PRId64 "%s\n", pfx, fk_u, fv->ival,
-                            (is_policy && (fv->ival > 0xFFFFFFFFll || strstr(fks[i], "bytes"))) ? "ull" : "u");
-        else if (!is_policy && fv->kind == KV_FLOAT) skl2_buf_printf(out, "#define SKL2_%s_%s %.9gf\n", pfx, fk_u, fv->fval);
-    } free(fks); }
+        else if (fv->kind == KV_INT) {
+            if (fv->is_u64) skl2_buf_printf(out, "#define SKL2_%s_%s %" PRIu64 "ull\n", pfx, fk_u, (uint64_t)fv->ival);
+            else if (fv->ival == INT64_MIN) skl2_buf_printf(out, "#define SKL2_%s_%s (-9223372036854775807ll - 1ll)\n", pfx, fk_u);
+            else if (fv->ival < 0) skl2_buf_printf(out, "#define SKL2_%s_%s %" PRId64 "%s\n", pfx, fk_u, fv->ival, fv->ival < INT32_MIN ? "ll" : "");
+            else skl2_buf_printf(out, "#define SKL2_%s_%s %" PRId64 "%s\n", pfx, fk_u, fv->ival, (fv->ival > 0xFFFFFFFFll || (is_policy && strstr(fks[i], "bytes"))) ? "ull" : "u");
+        } else skl2_buf_printf(out, "#define SKL2_%s_%s %.9gf\n", pfx, fk_u, fv->fval);
+    } skl2_map_free(&seen); skl2_xfree(fks); }
 static void emit_policy_c99(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const Skl2ModelPlan *plan,
                             const Skl2Map *img_cids, const char *version, const char **prims, size_t prim_count, Skl2Buf *out) {
     if (!unit || !unit->primitives.len) return;
-    Skl2Map pinned = {0}; collect_pinned_prims(a, plan, &pinned); size_t pn_cnt = prim_count;
+    Skl2Map pinned = {0}, seen_con = {0}, tag_src = {0}; collect_pinned_prims(a, plan, &pinned); size_t pn_cnt = prim_count;
     const char **plist = (prims && prim_count) ? prims : map_sorted_keys(&unit->primitives, 0, &pn_cnt);
     Skl2Vec tags = {0}; Skl2Buf body = {0}; skl2_vec_push(&tags, (void *)"SKL2_TAG_NONE");
     for (size_t i = 0u; i < pn_cnt; ++i) {
@@ -1473,14 +1514,19 @@ static void emit_policy_c99(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, co
         if (!vars || vars->kind != KV_BLOCK || !vars->block->fields.len || !polv || polv->kind != KV_POLICY || !polv->policy) continue;
         const char *dot = strrchr(pn, '.'), *con_raw = kv_str_or(pd->spec, "concept", dot ? dot + 1 : pn);
         char con[128], con_u[128]; skl2_cid(con_raw, con, sizeof(con)); skl2_cid_upper(con_raw, con_u, sizeof(con_u));
-        Skl2Map vmap = {0}; skl2_buf_printf(&body, "typedef enum Skl2Variant_%s { ", con);
+        if (skl2_map_has(&seen_con, con_u)) skl2_fail(err, "E_DUP_DEF", pd->file, pd->line, "C policy concept collision on '%s'", con_u);
+        skl2_map_set(&seen_con, skl2_arena_strdup(a, con_u), (void *)1);
+        Skl2Map vmap = {0}, seen_var = {0}; skl2_buf_printf(&body, "typedef enum Skl2Variant_%s { ", con);
         for (size_t v = 0u; v < vars->block->fields.len; ++v) {
             const char *vn = vars->block->fields.order[v]; char vn_u[128]; skl2_cid_upper(vn, vn_u, sizeof(vn_u));
+            if (skl2_map_has(&seen_var, vn_u)) skl2_fail(err, "E_DUP_DEF", pd->file, pd->line, "C variant collision on '%s' ('%s')", vn_u, vn);
+            skl2_map_set(&seen_var, skl2_arena_strdup(a, vn_u), (void *)1);
             char *en = skl2_arena_sprintf(a, "SKL2_VAR_%s_%s", con_u, vn_u); skl2_map_set(&vmap, vn, en);
             skl2_buf_printf(&body, "%s%s = %zu", v ? ", " : "", en, v); }
+        skl2_map_free(&seen_var);
         skl2_buf_printf(&body, " } Skl2Variant_%s;\n", con); Skl2Vec params = {0}, rule_c = {0};
         for (size_t r = 0u; r < polv->policy->rule_count; ++r)
-            skl2_vec_push(&rule_c, policy_c_expr(a, err, polv->policy->rules[r].cond, &params, &tags, pd->file, pd->line));
+            skl2_vec_push(&rule_c, policy_c_expr(a, err, polv->policy->rules[r].cond, &params, &tags, &tag_src, pd->file, pd->line));
         skl2_buf_printf(&body, "SKL2_INLINE Skl2Variant_%s Skl2Select_%s(", con, con);
         if (!params.len) skl2_buf_puts(&body, "void");
         else for (size_t p = 0u; p < params.len; ++p) skl2_buf_printf(&body, "%suint32_t %s", p ? ", " : "", (const char *)params.items[p]);
@@ -1509,8 +1555,8 @@ static void emit_policy_c99(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, co
     for (size_t i = 0u; i < tags.len; ++i) skl2_buf_printf(out, "%s%s = %zu", i ? ", " : "", (const char *)tags.items[i], i);
     skl2_buf_puts(out, " } Skl2PolicyTag;\n");
     if (body.len) skl2_buf_push(out, body.data, body.len);
-    skl2_buf_free(&body); skl2_vec_free(&tags);
-    if (!prims || !prim_count) free((void *)plist);
+    skl2_buf_free(&body); skl2_vec_free(&tags); skl2_map_free(&seen_con); skl2_map_free(&tag_src);
+    if (!prims || !prim_count) skl2_xfree((void *)plist);
     skl2_map_free(&pinned); }
 void skl2_emit_policy_header(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const char *prim_name,
                              const char *version, const Skl2ModelPlan *plan, const char *fallback_include, Skl2Buf *out) {
@@ -1530,21 +1576,25 @@ void skl2_emit_policy_header(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, c
             "#ifndef SKL2_INLINE\n#if defined(__GNUC__) || defined(__clang__)\n"
             "#define SKL2_INLINE static inline __attribute__((unused))\n#else\n"
             "#define SKL2_INLINE static inline\n#endif\n#endif\n", guard, guard);
+        Skl2Map seen_hdr_con = {0};
         for (size_t i = 0u; i < pcount; ++i) {
             const char *pn = prims[i], *dot = strrchr(pn, '.'); void *obj_p = NULL;
             const char *ver = resolve_pinned_prim(err, unit, &pinned, pn, version, &obj_p);
             Skl2PrimDef *pd = (Skl2PrimDef *)obj_p; char con_u[128], hex[SKL2_SHA256_HEX_LEN];
             skl2_cid_upper(kv_str_or(pd->spec, "concept", dot ? dot + 1 : pn), con_u, sizeof(con_u));
+            if (skl2_map_has(&seen_hdr_con, con_u)) skl2_fail(err, "E_DUP_DEF", pd->file, pd->line, "C policy concept collision on '%s'", con_u);
+            skl2_map_set(&seen_hdr_con, skl2_arena_strdup(a, con_u), (void *)1);
             canon_sha256_kv_block(pd->spec, hex); hex[16] = '\0';
             skl2_buf_printf(out, "#define SKL2_%s_VERSION \"%s\"\n#define SKL2_%s_SHA256 \"%s\"\n", con_u, ver, con_u, hex);
             Skl2KvVal *vars = (Skl2KvVal *)skl2_map_get(&pd->spec->fields, "variants");
             if (vars && vars->kind == KV_BLOCK && vars->block->fields.len) {
                 Skl2KvVal *v0 = (Skl2KvVal *)skl2_map_get(&vars->block->fields, vars->block->fields.order[0]);
-                if (v0 && v0->kind == KV_BLOCK) emit_kv_defines(out, v0->block, con_u, 1, 1);
+                if (v0 && v0->kind == KV_BLOCK) emit_kv_defines(a, err, out, v0->block, con_u, 1, 1);
             } }
+        skl2_map_free(&seen_hdr_con);
         emit_policy_c99(a, err, unit, plan, NULL, version, prims, pcount, out);
         skl2_buf_puts(out, "#ifdef __cplusplus\n}\n#endif\n#endif\n"); }
-    if (!prim_name) free((void *)prims);
+    if (!prim_name) skl2_xfree((void *)prims);
     skl2_map_free(&pinned); }
 typedef struct { const char *kind, *ctype, *arg_pfx, *arg_sfx; } ParamTypeInfo;
 static const ParamTypeInfo kParamTypes[] = {
@@ -1569,10 +1619,11 @@ void skl2_emit_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *imag
     char guard[128] = "LAUNCH"; Skl2Buf mdefs = {0};
     if (plan && plan->models.len == 1u) {
         const char *mn = plan->models.order[0]; skl2_cid_upper(mn, guard, sizeof(guard));
-        emit_kv_defines(&mdefs, ((Skl2ResolvedModel *)skl2_map_get(&plan->models, mn))->spec, guard, 0, 0); }
+        emit_kv_defines(a, err, &mdefs, ((Skl2ResolvedModel *)skl2_map_get(&plan->models, mn))->spec, guard, 0, 0); }
     Skl2Map img_cids = {0}; char **cids = ARENA_ARR(a, char *, count ? count : 1u);
     for (size_t i = 0u; i < count; ++i) {
         char tmp[256]; skl2_cid(images[i]->name, tmp, sizeof(tmp));
+        if (skl2_map_has(&img_cids, tmp)) skl2_fail(err, "E_DUP_DEF", "<header>", 1, "C identifier collision on kernel '%s' ('%s')", images[i]->name, tmp);
         cids[i] = skl2_arena_strdup(a, tmp); skl2_map_set(&img_cids, cids[i], (void *)1); }
     skl2_buf_printf(out,
         "#ifndef SKL2_%s_H\n#define SKL2_%s_H\n#include <stdint.h>\n#include <string.h>\n#include \"sparkpipe/spark_device.h\"\n"
@@ -1632,11 +1683,17 @@ static void emit_hex_decl(Skl2Buf *out, const char *u, const char *prefix, const
         for (size_t j = i; j < lim; ++j) skl2_buf_printf(out, "%s0x%02x", j > i ? "," : "", j < len ? data[j] : 0u);
         skl2_buf_puts(out, ",\n"); }
     skl2_buf_puts(out, "};\n"); }
-void skl2_emit_embedded_c_header(Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len,
+void skl2_emit_embedded_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len,
                                  const char *manifest, size_t manifest_len, const char *prefix, const char *arch, Skl2Buf *out) {
     const char *canon_arch = arch ? arch : "sm_121a"; (void)sklc_arch_info(arch, NULL, &canon_arch, NULL);
     char up[128], names_id[160]; skl2_cid_upper(prefix, up, sizeof(up));
     snprintf(names_id, sizeof(names_id), "k%sNames", prefix); const char *u = "__attribute__((unused)) ";
+    Skl2Map seen_cid = {0};
+    for (size_t i = 0u; i < count; ++i) {
+        char cid[256]; skl2_cid(images[i]->name, cid, sizeof(cid));
+        if (skl2_map_has(&seen_cid, cid)) skl2_fail(err, "E_DUP_DEF", "<header>", 1, "C identifier collision on kernel '%s' ('%s')", images[i]->name, cid);
+        skl2_map_set(&seen_cid, skl2_arena_strdup(a, cid), (void *)1); }
+    skl2_map_free(&seen_cid);
     skl2_buf_printf(out, "#ifndef %s_EMBEDDED_H\n#define %s_EMBEDDED_H\n#include <stdint.h>\nenum %sId { ", up, up, prefix);
     for (size_t i = 0u; i < count; ++i) {
         char cid[256]; skl2_cid(images[i]->name, cid, sizeof(cid)); skl2_buf_printf(out, "%s_%s = %zu, ", up, cid, i); }

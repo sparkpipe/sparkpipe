@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 import hashlib
 import json
+import os
 import pathlib
 import re
 import shutil
 import struct
 import subprocess
 import tempfile
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKL2C = ROOT / "build" / "skl2c"
@@ -425,10 +427,10 @@ def test_full_cubin_emission_and_cli():
             bnd_arch = bnd[16:32].split(b"\x00", 1)[0].decode("utf-8")
             bnd_sha = bnd[112:144]
             kcnt, kt_len, m_len, c_len = struct.unpack_from("<IIQQ", bnd, 144)
-            assert ver == 1 and hdr_sz == 168 and bnd_arch == arch and kcnt == len(sections)
-            assert bnd_sha == hashlib.sha256(bnd[hdr_sz:]).digest(), f"bundle SHA-256 mismatch for {arch}"
+            assert ver == 2 and hdr_sz == 168 and bnd_arch == arch and kcnt == len(sections)
+            assert bnd_sha == hashlib.sha256(bnd[:112] + b"\x00" * 32 + bnd[144:]).digest(), f"bundle SHA-256 mismatch for {arch}"
             assert bnd[hdr_sz:hdr_sz + kt_len].count(b"\x00") == kcnt
-            assert bnd[hdr_sz + kt_len:hdr_sz + kt_len + m_len] == mtxt.encode("utf-8")
+            assert bnd[hdr_sz + kt_len:hdr_sz + kt_len + m_len] == mtxt.encode("utf-8") + b"\x00"
             assert bnd[hdr_sz + kt_len + m_len:hdr_sz + kt_len + m_len + c_len] == blob
 
             for required in (
@@ -1916,6 +1918,240 @@ kernel[32, 32] warp_store_drain(global u32* o, u32 x) {
     assert any((w & rd_bit) != 0 for w in ws_waits), f"WARPSYNC.ALL (ballot) after STG must drain store rd bit {hex(rd_bit)}: {ws_waits}"
 
 
+def test_issues_2528_to_2538_regressions():
+    for bad_parse in (
+        "use",
+        "use foo.",
+        "use foo::",
+        "use 123;",
+        'use "str";',
+        "use {;",
+        "use foo@123;",
+        "primitive",
+        "model",
+        "model M@v1 extends",
+        "concept {",
+        "@",
+    ):
+        expect_error(bad_parse, "E_SYNTAX")
+
+    shfl64_src = """
+kernel[32, 32] shfl64_no_lane_clobber(global u64* out, u64 v_in, u32 lane_in) {
+    reg u32 lane = lane_in & 31;
+    reg u64 res = u64_pack(lane, 0);
+    res = shfl_idx_u64(v_in, lane);
+    reg u64 x = shfl_xor_u64(res, 1);
+    stg64(out, x);
+}
+"""
+    secs, _ = compile_src(shfl64_src)
+    shfl_ops = [(lo, hi) for lo, hi in secs[0][1] if (lo & 0xFFF) in (0x589, 0xF89)]
+    assert len(shfl_ops) == 4, f"expected 4 SHFL ops (2 idx + 2 bfly), got {len(shfl_ops)}"
+    d0 = (shfl_ops[0][0] >> 16) & 0xFF
+    c0 = (shfl_ops[0][0] >> 32) & 0xFF
+    d1 = (shfl_ops[1][0] >> 16) & 0xFF
+    b1 = (shfl_ops[1][0] >> 24) & 0xFF
+    c1 = (shfl_ops[1][0] >> 32) & 0xFF
+    assert c0 == c1 and d0 != c1 and d0 != b1 and d0 != d1, f"shfl_idx_u64 clobbered lane/hi reg: d0={d0} d1={d1} b1={b1} lane={c1}"
+    xd0 = (shfl_ops[2][0] >> 16) & 0xFF
+    xb1 = (shfl_ops[3][0] >> 24) & 0xFF
+    assert xd0 != xb1, f"shfl_xor_u64 clobbered hi source reg: xd0={xd0} xb1={xb1}"
+
+    scope_arr_src = """
+kernel[32, 32] reg_arr_scoped(global u32* out, u32 cond, u32 v) {
+    reg u32 x[2];
+    x[0] = v + 10;
+    x[1] = v + 20;
+    reg u32 s = 0;
+    if (cond != 0) {
+        reg u32x4 x = ldg128_stream(out);
+        s = x[0] + x[3];
+    } else {
+        reg u32 x[4];
+        x[0] = 1;
+        x[1] = 2;
+        x[2] = 3;
+        x[3] = 4;
+        s = x[0] + x[1] + x[2] + x[3];
+    }
+    stg32(out, s + x[0] + x[1]);
+}
+"""
+    secs, _ = compile_src(scope_arr_src)
+    assert len(secs) == 1
+    expect_error(
+        "kernel[32, 32] bad_disjoint_oob(global u32* o, u32 c) { if (c != 0) { reg u32 x[2]; x[0] = 1; x[1] = 2; stg32(o, x[2]); } else { reg u32 x[4]; unroll (k = 0..4) { x[k] = k; } stg32(o, x[3]); } }",
+        "E_VEC_INDEX",
+    )
+
+    meta_src = """
+const MIN64 = -9223372036854775808;
+const IS_NEG = (MIN64 < 0) ? 11 : 22;
+const U64_NOT_NEG = (-9223372036854775808u < 0) ? 11 : 22;
+const UMAX_POS_FLOAT = ((0xFFFFFFFFFFFFFFFFu + 0.0) > 1.0e19) ? 33 : 44;
+kernel[32, 32] meta_check(global u32* o) {
+    stg32(o, IS_NEG * 10000 + U64_NOT_NEG * 100 + UMAX_POS_FLOAT);
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        Path = pathlib.Path
+        mp = Path(td) / "meta.skl2"
+        mp.write_text(meta_src, encoding="utf-8")
+        r_ir = run_skl2c(["--dump-ir", "-", str(mp)])
+        assert r_ir.returncode == 0, r_ir.stderr
+        ir = json.loads(r_ir.stdout)
+        assert ir["consts"]["IS_NEG"] == 11, ir["consts"]
+        assert ir["consts"]["U64_NOT_NEG"] == 22, ir["consts"]
+        assert ir["consts"]["UMAX_POS_FLOAT"] == 33, ir["consts"]
+
+        hdr_model = Path(td) / "hdr_model.skl2"
+        hdr_model.write_text(
+            """
+primitive p.test@v1 {
+    concept = test_con;
+    variant v_a { kernel = k_hdr; bytes = 8589934592; neg = -1; u64m = 0xFFFFFFFFFFFFFFFFu; min64 = -9223372036854775808; }
+    policy { default => v_a; }
+}
+primitive p.ver@v1 { concept = ver_con; variant v1k { kernel = k_hdr; tag_v = 1; } policy { default => v1k; } }
+primitive p.ver@v4294967296 { concept = ver_con; variant vbig { kernel = k_hdr; tag_v = 2; } policy { default => vbig; } }
+model MTest@v1 {
+    mask64 = 0xFFFFFFFFFFFFFFFFu;
+    neg_one = -1;
+    min_i64 = -9223372036854775808;
+    big_u64 = 8589934592;
+    bundle_select = ["[]k]_hdr", "[!]z]*", "!a*a*a*a*a*a*a*a*a*a*a*a*b"];
+}
+kernel[32, 32] k_hdr(global u32* o) { stg32(o, 1); }
+kernel[32, 32] aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac(global u32* o) { stg32(o, 2); }
+""",
+            encoding="utf-8",
+        )
+        ch_path = Path(td) / "mtest.h"
+        pol_path = Path(td) / "pol.h"
+        bnd_path = Path(td) / "mtest.skl2bin"
+        t0 = time.monotonic()
+        r_m = run_skl2c(["--model", "MTest", "--emit-c-header", str(ch_path), "--emit-bundle", str(bnd_path), str(hdr_model)])
+        assert r_m.returncode == 0, r_m.stderr
+        assert time.monotonic() - t0 < 5.0
+        r_p = run_skl2c(["--primitive", "p.test@v1", "--emit-policy-h", str(pol_path), str(hdr_model)])
+        assert r_p.returncode == 0, r_p.stderr
+        pol_ver = Path(td) / "pol_ver.h"
+        r_pv = run_skl2c(["--primitive", "p.ver@latest", "--emit-policy-h", str(pol_ver), str(hdr_model)])
+        assert r_pv.returncode == 0, r_pv.stderr
+        ch_txt = ch_path.read_text(encoding="utf-8")
+        assert "#define SKL2_MTEST_MASK64 18446744073709551615ull\n" in ch_txt, ch_txt
+        assert "#define SKL2_MTEST_NEG_ONE -1\n" in ch_txt, ch_txt
+        assert "#define SKL2_MTEST_MIN_I64 (-9223372036854775807ll - 1ll)\n" in ch_txt, ch_txt
+        assert "#define SKL2_MTEST_BIG_U64 8589934592ull\n" in ch_txt, ch_txt
+        pol_ver_txt = pol_ver.read_text(encoding="utf-8")
+        assert '#define SKL2_VER_CON_VERSION "v4294967296"' in pol_ver_txt, pol_ver_txt
+        assert "#define SKL2_VER_CON_TAG_V 2u" in pol_ver_txt, pol_ver_txt
+        c_check = subprocess.run(
+            ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-fsyntax-only", "-x", "c", str(ch_path)],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        assert c_check.returncode == 0, c_check.stderr
+
+        cli_bin = ROOT / "build" / "sparkpipe_cli"
+        if cli_bin.exists():
+            ok_v = subprocess.run([str(cli_bin), "verify-bundle", str(bnd_path)], capture_output=True, text=True)
+            assert ok_v.returncode == 0, ok_v.stderr
+            tampered = bytearray(bnd_path.read_bytes())
+            tampered[32] ^= 1
+            tamp_path = Path(td) / "tampered_hdr.skl2bin"
+            tamp_path.write_bytes(bytes(tampered))
+            bad_v = subprocess.run([str(cli_bin), "verify-bundle", str(tamp_path)], capture_output=True, text=True)
+            assert bad_v.returncode != 0, "verify-bundle must reject header tampering"
+
+        coll_src = Path(td) / "coll.skl2"
+        coll_src.write_text("kernel[32, 32] k1(global u32* o) { stg32(o, 1); }\nkernel[32, 32] k2(global u32* o) { stg32(o, 2); }\n", encoding="utf-8")
+        r_coll = run_skl2c(["--rename", "k1=foo$bar", "--rename", "k2=foo_bar", "--emit-header", str(Path(td) / "emb.h"), str(coll_src)])
+        assert r_coll.returncode != 0 and "E_DUP_DEF" in r_coll.stderr, r_coll.stderr
+
+        bad_ver = Path(td) / "bad_ver.skl2"
+        bad_ver.write_text("primitive p@v99999999999999999999999999 { concept = c; variant a { kernel = k; } policy { default => a; } }\nkernel[32, 32] k(global u32* o) { stg32(o, 1); }\n", encoding="utf-8")
+        r_bver = run_skl2c(["--primitive", "p@latest", "--emit-policy-h", str(Path(td) / "bv.h"), str(bad_ver)])
+        assert r_bver.returncode != 0 and "E_VERSION" in r_bver.stderr, r_bver.stderr
+
+        lib_a = Path(td) / "lib_a.skl2"
+        lib_b = Path(td) / "lib_b.skl2"
+        lib_a.write_text("@export macro m_imp(o) { stg32(o, 7); }\n", encoding="utf-8")
+        os.link(lib_a, lib_b)
+        imp_main = Path(td) / "imp_main.skl2"
+        imp_main.write_text('import "lib_a.skl2";\nimport "./lib_b.skl2";\nkernel[32, 32] k_imp(global u32* o) { m_imp(o); }\n', encoding="utf-8")
+        r_imp = run_skl2c(["--check", str(imp_main)])
+        assert r_imp.returncode == 0, r_imp.stderr
+        long_imp = Path(td) / "long_imp.skl2"
+        long_path_str = "a" * 4100 + ".skl2"
+        long_imp.write_text(f'import "{long_path_str}";\nkernel[32, 32] k(global u32* o) {{ stg32(o, 1); }}\n', encoding="utf-8")
+        r_limp = run_skl2c(["--check", str(long_imp)])
+        assert r_limp.returncode != 0 and "E_IMPORT" in r_limp.stderr, r_limp.stderr
+
+    expect_error("kernel[32, 32] k(global u32* p) { shared u32 s[8]; ldgsts128(s, -1, p); barrier(); stg32(p, lds32(s, 0)); }", "E_CONST")
+    expect_error("kernel[32, 32] k(global u32* p) { shared u32 s[4]; ldgsts128(s, 1, p); barrier(); stg32(p, lds32(s, 0)); }", "E_CONST")
+    expect_error("kernel[32, 32] k(global u32* p) { shared u32 s[2]; ldgsts128(s, 0, p); barrier(); stg32(p, lds32(s, 0)); }", "E_CONST")
+    secs_ok, _ = compile_src("kernel[32, 32] k(global u32* p) { shared u32 s[4]; ldgsts128(s, 0, p); ldgdepbar(); depbar_le(0); barrier(); stg32(p, lds32(s, 0)); }")
+    assert len(secs_ok) == 1
+
+    expect_error("kernel[32, 32] k(global u32* p) { unroll (i = 0..0x8000000000000000) { stg32(p, 1); } }", "E_CONST")
+    expect_error("kernel[32, 32] k(global u32* p) { unroll (i = 0..300) { stg32(p, i); } }", "E_COMPLEXITY")
+    expect_error(
+        "const N = 64;\nkernel[32, 32] k(global u32* p) { reg u32 s = 0; unroll (a = 0..N) { unroll (b = 0..N) { unroll (c = 0..8) { s += 1; } } } stg32(p, s); }",
+        "E_COMPLEXITY",
+    )
+
+    with tempfile.TemporaryDirectory() as td:
+        Path = pathlib.Path
+        asan_c = Path(td) / "asan_longjmp.c"
+        asan_bin = Path(td) / "asan_longjmp"
+        asan_c.write_text(
+            r"""
+#include "skl2_common.h"
+#include <assert.h>
+static void run_fail_case(const char *src) {
+    Skl2Arena a; skl2_arena_init(&a);
+    Skl2Err err; memset(&err, 0, sizeof(err)); err.has_jmp = 1;
+    if (setjmp(err.jmp) == 0) {
+        Skl2Unit *u = skl2_parse_file(&a, &err, src, "mem.skl2");
+        Skl2LoweredProg *p = skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+        size_t n = 0u; Skl2KernelImage **imgs = sklc_compile_program(&a, &err, p, 1, &n);
+        Skl2Buf cub; skl2_buf_init(&cub); sklc_build_cubin(&err, imgs, n, "bad_arch", &cub);
+        assert(0 && "expected skl2_fail");
+    }
+    skl2_arena_free(&a);
+}
+int main(void) {
+    const char *cases[] = {
+        "/* unterminated",
+        "use foo.",
+        "kernel[32, 32] k(global u32* o) { reg u32 x = y; stg32(o, x); }",
+        "kernel[32, 32] k(global u32* o) { reg u32 x; stg32(o, x); }",
+        "kernel[32, 32] k(global u32* o) { shared u32 s[4]; ldgsts128(s, 1, o); stg32(o, lds32(s, 0)); }",
+        "kernel[32, 32] k(global u32* o) { stg32(o, 1); }"
+    };
+    for (int it = 0; it < 50; ++it)
+        for (size_t i = 0u; i < sizeof(cases) / sizeof(cases[0]); ++i) run_fail_case(cases[i]);
+    return 0;
+}
+""",
+            encoding="utf-8",
+        )
+        comp = subprocess.run(
+            [
+                "cc", "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
+                "-I.", "-Iinclude", "-Iskl2/compiler_c",
+                str(asan_c),
+                "skl2/compiler_c/skl2_lex.c", "skl2/compiler_c/skl2_parse.c", "skl2/compiler_c/skl2_lower.c",
+                "skl2/compiler_c/sklc_codegen.c", "skl2/compiler_c/sklc_elf.c", "skl2/compiler_c/sklc_isa_sm121.c",
+                "src/spark_sha256.c", "-lm", "-o", str(asan_bin),
+            ],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        assert comp.returncode == 0, comp.stderr
+        run_asan = subprocess.run([str(asan_bin)], capture_output=True, text=True)
+        assert run_asan.returncode == 0, run_asan.stderr
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -1923,6 +2159,7 @@ def main():
     test_audit_f1_skl2_hardening()
     test_audit_c_compiler_fixes()
     test_codegen_perf_optimizations()
+    test_issues_2528_to_2538_regressions()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()
