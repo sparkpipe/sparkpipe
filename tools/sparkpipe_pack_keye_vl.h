@@ -104,7 +104,7 @@ static bool SpKeyeEmitYarnInvFreq(SpRankWriter *w, const SpKeyeCfg *c)
 static bool SpKeyeEmitGateUp(SpRankWriter *w, const SpCheckpoint *ckpt, const char *g_pfx, const char *u_pfx,
     const char *dst, uint32_t tot_r, uint32_t cols, uint32_t r0, uint32_t nr, bool is_fp8)
 {
-    char gs[SP_NAME_CAP], us[SP_NAME_CAP];
+    char gs[SP_NAME_CAP + 16], us[SP_NAME_CAP + 16];
     if (is_fp8) return SpE55EmitFp8GateUp(w, ckpt, g_pfx, u_pfx, dst, tot_r, cols, r0, nr);
     snprintf(gs, sizeof(gs), "%s.weight", g_pfx);
     snprintf(us, sizeof(us), "%s.weight", u_pfx);

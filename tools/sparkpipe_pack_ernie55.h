@@ -269,7 +269,7 @@ static float SpE55DequantElem(const SpCheckpoint *ckpt, const SpTensorMeta *tw, 
 
 static bool SpE55EmitDsaKvA(SpRankWriter *w, const SpCheckpoint *ckpt, const char *pfx, const char *dst, uint32_t rows, uint32_t cols)
 {
-    char wn[SP_NAME_CAP], sn[SP_NAME_CAP];
+    char wn[SP_NAME_CAP + 24], sn[SP_NAME_CAP + 24];
     const SpTensorMeta *tw, *ts;
     uint16_t *buf = (uint16_t *)malloc((size_t)rows * cols * sizeof(uint16_t));
     uint32_t sh[2] = { rows, cols }, r, c;
@@ -291,7 +291,7 @@ static bool SpE55EmitDsaKvA(SpRankWriter *w, const SpCheckpoint *ckpt, const cha
 static bool SpE55EmitDsaKvB(SpRankWriter *w, const SpCheckpoint *ckpt, const char *pfx, const char *dst_uk, const char *dst_uv,
     uint32_t heads, uint32_t h0, uint32_t lh, uint32_t qk_nope, uint32_t v_dim, uint32_t latent)
 {
-    char wn[SP_NAME_CAP], sn[SP_NAME_CAP];
+    char wn[SP_NAME_CAP + 24], sn[SP_NAME_CAP + 24];
     const SpTensorMeta *tw, *ts;
     const uint32_t per_h = qk_nope + v_dim;
     uint16_t *uk = (uint16_t *)malloc((size_t)lh * latent * qk_nope * sizeof(uint16_t));
@@ -322,7 +322,7 @@ static bool SpE55EmitDsaKvB(SpRankWriter *w, const SpCheckpoint *ckpt, const cha
 
 static bool SpE55EmitSplitRouter(SpRankWriter *w, const SpCheckpoint *ckpt, const char *pfx, const char *dst, uint32_t experts, uint32_t hidden)
 {
-    char n0[SP_NAME_CAP], n1[SP_NAME_CAP];
+    char n0[SP_NAME_CAP + 24], n1[SP_NAME_CAP + 24];
     const SpTensorMeta *t0, *t1;
     uint16_t *buf = (uint16_t *)malloc((size_t)2u * experts * hidden * sizeof(uint16_t));
     uint32_t sh[2] = { 2u * experts, hidden };
@@ -613,7 +613,7 @@ static int SpCmdPackErnie55(int argc, char **argv)
     int i;
     SpE55Cfg cfg;
     SpCheckpoint ckpt, fi_ckpt;
-    char fi_dir[SP_PATH_CAP], fi_file[SP_PATH_CAP];
+    char fi_dir[SP_PATH_CAP], fi_file[SP_PATH_CAP + 32];
     bool has_fi = false, is_mxfp4 = false, ok = true;
     memset(&ckpt, 0, sizeof(ckpt)); memset(&fi_ckpt, 0, sizeof(fi_ckpt));
     for (i = 0; i < argc; ++i)

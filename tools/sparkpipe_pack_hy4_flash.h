@@ -202,7 +202,7 @@ static bool SpHy4fEmitFusedMoe(SpRankWriter *w, const SpCheckpoint *ckpt, const 
 {
     char ngu[SP_NAME_CAP], ngus[SP_NAME_CAP], ndn[SP_NAME_CAP], ndns[SP_NAME_CAP];
     char d1[SPARK_NAMED_PACK_MAX_NAME_BYTES], d3[SPARK_NAMED_PACK_MAX_NAME_BYTES], d2[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    char s1n[SPARK_NAMED_PACK_MAX_NAME_BYTES], s3n[SPARK_NAMED_PACK_MAX_NAME_BYTES], s2n[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    char s1n[SPARK_NAMED_PACK_MAX_NAME_BYTES + 16], s3n[SPARK_NAMED_PACK_MAX_NAME_BYTES + 16], s2n[SPARK_NAMED_PACK_MAX_NAME_BYTES + 16];
     const SpTensorMeta *tgu, *tdn;
     const uint32_t blk = SP_FP8_E4M3_GROUP;
     uint32_t sh13[3] = { loc, moe_i, moe_h }, sh2[3] = { loc, moe_h, moe_i }, e, r, cb;
