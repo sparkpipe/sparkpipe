@@ -185,65 +185,60 @@ static bool SpMm3EmitNvfp4(SpRankWriter *writers, uint32_t tp, const SpCheckpoin
     return ok;
 }
 
+static void SpMm3IndexerPrefix(char *out, size_t cap, const SpCheckpoint *ckpt, uint32_t l, const char *leaf, const char *probe)
+{
+    char check[SP_NAME_CAP];
+    snprintf(check, sizeof(check), "language_model.model.layers.%u.self_attn.%s%s", l, leaf, probe);
+    snprintf(out, cap, "language_model.model.layers.%u.self_attn.%s%s", l,
+        bsearch(check, ckpt->tensors, ckpt->tensor_count, sizeof(*ckpt->tensors), SpMm3CmpKey) != 0 ? "" : "indexer.", leaf);
+}
+
 static bool SpMm3EmitLayer(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt, uint32_t l)
 {
     char sb[SP_NAME_CAP], db[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     const char *norms[6][2] = {
         { "input_layernorm.weight", "input_norm" }, { "post_attention_layernorm.weight", "post_norm" },
         { "self_attn.q_norm.weight", "q_norm" }, { "self_attn.k_norm.weight", "k_norm" },
-        { "self_attn.indexer.index_q_norm.weight", "index_q_norm" }, { "self_attn.indexer.index_k_norm.weight", "index_k_norm" }
+        { "index_q_norm.weight", "index_q_norm" }, { "index_k_norm.weight", "index_k_norm" }
     };
     uint32_t i;
     for (i = 0u; i < 6u; ++i)
     {
-        snprintf(sb, sizeof(sb), "language_model.model.layers.%u.%s", l, norms[i][0]);
+        if (i >= 4u) SpMm3IndexerPrefix(sb, sizeof(sb), ckpt, l, norms[i][0], "");
+        else snprintf(sb, sizeof(sb), "language_model.model.layers.%u.%s", l, norms[i][0]);
         snprintf(db, sizeof(db), "layers.%u.%s", l, norms[i][1]);
         if (!SpMm3EmitRep(writers, tp, ckpt, sb, db, "bf16", i < 2u ? 6144u : 128u, 0u, 2u)) return false;
     }
-    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.self_attn.q_proj", l);
-    snprintf(db, sizeof(db), "layers.%u.q", l);
+    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.self_attn.q_proj", l); snprintf(db, sizeof(db), "layers.%u.q", l);
     if (!SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 1u, 8192u, 6144u)) return false;
-    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.self_attn.k_proj", l);
-    snprintf(db, sizeof(db), "layers.%u.k", l);
+    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.self_attn.k_proj", l); snprintf(db, sizeof(db), "layers.%u.k", l);
     if (!SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 3u, 512u, 6144u)) return false;
-    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.self_attn.v_proj", l);
-    snprintf(db, sizeof(db), "layers.%u.v", l);
+    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.self_attn.v_proj", l); snprintf(db, sizeof(db), "layers.%u.v", l);
     if (!SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 3u, 512u, 6144u)) return false;
-    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.self_attn.o_proj", l);
-    snprintf(db, sizeof(db), "layers.%u.o", l);
+    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.self_attn.o_proj", l); snprintf(db, sizeof(db), "layers.%u.o", l);
     if (!SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 2u, 6144u, 8192u)) return false;
-    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.self_attn.indexer.index_q_proj", l);
-    snprintf(db, sizeof(db), "layers.%u.index_q", l);
+    SpMm3IndexerPrefix(sb, sizeof(sb), ckpt, l, "index_q_proj", ".weight"); snprintf(db, sizeof(db), "layers.%u.index_q", l);
     if (!SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 3u, 512u, 6144u)) return false;
-    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.self_attn.indexer.index_k_proj", l);
-    snprintf(db, sizeof(db), "layers.%u.index_k", l);
+    SpMm3IndexerPrefix(sb, sizeof(sb), ckpt, l, "index_k_proj", ".weight"); snprintf(db, sizeof(db), "layers.%u.index_k", l);
     if (!SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 0u, 128u, 6144u)) return false;
     if (l < 3u)
     {
-        snprintf(sb, sizeof(sb), "language_model.model.layers.%u.mlp.gate_proj", l);
-        snprintf(db, sizeof(db), "layers.%u.dense_gate", l);
+        snprintf(sb, sizeof(sb), "language_model.model.layers.%u.mlp.gate_proj", l); snprintf(db, sizeof(db), "layers.%u.dense_gate", l);
         if (!SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 1u, 12288u, 6144u)) return false;
-        snprintf(sb, sizeof(sb), "language_model.model.layers.%u.mlp.up_proj", l);
-        snprintf(db, sizeof(db), "layers.%u.dense_up", l);
+        snprintf(sb, sizeof(sb), "language_model.model.layers.%u.mlp.up_proj", l); snprintf(db, sizeof(db), "layers.%u.dense_up", l);
         if (!SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 1u, 12288u, 6144u)) return false;
-        snprintf(sb, sizeof(sb), "language_model.model.layers.%u.mlp.down_proj", l);
-        snprintf(db, sizeof(db), "layers.%u.dense_down", l);
+        snprintf(sb, sizeof(sb), "language_model.model.layers.%u.mlp.down_proj", l); snprintf(db, sizeof(db), "layers.%u.dense_down", l);
         return SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 2u, 6144u, 12288u);
     }
-    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.block_sparse_moe.gate.weight", l);
-    snprintf(db, sizeof(db), "layers.%u.router", l);
+    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.block_sparse_moe.gate.weight", l); snprintf(db, sizeof(db), "layers.%u.router", l);
     if (!SpMm3EmitRep(writers, tp, ckpt, sb, db, "f32", 128u, 6144u, 4u)) return false;
-    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.block_sparse_moe.e_score_correction_bias", l);
-    snprintf(db, sizeof(db), "layers.%u.router_bias", l);
+    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.block_sparse_moe.e_score_correction_bias", l); snprintf(db, sizeof(db), "layers.%u.router_bias", l);
     if (!SpMm3EmitRep(writers, tp, ckpt, sb, db, "f32", 128u, 0u, 4u)) return false;
-    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.block_sparse_moe.shared_experts.gate_proj", l);
-    snprintf(db, sizeof(db), "layers.%u.shared_gate", l);
+    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.block_sparse_moe.shared_experts.gate_proj", l); snprintf(db, sizeof(db), "layers.%u.shared_gate", l);
     if (!SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 1u, 3072u, 6144u)) return false;
-    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.block_sparse_moe.shared_experts.up_proj", l);
-    snprintf(db, sizeof(db), "layers.%u.shared_up", l);
+    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.block_sparse_moe.shared_experts.up_proj", l); snprintf(db, sizeof(db), "layers.%u.shared_up", l);
     if (!SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 1u, 3072u, 6144u)) return false;
-    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.block_sparse_moe.shared_experts.down_proj", l);
-    snprintf(db, sizeof(db), "layers.%u.shared_down", l);
+    snprintf(sb, sizeof(sb), "language_model.model.layers.%u.block_sparse_moe.shared_experts.down_proj", l); snprintf(db, sizeof(db), "layers.%u.shared_down", l);
     if (!SpMm3EmitMxfp8(writers, tp, ckpt, sb, db, 2u, 6144u, 3072u)) return false;
     return SpMm3EmitNvfp4(writers, tp, ckpt, l, "w1", 3072u, 6144u) &&
            SpMm3EmitNvfp4(writers, tp, ckpt, l, "w3", 3072u, 6144u) &&

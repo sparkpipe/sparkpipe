@@ -2108,6 +2108,8 @@ static bool SpStep5WriteTensor(SpRankWriter *writers, uint32_t tp, const SpTenso
     bool cast_bf16 = false;
     uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE], r, d;
     size_t width = SpSrcDtypeWidth(tm->dtype);
+    if (strncmp(tm->name, "vision_model.", sizeof("vision_model.") - 1u) == 0 || strncmp(tm->name, "vit_large_projector.", sizeof("vit_large_projector.") - 1u) == 0)
+        return true;
     if (!SpStep5MapTensor(tm->name, dst_name, sizeof(dst_name), &mode, &cast_bf16))
     {
         fprintf(stderr, "sparkpipe_pack: unmapped Step 5 tensor %s\n", tm->name);
