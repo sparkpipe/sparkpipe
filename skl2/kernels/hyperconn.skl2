@@ -613,9 +613,12 @@ instantiate hc_elem1d_tpl<0> as hc_gate_256; instantiate hc_elem1d_tpl<1> as hc_
     acqbulk(); reg u32 row = ctaid_y(); reg u32 tid = ctaid_x() * HC_BLK256 + tid_x(); reg u32 stride = grid_x() * HC_BLK256; reg f32 p[4]; reg u64 st[4]; unroll (s = 0..4) { p[s] = u32_as_f32(ldg32_persist(ptr_add(p1, (row << 2) + s, 4))); st[s] = ptr_add(streams, (row * 4 + s) * width, 2); }
     reg u64 out_r = ptr_add(output, row * width, 2); if (((width & 7) | (streams[0] & 15) | (output[0] & 15)) == 0) { for (reg u32 q = tid; q < (width >> 3); q += stride) { reg f32 acc[8]; unroll (k = 0..8) { acc[k] = 0.0f; } unroll (s = 0..4) { bf16x8_fma_scalar(acc, ldg128_persist(ptr_add(st[s], q, 16)), p[s]); } reg u32x4 ov; bf16x8_pack_f32(acc, ov); stg128(ptr_add(out_r, q, 16), ov); } preexit(); return; }
     for (reg u32 el = tid; el < width; el += stride) { reg f32 acc = 0.0f; unroll (s = 0..4) { acc = fma(p[s], bf16_lo(ldg16_persist(ptr_add(st[s], el, 2))), acc); } stg16(ptr_add(out_r, el, 2), f32_to_bf16(acc)); } preexit(); }
-@pdl @concept(hyperconn) kernel[32, 64] hc_sinkhorn_row_4_32(global f32* partials, global f32* scale, global f32* base, global f32* pre, global f32* post, global f32* comb_out, u32 width, f32 rms_eps, u32 iterations, f32 hc_eps) {
+@pdl @concept(hyperconn) template kernel[32, 64] hc_sinkhorn_row_4_32_tpl<OUTSIDE_EPS>(global f32* partials, global f32* scale, global f32* base, global f32* pre, global f32* post, global f32* comb_out, u32 width, f32 rms_eps, u32 iterations, f32 hc_eps) {
     acqbulk(); reg u32 row = ctaid_x(); reg u32 lane = lane_id(); reg f32 val = 0.0f;
     if (lane < HC_D41_KTASKS) { reg u64 part = ptr_add(partials, (row * HC_D41_KTASKS + lane) * 8, 4); unroll (w = 0..8) { val = val + u32_as_f32(ldg32_stream(ptr_add(part, w, 4))); } }
-    reg f32 inv = 0.0f; rsqrt_exact_div(shfl_idx(val, HC_D41_KMIX), u32_to_f32(width << 2), rms_eps, inv);
+    reg f32 inv = 0.0f;
+    if constexpr (OUTSIDE_EPS == 1) { reg f32 mf = 0.0f; hc_div_exact_f32(shfl_idx(val, HC_D41_KMIX), u32_to_f32(width << 2), mf); reg f32 sqv = 0.0f; sqrt_nr1_f32(mf, sqv); rcp_nr2_f32(sqv + rms_eps, inv); }
+    else { rsqrt_exact_div(shfl_idx(val, HC_D41_KMIX), u32_to_f32(width << 2), rms_eps, inv); }
     hc_sinkhorn_row_solve(val, inv, scale, base, pre, post, comb_out, row, iterations, hc_eps, lane); preexit();
 }
+instantiate hc_sinkhorn_row_4_32_tpl<0> as hc_sinkhorn_row_4_32; instantiate hc_sinkhorn_row_4_32_tpl<1> as e55_hc_sinkhorn_row_4_32;

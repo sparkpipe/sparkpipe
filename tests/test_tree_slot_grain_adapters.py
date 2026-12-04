@@ -340,6 +340,38 @@ ADAPTERS = (
         16,
         1,
     ),
+    (
+        "ernie55_flash_mxfp4",
+        "modules/ernie55_tp16_resident_decode_stage/source/spark_ernie55_tp16_stage_serving.c",
+        ["modules/ernie55_tp16_resident_decode_stage/include", "model-families/ernie55/include"],
+        [
+            f'-DERNIE55_FLASH_CONTRACT_SHA256="{SHA}"',
+            '-DERNIE55_FLASH_MODEL_REVISION="ace1100dcde7"',
+            "-DERNIE55_FLASH_EXPERT_CODEC=SPARK_WEIGHT_CODEC_MXFP4_E2M1",
+            '-DERNIE55_FLASH_ADAPTER_ID="ernie55-flash-mxfp4-tp16"',
+            '-DERNIE55_FLASH_MODEL_ID="baidu/ERNIE-5.5-Flash-Preview"',
+            '-DERNIE55_FLASH_MODULE_TAG="ernie55_flash_mxfp4_tp16_stage"',
+        ],
+        "SparkErnie55Tp16StageModel",
+        0,
+        0,
+    ),
+    (
+        "ernie55_flash_fp8",
+        "modules/ernie55_tp16_resident_decode_stage/source/spark_ernie55_tp16_stage_serving.c",
+        ["modules/ernie55_tp16_resident_decode_stage/include", "model-families/ernie55/include"],
+        [
+            f'-DERNIE55_FLASH_CONTRACT_SHA256="{SHA}"',
+            '-DERNIE55_FLASH_MODEL_REVISION="be26a1d08b61"',
+            "-DERNIE55_FLASH_EXPERT_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3",
+            '-DERNIE55_FLASH_ADAPTER_ID="ernie55-flash-fp8-tp16"',
+            '-DERNIE55_FLASH_MODEL_ID="baidu/ERNIE-5.5-Flash-Preview-FP8"',
+            '-DERNIE55_FLASH_MODULE_TAG="ernie55_flash_fp8_tp16_stage"',
+        ],
+        "SparkErnie55Tp16StageModel",
+        0,
+        0,
+    ),
 )
 
 HARNESS = """

@@ -20,7 +20,7 @@
 #include "inference/kernels/kv_shard.h"
 
 #define CUDA_STAGE_SLICE_ALIGNMENT 256u
-#define CUDA_STAGE_MAX_TENSORS 48u
+#define CUDA_STAGE_MAX_TENSORS 64u
 #define CUDA_STAGE_MAX_RECURRENT 8u
 #define CUDA_STAGE_MAX_REPORT 12u
 #define CUDA_STAGE_MAX_COUNTERS 4u

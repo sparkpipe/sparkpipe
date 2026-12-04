@@ -410,7 +410,7 @@ static SpSrcDtype SpParseSrcDtype(const char *dtype)
     if (strcmp(dtype, "BF16") == 0) return SP_DTYPE_BF16;
     if (strcmp(dtype, "F16") == 0) return SP_DTYPE_F16;
     if (strcmp(dtype, "F8_E4M3") == 0) return SP_DTYPE_F8_E4M3;
-    if (strcmp(dtype, "U8") == 0) return SP_DTYPE_U8;
+    if (strcmp(dtype, "U8") == 0 || strcmp(dtype, "I8") == 0 || strcmp(dtype, "F8_E8M0") == 0) return SP_DTYPE_U8;
     if (strcmp(dtype, "I32") == 0) return SP_DTYPE_I32;
     if (strcmp(dtype, "I64") == 0) return SP_DTYPE_I64;
     return SP_DTYPE_UNKNOWN;
@@ -3149,12 +3149,13 @@ static int SpCmdPackMuseSparkDrafter(int argc, char **argv)
 #include "sparkpipe_pack_raon1.h"
 #include "sparkpipe_pack_inkling2.h"
 #include "sparkpipe_pack_mistral4.h"
+#include "sparkpipe_pack_ernie55.h"
 
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-nemotron|pack-nemotron-sigma|pack-raon1|pack-inkling2|pack-mistral4|pack-mistral4-dspark> [options]\n");
+        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-nemotron|pack-nemotron-sigma|pack-raon1|pack-inkling2|pack-mistral4|pack-mistral4-dspark|pack-ernie55|pack-ernie55-dspark> [options]\n");
         return 2;
     }
     if (strcmp(argv[1], "inspect") == 0) return SpCmdInspect(argc - 2, argv + 2);
@@ -3174,6 +3175,8 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "pack-inkling2") == 0) return SpCmdPackInkling2(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-mistral4") == 0) return SpCmdPackMistral4(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-mistral4-dspark") == 0) return SpCmdPackMistral4Dspark(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-ernie55") == 0) return SpCmdPackErnie55(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-ernie55-dspark") == 0) return SpCmdPackErnie55Dspark(argc - 2, argv + 2);
     fprintf(stderr, "sparkpipe_pack: unknown subcommand '%s'\n", argv[1]);
     return 2;
 }
