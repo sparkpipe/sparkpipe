@@ -1580,8 +1580,8 @@ kernel[32, 48] pipe_shfl(global u32* o, global u32* s, u32 n) {
     insns = secs[0][1]
     ws_waits = [((hi >> 52) & 0x30) for lo, hi in insns if (lo & 0xFFFF) == 0x7948]
     assert ws_waits and all(w == 0 for w in ws_waits), f"interior WARPSYNC must not wait on SB4/SB5: {ws_waits}"
-    nop_waits = [((hi >> 52) & 0x30) for lo, hi in insns if (lo & 0xFFF) == 0x918]
-    assert any(w == 0x30 for w in nop_waits), f"warp-uniform PEND NOP must drain SB4/SB5 (0x30): {nop_waits}"
+    pend_waits = [((hi >> 52) & 0x30) for lo, hi in insns if ((lo >> 12) & 0xF) == 7]
+    assert any(w == 0x30 for w in pend_waits), f"warp-uniform PEND must drain SB4/SB5 (0x30): {pend_waits}"
     secs_div, _ = compile_src(pipe_shfl_src.replace("reg u32 i = 0; i < n; i += 1", "reg u32 i = lane_id(); i < n; i += 32"))
     bsync_waits = [((hi >> 52) & 0x30) for lo, hi in secs_div[0][1] if (lo & 0xFFFF) == 0x7941]
     assert any(w == 0x30 for w in bsync_waits), f"divergent PEND BSYNC must drain SB4/SB5 (0x30): {bsync_waits}"
@@ -1860,8 +1860,8 @@ kernel[32, 48] pipe_k{stages}(global u32* o, global u32* s, u32 n) {{
         insns = secs[0][1]
         ldg_wrs = {((hi >> 46) & 7) for lo, hi in insns if (lo & 0xFFF) == 0x981}
         assert ldg_wrs == want_wrs, f"pipeline({stages}) expected wr {want_wrs}, got {ldg_wrs}"
-        nop_waits = [((hi >> 52) & want_mask) for lo, hi in insns if (lo & 0xFFF) == 0x918]
-        assert any(w == want_mask for w in nop_waits), f"pipeline({stages}) PEND NOP must drain {hex(want_mask)}: {nop_waits}"
+        pend_waits = [((hi >> 52) & want_mask) for lo, hi in insns if ((lo >> 12) & 0xF) == 7]
+        assert any(w == want_mask for w in pend_waits), f"pipeline({stages}) PEND must drain {hex(want_mask)}: {pend_waits}"
         secs_div, _ = compile_src(p_src.replace("reg u32 i = 0; i < n; i += 1", "reg u32 i = lane_id(); i < n; i += 32"))
         bs_waits = [((hi >> 52) & want_mask) for lo, hi in secs_div[0][1] if (lo & 0xFFFF) == 0x7941]
         assert any(w == want_mask for w in bs_waits), f"pipeline({stages}) BSYNC must drain {hex(want_mask)}: {bs_waits}"
@@ -2720,6 +2720,100 @@ kernel[32, 48] k_ldc_wuni(blob[32, 8] args, u32 trip) {
     assert ldc_offs.count(0x380 + 16) == 1 and ldc_offs.count(0x380 + 12) == 1, f"expected CSE/hoisted LDCs, got {ldc_offs}"
 
 
+def test_cycle5_fixes_and_optimizations():
+    src_2575 = """
+const C_NOT_POS = ((~0u) > 0) ? 1 : 0;
+const C_SHR_63 = ((~0u) >> 1) == 0x7FFFFFFFFFFFFFFF ? 1 : 0;
+const C_DIV_POS = (((~0u) / 2u) > 0) ? 1 : 0;
+const C_SUB_POS = ((0u - 1u) > 0) ? 1 : 0;
+const C_NEG_CMP = (-1 < 1u) ? 1 : 0;
+const C_SGN_SHR = ((-8) >> 1u);
+
+template kernel[32, 32] tpl_u<U>(global u32* o) {
+    if constexpr ((~U) > 0) {
+        stg32(o, (~U) >> 16);
+    } else {
+        stg32(o, 999);
+    }
+}
+instantiate tpl_u<0u> as k_tpl_u0;
+
+kernel[32, 32] k_issue_2575(global u32* o, global u32* src, u32 x) {
+    reg u32 z = 0;
+    reg u32 rt = (~z) >> 16;
+    reg u32 ct = (~0u) >> 16;
+    reg u32 s24 = (0u - 1u) >> 24;
+    reg u32 m20 = (-1u) >> 20;
+    reg u32 d3 = (~0u) / 3u;
+    reg u32 m8 = x & ~0xFFu;
+    reg u32 wid = warp_id();
+    reg u32 ln = lane_id() & 31;
+    reg u32 packed = (x << 5) | ln;
+    reg u32 neg_ld = ldg32_persist(ptr_add(src, -1, 4)) + ldg32_persist(ptr_add(src, 2 - 4, 4));
+    if (ln == 0) {
+        stg32(ptr_add(o, 0, 4), C_NOT_POS + C_SHR_63 + C_DIV_POS + C_SUB_POS + (C_NEG_CMP == 0 ? 1 : 0) + (C_SGN_SHR == -4 ? 1 : 0));
+        stg32(ptr_add(o, 1, 4), (ct == rt && ct == 0xFFFF) ? 1 : 0);
+        stg32(ptr_add(o, 2, 4), (s24 << 16) | m20);
+        stg32(ptr_add(o, 3, 4), d3);
+        stg32(ptr_add(o, 4, 4), m8 + wid);
+        stg32(ptr_add(o, 5, 4), neg_ld);
+    }
+    stg32(ptr_add(o, 8 + ln, 4), packed);
+}
+"""
+    secs_c5, _ = compile_src(src_2575)
+    by_nm = {nm: ins for nm, ins in secs_c5}
+    ins_tpl = by_nm[".text.k_tpl_u0"]
+    g_tpl = bytearray(64)
+    cb_tpl = bytearray(0x400)
+    struct.pack_into("<Q", cb_tpl, 0x380, 0)
+    sim_sm121_lane(ins_tpl, 0, cb_tpl, g_tpl)
+    assert struct.unpack_from("<I", g_tpl, 0)[0] == 0xFFFF
+
+    ins_k = by_nm[".text.k_issue_2575"]
+    assert not any((lo & 0xFFFF) == 0x7919 and ((hi >> 8) & 0xFF) == 0x21 for lo, hi in ins_k), "single-warp warp_id() must fold to 0 without S2R SR_TID.X"
+    assert any((lo & 0xFFFF) == 0x7824 and ((lo >> 32) & 0xFFFFFFFF) == 32 for lo, _ in ins_k), "disjoint (x << 5) | ln must fuse to IMAD_I * 32 + ln"
+    ldg_offs = [((((lo >> 40) & 0xFFFFFF) ^ 0x800000) - 0x800000) for lo, _ in ins_k if (lo & 0xFFF) == 0x981]
+    assert sorted(ldg_offs) == [-8, -4], f"expected negative ptr_add displacements [-8, -4], got {ldg_offs}"
+
+    g_k = bytearray(1024)
+    cb_k = bytearray(0x400)
+    struct.pack_into("<QQI", cb_k, 0x380, 256, 128, 0x12345678)
+    struct.pack_into("<I", g_k, 128 - 4, 100)
+    struct.pack_into("<I", g_k, 128 - 8, 250)
+    for ln in range(32):
+        sim_sm121_lane(ins_k, ln, cb_k, g_k)
+    assert struct.unpack_from("<I", g_k, 256 + 0)[0] == 6
+    assert struct.unpack_from("<I", g_k, 256 + 4)[0] == 1
+    assert struct.unpack_from("<I", g_k, 256 + 8)[0] == ((0xFF << 16) | 0xFFF)
+    assert struct.unpack_from("<I", g_k, 256 + 12)[0] == 0x55555555
+    assert struct.unpack_from("<I", g_k, 256 + 16)[0] == 0x12345600
+    assert struct.unpack_from("<I", g_k, 256 + 20)[0] == 350
+    for ln in range(32):
+        assert struct.unpack_from("<I", g_k, 256 + (8 + ln) * 4)[0] == (((0x12345678 << 5) | ln) & 0xFFFFFFFF)
+
+    bssy_loop_src = """
+kernel[32, 32] k_bssy_backedge(global u32* dst, global u32* src, u32 n) {
+    reg u32 ln = lane_id();
+    reg u32 magic = 0x13579BDF;
+    if (ln + magic != 0) {
+        reg u64 sp = ptr_add(src, ln, 4);
+        reg u64 dp = ptr_add(dst, ln, 4);
+        for (reg u32 i = 0; i < n; i += 1) {
+            reg u32 v = ldg32_stream(sp);
+            stg32(dp, v + 1);
+            sp = ptr_add(sp, 32, 4);
+            dp = ptr_add(dp, 32, 4);
+        }
+    }
+}
+"""
+    secs_bl, _ = compile_src(bssy_loop_src)
+    ins_bl = secs_bl[0][1]
+    assert not any((lo & 0xFFFF) == 0x7918 and ((hi >> 52) & 0x3F) != 0 for lo, hi in ins_bl), "pointer-advancing copy loop must not emit wait-only NOPs"
+    assert not any((lo & 0xFFFF) == 0x7802 and ((lo >> 32) & 0xFFFFFFFF) == 0x13579BDF for lo, _ in ins_bl), "constant defined before BSSY must fold across BSSY without MOV_I"
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -2731,6 +2825,7 @@ def main():
     test_issues_2506_2507_2508()
     test_cycle3_compiler_optimizations()
     test_cycle4_fixes_and_optimizations()
+    test_cycle5_fixes_and_optimizations()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()

@@ -1,7 +1,6 @@
 @export macro u32_divmod(num, den, out_q, out_r) { reg u32 nv = num; reg u32 dv = den; reg u32 qv = 0xFFFFFFFF; reg u32 rv = nv;
     if ((dv & (dv - 1)) == 0) { qv = (dv != 0) ? (nv >> ctz(dv)) : 0xFFFFFFFF; rv = nv & (dv - 1); } else {
-        reg u32 xv = f32_as_u32(rcp(u32_to_f32(dv))); reg u32 ex = xv >> 23; xv = (xv & 0x7FFFFF) | 0x800000;
-        if (ex >= 118) { xv = xv << (ex - 118); } else { xv = xv >> (118 - ex); } ex = (xv >> 19) + 1; xv = (xv > ex) ? (xv - ex) : 1;
+        reg u32 xv = f32_as_u32(rcp(u32_to_f32(dv))); reg u32 ex = 125 - (xv >> 23); xv = (((xv & 0x7FFFFF) + 0x7FFFC0) << 7) >> ex;
         xv = xv + u64_hi(mul_wide_u32(xv, 0 - dv * xv)); qv = u64_hi(mul_wide_u32(nv, xv)); rv = nv - qv * dv;
         if ((rv >> 1) >= dv) { rv = rv - (dv << 1); qv = qv + 2; } if (rv >= dv) { rv = rv - dv; qv = qv + 1; }
     } out_q = qv; out_r = rv;
