@@ -264,14 +264,14 @@ static inline SparkStatus MsRunMoe(MuseSparkState *s, uint32_t layer_idx, const 
 			return st;
 		post_src = s->post_exp_gathered_bf16;
 	}
-	uint16_t *tap_dst = s->tap_output[layer_idx] >= 0 ? (s->tap_slab + (uint64_t)s->tap_output[layer_idx] * s->tap_stride) : (uint16_t *)0;
+	uint16_t *tap_dst = (s->tap_slab != 0 && s->tap_output[layer_idx] >= 0) ? (s->tap_slab + (uint64_t)step->dispatch_row_offset * s->tap_stride + (uint64_t)s->tap_output[layer_idx] * MS_HIDDEN) : (uint16_t *)0;
 	const bool is_last = (layer_idx + 1u == MS_LAYERS);
 	const float *next_w = is_last ? s->head_norm : s->layers[layer_idx + 1u].input_norm;
 	uint16_t *next_dst = is_last ? step->hidden_bf16 : s->normed_bf16;
 	const float next_center = is_last ? 0.0f : 1.0f;
 	if ( MuseSparkSkl2_ms_post_ffn_gather_res_next_norm_256(rows, 1u, 1u, 0u, 1u, stream,
 		post_src, L->post_ffn_norm, L->ffn_res_ab, s->stream_f32, next_w, next_dst, tap_dst,
-		rows, tp, post_cols, MS_POST_EPS, MS_RMS_EPS, next_center) != SPARK_GPU_SUCCESS )
+		rows, tp, post_cols, MS_POST_EPS, MS_RMS_EPS, next_center, (uint32_t)s->tap_stride) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }
@@ -486,11 +486,10 @@ static inline void MsLaneSharedCopy(void *to, const void *from)
 {
 	MuseSparkState *dst = (MuseSparkState *)to;
 	const MuseSparkState *src = (const MuseSparkState *)from;
-	dst->inv_freq = src->inv_freq;
-	dst->ones_f32 = src->ones_f32;
+	dst->inv_freq = src->inv_freq; dst->ones_f32 = src->ones_f32;
 	memcpy(dst->inv_freq_host, src->inv_freq_host, sizeof(dst->inv_freq_host));
-	dst->tables_uploaded = src->tables_uploaded;
-	dst->pack_state.base.kv_error = src->pack_state.base.kv_error;
+	dst->tables_uploaded = src->tables_uploaded; dst->pack_state.base.kv_error = src->pack_state.base.kv_error;
+	dst->tap_slab = src->tap_slab; dst->tap_stride = src->tap_stride; memcpy(dst->tap_output, src->tap_output, sizeof(dst->tap_output));
 }
 
 static inline uint32_t MsReportFieldsFn(const void *model, CudaStageReportField *fields)
