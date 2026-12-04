@@ -2247,14 +2247,22 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
             sr_wr(rd + 1, r64 >> 32)
         elif opc16 in (0x7819, 0x7219):
             sh = (gr(op32 & 0xFF) if opc16 == 0x7219 else op32) & 31
-            if (hi & 0x10000) != 0:
-                cv = gr(rc)
-                if (hi & 0x200) == 0 and (cv & 0x80000000):
-                    sr_wr(rd, ((cv - 0x100000000) >> sh) & 0xFFFFFFFF)
+            is_right = (hi & 0x1000) != 0
+            is_hi = (hi & 0x10000) != 0
+            if is_right:
+                if is_hi:
+                    cv = gr(rc)
+                    if (hi & 0x200) == 0 and (cv & 0x80000000):
+                        sr_wr(rd, ((cv - 0x100000000) >> sh) & 0xFFFFFFFF)
+                    else:
+                        sr_wr(rd, cv >> sh)
                 else:
-                    sr_wr(rd, cv >> sh)
+                    sr_wr(rd, ((gr(ra) >> sh) | (0 if sh == 0 else (gr(rc) << (32 - sh)))) & 0xFFFFFFFF)
             else:
-                sr_wr(rd, ((gr(ra) << sh) | (0 if sh == 0 else (gr(rc) >> (32 - sh)))) & 0xFFFFFFFF)
+                if is_hi:
+                    sr_wr(rd, ((gr(rc) << sh) | (0 if sh == 0 else (gr(ra) >> (32 - sh)))) & 0xFFFFFFFF)
+                else:
+                    sr_wr(rd, (gr(ra) << sh) & 0xFFFFFFFF)
         elif opc16 in (0x7812, 0x7212):
             vb = gr(op32 & 0xFF) if opc16 == 0x7212 else op32
             va, vc, lut = gr(ra), gr(rc), (hi >> 8) & 0xFF
@@ -3074,8 +3082,8 @@ kernel[32, 32] k_c8_kz_wide_and_smem(global u32* out, global u32* tab, u32 wrap_
 
     ins_u = by_nm[".text.k_c8_u64_and_funnel"]
     assert misaligned_wide_operands(ins_u) == []
-    funnel_shfs = [(lo, hi) for lo, hi in ins_u if (lo & 0xFFFF) == 0x7819 and (hi & 0x10000) == 0 and (hi & 0xFF) != 0xFF]
-    assert len(funnel_shfs) >= 4, f"expected >=4 hardware funnel SHF.L.U32.HI (rc!=RZ) ops, got {len(funnel_shfs)}"
+    funnel_shfs = [(lo, hi) for lo, hi in ins_u if (lo & 0xFFFF) == 0x7819 and (hi & 0x00011600) == 0x00010600 and ((lo >> 24) & 0xFF) != 0xFF and (hi & 0xFF) != 0xFF]
+    assert len(funnel_shfs) >= 4, f"expected >=4 hardware funnel SHF.L.U32.HI (ra!=RZ, rc!=RZ) ops, got {len(funnel_shfs)}"
     iadd3_i_dup = [
         (lo, hi) for lo, hi in ins_u
         if (lo & 0xFFF) == 0x810 and ((lo >> 24) & 0xFF) == (hi & 0xFF) and ((lo >> 32) & 0xFFFFFFFF) == 7

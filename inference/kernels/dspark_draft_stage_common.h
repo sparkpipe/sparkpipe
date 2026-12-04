@@ -797,7 +797,7 @@ static inline SparkStatus DsparkLaunchMarkovHeads(const DsparkMarkovShape *s, co
 static inline uint32_t DsparkPackMarkovTree(uint32_t anchor, uint32_t src, const uint32_t *toks, const float *sc, const uint32_t *atoks, const float *asc,
 	const uint32_t *bf, const uint32_t *bl, const uint32_t *bt, const float *bs, uint32_t bn, uint32_t bstr, uint32_t tree, uint32_t drafts, uint32_t req, uint32_t lim, SparkDraftBridgeNode *nodes)
 {
-	SparkDraftTreeBranch br[DSPARK_TREE_MAX_DRAFTS]; uint32_t bc = 0u;
+	SparkDraftTreeBranch br[DSPARK_TREE_MAX_DRAFTS] = {0}; uint32_t bc = 0u;
 	if ( tree != 0u )
 		for ( uint32_t st = 0u; st < drafts && st < DSPARK_TREE_MAX_DRAFTS; st++ )
 		{
@@ -813,7 +813,7 @@ static inline uint32_t DsparkPackMarkovTree(uint32_t anchor, uint32_t src, const
 static inline uint32_t DsparkPackGridTree(uint32_t anchor, uint32_t src, const uint32_t *toks, const float *sc, const uint32_t *bt, const float *bs,
 	uint32_t blen, uint32_t tree, uint32_t drafts, uint32_t req, uint32_t lim, SparkDraftBridgeNode *nodes)
 {
-	SparkDraftTreeBranch br[DSPARK_TREE_MAX_DRAFTS]; uint32_t bc = 0u;
+	SparkDraftTreeBranch br[DSPARK_TREE_MAX_DRAFTS] = {0}; uint32_t bc = 0u;
 	if ( tree != 0u )
 		for ( uint32_t st = 0u; st < drafts && st < DSPARK_TREE_MAX_DRAFTS; st++ )
 		{
