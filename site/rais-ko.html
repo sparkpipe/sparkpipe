@@ -158,7 +158,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
         <a class="btn" href="#reproduce">내 엔진에서 실행</a>
         <a class="btn" href="#pillars">평가 방법론</a>
       </div>
-      <p class="note">모든 OpenAI 호환 추론 엔진을 지원하는 공개 참조 러너·채점기입니다. 최신 인증 RAIS v1.1 실측 현황: <b>단일 DGX Spark</b> <span class="rais-stack-badge compact">Zero-NVIDIA NVRM + skl2</span> <b>90.12 VALID</b>(동일 조건 <span class="rais-stack-badge compact">CUDA 13.0</span> 82.58 대비 +7.54, 기준선 대비 +33.12), <b>4× DGX Spark TP4</b> <b>68.45 VALID</b>(외부 vLLM SOTA 65.91 대비 +2.54), <b>16× DGX Spark</b> Wave-9 <b>52.15 VALID</b>(15/19 VALID, 플릿 가중치 88.5% · Wave-7H <b>50.34</b> 대비 +1.81 · Wave-6 <b>44.87</b> 대비 +7.28 · 기준선 <b>39.83</b> 대비 +12.32), <b>Apple M5 Ultra</b> <span class="rais-stack-badge compact">Apple Metal 4.0</span> <b>34.45 VALID</b>(+88.7%).</p>
+      <p class="note">모든 OpenAI 호환 추론 엔진을 지원하는 공개 참조 러너·채점기입니다. 최신 인증 RAIS v1.1 실측 현황: <b>단일 DGX Spark</b> <span class="rais-stack-badge compact">Zero-NVIDIA NVRM + skl2</span> <b>90.12 VALID</b>(동일 조건 <span class="rais-stack-badge compact">CUDA 13.0</span> 82.58 대비 +7.54, 기준선 대비 +33.12), <b>4× DGX Spark TP4</b> <b>68.45 VALID</b>(외부 vLLM SOTA 65.91 대비 +2.54), <b>16× DGX Spark</b> <span class="rais-stack-badge compact">Zero-NVIDIA NVRM + skl2</span> Wave-5H(릴리스 <span class="mono">e84f26744</span>) <b>48.49 VALID</b>(<b>19/19 VALID</b>, 100% 커버리지, 엄격 점수 <b>48.49</b>로 Wave-9 CUDA 엄격 46.15 대비 +2.34 우위 · 18/19 비트 불변 · 오류·VA 폴트 0 · NVIDIA 유저스페이스 0 · <span class="mono">solar-open-2</span> <b>55.4</b> · <span class="mono">gemma-4-31b</span> <b>46.3</b> · <span class="mono">mimo-v2.6-pro</span> <b>44.2</b> CUDA 추월 · Wave-5G 릴리스 <span class="mono">e03a52ae0</span> <b>48.50</b>) 및 기존 <span class="rais-stack-badge compact">CUDA 13.0</span> Wave-9 참조 <b>52.15 VALID</b>(15/19 VALID, 플릿 가중치 88.5% · Wave-7H <b>50.34</b> · Wave-6 <b>44.87</b> · 기준선 <b>39.83</b>), <b>Apple M5 Ultra</b> <span class="rais-stack-badge compact">Apple Metal 4.0</span> <b>34.45 VALID</b>(+88.7%).</p>
     </div>
     <figure class="screen">
       <div class="screen-bar"><span><b>RAIS v1.1</b> · 물리적 하한</span><span>0–100 척도</span></div>
@@ -382,7 +382,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
   </div>
   <div class="sec-body">
     <h2>플릿 스코어카드 및 하드웨어 루프라인.</h2>
-    <p class="prose">DGX Spark 16대(Wave-9 <b>52.15</b> VALID, 15/19 인증 바스켓 모델·플릿 가중치 88.5% · Wave-7H <b>50.34</b> VALID · Wave-6 <b>44.87</b> VALID), 4× DGX Spark TP4(<b>68.45</b> VALID, 외부 vLLM SOTA 65.91 대비 +2.54), 단일 DGX Spark Zero-NVIDIA NVRM + skl2(<b>90.12</b> VALID vs CUDA 13.0 <b>82.58</b>), Apple M5 Ultra Metal 4.0(<b>34.45</b> VALID) 실측 결과를 RAIS v1.1 참조 채점기로 직접 채점했습니다. 미측정 항목은 절대 보간하지 않습니다.</p>
+    <p class="prose">DGX Spark 16대 순수 C11 + <span class="rais-stack-badge compact">Zero-NVIDIA NVRM + skl2</span>(Wave-5H 릴리스 <span class="mono">e84f26744</span> <b>48.49</b> VALID, <b>19/19</b> 전 바스켓 모델 100.0% 커버리지·엄격 <b>48.49</b>·18/19 비트 불변·P5 <b>60.49</b> · Wave-5G 릴리스 <span class="mono">e03a52ae0</span> <b>48.50</b> VALID; 기존 Wave-9 <span class="rais-stack-badge compact">CUDA 13.0</span> <b>52.15</b> VALID 15/19·가중치 88.5%·엄격 46.15는 시계열 원장에 그대로 보존), 4× DGX Spark TP4(<b>68.45</b> VALID, 외부 vLLM SOTA 65.91 대비 +2.54), 단일 DGX Spark Zero-NVIDIA NVRM + skl2(<b>90.12</b> VALID vs CUDA 13.0 <b>82.58</b>), Apple M5 Ultra Metal 4.0(<b>34.45</b> VALID) 실측 결과를 RAIS v1.1 참조 채점기로 직접 채점했습니다. 미측정 항목은 절대 보간하지 않습니다.</p>
 
     <div class="rais-toolbar">
       <div class="rais-control">
@@ -566,6 +566,6 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
     <nav aria-label="바닥글"><a href="index-ko.html">홈</a><a href="fleets-ko.html">플릿 목록</a><a href="rais-ko.html" aria-current="page">RAIS v1.1</a><a href="availability-ko.html">예약 현황</a><a href="compare-ko.html">비용 확인</a><a href="buy.html" hreflang="en">HC 구매 (영문)</a><a href="terms-ko.html">약관</a><a href="security-ko.html">보안</a><a href="privacy-ko.html">개인정보처리방침</a><a href="rais.html?lang=en" hreflang="en" lang="en">English</a><a href="https://github.com/sparkpipe/sparkpipe">GitHub</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
   </div>
 </footer>
-<script src="rais.js?v=10"></script>
+<script src="rais.js?v=11"></script>
 </body>
 </html>
