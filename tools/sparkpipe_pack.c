@@ -2435,6 +2435,25 @@ static bool SpEmitTranspose(SpRankWriter *w, const SpCheckpoint *ckpt, const cha
     return ok;
 }
 
+typedef struct SpJsonU32Field { const char *key; uint32_t *dst; } SpJsonU32Field;
+static bool SpJsonU32Fields(const SparkJsonDocument *doc, int32_t obj, const SpJsonU32Field *f, size_t n) {
+    for (size_t i = 0u; i < n; ++i) if (!SpR1JsonU32(doc, obj, f[i].key, f[i].dst)) return false;
+    return true; }
+static bool SpComputeYarnInvFreq(uint32_t rope_dim, double base, double orig, double fac, double bfast, double bslow, bool gate_gt1, float out[64]) {
+    const uint32_t half = rope_dim / 2u;
+    const double d = (double)rope_dim, pi2 = 6.28318530717958647692;
+    if (rope_dim < 2u || (rope_dim % 2u) != 0u || half > 64u || !isfinite(base) || base <= 1.0 ||
+        !isfinite(orig) || orig <= 0.0 || !isfinite(fac) || fac <= 0.0 || !isfinite(bfast) || bfast <= 0.0 || !isfinite(bslow) || bslow <= 0.0 || bfast < bslow) return false;
+    double lo = floor(d * log(orig / (bfast * pi2)) / (2.0 * log(base))), hi = ceil(d * log(orig / (bslow * pi2)) / (2.0 * log(base)));
+    if (lo < 0.0) lo = 0.0; else if (lo > d - 1.0) lo = d - 1.0;
+    if (hi < 0.0) hi = 0.0; else if (hi > d - 1.0) hi = d - 1.0;
+    if (hi <= lo) hi = lo + 0.001;
+    for (uint32_t p = 0u; p < half; ++p) {
+        const double inv = 1.0 / pow(base, (2.0 * (double)p) / d), rr = ((double)p - lo) / (hi - lo), ramp = rr < 0.0 ? 0.0 : (rr > 1.0 ? 1.0 : rr);
+        out[p] = (float)((!gate_gt1 || fac > 1.0) ? ((inv / fac) * ramp + inv * (1.0 - ramp)) : inv);
+        if (!isfinite(out[p])) return false; }
+    return true; }
+
 static bool SpEmitMlaKvB(SpRankWriter *w, const SpCheckpoint *ckpt, const char *w_name, const char *s_name,
     const char *dst_uk, const char *dst_uv, uint32_t heads, uint32_t h0, uint32_t lh, uint32_t qk_nope, uint32_t v_dim, uint32_t latent)
 {

@@ -9,9 +9,9 @@ macro beam_rope_half_pair(fpos, turns_hi, turns_lo, pair_idx, x_lo, x_hi, out_lo
 macro beam_load_head128_halves(gathered, rows, row, tp_deg, local_hpr, head_idx, lane, out_lo, out_hi) {
     reg u32 _rk = 0; reg u32 _lh = head_idx;
     if (tp_deg > 1) { u32_divmod(head_idx, local_hpr, _rk, _lh); }
-    reg u32 _base = ((_rk * rows + row) * local_hpr + _lh) << 6;
-    out_lo = ldg32_persist(ptr_add(gathered, _base + lane, 4));
-    out_hi = ldg32_persist(ptr_add(gathered, _base + 32 + lane, 4));
+    reg u64 _p = ptr_add(ptr_add(gathered, lane, 4), mul_wide_u32((_rk * rows + row) * local_hpr + _lh, 64), 4);
+    out_lo = ldg32_persist(_p);
+    out_hi = ldg32_persist(ptr_add(_p, 32, 4));
 }
 
 macro beam_prep_qk_head128(USE_ROPE, IS_Q, gathered, norm_w, turns_hi, turns_lo, rows, row, tp_deg, local_hpr, head_idx, fpos, eps, lane, out_lo, out_hi) {
@@ -42,9 +42,9 @@ macro beam_prep_qk_head128(USE_ROPE, IS_Q, gathered, norm_w, turns_hi, turns_lo,
 }
 
 macro beam_store_head128_halves(dst, head_idx, lane, v_lo, v_hi) {
-    reg u32 _b = head_idx << 6;
-    stg32(ptr_add(dst, _b + lane, 4), v_lo);
-    stg32(ptr_add(dst, _b + 32 + lane, 4), v_hi);
+    reg u64 _p = ptr_add(ptr_add(dst, lane, 4), mul_wide_u32(head_idx, 64), 4);
+    stg32(_p, v_lo);
+    stg32(ptr_add(_p, 32, 4), v_hi);
 }
 
 macro beam_prep_store_kv_task(USE_ROPE, gathered, k_norm, turns_hi, turns_lo, slot, rows, row, tp_deg, local_hpr, heads, kvh, sub_t, fpos, eps, lane) {

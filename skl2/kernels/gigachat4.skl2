@@ -64,10 +64,10 @@ macro gc4_gated_norm_core(HAS_RES, src_row, res_row, norm_w, gate_up, gate_down,
     acqbulk();
     reg u32 row = ctaid_x();
     if (row >= rows) { preexit(); return; }
-    reg u64 srow = ptr_add(src_bf16, row * dim, 2);
-    reg u64 drow = ptr_add(dst_bf16, row * dst_stride + dst_col_off, 2);
+    reg u64 srow = ptr_add(src_bf16, mul_wide_u32(row, dim), 2);
+    reg u64 drow = ptr_add(ptr_add(dst_bf16, dst_col_off, 2), mul_wide_u32(row, dst_stride), 2);
     if constexpr (HAS_RES == 1) {
-        reg u64 rrow = ptr_add(res_bf16, row * dim, 2);
+        reg u64 rrow = ptr_add(res_bf16, mul_wide_u32(row, dim), 2);
         gc4_gated_norm_core(1, srow, rrow, norm_w, gate_up, gate_down, drow, dim, eps, gate_scale, s_red, s_gate, tid_x(), warp_id(), lane_id());
     } else {
         gc4_gated_norm_core(0, srow, srow, norm_w, gate_up, gate_down, drow, dim, eps, gate_scale, s_red, s_gate, tid_x(), warp_id(), lane_id());

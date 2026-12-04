@@ -566,6 +566,10 @@ static inline SparkStatus Gc4ConfigCheck(void *model, const SparkStageRunnerConf
 {
 	Gc4State *s = (Gc4State *)model;
 	const Gc4Variant *v = Gc4Var(s);
+	if ( cfg == 0 || cfg->tp_degree == 0u || cfg->tp_rank >= cfg->tp_degree || (GC4_VOCAB % cfg->tp_degree) != 0u ||
+		(v->heads % cfg->tp_degree) != 0u || (v->experts % cfg->tp_degree) != 0u || (v->dense_inter % cfg->tp_degree) != 0u ||
+		(v->moe_inter % cfg->tp_degree) != 0u || (v->gdn_k_heads % cfg->tp_degree) != 0u || (v->gdn_v_heads % cfg->tp_degree) != 0u )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint32_t le = v->experts / cfg->tp_degree, ef = cfg->tp_rank * le;
 	const CudaStagePackCheck checks[] = {
 		{ "tp_degree", cfg->tp_degree }, { "tp_rank", cfg->tp_rank }, { "hidden", v->hidden }, { "layers", v->layers },
@@ -576,11 +580,8 @@ static inline SparkStatus Gc4ConfigCheck(void *model, const SparkStageRunnerConf
 	};
 	const SparkStatus st = CUDA_STAGE_PACK_EXPECT(v->tag, &s->pack.pack, checks);
 	if ( st != SPARK_STATUS_OK ) return st;
-	s->local_heads = v->heads / cfg->tp_degree;
-	s->local_experts = le;
-	s->expert_first = ef;
-	s->dense_rows = v->dense_inter / cfg->tp_degree;
-	s->shared_rows = v->moe_inter / cfg->tp_degree;
+	s->local_heads = v->heads / cfg->tp_degree; s->local_experts = le; s->expert_first = ef;
+	s->dense_rows = v->dense_inter / cfg->tp_degree; s->shared_rows = v->moe_inter / cfg->tp_degree;
 	return SPARK_STATUS_OK;
 }
 
@@ -690,13 +691,8 @@ static inline void Gc4AddNormTensors(CudaStageTensors *t, const char *pfx, uint3
 
 static inline void Gc4AddLinearTensor(const Gc4State *s, CudaStageTensors *t, const char *name, uint64_t rows, uint32_t cols, Gc4Weight *w, uint32_t check_rows)
 {
-	if ( s->is_fp8 != 0u )
-		CudaStageTensorsAddFp8Block(t, name, rows, cols, GC4_FP8_BLOCK, &w->weight, &w->scale, check_rows);
-	else
-	{
-		w->scale = 0;
-		CudaStageTensorsAdd(t, name, "bf16", rows * cols * sizeof(uint16_t), &w->weight, check_rows);
-	}
+	if ( s->is_fp8 != 0u ) CudaStageTensorsAddFp8Block(t, name, rows, cols, GC4_FP8_BLOCK, &w->weight, &w->scale, check_rows);
+	else { w->scale = 0; CudaStageTensorsAdd(t, name, "bf16", rows * cols * sizeof(uint16_t), &w->weight, check_rows); }
 }
 
 static inline SparkStatus Gc4GlobalTensors(void *model, CudaStageTensors *t)
