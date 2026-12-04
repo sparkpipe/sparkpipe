@@ -154,8 +154,6 @@ static void QmdBanks(QmdBuilder *builder, const SparkNvrmLaunchShape *shape)
 {
 	uint32_t index;
 	QMD_PUT(builder,NVCEC0_QMDV05_00_CONSTANT_BUFFER_INVALIDATE(0),NVCEC0_QMDV05_00_CONSTANT_BUFFER_INVALIDATE_TRUE);
-	QMD_PUT(builder,NVCEC0_QMDV05_00_CONSTANT_BUFFER_PREFETCH(0),NVCEC0_QMDV05_00_CONSTANT_BUFFER_PREFETCH_PREFETCH_PRE);
-	QMD_PUT(builder,NVCEC0_QMDV05_00_CONSTANT_BANK_PREFETCH_PRE_MAX_SIZE_SHIFTED8,4u);
 	for (index = 0u; index < SPARK_NVRM_CUBIN_BANKS; index++) {
 		const uint64_t shifted = shape->bank_address[index] >> 6;
 		if ( (shape->bank_mask >> index & 1u) == 0u ) continue;

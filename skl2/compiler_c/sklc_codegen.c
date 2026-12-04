@@ -2738,7 +2738,7 @@ static int body_has_call(const Skl2StmtList *stmts, const char *n1, const char *
     return skl2_walk_stmts(stmts, find_call_stmt_cb, &cf);
 }
 static int op_is_int32_pipe(const CodeOp *op) {
-    switch (op->kind) { case OP_IADD3_R: case OP_IADD3_I: case OP_LOP3_R: case OP_LOP3_I: case OP_SHF_R_I: case OP_SHF_R_R: case OP_SHF_L_I: case OP_SHF_L_R: case OP_MOV_R: case OP_MOV_I: case OP_SEL_I: case OP_SEL_R: return 1; default: return 0; }
+    switch (op->kind) { case OP_IADD3_R: case OP_IADD3_I: case OP_LOP3_R: case OP_LOP3_I: case OP_SHF_R_I: case OP_SHF_R_R: case OP_SHF_L_I: case OP_SHF_L_R: return 1; default: return 0; }
 }
 static uint8_t op_mem_space(const CodeOp *op) {
     switch (op->kind) {

@@ -163,7 +163,7 @@ instantiate qwen_g4_bf16_mma_tpl<1, 16, 16, 32, 1, 3, 0, 0, 96> as g4_dense_mma_
 instantiate qwen_g4_bf16_mma_tpl<1, 16, 64, 128, 1, 3, 0, 0, 96> as g4_dense_mma_16x64; instantiate qwen_g4_bf16_mma_tpl<1, 32, 16, 64, 2, 3, 0, 0, 96> as g4_dense_mma_32x16;
 instantiate qwen_g4_bf16_mma_tpl<1, 32, 32, 128, 2, 3, 0, 0, 96> as g4_dense_mma_32x32; instantiate qwen_g4_bf16_mma_tpl<1, 64, 16, 128, 4, 3, 0, 0, 96> as g4_dense_mma_64x16;
 instantiate qwen_g4_bf16_mma_tpl<1, 64, 32, 128, 2, 3, 0, 0, 128> as g4_dense_mma_64x32; instantiate qwen_g4_bf16_mma_tpl<1, 64, 64, 256, 2, 3, 0, 0, 128> as g4_dense_mma_64x64;
-instantiate qwen_g4_bf16_mma_tpl<1, 128, 64, 256, 4, 2, 0, 0, 144> as g4_dense_mma_128x64;
+instantiate qwen_g4_bf16_mma_tpl<1, 128, 64, 256, 4, 2, 0, 0, 128> as g4_dense_mma_128x64;
 macro qsmalln_issue(FUSED, TILE_M, dst_base, kt, a_sm, b_sm, a_src, b_src, a_mask, b_mask) {
     unroll (q = 0..(TILE_M / 4)) { ldgsts128_z(dst_base + a_sm[q], ptr_add(a_src[q], kt, 128), (a_mask >> q) & 1); } unroll (q = 0..((1 + FUSED) * 4)) { ldgsts128_z(dst_base + b_sm[q], ptr_add(b_src[q], kt, 128), (b_mask >> q) & 1); }
     ldgdepbar();
