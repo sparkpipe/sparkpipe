@@ -173,6 +173,7 @@ struct SparkStageRunnerModelInterface {
 	uint32_t frame_bytes;
 	uint32_t chunk_rows;
 	SparkStatus (*rebind)(void *model, struct SparkWeightdLazyPack *lazy_pack);
+	SparkStatus (*post_logits)(void *model, float *logits, uint64_t count, SparkDeviceQueue *stream);
 };
 
 #ifdef __cplusplus

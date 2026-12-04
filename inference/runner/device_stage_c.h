@@ -347,6 +347,7 @@ static const SparkStageRunnerModelInterface *fn_name(void) \
 		0, \
 		0u, \
 		0u, \
+		0, \
 		0 \
 	}; \
 	return &interface_table; \

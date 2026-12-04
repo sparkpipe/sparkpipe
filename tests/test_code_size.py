@@ -1589,10 +1589,17 @@ CEILING = 381715
 # softcap=30, target taps), mistral4_dspark_draft_stage (3-layer MLA + RNN
 # Markov head), mistral4.skl2, and pure-C pack-mistral4 + pack-mistral4-dspark
 # (+1220 inference, +452 skl2, +494 tools; exact counts).
-CEILING = 221561
-INFERENCE_CEILING = 156200
-SKL2_CEILING = 30115
-TOOLS_CEILING = 35246
+# ERNIE 5.5 Flash Preview (280B/14B) TP16 (MXFP4 + block-128 FP8) & embedded
+# 3-layer DSpark MTP drafter: ernie55_stage.h (37 HCA 128x compressed SWA +
+# 6 MLA/DSA+FlashIndexer, VHA postmix, 4-stream Sinkhorn mHC + mhc_contract,
+# SiTU-GLU, 512E/top-10 Latent MoE with split-feature routing, MultiMax head,
+# target taps), ernie55_dspark_draft_stage (3-layer SWA HCA+mHC+512E Latent MoE
+# + Markov+MultiMax head), ernie55.skl2, and pure-C pack-ernie55 +
+# pack-ernie55-dspark (+1498 inference, +859 skl2, +760 tools; exact counts).
+CEILING = 224678
+INFERENCE_CEILING = 157698
+SKL2_CEILING = 30974
+TOOLS_CEILING = 36006
 
 
 ROOT = Path(__file__).resolve().parent.parent

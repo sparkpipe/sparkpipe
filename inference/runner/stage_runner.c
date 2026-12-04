@@ -1076,7 +1076,8 @@ static SparkStatus StageRunnerDistribution(SparkStageRunnerState *state, const S
 			LmStageHeadLogitsRows(rows, slice, stream, state->geometry.head_prenormed != 0u ? state->distribution_hidden : state->distribution_normed,
 				state->head_weight, state->distribution_logits, hidden, slice) != SPARK_GPU_SUCCESS ||
 			SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ||
-			LmStageSoftcap(state->distribution_logits, (uint64_t)rows * slice, state->geometry.logit_softcap, state->geometry.logit_scale, stream) != LM_LAUNCH_OK )
+			LmStageSoftcap(state->distribution_logits, (uint64_t)rows * slice, state->geometry.logit_softcap, state->geometry.logit_scale, stream) != LM_LAUNCH_OK ||
+			(state->model_interface->post_logits != 0 && state->model_interface->post_logits(state->model, state->distribution_logits, (uint64_t)rows * slice, stream) != SPARK_STATUS_OK) )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( tp == 1u )
 			status = StageRunnerSampleDistribution(state, state->distribution_logits, (uint64_t)rows * slice, slice, slice, first, rows, stream);
@@ -1246,14 +1247,18 @@ static SparkStatus StageRunnerHeadRows(SparkStageRunnerState *state, const uint1
 		first += chunk;
 	}
 	if ( state->device_collective_created == 0 )
-		return LmStageSoftcap(score, rows, state->geometry.logit_softcap, state->geometry.logit_scale, stream) == LM_LAUNCH_OK ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	{
+		if ( LmStageSoftcap(score, rows, state->geometry.logit_softcap, state->geometry.logit_scale, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		return state->model_interface->post_logits != 0 ? state->model_interface->post_logits(state->model, score, rows, stream) : SPARK_STATUS_OK;
+	}
 	if ( LmStageMaxlocPack(score, token, state->head_maxloc, rows, stream) != LM_LAUNCH_OK )
 	{ fprintf(stderr, "sparkpipe_stage_runner: head maxloc pack failed\n"); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	StageRunnerSubmissionInit(&submission, state->device_collective_deferred, state, stream, rows, state->head_maxloc, state->head_maxloc, state->tp_next_ordinal++);
 	if ( SparkTpDeviceCollectiveEnqueue(&state->device_collective, &submission, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64) != SPARK_STATUS_OK )
 	{ fprintf(stderr, "sparkpipe_stage_runner: head argmax collective enqueue failed\n"); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	if ( LmStageMaxlocUnpack(state->head_maxloc, token, score, rows, stream) != LM_LAUNCH_OK ||
-		LmStageSoftcap(score, rows, state->geometry.logit_softcap, state->geometry.logit_scale, stream) != LM_LAUNCH_OK )
+		LmStageSoftcap(score, rows, state->geometry.logit_softcap, state->geometry.logit_scale, stream) != LM_LAUNCH_OK ||
+		(state->model_interface->post_logits != 0 && state->model_interface->post_logits(state->model, score, rows, stream) != SPARK_STATUS_OK) )
 	{ fprintf(stderr, "sparkpipe_stage_runner: head maxloc unpack failed\n"); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	return SPARK_STATUS_OK;
 }
