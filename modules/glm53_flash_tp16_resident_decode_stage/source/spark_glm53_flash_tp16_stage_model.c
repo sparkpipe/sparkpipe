@@ -39,7 +39,7 @@ const SparkStageRunnerModelInterface *SparkGlm53FlashTp16StageModel(void)
 		SparkGpuStageUnsupportedSideband, Glm5NextAttachKv, Glm5NextRecurrentCopy, Glm5NextResetSlot,
 		SparkGpuStageProbeBuffers, Glm5NextReport, 0, Glm5NextLane, Glm5NextKeepRows, Glm5NextTapPlan,
 		0, SparkGpuStageCheckErrors, 0, Glm5NextStepBegin, 0, Glm5NextStepLayer, 0, Glm5NextStepEnd,
-		(uint32_t)sizeof(Glm5NextFrame), G5N_LANE_ROWS, 0
+		(uint32_t)sizeof(Glm5NextFrame), G5N_LANE_ROWS, 0, 0
 	};
 	return &iface;
 }

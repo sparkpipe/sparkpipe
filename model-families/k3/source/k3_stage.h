@@ -906,5 +906,5 @@ static const SparkStageRunnerModelInterface spark_k3_stage_model = {
 	SPARK_STAGE_RUNNER_MODEL_ABI_VERSION, "sparkpipe_k3", SPARK_K3_SERVING_INDEXER != 0 ? "kimi-k3.1-pro" : "kimi-k3", "mxfp4",
 	K3ModelOpen, K3ModelManifestCheck, K3ModelBind, K3ModelClose, K3ModelStep, K3ModelSideband, K3ModelAttachKv,
 	K3ModelRecurrentCopy, K3ModelResetSlot, K3ModelProbeBuffers, K3ModelReport, K3ModelGraphKey, 0, K3ModelKeepRows,
-	K3ModelTapPlan, 0, K3ModelCheck, K3ModelStreamedPrefill, 0, 0, 0, 0, 0, 0u, 0u, K3ModelRebind
+	K3ModelTapPlan, 0, K3ModelCheck, K3ModelStreamedPrefill, 0, 0, 0, 0, 0, 0u, 0u, K3ModelRebind, 0
 };

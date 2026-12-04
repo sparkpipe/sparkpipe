@@ -111,7 +111,7 @@ static SparkStatus E55dFp8Gemm(const E55dFp8 *w, const uint16_t *in, uint16_t *o
 
 static SparkStatus E55dLoadFp8(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, const char *name, uint64_t rows, uint32_t cols, E55dFp8 *out)
 {
-	char sname[128];
+	char sname[160];
 	SparkStatus s = DsparkTensorBytes(p, d, b, "ernie55 dspark", name, rows * cols, &out->weight);
 	if ( s != SPARK_STATUS_OK ) return s;
 	snprintf(sname, sizeof(sname), "%s.scale", name);
@@ -137,7 +137,7 @@ static SparkStatus E55dLoadLayerF32(SparkWeightdLazyPack *p, const SparkJsonDocu
 
 static SparkStatus E55dLoadLayerExp(SparkWeightdLazyPack *p, const SparkJsonDocument *d, uint64_t b, uint32_t codec, uint32_t l, const char *suf, uint32_t rows, uint32_t cols, E55dFp8 *out)
 {
-	char nm[128], snm[128];
+	char nm[128], snm[160];
 	snprintf(nm, sizeof(nm), "layers.%u.%s", l, suf);
 	snprintf(snm, sizeof(snm), "%s.scale", nm);
 	const uint64_t wb = codec == SPARK_WEIGHT_CODEC_MXFP4_E2M1
