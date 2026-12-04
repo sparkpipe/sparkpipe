@@ -530,12 +530,8 @@ SparkGpuError SparkTpLaunchMeshHardwareFast(SparkGpuStream stream,void *band,uin
         if ( wa != 0u && (elements & 31u) == 0u && (((uintptr_t)staging & 15u) == 0u) ) return SparkTpFastMxfp8Rsag(&c,wc,(const uint8_t *)local,output,elements);
         if ( sm_ok != 0u )
         {
-            if ( SparkTpMeshFastTwoDAllowed() != 0u && degree == 16u && stage == SPARK_TP_MESH_STAGE_ALL && elements >= SPARK_TP_MESH_FAST_2D_MIN_ELEMENTS && (((uintptr_t)local | (uintptr_t)output | (uintptr_t)band | (uintptr_t)staging) & 15u) == 0u && (slot_bytes & 15u) == 0u )
-            {
-                SparkGpuError st = SPARK_GPU_SUCCESS;
-                for ( uint64_t beg = 0u,cnt = 0u; beg < elements && st == SPARK_GPU_SUCCESS; beg += cnt ) { cnt = SparkTpMin64(elements - beg,SPARK_TP_MESH_FAST_2D_CAP_ELEMENTS); st = SparkTpFast2dRsagChunk(&c,(const uint8_t *)local,output,elements,beg,cnt); }
-                return st;
-            }
+            if ( SparkTpMeshFastTwoDAllowed() != 0u && degree == 16u && stage == SPARK_TP_MESH_STAGE_ALL && elements >= SPARK_TP_MESH_FAST_2D_MIN_ELEMENTS && elements <= SPARK_TP_MESH_FAST_2D_CAP_ELEMENTS && (((uintptr_t)local | (uintptr_t)output | (uintptr_t)band | (uintptr_t)staging) & 15u) == 0u && (slot_bytes & 15u) == 0u )
+                return SparkTpFast2dRsagChunk(&c,(const uint8_t *)local,output,elements,0ull,elements);
             const uint64_t cap = SparkTpMeshDirectPeerCapacity(degree,SPARK_WEIGHTD_MESH_STAGING_SLOT_BYTES);
             if ( stage != SPARK_TP_MESH_STAGE_ALL ) { if ( elements <= cap ) return SparkTpFastPeerRsagChunk(&c,(const uint8_t *)local,output,elements,0ull,elements,stage); }
             else

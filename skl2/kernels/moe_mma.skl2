@@ -497,8 +497,8 @@ macro moe_cell_active_group(col_blocks, active_experts, group_row_offset, out_nb
             else { moe_cell_mma_store_pair(0, STREAM_OUT, first + (m << 4) + (lane >> 2), last, output_bf16, out_cols, col_base, m, acc, 0.0f, 0.0f); } } }
     preexit();
 }
-instantiate moe_cell_mxfp4_mma_tpl<1, 2, 0, 128> as k3_cell_mma_w1_situ_c2; instantiate moe_cell_mxfp4_mma_tpl<1, 4, 0, 144> as k3_cell_mma_w1_situ_c4; instantiate moe_cell_mxfp4_mma_tpl<0, 2, 0, 128> as k3_cell_mma_w2_slice_c2;
-instantiate moe_cell_mxfp4_mma_tpl<0, 4, 0, 128> as k3_cell_mma_w2_slice_c4; instantiate moe_cell_mxfp4_mma_tpl<0, 4, 1, 128> as k3_cell_mma_w2_slice_c4_stream;
+instantiate moe_cell_mxfp4_mma_tpl<1, 2, 0, 128> as k3_cell_mma_w1_situ_c2; instantiate moe_cell_mxfp4_mma_tpl<1, 4, 0, 168> as k3_cell_mma_w1_situ_c4; instantiate moe_cell_mxfp4_mma_tpl<0, 2, 0, 128> as k3_cell_mma_w2_slice_c2;
+instantiate moe_cell_mxfp4_mma_tpl<0, 4, 0, 168> as k3_cell_mma_w2_slice_c4; instantiate moe_cell_mxfp4_mma_tpl<0, 4, 1, 168> as k3_cell_mma_w2_slice_c4_stream;
 macro moe_cell_skinny_loop(BATCH, base, tile_stride, t0, t1, sub, act_ptrs, acc) {
     unroll (r = 0..BATCH) { acc[r] = 0.0f; } reg u32x4 w0 = pack_u32x4(0, 0, 0, 0); reg u32x4 w1 = pack_u32x4(0, 0, 0, 0); reg u32 s0 = 0; reg u32 s1 = 0;
     if (t0 < t1) { reg u64 tl = ptr_add(base, t0, tile_stride); w0 = ldg128_stream(ptr_add(tl, sub, 16)); s0 = ldg8_stream(ptr_add(tl, 256 + sub, 1)); }

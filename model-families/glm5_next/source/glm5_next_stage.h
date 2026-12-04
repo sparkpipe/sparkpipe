@@ -225,24 +225,18 @@ static inline int32_t Glm5NextHcPostNorm(const Glm5NextLayerBuffers *b, const ui
 	if ( !fn || !base || !scale || !norm_w || ((uintptr_t)fn % 16u) != 0u || !LmIsAligned16(s_in0) || !LmIsAligned16(b->hc_collapsed_bf16) || !LmIsAligned16(norm_w) || !LmIsAligned16(b->normed_bf16) ||
 		(post_out && (s_out0 == s_in0 || !LmIsAligned16(post_out) || !LmIsAligned16(s_out0))) )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
-	const uint32_t cm = rows > 512u ? 512u : rows;
-	for ( uint32_t r0 = 0u; r0 < rows; r0 += cm )
+	const uint32_t rt = rows >= 16u ? 6u : (rows >= 8u ? 4u : (rows >= 4u ? 2u : rows));
+	const uint16_t *act = post_out ? s_out0 : s_in0;
+	if ( post_out && rows < 16u )
 	{
-		const uint32_t ch = rows - r0 < cm ? rows - r0 : cm, rt = ch >= 16u ? 6u : (ch >= 8u ? 4u : (ch >= 4u ? 2u : ch));
-		const uint16_t *si = s_in0 + (uint64_t)r0 * G5N_HC_FLAT, *act = post_out ? s_out0 + (uint64_t)r0 * G5N_HC_FLAT : si;
-		uint16_t *so = s_out0 + (uint64_t)r0 * G5N_HC_FLAT;
-		float *pp = b->hc_post_f32 + (uint64_t)r0 * G5N_HC, *cp = b->hc_comb_f32 + (uint64_t)r0 * (G5N_HC * G5N_HC);
-		if ( post_out && ch < 16u )
-		{
-			if ( Glm5NextSkl2_g5n_hc_multi_dot24_fuse_post(8u, rt, 1u, 0u, 1u, stream, si, post_out + (uint64_t)r0 * G5N_HIDDEN, pp, cp, so, fn, b->hc_collapsed_bf16, ch) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-		}
-		else if ( (post_out && Glm5NextSkl2_g5n_hc_post_vec_256(ch, 1u, 1u, 0u, 1u, stream, post_out + (uint64_t)r0 * G5N_HIDDEN, si, pp, cp, so, ch) != SPARK_GPU_SUCCESS) ||
-			Glm5NextSkl2_g5n_hc_multi_dot24_plain(8u, rt, 1u, 0u, 1u, stream, act, 0, 0, 0, 0, fn, b->hc_collapsed_bf16, ch) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-		if ( Glm5NextSkl2_g5n_hc_finish_norm_256(ch, 1u, 1u, 0u, 1u, stream, b->hc_collapsed_bf16, act, scale, base, pp, cp, norm_w, b->normed_bf16 + (uint64_t)r0 * G5N_HIDDEN, ch) != SPARK_GPU_SUCCESS )
+		if ( Glm5NextSkl2_g5n_hc_multi_dot24_fuse_post(8u, rt, 1u, 0u, 1u, stream, s_in0, post_out, b->hc_post_f32, b->hc_comb_f32, s_out0, fn, b->hc_collapsed_bf16, rows) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
+	else if ( (post_out && Glm5NextSkl2_g5n_hc_post_vec_256(rows, 1u, 1u, 0u, 1u, stream, post_out, s_in0, b->hc_post_f32, b->hc_comb_f32, s_out0, rows) != SPARK_GPU_SUCCESS) ||
+		Glm5NextSkl2_g5n_hc_multi_dot24_plain(8u, rt, 1u, 0u, 1u, stream, act, 0, 0, 0, 0, fn, b->hc_collapsed_bf16, rows) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+	if ( Glm5NextSkl2_g5n_hc_finish_norm_256(rows, 1u, 1u, 0u, 1u, stream, b->hc_collapsed_bf16, act, scale, base, b->hc_post_f32, b->hc_comb_f32, norm_w, b->normed_bf16, rows) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	return Glm5NextLaunched();
 }
 
@@ -664,24 +658,6 @@ static inline int32_t Glm5NextMoeExpertsC(uint32_t codec, const Glm5NextLayerBuf
 					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			}
 			if ( st != LM_LAUNCH_OK ) return st;
-			if ( b->prefill_unified && rows >= 512u && b->gate_up_bf16 && LmIsAligned16(b->gate_up_bf16) )
-			{
-				if ( (st = Glm5NextSharedMmaW1ActLaunch(b, rows, stream, b->gate_up_bf16)) != LM_LAUNCH_OK ) return st;
-				const uint32_t tnt = G5N_HIDDEN / 128u, tm = mean > 16u ? 128u : (mean > 8u ? 64u : (mean > 4u ? 32u : 16u));
-				const uint32_t sh = 2u * (tm * (fp8 ? 256u : 128u) + 16384u), bl = CudaStagePersistentBlocks(sms, sh);
-				uint32_t snt = (uint32_t)((16u * 1024u * 1024u) / ((uint64_t)packed * 256u)), prev = 0u;
-				if ( snt < 2u ) snt = 2u;
-				if ( snt > tnt ) snt = tnt;
-				for ( uint32_t ct = 0u; ct < tnt; ct += snt )
-				{
-					const uint32_t cur = tnt - ct < snt ? tnt - ct : snt;
-					if ( cur != prev ) { if ( Glm5NextSkl2_g5n_build_tile_prefix_32(1u, 1u, 1u, 0u, 1u, stream, b->group_row_offset, b->group_tile_prefix_w2, CudaStageTileShift(tm), cur) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH); prev = cur; }
-					if ( Glm5NextMoeMmaW2Call(fp8, tm, bl, sh, b, ct * 128u, cur, cur == tnt ? 1u : 0u, stream) != LM_LAUNCH_OK ||
-						Glm5NextSkl2_g5n_shared_down_finalize_add_mma_m64(cur, (rows + 63u) / 64u, 1u, 2u * (64u * 128u + 16384u), 1u, stream, b->w->shared_down, b->gate_up_bf16, b->expert_out_bf16, b->route_packed_row, b->route_weight, b->attention_out_bf16, rows, ct * 128u, cur * 128u) != SPARK_GPU_SUCCESS )
-						SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-				}
-				return LM_LAUNCH_OK;
-			}
 			if ( Glm5NextStreamExpertsC(fmt, b, rows, G5N_STREAM_EXPERT_W2_ROWS) )
 			{
 				const uint32_t tm = mean > 16u ? 128u : (mean > 8u ? 64u : (mean > 4u ? 32u : 16u)), nt = G5N_HIDDEN / 128u;
