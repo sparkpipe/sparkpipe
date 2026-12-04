@@ -1344,6 +1344,63 @@ static void SparkTestTokenizerRefusesPrefixSpaceAfterSplits(void)
     printf("PASS tokenizer refuses a ByteLevel add_prefix_space after a split (it would prefix every piece)\n");
 }
 
+static void SparkTestCasedSingleDigitAndInvertedRemovedSplit(void)
+{
+    static const uint32_t single_digits[] = {1u, 2u, 3u, 4u};
+    static const uint32_t split_contraction[] = {5u, 6u};
+    static const uint32_t grouped_digits[] = {7u, 4u};
+    static const uint32_t kept_contraction[] = {8u};
+    SparkTokenizer tokenizer;
+    SparkTokenizerHuggingFaceJsonConfiguration configuration;
+    SparkTokenizerCompiledFileConfiguration compiled;
+    FILE *file = fopen("build/test_tokenizer_cased_single_digit.json", "wb");
+    assert(file != 0);
+    assert(fputs(
+        "{\"normalizer\":null,\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":["
+        "{\"type\":\"Split\",\"pattern\":{\"Regex\":\"[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?[\\\\p{Lu}\\\\p{Lt}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]*[\\\\p{Ll}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]+|"
+        "[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?[\\\\p{Lu}\\\\p{Lt}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]+[\\\\p{Ll}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]*|"
+        "\\\\p{N}| ?[^\\\\s\\\\p{L}\\\\p{N}]+[\\\\r\\\\n/]*|\\\\s*[\\\\r\\\\n]+|\\\\s+(?!\\\\S)|\\\\s+\"},\"behavior\":\"Isolated\",\"invert\":false},"
+        "{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"trim_offsets\":true,\"use_regex\":false}]},"
+        "\"added_tokens\":[],\"model\":{\"type\":\"BPE\",\"vocab\":{\"<unk>\":0,\"1\":1,\"2\":2,\"3\":3,\"4\":4,\"don\":5,\"'t\":6,\"123\":7,\"don't\":8,\"d\":9,\"o\":10,\"n\":11,\"'\":12,\"t\":13,\"12\":14,\"do\":15},"
+        "\"merges\":[\"1 2\",\"12 3\",\"d o\",\"do n\",\"' t\",\"don 't\"]}}", file) >= 0);
+    assert(fclose(file) == 0);
+    SparkTokenizerReset(&tokenizer);
+    memset(&configuration, 0, sizeof(configuration));
+    configuration.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    configuration.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;
+    configuration.tokenizer_json_path = "build/test_tokenizer_cased_single_digit.json";
+    assert(SparkTokenizerLoadHuggingFaceJson(&tokenizer, &configuration) == SPARK_STATUS_OK);
+    SparkTestDigitIdeographEncode(&tokenizer, "1234", single_digits, 4u);
+    SparkTestDigitIdeographEncode(&tokenizer, "don't", split_contraction, 2u);
+    memset(&compiled, 0, sizeof(compiled));
+    compiled.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    compiled.descriptor_bytes = SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES;
+    compiled.compiled_tokenizer_path = "build/test_tokenizer_cased_single_digit.bin";
+    assert(SparkTokenizerSaveCompiledFile(&tokenizer, &compiled) == SPARK_STATUS_OK);
+    SparkTestCompiledRoundTripEncodes(&tokenizer, "build/test_tokenizer_cased_single_digit.bin", "1234", single_digits, 4u);
+    SparkTestCompiledRoundTripEncodes(&tokenizer, "build/test_tokenizer_cased_single_digit.bin", "don't", split_contraction, 2u);
+    SparkTokenizerDestroy(&tokenizer);
+
+    file = fopen("build/test_tokenizer_cased_removed_invert.json", "wb");
+    assert(file != 0);
+    assert(fputs(
+        "{\"normalizer\":{\"type\":\"NFC\"},\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":["
+        "{\"type\":\"Split\",\"pattern\":{\"Regex\":\"[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?[\\\\p{Lu}\\\\p{Lt}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]*[\\\\p{Ll}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|"
+        "[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?[\\\\p{Lu}\\\\p{Lt}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]+[\\\\p{Ll}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|"
+        "\\\\p{N}{1,3}| ?[^\\\\s\\\\p{L}\\\\p{N}]+[\\\\r\\\\n/]*|\\\\s*[\\\\r\\\\n]+|\\\\s+(?!\\\\S)|\\\\s+\"},\"behavior\":\"Removed\",\"invert\":true},"
+        "{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"trim_offsets\":true,\"use_regex\":false}]},"
+        "\"added_tokens\":[],\"model\":{\"type\":\"BPE\",\"vocab\":{\"<unk>\":0,\"1\":1,\"2\":2,\"3\":3,\"4\":4,\"don\":5,\"'t\":6,\"123\":7,\"don't\":8,\"d\":9,\"o\":10,\"n\":11,\"'\":12,\"t\":13,\"12\":14,\"do\":15},"
+        "\"merges\":[\"1 2\",\"12 3\",\"d o\",\"do n\",\"' t\",\"don 't\"]}}", file) >= 0);
+    assert(fclose(file) == 0);
+    SparkTokenizerReset(&tokenizer);
+    configuration.tokenizer_json_path = "build/test_tokenizer_cased_removed_invert.json";
+    assert(SparkTokenizerLoadHuggingFaceJson(&tokenizer, &configuration) == SPARK_STATUS_OK);
+    SparkTestDigitIdeographEncode(&tokenizer, "1234", grouped_digits, 2u);
+    SparkTestDigitIdeographEncode(&tokenizer, "don't", kept_contraction, 1u);
+    SparkTokenizerDestroy(&tokenizer);
+    printf("PASS cased single-digit split (Nemotron) and inverted-Removed cased split (MiniMax M3.1) match expected pieces and round-trip compiled\n");
+}
+
 int main(void)
 {
     SparkTestTokenizerRefusesUnimplementedShapes();
@@ -1369,5 +1426,6 @@ int main(void)
     SparkTestDigitIdeographSequencePretokenizes();
     SparkTestNewlineRunSequencePretokenizes();
     SparkTestTokenizerRefusesPrefixSpaceAfterSplits();
+    SparkTestCasedSingleDigitAndInvertedRemovedSplit();
     return 0;
 }
