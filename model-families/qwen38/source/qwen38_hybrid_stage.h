@@ -671,7 +671,7 @@ static inline SparkStatus QwenMoe(QwenHybridState *state, const QwenHybridLayer 
 	{
 		const uint32_t ub = QwenLaneBucket(c->hidden >> 5u), db = QwenLaneBucket(c->moe_inter >> 5u);
 		const uint32_t up_pb = QH_THREADS / (8u << ub), dn_spb = (QH_THREADS / (8u << db)) * 4u;
-		if ( prefill || (exact == 0u && rows > LM_SKINNY_ROWS_WIDE && (c->hidden >= 4096u || mean > 2u)) )
+		if ( prefill || (exact == 0u && rows > LM_SKINNY_ROWS_WIDE) )
 		{
 			static const uint32_t kU[3] = { QWENSKL2_moe_nvfp4_w1w3_m16, QWENSKL2_moe_nvfp4_w1w3_m32, QWENSKL2_moe_nvfp4_w1w3_m48 };
 			static const uint32_t kD[3] = { QWENSKL2_moe_nvfp4_w2_m16, QWENSKL2_moe_nvfp4_w2_m32, QWENSKL2_moe_nvfp4_w2_m48 };

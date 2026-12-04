@@ -134,6 +134,8 @@ float SparkSpeculationFrameExpected(const SparkSpeculationHazard *engine, const 
 	return(expected);
 }
 
+#define SPARK_SPECULATION_FRAME_COLD_RATIO 1.4f
+
 static void SparkSpeculationCostUpdate(SparkSpeculationCost *cost, float rows, float ns, float weight)
 {
 	cost->ns += weight * (ns - cost->ns);
@@ -143,7 +145,8 @@ static void SparkSpeculationCostUpdate(SparkSpeculationCost *cost, float rows, f
 
 static void SparkSpeculationCostObserve(SparkSpeculationCost *cost, float rows, float ns)
 {
-	SparkSpeculationCostUpdate(cost,rows,ns,cost->samples == 0.0f ? 1.0f : SPARK_SPECULATION_FRAME_COST_WEIGHT);
+	const float weight = (cost->samples == 0.0f || (cost->samples == 1.0f && ns < cost->ns)) ? 1.0f : SPARK_SPECULATION_FRAME_COST_WEIGHT;
+	SparkSpeculationCostUpdate(cost,rows,ns,weight);
 }
 
 static uint32_t SparkSpeculationCostUsable(const SparkSpeculationCost *cost, uint64_t observed, uint32_t fresh)
@@ -156,10 +159,16 @@ void SparkSpeculationFrameObserveFrame(SparkSpeculationFrameModel *model, uint32
 {
 	uint32_t bucket;
 	SparkSpeculationCost *cost;
+	float prior;
 	if ( model == 0 || rows == 0u || ns == 0u ) return;
 	bucket = SparkSpeculationFrameContextBucket(context);
 	cost = &model->frame[bucket][SparkSpeculationFrameRowBucket(rows)];
+	prior = (cost->samples == 0.0f && cost->seen == 0u) ? SparkSpeculationFrameCost(model,rows,context) : 0.0f;
 	model->observed[bucket]++;
+	if ( prior > 0.0f && (float)ns > SPARK_SPECULATION_FRAME_COLD_RATIO * prior ) {
+		cost->seen = model->observed[bucket];
+		return;
+	}
 	if ( SparkSpeculationCostUsable(cost,model->observed[bucket],1u) == 0u )
 		cost->samples = 0.0f;
 	SparkSpeculationCostObserve(cost,(float)rows,(float)ns);
@@ -215,8 +224,8 @@ void SparkSpeculationFrameObserveBatchStep(SparkSpeculationFrameModel *model, ui
 void SparkSpeculationFrameObserveBatchFrame(SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t rows, uint32_t context, uint64_t ns)
 {
 	uint32_t bucket;
-	SparkSpeculationCost *cost;
-	float step;
+	SparkSpeculationCost *cost,*anchor;
+	float step,prior,weight,cand;
 	if ( model == 0 || lanes < 2u || lanes > SPARK_SPECULATION_FRAME_BATCH_LANES || rows <= lanes || ns == 0u )
 		return;
 	bucket = SparkSpeculationFrameContextBucket(context);
@@ -225,17 +234,33 @@ void SparkSpeculationFrameObserveBatchFrame(SparkSpeculationFrameModel *model, u
 		model->batch_observed[bucket] = 0u;
 		model->batch_lanes[bucket] = lanes;
 	}
+	cost = &model->batch_frame[bucket][SparkSpeculationFrameRowBucket(rows)];
+	prior = (cost->samples == 0.0f && cost->seen == 0u) ? SparkSpeculationFrameBatchCost(model,lanes,rows,context) : 0.0f;
 	model->batch_observed[bucket]++;
+	if ( prior > 0.0f && (float)ns > SPARK_SPECULATION_FRAME_COLD_RATIO * prior ) {
+		cost->seen = model->batch_observed[bucket];
+		return;
+	}
 	step = SparkSpeculationFrameBatchStepCost(model,lanes,context);
 	if ( step == 0.0f )
 		step = SparkSpeculationFrameTokenCost(model,context);
-	if ( model->batch_observed[bucket] == 1u && step > 0.0f )
-		model->batch_frame[bucket][SparkSpeculationFrameRowBucket(lanes)] =
-			(SparkSpeculationCost){ (float)ns > step ? 0.5f * (step + (float)ns) : step, (float)lanes, 1.0f, 1u };
-	cost = &model->batch_frame[bucket][SparkSpeculationFrameRowBucket(rows)];
+	anchor = &model->batch_frame[bucket][SparkSpeculationFrameRowBucket(lanes)];
 	if ( SparkSpeculationCostUsable(cost,model->batch_observed[bucket],1u) == 0u )
 		cost->samples = 0.0f;
-	SparkSpeculationCostUpdate(cost,(float)rows,(float)ns,cost->samples == 0.0f ? 1.0f : (float)ns > cost->ns ? 0.5f : 0.25f);
+	if ( step > 0.0f ) {
+		cand = (float)ns > step ? 0.5f * (step + (float)ns) : step;
+		if ( anchor->samples == 0.0f )
+			*anchor = (SparkSpeculationCost){ cand, (float)lanes, 1.0f, model->batch_observed[bucket] };
+		else if ( anchor->samples == 1.0f && cost->samples == 1.0f && (float)ns < cost->ns && cand < anchor->ns )
+			anchor->ns = cand;
+	}
+	if ( cost->samples == 0.0f || (cost->samples == 1.0f && (float)ns < cost->ns) )
+		weight = 1.0f;
+	else if ( (float)ns > SPARK_SPECULATION_FRAME_COLD_RATIO * cost->ns )
+		weight = SPARK_SPECULATION_FRAME_COST_WEIGHT;
+	else
+		weight = (float)ns > cost->ns ? 0.5f : 0.25f;
+	SparkSpeculationCostUpdate(cost,(float)rows,(float)ns,weight);
 	cost->seen = model->batch_observed[bucket];
 }
 

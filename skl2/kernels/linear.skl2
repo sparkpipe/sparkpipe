@@ -732,6 +732,7 @@ instantiate std_linear_skinny_tpl<0, 3, 4, 96> as std_linear_skinny_dense_mxfp4;
 instantiate std_linear_skinny_tpl<0, 0, 8, 80> as std_linear_skinny_dense_bf16_r8; instantiate std_linear_skinny_tpl<0, 1, 8, 96> as std_linear_skinny_dense_fp8_r8; instantiate std_linear_skinny_tpl<0, 2, 8, 96> as std_linear_skinny_dense_mxfp8_r8;
 instantiate std_linear_skinny_tpl<0, 3, 8, 112> as std_linear_skinny_dense_mxfp4_r8; instantiate std_linear_skinny_tpl<0, 4, 8, 112> as std_linear_skinny_dense_nvfp4_r8;
 instantiate std_linear_skinny_tpl<0, 0, 16, 96> as std_linear_skinny_dense_bf16_r16; instantiate std_linear_skinny_tpl<0, 1, 16, 112> as std_linear_skinny_dense_fp8_r16; instantiate std_linear_skinny_tpl<0, 2, 16, 112> as std_linear_skinny_dense_mxfp8_r16;
+instantiate std_linear_skinny_tpl<0, 3, 16, 128> as std_linear_skinny_dense_mxfp4_r16; instantiate std_linear_skinny_tpl<0, 4, 16, 128> as std_linear_skinny_dense_nvfp4_r16;
 instantiate std_linear_skinny_tpl<1, 0, 4, 80> as std_linear_skinny_grouped_bf16; instantiate std_linear_skinny_tpl<1, 1, 4, 96> as std_linear_skinny_grouped_fp8; instantiate std_linear_skinny_tpl<1, 2, 4, 96> as std_linear_skinny_grouped_mxfp8;
 instantiate std_linear_skinny_tpl<1, 3, 4, 112> as std_linear_skinny_grouped_mxfp4; instantiate std_linear_skinny_tpl<1, 4, 4, 112> as std_linear_skinny_grouped_nvfp4;
 macro std_skinny_multi_sel(CODEC, desc, part, weight, out_bf16, out_f32, scale_data, out_dim, out_stride, out_col_off, sc_row_stride) {

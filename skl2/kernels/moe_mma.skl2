@@ -432,7 +432,11 @@ macro moe_cell_decode_half(w_smem, cb, h, lane, g, out_b) {
     out_b = pack_u32x4(pack_bf16x2(q0.x * sc, q0.y * sc), pack_bf16x2(q0.z * sc, q0.w * sc), pack_bf16x2(q1.x * sc, q1.y * sc), pack_bf16x2(q1.z * sc, q1.w * sc));
 }
 macro moe_cell_mma_load_aw(IS_W1, CHUNKS, sbase, wbase, s_slot, row_t, vec, tid, a_src, a_mask, g_ptr, u_ptr, tile_stride, kt) {
-    unroll (m = 0..(CHUNKS / 2)) { ldgsts128_z(sbase + ((s_slot * (CHUNKS * 256) + ((row_t + (m << 5)) << 4) + (vec << 2)) << 2), ptr_add(a_src[m], kt, 64), (a_mask >> m) & 1); }
+    if constexpr (CHUNKS == 1) {
+        if (tid < 64) { ldgsts128_z(sbase + ((s_slot * 256 + (row_t << 4) + (vec << 2)) << 2), ptr_add(a_src[0], kt, 64), a_mask & 1); }
+    } else {
+        unroll (m = 0..(CHUNKS / 2)) { ldgsts128_z(sbase + ((s_slot * (CHUNKS * 256) + ((row_t + (m << 5)) << 4) + (vec << 2)) << 2), ptr_add(a_src[m], kt, 64), (a_mask >> m) & 1); }
+    }
     reg u32 wb_ = wbase + s_slot * 2176;
     if constexpr (IS_W1 == 1) {
         ldgsts128_z(wb_ + (tid << 4), (tid < 68) ? ptr_add(g_ptr, tid, 16) : ptr_add(u_ptr, tid - 68, 16), 1);
@@ -463,7 +467,7 @@ macro moe_cell_active_group(col_blocks, active_experts, group_row_offset, out_nb
         out_group = ldg32_persist(ptr_add(active_experts, 1 + active_idx, 4)); out_start = ldg32_persist(ptr_add(group_row_offset, out_group, 4)); out_end = ldg32_persist(ptr_add(group_row_offset, out_group + 1, 4)); }
 }
 @pdl @concept(moe) template kernel[MMOE_BLK128, REGS] moe_cell_mxfp4_mma_tpl<IS_W1, CHUNKS, STREAM_OUT, REGS>(global u8* weight, global u16* activation, global u16* output_bf16, global u32* group_row_offset, if (IS_W1 == 1) global u32* route_source_token, global u32* active_experts, u32 group_bytes, u32 k_tiles, u32 cells_param, if (IS_W1 == 0) u32 cell_begin, if (IS_W1 == 0) u32 slice_cells, u32 input_dim, if (IS_W1 == 1) u32 channels, if (IS_W1 == 1) f32 beta, if (IS_W1 == 1) f32 lin_beta) {
-    shared u32 stage[2 * CHUNKS * 256]; shared u32 w_smem[1088]; acqbulk(); reg u32 n_block = 0; reg u32 group = 0; reg u32 start = 0; reg u32 end = 0;
+    shared u32 stage[3 * CHUNKS * 256]; shared u32 w_smem[1632]; acqbulk(); reg u32 n_block = 0; reg u32 group = 0; reg u32 start = 0; reg u32 end = 0;
     if constexpr (IS_W1 == 1) { moe_cell_active_group(cells_param >> 2, active_experts, group_row_offset, n_block, group, start, end); }
     else { moe_cell_active_group(slice_cells >> 3, active_experts, group_row_offset, n_block, group, start, end); }
     if (start >= end) { preexit(); return; } reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u64 grp_ptr = ptr_add(weight, group, group_bytes); reg u64 g_base = grp_ptr; reg u64 u_base = grp_ptr;
@@ -472,14 +476,16 @@ macro moe_cell_active_group(col_blocks, active_experts, group_row_offset, out_nb
     else { g_base = ptr_add(grp_ptr, cell_begin + (n_block << 3), 272); u_base = g_base; col_base = (((n_block << 3) + (wid << 1)) << 4) + ((lane & 3) << 1); out_cols = slice_cells << 4; }
     reg f32x4 acc[CHUNKS * 4];
     for (reg u32 first = start; first < end; first += CHUNKS * 16) {
-        reg u32 last = (end - first < CHUNKS * 16) ? end : (first + CHUNKS * 16); unroll (i = 0..(CHUNKS * 4)) { acc[i] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } reg u64 a_src[CHUNKS / 2]; reg u32 a_mask = 0;
-        if constexpr (IS_W1 == 1) { moe_mma_init_a_ptrs(1, CHUNKS / 2, 5, 16, first, last, tid >> 2, tid & 3, activation, route_source_token, input_dim << 1, a_src, a_mask); }
-        else { moe_mma_init_a_ptrs(0, CHUNKS / 2, 5, 16, first, last, tid >> 2, tid & 3, activation, group_row_offset, input_dim << 1, a_src, a_mask); }
+        reg u32 last = (end - first < CHUNKS * 16) ? end : (first + CHUNKS * 16); unroll (i = 0..(CHUNKS * 4)) { acc[i] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } reg u64 a_src[(CHUNKS == 1) ? 1 : (CHUNKS / 2)]; reg u32 a_mask = 0;
+        if constexpr (IS_W1 == 1) { moe_mma_init_a_ptrs(1, (CHUNKS == 1) ? 1 : (CHUNKS / 2), 5, 16, first, last, tid >> 2, tid & 3, activation, route_source_token, input_dim << 1, a_src, a_mask); }
+        else { moe_mma_init_a_ptrs(0, (CHUNKS == 1) ? 1 : (CHUNKS / 2), 5, 16, first, last, tid >> 2, tid & 3, activation, group_row_offset, input_dim << 1, a_src, a_mask); }
         reg u64 g_ptr = g_base; reg u64 u_ptr = u_base; reg u32 sbase = smem_base(stage); reg u32 wbase = smem_base(w_smem);
         if (k_tiles != 0) { moe_cell_mma_load_aw(IS_W1, CHUNKS, sbase, wbase, 0, tid >> 2, tid & 3, tid, a_src, a_mask, g_ptr, u_ptr, tile_stride, 0); }
-        reg u32 sc = 0; reg u32 sp = 1;
+        if (k_tiles > 1) { moe_cell_mma_load_aw(IS_W1, CHUNKS, sbase, wbase, 1, tid >> 2, tid & 3, tid, a_src, a_mask, g_ptr, u_ptr, tile_stride, 1); }
+        reg u32 sc = 0; reg u32 sp = 2;
         for (reg u32 kt = 0; kt < k_tiles; kt += 1) {
-            depbar_le(0); barrier(); if (kt + 1 < k_tiles) { moe_cell_mma_load_aw(IS_W1, CHUNKS, sbase, wbase, sp, tid >> 2, tid & 3, tid, a_src, a_mask, g_ptr, u_ptr, tile_stride, kt + 1); }
+            if (kt + 1 < k_tiles) { depbar_le(1); } else { depbar_le(0); } barrier();
+            if (kt + 2 < k_tiles) { moe_cell_mma_load_aw(IS_W1, CHUNKS, sbase, wbase, sp, tid >> 2, tid & 3, tid, a_src, a_mask, g_ptr, u_ptr, tile_stride, kt + 2); sp = (sp == 2) ? 0 : (sp + 1); }
             unroll (cell = 0..2) {
                 reg u32x4 bf[2];
                 reg u32 cb_ = sc * 544 + ((IS_W1 == 1) ? (((cell << 2) + wid) * 68) : (((wid << 1) + cell) * 68));
@@ -490,14 +496,15 @@ macro moe_cell_active_group(col_blocks, active_experts, group_row_offset, out_nb
                     unroll (h = 0..2) { acc[(m << 2) + (cell << 1) + h] = hmma16816_bf16(a0, lo_u32x2(bf[h]), acc[(m << 2) + (cell << 1) + h]); }
                     reg u32x4 a1 = pack_u32x4(lo[2], hi[2], lo[3], hi[3]);
                     unroll (h = 0..2) { acc[(m << 2) + (cell << 1) + h] = hmma16816_bf16(a1, hi_u32x2(bf[h]), acc[(m << 2) + (cell << 1) + h]); } } }
-            sc = sc ^ 1; sp = sp ^ 1; }
+            sc = (sc == 2) ? 0 : (sc + 1); }
         depbar_le(0); barrier();
         unroll (m = 0..CHUNKS) {
             if constexpr (IS_W1 == 1) { moe_cell_mma_store_pair(1, STREAM_OUT, first + (m << 4) + (lane >> 2), last, output_bf16, out_cols, col_base, m, acc, beta, lin_beta); }
             else { moe_cell_mma_store_pair(0, STREAM_OUT, first + (m << 4) + (lane >> 2), last, output_bf16, out_cols, col_base, m, acc, 0.0f, 0.0f); } } }
     preexit();
 }
-instantiate moe_cell_mxfp4_mma_tpl<1, 2, 0, 128> as k3_cell_mma_w1_situ_c2; instantiate moe_cell_mxfp4_mma_tpl<1, 4, 0, 168> as k3_cell_mma_w1_situ_c4; instantiate moe_cell_mxfp4_mma_tpl<0, 2, 0, 128> as k3_cell_mma_w2_slice_c2;
+instantiate moe_cell_mxfp4_mma_tpl<1, 1, 0, 96> as k3_cell_mma_w1_situ_c1; instantiate moe_cell_mxfp4_mma_tpl<1, 2, 0, 128> as k3_cell_mma_w1_situ_c2; instantiate moe_cell_mxfp4_mma_tpl<1, 4, 0, 168> as k3_cell_mma_w1_situ_c4;
+instantiate moe_cell_mxfp4_mma_tpl<0, 1, 0, 96> as k3_cell_mma_w2_slice_c1; instantiate moe_cell_mxfp4_mma_tpl<0, 2, 0, 128> as k3_cell_mma_w2_slice_c2;
 instantiate moe_cell_mxfp4_mma_tpl<0, 4, 0, 168> as k3_cell_mma_w2_slice_c4; instantiate moe_cell_mxfp4_mma_tpl<0, 4, 1, 168> as k3_cell_mma_w2_slice_c4_stream;
 macro moe_cell_skinny_loop(BATCH, base, tile_stride, t0, t1, sub, act_ptrs, acc) {
     unroll (r = 0..BATCH) { acc[r] = 0.0f; } reg u32x4 w0 = pack_u32x4(0, 0, 0, 0); reg u32x4 w1 = pack_u32x4(0, 0, 0, 0); reg u32 s0 = 0; reg u32 s1 = 0;

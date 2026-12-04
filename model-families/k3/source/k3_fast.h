@@ -40,7 +40,7 @@ static inline int32_t K3MoeCellsMmaFastLaunch(const void *w1_weight, const void 
 	const uint32_t w1_k_tiles = K3_ROUTED_EXPERT_HIDDEN / LM_SKINNY_CELL_TILE_K, half_cells = channels / LM_SKINNY_CELL_NEURONS;
 	const uint32_t w1_col_blocks = half_cells / 4u, max_active = packed_rows < K3_EXPERTS ? packed_rows : K3_EXPERTS;
 	const uint32_t w1_group_bytes = w1_k_tiles * (half_cells * 2u) * LM_CELL_MMA_CELL_BYTES;
-	const SparkGpuError w1_err = (packed_rows <= 1024u ? K3Skl2_k3_cell_mma_w1_situ_c2 : K3Skl2_k3_cell_mma_w1_situ_c4)(
+	const SparkGpuError w1_err = (packed_rows <= 1024u ? K3Skl2_k3_cell_mma_w1_situ_c1 : (packed_rows <= 2048u ? K3Skl2_k3_cell_mma_w1_situ_c2 : K3Skl2_k3_cell_mma_w1_situ_c4))(
 		max_active * w1_col_blocks, 1u, 1u, 0u, 1u, stream, w1_weight, latent_full_bf16, intermediate_bf16, group_row_offset,
 		route_source_token, active_experts, w1_group_bytes, w1_k_tiles, half_cells, K3_ROUTED_EXPERT_HIDDEN, channels,
 		(float)K3_SITU_BETA, (float)K3_SITU_LINEAR_BETA);
@@ -48,15 +48,15 @@ static inline int32_t K3MoeCellsMmaFastLaunch(const void *w1_weight, const void 
 	const uint32_t w2_k_tiles = channels / LM_SKINNY_CELL_TILE_K, w2_total_cells = K3_ROUTED_EXPERT_HIDDEN / LM_SKINNY_CELL_NEURONS;
 	const uint32_t w2_group_bytes = w2_k_tiles * w2_total_cells * LM_CELL_MMA_CELL_BYTES;
 	uint32_t slice_cells = w2_total_cells;
-	if ( (uint64_t)packed_rows * K3_ROUTED_EXPERT_HIDDEN * sizeof(uint16_t) > 16u * 1024u * 1024u )
+	if ( (uint64_t)packed_rows * K3_ROUTED_EXPERT_HIDDEN * sizeof(uint16_t) > 256u * 1024u * 1024u )
 	{
-		uint32_t raw = (uint32_t)((10u * 1024u * 1024u) / ((uint64_t)packed_rows * LM_SKINNY_CELL_NEURONS * sizeof(uint16_t)));
+		uint32_t raw = (uint32_t)((64u * 1024u * 1024u) / ((uint64_t)packed_rows * LM_SKINNY_CELL_NEURONS * sizeof(uint16_t)));
 		raw = (raw / LM_CELL_MMA_BLOCK_CELLS) * LM_CELL_MMA_BLOCK_CELLS;
 		slice_cells = raw < LM_CELL_MMA_BLOCK_CELLS ? LM_CELL_MMA_BLOCK_CELLS : (raw > w2_total_cells ? w2_total_cells : raw);
 	}
 	if ( slice_cells == w2_total_cells )
 	{
-		const SparkGpuError w2_err = (packed_rows <= 2048u ? K3Skl2_k3_cell_mma_w2_slice_c2 : K3Skl2_k3_cell_mma_w2_slice_c4_stream)(
+		const SparkGpuError w2_err = (packed_rows <= 1024u ? K3Skl2_k3_cell_mma_w2_slice_c1 : (packed_rows <= 2048u ? K3Skl2_k3_cell_mma_w2_slice_c2 : K3Skl2_k3_cell_mma_w2_slice_c4_stream))(
 			max_active * (w2_total_cells / LM_CELL_MMA_BLOCK_CELLS), 1u, 1u, 0u, 1u, stream, w2_weight, intermediate_bf16,
 			gate_up_bf16, group_row_offset, active_experts, w2_group_bytes, w2_k_tiles, w2_total_cells, 0u, w2_total_cells, channels);
 		if ( w2_err != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
@@ -139,11 +139,13 @@ static inline int32_t K3SplitKMmaLaunch(const K3SplitKTarget *targets, uint32_t 
 	for ( uint32_t p = 0u; p < count; ++p )
 	{
 		args.t[p] = targets[p]; args.t[p].first_tile = tiles;
-		tiles += (targets[p].n + 31u) / 32u;
+		tiles += (targets[p].n + 63u) / 64u;
 		LmWeightPrefetchNote(stream, targets[p].weight, (uint64_t)targets[p].n * input_dim * sizeof(uint16_t));
 	}
-	args.total_tiles = tiles; args.total_cols = tiles * 32u;
-	if ( (rows <= 32u ? K3Skl2_k3_splitk_mma_32x32 : K3Skl2_k3_splitk_mma_64x32)(tiles, split_k, 1u, 0u, 1u, stream, &args) != SPARK_GPU_SUCCESS )
+	if ( tiles * split_k < 48u && split_k * 2u <= args.k_tiles ) split_k *= 2u;
+	args.split_k = split_k;
+	args.total_tiles = tiles; args.total_cols = tiles * 64u;
+	if ( (rows <= 32u ? K3Skl2_k3_splitk_mma_32x64 : K3Skl2_k3_splitk_mma_64x64)(tiles, split_k, 1u, 0u, 1u, stream, &args) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	if ( situ_out != 0 )
 	{
@@ -172,8 +174,8 @@ static inline int32_t K3WideMmaLaunch(const void *weight, const uint16_t *activa
 	uint32_t rows, uint32_t input_dim, uint32_t output_dim, SparkGpuStream stream)
 {
 	LmWeightPrefetchNote(stream, weight, (uint64_t)output_dim * input_dim * sizeof(uint16_t));
-	return K3_FAST_OK((rows <= 32u ? K3Skl2_k3_wide_mma_32x32 : K3Skl2_k3_wide_mma_64x32)(
-		(output_dim + 31u) / 32u, 1u, 1u, 0u, 1u, stream, weight, activation, output_bf16, rows, input_dim, output_dim));
+	return K3_FAST_OK((rows <= 32u ? K3Skl2_k3_wide_mma_32x64 : K3Skl2_k3_wide_mma_64x64)(
+		(output_dim + 63u) / 64u, 1u, 1u, 0u, 1u, stream, weight, activation, output_bf16, rows, input_dim, output_dim));
 }
 
 static inline int32_t K3IndexQMmaWideSkipLaunch(const void *weight, const uint16_t *activation, uint16_t *output,
