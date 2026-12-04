@@ -110,9 +110,8 @@ macro e55_multimax_apply_ptr(x, ranges, ts, out_y) {
 @pdl @concept(head) kernel[E55_BLK256, 48] e55_multimax_f32_256(
     global f32* values, global f32* ranges, global f32* ts, u64 count) {
     acqbulk();
-    reg u32 n = u64_lo(count);
-    reg u32 step = grid_x() * E55_BLK256;
-    for (reg u32 i = ctaid_x() * E55_BLK256 + tid_x(); i < n; i += step) {
+    reg u64 step = mul_wide_u32(grid_x(), E55_BLK256);
+    for (reg u64 i = mul_wide_u32(ctaid_x(), E55_BLK256) + u32_to_u64(tid_x()); i < count; i += step) {
         reg u64 p = ptr_add(values, i, 4);
         reg f32 x = u32_as_f32(ldg32_stream(p));
         if (x > u32_as_f32(0xFF7FFFFF)) {
@@ -201,6 +200,12 @@ macro e55_pdl_2d_prologue(rows, heads, out_row, out_h, out_tid) {
     out_tid = tid_x();
 }
 
+macro e55_bf16x2_sig_gate(x0, x1, gv, out_p) {
+    reg u32 gp_ = gv; reg f32 s0_ = 0.0f; reg f32 s1_ = 0.0f;
+    sigmoid_exact_f32(bf16_lo(gp_), s0_); sigmoid_exact_f32(bf16_hi(gp_), s1_);
+    out_p = pack_bf16x2(x0 * bf16_lo(f32_to_bf16(s0_)), x1 * bf16_lo(f32_to_bf16(s1_)));
+}
+
 @pdl @concept(attention) kernel[E55_BLK256, 64] e55_vha_v_post_256(
     global u16* o_bf16, global u16* v_local, global f32* z_f32,
     global u16* gate_bf16, global f32* inv_freq, global u32* positions,
@@ -228,12 +233,7 @@ macro e55_pdl_2d_prologue(rows, heads, out_row, out_h, out_tid) {
         reg u32 out_p = pack_bf16x2(y0, y1);
         if (mode == 1) {
             if (d0 >= nope_dim) { e55_rope_pair(out_p, 0.0f - pos_f, inv_freq, (d0 - nope_dim) >> 1, out_p); }
-        } else if (mode == 2) {
-            reg u32 gp = ldg32_persist(ptr_add(gh, p, 4));
-            reg f32 s0 = 0.0f; reg f32 s1 = 0.0f;
-            sigmoid_exact_f32(bf16_lo(gp), s0); sigmoid_exact_f32(bf16_hi(gp), s1);
-            out_p = pack_bf16x2(bf16_lo(out_p) * bf16_lo(f32_to_bf16(s0)), bf16_hi(out_p) * bf16_lo(f32_to_bf16(s1)));
-        }
+        } else if (mode == 2) { e55_bf16x2_sig_gate(bf16_lo(out_p), bf16_hi(out_p), ldg32_persist(ptr_add(gh, p, 4)), out_p); }
         stg32(ptr_add(oh, p, 4), out_p);
     }
     preexit();
@@ -253,14 +253,9 @@ macro e55_pdl_2d_prologue(rows, heads, out_row, out_h, out_tid) {
     reg u64 pg = ptr_add(gate_bf16, row * half_s, 4);
     reg u64 po = ptr_add(out_bf16, row * half_s, 4);
     for (reg u32 p = tid_x(); p < half_s; p += E55_BLK256) {
-        reg u32 a = ldg32_persist(ptr_add(p0, p, 4));
-        reg u32 b = ldg32_persist(ptr_add(p1, p, 4));
-        reg u32 g = ldg32_persist(ptr_add(pg, p, 4));
-        reg f32 s0 = 0.0f; reg f32 s1 = 0.0f;
-        sigmoid_exact_f32(bf16_lo(g), s0); sigmoid_exact_f32(bf16_hi(g), s1);
-        reg f32 z0 = bf16_lo(f32_to_bf16(bf16_lo(a) + bf16_lo(b)));
-        reg f32 z1 = bf16_lo(f32_to_bf16(bf16_hi(a) + bf16_hi(b)));
-        stg32(ptr_add(po, p, 4), pack_bf16x2(z0 * bf16_lo(f32_to_bf16(s0)), z1 * bf16_lo(f32_to_bf16(s1))));
+        reg u32 a = ldg32_persist(ptr_add(p0, p, 4)); reg u32 b = ldg32_persist(ptr_add(p1, p, 4)); reg u32 op = 0;
+        e55_bf16x2_sig_gate(bf16_lo(f32_to_bf16(bf16_lo(a) + bf16_lo(b))), bf16_lo(f32_to_bf16(bf16_hi(a) + bf16_hi(b))), ldg32_persist(ptr_add(pg, p, 4)), op);
+        stg32(ptr_add(po, p, 4), op);
     }
     preexit();
 }
@@ -335,7 +330,7 @@ macro e55_norm_rope_512(p0, p1, norm_w, inv_freq, rope_pos_f, eps, s_red, s_out,
         if (r_beg + kn < r_end) { r_end = r_beg + kn; }
     }
     reg u32 rslot = ldg32_persist(ptr_add(rec_slot, ln, 4));
-    reg u64 lbase = ptr_add(ptr_add(rec_base, mul_wide_u32(rslot, u64_lo(rec_stride)), 1), u64_lo(layer_off), 1);
+    reg u64 lbase = ptr_add(rec_base, u32_to_u64(rslot) * rec_stride + layer_off, 1);
     reg u64 cstate = ptr_add(lbase, 131072, 1);
     reg f32 m0 = u32_as_f32(ldg32_stream(ptr_add(cstate, tid, 4)));
     reg f32 l0 = u32_as_f32(ldg32_stream(ptr_add(cstate, 512 + tid, 4)));
@@ -415,7 +410,7 @@ macro e55_norm_rope_512(p0, p1, norm_w, inv_freq, rope_pos_f, eps, s_red, s_out,
         reg u32 wf_row = ldg32_persist(ptr_add(seq_row_indices, rb, 4));
         reg u32 wave_first = ldg32_persist(ptr_add(positions, wf_row, 4));
         reg u32 rslot = ldg32_persist(ptr_add(rec_slot, ln, 4));
-        reg u64 lring = ptr_add(ptr_add(rec_base, mul_wide_u32(rslot, u64_lo(rec_stride)), 1), u64_lo(layer_off), 1);
+        reg u64 lring = ptr_add(rec_base, u32_to_u64(rslot) * rec_stride + layer_off, 1);
         reg u32 k0 = (pos + 1 > 128) ? (pos + 1 - 128) : 0;
         for (reg u32 kp_pos = k0; kp_pos <= pos; kp_pos += 1) {
             reg u64 kp = ptr_add(lring, (kp_pos & 127) * 512, 2);
@@ -427,7 +422,7 @@ macro e55_norm_rope_512(p0, p1, norm_w, inv_freq, rope_pos_f, eps, s_red, s_out,
         }
         e55_sink_step(u32_as_f32(ldg32_persist(ptr_add(attn_sink, lh, 4))), rmax, rsum, acc0, acc1);
     }
-    reg u64 dst = ptr_add(ptr_add(records_send, owner, u64_lo(partial_stride) << 2), (row * local_heads + lh) * 514, 4);
+    reg u64 dst = ptr_add(records_send, u32_to_u64(owner) * partial_stride + mul_wide_u32(row * local_heads + lh, 514), 4);
     stg32(ptr_add(dst, 2 + tid, 4), f32_as_u32(acc0));
     stg32(ptr_add(dst, 258 + tid, 4), f32_as_u32(acc1));
     if (tid == 0) { stg32(dst, f32_as_u32(rmax)); stg32(ptr_add(dst, 1, 4), f32_as_u32(rsum)); }
@@ -772,7 +767,7 @@ instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
     reg f32 v0 = bf16_lo(ldg16_persist(ptr_add(kv_raw, row * 512 + tid, 2)));
     reg f32 v1 = bf16_lo(ldg16_persist(ptr_add(kv_raw, row * 512 + 256 + tid, 2)));
     e55_norm_rope_512(v0, v1, kv_norm, inv_freq, u32_to_f32(pos), eps, s_red, s_row, tid, warp_id(), lane_id());
-    reg u64 dst = ptr_add(ptr_add(ldg64_u64(cache_ptr_ptr), u64_lo(layer_off), 2), sl * 512, 2);
+    reg u64 dst = ptr_add(ldg64_u64(cache_ptr_ptr), layer_off + mul_wide_u32(sl, 512), 2);
     stg32(ptr_add(dst, tid, 4), lds32(s_row, tid));
     preexit();
 }
@@ -789,7 +784,7 @@ instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
     reg u64 qp = ptr_add(q_bf16, q_idx * 512, 2);
     reg f32 q0 = bf16_lo(ldg16_persist(ptr_add(qp, tid, 2)));
     reg f32 q1 = bf16_lo(ldg16_persist(ptr_add(qp, 256 + tid, 2)));
-    reg u64 cbase = ptr_add(ldg64_u64(cache_ptr_ptr), u64_lo(layer_off), 2);
+    reg u64 cbase = ptr_add(ldg64_u64(cache_ptr_ptr), layer_off, 2);
     reg u32 k_start = ldg32_persist(start_ptr); reg u32 k_bat = ldg32_persist(block_at_ptr);
     reg u32 masked = ldg32_persist(masked_ptr);
     reg f32 rmax = u32_as_f32(0xFF800000); reg f32 rsum = 0.0f;
@@ -821,11 +816,9 @@ instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
     reg u64 po = ptr_add(o_gate, (row * o_width + col_off) >> 1, 4);
     reg u64 pd = ptr_add(woa_gated, (row * o_width + col_off) >> 1, 4);
     for (reg u32 p = tid_x(); p < half_l; p += E55_BLK256) {
-        reg u32 xv = ldg32_persist(ptr_add(pg, p, 4));
-        reg u32 gv = ldg32_persist(ptr_add(po, p, 4));
-        reg f32 s0 = 0.0f; reg f32 s1 = 0.0f;
-        sigmoid_exact_f32(bf16_lo(gv), s0); sigmoid_exact_f32(bf16_hi(gv), s1);
-        stg32(ptr_add(pd, p, 4), pack_bf16x2(bf16_lo(xv) * bf16_lo(f32_to_bf16(s0)), bf16_hi(xv) * bf16_lo(f32_to_bf16(s1))));
+        reg u32 xv = ldg32_persist(ptr_add(pg, p, 4)); reg u32 op = 0;
+        e55_bf16x2_sig_gate(bf16_lo(xv), bf16_hi(xv), ldg32_persist(ptr_add(po, p, 4)), op);
+        stg32(ptr_add(pd, p, 4), op);
     }
     preexit();
 }

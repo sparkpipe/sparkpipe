@@ -34,19 +34,14 @@ static const SpTensorMeta *SpDflash2FindFirst(const SpCheckpoint *ckpt, const ch
 
 static bool SpDflash2EmitTargetBf16(SpRankWriter *w, const SpCheckpoint *ckpt, const SpTensorMeta *tm, const char *dst_name)
 {
-    const uint8_t *raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
-    uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE], d;
-    uint64_t elems = 1u;
-    if (tm->ndim == 0u || tm->ndim > SPARK_NAMED_PACK_MAX_SHAPE) return false;
-    for (d = 0u; d < tm->ndim; ++d)
-    {
-        shape[d] = (uint32_t)tm->shape[d];
-        elems *= tm->shape[d];
-    }
+    const uint8_t *raw;
+    uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE];
+    uint64_t elems = 0u;
+    if (tm == 0 || tm->ndim == 0u || !SpTensorShapeSpan(tm, shape, &elems) || elems > (uint64_t)(SIZE_MAX / sizeof(uint16_t)))
+        return false;
+    raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
     if (tm->dtype == SP_DTYPE_BF16)
-    {
         return SpWriterAppendEntry(w, dst_name, "bf16", shape, tm->ndim, raw, (size_t)(tm->data_end - tm->data_begin), false, 0.0f);
-    }
     if (tm->dtype == SP_DTYPE_F32 || tm->dtype == SP_DTYPE_F16)
     {
         uint16_t *buf = (uint16_t *)malloc((size_t)elems * sizeof(uint16_t));
@@ -94,11 +89,11 @@ static int SpCmdPackDflash2(int argc, char **argv)
     const char *draft_dir = 0, *target_dir = 0, *out_path = 0, *embed_name = 0, *head_name = 0;
     char cfg_path[SP_PATH_CAP];
     char *cfg_raw = 0, *cfg_json = 0;
-    size_t cfg_len = 0u, ti;
+    size_t cfg_len = 0u, jlen = 0u, jcap = 0u, ti;
     SpCheckpoint draft_ckpt, target_ckpt;
     SpRankWriter w;
     bool ok = true;
-    int i;
+    int i, nc, nf, np;
     memset(&draft_ckpt, 0, sizeof(draft_ckpt));
     memset(&target_ckpt, 0, sizeof(target_ckpt));
     memset(&w, 0, sizeof(w));
@@ -116,8 +111,14 @@ static int SpCmdPackDflash2(int argc, char **argv)
         fprintf(stderr, "usage: sparkpipe_pack pack-dflash2 --draft-source <dir> --target-source <dir> --out <pack_path> [--embed-name <t>] [--head-name <t>]\n");
         return 2;
     }
-    snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", draft_dir);
-    if (SparkReadEntireFile(cfg_path, &cfg_raw, &cfg_len) != SPARK_STATUS_OK ||
+    nc = snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", draft_dir);
+    nf = snprintf(w.final_path, sizeof(w.final_path), "%s", out_path);
+    np = snprintf(w.payload_path, sizeof(w.payload_path), "%s.payload", out_path);
+    if (nc <= 0 || (size_t)nc >= sizeof(cfg_path) ||
+        nf <= 0 || (size_t)nf >= sizeof(w.final_path) ||
+        np <= 0 || (size_t)np >= sizeof(w.payload_path) ||
+        SparkReadEntireFile(cfg_path, &cfg_raw, &cfg_len) != SPARK_STATUS_OK ||
+        !SpValidateJsonObject(cfg_raw, cfg_len) ||
         !SpDflash2MakeParentDir(out_path) ||
         !SpCheckpointLoad(draft_dir, &draft_ckpt) ||
         !SpCheckpointLoad(target_dir, &target_ckpt))
@@ -125,8 +126,6 @@ static int SpCmdPackDflash2(int argc, char **argv)
         free(cfg_raw); SpCheckpointDestroy(&draft_ckpt); SpCheckpointDestroy(&target_ckpt);
         return 1;
     }
-    snprintf(w.final_path, sizeof(w.final_path), "%s", out_path);
-    snprintf(w.payload_path, sizeof(w.payload_path), "%s.payload", out_path);
     w.payload_fp = fopen(w.payload_path, "wb");
     ok = (w.payload_fp != 0);
     for (ti = 0u; ok && ti < draft_ckpt.tensor_count; ++ti)
@@ -134,14 +133,13 @@ static int SpCmdPackDflash2(int argc, char **argv)
         const SpTensorMeta *tm = &draft_ckpt.tensors[ti];
         const uint8_t *raw = draft_ckpt.shards[tm->shard_index].base + tm->data_begin;
         const char *kind = SpDflash2SrcKind(tm->dtype);
-        uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE], d;
-        if (kind == 0 || tm->ndim > SPARK_NAMED_PACK_MAX_SHAPE)
+        uint32_t shape[SPARK_NAMED_PACK_MAX_SHAPE];
+        if (kind == 0 || !SpTensorShapeSpan(tm, shape, 0))
         {
             fprintf(stderr, "sparkpipe_pack pack-dflash2: unsupported draft tensor %s dtype=%s ndim=%u\n",
                 tm->name, SpSrcDtypeName(tm->dtype), tm->ndim);
             ok = false; break;
         }
-        for (d = 0u; d < tm->ndim; ++d) shape[d] = (uint32_t)tm->shape[d];
         ok = SpWriterAppendEntry(&w, tm->name, kind, shape, tm->ndim, raw, (size_t)(tm->data_end - tm->data_begin), false, 0.0f);
     }
     if (ok)
@@ -155,16 +153,12 @@ static int SpCmdPackDflash2(int argc, char **argv)
     }
     if (ok)
     {
-        cfg_json = (char *)malloc(cfg_len + 64u);
-        if (cfg_json == 0) ok = false;
-        else
-        {
-            snprintf(cfg_json, cfg_len + 64u, "\"checkpoint_config\":%.*s", (int)cfg_len, cfg_raw);
-            ok = SpWriterFinalizeJson(&w, cfg_json, "bf16");
-            if (ok) printf("WROTE %s tensors=%zu\n", w.final_path, w.entry_count);
-        }
+        ok = SpAppendStr(&cfg_json, &jlen, &jcap, "\"checkpoint_config\":") &&
+             SpAppendStr(&cfg_json, &jlen, &jcap, cfg_raw) &&
+             SpWriterFinalizeJson(&w, cfg_json, "bf16");
+        if (ok) printf("WROTE %s tensors=%zu\n", w.final_path, w.entry_count);
     }
-    else SpWriterCleanupPayload(&w);
+    if (!ok) SpWriterCleanupPayload(&w);
     free(cfg_json); free(cfg_raw); free(w.entries);
     SpCheckpointDestroy(&target_ckpt); SpCheckpointDestroy(&draft_ckpt);
     return ok ? 0 : 1;
