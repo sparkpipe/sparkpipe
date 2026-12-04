@@ -73,36 +73,48 @@ static inline int32_t LmStreamGemmValidateC(LmWeightFormat fmt, const LmStreamGe
 	return LM_LAUNCH_OK;
 }
 
+static inline int32_t LmStreamGemmFast128C(LmWeightFormat fmt, const LmStreamGemmArguments *a, uint32_t mps, SparkGpuStream s)
+{
+	const uint32_t mt = (a->rows + 127u) / 128u, nt = (a->output_dimension + 127u) / 128u;
+	if ( a->group_row_offset != 0 || a->output_bf16 == 0 || a->output_f32 != 0 || a->output_column_offset != 0u || a->output_row_stride != a->output_dimension || a->rows <= 96u || mt * nt < mps ) return LM_LAUNCH_ERR_SHAPE;
+	if ( (fmt == LM_FMT_BF16 || fmt == LM_FMT_BF16_B32) && (a->input_dimension & 63u) == 0u ) {
+		const SparkGpuArg ga[6] = { SparkGpuArgP(a->weight), SparkGpuArgP(a->activation), SparkGpuArgP(a->output_bf16), SparkGpuArgU32(a->rows), SparkGpuArgU32(a->input_dimension), SparkGpuArgU32(a->output_dimension) };
+		return LinearSkl2LaunchArgs(LINEARSKL2_std_gemm_bf16_128x128, mt * nt, 1u, 1u, 256u, 1u, 98304u, s, ga, 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	}
+	if ( (fmt == LM_FMT_FP8 || fmt == LM_FMT_MXFP8) && (a->input_dimension & 127u) == 0u && a->scale.row_group_stride_entries == a->input_dimension / (fmt == LM_FMT_FP8 ? 128u : 32u) && (fmt == LM_FMT_FP8 || ((uintptr_t)a->scale.data & 3u) == 0u) ) {
+		struct { const uint8_t *w[4]; const void *sc[4]; uint16_t *out[4]; uint32_t n[4]; uint32_t tp[5]; uint32_t cnt; } ma;
+		memset(&ma, 0, sizeof(ma)); ma.w[0] = a->weight; ma.sc[0] = a->scale.data; ma.out[0] = a->output_bf16; ma.n[0] = a->output_dimension; ma.tp[1] = nt; ma.cnt = 1u;
+		const SparkGpuArg ga[4] = { SparkGpuArgBuf(&ma, 136u, 8u), SparkGpuArgP(a->activation), SparkGpuArgU32(a->rows), SparkGpuArgU32(a->input_dimension) };
+		return LinearSkl2LaunchArgs(fmt == LM_FMT_FP8 ? LINEARSKL2_std_gemm_multi_fp8_128x128 : LINEARSKL2_std_gemm_multi_mxfp8_128x128, nt, mt, 1u, 256u, 1u, 98304u, s, ga, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	}
+	return LM_LAUNCH_ERR_SHAPE;
+}
+
 static inline int32_t LmStreamGemmLaunchC(LmWeightFormat fmt, const LmStreamGemmArguments *args, uint32_t multiprocessors, SparkGpuStream stream)
 {
 	int32_t status = LmStreamGemmValidateC(fmt, args, multiprocessors);
 	uint32_t n_tiles, gx, gy, gz, mode_flags, rows_or_groups, w_grp_chunks;
 	if ( status != LM_LAUNCH_OK ) return status;
-	n_tiles = (args->output_dimension + 63u) / 64u;
-	gx = n_tiles; gy = (args->rows + 63u) / 64u; gz = 1u;
+	if ( (status = LmStreamGemmFast128C(fmt, args, multiprocessors, stream)) != LM_LAUNCH_ERR_SHAPE ) return status;
+	n_tiles = (args->output_dimension + 63u) / 64u; gx = n_tiles; gy = (args->rows + 63u) / 64u; gz = 1u;
 	mode_flags = 0u; rows_or_groups = args->rows;
-	if ( args->group_row_offset != 0 )
-	{
+	if ( args->group_row_offset != 0 ) {
 		uint32_t slots = (uint32_t)(((uint64_t)args->rows + (uint64_t)args->groups * 64u - 1u) / ((uint64_t)args->groups * 64u));
 		if ( slots < 1u ) slots = 1u;
 		if ( slots > 8u ) slots = 8u;
-		gy = args->groups; gz = slots;
-		mode_flags = 1u | (slots << 8u);
-		rows_or_groups = args->groups;
+		gy = args->groups; gz = slots; mode_flags = 1u | (slots << 8u); rows_or_groups = args->groups;
 	}
 	w_grp_chunks = (uint32_t)(args->weight_group_bytes >> 4u);
 	{
 		const SparkGpuArg ga[21] = {
 			SparkGpuArgP(args->weight), SparkGpuArgP(args->activation), SparkGpuArgP(args->output_bf16), SparkGpuArgP(args->output_f32), SparkGpuArgP(0),
-			SparkGpuArgP(args->scale.data), SparkGpuArgP(args->scale.global_data),
-			SparkGpuArgP(args->group_row_offset), SparkGpuArgP(args->source_row_map), SparkGpuArgP(0),
+			SparkGpuArgP(args->scale.data), SparkGpuArgP(args->scale.global_data), SparkGpuArgP(args->group_row_offset), SparkGpuArgP(args->source_row_map), SparkGpuArgP(0),
 			SparkGpuArgU32(w_grp_chunks), SparkGpuArgU32((uint32_t)args->scale.group_stride_entries), SparkGpuArgU32((uint32_t)args->scale.row_group_stride_entries),
 			SparkGpuArgU32(1u), SparkGpuArgU32(mode_flags), SparkGpuArgU32(rows_or_groups), SparkGpuArgU32(0xffffffffu),
 			SparkGpuArgU32(args->input_dimension), SparkGpuArgU32(args->output_dimension), SparkGpuArgU32(args->output_row_stride), SparkGpuArgU32(args->output_column_offset)
 		};
 		LmLinearSkl2CheckGemmArgs(ga, 21u);
-		if ( LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt), gx, gy, gz, 128u, 1u, 0u, stream, ga, 21u) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
+		if ( LinearSkl2LaunchArgs(LmLinearSkl2GemmId(fmt), gx, gy, gz, 128u, 1u, 0u, stream, ga, 21u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
 	return LM_LAUNCH_OK;
 }
@@ -111,29 +123,16 @@ static inline int32_t LmStreamGemmGroupedC(LmWeightFormat fmt, const void *weigh
 	uint16_t *output_bf16, const uint32_t *group_row_offset, const uint32_t *source_row_map, uint32_t groups, uint32_t packed_rows,
 	uint32_t input_dimension, uint32_t output_dimension, uint32_t multiprocessors, SparkGpuStream stream)
 {
-	LmStreamGemmArguments args;
-	memset(&args, 0, sizeof(args));
-	args.activation = activation; args.weight = (const uint8_t *)weight;
-	args.group_row_offset = group_row_offset; args.source_row_map = source_row_map;
-	args.output_bf16 = output_bf16; args.scale = scale;
-	args.weight_group_bytes = (uint64_t)output_dimension * input_dimension * LmFormatInfo(fmt).stream_elem_bytes;
-	args.rows = packed_rows; args.groups = groups;
-	args.input_dimension = input_dimension; args.output_dimension = output_dimension; args.output_row_stride = output_dimension;
+	LmStreamGemmArguments args = { activation, (const uint8_t *)weight, group_row_offset, source_row_map, output_bf16, 0, scale,
+		(uint64_t)output_dimension * input_dimension * LmFormatInfo(fmt).stream_elem_bytes, packed_rows, groups, input_dimension, output_dimension, output_dimension, 0u };
 	return LmStreamGemmLaunchC(fmt, &args, multiprocessors, stream);
 }
-
 static inline int32_t LmStreamGemmDenseC(LmWeightFormat fmt, const void *weight, LmScaleTensor scale, const uint16_t *activation,
 	uint16_t *output_bf16, float *output_f32, uint32_t rows, uint32_t input_dimension, uint32_t output_dimension,
 	uint32_t output_row_stride, uint32_t output_column_offset, uint32_t multiprocessors, SparkGpuStream stream)
 {
-	LmStreamGemmArguments args;
-	memset(&args, 0, sizeof(args));
-	args.activation = activation; args.weight = (const uint8_t *)weight;
-	args.output_bf16 = output_bf16; args.output_f32 = output_f32; args.scale = scale;
-	args.weight_group_bytes = (uint64_t)output_dimension * input_dimension * LmFormatInfo(fmt).stream_elem_bytes;
-	args.rows = rows; args.groups = 1u;
-	args.input_dimension = input_dimension; args.output_dimension = output_dimension;
-	args.output_row_stride = output_row_stride != 0u ? output_row_stride : output_dimension;
-	args.output_column_offset = output_column_offset;
+	LmStreamGemmArguments args = { activation, (const uint8_t *)weight, 0, 0, output_bf16, output_f32, scale,
+		(uint64_t)output_dimension * input_dimension * LmFormatInfo(fmt).stream_elem_bytes, rows, 1u, input_dimension, output_dimension,
+		output_row_stride != 0u ? output_row_stride : output_dimension, output_column_offset };
 	return LmStreamGemmLaunchC(fmt, &args, multiprocessors, stream);
 }

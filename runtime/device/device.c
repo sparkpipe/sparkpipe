@@ -18,8 +18,10 @@ _Static_assert(1 DEVICE_PROPERTIES(DEVICE_PROPERTY_ONE_BIT),"every device proper
 _Static_assert((0u DEVICE_PROPERTIES(DEVICE_PROPERTY_OR)) == (0u DEVICE_PROPERTIES(DEVICE_PROPERTY_SUM)),"no two device properties share a bit");
 #define DEVICE_RECORDING_POLL_NS 50000
 
+static void DeviceProgramOpsEnsure(void);
 static void DeviceProgramOpsLoad(void);
 static void DeviceProgramOpsUnload(void);
+static void DeviceProgramOpStamp(uint32_t op, SparkDeviceQueue *queue);
 
 typedef struct SparkDeviceSlot {
 	SparkDeviceAllocation *allocation;
@@ -891,6 +893,7 @@ SparkStatus SparkDeviceCopy(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 	SparkDeviceDirection direction;
 	int32_t target_slot, origin_slot;
 	SparkStatus status;
+	DeviceProgramOpsEnsure();
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("copy",0);
 	if ( status == SPARK_STATUS_OK )
@@ -934,6 +937,7 @@ SparkStatus SparkDeviceCopy(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 		else {
 			DeviceStamp(target,target_slot,queue->id,queue->submitted);
 			DeviceStamp(origin,origin_slot,queue->id,queue->submitted);
+			DeviceProgramOpStamp(SPARK_DEVICE_PROGRAM_OP_COPY,queue);
 		}
 	}
 	pthread_mutex_unlock(&device_mutex);
@@ -995,6 +999,7 @@ SparkStatus SparkDeviceCopyAddresses(SparkDeviceQueue *queue, SparkDeviceAddress
 	uint32_t target_mapped = 0u, origin_mapped = 0u;
 	int32_t target_slot = 0, origin_slot = 0;
 	SparkStatus status;
+	DeviceProgramOpsEnsure();
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("copy_addresses",0);
 	if ( status == SPARK_STATUS_OK )
@@ -1026,6 +1031,7 @@ SparkStatus SparkDeviceCopyAddresses(SparkDeviceQueue *queue, SparkDeviceAddress
 		else {
 			if ( target != 0 ) DeviceStamp(target,target_slot,queue->id,queue->submitted);
 			if ( origin != 0 ) DeviceStamp(origin,origin_slot,queue->id,queue->submitted);
+			DeviceProgramOpStamp(SPARK_DEVICE_PROGRAM_OP_COPY,queue);
 		}
 	}
 	pthread_mutex_unlock(&device_mutex);
@@ -1037,6 +1043,7 @@ SparkStatus SparkDeviceFill(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 	SparkDeviceAllocation *target = 0;
 	int32_t target_slot, unused_slot;
 	SparkStatus status;
+	DeviceProgramOpsEnsure();
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("fill",0);
 	if ( status == SPARK_STATUS_OK )
@@ -1065,8 +1072,10 @@ SparkStatus SparkDeviceFill(SparkDeviceQueue *queue, SparkDeviceRange destinatio
 		status = SparkDeviceBackendFill(queue,target,destination.offset,value,bytes);
 		if ( status != SPARK_STATUS_OK )
 			queue->submitted--;
-		else
+		else {
 			DeviceStamp(target,target_slot,queue->id,queue->submitted);
+			DeviceProgramOpStamp(SPARK_DEVICE_PROGRAM_OP_FILL,queue);
+		}
 	}
 	pthread_mutex_unlock(&device_mutex);
 	return(status);
@@ -1856,8 +1865,7 @@ SparkStatus SparkDeviceProgramFinish(SparkDeviceQueue *queue, SparkDeviceProgram
 	if ( out == 0 )
 		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"program_finish",0,0,"needs an output"));
 	*out = 0;
-	if ( __atomic_load_n(&device_initialized,__ATOMIC_ACQUIRE) != 0u && SparkDeviceBackendProgramLowersCopies() != 0u )
-		DeviceProgramOpsLoad();
+	DeviceProgramOpsEnsure();
 	pthread_mutex_lock(&device_mutex);
 	status = DeviceReady("program_finish",0);
 	if ( status == SPARK_STATUS_OK )
@@ -2079,6 +2087,17 @@ static SparkDeviceKernel *device_program_op_kernels[2];
 static uint32_t device_program_ops_tried;
 static char device_program_ops_failure[SPARK_DEVICE_ERROR_TEXT_BYTES];
 
+static void DeviceProgramOpsEnsure(void)
+{
+	if ( __atomic_load_n(&device_initialized,__ATOMIC_ACQUIRE) != 0u && SparkDeviceBackendProgramLowersCopies() != 0u && __atomic_load_n(&device_program_ops_tried,__ATOMIC_ACQUIRE) == 0u ) DeviceProgramOpsLoad();
+}
+static void DeviceProgramOpStamp(uint32_t op, SparkDeviceQueue *queue)
+{
+	SparkDeviceKernel *k = op < 2u ? device_program_op_kernels[op] : 0;
+	int32_t slot = k != 0 ? DeviceStampsSlot(k->stamps,queue->id) : -1;
+	if ( slot >= 0 ) DeviceStampAt(k->stamps,slot,queue->id,queue->submitted);
+}
+
 static void DeviceProgramOpsLoad(void)
 {
 	static const char *const names[2] = {DEVICE_PROGRAM_COPY_KERNEL,DEVICE_PROGRAM_FILL_KERNEL};
@@ -2113,7 +2132,7 @@ static void DeviceProgramOpsLoad(void)
 		device_program_op_kernels[0] = kernels[0];
 		device_program_op_kernels[1] = kernels[1];
 		snprintf(device_program_ops_failure,sizeof(device_program_ops_failure),"%s",failure);
-		device_program_ops_tried = 1u;
+		__atomic_store_n(&device_program_ops_tried,1u,__ATOMIC_RELEASE);
 		pthread_mutex_unlock(&device_mutex);
 	}
 	pthread_mutex_unlock(&device_program_ops_lock);
@@ -2135,7 +2154,7 @@ static void DeviceProgramOpsUnload(void)
 		library = device_program_ops;
 		memset(device_program_op_kernels,0,sizeof(device_program_op_kernels));
 		device_program_ops = 0;
-		device_program_ops_tried = 0u;
+		__atomic_store_n(&device_program_ops_tried,0u,__ATOMIC_RELEASE);
 	}
 	pthread_mutex_unlock(&device_mutex);
 	for ( op = 0u; op < 2u; op++ )
@@ -2150,7 +2169,7 @@ static void DeviceProgramOpsUnload(void)
 		if ( kernels[0] != 0 ) device_program_op_kernels[0] = kernels[0];
 		if ( kernels[1] != 0 ) device_program_op_kernels[1] = kernels[1];
 		if ( library != 0 ) device_program_ops = library;
-		device_program_ops_tried = 1u;
+		__atomic_store_n(&device_program_ops_tried,1u,__ATOMIC_RELEASE);
 		pthread_mutex_unlock(&device_mutex);
 	}
 	pthread_mutex_unlock(&device_program_ops_lock);

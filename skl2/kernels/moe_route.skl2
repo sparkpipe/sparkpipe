@@ -603,7 +603,8 @@ macro moe_d41_shared_src_ptr(has_sp, shared_partial, received, src, row, hidden_
 instantiate moe_sum_gathered_tpl<1> as d41_sum_sources_f32_256; instantiate moe_sum_gathered_tpl<0> as d41_sum_gathered_256;
 macro ling_group_top2_sum(sv, experts, per_g, grp, lane, out_sum) {
     reg f32 m1 = u32_as_f32(0xFF800000); reg f32 m2 = u32_as_f32(0xFF800000);
-    unroll (j = 0..16) { reg u32 e = lane + (j << 5); if (e < experts) { reg u32 eg = 0; reg u32 er = 0; u32_divmod(e, per_g, eg, er); if (eg == grp) { reg f32 v = sv[j]; if (v > m1) { m2 = m1; m1 = v; } else if (v > m2) { m2 = v; } } } }
+    reg u32 lo_ = grp * per_g; reg u32 hi_ = lo_ + per_g; if (hi_ > experts) { hi_ = experts; }
+    unroll (j = 0..16) { reg u32 e = lane + (j << 5); if (e >= lo_ && e < hi_) { reg f32 v = sv[j]; if (v > m1) { m2 = m1; m1 = v; } else if (v > m2) { m2 = v; } } }
     unroll (sh = 0..5) { reg f32 om1 = shfl_down(m1, 16 >> sh); reg f32 om2 = shfl_down(m2, 16 >> sh); if (om1 > m1) { m2 = maxf(m1, om2); m1 = om1; } else { m2 = maxf(m2, om1); } }
     out_sum = m1 + m2;
 }
@@ -613,9 +614,14 @@ macro ling_group_pick_open(gsc, groups, topk_groups, out_mask) {
 }
 macro ling_group_mask_warp(sv, kh, experts, groups, topk_groups, lane) {
     reg u32 per_g = 0; reg u32 gr = 0; u32_divmod(experts, groups, per_g, gr); reg f32 gsc[8]; unroll (g = 0..8) { gsc[g] = u32_as_f32(0xFF800000); }
-    unroll (g = 0..8) { if (g < groups) { ling_group_top2_sum(sv, experts, per_g, g, lane, gsc[g]); } }
+    for (reg u32 g = 0; g < groups; g += 1) {
+        reg f32 gs_ = 0.0f; ling_group_top2_sum(sv, experts, per_g, g, lane, gs_);
+        unroll (gi = 0..8) { if (g == gi) { gsc[gi] = gs_; } } }
     reg u32 open_m = 0; if (lane == 0) { ling_group_pick_open(gsc, groups, topk_groups, open_m); } open_m = shfl_idx(open_m, 0);
-    unroll (j = 0..16) { reg u32 e = lane + (j << 5); if (e < experts) { reg u32 eg = 0; reg u32 er = 0; u32_divmod(e, per_g, eg, er); if (((open_m >> eg) & 1) == 0) { kh[j] = 0; } } }
+    for (reg u32 g = 0; g < groups; g += 1) {
+        if (((open_m >> g) & 1) == 0) {
+            reg u32 lo_ = g * per_g; reg u32 hi_ = lo_ + per_g;
+            unroll (j = 0..16) { reg u32 e = lane + (j << 5); if (e >= lo_ && e < hi_) { kh[j] = 0; } } } }
 }
 macro moe_warp_pick_best(N_SLOTS, sc, ck, lane, fault, out_e, out_s) {
     reg u32 bk_ = 0; reg u32 bi_ = 0; unroll (j_ = 0..N_SLOTS) { u32_argmax_step(ck[j_], 0xFFFFFFFF - (lane + (j_ << 5)), bk_, bi_); }

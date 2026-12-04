@@ -152,23 +152,22 @@ static inline int32_t GemmaLaunchMma(uint32_t tm, uint32_t tn, uint32_t threads,
 	const uint32_t nt = (n0 + tn - 1u) / tn + (n1 != 0u ? (n1 + tn - 1u) / tn : 0u);
 	const SparkGpuArg a[9] = { SparkGpuArgP(w0), SparkGpuArgP(w1), SparkGpuArgP(src), SparkGpuArgP(o0), SparkGpuArgP(o1),
 		SparkGpuArgU32(rows), SparkGpuArgU32(K), SparkGpuArgU32(n0), SparkGpuArgU32(n1) };
-	return Gemma4Skl2LaunchArgs(id, ((rows + tm - 1u) / tm) * nt, 1u, 1u, threads, 1u, 0u, s, a, 9u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return Gemma4Skl2LaunchArgs(id, ((rows + tm - 1u) / tm) * nt, 1u, 1u, threads, 1u, tn == 128u ? 98304u : 0u, s, a, 9u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t GemmaDenseMma(const uint16_t *w, const uint16_t *src, uint16_t *dst, uint32_t rows, uint32_t K, uint32_t N, uint32_t sms, SparkGpuStream s)
 {
+	if ( rows > 96u && N >= 512u && ((rows + 127u) / 128u) * ((N + 127u) / 128u) >= (sms != 0u ? sms : 48u) )
+		return GemmaLaunchMma(128u, 128u, 256u, (uint32_t)GEMMA4SKL2_g4_dense_mma_128x128, w, 0, src, dst, 0, rows, K, N, 0u, s);
 	if ( rows > 128u && N >= 512u )
 		return GemmaLaunchMma(128u, 64u, 256u, (uint32_t)GEMMA4SKL2_g4_dense_mma_128x64, w, 0, src, dst, 0, rows, K, N, 0u, s);
-	(void)sms;
 	uint32_t tm = 64u, tn = 64u, th = 256u, id = (uint32_t)GEMMA4SKL2_g4_dense_mma_64x64;
-	if ( rows <= 16u )
-	{
+	if ( rows <= 16u ) {
 		tm = 16u;
 		if ( N <= 1024u ) { tn = 16u; th = 32u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_16x16; }
 		else if ( N >= 4096u && (N & 63u) == 0u ) { tn = 64u; th = 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_16x64; }
 		else { tn = 32u; th = 64u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_16x32; }
-	}
-	else if ( rows <= 32u ) { tm = 32u; tn = N <= 1024u ? 16u : 32u; th = N <= 1024u ? 64u : 128u; id = N <= 1024u ? (uint32_t)GEMMA4SKL2_g4_dense_mma_32x16 : (uint32_t)GEMMA4SKL2_g4_dense_mma_32x32; }
+	} else if ( rows <= 32u ) { tm = 32u; tn = N <= 1024u ? 16u : 32u; th = N <= 1024u ? 64u : 128u; id = N <= 1024u ? (uint32_t)GEMMA4SKL2_g4_dense_mma_32x16 : (uint32_t)GEMMA4SKL2_g4_dense_mma_32x32; }
 	else if ( rows <= 64u ) { tn = N <= 1024u ? 16u : 32u; th = 128u; id = N <= 1024u ? (uint32_t)GEMMA4SKL2_g4_dense_mma_64x16 : (uint32_t)GEMMA4SKL2_g4_dense_mma_64x32; }
 	else if ( (rows <= 128u && !(N >= 2048u && (N & 63u) == 0u)) || N <= 256u ) { tn = 32u; th = 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_64x32; }
 	return GemmaLaunchMma(tm, tn, th, id, w, 0, src, dst, 0, rows, K, N, 0u, s);
@@ -183,6 +182,7 @@ static inline int32_t GemmaDualDenseMma(const uint16_t *w0, const uint16_t *w1, 
 	else if ( rows <= 32u ) { tm = 32u; tn = sn ? 16u : 32u; th = sn ? 64u : 128u; id = sn ? (uint32_t)GEMMA4SKL2_g4_dense_mma_32x16 : (uint32_t)GEMMA4SKL2_g4_dense_mma_32x32; }
 	else if ( rows <= 64u && sn ) { tn = 16u; th = 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_64x16; }
 	else if ( rows <= 128u ) { tn = 32u; th = 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_64x32; }
+	else if ( rows > 96u && ((rows + 127u) / 128u) * ((n0 + 127u) / 128u + (n1 != 0u ? (n1 + 127u) / 128u : 0u)) >= 48u ) { tm = 128u; tn = 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_128x128; }
 	else if ( rows > 1024u ) { tm = 128u; id = (uint32_t)GEMMA4SKL2_g4_dense_mma_128x64; }
 	return GemmaLaunchMma(tm, tn, th, id, w0, w1, src, o0, o1, rows, K, n0, n1, s);
 }
