@@ -110,7 +110,7 @@ typedef struct SpRankWriter
 {
     uint32_t rank;
     char final_path[SP_PATH_CAP];
-    char payload_path[SP_PATH_CAP];
+    char payload_path[SP_PATH_CAP + 16];
     FILE *payload_fp;
     uint64_t payload_offset;
     SpOutTensor *entries;
