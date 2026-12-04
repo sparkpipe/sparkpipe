@@ -779,6 +779,9 @@ static const char SPARK_TOKENIZER_PHRASE_SPLIT_PATTERN[] =
     "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?(?:\\p{L}\\p{M}*(?: \\p{L}\\p{M}*)*)+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]?|\\s*[\\r\\n]|\\s+(?!\\S)|\\s+";
 static const char SPARK_TOKENIZER_LETTER_SPLIT_PATTERN_POSSESSIVE[] =
     "'(?i:[sdmt]|ll|ve|re)|[^\\r\\n\\p{L}\\p{N}]?+\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]++[\\r\\n]*|\\s*[\\r\\n]|\\s+(?!\\S)|\\s+";
+static const char SPARK_TOKENIZER_IDEOGRAPH_PHRASE_SPLIT_PATTERN[] =
+    " ?[一-龥぀-ゟ゠-ヿ]+| ?(?:(?:(?![一-龥぀-ゟ゠-ヿ])\\p{L})\\p{M}*)+(?: (?:(?:(?![一-龥぀-ゟ゠-ヿ])\\p{L})\\p{M}*)+)*|"
+    "\\p{N}{1,3}(?=(?:\\p{N}{3})*(?!\\p{N}))| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+";
 #define SPARK_TOKENIZER_SPLIT_VARIANT_NONE 0u
 #define SPARK_TOKENIZER_SPLIT_VARIANT_EXTENDED 1u
 #define SPARK_TOKENIZER_SPLIT_VARIANT_EXTENDED_DIGIT_RUNS 2u
@@ -787,6 +790,7 @@ static const char SPARK_TOKENIZER_LETTER_SPLIT_PATTERN_POSSESSIVE[] =
 #define SPARK_TOKENIZER_SPLIT_VARIANT_PHRASE 5u
 #define SPARK_TOKENIZER_SPLIT_VARIANT_CASED_WORDS 6u
 #define SPARK_TOKENIZER_SPLIT_VARIANT_CASED_SINGLE_DIGIT 7u
+#define SPARK_TOKENIZER_SPLIT_VARIANT_IDEOGRAPH_PHRASE 8u
 static uint32_t SparkTokenizerJsonSplitElementVariant(const SparkJsonDocument *document, int32_t element_token_index) {
     static const struct { const char *pat; uint32_t variant; } table[] = {
         { SPARK_TOKENIZER_EXTENDED_SPLIT_PATTERN, SPARK_TOKENIZER_SPLIT_VARIANT_EXTENDED },
@@ -795,7 +799,8 @@ static uint32_t SparkTokenizerJsonSplitElementVariant(const SparkJsonDocument *d
         { SPARK_TOKENIZER_EXTENDED_SPLIT_PATTERN_DIGIT_RUNS, SPARK_TOKENIZER_SPLIT_VARIANT_EXTENDED_DIGIT_RUNS },
         { SPARK_TOKENIZER_CASED_SPLIT_PATTERN, SPARK_TOKENIZER_SPLIT_VARIANT_CASED }, { SPARK_TOKENIZER_PHRASE_SPLIT_PATTERN, SPARK_TOKENIZER_SPLIT_VARIANT_PHRASE },
         { SPARK_TOKENIZER_CASED_WORDS_SPLIT_PATTERN, SPARK_TOKENIZER_SPLIT_VARIANT_CASED_WORDS },
-        { SPARK_TOKENIZER_CASED_SINGLE_DIGIT_SPLIT_PATTERN, SPARK_TOKENIZER_SPLIT_VARIANT_CASED_SINGLE_DIGIT }
+        { SPARK_TOKENIZER_CASED_SINGLE_DIGIT_SPLIT_PATTERN, SPARK_TOKENIZER_SPLIT_VARIANT_CASED_SINGLE_DIGIT },
+        { SPARK_TOKENIZER_IDEOGRAPH_PHRASE_SPLIT_PATTERN, SPARK_TOKENIZER_SPLIT_VARIANT_IDEOGRAPH_PHRASE }
     };
     int32_t type_token_index, pattern_token_index;
     size_t i;
@@ -819,6 +824,7 @@ static uint32_t SparkTokenizerJsonSplitElementVariant(const SparkJsonDocument *d
 #define SPARK_TOKENIZER_SPLIT_MODE_IDEOGRAPH_LETTERS 9u
 #define SPARK_TOKENIZER_SPLIT_MODE_CASED_WORDS 10u
 #define SPARK_TOKENIZER_SPLIT_MODE_CASED_SINGLE_DIGIT 11u
+#define SPARK_TOKENIZER_SPLIT_MODE_IDEOGRAPH_PHRASE 12u
 #define SPARK_TOKENIZER_SEQUENCE_SPLIT_COUNT 3u
 static const char *const SPARK_TOKENIZER_DIGIT_IDEOGRAPH_SEQUENCE_PATTERNS[SPARK_TOKENIZER_SEQUENCE_SPLIT_COUNT] = {
     "\\p{N}{1,3}", "[一-龥぀-ゟ゠-ヿ]+",
@@ -1078,6 +1084,7 @@ SparkStatus SparkTokenizerLoadHuggingFaceJson(SparkTokenizer *tokenizer, const S
                 split_variant == SPARK_TOKENIZER_SPLIT_VARIANT_CASED ? SPARK_TOKENIZER_SPLIT_MODE_CASED_LETTERS :
                 split_variant == SPARK_TOKENIZER_SPLIT_VARIANT_CASED_WORDS ? SPARK_TOKENIZER_SPLIT_MODE_CASED_WORDS :
                 split_variant == SPARK_TOKENIZER_SPLIT_VARIANT_CASED_SINGLE_DIGIT ? SPARK_TOKENIZER_SPLIT_MODE_CASED_SINGLE_DIGIT :
+                split_variant == SPARK_TOKENIZER_SPLIT_VARIANT_IDEOGRAPH_PHRASE ? SPARK_TOKENIZER_SPLIT_MODE_IDEOGRAPH_PHRASE :
                 split_variant == SPARK_TOKENIZER_SPLIT_VARIANT_PHRASE ? SPARK_TOKENIZER_SPLIT_MODE_PHRASE_LETTERS : 2u;
         }
         if (SparkTokenizerJsonIsDigitIdeographSequence(&document, pre_tokenizer_token_index) != 0u)
@@ -1340,7 +1347,7 @@ SparkStatus SparkTokenizerLoadCompiledFile(SparkTokenizer *tokenizer, const Spar
     if (status == SPARK_STATUS_OK) status = SparkTokenizerBinaryReadUInt32(file, &tokenizer->unk_token_id);
     if (status == SPARK_STATUS_OK) status = SparkTokenizerBinaryReadUInt32(file, &tokenizer->maximum_token_id);
     if (status == SPARK_STATUS_OK) status = SparkTokenizerBinaryReadUInt32(file, &tokenizer->byte_level_use_regex);
-    if (status == SPARK_STATUS_OK && tokenizer->byte_level_use_regex > SPARK_TOKENIZER_SPLIT_MODE_CASED_SINGLE_DIGIT) status = SPARK_STATUS_PARSE_ERROR;
+    if (status == SPARK_STATUS_OK && tokenizer->byte_level_use_regex > SPARK_TOKENIZER_SPLIT_MODE_IDEOGRAPH_PHRASE) status = SPARK_STATUS_PARSE_ERROR;
     if (status == SPARK_STATUS_OK && version == SPARK_TOKENIZER_COMPILED_FILE_VERSION) {
         status = SparkTokenizerBinaryReadUInt32(file, &tokenizer->ignore_merges);
         if (status == SPARK_STATUS_OK) status = SparkTokenizerBinaryReadUInt32(file, &tokenizer->rank_ordered_merges);
@@ -2202,6 +2209,84 @@ static uint32_t SparkTokenizerNewlinePieceEnd(const char *text, uint32_t text_by
     return position;
 }
 
+static uint32_t SparkTokenizerScanNonIdeoWord(const char *text, uint32_t text_bytes, uint32_t position, uint32_t *end_out) {
+    uint32_t cursor = position, next, cp, klass;
+    while (cursor < text_bytes) {
+        klass = SparkTokenizerSequenceClassAt(text, text_bytes, cursor, &next, &cp);
+        if (klass == 0u) return 0u;
+        if (klass != SPARK_UNICODE_CLASS_LETTER || SparkTokenizerIsIdeographOrKana(cp)) break;
+        cursor = next;
+        while (cursor < text_bytes) {
+            klass = SparkTokenizerSequenceClassAt(text, text_bytes, cursor, &next, &cp);
+            if (klass == 0u) return 0u;
+            if (klass != SPARK_UNICODE_CLASS_MARK) break;
+            cursor = next;
+        }
+    }
+    *end_out = cursor;
+    return cursor > position ? 2u : 1u;
+}
+
+static uint32_t SparkTokenizerFindNextIdeographPhrasePiece(const char *text, uint32_t text_bytes, uint32_t position,
+    uint32_t *piece_start_out, uint32_t *piece_bytes_out) {
+    const uint32_t symbol_mask = (1u << SPARK_UNICODE_CLASS_OTHER) | (1u << SPARK_UNICODE_CLASS_PUNCTUATION) | (1u << SPARK_UNICODE_CLASS_MARK);
+    uint32_t klass, next, cp, next_class = 0u, next_end = 0u, next_cp = 0u, cursor, end, last_start;
+    if (text == 0 || piece_start_out == 0 || piece_bytes_out == 0 || position >= text_bytes) return 0u;
+    *piece_start_out = position; *piece_bytes_out = 0u;
+    klass = SparkTokenizerSequenceClassAt(text, text_bytes, position, &next, &cp);
+    if (klass == 0u) return 0u;
+    if (next < text_bytes) {
+        next_class = SparkTokenizerSequenceClassAt(text, text_bytes, next, &next_end, &next_cp);
+        if (next_class == 0u) return 0u;
+    }
+    if (SparkTokenizerIsIdeographOrKana(cp) || (cp == ' ' && next_class != 0u && SparkTokenizerIsIdeographOrKana(next_cp))) {
+        cursor = SparkTokenizerIsIdeographOrKana(cp) ? next : next_end;
+        while (cursor < text_bytes) {
+            klass = SparkTokenizerSequenceClassAt(text, text_bytes, cursor, &next, &cp);
+            if (klass == 0u) return 0u;
+            if (!SparkTokenizerIsIdeographOrKana(cp)) break;
+            cursor = next;
+        }
+        *piece_bytes_out = cursor - position;
+        return 1u;
+    }
+    if ((klass == SPARK_UNICODE_CLASS_LETTER && !SparkTokenizerIsIdeographOrKana(cp)) ||
+        (cp == ' ' && next_class == SPARK_UNICODE_CLASS_LETTER && !SparkTokenizerIsIdeographOrKana(next_cp))) {
+        uint32_t word = SparkTokenizerScanNonIdeoWord(text, text_bytes, cp == ' ' ? next : position, &cursor);
+        if (word != 2u) return 0u;
+        while (cursor + 1u < text_bytes && text[cursor] == ' ') {
+            uint32_t word_end;
+            word = SparkTokenizerScanNonIdeoWord(text, text_bytes, cursor + 1u, &word_end);
+            if (word == 0u) return 0u;
+            if (word != 2u) break;
+            cursor = word_end;
+        }
+        *piece_bytes_out = cursor - position;
+        return 1u;
+    }
+    if (klass == SPARK_UNICODE_CLASS_NUMBER) {
+        uint32_t count = 1u, ends[3] = { next, next, next };
+        cursor = next;
+        while (cursor < text_bytes) {
+            klass = SparkTokenizerSequenceClassAt(text, text_bytes, cursor, &next, &cp);
+            if (klass == 0u) return 0u;
+            if (klass != SPARK_UNICODE_CLASS_NUMBER) break;
+            if (count < 3u) ends[count] = next;
+            count += 1u; cursor = next;
+        }
+        *piece_bytes_out = ends[(count - 1u) % 3u] - position;
+        return 1u;
+    }
+    if ((symbol_mask & (1u << klass)) != 0u || (cp == ' ' && next_class != 0u && (symbol_mask & (1u << next_class)) != 0u)) {
+        if (!SparkTokenizerScanClassMaskRun(text, text_bytes, (symbol_mask & (1u << klass)) != 0u ? position : next, symbol_mask, UINT32_MAX, &end, &last_start)) return 0u;
+        while (end < text_bytes && (text[end] == '\r' || text[end] == '\n' || text[end] == '/')) end += 1u;
+        *piece_bytes_out = end - position;
+        return 1u;
+    }
+    if (klass == SPARK_UNICODE_CLASS_SPACE) return SparkTokenizerScanSpacePiece(text, text_bytes, position, piece_bytes_out);
+    return 0u;
+}
+
 static uint32_t SparkTokenizerFindNextSplitPiece(uint32_t split_mode, const char *text, uint32_t text_bytes,
     uint32_t position, uint32_t *bound, uint32_t *piece_start_out, uint32_t *piece_bytes_out) {
     switch (split_mode) {
@@ -2215,6 +2300,7 @@ static uint32_t SparkTokenizerFindNextSplitPiece(uint32_t split_mode, const char
     case SPARK_TOKENIZER_SPLIT_MODE_CASED_WORDS: return SparkTokenizerFindNextCasedPiece(text, text_bytes, position, 1u, piece_start_out, piece_bytes_out);
     case SPARK_TOKENIZER_SPLIT_MODE_CASED_SINGLE_DIGIT: return SparkTokenizerFindNextCasedPiece(text, text_bytes, position, 2u, piece_start_out, piece_bytes_out);
     case SPARK_TOKENIZER_SPLIT_MODE_PHRASE_LETTERS: return SparkTokenizerFindNextPhrasePiece(text, text_bytes, position, piece_start_out, piece_bytes_out);
+    case SPARK_TOKENIZER_SPLIT_MODE_IDEOGRAPH_PHRASE: return SparkTokenizerFindNextIdeographPhrasePiece(text, text_bytes, position, piece_start_out, piece_bytes_out);
     case SPARK_TOKENIZER_SPLIT_MODE_NEWLINE_LETTERS:
         if (position >= *bound) *bound = SparkTokenizerNewlinePieceEnd(text, text_bytes, position);
         return SparkTokenizerFindNextExtendedPiece(text, *bound, position, 1u, 0u, piece_start_out, piece_bytes_out);

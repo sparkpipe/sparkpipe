@@ -123,10 +123,10 @@ static inline SparkStatus Dflash2ReadShape(Dflash2State *st, const SparkJsonDocu
 	st->output_multiplier = c->default_output_multiplier; st->softcap = c->default_softcap; st->softcap_after = c->default_softcap_after;
 	tok = DsparkMember(doc, dflash, "output_multiplier");
 	if ( tok < 0 ) tok = DsparkMember(doc, ckpt, "output_multiplier");
-	if ( tok >= 0 ) (void)SparkJsonGetFloat(doc, tok, &st->output_multiplier);
+	if ( tok >= 0 && doc->tokens[tok].type == SPARK_JSON_TOKEN_PRIMITIVE && doc->text[doc->tokens[tok].start] != 'n' ) (void)SparkJsonGetFloat(doc, tok, &st->output_multiplier);
 	tok = DsparkMember(doc, dflash, "final_logit_softcapping");
 	if ( tok < 0 ) tok = DsparkMember(doc, ckpt, "final_logit_softcapping");
-	if ( tok >= 0 ) (void)SparkJsonGetFloat(doc, tok, &st->softcap);
+	if ( tok >= 0 && doc->tokens[tok].type == SPARK_JSON_TOKEN_PRIMITIVE && doc->text[doc->tokens[tok].start] != 'n' ) (void)SparkJsonGetFloat(doc, tok, &st->softcap);
 	tok = DsparkMember(doc, dflash, "selector_softcap_mode");
 	if ( tok < 0 ) tok = DsparkMember(doc, ckpt, "selector_softcap_mode");
 	if ( tok >= 0 )

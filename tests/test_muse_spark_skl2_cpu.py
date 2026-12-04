@@ -73,6 +73,7 @@ def main():
         "ms_gqa64_direct",
         "ms_gqa64_tree",
         "ms_gqa64_splitk",
+        "ms_gqa64_tree_splitk",
         "ms_gqa64_reduce_onorm_gate",
         "ms_post_attn_res_pre_ffn_256",
         "ms_router_gemv_f32",
@@ -278,7 +279,35 @@ def main():
             gv = row_v[g_off:g_off + hd]
             exp_tree.extend(onorm[d] * sigmoid(gv[d]) for d in range(hd))
     assert_close("ms_gqa64_tree", read_bf16_buf(tree_out_b), exp_tree, atol=2e-2, rtol=2e-2)
-    print("  PASS ms_gqa64_{direct,tree,splitk,reduce_onorm_gate}")
+    tsp_part_b, tsp_part_p = make_f32_buf([0.0] * (tree_rows * q_heads * splits * 66))
+    tsp_out_b, tsp_out_p = make_bf16_buf([0.0] * (tree_rows * q_heads * hd))
+    fns["ms_gqa64_tree_splitk"](
+        tree_rows, kv_heads, splits, 0,
+        kv_blob_p, q_out_p, t_seq_p, t_ctx_p, t_rpos_p, t_fk_p, t_soff_p, tsp_part_p,
+        tree_rows, q_heads, kv_heads, splits, 0, attn_scale,
+    )
+    fns["ms_gqa64_reduce_onorm_gate"](
+        tree_rows, q_heads, 1, 0,
+        tsp_part_p, qkvg_p, tsp_out_p,
+        tree_rows, q_heads, kv_heads, splits, post_eps,
+    )
+    assert_close("ms_gqa64_tree_splitk+reduce", read_bf16_buf(tsp_out_b), exp_tree, atol=2e-2, rtol=2e-2)
+    z_fk_b, z_fk_p = make_u32_buf([0] * seq_len)
+    z_so_b, z_so_p = make_u32_buf([0] * seq_len)
+    z_part_b, z_part_p = make_f32_buf([0.0] * (seq_len * q_heads * splits * 66))
+    z_out_b, z_out_p = make_bf16_buf([0.0] * (seq_len * q_heads * hd))
+    fns["ms_gqa64_tree_splitk"](
+        seq_len, kv_heads, splits, 0,
+        kv_blob_p, q_out_p, seq_of_row_p, ctx_p, rope_pos_p, z_fk_p, z_so_p, z_part_p,
+        seq_len, q_heads, kv_heads, splits, window, attn_scale,
+    )
+    fns["ms_gqa64_reduce_onorm_gate"](
+        seq_len, q_heads, 1, 0,
+        z_part_p, qkvg_p, z_out_p,
+        seq_len, q_heads, kv_heads, splits, post_eps,
+    )
+    assert list(z_out_b) == list(sp_out_b), "ms_gqa64_tree_splitk (soff=0) must be bit-exact with ms_gqa64_splitk"
+    print("  PASS ms_gqa64_{direct,tree,splitk,tree_splitk,reduce_onorm_gate}")
 
     attn_b, attn_p = make_bf16_buf([rng.uniform(-2.0, 2.0) for _ in range(rows * hidden)])
     attn_f = read_bf16_buf(attn_b)

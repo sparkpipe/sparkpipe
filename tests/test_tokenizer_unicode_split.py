@@ -76,6 +76,31 @@ def main():
         payload = subprocess.run([str(TOOL), str(broken)], input=b"ok \xff", capture_output=True)
         if not payload.stdout.decode().startswith("error"):
             failures.append(f"invalid UTF-8 split without an error: {payload.stdout!r}")
+        raon_cases = [
+            ("Hello world! How are you?", ["Hello world", "!", " How are you", "?"]),
+            ("don't I'll we've it's", ["don", "'", "t I", "'", "ll we", "'", "ve it", "'", "s"]),
+            ("안녕하세요 한국어 테스트!", ["안녕하세요 한국어 테스트", "!"]),
+            ("你好世界 a b一二 c d", ["你好世界", " a b", "一二", " c d"]),
+            ("東京タワーへ行く カタカナ・ひらがな!", ["東京タワーへ行く", " カタカナ・ひらがな", "!"]),
+            ("1 12 123 1234 12345 123456 1234567 12345678 123456789",
+             ["1", " ", "12", " ", "123", " ", "1", "234", " ", "12", "345", " ", "123", "456",
+              " ", "1", "234", "567", " ", "12", "345", "678", " ", "123", "456", "789"]),
+            ("١٢٣٤٥٦٧ １２３４", ["١", "٢٣٤", "٥٦٧", " ", "１", "２３４"]),
+            ("a  b  \n\n  x", ["a", " ", " b", "  \n\n", " ", " x"]),
+            ("!!!///\r\n?!\n/", ["!!!///\r\n", "?!\n/"]),
+            ("🚀🔥 Hello 🌍! 12345 ✨", ["🚀🔥", " Hello", " 🌍!", " ", "12", "345", " ✨"]),
+        ]
+        raon_path = Path(directory) / "ideograph_phrase.json"
+        raon_texts = [t for t, _ in raon_cases]
+        for (text, expected_pieces), got_ends in zip(raon_cases, run_records(raon_path, raon_texts)):
+            raw = text.encode("utf-8")
+            got_pieces = [raw[a:b].decode("utf-8") for a, b in zip([0] + got_ends[:-1], got_ends)]
+            if got_pieces != expected_pieces:
+                failures.append(f"ideograph_phrase case {text!r}: expected {expected_pieces!r}, got {got_pieces!r}")
+        for bad_bytes in (b"ok \xff", b"1234\xff", b"\xe4\xb8\x80\xff"):
+            bad_res = subprocess.run([str(TOOL), str(raon_path)], input=bad_bytes, capture_output=True)
+            if not bad_res.stdout.decode().startswith("error"):
+                failures.append(f"ideograph_phrase invalid UTF-8 {bad_bytes!r} split without error: {bad_res.stdout!r}")
     glm = run_records(GLM_TOKENIZER, texts, "--encode")
     for text, expected, got in zip(texts, fixture["glm_ids"], glm):
         if expected != got:

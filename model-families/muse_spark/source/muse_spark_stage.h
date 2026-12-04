@@ -43,6 +43,7 @@
 #define MS_KV_SLOT_BYTES SPARK_MUSE_SPARK_TP16_STAGE_SLOT_BYTES
 #define MS_KV_PAGE_BYTES (MS_KV_SLOT_BYTES * MS_PAGE_SLOTS)
 #define MS_SPLITK_MAX 32u
+#define MS_SPLITK_MAX_ROWS 32u
 #define MS_ROPE_THETA 500000.0
 #define MS_RMS_EPS 1.0e-5f
 #define MS_POST_EPS 1.0e-8f
@@ -91,11 +92,13 @@ typedef struct MuseSparkState
 typedef struct MuseSparkFrame { const SparkStageRunnerStep *step; } MuseSparkFrame;
 
 static inline const CudaStageState *MsBaseC(const MuseSparkState *s) { return &s->pack_state.base; }
+static inline uint32_t MsRowExact(const SparkStageRunnerStep *step) { return step->commit == 0u ? 1u : 0u; }
 
 static inline SparkStatus MsLinear(const uint16_t *w, const uint16_t *src, uint16_t *dst, uint32_t rows, uint32_t K, uint32_t N,
 	const SparkStageRunnerStep *step, SparkGpuStream stream)
 {
-	return LmLinearDispatchC(LM_FMT_BF16, w, LmScaleTensorNone(), src, dst, (float *)0, rows, K, N, rows > 8u, 0u, step->multiprocessors, stream) == LM_LAUNCH_OK
+	const uint32_t exact = MsRowExact(step);
+	return LmLinearDispatchC(LM_FMT_BF16, w, LmScaleTensorNone(), src, dst, (float *)0, rows, K, N, exact == 0u && rows > 8u, exact, step->multiprocessors, stream) == LM_LAUNCH_OK
 		? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
@@ -106,7 +109,7 @@ static inline uint32_t MsLaneBucket(uint32_t chunks)
 
 static inline SparkStatus MsRunAttention(MuseSparkState *s, const MuseSparkLayer *L, const SparkStageRunnerStep *step, SparkGpuStream stream)
 {
-	const uint32_t rows = step->rows, win = L->is_full != 0u ? 0u : MS_SLIDING_WINDOW;
+	const uint32_t rows = step->rows, exact = MsRowExact(step), win = L->is_full != 0u ? 0u : MS_SLIDING_WINDOW;
 	const LmKvShardView *kv = L->is_full != 0u ? &s->full_views[L->kv_index] : &s->sliding_views[L->kv_index];
 	SparkStatus st = MsLinear(L->qkv_gate_proj, s->normed_bf16, s->qkvg_bf16, rows, MS_HIDDEN, MS_LOCAL_QKVG_WIDTH, step, stream);
 	if ( st != SPARK_STATUS_OK ) return st;
@@ -119,15 +122,26 @@ static inline SparkStatus MsRunAttention(MuseSparkState *s, const MuseSparkLayer
 	CudaStageRowState(MsBaseC(s), L->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 	if ( step->tree != 0u )
 	{
-		if ( MuseSparkSkl2_ms_gqa64_tree(rows, MS_LOCAL_KV_HEADS, 1u, 0u, 1u, stream,
+		if ( exact != 0u && rows <= MS_SPLITK_MAX_ROWS )
+		{
+			if ( MuseSparkSkl2_ms_gqa64_tree_splitk(rows, MS_LOCAL_KV_HEADS, 16u, 0u, 1u, stream,
+				kv, s->q_bf16, step->sequence_of_row, step->context_length, step->positions,
+				step->fork_positions, step->slot_offsets, s->attn_split_buf,
+				rows, MS_LOCAL_HEADS, MS_LOCAL_KV_HEADS, 16u, win, MS_ATTN_SCALE) != SPARK_GPU_SUCCESS ||
+				MuseSparkSkl2_ms_gqa64_reduce_onorm_gate(rows, MS_LOCAL_HEADS, 1u, 0u, 1u, stream,
+				s->attn_split_buf, s->qkvg_bf16, s->attn_out_bf16,
+				rows, MS_LOCAL_HEADS, MS_LOCAL_KV_HEADS, 16u, MS_RMS_EPS) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		}
+		else if ( MuseSparkSkl2_ms_gqa64_tree(rows, MS_LOCAL_KV_HEADS, 1u, 0u, 1u, stream,
 			kv, s->q_bf16, s->qkvg_bf16, step->sequence_of_row, step->context_length, step->positions,
 			step->fork_positions, step->slot_offsets, s->attn_out_bf16,
 			rows, MS_LOCAL_HEADS, MS_LOCAL_KV_HEADS, win, MS_ATTN_SCALE, MS_RMS_EPS) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	else if ( rows <= 8u )
+	else if ( (exact != 0u && rows <= MS_SPLITK_MAX_ROWS) || rows <= 8u )
 	{
-		const uint32_t splits = rows <= 2u ? 16u : (rows <= 4u ? 8u : 4u);
+		const uint32_t splits = (exact != 0u || rows <= 2u) ? 16u : (rows <= 4u ? 8u : 4u);
 		if ( MuseSparkSkl2_ms_gqa64_splitk(rows, MS_LOCAL_KV_HEADS, splits, 0u, 1u, stream,
 			kv, s->q_bf16, step->sequence_of_row, step->context_length, step->positions, s->attn_split_buf,
 			rows, MS_LOCAL_HEADS, MS_LOCAL_KV_HEADS, splits, win, MS_ATTN_SCALE) != SPARK_GPU_SUCCESS ||
@@ -151,10 +165,10 @@ static inline SparkStatus MsRunAttention(MuseSparkState *s, const MuseSparkLayer
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus MsRunNvfp4Experts(MuseSparkState *s, const MuseSparkLayer *L, uint32_t rows, uint32_t routes, SparkGpuStream stream)
+static inline SparkStatus MsRunNvfp4Experts(MuseSparkState *s, const MuseSparkLayer *L, uint32_t rows, uint32_t routes, uint32_t exact, SparkGpuStream stream)
 {
 	const uint32_t mean = (routes + MS_EXPERTS - 1u) / MS_EXPERTS;
-	if ( rows > LM_SKINNY_ROWS_WIDE || mean > 2u )
+	if ( exact == 0u && (rows > LM_SKINNY_ROWS_WIDE || mean > 2u) )
 	{
 		static const uint32_t kU[3] = { MUSESPARKSKL2_moe_nvfp4_w1w3_m16, MUSESPARKSKL2_moe_nvfp4_w1w3_m32, MUSESPARKSKL2_moe_nvfp4_w1w3_m48 };
 		static const uint32_t kD[3] = { MUSESPARKSKL2_moe_nvfp4_w2_m16, MUSESPARKSKL2_moe_nvfp4_w2_m32, MUSESPARKSKL2_moe_nvfp4_w2_m48 };
@@ -185,11 +199,11 @@ static inline SparkStatus MsRunNvfp4Experts(MuseSparkState *s, const MuseSparkLa
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus MsRunBf16Experts(MuseSparkState *s, const MuseSparkLayer *L, uint32_t rows, uint32_t routes, uint32_t sms, SparkGpuStream stream)
+static inline SparkStatus MsRunBf16Experts(MuseSparkState *s, const MuseSparkLayer *L, uint32_t rows, uint32_t routes, uint32_t exact, uint32_t sms, SparkGpuStream stream)
 {
 	const uint16_t *w1 = (const uint16_t *)L->moe_w1, *w3 = (const uint16_t *)L->moe_w3, *w2 = (const uint16_t *)L->moe_w2;
 	const uint32_t mean = (routes + MS_EXPERTS - 1u) / MS_EXPERTS;
-	if ( rows > LM_SKINNY_ROWS_WIDE )
+	if ( exact == 0u && rows > LM_SKINNY_ROWS_WIDE )
 	{
 		static const uint32_t kU[3] = { MUSESPARKSKL2_moe_bf16_mma_w1w3_16x64, MUSESPARKSKL2_moe_bf16_mma_w1w3_32x64, MUSESPARKSKL2_moe_bf16_mma_w1w3_64x64 };
 		static const uint32_t kD[3] = { MUSESPARKSKL2_moe_bf16_mma_w2_16x64, MUSESPARKSKL2_moe_bf16_mma_w2_32x64, MUSESPARKSKL2_moe_bf16_mma_w2_64x128 };
@@ -246,8 +260,8 @@ static inline SparkStatus MsRunMoe(MuseSparkState *s, uint32_t layer_idx, const 
 	if ( MuseSparkSkl2_ms_gather_pre_expert_norm_256(rows, 1u, 1u, 0u, 1u, stream, pre_src, L->pre_expert_norm, s->moe_in_bf16, rows, tp, pre_cols, MS_RMS_EPS) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	st = L->is_bf16_experts != 0u
-		? MsRunBf16Experts(s, L, rows, routes, step->multiprocessors, stream)
-		: MsRunNvfp4Experts(s, L, rows, routes, stream);
+		? MsRunBf16Experts(s, L, rows, routes, MsRowExact(step), step->multiprocessors, stream)
+		: MsRunNvfp4Experts(s, L, rows, routes, MsRowExact(step), stream);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( MuseSparkSkl2_ms_post_expert_norm_acc_256(rows, 1u, 1u, 0u, 1u, stream,
 		s->expert_out_bf16, L->post_expert_norm, s->route_expert, s->route_packed_row, s->route_wt, s->moe_acc_bf16,
@@ -406,7 +420,7 @@ static inline uint64_t MsPlanFn(void *model, uint8_t *base, uint32_t lane)
 		{ (void **)&s->packed_expert, rtk * sizeof(uint32_t) },
 		{ (void **)&s->tile_prefix_up, e1 },
 		{ (void **)&s->tile_prefix_down, e1 },
-		{ (void **)&s->attn_split_buf, 8u * MS_LOCAL_HEADS * MS_SPLITK_MAX * 66u * b4 }
+		{ (void **)&s->attn_split_buf, (uint64_t)MS_SPLITK_MAX_ROWS * MS_LOCAL_HEADS * MS_SPLITK_MAX * 66u * b4 }
 	};
 	return CUDA_STAGE_PLACE(plan, base);
 }

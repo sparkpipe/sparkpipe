@@ -643,6 +643,14 @@ def test_pdl_preexit_and_mio_war_invariants():
             rd_bar[ra_r] = rd_bar.get(ra_r, 0) | (1 << wr)
         elif (lo & 0xFFF) in (0x220, 0x802, 0x202) and rd_r in rd_bar:
             raise AssertionError(f"MIO WAR hazard at pc={pc*16:#x}: writes R{rd_r} while SHFL bar mask {rd_bar[rd_r]:#x} pending")
+    with tempfile.TemporaryDirectory() as tmp:
+        m_cubin = pathlib.Path(tmp) / "merge.cubin"
+        res_m = run_skl2c(["--arch", "sm121", "--only", "draft_attn_merge_ring_128", str(SKL2_DIR / "kernels" / "attention.skl2"), "-o", str(m_cubin)])
+        assert res_m.returncode == 0, res_m.stderr
+        m_insns = list(cubin_code(m_cubin.read_bytes()))[0][1]
+    bars = [i for i, (lo, _) in enumerate(m_insns) if (lo & 0xFFFF) == 0x7B1D]
+    lds = [i for i, (lo, _) in enumerate(m_insns) if (lo & 0xFFFF) == 0x7984]
+    assert len(bars) >= 2 and lds and bars[-1] > lds[-1], f"block_reduce_sum_small missing trailing BAR.SYNC: bars={bars} lds={lds}"
 
 
 def test_repo_wide_dry_policy_and_model_cubin():

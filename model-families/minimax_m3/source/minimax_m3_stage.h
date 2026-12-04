@@ -41,8 +41,8 @@
 #define MM3_ACT_ALPHA 1.702f
 #define MM3_ACT_LIMIT 7.0f
 #define MM3_ROUTE_SCALE 2.0f
-#define MM3_SPLITK_MAX_ROWS 16u
-#define MM3_SMALL_MOE_ROWS 8u
+#define MM3_SPLITK_MAX_ROWS 32u
+#define MM3_SMALL_MOE_ROWS 16u
 
 #define MM3_LOCAL_Q_HEADS (MM3_HEADS / MM3_TP)
 #define MM3_LOCAL_KV_HEADS ((MM3_TP >= MM3_KV_HEADS_TOTAL) ? 1u : (MM3_KV_HEADS_TOTAL / MM3_TP))
@@ -114,13 +114,14 @@ _Static_assert(MM3_LOCAL_SHARED_INTER % 32u == 0u, "MM3_LOCAL_SHARED_INTER must 
 
 static inline CudaStageState *Mm3Base(MinimaxM3State *s) { return &s->pack_state.base; }
 static inline const CudaStageState *Mm3BaseC(const MinimaxM3State *s) { return &s->pack_state.base; }
+static inline uint32_t Mm3RowExact(const SparkStageRunnerStep *step) { return step->commit == 0u ? 1u : 0u; }
 
 static inline SparkStatus Mm3Mxfp8Linear(const MinimaxM3Mxfp8 *m, const uint16_t *src, uint16_t *dst,
-	uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t sms, uint32_t layer, const char *site, SparkGpuStream stream)
+	uint32_t rows, uint32_t in_dim, uint32_t out_dim, uint32_t exact, uint32_t sms, uint32_t layer, const char *site, SparkGpuStream stream)
 {
 	const LmScaleTensor sc = LmScaleTensorBlockUe8m0(m->s, 1u, out_dim, in_dim, 1u, 32u);
-	const bool can_stream = (in_dim % 128u == 0u) && rows > LM_SKINNY_ROWS_WIDE;
-	const uint32_t row_exact = (in_dim % 128u != 0u) ? 1u : 0u;
+	const bool can_stream = (exact == 0u) && (in_dim % 128u == 0u) && rows > LM_SKINNY_ROWS_WIDE;
+	const uint32_t row_exact = (exact != 0u || (in_dim % 128u != 0u)) ? 1u : 0u;
 	const int32_t st = LmLinearDispatchC(LM_FMT_MXFP8, m->w, sc, src, dst, 0, rows, in_dim, out_dim, can_stream, row_exact, sms, stream);
 	return CudaStageCheckLaunch(MM3_TAG, st, site, layer, false);
 }
@@ -129,16 +130,16 @@ static inline SparkStatus Mm3LaunchAttention(MinimaxM3State *s, const MinimaxM3F
 {
 	const MinimaxM3Layer *L = &s->layers[layer];
 	const SparkStageRunnerStep *step = f->step;
-	const uint32_t rows = f->rows, sms = f->sms;
+	const uint32_t rows = f->rows, sms = f->sms, exact = Mm3RowExact(step);
 	const uint32_t *store_pos = step->tree != 0u ? step->slots : step->positions;
 	const uint32_t *fork_pos = step->tree != 0u ? step->fork_positions : 0;
 	const uint32_t *slot_off = step->tree != 0u ? step->slot_offsets : 0;
 	const float qk_scale = 1.0f / sqrtf((float)MM3_HEAD_DIM);
-	SparkStatus st = Mm3Mxfp8Linear(&L->q, s->x_norm, s->q_bf16, rows, MM3_HIDDEN, MM3_Q_WIDTH, sms, layer, "q", stream);
-	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->k, s->x_norm, s->k_bf16, rows, MM3_HIDDEN, MM3_KV_WIDTH, sms, layer, "k", stream);
-	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->v, s->x_norm, s->v_bf16, rows, MM3_HIDDEN, MM3_KV_WIDTH, sms, layer, "v", stream);
-	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->idx_q, s->x_norm, s->idx_q_bf16, rows, MM3_HIDDEN, MM3_KV_WIDTH, sms, layer, "idx_q", stream);
-	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->idx_k, s->x_norm, s->idx_k_bf16, rows, MM3_HIDDEN, MM3_HEAD_DIM, sms, layer, "idx_k", stream);
+	SparkStatus st = Mm3Mxfp8Linear(&L->q, s->x_norm, s->q_bf16, rows, MM3_HIDDEN, MM3_Q_WIDTH, exact, sms, layer, "q", stream);
+	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->k, s->x_norm, s->k_bf16, rows, MM3_HIDDEN, MM3_KV_WIDTH, exact, sms, layer, "k", stream);
+	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->v, s->x_norm, s->v_bf16, rows, MM3_HIDDEN, MM3_KV_WIDTH, exact, sms, layer, "v", stream);
+	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->idx_q, s->x_norm, s->idx_q_bf16, rows, MM3_HIDDEN, MM3_KV_WIDTH, exact, sms, layer, "idx_q", stream);
+	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->idx_k, s->x_norm, s->idx_k_bf16, rows, MM3_HIDDEN, MM3_HEAD_DIM, exact, sms, layer, "idx_k", stream);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( MinimaxM31Skl2_mm3_qk_norm_rope_kv_store(MM3_LOCAL_Q_HEADS + 2u * MM3_LOCAL_KV_HEADS + 1u, rows, 1u, 0u, 1u, stream,
 			s->q_bf16, s->k_bf16, s->v_bf16, s->idx_q_bf16, s->idx_k_bf16,
@@ -166,7 +167,7 @@ static inline SparkStatus Mm3LaunchAttention(MinimaxM3State *s, const MinimaxM3F
 			step->positions, fork_pos, slot_off, s->attn_out,
 			rows, MM3_LOCAL_Q_HEADS, MM3_LOCAL_KV_HEADS, MM3_IDX_TOPK, qk_scale) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	st = Mm3Mxfp8Linear(&L->o, s->attn_out, s->delta_bf16, rows, MM3_Q_WIDTH, MM3_HIDDEN, sms, layer, "o", stream);
+	st = Mm3Mxfp8Linear(&L->o, s->attn_out, s->delta_bf16, rows, MM3_Q_WIDTH, MM3_HIDDEN, exact, sms, layer, "o", stream);
 	if ( st != SPARK_STATUS_OK ) return st;
 	st = CudaStageAllReduceSum(Mm3BaseC(s), stream, s->delta_bf16, rows);
 	if ( st != SPARK_STATUS_OK ) return st;
@@ -179,16 +180,16 @@ static inline SparkStatus Mm3LaunchAttention(MinimaxM3State *s, const MinimaxM3F
 static inline SparkStatus Mm3LaunchDenseMlp(MinimaxM3State *s, const MinimaxM3Frame *f, uint32_t layer, SparkGpuStream stream)
 {
 	const MinimaxM3Layer *L = &s->layers[layer];
-	const uint32_t rows = f->rows, sms = f->sms;
+	const uint32_t rows = f->rows, sms = f->sms, exact = Mm3RowExact(f->step);
 	const uint32_t elems = rows * MM3_LOCAL_DENSE_INTER;
 	const uint32_t sw_gx = ((elems >> 2u) + 255u) / 256u;
-	SparkStatus st = Mm3Mxfp8Linear(&L->dense_gate, s->x_norm, s->mlp_gate, rows, MM3_HIDDEN, MM3_LOCAL_DENSE_INTER, sms, layer, "dense_gate", stream);
-	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->dense_up, s->x_norm, s->mlp_up, rows, MM3_HIDDEN, MM3_LOCAL_DENSE_INTER, sms, layer, "dense_up", stream);
+	SparkStatus st = Mm3Mxfp8Linear(&L->dense_gate, s->x_norm, s->mlp_gate, rows, MM3_HIDDEN, MM3_LOCAL_DENSE_INTER, exact, sms, layer, "dense_gate", stream);
+	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->dense_up, s->x_norm, s->mlp_up, rows, MM3_HIDDEN, MM3_LOCAL_DENSE_INTER, exact, sms, layer, "dense_up", stream);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( MinimaxM31Skl2_mm3_swigluoai_bf16(sw_gx, 1u, 1u, 0u, 1u, stream,
 			s->mlp_gate, s->mlp_up, s->mlp_act, elems, MM3_ACT_ALPHA, MM3_ACT_LIMIT) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return Mm3Mxfp8Linear(&L->dense_down, s->mlp_act, s->delta_bf16, rows, MM3_LOCAL_DENSE_INTER, MM3_HIDDEN, sms, layer, "dense_down", stream);
+	return Mm3Mxfp8Linear(&L->dense_down, s->mlp_act, s->delta_bf16, rows, MM3_LOCAL_DENSE_INTER, MM3_HIDDEN, exact, sms, layer, "dense_down", stream);
 }
 
 static inline SparkStatus Mm3LaunchMoeLarge(MinimaxM3State *s, const MinimaxM3Layer *L, uint32_t rows, uint32_t layer, SparkGpuStream stream)
@@ -227,7 +228,7 @@ static inline SparkStatus Mm3LaunchMoeLarge(MinimaxM3State *s, const MinimaxM3La
 static inline SparkStatus Mm3LaunchMoeMlp(MinimaxM3State *s, const MinimaxM3Frame *f, uint32_t layer, SparkGpuStream stream)
 {
 	const MinimaxM3Layer *L = &s->layers[layer];
-	const uint32_t rows = f->rows, sms = f->sms;
+	const uint32_t rows = f->rows, sms = f->sms, exact = Mm3RowExact(f->step);
 	const uint32_t sh_elems = rows * MM3_LOCAL_SHARED_INTER;
 	const uint32_t sw_gx = ((sh_elems >> 2u) + 255u) / 256u;
 	if ( MinimaxM31Skl2_mm3_router_f32((MM3_EXPERTS + 7u) / 8u, rows, 1u, 0u, 1u, stream,
@@ -236,15 +237,15 @@ static inline SparkStatus Mm3LaunchMoeMlp(MinimaxM3State *s, const MinimaxM3Fram
 			s->router_logits, L->router_bias, s->route_idx, s->route_wt,
 			rows, MM3_EXPERTS, s->expert_first, MM3_LOCAL_EXPERTS, MM3_TOP_K, MM3_ROUTE_SCALE) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	SparkStatus st = Mm3Mxfp8Linear(&L->shared_gate, s->x_norm, s->mlp_gate, rows, MM3_HIDDEN, MM3_LOCAL_SHARED_INTER, sms, layer, "shared_gate", stream);
-	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->shared_up, s->x_norm, s->mlp_up, rows, MM3_HIDDEN, MM3_LOCAL_SHARED_INTER, sms, layer, "shared_up", stream);
+	SparkStatus st = Mm3Mxfp8Linear(&L->shared_gate, s->x_norm, s->mlp_gate, rows, MM3_HIDDEN, MM3_LOCAL_SHARED_INTER, exact, sms, layer, "shared_gate", stream);
+	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->shared_up, s->x_norm, s->mlp_up, rows, MM3_HIDDEN, MM3_LOCAL_SHARED_INTER, exact, sms, layer, "shared_up", stream);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( MinimaxM31Skl2_mm3_swigluoai_bf16(sw_gx, 1u, 1u, 0u, 1u, stream,
 			s->mlp_gate, s->mlp_up, s->mlp_act, sh_elems, MM3_ACT_ALPHA, MM3_ACT_LIMIT) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	st = Mm3Mxfp8Linear(&L->shared_down, s->mlp_act, s->shared_out, rows, MM3_LOCAL_SHARED_INTER, MM3_HIDDEN, sms, layer, "shared_down", stream);
+	st = Mm3Mxfp8Linear(&L->shared_down, s->mlp_act, s->shared_out, rows, MM3_LOCAL_SHARED_INTER, MM3_HIDDEN, exact, sms, layer, "shared_down", stream);
 	if ( st != SPARK_STATUS_OK ) return st;
-	if ( rows <= MM3_SMALL_MOE_ROWS )
+	if ( exact != 0u || rows <= MM3_SMALL_MOE_ROWS )
 	{
 		const uint32_t add_gx = (((rows * MM3_HIDDEN) >> 2u) + 255u) / 256u;
 		if ( MinimaxM31Skl2_mm3_moe_nvfp4_w1w3(rows * MM3_TOP_K, (MM3_MOE_INTER + 31u) / 32u, 1u, 0u, 1u, stream,
