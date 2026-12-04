@@ -187,6 +187,14 @@ NEMOTRON_3_NANO_OMNI_TP16_SERVING_ADAPTER := build/libnemotron_3_nano_omni_tp16_
 NEMOTRON_H_CONTRACT := model_contracts/nemotron_h_authoritative.json
 NEMOTRON_H_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(NEMOTRON_H_CONTRACT)"; else shasum -a 256 "$(NEMOTRON_H_CONTRACT)"; fi | awk '{print $$1}')
 NEMOTRON_H_SOURCES := modules/nemotron_h_resident_decode_stage/source/spark_nemotron_h_stage_serving.c inference/runner/stage_serving_adapter.c modules/nemotron_h_resident_decode_stage/source/spark_nemotron_h_stage_model.c
+RAON1_MINI_TP16_SERVING_ADAPTER := build/libraon1_mini_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
+RAON1_NANO_TP1_SERVING_ADAPTER := build/libraon1_nano_tp1_serving_adapter.$(SHARED_LIBRARY_EXT)
+RAON1_NANO_TP16_SERVING_ADAPTER := build/libraon1_nano_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
+RAON1_MINI_CONTRACT := model_contracts/raon1_mini_authoritative.json
+RAON1_MINI_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(RAON1_MINI_CONTRACT)"; else shasum -a 256 "$(RAON1_MINI_CONTRACT)"; fi | awk '{print $$1}')
+RAON1_NANO_CONTRACT := model_contracts/raon1_nano_authoritative.json
+RAON1_NANO_CONTRACT_SHA256 ?= $(shell if command -v sha256sum >/dev/null 2>&1; then sha256sum "$(RAON1_NANO_CONTRACT)"; else shasum -a 256 "$(RAON1_NANO_CONTRACT)"; fi | awk '{print $$1}')
+RAON1_SOURCES := modules/raon1_resident_decode_stage/source/spark_raon1_stage_serving.c inference/runner/stage_serving_adapter.c modules/raon1_resident_decode_stage/source/spark_raon1_stage_model.c
 LING3_FLASH_TP16_SERVING_ADAPTER := build/libling3_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 LING3_FIN_TP16_SERVING_ADAPTER := build/libling3_fin_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
 LING31_FLASH_TP16_SERVING_ADAPTER := build/libling31_flash_tp16_serving_adapter.$(SHARED_LIBRARY_EXT)
@@ -272,6 +280,9 @@ STAGE_RUNNER_BINARIES := \
 	$(NEMOTRON_H_TP8_SERVING_ADAPTER) \
 	$(NEMOTRON_H_TP16_SERVING_ADAPTER) \
 	$(NEMOTRON_3_NANO_OMNI_TP16_SERVING_ADAPTER) \
+	$(RAON1_MINI_TP16_SERVING_ADAPTER) \
+	$(RAON1_NANO_TP1_SERVING_ADAPTER) \
+	$(RAON1_NANO_TP16_SERVING_ADAPTER) \
 	$(K3_TP16_SERVING_ADAPTER) \
 	$(K31_PRO_TP16_SERVING_ADAPTER) \
 	$(QWEN38_27B_TP16_SERVING_ADAPTER) \
@@ -711,7 +722,8 @@ MUSE_SPARK_DSPARK_DRAFTER_MODULE := build/modules/muse_spark_dspark_draft_stage.
 NEMOTRON_SIGMA_DRAFTER_MODULE := build/modules/nemotron_sigma_draft_stage.$(SHARED_LIBRARY_EXT)
 QWEN4_35B_DFLASH2_DRAFTER_MODULE := build/modules/qwen4_35b_dflash2_draft_stage.$(SHARED_LIBRARY_EXT)
 INKLING2_MINI_DFLASH2_DRAFTER_MODULE := build/modules/inkling2_mini_dflash2_draft_stage.$(SHARED_LIBRARY_EXT)
-DRAFTER_MODULES := $(K31_DSPARK_DRAFTER_MODULE) $(DSV41_DSPARK_DRAFTER_MODULE) $(QWEN38_DSPINE_DRAFTER_MODULE) $(GLM53_DSPARK_DRAFTER_MODULE) $(QWEN38_MAX_DSPARK_DRAFTER_MODULE) $(KEXAONE2_DSPARK_DRAFTER_MODULE) $(GLM53_FLASH_DFLASH2_DRAFTER_MODULE) $(MINIMAX_M31_FLASH_DFLASH2_DRAFTER_MODULE) $(AXK2_DSPARK_DRAFTER_MODULE) $(ERGO_DSPARK_DRAFTER_MODULE) $(MUSE_SPARK_DFLASH2_DRAFTER_MODULE) $(MUSE_SPARK_DSPARK_DRAFTER_MODULE) $(NEMOTRON_SIGMA_DRAFTER_MODULE) $(QWEN4_35B_DFLASH2_DRAFTER_MODULE) $(INKLING2_MINI_DFLASH2_DRAFTER_MODULE)
+RAON1_MINI_DFLASH2_DRAFTER_MODULE := build/modules/raon1_mini_dflash2_draft_stage.$(SHARED_LIBRARY_EXT)
+DRAFTER_MODULES := $(K31_DSPARK_DRAFTER_MODULE) $(DSV41_DSPARK_DRAFTER_MODULE) $(QWEN38_DSPINE_DRAFTER_MODULE) $(GLM53_DSPARK_DRAFTER_MODULE) $(QWEN38_MAX_DSPARK_DRAFTER_MODULE) $(KEXAONE2_DSPARK_DRAFTER_MODULE) $(GLM53_FLASH_DFLASH2_DRAFTER_MODULE) $(MINIMAX_M31_FLASH_DFLASH2_DRAFTER_MODULE) $(AXK2_DSPARK_DRAFTER_MODULE) $(ERGO_DSPARK_DRAFTER_MODULE) $(MUSE_SPARK_DFLASH2_DRAFTER_MODULE) $(MUSE_SPARK_DSPARK_DRAFTER_MODULE) $(NEMOTRON_SIGMA_DRAFTER_MODULE) $(QWEN4_35B_DFLASH2_DRAFTER_MODULE) $(INKLING2_MINI_DFLASH2_DRAFTER_MODULE) $(RAON1_MINI_DFLASH2_DRAFTER_MODULE)
 STAGE_RUNNER_BINARIES += $(DRAFTER_MODULES)
 TEST_DRAFTER_PROBE_MODULE := build/test_modules/drafter_probe.$(SHARED_LIBRARY_EXT)
 TEST_DRAFTER_PROBE_ABI_MODULE := build/test_modules/drafter_probe_abi.$(SHARED_LIBRARY_EXT)
@@ -805,7 +817,7 @@ HOSTED_RELEASE_FILES ?= $(sort $(HOSTED_RELEASE_NODE_FILES) $(HOSTED_RELEASE_HUB
 HOSTED_RELEASE_KERNELS = $(addsuffix .kernels,$(filter $(HOSTED_RELEASE_ADAPTERS),$(HOSTED_RELEASE_FILES)))
 HOSTED_RELEASE_ROOT ?= build/hosted_release_root
 HOSTED_RELEASE_GATE_FLAGS ?=
-NVRM_SERVING_ADAPTER_SOURCES := $(AXK2_TP16_SERVING_ADAPTER) $(DSV41_FLASH_TP16_SERVING_ADAPTER) $(ERGO_TP16_SERVING_ADAPTER) $(GEMMA4_31B_TP16_SERVING_ADAPTER) $(GLM53_FULL_BF16_TP16_SERVING_ADAPTER) $(GLM53_FULL_TP16_SERVING_ADAPTER) $(HY4_FP8_TP16_SERVING_ADAPTER) $(HY4_TP16_SERVING_ADAPTER) $(INKLING2_MINI_TP1_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER) $(STEP5_PREVIEW_TP4_SERVING_ADAPTER) $(STEP5_PREVIEW_TP8_SERVING_ADAPTER) $(STEP5_PREVIEW_TP16_SERVING_ADAPTER) $(NEMOTRON_H_TP1_SERVING_ADAPTER) $(NEMOTRON_H_TP4_SERVING_ADAPTER) $(NEMOTRON_H_TP8_SERVING_ADAPTER) $(NEMOTRON_H_TP16_SERVING_ADAPTER) $(NEMOTRON_3_NANO_OMNI_TP16_SERVING_ADAPTER) $(MIMO26_FLASH_TP16_SERVING_ADAPTER) $(MIMO26_PRO_TP16_SERVING_ADAPTER) $(MUSE_TP16_SERVING_ADAPTER) $(MUSE_SPARK_TP16_SERVING_ADAPTER) $(QWEN38_27B_BF16_TP16_SERVING_ADAPTER) $(QWEN38_27B_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_TP16_SERVING_ADAPTER) $(QWEN38_MAX_TP16_SERVING_ADAPTER) $(QWEN4_35B_TP16_SERVING_ADAPTER) $(QWEN4_35B_BF16_TP16_SERVING_ADAPTER) $(GEMMA4_26B_TP16_SERVING_ADAPTER) $(GLM53_FLASH_BF16_TP16_SERVING_ADAPTER) $(GLM53_FLASH_TP16_SERVING_ADAPTER) $(K31_PRO_TP16_SERVING_ADAPTER) $(K3_TP16_SERVING_ADAPTER) $(KEXAONE2_TP16_SERVING_ADAPTER) $(LAGUNA_TP16_SERVING_ADAPTER) $(LING31_FLASH_TP16_SERVING_ADAPTER) $(LING32_AIR_TP16_SERVING_ADAPTER) $(LING3_FIN_TP16_SERVING_ADAPTER) $(LING3_FLASH_TP16_SERVING_ADAPTER) $(MOTIF3_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_BF16_TP16_SERVING_ADAPTER) $(SAGE21_FLASH_TP16_SERVING_ADAPTER) $(SOLAR_OPEN2_TP16_SERVING_ADAPTER)
+NVRM_SERVING_ADAPTER_SOURCES := $(AXK2_TP16_SERVING_ADAPTER) $(DSV41_FLASH_TP16_SERVING_ADAPTER) $(ERGO_TP16_SERVING_ADAPTER) $(GEMMA4_31B_TP16_SERVING_ADAPTER) $(GLM53_FULL_BF16_TP16_SERVING_ADAPTER) $(GLM53_FULL_TP16_SERVING_ADAPTER) $(HY4_FP8_TP16_SERVING_ADAPTER) $(HY4_TP16_SERVING_ADAPTER) $(INKLING2_MINI_TP1_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP4_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP8_SERVING_ADAPTER) $(MINIMAX_M31_FLASH_TP16_SERVING_ADAPTER) $(STEP5_PREVIEW_TP4_SERVING_ADAPTER) $(STEP5_PREVIEW_TP8_SERVING_ADAPTER) $(STEP5_PREVIEW_TP16_SERVING_ADAPTER) $(NEMOTRON_H_TP1_SERVING_ADAPTER) $(NEMOTRON_H_TP4_SERVING_ADAPTER) $(NEMOTRON_H_TP8_SERVING_ADAPTER) $(NEMOTRON_H_TP16_SERVING_ADAPTER) $(NEMOTRON_3_NANO_OMNI_TP16_SERVING_ADAPTER) $(RAON1_MINI_TP16_SERVING_ADAPTER) $(RAON1_NANO_TP1_SERVING_ADAPTER) $(RAON1_NANO_TP16_SERVING_ADAPTER) $(MIMO26_FLASH_TP16_SERVING_ADAPTER) $(MIMO26_PRO_TP16_SERVING_ADAPTER) $(MUSE_TP16_SERVING_ADAPTER) $(MUSE_SPARK_TP16_SERVING_ADAPTER) $(QWEN38_27B_BF16_TP16_SERVING_ADAPTER) $(QWEN38_27B_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_TP16_SERVING_ADAPTER) $(QWEN38_MAX_TP16_SERVING_ADAPTER) $(QWEN4_35B_TP16_SERVING_ADAPTER) $(QWEN4_35B_BF16_TP16_SERVING_ADAPTER) $(GEMMA4_26B_TP16_SERVING_ADAPTER) $(GLM53_FLASH_BF16_TP16_SERVING_ADAPTER) $(GLM53_FLASH_TP16_SERVING_ADAPTER) $(K31_PRO_TP16_SERVING_ADAPTER) $(K3_TP16_SERVING_ADAPTER) $(KEXAONE2_TP16_SERVING_ADAPTER) $(LAGUNA_TP16_SERVING_ADAPTER) $(LING31_FLASH_TP16_SERVING_ADAPTER) $(LING32_AIR_TP16_SERVING_ADAPTER) $(LING3_FIN_TP16_SERVING_ADAPTER) $(LING3_FLASH_TP16_SERVING_ADAPTER) $(MOTIF3_TP16_SERVING_ADAPTER) $(QWEN38_FLASH_BF16_TP16_SERVING_ADAPTER) $(SAGE21_FLASH_TP16_SERVING_ADAPTER) $(SOLAR_OPEN2_TP16_SERVING_ADAPTER)
 HOSTED_RELEASE_NVRM_FILES := build/sparkpipe_weightd build/weightd_warm build/weightdctl build/sparkpipe_model_residentd $(HIDDEN_TRANSPORT_SPARK_HOST_RDMA) $(NVRM_SERVING_ADAPTER_SOURCES)
 HOSTED_RELEASE_NVRM_LINKED := build/sparkpipe_model_residentd $(HIDDEN_TRANSPORT_SPARK_HOST_RDMA) $(NVRM_SERVING_ADAPTER_SOURCES)
 DEVICE_NVRM_RUNTIME_FILES := $(DEVICE_NVRM_LIBRARY) $(DEVICE_TENSOR_MAP_IMAGE) $(DEVICE_KERNEL_DIR)/tensor_map_build.manifest $(DEVICE_PROGRAM_OPS_IMAGE) $(DEVICE_KERNEL_DIR)/program_ops.manifest
@@ -844,7 +856,7 @@ SKL2_COMPILER_DEPS := $(SKL2C_BIN)
 $(SKL2C_BIN): $(SKL2C_SOURCES) $(SKL2C_HEADERS) | build
 	$(CC) $(CFLAGS) -I. -Iinclude -Iskl2/compiler_c $(SKL2C_SOURCES) -lm -o $@
 
-build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_dflash2.h tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h tools/sparkpipe_pack_nemotron_sigma.h tools/sparkpipe_pack_qwen4.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+build/sparkpipe_pack: tools/sparkpipe_pack.c tools/sparkpipe_pack_dflash2.h tools/sparkpipe_pack_minimax_m3.h tools/sparkpipe_pack_nemotron.h tools/sparkpipe_pack_nemotron_sigma.h tools/sparkpipe_pack_qwen4.h tools/sparkpipe_pack_raon1.h $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	$(CC) $(CORE_INCLUDE_FLAGS) $(CFLAGS) tools/sparkpipe_pack.c $(RUNTIME_LIBRARY) $(CORE_LIBRARY) $(LDFLAGS) $(LDLIBS) -lm -o $@
 
 build/sparkpipe_audit: tools/sparkpipe_audit.c | build
@@ -905,7 +917,8 @@ SKL2_BUNDLES := \
 	$(SKL2_BUNDLE_DIR)/Step5Skl2.skl2bin \
 	$(SKL2_BUNDLE_DIR)/NemotronHSkl2.skl2bin \
 	$(SKL2_BUNDLE_DIR)/DraftersSkl2.skl2bin \
-	$(SKL2_BUNDLE_DIR)/NemotronSigmaSkl2.skl2bin
+	$(SKL2_BUNDLE_DIR)/NemotronSigmaSkl2.skl2bin \
+	$(SKL2_BUNDLE_DIR)/Raon1Skl2.skl2bin
 
 $(SKL2_BUNDLE_DIR):
 	mkdir -p $@
@@ -981,6 +994,9 @@ $(SKL2_BUNDLE_DIR)/DraftersSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/famil
 
 $(SKL2_BUNDLE_DIR)/NemotronSigmaSkl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model nemotron_sigma --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2
+
+$(SKL2_BUNDLE_DIR)/Raon1Skl2.skl2bin: $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/raon1.skl2 skl2/stdlib/math.skl2 | $(SKL2_BUNDLE_DIR)
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model raon1 --emit-bundle $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/raon1.skl2
 
 .PHONY: skl2-bundles
 skl2-bundles: $(SKL2_BUNDLES)
@@ -1694,6 +1710,10 @@ SKL2_NEMOTRON_SIGMA_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_nemotron_sigma_embedded.h
 $(SKL2_NEMOTRON_SIGMA_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2 skl2/stdlib/math.skl2 | build
 	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model nemotron_sigma --prefix NemotronSigmaSkl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/nemotron_sigma.skl2
 
+SKL2_RAON1_EMBEDDED := $(SKL2_BUILD_DIR)/skl2_raon1_embedded.h
+$(SKL2_RAON1_EMBEDDED): $(SKL2_COMPILER_DEPS) skl2/models/families.skl2 skl2/kernels/raon1.skl2 skl2/stdlib/math.skl2 | build
+	$(SKL2C_BIN) --arch $(CUDA_ARCH) --model raon1 --prefix Raon1Skl2 --emit-header $@ --emit-deps $@.d skl2/models/families.skl2 skl2/kernels/raon1.skl2
+
 QWEN38_27B_ADAPTER_DEPS := $(QWEN38_27B_TP16_SOURCES) $(QWEN38_27B_TP16_CONTRACT) $(SKL2_QWEN38_EMBEDDED) modules/qwen38_27b_resident_decode_stage/include/sparkpipe/spark_qwen38_27b_stage_model.h model-families/qwen38/source/qwen38_hybrid_stage.h model-families/qwen38/include/sparkpipe/spark_qwen38_family.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY) | build
 
 define QWEN38_27B_LINK
@@ -1869,6 +1889,22 @@ $(NEMOTRON_H_TP16_SERVING_ADAPTER): $(NEMOTRON_H_ADAPTER_DEPS) | build
 
 $(NEMOTRON_3_NANO_OMNI_TP16_SERVING_ADAPTER): $(NEMOTRON_H_ADAPTER_DEPS) | build
 	$(call NEMOTRON_H_LINK,16u,nemotron_3_nano_omni-tp16,nemotron_3_nano_omni_tp16_stage,$(NEMOTRON_H_NANO_FLAGS))
+
+RAON1_ADAPTER_DEPS := $(RAON1_SOURCES) $(RAON1_MINI_CONTRACT) $(RAON1_NANO_CONTRACT) $(SKL2_RAON1_EMBEDDED) modules/raon1_resident_decode_stage/include/sparkpipe/spark_raon1_stage_model.h model-families/raon1/source/raon1_stage.h include/sparkpipe/spark_stage_runner.h include/sparkpipe/spark_stage_runner_model.h include/sparkpipe/spark_stage_serving_adapter.h $(CUDA_HEADER_DEPS) $(RUNTIME_LIBRARY) $(MODEL_COMMON_LIBRARY) $(CORE_LIBRARY)
+RAON1_MINI_FLAGS := -DRAON1_MODEL_ID=\"KRAFTON/Raon-1-Mini\" -DRAON1_PROGRAM=\"raon1_mini\" -DRAON1_LAYERS=25u -DRAON1_MLA_LAYERS=7u -DRAON1_HIDDEN=2560u -DRAON1_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16 -DRAON1_EXPERT_CODEC=SPARK_WEIGHT_CODEC_FP8_E4M3 -DRAON1_COLLECTIVE_MULT=1u -DRAON1_CONTRACT_SHA256=\"$(RAON1_MINI_CONTRACT_SHA256)\"
+RAON1_NANO_FLAGS := -DRAON1_MODEL_ID=\"KRAFTON/Raon-1-Nano\" -DRAON1_PROGRAM=\"raon1_nano\" -DRAON1_LAYERS=24u -DRAON1_MLA_LAYERS=6u -DRAON1_HIDDEN=1536u -DRAON1_LINEAR_CODEC=SPARK_WEIGHT_CODEC_BF16 -DRAON1_EXPERT_CODEC=SPARK_WEIGHT_CODEC_BF16 -DRAON1_COLLECTIVE_MULT=4u -DRAON1_CONTRACT_SHA256=\"$(RAON1_NANO_CONTRACT_SHA256)\"
+define RAON1_LINK
+	$(call adapter_module,-DRAON1_TP_DEGREE=$(1) -DRAON1_ADAPTER_ID=\"$(2)\" -DRAON1_MODULE_TAG=\"$(3)\" $(4) -I. -Ibuild -Iinclude -Isrc -Imodules/raon1_resident_decode_stage/include -Imodel-families/raon1/source -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(RAON1_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
+endef
+
+$(RAON1_MINI_TP16_SERVING_ADAPTER): $(RAON1_ADAPTER_DEPS) | build
+	$(call RAON1_LINK,16u,raon1_mini-tp16,raon1_mini_tp16_stage,$(RAON1_MINI_FLAGS))
+
+$(RAON1_NANO_TP1_SERVING_ADAPTER): $(RAON1_ADAPTER_DEPS) | build
+	$(call RAON1_LINK,1u,raon1_nano-tp1,raon1_nano_tp1_stage,$(RAON1_NANO_FLAGS))
+
+$(RAON1_NANO_TP16_SERVING_ADAPTER): $(RAON1_ADAPTER_DEPS) | build
+	$(call RAON1_LINK,16u,raon1_nano-tp16,raon1_nano_tp16_stage,$(RAON1_NANO_FLAGS))
 
 define LING3_TP16_LINK
 	$(call adapter_module,$(1) -I. -Ibuild -Iinclude -Isrc -Imodules/ling3_resident_decode_stage/include -Imodel-families/ling/source -Imodel-families/ling/include -Imodel-families/common/include $(SHARED_LIBRARY_FLAGS) $(LING3_TP16_SOURCES) $(STAGE_RUNNER_OBJECT) runtime/json.c runtime/filesystem.c src/spark_status.c $(ADAPTER_LIBRARIES) $(CORE_LIBRARY) $(LDFLAGS) -ldl $(ADAPTER_DEVICE_LINK))
@@ -2114,6 +2150,10 @@ $(QWEN4_35B_DFLASH2_DRAFTER_MODULE): modules/qwen4_35b_dflash2_draft_stage/sourc
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 
 $(INKLING2_MINI_DFLASH2_DRAFTER_MODULE): modules/inkling2_mini_dflash2_draft_stage/source/spark_inkling2_mini_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
+	@mkdir -p $(@D)
+	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
+
+$(RAON1_MINI_DFLASH2_DRAFTER_MODULE): modules/raon1_mini_dflash2_draft_stage/source/spark_raon1_mini_dflash2_module.c $(SKL2_DRAFTERS_EMBEDDED) $(SKL2_LINEAR_EMBEDDED) inference/kernels/dflash2_stage_common.h inference/kernels/dspark_draft_stage_common.h include/sparkpipe/spark_drafter_module.h include/sparkpipe/spark_draft_tree_pack.h $(DEVICE_NVRM_LIBRARY) $(RUNTIME_LIBRARY) $(CORE_LIBRARY) | build
 	@mkdir -p $(@D)
 	$(CC) $(DRAFTER_C99_FLAGS) $< $(DRAFTER_C99_LINK) -o $@
 

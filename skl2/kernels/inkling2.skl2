@@ -775,10 +775,7 @@ instantiate ink2_elem_tpl<3, 32> as ink2_copy_f32;
 
 macro ink2_nvfp4_sc4(sc_u32, out_sf4) { nvfp4_sc4(sc_u32, out_sf4); }
 macro ink2_fp4_dot16(w0, w1, a0, a1, out_d) { nvfp4_dot16_lowreg(w0, w1, a0, a1, out_d); }
-macro ink2_fp8_dot16(acc, sc, w, a0, a1) {
-    reg f32 p0 = 0.0f; reg f32 p1 = 0.0f; reg f32 p2 = 0.0f; reg f32 p3 = 0.0f;
-    unroll (j = 0..4) { reg f32x4 d = cvt_e4m3x4_f32x4(w[j]); reg u32 v0 = (j < 2) ? a0[j << 1] : a1[(j - 2) << 1]; reg u32 v1 = (j < 2) ? a0[(j << 1) + 1] : a1[((j - 2) << 1) + 1]; p0 = fma(d.x, bf16_lo(v0), p0); p1 = fma(d.y, bf16_hi(v0), p1); p2 = fma(d.z, bf16_lo(v1), p2); p3 = fma(d.w, bf16_hi(v1), p3); }
-    acc = fma(sc, (p0 + p1) + (p2 + p3), acc); }
+macro ink2_fp8_dot16(acc, sc, w, a0, a1) { mxfp8_dot16_bf16_acc(acc, sc, w, a0, a1); }
 macro ink2_w1w3_mxfp8_1r(w1_0, s1_0, w3_0, s3_0, a_row, chunks32, sub_lane, g0, u0) {
     g0 = 0.0f; u0 = 0.0f;
     for (reg u32 _b = sub_lane; _b < chunks32; _b += 8) {
