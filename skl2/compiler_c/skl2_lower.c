@@ -630,9 +630,21 @@ static Skl2Expr *mk_sval(Skl2Arena *a, Skl2ExprKind k, const char *s) { Skl2Expr
 static Skl2Expr *mk_bin(Skl2Arena *a, const char *op, Skl2Expr *l, Skl2Expr *r) { Skl2Expr *e = ARENA_NEW(a, Skl2Expr); *e = (Skl2Expr){ .kind = EXPR_BIN, .op = op, .a = l, .b = r }; return e; }
 static Skl2Stmt *mk_stmt(Skl2Arena *a, Skl2StmtKind k, int ln) { Skl2Stmt *s = ARENA_NEW(a, Skl2Stmt); s->kind = k; s->line = ln; return s; }
 static Skl2Expr *meta_to_expr(Skl2Arena *a, const Skl2MetaVal *mv, int allow_str) {
-    if (mv->kind == META_INT) return mk_int(a, mv->ival, mv->is_u64);
+    if (mv->kind == META_INT) { Skl2Expr *e = mk_int(a, mv->ival, mv->is_u64); e->explicit_u = mv->explicit_u; return e; }
     if (mv->kind == META_FLOAT) return mk_float(a, mv->fval);
     return (allow_str && mv->kind == META_STR) ? mk_sval(a, EXPR_STR, mv->sval) : NULL; }
+static int is_const_leaf(const Skl2Expr *e) { return e && (e->kind == EXPR_INT || e->kind == EXPR_FLOAT || e->kind == EXPR_STR); }
+static int sub_can_fold_meta(Skl2ExprKind orig_k, const Skl2Expr *out, const Skl2MetaVal *mv) {
+    if (orig_k == EXPR_FIELD) return 1;
+    if (out->kind == EXPR_UN) {
+        if (!is_const_leaf(out->a)) return 0;
+        if (out->a->kind != EXPR_INT || out->a->is_u64 || strcmp(out->op, "!") == 0) return 1;
+        return strcmp(out->op, "-") == 0 && !out->a->explicit_u && !mv->is_u64 && mv->ival >= -0x80000000ll; }
+    if (out->kind != EXPR_BIN || !is_const_leaf(out->a) || !is_const_leaf(out->b)) return 0;
+    if (out->a->kind != EXPR_INT || out->b->kind != EXPR_INT || out->a->is_u64 || out->b->is_u64) return 1;
+    if (strcmp(out->op, "-") == 0 && (out->a->explicit_u || out->b->explicit_u) && out->a->ival < out->b->ival) return 0;
+    return !mv->is_u64 && mv->ival >= -0x80000000ll && mv->ival <= 0xFFFFFFFFll;
+}
 static Skl2Expr *sub_expr(Expander *ex, const Skl2Expr *e, const Skl2Map *rename, int line) {
     if (!e) return NULL;
     Skl2Arena *a = ex->a;
@@ -645,7 +657,7 @@ static Skl2Expr *sub_expr(Expander *ex, const Skl2Expr *e, const Skl2Map *rename
         Skl2Expr *me = mv ? meta_to_expr(a, mv, 0) : NULL; return me ? me : mk_sval(a, EXPR_IDENT, e->sval); }
     if (e->kind == EXPR_TERNARY) {
         Skl2Expr *c = sub_expr(ex, e->a, rename, line); Skl2MetaVal cv;
-        if (skl2_try_eval_meta(a, c, ex->env, &cv))
+        if (is_const_leaf(c) && skl2_try_eval_meta(a, c, ex->env, &cv))
             return sub_expr(ex, skl2_meta_truthy(&cv) ? e->b : e->c, rename, line);
         Skl2Expr *out = ARENA_NEW(a, Skl2Expr);
         *out = (Skl2Expr){ .kind = EXPR_TERNARY, .a = c, .b = sub_expr(ex, e->b, rename, line), .c = sub_expr(ex, e->c, rename, line) };
@@ -670,7 +682,7 @@ static Skl2Expr *sub_expr(Expander *ex, const Skl2Expr *e, const Skl2Map *rename
             return mk_sval(a, EXPR_IDENT, skl2_arena_sprintf(a, "%s__%" PRId64, pfx, iv.ival)); }
         out->a = base; out->b = idx; break; }
     default: break; } Skl2MetaVal mv;
-    Skl2Expr *me = skl2_try_eval_meta(a, out, ex->env, &mv) ? meta_to_expr(a, &mv, e->kind == EXPR_FIELD) : NULL;
+    Skl2Expr *me = (skl2_try_eval_meta(a, out, ex->env, &mv) && sub_can_fold_meta(e->kind, out, &mv)) ? meta_to_expr(a, &mv, e->kind == EXPR_FIELD) : NULL;
     return me ? me : out; }
 static const char *ren_name(const Skl2Map *rename, const char *nm) {
     Skl2Expr *rep = (Skl2Expr *)skl2_map_get(rename, nm); return (rep && rep->kind == EXPR_IDENT) ? rep->sval : nm; }
@@ -771,14 +783,11 @@ static Skl2StmtList expand_stmts(Expander *ex, const Skl2StmtList *stmts, const 
                 sl_append(&out, ns); }
         } else if (st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) {
             Skl2Expr *cond = sub_expr(ex, st->e1, rename, ln); Skl2MetaVal cv;
-            if (skl2_try_eval_meta(ex->a, cond, ex->env, &cv)) {
+            if ((st->kind == STMT_IF_CONSTEXPR || is_const_leaf(cond)) && skl2_try_eval_meta(ex->a, cond, ex->env, &cv)) {
                 const Skl2StmtList *chosen = skl2_meta_truthy(&cv) ? &st->body : &st->else_body;
                 sl_append_maybe_wrap(ex->a, &out, st->kind == STMT_IF ? expand_scoped_stmts(ex, chosen, rename, NULL) : expand_stmts(ex, chosen, rename), st->kind == STMT_IF, ln);
-            } else if (st->kind == STMT_IF_CONSTEXPR) {
-                skl2_fail(ex->err, "E_CONST", ex->file, ln, "if constexpr condition is not compile-time constant");
-            } else {
-                sl_consume(&out, lower_cond_if(ex, cond, expand_scoped_stmts(ex, &st->body, rename, NULL), expand_scoped_stmts(ex, &st->else_body, rename, NULL), ln));
-            }
+            } else if (st->kind == STMT_IF_CONSTEXPR) skl2_fail(ex->err, "E_CONST", ex->file, ln, "if constexpr condition is not compile-time constant");
+            else sl_consume(&out, lower_cond_if(ex, cond, expand_scoped_stmts(ex, &st->body, rename, NULL), expand_scoped_stmts(ex, &st->else_body, rename, NULL), ln));
         } else if (st->kind == STMT_UNROLL) {
             const char *var = ren_name(rename, st->name);
             Skl2Expr *se = sub_expr(ex, st->e1, rename, ln), *ee = sub_expr(ex, st->e2, rename, ln); Skl2MetaVal sv, ev;

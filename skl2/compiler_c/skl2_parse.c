@@ -59,7 +59,7 @@ static Skl2Expr *new_expr(Skl2Arena *a, Skl2ExprKind kind) { Skl2Expr *e = (Skl2
 static Skl2KvVal *new_kv(Skl2Arena *a, Skl2KvKind kind) { Skl2KvVal *kv = (Skl2KvVal *)skl2_arena_alloc(a, sizeof(Skl2KvVal)); kv->kind = kind; return kv; }
 static Skl2Stmt *new_stmt(Skl2Arena *a, Skl2StmtKind kind, int line) { Skl2Stmt *s = (Skl2Stmt *)skl2_arena_alloc(a, sizeof(Skl2Stmt)); s->kind = kind; s->line = line; return s; }
 static int64_t parse_int_literal(Skl2Parser *p, const Skl2Tok *t, int base, uint8_t *out_is_u64, uint8_t *out_exp_u) {
-    size_t n = strlen(t->val); uint8_t exp_u = base == 16 ? 1u : 0u;
+    size_t n = strlen(t->val); uint8_t exp_u = 0u;
     if (n > 0u && (t->val[n - 1u] == 'u' || t->val[n - 1u] == 'U')) { n--; exp_u = 1u; }
     char *buf = skl2_arena_strndup(p->a, t->val, n), *end = NULL; errno = 0;
     uint64_t uv = strtoull(buf, &end, base);
@@ -547,10 +547,9 @@ int skl2_eval_meta(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env, Skl2Meta
             if (v.kind == META_INT) {
                 uint64_t neg = 0ull - (uint64_t)v.ival;
                 out->kind = META_INT; out->ival = (int64_t)neg; out->explicit_u = v.explicit_u;
-                out->is_u64 = (neg == 0x8000000000000000ull && !v.explicit_u) ? 0u : (uint8_t)(v.is_u64 && neg > (uint64_t)INT64_MAX); return 1;
-            }
+                out->is_u64 = (neg == 0x8000000000000000ull && !v.explicit_u) ? 0u : (uint8_t)((v.is_u64 || v.explicit_u) && neg > (uint64_t)INT64_MAX); return 1; }
         } else if (strcmp(e->op, "~") == 0) {
-            if (v.kind == META_INT) { uint64_t inv = ~(uint64_t)v.ival; out->kind = META_INT; out->ival = (int64_t)inv; out->explicit_u = v.explicit_u; out->is_u64 = (uint8_t)(v.is_u64 && inv > (uint64_t)INT64_MAX); return 1; }
+            if (v.kind == META_INT) { uint64_t inv = ~(uint64_t)v.ival; out->kind = META_INT; out->ival = (int64_t)inv; out->explicit_u = v.explicit_u; out->is_u64 = (uint8_t)((v.is_u64 || v.explicit_u) && inv > (uint64_t)INT64_MAX); return 1; }
         } else if (strcmp(e->op, "!") == 0) { out->kind = META_INT; out->ival = skl2_meta_truthy(&v) ? 0 : 1; return 1; }
         if (errbuf) snprintf(errbuf, errcap, "bad unary op %s", e->op);
         return 0;
@@ -558,62 +557,46 @@ int skl2_eval_meta(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env, Skl2Meta
     case EXPR_TERNARY: {
         Skl2MetaVal cv;
         if (!skl2_eval_meta(a, e->a, env, &cv, errbuf, errcap)) return 0;
-        return skl2_eval_meta(a, skl2_meta_truthy(&cv) ? e->b : e->c, env, out, errbuf, errcap);
-    }
+        return skl2_eval_meta(a, skl2_meta_truthy(&cv) ? e->b : e->c, env, out, errbuf, errcap); }
     case EXPR_BIN: {
         Skl2MetaVal lv, rv;
         if (!skl2_eval_meta(a, e->a, env, &lv, errbuf, errcap)) return 0;
         const char *op = e->op;
-        if (strcmp(op, "&&") == 0) {
-            out->kind = META_INT;
-            if (!skl2_meta_truthy(&lv)) { out->ival = 0; return 1; }
+        if (strcmp(op, "&&") == 0 || strcmp(op, "||") == 0) {
+            int is_or = op[0] == '|'; out->kind = META_INT;
+            if ((skl2_meta_truthy(&lv) != 0) == is_or) { out->ival = is_or; return 1; }
             if (!skl2_eval_meta(a, e->b, env, &rv, errbuf, errcap)) return 0;
-            out->ival = skl2_meta_truthy(&rv) ? 1 : 0; return 1;
-        }
-        if (strcmp(op, "||") == 0) {
-            out->kind = META_INT;
-            if (skl2_meta_truthy(&lv)) { out->ival = 1; return 1; }
-            if (!skl2_eval_meta(a, e->b, env, &rv, errbuf, errcap)) return 0;
-            out->ival = skl2_meta_truthy(&rv) ? 1 : 0; return 1;
-        }
+            out->ival = skl2_meta_truthy(&rv) ? 1 : 0; return 1; }
         if (!skl2_eval_meta(a, e->b, env, &rv, errbuf, errcap)) return 0;
         if (lv.kind == META_STR && rv.kind == META_STR) {
             if (strcmp(op, "==") == 0 || strcmp(op, "!=") == 0) { out->kind = META_INT; out->ival = (strcmp(lv.sval, rv.sval) == 0) ^ (op[0] == '!'); return 1; }
             if (errbuf) snprintf(errbuf, errcap, "bad string op %s", op);
-            return 0;
-        }
+            return 0; }
         int cid = cmp_op_id(op);
         if (lv.kind == META_INT && rv.kind == META_INT) {
-            int64_t x = lv.ival, y = rv.ival; int is_u = lv.is_u64 || rv.is_u64;
-            uint8_t exp_u = (uint8_t)(lv.explicit_u || rv.explicit_u || is_u);
-            int u_dom = is_u || (exp_u && (lv.is_u64 || x >= 0) && (rv.is_u64 || y >= 0));
+            int64_t x = lv.ival, y = rv.ival;
+            int is_u = lv.is_u64 || rv.is_u64 || lv.explicit_u || rv.explicit_u, lv_u = lv.is_u64 || lv.explicit_u;
             if (cid >= 0) {
                 if (is_u) { out->kind = META_INT; out->ival = EVAL_CMP(cid, (uint64_t)x, (uint64_t)y); return 1; }
                 int64_t lo = x < y ? x : y, hi = x > y ? x : y;
                 if (lo < 0 && hi >= 0x80000000ll) { if (errbuf) snprintf(errbuf, errcap, "comparing %" PRId64 " with %" PRId64 " disagrees on 32-bit registers", x, y); return 0; }
-                out->kind = META_INT; out->ival = EVAL_CMP(cid, x, y); return 1;
-            }
-            out->kind = META_INT; out->explicit_u = exp_u;
-            if (strcmp(op, "+") == 0) { uint64_t u = (uint64_t)x + (uint64_t)y; out->ival = (int64_t)u; out->is_u64 = (uint8_t)(u_dom && u > (uint64_t)INT64_MAX); return 1; }
-            if (strcmp(op, "-") == 0) { uint64_t u = (uint64_t)x - (uint64_t)y; out->ival = (int64_t)u; out->is_u64 = (uint8_t)(is_u && (uint64_t)x >= (uint64_t)y && u > (uint64_t)INT64_MAX); return 1; }
-            if (strcmp(op, "*") == 0) { uint64_t u = (uint64_t)x * (uint64_t)y; out->ival = (int64_t)u; out->is_u64 = (uint8_t)(u_dom && u > (uint64_t)INT64_MAX); return 1; }
+                out->kind = META_INT; out->ival = EVAL_CMP(cid, x, y); return 1; }
+            out->kind = META_INT; out->explicit_u = (uint8_t)is_u;
+            if (strcmp(op, "+") == 0) { uint64_t u = (uint64_t)x + (uint64_t)y; out->ival = (int64_t)u; out->is_u64 = (uint8_t)(is_u && u > (uint64_t)INT64_MAX); return 1; }
+            if (strcmp(op, "-") == 0) { uint64_t u = (uint64_t)x - (uint64_t)y; out->ival = (int64_t)u; out->is_u64 = (uint8_t)(is_u && u > (uint64_t)INT64_MAX); return 1; }
+            if (strcmp(op, "*") == 0) { uint64_t u = (uint64_t)x * (uint64_t)y; out->ival = (int64_t)u; out->is_u64 = (uint8_t)(is_u && u > (uint64_t)INT64_MAX); return 1; }
             if (strcmp(op, "/") == 0) {
                 if (y == 0) { if (errbuf) snprintf(errbuf, errcap, "division by zero"); return 0; }
                 uint64_t u = is_u ? ((uint64_t)x / (uint64_t)y) : (uint64_t)((x == INT64_MIN && y == -1) ? INT64_MIN : (x / y));
-                out->ival = (int64_t)u; out->is_u64 = (uint8_t)(is_u && u > (uint64_t)INT64_MAX); return 1;
-            }
+                out->ival = (int64_t)u; out->is_u64 = (uint8_t)(is_u && u > (uint64_t)INT64_MAX); return 1; }
             if (strcmp(op, "<<") == 0 || strcmp(op, ">>") == 0) {
-                if (y < 0 || y >= 64) { if (errbuf) snprintf(errbuf, errcap, "invalid shift"); return 0; }
-                uint64_t u = op[0] == '<' ? ((uint64_t)x << (unsigned)y) : (is_u ? ((uint64_t)x >> (unsigned)y) : (uint64_t)(x >> (unsigned)y));
-                out->ival = (int64_t)u; out->is_u64 = (uint8_t)((op[0] == '<' ? (is_u || (exp_u && x >= 0)) : is_u) && u > (uint64_t)INT64_MAX);
-                return 1;
-            }
+                if (rv.is_u64 || y < 0 || y >= 64) { if (errbuf) snprintf(errbuf, errcap, "invalid shift"); return 0; }
+                uint64_t u = op[0] == '<' ? ((uint64_t)x << (unsigned)y) : (lv_u ? ((uint64_t)x >> (unsigned)y) : (uint64_t)(x >> (unsigned)y));
+                out->explicit_u = (uint8_t)lv_u; out->ival = (int64_t)u; out->is_u64 = (uint8_t)(lv_u && u > (uint64_t)INT64_MAX); return 1; }
             if (strcmp(op, "&") == 0 || strcmp(op, "|") == 0 || strcmp(op, "^") == 0) {
                 out->ival = op[0] == '&' ? (x & y) : (op[0] == '|' ? (x | y) : (x ^ y));
-                out->is_u64 = (uint8_t)(is_u && (uint64_t)out->ival > (uint64_t)INT64_MAX); return 1;
-            }
-            return 0;
-        }
+                out->is_u64 = (uint8_t)(is_u && (uint64_t)out->ival > (uint64_t)INT64_MAX); return 1; }
+            return 0; }
         if ((lv.kind == META_INT || lv.kind == META_FLOAT) && (rv.kind == META_INT || rv.kind == META_FLOAT)) {
             double x = lv.kind == META_FLOAT ? lv.fval : (lv.is_u64 ? (double)(uint64_t)lv.ival : (double)lv.ival);
             double y = rv.kind == META_FLOAT ? rv.fval : (rv.is_u64 ? (double)(uint64_t)rv.ival : (double)rv.ival);
