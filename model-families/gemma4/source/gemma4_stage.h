@@ -157,8 +157,9 @@ static inline int32_t GemmaLaunchMma(uint32_t tm, uint32_t tn, uint32_t threads,
 
 static inline int32_t GemmaDenseMma(const uint16_t *w, const uint16_t *src, uint16_t *dst, uint32_t rows, uint32_t K, uint32_t N, uint32_t sms, SparkGpuStream s)
 {
-	if ( rows > 128u && (N > 3072u || (N >= 640u && K > 512u)) )
-		return LmStreamGemmDenseC(LM_FMT_BF16, w, LmScaleTensorNone(), src, dst, 0, rows, K, N, 0u, 0u, sms, s);
+	if ( rows > 128u && N >= 512u )
+		return GemmaLaunchMma(128u, 64u, 256u, (uint32_t)GEMMA4SKL2_g4_dense_mma_128x64, w, 0, src, dst, 0, rows, K, N, 0u, s);
+	(void)sms;
 	uint32_t tm = 64u, tn = 64u, th = 256u, id = (uint32_t)GEMMA4SKL2_g4_dense_mma_64x64;
 	if ( rows <= 16u )
 	{
