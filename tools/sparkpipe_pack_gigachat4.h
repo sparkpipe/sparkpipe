@@ -31,60 +31,37 @@ static bool SpGc4ParseConfig(const char *source_dir, SpGc4Cfg *c)
     SparkJsonDocumentReset(&doc);
     if (SparkJsonLoadFile(path, &doc) != SPARK_STATUS_OK) return false;
     root = SparkJsonGetRootToken(&doc);
-    SpR1JsonU32(&doc, root, "hidden_size", &c->hidden);
-    SpR1JsonU32(&doc, root, "num_hidden_layers", &c->layers);
-    SpR1JsonU32(&doc, root, "vocab_size", &c->vocab);
-    SpR1JsonU32(&doc, root, "num_attention_heads", &c->heads);
-    SpR1JsonU32(&doc, root, "first_k_dense_replace", &c->dense_layers);
-    SpR1JsonU32(&doc, root, "intermediate_size", &c->dense_inter);
-    SpR1JsonU32(&doc, root, "moe_intermediate_size", &c->moe_inter);
-    SpR1JsonU32(&doc, root, "n_routed_experts", &c->experts);
-    SpR1JsonU32(&doc, root, "num_experts_per_tok", &c->top_k);
-    SpR1JsonU32(&doc, root, "q_lora_rank", &c->q_lora);
-    SpR1JsonU32(&doc, root, "kv_lora_rank", &c->kv_lora);
-    SpR1JsonU32(&doc, root, "qk_nope_head_dim", &c->qk_nope);
-    SpR1JsonU32(&doc, root, "qk_rope_head_dim", &c->qk_rope);
-    SpR1JsonU32(&doc, root, "v_head_dim", &c->v_dim);
-    SpR1JsonU32(&doc, root, "index_n_heads", &c->idx_heads);
-    SpR1JsonU32(&doc, root, "index_head_dim", &c->idx_dim);
-    SpR1JsonU32(&doc, root, "index_topk", &c->idx_topk);
-    SpR1JsonU32(&doc, root, "linear_num_key_heads", &c->gdn_k_heads);
-    SpR1JsonU32(&doc, root, "linear_num_value_heads", &c->gdn_v_heads);
-    SpR1JsonU32(&doc, root, "linear_key_head_dim", &c->gdn_k_dim);
-    SpR1JsonU32(&doc, root, "linear_value_head_dim", &c->gdn_v_dim);
-    SpR1JsonU32(&doc, root, "linear_conv_kernel_dim", &c->gdn_conv);
-    SpR1JsonU32(&doc, root, "num_nextn_predict_layers", &c->mtp_layers);
-    SpR1JsonF32(&doc, root, "rms_norm_eps", &c->rms_eps);
-    SpR1JsonF32(&doc, root, "final_logit_softcapping", &c->softcap);
-    SpR1JsonF32(&doc, root, "rope_theta", &c->rope_theta);
-    SpR1JsonF32(&doc, root, "linear_sigmoid_gate_scale", &c->gdn_gate_scale);
-    SparkJsonDocumentDestroy(&doc);
-    return c->hidden > 0u && c->layers > 0u && c->vocab > 0u && c->heads > 0u && c->gdn_k_heads > 0u && c->gdn_v_heads > 0u;
+    {
+        const SpJsonU32Field uf[] = {
+            {"hidden_size", &c->hidden}, {"num_hidden_layers", &c->layers}, {"vocab_size", &c->vocab}, {"num_attention_heads", &c->heads},
+            {"first_k_dense_replace", &c->dense_layers}, {"intermediate_size", &c->dense_inter}, {"moe_intermediate_size", &c->moe_inter},
+            {"n_routed_experts", &c->experts}, {"num_experts_per_tok", &c->top_k}, {"q_lora_rank", &c->q_lora}, {"kv_lora_rank", &c->kv_lora},
+            {"qk_nope_head_dim", &c->qk_nope}, {"qk_rope_head_dim", &c->qk_rope}, {"v_head_dim", &c->v_dim}, {"index_n_heads", &c->idx_heads},
+            {"index_head_dim", &c->idx_dim}, {"index_topk", &c->idx_topk}, {"linear_num_key_heads", &c->gdn_k_heads},
+            {"linear_num_value_heads", &c->gdn_v_heads}, {"linear_key_head_dim", &c->gdn_k_dim}, {"linear_value_head_dim", &c->gdn_v_dim},
+            {"linear_conv_kernel_dim", &c->gdn_conv}, {"num_nextn_predict_layers", &c->mtp_layers}
+        };
+        bool jok = SpJsonU32Fields(&doc, root, uf, sizeof(uf) / sizeof(uf[0])) && SpR1JsonF32(&doc, root, "rms_norm_eps", &c->rms_eps) &&
+                   SpR1JsonF32(&doc, root, "final_logit_softcapping", &c->softcap) && SpR1JsonF32(&doc, root, "rope_theta", &c->rope_theta) &&
+                   SpR1JsonF32(&doc, root, "linear_sigmoid_gate_scale", &c->gdn_gate_scale);
+        SparkJsonDocumentDestroy(&doc);
+        return jok && c->hidden > 0u && c->layers > 0u && c->dense_layers <= c->layers && c->vocab > 0u && c->heads > 0u &&
+               c->gdn_k_heads > 0u && c->gdn_v_heads >= c->gdn_k_heads && (c->gdn_v_heads % c->gdn_k_heads) == 0u &&
+               c->gdn_k_dim > 0u && c->gdn_v_dim > 0u && c->gdn_conv > 0u && c->q_lora > 0u && c->kv_lora > 0u && c->qk_nope > 0u &&
+               c->qk_rope >= 2u && (c->qk_rope % 2u) == 0u && c->qk_rope <= 128u && c->v_dim > 0u && c->idx_heads > 0u && c->idx_dim > 0u &&
+               c->idx_topk > 0u && c->dense_inter > 0u && (c->dense_layers == c->layers || (c->moe_inter > 0u && c->experts > 0u && c->top_k > 0u && c->top_k <= c->experts)) &&
+               isfinite(c->rms_eps) && c->rms_eps > 0.0f && isfinite(c->softcap) && c->softcap >= 0.0f && isfinite(c->rope_theta) && c->rope_theta > 1.0f && isfinite(c->gdn_gate_scale);
+    }
 }
 
 static bool SpGc4EmitYarnInvFreq(SpRankWriter *w, const SpGc4Cfg *c)
 {
     const uint32_t half = c->qk_rope / 2u;
-    const double d = (double)c->qk_rope, base = (double)c->rope_theta;
-    const double orig = SPARK_GIGACHAT4_MODEL_YARN_ORIG, fac = SPARK_GIGACHAT4_MODEL_YARN_FACTOR;
-    const double bfast = SPARK_GIGACHAT4_MODEL_YARN_BETA_FAST, bslow = SPARK_GIGACHAT4_MODEL_YARN_BETA_SLOW;
-    double lo = floor(d * log(orig / (bfast * 2.0 * 3.14159265358979323846)) / (2.0 * log(base)));
-    double hi = ceil(d * log(orig / (bslow * 2.0 * 3.14159265358979323846)) / (2.0 * log(base)));
     float inv_buf[64];
-    uint32_t sh[1] = { half }, p;
-    if (half > 64u) return false;
-    if (lo < 0.0) lo = 0.0;
-    if (hi > d - 1.0) hi = d - 1.0;
-    if (lo == hi) hi += 0.001;
-    for (p = 0u; p < half; ++p)
-    {
-        const double inv = 1.0 / pow(base, (2.0 * (double)p) / d);
-        double ramp = ((double)p - lo) / (hi - lo);
-        if (ramp < 0.0) ramp = 0.0;
-        if (ramp > 1.0) ramp = 1.0;
-        inv_buf[p] = (float)((inv / fac) * ramp + inv * (1.0 - ramp));
-    }
-    return SpWriterAppendEntry(w, "yarn_inv_freq", "f32", sh, 1u, inv_buf, (size_t)half * sizeof(float), false, 0.0f);
+    uint32_t sh[1] = { half };
+    return SpComputeYarnInvFreq(c->qk_rope, (double)c->rope_theta, SPARK_GIGACHAT4_MODEL_YARN_ORIG,
+               SPARK_GIGACHAT4_MODEL_YARN_FACTOR, SPARK_GIGACHAT4_MODEL_YARN_BETA_FAST, SPARK_GIGACHAT4_MODEL_YARN_BETA_SLOW, false, inv_buf) &&
+           SpWriterAppendEntry(w, "yarn_inv_freq", "f32", sh, 1u, inv_buf, (size_t)half * sizeof(float), false, 0.0f);
 }
 
 static bool SpGc4EmitNorm(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src_pfx, const char *dst_pfx, uint32_t dim)
@@ -208,11 +185,11 @@ static bool SpGc4EmitGdnMisc(SpRankWriter *w, const SpCheckpoint *ckpt, const Sp
     snprintf(s, sizeof(s), "model.layers.%u.self_attn.norm.weight", l);
     if (ok)
     {
-        const SpTensorMeta *tm = SpR1Need(ckpt, s);
-        if (tm == 0 || SpR1Elems(tm) != vd) ok = false;
+        const SpTensorMeta *tm = 0;
+        const uint8_t *raw = SpNeedFloatRaw(ckpt, s, vd, &tm);
+        if (raw == 0) ok = false;
         else
         {
-            const uint8_t *raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
             for (i = 0u; i < vd; ++i) nw[i] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, i) * c->gdn_gate_scale);
             snprintf(d, sizeof(d), "layers.%u.gdn_norm", l);
             ok = SpWriterAppendEntry(w, d, "bf16", sh_nw, 1u, nw, (size_t)vd * sizeof(uint16_t), false, 0.0f);
@@ -361,7 +338,7 @@ static bool SpGc4PackRank(const SpCheckpoint *ckpt, const SpGc4Cfg *c, const cha
         tp, rank, c->hidden, c->layers, full_l, gdn_l, c->dense_layers, vr, c->dense_inter / tp,
         c->moe_inter / tp, c->experts, le, rank * le, c->top_k, c->moe_inter, is_fp8 ? 1u : 0u);
     if (ok) ok = SpWriterFinalizeWithConfig(&w, cfg, is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16);
-    else SpWriterCleanupPayload(&w);
+    if (!ok) SpWriterCleanupPayload(&w);
     if (ok) printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count, is_fp8 ? "fp8" : "bf16");
     free(w.entries);
     return ok;
@@ -375,25 +352,26 @@ static int SpCmdPackGigaChat4(int argc, char **argv)
     int i;
     SpGc4Cfg c;
     SpCheckpoint ckpt;
-    bool is_fp8 = false, ok = true;
+    bool is_fp8 = false, ok = true, aok = true;
     memset(&ckpt, 0, sizeof(ckpt));
     for (i = 0; i < argc; ++i)
     {
         if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
-        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) tp = (uint32_t)strtoul(argv[++i], 0, 10);
-        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) only_rank = (int32_t)strtol(argv[++i], 0, 10);
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) aok = aok && SpParseArgU32(argv[++i], &tp);
+        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &only_rank);
         else { fprintf(stderr, "sparkpipe_pack pack-gigachat4: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name))
+    if (!aok || source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name) ||
+        (tp != 16u && tp != 1u) || only_rank >= (int32_t)tp)
     {
         fprintf(stderr, "usage: sparkpipe_pack pack-gigachat4 --source <dir> --out <dir> [--tp 16] [--rank R] [--name gigachat4]\n");
         return 2;
     }
     if (!SpGc4ParseConfig(source_dir, &c)) return 1;
-    if (tp != 16u || only_rank >= (int32_t)tp || (c.vocab % tp) != 0u || (c.experts % tp) != 0u ||
-        (c.heads % tp) != 0u || (c.dense_inter % tp) != 0u || (c.moe_inter % tp) != 0u ||
+    if ((c.vocab % tp) != 0u || (c.dense_layers < c.layers && (c.experts % tp) != 0u) ||
+        (c.heads % tp) != 0u || (c.dense_inter % tp) != 0u || (c.dense_layers < c.layers && (c.moe_inter % tp) != 0u) ||
         (c.gdn_k_heads % tp) != 0u || (c.gdn_v_heads % tp) != 0u)
     {
         fprintf(stderr, "sparkpipe_pack pack-gigachat4: invalid tp=%u rank=%d for GigaChat4 geometry\n", tp, only_rank);
@@ -487,7 +465,7 @@ static int SpCmdPackGigaChat4Mtp(int argc, char **argv)
         c.vocab, H, c.heads, c.q_lora, c.kv_lora, c.qk_nope, c.qk_rope, c.v_dim,
         c.dense_inter, is_fp8 ? 1u : 0u, (double)c.rms_eps, (double)c.softcap);
     if (ok) ok = SpWriterFinalizeWithConfig(&w, cfg, is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16);
-    else SpWriterCleanupPayload(&w);
+    if (!ok) SpWriterCleanupPayload(&w);
     if (ok) printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count, is_fp8 ? "fp8" : "bf16");
     free(w.entries);
     SpCheckpointDestroy(&ckpt);

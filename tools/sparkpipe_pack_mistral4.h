@@ -95,25 +95,16 @@ static bool SpM4EmitInvFreq(SpRankWriter *w, const SpCheckpoint *ckpt, const SpM
     const uint32_t half = c->qk_rope / 2u;
     const SpTensorMeta *tm = 0;
     const uint8_t *raw;
-    const double d = (double)c->qk_rope, base = (double)c->rope_theta;
-    const double orig = SPARK_MISTRAL4_MODEL_YARN_ORIG, factor = SPARK_MISTRAL4_MODEL_YARN_FACTOR;
-    const double bfast = SPARK_MISTRAL4_MODEL_YARN_BETA, bslow = SPARK_MISTRAL4_MODEL_YARN_ALPHA;
-    double lo = floor(d * log(orig / (bfast * 2.0 * 3.14159265358979323846)) / (2.0 * log(base)));
-    double hi = ceil(d * log(orig / (bslow * 2.0 * 3.14159265358979323846)) / (2.0 * log(base)));
     float inv_buf[64];
     uint32_t sh[1] = { half }, p;
-    if (half > 64u || (raw = SpNeedFloatRaw(ckpt, "lerope.alpha", (uint64_t)half, &tm)) == 0) return false;
-    if (lo < 0.0) lo = 0.0;
-    if (hi > d - 1.0) hi = d - 1.0;
-    if (lo == hi) hi += 0.001;
+    if (!SpComputeYarnInvFreq(c->qk_rope, (double)c->rope_theta, SPARK_MISTRAL4_MODEL_YARN_ORIG,
+            SPARK_MISTRAL4_MODEL_YARN_FACTOR, SPARK_MISTRAL4_MODEL_YARN_BETA, SPARK_MISTRAL4_MODEL_YARN_ALPHA, false, inv_buf) ||
+        (raw = SpNeedFloatRaw(ckpt, "lerope.alpha", (uint64_t)half, &tm)) == 0) return false;
     for (p = 0u; p < half; ++p)
     {
-        const double inv = 1.0 / pow(base, (2.0 * (double)p) / d);
-        double ramp = ((double)p - lo) / (hi - lo);
         const double alpha = (double)SpLoadElementF32(raw, tm->dtype, p);
-        if (ramp < 0.0) ramp = 0.0;
-        if (ramp > 1.0) ramp = 1.0;
-        inv_buf[p] = (float)((inv / factor * ramp + inv * (1.0 - ramp)) * exp(alpha));
+        inv_buf[p] = (float)((double)inv_buf[p] * exp(alpha));
+        if (!isfinite(inv_buf[p])) return false;
     }
     return SpWriterAppendEntry(w, "lerope_inv_freq", "f32", sh, 1u, inv_buf, (size_t)half * sizeof(float), false, 0.0f);
 }

@@ -49,56 +49,35 @@ static bool SpKeyeParseConfig(const char *source_dir, SpKeyeCfg *c)
         return false;
     }
     free(mtype);
-    SpR1JsonU32(&doc, root, "hidden_size", &c->hidden);
-    SpR1JsonU32(&doc, root, "num_hidden_layers", &c->layers);
-    SpR1JsonU32(&doc, root, "first_k_dense_replace", &c->dense_layers);
-    SpR1JsonU32(&doc, root, "vocab_size", &c->vocab);
-    SpR1JsonU32(&doc, root, "num_attention_heads", &c->heads);
-    SpR1JsonU32(&doc, root, "q_lora_rank", &c->q_lora);
-    SpR1JsonU32(&doc, root, "kv_lora_rank", &c->kv_lora);
-    SpR1JsonU32(&doc, root, "qk_nope_head_dim", &c->qk_nope);
-    SpR1JsonU32(&doc, root, "qk_rope_head_dim", &c->qk_rope);
-    SpR1JsonU32(&doc, root, "v_head_dim", &c->v_dim);
-    SpR1JsonU32(&doc, root, "intermediate_size", &c->dense_inter);
-    SpR1JsonU32(&doc, root, "moe_intermediate_size", &c->moe_inter);
-    SpR1JsonU32(&doc, root, "n_routed_experts", &c->experts);
-    SpR1JsonU32(&doc, root, "num_experts_per_tok", &c->top_k);
-    SpR1JsonU32(&doc, root, "n_group", &c->n_group);
-    SpR1JsonU32(&doc, root, "topk_group", &c->topk_group);
-    SpR1JsonF32(&doc, root, "rope_theta", &c->rope_theta);
-    rs = SparkJsonFindObjectMember(&doc, root, "rope_scaling");
-    if (rs >= 0)
     {
-        SpR1JsonF32(&doc, rs, "factor", &c->yarn_factor);
-        SpR1JsonU32(&doc, rs, "original_max_position_embeddings", &c->yarn_orig);
-        SpR1JsonF32(&doc, rs, "beta_fast", &c->yarn_beta_fast);
-        SpR1JsonF32(&doc, rs, "beta_slow", &c->yarn_beta_slow);
+        const SpJsonU32Field uf[] = {
+            {"hidden_size", &c->hidden}, {"num_hidden_layers", &c->layers}, {"first_k_dense_replace", &c->dense_layers}, {"vocab_size", &c->vocab},
+            {"num_attention_heads", &c->heads}, {"q_lora_rank", &c->q_lora}, {"kv_lora_rank", &c->kv_lora}, {"qk_nope_head_dim", &c->qk_nope},
+            {"qk_rope_head_dim", &c->qk_rope}, {"v_head_dim", &c->v_dim}, {"intermediate_size", &c->dense_inter}, {"moe_intermediate_size", &c->moe_inter},
+            {"n_routed_experts", &c->experts}, {"num_experts_per_tok", &c->top_k}, {"n_group", &c->n_group}, {"topk_group", &c->topk_group}
+        };
+        bool jok = SpJsonU32Fields(&doc, root, uf, sizeof(uf) / sizeof(uf[0])) && SpR1JsonF32(&doc, root, "rope_theta", &c->rope_theta);
+        rs = SparkJsonFindObjectMember(&doc, root, "rope_scaling");
+        if (rs >= 0) jok = jok && SpR1JsonF32(&doc, rs, "factor", &c->yarn_factor) && SpR1JsonU32(&doc, rs, "original_max_position_embeddings", &c->yarn_orig) &&
+                           SpR1JsonF32(&doc, rs, "beta_fast", &c->yarn_beta_fast) && SpR1JsonF32(&doc, rs, "beta_slow", &c->yarn_beta_slow);
+        SparkJsonDocumentDestroy(&doc);
+        return jok && c->hidden > 0u && c->layers > 0u && c->dense_layers <= c->layers && c->vocab > 0u && c->heads > 0u && c->q_lora > 0u && c->kv_lora > 0u &&
+               c->qk_nope > 0u && c->qk_rope >= 2u && (c->qk_rope % 2u) == 0u && c->qk_rope <= 128u && c->v_dim > 0u && c->dense_inter > 0u && c->yarn_orig > 0u &&
+               (c->dense_layers == c->layers || (c->moe_inter > 0u && c->experts > 0u && c->top_k > 0u && c->top_k <= c->experts &&
+                   c->n_group > 0u && c->topk_group > 0u && c->topk_group <= c->n_group && (c->experts % c->n_group) == 0u)) &&
+               isfinite(c->rope_theta) && c->rope_theta > 1.0f && isfinite(c->yarn_factor) && c->yarn_factor > 0.0f &&
+               isfinite(c->yarn_beta_fast) && c->yarn_beta_fast > 0.0f && isfinite(c->yarn_beta_slow) && c->yarn_beta_slow > 0.0f && c->yarn_beta_fast >= c->yarn_beta_slow;
     }
-    SparkJsonDocumentDestroy(&doc);
-    return c->hidden > 0u && c->layers > 0u && c->vocab > 0u && c->heads > 0u && c->qk_rope > 0u;
 }
 
 static bool SpKeyeEmitYarnInvFreq(SpRankWriter *w, const SpKeyeCfg *c)
 {
     const uint32_t half = c->qk_rope / 2u;
-    const double dim = (double)c->qk_rope, base = (double)c->rope_theta, pi2 = 6.28318530717958647692;
-    const double denom = 2.0 * log(base), orig = (double)c->yarn_orig, fac = (double)c->yarn_factor;
-    double lo = floor(dim * log(orig / ((double)c->yarn_beta_fast * pi2)) / denom);
-    double hi = ceil(dim * log(orig / ((double)c->yarn_beta_slow * pi2)) / denom);
     float inv_buf[64];
-    uint32_t sh[1] = { half }, p;
-    if (half == 0u || half > 64u) return false;
-    if (lo < 0.0) lo = 0.0;
-    if (hi > dim - 1.0) hi = dim - 1.0;
-    if (lo == hi) hi += 0.001;
-    for (p = 0u; p < half; ++p)
-    {
-        const double inv = 1.0 / pow(base, (2.0 * (double)p) / dim);
-        const double raw_r = ((double)p - lo) / (hi - lo);
-        const double ramp = raw_r < 0.0 ? 0.0 : (raw_r > 1.0 ? 1.0 : raw_r);
-        inv_buf[p] = (float)(fac > 1.0 ? ((inv / fac) * ramp + inv * (1.0 - ramp)) : inv);
-    }
-    return SpWriterAppendEntry(w, "yarn_inv_freq", "f32", sh, 1u, inv_buf, (size_t)half * sizeof(float), false, 0.0f);
+    uint32_t sh[1] = { half };
+    return SpComputeYarnInvFreq(c->qk_rope, (double)c->rope_theta, (double)c->yarn_orig,
+               (double)c->yarn_factor, (double)c->yarn_beta_fast, (double)c->yarn_beta_slow, true, inv_buf) &&
+           SpWriterAppendEntry(w, "yarn_inv_freq", "f32", sh, 1u, inv_buf, (size_t)half * sizeof(float), false, 0.0f);
 }
 
 static bool SpKeyeEmitGateUp(SpRankWriter *w, const SpCheckpoint *ckpt, const char *g_pfx, const char *u_pfx,
@@ -187,7 +166,7 @@ static bool SpKeyePackRank(const SpCheckpoint *ckpt, const SpKeyeCfg *c, const c
         tp, rank, c->hidden, c->layers, c->dense_layers, c->heads, vr, c->dense_inter / tp,
         c->moe_inter / tp, c->experts, le, rank * le, c->top_k, c->moe_inter, is_fp8 ? 1u : 0u);
     if (ok) ok = SpWriterFinalizeWithConfig(&w, cfg, is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16);
-    else SpWriterCleanupPayload(&w);
+    if (!ok) SpWriterCleanupPayload(&w);
     if (ok) printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count, is_fp8 ? "fp8" : "bf16");
     free(w.entries);
     return ok;
@@ -201,26 +180,26 @@ static int SpCmdPackKeyeVl(int argc, char **argv)
     int i;
     SpKeyeCfg c;
     SpCheckpoint ckpt;
-    bool is_fp8 = false, ok = true;
+    bool is_fp8 = false, ok = true, aok = true;
     memset(&ckpt, 0, sizeof(ckpt));
     for (i = 0; i < argc; ++i)
     {
         if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
-        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) tp = (uint32_t)strtoul(argv[++i], 0, 10);
-        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) only_rank = (int32_t)strtol(argv[++i], 0, 10);
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) aok = aok && SpParseArgU32(argv[++i], &tp);
+        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &only_rank);
         else { fprintf(stderr, "sparkpipe_pack pack-keye-vl: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name))
+    if (!aok || source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name) ||
+        (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || only_rank >= (int32_t)tp)
     {
         fprintf(stderr, "usage: sparkpipe_pack pack-keye-vl --source <dir> --out <dir> [--tp 16] [--rank R] [--name keye_vl]\n");
         return 2;
     }
     if (!SpKeyeParseConfig(source_dir, &c)) return 1;
-    if ((tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || only_rank >= (int32_t)tp ||
-        (c.vocab % tp) != 0u || (c.experts % tp) != 0u || (c.heads % tp) != 0u ||
-        (c.dense_inter % tp) != 0u || (c.moe_inter % tp) != 0u)
+    if ((c.vocab % tp) != 0u || (c.dense_layers < c.layers && (c.experts % tp) != 0u) || (c.heads % tp) != 0u ||
+        (c.dense_inter % tp) != 0u || (c.dense_layers < c.layers && (c.moe_inter % tp) != 0u))
     {
         fprintf(stderr, "sparkpipe_pack pack-keye-vl: invalid tp=%u rank=%d for Keye-VL geometry\n", tp, only_rank);
         return 1;

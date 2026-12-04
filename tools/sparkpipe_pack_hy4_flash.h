@@ -107,72 +107,51 @@ static bool SpHy4fParseConfig(const char *source_dir, SpHy4fCfg *c)
     root = SparkJsonGetRootToken(&doc);
     tc = SparkJsonFindObjectMember(&doc, root, "text_config");
     if (tc < 0) tc = root;
-    SpR1JsonU32(&doc, tc, "hidden_size", &c->hidden);
-    SpR1JsonU32(&doc, tc, "num_hidden_layers", &c->layers);
-    SpR1JsonU32(&doc, tc, "vocab_size", &c->vocab);
-    SpR1JsonU32(&doc, tc, "num_attention_heads", &c->heads);
-    SpR1JsonU32(&doc, tc, "swa_num_attention_heads", &c->swa_heads);
-    SpR1JsonU32(&doc, tc, "first_k_dense_replace", &c->dense_layers);
-    SpR1JsonU32(&doc, tc, "intermediate_size", &c->dense_inter);
-    SpR1JsonU32(&doc, tc, "moe_intermediate_size", &c->moe_inter);
-    SpR1JsonU32(&doc, tc, "routed_expert_hidden_size", &c->moe_hidden);
-    SpR1JsonU32(&doc, tc, "n_routed_experts", &c->experts);
-    SpR1JsonU32(&doc, tc, "num_experts_per_tok", &c->top_k);
-    SpR1JsonU32(&doc, tc, "q_lora_rank", &c->q_lora);
-    SpR1JsonU32(&doc, tc, "kv_lora_rank", &c->kv_lora);
-    SpR1JsonU32(&doc, tc, "qk_nope_head_dim", &c->qk_nope);
-    SpR1JsonU32(&doc, tc, "qk_rope_head_dim", &c->qk_rope);
-    SpR1JsonU32(&doc, tc, "v_head_dim", &c->v_dim);
-    SpR1JsonU32(&doc, tc, "compressed_indexer_num_attention_heads", &c->idx_heads);
-    SpR1JsonU32(&doc, tc, "compressed_indexer_head_dim", &c->idx_dim);
-    SpR1JsonU32(&doc, tc, "compressed_indexer_compress_ratio", &c->idx_kpool);
-    SpR1JsonU32(&doc, tc, "hc_mult", &c->hc_mult);
-    SpR1JsonU32(&doc, tc, "engram_seed", &c->engram_seed);
-    SpR1JsonU32(&doc, tc, "engram_pad_id", &c->engram_pad_id);
-    SpR1JsonU32(&doc, tc, "engram_n_head_per_ngram", &c->engram_heads_per_order);
-    SpR1JsonU32(&doc, tc, "engram_n_embed_per_ngram", &embed_per_ngram);
-    c->engram_head_dim = c->engram_heads_per_order > 0u ? embed_per_ngram / c->engram_heads_per_order : 0u;
-    tok = SparkJsonFindObjectMember(&doc, tc, "engram_fp8_embedding");
-    if (tok >= 0) (void)SparkJsonGetBoolean(&doc, tok, &c->engram_fp8);
-    arr = SparkJsonFindObjectMember(&doc, tc, "engram_layer_ids");
-    map_tok = SparkJsonFindObjectMember(&doc, tc, "engram_layer_head_vocab_sizes");
-    if (arr >= 0 && map_tok >= 0)
     {
-        size_t n = SparkJsonGetArrayElementCount(&doc, arr);
-        if (n > 4u) n = 4u;
-        c->engram_layer_count = (uint32_t)n;
-        for (i = 0u; i < c->engram_layer_count; ++i)
-        {
-            uint64_t lid = 0u;
-            int32_t lt, o, h;
-            if (SparkJsonGetUInt64(&doc, SparkJsonGetArrayElement(&doc, arr, i), &lid) != SPARK_STATUS_OK || lid == 0u)
-            {
-                SparkJsonDocumentDestroy(&doc);
-                return false;
-            }
-            c->engram_layers[i] = (uint32_t)(lid - 1u);
-            snprintf(lkey, sizeof(lkey), "%llu", (unsigned long long)lid);
-            lt = SparkJsonFindObjectMember(&doc, map_tok, lkey);
-            if (lt < 0 || SparkJsonGetArrayElementCount(&doc, lt) != 2u) { SparkJsonDocumentDestroy(&doc); return false; }
-            for (o = 0; o < 2; ++o)
-            {
-                int32_t ot = SparkJsonGetArrayElement(&doc, lt, (size_t)o);
-                if (SparkJsonGetArrayElementCount(&doc, ot) != c->engram_heads_per_order) { SparkJsonDocumentDestroy(&doc); return false; }
-                for (h = 0; h < (int32_t)c->engram_heads_per_order; ++h)
-                {
-                    uint64_t pr = 0u;
-                    if (SparkJsonGetUInt64(&doc, SparkJsonGetArrayElement(&doc, ot, (size_t)h), &pr) != SPARK_STATUS_OK || pr == 0u)
-                    {
-                        SparkJsonDocumentDestroy(&doc);
-                        return false;
-                    }
-                    c->engram_primes[i][(uint32_t)o * c->engram_heads_per_order + (uint32_t)h] = pr;
-                }
-            }
-        }
+        const SpJsonU32Field uf[] = {
+            {"hidden_size", &c->hidden}, {"num_hidden_layers", &c->layers}, {"vocab_size", &c->vocab}, {"num_attention_heads", &c->heads},
+            {"swa_num_attention_heads", &c->swa_heads}, {"first_k_dense_replace", &c->dense_layers}, {"intermediate_size", &c->dense_inter},
+            {"moe_intermediate_size", &c->moe_inter}, {"routed_expert_hidden_size", &c->moe_hidden}, {"n_routed_experts", &c->experts},
+            {"num_experts_per_tok", &c->top_k}, {"q_lora_rank", &c->q_lora}, {"kv_lora_rank", &c->kv_lora}, {"qk_nope_head_dim", &c->qk_nope},
+            {"qk_rope_head_dim", &c->qk_rope}, {"v_head_dim", &c->v_dim}, {"compressed_indexer_num_attention_heads", &c->idx_heads},
+            {"compressed_indexer_head_dim", &c->idx_dim}, {"compressed_indexer_compress_ratio", &c->idx_kpool}, {"hc_mult", &c->hc_mult},
+            {"engram_seed", &c->engram_seed}, {"engram_pad_id", &c->engram_pad_id}, {"engram_n_head_per_ngram", &c->engram_heads_per_order},
+            {"engram_n_embed_per_ngram", &embed_per_ngram}
+        };
+        bool jok = SpJsonU32Fields(&doc, tc, uf, sizeof(uf) / sizeof(uf[0]));
+        if (!jok || c->hc_mult == 0u || c->hc_mult >= 16u || c->engram_heads_per_order == 0u ||
+            2u * c->engram_heads_per_order > 16u || embed_per_ngram == 0u || (embed_per_ngram % c->engram_heads_per_order) != 0u)
+        { SparkJsonDocumentDestroy(&doc); return false; }
+        c->engram_head_dim = embed_per_ngram / c->engram_heads_per_order;
+        tok = SparkJsonFindObjectMember(&doc, tc, "engram_fp8_embedding");
+        if (tok >= 0 && SparkJsonGetBoolean(&doc, tok, &c->engram_fp8) != SPARK_STATUS_OK) { SparkJsonDocumentDestroy(&doc); return false; }
+        arr = SparkJsonFindObjectMember(&doc, tc, "engram_layer_ids");
+        map_tok = SparkJsonFindObjectMember(&doc, tc, "engram_layer_head_vocab_sizes");
+        if ((arr >= 0) != (map_tok >= 0)) { SparkJsonDocumentDestroy(&doc); return false; }
+        if (arr >= 0) {
+            size_t n = SparkJsonGetArrayElementCount(&doc, arr);
+            if (!SparkJsonTokenIsType(&doc, arr, SPARK_JSON_TOKEN_ARRAY) || n > 4u) { SparkJsonDocumentDestroy(&doc); return false; }
+            c->engram_layer_count = (uint32_t)n;
+            for (i = 0u; i < c->engram_layer_count; ++i) {
+                uint64_t lid = 0u, pr = 0u; int32_t lt, o, h; uint32_t prev;
+                if (SparkJsonGetUInt64(&doc, SparkJsonGetArrayElement(&doc, arr, i), &lid) != SPARK_STATUS_OK || lid == 0u || lid > c->layers) { SparkJsonDocumentDestroy(&doc); return false; }
+                c->engram_layers[i] = (uint32_t)(lid - 1u);
+                for (prev = 0u; prev < i; ++prev) if (c->engram_layers[prev] == c->engram_layers[i]) { SparkJsonDocumentDestroy(&doc); return false; }
+                snprintf(lkey, sizeof(lkey), "%llu", (unsigned long long)lid);
+                lt = SparkJsonFindObjectMember(&doc, map_tok, lkey);
+                if (lt < 0 || !SparkJsonTokenIsType(&doc, lt, SPARK_JSON_TOKEN_ARRAY) || SparkJsonGetArrayElementCount(&doc, lt) != 2u) { SparkJsonDocumentDestroy(&doc); return false; }
+                for (o = 0; o < 2; ++o) {
+                    int32_t ot = SparkJsonGetArrayElement(&doc, lt, (size_t)o);
+                    if (!SparkJsonTokenIsType(&doc, ot, SPARK_JSON_TOKEN_ARRAY) || SparkJsonGetArrayElementCount(&doc, ot) != c->engram_heads_per_order) { SparkJsonDocumentDestroy(&doc); return false; }
+                    for (h = 0; h < (int32_t)c->engram_heads_per_order; ++h) {
+                        if (SparkJsonGetUInt64(&doc, SparkJsonGetArrayElement(&doc, ot, (size_t)h), &pr) != SPARK_STATUS_OK || pr == 0u) { SparkJsonDocumentDestroy(&doc); return false; }
+                        c->engram_primes[i][(uint32_t)o * c->engram_heads_per_order + (uint32_t)h] = pr; } } } }
+        SparkJsonDocumentDestroy(&doc);
+        return c->hidden > 0u && c->layers > 0u && c->dense_layers <= c->layers && c->vocab > 0u && c->heads > 0u && c->swa_heads > 0u &&
+               c->dense_inter > 0u && c->q_lora > 0u && c->kv_lora > 0u && c->qk_nope > 0u && c->qk_rope > 0u && (c->qk_rope % 2u) == 0u &&
+               c->v_dim > 0u && c->idx_heads > 0u && c->idx_dim > 0u && c->idx_kpool > 0u && c->engram_head_dim > 0u &&
+               (c->dense_layers == c->layers || (c->moe_inter > 0u && c->moe_hidden > 0u && c->experts > 0u && c->top_k > 0u && c->top_k <= c->experts));
     }
-    SparkJsonDocumentDestroy(&doc);
-    return c->hidden > 0u && c->layers > 0u && c->vocab > 0u && c->heads > 0u && c->swa_heads > 0u && c->engram_head_dim > 0u;
 }
 
 static bool SpHy4fIsFp8(const SpCheckpoint *ckpt, const char *pfx)
@@ -213,84 +192,87 @@ static bool SpHy4fEmitFusedMoe(SpRankWriter *w, const SpCheckpoint *ckpt, const 
     snprintf(d2, sizeof(d2), "layers.%u.moe_w2", l);
     tgu = SpR1Need(ckpt, ngu);
     tdn = SpR1Need(ckpt, ndn);
-    if (tgu == 0 || tdn == 0 || SpR1Elems(tgu) != (uint64_t)experts * 2u * moe_i * moe_h ||
-        SpR1Elems(tdn) != (uint64_t)experts * moe_h * moe_i)
+    if (tgu == 0 || tdn == 0 || tgu->dtype != tdn->dtype || exp0 > experts || loc > experts - exp0)
         return false;
-    if (tgu->dtype == SP_DTYPE_F8_E4M3)
     {
-        const SpTensorMeta *tgus, *tdns;
-        const uint32_t sc_m = moe_h / blk, sc_i = moe_i / blk, sc_2i = (2u * moe_i) / blk;
-        const uint8_t *gu_r = ckpt->shards[tgu->shard_index].base + tgu->data_begin;
-        const uint8_t *dn_r = ckpt->shards[tdn->shard_index].base + tdn->data_begin;
-        const uint8_t *gus_r, *dns_r;
-        const size_t e13_b = (size_t)moe_i * moe_h, e2_b = (size_t)moe_h * moe_i;
-        uint8_t *w1 = (uint8_t *)malloc((size_t)loc * e13_b), *w3 = (uint8_t *)malloc((size_t)loc * e13_b);
-        float *s1 = (float *)malloc((size_t)loc * moe_i * sc_m * sizeof(float));
-        float *s3 = (float *)malloc((size_t)loc * moe_i * sc_m * sizeof(float));
-        float *s2 = (float *)malloc((size_t)loc * moe_h * sc_i * sizeof(float));
-        uint32_t shs13[3] = { loc, moe_i, sc_m }, shs2[3] = { loc, moe_h, sc_i };
-        bool ok;
-        snprintf(ngus, sizeof(ngus), "%slayers.%u.mlp.experts.gate_up_proj_scale_inv", pfx, l);
-        snprintf(ndns, sizeof(ndns), "%slayers.%u.mlp.experts.down_proj_scale_inv", pfx, l);
-        snprintf(s1n, sizeof(s1n), "%s.scale", d1);
-        snprintf(s3n, sizeof(s3n), "%s.scale", d3);
-        snprintf(s2n, sizeof(s2n), "%s.scale", d2);
-        tgus = SpR1Need(ckpt, ngus);
-        tdns = SpR1Need(ckpt, ndns);
-        ok = (tgus != 0 && tdns != 0 && w1 != 0 && w3 != 0 && s1 != 0 && s3 != 0 && s2 != 0 &&
-              SpR1Elems(tgus) == (uint64_t)experts * sc_2i * sc_m && SpR1Elems(tdns) == (uint64_t)experts * sc_m * sc_i);
-        if (ok)
+        const uint8_t *gu_r = SpTensorTypedRaw(ckpt, tgu, (uint64_t)experts * 2u * moe_i * moe_h, true);
+        const uint8_t *dn_r = SpTensorTypedRaw(ckpt, tdn, (uint64_t)experts * moe_h * moe_i, true);
+        if (gu_r == 0 || dn_r == 0) return false;
+        if (tgu->dtype == SP_DTYPE_F8_E4M3)
         {
-            gus_r = ckpt->shards[tgus->shard_index].base + tgus->data_begin;
-            dns_r = ckpt->shards[tdns->shard_index].base + tdns->data_begin;
-            for (e = 0u; e < loc; ++e)
+            const SpTensorMeta *tgus, *tdns;
+            const uint32_t sc_m = moe_h / blk, sc_i = moe_i / blk, sc_2i = (2u * moe_i) / blk;
+            const uint8_t *gus_r = 0, *dns_r = 0;
+            const size_t e13_b = (size_t)moe_i * moe_h, e2_b = (size_t)moe_h * moe_i;
+            uint8_t *w1, *w3;
+            float *s1, *s3, *s2;
+            uint32_t shs13[3] = { loc, moe_i, sc_m }, shs2[3] = { loc, moe_h, sc_i };
+            bool ok;
+            if (moe_h == 0u || moe_i == 0u || (moe_h % blk) != 0u || (moe_i % blk) != 0u) return false;
+            w1 = (uint8_t *)malloc((size_t)loc * e13_b);
+            w3 = (uint8_t *)malloc((size_t)loc * e13_b);
+            s1 = (float *)malloc((size_t)loc * moe_i * sc_m * sizeof(float));
+            s3 = (float *)malloc((size_t)loc * moe_i * sc_m * sizeof(float));
+            s2 = (float *)malloc((size_t)loc * moe_h * sc_i * sizeof(float));
+            snprintf(ngus, sizeof(ngus), "%slayers.%u.mlp.experts.gate_up_proj_scale_inv", pfx, l);
+            snprintf(ndns, sizeof(ndns), "%slayers.%u.mlp.experts.down_proj_scale_inv", pfx, l);
+            snprintf(s1n, sizeof(s1n), "%s.scale", d1);
+            snprintf(s3n, sizeof(s3n), "%s.scale", d3);
+            snprintf(s2n, sizeof(s2n), "%s.scale", d2);
+            tgus = SpR1Need(ckpt, ngus);
+            tdns = SpR1Need(ckpt, ndns);
+            gus_r = SpTensorTypedRaw(ckpt, tgus, (uint64_t)experts * sc_2i * sc_m, false);
+            dns_r = SpTensorTypedRaw(ckpt, tdns, (uint64_t)experts * sc_m * sc_i, false);
+            ok = (gus_r != 0 && dns_r != 0 && w1 != 0 && w3 != 0 && s1 != 0 && s3 != 0 && s2 != 0);
+            if (ok)
+            {
+                for (e = 0u; e < loc; ++e)
+                {
+                    const size_t ge = (size_t)(exp0 + e), gu_off = ge * (e13_b + e13_b);
+                    memcpy(w1 + (size_t)e * e13_b, gu_r + gu_off, e13_b);
+                    memcpy(w3 + (size_t)e * e13_b, gu_r + gu_off + e13_b, e13_b);
+                    for (r = 0u; r < moe_i; ++r)
+                    {
+                        const uint32_t rb1 = r / blk, rb3 = (moe_i + r) / blk;
+                        for (cb = 0u; cb < sc_m; ++cb)
+                        {
+                            s1[((size_t)e * moe_i + r) * sc_m + cb] = SpLoadElementF32(gus_r, tgus->dtype, (ge * sc_2i + rb1) * sc_m + cb);
+                            s3[((size_t)e * moe_i + r) * sc_m + cb] = SpLoadElementF32(gus_r, tgus->dtype, (ge * sc_2i + rb3) * sc_m + cb);
+                        }
+                    }
+                    for (r = 0u; r < moe_h; ++r)
+                    {
+                        const uint32_t rb2 = r / blk;
+                        for (cb = 0u; cb < sc_i; ++cb)
+                            s2[((size_t)e * moe_h + r) * sc_i + cb] = SpLoadElementF32(dns_r, tdns->dtype, (ge * sc_m + rb2) * sc_i + cb);
+                    }
+                }
+                ok = SpWriterAppendEntry(w, d1, "fp8_e4m3", sh13, 3u, w1, (size_t)loc * e13_b, false, 0.0f) &&
+                     SpWriterAppendEntry(w, s1n, "f32", shs13, 3u, s1, (size_t)loc * moe_i * sc_m * sizeof(float), false, 0.0f) &&
+                     SpWriterAppendEntry(w, d3, "fp8_e4m3", sh13, 3u, w3, (size_t)loc * e13_b, false, 0.0f) &&
+                     SpWriterAppendEntry(w, s3n, "f32", shs13, 3u, s3, (size_t)loc * moe_i * sc_m * sizeof(float), false, 0.0f) &&
+                     SpWriterAppendEntry(w, d2, "fp8_e4m3", sh2, 3u, dn_r + (size_t)exp0 * e2_b, (size_t)loc * e2_b, false, 0.0f) &&
+                     SpWriterAppendEntry(w, s2n, "f32", shs2, 3u, s2, (size_t)loc * moe_h * sc_i * sizeof(float), false, 0.0f);
+            }
+            free(w1); free(w3); free(s1); free(s3); free(s2);
+            return ok;
+        }
+        {
+            const size_t e13_b = (size_t)moe_i * moe_h * sizeof(uint16_t), e2_b = (size_t)moe_h * moe_i * sizeof(uint16_t);
+            uint8_t *w1 = (uint8_t *)malloc((size_t)loc * e13_b), *w3 = (uint8_t *)malloc((size_t)loc * e13_b);
+            bool ok = (w1 != 0 && w3 != 0 && tgu->dtype == SP_DTYPE_BF16);
+            for (e = 0u; ok && e < loc; ++e)
             {
                 const size_t ge = (size_t)(exp0 + e), gu_off = ge * (e13_b + e13_b);
                 memcpy(w1 + (size_t)e * e13_b, gu_r + gu_off, e13_b);
                 memcpy(w3 + (size_t)e * e13_b, gu_r + gu_off + e13_b, e13_b);
-                for (r = 0u; r < moe_i; ++r)
-                {
-                    const uint32_t rb1 = r / blk, rb3 = (moe_i + r) / blk;
-                    for (cb = 0u; cb < sc_m; ++cb)
-                    {
-                        s1[((size_t)e * moe_i + r) * sc_m + cb] = SpLoadElementF32(gus_r, tgus->dtype, (ge * sc_2i + rb1) * sc_m + cb);
-                        s3[((size_t)e * moe_i + r) * sc_m + cb] = SpLoadElementF32(gus_r, tgus->dtype, (ge * sc_2i + rb3) * sc_m + cb);
-                    }
-                }
-                for (r = 0u; r < moe_h; ++r)
-                {
-                    const uint32_t rb2 = r / blk;
-                    for (cb = 0u; cb < sc_i; ++cb)
-                        s2[((size_t)e * moe_h + r) * sc_i + cb] = SpLoadElementF32(dns_r, tdns->dtype, (ge * sc_m + rb2) * sc_i + cb);
-                }
             }
-            ok = SpWriterAppendEntry(w, d1, "fp8_e4m3", sh13, 3u, w1, (size_t)loc * e13_b, false, 0.0f) &&
-                 SpWriterAppendEntry(w, s1n, "f32", shs13, 3u, s1, (size_t)loc * moe_i * sc_m * sizeof(float), false, 0.0f) &&
-                 SpWriterAppendEntry(w, d3, "fp8_e4m3", sh13, 3u, w3, (size_t)loc * e13_b, false, 0.0f) &&
-                 SpWriterAppendEntry(w, s3n, "f32", shs13, 3u, s3, (size_t)loc * moe_i * sc_m * sizeof(float), false, 0.0f) &&
-                 SpWriterAppendEntry(w, d2, "fp8_e4m3", sh2, 3u, dn_r + (size_t)exp0 * e2_b, (size_t)loc * e2_b, false, 0.0f) &&
-                 SpWriterAppendEntry(w, s2n, "f32", shs2, 3u, s2, (size_t)loc * moe_h * sc_i * sizeof(float), false, 0.0f);
+            ok = ok && SpWriterAppendEntry(w, d1, "bf16", sh13, 3u, w1, (size_t)loc * e13_b, false, 0.0f) &&
+                 SpWriterAppendEntry(w, d3, "bf16", sh13, 3u, w3, (size_t)loc * e13_b, false, 0.0f) &&
+                 SpWriterAppendEntry(w, d2, "bf16", sh2, 3u, dn_r + (size_t)exp0 * e2_b, (size_t)loc * e2_b, false, 0.0f);
+            free(w1); free(w3);
+            return ok;
         }
-        free(w1); free(w3); free(s1); free(s3); free(s2);
-        return ok;
-    }
-    {
-        const size_t e13_b = (size_t)moe_i * moe_h * sizeof(uint16_t), e2_b = (size_t)moe_h * moe_i * sizeof(uint16_t);
-        const uint8_t *gu_r = ckpt->shards[tgu->shard_index].base + tgu->data_begin;
-        const uint8_t *dn_r = ckpt->shards[tdn->shard_index].base + tdn->data_begin;
-        uint8_t *w1 = (uint8_t *)malloc((size_t)loc * e13_b), *w3 = (uint8_t *)malloc((size_t)loc * e13_b);
-        bool ok = (w1 != 0 && w3 != 0 && tgu->dtype == SP_DTYPE_BF16 && tdn->dtype == SP_DTYPE_BF16);
-        for (e = 0u; ok && e < loc; ++e)
-        {
-            const size_t ge = (size_t)(exp0 + e), gu_off = ge * (e13_b + e13_b);
-            memcpy(w1 + (size_t)e * e13_b, gu_r + gu_off, e13_b);
-            memcpy(w3 + (size_t)e * e13_b, gu_r + gu_off + e13_b, e13_b);
-        }
-        ok = ok && SpWriterAppendEntry(w, d1, "bf16", sh13, 3u, w1, (size_t)loc * e13_b, false, 0.0f) &&
-             SpWriterAppendEntry(w, d3, "bf16", sh13, 3u, w3, (size_t)loc * e13_b, false, 0.0f) &&
-             SpWriterAppendEntry(w, d2, "bf16", sh2, 3u, dn_r + (size_t)exp0 * e2_b, (size_t)loc * e2_b, false, 0.0f);
-        free(w1); free(w3);
-        return ok;
     }
 }
 
@@ -325,12 +307,12 @@ static bool SpHy4fEmitEngram(SpRankWriter *w, const SpCheckpoint *ckpt, const Sp
     snprintf(dn, sizeof(dn), "layers.%u.engram_table", l);
     if (c->engram_fp8)
     {
-        const uint8_t *raw = ckpt->shards[te->shard_index].base + te->data_begin;
+        const uint8_t *raw = SpTensorTypedRaw(ckpt, te, tot_rows * hd, false);
         uint8_t *fp8 = (uint8_t *)malloc((size_t)loc_rows * hd);
         float *sc = (float *)malloc((size_t)loc_rows * sizeof(float));
         uint32_t sh_t[2] = { (uint32_t)loc_rows, hd }, sh_s[1] = { (uint32_t)loc_rows };
         snprintf(dsc, sizeof(dsc), "layers.%u.engram_table_scale", l);
-        ok = (fp8 != 0 && sc != 0);
+        ok = (raw != 0 && fp8 != 0 && sc != 0);
         for (r = 0u; ok && r < loc_rows; ++r)
         {
             const uint64_t gr = row_start + r;
@@ -415,22 +397,27 @@ static bool SpHy4fEmitLookupTable(SpRankWriter *w, const SpCheckpoint *ckpt, con
     char sn[SP_NAME_CAP];
     const SpTensorMeta *tm;
     uint32_t *tbl, n, i, pad_c = 0u, max_v = 0u, sh[1] = { c->vocab };
-    const int32_t *src;
+    const uint8_t *raw;
+    int32_t sv = 0;
     bool ok;
     snprintf(sn, sizeof(sn), "%slayers.%u.engram_layer.lookup_table", pfx, c->engram_layers[0]);
     tm = SpR1Need(ckpt, sn);
     if (tm == 0 || tm->dtype != SP_DTYPE_I32) return false;
     n = (uint32_t)SpR1Elems(tm);
-    if (n == 0u || n > c->vocab || c->engram_pad_id >= n) return false;
-    src = (const int32_t *)(ckpt->shards[tm->shard_index].base + tm->data_begin);
-    pad_c = (uint32_t)src[c->engram_pad_id];
+    if (n == 0u || n > c->vocab || c->engram_pad_id >= n ||
+        (tm->data_end - tm->data_begin) != (uint64_t)n * sizeof(int32_t)) return false;
+    raw = ckpt->shards[tm->shard_index].base + tm->data_begin;
+    memcpy(&sv, raw + (size_t)c->engram_pad_id * sizeof(int32_t), sizeof(sv));
+    if (sv < 0) return false;
+    pad_c = (uint32_t)sv;
     tbl = (uint32_t *)malloc((size_t)c->vocab * sizeof(uint32_t));
     if (tbl == 0) return false;
     for (i = 0u; i < n; ++i)
     {
-        const uint32_t v = (uint32_t)src[i];
-        tbl[i] = v;
-        if (v > max_v) max_v = v;
+        memcpy(&sv, raw + (size_t)i * sizeof(int32_t), sizeof(sv));
+        if (sv < 0) { free(tbl); return false; }
+        tbl[i] = (uint32_t)sv;
+        if ((uint32_t)sv > max_v) max_v = (uint32_t)sv;
     }
     for (i = n; i < c->vocab; ++i) tbl[i] = pad_c;
     *out_pad_comp = pad_c;
@@ -574,7 +561,7 @@ static bool SpHy4fPackRank(const SpCheckpoint *ckpt, const SpHy4fCfg *c, const c
         tp, rank, H, c->layers, vr, c->experts, loc_e, exp0, c->top_k, ffn_rows, sh_rows, pad_comp,
         erows[0], erows[1], erows[2], erows[3]);
     if (ok) ok = SpWriterFinalizeWithConfig(&w, cfg, is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16);
-    else SpWriterCleanupPayload(&w);
+    if (!ok) SpWriterCleanupPayload(&w);
     if (ok) printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count, is_fp8 ? "fp8" : "bf16");
     free(w.entries);
     return ok;
@@ -585,22 +572,24 @@ static int SpCmdPackHy4Flash(int argc, char **argv)
     const char *source_dir = 0, *out_dir = 0, *pack_name = "hy4-flash";
     const char *pfx = "model.", *head_name = "lm_head.weight";
     uint32_t tp = 16u;
-    int single_rank = -1, i;
+    int32_t single_rank = -1;
+    int i;
     SpHy4fCfg cfg;
     SpCheckpoint ckpt;
     char probe[SP_NAME_CAP];
-    bool is_fp8 = false, ok = true;
+    bool is_fp8 = false, ok = true, aok = true;
+    memset(&ckpt, 0, sizeof(ckpt));
     for (i = 0; i < argc; ++i)
     {
         if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
-        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) tp = (uint32_t)strtoul(argv[++i], 0, 10);
-        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) single_rank = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) aok = aok && SpParseArgU32(argv[++i], &tp);
+        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &single_rank);
         else { fprintf(stderr, "sparkpipe_pack pack-hy4-flash: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (!source_dir || !out_dir || (tp != 16u && tp != 1u) || !SpIsSafeName(pack_name) ||
-        (single_rank >= 0 && (uint32_t)single_rank >= tp))
+    if (!aok || !source_dir || !out_dir || (tp != 16u && tp != 1u) || !SpIsSafeName(pack_name) ||
+        single_rank >= (int32_t)tp)
     {
         fprintf(stderr, "usage: sparkpipe_pack pack-hy4-flash --source <dir> --out <dir> [--tp 16|1] [--rank R] [--name <prefix>]\n");
         return 2;
@@ -608,6 +597,14 @@ static int SpCmdPackHy4Flash(int argc, char **argv)
     if (!SpHy4fParseConfig(source_dir, &cfg))
     {
         fprintf(stderr, "sparkpipe_pack pack-hy4-flash: could not parse %s/config.json\n", source_dir);
+        return 1;
+    }
+    if ((cfg.vocab % tp) != 0u || (cfg.heads % tp) != 0u || (cfg.swa_heads % tp) != 0u ||
+        (cfg.dense_inter % tp) != 0u ||
+        (cfg.dense_layers < cfg.layers && ((cfg.moe_inter % tp) != 0u || (cfg.experts % tp) != 0u)) ||
+        (cfg.engram_layer_count > 0u && ((2u * cfg.engram_heads_per_order) % tp) != 0u))
+    {
+        fprintf(stderr, "sparkpipe_pack pack-hy4-flash: config dimensions do not divide evenly by tp=%u\n", tp);
         return 1;
     }
     if (!SpCheckpointLoad(source_dir, &ckpt) || !SpMakeDirs(out_dir)) { SpCheckpointDestroy(&ckpt); return 1; }

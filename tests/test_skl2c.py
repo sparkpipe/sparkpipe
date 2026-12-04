@@ -3931,6 +3931,221 @@ kernel[32, 32] k_2620_sel_lop3(global u32* out, u32 flag, blob[8, 4] b, u32 off)
         subprocess.run([str(c_bin), str(tdp / "nem.pack")], cwd=str(ROOT), check=True)
 
 
+def test_cycle12_u64_branch_bf16_idemp_isetp_and_pack_regressions():
+    secs_u64, _ = compile_src("""
+kernel[32, 32] c12_u64_rel(global u32* out, u64 a, u64 b, u32 c32) {
+    reg u32 r = 0;
+    if (a < b) { r = r | 1; }
+    if (a <= b) { r = r | 2; }
+    if (a > b) { r = r | 4; }
+    if (a >= b) { r = r | 8; }
+    if (a < u32_to_u64(c32)) { r = r | 16; }
+    if (u32_to_u64(c32) <= a) { r = r | 32; }
+    if (a < 0x100000000) { r = r | 64; }
+    if (a <= 0x1FFFFFFFF) { r = r | 128; }
+    if (a >= 0x100000005) { r = r | 256; }
+    reg u32 v = ((a < b ? 1 : 0) << 9) | ((a <= 0x1FFFFFFFF ? 1 : 0) << 10) | ((a >= u32_to_u64(c32) ? 1 : 0) << 11);
+    stg32(out, r | v);
+}
+""")
+    ins_u64 = secs_u64[0][1]
+    cb_u64, gm_u64 = bytearray(0x400), bytearray(64)
+    vals_u64 = [0, 5, 0xFFFFFFFF, 0x100000000, 0x100000004, 0x100000005, 0x1FFFFFFFF, 0x200000000]
+    for av in vals_u64:
+        for bv in (0, 5, 0x100000000, 0x100000005, 0x200000000):
+            c32 = 5
+            struct.pack_into("<QQQI", cb_u64, 0x380, 0, av, bv, c32)
+            sim_sm121_lane(ins_u64, 0, cb_u64, gm_u64)
+            exp = (
+                (1 if av < bv else 0) | (2 if av <= bv else 0) | (4 if av > bv else 0) | (8 if av >= bv else 0)
+                | (16 if av < c32 else 0) | (32 if c32 <= av else 0) | (64 if av < 0x100000000 else 0)
+                | (128 if av <= 0x1FFFFFFFF else 0) | (256 if av >= 0x100000005 else 0)
+                | ((1 if av < bv else 0) << 9) | ((1 if av <= 0x1FFFFFFFF else 0) << 10) | ((1 if av >= c32 else 0) << 11)
+            )
+            got = struct.unpack_from("<I", gm_u64, 0)[0]
+            assert got == exp, (hex(av), hex(bv), hex(got), hex(exp))
+
+    secs_sel, _ = compile_src("""
+kernel[32, 48] c12_sel_bf16(global u32* out, global u32x4* vec_in, u32 f1, u32 f2, u32 tv, u32 fv, f32 fx, f32 fy) {
+    reg u32 ln = lane_id();
+    reg u32x4 qv = ldg128_stream(ptr_add(vec_in, ln, 16));
+    reg u32 s_and = (f1 != 0 && f2 != 0) ? tv : fv;
+    reg u32 s_or = (f1 != 0 || f2 != 0) ? tv : fv;
+    reg f32 sf = (f1 != 0 && f2 != 0) ? fx : 1.5f;
+    reg u32 pk = pack_bf16x2(bf16_lo(f32_to_bf16(fx)), bf16_lo(f32_to_bf16(fy)));
+    stg32(ptr_add(out, ln * 3, 4), (s_and ^ (s_or << 1) ^ f32_as_u32(sf)) + qv.x + qv.w);
+    stg32(ptr_add(out, ln * 3 + 2, 4), pk);
+}
+kernel[32, 32] c12_isetp_cse(global u32* out, u32 f1, u32 f2, u32 shx) {
+    reg u32 ln = lane_id();
+    reg u32 s_b = (f1 != 0 && f2 != 0) ? 16 : 0;
+    reg u32 p_cse = (s_b == 0 ? 1 : 0) | ((s_b != 0 ? 1 : 0) << 1) | ((s_b >= 16 ? 1 : 0) << 2) | ((s_b < 16 ? 1 : 0) << 3) | ((s_b == 8 ? 1 : 0) << 4);
+    reg u32 m_cmp = (((ln & 28) == 0 ? 1 : 0) << 5) | (((ln & 28) != 0 ? 1 : 0) << 6) | ((((shx & 0xFF) << 2) < 64 ? 1 : 0) << 7) | ((((shx & 0xFF) << 2) >= 64 ? 1 : 0) << 8);
+    stg32(ptr_add(out, ln * 3 + 1, 4), p_cse | m_cmp);
+}
+""")
+    ins_sel, ins_isetp = secs_sel[0][1], secs_sel[1][1]
+    assert sum(1 for lo, _ in ins_sel if (lo & 0xFFFF) == 0x723E) == 1, "redundant f32_to_bf16 feeding pack_bf16x2 must fold to single OP_F2FP_BF16_PACK"
+    cb_sel, cb_is, gm_sel = bytearray(0x400), bytearray(0x400), bytearray(4096)
+    for ln in range(8):
+        struct.pack_into("<IIII", gm_sel, 2048 + ln * 16, 10 + ln, 20 + ln, 30 + ln, 40 + ln)
+    fx_bits = struct.unpack("<I", struct.pack("<f", -3.5))[0]
+    fy_bits = struct.unpack("<I", struct.pack("<f", 1.0 + 3.0 / 256.0))[0]
+    f15_bits = struct.unpack("<I", struct.pack("<f", 1.5))[0]
+    for f1 in (0, 1):
+        for f2 in (0, 1):
+            for shx in (0, 15, 16, 17):
+                struct.pack_into("<QQIIIIII", cb_sel, 0x380, 0, 2048, f1, f2, 0x12345678, 0x9ABCDEF0, fx_bits, fy_bits)
+                struct.pack_into("<QIII", cb_is, 0x380, 0, f1, f2, shx)
+                for ln in (0, 3, 4, 7):
+                    sim_sm121_lane(ins_sel, ln, cb_sel, gm_sel)
+                    sim_sm121_lane(ins_isetp, ln, cb_is, gm_sel)
+                    g0, g1, g2 = struct.unpack_from("<III", gm_sel, ln * 12)
+                    both = f1 != 0 and f2 != 0
+                    either = f1 != 0 or f2 != 0
+                    s_and = 0x12345678 if both else 0x9ABCDEF0
+                    s_or = 0x12345678 if either else 0x9ABCDEF0
+                    sf_b = fx_bits if both else f15_bits
+                    exp0 = ((s_and ^ ((s_or << 1) & 0xFFFFFFFF) ^ sf_b) + (10 + ln) + (40 + ln)) & 0xFFFFFFFF
+                    exp1 = (
+                        (0 if both else 1) | ((1 if both else 0) << 1) | ((1 if both else 0) << 2) | ((0 if both else 1) << 3)
+                        | ((1 if (ln & 28) == 0 else 0) << 5) | ((1 if (ln & 28) != 0 else 0) << 6)
+                        | ((1 if ((shx & 0xFF) << 2) < 64 else 0) << 7) | ((1 if ((shx & 0xFF) << 2) >= 64 else 0) << 8)
+                    )
+                    exp2 = ((fx_bits >> 16) & 0xFFFF) | (((((fy_bits + 0x8000) >> 16) & 0xFFFF)) << 16)
+                    assert (g0, g1, g2) == (exp0, exp1, exp2), (f1, f2, shx, ln, (hex(g0), hex(g1), hex(g2)), (hex(exp0), hex(exp1), hex(exp2)))
+
+    gc4_src = (SKL2_DIR / "kernels" / "gigachat4.skl2").read_text(encoding="utf-8")
+    beam_src = (SKL2_DIR / "kernels" / "beam.skl2").read_text(encoding="utf-8")
+    assert "mul_wide_u32(row, dim)" in gc4_src and "mul_wide_u32(row, dst_stride)" in gc4_src
+    assert "mul_wide_u32(" in beam_src
+    compile_src(gc4_src, filename="gigachat4.skl2")
+    compile_src(beam_src, filename="beam.skl2")
+
+    from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
+    ensure_skl2_embedded((*DEFAULT_SKL2_HEADERS, "build/skl2_hy4_embedded.h", "build/skl2_gigachat4_embedded.h"))
+    for lib_tgt in ("build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a", "build/sparkpipe_pack"):
+        if not (ROOT / lib_tgt).is_file():
+            subprocess.run(["make", "-j4", lib_tgt], cwd=str(ROOT), check=True)
+
+    def write_st(path: pathlib.Path, meta: dict, payload: bytes):
+        hdr = json.dumps(meta, separators=(",", ":")).encode("utf-8")
+        hdr += b" " * ((8 - (len(hdr) % 8)) % 8)
+        path.write_bytes(struct.pack("<Q", len(hdr)) + hdr + payload)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-c12-bugs-") as td:
+        tdp = pathlib.Path(td)
+        pack_bin = ROOT / "build" / "sparkpipe_pack"
+        ck = tdp / "ck"
+        ck.mkdir()
+        out_dir = tdp / "out"
+        out_dir.mkdir()
+        write_st(ck / "model.safetensors", {"model.embed_tokens.weight": {"dtype": "BF16", "shape": [256, 64], "data_offsets": [0, 32768]}}, b"\x00" * 32768)
+
+        for bad_cli in (
+            ["pack-keye-vl", "--source", str(ck), "--out", str(out_dir), "--tp", "8", "--rank", "8"],
+            ["pack-keye-vl", "--source", str(ck), "--out", str(out_dir), "--tp", "0"],
+            ["pack-beam", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "-1"],
+            ["pack-beam", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "foo"],
+            ["pack-hy4-flash", "--source", str(ck), "--out", str(out_dir), "--tp", "8", "--rank", "8"],
+            ["pack-hy4-flash", "--source", str(ck), "--out", str(out_dir), "--tp", "8", "--rank", "-2"],
+            ["pack-gigachat4", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "16"],
+            ["pack-gigachat4", "--source", str(ck), "--out", str(out_dir), "--tp", "0"],
+            ["pack-gigachat4-mtp", "--source", str(ck), "--out", str(out_dir / "mtp.sp"), "--tp", "0"],
+        ):
+            r_cli = subprocess.run([str(pack_bin), *bad_cli], capture_output=True, text=True)
+            assert r_cli.returncode == 2, (bad_cli, r_cli.returncode, r_cli.stderr)
+
+        (ck / "config.json").write_text(json.dumps({
+            "text_config": {
+                "hidden_size": 256, "num_hidden_layers": 2, "vocab_size": 512, "num_attention_heads": 8,
+                "qk_nope_head_dim": 32, "qk_rope_head_dim": 33, "v_head_dim": 32, "kv_lora_rank": 64, "q_lora_rank": 64,
+                "n_routed_experts": 8, "num_experts_per_tok": 2, "moe_intermediate_size": 64, "intermediate_size": 64,
+                "rope_scaling": {"factor": 1.0, "original_max_position_embeddings": 4096, "beta_fast": 32.0, "beta_slow": 1.0},
+            }
+        }), encoding="utf-8")
+        r_kv = subprocess.run([str(pack_bin), "pack-keye-vl", "--source", str(ck), "--out", str(out_dir), "--tp", "1"], capture_output=True, text=True)
+        assert r_kv.returncode != 0 and not list(out_dir.iterdir()), r_kv.stderr
+
+        (ck / "config.json").write_text(json.dumps({
+            "text_config": {
+                "hidden_size": 256, "num_hidden_layers": 6, "vocab_size": 512, "num_attention_heads": 8,
+                "num_key_value_heads": 4, "head_dim": 64, "qk_nope_head_dim": 32, "qk_rope_head_dim": 32,
+                "v_head_dim": 64, "kv_lora_rank": 64, "q_lora_rank": 64, "intermediate_size": 128,
+                "moe_intermediate_size": 64, "num_experts": 8, "num_experts_per_tok": 2,
+                "layer_types": ["full_attention"] + ["sliding_attention"] * 5,
+                "mlp_layer_types": ["dense", "sparse", "dense", "sparse", "sparse", "sparse"],
+            }
+        }), encoding="utf-8")
+        r_bm = subprocess.run([str(pack_bin), "pack-beam", "--source", str(ck), "--out", str(out_dir), "--tp", "1"], capture_output=True, text=True)
+        assert r_bm.returncode != 0 and not list(out_dir.iterdir()), r_bm.stderr
+
+        (ck / "config.json").write_text(json.dumps({
+            "text_config": {
+                "hidden_size": 256, "num_hidden_layers": 4, "vocab_size": 512, "hc_mult": 16,
+                "num_attention_heads": 8, "qk_nope_head_dim": 32, "qk_rope_head_dim": 32, "v_head_dim": 32,
+                "kv_lora_rank": 64, "q_lora_rank": 64, "num_routed_experts": 8, "moe_top_k": 2,
+                "moe_intermediate_size": 128, "intermediate_size": 128,
+            }
+        }), encoding="utf-8")
+        r_hy = subprocess.run([str(pack_bin), "pack-hy4-flash", "--source", str(ck), "--out", str(out_dir), "--tp", "1"], capture_output=True, text=True)
+        assert r_hy.returncode != 0 and not list(out_dir.iterdir()), r_hy.stderr
+
+        (ck / "config.json").write_text(json.dumps({
+            "text_config": {
+                "hidden_size": 256, "num_hidden_layers": 4, "vocab_size": 512, "num_attention_heads": 16,
+                "linear_num_key_heads": 8, "linear_num_value_heads": 12, "n_routed_experts": 16,
+                "intermediate_size": 256, "moe_intermediate_size": 256,
+                "layer_types": ["linear_attention", "linear_attention", "linear_attention", "full_attention"],
+            }
+        }), encoding="utf-8")
+        r_gc = subprocess.run([str(pack_bin), "pack-gigachat4", "--source", str(ck), "--out", str(out_dir), "--tp", "1"], capture_output=True, text=True)
+        assert r_gc.returncode != 0 and not list(out_dir.iterdir()), r_gc.stderr
+
+        c_probe = tdp / "c12_stage_cfg.c"
+        c_bin = tdp / "c12_stage_cfg"
+        c_probe.write_text(
+            '#include <assert.h>\n'
+            '#include <string.h>\n'
+            '#include "model-families/hy4/source/hy4_stage.h"\n'
+            '#include "model-families/gigachat4/source/gigachat4_stage.h"\n'
+            'int main(void) {\n'
+            '    HyConfig hc; memset(&hc, 0, sizeof(hc)); hc.vocab = 1024u;\n'
+            '    SparkGpuStageSpec hspec; memset(&hspec, 0, sizeof(hspec)); hspec.cfg = &hc;\n'
+            '    static HyState hs; memset(&hs, 0, sizeof(hs)); hs.pack.base.spec = &hspec;\n'
+            '    SparkStageRunnerConfiguration rc; memset(&rc, 0, sizeof(rc)); rc.tp_degree = 0u;\n'
+            '    assert(HyConfigCheck(&hs, &rc) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    assert(HyConfigCheck(&hs, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    Gc4Variant gv; memset(&gv, 0, sizeof(gv)); gv.heads = 16u; gv.experts = 16u; gv.dense_inter = 256u; gv.moe_inter = 256u; gv.gdn_k_heads = 16u; gv.gdn_v_heads = 16u;\n'
+            '    SparkGpuStageSpec gspec; memset(&gspec, 0, sizeof(gspec)); gspec.cfg = &gv;\n'
+            '    static Gc4State gs; memset(&gs, 0, sizeof(gs)); gs.pack.base.spec = &gspec;\n'
+            '    assert(Gc4ConfigCheck(&gs, &rc) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    assert(Gc4ConfigCheck(&gs, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        cc_cmd = [
+            host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+            "-DLM_GPU_LAUNCH_ACTIVE", "-DSPARKPIPE_SKL2_HOST_LAUNCH",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'build'}",
+            f"-I{ROOT / 'tests' / 'cuda_stub'}", f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+            f"-I{ROOT / 'model-families' / 'hy4' / 'include'}", f"-I{ROOT / 'model-families' / 'gigachat4' / 'include'}",
+            str(c_probe),
+            str(ROOT / "runtime" / "device" / "device.c"),
+            str(ROOT / "runtime" / "device" / "program.c"),
+            str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+            str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+            str(ROOT / "build" / "libsparkpipe_model_common.a"),
+            str(ROOT / "build" / "libsparkpipe_runtime.a"),
+            str(ROOT / "build" / "libsparkpipe_core.a"),
+            "-lm", "-o", str(c_bin),
+        ]
+        subprocess.run(cc_cmd, cwd=str(ROOT), check=True)
+        subprocess.run([str(c_bin)], cwd=str(ROOT), check=True)
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -3949,6 +4164,7 @@ def main():
     test_cycle9_dynamic_ldc_dom_cse_rd_bar_and_regressions()
     test_cycle10_smem_wide_sel_reuse_and_regressions()
     test_cycle11_peepholes_kz_ernie55_and_packer_regressions()
+    test_cycle12_u64_branch_bf16_idemp_isetp_and_pack_regressions()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()

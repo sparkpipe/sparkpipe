@@ -43,39 +43,38 @@ static bool SpBeamParseConfig(const char *source_dir, SpBeamCfg *c)
         return false;
     }
     free(mtype);
-    SpR1JsonU32(&doc, root, "hidden_size", &c->hidden);
-    SpR1JsonU32(&doc, root, "num_hidden_layers", &c->layers);
-    SpR1JsonU32(&doc, root, "vocab_size", &c->vocab);
-    SpR1JsonU32(&doc, root, "num_attention_heads", &c->heads);
-    SpR1JsonU32(&doc, root, "num_key_value_heads", &c->kv_heads);
-    SpR1JsonU32(&doc, root, "head_dim", &c->head_dim);
-    SpR1JsonU32(&doc, root, "sliding_window", &c->window);
-    SpR1JsonU32(&doc, root, "intermediate_size", &c->dense_inter);
-    SpR1JsonU32(&doc, root, "moe_intermediate_size", &c->moe_inter);
-    SpR1JsonU32(&doc, root, "num_experts", &c->experts);
-    SpR1JsonU32(&doc, root, "num_experts_per_tok", &c->top_k);
-    SpR1JsonU32(&doc, root, "n_group", &c->n_group);
-    SpR1JsonU32(&doc, root, "topk_group", &c->topk_group);
-    arr = SparkJsonFindObjectMember(&doc, root, "layer_types");
-    if (arr >= 0)
     {
-        uint32_t fc = 0u;
-        n = SparkJsonGetArrayElementCount(&doc, arr);
-        for (i = 0u; i < n; ++i)
-            if (SparkJsonStringEquals(&doc, SparkJsonGetArrayElement(&doc, arr, i), "full_attention")) fc++;
-        c->full_layers = fc;
+        const SpJsonU32Field uf[] = {
+            {"hidden_size", &c->hidden}, {"num_hidden_layers", &c->layers}, {"vocab_size", &c->vocab}, {"num_attention_heads", &c->heads},
+            {"num_key_value_heads", &c->kv_heads}, {"head_dim", &c->head_dim}, {"sliding_window", &c->window}, {"intermediate_size", &c->dense_inter},
+            {"moe_intermediate_size", &c->moe_inter}, {"num_experts", &c->experts}, {"num_experts_per_tok", &c->top_k}, {"n_group", &c->n_group}, {"topk_group", &c->topk_group}
+        };
+        bool jok = SpJsonU32Fields(&doc, root, uf, sizeof(uf) / sizeof(uf[0]));
+        arr = SparkJsonFindObjectMember(&doc, root, "layer_types");
+        if (arr >= 0) {
+            uint32_t fc = 0u; n = SparkJsonGetArrayElementCount(&doc, arr);
+            if (!SparkJsonTokenIsType(&doc, arr, SPARK_JSON_TOKEN_ARRAY) || n != c->layers) jok = false;
+            for (i = 0u; jok && i < n; ++i) {
+                const int32_t et = SparkJsonGetArrayElement(&doc, arr, i);
+                const bool is_f = SparkJsonStringEquals(&doc, et, "full_attention"), is_s = SparkJsonStringEquals(&doc, et, "sliding_attention");
+                if ((!is_f && !is_s) || is_f != (((i + 1u) % 6u) == 0u || (i + 1u) == c->layers)) jok = false;
+                else if (is_f) fc++; }
+            c->full_layers = fc; }
+        arr = SparkJsonFindObjectMember(&doc, root, "mlp_layer_types");
+        if (arr >= 0) {
+            uint32_t dc = 0u; bool seen_moe = false; n = SparkJsonGetArrayElementCount(&doc, arr);
+            if (!SparkJsonTokenIsType(&doc, arr, SPARK_JSON_TOKEN_ARRAY) || n != c->layers) jok = false;
+            for (i = 0u; jok && i < n; ++i) {
+                const int32_t et = SparkJsonGetArrayElement(&doc, arr, i);
+                const bool is_d = SparkJsonStringEquals(&doc, et, "dense"), is_m = SparkJsonStringEquals(&doc, et, "sparse") || SparkJsonStringEquals(&doc, et, "moe");
+                if ((!is_d && !is_m) || (is_d && seen_moe)) jok = false;
+                else if (is_d) dc++; else seen_moe = true; }
+            c->dense_layers = dc; }
+        SparkJsonDocumentDestroy(&doc);
+        return jok && c->hidden > 0u && c->layers > 0u && c->dense_layers <= c->layers && c->full_layers <= c->layers && c->vocab > 0u &&
+               c->heads > 0u && c->kv_heads > 0u && (c->heads % c->kv_heads) == 0u && c->head_dim > 0u && (c->head_dim % 2u) == 0u && c->window > 0u && c->dense_inter > 0u &&
+               (c->dense_layers == c->layers || (c->moe_inter > 0u && c->experts > 0u && c->top_k > 0u && c->top_k <= c->experts && c->n_group > 0u && c->topk_group > 0u && c->topk_group <= c->n_group && (c->experts % c->n_group) == 0u));
     }
-    arr = SparkJsonFindObjectMember(&doc, root, "mlp_layer_types");
-    if (arr >= 0)
-    {
-        uint32_t dc = 0u;
-        n = SparkJsonGetArrayElementCount(&doc, arr);
-        for (i = 0u; i < n; ++i)
-            if (SparkJsonStringEquals(&doc, SparkJsonGetArrayElement(&doc, arr, i), "dense")) dc++;
-        c->dense_layers = dc;
-    }
-    SparkJsonDocumentDestroy(&doc);
-    return c->hidden > 0u && c->layers > 0u && c->vocab > 0u && c->heads > 0u && c->kv_heads > 0u && c->head_dim > 0u;
 }
 
 static void SpBeamQuantBf16RowsFp8(const uint16_t *bf16, uint32_t rows, uint32_t cols, uint8_t *q, float *sc)
@@ -223,42 +222,16 @@ static bool SpBeamEmitGateUp(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t
 static bool SpBeamEmitExperts(SpRankWriter *w, const SpCheckpoint *ckpt, uint32_t l,
     const char *proj, const char *dst, uint32_t exp0, uint32_t loc_e, uint32_t rows, uint32_t cols, bool is_fp8)
 {
-    char src[SP_NAME_CAP], sname[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+    char src[SP_NAME_CAP];
     uint32_t sh[3] = { loc_e, rows, cols }, e;
-    if (!is_fp8)
-    {
-        uint16_t *buf = (uint16_t *)malloc((size_t)loc_e * rows * cols * sizeof(uint16_t));
-        bool ok = (buf != 0);
-        for (e = 0u; ok && e < loc_e; ++e)
-        {
-            snprintf(src, sizeof(src), "model.layers.%u.mlp.experts.%u.%s.weight", l, exp0 + e, proj);
-            ok = SpR1CopyBf16Rows(ckpt, src, rows, cols, 0u, rows, buf + (size_t)e * rows * cols);
-        }
-        ok = ok && SpWriterAppendEntry(w, dst, "bf16", sh, 3u, buf, (size_t)loc_e * rows * cols * sizeof(uint16_t), false, 0.0f);
-        free(buf);
-        return ok;
-    }
-    {
-        const uint32_t groups = (cols + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
-        uint32_t ssh[3] = { loc_e, rows, groups };
-        uint16_t *tmp = (uint16_t *)malloc((size_t)rows * cols * sizeof(uint16_t));
-        uint8_t *q = (uint8_t *)malloc((size_t)loc_e * rows * cols * sizeof(uint8_t));
-        float *sc = (float *)malloc((size_t)loc_e * rows * groups * sizeof(float));
-        bool ok = (tmp != 0 && q != 0 && sc != 0);
-        for (e = 0u; ok && e < loc_e; ++e)
-        {
-            snprintf(src, sizeof(src), "model.layers.%u.mlp.experts.%u.%s.weight", l, exp0 + e, proj);
-            ok = SpR1CopyBf16Rows(ckpt, src, rows, cols, 0u, rows, tmp);
-            if (ok) SpBeamQuantBf16RowsFp8(tmp, rows, cols, q + (size_t)e * rows * cols, sc + (size_t)e * rows * groups);
-        }
-        snprintf(sname, sizeof(sname), "%s.scale", dst);
-        ok = ok && SpWriterAppendEntry(w, dst, "fp8_e4m3", sh, 3u, q, (size_t)loc_e * rows * cols * sizeof(uint8_t), false, 0.0f) &&
-             SpWriterAppendEntry(w, sname, "f32", ssh, 3u, sc, (size_t)loc_e * rows * groups * sizeof(float), false, 0.0f);
-        free(tmp);
-        free(q);
-        free(sc);
-        return ok;
-    }
+    uint16_t *buf = (uint16_t *)malloc((size_t)loc_e * rows * cols * sizeof(uint16_t));
+    bool ok = (buf != 0);
+    for (e = 0u; ok && e < loc_e; ++e) {
+        snprintf(src, sizeof(src), "model.layers.%u.mlp.experts.%u.%s.weight", l, exp0 + e, proj);
+        ok = SpR1CopyBf16Rows(ckpt, src, rows, cols, 0u, rows, buf + (size_t)e * rows * cols); }
+    ok = ok && SpBeamEmitBf16Buf(w, dst, buf, sh, 3u, loc_e * rows, cols, is_fp8);
+    free(buf);
+    return ok;
 }
 
 static bool SpBeamPackRank(const SpCheckpoint *ckpt, const SpBeamCfg *c, const char *out_dir,
@@ -329,7 +302,7 @@ static bool SpBeamPackRank(const SpCheckpoint *ckpt, const SpBeamCfg *c, const c
         tp, rank, H, c->layers, c->full_layers, c->dense_layers, vr, dr, c->window,
         c->experts, loc_e, exp0, c->top_k, c->moe_inter, is_fp8 ? 1u : 0u);
     if (ok) ok = SpWriterFinalizeWithConfig(&w, cfg, is_fp8 ? SP_CODEC_FP8_E4M3 : SP_CODEC_BF16);
-    else SpWriterCleanupPayload(&w);
+    if (!ok) SpWriterCleanupPayload(&w);
     if (ok) printf("WROTE %s tensors=%zu codec=%s\n", w.final_path, w.entry_count, is_fp8 ? "fp8_e4m3" : "bf16");
     free(w.entries);
     return ok;
@@ -339,18 +312,20 @@ static int SpCmdPackBeam(int argc, char **argv)
 {
     const char *source_dir = 0, *out_dir = 0, *pack_name = "beam", *dtype = "bf16";
     uint32_t tp = 16u;
-    int single_rank = -1, i;
+    int32_t single_rank = -1;
+    int i;
     SpBeamCfg cfg;
     SpCheckpoint ckpt;
-    bool is_fp8 = false, ok = true;
+    bool is_fp8 = false, ok = true, aok = true;
+    memset(&ckpt, 0, sizeof(ckpt));
     for (i = 0; i < argc; ++i)
     {
         if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
         else if (strcmp(argv[i], "--dtype") == 0 && i + 1 < argc) dtype = argv[++i];
-        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) tp = (uint32_t)strtoul(argv[++i], 0, 10);
-        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) single_rank = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) aok = aok && SpParseArgU32(argv[++i], &tp);
+        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &single_rank);
         else { fprintf(stderr, "sparkpipe_pack pack-beam: unexpected argument %s\n", argv[i]); return 2; }
     }
     if (strcmp(dtype, "fp8") == 0 || strcmp(dtype, "fp8_e4m3") == 0) is_fp8 = true;
@@ -359,8 +334,8 @@ static int SpCmdPackBeam(int argc, char **argv)
         fprintf(stderr, "sparkpipe_pack pack-beam: unsupported --dtype '%s' (expected bf16 or fp8)\n", dtype);
         return 2;
     }
-    if (!source_dir || !out_dir || (tp != 16u && tp != 1u) || !SpIsSafeName(pack_name) ||
-        (single_rank >= 0 && (uint32_t)single_rank >= tp))
+    if (!aok || !source_dir || !out_dir || (tp != 16u && tp != 1u) || !SpIsSafeName(pack_name) ||
+        single_rank >= (int32_t)tp)
     {
         fprintf(stderr, "usage: sparkpipe_pack pack-beam --source <dir> --out <dir> [--tp 16|1] [--rank R] [--dtype bf16|fp8] [--name <prefix>]\n");
         return 2;
