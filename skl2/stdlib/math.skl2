@@ -1,8 +1,9 @@
 @export macro u32_divmod(num, den, out_q, out_r) { reg u32 nv = num; reg u32 dv = den; reg u32 qv = 0xFFFFFFFF; reg u32 rv = nv;
-    if ((dv & (dv - 1)) == 0) { if (dv != 0) { qv = nv >> ctz(dv); rv = nv & (dv - 1); } } else {
+    if ((dv & (dv - 1)) == 0) { qv = (dv != 0) ? (nv >> ctz(dv)) : 0xFFFFFFFF; rv = nv & (dv - 1); } else {
         reg u32 xv = f32_as_u32(rcp(u32_to_f32(dv))); reg u32 ex = xv >> 23; xv = (xv & 0x7FFFFF) | 0x800000;
-        if (ex >= 118) { xv = xv << (ex - 118); } else { xv = xv >> (118 - ex); } ex = (xv >> 16) + 2; xv = (xv > ex) ? (xv - ex) : 0;
-        xv = xv + u64_hi(mul_wide_u32(xv, 0 - dv * xv)); qv = u64_hi(mul_wide_u32(nv, xv)); rv = nv - qv * dv; while (rv >= dv) { rv = rv - dv; qv = qv + 1; }
+        if (ex >= 118) { xv = xv << (ex - 118); } else { xv = xv >> (118 - ex); } ex = (xv >> 19) + 1; xv = (xv > ex) ? (xv - ex) : 1;
+        xv = xv + u64_hi(mul_wide_u32(xv, 0 - dv * xv)); qv = u64_hi(mul_wide_u32(nv, xv)); rv = nv - qv * dv;
+        if ((rv >> 1) >= dv) { rv = rv - (dv << 1); qv = qv + 2; } if (rv >= dv) { rv = rv - dv; qv = qv + 1; }
     } out_q = qv; out_r = rv;
 }
 @export macro warp_sum_down(val) { unroll (d_ = 0..5) { val = val + shfl_down(val, 16 >> d_); } }
@@ -809,3 +810,4 @@
     sts32(s_o, _ob, a0); sts32(s_o, _ob + 1, a1); sts32(s_o, _ob + 2, a2); sts32(s_o, _ob + 3, a3);
     barrier();
 }
+@export macro active_expert_bounds_or_exit(active_idx, active_experts, experts, group_row_offset, group, start, end) { if (active_idx >= ldg32_persist(ptr_add(active_experts, experts, 4))) { preexit(); return; } group = ldg32_persist(ptr_add(active_experts, active_idx, 4)); start = ldg32_persist(ptr_add(group_row_offset, group, 4)); end = ldg32_persist(ptr_add(group_row_offset, group + 1, 4)); if (start >= end) { preexit(); return; } }

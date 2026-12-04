@@ -83,13 +83,13 @@ instantiate hc_up_mix_skinny_tpl<4, 8, 80> as hc_up_mix_skinny_r4_l8; instantiat
         }
         preexit();
     } else {
-        preexit(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 total_v = (streams * width) >> 3; reg u64 src_row = ptr_add(p0, row * total_v, 16);
+        reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 total_v = (streams * width) >> 3; reg u64 src_row = ptr_add(p0, row * total_v, 16);
         for (reg u32 si = 0; si < streams; si += 1) {
             reg u64 w_s = ptr_add(p1, si * total_v, 16); reg f32 acc = 0.0f; for (reg u32 c = tid; c < total_v; c += HC_BLK256) { bf16_dot8_acc(acc, ldg128_stream(ptr_add(w_s, c, 16)), ldg128_persist(ptr_add(src_row, c, 16))); }
             reg f32 total = 0.0f; block_reduce_sum_exact(acc, reduction, wid, lane, total);
             if (tid == 0) { reg f32 iv = 0.0f; hyper_inject_weight_f32(bf16_lo(f32_to_bf16(total)), s_f, inv_s, iv); stg32(ptr_add(inject, row * streams + si, 4), f32_as_u32(iv)); }
             if (si + 1 < streams) { barrier(); }
-        }
+        } preexit();
     }
 }
 instantiate hc_vec_op_tpl<0> as hc_mix_vec_256; instantiate hc_vec_op_tpl<1> as hc_inject_weights_vec_256;
@@ -314,15 +314,15 @@ macro hc_fused_collapse_part(streams, collapse_pre, norm, x, xq, row, item, rms_
     reg u32 qv = 0; fp8_e4m3_qdq_lane_bf16(bf16_lo(nm), qv); stg16(ptr_add(xq, row * HC_D41_HIDDEN + el, 2), qv);
 }
 @pdl @concept(norm) kernel[HC_BLK256, 80] d41_fused_mix_norm_256(blob[104, 8] args, u32 rows, f32 rms_eps, u32 hc_iters, f32 hc_eps) {
-    shared f32 s_val[5120]; shared f32 s_red[8]; shared u32 s_last[1]; acqbulk(); preexit();
+    shared f32 s_val[5120]; shared f32 s_red[8]; shared u32 s_last[1]; acqbulk();
     reg u32 bx = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 sink_blks = rows * HC_D41_KTASKS;
     if (bx < sink_blks) {
         reg u32 row = 0; reg u32 item = 0; u32_divmod(bx, HC_D41_KTASKS, row, item);
         hc_fused_partial_task(param_u64(args, 0), param_u64(args, 8), param_u64(args, 32), row, item, tid, wid, lane);
         hc_sinkhorn_finish_chunk(param_u64(args, 64), row, HC_D41_KTASKS, 8, param_u64(args, 32), param_u64(args, 16), param_u64(args, 24), param_u64(args, 40), param_u64(args, 48), param_u64(args, 56), row, 1, rms_eps, hc_iters, hc_eps, 8, tid, wid, lane, s_last);
-        return;
+        preexit(); return;
     }
-    reg u32 b2 = bx - sink_blks; if (b2 < rows * 20) { reg u32 row = 0; reg u32 item = 0; u32_divmod(b2, 20, row, item); hc_fused_collapse_part(param_u64(args, 0), param_u64(args, 72), param_u64(args, 80), param_u64(args, 88), param_u64(args, 96), row, item, rms_eps, s_val, s_red, tid, wid, lane); }
+    reg u32 b2 = bx - sink_blks; if (b2 < rows * 20) { reg u32 row = 0; reg u32 item = 0; u32_divmod(b2, 20, row, item); hc_fused_collapse_part(param_u64(args, 0), param_u64(args, 72), param_u64(args, 80), param_u64(args, 88), param_u64(args, 96), row, item, rms_eps, s_val, s_red, tid, wid, lane); } preexit();
 }
 macro hc_compute_gates_comb(IS_G5N, mixes, scale3, base, pre, post_row, comb_row, lane) {
     reg f32 inv_ = 0.0f; rsqrt_exact_div(lds32(mixes, 24), 16384.0f, (IS_G5N == 1) ? 1.0e-5f : 1.0e-6f, inv_);

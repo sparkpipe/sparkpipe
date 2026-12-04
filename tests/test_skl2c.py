@@ -1086,15 +1086,16 @@ def test_skl2c_1_2_audit_hardening():
     wuni_secs, _ = compile_src(deep_macros + "kernel[32, 32] deep_wuni_ok(global u32* out, u32 a) { m1(out, a); }\n")
     assert not any((lo & 0xFFFF) in (0x7945, 0x7941) for lo, _ in wuni_secs[0][1])
 
-    # #2464: early if (c) { return; } in @pdl kernel branches to EPILOGUE PREEXIT+EXIT (never bare predicated EXIT)
+    # #2464: early if (c) { preexit(); return; } and post-preexit if (c) { return; } branch to EPILOGUE PREEXIT+EXIT
     pdl_early = """
     @pdl
     kernel[32, 32] pdl_early_ret(global u32* dst, u32 n) {
         acqbulk();
         reg u32 tid = tid_x();
-        preexit();
-        if (tid >= n) { return; }
+        if (tid >= n) { preexit(); return; }
         stg32(ptr_add(dst, tid, 4), tid);
+        preexit();
+        if (tid == 0) { return; }
     }
     """
     pdl_secs, _ = compile_src(pdl_early, filename="pdl_early.skl2")
@@ -1579,8 +1580,11 @@ kernel[32, 48] pipe_shfl(global u32* o, global u32* s, u32 n) {
     insns = secs[0][1]
     ws_waits = [((hi >> 52) & 0x30) for lo, hi in insns if (lo & 0xFFFF) == 0x7948]
     assert ws_waits and all(w == 0 for w in ws_waits), f"interior WARPSYNC must not wait on SB4/SB5: {ws_waits}"
-    bsync_waits = [((hi >> 52) & 0x30) for lo, hi in insns if (lo & 0xFFFF) == 0x7941]
-    assert any(w == 0x30 for w in bsync_waits), f"PEND BSYNC must drain SB4/SB5 (0x30): {bsync_waits}"
+    nop_waits = [((hi >> 52) & 0x30) for lo, hi in insns if (lo & 0xFFF) == 0x918]
+    assert any(w == 0x30 for w in nop_waits), f"warp-uniform PEND NOP must drain SB4/SB5 (0x30): {nop_waits}"
+    secs_div, _ = compile_src(pipe_shfl_src.replace("reg u32 i = 0; i < n; i += 1", "reg u32 i = lane_id(); i < n; i += 32"))
+    bsync_waits = [((hi >> 52) & 0x30) for lo, hi in secs_div[0][1] if (lo & 0xFFFF) == 0x7941]
+    assert any(w == 0x30 for w in bsync_waits), f"divergent PEND BSYNC must drain SB4/SB5 (0x30): {bsync_waits}"
 
     div_src = """
 const MIN64 = (-9223372036854775807 - 1);
@@ -1658,7 +1662,8 @@ kernel[32, 32] ws_smem(global u32* o, u32 v) {
         res = run_skl2c(["--arch", "sm121a", "--prefix", "TinySkl2", "--emit-header", str(emb_h), "--emit-bundle", str(bnd_f), str(src_f)])
         assert res.returncode == 0, res.stderr
         htxt = emb_h.read_text(encoding="utf-8")
-        assert 'SparkNvrmBundleResolveEmbedded("TinySkl2", "sm_121a"' in htxt
+        assert 'SparkNvrmBundleAcquireEmbedded("TinySkl2", "sm_121a"' in htxt
+        assert "SparkNvrmBundleRelease(" in htxt
         assert "#define TINYSKL2_LAUNCH(" in htxt
         assert bnd_f.read_bytes()[16:32].split(b"\x00", 1)[0] == b"sm_121a"
 
@@ -1855,7 +1860,10 @@ kernel[32, 48] pipe_k{stages}(global u32* o, global u32* s, u32 n) {{
         insns = secs[0][1]
         ldg_wrs = {((hi >> 46) & 7) for lo, hi in insns if (lo & 0xFFF) == 0x981}
         assert ldg_wrs == want_wrs, f"pipeline({stages}) expected wr {want_wrs}, got {ldg_wrs}"
-        bs_waits = [((hi >> 52) & want_mask) for lo, hi in insns if (lo & 0xFFFF) == 0x7941]
+        nop_waits = [((hi >> 52) & want_mask) for lo, hi in insns if (lo & 0xFFF) == 0x918]
+        assert any(w == want_mask for w in nop_waits), f"pipeline({stages}) PEND NOP must drain {hex(want_mask)}: {nop_waits}"
+        secs_div, _ = compile_src(p_src.replace("reg u32 i = 0; i < n; i += 1", "reg u32 i = lane_id(); i < n; i += 32"))
+        bs_waits = [((hi >> 52) & want_mask) for lo, hi in secs_div[0][1] if (lo & 0xFFFF) == 0x7941]
         assert any(w == want_mask for w in bs_waits), f"pipeline({stages}) BSYNC must drain {hex(want_mask)}: {bs_waits}"
     expect_error(
         "kernel[32, 32] bad_p1(global u32* p, u32 n) { reg u32 a = 0; pipeline(1) for (reg u32 i = 0; i < n; i += 1) { reg u32 v = ldg32_stream(ptr_add(p, i, 4)); a += v; } stg32(p, a); }",
@@ -2304,6 +2312,17 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem):
                 addr = ((gr(ra) | (gr(ra + 1) << 32)) + sxt(lo >> 40, 24)) & 0xFFFFFFFFFFFFFFFF
                 for w in range(nw):
                     struct.pack_into("<I", gmem, addr + w * 4, gr(rval + w))
+        elif opc16 == 0x7245:
+            sr_wr(rd, struct.unpack("<I", struct.pack("<f", float(gr(op32 & 0xFF))))[0])
+        elif opc16 == 0x7308:
+            fv = struct.unpack("<f", struct.pack("<I", gr(op32 & 0xFF)))[0]
+            rv = float("inf") if fv == 0.0 else (1.0 / fv)
+            sr_wr(rd, struct.unpack("<I", struct.pack("<f", rv))[0])
+        elif opc16 == 0x7301:
+            sr_wr(rd, int(f"{gr(op32 & 0xFF):032b}"[::-1], 2))
+        elif opc16 == 0x7300:
+            v = gr(op32 & 0xFF)
+            sr_wr(rd, 0xFFFFFFFF if v == 0 else (32 - v.bit_length()))
         else:
             raise AssertionError(f"unhandled SASS op at pc={pc}: lo={lo:#x} hi={hi:#x}")
         pc += 1
@@ -2605,6 +2624,102 @@ kernel[32, 32] k_near_bsync(global u64* o, global u32* flag, u32 a, u32 b, u64 b
     assert else_cyc >= 11, f"IMAD.WIDE -> BSYNC -> IADD64 must preserve >=11 cycles, got {else_cyc}"
 
 
+def test_cycle4_fixes_and_optimizations():
+    tpl_pdl_src = """
+template kernel[128, 32] tpl_pdl<USE_PDL>(global u32* out) {
+    if constexpr (USE_PDL == 1) { reg u32 v = 7; acqbulk(); stg32(out, v); preexit(); }
+    else { stg32(out, 9); }
+}
+instantiate tpl_pdl<1> as tpl_pdl_on;
+instantiate tpl_pdl<0> as tpl_pdl_off;
+@pdl kernel[128, 32] dead_branch_store(global u32* out) {
+    if constexpr (0 == 1) { stg32(out, 99); }
+    acqbulk();
+    stg32(out, 7);
+    preexit();
+}
+"""
+    secs_pdl, _ = compile_src(tpl_pdl_src)
+    assert len(secs_pdl) == 3
+
+    expect_error("@pdl kernel[128, 32] z_unroll(global u32* out) { unroll (i = 0..0) { acqbulk(); preexit(); } stg32(out, 7); }", "E_PDL_HAZARD")
+    expect_error("@pdl kernel[128, 32] post_pe(global u32* out) { acqbulk(); preexit(); stg32(out, 7); }", "E_PDL_HAZARD")
+    expect_error("@pdl kernel[128, 32] br_pe(global u32* out) { acqbulk(); if (tid_x() == 0) { preexit(); } stg32(out, 7); preexit(); }", "E_PDL_HAZARD")
+    expect_error("@pdl kernel[128, 32] unroll2_pe(global u32* out) { unroll (i = 0..2) { acqbulk(); stg32(out, i); preexit(); } }", "E_PDL_HAZARD")
+
+    with tempfile.TemporaryDirectory() as td:
+        dm_skl = pathlib.Path(td) / "divmod_c4.skl2"
+        dm_cub = pathlib.Path(td) / "divmod_c4.cubin"
+        dm_skl.write_text(
+            'import "stdlib/math.skl2";\n'
+            "kernel[32, 48] k_dm_c4(global u32* nums, global u32* dens, global u32* qs, global u32* rs) {\n"
+            "    reg u32 tid = tid_x();\n"
+            "    reg u32 n = ldg32_stream(ptr_add(nums, tid, 4));\n"
+            "    reg u32 d = ldg32_stream(ptr_add(dens, tid, 4));\n"
+            "    reg u32 q = 0; reg u32 r = 0;\n"
+            "    u32_divmod(n, d, q, r);\n"
+            "    stg32(ptr_add(qs, tid, 4), q);\n"
+            "    stg32(ptr_add(rs, tid, 4), r);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        r_dm = run_skl2c(["--arch", "sm_121a", str(dm_skl), "-o", str(dm_cub)])
+        assert r_dm.returncode == 0, r_dm.stderr
+        ins_dm = list(cubin_code(dm_cub.read_bytes()))[0][1]
+        assert sum(1 for lo, _ in ins_dm if (lo & 0xFFFF) == 0x7945) <= 1, "u32_divmod must have zero while-loop BSSY"
+        pairs = [
+            (0, 0), (42, 0), (0, 1), (0xFFFFFFFF, 1), (0xFFFFFFFF, 2), (0xFFFFFFFF, 3), (0xFFFFFFFF, 7),
+            (1151, 72), (1152, 72), (1535, 24), (0xFFFFFFFF, 0x3FFFFFF3), (0xFFFFFFFF, 0x3FFFFFFF),
+            (0xFFFFFFFF, 0x40000001), (0xFFFFFFFF, 0x7FFFFFFF), (0x7FFFFFFF, 0x80000000),
+            (0x80000000, 0x80000000), (0xFFFFFFFF, 0x80000000), (0xFFFFFFFF, 0x80000001),
+            (0xFFFFFFFE, 0xFFFFFFFF), (0xFFFFFFFF, 0xFFFFFFFF),
+        ]
+        while len(pairs) < 32:
+            k = len(pairs)
+            pairs.append(((k * 2654435761 + 19) & 0xFFFFFFFF, k * 13 + 3))
+        gdm = bytearray(2048)
+        cbdm = bytearray(0x400)
+        no, do, qo, ro = 128, 384, 640, 896
+        struct.pack_into("<QQQQ", cbdm, 0x380, no, do, qo, ro)
+        for i, (nv, dv) in enumerate(pairs):
+            struct.pack_into("<I", gdm, no + i * 4, nv)
+            struct.pack_into("<I", gdm, do + i * 4, dv)
+        for lane in range(32):
+            sim_sm121_lane(ins_dm, lane, cbdm, gdm)
+            nv, dv = pairs[lane]
+            eq = 0xFFFFFFFF if dv == 0 else (nv // dv)
+            er = nv if dv == 0 else (nv % dv)
+            gq = struct.unpack_from("<I", gdm, qo + lane * 4)[0]
+            gr_v = struct.unpack_from("<I", gdm, ro + lane * 4)[0]
+            assert (gq, gr_v) == (eq, er), (lane, hex(nv), hex(dv), (gq, gr_v), (eq, er))
+
+    ldc_wuni_src = """
+macro set_wuni_part(b, out_p, out_n) {
+    out_p = (ctaid_x() < param_u32(b, 8)) ? 0 : 1;
+    out_n = param_u32(b, 12);
+}
+kernel[32, 48] k_ldc_wuni(blob[32, 8] args, u32 trip) {
+    reg u32 part = 0; reg u32 n = 0;
+    set_wuni_part(args, part, n);
+    reg u32 tid = tid_x();
+    reg u32 acc = 0;
+    if (part == 0) {
+        pipeline(2) for (reg u32 i = 0; i < trip; i += 1) {
+            reg u32 v = ldg32_stream(ptr_add(param_u64(args, 0), i * 32 + tid, 4));
+            acc = acc + (v ^ param_u32(args, 12));
+        }
+    }
+    unroll (u = 0..4) { acc = acc + param_u32(args, 16) + u32_lo_check: 0; }
+    stg32(ptr_add(param_u64(args, 24), tid, 4), acc + n);
+}
+""".replace(" + u32_lo_check: 0", "")
+    secs_lw, _ = compile_src(ldc_wuni_src)
+    ins_lw = secs_lw[0][1]
+    assert not any((lo & 0xFFFF) == 0x7945 for lo, _ in ins_lw), "macro-assigned wuni + uniform pipeline loop must elide all BSSY"
+    ldc_offs = [((lo >> 40) & 0xFFFF) << 2 for lo, _ in ins_lw if (lo & 0xFFFF) == 0x7B82]
+    assert ldc_offs.count(0x380 + 16) == 1 and ldc_offs.count(0x380 + 12) == 1, f"expected CSE/hoisted LDCs, got {ldc_offs}"
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -2615,6 +2730,7 @@ def main():
     test_issues_2528_to_2538_regressions()
     test_issues_2506_2507_2508()
     test_cycle3_compiler_optimizations()
+    test_cycle4_fixes_and_optimizations()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()

@@ -189,7 +189,7 @@ static int is_trivial_decl_stmt(const Skl2Stmt *st) {
         if (!st->e1 || st->e1->kind == EXPR_INT || st->e1->kind == EXPR_FLOAT) return 1;
         if (st->e1->kind == EXPR_CALL && st->e1->arg_count == 0u &&
             (strcmp(st->e1->sval, "tid_x") == 0 || strcmp(st->e1->sval, "warp_id") == 0 ||
-             strcmp(st->e1->sval, "lane_id") == 0)) return 1; }
+             strcmp(st->e1->sval, "lane_id") == 0 || strncmp(st->e1->sval, "ctaid_", sizeof("ctaid_") - 1u) == 0)) return 1; }
     if (st->kind == STMT_EXPR && st->e1->kind == EXPR_CALL && st->e1->arg_count == 0u &&
         strcmp(st->e1->sval, "acqbulk") == 0) return 1;
     return 0; }
@@ -248,89 +248,7 @@ static int dead_walk(Skl2Err *err, const Skl2StmtList *block, const Skl2Map *ref
             if (t1 && t2) terminated = 1;
         } else if (stmt_has_body(st->kind)) dead_walk(err, &st->body, refs, mparams, owner, file);
     } return terminated; }
-typedef struct { int acq, rel, exited; } PdlState;
-static PdlState pdl_step(Skl2Err *err, const Skl2StmtList *stmts, const Skl2Map *macros,
-                         const char *kname, const char *file, int acq, int rel,
-                         const char **mstack, size_t mdepth) {
-    for (size_t i = 0u; i < stmts->len; ++i) {
-        const Skl2Stmt *st = stmts->items[i];
-        if (st->kind == STMT_EXPR && st->e1->kind == EXPR_CALL && skl2_map_has(macros, st->e1->sval)) {
-            Skl2Vec mcalls = {0};
-            for (size_t a = 0u; a < st->e1->arg_count; ++a) walk_expr_refs(st->e1->args[a], NULL, NULL, &mcalls, NULL);
-            for (size_t c = 0u; c < mcalls.len; ++c) {
-                const char *cn = (const char *)mcalls.items[c];
-                if (is_pdl_wait(cn)) acq = 1;
-                else if (is_pdl_release(cn)) rel = 1;
-                else if (is_store_call(cn) && !acq) {
-                    skl2_vec_free(&mcalls);
-                    skl2_fail(err, "E_PDL_HAZARD", file, st->line, "PDL kernel %s performs global write %s() before acqbulk()/pdl_wait()", kname, cn);
-                } }
-            skl2_vec_free(&mcalls); const char *cm = st->e1->sval, *ns[64];
-            if (is_in_list(cm, mstack, mdepth)) skl2_fail(err, "E_MACRO_RECURSION", file, st->line, "recursive macro expansion: %s", cm);
-            if (mdepth >= 63u) skl2_fail(err, "E_MACRO_RECURSION", file, st->line, "macro nesting too deep: %s", cm);
-            if (mdepth) memcpy(ns, mstack, mdepth * sizeof(*ns));
-            ns[mdepth] = cm;
-            PdlState sub = pdl_step(err, &((Skl2MacroDef *)skl2_map_get(macros, cm))->body, macros, kname, file, acq, rel, ns, mdepth + 1u);
-            acq = sub.acq; rel = sub.rel;
-            if (sub.exited) return sub;
-            continue; }
-        Skl2Vec calls = {0};
-        if (st->e1 != NULL) walk_expr_refs(st->e1, NULL, NULL, &calls, NULL);
-        if (st->e2 != NULL) walk_expr_refs(st->e2, NULL, NULL, &calls, NULL);
-        if (st->e3 != NULL) walk_expr_refs(st->e3, NULL, NULL, &calls, NULL);
-        if (st->step != NULL) {
-            if (st->step->e1 != NULL) walk_expr_refs(st->step->e1, NULL, NULL, &calls, NULL);
-            if (st->step->e2 != NULL) walk_expr_refs(st->step->e2, NULL, NULL, &calls, NULL);
-        }
-        for (size_t c = 0u; c < calls.len; ++c) {
-            const char *cn = (const char *)calls.items[c];
-            if (is_pdl_wait(cn)) acq = 1;
-            else if (is_pdl_release(cn)) rel = 1;
-            else if (is_store_call(cn) && !acq) {
-                skl2_vec_free(&calls);
-                skl2_fail(err, "E_PDL_HAZARD", file, st->line, "PDL kernel %s performs global write %s() before acqbulk()/pdl_wait()", kname, cn);
-            } }
-        skl2_vec_free(&calls);
-        if (st->kind == STMT_RETURN) {
-            if (!rel) skl2_fail(err, "E_PDL_HAZARD", file, st->line, "PDL kernel %s returns without calling preexit()/pdl_release()", kname);
-            return (PdlState){ acq, rel, 1 }; }
-        if (st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) {
-            PdlState s1 = pdl_step(err, &st->body, macros, kname, file, acq, rel, mstack, mdepth);
-            if (st->else_body.len > 0u) {
-                PdlState s2 = pdl_step(err, &st->else_body, macros, kname, file, acq, rel, mstack, mdepth);
-                if (s1.exited && s2.exited) return (PdlState){ s1.acq && s2.acq, s1.rel && s2.rel, 1 };
-                acq = s1.exited ? s2.acq : (s2.exited ? s1.acq : (s1.acq && s2.acq));
-                rel = s1.exited ? s2.rel : (s2.exited ? s1.rel : (s1.rel && s2.rel));
-            } else if (!s1.exited) { acq = acq && s1.acq; rel = rel && s1.rel; }
-        } else if (st->kind == STMT_UNROLL) {
-            PdlState sub = pdl_step(err, &st->body, macros, kname, file, acq, rel, mstack, mdepth);
-            acq = sub.acq; rel = sub.rel;
-            if (sub.exited) return sub;
-        } else if (stmt_has_body(st->kind)) (void)pdl_step(err, &st->body, macros, kname, file, acq, rel, mstack, mdepth);
-    } return (PdlState){ acq, rel, 0 }; }
-static void check_pdl(Skl2Err *err, const Skl2KernelDef *k, const Skl2Map *macros) {
-    Skl2Map all_calls = {0}, refs = {0}, seen_m = {0}; Skl2Vec queue = {0};
-    collect_refs_and_calls(&k->body, &refs, &all_calls);
-    for (size_t i = 0u; i < all_calls.len; ++i)
-        if (skl2_map_has(macros, all_calls.order[i])) skl2_vec_push(&queue, (void *)all_calls.order[i]);
-    while (queue.len > 0u) {
-        const char *mn = (const char *)queue.items[--queue.len];
-        if (skl2_map_has(&seen_m, mn)) continue;
-        skl2_map_set(&seen_m, mn, (void *)1); Skl2Map mc = {0};
-        collect_refs_and_calls(&((Skl2MacroDef *)skl2_map_get(macros, mn))->body, &refs, &mc);
-        for (size_t i = 0u; i < mc.len; ++i) {
-            skl2_map_set(&all_calls, mc.order[i], (void *)1);
-            if (skl2_map_has(macros, mc.order[i]) && !skl2_map_has(&seen_m, mc.order[i])) skl2_vec_push(&queue, (void *)mc.order[i]);
-        } skl2_map_free(&mc); }
-    int has_pdl = k->attrs.has_pdl;
-    for (size_t i = 0u; i < all_calls.len && !has_pdl; ++i)
-        if (is_pdl_wait(all_calls.order[i]) || is_pdl_release(all_calls.order[i])) has_pdl = 1;
-    skl2_vec_free(&queue); skl2_map_free(&all_calls); skl2_map_free(&refs); skl2_map_free(&seen_m);
-    if (!has_pdl) return;
-    PdlState end = pdl_step(err, &k->body, macros, k->name, k->file, 0, 0, NULL, 0u);
-    if (!end.exited && !end.rel)
-        skl2_fail(err, "E_PDL_HAZARD", k->file, k->line, "PDL kernel %s exits without calling preexit()/pdl_release()", k->name);
-} typedef struct { Skl2Err *err; const Skl2Map *consts; const char *owner, *file; int ln; } TernCtx;
+typedef struct { Skl2Err *err; const Skl2Map *consts; const char *owner, *file; int ln; } TernCtx;
 static void tern_expr_cb(const Skl2Expr *e, void *ctx) {
     if (e->kind != EXPR_TERNARY) return;
     TernCtx *tc = (TernCtx *)ctx; Skl2Vec cr = {0}, cc = {0}; walk_expr_refs(e->a, &cr, NULL, &cc, NULL);
@@ -543,7 +461,6 @@ void skl2_check_anti_slop(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, int 
         collect_refs_and_calls(o.body, &refs, &all_calls);
         if (o.is_macro) map_add_strs(&mp, o.md->params, o.md->param_count);
         dead_walk(err, o.body, &refs, o.is_macro ? &mp : NULL, owner, o.file); skl2_map_free(&refs); skl2_map_free(&mp);
-        if (!o.is_macro) check_pdl(err, o.kd, &unit->macros);
         push_dup_item(a, &dup_vec, owner, o.file, o.body); }
     scan_dup_subtrees(a, err, &dup_vec, SKL2_DUP_WINDOW, 1, NULL, NULL, NULL);
     if (!allow_unused_lib) {
@@ -868,7 +785,8 @@ static Skl2StmtList expand_stmts(Expander *ex, const Skl2StmtList *stmts, const 
             Skl2Map sub_ren = {0}; map_copy_vals(rename, &sub_ren, st->name);
             int const_bounds = skl2_try_eval_meta(ex->a, se, ex->env, &sv) && skl2_try_eval_meta(ex->a, ee, ex->env, &ev) && sv.kind == META_INT && ev.kind == META_INT;
             if (const_bounds && (sv.is_u64 || ev.is_u64)) skl2_fail(ex->err, "E_CONST", ex->file, ln, "unroll bounds exceed signed 64-bit range");
-            if (const_bounds && ev.ival > sv.ival && (uint64_t)ev.ival - (uint64_t)sv.ival > 256ull)
+            if (const_bounds && ev.ival <= sv.ival) { skl2_map_free(&sub_ren); continue; }
+            if (const_bounds && (uint64_t)ev.ival - (uint64_t)sv.ival > 256ull)
                 skl2_fail(ex->err, "E_COMPLEXITY", ex->file, ln, "unroll trip count exceeds max 256");
             if (const_bounds && (walk_stmts(&st->body, has_macro_or_constexpr_cb, ex) || ex->active_arrays.len > 0u)) {
                 int had = skl2_map_has(ex->env, var); void *old = skl2_map_get(ex->env, var);
@@ -909,6 +827,67 @@ static Skl2StmtList expand_stmts(Expander *ex, const Skl2StmtList *stmts, const 
             if (st->kind == STMT_WHILE) { ns->body = expand_scoped_stmts(ex, &st->body, rename, NULL); lower_loop_cond(ex, &ns->e1, &ns->body, ln); }
             sl_append(&out, ns); } }
     return out; }
+typedef struct { int acq, rel, may_rel, exited; } PdlState;
+static void pdl_scan_expr_calls(const Skl2Expr *e, Skl2Err *err, const char *kname, const char *file, int ln, PdlState *cur) {
+    if (e == NULL) return;
+    Skl2Vec calls = {0}; walk_expr_refs(e, NULL, NULL, &calls, NULL);
+    for (size_t c = 0u; c < calls.len; ++c) {
+        const char *cn = (const char *)calls.items[c];
+        if (is_pdl_wait(cn)) cur->acq = 1;
+        else if (is_pdl_release(cn)) { cur->rel = 1; cur->may_rel = 1; }
+        else if (is_store_call(cn) && (!cur->acq || cur->may_rel)) {
+            skl2_vec_free(&calls);
+            skl2_fail(err, "E_PDL_HAZARD", file, ln, "PDL kernel %s performs global write %s() %s",
+                      kname, cn, !cur->acq ? "before acqbulk()/pdl_wait()" : "after preexit()/pdl_release()"); } }
+    skl2_vec_free(&calls);
+}
+static PdlState pdl_step_lowered(Skl2Arena *a, Skl2Err *err, const Skl2StmtList *stmts, const Skl2Map *env, const char *kname, const char *file, PdlState cur) {
+    for (size_t i = 0u; i < stmts->len; ++i) {
+        const Skl2Stmt *st = stmts->items[i];
+        pdl_scan_expr_calls(st->e1, err, kname, file, st->line, &cur);
+        pdl_scan_expr_calls(st->e2, err, kname, file, st->line, &cur);
+        pdl_scan_expr_calls(st->e3, err, kname, file, st->line, &cur);
+        if (st->kind == STMT_RETURN) {
+            if (!cur.rel) skl2_fail(err, "E_PDL_HAZARD", file, st->line, "PDL kernel %s returns without calling preexit()/pdl_release()", kname);
+            cur.exited = 1; return cur; }
+        if (st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) {
+            Skl2MetaVal cv;
+            if (skl2_try_eval_meta(a, st->e1, env, &cv)) {
+                cur = pdl_step_lowered(a, err, skl2_meta_truthy(&cv) ? &st->body : &st->else_body, env, kname, file, cur);
+                if (cur.exited) return cur;
+            } else {
+                PdlState s1 = pdl_step_lowered(a, err, &st->body, env, kname, file, cur);
+                PdlState s2 = st->else_body.len ? pdl_step_lowered(a, err, &st->else_body, env, kname, file, cur) : cur;
+                if (s1.exited && s2.exited) return (PdlState){ s1.acq && s2.acq, s1.rel && s2.rel, s1.may_rel || s2.may_rel, 1 };
+                cur.acq = s1.exited ? s2.acq : (s2.exited ? s1.acq : (s1.acq && s2.acq));
+                cur.rel = s1.exited ? s2.rel : (s2.exited ? s1.rel : (s1.rel && s2.rel));
+                cur.may_rel = s1.exited ? s2.may_rel : (s2.exited ? s1.may_rel : (s1.may_rel || s2.may_rel)); }
+        } else if (st->kind == STMT_UNROLL) {
+            Skl2MetaVal sv, ev;
+            int cb = skl2_try_eval_meta(a, st->e1, env, &sv) && skl2_try_eval_meta(a, st->e2, env, &ev) && sv.kind == META_INT && ev.kind == META_INT;
+            if (cb && ev.ival <= sv.ival) continue;
+            int trips = (!cb || ev.ival - sv.ival > 1) ? 2 : 1;
+            for (int t = 0; t < trips; ++t) { cur = pdl_step_lowered(a, err, &st->body, env, kname, file, cur); if (cur.exited) return cur; }
+        } else if (stmt_has_body(st->kind)) {
+            PdlState sub = pdl_step_lowered(a, err, &st->body, env, kname, file, cur);
+            if (!sub.exited && st->step) { pdl_scan_expr_calls(st->step->e1, err, kname, file, st->line, &sub); pdl_scan_expr_calls(st->step->e2, err, kname, file, st->line, &sub); }
+            if (!sub.exited && sub.may_rel) {
+                (void)pdl_step_lowered(a, err, &st->body, env, kname, file, sub);
+                pdl_scan_expr_calls(st->e1, err, kname, file, st->line, &sub); pdl_scan_expr_calls(st->e2, err, kname, file, st->line, &sub);
+                cur.may_rel = 1; }
+        }
+    } return cur;
+}
+static void check_pdl_lowered(Skl2Arena *a, Skl2Err *err, const Skl2LoweredKernel *lk, const Skl2Map *env) {
+    Skl2Map refs = {0}, calls = {0}; collect_refs_and_calls(&lk->body, &refs, &calls);
+    int has_pdl = lk->pdl;
+    for (size_t i = 0u; i < calls.len && !has_pdl; ++i)
+        if (is_pdl_wait(calls.order[i]) || is_pdl_release(calls.order[i])) has_pdl = 1;
+    skl2_map_free(&refs); skl2_map_free(&calls);
+    if (!has_pdl) return;
+    PdlState end = pdl_step_lowered(a, err, &lk->body, env, lk->name, lk->file, (PdlState){0, 0, 0, 0});
+    if (!end.exited && !end.rel) skl2_fail(err, "E_PDL_HAZARD", lk->file, lk->line, "PDL kernel %s exits without calling preexit()/pdl_release()", lk->name);
+}
 static Skl2LoweredKernel *lower_kernel(Skl2Arena *a, Skl2Err *err, const Skl2KernelDef *kdef, const char *name, Skl2Map *env, const Skl2Map *macros) {
     Skl2LoweredKernel *lk = ARENA_NEW(a, Skl2LoweredKernel);
     lk->name = name; lk->file = kdef->file; lk->line = kdef->line;
@@ -946,7 +925,7 @@ static Skl2LoweredKernel *lower_kernel(Skl2Arena *a, Skl2Err *err, const Skl2Ker
     lk->body = expand_stmts(&ex, &kdef->body, &empty_ren); skl2_map_free(&ex.active_arrays); lk->reg_arrays = ex.all_arrays; Skl2Map tern_consts = {0};
     map_copy_keys(env, &tern_consts);
     walk_stmt_tern(err, &lk->body, &tern_consts, skl2_arena_sprintf(a, "kernel %s", name), kdef->file);
-    skl2_map_free(&tern_consts); return lk; }
+    skl2_map_free(&tern_consts); check_pdl_lowered(a, err, lk, env); return lk; }
 Skl2LoweredProg *skl2_lower_unit(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const Skl2Map *only_set, const Skl2Map *renames, int allow_unused_lib) {
     skl2_check_anti_slop(a, err, unit, allow_unused_lib);
     for (size_t i = 0u; i < unit->primitives.len; ++i) {
@@ -1712,16 +1691,23 @@ void skl2_emit_embedded_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *co
     emit_hex_decl(out, u, prefix, "Manifest", (const uint8_t *)manifest, manifest_len, 1);
     skl2_buf_puts(out, "#ifdef SPARKPIPE_SPARK_GPU_H\n"); emit_abi_check_fn(out, prefix, images, count); skl2_buf_printf(out,
         "#ifdef SPARKPIPE_DEVICE_NVRM\n"
-        "#ifdef __cplusplus\nextern \"C\"\n#endif\n"
-        "int SparkNvrmBundleResolveEmbedded(const char *prefix, const char *arch, const char *const *names, uint32_t kernel_count, const void **key_io, const uint8_t **cubin_io, uint64_t *cubin_bytes_io, const char **manifest_io, uint64_t *manifest_bytes_io);\n"
+        "struct SparkNvrmBundle;\n"
+        "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
+        "struct SparkNvrmBundle *SparkNvrmBundleAcquireEmbedded(const char *prefix, const char *arch, const char *const *names, uint32_t kernel_count, const void **key_io, const uint8_t **cubin_io, uint64_t *cubin_bytes_io, const char **manifest_io, uint64_t *manifest_bytes_io);\n"
+        "void SparkNvrmBundleRelease(struct SparkNvrmBundle *bundle);\n"
+        "#ifdef __cplusplus\n}\n#endif\n"
         "#endif\n"
         "SPARK_GPU_AI SparkGpuError %sLaunchArgs(uint32_t id, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t dep, size_t sh, SparkGpuStream s, const SparkGpuArg *a, uint32_t n) { %sCheckArgs(id, a, n); const void *k = k%sCubin; const uint8_t *c = k%sCubin; uint64_t cb = (uint64_t)sizeof(k%sCubin); const char *m = (const char *)k%sManifest; uint64_t mb = (uint64_t)sizeof(k%sManifest) - 1u;\n"
         "#ifdef SPARKPIPE_DEVICE_NVRM\n"
-        "(void)SparkNvrmBundleResolveEmbedded(\"%s\", \"%s\", k%sNames, (uint32_t)%s_COUNT, &k, &c, &cb, &m, &mb);\n"
-        "#endif\n"
+        "struct SparkNvrmBundle *b = SparkNvrmBundleAcquireEmbedded(\"%s\", \"%s\", k%sNames, (uint32_t)%s_COUNT, &k, &c, &cb, &m, &mb);\n"
+        "SparkGpuError e = SparkGpuLaunchArgs(k, c, cb, m, mb, k%sNames, (uint32_t)%s_COUNT, id, gx, gy, gz, bx, 1u, 1u, dep, sh, s, a, n);\n"
+        "if (b != 0) SparkNvrmBundleRelease(b);\n"
+        "return e; }\n"
+        "#else\n"
         "return SparkGpuLaunchArgs(k, c, cb, m, mb, k%sNames, (uint32_t)%s_COUNT, id, gx, gy, gz, bx, 1u, 1u, dep, sh, s, a, n); }\n"
+        "#endif\n"
         "#define %s_LAUNCH(id, gx, gy, gz, bx, dep, sh, s, ...) %sLaunchArgs((id), (gx), (gy), (gz), (bx), (dep), (sh), (s), (const SparkGpuArg[]){ __VA_ARGS__ }, (uint32_t)(sizeof((const SparkGpuArg[]){ __VA_ARGS__ }) / sizeof(SparkGpuArg)))\n",
-        prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, canon_arch, prefix, up, prefix, up, up, prefix);
+        prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, canon_arch, prefix, up, prefix, up, prefix, up, up, prefix);
     for (size_t i = 0u; i < count; ++i) {
         const Skl2KernelImage *k = images[i]; char cid[256]; skl2_cid(k->name, cid, sizeof(cid));
         skl2_buf_printf(out, "static inline %sSparkGpuError %s_%s(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s", u, prefix, cid);

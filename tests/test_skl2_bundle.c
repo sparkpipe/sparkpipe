@@ -213,12 +213,12 @@ int main(void)
 	const uint8_t *r_cubin = NULL;
 	uint64_t r_cb = 0u, r_mb = 0u;
 	const char *r_man = NULL;
-	assert(SparkNvrmBundleResolveEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == 0);
+	assert(SparkNvrmBundleAcquireEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == NULL);
 	assert(r_key == (const void *)0x1);
 
 	assert(SparkNvrmBundleOverrideDir(ov_dir) == SPARK_STATUS_OK);
 	assert(strcmp(SparkNvrmBundleOverrideDirGet(), ov_dir) == 0);
-	assert(SparkNvrmBundleResolveEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == 0);
+	assert(SparkNvrmBundleAcquireEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == NULL);
 
 	SparkSkl2Bundle tmp_b1, tmp_b2;
 	assert(SparkSkl2BundleOpen(b1_path, &tmp_b1) == SPARK_STATUS_OK);
@@ -233,20 +233,33 @@ int main(void)
 	assert(SparkNvrmBundleSlotGeneration(slot_a) == 1u);
 	assert(SparkNvrmBundleSlotGeneration(slot_b) == 1u);
 	assert(SparkNvrmBundleGeneration() == 2u);
-	assert(SparkNvrmBundleLookupLibrary("SparkDeviceTensorMapBuild") != NULL);
-	assert(SparkNvrmBundleLookupLibrary("SparkDeviceProgramFill") != NULL);
+	assert(SparkNvrmBundleAcquireLibrary("SparkDeviceTensorMapBuild", NULL) == NULL);
+	SparkNvrmBundle *lib_bnd = NULL;
+	SparkDeviceLibrary *lib_a = SparkNvrmBundleAcquireLibrary("SparkDeviceTensorMapBuild", &lib_bnd);
+	assert(lib_a != NULL && lib_bnd != NULL);
+	SparkNvrmBundleRelease(lib_bnd);
+	lib_bnd = NULL;
+	SparkDeviceLibrary *lib_b = SparkNvrmBundleAcquireLibrary("SparkDeviceProgramFill", &lib_bnd);
+	assert(lib_b != NULL && lib_bnd != NULL);
 
-	assert(SparkNvrmBundleResolveEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == 1);
+	SparkNvrmBundle *emb_a1 = SparkNvrmBundleAcquireEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb);
+	assert(emb_a1 != NULL);
 	const void *key_a_gen1 = r_key;
 	assert(r_cubin != NULL && r_cb == tmp_b1.cubin_bytes && r_man != NULL && r_mb == tmp_b1.manifest_bytes);
 
 	assert(SparkNvrmBundleReloadAll(fake_stream) == SPARK_STATUS_OK);
+	assert(r_cubin[0] == tmp_b1.cubin[0] && r_man[0] == tmp_b1.manifest[0]);
+	assert(SparkNvrmBundleKernel(lib_bnd, "SparkDeviceProgramFill") != NULL);
+	SparkNvrmBundleRelease(lib_bnd);
+	SparkNvrmBundleRelease(emb_a1);
+
 	assert(SparkNvrmBundleSlotGeneration(slot_a) == 2u);
 	assert(SparkNvrmBundleSlotGeneration(slot_b) == 2u);
 	assert(SparkNvrmBundleGeneration() == 4u);
 	assert(g_stream_syncs == 4);
-	assert(SparkNvrmBundleResolveEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == 1);
-	assert(r_key != key_a_gen1);
+	SparkNvrmBundle *emb_a2 = SparkNvrmBundleAcquireEmbedded("AlphaSkl2", "sm_121a", names_a, 1u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb);
+	assert(emb_a2 != NULL && r_key != key_a_gen1);
+	SparkNvrmBundleRelease(emb_a2);
 
 	write_file_bytes(ov_a, tmp_b2.raw, tmp_b2.raw_bytes);
 	assert(SparkNvrmBundleReloadAll(fake_stream) == SPARK_STATUS_NOT_FOUND);
@@ -265,10 +278,15 @@ int main(void)
 	SparkNvrmBundleRegistryReset();
 	assert(setenv(SPARK_NVRM_BUNDLE_OVERRIDE_ENV, ov_dir, 1) == 0);
 	assert(strcmp(SparkNvrmBundleOverrideDirGet(), ov_dir) == 0);
-	assert(SparkNvrmBundleResolveEmbedded("BetaSkl2", "sm_121a", names_b, 2u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb) == 1);
-	assert(r_cb == tmp_b2.cubin_bytes);
+	SparkNvrmBundle *emb_b = SparkNvrmBundleAcquireEmbedded("BetaSkl2", "sm_121a", names_b, 2u, &r_key, &r_cubin, &r_cb, &r_man, &r_mb);
+	assert(emb_b != NULL && r_cb == tmp_b2.cubin_bytes);
 	unsetenv(SPARK_NVRM_BUNDLE_OVERRIDE_ENV);
 	SparkNvrmBundleRegistryReset();
+	assert(r_cubin[0] == tmp_b2.cubin[0] && r_man[0] == tmp_b2.manifest[0]);
+	SparkNvrmBundle *by_key = SparkNvrmBundleAcquireByKey(r_key);
+	assert(by_key == emb_b);
+	SparkNvrmBundleRelease(by_key);
+	SparkNvrmBundleRelease(emb_b);
 
 	assert(g_lib_loads == g_lib_unloads);
 	assert(g_kernel_creates == g_kernel_destroys);
