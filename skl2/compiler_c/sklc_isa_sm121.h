@@ -1,8 +1,6 @@
 #ifndef SKLC_ISA_SM121_H
 #define SKLC_ISA_SM121_H
-
 #include "skl2_common.h"
-
 enum {
     ISA_RZ = 0xFFu, ISA_URZ = 0xFFu, ISA_PT = 7u,
     ISA_SR_LANEID = 0x00u, ISA_SR_TID_X = 0x21u, ISA_SR_TID_Y = 0x22u,
@@ -26,10 +24,8 @@ enum {
     ISA_LDG256_POL_EF = 0x08021900u, ISA_LDG256_POL_DEFAULT = 0x08121900u,
     ISA_LDG256_POL_EL = 0x08221900u, ISA_LDG256_POL_STRONG_SYS = 0x08135900u
 };
-
 uint32_t isa_f32_bits(double value);
 uint64_t isa_ctrl_bits(uint32_t stall, int yield_flag, uint32_t wr, uint32_t rd, uint32_t wait, uint32_t reuse);
-
 Skl2Insn isa_encode_nop(uint32_t stall, int yield_flag, uint32_t wait);
 Skl2Insn isa_encode_exit(uint32_t pred, int neg, uint32_t stall, int yield_flag, uint32_t wait);
 Skl2Insn isa_encode_bra(int64_t delta_bytes, uint32_t pred, int neg, uint32_t stall, int yield_flag, uint32_t wait);
@@ -117,5 +113,4 @@ Skl2Insn isa_encode_ld_generic_32(uint32_t rd, uint32_t raddr, uint32_t ur_desc,
 Skl2Insn isa_encode_cctl_ivall(uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_atomg_u32(uint32_t rd, uint32_t raddr, uint32_t rval, uint32_t ur_desc, uint32_t op_bits, uint32_t pred, int neg, uint32_t wr, uint32_t rd_bar, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_atomg_cas_u64(uint32_t rd, uint32_t raddr, uint32_t rcmp, uint32_t rval, int32_t offset, uint32_t pred, int neg, uint32_t wr, uint32_t rd_bar, uint32_t stall, uint32_t wait);
-
 #endif
