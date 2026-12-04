@@ -266,13 +266,13 @@ macro gdn_chunk_store_g(rows, r, c, va, vm) {
 }
 macro gdn_chunk_gram_solve(wid, lane, gid, tg, rows) {
     if (wid < 6) {
-        reg u32 tr = (wid < 2) ? 0 : 16; reg u32 tc = (wid < 2) ? (wid << 3) : ((wid - 2) << 3); reg f32x4 da = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); reg f32x4 dm = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); reg u32 ar0 = tr + gid; reg u32 ar1 = ar0 + 8; reg u32 br = tc + gid;
+        reg u32 tr = (wid < 2) ? 0 : 16; reg u32 tc = (wid < 2) ? (wid << 3) : ((wid - 2) << 3); reg f32x4 da0 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); reg f32x4 da1 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); reg f32x4 da2 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); reg f32x4 dm0 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); reg f32x4 dm1 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); reg f32x4 dm2 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); reg u32 ar0 = tr + gid; reg u32 ar1 = ar0 + 8; reg u32 br = tc + gid;
         for (reg u32 k0 = 0; k0 < 128; k0 += 8) {
             reg u32 kc0 = k0 + tg; reg u32 kc1 = kc0 + 4; reg u32x4 akh; reg u32x4 akl; reg u32x4 aqh; reg u32x4 aql; reg u32x2 bkh; reg u32x2 bkl; tf32_split_a4(dyn_lds32_f32((ar0 << 7) + kc0), dyn_lds32_f32((ar1 << 7) + kc0), dyn_lds32_f32((ar0 << 7) + kc1), dyn_lds32_f32((ar1 << 7) + kc1), akh, akl);
             tf32_split_a4(dyn_lds32_f32(4096 + (ar0 << 7) + kc0), dyn_lds32_f32(4096 + (ar1 << 7) + kc0), dyn_lds32_f32(4096 + (ar0 << 7) + kc1), dyn_lds32_f32(4096 + (ar1 << 7) + kc1), aqh, aql);
-            tf32_split_b2(dyn_lds32_f32((br << 7) + kc0), dyn_lds32_f32((br << 7) + kc1), bkh, bkl); da = hmma1688_tf32(akh, bkh, da); dm = hmma1688_tf32(aqh, bkh, dm); da = hmma1688_tf32(akh, bkl, da); dm = hmma1688_tf32(aqh, bkl, dm); da = hmma1688_tf32(akl, bkh, da); dm = hmma1688_tf32(aql, bkh, dm);
+            tf32_split_b2(dyn_lds32_f32((br << 7) + kc0), dyn_lds32_f32((br << 7) + kc1), bkh, bkl); da0 = hmma1688_tf32(akh, bkh, da0); dm0 = hmma1688_tf32(aqh, bkh, dm0); da1 = hmma1688_tf32(akh, bkl, da1); dm1 = hmma1688_tf32(aqh, bkl, dm1); da2 = hmma1688_tf32(akl, bkh, da2); dm2 = hmma1688_tf32(aql, bkh, dm2);
         }
-        reg u32 c0 = tc + (tg << 1); gdn_chunk_store_g(rows, ar0, c0, da[0], dm[0]); gdn_chunk_store_g(rows, ar0, c0 + 1, da[1], dm[1]); gdn_chunk_store_g(rows, ar1, c0, da[2], dm[2]); gdn_chunk_store_g(rows, ar1, c0 + 1, da[3], dm[3]);
+        reg u32 c0 = tc + (tg << 1); gdn_chunk_store_g(rows, ar0, c0, da0[0] + da1[0] + da2[0], dm0[0] + dm1[0] + dm2[0]); gdn_chunk_store_g(rows, ar0, c0 + 1, da0[1] + da1[1] + da2[1], dm0[1] + dm1[1] + dm2[1]); gdn_chunk_store_g(rows, ar1, c0, da0[2] + da1[2] + da2[2], dm0[2] + dm1[2] + dm2[2]); gdn_chunk_store_g(rows, ar1, c0 + 1, da0[3] + da1[3] + da2[3], dm0[3] + dm1[3] + dm2[3]);
     } else { reg u32 c0 = 16 + ((wid - 6) << 3) + (tg << 1); unroll (bi = 0..2) { reg u32 rb = (bi == 0) ? 12288 : 13312; dyn_sts32(rb + (gid << 5) + c0, 0); dyn_sts32(rb + (gid << 5) + c0 + 1, 0); dyn_sts32(rb + ((gid + 8) << 5) + c0, 0); dyn_sts32(rb + ((gid + 8) << 5) + c0 + 1, 0); } }
     barrier();
     if (wid < 2 && lane < 16) {

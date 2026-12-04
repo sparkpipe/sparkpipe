@@ -1700,6 +1700,7 @@ static SparkStatus NvrmOpLaunch(const SparkDeviceNode *node, const SparkDeviceKe
 	launch->threads.y = launch->threads.z = 1u;
 	launch->constants = block;
 	launch->constant_bytes = kernel->info.parameter_bytes;
+	launch->dependent = 1u;
 	return(SPARK_STATUS_OK);
 }
 

@@ -154,6 +154,8 @@ static void QmdBanks(QmdBuilder *builder, const SparkNvrmLaunchShape *shape)
 {
 	uint32_t index;
 	QMD_PUT(builder,NVCEC0_QMDV05_00_CONSTANT_BUFFER_INVALIDATE(0),NVCEC0_QMDV05_00_CONSTANT_BUFFER_INVALIDATE_TRUE);
+	QMD_PUT(builder,NVCEC0_QMDV05_00_CONSTANT_BUFFER_PREFETCH(0),NVCEC0_QMDV05_00_CONSTANT_BUFFER_PREFETCH_PREFETCH_PRE);
+	QMD_PUT(builder,NVCEC0_QMDV05_00_CONSTANT_BANK_PREFETCH_PRE_MAX_SIZE_SHIFTED8,4u);
 	for (index = 0u; index < SPARK_NVRM_CUBIN_BANKS; index++) {
 		const uint64_t shifted = shape->bank_address[index] >> 6;
 		if ( (shape->bank_mask >> index & 1u) == 0u ) continue;
@@ -235,6 +237,7 @@ static void QmdLatch(QmdBuilder *builder, const SparkNvrmLaunchShape *shape)
 	if ( shape->latch_arrive != 0u ) {
 		QMD_PUT(builder,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_VALID,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_VALID_TRUE);
 		QMD_PUT(builder,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_ID,shape->latch_arrive);
+		QMD_PUT(builder,NVCEC0_QMDV05_00_ENABLE_PROGRAM_PRE_EXIT,NVCEC0_QMDV05_00_ENABLE_PROGRAM_PRE_EXIT_TRUE);
 	}
 	if ( shape->next_qmd_address != 0u ) {
 		QMD_PUT(builder,NVCEC0_QMDV05_00_DEPENDENT_QMD0_ENABLE,NVCEC0_QMDV05_00_DEPENDENT_QMD0_ENABLE_TRUE);
@@ -349,6 +352,7 @@ SparkStatus SparkNvrmQmdStamp(const SparkNvrmQmd *template_qmd, const SparkNvrmL
 	if ( shape->latch_arrive == 0u ) {
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_VALID,0u);
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_ARRIVE_AT_LATCH_ID,0u);
+		QMD_PUT(&builder,NVCEC0_QMDV05_00_ENABLE_PROGRAM_PRE_EXIT,0u);
 	}
 	if ( shape->next_qmd_address == 0u ) {
 		QMD_PUT(&builder,NVCEC0_QMDV05_00_DEPENDENT_QMD0_ENABLE,0u);

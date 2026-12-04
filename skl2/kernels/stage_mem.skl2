@@ -91,8 +91,8 @@ macro stg_row_lanes_body(seq_row_begin, seq_row_indices, row_lane, row_ordinal, 
 instantiate vec256_cast_copy_tpl<0> as tp_f32_to_bf16_vec16;
 instantiate vec256_cast_copy_tpl<1> as tp_bf16_to_f32_vec16;
 instantiate vec256_cast_copy_tpl<2> as device_program_copy_vec256;
-@concept(allreduce) template kernel[BLOCK, 40] device_program_mem_tpl<IS_FILL>(global u32* destination, if (IS_FILL == 0) global u32* source, if (IS_FILL == 1) u32 value, u64 bytes) {
-    reg u64 tid = u32_to_u64(ctaid_x() * ntid_x() + tid_x()); reg u64 stride = u32_to_u64(grid_x() * ntid_x());
+@pdl @concept(allreduce) template kernel[BLOCK, 40] device_program_mem_tpl<IS_FILL>(global u32* destination, if (IS_FILL == 0) global u32* source, if (IS_FILL == 1) u32 value, u64 bytes) {
+    acqbulk(); reg u64 tid = u32_to_u64(ctaid_x() * ntid_x() + tid_x()); reg u64 stride = u32_to_u64(grid_x() * ntid_x());
     reg u32 mis = (16 - (destination[0] & 15)) & 15; reg u32 lead = (bytes < u32_to_u64(mis)) ? bytes[0] : mis; reg u64 body = (bytes - u32_to_u64(lead)) >> 4; reg u64 tail_base = u32_to_u64(lead) + (body << 4);
     if constexpr (IS_FILL == 1) {
         reg u32 bv = value & 0xFF; reg u32 wd = bv * 0x01010101; reg u32x4 pat = pack_u32x4(wd, wd, wd, wd); ureg u64 dv = ptr_add(destination, lead, 1);
@@ -104,7 +104,7 @@ instantiate vec256_cast_copy_tpl<2> as device_program_copy_vec256;
         for (reg u64 i = tid; i < u32_to_u64(lead); i += stride) { stg8(ptr_add(destination, i, 1), ldg8_stream(ptr_add(source, i, 1))); }
         for (reg u64 v = tid; v < body; v += stride) { stg128(ptr_add(dv, v, 16), ldg128_stream(ptr_add(sv, v, 16))); }
         for (reg u64 i = tail_base + tid; i < bytes; i += stride) { stg8(ptr_add(destination, i, 1), ldg8_stream(ptr_add(source, i, 1))); }
-    } else { for (reg u64 i = tid; i < bytes; i += stride) { stg8(ptr_add(destination, i, 1), ldg8_stream(ptr_add(source, i, 1))); } } }
+    } else { for (reg u64 i = tid; i < bytes; i += stride) { stg8(ptr_add(destination, i, 1), ldg8_stream(ptr_add(source, i, 1))); } } preexit(); }
 instantiate device_program_mem_tpl<0> as device_program_copy_exact;
 instantiate device_program_mem_tpl<1> as device_program_fill_exact;
 @concept(stage_mem) kernel[64, 48] device_tensor_map_build_exact(global u32* requests, global u32* maps, u32 count) {
