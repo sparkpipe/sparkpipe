@@ -2211,9 +2211,11 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
             sr_id = (hi >> 8) & 0xFF
             sr_wr(rd, lane_id if sr_id in (0x00, 0x21) else 0)
         elif opc16 == 0x7B82:
-            coff = ((((lo >> 40) & 0x3FFF) << 2) + gr(ra)) & 0xFFFFFFFF
+            is64 = (hi & 0xFF00) == 0x0A00
+            coff = (sxt(((lo >> 40) & 0x3FFF) << 2, 16) + gr(ra)) & 0xFFFFFFFF
+            assert (coff & (7 if is64 else 3)) == 0, f"misaligned LDC.{64 if is64 else 32} at {coff:#x}"
             sr_wr(rd, struct.unpack_from("<I", cbank, coff)[0])
-            if (hi & 0xFF00) == 0x0A00:
+            if is64:
                 sr_wr(rd + 1, struct.unpack_from("<I", cbank, coff + 4)[0])
         elif opc12 in (0x202, 0x802):
             if p_ok:
@@ -2274,6 +2276,20 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
                 if (lut >> b) & 1:
                     out |= t
             sr_wr(rd, out)
+        elif opc16 == 0x7816:
+            b8 = struct.pack("<II", gr(ra), gr(rc))
+            sel = op32 & 0xFFFF
+            out_b = bytearray(4)
+            for j in range(4):
+                c4 = (sel >> (j * 4)) & 0xF
+                out_b[j] = b8[c4] if c4 < 8 else (0xFF if (b8[c4 & 7] & 0x80) else 0x00)
+            sr_wr(rd, struct.unpack("<I", out_b)[0])
+        elif opc16 in (0x780B, 0x720B):
+            fa = struct.unpack("<f", struct.pack("<I", gr(ra)))[0]
+            fb = struct.unpack("<f", struct.pack("<I", gr(op32 & 0xFF) if opc16 == 0x720B else op32))[0]
+            cmp_op = (hi >> 12) & 7
+            pd = (hi >> 17) & 7
+            preds[pd] = {1: fa < fb, 2: fa == fb, 3: fa <= fb, 4: fa > fb, 5: fa != fb, 6: fa >= fb}[cmp_op]
         elif opc16 in (0x780C, 0x720C):
             vb = gr(op32 & 0xFF) if opc16 == 0x720C else op32
             va = gr(ra)
@@ -3229,6 +3245,385 @@ kernel[32, 32] k_c9_dyn_ldc_and_eq_sel(blob[128, 8] desc, global u64* out64, glo
                 assert r_ovf.returncode != 0 and "path overflow" in (r_ovf.stdout + r_ovf.stderr), (subcmd, r_ovf.returncode, r_ovf.stdout, r_ovf.stderr)
 
 
+def test_cycle10_smem_wide_sel_reuse_and_regressions():
+    sxt24 = lambda v: ((v & 0xFFFFFF) - 0x1000000) if (v & 0x800000) else (v & 0xFFFFFF)
+    smem_src = """
+kernel[32, 32] k_smem_c10(blob[64, 8] pb, global u32* out, u32 idx) {
+    shared u32 s[160];
+    reg u32 ln = lane_id();
+    sts32(s, (ln + 4) + 3, ln * 11 + 5);
+    sts32_addr((smem_base(s) + (ln << 2)) + 256, ln * 7 + 9);
+    reg u32 bsh = (ln + 100) << 2;
+    sts32_addr(smem_base(s) + bsh, bsh + 1);
+    warpsync();
+    reg u32 v0 = lds32(s, (ln + 3) + 4);
+    reg u32 v1 = lds32_addr((smem_base(s) + 256) + (ln << 2));
+    reg u32 v2 = lds32_addr(smem_base(s) + ((ln + 100) << 2));
+    reg u32 v3 = param_u32(pb, ((idx & 3) + 2) << 2);
+    stg32(ptr_add(out, ln, 4), v0 + v1 + v2 + v3);
+}
+"""
+    secs_sm, _ = compile_src(smem_src)
+    ins_sm = secs_sm[0][1]
+    lds_offs = [sxt24(lo >> 40) for lo, _ in ins_sm if (lo & 0xFFFF) == 0x7984]
+    sts_offs = [sxt24(lo >> 40) for lo, _ in ins_sm if (lo & 0xFFF) in (0x388, 0x988)]
+    assert 28 in lds_offs and 256 in lds_offs and 400 in lds_offs, lds_offs
+    assert 28 in sts_offs and 256 in sts_offs, sts_offs
+    ldc_offs = [(((lo >> 40) & 0x3FFF) << 2) for lo, _ in ins_sm if (lo & 0xFFFF) == 0x7B82]
+    assert (0x380 + 8) in ldc_offs, ldc_offs
+    gsm = bytearray(1024)
+    cbsm = bytearray(0x400)
+    for k in range(16):
+        struct.pack_into("<I", cbsm, 0x380 + k * 4, 1000 + k * 37)
+    struct.pack_into("<QI", cbsm, 0x380 + 64, 256, 5)
+    for ln in range(32):
+        sim_sm121_lane(ins_sm, ln, cbsm, gsm, smem=bytearray(1024))
+        v0 = ln * 11 + 5
+        v1 = ln * 7 + 9
+        v2 = ((ln + 100) << 2) + 1
+        v3 = 1000 + ((5 & 3) + 2) * 37
+        assert struct.unpack_from("<I", gsm, 256 + ln * 4)[0] == (v0 + v1 + v2 + v3) & 0xFFFFFFFF
+
+    wide_dom_src = """
+kernel[32, 32] k_wide_dom(global u32* base, global u32* out, u32 n) {
+    reg u32 ln = tid_x();
+    reg u64 p1 = ptr_add(base, 32, 4);
+    reg u64 p2 = ptr_add(base, 64, 4);
+    reg u32 acc = 0;
+    for (reg u32 step = 0; step < n; step += 1) {
+        reg u32 idx = ln + (step & 3);
+        reg u32 a0 = ldg32_stream(ptr_add(base, idx, 4));
+        reg u32 a1 = ldg32_stream(ptr_add(p1, idx, 4));
+        reg u32 a2 = ldg32_stream(ptr_add(p2, idx, 4));
+        reg u32 a3 = ldg32_stream(ptr_add(base, idx + 8, 4));
+        acc += (a0 ^ a1) + (a2 ^ a3);
+    }
+    stg32(ptr_add(out, ln, 4), acc);
+}
+"""
+    secs_wd, _ = compile_src(wide_dom_src)
+    ins_wd = secs_wd[0][1]
+    imad_w_wd = [(lo, hi) for lo, hi in ins_wd if (lo & 0xFFFF) in (0x7825, 0x7225)]
+    assert len(imad_w_wd) == 2, f"expected 1 loop IMAD.WIDE + 1 store IMAD.WIDE, got {len(imad_w_wd)}"
+    ldg_offs_wd = sorted(sxt24(lo >> 40) for lo, _ in ins_wd if (lo & 0xFFF) == 0x981)
+    assert ldg_offs_wd == [0, 32, 128, 256], ldg_offs_wd
+    gwd = bytearray(4096)
+    cbwd = bytearray(0x400)
+    struct.pack_into("<QQI", cbwd, 0x380, 128, 2048, 3)
+    for k in range(160):
+        struct.pack_into("<I", gwd, 128 + k * 4, (k * 2654435761 + 13) & 0xFFFFFFFF)
+    for ln in range(32):
+        sim_sm121_lane(ins_wd, ln, cbwd, gwd)
+        acc = 0
+        for st in range(3):
+            idx = ln + (st & 3)
+            vals = [struct.unpack_from("<I", gwd, 128 + (idx + d) * 4)[0] for d in (0, 32, 64, 8)]
+            acc = (acc + (vals[0] ^ vals[1]) + (vals[2] ^ vals[3])) & 0xFFFFFFFF
+        assert struct.unpack_from("<I", gwd, 2048 + ln * 4)[0] == acc
+
+    wrap_src = """
+kernel[32, 32] k_wide_wrap(global u32* base, global u32* out, u32 x) {
+    reg u32 a = ldg32_stream(ptr_add(base, x, 4));
+    reg u32 b = ldg32_stream(ptr_add(base, x + 8, 4));
+    stg32(out, a ^ b);
+}
+"""
+    secs_wr, _ = compile_src(wrap_src)
+    ins_wr = secs_wr[0][1]
+    assert sum(1 for lo, _ in ins_wr if (lo & 0xFFFF) in (0x7825, 0x7225)) == 2, "potentially wrapping u32 x + 8 must not fold into 64-bit displacement"
+
+    sel_src = """
+kernel[32, 32] k_sel_c10(global u32* out, u32 thresh) {
+    reg u32 ln = lane_id();
+    reg u32 b = (ln > thresh) ? 1 : 0;
+    reg u32 m = b * 13;
+    reg u32 sl = b << 5;
+    reg u32 sr = (b * 12) >> 2;
+    reg u32 ng = 0 - b;
+    reg u32 lp = (b ^ 0xFF) & 0x3F;
+    reg u32 fp = f32_as_u32(u32_to_f32(b * 3));
+    reg u32 dup = (ln > thresh) ? 13 : 0;
+    stg32(ptr_add(out, ln, 4), m + sl + sr + ng + lp + fp + dup);
+}
+"""
+    secs_sl, _ = compile_src(sel_src)
+    ins_sl = secs_sl[0][1]
+    assert not any((lo & 0xFFFF) == 0x7245 for lo, _ in ins_sl), "I2FP_U32 on SEL_I(RZ, v) must fold to SEL_I"
+    gsl = bytearray(1024)
+    cbsl = bytearray(0x400)
+    struct.pack_into("<QI", cbsl, 0x380, 128, 11)
+    for ln in range(32):
+        sim_sm121_lane(ins_sl, ln, cbsl, gsl)
+        b = 1 if ln > 11 else 0
+        fp = struct.unpack("<I", struct.pack("<f", float(b * 3)))[0]
+        exp = (b * 13 + (b << 5) + ((b * 12) >> 2) + ((-b) & 0xFFFFFFFF) + ((b ^ 0xFF) & 0x3F) + fp + (13 if b else 0)) & 0xFFFFFFFF
+        assert struct.unpack_from("<I", gsl, 128 + ln * 4)[0] == exp
+
+    reuse_src = """
+kernel[32, 32] k_reuse_c10(global u32* src, global u32* dst) {
+    reg u32 ln = lane_id();
+    reg f32 a = u32_as_f32(ldg32_stream(ptr_add(src, ln, 4)));
+    reg f32 b = u32_as_f32(ldg32_stream(ptr_add(src, ln + 32, 4)));
+    reg f32 m0 = a * b;
+    reg f32 m1 = a * 2.5f;
+    reg f32 s0 = m0 + m1;
+    reg f32 s1 = m0 + 1.25f;
+    reg f32 x0 = maxf(s0, s1);
+    reg f32 x1 = minf(s0, b);
+    reg u32 c0 = (x0 > x1) ? f32_as_u32(x0) : f32_as_u32(x1);
+    reg u32 c1 = (x0 < b) ? f32_as_u32(x0) : c0;
+    stg32(ptr_add(dst, ln, 4), c1 ^ pack_u16x2(c0, c1));
+}
+"""
+    secs_ru, _ = compile_src(reuse_src)
+    ins_ru = secs_ru[0][1]
+    assert sum(((hi >> 58) & 0xF) != 0 for lo, hi in ins_ru if (lo & 0xFFF) in (0x220, 0x820, 0x221, 0x421) or (lo & 0xFFFF) in (0x7209, 0x7207, 0x7807, 0x720B, 0x780B, 0x7816)) >= 3
+    gru = bytearray(2048)
+    cbru = bytearray(0x400)
+    struct.pack_into("<QQ", cbru, 0x380, 128, 1024)
+    for k in range(64):
+        struct.pack_into("<f", gru, 128 + k * 4, (k - 20) * 0.375)
+    f32r = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]
+    for ln in range(32):
+        sim_sm121_lane(ins_ru, ln, cbru, gru)
+        av = struct.unpack_from("<f", gru, 128 + ln * 4)[0]
+        bv = struct.unpack_from("<f", gru, 128 + (ln + 32) * 4)[0]
+        m0, m1 = f32r(av * bv), f32r(av * 2.5)
+        s0, s1 = f32r(m0 + m1), f32r(m0 + 1.25)
+        x0, x1 = max(s0, s1), min(s0, bv)
+        c0 = struct.unpack("<I", struct.pack("<f", x0 if x0 > x1 else x1))[0]
+        c1 = struct.unpack("<I", struct.pack("<f", x0))[0] if x0 < bv else c0
+        pk = ((c1 & 0xFFFF) << 16) | (c0 & 0xFFFF)
+        assert struct.unpack_from("<I", gru, 1024 + ln * 4)[0] == (c1 ^ pk)
+
+    m4_txt = (SKL2_DIR / "kernels" / "mistral4.skl2").read_text(encoding="utf-8")
+    assert "u64_lo(dst_stride)" not in m4_txt and "u64_lo(layer_off)" not in m4_txt
+
+    secs_u1, _ = compile_src("""
+kernel[32, 32] k_unaligned_blob(u8 a, blob[24, 1] b, u16 c, blob[16, 2] b2, global u64* out64, global u32* out32) {
+    reg u32 idx = lane_id() & 3;
+    stg32(ptr_add(out32, lane_id(), 4), param_u32(b, 0) ^ param_u32(b, idx << 2) ^ param_u32(b2, 4));
+    stg64(ptr_add(out64, lane_id(), 8), param_u64(b, 8));
+}
+""")
+    ins_u1 = dict(secs_u1)[".text.k_unaligned_blob"]
+    cbu1, gmu1 = bytearray(0x500), bytearray(512)
+    cbu1[0x380] = 0xAA
+    for k in range(6):
+        struct.pack_into("<I", cbu1, 0x381 + k * 4, 0x11223344 + k * 0x01020304)
+    struct.pack_into("<I", cbu1, 0x39C + 4, 0xCAFEBABE)
+    struct.pack_into("<QQ", cbu1, 0x3B0, 256, 0)
+    for ln in range(32):
+        sim_sm121_lane(ins_u1, ln, cbu1, gmu1)
+        w32 = (0x11223344 ^ (0x11223344 + (ln & 3) * 0x01020304) ^ 0xCAFEBABE) & 0xFFFFFFFF
+        w64 = struct.unpack_from("<Q", cbu1, 0x381 + 8)[0]
+        assert struct.unpack_from("<I", gmu1, ln * 4)[0] == w32
+        assert struct.unpack_from("<Q", gmu1, 256 + ln * 8)[0] == w64
+
+    secs_u2, _ = compile_src("""
+kernel[32, 32] k_misaligned_ldc64(u32 pad, blob[16, 4] b4, blob[64, 8] b8, global u64* out) {
+    reg u32 idx = lane_id() & 3;
+    stg64(ptr_add(out, lane_id(), 8), param_u64(b4, 0) + param_u64(b8, (idx << 3) + 4));
+}
+""")
+    ins_u2 = dict(secs_u2)[".text.k_misaligned_ldc64"]
+    assert all(((((lo >> 40) & 0x3FFF) << 2) & 7) == 0 for lo, hi in ins_u2 if (lo & 0xFFFF) == 0x7B82 and (hi & 0xFF00) == 0x0A00)
+    cbu2, gmu2 = bytearray(0x500), bytearray(512)
+    struct.pack_into("<Q", cbu2, 0x384, 0x0123456789ABCDEF)
+    for k in range(16):
+        struct.pack_into("<I", cbu2, 0x398 + k * 4, (0x10000000 + k * 0x1111111) & 0xFFFFFFFF)
+    struct.pack_into("<Q", cbu2, 0x3D8, 0)
+    for ln in range(32):
+        sim_sm121_lane(ins_u2, ln, cbu2, gmu2)
+        v_dyn = struct.unpack_from("<Q", cbu2, 0x398 + ((ln & 3) << 3) + 4)[0]
+        assert struct.unpack_from("<Q", gmu2, ln * 8)[0] == (0x0123456789ABCDEF + v_dyn) & 0xFFFFFFFFFFFFFFFF
+
+    secs_u3, _ = compile_src("""
+kernel[32, 32] k_coff_gt_7ffc(blob[16000, 8] b0, blob[16000, 8] b1, u32 tail, global u32* out) {
+    stg32(ptr_add(out, lane_id(), 4), tail + param_u32(b1, 15996));
+}
+""")
+    ins_u3 = dict(secs_u3)[".text.k_coff_gt_7ffc"]
+    assert not any((((lo >> 40) & 0x3FFF) << 2) >= 0x8000 for lo, _ in ins_u3 if (lo & 0xFFFF) == 0x7B82)
+    cbu3, gmu3 = bytearray(0x10000), bytearray(256)
+    struct.pack_into("<I", cbu3, 0x4200 + 15996, 0x33445566)
+    struct.pack_into("<I", cbu3, 0x8080, 0x11220000)
+    struct.pack_into("<Q", cbu3, 0x8088, 0)
+    sim_sm121_lane(ins_u3, 0, cbu3, gmu3)
+    assert struct.unpack_from("<I", gmu3, 0)[0] == (0x11220000 + 0x33445566) & 0xFFFFFFFF
+
+    for skl_rel, k_names in (
+        ("inkling2.skl2", ("ink2_tap_f32_to_bf16", "ink2_tap_bf16")),
+        ("mistral4.skl2", ("m4_tap_copy_bf16_256",)),
+        ("norm_rope.skl2", ("lm_add_rows_strided_pdl_bf16x8", "lm_copy_rows_strided_pdl_bf16x8", "lm_situ_mul_pdl", "lm_stream_mean_rows_pdl")),
+        ("moe_route.skl2", ("d41_sum_sources_f32_256", "d41_sum_gathered_256", "d41_finalize_slice_256")),
+        ("stage_mem.skl2", ("d41_whole_block_max_256", "d41_whole_block_apply_256")),
+        ("attention.skl2", ("qwen_hybrid_multi_merge_gate_gen", "sh_attn_latent_merge_256", "sh_attn_latent_fold_256", "sh_attn_latent_split_merge_256", "sh_gqa_shard_merge_256")),
+    ):
+        secs_f, _ = compile_src((SKL2_DIR / "kernels" / skl_rel).read_text(encoding="utf-8"), filename=skl_rel)
+        sec_map = dict(secs_f)
+        for kn in k_names:
+            ins_k = sec_map[f".text.{kn}"]
+            assert any((lo & 0xFFFF) == 0x7235 for lo, _ in ins_k), f"{skl_rel}:{kn} missing 64-bit IADD64 stride arithmetic"
+
+    from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
+    ensure_skl2_embedded((
+        *DEFAULT_SKL2_HEADERS,
+        "build/skl2_allreduce_embedded.h",
+        "build/skl2_drafters_embedded.h",
+        "build/skl2_raon1_embedded.h",
+        "build/skl2_glm5next_embedded.h",
+    ))
+    for lib_tgt in ("build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a", "build/sparkpipe_pack"):
+        if not (ROOT / lib_tgt).is_file():
+            subprocess.run(["make", "-j4", lib_tgt], cwd=str(ROOT), check=True)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-c10-bugs-") as td:
+        tdp = pathlib.Path(td)
+        pack_bin = ROOT / "build" / "sparkpipe_pack"
+        out_pk = tdp / "out.pack"
+        ckpt_dir = tdp / "ckpt"
+        ckpt_dir.mkdir()
+        (ckpt_dir / "config.json").write_text('{"model_type": "raon1_nano", "hidden_size": 128, "num_hidden_layers": 1, "vocab_size": 256, "num_attention_heads": 4, "q_lora_rank": 64, "kv_lora_rank": 64, "intermediate_size": 256}\n', encoding="utf-8")
+        st_hdr = b'{"model.embed_tokens.weight":{"dtype":"BF16","shape":[256,128],"data_offsets":[0,65536]}}'
+        st_hdr += b" " * ((8 - (len(st_hdr) % 8)) % 8)
+        (ckpt_dir / "model.safetensors").write_bytes(struct.pack("<Q", len(st_hdr)) + st_hdr + b"\x00" * 32)
+        for bad_args in (
+            ["pack-raon1", str(ckpt_dir), str(out_pk), "--tp", "2", "--rank", "-1"],
+            ["pack-raon1", str(ckpt_dir), str(out_pk), "--tp", "0", "--rank", "0"],
+            ["pack-raon1", str(ckpt_dir), str(out_pk), "--tp", "2", "--rank", "4294967296"],
+            ["pack-raon1", str(ckpt_dir), str(out_pk), "--tp", "2", "--rank", "0x"],
+        ):
+            r_cli = subprocess.run([str(pack_bin), *bad_args], capture_output=True, text=True)
+            assert r_cli.returncode == 2, (bad_args, r_cli.returncode, r_cli.stderr)
+        r_trunc = subprocess.run([str(pack_bin), "pack-raon1", str(ckpt_dir), str(out_pk)], capture_output=True, text=True)
+        assert r_trunc.returncode != 0, (r_trunc.returncode, r_trunc.stderr)
+        (ckpt_dir / "config.json").write_text('{"model_type": "raon1_nano", "hidden_size": 4294967296, "num_hidden_layers": 1, "vocab_size": 256}\n', encoding="utf-8")
+        r_ovf = subprocess.run([str(pack_bin), "pack-raon1", str(ckpt_dir), str(out_pk)], capture_output=True, text=True)
+        assert r_ovf.returncode != 0, r_ovf.stderr
+
+        c_probe = tdp / "c10_regressions.c"
+        c_bin = tdp / "c10_regressions"
+        c_probe.write_text(
+            '#include <assert.h>\n'
+            '#include <stdint.h>\n'
+            '#include <stdio.h>\n'
+            '#include <stdlib.h>\n'
+            '#include <string.h>\n'
+            '#include "inference/kernels/dflash2_stage_common.h"\n'
+            '#include "inference/kernels/dspark_standard_transformer.h"\n'
+            '#include "sparkpipe/spark_raon1_stage_model.h"\n'
+            '#include "model-families/raon1/source/raon1_stage.h"\n'
+            '#include "sparkpipe/spark_glm53_flash_tp16_stage_model.h"\n'
+            '#include "model-families/glm5_next/source/glm5_next_stage.h"\n'
+            'static SparkStatus noop_ring_cb(DsparkRingSequence *s, uint32_t n, void *c) { (void)s; (void)n; (void)c; return SPARK_STATUS_OK; }\n'
+            'static void write_glm_pack(const char *path, uint32_t tkind, uint64_t dir_off) {\n'
+            '    uint8_t img[512]; Glm5NextPackHeader h; Glm5NextPackEntry e;\n'
+            '    memset(img, 0, sizeof(img)); memset(&h, 0, sizeof(h)); memset(&e, 0, sizeof(e));\n'
+            '    h.magic = GLM5_NEXT_PACK_MAGIC; h.format_version = GLM5_NEXT_PACK_VERSION;\n'
+            '    h.header_bytes = sizeof(h); h.directory_entry_bytes = sizeof(e);\n'
+            '    h.codec_abi_version = SPARK_WEIGHT_CODEC_ABI_VERSION;\n'
+            '    h.tp_degree = 16u; h.tp_rank = 0u; h.stage_count = 1u; h.stage_index = 0u;\n'
+            '    h.layer_count = G5N_LAYERS; h.total_layer_count = G5N_LAYERS;\n'
+            '    h.hidden_dimension = G5N_HIDDEN; h.vocab_count = G5N_VOCAB; h.routed_expert_count = G5N_EXPERTS;\n'
+            '    h.tensor_count = 2u; h.file_bytes = sizeof(img); h.directory_offset = dir_off;\n'
+            '    h.linear_weight_codec = SPARK_WEIGHT_CODEC_BF16; h.expert_weight_codec = SPARK_WEIGHT_CODEC_BF16; h.kv_cache_codec = SPARK_WEIGHT_CODEC_BF16;\n'
+            '    e.tensor_kind = tkind; e.layer_index = GLM5_NEXT_PACK_GLOBAL_LAYER;\n'
+            '    e.weight_codec = SPARK_WEIGHT_CODEC_BF16; e.rows = 1u; e.columns = G5N_HIDDEN;\n'
+            '    e.payload_offset = 256u; e.payload_bytes = (uint64_t)G5N_HIDDEN * 2u < 256u ? (uint64_t)G5N_HIDDEN * 2u : 128u;\n'
+            '    memcpy(img, &h, sizeof(h));\n'
+            '    if (dir_off <= sizeof(img) - sizeof(e)) memcpy(img + dir_off, &e, sizeof(e));\n'
+            '    FILE *f = fopen(path, "wb"); assert(f != 0);\n'
+            '    assert(fwrite(img, 1u, sizeof(img), f) == sizeof(img)); fclose(f);\n'
+            '}\n'
+            'int main(const int argc, const char **argv) {\n'
+            '    assert(argc == 2);\n'
+            '    SparkDraftProposePlan plan; memset(&plan, 0, sizeof(plan));\n'
+            '    plan.requested = UINT32_MAX; plan.limit = UINT32_MAX;\n'
+            '    SparkDraftPlanFinish(8u, &plan);\n'
+            '    assert(plan.drafts == 8u && plan.tree == 0u);\n'
+            '    SparkJsonDocument doc; const char *jtxt = "{\\"tensors\\":{\\"w\\":{\\"offset\\":16,\\"bytes\\":32}}}";\n'
+            '    assert(SparkJsonParseText(jtxt, strlen(jtxt), &doc) == SPARK_STATUS_OK);\n'
+            '    const void *vp = 0; const uint16_t *bp = 0;\n'
+            '    assert(DsparkTensorBytes(0, &doc, UINT64_MAX - 8u, "t", "w", 32u, &vp) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    assert(DsparkTensorBf16(0, &doc, 0u, "t", "w", (UINT64_MAX / 2u) + 1u, &bp) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    SparkJsonDocumentDestroy(&doc);\n'
+            '    DsparkPagedPool pp; memset(&pp, 0, sizeof(pp));\n'
+            '    DsparkPagedPoolConfig(&pp, 16u, 0u, 4096u, 4u, 4u, 65536u);\n'
+            '    assert(DsparkPagedFind(&pp, 1u, 1u) == 0);\n'
+            '    DsparkPagedPoolConfig(&pp, 16u, 4u, 4096u, 4u, 4u, 65536u);\n'
+            '    DsparkPagedSequence *ps = DsparkPagedFind(&pp, 1u, 1u); assert(ps != 0);\n'
+            '    assert(DsparkPagedEnsurePages(&pp, ps, UINT64_MAX - 4u, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    uint16_t tap_val[8] = {0}; uint32_t req_idx = 0u; SparkTapStreamHello hello;\n'
+            '    SparkTapStreamReaderFrame fr; memset(&hello, 0, sizeof(hello)); memset(&fr, 0, sizeof(fr));\n'
+            '    hello.hidden = 1u; fr.hello = &hello; fr.required_count = 1u; fr.required_index = &req_idx; fr.row_elements = 1u; fr.rows = tap_val;\n'
+            '    fr.header.sequence_id = 1u; fr.header.first_position = 60u; fr.header.row_count = 8u;\n'
+            '    uint64_t fc = 0u, rc = 0u;\n'
+            '    assert(DsparkPagedIngestFrame(&pp, 1u, 1u, 8u, &fr, 0, 0, 0, 0, 0, &fc, &rc, 0, 0, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    DsparkPagedFreeAll(&pp);\n'
+            '    DsparkRingPool rp; memset(&rp, 0, sizeof(rp)); rp.window = 16u;\n'
+            '    fr.header.first_position = (uint64_t)UINT32_MAX - 2u; fr.header.row_count = 4u;\n'
+            '    assert(DsparkRingIngestFrame(&rp, 1u, 1u, 8u, &fr, 0, 0, 0, 0, 0, &fc, &rc, noop_ring_cb, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    Dflash2Config dfc; memset(&dfc, 0, sizeof(dfc)); dfc.vocab = 256u; dfc.log_tag = "df"; dfc.bad_pack_fmt = "bad %s";\n'
+            '    Dflash2Draft dfd; Dflash2State dfs; DsparkRingSequence rseq; uint32_t spl = 0u;\n'
+            '    memset(&dfd, 0, sizeof(dfd)); memset(&dfs, 0, sizeof(dfs)); memset(&rseq, 0, sizeof(rseq));\n'
+            '    dfs.cfg = &dfc; dfs.forward.host_draft = &dfd;\n'
+            '    assert(Dflash2Prepare(&dfs, &rseq, 0u, (uint64_t)UINT32_MAX - 2u, 0u, 0, 0u, &spl) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    const char *bad_df = "{\\"config\\":{\\"checkpoint_config\\":{\\"hidden_size\\":128,\\"sliding_window\\":2048,\\"is_causal\\":false,\\"intermediate_size\\":4294967296,\\"num_hidden_layers\\":1,\\"num_attention_heads\\":65536,\\"num_key_value_heads\\":1,\\"head_dim\\":65536,\\"vocab_size\\":256,\\"rms_norm_eps\\":1e-5,\\"dflash_config\\":{\\"block_size\\":8,\\"conv_group_size\\":16,\\"conv_kernel_size\\":2,\\"selector_rank\\":256,\\"selector_top_k\\":16,\\"target_layer_ids\\":[0]},\\"rope_parameters\\":{\\"rope_theta\\":10000.0}}}}";\n'
+            '    dfc.hidden = 128u; dfc.layers = 1u; dfc.taps = 1u;\n'
+            '    assert(SparkJsonParseText(bad_df, strlen(bad_df), &doc) == SPARK_STATUS_OK);\n'
+            '    assert(Dflash2ReadShape(&dfs, &doc) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    SparkJsonDocumentDestroy(&doc);\n'
+            '    DsparkStandardConfig dsc; DsparkStandardDraft dsd; DsparkStandardState dss;\n'
+            '    memset(&dsc, 0, sizeof(dsc)); memset(&dsd, 0, sizeof(dsd)); memset(&dss, 0, sizeof(dss));\n'
+            '    dsc.vocab = 256u; dsc.block = 8u; dsc.window = 64u; dss.cfg = &dsc; dss.forward.host_draft = &dsd;\n'
+            '    assert(DsparkStandardPrepareRing(&dss, &rseq, 0u, (uint64_t)UINT32_MAX - 2u, 0u, 0, 4u, &spl) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    Glm5NextModelState gs; SparkStageRunnerModelGeometry gg;\n'
+            '    memset(&gs, 0, sizeof(gs)); memset(&gg, 0, sizeof(gg)); gs.base.tp_degree = 16u;\n'
+            '    write_glm_pack(argv[1], 64u, 128u);\n'
+            '    assert(Glm5NextPackOpen(&gs, argv[1], SPARK_WEIGHT_CODEC_BF16, &gg) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    free(gs.entries); memset(&gs, 0, sizeof(gs)); gs.base.tp_degree = 16u;\n'
+            '    write_glm_pack(argv[1], 0u, UINT64_C(0) - 128u);\n'
+            '    assert(Glm5NextPackOpen(&gs, argv[1], SPARK_WEIGHT_CODEC_BF16, &gg) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    free(gs.entries);\n'
+            '    {\n'
+            '        const char *rj = "{\\"format\\":\\"bf16\\",\\"config\\":{\\"tp_degree\\":1,\\"tp_rank\\":0,\\"hidden\\":128,\\"layers\\":3,\\"vocab\\":256,\\"ple_dim\\":64},\\"tensors\\":{}}";\n'
+            '        uint8_t rimg[512]; uint32_t m = SPARK_NAMED_PACK_MAGIC, v = SPARK_NAMED_PACK_VERSION; uint64_t jb = strlen(rj);\n'
+            '        memset(rimg, 0, sizeof(rimg)); memcpy(rimg, &m, 4u); memcpy(rimg + 4u, &v, 4u); memcpy(rimg + 8u, &jb, 8u); memcpy(rimg + 16u, rj, jb);\n'
+            '        FILE *rf = fopen(argv[1], "wb"); assert(rf != 0); assert(fwrite(rimg, 1u, sizeof(rimg), rf) == sizeof(rimg)); fclose(rf);\n'
+            '        Raon1State rs; SparkStageRunnerConfiguration ro; memset(&rs, 0, sizeof(rs)); memset(&ro, 0, sizeof(ro)); ro.tp_degree = 1u; ro.tp_rank = 0u;\n'
+            '        assert(SparkNamedPackOpen(argv[1], SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, SPARK_NAMED_PACK_ALIGNMENT, &rs.pack_state.pack) == SPARK_STATUS_OK);\n'
+            '        assert(Raon1ConfigFn(&rs, &ro) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '        SparkNamedPackClose(&rs.pack_state.pack);\n'
+            '    }\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        cc_cmd = [
+            host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+            "-DLM_GPU_LAUNCH_ACTIVE", "-DSPARKPIPE_SKL2_HOST_LAUNCH", "-DRAON1_TP_DEGREE=1u",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'build'}",
+            f"-I{ROOT / 'tests' / 'cuda_stub'}", f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+            f"-I{ROOT / 'model-families' / 'raon1' / 'include'}",
+            f"-I{ROOT / 'modules' / 'raon1_resident_decode_stage' / 'include'}",
+            f"-I{ROOT / 'model-families' / 'glm5_next' / 'include'}",
+            f"-I{ROOT / 'modules' / 'glm53_flash_tp16_resident_decode_stage' / 'include'}",
+            str(c_probe),
+            str(ROOT / "runtime" / "device" / "device.c"),
+            str(ROOT / "runtime" / "device" / "program.c"),
+            str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+            str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+            str(ROOT / "build" / "libsparkpipe_model_common.a"),
+            str(ROOT / "build" / "libsparkpipe_runtime.a"),
+            str(ROOT / "build" / "libsparkpipe_core.a"),
+            "-lm", "-o", str(c_bin),
+        ]
+        subprocess.run(cc_cmd, cwd=str(ROOT), check=True)
+        subprocess.run([str(c_bin), str(tdp / "bad_glm.pack")], cwd=str(ROOT), check=True)
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -3245,6 +3640,7 @@ def main():
     test_cycle7_jump_threading_dominator_cse_and_fneg()
     test_cycle8_u64_mul_funnel_shf_kz_and_reuse()
     test_cycle9_dynamic_ldc_dom_cse_rd_bar_and_regressions()
+    test_cycle10_smem_wide_sel_reuse_and_regressions()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()

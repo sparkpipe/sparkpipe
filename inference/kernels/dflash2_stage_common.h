@@ -99,6 +99,7 @@ static inline SparkStatus Dflash2ReadShape(Dflash2State *st, const SparkJsonDocu
 	if ( (c->heads != 0u && heads != c->heads) || (c->kv_heads != 0u && kv_heads != c->kv_heads) ||
 		(c->head_dim != 0u && head_dim != c->head_dim) || (c->mlp != 0u && mlp != c->mlp) ||
 		(head_dim != 64u && head_dim != 128u) || kv_heads == 0u || (heads % kv_heads) != 0u || ((heads / kv_heads) % 4u) != 0u ||
+		heads > UINT32_MAX / head_dim || kv_heads > UINT32_MAX / head_dim || mlp > UINT32_MAX ||
 		(c->q_width != 0u && heads * head_dim != c->q_width) || (c->kv_width != 0u && kv_heads * head_dim != c->kv_width) ||
 		mlp == 0u || (mlp % 64u) != 0u )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
@@ -241,7 +242,7 @@ static inline SparkStatus Dflash2Prepare(Dflash2State *st, DsparkRingSequence *s
 	const SparkRowSampling *samp, uint32_t tree, uint32_t *spl_out)
 {
 	Dflash2Draft *d = st->forward.host_draft;
-	if ( anchor >= st->cfg->vocab || pos + DFLASH2_BLOCK > UINT32_MAX ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( anchor >= st->cfg->vocab || pos > UINT32_MAX - DFLASH2_BLOCK ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(d, 0, offsetof(Dflash2Draft, valid)); d->cache = seq->cache;
 	for ( uint32_t r = 0u; r < DFLASH2_BLOCK; r++ ) d->positions[r] = (uint32_t)(pos + r);
 	d->anchor = anchor; d->mask = st->mask_token; d->greedy = samp->inverse_temperature > 0.0f ? 0u : 1u; d->seed = samp->seed;

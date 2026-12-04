@@ -258,11 +258,11 @@ instantiate rank_major_split2_tpl<1> as k3_runner_latent_logits_256;
 macro d41_stage_score4(s_vals, off, src, gk, lim) { unroll (e = 0..4) { reg u32 sv = STG_NEG_INF; if (gk + e < lim) { sv = ldg32_stream(ptr_add(src, gk + e, 4)); } sts32(s_vals, off + e, u32_as_f32(sv)); } }
 @pdl @concept(route_topk) kernel[BLOCK, 48] d41_whole_block_max_256(global f32* scores, u64 score_stride, global u32* seq, global u32* len, global u32* bound, global f32* block_scores, u32 block_stride, u32 grain, u32 dense_rows) {
     shared f32 s_vals[2048]; acqbulk(); reg u32 row = ctaid_y(); reg u32 act = 0; row_active_keys(row, seq, len, bound, act); if (dense_rows != 0 && act <= dense_rows) { preexit(); return; }
-    reg u32 sstr = score_stride[0]; reg u64 src = ptr_add(scores, row, sstr << 2); reg u64 dst = ptr_add(block_scores, row, block_stride << 2);
+    reg u64 src = ptr_add(scores, u32_to_u64(row) * score_stride, 4); reg u64 dst = ptr_add(block_scores, mul_wide_u32(row, block_stride), 4);
     reg u32 b0 = ctaid_x() * ntid_x(); reg u32 tid = tid_x(); reg u32 b = b0 + tid;
     if ((((grain ^ 8) | (ntid_x() ^ 256) | (src[0] & 15)) == 0) != 0) {
         reg u32 base_k = b0 << 3; if (base_k >= act) { if (b < block_stride) { stg32(ptr_add(dst, b, 4), STG_NEG_INF); } preexit(); return; }
-        reg u32 lim = (act < sstr) ? act : sstr;
+        reg u32 lim = (u64_hi(score_stride) != 0 || act < u64_lo(score_stride)) ? act : u64_lo(score_stride);
         unroll (pass = 0..2) { reg u32 off = (pass * 256 + tid) << 2; reg u32 gk = base_k + off; if (gk + 3 < lim) { sts128(s_vals, off, ldg128_stream(ptr_add(src, gk, 4))); } else { d41_stage_score4(s_vals, off, src, gk, lim); } }
         barrier(); if (b < block_stride) { reg u32 o = tid << 3; reg f32 m0 = maxf(maxf(lds32(s_vals, o), lds32(s_vals, o + 1)), maxf(lds32(s_vals, o + 2), lds32(s_vals, o + 3))); reg f32 m1 = maxf(maxf(lds32(s_vals, o + 4), lds32(s_vals, o + 5)), maxf(lds32(s_vals, o + 6), lds32(s_vals, o + 7))); stg32(ptr_add(dst, b, 4), f32_as_u32(maxf(m0, m1))); }
     } else if (b < block_stride) { reg u32 first = b * grain; reg f32 mx = u32_as_f32(STG_NEG_INF); reg u32 last = (first + grain < act) ? (first + grain) : act; for (reg u32 i = first; i < last; i += 1) { mx = maxf(mx, u32_as_f32(ldg32_stream(ptr_add(src, i, 4)))); } stg32(ptr_add(dst, b, 4), f32_as_u32(mx)); }
@@ -270,8 +270,8 @@ macro d41_stage_score4(s_vals, off, src, gk, lim) { unroll (e = 0..4) { reg u32 
 @pdl @concept(route_topk) kernel[BLOCK, 32] d41_whole_block_apply_256(global f32* scores, u64 score_stride, u32 grain, global u8* mask, u32 block_stride, global u32* seq, global u32* len, global u32* bound, u32 dense_rows) {
     acqbulk(); reg u32 row = ctaid_y(); reg u32 act = 0; row_active_keys(row, seq, len, bound, act);
     if (act > dense_rows) {
-        reg u32 sstr = score_stride[0]; reg u32 i = ctaid_x() * ntid_x() + tid_x();
-        if (i < ((act < sstr) ? act : sstr)) { reg u32 b = 0; reg u32 rem = 0; u32_divmod(i, grain, b, rem); reg u32 kb = 0; if (b < block_stride) { kb = ldg8_stream(ptr_add(ptr_add(mask, row, block_stride), b, 1)); } if (kb == 0) { stg32(ptr_add(ptr_add(scores, row, sstr << 2), i, 4), STG_NEG_INF); } } }
+        reg u32 lim = (u64_hi(score_stride) != 0 || act < u64_lo(score_stride)) ? act : u64_lo(score_stride); reg u32 i = ctaid_x() * ntid_x() + tid_x();
+        if (i < lim) { reg u32 b = 0; reg u32 rem = 0; u32_divmod(i, grain, b, rem); reg u32 kb = 0; if (b < block_stride) { kb = ldg8_stream(ptr_add(mask, mul_wide_u32(row, block_stride) + u32_to_u64(b), 1)); } if (kb == 0) { stg32(ptr_add(scores, u32_to_u64(row) * score_stride + u32_to_u64(i), 4), STG_NEG_INF); } } }
     preexit(); }
 @pdl @concept(route_topk) kernel[BLOCK, 32] d41_whole_block_mask_256(global f32* block_scores, global u32* chosen, u32 keep, global u8* mask, u32 block_stride, global u32* seq, global u32* len, global u32* bound, u32 grain, u32 dense_rows) {
     acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 step = ntid_x(); reg u64 line = ptr_add(mask, row, block_stride);

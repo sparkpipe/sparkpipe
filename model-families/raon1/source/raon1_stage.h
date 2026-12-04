@@ -436,7 +436,7 @@ static inline SparkStatus Raon1ConfigFn(void *model, const SparkStageRunnerConfi
 	c->hidden = Raon1CfgU32(p, "hidden", SPARK_RAON1_STAGE_DEFAULT_HIDDEN);
 	c->layers = Raon1CfgU32(p, "layers", SPARK_RAON1_STAGE_DEFAULT_LAYERS);
 	c->vocab = Raon1CfgU32(p, "vocab", SPARK_RAON1_STAGE_DEFAULT_VOCAB);
-	if ( c->layers == 0u || c->layers > R1_MAX_LAYERS || (c->vocab % R1_TP) != 0u ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( c->hidden == 0u || (c->hidden % 32u) != 0u || c->vocab == 0u || c->layers == 0u || c->layers > R1_MAX_LAYERS || (c->vocab % R1_TP) != 0u ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	c->local_vocab = c->vocab / R1_TP;
 	c->rda_heads = Raon1CfgU32(p, "rda_heads", 40u);
 	c->mla_heads = Raon1CfgU32(p, "mla_heads", 40u);
@@ -457,6 +457,7 @@ static inline SparkStatus Raon1ConfigFn(void *model, const SparkStageRunnerConfi
 	c->is_tied = Raon1CfgU32(p, "is_tied", 0u);
 	c->use_situ = Raon1CfgU32(p, "use_situ", 0u);
 	c->tap_streams = Raon1CfgU32(p, "tap_streams", 4u);
+	if ( (c->ple_dim > 0u && (c->ple_dim > UINT32_MAX / c->layers || ((c->layers * c->ple_dim) % c->hidden) != 0u)) || c->tap_streams > UINT32_MAX / c->hidden || (c->experts > 0u && ((c->experts % R1_TP) != 0u || (c->moe_inter % 32u) != 0u)) ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	c->rda_mask = Raon1CfgU32(p, "rda_mask", 0u);
 	c->steer_mask = Raon1CfgU32(p, "steer_mask", 0u);
 	c->rms_eps = Raon1CfgF32(p, "rms_eps_bits", 1.0e-5f);

@@ -552,7 +552,7 @@ macro moe_fin_k8_add_store(ROUND_SUM, tot, addend_bf16, output_bf16, tok, out_by
 instantiate moe_finalize_add_k8_tpl<0, 256, 48> as g5n_moe_finalize_add_256; instantiate moe_finalize_add_k8_tpl<1, 128, 48> as glm52_moe_finalize_add_128; instantiate moe_finalize_add_k8_tpl<2, 128, 48> as glm52_moe_finalize_add_slice_128; instantiate moe_finalize_add_k8_tpl<3, 128, 64> as ling_moe_finalize_warp_slice_128;
 macro moe_d41_route_src_rank(e, total_experts, local_experts, sentinel, out_src) { reg u32 _s_e = e; out_src = sentinel; if (_s_e < total_experts) { reg u32 rem = 0; u32_divmod(_s_e, local_experts, out_src, rem); } }
 macro moe_d41_shared_src_ptr(has_sp, shared_partial, received, src, row, hidden_slice, hbytes, source_stride, shared_offset, out_ptr) {
-    out_ptr = (has_sp != 0) ? ptr_add(shared_partial, src * grid_y() + row, hbytes) : ptr_add(ptr_add(received, src, source_stride[0] << 1), shared_offset[0] + row * hidden_slice, 2);
+    out_ptr = (has_sp != 0) ? ptr_add(shared_partial, mul_wide_u32(src, grid_y()) + u32_to_u64(row), hbytes) : ptr_add(received, u32_to_u64(src) * source_stride + shared_offset + mul_wide_u32(row, hidden_slice), 2);
 }
 @pdl @concept(moe) kernel[MOE_BLK256, 80] d41_finalize_slice_256(global u32* slice_out, global u32* received, global u32* route_expert, global u32* route_packed_row, global u32* output, u32 top_k, u32 local_experts, u32 degree, u32 hidden_slice, u64 source_stride, u64 shared_offset, global u32* shared_partial) {
     shared u32 s_src[16]; shared u32 s_pr[16]; acqbulk(); reg u32 row = ctaid_y(); reg u32 total_experts = local_experts * degree;
@@ -585,17 +585,17 @@ macro moe_d41_shared_src_ptr(has_sp, shared_partial, received, src, row, hidden_
     preexit();
 }
 @pdl @concept(moe) template kernel[MOE_BLK256, 64] moe_sum_gathered_tpl<SRC_F32>(global u32* gathered, global u32* output, u64 elements, u32 degree) {
-    acqbulk(); reg u32 elems = elements[0]; reg u32 tid = ctaid_x() * ntid_x() + tid_x(); reg u32 step = grid_x() * ntid_x();
-    if (((elems & 7) | (gathered[0] & 15) | (output[0] & 15)) == 0) {
-        for (reg u32 q = tid; q < (elems >> 3); q += step) {
+    acqbulk(); reg u64 tid = mul_wide_u32(ctaid_x(), ntid_x()) + u32_to_u64(tid_x()); reg u64 step = mul_wide_u32(grid_x(), ntid_x());
+    if (((u64_lo(elements) & 7) | (gathered[0] & 15) | (output[0] & 15)) == 0) {
+        for (reg u64 q = tid; q < (elements >> 3); q += step) {
             reg f32 s[8]; unroll (k = 0..8) { s[k] = 0.0f; }
-            for (reg u32 src = 0; src < degree; src += 1) { if constexpr (SRC_F32 == 1) { moe_load_f32x8_add(ptr_add(gathered, src, elems << 2), q << 3, s); } else { bf16x8_acc_add(s, ldg128_stream(ptr_add(ptr_add(gathered, src, elems << 1), q, 16))); } }
+            for (reg u32 src = 0; src < degree; src += 1) { if constexpr (SRC_F32 == 1) { moe_load_f32x8_add(ptr_add(gathered, u32_to_u64(src) * elements + (q << 3), 4), 0, s); } else { bf16x8_acc_add(s, ldg128_stream(ptr_add(ptr_add(gathered, u32_to_u64(src) * elements, 2), q, 16))); } }
             reg u32x4 ov; bf16x8_pack_f32(s, ov); stg128(ptr_add(output, q, 16), ov);
         }
         preexit(); return;
     }
-    for (reg u32 idx = tid; idx < elems; idx += step) {
-        reg f32 sum = 0.0f; for (reg u32 src = 0; src < degree; src += 1) { if constexpr (SRC_F32 == 1) { sum = sum + u32_as_f32(ldg32_stream(ptr_add(ptr_add(gathered, src, elems << 2), idx, 4))); } else { sum = sum + bf16_lo(ldg16_stream(ptr_add(ptr_add(gathered, src, elems << 1), idx, 2))); } }
+    for (reg u64 idx = tid; idx < elements; idx += step) {
+        reg f32 sum = 0.0f; for (reg u32 src = 0; src < degree; src += 1) { if constexpr (SRC_F32 == 1) { sum = sum + u32_as_f32(ldg32_stream(ptr_add(gathered, u32_to_u64(src) * elements + idx, 4))); } else { sum = sum + bf16_lo(ldg16_stream(ptr_add(gathered, u32_to_u64(src) * elements + idx, 2))); } }
         stg16(ptr_add(output, idx, 2), f32_to_bf16(sum));
     }
     preexit();
