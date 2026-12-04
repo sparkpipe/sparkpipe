@@ -234,6 +234,15 @@ ADAPTERS = (
         1,
     ),
     (
+        "inkling2_small_tp16",
+        "modules/inkling2_small_tp16_resident_decode_stage/source/spark_inkling2_small_tp16_stage_serving.c",
+        ["modules/inkling2_small_tp16_resident_decode_stage/include"],
+        [f'-DINKLING2_SMALL_TP16_CONTRACT_SHA256="{SHA}"'],
+        "SparkInkling2SmallTp16StageModel",
+        1,
+        1,
+    ),
+    (
         "raon1_mini_tp16",
         "modules/raon1_resident_decode_stage/source/spark_raon1_stage_serving.c",
         ["modules/raon1_resident_decode_stage/include"],

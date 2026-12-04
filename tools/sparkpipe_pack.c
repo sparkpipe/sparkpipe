@@ -3147,12 +3147,13 @@ static int SpCmdPackMuseSparkDrafter(int argc, char **argv)
 
 #include "sparkpipe_pack_qwen4.h"
 #include "sparkpipe_pack_raon1.h"
+#include "sparkpipe_pack_inkling2.h"
 
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-nemotron|pack-nemotron-sigma|pack-raon1> [options]\n");
+        fprintf(stderr, "usage: sparkpipe_pack <inspect|verify|pack|pack-ergo|pack-ergo-dspark|pack-muse-spark|pack-muse-spark-drafter|pack-minimax-m3|pack-minimax-m3-dflash2|pack-dflash2|pack-qwen4|pack-nemotron|pack-nemotron-sigma|pack-raon1|pack-inkling2> [options]\n");
         return 2;
     }
     if (strcmp(argv[1], "inspect") == 0) return SpCmdInspect(argc - 2, argv + 2);
@@ -3169,6 +3170,7 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "pack-nemotron") == 0) return SpCmdPackNemotron(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-nemotron-sigma") == 0) return SpCmdPackNemotronSigma(argc - 2, argv + 2);
     if (strcmp(argv[1], "pack-raon1") == 0) return SpCmdPackRaon1(argc - 2, argv + 2);
+    if (strcmp(argv[1], "pack-inkling2") == 0) return SpCmdPackInkling2(argc - 2, argv + 2);
     fprintf(stderr, "sparkpipe_pack: unknown subcommand '%s'\n", argv[1]);
     return 2;
 }

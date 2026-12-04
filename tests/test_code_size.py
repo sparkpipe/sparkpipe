@@ -1579,10 +1579,14 @@ CEILING = 381715
 # drafter, Raon-1-Nano 3.1B dense BF16 + PLE, unified raon1_stage.h + 31 SKL2
 # kernels for Raon_mHC/RDA/NoPE-MLA/SiTU-MXFP8-MoE/PLE + multi-stream tap_width
 # support + pure-C pack-raon1 packer; +849 inference, +891 skl2, +596 tools).
-CEILING = 218674
-INFERENCE_CEILING = 154816
-SKL2_CEILING = 29648
-TOOLS_CEILING = 34210
+# Inkling-2-Small (594B/17B) TP16 NVFP4+MXFP8 & pure MXFP8 support: parameterized
+# inkling2_stage.h + inkling2_small_tp16 adapter, 8-block AttnRes + kv1 attention
+# + e384 EP router + 0xFFFFFFFF MoE guards in inkling2.skl2, and pure-C
+# pack-inkling2 packer (+164 inference, +15 skl2, +542 tools; exact counts).
+CEILING = 219395
+INFERENCE_CEILING = 154980
+SKL2_CEILING = 29663
+TOOLS_CEILING = 34752
 
 
 ROOT = Path(__file__).resolve().parent.parent
