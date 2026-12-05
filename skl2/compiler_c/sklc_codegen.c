@@ -19,7 +19,7 @@ typedef enum OpKind {
     OP_SHF_R_I, OP_SHF_R_R, OP_SHF_L_I, OP_SHF_L_R, OP_LOP3_I, OP_LOP3_R, OP_PRMT_I,
     OP_ISETP_R, OP_ISETP_I, OP_FSETP_R, OP_FSETP_I, OP_SEL_I, OP_SEL_R, OP_I2FP_U32,
     OP_FFMA_R, OP_FFMA_I, OP_FADD_R, OP_FADD_I, OP_FMUL_R, OP_FMUL_I, OP_FMNMX_R, OP_MUFU,
-    OP_F2FP_BF16_PACK, OP_F2FP_E4M3_PACK, OP_F2FP_E2M1_UNPACK, OP_F2FP_E4M3_UNPACK, OP_HADD2_F32_HALF,
+    OP_F2FP_BF16_PACK, OP_F2FP_E4M3_PACK, OP_F2FP_E2M1_UNPACK, OP_F2FP_E4M3_UNPACK, OP_HADD2_F32_HALF, OP_HMUL2_BF16_I, OP_HMUL2_BF16_R,
     OP_SHFL_BFLY, OP_SHFL_DOWN, OP_SHFL_UP, OP_SHFL_IDX,
     OP_LDG, OP_LDG256, OP_STG, OP_STG256, OP_LDS_W, OP_STS, OP_LDSM_X4, OP_LDSM_X2,
     OP_HMMA, OP_QMMA_SF, OP_OMMA_SF, OP_LDGSTS128, OP_LDGSTS32, OP_LDGDEPBAR, OP_DEPBAR_LE,
@@ -156,8 +156,8 @@ static void check_arity(KernelCompiler *kc, const char *name, size_t n) {
     else if (find_stg_spec(name) != NULL) lo = hi = 2u;
     else {
         static const char *const kA0[] = { "pdl_wait", "acqbulk", "pdl_release", "preexit", "membar_sys", "membar_all_sys", "membar_all_gpu", "membar_gpu", "errbar", "cctl_ivall", "globaltimer_u64", "ldgdepbar", "cluster_sync", "barrier", "warpsync", "dyn_smem_base" };
-        static const char *const kA1[] = { "ballot", "popc", "brev", "ctz", "bswap32", "bswap64", "nanosleep", "u64_lo", "u64_hi", "u32_to_u64", "ldsm_x4", "ldsm_x4_t", "ldsm_x2", "lds32_addr", "lds8_addr", "lds128_addr", "depbar_le", "dyn_lds32", "dyn_lds32_f32", "dyn_lds32_bf32", "dyn_lds128", "dyn_lds128_f32", "lo_u32x2", "hi_u32x2", "smem_base", "fabsf", "rcp", "rsqrt", "exp2_ftz", "lg2_ftz", "sin_ftz", "cos_ftz", "expf_fast", "silu", "u32_to_f32", "u32_as_f32", "f32_as_u32", "bf16_lo", "bf16_to_f32", "bf16_hi", "f32_to_bf16", "cvt_e2m1x2_f32x2", "cvt_e4m3x4_f32x4", "e4m3_to_f32", "ue4m3_to_f32", "ue8m0_to_f32", "pow2_ceil_e8m0_bits", "warp_sum", "warp_max", "oct_sum", "oct_max", "quad_max", "quad_sum" };
-        static const char *const kA2[] = { "stg256", "stg256_sys", "stg64_rel_sys", "stg64_rel_gpu", "stg32_rel_sys", "sts32_addr", "sts128_addr", "dyn_sts32", "dyn_sts128", "atomg_add_u64", "atomg_max_u64", "atomg_add_u32", "atomg_max_u32", "atomg_exch_u32", "u64_pack", "mul_wide_u32", "shfl_idx_u64", "shfl_xor_u64", "ldgsts128_addr", "ldgsts32", "param_u32", "param_f32", "param_u64", "lds128", "lds64", "lds32", "maxf", "minf", "fmul_rz", "pack_bf16x2", "cvt_f32x2_e4m3x2", "pack_u16x2", "cvt_e2m1x4_f32x4", "pack_u32x2", "shfl_xor", "shfl_down", "shfl_up", "shfl_idx" };
+        static const char *const kA1[] = { "ballot", "popc", "brev", "ctz", "bswap32", "bswap64", "nanosleep", "u64_lo", "u64_hi", "u32_to_u64", "ldsm_x4", "ldsm_x4_t", "ldsm_x2", "lds32_addr", "lds8_addr", "lds128_addr", "depbar_le", "dyn_lds32", "dyn_lds32_f32", "dyn_lds32_bf32", "dyn_lds128", "dyn_lds128_f32", "lo_u32x2", "hi_u32x2", "smem_base", "fabsf", "rcp", "rsqrt", "exp2_ftz", "lg2_ftz", "sin_ftz", "cos_ftz", "expf_fast", "silu", "u32_to_f32", "u32_as_f32", "f32_as_u32", "bf16_lo", "bf16_to_f32", "bf16_hi", "f32_to_bf16", "cvt_e2m1x2_f32x2", "cvt_e4m3x4_f32x4", "cvt_e4m3x4_bf16x4", "e4m3_to_f32", "ue4m3_to_f32", "ue8m0_to_f32", "pow2_ceil_e8m0_bits", "warp_sum", "warp_max", "oct_sum", "oct_max", "quad_max", "quad_sum" };
+        static const char *const kA2[] = { "stg256", "stg256_sys", "stg64_rel_sys", "stg64_rel_gpu", "stg32_rel_sys", "sts32_addr", "sts128_addr", "dyn_sts32", "dyn_sts128", "atomg_add_u64", "atomg_max_u64", "atomg_add_u32", "atomg_max_u32", "atomg_exch_u32", "u64_pack", "mul_wide_u32", "shfl_idx_u64", "shfl_xor_u64", "ldgsts128_addr", "ldgsts32", "param_u32", "param_f32", "param_u64", "lds128", "lds64", "lds32", "maxf", "minf", "fmul_rz", "pack_bf16x2", "hmul2_bf16", "cvt_f32x2_e4m3x2", "cvt_e4m3x2_bf16x2", "pack_u16x2", "cvt_e2m1x4_f32x4", "pack_u32x2", "shfl_xor", "shfl_down", "shfl_up", "shfl_idx" };
         static const char *const kA3[] = { "sts32", "sts64", "sts128", "atomg_cas_u64", "ldgsts128", "ldgsts128_z", "prmt_i", "hmma16816_bf16", "hmma1688_tf32", "cluster_lds32", "ptr_add", "fma" };
         if (str_in(name, kA0, sizeof(kA0) / sizeof(kA0[0]))) lo = hi = 0u;
         else if (str_in(name, kA1, sizeof(kA1) / sizeof(kA1[0]))) lo = hi = 1u;
@@ -535,7 +535,7 @@ static Val *as_u64(KernelCompiler *kc, Val *v) {
     return d; }
 static Val *const_u64(KernelCompiler *kc, int64_t val) {
     Val *d = alloc_val(kc, "u64", 1, NULL); emit_mov_i(kc, d->regs[0], (uint32_t)((uint64_t)val & 0xFFFFFFFFu)); emit_mov_i(kc, d->regs[1], (uint32_t)(((uint64_t)val >> 32u) & 0xFFFFFFFFu)); return d; }
-static const char *const kFastAluCalls[] = { "ctaid_x", "ctaid_y", "ctaid_z", "tid_x", "lane_id", "ntid_x", "ntid_y", "grid_x", "grid_y", "warp_id", "u32_to_f32", "i32_to_f32", "bf16_lo", "bf16_to_f32", "fabsf", "bf16_hi", "f32_to_bf16", "maxf", "minf", "min_u32", "max_u32", "min_i32", "max_i32", "ctz", "brev", "popc", "pack_bf16x2", "cvt_f32x2_e4m3x2", "pack_u16x2", "prmt_i", "u64_pack", "u64_lo", "u64_hi", "u32_to_u64", "i32_to_u64", "mul_wide_u32", "bswap32", "bswap64", "fma", "fmul_rz", "u32_as_f32", "f32_as_u32", "lo_u32x2", "hi_u32x2", "smem_base", "dyn_smem_base", "pack_u32x2", "pack_u32x4", "pack_f32x4", "pack_u32x8", "cvt_e2m1x2_f32x2", "cvt_e2m1x4_f32x4", "cvt_e4m3x4_f32x4", "e4m3_to_f32", "ue4m3_to_f32", "ue8m0_to_f32", "pow2_ceil_e8m0_bits" };
+static const char *const kFastAluCalls[] = { "ctaid_x", "ctaid_y", "ctaid_z", "tid_x", "lane_id", "ntid_x", "ntid_y", "grid_x", "grid_y", "warp_id", "u32_to_f32", "i32_to_f32", "bf16_lo", "bf16_to_f32", "fabsf", "bf16_hi", "f32_to_bf16", "maxf", "minf", "min_u32", "max_u32", "min_i32", "max_i32", "ctz", "brev", "popc", "pack_bf16x2", "hmul2_bf16", "cvt_f32x2_e4m3x2", "cvt_e4m3x2_bf16x2", "cvt_e4m3x4_bf16x4", "pack_u16x2", "prmt_i", "u64_pack", "u64_lo", "u64_hi", "u32_to_u64", "i32_to_u64", "mul_wide_u32", "bswap32", "bswap64", "fma", "fmul_rz", "u32_as_f32", "f32_as_u32", "lo_u32x2", "hi_u32x2", "smem_base", "dyn_smem_base", "pack_u32x2", "pack_u32x4", "pack_f32x4", "pack_u32x8", "cvt_e2m1x2_f32x2", "cvt_e2m1x4_f32x4", "cvt_e4m3x4_f32x4", "e4m3_to_f32", "ue4m3_to_f32", "ue8m0_to_f32", "pow2_ceil_e8m0_bits" };
 typedef struct HasLoadCtx { KernelCompiler *kc; int f; } HasLoadCtx;
 static void has_load_cb(const Skl2Expr *e, void *ctx) {
     HasLoadCtx *hc = (HasLoadCtx *)ctx;
@@ -1405,6 +1405,22 @@ static Val *eval_fp_cvt(KernelCompiler *kc, const char *name, Skl2Expr *const *a
         emit_r1(kc, OP_F2FP_E4M3_UNPACK, h0, wr, 0, 0, PIPE_GEN);
         emit_r1(kc, OP_F2FP_E4M3_UNPACK, h1, wr, 1, 0, PIPE_GEN);
         emit_hadd2_quad(kc, d, h0, h1);
+        return d; }
+    if (strcmp(name, "cvt_e4m3x2_bf16x2") == 0 || strcmp(name, "cvt_e4m3x4_bf16x4") == 0) {
+        uint32_t wr = eval_expr(kc, args[0], NULL)->regs[0]; int is4 = name[9] == '4';
+        uint32_t s0 = is4 ? 0x1404u : (uint32_t)const_int_range(kc, args[1], 0, 0xFFFF, "cvt_e4m3x2_bf16x2 sel");
+        Val *d = dst_for(kc, is4 ? "u32x2" : "u32", hint, is4 ? 0 : 1, 0);
+        for (int i = 0; i < (is4 ? 2 : 1); ++i) {
+            uint32_t p = tmp_r(kc, "u32"), sh = tmp_r(kc, "u32"), b = tmp_r(kc, "u32");
+            emit_ri(kc, OP_PRMT_I, p, wr, i == 0 ? s0 : 0x3424u, ISA_RZ); emit_shf_r_i(kc, sh, 4u, p, 0);
+            emit_lop3_i(kc, b, sh, 0x07F007F0u, 0xC0u, PIPE_GEN); emit_lop3_ic(kc, b, b, 0x80008000u, p, 0xF8u);
+            emit_r1(kc, OP_HMUL2_BF16_I, d->regs[i], b, 0, 0, PIPE_FP32)->imm = 0x7B807B80u; }
+        return d; }
+    if (strcmp(name, "hmul2_bf16") == 0) {
+        uint32_t a = eval_expr(kc, args[0], NULL)->regs[0]; Skl2MetaVal mv;
+        Val *d = dst_for(kc, "u32", hint, 1, 0);
+        if (try_val_int(kc, args[1], &mv) && !mv.is_u64) emit_r1(kc, OP_HMUL2_BF16_I, d->regs[0], a, 0, 0, PIPE_FP32)->imm = (uint32_t)mv.ival;
+        else emit_r2(kc, OP_HMUL2_BF16_R, d->regs[0], a, eval_expr(kc, args[1], NULL)->regs[0], 0, PIPE_FP32);
         return d; }
     if (strcmp(name, "e4m3_to_f32") == 0) {
         uint32_t br = eval_expr(kc, args[0], NULL)->regs[0];
@@ -2377,8 +2393,8 @@ static int op_reuse_slots(const CodeOp *op, uint32_t s[3]) {
     case OP_SHF_R_R: s[1] = op->b; s[2] = op->c; return 1;
     case OP_SHF_R_I: s[2] = op->c; return 1;
     case OP_IMAD_WIDE_R: case OP_ISETP_R: case OP_FSETP_R: case OP_SEL_R:
-    case OP_FMUL_R: case OP_FMNMX_R: case OP_F2FP_BF16_PACK: case OP_F2FP_E4M3_PACK: s[0] = op->b; s[1] = op->c; return 1;
-    case OP_IMAD_WIDE_I: case OP_ISETP_I: case OP_FSETP_I: case OP_SEL_I: case OP_FADD_I: case OP_FMUL_I: s[0] = op->b; return 1;
+    case OP_FMUL_R: case OP_FMNMX_R: case OP_F2FP_BF16_PACK: case OP_F2FP_E4M3_PACK: case OP_HMUL2_BF16_R: s[0] = op->b; s[1] = op->c; return 1;
+    case OP_IMAD_WIDE_I: case OP_ISETP_I: case OP_FSETP_I: case OP_SEL_I: case OP_FADD_I: case OP_FMUL_I: case OP_HMUL2_BF16_I: s[0] = op->b; return 1;
     case OP_F2FP_E2M1_UNPACK: case OP_F2FP_E4M3_UNPACK: s[1] = op->b; return 1;
     case OP_HADD2_F32_HALF: s[2] = op->b; return 1;
     default: return 0; }
@@ -2452,10 +2468,10 @@ static uint32_t *opt_scalar_slots(CodeOp *op, size_t *out_n, int *out_slow) {
     static uint32_t dummy; *out_slow = 0; *out_n = 0u;
     switch (op->kind) {
     case OP_MOV_R: case OP_ISETP_I: case OP_FSETP_I: case OP_SEL_I: case OP_I2FP_U32:
-    case OP_FADD_I: case OP_FMUL_I: case OP_F2FP_E2M1_UNPACK: case OP_F2FP_E4M3_UNPACK: case OP_HADD2_F32_HALF: *out_n = 1u; return &op->b;
+    case OP_FADD_I: case OP_FMUL_I: case OP_F2FP_E2M1_UNPACK: case OP_F2FP_E4M3_UNPACK: case OP_HADD2_F32_HALF: case OP_HMUL2_BF16_I: *out_n = 1u; return &op->b;
     case OP_SHF_R_I: *out_n = 1u; return &op->c;
     case OP_IADD3_I: case OP_IMAD_I: case OP_SHF_L_I: case OP_LOP3_I: case OP_PRMT_I: case OP_FFMA_I:
-    case OP_FADD_R: case OP_FMUL_R: case OP_FMNMX_R: case OP_F2FP_BF16_PACK: case OP_F2FP_E4M3_PACK:
+    case OP_FADD_R: case OP_FMUL_R: case OP_FMNMX_R: case OP_F2FP_BF16_PACK: case OP_F2FP_E4M3_PACK: case OP_HMUL2_BF16_R:
     case OP_ISETP_R: case OP_FSETP_R: case OP_SEL_R: case OP_SHF_R_R: *out_n = 2u; return &op->b;
     case OP_IADD3_R: case OP_IMAD_R: case OP_SHF_L_R: case OP_LOP3_R: case OP_FFMA_R: *out_n = 3u; return &op->b;
     case OP_MUFU: case OP_POPC: case OP_BREV: case OP_FLO_U32_SH:
@@ -2593,7 +2609,7 @@ static int opt_pure_cse_eq(const CodeOp *x, const CodeOp *y) {
     case OP_IADD3_R: case OP_IADD3_I: case OP_IMAD_I: case OP_IMAD_R: case OP_SHF_R_I: case OP_SHF_R_R:
     case OP_SHF_L_I: case OP_SHF_L_R: case OP_LOP3_I: case OP_LOP3_R: case OP_PRMT_I: case OP_I2FP_U32:
     case OP_SEL_I: case OP_SEL_R: case OP_FFMA_R: case OP_FADD_R: case OP_FMUL_R: case OP_FMNMX_R: case OP_S2R:
-    case OP_F2FP_BF16_PACK: case OP_F2FP_E4M3_PACK: case OP_F2FP_E2M1_UNPACK: case OP_F2FP_E4M3_UNPACK: case OP_HADD2_F32_HALF: return 1;
+    case OP_F2FP_BF16_PACK: case OP_F2FP_E4M3_PACK: case OP_F2FP_E2M1_UNPACK: case OP_F2FP_E4M3_UNPACK: case OP_HADD2_F32_HALF: case OP_HMUL2_BF16_I: case OP_HMUL2_BF16_R: return 1;
     default: return 0; } }
 static int opt_try_const_reg(uint32_t r, CodeOp *const def_op[256], uint32_t *out_imm) {
     if (r == ISA_RZ || (r < 255u && def_op[r] != NULL && def_op[r]->kind == OP_MOV_I)) { *out_imm = r == ISA_RZ ? 0u : def_op[r]->imm; return 1; }
@@ -3948,7 +3964,7 @@ static void opt_hoist_dom_alu(KernelCompiler *kc, int mode) {
             int elig = op->pred == ISA_PT && !op->var_lat && !op->is_store && !op->is_bar && !op->is_branch && !op->is_exit &&
                        op->preads == 0u && op->pwrites == 0u && op->ureads == 0u && op->uwrites == 0u && !rset_empty(&op->reads) &&
                        (op->kind == OP_SHF_L_I || op->kind == OP_SHF_R_I || op->kind == OP_LOP3_I || op->kind == OP_IADD3_I || op->kind == OP_IMAD_I ||
-                        op->kind == OP_F2FP_E4M3_UNPACK || op->kind == OP_F2FP_E2M1_UNPACK || op->kind == OP_I2FP_U32 || op->kind == OP_IADD3_R || op->kind == OP_LOP3_R);
+                        op->kind == OP_F2FP_E4M3_UNPACK || op->kind == OP_F2FP_E2M1_UNPACK || op->kind == OP_HMUL2_BF16_I || op->kind == OP_HMUL2_BF16_R || op->kind == OP_I2FP_U32 || op->kind == OP_IADD3_R || op->kind == OP_LOP3_R);
             if (elig && !rset_intersects(&op->reads, &wcur)) {
                 size_t ci = nc;
                 for (size_t c = 0u; c < nc; ++c) if (opt_pure_cse_eq(op, cands[c].proto)) { ci = c; break; }
@@ -4125,6 +4141,7 @@ static Skl2Insn encode_one_op(const CodeOp *op, int64_t delta, uint32_t reuse) {
     case OP_F2FP_BF16_PACK: return isa_encode_f2fp_bf16_pack(op->a, op->b, op->c, st, op->wait, reuse); case OP_F2FP_E4M3_PACK: return isa_encode_f2fp_e4m3_pack(op->a, op->b, op->c, st, op->wait, reuse);
     case OP_F2FP_E2M1_UNPACK: return isa_encode_f2fp_e2m1_unpack(op->a, op->b, st, op->wait, reuse); case OP_F2FP_E4M3_UNPACK: return isa_encode_f2fp_e4m3_unpack(op->a, op->b, op->flags, st, op->wait, reuse);
     case OP_HADD2_F32_HALF: return isa_encode_hadd2_f32_half(op->a, op->b, op->flags, st, op->wait, reuse); case OP_CCTL_IVALL: return isa_encode_cctl_ivall(st, op->wait);
+    case OP_HMUL2_BF16_I: return isa_encode_hmul2_bf16_i(op->a, op->b, op->imm, st, op->wait, reuse); case OP_HMUL2_BF16_R: return isa_encode_hmul2_bf16_r(op->a, op->b, op->c, st, op->wait, reuse);
     case OP_SHFL_BFLY: return isa_encode_shfl_bfly(op->a, op->b, op->c, 0x1Fu, op->wr, st, op->wait); case OP_SHFL_DOWN: return isa_encode_shfl_down(op->a, op->b, op->c, 0x1Fu, op->wr, st, op->wait);
     case OP_SHFL_UP: return isa_encode_shfl_up(op->a, op->b, op->c, 0x00u, op->wr, st, op->wait); case OP_SHFL_IDX: return isa_encode_shfl_idx(op->a, op->b, op->c, 0x1Fu, op->wr, st, op->wait);
     case OP_LDG: return isa_encode_ldg(op->a, op->b, op->c, op->d, op->e, op->offset, op->pred, op->pred_neg, op->wr, op->rd, st, op->wait);

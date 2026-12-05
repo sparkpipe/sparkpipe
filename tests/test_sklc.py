@@ -594,6 +594,19 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
     goffs = [(lo >> 32) & 0xFFF for lo, _ in ldgsts_ops]
     assert goffs == [0x000, 0x7F0, 0xFF0, 0x000], f"unexpected LDGSTS 12-bit global offsets: {[hex(x) for x in goffs]}"
 
+    hmul_insns = compile_one_insns("""kernel[32, 32] hmul2_e4m3_test(u32 w, u32 sc, global u32* out) {
+    reg u32x2 b4 = cvt_e4m3x4_bf16x4(w);
+    reg u32 b2 = cvt_e4m3x2_bf16x2(w, 0x1404);
+    reg u32 p0 = hmul2_bf16(b4[0], sc);
+    reg u32 p1 = hmul2_bf16(b2, 0x3F803F80);
+    if (tid_x() == 0) { stg32(out, p0 ^ p1 ^ b4[1]); }
+}
+""", "hmul2_e4m3_test")
+    hmul_i = [(lo, hi) for lo, hi in hmul_insns if (lo & 0xFFF) == 0x832]
+    hmul_r = [(lo, hi) for lo, hi in hmul_insns if (lo & 0xFFF) == 0x232]
+    assert len(hmul_i) == 4 and len(hmul_r) == 1, f"expected 4 HMUL2_I + 1 HMUL2_R, got {len(hmul_i)} + {len(hmul_r)}"
+    assert all((hi & 0x00200000) != 0 for _, hi in hmul_i + hmul_r), "HMUL2.BF16_V2 missing BF16_V2 bit"
+
 
 def main():
     verify_arch("sm121", 121)

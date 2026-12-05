@@ -860,7 +860,8 @@ macro std_gemm_q_issue(CODEC, k_full, in_dim, c0, bc0, a_sm, b_sm, a_src, b_src,
         else { reg u32 bok_ = (k0_ + (bc0 << 5) < in_dim) ? 1 : 0; ldgsts128_z(st_off + b_sm[0], ptr_add(b_src[0], kp, 32), (b_mask & 1) & bok_); } }
 }
 macro std_gemm_q_fp8_one(CODEC, w0, w1, sh, s, a_reg, acc, j) {
-    reg f32x4 fx_ = cvt_e4m3x4_f32x4((sh == 0) ? prmt_i(w0, w1, 0x5410) : prmt_i(w0, w1, 0x7632)); reg u32x2 bf_; if constexpr (CODEC == 1) { bf_ = pack_u32x2(pack_bf16x2(fx_[0], fx_[1]), pack_bf16x2(fx_[2], fx_[3])); } else { bf_ = pack_u32x2(pack_bf16x2(fx_[0] * s, fx_[1] * s), pack_bf16x2(fx_[2] * s, fx_[3] * s)); }
+    reg u32x2 bf_ = cvt_e4m3x4_bf16x4((sh == 0) ? prmt_i(w0, w1, 0x5410) : prmt_i(w0, w1, 0x7632));
+    if constexpr (CODEC == 2) { reg u32 sp_ = pack_bf16x2(s, s); bf_ = pack_u32x2(hmul2_bf16(bf_[0], sp_), hmul2_bf16(bf_[1], sp_)); }
     acc[j] = hmma16816_bf16(a_reg[0], bf_, acc[j]); acc[4 + j] = hmma16816_bf16(a_reg[1], bf_, acc[4 + j]); }
 macro std_gemm_q_fp8_step(CODEC, stage_s, ks, b_row0, b_swz, sh, sc_f, a_reg, acc) {
     reg u32 sk_ = stage_s + b_row0 + ((ks ^ b_swz) << 4); reg u32 w0_[4]; reg u32 w1_[4];
@@ -903,22 +904,22 @@ macro std_gemm_q_consume(CODEC, gscale, sc_raw, stage_s, a_off0, b_row0, b_swz, 
             reg u32 sh_off_ = stage_s + b_row0 + ((kh_ ^ b_swz) << 4); reg u32x4 wv_ = lds128_addr(sh_off_);
             a0_[0] = ldsm_x4(stage_s + (a_off0 ^ (kh_ << 6))); a0_[1] = ldsm_x4(stage_s + ((a_off0 + 2048) ^ (kh_ << 6))); a1_[0] = ldsm_x4(stage_s + (a_off0 ^ ((kh_ << 6) | 32))); a1_[1] = ldsm_x4(stage_s + ((a_off0 + 2048) ^ ((kh_ << 6) | 32)));
             unroll (j_ = 0..4) { reg u32x4 wn_ = pack_u32x4(0, 0, 0, 0); if constexpr (j_ < 3) { wn_ = lds128_addr(sh_off_ + ((j_ + 1) << 8)); } std_gemm_q_fp4_one(CODEC, wv_, sf_[j_][kh_ * 2], sf_[j_][kh_ * 2 + 1], sh, a0_, a1_, acc, j_); if constexpr (j_ < 3) { wv_ = wn_; } } } } }
-macro std_gemm_fp8_scale_hoist(MF, sc_grp, sc_r0, sc_r1, sc_v0, sc_v1, kb, blk, acc) {
-    reg f32 s0_[4]; reg f32 s1_[4];
-    unroll (ni_ = 0..4) { s0_[ni_] = 1.0f; if (((sc_v0 >> ni_) & 1) != 0) { s0_[ni_] = u32_as_f32(ldg32_persist(ptr_add(sc_grp, sc_r0[ni_] + kb, 4))); } s1_[ni_] = 1.0f; if (((sc_v1 >> ni_) & 1) != 0) { s1_[ni_] = u32_as_f32(ldg32_persist(ptr_add(sc_grp, sc_r1[ni_] + kb, 4))); } }
-    unroll (ni_ = 0..4) { unroll (mi_ = 0..MF) { acc[mi_ * 4 + ni_] = pack_f32x4(fma(blk[mi_ * 4 + ni_][0], s0_[ni_], acc[mi_ * 4 + ni_][0]), fma(blk[mi_ * 4 + ni_][1], s1_[ni_], acc[mi_ * 4 + ni_][1]), fma(blk[mi_ * 4 + ni_][2], s0_[ni_], acc[mi_ * 4 + ni_][2]), fma(blk[mi_ * 4 + ni_][3], s1_[ni_], acc[mi_ * 4 + ni_][3])); } }
+macro std_gemm_fp8_scale_hoist(MF, NF, sc_grp, sc_r0, sc_r1, sc_v0, sc_v1, kb, blk, acc) {
+    reg f32 s0_[NF]; reg f32 s1_[NF];
+    unroll (ni_ = 0..NF) { s0_[ni_] = 1.0f; if (((sc_v0 >> ni_) & 1) != 0) { s0_[ni_] = u32_as_f32(ldg32_persist(ptr_add(sc_grp, sc_r0[ni_] + kb, 4))); } s1_[ni_] = 1.0f; if (((sc_v1 >> ni_) & 1) != 0) { s1_[ni_] = u32_as_f32(ldg32_persist(ptr_add(sc_grp, sc_r1[ni_] + kb, 4))); } }
+    unroll (ni_ = 0..NF) { unroll (mi_ = 0..MF) { acc[mi_ * NF + ni_] = pack_f32x4(fma(blk[mi_ * NF + ni_][0], s0_[ni_], acc[mi_ * NF + ni_][0]), fma(blk[mi_ * NF + ni_][1], s1_[ni_], acc[mi_ * NF + ni_][1]), fma(blk[mi_ * NF + ni_][2], s0_[ni_], acc[mi_ * NF + ni_][2]), fma(blk[mi_ * NF + ni_][3], s1_[ni_], acc[mi_ * NF + ni_][3])); } }
 }
-macro std_gemm_q_init_scales(CODEC, sc_grp, nbase, wn_n0, lane, out_dim, sc_row_stride, sc_row_grp, sc_r, sc_v, sc_r1, sc_v1, fast_sc) {
+macro std_gemm_q_init_scales(CODEC, NF, sc_grp, nbase, wn_n0, lane, out_dim, sc_row_stride, sc_row_grp, sc_r, sc_v, sc_r1, sc_v1, fast_sc) {
     sc_v = 0; sc_v1 = 0; fast_sc = 0;
     if constexpr (CODEC == 1) {
         reg u32 c0_ = nbase + wn_n0 + ((lane & 3) << 1);
-        unroll (ni_ = 0..4) {
+        unroll (ni_ = 0..NF) {
             reg u32 cc_ = c0_ + (ni_ << 3); sc_r[ni_] = 0; sc_r1[ni_] = 0;
             if (cc_ < out_dim) { reg u32 r_ = cc_; if (sc_row_grp > 1) { reg u32 rem_ = 0; u32_divmod(cc_, sc_row_grp, r_, rem_); } sc_r[ni_] = r_ * sc_row_stride; sc_v = sc_v | (1 << ni_); }
             if (cc_ + 1 < out_dim) { reg u32 r_ = cc_ + 1; if (sc_row_grp > 1) { reg u32 rem_ = 0; u32_divmod(cc_ + 1, sc_row_grp, r_, rem_); } sc_r1[ni_] = r_ * sc_row_stride; sc_v1 = sc_v1 | (1 << ni_); } }
     } else {
         reg u32 mask_ = (CODEC == 4) ? 7 : 3; if (((sc_row_stride & mask_) == 0) && ((sc_grp[0] & mask_) == 0)) { fast_sc = 1; }
-        unroll (j_ = 0..4) {
+        unroll (j_ = 0..NF) {
             reg u32 gn_ = nbase + wn_n0 + (j_ << 3) + (lane >> 2); sc_r[j_] = 0;
             if (gn_ < out_dim) { reg u32 r_ = gn_; if constexpr (CODEC == 2) { if (sc_row_grp > 1) { reg u32 rem_ = 0; u32_divmod(gn_, sc_row_grp, r_, rem_); } } sc_r[j_] = r_ * sc_row_stride; sc_v = sc_v | (1 << j_); } } }
 }
@@ -934,31 +935,38 @@ macro std_gemm_q_init_b(CODEC, B_BASE, B_SH, w_grp, nbase, wn_n0, tid, lane, in_
         reg u32 br_ = tid >> 1; reg u32 vb_ = (nbase + br_ < out_dim) ? 1 : 0; b_sm[0] = B_BASE + (br_ << 5) + ((bc0 ^ ((br_ >> 2) & 1)) << 4);
         b_src[0] = ptr_add(ptr_add(w_grp, (vb_ != 0) ? (nbase + br_) : 0, in_dim >> 1), (vb_ != 0) ? (bc0 << 4) : 0, 1); b_mask = vb_; b_row0 = B_BASE + ((wn_n0 + (lane >> 2)) << 5); }
 }
+macro std_gemm_q_tile_loop(CODEC, STAGES, sc_grp, gscale, sc_row_stride, fast_sc, sc_r, sc_r1, sc_v, sc_v1, k_tiles, k_full, in_dim, c0, bc0, a_sm, b_sm, a_src, b_src, a_mask, b_mask, a_off0, b_row0, b_swz, sh, sp_off, sc_off, acc) {
+    if constexpr (CODEC == 1) {
+        reg f32x4 blk_[8]; std_mma_zero_acc(blk_); reg u32 dmy_[1]; dmy_[0] = 0;
+        for (reg u32 kt_ = 0; kt_ < k_tiles; kt_ += 1) {
+            if constexpr (STAGES == 2) { depbar_le(0); } else { depbar_le(STAGES - 2); } barrier();
+            if (kt_ + (STAGES - 1) < k_tiles) { std_gemm_q_issue(1, k_full, in_dim, c0, bc0, a_sm, b_sm, a_src, b_src, a_mask, b_mask, sp_off, kt_ + (STAGES - 1)); qmma_adv_stage(STAGES, 12288, sp_off); }
+            ldgdepbar(); std_gemm_q_consume_m(1, 4, 2, gscale, dmy_, sc_off, a_off0, b_row0, b_swz, sh, blk_);
+            if ((kt_ & 1) == 1 || kt_ + 1 == k_tiles) { std_gemm_fp8_scale_hoist(4, 2, sc_grp, sc_r, sc_r1, sc_v, sc_v1, kt_ >> 1, blk_, acc); std_mma_zero_acc(blk_); } qmma_adv_stage(STAGES, 12288, sc_off); }
+    } else {
+        reg u32 sc_raw_[4]; reg u32 sc_hi_[CODEC == 4 ? 4 : 1]; unroll (z_ = 0..4) { sc_raw_[z_] = 0; } unroll (z_ = 0..(CODEC == 4 ? 4 : 1)) { sc_hi_[z_] = 0; }
+        for (reg u32 kt_ = 0; kt_ < k_tiles; kt_ += 1) {
+            std_gemm_q_load_scales(CODEC, sc_grp, sc_row_stride, fast_sc, sc_r, sc_v, kt_, sc_raw_, sc_hi_); if constexpr (STAGES == 2) { depbar_le(0); } else { depbar_le(STAGES - 2); } barrier();
+            if (kt_ + (STAGES - 1) < k_tiles) { std_gemm_q_issue(CODEC, k_full, in_dim, c0, bc0, a_sm, b_sm, a_src, b_src, a_mask, b_mask, sp_off, kt_ + (STAGES - 1)); qmma_adv_stage(STAGES, CODEC <= 2 ? 12288 : 10240, sp_off); }
+            ldgdepbar(); std_gemm_q_consume(CODEC, gscale, sc_raw_, sc_off, a_off0, b_row0, b_swz, sh, acc); qmma_adv_stage(STAGES, CODEC <= 2 ? 12288 : 10240, sc_off); } }
+    depbar_le(0);
+}
 macro std_gemm_run_quant(CODEC, STAGES, smem, act, w_grp, sc_grp, gscale, out_bf16, out_f32, accum_bf16, src_map, frame_error, st, sc_row_stride, sc_row_grp, src_row_count, in_dim, out_dim, out_row_stride, out_col_off) {
+    reg u32 wm_r0_ = (CODEC == 1) ? 0 : st[3]; reg u32 wn_n0_ = (CODEC == 1) ? (st[1] << 4) : st[4];
     reg u32 r0_ = st[0] >> 3; reg u32 c0_ = st[0] & 7; reg u32 bc0_ = (CODEC <= 2) ? (st[0] & 3) : (st[0] & 1); reg u32 b_sm_[CODEC <= 2 ? 2 : 1]; reg u64 b_src_[CODEC <= 2 ? 2 : 1]; reg u32 b_mask_ = 0; reg u32 b_row0_ = 0;
-    std_gemm_q_init_b(CODEC, 8192, 5, w_grp, st[11], st[4], st[0], st[2], in_dim, out_dim, bc0_, b_sm_, b_src_, b_mask_, b_row0_);
-    reg u32 ar_ = st[3] + (st[2] & 15); reg u32 a_off0_ = (ar_ << 7) | ((((st[2] >> 4) & 1) ^ (((ar_ & 1) << 2) | ((ar_ >> 1) & 3))) << 4);
+    std_gemm_q_init_b(CODEC, 8192, 5, w_grp, st[11], wn_n0_, st[0], st[2], in_dim, out_dim, bc0_, b_sm_, b_src_, b_mask_, b_row0_);
+    reg u32 ar_ = wm_r0_ + (st[2] & 15); reg u32 a_off0_ = (ar_ << 7) | ((((st[2] >> 4) & 1) ^ (((ar_ & 1) << 2) | ((ar_ >> 1) & 3))) << 4);
     reg u32 b_swz_ = (CODEC <= 2) ? ((st[2] >> 3) & 3) : ((st[2] >> 4) & 1); reg u32 sh_ = (CODEC <= 2) ? ((st[2] & 1) << 4) : ((st[2] & 3) << 3);
-    reg u32 sc_r_[4]; reg u32 sc_r1_[CODEC == 1 ? 4 : 1]; reg u32 sc_v_ = 0; reg u32 sc_v1_ = 0; reg u32 fast_sc_ = 0;
-    std_gemm_q_init_scales(CODEC, sc_grp, st[11], st[4], st[2], out_dim, sc_row_stride, sc_row_grp, sc_r_, sc_v_, sc_r1_, sc_v1_, fast_sc_); reg u32 k_tiles_ = (in_dim + 63) >> 6; reg u32 k_full_ = in_dim >> 6;
+    reg u32 sc_r_[CODEC == 1 ? 2 : 4]; reg u32 sc_r1_[CODEC == 1 ? 2 : 1]; reg u32 sc_v_ = 0; reg u32 sc_v1_ = 0; reg u32 fast_sc_ = 0;
+    std_gemm_q_init_scales(CODEC, CODEC == 1 ? 2 : 4, sc_grp, st[11], wn_n0_, st[2], out_dim, sc_row_stride, sc_row_grp, sc_r_, sc_v_, sc_r1_, sc_v1_, fast_sc_); reg u32 k_tiles_ = (in_dim + 63) >> 6; reg u32 k_full_ = in_dim >> 6;
     for (reg u32 rb_ = st[7]; rb_ < st[8]; rb_ += st[9]) {
         reg f32x4 acc_[8]; std_mma_zero_acc(acc_); reg u32 a_sm_[4]; reg u64 a_src_[4]; reg u32 a_mask_ = 0; std_gemm_init_a_k64(act, src_map, frame_error, st[5], src_row_count, rb_, st[8], in_dim, r0_, c0_, a_sm_, a_src_, a_mask_);
         reg u32 sp_off_ = smem_base(smem); reg u32 sc_off_ = smem_base(smem);
         unroll (ps_ = 0..(STAGES - 1)) { if (ps_ < k_tiles_) { std_gemm_q_issue(CODEC, k_full_, in_dim, c0_, bc0_, a_sm_, b_sm_, a_src_, b_src_, a_mask_, b_mask_, sp_off_, ps_); } ldgdepbar(); qmma_adv_stage(STAGES, CODEC <= 2 ? 12288 : 10240, sp_off_); }
-        if constexpr (CODEC == 1) {
-            reg f32x4 blk_[8]; std_mma_zero_acc(blk_); reg u32 dmy_[1]; dmy_[0] = 0;
-            for (reg u32 kt_ = 0; kt_ < k_tiles_; kt_ += 1) {
-                if constexpr (STAGES == 2) { depbar_le(0); } else { depbar_le(STAGES - 2); } barrier();
-                if (kt_ + (STAGES - 1) < k_tiles_) { std_gemm_q_issue(CODEC, k_full_, in_dim, c0_, bc0_, a_sm_, b_sm_, a_src_, b_src_, a_mask_, b_mask_, sp_off_, kt_ + (STAGES - 1)); qmma_adv_stage(STAGES, 12288, sp_off_); }
-                ldgdepbar(); std_gemm_q_consume(CODEC, gscale, dmy_, sc_off_, a_off0_, b_row0_, b_swz_, sh_, blk_);
-                if ((kt_ & 1) == 1 || kt_ + 1 == k_tiles_) { std_gemm_fp8_scale_hoist(2, sc_grp, sc_r_, sc_r1_, sc_v_, sc_v1_, kt_ >> 1, blk_, acc_); std_mma_zero_acc(blk_); } qmma_adv_stage(STAGES, 12288, sc_off_); }
-        } else {
-            reg u32 sc_raw_[4]; reg u32 sc_hi_[CODEC == 4 ? 4 : 1]; unroll (z_ = 0..4) { sc_raw_[z_] = 0; } unroll (z_ = 0..(CODEC == 4 ? 4 : 1)) { sc_hi_[z_] = 0; }
-            for (reg u32 kt_ = 0; kt_ < k_tiles_; kt_ += 1) {
-                std_gemm_q_load_scales(CODEC, sc_grp, sc_row_stride, fast_sc_, sc_r_, sc_v_, kt_, sc_raw_, sc_hi_); if constexpr (STAGES == 2) { depbar_le(0); } else { depbar_le(STAGES - 2); } barrier();
-                if (kt_ + (STAGES - 1) < k_tiles_) { std_gemm_q_issue(CODEC, k_full_, in_dim, c0_, bc0_, a_sm_, b_sm_, a_src_, b_src_, a_mask_, b_mask_, sp_off_, kt_ + (STAGES - 1)); qmma_adv_stage(STAGES, CODEC <= 2 ? 12288 : 10240, sp_off_); }
-                ldgdepbar(); std_gemm_q_consume(CODEC, gscale, sc_raw_, sc_off_, a_off0_, b_row0_, b_swz_, sh_, acc_); qmma_adv_stage(STAGES, CODEC <= 2 ? 12288 : 10240, sc_off_); } }
-        depbar_le(0); std_mma_store_tile(out_bf16, out_f32, accum_bf16, rb_, st[8], st[3], st[11], st[4], out_dim, out_row_stride, out_col_off, st[2], acc_); if (rb_ + st[9] < st[8]) { barrier(); } }
+        std_gemm_q_tile_loop(CODEC, STAGES, sc_grp, gscale, sc_row_stride, fast_sc_, sc_r_, sc_r1_, sc_v_, sc_v1_, k_tiles_, k_full_, in_dim, c0_, bc0_, a_sm_, b_sm_, a_src_, b_src_, a_mask_, b_mask_, a_off0_, b_row0_, b_swz_, sh_, sp_off_, sc_off_, acc_);
+        if constexpr (CODEC == 1) { std_gemm_store_mn(4, 2, out_bf16, out_f32, accum_bf16, rb_, st[8], wm_r0_, st[11], wn_n0_, out_dim, out_row_stride, out_col_off, st[2], acc_); }
+        else { std_mma_store_tile(out_bf16, out_f32, accum_bf16, rb_, st[8], st[3], st[11], st[4], out_dim, out_row_stride, out_col_off, st[2], acc_); }
+        if (rb_ + st[9] < st[8]) { barrier(); } }
 }
 @pdl @concept(linear) template kernel[128, REGS] std_gemm_mma_tpl<CODEC, STAGES, REGS>(global u8* weight, global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16, global u8* scale_data, global f32* scale_global, global u32* group_row_offset, global u32* src_map, global u32* frame_error, u32 w_grp_chunks, u32 sc_grp_stride, u32 sc_row_stride, u32 sc_row_grp, u32 mode_flags, u32 rows_or_groups, u32 src_row_count, u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off) {
     acqbulk(); reg u32 st[12];
@@ -972,41 +980,37 @@ macro std_gemm_run_quant(CODEC, STAGES, smem, act, w_grp, sc_grp, gscale, out_bf
 }
 instantiate std_gemm_mma_tpl<0, 2, 144> as std_gemm_mma_bf16_128; instantiate std_gemm_mma_tpl<1, 3, 168> as std_gemm_mma_fp8_128; instantiate std_gemm_mma_tpl<2, 3, 144> as std_gemm_mma_mxfp8_128;
 instantiate std_gemm_mma_tpl<3, 3, 160> as std_gemm_mma_mxfp4_128; instantiate std_gemm_mma_tpl<4, 3, 160> as std_gemm_mma_nvfp4_128;
-macro std_gemm_store_mn(MF, out_bf16, out_f32, accum_bf16, rb, rows, wm_r0, nbase, wn_n0, out_dim, out_row_stride, out_col_off, lane, acc) {
-    reg u32 has_f32_ = ((out_f32[0] | out_f32[1]) != 0) ? 1 : 0; reg u32 has_acc_ = ((accum_bf16[0] | accum_bf16[1]) != 0) ? 1 : 0;
+macro std_gemm_store_pair(out_bf16, out_f32, accum_bf16, pf, pb, has_f32, has_acc, same_acc, fast_bf, r, cc, d, out_dim, out_row_stride, out_col_off, v0, v1) {
+    if (fast_bf != 0) { if (cc < out_dim) { stg32(ptr_add(pb, d, 2), pack_bf16x2(v0, v1)); } }
+    else if (has_f32 != 0 && cc + 1 < out_dim) { stg64(ptr_add(pf, d, 4), pack_u32x2(f32_as_u32(v0), f32_as_u32(v1))); }
+    else { std_mma_store_elem(out_bf16, out_f32, accum_bf16, has_f32, has_acc, same_acc, r, cc, out_dim, out_row_stride, out_col_off, v0); std_mma_store_elem(out_bf16, out_f32, accum_bf16, has_f32, has_acc, same_acc, r, cc + 1, out_dim, out_row_stride, out_col_off, v1); }
+}
+macro std_gemm_store_mn(MF, NF, out_bf16, out_f32, accum_bf16, rb, rows, wm_r0, nbase, wn_n0, out_dim, out_row_stride, out_col_off, lane, acc) {
+    reg u32 has_f32_ = ((out_f32[0] | out_f32[1]) != 0) ? 1 : 0; reg u32 has_acc_ = ((accum_bf16[0] | accum_bf16[1]) != 0) ? 1 : 0; reg u32 same_acc_ = (has_acc_ != 0 && accum_bf16[0] == out_bf16[0] && accum_bf16[1] == out_bf16[1]) ? 1 : 0;
+    reg u32 fast_bf_ = (has_acc_ == 0 && has_f32_ == 0 && (((out_dim | out_row_stride | out_col_off) & 1) == 0) && ((out_bf16[0] & 3) == 0)) ? 1 : 0;
     reg u32 rb0_ = rb + wm_r0 + (lane >> 2); reg u32 c0_ = nbase + wn_n0 + ((lane & 3) << 1); reg u32 oc0_ = out_col_off + c0_;
-    reg u64 pf_ = ptr_add(ptr_add(out_f32, rb0_, out_row_stride << 2), oc0_, 4);
-    reg u64 pb_ = ptr_add(ptr_add(out_bf16, rb0_, out_row_stride << 1), oc0_, 2);
-    reg u64 pa_ = ptr_add(ptr_add(accum_bf16, rb0_, out_row_stride << 1), oc0_, 2);
+    reg u64 pf_ = ptr_add(ptr_add(out_f32, rb0_, out_row_stride << 2), oc0_, 4); reg u64 pb_ = ptr_add(ptr_add(out_bf16, rb0_, out_row_stride << 1), oc0_, 2);
     unroll (m_ = 0..MF) {
         reg u32 r0_ = rb0_ + (m_ << 4); reg u32 mr0_ = (m_ << 4) * out_row_stride; reg u32 mr1_ = mr0_ + (out_row_stride << 3);
-        unroll (j_ = 0..4) {
-            if (c0_ + (j_ << 3) + 1 < out_dim) {
-                reg f32x4 v_ = acc[m_ * 4 + j_]; reg u32 d0_ = mr0_ + (j_ << 3); reg u32 d1_ = mr1_ + (j_ << 3);
-                if (r0_ < rows) {
-                    if (has_f32_ != 0) { stg64(ptr_add(pf_, d0_, 4), pack_u32x2(f32_as_u32(v_[0]), f32_as_u32(v_[1]))); }
-                    else { reg u32 pk_ = pack_bf16x2(v_[0], v_[1]); if (has_acc_ != 0) { reg u32 av_ = ldg32_persist(ptr_add(pa_, d0_, 2)); pk_ = pack_bf16x2(v_[0] + bf16_lo(av_), v_[1] + bf16_hi(av_)); } stg32(ptr_add(pb_, d0_, 2), pk_); } }
-                if (r0_ + 8 < rows) {
-                    if (has_f32_ != 0) { stg64(ptr_add(pf_, d1_, 4), pack_u32x2(f32_as_u32(v_[2]), f32_as_u32(v_[3]))); }
-                    else { reg u32 pk_ = pack_bf16x2(v_[2], v_[3]); if (has_acc_ != 0) { reg u32 av_ = ldg32_persist(ptr_add(pa_, d1_, 2)); pk_ = pack_bf16x2(v_[2] + bf16_lo(av_), v_[3] + bf16_hi(av_)); } stg32(ptr_add(pb_, d1_, 2), pk_); } } } } }
-}
-macro std_gemm_q_consume_m(CODEC, MF, gscale, sc_raw, stage_s, a_off0, b_row0, b_swz, sh, acc) {
+        unroll (j_ = 0..NF) {
+            reg u32 cc_ = c0_ + (j_ << 3); reg f32x4 v_ = acc[m_ * NF + j_];
+            if (r0_ < rows) { std_gemm_store_pair(out_bf16, out_f32, accum_bf16, pf_, pb_, has_f32_, has_acc_, same_acc_, fast_bf_, r0_, cc_, mr0_ + (j_ << 3), out_dim, out_row_stride, out_col_off, v_[0], v_[1]); }
+            if (r0_ + 8 < rows) { std_gemm_store_pair(out_bf16, out_f32, accum_bf16, pf_, pb_, has_f32_, has_acc_, same_acc_, fast_bf_, r0_ + 8, cc_, mr1_ + (j_ << 3), out_dim, out_row_stride, out_col_off, v_[2], v_[3]); } } } }
+macro std_gemm_q_consume_m(CODEC, MF, NF, gscale, sc_raw, stage_s, a_off0, b_row0, b_swz, sh, acc) {
     if constexpr (CODEC <= 2) {
-        reg u32x4 a_[MF];
         unroll (kh_ = 0..2) {
-            reg f32 sc_f_[4]; if constexpr (CODEC == 2) { unroll (j_ = 0..4) { sc_f_[j_] = ue8m0_to_f32((sc_raw[j_] >> (kh_ << 3)) & 0xFF); } }
+            reg f32 sc_f_[NF]; if constexpr (CODEC == 2) { unroll (j_ = 0..NF) { sc_f_[j_] = ue8m0_to_f32((sc_raw[j_] >> (kh_ << 3)) & 0xFF); } }
             unroll (sub_ = 0..2) {
-                reg u32 kxor_ = (kh_ << 6) | (sub_ << 5);
-                unroll (m_ = 0..MF) { a_[m_] = ldsm_x4(stage_s + ((a_off0 + (m_ << 11)) ^ kxor_)); }
-                reg u32 sk_ = stage_s + b_row0 + ((((kh_ << 1) + sub_) ^ b_swz) << 4);
-                reg u32 w0_[4]; reg u32 w1_[4];
-                unroll (j_ = 0..4) { reg u32 ad_ = sk_ + (j_ << 9); w0_[j_] = lds32_addr(ad_); w1_[j_] = lds32_addr(ad_ + 8); }
-                unroll (j_ = 0..4) {
-                    reg f32x4 fx_ = cvt_e4m3x4_f32x4((sh == 0) ? prmt_i(w0_[j_], w1_[j_], 0x5410) : prmt_i(w0_[j_], w1_[j_], 0x7632));
-                    reg u32x2 bf_;
-                    if constexpr (CODEC == 1) { bf_ = pack_u32x2(pack_bf16x2(fx_[0], fx_[1]), pack_bf16x2(fx_[2], fx_[3])); }
-                    else { bf_ = pack_u32x2(pack_bf16x2(fx_[0] * sc_f_[j_], fx_[1] * sc_f_[j_]), pack_bf16x2(fx_[2] * sc_f_[j_], fx_[3] * sc_f_[j_])); }
-                    unroll (m_ = 0..MF) { acc[m_ * 4 + j_] = hmma16816_bf16(a_[m_], bf_, acc[m_ * 4 + j_]); } } } }
+                reg u32 kxor_ = (kh_ << 6) | (sub_ << 5); reg u32 sk_ = stage_s + b_row0 + ((((kh_ << 1) + sub_) ^ b_swz) << 4);
+                reg u32x2 bf_[NF];
+                unroll (j_ = 0..NF) { reg u32 ad_ = sk_ + (j_ << 9); reg u32 w0_ = lds32_addr(ad_); reg u32 w1_ = lds32_addr(ad_ + 8);
+                    bf_[j_] = cvt_e4m3x4_bf16x4((sh == 0) ? prmt_i(w0_, w1_, 0x5410) : prmt_i(w0_, w1_, 0x7632));
+                    if constexpr (CODEC == 2) { reg u32 sp_ = pack_bf16x2(sc_f_[j_], sc_f_[j_]); bf_[j_] = pack_u32x2(hmul2_bf16(bf_[j_][0], sp_), hmul2_bf16(bf_[j_][1], sp_)); } }
+                reg u32x4 ac_ = ldsm_x4(stage_s + (a_off0 ^ kxor_));
+                unroll (m_ = 0..MF) {
+                    reg u32x4 an_ = pack_u32x4(0, 0, 0, 0); if constexpr (m_ + 1 < MF) { an_ = ldsm_x4(stage_s + ((a_off0 + ((m_ + 1) << 11)) ^ kxor_)); }
+                    unroll (j_ = 0..NF) { acc[m_ * NF + j_] = hmma16816_bf16(ac_, bf_[j_], acc[m_ * NF + j_]); }
+                    if constexpr (m_ + 1 < MF) { ac_ = an_; } } } }
     } else {
         reg f32x4 sf_[4]; std_gemm_q_fp4_decode_sc(CODEC, gscale, sc_raw, sf_); reg u32x4 a0_[MF]; reg u32x4 a1_[MF];
         unroll (kh_ = 0..2) {
@@ -1081,40 +1085,38 @@ macro std_gemm_q128_hmma_loop(CODEC, STAGES, scale_data, gscale, sc_row_stride, 
         for (reg u32 kt_ = 0; kt_ < k_tiles; kt_ += 1) {
             depbar_le(STAGES - 2); barrier();
             if (kt_ + (STAGES - 1) < k_tiles) { std_gemm_q128_issue(1, a_sm, b_sm, a_src, b_src, a_mask, b_mask, sp_off, kt_ + (STAGES - 1)); qmma_adv_stage(STAGES, 24576, sp_off); }
-            ldgdepbar(); std_gemm_q_consume_m(1, 4, gscale, dmy_, sc_off, a_off0, b_row0, b_swz, sh, blk_);
-            if ((kt_ & 1) == 1 || kt_ + 1 == k_tiles) { std_gemm_fp8_scale_hoist(4, scale_data, sc_r, sc_r1, sc_v, sc_v1, kt_ >> 1, blk_, acc); unroll (z_ = 0..16) { blk_[z_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } }
+            ldgdepbar(); std_gemm_q_consume_m(1, 8, 2, gscale, dmy_, sc_off, a_off0, b_row0, b_swz, sh, blk_);
+            if ((kt_ & 1) == 1 || kt_ + 1 == k_tiles) { std_gemm_fp8_scale_hoist(8, 2, scale_data, sc_r, sc_r1, sc_v, sc_v1, kt_ >> 1, blk_, acc); unroll (z_ = 0..16) { blk_[z_] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } }
             qmma_adv_stage(STAGES, 24576, sc_off); }
     } else {
         reg u32 sc_raw_[4]; reg u32 sc_hi_[4]; unroll (z_ = 0..4) { sc_raw_[z_] = 0; sc_hi_[z_] = 0; }
         for (reg u32 kt_ = 0; kt_ < k_tiles; kt_ += 1) {
             std_gemm_q_load_scales(4, scale_data, sc_row_stride, fast_sc, sc_r, sc_v, kt_, sc_raw_, sc_hi_); depbar_le(STAGES - 2); barrier();
             if (kt_ + (STAGES - 1) < k_tiles) { std_gemm_q128_issue(4, a_sm, b_sm, a_src, b_src, a_mask, b_mask, sp_off, kt_ + (STAGES - 1)); qmma_adv_stage(STAGES, 20480, sp_off); }
-            ldgdepbar(); std_gemm_q_consume_m(4, 4, gscale, sc_raw_, sc_off, a_off0, b_row0, b_swz, sh, acc); qmma_adv_stage(STAGES, 20480, sc_off); } }
+            ldgdepbar(); std_gemm_q_consume_m(4, 4, 4, gscale, sc_raw_, sc_off, a_off0, b_row0, b_swz, sh, acc); qmma_adv_stage(STAGES, 20480, sc_off); } }
 }
+macro std_gemm_q128_hmma_run(CODEC, STAGES, weight, act, scale_data, scale_global, sc_row_stride, sc_row_grp, rb, nbase, rows, in_dim, out_dim, tid, wm_r0, wn_n0, lane, acc) {
+    reg u32 r0_ = tid >> 3; reg u32 c0_ = tid & 7; reg u32 a_sm[4]; reg u64 a_src[4]; reg u32 a_mask = 0;
+    unroll (q_ = 0..4) { reg u32 ar_ = r0_ + (q_ << 5); reg u32 va_ = (rb + ar_ < rows) ? 1 : 0; a_sm[q_] = (ar_ << 7) | ((c0_ ^ (((ar_ & 1) << 2) | ((ar_ >> 1) & 3))) << 4); a_src[q_] = ptr_add(ptr_add(act, (va_ != 0) ? (rb + ar_) : 0, in_dim << 1), (va_ != 0) ? (c0_ << 3) : 0, 2); a_mask = a_mask | (va_ << q_); }
+    reg u32 b_sm[CODEC == 1 ? 2 : 1]; reg u64 b_src[CODEC == 1 ? 2 : 1]; reg u32 b_mask = 0; reg u32 b_row0 = 0;
+    std_gemm_q_init_b(CODEC, 16384, 6, weight, nbase, wn_n0, tid, lane, in_dim, out_dim, (CODEC == 1) ? (tid & 3) : (tid & 1), b_sm, b_src, b_mask, b_row0);
+    reg u32 ar_ = wm_r0 + (lane & 15); reg u32 a_off0 = (ar_ << 7) | ((((lane >> 4) & 1) ^ (((ar_ & 1) << 2) | ((ar_ >> 1) & 3))) << 4);
+    reg u32 b_swz = (CODEC == 1) ? ((lane >> 3) & 3) : ((lane >> 4) & 1); reg u32 sh = (CODEC == 1) ? ((lane & 1) << 4) : ((lane & 3) << 3);
+    reg f32 gscale = 1.0f; if constexpr (CODEC == 4) { gscale = u32_as_f32(ldg32_persist(scale_global)); }
+    reg u32 sc_r[CODEC == 1 ? 2 : 4]; reg u32 sc_r1[CODEC == 1 ? 2 : 1]; reg u32 sc_v = 0; reg u32 sc_v1 = 0; reg u32 fast_sc = 0;
+    std_gemm_q_init_scales(CODEC, CODEC == 1 ? 2 : 4, scale_data, nbase, wn_n0, lane, out_dim, sc_row_stride, sc_row_grp, sc_r, sc_v, sc_r1, sc_v1, fast_sc);
+    unroll (z = 0..16) { acc[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+    reg u32 k_tiles = in_dim >> 6; reg u32 sp_off = 0; reg u32 sc_off = 0;
+    unroll (ps = 0..(STAGES - 1)) { if (ps < k_tiles) { std_gemm_q128_issue(CODEC, a_sm, b_sm, a_src, b_src, a_mask, b_mask, sp_off, ps); } ldgdepbar(); qmma_adv_stage(STAGES, CODEC == 1 ? 24576 : 20480, sp_off); }
+    std_gemm_q128_hmma_loop(CODEC, STAGES, scale_data, gscale, sc_row_stride, fast_sc, sc_r, sc_r1, sc_v, sc_v1, k_tiles, a_sm, b_sm, a_src, b_src, a_mask, b_mask, a_off0, b_row0, b_swz, sh, sp_off, sc_off, acc);
+    depbar_le(0); }
 @pdl @concept(linear) template kernel[256, REGS] std_gemm_q128_tpl<CODEC, STAGES, REGS>(global u8* weight, global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16, global u8* scale_data, global f32* scale_global, u32 sc_row_stride, u32 sc_row_grp, u32 rows, u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off) {
     acqbulk(); reg u32 nbase = ctaid_x() << 7; reg u32 rb = ctaid_y() << 7; if (rb >= rows || nbase >= out_dim) { preexit(); return; }
-    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 wm_r0 = (wid >> 2) << 6; reg u32 wn_n0 = (wid & 3) << 5;
-    reg f32x4 acc[16];
-    if constexpr (CODEC == 2 || CODEC == 3) {
-        std_qmma_run_128x128(CODEC, (CODEC == 2) ? 33792 : 25600, (CODEC == 2) ? 32768 : 24576, (CODEC == 2) ? 33280 : 25088, weight, act, scale_data, sc_row_stride, sc_row_grp, rb, nbase, rows, in_dim, out_dim, tid, wm_r0, wn_n0, lane, acc);
-    } else {
-        reg u32 r0_ = tid >> 3; reg u32 c0_ = tid & 7; reg u32 a_sm[4]; reg u64 a_src[4]; reg u32 a_mask = 0;
-        unroll (q_ = 0..4) { reg u32 ar_ = r0_ + (q_ << 5); reg u32 va_ = (rb + ar_ < rows) ? 1 : 0; a_sm[q_] = (ar_ << 7) | ((c0_ ^ (((ar_ & 1) << 2) | ((ar_ >> 1) & 3))) << 4); a_src[q_] = ptr_add(ptr_add(act, (va_ != 0) ? (rb + ar_) : 0, in_dim << 1), (va_ != 0) ? (c0_ << 3) : 0, 2); a_mask = a_mask | (va_ << q_); }
-        reg u32 b_sm[CODEC == 1 ? 2 : 1]; reg u64 b_src[CODEC == 1 ? 2 : 1]; reg u32 b_mask = 0; reg u32 b_row0 = 0;
-        std_gemm_q_init_b(CODEC, 16384, 6, weight, nbase, wn_n0, tid, lane, in_dim, out_dim, (CODEC == 1) ? (tid & 3) : (tid & 1), b_sm, b_src, b_mask, b_row0);
-        reg u32 ar_ = wm_r0 + (lane & 15); reg u32 a_off0 = (ar_ << 7) | ((((lane >> 4) & 1) ^ (((ar_ & 1) << 2) | ((ar_ >> 1) & 3))) << 4);
-        reg u32 b_swz = (CODEC == 1) ? ((lane >> 3) & 3) : ((lane >> 4) & 1); reg u32 sh = (CODEC == 1) ? ((lane & 1) << 4) : ((lane & 3) << 3);
-        reg f32 gscale = 1.0f; if constexpr (CODEC == 4) { gscale = u32_as_f32(ldg32_persist(scale_global)); }
-        reg u32 sc_r[4]; reg u32 sc_r1[CODEC == 1 ? 4 : 1]; reg u32 sc_v = 0; reg u32 sc_v1 = 0; reg u32 fast_sc = 0;
-        std_gemm_q_init_scales(CODEC, scale_data, nbase, wn_n0, lane, out_dim, sc_row_stride, sc_row_grp, sc_r, sc_v, sc_r1, sc_v1, fast_sc);
-        unroll (z = 0..16) { acc[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
-        reg u32 k_tiles = in_dim >> 6; reg u32 sp_off = 0; reg u32 sc_off = 0;
-        unroll (ps = 0..(STAGES - 1)) { if (ps < k_tiles) { std_gemm_q128_issue(CODEC, a_sm, b_sm, a_src, b_src, a_mask, b_mask, sp_off, ps); } ldgdepbar(); qmma_adv_stage(STAGES, CODEC == 1 ? 24576 : 20480, sp_off); }
-        std_gemm_q128_hmma_loop(CODEC, STAGES, scale_data, gscale, sc_row_stride, fast_sc, sc_r, sc_r1, sc_v, sc_v1, k_tiles, a_sm, b_sm, a_src, b_src, a_mask, b_mask, a_off0, b_row0, b_swz, sh, sp_off, sc_off, acc);
-        depbar_le(0); }
-    std_gemm_store_mn(4, out_bf16, out_f32, accum_bf16, rb, rows, wm_r0, nbase, wn_n0, out_dim, out_row_stride, out_col_off, lane, acc); preexit();
-}
-instantiate std_gemm_q128_tpl<1, 3, 240> as std_gemm_fp8_128x128; instantiate std_gemm_q128_tpl<2, 3, 192> as std_gemm_mxfp8_128x128;
+    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 wm_r0 = (CODEC == 1) ? 0 : ((wid >> 2) << 6); reg u32 wn_n0 = (CODEC == 1) ? (wid << 4) : ((wid & 3) << 5); reg f32x4 acc[16];
+    if constexpr (CODEC == 2 || CODEC == 3) { std_qmma_run_128x128(CODEC, (CODEC == 2) ? 33792 : 25600, (CODEC == 2) ? 32768 : 24576, (CODEC == 2) ? 33280 : 25088, weight, act, scale_data, sc_row_stride, sc_row_grp, rb, nbase, rows, in_dim, out_dim, tid, wm_r0, wn_n0, lane, acc); }
+    else { std_gemm_q128_hmma_run(CODEC, STAGES, weight, act, scale_data, scale_global, sc_row_stride, sc_row_grp, rb, nbase, rows, in_dim, out_dim, tid, wm_r0, wn_n0, lane, acc); }
+    std_gemm_store_mn(CODEC == 1 ? 8 : 4, CODEC == 1 ? 2 : 4, out_bf16, out_f32, accum_bf16, rb, rows, wm_r0, nbase, wn_n0, out_dim, out_row_stride, out_col_off, lane, acc); preexit(); }
+instantiate std_gemm_q128_tpl<1, 3, 208> as std_gemm_fp8_128x128; instantiate std_gemm_q128_tpl<2, 3, 192> as std_gemm_mxfp8_128x128;
 instantiate std_gemm_q128_tpl<3, 3, 192> as std_gemm_mxfp4_128x128; instantiate std_gemm_q128_tpl<4, 3, 224> as std_gemm_nvfp4_128x128;
 macro std_gemm_b32_issue(CODEC, a_sm, b_sm, a_src, b_src, a_mask, b_mask, st_off, kp) {
     unroll (q_ = 0..2) { ldgsts128_z(st_off + a_sm[q_], ptr_add(a_src[q_], kp, 128), (a_mask >> q_) & 1); }
@@ -1128,14 +1130,14 @@ macro std_gemm_b32_run_q(CODEC, STAGES, weight, scale_data, scale_global, sbase,
     reg u32 b_swz_ = (lane >> 4) & 1; reg u32 sh_ = (lane & 3) << 3;
     reg f32 gscale_ = 1.0f; if constexpr (CODEC == 4) { gscale_ = u32_as_f32(ldg32_persist(scale_global)); }
     reg u32 sc_r_[4]; reg u32 sc_r1_[1]; reg u32 sc_v_ = 0; reg u32 sc_v1_ = 0; reg u32 fast_sc_ = 0;
-    std_gemm_q_init_scales(CODEC, scale_data, nbase, wn_n0, lane, out_dim, sc_row_stride, sc_row_grp, sc_r_, sc_v_, sc_r1_, sc_v1_, fast_sc_);
+    std_gemm_q_init_scales(CODEC, 4, scale_data, nbase, wn_n0, lane, out_dim, sc_row_stride, sc_row_grp, sc_r_, sc_v_, sc_r1_, sc_v1_, fast_sc_);
     reg u32 sp_off_ = sbase; reg u32 sc_off_ = sbase;
     unroll (ps_ = 0..(STAGES - 1)) { if (ps_ < k_tiles) { std_gemm_b32_issue(CODEC, a_sm, b_sm_, a_src, b_src_, a_mask, vb_, sp_off_, ps_); } ldgdepbar(); qmma_adv_stage(STAGES, 6144, sp_off_); }
     reg u32 sc_raw_[4]; reg u32 sc_hi_[CODEC == 4 ? 4 : 1]; unroll (z_ = 0..4) { sc_raw_[z_] = 0; } unroll (z_ = 0..(CODEC == 4 ? 4 : 1)) { sc_hi_[z_] = 0; }
     for (reg u32 kt_ = 0; kt_ < k_tiles; kt_ += 1) {
         std_gemm_q_load_scales(CODEC, scale_data, sc_row_stride, fast_sc_, sc_r_, sc_v_, kt_, sc_raw_, sc_hi_); depbar_le(STAGES - 2); barrier();
         if (kt_ + (STAGES - 1) < k_tiles) { std_gemm_b32_issue(CODEC, a_sm, b_sm_, a_src, b_src_, a_mask, vb_, sp_off_, kt_ + (STAGES - 1)); qmma_adv_stage(STAGES, 6144, sp_off_); }
-        ldgdepbar(); std_gemm_q_consume_m(CODEC, 1, gscale_, sc_raw_, sc_off_, a_off0_, b_row0_, b_swz_, sh_, acc); qmma_adv_stage(STAGES, 6144, sc_off_); }
+        ldgdepbar(); std_gemm_q_consume_m(CODEC, 1, 4, gscale_, sc_raw_, sc_off_, a_off0_, b_row0_, b_swz_, sh_, acc); qmma_adv_stage(STAGES, 6144, sc_off_); }
     depbar_le(0);
 }
 @pdl @concept(linear) template kernel[128, REGS] std_gemm_b32_tpl<CODEC, STAGES, REGS>(global u8* weight, global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16, global u8* scale_data, global f32* scale_global, u32 sc_row_stride, u32 sc_row_grp, u32 rows, u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off) {
@@ -1152,6 +1154,6 @@ macro std_gemm_b32_run_q(CODEC, STAGES, weight, scale_data, scale_global, sbase,
         reg u32x4 a0[1]; reg u32x4 a1[1]; reg u32x4 bg0[2]; reg u32x4 bg1[2]; reg u32x4 bu0[1]; reg u32x4 bu1[1]; reg f32x4 acc_u[1]; acc_u[0] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
         qmma_run_pipeline(STAGES, 0, 1, 2, 2, 4, 12288, k_tiles, sbase, a_sm, b_sm, a_src, b_src, a_mask, b_mask, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc, acc_u);
     } else { std_gemm_b32_run_q(CODEC, STAGES, weight, scale_data, scale_global, sbase, nbase, wn_n0, wm_r0, tid, lane, k_tiles, in_dim, out_dim, sc_row_stride, sc_row_grp, a_sm, a_src, a_mask, acc); }
-    std_gemm_store_mn(1, out_bf16, out_f32, accum_bf16, 0, rows, wm_r0, nbase, wn_n0, out_dim, out_row_stride, out_col_off, lane, acc); preexit();
+    std_gemm_store_mn(1, 4, out_bf16, out_f32, accum_bf16, 0, rows, wm_r0, nbase, wn_n0, out_dim, out_row_stride, out_col_off, lane, acc); preexit();
 }
 instantiate std_gemm_b32_tpl<0, 2, 96> as std_gemm_b32_bf16_128; instantiate std_gemm_b32_tpl<3, 3, 112> as std_gemm_b32_mxfp4_128; instantiate std_gemm_b32_tpl<4, 3, 112> as std_gemm_b32_nvfp4_128;

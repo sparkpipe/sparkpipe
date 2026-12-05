@@ -685,7 +685,7 @@ def _test_wave5j_qmma_and_collective():
         return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)) / max(sum(y ** 2 for y in b), 1e-30))
 
     _, qfns, _ = skl2_ast_c99.compile_and_load([
-        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_fp8_128x128", "std_gemm_mxfp8_128x128", "std_gemm_mxfp4_128x128"]),
+        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_fp8_128x128", "std_gemm_mma_fp8_128", "std_gemm_mxfp8_128x128", "std_gemm_mxfp4_128x128"]),
         ("skl2/kernels/moe_mma.skl2", ["k3_cell_mma_w2_slice_c1", "k3_cell_mma_w2_slice_c4"]),
         ("skl2/stdlib/allreduce.skl2", ["allreduce_combine_rmsnorm_bf16"]),
         ("skl2/kernels/collective.skl2", ["mesh_fast_stream_ar_d4_w0", "mesh_fast_wide_stream_gather", "mesh_fast_2d_reduce_publish"]),
@@ -709,6 +709,9 @@ def _test_wave5j_qmma_and_collective():
     qfns["std_gemm_fp8_128x128"](2, 2, 1, 73728, w_p, a_p, ob_p, of_p, 0, s_p, gsc_p, 1, 1, M, K, N, N, 0)
     ref_fp8 = [sum(a_f32[m * K + k] * e4_lut[w_fp8[n * K + k]] for k in range(K)) * sc_fp8[n] for m in range(M) for n in range(N)]
     assert rel_l2(list(of_b), ref_fp8) < 1e-3 and max(abs(of_b[n]) for n in range(N)) == 0.0
+    ofm_b, ofm_p = make_f32_buf([0.0] * (M * N))
+    qfns["std_gemm_mma_fp8_128"](3, 3, 1, 0, w_p, a_p, ob_p, ofm_p, 0, s_p, gsc_p, 0, 0, 0, (N * K) >> 4, N, 1, 1, 0, M, 0, K, N, N, 0)
+    assert rel_l2(list(ofm_b), ref_fp8) < 1e-3 and max(abs(ofm_b[n]) for n in range(N)) == 0.0
 
     sc_mx = [rng.randint(123, 129) for _ in range(N * 4)]
     smx_b, smx_p = make_u8_buf(sc_mx)

@@ -417,6 +417,21 @@ static inline uint32_t skl2_prmt_i(uint32_t a, uint32_t c, uint32_t sel) {
     return res;
 }
 
+static inline uint32_t skl2_hmul2_bf16(uint32_t a, uint32_t b) {
+    return skl2_pack_bf16x2(skl2_bf16_lo(a) * skl2_bf16_lo(b), skl2_bf16_hi(a) * skl2_bf16_hi(b));
+}
+
+static inline uint32_t skl2_cvt_e4m3x2_bf16x2(uint32_t w, uint32_t sel) {
+    uint32_t p = skl2_prmt_i(w, 0u, sel);
+    uint32_t bits = ((p >> 4) & 0x07F007F0u) | (p & 0x80008000u);
+    return skl2_hmul2_bf16(bits, 0x7B807B80u);
+}
+
+static inline skl2_u32x2 skl2_cvt_e4m3x4_bf16x4(uint32_t w) {
+    skl2_u32x2 r = {{ skl2_cvt_e4m3x2_bf16x2(w, 0x1404u), skl2_cvt_e4m3x2_bf16x2(w, 0x3424u) }};
+    return r;
+}
+
 static inline uint32_t skl2_popc(uint32_t x) { return (uint32_t)__builtin_popcount(x); }
 static inline uint32_t skl2_brev(uint32_t x) {
     uint32_t r = 0u;
@@ -1200,6 +1215,15 @@ class KernelC99Emitter:
         if name == "cvt_e4m3x4_f32x4":
             a, _ = self.emit_expr(args[0])
             return f"skl2_cvt_e4m3x4_f32x4((uint32_t)({a}))", "f32x4"
+        if name == "cvt_e4m3x4_bf16x4":
+            a, _ = self.emit_expr(args[0])
+            return f"skl2_cvt_e4m3x4_bf16x4((uint32_t)({a}))", "u32x2"
+        if name == "cvt_e4m3x2_bf16x2":
+            a, _ = self.emit_expr(args[0]); b, _ = self.emit_expr(args[1])
+            return f"skl2_cvt_e4m3x2_bf16x2((uint32_t)({a}), (uint32_t)({b}))", "u32"
+        if name == "hmul2_bf16":
+            a, _ = self.emit_expr(args[0]); b, _ = self.emit_expr(args[1])
+            return f"skl2_hmul2_bf16((uint32_t)({a}), (uint32_t)({b}))", "u32"
         if name == "prmt_i":
             a, _ = self.emit_expr(args[0]); b, _ = self.emit_expr(args[1]); s, _ = self.emit_expr(args[2])
             return f"skl2_prmt_i((uint32_t)({a}), (uint32_t)({b}), (uint32_t)({s}))", "u32"
