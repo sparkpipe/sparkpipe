@@ -899,8 +899,8 @@ static Val *emit_smem_load(KernelCompiler *kc, uint32_t base_off, uint32_t elem_
     op_add_val(&op->writes, dst); op->var_lat = 1u;
     return dst;
 }
-static Val *eval_addr_offset(KernelCompiler *kc, const Skl2Expr *e, int is_16bit_disp, int32_t *out_off) {
-    int64_t lim = is_16bit_disp ? 0x8000ll : 0x800000ll, acc = 0;
+static Val *eval_addr_offset(KernelCompiler *kc, const Skl2Expr *e, int disp_mode, int32_t *out_off) {
+    int64_t lim = disp_mode == 2 ? 0x800ll : (disp_mode == 1 ? 0x8000ll : 0x800000ll), acc = 0;
     const Skl2Expr *cur = e;
     while (cur->kind == EXPR_CALL && strcmp(cur->sval, "ptr_add") == 0) {
         check_arity(kc, "ptr_add", cur->arg_count);
@@ -1639,7 +1639,7 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
         Skl2MetaVal ic;
         int has_ic = try_val_int(kc, args[1], &ic);
         int32_t goff = 0;
-        Val *ptr = eval_addr_offset(kc, args[2], 0, &goff);
+        Val *ptr = eval_addr_offset(kc, args[2], 2, &goff);
         require_nregs(kc, ptr, 2u, name);
         uint32_t rsm = tmp_r(kc, "u32");
         if (has_ic) {
@@ -1655,7 +1655,7 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
     if (strcmp(name, "ldgsts128_z") == 0 || strcmp(name, "ldgsts128_addr") == 0 || strcmp(name, "ldgsts32") == 0) {
         uint32_t rsm = ensure_gpr(kc, eval_expr(kc, args[0], NULL))->regs[0], zp = ISA_PT;
         int32_t goff = 0;
-        Val *ptr = eval_addr_offset(kc, args[1], 0, &goff);
+        Val *ptr = eval_addr_offset(kc, args[1], 2, &goff);
         require_nregs(kc, ptr, 2u, name);
         if (strcmp(name, "ldgsts128_z") == 0) {
             Skl2MetaVal zc;
