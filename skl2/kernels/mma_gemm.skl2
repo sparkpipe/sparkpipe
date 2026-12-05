@@ -121,9 +121,16 @@ macro qmma_warp_coords(TILE_M, TILE_N, THREADS, WARPS_M, wid, out_wm_r0, out_wn_
     reg u32 wm_ = (((THREADS / 32) / WARPS_M) == 1) ? wid : ((((THREADS / 32) / WARPS_M) == 2) ? (wid >> 1) : ((((THREADS / 32) / WARPS_M) == 4) ? (wid >> 2) : 0)); reg u32 wn_ = wid & (((THREADS / 32) / WARPS_M) - 1);
     out_wm_r0 = wm_ * (TILE_M / WARPS_M); out_wn_n0 = wn_ * (TILE_N / ((THREADS / 32) / WARPS_M));
 }
-macro qmma_prologue(TILE_M, TILE_N, THREADS, WARPS_M, rows, out_row0, out_col0, out_tid, out_lane, out_wm_r0, out_wn_n0) {
-    reg u32 m_blocks = (rows + TILE_M - 1) >> ((TILE_M == 16) ? 4 : ((TILE_M == 32) ? 5 : ((TILE_M == 64) ? 6 : 7))); reg u32 nb = 0; reg u32 mb = 0; u32_divmod(ctaid_x(), m_blocks, nb, mb); out_row0 = mb * TILE_M; out_col0 = nb * TILE_N;
-    out_tid = tid_x(); out_lane = lane_id(); qmma_warp_coords(TILE_M, TILE_N, THREADS, WARPS_M, warp_id(), out_wm_r0, out_wn_n0);
+macro qmma_prologue(TILE_M, TILE_N, THREADS, WARPS_M, rows, n_dim, out_row0, out_col0, out_tid, out_lane, out_wm_r0, out_wn_n0) {
+    reg u32 m_blocks = (rows + TILE_M - 1) >> ((TILE_M == 16) ? 4 : ((TILE_M == 32) ? 5 : ((TILE_M == 64) ? 6 : 7))); reg u32 nb = 0; reg u32 mb = 0;
+    if constexpr (TILE_M >= 64) {
+        reg u32 n_blocks = (n_dim + TILE_N - 1) >> ((TILE_N == 16) ? 4 : ((TILE_N == 32) ? 5 : ((TILE_N == 64) ? 6 : 7)));
+        if (m_blocks > 8 && n_blocks > 1) {
+            reg u32 band = 0; reg u32 within = 0; u32_divmod(ctaid_x(), n_blocks << 3, band, within); reg u32 bfirst = band << 3; reg u32 brows = (m_blocks - bfirst < 8) ? (m_blocks - bfirst) : 8;
+            reg u32 rn = 0; reg u32 rm = 0; u32_divmod(within, brows, rn, rm); if ((band & 1) != 0) { rn = (n_blocks - 1) - rn; } mb = bfirst + rm; nb = rn;
+        } else { u32_divmod(ctaid_x(), m_blocks, nb, mb); }
+    } else { u32_divmod(ctaid_x(), m_blocks, nb, mb); }
+    out_row0 = mb * TILE_M; out_col0 = nb * TILE_N; out_tid = tid_x(); out_lane = lane_id(); qmma_warp_coords(TILE_M, TILE_N, THREADS, WARPS_M, warp_id(), out_wm_r0, out_wn_n0);
 }
 macro qmma_store_bf16_tile(FUSED, MF, NF, output, row0, col0, wm_r0, wn_n0, rows, n_dim, lane, acc_g, acc_u) {
     reg u32 gid_ = lane >> 2; reg u32 tg_ = lane & 3;
@@ -145,7 +152,7 @@ macro qmma_store_f32_tile(MF, NF, out_f32, row0, col0, wm_r0, wn_n0, rows, n_dim
 @pdl @concept(linear) template kernel[THREADS, REGS] qwen_g4_bf16_mma_tpl<IS_DUAL, TILE_M, TILE_N, THREADS, WARPS_M, STAGES, FUSED, DYN_SMEM, REGS>(global u32* w0, if (IS_DUAL == 1) global u32* w1, global u32* activation, global u32* out0, if (IS_DUAL == 1) global u32* out1, u32 rows, u32 k_dim, u32 n0, if (IS_DUAL == 1) u32 n1) {
     if constexpr (DYN_SMEM == 0) { shared u32 smem[STAGES * (TILE_M + (1 + (FUSED == 1 ? 1 : 0)) * TILE_N) * 32]; } acqbulk(); reg u32 row0 = 0; reg u32 col0 = 0; reg u32 tid = 0; reg u32 lane = 0; reg u32 wm_r0 = 0; reg u32 wn_n0 = 0; reg u32 cur_n = n0;
     reg u64 wp = w0; reg u64 op = out0;
-    if constexpr (IS_DUAL == 0) { qmma_prologue(TILE_M, TILE_N, THREADS, WARPS_M, rows, row0, col0, tid, lane, wm_r0, wn_n0); } else {
+    if constexpr (IS_DUAL == 0) { qmma_prologue(TILE_M, TILE_N, THREADS, WARPS_M, rows, n0, row0, col0, tid, lane, wm_r0, wn_n0); } else {
         reg u32 n0_t = (n0 + TILE_N - 1) >> ((TILE_N == 16) ? 4 : ((TILE_N == 32) ? 5 : ((TILE_N == 64) ? 6 : 7))); reg u32 m_t = (rows + TILE_M - 1) >> ((TILE_M == 16) ? 4 : ((TILE_M == 32) ? 5 : ((TILE_M == 64) ? 6 : 7))); reg u32 nt = 0; reg u32 mt = 0;
         u32_divmod(ctaid_x(), m_t, nt, mt); row0 = mt * TILE_M; reg u32 sec = (n1 != 0 && nt >= n0_t) ? 1 : 0; col0 = ((sec != 0) ? (nt - n0_t) : nt) * TILE_N; cur_n = (sec != 0) ? n1 : n0; wp = (sec != 0) ? w1 : w0;
         op = (sec != 0) ? out1 : out0; tid = tid_x(); lane = lane_id(); qmma_warp_coords(TILE_M, TILE_N, THREADS, WARPS_M, warp_id(), wm_r0, wn_n0); }
@@ -235,7 +242,7 @@ macro qhc_down_exec(HAS_INJECT, TILE_M, TILE_N, smem, down, inject_w, hc_normed,
 }
 @pdl @concept(linear) template kernel[128, REGS] qwen_hc_down_gate_inject_mma_tpl<HAS_INJECT, TILE_M, TILE_N, REGS>(global u32* down, global u32* inject_w, global u32* hc_normed, global u32* hc_low, global u32* hc_inject, u32 rows, u32 streams, u32 width, u32 low_rank) {
     shared u32 smem[3 * (TILE_M + TILE_N) * 32]; acqbulk(); reg u32 total_n = low_rank + ((HAS_INJECT == 1) ? streams : 0); reg u32 row0 = 0; reg u32 col0 = 0; reg u32 tid = 0; reg u32 lane = 0; reg u32 wm_r0 = 0; reg u32 wn_n0 = 0;
-    qmma_prologue(TILE_M, TILE_N, 128, 2, rows, row0, col0, tid, lane, wm_r0, wn_n0); if (row0 >= rows || col0 >= total_n) { preexit(); return; } reg f32x4 acc[(TILE_M / 32) * (TILE_N / 16)];
+    qmma_prologue(TILE_M, TILE_N, 128, 2, rows, total_n, row0, col0, tid, lane, wm_r0, wn_n0); if (row0 >= rows || col0 >= total_n) { preexit(); return; } reg f32x4 acc[(TILE_M / 32) * (TILE_N / 16)];
     unroll (z = 0..((TILE_M / 32) * (TILE_N / 16))) { acc[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
     qhc_down_exec(HAS_INJECT, TILE_M, TILE_N, smem, down, inject_w, hc_normed, row0, col0, rows, streams * width, total_n, low_rank, tid, wm_r0, wn_n0, lane, acc); reg f32 s_f = u32_to_f32(streams); reg f32 inv_s = 0.0f;
     rcp_nr1_f32(s_f, inv_s);
@@ -257,7 +264,7 @@ macro qhc_up_store_pair(mixed, r, rows, width, col, s_f, inv_s, v0, v1) {
 }
 @pdl @concept(linear) template kernel[THREADS, REGS] qwen_hc_up_mix_mma_tpl<TILE_M, THREADS, WARPS_M, STAGES, REGS>(global u32* up, global u32* hc_low, global u32* hc_normed, global u32* mixed, u32 rows, u32 streams, u32 width, u32 low_rank) {
     shared u32 smem[STAGES * (TILE_M + 64) * 32]; acqbulk(); reg u32 row0 = 0; reg u32 col0 = 0; reg u32 tid = 0; reg u32 lane = 0; reg u32 wm_r0 = 0; reg u32 wn_n0 = 0;
-    qmma_prologue(TILE_M, 64, THREADS, WARPS_M, rows, row0, col0, tid, lane, wm_r0, wn_n0); if (row0 >= rows) { preexit(); return; } reg u32 a_sm[(TILE_M * 8) / THREADS]; reg u32 b_sm[(64 * 8) / THREADS];
+    qmma_prologue(TILE_M, 64, THREADS, WARPS_M, rows, width, row0, col0, tid, lane, wm_r0, wn_n0); if (row0 >= rows) { preexit(); return; } reg u32 a_sm[(TILE_M * 8) / THREADS]; reg u32 b_sm[(64 * 8) / THREADS];
     reg u64 a_src[(TILE_M * 8) / THREADS]; reg u64 b_src[(64 * 8) / THREADS]; reg u32 a_mask = 0; reg u32 b_mask = 0;
     qmma_init_ptrs(0, TILE_M, 64, THREADS, (TILE_M * 8) / THREADS, (64 * 8) / THREADS, hc_low, up, row0, col0, rows, low_rank, width, tid, a_sm, b_sm, a_src, b_src, a_mask, b_mask); reg u32 a_off[(TILE_M / WARPS_M) / 16];
     reg u32 bg_off[(64 / ((THREADS / 32) / WARPS_M)) / 16]; reg u32 bu_off[1]; qmma_init_foffs(0, (TILE_M / WARPS_M) / 16, (64 / ((THREADS / 32) / WARPS_M)) / 16, TILE_M, 64, wm_r0, wn_n0, lane, a_off, bg_off, bu_off);
