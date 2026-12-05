@@ -88,10 +88,10 @@
 @export macro tf32_split_b2(x0, x1, out_bh, out_bl) { tf32_split(x0, out_bh[0], out_bl[0]); tf32_split(x1, out_bh[1], out_bl[1]); }
 @export macro moe_fp8_decode_pair_gen(IS_MX, r0, r1, lane, sc, out0, out1) {
     reg u32 q = lane & 3; reg u32 slo = (lane & 0x1C) | (q >> 1); reg u32 shi = slo | 2; reg u32 sh = (q & 1) << 4;
-    reg u32 a0_ = shfl_idx(r0, slo); reg u32 a1_ = shfl_idx(r0, shi); reg f32x4 fx = cvt_e4m3x4_f32x4((sh == 0) ? prmt_i(a0_, a1_, 0x5410) : prmt_i(a0_, a1_, 0x7632));
-    reg u32 b0_ = shfl_idx(r1, slo); reg u32 b1_ = shfl_idx(r1, shi); reg f32x4 fy = cvt_e4m3x4_f32x4((sh == 0) ? prmt_i(b0_, b1_, 0x5410) : prmt_i(b0_, b1_, 0x7632));
-    if constexpr (IS_MX == 1) { out0 = pack_u32x2(pack_bf16x2(fx[0] * sc, fx[1] * sc), pack_bf16x2(fx[2] * sc, fx[3] * sc)); out1 = pack_u32x2(pack_bf16x2(fy[0] * sc, fy[1] * sc), pack_bf16x2(fy[2] * sc, fy[3] * sc)); }
-    else { out0 = pack_u32x2(pack_bf16x2(fx[0], fx[1]), pack_bf16x2(fx[2], fx[3])); out1 = pack_u32x2(pack_bf16x2(fy[0], fy[1]), pack_bf16x2(fy[2], fy[3])); }
+    reg u32 a0_ = shfl_idx(r0, slo); reg u32 a1_ = shfl_idx(r0, shi); reg u32x2 bx_ = cvt_e4m3x4_bf16x4((sh == 0) ? prmt_i(a0_, a1_, 0x5410) : prmt_i(a0_, a1_, 0x7632));
+    reg u32 b0_ = shfl_idx(r1, slo); reg u32 b1_ = shfl_idx(r1, shi); reg u32x2 by_ = cvt_e4m3x4_bf16x4((sh == 0) ? prmt_i(b0_, b1_, 0x5410) : prmt_i(b0_, b1_, 0x7632));
+    if constexpr (IS_MX == 1) { reg u32 sp_ = pack_bf16x2(sc, sc); out0 = pack_u32x2(hmul2_bf16(bx_[0], sp_), hmul2_bf16(bx_[1], sp_)); out1 = pack_u32x2(hmul2_bf16(by_[0], sp_), hmul2_bf16(by_[1], sp_)); }
+    else { out0 = bx_; out1 = by_; }
 }
 macro moe_fp8_mma_step_acc(IS_MX, MF, NF, st_off, b_off, a_foff, wn_n0, step, lane, sp, acc) {
     reg u32 s_lo = step << 6; reg u32 s_hi = s_lo | 32;

@@ -487,7 +487,7 @@ static int parse_hex4(const char *s, size_t rem, uint32_t *out) {
     if (rem < 4u) return -1;
     for (size_t k = 0u; k < 4u; ++k) {
         unsigned char ch = (unsigned char)s[k];
-        uint32_t d = (ch >= '0' && ch <= '9') ? (ch - '0') : (ch >= 'a' && ch <= 'f') ? (10u + ch - 'a') : (ch >= 'A' && ch <= 'F') ? (10u + ch - 'A') : 16u;
+        uint32_t d = (ch >= '0' && ch <= '9') ? (uint32_t)(ch - '0') : (ch >= 'a' && ch <= 'f') ? (10u + (uint32_t)(ch - 'a')) : (ch >= 'A' && ch <= 'F') ? (10u + (uint32_t)(ch - 'A')) : 16u;
         if (d > 15u) return -1;
         v = (v << 4u) | d;
     }

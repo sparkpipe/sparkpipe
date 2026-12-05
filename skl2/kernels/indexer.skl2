@@ -542,9 +542,9 @@ macro idx_score_eval(IS_FP8, ROUND_BF16, WEIGHT_F32, kslot, kok, qbase, head_wei
         for (reg u32 st_ = 0; st_ < steps_; st_ += 1) {
             reg u32 b0_ = 0; reg u32 b1_ = 0; reg u32x4 av_;
             if constexpr (IS_FP8 == 1) {
-                if (kok != 0) { reg f32x4 fl_ = cvt_e4m3x4_f32x4(ldg16_persist(ptr_add(kslot, (st_ << 4) + (pr << 1), 1))); reg f32x4 fh_ = cvt_e4m3x4_f32x4(ldg16_persist(ptr_add(kslot, (st_ << 4) + 8 + (pr << 1), 1))); b0_ = pack_bf16x2(fl_[0], fl_[1]); b1_ = pack_bf16x2(fh_[0], fh_[1]); }
-                reg u64 top_ = ptr_add(qbase, ((ht_ << 4) + grp) * index_dim + (st_ << 4) + (pr << 1), 1); reg u64 bot_ = ptr_add(top_, index_dim << 3, 1); reg f32x4 ft0_ = cvt_e4m3x4_f32x4(ldg16_persist(top_)); reg f32x4 fb0_ = cvt_e4m3x4_f32x4(ldg16_persist(bot_));
-                reg f32x4 ft1_ = cvt_e4m3x4_f32x4(ldg16_persist(ptr_add(top_, 8, 1))); reg f32x4 fb1_ = cvt_e4m3x4_f32x4(ldg16_persist(ptr_add(bot_, 8, 1))); av_ = pack_u32x4(pack_bf16x2(ft0_[0], ft0_[1]), pack_bf16x2(fb0_[0], fb0_[1]), pack_bf16x2(ft1_[0], ft1_[1]), pack_bf16x2(fb1_[0], fb1_[1]));
+                if (kok != 0) { b0_ = cvt_e4m3x2_bf16x2(ldg16_persist(ptr_add(kslot, (st_ << 4) + (pr << 1), 1)), 0x1404); b1_ = cvt_e4m3x2_bf16x2(ldg16_persist(ptr_add(kslot, (st_ << 4) + 8 + (pr << 1), 1)), 0x1404); }
+                reg u64 top_ = ptr_add(qbase, ((ht_ << 4) + grp) * index_dim + (st_ << 4) + (pr << 1), 1); reg u64 bot_ = ptr_add(top_, index_dim << 3, 1);
+                av_ = pack_u32x4(cvt_e4m3x2_bf16x2(ldg16_persist(top_), 0x1404), cvt_e4m3x2_bf16x2(ldg16_persist(bot_), 0x1404), cvt_e4m3x2_bf16x2(ldg16_persist(ptr_add(top_, 8, 1)), 0x1404), cvt_e4m3x2_bf16x2(ldg16_persist(ptr_add(bot_, 8, 1)), 0x1404));
             } else {
                 if (kok != 0) { b0_ = ldg32_persist(ptr_add(kslot, (st_ << 4) + (pr << 1), 2)); b1_ = ldg32_persist(ptr_add(kslot, (st_ << 4) + (pr << 1) + 8, 2)); } reg u64 top_ = ptr_add(qbase, ((ht_ << 4) + grp) * index_dim + (st_ << 4) + (pr << 1), 2); reg u64 bot_ = ptr_add(top_, index_dim << 3, 2);
                 av_ = pack_u32x4(ldg32_persist(top_), ldg32_persist(bot_), ldg32_persist(ptr_add(top_, 8, 2)), ldg32_persist(ptr_add(bot_, 8, 2)));
