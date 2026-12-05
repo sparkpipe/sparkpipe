@@ -1586,18 +1586,19 @@ void skl2_emit_policy_header(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, c
     skl2_map_free(&pinned); }
 typedef struct { const char *kind, *ctype, *arg_pfx, *arg_sfx; } ParamTypeInfo;
 static const ParamTypeInfo kParamTypes[] = {
-    { "ptr", "SparkDeviceAddress", "SparkGpuArgP(p_", ")" },
-    { "u64", "uint64_t",           "SparkGpuArgU64(p_", ")" },
-    { "u32", "uint32_t",           "SparkGpuArgU32(p_", ")" },
-    { "i32", "int32_t",            "SparkGpuArgU32((uint32_t)p_", ")" },
-    { "f32", "float",              "SparkGpuArgF32(p_", ")" },
-    { "u16", "uint16_t",           "SparkGpuArgBuf(&p_", ", 2u, 2u)" },
-    { "u8",  "uint8_t",            "SparkGpuArgU8(p_", ")" }
+    { "ptr", "SparkDeviceAddress", "SparkGpuArgP(p_", ")" }, { "u64", "uint64_t", "SparkGpuArgU64(p_", ")" },
+    { "u32", "uint32_t", "SparkGpuArgU32(p_", ")" }, { "i32", "int32_t", "SparkGpuArgU32((uint32_t)p_", ")" },
+    { "f32", "float", "SparkGpuArgF32(p_", ")" }, { "u16", "uint16_t", "SparkGpuArgBuf(&p_", ", 2u, 2u)" },
+    { "u8", "uint8_t", "SparkGpuArgU8(p_", ")" }
 }; static const ParamTypeInfo *find_param_type(const char *pk) {
     for (size_t i = 0u; i < ARRAY_LEN(kParamTypes); ++i) if (strcmp(pk, kParamTypes[i].kind) == 0) return &kParamTypes[i];
     return NULL; }
-static const char *c99_param_type(const char *pk) {
-    const ParamTypeInfo *pt = find_param_type(pk); return pt ? pt->ctype : "const void *"; }
+static const char *c99_param_type(const char *pk) { const ParamTypeInfo *pt = find_param_type(pk); return pt ? pt->ctype : "const void *"; }
+static void check_unique_cids(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *images, size_t count, char **out_cids, Skl2Map *out_map) {
+    for (size_t i = 0u; i < count; ++i) {
+        char tmp[256]; skl2_cid(images[i]->name, tmp, sizeof(tmp));
+        if (skl2_map_has(out_map, tmp)) skl2_fail(err, "E_DUP_DEF", "<header>", 1, "C identifier collision on kernel '%s' ('%s')", images[i]->name, tmp);
+        char *dup = skl2_arena_strdup(a, tmp); skl2_map_set(out_map, dup, (void *)1); if (out_cids) out_cids[i] = dup; } }
 static void emit_name_array(Skl2Buf *out, const char *attr_pfx, const char *arr_name, Skl2KernelImage *const *images, size_t count) {
     skl2_buf_printf(out, "static const char *const %s%s[%zu] = { ", attr_pfx, arr_name, count ? count : 1u);
     for (size_t i = 0u; i < count; ++i) skl2_buf_printf(out, "%s\"%s\"", i ? ", " : "", images[i]->name);
@@ -1609,15 +1610,9 @@ void skl2_emit_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *imag
         const char *mn = plan->models.order[0]; skl2_cid_upper(mn, guard, sizeof(guard));
         emit_kv_defines(a, err, &mdefs, ((Skl2ResolvedModel *)skl2_map_get(&plan->models, mn))->spec, guard, 0, 0); }
     Skl2Map img_cids = {0}; char **cids = ARENA_ARR(a, char *, count ? count : 1u);
-    for (size_t i = 0u; i < count; ++i) {
-        char tmp[256]; skl2_cid(images[i]->name, tmp, sizeof(tmp));
-        if (skl2_map_has(&img_cids, tmp)) skl2_fail(err, "E_DUP_DEF", "<header>", 1, "C identifier collision on kernel '%s' ('%s')", images[i]->name, tmp);
-        cids[i] = skl2_arena_strdup(a, tmp); skl2_map_set(&img_cids, cids[i], (void *)1); }
-    skl2_buf_printf(out,
-        "#ifndef SKL2_%s_H\n#define SKL2_%s_H\n#include <stdint.h>\n#include <string.h>\n#include \"sparkpipe/spark_device.h\"\n"
-        "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
-        "#if defined(__GNUC__) || defined(__clang__)\n#define SKL2_INLINE static inline __attribute__((unused))\n#else\n#define SKL2_INLINE static inline\n#endif\n"
-        "#define SKL2_%s_ARCH \"%s\"\n", guard, guard, guard, arch);
+    check_unique_cids(a, err, images, count, cids, &img_cids);
+    skl2_buf_printf(out, "#ifndef SKL2_%s_H\n#define SKL2_%s_H\n#include <stdint.h>\n#include <string.h>\n#include \"sparkpipe/spark_device.h\"\n"
+        "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#if defined(__GNUC__) || defined(__clang__)\n#define SKL2_INLINE static inline __attribute__((unused))\n#else\n#define SKL2_INLINE static inline\n#endif\n#define SKL2_%s_ARCH \"%s\"\n", guard, guard, guard, arch);
     if (mdefs.len) skl2_buf_push(out, mdefs.data, mdefs.len);
     skl2_buf_free(&mdefs); skl2_buf_puts(out, "typedef enum Skl2KernelOrdinal { ");
     for (size_t i = 0u; i < count; ++i) skl2_buf_printf(out, "SKL2_ORD_%s = %zu, ", cids[i], i);
@@ -1686,39 +1681,26 @@ void skl2_emit_embedded_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *co
     const char *canon_arch = arch ? arch : "sm_121a"; (void)sklc_arch_info(arch, NULL, &canon_arch, NULL);
     char up[128], names_id[160]; skl2_cid_upper(prefix, up, sizeof(up));
     snprintf(names_id, sizeof(names_id), "k%sNames", prefix); const char *u = "__attribute__((unused)) ";
-    Skl2Map seen_cid = {0};
-    for (size_t i = 0u; i < count; ++i) {
-        char cid[256]; skl2_cid(images[i]->name, cid, sizeof(cid));
-        if (skl2_map_has(&seen_cid, cid)) skl2_fail(err, "E_DUP_DEF", "<header>", 1, "C identifier collision on kernel '%s' ('%s')", images[i]->name, cid);
-        skl2_map_set(&seen_cid, skl2_arena_strdup(a, cid), (void *)1); }
-    skl2_map_free(&seen_cid);
+    Skl2Map seen_cid = {0}; char **cids = ARENA_ARR(a, char *, count ? count : 1u);
+    check_unique_cids(a, err, images, count, cids, &seen_cid); skl2_map_free(&seen_cid);
     skl2_buf_printf(out, "#ifndef %s_EMBEDDED_H\n#define %s_EMBEDDED_H\n#include <stdint.h>\nenum %sId { ", up, up, prefix);
-    for (size_t i = 0u; i < count; ++i) {
-        char cid[256]; skl2_cid(images[i]->name, cid, sizeof(cid)); skl2_buf_printf(out, "%s_%s = %zu, ", up, cid, i); }
+    for (size_t i = 0u; i < count; ++i) skl2_buf_printf(out, "%s_%s = %zu, ", up, cids[i], i);
     skl2_buf_printf(out, "%s_COUNT = %zu };\n", up, count); emit_name_array(out, u, names_id, images, count);
     emit_hex_decl(out, u, prefix, "Cubin", cubin, cubin_len, 0);
     emit_hex_decl(out, u, prefix, "Manifest", (const uint8_t *)manifest, manifest_len, 1);
     skl2_buf_puts(out, "#ifdef SPARKPIPE_SPARK_GPU_H\n"); emit_abi_check_fn(out, prefix, images, count); skl2_buf_printf(out,
-        "#ifdef SPARKPIPE_DEVICE_NVRM\n"
-        "struct SparkNvrmBundle;\n"
-        "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
+        "#ifdef SPARKPIPE_DEVICE_NVRM\nstruct SparkNvrmBundle;\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
         "struct SparkNvrmBundle *SparkNvrmBundleAcquireEmbedded(const char *prefix, const char *arch, const char *const *names, uint32_t kernel_count, const void **key_io, const uint8_t **cubin_io, uint64_t *cubin_bytes_io, const char **manifest_io, uint64_t *manifest_bytes_io);\n"
-        "void SparkNvrmBundleRelease(struct SparkNvrmBundle *bundle);\n"
-        "#ifdef __cplusplus\n}\n#endif\n"
-        "#endif\n"
+        "void SparkNvrmBundleRelease(struct SparkNvrmBundle *bundle);\n#ifdef __cplusplus\n}\n#endif\n#endif\n"
         "SPARK_GPU_AI SparkGpuError %sLaunchArgs(uint32_t id, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t dep, size_t sh, SparkGpuStream s, const SparkGpuArg *a, uint32_t n) { %sCheckArgs(id, a, n); const void *k = k%sCubin; const uint8_t *c = k%sCubin; uint64_t cb = (uint64_t)sizeof(k%sCubin); const char *m = (const char *)k%sManifest; uint64_t mb = (uint64_t)sizeof(k%sManifest) - 1u;\n"
-        "#ifdef SPARKPIPE_DEVICE_NVRM\n"
-        "struct SparkNvrmBundle *b = SparkNvrmBundleAcquireEmbedded(\"%s\", \"%s\", k%sNames, (uint32_t)%s_COUNT, &k, &c, &cb, &m, &mb);\n"
+        "#ifdef SPARKPIPE_DEVICE_NVRM\nstruct SparkNvrmBundle *b = SparkNvrmBundleAcquireEmbedded(\"%s\", \"%s\", k%sNames, (uint32_t)%s_COUNT, &k, &c, &cb, &m, &mb);\n"
         "SparkGpuError e = SparkGpuLaunchArgs(k, c, cb, m, mb, k%sNames, (uint32_t)%s_COUNT, id, gx, gy, gz, bx, 1u, 1u, dep, sh, s, a, n);\n"
-        "if (b != 0) SparkNvrmBundleRelease(b);\n"
-        "return e; }\n"
-        "#else\n"
-        "return SparkGpuLaunchArgs(k, c, cb, m, mb, k%sNames, (uint32_t)%s_COUNT, id, gx, gy, gz, bx, 1u, 1u, dep, sh, s, a, n); }\n"
-        "#endif\n"
+        "if (b != 0) SparkNvrmBundleRelease(b);\nreturn e; }\n#else\n"
+        "return SparkGpuLaunchArgs(k, c, cb, m, mb, k%sNames, (uint32_t)%s_COUNT, id, gx, gy, gz, bx, 1u, 1u, dep, sh, s, a, n); }\n#endif\n"
         "#define %s_LAUNCH(id, gx, gy, gz, bx, dep, sh, s, ...) %sLaunchArgs((id), (gx), (gy), (gz), (bx), (dep), (sh), (s), (const SparkGpuArg[]){ __VA_ARGS__ }, (uint32_t)(sizeof((const SparkGpuArg[]){ __VA_ARGS__ }) / sizeof(SparkGpuArg)))\n",
         prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, canon_arch, prefix, up, prefix, up, prefix, up, up, prefix);
     for (size_t i = 0u; i < count; ++i) {
-        const Skl2KernelImage *k = images[i]; char cid[256]; skl2_cid(k->name, cid, sizeof(cid));
+        const Skl2KernelImage *k = images[i]; const char *cid = cids[i];
         skl2_buf_printf(out, "static inline %sSparkGpuError %s_%s(uint32_t gx, uint32_t gy, uint32_t gz, size_t sh, uint32_t dep, SparkGpuStream s", u, prefix, cid);
         for (size_t p = 0u; p < k->param_count; ++p) {
             const char *ct = strcmp(k->params[p].kind, "ptr") == 0 ? "const void *" : c99_param_type(k->params[p].kind);

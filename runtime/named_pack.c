@@ -3,6 +3,7 @@
 #include "sparkpipe/spark_json.h"
 
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,32 +37,27 @@ static SparkStatus SparkNamedPackReadManifest(const char *path, SparkNamedPack *
 	SparkStatus status;
 	int32_t fd = open(path, O_RDONLY);
 	if ( fd < 0 ) return(SPARK_STATUS_IO_ERROR);
-	if ( fstat(fd, &stat_buffer) != 0 || pread(fd, header, sizeof(header), 0) != (ssize_t)sizeof(header) ) {
-		(void)close(fd);
-		return(SPARK_STATUS_IO_ERROR);
+	if ( fstat(fd, &stat_buffer) != 0 || stat_buffer.st_size < 0 || pread(fd, header, sizeof(header), 0) != (ssize_t)sizeof(header) ) {
+		(void)close(fd); return(SPARK_STATUS_IO_ERROR);
 	}
 	pack->file_bytes = (uint64_t)stat_buffer.st_size;
 	pack->magic = SparkNamedPackReadU32Le(header);
 	pack->version = SparkNamedPackReadU32Le(header + 4u);
 	manifest_bytes = SparkNamedPackReadU64Le(header + 8u);
-	if ( pack->magic != magic || pack->version != version || manifest_bytes == 0u ||
-		sizeof(header) + manifest_bytes > pack->file_bytes ) {
-		(void)close(fd);
-		return(SPARK_STATUS_VALIDATION_FAILED);
+	if ( pack->magic != magic || pack->version != version || manifest_bytes == 0u || pack->file_bytes < sizeof(header) ||
+		manifest_bytes > pack->file_bytes - sizeof(header) || manifest_bytes > (uint64_t)SSIZE_MAX || manifest_bytes > (uint64_t)SIZE_MAX ) {
+		(void)close(fd); return(SPARK_STATUS_VALIDATION_FAILED);
 	}
 	manifest_text = (char *)malloc((size_t)manifest_bytes);
-	if ( manifest_text == 0 ) {
-		(void)close(fd);
-		return(SPARK_STATUS_CAPACITY_EXCEEDED);
-	}
+	if ( manifest_text == 0 ) { (void)close(fd); return(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	if ( pread(fd, manifest_text, (size_t)manifest_bytes, (off_t)sizeof(header)) != (ssize_t)manifest_bytes ) {
-		free(manifest_text);
-		(void)close(fd);
-		return(SPARK_STATUS_IO_ERROR);
+		free(manifest_text); (void)close(fd); return(SPARK_STATUS_IO_ERROR);
 	}
 	(void)close(fd);
 	base = sizeof(header) + manifest_bytes;
-	pack->payload_base = base + (alignment - (base % alignment)) % alignment;
+	uint64_t pad = (alignment - (base % alignment)) % alignment;
+	if ( pad > UINT64_MAX - base ) { free(manifest_text); return(SPARK_STATUS_VALIDATION_FAILED); }
+	pack->payload_base = base + pad;
 	status = SparkJsonParseText(manifest_text, (size_t)manifest_bytes, &pack->private_state->document);
 	free(manifest_text);
 	return(status);
@@ -135,7 +131,8 @@ SparkStatus SparkNamedPackEntryLoad(const SparkNamedPack *pack, const char *name
 		if ( element < 0 || SparkJsonGetUInt32(document, element, &entry->shape[index]) != SPARK_STATUS_OK )
 			return(SPARK_STATUS_VALIDATION_FAILED);
 	}
-	if ( pack->payload_base + entry->payload_offset + entry->bytes > pack->file_bytes )
+	if ( pack->payload_base > pack->file_bytes || entry->payload_offset > pack->file_bytes - pack->payload_base ||
+		entry->bytes > pack->file_bytes - pack->payload_base - entry->payload_offset )
 		return(SPARK_STATUS_VALIDATION_FAILED);
 	return(SPARK_STATUS_OK);
 }

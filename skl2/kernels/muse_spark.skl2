@@ -593,12 +593,12 @@ instantiate draft_ms_split_gqa64_tpl<2> as draft_ms_split_gqa64_dflash2_256;
     global u16* input, global f32* inverse, global u32* positions, global u16* output,
     global u16* cache_buf, global u64* draft_cache_ptr, global u32* draft_block_at_ptr,
     u64 layer_off, u32 heads, u32 window, u32 cols, u32 use_ring, f32 eps) {
-    shared f32 sh_n[66]; acqbulk();
+    shared f32 sh_n[64]; shared f32 sh_red[2]; acqbulk();
     reg u32 row = 0; reg u32 head = 0; u32_divmod(ctaid_x(), heads, row, head);
     reg u32 tid = tid_x(); reg u32 lane = lane_id(); reg u32 wid = warp_id();
     reg f32 v = bf16_lo(ldg16_persist(ptr_add(input, ((row * heads + head) << 6) + tid, 2)));
-    reg f32 sq = v * v; warp_sum_down(sq); if (lane == 0) { sts32(sh_n, 64 + wid, sq); } barrier();
-    reg f32 inv = 0.0f; rsqrt_exact_div(lds32(sh_n, 64) + lds32(sh_n, 65), 64.0f, eps, inv);
+    reg f32 sq = v * v; warp_sum_down(sq); if (lane == 0) { sts32(sh_red, wid, sq); } barrier();
+    reg f32 inv = 0.0f; rsqrt_exact_div(lds32(sh_red, 0) + lds32(sh_red, 1), 64.0f, eps, inv);
     sts32(sh_n, tid, v * inv); barrier();
     reg u32 pos = ldg32_persist(ptr_add(positions, row, 4));
     reg u32 pair = tid >> 1; reg f32 sn = 0.0f; reg f32 cs = 0.0f;

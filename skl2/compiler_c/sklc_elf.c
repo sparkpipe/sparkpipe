@@ -275,33 +275,24 @@ void sklc_build_manifest(Skl2KernelImage *const *images, size_t count, const uin
     }
     skl2_xfree(sorted);
 }
-static void check_fixed_str(Skl2Err *err, const char *s, size_t n) {
-    if (n > 64u || strlen(s != NULL ? s : "") >= n)
-        skl2_fail(err, "E_ELF", "<elf>", 1, "bundle header field truncated: %s", s != NULL ? s : "");
-}
-static void push_fixed_str(Skl2Buf *b, const char *s, size_t n) {
-    char tmp[64]; memset(tmp, 0, sizeof(tmp));
-    snprintf(tmp, n, "%s", s != NULL ? s : "");
-    skl2_buf_push(b, tmp, n);
-}
+static void push_checked_str(Skl2Err *err, Skl2Buf *b, const char *s, size_t n) {
+    if (n > 64u || strlen(s != NULL ? s : "") >= n) skl2_fail(err, "E_ELF", "<elf>", 1, "bundle header field truncated: %s", s != NULL ? s : "");
+    char tmp[64] = {0}; snprintf(tmp, n, "%s", s != NULL ? s : ""); skl2_buf_push(b, tmp, n); }
 void sklc_emit_bundle(Skl2Err *err, Skl2KernelImage *const *images, size_t count, const uint8_t *cubin, size_t cubin_len,
                       const char *manifest, size_t manifest_len, const char *arch, const char *prim_name, const char *prim_version, Skl2Buf *out_bundle) {
     const char *canon = "sm_121a";
     if (!sklc_arch_info(arch, NULL, &canon, NULL)) skl2_fail(err, "E_ARCH", "<cli>", 1, "unsupported arch: %s", arch);
     if (count == 0u || count > SPARK_SKL2_BUNDLE_MAX_KERNELS || manifest_len == 0u || cubin_len == 0u)
         skl2_fail(err, "E_ELF", "<elf>", 1, "bundle kernel/payload counts out of bounds");
-    check_fixed_str(err, canon, SPARK_SKL2_BUNDLE_ARCH_LEN);
-    check_fixed_str(err, prim_name, SPARK_SKL2_BUNDLE_NAME_LEN);
-    check_fixed_str(err, prim_version, SPARK_SKL2_BUNDLE_VER_LEN);
     Skl2Buf kt; skl2_buf_init(&kt);
     for (size_t i = 0u; i < count; ++i) { skl2_buf_push(&kt, images[i]->name, strlen(images[i]->name)); skl2_buf_push_u8(&kt, 0u); }
     static const uint8_t kMagic[SPARK_SKL2_BUNDLE_MAGIC_LEN] = { 'S', 'K', 'L', '2', 'B', 'I', 'N', '\0' };
     size_t base_off = out_bundle->len;
     skl2_buf_push(out_bundle, kMagic, sizeof(kMagic));
     skl2_buf_push_u32(out_bundle, SPARK_SKL2_BUNDLE_VERSION); skl2_buf_push_u32(out_bundle, (uint32_t)sizeof(SparkSkl2BundleHeader));
-    push_fixed_str(out_bundle, canon, SPARK_SKL2_BUNDLE_ARCH_LEN);
-    push_fixed_str(out_bundle, prim_name, SPARK_SKL2_BUNDLE_NAME_LEN);
-    push_fixed_str(out_bundle, prim_version, SPARK_SKL2_BUNDLE_VER_LEN);
+    push_checked_str(err, out_bundle, canon, SPARK_SKL2_BUNDLE_ARCH_LEN);
+    push_checked_str(err, out_bundle, prim_name, SPARK_SKL2_BUNDLE_NAME_LEN);
+    push_checked_str(err, out_bundle, prim_version, SPARK_SKL2_BUNDLE_VER_LEN);
     skl2_buf_push_zeros(out_bundle, SPARK_SHA256_DIGEST_BYTES);
     skl2_buf_push_u32(out_bundle, (uint32_t)count); skl2_buf_push_u32(out_bundle, (uint32_t)kt.len);
     skl2_buf_push_u64(out_bundle, (uint64_t)manifest_len + 1u); skl2_buf_push_u64(out_bundle, (uint64_t)cubin_len);

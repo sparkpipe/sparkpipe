@@ -848,7 +848,7 @@ instantiate route_util_256_tpl<0> as route_local_256; instantiate route_util_256
 @pdl @concept(route_topk) kernel[MOE_BLK256, 48] route_softmax_bf16_256(global u16* logits, global f32* probs, u32 width) {
     shared f32 s_red[8]; acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     reg u64 in_row = ptr_add(logits, row, width << 1); reg u64 out_row = ptr_add(probs, row, width << 2); reg f32 top = u32_as_f32(0xFF800000);
-    for (reg u32 i = tid; i < width; i += MOE_BLK256) { top = maxf(top, bf16_lo(ldg16_persist(ptr_add(in_row, i, 2)))); } block_reduce_max_exact(top, s_red, wid, lane, top);
+    for (reg u32 i = tid; i < width; i += MOE_BLK256) { top = maxf(top, bf16_lo(ldg16_persist(ptr_add(in_row, i, 2)))); } block_reduce_max_exact(top, s_red, wid, lane, top); barrier();
     reg f32 sum = 0.0f; for (reg u32 i = tid; i < width; i += MOE_BLK256) { reg f32 ev = 0.0f; exp_exact_f32(bf16_lo(ldg16_persist(ptr_add(in_row, i, 2))) - top, ev); sum = sum + ev; }
     block_reduce_sum_exact(sum, s_red, wid, lane, sum); reg f32 inv_s = 0.0f; rcp_nr1_f32(sum, inv_s);
     for (reg u32 i = tid; i < width; i += MOE_BLK256) { reg f32 ev = 0.0f; exp_exact_f32(bf16_lo(ldg16_persist(ptr_add(in_row, i, 2))) - top, ev); reg f32 q = 0.0f; div_nr1_f32(ev, sum, inv_s, q); stg32(ptr_add(out_row, i, 4), f32_as_u32(q)); }

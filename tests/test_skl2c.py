@@ -4523,7 +4523,234 @@ kernel[32, 32] k_reuse_fadd_hadd2(global u32* src, global u32* dst, f32 a, f32 b
     assert any(((h >> 58) & 0xF) == 0x4 for _, h in hadd2), "expected legal slot-2 reuse (0x4) on HADD2_F32_HALF"
 
 
+def test_cycle14_smem_war_ldc_narrow_and_issue_regressions():
+    expect_error(
+        """
+kernel[256, 48] k_bad_smem_war(global f32* src, global f32* dst, u32 n) {
+    shared f32 s_red[8];
+    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg f32 a = u32_as_f32(ldg32_persist(ptr_add(src, tid, 4)));
+    if (lane == 0) { sts32(s_red, wid, a); } barrier();
+    reg f32 sa = lds32(s_red, 0) + lds32(s_red, 1);
+    reg f32 b = a - sa;
+    if (lane == 0) { sts32(s_red, wid, b); } barrier();
+    if (tid == 0) { stg32(dst, f32_as_u32(lds32(s_red, 0))); }
+}
+""",
+        "E_SMEM_WAR",
+    )
+
+    ldc_src = """
+kernel[32, 32] k_ldc_lo_only(global u32* dst, u64 count) {
+    if (tid_x() == 0) { stg32(dst, u64_lo(count)); }
+}
+kernel[32, 32] k_ldc_hi_only(global u32* dst, u64 count) {
+    if (tid_x() == 0) { stg32(dst, u64_hi(count)); }
+}
+"""
+    ldc_secs, _ = compile_src(ldc_src)
+    for kn in (".text.k_ldc_lo_only", ".text.k_ldc_hi_only"):
+        ldcs = [(l, h) for l, h in dict(ldc_secs)[kn] if (l & 0xFFFF) == 0x7B82]
+        assert any((h & 0x0F00) == 0x0800 and ((l >> 38) & 0xFFFF) >= 0x388 for l, h in ldcs), (kn, ldcs)
+
+    spec_src = """
+kernel[32, 32] k_if_store_param(blob[64, 4] tbl, u32 idx, global u32* out) {
+    if (idx < 16) { stg32(out, param_u32(tbl, idx << 2)); }
+}
+kernel[32, 32] k_spec_param(blob[64, 4] tbl, u32 idx, global u32* out) {
+    reg u32 v = ((idx < 16) && (param_u32(tbl, idx << 2) != 0)) ? 11 : 22;
+    stg32(out, v);
+}
+kernel[32, 32] k_spec_stg(u32 valid, global u32* dst, global u32* out) {
+    reg u32 ok = (valid != 0) && (stg32(dst, 0xDEADBEEF) == 0);
+    stg32(out, ok);
+}
+kernel[32, 32] k_spec_ballot(u32 active, u32 x, global u32* out) {
+    reg u32 m = (active != 0) && (ballot(x > 0) != 0);
+    stg32(out, m);
+}
+"""
+    spec_secs = dict(compile_src(spec_src)[0])
+    for kn in (".text.k_if_store_param", ".text.k_spec_param"):
+        assert not any((l & 0xFFFF) == 0x7B82 and ((h >> 23) & 7) == 7 and not any((l2 & 0xFFF) == 0x947 for l2, _ in spec_secs[kn][:i]) for i, (l, h) in enumerate(spec_secs[kn]))
+    assert any((l & 0xFFF) == 0x947 for l, _ in spec_secs[".text.k_spec_stg"])
+    assert any((l & 0xFFF) == 0x947 for l, _ in spec_secs[".text.k_spec_ballot"])
+    gmem = bytearray(512)
+    struct.pack_into("<I", gmem, 128, 0xCAFEBABE)
+    cbank = bytearray(0x400)
+    struct.pack_into("<IQQ", cbank, 0x380, 0, 128, 256)
+    sim_sm121_lane(spec_secs[".text.k_spec_stg"], 0, cbank, gmem)
+    assert struct.unpack_from("<I", gmem, 128)[0] == 0xCAFEBABE
+    assert struct.unpack_from("<I", gmem, 256)[0] == 0
+
+    for kfile, kname, min_bars in (
+        ("moe_route.skl2", "route_softmax_bf16_256", 3),
+        ("hyperconn.skl2", "hy4_flash_engram_gate_add_256", 7),
+        ("head.skl2", "draft_topk_bf16_pass2_256", 4),
+        ("head.skl2", "draft_ds41_confidence_256", 3),
+        ("ernie55.skl2", "e55_dsa_idx_prep_wht_128", 5),
+        ("head.skl2", "draft_markov_pick_1024", 6),
+        ("mistral4.skl2", "m4_index_prep_store_128", 5),
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            cub = pathlib.Path(td) / "w.cubin"
+            r = run_skl2c(["--arch", "sm_121a", "--only", kname, str(SKL2_DIR / "kernels" / kfile), *(str(p) for p in sorted((SKL2_DIR / "stdlib").glob("*.skl2"))), "-o", str(cub)])
+            assert r.returncode == 0, (kname, r.stderr)
+            ins = dict(cubin_code(cub.read_bytes()))[f".text.{kname}"]
+            bars = sum(1 for l, _ in ins if (l & 0xFFF) == 0xB1D)
+            assert bars >= min_bars, (kname, bars, min_bars)
+
+    for kfile, kname in (
+        ("hyperconn.skl2", "hc_gate_256"),
+        ("hyperconn.skl2", "hc_add_256"),
+        ("norm_rope.skl2", "add_elements_pdl_exact_bf16x8"),
+        ("norm_rope.skl2", "lm_widen_bf16_to_f32_pdl"),
+        ("norm_rope.skl2", "lm_scale_elements_bf16_pdl"),
+        ("norm_rope.skl2", "lm_scale_elements_f32_pdl"),
+        ("stage_mem.skl2", "glm52_tap_scatter_256"),
+        ("stage_mem.skl2", "glm52_tap_scatter_add_256"),
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            cub = pathlib.Path(td) / "u64.cubin"
+            r = run_skl2c(["--arch", "sm_121a", "--only", kname, str(SKL2_DIR / "kernels" / kfile), *(str(p) for p in sorted((SKL2_DIR / "stdlib").glob("*.skl2"))), "-o", str(cub)])
+            assert r.returncode == 0, (kname, r.stderr)
+            ins = dict(cubin_code(cub.read_bytes()))[f".text.{kname}"]
+            assert any((l & 0xFFFF) == 0x7B82 and (h & 0x0F00) == 0x0A00 and ((l >> 38) & 0xFFFF) >= 0x388 for l, h in ins), f"expected live 64-bit scalar LDC.64 in {kname}"
+
+    with tempfile.TemporaryDirectory() as td:
+        td_p = pathlib.Path(td)
+        subprocess.run([
+            "make", "-s", "-j8",
+            "build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a",
+            "build/skl2_drafters_embedded.h", "build/skl2_linear_embedded.h", "build/skl2_norm_embedded.h",
+            "build/skl2_route_embedded.h", "build/skl2_nemotron_sigma_embedded.h", "build/skl2_minimax_m31_embedded.h",
+        ], cwd=str(ROOT), check=True)
+        tel_bin = td_p / "tel_san"
+        subprocess.run(["cc", "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-I.", "-Iinclude", "tools/sparkpipe_telemetryd.c", "-lm", "-o", str(tel_bin)], cwd=str(ROOT), check=True)
+        for bad_args in (["--interval", "nan"], ["--interval", "inf"], ["--interval", "-0.5"], ["--duration", "nan"], ["--duration", "-inf"], ["--duration", "-1"]):
+            tr = subprocess.run([str(tel_bin), "--out", str(td_p / "t.jsonl"), *bad_args], capture_output=True, text=True)
+            assert tr.returncode == 2, (bad_args, tr.returncode, tr.stderr)
+
+        pack_probe = td_p / "c14_pack_probe.c"
+        pack_bin = td_p / "c14_pack_probe"
+        pack_probe.write_text(
+            '#define main sparkpipe_pack_cli_main\n'
+            '#include "tools/sparkpipe_pack.c"\n'
+            '#undef main\n'
+            '#include <assert.h>\n'
+            'int main(void) {\n'
+            '    SpRankWriter ws[6]; memset(ws, 0, sizeof(ws));\n'
+            '    for (int i = 0; i < 6; ++i) ws[i].skip = true;\n'
+            '    uint16_t raw[64] = {0};\n'
+            '    SpTensorMeta tm; memset(&tm, 0, sizeof(tm));\n'
+            '    snprintf(tm.name, sizeof(tm.name), "model.layers.0.self_attn.sparse_indexer_w.weight");\n'
+            '    tm.dtype = SP_DTYPE_BF16; tm.ndim = 2u; tm.shape[0] = 8u; tm.shape[1] = 8u;\n'
+            '    assert(!SpStep5WriteTensor(ws, 6u, &tm, (const uint8_t *)raw, 64u));\n'
+            '    snprintf(tm.name, sizeof(tm.name), "model.layers.0.mlp.down_proj.weight");\n'
+            '    tm.shape[0] = 4u; tm.shape[1] = 7u;\n'
+            '    assert(!SpStep5WriteTensor(ws, 4u, &tm, (const uint8_t *)raw, 28u));\n'
+            '    snprintf(tm.name, sizeof(tm.name), "model.norm.weight");\n'
+            '    tm.ndim = 1u; tm.shape[0] = (UINT64_C(1) << 32) + 4u;\n'
+            '    assert(!SpStep5WriteTensor(ws, 1u, &tm, (const uint8_t *)raw, 4u));\n'
+            '    for (int i = 0; i < 6; ++i) free(ws[i].entries);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        fam_incs = [f"-I{p}" for p in sorted((ROOT / "model-families").glob("*/include"))] + [f"-I{p}" for p in sorted((ROOT / "modules").glob("*/include"))]
+        subprocess.run([
+            "cc", "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'tools'}", *fam_incs,
+            str(pack_probe), str(ROOT / "build" / "libsparkpipe_runtime.a"), str(ROOT / "build" / "libsparkpipe_core.a"),
+            "-lm", "-lpthread", "-o", str(pack_bin),
+        ], cwd=str(ROOT), check=True)
+        subprocess.run([str(pack_bin)], check=True)
+
+        rt_probe = td_p / "c14_rt_mod_probe.c"
+        rt_bin = td_p / "c14_rt_mod_probe"
+        rt_probe.write_text(
+            '#include <assert.h>\n#include <limits.h>\n#include <stdio.h>\n#include <string.h>\n'
+            '#include "sparkpipe/spark_named_pack.h"\n#include "sparkpipe/spark_row_file.h"\n'
+            '#define spark_drafter_module_interface nsig_mod_iface\n'
+            '#include "modules/nemotron_sigma_draft_stage/source/spark_nemotron_sigma_module.c"\n'
+            '#undef spark_drafter_module_interface\n'
+            '#define spark_drafter_module_interface ds41_mod_iface\n'
+            '#include "modules/dsv41_dspark_draft_stage/source/spark_dsv41_dspark_module.c"\n'
+            '#undef spark_drafter_module_interface\n'
+            '#define spark_drafter_module_interface msds_mod_iface\n'
+            '#include "modules/muse_spark_dspark_draft_stage/source/spark_muse_spark_dspark_module.c"\n'
+            '#undef spark_drafter_module_interface\n'
+            '#define spark_drafter_module_interface mm3d_mod_iface\n'
+            '#include "modules/minimax_m31_flash_dflash2_draft_stage/source/spark_minimax_m31_flash_dflash2_module.c"\n'
+            '#undef spark_drafter_module_interface\n'
+            'static void put32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; ++i) p[i] = (uint8_t)(v >> (8 * i)); }\n'
+            'static void put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; ++i) p[i] = (uint8_t)(v >> (8 * i)); }\n'
+            'int main(int argc, char **argv) {\n'
+            '    assert(argc == 2);\n'
+            '    char p1[512], p2[512], p3[512];\n'
+            '    snprintf(p1, sizeof(p1), "%s/bad_hdr.sp", argv[1]);\n'
+            '    snprintf(p2, sizeof(p2), "%s/bad_ent.sp", argv[1]);\n'
+            '    snprintf(p3, sizeof(p3), "%s/rows.bin", argv[1]);\n'
+            '    uint8_t h16[16]; put32(h16, SPARK_NAMED_PACK_MAGIC); put32(h16 + 4, 1u); put64(h16 + 8, UINT64_MAX - 8u);\n'
+            '    FILE *fp = fopen(p1, "wb"); assert(fp && fwrite(h16, 1, 16, fp) == 16); fclose(fp);\n'
+            '    SparkNamedPack np; assert(SparkNamedPackOpen(p1, SPARK_NAMED_PACK_MAGIC, 1u, 128u, &np) == SPARK_STATUS_VALIDATION_FAILED);\n'
+            '    put64(h16 + 8, UINT64_MAX); fp = fopen(p1, "wb"); assert(fp && fwrite(h16, 1, 16, fp) == 16); fclose(fp);\n'
+            '    assert(SparkNamedPackOpen(p1, SPARK_NAMED_PACK_MAGIC, 1u, 128u, &np) == SPARK_STATUS_VALIDATION_FAILED);\n'
+            '    const char *man = "{\\"tensors\\":{\\"w\\":{\\"offset\\":18446744073709551488,\\"bytes\\":64,\\"kind\\":\\"bf16\\",\\"shape\\":[32]}}}";\n'
+            '    uint8_t buf[256] = {0}; put32(buf, SPARK_NAMED_PACK_MAGIC); put32(buf + 4, 1u); put64(buf + 8, strlen(man)); memcpy(buf + 16, man, strlen(man));\n'
+            '    fp = fopen(p2, "wb"); assert(fp && fwrite(buf, 1, sizeof(buf), fp) == sizeof(buf)); fclose(fp);\n'
+            '    assert(SparkNamedPackOpen(p2, SPARK_NAMED_PACK_MAGIC, 1u, 128u, &np) == SPARK_STATUS_OK);\n'
+            '    SparkNamedPackEntry ent; assert(SparkNamedPackEntryLoad(&np, "w", &ent) == SPARK_STATUS_VALIDATION_FAILED);\n'
+            '    SparkNamedPackClose(&np);\n'
+            '    uint8_t rbuf[4096] = {0}; fp = fopen(p3, "wb"); assert(fp && fwrite(rbuf, 1, sizeof(rbuf), fp) == sizeof(rbuf)); fclose(fp);\n'
+            '    SparkRowFileOptions ro = {0, 4u, 16u, 4u, 1u, 1u}; SparkRowFile *rf = 0;\n'
+            '    assert(SparkRowFileOpen(p3, &ro, &rf) == SPARK_STATUS_OK);\n'
+            '    int64_t ids[2] = { INT64_MAX, -1 }; uint8_t out_r[32] = {0};\n'
+            '    assert(SparkRowFileFetch(rf, ids, 2u, -1, out_r, 16u) == SPARK_STATUS_OK);\n'
+            '    assert(SparkRowFileFetch(rf, ids, (uint64_t)(SIZE_MAX / 8u), 0, out_r, 16u) == SPARK_STATUS_CAPACITY_EXCEEDED);\n'
+            '    SparkRowFileClose(rf);\n'
+            '    const char *j_bad1 = "{\\"config\\":{\\"checkpoint_config\\":{\\"vocab_size\\":4294967297,\\"hidden_size\\":64,\\"intermediate_size\\":128,\\"num_hidden_layers\\":1,\\"num_attention_heads\\":4,\\"num_key_value_heads\\":4}}}";\n'
+            '    const char *j_bad2 = "{\\"config\\":{\\"checkpoint_config\\":{\\"vocab_size\\":1024,\\"hidden_size\\":64,\\"intermediate_size\\":128,\\"num_hidden_layers\\":1,\\"num_attention_heads\\":33554432,\\"num_key_value_heads\\":33554432,\\"head_dim\\":128}}}";\n'
+            '    for (int k = 0; k < 2; ++k) {\n'
+            '        const char *js = k == 0 ? j_bad1 : j_bad2; SparkJsonDocument d; SparkJsonDocumentReset(&d);\n'
+            '        assert(SparkJsonParseText(js, strlen(js), &d) == SPARK_STATUS_OK);\n'
+            '        NsigState ns; memset(&ns, 0, sizeof(ns));\n'
+            '        assert(NsigParseShape(&ns, &d) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '        SparkJsonDocumentDestroy(&d);\n'
+            '    }\n'
+            '    NsigState ns2; memset(&ns2, 0, sizeof(ns2)); ns2.seq_cap = 4096u;\n'
+            '    uint32_t dummy_toks[4] = {1, 2, 3, 4}; SparkTapStreamReaderFrame fr; memset(&fr, 0, sizeof(fr));\n'
+            '    fr.header.first_position = UINT64_MAX - 1u; fr.header.row_count = 4u; fr.tokens = dummy_toks;\n'
+            '    assert(NsigIngest(&ns2, &fr) == SPARK_STATUS_CAPACITY_EXCEEDED);\n'
+            '    Ds41State ds; Ds41Draft dsd; DsparkRingSequence rseq; SparkRowSampling smp;\n'
+            '    memset(&ds, 0, sizeof(ds)); memset(&dsd, 0, sizeof(dsd)); memset(&rseq, 0, sizeof(rseq)); memset(&smp, 0, sizeof(smp));\n'
+            '    ds.forward.host_draft = &dsd;\n'
+            '    assert(Ds41FillDraft(&ds, &rseq, 0u, UINT64_MAX - 1u, 0u, 4u, &smp) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    MsDsState ms; MsDsDraft msd; memset(&ms, 0, sizeof(ms)); memset(&msd, 0, sizeof(msd)); ms.forward.host_draft = &msd;\n'
+            '    assert(MsDsPrepare(&ms, &rseq, 0u, UINT64_MAX - 1u, 0u, &smp, 4u, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    Mm3DState mm; Mm3DDraft mmd; memset(&mm, 0, sizeof(mm)); memset(&mmd, 0, sizeof(mmd)); mm.forward.host_draft = &mmd;\n'
+            '    assert(Mm3DPrepare(&mm, &rseq, 0u, UINT64_MAX - 1u, 0u, &smp, 0u, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            "cc", "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-DSPARKPIPE_SKL2_HOST_LAUNCH",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'runtime'}", f"-I{ROOT / 'build'}", f"-I{ROOT / 'tests' / 'cuda_stub'}", *fam_incs,
+            str(rt_probe),
+            str(ROOT / "runtime" / "named_pack.c"), str(ROOT / "runtime" / "row_file.c"), str(ROOT / "runtime" / "json.c"),
+            str(ROOT / "src" / "spark_status.c"),
+            str(ROOT / "runtime" / "device" / "device.c"), str(ROOT / "runtime" / "device" / "program.c"),
+            str(ROOT / "tests" / "cuda_stub" / "device_stub.c"), str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+            str(ROOT / "build" / "libsparkpipe_model_common.a"), str(ROOT / "build" / "libsparkpipe_runtime.a"), str(ROOT / "build" / "libsparkpipe_core.a"),
+            "-lm", "-lpthread", "-o", str(rt_bin),
+        ], cwd=str(ROOT), check=True)
+        subprocess.run([str(rt_bin), str(td_p)], check=True)
+
+
 def main():
+    test_cycle14_smem_war_ldc_narrow_and_issue_regressions()
     test_fadd_and_hadd2_reuse_slots_legal()
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()

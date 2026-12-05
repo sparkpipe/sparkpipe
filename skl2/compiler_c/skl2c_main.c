@@ -52,41 +52,31 @@ int main(int argc, char **argv) {
     skl2_vec_init(&inputs); skl2_vec_init(&only_list); skl2_vec_init(&rename_list);
     skl2_vec_init(&model_list); skl2_vec_init(&prim_list);
     const struct { const char *a, *b; const char **dst; } str_opts[] = {
-        { "-o", "--output", &output }, { "--manifest", NULL, &manifest_path },
-        { "--arch", NULL, &arch }, { "--emit-model-manifest", NULL, &emit_model_manifest },
-        { "--emit-deps", NULL, &emit_deps }, { "--emit-c-header", NULL, &emit_c_header },
-        { "--emit-embedded-h", "--emit-header", &emit_embedded_h }, { "--emit-policy-h", NULL, &emit_policy_h },
-        { "--emit-bundle", NULL, &emit_bundle }, { "--fallback-include", NULL, &fallback_include },
-        { "--prefix", NULL, &prefix }, { "--audit-repo", NULL, &audit_repo_dir },
-        { "--verify-lock", NULL, &verify_lock_path }, { "--dump-ir", NULL, &dump_ir_path }
+        { "-o", "--output", &output }, { "--manifest", NULL, &manifest_path }, { "--arch", NULL, &arch },
+        { "--emit-model-manifest", NULL, &emit_model_manifest }, { "--emit-deps", NULL, &emit_deps },
+        { "--emit-c-header", NULL, &emit_c_header }, { "--emit-embedded-h", "--emit-header", &emit_embedded_h },
+        { "--emit-policy-h", NULL, &emit_policy_h }, { "--emit-bundle", NULL, &emit_bundle },
+        { "--fallback-include", NULL, &fallback_include }, { "--prefix", NULL, &prefix },
+        { "--audit-repo", NULL, &audit_repo_dir }, { "--verify-lock", NULL, &verify_lock_path }, { "--dump-ir", NULL, &dump_ir_path }
     }; const struct { const char *a; Skl2Vec *dst; } vec_opts[] = {
-        { "--only", &only_list }, { "--rename", &rename_list },
-        { "--model", &model_list }, { "--primitive", &prim_list }
-    };
+        { "--only", &only_list }, { "--rename", &rename_list }, { "--model", &model_list }, { "--primitive", &prim_list } };
     while (idx < argc) {
         const char *arg = argv[idx++]; int matched = 0;
-        for (size_t i = 0u; i < sizeof(str_opts) / sizeof(str_opts[0]); ++i) {
+        for (size_t i = 0u; i < sizeof(str_opts) / sizeof(str_opts[0]); ++i)
             if ((strcmp(arg, str_opts[i].a) == 0 || (str_opts[i].b != NULL && strcmp(arg, str_opts[i].b) == 0)) &&
-                idx < argc && !(argv[idx][0] == '-' && argv[idx][1] != '\0')) {
-                *str_opts[i].dst = argv[idx++]; matched = 1; break; } }
+                idx < argc && !(argv[idx][0] == '-' && argv[idx][1] != '\0')) { *str_opts[i].dst = argv[idx++]; matched = 1; break; }
         if (matched) continue;
-        for (size_t i = 0u; i < sizeof(vec_opts) / sizeof(vec_opts[0]); ++i) {
-            if (strcmp(arg, vec_opts[i].a) == 0 && idx < argc && argv[idx][0] != '-') {
-                skl2_vec_push(vec_opts[i].dst, argv[idx++]); matched = 1; break; } }
+        for (size_t i = 0u; i < sizeof(vec_opts) / sizeof(vec_opts[0]); ++i)
+            if (strcmp(arg, vec_opts[i].a) == 0 && idx < argc && argv[idx][0] != '-') { skl2_vec_push(vec_opts[i].dst, argv[idx++]); matched = 1; break; }
         if (matched) continue;
         if (strcmp(arg, "--check") == 0) check_flag = 1;
         else if (strcmp(arg, "--stats") == 0) stats_flag = 1;
         else if (arg[0] == '-') { fprintf(stderr, "skl2c: unknown or incomplete option: %s\n", arg); skl2_arena_free(&arena); return 2; }
-        else skl2_vec_push(&inputs, (void *)arg);
-    }
-    if (!sklc_arch_info(arch, NULL, &arch, NULL)) {
-        fprintf(stderr, "skl2c: invalid --arch: %s\n", arch); skl2_arena_free(&arena); return 2; }
-    if (!skl2_is_c_ident(prefix)) {
-        fprintf(stderr, "skl2c: invalid --prefix (must be C identifier): %s\n", prefix); skl2_arena_free(&arena); return 2; }
+        else skl2_vec_push(&inputs, (void *)arg); }
+    if (!sklc_arch_info(arch, NULL, &arch, NULL)) { fprintf(stderr, "skl2c: invalid --arch: %s\n", arch); skl2_arena_free(&arena); return 2; }
+    if (!skl2_is_c_ident(prefix)) { fprintf(stderr, "skl2c: invalid --prefix (must be C identifier): %s\n", prefix); skl2_arena_free(&arena); return 2; }
     err.has_jmp = 1;
-    if (setjmp(err.jmp) != 0) {
-        fprintf(stderr, "%s:%d: error[%s]: %s\n", err.file, err.line, err.code, err.msg); skl2_arena_free(&arena);
-        return 1; }
+    if (setjmp(err.jmp) != 0) { fprintf(stderr, "%s:%d: error[%s]: %s\n", err.file, err.line, err.code, err.msg); skl2_arena_free(&arena); return 1; }
     if (audit_repo_dir != NULL) {
         Skl2Buf out_json; skl2_buf_init(&out_json); skl2_audit_repo(&arena, &err, audit_repo_dir, &out_json);
         fwrite(out_json.data, 1u, out_json.len, stdout); skl2_buf_free(&out_json); skl2_arena_free(&arena); return 0; }

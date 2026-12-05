@@ -448,6 +448,7 @@ macro e55_norm_rope_512(p0, p1, norm_w, inv_freq, rope_pos_f, eps, s_red, s_out,
         reg f32 sum_all = lds32(s_red, 0) + lds32(s_red, 1) + lds32(s_red, 2) + lds32(s_red, 3);
         reg f32 df = kv - sum_all * 0.0078125f;
         reg f32 wsq = warp_sum(df * df);
+        barrier();
         if (lane_id() == 0) { sts32(s_red, warp_id(), wsq); }
         barrier();
         reg f32 sq_all = lds32(s_red, 0) + lds32(s_red, 1) + lds32(s_red, 2) + lds32(s_red, 3);

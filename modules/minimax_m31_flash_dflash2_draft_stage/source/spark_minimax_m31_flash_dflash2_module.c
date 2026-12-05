@@ -222,7 +222,7 @@ static SparkStatus Mm3DPrepare(Mm3DState *st, DsparkRingSequence *seq, uint32_t 
 	const SparkRowSampling *samp, uint32_t tree, uint32_t *spl_out)
 {
 	Mm3DDraft *d = st->forward.host_draft;
-	if ( anchor >= MM3D_VOCAB || pos + MM3D_BLOCK > UINT32_MAX ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( anchor >= MM3D_VOCAB || pos > UINT32_MAX - MM3D_BLOCK ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(d, 0, offsetof(Mm3DDraft, valid));
 	d->cache = seq->cache;
 	for ( uint32_t r = 0u; r < MM3D_BLOCK; r++ ) d->positions[r] = (uint32_t)(pos + r);

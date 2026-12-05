@@ -59,56 +59,49 @@ static SparkStatus NsigAsyncCopy(void *dst, const void *src, size_t bytes, Spark
 
 static SparkStatus NsigLoadManifest(const char *path, SparkJsonDocument *doc, uint64_t *payload_base)
 {
-	uint8_t hdr[16];
-	uint32_t magic = 0u, ver = 0u;
-	uint64_t bytes = 0u;
-	char *txt;
-	SparkStatus st;
+	uint8_t hdr[16]; uint32_t magic = 0u, ver = 0u; uint64_t bytes = 0u; char *txt; SparkStatus st;
 	FILE *f = fopen(path, "rb");
 	if ( f == 0 ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
 	if ( fread(hdr, sizeof(uint8_t), sizeof(hdr), f) != sizeof(hdr) ) { (void)fclose(f); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
 	memcpy(&magic, hdr, sizeof(magic));
 	memcpy(&ver, hdr + sizeof(magic), sizeof(ver));
 	memcpy(&bytes, hdr + sizeof(magic) + sizeof(ver), sizeof(bytes));
-	if ( (magic != SPARK_NAMED_PACK_MAGIC && magic != DSPARK_PACK_MAGIC) || ver != 1u || bytes == 0u || bytes > (UINT64_C(64) << 20) )
-	{
-		(void)fclose(f);
-		SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
+	if ( (magic != SPARK_NAMED_PACK_MAGIC && magic != DSPARK_PACK_MAGIC) || ver != 1u || bytes == 0u || bytes > (UINT64_C(64) << 20) ) {
+		(void)fclose(f); SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 	}
 	txt = (char *)malloc((size_t)bytes);
 	if ( txt == 0 || fread(txt, sizeof(uint8_t), (size_t)bytes, f) != (size_t)bytes ) { free(txt); (void)fclose(f); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
 	(void)fclose(f);
-	st = SparkJsonParseText(txt, (size_t)bytes, doc);
-	free(txt);
+	st = SparkJsonParseText(txt, (size_t)bytes, doc); free(txt);
 	*payload_base = (sizeof(hdr) + bytes + SPARK_NAMED_PACK_ALIGNMENT - 1u) / SPARK_NAMED_PACK_ALIGNMENT * SPARK_NAMED_PACK_ALIGNMENT;
 	if ( st != SPARK_STATUS_OK ) SPARK_FAIL(st);
 	return SPARK_STATUS_OK;
 }
 
-static uint32_t NsigGetU32Opt(const SparkJsonDocument *d, int32_t o, const char *n, uint32_t fb)
+static uint32_t NsigGetU32Opt(const SparkJsonDocument *d, int32_t o, const char *n, uint32_t fb, bool *ok)
 {
-	uint64_t v = fb;
-	int32_t t = DsparkMember(d, o, n);
-	if ( t >= 0 && SparkJsonGetUInt64(d, t, &v) == SPARK_STATUS_OK ) return (uint32_t)v;
-	return fb;
+	uint64_t v = fb; int32_t t = DsparkMember(d, o, n);
+	if ( t < 0 ) return fb;
+	if ( SparkJsonGetUInt64(d, t, &v) != SPARK_STATUS_OK || v > UINT32_MAX ) { *ok = false; return 0u; }
+	return (uint32_t)v;
 }
 
 static bool NsigGetBoolOpt(const SparkJsonDocument *d, int32_t o, const char *n, bool fb)
 {
-	bool v = fb;
-	int32_t t = DsparkMember(d, o, n);
-	if ( t >= 0 && SparkJsonGetBoolean(d, t, &v) == SPARK_STATUS_OK ) return v;
-	return fb;
+	bool v = fb; int32_t t = DsparkMember(d, o, n);
+	return (t >= 0 && SparkJsonGetBoolean(d, t, &v) == SPARK_STATUS_OK) ? v : fb;
 }
 
 static SparkStatus NsigParseRope(NsigState *st, const SparkJsonDocument *doc, int32_t ckpt)
 {
 	int32_t rp = DsparkMember(doc, ckpt, "rope_parameters");
 	double theta, factor, orig_max, bfast, bslow, mscale_v, mscale_all, eff_factor;
+	bool ok = true;
 	if ( rp < 0 ) rp = DsparkMember(doc, ckpt, "rope_scaling");
 	theta = (double)DsparkGetFloatOpt(doc, rp, "rope_theta", DsparkGetFloatOpt(doc, ckpt, "rope_theta", 1000000.0f));
 	factor = (double)DsparkGetFloatOpt(doc, rp, "factor", 16.0f);
-	st->orig_max_pos = NsigGetU32Opt(doc, rp, "original_max_position_embeddings", 16384u);
+	st->orig_max_pos = NsigGetU32Opt(doc, rp, "original_max_position_embeddings", 16384u, &ok);
+	if ( !ok ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	orig_max = (double)(st->orig_max_pos != 0u ? st->orig_max_pos : 16384u);
 	bfast = (double)DsparkGetFloatOpt(doc, rp, "beta_fast", 32.0f);
 	bslow = (double)DsparkGetFloatOpt(doc, rp, "beta_slow", 1.0f);
@@ -127,29 +120,30 @@ static SparkStatus NsigParseShape(NsigState *st, const SparkJsonDocument *doc)
 	const int32_t cfg = DsparkMember(doc, SparkJsonGetRootToken(doc), "config");
 	const int32_t ckpt = DsparkMember(doc, cfg, "checkpoint_config");
 	int32_t nf_tok;
+	bool ok = true;
 	if ( ckpt < 0 ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	st->vocab = NsigGetU32Opt(doc, ckpt, "vocab_size", 0u);
-	st->hidden = NsigGetU32Opt(doc, ckpt, "hidden_size", 0u);
-	st->inter = NsigGetU32Opt(doc, ckpt, "intermediate_size", 0u);
-	st->num_layers = NsigGetU32Opt(doc, ckpt, "num_hidden_layers", 0u);
-	st->heads = NsigGetU32Opt(doc, ckpt, "num_attention_heads", 0u);
-	st->kv_heads = NsigGetU32Opt(doc, ckpt, "num_key_value_heads", 0u);
-	st->head_dim = NsigGetU32Opt(doc, ckpt, "head_dim", 128u);
-	st->embed_dim = NsigGetU32Opt(doc, ckpt, "embed_dim", 16u);
-	st->block_size = NsigGetU32Opt(doc, ckpt, "block_size", 32u);
-	st->max_pos = NsigGetU32Opt(doc, ckpt, "max_position_embeddings", 4096u);
+	st->vocab = NsigGetU32Opt(doc, ckpt, "vocab_size", 0u, &ok);
+	st->hidden = NsigGetU32Opt(doc, ckpt, "hidden_size", 0u, &ok);
+	st->inter = NsigGetU32Opt(doc, ckpt, "intermediate_size", 0u, &ok);
+	st->num_layers = NsigGetU32Opt(doc, ckpt, "num_hidden_layers", 0u, &ok);
+	st->heads = NsigGetU32Opt(doc, ckpt, "num_attention_heads", 0u, &ok);
+	st->kv_heads = NsigGetU32Opt(doc, ckpt, "num_key_value_heads", 0u, &ok);
+	st->head_dim = NsigGetU32Opt(doc, ckpt, "head_dim", 128u, &ok);
+	st->embed_dim = NsigGetU32Opt(doc, ckpt, "embed_dim", 16u, &ok);
+	st->block_size = NsigGetU32Opt(doc, ckpt, "block_size", 32u, &ok);
+	st->max_pos = NsigGetU32Opt(doc, ckpt, "max_position_embeddings", 4096u, &ok);
 	st->eps = DsparkGetFloatOpt(doc, ckpt, "rms_norm_eps", 1.0e-5f);
 	st->use_selfcond = NsigGetBoolOpt(doc, ckpt, "replaid_selfcond", true);
 	st->disable_prior = NsigGetBoolOpt(doc, ckpt, "replaid_disable_output_prior", false);
 	st->disable_time = NsigGetBoolOpt(doc, ckpt, "replaid_disable_time_conditioning", false);
 	st->has_ar_head = NsigGetBoolOpt(doc, ckpt, "include_ar_head", false);
-	st->native_nfe = NsigGetU32Opt(doc, ckpt, "native_nfe", NSIG_DEFAULT_NFE);
+	st->native_nfe = NsigGetU32Opt(doc, ckpt, "native_nfe", NSIG_DEFAULT_NFE, &ok);
 	nf_tok = DsparkMember(doc, ckpt, "native_family");
 	st->is_phased_dmd = (nf_tok >= 0 && SparkJsonStringEquals(doc, nf_tok, "phased_dmd"));
 	if ( st->native_nfe == 0u ) st->native_nfe = NSIG_DEFAULT_NFE;
-	if ( st->vocab == 0u || st->hidden == 0u || (st->hidden & 7u) != 0u || st->inter == 0u || (st->inter & 7u) != 0u ||
+	if ( !ok || st->vocab == 0u || st->hidden == 0u || (st->hidden & 7u) != 0u || st->inter == 0u || (st->inter & 7u) != 0u ||
 		st->num_layers == 0u || st->heads == 0u || st->kv_heads == 0u || (st->heads % st->kv_heads) != 0u ||
-		st->head_dim != 128u || st->embed_dim != 16u || st->block_size < NSIG_MIN_BLOCK || st->block_size > NSIG_MAX_BLOCK )
+		st->head_dim != 128u || st->heads > UINT32_MAX / st->head_dim || st->embed_dim != 16u || st->block_size < NSIG_MIN_BLOCK || st->block_size > NSIG_MAX_BLOCK )
 		SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	st->q_width = st->heads * st->head_dim;
 	st->kv_width = st->kv_heads * st->head_dim;
@@ -481,7 +475,7 @@ static SparkStatus NsigIngest(void *opaque, const SparkTapStreamReaderFrame *fr)
 	NsigSequence *seq;
 	if ( st == 0 || fr == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( fr->header.row_count == 0u || fr->tokens == 0 ) return SPARK_STATUS_OK;
-	if ( fr->header.first_position + fr->header.row_count > st->seq_cap ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( fr->header.row_count > st->seq_cap || fr->header.first_position > st->seq_cap - fr->header.row_count ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	seq = NsigFindOrClaimSeq(st, fr->header.sequence_id);
 	if ( fr->header.first_position == 0u || (seq->context_len != 0u && (seq->control_generation != fr->header.control_generation || seq->request_id != fr->header.request_id)) )
 		NsigSeqTrim(seq, 0u);

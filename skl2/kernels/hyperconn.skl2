@@ -525,7 +525,7 @@ instantiate hc_post_scalar4_tpl<0> as draft_ds41_hc_post_256; instantiate hc_pos
     preexit(); }
 instantiate hc_stream_util_tpl<0, 32> as hc_expand_streams_256; instantiate hc_stream_util_tpl<1, 48> as hc_streams_mean_256;
 @pdl @concept(elementwise) template kernel[HC_BLK256, 40] hc_elem1d_tpl<IS_ADD>(global u32* p0, if (IS_ADD == 1) global u32* p1, if (IS_ADD == 1) global u32* p2, u64 elements, if (IS_ADD == 0) f32 divisor) {
-    acqbulk(); reg u32 vecs = elements[0] >> 3; reg f32 inv_d = 0.0f; if constexpr (IS_ADD == 0) { rcp_nr1_f32(divisor, inv_d); }
+    acqbulk(); reg u32 vecs = u64_lo(elements >> 3); reg f32 inv_d = 0.0f; if constexpr (IS_ADD == 0) { rcp_nr1_f32(divisor, inv_d); }
     for (reg u32 v = ctaid_x() * HC_BLK256 + tid_x(); v < vecs; v += grid_x() * HC_BLK256) {
         reg u32x4 sv = ldg128_stream(ptr_add(p0, v, 16));
         if constexpr (IS_ADD == 0) { unroll (k = 0..4) { reg f32 o0 = 0.0f; reg f32 o1 = 0.0f; hyper_gate_f32(bf16_lo(sv[k]), divisor, inv_d, o0); hyper_gate_f32(bf16_hi(sv[k]), divisor, inv_d, o1); sv[k] = pack_bf16x2(o0, o1); } }
@@ -592,7 +592,7 @@ instantiate hc_sinkhorn_row_4_32_tpl<0> as hc_sinkhorn_row_4_32; instantiate hc_
         reg f32 vv = bf16_lo(f32_to_bf16(bf16_lo(ldg16_persist(ptr_add(vrow, d, 2))) + bf16_lo(ldg16_persist(ptr_add(vb, d, 2)))));
         vsq = fma(vv, vv, vsq);
     }
-    reg f32 vtot = 0.0f; reg f32 vinv = 0.0f; block_reduce_sum_exact(vsq, red, wid, lane, vtot);
+    reg f32 vtot = 0.0f; reg f32 vinv = 0.0f; block_reduce_sum_exact(vsq, red, wid, lane, vtot); barrier();
     rsqrt_exact_div(vtot, u32_to_f32(hidden), 1.1920928955078125e-7f, vinv);
     reg f32 inv_sqrt_h = rsqrt(u32_to_f32(hidden));
     for (reg u32 hc = 0; hc < hc_mult; hc += 1) {
@@ -606,15 +606,15 @@ instantiate hc_sinkhorn_row_4_32_tpl<0> as hc_sinkhorn_row_4_32; instantiate hc_
             ksq = fma(kv, kv, ksq); qsq = fma(qv, qv, qsq);
         }
         reg f32 ktot = 0.0f; reg f32 qtot = 0.0f; reg f32 kinv = 0.0f; reg f32 qinv = 0.0f;
-        block_reduce_sum_exact(ksq, red, wid, lane, ktot); rsqrt_exact_div(ktot, u32_to_f32(hidden), 1.1920928955078125e-7f, kinv);
-        block_reduce_sum_exact(qsq, red, wid, lane, qtot); rsqrt_exact_div(qtot, u32_to_f32(hidden), 1.1920928955078125e-7f, qinv);
+        block_reduce_sum_exact(ksq, red, wid, lane, ktot); barrier(); rsqrt_exact_div(ktot, u32_to_f32(hidden), 1.1920928955078125e-7f, kinv);
+        block_reduce_sum_exact(qsq, red, wid, lane, qtot); barrier(); rsqrt_exact_div(qtot, u32_to_f32(hidden), 1.1920928955078125e-7f, qinv);
         reg f32 dot = 0.0f;
         for (reg u32 d = tid; d < hidden; d += HC_BLK256) {
             reg f32 kv = bf16_lo(f32_to_bf16(bf16_lo(ldg16_persist(ptr_add(krow, d, 2))) + bf16_lo(ldg16_persist(ptr_add(kb, d, 2)))));
             reg f32 qv = bf16_lo(ldg16_stream(ptr_add(srow, d, 2)));
             dot = fma(bf16_lo(f32_to_bf16(kv * kinv * bf16_lo(ldg16_persist(ptr_add(nkr, d, 2))))), bf16_lo(f32_to_bf16(qv * qinv * bf16_lo(ldg16_persist(ptr_add(nqr, d, 2))))), dot);
         }
-        reg f32 dtot = 0.0f; block_reduce_sum_exact(dot, red, wid, lane, dtot);
+        reg f32 dtot = 0.0f; block_reduce_sum_exact(dot, red, wid, lane, dtot); barrier();
         reg f32 g = dtot * inv_sqrt_h; reg f32 mag = 0.0f; sqrt_nr1_f32(maxf((g < 0.0f) ? (0.0f - g) : g, 1.0e-6f), mag);
         reg f32 gate = 0.0f; sigmoid_exact_f32((g > 0.0f) ? mag : ((g < 0.0f) ? (0.0f - mag) : 0.0f), gate);
         reg u64 hcs = ptr_add(hc_scales, hc * hidden, 2);

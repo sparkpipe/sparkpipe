@@ -451,9 +451,9 @@ SparkStatus SparkRowFileFetch(SparkRowFile *file, const int64_t *ids, uint64_t c
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	pthread_mutex_lock(&file->fetch_lock);
 	if ( count > file->miss_capacity ) {
-		SparkRowFileMiss *grown = (SparkRowFileMiss *)realloc(file->misses, (size_t)count * sizeof(*grown));
-		SparkRowFileMiss *grown_sorted = grown != 0 ? (SparkRowFileMiss *)realloc(file->sorted, (size_t)count * sizeof(*grown_sorted)) : 0;
-		SparkRowFileSpan *grown_spans = grown_sorted != 0 ? (SparkRowFileSpan *)realloc(file->spans, (size_t)count * sizeof(*grown_spans)) : 0;
+		SparkRowFileMiss *grown = count <= SIZE_MAX / sizeof(*grown) ? (SparkRowFileMiss *)realloc(file->misses, (size_t)count * sizeof(*grown)) : 0;
+		SparkRowFileMiss *grown_sorted = (grown != 0 && count <= SIZE_MAX / sizeof(*grown_sorted)) ? (SparkRowFileMiss *)realloc(file->sorted, (size_t)count * sizeof(*grown_sorted)) : 0;
+		SparkRowFileSpan *grown_spans = (grown_sorted != 0 && count <= SIZE_MAX / sizeof(*grown_spans)) ? (SparkRowFileSpan *)realloc(file->spans, (size_t)count * sizeof(*grown_spans)) : 0;
 		if ( grown != 0 )
 			file->misses = grown;
 		if ( grown_sorted != 0 )
@@ -469,8 +469,9 @@ SparkStatus SparkRowFileFetch(SparkRowFile *file, const int64_t *ids, uint64_t c
 	}
 	uint64_t missing = 0u, wanted = 0u;
 	for ( uint64_t index = 0u; index < count; ++index ) {
-		if ( ids[index] < first_id || (uint64_t)(ids[index] - first_id) >= file->rows ) continue;
-		const uint64_t row = (uint64_t)(ids[index] - first_id);
+		if ( ids[index] < first_id ) continue;
+		const uint64_t row = (uint64_t)ids[index] - (uint64_t)first_id;
+		if ( row >= file->rows ) continue;
 		++wanted;
 		if ( file->cache_rows != 0u && file->tags[row % file->cache_rows] == row + 1u ) {
 			memcpy(out + index * out_stride, file->cache + (row % file->cache_rows) * file->row_bytes, file->row_bytes);

@@ -380,7 +380,7 @@ macro draft_topk_scan_elem(PASS, rhist, raw16, msb_t, my_gt, clsb) { reg u32 k_ 
     if constexpr (PASS == 2) { shared u32 s_slice[8]; } acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     reg u32 row = 0; reg u32 chunk = 0; reg u32 begin = 0; reg u32 end = 0; draft_topk_chunk_bounds(vocab, row, chunk, begin, end);
     reg u64 src = ptr_add(logits, mul_wide_u32(row, vocab), 2); reg u64 rhist = ptr_add(hist, row << 11, 4); reg u32 msb_t = 0; reg u32 my_gt = 0; reg u64 clsb = hist;
-    if constexpr (PASS == 2) { reg u32 dummy_gt = 0; draft_topk_find_msb(rhist, k, s_slice, tid, wid, lane, msb_t, dummy_gt); clsb = ptr_add(chunk_lsb, ((row << 4) + chunk) << 5, 4); }
+    if constexpr (PASS == 2) { reg u32 dummy_gt = 0; draft_topk_find_msb(rhist, k, s_slice, tid, wid, lane, msb_t, dummy_gt); barrier(); clsb = ptr_add(chunk_lsb, ((row << 4) + chunk) << 5, 4); }
     if (begin < end) {
         if ((vocab & 7) == 0) { for (reg u32 v = (begin >> 3) + tid; v < (end >> 3); v += 256) { reg u32x4 p = ldg128_persist(ptr_add(src, v, 16)); unroll (j = 0..4) { draft_topk_scan_elem(PASS, rhist, p[j] & 0xFFFF, msb_t, my_gt, clsb); draft_topk_scan_elem(PASS, rhist, p[j] >> 16, msb_t, my_gt, clsb); } } }
         else { for (reg u32 i = begin + tid; i < end; i += 256) { draft_topk_scan_elem(PASS, rhist, ldg16_persist(ptr_add(src, i, 2)), msb_t, my_gt, clsb); } } }
@@ -473,7 +473,7 @@ macro draft_conf_dot(y_ptr, m_ptr, w_ptr, step, prev, hidden, markov, tid, strid
     reg u32 prev = anc; if (step != 0) { prev = ldg32_persist(ptr_add(out_toks, step - 1, 4)); } reg f32 sc = (inv_t > 0.0f) ? inv_t : 1.0f;
     if (inv_t > 0.0f) { draft_bitonic_sort_u64(keys, row, cands, tid); if (wid == 0) { draft_warp_sample_32(keys, row, candidates, d2t, step, cands, vocab, inv_t, nuc, top_k, seed, pos, lane, s_chosen, s_alt, s_peak); } }
     else { draft_markov_pick_greedy(row, cands, tid, wid, lane, s_b0, s_b1, s_chosen, s_alt, s_peak); }
-    barrier(); reg f32 pk = lds32(s_peak, 0); reg f32 denom = 0.0f; draft_row_exp_sum_1024(row, cands, sc, pk, red, tid, wid, lane, denom);
+    barrier(); reg f32 pk = lds32(s_peak, 0); reg f32 denom = 0.0f; draft_row_exp_sum_1024(row, cands, sc, pk, red, tid, wid, lane, denom); barrier();
     reg f32 ldot = 0.0f; draft_conf_dot(y, m_prev, conf_w, step, prev, hidden, markov, tid, 1024, ldot); reg f32 dot = 0.0f; block_reduce_sum_1024(ldot, red, wid, lane, dot);
     if (tid == 0) {
         reg u32 ch = lds32(s_chosen, 0); reg u32 ach = lds32(s_alt, 0); reg u32 t0 = 0; reg u32 t1 = 0;
@@ -581,7 +581,7 @@ macro draft_ds41_sample_pick(wid, lane, topk_ptr, seed_ptr, pos0_ptr, step, nuc,
         reg u64 pk = ldg64_u64(ptr_add(p_keys, slot, 8));
         if (ldg32_persist(tree_ptr) != 0) {
             reg u64 ak = ldg64_u64(ptr_add(p_alt_keys, slot, 8)); reg f32 top = 0.0f; draft_key_f32(pk, top); reg f32 alt = 0.0f; draft_key_f32(ak, alt);
-            reg f32 lsum = 0.0f; draft_partials_exp_sum(ptr_add(partials, slot * (blocks << 1), 4), blocks, top, tid, 256, lsum); reg f32 sum = 0.0f; block_reduce_sum_exact(lsum, red, wid, lane, sum);
+            reg f32 lsum = 0.0f; draft_partials_exp_sum(ptr_add(partials, slot * (blocks << 1), 4), blocks, top, tid, 256, lsum); barrier(); reg f32 sum = 0.0f; block_reduce_sum_exact(lsum, red, wid, lane, sum);
             if (tid == 0) { stg32(ptr_add(p_toks, slot, 4), 0xFFFFFFFF - u64_lo(pk)); stg32(ptr_add(p_alt_toks, slot, 4), 0xFFFFFFFF - u64_lo(ak)); reg f32 alt_sc = 0.0f; draft_exp_div_f32(alt - top, sum, alt_sc); stg32(ptr_add(p_alt_sc, slot, 4), f32_as_u32(alt_sc)); }
         } else if (tid == 0) { stg32(ptr_add(p_toks, slot, 4), 0xFFFFFFFF - u64_lo(pk)); stg32(ptr_add(p_alt_toks, slot, 4), 0); stg32(ptr_add(p_alt_sc, slot, 4), 0); } }
     preexit(); }
