@@ -228,7 +228,7 @@ void SparkSha256Update(SparkSha256Context *context, const void *data, size_t dat
     const uint8_t *input;
     size_t remaining_bytes;
 
-    if (context == 0 || (data == 0 && data_bytes != 0u)) return;
+    if (context == 0 || data == 0 || data_bytes == 0u) return;
 
     input = (const uint8_t *)data;
     remaining_bytes = data_bytes;

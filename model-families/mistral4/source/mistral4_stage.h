@@ -486,6 +486,7 @@ static inline uint32_t M4Accepts(const SparkStageRunnerConfiguration *cfg)
 static inline SparkStatus M4ConfigCheck(void *model, const SparkStageRunnerConfiguration *cfg)
 {
 	M4State *s = (M4State *)model;
+	if ( !s || !cfg || cfg->tp_degree == 0u || cfg->tp_rank >= cfg->tp_degree || (M4_VOCAB % cfg->tp_degree) != 0u || (M4_DENSE_INTER % cfg->tp_degree) != 0u || (M4_SHARED_INTER % cfg->tp_degree) != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint32_t expected_first = cfg->tp_rank * M4_LOCAL_EXPERTS;
 	SparkNamedPackEntry entry;
 	const CudaStagePackCheck checks[] = {

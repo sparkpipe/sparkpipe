@@ -1092,7 +1092,7 @@ def test_skl2c_1_2_audit_hardening():
     deep_macros = ""
     for m in range(5, 0, -1):
         inner = f"m{m + 1}(p, a);" if m < 5 else "stg32(p, a); reg u32 z = a + 1; stg32(p, z);"
-        deep_macros += f"macro m{m}(p, a) {{ if (a > {m}0) {{ if (a > {m}1) {{ if (a > {m}2) {{ if (a > {m}3) {{ {inner} }} }} }} }} }}\n"
+        deep_macros += f"macro m{m}(p, a) {{ if (a > {m}0) {{ stg32(p, a); if (a > {m}1) {{ stg32(p, a); if (a > {m}2) {{ stg32(p, a); if (a > {m}3) {{ stg32(p, a); {inner} }} }} }} }} }}\n"
     expect_error(deep_macros + "kernel[32, 32] too_deep_bssy(global u32* out, u32 a) { reg u32 v = a + lane_id(); m1(out, v); }\n", "E_SYNC_DEPTH")
     wuni_secs, _ = compile_src(deep_macros + "kernel[32, 32] deep_wuni_ok(global u32* out, u32 a) { m1(out, a); }\n")
     assert not any((lo & 0xFFFF) in (0x7945, 0x7941) for lo, _ in wuni_secs[0][1])
@@ -4146,6 +4146,351 @@ kernel[32, 32] c12_isetp_cse(global u32* out, u32 f1, u32 f2, u32 shx) {
         subprocess.run([str(c_bin)], cwd=str(ROOT), check=True)
 
 
+def test_cycle13_lop3_be_nested_if_cse_and_issue_regressions():
+    secs_c13, _ = compile_src("""
+kernel[32, 48] c13_u64_eq_be(global u32* out, u64 a, u64 b, u32 c32) {
+    reg u32 m = 0;
+    if (a == 5) { m = m | 1; }
+    if (a != 5) { m = m | 2; }
+    if (a == 0x200000000) { m = m | 4; }
+    if (a != 0x200000000) { m = m | 8; }
+    if (a == c32) { m = m | 16; }
+    if (a == b) { m = m | 32; }
+    if (a != b) { m = m | 64; }
+    stg32(out, m);
+}
+kernel[32, 48] c13_cse_wide(global u32* out, global u32x4* vin, u32 idx) {
+    reg u32 ln = lane_id();
+    reg u32 s0 = (idx << 3);
+    reg u32 s1 = ((idx + 5) << 3);
+    reg u32 p0 = idx * 13;
+    reg u32 p1 = (idx + 3) * 13;
+    reg u32x4 v0 = ldg128_stream(ptr_add(vin, ln << 1, 16));
+    reg u32x4 v1 = ldg128_stream(ptr_add(vin, (ln << 1) + 1, 16));
+    stg32(ptr_add(out, ln + 1, 4), s0 + s1 + p0 + p1 + v0.x + v1.w);
+}
+@pdl
+kernel[32, 32] c13_nested_if(global u32* out, u32 a, u32 b, u32 n) {
+    acqbulk();
+    reg u32 ln = lane_id();
+    if (ln >= n) { if (a == 0) { preexit(); return; } }
+    if (ln < 4) {
+        if (b != 0) {
+            membar_gpu();
+            stg32(ptr_add(out, ln + 16, 4), a + b);
+        }
+    }
+    preexit();
+}
+""")
+    ins_eq, ins_cw, ins_nif = secs_c13[0][1], secs_c13[1][1], secs_c13[2][1]
+    assert any((lo & 0xFFFF) in (0x7812, 0x7212) and ((hi >> 8) & 0xFF) == 0xBE for lo, hi in ins_eq), (
+        "expected single-instruction LOP3(0xBE) for single-half/u32 u64 == / !="
+    )
+    assert sum(1 for lo, _ in ins_cw if (lo & 0xFFFF) in (0x7825, 0x7225)) == 2, (
+        "ptr_add(vin, (ln << 1) + 1, 16) must share ptr_add(vin, ln << 1, 16) via +16B displacement (2 IMAD.WIDE total with out)"
+    )
+    assert sum(1 for lo, _ in ins_cw if (lo & 0xFFFF) in (0x7824, 0x7224)) == 1, (
+        "(idx + 3) * 13 must CSE against idx * 13"
+    )
+    assert sum(1 for lo, _ in ins_nif if (lo & 0xFFFF) == 0x7945) == 1, (
+        "nested early-return must emit 0 BSSY and nested divergent block must collapse to 1 BSSY instead of 2"
+    )
+
+    cb_eq, gm_eq = bytearray(0x400), bytearray(256)
+    for av in (0, 5, 6, 0x100000005, 0x200000000, 0x200000001):
+        for bv in (0, 5, 0x200000000):
+            c32 = 5
+            struct.pack_into("<QQQI", cb_eq, 0x380, 0, av, bv, c32)
+            sim_sm121_lane(ins_eq, 0, cb_eq, gm_eq)
+            exp = (
+                (1 if av == 5 else 2)
+                | (4 if av == 0x200000000 else 8)
+                | (16 if av == c32 else 0)
+                | (32 if av == bv else 64)
+            )
+            got = struct.unpack_from("<I", gm_eq, 0)[0]
+            assert got == exp, (hex(av), hex(bv), hex(got), hex(exp))
+
+    cb_cw, gm_cw = bytearray(0x400), bytearray(4096)
+    for k in range(16):
+        struct.pack_into("<IIII", gm_cw, 1024 + k * 16, 100 + k, 200 + k, 300 + k, 400 + k)
+    struct.pack_into("<QQI", cb_cw, 0x380, 0, 1024, 7)
+    for ln in range(4):
+        sim_sm121_lane(ins_cw, ln, cb_cw, gm_cw)
+        got_cw = struct.unpack_from("<I", gm_cw, (ln + 1) * 4)[0]
+        exp_cw = ((7 << 3) + ((7 + 5) << 3) + (7 * 13) + ((7 + 3) * 13) + (100 + 2 * ln) + (400 + 2 * ln + 1)) & 0xFFFFFFFF
+        assert got_cw == exp_cw, (ln, got_cw, exp_cw)
+
+    # Verify >=256-basic-block CFG terminates cleanly in opt_build_cfg_dom (regression for uint8_t dp wraparound).
+    compile_src(
+        "kernel[32, 32] c13_cfg256(global u32* o, u32 x) {\n"
+        "    reg u32 acc = 0;\n"
+        "    for (reg u32 k = 0; k < 2; k += 1) { if (tid_x() < k + 1) { acc = acc + 1; } }\n"
+        "    unroll (i = 0..130) { if (x == i) { membar_gpu(); acc = acc + i + 1; } }\n"
+        "    stg32(o, acc);\n"
+        "}\n"
+    )
+
+    # Verify 64-bit addressing in muse_spark.skl2, mma_gemm.skl2, and hyperconn.skl2.
+    ms_src = (SKL2_DIR / "kernels" / "muse_spark.skl2").read_text(encoding="utf-8")
+    mg_src = (SKL2_DIR / "kernels" / "mma_gemm.skl2").read_text(encoding="utf-8")
+    hc_src = (SKL2_DIR / "kernels" / "hyperconn.skl2").read_text(encoding="utf-8")
+    assert "* splits + sp, 264)" in ms_src and "* 66, 4)" not in ms_src
+    assert "sk * rows * tc" not in mg_src and "sk * sk_stride" not in mg_src
+    assert "row_ * (HIDDEN << 2)" not in hc_src
+
+    from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
+    ensure_skl2_embedded((
+        *DEFAULT_SKL2_HEADERS,
+        "build/skl2_ling_embedded.h", "build/skl2_ergo_embedded.h", "build/skl2_mimo26_embedded.h",
+        "build/skl2_gemma4_embedded.h", "build/skl2_qwen38_embedded.h", "build/skl2_mistral4_embedded.h",
+        "build/skl2_ernie55_embedded.h", "build/skl2_motif_embedded.h",
+    ))
+    for lib_tgt in ("build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a"):
+        if not (ROOT / lib_tgt).is_file():
+            subprocess.run(["make", "-j4", lib_tgt], cwd=str(ROOT), check=True)
+
+    def write_st_aligned(path: pathlib.Path, meta: dict, payload: bytes, odd_hdr: bool = False):
+        hdr = json.dumps(meta, separators=(",", ":")).encode("utf-8")
+        if odd_hdr:
+            if (len(hdr) % 2) == 0:
+                hdr += b" "
+        else:
+            hdr += b" " * ((8 - (len(hdr) % 8)) % 8)
+        path.write_bytes(struct.pack("<Q", len(hdr)) + hdr + payload)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-c13-bugs-") as td:
+        tdp = pathlib.Path(td)
+        cc = host_c_cc()
+
+        # 1. ASan+UBSan C11 test for #2638 (SparkSha256Update & SparkCk128*) and #2639 (SparkJsonUtf8Sequence).
+        san_c = tdp / "c13_hash_json_san.c"
+        san_bin = tdp / "c13_hash_json_san"
+        san_c.write_text(
+            '#include <assert.h>\n'
+            '#include <stdlib.h>\n'
+            '#include <string.h>\n'
+            '#include "sparkpipe/spark_sha256.h"\n'
+            '#include "sparkpipe/spark_ck128.h"\n'
+            '#include "sparkpipe/spark_json.h"\n'
+            'int main(void) {\n'
+            '    SparkSha256Context sha; char hex[SPARK_SHA256_HEX_BYTES]; uint8_t sdig[SPARK_SHA256_DIGEST_BYTES];\n'
+            '    SparkSha256Initialize(&sha);\n'
+            '    SparkSha256Update(&sha, "abc", 3u);\n'
+            '    SparkSha256Update(&sha, 0, 0u);\n'
+            '    SparkSha256Update(&sha, 0, 5u);\n'
+            '    SparkSha256Finalize(&sha, sdig);\n'
+            '    SparkSha256DigestToHex(sdig, hex);\n'
+            '    assert(strcmp(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 0);\n'
+            '    SparkCk128Context ck0, ck1; uint8_t d0[16], d1[16]; char chex[SPARK_CK128_HEX_BYTES];\n'
+            '    SparkCk128Initialize(0);\n'
+            '    SparkCk128Update(0, "abc", 3u);\n'
+            '    SparkCk128Finalize(0, d0);\n'
+            '    SparkCk128DigestToHex(0, chex);\n'
+            '    SparkCk128Initialize(&ck0); SparkCk128Update(&ck0, "abc", 3u); SparkCk128Update(&ck0, 0, 0u); SparkCk128Finalize(&ck0, d0);\n'
+            '    SparkCk128Initialize(&ck1); SparkCk128Update(&ck1, "abc", 3u); SparkCk128Finalize(&ck1, d1);\n'
+            '    assert(memcmp(d0, d1, sizeof(d0)) == 0);\n'
+            '    SparkCk128Finalize(&ck1, 0);\n'
+            '    SparkCk128DigestToHex(d0, 0);\n'
+            '    unsigned char *slab = (unsigned char *)malloc(1u);\n'
+            '    uint32_t valid = 99u;\n'
+            '    assert(slab != 0);\n'
+            '    slab[0] = 0x78u;\n'
+            '    assert(SparkJsonUtf8Sequence(slab + 1u, 0u, &valid) == 0u && valid == 0u);\n'
+            '    valid = 99u;\n'
+            '    assert(SparkJsonUtf8Sequence(0, 4u, &valid) == 0u && valid == 0u);\n'
+            '    assert(SparkJsonUtf8Sequence(slab, 1u, 0) == 0u);\n'
+            '    assert(SparkJsonUtf8Sequence(slab, 1u, &valid) == 1u && valid == 1u);\n'
+            '    free(slab);\n'
+            '    const unsigned char euro[3] = { 0xe2u, 0x82u, 0xacu };\n'
+            '    assert(SparkJsonUtf8Sequence(euro, 3u, &valid) == 3u && valid == 1u);\n'
+            '    assert(SparkJsonUtf8Sequence(euro, 2u, &valid) == 2u && valid == 0u);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}",
+            str(san_c), str(ROOT / "src" / "spark_sha256.c"), str(ROOT / "src" / "spark_ck128.c"),
+            str(ROOT / "runtime" / "json.c"), str(ROOT / "build" / "libsparkpipe_core.a"), "-lm", "-o", str(san_bin),
+        ], cwd=str(ROOT), check=True)
+        subprocess.run([str(san_bin)], cwd=str(ROOT), check=True)
+
+        # 2. ASan+UBSan sparkpipe_pack binary for #2634 (pack-ergo, pack-ergo-dspark, SpQ4EmitBf16ColPad) & #2633 (pack-ling).
+        pack_san = tdp / "sparkpipe_pack_san"
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'tools'}",
+            f"-I{ROOT / 'model-families' / 'mistral4' / 'include'}",
+            f"-I{ROOT / 'model-families' / 'ernie55' / 'include'}",
+            f"-I{ROOT / 'model-families' / 'gigachat4' / 'include'}",
+            f"-I{ROOT / 'model-families' / 'beam' / 'include'}",
+            f"-I{ROOT / 'model-families' / 'keye_vl' / 'include'}",
+            str(ROOT / "tools" / "sparkpipe_pack.c"),
+            str(ROOT / "build" / "libsparkpipe_runtime.a"),
+            str(ROOT / "build" / "libsparkpipe_core.a"),
+            "-ldl", "-lm", "-o", str(pack_san),
+        ], cwd=str(ROOT), check=True)
+
+        ck = tdp / "ck"
+        ck.mkdir()
+        out_dir = tdp / "out"
+        out_dir.mkdir()
+        write_st_aligned(ck / "model.safetensors", {"tok_embeddings.weight": {"dtype": "F32", "shape": [16, 8], "data_offsets": [0, 512]}}, b"\x00" * 512)
+
+        for bad_cli in (
+            ["pack-ergo", "--source", str(ck), "--out", str(out_dir), "--tp", "-1"],
+            ["pack-ergo", "--source", str(ck), "--out", str(out_dir), "--tp", "foo"],
+            ["pack-ergo", "--source", str(ck), "--out", str(out_dir), "--tp", "0"],
+            ["pack-ling", "--source", str(ck), "--out", str(out_dir), "--tp", "3"],
+            ["pack-ling", "--source", str(ck), "--out", str(out_dir), "--tp", "0"],
+            ["pack-ling", "--source", str(ck), "--out", str(out_dir), "--tp", "foo"],
+            ["pack-ling", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "16"],
+            ["pack-ling", "--source", str(ck), "--out", str(out_dir), "--tp", "16", "--rank", "-1"],
+        ):
+            r_cli = subprocess.run([str(pack_san), *bad_cli], capture_output=True, text=True)
+            assert r_cli.returncode == 2, (bad_cli, r_cli.returncode, r_cli.stderr)
+
+        # pack-ergo rejects wrong dtype, indivisible TP rows, and non-numeric layer names cleanly.
+        for bad_meta, bad_bytes in (
+            ({"tok_embeddings.weight": {"dtype": "BF16", "shape": [16, 8], "data_offsets": [0, 256]}}, b"\x00" * 256),
+            ({"output.weight": {"dtype": "BF16", "shape": [15, 8], "data_offsets": [0, 240]}}, b"\x00" * 240),
+            ({"layers.foo.attention.wo.weight": {"dtype": "BF16", "shape": [16, 16], "data_offsets": [0, 512]}}, b"\x00" * 512),
+        ):
+            write_st_aligned(ck / "model.safetensors", bad_meta, bad_bytes, odd_hdr=True)
+            r_bad = subprocess.run([str(pack_san), "pack-ergo", "--source", str(ck), "--out", str(out_dir), "--tp", "2"], capture_output=True, text=True)
+            assert r_bad.returncode == 1 and not list(out_dir.iterdir()), (bad_meta, r_bad.returncode, r_bad.stderr)
+
+        # pack-ergo succeeds on odd-header (1-byte misaligned shard payload) under UBSan alignment checks.
+        ergo_meta = {
+            "tok_embeddings.weight": {"dtype": "F32", "shape": [16, 8], "data_offsets": [0, 512]},
+            "output.weight": {"dtype": "BF16", "shape": [16, 8], "data_offsets": [512, 768]},
+            "norm.weight": {"dtype": "F32", "shape": [8], "data_offsets": [768, 800]},
+            "layers.0.attention.wqkv.weight": {"dtype": "BF16", "shape": [16, 8], "data_offsets": [800, 1056]},
+            "layers.0.attention.wo.weight": {"dtype": "BF16", "shape": [8, 16], "data_offsets": [1056, 1312]},
+            "layers.0.feed_forward.gate_kernel": {"dtype": "BF16", "shape": [8, 4], "data_offsets": [1312, 1376]},
+            "layers.0.feed_forward.shared_up_proj": {"dtype": "BF16", "shape": [8, 16], "data_offsets": [1376, 1632]},
+            "layers.0.feed_forward.shared_down_proj": {"dtype": "BF16", "shape": [16, 8], "data_offsets": [1632, 1888]},
+            "layers.0.feed_forward.up_proj": {"dtype": "U8", "shape": [4, 8, 4], "data_offsets": [1888, 2016]},
+        }
+        ergo_out = tdp / "ergo_ok"
+        write_st_aligned(ck / "model.safetensors", ergo_meta, b"\x3c" * 2016, odd_hdr=True)
+        subprocess.run([str(pack_san), "pack-ergo", "--source", str(ck), "--out", str(ergo_out), "--tp", "2"], check=True)
+        subprocess.run([str(pack_san), "verify", str(ergo_out / "ergo.mxfp4.tp2.rank0.sp")], check=True)
+
+        # pack-ergo-dspark rejects non-object config.json & bad target, and succeeds on odd-header F32/BF16 tensors.
+        dr = tdp / "dr"
+        dr.mkdir()
+        write_st_aligned(dr / "model.safetensors", {
+            "layers.0.norm.weight": {"dtype": "F32", "shape": [8], "data_offsets": [0, 32]},
+            "layers.0.proj.weight": {"dtype": "BF16", "shape": [8, 8], "data_offsets": [32, 160]},
+        }, b"\x00" * 160, odd_hdr=True)
+        (dr / "config.json").write_text("[1,2,3]", encoding="utf-8")
+        ds_out = tdp / "ds_out"
+        r_ds_bad = subprocess.run([str(pack_san), "pack-ergo-dspark", "--source", str(dr), "--target", str(ck), "--out", str(ds_out)], capture_output=True, text=True)
+        assert r_ds_bad.returncode == 1 and not ds_out.exists(), r_ds_bad.stderr
+        (dr / "config.json").write_text('{"hidden_size":8,"num_hidden_layers":1}', encoding="utf-8")
+        subprocess.run([str(pack_san), "pack-ergo-dspark", "--source", str(dr), "--target", str(ck), "--out", str(ds_out)], check=True)
+        subprocess.run([str(pack_san), "verify", str(ds_out / "ergodspark.bf16.tp1.rank0.sp")], check=True)
+
+        # pack-ling rejects dense_inter==0 when dense_layers>0 and rejects F32-typed MXFP4 expert weights (#2633).
+        ling_dir = tdp / "ling_bad"
+        ling_dir.mkdir()
+        (ling_dir / "config.json").write_text(json.dumps({
+            "model_type": "bailing_hybrid", "hidden_size": 64, "num_hidden_layers": 2, "first_k_dense_replace": 1,
+            "vocab_size": 128, "layer_group_size": 2, "num_attention_heads": 2, "head_dim": 32,
+            "short_conv_kernel_size": 4, "q_lora_rank": None, "kv_lora_rank": 64, "qk_nope_head_dim": 32,
+            "qk_rope_head_dim": 32, "v_head_dim": 32, "intermediate_size": 0, "moe_intermediate_size": 64,
+            "moe_shared_expert_intermediate_size": 64, "num_experts": 2, "num_experts_per_tok": 1,
+        }), encoding="utf-8")
+        write_st_aligned(ling_dir / "model.safetensors", {"model.word_embeddings.weight": {"dtype": "BF16", "shape": [128, 64], "data_offsets": [0, 16384]}}, b"\x00" * 16384)
+        ling_out = tdp / "ling_out"
+        r_l0 = subprocess.run([str(pack_san), "pack-ling", "--source", str(ling_dir), "--out", str(ling_out), "--tp", "1"], capture_output=True, text=True)
+        assert r_l0.returncode == 1 and not ling_out.exists(), r_l0.stderr
+        from test_lingsante_dropins_pack import make_synthetic_ling
+        ling_mxfp4 = tdp / "ling_mxfp4"
+        ling_mxfp4.mkdir()
+        make_synthetic_ling(ling_mxfp4, is_vl=False, expert_mode="mxfp4", linear_fp8=True)
+        st_raw = (ling_mxfp4 / "model.safetensors").read_bytes()
+        st_hlen = struct.unpack_from("<Q", st_raw, 0)[0]
+        st_hdr = json.loads(st_raw[8 : 8 + st_hlen].decode("utf-8"))
+        st_hdr["model.layers.1.mlp.experts.1.gate_proj.weight"]["dtype"] = "F32"
+        st_hdr["model.layers.1.mlp.experts.1.gate_proj.weight"]["shape"] = [256, 32]
+        write_st_aligned(ling_mxfp4 / "model.safetensors", st_hdr, st_raw[8 + st_hlen :])
+        ling_out2 = tdp / "ling_out2"
+        r_l1 = subprocess.run([str(pack_san), "pack-ling", "--source", str(ling_mxfp4), "--out", str(ling_out2), "--tp", "4", "--rank", "0"], capture_output=True, text=True)
+        assert r_l1.returncode == 1 and not list(ling_out2.iterdir()), r_l1.stderr
+
+        # 3. C11 UBSan zero-tp_degree stage checks (#2633 + repo-wide sweep).
+        c13_probe = tdp / "c13_stage_cfg.c"
+        c13_bin = tdp / "c13_stage_cfg"
+        c13_probe.write_text(
+            '#include <assert.h>\n'
+            '#include <string.h>\n'
+            '#include "model-families/ling/source/ling_stage.h"\n'
+            '#include "sparkpipe/spark_ergo_tp16_stage_model.h"\n'
+            '#include "model-families/ergo/source/ergo_stage.h"\n'
+            '#include "model-families/mimo26/source/mimo26_stage.h"\n'
+            '#include "model-families/gemma4/source/gemma4_stage.h"\n'
+            '#include "model-families/qwen38/source/qwen38_hybrid_stage.h"\n'
+            '#include "model-families/mistral4/source/mistral4_stage.h"\n'
+            '#include "model-families/ernie55/source/ernie55_stage.h"\n'
+            '#include "model-families/motif/source/motif_stage.h"\n'
+            'int main(void) {\n'
+            '    SparkStageRunnerConfiguration zc; memset(&zc, 0, sizeof(zc)); zc.tp_degree = 0u;\n'
+            '    SparkStageRunnerModelGeometry gm; memset(&gm, 0, sizeof(gm));\n'
+            '    assert(CudaStageHeadCheckC("test", 0, 0u, 1024u, 256u, &gm, false, false, true) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    LingConfig lc; memset(&lc, 0, sizeof(lc)); lc.vocab = 1024u;\n'
+            '    SparkGpuStageSpec lspec; memset(&lspec, 0, sizeof(lspec)); lspec.cfg = &lc;\n'
+            '    static LingState ls; memset(&ls, 0, sizeof(ls)); ls.pack.base.spec = &lspec;\n'
+            '    assert(LingConfigFn(&ls, &zc) == SPARK_STATUS_INVALID_ARGUMENT && LingConfigFn(&ls, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    static ErgoState es; memset(&es, 0, sizeof(es));\n'
+            '    assert(ErgoConfigCheck(&es, &zc) == SPARK_STATUS_INVALID_ARGUMENT && ErgoConfigCheck(&es, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    MimoConfig mc; memset(&mc, 0, sizeof(mc)); mc.vocab = 1024u;\n'
+            '    SparkGpuStageSpec mspec; memset(&mspec, 0, sizeof(mspec)); mspec.cfg = &mc;\n'
+            '    static MimoState ms; memset(&ms, 0, sizeof(ms)); ms.pack.base.spec = &mspec;\n'
+            '    assert(MimoConfigCheck(&ms, &zc) == SPARK_STATUS_INVALID_ARGUMENT && MimoConfigCheck(&ms, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    GemmaConfig gc; memset(&gc, 0, sizeof(gc)); gc.vocab = 1024u;\n'
+            '    SparkGpuStageSpec gspec; memset(&gspec, 0, sizeof(gspec)); gspec.cfg = &gc;\n'
+            '    static GemmaState gs; memset(&gs, 0, sizeof(gs)); gs.pack.base.spec = &gspec;\n'
+            '    assert(GemmaConfigFn(&gs, &zc) == SPARK_STATUS_INVALID_ARGUMENT && GemmaConfigFn(&gs, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    QwenHybridConfig qc; memset(&qc, 0, sizeof(qc)); qc.vocab = 1024u;\n'
+            '    SparkGpuStageSpec qspec; memset(&qspec, 0, sizeof(qspec)); qspec.cfg = &qc;\n'
+            '    static QwenHybridState qs; memset(&qs, 0, sizeof(qs)); qs.pack.base.spec = &qspec;\n'
+            '    assert(QwenConfigFn(&qs, &zc) == SPARK_STATUS_INVALID_ARGUMENT && QwenConfigFn(&qs, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    static M4State m4s; memset(&m4s, 0, sizeof(m4s));\n'
+            '    assert(M4ConfigCheck(&m4s, &zc) == SPARK_STATUS_INVALID_ARGUMENT && M4ConfigCheck(&m4s, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    static E55State e5s; memset(&e5s, 0, sizeof(e5s));\n'
+            '    assert(E55ConfigCheck(&e5s, &zc) == SPARK_STATUS_INVALID_ARGUMENT && E55ConfigCheck(&e5s, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    static MotifState mos; memset(&mos, 0, sizeof(mos));\n'
+            '    assert(MotifConfig(&mos, &zc) == SPARK_STATUS_INVALID_ARGUMENT && MotifConfig(&mos, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        inc_fams = ["common", "ling", "ergo", "mimo26", "gemma4", "qwen38", "mistral4", "ernie55", "motif"]
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+            "-DLM_GPU_LAUNCH_ACTIVE", "-DSPARKPIPE_SKL2_HOST_LAUNCH",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'build'}", f"-I{ROOT / 'tests' / 'cuda_stub'}",
+            f"-I{ROOT / 'modules' / 'ergo_tp16_resident_decode_stage' / 'include'}",
+            *(f"-I{ROOT / 'model-families' / fam / 'include'}" for fam in inc_fams),
+            str(c13_probe),
+            str(ROOT / "runtime" / "device" / "device.c"), str(ROOT / "runtime" / "device" / "program.c"),
+            str(ROOT / "tests" / "cuda_stub" / "device_stub.c"), str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+            str(ROOT / "build" / "libsparkpipe_model_common.a"),
+            str(ROOT / "build" / "libsparkpipe_runtime.a"),
+            str(ROOT / "build" / "libsparkpipe_core.a"),
+            "-lm", "-o", str(c13_bin),
+        ], cwd=str(ROOT), check=True)
+        subprocess.run([str(c13_bin)], cwd=str(ROOT), check=True)
+
+
 def main():
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
@@ -4165,6 +4510,7 @@ def main():
     test_cycle10_smem_wide_sel_reuse_and_regressions()
     test_cycle11_peepholes_kz_ernie55_and_packer_regressions()
     test_cycle12_u64_branch_bf16_idemp_isetp_and_pack_regressions()
+    test_cycle13_lop3_be_nested_if_cse_and_issue_regressions()
     test_assignment_widths_unset_registers_and_constant_rules()
     test_accuracy_invariants()
     test_wide_operands_are_aligned()

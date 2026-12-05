@@ -1134,6 +1134,7 @@ static inline SparkStatus QwenConfigFn(void *model, const SparkStageRunnerConfig
 {
 	QwenHybridState *s = (QwenHybridState *)model;
 	const QwenHybridConfig *c = QwenCfg(s);
+	if ( !s || !cf || cf->tp_degree == 0u || cf->tp_rank >= cf->tp_degree || (c->vocab % cf->tp_degree) != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const CudaStagePackCheck base[] = { { "tp_degree", cf->tp_degree }, { "tp_rank", cf->tp_rank }, { "hidden", c->hidden }, { "layers", c->layers }, { "vocab_rows", c->vocab / cf->tp_degree } };
 	SparkStatus st = CUDA_STAGE_PACK_EXPECT(c->tag, &s->pack.pack, base);
 	if ( st != SPARK_STATUS_OK ) return st;

@@ -698,21 +698,16 @@ SparkStatus SparkJsonGetBoolean(const SparkJsonDocument *document, int32_t token
 
 uint32_t SparkJsonUtf8Sequence(const unsigned char *text, size_t available, uint32_t *valid)
 {
-	unsigned char lead = text[0],low = 0x80u,high = 0xbfu;
-	uint32_t need,index;
-	*valid = 1u;
-	if ( lead < 0x80u ) return 1u;
+	unsigned char lead, low, high;
+	uint32_t need, index;
+	if ( valid != 0 ) *valid = 0u;
+	if ( text == 0 || available == 0u || valid == 0 ) return 0u;
+	lead = text[0];
+	if ( lead < 0x80u ) { *valid = 1u; return 1u; }
 	need = lead >= 0xc2u && lead <= 0xdfu ? 2u : lead >= 0xe0u && lead <= 0xefu ? 3u : lead >= 0xf0u && lead <= 0xf4u ? 4u : 0u;
-	*valid = 0u;
 	if ( need == 0u ) return 1u;
-	if ( lead == 0xe0u )
-		low = 0xa0u;
-	else if ( lead == 0xedu )
-		high = 0x9fu;
-	else if ( lead == 0xf0u )
-		low = 0x90u;
-	else if ( lead == 0xf4u )
-		high = 0x8fu;
+	low = lead == 0xe0u ? 0xa0u : lead == 0xf0u ? 0x90u : 0x80u;
+	high = lead == 0xedu ? 0x9fu : lead == 0xf4u ? 0x8fu : 0xbfu;
 	for (index = 1u; index < need; index++) {
 		if ( index >= available || text[index] < low || text[index] > high ) return index;
 		low = 0x80u;

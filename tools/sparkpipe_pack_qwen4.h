@@ -16,7 +16,8 @@ typedef struct SpQwen4Cfg
 static const uint8_t *SpQ4TypedRaw(const SpCheckpoint *ckpt, const char *name, SpSrcDtype want, uint64_t expected)
 {
     const SpTensorMeta *tm = SpNeedTensor(ckpt, name);
-    if (tm == 0 || tm->dtype != want) return 0;
+    const size_t w = tm != 0 ? SpSrcDtypeWidth(want) : 0u;
+    if (tm == 0 || tm->dtype != want || w == 0u || SpR1Elems(tm) > UINT64_MAX / w || SpR1Elems(tm) * w != expected) return 0;
     return SpRawBytes(ckpt, tm, expected);
 }
 
@@ -198,13 +199,14 @@ static bool SpQ4EmitRaw2(SpRankWriter *w, const SpCheckpoint *ckpt, const char *
 static bool SpQ4EmitBf16ColPad(SpRankWriter *w, const SpCheckpoint *ckpt, const char *src, const char *dst,
     uint32_t rows, uint32_t tot_cols, uint32_t col0, uint32_t real_cols, uint32_t dst_cols)
 {
-    const uint16_t *sp = (const uint16_t *)SpQ4TypedRaw(ckpt, src, SP_DTYPE_BF16, (uint64_t)rows * tot_cols * sizeof(uint16_t));
+    const uint8_t *sp = SpQ4TypedRaw(ckpt, src, SP_DTYPE_BF16, (uint64_t)rows * tot_cols * sizeof(uint16_t));
     uint16_t *dp;
     uint32_t r, shape[2] = { rows, dst_cols };
     bool ok;
     if (sp == 0 || col0 > tot_cols || real_cols > tot_cols - col0 || real_cols > dst_cols ||
         (dp = (uint16_t *)calloc((size_t)rows * dst_cols, sizeof(uint16_t))) == 0) return false;
-    for (r = 0u; r < rows; ++r) memcpy(dp + (size_t)r * dst_cols, sp + (size_t)r * tot_cols + col0, (size_t)real_cols * sizeof(uint16_t));
+    for (r = 0u; r < rows; ++r)
+        memcpy(dp + (size_t)r * dst_cols, sp + ((size_t)r * tot_cols + col0) * sizeof(uint16_t), (size_t)real_cols * sizeof(uint16_t));
     ok = SpWriterAppendEntry(w, dst, "bf16", shape, 2u, dp, (size_t)rows * dst_cols * sizeof(uint16_t), false, 0.0f);
     free(dp);
     return ok;

@@ -261,11 +261,11 @@ macro hc_md24_load_tile(FUSE_POST, HIDDEN, streams_in, post_out, prev_post, prev
             reg u32x4 sraw_[4]; unroll (si_ = 0..4) { sraw_[si_] = ldg128_stream(ptr_add(srow_, si_ * HIDDEN + col_, 2)); }
             reg u32x4 rp_ = ldg128_stream(ptr_add(ptr_add(post_out, row_, HIDDEN << 1), col_, 2));
             reg u32x4 ov_; hc_post4_comb_vec(1, sraw_, rp_, lds32(post_c, r_ * 5), lds32(post_c, r_ * 5 + 1), lds32(post_c, r_ * 5 + 2), lds32(post_c, r_ * 5 + 3), lds32(post_c, r_ * 5 + 4), ov_);
-            stg128(ptr_add(ptr_add(streams_out, row_ * (HIDDEN << 2) + off, 2), c << 3, 2), ov_); sts128(staged, r_ * (HIDDEN / 4) + (c << 2), ov_); }
+            stg128(ptr_add(ptr_add(streams_out, row_, HIDDEN << 3), off + (c << 3), 2), ov_); sts128(staged, r_ * (HIDDEN / 4) + (c << 2), ov_); }
         barrier();
     } else {
         for (reg u32 r_ = g_id; r_ < cnt; r_ += 3) {
-            ldgsts128_z(sbase + (r_ * (HIDDEN / 4) + (c << 2)) * 4, ptr_add(streams_in, ((rb + r_) * (HIDDEN << 2) + off) + (c << 3), 2), 1); }
+            ldgsts128_z(sbase + (r_ * (HIDDEN / 4) + (c << 2)) * 4, ptr_add(ptr_add(streams_in, rb + r_, HIDDEN << 3), off + (c << 3), 2), 1); }
         ldgdepbar(); depbar_le(0); barrier();
     }
 }

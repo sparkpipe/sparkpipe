@@ -833,6 +833,7 @@ static inline SparkStatus GemmaConfigFn(void *model, const SparkStageRunnerConfi
 {
 	GemmaState *s = (GemmaState *)model;
 	const GemmaConfig *c = GemmaCfg(s);
+	if ( !s || !cf || cf->tp_degree == 0u || cf->tp_rank >= cf->tp_degree || (c->vocab % cf->tp_degree) != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const CudaStagePackCheck checks[] = {
 		{ "tp_degree", cf->tp_degree }, { "tp_rank", cf->tp_rank }, { "hidden", c->hidden }, { "layers", c->layers },
 		{ "vocab_rows", c->vocab / cf->tp_degree }, { "sliding_window", c->window }
@@ -979,10 +980,7 @@ static inline SparkStatus GemmaTapPlan(void *m, const SparkStageRunnerTapPlan *p
 }
 
 static inline uint32_t GemmaReportFieldsFn(const void *m, CudaStageReportField *f)
-{
-	const GemmaState *s = (const GemmaState *)m;
-	return CudaStageStandardReport(GemmaBaseC(s), f, s->ffn_rows, s->expert_first);
-}
+{ const GemmaState *s = (const GemmaState *)m; return CudaStageStandardReport(GemmaBaseC(s), f, s->ffn_rows, s->expert_first); }
 
 static inline void GemmaLaneSharedCopy(void *to, const void *from)
 {

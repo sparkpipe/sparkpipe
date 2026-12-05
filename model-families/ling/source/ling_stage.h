@@ -974,6 +974,7 @@ static inline SparkStatus LingConfigFn(void *model, const SparkStageRunnerConfig
 	LingState *state = (LingState *)model;
 	const CudaStageState *base = LingBaseC(state);
 	const LingConfig *c = LingCfg(state);
+	if ( !state || !conf || conf->tp_degree == 0u || conf->tp_rank >= conf->tp_degree || (c->vocab % conf->tp_degree) != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint32_t expected_first = c->local_experts == c->experts ? 0u : conf->tp_rank * c->local_experts;
 	const CudaStagePackCheck checks[] = {
 		{ "tp_degree", conf->tp_degree }, { "tp_rank", conf->tp_rank }, { "hidden", c->hidden }, { "layers", c->layers },

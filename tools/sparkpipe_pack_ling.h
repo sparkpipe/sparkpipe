@@ -8,51 +8,50 @@ typedef struct SpLingCfg
 
 static bool SpLingParseConfig(const char *source_dir, SpLingCfg *c)
 {
-    char path[SP_PATH_CAP];
+    char path[SP_PATH_CAP], *mtype = 0;
     SparkJsonDocument doc;
-    int32_t root, tc, tok;
-    char *mtype = 0;
+    int32_t root, tc, tok, qtok;
+    int np;
+    bool jok = true;
     memset(c, 0, sizeof(*c));
     c->kda_dim = 128u; c->conv = 4u; c->kv_lora = 512u; c->qk_nope = 128u; c->qk_rope = 64u; c->v_dim = 128u;
-    snprintf(path, sizeof(path), "%s/config.json", source_dir);
+    np = snprintf(path, sizeof(path), "%s/config.json", source_dir);
     SparkJsonDocumentReset(&doc);
-    if (SparkJsonLoadFile(path, &doc) != SPARK_STATUS_OK) return false;
+    if (np <= 0 || (size_t)np >= sizeof(path) || SparkJsonLoadFile(path, &doc) != SPARK_STATUS_OK) return false;
     root = SparkJsonGetRootToken(&doc);
     tok = SparkJsonFindObjectMember(&doc, root, "model_type");
     if (tok < 0 || SparkJsonCopyString(&doc, tok, &mtype) != SPARK_STATUS_OK ||
         (strcmp(mtype, "bailing_hybrid") != 0 && strcmp(mtype, "bailing_moe_v3_vl") != 0 && strcmp(mtype, "bailing_moe") != 0))
     {
-        free(mtype);
-        SparkJsonDocumentDestroy(&doc);
-        return false;
+        free(mtype); SparkJsonDocumentDestroy(&doc); return false;
     }
     free(mtype);
     tc = SparkJsonFindObjectMember(&doc, root, "text_config");
     if (tc < 0) tc = root;
-    SpR1JsonU32(&doc, tc, "hidden_size", &c->hidden);
-    SpR1JsonU32(&doc, tc, "num_hidden_layers", &c->layers);
-    SpR1JsonU32(&doc, tc, "first_k_dense_replace", &c->dense_layers);
-    SpR1JsonU32(&doc, tc, "vocab_size", &c->vocab);
-    SpR1JsonU32(&doc, tc, "layer_group_size", &c->period);
-    SpR1JsonU32(&doc, tc, "num_attention_heads", &c->mla_heads);
-    SpR1JsonU32(&doc, tc, "head_dim", &c->kda_dim);
-    SpR1JsonU32(&doc, tc, "short_conv_kernel_size", &c->conv);
-    SpR1JsonU32(&doc, tc, "q_lora_rank", &c->q_lora);
-    SpR1JsonU32(&doc, tc, "kv_lora_rank", &c->kv_lora);
-    SpR1JsonU32(&doc, tc, "qk_nope_head_dim", &c->qk_nope);
-    SpR1JsonU32(&doc, tc, "qk_rope_head_dim", &c->qk_rope);
-    SpR1JsonU32(&doc, tc, "v_head_dim", &c->v_dim);
-    SpR1JsonU32(&doc, tc, "intermediate_size", &c->dense_inter);
-    SpR1JsonU32(&doc, tc, "moe_intermediate_size", &c->moe_inter);
-    SpR1JsonU32(&doc, tc, "moe_shared_expert_intermediate_size", &c->shared_inter);
-    SpR1JsonU32(&doc, tc, "num_experts", &c->experts);
-    SpR1JsonU32(&doc, tc, "num_experts_per_tok", &c->top_k);
+    jok = SpR1JsonU32(&doc, tc, "hidden_size", &c->hidden) && SpR1JsonU32(&doc, tc, "num_hidden_layers", &c->layers) &&
+          SpR1JsonU32(&doc, tc, "first_k_dense_replace", &c->dense_layers) && SpR1JsonU32(&doc, tc, "vocab_size", &c->vocab) &&
+          SpR1JsonU32(&doc, tc, "layer_group_size", &c->period) && SpR1JsonU32(&doc, tc, "num_attention_heads", &c->mla_heads) &&
+          SpR1JsonU32(&doc, tc, "head_dim", &c->kda_dim) && SpR1JsonU32(&doc, tc, "short_conv_kernel_size", &c->conv) &&
+          SpR1JsonU32(&doc, tc, "kv_lora_rank", &c->kv_lora) && SpR1JsonU32(&doc, tc, "qk_nope_head_dim", &c->qk_nope) &&
+          SpR1JsonU32(&doc, tc, "qk_rope_head_dim", &c->qk_rope) && SpR1JsonU32(&doc, tc, "v_head_dim", &c->v_dim) &&
+          SpR1JsonU32(&doc, tc, "intermediate_size", &c->dense_inter) && SpR1JsonU32(&doc, tc, "moe_intermediate_size", &c->moe_inter) &&
+          SpR1JsonU32(&doc, tc, "moe_shared_expert_intermediate_size", &c->shared_inter) &&
+          SpR1JsonU32(&doc, tc, "num_experts", &c->experts) && SpR1JsonU32(&doc, tc, "num_experts_per_tok", &c->top_k);
+    qtok = tc >= 0 ? SparkJsonFindObjectMember(&doc, tc, "q_lora_rank") : -1;
+    if (qtok >= 0 && !(SparkJsonTokenIsType(&doc, qtok, SPARK_JSON_TOKEN_PRIMITIVE) &&
+        (size_t)(doc.tokens[qtok].end - doc.tokens[qtok].start) == sizeof("null") - 1u &&
+        memcmp(doc.text + doc.tokens[qtok].start, "null", sizeof("null") - 1u) == 0))
+        jok = SpR1JsonU32(&doc, tc, "q_lora_rank", &c->q_lora) && jok;
     SparkJsonDocumentDestroy(&doc);
     c->kda_heads = c->mla_heads;
     if (c->period == 0u) c->period = 6u;
     c->phase = c->period - 1u;
     if (c->shared_inter == 0u) c->shared_inter = c->moe_inter;
-    return c->hidden > 0u && c->layers > 0u && c->vocab > 0u && c->mla_heads > 0u && c->experts > 0u && c->moe_inter > 0u;
+    return jok && c->hidden > 0u && (c->hidden % 32u) == 0u && c->layers > 0u && c->dense_layers <= c->layers &&
+           c->vocab > 0u && c->mla_heads > 0u && c->kda_dim > 0u && c->conv > 0u && c->kv_lora > 0u &&
+           (c->qk_nope + c->qk_rope) > 0u && c->v_dim > 0u && (c->dense_layers == 0u || c->dense_inter > 0u) &&
+           c->moe_inter > 0u && (c->moe_inter % 32u) == 0u && c->shared_inter > 0u &&
+           c->experts > 0u && c->top_k > 0u && c->top_k <= c->experts;
 }
 
 static bool SpLingIsFp8(const SpCheckpoint *ckpt, const char *pfx)
@@ -137,10 +136,13 @@ static bool SpLingEmitSharedMlp(SpRankWriter *w, const SpCheckpoint *ckpt, uint3
     char gw[SP_NAME_CAP], gs[SP_NAME_CAP], uw[SP_NAME_CAP], us[SP_NAME_CAP], dw[SP_NAME_CAP], ds[SP_NAME_CAP];
     char dgu[SPARK_NAMED_PACK_MAX_NAME_BYTES], ddn[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     const SpTensorMeta *tgw, *tgs, *tuw, *tus, *tdw, *tds;
-    uint16_t *gu = (uint16_t *)calloc((size_t)2u * pad_r * H, sizeof(uint16_t));
-    uint16_t *dn = (uint16_t *)calloc((size_t)H * pad_r, sizeof(uint16_t));
+    const uint32_t blk = SP_FP8_E4M3_GROUP, sc_h = (H + blk - 1u) / blk, sc_sh = (sh_inter + blk - 1u) / blk;
+    uint16_t *gu, *dn;
     uint32_t r, c, sh_gu[2] = { 2u * pad_r, H }, sh_dn[2] = { H, pad_r };
     bool ok;
+    if (H == 0u || sh_inter == 0u || r0 > sh_inter || real_r > sh_inter - r0 || real_r > pad_r) return false;
+    gu = (uint16_t *)calloc((size_t)2u * pad_r * H, sizeof(uint16_t));
+    dn = (uint16_t *)calloc((size_t)H * pad_r, sizeof(uint16_t));
     snprintf(gw, sizeof(gw), "model.layers.%u.mlp.shared_experts.gate_proj.weight", l);
     snprintf(gs, sizeof(gs), "model.layers.%u.mlp.shared_experts.gate_proj.weight_scale_inv", l);
     snprintf(uw, sizeof(uw), "model.layers.%u.mlp.shared_experts.up_proj.weight", l);
@@ -150,12 +152,13 @@ static bool SpLingEmitSharedMlp(SpRankWriter *w, const SpCheckpoint *ckpt, uint3
     tgw = SpE55Need(ckpt, gw); tgs = SpFindTensor(ckpt, gs);
     tuw = SpE55Need(ckpt, uw); tus = SpFindTensor(ckpt, us);
     tdw = SpE55Need(ckpt, dw); tds = SpFindTensor(ckpt, ds);
-    ok = (gu != 0 && dn != 0 && tgw != 0 && tuw != 0 && tdw != 0 &&
-          SpR1Elems(tgw) == (uint64_t)sh_inter * H && SpR1Elems(tuw) == (uint64_t)sh_inter * H &&
-          SpR1Elems(tdw) == (uint64_t)H * sh_inter &&
-          (tgw->dtype != SP_DTYPE_F8_E4M3 || tgs != 0) &&
-          (tuw->dtype != SP_DTYPE_F8_E4M3 || tus != 0) &&
-          (tdw->dtype != SP_DTYPE_F8_E4M3 || tds != 0));
+    ok = (gu != 0 && dn != 0 &&
+          SpTensorTypedRaw(ckpt, tgw, (uint64_t)sh_inter * H, true) != 0 &&
+          SpTensorTypedRaw(ckpt, tuw, (uint64_t)sh_inter * H, true) != 0 &&
+          SpTensorTypedRaw(ckpt, tdw, (uint64_t)H * sh_inter, true) != 0 &&
+          (tgw->dtype != SP_DTYPE_F8_E4M3 || SpTensorTypedRaw(ckpt, tgs, (uint64_t)sc_sh * sc_h, false) != 0) &&
+          (tuw->dtype != SP_DTYPE_F8_E4M3 || SpTensorTypedRaw(ckpt, tus, (uint64_t)sc_sh * sc_h, false) != 0) &&
+          (tdw->dtype != SP_DTYPE_F8_E4M3 || SpTensorTypedRaw(ckpt, tds, (uint64_t)sc_h * sc_sh, false) != 0));
     if (ok)
     {
         for (r = 0u; r < real_r; ++r)
@@ -180,13 +183,17 @@ static bool SpLingEmitMxfp4Experts(SpRankWriter *w, const SpCheckpoint *ckpt, ui
     uint32_t exp0, uint32_t local_e, uint32_t out_d, uint32_t in_d)
 {
     char wn[SP_NAME_CAP], sn[SP_NAME_CAP], dw[SPARK_NAMED_PACK_MAX_NAME_BYTES], dsc[SPARK_NAMED_PACK_MAX_NAME_BYTES];
-    const size_t one_wb = (size_t)out_d * (in_d / 2u), one_sb = (size_t)out_d * (in_d / SP_MX_GROUP);
-    const void **wc = (const void **)malloc((size_t)local_e * sizeof(void *));
-    const void **sc = (const void **)malloc((size_t)local_e * sizeof(void *));
-    size_t *ws = (size_t *)malloc((size_t)local_e * sizeof(size_t));
-    size_t *ss = (size_t *)malloc((size_t)local_e * sizeof(size_t));
+    size_t one_wb, one_sb, *ws, *ss;
+    const void **wc, **sc;
     uint32_t sh_w[3] = { local_e, out_d, in_d / 2u }, sh_s[3] = { local_e, out_d, in_d / SP_MX_GROUP }, e;
-    bool ok = (wc != 0 && sc != 0 && ws != 0 && ss != 0);
+    bool ok;
+    if (local_e == 0u || out_d == 0u || in_d == 0u || (in_d % SP_MX_GROUP) != 0u) return false;
+    one_wb = (size_t)out_d * (in_d / 2u); one_sb = (size_t)out_d * (in_d / SP_MX_GROUP);
+    wc = (const void **)malloc((size_t)local_e * sizeof(void *));
+    sc = (const void **)malloc((size_t)local_e * sizeof(void *));
+    ws = (size_t *)malloc((size_t)local_e * sizeof(size_t));
+    ss = (size_t *)malloc((size_t)local_e * sizeof(size_t));
+    ok = (wc != 0 && sc != 0 && ws != 0 && ss != 0);
     for (e = 0u; ok && e < local_e; ++e)
     {
         const SpTensorMeta *tw, *ts;
@@ -195,7 +202,9 @@ static bool SpLingEmitMxfp4Experts(SpRankWriter *w, const SpCheckpoint *ckpt, ui
         snprintf(sn, sizeof(sn), "model.layers.%u.mlp.experts.%u.%s.weight_scale_inv", l, exp0 + e, part);
         ts = SpFindTensor(ckpt, sn);
         if (ts == 0) { snprintf(sn, sizeof(sn), "model.layers.%u.mlp.experts.%u.%s.weight_scale", l, exp0 + e, part); ts = SpE55Need(ckpt, sn); }
-        if (tw == 0 || ts == 0 || (tw->data_end - tw->data_begin) != one_wb || (ts->data_end - ts->data_begin) != one_sb) { ok = false; break; }
+        if (tw == 0 || ts == 0 || tw->dtype != SP_DTYPE_U8 || ts->dtype != SP_DTYPE_U8 ||
+            SpR1Elems(tw) != one_wb || SpR1Elems(ts) != one_sb ||
+            (tw->data_end - tw->data_begin) != one_wb || (ts->data_end - ts->data_begin) != one_sb) { ok = false; break; }
         wc[e] = ckpt->shards[tw->shard_index].base + tw->data_begin; ws[e] = one_wb;
         sc[e] = ckpt->shards[ts->shard_index].base + ts->data_begin; ss[e] = one_sb;
     }
@@ -310,12 +319,13 @@ static bool SpLingPackRank(const SpCheckpoint *ckpt, const SpLingCfg *c, const c
     SpRankWriter w;
     char cfg[1024];
     uint32_t l;
+    int nf, np;
     bool ok;
     memset(&w, 0, sizeof(w)); w.rank = rank;
-    snprintf(w.final_path, sizeof(w.final_path), "%s/%s.%s.tp%u.rank%u.sp", out_dir, pack_name, cname, tp, rank);
-    snprintf(w.payload_path, sizeof(w.payload_path), "%s/%s.%s.tp%u.rank%u.sp.payload", out_dir, pack_name, cname, tp, rank);
-    w.payload_fp = fopen(w.payload_path, "wb");
-    if (w.payload_fp == 0) return false;
+    nf = snprintf(w.final_path, sizeof(w.final_path), "%s/%s.%s.tp%u.rank%u.sp", out_dir, pack_name, cname, tp, rank);
+    np = snprintf(w.payload_path, sizeof(w.payload_path), "%s/%s.%s.tp%u.rank%u.sp.payload", out_dir, pack_name, cname, tp, rank);
+    if (nf <= 0 || (size_t)nf >= sizeof(w.final_path) || np <= 0 || (size_t)np >= sizeof(w.payload_path) ||
+        (w.payload_fp = fopen(w.payload_path, "wb")) == 0) return false;
     ok = SpR1EmitBf16Rows(&w, ckpt, "model.word_embeddings.weight", "embed", c->vocab, c->hidden, rank * vr, vr, false) &&
          SpR1EmitBf16Rows(&w, ckpt, SpFindTensor(ckpt, "lm_head.weight") != 0 ? "lm_head.weight" : "model.word_embeddings.weight",
              "head", c->vocab, c->hidden, rank * vr, vr, false) &&
@@ -343,25 +353,25 @@ static int SpCmdPackLing(int argc, char **argv)
     SpCheckpoint ckpt;
     SpCodec codec = SP_CODEC_BF16;
     char probe_name[SP_NAME_CAP];
-    bool ok = true;
+    bool ok = true, aok = true;
     memset(&ckpt, 0, sizeof(ckpt));
     for (i = 0; i < argc; ++i)
     {
         if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) source_dir = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) pack_name = argv[++i];
-        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) tp = (uint32_t)strtoul(argv[++i], 0, 10);
-        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) only_rank = (int32_t)strtol(argv[++i], 0, 10);
+        else if (strcmp(argv[i], "--tp") == 0 && i + 1 < argc) aok = aok && SpParseArgU32(argv[++i], &tp);
+        else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &only_rank);
         else { fprintf(stderr, "sparkpipe_pack pack-ling: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name))
+    if (!aok || source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name) ||
+        (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || only_rank >= (int32_t)tp)
     {
         fprintf(stderr, "usage: sparkpipe_pack pack-ling --source <dir> --out <dir> [--tp 16] [--rank R] [--name ling]\n");
         return 2;
     }
     if (!SpLingParseConfig(source_dir, &c)) return 1;
-    if ((tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || only_rank >= (int32_t)tp ||
-        (c.vocab % tp) != 0u || (c.experts % tp) != 0u || (c.mla_heads % tp) != 0u ||
+    if ((c.vocab % tp) != 0u || (c.experts % tp) != 0u || (c.mla_heads % tp) != 0u ||
         (c.dense_inter % tp) != 0u || (c.shared_inter % tp) != 0u)
     {
         fprintf(stderr, "sparkpipe_pack pack-ling: invalid tp=%u rank=%d for Ling geometry\n", tp, only_rank);

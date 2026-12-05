@@ -180,7 +180,7 @@
         reg u32 e = num_groups; if (base + lane < w_end) { e = ldg32_persist(ptr_add(route_expert, base + lane, 4)); }
         for (reg u32 k = 0; k < 32; k += 1) {
             reg u32 ek = shfl_idx(e, k);
-            if (lane == 0 && ek < num_groups) { reg u32 idx = wid * num_groups + ek; sts32(w_hist, idx, lds32(w_hist, idx) + 1); }
+            if (ek < num_groups && lane == 0) { reg u32 idx = wid * num_groups + ek; sts32(w_hist, idx, lds32(w_hist, idx) + 1); }
         }
     }
     barrier();
@@ -194,7 +194,7 @@
         reg u32 my_packed = 0;
         for (reg u32 k = 0; k < 32; k += 1) {
             reg u32 ek = shfl_idx(e, k); reg u32 pk = 0;
-            if (lane == 0 && ek < num_groups) { reg u32 idx = wid * num_groups + ek; pk = lds32(w_hist, idx); sts32(w_hist, idx, pk + 1); }
+            if (ek < num_groups && lane == 0) { reg u32 idx = wid * num_groups + ek; pk = lds32(w_hist, idx); sts32(w_hist, idx, pk + 1); }
             pk = shfl_idx(pk, 0); if (lane == k) { my_packed = pk; }
         }
         if (live != 0 && e < num_groups) {

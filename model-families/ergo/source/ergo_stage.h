@@ -420,14 +420,12 @@ static inline SparkStatus ErgoTapPlan(void *model, const SparkStageRunnerTapPlan
 	return CudaStageTapPlanApplyC(ERGO_TAG, "a layer output is its fp32 residual cast to bf16 after post_ffn_residual", plan, s->tap_output, ERGO_LAYERS, &s->tap_slab, &s->tap_stride, 0);
 }
 
-static inline uint32_t ErgoAccepts(const SparkStageRunnerConfiguration *cfg)
-{
-	return cfg->linear_weight_codec == SPARK_WEIGHT_CODEC_BF16 ? 1u : 0u;
-}
+static inline uint32_t ErgoAccepts(const SparkStageRunnerConfiguration *cfg) { return cfg->linear_weight_codec == SPARK_WEIGHT_CODEC_BF16 ? 1u : 0u; }
 
 static inline SparkStatus ErgoConfigCheck(void *model, const SparkStageRunnerConfiguration *cfg)
 {
 	ErgoState *s = (ErgoState *)model;
+	if ( !s || !cfg || cfg->tp_degree == 0u || cfg->tp_rank >= cfg->tp_degree || (ERGO_VOCAB % cfg->tp_degree) != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint32_t expected_first = cfg->tp_rank * ERGO_LOCAL_EXPERTS;
 	const CudaStagePackCheck checks[] = {
 		{ "tp_degree", cfg->tp_degree }, { "tp_rank", cfg->tp_rank }, { "hidden", ERGO_HIDDEN }, { "layers", ERGO_LAYERS },
@@ -480,11 +478,7 @@ static inline SparkStatus ErgoHead(void *model, SparkStageRunnerModelGeometry *g
 }
 
 static inline SparkStatus ErgoGlobalTensors(void *model, CudaStageTensors *t)
-{
-	ErgoState *s = (ErgoState *)model;
-	CudaStageTensorsAdd(t, "head_norm", "f32", (uint64_t)ERGO_HIDDEN * sizeof(float), (const void **)&s->head_norm, 0u);
-	return SPARK_STATUS_OK;
-}
+{ CudaStageTensorsAdd(t, "head_norm", "f32", (uint64_t)ERGO_HIDDEN * sizeof(float), (const void **)&((ErgoState *)model)->head_norm, 0u); return SPARK_STATUS_OK; }
 
 static inline void ErgoAddMxfp4(CudaStageTensors *t, const char *name, ErgoScaled *field, uint32_t rows, uint32_t cols)
 {
@@ -526,10 +520,7 @@ static inline SparkStatus ErgoLayerTensors(void *model, uint32_t index, CudaStag
 	return SPARK_STATUS_OK;
 }
 
-static inline SparkStatus ErgoBindRefusal(SparkStatus status)
-{
-	SPARK_FAIL(status == SPARK_STATUS_TARGET_MISMATCH ? status : SPARK_STATUS_PARSE_ERROR);
-}
+static inline SparkStatus ErgoBindRefusal(SparkStatus status) { SPARK_FAIL(status == SPARK_STATUS_TARGET_MISMATCH ? status : SPARK_STATUS_PARSE_ERROR); }
 
 static inline SparkStatus ErgoArrange(void *model)
 {
@@ -545,10 +536,8 @@ static inline SparkStatus ErgoArrange(void *model)
 	{
 		const float inv_f = 1.0f / powf(ERGO_ROPE_THETA, (float)(2u * p) / (float)ERGO_HEAD_DIM);
 		const double turns = (double)inv_f / 6.283185307179586476925286766559;
-		const float hi = (float)turns;
-		const float lo = (float)(turns - (double)hi);
-		s->rope_host[p] = hi;
-		s->rope_host[ERGO_HEAD_DIM / 2u + p] = lo;
+		const float hi = (float)turns, lo = (float)(turns - (double)hi);
+		s->rope_host[p] = hi; s->rope_host[ERGO_HEAD_DIM / 2u + p] = lo;
 	}
 	s->rope_uploaded = 0u;
 	if ( full != ERGO_FULL_LAYERS || sliding != ERGO_SLIDING_LAYERS ) SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);
@@ -570,11 +559,9 @@ static inline void ErgoLaneSharedCopy(void *to_void, const void *from_void)
 {
 	ErgoState *to = (ErgoState *)to_void;
 	const ErgoState *from = (const ErgoState *)from_void;
-	to->rope_turns = from->rope_turns;
-	to->rope_uploaded = from->rope_uploaded;
+	to->rope_turns = from->rope_turns; to->rope_uploaded = from->rope_uploaded;
 	memcpy(to->rope_host, from->rope_host, sizeof(to->rope_host));
-	to->tap_slab = from->tap_slab;
-	to->tap_stride = from->tap_stride;
+	to->tap_slab = from->tap_slab; to->tap_stride = from->tap_stride;
 	memcpy(to->tap_output, from->tap_output, sizeof(to->tap_output));
 	ErgoBase(to)->kv_error = ErgoBaseC(from)->kv_error;
 }
@@ -592,6 +579,4 @@ static const SparkGpuStageSpec kErgoSpec = {
 };
 
 static inline SparkStatus ErgoOpen(const SparkStageRunnerModelOpen *request, void **model, SparkStageRunnerModelGeometry *geometry)
-{
-	return SparkGpuStageOpen(&kErgoSpec, request, model, geometry);
-}
+{ return SparkGpuStageOpen(&kErgoSpec, request, model, geometry); }

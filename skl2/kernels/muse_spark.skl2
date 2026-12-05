@@ -255,7 +255,7 @@ macro ms_gqa64_tree_loop(kv_view, sq, p0, p1, fk, soff, kv_heads, kh, q_per_kv, 
     }
     if (wid < q_per_kv) {
         if constexpr (MODE >= 2) {
-            reg u64 out_p = ptr_add(partials, ((row * q_heads + q_h) * splits + sp) * 66, 4);
+            reg u64 out_p = ptr_add(partials, (row * q_heads + q_h) * splits + sp, 264);
             stg32(ptr_add(out_p, lane << 1, 4), f32_as_u32(a0));
             stg32(ptr_add(out_p, (lane << 1) + 1, 4), f32_as_u32(a1));
             if (lane == 0) { stg32(ptr_add(out_p, 64, 4), f32_as_u32(rmax)); stg32(ptr_add(out_p, 65, 4), f32_as_u32(rsum)); }
@@ -278,7 +278,7 @@ instantiate ms_gqa64_tpl<3> as ms_gqa64_tree_splitk;
     if (row >= rows || h >= q_heads) { preexit(); return; }
     reg f32 top = u32_as_f32(MS_NEG_INF); reg f32 sum = 0.0f; reg f32 acc = 0.0f;
     for (reg u32 sp = 0; sp < splits; sp += 1) {
-        reg u64 part = ptr_add(partials, ((row * q_heads + h) * splits + sp) * 66, 4);
+        reg u64 part = ptr_add(partials, (row * q_heads + h) * splits + sp, 264);
         reg f32 ptop = u32_as_f32(ldg32_persist(ptr_add(part, 64, 4)));
         if (ptop != u32_as_f32(MS_NEG_INF)) {
             reg f32 nxt = maxf(top, ptop); reg f32 carry = 0.0f;
@@ -293,9 +293,9 @@ instantiate ms_gqa64_tpl<3> as ms_gqa64_tree_splitk;
     reg f32 sq = o * o; warp_sum_down(sq); if (lane == 0) { sts32(sh_red, wid, sq); } barrier();
     reg f32 inv_o = 0.0f; rsqrt_exact_div(lds32(sh_red, 0) + lds32(sh_red, 1), 64.0f, o_eps, inv_o);
     reg u32 qkvg_w = (q_heads + kv_heads) << 7;
-    reg f32 gv = bf16_lo(ldg16_stream(ptr_add(qkvg_bf16, row * qkvg_w + ((q_heads + (kv_heads << 1) + h) << 6) + tid, 2)));
+    reg f32 gv = bf16_lo(ldg16_stream(ptr_add(ptr_add(qkvg_bf16, row, qkvg_w << 1), ((q_heads + (kv_heads << 1) + h) << 6) + tid, 2)));
     reg f32 sg = 0.0f; sigmoid_exact_f32(gv, sg);
-    stg16(ptr_add(out_bf16, ((row * q_heads + h) << 6) + tid, 2), f32_to_bf16(o * inv_o * sg));
+    stg16(ptr_add(ptr_add(out_bf16, row * q_heads + h, 128), tid, 2), f32_to_bf16(o * inv_o * sg));
     preexit();
 }
 
@@ -578,7 +578,7 @@ macro draft_ms_gqa64_group_step(MODE, s_kv, s_vis, tkeys, wid, lane, scale, q0, 
     }
     if (wid < block_sz) {
         unroll (g = 0..4) {
-            reg u64 out_p = ptr_add(partials, (((q_base + g) * splits_stride + split) * block_sz + wid) * 66, 4);
+            reg u64 out_p = ptr_add(partials, ((q_base + g) * splits_stride + split) * block_sz + wid, 264);
             stg32(ptr_add(out_p, lane << 1, 4), f32_as_u32(a0[g]));
             stg32(ptr_add(out_p, (lane << 1) + 1, 4), f32_as_u32(a1[g]));
             if (lane == 0) { stg32(ptr_add(out_p, 64, 4), f32_as_u32(rmax[g])); stg32(ptr_add(out_p, 65, 4), f32_as_u32(rsum[g])); }
