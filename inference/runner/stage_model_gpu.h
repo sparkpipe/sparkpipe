@@ -428,6 +428,7 @@ static inline SparkStatus CudaStageHeadRangesC(const char *tag, const SparkNamed
 static inline SparkStatus CudaStageHeadCheckC(const char *tag, const SparkNamedPack *pack, uint32_t tp_degree, uint32_t vocab, uint32_t hidden,
 	SparkStageRunnerModelGeometry *g, bool tied, bool prenormed, bool check_vocab_rows)
 {
+	if ( tp_degree == 0u || (check_vocab_rows && (vocab % tp_degree) != 0u) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( CudaStageHeadRangesC(tag, pack, g, tied, prenormed) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	const uint32_t vocab_rows = vocab / tp_degree;
 	if ( (check_vocab_rows && (g->embed_rows != vocab_rows || g->head_rows != vocab_rows)) ||

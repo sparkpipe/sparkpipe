@@ -19,6 +19,7 @@ static uint64_t SparkCk128Fmix(uint64_t k)
 
 void SparkCk128Initialize(SparkCk128Context *context)
 {
+    if (context == 0) return;
     context->h1 = 0ull;
     context->h2 = 0ull;
     context->total_bytes = 0ull;
@@ -59,8 +60,11 @@ void SparkCk128Update(SparkCk128Context *context, const void *data, size_t bytes
 {
     const uint8_t *cursor = (const uint8_t *)data;
     size_t whole = bytes;
-    uint64_t h1 = context->h1;
-    uint64_t h2 = context->h2;
+    uint64_t h1, h2;
+
+    if (context == 0 || data == 0 || bytes == 0u) return;
+    h1 = context->h1;
+    h2 = context->h2;
 
     if (context->tail_bytes != 0u) {
         size_t want = 16u - context->tail_bytes;
@@ -99,20 +103,17 @@ void SparkCk128Update(SparkCk128Context *context, const void *data, size_t bytes
 
 void SparkCk128Finalize(SparkCk128Context *context, uint8_t digest[16])
 {
-    const uint64_t c1 = 0x87c37b91114253d5ull;
-    const uint64_t c2 = 0x4cf5ad432745937full;
-    uint64_t k1 = 0ull;
-    uint64_t k2 = 0ull;
+    const uint64_t c1 = 0x87c37b91114253d5ull, c2 = 0x4cf5ad432745937full;
+    uint64_t k1 = 0ull, k2 = 0ull;
 
+    if (context == 0 || digest == 0) return;
     if (context->tail_bytes > 8u) {
-        k2 = 0ull;
         memcpy(&k2, context->tail + 8, context->tail_bytes - 8u);
         k2 *= c2;
         k2 = SparkCk128Rotl64(k2, 33);
         k2 *= c1;
         context->h2 ^= k2;
     }
-    k1 = 0ull;
     memcpy(&k1, context->tail, context->tail_bytes > 8u ? 8u : context->tail_bytes);
     k1 *= c1;
     k1 = SparkCk128Rotl64(k1, 31);
@@ -135,6 +136,8 @@ void SparkCk128DigestToHex(const uint8_t digest[16], char hex[SPARK_CK128_HEX_BY
 {
     static const char digits[] = "0123456789abcdef";
     uint32_t index;
+
+    if (digest == 0 || hex == 0) return;
 
     for (index = 0u; index < 16u; index++) {
         hex[index * 2u] = digits[digest[index] >> 4];

@@ -417,6 +417,7 @@ static inline SparkStatus MimoConfigCheck(void *model, const SparkStageRunnerCon
 {
 	MimoState *state = (MimoState *)model;
 	const MimoConfig *g = MimoCfg(state);
+	if ( !state || !conf || conf->tp_degree == 0u || conf->tp_rank >= conf->tp_degree || (g->vocab % conf->tp_degree) != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint32_t expected_first = conf->tp_rank * g->local_experts;
 	const CudaStagePackCheck checks[] = {
 		{ "tp_degree", conf->tp_degree }, { "tp_rank", conf->tp_rank }, { "hidden", g->hidden }, { "layers", g->layers },

@@ -392,6 +392,7 @@ static inline SparkStatus MotifConfig(void *model, const SparkStageRunnerConfigu
 {
 	MotifState *state = (MotifState *)model;
 	const CudaStageState *st = MotifBaseC(state);
+	if ( !state || !conf || conf->tp_degree == 0u || conf->tp_rank >= conf->tp_degree || (MO_VOCAB % conf->tp_degree) != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint32_t expected_first = conf->tp_rank * MO_LOCAL_EXPERTS;
 	const CudaStagePackCheck checks[] = {
 		{ "tp_degree", conf->tp_degree }, { "tp_rank", conf->tp_rank }, { "hidden", MO_HIDDEN }, { "layers", MO_LAYERS },

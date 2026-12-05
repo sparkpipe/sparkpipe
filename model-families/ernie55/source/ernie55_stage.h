@@ -508,6 +508,7 @@ static inline uint32_t E55Accepts(const SparkStageRunnerConfiguration *cfg)
 static inline SparkStatus E55ConfigCheck(void *model, const SparkStageRunnerConfiguration *cfg)
 {
 	E55State *s = (E55State *)model;
+	if ( !s || !cfg || cfg->tp_degree == 0u || cfg->tp_rank >= cfg->tp_degree || (E55_VOCAB % cfg->tp_degree) != 0u || (E55_DENSE_INTER % cfg->tp_degree) != 0u || (E55_SHARED_INTER % cfg->tp_degree) != 0u || (E55_MOE_LATENT % cfg->tp_degree) != 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint32_t expected_first = cfg->tp_rank * E55_LOCAL_EXPERTS;
 	SparkNamedPackEntry entry;
 	uint32_t fi_flag = 0u;

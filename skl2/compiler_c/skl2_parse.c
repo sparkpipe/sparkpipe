@@ -28,6 +28,10 @@ static void *copy_ptrs(Skl2Arena *a, Skl2Vec *v, size_t *out_n) {
     void *dst = NULL; *out_n = v->len;
     if (v->len > 0u) { dst = skl2_arena_alloc(a, v->len * sizeof(void *)); memcpy(dst, v->items, v->len * sizeof(void *)); }
     skl2_vec_free(v); return dst; }
+static void *copy_structs(Skl2Arena *a, Skl2Vec *v, size_t sz, size_t *out_n) {
+    uint8_t *dst = NULL; *out_n = v->len;
+    if (v->len > 0u) { dst = (uint8_t *)skl2_arena_alloc(a, v->len * sz); for (size_t i = 0u; i < v->len; ++i) memcpy(dst + i * sz, v->items[i], sz); }
+    skl2_vec_free(v); return dst; }
 static Skl2Expr *parse_expr(Skl2Parser *p);
 static Skl2Expr *parse_bin(Skl2Parser *p, int lvl);
 static Skl2StmtList parse_block(Skl2Parser *p);
@@ -177,12 +181,8 @@ static Skl2Policy *parse_policy_block(Skl2Parser *p) {
             p_eat(p, TOK_FATARROW, NULL); pol->default_target = p_eat_word(p)->val; p_eat(p, TOK_OP1, ";");
         } else { skl2_vec_free(&rules); skl2_fail(p->err, "E_SYNTAX", p->file, p_cur(p)->line, "expected 'when' or 'default' in policy, got '%s'", p_cur(p)->val); }
     }
-    p_eat(p, TOK_OP1, "}"); pol->rule_count = rules.len;
-    if (rules.len > 0u) {
-        pol->rules = (Skl2PolicyRule *)skl2_arena_alloc(p->a, rules.len * sizeof(Skl2PolicyRule));
-        for (size_t i = 0u; i < rules.len; ++i) pol->rules[i] = *(Skl2PolicyRule *)rules.items[i];
-    }
-    skl2_vec_free(&rules); return pol;
+    p_eat(p, TOK_OP1, "}"); pol->rules = (Skl2PolicyRule *)copy_structs(p->a, &rules, sizeof(Skl2PolicyRule), &pol->rule_count);
+    return pol;
 }
 static Skl2KvBlock *ensure_kv_subblock(Skl2Arena *a, Skl2KvBlock *blk, const char *key) {
     Skl2KvVal *v = (Skl2KvVal *)skl2_map_get(&blk->fields, key);
@@ -224,19 +224,11 @@ static Skl2KvBlock *parse_kv_block(Skl2Parser *p) {
         }
     }
     p_eat(p, TOK_OP1, "}");
-    if (uses_vec.len > 0u) {
-        Skl2KvVal *uv = new_kv(p->a, KV_USES); uv->use_count = uses_vec.len;
-        uv->uses = (Skl2UseDef *)skl2_arena_alloc(p->a, uses_vec.len * sizeof(Skl2UseDef));
-        for (size_t i = 0u; i < uses_vec.len; ++i) uv->uses[i] = *(Skl2UseDef *)uses_vec.items[i];
-        skl2_map_set(&blk->fields, "uses", uv);
-    }
-    if (fusions_vec.len > 0u) {
-        Skl2KvVal *fv = new_kv(p->a, KV_FUSIONS); fv->fusion_count = fusions_vec.len;
-        fv->fusions = (Skl2Fusion *)skl2_arena_alloc(p->a, fusions_vec.len * sizeof(Skl2Fusion));
-        for (size_t i = 0u; i < fusions_vec.len; ++i) fv->fusions[i] = *(Skl2Fusion *)fusions_vec.items[i];
-        skl2_map_set(&blk->fields, "fusions", fv);
-    }
-    skl2_vec_free(&uses_vec); skl2_vec_free(&fusions_vec); return blk;
+    if (uses_vec.len > 0u) { Skl2KvVal *uv = new_kv(p->a, KV_USES); uv->uses = (Skl2UseDef *)copy_structs(p->a, &uses_vec, sizeof(Skl2UseDef), &uv->use_count); skl2_map_set(&blk->fields, "uses", uv); }
+    else skl2_vec_free(&uses_vec);
+    if (fusions_vec.len > 0u) { Skl2KvVal *fv = new_kv(p->a, KV_FUSIONS); fv->fusions = (Skl2Fusion *)copy_structs(p->a, &fusions_vec, sizeof(Skl2Fusion), &fv->fusion_count); skl2_map_set(&blk->fields, "fusions", fv); }
+    else skl2_vec_free(&fusions_vec);
+    return blk;
 }
 static Skl2Attr parse_attrs(Skl2Parser *p) {
     Skl2Attr attrs; memset(&attrs, 0, sizeof(attrs));
@@ -290,6 +282,7 @@ static Skl2Stmt *parse_if(Skl2Parser *p) {
     return st;
 }
 static Skl2Stmt *parse_stmt(Skl2Parser *p) {
+    static const char *const kAsgOps[] = { "=", "+=", "-=", "*=", "&=", "|=" };
     const Skl2Tok *t = p_cur(p); int ln = t->line;
     if (p_match(p, TOK_KW, "shared")) {
         Skl2Stmt *st = new_stmt(p->a, STMT_SHARED, ln);
@@ -331,14 +324,12 @@ static Skl2Stmt *parse_stmt(Skl2Parser *p) {
         p_eat(p, TOK_OP1, "="); st->e1 = parse_expr(p); p_eat(p, TOK_OP1, ";"); st->e2 = parse_expr(p); p_eat(p, TOK_OP1, ";");
         Skl2Stmt *step = new_stmt(p->a, STMT_ASSIGN, ln); step->e1 = parse_expr(p);
         const Skl2Tok *sopt = p_eat_any(p);
-        static const char *const kAsgOps[] = { "=", "+=", "-=", "*=", "&=", "|=" };
         if (!skl2_str_in_list(sopt->val, kAsgOps, 6u)) skl2_fail(p->err, "E_SYNTAX", p->file, sopt->line, "expected assignment operator in for step, got '%s'", sopt->val);
         step->op = sopt->val; step->e2 = parse_expr(p); p_eat(p, TOK_OP1, ")");
         st->e3 = stages; st->step = step; st->body = parse_block(p); return st;
     }
     Skl2Expr *lhs = parse_expr(p); const Skl2Tok *nt = p_cur(p);
-    if ((nt->kind == TOK_OP1 || nt->kind == TOK_OP2) &&
-        (strcmp(nt->val, "=") == 0 || strcmp(nt->val, "+=") == 0 || strcmp(nt->val, "-=") == 0 || strcmp(nt->val, "*=") == 0 || strcmp(nt->val, "&=") == 0 || strcmp(nt->val, "|=") == 0)) {
+    if ((nt->kind == TOK_OP1 || nt->kind == TOK_OP2) && skl2_str_in_list(nt->val, kAsgOps, 6u)) {
         Skl2Stmt *st = new_stmt(p->a, STMT_ASSIGN, ln);
         st->op = p_eat_any(p)->val; st->e1 = lhs; st->e2 = parse_expr(p); p_eat(p, TOK_OP1, ";"); return st;
     }
@@ -397,12 +388,7 @@ static Skl2KernelDef *parse_kernel(Skl2Parser *p, Skl2Attr attrs, int is_templat
     }
     p_eat(p, TOK_OP1, ")");
     k->tparams = (const char **)copy_ptrs(p->a, &tparams, &k->tparam_count);
-    k->param_count = params.len;
-    if (params.len > 0u) {
-        k->params = (Skl2ParamDef *)skl2_arena_alloc(p->a, params.len * sizeof(Skl2ParamDef));
-        for (size_t i = 0u; i < params.len; ++i) k->params[i] = *(Skl2ParamDef *)params.items[i];
-    }
-    skl2_vec_free(&params);
+    k->params = (Skl2ParamDef *)copy_structs(p->a, &params, sizeof(Skl2ParamDef), &k->param_count);
     k->body = parse_block(p); k->attrs = attrs; k->is_template = is_template; k->is_private = is_private; k->file = p->file; k->line = t->line;
     return k;
 }
