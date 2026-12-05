@@ -39,7 +39,25 @@ h1 { max-width: 16em; }
 .roof-card p { font-size: 14.5px; color: var(--steel); line-height: 1.6; }
 .rais-toolbar { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: end; padding: 18px; border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); }
 .rais-control { display: grid; gap: 6px; }
-.rais-control select { min-height: 38px; padding: 0 12px; border: 1px solid var(--rule-strong); border-radius: 3px; background: var(--screen); color: var(--ink); font: 500 13px var(--mono); }
+.rais-control select, .rais-control input[type="search"] { min-height: 38px; padding: 0 12px; border: 1px solid var(--rule-strong); border-radius: 3px; background: var(--screen); color: var(--ink); font: 500 13px var(--mono); }
+.rais-control input[type="search"] { min-width: 210px; }
+.rais-chevron { display: inline-block; width: 14px; font: 700 12px/1 var(--mono); color: var(--faint); transition: transform .15s, color .15s; flex: none; }
+.rais-row.expanded .rais-chevron { transform: rotate(90deg); color: var(--signal); }
+.rais-expand-row td { padding: 0 !important; border-top: 0 !important; background: var(--screen); }
+.rais-expand-panel { border-top: 1px solid color-mix(in srgb, var(--signal) 35%, var(--screen-rule)); border-bottom: 2px solid color-mix(in srgb, var(--signal) 35%, var(--screen-rule)); padding: 20px; display: grid; gap: 18px; }
+.rais-spark { display: block; width: 86px; height: 24px; }
+.rais-delta { display: inline-block; margin-left: 6px; font: 600 11px/1 var(--mono); }
+.rais-delta.up { color: #86efac; }
+.rais-delta.down { color: var(--error); }
+.rais-delta.flat { color: var(--faint); }
+.rais-gates-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rais-raw-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.rais-compare-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rais-chip { min-height: 28px; padding: 0 9px; border: 1px solid var(--screen-rule); border-radius: 3px; background: var(--screen-panel); color: var(--screen-dim); font: 600 11px/1 var(--mono); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.rais-chip[aria-pressed="true"] { color: var(--screen-ink); border-color: var(--signal); background: color-mix(in srgb, var(--signal) 14%, var(--screen-panel)); }
+.rais-pmini { font: 500 11.5px/1.3 var(--mono); color: var(--steel); white-space: nowrap; }
+.rais-tier-pill.tcore { color: var(--signal); border-color: color-mix(in srgb, var(--signal) 45%, transparent); background: color-mix(in srgb, var(--signal) 9%, transparent); }
+.rais-tier-pill.tstage { color: #94a3b8; border-color: rgba(148,163,184,0.35); background: rgba(148,163,184,0.08); }
 .rais-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .rais-pill { min-height: 34px; padding: 0 11px; border: 1px solid var(--rule-strong); border-radius: 3px; background: transparent; color: var(--steel); font: 600 12px/1 var(--mono); cursor: pointer; }
 .rais-pill:hover { color: var(--ink); border-color: var(--ink); }
@@ -112,7 +130,7 @@ h1 { max-width: 16em; }
 .num-th { text-align: right; }
 td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 @media (max-width: 960px) {
-  .roof-cards, .rais-kpi, .rais-rf-grid, .rais-pillars-grid, .rais-sub-grid, .rais-hist-subgrid { grid-template-columns: minmax(0, 1fr); }
+  .roof-cards, .rais-kpi, .rais-rf-grid, .rais-raw-grid, .rais-pillars-grid, .rais-sub-grid, .rais-hist-subgrid { grid-template-columns: minmax(0, 1fr); }
   .rais-kpi div + div { border-left: 0; border-top: 1px solid var(--rule); }
 }
 </style>
@@ -334,12 +352,13 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
           <span class="label">차트 보기</span>
           <div class="rais-pills" role="group" aria-label="시계열 차트 보기">
             <button type="button" class="rais-pill" data-hist-view="fleet" aria-pressed="true">플릿 &amp; 5개 축</button>
+            <button type="button" class="rais-pill" data-hist-view="compare" aria-pressed="false">모델 비교</button>
+            <button type="button" class="rais-pill" data-hist-view="model" aria-pressed="false">개별 모델</button>
             <button type="button" class="rais-pill" data-hist-view="p1" aria-pressed="false">P1 디코드</button>
             <button type="button" class="rais-pill" data-hist-view="p2" aria-pressed="false">P2 추측</button>
             <button type="button" class="rais-pill" data-hist-view="p3" aria-pressed="false">P3 배치</button>
             <button type="button" class="rais-pill" data-hist-view="p4" aria-pressed="false">P4 프리필</button>
             <button type="button" class="rais-pill" data-hist-view="p5" aria-pressed="false">P5 시스템</button>
-            <button type="button" class="rais-pill" data-hist-view="model" aria-pressed="false">개별 모델</button>
           </div>
         </div>
         <div class="rais-control" id="rais-hist-model-wrap" style="display:none">
@@ -347,6 +366,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
           <select id="rais-hist-model"></select>
         </div>
       </div>
+      <div id="rais-hist-compare-wrap" class="rais-compare-chips" style="display:none"></div>
       <div id="rais-hist-legend" class="rais-hist-legend"></div>
       <div id="rais-hist-chart" class="rais-hist-svg-wrap"></div>
       <div id="rais-hist-snapshot" class="rais-meta-row"></div>
@@ -378,10 +398,10 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
 <section id="scorecard" class="sec">
   <div class="sec-rail">
     <p class="label">04 실측 스코어카드</p>
-    <p class="label">19개 플릿 모델</p>
+    <p class="label">전체 지원 모델</p>
   </div>
   <div class="sec-body">
-    <h2>플릿 스코어카드 및 하드웨어 루프라인.</h2>
+    <h2>전체 지원 모델, 현재 RAIS 점수 및 상세 펼침 보기.</h2>
     <p class="prose">DGX Spark 16대 순수 C11 + <span class="rais-stack-badge compact">Zero-NVIDIA NVRM + skl2</span>(Wave-5H 릴리스 <span class="mono">e84f26744</span> <b>48.49</b> VALID, <b>19/19</b> 전 바스켓 모델 100.0% 커버리지·엄격 <b>48.49</b>·18/19 비트 불변·P5 <b>60.49</b> · Wave-5G 릴리스 <span class="mono">e03a52ae0</span> <b>48.50</b> VALID; 기존 Wave-9 <span class="rais-stack-badge compact">CUDA 13.0</span> <b>52.15</b> VALID 15/19·가중치 88.5%·엄격 46.15는 시계열 원장에 그대로 보존), 4× DGX Spark TP4(<b>68.45</b> VALID, 외부 vLLM SOTA 65.91 대비 +2.54), 단일 DGX Spark Zero-NVIDIA NVRM + skl2(<b>90.12</b> VALID vs CUDA 13.0 <b>82.58</b>), Apple M5 Ultra Metal 4.0(<b>34.45</b> VALID) 실측 결과를 RAIS v1.1 참조 채점기로 직접 채점했습니다. 미측정 항목은 절대 보간하지 않습니다.</p>
 
     <div class="rais-toolbar">
@@ -397,22 +417,31 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
         </select>
       </div>
       <div class="rais-control">
-        <span class="label">플릿 티어</span>
-        <div class="rais-pills" role="group" aria-label="플릿 티어 필터">
-          <button type="button" class="rais-pill" data-rais-tier="all" aria-pressed="true">전체 19종</button>
-          <button type="button" class="rais-pill" data-rais-tier="1" aria-pressed="false">티어 1 (55%)</button>
-          <button type="button" class="rais-pill" data-rais-tier="2" aria-pressed="false">티어 2 (25%)</button>
-          <button type="button" class="rais-pill" data-rais-tier="3" aria-pressed="false">티어 3 (20%)</button>
+        <span class="label">모델 분류</span>
+        <div class="rais-pills" role="group" aria-label="모델 분류 필터">
+          <button type="button" class="rais-pill" data-rais-track="all" aria-pressed="true">전체 모델</button>
+          <button type="button" class="rais-pill" data-rais-track="scored" aria-pressed="false">채점 완료 (24)</button>
+          <button type="button" class="rais-pill" data-rais-track="basket" aria-pressed="false">지수 바스켓 (19)</button>
+          <button type="button" class="rais-pill" data-rais-track="core" aria-pressed="false">핵심</button>
+          <button type="button" class="rais-pill" data-rais-track="qualified" aria-pressed="false">검증</button>
+          <button type="button" class="rais-pill" data-rais-track="verifying" aria-pressed="false">검증 중</button>
+          <button type="button" class="rais-pill" data-rais-track="staging" aria-pressed="false">드라이버 준비</button>
         </div>
       </div>
       <div class="rais-control">
-        <span class="label">측정 범위</span>
-        <div class="rais-pills" role="group" aria-label="스윕 상태 필터">
-          <button type="button" class="rais-pill" data-rais-filter="all" aria-pressed="true">전체</button>
-          <button type="button" class="rais-pill" data-rais-filter="multi" aria-pressed="false">VALID 인증</button>
-          <button type="button" class="rais-pill" data-rais-filter="measured" aria-pressed="false">실측 완료</button>
-          <button type="button" class="rais-pill" data-rais-filter="pending" aria-pressed="false">스윕 대기만</button>
-        </div>
+        <label class="label" for="rais-search">검색</label>
+        <input id="rais-search" type="search" placeholder="모델, 배포자, 정밀도…">
+      </div>
+      <div class="rais-control">
+        <label class="label" for="rais-sort">정렬</label>
+        <select id="rais-sort">
+          <option value="rais">RAIS v1.1 높은 순</option>
+          <option value="delta">기준 대비 향상폭(Δ)</option>
+          <option value="decode">디코드 B1 (tok/s)</option>
+          <option value="prefill">프리필 8K (tok/s)</option>
+          <option value="catalog">카탈로그 순</option>
+          <option value="name">이름 순</option>
+        </select>
       </div>
     </div>
 
@@ -424,27 +453,23 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
       <span id="rais-count"></span>
     </div>
 
-    <div class="table-wrap" tabindex="0" role="region" aria-label="RAIS v1.1 플릿 모델 스코어카드">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="RAIS v1.1 전체 지원 모델 스코어카드">
       <table id="rais-table">
         <thead>
           <tr>
             <th scope="col">모델</th>
-            <th scope="col">스윕 상태</th>
-            <th scope="col" class="num-th">RAIS</th>
+            <th scope="col">상태</th>
+            <th scope="col" class="num-th">RAIS v1.1</th>
+            <th scope="col">추이</th>
+            <th scope="col" class="num-th">디코드 B1</th>
+            <th scope="col" class="num-th">프리필 8K</th>
             <th scope="col" class="num-th">기본 R</th>
-            <th scope="col" class="num-th">P1 디코드</th>
-            <th scope="col" class="num-th">P2 추측</th>
-            <th scope="col" class="num-th">P3 배치</th>
-            <th scope="col" class="num-th">P4 프리필</th>
-            <th scope="col" class="num-th">P5 시스템</th>
-            <th scope="col" class="num-th">B1 / 8K 하한 (tok/s)</th>
+            <th scope="col" class="num-th">P1 / P2 / P3 / P4 / P5</th>
           </tr>
         </thead>
         <tbody id="rais-rows"></tbody>
       </table>
     </div>
-
-    <div class="rais-detail" id="rais-detail" aria-live="polite"></div>
 
     <h3>최우선 최적화 ROI 여지 (플릿 ΔRAIS<sub>max</sub> 순)</h3>
     <div class="table-wrap" tabindex="0" role="region" aria-label="최우선 최적화 ROI 여지">
@@ -566,6 +591,6 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
     <nav aria-label="바닥글"><a href="index-ko.html">홈</a><a href="fleets-ko.html">플릿 목록</a><a href="rais-ko.html" aria-current="page">RAIS v1.1</a><a href="availability-ko.html">예약 현황</a><a href="compare-ko.html">비용 확인</a><a href="buy.html" hreflang="en">HC 구매 (영문)</a><a href="terms-ko.html">약관</a><a href="security-ko.html">보안</a><a href="privacy-ko.html">개인정보처리방침</a><a href="rais.html?lang=en" hreflang="en" lang="en">English</a><a href="https://github.com/sparkpipe/sparkpipe">GitHub</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
   </div>
 </footer>
-<script src="rais.js?v=11"></script>
+<script src="rais.js?v=12"></script>
 </body>
 </html>

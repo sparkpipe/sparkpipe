@@ -1639,10 +1639,12 @@ CEILING = 381715
 # verify/chain row-exactness (minimax_m3_stage.h +1), and Muse Spark
 # ms_gqa64_tree_splitk + verify/chain row-exactness (muse_spark_stage.h +14,
 # muse_spark.skl2 +15): +97 inference, +8 skl2, -12 tools net on main.
-CEILING = 231298
+# DRY website model catalog sync/check tool (tools/site_models.py): +245 tools,
+# 0 inference, 0 skl2.
+CEILING = 231535
 INFERENCE_CEILING = 161169
 SKL2_CEILING = 31832
-TOOLS_CEILING = 38297
+TOOLS_CEILING = 38542
 
 
 ROOT = Path(__file__).resolve().parent.parent

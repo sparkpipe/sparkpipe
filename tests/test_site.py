@@ -253,6 +253,16 @@ def check_mail(failures):
             failures.append(f"docs/VPS_MAIL.md: the expected SPF and DMARC records of {domain} are not written down")
 
 
+def check_models_dry(failures):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("site_models", ROOT / "tools" / "site_models.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for path, content in module.expected_outputs().items():
+        if not path.is_file() or path.read_text(encoding="utf-8") != content:
+            failures.append(f"{path.relative_to(ROOT)}: differs from tools/site_models.py; run python3 tools/site_models.py")
+
+
 def check_models(failures):
     text = (SITE / "pricing.js").read_text()
     listed = [(m["name"], m["id"]) for m in json.loads(text[text.index("{"):text.rindex("}") + 1])["models"]]
@@ -387,6 +397,7 @@ def main():
     check_kr_networks(failures)
     check_brand(failures)
     check_models(failures)
+    check_models_dry(failures)
     check_payment_pages(pages, failures)
     check_fresh(failures)
     check_transport(failures)
