@@ -482,46 +482,68 @@ static int json_escape(const char *src, char *dst, size_t cap) {
     return 0;
 }
 
-static int parse_json_string_token(const char *s, size_t len, size_t *pos, char *out, size_t cap) {
-    size_t i = *pos;
-    size_t w = 0;
-
-    if (i >= len || s[i] != '"') {
-        return -1;
+static int parse_hex4(const char *s, size_t rem, uint32_t *out) {
+    uint32_t v = 0u;
+    if (rem < 4u) return -1;
+    for (size_t k = 0u; k < 4u; ++k) {
+        unsigned char ch = (unsigned char)s[k];
+        uint32_t d = (ch >= '0' && ch <= '9') ? (ch - '0') : (ch >= 'a' && ch <= 'f') ? (10u + ch - 'a') : (ch >= 'A' && ch <= 'F') ? (10u + ch - 'A') : 16u;
+        if (d > 15u) return -1;
+        v = (v << 4u) | d;
     }
+    *out = v;
+    return 0;
+}
+
+static int parse_json_string_token(const char *s, size_t len, size_t *pos, char *out, size_t cap, bool allow_trunc) {
+    size_t i = *pos, w = 0u;
+    bool trunc = false;
+    if (i >= len || s[i] != '"') return -1;
     i++;
     while (i < len) {
-        char c = s[i++];
-        if (c == '"') {
-            if (out && cap > 0) {
-                out[w] = '\0';
-            }
+        unsigned char uc = (unsigned char)s[i++];
+        char mb[4];
+        size_t mlen = 1u;
+        if (uc == '"') {
+            if (out && cap > 0u) out[trunc ? 0u : w] = '\0';
             *pos = i;
             return 0;
         }
-        if (c == '\\') {
-            char esc;
-            if (i >= len) {
-                return -1;
+        if (uc < 0x20u) return -1;
+        if (uc == '\\') {
+            if (i >= len) return -1;
+            char esc = s[i++];
+            if (esc == 'u') {
+                uint32_t cp = 0u, lo = 0u;
+                if (parse_hex4(s + i, len - i, &cp) != 0) return -1;
+                i += 4u;
+                if (cp >= 0xD800u && cp <= 0xDBFFu) {
+                    if (len - i < 6u || s[i] != '\\' || s[i + 1u] != 'u' || parse_hex4(s + i + 2u, len - i - 2u, &lo) != 0 || lo < 0xDC00u || lo > 0xDFFFu) return -1;
+                    i += 6u;
+                    cp = 0x10000u + (((cp - 0xD800u) << 10u) | (lo - 0xDC00u));
+                } else if (cp >= 0xDC00u && cp <= 0xDFFFu) return -1;
+                if (cp == 0u) return -1;
+                if (cp < 0x80u) mb[0] = (char)cp;
+                else if (cp < 0x800u) { mb[0] = (char)(0xC0u | (cp >> 6u)); mb[1] = (char)(0x80u | (cp & 0x3Fu)); mlen = 2u; }
+                else if (cp < 0x10000u) { mb[0] = (char)(0xE0u | (cp >> 12u)); mb[1] = (char)(0x80u | ((cp >> 6u) & 0x3Fu)); mb[2] = (char)(0x80u | (cp & 0x3Fu)); mlen = 3u; }
+                else { mb[0] = (char)(0xF0u | (cp >> 18u)); mb[1] = (char)(0x80u | ((cp >> 12u) & 0x3Fu)); mb[2] = (char)(0x80u | ((cp >> 6u) & 0x3Fu)); mb[3] = (char)(0x80u | (cp & 0x3Fu)); mlen = 4u; }
+            } else {
+                switch (esc) {
+                    case '"': mb[0] = '"'; break;
+                    case '\\': mb[0] = '\\'; break;
+                    case '/': mb[0] = '/'; break;
+                    case 'b': mb[0] = '\b'; break;
+                    case 'f': mb[0] = '\f'; break;
+                    case 'n': mb[0] = '\n'; break;
+                    case 'r': mb[0] = '\r'; break;
+                    case 't': mb[0] = '\t'; break;
+                    default: return -1;
+                }
             }
-            esc = s[i++];
-            switch (esc) {
-                case '"': c = '"'; break;
-                case '\\': c = '\\'; break;
-                case '/': c = '/'; break;
-                case 'b': c = '\b'; break;
-                case 'f': c = '\f'; break;
-                case 'n': c = '\n'; break;
-                case 'r': c = '\r'; break;
-                case 't': c = '\t'; break;
-                default: c = esc; break;
-            }
-        }
-        if (out) {
-            if (w + 1 >= cap) {
-                return -1;
-            }
-            out[w++] = c;
+        } else mb[0] = (char)uc;
+        if (out && !trunc) {
+            if (w + mlen >= cap) { if (!allow_trunc) return -1; trunc = true; }
+            else { memcpy(out + w, mb, mlen); w += mlen; }
         }
     }
     return -1;
@@ -533,8 +555,7 @@ static int cmd_pack_path(const char *json_path) {
     char *buf;
     size_t nread;
     size_t pos = 0;
-    char key[256];
-    char val[SP_CLI_PATH_CAP];
+    char key[256], val[4096];
 
     if (!fp) {
         fprintf(stderr, "sparkpipe_cli: cannot open %s: %s\n", json_path, strerror(errno));
@@ -547,34 +568,24 @@ static int cmd_pack_path(const char *json_path) {
     }
     rewind(fp);
     buf = (char *)malloc((size_t)fsize + 1);
-    if (!buf) {
-        fclose(fp);
-        return 1;
-    }
+    if (!buf) { fclose(fp); return 1; }
     nread = fread(buf, sizeof(char), (size_t)fsize, fp);
     fclose(fp);
     buf[nread] = '\0';
 
     while (pos < nread) {
-        if (buf[pos] != '"') {
-            pos++;
-            continue;
-        }
-        if (parse_json_string_token(buf, nread, &pos, key, sizeof(key)) != 0) {
+        if (buf[pos] != '"') { pos++; continue; }
+        if (parse_json_string_token(buf, nread, &pos, key, sizeof(key), true) != 0) {
             free(buf);
             fprintf(stderr, "sparkpipe_cli: malformed JSON string in %s\n", json_path);
             return 1;
         }
-        while (pos < nread && isspace((unsigned char)buf[pos])) {
-            pos++;
-        }
+        while (pos < nread && isspace((unsigned char)buf[pos])) pos++;
         if (pos < nread && buf[pos] == ':') {
             pos++;
-            while (pos < nread && isspace((unsigned char)buf[pos])) {
-                pos++;
-            }
+            while (pos < nread && isspace((unsigned char)buf[pos])) pos++;
             if (strcmp(key, "stage_pack_path") == 0) {
-                if (parse_json_string_token(buf, nread, &pos, val, sizeof(val)) != 0 || val[0] == '\0') {
+                if (parse_json_string_token(buf, nread, &pos, val, sizeof(val), false) != 0 || val[0] == '\0') {
                     free(buf);
                     fprintf(stderr, "sparkpipe_cli: stage_pack_path is not a non-empty string in %s\n", json_path);
                     return 1;
@@ -823,7 +834,15 @@ static int parse_common_flags(int argc, char **argv, int start, char *token, siz
                 return -1;
             }
         } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
-            *timeout_sec = atoi(argv[++i]);
+            const char *ts = argv[++i];
+            char *tend = (char *)ts;
+            errno = 0;
+            long tv = (ts[0] >= '0' && ts[0] <= '9') ? strtol(ts, &tend, 10) : -1L;
+            if (errno != 0 || tend == ts || *tend != '\0' || tv < 1L || tv > 86400L) {
+                fprintf(stderr, "sparkpipe_cli: invalid --timeout %s\n", ts);
+                return -1;
+            }
+            *timeout_sec = (int)tv;
         } else if (metrics && strcmp(argv[i], "--metrics") == 0) {
             *metrics = true;
         } else if (force && strcmp(argv[i], "--force") == 0) {

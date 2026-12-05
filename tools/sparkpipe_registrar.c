@@ -138,61 +138,55 @@ static void format_set(uint64_t mask, char *out, size_t out_size) {
 
 static int parse_rank_list(const char *csv, uint64_t *mask, int *leader) {
     const char *p = csv;
+    if (*p == '\0') return -1;
     while (*p) {
         char *end = NULL;
-        long value = strtol(p, &end, 10);
-        if (end == p || value < 0 || value >= SPARK_REGISTRAR_MAX_MEMBERS) return -1;
+        if (*p < '0' || *p > '9') return -1;
+        errno = 0; long value = strtol(p, &end, 10);
+        if (errno != 0 || end == p || value < 0 || value >= SPARK_REGISTRAR_MAX_MEMBERS || (*end != '\0' && *end != ',') || (*end == ',' && end[1] == '\0')) return -1;
         *mask |= (uint64_t)1 << value;
         if (*leader < 0 || value < *leader) *leader = (int)value;
         p = (*end == ',') ? end + 1 : end;
-        if (*p && *end != ',') return -1;
     }
     return 0;
 }
 
+static long long parse_i64_arg(const char *s, long long lo, long long hi) {
+    char *end = NULL;
+    if (s == NULL || s[0] < '0' || s[0] > '9') die_usage("numeric flag malformed");
+    errno = 0; long long v = strtoll(s, &end, 10);
+    if (errno != 0 || end == s || *end != '\0' || v < lo || v > hi) die_usage("numeric flag out of range");
+    return v;
+}
+
 static void parse_args(int argc, char **argv) {
-    const char *hosts_csv = NULL;
-    const char *subset_csv = NULL;
+    const char *hosts_csv = NULL, *subset_csv = NULL;
     int rank_set = 0;
-    cfg.port_base = 22480;
-    cfg.timeout_ms = 120000;
-    cfg.announce_ms = 250;
-    cfg.term_wait_ms = 15000;
+    cfg.port_base = 22480; cfg.timeout_ms = 120000; cfg.announce_ms = 250; cfg.term_wait_ms = 15000;
     snprintf(cfg.daemon_name, sizeof(cfg.daemon_name), "sparkpipe_model_residentd");
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
-        if (!strcmp(a, "--rank") && i + 1 < argc) {
-            cfg.rank = atoi(argv[++i]);
-            rank_set = 1;
-        }
+        if (!strcmp(a, "--rank") && i + 1 < argc) { cfg.rank = (int)parse_i64_arg(argv[++i], 0, SPARK_REGISTRAR_MAX_MEMBERS - 1); rank_set = 1; }
         else if (!strcmp(a, "--hosts") && i + 1 < argc) hosts_csv = argv[++i];
-        else if (!strcmp(a, "--port-base") && i + 1 < argc) cfg.port_base = atoi(argv[++i]);
-        else if (!strcmp(a, "--timeout-ms") && i + 1 < argc) cfg.timeout_ms = atoll(argv[++i]);
-        else if (!strcmp(a, "--announce-ms") && i + 1 < argc) cfg.announce_ms = atoll(argv[++i]);
-        else if (!strcmp(a, "--term-wait-ms") && i + 1 < argc) cfg.term_wait_ms = atoll(argv[++i]);
-        else if (!strcmp(a, "--deployment-cwd") && i + 1 < argc)
-            snprintf(cfg.deployment_cwd, sizeof(cfg.deployment_cwd), "%s", argv[++i]);
-        else if (!strcmp(a, "--daemon-name") && i + 1 < argc)
-            snprintf(cfg.daemon_name, sizeof(cfg.daemon_name), "%s", argv[++i]);
+        else if (!strcmp(a, "--port-base") && i + 1 < argc) cfg.port_base = (int)parse_i64_arg(argv[++i], 1, 65535);
+        else if (!strcmp(a, "--timeout-ms") && i + 1 < argc) cfg.timeout_ms = parse_i64_arg(argv[++i], 1, LLONG_MAX / 2);
+        else if (!strcmp(a, "--announce-ms") && i + 1 < argc) cfg.announce_ms = parse_i64_arg(argv[++i], 1, LLONG_MAX / 2);
+        else if (!strcmp(a, "--term-wait-ms") && i + 1 < argc) cfg.term_wait_ms = parse_i64_arg(argv[++i], 0, LLONG_MAX / 2);
+        else if (!strcmp(a, "--deployment-cwd") && i + 1 < argc) snprintf(cfg.deployment_cwd, sizeof(cfg.deployment_cwd), "%s", argv[++i]);
+        else if (!strcmp(a, "--daemon-name") && i + 1 < argc) snprintf(cfg.daemon_name, sizeof(cfg.daemon_name), "%s", argv[++i]);
         else if (!strcmp(a, "--expect-subset") && i + 1 < argc) subset_csv = argv[++i];
         else die_usage(a);
     }
     if (!rank_set) die_usage("--rank is required");
     if (hosts_csv == NULL) die_usage("--hosts is required (the launch table)");
-    if (cfg.rank < 0 || cfg.rank >= SPARK_REGISTRAR_MAX_MEMBERS)
-        die_usage("--rank out of range");
-    if (cfg.port_base <= 0 || cfg.timeout_ms <= 0 || cfg.announce_ms <= 0 ||
-        cfg.term_wait_ms < 0)
-        die_usage("numeric flag out of range");
 
     char csv_copy[4096];
     snprintf(csv_copy, sizeof(csv_copy), "%s", hosts_csv);
     char *save = NULL;
-    for (char *tok = strtok_r(csv_copy, ",", &save); tok != NULL;
-         tok = strtok_r(NULL, ",", &save)) {
-        if (cfg.member_count >= SPARK_REGISTRAR_MAX_MEMBERS)
-            die_usage("too many hosts (max 64)");
+    for (char *tok = strtok_r(csv_copy, ",", &save); tok != NULL; tok = strtok_r(NULL, ",", &save)) {
+        if (cfg.member_count >= SPARK_REGISTRAR_MAX_MEMBERS) die_usage("too many hosts (max 64)");
+        if (cfg.port_base + cfg.member_count > 65535) die_usage("--port-base + host count exceeds 65535");
         snprintf(cfg.hosts[cfg.member_count], sizeof(cfg.hosts[0]), "%s", tok);
         cfg.ports[cfg.member_count] = cfg.port_base + cfg.member_count;
         cfg.member_count++;
@@ -387,8 +381,10 @@ static void stale_scan(long long now) {
     struct dirent *de;
     while ((de = readdir(dir)) != NULL) {
         if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
-        pid_t pid = (pid_t)atoi(de->d_name);
-        if (pid <= 0 || pid == getpid()) continue;
+        char *pend = NULL; errno = 0; long pv = strtol(de->d_name, &pend, 10);
+        if (errno != 0 || pend == de->d_name || *pend != '\0' || pv <= 0 || pv > INT_MAX) continue;
+        pid_t pid = (pid_t)pv;
+        if (pid == getpid()) continue;
         if (!proc_alive_and_matching(pid)) continue;
         if (found_count < SPARK_REGISTRAR_MAX_STALE) found[found_count++] = pid;
     }
