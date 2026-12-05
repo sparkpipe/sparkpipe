@@ -114,7 +114,7 @@ static bool SpBeamEmitBf16Buf(SpRankWriter *w, const char *dst, const uint16_t *
         const uint32_t groups = (cols + SP_FP8_E4M3_GROUP - 1u) / SP_FP8_E4M3_GROUP;
         uint8_t *q = (uint8_t *)malloc((size_t)total_rows * cols * sizeof(uint8_t));
         float *sc = (float *)malloc((size_t)total_rows * groups * sizeof(float));
-        char sname[SPARK_NAMED_PACK_MAX_NAME_BYTES];
+        char sname[SPARK_NAMED_PACK_MAX_NAME_BYTES + 8u];
         uint32_t sshape[4] = { 0u, 0u, 0u, 0u };
         bool ok = (q != 0 && sc != 0 && ndim >= 2u && ndim <= 4u);
         if (ok)

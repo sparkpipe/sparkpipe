@@ -215,35 +215,37 @@ At B8, K3's model drafts change nothing measurable (62.5-64.8 against
   990,881-token Kimi K3 prompt prefills from cold in 16.2 minutes (971.6 s).
 - Qwen 3.8 Flash is internal only, by its license.
 
-### Pure C11 + Zero-NVIDIA NVRM + `skl2` 16× GB10 Fleet RAIS v1.1 (release `e84f26744`, 19/19 VALID)
+### Pure C11 + Zero-NVIDIA NVRM + `skl2` 16× GB10 Fleet RAIS v1.1 (release `ddb3e2cf7`, 19/19 VALID)
 
-First full 19/19 single-commit `VALID` fleet certification running 100% pure C11 + `skl2` directly over the Linux open GPU kernel module (`NVRM`) with **zero NVIDIA user-space libraries** (`0` `libcuda`, `libcudart`, `cuBLAS`, `NCCL`, or `nvcc`), `0` serving errors, `0` GPU VA faults, and **18/19 `batch_invariant_exact=True`** (`qwen3.8-flash` is the sole non-invariant lane).
+Full 19/19 single-commit `VALID` fleet certification running 100% pure C11 + `skl2` directly over the Linux open GPU kernel module (`NVRM`) with **zero NVIDIA user-space libraries** (`0` `libcuda`, `libcudart`, `cuBLAS`, `NCCL`, or `nvcc`), `0` serving errors, and `0` GPU VA faults:
 
-- **Wave-5H (`e84f26744`, 2026-12-04T19:42Z–20:47Z):** **48.49 RAIS** (`19/19 VALID`, `100.0%` coverage, Strict Fleet RAIS **48.49**, `Base R 40.56`, `P1 37.11`, `P2 66.93`, `P3 38.90`, `P4 45.68`, `P5 60.49`, cold boot `4.3-28.7 s`). Receipt: [`qualification/releases/e84f26744/rais-fleet-16x-gb10-1x100g.jsonl`](qualification/releases/e84f26744/rais-fleet-16x-gb10-1x100g.jsonl).
+- **Wave-5J.1 (`ddb3e2cf7`, 2026-12-05T04:55Z–05:55Z):** **48.79 RAIS** (new Pure C11 + NVRM + `skl2` record; `19/19 VALID`, `100.0%` coverage, Strict Fleet RAIS **48.79**, `Base R 40.91`, `P1 37.36`, `P2 68.42`, `P3 39.29`, `P4 46.08`, `P5 57.85`, `17/19` batch-invariant; native Blackwell QMMA FP8/MXFP8/MXFP4 prefill + RDMA prefetch overlap). Receipt: [`qualification/releases/wave5j1-ddb3e2cf7/rais-fleet-16x-gb10-1x100g.jsonl`](qualification/releases/wave5j1-ddb3e2cf7/rais-fleet-16x-gb10-1x100g.jsonl).
+- **Wave-5I (`3e3ea4771`, 2026-12-05T01:55Z–02:56Z):** **48.05 RAIS** (`19/19 VALID`, `100.0%` coverage, `Base R 40.71`, `P1 36.83`, `P2 64.24`, `P3 39.08`, `P4 46.22`, `P5 61.17`, `17/19` batch-invariant). Receipt: [`qualification/releases/wave5i-3e3ea4771/rais-fleet-16x-gb10-1x100g.jsonl`](qualification/releases/wave5i-3e3ea4771/rais-fleet-16x-gb10-1x100g.jsonl).
+- **Wave-5H (`e84f26744`, 2026-12-04T19:42Z–20:47Z):** **48.49 RAIS** (`19/19 VALID`, `100.0%` coverage, `Base R 40.56`, `P1 37.11`, `P2 66.93`, `P3 38.90`, `P4 45.68`, `P5 60.49`, `18/19` batch-invariant). Receipt: [`qualification/releases/e84f26744/rais-fleet-16x-gb10-1x100g.jsonl`](qualification/releases/e84f26744/rais-fleet-16x-gb10-1x100g.jsonl).
 - **Wave-5G (`e03a52ae0`, 2026-12-04T14:48Z–15:53Z):** **48.50 RAIS** (`19/19 VALID`, `100.0%` coverage, `Base R 40.55`, `P1 37.19`, `P2 67.08`, `P3 38.94`, `P4 45.53`, `P5 60.37`, `18/19` batch-invariant). Receipt: [`qualification/releases/e03a52ae0/rais-fleet-16x-gb10-1x100g.jsonl`](qualification/releases/e03a52ae0/rais-fleet-16x-gb10-1x100g.jsonl).
-- **Comparison vs historic Wave-9 CUDA 13.0 reference (`52.15` covered on 15/19 = 88.5% weight, `46.15` strict, `P5 59.08`):** Pure C11 + Zero-NVIDIA NVRM + `skl2` already beats Wave-9 CUDA on **Strict Fleet RAIS** (`48.49` vs `46.15`, `+2.34`), on **Pillar 5 Systems Physics** (`60.49` vs `59.08`, `+1.41`, freeing ~1.4–1.5 GiB/rank of additional usable KV memory with zero CUDA runtime context), and on three basket models individually: `solar-open-2` (`55.37` vs `53.88`, `+1.49`), `mimo-v2.6-pro` (`44.16` vs `42.73`, `+1.43`), and `gemma-4-31b` (`46.33` vs Wave-7H `39.51`, `+6.82`). Both runs are tracked chronologically in [`qualification/rais_history.jsonl`](qualification/rais_history.jsonl).
+- **Comparison vs historic Wave-9 CUDA 13.0 reference (`52.15` covered on 15/19 = 88.5% weight, `46.15` strict, `P5 59.08`):** Pure C11 + Zero-NVIDIA NVRM + `skl2` beats Wave-9 CUDA on **Strict Fleet RAIS** (`48.79` vs `46.15`, **`+2.64`**) and on **four** basket models individually: `gemma-4-31b` (`46.62` vs Wave-7H `39.51`, `+7.11`), `ling-3.0-flash` (`48.60` vs `43.84`, `+4.76`), `mimo-v2.6-pro` (`44.39` vs `42.73`, `+1.66`), and `solar-open-2` (`55.52` vs `53.88`, `+1.64`). All waves are tracked per-model chronologically in [`qualification/rais_history.jsonl`](qualification/rais_history.jsonl).
 
-| Model | Swap in | B1 Decode | B1 Spec | B64 Agg | 8K Prefill | Usable KV / rank | Batch-Inv | RAIS v1.1 (VALID) | Δ vs W9/7H CUDA |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: |
-| `kimi-k3.1-pro` | 28.7 s | 13.4 tok/s | 19.5 tok/s | 184.1 tok/s | 523 tok/s | 7.2 GiB | True | **57.17** | −3.58 |
-| `glm-5.3` | 25.7 s | 21.2 tok/s | 29.6 tok/s | 120.6 tok/s | 1,038 tok/s | 10.0 GiB | True | **40.17** | −3.69 |
-| `glm-5.3-flash` | 13.3 s | 49.8 tok/s | 92.6 tok/s | 329.5 tok/s | 1,817 tok/s | 65.7 GiB | True | **46.73** | −4.18 |
-| `deepseek-v4.1-flash` | 13.4 s | 43.9 tok/s | 129.2 tok/s | 751.8 tok/s | 10,817 tok/s | 32.1 GiB | True | **53.25** | −2.97 |
-| `kimi-k3` | 28.5 s | 13.8 tok/s | 30.5 tok/s | 106.5 tok/s | 531 tok/s | 9.9 GiB | True | **55.27** | −6.61 |
-| `qwen3.8-27b` | 4.3 s | 43.2 tok/s | 126.0 tok/s | 910.0 tok/s | 1,876 tok/s | 94.1 GiB | True | **49.79** | −3.28 |
-| `qwen3.8-max` | 19.8 s | 12.7 tok/s | 17.9 tok/s | 169.4 tok/s | 617 tok/s | 22.0 GiB | True | **56.15** | −4.99 |
-| `hy4-preview` | 13.3 s | 13.9 tok/s | 17.7 tok/s | 147.8 tok/s | 793 tok/s | 46.1 GiB | True | **44.30** | −4.66 |
-| `mimo-v2.6-flash` | 5.6 s | 53.9 tok/s | 77.2 tok/s | 421.1 tok/s | 1,820 tok/s | 90.4 GiB | True | **40.58** | −1.94 |
-| `mimo-v2.6-pro` | 10.4 s | 26.4 tok/s | 36.0 tok/s | 183.2 tok/s | 776 tok/s | 66.9 GiB | True | **44.16** | **+1.43** |
-| `gemma-4-31b` | 4.4 s | 33.1 tok/s | 82.5 tok/s | 538.0 tok/s | 1,524 tok/s | 94.2 GiB | True | **46.33** | **+6.82** |
-| `gemma-4-26b-a4b` | 4.4 s | 91.2 tok/s | 129.6 tok/s | 1,430.2 tok/s | 4,151 tok/s | 98.2 GiB | True | **40.23** | −1.27 |
-| `ling-3.0-flash` | 6.7 s | 72.4 tok/s | 72.8 tok/s | 696.9 tok/s | 4,089 tok/s | 86.1 GiB | True | **40.87** | −2.97 |
-| `a.x-k2` | 14.9 s | 29.7 tok/s | 30.1 tok/s | 142.6 tok/s | 1,179 tok/s | 53.1 GiB | True | **40.27** | −5.47 |
-| `k-exaone-2.0` | 20.6 s | 24.9 tok/s | 32.1 tok/s | 122.1 tok/s | 757 tok/s | 10.0 GiB | True | **59.04** | −5.46 |
-| `solar-open-2` | 9.1 s | 56.7 tok/s | 78.3 tok/s | 494.0 tok/s | 1,923 tok/s | 68.1 GiB | True | **55.37** | **+1.49** |
-| `qwen3.8-flash` | 7.9 s | 46.8 tok/s | 53.6 tok/s | 790.9 tok/s | 2,442 tok/s | 82.2 GiB | False | **27.53** | −3.34 |
-| `laguna-s-2.1` | 6.5 s | 47.2 tok/s | 62.7 tok/s | 543.6 tok/s | 2,425 tok/s | 87.0 GiB | True | **44.74** | −3.37 |
-| `muse-glimmer-30b` | 4.5 s | 37.3 tok/s | 62.1 tok/s | 856.9 tok/s | 2,044 tok/s | 94.1 GiB | True | **50.94** | −2.18 |
+| Model | Swap in | B1 Decode | B1 Spec | B32 Agg | 8K Prefill | Usable KV / rank | Batch-Inv | W5G | W5H | W5I | **W5J.1** | Δ vs W9/7H CUDA |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| `kimi-k3.1-pro` | 30.0 s | 13.4 tok/s | 25.1 tok/s | 141.6 tok/s | 523 tok/s | 7.1 GiB | True | 55.98 | 57.17 | 56.14 | **55.64** | −5.11 |
+| `glm-5.3` | 26.0 s | 21.2 tok/s | 29.2 tok/s | 92.2 tok/s | 1,045 tok/s | 10.0 GiB | True | 41.52 | 40.17 | 39.91 | **42.12** | −1.74 |
+| `glm-5.3-flash` | 14.0 s | 49.1 tok/s | 84.9 tok/s | 260.8 tok/s | 2,305 tok/s | 65.8 GiB | True | 46.28 | 46.73 | 45.11 | **47.34** | −3.57 |
+| `deepseek-v4.1-flash` | 14.0 s | 44.4 tok/s | 73.6 tok/s | 485.7 tok/s | 9,828 tok/s | 32.1 GiB | True | 53.72 | 53.25 | 51.59 | **53.00** | −3.22 |
+| `kimi-k3` | 30.0 s | 13.9 tok/s | 31.2 tok/s | 138.8 tok/s | 546 tok/s | 9.9 GiB | True | 55.23 | 55.27 | 57.33 | **55.62** | −6.26 |
+| `qwen3.8-27b` | 8.0 s | 43.1 tok/s | 127.6 tok/s | 582.5 tok/s | 1,874 tok/s | 94.1 GiB | True | 50.33 | 49.79 | 49.45 | **48.62** | −4.45 |
+| `qwen3.8-max` | 22.0 s | 12.9 tok/s | 17.6 tok/s | 119.4 tok/s | 621 tok/s | 22.0 GiB | False | 58.18 | 56.15 | 56.68 | **56.37** | −4.77 |
+| `hy4-preview` | 14.0 s | 13.9 tok/s | 18.0 tok/s | 106.8 tok/s | 814 tok/s | 46.1 GiB | True | 43.40 | 44.30 | 45.01 | **43.99** | −4.97 |
+| `mimo-v2.6-flash` | 6.0 s | 55.0 tok/s | 75.9 tok/s | 331.1 tok/s | 1,986 tok/s | 90.4 GiB | True | 40.10 | 40.58 | 41.88 | **37.90** | −4.62 |
+| `mimo-v2.6-pro` | 10.0 s | 26.6 tok/s | 37.0 tok/s | 152.6 tok/s | 803 tok/s | 66.9 GiB | True | 46.57 | 44.16 | 40.98 | **44.39** | **+1.66** |
+| `gemma-4-31b` | 6.0 s | 33.3 tok/s | 86.0 tok/s | 423.4 tok/s | 1,534 tok/s | 94.2 GiB | True | 46.24 | 46.33 | 47.01 | **46.62** | **+7.11** |
+| `gemma-4-26b-a4b` | 6.0 s | 92.6 tok/s | 141.1 tok/s | 923.6 tok/s | 4,210 tok/s | 98.2 GiB | True | 37.58 | 40.23 | 31.76 | **39.08** | −2.42 |
+| `ling-3.0-flash` | 8.0 s | 73.0 tok/s | 106.7 tok/s | 560.1 tok/s | 4,064 tok/s | 86.1 GiB | True | 49.31 | 40.87 | 47.88 | **48.60** | **+4.76** |
+| `a.x-k2` | 16.0 s | 30.1 tok/s | 29.9 tok/s | 107.0 tok/s | 1,182 tok/s | 53.1 GiB | True | 40.10 | 40.27 | 41.64 | **41.09** | −4.65 |
+| `k-exaone-2.0` | 22.0 s | 25.2 tok/s | 35.6 tok/s | 119.4 tok/s | 776 tok/s | 10.0 GiB | True | 62.57 | 59.04 | 62.92 | **62.95** | −1.55 |
+| `solar-open-2` | 10.0 s | 57.3 tok/s | 85.2 tok/s | 388.7 tok/s | 1,943 tok/s | 68.1 GiB | True | 52.19 | 55.37 | 55.62 | **55.52** | **+1.64** |
+| `qwen3.8-flash` | 8.0 s | 46.6 tok/s | 53.9 tok/s | 561.8 tok/s | 2,499 tok/s | 82.2 GiB | False | 16.65 | 27.53 | 20.39 | **28.83** | −2.04 |
+| `laguna-s-2.1` | 8.0 s | 46.5 tok/s | 67.9 tok/s | 417.3 tok/s | 2,481 tok/s | 87.0 GiB | True | 43.76 | 44.74 | 41.86 | **44.24** | −3.87 |
+| `muse-glimmer-30b` | 6.0 s | 37.0 tok/s | 60.1 tok/s | 572.5 tok/s | 2,053 tok/s | 94.1 GiB | True | 50.57 | 50.94 | 52.32 | **49.75** | −3.37 |
 
 ### Pure C11 + `skl2` Frontier Model Catalog (Driver & Packer Status on `main`)
 
@@ -257,12 +259,12 @@ In addition to the 19 canonical models certified `VALID` on the 16× GB10 fleet 
 | **Step 5 Preview** | FP8 + CSA (`step5_preview.fp8.tp16`) | 3× MTP | Driver + Packer Ready · Packed on Cold-RAID5 |
 | **NVIDIA Nemotron-3.5 Super VL** & **Nemotron-3 Nano Omni** | 120B/12B NVFP4 & 30B/3B BF16 | Nemotron-Labs-Sigma (3B & 8B block-diffusion) | Driver + Packer Ready · Packed on Cold-RAID5 |
 | **Qwen4-35B-A3B** | NVFP4 + FP8-PLE (`qwen4_35b.nvfp4.tp16`) | DFlash2 (`qwen4_35b_dflash2.bf16.tp1`) | Driver + Packer Ready · Packed on Cold-RAID5 |
-| **Krafton Raon-1-Mini** & **Raon-1-Nano** | MXFP8 MoE & BF16 + PLE | 4-stream DFlash2 | Driver + Packer Ready · Drafter Packed (Weights Packing) |
+| **Krafton Raon-1-Mini** & **Raon-1-Nano** | MXFP8 MoE & BF16 + PLE | 4-stream DFlash2 | Driver + Packer Ready · Packed on Cold-RAID5 (Mini + DFlash2 + Nano) |
 | **Inkling-2-Small** & **Inkling-2-Mini** | 594B/17B NVFP4 + MXFP8 | Inkling-2-Mini DFlash2 | Driver + Packer Ready · Drafter Packed |
 | **Mistral Large 4 1T-A52B** | 1T/52B NVFP4 + MXFP4 | 3-layer DSpark MTP | Driver + Packer Ready |
-| **ERNIE 5.5 Flash Preview** | 280B/14B MXFP4 + FP8, 4-stream mHC | 3-layer DSpark MTP | Driver + Packer Ready |
-| **GigaChat4-37B-A4B** & **GigaChat4-708B-A41B** | FP8/BF16 (37B-A4B) & FP8 (708B-A41B) | 1-layer MTP | Driver + Packer Ready |
-| **HY4-Flash** | FP8/BF16, Compressed Indexer + SWA MLA + IHC + Engram | Context lookup | Driver + Packer Ready |
+| **ERNIE 5.5 Flash Preview** | 280B/14B MXFP4 + FP8, 4-stream mHC | 3-layer DSpark MTP | Driver + Packer Ready · Weights Packing |
+| **GigaChat4-37B-A4B** & **GigaChat4-708B-A41B** | FP8/BF16 (37B-A4B) & FP8 (708B-A41B) | 1-layer MTP | Driver + Packer Ready · 37B-A4B + MTP Packed on Cold-RAID5 |
+| **HY4-Flash** | FP8/BF16, Compressed Indexer + SWA MLA + IHC + Engram | Context lookup | Driver + Packer Ready · Packed on Cold-RAID5 |
 | **Beam-1.0-501B-A23B** | BF16/FP8, 5:1 SWA-512 + NoPE scalable-softmax + 256E MoE | Context lookup | Driver + Packer Ready |
 | **Keye-VL-671B-A37B** | FP8, 61L Dense MLA + 256E MoE | Context lookup | Driver + Packer Ready |
 
