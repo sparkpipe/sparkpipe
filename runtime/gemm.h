@@ -101,7 +101,7 @@ static inline int32_t LmGemmDispatchC(LmWeightFormat fmt_b, LmFormatMeta mb, uin
 			if ( grid.rows_or_groups > 96u ) {
 				const uint32_t mt = (grid.rows_or_groups + 127u) / 128u, nt = (output_dimension + 127u) / 128u;
 				uint32_t smem = 0u, qid = LmLinearSkl2GemmQ128Id(fmt_b, &smem);
-				if ( qid != UINT32_MAX && mt * nt >= 24u && (fmt_b == LM_FMT_NVFP4 || (input_dimension & 127u) == 0u) )
+				if ( qid != UINT32_MAX && mt * nt >= 24u && (fmt_b == LM_FMT_FP8 || fmt_b == LM_FMT_NVFP4 || (input_dimension & 127u) == 0u) )
 					return LinearSkl2LaunchArgs(qid, nt, mt, 1u, 256u, 1u, smem, stream, da, 14u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 			} else if ( grid.rows_or_groups <= 32u ) {
 				const uint32_t bid = LmLinearSkl2GemmB32Id(fmt_b);

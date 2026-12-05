@@ -76,7 +76,7 @@ static inline int32_t LmStreamGemmValidateC(LmWeightFormat fmt, const LmStreamGe
 typedef struct { const uint8_t *w[4]; const void *sc[4]; uint16_t *out[4]; uint32_t n[4]; uint32_t tp[5]; uint32_t cnt; } LmStreamMulti128Args;
 static inline int32_t LmStreamGemmMulti128LaunchC(LmWeightFormat fmt, const LmStreamMulti128Args *ma, const uint16_t *act, uint32_t rows, uint32_t in_dim, SparkGpuStream s) {
 	const SparkGpuArg ga[4] = { SparkGpuArgBuf(ma, 136u, 8u), SparkGpuArgP(act), SparkGpuArgU32(rows), SparkGpuArgU32(in_dim) };
-	return LinearSkl2LaunchArgs(fmt == LM_FMT_FP8 ? LINEARSKL2_std_gemm_multi_fp8_128x128 : LINEARSKL2_std_gemm_multi_mxfp8_128x128, (rows + 127u) / 128u, ma->tp[ma->cnt], 1u, 256u, 1u, fmt == LM_FMT_FP8 ? 99840u : 101376u, s, ga, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	return LinearSkl2LaunchArgs(fmt == LM_FMT_FP8 ? LINEARSKL2_std_gemm_multi_fp8_128x128 : LINEARSKL2_std_gemm_multi_mxfp8_128x128, (rows + 127u) / 128u, ma->tp[ma->cnt], 1u, 256u, 1u, fmt == LM_FMT_FP8 ? 98304u : 101376u, s, ga, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t LmStreamGemmFast128C(LmWeightFormat fmt, const LmStreamGemmArguments *a, uint32_t mps, SparkGpuStream s)
@@ -92,7 +92,7 @@ static inline int32_t LmStreamGemmFast128C(LmWeightFormat fmt, const LmStreamGem
 		memset(&ma, 0, sizeof(ma)); ma.w[0] = a->weight; ma.sc[0] = a->scale.data; ma.out[0] = a->output_bf16; ma.n[0] = a->output_dimension; ma.tp[1] = nt; ma.cnt = 1u;
 		return LmStreamGemmMulti128LaunchC(fmt, &ma, a->activation, a->rows, a->input_dimension, s);
 	}
-	if ( (fmt == LM_FMT_FP8 || fmt == LM_FMT_MXFP8) && (a->input_dimension & 127u) == 0u && (a->output_dimension & 1u) == 0u ) {
+	if ( ((fmt == LM_FMT_FP8 && (a->input_dimension & 63u) == 0u) || (fmt == LM_FMT_MXFP8 && (a->input_dimension & 127u) == 0u)) && (a->output_dimension & 1u) == 0u ) {
 		uint32_t smem = 0u, kid = LmLinearSkl2GemmQ128Id(fmt, &smem);
 		const SparkGpuArg ga[14] = {
 			SparkGpuArgP(a->weight), SparkGpuArgP(a->activation), SparkGpuArgP(a->output_bf16), SparkGpuArgP(a->output_f32), SparkGpuArgP(0),

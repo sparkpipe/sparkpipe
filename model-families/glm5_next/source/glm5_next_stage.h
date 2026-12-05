@@ -657,7 +657,7 @@ static inline int32_t Glm5NextMoeExpertsC(uint32_t codec, const Glm5NextLayerBuf
 				const uint32_t tm = mean > 16u ? 128u : (mean > 8u ? 64u : (mean > 4u ? 32u : 16u)), nt = G5N_HIDDEN / 128u;
 				if ( Glm5NextSkl2_g5n_build_tile_prefix_32(1u, 1u, 1u, 0u, 1u, stream, b->group_row_offset, b->group_tile_prefix_w2, CudaStageTileShift(tm), nt) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-				else { const uint32_t sh = (tm == 128u && fp8) ? 66560u : 2u * (tm * (fp8 ? 256u : 128u) + 16384u); st = Glm5NextMoeMmaW2Call(fp8, tm, CudaStagePersistentBlocks(sms, sh), sh, b, 0u, nt, 1u, stream); }
+				else { const uint32_t sh = 2u * (tm * (fp8 ? 256u : 128u) + 16384u); st = Glm5NextMoeMmaW2Call(fp8, tm, CudaStagePersistentBlocks(sms, sh), sh, b, 0u, nt, 1u, stream); }
 			}
 			else
 				st = (fp8 ? Glm5NextSkl2_g5n_moe_exact_w2_fp8(G5N_HIDDEN / 64u, G5N_EXPERTS, 1u, 0u, 1u, stream, b->expert_w2_weight, b->expert_w2_scale, b->intermediate_bf16, b->group_row_offset, b->expert_out_bf16)
