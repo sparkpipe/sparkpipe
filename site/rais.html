@@ -39,7 +39,25 @@ h1 { max-width: 17ch; }
 .roof-card p { font-size: 14.5px; color: var(--steel); line-height: 1.55; }
 .rais-toolbar { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: end; padding: 18px; border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); }
 .rais-control { display: grid; gap: 6px; }
-.rais-control select { min-height: 38px; padding: 0 12px; border: 1px solid var(--rule-strong); border-radius: 3px; background: var(--screen); color: var(--ink); font: 500 13px var(--mono); }
+.rais-control select, .rais-control input[type="search"] { min-height: 38px; padding: 0 12px; border: 1px solid var(--rule-strong); border-radius: 3px; background: var(--screen); color: var(--ink); font: 500 13px var(--mono); }
+.rais-control input[type="search"] { min-width: 210px; }
+.rais-chevron { display: inline-block; width: 14px; font: 700 12px/1 var(--mono); color: var(--faint); transition: transform .15s, color .15s; flex: none; }
+.rais-row.expanded .rais-chevron { transform: rotate(90deg); color: var(--signal); }
+.rais-expand-row td { padding: 0 !important; border-top: 0 !important; background: var(--screen); }
+.rais-expand-panel { border-top: 1px solid color-mix(in srgb, var(--signal) 35%, var(--screen-rule)); border-bottom: 2px solid color-mix(in srgb, var(--signal) 35%, var(--screen-rule)); padding: 20px; display: grid; gap: 18px; }
+.rais-spark { display: block; width: 86px; height: 24px; }
+.rais-delta { display: inline-block; margin-left: 6px; font: 600 11px/1 var(--mono); }
+.rais-delta.up { color: #86efac; }
+.rais-delta.down { color: var(--error); }
+.rais-delta.flat { color: var(--faint); }
+.rais-gates-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rais-raw-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.rais-compare-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rais-chip { min-height: 28px; padding: 0 9px; border: 1px solid var(--screen-rule); border-radius: 3px; background: var(--screen-panel); color: var(--screen-dim); font: 600 11px/1 var(--mono); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.rais-chip[aria-pressed="true"] { color: var(--screen-ink); border-color: var(--signal); background: color-mix(in srgb, var(--signal) 14%, var(--screen-panel)); }
+.rais-pmini { font: 500 11.5px/1.3 var(--mono); color: var(--steel); white-space: nowrap; }
+.rais-tier-pill.tcore { color: var(--signal); border-color: color-mix(in srgb, var(--signal) 45%, transparent); background: color-mix(in srgb, var(--signal) 9%, transparent); }
+.rais-tier-pill.tstage { color: #94a3b8; border-color: rgba(148,163,184,0.35); background: rgba(148,163,184,0.08); }
 .rais-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .rais-pill { min-height: 34px; padding: 0 11px; border: 1px solid var(--rule-strong); border-radius: 3px; background: transparent; color: var(--steel); font: 600 12px/1 var(--mono); cursor: pointer; }
 .rais-pill:hover { color: var(--ink); border-color: var(--ink); }
@@ -112,7 +130,7 @@ h1 { max-width: 17ch; }
 .num-th { text-align: right; }
 td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 @media (max-width: 960px) {
-  .roof-cards, .rais-kpi, .rais-rf-grid, .rais-pillars-grid, .rais-sub-grid, .rais-hist-subgrid { grid-template-columns: minmax(0, 1fr); }
+  .roof-cards, .rais-kpi, .rais-rf-grid, .rais-raw-grid, .rais-pillars-grid, .rais-sub-grid, .rais-hist-subgrid { grid-template-columns: minmax(0, 1fr); }
   .rais-kpi div + div { border-left: 0; border-top: 1px solid var(--rule); }
 }
 </style>
@@ -334,12 +352,13 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
           <span class="label">Chart view</span>
           <div class="rais-pills" role="group" aria-label="History chart view">
             <button type="button" class="rais-pill" data-hist-view="fleet" aria-pressed="true">Fleet &amp; 5 Pillars</button>
-            <button type="button" class="rais-pill" data-hist-view="p1" aria-pressed="false">P1 Sub-Metrics</button>
+            <button type="button" class="rais-pill" data-hist-view="compare" aria-pressed="false">Compare Models</button>
+            <button type="button" class="rais-pill" data-hist-view="model" aria-pressed="false">Single Model</button>
+            <button type="button" class="rais-pill" data-hist-view="p1" aria-pressed="false">P1 Decode</button>
             <button type="button" class="rais-pill" data-hist-view="p2" aria-pressed="false">P2 Spec</button>
             <button type="button" class="rais-pill" data-hist-view="p3" aria-pressed="false">P3 Batch</button>
             <button type="button" class="rais-pill" data-hist-view="p4" aria-pressed="false">P4 Prefill</button>
             <button type="button" class="rais-pill" data-hist-view="p5" aria-pressed="false">P5 Systems</button>
-            <button type="button" class="rais-pill" data-hist-view="model" aria-pressed="false">Single Model</button>
           </div>
         </div>
         <div class="rais-control" id="rais-hist-model-wrap" style="display:none">
@@ -347,6 +366,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
           <select id="rais-hist-model"></select>
         </div>
       </div>
+      <div id="rais-hist-compare-wrap" class="rais-compare-chips" style="display:none"></div>
       <div id="rais-hist-legend" class="rais-hist-legend"></div>
       <div id="rais-hist-chart" class="rais-hist-svg-wrap"></div>
       <div id="rais-hist-snapshot" class="rais-meta-row"></div>
@@ -378,10 +398,10 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
 <section id="scorecard" class="sec">
   <div class="sec-rail">
     <p class="label">04 Live Scorecard</p>
-    <p class="label">19 Fleet Models</p>
+    <p class="label">All Supported Models</p>
   </div>
   <div class="sec-body">
-    <h2>Fleet scorecard and hardware rooflines.</h2>
+    <h2>All supported models, current RAIS scores, and expandable results.</h2>
     <p class="prose">Scored directly by the RAIS v1.1 reference scorer from verbatim single-release live measurements on 16× DGX Spark Pure C11 + <span class="rais-stack-badge compact">Zero-NVIDIA NVRM + skl2</span> (Wave-5H release <span class="mono">e84f26744</span> <b>48.49</b> VALID across all <b>19/19</b> basket models at 100.0% fleet weight, Strict <b>48.49</b>, 18/19 bit-invariant, P5 <b>60.49</b>; Wave-5G release <span class="mono">e03a52ae0</span> <b>48.50</b> VALID; with historic Wave-9 <span class="rais-stack-badge compact">CUDA 13.0</span> <b>52.15</b> VALID across 15/19 models at 88.5% weight / Strict 46.15 preserved in history), 4× DGX Spark TP4 (<b>68.45</b> VALID, +2.54 over external vLLM SOTA 65.91), single DGX Spark Zero-NVIDIA NVRM + skl2 (<b>90.12</b> VALID vs CUDA 13.0 <b>82.58</b>), and Apple M5 Ultra Metal 4.0 (<b>34.45</b> VALID). Missing sub-metrics always score 0 until swept — never interpolated.</p>
 
     <div class="rais-toolbar">
@@ -397,22 +417,31 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
         </select>
       </div>
       <div class="rais-control">
-        <span class="label">Fleet tier</span>
-        <div class="rais-pills" role="group" aria-label="Filter by fleet tier">
-          <button type="button" class="rais-pill" data-rais-tier="all" aria-pressed="true">All 19</button>
-          <button type="button" class="rais-pill" data-rais-tier="1" aria-pressed="false">Tier 1 (55%)</button>
-          <button type="button" class="rais-pill" data-rais-tier="2" aria-pressed="false">Tier 2 (25%)</button>
-          <button type="button" class="rais-pill" data-rais-tier="3" aria-pressed="false">Tier 3 (20%)</button>
+        <span class="label">Models</span>
+        <div class="rais-pills" role="group" aria-label="Filter models by track">
+          <button type="button" class="rais-pill" data-rais-track="all" aria-pressed="true">All Supported</button>
+          <button type="button" class="rais-pill" data-rais-track="scored" aria-pressed="false">Scored (24)</button>
+          <button type="button" class="rais-pill" data-rais-track="basket" aria-pressed="false">Index Basket (19)</button>
+          <button type="button" class="rais-pill" data-rais-track="core" aria-pressed="false">Core</button>
+          <button type="button" class="rais-pill" data-rais-track="qualified" aria-pressed="false">Qualified</button>
+          <button type="button" class="rais-pill" data-rais-track="verifying" aria-pressed="false">Verifying</button>
+          <button type="button" class="rais-pill" data-rais-track="staging" aria-pressed="false">Staged Drivers</button>
         </div>
       </div>
       <div class="rais-control">
-        <span class="label">Coverage</span>
-        <div class="rais-pills" role="group" aria-label="Filter by sweep status">
-          <button type="button" class="rais-pill" data-rais-filter="all" aria-pressed="true">All</button>
-          <button type="button" class="rais-pill" data-rais-filter="multi" aria-pressed="false">Certified VALID</button>
-          <button type="button" class="rais-pill" data-rais-filter="measured" aria-pressed="false">Swept</button>
-          <button type="button" class="rais-pill" data-rais-filter="pending" aria-pressed="false">Pending only</button>
-        </div>
+        <label class="label" for="rais-search">Search</label>
+        <input id="rais-search" type="search" placeholder="Model, publisher, precision…">
+      </div>
+      <div class="rais-control">
+        <label class="label" for="rais-sort">Sort by</label>
+        <select id="rais-sort">
+          <option value="rais">RAIS v1.1 (High → Low)</option>
+          <option value="delta">Hill-Climb Δ vs Base</option>
+          <option value="decode">Decode B1 (tok/s)</option>
+          <option value="prefill">Prefill 8K (tok/s)</option>
+          <option value="catalog">Catalog Order</option>
+          <option value="name">Name (A → Z)</option>
+        </select>
       </div>
     </div>
 
@@ -424,27 +453,23 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
       <span id="rais-count"></span>
     </div>
 
-    <div class="table-wrap" tabindex="0" role="region" aria-label="RAIS v1.1 Fleet Model Scorecard">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="RAIS v1.1 All Supported Models Scorecard">
       <table id="rais-table">
         <thead>
           <tr>
             <th scope="col">Model</th>
-            <th scope="col">Sweep Status</th>
-            <th scope="col" class="num-th">RAIS</th>
+            <th scope="col">Status</th>
+            <th scope="col" class="num-th">RAIS v1.1</th>
+            <th scope="col">Hill-Climb</th>
+            <th scope="col" class="num-th">Decode B1</th>
+            <th scope="col" class="num-th">Prefill 8K</th>
             <th scope="col" class="num-th">Base R</th>
-            <th scope="col" class="num-th">P1 Dec</th>
-            <th scope="col" class="num-th">P2 Spec</th>
-            <th scope="col" class="num-th">P3 Batch</th>
-            <th scope="col" class="num-th">P4 Prefill</th>
-            <th scope="col" class="num-th">P5 Sys</th>
-            <th scope="col" class="num-th">B1 / 8K Floor (tok/s)</th>
+            <th scope="col" class="num-th">P1 / P2 / P3 / P4 / P5</th>
           </tr>
         </thead>
         <tbody id="rais-rows"></tbody>
       </table>
     </div>
-
-    <div class="rais-detail" id="rais-detail" aria-live="polite"></div>
 
     <h3>Top ROI Headroom (Ranked by Fleet ΔRAIS<sub>max</sub>)</h3>
     <div class="table-wrap" tabindex="0" role="region" aria-label="Top ROI Headroom">
@@ -566,6 +591,6 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
     <nav aria-label="Footer"><a href="index.html">Home</a><a href="fleets.html">Fleet List</a><a href="rais.html" aria-current="page">RAIS v1.1</a><a href="availability.html">Availability</a><a href="compare.html">Cost check</a><a href="buy.html">Buy HC</a><a href="terms.html">Terms</a><a href="security.html">Security</a><a href="privacy.html">Privacy</a><a href="rais-ko.html?lang=ko" hreflang="ko" lang="ko">한국어</a><a href="https://github.com/sparkpipe/sparkpipe">GitHub</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
   </div>
 </footer>
-<script src="rais.js?v=11"></script>
+<script src="rais.js?v=12"></script>
 </body>
 </html>
