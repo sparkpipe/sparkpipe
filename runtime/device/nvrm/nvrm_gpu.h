@@ -103,7 +103,7 @@ typedef struct SparkNvrmChannel {
 	uint64_t push_submitted;
 	SparkNvrmMemory fence;
 	uint64_t fence_value;
-	uint32_t segment_fenced;
+	uint32_t segment_fenced,unfenced_compute;
 	SparkNvrmEngine last_engine;
 	uint32_t latch;
 	uint32_t latch_run;
@@ -249,6 +249,8 @@ void SparkNvrmFaultText(const SparkNvrmFault *fault, char *text, uint32_t capaci
 SparkStatus SparkNvrmOpBegin(SparkNvrmChannel *channel, SparkNvrmEngine engine, const char *owner);
 SparkStatus SparkNvrmOpBeginLatched(SparkNvrmChannel *channel, const char *owner);
 SparkStatus SparkNvrmOpEnd(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, SparkNvrmEngine engine, uint64_t *value, const char *owner);
+SparkStatus SparkNvrmOpEndUnfenced(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t *value, const char *owner);
+SparkStatus SparkNvrmChannelFlushCompute(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const char *owner);
 void SparkNvrmOpAbandon(SparkNvrmChannel *channel);
 SparkStatus SparkNvrmOpFinishHost(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t *value, const char *owner);
 SparkStatus SparkNvrmMark(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t address, uint64_t payload, uint64_t *value, const char *owner);

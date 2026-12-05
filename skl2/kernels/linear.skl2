@@ -47,7 +47,7 @@ macro gemv_fp8_body(E, w_r0, w_r1, scales_ptr, act_bf16, aux_bf16, out_bf16, chu
 macro gemv_fp4_body(IS_NV, E, w_r0, w_r1, scales_ptr, gscale_ptr, act_bf16, aux_bf16, out_bf16, chunks, out_col_off, row0, lane) {
     ureg u64 s_r0 = ptr_add(scales_ptr, row0 * chunks, IS_NV == 1 ? 4 : 2); ureg u64 s_r1 = ptr_add(s_r0, chunks, IS_NV == 1 ? 4 : 2); reg f32 gscale = 1.0f; if constexpr (IS_NV == 1) { gscale = u32_as_f32(ldg32_persist(gscale_ptr)); }
     reg f32 a0 = 0.0f; reg f32 a1 = 0.0f; reg f32 b0 = 0.0f; reg f32 b1 = 0.0f;
-    for (reg u32 c = lane; c < chunks; c += LANES) {
+    pipeline(2) for (reg u32 c = lane; c < chunks; c += LANES) {
         reg u32x8 w0 = ldg256_stream(ptr_add(w_r0, c, 32)); reg u32x8 w1 = ldg256_stream(ptr_add(w_r1, c, 32)); reg u32 ab = c << 2; reg u32 sc0 = 0; reg u32 sc1 = 0;
         if constexpr (IS_NV == 1) { sc0 = ldg32_stream(ptr_add(s_r0, c, 4)); sc1 = ldg32_stream(ptr_add(s_r1, c, 4)); } else { sc0 = ldg16_stream(ptr_add(s_r0, c, 2)); sc1 = ldg16_stream(ptr_add(s_r1, c, 2)); }
         unroll (g = 0..(IS_NV == 1 ? 4 : 2)) {
@@ -651,7 +651,7 @@ macro std_skinny_rows4_init_ap(act, idx_b, act_pk, rb, cnt, in_dim, ap, acc) {
     unroll (r_ = 0..4) { reg u32 pk_ = (r_ < cnt) ? (rb + r_) : rb; reg u32 sr_ = pk_; if (act_pk == 0) { sr_ = ldg32_persist(ptr_add(idx_b, pk_, 4)); } ap[r_] = ptr_add(act, sr_, in_dim << 1); acc[r_] = 0.0f; }
 }
 macro std_skinny_dot_rows(IS_DENSE, CODEC, ROWS, w_row, sc_row, gscale, a_base, row_bytes, ap, cnt, chunks, lane, acc) {
-    pipeline((CODEC == 0 && ROWS == 1) ? 4 : ((CODEC == 0 && ROWS <= 8) ? 3 : 2)) for (reg u32 c = lane; c < chunks; c += 32) {
+    pipeline((ROWS == 1) ? ((CODEC == 0) ? 4 : 3) : ((ROWS <= 8 && CODEC <= 2) ? 3 : 2)) for (reg u32 c = lane; c < chunks; c += 32) {
         reg u32x4 wv = ldg128_stream(ptr_add(w_row, c, 16));
         if constexpr (CODEC == 0) {
             if constexpr (IS_DENSE == 1 && ROWS == 1) { bf16_dot8_acc(acc[0], wv, ldg128_persist(ptr_add(a_base, c, 16))); }
@@ -769,7 +769,7 @@ instantiate std_linear_skinny_split_bf16_tpl<4, 64> as std_linear_skinny_split_b
     reg u32 tile_stride = cells * 272;
     for (reg u32 rb = r_beg; rb < r_end; rb += 4) {
         reg u32 cnt = (r_end - rb < 4) ? (r_end - rb) : 4; reg u64 ap[4]; reg f32 acc[4]; std_skinny_rows4_init_ap(act, route_source_token, act_packed, rb, cnt, in_dim, ap, acc);
-        pipeline(2) for (reg u32 t = kgrp; t < k_tiles; t += 16) {
+        pipeline(3) for (reg u32 t = kgrp; t < k_tiles; t += 16) {
             reg u32x4 wv = ldg128_stream(ptr_add(ptr_add(base, t, tile_stride), sub, 16)); reg u32 sc_b = ldg8_stream(ptr_add(ptr_add(base, t, tile_stride), 256 + sub, 1)); std_skinny_mxfp4_rows(0, 4, wv, ue8m0_to_f32(sc_b), 0, 0, ap, cnt, t, acc); }
         unroll (r = 0..4) {
             if (r < cnt) {

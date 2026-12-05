@@ -207,7 +207,8 @@ void SparkNvrmCopyGroupClose(SparkNvrmGpu *gpu)
 void SparkNvrmChannelDestroy(SparkNvrmGpu *gpu, SparkNvrmChannel *channel)
 {
 	if ( channel->fence.cpu != 0 && channel->handle != 0u )
-		(void)SparkNvrmWaitFence(channel,channel->fence_value,SPARK_NVRM_WAIT_TIMEOUT_NS,"queue_destroy","free");
+		(void)(channel->unfenced_compute != 0u ? SparkNvrmChannelSync(gpu,channel,SPARK_NVRM_WAIT_TIMEOUT_NS,"free")
+			: SparkNvrmWaitFence(channel,channel->fence_value,SPARK_NVRM_WAIT_TIMEOUT_NS,"queue_destroy","free"));
 	if ( channel->uvm_registered != 0u ) {
 		UVM_UNREGISTER_CHANNEL_PARAMS registration;
 		memset(&registration,0,sizeof(registration));

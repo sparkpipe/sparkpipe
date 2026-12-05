@@ -45,7 +45,7 @@ static Skl2Insn enc_mma_sf(uint64_t opc, uint64_t hi_base, uint32_t rd, uint32_t
               hi_base | (((uint64_t)((ur_sel >> 3u) & 0x1Fu)) << 9u) | B8(rc, 0) | C0(st, w));
 }
 static Skl2Insn enc_ldgsts(uint64_t hi_base, uint32_t r_smem, uint32_t r_gaddr, uint32_t ur_desc, int32_t off, uint32_t pred, int neg, uint32_t zfill_pred, uint32_t rd_bar, uint32_t st, uint32_t w) {
-    return mk(0x0FAEull | PRED(pred, neg) | B8(r_smem, 16) | B8(r_gaddr, 24) | (((uint64_t)(uint32_t)off) << 32u),
+    return mk(0x0FAEull | PRED(pred, neg) | B8(r_smem, 16) | B8(r_gaddr, 24) | (((uint64_t)((uint32_t)off & 0xFFFu)) << 32u),
               hi_base | (((uint64_t)(zfill_pred & 7u)) << 23u) | B8(ur_desc, 0) | CTRL(st, 7u, rd_bar, w));
 }
 Skl2Insn isa_encode_nop(uint32_t st, int yf, uint32_t w) { return mk(0x7918ull, isa_ctrl_bits(st, yf, 7u, 7u, w, 0u)); }

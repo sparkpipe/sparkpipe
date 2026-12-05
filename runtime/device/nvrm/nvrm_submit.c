@@ -236,10 +236,15 @@ void SparkNvrmOpAbandon(SparkNvrmChannel *channel)
 	channel->push_used = channel->push_submitted;
 }
 
+static SparkStatus SubmitHostFence(SparkNvrmChannel *channel, const char *owner);
 static SparkStatus SubmitOrder(SparkNvrmChannel *channel, SparkNvrmEngine engine, const char *owner)
 {
 	if ( SubmitOrdered(channel->last_engine,engine) != 0u ) return(SPARK_STATUS_OK);
-	if ( channel->last_engine == SPARK_NVRM_ENGINE_COMPUTE && engine == SPARK_NVRM_ENGINE_COMPUTE ) {
+	if ( channel->last_engine == SPARK_NVRM_ENGINE_COMPUTE && (engine == SPARK_NVRM_ENGINE_COMPUTE || channel->unfenced_compute != 0u) ) {
+		if ( engine == SPARK_NVRM_ENGINE_COPY ) {
+			SUBMIT_TRY(SubmitHostFence(channel,owner));
+			return(SparkNvrmSemaphoreAcquire(channel,channel->fence.address,channel->fence_value,owner));
+		}
 		uint32_t words[SPARK_NVRM_WAIT_IDLE_WORDS];
 		SparkNvrmWaitIdleWords(words);
 		return(SparkNvrmPushWords(channel,words,SPARK_NVRM_WAIT_IDLE_WORDS,owner));
@@ -283,10 +288,8 @@ static SparkStatus SubmitHostFence(SparkNvrmChannel *channel, const char *owner)
 {
 	SUBMIT_TRY(SubmitOrder(channel,SPARK_NVRM_ENGINE_HOST,owner));
 	SUBMIT_TRY(SparkNvrmSemaphoreRelease(channel,channel->fence.address,channel->fence_value + 1u,0u,owner));
-	channel->fence_value++;
-	channel->segment_fenced = 1u;
-	channel->last_engine = SPARK_NVRM_ENGINE_HOST;
-	channel->latch = 0u;
+	channel->fence_value++; channel->segment_fenced = 1u; channel->last_engine = SPARK_NVRM_ENGINE_HOST;
+	channel->latch = 0u; channel->unfenced_compute = 0u;
 	return(SPARK_STATUS_OK);
 }
 
@@ -342,7 +345,8 @@ SparkStatus SparkNvrmSubmit(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const 
 			SPARK_FAIL(status);
 		}
 	}
-	SubmitEntry(channel,channel->push.address + channel->push_submitted,(channel->push_used - channel->push_submitted) / sizeof(uint32_t),channel->fence_value);
+	SubmitEntry(channel,channel->push.address + channel->push_submitted,(channel->push_used - channel->push_submitted) / sizeof(uint32_t),
+		channel->fence_value + (channel->segment_fenced == 2u ? 1u : 0u));
 	channel->segment_fenced = 0u;
 	SubmitRing(gpu,channel);
 	return(SPARK_STATUS_OK);
@@ -373,52 +377,56 @@ SparkStatus SparkNvrmSubmitSegment(SparkNvrmGpu *gpu, SparkNvrmChannel *channel,
 	channel->push_used = tail_end;
 	SubmitEntry(channel,channel->push.address + head_end,(tail_end - head_end) / sizeof(uint32_t),value);
 	SubmitRing(gpu,channel);
-	channel->fence_value = value;
-	channel->segment_fenced = 0u;
-	channel->last_engine = SPARK_NVRM_ENGINE_COMPUTE;
-	channel->latch = 0u;
-	channel->after_address = 0u;
-	channel->after_value = 0u;
+	channel->fence_value = value; channel->segment_fenced = 0u; channel->unfenced_compute = 0u;
+	channel->last_engine = SPARK_NVRM_ENGINE_COMPUTE; channel->latch = 0u; channel->after_address = 0u; channel->after_value = 0u;
 	return(SPARK_STATUS_OK);
 }
 
 SparkStatus SparkNvrmOpEnd(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, SparkNvrmEngine engine, uint64_t *value, const char *owner)
 {
 	SparkStatus status;
-	channel->fence_value++;
-	channel->segment_fenced = 1u;
+	channel->fence_value++; channel->segment_fenced = 1u;
 	status = SparkNvrmSubmit(gpu,channel,owner);
-	if ( status != SPARK_STATUS_OK ) {
-		channel->fence_value--;
-		channel->segment_fenced = 0u;
-		SparkNvrmOpAbandon(channel);
-		SPARK_FAIL(status);
-	}
-	channel->last_engine = engine;
-	channel->latch = 0u;
-	channel->after_address = 0u;
-	channel->after_value = 0u;
-	if ( value != 0 )
-		*value = channel->fence_value;
+	if ( status != SPARK_STATUS_OK ) { channel->fence_value--; channel->segment_fenced = 0u; SparkNvrmOpAbandon(channel); SPARK_FAIL(status); }
+	channel->last_engine = engine; channel->latch = 0u; channel->unfenced_compute = 0u; channel->after_address = 0u; channel->after_value = 0u;
+	if ( value != 0 ) *value = channel->fence_value;
 	return(SPARK_STATUS_OK);
+}
+
+SparkStatus SparkNvrmOpEndUnfenced(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t *value, const char *owner)
+{
+	SparkStatus status;
+	channel->segment_fenced = 2u;
+	status = SparkNvrmSubmit(gpu,channel,owner);
+	if ( status != SPARK_STATUS_OK ) { channel->segment_fenced = 0u; SparkNvrmOpAbandon(channel); SPARK_FAIL(status); }
+	channel->last_engine = SPARK_NVRM_ENGINE_COMPUTE; channel->latch = 0u; channel->after_address = 0u; channel->after_value = 0u;
+	channel->unfenced_compute++;
+	if ( value != 0 ) *value = channel->fence_value + 1u;
+	return(SPARK_STATUS_OK);
+}
+
+static SparkStatus SubmitFlushFence(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const char *owner)
+{
+	const uint64_t prev_fence = channel->fence_value;
+	const SparkNvrmEngine prev_engine = channel->last_engine;
+	const uint32_t prev_latch = channel->latch,prev_fenced = channel->segment_fenced,prev_unfenced = channel->unfenced_compute;
+	SparkStatus status = SubmitHostFence(channel,owner);
+	if ( status == SPARK_STATUS_OK ) status = SparkNvrmSubmit(gpu,channel,owner);
+	if ( status != SPARK_STATUS_OK ) {
+		channel->fence_value = prev_fence; channel->last_engine = prev_engine; channel->latch = prev_latch;
+		channel->segment_fenced = prev_fenced; channel->unfenced_compute = prev_unfenced; SparkNvrmOpAbandon(channel); SPARK_FAIL(status);
+	}
+	return(SPARK_STATUS_OK);
+}
+
+SparkStatus SparkNvrmChannelFlushCompute(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const char *owner)
+{
+	return(channel->unfenced_compute != 0u ? SubmitFlushFence(gpu,channel,owner) : SPARK_STATUS_OK);
 }
 
 SparkStatus SparkNvrmChannelSync(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, uint64_t timeout_ns, const char *owner)
 {
-	const uint64_t prev_fence = channel->fence_value;
-	const SparkNvrmEngine prev_engine = channel->last_engine;
-	const uint32_t prev_latch = channel->latch,prev_fenced = channel->segment_fenced;
-	SparkStatus status = SubmitHostFence(channel,owner);
-	if ( status == SPARK_STATUS_OK )
-		status = SparkNvrmSubmit(gpu,channel,owner);
-	if ( status != SPARK_STATUS_OK ) {
-		channel->fence_value = prev_fence;
-		channel->last_engine = prev_engine;
-		channel->latch = prev_latch;
-		channel->segment_fenced = prev_fenced;
-		SparkNvrmOpAbandon(channel);
-		SPARK_FAIL(status);
-	}
+	SUBMIT_TRY(SubmitFlushFence(gpu,channel,owner));
 	return(SparkNvrmWaitFence(channel,channel->fence_value,timeout_ns,"synchronize",owner));
 }
 

@@ -574,6 +574,26 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
         if (lo & 0xFFF) == 0x210:
             assert not (((lo >> 63) & 1) and ((hi >> 8) & 1)), f"illegal IADD3 -Ra,-Rb encoding: lo={lo:#x} hi={hi:#x}"
 
+    # SM121 LDGSTS global offset is signed 12-bit (bits 32..43); bits 44..63 are SMEM offset.
+    # Offsets >= 2048 or < -2048 must not fold into LDGSTS, and negative offsets must mask to 12 bits.
+    ldgsts_insns = compile_one_insns("""kernel[32, 32] ldgsts_disp_bounds(global u32* p, u32 off) {
+    shared u32 sm[128];
+    reg u32 sb = smem_base(sm) + (tid_x() << 4);
+    ldgsts128_z(sb, ptr_add(p, 1, 4096), 1);
+    ldgsts128_z(sb, ptr_add(p, 1, 2032), 1);
+    ldgsts128_z(sb, ptr_add(p, -1, 16), 1);
+    ldgsts128_z(sb, ptr_add(p, -1, 4096), 1);
+    ldgdepbar();
+    depbar_le(0);
+}
+""", "ldgsts_disp_bounds")
+    ldgsts_ops = [(lo, hi) for lo, hi in ldgsts_insns if (lo & 0xFFF) == 0xFAE]
+    assert len(ldgsts_ops) == 4, f"expected 4 LDGSTS ops, got {len(ldgsts_ops)}"
+    for lo, _ in ldgsts_ops:
+        assert ((lo >> 44) & 0xFFFFF) == 0, f"LDGSTS clobbered smem offset bits 44..63: lo={lo:#018x}"
+    goffs = [(lo >> 32) & 0xFFF for lo, _ in ldgsts_ops]
+    assert goffs == [0x000, 0x7F0, 0xFF0, 0x000], f"unexpected LDGSTS 12-bit global offsets: {[hex(x) for x in goffs]}"
+
 
 def main():
     verify_arch("sm121", 121)
