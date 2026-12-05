@@ -218,3 +218,18 @@ macro moe_fp8_init_a_foff(MF, wm_r0, lane, a_foff) {
     if (r0_ + 16 < rl) { std_mma_store_row4(out_bf16, out_f32, accum_bf16, has_f32_, has_acc_, same_acc_, fast_bf_, r0_ + 16, c0_, out_dim, out_stride, out_col_off, acc[4], acc[5], acc[6], acc[7], 0); }
     if (r0_ + 24 < rl) { std_mma_store_row4(out_bf16, out_f32, accum_bf16, has_f32_, has_acc_, same_acc_, fast_bf_, r0_ + 24, c0_, out_dim, out_stride, out_col_off, acc[4], acc[5], acc[6], acc[7], 1); }
 }
+@export macro qmma_quant_bf16x16_row(K32_ONLY, r0, r1, dst_fp8_addr, sa_addr, ac0) {
+    reg f32 f_[16]; unroll (k_ = 0..4) { f_[k_ * 2] = bf16_lo(r0[k_]); f_[k_ * 2 + 1] = bf16_hi(r0[k_]); f_[8 + k_ * 2] = bf16_lo(r1[k_]); f_[8 + k_ * 2 + 1] = bf16_hi(r1[k_]); }
+    reg f32 am_ = maxf(maxf(fabsf(f_[0]), fabsf(f_[1])), maxf(fabsf(f_[2]), fabsf(f_[3])));
+    am_ = maxf(am_, maxf(maxf(fabsf(f_[4]), fabsf(f_[5])), maxf(fabsf(f_[6]), fabsf(f_[7]))));
+    am_ = maxf(am_, maxf(maxf(fabsf(f_[8]), fabsf(f_[9])), maxf(fabsf(f_[10]), fabsf(f_[11]))));
+    am_ = maxf(am_, maxf(maxf(fabsf(f_[12]), fabsf(f_[13])), maxf(fabsf(f_[14]), fabsf(f_[15]))));
+    am_ = maxf(am_, shfl_xor(am_, 1)); reg u32 eb_ = pow2_ceil_e8m0_bits(am_); reg f32 inv_ = (eb_ == 0) ? 0.0f : u32_as_f32((254 - eb_) << 23);
+    reg u32 q_[4]; unroll (k_ = 0..4) { q_[k_] = pack_u16x2(cvt_f32x2_e4m3x2(f_[k_ * 4] * inv_, f_[k_ * 4 + 1] * inv_), cvt_f32x2_e4m3x2(f_[k_ * 4 + 2] * inv_, f_[k_ * 4 + 3] * inv_)); }
+    sts128_addr(dst_fp8_addr, pack_u32x4(q_[0], q_[1], q_[2], q_[3]));
+    if constexpr (K32_ONLY == 1) { if (ac0 == 0) { sts32_addr(sa_addr, eb_); } }
+    else { reg u32 sp_ = eb_ | (shfl_down(eb_, 2) << 8); reg u32 sq_ = sp_ | (shfl_down(sp_, 4) << 16); if (ac0 == 0) { sts32_addr(sa_addr, sq_); } }
+}
+@export macro qmma_e2m1_pack_pair(wl, wh, c_odd, out_bv) {
+    reg u32 ww_ = (c_odd != 0) ? prmt_i(wl, wh, 0x7632) : prmt_i(wl, wh, 0x5410); reg u32 ev_ = (ww_ << 2) & 0x3C3C3C3C; reg u32 od_ = (ww_ >> 2) & 0x3C3C3C3C;
+    out_bv = pack_u32x2(prmt_i(ev_, od_, 0x5140), prmt_i(ev_, od_, 0x7362)); }

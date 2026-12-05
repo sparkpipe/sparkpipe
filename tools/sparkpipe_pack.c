@@ -745,17 +745,19 @@ static bool SpCheckpointLoad(const char *dir_path, SpCheckpoint *ckpt)
     size_t shard_name_cap = 0u;
     size_t i;
     bool ok = true;
+    bool has_index = false;
+    SparkJsonDocument idx_doc;
+    int32_t wmap = -1;
 
     memset(ckpt, 0, sizeof(*ckpt));
+    SparkJsonDocumentReset(&idx_doc);
     if (SparkJoinPath(dir_path, "model.safetensors.index.json", index_path, (uint32_t)sizeof(index_path)) == SPARK_STATUS_OK &&
         SparkPathExists(index_path))
     {
-        SparkJsonDocument idx_doc;
         int32_t root;
-        int32_t wmap;
         int32_t key_tok;
 
-        SparkJsonDocumentReset(&idx_doc);
+        has_index = true;
         if (SparkJsonLoadFile(index_path, &idx_doc) != SPARK_STATUS_OK)
         {
             fprintf(stderr, "sparkpipe_pack: failed to parse %s\n", index_path);
@@ -778,7 +780,6 @@ static bool SpCheckpointLoad(const char *dir_path, SpCheckpoint *ckpt)
             if (val_tok < 0 || SparkJsonCopyString(&idx_doc, val_tok, &sname) != SPARK_STATUS_OK)
             {
                 free(sname);
-                SparkJsonDocumentDestroy(&idx_doc);
                 ok = false;
                 break;
             }
@@ -799,7 +800,6 @@ static bool SpCheckpointLoad(const char *dir_path, SpCheckpoint *ckpt)
                     if (grown == 0)
                     {
                         free(sname);
-                        SparkJsonDocumentDestroy(&idx_doc);
                         ok = false;
                         break;
                     }
@@ -814,7 +814,6 @@ static bool SpCheckpointLoad(const char *dir_path, SpCheckpoint *ckpt)
             }
             key_tok = SpNextChildToken(&idx_doc, wmap, val_tok);
         }
-        SparkJsonDocumentDestroy(&idx_doc);
     }
     else
     {
@@ -877,15 +876,29 @@ static bool SpCheckpointLoad(const char *dir_path, SpCheckpoint *ckpt)
         free(shard_names[i]);
     }
     free(shard_names);
-    if (!ok)
-    {
-        SpCheckpointDestroy(ckpt);
-        return false;
-    }
-    if (ckpt->tensor_count > 1u)
-    {
+    if (ok && ckpt->tensor_count > 1u)
         qsort(ckpt->tensors, ckpt->tensor_count, sizeof(*ckpt->tensors), SpCmpTensorMeta);
+    if (ok && has_index) {
+        int32_t kt = SpNextChildToken(&idx_doc, wmap, wmap);
+        while (kt >= 0) {
+            int32_t vt = SpNextChildToken(&idx_doc, wmap, kt);
+            char *tn = 0, *sn = 0;
+            SpTensorMeta key;
+            const SpTensorMeta *f;
+            if (vt < 0 || SparkJsonCopyString(&idx_doc, kt, &tn) != SPARK_STATUS_OK || SparkJsonCopyString(&idx_doc, vt, &sn) != SPARK_STATUS_OK) { free(tn); free(sn); ok = false; break; }
+            memset(&key, 0, sizeof(key));
+            (void)SparkCopyString(key.name, (uint32_t)sizeof(key.name), tn);
+            f = (const SpTensorMeta *)bsearch(&key, ckpt->tensors, ckpt->tensor_count, sizeof(*ckpt->tensors), SpCmpTensorMeta);
+            if (f == 0 || strcmp(ckpt->shards[f->shard_index].name, sn) != 0) {
+                fprintf(stderr, "sparkpipe_pack: weight_map mismatch for %s (index=%s, loaded=%s)\n", tn, sn, f != 0 ? ckpt->shards[f->shard_index].name : "<missing>");
+                free(tn); free(sn); ok = false; break;
+            }
+            free(tn); free(sn);
+            kt = SpNextChildToken(&idx_doc, wmap, vt);
+        }
     }
+    if (has_index) SparkJsonDocumentDestroy(&idx_doc);
+    if (!ok) { SpCheckpointDestroy(ckpt); return false; }
     return true;
 }
 

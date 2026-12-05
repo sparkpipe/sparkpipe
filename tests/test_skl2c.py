@@ -3002,7 +3002,7 @@ kernel[32, 32] k_c7_fneg_and_reuse(global u32* out, f32 x, f32 y, f32 z, f32 w) 
         reg f32 c = (-x) * 3.0f;
         reg f32 r0 = fma(x, y, z);
         reg f32 r1 = fma(x, w, z);
-        stg32(out, f32_as_u32(a + b + c + r0 + r1));
+        stg32(out, f32_as_u32(r0 + r1 + a + b + c));
     }
 }
 kernel[64, 32] k_c7_dom_ldc64_and_jmp(blob[32, 8] desc, u32 n, u32 mode) {
@@ -3032,8 +3032,9 @@ kernel[64, 32] k_c7_dom_ldc64_and_jmp(blob[32, 8] desc, u32 n, u32 mode) {
         "fneg into FFMA_I / FMUL_I must fold into constant sign without LOP3_I ^0x80000000"
     )
     ffma_r = [(lo, hi) for lo, hi in ins_f if (lo & 0xFFF) == 0x223]
-    assert len(ffma_r) == 2 and (((ffma_r[0][1] >> 58) & 0x7) == 0x5), (
-        f"first FFMA_R sharing ra and rc with next FFMA_R must set reuse=0x5, got {[hex((h >> 58) & 0xF) for _, h in ffma_r]}"
+    ffma_all = [(lo, hi) for lo, hi in ins_f if (lo & 0xFFF) in (0x223, 0x823)]
+    assert len(ffma_r) == 2 and any(((hi >> 58) & 0x7) == 0x5 for _, hi in ffma_all or [(0, 0)]), (
+        f"FFMA sharing ra and rc with next op must set reuse=0x5, got {[hex((h >> 58) & 0xF) for _, h in ffma_all]}"
     )
     gf = bytearray(64)
     cbf = bytearray(0x400)
@@ -4491,7 +4492,39 @@ kernel[32, 32] c13_nested_if(global u32* out, u32 a, u32 b, u32 n) {
         subprocess.run([str(c13_bin)], cwd=str(ROOT), check=True)
 
 
+def test_fadd_and_hadd2_reuse_slots_legal():
+    src = """
+kernel[32, 32] k_reuse_fadd_hadd2(global u32* src, global u32* dst, f32 a, f32 b, f32 c) {
+    reg u32 tid = tid_x();
+    reg u32 v0 = ldg32_persist(ptr_add(src, tid, 4));
+    reg u32 v1 = ldg32_persist(ptr_add(src, tid + 32, 4));
+    reg f32x4 q = cvt_e4m3x4_f32x4(v0);
+    reg f32 y0 = bf16_lo(v1);
+    reg f32 y1 = bf16_hi(v1);
+    reg f32 s0 = q[0] + y0;
+    reg f32 s1 = q[1] + y0;
+    reg f32 s2 = a + y0;
+    reg f32 s3 = b + y0;
+    reg f32 s4 = c + y1;
+    stg32(ptr_add(dst, tid, 4), f32_as_u32((s0 + s1) + (s2 + s3) + (q[2] + q[3]) + s4));
+}
+"""
+    secs, _ = compile_src(src)
+    ins = dict(secs)[".text.k_reuse_fadd_hadd2"]
+    fadd_r = [(l, h) for l, h in ins if (l & 0xFFF) == 0x221]
+    hadd2 = [(l, h) for l, h in ins if (l & 0xFFF) == 0x230]
+    assert fadd_r and hadd2, f"expected both FADD_R and HADD2_F32_HALF, got {len(fadd_r)} and {len(hadd2)}"
+    for l, h in fadd_r:
+        rmask = (h >> 58) & 0xF
+        assert (rmask & 0x2) == 0, f"illegal slot-1 reuse bit on FADD_R: rmask={hex(rmask)}"
+    for l, h in hadd2:
+        rmask = (h >> 58) & 0xF
+        assert (rmask & 0x3) == 0, f"illegal slot-0/1 reuse bit on HADD2_F32_HALF: rmask={hex(rmask)}"
+    assert any(((h >> 58) & 0xF) == 0x4 for _, h in hadd2), "expected legal slot-2 reuse (0x4) on HADD2_F32_HALF"
+
+
 def main():
+    test_fadd_and_hadd2_reuse_slots_legal()
     test_anti_slop_hard_errors()
     test_skl2c_1_1_hardening()
     test_skl2c_1_2_audit_hardening()

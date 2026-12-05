@@ -164,11 +164,11 @@ void SparkSpeculationFrameObserveFrame(SparkSpeculationFrameModel *model, uint32
 	bucket = SparkSpeculationFrameContextBucket(context);
 	cost = &model->frame[bucket][SparkSpeculationFrameRowBucket(rows)];
 	prior = (cost->samples == 0.0f && cost->seen == 0u) ? SparkSpeculationFrameCost(model,rows,context) : 0.0f;
-	model->observed[bucket]++;
 	if ( prior > 0.0f && (float)ns > SPARK_SPECULATION_FRAME_COLD_RATIO * prior ) {
-		cost->seen = model->observed[bucket];
+		cost->seen = model->observed[bucket] + 1u;
 		return;
 	}
+	model->observed[bucket]++;
 	if ( SparkSpeculationCostUsable(cost,model->observed[bucket],1u) == 0u )
 		cost->samples = 0.0f;
 	SparkSpeculationCostObserve(cost,(float)rows,(float)ns);
@@ -235,13 +235,13 @@ void SparkSpeculationFrameObserveBatchFrame(SparkSpeculationFrameModel *model, u
 		model->batch_lanes[bucket] = lanes;
 	}
 	cost = &model->batch_frame[bucket][SparkSpeculationFrameRowBucket(rows)];
-	prior = (cost->samples == 0.0f && cost->seen == 0u) ? SparkSpeculationFrameBatchCost(model,lanes,rows,context) : 0.0f;
-	model->batch_observed[bucket]++;
+	step = SparkSpeculationFrameBatchStepCost(model,lanes,context);
+	prior = (cost->samples == 0.0f && cost->seen == 0u && (step > 0.0f || model->batch_observed[bucket] != 0u)) ? SparkSpeculationFrameBatchCost(model,lanes,rows,context) : 0.0f;
 	if ( prior > 0.0f && (float)ns > SPARK_SPECULATION_FRAME_COLD_RATIO * prior ) {
-		cost->seen = model->batch_observed[bucket];
+		cost->seen = model->batch_observed[bucket] + 1u;
 		return;
 	}
-	step = SparkSpeculationFrameBatchStepCost(model,lanes,context);
+	model->batch_observed[bucket]++;
 	if ( step == 0.0f )
 		step = SparkSpeculationFrameTokenCost(model,context);
 	anchor = &model->batch_frame[bucket][SparkSpeculationFrameRowBucket(lanes)];
@@ -486,6 +486,8 @@ void SparkSpeculationFrameChoose(const SparkSpeculationFrameModel *model, const 
 				choice->frame_ns = cost;
 			}
 		}
-	if ( choice->drafts != 0u && request_hazard != 0 && request->proven_drafts == 0u )
+	if ( choice->drafts == 0u && engine_hazard != &model->classes[frame_class] && model->classes[frame_class].frames == 0u )
+		SparkSpeculationFrameProbe(model,&model->classes[frame_class],request_hazard,request,lanes,feasible,choice);
+	else if ( choice->drafts != 0u && request_hazard != 0 && request->proven_drafts == 0u )
 		SparkSpeculationFrameProbe(model,engine_hazard,request_hazard,request,lanes,choice->drafts,choice);
 }

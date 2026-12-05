@@ -153,7 +153,8 @@ static inline int32_t HyDispatchMultiLinearMma(bool fp8_f32, const HyScaled *wei
 	else if ( rows <= 16u ) { tm = 16u; stg = 3u; id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_16x64 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_16x64; }
 	else if ( rows <= 48u || n64 * ((rows + 63u) / 64u) < 48u ) { tm = 32u; stg = 3u; id = fp8_f32 ? (uint32_t)HY4SKL2_hy4_multi_linear_fp8_32x64 : (uint32_t)HY4SKL2_hy4_multi_linear_mxfp8_32x64; }
 	const SparkGpuArg a[4] = { SparkGpuArgBuf(&args, 136u, 8u), SparkGpuArgP(source), SparkGpuArgU32(rows), SparkGpuArgU32(K) };
-	return Hy4Skl2LaunchArgs(id, (rows + tm - 1u) / tm, args.tp[args.cnt], 1u, 256u, 1u, stg * (tm * 256u + tile_n * 128u), stream, a, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	const uint32_t sh = use_128 ? (fp8_f32 ? 99840u : 101376u) : stg * (tm * 256u + tile_n * 128u);
+	return Hy4Skl2LaunchArgs(id, (rows + tm - 1u) / tm, args.tp[args.cnt], 1u, 256u, 1u, sh, stream, a, 4u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
 static inline int32_t HyLinear(const HyScaled *w, const uint16_t *src, uint16_t *dst, uint32_t rows, uint32_t in_dim,
