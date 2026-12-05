@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <math.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -42,10 +43,7 @@ typedef struct {
 
 static volatile sig_atomic_t g_stop = 0;
 
-static void handle_signal(int signo) {
-    (void)signo;
-    g_stop = 1;
-}
+static void handle_signal(int signo) { (void)signo; g_stop = 1; }
 
 static sp_cpu_sample_t read_cpu_sample(void) {
     sp_cpu_sample_t out;
@@ -56,18 +54,14 @@ static sp_cpu_sample_t read_cpu_sample(void) {
 
     memset(&out, 0, sizeof(out));
     memset(vals, 0, sizeof(vals));
-    if (!fp) {
-        return out;
-    }
+    if (!fp) return out;
     if (fgets(line, (int)sizeof(line), fp) != NULL && strncmp(line, "cpu ", sizeof("cpu ") - 1) == 0) {
         n = sscanf(line + sizeof("cpu ") - 1, "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu",
             &vals[0], &vals[1], &vals[2], &vals[3], &vals[4],
             &vals[5], &vals[6], &vals[7], &vals[8], &vals[9]);
         if (n >= 4) {
             unsigned long long tot = 0;
-            for (int i = 0; i < n; i++) {
-                tot += vals[i];
-            }
+            for (int i = 0; i < n; i++) tot += vals[i];
             out.total = tot;
             out.idle = vals[3] + (n > 4 ? vals[4] : 0ULL);
             out.valid = true;
@@ -78,17 +72,10 @@ static sp_cpu_sample_t read_cpu_sample(void) {
 }
 
 static double compute_cpu_pct(const sp_cpu_sample_t *prev, const sp_cpu_sample_t *cur) {
-    unsigned long long dt;
-    unsigned long long di;
-    if (!prev->valid || !cur->valid || cur->total <= prev->total) {
-        return 0.0;
-    }
-    dt = cur->total - prev->total;
-    di = cur->idle >= prev->idle ? (cur->idle - prev->idle) : 0ULL;
-    if (di > dt) {
-        return 0.0;
-    }
-    return 100.0 * (double)(dt - di) / (double)dt;
+    if (!prev->valid || !cur->valid || cur->total <= prev->total) return 0.0;
+    unsigned long long dt = cur->total - prev->total;
+    unsigned long long di = cur->idle >= prev->idle ? (cur->idle - prev->idle) : 0ULL;
+    return di > dt ? 0.0 : 100.0 * (double)(dt - di) / (double)dt;
 }
 
 static void read_loadavg(double *l1, double *l5, double *l15) {
@@ -230,6 +217,17 @@ static void print_usage(FILE *fp) {
     fprintf(fp, "usage: sparkpipe_telemetryd [--node <name>] [--interval <sec>] [--duration <sec>] [--out-dir <dir|->] [--once]\n");
 }
 
+static bool parse_sec_arg(const char *s, bool allow_zero, double max_v, double *out) {
+    char *end = NULL;
+    double v;
+    if (!s || s[0] == '\0') return false;
+    errno = 0;
+    v = strtod(s, &end);
+    if (end == s || *end != '\0' || errno == ERANGE || !isfinite(v) || (allow_zero ? (v < 0.0) : (v <= 0.0)) || v > max_v) return false;
+    *out = v;
+    return true;
+}
+
 int main(int argc, char **argv) {
     char node[SP_TEL_NODE_CAP];
     char out_dir[SP_TEL_PATH_CAP];
@@ -242,9 +240,7 @@ int main(int argc, char **argv) {
     sp_cpu_sample_t prev_cpu;
     time_t start_time;
 
-    if (gethostname(node, sizeof(node) - 1) != 0) {
-        snprintf(node, sizeof(node), "unknown");
-    }
+    if (gethostname(node, sizeof(node) - 1) != 0) snprintf(node, sizeof(node), "unknown");
     node[sizeof(node) - 1] = '\0';
     snprintf(out_dir, sizeof(out_dir), "-");
 
@@ -252,9 +248,17 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--node") == 0 && i + 1 < argc) {
             snprintf(node, sizeof(node), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--interval") == 0 && i + 1 < argc) {
-            interval_sec = atof(argv[++i]);
+            if (!parse_sec_arg(argv[++i], false, 86400.0, &interval_sec)) {
+                fprintf(stderr, "sparkpipe_telemetryd: invalid --interval '%s'\n", argv[i]);
+                print_usage(stderr);
+                return 2;
+            }
         } else if (strcmp(argv[i], "--duration") == 0 && i + 1 < argc) {
-            duration_sec = atof(argv[++i]);
+            if (!parse_sec_arg(argv[++i], true, 315360000.0, &duration_sec)) {
+                fprintf(stderr, "sparkpipe_telemetryd: invalid --duration '%s'\n", argv[i]);
+                print_usage(stderr);
+                return 2;
+            }
         } else if (strcmp(argv[i], "--out-dir") == 0 && i + 1 < argc) {
             snprintf(out_dir, sizeof(out_dir), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--once") == 0) {
@@ -272,10 +276,6 @@ int main(int argc, char **argv) {
     if (!is_valid_node_name(node)) {
         fprintf(stderr, "sparkpipe_telemetryd: invalid --node name '%s'\n", node);
         return 2;
-    }
-
-    if (interval_sec <= 0.0) {
-        interval_sec = 5.0;
     }
 
     if (strcmp(out_dir, "-") != 0) {

@@ -2129,11 +2129,15 @@ static bool SpStep5EmitSlice(SpRankWriter *w, const char *name, SpSrcDtype dtype
 static bool SpStep5WriteCol2D(SpRankWriter *writers, uint32_t tp, const char *dst_name, const SpTensorMeta *tm,
     const uint8_t *raw, size_t width, bool cast_bf16)
 {
-    const uint32_t rows = (uint32_t)tm->shape[0], cols = (uint32_t)tm->shape[1], scols = cols / tp;
-    const uint32_t out_shape[2] = { rows, scols };
-    uint8_t *buf = (uint8_t *)malloc((size_t)rows * (size_t)scols * width);
-    uint32_t r, row;
-    bool ok = buf != 0;
+    uint32_t rows, cols, scols, out_shape[2], r, row;
+    uint8_t *buf;
+    bool ok;
+    if (tp == 0u || tm->ndim != 2u || tm->shape[0] == 0u || tm->shape[0] > UINT32_MAX || tm->shape[1] == 0u || tm->shape[1] > UINT32_MAX || (tm->shape[1] % tp) != 0u)
+        return false;
+    rows = (uint32_t)tm->shape[0]; cols = (uint32_t)tm->shape[1]; scols = cols / tp;
+    out_shape[0] = rows; out_shape[1] = scols;
+    buf = (uint8_t *)malloc((size_t)rows * (size_t)scols * width);
+    ok = buf != 0;
     for (r = 0u; ok && r < tp; ++r)
     {
         for (row = 0u; row < rows; ++row)
@@ -2161,8 +2165,8 @@ static bool SpStep5WriteTensor(SpRankWriter *writers, uint32_t tp, const SpTenso
         fprintf(stderr, "sparkpipe_pack: unmapped Step 5 tensor %s\n", tm->name);
         return false;
     }
-    if (tm->ndim == 0u || tm->ndim > SPARK_NAMED_PACK_MAX_SHAPE) return false;
-    for (d = 0u; d < tm->ndim; ++d) shape[d] = (uint32_t)tm->shape[d];
+    if (tp == 0u || tm->ndim == 0u || tm->ndim > SPARK_NAMED_PACK_MAX_SHAPE) return false;
+    for (d = 0u; d < tm->ndim; ++d) { if (tm->shape[d] == 0u || tm->shape[d] > UINT32_MAX) return false; shape[d] = (uint32_t)tm->shape[d]; }
     if (tp <= 1u || mode == SP_SHARD_REPLICATED)
     {
         for (r = 0u; r < tp; ++r)
@@ -2170,21 +2174,16 @@ static bool SpStep5WriteTensor(SpRankWriter *writers, uint32_t tp, const SpTenso
                 return false;
         return true;
     }
-    if (mode == SP_SHARD_COL && tm->ndim == 2u && (shape[1] % tp) == 0u)
-    {
-        return SpStep5WriteCol2D(writers, tp, dst_name, tm, raw, width, cast_bf16);
-    }
+    if (mode == SP_SHARD_COL) return SpStep5WriteCol2D(writers, tp, dst_name, tm, raw, width, cast_bf16);
     {
         const uint32_t groups = (mode == SP_SHARD_GROUP_ROW && tp > 4u) ? 4u : tp;
-        const uint32_t rpg = tp / groups;
-        if ((shape[0] % groups) != 0u) return false;
-        const uint32_t slice0 = shape[0] / groups;
+        if ((tp % groups) != 0u || (shape[0] % groups) != 0u) return false;
+        const uint32_t rpg = tp / groups, slice0 = shape[0] / groups;
         const size_t slice_elems = (size_t)(total_elems / groups);
         shape[0] = slice0;
         for (r = 0u; r < tp; ++r)
         {
-            const uint32_t g = r / rpg;
-            const uint8_t *src = raw + (size_t)g * slice_elems * width;
+            const uint8_t *src = raw + (size_t)(r / rpg) * slice_elems * width;
             if (!SpStep5EmitSlice(&writers[r], dst_name, tm->dtype, cast_bf16, shape, tm->ndim, src, slice_elems, width))
                 return false;
         }

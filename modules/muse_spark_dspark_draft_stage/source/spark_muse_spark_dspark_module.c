@@ -240,7 +240,7 @@ static SparkStatus MsDsIngest(void *o, const SparkTapStreamReaderFrame *fr)
 static SparkStatus MsDsPrepare(MsDsState *st, DsparkRingSequence *seq, uint32_t anchor, uint64_t pos, uint64_t chk, const SparkRowSampling *samp, uint32_t drafts, uint32_t *spl_out)
 {
 	MsDsDraft *d = st->forward.host_draft;
-	if ( anchor >= MSDS_VOCAB || pos + MSDS_BLOCK > UINT32_MAX ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( anchor >= MSDS_VOCAB || pos > UINT32_MAX - MSDS_BLOCK ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(d, 0, offsetof(MsDsDraft, valid));
 	d->cache = seq->cache; d->anchor = anchor; d->mask = st->mask_token; d->position = (uint32_t)pos; d->drafts = drafts;
 	for ( uint32_t r = 0u; r < MSDS_BLOCK; r++ ) d->positions[r] = (uint32_t)(pos + r);

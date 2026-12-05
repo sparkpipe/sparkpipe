@@ -728,7 +728,7 @@ instantiate moe_finalize_k16_tpl<1, 224> as k3_moe_finalize_token224_224;
     stg16(ptr_add(ptr_add(embed, ctaid_x() * columns + col, 512), tid, 2), out_bf); preexit(); }
 @pdl @concept(stage_mem) template kernel[BLOCK, 32] glm52_tap_scatter_tpl<ADD_RES>(global u16* src_bf16, global u16* add_bf16, global u32* order, global u16* dst_bf16, u32 rows, u32 dim, u64 dst_stride) {
     acqbulk(); reg u32 elem = ctaid_x() * BLOCK + tid_x();
-    if (elem < dim) { for (reg u32 row = ctaid_y(); row < rows; row += grid_y()) { reg u32 si = row * dim + elem; reg u32 v = ldg16_stream(ptr_add(src_bf16, si, 2)); if constexpr (ADD_RES == 1) { v = f32_to_bf16(bf16_lo(v) + bf16_lo(ldg16_stream(ptr_add(add_bf16, si, 2)))); } stg16(ptr_add(ptr_add(dst_bf16, ldg32_persist(ptr_add(order, row, 4)), dst_stride[0] << 1), elem, 2), v); } }
+    if (elem < dim) { for (reg u32 row = ctaid_y(); row < rows; row += grid_y()) { reg u32 si = row * dim + elem; reg u32 v = ldg16_stream(ptr_add(src_bf16, si, 2)); if constexpr (ADD_RES == 1) { v = f32_to_bf16(bf16_lo(v) + bf16_lo(ldg16_stream(ptr_add(add_bf16, si, 2)))); } stg16(ptr_add(ptr_add(dst_bf16, ldg32_persist(ptr_add(order, row, 4)), dst_stride << 1), elem, 2), v); } }
     preexit(); }
 instantiate glm52_tap_scatter_tpl<0> as glm52_tap_scatter_256;
 instantiate glm52_tap_scatter_tpl<1> as glm52_tap_scatter_add_256;

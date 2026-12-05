@@ -374,7 +374,7 @@ static SparkStatus Ds41Heads(Ds41State *st, uint32_t greedy, uint32_t drafts, ui
 static SparkStatus Ds41FillDraft(Ds41State *st, const DsparkRingSequence *seq, uint32_t anchor, uint64_t pos, uint32_t tree, uint32_t drafts, const SparkRowSampling *samp)
 {
 	Ds41Draft *d = st->forward.host_draft;
-	if ( anchor >= DS41_VOCAB || pos + DS41_BLOCK > UINT32_MAX ) return SPARK_STATUS_INVALID_ARGUMENT;
+	if ( anchor >= DS41_VOCAB || pos > UINT32_MAX - DS41_BLOCK ) return SPARK_STATUS_INVALID_ARGUMENT;
 	memset(d, 0, sizeof(*d)); d->ring = seq->cache;
 	for ( uint32_t r = 0u; r < DS41_BLOCK; r++ ) d->positions[r] = (uint32_t)(pos + r);
 	for ( uint32_t sl = 0u; sl < DS41_WINDOW; sl++ ) { int64_t h = seq->positions[sl]; d->valid[sl] = h >= 0 && h < (int64_t)pos && h >= (int64_t)pos - (int64_t)DS41_WINDOW ? 1u : 0u; }

@@ -68,7 +68,7 @@ macro m4_index_k_ln_store(index_k, k_norm, k_bias, inv_freq, slot, row, pos_f, i
     reg f32 kv_ = bf16_lo(ldg16_persist(ptr_add(index_k, row * 128 + tid, 2))); reg f32 ws_ = warp_sum(kv_);
     if (lane_id() == 0) { sts32(red, warp_id(), ws_); } barrier();
     reg f32 mean_ = ((lds32(red, 0) + lds32(red, 1)) + (lds32(red, 2) + lds32(red, 3))) * 0.0078125f;
-    reg f32 df_ = kv_ - mean_; reg f32 wq_ = warp_sum(df_ * df_);
+    reg f32 df_ = kv_ - mean_; reg f32 wq_ = warp_sum(df_ * df_); barrier();
     if (lane_id() == 0) { sts32(red, warp_id(), wq_); } barrier();
     reg f32 inv_ = 0.0f; rsqrt_exact_div((lds32(red, 0) + lds32(red, 1)) + (lds32(red, 2) + lds32(red, 3)), 128.0f, norm_eps, inv_);
     reg f32 nv_ = fma(df_ * inv_, u32_as_f32(ldg32_persist(ptr_add(k_norm, tid, 4))), u32_as_f32(ldg32_persist(ptr_add(k_bias, tid, 4))));

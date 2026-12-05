@@ -316,20 +316,20 @@ instantiate attnres_fused_tpl<0> as k3_partial_add_attnres_norm_256; instantiate
 }
 instantiate attn_tp1_merge_gate_tpl<0> as attn_tp1_merge_sigmoid_gate_pdl_exact_bf16; instantiate attn_tp1_merge_gate_tpl<1> as qwen_hybrid_tp1_merge_gate_gen;
 @concept(norm_rope) @pdl template kernel[BLOCK, REGS] elem_1d_vec_pdl<MODE, REGS>(global u32* p0, if (MODE < 2) global u32* p1, u64 elements, if (MODE >= 2) f32 scale) {
-    acqbulk(); reg u32 tid = ctaid_x() * ntid_x() + tid_x(); reg u32 stride = grid_x() * ntid_x(); reg u32 elems32 = elements[0]; reg u32 tail_start = 0;
+    acqbulk(); reg u64 tid = u32_to_u64(ctaid_x() * ntid_x() + tid_x()); reg u64 stride = u32_to_u64(grid_x() * ntid_x()); reg u64 tail_start = 0;
     reg u32 mis = p0[0] & 15; if constexpr (MODE < 2) { mis = mis | (p1[0] & 15); }
     if (mis == 0) {
-        reg u32 shift = (MODE == 3) ? 2 : 3; reg u32 chunks = elems32 >> shift;
-        for (reg u32 c = tid; c < chunks; c += stride) {
+        reg u64 chunks = elements >> ((MODE == 3) ? 2 : 3);
+        for (reg u64 c = tid; c < chunks; c += stride) {
             reg u32x4 v = ldg128_stream(ptr_add(p0, c, 16));
             if constexpr (MODE == 0) { reg u32x4 b = ldg128_stream(ptr_add(p1, c, 16)); bf16x8_add(v, b); stg128(ptr_add(p0, c, 16), v); }
-            else if constexpr (MODE == 1) { stg128(ptr_add(p1, c << 1, 16), pack_u32x4(f32_as_u32(bf16_lo(v[0])), f32_as_u32(bf16_hi(v[0])), f32_as_u32(bf16_lo(v[1])), f32_as_u32(bf16_hi(v[1])))); stg128(ptr_add(p1, (c << 1) + 1, 16), pack_u32x4(f32_as_u32(bf16_lo(v[2])), f32_as_u32(bf16_hi(v[2])), f32_as_u32(bf16_lo(v[3])), f32_as_u32(bf16_hi(v[3])))); }
+            else if constexpr (MODE == 1) { reg u64 d = ptr_add(p1, c, 32); stg128(d, pack_u32x4(f32_as_u32(bf16_lo(v[0])), f32_as_u32(bf16_hi(v[0])), f32_as_u32(bf16_lo(v[1])), f32_as_u32(bf16_hi(v[1])))); stg128(ptr_add(d, 1, 16), pack_u32x4(f32_as_u32(bf16_lo(v[2])), f32_as_u32(bf16_hi(v[2])), f32_as_u32(bf16_lo(v[3])), f32_as_u32(bf16_hi(v[3])))); }
             else if constexpr (MODE == 2) { unroll (k = 0..4) { v[k] = pack_bf16x2(bf16_lo(v[k]) * scale, bf16_hi(v[k]) * scale); } stg128(ptr_add(p0, c, 16), v); }
             else { unroll (k = 0..4) { v[k] = f32_as_u32(u32_as_f32(v[k]) * scale); } stg128(ptr_add(p0, c, 16), v); }
         }
-        tail_start = chunks << shift;
+        tail_start = chunks << ((MODE == 3) ? 2 : 3);
     }
-    for (reg u32 i = tail_start + tid; i < elems32; i += stride) {
+    for (reg u64 i = tail_start + tid; i < elements; i += stride) {
         if constexpr (MODE == 0) { stg16(ptr_add(p0, i, 2), f32_to_bf16(bf16_lo(ldg16_stream(ptr_add(p0, i, 2))) + bf16_lo(ldg16_stream(ptr_add(p1, i, 2))))); }
         else if constexpr (MODE == 1) { stg32(ptr_add(p1, i, 4), f32_as_u32(bf16_lo(ldg16_stream(ptr_add(p0, i, 2))))); }
         else if constexpr (MODE == 2) { stg16(ptr_add(p0, i, 2), f32_to_bf16(bf16_lo(ldg16_stream(ptr_add(p0, i, 2))) * scale)); }
@@ -723,8 +723,8 @@ macro hy4_rope_pack_pair(pk, pos_f, pair, ref_p, log2_theta, out_po) { reg u32 _
 macro hy4_index_k_ln_rope_store(index_k, k_norm, k_bias, positions, slot, row, norm_eps, log2_theta, s_k, red, tid) {
     reg f32 vs[8]; unroll (k = 0..8) { vs[k] = 0.0f; } reg f32 tot = 0.0f;
     if (tid < 16) { reg u32x4 kv = ldg128_persist(ptr_add(index_k, (row << 4) + tid, 16)); unroll (k = 0..4) { vs[k * 2] = bf16_lo(kv[k]); vs[k * 2 + 1] = bf16_hi(kv[k]); tot = tot + vs[k * 2] + vs[k * 2 + 1]; } }
-    tot = warp_sum(tot); if (tid == 0) { sts32(red, 0, tot); } barrier(); reg f32 mean = lds32(red, 0) * 0.0078125f; reg f32 sq = 0.0f;
-    if (tid < 16) { unroll (k = 0..8) { reg f32 df = vs[k] - mean; sq = fma(df, df, sq); } }
+    tot = warp_sum(tot); if (tid == 0) { sts32(red, 0, tot); } barrier(); reg f32 mean = 0.0f; reg f32 sq = 0.0f;
+    if (tid < 16) { mean = lds32(red, 0) * 0.0078125f; unroll (k = 0..8) { reg f32 df = vs[k] - mean; sq = fma(df, df, sq); } }
     sq = warp_sum(sq); if (tid == 0) { sts32(red, 0, sq); } barrier(); reg f32 inv = 0.0f; rsqrt_exact_div(lds32(red, 0), 128.0f, norm_eps, inv);
     if (tid < 16) {
         reg u32x4 w0 = ldg128_persist(ptr_add(k_norm, tid << 1, 16)); reg u32x4 w1 = ldg128_persist(ptr_add(k_norm, (tid << 1) + 1, 16));

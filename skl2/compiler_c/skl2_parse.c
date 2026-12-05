@@ -39,13 +39,10 @@ static Skl2Stmt *parse_stmt(Skl2Parser *p);
 static Skl2Stmt *parse_if(Skl2Parser *p);
 static Skl2KvBlock *parse_kv_block(Skl2Parser *p);
 static int op_in_level(int lvl, const char *op) {
-    static const char *const kOps[10][4] = {
-        {"||"}, {"&&"}, {"|"}, {"^"}, {"&"}, {"==", "!="}, {"<", ">", "<=", ">="}, {"<<", ">>"}, {"+", "-"}, {"*", "/"}
-    };
+    static const char *const kOps[10][4] = { {"||"}, {"&&"}, {"|"}, {"^"}, {"&"}, {"==", "!="}, {"<", ">", "<=", ">="}, {"<<", ">>"}, {"+", "-"}, {"*", "/"} };
     if (lvl < 0 || lvl >= 10) return 0;
     for (int i = 0; i < 4 && kOps[lvl][i] != NULL; ++i) if (strcmp(op, kOps[lvl][i]) == 0) return 1;
-    return 0;
-}
+    return 0; }
 static Skl2Expr *new_expr(Skl2Arena *a, Skl2ExprKind kind) { Skl2Expr *e = (Skl2Expr *)skl2_arena_alloc(a, sizeof(Skl2Expr)); e->kind = kind; return e; }
 static Skl2KvVal *new_kv(Skl2Arena *a, Skl2KvKind kind) { Skl2KvVal *kv = (Skl2KvVal *)skl2_arena_alloc(a, sizeof(Skl2KvVal)); kv->kind = kind; return kv; }
 static Skl2Stmt *new_stmt(Skl2Arena *a, Skl2StmtKind kind, int line) { Skl2Stmt *s = (Skl2Stmt *)skl2_arena_alloc(a, sizeof(Skl2Stmt)); s->kind = kind; s->line = line; return s; }
@@ -57,31 +54,23 @@ static int64_t parse_int_literal(Skl2Parser *p, const Skl2Tok *t, int base, uint
     if (errno == ERANGE || end == NULL || *end != '\0') skl2_fail(p->err, "E_SYNTAX", p->file, t->line, "integer literal out of 64-bit range: '%s'", t->val);
     if (out_is_u64 != NULL) *out_is_u64 = uv > (uint64_t)INT64_MAX ? 1u : 0u;
     if (out_exp_u != NULL) *out_exp_u = exp_u;
-    return (int64_t)uv;
-}
+    return (int64_t)uv; }
 static double parse_float_literal(Skl2Parser *p, const Skl2Tok *t) {
     size_t n = strlen(t->val);
     if (n > 0u && (t->val[n - 1u] == 'f' || t->val[n - 1u] == 'F')) n--;
     char *buf = skl2_arena_strndup(p->a, t->val, n), *end = NULL; errno = 0;
     double dv = strtod(buf, &end);
     if (errno == ERANGE || !isfinite(dv) || end == NULL || *end != '\0') skl2_fail(p->err, "E_SYNTAX", p->file, t->line, "invalid or overflowing float literal: '%s'", t->val);
-    return dv;
-}
+    return dv; }
 static Skl2Expr *parse_primary(Skl2Parser *p) {
     const Skl2Tok *t = p_cur(p);
-    if (t->kind == TOK_INT || t->kind == TOK_HEX) {
-        p_eat_any(p); Skl2Expr *e = new_expr(p->a, EXPR_INT); e->ival = parse_int_literal(p, t, t->kind == TOK_HEX ? 16 : 10, &e->is_u64, &e->explicit_u); return e;
-    }
+    if (t->kind == TOK_INT || t->kind == TOK_HEX) { p_eat_any(p); Skl2Expr *e = new_expr(p->a, EXPR_INT); e->ival = parse_int_literal(p, t, t->kind == TOK_HEX ? 16 : 10, &e->is_u64, &e->explicit_u); return e; }
     if (t->kind == TOK_FLOAT) { p_eat_any(p); Skl2Expr *e = new_expr(p->a, EXPR_FLOAT); e->fval = parse_float_literal(p, t); return e; }
     if (t->kind == TOK_STRING) { p_eat_any(p); Skl2Expr *e = new_expr(p->a, EXPR_STR); e->sval = unquote_tok(p->a, t->val); return e; }
-    if (t->kind == TOK_KW && (strcmp(t->val, "true") == 0 || strcmp(t->val, "false") == 0)) {
-        p_eat_any(p); Skl2Expr *e = new_expr(p->a, EXPR_INT); e->ival = strcmp(t->val, "true") == 0 ? 1 : 0; return e;
-    }
+    if (t->kind == TOK_KW && (strcmp(t->val, "true") == 0 || strcmp(t->val, "false") == 0)) { p_eat_any(p); Skl2Expr *e = new_expr(p->a, EXPR_INT); e->ival = strcmp(t->val, "true") == 0 ? 1 : 0; return e; }
     if (t->kind == TOK_IDENT) { p_eat_any(p); Skl2Expr *e = new_expr(p->a, EXPR_IDENT); e->sval = t->val; return e; }
     if (p_match(p, TOK_OP1, "(")) { Skl2Expr *e = parse_expr(p); p_eat(p, TOK_OP1, ")"); return e; }
-    skl2_fail(p->err, "E_SYNTAX", p->file, t->line, "unexpected token in expression: '%s'", t->val);
-    return NULL;
-}
+    skl2_fail(p->err, "E_SYNTAX", p->file, t->line, "unexpected token in expression: '%s'", t->val); return NULL; }
 static Skl2Expr *parse_postfix(Skl2Parser *p) {
     Skl2Expr *node = parse_primary(p);
     for (;;) {
@@ -90,16 +79,10 @@ static Skl2Expr *parse_postfix(Skl2Parser *p) {
             if (!p_is(p, TOK_OP1, ")")) do { skl2_vec_push(&args, parse_expr(p)); } while (p_match(p, TOK_OP1, ","));
             p_eat(p, TOK_OP1, ")");
             if (node->kind != EXPR_IDENT) { skl2_vec_free(&args); skl2_fail(p->err, "E_SYNTAX", p->file, p_cur(p)->line, "call target must be identifier"); }
-            Skl2Expr *call = new_expr(p->a, EXPR_CALL);
-            call->sval = node->sval; call->args = (Skl2Expr **)copy_ptrs(p->a, &args, &call->arg_count);
-            node = call;
-        } else if (p_match(p, TOK_OP1, "[")) {
-            Skl2Expr *e = new_expr(p->a, EXPR_INDEX); e->a = node; e->b = parse_expr(p); p_eat(p, TOK_OP1, "]"); node = e;
-        } else if (p_match(p, TOK_OP1, ".")) {
-            Skl2Expr *e = new_expr(p->a, EXPR_FIELD); e->a = node; e->sval = p_eat_word(p)->val; node = e;
-        } else return node;
-    }
-}
+            Skl2Expr *call = new_expr(p->a, EXPR_CALL); call->sval = node->sval; call->args = (Skl2Expr **)copy_ptrs(p->a, &args, &call->arg_count); node = call;
+        } else if (p_match(p, TOK_OP1, "[")) { Skl2Expr *e = new_expr(p->a, EXPR_INDEX); e->a = node; e->b = parse_expr(p); p_eat(p, TOK_OP1, "]"); node = e;
+        } else if (p_match(p, TOK_OP1, ".")) { Skl2Expr *e = new_expr(p->a, EXPR_FIELD); e->a = node; e->sval = p_eat_word(p)->val; node = e;
+        } else return node; } }
 static Skl2Expr *parse_unary(Skl2Parser *p) {
     const Skl2Tok *t = p_cur(p);
     if (t->kind == TOK_OP1 && (strcmp(t->val, "-") == 0 || strcmp(t->val, "!") == 0 || strcmp(t->val, "~") == 0)) {
@@ -117,43 +100,30 @@ static Skl2Expr *parse_bin(Skl2Parser *p, int lvl) {
     return node;
 }
 static Skl2Expr *parse_expr(Skl2Parser *p) {
-    Skl2Expr *c = parse_bin(p, 0);
-    if (!p_match(p, TOK_OP1, "?")) return c;
-    Skl2Expr *e = new_expr(p->a, EXPR_TERNARY);
-    e->a = c; e->b = parse_expr(p); p_eat(p, TOK_OP1, ":"); e->c = parse_expr(p);
-    return e;
-}
+    Skl2Expr *c = parse_bin(p, 0); if (!p_match(p, TOK_OP1, "?")) return c;
+    Skl2Expr *e = new_expr(p->a, EXPR_TERNARY); e->a = c; e->b = parse_expr(p); p_eat(p, TOK_OP1, ":"); e->c = parse_expr(p); return e; }
 static const char *parse_dotted_name(Skl2Parser *p) {
     const char *res = p_eat_word(p)->val;
     while (p_match(p, TOK_OP1, ".") || p_match(p, TOK_COLON2, NULL)) res = skl2_arena_sprintf(p->a, "%s.%s", res, p_eat_word(p)->val);
-    return res;
-}
+    return res; }
 static void parse_versioned_ref(Skl2Parser *p, const char **out_name, const char **out_ver) {
-    *out_name = parse_dotted_name(p); *out_ver = p_match(p, TOK_OP1, "@") ? p_eat(p, TOK_IDENT, NULL)->val : "latest";
-}
+    *out_name = parse_dotted_name(p); *out_ver = p_match(p, TOK_OP1, "@") ? p_eat(p, TOK_IDENT, NULL)->val : "latest"; }
 static Skl2KvVal *parse_kv_value(Skl2Parser *p) {
     const Skl2Tok *t = p_cur(p);
     if (t->kind == TOK_STRING) { p_eat_any(p); Skl2KvVal *kv = new_kv(p->a, KV_STR); kv->sval = unquote_tok(p->a, t->val); return kv; }
-    if (t->kind == TOK_KW && (strcmp(t->val, "true") == 0 || strcmp(t->val, "false") == 0)) {
-        p_eat_any(p); Skl2KvVal *kv = new_kv(p->a, KV_BOOL); kv->bval = strcmp(t->val, "true") == 0 ? 1 : 0; return kv;
-    }
+    if (t->kind == TOK_KW && (strcmp(t->val, "true") == 0 || strcmp(t->val, "false") == 0)) { p_eat_any(p); Skl2KvVal *kv = new_kv(p->a, KV_BOOL); kv->bval = strcmp(t->val, "true") == 0 ? 1 : 0; return kv; }
     if (p_match(p, TOK_OP1, "[")) {
         Skl2Vec items; skl2_vec_init(&items);
         if (!p_is(p, TOK_OP1, "]")) do { skl2_vec_push(&items, parse_kv_value(p)); } while (p_match(p, TOK_OP1, ","));
-        p_eat(p, TOK_OP1, "]");
-        Skl2KvVal *kv = new_kv(p->a, KV_LIST); kv->items = (Skl2KvVal **)copy_ptrs(p->a, &items, &kv->count); return kv;
-    }
+        p_eat(p, TOK_OP1, "]"); Skl2KvVal *kv = new_kv(p->a, KV_LIST); kv->items = (Skl2KvVal **)copy_ptrs(p->a, &items, &kv->count); return kv; }
     if (p_is(p, TOK_OP1, "{")) { Skl2KvVal *kv = new_kv(p->a, KV_BLOCK); kv->block = parse_kv_block(p); return kv; }
     if (t->kind == TOK_INT || t->kind == TOK_HEX || t->kind == TOK_FLOAT || (t->kind == TOK_OP1 && strcmp(t->val, "-") == 0)) {
-        Skl2Expr *ex = parse_expr(p); Skl2Map empty; skl2_map_init(&empty);
-        Skl2MetaVal mv; char ebuf[256];
-        int ok = skl2_eval_meta(p->a, ex, &empty, &mv, ebuf, sizeof(ebuf));
-        skl2_map_free(&empty);
+        Skl2Expr *ex = parse_expr(p); Skl2Map empty; skl2_map_init(&empty); Skl2MetaVal mv; char ebuf[256];
+        int ok = skl2_eval_meta(p->a, ex, &empty, &mv, ebuf, sizeof(ebuf)); skl2_map_free(&empty);
         if (!ok) skl2_fail(p->err, "E_CONST", p->file, t->line, "cannot evaluate kv expr: %s", ebuf);
         Skl2KvVal *kv = new_kv(p->a, mv.kind == META_FLOAT ? KV_FLOAT : KV_INT);
         if (mv.kind == META_FLOAT) kv->fval = mv.fval; else { kv->ival = mv.ival; kv->is_u64 = mv.is_u64; }
-        return kv;
-    }
+        return kv; }
     if (t->kind == TOK_IDENT || t->kind == TOK_TYPE || t->kind == TOK_KW) {
         const char *name = parse_dotted_name(p);
         if (p_match(p, TOK_OP1, "(")) {
