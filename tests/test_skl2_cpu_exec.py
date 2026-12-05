@@ -706,9 +706,9 @@ def _test_wave5j_qmma_and_collective():
     s_b, s_p = make_f32_buf(sc_fp8)
     ob_b, ob_p = make_bf16_buf([0.0] * (M * N))
     of_b, of_p = make_f32_buf([0.0] * (M * N))
-    qfns["std_gemm_fp8_128x128"](2, 2, 1, 99840, w_p, a_p, ob_p, of_p, 0, s_p, gsc_p, 1, 1, M, K, N, N, 0)
-    ref_q = [sum(a_qf[m * K + k] * e4_lut[w_fp8[n * K + k]] for k in range(K)) * sc_fp8[n] for m in range(M) for n in range(N)]
-    assert rel_l2(list(of_b), ref_q) < 1e-4 and max(abs(of_b[n]) for n in range(N)) == 0.0
+    qfns["std_gemm_fp8_128x128"](2, 2, 1, 73728, w_p, a_p, ob_p, of_p, 0, s_p, gsc_p, 1, 1, M, K, N, N, 0)
+    ref_fp8 = [sum(a_f32[m * K + k] * e4_lut[w_fp8[n * K + k]] for k in range(K)) * sc_fp8[n] for m in range(M) for n in range(N)]
+    assert rel_l2(list(of_b), ref_fp8) < 1e-3 and max(abs(of_b[n]) for n in range(N)) == 0.0
 
     sc_mx = [rng.randint(123, 129) for _ in range(N * 4)]
     smx_b, smx_p = make_u8_buf(sc_mx)
