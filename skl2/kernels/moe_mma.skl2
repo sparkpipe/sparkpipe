@@ -1003,11 +1003,12 @@ macro ling_exact_w1w3_tile_dot(IS_FP8, CPG, s_act, w10, w30, w11, w31, s1, s3, r
         if constexpr (CPG == 2) {
             ling_fp8_dot_4r(s_act, 256, sub << 3, cnt, u32_as_f32(ldg32_persist(ptr_add(s1, (rb + has1) * sc_str + sg_, 4))), ldg128_stream(ptr_add(w11, c, 16)), g1);
             ling_fp8_dot_4r(s_act, 256, sub << 3, cnt, u32_as_f32(ldg32_persist(ptr_add(s3, (rb + has1) * sc_str + sg_, 4))), ldg128_stream(ptr_add(w31, c, 16)), u1); } } else {
-        reg u32x4 vw10_ = ldg128_stream(ptr_add(w10, c, 16)); reg u32x4 vw30_ = ldg128_stream(ptr_add(w30, c, 16)); reg u32x4 vw11_ = vw10_; reg u32x4 vw31_ = vw30_;
-        if constexpr (CPG == 2) { vw11_ = ldg128_stream(ptr_add(w11, c, 16)); vw31_ = ldg128_stream(ptr_add(w31, c, 16)); }
+        reg u32x4 vw10_ = ldg128_stream(ptr_add(w10, c, 16)); reg u32x4 vw30_ = ldg128_stream(ptr_add(w30, c, 16)); reg f32 wf10_[8]; reg f32 wf30_[8]; bf16_unpack8_f32(vw10_, wf10_); bf16_unpack8_f32(vw30_, wf30_);
+        reg u32x4 vw11_ = vw10_; reg u32x4 vw31_ = vw30_; reg f32 wf11_[8]; reg f32 wf31_[8];
+        if constexpr (CPG == 2) { vw11_ = ldg128_stream(ptr_add(w11, c, 16)); vw31_ = ldg128_stream(ptr_add(w31, c, 16)); bf16_unpack8_f32(vw11_, wf11_); bf16_unpack8_f32(vw31_, wf31_); }
         unroll (r_ = 0..4) {
             if (r_ < cnt) {
-                reg u32x4 va_ = lds128(s_act, (r_ << 7) + (sub << 2)); bf16_dot8_acc(g0[r_], vw10_, va_); bf16_dot8_acc(u0[r_], vw30_, va_); if constexpr (CPG == 2) { bf16_dot8_acc(g1[r_], vw11_, va_); bf16_dot8_acc(u1[r_], vw31_, va_); } } } }
+                reg u32x4 va_ = lds128(s_act, (r_ << 7) + (sub << 2)); bf16_dot8_wf_acc(g0[r_], wf10_, va_); bf16_dot8_wf_acc(u0[r_], wf30_, va_); if constexpr (CPG == 2) { bf16_dot8_wf_acc(g1[r_], wf11_, va_); bf16_dot8_wf_acc(u1[r_], wf31_, va_); } } } }
 }
 macro ling_exact_w1w3_store(CPG, output, packed_weight, r0, cnt, n_dim, col0, vc, has1, sub, flags, limit, g0, u0, g1, u1) {
     unroll (r_ = 0..4) {
@@ -1040,12 +1041,12 @@ instantiate ling_moe_exact_w1w3_tpl<0, 128, 1, 80> as ling_moe_exact_w1w3_bf16_1
 instantiate ling_moe_exact_w1w3_tpl<1, 128, 1, 96> as ling_moe_exact_w1w3_fp8_128_c1; instantiate ling_moe_exact_w1w3_tpl<1, 256, 1, 96> as ling_moe_exact_w1w3_fp8_256_c1;
 instantiate ling_moe_exact_w1w3_tpl<1, 256, 2, 112> as ling_moe_exact_w1w3_fp8_256_c2;
 macro ling_exact_w2_kloop(IS_FP8, LANES, CPG, s_act, w0, w1, s2, rb, sc_str, has1, chunks, act_v, sub, cnt, a0, a1) {
-    for (reg u32 c_ = sub; c_ < chunks; c_ += LANES) {
+    pipeline(IS_FP8 == 0 ? 3 : 2) for (reg u32 c_ = sub; c_ < chunks; c_ += LANES) {
         reg u32x4 vw0_ = ldg128_stream(ptr_add(w0, c_, 16)); reg u32x4 vw1_ = vw0_; if constexpr (CPG == 2) { vw1_ = ldg128_stream(ptr_add(w1, c_, 16)); }
         if constexpr (IS_FP8 == 1) {
             reg u32 sg_ = c_ >> 3; ling_fp8_dot_4r(s_act, act_v << 2, c_ << 3, cnt, u32_as_f32(ldg32_persist(ptr_add(s2, rb * sc_str + sg_, 4))), vw0_, a0);
             if constexpr (CPG == 2) { ling_fp8_dot_4r(s_act, act_v << 2, c_ << 3, cnt, u32_as_f32(ldg32_persist(ptr_add(s2, (rb + has1) * sc_str + sg_, 4))), vw1_, a1); } }
-        else { unroll (r_ = 0..4) { if (r_ < cnt) { reg u32x4 va_ = lds128(s_act, (r_ * act_v + c_) << 2); bf16_dot8_acc(a0[r_], vw0_, va_); if constexpr (CPG == 2) { bf16_dot8_acc(a1[r_], vw1_, va_); } } } } }
+        else { reg f32 wf0_[8]; bf16_unpack8_f32(vw0_, wf0_); reg f32 wf1_[8]; if constexpr (CPG == 2) { bf16_unpack8_f32(vw1_, wf1_); } unroll (r_ = 0..4) { reg u32 sr_ = (r_ < cnt) ? r_ : 0; reg u32x4 va_ = lds128(s_act, (sr_ * act_v + c_) << 2); bf16_dot8_wf_acc(a0[r_], wf0_, va_); if constexpr (CPG == 2) { bf16_dot8_wf_acc(a1[r_], wf1_, va_); } } } }
 }
 @pdl @concept(moe) template kernel[MMOE_BLK256, REGS] ling_moe_exact_w2_tpl<IS_FP8, LANES, CPG, REGS>(global u8* w2, global f32* s2, global u32* expert_act, global u32* active_experts, global u32* group_row_offset, global u16* output, u32 k_dim, u32 n_dim) {
     shared u32 s_act[4 * 640]; acqbulk(); reg u32 exp = 0; reg u32 r_beg = 0; reg u32 r_end = 0; ling_active_expert_bounds(active_experts, group_row_offset, exp, r_beg, r_end); reg u32 tid = tid_x(); reg u32 grp = tid >> (3 + (LANES >> 4));
@@ -1060,7 +1061,7 @@ macro ling_exact_w2_kloop(IS_FP8, LANES, CPG, s_act, w0, w1, s2, rb, sc_str, has
 }
 instantiate ling_moe_exact_w2_tpl<0, 8, 1, 64> as ling_moe_exact_w2_bf16_l8_c1; instantiate ling_moe_exact_w2_tpl<0, 16, 1, 64> as ling_moe_exact_w2_bf16_l16_c1;
 instantiate ling_moe_exact_w2_tpl<0, 32, 2, 80> as ling_moe_exact_w2_bf16_l32_c2; instantiate ling_moe_exact_w2_tpl<1, 8, 1, 80> as ling_moe_exact_w2_fp8_l8_c1;
-instantiate ling_moe_exact_w2_tpl<1, 32, 1, 80> as ling_moe_exact_w2_fp8_l32_c1; instantiate ling_moe_exact_w2_tpl<1, 32, 2, 96> as ling_moe_exact_w2_fp8_l32_c2;
+instantiate ling_moe_exact_w2_tpl<1, 32, 1, 80> as ling_moe_exact_w2_fp8_l32_c1; instantiate ling_moe_exact_w2_tpl<1, 32, 2, 112> as ling_moe_exact_w2_fp8_l32_c2;
 macro ling_mma_warp_coords(THREADS, WARPS_M, TILE_M, TILE_N, tile_prefix, local_experts, out_tot, out_tid, out_lane, out_wm_r0, out_wn_n0) {
     out_tot = ldg32_persist(ptr_add(tile_prefix, local_experts, 4)); out_tid = tid_x(); out_lane = lane_id(); reg u32 wm_ = 0; reg u32 wn_ = 0; u32_divmod(warp_id(), (THREADS / 32) / WARPS_M, wm_, wn_); out_wm_r0 = wm_ * (TILE_M / WARPS_M);
     out_wn_n0 = wn_ * (TILE_N / ((THREADS / 32) / WARPS_M));

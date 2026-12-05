@@ -201,6 +201,7 @@ static inline int32_t LingLaunchMultiDenseBf16(const LmSkinnyDenseTarget *target
 	plan.count = count;
 	for ( uint32_t i = 0u; i < count; ++i )
 	{
+		if ( rows > LM_SKINNY_ROWS_WIDE ) LmWeightPrefetchNote(stream, targets[i].weight, (uint64_t)targets[i].output_dimension * K * sizeof(uint16_t));
 		plan.weight[i] = (const uint16_t *)targets[i].weight; plan.out_bf16[i] = targets[i].output_bf16;
 		plan.out_f32[i] = targets[i].output_f32; plan.out_dim[i] = targets[i].output_dimension;
 		plan.tile_prefix[i + 1u] = plan.tile_prefix[i] + (targets[i].output_dimension + tn - 1u) / tn;

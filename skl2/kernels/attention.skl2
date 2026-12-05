@@ -329,26 +329,41 @@ macro prefill_kv_src_addr(IS_V, direct_paged, pok, pbase, kv_prior, kv_cur, kh_g
     } else if (pok != 0) { src = ptr_add(pbase, s * (kvh << 6) + (((IS_V * kvh) + kh_g) << 5) + c, 16); } else { valid = 0; }
 }
 macro prefill_copy_kv32(IS_V, direct_paged, kv_view, kv_prior, kv_cur, seq_id, kh_g, kvh, lkvh, s_prior, s_prior_off, total_prior, s_row_begin, total_kv, rows, tile, dst_base, tid, query_bf16) {
-    reg u32 t0 = tile << 5; reg u64 pbase = 0; reg u32 pok = 0; if (direct_paged != 0 && t0 < s_prior) { kv_shard_slot_addr(kv_view, seq_id, t0, kvh << 10, pbase, pok); }
-    for (reg u32 idx = tid; idx < 1024; idx += 128) {
-        reg u32 s = idx >> 5; reg u32 c = idx & 31; reg u32 k_idx = t0 + s; reg u32 valid = (k_idx < total_kv) ? 1 : 0; reg u64 src = query_bf16; if (valid != 0) { prefill_kv_src_addr(IS_V, direct_paged, pok, pbase, kv_prior, kv_cur, kh_g, kvh, lkvh, s_prior, s_prior_off, total_prior, s_row_begin, rows, s, c, k_idx, src, valid); }
-        ldgsts128_z(dst_base + ((s << 9) | ((c ^ (s & 7)) << 4)), src, valid);
+    reg u32 t0 = tile << 5;
+    if (t0 + 32 <= total_kv && (t0 >= s_prior || (direct_paged == 0 && t0 + 32 <= s_prior))) {
+        reg u32 s0 = tid >> 5; reg u32 c = tid & 31;
+        reg u64 fsrc = (t0 >= s_prior) ? ptr_add(kv_cur, ((((lkvh * rows + (s_row_begin + t0 + s0 - s_prior)) * 2) + IS_V) << 5) + c, 16) : ptr_add(kv_prior, ((((lkvh * total_prior + (s_prior_off + t0 + s0)) * 2) + IS_V) << 5) + c, 16);
+        unroll (it = 0..8) { reg u32 s = s0 + (it << 2); ldgsts128_z(dst_base + ((s << 9) | ((c ^ (s & 7)) << 4)), ptr_add(fsrc, it, 4096), 1); }
+    } else {
+        reg u64 pbase = 0; reg u32 pok = 0; if (direct_paged != 0 && t0 < s_prior) { kv_shard_slot_addr(kv_view, seq_id, t0, kvh << 10, pbase, pok); }
+        for (reg u32 idx = tid; idx < 1024; idx += 128) {
+            reg u32 s = idx >> 5; reg u32 c = idx & 31; reg u32 k_idx = t0 + s; reg u32 valid = (k_idx < total_kv) ? 1 : 0; reg u64 src = query_bf16; if (valid != 0) { prefill_kv_src_addr(IS_V, direct_paged, pok, pbase, kv_prior, kv_cur, kh_g, kvh, lkvh, s_prior, s_prior_off, total_prior, s_row_begin, rows, s, c, k_idx, src, valid); }
+            ldgsts128_z(dst_base + ((s << 9) | ((c ^ (s & 7)) << 4)), src, valid);
+        }
     }
     ldgdepbar();
 }
 macro prefill_mask_vis(block_mask, mask_words, block_tokens, rrow, rp, lim, kp, out_v) {
     out_v = 1; reg u32 blk = kp >> 2; if (block_tokens != 4) { reg u32 tr = 0; u32_divmod(kp, block_tokens, blk, tr); }
     if (blk < lim) { reg u32 mw = ldg32_persist(ptr_add(block_mask, rrow * mask_words + (blk >> 5), 4)); if (((mw >> (blk & 31)) & 1) == 0) { out_v = 0; } } }
-macro prefill_reduce_softmax32(qw, lane, t0, r_lo, r_hi, rp0, rp1, v0, v1, tg, scale_log2, seq_masked, block_mask, mask_words, block_tokens, score, rmax0, rmax1, rsum0, rsum1, out_acc) {
-    reg u32 sb0 = 8192 + (qw << 10); reg f32 neg_inf = u32_as_f32(ATTN_NEG_INF); reg f32 pk0 = neg_inf; reg f32 pk1 = neg_inf; reg u32 bm0 = 255; reg u32 bm1 = 255;
+macro prefill_reduce_masked(sb0, lane, t0, r_lo, r_hi, rp0, rp1, v0, v1, tg, seq_masked, block_mask, mask_words, block_tokens, neg_inf, score, pk0, pk1) {
+    reg u32 bm0 = 255; reg u32 bm1 = 255;
     if (seq_masked != 0) {
         reg u32 lim0 = (rp0 + 1) >> 2; reg u32 lim1 = (rp1 + 1) >> 2; if (block_tokens != 4) { reg u32 tr = 0; u32_divmod(rp0 + 1, block_tokens, lim0, tr); u32_divmod(rp1 + 1, block_tokens, lim1, tr); }
         bm0 = 0; bm1 = 0; for (reg u32 i_ = 0; i_ < 8; i_ += 1) { reg u32 kp_ = t0 + ((i_ >> 1) << 3) + (tg << 1) + (i_ & 1); reg u32 m0_ = 0; reg u32 m1_ = 0;
             if (v0 != 0 && kp_ <= rp0) { prefill_mask_vis(block_mask, mask_words, block_tokens, r_lo, rp0, lim0, kp_, m0_); } if (v1 != 0 && kp_ <= rp1) { prefill_mask_vis(block_mask, mask_words, block_tokens, r_hi, rp1, lim1, kp_, m1_); } bm0 = bm0 | (m0_ << i_); bm1 = bm1 | (m1_ << i_); } }
     unroll (f = 0..4) { unroll (e = 0..4) {
-            reg u32 off = (((f << 2) + e) << 5) + lane; reg f32 sv = dyn_lds32_f32(sb0 + off) + dyn_lds32_f32(sb0 + 512 + off); reg u32 kp = t0 + (f << 3) + (tg << 1) + (e & 1); reg u32 bi = (f << 1) + (e & 1);
-            if constexpr ((e >> 1) == 0) { if (v0 == 0 || kp > rp0 || ((bm0 >> bi) & 1) == 0) { sv = neg_inf; } pk0 = maxf(pk0, sv); } else { if (v1 == 0 || kp > rp1 || ((bm1 >> bi) & 1) == 0) { sv = neg_inf; } pk1 = maxf(pk1, sv); }
+        reg u32 off = (((f << 2) + e) << 5) + lane; reg f32 sv = dyn_lds32_f32(sb0 + off) + dyn_lds32_f32(sb0 + 512 + off); reg u32 kp = t0 + (f << 3) + (tg << 1) + (e & 1); reg u32 bi = (f << 1) + (e & 1);
+        if constexpr ((e >> 1) == 0) { if (v0 == 0 || kp > rp0 || ((bm0 >> bi) & 1) == 0) { sv = neg_inf; } pk0 = maxf(pk0, sv); } else { if (v1 == 0 || kp > rp1 || ((bm1 >> bi) & 1) == 0) { sv = neg_inf; } pk1 = maxf(pk1, sv); }
+        score[f][e] = sv; } } }
+macro prefill_reduce_softmax32(qw, lane, t0, r_lo, r_hi, rp0, rp1, v0, v1, tg, scale_log2, seq_masked, block_mask, mask_words, block_tokens, score, rmax0, rmax1, rsum0, rsum1, out_acc) {
+    reg u32 sb0 = 8192 + (qw << 10); reg f32 neg_inf = u32_as_f32(ATTN_NEG_INF); reg f32 pk0 = neg_inf; reg f32 pk1 = neg_inf;
+    if (seq_masked == 0 && v0 != 0 && v1 != 0 && t0 + 31 <= rp0 && t0 + 31 <= rp1) {
+        unroll (f = 0..4) { unroll (e = 0..4) {
+            reg u32 off = (((f << 2) + e) << 5) + lane; reg f32 sv = dyn_lds32_f32(sb0 + off) + dyn_lds32_f32(sb0 + 512 + off);
+            if constexpr ((e >> 1) == 0) { pk0 = maxf(pk0, sv); } else { pk1 = maxf(pk1, sv); }
             score[f][e] = sv; } }
+    } else { prefill_reduce_masked(sb0, lane, t0, r_lo, r_hi, rp0, rp1, v0, v1, tg, seq_masked, block_mask, mask_words, block_tokens, neg_inf, score, pk0, pk1); }
     attn_online_softmax_2row(4, 1, quad_max(pk0), quad_max(pk1), scale_log2, score, rmax0, rmax1, rsum0, rsum1, out_acc); }
 macro prefill_store_epilogue(gate_from_local, gate_base, gate_stride, merged_out, q_first, local_h, elem_first, attn_width, vw, tg, r_lo, r_hi, v0, v1, rsum0, rsum1, out_acc) {
     reg f32 d0 = maxf(quad_sum(rsum0), 1.0e-20f); reg f32 d1 = maxf(quad_sum(rsum1), 1.0e-20f); reg f32 inv0 = 0.0f; reg f32 inv1 = 0.0f; rcp_nr1_f32(d0, inv0); rcp_nr1_f32(d1, inv1); reg u32 head_base = (q_first + local_h) << 8;
@@ -1252,20 +1267,30 @@ instantiate g4_attn_prep_store_tpl<1, 256, 72> as g4_attn_prep_store_local_256;
 instantiate g4_attn_prep_store_tpl<1, 512, 80> as g4_attn_prep_store_local_512;
 macro g4_prefill_copy_kv(HD, KV_TILE, THREADS, IS_V, kv_prior, kv_cur, query_bf16, lkvh, s_prior, s_prior_off, total_prior, s_row_begin, total_kv, rows, tile, dst_base, tid) {
     reg u32 t0_ = tile * KV_TILE;
-    for (reg u32 idx_ = tid; idx_ < KV_TILE * (HD >> 3); idx_ += THREADS) {
-        reg u32 s_ = idx_ >> ((HD == 128) ? 4 : ((HD == 256) ? 5 : 6)); reg u32 c_ = idx_ & ((HD >> 3) - 1); reg u32 ki_ = t0_ + s_; reg u32 ok_ = (ki_ < total_kv) ? 1 : 0; reg u64 src_ = query_bf16;
-        if (ok_ != 0) { if (ki_ < s_prior) { src_ = ptr_add(kv_prior, (((lkvh * total_prior + (s_prior_off + ki_)) << 1) + IS_V) * (HD >> 3) + c_, 16); } else { src_ = ptr_add(kv_cur, (((lkvh * rows + (s_row_begin + ki_ - s_prior)) << 1) + IS_V) * (HD >> 3) + c_, 16); } } ldgsts128_z(dst_base + s_ * (HD << 1) + ((c_ ^ (s_ & 7)) << 4), src_, ok_);
+    if (t0_ + KV_TILE <= total_kv && (t0_ >= s_prior || t0_ + KV_TILE <= s_prior)) {
+        reg u32 s0_ = tid >> ((HD == 128) ? 4 : ((HD == 256) ? 5 : 6)); reg u32 c_ = tid & ((HD >> 3) - 1);
+        reg u64 fsrc_ = (t0_ >= s_prior) ? ptr_add(kv_cur, (((lkvh * rows + (s_row_begin + t0_ + s0_ - s_prior)) << 1) + IS_V) * (HD >> 3) + c_, 16) : ptr_add(kv_prior, (((lkvh * total_prior + (s_prior_off + t0_ + s0_)) << 1) + IS_V) * (HD >> 3) + c_, 16);
+        unroll (it_ = 0..((KV_TILE * (HD >> 3)) / THREADS)) { reg u32 s_ = s0_ + it_ * (THREADS / (HD >> 3)); ldgsts128_z(dst_base + s_ * (HD << 1) + ((c_ ^ (s_ & 7)) << 4), ptr_add(fsrc_, it_, (THREADS / (HD >> 3)) * (HD << 2)), 1); }
+    } else {
+        for (reg u32 idx_ = tid; idx_ < KV_TILE * (HD >> 3); idx_ += THREADS) {
+            reg u32 s_ = idx_ >> ((HD == 128) ? 4 : ((HD == 256) ? 5 : 6)); reg u32 c_ = idx_ & ((HD >> 3) - 1); reg u32 ki_ = t0_ + s_; reg u32 ok_ = (ki_ < total_kv) ? 1 : 0; reg u64 src_ = query_bf16;
+            if (ok_ != 0) { if (ki_ < s_prior) { src_ = ptr_add(kv_prior, (((lkvh * total_prior + (s_prior_off + ki_)) << 1) + IS_V) * (HD >> 3) + c_, 16); } else { src_ = ptr_add(kv_cur, (((lkvh * rows + (s_row_begin + ki_ - s_prior)) << 1) + IS_V) * (HD >> 3) + c_, 16); } } ldgsts128_z(dst_base + s_ * (HD << 1) + ((c_ ^ (s_ & 7)) << 4), src_, ok_);
+        }
     }
     ldgdepbar();
 }
 macro g4_prefill_score_mask(HD, KV_TILE, V_WARPS, qw, lane, t_pos0, rs0, rs1, rp0, rp1, v0, v1, tg, score, pk0, pk1) {
     reg f32 neg_inf_ = u32_as_f32(ATTN_NEG_INF); pk0 = neg_inf_; pk1 = neg_inf_;
-    unroll (f_ = 0..(KV_TILE / 8)) {
-        unroll (e_ = 0..4) {
-            reg f32 sv_ = score[f_][e_]; if constexpr (V_WARPS > 1) { reg u32 off_ = (KV_TILE * HD) + (qw * V_WARPS) * (KV_TILE * 16) + (((f_ << 2) + e_) << 5) + lane; sv_ = dyn_lds32_f32(off_); unroll (g_ = 1..V_WARPS) { sv_ = sv_ + dyn_lds32_f32(off_ + g_ * (KV_TILE * 16)); } } reg u32 kp_ = t_pos0 + (f_ << 3) + (tg << 1) + (e_ & 1);
-            if constexpr ((e_ >> 1) == 0) { sv_ = (v0 != 0 && kp_ >= rs0 && kp_ <= rp0) ? sv_ : neg_inf_; pk0 = maxf(pk0, sv_); } else { sv_ = (v1 != 0 && kp_ >= rs1 && kp_ <= rp1) ? sv_ : neg_inf_; pk1 = maxf(pk1, sv_); } score[f_][e_] = sv_;
-        }
-    }
+    if (v0 != 0 && v1 != 0 && t_pos0 >= rs0 && t_pos0 >= rs1 && t_pos0 + KV_TILE - 1 <= rp0 && t_pos0 + KV_TILE - 1 <= rp1) {
+        unroll (f_ = 0..(KV_TILE / 8)) {
+            unroll (e_ = 0..4) {
+                reg f32 sv_ = score[f_][e_]; if constexpr (V_WARPS > 1) { reg u32 off_ = (KV_TILE * HD) + (qw * V_WARPS) * (KV_TILE * 16) + (((f_ << 2) + e_) << 5) + lane; sv_ = dyn_lds32_f32(off_); unroll (g_ = 1..V_WARPS) { sv_ = sv_ + dyn_lds32_f32(off_ + g_ * (KV_TILE * 16)); } }
+                if constexpr ((e_ >> 1) == 0) { pk0 = maxf(pk0, sv_); } else { pk1 = maxf(pk1, sv_); } score[f_][e_] = sv_; } }
+    } else {
+        unroll (f_ = 0..(KV_TILE / 8)) {
+            unroll (e_ = 0..4) {
+                reg f32 sv_ = score[f_][e_]; if constexpr (V_WARPS > 1) { reg u32 off_ = (KV_TILE * HD) + (qw * V_WARPS) * (KV_TILE * 16) + (((f_ << 2) + e_) << 5) + lane; sv_ = dyn_lds32_f32(off_); unroll (g_ = 1..V_WARPS) { sv_ = sv_ + dyn_lds32_f32(off_ + g_ * (KV_TILE * 16)); } } reg u32 kp_ = t_pos0 + (f_ << 3) + (tg << 1) + (e_ & 1);
+                if constexpr ((e_ >> 1) == 0) { sv_ = (v0 != 0 && kp_ >= rs0 && kp_ <= rp0) ? sv_ : neg_inf_; pk0 = maxf(pk0, sv_); } else { sv_ = (v1 != 0 && kp_ >= rs1 && kp_ <= rp1) ? sv_ : neg_inf_; pk1 = maxf(pk1, sv_); } score[f_][e_] = sv_; } } }
 }
 macro g4_prefill_softmax(HD, KV_TILE, V_WARPS, qw, lane, t_pos0, rstart0, rstart1, rpos0, rpos1, v0, v1, tg, scale_log2, score, rmax0, rmax1, rsum0, rsum1, out_acc) {
     reg f32 pk0_ = 0.0f; reg f32 pk1_ = 0.0f; g4_prefill_score_mask(HD, KV_TILE, V_WARPS, qw, lane, t_pos0, rstart0, rstart1, rpos0, rpos1, v0, v1, tg, score, pk0_, pk1_); attn_online_softmax_2row(KV_TILE / 8, 1, quad_max(pk0_), quad_max(pk1_), scale_log2, score, rmax0, rmax1, rsum0, rsum1, out_acc);
