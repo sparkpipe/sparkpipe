@@ -2350,13 +2350,14 @@ static int op_reuse_slots(const CodeOp *op, uint32_t s[3]) {
     if (op->pred != ISA_PT) return 0;
     switch (op->kind) {
     case OP_FFMA_R: case OP_IADD3_R: case OP_IMAD_R: case OP_LOP3_R: case OP_SHF_L_R: s[0] = op->b; s[1] = op->c; s[2] = op->d; return 1;
-    case OP_FFMA_I: case OP_IADD3_I: case OP_IMAD_I: case OP_LOP3_I: case OP_SHF_L_I: case OP_PRMT_I: s[0] = op->b; s[2] = op->c; return 1;
+    case OP_FFMA_I: case OP_IADD3_I: case OP_IMAD_I: case OP_LOP3_I: case OP_SHF_L_I: case OP_PRMT_I: case OP_FADD_R: s[0] = op->b; s[2] = op->c; return 1;
     case OP_SHF_R_R: s[1] = op->b; s[2] = op->c; return 1;
     case OP_SHF_R_I: s[2] = op->c; return 1;
     case OP_IMAD_WIDE_R: case OP_ISETP_R: case OP_FSETP_R: case OP_SEL_R:
-    case OP_FADD_R: case OP_FMUL_R: case OP_FMNMX_R: case OP_F2FP_BF16_PACK: case OP_F2FP_E4M3_PACK: s[0] = op->b; s[1] = op->c; return 1;
+    case OP_FMUL_R: case OP_FMNMX_R: case OP_F2FP_BF16_PACK: case OP_F2FP_E4M3_PACK: s[0] = op->b; s[1] = op->c; return 1;
     case OP_IMAD_WIDE_I: case OP_ISETP_I: case OP_FSETP_I: case OP_SEL_I: case OP_FADD_I: case OP_FMUL_I: s[0] = op->b; return 1;
-    case OP_F2FP_E2M1_UNPACK: case OP_F2FP_E4M3_UNPACK: case OP_HADD2_F32_HALF: s[1] = op->b; return 1;
+    case OP_F2FP_E2M1_UNPACK: case OP_F2FP_E4M3_UNPACK: s[1] = op->b; return 1;
+    case OP_HADD2_F32_HALF: s[2] = op->b; return 1;
     default: return 0; }
 }
 static int op_reuse_hits(const CodeOp *op, const uint32_t ls[3], const RegSet *lwr) {

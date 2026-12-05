@@ -652,12 +652,14 @@ static void TestColdCaptureOutlierGuard(void)
 	assert(SparkSpeculationFrameCost(&model,2u,2048u) < 20000000.0f);
 	SparkSpeculationFrameObserveFrame(&model,2u,2048u,35000000ull);
 	assert(fabsf(SparkSpeculationFrameCost(&model,2u,2048u) - 35000000.0f) < 2.0f);
-	/* B=8 cold verify spike must not poison batch cost or anchor */
+	/* B=8 cold verify spike must not poison batch cost, anchor, or batch_observed */
 	memset(&model,0,sizeof(model));
 	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 50000000ull);
 	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,140000000ull);
+	assert(SparkSpeculationFrameBatchObserved(&model,8u,2048u) == 0u);
 	assert(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) < 80000000.0f);
 	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,62000000ull);
+	assert(SparkSpeculationFrameBatchObserved(&model,8u,2048u) == 1u);
 	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) - 62000000.0f) < 2.0f);
 	/* B=8 moderate cold sample snaps down on second steady sample and refreshes anchor */
 	memset(&model,0,sizeof(model));
@@ -666,6 +668,19 @@ static void TestColdCaptureOutlierGuard(void)
 	SparkSpeculationFrameObserveBatchFrame(&model,8u,16u,2048u,60000000ull);
 	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) - 60000000.0f) < 2.0f);
 	assert(SparkSpeculationFrameBatchCost(&model,8u,8u,2048u) < 56000000.0f);
+	/* Unseen higher match class must still probe when inherited lower class misses on moderate cold frame */
+	memset(&model,0,sizeof(model));
+	memset(&request,0,sizeof(request));
+	SparkSpeculationFrameObserveChain(&model,1u,2048u,10000000ull);
+	SparkSpeculationFrameObserveChain(&model,8u,2048u,8u * 10000000ull);
+	SparkSpeculationFrameObserveFrame(&model,2u,2048u,13500000ull);
+	SparkSpeculationHazardObserve(&model.classes[SparkSpeculationFrameClass(2u,0u)],2u,0u,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
+	SparkSpeculationHazardObserve(&model.classes[SparkSpeculationFrameClass(2u,0u)],2u,0u,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
+	request.feasible = 32u;
+	request.context = 2048u;
+	request.match_length = 64u;
+	SparkSpeculationFrameChoose(&model,0,&request,&choice);
+	assert(choice.drafts == 1u && choice.probe == 1u);
 }
 
 int main(void)

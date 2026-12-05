@@ -1643,13 +1643,15 @@ CEILING = 381715
 # 0 inference, 0 skl2.
 # Wave 5J: native Blackwell QMMA (qmma_mxf8_e4m3 / qmma_mxf8_e2m1) prefill
 # GEMMs across dense 128x128 (FP8/MXFP8/MXFP4/multi) + MoE prefill (K3 c4,
-# GLM-5.3/GLM-5.2/Ling W1 m64 & W2 m128) and RDMA collective local-DRAM
-# prefetch overlap + software-pipelined streaming combine/gather (+1 inference,
-# +157 skl2 net).
-CEILING = 231686
-INFERENCE_CEILING = 161169
-SKL2_CEILING = 31983
-TOOLS_CEILING = 38542
+# GLM-5.3/GLM-5.2/Ling W1 m64 & W2 m128), RDMA collective local-DRAM prefetch
+# overlap + software-pipelined streaming combine/gather, skl2c OP_FADD_R /
+# OP_HADD2_F32_HALF reuse-slot fix, speculation frame unseen-class probe +
+# B=8 cold-reject batch_observed fix, and SpCheckpointLoad weight_map check
+# (+2 inference, +158 skl2, +13 tools net).
+CEILING = 231690
+INFERENCE_CEILING = 161158
+SKL2_CEILING = 31987
+TOOLS_CEILING = 38545
 
 
 ROOT = Path(__file__).resolve().parent.parent
