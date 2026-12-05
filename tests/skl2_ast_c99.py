@@ -595,8 +595,8 @@ static inline skl2_f32x4 skl2_qmma_mxf8(skl2_cta_t *cta, uint32_t wid, uint32_t 
                 mat_b[g][4u * t + j] = skl2_e4m3_to_f32((cta->warp_mma_b[wid][l][0] >> (j * 8u)) & 0xFFu);
                 mat_b[g][4u * t + 16u + j] = skl2_e4m3_to_f32((cta->warp_mma_b[wid][l][1] >> (j * 8u)) & 0xFFu);
             } else {
-                mat_b[g][4u * t + j] = skl2_e2m1_nibble_to_f32((cta->warp_mma_b[wid][l][0] >> (j * 4u)) & 0xFu);
-                mat_b[g][4u * t + 16u + j] = skl2_e2m1_nibble_to_f32((cta->warp_mma_b[wid][l][1] >> (j * 4u)) & 0xFu);
+                mat_b[g][4u * t + j] = skl2_e2m1_nibble_to_f32((cta->warp_mma_b[wid][l][0] >> (j * 8u + 2u)) & 0xFu);
+                mat_b[g][4u * t + 16u + j] = skl2_e2m1_nibble_to_f32((cta->warp_mma_b[wid][l][1] >> (j * 8u + 2u)) & 0xFu);
             }
         }
     }

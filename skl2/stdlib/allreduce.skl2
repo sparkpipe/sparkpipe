@@ -216,7 +216,7 @@ kernel[256, 64] allreduce_combine_rmsnorm_bf16(
     ureg u64 po = ptr_add(out_bf16, row * chunks16, 32);
     reg f32 s0 = 0.0f;
     reg f32 s1 = 0.0f;
-    for (reg u32 c = tid; c < chunks16; c += 256) {
+    pipeline(2) for (reg u32 c = tid; c < chunks16; c += 256) {
         reg u32x8 a = ldg256_stream(ptr_add(p0, c, 32));
         reg u32x8 b = ldg256_stream(ptr_add(p1, c, 32));
         unroll (k = 0..8) {
@@ -238,7 +238,7 @@ kernel[256, 64] allreduce_combine_rmsnorm_bf16(
         bsum = bsum + lds32(smem, w);
     }
     reg f32 inv_rms = rsqrt(fma(bsum, inv_dim, eps));
-    for (reg u32 c = tid; c < chunks16; c += 256) {
+    pipeline(2) for (reg u32 c = tid; c < chunks16; c += 256) {
         reg u32x8 hv = ldg256_persist(ptr_add(p0, c, 32));
         reg u32x8 wv = ldg256_persist(ptr_add(weight_bf16, c, 32));
         unroll (k = 0..8) {

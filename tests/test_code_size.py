@@ -1641,9 +1641,14 @@ CEILING = 381715
 # muse_spark.skl2 +15): +97 inference, +8 skl2, -12 tools net on main.
 # DRY website model catalog sync/check tool (tools/site_models.py): +245 tools,
 # 0 inference, 0 skl2.
-CEILING = 231535
+# Wave 5J: native Blackwell QMMA (qmma_mxf8_e4m3 / qmma_mxf8_e2m1) prefill
+# GEMMs across dense 128x128 (FP8/MXFP8/MXFP4/multi) + MoE prefill (K3 c4,
+# GLM-5.3/GLM-5.2/Ling W1 m64 & W2 m128) and RDMA collective local-DRAM
+# prefetch overlap + software-pipelined streaming combine/gather (+1 inference,
+# +157 skl2 net).
+CEILING = 231686
 INFERENCE_CEILING = 161169
-SKL2_CEILING = 31832
+SKL2_CEILING = 31983
 TOOLS_CEILING = 38542
 
 

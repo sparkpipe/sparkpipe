@@ -110,9 +110,9 @@ static inline uint32_t LmLinearSkl2GemmId(LmWeightFormat fmt)
 }
 static inline uint32_t LmLinearSkl2GemmQ128Id(LmWeightFormat fmt, uint32_t *smem_bytes)
 {
-	if ( fmt == LM_FMT_FP8 ) { *smem_bytes = 73728u; return LINEARSKL2_std_gemm_fp8_128x128; }
-	if ( fmt == LM_FMT_MXFP8 ) { *smem_bytes = 73728u; return LINEARSKL2_std_gemm_mxfp8_128x128; }
-	if ( fmt == LM_FMT_MXFP4 ) { *smem_bytes = 61440u; return LINEARSKL2_std_gemm_mxfp4_128x128; }
+	if ( fmt == LM_FMT_FP8 ) { *smem_bytes = 99840u; return LINEARSKL2_std_gemm_fp8_128x128; }
+	if ( fmt == LM_FMT_MXFP8 ) { *smem_bytes = 101376u; return LINEARSKL2_std_gemm_mxfp8_128x128; }
+	if ( fmt == LM_FMT_MXFP4 ) { *smem_bytes = 76800u; return LINEARSKL2_std_gemm_mxfp4_128x128; }
 	if ( fmt == LM_FMT_NVFP4 ) { *smem_bytes = 61440u; return LINEARSKL2_std_gemm_nvfp4_128x128; }
 	*smem_bytes = 0u; return UINT32_MAX;
 }
