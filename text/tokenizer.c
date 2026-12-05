@@ -266,8 +266,8 @@ static SparkStatus SparkTokenizerParseVocabulary(SparkTokenizer *tokenizer, cons
         char *token_text;
         uint32_t token_id;
         value_token_index = SparkTokenizerJsonFindNextDirectChild(document, vocabulary_object_token_index, key_token_index);
-        if (value_token_index < 0 || SparkJsonCopyString(document, key_token_index, &token_text) != SPARK_STATUS_OK ||
-            SparkJsonGetUInt32(document, value_token_index, &token_id) != SPARK_STATUS_OK) { return SPARK_STATUS_PARSE_ERROR;
+        if (value_token_index < 0 || SparkJsonGetUInt32(document, value_token_index, &token_id) != SPARK_STATUS_OK ||
+            token_id > SPARK_TOKENIZER_MAX_TOKEN_ID || SparkJsonCopyString(document, key_token_index, &token_text) != SPARK_STATUS_OK) { return SPARK_STATUS_PARSE_ERROR;
         }
         status = SparkTokenizerInsertStringEntry(tokenizer->vocabulary_entries,
             tokenizer->vocabulary_buckets, tokenizer->vocabulary_bucket_count, entry_index, token_text, (uint32_t)strlen(token_text), token_id);
@@ -451,7 +451,7 @@ static SparkStatus SparkTokenizerParseAddedTokens(SparkTokenizer *tokenizer, con
         if (strip_token_index >= 0 && (SparkJsonGetBoolean(document, strip_token_index, &unsupported) != SPARK_STATUS_OK || unsupported)) {
             return SPARK_STATUS_UNSUPPORTED;
         }
-        if (SparkJsonGetUInt32(document, id_token_index, &token_id) != SPARK_STATUS_OK ||
+        if (SparkJsonGetUInt32(document, id_token_index, &token_id) != SPARK_STATUS_OK || token_id > SPARK_TOKENIZER_MAX_TOKEN_ID ||
             SparkJsonCopyString(document, content_token_index, &content) != SPARK_STATUS_OK) { return SPARK_STATUS_PARSE_ERROR;
         }
         content_bytes = (uint32_t)strlen(content);
@@ -666,6 +666,7 @@ static uint32_t SparkUnicodeNfcCompose(uint32_t first, uint32_t second) {
 }
 
 static uint32_t SparkUnicodeDecodeUtf8(const uint8_t *text, uint32_t text_bytes, uint32_t position, uint32_t *value_out) {
+    if (position >= text_bytes) return 0u;
     uint32_t lead = text[position], length, value, minimum;
     if (lead < 0x80u) { *value_out = lead; return 1u; }
     if (lead >= 0xC2u && lead <= 0xDFu) {
@@ -675,7 +676,7 @@ static uint32_t SparkUnicodeDecodeUtf8(const uint8_t *text, uint32_t text_bytes,
     } else if (lead >= 0xF0u && lead <= 0xF4u) {
         length = 4u; value = lead & 0x07u; minimum = 0x10000u;
     } else { return 0u; }
-    if (position + length > text_bytes) return 0u;
+    if (length > text_bytes - position) return 0u;
     for (uint32_t index = 1u; index < length; ++index) {
         uint32_t continuation = text[position + index];
         if ((continuation & 0xC0u) != 0x80u) return 0u;
@@ -1205,7 +1206,7 @@ SparkStatus SparkTokenizerLoadTiktokenRanks(SparkTokenizer *tokenizer, const Spa
             rank_text[rank_bytes++] = file_text[piece_cursor];
         }
         rank_text[rank_bytes] = '\0'; rank = strtoul(rank_text, &end_pointer, 10);
-        if (end_pointer == rank_text || *end_pointer != '\0' || rank > 0xfffffffeul) {
+        if (rank_text[0] < '0' || rank_text[0] > '9' || end_pointer == rank_text || *end_pointer != '\0' || rank > SPARK_TOKENIZER_MAX_TOKEN_ID) {
             free(file_text); SparkTokenizerDestroy(tokenizer);
             return SPARK_STATUS_PARSE_ERROR;
         }
@@ -1747,6 +1748,7 @@ static uint32_t SparkTokenizerMatchesContraction(const char *text, uint32_t text
 #define SPARK_TOKENIZER_SPLIT_MODE_DIGIT_RUNS 3u
 #define SPARK_TOKENIZER_SPLIT_MODE_LETTERS 4u
 static uint32_t SparkTokenizerCodepointClass(const char *text, uint32_t text_bytes, uint32_t position, uint32_t *length_out) {
+    if (position >= text_bytes) { *length_out = 0u; return 0u; }
     uint8_t lead = (uint8_t)text[position];
     uint32_t value, low = 0u, high = SPARK_UNICODE_CLASS_RANGE_COUNT;
     if (lead < 0x80u) {
@@ -2098,10 +2100,10 @@ static SparkStatus SparkTokenizerEncodeMetaspaceSegment(const SparkTokenizer *to
 
 #define SPARK_TOKENIZER_SEQUENCE_DIGIT_GROUP 3u
 static uint32_t SparkTokenizerSequenceClassAt(const char *text, uint32_t end, uint32_t position, uint32_t *next_out, uint32_t *code_point_out) {
-    uint32_t length;
+    uint32_t length, code_point;
     uint32_t klass = SparkTokenizerCodepointClass(text, end, position, &length);
-    uint32_t code_point = (uint8_t)text[position];
     if (klass == 0u) return 0u;
+    code_point = (uint8_t)text[position];
     if (length > 1u) (void)SparkUnicodeDecodeUtf8((const uint8_t *)text, end, position, &code_point);
     *next_out = position + length;
     *code_point_out = code_point;

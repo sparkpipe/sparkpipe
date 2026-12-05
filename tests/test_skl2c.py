@@ -2202,7 +2202,7 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
         ra = (lo >> 24) & 0xFF
         op32 = (lo >> 32) & 0xFFFFFFFF
         rc = hi & 0xFF
-        if opc16 in (0x7918, 0x79C3, 0x77AC, 0x7945, 0x7941, 0x782E, 0x782D, 0x7948, 0x798D, 0x7954, 0x7B1D):
+        if opc16 in (0x7918, 0x79C3, 0x77AC, 0x7945, 0x7941, 0x782E, 0x782D, 0x7948, 0x798D, 0x7954, 0x7B1D, 0x7992, 0x798F):
             pc += 1
             continue
         if opc12 == 0x94D:
@@ -4749,7 +4749,388 @@ kernel[32, 32] k_spec_ballot(u32 active, u32 x, global u32* out) {
         subprocess.run([str(rt_bin), str(td_p)], check=True)
 
 
+def test_cycle15_bssy_cfg_web_coalesce_and_issue_regressions():
+    secs_c15, _ = compile_src("""
+kernel[32, 32] c15_bssy_dead(global u32* out, u32 a) {
+    reg u32 ln = lane_id();
+    reg u32 v = a * 17 + 9;
+    if (ln < 16) {
+        membar_gpu();
+        v = a + 3;
+    } else {
+        v = a + 5;
+    }
+    stg32(ptr_add(out, ln, 4), v);
+}
+kernel[32, 32] c15_lane_pack_coalesce(global u32* o1, global u32* o2, global u32* o3, u32 x) {
+    reg u32 ln = lane_id();
+    reg u32x4 cp;
+    if (ln < 16) {
+        membar_gpu();
+        reg u32x4 a = pack_u32x4(x + 1, x + 2, x + 3, x + 4);
+        stg128(ptr_add(o2, ln << 2, 4), a);
+        cp = a;
+    } else {
+        reg u32x4 b = pack_u32x4(x + 10, x + 20, x + 30, x + 40);
+        stg128(ptr_add(o3, ln << 2, 4), b);
+        cp = b;
+    }
+    stg128(ptr_add(o1, ln << 2, 4), cp);
+}
+kernel[32, 32] c15_lane_inplace(global u32* out, global u32* inp) {
+    reg u32 ln = lane_id();
+    reg u32x4 sv = ldg128_stream(ptr_add(inp, ln << 2, 4));
+    reg u32 s = (sv[0] ^ sv[1]) ^ (sv[2] ^ sv[3]);
+    reg u32x4 ov;
+    unroll (k = 0..4) { ov[k] = sv[k] + s + (k + 1); }
+    stg128(ptr_add(out, ln << 2, 4), ov);
+}
+kernel[32, 32] c15_moe_wide_ptr(global u64* out, global u8* w1, u32 grp, u32 n_dim, u32 hid, u32 col_base, u32 ar, u32 ac0) {
+    reg u32 er = grp * n_dim + col_base + ar;
+    reg u64 p = ptr_add(ptr_add(w1, er, hid), ac0 << 4, 1);
+    stg64(out, p);
+}
+""")
+    ins_bssy, ins_coal, ins_inp, ins_moe = secs_c15[0][1], secs_c15[1][1], secs_c15[2][1], secs_c15[3][1]
+    assert not any((lo & 0xFFFF) in (0x7824, 0x7224) for lo, _ in ins_bssy), (
+        "OP_BSSY fallthrough CFG must prove dead pre-diamond write 'v = a * 17 + 9' dead across both branches"
+    )
+    assert not any((lo & 0xFFF) == 0x202 for lo, _ in ins_coal), (
+        "quad branch copies 'cp = a / cp = b' must coalesce with 0 MOV_R instructions"
+    )
+    max_inp_dst = max(((lo >> 16) & 0xFF) for lo, _ in ins_inp if ((lo >> 16) & 0xFF) < 128)
+    assert max_inp_dst <= 11 and not any((lo & 0xFFF) == 0x202 for lo, _ in ins_inp), (
+        f"per-lane quad web compaction expected dst <= R11 and 0 MOV_R, got R{max_inp_dst}"
+    )
+    assert sum(1 for lo, _ in ins_moe if (lo & 0xFFFF) in (0x7825, 0x7225)) >= 2, (
+        "2-level MoE ptr_add must emit 64-bit IMAD.WIDE.U32 for expert row * hid"
+    )
+
+    cb_b, gm_b = bytearray(0x400), bytearray(256)
+    struct.pack_into("<QI", cb_b, 0x380, 0, 10)
+    for ln in (0, 15, 16, 31):
+        sim_sm121_lane(ins_bssy, ln, cb_b, gm_b)
+        got = struct.unpack_from("<I", gm_b, ln * 4)[0]
+        assert got == (13 if ln < 16 else 15), (ln, got)
+
+    cb_c, gm_c = bytearray(0x400), bytearray(3072)
+    struct.pack_into("<QQQI", cb_c, 0x380, 0, 1024, 2048, 100)
+    for ln in (0, 3, 16, 19):
+        sim_sm121_lane(ins_coal, ln, cb_c, gm_c)
+        got4 = struct.unpack_from("<IIII", gm_c, ln * 16)
+        exp4 = (101, 102, 103, 104) if ln < 16 else (110, 120, 130, 140)
+        assert got4 == exp4, (ln, got4, exp4)
+
+    cb_i, gm_i = bytearray(0x400), bytearray(2048)
+    for ln in range(32):
+        struct.pack_into("<IIII", gm_i, 512 + ln * 16, 10 + ln, 20 + ln, 30 + ln, 40 + ln)
+    struct.pack_into("<QQ", cb_i, 0x380, 0, 512)
+    for ln in (0, 7, 19, 31):
+        sim_sm121_lane(ins_inp, ln, cb_i, gm_i)
+        got_i = struct.unpack_from("<IIII", gm_i, ln * 16)
+        v0, v1, v2, v3 = 10 + ln, 20 + ln, 30 + ln, 40 + ln
+        s_x = (v0 ^ v1) ^ (v2 ^ v3)
+        assert got_i == ((v0 + s_x + 1) & 0xFFFFFFFF, (v1 + s_x + 2) & 0xFFFFFFFF, (v2 + s_x + 3) & 0xFFFFFFFF, (v3 + s_x + 4) & 0xFFFFFFFF), (ln, got_i)
+
+    # Verify #2651 >4 GiB offset (293 * 2048 * 7168 = 0x100600000) does not wrap modulo 2^32.
+    cb_m, gm_m = bytearray(0x400), bytearray(64)
+    struct.pack_into("<QQIIIIII", cb_m, 0x380, 0, 0x200000000, 293, 2048, 7168, 0, 0, 3)
+    sim_sm121_lane(ins_moe, 0, cb_m, gm_m)
+    full_p = struct.unpack_from("<Q", gm_m, 0)[0]
+    assert full_p == 0x200000000 + 293 * 2048 * 7168 + (3 << 4), hex(full_p)
+
+    moe_src = (SKL2_DIR / "kernels" / "moe_mma.skl2").read_text(encoding="utf-8")
+    for bad_pat in (
+        "(grp * n_dim + col_base + br_) * k_dim",
+        "(grp * n_dim + col_base + ar_) * hid",
+        "(grp * n_dim + col_base + lr) * k_dim",
+        "(grp * n_dim + col_base + r) * 80",
+        "(grp * output_dim + neu) * p_pitch",
+        ") * s_pitch",
+        "(grp * n_dim + col0) * kv",
+        "((grp * n_dim + col_) << 4) + lane",
+    ):
+        assert bad_pat not in moe_src, f"unwidened 32-bit MoE weight offset left in moe_mma.skl2: {bad_pat}"
+
+    from host_c_compiler import host_c_cc
+    cc = host_c_cc()
+    for lib_tgt in ("build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a"):
+        if not (ROOT / lib_tgt).is_file():
+            subprocess.run(["make", "-j4", lib_tgt], cwd=str(ROOT), check=True)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-c15-") as td:
+        td_p = pathlib.Path(td).resolve()
+
+        # 1. #2556 & #2652: SparkTokenizer MAX_TOKEN_ID, vocab bad-ID no-leak, and UTF-8 u32 wraparound guard.
+        tok_c = td_p / "c15_tok.c"
+        tok_bin = td_p / "c15_tok"
+        tok_c.write_text(
+            '#include <assert.h>\n'
+            '#include <stdio.h>\n'
+            '#include <string.h>\n'
+            '#include <sys/mman.h>\n'
+            '#include "text/tokenizer.c"\n'
+            'int main(int argc, char **argv) {\n'
+            '    assert(argc == 2);\n'
+            '    char p1[512], p2[512], p3[512], p4[512];\n'
+            '    snprintf(p1, sizeof(p1), "%s/over.json", argv[1]);\n'
+            '    snprintf(p2, sizeof(p2), "%s/leak.json", argv[1]);\n'
+            '    snprintf(p3, sizeof(p3), "%s/added.json", argv[1]);\n'
+            '    snprintf(p4, sizeof(p4), "%s/over.tiktoken", argv[1]);\n'
+            '    const char *j_over = "{\\"model\\":{\\"vocab\\":{\\"a\\":16777217},\\"merges\\":[]}}";\n'
+            '    const char *j_leak = "{\\"model\\":{\\"vocab\\":{\\"leaked_key\\":-1},\\"merges\\":[]}}";\n'
+            '    const char *j_add = "{\\"model\\":{\\"vocab\\":{\\"a\\":0},\\"merges\\":[]},\\"added_tokens\\":[{\\"id\\":16777217,\\"content\\":\\"<x>\\",\\"special\\":true}]}";\n'
+            '    const char *tk_over = "YQ== 16777217\\n";\n'
+            '    FILE *f;\n'
+            '    f = fopen(p1, "wb"); assert(f); fwrite(j_over, 1u, strlen(j_over), f); fclose(f);\n'
+            '    f = fopen(p2, "wb"); assert(f); fwrite(j_leak, 1u, strlen(j_leak), f); fclose(f);\n'
+            '    f = fopen(p3, "wb"); assert(f); fwrite(j_add, 1u, strlen(j_add), f); fclose(f);\n'
+            '    f = fopen(p4, "wb"); assert(f); fwrite(tk_over, 1u, strlen(tk_over), f); fclose(f);\n'
+            '    SparkTokenizer tok;\n'
+            '    SparkTokenizerHuggingFaceJsonConfiguration hf = {\n'
+            '        .abi_version = SPARK_TOKENIZER_ABI_VERSION,\n'
+            '        .descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES,\n'
+            '    };\n'
+            '    hf.tokenizer_json_path = p1;\n'
+            '    assert(SparkTokenizerLoadHuggingFaceJson(&tok, &hf) != SPARK_STATUS_OK);\n'
+            '    hf.tokenizer_json_path = p2;\n'
+            '    assert(SparkTokenizerLoadHuggingFaceJson(&tok, &hf) != SPARK_STATUS_OK);\n'
+            '    hf.tokenizer_json_path = p3;\n'
+            '    assert(SparkTokenizerLoadHuggingFaceJson(&tok, &hf) != SPARK_STATUS_OK);\n'
+            '    SparkTokenizer zero_tok; memset(&zero_tok, 0, sizeof(zero_tok));\n'
+            '    SparkTokenizerTiktokenRanksConfiguration tkc = {\n'
+            '        .abi_version = SPARK_TOKENIZER_ABI_VERSION,\n'
+            '        .descriptor_bytes = SPARK_TOKENIZER_TIKTOKEN_RANKS_CONFIGURATION_DESCRIPTOR_BYTES,\n'
+            '        .ranks_path = p4,\n'
+            '    };\n'
+            '    assert(SparkTokenizerLoadTiktokenRanks(&zero_tok, &tkc) != SPARK_STATUS_OK);\n'
+            '    uint32_t cp = 0u, len_out = 99u;\n'
+            '    uint8_t tiny[4] = {0xF0u, 0x9Fu, 0x98u, 0x80u};\n'
+            '    assert(SparkUnicodeDecodeUtf8(tiny, 2u, 2u, &cp) == 0u);\n'
+            '    assert(SparkUnicodeDecodeUtf8(tiny, 3u, 0u, &cp) == 0u);\n'
+            '    assert(SparkTokenizerCodepointClass((const char *)tiny, 2u, 2u, &len_out) == 0u && len_out == 0u);\n'
+            '    void *arena = mmap(0, 0x100004000ULL, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);\n'
+            '    if (arena != MAP_FAILED) {\n'
+            '        uintptr_t pg = ((uintptr_t)arena + 0xFFFFFFFDULL) & ~(uintptr_t)0xFFFULL;\n'
+            '        if (mprotect((void *)pg, 0x1000u, PROT_READ | PROT_WRITE) == 0) {\n'
+            '            uint8_t *u = (uint8_t *)arena;\n'
+            '            u[0xFFFFFFFDULL] = 0xF0u;\n'
+            '            assert(SparkUnicodeDecodeUtf8(u, 0xFFFFFFFEu, 0xFFFFFFFDu, &cp) == 0u);\n'
+            '        }\n'
+            '        munmap(arena, 0x100004000ULL);\n'
+            '    }\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'runtime'}", f"-I{ROOT / 'text'}",
+            str(tok_c), str(ROOT / "runtime" / "json.c"), str(ROOT / "runtime" / "filesystem.c"),
+            str(ROOT / "src" / "spark_status.c"), "-lm", "-lpthread", "-o", str(tok_bin),
+        ], cwd=str(ROOT), check=True)
+        subprocess.run([str(tok_bin), str(td_p)], check=True)
+
+        # 2. #2652 & #2559: SparkWeightStream 64-bit unsigned wraparound & ranks==0 guards.
+        ws_c = td_p / "c15_ws.c"
+        ws_bin = td_p / "c15_ws"
+        ws_c.write_text(
+            '#include <assert.h>\n'
+            '#include <stdint.h>\n'
+            '#include <stdlib.h>\n'
+            '#include <string.h>\n'
+            '#include <infiniband/verbs.h>\n'
+            '#include "ring/transport/weight_stream.c"\n'
+            'int spark_stub_mlx5_cq_live(const struct ibv_cq *cq) { (void)cq; return 0; }\n'
+            'uint64_t spark_stub_mlx5_wr_id(const struct ibv_cq *cq, uint32_t i) { (void)cq; (void)i; return 0u; }\n'
+            'static SparkStatus MockGather(void *ctx, const void *mine, void *all, uint64_t bpr) {\n'
+            '    SparkWeightStreamEndpoint (*tab)[WEIGHT_STREAM_ROW] = (SparkWeightStreamEndpoint (*)[WEIGHT_STREAM_ROW])all;\n'
+            '    (void)ctx; memset(all, 0, (size_t)bpr * 2u); memcpy(tab[0], mine, (size_t)bpr);\n'
+            '    tab[1][0].qpn = 0x7001u; tab[1][0].rkey = 0x51u; tab[1][0].address = 0x10000u;\n'
+            '    tab[1][0].gid[10] = 0xffu; tab[1][0].gid[11] = 0xffu; tab[1][0].gid[12] = 10u; tab[1][0].gid[15] = 2u;\n'
+            '    return SPARK_STATUS_OK;\n'
+            '}\n'
+            'int main(void) {\n'
+            '    uint8_t *reg = (uint8_t *)calloc(1u, 4096u);\n'
+            '    SparkWeightStream *st = 0;\n'
+            '    SparkWeightStreamConfig cfg;\n'
+            '    memset(&cfg, 0, sizeof(cfg));\n'
+            '    cfg.rank = 0u; cfg.ranks = 2u; cfg.chunk_bytes = 64u; cfg.depth = 8u;\n'
+            '    cfg.fabric_gid_index = 3u; cfg.pair_gid_index = 3u; cfg.traffic_class = 106u;\n'
+            '    cfg.fabric_device = "rocep1s0f1"; cfg.region = reg; cfg.region_bytes = 4096u; cfg.gather = MockGather;\n'
+            '    assert(SparkWeightStreamOpen(&cfg, &st) == SPARK_STATUS_OK);\n'
+            '    assert(WeightStreamWrite(st, 1u, UINT64_MAX - 63u, 0u, 64u, 0u, 1u, 1u) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    assert(WeightStreamWrite(st, 1u, 0u, UINT64_MAX - 63u, 64u, 0u, 1u, 1u) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    assert(SparkWeightStreamBroadcast(st, UINT64_MAX - 63u, 64u, 0u, 1u) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    assert(SparkWeightStreamBroadcast(st, 0u, (1ull << 63) + 32u, 0u, 1u) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    assert(SparkWeightStreamExchange(st, UINT64_MAX - 63u, 64u, 64u, 0u, 1u) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    assert(SparkWeightStreamExchange(st, 0u, UINT64_MAX, 64u, 0u, 1u) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    SparkWeightStreamBlock blk; memset(&blk, 0, sizeof(blk));\n'
+            '    assert(SparkWeightStreamRotate(st, 0u, UINT64_MAX - 63u, 0u, 64u, 0u, 0u, 1u, &blk) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    st->config.ranks = 0u;\n'
+            '    assert(SparkWeightStreamExchange(st, 0u, 64u, 64u, 0u, 1u) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    assert(SparkWeightStreamRotate(st, 0u, 0u, 0u, 64u, 0u, 0u, 1u, &blk) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    st->config.ranks = 2u;\n'
+            '    SparkWeightStreamClose(st);\n'
+            '    free(reg);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'runtime'}", f"-I{ROOT / 'tests' / 'ibv_stub'}",
+            str(ws_c), str(ROOT / "tests" / "ibv_stub" / "verbs.c"),
+            str(ROOT / "build" / "libsparkpipe_runtime.a"), str(ROOT / "build" / "libsparkpipe_core.a"),
+            "-lm", "-lpthread", "-o", str(ws_bin),
+        ], cwd=str(ROOT), check=True)
+        subprocess.run([str(ws_bin)], check=True)
+
+        # 3. #2567: SparkRelease cycle guard, {host} sync expansion, release_dir manifest hash, and {rank_hex} >= 16.
+        rel_c = td_p / "c15_rel.c"
+        rel_bin = td_p / "c15_rel"
+        rel_c.write_text(
+            '#include <assert.h>\n'
+            '#include <stdio.h>\n'
+            '#include <string.h>\n'
+            '#include <sys/stat.h>\n'
+            '#include <unistd.h>\n'
+            '#include "sparkpipe/spark_release.h"\n'
+            '#include "sparkpipe/spark_sha256.h"\n'
+            'int main(int argc, char **argv) {\n'
+            '    assert(argc == 2);\n'
+            '    char rel_dir[512], bin_dir[512], bin_file[512], mpath[512], literal_dir[512];\n'
+            '    char hex[SPARK_SHA256_HEX_BYTES], mhex[SPARK_SHA256_HEX_BYTES], mjson[2048];\n'
+            '    SparkReleaseManifest manifest;\n'
+            '    SparkReleaseNodeIdentity id;\n'
+            '    SparkReleaseResolvedRole resolved;\n'
+            '    SparkReleaseSyncResult sync_res;\n'
+            '    const SparkReleaseRole *role = 0;\n'
+            '    snprintf(rel_dir, sizeof(rel_dir), "%s/rel", argv[1]);\n'
+            '    snprintf(bin_dir, sizeof(bin_dir), "%s/rel/bin", argv[1]);\n'
+            '    mkdir(rel_dir, 0755); mkdir(bin_dir, 0755);\n'
+            '    snprintf(bin_file, sizeof(bin_file), "%s/rel/bin/app", argv[1]);\n'
+            '    FILE *fp = fopen(bin_file, "wb"); assert(fp); fputs("#!/bin/sh\\nexit 0\\n", fp); fclose(fp);\n'
+            '    assert(SparkSha256File(bin_file, hex) == SPARK_STATUS_OK);\n'
+            '    snprintf(mjson, sizeof(mjson),\n'
+            '        "{\\"schema_version\\":1,\\"generation\\":7,\\"release_id\\":\\"rel-007\\",\\n"\n'
+            '        "\\"install_root\\":\\"%s/inst_{host}\\",\\"state_root\\":\\"%s/state_{rank_hex}\\",\\n"\n'
+            '        "\\"rank_count\\":32,\\"poll_interval_ms\\":1000,\\n"\n'
+            '        "\\"files\\":[{\\"path\\":\\"bin/app\\",\\"sha256\\":\\"%s\\",\\"executable\\":true}],\\n"\n'
+            '        "\\"roles\\":[{\\"name\\":\\"worker\\",\\"selector\\":\\"rank\\",\\"command\\":\\"bin/app\\"}]}",\n'
+            '        argv[1], argv[1], hex);\n'
+            '    snprintf(mpath, sizeof(mpath), "%s/sparkpipe.json", rel_dir);\n'
+            '    fp = fopen(mpath, "wb"); assert(fp); fwrite(mjson, 1u, strlen(mjson), fp); fclose(fp);\n'
+            '    assert(SparkSha256File(mpath, mhex) == SPARK_STATUS_OK);\n'
+            '    assert(SparkReleaseManifestLoadFile(mpath, &manifest) == SPARK_STATUS_OK);\n'
+            '    assert(SparkReleaseSyncFilesFromDirectory(&manifest, rel_dir, 0, &sync_res) == SPARK_STATUS_OK);\n'
+            '    struct stat st;\n'
+            '    snprintf(literal_dir, sizeof(literal_dir), "%s/inst_{host}/bin/app", argv[1]);\n'
+            '    assert(stat(literal_dir, &st) != 0);\n'
+            '    assert(strcmp(sync_res.manifest_sha256, mhex) == 0);\n'
+            '    SparkReleaseNodeIdentityInitialize(&id);\n'
+            '    strcpy(id.host, "spark10"); id.rank = 169u; id.rank_is_set = 1u; id.rank_count = 200u;\n'
+            '    assert(SparkReleaseManifestFindRoleForNode(&manifest, &id, "worker", &role) == SPARK_STATUS_OK);\n'
+            '    assert(SparkReleaseResolveRole(&manifest, &id, role, &resolved) == SPARK_STATUS_OK);\n'
+            '    assert(strstr(resolved.pid_file, "/state_a9/run/worker.pid") != 0);\n'
+            '    const char *cycle =\n'
+            '        "{\\"schema_version\\":1,\\"install_root\\":\\"{state_root}/bin\\",\\n"\n'
+            '        "\\"state_root\\":\\"{install_root}/state\\",\\"rank_count\\":1,\\"poll_interval_ms\\":1000,\\n"\n'
+            '        "\\"files\\":[{\\"path\\":\\"bin/app\\",\\"sha256\\":\\"0000000000000000000000000000000000000000000000000000000000000000\\"}],\\n"\n'
+            '        "\\"roles\\":[{\\"name\\":\\"worker\\",\\"selector\\":\\"all\\",\\"command\\":\\"bin/app\\"}]}";\n'
+            '    assert(SparkReleaseManifestParseText(cycle, (uint32_t)strlen(cycle), &manifest) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    strcpy(manifest.install_root, "{state_root}/bin"); strcpy(manifest.state_root, "{install_root}/state");\n'
+            '    char out_root[SPARK_RELEASE_MAX_PATH_BYTES];\n'
+            '    assert(SparkReleaseResolveInstallRoot(&manifest, &id, out_root, sizeof(out_root)) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'runtime'}", f"-I{ROOT / 'deployment' / 'include'}",
+            str(rel_c), str(ROOT / "deployment" / "src" / "spark_release.c"),
+            str(ROOT / "runtime" / "json.c"), str(ROOT / "runtime" / "filesystem.c"),
+            str(ROOT / "src" / "spark_sha256.c"), str(ROOT / "src" / "spark_status.c"),
+            "-o", str(rel_bin),
+        ], cwd=str(ROOT), check=True)
+        subprocess.run([str(rel_bin), str(td_p)], cwd="/tmp", check=True)
+
+        # 4. #2568 & #2577 & #2590: sparkpipe_cli, sparkpipe_registrar, and metal_stage_run ParseOptions.
+        cli_bin = td_p / "sparkpipe_cli_san"
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            str(ROOT / "tools" / "sparkpipe_cli.c"), "-o", str(cli_bin),
+        ], cwd=str(ROOT), check=True)
+        aj_long = td_p / "adapter_long.json"
+        aj_long.write_text(json.dumps({"chat_template": "X" * 400, "stage_pack_path": "/sparkdata/m/stage_00.pack"}), encoding="utf-8")
+        r_long = subprocess.run([str(cli_bin), "pack-path", str(aj_long)], capture_output=True, text=True, check=True)
+        assert r_long.stdout.strip() == "/sparkdata/m/stage_00.pack"
+        aj_uesc = td_p / "adapter_uesc.json"
+        aj_uesc.write_text('{"stage_pack_path": "\\u002fsparkdata\\u002f\\ud83d\\ude80\\u002fstage_00.pack"}', encoding="utf-8")
+        r_uesc = subprocess.run([str(cli_bin), "pack-path", str(aj_uesc)], capture_output=True, text=True, check=True)
+        assert r_uesc.stdout.strip() == "/sparkdata/\U0001f680/stage_00.pack"
+        for bad_to in ("bogus", "-5", "0"):
+            rc_to = subprocess.run([str(cli_bin), "status", "http://127.0.0.1:9", "--timeout", bad_to], capture_output=True)
+            assert rc_to.returncode == 2
+
+        reg_bin = td_p / "registrar_san"
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE", str(ROOT / "tools" / "sparkpipe_registrar.c"), "-o", str(reg_bin),
+        ], cwd=str(ROOT), check=True)
+        for bad_reg_args in (
+            ["--rank", "not_a_number", "--hosts", "127.0.0.1"],
+            ["--rank", "-1", "--hosts", "127.0.0.1"],
+            ["--rank", "0", "--port-base", "65535", "--hosts", "127.0.0.1,127.0.0.1"],
+            ["--rank", "0", "--port-base", "70000", "--hosts", "127.0.0.1"],
+        ):
+            rc_rg = subprocess.run([str(reg_bin), *bad_reg_args], capture_output=True)
+            assert rc_rg.returncode == 2, bad_reg_args
+
+        msr_src = (ROOT / "tools" / "metal_stage_run.c").read_text(encoding="utf-8")
+        p_s = msr_src.index("typedef struct RunOptions")
+        p_e = msr_src.index("\n}\n", msr_src.index("static int ParseOptions")) + 3
+        msr_c = td_p / "c15_msr.c"
+        msr_bin = td_p / "c15_msr"
+        msr_c.write_text(
+            '#include <assert.h>\n'
+            '#include <errno.h>\n'
+            '#include <stdint.h>\n'
+            '#include <stdio.h>\n'
+            '#include <stdlib.h>\n'
+            '#include <string.h>\n'
+            '#define RUN_MAX_CONTEXT 9216u\n'
+            '#define RUN_LADDER_MAX 16u\n'
+            '#define RUN_FRAME_SIZES 7u\n'
+            '#define SPARK_DEVICE_STAGE_VERIFY_ROWS 64u\n'
+            + msr_src[p_s:msr_src.index("static uint64_t NowNs")]
+            + msr_src[msr_src.index("static int ParseU32Flag"):p_e]
+            + '\nint main(void) {\n'
+            '    RunOptions opt;\n'
+            '    char *ok_argv[] = {"msr", "--pack", "p.sp", "--prompts", "q.json", "--mode", "bench", "--out", "o.json", "--prefill-rows", "512", "--batches", "1,4,8"};\n'
+            '    assert(ParseOptions(13, ok_argv, &opt) == 0 && opt.prefill_rows == 512u && opt.batch_count == 3u && opt.max_batch == 8u);\n'
+            '    const char *bad_cases[][2] = {\n'
+            '        {"--prefill-rows", "4294967297"}, {"--repeats", "4294967297"}, {"--new-tokens", "-1"},\n'
+            '        {"--rank", "foo"}, {"--tp", "bar"}, {"--tp-port", "70000"}, {"--batches", "4294967297"}, {"--batches", "1,"}\n'
+            '    };\n'
+            '    for (size_t i = 0u; i < sizeof(bad_cases) / sizeof(bad_cases[0]); ++i) {\n'
+            '        char *bv[] = {"msr", "--pack", "p.sp", "--prompts", "q.json", "--mode", "bench", "--out", "o.json", (char *)bad_cases[i][0], (char *)bad_cases[i][1]};\n'
+            '        assert(ParseOptions(11, bv, &opt) != 0);\n'
+            '    }\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            str(msr_c), "-o", str(msr_bin),
+        ], cwd=str(ROOT), check=True)
+        subprocess.run([str(msr_bin)], check=True)
+
+
 def main():
+    test_cycle15_bssy_cfg_web_coalesce_and_issue_regressions()
     test_cycle14_smem_war_ldc_narrow_and_issue_regressions()
     test_fadd_and_hadd2_reuse_slots_legal()
     test_anti_slop_hard_errors()

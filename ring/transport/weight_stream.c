@@ -334,7 +334,7 @@ static SparkStatus WeightStreamWrite(SparkWeightStream *stream, uint32_t peer, u
 	const SparkWeightStreamEndpoint *remote = WeightStreamEndpointOf(stream,peer);
 	struct ibv_sge scatter;
 	struct ibv_send_wr request,*bad;
-	if ( local_offset + length > stream->config.region_bytes || remote_offset + length > stream->config.region_bytes || length > UINT32_MAX )
+	if ( peer >= stream->config.ranks || length == 0u || length > UINT32_MAX || length > stream->config.region_bytes || local_offset > stream->config.region_bytes - length || remote_offset > stream->config.region_bytes - length )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(&scatter,0,sizeof(scatter));
 	scatter.addr = (uint64_t)(uintptr_t)(stream->config.region + local_offset);
@@ -563,8 +563,8 @@ static SparkStatus WeightStreamEveryPeer(SparkWeightStream *stream, uint64_t sen
 SparkStatus SparkWeightStreamBroadcast(SparkWeightStream *stream, uint64_t source_offset, uint64_t bytes, uint64_t landing_offset, uint32_t tag)
 {
 	const SparkWeightStreamConfig *config = stream != 0 ? &stream->config : 0;
-	if ( config == 0 || bytes == 0u || source_offset + bytes > config->region_bytes || landing_offset + (uint64_t)config->ranks * bytes > config->region_bytes ||
-		(bytes + config->chunk_bytes - 1u) / config->chunk_bytes >= WEIGHT_STREAM_MAX_CHUNKS )
+	if ( config == 0 || config->ranks == 0u || config->chunk_bytes == 0u || bytes == 0u || bytes > config->region_bytes || source_offset > config->region_bytes - bytes ||
+		landing_offset > config->region_bytes || bytes > (config->region_bytes - landing_offset) / config->ranks || (bytes - 1u) / config->chunk_bytes >= WEIGHT_STREAM_MAX_CHUNKS - 1u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	return WeightStreamEveryPeer(stream,source_offset,0u,bytes,landing_offset,tag);
 }
@@ -572,8 +572,9 @@ SparkStatus SparkWeightStreamBroadcast(SparkWeightStream *stream, uint64_t sourc
 SparkStatus SparkWeightStreamExchange(SparkWeightStream *stream, uint64_t send_offset, uint64_t send_pitch, uint64_t bytes, uint64_t landing_offset, uint32_t tag)
 {
 	const SparkWeightStreamConfig *config = stream != 0 ? &stream->config : 0;
-	if ( config == 0 || bytes == 0u || send_pitch < bytes || send_offset + (uint64_t)(config->ranks - 1u) * send_pitch + bytes > config->region_bytes ||
-		landing_offset + (uint64_t)config->ranks * bytes > config->region_bytes || (bytes + config->chunk_bytes - 1u) / config->chunk_bytes >= WEIGHT_STREAM_MAX_CHUNKS )
+	if ( config == 0 || config->ranks == 0u || config->chunk_bytes == 0u || bytes == 0u || send_pitch < bytes || bytes > config->region_bytes || send_offset > config->region_bytes - bytes ||
+		(config->ranks > 1u && send_pitch > (config->region_bytes - send_offset - bytes) / (config->ranks - 1u)) || landing_offset > config->region_bytes ||
+		bytes > (config->region_bytes - landing_offset) / config->ranks || (bytes - 1u) / config->chunk_bytes >= WEIGHT_STREAM_MAX_CHUNKS - 1u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	return WeightStreamEveryPeer(stream,send_offset,send_pitch,bytes,landing_offset,tag);
 }
@@ -610,8 +611,8 @@ SparkStatus SparkWeightStreamRotate(SparkWeightStream *stream, uint32_t step, ui
 	uint64_t half,send_base,start;
 	WeightStreamCall call;
 	SparkStatus status;
-	if ( config == 0 || block == 0 || (config->ranks % 2u) != 0u || bytes == 0u || (bytes % 2u) != 0u || own_offset + bytes > config->region_bytes ||
-		partner_offset + bytes > config->region_bytes || landing_offset + bytes > config->region_bytes || pair_landing_offset + bytes > config->region_bytes )
+	if ( config == 0 || block == 0 || config->ranks < 2u || (config->ranks % 2u) != 0u || config->chunk_bytes == 0u || bytes == 0u || (bytes % 2u) != 0u || bytes > config->region_bytes ||
+		own_offset > config->region_bytes - bytes || partner_offset > config->region_bytes - bytes || landing_offset > config->region_bytes - bytes || pair_landing_offset > config->region_bytes - bytes )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	ranks = config->ranks;
 	rank = config->rank;
@@ -620,9 +621,9 @@ SparkStatus SparkWeightStreamRotate(SparkWeightStream *stream, uint32_t step, ui
 	k = step % ranks;
 	source = SparkWeightStreamRotationSource(rank,ranks,step);
 	half = bytes / 2u;
-	if ( (half + config->chunk_bytes - 1u) / config->chunk_bytes >= WEIGHT_STREAM_MAX_CHUNKS )
+	if ( (half - 1u) / config->chunk_bytes >= WEIGHT_STREAM_MAX_CHUNKS - 1u )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	per_half = (uint32_t)((half + config->chunk_bytes - 1u) / config->chunk_bytes);
+	per_half = (uint32_t)((half - 1u) / config->chunk_bytes + 1u);
 	target_pair = WeightStreamRotatePair(rank,ranks,k,&holds_own);
 	send_half = holds_own != 0u ? 0u : 1u;
 	send_base = send_half == 0u ? own_offset : partner_offset + half;

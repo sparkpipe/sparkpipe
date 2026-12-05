@@ -587,91 +587,66 @@ static bool SparkReleasePathIsSafe(const char *path)
     return true;
 }
 
+static SparkStatus SparkReleaseExpandTemplateDepth(
+    const char *source,
+    const SparkReleaseManifest *manifest,
+    const SparkReleaseNodeIdentity *identity,
+    const SparkReleaseRole *role,
+    uint32_t depth,
+    char *destination,
+    uint32_t destination_bytes);
+
 SparkStatus SparkReleaseManifestValidate(
     const SparkReleaseManifest *manifest)
 {
-    uint32_t file_index;
-    uint32_t role_index;
+    uint32_t file_index, role_index;
+    SparkReleaseNodeIdentity check_id;
+    char check_root[SPARK_RELEASE_MAX_PATH_BYTES];
 
     if (manifest == 0 || manifest->schema_version != 1u || manifest->file_count == 0u ||
-        manifest->role_count == 0u || manifest->rank_count == 0u || manifest->poll_interval_ms == 0u)
-    {
+        manifest->role_count == 0u || manifest->rank_count == 0u || manifest->poll_interval_ms == 0u ||
+        manifest->install_root[0] == '\0' || manifest->state_root[0] == '\0')
         return SPARK_STATUS_SCHEMA_ERROR;
-    }
-    if (manifest->install_root[0] == '\0' || manifest->state_root[0] == '\0')
-    {
+    SparkReleaseNodeIdentityInitialize(&check_id);
+    SparkCopyString(check_id.host,sizeof(check_id.host),"spark0");
+    check_id.rank_count = manifest->rank_count;
+    if (SparkReleaseExpandTemplateDepth(manifest->install_root,manifest,&check_id,0,0u,check_root,sizeof(check_root)) != SPARK_STATUS_OK ||
+        SparkReleaseExpandTemplateDepth(manifest->state_root,manifest,&check_id,0,0u,check_root,sizeof(check_root)) != SPARK_STATUS_OK)
         return SPARK_STATUS_SCHEMA_ERROR;
-    }
     for (file_index = 0u; file_index < manifest->file_count; ++file_index)
     {
-        const SparkReleaseFile *file;
-
-        file = &manifest->files[file_index];
+        const SparkReleaseFile *file = &manifest->files[file_index];
         if (!SparkReleasePathIsSafe(file->path) || !SparkSha256HexIsValid(file->sha256))
-        {
             return SPARK_STATUS_SCHEMA_ERROR;
-        }
     }
     for (role_index = 0u; role_index < manifest->role_count; ++role_index)
     {
-        const SparkReleaseRole *role;
-
-        role = &manifest->roles[role_index];
+        const SparkReleaseRole *role = &manifest->roles[role_index];
         if (role->name[0] == '\0' || role->command[0] == '\0' || role->selector == SPARK_RELEASE_NODE_SELECTOR_DISABLED)
-        {
             return SPARK_STATUS_SCHEMA_ERROR;
-        }
         if (role->selector == SPARK_RELEASE_NODE_SELECTOR_EXPLICIT_HOST && role->explicit_host_count == 0u)
-        {
             return SPARK_STATUS_SCHEMA_ERROR;
-        }
         if (!SparkReleasePathIsSafe(role->command) && role->command[0] != '/' && strstr(role->command,"{install_root}") == 0)
-        {
             return SPARK_STATUS_SCHEMA_ERROR;
-        }
     }
     return SPARK_STATUS_OK;
 }
 
-static bool SparkReleaseRoleMatchesNode(
-    const SparkReleaseRole *role,
-    const SparkReleaseNodeIdentity *identity)
+static bool SparkReleaseRoleMatchesNode(const SparkReleaseRole *role,const SparkReleaseNodeIdentity *identity)
 {
     uint32_t host_index;
-
-    if (role == 0 || identity == 0)
-    {
-        return false;
-    }
+    if (role == 0 || identity == 0) return false;
     switch (role->selector)
     {
-        case SPARK_RELEASE_NODE_SELECTOR_ALL:
-        {
-            return true;
-        }
+        case SPARK_RELEASE_NODE_SELECTOR_ALL: return true;
         case SPARK_RELEASE_NODE_SELECTOR_SPARK0:
-        {
             return strcmp(identity->host,"spark0") == 0 || (identity->rank_is_set != 0u && identity->rank == 0u);
-        }
-        case SPARK_RELEASE_NODE_SELECTOR_RANK:
-        {
-            return identity->rank_is_set != 0u;
-        }
+        case SPARK_RELEASE_NODE_SELECTOR_RANK: return identity->rank_is_set != 0u;
         case SPARK_RELEASE_NODE_SELECTOR_EXPLICIT_HOST:
-        {
             for (host_index = 0u; host_index < role->explicit_host_count; ++host_index)
-            {
-                if (strcmp(role->explicit_hosts[host_index],identity->host) == 0)
-                {
-                    return true;
-                }
-            }
+                if (strcmp(role->explicit_hosts[host_index],identity->host) == 0) return true;
             return false;
-        }
-        default:
-        {
-            return false;
-        }
+        default: return false;
     }
 }
 
@@ -739,35 +714,27 @@ static SparkStatus SparkReleaseAppendU32(char *destination,uint32_t destination_
 
 static SparkStatus SparkReleaseAppendRankHex(char *destination,uint32_t destination_bytes,uint32_t *offset,uint32_t rank)
 {
-    char text[8];
-
-    if (rank < 10u)
-    {
-        snprintf(text,sizeof(text),"%u",rank);
-    }
-    else
-    {
-        snprintf(text,sizeof(text),"%c",(char)('a' + (rank - 10u)));
-    }
+    char text[16];
+    snprintf(text,sizeof(text),"%x",rank);
     return SparkReleaseAppendText(destination,destination_bytes,offset,text);
 }
 
-static SparkStatus SparkReleaseExpandTemplate(
+static SparkStatus SparkReleaseExpandTemplateDepth(
     const char *source,
     const SparkReleaseManifest *manifest,
     const SparkReleaseNodeIdentity *identity,
     const SparkReleaseRole *role,
+    uint32_t depth,
     char *destination,
     uint32_t destination_bytes)
 {
-    uint32_t source_index;
-    uint32_t offset;
+    uint32_t source_index, offset;
     SparkStatus status;
 
     if (source == 0 || manifest == 0 || identity == 0 || destination == 0 || destination_bytes == 0u)
-    {
         return SPARK_STATUS_INVALID_ARGUMENT;
-    }
+    if (depth > 8u)
+        return SPARK_STATUS_SCHEMA_ERROR;
     destination[0] = '\0';
     source_index = 0u;
     offset = 0u;
@@ -783,20 +750,14 @@ static SparkStatus SparkReleaseExpandTemplate(
         }
         else if (strncmp(source + source_index,SparkReleaseTemplateInstallRoot,sizeof(SparkReleaseTemplateInstallRoot) - 1u) == 0)
         {
-            status = SparkReleaseExpandTemplate(manifest->install_root,manifest,identity,role,destination + offset,destination_bytes - offset);
-            if (status == SPARK_STATUS_OK)
-            {
-                offset = (uint32_t)strlen(destination);
-            }
+            status = SparkReleaseExpandTemplateDepth(manifest->install_root,manifest,identity,role,depth + 1u,destination + offset,destination_bytes - offset);
+            if (status == SPARK_STATUS_OK) offset = (uint32_t)strlen(destination);
             source_index += sizeof(SparkReleaseTemplateInstallRoot) - 1u;
         }
         else if (strncmp(source + source_index,SparkReleaseTemplateStateRoot,sizeof(SparkReleaseTemplateStateRoot) - 1u) == 0)
         {
-            status = SparkReleaseExpandTemplate(manifest->state_root,manifest,identity,role,destination + offset,destination_bytes - offset);
-            if (status == SPARK_STATUS_OK)
-            {
-                offset = (uint32_t)strlen(destination);
-            }
+            status = SparkReleaseExpandTemplateDepth(manifest->state_root,manifest,identity,role,depth + 1u,destination + offset,destination_bytes - offset);
+            if (status == SPARK_STATUS_OK) offset = (uint32_t)strlen(destination);
             source_index += sizeof(SparkReleaseTemplateStateRoot) - 1u;
         }
         else if (strncmp(source + source_index,SparkReleaseTemplateHost,sizeof(SparkReleaseTemplateHost) - 1u) == 0)
@@ -853,6 +814,17 @@ static SparkStatus SparkReleaseExpandTemplate(
         }
     }
     return SPARK_STATUS_OK;
+}
+
+static SparkStatus SparkReleaseExpandTemplate(
+    const char *source,
+    const SparkReleaseManifest *manifest,
+    const SparkReleaseNodeIdentity *identity,
+    const SparkReleaseRole *role,
+    char *destination,
+    uint32_t destination_bytes)
+{
+    return SparkReleaseExpandTemplateDepth(source,manifest,identity,role,0u,destination,destination_bytes);
 }
 
 static SparkStatus SparkReleaseResolveCommandPath(
@@ -1013,34 +985,38 @@ SparkStatus SparkReleaseSyncFilesFromDirectory(
     const char *install_directory_override,
     SparkReleaseSyncResult *result)
 {
-    char install_root[SPARK_RELEASE_MAX_PATH_BYTES];
+    char install_root[SPARK_RELEASE_MAX_PATH_BYTES], manifest_path[SPARK_RELEASE_MAX_PATH_BYTES];
     uint32_t file_index;
     SparkStatus status;
 
     if (manifest == 0 || release_directory == 0 || result == 0)
-    {
         return SPARK_STATUS_INVALID_ARGUMENT;
-    }
     SparkReleaseSyncResultInitialize(result);
-    status = SparkSha256File("sparkpipe.json",result->manifest_sha256);
-    (void)status;
-    if (install_directory_override != 0 && install_directory_override[0] != '\0')
+    if (snprintf(manifest_path,sizeof(manifest_path),"%s/sparkpipe.json",release_directory) >= (int)sizeof(manifest_path))
+        return SPARK_STATUS_CAPACITY_EXCEEDED;
+    if (SparkPathExists(manifest_path))
     {
-        status = SparkReleaseCopyStringField(install_root,sizeof(install_root),install_directory_override);
+        status = SparkSha256File(manifest_path,result->manifest_sha256);
+        if (status != SPARK_STATUS_OK) return status;
     }
+    if (install_directory_override != 0 && install_directory_override[0] != '\0')
+        status = SparkReleaseCopyStringField(install_root,sizeof(install_root),install_directory_override);
     else
     {
-        status = SparkReleaseCopyStringField(install_root,sizeof(install_root),manifest->install_root);
+        SparkReleaseNodeIdentity local_id;
+        char *dot;
+        SparkReleaseNodeIdentityInitialize(&local_id);
+        local_id.rank_count = manifest->rank_count;
+        if (gethostname(local_id.host,sizeof(local_id.host) - 1u) != 0 || local_id.host[0] == '\0')
+            SparkCopyString(local_id.host,sizeof(local_id.host),"localhost");
+        local_id.host[sizeof(local_id.host) - 1u] = '\0';
+        dot = strchr(local_id.host,'.');
+        if (dot != 0 && dot != local_id.host) *dot = '\0';
+        status = SparkReleaseResolveInstallRoot(manifest,&local_id,install_root,sizeof(install_root));
     }
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
+    if (status != SPARK_STATUS_OK) return status;
     status = SparkCreateDirectories(install_root);
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
+    if (status != SPARK_STATUS_OK) return status;
     for (file_index = 0u; file_index < manifest->file_count; ++file_index)
     {
         const SparkReleaseFile *file;

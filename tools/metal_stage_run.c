@@ -134,6 +134,16 @@ static int Usage(const char *program)
 	return(2);
 }
 
+static int ParseU32Flag(const char *text, uint32_t *out)
+{
+	char *end = 0;
+	unsigned long v;
+	if ( text == 0 || text[0] < '0' || text[0] > '9' ) return(-1);
+	errno = 0; v = strtoul(text,&end,10);
+	if ( errno != 0 || end == text || *end != 0 || v > UINT32_MAX ) return(-1);
+	*out = (uint32_t)v; return(0);
+}
+
 static int ParseOptions(int argc, char **argv, RunOptions *options)
 {
 	int index;
@@ -148,86 +158,49 @@ static int ParseOptions(int argc, char **argv, RunOptions *options)
 	for ( index = 1; index < argc; index++ )
 	{
 		const char *flag = argv[index], *value = index + 1 < argc ? argv[index + 1] : 0;
-		if ( strcmp(flag,"--verify-pack") == 0 )
-		{
-			options->verify = 1u;
-			continue;
-		}
-		if ( strcmp(flag,"--exact-rows") == 0 )
-		{
-			options->exact_rows = 1u;
-			continue;
-		}
-		if ( strcmp(flag,"--stream-weights") == 0 )
-		{
-			options->stream_weights = 1u;
-			continue;
-		}
-		if ( value == 0 )
-			return(-1);
+		if ( strcmp(flag,"--verify-pack") == 0 ) { options->verify = 1u; continue; }
+		if ( strcmp(flag,"--exact-rows") == 0 ) { options->exact_rows = 1u; continue; }
+		if ( strcmp(flag,"--stream-weights") == 0 ) { options->stream_weights = 1u; continue; }
+		if ( value == 0 ) return(-1);
 		index++;
-		if ( strcmp(flag,"--pack") == 0 )
-			options->pack = value;
-		else if ( strcmp(flag,"--prompts") == 0 )
-			options->prompts = value;
-		else if ( strcmp(flag,"--mode") == 0 )
-			options->mode = value;
-		else if ( strcmp(flag,"--out") == 0 )
-			options->out = value;
-		else if ( strcmp(flag,"--bench-prompt") == 0 )
-			options->bench_prompt = value;
-		else if ( strcmp(flag,"--prefill-rows") == 0 )
-			options->prefill_rows = (uint32_t)strtoul(value,0,10);
-		else if ( strcmp(flag,"--new-tokens") == 0 )
-			options->new_tokens = (uint32_t)strtoul(value,0,10);
-		else if ( strcmp(flag,"--repeats") == 0 )
-			options->repeats = (uint32_t)strtoul(value,0,10);
-		else if ( strcmp(flag,"--model") == 0 )
-			options->model = value;
-		else if ( strcmp(flag,"--spec-prompts") == 0 )
-			options->spec_prompts = value;
-		else if ( strcmp(flag,"--draft-max") == 0 )
-			options->draft_max = (uint32_t)strtoul(value,0,10);
-		else if ( strcmp(flag,"--tree-branches") == 0 )
-			options->tree_branches = (uint32_t)strtoul(value,0,10);
-		else if ( strcmp(flag,"--pin-routes") == 0 )
-			options->pin_routes = value;
-		else if ( strcmp(flag,"--tp") == 0 )
-			options->tp_degree = (uint32_t)strtoul(value,0,10);
-		else if ( strcmp(flag,"--rank") == 0 )
-		{
-			options->tp_rank = (uint32_t)strtoul(value,0,10);
-			options->tp_process = 1u;
-		}
-		else if ( strcmp(flag,"--tp-hosts") == 0 )
-			options->tp_hosts = value;
-		else if ( strcmp(flag,"--tp-port") == 0 )
-			options->tp_port = (uint32_t)strtoul(value,0,10);
-		else if ( strcmp(flag,"--bench-long-tokens") == 0 )
-			options->bench_long_tokens = (uint32_t)strtoul(value,0,10);
-		else if ( strcmp(flag,"--decode-positions") == 0 )
-			options->decode_positions = (uint32_t)strtoul(value,0,10);
-		else if ( strcmp(flag,"--prompt-tokens") == 0 )
-			options->prompt_tokens = (uint32_t)strtoul(value,0,10);
-		else if ( strcmp(flag,"--batches") == 0 )
+		if ( strcmp(flag,"--pack") == 0 ) options->pack = value;
+		else if ( strcmp(flag,"--prompts") == 0 ) options->prompts = value;
+		else if ( strcmp(flag,"--mode") == 0 ) options->mode = value;
+		else if ( strcmp(flag,"--out") == 0 ) options->out = value;
+		else if ( strcmp(flag,"--bench-prompt") == 0 ) options->bench_prompt = value;
+		else if ( strcmp(flag,"--prefill-rows") == 0 && ParseU32Flag(value,&options->prefill_rows) == 0 ) {}
+		else if ( strcmp(flag,"--new-tokens") == 0 && ParseU32Flag(value,&options->new_tokens) == 0 ) {}
+		else if ( strcmp(flag,"--repeats") == 0 && ParseU32Flag(value,&options->repeats) == 0 ) {}
+		else if ( strcmp(flag,"--model") == 0 ) options->model = value;
+		else if ( strcmp(flag,"--spec-prompts") == 0 ) options->spec_prompts = value;
+		else if ( strcmp(flag,"--draft-max") == 0 && ParseU32Flag(value,&options->draft_max) == 0 ) {}
+		else if ( strcmp(flag,"--tree-branches") == 0 && ParseU32Flag(value,&options->tree_branches) == 0 ) {}
+		else if ( strcmp(flag,"--pin-routes") == 0 ) options->pin_routes = value;
+		else if ( strcmp(flag,"--tp") == 0 && ParseU32Flag(value,&options->tp_degree) == 0 ) {}
+		else if ( strcmp(flag,"--rank") == 0 && ParseU32Flag(value,&options->tp_rank) == 0 ) options->tp_process = 1u;
+		else if ( strcmp(flag,"--tp-hosts") == 0 ) options->tp_hosts = value;
+		else if ( strcmp(flag,"--tp-port") == 0 && ParseU32Flag(value,&options->tp_port) == 0 && options->tp_port <= 65535u ) {}
+		else if ( strcmp(flag,"--bench-long-tokens") == 0 && ParseU32Flag(value,&options->bench_long_tokens) == 0 ) {}
+		else if ( strcmp(flag,"--decode-positions") == 0 && ParseU32Flag(value,&options->decode_positions) == 0 ) {}
+		else if ( strcmp(flag,"--prompt-tokens") == 0 && ParseU32Flag(value,&options->prompt_tokens) == 0 ) {}
+		else if ( strcmp(flag,"--batches") == 0 && *value != 0 )
 		{
 			const char *cursor = value;
 			char *end;
 			while ( *cursor != 0 && options->batch_count < RUN_LADDER_MAX )
 			{
-				const uint32_t batch = (uint32_t)strtoul(cursor,&end,10);
-				if ( end == cursor || batch == 0u )
+				unsigned long bv;
+				if ( *cursor < '0' || *cursor > '9' ) return(-1);
+				errno = 0; bv = strtoul(cursor,&end,10);
+				if ( errno != 0 || end == cursor || (*end != 0 && *end != ',') || bv == 0ul || bv > UINT32_MAX || (*end == ',' && end[1] == 0) )
 					return(-1);
-				options->batches[options->batch_count++] = batch;
-				if ( batch > options->max_batch )
-					options->max_batch = batch;
+				options->batches[options->batch_count++] = (uint32_t)bv;
+				if ( (uint32_t)bv > options->max_batch ) options->max_batch = (uint32_t)bv;
 				cursor = *end == ',' ? end + 1 : end;
 			}
-			if ( *cursor != 0 )
-				return(-1);
+			if ( *cursor != 0 ) return(-1);
 		}
-		else
-			return(-1);
+		else return(-1);
 	}
 	if ( options->pack == 0 || options->prompts == 0 || options->mode == 0 || options->out == 0 || options->prefill_rows == 0u ||
 		options->prefill_rows > 2048u || options->repeats == 0u || options->prompt_tokens == 0u || options->bench_long_tokens == 0u ||
