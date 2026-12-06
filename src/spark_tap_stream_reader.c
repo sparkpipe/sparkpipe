@@ -46,6 +46,7 @@ struct SparkTapStreamReader {
 	uint32_t phase;
 	uint64_t deadline_ns;
 	SparkTapStreamHello hello;
+	SparkTapStreamHello pending_hello;
 	SparkTapStreamFrame frame;
 	uint64_t got;
 	uint8_t *rx_buffer;
@@ -142,7 +143,8 @@ static void TapReaderRefuse(SparkTapStreamReader *reader, const char *reason)
 
 static uint32_t TapReaderHelloDone(SparkTapStreamReader *reader)
 {
-	const SparkTapStreamHello *hello = &reader->hello;
+	const SparkTapStreamHello *hello = &reader->pending_hello;
+	uint32_t req_idx[SPARK_TAP_STREAM_MAX_ENTRIES] = {0};
 	char missing[512];
 	size_t used = 0u;
 	if ( hello->magic != SPARK_TAP_STREAM_MAGIC || hello->kind != SPARK_TAP_STREAM_KIND_HELLO || hello->header_bytes != sizeof(SparkTapStreamHello) ||
@@ -166,7 +168,7 @@ static uint32_t TapReaderHelloDone(SparkTapStreamReader *reader)
 		for ( uint32_t index = 0u; index < hello->entry_count && found == UINT32_MAX; ++index )
 			if ( TapReaderSameEntry(hello->entries[index], reader->required[need]) != 0u )
 				found = index;
-		reader->required_index[need] = found;
+		req_idx[need] = found;
 		if ( found == UINT32_MAX && used + 16u < sizeof(missing) ) {
 			char name[16];
 			TapReaderEntryName(reader->required[need], name, sizeof(name));
@@ -196,6 +198,8 @@ static uint32_t TapReaderHelloDone(SparkTapStreamReader *reader)
 		}
 		reader->row_bytes = row_bytes;
 	}
+	reader->hello = *hello;
+	memcpy(reader->required_index, req_idx, sizeof(req_idx));
 	reader->stats.streams++;
 	reader->phase = TAP_READER_PHASE_HEADER;
 	reader->got = 0u;
@@ -385,40 +389,26 @@ SparkStatus SparkTapStreamReaderCreate(const SparkTapStreamReaderConfig *config,
 void SparkTapStreamReaderDestroy(SparkTapStreamReader *reader)
 {
 	if ( reader == 0 ) return;
-	if ( reader->fd != TAP_READER_CLOSED )
-		(void)close(reader->fd);
-	if ( reader->listen_fd != TAP_READER_CLOSED )
-		(void)close(reader->listen_fd);
-	free(reader->rx_buffer);
-	free(reader->payload);
-	free(reader);
+	if ( reader->fd != TAP_READER_CLOSED ) (void)close(reader->fd);
+	if ( reader->listen_fd != TAP_READER_CLOSED ) (void)close(reader->listen_fd);
+	free(reader->rx_buffer); free(reader->payload); free(reader);
 }
 
-uint32_t SparkTapStreamReaderPort(const SparkTapStreamReader *reader)
-{
-	return reader != 0 ? reader->port : 0u;
-}
+uint32_t SparkTapStreamReaderPort(const SparkTapStreamReader *reader) { return reader != 0 ? reader->port : 0u; }
 
 uint32_t SparkTapStreamReaderPollFds(const SparkTapStreamReader *reader, int *fds, uint32_t *events, uint64_t *deadline_ns)
 {
-	uint32_t count = 0u;
 	if ( reader == 0 || fds == 0 || events == 0 || reader->file != 0u ) return 0u;
-	fds[count] = reader->listen_fd;
-	events[count++] = 1u;
-	if ( reader->fd != TAP_READER_CLOSED ) {
-		fds[count] = reader->fd;
-		events[count++] = 1u;
-	}
-	if ( deadline_ns != 0 )
-		*deadline_ns = reader->deadline_ns;
-	return count;
+	fds[0] = reader->fd == TAP_READER_CLOSED ? reader->listen_fd : reader->fd;
+	events[0] = 1u;
+	if ( deadline_ns != 0 ) *deadline_ns = reader->deadline_ns;
+	return 1u;
 }
 
 SparkStatus SparkTapStreamReaderAdvance(SparkTapStreamReader *reader, SparkTapStreamReaderFrame *frame_out)
 {
 	if ( reader == 0 || frame_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( reader->file == 0u && (reader->fd == TAP_READER_CLOSED || reader->rx_head == reader->rx_tail) )
-		TapReaderAccept(reader);
+	if ( reader->file == 0u && reader->fd == TAP_READER_CLOSED ) TapReaderAccept(reader);
 	for ( ;; ) {
 		int ready;
 		if ( reader->fd == TAP_READER_CLOSED || reader->phase == TAP_READER_PHASE_IDLE )
@@ -428,32 +418,24 @@ SparkStatus SparkTapStreamReaderAdvance(SparkTapStreamReader *reader, SparkTapSt
 			return SPARK_STATUS_PENDING;
 		}
 		if ( reader->phase == TAP_READER_PHASE_HELLO ) {
-			ready = TapReaderReadSome(reader, (uint8_t *)&reader->hello, sizeof(reader->hello));
-			if ( ready > 0 && TapReaderHelloDone(reader) == 0u && reader->file != 0u )
-				SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
+			ready = TapReaderReadSome(reader, (uint8_t *)&reader->pending_hello, sizeof(reader->pending_hello));
+			if ( ready > 0 && TapReaderHelloDone(reader) == 0u && reader->file != 0u ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 		} else if ( reader->phase == TAP_READER_PHASE_HEADER ) {
 			ready = TapReaderReadSome(reader, (uint8_t *)&reader->frame, sizeof(reader->frame));
 			if ( ready < 0 && reader->file != 0u && reader->got != 0u )
 				fprintf(stderr, "sparkpipe_tap_reader: the recording ends in a truncated frame header; the rest is ignored\n");
-			if ( ready > 0 && TapReaderHeaderDone(reader) == 0u && reader->file != 0u )
-				SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
+			if ( ready > 0 && TapReaderHeaderDone(reader) == 0u && reader->file != 0u ) SPARK_FAIL(SPARK_STATUS_VALIDATION_FAILED);
 		} else {
 			ready = TapReaderReadSome(reader, reader->payload, reader->frame.payload_bytes);
 			if ( ready < 0 && reader->file != 0u )
-				fprintf(stderr, "sparkpipe_tap_reader: frame %llu is cut short; the rest of the recording is ignored\n",
-					(unsigned long long)reader->frame.serial);
-			if ( ready > 0 ) {
-				TapReaderFrameOut(reader, frame_out);
-				return SPARK_STATUS_OK;
-			}
+				fprintf(stderr, "sparkpipe_tap_reader: frame %llu is cut short; the rest of the recording is ignored\n", (unsigned long long)reader->frame.serial);
+			if ( ready > 0 ) { TapReaderFrameOut(reader, frame_out); return SPARK_STATUS_OK; }
 		}
 		if ( ready == 0 ) return SPARK_STATUS_PENDING;
 		if ( ready < 0 ) {
-			if ( reader->file != 0u ) {
-				reader->phase = TAP_READER_PHASE_IDLE;
-				return SPARK_STATUS_NOT_FOUND;
-			}
-			TapReaderClose(reader);
+			if ( reader->file != 0u ) { reader->phase = TAP_READER_PHASE_IDLE; return SPARK_STATUS_NOT_FOUND; }
+			TapReaderClose(reader); TapReaderAccept(reader);
+			if ( reader->fd != TAP_READER_CLOSED ) continue;
 			return SPARK_STATUS_PENDING;
 		}
 	}
@@ -463,6 +445,5 @@ void SparkTapStreamReaderGetStats(const SparkTapStreamReader *reader, SparkTapSt
 {
 	if ( stats_out == 0 ) return;
 	memset(stats_out, 0, sizeof(*stats_out));
-	if ( reader != 0 )
-		*stats_out = reader->stats;
+	if ( reader != 0 ) *stats_out = reader->stats;
 }

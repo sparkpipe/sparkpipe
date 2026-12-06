@@ -229,10 +229,15 @@ static bool SpNemLoadConfig(const char *source_dir, SpNemCfg *c)
     c->mtp_use_repeated = SpNemJsonBool(&doc, obj, "mtp_use_repeated_layer", 0u);
     jok = jok && SpNemParsePatterns(&doc, obj, c);
     SparkJsonDocumentDestroy(&doc);
+    bool has_mlp = false, has_moe = false;
+    for (uint32_t l = 0u; jok && l < c->layers && l < 256u; ++l) { has_mlp = has_mlp || c->block_type[l] == 2u; has_moe = has_moe || c->block_type[l] == 3u; }
+    for (uint32_t l = 0u; jok && c->mtp_layers > 0u && l < c->mtp_sublayers && l < 16u; ++l) { has_mlp = has_mlp || c->mtp_block_type[l] == 2u; has_moe = has_moe || c->mtp_block_type[l] == 3u; }
     if (!jok || c->hidden == 0u || c->layers == 0u || c->layers > 256u || c->vocab == 0u ||
         c->mamba_num_heads == 0u || c->mamba_head_dim == 0u || c->ssm_state_size == 0u ||
         c->n_groups == 0u || ((c->mamba_num_heads * c->mamba_head_dim) % c->n_groups) != 0u || c->conv_kernel == 0u ||
         c->num_attn_heads == 0u || c->num_kv_heads == 0u || c->head_dim == 0u || c->eps <= 0.0f ||
+        (has_mlp && c->dense_inter == 0u) ||
+        (has_moe && (c->n_routed_experts == 0u || c->moe_inter == 0u || c->top_k == 0u || c->top_k > c->n_routed_experts)) ||
         (c->use_rope != 0u && (c->rotary_dim < 2u || (c->rotary_dim % 2u) != 0u || c->rotary_dim > c->head_dim || !(c->rope_theta > 0.0f))))
     {
         fprintf(stderr, "sparkpipe_pack nemotron: invalid config hidden=%u layers=%u vocab=%u\n", c->hidden, c->layers, c->vocab);
@@ -343,25 +348,25 @@ static bool SpNemEmitBf16Tensor(SpRankWriter *writers, uint32_t tp, const SpChec
     const SpTensorMeta *tm, const char *dst_name, uint32_t mode, uint32_t rows, uint32_t cols, uint32_t kv_heads)
 {
     const uint64_t total_elems = (uint64_t)rows * cols;
-    const uint8_t *raw = SpTensorTypedRaw(ckpt, tm, total_elems, false);
+    const uint8_t *raw = (tm != 0 && tm->ndim == 2u && tm->shape[0] == rows && tm->shape[1] == cols) ? SpTensorTypedRaw(ckpt, tm, total_elems, false) : 0;
     uint16_t *bf = 0;
-    const uint16_t *src16;
-    uint32_t r, row, col;
+    const uint8_t *src_bytes;
+    uint32_t r, row;
     bool ok = true;
     if (raw == 0) return false;
-    if (tm->dtype == SP_DTYPE_BF16) src16 = (const uint16_t *)raw;
+    if (tm->dtype == SP_DTYPE_BF16) src_bytes = raw;
     else
     {
         bf = (uint16_t *)malloc((size_t)total_elems * sizeof(uint16_t));
         if (bf == 0) return false;
         for (uint64_t k = 0u; k < total_elems; ++k) bf[k] = SpF32ToBf16(SpLoadElementF32(raw, tm->dtype, (size_t)k));
-        src16 = bf;
+        src_bytes = (const uint8_t *)bf;
     }
     if (mode == 0u)
     {
         uint32_t sh[2] = { rows, cols };
         for (r = 0u; ok && r < tp; ++r)
-            ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, 2u, src16, (size_t)total_elems * sizeof(uint16_t), false, 0.0f);
+            ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, 2u, src_bytes, (size_t)total_elems * sizeof(uint16_t), false, 0.0f);
     }
     else if (mode == 1u)
     {
@@ -369,19 +374,18 @@ static bool SpNemEmitBf16Tensor(SpRankWriter *writers, uint32_t tp, const SpChec
         uint32_t sh[2] = { sr, cols };
         ok = (rows % tp) == 0u;
         for (r = 0u; ok && r < tp; ++r)
-            ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, 2u, src16 + (size_t)r * sr * cols, (size_t)sr * cols * sizeof(uint16_t), false, 0.0f);
+            ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, 2u, src_bytes + (size_t)r * sr * cols * sizeof(uint16_t), (size_t)sr * cols * sizeof(uint16_t), false, 0.0f);
     }
     else if (mode == 2u)
     {
         const uint32_t sc = cols / tp;
-        uint16_t *tmp = (uint16_t *)malloc((size_t)rows * sc * sizeof(uint16_t));
+        uint8_t *tmp = (uint8_t *)malloc((size_t)rows * sc * sizeof(uint16_t));
         uint32_t sh[2] = { rows, sc };
         ok = (cols % tp) == 0u && tmp != 0;
         for (r = 0u; ok && r < tp; ++r)
         {
             for (row = 0u; row < rows; ++row)
-                for (col = 0u; col < sc; ++col)
-                    tmp[(size_t)row * sc + col] = src16[(size_t)row * cols + r * sc + col];
+                memcpy(tmp + (size_t)row * sc * sizeof(uint16_t), src_bytes + ((size_t)row * cols + (size_t)r * sc) * sizeof(uint16_t), (size_t)sc * sizeof(uint16_t));
             ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, 2u, tmp, (size_t)rows * sc * sizeof(uint16_t), false, 0.0f);
         }
         free(tmp);
@@ -396,7 +400,7 @@ static bool SpNemEmitBf16Tensor(SpRankWriter *writers, uint32_t tp, const SpChec
         for (r = 0u; ok && r < tp; ++r)
         {
             const uint32_t h0 = tp <= kv_heads ? r * lkv : r / rg;
-            ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, 2u, src16 + (size_t)h0 * hd * cols, (size_t)lkv * hd * cols * sizeof(uint16_t), false, 0.0f);
+            ok = SpWriterAppendEntry(&writers[r], dst_name, "bf16", sh, 2u, src_bytes + (size_t)h0 * hd * cols * sizeof(uint16_t), (size_t)lkv * hd * cols * sizeof(uint16_t), false, 0.0f);
         }
     }
     free(bf);
@@ -864,8 +868,8 @@ static bool SpNemEmitHead(SpRankWriter *writers, uint32_t tp, const SpCheckpoint
         const uint8_t *raw = ckpt->shards[tw->shard_index].base + tw->data_begin;
         uint16_t *bf = (uint16_t *)malloc(slice_elems * sizeof(uint16_t));
         uint32_t sh[2] = { sr, c->hidden }, r;
-        bool ok = (c->vocab % tp) == 0u && bf != 0 && (tw->data_end - tw->data_begin) == (uint64_t)c->vocab * c->hidden &&
-                  (ts == 0 || SpLoadScalarF32(ckpt, ts, &sc));
+        bool ok = (c->vocab % tp) == 0u && bf != 0 && tw->ndim == 2u && tw->shape[0] == c->vocab && tw->shape[1] == c->hidden &&
+                  (tw->data_end - tw->data_begin) == (uint64_t)c->vocab * c->hidden && (ts == 0 || SpLoadScalarF32(ckpt, ts, &sc));
         for (r = 0u; ok && r < tp; ++r)
         {
             const uint8_t *src = raw + (size_t)r * slice_elems;

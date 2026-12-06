@@ -1,4 +1,5 @@
 #include "sparkpipe/spark_speculation_frame.h"
+#include "sparkpipe/spark_status.h"
 
 #include <assert.h>
 #include <math.h>
@@ -20,8 +21,12 @@ static void TestBuckets(void)
 	assert(SparkSpeculationFrameRowBucket(1u) == 0u && SparkSpeculationFrameRowBucket(8u) == 7u && SparkSpeculationFrameRowBucket(9u) == 8u && SparkSpeculationFrameRowBucket(16u) == 15u);
 	assert(SparkSpeculationFrameRowBucket(17u) == 16u && SparkSpeculationFrameRowBucket(32u) == 16u && SparkSpeculationFrameRowBucket(256u) == 19u && SparkSpeculationFrameRowBucket(1024u) == 21u);
 	assert(SparkSpeculationFrameRowBucketLimit(7u) == 8u && SparkSpeculationFrameRowBucketLimit(16u) == 32u && SparkSpeculationFrameRowBucketLimit(19u) == 256u && SparkSpeculationFrameRowBucketLimit(21u) == 1024u);
+	assert(SparkSpeculationFrameRowBucketLimit(47u) == 1024u && SparkSpeculationFrameRowBucketLimit(UINT32_MAX) == 1024u);
 	assert(SparkSpeculationFrameContextBucket(1u) == 0u && SparkSpeculationFrameContextBucket(2048u) == 0u && SparkSpeculationFrameContextBucket(4096u) == 1u);
 	assert(SparkSpeculationFrameContextBucket(1u << 30) == SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS - 1u);
+	assert(SparkSpeculationFrameContextBucket(UINT32_MAX) == SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS - 1u);
+	assert(SparkCeilDivU32(0u,16u) == 0u && SparkCeilDivU32(5u,0u) == 0u && SparkCeilDivU32(0xFFFFFFFFu,16u) == 0x10000000u);
+	assert(SparkCeilDivU64(0u,16u) == 0u && SparkCeilDivU64(5u,0u) == 0u && SparkCeilDivU64(UINT64_MAX,16u) == 0x1000000000000000ull);
 }
 
 static void TestHazard(void)

@@ -66,6 +66,11 @@ static void TestLayoutRefusals(void)
 	assert(SparkSpeculationTreeLayoutBuild(forward,tokens,5u,10u,1u,&layout) != SPARK_STATUS_OK);
 	parents[0] = 0u;
 	assert(SparkSpeculationTreeLayoutBuild(parents,tokens,5u,10u,1u,&layout) != SPARK_STATUS_OK);
+	{
+		const uint32_t fork3[3] = { NONE, 0u, 0u }, tok3[3] = { 1u, 2u, 3u };
+		assert(SparkSpeculationTreeLayoutBuild(fork3,tok3,3u,UINT32_MAX - 100u,256u,&layout) == SPARK_STATUS_CAPACITY_EXCEEDED);
+		assert(SparkSpeculationTreeLayoutBuild(fork3,tok3,3u,0u,UINT32_MAX,&layout) == SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
 }
 
 static void TestResolvePathPicksDeepestAcceptedBranch(void)
