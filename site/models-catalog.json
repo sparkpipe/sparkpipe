@@ -558,8 +558,8 @@
       "drafter_html": "Context lookup",
       "drafter_html_ko": "컨텍스트 조회",
       "drafter": "Context lookup",
-      "status": "Driver + Packer Ready · Packed",
-      "status_ko": "드라이버·패커 준비 완료 · 패킹 완료",
+      "status": "Live on 16× GB10 (Verified) · Packed",
+      "status_ko": "16× GB10 라이브 검증 완료 · 패킹 완료",
       "context": "256K"
     },
     {
