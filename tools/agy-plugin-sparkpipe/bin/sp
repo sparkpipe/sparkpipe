@@ -1,2 +1,12 @@
 #!/bin/sh
-exec python3 "$(dirname "$0")/sparkpipe_mcp.py" "$@"
+SCRIPT="$0"
+while [ -L "$SCRIPT" ]; do
+  DIR="$(cd -P "$(dirname "$SCRIPT")" && pwd)"
+  LINK="$(readlink "$SCRIPT")"
+  case "$LINK" in
+    /*) SCRIPT="$LINK" ;;
+    *) SCRIPT="$DIR/$LINK" ;;
+  esac
+done
+DIR="$(cd -P "$(dirname "$SCRIPT")" && pwd)"
+exec python3 "$DIR/sparkpipe_mcp.py" "$@"
