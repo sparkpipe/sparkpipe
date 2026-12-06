@@ -2167,15 +2167,30 @@ static uint32_t SparkTokenizerSequenceMatchAt(const char *text, uint32_t end, ui
     return last_start;
 }
 
-static uint32_t SparkTokenizerRightDigitGroupEnd(const char *text, uint32_t text_bytes, uint32_t next, uint32_t *end_out) {
+static uint32_t SparkTokenizerIsDecimalDigit(uint32_t cp) {
+    static const uint32_t kNd10[70] = {
+        0x660u,0x6F0u,0x7C0u,0x966u,0x9E6u,0xA66u,0xAE6u,0xB66u,0xBE6u,0xC66u,0xCE6u,0xD66u,0xDE6u,0xE50u,0xED0u,0xF20u,
+        0x1040u,0x1090u,0x17E0u,0x1810u,0x1946u,0x19D0u,0x1A80u,0x1A90u,0x1B50u,0x1BB0u,0x1C40u,0x1C50u,0xA620u,0xA8D0u,
+        0xA900u,0xA9D0u,0xA9F0u,0xAA50u,0xABF0u,0xFF10u,0x104A0u,0x10D30u,0x10D40u,0x11066u,0x110F0u,0x11136u,0x111D0u,
+        0x112F0u,0x11450u,0x114D0u,0x11650u,0x116C0u,0x116D0u,0x116DAu,0x11730u,0x118E0u,0x11950u,0x11BF0u,0x11C50u,0x11D50u,
+        0x11DA0u,0x11F50u,0x16130u,0x16A60u,0x16AC0u,0x16B50u,0x16D70u,0x1CCF0u,0x1E140u,0x1E2F0u,0x1E4F0u,0x1E5F1u,0x1E950u,0x1FBF0u
+    };
+    uint32_t lo = 0u, hi = 70u;
+    if (cp < 0x80u) return (cp >= '0' && cp <= '9') ? 1u : 0u;
+    if (cp >= 0x1D7CEu && cp <= 0x1D7FFu) return 1u;
+    while (lo < hi) { uint32_t mid = (lo + hi) >> 1u; if (kNd10[mid] <= cp) lo = mid + 1u; else hi = mid; }
+    return lo > 0u && cp - kNd10[lo - 1u] < 10u ? 1u : 0u;
+}
+
+static uint32_t SparkTokenizerRightDigitGroupEnd(const char *text, uint32_t text_bytes, uint32_t next, uint32_t nd_only, uint32_t is_nd, uint32_t *end_out) {
     uint32_t count = 1u, ends[3] = { next, next, next }, cursor = next, cp, klass;
     while (cursor < text_bytes) {
         if ((klass = SparkTokenizerSequenceClassAt(text, text_bytes, cursor, &next, &cp)) == 0u) return 0u;
-        if (klass != SPARK_UNICODE_CLASS_NUMBER) break;
+        if (klass != SPARK_UNICODE_CLASS_NUMBER || (nd_only != 0u && SparkTokenizerIsDecimalDigit(cp) != is_nd)) break;
         if (count < 3u) ends[count] = next;
         count += 1u; cursor = next;
     }
-    *end_out = ends[(count - 1u) % 3u]; return 1u;
+    *end_out = (nd_only == 0u || is_nd != 0u) ? ends[(count - 1u) % 3u] : cursor; return 1u;
 }
 
 static uint32_t SparkTokenizerFindNextDigitIdeographPiece(const char *text, uint32_t text_bytes, uint32_t position,
@@ -2185,7 +2200,7 @@ static uint32_t SparkTokenizerFindNextDigitIdeographPiece(const char *text, uint
     if (klass == 0u) return 0u;
     *piece_start_out = position;
     if (klass == SPARK_UNICODE_CLASS_NUMBER) {
-        if (right_digits != 0u) { if (!SparkTokenizerRightDigitGroupEnd(text, text_bytes, next, &bound)) return 0u; *piece_bytes_out = bound - position; return 1u; }
+        if (right_digits != 0u) { if (!SparkTokenizerRightDigitGroupEnd(text, text_bytes, next, 1u, SparkTokenizerIsDecimalDigit(code_point), &bound)) return 0u; *piece_bytes_out = bound - position; return 1u; }
         bound = next;
         for (count = 1u; count < SPARK_TOKENIZER_SEQUENCE_DIGIT_GROUP && bound < text_bytes &&
             SparkTokenizerSequenceClassAt(text, text_bytes, bound, &cursor, &code_point) == SPARK_UNICODE_CLASS_NUMBER;
@@ -2291,7 +2306,7 @@ static uint32_t SparkTokenizerFindNextIdeographPhrasePiece(const char *text, uin
         return 1u;
     }
     if (klass == SPARK_UNICODE_CLASS_NUMBER) {
-        if (!SparkTokenizerRightDigitGroupEnd(text, text_bytes, next, &end)) return 0u;
+        if (!SparkTokenizerRightDigitGroupEnd(text, text_bytes, next, 0u, 1u, &end)) return 0u;
         *piece_bytes_out = end - position;
         return 1u;
     }

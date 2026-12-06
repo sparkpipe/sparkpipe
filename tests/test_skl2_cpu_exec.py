@@ -662,6 +662,7 @@ def main():
     checked += _test_wave5_tails_and_shared_w1()
     checked += _test_wave7_long_context_u64_strides()
     checked += _test_wave8_tp_sum_ranks_and_1m_prefill_strides()
+    checked += _test_wave9_sentinel_bounds_64bit_strides_ink2_and_muse()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -1363,6 +1364,114 @@ def _test_wave8_tp_sum_ranks_and_1m_prefill_strides():
         mm_s.close()
     print("  PASS wave8 tp_sum_ranks_f32 odd/2B-aligned + >4GiB 1M-prefill strides CPU-exec")
     return 5
+
+
+def _test_wave9_sentinel_bounds_64bit_strides_ink2_and_muse():
+    import mmap
+    _, w9fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/stage_mem.skl2", ["k3_fill_dense_selected_256", "g5n_pool_permute_256", "glm52_index_pack_direct_256"]),
+        ("skl2/kernels/attention.skl2", ["gqa_split_reduce_sigmoid_gate_pdl_exact_bf16"]),
+        ("skl2/kernels/indexer.skl2", ["index_local_topk_pack_256", "idx_shard_pack_256"]),
+        ("skl2/kernels/inkling2.skl2", ["ink2_kv1_gqa_rel_sink_prefill"]),
+        ("skl2/kernels/muse_spark.skl2", ["ms_post_ffn_gather_res_next_norm_256", "draft_ms_embed_to_f32_256"]),
+    ])
+
+    seq_b, seq_p = make_u32_buf([0, 0xFFFFFFFF])
+    ctx_b, ctx_p = make_u32_buf([3])
+    pos_b, pos_p = make_u32_buf([2, 0xFFFFFFFF])
+    sel_b, sel_p = make_u32_buf([777] * 8)
+    w9fns["k3_fill_dense_selected_256"](2, 1, 1, 0, seq_p, ctx_p, pos_p, sel_p, 4)
+    assert list(sel_b) == [0, 1, 2, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF]
+
+    part_b, part_p = make_f32_buf([0.0] * (2 * 12 * 24 * 260))
+    aloc_b, aloc_p = make_bf16_buf([0.0] * (2 * 1792 * 8))
+    mout_b, mout_p = make_bf16_buf([-9.0] * (2 * 24 * 256))
+    mout_sent = read_bf16_buf(mout_b)[24 * 256]
+    w9fns["gqa_split_reduce_sigmoid_gate_pdl_exact_bf16"](3, 2, 1, 0, part_p, aloc_p, seq_p, ctx_p, 0, mout_p, 2)
+    assert read_bf16_buf(mout_b)[24 * 256] == mout_sent
+
+    emb_in, emb_in_p = make_bf16_buf([1.5, -2.0, 0.25, 3.5, -4.5, 6.0, 7.25, 88.0])
+    emb_in_f = read_bf16_buf(emb_in)
+    emb_out, emb_out_p = make_f32_buf([-111.0] * 8)
+    w9fns["draft_ms_embed_to_f32_256"](1, 1, 1, 0, emb_in_p, emb_out_p, 7)
+    assert_close("draft_ms_embed_to_f32_256_tail7", list(emb_out), emb_in_f[:7] + [-111.0], atol=1e-6, rtol=1e-6)
+
+    lstr = (1 << 29) + 4
+    off_p = 2 * lstr * 4
+    assert off_p > (1 << 32)
+    mm_p = mmap.mmap(-1, off_p + 256)
+    try:
+        pp = ctypes.addressof(ctypes.c_char.from_buffer(mm_p))
+        mm_p[16:32] = struct.pack("<4I", 9, 9, 9, 9)
+        mm_p[off_p:off_p + 16] = struct.pack("<4I", 101, 202, 303, 404)
+        pseq_b, pseq_p = make_u32_buf([0, 0, 0, 0xFFFFFFFF])
+        pctx_b, pctx_p = make_u32_buf([64])
+        pdst_b, pdst_p = make_u32_buf([999] * 16)
+        w9fns["g5n_pool_permute_256"](4, 1, 1, 0, pp, pdst_p, 4, lstr, 0, 1, pseq_p, pctx_p, 0, 8, 1, 0)
+        assert list(pdst_b)[8:12] == [101, 202, 303, 404]
+        assert list(pdst_b)[12:16] == [999, 999, 999, 999]
+    finally:
+        mm_p.close()
+
+    sstr = (1 << 31) + 4
+    off_sc = 2 * sstr * 4
+    assert (2 * sstr) > (1 << 32)
+    mm_sc = mmap.mmap(-1, off_sc + 64)
+    try:
+        scp = ctypes.addressof(ctypes.c_char.from_buffer(mm_sc))
+        mm_sc[32:40] = struct.pack("<2f", -5.0, -5.0)
+        mm_sc[off_sc:off_sc + 8] = struct.pack("<2f", 2.5, float("-inf"))
+        lsel_b, lsel_p = make_u32_buf([0, 1, 0, 1, 0, 1])
+        cand2_b = (ctypes.c_uint32 * 12)()
+        w9fns["idx_shard_pack_256"](3, 1, 1, 0, scp, lsel_p, ctypes.addressof(cand2_b), sstr, 2, 2, 1, 1)
+        s_u0, p_u0, s_u1, p_u1 = list(cand2_b)[8:12]
+        assert abs(struct.unpack("<f", struct.pack("<I", s_u0))[0] - 2.5) < 1e-6 and p_u0 == 1 and p_u1 == 0xFFFFFFFF
+    finally:
+        mm_sc.close()
+
+    dsc_b, dsc_p = make_f32_buf([float("-inf"), 3.25, 1.5, float("-inf")])
+    dcd_b = (ctypes.c_uint32 * 8)()
+    w9fns["glm52_index_pack_direct_256"](1, 2, 1, 0, 2, 1, 1, dsc_p, 2, 2, ctypes.addressof(dcd_b))
+    assert list(dcd_b)[1] == 0xFFFFFFFF and list(dcd_b)[3] == 3 and list(dcd_b)[5] == 1 and list(dcd_b)[7] == 0xFFFFFFFF
+
+    tap_str = (1 << 30) + 16
+    off_tap = 2 * tap_str * 2
+    assert off_tap > (1 << 32)
+    mm_tap = mmap.mmap(-1, off_tap + 256)
+    try:
+        tapp = ctypes.addressof(ctypes.c_char.from_buffer(mm_tap))
+        g_b, g_p = make_bf16_buf([1.0] * (3 * 16))
+        nw_b, nw_p = make_f32_buf([0.0] * 16)
+        rab_b, rab_p = make_f32_buf([1.0] * 16 + [1.0] * 16)
+        sf_b, sf_p = make_f32_buf([2.0] * (3 * 16))
+        nxw_b, nxw_p = make_f32_buf([1.0] * 16)
+        out_ms, out_ms_p = make_bf16_buf([0.0] * (3 * 16))
+        w9fns["ms_post_ffn_gather_res_next_norm_256"](3, 1, 1, 0, g_p, nw_p, rab_p, sf_p, nxw_p, out_ms_p, tapp, 3, 1, 16, 1e-6, 1e-6, 0.0, tap_str)
+        tap_u16 = struct.unpack_from("<4H", mm_tap, off_tap)
+        tap_f = [struct.unpack("<f", struct.pack("<I", u << 16))[0] for u in tap_u16]
+        assert all(abs(v - 3.0) < 0.05 for v in tap_f), f"ms tap >4GiB got {tap_f}"
+    finally:
+        mm_tap.close()
+
+    ikv_buf = (ctypes.c_uint16 * 512)(*([f32_to_bf16_u16(1.0)] * 512))
+    iptbl_b, iptbl_p = make_u32_buf([0, 0xFFFFFFFF])
+    ikv_view = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIIIII", ikv_view, 0, ctypes.addressof(ikv_buf), iptbl_p, 2, 1, 1, 1, 1024, 0, 1, 0)
+    struct.pack_into("<III", ikv_view, 40, 1, 0, 1)
+    iq_b, iq_p = make_bf16_buf([0.5] * (2 * 3 * 128))
+    ir_b, ir_p = make_bf16_buf([0.0] * (2 * 3 * 16))
+    irp_b, irp_p = make_f32_buf([0.0] * (3 * 16 * 32))
+    isk_b, isk_p = make_bf16_buf([0.0] * (2 * 3))
+    igt_b, igt_p = make_bf16_buf([2.0] * (2 * 3 * 128))
+    isq_b, isq_p = make_u32_buf([0, 0xFFFFFFFF])
+    icl_b, icl_p = make_u32_buf([2])
+    ipos_b, ipos_p = make_u32_buf([1, 0xFFFFFFFF])
+    iout_b, iout_p = make_bf16_buf([0.0] * (2 * 3 * 128))
+    w9fns["ink2_kv1_gqa_rel_sink_prefill"](1, 1, 1, 0, ctypes.byref(ikv_view), iq_p, ir_p, irp_p, isk_p, igt_p, isq_p, icl_p, ipos_p, iout_p, 2, 0, 16, 0.0883883476)
+    iout_f = read_bf16_buf(iout_b)
+    assert all(math.isfinite(v) for v in iout_f) and max(abs(v) for v in iout_f[:128]) > 0.1
+    print("  PASS wave9 sentinel 0xFFFFFFFF guards, >4GiB 64-bit strides, Inkling2 KV tile zeroing, and MuseSpark tail/tap CPU-exec")
+    return 8
 
 
 if __name__ == "__main__":

@@ -563,6 +563,15 @@ static inline SparkStatus BeamArrange(void *model)
 	return SPARK_STATUS_OK;
 }
 
+static inline SparkStatus BeamUpload(void *model)
+{
+	BeamState *s = (BeamState *)model;
+	if ( SparkGpuMemcpy(s->rope_turns, s->rope_host, sizeof(s->rope_host), SPARK_GPU_COPY_HOST_TO_DEVICE) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	s->rope_uploaded = 1u;
+	return SPARK_STATUS_OK;
+}
+
 static inline uint32_t BeamReportFields(const void *model, CudaStageReportField *fields)
 {
 	const BeamState *s = (const BeamState *)model;
@@ -596,7 +605,7 @@ static const SparkGpuStageSpec kBeamSpec = {
 	BEAM_TAG, BEAM_REPORT_TAG, 0, BEAM_TP, BEAM_HIDDEN, BEAM_VOCAB, BEAM_LAYERS, BEAM_EPS,
 	BEAM_PACK_ALIGNMENT, 1u, 1u, (uint32_t)sizeof(BeamState), SPARK_STATUS_UNSUPPORTED, kBeamKv, 2u,
 	BeamAccepts, BeamPrepare, BeamConfigCheck, BeamShapeFn, BeamPlan, BeamHead, BeamGlobalTensors, BeamLayerTensors, 0, BeamBindRefusal,
-	BeamArrange, 0, 0, 0, BeamReportFields, 0, 0, BeamLaneSharedCopy, 0, 0
+	BeamArrange, BeamUpload, 0, 0, BeamReportFields, 0, 0, BeamLaneSharedCopy, 0, 0
 };
 
 static inline SparkStatus BeamOpen(const SparkStageRunnerModelOpen *request, void **model, SparkStageRunnerModelGeometry *geometry)

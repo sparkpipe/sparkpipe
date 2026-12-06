@@ -286,7 +286,7 @@ static inline SparkStatus MsRunMoe(MuseSparkState *s, uint32_t layer_idx, const 
 	const float next_center = is_last ? 0.0f : 1.0f;
 	if ( MuseSparkSkl2_ms_post_ffn_gather_res_next_norm_256(rows, 1u, 1u, 0u, 1u, stream,
 		post_src, L->post_ffn_norm, L->ffn_res_ab, s->stream_f32, next_w, next_dst, tap_dst,
-		rows, tp, post_cols, MS_POST_EPS, MS_RMS_EPS, next_center, (uint32_t)s->tap_stride) != SPARK_GPU_SUCCESS )
+		rows, tp, post_cols, MS_POST_EPS, MS_RMS_EPS, next_center, s->tap_stride) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }
@@ -493,7 +493,16 @@ static inline SparkStatus MsUploadFn(void *model)
 	MuseSparkState *s = (MuseSparkState *)model;
 	for ( uint32_t p = 0u; p < MS_HEAD_DIM / 2u; ++p )
 		s->inv_freq_host[p] = (float)(1.0 / pow(MS_ROPE_THETA, 2.0 * (double)p / (double)MS_HEAD_DIM));
-	s->tables_uploaded = 0u;
+	if ( SparkGpuMemcpy(s->inv_freq, s->inv_freq_host, sizeof(s->inv_freq_host), SPARK_GPU_COPY_HOST_TO_DEVICE) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	const uint64_t rtk = (uint64_t)MsBaseC(s)->max_rows * MS_TOP_K;
+	float *ones = (float *)malloc((size_t)(rtk * sizeof(float)));
+	if ( !ones ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	for ( uint64_t i = 0u; i < rtk; ++i ) ones[i] = 1.0f;
+	const SparkGpuError oe = SparkGpuMemcpy(s->ones_f32, ones, (size_t)(rtk * sizeof(float)), SPARK_GPU_COPY_HOST_TO_DEVICE);
+	free(ones);
+	if ( oe != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	s->tables_uploaded = 1u;
 	return SPARK_STATUS_OK;
 }
 
