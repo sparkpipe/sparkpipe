@@ -54,6 +54,8 @@ SparkStatus SparkNvrmProgramLoad(SparkNvrmGpu *gpu, const uint8_t *blob, uint64_
 		status = SparkNvrmCubinRelocate(&program->cubin,program->code.address,program->code.cpu,owner);
 		for (index = 0u; index < program->cubin.kernel_count; index++)
 			stack = program->cubin.kernels[index].stack_bytes > stack ? program->cubin.kernels[index].stack_bytes : stack;
+		if ( status == SPARK_STATUS_OK && stack > UINT32_MAX - SPARK_NVRM_LOCAL_EXTRA_BYTES )
+			status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"library_load",owner,0,"the kernel stack bytes overflow local memory");
 		if ( status == SPARK_STATUS_OK )
 			status = SparkNvrmEnsureLocalMemory(gpu,stack + SPARK_NVRM_LOCAL_EXTRA_BYTES,owner);
 	}
@@ -250,7 +252,9 @@ static SparkStatus LaunchCheck(const SparkNvrmGpu *gpu, const SparkNvrmLaunchReq
 	}
 	LAUNCH_TRY(SparkNvrmKernelRunnable(request->kernel,owner));
 	LAUNCH_TRY(SparkNvrmLaunchClusterShape(request,cluster,owner));
-	if ( gpu->local_bytes_per_thread < request->kernel->stack_bytes + SPARK_NVRM_LOCAL_EXTRA_BYTES ) {
+	if ( request->dynamic_shared_bytes > UINT32_MAX - request->kernel->shared_bytes )
+		return(LaunchRefuse(owner,"dynamic shared memory overflows 32-bit shared_bytes"));
+	if ( (uint64_t)gpu->local_bytes_per_thread < (uint64_t)request->kernel->stack_bytes + SPARK_NVRM_LOCAL_EXTRA_BYTES ) {
 		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"kernel_launch",owner,0,
 			"the kernel needs more local memory than its program provisioned");
 		SPARK_FAIL(status);

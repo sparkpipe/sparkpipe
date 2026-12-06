@@ -278,8 +278,12 @@ SparkStatus SparkNvrmEnsureLocalMemory(SparkNvrmGpu *gpu, uint32_t bytes_per_thr
 			"per-thread local memory grew more times than the device keeps retired allocations for");
 		SPARK_FAIL(status);
 	}
-	per_thread = ChannelRound(bytes_per_thread > 2u * gpu->local_bytes_per_thread ? bytes_per_thread : 2u * gpu->local_bytes_per_thread,
+	per_thread = ChannelRound((uint64_t)bytes_per_thread > 2ull * gpu->local_bytes_per_thread ? (uint64_t)bytes_per_thread : 2ull * gpu->local_bytes_per_thread,
 		CHANNEL_LOCAL_THREAD_ALIGN);
+	if ( per_thread > UINT32_MAX ) {
+		const SparkStatus status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"library_load",owner,0,"per-thread local memory overflows 32 bits");
+		SPARK_FAIL(status);
+	}
 	per_tpc = ChannelRound(ChannelRound(per_thread * 32u,CHANNEL_LOCAL_WARP_ALIGN) * gpu->warps_per_sm * gpu->sms_per_tpc,CHANNEL_LOCAL_TPC_ALIGN);
 	total = ChannelRound(per_tpc * gpu->tpcs_per_gpc * gpu->gpcs,CHANNEL_LOCAL_TOTAL_ALIGN);
 	CHANNEL_TRY(SparkNvrmMemoryAllocate(gpu,total,SPARK_NVRM_MEMORY_SYSTEM,&grown,owner));

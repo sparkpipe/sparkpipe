@@ -37,12 +37,12 @@ static inline SparkStatus SparkReportError(char *error_buffer, uint32_t error_bu
 
 static inline uint32_t SparkCeilDivU32(uint32_t numerator, uint32_t denominator)
 {
-	return denominator == 0u ? 0u : (numerator + denominator - 1u) / denominator;
+	return (denominator == 0u || numerator == 0u) ? 0u : 1u + (numerator - 1u) / denominator;
 }
 
 static inline uint64_t SparkCeilDivU64(uint64_t numerator, uint64_t denominator)
 {
-	return denominator == 0u ? 0u : (numerator + denominator - 1u) / denominator;
+	return (denominator == 0u || numerator == 0u) ? 0u : 1u + (numerator - 1u) / denominator;
 }
 
 static inline uint64_t SparkHashBytes(uint64_t hash,const void *data,uint32_t data_bytes)

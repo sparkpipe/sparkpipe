@@ -6225,7 +6225,228 @@ def test_wave5_wide_sass_and_issue_regressions():
         subprocess.run([str(c_bin)], check=True)
 
 
+def test_wave6_sass_cse_nvrm_prefill_and_pack_regressions():
+    # 1. Wave 6 SM121 SASS codegen optimizations:
+    #    - wide displacement chaining across OP_IMAD_WIDE_R (p1 folds +16 into LDG offset, 1x IMAD.WIDE.R)
+    #    - commutative integer & wide CSE (x*y+z == y*x+z, mul_wide_u32(x,y) == mul_wide_u32(y,x))
+    #    - rd_sub live-after SHF_L_I -> IMAD.WIDE.I -> ISETP_I cascade (0x SHF.L emitted)
+    sec_wdisp, _ = compile_src(
+        "kernel[32, 32] wide_disp_imad_r(global u32* base, global u32* out0, global u32* out1, u32 row, u32 stride, u32 col) {\n"
+        "    reg u64 p0 = ptr_add(base, mul_wide_u32(row, stride) + u32_to_u64(col), 4);\n"
+        "    reg u64 p1 = ptr_add(base, mul_wide_u32(row, stride) + u32_to_u64(col + 4), 4);\n"
+        "    stg32(out0, ldg32_stream(p0));\n"
+        "    stg32(out1, ldg32_stream(p1));\n"
+        "}\n"
+    )
+    wdisp_ins = sec_wdisp[0][1]
+    assert sum(1 for lo, _ in wdisp_ins if (lo & 0xFFFF) == 0x7225) == 1, wdisp_ins
+
+    sec_cse, _ = compile_src(
+        "kernel[32, 32] comm_int_wide_cse(global u64* out64, global u32* out32, u32 x, u32 y, u32 z) {\n"
+        "    reg u32 a = x * y + z;\n"
+        "    reg u32 b = y * x + z;\n"
+        "    reg u64 w0 = mul_wide_u32(x, y);\n"
+        "    reg u64 w1 = mul_wide_u32(y, x);\n"
+        "    stg32(out32, a ^ b);\n"
+        "    stg64(out64, w0 + w1);\n"
+        "}\n"
+    )
+    cse_ins = sec_cse[0][1]
+    assert sum(1 for lo, _ in cse_ins if (lo & 0xFFFF) == 0x7224) <= 1, cse_ins
+    assert sum(1 for lo, _ in cse_ins if (lo & 0xFFFF) == 0x7225) == 1, cse_ins
+
+    sec_la, _ = compile_src(
+        "kernel[64, 32] wide_live_after_shf(global u32* src, global u32* dst) {\n"
+        "    reg u32 idx = tid_x() << 2;\n"
+        "    stg32(ptr_add(dst, u32_to_u64(idx), 4), ldg32_stream(ptr_add(src, u32_to_u64(idx), 4)) + tid_x());\n"
+        "}\n"
+    )
+    la_ins = sec_la[0][1]
+    assert all((lo & 0xFFF) != 0x819 for lo, _ in la_ins), la_ins
+    assert sum(1 for lo, _ in la_ins if (lo & 0xFFFF) == 0x7825 and ((lo >> 32) & 0xFFFFFFFF) == 16) == 2, la_ins
+
+    # 2. C11 ASan/UBSan verification for #2669, #2668, and #2672.
+    if not (ROOT / "build" / "skl2_allreduce_embedded.h").is_file():
+        subprocess.run(["make", "-j4", "build/skl2_allreduce_embedded.h"], cwd=str(ROOT), check=True)
+    nvl_txt = (ROOT / "runtime" / "device" / "nvrm" / "nvrm_launch.c").read_text(encoding="utf-8")
+    nvc_txt = (ROOT / "runtime" / "device" / "nvrm" / "nvrm_channel.c").read_text(encoding="utf-8")
+    assert "request->dynamic_shared_bytes > UINT32_MAX - request->kernel->shared_bytes" in nvl_txt
+    assert "stack > UINT32_MAX - SPARK_NVRM_LOCAL_EXTRA_BYTES" in nvl_txt
+    assert "if ( per_thread > UINT32_MAX )" in nvc_txt
+
+    with tempfile.TemporaryDirectory() as tmp:
+        td = pathlib.Path(tmp)
+        cc = os.environ.get("CC", "cc")
+        # Probe A: pass_prefill.h (#2668) + NVRM LaunchDescribe (#2669)
+        pref_src = td / "wave6_prefill_nvrm.c"
+        pref_bin = td / "wave6_prefill_nvrm"
+        pref_src.write_text(
+            "#include <fcntl.h>\n"
+            "#include <sys/mman.h>\n"
+            "#include <unistd.h>\n"
+            "#ifndef O_DIRECT\n"
+            "#define O_DIRECT 0\n"
+            "#endif\n"
+            "#ifndef MADV_HUGEPAGE\n"
+            "#define MADV_HUGEPAGE 0\n"
+            "#endif\n"
+            "#ifndef POSIX_FADV_DONTNEED\n"
+            "#define POSIX_FADV_DONTNEED 0\n"
+            "static inline int posix_fadvise(int fd, off_t o, off_t l, int a) { (void)fd; (void)o; (void)l; (void)a; return 0; }\n"
+            "#endif\n"
+            '#include "inference/runner/pass_prefill.h"\n'
+            '#include "runtime/device/nvrm/nvrm_launch.h"\n'
+            '#include "runtime/device/device_backend.h"\n'
+            "SparkStatus SparkDeviceRecordError(SparkStatus s, const char *op, const char *own, int32_t d, const char *t) {\n"
+            "    (void)op; (void)own; (void)d; (void)t; return s;\n"
+            "}\n"
+            "SparkStatus SparkNvrmMemoryAllocate(SparkNvrmGpu *g, uint64_t b, SparkNvrmMemoryKind k, SparkNvrmMemory *m, const char *o) {\n"
+            "    (void)g; (void)b; (void)k; (void)m; (void)o; return SPARK_STATUS_OK;\n"
+            "}\n"
+            "void SparkNvrmMemoryRelease(SparkNvrmGpu *g, SparkNvrmMemory *m) { (void)g; (void)m; }\n"
+            "SparkStatus SparkNvrmEnsureLocalMemory(SparkNvrmGpu *g, uint32_t b, const char *o) { (void)g; (void)b; (void)o; return SPARK_STATUS_OK; }\n"
+            "SparkStatus SparkNvrmBindLocalMemory(SparkNvrmGpu *g, SparkNvrmChannel *c, const char *o) { (void)g; (void)c; (void)o; return SPARK_STATUS_OK; }\n"
+            "uint32_t SparkNvrmMethodHeader(uint32_t s, uint32_t m, uint32_t c) { return (s << 13) | (c << 16) | (m >> 2); }\n"
+            "void SparkNvrmWaitIdleWords(uint32_t *w) { w[0] = 0; w[1] = 0; }\n"
+            "SparkStatus SparkNvrmPushWords(SparkNvrmChannel *c, const uint32_t *w, uint32_t n, const char *o) { (void)c; (void)w; (void)n; (void)o; return SPARK_STATUS_OK; }\n"
+            "SparkStatus SparkNvrmOpBegin(SparkNvrmChannel *c, SparkNvrmEngine e, const char *o) { (void)c; (void)e; (void)o; return SPARK_STATUS_OK; }\n"
+            "SparkStatus SparkNvrmOpBeginLatched(SparkNvrmChannel *c, const char *o) { (void)c; (void)o; return SPARK_STATUS_OK; }\n"
+            "SparkStatus SparkNvrmOpEnd(SparkNvrmGpu *g, SparkNvrmChannel *c, SparkNvrmEngine e, uint64_t *v, const char *o) { (void)g; (void)c; (void)e; (void)v; (void)o; return SPARK_STATUS_OK; }\n"
+            "void SparkNvrmOpAbandon(SparkNvrmChannel *c) { (void)c; }\n"
+            "SparkStatus SparkWeightdLazyPackSlice(const SparkWeightdLazyPack *lp, uint64_t s, uint64_t b, const void **o) {\n"
+            "    (void)lp; (void)s; (void)b; *o = 0; return SPARK_STATUS_IO_ERROR;\n"
+            "}\n"
+            "SparkGpuError SparkGpuLaunchArgs(const void *bk, const uint8_t *cb, uint64_t cbb, const char *mf, uint64_t mfb, const char *const *nm, uint32_t kc,\n"
+            "    uint32_t ki, uint32_t gx, uint32_t gy, uint32_t gz, uint32_t bx, uint32_t by, uint32_t bz, uint32_t dep, size_t sh, SparkGpuStream sm, const SparkGpuArg *a, uint32_t ac) {\n"
+            "    (void)bk; (void)cb; (void)cbb; (void)mf; (void)mfb; (void)nm; (void)kc; (void)ki; (void)gx; (void)gy; (void)gz; (void)bx; (void)by; (void)bz; (void)dep; (void)sh; (void)sm; (void)a; (void)ac;\n"
+            "    return SPARK_GPU_SUCCESS;\n"
+            "}\n"
+            "SparkGpuError SparkGpuMalloc(void **p, size_t b) { *p = calloc(1, b ? b : 1); return *p ? SPARK_GPU_SUCCESS : SPARK_GPU_ERROR_UNKNOWN; }\n"
+            "SparkGpuError SparkGpuFree(void *p) { free(p); return SPARK_GPU_SUCCESS; }\n"
+            "SparkGpuError SparkGpuMemset(void *p, int v, size_t b) { memset(p, v, b); return SPARK_GPU_SUCCESS; }\n"
+            "SparkGpuError SparkGpuMemcpyAsync(void *d, const void *s, size_t b, SparkGpuCopyKind k, SparkGpuStream sm) { (void)k; (void)sm; memcpy(d, s, b); return SPARK_GPU_SUCCESS; }\n"
+            "SparkGpuError SparkGpuMemcpy2DAsync(void *d, size_t dp, const void *s, size_t sp, size_t w, size_t h, SparkGpuCopyKind k, SparkGpuStream sm) { (void)d; (void)dp; (void)s; (void)sp; (void)w; (void)h; (void)k; (void)sm; return SPARK_GPU_SUCCESS; }\n"
+            "SparkGpuError SparkGpuStreamSynchronize(SparkGpuStream s) { (void)s; return SPARK_GPU_SUCCESS; }\n"
+            "static SparkStatus DummyRound(void *c, SparkDeviceQueue *s, uint32_t op, uint32_t who, uint32_t cnt, uint32_t re, const void *snd, void *rcv) {\n"
+            "    (void)c; (void)s; (void)op; (void)who; (void)cnt; (void)re; (void)snd; (void)rcv; return SPARK_STATUS_OK;\n"
+            "}\n"
+            "int main(void) {\n"
+            "    (void)SPARK_WEIGHTD_ATTACH_TIMEOUT_DEFAULT_NS;\n"
+            "    SparkStageRunnerServices sv = {0}; sv.round = DummyRound;\n"
+            "    LmPassRoundContext rd = {0}; rd.services = &sv; rd.status = SPARK_STATUS_OK; rd.row_elements = 64u; rd.max_rows = 4u;\n"
+            "    LmPassRound(&rd, 0, 0u, 2u, 0u, 0, 0); assert(rd.status == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    rd.status = SPARK_STATUS_OK; rd.row_elements = 0u;\n"
+            "    LmPassRound(&rd, 0, 0u, 2u, 64u, 0, 0); assert(rd.status == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    LmPass p = {0}; p.pack_file_bytes = 8192u; p.tag = \"w6\";\n"
+            "    uint32_t hbuf[4] = {0}; p.health = hbuf; p.layers = 1u;\n"
+            "    assert(LmPassHealth(&p, 0u) == SPARK_STATUS_OK);\n"
+            "    assert(LmPassAllocBytes(&p, (UINT64_MAX / 4u) + 1u, 4u) == 0);\n"
+            "    assert(LmPassReadOwn(&p, 4096u, UINT64_MAX - 2047u, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    assert(LmPassCopyTensor(&p, 4096u, UINT64_MAX - 100u, 0u, 16u, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    assert(LmPassPreadSpan(-1, UINT64_MAX - 8u, 16u, 0, 4096u) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    LmPassTensor bad_t = { 4096u, UINT64_MAX - 100u, 0u, 0u }, exp_t = { 4096u, 8192u, 1u, 0u };\n"
+            "    SparkPackWindowLayer rg;\n"
+            "    assert(LmPassLayerRanges(&bad_t, 1u, &rg) == -1);\n"
+            "    assert(LmPassLayerRanges(&exp_t, 1u, &rg) == 0 && rg.dense_count == 0u && rg.experts.bytes == 8192u);\n"
+            "    SparkNvrmGpu gpu; memset(&gpu, 0, sizeof(gpu)); gpu.warps_per_sm = 48u; gpu.sass_version = 0x121u; gpu.local_bytes_per_thread = 1024u;\n"
+            "    SparkNvrmProgram prog; memset(&prog, 0, sizeof(prog)); prog.code.address = 0x100000ull;\n"
+            "    SparkNvrmCubinKernel ker; memset(&ker, 0, sizeof(ker)); snprintf(ker.name, sizeof(ker.name), \"k\");\n"
+            "    ker.code_bytes = 64u; ker.registers = 32u; ker.shared_bytes = 4096u;\n"
+            "    alignas(256) uint8_t slot[1024]; memset(slot, 0, sizeof(slot));\n"
+            "    SparkNvrmLaunchRequest req; memset(&req, 0, sizeof(req));\n"
+            "    req.kernel = &ker; req.grid[0] = req.grid[1] = req.grid[2] = 1u; req.block[0] = 32u; req.block[1] = req.block[2] = 1u;\n"
+            "    req.slot = slot; req.slot_address = 0x200000ull; req.slot_bytes = sizeof(slot);\n"
+            "    req.dynamic_shared_bytes = 0xFFFFF800u;\n"
+            "    assert(SparkNvrmLaunchDescribe(&gpu, &prog, &req, \"t\") == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    req.dynamic_shared_bytes = 0u; ker.stack_bytes = UINT32_MAX - 4u; ker.frame_bytes = ker.stack_bytes;\n"
+            "    assert(SparkNvrmLaunchDescribe(&gpu, &prog, &req, \"t\") == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                f"-I{ROOT}", f"-I{ROOT}/include", f"-I{ROOT}/src", f"-I{ROOT}/build",
+                f"-I{ROOT}/runtime/device/nvrm/vendor/open-gpu-doc",
+                f"-I{ROOT}/runtime/device/nvrm/vendor/open-gpu-kernel-modules/595.84",
+                f"-I{ROOT}/runtime/device/nvrm/release",
+                str(pref_src),
+                str(ROOT / "runtime/device/nvrm/nvrm_launch.c"),
+                str(ROOT / "runtime/device/nvrm/nvrm_qmd.c"),
+                str(ROOT / "runtime/device/nvrm/nvrm_occupancy.c"),
+                str(ROOT / "runtime/device/nvrm/nvrm_cubin.c"),
+                str(ROOT / "runtime/device/nvrm/nvrm_manifest.c"),
+                str(ROOT / "runtime/device/nvrm/nvrm_names.c"),
+                str(ROOT / "runtime/json.c"),
+                str(ROOT / "runtime/filesystem.c"),
+                str(ROOT / "src/spark_sha256.c"),
+                str(ROOT / "src/spark_status.c"),
+                "-lpthread", "-lm", "-o", str(pref_bin),
+            ],
+            check=True,
+        )
+        subprocess.run([str(pref_bin)], check=True)
+
+        # Probe B: sparkpipe_pack.c (#2672) under ASan + UBSan
+        pack_src = td / "wave6_pack.c"
+        pack_bin = td / "wave6_pack"
+        pack_src.write_text(
+            "#define main sp_pack_cli_main\n"
+            '#include "tools/sparkpipe_pack.c"\n'
+            "#undef main\n"
+            "#include <assert.h>\n"
+            "int main(int argc, char **argv) {\n"
+            "    assert(argc >= 2);\n"
+            "    uint8_t odd_buf[64]; memset(odd_buf, 0, sizeof(odd_buf));\n"
+            "    for (size_t i = 0; i < 16; ++i) { uint16_t v = (uint16_t)(0x3F80u + i); memcpy(odd_buf + 1 + i * 2, &v, 2); }\n"
+            "    SpMappedFile shd; memset(&shd, 0, sizeof(shd)); shd.base = odd_buf; shd.file_size = sizeof(odd_buf);\n"
+            "    SpTensorMeta tm; memset(&tm, 0, sizeof(tm)); snprintf(tm.name, sizeof(tm.name), \"w\");\n"
+            "    tm.dtype = SP_DTYPE_BF16; tm.ndim = 2u; tm.shape[0] = 4u; tm.shape[1] = 4u; tm.data_begin = 1u; tm.data_end = 33u;\n"
+            "    SpCheckpoint ck; memset(&ck, 0, sizeof(ck)); ck.shards = &shd; ck.shard_count = 1u; ck.tensors = &tm; ck.tensor_count = 1u;\n"
+            "    SpRankWriter rw[2]; memset(rw, 0, sizeof(rw)); rw[0].skip = true; rw[1].skip = true;\n"
+            "    assert(SpNemEmitBf16Tensor(rw, 2u, &ck, &tm, \"d\", 2u, 4u, 4u, 0u));\n"
+            "    assert(!SpNemEmitBf16Tensor(rw, 1u, &ck, &tm, \"d\", 1u, 2u, 8u, 0u));\n"
+            "    SpTensorMeta th; memset(&th, 0, sizeof(th)); snprintf(th.name, sizeof(th.name), \"lm_head.weight\");\n"
+            "    th.dtype = SP_DTYPE_F8_E4M3; th.ndim = 2u; th.shape[0] = 4u; th.shape[1] = 8u; th.data_begin = 0u; th.data_end = 32u;\n"
+            "    ck.tensors = &th;\n"
+            "    SpNemCfg nc; memset(&nc, 0, sizeof(nc)); nc.vocab = 8u; nc.hidden = 4u; snprintf(nc.head_base, sizeof(nc.head_base), \"lm_head\");\n"
+            "    assert(!SpNemEmitHead(rw, 1u, &ck, &nc));\n"
+            "    SpTensorMeta tf16 = tm; tf16.dtype = SP_DTYPE_F16; ck.tensors = &tf16;\n"
+            "    assert(!SpMm3EmitRep(rw, 1u, &ck, \"w\", \"o\", \"bf16\", 4u, 4u, 2u));\n"
+            "    char cfgp[1024]; snprintf(cfgp, sizeof(cfgp), \"%s/config.json\", argv[1]);\n"
+            "    FILE *fp = fopen(cfgp, \"wb\"); assert(fp != 0);\n"
+            "    fputs(\"{\\\"hidden_size\\\":64,\\\"num_hidden_layers\\\":2,\\\"vocab_size\\\":128,\\\"hybrid_override_pattern\\\":\\\"*E\\\",\\\"mamba_num_heads\\\":4,\\\"mamba_head_dim\\\":16,\\\"ssm_state_size\\\":16,\\\"n_groups\\\":4,\\\"conv_kernel\\\":4,\\\"num_attention_heads\\\":4,\\\"num_key_value_heads\\\":2,\\\"head_dim\\\":16,\\\"layer_norm_epsilon\\\":1e-5}\", fp);\n"
+            "    fclose(fp);\n"
+            "    SpNemCfg badc; assert(!SpNemLoadConfig(argv[1], &badc));\n"
+            "    unlink(cfgp);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                f"-I{ROOT}", f"-I{ROOT}/include", f"-I{ROOT}/src",
+                f"-I{ROOT}/model-families/mistral4/include", f"-I{ROOT}/model-families/ernie55/include",
+                f"-I{ROOT}/model-families/gigachat4/include", f"-I{ROOT}/model-families/beam/include", f"-I{ROOT}/model-families/keye_vl/include",
+                str(pack_src),
+                str(ROOT / "runtime/named_pack.c"),
+                str(ROOT / "runtime/stagepack_format.c"),
+                str(ROOT / "runtime/json.c"),
+                str(ROOT / "runtime/filesystem.c"),
+                str(ROOT / "src/spark_sha256.c"),
+                str(ROOT / "src/spark_status.c"),
+                str(ROOT / "src/spark_io.c"),
+                "-ldl", "-lpthread", "-lm", "-o", str(pack_bin),
+            ],
+            check=True,
+        )
+        subprocess.run([str(pack_bin), str(td)], check=True)
+
+
 def main():
+    test_wave6_sass_cse_nvrm_prefill_and_pack_regressions()
     test_wave5_wide_sass_and_issue_regressions()
     test_wave4_sass_peepholes_and_issue_regressions()
     test_wave3_cta_ret_div_policy_tags_and_mcp_regressions()
