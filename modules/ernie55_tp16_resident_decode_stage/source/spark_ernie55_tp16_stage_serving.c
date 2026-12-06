@@ -49,7 +49,7 @@ static const SparkStageServingModel Ernie55Tp16StageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.tree_slot_grain = 0u,
 	.cache_block_token_count = SPARK_ERNIE55_TP16_STAGE_PAGE_SLOTS,
-	.cache_checkpoint_token_count = 0u,
+	.cache_checkpoint_token_count = 16384u,
 	.kv_layout = Ernie55Tp16ServingKvLayout,
 	.collective_sequences = Ernie55Tp16CollectiveSequences,
 };

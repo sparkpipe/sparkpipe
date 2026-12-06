@@ -46,9 +46,9 @@ static const SparkStageServingModel GigaChat4Tp16StageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.tree_slot_grain = 0u,
 	.cache_block_token_count = SPARK_GIGACHAT4_TP16_STAGE_PAGE_SLOTS,
-	.cache_checkpoint_token_count = 0u,
+	.cache_checkpoint_token_count = 16384u,
 	.kv_layout = Gc4Tp16ServingKvLayout,
-	.collective_sequences = 0,
+	.collective_sequences = SparkStageCollectiveDoubleRows,
 };
 
 SPARK_STAGE_SERVING_EXPORT(GigaChat4Tp16StageServing)
