@@ -76,9 +76,9 @@ static SparkStatus Q38Shape(Q38State *st, const SparkJsonDocument *doc)
 	float theta = 0.0f;
 	SparkStatus s = DsparkCheckU64Table(doc, "qwen38 dspine", exp, (uint32_t)(sizeof(exp) / sizeof(exp[0])));
 	if ( s == SPARK_STATUS_OK ) s = DsparkGetU32Bound(doc, dflash, "mask_token_id", Q38_VOCAB, &st->mask_token);
-	if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &st->epsilon, false);
-	if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(doc, br, "eps", &st->bridge_epsilon, false);
-	if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(doc, rope, "rope_theta", &theta, false);
+	if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &st->epsilon, true);
+	if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(doc, br, "eps", &st->bridge_epsilon, true);
+	if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(doc, rope, "rope_theta", &theta, true);
 	if ( s != SPARK_STATUS_OK ) return s;
 	st->softmax_scale = (float)(1.0 / sqrt((double)Q38_HEAD_DIM));
 	if ( !DSPARK_DEVICE(st->rope_inverse, Q38_HALF) ) return SPARK_STATUS_CAPACITY_EXCEEDED;

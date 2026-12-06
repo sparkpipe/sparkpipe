@@ -143,13 +143,14 @@ static inline void CudaStageTensorsAddScaled(CudaStageTensors *t, const char *na
 
 static inline void CudaStageTensorsAddFp8Block(CudaStageTensors *t, const char *name, uint64_t rows, uint32_t columns, uint32_t block, const void **weight, const void **scale, uint32_t check_rows)
 {
+	if ( block == 0u ) { t->overflow = 1u; return; }
 	CudaStageTensorsAdd(t, name, "fp8_e4m3", rows * columns, weight, check_rows);
-	CudaStageTensorsAddScaled(t, name, ".scale", "f32", rows * ((columns + block - 1u) / block) * sizeof(float), scale, check_rows);
+	CudaStageTensorsAddScaled(t, name, ".scale", "f32", rows * (((uint64_t)columns + block - 1u) / block) * sizeof(float), scale, check_rows);
 }
 
 static inline SparkStatus CudaStageTensorsAddFp8BlockChecked(CudaStageTensors *t, const char *tag, uint32_t layer, const char *name, uint64_t rows, uint32_t columns, uint32_t block, const void **weight, const void **scale)
 {
-	if ( columns % block != 0u )
+	if ( block == 0u || columns % block != 0u )
 	{
 		fprintf(stderr, "%s: layer %u %s has %u columns, not whole %u-column fp8 blocks\n", tag, layer, name, columns, block);
 		SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH);

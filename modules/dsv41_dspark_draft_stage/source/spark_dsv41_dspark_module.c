@@ -82,9 +82,9 @@ static SparkGpuError Ds41TopkExactLaunch(const float *sc, uint32_t r, uint32_t n
 	if ( r <= chr && lvl != 0u )
 	{
 		if ( sv == 0 || sp == 0 || (uint64_t)r * lvl * 2u > se ) return SPARK_GPU_ERROR_INVALID_VALUE;
-		if ( LmTopkExactCandidateEntries((uint32_t)lvl, k, ch) == 0u )
+		if ( lvl <= UINT32_MAX && LmTopkExactCandidateEntries((uint32_t)lvl, k, ch) == 0u )
 		{
-			const uint32_t chunks = (n + ch - 1u) / ch;
+			const uint32_t chunks = (uint32_t)(((uint64_t)n + ch - 1u) / ch);
 			const SparkGpuArg a[] = { DA_P(sc), DA_P(sv), DA_P(sp), DA_U32(n), DA_U32(k), DA_U32(ch), DA_U32(chunks), DA_P(out), DA_P(0), DA_P(0), DA_P(0), DA_U32(0u), DA_U32(1u) };
 			SparkGpuError e = RouteSkl2LaunchArgs(ROUTESKL2_d41_topk_exact_chunk_reg_256, chunks, r, 1u, DSPARK_THREADS, 1u, 0u, sm, a, (uint32_t)(sizeof(a) / sizeof(a[0])));
 			return e != SPARK_GPU_SUCCESS ? e : RouteSkl2LaunchArgs(ROUTESKL2_d41_topk_exact_gather_reg_256, r, 1u, 1u, DSPARK_THREADS, 1u, 0u, sm, a, (uint32_t)(sizeof(a) / sizeof(a[0])));
@@ -109,7 +109,7 @@ static SparkStatus Ds41Shape(Ds41State *st, const SparkJsonDocument *doc)
 	SparkStatus s = DsparkCheckU64Table(doc, "dsv41 dspark", exp, (uint32_t)(sizeof(exp) / sizeof(exp[0])));
 	if ( s == SPARK_STATUS_OK ) s = DsparkGetU32Bound(doc, ckpt, "dspark_noise_token_id", DS41_VOCAB, &st->noise_token);
 	for ( uint32_t i = 0u; i < 5u && s == SPARK_STATUS_OK; i++ )
-		if ( (s = DsparkGetFloatReq(doc, ckpt, flt[i].n, flt[i].v, false)) != SPARK_STATUS_OK ) fprintf(stderr, "dsv41 dspark: checkpoint_config %s is missing\n", flt[i].n);
+		if ( (s = DsparkGetFloatReq(doc, ckpt, flt[i].n, flt[i].v, true)) != SPARK_STATUS_OK ) fprintf(stderr, "dsv41 dspark: checkpoint_config %s is missing or invalid\n", flt[i].n);
 	st->softmax_scale = (float)(1.0 / sqrt((double)DS41_HEAD_DIM));
 	return s;
 }
