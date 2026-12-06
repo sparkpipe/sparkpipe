@@ -423,7 +423,9 @@ static inline uint32_t skl2_hmul2_bf16(uint32_t a, uint32_t b) {
 
 static inline uint32_t skl2_cvt_e4m3x2_bf16x2(uint32_t w, uint32_t sel) {
     uint32_t p = skl2_prmt_i(w, 0u, sel);
-    uint32_t bits = ((p >> 4) & 0x07F007F0u) | (p & 0x80008000u);
+    uint32_t b = (p >> 4) & 0x07F007F0u;
+    uint32_t t = (b + 0x00100010u) & 0x08000800u;
+    uint32_t bits = (b | (p & 0x80008000u)) + t * 15u;
     return skl2_hmul2_bf16(bits, 0x7B807B80u);
 }
 
@@ -1019,9 +1021,9 @@ class KernelC99Emitter:
             bc, _ = self.emit_expr(args[0])
             ic, it = self.emit_expr(args[1])
             sc, st = self.emit_expr(args[2])
-            if it == "u64":
-                return f"((uint64_t)({bc}) + (uint64_t)({ic}) * (uint64_t)({sc}))", "u64"
-            return f"((uint64_t)({bc}) + (uint64_t)(uint32_t)({ic}) * (uint64_t)(uint32_t)({sc}))", "u64"
+            iw = f"(uint64_t)(int64_t)(int32_t)({ic})" if it == "i32" else (f"(uint64_t)({ic})" if it == "u64" else f"(uint64_t)(uint32_t)({ic})")
+            sw = f"(uint64_t)(int64_t)(int32_t)({sc})" if st == "i32" else (f"(uint64_t)({sc})" if st == "u64" else f"(uint64_t)(uint32_t)({sc})")
+            return f"((uint64_t)({bc}) + {iw} * {sw})", "u64"
         if name in LOAD_CALL_SPEC:
             vt, nb = LOAD_CALL_SPEC[name]
             ac, _ = self.emit_expr(args[0])

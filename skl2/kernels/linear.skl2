@@ -235,7 +235,7 @@ instantiate warp_ref_linear_tpl<3, 32> as d41_bf16_linear_256;
     shared u32 s_act[MAX_R * 320]; acqbulk(); reg u32 tid = tid_x(); reg u32 src = 0; reg u32 ob = 0; u32_divmod(ctaid_x(), out_dim >> 4, src, ob); reg u32 row_base = ctaid_y() * MAX_R; if (row_base >= rows) { preexit(); return; }
     reg u32 live = (rows - row_base < MAX_R) ? (rows - row_base) : MAX_R; reg u32 si = (src < 4) ? src : 0; reg u32 width = param_u32(desc, 96 + (si << 2)); reg u64 w_ptr = param_u64(desc, si << 3);
     reg u64 ws_ptr = param_u64(desc, 32 + (si << 3)); reg u64 out_ptr = param_u64(desc, 64 + (si << 3)); reg u32 s_blocks = width >> 5;
-    reg u64 bytes_p = ptr_add(received, src, stride[0] << 1); reg u64 scales_p = ptr_add(bytes_p, rows, width);
+    reg u64 bytes_p = ptr_add(received, src, stride << 1); reg u64 scales_p = ptr_add(bytes_p, rows, width);
     for (reg u32 idx = tid; idx < live * (width >> 3); idx += 256) {
         reg u32 rr = 0; reg u32 q = 0; u32_divmod(idx, width >> 3, rr, q); reg u32 gr = row_base + rr; reg u32 sbits = ldg8_stream(ptr_add(scales_p, gr * s_blocks + (q >> 2), 1)) << 23;
         reg u64 bp = ptr_add(ptr_add(bytes_p, gr, width), q, 8); reg u32x4 dq;
@@ -295,8 +295,8 @@ macro cell_fp4_kloop(CELLS, MODE_RECV, s_w, s_act, group_cells, act_bf16, r0, r1
     reg u32 group = 0; reg u32 start = 0; reg u32 end = 0; active_expert_bounds_or_exit(active_idx, active_experts, experts, group_row_offset, group, start, end); reg u32 tile_stride = total_cells * 272; reg u32 block_cell0 = n_block * CELLS;
     reg u64 group_cells = ptr_add(ptr_add(cells, group * (in_dim >> 5), tile_stride), block_cell0, 272); reg u32 tvecs = CELLS * 17; reg u32 th = CELLS * 32; reg u32 kt = 0; reg u32 inn = 0; u32_divmod(tid, tvecs, kt, inn);
     reg u32 w_off0 = kt * tile_stride + (inn << 4); reg u32 w_off1 = 0; if (tid + th < 4 * tvecs) { u32_divmod(tid + th, tvecs, kt, inn); w_off1 = kt * tile_stride + (inn << 4); } reg u32 w_off2 = 0;
-    if (tid + th * 2 < 4 * tvecs) { u32_divmod(tid + th * 2, tvecs, kt, inn); w_off2 = kt * tile_stride + (inn << 4); } reg u64 r0 = recv_base; reg u64 r1 = ptr_add(recv_base, 1, recv_stride[0] << 1);
-    reg u64 r2 = ptr_add(recv_base, 2, recv_stride[0] << 1); reg u64 r3 = ptr_add(recv_base, 3, recv_stride[0] << 1);
+    if (tid + th * 2 < 4 * tvecs) { u32_divmod(tid + th * 2, tvecs, kt, inn); w_off2 = kt * tile_stride + (inn << 4); } reg u64 r0 = recv_base; reg u64 r1 = ptr_add(recv_base, 1, recv_stride << 1);
+    reg u64 r2 = ptr_add(recv_base, 2, recv_stride << 1); reg u64 r3 = ptr_add(recv_base, 3, recv_stride << 1);
     for (reg u32 first = start; first < end; first += 4) {
         reg u32 count = (end - first < 4) ? (end - first) : 4; reg u32 src_tok[4]; reg f32 acc[4];
         unroll (r = 0..4) { src_tok[r] = 0; if (r < count) { if constexpr (MODE_RECV == 0) { src_tok[r] = ldg32_persist(ptr_add(route_source_token, first + r, 4)); } else { src_tok[r] = first + r; } } }

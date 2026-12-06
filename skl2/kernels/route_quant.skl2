@@ -142,7 +142,7 @@ macro rq_cand_filter(blocks, blk_cnt, topk_blocks, s_cnt, s_thr, tid, wid, lane,
 @pdl @concept(route_topk) kernel[BLOCK, 48] d41_candidate_mask_256(global f32* scores_f32, global u32* widths, u64 row_stride, global f32* block_scores_f32, u64 block_stride, u32 block_size, u32 topk_blocks) {
     shared u32 s_cnt[8]; shared u32 s_thr[1]; acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     reg u32 width = ldg32_persist(ptr_add(widths, row, 4)); if (width == 0) { preexit(); return; }
-    reg u64 scores = ptr_add(scores_f32, row, row_stride[0] << 2); reg u64 blocks = ptr_add(block_scores_f32, row, block_stride[0] << 2);
+    reg u64 scores = ptr_add(scores_f32, row, row_stride << 2); reg u64 blocks = ptr_add(block_scores_f32, row, block_stride << 2);
     reg u32 blk_cnt = 0; reg u32 rem = 0; u32_divmod(width + block_size - 1, block_size, blk_cnt, rem); reg f32 ninf = u32_as_f32(RQ_NEG_INF);
     for (reg u32 blk = tid; blk < blk_cnt; blk += 256) {
         reg f32 best = ninf; reg u32 end_e = ((blk + 1) * block_size < width) ? ((blk + 1) * block_size) : width;
@@ -154,7 +154,7 @@ macro rq_cand_filter(blocks, blk_cnt, topk_blocks, s_cnt, s_thr, tid, wid, lane,
     preexit();
 }
 macro rq_shard_block_max(scores_f32, score_stride, shard, seq_of_row, ctx_len, row_pos, block_scores_f32, block_stride, tid) {
-    reg u32 row = ctaid_x(); reg u64 scores = ptr_add(scores_f32, row, score_stride[0] << 2); reg u64 blocks = ptr_add(block_scores_f32, row, block_stride << 2);
+    reg u32 row = ctaid_x(); reg u64 scores = ptr_add(scores_f32, row, score_stride << 2); reg u64 blocks = ptr_add(block_scores_f32, row, block_stride << 2);
     reg u32 reach = ldg32_persist(ptr_add(ctx_len, ldg32_persist(ptr_add(seq_of_row, row, 4)), 4)); reg u32 rp = ldg32_persist(ptr_add(row_pos, row, 4)); if (rp + 1 < reach) { reach = rp + 1; }
     reg u32 deg = param_u32(shard, 0); reg u32 rk = param_u32(shard, 4); reg u32 gr = param_u32(shard, 8);
     reg u32 local = 0; kv_shard_local_keys(deg, rk, gr, reach, local); reg u32 pinned = RQ_NO_ROW; if (reach != 0) { reg u32 rem = 0; u32_divmod(reach - 1, gr, pinned, rem); }
@@ -172,8 +172,10 @@ macro rq_shard_block_max(scores_f32, score_stride, shard, seq_of_row, ctx_len, r
         reg u32 deg = param_u32(shard, 0); reg u32 rk = param_u32(shard, 4); reg u64 sel_row = ptr_add(selected, row, keep << 2);
         for (reg u32 e = tid; e < keep; e += 256) { reg u32 blk = ldg32_stream(ptr_add(sel_row, e, 4)); if (blk < global_stride) { reg u32 q = 0; reg u32 r = 0; u32_divmod(blk, deg, q, r); if (r == rk && q < block_stride) { stg8(ptr_add(line, q, 1), 1); } } }
     } else {
-        reg u32 row = ctaid_y(); reg u64 scores = ptr_add(scores_f32, row, score_stride[0] << 2); reg u64 line = ptr_add(mask, row, block_stride); reg u32 step = grid_x() * ntid_x(); reg u32 sstride = score_stride[0];
-        for (reg u32 e = ctaid_x() * ntid_x() + tid; e < sstride; e += step) { reg u32 qb = 0; reg u32 rb = 0; u32_divmod(e, grain, qb, rb); reg u32 keep_b = 0; if (qb < block_stride) { keep_b = ldg8_stream(ptr_add(line, qb, 1)); } if (keep_b == 0) { stg32(ptr_add(scores, e, 4), RQ_NEG_INF); } }
+        reg u32 row = ctaid_y(); reg u64 scores = ptr_add(scores_f32, row, score_stride << 2); reg u64 line = ptr_add(mask, row, block_stride); reg u64 step = mul_wide_u32(grid_x(), ntid_x()); reg u64 blim = mul_wide_u32(block_stride, grain);
+        for (reg u64 e = mul_wide_u32(ctaid_x(), ntid_x()) + u32_to_u64(tid); e < score_stride; e += step) {
+            reg u32 keep_b = 0; if (e < blim && u64_hi(e) == 0) { reg u32 qb = 0; reg u32 rb = 0; u32_divmod(u64_lo(e), grain, qb, rb); if (qb < block_stride) { keep_b = ldg8_stream(ptr_add(line, qb, 1)); } }
+            if (keep_b == 0) { stg32(ptr_add(scores, e, 4), RQ_NEG_INF); } }
     }
     preexit();
 }

@@ -432,6 +432,44 @@ def test_full_cubin_emission_and_cli():
             assert bnd[hdr_sz:hdr_sz + kt_len].count(b"\x00") == kcnt
             assert bnd[hdr_sz + kt_len:hdr_sz + kt_len + m_len] == mtxt.encode("utf-8") + b"\x00"
             assert bnd[hdr_sz + kt_len + m_len:hdr_sz + kt_len + m_len + c_len] == blob
+            if arch == "sm_121a":
+                e_shoff, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<Q10xHHH", blob, 40)
+                sh_str_off, sh_str_sz = struct.unpack_from("<QQ", blob, e_shoff + e_shstrndx * e_shentsize + 24)
+                sh_str = blob[sh_str_off:sh_str_off + sh_str_sz]
+                nv_8b = {}
+                for si in range(e_shnum):
+                    sh_name = struct.unpack_from("<I", blob, e_shoff + si * e_shentsize)[0]
+                    sh_off, sh_sz = struct.unpack_from("<QQ", blob, e_shoff + si * e_shentsize + 24)
+                    sname = sh_str[sh_name:sh_str.find(b"\x00", sh_name)].decode("utf-8")
+                    if sname.startswith(".nv.info."):
+                        sdata = blob[sh_off:sh_off + sh_sz]
+                        p8, cur = set(), 0
+                        while cur + 4 <= len(sdata):
+                            fmt_b, attr_b, asz = struct.unpack_from("<BBH", sdata, cur)
+                            cur += 4
+                            if fmt_b == 4 and attr_b == 0x17 and asz == 12 and cur + 12 <= len(sdata):
+                                _, _, p_off, p_flags = struct.unpack_from("<IIHH", sdata, cur)
+                                if (p_flags >> 2) == 8:
+                                    p8.add(0x380 + p_off)
+                            if fmt_b == 4:
+                                cur += asz
+                        nv_8b[sname[len(".nv.info."):]] = p8
+                narrowed_8b = []
+                for sec_name, insns in sections:
+                    kn = sec_name[len(".text."):] if sec_name.startswith(".text.") else sec_name
+                    p8 = nv_8b.get(kn, ())
+                    if not p8:
+                        continue
+                    ldc_w = {}
+                    for lo, hi in insns:
+                        if (lo & 0xFFFF) == 0x7B82 and ((lo >> 24) & 0xFF) == 255 and ((lo >> 54) & 0x1F) == 0:
+                            co = ((lo >> 38) & 0xFFFF) - (0x10000 if ((lo >> 38) & 0x8000) else 0)
+                            ldc_w.setdefault(co, set()).add((hi >> 8) & 0xFF)
+                    for co in sorted(p8):
+                        ws = ldc_w.get(co)
+                        if ws and 0x0A not in ws and (co + 4) not in ldc_w:
+                            narrowed_8b.append((kn, hex(co)))
+                assert not narrowed_8b, f"8-byte kernel params narrowed to LDC.U32 (SKL2-I38): {narrowed_8b[:10]}"
 
             for required in (
                 "skinny_bf16_b1", "skinny_fp8_b1", "skinny_mxfp4_b1", "skinny_nvfp4_b1",
@@ -5495,7 +5533,141 @@ primitive test.beta @v1 {
         subprocess.run([str(pol_bin)], check=True)
 
 
+def test_wave2_nan_cvt_u64_strides_and_alignment_regressions():
+    for fn, call_expr in (
+        ("cvt_e2m1x2_f32x2", "reg f32x2 v = cvt_e2m1x2_f32x2(bad); stg32(dst, f32_as_u32(v.x));"),
+        ("cvt_e2m1x4_f32x4", "reg f32x4 v = cvt_e2m1x4_f32x4(bad, 0); stg32(dst, f32_as_u32(v.x));"),
+        ("cvt_e4m3x4_f32x4", "reg f32x4 v = cvt_e4m3x4_f32x4(bad); stg32(dst, f32_as_u32(v.x));"),
+        ("cvt_e4m3x2_bf16x2", "reg u32 v = cvt_e4m3x2_bf16x2(bad, 0); stg32(dst, v);"),
+        ("cvt_e4m3x4_bf16x4", "reg u32x2 v = cvt_e4m3x4_bf16x4(bad); stg32(dst, v[0]);"),
+        ("hmul2_bf16", "reg u32 v = hmul2_bf16(bad, 0x3F803F80); stg32(dst, v);"),
+        ("e4m3_to_f32", "reg f32 v = e4m3_to_f32(bad); stg32(dst, f32_as_u32(v));"),
+    ):
+        for bad_decl in ("reg f32 bad = 1.0f;", "reg u64 bad = 1;", "reg u32x2 bad = pack_u32x2(1, 2);"):
+            expect_error(f"kernel[32, 32] bad_{fn}(global u32* dst) {{ {bad_decl} {call_expr} }}", "E_TYPE")
+    expect_error("kernel[32, 32] bad_hmul2_rhs(global u32* dst, u32 a) { reg f32 bad = 1.0f; stg32(dst, hmul2_bf16(a, bad)); }", "E_TYPE")
+
+    cvt_secs, _ = compile_src(
+        "kernel[32, 32] k_e4m3_bf16(global u32* dst, u32 a, u32 b) {\n"
+        "    reg u32 p2 = cvt_e4m3x2_bf16x2(a, 0);\n"
+        "    reg u32x2 p4 = cvt_e4m3x4_bf16x4(b);\n"
+        "    stg32(dst, p2 ^ p4[0] ^ p4[1]);\n"
+        "}\n"
+    )
+    insns = cvt_secs[0][1]
+    imms_by_op = {}
+    for lo, _ in insns:
+        imms_by_op.setdefault(lo & 0xFFFF, []).append((lo >> 32) & 0xFFFFFFFF)
+    assert imms_by_op.get(0x7810, []).count(0x00100010) == 3, f"expected 3 NaN-probe IADD3 0x00100010: {imms_by_op}"
+    assert imms_by_op.get(0x7812, []).count(0x08000800) == 3, f"expected 3 NaN-detect LOP3 0x08000800: {imms_by_op}"
+    assert imms_by_op.get(0x7824, []).count(15) == 3, f"expected 3 NaN-mask IMAD 15: {imms_by_op}"
+    assert imms_by_op.get(0x7832, []).count(0x7B807B80) == 3, f"expected 3 HMUL2.BF16 0x7B807B80: {imms_by_op}"
+
+    for b_in in range(256):
+        sh = (b_in << 4) & 0xFFFFFFFF
+        b_reg = (sh & 0x07F0) | ((b_in & 0x80) << 8)
+        m = (((b_reg + 0x0010) & 0x0800) >> 11) * 0x7800
+        b_nan = b_reg | m
+        if (b_in & 0x7F) == 0x7F:
+            assert b_nan == (0xFFF0 if (b_in & 0x80) else 0x7FF0), f"bad NaN pre-mul bits for {b_in:#x}: {b_nan:#x}"
+        else:
+            assert m == 0, f"spurious NaN mask for finite {b_in:#x}"
+            s_bit, exp, mant = (b_in >> 7) & 1, (b_in >> 3) & 0xF, b_in & 0x7
+            f_val = (-1.0 if s_bit else 1.0) * (mant * (2.0 ** -9) if exp == 0 else (1.0 + mant / 8.0) * (2.0 ** (exp - 7)))
+            f_bits = struct.unpack("<I", struct.pack("<f", f_val))[0]
+            bf_ref = ((f_bits + 0x7FFF + ((f_bits >> 16) & 1)) >> 16) & 0xFFFF
+            bf_pre = struct.unpack("<f", struct.pack("<I", b_nan << 16))[0] * (2.0 ** 120)
+            bf_got = (struct.unpack("<I", struct.pack("<f", bf_pre))[0] >> 16) & 0xFFFF
+            assert bf_got == bf_ref, f"finite E4M3 {b_in:#x} mismatch: {bf_got:#x} != {bf_ref:#x}"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        td = pathlib.Path(tmp)
+        dig_cubin = td / "digest.cubin"
+        res_d = run_skl2c(["--arch", "sm121", "--only", "glm52_row_digest_check_32", str(SKL2_DIR / "kernels" / "stage_mem.skl2"), "-o", str(dig_cubin)])
+        assert res_d.returncode == 0, res_d.stderr
+        dig_insns = list(cubin_code(dig_cubin.read_bytes()))[0][1]
+        wide_stg = [(pc, hex(lo), hex(hi)) for pc, (lo, hi) in enumerate(dig_insns) if (lo & 0xFFF) == 0x986 and (hi & 0x1F00) >= 0x1B00]
+        assert not wide_stg, f"glm52_row_digest_check_32 emitted misaligned STG.E.64/128: {wide_stg}"
+
+        (td / "build").mkdir()
+        lin_h = td / "build" / "skl2_linear_embedded.h"
+        res_lh = run_skl2c(["--arch", "sm_121a", "--primitive", "std.linear@latest", "--prefix", "LinearSkl2", "--emit-header", str(lin_h)])
+        assert res_lh.returncode == 0, res_lh.stderr
+        probe_c = td / "gemm_dispatch_probe.c"
+        probe_bin = td / "gemm_dispatch_probe"
+        probe_c.write_text(
+            "#include <assert.h>\n"
+            "#include <stdint.h>\n"
+            "#include <string.h>\n"
+            '#include "runtime/gemm.h"\n'
+            '#include "inference/kernels/stream_gemm.h"\n'
+            "static uint32_t g_last_id, g_last_gx, g_last_gy, g_last_n;\n"
+            "static const void *g_last_gro;\n"
+            "SparkGpuError SparkGpuLaunchArgs(const void *k, const uint8_t *c, uint64_t cb, const char *m, uint64_t mb,\n"
+            "    const char *const *ns, uint32_t kc, uint32_t ki, uint32_t gx, uint32_t gy, uint32_t gz,\n"
+            "    uint32_t bx, uint32_t by, uint32_t bz, uint32_t dep, size_t sh, SparkGpuStream s, const SparkGpuArg *a, uint32_t n) {\n"
+            "    (void)k; (void)c; (void)cb; (void)m; (void)mb; (void)ns; (void)kc; (void)gz; (void)bx; (void)by; (void)bz; (void)dep; (void)sh; (void)s;\n"
+            "    g_last_id = ki; g_last_gx = gx; g_last_gy = gy; g_last_n = n;\n"
+            "    g_last_gro = (n == 15u || n == 21u) ? a[7].v.p : (const void *)0x1;\n"
+            "    return SPARK_GPU_SUCCESS;\n"
+            "}\n"
+            "void *SparkGpuContextZeroBuffer(const void *k, size_t b) { (void)k; (void)b; return 0; }\n"
+            "int main(void) {\n"
+            "    _Alignas(16) uint8_t act[64], wgt[64], sc[64];\n"
+            "    _Alignas(16) uint32_t out_buf[32], gro_buf[4] = { 2u, 130u, 0u, 0u }, pfx_buf[4] = { 0u };\n"
+            "    LmGemmArguments a;\n"
+            "    memset(&a, 0, sizeof(a));\n"
+            "    a.scale_a = LmScaleTensorNone(); a.scale_b = LmScaleTensorNone();\n"
+            "    a.output_bf16 = (uint16_t *)out_buf;\n"
+            "    assert(LmGemmValidateShapeC(128u, 64u, 0u, SPARK_ACTIVATION_CODEC_NONE, 0u, 1u, &a, act, wgt, 128u, 128u, 1u, 1u, 128u, 128u, 1u, 0u) == LM_LAUNCH_OK);\n"
+            "    a.group_tile_prefix = pfx_buf;\n"
+            "    assert(LmGemmValidateShapeC(128u, 64u, 0u, SPARK_ACTIVATION_CODEC_NONE, 0u, 1u, &a, act, wgt, 128u, 128u, 1u, 2u, 128u, 128u, 1u, 1u) == LM_LAUNCH_ERR_SHAPE);\n"
+            "    a.group_tile_prefix = 0; a.output_row_stride = 4096u;\n"
+            "    LmGemmGridC g128 = LmGemmComputeGridC(128u, 1u, 4096u, 0u);\n"
+            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_bf16_128x128 && g_last_n == 6u);\n"
+            "    a.group_row_offset = gro_buf;\n"
+            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_mma_bf16_128 && g_last_n == 21u && g_last_gro == gro_buf);\n"
+            "    a.scale_b.encoding = LM_SCALE_ENCODING_F32; a.scale_b.data = sc; a.scale_b.row_group_stride_entries = 1u;\n"
+            "    assert(LmGemmDispatchC(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_fp8_128x128 && g_last_n == 15u && g_last_gro == gro_buf);\n"
+            "    a.output_bf16 = 0; a.output_f32 = (float *)((uint8_t *)out_buf + 4);\n"
+            "    assert(LmGemmDispatchC(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_mma_fp8_128 && g_last_n == 21u);\n"
+            "    a.output_f32 = (float *)out_buf; a.output_column_offset = 1u; a.output_row_stride = 4098u;\n"
+            "    assert(LmGemmDispatchC(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_mma_fp8_128 && g_last_n == 21u);\n"
+            "    LmGemmGridC g16 = LmGemmComputeGridC(16u, 1u, 4096u, 0u);\n"
+            "    a.output_column_offset = 0u; a.output_row_stride = 4096u;\n"
+            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g16, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_b32_bf16_128 && g_last_n == 15u && g_last_gro == gro_buf);\n"
+            "    a.group_row_offset = 0; a.output_f32 = 0; a.output_bf16 = (uint16_t *)out_buf;\n"
+            "    LmGemmGridC ghuge = LmGemmComputeGridC(10000000u, 1u, 10000000u, 0u);\n"
+            "    a.output_row_stride = 10000000u;\n"
+            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 64u, 10000000u, ghuge, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_mma_bf16_128);\n"
+            "    LmStreamGemmArguments sa;\n"
+            "    memset(&sa, 0, sizeof(sa));\n"
+            "    sa.activation = (const uint16_t *)act; sa.weight = wgt; sa.output_bf16 = (uint16_t *)out_buf;\n"
+            "    sa.rows = 10000000u; sa.input_dimension = 128u; sa.output_dimension = 10000000u; sa.output_row_stride = 10000000u;\n"
+            "    assert(LmStreamGemmFast128C(LM_FMT_BF16, &sa, 1u, 0) == LM_LAUNCH_ERR_SHAPE);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        cc = os.environ.get("CC", "cc")
+        subprocess.run([
+            cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+            "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            f"-I{td}", f"-I{ROOT}", f"-I{ROOT / 'include'}",
+            str(probe_c), "-o", str(probe_bin),
+        ], check=True)
+        subprocess.run([str(probe_bin)], check=True)
+
+
 def main():
+    test_wave2_nan_cvt_u64_strides_and_alignment_regressions()
     test_wave1_compiler_hardening_and_reconv_regressions()
     test_cycle15_bssy_cfg_web_coalesce_and_issue_regressions()
     test_cycle14_smem_war_ldc_narrow_and_issue_regressions()

@@ -1655,10 +1655,16 @@ CEILING = 381715
 # + single-lane elision + BFS opt_clean_cfg, sound CFG-spanning verify_smem_war
 # (rd[4][32] + swr[32] + ping-pong tags), vector value parameter ABI/codegen,
 # C11/C99 float/macro/policy/header/ELF guards, and draft_topk ping-pong (+590 skl2).
-CEILING = 234157
-INFERENCE_CEILING = 161158
-SKL2_CEILING = 32577
-TOOLS_CEILING = 40454
+# SKL2 Wave 2 stdlib, kernel accuracy/alignment & 64-bit stride hardening (#2662,
+# #2666, #2667, #2684 item 3, #2698): branchless cvt_e4m3x*_bf16x* NaN preservation
+# + scalar u32 operand validation, repo-wide u64 stride/offset promotion across all
+# 1661 kernels (0 narrowed 8B params), STG.E.64/128 alignment + odd-column pair tail
+# guards, odd-octet MXFP8 scale tail, single-CTA WQE barrier, +Inf sort key, odd/unaligned
+# head rescore, and LmGemmDispatchC alignment/grid/group_row_offset (+2 inference, +58 skl2).
+CEILING = 234217
+INFERENCE_CEILING = 161129
+SKL2_CEILING = 32635
+TOOLS_CEILING = 40453
 
 
 ROOT = Path(__file__).resolve().parent.parent
