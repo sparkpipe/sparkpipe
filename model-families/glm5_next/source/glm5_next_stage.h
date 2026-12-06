@@ -361,7 +361,7 @@ static inline int32_t Glm5NextIndexScore(const Glm5NextLayerBuffers *b, uint32_t
 	const uint32_t deg = b->index_owner_degree, pools = SparkGlm5NextIndexCpPools(ctx), ls = SparkGlm5NextIndexCpLocalStride(pools, deg);
 	float *dst = scores_ovr ? scores_ovr : b->index_local_scores;
 	int32_t st;
-	if ( !w->index_q || !w->index_k || !w->index_head || !w->index_norm_weight || !w->index_norm_bias || !w->index_compress_gate || !w->index_compress_ape || deg < 2u || b->index_owner_rank >= deg || deg != b->index_cache.shard.degree || b->index_owner_rank != b->index_cache.shard.rank )
+	if ( !w->index_q || !w->index_k || !w->index_head || !w->index_norm_weight || !w->index_norm_bias || !w->index_compress_gate || !w->index_compress_ape || deg == 0u || b->index_owner_rank >= deg || deg != b->index_cache.shard.degree || b->index_owner_rank != b->index_cache.shard.rank )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	const uint32_t skip = dl && ctx <= dl ? 1u : 0u;
 	if ( !prestored )
@@ -975,6 +975,7 @@ static inline uint32_t Glm5NextRecurrentParts(const Glm5NextModelState *s, CudaS
 
 static inline SparkStatus Glm5NextRound(Glm5NextModelState *s, SparkGpuStream stream, uint32_t op, uint32_t rows, const void *local, void *full)
 {
+	if ( s->base.tp_degree <= 1u ) return SPARK_STATUS_OK;
 	if ( !rows || rows > s->collective_capacity ) { fprintf(stderr, "%s: %u-seq collective exceeds %u\n", s->cfg->tag, rows, s->collective_capacity); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	return CudaStageRound(&s->base, stream, op, rows, 0u, local, full);
 }
@@ -1050,6 +1051,14 @@ static inline SparkStatus Glm5NextLatentAttention(Glm5NextModelState *s, const G
 		}
 		return st == SPARK_STATUS_OK ? CudaStageCheckLaunch(s->cfg->tag, Glm5NextAttentionOutput(b, rows, sms, stream), "attention output", layer, 1u) : st;
 	}
+	if ( D == 1u ) {
+		CudaStageRowState(&s->base, layer, SPARK_STAGE_RUNNER_ROW_STATE_READ);
+		st = CudaStageCheckLaunch(s->cfg->tag, Glm5NextAttentionHead(b, rows, ctx, sms, stream, 1u, cand ? (float *)b->shard_query_gathered_bf16 : 0, 0, 0u), "attention head", layer, 1u);
+		CudaStageRowState(&s->base, layer, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
+		if ( st == SPARK_STATUS_OK && iseqs ) st = CudaStageCheckLaunch(s->cfg->tag, Glm5NextIndexSelect(b, rows, ctx, stream, cand ? (const float *)b->shard_query_gathered_bf16 : b->index_local_scores, 0u, 0u), "index select", layer, 1u);
+		if ( st == SPARK_STATUS_OK ) st = CudaStageCheckLaunch(s->cfg->tag, LmLatentShardAttendHeadsLaunchC(G5N_PAGE_SLOTS, G5N_KV_PAGE_BYTES, G5N_KV_SLOT_BYTES, G5N_LATENT, 0u, LmKvShardToAnyView(lb.cache), lb.query_latent_bf16, lb.shard_query_stride, lb.attn_heads, lb.attn_heads, lb.sequence_of_row, lb.context_length, lb.positions, lb.selected_positions, G5N_INDEX_WIDTH, G5N_SELECTED, (float)G5N_QK_SCALE, lb.shard_partials_f32, lb.shard_partial_stride, lb.attn_heads, 1u, rows, stream, 0, 0, 4u, lb.fork_positions, lb.slot_offsets) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH, "attention partial", layer, 1u);
+		if ( st == SPARK_STATUS_OK ) st = CudaStageCheckLaunch(s->cfg->tag, LmLatentShardMergeLaunchC(G5N_LATENT, b->shard_partials_f32, b->shard_partial_stride, 1u, b->attn_heads, b->attention_latent_bf16, rows, stream, 0) == SPARK_GPU_SUCCESS ? Glm5NextAttentionOutput(b, rows, sms, stream) : LM_LAUNCH_ERR_LAUNCH, "attention merge", layer, 1u);
+		return st; }
 	CudaStageRowState(&s->base, layer, SPARK_STAGE_RUNNER_ROW_STATE_READ);
 	st = CudaStageCheckLaunch(s->cfg->tag, Glm5NextAttentionHead(b, rows, ctx, sms, stream, combine, (combine && iseqs) ? (float *)(b->query_latent_bf16 + (uint64_t)qseqs * G5N_HIDDEN) : 0, 0, 0u), "attention head", layer, 1u);
 	CudaStageRowState(&s->base, layer, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
@@ -1197,122 +1206,84 @@ CUDA_STAGE_DEFINE_STEP(Glm5NextStep, Glm5NextStepBegin, Glm5NextStepLayer, Glm5N
 
 static inline SparkStatus Glm5NextOpenWith(const Glm5NextConfig *cfg, const SparkStageRunnerModelOpen *req, void **model_out, SparkStageRunnerModelGeometry *g)
 {
-	const SparkStageRunnerConfiguration *cf = req ? req->configuration : 0;
-	const SparkStageRunnerServices *sv = req ? req->services : 0;
-	CudaStageKvViewDesc kv[2];
-	CudaStageRecurrent parts[4];
-	SparkStatus st;
+	const SparkStageRunnerConfiguration *cf = req ? req->configuration : 0; const SparkStageRunnerServices *sv = req ? req->services : 0;
+	CudaStageKvViewDesc kv[2]; CudaStageRecurrent parts[4]; SparkStatus st;
 	if ( !cf || !sv || !model_out || !g ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( cf->stage_count != 1u || cf->tp_degree != cfg->tp_degree || cf->tp_rank >= cf->tp_degree || !cf->max_input_row_count || !cf->state_budget_bytes || !cf->device_collective || !cf->kv_pages_per_sequence || cf->resident_sequence_capacity > cf->max_active_sequence_count )
+	if ( cf->stage_count != 1u || cf->tp_degree != cfg->tp_degree || cf->tp_degree == 0u || cf->tp_rank >= cf->tp_degree || !cf->max_input_row_count || !cf->state_budget_bytes || (cf->tp_degree > 1u && !cf->device_collective) || !cf->kv_pages_per_sequence || cf->resident_sequence_capacity > cf->max_active_sequence_count )
 	{ fprintf(stderr, "%s: runner must be 1 TP%u stage with collective and KV pages\n", cfg->tag, cfg->tp_degree); SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
 	Glm5NextModelState *s = (Glm5NextModelState *)calloc(1u, sizeof(*s));
 	if ( !s ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	s->cfg = cfg; s->base.services = sv; s->base.tp_degree = cf->tp_degree; s->base.tp_rank = cf->tp_rank;
-	s->base.max_rows = cf->max_input_row_count;
+	s->cfg = cfg; s->base.services = sv; s->base.tp_degree = cf->tp_degree; s->base.tp_rank = cf->tp_rank; s->base.max_rows = cf->max_input_row_count;
 	s->base.slots = cf->resident_sequence_capacity > cf->max_active_sequence_count ? cf->resident_sequence_capacity : cf->max_active_sequence_count;
-	s->context_capacity = cf->kv_pages_per_sequence * G5N_PAGE_SLOTS; s->collective_capacity = cf->device_collective->max_active_sequence_count;
+	s->context_capacity = cf->kv_pages_per_sequence * G5N_PAGE_SLOTS; s->collective_capacity = cf->device_collective ? cf->device_collective->max_active_sequence_count : s->base.max_rows;
 	s->kda_state_slot_bytes = (uint64_t)(G5N_KDA_HEADS / s->base.tp_degree) * G5N_KDA_KEY * G5N_KDA_VALUE * 4u;
-	s->kda_window_slot_bytes = (uint64_t)(G5N_KDA_HEADS / s->base.tp_degree) * G5N_KDA_KEY * G5N_KDA_CONV * 2u;
-	s->verify_rows = cfg->verify_rows;
-	for ( uint32_t l = 0u; l < G5N_LAYERS; ++l )
-	{ s->tap_output[l] = -1; s->layers[l].kda_ordinal = Glm5NextKdaOrdinal(l); s->layers[l].dsa_ordinal = SPARK_GLM5_NEXT_MODEL_LAYER_IS_KDA(l) ? G5N_NO_ORDINAL : l / SPARK_GLM5_NEXT_MODEL_ATTENTION_PERIOD; }
-	if ( !SparkGlm5NextKvShardFits(s->base.tp_degree, s->base.max_rows) || SparkGlm5NextIndexCpGatherSequences(s->base.max_rows, Glm5NextLocalStride(s, s->context_capacity)) > s->collective_capacity ||
-		SparkGlm5NextKvShardPartialSequences(s->base.max_rows, s->base.tp_degree, UINT32_MAX) > s->collective_capacity || SparkGlm5NextKvShardQuerySequences(s->base.max_rows, s->base.tp_degree) > s->collective_capacity || s->base.max_rows > s->collective_capacity )
+	s->kda_window_slot_bytes = (uint64_t)(G5N_KDA_HEADS / s->base.tp_degree) * G5N_KDA_KEY * G5N_KDA_CONV * 2u; s->verify_rows = cfg->verify_rows;
+	for ( uint32_t l = 0u; l < G5N_LAYERS; ++l ) { s->tap_output[l] = -1; s->layers[l].kda_ordinal = Glm5NextKdaOrdinal(l); s->layers[l].dsa_ordinal = SPARK_GLM5_NEXT_MODEL_LAYER_IS_KDA(l) ? G5N_NO_ORDINAL : l / SPARK_GLM5_NEXT_MODEL_ATTENTION_PERIOD; }
+	const uint32_t D = s->base.tp_degree, ls = Glm5NextLocalStride(s, s->context_capacity), keep2 = 2u * Glm5NextIndexKeep();
+	const uint32_t small_r = s->base.max_rows < G5N_POOL_ROWS_MIN - 1u ? s->base.max_rows : G5N_POOL_ROWS_MIN - 1u;
+	const uint32_t is_small = SparkGlm5NextIndexCpGatherSequences(small_r, ls), is_large = SparkGlm5NextIndexCpGatherSequences(s->base.max_rows, ls > keep2 ? keep2 : ls);
+	const uint32_t is_max = is_small > is_large ? is_small : is_large;
+	if ( D > SPARK_KV_SHARD_MAX_DEGREE || (G5N_HEADS % D) != 0u || (G5N_KDA_HEADS % D) != 0u || (G5N_EXPERTS % D) != 0u || (G5N_DENSE_INTER % D) != 0u || (G5N_EXPERT_INTER % D) != 0u ||
+		!SparkKvShardValid(SparkGlm5NextKvShardLatent(0u, D), G5N_PAGE_SLOTS) || !SparkKvShardValid(SparkGlm5NextKvShardIndex(0u, D), G5N_PAGE_SLOTS) ||
+		(D > 1u && (is_max > s->collective_capacity || SparkGlm5NextKvShardPartialSequences(s->base.max_rows, D, UINT32_MAX) > s->collective_capacity || SparkGlm5NextKvShardQuerySequences(s->base.max_rows, D) > s->collective_capacity || s->base.max_rows > s->collective_capacity)) )
 	{ Glm5NextFree(s); free(s); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	memset(g, 0, sizeof(*g));
 	st = Glm5NextPackOpen(s, cf->rank_pack_path, cfg->expert_codec, g);
 	if ( st == SPARK_STATUS_OK ) st = Glm5NextAllocate(s, 0u);
-	if ( st == SPARK_STATUS_OK )
-	{
-		void **f[G5N_SCRATCH_FIELDS];
-		Glm5NextModelState *donor = (Glm5NextModelState *)malloc(sizeof(*donor));
+	if ( st == SPARK_STATUS_OK ) {
+		void **f[G5N_SCRATCH_FIELDS]; Glm5NextModelState *donor = (Glm5NextModelState *)malloc(sizeof(*donor));
 		if ( !donor ) st = SPARK_STATUS_CAPACITY_EXCEEDED;
-		else
-		{
-			memcpy(donor, s, sizeof(*donor));
-			for ( uint32_t i = 0u, n = Glm5NextScratch(donor, f); i < n; ++i ) *f[i] = 0;
+		else {
+			memcpy(donor, s, sizeof(*donor)); for ( uint32_t i = 0u, n = Glm5NextScratch(donor, f); i < n; ++i ) *f[i] = 0;
 			s->lane_scratch = donor;
-			for ( uint32_t l = 0u; l < SPARK_STAGE_RUNNER_LANES && st == SPARK_STATUS_OK; ++l )
-				if ( (s->base.lane_states[l] = calloc(1u, sizeof(Glm5NextModelState))) == 0 ) st = SPARK_STATUS_CAPACITY_EXCEEDED;
-			if ( st == SPARK_STATUS_OK ) st = Glm5NextAllocate(donor, 1u);
-		}
-	}
+			for ( uint32_t l = 0u; l < SPARK_STAGE_RUNNER_LANES && st == SPARK_STATUS_OK; ++l ) if ( (s->base.lane_states[l] = calloc(1u, sizeof(Glm5NextModelState))) == 0 ) st = SPARK_STATUS_CAPACITY_EXCEEDED;
+			if ( st == SPARK_STATUS_OK ) st = Glm5NextAllocate(donor, 1u); } }
 	if ( st != SPARK_STATUS_OK ) { Glm5NextFree(s); free(s); return st; }
 	g->hidden = G5N_HIDDEN; g->vocab = G5N_VOCAB; g->total_layers = G5N_LAYERS; g->first_layer = 0u; g->layer_count = G5N_LAYERS; g->rms_epsilon = G5N_EPS; g->pack_bytes = s->file_bytes; g->head_prenormed = 1u;
-	Glm5NextKvDescs(kv); CudaStageKvGeometryC(kv, 2u, g);
-	g->kv_shard = SparkGlm5NextKvShardLatent(s->base.tp_rank, s->base.tp_degree);
-	g->recurrent_bytes = CudaStageRecurrentBytes(parts, Glm5NextRecurrentParts(s, parts));
-	g->tree_verify = s->verify_rows ? 1u : 0u; g->tree_slot_grain = G5N_KPOOL * s->base.tp_degree;
+	Glm5NextKvDescs(kv); CudaStageKvGeometryC(kv, 2u, g); g->kv_shard = SparkGlm5NextKvShardLatent(s->base.tp_rank, D);
+	g->recurrent_bytes = CudaStageRecurrentBytes(parts, Glm5NextRecurrentParts(s, parts)); g->tree_verify = s->verify_rows ? 1u : 0u; g->tree_slot_grain = G5N_KPOOL * D;
 	g->experts = G5N_EXPERTS; g->top_k = G5N_TOP_K; g->expert_w1_offset = s->expert_w1_offset; g->expert_w2_offset = s->expert_w2_offset;
-	fprintf(stderr, "%s: rank %u/%u rows=%u slots=%u context=%u collective=%u pack=%llu bytes recurrent=%llu bytes per slot\n", cfg->tag, s->base.tp_rank, s->base.tp_degree, s->base.max_rows, s->base.slots, s->context_capacity, s->collective_capacity, (unsigned long long)s->file_bytes, (unsigned long long)g->recurrent_bytes);
-	*model_out = s;
-	return SPARK_STATUS_OK;
+	fprintf(stderr, "%s: rank %u/%u rows=%u slots=%u context=%u collective=%u pack=%llu bytes recurrent=%llu bytes per slot\n", cfg->tag, s->base.tp_rank, D, s->base.max_rows, s->base.slots, s->context_capacity, s->collective_capacity, (unsigned long long)s->file_bytes, (unsigned long long)g->recurrent_bytes);
+	*model_out = s; return SPARK_STATUS_OK;
 }
 
 static inline SparkStatus Glm5NextManifestCheck(void *m, const SparkWeightdManifest *mf)
 {
-	const Glm5NextModelState *s = (const Glm5NextModelState *)m;
-	uint64_t cov = 0u;
-	for ( uint32_t i = 0u; i < s->entry_count; ++i )
-	{
+	const Glm5NextModelState *s = (const Glm5NextModelState *)m; uint64_t cov = 0u;
+	for ( uint32_t i = 0u; i < s->entry_count; ++i ) {
 		const Glm5NextPackEntry *e = &s->entries[i];
 		if ( e->tensor_kind != GLM5_NEXT_T_EXPERT_UP_GATE && e->tensor_kind != GLM5_NEXT_T_EXPERT_DOWN ) continue;
 		const SparkStatus st = SparkExpertPlanesCovered(mf, e->tensor_kind, e->layer_index, e->weight_codec, e->scale_encoding, e->group_count, e->payload_offset, e->payload_bytes, e->scale_offset, e->scale_bytes, &cov);
-		if ( st != SPARK_STATUS_OK ) return st;
-	}
+		if ( st != SPARK_STATUS_OK ) return st; }
 	if ( cov != mf->range_count ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	return SPARK_STATUS_OK;
 }
 
 static inline SparkStatus Glm5NextBind(void *m, SparkWeightdLazyPack *lp, SparkStageRunnerModelGeometry *g)
 {
-	Glm5NextModelState *s = (Glm5NextModelState *)m;
-	(void)g;
-	for ( uint32_t i = 0u; i < s->entry_count; ++i )
-	{
-		const Glm5NextPackEntry *e = &s->entries[i];
-		const void *p = 0;
+	Glm5NextModelState *s = (Glm5NextModelState *)m; (void)g;
+	for ( uint32_t i = 0u; i < s->entry_count; ++i ) {
+		const Glm5NextPackEntry *e = &s->entries[i]; const void *p = 0;
 		if ( e->tensor_kind == GLM5_NEXT_T_EXPERT_UP_GATE || e->tensor_kind == GLM5_NEXT_T_EXPERT_DOWN || e->tensor_kind == GLM5_NEXT_T_EMBEDDING || e->tensor_kind == GLM5_NEXT_T_LM_HEAD || (e->layer_index >= G5N_LAYERS && e->layer_index != GLM5_NEXT_PACK_GLOBAL_LAYER) ) continue;
 		if ( SparkWeightdLazyPackSlice(lp, e->payload_offset, e->payload_bytes, &p) != SPARK_STATUS_OK || !p ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 		if ( e->tensor_kind == GLM5_NEXT_T_FINAL_NORM ) { s->final_norm = p; continue; }
-		if ( Glm5NextPlaceTensor(&s->layers[e->layer_index], e->tensor_kind, p) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	}
+		if ( Glm5NextPlaceTensor(&s->layers[e->layer_index], e->tensor_kind, p) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR); }
 	if ( !s->final_norm ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	return SPARK_STATUS_OK;
 }
 
 static inline void Glm5NextClose(void *m) { Glm5NextModelState *s = (Glm5NextModelState *)m; if ( s ) { Glm5NextFree(s); free(s); } }
-
-static inline SparkStatus Glm5NextAttachKv(void *m, const SparkStageRunnerKv *kv)
-{
-	CudaStageKvViewDesc d[2];
-	Glm5NextKvDescs(d);
-	return CudaStageKvAttachC(((const Glm5NextModelState *)m)->cfg->tag, d, 2u, m, kv);
-}
-
-static inline SparkStatus Glm5NextRecurrentCopy(void *m, uint32_t tb, uint32_t slot, void *buf, uint64_t bytes, SparkDeviceQueue *st)
-{
-	const Glm5NextModelState *s = (const Glm5NextModelState *)m;
-	CudaStageRecurrent p[4];
-	return CudaStageRecurrentCopy(s->cfg->tag, p, Glm5NextRecurrentParts(s, p), s->base.slots, tb, slot, buf, bytes, st);
-}
-
-static inline SparkStatus Glm5NextResetSlot(void *m, uint32_t slot, SparkDeviceQueue *st)
-{
-	const Glm5NextModelState *s = (const Glm5NextModelState *)m;
-	CudaStageRecurrent p[4];
-	return CudaStageRecurrentReset(p, Glm5NextRecurrentParts(s, p), s->base.slots, slot, st);
-}
+static inline SparkStatus Glm5NextAttachKv(void *m, const SparkStageRunnerKv *kv) { CudaStageKvViewDesc d[2]; Glm5NextKvDescs(d); return CudaStageKvAttachC(((const Glm5NextModelState *)m)->cfg->tag, d, 2u, m, kv); }
+static inline SparkStatus Glm5NextRecurrentCopy(void *m, uint32_t tb, uint32_t slot, void *buf, uint64_t bytes, SparkDeviceQueue *st) { const Glm5NextModelState *s = (const Glm5NextModelState *)m; CudaStageRecurrent p[4]; return CudaStageRecurrentCopy(s->cfg->tag, p, Glm5NextRecurrentParts(s, p), s->base.slots, tb, slot, buf, bytes, st); }
+static inline SparkStatus Glm5NextResetSlot(void *m, uint32_t slot, SparkDeviceQueue *st) { const Glm5NextModelState *s = (const Glm5NextModelState *)m; CudaStageRecurrent p[4]; return CudaStageRecurrentReset(p, Glm5NextRecurrentParts(s, p), s->base.slots, slot, st); }
 
 static inline void Glm5NextLaneFold(Glm5NextModelState *s)
 {
-	for ( uint32_t l = 0u; l < SPARK_STAGE_RUNNER_LANES; ++l )
-	{
+	for ( uint32_t l = 0u; l < SPARK_STAGE_RUNNER_LANES; ++l ) {
 		const Glm5NextModelState *c = (const Glm5NextModelState *)s->base.lane_states[l];
 		if ( !s->base.lane_bound[l] || !c ) continue;
 		s->steps += c->steps - s->base.lane_base[l][0]; s->base.lane_base[l][0] = c->steps;
-		s->prefill_rows += c->prefill_rows - s->base.lane_base[l][1]; s->base.lane_base[l][1] = c->prefill_rows;
-	}
+		s->prefill_rows += c->prefill_rows - s->base.lane_base[l][1]; s->base.lane_base[l][1] = c->prefill_rows; }
 }
 
 static inline SparkStatus Glm5NextLane(void *m, uint32_t lane, const SparkStageRunnerStep *step, const SparkStageRunnerServices *sv, void **lm)
@@ -1320,25 +1291,19 @@ static inline SparkStatus Glm5NextLane(void *m, uint32_t lane, const SparkStageR
 	Glm5NextModelState *s = (Glm5NextModelState *)m;
 	if ( lane >= SPARK_STAGE_RUNNER_LANES || !step || !sv || !lm || !s->base.lane_states[lane] || !s->lane_scratch ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( step->rows > s->base.max_rows ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
-	Glm5NextLaneFold(s);
-	Glm5NextModelState *copy = (Glm5NextModelState *)s->base.lane_states[lane];
+	Glm5NextLaneFold(s); Glm5NextModelState *copy = (Glm5NextModelState *)s->base.lane_states[lane];
 	memcpy(copy, s, sizeof(*copy)); copy->base.services = sv;
-	if ( lane )
-	{
-		void **dst[G5N_SCRATCH_FIELDS], **src[G5N_SCRATCH_FIELDS];
-		const uint32_t n = Glm5NextScratch(copy, dst);
+	if ( lane ) {
+		void **dst[G5N_SCRATCH_FIELDS], **src[G5N_SCRATCH_FIELDS]; const uint32_t n = Glm5NextScratch(copy, dst);
 		if ( Glm5NextScratch(s->lane_scratch, src) != n ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		for ( uint32_t i = 0u; i < n; ++i ) *dst[i] = *src[i];
-	}
+		for ( uint32_t i = 0u; i < n; ++i ) *dst[i] = *src[i]; }
 	s->base.lane_bound[lane] = 1u; s->base.lane_base[lane][0] = copy->steps; s->base.lane_base[lane][1] = copy->prefill_rows;
-	*lm = copy;
-	return SPARK_STATUS_OK;
+	*lm = copy; return SPARK_STATUS_OK;
 }
 
 static inline SparkStatus Glm5NextTapPlan(void *m, const SparkStageRunnerTapPlan *p)
 {
-	Glm5NextModelState *s = (Glm5NextModelState *)m;
-	char detail[64];
+	Glm5NextModelState *s = (Glm5NextModelState *)m; char detail[64];
 	if ( !s ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	snprintf(detail, sizeof(detail), "layer outputs are the mean of the %u streams", G5N_HC);
 	return CudaStageTapPlanApplyC(s->cfg->tag, detail, p, s->tap_output, G5N_LAYERS, &s->tap_slab, &s->tap_stride, 0);
@@ -1346,8 +1311,7 @@ static inline SparkStatus Glm5NextTapPlan(void *m, const SparkStageRunnerTapPlan
 
 static inline void Glm5NextReport(void *m, uint32_t rank)
 {
-	Glm5NextModelState *s = (Glm5NextModelState *)m;
-	Glm5NextLaneFold(s);
+	Glm5NextModelState *s = (Glm5NextModelState *)m; Glm5NextLaneFold(s);
 	const CudaStageReportField f[3] = { { "steps", s->steps }, { "prefill_rows", s->prefill_rows }, { "context_capacity", s->context_capacity } };
 	CudaStageReport(s->cfg->report_tag, rank, f, 3u);
 }
