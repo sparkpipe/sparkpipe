@@ -8,6 +8,13 @@
 #error "AXK2_MODEL_REVISION must name the checkpoint revision"
 #endif
 
+static uint32_t Axk2ServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+{
+	if ( tp_degree <= 1u ) return rows;
+	const uint32_t share = ((rows + tp_degree - 1u) / tp_degree) * tp_degree, dbl = 2u * rows + 1u;
+	return share > dbl ? share : dbl;
+}
+
 static void Axk2Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_PAGE_MAJOR,
@@ -37,9 +44,9 @@ static const SparkStageServingModel Axk2Tp16StageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.tree_slot_grain = SPARK_AXK2_TP16_STAGE_TP_DEGREE,
 	.cache_block_token_count = SPARK_AXK2_TP16_STAGE_PAGE_SLOTS,
-	.cache_checkpoint_token_count = 0u,
+	.cache_checkpoint_token_count = 16384u,
 	.kv_layout = Axk2Tp16ServingKvLayout,
-	.collective_sequences = SparkStageCollectiveSameRows,
+	.collective_sequences = Axk2ServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Axk2Tp16StageServing)

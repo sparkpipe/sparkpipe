@@ -389,7 +389,7 @@ macro ms_gather_row_rsqrt(INPUT_SCALED, gathered_bf16, norm_w, row, rows, local_
     if (IS_POST == 1) global u16* tap_out_bf16,
     u32 rows, u32 tp_degree, u32 local_cols,
     f32 eps,
-    if (IS_POST == 1) f32 next_eps, if (IS_POST == 1) f32 next_gain_center, if (IS_POST == 1) u32 tap_stride) {
+    if (IS_POST == 1) f32 next_eps, if (IS_POST == 1) f32 next_gain_center, if (IS_POST == 1) u64 tap_stride) {
     shared f32 sh_red[8]; reg u32 row = 0; reg u32 tid = 0; reg u32 wid = 0; reg u32 lane = 0;
     pdl_row_prologue(rows, row, tid, wid, lane);
     reg u32 full_dim = tp_degree * local_cols; reg u32 vec_h = full_dim >> 2; reg u32 local_v = local_cols >> 2;
@@ -419,7 +419,7 @@ macro ms_gather_row_rsqrt(INPUT_SCALED, gathered_bf16, norm_w, row, rows, local_
             reg f32 s2 = fma(u32_as_f32(al[2]), u32_as_f32(sv[2]), u32_as_f32(bt[2]) * (v2 * (1.0f + u32_as_f32(pw[2])) * inv));
             reg f32 s3 = fma(u32_as_f32(al[3]), u32_as_f32(sv[3]), u32_as_f32(bt[3]) * (v3 * (1.0f + u32_as_f32(pw[3])) * inv));
             ms_store_f32x4(stream_f32, row * vec_h + c, s0, s1, s2, s3);
-            if (has_tap != 0) { ms_store_bf16x4(tap_out_bf16, row * (tap_stride >> 2) + c, s0, s1, s2, s3); }
+            if (has_tap != 0) { ms_store_bf16x4(ptr_add(tap_out_bf16, row, tap_stride << 1), c, s0, s1, s2, s3); }
             ms_sq4_acc(s0, s1, s2, s3, sq_s);
         }
         if ((out_bf16[0] | out_bf16[1]) != 0) {
@@ -706,11 +706,13 @@ macro draft_ms_load4_branch(branch_bf16, post_w_bf16, has_w, row_off, c, y0, y1,
 
 @concept(stage_mem) @pdl kernel[256, 32] draft_ms_embed_to_f32_256(
     global u16* in_bf16, global f32* out_f32, u32 count) {
-    acqbulk(); reg u32 vec_n = count >> 2;
-    for (reg u32 idx = ctaid_x() * 256 + tid_x(); idx < vec_n; idx += grid_x() * 256) {
+    acqbulk(); reg u32 vec_n = count >> 2; reg u32 base_t = ctaid_x() * 256 + tid_x();
+    for (reg u32 idx = base_t; idx < vec_n; idx += grid_x() * 256) {
         reg u32x2 bv = ldg64_stream(ptr_add(in_bf16, idx, 8));
         ms_store_f32x4(out_f32, idx, bf16_lo(bv[0]), bf16_hi(bv[0]), bf16_lo(bv[1]), bf16_hi(bv[1]));
     }
+    reg u32 tail = (vec_n << 2) + base_t;
+    if (tail < count) { stg32(ptr_add(out_f32, tail, 4), f32_as_u32(bf16_lo(ldg16_stream(ptr_add(in_bf16, tail, 2))))); }
     preexit();
 }
 

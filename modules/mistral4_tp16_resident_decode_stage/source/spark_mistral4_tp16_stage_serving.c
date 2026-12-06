@@ -43,9 +43,9 @@ static const SparkStageServingModel Mistral4Tp16StageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.tree_slot_grain = SPARK_MISTRAL4_TP16_STAGE_TP_DEGREE,
 	.cache_block_token_count = SPARK_MISTRAL4_TP16_STAGE_PAGE_SLOTS,
-	.cache_checkpoint_token_count = 0u,
+	.cache_checkpoint_token_count = 16384u,
 	.kv_layout = Mistral4Tp16ServingKvLayout,
-	.collective_sequences = SparkStageCollectiveSameRows,
+	.collective_sequences = SparkStageCollectiveDoubleRows,
 };
 
 SPARK_STAGE_SERVING_EXPORT(Mistral4Tp16StageServing)
