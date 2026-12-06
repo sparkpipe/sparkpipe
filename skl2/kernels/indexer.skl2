@@ -409,8 +409,10 @@ macro glm52_idx_validate_view(index_view, index_query, head_weight, seq_of_row, 
 }
 macro glm52_idx_score_tile(HEAD_TILES, USE_SMEM_Q, s_q, index_view, qbase, wt, seq, deg, rk, gr, fk, soff, first, limit, bound, grp, pr, qk_scale, scores, row, score_stride) {
     reg u32 key = first + grp; reg u64 kslot = 0; reg u32 kok = 0; if (key < limit) { reg u32 sem = 0; kv_shard_local_pos(deg, rk, gr, key, sem); kv_shard_slot_addr(index_view, seq, (sem >= fk) ? (sem + soff) : sem, 256, kslot, kok); } reg f32x4 acc[HEAD_TILES]; unroll (ht = 0..HEAD_TILES) { acc[ht] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+    reg u32 kb0[8]; reg u32 kb1[8];
+    unroll (st = 0..8) { kb0[st] = 0; kb1[st] = 0; if (kok != 0) { kb0[st] = ldg32_stream(ptr_add(kslot, (st << 4) + (pr << 1), 2)); kb1[st] = ldg32_stream(ptr_add(kslot, (st << 4) + (pr << 1) + 8, 2)); } }
     unroll (st = 0..8) {
-        reg u32 b0 = 0; reg u32 b1 = 0; if (kok != 0) { b0 = ldg32_persist(ptr_add(kslot, (st << 4) + (pr << 1), 2)); b1 = ldg32_persist(ptr_add(kslot, (st << 4) + (pr << 1) + 8, 2)); } reg u32x2 bv = pack_u32x2(b0, b1);
+        reg u32x2 bv = pack_u32x2(kb0[st], kb1[st]);
         unroll (ht = 0..HEAD_TILES) { if constexpr (USE_SMEM_Q == 1) { reg u32 top = (((ht << 4) + grp) << 6) + (st << 3) + pr; reg u32 bot = top + 512; acc[ht] = hmma16816_bf16(pack_u32x4(lds32(s_q, top), lds32(s_q, bot), lds32(s_q, top + 4), lds32(s_q, bot + 4)), bv, acc[ht]); } else { reg u64 top = ptr_add(qbase, ((ht << 4) + grp) * 128 + (st << 4) + (pr << 1), 2); reg u64 bot = ptr_add(top, 1024, 2); acc[ht] = hmma16816_bf16(pack_u32x4(ldg32_persist(top), ldg32_persist(bot), ldg32_persist(ptr_add(top, 8, 2)), ldg32_persist(ptr_add(bot, 8, 2))), bv, acc[ht]); } }
     }
     reg f32 lo = 0.0f; reg f32 hi = 0.0f; unroll (ht = 0..HEAD_TILES) { lo = fma(wt[ht * 2 + 1], maxf(acc[ht][2], 0.0f), fma(wt[ht * 2], maxf(acc[ht][0], 0.0f), lo)); hi = fma(wt[ht * 2 + 1], maxf(acc[ht][3], 0.0f), fma(wt[ht * 2], maxf(acc[ht][1], 0.0f), hi)); } unroll (sh = 0..3) { lo = lo + shfl_xor(lo, 4 << sh); hi = hi + shfl_xor(hi, 4 << sh); }
