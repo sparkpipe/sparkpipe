@@ -231,10 +231,10 @@ static inline int32_t Glm5NextHcPostNorm(const Glm5NextLayerBuffers *b, const ui
 	LmWeightPrefetchNote(stream, fn, (uint64_t)G5N_HC * G5N_HIDDEN * 24u * sizeof(uint16_t));
 	if ( post_out )
 	{
-		if ( Glm5NextSkl2_g5n_hc_multi_dot24_fuse_post(8u, rt, 1u, 0u, 1u, stream, s_in0, post_out, b->hc_post_f32, b->hc_comb_f32, s_out0, fn, b->hc_collapsed_bf16, rows) != SPARK_GPU_SUCCESS )
+		if ( Glm5NextSkl2_g5n_hc_multi_dot24_fuse_post(24u, rt, 1u, 0u, 1u, stream, s_in0, post_out, b->hc_post_f32, b->hc_comb_f32, s_out0, fn, b->hc_collapsed_bf16, rows) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
-	else if ( Glm5NextSkl2_g5n_hc_multi_dot24_plain(8u, rt, 1u, 0u, 1u, stream, act, 0, 0, 0, 0, fn, b->hc_collapsed_bf16, rows) != SPARK_GPU_SUCCESS )
+	else if ( Glm5NextSkl2_g5n_hc_multi_dot24_plain(24u, rt, 1u, 0u, 1u, stream, act, 0, 0, 0, 0, fn, b->hc_collapsed_bf16, rows) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	if ( Glm5NextSkl2_g5n_hc_finish_norm_256(rows, 1u, 1u, 0u, 1u, stream, b->hc_collapsed_bf16, act, scale, base, b->hc_post_f32, b->hc_comb_f32, norm_w, b->normed_bf16, rows) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
