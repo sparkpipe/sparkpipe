@@ -783,8 +783,74 @@ static void check_acquire_budget_no_victim(void)
     free(server);
 }
 
+static void check_spine_spans_and_kv_pool_minimum_chunks(void)
+{
+    SparkWeightdManifest manifest = {0};
+    SparkWeightdSpan zero_span = {.offset = 0u, .bytes = 0u}, wrap_span = {.offset = UINT64_MAX - 15u, .bytes = 16u};
+    SparkWeightdSpan overlap_spans[2] = {{.offset = 64u, .bytes = 64u}, {.offset = 96u, .bytes = 32u}};
+    SparkWeightdSpan valid_spans[2] = {{.offset = 0u, .bytes = 64u}, {.offset = 128u, .bytes = 64u}};
+    SparkWeightdServer *server = calloc(1u, sizeof(*server));
+    SparkWeightdVerifySink sink = {0};
+    SparkWeightdArena arena = {0};
+    SparkWeightdIpcKvPoolAttach kv_req = {0};
+    uint8_t dummy_dev[256] = {0}, dummy_src[16] = {0};
+    uint32_t slot = 99u, fds_before;
+    assert(server != 0 && SparkWeightdPacerInitialize(&server->pacer, 0u, SparkWeightdPacerNow, SparkWeightdPacerSleepNs, 0) == SPARK_STATUS_OK);
+    server->config.device_bytes_max = UINT64_C(33554432);
+    server->config.kv_reserve_bytes = UINT64_C(16777216);
+
+    manifest.spine = &zero_span; manifest.spine_count = 1u;
+    assert(SparkWeightdSpineSpansValid(&manifest, 256u) == 0);
+    manifest.spine = &wrap_span;
+    assert(SparkWeightdSpineSpansValid(&manifest, 0u) == 0);
+    manifest.spine = overlap_spans; manifest.spine_count = 2u;
+    assert(SparkWeightdSpineSpansValid(&manifest, 256u) == 0);
+    manifest.spine = valid_spans;
+    assert(SparkWeightdSpineSpansValid(&manifest, 160u) == 0);
+    assert(SparkWeightdSpineSpansValid(&manifest, 256u) == 1);
+
+    sink.server = server; sink.device = dummy_dev;
+    assert(SparkWeightdVerifySinkWrite(&sink, dummy_src, UINT64_MAX - 7u, 8u) == SPARK_STATUS_INVALID_ARGUMENT);
+    manifest.spine = &wrap_span; manifest.spine_count = 1u; sink.spine_manifest = &manifest;
+    assert(SparkWeightdVerifySinkWrite(&sink, dummy_src, 0u, 8u) == SPARK_STATUS_PARSE_ERROR);
+
+    arena.manifest.spine = valid_spans; arena.manifest.spine_count = 2u;
+    arena.chunk_bytes = 0u; arena.chunk_count = 1u;
+    assert(SparkWeightdPreloadSpine(server, &arena, -1) == SPARK_STATUS_PARSE_ERROR);
+    arena.chunk_bytes = 128u; arena.chunk_count = 1u;
+    assert(SparkWeightdPreloadSpine(server, &arena, -1) == SPARK_STATUS_PARSE_ERROR);
+
+    memset(kv_req.key, 0x5Au, sizeof(kv_req.key));
+    snprintf(kv_req.label, sizeof(kv_req.label), "wave7-kv-short");
+    kv_req.chunk_bytes = UINT64_C(2097152);
+    kv_req.minimum_bytes = UINT64_C(4194304);
+    kv_req.device_bytes = UINT64_C(6291456);
+    kv_req.metadata_bytes = 4096u;
+    fds_before = fd_count();
+    assert(SparkWeightdKvPoolCreate(server, &kv_req, &slot) == SPARK_STATUS_CAPACITY_EXCEEDED);
+    assert(server->kv_pool_count == 0u && server->kv_pools[0].generation == 0u && fd_count() == fds_before);
+    snprintf(server->meminfo_path, sizeof(server->meminfo_path), "/tmp/spark_w7_meminfo_%ld", (long)getpid());
+    {
+        FILE *mf = fopen(server->meminfo_path, "w");
+        assert(mf != 0 && fprintf(mf, "MemTotal: 134217728 kB\nMemAvailable: 134217728 kB\n") > 0 && fclose(mf) == 0);
+    }
+    server->config.meminfo_path = server->meminfo_path;
+    server->kv_margin_bytes = SparkWeightdKvMemoryMargin(UINT64_C(134217728) * 1024u);
+    spark_stub_cuda_fail_alloc_after(2u);
+    assert(SparkWeightdKvPoolCreate(server, &kv_req, &slot) == SPARK_STATUS_CAPACITY_EXCEEDED);
+    assert(server->kv_pool_count == 0u && server->kv_pools[0].generation == 0u && fd_count() == fds_before);
+    spark_stub_cuda_fail_alloc_after(0u);
+    assert(SparkWeightdKvPoolCreate(server, &kv_req, &slot) == SPARK_STATUS_OK && slot == 0u);
+    assert(server->kv_pools[0].chunk_capacity == 3u && server->kv_pools[0].chunk_count == 2u && server->kv_pools[0].wanted_chunks == 0u);
+    SparkWeightdKvPoolRelease(server, 0u, "test_done");
+    (void)unlink(server->meminfo_path);
+    assert(fd_count() == fds_before);
+    free(server);
+}
+
 int main(void)
 {
+    check_spine_spans_and_kv_pool_minimum_chunks();
     check_acquire_budget_no_victim();
     check_lane_close_waits_for_dispatch();
     check_pipelined_request_closes(1u);

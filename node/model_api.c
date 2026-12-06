@@ -1619,14 +1619,13 @@ static void handle_completion(int fd, char *body, uint32_t body_len, int chat_fo
 		int32_t pm = SparkJsonFindObjectMember(&doc, root, "prompt");
 		if (pm >= 0) {
 			if (!SparkJsonTokenIsType(&doc, pm, SPARK_JSON_TOKEN_STRING) ||
-				SparkJsonCopyString(&doc, pm, &prompt_text) != SPARK_STATUS_OK) {
+				SparkJsonCopyStringBytes(&doc, pm, &prompt_text, &prompt_text_bytes) != SPARK_STATUS_OK) {
 				SparkJsonDocumentDestroy(&doc);
 				free(prompt);
 				send_response(fd, 400, "{\"error\":{\"message\":\"prompt must be a string\","
 					"\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}");
 				return;
 			}
-			prompt_text_bytes = (uint32_t)strlen(prompt_text);
 		}
 	}
 	if (!api_parse_chat_thinking(&doc, root, &chat_thinking) || ((prompt_text != 0 || prompt != 0) &&

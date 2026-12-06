@@ -6445,7 +6445,181 @@ def test_wave6_sass_cse_nvrm_prefill_and_pack_regressions():
         subprocess.run([str(pack_bin), str(td)], check=True)
 
 
+def test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_window_regressions():
+    # 1. SM121 SASS codegen wins: FSETP_I folding + fneg commutation, IADD3_R b==d cancel, IMAD_I c==b, dom CSE into exit arm, post-shift wide offset.
+    sec_fs, _ = compile_src(
+        "kernel[64, 32] fsetp_imm_and_fneg(global u32* src, global u32* dst) {\n"
+        "    reg f32 x = u32_as_f32(ldg32_stream(ptr_add(src, u32_to_u64(tid_x()), 4)));\n"
+        "    reg f32 ninf = u32_as_f32(0xFF800000);\n"
+        "    reg u32 a = (x == ninf) ? 1 : 0;\n"
+        "    reg u32 b = ((0.0f - x) < u32_as_f32(0x40000000)) ? 2 : 0;\n"
+        "    stg32(ptr_add(dst, u32_to_u64(tid_x()), 4), a | b);\n"
+        "}\n"
+    )
+    fs_ins = sec_fs[0][1]
+    assert sum(1 for lo, _ in fs_ins if (lo & 0xFFFF) == 0x720B) == 0, fs_ins
+    assert sum(1 for lo, _ in fs_ins if (lo & 0xFFFF) == 0x780B) == 2, fs_ins
+
+    sec_int, _ = compile_src(
+        "kernel[64, 32] int_cancel_and_imad5(global u32* dst, u32 x, u32 y) {\n"
+        "    reg u32 z = (x + y) - x;\n"
+        "    reg u32 m = (x * 4) + x;\n"
+        "    stg32(ptr_add(dst, u32_to_u64(tid_x()), 4), z + m);\n"
+        "}\n"
+    )
+    int_ins = sec_int[0][1]
+    assert sum(1 for lo, _ in int_ins if (lo & 0xFFF) == 0x210) <= 1, int_ins
+    assert any((lo & 0xFFFF) == 0x7824 and ((lo >> 32) & 0xFFFFFFFF) == 5 for lo, _ in int_ins), int_ins
+
+    sec_dom, _ = compile_src(
+        "kernel[64, 32] dom_cse_last_use_if_arm(global u32* buf, u32 n) {\n"
+        "    reg u32 col = tid_x();\n"
+        "    reg u32 k = col * 7;\n"
+        "    reg u32 v0 = ldg32_stream(ptr_add(buf, u32_to_u64(col << 2), 4));\n"
+        "    reg u32 v4 = ldg32_stream(ptr_add(buf, u32_to_u64((col + 4) << 2), 4));\n"
+        "    if (col < n) {\n"
+        "        stg32(ptr_add(buf, u32_to_u64(k), 4), v0 + (col * 7));\n"
+        "        stg32(ptr_add(buf, u32_to_u64(k + 1), 4), v4 + 1);\n"
+        "    }\n"
+        "}\n"
+    )
+    dom_ins = sec_dom[0][1]
+    assert sum(1 for lo, _ in dom_ins if (lo & 0xFFFF) == 0x7825 and ((lo >> 32) & 0xFFFFFFFF) == 16) == 1, dom_ins
+    assert sum(1 for lo, _ in dom_ins if (lo & 0xFFFF) == 0x7824 and ((lo >> 32) & 0xFFFFFFFF) == 7) == 1, dom_ins
+
+    sec_fcse, _ = compile_src(
+        "kernel[64, 32] comm_ffma_sel_cse(global u32* src, global u32* dst, f32 c, u32 n) {\n"
+        "    reg f32 a = u32_as_f32(ldg32_stream(ptr_add(src, u32_to_u64(tid_x()), 4)));\n"
+        "    reg f32 b = u32_as_f32(ldg32_stream(ptr_add(src, u32_to_u64(tid_x() + 32), 4)));\n"
+        "    reg f32 p0 = fma(a, b, c) + (a * b);\n"
+        "    reg f32 p1 = fma(b, a, c) + (b * a);\n"
+        "    reg f32 s0 = (tid_x() < n) ? a : b;\n"
+        "    reg f32 s1 = (tid_x() >= n) ? b : a;\n"
+        "    stg32(ptr_add(dst, u32_to_u64(tid_x()), 4), f32_as_u32((p0 + p1) + (s0 + s1)));\n"
+        "}\n"
+    )
+    fcse_ins = sec_fcse[0][1]
+    assert sum(1 for lo, _ in fcse_ins if (lo & 0xFFF) == 0x223) == 1, fcse_ins
+    assert sum(1 for lo, _ in fcse_ins if (lo & 0xFFF) == 0x220) == 1, fcse_ins
+    assert sum(1 for lo, _ in fcse_ins if (lo & 0xFFFF) == 0x7207) == 1, fcse_ins
+
+    # 2. C11 ASan/UBSan verification for #2718, #2670, #2675, and #2680.
+    from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
+    ensure_skl2_embedded((
+        *DEFAULT_SKL2_HEADERS,
+        "build/skl2_qwen38_embedded.h",
+        "build/skl2_glm5next_embedded.h",
+    ))
+    for tgt in ("build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a", "build/test_weightd_fd_frames"):
+        if not (ROOT / tgt).is_file():
+            subprocess.run(["make", "-j4", tgt], cwd=str(ROOT), check=True)
+    subprocess.run(["make", "-j4", "build/test_weightd_fd_frames"], cwd=str(ROOT), check=True)
+    subprocess.run([str(ROOT / "build" / "test_weightd_fd_frames")], cwd=str(ROOT), check=True)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-wave7-") as tmp:
+        td = pathlib.Path(tmp)
+        probe_c = td / "wave7_probe.c"
+        probe_bin = td / "wave7_probe"
+        probe_c.write_text(
+            "#include <assert.h>\n"
+            "#include <string.h>\n"
+            '#include "sparkpipe/spark_pack_window.h"\n'
+            '#include "sparkpipe/spark_chat_template.h"\n'
+            '#include "model-families/qwen38/source/qwen38_hybrid_stage.h"\n'
+            '#include "model-families/glm5_next/source/glm5_next_stage.h"\n'
+            "SparkStatus SparkWeightStreamBroadcast(SparkWeightStream *s, uint64_t so, uint64_t b, uint64_t lo, uint32_t t) {\n"
+            "    (void)s; (void)so; (void)b; (void)lo; (void)t; return SPARK_STATUS_OK;\n"
+            "}\n"
+            "SparkStatus SparkWeightStreamRotate(SparkWeightStream *s, uint32_t st, uint64_t oo, uint64_t po, uint64_t b, uint64_t lo, uint64_t plo, uint32_t t, SparkWeightStreamBlock *blk) {\n"
+            "    (void)s; (void)st; (void)oo; (void)po; (void)b; (void)lo; (void)plo; (void)t; memset(blk, 0, sizeof(*blk)); return SPARK_STATUS_OK;\n"
+            "}\n"
+            "int main(void) {\n"
+            "    assert(SparkPackWindowRegionBytes(2u, 2u, UINT64_C(1) << 62, 0u, 0u) == UINT64_MAX);\n"
+            "    assert(SparkPackWindowRegionBytes(2u, 1u, 1024u, 4u, UINT64_MAX / 4u) == UINT64_MAX);\n"
+            "    SparkPackWindow pw; memset(&pw, 0, sizeof(pw));\n"
+            "    SparkPackWindowLayer pl; memset(&pl, 0, sizeof(pl));\n"
+            "    SparkPackWindowUseStage(0, &pl, 0u);\n"
+            "    SparkPackWindowUseStage(&pw, 0, 0u);\n"
+            "    SparkPackWindowUseStage(&pw, &pl, SPARK_PACK_WINDOW_STAGES);\n"
+            "    assert(pw.staged == 0u);\n"
+            "    pl.dense_count = 2u; pl.dense[0].bytes = UINT64_MAX - 7u; pl.dense[1].bytes = 16u;\n"
+            "    assert(SparkPackWindowDenseBytes(&pl) == UINT64_MAX);\n"
+            "    pw.config.dense_buffers = 1u; pw.config.dense_capacity = UINT64_MAX;\n"
+            "    uint8_t *rb[2] = {0};\n"
+            "    assert(SparkPackWindowDense(&pw, &pl, 0u, 0u, rb) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    pw.config.expert_slots = 2u; pw.config.expert_capacity = 4096u;\n"
+            "    pl.experts.offset = UINT64_MAX - 63u; pl.experts.bytes = 128u;\n"
+            "    uint32_t src = 0u; const uint8_t *blk = 0;\n"
+            "    assert(SparkPackWindowExpertStep(&pw, &pl, 0u, 0u, 0u, &src, &blk) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    SparkModelResidentChatTemplate ct; memset(&ct, 0, sizeof(ct));\n"
+            "    ct.declared = 1u; ct.user = \"<U>\"; ct.user_suffix = \"</U>\"; ct.generation = \"<A>\";\n"
+            "    SparkJsonDocument doc = {0};\n"
+            "    const char *bad_role = \"{\\\"messages\\\":[{\\\"role\\\":\\\"user\\\\u0000x\\\",\\\"content\\\":\\\"hi\\\"}]}\";\n"
+            "    assert(SparkJsonParseText(bad_role, strlen(bad_role), &doc) == SPARK_STATUS_OK);\n"
+            "    char *rendered = 0; uint32_t rbytes = 0u, soff = 0u;\n"
+            "    assert(SparkChatTemplateRenderWithSuffix(&ct, &doc, 0, false, &rendered, &rbytes, &soff) == SPARK_CHAT_TEMPLATE_ROLE_UNSUPPORTED);\n"
+            "    SparkJsonDocumentDestroy(&doc);\n"
+            "    const char *nul_msg = \"{\\\"messages\\\":[{\\\"role\\\":\\\"user\\\",\\\"content\\\":\\\"AB\\\\u0000CD\\\"}]}\";\n"
+            "    assert(SparkJsonParseText(nul_msg, strlen(nul_msg), &doc) == SPARK_STATUS_OK);\n"
+            "    assert(SparkChatTemplateRenderWithSuffix(&ct, &doc, 0, false, &rendered, &rbytes, &soff) == SPARK_CHAT_TEMPLATE_RENDERED);\n"
+            "    assert(rbytes == 15u && memcmp(rendered, \"<U>AB\\0CD</U><A>\", 15u) == 0);\n"
+            "    free(rendered); SparkJsonDocumentDestroy(&doc);\n"
+            "    CudaStageKvViewDesc qkv[2]; SparkGpuStageSpec qspec; QwenHybridConfig qcfg; memset(&qcfg, 0, sizeof(qcfg));\n"
+            "    qcfg.layers = 2u; qcfg.period = 2u; qcfg.ple_layer = 99u; qcfg.verify_rows = 8u; qcfg.vocab = 256u;\n"
+            "    QwenInitSpec(qkv, &qspec, &qcfg);\n"
+            "    assert(qspec.lane_admit == 0);\n"
+            "    static QwenHybridState qs, ql0, ql1; uint8_t qarena[256] = {0};\n"
+            "    memset(&qs, 0, sizeof(qs)); memset(&ql0, 0, sizeof(ql0)); memset(&ql1, 0, sizeof(ql1));\n"
+            "    qs.pack.base.spec = &qspec; qs.pack.base.lane_arena = qarena;\n"
+            "    qs.pack.base.lane_states[0] = &ql0.pack.base; qs.pack.base.lane_states[1] = &ql1.pack.base;\n"
+            "    qs.pack.base.max_rows = 16u; qs.pack.base.slots = 4u;\n"
+            "    SparkStageRunnerStep vstep; memset(&vstep, 0, sizeof(vstep)); vstep.rows = 4u; vstep.sequences = 1u; vstep.commit = 0u;\n"
+            "    SparkStageRunnerServices sv; memset(&sv, 0, sizeof(sv)); void *out_lane = 0;\n"
+            "    assert(SparkGpuStageLane(&qs, 1u, &vstep, &sv, &out_lane) == SPARK_STATUS_UNSUPPORTED);\n"
+            "    QwenHybridFrame qfwd; memset(&qfwd, 0, sizeof(qfwd));\n"
+            "    assert(QwenStepBegin(&qs, &vstep, &qfwd, 0) == SPARK_STATUS_UNSUPPORTED);\n"
+            "    static Glm5NextModelState gs, gl1, gscr; memset(&gs, 0, sizeof(gs)); memset(&gl1, 0, sizeof(gl1)); memset(&gscr, 0, sizeof(gscr));\n"
+            "    gs.base.max_rows = 16u; gs.base.lane_states[1] = &gl1.base; gs.lane_scratch = &gscr;\n"
+            "    uint16_t dummy_rep = 1u; gs.replay_inputs = &dummy_rep;\n"
+            "    assert(Glm5NextLane(&gs, 1u, &vstep, &sv, &out_lane) == SPARK_STATUS_UNSUPPORTED);\n"
+            "    vstep.commit = 1u;\n"
+            "    assert(Glm5NextLane(&gs, 1u, &vstep, &sv, &out_lane) == SPARK_STATUS_OK);\n"
+            "    assert(gl1.replay_inputs == 0 && gl1.replay_retention == 0 && gl1.replay_write_gate == 0 && gl1.kda_snapshots == 0);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+                "-DLM_GPU_LAUNCH_ACTIVE", "-DSPARKPIPE_SKL2_HOST_LAUNCH",
+                f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'build'}",
+                f"-I{ROOT / 'tests' / 'cuda_stub'}", f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+                f"-I{ROOT / 'model-families' / 'qwen38' / 'include'}",
+                f"-I{ROOT / 'model-families' / 'glm5_next' / 'include'}",
+                f"-I{ROOT / 'modules' / 'glm53_flash_tp16_resident_decode_stage' / 'include'}",
+                str(probe_c),
+                str(ROOT / "ring" / "transport" / "pack_window.c"),
+                str(ROOT / "runtime" / "chat_template.c"),
+                str(ROOT / "runtime" / "device" / "device.c"),
+                str(ROOT / "runtime" / "device" / "program.c"),
+                str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+                str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+                str(ROOT / "build" / "libsparkpipe_model_common.a"),
+                str(ROOT / "build" / "libsparkpipe_runtime.a"),
+                str(ROOT / "build" / "libsparkpipe_core.a"),
+                "-lm", "-o", str(probe_bin),
+            ],
+            cwd=str(ROOT),
+            check=True,
+        )
+        subprocess.run([str(probe_bin)], cwd=str(ROOT), check=True)
+
+
 def main():
+    test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_regressions = test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_window_regressions
+    test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_regressions()
     test_wave6_sass_cse_nvrm_prefill_and_pack_regressions()
     test_wave5_wide_sass_and_issue_regressions()
     test_wave4_sass_peepholes_and_issue_regressions()

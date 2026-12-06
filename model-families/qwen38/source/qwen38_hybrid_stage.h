@@ -73,7 +73,7 @@ static inline uint32_t QwenIndexBlocks(const QwenHybridConfig *c) { return c->in
 static inline uint32_t QwenIndexTail(const QwenHybridConfig *c) { return c->index_ratio - 1u; }
 static inline bool QwenTreeVerify(const QwenHybridConfig *c) { return !QwenIsPle(c) && !QwenIsIndexer(c) && c->verify_rows != 0u; }
 static inline uint32_t QwenKvSlotBytes(const QwenHybridConfig *c) { return 2u * QwenKvWidth(c) * 2u; }
-static inline uint32_t QwenIndexPageSlots(const QwenHybridConfig *c) { return c->page_slots / c->index_ratio; }
+static inline uint32_t QwenIndexPageSlots(const QwenHybridConfig *c) { return c->index_ratio ? c->page_slots / c->index_ratio : 0u; }
 static inline uint32_t QwenIndexSlotBytes(const QwenHybridConfig *c) { return QwenIsIndexer(c) ? c->index_dim * 2u : 16u; }
 static inline uint32_t QwenLaneBucket(uint32_t x) { return x >= 32u ? 2u : (x >= 16u ? 1u : 0u); }
 static inline uint32_t QwenHiddenBucket(uint32_t h) { return h <= 2048u ? 0u : (h <= 4096u ? 1u : 2u); }
@@ -992,7 +992,8 @@ static inline SparkStatus QwenStepBegin(void *model, const SparkStageRunnerStep 
 	const QwenHybridConfig *c = QwenCfg(s);
 	SparkGpuStream stream = (SparkGpuStream)queue;
 	if ( step->rows == 0u || step->rows > base->max_rows || step->sequences > base->slots || (step->commit == 0u && step->rows > c->verify_rows) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	if ( step->tree != 0u && (!QwenTreeVerify(c) || step->commit != 0u || step->sequences != 1u || !s->gdn_snapshots || !step->slots || !step->fork_positions || !step->slot_offsets || !step->parent_rows || !step->state_loads || !step->state_saves) )
+	if ( (step->commit == 0u && ((QwenGdnLayers(c) && (!s->replay_qkv || !s->replay_ba)) || (QwenIsPle(c) && !s->replay_ple) || (QwenIsIndexer(c) && !s->replay_index))) ||
+		(step->tree != 0u && (!QwenTreeVerify(c) || step->commit != 0u || step->sequences != 1u || !s->gdn_snapshots || !step->slots || !step->fork_positions || !step->slot_offsets || !step->parent_rows || !step->state_loads || !step->state_saves)) )
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	s->hc_pending_inject = 0u; f->step = step; f->stream = stream;
 	if ( s->dump != 0 )
@@ -1331,7 +1332,6 @@ static inline SparkStatus QwenArrangeFn(void *m)
 }
 
 static inline uint32_t QwenLaneReadyFn(const void *m) { const QwenHybridState *s = (const QwenHybridState *)m; return QwenBaseC(s)->lane_arena != 0 && s->dump == 0 ? 1u : 0u; }
-static inline SparkStatus QwenLaneAdmitFn(void *m, const SparkStageRunnerStep *st) { (void)m; (void)st; return SPARK_STATUS_OK; }
 
 static inline uint32_t QwenRecurrentPartsFn(const void *m, CudaStageRecurrent *p)
 {
@@ -1429,7 +1429,7 @@ static inline void QwenInitSpec(CudaStageKvViewDesc kv[2], SparkGpuStageSpec *sp
 	spec->prepare = QwenPrepareFn; spec->config = QwenConfigFn; spec->shape = QwenShapeFn; spec->plan = QwenPlan; spec->head = QwenHeadFn;
 	spec->global_tensors = QwenGlobalTensorsFn; spec->layer_tensors = QwenLayerTensorsFn; spec->arrange = QwenArrangeFn; spec->release = QwenReleaseFn;
 	spec->recurrent_parts = QwenRecurrentPartsFn; spec->report_fields = QwenReportFieldsFn;
-	spec->lane_ready = QwenLaneReadyFn; spec->lane_admit = QwenLaneAdmitFn; spec->lane_shared_copy = QwenLaneSharedCopy;
+	spec->lane_ready = QwenLaneReadyFn; spec->lane_shared_copy = QwenLaneSharedCopy;
 }
 
 #define QWEN_DEFINE_STAGE(PREFIX, CFG, TAG_STR, NAME_STR, INTERFACE_FN, CHUNK_ROWS_VAL, HAS_LANES_VAL, HAS_KEEP_VAL) \

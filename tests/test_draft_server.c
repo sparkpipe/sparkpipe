@@ -283,6 +283,54 @@ static void TestConfig(void)
 	config.max_tap_rows = 0u;
 	config.max_nodes = SPARK_DRAFT_BRIDGE_MAX_TREE_NODES + 1u;
 	CHECK(SparkDraftServerCreate(&config, &server) == SPARK_STATUS_INVALID_ARGUMENT, "more nodes than a DFT3 tree holds are refused");
+	config.max_nodes = 8u;
+	config.max_committed_tokens = 0x80000000u;
+	config.max_tap_rows = UINT32_MAX;
+	config.tap_row_bytes = UINT32_MAX;
+	CHECK(SparkDraftServerCreate(&config, &server) == SPARK_STATUS_INVALID_ARGUMENT, "64-bit body_capacity wraparound is refused");
+}
+
+static void TestStrayConnectKeepsActiveSession(void)
+{
+	SparkDraftServer *server = TestServer("draft-test", 500u);
+	SparkDraftBridge *bridge = server != 0 ? TestClient(SparkDraftServerPort(server), "draft-test", TEST_MAX_COMMITTED) : 0;
+	const uint32_t committed[3] = {11u, 12u, 13u};
+	SparkDraftBridgeNode nodes[TEST_MAX_NODES];
+	SparkDraftBridgeProposalInfo info;
+	TestAnswer answer;
+	struct sockaddr_in address;
+	uint32_t count = 0u;
+	int stray = -1;
+	if ( server == 0 || bridge == 0 ) { CHECK(0, "stray-connect server starts"); return; }
+	TestTree(&answer, 13u);
+	answer.silent = 1u;
+	CHECK(TestExchange(bridge, server, &answer, committed, 3u, 0, 0u, 0, nodes, &count, &info) == SPARK_STATUS_PENDING && answer.answered == 1u,
+		"active request enters ANSWER phase");
+	memset(&address, 0, sizeof(address));
+	address.sin_family = AF_INET;
+	address.sin_port = htons((uint16_t)SparkDraftServerPort(server));
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	stray = socket(AF_INET, SOCK_STREAM, 0);
+	CHECK(stray >= 0 && connect(stray, (const struct sockaddr *)&address, (socklen_t)sizeof(address)) == 0, "stray client connects while active session awaits answer");
+	{
+		SparkDraftServerRequest ignored;
+		CHECK(SparkDraftServerAdvance(server, &ignored) == SPARK_STATUS_PENDING, "advance does not drop active session on stray connect");
+		CHECK(SparkDraftServerAnswer(server, 0u, answer.nodes, answer.count, &answer.info) == SPARK_STATUS_OK, "drafter answers active session");
+	}
+	{
+		const uint64_t dl = SparkMonotonicNs() + UINT64_C(1000000000);
+		SparkStatus st = SPARK_STATUS_PENDING;
+		while ( SparkMonotonicNs() < dl && st == SPARK_STATUS_PENDING ) {
+			SparkDraftServerRequest ignored;
+			(void)SparkDraftServerAdvance(server, &ignored);
+			st = SparkDraftBridgeReply(bridge, nodes, &count, &info);
+			TestNap();
+		}
+		CHECK(st == SPARK_STATUS_OK && count == 3u, "active client receives full reply despite stray connection");
+	}
+	if ( stray >= 0 ) (void)close(stray);
+	SparkDraftBridgeDestroy(bridge);
+	SparkDraftServerDestroy(server);
 }
 
 static void TestPipelinedEight(void)
@@ -399,6 +447,7 @@ int main(void)
 	TestRoundTrip();
 	TestRefusals();
 	TestCancelAndStall();
+	TestStrayConnectKeepsActiveSession();
 	TestPipelinedEight();
 	TestPipelinedBurstFlush();
 	if ( failures != 0 )
