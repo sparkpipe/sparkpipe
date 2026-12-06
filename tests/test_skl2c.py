@@ -5849,7 +5849,203 @@ def test_wave3_cta_ret_div_policy_tags_and_mcp_regressions():
     assert py_check.returncode == 0, f"Wave 3 MCP/router regression failed:\n{py_check.stderr}\n{py_check.stdout}"
 
 
+def test_wave4_sass_peepholes_and_issue_regressions():
+    # 1. sklc_codegen.c SASS peepholes: dead prologue LDCU elimination, ATOMG.CAS.64 disp fold,
+    #    disjoint (x << 1) | 1 -> IADD3 fusion, and shared MOV R_one, 1 across constant ptr_add ops.
+    sec_smem, _ = compile_src(
+        "kernel[64, 32] pure_smem_no_gmem(u32 scale) {\n"
+        "    shared u32 sm0[64];\n"
+        "    shared u32 sm1[64];\n"
+        "    reg u32 tid = tid_x();\n"
+        "    sts32(sm0, tid, (tid << 1) | 1);\n"
+        "    barrier();\n"
+        "    reg u32 v = lds32(sm0, tid ^ 1) * scale;\n"
+        "    sts32(sm1, tid, v);\n"
+        "}\n"
+    )
+    smem_ins = sec_smem[0][1]
+    assert all((lo & 0xFFF) != 0x7AC for lo, _ in smem_ins), "dead LDCU UR4 should be eliminated in pure-SMEM kernel"
+    assert any((lo & 0xFFF) == 0x810 and ((lo >> 32) & 0xFFFFFFFF) == 1 for lo, _ in smem_ins), "expected (tid << 1) | 1 -> IADD3 tid, 1, tid"
+
+    sec_cas, _ = compile_src(
+        "kernel[32, 32] cas64_fold_disp(global u64* buf, u64 cmp_v, u64 swp_v, global u64* out_p) {\n"
+        "    if (tid_x() == 0) {\n"
+        "        reg u64 p = ptr_add(buf, 5, 8);\n"
+        "        reg u64 old = atomg_cas_u64(p, cmp_v, swp_v);\n"
+        "        stg64(out_p, pack_u32x2(u64_lo(old), u64_hi(old)));\n"
+        "    }\n"
+        "}\n"
+    )
+    cas_ins = sec_cas[0][1]
+    cas_ops = [(lo, hi) for lo, hi in cas_ins if (lo & 0xFFF) == 0x3A9]
+    assert len(cas_ops) == 1 and ((cas_ops[0][0] >> 40) & 0xFFFF) == 40, f"expected +40 folded into ATOMG.CAS.64 disp: {cas_ops}"
+    assert all((lo & 0xFFF) != 0x825 for lo, _ in cas_ins), "IMAD.WIDE should be completely folded away for ATOMG.CAS.64 +40"
+
+    sec_ptr, _ = compile_src(
+        "kernel[32, 48] multi_const_ptr_add(global u32* p0, global u32* p1, global u32* p2, global u32* dst) {\n"
+        "    reg u32 a = atomg_add_u32(ptr_add(p0, 3, 4), 5);\n"
+        "    reg u32 b = atomg_add_u32(ptr_add(p1, 7, 4), 6);\n"
+        "    reg u32 c = atomg_add_u32(ptr_add(p2, 11, 4), 7);\n"
+        "    stg32(dst, a + b + c);\n"
+        "}\n"
+    )
+    ptr_ins = sec_ptr[0][1]
+    mov_imms = [((lo >> 32) & 0xFFFFFFFF) for lo, _ in ptr_ins if (lo & 0xFFF) == 0x802]
+    assert mov_imms.count(1) == 1 and 12 not in mov_imms and 28 not in mov_imms and 44 not in mov_imms, f"expected single shared MOV R_one, 1: {mov_imms}"
+
+    # 2. C11 + ASan/UBSan harness for #2673, #2686, and #2704.
+    attn_txt = (ROOT / "inference" / "kernels" / "attn.h").read_text(encoding="utf-8")
+    proj_txt = (ROOT / "inference" / "kernels" / "project.h").read_text(encoding="utf-8")
+    lin_txt = (ROOT / "inference" / "kernels" / "linear_attn.h").read_text(encoding="utf-8")
+    dsp_txt = (ROOT / "inference" / "kernels" / "dspark_draft_stage_common.h").read_text(encoding="utf-8")
+    glm_txt = (ROOT / "model-families" / "glm52" / "source" / "glm52_row_shard.h").read_text(encoding="utf-8")
+    gc4m_txt = (ROOT / "modules" / "gigachat4_mtp_draft_stage" / "source" / "spark_gigachat4_mtp_module.c").read_text(encoding="utf-8")
+    nem_txt = (ROOT / "model-families" / "nemotron_h" / "source" / "nemotron_h_stage.h").read_text(encoding="utf-8")
+    nsig_txt = (ROOT / "modules" / "nemotron_sigma_draft_stage" / "source" / "spark_nemotron_sigma_module.c").read_text(encoding="utf-8")
+
+    m_rope_e = re.search(r"typedef enum LmRopePairing.*?\n\} LmRopeRounding;", attn_txt, re.S)
+    m_rope = re.search(r"static inline SparkGpuError LmRopeLaunchC\(.*?\n\}", attn_txt, re.S)
+    m_proj = re.search(r"static inline SparkGpuError LmRopePerHeadDispatchC\(.*?\nstatic inline SparkGpuError LmExtractRopePerHeadLaunchC\(.*?\n\}", proj_txt, re.S)
+    m_lin = re.search(r"static inline SparkGpuError LmDeltaRuleChunkDispatchC\(.*?\nstatic inline SparkGpuError LmDeltaRuleLaunchC\(.*?\n\}", lin_txt, re.S)
+    m_yarn = re.search(r"static inline void DsparkFillYarnHost\(.*?\nstatic inline SparkStatus DsparkUploadYarnTable\(.*?\n\}", dsp_txt, re.S)
+    m_split = re.search(r"static inline void DsparkPagedComputeSplits\(.*?\n\}", dsp_txt, re.S)
+    m_glm = re.search(r"typedef struct GlmRowShare.*?\nstatic inline GlmRowShare GlmRowShareOf\(.*?\n\}", glm_txt, re.S)
+    m_gc4_cp = re.search(r"static SparkStatus Gc4mCopySlots\(.*?\n\}", gc4m_txt, re.S)
+    assert m_rope_e and m_rope and m_proj and m_lin and m_yarn and m_split and m_glm and m_gc4_cp
+    assert "st->hidden == 0u || (st->hidden & 7u) != 0u || st->heads == 0u || st->dense_inter == 0u || (st->dense_inter & 7u) != 0u" in gc4m_txt
+    assert "st->host_tokens[0] = tok; st->host_positions[0] = pos;" in gc4m_txt
+    assert "seq->positions[(req->position + k) % GC4M_WINDOW] = -1;" in gc4m_txt
+    assert "if ( count == 0u ) return SPARK_STATUS_OK;" in nem_txt and "&s->h_mtp_seq" in nem_txt and "&s->h_mtp_tok" in nem_txt
+    assert "next_ar_valid" not in nsig_txt and "count > st->seq_cap || seq->context_len > st->seq_cap - count" in nsig_txt
+    assert "st->block_size > st->seq_cap || prompt_len > st->seq_cap - st->block_size" in nsig_txt
+
+    with tempfile.TemporaryDirectory() as tmp:
+        td = pathlib.Path(tmp)
+        cc = os.environ.get("CC", "cc")
+        c_src = td / "wave4_probe.c"
+        c_bin = td / "wave4_probe"
+        c_src.write_text(
+            "#include <assert.h>\n"
+            "#include <math.h>\n"
+            "#include <stdbool.h>\n"
+            "#include <stddef.h>\n"
+            "#include <stdint.h>\n"
+            "#include <string.h>\n"
+            '#include "runtime/device/nvrm/nvrm_occupancy.c"\n'
+            '#include "model-families/common/include/sparkpipe/spark_rope_plan.h"\n'
+            "#define LM_WARP_LANES 32u\n"
+            "#define LM_DELTA_CHUNK 16u\n"
+            "#define DSPARK_PI 3.14159265358979323846\n"
+            "#define SPARK_GPU_SUCCESS 0\n"
+            "#define SPARK_GPU_ERROR_INVALID_VALUE 1\n"
+            "#define SPARK_GPU_COPY_HOST_TO_DEVICE 1\n"
+            "#define SPARK_GPU_COPY_DEVICE_TO_DEVICE 3\n"
+            "#define SPARK_STATUS_OK 0\n"
+            "#define SPARK_STATUS_INVALID_ARGUMENT 2\n"
+            "#define SPARK_STATUS_IO_ERROR 5\n"
+            "#define SPARK_FAIL(code) return (code)\n"
+            "#define GC4M_SLOT 8u\n"
+            "#define GC4M_WINDOW 8u\n"
+            "#define GC4M_SEQ_MAX 4u\n"
+            "typedef int SparkGpuError;\n"
+            "typedef int SparkStatus;\n"
+            "typedef void *SparkGpuStream;\n"
+            "static uint32_t last_gx, last_gy, last_gz, last_cs;\n"
+            "static float last_l2t, last_inv;\n"
+            "static SparkGpuError SparkGpuMemcpyAsync(void *d, const void *s, size_t n, int k, SparkGpuStream sm) { (void)k; (void)sm; memcpy(d, s, n); return SPARK_GPU_SUCCESS; }\n"
+            "static SparkGpuError SparkGpuStreamSynchronize(SparkGpuStream sm) { (void)sm; return SPARK_GPU_SUCCESS; }\n"
+            "static SparkGpuError AttnSharedSkl2_sh_attn_rope_row_256(uint32_t gx, uint32_t gy, uint32_t gz, uint32_t sh, uint32_t dep, SparkGpuStream sm, uint16_t *r, const uint32_t *p, uint32_t rs, uint32_t ro, uint32_t rd, float l2t, float n2d, const float *t, uint32_t fl) {\n"
+            "    (void)sh; (void)dep; (void)sm; (void)r; (void)p; (void)rs; (void)ro; (void)rd; (void)t; (void)fl;\n"
+            "    last_gx = gx; last_gy = gy; last_gz = gz; last_l2t = l2t; last_inv = n2d; return SPARK_GPU_SUCCESS;\n"
+            "}\n"
+            "#define STUB_PROJ_ROPE(name) static SparkGpuError name(uint32_t gx, uint32_t gy, uint32_t gz, uint32_t sh, uint32_t dep, SparkGpuStream sm, const uint16_t *in, uint16_t *out, const uint32_t *p, const float *t, uint32_t h, uint32_t ih, uint32_t io, uint32_t oh, uint32_t oo, uint32_t rd, float l2t, float inv, float sc) { \\\n"
+            "    (void)sh;(void)dep;(void)sm;(void)in;(void)out;(void)p;(void)t;(void)h;(void)ih;(void)io;(void)oh;(void)oo;(void)rd;(void)sc; last_gx=gx; last_gy=gy; last_gz=gz; last_l2t=l2t; last_inv=inv; return SPARK_GPU_SUCCESS; }\n"
+            "STUB_PROJ_ROPE(LinearSkl2_std_proj_rope_inter_rt_256)\n"
+            "STUB_PROJ_ROPE(LinearSkl2_std_proj_rope_inter_fp32_256)\n"
+            "STUB_PROJ_ROPE(LinearSkl2_std_proj_rope_half_rt_256)\n"
+            "STUB_PROJ_ROPE(LinearSkl2_std_proj_rope_half_fp32_256)\n"
+            "#define STUB_CHUNK(name, tag) static SparkGpuError name(uint32_t gx, uint32_t gy, uint32_t gz, uint32_t sh, uint32_t dep, SparkGpuStream sm, uint8_t *sp, uint32_t sb, const uint32_t *si, const uint32_t *srb, const uint32_t *src, const uint16_t *q, const uint16_t *k, const uint16_t *v, const float *fg, const float *wg, uint16_t *o, uint32_t kh, uint32_t vhk, uint32_t seq, uint32_t cmt, const uint32_t *sri) { \\\n"
+            "    (void)sh;(void)dep;(void)sm;(void)sp;(void)sb;(void)si;(void)srb;(void)src;(void)q;(void)k;(void)v;(void)fg;(void)wg;(void)o;(void)kh;(void)vhk;(void)seq;(void)cmt;(void)sri; last_gx=gx; last_gy=gy; last_gz=gz; last_cs=(tag); return SPARK_GPU_SUCCESS; }\n"
+            "STUB_CHUNK(AttnSharedSkl2_sh_delta_rule_chunk_16, 16u)\n"
+            "STUB_CHUNK(AttnSharedSkl2_sh_delta_rule_chunk_32, 32u)\n"
+            "STUB_CHUNK(AttnSharedSkl2_sh_delta_rule_chunk_64, 64u)\n"
+            "STUB_CHUNK(AttnSharedSkl2_sh_delta_rule_chunk_128, 128u)\n"
+            "static SparkGpuError AttnSharedSkl2_sh_delta_rule_column_128(uint32_t gx, uint32_t gy, uint32_t gz, uint32_t sh, uint32_t dep, SparkGpuStream sm, uint8_t *sp, uint32_t sb, const uint32_t *si, const uint32_t *srb, const uint32_t *src, const uint16_t *q, const uint16_t *k, const uint16_t *v, const float *fg, const float *wg, uint16_t *o, uint32_t kh, uint32_t vhk, uint32_t seq, uint32_t cmt, const uint32_t *sri, const uint32_t *sl, const uint32_t *ss, float *sn) {\n"
+            "    (void)sh;(void)dep;(void)sm;(void)sp;(void)sb;(void)si;(void)srb;(void)src;(void)q;(void)k;(void)v;(void)fg;(void)wg;(void)o;(void)kh;(void)vhk;(void)seq;(void)cmt;(void)sri;(void)sl;(void)ss;(void)sn;\n"
+            "    last_gx = gx; last_gy = gy; last_gz = gz; last_cs = 1u; return SPARK_GPU_SUCCESS;\n"
+            "}\n"
+            "static SparkGpuError AttnSharedSkl2_delta_rule_decode1_256_128_128_4_pdl(uint32_t gx, uint32_t gy, uint32_t gz, uint32_t sh, uint32_t dep, SparkGpuStream sm, uint8_t *sp, uint32_t sb, const uint32_t *si, const uint32_t *srb, const uint16_t *q, const uint16_t *k, const uint16_t *v, const float *fg, const float *wg, uint16_t *o, uint32_t kh, uint32_t vhk, uint32_t seq, uint32_t cmt, const uint32_t *sri) {\n"
+            "    (void)sh;(void)dep;(void)sm;(void)sp;(void)sb;(void)si;(void)srb;(void)q;(void)k;(void)v;(void)fg;(void)wg;(void)o;(void)kh;(void)vhk;(void)seq;(void)cmt;(void)sri;\n"
+            "    last_gx = gx; last_gy = gy; last_gz = gz; last_cs = 256u; return SPARK_GPU_SUCCESS;\n"
+            "}\n"
+            f"{m_rope_e.group(0)}\n"
+            f"{m_rope.group(0)}\n"
+            f"{m_proj.group(0)}\n"
+            f"{m_lin.group(0)}\n"
+            f"{m_yarn.group(0)}\n"
+            f"{m_split.group(0)}\n"
+            f"{m_glm.group(0)}\n"
+            "typedef struct DsparkRingSequence { int64_t positions[GC4M_WINDOW]; uint16_t cache[GC4M_WINDOW * GC4M_SLOT]; } DsparkRingSequence;\n"
+            "typedef struct DsparkRingPool { DsparkRingSequence sequences[GC4M_SEQ_MAX]; } DsparkRingPool;\n"
+            "typedef struct Gc4mState { SparkGpuStream stream; uint32_t hidden; uint16_t seq_last_h[GC4M_SEQ_MAX * 4u]; DsparkRingPool ring; int64_t seq_last_pos[GC4M_SEQ_MAX]; } Gc4mState;\n"
+            f"{m_gc4_cp.group(0)}\n"
+            "int main(void) {\n"
+            "    uint16_t rb[128] = {0};\n"
+            "    uint32_t pos[4] = {0};\n"
+            "    float tbl[64] = {1.0f};\n"
+            "    assert(LmRopeLaunchC(LM_ROPE_HALF_SPLIT, 0u, LM_ROPE_FP32, rb, pos, 1u, 64u, 0u, 64u, 0.0f, 0, 0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(LmRopeLaunchC(LM_ROPE_HALF_SPLIT, 0u, LM_ROPE_FP32, rb, pos, 1u, 64u, 0u, 0u, 10000.0f, 0, 0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(LmRopeLaunchC(LM_ROPE_HALF_SPLIT, 1u, LM_ROPE_FP32, rb, pos, 1u, 64u, 0u, 64u, 0.0f, 0, 0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(LmRopeLaunchC(LM_ROPE_HALF_SPLIT, 1u, LM_ROPE_FP32, rb, pos, 1u, 64u, 0u, 64u, 0.0f, tbl, 0) == SPARK_GPU_SUCCESS && last_l2t == 0.0f);\n"
+            "    assert(LmRopePerHeadDispatchC(LM_ROPE_HALF_SPLIT, LM_ROPE_FP32, rb, rb, pos, 0, 2u, 64u, 0u, 64u, 0u, 0u, -1.0f, 1.0f, 1u, 0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(LmRopePerHeadLaunchC(LM_ROPE_HALF_SPLIT, LM_ROPE_FP32, rb, pos, 2u, 32u, 64u, 10000.0f, 0, 1.0f, 0xffffffffu, 1u, 0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(LmExtractRopePerHeadLaunchC(LM_ROPE_HALF_SPLIT, 1u, LM_ROPE_FP32, rb, rb, pos, 2u, 64u, 0u, 64u, 0.0f, tbl, 64u, 0u, 1u, 0) == SPARK_GPU_SUCCESS && last_l2t == 0.0f);\n"
+            "    DsparkFillYarnHost(tbl, 32u, 64u, 1.0, 4.0, 4096.0, 32.0, 1.0);\n"
+            "    assert(tbl[0] == 0.0f && tbl[31] == 0.0f);\n"
+            "    assert(DsparkUploadRopeTable(tbl, 32u, 64u, 0.0f, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    assert(DsparkUploadYarnTable(tbl, 32u, 64u, 1.0, 4.0, 4096.0, 32.0, 1.0, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    assert(LmDeltaRuleChunkLaunchC(64u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32u, 1u, 4u, 1u, 0, 0) == SPARK_GPU_SUCCESS && last_cs == 64u && last_gz == 1u);\n"
+            "    assert(LmDeltaRuleChunkLaunchC(96u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32u, 1u, 4u, 1u, 0, 0) == SPARK_GPU_SUCCESS && last_cs == 32u && last_gz == 3u);\n"
+            "    assert(LmDeltaRuleChunkLaunchC(100u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32u, 1u, 4u, 1u, 0, 0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(LmDeltaRuleColumnLaunchC(128u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0u, 1u, 1u, 1u, 0, 0, 0, 0, 0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(LmDeltaRuleColumnLaunchC(48u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4u, 1u, 1u, 1u, 0, 0, 0, 0, 0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(LmDeltaRuleLaunchC(64u, 1u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48u, 1u, 1u, 1u, 0, 0, 0, 0, 0) == SPARK_GPU_SUCCESS && last_cs == 1u && last_gz == 2u);\n"
+            "    assert(LmDeltaRuleLaunchC(128u, 1u, 0, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48u, 1u, 1u, 1u, 0, 0, 0, 0, 0) == SPARK_GPU_SUCCESS && last_cs == 256u && last_gz == 1u);\n"
+            "    uint32_t spl = 99u, sr = 99u;\n"
+            "    DsparkPagedComputeSplits(128u, 64u, 0u, 16u, &spl, &sr); assert(spl == 0u && sr == 0u);\n"
+            "    DsparkPagedComputeSplits(128u, 0u, 8u, 16u, &spl, &sr); assert(spl == 0u && sr == 0u);\n"
+            "    DsparkPagedComputeSplits(0xFFFFFFFEu, 64u, 8u, 64u, &spl, &sr); assert(spl >= 1u && sr >= 0x20000000u);\n"
+            "    GlmRowShare zdeg = GlmRowShareOf(100u, 0u, 0u); assert(zdeg.share == 0u && zdeg.first == 100u && zdeg.count == 0u);\n"
+            "    GlmRowShare big0 = GlmRowShareOf(0xFFFFFFFFu, 2u, 0u), big1 = GlmRowShareOf(0xFFFFFFFFu, 2u, 1u);\n"
+            "    assert(big0.share == 0x80000000u && big0.count == 0x80000000u && big1.first == 0x80000000u && big1.count == 0x7FFFFFFFu);\n"
+            "    const SparkNvrmOccupancyLimits u512 = {48u, 65536u, 32u, 100u * 1024u, 256u, 512u};\n"
+            "    assert(SparkNvrmOccupancy(&u512, 0xFFFFFFE1u, 16u, 0u) == 0u);\n"
+            "    assert(SparkNvrmOccupancy(&u512, 128u, 0x08000000u, 0u) == 0u);\n"
+            "    assert(SparkNvrmOccupancy(&u512, 128u, 16u, 0xFFFFFF01u) == 0u);\n"
+            "    SparkRopePlanDomain yd = {1.0f, 2.0f, 4.0f, 32.0f, 1.0f, 1.0f, 64u};\n"
+            "    tbl[0] = -9.0f; SparkRopePlanBuildYarnInvFrequency(&yd, tbl); assert(tbl[0] == -9.0f);\n"
+            "    tbl[0] = 1.0f; for (uint32_t i = 1u; i < 32u; ++i) tbl[i] = 0.5f;\n"
+            "    assert(SparkRopePlanYarnTableIsValid(&yd, tbl) == 0u);\n"
+            "    yd.theta = 10000.0f; assert(SparkRopePlanYarnTableIsValid(&yd, tbl) == 0u);\n"
+            "    Gc4mState gst; memset(&gst, 0, sizeof(gst)); gst.hidden = 4u;\n"
+            "    for (uint32_t i = 0u; i < GC4M_SEQ_MAX; ++i) gst.seq_last_pos[i] = -1;\n"
+            "    gst.ring.sequences[0].positions[3] = 3; gst.seq_last_pos[0] = 3;\n"
+            "    for (uint32_t i = 0u; i < 4u; ++i) { gst.seq_last_h[i] = (uint16_t)(0x4200u + i); gst.seq_last_h[4u + i] = 0xDEADu; }\n"
+            "    assert(Gc4mCopySlots(&gst.ring.sequences[1], &gst.ring.sequences[0], 0u, 4u, &gst) == SPARK_STATUS_OK);\n"
+            "    assert(gst.seq_last_pos[1] == 3 && gst.seq_last_h[4] == 0x4200u && gst.seq_last_h[7] == 0x4203u);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{ROOT}", f"-I{ROOT}/runtime/include", f"-I{ROOT}/model-families/common/include", str(c_src), "-lm", "-o", str(c_bin)],
+            check=True,
+        )
+        subprocess.run([str(c_bin)], check=True)
+
+
 def main():
+    test_wave4_sass_peepholes_and_issue_regressions()
     test_wave3_cta_ret_div_policy_tags_and_mcp_regressions()
     test_wave2_nan_cvt_u64_strides_and_alignment_regressions()
     test_wave1_compiler_hardening_and_reconv_regressions()

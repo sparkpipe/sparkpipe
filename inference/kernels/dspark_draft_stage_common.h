@@ -322,9 +322,12 @@ static inline SparkStatus DsparkDrafterOpen(const SparkDrafterModuleLane *lane, 
 
 static inline void DsparkFillYarnHost(float *host, uint32_t half, uint32_t dim, double base, double factor, double orig, double bfast, double bslow)
 {
+	if ( host == 0 ) return;
+	if ( dim == 0u || !isfinite(base) || base <= 0.0 || base == 1.0 || !isfinite(factor) || factor <= 0.0 || !isfinite(orig) || orig <= 0.0 || !isfinite(bfast) || bfast <= 0.0 || !isfinite(bslow) || bslow <= 0.0 )
+		{ for ( uint32_t p = 0u; p < half; p++ ) host[p] = 0.0f; return; }
 	const double d = (double)dim;
 	double lo = floor(d * log(orig / (bfast * 2.0 * DSPARK_PI)) / (2.0 * log(base))), hi = ceil(d * log(orig / (bslow * 2.0 * DSPARK_PI)) / (2.0 * log(base)));
-	lo = lo < 0.0 ? 0.0 : lo; hi = hi > d - 1.0 ? d - 1.0 : hi; if ( lo == hi ) hi += 0.001;
+	lo = lo < 0.0 ? 0.0 : lo > d - 1.0 ? d - 1.0 : lo; hi = hi < 0.0 ? 0.0 : hi > d - 1.0 ? d - 1.0 : hi; if ( hi <= lo ) hi = lo + 0.001;
 	for ( uint32_t p = 0u; p < half; p++ )
 	{
 		const double inv = 1.0 / pow(base, (2.0 * (double)p) / d);
@@ -342,14 +345,17 @@ static inline SparkStatus DsparkUploadFloatTable(float *dev, const float *host, 
 
 static inline SparkStatus DsparkUploadRopeTable(float *dev, uint32_t half, uint32_t dim, float theta, SparkGpuStream s)
 {
-	float host[64]; if ( half > 64u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	float host[64];
+	if ( dev == 0 || half == 0u || half > 64u || dim < 2u * half || !isfinite(theta) || theta <= 0.0f ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t p = 0u; p < half; p++ ) host[p] = 1.0f / powf(theta, (float)(2u * p) / (float)dim);
 	return DsparkUploadFloatTable(dev, host, half, s);
 }
 
 static inline SparkStatus DsparkUploadYarnTable(float *dev, uint32_t half, uint32_t dim, double base, double factor, double orig, double bfast, double bslow, SparkGpuStream s)
 {
-	float host[64]; if ( half > 64u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	float host[64];
+	if ( dev == 0 || half == 0u || half > 64u || dim < 2u * half || !isfinite(base) || base <= 0.0 || base == 1.0 || !isfinite(factor) || factor <= 0.0 ||
+		!isfinite(orig) || orig <= 0.0 || !isfinite(bfast) || bfast <= 0.0 || !isfinite(bslow) || bslow <= 0.0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	DsparkFillYarnHost(host, half, dim, base, factor, orig, bfast, bslow);
 	return DsparkUploadFloatTable(dev, host, half, s);
 }
@@ -589,11 +595,13 @@ static inline void DsparkPagedFreeAll(DsparkPagedPool *p) { for ( uint32_t i = 0
 static inline void DsparkPagedComputeSplits(uint32_t held, uint32_t min_rows, uint32_t max_spl, uint32_t tile, uint32_t *spl_out, uint32_t *sr_out)
 {
 	uint32_t spl = 0u, sr = 0u;
-	if ( held != 0u )
+	if ( held != 0u && min_rows != 0u && max_spl != 0u && tile != 0u )
 	{
-		spl = (held + min_rows - 1u) / min_rows; spl = spl > max_spl ? max_spl : spl;
-		sr = ((held + spl - 1u) / spl + tile - 1u) / tile * tile;
-		spl = (held + sr - 1u) / sr;
+		uint64_t s64 = ((uint64_t)held + min_rows - 1u) / min_rows;
+		if ( s64 > max_spl ) s64 = max_spl;
+		const uint64_t sr64 = ((((uint64_t)held + s64 - 1u) / s64 + tile - 1u) / tile) * tile;
+		sr = sr64 > UINT32_MAX ? UINT32_MAX : (uint32_t)sr64;
+		spl = (uint32_t)(((uint64_t)held + sr - 1u) / sr);
 	}
 	*spl_out = spl; *sr_out = sr;
 }

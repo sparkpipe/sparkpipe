@@ -1270,7 +1270,7 @@ SparkGpuError SparkGpuOccupancyMaxActiveBlocksPerMultiprocessor(int *blocks, con
 	GPU_TRY(SparkNvrmKernelResources(kernel,&registers,&stack,&shared));
 	if ( SparkNvrmOccupancyLimitsOf(&limits) == 0 )
 		GPU_REFUSE_IN("occupancy",SPARK_STATUS_INVALID_ARGUMENT,"the device reported no per-multiprocessor limits");
-	*blocks = (int)SparkNvrmOccupancy(&limits,(uint32_t)block_threads,registers,shared + (uint32_t)shared_bytes);
+	*blocks = (uint64_t)shared + shared_bytes <= UINT32_MAX ? (int)SparkNvrmOccupancy(&limits,(uint32_t)block_threads,registers,shared + (uint32_t)shared_bytes) : 0;
 	return(SPARK_GPU_SUCCESS);
 }
 

@@ -17,9 +17,11 @@ typedef struct GlmRowShare
 
 static inline GlmRowShare GlmRowShareOf(uint32_t rows, uint32_t degree, uint32_t rank)
 {
-	GlmRowShare row;
-	row.share = (rows + degree - 1u) / degree;
-	row.first = rank * row.share < rows ? rank * row.share : rows;
+	GlmRowShare row = { 0u, rows, 0u };
+	if ( degree == 0u ) return row;
+	row.share = (uint32_t)(((uint64_t)rows + degree - 1u) / degree);
+	const uint64_t first = (uint64_t)rank * row.share;
+	row.first = first < rows ? (uint32_t)first : rows;
 	row.count = rows - row.first < row.share ? rows - row.first : row.share;
 	return row;
 }
