@@ -659,6 +659,7 @@ def main():
     checked += _test_wave5p_kernels()
     checked += _test_wave3_moe_odd_dim_ink2_and_sync()
     checked += _test_wave4_gc4_odd_vocab()
+    checked += _test_wave5_tails_and_shared_w1()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -1150,6 +1151,92 @@ def _test_wave4_gc4_odd_vocab():
     assert list(tb) == [2, 1] and abs(sb[0] - 5.0 * math.tanh(2.0)) < 1e-3 and abs(sb[1] - 5.0 * math.tanh(0.4)) < 1e-3
     print("  PASS wave4 gc4_mtp_softcap_top2_256 odd-vocab tail & softcap CPU-exec")
     return 1
+
+
+def _test_wave5_tails_and_shared_w1():
+    _, w5fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/muse_spark.skl2", ["draft_ms_softcap_bf16_256", "draft_ms_softcap_f32_256"]),
+        ("skl2/kernels/ergo.skl2", ["ergo_bf16_to_f32", "ergo_relu2_bf16"]),
+        ("skl2/kernels/minimax_m3.skl2", ["mm3_swigluoai_bf16", "mm3_add_bf16"]),
+        ("skl2/kernels/moe_mma.skl2", ["glm52_shared_w1_act_tile_bf16_r4"]),
+        ("skl2/kernels/norm_rope.skl2", ["fused_residual_rmsnorm_f32_round_pdl_bf16x8"]),
+    ])
+
+    raw7 = [-60.0, -3.0, 0.0, 4.5, 12.0, 45.0, 700.0, -999.0]
+    cap = 30.0
+    bf_b, bf_p = make_bf16_buf(raw7)
+    bf_in = read_bf16_buf(bf_b)
+    w5fns["draft_ms_softcap_bf16_256"](1, 1, 1, 0, bf_p, 7, 1.0 / cap, cap)
+    bf_got = read_bf16_buf(bf_b)
+    bf_exp = [cap * math.tanh(v / cap) for v in bf_in[:7]] + [bf_in[7]]
+    assert_close("draft_ms_softcap_bf16_256_tail7", bf_got, bf_exp, atol=0.25, rtol=2e-2)
+
+    f_b, f_p = make_f32_buf(raw7)
+    w5fns["draft_ms_softcap_f32_256"](1, 1, 1, 0, f_p, 7, 1.0 / cap, cap)
+    f_exp = [cap * math.tanh(v / cap) for v in raw7[:7]] + [-999.0]
+    assert_close("draft_ms_softcap_f32_256_tail7", list(f_b), f_exp, atol=1e-4, rtol=1e-4)
+
+    eb_b, eb_p = make_bf16_buf([1.5, -2.25, 0.5, 3.0, -4.0, 6.0, 7.5, 99.0])
+    eb_in = read_bf16_buf(eb_b)
+    ef_b, ef_p = make_f32_buf([-777.0] * 8)
+    w5fns["ergo_bf16_to_f32"](1, 1, 1, 0, eb_p, ef_p, 7)
+    assert_close("ergo_bf16_to_f32_tail7", list(ef_b), eb_in[:7] + [-777.0], atol=1e-6, rtol=1e-6)
+
+    r2_vals = [-2.0, 1.5, -0.5, 2.0, 0.0, 3.0, -1.0, 2.5, -3.0, 4.0, 0.5, -0.25, 3.5, -88.0]
+    r2_b, r2_p = make_bf16_buf(r2_vals)
+    r2_in = read_bf16_buf(r2_b)
+    r2_o, r2_op = make_bf16_buf([-555.0] * 14)
+    r2_sent = read_bf16_buf(r2_o)[13]
+    w5fns["ergo_relu2_bf16"](1, 1, 1, 0, r2_p, r2_op, 13)
+    r2_exp = [max(v, 0.0) ** 2 for v in r2_in[:13]] + [r2_sent]
+    assert_close("ergo_relu2_bf16_tail13", read_bf16_buf(r2_o), r2_exp, atol=0.15, rtol=2e-2)
+
+    g7_b, g7_p = make_bf16_buf([-2.0, -0.5, 0.0, 0.75, 1.5, 3.0, 8.0, 42.0])
+    u7_b, u7_p = make_bf16_buf([0.5, 1.0, -1.0, 2.0, -0.5, 1.5, 2.0, 42.0])
+    g7_f, u7_f = read_bf16_buf(g7_b), read_bf16_buf(u7_b)
+    so7_b, so7_p = make_bf16_buf([-333.0] * 8)
+    so7_sent = read_bf16_buf(so7_b)[7]
+    w5fns["mm3_swigluoai_bf16"](1, 1, 1, 0, g7_p, u7_p, so7_p, 7, 1.702, 7.0)
+    sw_exp = []
+    for gv, uv in zip(g7_f[:7], u7_f[:7]):
+        gc = min(gv, 7.0)
+        uc = min(max(uv, -7.0), 7.0)
+        sw_exp.append((gc / (1.0 + math.exp(-1.702 * gc))) * (uc + 1.0))
+    sw_exp.append(so7_sent)
+    assert_close("mm3_swigluoai_bf16_tail7", read_bf16_buf(so7_b), sw_exp, atol=0.1, rtol=2e-2)
+
+    ad7_b, ad7_p = make_bf16_buf(g7_f[:7] + [-111.0])
+    ad7_sent = read_bf16_buf(ad7_b)[7]
+    w5fns["mm3_add_bf16"](1, 1, 1, 0, ad7_p, u7_p, 7)
+    assert_close("mm3_add_bf16_tail7", read_bf16_buf(ad7_b), [a + b for a, b in zip(g7_f[:7], u7_f[:7])] + [ad7_sent], atol=0.1, rtol=2e-2)
+
+    for hid in (64, 192):
+        inter = 128
+        rows = 2
+        w1_vals = [0.25 if r < inter else 0.5 for r in range(2 * inter) for _ in range(hid)]
+        act_vals = [1.0] * (rows * hid)
+        w1_b, w1_p = make_bf16_buf(w1_vals)
+        ac_b, ac_p = make_bf16_buf(act_vals)
+        out_b, out_p = make_bf16_buf([0.0] * (rows * inter))
+        w5fns["glm52_shared_w1_act_tile_bf16_r4"](inter // 2, 1, 1, 0, w1_p, ac_p, out_p, rows, hid)
+        su = 0.25 * hid
+        sg = 0.5 * hid
+        ev = (sg / (1.0 + math.exp(-sg))) * su
+        assert_close(f"glm52_shared_w1_act_tile_bf16_r4_h{hid}", read_bf16_buf(out_b), [ev] * (rows * inter), atol=1.0, rtol=2e-2)
+
+    nd = 32
+    raw_w = (ctypes.c_ubyte * (nd * 4 + 64))()
+    base_a = ctypes.addressof(raw_w)
+    mis16_a = ((base_a + 31) & ~31) + 16
+    assert (mis16_a & 15) == 0 and (mis16_a & 31) == 16
+    for i in range(nd):
+        struct.pack_into("<f", raw_w, (mis16_a - base_a) + i * 4, 2.0)
+    rin_b, rin_p = make_bf16_buf([1.0] * nd)
+    rout_b, rout_p = make_bf16_buf([0.0] * nd)
+    w5fns["fused_residual_rmsnorm_f32_round_pdl_bf16x8"](1, 1, 1, 0, rin_p, 0, mis16_a, 0, rout_p, nd, nd, 1e-6)
+    assert_close("rmsnorm_f32_16b_misaligned32_weight", read_bf16_buf(rout_b), [2.0] * nd, atol=2e-2, rtol=2e-2)
+    print("  PASS wave5 1D remainder tails, shared_w1 (hidden & 127) tail, and 16B-vs-32B f32 weight guard CPU-exec")
+    return 8
 
 
 if __name__ == "__main__":

@@ -373,8 +373,9 @@ static inline SparkStatus DsparkStandardCacheRing(void *o, uint64_t id, uint32_t
 static inline SparkStatus DsparkStandardCachePaged(void *o, uint64_t id, uint32_t l, uint64_t first, uint32_t cnt, uint16_t *k, uint16_t *v)
 {
 	DsparkStandardState *st = (DsparkStandardState *)o; const DsparkStandardConfig *c = st != 0 ? st->cfg : 0;
-	const DsparkPagedSequence *s = st != 0 ? DsparkPagedFind(&st->paged, id, 0u) : 0; uint64_t at = first, end = first + cnt;
-	if ( s == 0 || c == 0 || l >= c->layers || k == 0 || v == 0 || end > s->held_end ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
+	const DsparkPagedSequence *s = st != 0 ? DsparkPagedFind(&st->paged, id, 0u) : 0;
+	if ( s == 0 || c == 0 || l >= c->layers || (cnt != 0u && (k == 0 || v == 0)) || !DsparkPagedSpanHeld(&st->paged, s, first, cnt) ) SPARK_FAIL(SPARK_STATUS_NOT_FOUND);
+	uint64_t at = first, end = first + cnt;
 	while ( at < end )
 	{
 		const uint64_t stop = end < (at / c->page_positions + 1u) * c->page_positions ? end : (at / c->page_positions + 1u) * c->page_positions;

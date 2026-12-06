@@ -280,7 +280,7 @@ static inline int32_t ErgoMxfp4MmaLaunch(uint32_t max_m_tiles, bool is_up, const
 
 static inline SparkStatus ErgoDenseFfn(ErgoState *s, const ErgoFrame *frame, const ErgoLayer *L)
 {
-	const uint32_t rows = frame->step->rows, count = rows * ERGO_DENSE_ROWS;
+	const uint32_t rows = frame->step->rows; const uint64_t count = (uint64_t)rows * ERGO_DENSE_ROWS;
 	if ( ErgoBf16(L->ffn_up, s->normed, s->dense_inter, 0, rows, ERGO_HIDDEN, ERGO_DENSE_ROWS, frame->step, frame->stream) != LM_LAUNCH_OK ||
 		ErgoSkl2_ergo_relu2_bf16(LmVecBlocksC(count, ERGO_THREADS), 1u, 1u, 0u, 1u, frame->stream, s->dense_inter, s->dense_inter, count) != SPARK_GPU_SUCCESS ||
 		ErgoBf16(L->ffn_down, s->dense_inter, s->partial, 0, rows, ERGO_DENSE_ROWS, ERGO_HIDDEN, frame->step, frame->stream) != LM_LAUNCH_OK )
@@ -324,7 +324,7 @@ static inline SparkStatus ErgoMoeFfn(ErgoState *s, const ErgoFrame *frame, const
 			ErgoMxfp4MmaLaunch(max_m, false, &L->moe_down, s->expert_act, s->expert_out, s->group_row_offset, 0, routes, ERGO_MOE_INTER, ERGO_HIDDEN, step->multiprocessors, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	const uint32_t sh_count = rows * ERGO_SHARED_ROWS;
+	const uint64_t sh_count = (uint64_t)rows * ERGO_SHARED_ROWS;
 	if ( ErgoSkl2_ergo_expert_rmsnorm_packed_256(routes, 1u, 1u, 0u, 1u, stream, s->expert_out, L->expert_output_norm, s->route_global, s->group_row_offset, ERGO_LOCAL_EXPERTS, ERGO_HIDDEN, ERGO_EPSILON) != SPARK_GPU_SUCCESS ||
 		ErgoSkl2_ergo_moe_weighted_finalize_256(LmVecBlocksC(ERGO_HIDDEN, ERGO_THREADS), rows, 1u, 0u, 1u, stream, s->expert_out, s->route_packed_row, s->route_expert, s->route_weight, routed_partial, ERGO_TOP_K, ERGO_LOCAL_EXPERTS, ERGO_HIDDEN, ERGO_ROUTED_SCALE) != SPARK_GPU_SUCCESS ||
 		ErgoBf16(L->shared_up, s->normed, s->shared_inter, 0, rows, ERGO_HIDDEN, ERGO_SHARED_ROWS, step, stream) != LM_LAUNCH_OK ||
@@ -355,8 +355,8 @@ static inline SparkStatus ErgoStepBegin(void *model, const SparkStageRunnerStep 
 		s->rope_uploaded = 1u;
 	}
 	f->step = step; f->stream = stream;
-	const uint32_t count = step->rows * ERGO_HIDDEN;
-	if ( ErgoSkl2_ergo_bf16_to_f32(((count >> 2u) + 255u) / 256u, 1u, 1u, 0u, 1u, stream, step->hidden_bf16, s->residual_f32, count) != SPARK_GPU_SUCCESS ||
+	const uint64_t count = (uint64_t)step->rows * ERGO_HIDDEN;
+	if ( ErgoSkl2_ergo_bf16_to_f32((uint32_t)((((count + 3u) >> 2u) + 255u) / 256u), 1u, 1u, 0u, 1u, stream, step->hidden_bf16, s->residual_f32, count) != SPARK_GPU_SUCCESS ||
 		ErgoSkl2_ergo_rmsnorm_f32_to_bf16(step->rows, 1u, 1u, 0u, 1u, stream, s->residual_f32, s->layers[0].input_norm, s->normed, step->rows, ERGO_HIDDEN, ERGO_EPSILON) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return CudaStageLaunched();

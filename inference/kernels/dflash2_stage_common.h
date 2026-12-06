@@ -118,15 +118,19 @@ static inline SparkStatus Dflash2ReadShape(Dflash2State *st, const SparkJsonDocu
 	}
 	s = DsparkCheckStrArray(doc, DsparkMember(doc, ckpt, "layer_types"), c->layers, "sliding_attention");
 	if ( s == SPARK_STATUS_OK ) s = DsparkGetU32Bound(doc, dflash, "mask_token_id", c->vocab, &st->mask_token);
-	if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &st->epsilon, false);
+	if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &st->epsilon, true);
 	if ( s != SPARK_STATUS_OK ) return s;
 	st->output_multiplier = c->default_output_multiplier; st->softcap = c->default_softcap; st->softcap_after = c->default_softcap_after;
 	tok = DsparkMember(doc, dflash, "output_multiplier");
 	if ( tok < 0 ) tok = DsparkMember(doc, ckpt, "output_multiplier");
-	if ( tok >= 0 && doc->tokens[tok].type == SPARK_JSON_TOKEN_PRIMITIVE && doc->text[doc->tokens[tok].start] != 'n' ) (void)SparkJsonGetFloat(doc, tok, &st->output_multiplier);
+	if ( tok >= 0 && !(doc->tokens[tok].type == SPARK_JSON_TOKEN_PRIMITIVE && doc->text[doc->tokens[tok].start] == 'n') &&
+		(SparkJsonGetFloat(doc, tok, &st->output_multiplier) != SPARK_STATUS_OK || !isfinite(st->output_multiplier) || st->output_multiplier <= 0.0f) ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	tok = DsparkMember(doc, dflash, "final_logit_softcapping");
 	if ( tok < 0 ) tok = DsparkMember(doc, ckpt, "final_logit_softcapping");
-	if ( tok >= 0 && doc->tokens[tok].type == SPARK_JSON_TOKEN_PRIMITIVE && doc->text[doc->tokens[tok].start] != 'n' ) (void)SparkJsonGetFloat(doc, tok, &st->softcap);
+	if ( tok >= 0 && !(doc->tokens[tok].type == SPARK_JSON_TOKEN_PRIMITIVE && doc->text[doc->tokens[tok].start] == 'n') &&
+		SparkJsonGetFloat(doc, tok, &st->softcap) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
+	if ( !isfinite(st->output_multiplier) || st->output_multiplier <= 0.0f || !isfinite(st->softcap) || st->softcap < 0.0f ||
+		(st->softcap > 0.0f && (!isfinite(1.0f / st->softcap) || !isfinite(st->output_multiplier / st->softcap))) ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	tok = DsparkMember(doc, dflash, "selector_softcap_mode");
 	if ( tok < 0 ) tok = DsparkMember(doc, ckpt, "selector_softcap_mode");
 	if ( tok >= 0 )
@@ -309,7 +313,7 @@ static inline SparkStatus Dflash2Heads(Dflash2State *st)
 	const uint16_t *rows = f->y + c->hidden;
 	const uint32_t logit_n = DFLASH2_DRAFTS * c->vocab, edge_n = DFLASH2_DRAFTS * DFLASH2_TOP_K * DFLASH2_TOP_K;
 	SparkStatus s = DsparkGemm(st->head, rows, f->logits, DFLASH2_DRAFTS, c->hidden, c->vocab, st->multiprocessors, sm);
-	if ( s == SPARK_STATUS_OK && st->softcap > 0.0f && !st->softcap_after )
+	if ( s == SPARK_STATUS_OK && isfinite(st->softcap) && st->softcap > 0.0f && !st->softcap_after )
 	{
 		const uint32_t blks = (logit_n + 1023u) / 1024u;
 		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ms_softcap_bf16_256, blks > 4096u ? 4096u : blks, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->logits), DA_U32(logit_n), DA_F32(st->output_multiplier / st->softcap), DA_F32(st->softcap)) != SPARK_GPU_SUCCESS )
@@ -321,7 +325,7 @@ static inline SparkStatus Dflash2Heads(Dflash2State *st)
 	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_g53f_logits_summary_256, DFLASH2_DRAFTS, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->logits), DA_P(f->candidates), DA_P(f->unary), DA_P(f->tail), DA_U32(c->vocab)) != SPARK_GPU_SUCCESS ||
 		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_g53f_lattice_256, DFLASH2_DRAFTS * DFLASH2_TOP_K, 1u, DSPARK_THREADS, 0u, sm, DA_P(&f->draft->anchor), DA_P(f->candidates), DA_P(f->unary), DA_P(f->sel_hidden), DA_P(st->predecessors), DA_P(st->successors), DA_P(f->edges)) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( st->softcap > 0.0f && st->softcap_after &&
+	if ( isfinite(st->softcap) && st->softcap > 0.0f && st->softcap_after &&
 		DSPARK_DRAFTERS(DRAFTERSSKL2_draft_ms_softcap_f32_256, (edge_n + 1023u) / 1024u, 1u, DSPARK_THREADS, 0u, sm, DA_P(f->edges), DA_U32(edge_n), DA_F32(1.0f / st->softcap), DA_F32(st->softcap)) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_g53f_walk_32, 1u, 1u, DSPARK_WARP, 0u, sm, DA_P(&f->draft->seed), DA_P(f->draft->positions), DA_P(&f->draft->greedy), DA_P(&f->draft->top_k), DA_P(&f->draft->inverse_temperature), DA_P(&f->draft->nucleus), DA_P(&f->draft->tree), DA_P(f->candidates), DA_P(f->tail), DA_P(f->edges), DA_P(f->picks->tokens), DA_P(f->picks->scores), DA_P(&f->picks->branch_tokens[0][0]), DA_P(&f->picks->branch_scores[0][0])) != SPARK_GPU_SUCCESS )

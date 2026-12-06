@@ -43,3 +43,4 @@ static inline uint32_t LmGridBlocksC(uint64_t elements, uint32_t threads) { retu
 static inline uint32_t LmVecBlocksC(uint64_t elements, uint32_t threads) { return (uint32_t)((((elements + 7u) >> 3u) + threads - 1u) / threads); }
 
 static inline bool LmIsAligned16(const void *pointer) { return(((uintptr_t)pointer & 15u) == 0u); }
+static inline bool LmIsAligned32(const void *pointer) { return(((uintptr_t)pointer & 31u) == 0u); }

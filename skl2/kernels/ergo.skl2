@@ -106,12 +106,14 @@ macro ergo_norm_apply_vec4(MODE, srow, wptr, res_gate_w, rrow, drow, c, inv) {
     }
 }
 
-@pdl @concept(norm) kernel[256, 32] ergo_bf16_to_f32(global u32* src_bf16, global u32* dst_f32, u32 count) {
-    acqbulk(); reg u32 idx = ctaid_x() * 256 + tid_x();
-    if (idx < (count >> 2)) {
+@pdl @concept(norm) kernel[256, 32] ergo_bf16_to_f32(global u32* src_bf16, global u32* dst_f32, u64 count) {
+    acqbulk(); reg u64 idx = mul_wide_u32(ctaid_x(), 256) + u32_to_u64(tid_x()); reg u64 vec_n = count >> 2;
+    if (idx < vec_n) {
         reg u32x2 v = ldg64_stream(ptr_add(src_bf16, idx, 8));
         stg128(ptr_add(dst_f32, idx, 16), pack_u32x4(f32_as_u32(bf16_lo(v[0])), f32_as_u32(bf16_hi(v[0])), f32_as_u32(bf16_lo(v[1])), f32_as_u32(bf16_hi(v[1]))));
     }
+    reg u64 tail = (vec_n << 2) + idx;
+    if (tail < count) { stg32(ptr_add(dst_f32, tail, 4), f32_as_u32(bf16_lo(ldg16_stream(ptr_add(src_bf16, tail, 2))))); }
     preexit();
 }
 
@@ -128,16 +130,15 @@ macro ergo_norm_apply_vec4(MODE, srow, wptr, res_gate_w, rrow, drow, c, inv) {
     preexit();
 }
 
-@pdl @concept(norm) kernel[256, 32] ergo_relu2_bf16(global u32* src_bf16, global u32* dst_bf16, u32 count) {
-    acqbulk(); reg u32 idx = ctaid_x() * 256 + tid_x();
-    if (idx < (count >> 3)) {
+@pdl @concept(norm) kernel[256, 32] ergo_relu2_bf16(global u32* src_bf16, global u32* dst_bf16, u64 count) {
+    acqbulk(); reg u64 idx = mul_wide_u32(ctaid_x(), 256) + u32_to_u64(tid_x()); reg u64 vec_n = count >> 3;
+    if (idx < vec_n) {
         reg u32x4 v = ldg128_stream(ptr_add(src_bf16, idx, 16));
-        unroll (k = 0..4) {
-            reg f32 a = maxf(bf16_lo(v[k]), 0.0f); reg f32 b = maxf(bf16_hi(v[k]), 0.0f);
-            v[k] = pack_bf16x2(a * a, b * b);
-        }
+        unroll (k = 0..4) { reg f32 a = maxf(bf16_lo(v[k]), 0.0f); reg f32 b = maxf(bf16_hi(v[k]), 0.0f); v[k] = pack_bf16x2(a * a, b * b); }
         stg128(ptr_add(dst_bf16, idx, 16), v);
     }
+    reg u64 tail = (vec_n << 3) + idx;
+    if (tail < count) { reg f32 x = maxf(bf16_lo(ldg16_stream(ptr_add(src_bf16, tail, 2))), 0.0f); stg16(ptr_add(dst_bf16, tail, 2), f32_to_bf16(x * x)); }
     preexit();
 }
 
@@ -155,12 +156,12 @@ macro ergo_norm_apply_vec4(MODE, srow, wptr, res_gate_w, rrow, drow, c, inv) {
         if (row >= ldg32_persist(ptr_add(group_row_offset, rows_or_le, 4))) { preexit(); return; }
         reg u32 le = ldg32_persist(ptr_add(packed_expert, row, 4));
         if (le >= rows_or_le) { preexit(); return; }
-        srow = ptr_add(src_main, row * hidden, 2); drow = srow; wptr = ptr_add(norm_w, le * hidden, 4);
+        srow = ptr_add(src_main, mul_wide_u32(row, hidden), 2); drow = srow; wptr = ptr_add(norm_w, mul_wide_u32(le, hidden), 4);
     } else {
         if (row >= rows_or_le) { preexit(); return; }
-        srow = ptr_add(src_main, row * hidden, (MODE == 0) ? 4 : 2);
-        drow = ptr_add(dst_buf, row * hidden, (MODE == 1) ? 4 : 2);
-        if constexpr (MODE == 2) { rrow = ptr_add(routed_in, row * hidden, 2); }
+        reg u64 roff = mul_wide_u32(row, hidden);
+        srow = ptr_add(src_main, roff, (MODE == 0) ? 4 : 2); drow = ptr_add(dst_buf, roff, (MODE == 1) ? 4 : 2);
+        if constexpr (MODE == 2) { rrow = ptr_add(routed_in, roff, 2); }
     }
     reg f32 sq = 0.0f;
     for (reg u32 c = tid; c < vec4; c += 256) {
@@ -237,10 +238,10 @@ instantiate ergo_attn_prep_store_tpl<1, 0> as ergo_attn_prep_store_local_nope;
             if (ldg32_persist(ptr_add(route_expert, rbase + k, 4)) < local_experts) {
                 reg u32 pr = ldg32_persist(ptr_add(route_packed_row, rbase + k, 4));
                 reg f32 wt = bf16_lo(f32_to_bf16(u32_as_f32(ldg32_persist(ptr_add(route_weight, rbase + k, 4))) * routed_scale));
-                bf16x8_fma_scalar(acc, ldg128_stream(ptr_add(ptr_add(expert_out, pr * hidden, 2), col_v, 16)), wt);
+                bf16x8_fma_scalar(acc, ldg128_stream(ptr_add(ptr_add(expert_out, mul_wide_u32(pr, hidden), 2), col_v, 16)), wt);
             }
         }
-        stg128(ptr_add(ptr_add(routed_out, row * hidden, 2), col_v, 16), pack_u32x4(pack_bf16x2(acc[0], acc[1]), pack_bf16x2(acc[2], acc[3]), pack_bf16x2(acc[4], acc[5]), pack_bf16x2(acc[6], acc[7])));
+        stg128(ptr_add(ptr_add(routed_out, mul_wide_u32(row, hidden), 2), col_v, 16), pack_u32x4(pack_bf16x2(acc[0], acc[1]), pack_bf16x2(acc[2], acc[3]), pack_bf16x2(acc[4], acc[5]), pack_bf16x2(acc[6], acc[7])));
     }
     preexit();
 }

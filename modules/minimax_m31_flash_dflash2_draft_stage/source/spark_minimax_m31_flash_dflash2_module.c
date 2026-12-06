@@ -86,7 +86,7 @@ static SparkStatus Mm3DReadConfig(Mm3DState *st, const SparkJsonDocument *doc)
 	if ( s == SPARK_STATUS_OK ) s = DsparkGetU32Bound(doc, ckpt, "sliding_window", MM3D_WINDOW_MAX + 1u, &st->sliding);
 	if ( s == SPARK_STATUS_OK ) s = DsparkGetU32Bound(doc, dflash, "selector_top_k", MM3D_TOP_K_MAX + 1u, &st->top_k);
 	if ( s == SPARK_STATUS_OK ) s = DsparkGetU32Bound(doc, dflash, "mask_token_id", MM3D_VOCAB, &st->mask_token);
-	if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &st->epsilon, false);
+	if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &st->epsilon, true);
 	if ( s != SPARK_STATUS_OK ) return s;
 	if ( st->kv_heads == 0u || (MM3D_HEADS % st->kv_heads) != 0u || ((MM3D_HEADS / st->kv_heads) % 4u) != 0u ||
 		st->sliding == 0u || st->top_k == 0u )
@@ -107,10 +107,11 @@ static SparkStatus Mm3DReadConfig(Mm3DState *st, const SparkJsonDocument *doc)
 	st->act_limit = DsparkGetFloatOpt(doc, ckpt, "swigluoai_limit", 7.0f);
 	const float prf = DsparkGetFloatOpt(doc, rope >= 0 ? rope : ckpt, "partial_rotary_factor",
 		DsparkGetFloatOpt(doc, ckpt, "partial_rotary_factor", 1.0f));
+	float theta = DsparkGetFloatOpt(doc, rope >= 0 ? rope : ckpt, "rope_theta", DsparkGetFloatOpt(doc, ckpt, "rope_theta", 0.0f));
+	if ( !isfinite(st->act_alpha) || !isfinite(st->act_limit) || st->act_limit <= 0.0f ||
+		!isfinite(prf) || prf <= 0.0f || prf > 1.0f || !isfinite(theta) || theta <= 0.0f ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	st->rotary_dim = (uint32_t)(prf * (float)MM3D_HEAD_DIM + 0.5f);
 	if ( st->rotary_dim == 0u || st->rotary_dim > MM3D_HEAD_DIM || (st->rotary_dim & 1u) != 0u ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
-	float theta = DsparkGetFloatOpt(doc, rope >= 0 ? rope : ckpt, "rope_theta", DsparkGetFloatOpt(doc, ckpt, "rope_theta", 0.0f));
-	if ( theta <= 0.0f ) SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
 	st->softmax_scale = (float)(1.0 / sqrt((double)MM3D_HEAD_DIM));
 	if ( !DSPARK_DEVICE(st->rope_inverse, st->rotary_dim / 2u) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	return DsparkUploadRopeTable(st->rope_inverse, st->rotary_dim / 2u, st->rotary_dim, theta, st->stream);
@@ -278,7 +279,7 @@ static SparkStatus Mm3DRunLayer(Mm3DState *st, uint32_t l, uint32_t layers, uint
 	if ( st->use_swigluoai != 0u )
 	{
 		const uint32_t elems = MM3D_BLOCK * MM3D_MLP;
-		if ( MinimaxM31Skl2_mm3_swigluoai_bf16(((elems >> 2u) + 255u) / 256u, 1u, 1u, 0u, 1u, sm, f->gate, f->up, f->act, elems, st->act_alpha, st->act_limit) != SPARK_GPU_SUCCESS )
+		if ( MinimaxM31Skl2_mm3_swigluoai_bf16((((elems + 3u) >> 2u) + 255u) / 256u, 1u, 1u, 0u, 1u, sm, f->gate, f->up, f->act, elems, st->act_alpha, st->act_limit) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else if ( DsparkLaunchSwiglu(f->gate, f->up, f->act, 2u * st->multiprocessors, MM3D_BLOCK * MM3D_MLP, sm) != SPARK_GPU_SUCCESS )

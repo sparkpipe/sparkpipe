@@ -732,6 +732,12 @@ macro draft_ms_load4_branch(branch_bf16, post_w_bf16, has_w, row_off, c, y0, y1,
         if constexpr (IS_F32 == 1) { ms_store_f32x4(io_buf, idx, t0 * cap, t1 * cap, t2 * cap, t3 * cap); }
         else { ms_store_bf16x4(io_buf, idx, t0 * cap, t1 * cap, t2 * cap, t3 * cap); }
     }
+    reg u32 tail = (vec_n << 2) + ctaid_x() * 256 + tid_x();
+    if (tail < count) {
+        reg f32 xt = (IS_F32 == 1) ? u32_as_f32(ldg32_stream(ptr_add(io_buf, tail, 4))) : bf16_lo(ldg16_stream(ptr_add(io_buf, tail, 2)));
+        reg f32 tt = 0.0f; tanh_exact_f32(xt * scale_div_cap, tt);
+        if constexpr (IS_F32 == 1) { stg32(ptr_add(io_buf, tail, 4), f32_as_u32(tt * cap)); } else { stg16(ptr_add(io_buf, tail, 2), f32_to_bf16(tt * cap)); }
+    }
     preexit();
 }
 instantiate draft_ms_softcap_tpl<0> as draft_ms_softcap_bf16_256;

@@ -45,12 +45,24 @@ static bool SpGc4ParseConfig(const char *source_dir, SpGc4Cfg *c)
                    SpR1JsonF32(&doc, root, "final_logit_softcapping", &c->softcap) && SpR1JsonF32(&doc, root, "rope_theta", &c->rope_theta) &&
                    SpR1JsonF32(&doc, root, "linear_sigmoid_gate_scale", &c->gdn_gate_scale);
         SparkJsonDocumentDestroy(&doc);
-        return jok && c->hidden > 0u && c->layers > 0u && c->dense_layers <= c->layers && c->vocab > 0u && c->heads > 0u &&
-               c->gdn_k_heads > 0u && c->gdn_v_heads >= c->gdn_k_heads && (c->gdn_v_heads % c->gdn_k_heads) == 0u &&
-               c->gdn_k_dim > 0u && c->gdn_v_dim > 0u && c->gdn_conv > 0u && c->q_lora > 0u && c->kv_lora > 0u && c->qk_nope > 0u &&
-               c->qk_rope >= 2u && (c->qk_rope % 2u) == 0u && c->qk_rope <= 128u && c->v_dim > 0u && c->idx_heads > 0u && c->idx_dim > 0u &&
-               c->idx_topk > 0u && c->dense_inter > 0u && (c->dense_layers == c->layers || (c->moe_inter > 0u && c->experts > 0u && c->top_k > 0u && c->top_k <= c->experts)) &&
-               isfinite(c->rms_eps) && c->rms_eps > 0.0f && isfinite(c->softcap) && c->softcap >= 0.0f && isfinite(c->rope_theta) && c->rope_theta > 1.0f && isfinite(c->gdn_gate_scale);
+        if (!jok || c->hidden == 0u || c->layers == 0u || c->dense_layers > c->layers || c->vocab == 0u || c->heads == 0u ||
+            c->gdn_k_heads == 0u || c->gdn_v_heads < c->gdn_k_heads || (c->gdn_v_heads % c->gdn_k_heads) != 0u ||
+            c->gdn_k_dim == 0u || c->gdn_v_dim == 0u || c->gdn_conv == 0u || c->q_lora == 0u || c->kv_lora == 0u || c->qk_nope == 0u ||
+            c->qk_rope < 2u || (c->qk_rope % 2u) != 0u || c->qk_rope > 128u || c->v_dim == 0u || c->idx_heads == 0u || c->idx_dim == 0u ||
+            c->idx_topk == 0u || c->dense_inter == 0u || (c->dense_layers < c->layers && (c->moe_inter == 0u || c->experts == 0u || c->top_k == 0u || c->top_k > c->experts)) ||
+            !isfinite(c->rms_eps) || c->rms_eps <= 0.0f || !isfinite(c->softcap) || c->softcap < 0.0f || !isfinite(c->rope_theta) || c->rope_theta <= 1.0f || !isfinite(c->gdn_gate_scale))
+            return false;
+        {
+            const uint64_t qk = (uint64_t)c->qk_nope + c->qk_rope, slot = (uint64_t)c->kv_lora + c->qk_rope, rep = c->gdn_v_heads / c->gdn_k_heads;
+            const uint64_t grp_r = 2ull * c->gdn_k_dim + 2ull * rep * c->gdn_v_dim, tot_r = grp_r <= UINT32_MAX ? (uint64_t)c->gdn_k_heads * grp_r : (uint64_t)UINT32_MAX + 1u;
+            return 2ull * c->hidden <= UINT32_MAX && c->hidden <= UINT32_MAX - SP_FP8_E4M3_GROUP && 2ull * c->dense_inter <= UINT32_MAX &&
+                   (c->dense_layers == c->layers || (2ull * c->moe_inter <= UINT32_MAX && c->moe_inter <= UINT32_MAX - SP_FP8_E4M3_GROUP)) &&
+                   qk <= UINT32_MAX && slot <= UINT32_MAX && (uint64_t)c->heads * qk <= UINT32_MAX && (uint64_t)c->heads * c->v_dim <= UINT32_MAX &&
+                   (uint64_t)c->idx_heads * c->idx_dim <= UINT32_MAX && (uint64_t)c->gdn_v_heads * c->gdn_v_dim <= UINT32_MAX && tot_r <= UINT32_MAX &&
+                   2ull * c->dense_inter <= SIZE_MAX / sizeof(uint16_t) / c->hidden && tot_r <= SIZE_MAX / sizeof(float) / c->hidden &&
+                   tot_r <= SIZE_MAX / sizeof(uint16_t) / c->gdn_conv &&
+                   (c->dense_layers == c->layers || (uint64_t)c->experts <= SIZE_MAX / sizeof(float) / c->moe_inter / c->hidden);
+        }
     }
 }
 
@@ -91,10 +103,10 @@ static bool SpGc4EmitLinear(SpRankWriter *w, const SpCheckpoint *ckpt, const cha
 static bool SpGc4EmitBf16GateUp(SpRankWriter *w, const SpCheckpoint *ckpt, const char *g_src, const char *u_src,
     const char *dst, uint32_t tot_r, uint32_t cols, uint32_t r0, uint32_t nr)
 {
+    if ((uint64_t)nr > UINT32_MAX / 2u || (cols != 0u && 2ull * nr > SIZE_MAX / sizeof(uint16_t) / cols)) return false;
     uint16_t *buf = (uint16_t *)malloc((size_t)2u * nr * cols * sizeof(uint16_t));
     uint32_t sh[2] = { 2u * nr, cols };
-    bool ok = (buf != 0);
-    ok = ok && SpR1CopyBf16Rows(ckpt, g_src, tot_r, cols, r0, nr, buf) &&
+    bool ok = (buf != 0) && SpR1CopyBf16Rows(ckpt, g_src, tot_r, cols, r0, nr, buf) &&
          SpR1CopyBf16Rows(ckpt, u_src, tot_r, cols, r0, nr, buf + (size_t)nr * cols) &&
          SpWriterAppendEntry(w, dst, "bf16", sh, 2u, buf, (size_t)2u * nr * cols * sizeof(uint16_t), false, 0.0f);
     free(buf);
@@ -111,10 +123,8 @@ static bool SpGc4EmitGdnQkvz(SpRankWriter *w, const SpCheckpoint *ckpt, const Sp
     char wn[SP_NAME_CAP], sn[SP_NAME_CAP], dst[SPARK_NAMED_PACK_MAX_NAME_BYTES], dsc[SPARK_NAMED_PACK_MAX_NAME_BYTES];
     uint32_t g, sh_w[2] = { out_r, H }, sh_s[2] = { out_r, sc_c };
     bool ok = true;
-    snprintf(wn, sizeof(wn), "model.layers.%u.self_attn.in_proj_qkvz.weight", l);
-    snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.in_proj_qkvz.weight_scale_inv", l);
-    snprintf(dst, sizeof(dst), "layers.%u.gdn_qkvz", l);
-    snprintf(dsc, sizeof(dsc), "layers.%u.gdn_qkvz.scale", l);
+    snprintf(wn, sizeof(wn), "model.layers.%u.self_attn.in_proj_qkvz.weight", l); snprintf(sn, sizeof(sn), "model.layers.%u.self_attn.in_proj_qkvz.weight_scale_inv", l);
+    snprintf(dst, sizeof(dst), "layers.%u.gdn_qkvz", l); snprintf(dsc, sizeof(dsc), "layers.%u.gdn_qkvz.scale", l);
     if (is_fp8)
     {
         uint8_t *wb = (uint8_t *)malloc((size_t)out_r * H);
@@ -185,8 +195,7 @@ static bool SpGc4EmitGdnMisc(SpRankWriter *w, const SpCheckpoint *ckpt, const Sp
     snprintf(s, sizeof(s), "model.layers.%u.self_attn.norm.weight", l);
     if (ok)
     {
-        const SpTensorMeta *tm = 0;
-        const uint8_t *raw = SpNeedFloatRaw(ckpt, s, vd, &tm);
+        const SpTensorMeta *tm = 0; const uint8_t *raw = SpNeedFloatRaw(ckpt, s, vd, &tm);
         if (raw == 0) ok = false;
         else
         {
@@ -265,8 +274,7 @@ static bool SpGc4EmitLayer(SpRankWriter *w, const SpCheckpoint *ckpt, const SpGc
         ok = ok && SpGc4EmitLinear(w, ckpt, s1, d1, slot, H, 0u, slot, 0u, H, is_fp8);
         snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.kv_a_layernorm", l); snprintf(d1, sizeof(d1), "layers.%u.attn_kv_a_norm", l);
         ok = ok && SpGc4EmitNorm(w, ckpt, s1, d1, c->kv_lora);
-        snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.kv_b_proj", l);
-        snprintf(d1, sizeof(d1), "layers.%u.attn_uk", l); snprintf(d2, sizeof(d2), "layers.%u.attn_uv", l);
+        snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.kv_b_proj", l); snprintf(d1, sizeof(d1), "layers.%u.attn_uk", l); snprintf(d2, sizeof(d2), "layers.%u.attn_uv", l);
         ok = ok && SpE55EmitDsaKvB(w, ckpt, s1, d1, d2, c->heads, h0, lh, c->qk_nope, c->v_dim, c->kv_lora);
         snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.gate_proj.weight", l); snprintf(d1, sizeof(d1), "layers.%u.attn_gate", l);
         ok = ok && SpR1EmitBf16Rows(w, ckpt, s1, d1, c->heads * c->v_dim, H, h0 * c->v_dim, lh * c->v_dim, false);
@@ -301,9 +309,7 @@ static bool SpGc4EmitLayer(SpRankWriter *w, const SpCheckpoint *ckpt, const SpGc
         ok = ok && SpR1EmitBf16Rows(w, ckpt, s1, d1, c->experts, H, 0u, c->experts, false);
         snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate.e_score_correction_bias", l); snprintf(d1, sizeof(d1), "layers.%u.router_bias", l);
         ok = ok && SpR1EmitF32(w, ckpt, s1, d1, c->experts, 0u, c->experts, 0u);
-        snprintf(s1, sizeof(s1), "model.layers.%u.mlp.shared_experts.gate_proj.weight", l);
-        snprintf(s2, sizeof(s2), "model.layers.%u.mlp.shared_experts.up_proj.weight", l);
-        snprintf(d1, sizeof(d1), "layers.%u.shared_gate_up", l);
+        snprintf(s1, sizeof(s1), "model.layers.%u.mlp.shared_experts.gate_proj.weight", l); snprintf(s2, sizeof(s2), "model.layers.%u.mlp.shared_experts.up_proj.weight", l); snprintf(d1, sizeof(d1), "layers.%u.shared_gate_up", l);
         ok = ok && SpGc4EmitBf16GateUp(w, ckpt, s1, s2, d1, c->moe_inter, H, rank * sh_rows, sh_rows);
         snprintf(s1, sizeof(s1), "model.layers.%u.mlp.shared_experts.down_proj.weight", l); snprintf(d1, sizeof(d1), "layers.%u.shared_down", l);
         ok = ok && SpR1EmitBf16Cols(w, ckpt, s1, d1, H, c->moe_inter, rank * sh_rows, sh_rows);
@@ -397,9 +403,7 @@ static int SpCmdPackGigaChat4Mtp(int argc, char **argv)
     SpGc4Cfg c;
     SpCheckpoint ckpt;
     SpRankWriter w;
-    char s1[SP_NAME_CAP], s2[SP_NAME_CAP], cfg[1024];
-    uint32_t ml, H, qk, slot;
-    bool is_fp8 = false, ok = true;
+    char s1[SP_NAME_CAP], s2[SP_NAME_CAP], cfg[1024]; uint32_t ml, H, qk, slot; bool is_fp8 = false, ok = true;
     memset(&ckpt, 0, sizeof(ckpt)); memset(&w, 0, sizeof(w));
     for (i = 0; i < argc; ++i)
     {
@@ -416,10 +420,7 @@ static int SpCmdPackGigaChat4Mtp(int argc, char **argv)
     if (!SpGc4ParseConfig(source_dir, &c) || !SpCheckpointLoad(source_dir, &ckpt)) { SpCheckpointDestroy(&ckpt); return 1; }
     ml = c.layers; H = c.hidden; qk = c.qk_nope + c.qk_rope; slot = c.kv_lora + c.qk_rope;
     snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.q_a_proj.weight", ml);
-    {
-        const SpTensorMeta *probe = SpFindTensor(&ckpt, s1);
-        if (probe != 0 && probe->dtype == SP_DTYPE_F8_E4M3) is_fp8 = true;
-    }
+    { const SpTensorMeta *probe = SpFindTensor(&ckpt, s1); if (probe != 0 && probe->dtype == SP_DTYPE_F8_E4M3) is_fp8 = true; }
     {
         const size_t olen = strlen(out_arg);
         if (olen >= 3u && strcmp(out_arg + olen - 3u, ".sp") == 0)
@@ -456,8 +457,7 @@ static int SpCmdPackGigaChat4Mtp(int argc, char **argv)
     snprintf(s1, sizeof(s1), "model.layers.%u.self_attn.o_proj", ml); ok = ok && SpGc4EmitLinear(&w, &ckpt, s1, "mtp.attn_out", H, c.heads * c.v_dim, 0u, H, 0u, c.heads * c.v_dim, is_fp8);
     snprintf(s1, sizeof(s1), "model.layers.%u.mlp.gate_proj.weight", ml); snprintf(s2, sizeof(s2), "model.layers.%u.mlp.up_proj.weight", ml);
     ok = ok && SpGc4EmitBf16GateUp(&w, &ckpt, s1, s2, "mtp.ffn_gate_up", c.dense_inter, H, 0u, c.dense_inter);
-    snprintf(s1, sizeof(s1), "model.layers.%u.mlp.down_proj.weight", ml);
-    ok = ok && SpR1EmitBf16Rows(&w, &ckpt, s1, "mtp.ffn_down", H, c.dense_inter, 0u, H, false);
+    snprintf(s1, sizeof(s1), "model.layers.%u.mlp.down_proj.weight", ml); ok = ok && SpR1EmitBf16Rows(&w, &ckpt, s1, "mtp.ffn_down", H, c.dense_inter, 0u, H, false);
     snprintf(cfg, sizeof(cfg),
         "{\"checkpoint_config\":{\"vocab_size\":%u,\"hidden_size\":%u,\"num_attention_heads\":%u,\"q_lora_rank\":%u,"
         "\"kv_lora_rank\":%u,\"qk_nope_head_dim\":%u,\"qk_rope_head_dim\":%u,\"v_head_dim\":%u,"

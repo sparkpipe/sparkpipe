@@ -181,8 +181,8 @@ static inline SparkStatus Mm3LaunchDenseMlp(MinimaxM3State *s, const MinimaxM3Fr
 {
 	const MinimaxM3Layer *L = &s->layers[layer];
 	const uint32_t rows = f->rows, sms = f->sms, exact = Mm3RowExact(f->step);
-	const uint32_t elems = rows * MM3_LOCAL_DENSE_INTER;
-	const uint32_t sw_gx = ((elems >> 2u) + 255u) / 256u;
+	const uint64_t elems = (uint64_t)rows * MM3_LOCAL_DENSE_INTER;
+	const uint32_t sw_gx = (uint32_t)((((elems + 3u) >> 2u) + 255u) / 256u);
 	SparkStatus st = Mm3Mxfp8Linear(&L->dense_gate, s->x_norm, s->mlp_gate, rows, MM3_HIDDEN, MM3_LOCAL_DENSE_INTER, exact, sms, layer, "dense_gate", stream);
 	if ( st == SPARK_STATUS_OK ) st = Mm3Mxfp8Linear(&L->dense_up, s->x_norm, s->mlp_up, rows, MM3_HIDDEN, MM3_LOCAL_DENSE_INTER, exact, sms, layer, "dense_up", stream);
 	if ( st != SPARK_STATUS_OK ) return st;
@@ -229,8 +229,8 @@ static inline SparkStatus Mm3LaunchMoeMlp(MinimaxM3State *s, const MinimaxM3Fram
 {
 	const MinimaxM3Layer *L = &s->layers[layer];
 	const uint32_t rows = f->rows, sms = f->sms, exact = Mm3RowExact(f->step);
-	const uint32_t sh_elems = rows * MM3_LOCAL_SHARED_INTER;
-	const uint32_t sw_gx = ((sh_elems >> 2u) + 255u) / 256u;
+	const uint64_t sh_elems = (uint64_t)rows * MM3_LOCAL_SHARED_INTER;
+	const uint32_t sw_gx = (uint32_t)((((sh_elems + 3u) >> 2u) + 255u) / 256u);
 	if ( MinimaxM31Skl2_mm3_router_f32((MM3_EXPERTS + 7u) / 8u, rows, 1u, 0u, 1u, stream,
 			L->router, s->x_norm, s->router_logits, rows, MM3_HIDDEN, MM3_EXPERTS) != SPARK_GPU_SUCCESS ||
 		MinimaxM31Skl2_mm3_moe_route_f32(rows, 1u, 1u, 0u, 1u, stream,
@@ -247,7 +247,8 @@ static inline SparkStatus Mm3LaunchMoeMlp(MinimaxM3State *s, const MinimaxM3Fram
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( exact != 0u || rows <= MM3_SMALL_MOE_ROWS )
 	{
-		const uint32_t add_gx = (((rows * MM3_HIDDEN) >> 2u) + 255u) / 256u;
+		const uint64_t add_n = (uint64_t)rows * MM3_HIDDEN;
+		const uint32_t add_gx = (uint32_t)((((add_n + 3u) >> 2u) + 255u) / 256u);
 		if ( MinimaxM31Skl2_mm3_moe_nvfp4_w1w3(rows * MM3_TOP_K, (MM3_MOE_INTER + 31u) / 32u, 1u, 0u, 1u, stream,
 				L->w1, L->w1_scale, L->w3, L->w3_scale, s->x_norm, s->route_idx, s->moe_inter,
 				rows, MM3_LOCAL_EXPERTS, MM3_TOP_K, MM3_HIDDEN, MM3_MOE_INTER, MM3_ACT_ALPHA, MM3_ACT_LIMIT) != SPARK_GPU_SUCCESS ||
@@ -255,7 +256,7 @@ static inline SparkStatus Mm3LaunchMoeMlp(MinimaxM3State *s, const MinimaxM3Fram
 				L->w2, L->w2_scale, s->moe_inter, s->route_idx, s->route_wt, s->delta_bf16,
 				rows, MM3_LOCAL_EXPERTS, MM3_TOP_K, MM3_HIDDEN, MM3_MOE_INTER) != SPARK_GPU_SUCCESS ||
 			MinimaxM31Skl2_mm3_add_bf16(add_gx, 1u, 1u, 0u, 1u, stream,
-				s->delta_bf16, s->shared_out, rows * MM3_HIDDEN) != SPARK_GPU_SUCCESS )
+				s->delta_bf16, s->shared_out, add_n) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		return SPARK_STATUS_OK;
 	}
