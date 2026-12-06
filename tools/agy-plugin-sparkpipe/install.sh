@@ -3,7 +3,7 @@ set -euo pipefail
 
 PLUGIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 TARGET_PLUGINS_DIR="$HOME/.gemini/config/plugins"
-TARGET_LINK="$TARGET_PLUGINS_DIR/sparkpipe"
+TARGET_DIR="$TARGET_PLUGINS_DIR/sparkpipe"
 BIN_DIR="$HOME/.local/bin"
 KEY_DIR="$HOME/.sparkpipe/keys"
 FETCH_SPEC="${SPARKPIPE_KEY_SSH_SOURCE:-}"
@@ -25,14 +25,13 @@ done
 chmod +x "$PLUGIN_DIR/bin/sp" "$PLUGIN_DIR/bin/sparkpipe_mcp.py"
 mkdir -p "$TARGET_PLUGINS_DIR" "$BIN_DIR"
 
-if [ -L "$TARGET_LINK" ] || [ ! -e "$TARGET_LINK" ]; then
-  ln -sfn "$PLUGIN_DIR" "$TARGET_LINK"
-elif [ -d "$TARGET_LINK" ]; then
-  rm -rf "$TARGET_LINK"
-  ln -sfn "$PLUGIN_DIR" "$TARGET_LINK"
+if [ "$PLUGIN_DIR" != "$TARGET_DIR" ]; then
+  rm -rf "$TARGET_DIR"
+  cp -R "$PLUGIN_DIR" "$TARGET_DIR"
 fi
 
-ln -sfn "$PLUGIN_DIR/bin/sp" "$BIN_DIR/sp"
+printf '#!/bin/sh\nexec "%s/bin/sp" "$@"\n' "$TARGET_DIR" > "$BIN_DIR/sp"
+chmod +x "$BIN_DIR/sp"
 
 mkdir -p "$HOME/.sparkpipe" "$KEY_DIR"
 chmod 700 "$HOME/.sparkpipe" "$KEY_DIR"
@@ -63,7 +62,7 @@ if [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
     -d '{}' >/dev/null 2>&1 || true
 fi
 
-echo "Installed Antigravity plugin symlink: $TARGET_LINK -> $PLUGIN_DIR"
-echo "Installed CLI symlink:                $BIN_DIR/sp -> $PLUGIN_DIR/bin/sp"
+echo "Installed Antigravity plugin: $TARGET_DIR"
+echo "Installed CLI wrapper:        $BIN_DIR/sp -> $TARGET_DIR/bin/sp"
 "$PLUGIN_DIR/bin/sp" use fleet1 -m kimi-k3.1-pro >/dev/null 2>&1 || true
 "$PLUGIN_DIR/bin/sp" status

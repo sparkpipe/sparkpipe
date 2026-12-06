@@ -383,10 +383,8 @@ void SparkDeviceBackendRelease(SparkDeviceAllocation *allocation)
 
 static SparkNvrmChannel *NvrmOn(NvrmQueue *nvrm, SparkNvrmChannel *target)
 {
-	if ( nvrm->last != 0 && nvrm->last != target ) {
-		(void)SparkNvrmChannelFlushCompute(&nvrm_gpu,nvrm->last,"queue_order");
+	if ( nvrm->last != 0 && nvrm->last != target )
 		SparkNvrmChannelAfter(target,nvrm->last);
-	}
 	nvrm->last = target;
 	return(target);
 }
@@ -560,7 +558,7 @@ static void NvrmEnd(SparkDeviceQueue *queue, NvrmOperation operation, const Spar
 {
 	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
 	const uint32_t at = (uint32_t)(queue->submitted % NVRM_SEQUENCES);
-	const uint64_t end = nvrm->last == &nvrm->copy ? nvrm->copy.fence_value | NVRM_END_COPY : nvrm->channel.fence_value + (nvrm->channel.unfenced_compute != 0u ? 1u : 0u);
+	const uint64_t end = nvrm->last == &nvrm->copy ? nvrm->copy.fence_value | NVRM_END_COPY : nvrm->channel.fence_value;
 	nvrm->operations[at] = (uint8_t)operation;
 	nvrm->kernels[at] = kernel;
 	__atomic_store_n(&nvrm->ends[at],end,__ATOMIC_RELAXED);
@@ -714,7 +712,6 @@ SparkStatus SparkDeviceBackendQueueWait(SparkDeviceQueue *queue, uint64_t sequen
 	SparkStatus status = SPARK_STATUS_OK;
 	int expired = 0;
 	SparkNvrmWaitBegin(&wait);
-	if ( nvrm->channel.unfenced_compute != 0u ) NVRM_TRY(SparkNvrmChannelFlushCompute(&nvrm_gpu,&nvrm->channel,queue->owner));
 	if ( NvrmCompletedSequence(nvrm) >= sequence ) return(SPARK_STATUS_OK);
 	wait.start = SparkMonotonicNs();
 	pthread_mutex_lock(&nvrm->history_lock);
@@ -804,9 +801,7 @@ uint32_t SparkDeviceBackendQueueNeedsDrain(SparkDeviceQueue *queue, uint64_t *ta
 
 uint64_t SparkDeviceBackendQueueCompleted(SparkDeviceQueue *queue)
 {
-	NvrmQueue *nvrm = (NvrmQueue *)queue->backend;
-	if ( nvrm->channel.unfenced_compute != 0u ) (void)SparkNvrmChannelFlushCompute(&nvrm_gpu,&nvrm->channel,queue->owner);
-	return(NvrmCompletedSequence(nvrm));
+	return(NvrmCompletedSequence((NvrmQueue *)queue->backend));
 }
 
 SparkStatus SparkDeviceBackendQueueCapture(SparkDeviceQueue *queue, uint32_t capturing)
@@ -1107,8 +1102,6 @@ static SparkStatus NvrmSlot(NvrmQueue *nvrm, uint32_t bytes, const char *owner, 
 		nvrm->slot_count--;
 	}
 	while ( NvrmSlotFree(nvrm,*start,*start + bytes) == 0u ) {
-		if ( nvrm->channel.unfenced_compute != 0u && nvrm->slot_records[nvrm->slot_first].value > nvrm->channel.fence_value )
-			NVRM_TRY(SparkNvrmChannelFlushCompute(&nvrm_gpu,&nvrm->channel,owner));
 		NVRM_TRY(NvrmWaitChannel(nvrm->queue->id,&nvrm->channel,nvrm->slot_records[nvrm->slot_first].value,"kernel_launch"));
 		nvrm->slot_first = (nvrm->slot_first + 1u) % NVRM_SLOT_RECORDS;
 		nvrm->slot_count--;

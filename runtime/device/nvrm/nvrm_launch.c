@@ -449,26 +449,30 @@ SparkStatus SparkNvrmLaunch(SparkNvrmGpu *gpu, SparkNvrmChannel *channel, const 
 		channel->latch_run + 1u < SparkNvrmLatchSegment() ? 1u : 0u;
 	const uint32_t combined_wait = latched == 0u && channel->last_engine == SPARK_NVRM_ENGINE_COMPUTE && channel->after_value == 0u &&
 		channel->local_address == gpu->local_memory.address && channel->push_used == channel->push_submitted ? 1u : 0u;
-	const uint32_t emit_fence = (channel->unfenced_compute + 1u >= 16u || channel->segment_count + 32u >= channel->entries ||
-		channel->segment_count + 32u >= SPARK_NVRM_CHANNEL_ENTRIES || channel->push_used + 4096u >= channel->push.bytes) ? 1u : 0u;
 	SparkStatus status;
-	ordered.release_address = emit_fence != 0u ? channel->fence.address : 0u;
-	ordered.release_payload = emit_fence != 0u ? channel->fence_value + 1u : 0u;
+	ordered.release_address = channel->fence.address;
+	ordered.release_payload = channel->fence_value + 1u;
 	ordered.latch_arrive = LaunchLatch();
 	ordered.latch_wait = latched != 0u ? channel->latch : 0u;
 	if ( combined_wait != 0u ) {
 		uint32_t cluster[3],words[SPARK_NVRM_WAIT_IDLE_WORDS + SPARK_NVRM_LAUNCH_WORDS];
 		LAUNCH_TRY(LaunchCheck(gpu,&ordered,cluster,owner));
 		LAUNCH_TRY(LaunchBuild(gpu,program,&ordered,cluster,owner));
-		SparkNvrmWaitIdleWords(words); SparkNvrmLaunchWords(words + SPARK_NVRM_WAIT_IDLE_WORDS,ordered.slot_address);
+		SparkNvrmWaitIdleWords(words);
+		SparkNvrmLaunchWords(words + SPARK_NVRM_WAIT_IDLE_WORDS,ordered.slot_address);
 		status = SparkNvrmPushWords(channel,words,SPARK_NVRM_WAIT_IDLE_WORDS + SPARK_NVRM_LAUNCH_WORDS,owner);
 	} else {
 		LAUNCH_TRY(latched != 0u ? SparkNvrmOpBeginLatched(channel,owner) : SparkNvrmOpBegin(channel,SPARK_NVRM_ENGINE_COMPUTE,owner));
 		status = SparkNvrmLaunchQueue(gpu,channel,program,&ordered,owner);
 	}
 	if ( status == SPARK_STATUS_OK )
-		status = emit_fence != 0u ? SparkNvrmOpEnd(gpu,channel,SPARK_NVRM_ENGINE_COMPUTE,value,owner) : SparkNvrmOpEndUnfenced(gpu,channel,value,owner);
-	if ( status != SPARK_STATUS_OK ) { SparkNvrmOpAbandon(channel); channel->local_address = bound; SPARK_FAIL(status); }
-	channel->latch = ordered.latch_arrive; channel->latch_run = latched != 0u ? channel->latch_run + 1u : 0u;
+		status = SparkNvrmOpEnd(gpu,channel,SPARK_NVRM_ENGINE_COMPUTE,value,owner);
+	if ( status != SPARK_STATUS_OK ) {
+		SparkNvrmOpAbandon(channel);
+		channel->local_address = bound;
+		SPARK_FAIL(status);
+	}
+	channel->latch = ordered.latch_arrive;
+	channel->latch_run = latched != 0u ? channel->latch_run + 1u : 0u;
 	return(SPARK_STATUS_OK);
 }

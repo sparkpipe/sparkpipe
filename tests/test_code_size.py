@@ -1648,10 +1648,12 @@ CEILING = 381715
 # OP_HADD2_F32_HALF reuse-slot fix, speculation frame unseen-class probe +
 # B=8 cold-reject batch_observed fix, and SpCheckpointLoad weight_map check
 # (+2 inference, +158 skl2, +13 tools net).
-CEILING = 231690
+# PRs #2689-#2692 added tools/agy-plugin-sparkpipe/ + fleet pinning (+1908 tools);
+# Wave 5N.1 reverts NVRM unfenced_compute (-14 inference) and updates ceilings to exact count.
+CEILING = 233551
 INFERENCE_CEILING = 161158
 SKL2_CEILING = 31987
-TOOLS_CEILING = 38545
+TOOLS_CEILING = 40454
 
 
 ROOT = Path(__file__).resolve().parent.parent
