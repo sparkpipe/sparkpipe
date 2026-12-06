@@ -150,6 +150,8 @@ static inline int32_t GemmaLaunchMma(uint32_t tm, uint32_t tn, uint32_t threads,
 	uint32_t rows, uint32_t K, uint32_t n0, uint32_t n1, SparkGpuStream s)
 {
 	const uint32_t nt = (n0 + tn - 1u) / tn + (n1 != 0u ? (n1 + tn - 1u) / tn : 0u);
+	LmWeightPrefetchNote(s, w0, (uint64_t)n0 * K * sizeof(uint16_t));
+	if ( w1 != 0 && n1 != 0u ) LmWeightPrefetchNote(s, w1, (uint64_t)n1 * K * sizeof(uint16_t));
 	const SparkGpuArg a[9] = { SparkGpuArgP(w0), SparkGpuArgP(w1), SparkGpuArgP(src), SparkGpuArgP(o0), SparkGpuArgP(o1),
 		SparkGpuArgU32(rows), SparkGpuArgU32(K), SparkGpuArgU32(n0), SparkGpuArgU32(n1) };
 	return Gemma4Skl2LaunchArgs(id, ((rows + tm - 1u) / tm) * nt, 1u, 1u, threads, 1u, tn == 128u ? 98304u : 0u, s, a, 9u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
@@ -192,6 +194,8 @@ static inline int32_t GemmaLaunchGateUpActMma(uint32_t tm, uint32_t tn, uint32_t
 	uint32_t rows, uint32_t K, uint32_t ffn_rows, uint32_t experts, uint32_t act_mode, float limit, SparkGpuStream stream)
 {
 	const uint32_t nt = (ffn_rows + tn - 1u) / tn + (router ? (experts + tn - 1u) / tn : 0u);
+	LmWeightPrefetchNote(stream, gu_w, (uint64_t)2u * ffn_rows * K * sizeof(uint16_t));
+	if ( router && rt_w != 0 ) LmWeightPrefetchNote(stream, rt_w, (uint64_t)experts * K * sizeof(uint16_t));
 	const SparkGpuArg a[11] = { SparkGpuArgP(gu_w), SparkGpuArgP(rt_w), SparkGpuArgP(act), SparkGpuArgP(out_inter), SparkGpuArgP(rt_f32),
 		SparkGpuArgU32(rows), SparkGpuArgU32(K), SparkGpuArgU32(ffn_rows), SparkGpuArgU32(experts), SparkGpuArgU32(act_mode), SparkGpuArgF32(limit) };
 	return Gemma4Skl2LaunchArgs(id, (rows + tm - 1u) / tm, nt, 1u, threads, 1u, smem, stream, a, 11u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
@@ -242,6 +246,7 @@ static inline int32_t GemmaMoeDownMma(const GemmaState *state, const GemmaLayer 
 
 static inline int32_t GemmaExactDenseLaunch(const uint16_t *w, const uint16_t *src, uint16_t *dst, float *dst_f32, uint32_t rows, uint32_t K, uint32_t N, SparkGpuStream s)
 {
+	LmWeightPrefetchNote(s, w, (uint64_t)N * K * sizeof(uint16_t));
 	if ( N <= LM_SKINNY_SPLIT_MAX_OUTPUTS && K >= 2048u )
 		return (rows <= 8u
 			? Gemma4Skl2_g4_exact_split_dense_r8_b4((N + 3u) / 4u, 1u, 1u, 0u, 1u, s, w, 0, src, dst, dst_f32, 0, 0, rows, K, N, 0u)
