@@ -68,8 +68,8 @@ struct SparkK3ModelState
 	SparkK3RunnerTpContext *tp_context_free_head, tp_context_pool[K3_RUNNER_TP_CONTEXT_POOL_DEPTH];
 	uint32_t tp_context_overflow;
 	SparkK3RunnerTpContext *pending_tp;
-	SparkGpuStream load_stream, pair_stream[2], execution_stream;
-	SparkGpuEvent pair_fence, load_fork, load_join;
+	SparkGpuStream pair_stream[2], execution_stream;
+	SparkGpuEvent pair_fence;
 	uint32_t rows, head_last_rows;
 	uint32_t *route_expert, *route_packed_row, *route_source_token;
 	float *route_weight;
@@ -464,8 +464,6 @@ static SparkStatus K3RunnerCreateDispatch(SparkK3ModelState *state, const SparkS
 	return SPARK_STATUS_OK;
 }
 
-static uint32_t K3ModelPublished(void *ctx) { const SparkK3ModelState *st = ((const SparkK3RunnerLane *)ctx)->state; return st->services->published(st->services->context); }
-
 static int32_t K3ModelLazyAcquire(void *context, uint32_t layer, void *buffers_void, void *stream)
 {
 	SparkK3ModelState *state = (SparkK3ModelState *)context;
@@ -582,10 +580,9 @@ static void K3ModelClose(void *model)
 	void *g[] = { st->fused_device, st->row_share_device, st->route_expert, st->route_packed_row, st->route_source_token,
 		st->route_weight, st->group_row_offset, st->group_tile_prefix_w1, st->group_tile_prefix_w2,
 		st->dense_row_offset, st->dense_tile_prefix, st->kda_snapshots };
-	SparkGpuEvent ev[] = { st->load_join, st->load_fork, st->pair_fence };
-	SparkGpuStream ss[] = { st->load_stream, st->pair_stream[0], st->pair_stream[1] };
+	if ( st->pair_fence != 0 ) (void)SparkGpuEventDestroy(st->pair_fence);
+	SparkGpuStream ss[] = { st->pair_stream[0], st->pair_stream[1] };
 	for ( uint32_t i = 0u; i < sizeof(g) / sizeof(g[0]); ++i ) SparkGpuFree(g[i]);
-	for ( uint32_t i = 0u; i < sizeof(ev) / sizeof(ev[0]); ++i ) if ( ev[i] != 0 ) (void)SparkGpuEventDestroy(ev[i]);
 	for ( uint32_t i = 0u; i < sizeof(ss) / sizeof(ss[0]); ++i ) if ( ss[i] != 0 ) (void)SparkGpuStreamDestroy(ss[i]);
 	K3StreamedDestroy(st->streamed);
 	free(st->rank_pack_path);
@@ -661,23 +658,19 @@ static SparkStatus K3ModelBind(void *model, SparkWeightdLazyPack *lazy_pack, Spa
 	geom->lease_tensor_base = (uint32_t)(st->dispatch.buffers->routed_down_rows % K3_LAYER_TILE_N != 0u);
 	K3SliceState *ss = st->dispatch.slice_state;
 	st->lanes[0] = (SparkK3RunnerLane){ st, 0u }; st->lanes[1] = (SparkK3RunnerLane){ st, 1u };
-	ss->layer_collective = K3RunnerLayerCollective; ss->collective_published = K3ModelPublished; ss->fuse_shared_out = 1u;
+	ss->layer_collective = K3RunnerLayerCollective; ss->fuse_shared_out = 1u;
 	ss->collective_context = &st->lanes[0]; ss->collective_pair_context = &st->lanes[1];
 	if ( st->tp_degree > 1u &&
-		(SparkGpuStreamCreateWithFlags(&st->load_stream, SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS ||
-		 SparkGpuEventCreateWithFlags(&st->load_fork, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS ||
-		 SparkGpuEventCreateWithFlags(&st->load_join, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS ||
-		 SparkGpuStreamCreateWithFlags(&st->pair_stream[0], SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS ||
+		(SparkGpuStreamCreateWithFlags(&st->pair_stream[0], SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS ||
 		 SparkGpuStreamCreateWithFlags(&st->pair_stream[1], SPARK_GPU_STREAM_NON_BLOCKING) != SPARK_GPU_SUCCESS ||
 		 SparkGpuEventCreateWithFlags(&st->pair_fence, SPARK_GPU_EVENT_DISABLE_TIMING) != SPARK_GPU_SUCCESS) )
-		{ fprintf(stderr, "sparkpipe_k3: the weight load stream could not be created\n"); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
-	ss->load_stream = st->load_stream; ss->pair_stream_a = st->pair_stream[0]; ss->pair_stream_b = st->pair_stream[1];
-	ss->pair_fence = st->pair_fence; ss->load_fork = st->load_fork; ss->load_join = st->load_join;
+		{ fprintf(stderr, "sparkpipe_k3: the pair stream could not be created\n"); SPARK_FAIL(SPARK_STATUS_IO_ERROR); }
+	ss->pair_stream_a = st->pair_stream[0]; ss->pair_stream_b = st->pair_stream[1]; ss->pair_fence = st->pair_fence;
 	ss->lazy_context = st; ss->lazy_acquire = K3ModelLazyAcquire; ss->lazy_release = K3ModelLazyRelease;
 	if ( st->layer_collective_override != 0 )
 	{
 		ss->layer_collective = st->layer_collective_override; ss->collective_context = st->layer_collective_context;
-		ss->collective_pair_context = 0; ss->collective_published = 0; ss->fuse_shared_out = 0u;
+		ss->collective_pair_context = 0; ss->fuse_shared_out = 0u;
 	}
 	if ( st->has_collective != 0u )
 	{

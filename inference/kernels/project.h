@@ -41,9 +41,10 @@ static inline SparkGpuError LmRopePerHeadDispatchC(
 	uint32_t heads, uint32_t in_hd, uint32_t in_off, uint32_t out_hd, uint32_t out_off, uint32_t rope_dim,
 	float theta, float scale, uint32_t rows, SparkGpuStream stream)
 {
-	if ( rows == 0u || heads == 0u )
-		return SPARK_GPU_SUCCESS;
-	const float l2t = log2f(theta), inv = 2.0f / (float)rope_dim;
+	if ( rows == 0u || heads == 0u ) return SPARK_GPU_SUCCESS;
+	if ( rope_dim == 0u || (rope_dim & 1u) != 0u || in_off > in_hd || rope_dim > in_hd - in_off || out_off > out_hd || rope_dim > out_hd - out_off ||
+		!isfinite(scale) || (inv_freq_table == 0 && !(isfinite(theta) && theta > 0.0f)) ) return SPARK_GPU_ERROR_INVALID_VALUE;
+	const float l2t = inv_freq_table != 0 ? 0.0f : log2f(theta), inv = 2.0f / (float)rope_dim;
 	if ( pairing == LM_ROPE_INTERLEAVED )
 		return rounding == LM_ROPE_ROUNDED_TERMS
 			? LinearSkl2_std_proj_rope_inter_rt_256(rows, heads, 1u, 0u, 1u, stream, in_bf16, out_bf16, positions, inv_freq_table, heads, in_hd, in_off, out_hd, out_off, rope_dim, l2t, inv, scale)
@@ -55,6 +56,8 @@ static inline SparkGpuError LmRopePerHeadDispatchC(
 
 static inline SparkGpuError LmRopePerHeadLaunchC(LmRopePairing pairing, LmRopeRounding rounding, uint16_t *rows_bf16, const uint32_t *positions, uint32_t heads, uint32_t head_dimension, uint32_t rope_dimension, float theta, const float *inv_freq_table, float attention_scale, uint32_t rope_offset, uint32_t rows, SparkGpuStream stream)
 {
+	if ( rows == 0u || heads == 0u ) return SPARK_GPU_SUCCESS;
+	if ( rope_offset == 0xffffffffu && rope_dimension > head_dimension ) return SPARK_GPU_ERROR_INVALID_VALUE;
 	const uint32_t off = rope_offset == 0xffffffffu ? (head_dimension - rope_dimension) : rope_offset;
 	return LmRopePerHeadDispatchC(pairing, rounding, rows_bf16, rows_bf16, positions, inv_freq_table, heads, head_dimension, off, head_dimension, off, rope_dimension, theta, attention_scale, rows, stream);
 }
@@ -66,6 +69,7 @@ static inline SparkGpuError LmExtractRopePerHeadLaunchC(
 	float theta, const float *inv_freq_table, uint32_t output_head_stride, uint32_t output_offset,
 	uint32_t rows, SparkGpuStream stream)
 {
+	if ( use_table != 0u && inv_freq_table == 0 && rows != 0u && heads != 0u ) return SPARK_GPU_ERROR_INVALID_VALUE;
 	const uint32_t out_stride = output_head_stride != 0u ? output_head_stride : rope_dimension;
 	return LmRopePerHeadDispatchC(pairing, rounding, input_bf16, output_bf16, positions, use_table != 0u ? inv_freq_table : (const float *)0,
 		heads, input_head_dimension, input_offset, out_stride, output_offset, rope_dimension, theta, 1.0f, rows, stream);

@@ -4,18 +4,21 @@
 #ifndef GLM53_FLASH_EXPERT_CODEC
 #error "GLM53_FLASH_EXPERT_CODEC must name the routed-expert weight codec of the packs this build serves"
 #endif
+#ifndef GLM53_FLASH_TP_DEGREE
+#error "GLM53_FLASH_TP_DEGREE must name the rank count of this build: 16, 4 or 1"
+#endif
 
 G5N_STATIC_ASSERT(G5N_KV_SLOT_BYTES == SPARK_GLM53_FLASH_TP16_STAGE_KV_SLOT_BYTES, "a latent slot is the 512-element normed kv_a row");
 G5N_STATIC_ASSERT(G5N_INDEX_KV_SLOT_BYTES == SPARK_GLM53_FLASH_TP16_STAGE_INDEX_SLOT_BYTES, "an index slot is key | compress gate | 1.0");
 
 #ifdef SAGE21_FLASH
 static const Glm5NextConfig kGlm53FlashConfig = {
-	SPARK_GLM53_FLASH_TP16_STAGE_TP_DEGREE, GLM53_FLASH_EXPERT_CODEC, SPARK_GLM53_FLASH_TP16_VERIFY_ROWS,
+	GLM53_FLASH_TP_DEGREE, GLM53_FLASH_EXPERT_CODEC, SPARK_GLM53_FLASH_TP16_VERIFY_ROWS,
 	"sparkpipe_sage21_flash", "glm5_next_stage", "716e6436905650b7be93e1b7dedfb0bb95afd3a3", "SAGE21_FLASH-STATE"
 };
 #else
 static const Glm5NextConfig kGlm53FlashConfig = {
-	SPARK_GLM53_FLASH_TP16_STAGE_TP_DEGREE, GLM53_FLASH_EXPERT_CODEC, SPARK_GLM53_FLASH_TP16_VERIFY_ROWS,
+	GLM53_FLASH_TP_DEGREE, GLM53_FLASH_EXPERT_CODEC, SPARK_GLM53_FLASH_TP16_VERIFY_ROWS,
 	"sparkpipe_glm53_flash", "glm5_next_stage", "84c6a6aa9497188e15a635ba793b0f95a79b1033", "GLM53_FLASH-STATE"
 };
 #endif
