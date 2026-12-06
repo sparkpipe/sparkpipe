@@ -646,7 +646,7 @@ static int SpCmdPackErnie55Dspark(int argc, char **argv)
     ok = ok && SpEmitTranspose(&w, &ckpt, "model.mtp.markov_head.markov_w1.weight", "markov_w1", c.mtp_markov, c.vocab, true);
     ok = ok && SpInk2EmitBf16RowSlice(&w, &ckpt, "model.mtp.markov_head.markov_w2.weight", "markov_w2", c.vocab, c.mtp_markov, 0u, c.vocab);
     if (c.mtp_layers == 0u) {
-        for (l = 0u; l < 16u; ++l) { snprintf(s1, sizeof(s1), "model.mtp.%u.input_layernorm.weight", l); if (SpCheckpointFind(&ckpt, s1) == 0) break; }
+        for (l = 0u; l < 16u; ++l) { snprintf(s1, sizeof(s1), "model.mtp.%u.input_layernorm.weight", l); if (SpFindTensor(&ckpt, s1) == 0) break; }
         c.mtp_layers = l;
     }
     for (l = 0u; ok && l < c.mtp_layers; ++l)

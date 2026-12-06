@@ -1060,21 +1060,16 @@ static SparkStatus D41AttentionSpread(D41ModelState *s, const D41Layer *l, uint3
 	{
 		if ( LmLatentShardAttendHeadsLaunchC(kv_sl, kv_b, D41_SLOT_BYTES, D41_HEAD_DIM, 0u, LmKvShardToAnyView(s->latent_views[cache]), s->q_local, (uint64_t)rows * width, heads, heads, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, D41_INDEX_TOPK, qk_s, s->records_received, stride, heads, 1u, rows, stream, (const uint32_t *)0, (const uint32_t *)0, 4u, D41ForkPositions(s, step, ratio), D41SlotOffsets(s, step, ratio)) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	else if ( step->tree != 0u && D41InitRecords(s->records_received, stride, rows, heads, 1u, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	st = D41VerifyWindow(s, index, step, stream);
 	if ( st != SPARK_STATUS_OK ) return st;
 	const uint64_t rstr = s->recurrent_bytes / sizeof(uint16_t);
-	if ( step->tree != 0u )
-	{
-		(void)D41WindowFoldLaunchC(D41Grid2(rows, heads), stream, s->records_received, stride, heads, s->q_local, (uint64_t)rows * width, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_RING_ROWS, D41_WINDOW, 1u, 0u, qk_s, heads, 1u, step->parent_rows);
-		(void)D41SpreadOutputRingLaunchC(D41Grid1(rows * (heads + 1u)), stream, s->records_received, stride, heads, l->sink + hf, step->positions, freq, s->attn_merged, oa_mx == 0u ? 1u : 0u, s->window_kv, ring, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->recurrent_index, rstr, D41_RING_ROWS, D41_WINDOW, rows, step->commit);
-	}
+	const uint32_t *const parents = step->tree != 0u ? step->parent_rows : (const uint32_t *)0;
 #if D41_SPREAD_HEADS == 4u
-	else if ( rows <= 8u || s->row_invariant != 0u )
-		(void)D41WindowFoldSpreadClusterLaunchC(D41Grid2(D41K_WINDOW_PARTS, rows), stream, s->records_received, ratio > 0u ? 1u : 0u, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_RING_ROWS, D41_WINDOW, qk_s, l->sink + hf, rsc, s->attn_merged, oa_mx == 0u ? 1u : 0u, rows, step->commit);
-#endif
+	if ( rows <= 8u || s->row_invariant != 0u )
+		(void)D41WindowFoldSpreadClusterLaunchC(D41Grid2(D41K_WINDOW_PARTS, rows), stream, s->records_received, ratio > 0u ? 1u : 0u, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_RING_ROWS, D41_WINDOW, qk_s, l->sink + hf, rsc, s->attn_merged, oa_mx == 0u ? 1u : 0u, rows, step->commit, parents);
 	else
-		(void)D41WindowFoldSpreadLaunchC(D41_SPREAD_HEADS, D41Grid2(rows, D41_SPREAD_HEADS / 2u), stream, s->records_received, ratio > 0u ? 1u : 0u, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_RING_ROWS, D41_WINDOW, qk_s, l->sink + hf, rsc, s->attn_merged, oa_mx == 0u ? 1u : 0u, rows, step->commit);
+#endif
+		(void)D41WindowFoldSpreadLaunchC(D41_SPREAD_HEADS, D41Grid2(rows, D41_SPREAD_HEADS / 2u), stream, s->records_received, ratio > 0u ? 1u : 0u, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_RING_ROWS, D41_WINDOW, qk_s, l->sink + hf, rsc, s->attn_merged, oa_mx == 0u ? 1u : 0u, rows, step->commit, parents);
 	st = D41Launched();
 	if ( st == SPARK_STATUS_OK && g_ranks > 1u ) st = D41SpreadGatherEx(s, stream, rows, width, s->attn_merged, s->group_input, group * g_ranks, g_ranks, g_op, oa_mx != 0u ? &s->mx : (D41Mx *)0, 0u);
 	if ( st != SPARK_STATUS_OK ) return st;
@@ -1227,14 +1222,12 @@ static SparkStatus D41AttentionWhole(D41ModelState *s, const D41Layer *l, uint32
 		if ( LmLatentShardAttendHeadsLaunchC(kv_sl, kv_b, D41_SLOT_BYTES, D41_HEAD_DIM, 0u, LmKvShardToAnyView(s->latent_views[cache]), s->q_local, q_stride, D41_LOCAL_HEADS, D41_LOCAL_HEADS, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, D41_INDEX_TOPK, qk_s, s->records_received, stride, D41_LOCAL_HEADS, 1u, rows, stream, (const uint32_t *)0, (const uint32_t *)0, 4u, forks, offsets) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else if ( D41InitRecords(s->records_received, stride, rows, D41_LOCAL_HEADS, 1u, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( fused == 0u && step->tree != 0u )
-		(void)D41WindowFoldLaunchC(D41Grid2(rows, D41_LOCAL_HEADS), stream, s->records_received, stride, D41_LOCAL_HEADS, s->q_local, q_stride, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_RING_ROWS, D41_WINDOW, 1u, 0u, qk_s, D41_LOCAL_HEADS, 1u, parents);
-	else if ( fused == 0u && rows == 1u )
-		(void)D41WindowFoldClusterLaunchC(D41Grid3(D41K_WINDOW_PARTS, D41_LOCAL_HEADS, rows), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s);
+	if ( fused == 0u && rows == 1u )
+		(void)D41WindowFoldClusterLaunchC(D41Grid3(D41K_WINDOW_PARTS, D41_LOCAL_HEADS, rows), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s, parents);
 	else if ( fused == 0u && rows >= 16u && D41_LOCAL_HEADS % 4u == 0u )
-		(void)D41WindowFoldWholeTiled4LaunchC(D41Grid2(rows, D41_LOCAL_HEADS / 4u), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s);
+		(void)D41WindowFoldWholeTiled4LaunchC(D41Grid2(rows, D41_LOCAL_HEADS / 4u), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s, parents);
 	else if ( fused == 0u )
-		(void)D41WindowFoldWholeLaunchC(D41Grid2(rows, D41_LOCAL_HEADS), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s);
+		(void)D41WindowFoldWholeLaunchC(D41Grid2(rows, D41_LOCAL_HEADS), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s, parents);
 	st = D41Launched();
 	if ( st == SPARK_STATUS_OK ) st = D41VerifyWindow(s, index, step, stream);
 	if ( st != SPARK_STATUS_OK ) return st;
