@@ -373,7 +373,7 @@ static inline SparkStatus LingKda(LingState *state, const SparkStageRunnerStep *
 		if ( LingSkl2_ling_kda_prep_serial_256(sequences, (kda_ch + LG_THREADS - 1u) / LG_THREADS + (kda_w + LG_THREADS - 1u) / LG_THREADS, 1u, 0u, 1u, stream, window, step->recurrent_index, step->sequence_row_begin, step->sequence_row_indices, state->qkv, layer->kda_conv, state->decay_logit, layer->kda_dt_bias, layer->kda_a_log, state->beta, layer->kda_beta, state->normed, state->query, state->key, state->value, state->retention, state->write_gate, replay ? LingReplayQkv(state, layer) : 0, replay ? LingReplayRetention(state, layer) : 0, replay ? LingReplayWriteGate(state, layer) : 0, kda_ch, kda_w, kda_rh, c->hidden, sequences, rows, step->commit, pflags, c->kda_lower_bound) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	else if ( pu && !replay && !beta_fused && !step->sequence_row_indices && rows >= 32u )
+	else if ( pu && !replay && !beta_fused && !step->sequence_row_indices && rows >= 256u )
 	{
 		const uint32_t conv_blks = (kda_ch + LG_THREADS - 1u) / LG_THREADS, gflags = (c->kda_conv_rounded_sum != 0u ? 1u : 0u) | (c->kda_doubled_beta != 0u ? 2u : 0u);
 		if ( LingSkl2_ling_kda_conv_gates_prefill_256((rows + 31u) / 32u, conv_blks + 1u, 1u, 0u, 1u, stream, window, step->recurrent_index, state->qkv, layer->kda_conv, state->decay_logit, layer->kda_dt_bias, layer->kda_a_log, state->beta, state->query, state->key, state->value, state->retention, state->write_gate, kda_ch, kda_w, kda_rh, rows, gflags, c->kda_lower_bound) != SPARK_GPU_SUCCESS ||

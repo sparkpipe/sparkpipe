@@ -301,7 +301,7 @@ static inline int32_t K3ProjectAcc(const K3LayerBuffers *b, const uint16_t *sour
 		LM_LAUNCH_REFUSE("k3 projection: a %u x %u projection came with a weight scale; K3 projections are unquantised and experts go weight-only\n",
 			output_dimension, input_dimension);
 #if defined(LM_GPU_LAUNCH_ACTIVE)
-	if ( accumulate == 0 && rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u &&
+	if ( accumulate == 0 && b->prefill_wave == 0u && rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u &&
 		output_dimension >= 2048u && (output_dimension & 1u) == 0u && (input_dimension & 7u) == 0u &&
 		LmIsAligned16(source) && LmIsAligned16(weight) && LmIsAligned16(destination) )
 		return K3WideMmaLaunch(weight, source, destination, rows, input_dimension, output_dimension, stream);
@@ -398,7 +398,7 @@ static inline int32_t K3AttnResWithNorm(K3LayerBuffers *b, const void *score_wei
 	{
 		const uint16_t *nw = (const uint16_t *)norm_weight;
 		if ( nw != 0 ) LmWeightPrefetchNote(stream, nw, (uint64_t)K3_HIDDEN * sizeof(uint16_t));
-		if ( rows <= 64u && b->attnres_score_f32 != 0 )
+		if ( b->prefill_wave == 0u && rows <= 64u && b->attnres_score_f32 != 0 )
 		{
 			if ( K3Skl2_k3_attnres_score_add_256(rows, sources, 1u, 0u, 1u, stream, b->attnres_bank_bf16, b->attnres_partial_bf16, addend,
 					score_weight, b->attnres_score_f32, sources, rows, K3_HIDDEN, K3_ATTNRES_MAX_SOURCES, (float)K3_RMS_EPSILON) != SPARK_GPU_SUCCESS ||
@@ -607,7 +607,7 @@ static inline int32_t K3LayerMlaDownSlice(const K3LayerBuffers *b, uint32_t rows
 	const uint8_t *kw = (const uint8_t *)b->mla_kv_a_weight + (uint64_t)b->tp_rank * key * K3_HIDDEN * sizeof(uint16_t);
 	if ( K3EnsureNormed(b, b->attn_norm_weight, rows, stream) != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 #if defined(LM_GPU_LAUNCH_ACTIVE)
-	if ( rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
+	if ( b->prefill_wave == 0u && rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
 		LmIsAligned16(qw) && LmIsAligned16(kw) && LmIsAligned16(b->normed_bf16) && (query & 1u) == 0u && (key & 1u) == 0u )
 	{
 		K3SplitKTarget st[2];
@@ -1328,7 +1328,7 @@ static inline int32_t K3LayerSharedUpC(const K3LayerBuffers *b, uint32_t rows, u
 	{
 		if ( (rows > 64u || b->prefill_wave != 0u) && b->row_invariant == 0u )
 			return K3SharedW1SituPrefillMmaLaunch(b->shared_w1_weight, b->normed_bf16, intermediate, rows, ch, stream);
-		if ( rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 && (ch % 16u) == 0u )
+		if ( b->prefill_wave == 0u && rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 && (ch % 16u) == 0u )
 			return K3SplitKOne(b->shared_w1_weight, 0, w1_rows, b->normed_bf16, (float *)b->gate_up_bf16, rows, K3_HIDDEN, 4u, intermediate, stream);
 		if ( (rows <= 12u && b->prefill_wave == 0u) || b->row_invariant != 0u )
 		{
@@ -1494,7 +1494,7 @@ static inline int32_t K3LayerLatentMoeC(const K3LayerBuffers *b, uint32_t rows, 
 			{
 				if ( (status = K3EnsureNormed(b, b->mlp_norm_weight, rows, stream)) != LM_LAUNCH_OK ) return status;
 #if defined(LM_GPU_LAUNCH_ACTIVE)
-				if ( rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
+				if ( b->prefill_wave == 0u && rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
 					LmIsAligned16(b->routed_down_weight) && LmIsAligned16(rslice) && LmIsAligned16(b->normed_bf16) && (slice & 1u) == 0u && (experts & 1u) == 0u )
 				{
 					K3SplitKTarget st[2];
