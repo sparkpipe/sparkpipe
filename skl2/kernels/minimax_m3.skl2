@@ -99,13 +99,13 @@ macro mm3_head_norm_rope_128(raw_val, w_bf16, inv_freq, pos_f, head_dim, rotary_
     warp_sum_down(_sq); if (lane == 0) { sts32(sh_red, wid, _sq); } barrier();
     reg f32 _tot = 0.0f; unroll (w_ = 0..4) { _tot = _tot + lds32(sh_red, w_); }
     reg f32 _inv = 0.0f; rsqrt_exact_div(_tot, u32_to_f32(head_dim), eps, _inv);
-    reg f32 _w = bf16_to_f32(ldg16_persist(ptr_add(w_bf16, tid, 2)));
+    reg f32 _w = 0.0f; if (tid < head_dim) { _w = bf16_to_f32(ldg16_persist(ptr_add(w_bf16, tid, 2))); }
     if (use_gemma != 0) { _w = 1.0f + _w; }
     reg f32 _nv = (raw_val * _inv) * _w;
     if (round_norm != 0) { _nv = bf16_lo(f32_to_bf16(_nv)); }
     sts32(sh_norm, tid, _nv); barrier();
     out_val = _nv;
-    if (tid < rotary_dim) {
+    if (tid < rotary_dim && tid < head_dim) {
         reg u32 _half = rotary_dim >> 1;
         reg u32 _pair = (tid < _half) ? tid : (tid - _half);
         reg f32 _ang = pos_f * u32_as_f32(ldg32_persist(ptr_add(inv_freq, _pair, 4)));
@@ -115,6 +115,11 @@ macro mm3_head_norm_rope_128(raw_val, w_bf16, inv_freq, pos_f, head_dim, rotary_
     }
 }
 
+macro mm3_load_norm_rope_128(src_ptr, off, w_bf16, inv_freq, pos_f, head_dim, rotary_dim, eps, tid, wid, lane, sh_red, sh_norm, out_val) {
+    reg f32 _rv = 0.0f; if (tid < head_dim) { _rv = bf16_to_f32(ldg16_stream(ptr_add(src_ptr, off, 2))); }
+    mm3_head_norm_rope_128(_rv, w_bf16, inv_freq, pos_f, head_dim, rotary_dim, 1, 1, eps, tid, wid, lane, sh_red, sh_norm, out_val);
+}
+
 @pdl @concept(norm_rope) kernel[128, 80] mm3_qk_norm_rope_kv_store(
     global u16* q_io, global u16* k_in, global u16* v_in, global u16* idx_q_io, global u16* idx_k_in,
     global u16* q_norm_w, global u16* k_norm_w, global u16* idx_q_norm_w, global u16* idx_k_norm_w,
@@ -122,41 +127,34 @@ macro mm3_head_norm_rope_128(raw_val, w_bf16, inv_freq, pos_f, head_dim, rotary_
     blob[56, 8] kv_view, blob[56, 8] idx_kv_view, u32 rows, u32 q_heads, u32 kv_heads, u32 head_dim, u32 rotary_dim, f32 eps) {
     shared f32 sh_red[4]; shared f32 sh_norm[128]; acqbulk();
     reg u32 row = ctaid_y(); reg u32 tid = tid_x();
-    if (row >= rows || tid >= head_dim) { preexit(); return; }
+    if (row >= rows) { preexit(); return; }
     reg u32 task = ctaid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 seq_id = ldg32_persist(ptr_add(seq_of_row, row, 4)); reg u32 spos = ldg32_persist(ptr_add(store_pos, row, 4));
     reg f32 pos_f = u32_to_f32(ldg32_persist(ptr_add(rope_pos, row, 4)));
     reg f32 out_v = 0.0f;
     if (task < q_heads) {
         reg u32 off = (row * q_heads + task) * head_dim + tid;
-        reg f32 rv = bf16_to_f32(ldg16_stream(ptr_add(q_io, off, 2)));
-        mm3_head_norm_rope_128(rv, q_norm_w, inv_freq, pos_f, head_dim, rotary_dim, 1, 1, eps, tid, wid, lane, sh_red, sh_norm, out_v);
-        stg16(ptr_add(q_io, off, 2), f32_to_bf16(out_v));
+        mm3_load_norm_rope_128(q_io, off, q_norm_w, inv_freq, pos_f, head_dim, rotary_dim, eps, tid, wid, lane, sh_red, sh_norm, out_v);
+        if (tid < head_dim) { stg16(ptr_add(q_io, off, 2), f32_to_bf16(out_v)); }
     } else if (task < q_heads + kv_heads) {
         reg u32 kh = task - q_heads; reg u32 off = (row * kv_heads + kh) * head_dim + tid;
-        reg f32 rv = bf16_to_f32(ldg16_stream(ptr_add(k_in, off, 2)));
-        mm3_head_norm_rope_128(rv, k_norm_w, inv_freq, pos_f, head_dim, rotary_dim, 1, 1, eps, tid, wid, lane, sh_red, sh_norm, out_v);
-        reg u32 seq_id = ldg32_persist(ptr_add(seq_of_row, row, 4));
-        reg u32 spos = ldg32_persist(ptr_add(store_pos, row, 4));
+        mm3_load_norm_rope_128(k_in, off, k_norm_w, inv_freq, pos_f, head_dim, rotary_dim, eps, tid, wid, lane, sh_red, sh_norm, out_v);
         reg u64 slot = 0; reg u32 ok = 0;
         kv_shard_slot_addr_gen(kv_view, seq_id, spos, MM3_PAGE_SLOTS, kv_heads * head_dim * 4, slot, ok);
-        if (ok != 0) {
+        if (ok != 0 && tid < head_dim) {
             stg16(ptr_add(slot, kh * head_dim + tid, 2), f32_to_bf16(out_v));
             stg16(ptr_add(slot, (kv_heads + kh) * head_dim + tid, 2), ldg16_stream(ptr_add(v_in, off, 2)));
         }
     } else if (task < q_heads + (kv_heads << 1)) {
         reg u32 ih = task - q_heads - kv_heads; reg u32 off = (row * kv_heads + ih) * head_dim + tid;
-        reg f32 rv = bf16_to_f32(ldg16_stream(ptr_add(idx_q_io, off, 2)));
-        mm3_head_norm_rope_128(rv, idx_q_norm_w, inv_freq, pos_f, head_dim, rotary_dim, 1, 1, eps, tid, wid, lane, sh_red, sh_norm, out_v);
-        stg16(ptr_add(idx_q_io, off, 2), f32_to_bf16(out_v));
+        mm3_load_norm_rope_128(idx_q_io, off, idx_q_norm_w, inv_freq, pos_f, head_dim, rotary_dim, eps, tid, wid, lane, sh_red, sh_norm, out_v);
+        if (tid < head_dim) { stg16(ptr_add(idx_q_io, off, 2), f32_to_bf16(out_v)); }
     } else if (task == q_heads + (kv_heads << 1)) {
         reg u32 off = row * head_dim + tid;
-        reg f32 rv = bf16_to_f32(ldg16_stream(ptr_add(idx_k_in, off, 2)));
-        mm3_head_norm_rope_128(rv, idx_k_norm_w, inv_freq, pos_f, head_dim, rotary_dim, 1, 1, eps, tid, wid, lane, sh_red, sh_norm, out_v);
-        reg u32 seq_id = ldg32_persist(ptr_add(seq_of_row, row, 4));
-        reg u32 spos = ldg32_persist(ptr_add(store_pos, row, 4));
+        mm3_load_norm_rope_128(idx_k_in, off, idx_k_norm_w, inv_freq, pos_f, head_dim, rotary_dim, eps, tid, wid, lane, sh_red, sh_norm, out_v);
         reg u64 slot = 0; reg u32 ok = 0;
         kv_shard_slot_addr_gen(idx_kv_view, seq_id, spos, MM3_PAGE_SLOTS, head_dim << 1, slot, ok);
-        if (ok != 0) { stg16(ptr_add(slot, tid, 2), f32_to_bf16(out_v)); }
+        if (ok != 0 && tid < head_dim) { stg16(ptr_add(slot, tid, 2), f32_to_bf16(out_v)); }
     }
     preexit();
 }
@@ -456,11 +454,9 @@ instantiate mm3_sparse_gqa_tpl<0> as mm3_sparse_gqa_prefill;
 
 macro mm3_mma_store_pair(FUSED, out_ptr, r, row_end, col, output_dim, g0, g1, u0, u1, alpha, limit) {
     if (r < row_end && col < output_dim) {
-        if constexpr (FUSED == 1) {
-            reg f32 y0 = 0.0f; reg f32 y1 = 0.0f;
-            mm3_swigluoai_f32(g0, u0, alpha, limit, y0); mm3_swigluoai_f32(g1, u1, alpha, limit, y1);
-            stg32(ptr_add(ptr_add(out_ptr, r, output_dim << 1), col, 2), pack_bf16x2(y0, y1));
-        } else { stg32(ptr_add(ptr_add(out_ptr, r, output_dim << 1), col, 2), pack_bf16x2(g0, g1)); }
+        reg f32 y0 = g0; reg f32 y1 = g1;
+        if constexpr (FUSED == 1) { mm3_swigluoai_f32(g0, u0, alpha, limit, y0); mm3_swigluoai_f32(g1, u1, alpha, limit, y1); }
+        store_bf16_pair_col(out_ptr, r, col, output_dim, y0, y1);
     }
 }
 @pdl @concept(moe) template kernel[256, REGS] mm3_moe_nvfp4_mma_tpl<FUSED, MAX_M_TILES, STAGES, REGS>(

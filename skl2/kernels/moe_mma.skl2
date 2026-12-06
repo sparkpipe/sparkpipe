@@ -1241,16 +1241,21 @@ macro mimo_mx4_mma_load_scales(NF, FUSED_GU, n_ok, sc1_p, sc3_p, kt, sc1_all, sc
 instantiate mimo_mxfp4_experts_mma_tpl<16, 64, 8, 16, 8, 1, 1, 1, 0, 1, 128> as mimo_mxfp4_experts_m1_w13_256; instantiate mimo_mxfp4_experts_mma_tpl<16, 128, 8, 16, 16, 1, 2, 1, 1, 0, 128> as mimo_mxfp4_experts_m1_w2_256;
 instantiate mimo_mxfp4_experts_mma_tpl<64, 64, 4, 32, 16, 2, 2, 4, 0, 1, 160> as mimo_mxfp4_experts_m4_w13_256; instantiate mimo_mxfp4_experts_mma_tpl<64, 128, 4, 32, 32, 2, 4, 4, 1, 0, 160> as mimo_mxfp4_experts_m4_w2_256;
 instantiate mimo_mxfp4_experts_mma_tpl<16, 128, 8, 16, 16, 1, 2, 1, 0, 2, 128> as ergo_mxfp4_experts_m1_up_relu2_256; instantiate mimo_mxfp4_experts_mma_tpl<64, 128, 4, 32, 32, 2, 4, 4, 0, 2, 160> as ergo_mxfp4_experts_m4_up_relu2_256;
+macro g4_moe_mma_store_bf16_pair(stream_out, out_ptr, r, col, n_dim, v0, v1) {
+    reg f32 a_ = v0; reg f32 b_ = v1; reg u64 dst_ = ptr_add(ptr_add(out_ptr, r, n_dim << 1), col, 2);
+    if (col + 1 < n_dim && (dst_[0] & 3) == 0) { moe_store_bf16_pair_opt(stream_out, dst_, pack_bf16x2(a_, b_)); }
+    else { stg16(dst_, f32_to_bf16(a_)); if (col + 1 < n_dim) { stg16(ptr_add(dst_, 1, 2), f32_to_bf16(b_)); } }
+}
 macro g4_moe_mma_store_act_pair(out_ptr, packed_weight, r, rl, col, n_dim, is_gelu, limit, g0, g1, u0, u1) {
     if (r < rl && col < n_dim) {
         reg f32 wt_ = u32_as_f32(ldg32_persist(ptr_add(packed_weight, r, 4))); reg f32 y0_ = 0.0f; reg f32 y1_ = 0.0f; g4_moe_act_f32(is_gelu, g0, u0, wt_, limit, y0_); g4_moe_act_f32(is_gelu, g1, u1, wt_, limit, y1_);
-        stg32(ptr_add(ptr_add(out_ptr, r, n_dim << 1), col, 2), pack_bf16x2(y0_, y1_)); }
+        g4_moe_mma_store_bf16_pair(0, out_ptr, r, col, n_dim, y0_, y1_); }
 }
 @pdl @concept(moe) template kernel[THREADS, REGS] g4_moe_mma_tpl<FUSED, TILE_M, TILE_N, THREADS, WARPS_M, STAGES, M_SHIFT, REGS>(global u32* w_gate, if (FUSED == 1) global u32* w_up, global u32* act, if (FUSED == 1) global f32* packed_weight, global u32* group_row_offset, global u32* tile_prefix, if (FUSED == 1) global u32* source_row_map, global u32* out_ptr, u32 groups, u32 k_dim, u32 n_dim, if (FUSED == 1) u32 is_gelu, if (FUSED == 1) f32 limit, if (FUSED == 0) u32 stream_out) {
     acqbulk(); reg u32 total_tiles = ldg32_persist(ptr_add(tile_prefix, groups, 4)); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     reg u32 wm_r0 = ((((THREADS / 32) / WARPS_M) == 2) ? (wid >> 1) : (wid >> 2)) * (TILE_M / WARPS_M); reg u32 wn_n0 = (wid & (((THREADS / 32) / WARPS_M) - 1)) * (TILE_N / ((THREADS / 32) / WARPS_M));
     reg u32 a_off[(TILE_M / WARPS_M) / 16]; reg u32 bg_off[(TILE_N / ((THREADS / 32) / WARPS_M)) / 16]; reg u32 bu_off[FUSED * ((TILE_N / ((THREADS / 32) / WARPS_M)) / 16) + (1 - FUSED)];
-    qmma_init_foffs(FUSED, (TILE_M / WARPS_M) / 16, (TILE_N / ((THREADS / 32) / WARPS_M)) / 16, TILE_M, TILE_N, wm_r0, wn_n0, lane, a_off, bg_off, bu_off); reg u32 n_tiles = n_dim >> ((TILE_N == 128) ? 7 : 6); reg u32 gdim = grid_x();
+    qmma_init_foffs(FUSED, (TILE_M / WARPS_M) / 16, (TILE_N / ((THREADS / 32) / WARPS_M)) / 16, TILE_M, TILE_N, wm_r0, wn_n0, lane, a_off, bg_off, bu_off); reg u32 n_tiles = (n_dim + TILE_N - 1) >> ((TILE_N == 128) ? 7 : 6); reg u32 gdim = grid_x();
     for (reg u32 tile = ctaid_x(); tile < total_tiles; tile += gdim) {
         reg u32 grp = 0; reg u32 rb = 0; reg u32 rl = 0; reg u32 nt = 0; moe_tile_lookup(0, group_row_offset, tile_prefix, groups, tile, M_SHIFT, n_tiles, grp, rb, rl, nt); reg u32 col_base = nt * TILE_N;
         reg u32 a_sm[(TILE_M * 8) / THREADS]; reg u32 b_sm[((1 + FUSED) * TILE_N * 8) / THREADS]; reg u64 a_src[(TILE_M * 8) / THREADS]; reg u64 b_src[((1 + FUSED) * TILE_N * 8) / THREADS]; reg u32 a_mask = 0; reg u32 b_mask = 0;
@@ -1265,8 +1270,8 @@ macro g4_moe_mma_store_act_pair(out_ptr, packed_weight, r, rl, col, n_dim, is_ge
                 if constexpr (FUSED == 1) {
                     reg f32x4 uv = acc_u[i * ((TILE_N / ((THREADS / 32) / WARPS_M)) / 8) + j]; g4_moe_mma_store_act_pair(out_ptr, packed_weight, r0, rl, col, n_dim, is_gelu, limit, gv[0], gv[1], uv[0], uv[1]);
                     g4_moe_mma_store_act_pair(out_ptr, packed_weight, r0 + 8, rl, col, n_dim, is_gelu, limit, gv[2], gv[3], uv[2], uv[3]); } else {
-                    if (r0 < rl) { moe_store_bf16_pair_opt(stream_out, ptr_add(ptr_add(out_ptr, r0, n_dim << 1), col, 2), pack_bf16x2(gv[0], gv[1])); }
-                    if (r0 + 8 < rl) { moe_store_bf16_pair_opt(stream_out, ptr_add(ptr_add(out_ptr, r0 + 8, n_dim << 1), col, 2), pack_bf16x2(gv[2], gv[3])); } } } }
+                    if (r0 < rl && col < n_dim) { g4_moe_mma_store_bf16_pair(stream_out, out_ptr, r0, col, n_dim, gv[0], gv[1]); }
+                    if (r0 + 8 < rl && col < n_dim) { g4_moe_mma_store_bf16_pair(stream_out, out_ptr, r0 + 8, col, n_dim, gv[2], gv[3]); } } } }
         if (tile + gdim < total_tiles) { barrier(); } }
     preexit();
 }

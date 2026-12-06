@@ -1748,7 +1748,7 @@ static Val *eval_bar_intrinsic(KernelCompiler *kc, const char *name, Skl2Expr *c
         if (strcmp(name, kSeq[i].n) == 0) {
             if (strcmp(name, "cluster_sync") == 0 && !kc->kdef->has_cluster)
                 skl2_fail(kc->err, "E_ATTR", kc->file, kc->cur_line, "cluster_sync() requires @cluster(...) on kernel '%s'", kc->kdef->name);
-            if ((strcmp(name, "barrier") == 0 || strcmp(name, "cluster_sync") == 0) && (kc->div_depth > 0u || kc->wdiv_depth > 0u))
+            if ((strcmp(name, "barrier") == 0 || strcmp(name, "cluster_sync") == 0) && (kc->div_depth > 0u || kc->wdiv_depth > 0u || kc->cta_ret_div != 0u))
                 skl2_fail(kc->err, "E_SYNC_DEPTH", kc->file, kc->cur_line, "%s() inside non-CTA-uniform control flow in kernel '%s'", name, kc->kdef->name);
             if (strcmp(name, "warpsync") == 0 && (kc->div_depth > 0u || kc->warp_ret_div != 0u))
                 skl2_fail(kc->err, "E_SYNC_DEPTH", kc->file, kc->cur_line, "warpsync() inside lane-divergent control flow in kernel '%s'", kc->kdef->name);

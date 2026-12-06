@@ -5590,6 +5590,7 @@ def test_wave2_nan_cvt_u64_strides_and_alignment_regressions():
         assert not wide_stg, f"glm52_row_digest_check_32 emitted misaligned STG.E.64/128: {wide_stg}"
 
         (td / "build").mkdir()
+        (td / "build" / "skl2_norm_embedded.h").write_text("", encoding="utf-8")
         lin_h = td / "build" / "skl2_linear_embedded.h"
         res_lh = run_skl2c(["--arch", "sm_121a", "--primitive", "std.linear@latest", "--prefix", "LinearSkl2", "--emit-header", str(lin_h)])
         assert res_lh.returncode == 0, res_lh.stderr
@@ -5666,7 +5667,190 @@ def test_wave2_nan_cvt_u64_strides_and_alignment_regressions():
         subprocess.run([str(probe_bin)], check=True)
 
 
+def test_wave3_cta_ret_div_policy_tags_and_mcp_regressions():
+    expect_error("kernel[64, 32] kb1(global u32* o) { if (tid_x() == 0) { return; } barrier(); stg32(o, 1); }", "E_SYNC_DEPTH")
+    expect_error("kernel[64, 32] kb2(global u32* o) { if (warp_id() == 0) { return; } barrier(); stg32(o, 1); }", "E_SYNC_DEPTH")
+    expect_error("@cluster(2, 1, 1) kernel[64, 32] kcl(global u32* o) { if (warp_id() == 0) { return; } cluster_sync(); stg32(o, 1); }", "E_SYNC_DEPTH")
+    compile_src("kernel[64, 32] kb_ok(global u32* o, u32 n) { if (ctaid_x() >= n) { return; } barrier(); stg32(o, 1); }")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        td = pathlib.Path(tmp)
+        p1 = td / "pol_a.skl2"
+        p2 = td / "pol_b.skl2"
+        h1 = td / "pol_a.h"
+        h2 = td / "pol_b.h"
+        p1.write_text(
+            "primitive p.alpha @v1 {\n"
+            "    concept = alpha_pol;\n"
+            "    arch = sm_121a;\n"
+            "    variant v0 { kernel = k0; }\n"
+            "    variant v1 { kernel = k1; }\n"
+            "    variant v2 { kernel = k2; }\n"
+            "    policy {\n"
+            '        when topology == "fast_mesh" => v1;\n'
+            '        when topology == "mla_sparse" => v2;\n'
+            "        default => v0;\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        p2.write_text(
+            "primitive p.beta @v1 {\n"
+            "    concept = beta_pol;\n"
+            "    arch = sm_121a;\n"
+            "    variant b0 { kernel = kb0; }\n"
+            "    variant b1 { kernel = kb1; }\n"
+            "    policy {\n"
+            '        when topology == "mla_sparse" => b1;\n'
+            "        default => b0;\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        assert run_skl2c(["--emit-policy-h", str(h1), str(p1)]).returncode == 0
+        assert run_skl2c(["--emit-policy-h", str(h2), str(p2)]).returncode == 0
+        t1 = h1.read_text(encoding="utf-8")
+        t2 = h2.read_text(encoding="utf-8")
+        for tname in ("SKL2_TAG_FAST_MESH", "SKL2_TAG_MLA_SPARSE"):
+            exp_v = (int(hashlib.sha256(tname.encode("utf-8")).hexdigest()[:16], 16) & 0x7FFFFFFFFFFFFFFF) or 1
+            assert f"#define {tname} {exp_v}ll\n" in t1
+            if tname == "SKL2_TAG_MLA_SPARSE":
+                assert f"#define {tname} {exp_v}ll\n" in t2
+        assert "#define SKL2_TAG_NONE 0ll\n" in t1 and "#define SKL2_TAG_NONE 0ll\n" in t2
+        cc = os.environ.get("CC", "cc")
+        for idx, (first_h, second_h) in enumerate(((h1.name, h2.name), (h2.name, h1.name))):
+            pc = td / f"coexist_{idx}.c"
+            pb = td / f"coexist_{idx}"
+            pc.write_text(
+                "#include <assert.h>\n"
+                f'#include "{first_h}"\n'
+                f'#include "{second_h}"\n'
+                "int main(void) {\n"
+                "    assert(SKL2_TAG_FAST_MESH != SKL2_TAG_MLA_SPARSE && SKL2_TAG_FAST_MESH != SKL2_TAG_NONE && SKL2_TAG_MLA_SPARSE != SKL2_TAG_NONE);\n"
+                "    assert(Skl2Select_alpha_pol(SKL2_TAG_MLA_SPARSE) == SKL2_VAR_ALPHA_POL_V2);\n"
+                "    assert(Skl2Select_beta_pol(SKL2_TAG_MLA_SPARSE) == SKL2_VAR_BETA_POL_B1);\n"
+                "    return 0;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{td}", str(pc), "-o", str(pb)], check=True)
+            subprocess.run([str(pb)], check=True)
+
+        qwen_txt = (ROOT / "model-families" / "qwen38" / "source" / "qwen38_hybrid_stage.h").read_text(encoding="utf-8")
+        d41_txt = (ROOT / "model-families" / "dsv41_flash" / "source" / "dsv41_flash_stage_kernels.h").read_text(encoding="utf-8")
+        qm = re.search(r"static inline uint32_t QwenHybridGatherParts\(.*?\n\}", qwen_txt, re.S)
+        dm = re.search(r"static inline float D41Powf\(.*?return SparkGpuMemcpy\(table, host, sizeof\(host\), SPARK_GPU_COPY_HOST_TO_DEVICE\);\n\}", d41_txt, re.S)
+        assert qm and dm
+        ub_c = td / "wave3_c_probe.c"
+        ub_b = td / "wave3_c_probe"
+        ub_c.write_text(
+            "#include <assert.h>\n"
+            "#include <math.h>\n"
+            "#include <stdint.h>\n"
+            "#include <string.h>\n"
+            "#define D41K_ROPE_PAIRS 32u\n"
+            "#define SPARK_GPU_SUCCESS 0\n"
+            "#define SPARK_GPU_ERROR_INVALID_VALUE 1\n"
+            "#define SPARK_GPU_COPY_HOST_TO_DEVICE 1\n"
+            "typedef int SparkGpuError;\n"
+            "static SparkGpuError SparkGpuMemcpy(void *dst, const void *src, size_t n, int k) { (void)k; memcpy(dst, src, n); return SPARK_GPU_SUCCESS; }\n"
+            f"{qm.group(0)}\n"
+            f"{dm.group(0)}\n"
+            "int main(void) {\n"
+            "    float tbl[64];\n"
+            "    assert(QwenHybridGatherParts(1u, 0u, 0u) == 1u);\n"
+            "    assert(QwenHybridGatherParts(2u, 0u, 128u) == 1u);\n"
+            "    assert(QwenHybridGatherParts(2u, 128u, 0u) == 1u);\n"
+            "    uint32_t gp = QwenHybridGatherParts(2u, 0xFFFFFF80u, 0x100u);\n"
+            "    assert(gp >= 0x1000000u && (0xFFFFFF80u % gp) == 0u);\n"
+            "    assert(QwenHybridGatherParts(2u, 5120u, 2048u) == 4u);\n"
+            "    assert(D41Powf(0.0f, 0.0f) == 1.0f && D41Powf(-3.0f, 0.0f) == 1.0f && D41Powf(0.0f, 2.0f) == 0.0f);\n"
+            "    assert(isnan(D41Powf(-2.0f, 0.5f)) && isinf(D41Powf(2.0f, 1000.0f)) && D41Powf(2.0f, -1000.0f) == 0.0f);\n"
+            "    assert(D41LaunchFrequencies(tbl, 10000.0, 1.0, 4.0, 4096.0, 32.0, 1.0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(D41LaunchFrequencies(tbl, 0.0, 10000.0, 4.0, 4096.0, 32.0, 1.0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(D41LaunchFrequencies(tbl, 10000.0, 10000.0, 0.0, 4096.0, 32.0, 1.0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(D41LaunchFrequencies(tbl, 10000.0, 10000.0, 4.0, 4096.0, 32.0, 1.0) == SPARK_GPU_SUCCESS);\n"
+            "    assert(tbl[0] == 1.0f && isfinite(tbl[63]));\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run([cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", str(ub_c), "-lm", "-o", str(ub_b)], check=True)
+        subprocess.run([str(ub_b)], check=True)
+
+    py_check = subprocess.run(
+        [
+            "python3", "-c",
+            "import http.client, importlib.util, io, json, pathlib, socket, tempfile, threading, urllib.request\n"
+            f"root = pathlib.Path({str(ROOT)!r})\n"
+            "mcp_txt = (root / 'tools/agy-plugin-sparkpipe/bin/sparkpipe_mcp.py').read_text()\n"
+            "assert 'resp.fp.readline()' not in mcp_txt and 'resp.readline()' in mcp_txt\n"
+            "ev = json.dumps({'choices': [{'delta': {'content': 'CRITICAL_TOKEN_PAYLOAD'}}]})\n"
+            "sse = f'data: {ev}\\n\\n'.encode()\n"
+            "p1, p2, done = sse[:18], sse[18:], b'data: [DONE]\\n\\n'\n"
+            "raw = (b'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n'\n"
+            "       + f'{len(p1):x}\\r\\n'.encode() + p1 + b'\\r\\n' + f'{len(p2):x}\\r\\n'.encode() + p2 + b'\\r\\n'\n"
+            "       + f'{len(done):x}\\r\\n'.encode() + done + b'\\r\\n0\\r\\n\\r\\n')\n"
+            "class S:\n"
+            "    def __init__(self, b): self.f = io.BufferedReader(io.BytesIO(b))\n"
+            "    def makefile(self, m): return self.f\n"
+            "resp = http.client.HTTPResponse(S(raw))\n"
+            "resp.begin()\n"
+            "got = []\n"
+            "while True:\n"
+            "    rl = resp.readline()\n"
+            "    if not rl: break\n"
+            "    ln = rl.decode().rstrip('\\r\\n')\n"
+            "    if ln.startswith('data:') and ln[5:].strip() != '[DONE]':\n"
+            "        got.append(json.loads(ln[5:].strip())['choices'][0]['delta']['content'])\n"
+            "assert got == ['CRITICAL_TOKEN_PAYLOAD'], got\n"
+            "spec = importlib.util.spec_from_file_location('pfr', root / 'tools/serving/pinned_fleet_router.py')\n"
+            "pfr = importlib.util.module_from_spec(spec); spec.loader.exec_module(pfr)\n"
+            "s_dead = socket.socket(); s_dead.bind(('127.0.0.1', 0)); s_dead.listen(4); p_dead = s_dead.getsockname()[1]\n"
+            "s_ok = socket.socket(); s_ok.bind(('127.0.0.1', 0)); s_ok.listen(4); p_ok = s_ok.getsockname()[1]\n"
+            "def read_http_req(c):\n"
+            "    buf = b''\n"
+            "    while b'\\r\\n\\r\\n' not in buf:\n"
+            "        ch = c.recv(4096)\n"
+            "        if not ch: break\n"
+            "        buf += ch\n"
+            "    hdr, _, rest = buf.partition(b'\\r\\n\\r\\n')\n"
+            "    cl = next((int(l.split(b':', 1)[1]) for l in hdr.split(b'\\r\\n')[1:] if l.lower().startswith(b'content-length:')), 0)\n"
+            "    while len(rest) < cl:\n"
+            "        ch = c.recv(4096)\n"
+            "        if not ch: break\n"
+            "        rest += ch\n"
+            "    return hdr.decode('utf-8', 'replace')\n"
+            "def dead_srv():\n"
+            "    c, _ = s_dead.accept(); read_http_req(c); c.close(); s_dead.close()\n"
+            "seen_conn_hdr = []\n"
+            "def ok_srv():\n"
+            "    c, _ = s_ok.accept(); seen_conn_hdr.append(read_http_req(c))\n"
+            "    body = b'{\"id\":\"ok1\",\"choices\":[{\"message\":{\"content\":\"hi\"}}]}'\n"
+            "    c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n' + body); c.shutdown(socket.SHUT_WR); c.close(); s_ok.close()\n"
+            "threading.Thread(target=dead_srv, daemon=True).start()\n"
+            "threading.Thread(target=ok_srv, daemon=True).start()\n"
+            "u_dead, u_ok = f'http://127.0.0.1:{p_dead}', f'http://127.0.0.1:{p_ok}'\n"
+            "cfg_p = pathlib.Path(tempfile.mkdtemp()) / 'pool.json'\n"
+            "cfg_p.write_text(json.dumps({'fleet': 'F2', 'default_model': 'm1', 'models': [{'id': 'm1', 'upstream_model': 'm1', 'upstreams': [u_dead, u_ok]}]}))\n"
+            "pool = pfr.PoolState(cfg_p, health_interval=9999.0)\n"
+            "pool.health[u_dead] = (True, 1); pool.health[u_ok] = (True, 1)\n"
+            "srv = pfr.ThreadedHTTPServer(('127.0.0.1', 0), pfr.make_handler(pool))\n"
+            "threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
+            "r_port = srv.server_address[1]\n"
+            "req = urllib.request.Request(f'http://127.0.0.1:{r_port}/v1/chat/completions', data=b'{\"model\":\"m1\",\"stream\":false}', headers={'Content-Type': 'application/json'})\n"
+            "with urllib.request.urlopen(req, timeout=5.0) as r:\n"
+            "    out = json.loads(r.read().decode())\n"
+            "srv.shutdown(); srv.server_close()\n"
+            "assert out['id'] == 'ok1' and pool.health[u_dead] == (False, 0) and 'connection: close' in seen_conn_hdr[0].lower()\n",
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    assert py_check.returncode == 0, f"Wave 3 MCP/router regression failed:\n{py_check.stderr}\n{py_check.stdout}"
+
+
 def main():
+    test_wave3_cta_ret_div_policy_tags_and_mcp_regressions()
     test_wave2_nan_cvt_u64_strides_and_alignment_regressions()
     test_wave1_compiler_hardening_and_reconv_regressions()
     test_cycle15_bssy_cfg_web_coalesce_and_issue_regressions()

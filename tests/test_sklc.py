@@ -279,7 +279,7 @@ def verify_new_builtins():
     reg u32 tid = tid_x();
     reg u32 n = param_u32(args, 144);
     reg u64 dst = param_u64(args, 16);
-    if (tid >= n) { return; }
+    if (n == 0) { return; }
     reg f32 v = e4m3_to_f32(tid & 0xFF);
     reg f32x4 ev = cvt_e4m3x4_f32x4(tid);
     reg f32x4 sv = lds128(scratch, 0);

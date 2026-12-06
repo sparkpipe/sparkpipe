@@ -1661,10 +1661,15 @@ CEILING = 381715
 # 1661 kernels (0 narrowed 8B params), STG.E.64/128 alignment + odd-column pair tail
 # guards, odd-octet MXFP8 scale tail, single-CTA WQE barrier, +Inf sort key, odd/unaligned
 # head rescore, and LmGemmDispatchC alignment/grid/group_row_offset (+2 inference, +58 skl2).
-CEILING = 234217
-INFERENCE_CEILING = 161129
-SKL2_CEILING = 32635
-TOOLS_CEILING = 40453
+# SKL2 Wave 3 hardening (#2684, #2699, #2702, #2703): cta_ret_div barrier/cluster_sync
+# guard + 4 CTA-uniform reduction/staging kernel fixes, 63-bit SHA-256 C99 policy tags,
+# MoE MMA odd-dim pair-store guards + Inkling2 SMEM/0xFFFFFFFF row_pos fixes, Qwen38 /
+# DSV41 / DeviceInsert / RecordKey / KvBindingPin UB & overflow guards, and sparkpipe_mcp
+# chunked SSE + pinned_fleet_router dead-tunnel failover (+25 inference, +18 skl2, +16 tools).
+CEILING = 234275
+INFERENCE_CEILING = 161154
+SKL2_CEILING = 32652
+TOOLS_CEILING = 40469
 
 
 ROOT = Path(__file__).resolve().parent.parent

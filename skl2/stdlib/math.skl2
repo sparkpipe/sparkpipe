@@ -866,3 +866,8 @@
     reg f32 _ang = fma(_tr, 6.2831854820251465f, _tr * -1.7484555314695172e-7f);
     sincos_exact_f32(_ang, out_sin, out_cos);
 }
+@export macro store_bf16_pair_col(out_ptr, r, col, output_dim, v0, v1) {
+    reg f32 a_ = v0; reg f32 b_ = v1; reg u64 dst_ = ptr_add(ptr_add(out_ptr, r, output_dim << 1), col, 2);
+    if (col + 1 < output_dim && (dst_[0] & 3) == 0) { stg32(dst_, pack_bf16x2(a_, b_)); }
+    else { stg16(dst_, f32_to_bf16(a_)); if (col + 1 < output_dim) { stg16(ptr_add(dst_, 1, 2), f32_to_bf16(b_)); } }
+}

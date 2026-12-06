@@ -425,7 +425,7 @@ def call_sparkpipe_once(
             if "text/event-stream" in ctype:
                 event_type = ""
                 while True:
-                    raw_line = resp.fp.readline()
+                    raw_line = resp.readline()
                     if not raw_line:
                         break
                     line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
