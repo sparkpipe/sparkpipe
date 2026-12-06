@@ -9,13 +9,15 @@
 static const char *const k_proved_invs[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
+    "SKL2-I47",
     "mesh_wire_store_scale_s2", "mesh_fast_rsag_wide_reduce_publish",
     "tp_round_reduce_bf16", "tp_sum_vec_bf16", "tp_pf_group", "mesh_wire_sum_oct",
     "allreduce_wqe_stg128", "route_f32_sort_key", "sample_key_u64",
     "std_gemm_store_pair", "std_mma_store_elem", "std_mma_store_tile",
     "ink2_mma_store_pair", "mm3_mma_store_pair", "g4_moe_mma_store_act_pair",
     "raon1_moe_mxfp8_mma_tpl", "hc_elem1d_tpl", "elem_1d_vec_pdl",
-    "ink2_attn_res_f32", "ink2_fa_init_rows", "ink2_gqa_step_vec"
+    "ink2_attn_res_f32", "ink2_fa_init_rows", "ink2_gqa_step_vec",
+    "moe_g5n_w1_dot_rows", "moe_g5n_shared_w1_2col"
 };
 
 static void ck_cubin(const char *src) {
@@ -193,6 +195,35 @@ static void prove_skl2_i44_block_residual_smem_and_sentinel_row_pos(void) {
     }
 }
 
+static void prove_skl2_i47_ldg256_align32_and_warp_chunk_tail(void) {
+    int saw_misaligned32 = 0;
+    for (uintptr_t a = 0u; a < 64u; a += 16u) {
+        int a16 = ((a & 15u) == 0u);
+        int a32 = ((a & 31u) == 0u);
+        assert(a16 == 1);
+        if (!a32) { saw_misaligned32 = 1; }
+    }
+    assert(saw_misaligned32 == 1);
+    for (uint32_t h = 16u; h <= 384u; h += 16u) {
+        uint32_t c_pw = h >> 7u;
+        uint32_t covered = c_pw * 128u;
+        uint32_t tail = h & 127u;
+        assert(covered + tail == h);
+        if ((h & 127u) != 0u) { assert(covered < h); }
+    }
+    ck_cubin("kernel[32, 32] k256(global u32* x, global u32* out, u32 h) {\n"
+             "  reg u32 lane = tid_x(); reg u32 c_pw = h >> 7; reg u32 acc = 0;\n"
+             "  for (reg u32 c = 0; c < c_pw; c += 1) {\n"
+             "    reg u32x8 v = ldg256_persist(ptr_add(x, (c << 2) + lane, 32));\n"
+             "    acc = acc + v[0];\n"
+             "  }\n"
+             "  for (reg u32 i = (c_pw << 5) + lane; i < (h >> 2); i += 32) {\n"
+             "    acc = acc + ldg32_persist(ptr_add(x, i, 4));\n"
+             "  }\n"
+             "  if (lane == 0) { stg32(ptr_add(out, 0, 4), acc); }\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -205,6 +236,7 @@ int main(void) {
     prove_skl2_i42_odd_dim_pair_store_safety();
     prove_skl2_i43_elementwise_u64_count_and_tail();
     prove_skl2_i44_block_residual_smem_and_sentinel_row_pos();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44)\n");
+    prove_skl2_i47_ldg256_align32_and_warp_chunk_tail();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47)\n");
     return 0;
 }

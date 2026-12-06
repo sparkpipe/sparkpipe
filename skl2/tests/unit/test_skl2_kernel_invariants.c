@@ -9,13 +9,14 @@
 static const char *const k_tested_syms[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
-    "SKL2-I45", "SKL2-I46",
+    "SKL2-I45", "SKL2-I46", "SKL2-I47",
     "mesh_wire_store_scale_s2", "std_gemm_store_pair", "ink2_mma_store_pair",
     "mm3_mma_store_pair", "g4_moe_mma_store_act_pair", "raon1_moe_mxfp8_mma_tpl",
     "mesh_fast_rsag_wide_reduce_publish", "tp_round_reduce_bf16",
     "tp_sum_vec_bf16", "tp_pf_group", "allreduce_wqe_stg128",
     "route_f32_sort_key", "sample_key_u64", "hc_elem1d_tpl",
-    "elem_1d_vec_pdl", "ink2_attn_res_f32", "ink2_fa_init_rows", "ink2_gqa_step_vec"
+    "elem_1d_vec_pdl", "ink2_attn_res_f32", "ink2_fa_init_rows", "ink2_gqa_step_vec",
+    "moe_g5n_w1_dot_rows", "moe_g5n_shared_w1_2col"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -191,6 +192,20 @@ static void test_skl2_i46_policy_tag_uniqueness(void) {
     assert(out[0] == 100u && out[1] == 101u && out[2] == 102u && out[3] == 0x7FFFFFFFu);
 }
 
+static void test_skl2_i47_ldg256_align32_and_cta_ret_barrier(void) {
+    uint32_t h = 192u;
+    uint32_t c_pw = h >> 7u;
+    uint32_t covered = c_pw * 128u + (h & 127u);
+    assert(c_pw * 128u == 128u && covered == 192u);
+    assert(((16u & 15u) == 0u) && ((16u & 31u) != 0u));
+    ck_cubin("kernel[64, 32] k_cta0(global u32* o) {\n"
+             "  if (ctaid_x() == 0) {\n"
+             "    barrier();\n"
+             "    if (tid_x() == 0) { stg32_sys(o, 1); }\n"
+             "  }\n"
+             "}\n", "i47_cta0.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -205,6 +220,7 @@ int main(void) {
     test_skl2_i44_attn_res_and_row_pos();
     test_skl2_i45_divergent_return_warpsync();
     test_skl2_i46_policy_tag_uniqueness();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I46)\n");
+    test_skl2_i47_ldg256_align32_and_cta_ret_barrier();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I47)\n");
     return 0;
 }
