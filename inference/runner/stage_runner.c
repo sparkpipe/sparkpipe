@@ -92,22 +92,23 @@ static int StageRunnerGpuAllocList(const StageRunnerGpuAllocSpec *specs, uint32_
 	return 1;
 }
 
+static uint32_t StageRunnerGrid256(uint32_t n) { const uint64_t b = ((uint64_t)n + 255u) >> 8u; return b > 65535u ? 65535u : (uint32_t)b; }
+
 static SparkStatus StageRunnerCombineGatherBf16(void *combine_context, void *destination_device, const void *const *source_devices,
 	uint32_t source_count, uint32_t active_sequence_count, uint32_t hidden_dimension, SparkDeviceQueue *stream_handle)
 {
 	StageRunnerRankSources sources;
-	const uint32_t elements_per_rank = active_sequence_count * hidden_dimension;
+	const uint64_t elements_per_rank = (uint64_t)active_sequence_count * hidden_dimension;
 	(void)combine_context;
-	if ( destination_device == 0 || source_devices == 0 || source_count == 0u || source_count > STAGE_RUNNER_GATHER_SOURCES_MAX || elements_per_rank == 0u )
+	if ( destination_device == 0 || source_devices == 0 || source_count == 0u || source_count > STAGE_RUNNER_GATHER_SOURCES_MAX || elements_per_rank == 0u || elements_per_rank > UINT32_MAX )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(&sources, 0, sizeof(sources));
-	for ( uint32_t r = 0u; r < source_count; ++r )
-	{
+	for ( uint32_t r = 0u; r < source_count; ++r ) {
 		if ( source_devices[r] == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 		sources.rank[r] = (const uint16_t *)source_devices[r];
 	}
-	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_runner_gather_stripes_bf16, 1, (elements_per_rank + 255u) / 256u, source_count, 1u, 256u, stream_handle,
-		SG_V(sources), SG_P(destination_device), SG_U32(source_count), SG_U32(elements_per_rank)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_runner_gather_stripes_bf16, 1, StageRunnerGrid256((uint32_t)elements_per_rank), source_count, 1u, 256u, stream_handle,
+		SG_V(sources), SG_P(destination_device), SG_U32(source_count), SG_U32((uint32_t)elements_per_rank)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 static SparkStatus StageRunnerCombineSumRanksF32(void *combine_context, void *destination_device, const void *const *source_devices,
@@ -117,6 +118,7 @@ static SparkStatus StageRunnerCombineSumRanksF32(void *combine_context, void *de
 	(void)combine_context;
 	if ( destination_device == 0 || source_devices == 0 || source_count == 0u || source_count > STAGE_RUNNER_GATHER_SOURCES_MAX || elements == 0u || elements > UINT32_MAX )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	for ( uint32_t r = 0u; r < source_count; ++r ) if ( source_devices[r] == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	return SparkTpLaunchSumRanksF32(stream_handle, destination_device, source_devices, source_count, (uint32_t)elements) == SPARK_GPU_SUCCESS ?
 		SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
@@ -124,23 +126,23 @@ static SparkStatus StageRunnerCombineSumRanksF32(void *combine_context, void *de
 static SparkStatus StageRunnerCombineBf16(void *combine_context, void *destination_device, const void *source_device,
 	uint32_t active_sequence_count, uint32_t hidden_dimension, SparkDeviceQueue *stream_handle)
 {
-	const uint32_t elements = active_sequence_count * hidden_dimension;
+	const uint64_t elements = (uint64_t)active_sequence_count * hidden_dimension;
 	(void)combine_context;
-	if ( destination_device == 0 || source_device == 0 || elements == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_combine_pair_bf16, 0, (elements + 255u) / 256u, 1u, 1u, 256u, stream_handle,
-		SG_P(source_device), SG_P(destination_device), SG_U32(elements)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+	if ( destination_device == 0 || source_device == 0 || elements == 0u || elements > UINT32_MAX ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_combine_pair_bf16, 0, StageRunnerGrid256((uint32_t)elements), 1u, 1u, 256u, stream_handle,
+		SG_P(source_device), SG_P(destination_device), SG_U32((uint32_t)elements)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 static SparkStatus StageRunnerCombineTp4Bf16(void *combine_context, void *destination_device, const void *const rank_devices[4], uint32_t tp_rank,
 	uint32_t active_sequence_count, uint32_t hidden_dimension, SparkDeviceQueue *stream_handle)
 {
-	const uint32_t elements = active_sequence_count * hidden_dimension;
+	const uint64_t elements = (uint64_t)active_sequence_count * hidden_dimension;
 	(void)combine_context;
-	if ( destination_device == 0 || rank_devices == 0 || tp_rank >= 4u || elements == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( destination_device == 0 || rank_devices == 0 || tp_rank >= 4u || elements == 0u || elements > UINT32_MAX ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t r = 0u; r < 4u; ++r ) if ( rank_devices[r] == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_runner_combine_tp4_tree_bf16, 1, (elements + 255u) / 256u, 1u, 1u, 256u, stream_handle,
+	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_runner_combine_tp4_tree_bf16, 1, StageRunnerGrid256((uint32_t)elements), 1u, 1u, 256u, stream_handle,
 		SG_P(rank_devices[0]), SG_P(rank_devices[1]), SG_P(rank_devices[2]), SG_P(rank_devices[3]),
-		SG_P(destination_device), SG_U32(elements)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+		SG_P(destination_device), SG_U32((uint32_t)elements)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 
 static SparkStatus StageRunnerCombineU64Max(void *combine_context, uint64_t *destination_device, const uint64_t *source_device,
@@ -148,7 +150,7 @@ static SparkStatus StageRunnerCombineU64Max(void *combine_context, uint64_t *des
 {
 	(void)combine_context;
 	if ( destination_device == 0 || source_device == 0 || element_count == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_combine_u64_max, 0, (element_count + 255u) / 256u, 1u, 1u, 256u, stream_handle,
+	return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_combine_u64_max, 0, StageRunnerGrid256(element_count), 1u, 1u, 256u, stream_handle,
 		SG_P(source_device), SG_P(destination_device), SG_U32(element_count)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 }
 

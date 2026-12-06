@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -287,16 +288,37 @@ int main(
         const char *cursor = decode_ids;
         static char decode_out[65536u];
         uint32_t decode_bytes = 0u;
-        while (*cursor != '\0' && parsed_count < 4096u)
+        while (*cursor == ',' || *cursor == ' ')
+            ++cursor;
+        while (*cursor != '\0')
         {
-            char *end;
-            long value = strtol(cursor, &end, 10);
-            if (end == cursor)
+            char *end = 0;
+            unsigned long value;
+            if (parsed_count >= 4096u || *cursor < '0' || *cursor > '9')
+            {
+                cursor = "!";
                 break;
+            }
+            errno = 0;
+            value = strtoul(cursor, &end, 10);
+            if (end == cursor || errno == ERANGE || value > UINT32_MAX ||
+                (*end != '\0' && *end != ',' && *end != ' '))
+            {
+                cursor = "!";
+                break;
+            }
             parsed_ids[parsed_count++] = (uint32_t)value;
             cursor = end;
             while (*cursor == ',' || *cursor == ' ')
                 ++cursor;
+        }
+        if (*cursor != '\0')
+        {
+            SparkTokenizerDestroy(&tokenizer);
+            free(token_ids);
+            free(owned_prompt_text);
+            fprintf(stderr, "sparkpipe_tokenize_prompt_error=invalid_decode_id\n");
+            return 1;
         }
         status = SparkTokenizerDecodeTokenIds(&tokenizer,
             parsed_ids, parsed_count, 0u, decode_out,

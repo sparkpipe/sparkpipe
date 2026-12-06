@@ -899,7 +899,15 @@ static int read_http_request(int fd, char *method, size_t method_sz,
 		char saved = buf[header_end];
 		char *cl;
 		buf[header_end] = '\0';
+		if (strcasestr(buf, "\r\ntransfer-encoding:") != 0) {
+			free(buf);
+			return 0;
+		}
 		cl = strcasestr(buf, "\r\ncontent-length:");
+		if (cl != 0 && strcasestr(cl + 2, "\r\ncontent-length:") != 0) {
+			free(buf);
+			return 0;
+		}
 		if (cl != 0) {
 			const char *digits = cl + 17;
 			char *end = 0;
@@ -1221,10 +1229,14 @@ static int api_logprobs_json(char *out, size_t capacity, size_t *length, const A
 static int api_stream_open(int fd, ApiStream *stream, const ApiRequest *req)
 {
 	static const char headers[] = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+	uint64_t piece64 = (uint64_t)(HaveSidecar ? Sidecar.maximum_token_text_bytes : 0u) + 1u;
+	uint64_t pend64 = (uint64_t)API_STREAM_BATCH_TOKENS * piece64 + API_UTF8_MAX_SEQUENCE;
 	memset(stream,0,sizeof(*stream));
+	if ( piece64 > UINT32_MAX || pend64 > UINT32_MAX || pend64 > (SIZE_MAX - 8u) / 6u )
+		return 0;
 	stream->first = 1u;
-	stream->piece_capacity = (HaveSidecar ? Sidecar.maximum_token_text_bytes : 0u) + 1u;
-	stream->pending_capacity = API_STREAM_BATCH_TOKENS * stream->piece_capacity + API_UTF8_MAX_SEQUENCE;
+	stream->piece_capacity = (uint32_t)piece64;
+	stream->pending_capacity = (uint32_t)pend64;
 	stream->escaped_capacity = (size_t)stream->pending_capacity * 6u + 8u;
 	stream->event_capacity = stream->escaped_capacity + (size_t)API_STREAM_BATCH_TOKENS * 12u + api_logprobs_json_capacity(req,API_STREAM_BATCH_TOKENS) + 512u + API_CACHE_JSON_BYTES;
 	stream->pending = malloc(stream->pending_capacity);
@@ -1352,21 +1364,28 @@ static void api_send_completion(int fd, const ApiRequest *req, int chat_format)
 	char *text = 0,*escaped = 0,*response = 0,*logprobs = 0,usage[API_USAGE_JSON_BYTES],err[160];
 	size_t escaped_capacity,escaped_length = 0u,response_capacity,logprobs_capacity,logprobs_length = 0u;
 	SparkStatus status = SPARK_STATUS_OK;
-	if (HaveSidecar)
-		text_capacity = req->output_token_count * Sidecar.maximum_token_text_bytes + 1u;
+	if (HaveSidecar) {
+		uint64_t cap64 = (uint64_t)req->output_token_count * Sidecar.maximum_token_text_bytes + 1u;
+		if (cap64 > UINT32_MAX || cap64 > (SIZE_MAX - 8u) / 6u)
+			status = SPARK_STATUS_CAPACITY_EXCEEDED;
+		else
+			text_capacity = (uint32_t)cap64;
+	}
 	escaped_capacity = (size_t)text_capacity * 6u + 8u;
 	logprobs_capacity = api_logprobs_json_capacity(req,req->output_token_count) + 1u;
 	response_capacity = (size_t)req->tokens_json_len + escaped_capacity + logprobs_capacity + 384u + API_CACHE_JSON_BYTES;
-	text = malloc(text_capacity);
-	escaped = malloc(escaped_capacity);
-	response = malloc(response_capacity);
-	logprobs = malloc(logprobs_capacity);
-	if (text == 0 || escaped == 0 || response == 0 || logprobs == 0)
-		status = SPARK_STATUS_INTERNAL_ERROR;
-	else {
-		logprobs[0] = '\0';
-		if (!api_logprobs_json(logprobs,logprobs_capacity,&logprobs_length,req,0u,req->output_token_count))
+	if (status == SPARK_STATUS_OK) {
+		text = malloc(text_capacity);
+		escaped = malloc(escaped_capacity);
+		response = malloc(response_capacity);
+		logprobs = malloc(logprobs_capacity);
+		if (text == 0 || escaped == 0 || response == 0 || logprobs == 0)
 			status = SPARK_STATUS_INTERNAL_ERROR;
+		else {
+			logprobs[0] = '\0';
+			if (!api_logprobs_json(logprobs,logprobs_capacity,&logprobs_length,req,0u,req->output_token_count))
+				status = SPARK_STATUS_INTERNAL_ERROR;
+		}
 	}
 	if (status == SPARK_STATUS_OK && HaveSidecar)
 		status = SparkTokenizerSidecarDecodeText(&Sidecar,req->output_token_ids,req->output_token_count,0,0u,0u,text,text_capacity,&text_bytes);
@@ -1593,6 +1612,27 @@ static int api_encode_prompt_text(int fd, char *prompt_text, uint32_t prompt_tex
 	return 1;
 }
 
+static int api_parse_prompt_fields(int fd, SparkJsonDocument *doc, int32_t root, uint32_t **prompt, uint32_t *prompt_len, char **prompt_text, uint32_t *prompt_text_bytes)
+{
+	if (root < 0) return 1;
+	if (SparkJsonFindObjectMember(doc, root, "prompt_token_ids") >= 0) {
+		*prompt_len = parse_token_array(doc, root, "prompt_token_ids", prompt);
+		if (*prompt_len == 0u) {
+			SparkJsonDocumentDestroy(doc);
+			send_response(fd, 400, "{\"error\":{\"message\":\"prompt_token_ids must be a non-empty array of valid token ids\",\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt_token_ids\"}}");
+			return 0;
+		}
+	}
+	int32_t pm = SparkJsonFindObjectMember(doc, root, "prompt");
+	if (pm >= 0 && (!SparkJsonTokenIsType(doc, pm, SPARK_JSON_TOKEN_STRING) || SparkJsonCopyStringBytes(doc, pm, prompt_text, prompt_text_bytes) != SPARK_STATUS_OK)) {
+		SparkJsonDocumentDestroy(doc);
+		free(*prompt);
+		send_response(fd, 400, "{\"error\":{\"message\":\"prompt must be a string\",\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}");
+		return 0;
+	}
+	return 1;
+}
+
 static void handle_completion(int fd, char *body, uint32_t body_len, int chat_format)
 {
 	SparkJsonDocument doc;
@@ -1613,21 +1653,8 @@ static void handle_completion(int fd, char *body, uint32_t body_len, int chat_fo
 		return;
 	}
 	root = SparkJsonGetRootToken(&doc);
-	if (root >= 0)
-		prompt_len = parse_token_array(&doc, root, "prompt_token_ids", &prompt);
-	if (root >= 0) {
-		int32_t pm = SparkJsonFindObjectMember(&doc, root, "prompt");
-		if (pm >= 0) {
-			if (!SparkJsonTokenIsType(&doc, pm, SPARK_JSON_TOKEN_STRING) ||
-				SparkJsonCopyStringBytes(&doc, pm, &prompt_text, &prompt_text_bytes) != SPARK_STATUS_OK) {
-				SparkJsonDocumentDestroy(&doc);
-				free(prompt);
-				send_response(fd, 400, "{\"error\":{\"message\":\"prompt must be a string\","
-					"\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}");
-				return;
-			}
-		}
-	}
+	if (!api_parse_prompt_fields(fd, &doc, root, &prompt, &prompt_len, &prompt_text, &prompt_text_bytes))
+		return;
 	if (!api_parse_chat_thinking(&doc, root, &chat_thinking) || ((prompt_text != 0 || prompt != 0) &&
 			SparkJsonFindObjectMember(&doc, root, "chat_template_kwargs") >= 0)) {
 		SparkJsonDocumentDestroy(&doc);

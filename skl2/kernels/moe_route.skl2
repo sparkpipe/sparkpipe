@@ -400,8 +400,8 @@ instantiate moe_act_assemble_tpl<0, 80> as d41_act_assemble_qdq_vec_256; instant
         reg u32 src = ctaid_z(); if (row >= rows || src >= degree) { preexit(); return; }
         reg u32 base = 0; reg u32 extra = 0; u32_divmod(total_granules, degree, base, extra);
         reg u32 first = (src * base + ((src < extra) ? src : extra)) * granule; reg u32 width = (base + ((src < extra) ? 1 : 0)) * granule; reg u64 bytes = ptr_add(src_buf, src, stride << 1);
-        moe_dequant_row_e4m3(ptr_add(bytes, row, width), ptr_add(bytes, rows * width + row * (width >> 5), 1), ptr_add(act, first * rows + row * width, 2), width);
-    } else { if (row < rows) { moe_dequant_row_e4m3(ptr_add(src_buf, row, width_in), ptr_add(src_buf, rows * width_in + row * (width_in >> 5), 1), ptr_add(act, row, width_in << 1), width_in); } }
+        moe_dequant_row_e4m3(ptr_add(bytes, mul_wide_u32(row, width), 1), ptr_add(bytes, mul_wide_u32(rows, width) + mul_wide_u32(row, width >> 5), 1), ptr_add(act, (mul_wide_u32(first, rows) + mul_wide_u32(row, width)) << 1, 1), width);
+    } else { if (row < rows) { moe_dequant_row_e4m3(ptr_add(src_buf, mul_wide_u32(row, width_in), 1), ptr_add(src_buf, mul_wide_u32(rows, width_in) + mul_wide_u32(row, width_in >> 5), 1), ptr_add(act, mul_wide_u32(row, width_in) << 1, 1), width_in); } }
     preexit();
 }
 instantiate moe_e4m3_dequant_tpl<1> as d41_shared_dequant_all_256; instantiate moe_e4m3_dequant_tpl<0> as d41_shared_dequant_256;
@@ -409,18 +409,18 @@ instantiate moe_e4m3_dequant_tpl<1> as d41_shared_dequant_all_256; instantiate m
     acqbulk();
     if constexpr (MODE == 0) {
         reg u32 item = ctaid_x() * ntid_x() + tid_x();
-        if (item < a1 * top_k_p) { reg u64 id_ptr = ptr_add(block, a0 * (a2 + (a2 >> 5)), 1); stg32(ptr_add(id_ptr, item, 4), ldg32_stream(ptr_add(route_expert, item, 4))); stg32(ptr_add(id_ptr, a0 * top_k_p + item, 4), ldg32_stream(ptr_add(route_weight, item, 4))); }
+        if (item < a1 * top_k_p) { reg u64 id_ptr = ptr_add(block, mul_wide_u32(a0, a2 + (a2 >> 5)), 1); stg32(ptr_add(id_ptr, item, 4), ldg32_stream(ptr_add(route_expert, item, 4))); stg32(ptr_add(id_ptr, (mul_wide_u32(a0, top_k_p) + u32_to_u64(item)) << 2, 1), ldg32_stream(ptr_add(route_weight, item, 4))); }
     } else if constexpr (MODE == 1) {
         reg u32 row = ctaid_y(); reg u32 src = 0; reg u32 idx = 0; u32_divmod(row, a0, src, idx);
-        reg u64 blk = ptr_add(received, src, block_bytes); reg u32 scale_bytes = a1 >> 5; reg u64 id_ptr = ptr_add(blk, a0 * (a1 + scale_bytes), 1);
+        reg u64 blk = ptr_add(received, src, block_bytes); reg u32 scale_bytes = a1 >> 5; reg u64 id_ptr = ptr_add(blk, mul_wide_u32(a0, a1 + scale_bytes), 1);
         reg u32 lane = ctaid_x() * ntid_x() + tid_x(); reg u32 lanes = grid_x() * ntid_x();
-        for (reg u32 k = lane; k < a2; k += lanes) { stg32(ptr_add(route_expert, row * a2 + k, 4), ldg32_stream(ptr_add(id_ptr, idx * a2 + k, 4))); stg32(ptr_add(route_weight, row * a2 + k, 4), ldg32_stream(ptr_add(id_ptr, (a0 + idx) * a2 + k, 4))); }
+        for (reg u32 k = lane; k < a2; k += lanes) { stg32(ptr_add(route_expert, (mul_wide_u32(row, a2) + u32_to_u64(k)) << 2, 1), ldg32_stream(ptr_add(id_ptr, (mul_wide_u32(idx, a2) + u32_to_u64(k)) << 2, 1))); stg32(ptr_add(route_weight, (mul_wide_u32(row, a2) + u32_to_u64(k)) << 2, 1), ldg32_stream(ptr_add(id_ptr, (mul_wide_u32(a0 + idx, a2) + u32_to_u64(k)) << 2, 1))); }
         reg u64 csrc = ptr_add(blk, idx, a1); reg u64 ssrc = ptr_add(ptr_add(blk, a0, a1), idx, scale_bytes);
         if ((mx_codes[0] | mx_codes[1]) != 0) { for (reg u32 i = lane; i < (a1 >> 4); i += lanes) { stg128(ptr_add(ptr_add(mx_codes, row, a1), i, 16), ldg128_stream(ptr_add(csrc, i, 16))); } for (reg u32 i = lane; i < (scale_bytes >> 2); i += lanes) { stg32(ptr_add(ptr_add(mx_scales, row, scale_bytes), i, 4), ldg32_stream(ptr_add(ssrc, i, 4))); } }
         else { moe_dequant_row_e4m3(csrc, ssrc, ptr_add(xq, row, a1 << 1), a1); }
     } else {
         reg u32 row = ctaid_y(); reg u32 elem = ctaid_x() * ntid_x() + tid_x(); reg u32 total = a1 * a2;
-        if (elem < total) { reg u32 rk = 0; reg u32 within = 0; u32_divmod(elem, a1, rk, within); stg16(ptr_add(output, row * total + elem, 2), ldg16_stream(ptr_add(gathered, (rk * a0 + row) * a1 + within, 2))); }
+        if (elem < total) { reg u32 rk = 0; reg u32 within = 0; u32_divmod(elem, a1, rk, within); stg16(ptr_add(output, (mul_wide_u32(row, total) + u32_to_u64(elem)) << 1, 1), ldg16_stream(ptr_add(gathered, ((mul_wide_u32(rk, a0) + u32_to_u64(row)) * u32_to_u64(a1) + u32_to_u64(within)) << 1, 1))); }
     }
     preexit();
 }
