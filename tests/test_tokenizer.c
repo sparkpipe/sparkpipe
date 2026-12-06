@@ -1435,6 +1435,55 @@ static void SparkTestMetaspaceNonSpecialAddedTokenDecodes(void)
     printf("PASS metaspace non-special added tokens decode metaspace to spaces while special tokens stay raw\n");
 }
 
+static void SparkTestRightDigitIdeographSequencePretokenizes(void)
+{
+    SparkTokenizer tokenizer, reloaded;
+    SparkTokenizerHuggingFaceJsonConfiguration configuration;
+    SparkTokenizerCompiledFileConfiguration compiled_configuration;
+    FILE *file;
+    uint32_t piece_ends[16u], piece_count = 0u;
+    const uint32_t expected_4[] = { 1u, 11u };
+    const uint32_t expected_5[] = { 10u, 12u };
+    const uint32_t expected_7[] = { 1u, 11u, 13u };
+
+    file = fopen("build/test_tokenizer_ernie55.json", "wb");
+    assert(file != 0);
+    assert(fputs(
+        "{\"normalizer\":null,\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":["
+        "{\"type\":\"Digits\",\"individual_digits\":false},"
+        "{\"type\":\"Split\",\"pattern\":{\"Regex\":\"\\\\p{Nd}{1,510}(?=(?>\\\\p{Nd}{510})*(?:\\\\P{Nd}|$))|\\\\G\\\\p{Nd}{510}\"},\"behavior\":\"Isolated\",\"invert\":false},"
+        "{\"type\":\"Split\",\"pattern\":{\"Regex\":\"\\\\A\\\\p{Nd}{1,2}(?=\\\\p{Nd}{3}+\\\\z)\"},\"behavior\":\"Isolated\",\"invert\":false},"
+        "{\"type\":\"Split\",\"pattern\":{\"Regex\":\"\\\\A\\\\p{Nd}{3}|\\\\G\\\\p{Nd}{3}\"},\"behavior\":\"Isolated\",\"invert\":false},"
+        "{\"type\":\"Split\",\"pattern\":{\"Regex\":\"[\xE4\xB8\x80-\xE9\xBE\xA5\xE3\x81\x80-\xE3\x82\x9F\xE3\x82\xA0-\xE3\x83\xBF]+\"},\"behavior\":\"Isolated\",\"invert\":false},"
+        "{\"type\":\"Split\",\"pattern\":{\"Regex\":\"[!\\\"#$%&'()*+,\\\\-./:;<=>?@\\\\[\\\\\\\\\\\\]^_`{|}~][A-Za-z]+|[^\\r\\n\\\\p{L}\\\\p{P}\\\\p{S}]?[\\\\p{L}\\\\p{M}]+| ?[\\\\p{P}\\\\p{S}]+[\\r\\n]*|\\\\s*[\\r\\n]+|\\\\s+(?!\\\\S)|\\\\s+\"},\"behavior\":\"Isolated\",\"invert\":false},"
+        "{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"trim_offsets\":true,\"use_regex\":false}]},"
+        "\"added_tokens\":[],\"model\":{\"type\":\"BPE\",\"vocab\":{\"<unk>\":0,\"1\":1,\"2\":2,\"3\":3,\"4\":4,\"5\":5,\"6\":6,\"7\":7,\"23\":8,\"45\":9,\"12\":10,\"234\":11,\"345\":12,\"567\":13,\"34\":14,\"56\":15},"
+        "\"merges\":[\"1 2\",\"2 3\",\"3 4\",\"4 5\",\"5 6\",\"23 4\",\"34 5\",\"56 7\"]}}", file) >= 0);
+    assert(fclose(file) == 0);
+    SparkTokenizerReset(&tokenizer);
+    memset(&configuration, 0, sizeof(configuration));
+    configuration.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    configuration.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;
+    configuration.tokenizer_json_path = "build/test_tokenizer_ernie55.json";
+    assert(SparkTokenizerLoadHuggingFaceJson(&tokenizer, &configuration) == SPARK_STATUS_OK);
+    SparkTestDigitIdeographEncode(&tokenizer, "1234", expected_4, 2u);
+    SparkTestDigitIdeographEncode(&tokenizer, "12345", expected_5, 2u);
+    SparkTestDigitIdeographEncode(&tokenizer, "1234567", expected_7, 3u);
+    assert(SparkTokenizerSplitUtf8(&tokenizer, "foo1234567\xE4\xB8\xAD\xE6\x96\x87", 16u, piece_ends, 16u, &piece_count) == SPARK_STATUS_OK);
+    assert(piece_count == 5u && piece_ends[0] == 3u && piece_ends[1] == 4u && piece_ends[2] == 7u && piece_ends[3] == 10u && piece_ends[4] == 16u);
+    memset(&compiled_configuration, 0, sizeof(compiled_configuration));
+    compiled_configuration.abi_version = SPARK_TOKENIZER_ABI_VERSION;
+    compiled_configuration.descriptor_bytes = SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES;
+    compiled_configuration.compiled_tokenizer_path = "build/test_tokenizer_ernie55.compiled";
+    assert(SparkTokenizerSaveCompiledFile(&tokenizer, &compiled_configuration) == SPARK_STATUS_OK);
+    SparkTokenizerReset(&reloaded);
+    assert(SparkTokenizerLoadCompiledFile(&reloaded, &compiled_configuration) == SPARK_STATUS_OK);
+    SparkTestDigitIdeographEncode(&reloaded, "1234567", expected_7, 3u);
+    SparkTokenizerDestroy(&reloaded);
+    SparkTokenizerDestroy(&tokenizer);
+    printf("PASS ERNIE 5.5 right-aligned 3-digit ideograph sequence matches expected pieces and round-trips compiled\n");
+}
+
 int main(void)
 {
     SparkTestTokenizerRefusesUnimplementedShapes();
@@ -1462,5 +1511,6 @@ int main(void)
     SparkTestTokenizerRefusesPrefixSpaceAfterSplits();
     SparkTestCasedSingleDigitAndInvertedRemovedSplit();
     SparkTestMetaspaceNonSpecialAddedTokenDecodes();
+    SparkTestRightDigitIdeographSequencePretokenizes();
     return 0;
 }

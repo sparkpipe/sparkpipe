@@ -826,7 +826,9 @@ static uint32_t SparkTokenizerJsonSplitElementVariant(const SparkJsonDocument *d
 #define SPARK_TOKENIZER_SPLIT_MODE_CASED_WORDS 10u
 #define SPARK_TOKENIZER_SPLIT_MODE_CASED_SINGLE_DIGIT 11u
 #define SPARK_TOKENIZER_SPLIT_MODE_IDEOGRAPH_PHRASE 12u
+#define SPARK_TOKENIZER_SPLIT_MODE_RIGHT_DIGIT_IDEOGRAPH_SEQUENCE 13u
 #define SPARK_TOKENIZER_SEQUENCE_SPLIT_COUNT 3u
+static const char *const SPARK_TOKENIZER_RIGHT_DIGIT_PATTERNS[3] = { "\\p{Nd}{1,510}(?=(?>\\p{Nd}{510})*(?:\\P{Nd}|$))|\\G\\p{Nd}{510}", "\\A\\p{Nd}{1,2}(?=\\p{Nd}{3}+\\z)", "\\A\\p{Nd}{3}|\\G\\p{Nd}{3}" };
 static const char *const SPARK_TOKENIZER_DIGIT_IDEOGRAPH_SEQUENCE_PATTERNS[SPARK_TOKENIZER_SEQUENCE_SPLIT_COUNT] = {
     "\\p{N}{1,3}", "[一-龥぀-ゟ゠-ヿ]+",
     "[!\"#$%&'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~][A-Za-z]+|[^\r\n\\p{L}\\p{P}\\p{S}]?[\\p{L}\\p{M}]+| ?[\\p{P}\\p{S}]+[\r\n]*|\\s*[\r\n]+|\\s+(?!\\S)|\\s+"
@@ -877,6 +879,17 @@ static uint32_t SparkTokenizerJsonIsDigitIdeographSequence(const SparkJsonDocume
         if (!SparkTokenizerJsonIsSplitBehavior(document,SparkJsonGetArrayElement(document,elements,index),"Isolated",SPARK_TOKENIZER_DIGIT_IDEOGRAPH_SEQUENCE_PATTERNS[index]))
             return 0u;
     return 1u;
+}
+
+static uint32_t SparkTokenizerJsonIsRightDigitIdeographSequence(const SparkJsonDocument *document, int32_t pre_tokenizer_token_index) {
+    int32_t elements, digits, member; bool individual = true;
+    if (!SparkTokenizerJsonSequenceWithByteLevelTail(document, pre_tokenizer_token_index, 7u, &elements)) return 0u;
+    digits = SparkJsonGetArrayElement(document, elements, 0u);
+    if ((member = SparkJsonFindObjectMember(document, digits, "type")) < 0 || !SparkJsonStringEquals(document, member, "Digits") ||
+        (member = SparkJsonFindObjectMember(document, digits, "individual_digits")) < 0 || SparkJsonGetBoolean(document, member, &individual) != SPARK_STATUS_OK || individual) return 0u;
+    for (uint32_t i = 0u; i < 3u; i++) if (!SparkTokenizerJsonIsSplitBehavior(document, SparkJsonGetArrayElement(document, elements, 1u + i), "Isolated", SPARK_TOKENIZER_RIGHT_DIGIT_PATTERNS[i])) return 0u;
+    return SparkTokenizerJsonIsSplitBehavior(document, SparkJsonGetArrayElement(document, elements, 4u), "Isolated", SPARK_TOKENIZER_DIGIT_IDEOGRAPH_SEQUENCE_PATTERNS[1]) &&
+        SparkTokenizerJsonIsSplitBehavior(document, SparkJsonGetArrayElement(document, elements, 5u), "Isolated", SPARK_TOKENIZER_DIGIT_IDEOGRAPH_SEQUENCE_PATTERNS[2]) ? 1u : 0u;
 }
 
 static const char SPARK_TOKENIZER_NEWLINE_RUN_PATTERN[] = "(?:\\r?\\n)+(?!\\r?\\n)";
@@ -979,6 +992,7 @@ static uint32_t SparkTokenizerJsonPreTokenizerSupported(const SparkJsonDocument 
     if (SparkTokenizerJsonIsByteLevelElement(document, pre_tokenizer_token_index, 0u) ||
         SparkTokenizerJsonIsKnownSplitElement(document, pre_tokenizer_token_index) ||
         SparkTokenizerJsonIsDigitIdeographSequence(document, pre_tokenizer_token_index) ||
+        SparkTokenizerJsonIsRightDigitIdeographSequence(document, pre_tokenizer_token_index) ||
         SparkTokenizerJsonIsIdeographLettersSequence(document, pre_tokenizer_token_index) ||
         SparkTokenizerJsonIsNewlineLettersSequence(document, pre_tokenizer_token_index)) { return 1u;
     }
@@ -1088,12 +1102,10 @@ SparkStatus SparkTokenizerLoadHuggingFaceJson(SparkTokenizer *tokenizer, const S
                 split_variant == SPARK_TOKENIZER_SPLIT_VARIANT_IDEOGRAPH_PHRASE ? SPARK_TOKENIZER_SPLIT_MODE_IDEOGRAPH_PHRASE :
                 split_variant == SPARK_TOKENIZER_SPLIT_VARIANT_PHRASE ? SPARK_TOKENIZER_SPLIT_MODE_PHRASE_LETTERS : 2u;
         }
-        if (SparkTokenizerJsonIsDigitIdeographSequence(&document, pre_tokenizer_token_index) != 0u)
-            tokenizer->byte_level_use_regex = SPARK_TOKENIZER_SPLIT_MODE_DIGIT_IDEOGRAPH_SEQUENCE;
-        if (SparkTokenizerJsonIsNewlineLettersSequence(&document, pre_tokenizer_token_index) != 0u)
-            tokenizer->byte_level_use_regex = SPARK_TOKENIZER_SPLIT_MODE_NEWLINE_LETTERS;
-        if (SparkTokenizerJsonIsIdeographLettersSequence(&document, pre_tokenizer_token_index) != 0u)
-            tokenizer->byte_level_use_regex = SPARK_TOKENIZER_SPLIT_MODE_IDEOGRAPH_LETTERS;
+        if (SparkTokenizerJsonIsDigitIdeographSequence(&document, pre_tokenizer_token_index) != 0u) tokenizer->byte_level_use_regex = SPARK_TOKENIZER_SPLIT_MODE_DIGIT_IDEOGRAPH_SEQUENCE;
+        if (SparkTokenizerJsonIsRightDigitIdeographSequence(&document, pre_tokenizer_token_index) != 0u) tokenizer->byte_level_use_regex = SPARK_TOKENIZER_SPLIT_MODE_RIGHT_DIGIT_IDEOGRAPH_SEQUENCE;
+        if (SparkTokenizerJsonIsNewlineLettersSequence(&document, pre_tokenizer_token_index) != 0u) tokenizer->byte_level_use_regex = SPARK_TOKENIZER_SPLIT_MODE_NEWLINE_LETTERS;
+        if (SparkTokenizerJsonIsIdeographLettersSequence(&document, pre_tokenizer_token_index) != 0u) tokenizer->byte_level_use_regex = SPARK_TOKENIZER_SPLIT_MODE_IDEOGRAPH_LETTERS;
     }
     if (tokenizer->model_kind == SPARK_TOKENIZER_BPE_MODEL_KIND_METASPACE) { tokenizer->add_prefix_space = 0u; tokenizer->byte_level_use_regex = 0u; }
     if (!SparkTokenizerJsonNormalizerSupported(&document, root_token_index) ||
@@ -1348,7 +1360,7 @@ SparkStatus SparkTokenizerLoadCompiledFile(SparkTokenizer *tokenizer, const Spar
     if (status == SPARK_STATUS_OK) status = SparkTokenizerBinaryReadUInt32(file, &tokenizer->unk_token_id);
     if (status == SPARK_STATUS_OK) status = SparkTokenizerBinaryReadUInt32(file, &tokenizer->maximum_token_id);
     if (status == SPARK_STATUS_OK) status = SparkTokenizerBinaryReadUInt32(file, &tokenizer->byte_level_use_regex);
-    if (status == SPARK_STATUS_OK && tokenizer->byte_level_use_regex > SPARK_TOKENIZER_SPLIT_MODE_IDEOGRAPH_PHRASE) status = SPARK_STATUS_PARSE_ERROR;
+    if (status == SPARK_STATUS_OK && tokenizer->byte_level_use_regex > SPARK_TOKENIZER_SPLIT_MODE_RIGHT_DIGIT_IDEOGRAPH_SEQUENCE) status = SPARK_STATUS_PARSE_ERROR;
     if (status == SPARK_STATUS_OK && version == SPARK_TOKENIZER_COMPILED_FILE_VERSION) {
         status = SparkTokenizerBinaryReadUInt32(file, &tokenizer->ignore_merges);
         if (status == SPARK_STATUS_OK) status = SparkTokenizerBinaryReadUInt32(file, &tokenizer->rank_ordered_merges);
@@ -2155,13 +2167,25 @@ static uint32_t SparkTokenizerSequenceMatchAt(const char *text, uint32_t end, ui
     return last_start;
 }
 
+static uint32_t SparkTokenizerRightDigitGroupEnd(const char *text, uint32_t text_bytes, uint32_t next, uint32_t *end_out) {
+    uint32_t count = 1u, ends[3] = { next, next, next }, cursor = next, cp, klass;
+    while (cursor < text_bytes) {
+        if ((klass = SparkTokenizerSequenceClassAt(text, text_bytes, cursor, &next, &cp)) == 0u) return 0u;
+        if (klass != SPARK_UNICODE_CLASS_NUMBER) break;
+        if (count < 3u) ends[count] = next;
+        count += 1u; cursor = next;
+    }
+    *end_out = ends[(count - 1u) % 3u]; return 1u;
+}
+
 static uint32_t SparkTokenizerFindNextDigitIdeographPiece(const char *text, uint32_t text_bytes, uint32_t position,
-    uint32_t *piece_start_out, uint32_t *piece_bytes_out) {
+    uint32_t right_digits, uint32_t *piece_start_out, uint32_t *piece_bytes_out) {
     uint32_t next, code_point, count, bound, cursor, ideograph;
     uint32_t klass = SparkTokenizerSequenceClassAt(text, text_bytes, position, &next, &code_point);
     if (klass == 0u) return 0u;
     *piece_start_out = position;
     if (klass == SPARK_UNICODE_CLASS_NUMBER) {
+        if (right_digits != 0u) { if (!SparkTokenizerRightDigitGroupEnd(text, text_bytes, next, &bound)) return 0u; *piece_bytes_out = bound - position; return 1u; }
         bound = next;
         for (count = 1u; count < SPARK_TOKENIZER_SEQUENCE_DIGIT_GROUP && bound < text_bytes &&
             SparkTokenizerSequenceClassAt(text, text_bytes, bound, &cursor, &code_point) == SPARK_UNICODE_CLASS_NUMBER;
@@ -2267,16 +2291,8 @@ static uint32_t SparkTokenizerFindNextIdeographPhrasePiece(const char *text, uin
         return 1u;
     }
     if (klass == SPARK_UNICODE_CLASS_NUMBER) {
-        uint32_t count = 1u, ends[3] = { next, next, next };
-        cursor = next;
-        while (cursor < text_bytes) {
-            klass = SparkTokenizerSequenceClassAt(text, text_bytes, cursor, &next, &cp);
-            if (klass == 0u) return 0u;
-            if (klass != SPARK_UNICODE_CLASS_NUMBER) break;
-            if (count < 3u) ends[count] = next;
-            count += 1u; cursor = next;
-        }
-        *piece_bytes_out = ends[(count - 1u) % 3u] - position;
+        if (!SparkTokenizerRightDigitGroupEnd(text, text_bytes, next, &end)) return 0u;
+        *piece_bytes_out = end - position;
         return 1u;
     }
     if ((symbol_mask & (1u << klass)) != 0u || (cp == ' ' && next_class != 0u && (symbol_mask & (1u << next_class)) != 0u)) {
@@ -2297,7 +2313,8 @@ static uint32_t SparkTokenizerFindNextSplitPiece(uint32_t split_mode, const char
     case SPARK_TOKENIZER_SPLIT_MODE_LETTERS_AND_MARKS: return SparkTokenizerFindNextExtendedPiece(text, text_bytes, position, 1u, 1u, piece_start_out, piece_bytes_out);
     case SPARK_TOKENIZER_SPLIT_MODE_DIGIT_RUNS: return SparkTokenizerFindNextExtendedPiece(text, text_bytes, position, 3u, 0u, piece_start_out, piece_bytes_out);
     case SPARK_TOKENIZER_SPLIT_MODE_LETTERS: return SparkTokenizerFindNextExtendedPiece(text, text_bytes, position, 1u, 0u, piece_start_out, piece_bytes_out);
-    case SPARK_TOKENIZER_SPLIT_MODE_DIGIT_IDEOGRAPH_SEQUENCE: return SparkTokenizerFindNextDigitIdeographPiece(text, text_bytes, position, piece_start_out, piece_bytes_out);
+    case SPARK_TOKENIZER_SPLIT_MODE_DIGIT_IDEOGRAPH_SEQUENCE: return SparkTokenizerFindNextDigitIdeographPiece(text, text_bytes, position, 0u, piece_start_out, piece_bytes_out);
+    case SPARK_TOKENIZER_SPLIT_MODE_RIGHT_DIGIT_IDEOGRAPH_SEQUENCE: return SparkTokenizerFindNextDigitIdeographPiece(text, text_bytes, position, 1u, piece_start_out, piece_bytes_out);
     case SPARK_TOKENIZER_SPLIT_MODE_CASED_LETTERS: return SparkTokenizerFindNextCasedPiece(text, text_bytes, position, 0u, piece_start_out, piece_bytes_out);
     case SPARK_TOKENIZER_SPLIT_MODE_CASED_WORDS: return SparkTokenizerFindNextCasedPiece(text, text_bytes, position, 1u, piece_start_out, piece_bytes_out);
     case SPARK_TOKENIZER_SPLIT_MODE_CASED_SINGLE_DIGIT: return SparkTokenizerFindNextCasedPiece(text, text_bytes, position, 2u, piece_start_out, piece_bytes_out);
