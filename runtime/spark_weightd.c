@@ -1576,8 +1576,12 @@ static SparkStatus SparkWeightdRecordKey(SparkWeightdArena *arena,uint32_t layer
 	index = (uint32_t)(group - arena->manifest.groups);
 	if ( arena->recorded_groups[index] != 0u ) return SPARK_STATUS_OK;
 	if ( arena->recorded_count == arena->recorded_capacity ) {
-		uint32_t capacity = arena->recorded_capacity != 0u ? arena->recorded_capacity * 2u : 1024u;
-		uint64_t *grown = (uint64_t *)realloc(arena->recorded_keys, (size_t)capacity * sizeof(*grown));
+		uint32_t capacity;
+		uint64_t *grown;
+		if ( arena->recorded_capacity > UINT32_MAX / 2u ) return SPARK_STATUS_CAPACITY_EXCEEDED;
+		capacity = arena->recorded_capacity != 0u ? arena->recorded_capacity * 2u : 1024u;
+		if ( (size_t)capacity > SIZE_MAX / sizeof(*grown) ) return SPARK_STATUS_CAPACITY_EXCEEDED;
+		grown = (uint64_t *)realloc(arena->recorded_keys, (size_t)capacity * sizeof(*grown));
 		if ( grown == 0 ) return SPARK_STATUS_CAPACITY_EXCEEDED;
 		arena->recorded_keys = grown; arena->recorded_capacity = capacity;
 	}

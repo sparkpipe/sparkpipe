@@ -257,19 +257,22 @@ static SparkStatus DeviceInsert(SparkDeviceAllocation *allocation, uint32_t *slo
 		slot = device_free_slots[--device_free_count];
 	else {
 		if ( device_slot_count == device_slot_capacity ) {
-			uint32_t capacity = device_slot_capacity != 0u ? device_slot_capacity * 2u : 64u;
-			SparkDeviceSlot *slots = (SparkDeviceSlot *)realloc(device_slots,capacity * sizeof(*slots));
-			uint32_t *free_slots;
-			uint32_t *index;
+			uint32_t capacity;
+			SparkDeviceSlot *slots;
+			uint32_t *free_slots, *index;
+			if ( device_slot_capacity > UINT32_MAX / 2u ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
+			capacity = device_slot_capacity != 0u ? device_slot_capacity * 2u : 64u;
+			if ( (size_t)capacity > SIZE_MAX / sizeof(*slots) ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
+			slots = (SparkDeviceSlot *)realloc(device_slots,(size_t)capacity * sizeof(*slots));
 			if ( slots == 0 ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
+			memset(slots + device_slot_capacity,0,(size_t)(capacity - device_slot_capacity) * sizeof(*slots));
 			device_slots = slots;
-			free_slots = (uint32_t *)realloc(device_free_slots,capacity * sizeof(*free_slots));
+			free_slots = (uint32_t *)realloc(device_free_slots,(size_t)capacity * sizeof(*free_slots));
 			if ( free_slots == 0 ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 			device_free_slots = free_slots;
-			index = (uint32_t *)realloc(device_index,capacity * sizeof(*index));
+			index = (uint32_t *)realloc(device_index,(size_t)capacity * sizeof(*index));
 			if ( index == 0 ) return(SPARK_STATUS_CAPACITY_EXCEEDED);
 			device_index = index;
-			memset(device_slots + device_slot_capacity,0,(capacity - device_slot_capacity) * sizeof(*slots));
 			device_slot_capacity = capacity;
 		}
 		slot = device_slot_count++;

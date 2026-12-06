@@ -3065,6 +3065,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not chunk:
                     break
                 self.wfile.write(chunk)
+                self.wfile.flush()
         except (OSError, http.client.HTTPException) as error:
             log(f"fleet upstream {method} {'/'.join(path.split('/')[:3])}: {error}")
             if not started and not self.cutoff:
