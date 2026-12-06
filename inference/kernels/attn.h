@@ -37,9 +37,11 @@ static inline SparkGpuError LmRopeLaunchC(
 	uint16_t *rows_bf16, const uint32_t *positions, uint32_t rows, uint32_t row_stride,
 	uint32_t rope_offset, uint32_t rope_dim, float theta, const float *inv_freq_table, SparkGpuStream stream)
 {
+	if ( rows == 0u ) return SPARK_GPU_SUCCESS;
+	if ( rope_dim == 0u || (rope_dim & 1u) != 0u || rope_offset > row_stride || rope_dim > row_stride - rope_offset ||
+		(use_table != 0u ? inv_freq_table == 0 : !(isfinite(theta) && theta > 0.0f)) ) return SPARK_GPU_ERROR_INVALID_VALUE;
 	const uint32_t flags = (pairing == LM_ROPE_INTERLEAVED ? 1u : 0u) | (use_table != 0u ? 2u : 0u) | ((uint32_t)rounding << 2u);
-	const float log2_theta = use_table != 0u ? 0.0f : log2f(theta);
-	const float neg2_over_dim = rope_dim != 0u ? (-2.0f / (float)rope_dim) : 0.0f;
+	const float log2_theta = use_table != 0u ? 0.0f : log2f(theta), neg2_over_dim = -2.0f / (float)rope_dim;
 	return AttnSharedSkl2_sh_attn_rope_row_256(rows, 1u, 1u, 0u, 1u, stream,
 		rows_bf16, positions, row_stride, rope_offset, rope_dim, log2_theta, neg2_over_dim, inv_freq_table, flags);
 }

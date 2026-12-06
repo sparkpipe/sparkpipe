@@ -16,7 +16,7 @@ typedef struct NsigLayer
 typedef struct NsigSequence
 {
 	uint64_t id, control_generation, request_id, last_used;
-	uint32_t live, context_len, block_counter, next_ar_valid, next_ar_token;
+	uint32_t live, context_len, block_counter;
 	uint32_t *committed_tokens;
 	uint16_t *kv_cache;
 } NsigSequence;
@@ -273,8 +273,6 @@ static NsigSequence *NsigFindOrClaimSeq(NsigState *st, uint64_t id)
 	slot->live = 1u;
 	slot->context_len = 0u;
 	slot->block_counter = 0u;
-	slot->next_ar_valid = 0u;
-	slot->next_ar_token = 0u;
 	slot->control_generation = 0u;
 	slot->request_id = 0u;
 	slot->last_used = ++st->clock;
@@ -283,11 +281,7 @@ static NsigSequence *NsigFindOrClaimSeq(NsigState *st, uint64_t id)
 
 static void NsigSeqTrim(NsigSequence *seq, uint32_t length)
 {
-	if ( seq != 0 && length < seq->context_len )
-	{
-		seq->context_len = length;
-		seq->next_ar_valid = 0u;
-	}
+	if ( seq != 0 && length < seq->context_len ) seq->context_len = length;
 }
 
 static SparkStatus NsigRunEncoder(NsigState *st, NsigSequence *seq, uint32_t rows, uint32_t ctx_len, bool is_causal, bool write_cache)
@@ -339,7 +333,7 @@ static SparkStatus NsigEncodeClean(NsigState *st, NsigSequence *seq, const uint3
 	NsigForward *f = &st->fwd;
 	uint32_t done = 0u;
 	if ( count == 0u ) return SPARK_STATUS_OK;
-	if ( seq->context_len + count > st->seq_cap ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	if ( count > st->seq_cap || seq->context_len > st->seq_cap - count ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	while ( done < count )
 	{
 		const uint32_t part = (count - done) < st->block_size ? (count - done) : st->block_size;
@@ -499,7 +493,7 @@ static SparkStatus NsigPropose(void *opaque, const SparkDraftServerRequest *req,
 	s = SparkDraftPlanInit(req, cap, 0u, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	SparkDraftPlanFinish(st->block_size, &plan);
-	if ( req->position > st->seq_cap || (req->position > 0u && (req->committed_token_ids == 0 || req->committed_token_count < req->position)) )
+	if ( req->position > st->seq_cap || req->position > UINT32_MAX - st->block_size || (req->position > 0u && (req->committed_token_ids == 0 || req->committed_token_count < req->position)) )
 		return SPARK_DRAFTER_MODULE_PROPOSE_NO_CONTEXT;
 	seq = NsigFindOrClaimSeq(st, req->sequence_id);
 	s = NsigSyncPrefix(st, seq, req->committed_token_ids, (uint32_t)req->position);
@@ -533,7 +527,7 @@ __attribute__((visibility("default"))) SparkStatus spark_nemotron_sigma_speculat
 	uint32_t draft_toks[NSIG_MAX_BLOCK], ar_preds[NSIG_MAX_BLOCK], next_ar = 0u, k = 0u;
 	const uint64_t t0 = SparkMonotonicNs();
 	SparkStatus s;
-	if ( st == 0 || prompt == 0 || prompt_len == 0u || prompt_len + st->block_size > st->seq_cap ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( st == 0 || prompt == 0 || prompt_len == 0u || st->block_size > st->seq_cap || prompt_len > st->seq_cap - st->block_size ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	seq = NsigFindOrClaimSeq(st, seq_id);
 	NsigSeqTrim(seq, 0u);
 	s = NsigEncodeClean(st, seq, prompt, prompt_len);

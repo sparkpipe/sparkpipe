@@ -47,6 +47,7 @@ typedef struct Gc4mState
 	uint32_t *host_positions, *positions, *host_tokens, *tokens_dev, *pos_dev, *top2_tok;
 	float *top2_score;
 	DsparkRingPool ring;
+	int64_t seq_last_pos[GC4M_SEQ_MAX];
 	uint64_t frames, rows;
 } Gc4mState;
 
@@ -136,6 +137,8 @@ static SparkStatus Gc4mLoadWeights(Gc4mState *st, const char *path)
 		if ( s == SPARK_STATUS_OK ) s = DsparkGetU32Bound(&doc, ckpt, "intermediate_size", 32768u, &st->dense_inter);
 		if ( s == SPARK_STATUS_OK ) s = DsparkGetU32Bound(&doc, ckpt, "is_fp8", 2u, &st->is_fp8);
 		if ( s == SPARK_STATUS_OK ) s = DsparkGetFloatReq(&doc, ckpt, "rms_norm_eps", &st->epsilon, true);
+		if ( s == SPARK_STATUS_OK && (st->hidden == 0u || (st->hidden & 7u) != 0u || st->heads == 0u || st->dense_inter == 0u || (st->dense_inter & 7u) != 0u) )
+			s = SPARK_STATUS_SCHEMA_ERROR;
 		st->softcap = DsparkGetFloatOpt(&doc, ckpt, "final_logit_softcapping", SPARK_GIGACHAT4_MODEL_LOGIT_SOFTCAP);
 		st->alpha_q = (float)sqrt((double)st->hidden / (double)GC4M_Q_LORA);
 		st->alpha_kv = (float)sqrt((double)st->hidden / (double)GC4M_KV_LORA);
@@ -214,6 +217,7 @@ static SparkStatus Gc4mInit(void *o, const SparkDrafterModuleLane *lane)
 		!DSPARK_DEVICE(st->top2_score, 2u) )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	st->multiprocessors = mps > 0 ? (uint32_t)mps : 48u;
+	for ( uint32_t i = 0u; i < GC4M_SEQ_MAX; ++i ) st->seq_last_pos[i] = -1;
 	return SPARK_STATUS_OK;
 }
 
@@ -230,9 +234,22 @@ static SparkStatus Gc4mOpen(const SparkDrafterModuleLane *lane, void **out, Spar
 static SparkStatus Gc4mCopySlots(DsparkRingSequence *dst, const DsparkRingSequence *src, uint32_t slot, uint32_t n, void *ctx)
 {
 	Gc4mState *st = (Gc4mState *)ctx;
+	const uint32_t dst_idx = (uint32_t)(dst - st->ring.sequences), src_idx = (uint32_t)(src - st->ring.sequences);
+	const int64_t sp = st->seq_last_pos[src_idx];
 	const uint64_t off = (uint64_t)slot * GC4M_SLOT, bytes = (uint64_t)n * GC4M_SLOT * sizeof(uint16_t);
 	if ( SparkGpuMemcpyAsync(dst->cache + off, src->cache + off, (size_t)bytes, SPARK_GPU_COPY_DEVICE_TO_DEVICE, st->stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( sp >= 0 && src->positions[(uint64_t)sp % GC4M_WINDOW] == sp )
+	{
+		const uint32_t sl = (uint32_t)((uint64_t)sp % GC4M_WINDOW);
+		if ( sl >= slot && sl < slot + n && sp > st->seq_last_pos[dst_idx] )
+		{
+			if ( SparkGpuMemcpyAsync(st->seq_last_h + (uint64_t)dst_idx * st->hidden, st->seq_last_h + (uint64_t)src_idx * st->hidden,
+					(size_t)st->hidden * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, st->stream) != SPARK_GPU_SUCCESS )
+				SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+			st->seq_last_pos[dst_idx] = sp;
+		}
+	}
 	return SPARK_STATUS_OK;
 }
 
@@ -243,15 +260,25 @@ static SparkStatus Gc4mIngest(void *o, const SparkTapStreamReaderFrame *fr)
 	SparkStatus s = DsparkCheckTapFrame(fr, 1u, H);
 	if ( s != SPARK_STATUS_OK ) return s;
 	const uint32_t rows = fr->header.row_count;
+	if ( rows == 0u ) return SPARK_STATUS_OK;
 	const uint64_t first = fr->header.first_position;
+	if ( first > UINT32_MAX - rows ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint32_t skip = rows > GC4M_WINDOW ? rows - GC4M_WINDOW : 0u;
 	DsparkRingSequence *seq = DsparkRingLive(&st->ring, fr->header.sequence_id);
 	if ( seq != 0 && first != 0u && (seq->control_generation != fr->header.control_generation || seq->request_id != fr->header.request_id) )
 		{ seq->retired = 1u; seq->last_used = ++st->ring.clock; seq = 0; }
+	const uint32_t reset = (seq == 0 || first == 0u) ? 1u : 0u;
 	if ( seq == 0 ) { seq = DsparkRingClaim(&st->ring); DsparkRingReset(GC4M_WINDOW, seq); seq->live = 1u; seq->id = fr->header.sequence_id; }
 	else if ( first == 0u ) DsparkRingReset(GC4M_WINDOW, seq);
 	seq->control_generation = fr->header.control_generation; seq->request_id = fr->header.request_id; seq->last_used = ++st->ring.clock;
 	const uint32_t seq_idx = (uint32_t)(seq - st->ring.sequences);
+	if ( reset != 0u )
+	{
+		st->seq_last_pos[seq_idx] = -1;
+		if ( SparkGpuMemsetAsync(st->seq_last_h + (uint64_t)seq_idx * H, 0, (size_t)H * sizeof(uint16_t), st->stream) != SPARK_GPU_SUCCESS )
+			return DsparkSettle(st->stream, SPARK_STATUS_IO_ERROR);
+	}
+	for ( uint32_t r = skip; r < rows; ++r ) seq->positions[(first + r) % GC4M_WINDOW] = -1;
 	for ( uint32_t done = skip; done < rows && s == SPARK_STATUS_OK; done += GC4M_INGEST_ROWS )
 	{
 		const uint32_t part = rows - done < GC4M_INGEST_ROWS ? rows - done : GC4M_INGEST_ROWS;
@@ -278,6 +305,7 @@ static SparkStatus Gc4mIngest(void *o, const SparkTapStreamReaderFrame *fr)
 	{
 		for ( uint32_t sl = 0u; sl < GC4M_WINDOW; sl++ ) if ( seq->positions[sl] >= (int64_t)first ) seq->positions[sl] = -1;
 		for ( uint32_t r = skip; r < rows; r++ ) { const uint64_t pos = first + r; seq->positions[pos % GC4M_WINDOW] = (int64_t)pos; seq->tokens[pos % GC4M_WINDOW] = fr->tokens != 0 ? fr->tokens[r] : 0u; }
+		st->seq_last_pos[seq_idx] = (int64_t)(first + rows - 1u);
 	}
 	st->frames++; st->rows += rows;
 	return DsparkSettle(st->stream, s);
@@ -286,13 +314,15 @@ static SparkStatus Gc4mIngest(void *o, const SparkTapStreamReaderFrame *fr)
 static SparkStatus Gc4mRunStep(Gc4mState *st, DsparkRingSequence *seq, const uint16_t *prev_h, uint32_t tok, uint32_t pos, uint32_t start_pos, uint32_t *out_t0, float *out_s0, uint32_t *out_t1, float *out_s1)
 {
 	const uint32_t H = st->hidden, mps = st->multiprocessors;
-	const uint32_t ctx_len = pos >= start_pos ? (pos - start_pos + 1u) : 1u;
+	const uint32_t win_start = pos >= GC4M_WINDOW ? pos - (GC4M_WINDOW - 1u) : 0u, eff_start = start_pos > win_start ? start_pos : win_start;
+	const uint32_t ctx_len = pos >= eff_start ? (pos - eff_start + 1u) : 1u;
 	SparkGpuStream sm = st->stream;
 	uint32_t htok[2];
 	float hsc[2];
 	SparkStatus s;
-	if ( SparkGpuMemcpyAsync(st->tokens_dev, &tok, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, sm) != SPARK_GPU_SUCCESS ||
-		SparkGpuMemcpyAsync(st->pos_dev, &pos, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, sm) != SPARK_GPU_SUCCESS ||
+	st->host_tokens[0] = tok; st->host_positions[0] = pos;
+	if ( SparkGpuMemcpyAsync(st->tokens_dev, st->host_tokens, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, sm) != SPARK_GPU_SUCCESS ||
+		SparkGpuMemcpyAsync(st->pos_dev, st->host_positions, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, sm) != SPARK_GPU_SUCCESS ||
 		DsparkLaunchEmbedBf16(st->embed, st->tokens_dev, st->tokens_dev, st->normed, 1u, H, sm) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (s = Gc4mNormRun(&st->enorm, st->normed, st->eh_in, 1u, H, 2u * H, 0u, st->epsilon, SPARK_GIGACHAT4_MODEL_NORM_GATE_WEIGHT, sm)) != SPARK_STATUS_OK ||
@@ -308,7 +338,7 @@ static SparkStatus Gc4mRunStep(Gc4mState *st, DsparkRingSequence *seq, const uin
 	if ( GigaChat4Skl2_gc4_mtp_kv_ring_store_256(1u, 1u, 1u, 0u, 1u, sm, st->kv_raw, st->kv_a_norm.w, st->kv_a_norm.gu, st->kv_a_norm.gd,
 			st->inv_freq, seq->cache, st->pos_dev, 1u, GC4M_WINDOW, st->epsilon, SPARK_GIGACHAT4_MODEL_NORM_GATE_WEIGHT * st->alpha_kv) != SPARK_GPU_SUCCESS ||
 		GigaChat4Skl2_glm52_kv_b_key_rope_b1_32(GC4M_KV_LORA / 16u, st->heads, 1u, 0u, 1u, sm, st->q_buf, st->uk, st->pos_dev, st->inv_freq, st->q_abs, GC4M_QK_NOPE, GC4M_KV_LORA, GC4M_QK_DIM, 1u, 0u, 0.0f) != SPARK_GPU_SUCCESS ||
-		GigaChat4Skl2_gc4_mtp_ring_mla_attend_128(st->heads, 1u, 1u, 0u, 1u, sm, st->q_abs, seq->cache, st->attn_lat, st->heads, start_pos, ctx_len, GC4M_WINDOW, SPARK_GIGACHAT4_MODEL_MLA_QK_SCALE) != SPARK_GPU_SUCCESS ||
+		GigaChat4Skl2_gc4_mtp_ring_mla_attend_128(st->heads, 1u, 1u, 0u, 1u, sm, st->q_abs, seq->cache, st->attn_lat, st->heads, eff_start, ctx_len, GC4M_WINDOW, SPARK_GIGACHAT4_MODEL_MLA_QK_SCALE) != SPARK_GPU_SUCCESS ||
 		GigaChat4Skl2_glm52_kv_b_value_b1_gate_32(GC4M_V_DIM / 16u, st->heads, 1u, 0u, 1u, sm, st->attn_lat, st->uv, 0, st->attn_v, GC4M_KV_LORA, GC4M_V_DIM, GC4M_V_DIM, 0u, 0u) != SPARK_GPU_SUCCESS ||
 		GigaChat4Skl2_ling_output_gate_256(1u, 1u, 1u, 0u, 1u, sm, st->attn_v, st->o_gate_buf, st->heads * GC4M_V_DIM) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -339,17 +369,20 @@ static SparkStatus Gc4mPropose(void *o, const SparkDraftServerRequest *req, Spar
 	DsparkRingSequence *seq = 0;
 	SparkDraftProposePlan plan;
 	Gc4mPicks picks;
-	const uint64_t first = req->position > GC4M_WINDOW ? req->position - GC4M_WINDOW : 0u;
+	const uint64_t first = req->position >= GC4M_WINDOW ? req->position - (GC4M_WINDOW - 1u) : 0u;
 	SparkStatus s = SparkDraftStageProposeRingBegin(&st->ring, req, first, GC4M_MAX_STEPS, cap, st->stream, Gc4mCopySlots, st, &seq, &plan, count);
 	if ( s != SPARK_STATUS_OK ) return s;
 	const uint32_t seq_idx = (uint32_t)(seq - st->ring.sequences);
 	const uint32_t steps = plan.drafts < GC4M_MAX_STEPS ? plan.drafts : GC4M_MAX_STEPS;
+	if ( req->position > UINT32_MAX - steps ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( req->position != 0u && st->seq_last_pos[seq_idx] < 0 ) return DsparkSettle(st->stream, SPARK_DRAFTER_MODULE_PROPOSE_AWAIT_TAPS);
 	const uint32_t start_pos = (uint32_t)plan.checked;
 	uint32_t tok = req->anchor_token_id;
 	const uint16_t *prev_h = st->seq_last_h + (uint64_t)seq_idx * st->hidden;
 	memset(&picks, 0, sizeof(picks));
 	for ( uint32_t k = 0u; k < steps; ++k )
 	{
+		seq->positions[(req->position + k) % GC4M_WINDOW] = -1;
 		s = Gc4mRunStep(st, seq, prev_h, tok, (uint32_t)(req->position + k), start_pos,
 			&picks.tokens[k], &picks.scores[k], &picks.alt_tokens[k], &picks.alt_scores[k]);
 		if ( s != SPARK_STATUS_OK ) return DsparkSettle(st->stream, s);
