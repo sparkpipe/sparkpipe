@@ -60,7 +60,7 @@ if [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
     "http://${ANTIGRAVITY_LS_ADDRESS:-localhost:5387}/exa.language_server_pb.LanguageServerService/RefreshMcpServers" \
     -H "Content-Type: application/json" \
     -H "x-codeium-csrf-token: ${ANTIGRAVITY_CSRF_TOKEN}" \
-    -d '{"serverName": "sparkpipe_endpoints"}' >/dev/null 2>&1 || true
+    -d '{}' >/dev/null 2>&1 || true
 fi
 
 echo "Installed Antigravity plugin symlink: $TARGET_LINK -> $PLUGIN_DIR"
