@@ -44,6 +44,7 @@
 #include "inference/kernels/topk_exact_plan.h"
 #include "inference/kernels/topk_warp.h"
 #include "inference/kernels/weight_codec.h"
+#include "inference/kernels/weight_prefetch.h"
 #include "glm52_row_shard.h"
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_glm52_embedded.h"
@@ -216,7 +217,7 @@ static inline int32_t GlmExactLinearLaunchC(LmWeightFormat fmt, const uint16_t *
 {
 	const uint32_t fp8 = fmt == LM_FMT_FP8 ? 1u : 0u, elems = fp8 ? 16u : 8u;
 	if ( !LmIsAligned16(act) || !LmIsAligned16(w) || (k % elems) != 0u ) return LM_LAUNCH_ERR_SHAPE;
-	const uint32_t st = os ? os : n, ch = k / elems, f32 = of ? 1u : 0u;
+	const uint32_t st = os ? os : n, ch = k / elems, f32 = of ? 1u : 0u; LmWeightPrefetchNote(stream, w, (uint64_t)n * k * (fp8 ? 1u : 2u));
 	if ( allow_split && n <= LM_SKINNY_SPLIT_MAX_OUTPUTS && ch >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES )
 	{
 		const uint32_t gx = (n + (fp8 ? 1u : 3u)) / (fp8 ? 2u : 4u), gy = (rows + 7u) / 8u;
@@ -355,6 +356,7 @@ static inline int32_t GlmIndexerQueryC(const GlmBuffers *b, uint32_t rows, uint3
 		if ( dl && (c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 || c->linear_codec == SPARK_WEIGHT_CODEC_BF16) && c->query_a % 128u == 0u && iq % 64u == 0u && LmIsAligned16(b->weights->index_q.weight) && LmIsAligned16(b->q_compressed_bf16) )
 		{
 			const bool fp8 = c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3;
+			LmWeightPrefetchNote(stream, b->weights->index_q.weight, (uint64_t)iq * c->query_a * (fp8 ? 1u : 2u));
 			const SparkGpuError e = (!b->single_sequence_rows && (rows <= 16u || b->row_exact))
 				? (fp8 ? Glm52Skl2_glm52_index_q_exact_skip_fp8_128(iq / 8u, (rows + 7u) / 8u, 1u, 0u, 1u, stream, b->weights->index_q.weight, b->weights->index_q.scale, b->q_compressed_bf16, b->index_query_bf16, b->sequence_of_row, b->context_length, b->row_positions, rows, c->query_a, iq, dl)
 					: Glm52Skl2_g5n_index_q_exact_skip_128(iq / 8u, (rows + 7u) / 8u, 1u, 0u, 1u, stream, b->weights->index_q.weight, b->q_compressed_bf16, b->index_query_bf16, b->sequence_of_row, b->context_length, b->row_positions, rows, c->query_a, iq, dl))
@@ -369,9 +371,10 @@ static inline int32_t GlmIndexerQueryC(const GlmBuffers *b, uint32_t rows, uint3
 	if ( st == LM_LAUNCH_OK )
 	{
 		if ( dl && LmIsAligned16(b->weights->index_head) && LmIsAligned16(b->normed_bf16) )
-			st = Glm52Skl2_glm52_index_head_skip_256(c->index_heads, (rows + 7u) / 8u, 1u, 0u, 1u, stream, b->weights->index_head, b->normed_bf16, b->index_head_weight, b->sequence_of_row, b->context_length, b->row_positions, rows, c->hidden, c->index_heads, dl) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		{ LmWeightPrefetchNote(stream, b->weights->index_head, (uint64_t)c->index_heads * c->hidden * sizeof(uint16_t)); st = Glm52Skl2_glm52_index_head_skip_256(c->index_heads, (rows + 7u) / 8u, 1u, 0u, 1u, stream, b->weights->index_head, b->normed_bf16, b->index_head_weight, b->sequence_of_row, b->context_length, b->row_positions, rows, c->hidden, c->index_heads, dl) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH; }
 		else if ( !dl && c->hidden % 64u == 0u && (c->index_heads == 32u || c->index_heads == 64u) && b->single_sequence_rows && !b->row_exact && LmIsAligned16(b->weights->index_head) && LmIsAligned16(b->normed_bf16) )
 		{
+			LmWeightPrefetchNote(stream, b->weights->index_head, (uint64_t)c->index_heads * c->hidden * sizeof(uint16_t));
 			const uint32_t tm = rows >= 48u ? 64u : ((c->index_heads == 32u || rows >= 20u) ? 32u : 16u), sh = 3u * (tm + c->index_heads) * 128u, gx = (rows + tm - 1u) / tm;
 			const uint32_t kid = c->index_heads == 32u ? (tm == 64u ? (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_64x32 : (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_32x32)
 				: (tm == 64u ? (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_64x64 : (tm == 32u ? (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_32x64 : (uint32_t)GLM52SKL2_glm52_prefill_idx_head_mma_16x64));
@@ -413,6 +416,8 @@ static inline int32_t GlmAttentionProjectC(const GlmBuffers *b, uint32_t rows, u
 				{ GLM52SKL2_glm52_prefill_qkv_idx_bf16_m16, GLM52SKL2_glm52_prefill_qkv_idx_bf16_m32, GLM52SKL2_glm52_prefill_qkv_idx_bf16_m64 },
 				{ GLM52SKL2_glm52_prefill_qkv_idx_fp8_m16, GLM52SKL2_glm52_prefill_qkv_idx_fp8_m32, GLM52SKL2_glm52_prefill_qkv_idx_fp8_m64 }
 			};
+			LmWeightPrefetchNote(stream, qa.weight, (uint64_t)qc * c->hidden * (fp8 ? 1u : 2u)); LmWeightPrefetchNote(stream, kva.weight, (uint64_t)kvc * c->hidden * (fp8 ? 1u : 2u));
+			if ( fik ) LmWeightPrefetchNote(stream, b->weights->index_k.weight, (uint64_t)c->index_dim * c->hidden * (fp8 ? 1u : 2u));
 			const SparkGpuArg a[17] = { SparkGpuArgP(b->normed_bf16), SparkGpuArgP(qa.weight), SparkGpuArgP(qa.scale), SparkGpuArgU32(qc), SparkGpuArgP(kva.weight), SparkGpuArgP(kva.scale), SparkGpuArgU32(kvc), SparkGpuArgP(fik ? b->weights->index_k.weight : 0), SparkGpuArgP(fik ? b->weights->index_k.scale : 0), SparkGpuArgU32(fik), SparkGpuArgU32(c->index_dim), SparkGpuArgP(b->projection_local_bf16), SparkGpuArgU32(w), SparkGpuArgU32(qm), SparkGpuArgP(b->index_key_bf16), SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden) };
 			if ( Glm52Skl2LaunchArgs(kIds[fp8][CudaStageTileShift(tm) - 4u], nt, (rows + tm - 1u) / tm, 1u, (!fp8 && tm == 16u) ? 128u : 256u, 1u, sh, stream, a, 17u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			if ( fik && ik_done ) *ik_done = 1u;
@@ -475,7 +480,7 @@ static inline int32_t GlmAttentionPrologueC(const GlmBuffers *b, uint32_t rows, 
 	}
 	else st = GlmLinearC(c, c->query_concat ? b->q_input_bf16 : b->q_compressed_bf16, b->weights->q_b, b->q_bf16, rows, qin, b->q_b_rows, b->q_b_rows, 0u, sms, b->row_exact, stream, b->single_sequence_rows);
 	if ( st != LM_LAUNCH_OK ) return st;
-	const uint16_t *kv_w = b->weights->kv_b_key + (uint64_t)b->tp_rank * b->attn_heads * c->latent * c->nope;
+	const uint16_t *kv_w = b->weights->kv_b_key + (uint64_t)b->tp_rank * b->attn_heads * c->latent * c->nope; LmWeightPrefetchNote(stream, kv_w, (uint64_t)b->attn_heads * c->latent * c->nope * sizeof(uint16_t));
 	if ( pq )
 	{
 		if ( c->nope % 64u == 0u && c->latent % 16u == 0u && !b->single_sequence_rows && rows == 1u && (c->latent / 16u) * b->attn_heads >= 48u )
@@ -501,7 +506,7 @@ static inline int32_t GlmAttentionPrologueC(const GlmBuffers *b, uint32_t rows, 
 static inline int32_t GlmAttentionOutputC(const GlmBuffers *b, uint32_t rows, uint32_t sms, SparkGpuStream stream)
 {
 	const GlmConfig *c = b->cfg;
-	const uint16_t *kv_v = b->weights->kv_b_value + (uint64_t)b->tp_rank * b->attn_heads * c->value * c->latent;
+	const uint16_t *kv_v = b->weights->kv_b_value + (uint64_t)b->tp_rank * b->attn_heads * c->value * c->latent; LmWeightPrefetchNote(stream, kv_v, (uint64_t)b->attn_heads * c->value * c->latent * sizeof(uint16_t));
 	const uint32_t qh = GlmQueryHead(c), go = c->nope + c->rope, hg = c->query_gate ? 1u : 0u;
 	uint32_t gated = 0u;
 	if ( c->latent % 64u == 0u && c->latent <= 512u && c->value % 16u == 0u )
@@ -690,7 +695,7 @@ static inline int32_t GlmMoeSharedProjectC(const GlmBuffers *b, uint32_t rows, u
 	const bool bf16 = c->linear_codec == SPARK_WEIGHT_CODEC_BF16;
 	if ( (c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 || bf16) && c->hidden % 128u == 0u && c->hidden / 16u >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES && !b->single_sequence_rows && (rows <= 16u || b->row_exact) && b->shared_intermediate == 128u && b->weights->shared_gate_up.weight && (!GlmLinearScaledC(c) || b->weights->shared_gate_up.scale) && (bf16 ? (LmIsAligned32(b->weights->shared_gate_up.weight) && LmIsAligned32(b->normed_bf16)) : (LmIsAligned16(b->weights->shared_gate_up.weight) && LmIsAligned16(b->normed_bf16))) && LmIsAligned16(b->intermediate_bf16) )
 	{
-		const uint32_t gy = (rows + 3u) / 4u;
+		const uint32_t gy = (rows + 3u) / 4u; LmWeightPrefetchNote(stream, b->weights->shared_gate_up.weight, (uint64_t)b->shared_gate_up_rows * c->hidden * (c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 2u));
 		const SparkGpuError e = c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3
 			? Glm52Skl2_glm52_shared_w1_act_tile_fp8_r4(b->shared_intermediate / 2u, gy, 1u, 0u, 1u, stream, b->weights->shared_gate_up.weight, b->weights->shared_gate_up.scale, b->normed_bf16, b->intermediate_bf16, rows, c->hidden)
 			: Glm52Skl2_glm52_shared_w1_act_tile_bf16_r4(b->shared_intermediate / 2u, gy, 1u, 0u, 1u, stream, b->weights->shared_gate_up.weight, b->normed_bf16, b->intermediate_bf16, rows, c->hidden);
@@ -718,6 +723,8 @@ static inline int32_t GlmMoeExpertsC(const GlmBuffers *b, uint32_t rows, uint32_
 	{
 		const uint32_t w1b = c->top_k * (b->expert_intermediate / LM_SKINNY_SPLIT_WARPS) + b->shared_intermediate / 2u;
 		const bool fp8 = c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3, nv4 = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1;
+		const uint32_t lb = c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 2u;
+		LmWeightPrefetchNote(stream, b->weights->shared_gate_up.weight, (uint64_t)b->shared_gate_up_rows * c->hidden * lb); LmWeightPrefetchNote(stream, b->weights->shared_down.weight, (uint64_t)c->hidden * b->shared_intermediate * lb);
 		const SparkGpuError e1 = fp8 ? Glm52Skl2_glm52_moe_b1_w1_act_fp8(w1b, 1u, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->weights->shared_gate_up.weight, b->weights->shared_gate_up.scale, b->normed_bf16, b->route_expert, b->intermediate_bf16, b->gate_up_bf16, b->expert_intermediate, c->hidden)
 			: (nv4 ? Glm52Skl2_glm52_moe_b1_w1_act_nvfp4(w1b, 1u, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->weights->shared_gate_up.weight, b->normed_bf16, b->route_expert, b->intermediate_bf16, b->gate_up_bf16, b->expert_intermediate, c->hidden, c->experts)
 			: Glm52Skl2_glm52_moe_b1_w1_act_bf16(w1b, 1u, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->weights->shared_gate_up.weight, b->normed_bf16, b->route_expert, b->intermediate_bf16, b->gate_up_bf16, b->expert_intermediate, c->hidden));
@@ -1404,12 +1411,8 @@ static inline SparkStatus GlmStepWaveEnd(void *m, void *fv, void *sv)
 		if ( (st = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_MAX_U64, 2u * GLM_DIGESTS, 0u, s->digest + GLM_DIGESTS, s->digest + GLM_DIGESTS)) != SPARK_STATUS_OK ) return st;
 		if ( Glm52Skl2_glm52_row_digest_check_32(1u, 1u, 1u, 0u, 1u, stream, s->digest + GLM_DIGESTS, GLM_DIGESTS, s->base.kv_error) != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "kv digest check", c->layers, 0u);
 	}
-	if ( !GlmRowSharded(w) && GlmFusedResidualNorm(c, w->rows, stream, f->hidden, s->residual, s->final_norm, 0, s->normed) != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "final norm", c->layers, 0u);
-	if ( w->ordered )
-	{
-		if ( NormSkl2_lm_scatter_rows_pdl_bf16x8(1u, w->rows, 1u, 0u, 1u, stream, s->normed, s->order + w->first, f->step->hidden_bf16, w->rows, c->hidden) != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "scatter rows", c->layers, 0u);
-	}
-	else if ( SparkGpuMemcpyAsync(f->hidden, s->normed, (size_t)w->rows * c->hidden * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	if ( !GlmRowSharded(w) && GlmFusedResidualNorm(c, w->rows, stream, f->hidden, s->residual, s->final_norm, 0, w->ordered ? s->normed : f->hidden) != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "final norm", c->layers, 0u);
+	if ( w->ordered && NormSkl2_lm_scatter_rows_pdl_bf16x8(1u, w->rows, 1u, 0u, 1u, stream, s->normed, s->order + w->first, f->step->hidden_bf16, w->rows, c->hidden) != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "scatter rows", c->layers, 0u);
 	if ( SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS ) return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "final norm", c->layers, 0u);
 	s->waves++; s->gather_waves += w->gather;
 	return SPARK_STATUS_OK;

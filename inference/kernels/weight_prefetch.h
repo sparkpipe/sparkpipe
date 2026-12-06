@@ -16,8 +16,8 @@ typedef struct SparkTpMeshArEpilogueSlot { SparkGpuStream stream; uint64_t eleme
 #ifdef __cplusplus
 extern "C" {
 #endif
-__attribute__((weak)) LmWeightPrefetchPlan **LmWeightPrefetchActiveSlot(void) { static __thread LmWeightPrefetchPlan *active = 0; return &active; }
-__attribute__((weak)) SparkTpMeshArEpilogueSlot *SparkTpMeshArEpilogueSlotPtr(void) { static __thread SparkTpMeshArEpilogueSlot slot; return &slot; }
+__attribute__((weak, noinline)) LmWeightPrefetchPlan **LmWeightPrefetchActiveSlot(void) { static __thread LmWeightPrefetchPlan *active = 0; return &active; }
+__attribute__((weak, noinline)) SparkTpMeshArEpilogueSlot *SparkTpMeshArEpilogueSlotPtr(void) { static __thread SparkTpMeshArEpilogueSlot slot; return &slot; }
 #ifdef __cplusplus
 }
 #endif
