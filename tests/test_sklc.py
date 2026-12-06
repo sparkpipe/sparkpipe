@@ -575,24 +575,48 @@ kernel[32, 32] cl_ur_stall(global u32* out) {
             assert not (((lo >> 63) & 1) and ((hi >> 8) & 1)), f"illegal IADD3 -Ra,-Rb encoding: lo={lo:#x} hi={hi:#x}"
 
     # SM121 LDGSTS global offset is signed 12-bit (bits 32..43); bits 44..63 are SMEM offset.
-    # Offsets >= 2048 or < -2048 must not fold into LDGSTS, and negative offsets must mask to 12 bits.
+    # Offsets >= 2048 or < -2048 must NEVER fold into LDGSTS (neither in eval_addr_offset nor in wide peephole).
     ldgsts_insns = compile_one_insns("""kernel[32, 32] ldgsts_disp_bounds(global u32* p, u32 off) {
     shared u32 sm[128];
     reg u32 sb = smem_base(sm) + (tid_x() << 4);
     ldgsts128_z(sb, ptr_add(p, 1, 4096), 1);
+    ldgsts128_z(sb, ptr_add(p, 1, 4112), 1);
     ldgsts128_z(sb, ptr_add(p, 1, 2032), 1);
     ldgsts128_z(sb, ptr_add(p, -1, 16), 1);
     ldgsts128_z(sb, ptr_add(p, -1, 4096), 1);
+    ldgsts128_z(sb, ptr_add(p, -1, 4112), 1);
+    ldgsts128_z(sb, p, 1);
     ldgdepbar();
     depbar_le(0);
 }
 """, "ldgsts_disp_bounds")
     ldgsts_ops = [(lo, hi) for lo, hi in ldgsts_insns if (lo & 0xFFF) == 0xFAE]
-    assert len(ldgsts_ops) == 4, f"expected 4 LDGSTS ops, got {len(ldgsts_ops)}"
+    assert len(ldgsts_ops) == 7, f"expected 7 LDGSTS ops, got {len(ldgsts_ops)}"
     for lo, _ in ldgsts_ops:
         assert ((lo >> 44) & 0xFFFFF) == 0, f"LDGSTS clobbered smem offset bits 44..63: lo={lo:#018x}"
     goffs = [(lo >> 32) & 0xFFF for lo, _ in ldgsts_ops]
-    assert goffs == [0x000, 0x7F0, 0xFF0, 0x000], f"unexpected LDGSTS 12-bit global offsets: {[hex(x) for x in goffs]}"
+    assert goffs == [0x000, 0x000, 0x7F0, 0xFF0, 0x000, 0x000, 0x000], f"unexpected LDGSTS 12-bit global offsets: {[hex(x) for x in goffs]}"
+    gregs = [(lo >> 24) & 0xFF for lo, _ in ldgsts_ops]
+    assert gregs[2] == gregs[3] == gregs[6], f"in-range +2032, -16, 0 should share base ptr reg: {gregs}"
+    for idx in (0, 1, 4, 5):
+        assert gregs[idx] != gregs[6], f"out-of-range LDGSTS[{idx}] illegally folded onto base ptr reg R{gregs[6]}: {gregs}"
+    # Also verify unrolled large-stride ptr_add (prefill_copy_kv32 / g4_prefill_copy_kv pattern) never folds >= 2048.
+    ldgsts_unroll_insns = compile_one_insns("""kernel[32, 48] ldgsts_unroll_4096(global u32* p, u32 idx) {
+    shared u32 sm[256];
+    reg u32 sb = smem_base(sm) + (tid_x() << 4);
+    reg u64 fsrc = ptr_add(p, idx, 16);
+    unroll (it = 0..4) { ldgsts128_z(sb + it * 1024, ptr_add(fsrc, it, 4096), 1); }
+    ldgsts128_z(sb, fsrc, 1);
+    ldgdepbar();
+    depbar_le(0);
+}
+""", "ldgsts_unroll_4096")
+    u_ops = [(lo, hi) for lo, hi in ldgsts_unroll_insns if (lo & 0xFFF) == 0xFAE]
+    assert len(u_ops) == 5, f"expected 5 unrolled LDGSTS ops, got {len(u_ops)}"
+    u_goffs = [(lo >> 32) & 0xFFF for lo, _ in u_ops]
+    u_gregs = [(lo >> 24) & 0xFF for lo, _ in u_ops]
+    assert u_goffs == [0, 0, 0, 0, 0], f"unexpected unrolled LDGSTS goffs: {u_goffs}"
+    assert u_gregs[0] == u_gregs[4] and all(r != u_gregs[0] for r in u_gregs[1:4]), f"unrolled +4096 LDGSTS folded onto base reg R{u_gregs[0]}: {u_gregs}"
 
     hmul_insns = compile_one_insns("""kernel[32, 32] hmul2_e4m3_test(u32 w, u32 sc, global u32* out) {
     reg u32x2 b4 = cvt_e4m3x4_bf16x4(w);

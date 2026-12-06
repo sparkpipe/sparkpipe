@@ -899,6 +899,7 @@ static Val *emit_smem_load(KernelCompiler *kc, uint32_t base_off, uint32_t elem_
     op_add_val(&op->writes, dst); op->var_lat = 1u;
     return dst;
 }
+static int64_t op_disp_lim(OpKind k) { return (k == OP_LDGSTS128 || k == OP_LDGSTS32) ? 0x800ll : (k == OP_ATOMG_CAS_U64 ? 0x8000ll : 0x800000ll); }
 static Val *eval_addr_offset(KernelCompiler *kc, const Skl2Expr *e, int disp_mode, int32_t *out_off) {
     int64_t lim = disp_mode == 2 ? 0x800ll : (disp_mode == 1 ? 0x8000ll : 0x800000ll), acc = 0;
     const Skl2Expr *cur = e;
@@ -2938,8 +2939,8 @@ static void opt_wide_peephole(CodeOp *op, const RegSet *wr_after, CodeOp *const 
     if (op->kind == OP_LDG || op->kind == OP_STG || op->kind == OP_LDGSTS128 || op->kind == OP_LDGSTS32) {
         uint32_t *rp = op->kind == OP_STG ? &op->a : &op->b;
         if (*rp < 254u && wide_base[*rp] < 254u) {
-            uint32_t wb = wide_base[*rp]; int64_t noff = (int64_t)op->offset + (int64_t)wide_disp[*rp];
-            if (noff >= -0x800000ll && noff <= 0x7FFFFFll && !rset_has(wr_after, wb) && !rset_has(wr_after, wb + 1u) && !rset_has(&op->writes, wb) && !rset_has(&op->writes, wb + 1u)) { *rp = wb; op->offset = (int32_t)noff; chg = 1; } } }
+            uint32_t wb = wide_base[*rp]; int64_t noff = (int64_t)op->offset + (int64_t)wide_disp[*rp], lim = op_disp_lim(op->kind);
+            if (noff >= -lim && noff < lim && !rset_has(wr_after, wb) && !rset_has(wr_after, wb + 1u) && !rset_has(&op->writes, wb) && !rset_has(&op->writes, wb + 1u)) { *rp = wb; op->offset = (int32_t)noff; chg = 1; } } }
     if (chg) opt_refresh_wide_rw(op);
 }
 static uint32_t opt_bound_kz(uint64_t mv, uint32_t nz) {
@@ -3101,8 +3102,8 @@ static int opt_try_fold_inplace_wide(CodeOp **blk, size_t idx, size_t n, const R
         if (rd) {
             if (u->kind != OP_LDG && u->kind != OP_STG && u->kind != OP_LDGSTS128 && u->kind != OP_LDGSTS32) return 0;
             uint32_t ar = u->kind == OP_STG ? u->a : u->b, sw = u->d == ISA_STG_W_128 ? 4u : (u->d == ISA_STG_W_64 ? 2u : 1u);
-            int64_t noff = (int64_t)u->offset + (int64_t)td;
-            if (ar != a || noff < -0x800000ll || noff > 0x7FFFFFll) return 0;
+            int64_t noff = (int64_t)u->offset + (int64_t)td, lim = op_disp_lim(u->kind);
+            if (ar != a || noff < -lim || noff >= lim) return 0;
             if (u->kind == OP_STG && a + 1u >= u->b && a < u->b + sw) return 0;
             if ((u->kind == OP_LDGSTS128 || u->kind == OP_LDGSTS32) && (u->a == a || u->a == a + 1u)) return 0; }
         if (wr) {
@@ -4547,6 +4548,9 @@ static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
         if (i + 1u < sched_ops.len && op_reuse_slots(op, s0) && op_reuse_slots((const CodeOp *)sched_ops.items[i + 1u], s1))
             for (uint32_t k = 0u; k < 3u; ++k) if (s0[k] < 255u && s0[k] == s1[k] && !rset_has(&op->writes, s0[k])) reuse |= (1u << k);
         int64_t delta = op->is_branch ? ((int64_t)(intptr_t)skl2_map_get(&label_pc, op->target_label) - 1) - (pc + 16) : 0;
+        if (op->kind == OP_LDG || op->kind == OP_STG || op->kind == OP_LDS_W || op->kind == OP_STS || op->kind == OP_LDGSTS128 || op->kind == OP_LDGSTS32 || op->kind == OP_ATOMG_CAS_U64) {
+            int64_t lim = op_disp_lim(op->kind);
+            if ((int64_t)op->offset < -lim || (int64_t)op->offset >= lim) skl2_fail(kc->err, "E_CONST", kc->file, kc->kdef->line, "kernel %s displacement %d exceeds ISA range", kc->kdef->name, op->offset); }
         insns[wi++] = encode_one_op(op, delta, reuse); pc += 16; }
     skl2_map_free(&label_pc); skl2_vec_free(&real_ops); skl2_vec_free(&sched_ops);
     *out_count = wi;
