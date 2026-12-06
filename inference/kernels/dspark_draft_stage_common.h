@@ -658,6 +658,17 @@ static inline void DsparkPagedForget(const DsparkPagedPool *p, DsparkPagedSequen
 static inline uint32_t DsparkPagedCovers(const DsparkPagedPool *p, const DsparkPagedSequence *s, uint64_t pos) { return pos == 0u ? 1u : (s != 0 && pos - 1u < (uint64_t)s->page_count * p->page_positions && s->held[pos - 1u] != 0u ? 1u : 0u); }
 static inline uint32_t DsparkPagedComplete(const DsparkPagedPool *p, const DsparkPagedSequence *s, uint64_t pos) { return pos <= (uint64_t)s->page_count * p->page_positions && memchr(s->held, 0, (size_t)pos) == 0 ? 1u : 0u; }
 
+static inline uint32_t DsparkPagedSpanHeld(const DsparkPagedPool *p, const DsparkPagedSequence *s, uint64_t first, uint32_t cnt)
+{
+	if ( p == 0 || s == 0 || p->page_positions == 0u ) return 0u;
+	const uint64_t cap = (uint64_t)s->page_count * p->page_positions;
+	if ( first > s->held_end || cnt > s->held_end - first || first > cap || cnt > cap - first ) return 0u;
+	if ( cnt == 0u ) return 1u;
+	if ( s->held == 0 || s->pages == 0 || memchr(s->held + first, 0, (size_t)cnt) != 0 ) return 0u;
+	for ( uint64_t pg = first / p->page_positions, last = (first + cnt - 1u) / p->page_positions; pg <= last; pg++ ) if ( s->pages[pg] == 0 ) return 0u;
+	return 1u;
+}
+
 static inline uint32_t DsparkPagedTokensMatch(const DsparkPagedPool *p, DsparkPagedSequence *s, const SparkDraftServerRequest *r)
 {
 	const uint64_t cap = (uint64_t)s->page_count * p->page_positions, end = r->position < cap ? r->position : cap;

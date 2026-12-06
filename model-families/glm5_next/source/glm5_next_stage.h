@@ -610,7 +610,7 @@ static inline int32_t Glm5NextMoeExpertsC(uint32_t codec, const Glm5NextLayerBuf
 	if ( codec == SPARK_WEIGHT_CODEC_FP8_E4M3 || codec == SPARK_WEIGHT_CODEC_BF16 )
 	{
 		const uint32_t fp8 = codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u;
-		const uint32_t fa = b->expert_intermediate == 128u && b->shared_intermediate == 128u && LmIsAligned16(b->expert_w1_weight) && LmIsAligned16(b->expert_w2_weight) && LmIsAligned16(b->w->shared_gate_up) && LmIsAligned16(b->w->shared_down) && LmIsAligned16(b->normed_bf16) ? 1u : 0u;
+		const uint32_t fa = b->expert_intermediate == 128u && b->shared_intermediate == 128u && (fp8 ? LmIsAligned16(b->expert_w1_weight) : LmIsAligned32(b->expert_w1_weight)) && LmIsAligned16(b->expert_w2_weight) && LmIsAligned32(b->w->shared_gate_up) && LmIsAligned16(b->w->shared_down) && LmIsAligned32(b->normed_bf16) ? 1u : 0u;
 		if ( !b->prefill_wave && rows == 1u && fa )
 		{
 			const uint32_t w1b = G5N_TOP_K * (b->expert_intermediate / LM_SKINNY_SPLIT_WARPS) + b->shared_intermediate / 2u;

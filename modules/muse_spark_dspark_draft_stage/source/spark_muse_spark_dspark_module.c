@@ -102,6 +102,7 @@ static SparkStatus MsDsPrecomputeGate(const uint16_t *dev_gate, float *dev_ab, S
 			h_ab[MSDS_HIDDEN + i] = (float)beta;
 		}
 		err = SparkGpuMemcpyAsync(dev_ab, h_ab, 2u * MSDS_HIDDEN * sizeof(float), SPARK_GPU_COPY_HOST_TO_DEVICE, sm);
+		if ( err == SPARK_GPU_SUCCESS ) err = SparkGpuStreamSynchronize(sm);
 	}
 	free(h_raw); free(h_ab);
 	if ( err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);

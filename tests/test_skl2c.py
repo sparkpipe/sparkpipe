@@ -6044,7 +6044,189 @@ def test_wave4_sass_peepholes_and_issue_regressions():
         subprocess.run([str(c_bin)], check=True)
 
 
+def test_wave5_wide_sass_and_issue_regressions():
+    # 1. sklc_codegen.c wide-pointer SASS optimizations:
+    #    - ptr_add(base, mul_wide_u32(row, hidden), 2) -> 2x IMAD.WIDE.R (0x7225), 0x IADD64 (0x7235), 0x SHF (0x819)
+    #    - mul_wide_u32(128, row) + u32_to_u64(tid_x()) -> commuted 1x IMAD.WIDE.I (0x7825), 0x IADD64 (0x7235)
+    #    - ptr_add(base, (u32_to_u64(row) * stride + u32_to_u64(col)) << 1, 1) -> pure IMAD.WIDE, 0x IADD64/SHF
+    sec_bf16, _ = compile_src(
+        "kernel[32, 32] wide_bf16_row(global u16* base, global u32* dst, u32 row, u32 hidden) {\n"
+        "    reg u64 p = ptr_add(base, mul_wide_u32(row, hidden), 2);\n"
+        "    stg32(dst, ldg16_stream(p));\n"
+        "}\n"
+    )
+    bf16_ins = sec_bf16[0][1]
+    assert sum(1 for lo, _ in bf16_ins if (lo & 0xFFFF) == 0x7225) == 2, bf16_ins
+    assert all((lo & 0xFFFF) != 0x7235 and (lo & 0xFFF) != 0x819 for lo, _ in bf16_ins), bf16_ins
+
+    sec_comm, _ = compile_src(
+        "kernel[64, 32] wide_comm_add(global u64* out64, global u32* base, u32 row) {\n"
+        "    reg u64 idx = mul_wide_u32(128, row) + u32_to_u64(tid_x());\n"
+        "    stg64(out64, idx);\n"
+        "    stg32(ptr_add(base, mul_wide_u32(128, row) + u32_to_u64(tid_x()), 4), row);\n"
+        "}\n"
+    )
+    comm_ins = sec_comm[0][1]
+    assert all((lo & 0xFFFF) != 0x7235 and (lo & 0xFFFF) != 0x7225 and (lo & 0xFFF) != 0x819 for lo, _ in comm_ins), comm_ins
+    comm_imms = {((lo >> 32) & 0xFFFFFFFF) for lo, _ in comm_ins if (lo & 0xFFFF) == 0x7825}
+    assert {4, 128, 512}.issubset(comm_imms), comm_imms
+
+    sec_u2w, _ = compile_src(
+        "kernel[32, 32] wide_u32_mul_shl(global u16* base, global u32* dst, u32 row, u32 stride, u32 col) {\n"
+        "    reg u64 p = ptr_add(base, (u32_to_u64(row) * stride + u32_to_u64(col)) << 1, 1);\n"
+        "    stg32(dst, ldg16_stream(p));\n"
+        "}\n"
+    )
+    u2w_ins = sec_u2w[0][1]
+    assert all((lo & 0xFFFF) not in (0x7235, 0x7224) and (lo & 0xFFF) != 0x819 for lo, _ in u2w_ins), u2w_ins
+
+    # 2. Source & C11 ASan/UBSan verification for #2716, #2714, and #2685.
+    glm52_txt = (ROOT / "model-families" / "glm52" / "source" / "glm52_stage.h").read_text(encoding="utf-8")
+    g5n_txt = (ROOT / "model-families" / "glm5_next" / "source" / "glm5_next_stage.h").read_text(encoding="utf-8")
+    motif_txt = (ROOT / "model-families" / "motif" / "source" / "motif_stage.h").read_text(encoding="utf-8")
+    q38_txt = (ROOT / "modules" / "qwen38_dspine_draft_stage" / "source" / "spark_qwen38_dspine_module.c").read_text(encoding="utf-8")
+    ds41_txt = (ROOT / "modules" / "dsv41_dspark_draft_stage" / "source" / "spark_dsv41_dspark_module.c").read_text(encoding="utf-8")
+    msds_txt = (ROOT / "modules" / "muse_spark_dspark_draft_stage" / "source" / "spark_muse_spark_dspark_module.c").read_text(encoding="utf-8")
+    mm3d_txt = (ROOT / "modules" / "minimax_m31_flash_dflash2_draft_stage" / "source" / "spark_minimax_m31_flash_dflash2_module.c").read_text(encoding="utf-8")
+    dfl_txt = (ROOT / "inference" / "kernels" / "dflash2_stage_common.h").read_text(encoding="utf-8")
+    dsp_txt = (ROOT / "inference" / "kernels" / "dspark_draft_stage_common.h").read_text(encoding="utf-8")
+
+    assert glm52_txt.count("LmIsAligned32(") >= 5
+    assert "LmIsAligned32(b->w->shared_gate_up)" in g5n_txt and "LmIsAligned32(b->normed_bf16)" in g5n_txt
+    assert "LmIsAligned32(nw)" in motif_txt
+    assert q38_txt.count('DsparkGetFloatReq(doc, ') == 3 and 'false)' not in q38_txt.split("Q38Weights")[0]
+    assert 'DsparkGetFloatReq(doc, ckpt, flt[i].n, flt[i].v, true)' in ds41_txt
+    assert "!isfinite(prf) || prf <= 0.0f || prf > 1.0f" in mm3d_txt and 'DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &st->epsilon, true)' in mm3d_txt
+    assert "!isfinite(1.0f / st->softcap)" in dfl_txt and 'DsparkGetFloatReq(doc, ckpt, "rms_norm_eps", &st->epsilon, true)' in dfl_txt
+    gc4p_txt = (ROOT / "tools" / "sparkpipe_pack_gigachat4.h").read_text(encoding="utf-8")
+    assert "(uint64_t)c->heads * qk <= UINT32_MAX" in gc4p_txt and "(uint64_t)nr > UINT32_MAX / 2u" in gc4p_txt
+
+    m_msds = re.search(r"static float MsDsBf16ToF32\(.*?\nstatic SparkStatus MsDsPrecomputeGate\(.*?\n\}", msds_txt, re.S)
+    m_span = re.search(r"static inline uint32_t DsparkPagedSpanHeld\(.*?\n\}", dsp_txt, re.S)
+    assert m_msds and m_span
+
+    with tempfile.TemporaryDirectory() as tmp:
+        td = pathlib.Path(tmp)
+        cc = os.environ.get("CC", "cc")
+        c_src = td / "wave5_probe.c"
+        c_bin = td / "wave5_probe"
+        c_src.write_text(
+            "#include <assert.h>\n"
+            "#include <math.h>\n"
+            "#include <pthread.h>\n"
+            "#include <stdbool.h>\n"
+            "#include <stddef.h>\n"
+            "#include <stdint.h>\n"
+            "#include <stdio.h>\n"
+            "#include <stdlib.h>\n"
+            "#include <string.h>\n"
+            "#include <unistd.h>\n"
+            '#include "inference/kernels/topk_exact_plan.h"\n'
+            "#define SPARK_GPU_SUCCESS 0\n"
+            "#define SPARK_GPU_COPY_DEVICE_TO_HOST 2\n"
+            "#define SPARK_GPU_COPY_HOST_TO_DEVICE 1\n"
+            "#define SPARK_STATUS_OK 0\n"
+            "#define SPARK_STATUS_INVALID_ARGUMENT 2\n"
+            "#define SPARK_STATUS_NOT_FOUND 3\n"
+            "#define SPARK_STATUS_IO_ERROR 5\n"
+            "#define SPARK_STATUS_CAPACITY_EXCEEDED 6\n"
+            "#define SPARK_STATUS_SCHEMA_ERROR 7\n"
+            "#define SPARK_STATUS_TARGET_MISMATCH 8\n"
+            "#define SPARK_FAIL(code) return (code)\n"
+            "#define MSDS_HIDDEN 128u\n"
+            "#define MSDS_RES_TEMP 1.0\n"
+            "#define MSDS_RES_EPS 1e-6\n"
+            "#define MM3D_HEAD_DIM 128u\n"
+            "#define SP_FP8_E4M3_GROUP 128u\n"
+            "#define SPARK_NAMED_PACK_MAX_NAME_BYTES 128\n"
+            "#define CUDA_STAGE_MAX_TENSORS 8u\n"
+            "typedef int SparkGpuError;\n"
+            "typedef int SparkStatus;\n"
+            "typedef void *SparkGpuStream;\n"
+            "typedef struct { const void *src; void *dst; size_t n; pthread_t th; int active; } AsyncH2D;\n"
+            "static AsyncH2D g_dma;\n"
+            "static void *dma_worker(void *arg) { AsyncH2D *d = (AsyncH2D *)arg; usleep(15000); memcpy(d->dst, d->src, d->n); return 0; }\n"
+            "static SparkGpuError SparkGpuMemcpyAsync(void *dst, const void *src, size_t n, int kind, SparkGpuStream sm) {\n"
+            "    (void)sm;\n"
+            "    if (kind == SPARK_GPU_COPY_DEVICE_TO_HOST) { memcpy(dst, src, n); return SPARK_GPU_SUCCESS; }\n"
+            "    g_dma.src = src; g_dma.dst = dst; g_dma.n = n; g_dma.active = 1;\n"
+            "    pthread_create(&g_dma.th, 0, dma_worker, &g_dma);\n"
+            "    return SPARK_GPU_SUCCESS;\n"
+            "}\n"
+            "static SparkGpuError SparkGpuStreamSynchronize(SparkGpuStream sm) {\n"
+            "    (void)sm;\n"
+            "    if (g_dma.active) { pthread_join(g_dma.th, 0); g_dma.active = 0; }\n"
+            "    return SPARK_GPU_SUCCESS;\n"
+            "}\n"
+            f"{m_msds.group(0)}\n"
+            "typedef struct { uint64_t id, control_generation, request_id, held_end, verified, last_used; uint32_t retired, page_count; uint16_t **pages; uint8_t *held; uint32_t *tokens; } DsparkPagedSequence;\n"
+            "typedef struct { uint64_t context_bytes, page_bytes, pages_used, clock; uint32_t page_positions, pages_max, sequences_max, runs_max; } DsparkPagedPool;\n"
+            f"{m_span.group(0)}\n"
+            "typedef struct { char name[SPARK_NAMED_PACK_MAX_NAME_BYTES]; const char *kind; uint64_t bytes; const void **field; uint32_t rows; } CudaStageTensor;\n"
+            "typedef struct { CudaStageTensor entries[CUDA_STAGE_MAX_TENSORS]; uint32_t count, overflow; } CudaStageTensors;\n"
+            "static inline void CudaStageTensorsAdd(CudaStageTensors *t, const char *name, const char *kind, uint64_t bytes, const void **field, uint32_t rows) {\n"
+            "    if (t->count == CUDA_STAGE_MAX_TENSORS) { t->overflow = 1u; return; }\n"
+            "    CudaStageTensor *e = &t->entries[t->count++]; snprintf(e->name, sizeof(e->name), \"%s\", name); e->kind = kind; e->bytes = bytes; e->field = field; e->rows = rows;\n"
+            "}\n"
+            "static inline void CudaStageTensorsAddScaled(CudaStageTensors *t, const char *name, const char *suffix, const char *kind, uint64_t bytes, const void **field, uint32_t rows) {\n"
+            "    char sc[SPARK_NAMED_PACK_MAX_NAME_BYTES]; snprintf(sc, sizeof(sc), \"%s%s\", name, suffix); CudaStageTensorsAdd(t, sc, kind, bytes, field, rows);\n"
+            "}\n"
+            "static inline void CudaStageTensorsAddFp8Block(CudaStageTensors *t, const char *name, uint64_t rows, uint32_t columns, uint32_t block, const void **weight, const void **scale, uint32_t check_rows) {\n"
+            "    if ( block == 0u ) { t->overflow = 1u; return; }\n"
+            "    CudaStageTensorsAdd(t, name, \"fp8_e4m3\", rows * columns, weight, check_rows);\n"
+            "    CudaStageTensorsAddScaled(t, name, \".scale\", \"f32\", rows * (((uint64_t)columns + block - 1u) / block) * sizeof(float), scale, check_rows);\n"
+            "}\n"
+            "static SparkStatus CheckPrf(float prf, float theta, uint32_t *out_r) {\n"
+            "    if (!isfinite(prf) || prf <= 0.0f || prf > 1.0f || !isfinite(theta) || theta <= 0.0f) return SPARK_STATUS_SCHEMA_ERROR;\n"
+            "    *out_r = (uint32_t)(prf * (float)MM3D_HEAD_DIM + 0.5f);\n"
+            "    return (*out_r == 0u || *out_r > MM3D_HEAD_DIM || (*out_r & 1u) != 0u) ? SPARK_STATUS_SCHEMA_ERROR : SPARK_STATUS_OK;\n"
+            "}\n"
+            "static SparkStatus CheckSoftcap(float mult, float cap) {\n"
+            "    if (!isfinite(mult) || mult <= 0.0f || !isfinite(cap) || cap < 0.0f || (cap > 0.0f && (!isfinite(1.0f / cap) || !isfinite(mult / cap)))) return SPARK_STATUS_SCHEMA_ERROR;\n"
+            "    return SPARK_STATUS_OK;\n"
+            "}\n"
+            "int main(void) {\n"
+            "    assert(LmTopkExactGatherSelectionRows(0xFFFFFFFEu, 1048576u, 16u) == 268435456u);\n"
+            "    assert(LmTopkExactCandidateEntries(0xFFFFFFFCu, 2048u, 16384u) == 536870912ull);\n"
+            "    const void *w = 0, *s = 0; CudaStageTensors ts; memset(&ts, 0, sizeof(ts));\n"
+            "    CudaStageTensorsAddFp8Block(&ts, \"x\", 4096ull, 0xFFFFFF81u, 128u, &w, &s, 0u);\n"
+            "    assert(ts.overflow == 0u && ts.count == 2u && ts.entries[1].bytes == 549755813888ull);\n"
+            "    CudaStageTensorsAddFp8Block(&ts, \"z\", 16ull, 128u, 0u, &w, &s, 0u);\n"
+            "    assert(ts.overflow == 1u);\n"
+            "    uint16_t raw_g[MSDS_HIDDEN]; float dev_ab[2u * MSDS_HIDDEN];\n"
+            "    for (uint32_t i = 0u; i < MSDS_HIDDEN; ++i) raw_g[i] = 0x3F80u;\n"
+            "    assert(MsDsPrecomputeGate(raw_g, dev_ab, 0) == SPARK_STATUS_OK);\n"
+            "    assert(dev_ab[0] > 0.0f && dev_ab[MSDS_HIDDEN] > 0.5f);\n"
+            "    DsparkPagedPool pool = {0}; pool.page_positions = 64u;\n"
+            "    uint16_t page0[64] = {0}; uint16_t *pages[2] = { page0, 0 }; uint8_t held[128] = {0};\n"
+            "    for (uint32_t i = 4u; i < 12u; ++i) held[i] = 1u;\n"
+            "    DsparkPagedSequence seq = {0}; seq.held_end = 12u; seq.page_count = 2u; seq.pages = pages; seq.held = held;\n"
+            "    assert(DsparkPagedSpanHeld(&pool, &seq, UINT64_MAX, 2u) == 0u);\n"
+            "    assert(DsparkPagedSpanHeld(&pool, &seq, 0u, 8u) == 0u);\n"
+            "    assert(DsparkPagedSpanHeld(&pool, &seq, 4u, 8u) == 1u);\n"
+            "    seq.held_end = 70u; for (uint32_t i = 60u; i < 70u; ++i) held[i] = 1u;\n"
+            "    assert(DsparkPagedSpanHeld(&pool, &seq, 60u, 10u) == 0u);\n"
+            "    uint32_t rdim = 0u;\n"
+            "    assert(CheckPrf(-0.5f, 10000.0f, &rdim) == SPARK_STATUS_SCHEMA_ERROR);\n"
+            "    assert(CheckPrf(NAN, 10000.0f, &rdim) == SPARK_STATUS_SCHEMA_ERROR);\n"
+            "    assert(CheckPrf(1e20f, 10000.0f, &rdim) == SPARK_STATUS_SCHEMA_ERROR);\n"
+            "    assert(CheckPrf(0.5f, 10000.0f, &rdim) == SPARK_STATUS_OK && rdim == 64u);\n"
+            "    assert(CheckSoftcap(1.0f, INFINITY) == SPARK_STATUS_SCHEMA_ERROR);\n"
+            "    assert(CheckSoftcap(1.0f, 1e-39f) == SPARK_STATUS_SCHEMA_ERROR);\n"
+            "    assert(CheckSoftcap(1.0f, 30.0f) == SPARK_STATUS_OK && CheckSoftcap(1.0f, 0.0f) == SPARK_STATUS_OK);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{ROOT}", str(c_src), "-lpthread", "-lm", "-o", str(c_bin)],
+            check=True,
+        )
+        subprocess.run([str(c_bin)], check=True)
+
+
 def main():
+    test_wave5_wide_sass_and_issue_regressions()
     test_wave4_sass_peepholes_and_issue_regressions()
     test_wave3_cta_ret_div_policy_tags_and_mcp_regressions()
     test_wave2_nan_cvt_u64_strides_and_alignment_regressions()

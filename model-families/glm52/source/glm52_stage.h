@@ -687,7 +687,8 @@ static inline int32_t GlmExpertsProjectC(const GlmBuffers *b, const void *w, con
 static inline int32_t GlmMoeSharedProjectC(const GlmBuffers *b, uint32_t rows, uint32_t sms, SparkGpuStream stream)
 {
 	const GlmConfig *c = b->cfg;
-	if ( (c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 || c->linear_codec == SPARK_WEIGHT_CODEC_BF16) && c->hidden % 128u == 0u && c->hidden / 16u >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES && !b->single_sequence_rows && (rows <= 16u || b->row_exact) && b->shared_intermediate == 128u && b->weights->shared_gate_up.weight && (!GlmLinearScaledC(c) || b->weights->shared_gate_up.scale) && LmIsAligned16(b->weights->shared_gate_up.weight) && LmIsAligned16(b->normed_bf16) && LmIsAligned16(b->intermediate_bf16) )
+	const bool bf16 = c->linear_codec == SPARK_WEIGHT_CODEC_BF16;
+	if ( (c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 || bf16) && c->hidden % 128u == 0u && c->hidden / 16u >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES && !b->single_sequence_rows && (rows <= 16u || b->row_exact) && b->shared_intermediate == 128u && b->weights->shared_gate_up.weight && (!GlmLinearScaledC(c) || b->weights->shared_gate_up.scale) && (bf16 ? (LmIsAligned32(b->weights->shared_gate_up.weight) && LmIsAligned32(b->normed_bf16)) : (LmIsAligned16(b->weights->shared_gate_up.weight) && LmIsAligned16(b->normed_bf16))) && LmIsAligned16(b->intermediate_bf16) )
 	{
 		const uint32_t gy = (rows + 3u) / 4u;
 		const SparkGpuError e = c->linear_codec == SPARK_WEIGHT_CODEC_FP8_E4M3
@@ -713,7 +714,7 @@ static inline int32_t GlmMoeExpertsC(const GlmBuffers *b, uint32_t rows, uint32_
 		c->hidden % 128u == 0u && c->hidden / 16u >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES && !b->single_sequence_rows && rows == 1u && b->expert_intermediate == 128u && b->shared_intermediate == 128u &&
 		b->expert_w1_weight && (!GlmExpertScaledC(c) || b->expert_w1_scale) && b->expert_w2_weight && (!GlmExpertScaledC(c) || b->expert_w2_scale) &&
 		b->weights->shared_gate_up.weight && (!GlmLinearScaledC(c) || b->weights->shared_gate_up.scale) && b->weights->shared_down.weight && (!GlmLinearScaledC(c) || b->weights->shared_down.scale) &&
-		LmIsAligned16(b->expert_w1_weight) && LmIsAligned16(b->expert_w2_weight) && LmIsAligned16(b->weights->shared_gate_up.weight) && LmIsAligned16(b->weights->shared_down.weight) && LmIsAligned16(b->normed_bf16) )
+		(c->expert_codec == SPARK_WEIGHT_CODEC_BF16 ? LmIsAligned32(b->expert_w1_weight) : LmIsAligned16(b->expert_w1_weight)) && LmIsAligned16(b->expert_w2_weight) && (c->linear_codec == SPARK_WEIGHT_CODEC_BF16 ? (LmIsAligned32(b->weights->shared_gate_up.weight) && LmIsAligned32(b->normed_bf16)) : (LmIsAligned16(b->weights->shared_gate_up.weight) && LmIsAligned16(b->normed_bf16))) && LmIsAligned16(b->weights->shared_down.weight) )
 	{
 		const uint32_t w1b = c->top_k * (b->expert_intermediate / LM_SKINNY_SPLIT_WARPS) + b->shared_intermediate / 2u;
 		const bool fp8 = c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3, nv4 = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1;
@@ -728,7 +729,7 @@ static inline int32_t GlmMoeExpertsC(const GlmBuffers *b, uint32_t rows, uint32_
 	}
 	int32_t st = LM_LAUNCH_OK;
 	if ( (c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 || c->expert_codec == SPARK_WEIGHT_CODEC_BF16 || c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1) && c->hidden % 128u == 0u && (rows > 1u || b->single_sequence_rows || c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1) && b->expert_intermediate == 128u &&
-		b->expert_w1_weight && (!GlmExpertScaledC(c) || b->expert_w1_scale) && b->expert_w2_weight && (!GlmExpertScaledC(c) || b->expert_w2_scale) && LmIsAligned16(b->expert_w1_weight) && LmIsAligned16(b->expert_w2_weight) && LmIsAligned16(b->normed_bf16) && LmIsAligned16(b->intermediate_bf16) && LmIsAligned16(b->expert_out_bf16) )
+		b->expert_w1_weight && (!GlmExpertScaledC(c) || b->expert_w1_scale) && b->expert_w2_weight && (!GlmExpertScaledC(c) || b->expert_w2_scale) && (c->expert_codec == SPARK_WEIGHT_CODEC_BF16 ? (LmIsAligned32(b->expert_w1_weight) && LmIsAligned32(b->normed_bf16)) : (LmIsAligned16(b->expert_w1_weight) && LmIsAligned16(b->normed_bf16))) && LmIsAligned16(b->expert_w2_weight) && LmIsAligned16(b->intermediate_bf16) && LmIsAligned16(b->expert_out_bf16) )
 	{
 		const uint32_t fp8 = c->expert_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u, nv4 = c->expert_codec == SPARK_WEIGHT_CODEC_NVFP4_E2M1 ? 1u : 0u;
 		const uint32_t w2m = !b->row_exact && (b->single_sequence_rows || rows >= GLM_STREAM_EXPERT_W2_ROWS) ? 1u : 0u;
