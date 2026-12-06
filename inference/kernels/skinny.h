@@ -104,12 +104,14 @@ static inline int32_t LmSkinnyLaunchGroupedCommonC(LmWeightFormat fmt, const LmS
 static inline int32_t LmSkinnyLaunchSplitBf16(const LmSkinnyArguments *a, SparkGpuStream sm)
 {
 	LmWeightPrefetchNote(sm, a->weight, (uint64_t)a->output_dimension * (a->input_dimension / 8u) * LM_SKINNY_CHUNK_BYTES);
-	const uint32_t tile = a->rows <= 4u ? 4u : (a->rows <= 8u ? 8u : 16u), gy = (a->rows + tile - 1u) / tile;
-	const SparkGpuError e = tile == 4u
-		? LinearSkl2_std_linear_skinny_split_bf16_256(a->output_dimension, gy, 1u, 0u, 1u, sm, a->weight, a->activation, a->output_bf16, a->output_f32, a->skip_sequence_of_row, a->skip_context_length, a->skip_row_position, a->skip_max_context, a->rows, a->input_dimension, a->output_dimension, a->output_row_stride, a->output_column_offset)
-		: (tile == 8u
-			? LinearSkl2_std_linear_skinny_split_bf16_r8(a->output_dimension, gy, 1u, 0u, 1u, sm, a->weight, a->activation, a->output_bf16, a->output_f32, a->skip_sequence_of_row, a->skip_context_length, a->skip_row_position, a->skip_max_context, a->rows, a->input_dimension, a->output_dimension, a->output_row_stride, a->output_column_offset)
-			: LinearSkl2_std_linear_skinny_split_bf16_r16(a->output_dimension, gy, 1u, 0u, 1u, sm, a->weight, a->activation, a->output_bf16, a->output_f32, a->skip_sequence_of_row, a->skip_context_length, a->skip_row_position, a->skip_max_context, a->rows, a->input_dimension, a->output_dimension, a->output_row_stride, a->output_column_offset));
+	const uint32_t tile = a->rows <= 1u ? 1u : (a->rows <= 4u ? 4u : (a->rows <= 8u ? 8u : 16u)), gy = (a->rows + tile - 1u) / tile;
+	const SparkGpuError e = tile == 1u
+		? LinearSkl2_std_linear_skinny_split_bf16_r1(a->output_dimension, gy, 1u, 0u, 1u, sm, a->weight, a->activation, a->output_bf16, a->output_f32, a->skip_sequence_of_row, a->skip_context_length, a->skip_row_position, a->skip_max_context, a->rows, a->input_dimension, a->output_dimension, a->output_row_stride, a->output_column_offset)
+		: (tile == 4u
+			? LinearSkl2_std_linear_skinny_split_bf16_256(a->output_dimension, gy, 1u, 0u, 1u, sm, a->weight, a->activation, a->output_bf16, a->output_f32, a->skip_sequence_of_row, a->skip_context_length, a->skip_row_position, a->skip_max_context, a->rows, a->input_dimension, a->output_dimension, a->output_row_stride, a->output_column_offset)
+			: (tile == 8u
+				? LinearSkl2_std_linear_skinny_split_bf16_r8(a->output_dimension, gy, 1u, 0u, 1u, sm, a->weight, a->activation, a->output_bf16, a->output_f32, a->skip_sequence_of_row, a->skip_context_length, a->skip_row_position, a->skip_max_context, a->rows, a->input_dimension, a->output_dimension, a->output_row_stride, a->output_column_offset)
+				: LinearSkl2_std_linear_skinny_split_bf16_r16(a->output_dimension, gy, 1u, 0u, 1u, sm, a->weight, a->activation, a->output_bf16, a->output_f32, a->skip_sequence_of_row, a->skip_context_length, a->skip_row_position, a->skip_max_context, a->rows, a->input_dimension, a->output_dimension, a->output_row_stride, a->output_column_offset)));
 	return e == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 }
 
