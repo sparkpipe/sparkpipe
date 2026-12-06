@@ -9,7 +9,7 @@
 static const char *const k_tested_syms[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
-    "SKL2-I45", "SKL2-I46", "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51", "SKL2-I52", "SKL2-I53",
+    "SKL2-I45", "SKL2-I46", "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51", "SKL2-I52", "SKL2-I53", "SKL2-I54",
     "mesh_wire_store_scale_s2", "std_gemm_store_pair", "ink2_mma_store_pair",
     "mm3_mma_store_pair", "g4_moe_mma_store_act_pair", "raon1_moe_mxfp8_mma_tpl",
     "mesh_fast_rsag_wide_reduce_publish", "tp_round_reduce_bf16",
@@ -29,7 +29,9 @@ static const char *const k_tested_syms[] = {
     "row_active_keys", "index_score_tpl", "index_local_topk_pack_256", "g5n_pool_1d_score_pool",
     "g5n_pool_tiled_score_row", "g5n_pool_mma_score_row", "idx_shard_pack_256",
     "hy4_flash_index_score_groups_256", "glm52_index_pack_direct_256",
-    "e55_vha_v_post_256", "e55_hca_woa_gate_256", "e55_hca_q_kv_rope_256", "gc4_prefill_extract_rope_32"
+    "e55_vha_v_post_256", "e55_hca_woa_gate_256", "e55_hca_q_kv_rope_256", "gc4_prefill_extract_rope_32",
+    "hc_post4_fused_tpl", "d41_hc_post_fused_m2_256", "d41_hc_post_fused_m3_256",
+    "hc_sinkhorn_ksplit_direct", "hc_inject_norm_tpl", "hc_up_mix_skinny_tpl", "ple_key_query_gate_norm_tpl"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -320,6 +322,27 @@ static void test_skl2_i53_nullable_pos_and_preshift_stride(void) {
              "}\n", "i53_nullable_stride.skl2");
 }
 
+static void test_skl2_i54_hyperconn_stride_arg_and_multistream_u64(void) {
+    uint32_t row0 = 209716u, flat = 20480u;
+    uint32_t bad_ks = row0 * flat;
+    uint64_t ok_ks = (uint64_t)row0 * flat;
+    uint32_t w_tbl[2] = { 4096u, 8192u };
+    uint32_t r_tbl[2] = { 262144u, 131072u };
+    assert(bad_ks == 16384u && ok_ks == 4294983680ull);
+    for (size_t i = 0u; i < 2u; i++) {
+        uint32_t b32 = (r_tbl[i] * 4u + 3u) * w_tbl[i];
+        uint64_t o64 = ((uint64_t)r_tbl[i] * 4ull + 3ull) * w_tbl[i];
+        assert(o64 > 0xFFFFFFFFull && (uint64_t)b32 != o64);
+    }
+    ck_cubin("kernel[64, 32] k_i54_hc(global u16* streams, global u32* out_bf16, u32 row0, u32 flat, u32 st, u32 width) {\n"
+             "  reg u32 lane = lane_id();\n"
+             "  reg u64 st0 = ptr_add(streams, mul_wide_u32(row0, flat) + u32_to_u64(lane << 2), 2);\n"
+             "  reg u32x2 sv = ldg64_persist(st0);\n"
+             "  reg u64 dst = ptr_add(out_bf16, mul_wide_u32(row0 * 4 + st, width) + u32_to_u64(lane), 4);\n"
+             "  stg32(dst, sv[0] ^ sv[1]);\n"
+             "}\n", "i54_hyperconn_u64.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -341,6 +364,7 @@ int main(void) {
     test_skl2_i51_prefill_scan_smem_and_tap_stride();
     test_skl2_i52_active_keys_and_score_stride();
     test_skl2_i53_nullable_pos_and_preshift_stride();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I53)\n");
+    test_skl2_i54_hyperconn_stride_arg_and_multistream_u64();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I54)\n");
     return 0;
 }
