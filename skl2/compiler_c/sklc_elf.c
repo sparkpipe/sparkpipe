@@ -35,7 +35,7 @@ static void nvinfo_hdr(Skl2Buf *b, uint8_t fmt, uint8_t attr, uint16_t val) { sk
 static void nvinfo_byte(Skl2Buf *b, uint8_t attr, uint8_t val) { nvinfo_hdr(b, 2u, attr, val); }
 static void nvinfo_hword(Skl2Buf *b, uint8_t attr, uint16_t val) { nvinfo_hdr(b, 3u, attr, val); }
 static void nvinfo_val(Skl2Buf *b, uint8_t attr, const void *data, uint16_t len) { nvinfo_hdr(b, 4u, attr, len); skl2_buf_push(b, data, len); }
-static void nvinfo_u32s(Skl2Buf *b, uint8_t attr, const uint32_t *vals, size_t n) { nvinfo_hdr(b, 4u, attr, (uint16_t)(n * 4u)); for (size_t i = 0u; i < n; ++i) skl2_buf_push_u32(b, vals[i]); }
+static void nvinfo_u32s(Skl2Buf *b, uint8_t attr, const uint32_t *vals, size_t n) { if (n > 0x3FFFu) abort(); nvinfo_hdr(b, 4u, attr, (uint16_t)(n * 4u)); for (size_t i = 0u; i < n; ++i) skl2_buf_push_u32(b, vals[i]); }
 static void nvinfo_u32(Skl2Buf *b, uint8_t attr, uint32_t v) { nvinfo_u32s(b, attr, &v, 1u); }
 static void nvinfo_2u32(Skl2Buf *b, uint8_t attr, uint32_t a, uint32_t c) { uint32_t v[2] = { a, c }; nvinfo_u32s(b, attr, v, 2u); }
 static void push_insn(Skl2Buf *b, Skl2Insn in) { skl2_buf_push_u64(b, in.lo); skl2_buf_push_u64(b, in.hi); }
@@ -177,6 +177,7 @@ void sklc_build_cubin(Skl2Err *err, Skl2KernelImage *const *images, size_t count
         nvinfo_hword(&info_k, 0x50u, 0u); nvinfo_hword(&info_k, 0x1Bu, 0x00FFu);
         if (k->barriers > 0u) nvinfo_byte(&info_k, 0x4Cu, (uint8_t)k->barriers);
         nvinfo_hword(&info_k, 0x5Fu, 0x0101u); nvinfo_byte(&info_k, 0x4Au, 0u);
+        if (prep[i].exit_count > 0x3FFFu) skl2_fail(err, "E_ELF", "<elf>", 1, "kernel %s exit offset count %zu exceeds .nv.info limit", k->name, prep[i].exit_count);
         if (prep[i].exit_count > 0u) nvinfo_u32s(&info_k, 0x1Cu, prep[i].exit_offs, prep[i].exit_count);
         uint32_t mt[3] = { k->max_threads, 1u, 1u };
         nvinfo_u32s(&info_k, 0x05u, mt, 3u); nvinfo_hword(&info_k, 0x19u, (uint16_t)k->param_bytes);

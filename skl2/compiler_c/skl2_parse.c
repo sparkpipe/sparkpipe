@@ -1,4 +1,5 @@
 #include "skl2_common.h"
+#include <float.h>
 #include <sys/stat.h>
 #include <unistd.h>
 typedef struct Skl2Parser { Skl2Arena *a; Skl2Err *err; const Skl2Tok *toks; size_t count, idx; const char *file; } Skl2Parser;
@@ -60,7 +61,7 @@ static double parse_float_literal(Skl2Parser *p, const Skl2Tok *t) {
     if (n > 0u && (t->val[n - 1u] == 'f' || t->val[n - 1u] == 'F')) n--;
     char *buf = skl2_arena_strndup(p->a, t->val, n), *end = NULL; errno = 0;
     double dv = strtod(buf, &end);
-    if (errno == ERANGE || !isfinite(dv) || end == NULL || *end != '\0') skl2_fail(p->err, "E_SYNTAX", p->file, t->line, "invalid or overflowing float literal: '%s'", t->val);
+    if (!isfinite(dv) || fabs(dv) > (double)FLT_MAX || end == NULL || *end != '\0') skl2_fail(p->err, "E_SYNTAX", p->file, t->line, "invalid or overflowing float literal: '%s'", t->val);
     return dv; }
 static Skl2Expr *parse_primary(Skl2Parser *p) {
     const Skl2Tok *t = p_cur(p);
@@ -545,10 +546,13 @@ int skl2_eval_meta(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env, Skl2Meta
             double y = rv.kind == META_FLOAT ? rv.fval : (rv.is_u64 ? (double)(uint64_t)rv.ival : (double)rv.ival);
             if (cid >= 0) { out->kind = META_INT; out->ival = EVAL_CMP(cid, x, y); return 1; }
             out->kind = META_FLOAT;
-            if (strcmp(op, "+") == 0) { out->fval = x + y; return 1; }
-            if (strcmp(op, "-") == 0) { out->fval = x - y; return 1; }
-            if (strcmp(op, "*") == 0) { out->fval = x * y; return 1; }
-            if (strcmp(op, "/") == 0) { if (y == 0.0) { if (errbuf) snprintf(errbuf, errcap, "division by zero"); return 0; } out->fval = x / y; return 1; }
+            if (strcmp(op, "+") == 0) out->fval = x + y;
+            else if (strcmp(op, "-") == 0) out->fval = x - y;
+            else if (strcmp(op, "*") == 0) out->fval = x * y;
+            else if (strcmp(op, "/") == 0) { if (y == 0.0) { if (errbuf) snprintf(errbuf, errcap, "division by zero"); return 0; } out->fval = x / y; }
+            else return 0;
+            if (!isfinite(out->fval) || fabs(out->fval) > (double)FLT_MAX) { if (errbuf) snprintf(errbuf, errcap, "float overflow"); return 0; }
+            return 1;
         }
         if (errbuf) snprintf(errbuf, errcap, "non-const bin op %s", op);
         return 0;

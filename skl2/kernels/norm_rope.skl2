@@ -295,7 +295,8 @@ instantiate attnres_stage_tpl<0> as k3_attnres_score_add_256; instantiate attnre
         }
         attnres_softmax(1, score, weight, sources, tid);
         if constexpr (IS_SLICE == 1) { unroll (ch = 0..4) { reg u32 idx = ((ch << 8) + tid) << 3; if (idx < hidden) { reg u32x4 mv; attnres_mix_chunk(1, bank_bf16, partial_bf16, s_row, weight, sources, total_rows, row, hidden, idx, mv); stg128(ptr_add(io_row, idx, 2), mv); } } }
-        else { attnres_mix_and_out(1, bank_bf16, partial_bf16, s_row, weight, norm_w, hidden_bf16, normed_bf16, sources, total_rows, row, hidden, eps, reduction, tid, wid, lane); if (local + gstep < end_r) { barrier(); } }
+        else { attnres_mix_and_out(1, bank_bf16, partial_bf16, s_row, weight, norm_w, hidden_bf16, normed_bf16, sources, total_rows, row, hidden, eps, reduction, tid, wid, lane); }
+        if (local + gstep < end_r) { barrier(); }
     }
     preexit();
 }

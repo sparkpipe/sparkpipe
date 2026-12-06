@@ -1,4 +1,5 @@
 #include "skl2_common.h"
+#include <float.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #define ARRAY_LEN(x) (sizeof(x) / sizeof((x)[0]))
@@ -296,8 +297,16 @@ static void param_use_expr_cb(const Skl2Expr *e, void *ctx) {
                 walk_expr(st->e1->args[a], param_use_expr_cb, &pc); }
             continue; }
         int sub_w = (st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR || st->kind == STMT_WHILE || st->kind == STMT_UNROLL) ? weight * 2 : weight;
-        ParamUseCtx pc = { m, counts, (st->kind == STMT_WHILE) ? sub_w : weight };
-        walk_stmt_exprs(st, 0, param_use_expr_cb, &pc);
+        if (st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR) {
+            ParamUseCtx p1 = { m, counts, weight }, p2 = { m, counts, sub_w };
+            walk_expr(st->e1, param_use_expr_cb, &p1);
+            if (st->e3) walk_expr(st->e3, param_use_expr_cb, &p1);
+            walk_expr(st->e2, param_use_expr_cb, &p2);
+            if (st->step) walk_stmt_exprs(st->step, 0, param_use_expr_cb, &p2);
+        } else {
+            ParamUseCtx pc = { m, counts, (st->kind == STMT_WHILE) ? sub_w : weight };
+            walk_stmt_exprs(st, 0, param_use_expr_cb, &pc);
+        }
         if (st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) {
             count_macro_param_uses(&st->body, unit, macro_uses, m, counts, weight);
             count_macro_param_uses(&st->else_body, unit, macro_uses, m, counts, weight);
@@ -551,15 +560,19 @@ void skl2_audit_repo(Skl2Arena *a, Skl2Err *err, const char *root_dir, Skl2Buf *
         skl2_buf_printf(out_json, ",\n      %zu\n    ]", pcs[i].count); }
     skl2_buf_printf(out_json, "%s,\n  \"total_lines\": %zu\n}\n", top_n ? "\n  ]" : "]", total_lines);
     skl2_vec_free(&paths); skl2_vec_free(&items); skl2_vec_free(&model_files); skl2_map_free(&dup_pairs); }
-static char *policy_c_expr(Skl2Arena *a, Skl2Err *err, const Skl2Expr *e, Skl2Vec *params, Skl2Vec *tags, Skl2Map *tag_src, const char *file, int line) {
+static uint32_t policy_tag_val(const char *tag) {
+    if (strcmp(tag, "SKL2_TAG_NONE") == 0) return 0u;
+    uint32_t h = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)tag; *p; ++p) h = (h ^ *p) * 16777619u;
+    h &= 0x7FFFFFFFu; return h ? h : 1u; }
+static char *policy_c_expr_u(Skl2Arena *a, Skl2Err *err, const Skl2Expr *e, Skl2Vec *params, Skl2Vec *tags, Skl2Map *tag_src, const char *file, int line, int *out_u) {
     static const char *const kVars[] = { "msg_bytes", "ranks", "topology", "batch", "mixer", "head_codec", "fuse_rope", "fuse_residual" };
     static const char *const kBin[] = { "&&", "||", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "&", "|", "^", "<<", ">>" };
-    static const char *const kUn[] = { "-", "!", "~" }; switch (e->kind) {
+    static const char *const kUn[] = { "-", "!", "~" }; *out_u = 0; switch (e->kind) {
     case EXPR_INT:
-        if (e->is_u64) return skl2_arena_sprintf(a, "%" PRIu64 "ull", (uint64_t)e->ival);
+        if (e->is_u64 || e->explicit_u) { *out_u = 1; return skl2_arena_sprintf(a, "%" PRIu64 "ull", (uint64_t)e->ival); }
         if (e->ival == INT64_MIN) return skl2_arena_strdup(a, "(-9223372036854775807ll - 1ll)");
-        if (e->ival < 0) return skl2_arena_sprintf(a, "%" PRId64 "%s", e->ival, e->ival < INT32_MIN ? "ll" : "");
-        return skl2_arena_sprintf(a, "%" PRId64 "%s", e->ival, e->ival > 0xFFFFFFFFll ? "ull" : "u");
+        return skl2_arena_sprintf(a, "%" PRId64 "ll", e->ival);
     case EXPR_STR: {
         char cid[128]; skl2_cid_upper(e->sval, cid, sizeof(cid)); char *tag = skl2_arena_sprintf(a, "SKL2_TAG_%s", cid);
         if (tag_src) {
@@ -571,14 +584,31 @@ static char *policy_c_expr(Skl2Arena *a, Skl2Err *err, const Skl2Expr *e, Skl2Ve
     case EXPR_IDENT:
         if (!is_in_list(e->sval, kVars, ARRAY_LEN(kVars))) skl2_fail(err, "E_POLICY_EXPR", file, line, "unknown policy variable '%s'", e->sval);
         vec_push_unique_str(params, e->sval); return skl2_arena_strdup(a, e->sval);
-    case EXPR_UN:
+    case EXPR_UN: {
+        int au = 0;
         if (!is_in_list(e->op, kUn, ARRAY_LEN(kUn))) skl2_fail(err, "E_POLICY_EXPR", file, line, "unsupported unary op '%s' in policy expression", e->op);
-        return skl2_arena_sprintf(a, "(%s%s)", e->op, policy_c_expr(a, err, e->a, params, tags, tag_src, file, line));
+        char * inner = policy_c_expr_u(a, err, e->a, params, tags, tag_src, file, line, &au);
+        *out_u = strcmp(e->op, "!") == 0 ? 0 : au;
+        if (strcmp(e->op, "-") == 0 && !au) return skl2_arena_sprintf(a, "((int64_t)(0ull - (uint64_t)%s))", inner);
+        return skl2_arena_sprintf(a, "(%s%s)", e->op, inner); }
     case EXPR_BIN: {
+        int lu = 0, ru = 0;
         if (!is_in_list(e->op, kBin, ARRAY_LEN(kBin))) skl2_fail(err, "E_POLICY_EXPR", file, line, "unsupported binary op '%s' in policy expression", e->op);
-        char *l = policy_c_expr(a, err, e->a, params, tags, tag_src, file, line);
-        return skl2_arena_sprintf(a, "(%s %s %s)", l, e->op, policy_c_expr(a, err, e->b, params, tags, tag_src, file, line)); }
+        char *l = policy_c_expr_u(a, err, e->a, params, tags, tag_src, file, line, &lu);
+        char *r = policy_c_expr_u(a, err, e->b, params, tags, tag_src, file, line, &ru);
+        if (strcmp(e->op, "&&") == 0 || strcmp(e->op, "||") == 0) return skl2_arena_sprintf(a, "(%s %s %s)", l, e->op, r);
+        if (strcmp(e->op, "<<") == 0 || strcmp(e->op, ">>") == 0) {
+            *out_u = lu;
+            return lu ? skl2_arena_sprintf(a, "((uint64_t)%s %s %s)", l, e->op, r) : skl2_arena_sprintf(a, "(%s %s %s)", l, e->op, r); }
+        int is_cmp = strcmp(e->op, "==") == 0 || strcmp(e->op, "!=") == 0 || strcmp(e->op, "<") == 0 || strcmp(e->op, "<=") == 0 || strcmp(e->op, ">") == 0 || strcmp(e->op, ">=") == 0;
+        int is_u = lu || ru; *out_u = is_cmp ? 0 : is_u;
+        if (is_u) return skl2_arena_sprintf(a, "((uint64_t)%s %s (uint64_t)%s)", l, e->op, r);
+        if (strcmp(e->op, "+") == 0 || strcmp(e->op, "-") == 0 || strcmp(e->op, "*") == 0)
+            return skl2_arena_sprintf(a, "((int64_t)((uint64_t)%s %s (uint64_t)%s))", l, e->op, r);
+        return skl2_arena_sprintf(a, "(%s %s %s)", l, e->op, r); }
     default: skl2_fail(err, "E_POLICY_EXPR", file, line, "unsupported policy expression kind"); return ""; } }
+static char *policy_c_expr(Skl2Arena *a, Skl2Err *err, const Skl2Expr *e, Skl2Vec *params, Skl2Vec *tags, Skl2Map *tag_src, const char *file, int line) {
+    int u = 0; return policy_c_expr_u(a, err, e, params, tags, tag_src, file, line, &u); }
 static void validate_policy(Skl2Arena *a, Skl2Err *err, const Skl2Policy *pol, const Skl2KvVal *vars, const char *file, int line) {
     Skl2Vec tp = {0}, tt = {0}; Skl2Map ts = {0};
     for (size_t r = 0u; r < pol->rule_count; ++r) {
@@ -1227,8 +1257,8 @@ static void canon_kv_block_json(const Skl2KvBlock *blk, Skl2Buf *out);
 static void canon_attrs_json(const Skl2Attr *at, Skl2Buf *out);
 static void canon_params_json(const Skl2ParamDef *ps, size_t n, Skl2Buf *out);
 static void canon_double_json(double v, Skl2Buf *out) {
-    char buf[64];
-    if (!isfinite(v)) { skl2_buf_puts(out, "0.0"); return; }
+    char buf[64]; uint64_t bits = 0u;
+    if (!isfinite(v)) { memcpy(&bits, &v, sizeof(bits)); skl2_buf_printf(out, "\"0x%016" PRIx64 "\"", bits); return; }
     for (int prec = 15; prec <= 17; ++prec) { snprintf(buf, sizeof(buf), "%.*g", prec, v); if (strtod(buf, NULL) == v) break; }
     if (!strchr(buf, '.') && !strchr(buf, 'e') && !strchr(buf, 'E')) skl2_buf_printf(out, "%s.0", buf);
     else skl2_buf_puts(out, buf);
@@ -1486,7 +1516,9 @@ static void emit_kv_defines(Skl2Arena *a, Skl2Err *err, Skl2Buf *out, const Skl2
             else if (fv->ival == INT64_MIN) skl2_buf_printf(out, "#define SKL2_%s_%s (-9223372036854775807ll - 1ll)\n", pfx, fk_u);
             else if (fv->ival < 0) skl2_buf_printf(out, "#define SKL2_%s_%s %" PRId64 "%s\n", pfx, fk_u, fv->ival, fv->ival < INT32_MIN ? "ll" : "");
             else skl2_buf_printf(out, "#define SKL2_%s_%s %" PRId64 "%s\n", pfx, fk_u, fv->ival, (fv->ival > 0xFFFFFFFFll || (is_policy && strstr(fks[i], "bytes"))) ? "ull" : "u");
-        } else skl2_buf_printf(out, "#define SKL2_%s_%s %.9gf\n", pfx, fk_u, fv->fval);
+        } else {
+            if (!isfinite(fv->fval) || fabs(fv->fval) > (double)FLT_MAX) skl2_fail(err, "E_CONST", blk->file ? blk->file : "<header>", blk->line, "non-finite or overflowing float define '%s'", fks[i]);
+            skl2_buf_printf(out, "#define SKL2_%s_%s %.9gf\n", pfx, fk_u, fv->fval); }
     } skl2_map_free(&seen); skl2_xfree(fks); }
 static void emit_policy_c99(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, const Skl2ModelPlan *plan,
                             const Skl2Map *img_cids, const char *version, const char **prims, size_t prim_count, Skl2Buf *out) {
@@ -1500,6 +1532,7 @@ static void emit_policy_c99(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, co
         Skl2KvVal *vars = (Skl2KvVal *)skl2_map_get(&pd->spec->fields, "variants");
         Skl2KvVal *polv = (Skl2KvVal *)skl2_map_get(&pd->spec->fields, "policy");
         if (!vars || vars->kind != KV_BLOCK || !vars->block->fields.len || !polv || polv->kind != KV_POLICY || !polv->policy) continue;
+        validate_policy(a, err, polv->policy, vars, pd->file, pd->line);
         const char *dot = strrchr(pn, '.'), *con_raw = kv_str_or(pd->spec, "concept", dot ? dot + 1 : pn);
         char con[128], con_u[128]; skl2_cid(con_raw, con, sizeof(con)); skl2_cid_upper(con_raw, con_u, sizeof(con_u));
         if (skl2_map_has(&seen_con, con_u)) skl2_fail(err, "E_DUP_DEF", pd->file, pd->line, "C policy concept collision on '%s'", con_u);
@@ -1517,7 +1550,7 @@ static void emit_policy_c99(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, co
             skl2_vec_push(&rule_c, policy_c_expr(a, err, polv->policy->rules[r].cond, &params, &tags, &tag_src, pd->file, pd->line));
         skl2_buf_printf(&body, "SKL2_INLINE Skl2Variant_%s Skl2Select_%s(", con, con);
         if (!params.len) skl2_buf_puts(&body, "void");
-        else for (size_t p = 0u; p < params.len; ++p) skl2_buf_printf(&body, "%suint32_t %s", p ? ", " : "", (const char *)params.items[p]);
+        else for (size_t p = 0u; p < params.len; ++p) skl2_buf_printf(&body, "%sint64_t %s", p ? ", " : "", (const char *)params.items[p]);
         skl2_buf_puts(&body, ") { ");
         for (size_t r = 0u; r < rule_c.len; ++r) {
             const char *cs = (const char *)rule_c.items[r], *ts = (const char *)skl2_map_get(&vmap, polv->policy->rules[r].target);
@@ -1539,9 +1572,11 @@ static void emit_policy_c99(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, co
                                 con, con, (const char *)kcases.data);
             skl2_buf_free(&kcases); }
         skl2_vec_free(&params); skl2_vec_free(&rule_c); skl2_map_free(&vmap); }
-    skl2_buf_puts(out, "typedef enum Skl2PolicyTag { ");
-    for (size_t i = 0u; i < tags.len; ++i) skl2_buf_printf(out, "%s%s = %zu", i ? ", " : "", (const char *)tags.items[i], i);
-    skl2_buf_puts(out, " } Skl2PolicyTag;\n");
+    skl2_buf_puts(out, "#ifndef SKL2_POLICY_TAG_T\n#define SKL2_POLICY_TAG_T\ntypedef int64_t Skl2PolicyTag;\n#endif\n");
+    for (size_t i = 0u; i < tags.len; ++i) {
+        const char *tn = (const char *)tags.items[i]; uint32_t tv = policy_tag_val(tn);
+        for (size_t j = 0u; j < i; ++j) if (policy_tag_val((const char *)tags.items[j]) == tv) tv = (tv + 1u) & 0x7FFFFFFFu;
+        skl2_buf_printf(out, "#ifndef %s\n#define %s %" PRId64 "ll\n#endif\n", tn, tn, (int64_t)tv); }
     if (body.len) skl2_buf_push(out, body.data, body.len);
     skl2_buf_free(&body); skl2_vec_free(&tags); skl2_map_free(&seen_con); skl2_map_free(&tag_src);
     if (!prims || !prim_count) skl2_xfree((void *)plist);
@@ -1639,7 +1674,7 @@ void skl2_emit_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *const *imag
             const char *ct = c99_param_type(k->params[p].kind);
             skl2_buf_printf(&launch_fns, ct[strlen(ct) - 1u] == '*' ? ", %sp_%s_%zu" : ", %s p_%s_%zu", ct, pnm, p);
             skl2_buf_printf(&copies, "\tmemcpy(buf + %uu, %sp_%s_%zu, %uu);\n",
-                            k->params[p].offset, strcmp(k->params[p].kind, "b8") == 0 ? "" : "&", pnm, p, k->params[p].bytes);
+                            k->params[p].offset, find_param_type(k->params[p].kind) == NULL ? "" : "&", pnm, p, k->params[p].bytes);
         }
         skl2_buf_printf(&launch_fns, ") {\n\tuint8_t buf[%u]; SparkDeviceLaunch launch; memset(buf, 0, sizeof(buf));\n", k->param_bytes ? k->param_bytes : 1u);
         if (copies.len) skl2_buf_push(&launch_fns, copies.data, copies.len);
@@ -1680,10 +1715,11 @@ void skl2_emit_embedded_c_header(Skl2Arena *a, Skl2Err *err, Skl2KernelImage *co
                                  const char *manifest, size_t manifest_len, const char *prefix, const char *arch, Skl2Buf *out) {
     const char *canon_arch = arch ? arch : "sm_121a"; (void)sklc_arch_info(arch, NULL, &canon_arch, NULL);
     char up[128], names_id[160]; skl2_cid_upper(prefix, up, sizeof(up));
-    snprintf(names_id, sizeof(names_id), "k%sNames", prefix); const char *u = "__attribute__((unused)) ";
+    snprintf(names_id, sizeof(names_id), "k%sNames", prefix); const char *u = "SKL2_UNUSED ";
     Skl2Map seen_cid = {0}; char **cids = ARENA_ARR(a, char *, count ? count : 1u);
     check_unique_cids(a, err, images, count, cids, &seen_cid); skl2_map_free(&seen_cid);
-    skl2_buf_printf(out, "#ifndef %s_EMBEDDED_H\n#define %s_EMBEDDED_H\n#include <stdint.h>\nenum %sId { ", up, up, prefix);
+    skl2_buf_printf(out, "#ifndef %s_EMBEDDED_H\n#define %s_EMBEDDED_H\n#include <stddef.h>\n#include <stdint.h>\n"
+        "#ifndef SKL2_UNUSED\n#if defined(__GNUC__) || defined(__clang__)\n#define SKL2_UNUSED __attribute__((unused))\n#else\n#define SKL2_UNUSED\n#endif\n#endif\nenum %sId { ", up, up, prefix);
     for (size_t i = 0u; i < count; ++i) skl2_buf_printf(out, "%s_%s = %zu, ", up, cids[i], i);
     skl2_buf_printf(out, "%s_COUNT = %zu };\n", up, count); emit_name_array(out, u, names_id, images, count);
     emit_hex_decl(out, u, prefix, "Cubin", cubin, cubin_len, 0);
