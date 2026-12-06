@@ -388,7 +388,7 @@ instantiate glm52_kvb_chain_tpl<1, 8, 128, 1> as glm52_kv_b_value_chain_r8;
     shared u32 s_x[2048]; acqbulk(); reg u32 row = ctaid_x(); if (row >= rows) { preexit(); return; } reg u32 tid = tid_x(); reg u32 lane = lane_id(); reg u32 vecs = hidden >> 3;
     for (reg u32 c = tid; c < vecs; c += 128) { sts128(s_x, c << 2, ldg128_persist(ptr_add(ptr_add(act, row, hidden << 1), c, 16))); } barrier();
     for (reg u32 n = warp_id(); n < out_dim; n += 4) {
-        reg u64 w4 = ptr_add(weight, n, hidden << 1); reg f32 acc = 0.0f; for (reg u32 c = lane; c < vecs; c += 32) { bf16_dot8_seq_acc(acc, lds128(s_x, c << 2), ldg128_persist(ptr_add(w4, c, 16))); } warp_sum_down(acc);
+        reg u64 w4 = ptr_add(weight, n, hidden << 1); reg f32 acc = 0.0f; pipeline(3) for (reg u32 c = lane; c < vecs; c += 32) { reg u32x4 wv = ldg128_stream(ptr_add(w4, c, 16)); bf16_dot8_seq_acc(acc, lds128(s_x, c << 2), wv); } warp_sum_down(acc);
         if (lane == 0) { stg16(ptr_add(out_bf16, row * out_dim + n, 2), f32_to_bf16(acc)); } }
     preexit();
 }

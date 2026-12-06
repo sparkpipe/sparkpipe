@@ -108,7 +108,7 @@ static inline SparkStatus MotifHyperNorm(MotifState *state, MotifFrame *frame, u
 	float *partials = (float *)state->snapshot;
 	if ( !fn || !nw || !LmIsAligned16(fn) || !LmIsAligned16(state->streams) || !LmIsAligned16(partials) || !LmIsAligned32(nw) || !LmIsAligned16(state->normed) )
 		return MotifCheck(LM_LAUNCH_ERR_SHAPE, "hc finish norm", layer);
-	if ( MotifSkl2_g5n_hc_multi_dot24_plain(8u, row_tiles, 1u, 0u, 1u, frame->stream, state->streams, 0, 0, 0, 0, fn, partials, rows) != SPARK_GPU_SUCCESS )
+	if ( MotifSkl2_g5n_hc_multi_dot24_plain(24u, row_tiles, 1u, 0u, 1u, frame->stream, state->streams, 0, 0, 0, 0, fn, partials, rows) != SPARK_GPU_SUCCESS )
 		return MotifCheck(LM_LAUNCH_ERR_LAUNCH, "hc dot", layer);
 	if ( MotifSkl2_motif_hc_finish_norm_256(rows, 1u, 1u, 0u, 1u, frame->stream, partials, state->streams, attn ? w->hc_attn_scale : w->hc_ffn_scale, attn ? w->hc_attn_base : w->hc_ffn_base, state->hc_post, state->hc_comb, nw, state->normed, rows) != SPARK_GPU_SUCCESS )
 		return MotifCheck(LM_LAUNCH_ERR_LAUNCH, "hc finish norm", layer);
