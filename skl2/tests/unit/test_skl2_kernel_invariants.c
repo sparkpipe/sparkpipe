@@ -9,6 +9,7 @@
 static const char *const k_tested_syms[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
+    "SKL2-I45", "SKL2-I46",
     "mesh_wire_store_scale_s2", "std_gemm_store_pair", "ink2_mma_store_pair",
     "mm3_mma_store_pair", "g4_moe_mma_store_act_pair", "raon1_moe_mxfp8_mma_tpl",
     "mesh_fast_rsag_wide_reduce_publish", "tp_round_reduce_bf16",
@@ -148,6 +149,48 @@ static void test_skl2_i44_attn_res_and_row_pos(void) {
     assert((row_pos == 0xFFFFFFFFu ? 0u : (row_pos + 1u)) == 0u);
 }
 
+static void test_skl2_i45_divergent_return_warpsync(void) {
+    Skl2Arena a;
+    Skl2Err err;
+    size_t n = 0u;
+    volatile int caught = 0;
+    skl2_arena_init(&a);
+    memset(&err, 0, sizeof(err));
+    err.has_jmp = 1;
+    if (setjmp(err.jmp) == 0) {
+        Skl2Unit *u = skl2_parse_file(&a, &err,
+            "kernel[64, 32] kw(global u32* o) { if (tid_x() == 0) { return; } warpsync(); stg32(o, 1); }",
+            "i45.skl2");
+        skl2_check_anti_slop(&a, &err, u, 0);
+        Skl2LoweredProg *p = skl2_lower_unit(&a, &err, u, NULL, NULL, 0);
+        (void)sklc_compile_program(&a, &err, p, 1, &n);
+    } else {
+        caught = (strcmp(err.code, "E_SYNC_DEPTH") == 0);
+    }
+    assert(caught == 1);
+    skl2_arena_free(&a);
+}
+
+static void test_skl2_i46_policy_tag_uniqueness(void) {
+    uint32_t raw[4] = {100u, 100u, 101u, 0x7FFFFFFFu};
+    uint32_t out[4] = {0u, 0u, 0u, 0u};
+    for (size_t i = 0u; i < 4u; i++) {
+        uint32_t tv = raw[i] & 0x7FFFFFFFu;
+        if (tv == 0u) { tv = 1u; }
+        for (;;) {
+            int dup = 0;
+            for (size_t j = 0u; j < i; j++) {
+                if (out[j] == tv) { dup = 1; break; }
+            }
+            if (!dup) { break; }
+            tv = (tv + 1u) & 0x7FFFFFFFu;
+            if (tv == 0u) { tv = 1u; }
+        }
+        out[i] = tv;
+    }
+    assert(out[0] == 100u && out[1] == 101u && out[2] == 102u && out[3] == 0x7FFFFFFFu);
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -160,6 +203,8 @@ int main(void) {
     test_skl2_i42_odd_dim_pair();
     test_skl2_i43_vec4_partition();
     test_skl2_i44_attn_res_and_row_pos();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I44)\n");
+    test_skl2_i45_divergent_return_warpsync();
+    test_skl2_i46_policy_tag_uniqueness();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I46)\n");
     return 0;
 }

@@ -18,6 +18,7 @@ for src in \
 done
 ar rcs "$TMP_DIR/libskl2_test.a" "$TMP_DIR"/*.o
 for suite in \
+    "$ROOT/skl2/tests/proofs/proof_skl2_frontend_and_lowering.c" \
     "$ROOT/skl2/tests/proofs/proof_skl2_isa_encoding.c" \
     "$ROOT/skl2/tests/proofs/proof_skl2_abi_and_containers.c" \
     "$ROOT/skl2/tests/proofs/proof_skl2_kernel_invariants.c" \
