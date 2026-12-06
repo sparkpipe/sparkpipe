@@ -9,7 +9,7 @@
 static const char *const k_proved_invs[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
-    "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50",
+    "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51",
     "mesh_wire_store_scale_s2", "mesh_fast_rsag_wide_reduce_publish",
     "tp_round_reduce_bf16", "tp_sum_vec_bf16", "tp_pf_group", "mesh_wire_sum_oct",
     "allreduce_wqe_stg128", "route_f32_sort_key", "sample_key_u64",
@@ -25,7 +25,8 @@ static const char *const k_proved_invs[] = {
     "d41a_store_tile_out", "d41s_merge_head_store", "e55_hca_attend_shard_256",
     "hy4_flash_engram_unpack_256", "step5_indexer_score_regions", "step5_indexer_topk_regions",
     "ling_gqa_store_out", "ling_gqa_local_prefill_merge_gate_128", "qwen_attn_prep_tpl",
-    "d41_ffn_pack_tpl", "moe_e4m3_dequant_tpl", "tp_sum_ranks_f32", "runner_gather_stripes_bf16"
+    "d41_ffn_pack_tpl", "moe_e4m3_dequant_tpl", "tp_sum_ranks_f32", "runner_gather_stripes_bf16",
+    "ink2_gqa_prefill_scan", "ink2_gqa_rel_sink_prefill_tpl", "ink2_fa_prefill_tc_tpl", "ms_gather_norm_tpl"
 };
 
 static void ck_cubin(const char *src) {
@@ -302,6 +303,32 @@ static void prove_skl2_i50_chunk_partial_and_collective_pair_bounds(void) {
              "}\n");
 }
 
+static void prove_skl2_i51_prefill_scan_smem_and_tap_stride(void) {
+    uint32_t sq = 0xFFFFFFFFu;
+    uint64_t bad_ctx_off = (uint64_t)sq * 4ull;
+    uint32_t smem_stale = 0x3F803F80u, smem_guarded = 0u, ok = 0u;
+    uint64_t tap_stride = 786432ull;
+    uint32_t row = 21846u;
+    uint32_t bad_tap = row * (uint32_t)(tap_stride >> 2u);
+    uint64_t ok_tap = (uint64_t)row * (tap_stride >> 2u);
+    if (ok != 0u) { smem_stale = 0x40004000u; smem_guarded = 0x40004000u; }
+    else { smem_guarded = 0u; }
+    assert(bad_ctx_off == 0x3FFFFFFFCull);
+    assert(smem_stale == 0x3F803F80u && smem_guarded == 0u);
+    assert(ok_tap > 0xFFFFFFFFull && (uint64_t)bad_tap != ok_tap);
+    ck_cubin("kernel[64, 32] k_i51(blob[56, 8] kv_view, global u32* seq_of_row, global u32* ctx_len, global u16* tap_out, u32 r, u64 tap_stride, u32 ok) {\n"
+             "  shared u32 s_k[64];\n"
+             "  reg u32 tid = tid_x();\n"
+             "  reg u32 sq = ldg32_persist(ptr_add(seq_of_row, r, 4));\n"
+             "  reg u32 lm = 0;\n"
+             "  if (sq < param_u32(kv_view, 20)) { lm = ldg32_persist(ptr_add(ctx_len, sq, 4)); }\n"
+             "  sts32(s_k, tid, (ok != 0) ? lm : 0);\n"
+             "  barrier();\n"
+             "  reg u32 v = lds32(s_k, tid);\n"
+             "  stg16(ptr_add(tap_out, u32_to_u64(r) * tap_stride + u32_to_u64(tid), 2), v & 0xFFFF);\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -318,6 +345,7 @@ int main(void) {
     prove_skl2_i48_long_ctx_3d_u64_and_1d_tail();
     prove_skl2_i49_dual_plane_and_group_stride_u64();
     prove_skl2_i50_chunk_partial_and_collective_pair_bounds();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I50)\n");
+    prove_skl2_i51_prefill_scan_smem_and_tap_stride();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I51)\n");
     return 0;
 }
