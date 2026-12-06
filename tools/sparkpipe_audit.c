@@ -968,19 +968,25 @@ typedef struct SaSizeCounts
     uint64_t tools;
 } SaSizeCounts;
 
-static uint64_t SaCountFileLines(const char *path)
+static uint64_t SaCountFileLines(const char *path, size_t *fails)
 {
     int fd = open(path, O_RDONLY);
     uint8_t chunk[32768];
     uint64_t lines = 0u;
     bool non_empty = false;
     uint8_t last = '\n';
-    if (fd < 0) return 0u;
+    if (fd < 0) { if (fails != 0) *fails += 1u; return 0u; }
     for (;;)
     {
         ssize_t n = read(fd, chunk, sizeof(chunk));
         ssize_t i;
-        if (n <= 0) break;
+        if (n < 0)
+        {
+            if (errno == EINTR) continue;
+            if (fails != 0) *fails += 1u;
+            break;
+        }
+        if (n == 0) break;
         non_empty = true;
         for (i = 0; i < n; ++i)
         {
@@ -1020,7 +1026,7 @@ static void SaWalkSize(const char *root, const char *rel_dir, SaSizeCounts *coun
                  (strcmp(ent->d_name, "Makefile") == 0 ||
                   SaHasAnySuffix(ent->d_name, SA_SIZE_SUFFIXES, sizeof(SA_SIZE_SUFFIXES) / sizeof(SA_SIZE_SUFFIXES[0]))))
         {
-            uint64_t n = SaCountFileLines(child_full);
+            uint64_t n = SaCountFileLines(child_full, fails);
             if (strncmp(child_rel, "skl2/", strlen("skl2/")) == 0) counts->skl2 += n;
             else if (strncmp(child_rel, "tools/", strlen("tools/")) == 0) counts->tools += n;
             else if (strncmp(child_rel, "runtime/device/nvrm/vendor/", strlen("runtime/device/nvrm/vendor/")) == 0) counts->vendor += n;

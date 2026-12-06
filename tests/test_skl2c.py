@@ -6617,7 +6617,332 @@ def test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_window_regressions():
         subprocess.run([str(probe_bin)], cwd=str(ROOT), check=True)
 
 
+def test_wave8_sass_dedup_prmt_shf_and_issue_regressions():
+    src = """
+kernel[32, 32] k_w8_peepholes(global u32* out, u32 x, f32 fx, f32 fy, f32 fz) {
+    reg u32 idp = prmt_i(x, 0u, 0x3210u);
+    reg u32 shp = prmt_i(x << 8u, 0u, 0x1230u);
+    reg u32 msh = ((x << 5u) & 0xFFE0u) >> 5u;
+    reg u32 cst = prmt_i(0x11223344u, 0x55667788u, 0x4051u);
+    reg f32 p1 = (-fx) * (-fy);
+    reg f32 p2 = fma(-fx, -fy, fz);
+    if (lane_id() == 0u) {
+        stg32(ptr_add(out, 0, 4), idp ^ shp ^ msh ^ cst);
+        stg32(ptr_add(out, 1, 4), f32_as_u32(p1 + p2));
+    }
+}
+"""
+    secs, _ = compile_src(src)
+    ins = dict(secs)[".text.k_w8_peepholes"]
+    prmts = [((lo >> 32) & 0xFFFF) for lo, _ in ins if (lo & 0xFFFF) == 0x7816]
+    assert prmts == [0x0124], f"expected single folded PRMT_I 0x0124, got {[hex(p) for p in prmts]}"
+    assert not any((lo & 0xFFFF) == 0x7819 for lo, _ in ins), "expected zero SHF_L_I / SHF_R_I after PRMT + LOP3 folds"
+    assert not any((lo & 0xFFFF) == 0x7812 and ((lo >> 32) & 0xFFFFFFFF) == 0x80000000 for lo, _ in ins), (
+        "(-fx)*(-fy) and fma(-fx,-fy,fz) must cancel fneg signs without LOP3_I ^0x80000000"
+    )
+    gw8 = bytearray(64)
+    cbw8 = bytearray(0x400)
+    xv = 0xA1B2C3D4
+    struct.pack_into("<QIfff", cbw8, 0x380, 0, xv, 2.5, -1.5, 0.75)
+    sim_sm121_lane(ins, 0, cbw8, gw8)
+    b_sh = [(xv << 8) & 0xFF, ((xv << 8) >> 8) & 0xFF, ((xv << 8) >> 16) & 0xFF, ((xv << 8) >> 24) & 0xFF, 0, 0, 0, 0]
+    exp_shp = b_sh[0] | (b_sh[3] << 8) | (b_sh[2] << 16) | (b_sh[1] << 24)
+    exp_cst = 0x33 | (0x77 << 8) | (0x44 << 16) | (0x88 << 24)
+    exp_u = xv ^ exp_shp ^ (xv & 0x7FF) ^ exp_cst
+    assert struct.unpack_from("<I", gw8, 0)[0] == exp_u
+    got_f = struct.unpack_from("<f", gw8, 4)[0]
+    assert abs(got_f - ((2.5 * -1.5) + (2.5 * -1.5 + 0.75))) < 1e-5
+
+    from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
+    ensure_skl2_embedded(DEFAULT_SKL2_HEADERS)
+    for tgt in (
+        "build/libsparkpipe_core.a",
+        "build/libsparkpipe_runtime.a",
+        "build/libsparkpipe_model_common.a",
+        "build/sparkpipe_telemetryd",
+        "build/sparkpipe_tokenize_prompt",
+    ):
+        if not (ROOT / tgt).is_file():
+            subprocess.run(["make", "-j4", tgt], cwd=str(ROOT), check=True)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-wave8-") as td:
+        tdp = pathlib.Path(td).resolve()
+        r_tel_ok = subprocess.run(
+            [str(ROOT / "build" / "sparkpipe_telemetryd"), "--once", "--interval", "1e-320", "--duration", "1e-9999"],
+            cwd=str(ROOT), capture_output=True, text=True, check=False,
+        )
+        assert r_tel_ok.returncode == 0, r_tel_ok.stderr
+        for bad_args in (["--once", "--duration", "-1e-9999"], ["--once", "--interval", "1e9999"]):
+            r_tel_bad = subprocess.run(
+                [str(ROOT / "build" / "sparkpipe_telemetryd"), *bad_args],
+                cwd=str(ROOT), capture_output=True, text=True, check=False,
+            )
+            assert r_tel_bad.returncode == 2, (bad_args, r_tel_bad.returncode)
+
+        tok_json = tdp / "mini_tok.json"
+        tok_json.write_text(
+            '{"model":{"type":"BPE","vocab":{"a":0,"b":1,"c":2},"merges":[]}}',
+            encoding="utf-8",
+        )
+        for bad_id in ("-1", "\t-1", "4294967296", "999999999999999999999999", "1,2x"):
+            r_tok_bad = subprocess.run(
+                [str(ROOT / "build" / "sparkpipe_tokenize_prompt"), "--tokenizer-json", str(tok_json), "--decode-ids", bad_id],
+                cwd=str(ROOT), capture_output=True, text=True, check=False,
+            )
+            assert r_tok_bad.returncode == 1 and "invalid_decode_id" in r_tok_bad.stderr, (bad_id, r_tok_bad.returncode, r_tok_bad.stderr)
+        r_tok_ok = subprocess.run(
+            [str(ROOT / "build" / "sparkpipe_tokenize_prompt"), "--tokenizer-json", str(tok_json), "--decode-ids", "0, 2, 1"],
+            cwd=str(ROOT), capture_output=True, text=True, check=False,
+        )
+        assert r_tok_ok.returncode == 0 and r_tok_ok.stdout == "acb", (r_tok_ok.returncode, r_tok_ok.stdout, r_tok_ok.stderr)
+
+        cc_base = [
+            host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'build'}",
+            f"-I{ROOT / 'deployment' / 'include'}", f"-I{ROOT / 'deployment' / 'src'}",
+            f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+        ]
+
+        probe_host = tdp / "probe_host.c"
+        probe_host_bin = tdp / "probe_host"
+        probe_host.write_text(
+            '#include "runtime/device/host/device_host.c"\n'
+            "#include <assert.h>\n"
+            "SparkStatus SparkDeviceRecordError(SparkStatus s, const char *op, const char *own, int err, const char *msg) {\n"
+            "    (void)op; (void)own; (void)err; (void)msg; return s;\n"
+            "}\n"
+            "int main(void) {\n"
+            "    uint64_t gran = 0u;\n"
+            "    assert(SparkDeviceBackendMemoryGranularity(0u, &gran) == SPARK_STATUS_OK && gran == 4096u);\n"
+            "    assert(HostRound(1u) == 4096u && HostAligned(4096u) == 1u && HostAligned(17u) == 0u);\n"
+            "    HostRanges hr = {0, 0x80000000u, 0x80000000u};\n"
+            "    assert(HostRangeAdd(&hr, 4096u, 4096u) == 0u);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run([*cc_base, str(probe_host), "-o", str(probe_host_bin)], cwd=str(ROOT), check=True)
+        subprocess.run([str(probe_host_bin)], cwd=str(ROOT), check=True)
+
+        probe_main = tdp / "probe_w8.c"
+        probe_main_bin = tdp / "probe_w8"
+        probe_main.write_text(
+            "#include <assert.h>\n"
+            "#include <fcntl.h>\n"
+            "#include <stdio.h>\n"
+            "#include <string.h>\n"
+            "#include <sys/socket.h>\n"
+            "#include <unistd.h>\n"
+            '#include "spark_filesystem.h"\n'
+            '#include "sparkpipe/spark_release.h"\n'
+            '#include "sparkpipe/spark_score_dump.h"\n'
+            '#include "sparkpipe/spark_sha256.h"\n'
+            "#define SparkTpLaunchMeshRoundLoop W8_MeshRoundLoop\n"
+            "#define SparkTpLaunchMeshCopyDown W8_MeshCopyDown\n"
+            "#define SparkTpLaunchMeshTree W8_MeshTree\n"
+            "#define SparkTpLaunchMeshSeqPad W8_MeshSeqPad\n"
+            "#define SparkTpLaunchMeshPublish W8_MeshPublish\n"
+            "#define SparkTpLaunchMeshWait W8_MeshWait\n"
+            "#define SparkTpMeshHardwarePrepare W8_MeshHwPrep\n"
+            "#define SparkTpLaunchMeshHardware W8_MeshHw\n"
+            "#define SparkTpLaunchMeshGuard W8_MeshGuard\n"
+            '#include "sparkpipe/spark_tp_mesh_kernels.h"\n'
+            '#define SPARK_FAMILY(name) W8Test_##name\n'
+            '#define SPARK_FAMILY_CONST(name) W8TEST_##name\n'
+            'static const char W8TEST_MODULE_TAG[] = "w8test";\n'
+            "static SparkStatus SparkStageModuleCudaStatus(const char *t, SparkGpuError e, const char *w) {\n"
+            "    (void)t; (void)w; return e == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;\n"
+            "}\n"
+            '#include "sparkpipe/family/module/spark_module_combine.h"\n'
+            "#define main draftd_unused_main\n"
+            '#include "node/draftd.c"\n'
+            "#undef main\n"
+            "int main(int argc, char **argv) {\n"
+            "    assert(argc == 2);\n"
+            "    const char *dir = argv[1];\n"
+            "    assert(SparkTpGrid256(0xFFFFFF80u) == 65535u);\n"
+            "    uint64_t a0 = 0, a1 = 0; const void *bad_srcs[2] = { &a0, 0 };\n"
+            "    assert(SparkTpLaunchSumRanksF32(0, &a1, bad_srcs, 2u, 4u) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    const void *mis_srcs[2] = { (const void *)(uintptr_t)4u, (const void *)(uintptr_t)6u };\n"
+            "    assert(SparkTpLaunchSumRanksF32(0, (void *)(uintptr_t)3u, mis_srcs, 2u, 4u) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    const void *ok_srcs[2] = { &a0, &a0 };\n"
+            "    assert(W8Test_ModuleCombineFusedBf16(0, &a1, ok_srcs, 2u, 524288u, 8192u, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "\n"
+            "    char sd_dir[512], t2_in[512], t2_blk[512], sc_p[512];\n"
+            "    snprintf(sd_dir, sizeof(sd_dir), \"%s/sd\", dir);\n"
+            "    snprintf(t2_in, sizeof(t2_in), \"%s/tier2_table.bin\", dir);\n"
+            "    snprintf(t2_blk, sizeof(t2_blk), \"%s/tier2.r00.bin\", sd_dir);\n"
+            "    snprintf(sc_p, sizeof(sc_p), \"%s/score.r00.bin\", sd_dir);\n"
+            "    assert(SparkCreateDirectories(sd_dir) == SPARK_STATUS_OK);\n"
+            "    SparkScoreDumpProbeHeader th = { {'S','P','T','I','E','R','2','1'}, 1u, 0u, 0u };\n"
+            "    assert(SparkWriteEntireFile(t2_in, (const char *)&th, sizeof(th)) == SPARK_STATUS_OK);\n"
+            "    assert(SparkWriteEntireFile(t2_blk, \"x\", 1u) == SPARK_STATUS_OK);\n"
+            "    SparkScoreDumpConfig sdc = {0};\n"
+            "    sdc.directory = sd_dir; sdc.tier2_path = t2_in; sdc.tp_degree = 1u;\n"
+            "    sdc.vocabulary = 128u; sdc.hidden_dimension = 16u; sdc.slot_count = 2u; sdc.position_count = 8u;\n"
+            "    SparkScoreDumpWriter sdw;\n"
+            "    assert(SparkScoreDumpOpen(&sdc, &sdw) == SPARK_STATUS_DUPLICATE);\n"
+            "    assert(!SparkPathExists(sc_p));\n"
+            "    assert(unlink(t2_blk) == 0);\n"
+            "    assert(SparkScoreDumpOpen(&sdc, &sdw) == SPARK_STATUS_OK);\n"
+            "    assert(SparkScoreDumpClose(&sdw) == SPARK_STATUS_OK);\n"
+            "\n"
+            "    char r_src[512], r_dst[512], f_bin[512], f_pack[512], h_bin[SPARK_SHA256_HEX_BYTES], h_pack[SPARK_SHA256_HEX_BYTES];\n"
+            "    snprintf(r_src, sizeof(r_src), \"%s/rel_src\", dir);\n"
+            "    snprintf(r_dst, sizeof(r_dst), \"%s/rel_dst\", dir);\n"
+            "    snprintf(f_bin, sizeof(f_bin), \"%s/bin/residentd\", r_src);\n"
+            "    snprintf(f_pack, sizeof(f_pack), \"%s/pack/m.pack\", r_src);\n"
+            "    assert(SparkCreateDirectories(r_src) == SPARK_STATUS_OK);\n"
+            "    assert(SparkReleaseEnsureParentDirectory(f_bin) == SPARK_STATUS_OK);\n"
+            "    assert(SparkReleaseEnsureParentDirectory(f_pack) == SPARK_STATUS_OK);\n"
+            "    assert(SparkWriteEntireFile(f_bin, \"v1\", 2u) == SPARK_STATUS_OK);\n"
+            "    assert(SparkWriteEntireFile(f_pack, \"packdata\", 8u) == SPARK_STATUS_OK);\n"
+            "    assert(SparkSha256File(f_bin, h_bin) == SPARK_STATUS_OK);\n"
+            "    assert(SparkSha256File(f_pack, h_pack) == SPARK_STATUS_OK);\n"
+            "    SparkReleaseManifest man;\n"
+            "    SparkReleaseManifestInitialize(&man);\n"
+            "    snprintf(man.install_root, sizeof(man.install_root), \"%s/{host}\", r_dst);\n"
+            "    man.file_count = 2u;\n"
+            "    snprintf(man.files[0].path, sizeof(man.files[0].path), \"bin/residentd\");\n"
+            "    memcpy(man.files[0].sha256, h_bin, sizeof(h_bin));\n"
+            "    man.files[0].bytes = 2u;\n"
+            "    man.files[0].flags = SPARK_RELEASE_FILE_FLAG_EXECUTABLE | SPARK_RELEASE_FILE_FLAG_RESTART_ON_CHANGE | SPARK_RELEASE_FILE_FLAG_RESIDENT_RELOAD_BOUNDARY;\n"
+            "    snprintf(man.files[1].path, sizeof(man.files[1].path), \"pack/m.pack\");\n"
+            "    memcpy(man.files[1].sha256, h_pack, sizeof(h_pack));\n"
+            "    man.files[1].bytes = 999u;\n"
+            "    man.files[1].flags = SPARK_RELEASE_FILE_FLAG_CUDA_PACK;\n"
+            "    man.role_count = 1u;\n"
+            "    snprintf(man.roles[0].name, sizeof(man.roles[0].name), \"svc_{host}\");\n"
+            "    snprintf(man.roles[0].command, sizeof(man.roles[0].command), \"bin/{role}\");\n"
+            "    SparkReleaseNodeIdentity id;\n"
+            "    SparkReleaseNodeIdentityInitialize(&id);\n"
+            "    snprintf(id.host, sizeof(id.host), \"node7\");\n"
+            "    SparkReleaseResolvedRole rrole;\n"
+            "    assert(SparkReleaseResolveRole(&man, &id, &man.roles[0], &rrole) == SPARK_STATUS_OK);\n"
+            "    assert(strstr(rrole.command, \"/node7/bin/svc_{host}\") != 0);\n"
+            "    SparkReleaseSyncResult sres;\n"
+            "    assert(SparkReleaseSyncFilesFromDirectory(&man, r_src, r_dst, &sres) == SPARK_STATUS_HASH_MISMATCH);\n"
+            "    man.files[1].bytes = 8u;\n"
+            "    assert(SparkReleaseSyncFilesFromDirectory(&man, r_src, r_dst, &sres) == SPARK_STATUS_OK);\n"
+            "    assert((sres.action_flags & SPARK_RELEASE_ACTION_FLAG_RESTART_REQUIRED) != 0u);\n"
+            "    assert((sres.action_flags & SPARK_RELEASE_ACTION_FLAG_RESIDENT_CACHE_REUSE_ALLOWED) == 0u);\n"
+            "    assert(SparkReleaseSyncFilesFromDirectory(&man, r_src, r_dst, &sres) == SPARK_STATUS_OK);\n"
+            "    assert((sres.action_flags & SPARK_RELEASE_ACTION_FLAG_RESTART_REQUIRED) == 0u);\n"
+            "    assert((sres.action_flags & SPARK_RELEASE_ACTION_FLAG_RESIDENT_CACHE_REUSE_ALLOWED) != 0u);\n"
+            "\n"
+            "    assert(DraftdStartsWith(0, 0u, 0, 0u) == 1u);\n"
+            "    DraftdReplay rep = {0}; DraftdStream st_buf[4] = {0}; SparkDraftBridgeNode ans_buf[3] = {0};\n"
+            "    rep.streams = st_buf; rep.capacity = 4u; rep.confidence = 0.5f;\n"
+            "    assert(DraftdLearn(&rep, 7u, 0, 0u) == SPARK_STATUS_OK);\n"
+            "    uint32_t seq3[3] = {10u, 20u, 30u};\n"
+            "    assert(DraftdLearn(&rep, 7u, seq3, 3u) == SPARK_STATUS_OK);\n"
+            "    DraftdLane dlane = {0}; dlane.replay = rep; dlane.answer_nodes = ans_buf; dlane.max_nodes = 3u;\n"
+            "    SparkDraftServerRequest dreq = {0}; dreq.anchor_token_id = 99u; dreq.depth = 8u; dreq.node_capacity = 0u;\n"
+            "    DraftdPropose(&dlane, &dreq);\n"
+            "    assert(dlane.answer_status == SPARK_DRAFT_BRIDGE_SERVER_STATUS_BAD_REQUEST && dlane.answer_count == 0u);\n"
+            "    dreq.sampling = (SparkRowSampling){0};\n"
+            "    uint64_t rkey = DraftdRuleKey(&dreq.sampling);\n"
+            "    assert(DraftdLearn(&dlane.replay, rkey, seq3, 3u) == SPARK_STATUS_OK);\n"
+            "    dreq.node_capacity = 100u;\n"
+            "    DraftdPropose(&dlane, &dreq);\n"
+            "    assert(dlane.answer_status == SPARK_DRAFT_BRIDGE_SERVER_STATUS_OK && dlane.answer_count == 3u);\n"
+            "    for (uint32_t i = 0u; i < dlane.replay.count; ++i) free(dlane.replay.streams[i].tokens);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                *cc_base, f"-I{ROOT / 'tests' / 'cuda_stub'}",
+                "-DLM_GPU_LAUNCH_ACTIVE", "-DSPARKPIPE_SKL2_HOST_LAUNCH",
+                str(probe_main),
+                str(ROOT / "src" / "spark_score_dump.c"),
+                str(ROOT / "deployment" / "src" / "spark_release.c"),
+                str(ROOT / "runtime" / "device" / "device.c"),
+                str(ROOT / "runtime" / "device" / "program.c"),
+                str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+                str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+                str(ROOT / "build" / "libsparkpipe_model_common.a"),
+                str(ROOT / "build" / "libsparkpipe_runtime.a"),
+                str(ROOT / "build" / "libsparkpipe_core.a"),
+                "-ldl", "-lm", "-o", str(probe_main_bin),
+            ],
+            cwd=str(ROOT), check=True,
+        )
+        subprocess.run([str(probe_main_bin), str(tdp)], cwd=str(ROOT), check=True)
+
+        probe_api = tdp / "probe_api.c"
+        probe_api_bin = tdp / "probe_api"
+        probe_api.write_text(
+            "#include <assert.h>\n"
+            "#include <string.h>\n"
+            "#include <sys/socket.h>\n"
+            "#include <unistd.h>\n"
+            "#define main model_api_unused_main\n"
+            '#include "node/model_api.c"\n'
+            "#undef main\n"
+            "int main(void) {\n"
+            "    int sv[2]; char m[16], p[64], *body = 0, *base = 0; uint32_t blen = 0u; char rbuf[1024];\n"
+            "    const char *te_req = \"POST /v1/completions HTTP/1.1\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n0\\r\\n\\r\\n\";\n"
+            "    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);\n"
+            "    assert(write(sv[0], te_req, strlen(te_req)) == (ssize_t)strlen(te_req));\n"
+            "    close(sv[0]);\n"
+            "    assert(read_http_request(sv[1], m, sizeof(m), p, sizeof(p), &body, &base, &blen) == 0);\n"
+            "    close(sv[1]);\n"
+            "\n"
+            "    const char *dup_cl = \"POST /v1/completions HTTP/1.1\\r\\nContent-Length: 2\\r\\nContent-Length: 2\\r\\n\\r\\n{}\";\n"
+            "    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);\n"
+            "    assert(write(sv[0], dup_cl, strlen(dup_cl)) == (ssize_t)strlen(dup_cl));\n"
+            "    close(sv[0]);\n"
+            "    assert(read_http_request(sv[1], m, sizeof(m), p, sizeof(p), &body, &base, &blen) == 0);\n"
+            "    close(sv[1]);\n"
+            "\n"
+            "    ApiOutputVocabulary = 1024u;\n"
+            "    char bad_pti[] = \"{\\\"prompt\\\":\\\"hello\\\",\\\"prompt_token_ids\\\":\\\"bad\\\"}\";\n"
+            "    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);\n"
+            "    handle_completion(sv[1], bad_pti, (uint32_t)strlen(bad_pti), 0);\n"
+            "    close(sv[1]);\n"
+            "    ssize_t rn = read(sv[0], rbuf, sizeof(rbuf) - 1u);\n"
+            "    assert(rn > 0); rbuf[rn] = '\\0'; close(sv[0]);\n"
+            "    assert(strstr(rbuf, \"HTTP/1.1 400 Error\") != 0 && strstr(rbuf, \"invalid_prompt_token_ids\") != 0);\n"
+            "\n"
+            "    HaveSidecar = 1; Sidecar.maximum_token_text_bytes = 65536u;\n"
+            "    ApiRequest oreq; memset(&oreq, 0, sizeof(oreq));\n"
+            "    oreq.output_token_count = 65536u; oreq.tokens_json = \"\"; oreq.tokens_json_len = 0u;\n"
+            "    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);\n"
+            "    api_send_completion(sv[1], &oreq, 0);\n"
+            "    close(sv[1]);\n"
+            "    rn = read(sv[0], rbuf, sizeof(rbuf) - 1u);\n"
+            "    assert(rn > 0); rbuf[rn] = '\\0'; close(sv[0]);\n"
+            "    assert(strstr(rbuf, \"HTTP/1.1 500 Error\") != 0);\n"
+            "\n"
+            "    Sidecar.maximum_token_text_bytes = 0x20000000u;\n"
+            "    ApiStream ast;\n"
+            "    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);\n"
+            "    assert(api_stream_open(sv[1], &ast, &oreq) == 0);\n"
+            "    close(sv[0]); close(sv[1]);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                *cc_base,
+                "-DSPARK_BUILD_COMMIT=\"test\"", "-DSPARK_BUILD_BACKEND=\"nvrm\"", "-DSPARK_BUILD_KERNEL_PROVIDER=\"skl2\"",
+                str(probe_api),
+                str(ROOT / "build" / "libsparkpipe_runtime.a"),
+                str(ROOT / "build" / "libsparkpipe_model_common.a"),
+                str(ROOT / "build" / "libsparkpipe_core.a"),
+                "-ldl", "-lpthread", "-lm", "-o", str(probe_api_bin),
+            ],
+            cwd=str(ROOT), check=True,
+        )
+        subprocess.run([str(probe_api_bin)], cwd=str(ROOT), check=True)
+
+
 def main():
+    test_wave8_sass_dedup_prmt_shf_and_issue_regressions()
     test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_regressions = test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_window_regressions
     test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_regressions()
     test_wave6_sass_cse_nvrm_prefill_and_pack_regressions()
