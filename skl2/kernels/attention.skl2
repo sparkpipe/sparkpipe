@@ -904,11 +904,11 @@ macro d41a_store_tile_out(WITH_CODES, USE_ROPE_TABLE, qt, row, rows, g_row, wid,
     unroll (hi = 0..2) {
         reg u32 q = (lane >> 2) + (hi << 3); reg f32 kept = dyn_lds32_f32(D41A_RESC_W + (qt << 4) + q); reg f32 div_v = dyn_lds32_f32(D41A_DENOM_W + (qt << 4) + q); reg f32 inv_d = 0.0f; rcp_nr1_f32(div_v, inv_d);
         if (WITH_CODES == 0 || (codes_p[0] | codes_p[1]) == 0) {
-            reg u64 dst = ptr_add(output_p, ((row << 4) + q) * 512 + (wid << 6) + ((lane & 3) << 1), 2);
+            reg u64 dst = ptr_add(output_p, mul_wide_u32((row << 4) + q, 512) + u32_to_u64((wid << 6) + ((lane & 3) << 1)), 2);
             unroll (f = 0..8) { reg f32 o0 = 0.0f; reg f32 o1 = 0.0f; div_nr1_f32(fma(acc[qt * 8 + f][hi * 2], kept, 0.0f), div_v, inv_d, o0); div_nr1_f32(fma(acc[qt * 8 + f][hi * 2 + 1], kept, 0.0f), div_v, inv_d, o1); stg32(ptr_add(dst, f << 3, 2), pack_bf16x2(o0, o1)); }
         } else if constexpr (WITH_CODES == 1) {
             reg u32 grp = 0; reg u32 qg = 0; u32_divmod(q, group_heads, grp, qg); reg u32 width = group_heads << 9; reg u32 bcol = (qg << 9) + (wid << 6);
-            reg u32 ng = 0; reg u32 nr = 0; u32_divmod(16, group_heads, ng, nr); reg u64 gc = ptr_add(codes_p, (grp * rows + row) * width, 1); reg u64 gs = ptr_add(codes_p, ng * rows * width + (grp * rows + row) * (width >> 5), 1);
+            reg u32 ng = 0; reg u32 nr = 0; u32_divmod(16, group_heads, ng, nr); reg u64 gc = ptr_add(codes_p, mul_wide_u32(grp * rows + row, width), 1); reg u64 gs = ptr_add(codes_p, mul_wide_u32(ng * rows, width) + mul_wide_u32(grp * rows + row, width >> 5), 1);
             reg u32 do_rope = ((wid << 6) >= rope_offset) ? 1 : 0; reg f32 pos_f = 0.0f; if constexpr (USE_ROPE_TABLE == 0) { if (do_rope != 0) { pos_f = u32_to_f32(ldg32_persist(ptr_add(positions, g_row, 4))); } } d41a_store_codes_blk(USE_ROPE_TABLE, qt, 0, hi, kept, div_v, inv_d, wid, lane, do_rope, rope_offset, pos_f, frequency, gc, gs, bcol, acc);
             d41a_store_codes_blk(USE_ROPE_TABLE, qt, 1, hi, kept, div_v, inv_d, wid, lane, do_rope, rope_offset, pos_f, frequency, gc, gs, bcol, acc);
         }
@@ -991,10 +991,10 @@ macro d41s_softmax_pv(smem, sbase, tid, wid, lane, mat, wit, qk_scale, acc) {
 macro d41s_merge_head_store(MODE, smem, sh_off, h, row, g_row, rows, out_rows, lane, group_heads, group_input, codes) {
     reg u32 grp = 0; reg u32 hg = 0; u32_divmod(h, group_heads, grp, hg);
     if constexpr (MODE == 0) {
-        reg u64 dst = ptr_add(group_input, ((grp * rows + row) * group_heads + hg) * 512, 2); unroll (blk = 0..16) { reg u32 idx = (blk << 5) + lane; reg u32 w = lds32(smem, sh_off + (idx >> 1)); reg u32 bf = ((idx & 1) == 0) ? (w & 0xFFFF) : (w >> 16); fp8_e4m3_qdq_lane_bf16(bf16_lo(bf), bf); stg16(ptr_add(dst, idx, 2), bf); }
+        reg u64 dst = ptr_add(group_input, mul_wide_u32(grp * rows + row, group_heads) + u32_to_u64(hg), 1024); unroll (blk = 0..16) { reg u32 idx = (blk << 5) + lane; reg u32 w = lds32(smem, sh_off + (idx >> 1)); reg u32 bf = ((idx & 1) == 0) ? (w & 0xFFFF) : (w >> 16); fp8_e4m3_qdq_lane_bf16(bf16_lo(bf), bf); stg16(ptr_add(dst, idx, 2), bf); }
     } else {
         reg u32 width = group_heads << 9; reg u32 bcol = hg << 9; reg u32 o_rows = (out_rows != 0) ? out_rows : rows; reg u32 o_row = (out_rows != 0) ? g_row : row;
-        reg u32 ng = 0; reg u32 nr = 0; u32_divmod(16, group_heads, ng, nr); reg u64 gc = ptr_add(codes, (grp * o_rows + o_row) * width + bcol, 1); reg u64 gs = ptr_add(codes, ng * o_rows * width + (grp * o_rows + o_row) * (width >> 5) + (bcol >> 5), 1);
+        reg u32 ng = 0; reg u32 nr = 0; u32_divmod(16, group_heads, ng, nr); reg u64 gc = ptr_add(codes, mul_wide_u32(grp * o_rows + o_row, width) + u32_to_u64(bcol), 1); reg u64 gs = ptr_add(codes, mul_wide_u32(ng * o_rows, width) + mul_wide_u32(grp * o_rows + o_row, width >> 5) + u32_to_u64(bcol >> 5), 1);
         unroll (p = 0..2) { reg u32 q = (p << 5) + lane; reg u32x4 b4 = lds128(smem, sh_off + (q << 2)); fp8_e4m3_quant_bf16x8_store(b4, gc, gs, q, 1); }
     }
 }

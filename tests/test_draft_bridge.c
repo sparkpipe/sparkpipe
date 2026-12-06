@@ -1948,6 +1948,47 @@ static uint32_t TestDraftBridgeRunCase(
     return 0u;
 }
 
+static uint32_t TestDraftBridgePipelineFailureCount(void)
+{
+    SparkDraftBridgeConfig config;
+    SparkDraftBridge *bridge = 0;
+    SparkDraftBridgeNode nodes[SPARK_TEST_DRAFT_BRIDGE_NODE_CAPACITY];
+    SparkDraftBridgeProposalInfo info;
+    const uint32_t committed[3] = { 10u, 20u, 33u };
+    uint32_t count = 0u;
+    int closed_listener = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in addr;
+    socklen_t alen = (socklen_t)sizeof(addr);
+    SPARK_TEST_DRAFT_BRIDGE_CHECK(closed_listener >= 0);
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    SPARK_TEST_DRAFT_BRIDGE_CHECK(bind(closed_listener, (const struct sockaddr *)&addr, sizeof(addr)) == 0);
+    SPARK_TEST_DRAFT_BRIDGE_CHECK(getsockname(closed_listener, (struct sockaddr *)&addr, &alen) == 0);
+    (void)close(closed_listener);
+    TestDraftBridgeInitializeConfig(&config, ntohs(addr.sin_port));
+    config.max_committed_tokens = 0x80000000u;
+    config.max_tap_rows = UINT32_MAX;
+    config.tap_row_bytes = UINT32_MAX;
+    SPARK_TEST_DRAFT_BRIDGE_CHECK(SparkDraftBridgeInitialize(&config, &bridge) == SPARK_STATUS_INVALID_ARGUMENT);
+    TestDraftBridgeInitializeConfig(&config, ntohs(addr.sin_port));
+    SPARK_TEST_DRAFT_BRIDGE_CHECK(SparkDraftBridgeInitialize(&config, &bridge) == SPARK_STATUS_OK);
+    SparkDraftBridgeBeginBatch(bridge);
+    for (uint32_t i = 0u; i < 3u; ++i)
+        SPARK_TEST_DRAFT_BRIDGE_CHECK(SparkDraftBridgeEnqueueTree(bridge, SPARK_TEST_DRAFT_BRIDGE_SPECULATOR_MASK, 100u + i, 1u, 2u, 33u, committed, 3u, 0, 0u, 4u, 50u, 8u, 0, SPARK_TEST_DRAFT_BRIDGE_NODE_CAPACITY) == SPARK_STATUS_OK);
+    SPARK_TEST_DRAFT_BRIDGE_CHECK(SparkDraftBridgeFlushBatch(bridge) == SPARK_STATUS_OK);
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        SparkStatus st = SPARK_STATUS_PENDING;
+        const uint64_t dl = TestDraftBridgeNowNs() + 500000000ull;
+        while (st == SPARK_STATUS_PENDING && TestDraftBridgeNowNs() < dl)
+            st = SparkDraftBridgeReply(bridge, nodes, &count, &info);
+        SPARK_TEST_DRAFT_BRIDGE_CHECK(st == SPARK_STATUS_IO_ERROR);
+    }
+    SPARK_TEST_DRAFT_BRIDGE_CHECK(SparkDraftBridgeReply(bridge, nodes, &count, &info) == SPARK_STATUS_NOT_FOUND);
+    SparkDraftBridgeDestroy(bridge);
+    return 0u;
+}
+
 int main(void)
 {
     uint32_t failures;
@@ -2008,6 +2049,9 @@ int main(void)
     failures += TestDraftBridgeRunCase(
         "batch_burst_flush",
         TestDraftBridgeBatchBurstFlush);
+    failures += TestDraftBridgeRunCase(
+        "pipeline_failure_count",
+        TestDraftBridgePipelineFailureCount);
     if (failures != 0u)
     {
         fprintf(stderr, "FAILURES %u\n", (unsigned)failures);

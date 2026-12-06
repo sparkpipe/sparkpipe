@@ -116,5 +116,35 @@ int main(void)
     assert(SparkSha256Bytes("abc", 3u, sha256) == SPARK_STATUS_OK);
     assert(strcmp(sha256, ExpectedAbcSha256) == 0);
     assert(SparkSha256HexIsValid(sha256));
+
+    {
+        static const char NulKeyJson[] = "{\"enable_thinking\\u0000injected\":true}";
+        static const char NulValJson[] = "{\"msg\":\"Hello\\u0000TAIL\",\"sub\":1e-46,\"zero\":1e-100,\"neg\":-1e-100,\"ovf\":1e39}";
+        static const char *const ThinkMembers[] = {"enable_thinking"};
+        uint32_t raw_bytes = 0u;
+        float fv = -1.0f;
+        SparkJsonDocumentReset(&document);
+        assert(SparkJsonParseText(NulKeyJson, strlen(NulKeyJson), &document) == SPARK_STATUS_OK);
+        root_token = SparkJsonGetRootToken(&document);
+        assert(SparkJsonFindObjectMember(&document, root_token, "enable_thinking") < 0);
+        assert(SparkJsonValidateObjectMembersExact(&document, root_token, ThinkMembers, 1u) == SPARK_STATUS_SCHEMA_ERROR);
+        assert(!SparkJsonStringEquals(&document, 1, "enable_thinking"));
+        assert(SparkJsonCopyString(&document, 1, &decoded_text) == SPARK_STATUS_SCHEMA_ERROR);
+        SparkJsonDocumentDestroy(&document);
+
+        SparkJsonDocumentReset(&document);
+        assert(SparkJsonParseText(NulValJson, strlen(NulValJson), &document) == SPARK_STATUS_OK);
+        root_token = SparkJsonGetRootToken(&document);
+        name_token = SparkJsonFindObjectMember(&document, root_token, "msg");
+        assert(SparkJsonCopyString(&document, name_token, &decoded_text) == SPARK_STATUS_SCHEMA_ERROR);
+        assert(SparkJsonCopyStringBytes(&document, name_token, &decoded_text, &raw_bytes) == SPARK_STATUS_OK);
+        assert(raw_bytes == 10u && memcmp(decoded_text, "Hello\0TAIL", 10u) == 0);
+        free(decoded_text);
+        assert(SparkJsonGetFloat(&document, SparkJsonFindObjectMember(&document, root_token, "sub"), &fv) == SPARK_STATUS_OK && fv >= 0.0f);
+        assert(SparkJsonGetFloat(&document, SparkJsonFindObjectMember(&document, root_token, "zero"), &fv) == SPARK_STATUS_OK && fv == 0.0f);
+        assert(SparkJsonGetFloat(&document, SparkJsonFindObjectMember(&document, root_token, "neg"), &fv) == SPARK_STATUS_OK && fv == -0.0f);
+        assert(SparkJsonGetFloat(&document, SparkJsonFindObjectMember(&document, root_token, "ovf"), &fv) == SPARK_STATUS_SCHEMA_ERROR);
+        SparkJsonDocumentDestroy(&document);
+    }
     return 0;
 }

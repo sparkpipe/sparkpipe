@@ -382,7 +382,7 @@ macro e55_norm_rope_512(p0, p1, norm_w, inv_freq, rope_pos_f, eps, s_red, s_out,
     reg u32 gh = ctaid_y();
     reg u32 owner = 0; reg u32 lh = 0;
     u32_divmod(gh, local_heads, owner, lh);
-    reg u64 qp = ptr_add(q_all, ((owner * rows + row) * local_heads + lh) * 512, 2);
+    reg u64 qp = ptr_add(q_all, mul_wide_u32(owner * rows + row, local_heads) + u32_to_u64(lh), 1024);
     reg f32 q0 = bf16_lo(ldg16_persist(ptr_add(qp, tid, 2)));
     reg f32 q1 = bf16_lo(ldg16_persist(ptr_add(qp, 256 + tid, 2)));
     reg u32 pos = ldg32_persist(ptr_add(positions, row, 4));

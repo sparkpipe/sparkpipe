@@ -10,11 +10,10 @@ typedef struct SparkChatTemplateText {
 	size_t capacity;
 } SparkChatTemplateText;
 
-static int SparkChatTemplateAppend(SparkChatTemplateText *text, const char *piece)
+static int SparkChatTemplateAppendBytes(SparkChatTemplateText *text, const char *piece, size_t piece_bytes)
 {
-	size_t piece_bytes,needed;
+	size_t needed;
 	if ( piece == 0 ) return(1);
-	piece_bytes = strlen(piece);
 	if ( piece_bytes > SIZE_MAX - 1u || text->length > SIZE_MAX - 1u - piece_bytes ) return(0);
 	needed = text->length + piece_bytes + 1u;
 	if ( needed > text->capacity ) {
@@ -27,11 +26,14 @@ static int SparkChatTemplateAppend(SparkChatTemplateText *text, const char *piec
 		text->bytes = grown;
 		text->capacity = capacity;
 	}
-	memcpy(text->bytes + text->length,piece,piece_bytes);
+	if ( piece_bytes != 0u ) memcpy(text->bytes + text->length,piece,piece_bytes);
 	text->length += piece_bytes;
 	text->bytes[text->length] = '\0';
 	return(1);
 }
+
+static int SparkChatTemplateAppend(SparkChatTemplateText *text, const char *piece)
+{ return piece == 0 ? 1 : SparkChatTemplateAppendBytes(text, piece, strlen(piece)); }
 
 static SparkChatTemplateOutcome SparkChatTemplateRoleHeader(const SparkModelResidentChatTemplate *chat_template,
 	const SparkJsonDocument *document, int32_t role, bool thinking, uint32_t leading, const char **header)
@@ -119,22 +121,19 @@ SparkChatTemplateOutcome SparkChatTemplateRenderWithSuffix(const SparkModelResid
 	for ( message_index = 0u; outcome == SPARK_CHAT_TEMPLATE_RENDERED && message_index < message_count; message_index++ ) {
 		int32_t entry = SparkJsonGetArrayElement(document,messages,message_index);
 		int32_t content;
+		uint32_t piece_bytes = 0u;
 		const char *header;
 		char *piece = 0;
-		if ( entry < 0 || !SparkJsonTokenIsType(document,entry,SPARK_JSON_TOKEN_OBJECT) ) {
-			outcome = SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
-			break;
-		}
+		if ( entry < 0 || !SparkJsonTokenIsType(document,entry,SPARK_JSON_TOKEN_OBJECT) ) { outcome = SPARK_CHAT_TEMPLATE_INVALID_MESSAGES; break; }
 		outcome = SparkChatTemplateRoleHeader(chat_template,document,
 			SparkJsonFindObjectMember(document,entry,"role"),thinking, message_index == 0u ? 1u : 0u,&header);
 		if ( outcome != SPARK_CHAT_TEMPLATE_RENDERED ) break;
 		content = SparkJsonFindObjectMember(document,entry,"content");
 		if ( content < 0 || !SparkJsonTokenIsType(document,content,SPARK_JSON_TOKEN_STRING) ||
-			SparkJsonCopyString(document,content,&piece) != SPARK_STATUS_OK ) {
-			outcome = SPARK_CHAT_TEMPLATE_INVALID_MESSAGES;
-			break;
+			SparkJsonCopyStringBytes(document,content,&piece,&piece_bytes) != SPARK_STATUS_OK ) {
+			outcome = SPARK_CHAT_TEMPLATE_INVALID_MESSAGES; break;
 		}
-		if ( !SparkChatTemplateAppend(&rendered,header) || !SparkChatTemplateAppend(&rendered,piece) )
+		if ( !SparkChatTemplateAppend(&rendered,header) || !SparkChatTemplateAppendBytes(&rendered,piece,piece_bytes) )
 			outcome = SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY;
 		if ( outcome == SPARK_CHAT_TEMPLATE_RENDERED && message_index + 1u == message_count )
 			tail_offset = rendered.length;
