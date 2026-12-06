@@ -173,14 +173,22 @@ static inline SparkStatus E55RunVha(E55State *s, const E55Layer *L, uint16_t *o_
 	const SparkStageRunnerStep *step, SparkGpuStream stream)
 {
 	const CudaStageState *base = E55BaseC(s);
-	const uint32_t f32_units = rows * (E55_VHA_RANK * head_dim / E55_HIDDEN);
-	SparkStatus status;
-	if ( Ernie55Skl2_e55_vha_u_proj_256(E55_VHA_RANK, rows, 1u, 0u, 1u, stream, o_buf, L->vha_u, s->vha_z, rows, E55_LOCAL_HEADS, head_dim, E55_VHA_RANK) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_F32, f32_units, 0u, s->vha_z, s->vha_z)) != SPARK_STATUS_OK )
-		return status;
-	if ( Ernie55Skl2_e55_vha_v_post_256(E55_LOCAL_HEADS, rows, 1u, 0u, 1u, stream, o_buf, L->vha_v, s->vha_z, s->o_gate, s->hca_inv_freq, step->positions, rows, E55_LOCAL_HEADS, head_dim, E55_VHA_RANK, nope_dim, mode) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	const uint32_t deg = base->tp_degree, units_per_row = 2u * E55_VHA_RANK * head_dim / E55_HIDDEN;
+	for ( uint32_t first = 0u; first < rows; first += E55_SELECT_CHUNK )
+	{
+		const uint32_t chunk = rows - first < E55_SELECT_CHUNK ? rows - first : E55_SELECT_CHUNK;
+		uint16_t *o_ptr = o_buf + (uint64_t)first * E55_LOCAL_HEADS * head_dim;
+		const uint16_t *g_ptr = mode == 2u ? s->o_gate + (uint64_t)first * E55_LOCAL_HEADS * head_dim : s->o_gate;
+		const uint32_t *pos_ptr = step->positions != 0 ? step->positions + first : 0;
+		const float *z_src = deg > 1u ? (const float *)s->gathered : s->vha_z;
+		SparkStatus status;
+		if ( Ernie55Skl2_e55_vha_u_proj_256(E55_VHA_RANK, chunk, 1u, 0u, 1u, stream, o_ptr, L->vha_u, s->vha_z, chunk, E55_LOCAL_HEADS, head_dim, E55_VHA_RANK) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if ( deg > 1u && (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, chunk * units_per_row, 0u, s->vha_z, s->gathered)) != SPARK_STATUS_OK )
+			return status;
+		if ( Ernie55Skl2_e55_vha_v_post_256(E55_LOCAL_HEADS, chunk, 1u, 0u, 1u, stream, o_ptr, L->vha_v, z_src, g_ptr, s->hca_inv_freq, pos_ptr, chunk, E55_LOCAL_HEADS, head_dim, E55_VHA_RANK, nope_dim, mode, deg) != SPARK_GPU_SUCCESS )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	}
 	return SPARK_STATUS_OK;
 }
 
@@ -563,7 +571,9 @@ static inline uint64_t E55Plan(void *model, uint8_t *base_ptr, uint32_t lane)
 	const uint64_t hca_q_all = deg * rows * E55_LOCAL_HEADS * E55_HCA_DIM * b2;
 	const uint64_t gather_bytes = (uint64_t)s->indexing_units_max * E55_HIDDEN * b2;
 	uint64_t gathered_sz = deg * q_bytes > gather_bytes ? deg * q_bytes : gather_bytes;
+	const uint64_t vha_all = deg * (rows < E55_SELECT_CHUNK ? rows : E55_SELECT_CHUNK) * E55_VHA_RANK * E55_HCA_DIM * b4;
 	if ( hca_q_all > gathered_sz ) gathered_sz = hca_q_all;
+	if ( vha_all > gathered_sz ) gathered_sz = vha_all;
 	const uint64_t rep_elems = (uint64_t)E55_HCA_LAYERS * E55_VERIFY_ROWS * E55_HCA_DIM;
 	const uint64_t rec_bytes = lane == 0u ? (uint64_t)st->slots * E55_REC_SLOT_BYTES : 0u;
 	const CudaStageSlice plan[] = {
