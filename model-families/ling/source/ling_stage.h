@@ -165,9 +165,8 @@ static inline int32_t LingLinearBf16Ex(const LingConfig *c, const uint16_t *w, c
 {
 	const uint32_t exact = step->commit == 0u ? 1u : 0u;
 	const bool pw = CudaStagePrefillWave(step);
-	if ( exact == 0u && rows > LM_SKINNY_ROWS_WIDE ) LmWeightPrefetchNote(stream, w, (uint64_t)out_dim * in_dim * sizeof(uint16_t));
 	if ( exact == 0u && (pw || rows > LM_SKINNY_ROWS_WIDE) && out_dim <= 8u && !dst_f32 && in_dim == c->hidden )
-		return LingSkl2_ling_small_n_proj_128(rows, 1u, 1u, 0u, 1u, stream, w, src, dst, rows, in_dim, out_dim) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+	{ LmWeightPrefetchNote(stream, w, (uint64_t)out_dim * in_dim * sizeof(uint16_t)); return LingSkl2_ling_small_n_proj_128(rows, 1u, 1u, 0u, 1u, stream, w, src, dst, rows, in_dim, out_dim) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH; }
 	return LmLinearDispatchC(LM_FMT_BF16, w, LmScaleTensorNone(), src, dst, dst_f32, rows, in_dim, out_dim, pw, exact, step->multiprocessors, stream);
 }
 
@@ -179,7 +178,6 @@ static inline int32_t LingLinearWeight(LingWeight w, const uint16_t *src, uint16
 	const SparkStageRunnerStep *step, SparkGpuStream stream)
 {
 	const uint32_t exact = step->commit == 0u ? 1u : 0u;
-	if ( exact == 0u && rows > LM_SKINNY_ROWS_WIDE ) LmWeightPrefetchNote(stream, w.weight, (uint64_t)out_dim * in_dim * (w.scale != 0 ? 1u : 2u));
 	return LmLinearDispatchC(w.scale != 0 ? LM_FMT_FP8 : LM_FMT_BF16, w.weight, LingScaleOf(w, 1u, out_dim, in_dim), src, dst, 0,
 		rows, in_dim, out_dim, CudaStagePrefillWave(step), exact, step->multiprocessors, stream);
 }
@@ -267,11 +265,8 @@ static inline int32_t LingLinearMultiFp8(const LmSkinnyDenseTarget *targets, uin
 		if ( ok && ((rows + 127u) / 128u) * ma.tp[count] * 2u >= step->multiprocessors ) return LmStreamGemmMulti128LaunchC(LM_FMT_FP8, &ma, src, rows, in_dim, stream);
 	}
 	for ( uint32_t i = 0u; i < count; ++i )
-	{
-		if ( exact == 0u && rows > LM_SKINNY_ROWS_WIDE ) LmWeightPrefetchNote(stream, targets[i].weight, (uint64_t)targets[i].output_dimension * in_dim);
 		if ( LmLinearDispatchC(LM_FMT_FP8, targets[i].weight, targets[i].scale, src, targets[i].output_bf16, targets[i].output_f32, rows, in_dim, targets[i].output_dimension, pw, exact, step->multiprocessors, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-	}
 	return LM_LAUNCH_OK;
 }
 
@@ -318,10 +313,13 @@ static inline SparkStatus LingKda(LingState *state, const SparkStageRunnerStep *
 	bool beta_fused = false;
 	uint8_t *state_pool = state->kda_state + (uint64_t)layer->recurrent_index * base->slots * state->kda_state_bytes;
 	uint16_t *window = state->kda_window + (uint64_t)layer->recurrent_index * base->slots * (state->kda_window_bytes / sizeof(uint16_t));
+	const bool replay = c->verify_rows != 0u && step->commit == 0u;
+	if ( step->commit == 0u && (c->verify_rows == 0u || rows > c->verify_rows) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	uint16_t *qkv_dst = step->tree != 0u && replay ? LingReplayQkv(state, layer) : state->qkv;
 	if ( c->kda_rank != 0u )
 	{
 		const LmSkinnyDenseTarget t[4] = {
-			{ layer->kda_qkv.weight, state->qkv, 0, kda_ch, 0u, 0u, LmScaleTensorNone() }, { layer->kda_beta, state->beta, 0, kda_rh, 0u, 0u, LmScaleTensorNone() },
+			{ layer->kda_qkv.weight, qkv_dst, 0, kda_ch, 0u, 0u, LmScaleTensorNone() }, { layer->kda_beta, state->beta, 0, kda_rh, 0u, 0u, LmScaleTensorNone() },
 			{ layer->kda_f_a.weight, state->kda_low_f, 0, c->kda_rank, 0u, 0u, LmScaleTensorNone() }, { layer->kda_g_a.weight, state->kda_low_g, 0, c->kda_rank, 0u, 0u, LmScaleTensorNone() }
 		};
 		if ( LingLinearMulti(c, t, 4u, state->normed, rows, c->hidden, step, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -340,7 +338,7 @@ static inline SparkStatus LingKda(LingState *state, const SparkStageRunnerStep *
 	else if ( layer->kda_qkv.scale != 0 )
 	{
 		const LmSkinnyDenseTarget t[3] = {
-			{ layer->kda_qkv.weight, state->qkv, 0, kda_ch, kda_ch, 0u, LingScaleOf(layer->kda_qkv, 1u, kda_ch, c->hidden) },
+			{ layer->kda_qkv.weight, qkv_dst, 0, kda_ch, kda_ch, 0u, LingScaleOf(layer->kda_qkv, 1u, kda_ch, c->hidden) },
 			{ layer->kda_f.weight, state->decay_logit, 0, kda_w, kda_w, 0u, LingScaleOf(layer->kda_f, 1u, kda_w, c->hidden) },
 			{ layer->kda_g.weight, state->kda_gate, 0, kda_w, kda_w, 0u, LingScaleOf(layer->kda_g, 1u, kda_w, c->hidden) }
 		};
@@ -351,19 +349,15 @@ static inline SparkStatus LingKda(LingState *state, const SparkStageRunnerStep *
 	else
 	{
 		const LmSkinnyDenseTarget t[4] = {
-			{ layer->kda_qkv.weight, state->qkv, 0, kda_ch, 0u, 0u, LmScaleTensorNone() }, { layer->kda_beta, state->beta, 0, kda_rh, 0u, 0u, LmScaleTensorNone() },
+			{ layer->kda_qkv.weight, qkv_dst, 0, kda_ch, 0u, 0u, LmScaleTensorNone() }, { layer->kda_beta, state->beta, 0, kda_rh, 0u, 0u, LmScaleTensorNone() },
 			{ layer->kda_f.weight, state->decay_logit, 0, kda_w, 0u, 0u, LmScaleTensorNone() }, { layer->kda_g.weight, state->kda_gate, 0, kda_w, 0u, 0u, LmScaleTensorNone() }
 		};
 		if ( LingLinearMulti(c, t, 4u, state->normed, rows, c->hidden, step, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	const bool replay = c->verify_rows != 0u && step->commit == 0u;
-	if ( step->commit == 0u && (c->verify_rows == 0u || rows > c->verify_rows) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	CudaStageRowState(base, layer->recurrent_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
 	if ( step->tree != 0u )
 	{
-		if ( replay && SparkGpuMemcpyAsync(LingReplayQkv(state, layer), state->qkv, (uint64_t)rows * kda_ch * sizeof(uint16_t), SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( LingSkl2_ling_kda_conv_split_serial_256(sequences, (kda_ch + LG_THREADS - 1u) / LG_THREADS, 1u, 0u, 1u, stream, window, step->recurrent_index, step->sequence_row_begin, 0, LingReplayQkv(state, layer), layer->kda_conv, state->query, state->key, state->value, kda_ch, kda_w, sequences, step->commit, c->kda_conv_rounded_sum != 0u ? 1u : 0u, step->sequence_row_indices, step->parent_rows) != SPARK_GPU_SUCCESS )
+		if ( LingSkl2_ling_kda_conv_split_serial_256(sequences, (kda_ch + LG_THREADS - 1u) / LG_THREADS, 1u, 0u, 1u, stream, window, step->recurrent_index, step->sequence_row_begin, 0, qkv_dst, layer->kda_conv, state->query, state->key, state->value, kda_ch, kda_w, sequences, step->commit, c->kda_conv_rounded_sum != 0u ? 1u : 0u, step->sequence_row_indices, step->parent_rows) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		LingLaunchKdaGates(state, layer, rows, replay, beta_fused, stream);
 	}

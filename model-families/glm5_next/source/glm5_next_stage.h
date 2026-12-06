@@ -182,6 +182,7 @@ static inline int32_t Glm5NextExactLinearLaunch(const uint16_t *act, const void 
 {
 	const uint32_t ch = k >> 3u, f32 = of != 0 ? 1u : 0u;
 	SparkGpuError e;
+	LmWeightPrefetchNote(stream, w, (uint64_t)n * k * sizeof(uint16_t));
 	if ( allow_split && n <= LM_SKINNY_SPLIT_MAX_OUTPUTS && ch >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES )
 		e = Glm5NextSkl2_g5n_exact_split_linear_256((n + 3u) / 4u, (rows + 7u) / 8u, 1u, 0u, 1u, stream, w, act, ob, of, rows, k, n, f32);
 	else if ( ch >= 32u ) e = Glm5NextSkl2_g5n_exact_linear_l32_r8((n + 3u) / 4u, (rows + 63u) / 64u, 1u, 0u, 1u, stream, w, act, ob, of, rows, k, n, f32);
@@ -227,6 +228,7 @@ static inline int32_t Glm5NextHcPostNorm(const Glm5NextLayerBuffers *b, const ui
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	const uint32_t rt = rows >= 16u ? 6u : (rows >= 8u ? 4u : (rows >= 4u ? 2u : rows));
 	const uint16_t *act = post_out ? s_out0 : s_in0;
+	LmWeightPrefetchNote(stream, fn, (uint64_t)G5N_HC * G5N_HIDDEN * 24u * sizeof(uint16_t));
 	if ( post_out )
 	{
 		if ( Glm5NextSkl2_g5n_hc_multi_dot24_fuse_post(8u, rt, 1u, 0u, 1u, stream, s_in0, post_out, b->hc_post_f32, b->hc_comb_f32, s_out0, fn, b->hc_collapsed_bf16, rows) != SPARK_GPU_SUCCESS )
@@ -298,6 +300,7 @@ static inline int32_t Glm5NextKda(const Glm5NextLayerBuffers *b, uint32_t rows, 
 		d.d[0] = pq; d.d[1] = pk; d.d[2] = pv; d.d[3] = b->fused_decay_gate_bf16; d.d[4] = b->kda_beta_logit;
 		d.n[0] = 512u; d.n[1] = 512u; d.n[2] = 512u; d.n[3] = 2u * G5N_KDA_LOW_RANK; d.n[4] = 4u;
 		d.tile_end[0] = wide ? 4u : 8u; d.tile_end[1] = wide ? 8u : 16u; d.tile_end[2] = wide ? 12u : 24u; d.tile_end[3] = wide ? 14u : 28u;
+		LmWeightPrefetchNote(stream, w->kda_qkv_beta, (uint64_t)fused * G5N_HIDDEN * sizeof(uint16_t)); LmWeightPrefetchNote(stream, w->kda_decay_gate_down, (uint64_t)2u * G5N_KDA_LOW_RANK * G5N_HIDDEN * sizeof(uint16_t));
 		const SparkGpuError e = wide ? Glm5NextSkl2_g5n_multipart_mma_64x128(15u, (rows + 63u) / 64u, 1u, 3u * 192u * 128u, 1u, stream, &d, b->normed_bf16, rows, G5N_HIDDEN)
 			: Glm5NextSkl2_g5n_multipart_mma_32x64(29u, (rows + 31u) / 32u, 1u, 3u * 96u * 128u, 1u, stream, &d, b->normed_bf16, rows, G5N_HIDDEN);
 		st = e == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
@@ -340,6 +343,7 @@ static inline int32_t Glm5NextKda(const Glm5NextLayerBuffers *b, uint32_t rows, 
 	if ( (st = Glm5NextKdaRecur(&kb, rows, seqs, 0, commit, stream)) != LM_LAUNCH_OK ) return st;
 	if ( fo )
 	{
+		LmWeightPrefetchNote(stream, w->kda_out, (uint64_t)G5N_HIDDEN * rv * sizeof(uint16_t));
 		const uint32_t gx = (G5N_HIDDEN + 31u) / 32u, gy = rows <= 4u ? 1u : (rows + 7u) / 8u;
 		const SparkGpuError e = rows == 1u ? Glm5NextSkl2_g5n_kda_norm_gate_out_r1(gx, gy, 1u, 0u, 1u, stream, b->attention_latent_bf16, b->kda_gate_bf16, w->kda_out_norm, w->kda_out, b->attention_out_bf16, rows, G5N_HIDDEN, (float)G5N_EPS)
 			: (rows <= 4u ? Glm5NextSkl2_g5n_kda_norm_gate_out_r4(gx, gy, 1u, 0u, 1u, stream, b->attention_latent_bf16, b->kda_gate_bf16, w->kda_out_norm, w->kda_out, b->attention_out_bf16, rows, G5N_HIDDEN, (float)G5N_EPS)
@@ -465,6 +469,8 @@ static inline int32_t Glm5NextAttentionHead(const Glm5NextLayerBuffers *b, uint3
 		d.d[0] = b->q_compressed_bf16; d.d[1] = b->kv_slot_bf16; d.d[2] = b->index_key_bf16; d.d[3] = b->index_gate_bf16; d.d[4] = b->index_head_weight_bf16;
 		d.n[0] = G5N_QA; d.n[1] = G5N_LATENT; d.n[2] = G5N_INDEX_DIM; d.n[3] = G5N_INDEX_DIM; d.n[4] = eh ? G5N_INDEX_HEADS : 0u;
 		d.tile_end[0] = wide ? 12u : 24u; d.tile_end[1] = wide ? 16u : 32u; d.tile_end[2] = wide ? 17u : 34u; d.tile_end[3] = wide ? 18u : 36u;
+		LmWeightPrefetchNote(stream, w->q_a, (uint64_t)G5N_QA * G5N_HIDDEN * sizeof(uint16_t)); LmWeightPrefetchNote(stream, w->kv_a, (uint64_t)G5N_LATENT * G5N_HIDDEN * sizeof(uint16_t));
+		LmWeightPrefetchNote(stream, w->index_k, (uint64_t)G5N_INDEX_DIM * G5N_HIDDEN * sizeof(uint16_t)); LmWeightPrefetchNote(stream, w->index_compress_gate, (uint64_t)G5N_INDEX_DIM * G5N_HIDDEN * sizeof(uint16_t));
 		const SparkGpuError e = wide
 			? Glm5NextSkl2_g5n_multipart_mma_64x128(eh ? 19u : 18u, (rows + 63u) / 64u, 1u, 3u * 192u * 128u, 1u, stream, &d, b->normed_bf16, rows, G5N_HIDDEN)
 			: Glm5NextSkl2_g5n_multipart_mma_32x64(eh ? 37u : 36u, (rows + 31u) / 32u, 1u, 3u * 96u * 128u, 1u, stream, &d, b->normed_bf16, rows, G5N_HIDDEN);
@@ -611,6 +617,7 @@ static inline int32_t Glm5NextMoeExpertsC(uint32_t codec, const Glm5NextLayerBuf
 	{
 		const uint32_t fp8 = codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u;
 		const uint32_t fa = b->expert_intermediate == 128u && b->shared_intermediate == 128u && (fp8 ? LmIsAligned16(b->expert_w1_weight) : LmIsAligned32(b->expert_w1_weight)) && LmIsAligned16(b->expert_w2_weight) && LmIsAligned32(b->w->shared_gate_up) && LmIsAligned16(b->w->shared_down) && LmIsAligned32(b->normed_bf16) ? 1u : 0u;
+		if ( fa ) { LmWeightPrefetchNote(stream, b->w->shared_gate_up, (uint64_t)b->shared_gate_up_rows * G5N_HIDDEN * sizeof(uint16_t)); LmWeightPrefetchNote(stream, b->w->shared_down, (uint64_t)G5N_HIDDEN * b->shared_intermediate * sizeof(uint16_t)); }
 		if ( !b->prefill_wave && rows == 1u && fa )
 		{
 			const uint32_t w1b = G5N_TOP_K * (b->expert_intermediate / LM_SKINNY_SPLIT_WARPS) + b->shared_intermediate / 2u;
