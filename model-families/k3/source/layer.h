@@ -917,7 +917,7 @@ static inline int32_t K3LayerMlaShardPartialsC(const K3LayerBuffers *b, uint32_t
 			any_cache, b->shard_query_gathered_bf16, b->shard_query_rank_stride, heads, b->sequence_of_row, b->context_length, b->positions,
 			b->index_active != 0u ? b->index_selected : (const uint32_t *)0, b->index_active != 0u ? K3_INDEX_TOPK : 0u, b->index_active != 0u ? K3_INDEX_TOPK : 0u,
 			(float)K3_MLA_QK_SCALE, b->shard_partials_received_f32, b->shard_received_floats, b->shard_split_done, b->shard_split_done_count,
-			b->shard_partials_f32, b->shard_partial_rank_stride, rows, stream, b->fork_positions, b->slot_offsets, 2u) == SPARK_GPU_SUCCESS
+			b->shard_partials_f32, b->shard_partial_rank_stride, rows, stream, b->fork_positions, b->slot_offsets, LM_LATENT_SHARD_COOP_CHUNK_TILES) == SPARK_GPU_SUCCESS
 			? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	return LmLatentShardPrefillRowsLaunchC(K3_GLOBAL_KV_PAGE_SLOTS, K3_GLOBAL_KV_PAGE_BYTES, K3_GLOBAL_KV_SLOT_BYTES, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM, 1u,
 		any_cache, b->shard_query_gathered_bf16, b->shard_query_rank_stride, heads, heads * any_cache.shard.degree,
