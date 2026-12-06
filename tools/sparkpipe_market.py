@@ -621,7 +621,9 @@ class Market:
             self.held_quote(plan, {"price": body.get("price")}, lambda p: f"{p['hours']} hour(s) of {p['fleet']} from {p['start']}")
             ident = self.pay(account, fleet, "hour", start, slot_time(plan["end"]), Decimal(plan["price"]), now, {key: plan[key] for key in ("hours", "discount", "waitlist_saving") if key in plan})
             self.confirmed(self.st.bookings[ident], now)
-            return self.booking_view(self.st.bookings[ident], now)
+            result = self.booking_view(self.st.bookings[ident], now)
+        self.recheck_guard()
+        return result
 
     def weeks_request(self, body):
         pricing = self.settings()
@@ -643,7 +645,9 @@ class Market:
             self.held_quote(plan, body, lambda p: f"{p['weeks']} week(s) of {p['fleet']}, {p['first']} to {p['end']},")
             ident = self.pay(account, fleet, "week", slot_time(plan["first"]), slot_time(plan["end"]), Decimal(plan["price"]), now, {"weeks": weeks, "discount": plan["discount"]})
             self.confirmed(self.st.bookings[ident], now)
-            return dict(plan, booking=ident)
+            result = dict(plan, booking=ident)
+        self.recheck_guard()
+        return result
 
     def queue_order(self):
         return sorted(self.st.locks, key=lambda account: (-self.st.locked(account), self.st.locks[account]["seq"]))
@@ -837,6 +841,48 @@ class Market:
     def free_now(self, fleet_id, now):
         return not self.busy(fleet_id, now, now + timedelta(seconds=1)) and not self.maintained(fleet_id, now, now + timedelta(seconds=1))
 
+    def recheck_guard(self):
+        guard = getattr(self.app, "guard", None)
+        if guard is not None:
+            guard.recheck()
+
+    def idle_at(self, fleet_id, now):
+        if any(f["to"] == fleet_id and (f["ends"] is None or f["ends"] > slot_floor(now)) for f in self.st.failovers.values()):
+            return False
+        return self.free_now(fleet_id, now)
+
+    def admit_idle(self, requested):
+        settings = self.settings()
+        known = {f["id"]: f for f in self.fleets(settings)}
+        if requested and requested not in known:
+            raise Refusal(f"No Fleet {requested}.", 404, "unknown_fleet")
+        with self.book.lock:
+            now = self.now()
+            self.advance(now)
+            if requested:
+                fleet = known[requested]
+                if not fleet["serving"] or self.fleet_down(requested) or not self.idle_at(requested, now):
+                    raise Refusal(f"{self.fleet_name(requested)} is rented, in maintenance, or unavailable right now.", 409, "fleet_rented")
+                return requested
+            choices = sorted((f for f in known.values() if f["serving"] and not self.fleet_down(f["id"]) and self.idle_at(f["id"], now)),
+                             key=lambda f: (not self.fleet_up(f["id"]), not f["hourFleet"], f["id"]))
+            if not choices:
+                raise Refusal("Every serving Fleet is rented, in maintenance, or unavailable right now.", 503, "no_idle_fleet")
+            return choices[0]["id"]
+
+    def idle_left(self, fleet_id):
+        known = {f["id"]: f for f in self.fleets(self.settings())}
+        fleet = known.get(fleet_id)
+        if not fleet or not fleet["serving"] or self.fleet_down(fleet_id):
+            return None
+        with self.book.lock:
+            now = self.now()
+            self.advance(now)
+            if not self.idle_at(fleet_id, now):
+                return None
+            upcoming = [b["begins"] for b in self.on_fleet(fleet_id) if b["begins"] > now] + [m["begins"] for m in self.st.maintenance.values() if m["fleet"] == fleet_id and m["begins"] > now]
+            return (min(upcoming) - now).total_seconds() if upcoming else 7 * 86400
+
     def route(self, account, fleet_id):
         with self.book.lock:
             now = self.now()
@@ -856,7 +902,9 @@ class Market:
             self.notify(account, "fleet.failover", {"failover": ident, "state": "started", "from": fleet_id, "to": target["id"], "start": stamp(now)}, now, f"SparkPipe serves you on {name} while {held} is down",
                         f"{held}, which you hold, is down. From {kst_text(now)} we serve your requests on {name}, which is free, without your working state, so the first requests there prefill again (clause 15.7). "
                         f"Every booked hour of {held} that the period touches is still credited (clause 4.4). Your requests go back to {held} as soon as it serves again. {self.app.cfg.public}/status.html")
-            return target["id"], fleet_id
+            result = target["id"], fleet_id
+        self.recheck_guard()
+        return result
 
     def failover_left(self, target, now):
         found = [b["begins"] for b in self.on_fleet(target) if b["begins"] > now] + [m["begins"] for m in self.st.maintenance.values() if m["fleet"] == target and m["begins"] > now]

@@ -101,6 +101,8 @@ ORDER_HC_DIGITS = 9
 REPORT_LIMIT = 4 * 1024 * 1024
 ACCOUNT_LIMIT = 65536
 BEARER = "sps-"
+INTERNAL_ACCOUNT = "internal"
+INTERNAL_KEY_MIN = 32
 BEARER_SECONDS = 90 * 86400
 RECORD_DAYS = 366
 RECORDS_PER_REPORT = 10000
@@ -404,6 +406,9 @@ class Config:
         self.toss = bool(self.toss_client and self.toss_secret)
         self.pool_upstream = env.get("SPARKPIPE_POOL_UPSTREAM", "").rstrip("/")
         self.pool_key = read_secret(env.get("SPARKPIPE_POOL_KEY_FILE")).decode()
+        self.internal_key = read_secret(env.get("SPARKPIPE_INTERNAL_KEY_FILE")).decode()
+        if self.internal_key and (len(self.internal_key) < INTERNAL_KEY_MIN or not self.internal_key.isprintable() or any(ch.isspace() for ch in self.internal_key)):
+            raise ValueError(f"SPARKPIPE_INTERNAL_KEY_FILE must be empty or hold one printable token of at least {INTERNAL_KEY_MIN} characters")
         self.pool = upstream_field(self.pool_upstream, "SPARKPIPE_POOL_UPSTREAM") if self.pool_upstream else None
         self.upstreams = {}
         for item in re.split(r"[\s,]+", env.get("SPARKPIPE_FLEET_UPSTREAMS", "").strip()):
@@ -976,15 +981,22 @@ class Guard:
         self.active = {}
         self.count = itertools.count()
 
-    def watch(self, check, cut):
+    def watch(self, check, cut, fast=False, until=math.inf):
+        step = min(GUARD_STEP, TUNNEL_CHECK) if fast else TUNNEL_CHECK
         ident = next(self.count)
         with self.lock:
-            self.active[ident] = [time.monotonic() + TUNNEL_CHECK, math.inf, check, cut]
+            self.active[ident] = [time.monotonic() + step, until, check, cut, fast]
         return ident
 
     def done(self, ident):
         with self.lock:
             self.active.pop(ident, None)
+
+    def recheck(self):
+        with self.lock:
+            for entry in self.active.values():
+                entry[0] = 0.0
+        self.sweep()
 
     def sweep(self):
         with self.lock:
@@ -992,7 +1004,8 @@ class Guard:
         for ident, entry in entries:
             now = time.monotonic()
             if now >= entry[0]:
-                entry[0] = now + TUNNEL_CHECK
+                step = min(GUARD_STEP, TUNNEL_CHECK) if entry[4] else TUNNEL_CHECK
+                entry[0] = now + step
                 try:
                     left = entry[2]()
                 except Exception as error:
@@ -1492,6 +1505,10 @@ class App:
         now, (account, member, role) = clock(), actor
         return sorted(({"id": r["session"], "member": r.get("member", account), "device": r["device"], "via": "cookie" if r.get("cookie") else "bearer", "created": r["created"], "expires": r["expires"]} for r in self.sessions.values()
                        if r["account"] == account and not r.get("revoked") and (role == "owner" or r.get("member", account) == member) and stamp_time(r["expires"]) > now), key=lambda r: (r["created"], r["id"]))
+
+    def internal_key_match(self, headers):
+        token = credential(headers)
+        return bool(self.cfg.internal_key and token) and hmac.compare_digest(token.encode(), self.cfg.internal_key.encode())
 
     def principal(self, headers, ip, scope):
         token = credential(headers)
@@ -2839,13 +2856,56 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return fleet or app.market.admit(account, record, named), body
         return app.market.admit(account, record, requested), self.hub_body(path)
 
+    def admitted_internal(self, method, path, scope):
+        app = self.server.app
+        if scope != "inference" and not (scope == "state" and method in ("GET", "HEAD") and path != "/v1/state/move"):
+            raise Refusal("The internal idle-fleet key is limited to inference and read-only state.", 403, "invalid_key")
+        requested = (self.headers.get("X-SparkPipe-Fleet") or "").strip() or None
+        body = self.hub_body(path)
+        if method == "POST" and path == "/v1/chat/completions":
+            body, named = self.chat_body(body)
+            requested = requested or named
+        served = app.market.admit_idle(requested)
+        left = app.market.idle_left(served)
+        if left is None:
+            raise Refusal(f"{app.market.fleet_name(served)} is rented, in maintenance, or unavailable right now.", 409, "fleet_rented")
+        return served, body, left
+
+    def hub_internal(self, method, parts, scope, shape):
+        app = self.server.app
+        path = parts.path
+        try:
+            served, body, left = self.admitted_internal(method, path, scope)
+        except Refusal as error:
+            return self.api_error(error, shape, path)
+        if app.cfg.sandbox:
+            return self.sandboxed(method, path, body, served, shape, None)
+        hub = app.cfg.upstream(served)
+        if not hub:
+            return self.api_error(Refusal("The API opens once it is connected to the Fleets.", 503, "closed"), shape, path)
+        target = hub[2] + path + ("?" + parts.query if parts.query else "")
+        headers = self.internal_upstream_headers(served)
+        upstream = []
+        self.cutoff = False
+        watch = app.guard.watch(lambda: self.still_internal(served), lambda: self.cut(upstream), fast=True, until=time.monotonic() + left)
+        try:
+            if method == "GET" and "websocket" in (self.headers.get("Upgrade") or "").lower():
+                return self.tunnel(hub, target, headers, shape, upstream)
+            if self.forward(hub, method, target, headers, body, shape, path, upstream, None):
+                return
+        finally:
+            app.guard.done(watch)
+        return self.api_error(Refusal("The Fleet did not answer. Try again in a minute.", 502, "upstream_error"), shape, path)
+
     def hub(self, method, parts, scope):
         app = self.server.app
         path = parts.path
         shape = "anthropic" if path.startswith("/v1/messages") else "openai"
+        if any(part in (".", "..") for part in urllib.parse.unquote(path).split("/")):
+            return self.api_error(Refusal("Not found.", 404, "not_found"), shape, path)
+        if app.internal_key_match(self.headers):
+            return self.hub_internal(method, parts, scope, shape)
         try:
-            if any(part in (".", "..") for part in urllib.parse.unquote(path).split("/")):
-                raise Refusal("Not found.", 404, "not_found")
             account, record, via, member, role = app.principal(self.headers, self.client_ip(), scope)
             if via == "cookie" and method not in ("GET", "HEAD") and self.cross_site():
                 raise Refusal("Cross-site requests are refused.", 403, "invalid_request")
@@ -2890,6 +2950,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return None
         left = app.market.hold_left(account, fleet)
         return left if served == fleet else min(left, app.market.failover_left(served, app.market.now()))
+
+    def still_internal(self, served):
+        app = self.server.app
+        if not app.internal_key_match(self.headers):
+            return None
+        app.book.refresh()
+        return app.market.idle_left(served)
+
+    def internal_upstream_headers(self, fleet):
+        app = self.server.app
+        found = [(name, value) for name, value in self.headers.items()
+                 if TOKEN.fullmatch(name) and "\r" not in value and "\n" not in value and name.lower() not in DROPPED and not name.lower().startswith("x-forwarded-")
+                 and (not name.lower().startswith("x-sparkpipe-") or name.lower() in CUSTOMER_HEADERS)]
+        found += [("Authorization", f"Bearer {app.cfg.pool_key}"), ("X-SparkPipe-Public", "1"), ("X-SparkPipe-Account", INTERNAL_ACCOUNT), ("X-SparkPipe-Fleet", fleet),
+                  ("X-SparkPipe-Key", INTERNAL_ACCOUNT), ("X-SparkPipe-Member", INTERNAL_ACCOUNT), ("X-SparkPipe-Role", "member"), ("X-SparkPipe-Scopes", "inference,state"),
+                  ("X-SparkPipe-Allow-Swap", "0")]
+        return found
 
     def cut(self, upstream):
         self.cutoff = True
