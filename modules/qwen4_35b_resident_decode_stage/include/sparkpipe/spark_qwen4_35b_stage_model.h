@@ -7,7 +7,11 @@
 extern "C" {
 #endif
 
-#define SPARK_QWEN4_35B_STAGE_TP_DEGREE 16u
+#if !defined(QWEN4_35B_TP_DEGREE)
+#error "QWEN4_35B_TP_DEGREE must name the rank count of this build: 16, 4 or 1"
+#endif
+
+#define SPARK_QWEN4_35B_STAGE_TP_DEGREE QWEN4_35B_TP_DEGREE
 #define SPARK_QWEN4_35B_STAGE_PAGE_SLOTS 64u
 #define SPARK_QWEN4_35B_STAGE_VERIFY_ROWS 256u
 #define SPARK_QWEN4_35B_STAGE_KV_HEADS 2u
