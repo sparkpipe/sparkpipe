@@ -655,6 +655,7 @@ def main():
                 exp = [sum((s_vals[i] ^ (i * 3)) for i in range(t, n_trip, 32)) & 0xFFFFFFFF for t in range(32)]
                 assert list(o_b) == exp, f"{kn} mismatch at n={n_trip}"
     checked += _test_wave5j_qmma_and_collective()
+    checked += _test_wave2_nan_strides_tails_and_alignment()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -706,7 +707,7 @@ def _test_wave5j_qmma_and_collective():
     s_b, s_p = make_f32_buf(sc_fp8)
     ob_b, ob_p = make_bf16_buf([0.0] * (M * N))
     of_b, of_p = make_f32_buf([0.0] * (M * N))
-    qfns["std_gemm_fp8_128x128"](2, 2, 1, 73728, w_p, a_p, ob_p, of_p, 0, s_p, gsc_p, 1, 1, M, K, N, N, 0)
+    qfns["std_gemm_fp8_128x128"](2, 2, 1, 73728, w_p, a_p, ob_p, of_p, 0, s_p, gsc_p, 0, 1, 1, M, K, N, N, 0)
     ref_fp8 = [sum(a_f32[m * K + k] * e4_lut[w_fp8[n * K + k]] for k in range(K)) * sc_fp8[n] for m in range(M) for n in range(N)]
     assert rel_l2(list(of_b), ref_fp8) < 1e-3 and max(abs(of_b[n]) for n in range(N)) == 0.0
     ofm_b, ofm_p = make_f32_buf([0.0] * (M * N))
@@ -716,7 +717,7 @@ def _test_wave5j_qmma_and_collective():
     sc_mx = [rng.randint(123, 129) for _ in range(N * 4)]
     smx_b, smx_p = make_u8_buf(sc_mx)
     of2_b, of2_p = make_f32_buf([0.0] * (M * N))
-    qfns["std_gemm_mxfp8_128x128"](2, 2, 1, 101376, w_p, a_p, ob_p, of2_p, 0, smx_p, gsc_p, 4, 1, M, K, N, N, 0)
+    qfns["std_gemm_mxfp8_128x128"](2, 2, 1, 101376, w_p, a_p, ob_p, of2_p, 0, smx_p, gsc_p, 0, 4, 1, M, K, N, N, 0)
     ref_mx8 = [
         sum(math.ldexp(1.0, sc_mx[n * 4 + g] - 127) * sum(a_qf[m * K + g * 32 + k] * e4_lut[w_fp8[n * K + g * 32 + k]] for k in range(32)) for g in range(4))
         for m in range(M) for n in range(N)
@@ -726,7 +727,7 @@ def _test_wave5j_qmma_and_collective():
     w_fp4 = [rng.randint(0, 255) for _ in range(N * (K // 2))]
     w4_b, w4_p = make_u8_buf(w_fp4)
     of4_b, of4_p = make_f32_buf([0.0] * (M * N))
-    qfns["std_gemm_mxfp4_128x128"](2, 2, 1, 76800, w4_p, a_p, ob_p, of4_p, 0, smx_p, gsc_p, 4, 1, M, K, N, N, 0)
+    qfns["std_gemm_mxfp4_128x128"](2, 2, 1, 76800, w4_p, a_p, ob_p, of4_p, 0, smx_p, gsc_p, 0, 4, 1, M, K, N, N, 0)
     ref_mx4 = [
         sum(math.ldexp(1.0, sc_mx[n * 4 + g] - 127) * sum(a_qf[m * K + g * 32 + k] * e2m1[(w_fp4[n * (K // 2) + (g * 32 + k) // 2] >> ((k & 1) * 4)) & 0xF] for k in range(32)) for g in range(4))
         for m in range(M) for n in range(N)
@@ -800,6 +801,124 @@ def _test_wave5j_qmma_and_collective():
     assert list(gout_b) == [v for row in pvs for v in row]
     print("  PASS wave5j QMMA (FP8/MXFP8/MXFP4/K3-c4) + collective prefetch/pipelining CPU-exec")
     return 7
+
+
+def _test_wave2_nan_strides_tails_and_alignment():
+    _, w2fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_fp8_128x128", "std_gemm_mma_fp8_128", "std_gemm_b32_bf16_128"]),
+        ("skl2/kernels/collective.skl2", ["mesh_mxfp8_stage_b16_s2", "mesh_mxfp8_reduce_out_b16_s2"]),
+        ("skl2/stdlib/allreduce.skl2", ["allreduce_wqe_stg128"]),
+        ("skl2/kernels/head.skl2", ["head_certified_rescore_f32_bf16"]),
+        ("skl2/kernels/mxfp_gemm.skl2", ["d41_mx_gemm_small_16x32_f32", "d41_mx_gemm_small_16x32_bf16"]),
+    ])
+
+    M, N, K = 4, 4, 64
+    a_b, a_p = make_bf16_buf([1.0] * (M * K))
+    w_nan = [0] * (N * K)
+    w_nan[0] = 0x7F
+    w_nan[K] = 0xFF
+    w_nan[2 * K] = 0x38
+    w_b, w_p = make_u8_buf(w_nan)
+    sc_b, sc_p = make_f32_buf([1.0] * N)
+    gsc_b, gsc_p = make_f32_buf([1.0])
+    ob_b, ob_p = make_bf16_buf([0.0] * (M * N))
+    of1_b, of1_p = make_f32_buf([0.0] * (M * N))
+    w2fns["std_gemm_fp8_128x128"](1, 1, 1, 73728, w_p, a_p, ob_p, of1_p, 0, sc_p, gsc_p, 0, 1, 1, M, K, N, N, 0)
+    assert math.isnan(of1_b[0]) and math.isnan(of1_b[1]) and abs(of1_b[2] - 1.0) < 1e-5 and of1_b[3] == 0.0
+
+    of_stride = 5
+    of2_raw = (ctypes.c_float * (M * of_stride + 2))(*([-777.0] * (M * of_stride + 2)))
+    of2_misaligned_p = ctypes.addressof(of2_raw) + 4
+    gro_b, gro_p = make_u32_buf([1, 3])
+    w2fns["std_gemm_mma_fp8_128"](1, 1, 1, 0, w_p, a_p, ob_p, of2_misaligned_p, 0, sc_p, gsc_p, gro_p, 0, 0, (N * K) >> 4, N, 1, 1, 0, M, 0, K, N, of_stride, 1)
+    assert of2_raw[1] == -777.0 and of2_raw[1 + of_stride] == -777.0 and of2_raw[1 + 3 * of_stride + 1] == -777.0
+    for r in (1, 2):
+        base = 1 + r * of_stride + 1
+        assert math.isnan(of2_raw[base + 0]) and math.isnan(of2_raw[base + 1]) and abs(of2_raw[base + 2] - 1.0) < 1e-5 and of2_raw[base + 3] == 0.0
+
+    of3_b, of3_p = make_f32_buf([-555.0] * (M * N))
+    w2fns["std_gemm_fp8_128x128"](1, 1, 1, 73728, w_p, a_p, ob_p, of3_p, 0, sc_p, gsc_p, gro_p, 1, 1, M, K, N, N, 0)
+    assert of3_b[0] == -555.0 and of3_b[3 * N] == -555.0 and math.isnan(of3_b[1 * N]) and abs(of3_b[2 * N + 2] - 1.0) < 1e-5
+
+    wb16_b, wb16_p = make_bf16_buf([0.5] * (N * K))
+    ob32_b, ob32_p = make_bf16_buf([-11.0] * (M * N))
+    w2fns["std_gemm_b32_bf16_128"](1, 1, 1, 0, wb16_p, a_p, ob32_p, 0, 0, 0, 0, gro_p, 0, 1, M, K, N, N, 0)
+    ob32_f = read_bf16_buf(ob32_b)
+    assert ob32_f[0] == -11.0 and ob32_f[3 * N] == -11.0 and all(abs(ob32_f[r * N + c] - 32.0) < 1e-3 for r in (1, 2) for c in range(N))
+
+    sl = 48
+    slot_b = 512
+    band = (ctypes.c_uint8 * (2 * slot_b))()
+    entry = (ctypes.c_uint64 * 16)()
+    ctrl = (ctypes.c_uint64 * 64)()
+    staging = (ctypes.c_uint8 * 512)()
+    loc_b, loc_p = make_bf16_buf([16.0] * sl)
+    w2fns["mesh_mxfp8_stage_b16_s2"](1, 1, 1, 0, ctypes.addressof(band), slot_b, 1, ctypes.addressof(entry), ctypes.addressof(ctrl), ctypes.addressof(staging), 256, loc_p, 0, sl, sl, sl, sl, 64, 0, 2, 0)
+    s_scales = [struct.unpack_from("<H", band, sl + i * 2)[0] for i in range(3)]
+    assert s_scales[0] != 0 and s_scales[0] == s_scales[1] == s_scales[2], f"odd-octet scale tail dropped: {[hex(x) for x in s_scales]}"
+    ctypes.memmove(ctypes.addressof(band) + slot_b, ctypes.addressof(band), slot_b)
+    comb_out, comb_p = make_bf16_buf([0.0] * sl)
+    ctrl[3] = 1
+    w2fns["mesh_mxfp8_reduce_out_b16_s2"](1, 1, 1, 0, ctypes.addressof(band), slot_b, 1, ctypes.addressof(ctrl), 2, comb_p, sl, 0, sl, 0, 0, 0)
+    assert_close("mesh_mxfp8_reduce_out_b16_s2_odd_oct", read_bf16_buf(comb_out), [32.0] * sl, atol=0.5, rtol=2e-2)
+
+    wqe_words4 = 512
+    src_wqe = [(i * 17 + 3) & 0xFFFFFFFF for i in range(wqe_words4 * 4)]
+    wqe_src_b, wqe_src_p = make_u32_buf(src_wqe)
+    wqe_dst_b, wqe_dst_p = make_u32_buf([0] * (wqe_words4 * 4))
+    db_b, db_p = make_u32_buf([0])
+    w2fns["allreduce_wqe_stg128"](2, 1, 1, 0, wqe_dst_p, db_p, wqe_src_p, wqe_words4, 0xCAFEBABE)
+    assert list(wqe_dst_b) == src_wqe and db_b[0] == 0xCAFEBABE
+
+    hd = 65
+    h_vals = [0.0] * 64 + [100.0]
+    w_vals = [0.0] * 64 + [1.5] + [0.0] * 64 + [3.0]
+    hb_raw = (ctypes.c_uint16 * (hd + 2))(*([0] + [f32_to_bf16_u16(v) for v in h_vals] + [0]))
+    wb_raw = (ctypes.c_uint16 * (2 * hd + 2))(*([0] + [f32_to_bf16_u16(v) for v in w_vals] + [0]))
+    cids_b, cids_p = make_u32_buf([0, 1])
+    ccnt_b, ccnt_p = make_u32_buf([2])
+    ps_b, ps_p = make_f32_buf([0.0])
+    pc_b, pc_p = make_u32_buf([99])
+    w2fns["head_certified_rescore_f32_bf16"](1, 1, 1, hd * 4, ctypes.addressof(hb_raw) + 2, ctypes.addressof(wb_raw) + 2, cids_p, ccnt_p, ps_p, pc_p, hd)
+    assert abs(ps_b[0] - 300.0) < 1e-3 and pc_b[0] == 1, f"odd/unaligned rescore failed: score={ps_b[0]} cand={pc_b[0]}"
+
+    sm_m, sm_n, sm_k = 2, 3, 128
+    mx_a, mx_ap = make_u8_buf([0x38] * (sm_m * sm_k))
+    mx_as, mx_asp = make_u8_buf([127] * (sm_m * (sm_k // 32)))
+    mx_w, mx_wp = make_u8_buf([0x38] * (sm_n * sm_k))
+    mx_ws, mx_wsp = make_u8_buf([127] * (sm_n * (sm_k // 32)))
+    mx_of, mx_ofp = make_f32_buf([-999.0] * 8)
+    w2fns["d41_mx_gemm_small_16x32_f32"](1, 1, 1, 0, mx_ap, mx_asp, mx_wp, mx_wsp, mx_ofp, sm_n, 0, 0, 0, 0, sm_m, sm_k, sm_n, 0, 0, 0, 0, 0)
+    assert list(mx_of[:6]) == [128.0] * 6 and list(mx_of[6:]) == [-999.0, -999.0], f"odd-out_dim f32 OOB/clobber: {list(mx_of)}"
+    mx_ob, mx_obp = make_bf16_buf([-999.0] * 8)
+    w2fns["d41_mx_gemm_small_16x32_bf16"](1, 1, 1, 0, mx_ap, mx_asp, mx_wp, mx_wsp, mx_obp, sm_n, 0, 0, 0, 0, sm_m, sm_k, sm_n, 0, 0, 0, 0, 0)
+    mx_obf = read_bf16_buf(mx_ob)
+    assert mx_obf[:6] == [128.0] * 6 and mx_obf[6:] == [-1000.0, -1000.0], f"odd-out_dim bf16 OOB/clobber: {mx_obf}"
+
+    with __import__("tempfile").TemporaryDirectory() as td:
+        kp = pathlib.Path(td) / "wave2_unit.skl2"
+        kp.write_text(
+            'import "stdlib/math.skl2";\n'
+            "kernel[32, 32] k_sort_and_ptr(global u32* keys, global f32* vals, u32 n, u64 base_addr, u32 idx, u64 big_stride, global u64* out_addr) {\n"
+            "    reg u32 t = tid_x();\n"
+            "    if (t < n) { reg u32 k = 0; route_f32_sort_key(u32_as_f32(ldg32_persist(ptr_add(vals, t, 4))), k); stg32(ptr_add(keys, t, 4), k); }\n"
+            "    if (t == 0) { stg64(out_addr, ptr_add(base_addr, idx, big_stride)); }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        rel = __import__("os").path.relpath(str(kp), str(ROOT))
+        _, ufns, _ = skl2_ast_c99.compile_and_load([(rel, ["k_sort_and_ptr"])])
+        sv = [float("inf"), 3.4e38, 0.0, -3.4e38, float("-inf"), float("nan")]
+        sv_b, sv_p = make_f32_buf(sv)
+        sk_b, sk_p = make_u32_buf([0] * len(sv))
+        oa_b = (ctypes.c_uint64 * 1)(0)
+        ufns["k_sort_and_ptr"](1, 1, 1, 0, sk_p, sv_p, len(sv), 0x2000000000, 3, 0x100000008, ctypes.addressof(oa_b))
+        ks = list(sk_b)
+        assert ks[0] == 0xFF800000 and ks[0] > ks[1] > ks[2] > ks[3] > ks[4] > ks[5] == 0, f"bad sort keys: {[hex(x) for x in ks]}"
+        assert oa_b[0] == 0x2000000000 + 3 * 0x100000008, f"u64 stride truncated in ptr_add: {oa_b[0]:#x}"
+
+    print("  PASS wave2 FP8->BF16 NaN, group_row_offset, odd-octet/odd-hidden/odd-N tails, WQE barrier, +Inf sort key & u64 strides")
+    return 10
 
 
 if __name__ == "__main__":

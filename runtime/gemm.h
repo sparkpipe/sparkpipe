@@ -28,7 +28,7 @@ static inline int32_t LmGemmValidateShapeC(uint32_t tile_n, uint32_t tile_k, uin
 	uint32_t output_dimension, uint32_t multiprocessors, uint32_t grouped)
 {
 	if ( args == 0 || activation_bytes == 0 || weight_bytes == 0 || packed_rows == 0u || tokens == 0u || top_k == 0u ||
-		group_count == 0u || input_dimension == 0u || output_dimension == 0u || multiprocessors == 0u || args->group_row_offset == 0 )
+		group_count == 0u || input_dimension == 0u || output_dimension == 0u || multiprocessors == 0u || (grouped != 0u && args->group_row_offset == 0) )
 		return LM_LAUNCH_ERR_SHAPE;
 	if ( indirect_a != 0u ? (grouped == 0u || args->source_row_map == 0 || args->source_row_count != tokens) :
 		(args->source_row_map != 0 || args->source_row_count != 0u) ) return LM_LAUNCH_ERR_SHAPE;
@@ -91,26 +91,28 @@ static inline int32_t LmGemmDispatchC(LmWeightFormat fmt_b, LmFormatMeta mb, uin
 		if ( (mb.stored_bits != 0u && elems > ((uint64_t)UINT32_MAX * 128u + 127u) / mb.stored_bits) ||
 			args->scale_b.group_stride_entries > UINT32_MAX || args->scale_b.row_group_stride_entries > UINT32_MAX )
 			return LM_LAUNCH_ERR_SHAPE;
-		if ( (grid.mode_flags & 1u) == 0u && (input_dimension & 63u) == 0u && (output_dimension & 1u) == 0u &&
-			(((uintptr_t)activation_bytes | (uintptr_t)weight_bytes) & 15u) == 0u ) {
-			const SparkGpuArg da[14] = {
+		if ( (grid.mode_flags & 1u) == 0u && indirect_a == 0u &&
+			(input_dimension & 63u) == 0u && ((output_dimension | args->output_row_stride | args->output_column_offset) & 1u) == 0u &&
+			(((uintptr_t)activation_bytes | (uintptr_t)weight_bytes) & 15u) == 0u &&
+			(((uintptr_t)args->output_bf16 | (uintptr_t)args->output_f32 | (uintptr_t)args->accumulate_bf16) & 7u) == 0u ) {
+			const SparkGpuArg da[15] = {
 				SparkGpuArgP(weight_bytes), SparkGpuArgP(activation_bytes), SparkGpuArgP(args->output_bf16), SparkGpuArgP(args->output_f32), SparkGpuArgP(args->accumulate_bf16),
-				SparkGpuArgP(args->scale_b.data), SparkGpuArgP(args->scale_b.global_data), SparkGpuArgU32((uint32_t)args->scale_b.row_group_stride_entries), SparkGpuArgU32(rg),
+				SparkGpuArgP(args->scale_b.data), SparkGpuArgP(args->scale_b.global_data), SparkGpuArgP(args->group_row_offset), SparkGpuArgU32((uint32_t)args->scale_b.row_group_stride_entries), SparkGpuArgU32(rg),
 				SparkGpuArgU32(grid.rows_or_groups), SparkGpuArgU32(input_dimension), SparkGpuArgU32(output_dimension), SparkGpuArgU32(args->output_row_stride), SparkGpuArgU32(args->output_column_offset)
 			};
 			if ( grid.rows_or_groups > 96u ) {
-				const uint32_t mt = (grid.rows_or_groups + 127u) / 128u, nt = (output_dimension + 127u) / 128u;
-				if ( (fmt_b == LM_FMT_BF16 || fmt_b == LM_FMT_BF16_B32) && args->output_column_offset == 0u && args->output_row_stride == output_dimension && args->accumulate_bf16 == 0 && mt * nt >= 24u ) {
+				const uint64_t mt = ((uint64_t)grid.rows_or_groups + 127u) / 128u, nt = ((uint64_t)output_dimension + 127u) / 128u, tiles = mt * nt;
+				if ( (fmt_b == LM_FMT_BF16 || fmt_b == LM_FMT_BF16_B32) && args->group_row_offset == 0 && args->output_column_offset == 0u && args->output_row_stride == output_dimension && args->accumulate_bf16 == 0 && tiles >= 24u && tiles <= 0x7FFFFFFFull ) {
 					const SparkGpuArg ba[6] = { SparkGpuArgP(weight_bytes), SparkGpuArgP(activation_bytes), SparkGpuArgP(args->output_f32 != 0 ? (const void *)args->output_f32 : (const void *)args->output_bf16), SparkGpuArgU32(grid.rows_or_groups), SparkGpuArgU32(input_dimension), SparkGpuArgU32(output_dimension) };
-					return LinearSkl2LaunchArgs(args->output_f32 != 0 ? LINEARSKL2_std_gemm_bf16_f32_128x128 : LINEARSKL2_std_gemm_bf16_128x128, mt * nt, 1u, 1u, 256u, 1u, 98304u, stream, ba, 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+					return LinearSkl2LaunchArgs(args->output_f32 != 0 ? LINEARSKL2_std_gemm_bf16_f32_128x128 : LINEARSKL2_std_gemm_bf16_128x128, (uint32_t)tiles, 1u, 1u, 256u, 1u, 98304u, stream, ba, 6u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 				}
 				uint32_t smem = 0u, qid = LmLinearSkl2GemmQ128Id(fmt_b, &smem);
-				if ( qid != UINT32_MAX && mt * nt >= 24u && (fmt_b == LM_FMT_FP8 || fmt_b == LM_FMT_NVFP4 || (input_dimension & 127u) == 0u) )
-					return LinearSkl2LaunchArgs(qid, nt, mt, 1u, 256u, 1u, smem, stream, da, 14u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+				if ( qid != UINT32_MAX && tiles >= 24u && nt <= 65535u && mt <= 65535u && (fmt_b == LM_FMT_FP8 || fmt_b == LM_FMT_NVFP4 || (input_dimension & 127u) == 0u) )
+					return LinearSkl2LaunchArgs(qid, (uint32_t)nt, (uint32_t)mt, 1u, 256u, 1u, smem, stream, da, 15u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 			} else if ( grid.rows_or_groups <= 32u ) {
 				const uint32_t bid = LmLinearSkl2GemmB32Id(fmt_b);
 				if ( bid != UINT32_MAX )
-					return LinearSkl2LaunchArgs(bid, (output_dimension + 63u) / 64u, 1u, 1u, 128u, 1u, 0u, stream, da, 14u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+					return LinearSkl2LaunchArgs(bid, (output_dimension + 63u) / 64u, 1u, 1u, 128u, 1u, 0u, stream, da, 15u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 			}
 		}
 		w_grp_chunks = (uint32_t)((elems * mb.stored_bits / 8u) >> 4u);

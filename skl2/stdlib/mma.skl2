@@ -67,7 +67,7 @@
     if constexpr (FUSED == 1) {
         reg f32 s0 = 0.0f; reg f32 s1 = 0.0f; silu_exact_f32(bf16_lo(f32_to_bf16(g0)), s0); silu_exact_f32(bf16_lo(f32_to_bf16(g1)), s1);
         v0 = s0 * bf16_lo(f32_to_bf16(u0)); v1 = s1 * bf16_lo(f32_to_bf16(u1)); }
-    if (col + 1 < N) { stg32(ptr_add(ptr_add(out_ptr, r, N << 1), col, 2), pack_bf16x2(v0, v1)); } else if (col < N) { stg16(ptr_add(ptr_add(out_ptr, r, N << 1), col, 2), f32_to_bf16(v0)); }
+    if (col + 1 < N && (N & 1) == 0 && (out_ptr[0] & 3) == 0) { stg32(ptr_add(ptr_add(out_ptr, r, N << 1), col, 2), pack_bf16x2(v0, v1)); } else if (col < N) { stg16(ptr_add(ptr_add(out_ptr, r, N << 1), col, 2), f32_to_bf16(v0)); if (col + 1 < N) { stg16(ptr_add(ptr_add(out_ptr, r, N << 1), col + 1, 2), f32_to_bf16(v1)); } }
 }
 @export macro qmma_store_ij(FUSED, output, r0, r1, c0, rows, n_dim, g_v, u_v) {
     if (r0 < rows) { qmma_store_pair(FUSED, output, r0, c0, n_dim, g_v[0], g_v[1], u_v[0], u_v[1]); }

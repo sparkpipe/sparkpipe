@@ -1519,7 +1519,7 @@ macro draft_ds41_expert_neuron(IS_DOWN, input, s_act, s_pairs, wt, sc, out_p, ch
     unroll (r = 0..5) { if (r < cnt) { reg f32 tot_ = warp_sum(dot_[r]); if (lane == 0) { stg16(ptr_add(out_p, lds32(s_pairs, r) * out_dim + neuron, 2), f32_to_bf16(tot_)); } } }
 }
 @concept(moe_mma) @pdl template kernel[MMOE_BLK256, 96] draft_ds41_expert_rows_tpl<IS_DOWN>(global u32* input, global u64* table, global u32* plan_expert, global u32* plan_count, global u32* plan_pairs, global u32* out0, global u32* out1) {
-    shared u32 s_act[5760]; shared u32 s_pairs[5]; acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 cnt = ldg32_persist(ptr_add(plan_count, ctaid_x(), 4)); if (cnt == 0) { preexit(); return; }
+    shared u32 s_act[5760]; shared u32 s_pairs[5]; acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 cnt = ldg32_persist(ptr_add(plan_count, ctaid_x(), 4)); if (cnt == 0) { preexit(); return; } if (cnt > 5) { cnt = 5; }
     reg u32 expert = ldg32_persist(ptr_add(plan_expert, ctaid_x(), 4)); if (tid < cnt) { sts32(s_pairs, tid, ldg32_persist(ptr_add(plan_pairs, ctaid_x() * 5 + tid, 4))); } barrier();
     if constexpr (IS_DOWN == 1) {
         for (reg u32 idx = tid; idx < cnt * 288; idx += MMOE_BLK256) { reg u32 r = 0; reg u32 col = 0; u32_divmod(idx, 288, r, col); sts128(s_act, idx << 2, ldg128_persist(ptr_add(input, lds32(s_pairs, r) * 288 + col, 16))); } barrier(); }
