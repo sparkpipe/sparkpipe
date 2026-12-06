@@ -1650,9 +1650,14 @@ CEILING = 381715
 # (+2 inference, +158 skl2, +13 tools net).
 # PRs #2689-#2692 added tools/agy-plugin-sparkpipe/ + fleet pinning (+1908 tools);
 # Wave 5N.1 reverts NVRM unfenced_compute (-14 inference) and updates ceilings to exact count.
-CEILING = 233551
+# SKL2 Wave 1 compiler hardening (#2653, #2671, #2674, #2676, #2682, #2695): LDGSTS
+# 12-bit signed immediate guard, BSSY/BSYNC break unwinding + inline PREEXIT/EXIT
+# + single-lane elision + BFS opt_clean_cfg, sound CFG-spanning verify_smem_war
+# (rd[4][32] + swr[32] + ping-pong tags), vector value parameter ABI/codegen,
+# C11/C99 float/macro/policy/header/ELF guards, and draft_topk ping-pong (+590 skl2).
+CEILING = 234157
 INFERENCE_CEILING = 161158
-SKL2_CEILING = 31987
+SKL2_CEILING = 32577
 TOOLS_CEILING = 40454
 
 

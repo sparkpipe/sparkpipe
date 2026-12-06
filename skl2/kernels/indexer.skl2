@@ -86,7 +86,7 @@ macro idx_k3_q_loop(weight, activation, out_a, seq_of_row, ctx_len, positions, r
 }
 @pdl @concept(linear) template kernel[THREADS, REGS] index_exact_skip_tpl<MODE, IS_FP8, THREADS, REGS>(global u32* weight, if (IS_FP8 != 0) global u8* scale, global u32* activation, global u32* out_a, if (MODE == 0) global u32* out_b, global u32* seq_of_row, global u32* ctx_len, global u32* positions, u32 rows, u32 hidden, u32 n_dim, if (MODE == 0) u32 k_dim, if (MODE == 0) u32 index_ratio, u32 limit) {
     shared u32 s_rows[8]; shared u32 s_cnt[1]; acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 col0 = (MODE == 1) ? ctaid_x() : (((ctaid_x() << 2) + wid) << 1); reg u32 total_n = (MODE == 0) ? (n_dim + k_dim) : n_dim;
-    if constexpr (MODE == 3) { if (col0 < n_dim) { idx_k3_q_loop(weight, activation, out_a, seq_of_row, ctx_len, positions, rows, hidden, n_dim, limit, col0, tid, lane, s_rows, s_cnt); } } else {
+    if constexpr (MODE == 3) { if (col0 >= n_dim) { preexit(); return; } idx_k3_q_loop(weight, activation, out_a, seq_of_row, ctx_len, positions, rows, hidden, n_dim, limit, col0, tid, lane, s_rows, s_cnt); } else {
         reg u32 row_base = ctaid_y() << 3; reg u32 cnt = (row_base < rows) ? ((rows - row_base < 8) ? (rows - row_base) : 8) : 0; reg u32 is_k = (MODE == 0 && (ctaid_x() << 3) >= n_dim) ? 1 : 0; if (tid == 0) { idx_qk_compact_rows((MODE == 0) ? 1 : 0, seq_of_row, ctx_len, positions, row_base, cnt, is_k, (MODE == 0) ? index_ratio : 1, limit, s_rows, s_cnt); }
         barrier(); reg u32 act_cnt = lds32(s_cnt, 0); if (act_cnt == 0 || col0 >= total_n) { preexit(); return; } reg f32 a0[8]; reg f32 a1[8]; idx_exact_skip_run(MODE, IS_FP8, act_cnt, s_rows, activation, weight, (IS_FP8 != 0) ? scale : weight, col0, hidden, lane, a0, a1);
         idx_exact_skip_store(MODE, act_cnt, s_rows, is_k, col0, n_dim, (MODE == 0) ? k_dim : 0, out_a, (MODE == 0) ? out_b : out_a, lane, a0, a1);
@@ -325,10 +325,13 @@ macro g5n_pool_1d_score_pool(query_bf16, hw_bf16, idx_view, seq, ape_f32, row, l
     shared f32 pkey[128]; shared u32 s_lo[4]; shared u32 s_hi[4]; shared u32 s_rdy[1]; shared f32 contrib[32]; acqbulk(); reg u32 row = ctaid_y(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4)); reg u32 ctx = 0; row_active_keys(row, seq_of_row, ctx_len, row_pos, ctx); if (dense_limit != 0 && ctx <= dense_limit) { preexit(); return; } reg u32 has_fk = fork_pos[0] | fork_pos[1];
     reg u32 fk = 0xFFFFFFFF; if (has_fk != 0) { fk = ldg32_persist(ptr_add(fork_pos, row, 4)); } reg u32 soff = 0; if ((slot_off_p[0] | slot_off_p[1]) != 0) { soff = ldg32_persist(ptr_add(slot_off_p, row, 4)); }
-    reg u32 end_l = (STRIDE == 1) ? local_stride : ((ctaid_x() < local_stride) ? (ctaid_x() + 1) : ctaid_x()); reg u32 step_l = (STRIDE == 1) ? grid_x() : 1;
-    for (reg u32 loc = ctaid_x(); loc < end_l; loc += step_l) {
-        reg u32 pool = (owner_degree <= 1) ? loc : (loc * owner_degree + owner_rank); g5n_pool_1d_score_pool(query_bf16, hw_bf16, idx_view, seq, ape_f32, row, loc, pool, pools, ctx, local_stride, sm_scale, h_scale, scores, has_fk, fk, soff, tid, wid, lane, s_lo, s_hi, s_rdy, pkey, contrib);
-        if constexpr (STRIDE == 1) { if (loc + step_l < end_l) { barrier(); } }
+    if constexpr (STRIDE == 0) {
+        reg u32 loc = ctaid_x(); if (loc < local_stride) { reg u32 pool = (owner_degree <= 1) ? loc : (loc * owner_degree + owner_rank); g5n_pool_1d_score_pool(query_bf16, hw_bf16, idx_view, seq, ape_f32, row, loc, pool, pools, ctx, local_stride, sm_scale, h_scale, scores, has_fk, fk, soff, tid, wid, lane, s_lo, s_hi, s_rdy, pkey, contrib); }
+    } else {
+        reg u32 step_l = grid_x();
+        for (reg u32 loc = ctaid_x(); loc < local_stride; loc += step_l) {
+            reg u32 pool = (owner_degree <= 1) ? loc : (loc * owner_degree + owner_rank); g5n_pool_1d_score_pool(query_bf16, hw_bf16, idx_view, seq, ape_f32, row, loc, pool, pools, ctx, local_stride, sm_scale, h_scale, scores, has_fk, fk, soff, tid, wid, lane, s_lo, s_hi, s_rdy, pkey, contrib);
+            if (loc + step_l < local_stride) { barrier(); } }
     }
     preexit();
 }

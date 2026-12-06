@@ -801,9 +801,9 @@ macro d41fr_local_map(re, rw, rg, grp, routes, local_experts, ng, s_whist, tid) 
     }
     for (reg u32 i = tid; i < 8 * ng; i += 256) { sts32(s_whist, i, 0); } barrier();
 }
-macro d41fr_scan_emit(args, ng, c, up, dn, s_whist, tid, wid, lane) {
-    reg u32 pc = c; reg u32 pu = up; reg u32 pd = dn; warp_prefix_u32(pc, lane); warp_prefix_u32(pu, lane); warp_prefix_u32(pd, lane); if (lane == 31) { sts32(s_whist, 2048 + wid, pc); sts32(s_whist, 2056 + wid, pu); sts32(s_whist, 2064 + wid, pd); }
-    barrier(); reg u32 bc = pc - c; reg u32 bu = pu - up; reg u32 bd = pd - dn; unroll (w = 0..8) { if (w < wid) { bc = bc + lds32(s_whist, 2048 + w); bu = bu + lds32(s_whist, 2056 + w); bd = bd + lds32(s_whist, 2064 + w); } }
+macro d41fr_scan_emit(args, ng, c, up, dn, s_whist, s_scan, tid, wid, lane) {
+    reg u32 pc = c; reg u32 pu = up; reg u32 pd = dn; warp_prefix_u32(pc, lane); warp_prefix_u32(pu, lane); warp_prefix_u32(pd, lane); if (lane == 31) { sts32(s_scan, wid, pc); sts32(s_scan, 8 + wid, pu); sts32(s_scan, 16 + wid, pd); }
+    barrier(); reg u32 bc = pc - c; reg u32 bu = pu - up; reg u32 bd = pd - dn; unroll (w = 0..8) { if (w < wid) { bc = bc + lds32(s_scan, w); bu = bu + lds32(s_scan, 8 + w); bd = bd + lds32(s_scan, 16 + w); } }
     reg u64 gro = param_u64(args, 48); reg u64 tpu = param_u64(args, 72); reg u64 tpd = param_u64(args, 80); reg u32 has_tp = ((tpu[0] | tpu[1]) != 0 && (tpd[0] | tpd[1]) != 0) ? 1 : 0;
     if (tid < ng) {
         stg32(ptr_add(gro, tid, 4), bc); if (has_tp != 0) { stg32(ptr_add(tpu, tid, 4), bu); stg32(ptr_add(tpd, tid, 4), bd); } if (tid + 1 == ng) { stg32(ptr_add(gro, ng, 4), bc + c); if (has_tp != 0) { stg32(ptr_add(tpu, ng, 4), bu + up); stg32(ptr_add(tpd, ng, 4), bd + dn); } }
@@ -811,17 +811,17 @@ macro d41fr_scan_emit(args, ng, c, up, dn, s_whist, tid, wid, lane) {
     }
     barrier();
 }
-macro d41fr_route_tail(args, routes, local_experts, s_whist, tid, wid, lane) {
+macro d41fr_route_tail(args, routes, local_experts, s_whist, s_scan, tid, wid, lane) {
     reg u64 re = param_u64(args, 24); reg u64 rw = param_u64(args, 32); reg u32 ng = local_experts + 1; d41fr_local_map(re, rw, param_u64(args, 40), param_u64(args, 16), routes, local_experts, ng, s_whist, tid); reg u32 w_beg = 0; reg u32 w_end = 0; route_warp_hist_count(re, routes, ng, wid, lane, s_whist, w_beg, w_end); reg u32 c = 0;
     if (tid < ng) { unroll (w = 0..8) { c = c + lds32(s_whist, w * ng + tid); } } reg u32 tm = param_u32(args, 112); reg u32 mt = 0; reg u32 mr = 0; if (c != 0) { u32_divmod(c + tm - 1, tm, mt, mr); }
-    d41fr_scan_emit(args, ng, c, mt * param_u32(args, 116), mt * param_u32(args, 120), s_whist, tid, wid, lane); reg u64 rpr = param_u64(args, 56); reg u64 pw = param_u64(args, 88); reg u64 null_p = 0; route_warp_scatter(0, re, rw, ng, 6, wid, lane, w_beg, w_end, s_whist, rpr, param_u64(args, 64), null_p, null_p); barrier();
+    d41fr_scan_emit(args, ng, c, mt * param_u32(args, 116), mt * param_u32(args, 120), s_whist, s_scan, tid, wid, lane); reg u64 rpr = param_u64(args, 56); reg u64 pw = param_u64(args, 88); reg u64 null_p = 0; route_warp_scatter(0, re, rw, ng, 6, wid, lane, w_beg, w_end, s_whist, rpr, param_u64(args, 64), null_p, null_p); barrier();
     for (reg u32 rt = tid; rt < routes; rt += 256) { reg u32 pk = ldg32_persist(ptr_add(rpr, rt, 4)); if (pk < routes) { stg32(ptr_add(pw, pk, 4), ldg32_persist(ptr_add(rw, rt, 4))); } }
 }
 @pdl @concept(route_topk) kernel[256, 96] d41_fused_route_256(blob[128, 8] args, u32 rows, u32 local_experts, f32 route_scale) {
-    shared u32 s_whist[2072]; shared u32 s_last[1]; acqbulk(); reg u32 tid = tid_x(); reg u32 row = ctaid_x(); reg u32 lane = lane_id(); reg u32 wid = warp_id();
+    shared u32 s_whist[2048]; shared u32 s_scan[24]; shared u32 s_last[1]; acqbulk(); reg u32 tid = tid_x(); reg u32 row = ctaid_x(); reg u32 lane = lane_id(); reg u32 wid = warp_id();
     if (row < rows) {
         if (wid == 0) { reg u64 bias = param_u64(args, 8); reg u64 srow = ptr_add(param_u64(args, 0), row * 384, 4); reg u32 ck[12]; d41fr_score_warp(srow, bias, ((bias[0] | bias[1]) != 0) ? 1 : 0, lane, ck); d41fr_pick_norm(srow, ck, route_scale, param_u64(args, 96), param_u64(args, 24), param_u64(args, 32), row, lane); }
-        reg u32 is_last = 0; fused_last_arrival(param_u64(args, 104), rows, tid, s_last, is_last); if (is_last != 0) { d41fr_route_tail(args, rows * 6, local_experts, s_whist, tid, wid, lane); }
+        reg u32 is_last = 0; fused_last_arrival(param_u64(args, 104), rows, tid, s_last, is_last); if (is_last != 0) { d41fr_route_tail(args, rows * 6, local_experts, s_whist, s_scan, tid, wid, lane); }
     }
     preexit();
 }
@@ -2134,7 +2134,7 @@ macro sh_split_warp_hist(deg, own, wid, lane, below, wcnt, out_riw) { out_riw = 
     if (tid == 0) { reg u32 acc = 0; sts32(starts, 0, 0); for (reg u32 s = 0; s < degree; s += 1) { acc = acc + lds32(curs, s); sts32(starts, s + 1, acc); } } barrier(); if (tid <= degree) { stg32(ptr_add(split_offsets, row * (degree + 1) + tid, 4), lds32(starts, tid)); } if (tid < degree) { sts32(curs, tid, 0); } barrier();
     for (reg u32 base = 0; base < selected_count; base += BLOCK) {
         reg u32 pos = 0; reg u32 own = 0; reg u32 riw = 0; sh_split_row_owner(degree, grain, sel_p, selected_count, base + tid, has_rp, rbound, pos, own); sh_split_warp_hist(degree, own, wid, lane, below, wcnt, riw);
-        if (tid < degree) { reg u32 run = 0; unroll (w = 0..8) { reg u32 h = lds32(wcnt, (w << 4) + tid); sts32(wcnt, (w << 4) + tid, run); run = run + h; } sts32(ctot, tid, run); }
+        if (tid < 16 && tid < degree) { reg u32 run = 0; unroll (w = 0..8) { reg u32 h = lds32(wcnt, (w << 4) + tid); sts32(wcnt, (w << 4) + tid, run); run = run + h; } sts32(ctot, tid, run); }
         barrier(); if (own != 0xFFFFFFFF) { stg32(ptr_add(spl_p, lds32(starts, own) + lds32(curs, own) + lds32(wcnt, (wid << 4) + own) + riw, 4), pos); } barrier(); if (tid < degree) { sts32(curs, tid, lds32(curs, tid) + lds32(ctot, tid)); } barrier();
     }
     preexit();
@@ -2494,7 +2494,7 @@ macro sh_gqa_run_tiles(HD, VD, BLOCK_WARPS, SINGLE_ROW, TILE, V_GROUPS, WARP_K_S
             reg u32 sok = 0; kv_view_check_seq(cache, ids[3], seq, sok); if (sok == 0) { preexit(); return; }
         }
         sh_gqa_run_tiles(HD, VD, BLOCK_WARPS, SINGLE_ROW, TILE, V_GROUPS, WARP_K_STEPS, KEY_FRAGS, P_STEPS, cache, query_bf16, kv_heads, kv_head, part_blk, seq, ids[3], rmeta, mem0, mem1, b0, b1, ids[7], ids[9], block_mask, mask_words, block_tokens, page_slots, page_bytes, slot_bytes, qk_scale, dyn_smem_base(), VAL_B_OFF, SC_U32, SC_STRIDE, SLOT_U32, s_run, ids[4], q_tile, v_part, tid, lane, qf, rmax0, rmax1, rsum0, rsum1, out_m);
-        ids[3] = run_end + 1;
+        ids[3] = run_end + 1; if constexpr (SINGLE_ROW == 0) { if (ids[3] <= ids[2]) { barrier(); } }
     }
     if (ids[4] == 0) { preexit(); return; } rsum0 = quad_sum(rsum0); rsum1 = quad_sum(rsum1); reg u32 deg = param_u32(cache, 40); reg u32 width = 0; reg u32 wr_ = 0; u32_divmod(heads * VD, deg, width, wr_); reg u32 sl_q = 0; reg u32 sl_r = 0; u32_divmod(width + VD - 1, VD, sl_q, sl_r);
     if (ids[5] != 0) { sh_gqa_store_side(0, VD, V_GROUPS, deg, width, width + ((sl_q + 1) << 1), destination_stride[0], send, part_blk, v_part, qk_scale, ids[7], ids[8], rmax0, rsum0, lane, out_m); }

@@ -847,7 +847,7 @@ macro std_gemm_run_bf16(STAGES, smem, act, w_grp, out_bf16, out_f32, accum_bf16,
             reg u32 a_sm_[4]; reg u64 a_src_[4]; reg u32 a_mask_ = 0; std_gemm_init_a_k64(act, src_map, frame_error, st[5], src_row_count, rb_, st[8], in_dim, r0_, c0_, a_sm_, a_src_, a_mask_);
             reg u32x4 a0_[2]; reg u32x4 a1_[2]; reg u32x4 bg0_[2]; reg u32x4 bg1_[2]; reg u32x4 bu0_[1]; reg u32x4 bu1_[1];
             qmma_run_pipeline(STAGES, 0, 2, 2, 4, 4, 16384, kt64_, smem_base(smem), a_sm_, b_sm_, a_src_, b_src_, a_mask_, b_mask_, a_off_, bg_off_, bu_off_, a0_, a1_, bg0_, bg1_, bu0_, bu1_, acc_, acc_u_); }
-        if (k_tail_ < in_dim) { if (k_tail_ > 0) { barrier(); } std_gemm_bf16_tail(smem_base(smem), act, w_grp, src_map, frame_error, st[5], src_row_count, rb_, st[8], st[11], out_dim, k_tail_, in_dim, st[0], st[3], st[4], st[2], acc_); }
+        if (k_tail_ < in_dim) { barrier(); std_gemm_bf16_tail(smem_base(smem), act, w_grp, src_map, frame_error, st[5], src_row_count, rb_, st[8], st[11], out_dim, k_tail_, in_dim, st[0], st[3], st[4], st[2], acc_); }
         std_mma_store_tile(out_bf16, out_f32, accum_bf16, rb_, st[8], st[3], st[11], st[4], out_dim, out_row_stride, out_col_off, st[2], acc_); if (rb_ + st[9] < st[8]) { barrier(); } }
 }
 macro std_gemm_q_issue(CODEC, k_full, in_dim, c0, bc0, a_sm, b_sm, a_src, b_src, a_mask, b_mask, st_off, kp) {

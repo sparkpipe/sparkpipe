@@ -189,11 +189,11 @@ macro moe_d41_balance_seq(route_expert, route_weight, route_global, rows, tk, ra
         barrier();
     }
 }
-macro moe_d41_balance_pack(route_expert, route_weight, routes, tk, held_plus_one, tile_m, neuron_tiles_up, neuron_tiles_down, group_row_offset, tile_prefix_up, tile_prefix_down, route_packed_row, route_source_token, packed_weight, s_whist, tid, wid, lane) {
+macro moe_d41_balance_pack(route_expert, route_weight, routes, tk, held_plus_one, tile_m, neuron_tiles_up, neuron_tiles_down, group_row_offset, tile_prefix_up, tile_prefix_down, route_packed_row, route_source_token, packed_weight, s_whist, s_scan, tid, wid, lane) {
     reg u32 w_beg = 0; reg u32 w_end = 0; route_warp_hist_count(route_expert, routes, held_plus_one, wid, lane, s_whist, w_beg, w_end);
     reg u32 c = 0; if (tid < held_plus_one) { unroll (w = 0..8) { c = c + lds32(s_whist, w * held_plus_one + tid); } }
     reg u32 mt = 0; moe_tile_count_div(c, tile_m, mt); reg u32 up = mt * neuron_tiles_up; reg u32 dn = mt * neuron_tiles_down;
-    reg u32 bc = 0; reg u32 bu = 0; reg u32 bd = 0; moe_block_scan3_u32(c, up, dn, s_whist, 2048, wid, lane, bc, bu, bd); reg u32 has_tp = 0; moe_has_tile_prefix(tile_prefix_up, tile_prefix_down, has_tp);
+    reg u32 bc = 0; reg u32 bu = 0; reg u32 bd = 0; moe_block_scan3_u32(c, up, dn, s_scan, 0, wid, lane, bc, bu, bd); reg u32 has_tp = 0; moe_has_tile_prefix(tile_prefix_up, tile_prefix_down, has_tp);
     if (tid < held_plus_one) {
         moe_emit_tile_prefixes(group_row_offset, tile_prefix_up, tile_prefix_down, tid, bc, bu, bd, has_tp);
         if (tid + 1 == held_plus_one) { moe_emit_tile_prefixes(group_row_offset, tile_prefix_up, tile_prefix_down, held_plus_one, bc + c, bu + up, bd + dn, has_tp); }
@@ -209,7 +209,7 @@ macro moe_d41_balance_pack(route_expert, route_weight, routes, tk, held_plus_one
 }
 @pdl @concept(route_topk) template kernel[MOE_BLK256, REGS] moe_d41_balance_tpl<MODE, MAX_R, REGS>(if (MODE == 2) global u32* router_w, if (MODE == 2) global u32* x, if (MODE != 0) global f32* router_logits, if (MODE != 0) global f32* router_bias, if (MODE != 0) f32 route_scale, if (MODE != 0) global u32* fault, global u32* route_expert, global f32* route_weight, global u32* route_global, u32 rows, if (MODE == 0) u32 top_k, u32 rank, u32 copies, u32 row_invariant, global u8* owner, global u8* backup, global u8* group, global u32* group_row_offset, global u32* route_packed_row, global u32* route_source_token, u32 tile_m, u32 neuron_tiles_up, global u32* tile_prefix_up, u32 neuron_tiles_down, global u32* tile_prefix_down, global f32* packed_weight, if (MODE == 2) global u32* counter, if (MODE == 2) global u32* row_valid, u32 ranks, u32 local_experts, u32 held_plus_one, if (MODE == 1) u32 do_topk) {
     if constexpr (MODE == 2) { shared f32 s_part[128]; shared u32 s_last[1]; }
-    shared u32 s_tbl[1936]; shared u32 s_whist[2072]; acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    shared u32 s_tbl[1936]; shared u32 s_whist[2048]; shared u32 s_scan[24]; acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     reg u32 go = 1; reg u64 rv = 0; reg u32 tk = D41R_TOPK;
     if constexpr (MODE == 2) { rv = row_valid; moe_d41_router_gate_split(MAX_R, router_w, x, router_logits, rows, counter, row_valid, s_part, s_last, tid, wid, lane, go); }
     else if constexpr (MODE == 0) { tk = top_k; }
@@ -218,7 +218,7 @@ macro moe_d41_balance_pack(route_expert, route_weight, routes, tk, held_plus_one
         else if constexpr (MODE == 1) { if (do_topk != 0) { moe_d41_topk_rows(router_logits, router_bias, route_scale, fault, route_expert, route_weight, rows, rv, wid, lane); } }
         moe_d41_balance_row_inv(route_expert, route_weight, route_global, rows, tk, rank, copies, row_invariant, owner, backup, group, rv, ranks, local_experts + copies * local_experts, s_tbl, s_whist, tid);
         moe_d41_balance_seq(route_expert, route_weight, route_global, rows, tk, rank, copies, row_invariant, rv, ranks, local_experts + copies * local_experts, s_tbl, tid);
-        moe_d41_balance_pack(route_expert, route_weight, rows * tk, tk, held_plus_one, tile_m, neuron_tiles_up, neuron_tiles_down, group_row_offset, tile_prefix_up, tile_prefix_down, route_packed_row, route_source_token, packed_weight, s_whist, tid, wid, lane);
+        moe_d41_balance_pack(route_expert, route_weight, rows * tk, tk, held_plus_one, tile_m, neuron_tiles_up, neuron_tiles_down, group_row_offset, tile_prefix_up, tile_prefix_down, route_packed_row, route_source_token, packed_weight, s_whist, s_scan, tid, wid, lane);
     }
     preexit();
 }

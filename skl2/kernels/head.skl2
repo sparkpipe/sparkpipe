@@ -397,7 +397,7 @@ macro draft_topk_p3_setup(rcgt, rclsb, s_tlsb, s_st, k, msb_t, gt_above, chunk, 
             reg u32 cg_ = ldg32_persist(ptr_add(rcgt, c_, 4)); for (reg u32 l_ = lt_ + 1; l_ < 32; l_ += 1) { cg_ = cg_ + ldg32_persist(ptr_add(rclsb, (c_ << 5) + l_, 4)); }
             reg u32 ce_ = ldg32_persist(ptr_add(rclsb, (c_ << 5) + lt_, 4)); if (c_ < chunk) { gtb_ = gtb_ + cg_; eqb_ = eqb_ + ce_; } else { mg_ = cg_; me_ = ce_; } }
         reg u32 eqq_ = (neq_ > eqb_) ? (neq_ - eqb_) : 0; reg u32 met_ = (me_ < eqq_) ? me_ : eqq_; reg u32 os_ = gtb_ + ((eqb_ < neq_) ? eqb_ : neq_);
-        sts32(s_st, 0, (msb_t << 5) | lt_); sts32(s_st, 1, os_); sts32(s_st, 2, met_); sts32(s_st, 3, os_ + mg_ + met_); }
+        sts32(s_st, 0, (msb_t << 5) | lt_); sts32(s_st, 1, os_); sts32(s_st, 2, met_); sts32(s_st, 3, os_ + mg_ + met_); sts32(s_st, 4, 0); sts32(s_st, 5, 0); }
     barrier(); }
 macro draft_topk_p3_classify(src, v, le, is_vec, thr, out_gb, out_eb) {
     out_gb = 0; out_eb = 0;
@@ -409,7 +409,7 @@ macro draft_topk_p3_classify(src, v, le, is_vec, thr, out_gb, out_eb) {
                 if (k0_ > thr) { out_gb = out_gb | (1 << (j << 1)); } else if (k0_ == thr) { out_eb = out_eb | (1 << (j << 1)); }
                 if (k1_ > thr) { out_gb = out_gb | (1 << ((j << 1) + 1)); } else if (k1_ == thr) { out_eb = out_eb | (1 << ((j << 1) + 1)); } }
         } else { reg u32 k0_ = 0; bf16_key16(ldg16_persist(ptr_add(src, v, 2)), k0_); if (k0_ > thr) { out_gb = 1; } else if (k0_ == thr) { out_eb = 1; } } } }
-macro draft_topk_p3_scan_emit(gt_b, eq_b, idx_base, wid, lane, tid, s_sg, s_se, s_st, row_out) {
+macro draft_topk_p3_scan_emit(gt_b, eq_b, idx_base, wid, lane, tid, s_sg, s_se, s_st, step, row_out) {
     reg u32 my_g_ = popc(gt_b); reg u32 my_e_ = popc(eq_b); reg u32 wg_ = my_g_; reg u32 we_ = my_e_;
     warp_prefix_u32(wg_, lane); warp_prefix_u32(we_, lane); if (lane == 31) { sts32(s_sg, wid, wg_); sts32(s_se, wid, we_); } barrier();
     reg u32 gb_ = wg_ - my_g_; reg u32 eb_ = we_ - my_e_; reg u32 gt_ = 0; reg u32 et_ = 0;
@@ -418,19 +418,19 @@ macro draft_topk_p3_scan_emit(gt_b, eq_b, idx_base, wid, lane, tid, s_sg, s_se, 
     if ((gt_b | eq_b) != 0) {
         reg u32 pos_ = lds32(s_st, 1) + gb_ + ((eb_ < rem_) ? eb_ : rem_); reg u32 eu_ = eb_;
         unroll (j = 0..8) { if (((gt_b >> j) & 1) != 0) { stg32(ptr_add(row_out, pos_, 4), idx_base + j); pos_ = pos_ + 1; } else if ((((eq_b >> j) & 1) != 0) && (eu_ < rem_)) { stg32(ptr_add(row_out, pos_, 4), idx_base + j); pos_ = pos_ + 1; eu_ = eu_ + 1; } } }
-    barrier(); if (tid == 0) { reg u32 etake_ = (et_ < rem_) ? et_ : rem_; sts32(s_st, 1, lds32(s_st, 1) + gt_ + etake_); sts32(s_st, 2, rem_ - etake_); } barrier(); }
+    barrier(); if (tid == 0) { reg u32 etake_ = (et_ < rem_) ? et_ : rem_; sts32(s_st, 1, lds32(s_st, 1) + gt_ + etake_); sts32(s_st, 2, rem_ - etake_); sts32(s_st, 4 + (step & 1), 0); } barrier(); }
 @concept(head) @pdl kernel[256, 64] draft_topk_bf16_pass3_256(global u32* logits, global u32* hist, global u32* chunk_gt, global u32* chunk_lsb, global u32* out, u32 vocab, u32 k) {
-    shared u32 s_slice[8]; shared u32 s_tlsb[32]; shared u32 s_sg[8]; shared u32 s_se[8]; shared u32 s_st[5]; acqbulk();
+    shared u32 s_slice[8]; shared u32 s_tlsb[32]; shared u32 s_sg[8]; shared u32 s_se[8]; shared u32 s_st[6]; acqbulk();
     reg u32 row = 0; reg u32 chunk = 0; reg u32 begin = 0; reg u32 end = 0; reg u32 msb_t = 0; reg u32 gt_above = 0; reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     draft_topk_chunk_bounds(vocab, row, chunk, begin, end); draft_topk_find_msb(ptr_add(hist, row << 11, 4), k, s_slice, tid, wid, lane, msb_t, gt_above);
     draft_topk_p3_setup(ptr_add(chunk_gt, row << 4, 4), ptr_add(chunk_lsb, row << 9, 4), s_tlsb, s_st, k, msb_t, gt_above, chunk, tid);
     reg u32 thr = lds32(s_st, 0); reg u32 stop_o = lds32(s_st, 3); if (lds32(s_st, 1) >= stop_o || begin >= end) { preexit(); return; }
     reg u64 src = ptr_add(logits, mul_wide_u32(row, vocab), 2); reg u64 rout = ptr_add(out, mul_wide_u32(row, k), 4); reg u32 is_vec = ((vocab & 7) == 0) ? 1 : 0;
-    reg u32 lb = (is_vec != 0) ? (begin >> 3) : begin; reg u32 le = (is_vec != 0) ? (end >> 3) : end;
-    for (reg u32 base = lb; base < le; base += 256) {
-        if (lds32(s_st, 1) >= stop_o) { break; } reg u32 v = base + tid; reg u32 gb = 0; reg u32 eb = 0; draft_topk_p3_classify(src, v, le, is_vec, thr, gb, eb);
-        if (tid == 0) { sts32(s_st, 4, 0); } barrier(); if ((gb | eb) != 0) { sts32(s_st, 4, 1); } barrier();
-        if (lds32(s_st, 4) != 0) { draft_topk_p3_scan_emit(gb, eb, (is_vec != 0) ? (v << 3) : v, wid, lane, tid, s_sg, s_se, s_st, rout); } }
+    reg u32 lb = (is_vec != 0) ? (begin >> 3) : begin; reg u32 le = (is_vec != 0) ? (end >> 3) : end; reg u32 n_steps = (le - lb + 255) >> 8;
+    for (reg u32 step = 0; step < n_steps; step += 1) {
+        if (lds32(s_st, 1) >= stop_o) { break; } reg u32 v = lb + (step << 8) + tid; reg u32 gb = 0; reg u32 eb = 0; draft_topk_p3_classify(src, v, le, is_vec, thr, gb, eb);
+        if ((gb | eb) != 0) { sts32(s_st, 4 + (step & 1), 1); } barrier();
+        if (lds32(s_st, 4 + (step & 1)) != 0) { draft_topk_p3_scan_emit(gb, eb, (is_vec != 0) ? (v << 3) : v, wid, lane, tid, s_sg, s_se, s_st, step, rout); } }
     preexit(); }
 macro draft_warp_dot_bf16_smem(smem, smem_off, wt, dim, lane, out_dot) { reg u64 _s_wt = wt; out_dot = 0.0f; for (reg u32 i_ = lane; i_ < dim; i_ += 32) { out_dot = fma(lds32(smem, smem_off + i_), bf16_lo(ldg16_persist(ptr_add(_s_wt, i_, 2))), out_dot); } out_dot = warp_sum(out_dot); }
 @concept(head) @pdl template kernel[256, 64] draft_markov_row_tpl<IS_BRANCH>(global u32* anchor_or_drafts, global u32* tokens_or_bfork, global u32* btoks, global u32* candidates, global u32* logits, global u32* m_prev, global u32* m_next, global f32* rows_out, u32 step_or_off, u32 draft_vocab, u32 markov, u32 cands, u32 blen) {

@@ -5129,7 +5129,374 @@ kernel[32, 32] c15_moe_wide_ptr(global u64* out, global u8* w1, u32 grp, u32 n_d
         subprocess.run([str(msr_bin)], check=True)
 
 
+def _assert_bssy_well_formed(insns, label):
+    open_bssy = {}
+    spans = []
+    for idx, (lo, hi) in enumerate(insns):
+        pc = idx * 16
+        if (lo & 0xFFFF) == 0x7945:
+            bar = (lo >> 16) & 0xF
+            d = (lo >> 32) & 0xFFFFFFFF
+            if d & 0x80000000:
+                d -= 0x100000000
+            open_bssy[bar] = (pc, pc + 16 + d)
+        elif (lo & 0xFFFF) == 0x7941:
+            bar = (lo >> 16) & 0xF
+            assert bar in open_bssy, f"{label}: unmatched BSYNC B{bar} at pc={pc}"
+            bssy_pc, reconv_pc = open_bssy.pop(bar)
+            assert reconv_pc == pc + 16, f"{label}: reconv_pc={reconv_pc} != bsync+16={pc + 16}"
+            spans.append((bssy_pc, pc))
+    assert not open_bssy, f"{label}: unclosed BSSY {open_bssy}"
+    for bssy_pc, bsync_pc in spans:
+        for idx in range((bssy_pc // 16) + 1, bsync_pc // 16):
+            lo, hi = insns[idx]
+            if (lo & 0xFFF) == 0x947:
+                off4 = ((lo >> 16) & 0xFF) | (((lo >> 34) & 0x3FFFFFFF) << 8) | ((hi & 0x3FFFF) << 38)
+                if off4 & (1 << 55):
+                    off4 -= (1 << 56)
+                tgt = (idx * 16 + 16) + off4 * 4
+                assert bssy_pc <= tgt <= bsync_pc + 16, (
+                    f"{label}: interior BRA at pc={idx * 16} escapes BSSY[{bssy_pc}..{bsync_pc}] -> {tgt}"
+                )
+    return spans
+
+
+def test_wave1_compiler_hardening_and_reconv_regressions():
+    # 1. #2674: LDGSTS 12-bit signed immediate bounds [-0x800, 0x7FF] without truncation.
+    ldgsts_secs = dict(compile_src("""
+kernel[32, 32] k_ldgsts_disp(global u32* src, global u32* dst) {
+    shared u32 s[64];
+    reg u32 ln = lane_id();
+    reg u64 base = ptr_add(src, ln, 16);
+    ldgsts128(s, 0, ptr_add(base, 2032, 1));
+    ldgsts128(s, 4, ptr_add(base, 2048, 1));
+    ldgsts128(s, 8, ptr_add(base, 4096, 1));
+    ldgsts128(s, 12, ptr_add(base, 8192, 1));
+    ldgdepbar(); depbar_le(0); barrier();
+    stg32(ptr_add(dst, ln, 4), lds32(s, ln));
+}
+""")[0])
+    ins_ls = ldgsts_secs[".text.k_ldgsts_disp"]
+    ls_offs = []
+    for lo, _ in ins_ls:
+        if (lo & 0xFFF) == 0xFAE:
+            o12 = (lo >> 32) & 0xFFF
+            if o12 & 0x800:
+                o12 -= 0x1000
+            ls_offs.append(o12)
+    assert len(ls_offs) == 4 and ls_offs[0] == 2032 and ls_offs[1:] == [0, 0, 0], (
+        f"expected [+2032, 0, 0, 0] LDGSTS signed-12 displacements, got {ls_offs}"
+    )
+
+    # 2. #2671: BSSY/BSYNC stack unwinding on nested divergent break, inline PDL return, and single-lane BSSY elision.
+    reconv_secs = dict(compile_src("""
+kernel[32, 32] k_reconv_break(global u32* out, u32 lim) {
+    reg u32 ln = lane_id();
+    reg u32 i = ln;
+    reg u32 acc = 0;
+    while (i < lim) {
+        if ((i & 3) == 1) {
+            if (ln < 8) {
+                acc = acc + 100;
+                break;
+            }
+            acc = acc + 10;
+        }
+        acc = acc + 1;
+        i += 4;
+    }
+    if (ln < 4) {
+        membar_gpu();
+        acc = acc + 500;
+    }
+    stg32(ptr_add(out, ln, 4), acc);
+}
+@pdl kernel[32, 32] k_pdl_div_ret(global u32* out, u32 v) {
+    acqbulk();
+    reg u32 ln = lane_id();
+    if (ln == 0) {
+        stg32(out, v);
+        preexit();
+        return;
+    }
+    stg32(ptr_add(out, ln, 4), v + ln);
+    preexit();
+}
+kernel[128, 32] k_single_lane_elide(global u32* out, u32 a, u32 b) {
+    if (tid_x() == 0) {
+        reg u32 r = 1;
+        if (a != 0) {
+            membar_gpu();
+            if (b != 0) { membar_gpu(); r = a + b; }
+        }
+        stg32(out, r);
+    }
+}
+""")[0])
+    for kn in (".text.k_reconv_break", ".text.k_pdl_div_ret", ".text.k_single_lane_elide"):
+        _assert_bssy_well_formed(reconv_secs[kn], kn)
+    assert sum(1 for lo, _ in reconv_secs[".text.k_single_lane_elide"] if (lo & 0xFFFF) == 0x7945) <= 1, (
+        "inner branches inside tid_x() == 0 must elide nested BSSY/BSYNC"
+    )
+    cb_r, gm_r = bytearray(0x400), bytearray(256)
+    struct.pack_into("<QI", cb_r, 0x380, 0, 12)
+    for ln, exp in ((0, 3 + 500), (1, 100 + 500), (5, 100), (9, 10 + 1 + 5)):
+        # lane 9: i=9 (9&3==1, ln>=8 -> +10, +1 -> 11, i=13>=12) => 11
+        sim_sm121_lane(reconv_secs[".text.k_reconv_break"], ln, cb_r, gm_r)
+        got = struct.unpack_from("<I", gm_r, ln * 4)[0]
+        want = {0: 503, 1: 600, 5: 100, 9: 11}[ln]
+        assert got == want, (ln, got, want)
+
+    # 3. #2653: Sound CFG-spanning verify_smem_war (loop back-edge, cross-warp butterfly, single-warp read + all-warp write, word >= 60, raw addr).
+    for bad_war_src in (
+        """
+kernel[128, 32] k_loop_war(global u32* out, u32 n) {
+    shared u32 s[128]; reg u32 tid = tid_x();
+    sts32(s, tid, tid); barrier();
+    reg u32 acc = 0;
+    for (reg u32 i = 0; i < n; i += 1) {
+        acc = acc + lds32(s, tid ^ 32);
+        sts32(s, tid, acc);
+    }
+    stg32(ptr_add(out, tid, 4), acc);
+}
+""",
+        """
+kernel[128, 32] k_wdiv_if_war(global u32* out) {
+    shared u32 s[128]; reg u32 tid = tid_x();
+    sts32(s, tid, tid); barrier();
+    reg u32 x = 0;
+    if (warp_id() == 0) { x = lds32(s, lane_id()); }
+    sts32(s, tid, x + 1); barrier();
+    stg32(ptr_add(out, tid, 4), lds32(s, tid));
+}
+""",
+        """
+kernel[128, 32] k_war_word60(global u32* out) {
+    shared u32 s[64]; reg u32 tid = tid_x();
+    if (tid < 64) { sts32(s, tid, tid); } barrier();
+    reg u32 x = lds32(s, 61);
+    if (tid == 0) { sts32(s, 61, 99); } barrier();
+    stg32(ptr_add(out, tid, 4), x);
+}
+""",
+        """
+kernel[128, 32] k_raw_addr_war(global u32* out) {
+    shared u32 s[128]; reg u32 tid = tid_x();
+    sts32(s, tid, tid); barrier();
+    reg u32 sb = smem_base(s);
+    reg u32 v = lds32_addr(sb + ((tid ^ 32) << 2));
+    sts32_addr(sb + (tid << 2), v); barrier();
+    stg32(ptr_add(out, tid, 4), lds32(s, tid));
+}
+""",
+    ):
+        expect_error(bad_war_src, "E_SMEM_WAR")
+
+    # 4. #2695 & #2676: Vector value params ABI/LDC.64/C99 memcpy, divergent barrier/cluster_sync/warpsync, non-@cluster DSMEM, cluster_lds32 width.
+    expect_error("kernel[128, 32] k_div_bar(global u32* o) { if (tid_x() < 64) { barrier(); } stg32(o, 1); }", "E_SYNC_DEPTH")
+    expect_error("@cluster(2, 1, 1) kernel[128, 32] k_div_cs(global u32* o) { if (warp_id() == 0) { cluster_sync(); } stg32(o, 1); }", "E_SYNC_DEPTH")
+    expect_error("kernel[32, 32] k_div_ws(global u32* o) { if (lane_id() < 16) { warpsync(); } stg32(o, 1); }", "E_SYNC_DEPTH")
+    expect_error("kernel[32, 32] k_ret_ws(global u32* o) { if (lane_id() == 0) { return; } warpsync(); stg32(o, 1); }", "E_SYNC_DEPTH")
+    expect_error("kernel[128, 32] k_no_cl_sync(global u32* o) { cluster_sync(); stg32(o, 1); }", "E_ATTR")
+    expect_error("kernel[128, 32] k_no_cl_lds(global u32* o) { shared u32 s[8]; stg32(o, cluster_lds32(s, 0, 0)); }", "E_ATTR")
+    expect_error("@cluster(2, 1, 1) kernel[128, 32] k_cl_wide(global u32* o) { shared u32x4 s[8]; stg32(o, cluster_lds32(s, 0, 0)); }", "E_TYPE")
+
+    # 5. #2682: f32 subnormal vs >FLT_MAX bounds, meta float overflow, and for-header E_MACRO_MULTI_EVAL.
+    compile_src("""
+kernel[32, 32] k_subnormal_ok(global f32* out) {
+    reg f32 a = 1.0e-40f;
+    reg f32 b = 1.0e-320f;
+    stg32(out, f32_as_u32(a + b));
+}
+""")
+    expect_error("kernel[32, 32] k_flt_ovf(global f32* o) { reg f32 x = 1.0e39f; stg32(o, f32_as_u32(x)); }", "E_SYNTAX")
+    expect_error("const BIG = 1.0e30 * 1.0e30;\nkernel[32, 32] k_meta_ovf(global f32* o) { stg32(o, 0); }", "E_CONST")
+    expect_error("""
+macro for_hdr_ld(x, o) {
+    for (reg u32 i = 0; i < x; i += 1) { stg32(ptr_add(o, i, 4), 1); }
+}
+kernel[32, 32] k_for_hdr_multi(global u32* p, global u32* o) {
+    for_hdr_ld(ldg32_persist(p), o);
+}
+""", "E_MACRO_MULTI_EVAL")
+    expect_error("""
+macro for_step_ld(x, o) {
+    for (reg u32 i = 0; i < 8; i += x) { stg32(ptr_add(o, i, 4), 1); }
+}
+kernel[32, 32] k_for_step_multi(global u32* p, global u32* o) {
+    for_step_ld(ldg32_persist(p), o);
+}
+""", "E_MACRO_MULTI_EVAL")
+
+    from host_c_compiler import host_c_cc
+    cc = host_c_cc()
+    with tempfile.TemporaryDirectory(prefix="skl2-wave1-") as td:
+        td_p = pathlib.Path(td).resolve()
+
+        # Vector value params end-to-end: IR layout, SASS sim, C99 launcher memcpy, standalone embedded header.
+        vec_skl = td_p / "vec_param.skl2"
+        vec_cub = td_p / "vec_param.cubin"
+        vec_hdr = td_p / "vec_param.h"
+        vec_emb = td_p / "vec_param_emb.h"
+        vec_skl.write_text("""
+kernel[32, 32] k_vec_params(u32 tag, f32x4 f4, u32x8 v8, global u32* out) {
+    if (lane_id() == 0) {
+        reg u32 s_f = f32_as_u32(f4.x + f4.y + f4.z + f4.w);
+        reg u32 s_u = (v8[0] + v8[1] + v8[2] + v8[3]) + (v8[4] + v8[5] + v8[6] + v8[7]);
+        stg32(out, tag ^ s_f ^ s_u);
+    }
+}
+""", encoding="utf-8")
+        r_vp = run_skl2c(["--arch", "sm121", str(vec_skl), "-o", str(vec_cub), "--emit-c-header", str(vec_hdr), "--emit-embedded-h", str(vec_emb)])
+        assert r_vp.returncode == 0, r_vp.stderr
+        ins_vp = dict(cubin_code(vec_cub.read_bytes()))[".text.k_vec_params"]
+        cb_vp, gm_vp = bytearray(0x400), bytearray(64)
+        # Layout: tag @ 0 (4B), pad to 16 -> f4 @ 16 (16B), u8 @ 32 (32B), out @ 64 (8B)
+        struct.pack_into("<I12xffffIIIIIIIIQ", cb_vp, 0x380, 0x12345678, 1.0, 2.0, 3.0, 4.0, 10, 20, 30, 40, 50, 60, 70, 80, 16)
+        sim_sm121_lane(ins_vp, 0, cb_vp, gm_vp)
+        exp_f = struct.unpack("<I", struct.pack("<f", 10.0))[0]
+        assert struct.unpack_from("<I", gm_vp, 16)[0] == (0x12345678 ^ exp_f ^ 360)
+
+        # Standalone embedded C99 header + C11 vector-param memcpy harness (ASan+UBSan).
+        subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-x", "c", "-fsyntax-only", str(vec_emb)], check=True)
+        harness_c = td_p / "vec_harness.c"
+        harness_bin = td_p / "vec_harness"
+        harness_c.write_text(
+            '#include <assert.h>\n'
+            '#include <string.h>\n'
+            f'#include "{vec_emb.name}"\n'
+            f'#include "{vec_hdr.name}"\n'
+            'static unsigned char g_last_params[128];\n'
+            'static uint32_t g_last_bytes = 0u;\n'
+            'SparkStatus SparkDeviceLibraryLoad(SparkDeviceLibrary **lib, const char *p, const char *o) { (void)lib; (void)p; (void)o; return SPARK_STATUS_OK; }\n'
+            'SparkStatus SparkDeviceLibraryUnload(SparkDeviceLibrary *lib) { (void)lib; return SPARK_STATUS_OK; }\n'
+            'SparkStatus SparkDeviceKernelCreate(SparkDeviceKernel **k, SparkDeviceLibrary *lib, const char *n) { (void)k; (void)lib; (void)n; return SPARK_STATUS_OK; }\n'
+            'SparkStatus SparkDeviceKernelDestroy(SparkDeviceKernel *k) { (void)k; return SPARK_STATUS_OK; }\n'
+            'SparkStatus SparkDeviceKernelLaunch(SparkDeviceQueue *q, const SparkDeviceKernel *k, const SparkDeviceLaunch *l) {\n'
+            '    (void)q; (void)k;\n'
+            '    assert(l != NULL && l->constant_bytes == 72u && l->constants != NULL);\n'
+            '    memcpy(g_last_params, l->constants, l->constant_bytes);\n'
+            '    g_last_bytes = l->constant_bytes;\n'
+            '    return SPARK_STATUS_OK;\n'
+            '}\n'
+            'int main(void) {\n'
+            '    float f4[4] = {1.5f, 2.5f, 3.5f, 4.5f};\n'
+            '    uint32_t u8[8] = {11u, 22u, 33u, 44u, 55u, 66u, 77u, 88u};\n'
+            '    Skl2Module mod;\n'
+            '    uint32_t pcnt = 0u, pbytes = 0u;\n'
+            '    const SparkDeviceParameter *lay = Skl2KernelLayout(SKL2_ORD_k_vec_params, &pcnt, &pbytes);\n'
+            '    assert(lay != NULL && pcnt == 4u && pbytes == 72u);\n'
+            '    assert(lay[1].offset == 16u && lay[1].bytes == 16u && lay[1].align == 16u);\n'
+            '    assert(lay[2].offset == 32u && lay[2].bytes == 32u && lay[2].align == 16u);\n'
+            '    memset(&mod, 0, sizeof(mod));\n'
+            '    assert(Skl2Launch_k_vec_params(NULL, &mod, 1u, 1u, 1u, 0u, 0u, 0xCAFEBABEu, f4, u8, 0x9988776655443322ull) == SPARK_STATUS_OK);\n'
+            '    assert(g_last_bytes == 72u);\n'
+            '    uint32_t tag_v = 0u; memcpy(&tag_v, g_last_params + 0, 4u);\n'
+            '    assert(tag_v == 0xCAFEBABEu);\n'
+            '    assert(memcmp(g_last_params + 16, f4, 16u) == 0);\n'
+            '    assert(memcmp(g_last_params + 32, u8, 32u) == 0);\n'
+            '    uint64_t out_ptr = 0u; memcpy(&out_ptr, g_last_params + 64, 8u);\n'
+            '    assert(out_ptr == 0x9988776655443322ull);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic",
+            "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            f"-I{ROOT / 'include'}", f"-I{td_p}", str(harness_c), "-o", str(harness_bin),
+        ], check=True)
+        subprocess.run([str(harness_bin)], check=True)
+
+        # #2682 Item 4 & #2676 Item 1: 64-bit signed/unsigned policy C99 parity, multi-header coexistence, and ASan bad-policy rejection.
+        san_skl2c = td_p / "skl2c_san"
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-D_GNU_SOURCE", f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'skl2' / 'compiler_c'}",
+            *(str(p) for p in sorted((ROOT / "skl2" / "compiler_c").glob("*.c"))),
+            str(ROOT / "src" / "spark_sha256.c"), "-lm", "-o", str(san_skl2c),
+        ], check=True)
+
+        bad_pol = td_p / "bad_pol.skl2"
+        bad_pol.write_text("""
+primitive test.pol_bad @v1 {
+    concept = pol_bad;
+    arch = sm_121a;
+    variant v_ok { kernel = k_ok; }
+    policy {
+        when ranks > 0 => missing_variant;
+        default => v_ok;
+    }
+}
+""", encoding="utf-8")
+        r_bp = subprocess.run([str(san_skl2c), "--emit-policy-h", str(td_p / "bad.h"), str(bad_pol)], capture_output=True, text=True)
+        assert r_bp.returncode != 0 and "error[E_POLICY_EXPR]:" in r_bp.stderr, r_bp.stderr
+        ovf_f = td_p / "ovf_f.skl2"
+        ovf_f.write_text("kernel[32, 32] k(global f32* o) { stg32(o, f32_as_u32(1e39f)); }\n", encoding="utf-8")
+        r_of = subprocess.run([str(san_skl2c), "--arch", "sm121", str(ovf_f), "-o", str(td_p / "ovf.cubin")], capture_output=True, text=True)
+        assert r_of.returncode != 0 and "error[E_SYNTAX]:" in r_of.stderr, r_of.stderr
+
+        pol1 = td_p / "pol1.skl2"
+        pol2 = td_p / "pol2.skl2"
+        ph1 = td_p / "pol1.h"
+        ph2 = td_p / "pol2.h"
+        pol1.write_text("""
+primitive test.alpha @v1 {
+    concept = c_alpha;
+    arch = sm_121a;
+    variant v_small { kernel = k_small; }
+    variant v_huge { kernel = k_huge; }
+    variant v_u64 { kernel = k_u64; }
+    policy {
+        when msg_bytes >= 0x8000000000000000 => v_u64;
+        when (ranks - 32) < 0 && msg_bytes >= 4294971392 && topology == "fast_mesh" => v_huge;
+        default => v_small;
+    }
+}
+""", encoding="utf-8")
+        pol2.write_text("""
+primitive test.beta @v1 {
+    concept = c_beta;
+    arch = sm_121a;
+    variant v_b0 { kernel = k_b0; }
+    variant v_b1 { kernel = k_b1; }
+    policy {
+        when topology == "fast_mesh" => v_b1;
+        default => v_b0;
+    }
+}
+""", encoding="utf-8")
+        subprocess.run([str(san_skl2c), "--emit-policy-h", str(ph1), str(pol1)], check=True)
+        subprocess.run([str(san_skl2c), "--emit-policy-h", str(ph2), str(pol2)], check=True)
+        pol_c = td_p / "pol_coexist.c"
+        pol_bin = td_p / "pol_coexist"
+        pol_c.write_text(
+            '#include <assert.h>\n'
+            f'#include "{ph1.name}"\n'
+            f'#include "{ph2.name}"\n'
+            'int main(void) {\n'
+            '    Skl2PolicyTag t = SKL2_TAG_FAST_MESH;\n'
+            '    assert(Skl2Select_c_alpha(4294971392ll, 16, t) == SKL2_VAR_C_ALPHA_V_HUGE);\n'
+            '    assert(Skl2Select_c_alpha(1024ll, 16, t) == SKL2_VAR_C_ALPHA_V_SMALL);\n'
+            '    assert(Skl2Select_c_alpha(4294971392ll, 32, t) == SKL2_VAR_C_ALPHA_V_SMALL);\n'
+            '    assert(Skl2Select_c_alpha((int64_t)0x9000000000000000ull, 16, SKL2_TAG_NONE) == SKL2_VAR_C_ALPHA_V_U64);\n'
+            '    assert(Skl2Select_c_beta(t) == SKL2_VAR_C_BETA_V_B1);\n'
+            '    assert(Skl2Select_c_beta(SKL2_TAG_NONE) == SKL2_VAR_C_BETA_V_B0);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic",
+            "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            f"-I{td_p}", str(pol_c), "-o", str(pol_bin),
+        ], check=True)
+        subprocess.run([str(pol_bin)], check=True)
+
+
 def main():
+    test_wave1_compiler_hardening_and_reconv_regressions()
     test_cycle15_bssy_cfg_web_coalesce_and_issue_regressions()
     test_cycle14_smem_war_ldc_narrow_and_issue_regressions()
     test_fadd_and_hadd2_reuse_slots_legal()
