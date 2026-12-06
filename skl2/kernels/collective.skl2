@@ -761,12 +761,13 @@ macro mesh_gather_max_u64_epilogue(band, slot_bytes, slots_per_rank, output, ran
     if (lds32(s32, 0) == 0 && fused_op == 3) { mesh_gather_max_u64_epilogue(band, slot_bytes, slots_per_rank, output, rank, degree, loc_elems, (lds64(s64, 1) - 1) & (slots_per_rank - 1), s_own_max); }
     barrier(); mesh_fused_finish_combine_ns(control, s64, s32, 8, 0); preexit(); }
 @concept(allreduce) @pdl kernel[256, 32] runner_combine_tp4_tree_bf16(global u16* r0, global u16* r1, global u16* r2, global u16* r3, global u16* dst, u32 elements) {
-    acqbulk(); reg u32 i = ctaid_x() * 256 + tid_x();
-    if (i < elements) { reg f32 a = bf16_to_f32(ldg16_stream(ptr_add(r0, i, 2))) + bf16_to_f32(ldg16_stream(ptr_add(r1, i, 2))); reg f32 b = bf16_to_f32(ldg16_stream(ptr_add(r2, i, 2))) + bf16_to_f32(ldg16_stream(ptr_add(r3, i, 2))); stg16(ptr_add(dst, i, 2), f32_to_bf16(a + b)); }
+    acqbulk(); reg u64 step = mul_wide_u32(grid_x(), 256);
+    for (reg u64 i = mul_wide_u32(ctaid_x(), 256) + u32_to_u64(tid_x()); i < u32_to_u64(elements); i += step) { reg f32 a = bf16_to_f32(ldg16_stream(ptr_add(r0, i << 1, 1))) + bf16_to_f32(ldg16_stream(ptr_add(r1, i << 1, 1))); reg f32 b = bf16_to_f32(ldg16_stream(ptr_add(r2, i << 1, 1))) + bf16_to_f32(ldg16_stream(ptr_add(r3, i << 1, 1))); stg16(ptr_add(dst, i << 1, 1), f32_to_bf16(a + b)); }
     preexit(); }
 @concept(allreduce) @pdl kernel[256, 32] runner_gather_stripes_bf16(blob[128, 8] sources, global u16* dst, u32 rank_count, u32 elements_per_rank) {
-    acqbulk(); reg u32 r = ctaid_y(); reg u32 e = ctaid_x() * 256 + tid_x();
-    if (r < rank_count && e < elements_per_rank) { reg u64 src = (r < 16) ? param_u64(sources, r << 3) : 0; stg16(ptr_add(dst, (mul_wide_u32(r, elements_per_rank) + u32_to_u64(e)) << 1, 1), ldg16_stream(ptr_add(src, e, 2))); }
+    acqbulk(); reg u32 r = ctaid_y();
+    if (r < rank_count) { reg u64 src = (r < 16) ? param_u64(sources, r << 3) : 0; reg u64 step = mul_wide_u32(grid_x(), 256);
+        for (reg u64 e = mul_wide_u32(ctaid_x(), 256) + u32_to_u64(tid_x()); e < u32_to_u64(elements_per_rank); e += step) { stg16(ptr_add(dst, (mul_wide_u32(r, elements_per_rank) + e) << 1, 1), ldg16_stream(ptr_add(src, e << 1, 1))); } }
     preexit(); }
 @concept(allreduce) @pdl kernel[256, 48] runner_pass_sum_u64(global u8* blocks, u64 block_bytes, u64 pitch, global u64* sums) {
     shared u64 partial[256]; acqbulk(); reg u32 tid = tid_x(); reg u32 bx = ctaid_x();
@@ -928,11 +929,20 @@ macro tp_round_reduce_bf16(band, slot_b, spr, full_dev, bytes, deg, parity_slot,
         if (tid == 0) { reg u32 dc = 0; tp_round_wait_all_peers(band, slot_bytes, slots_per_rank, cancel, ctrl, degree, rank, cur, lds64(s_v, 3), lds64(s_v, 2), exp_c, stop_at, scap, dc); sts32(s_st, 1, dc); }
         barrier(); if (lds32(s_st, 1) != 0) { break; } tp_round_reduce_bf16(band, slot_bytes, slots_per_rank, full_dev, bytes, degree, lds64(s_v, 1), tid); barrier();
         if (tid == 0) { cur = cur + 1; ptag = lds64(s_v, 2); stg64_sys(ptr_add(ctrl, 312, 1), MESH_U64_MAX); stg64_sys(ctrl, cur); mesh_ctrl_add_ns(ctrl, 16, 1); } barrier(); } }
-@concept(allreduce) kernel[256, 40] tp_sum_ranks_f32(global u32* dst_bf16, blob[128, 8] sources, u32 source_count, u32 pair_count) {
-    reg u32 step = grid_x() * 256;
-    for (reg u32 pair = ctaid_x() * 256 + tid_x(); pair < pair_count; pair += step) { reg f32 acc_x = 0.0f; reg f32 acc_y = 0.0f;
-        unroll (s = 0..16) { if (s < source_count) { reg u32 pk = ldg32_stream(ptr_add(param_u64(sources, s * 8), pair, 4)); acc_x = acc_x + bf16_lo(pk); acc_y = acc_y + bf16_hi(pk); } }
-        stg32(ptr_add(dst_bf16, pair, 4), pack_bf16x2(acc_x, acc_y)); } }
+@concept(allreduce) kernel[256, 40] tp_sum_ranks_f32(global u32* dst_bf16, blob[128, 8] sources, u32 source_count, u32 element_count) {
+    reg u32 unal = u64_lo(dst_bf16) & 3; unroll (s = 0..16) { if (s < source_count) { unal = unal | (u64_lo(param_u64(sources, s * 8)) & 3); } }
+    if (unal == 0) {
+        reg u32 pair_count = element_count >> 1; reg u32 step = grid_x() * 256;
+        for (reg u32 pair = ctaid_x() * 256 + tid_x(); pair < pair_count; pair += step) { reg f32 acc_x = 0.0f; reg f32 acc_y = 0.0f;
+            unroll (s = 0..16) { if (s < source_count) { reg u32 pk = ldg32_stream(ptr_add(param_u64(sources, s * 8), pair, 4)); acc_x = acc_x + bf16_lo(pk); acc_y = acc_y + bf16_hi(pk); } }
+            stg32(ptr_add(dst_bf16, pair, 4), pack_bf16x2(acc_x, acc_y)); }
+        if ((element_count & 1) != 0 && ctaid_x() == 0 && tid_x() == 0) { reg f32 tl = 0.0f; reg u64 ti = u32_to_u64(element_count - 1) << 1;
+            unroll (s = 0..16) { if (s < source_count) { tl = tl + bf16_lo(ldg16_stream(ptr_add(param_u64(sources, s * 8), ti, 1))); } }
+            stg16(ptr_add(dst_bf16, ti, 1), f32_to_bf16(tl)); }
+    } else { reg u64 step64 = mul_wide_u32(grid_x(), 256);
+        for (reg u64 idx = mul_wide_u32(ctaid_x(), 256) + u32_to_u64(tid_x()); idx < u32_to_u64(element_count); idx += step64) { reg f32 acc = 0.0f;
+            unroll (s = 0..16) { if (s < source_count) { acc = acc + bf16_lo(ldg16_stream(ptr_add(param_u64(sources, s * 8), idx << 1, 1))); } }
+            stg16(ptr_add(dst_bf16, idx << 1, 1), f32_to_bf16(acc)); } } }
 macro tp_tree_seed(scratch, local, per_rank, begin, count, op, rank) {
     for (reg u64 i_ = u32_to_u64(tid_x()); i_ < count; i_ += 256) { reg u64 idx_ = begin + i_;
         if (op == 1) { stg32(ptr_add(scratch, i_ << 2, 1), ldg16_stream(ptr_add(local, idx_ << 1, 1)) << 16); }

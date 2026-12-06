@@ -221,9 +221,8 @@ static bool parse_sec_arg(const char *s, bool allow_zero, double max_v, double *
     char *end = NULL;
     double v;
     if (!s || s[0] == '\0') return false;
-    errno = 0;
     v = strtod(s, &end);
-    if (end == s || *end != '\0' || errno == ERANGE || !isfinite(v) || (allow_zero ? (v < 0.0) : (v <= 0.0)) || v > max_v) return false;
+    if (end == s || *end != '\0' || !isfinite(v) || signbit(v) || (allow_zero ? (v < 0.0) : (v <= 0.0)) || v > max_v) return false;
     *out = v;
     return true;
 }

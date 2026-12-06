@@ -122,7 +122,8 @@ static uint64_t DraftdRuleKey(const SparkRowSampling *rule)
 
 static uint32_t DraftdStartsWith(const uint32_t *tokens, uint32_t count, const uint32_t *prefix, uint32_t prefix_count)
 {
-	return count >= prefix_count && memcmp(tokens, prefix, (size_t)prefix_count * sizeof(uint32_t)) == 0 ? 1u : 0u;
+	if ( prefix_count == 0u ) return 1u;
+	return count >= prefix_count && tokens != 0 && prefix != 0 && memcmp(tokens, prefix, (size_t)prefix_count * sizeof(uint32_t)) == 0 ? 1u : 0u;
 }
 
 static const DraftdStream *DraftdContinuation(const DraftdReplay *replay, uint64_t rule, const uint32_t *committed, uint32_t count)
@@ -140,23 +141,24 @@ static const DraftdStream *DraftdContinuation(const DraftdReplay *replay, uint64
 static SparkStatus DraftdLearn(DraftdReplay *replay, uint64_t rule, const uint32_t *committed, uint32_t count)
 {
 	uint32_t *copy;
+	if ( count != 0u && committed == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t index = 0u; index < replay->count; ++index ) {
 		DraftdStream *stream = &replay->streams[index];
 		if ( stream->rule != rule ) continue;
 		if ( DraftdStartsWith(stream->tokens, stream->count, committed, count) != 0u )
 			return SPARK_STATUS_OK;
 		if ( DraftdStartsWith(committed, count, stream->tokens, stream->count) != 0u ) {
-			copy = (uint32_t *)realloc(stream->tokens, (size_t)count * sizeof(uint32_t));
+			copy = (uint32_t *)realloc(stream->tokens, count != 0u ? (size_t)count * sizeof(uint32_t) : sizeof(uint32_t));
 			if ( copy == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-			memcpy(copy, committed, (size_t)count * sizeof(uint32_t));
+			if ( count != 0u ) memcpy(copy, committed, (size_t)count * sizeof(uint32_t));
 			stream->tokens = copy;
 			stream->count = count;
 			return SPARK_STATUS_OK;
 		}
 	}
-	copy = (uint32_t *)malloc((size_t)count * sizeof(uint32_t));
+	copy = (uint32_t *)malloc(count != 0u ? (size_t)count * sizeof(uint32_t) : sizeof(uint32_t));
 	if ( copy == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	memcpy(copy, committed, (size_t)count * sizeof(uint32_t));
+	if ( count != 0u ) memcpy(copy, committed, (size_t)count * sizeof(uint32_t));
 	if ( replay->count == replay->capacity ) {
 		free(replay->streams[0].tokens);
 		memmove(replay->streams, replay->streams + 1u, (size_t)(replay->count - 1u) * sizeof(replay->streams[0]));
@@ -234,7 +236,13 @@ static void DraftdPropose(DraftdLane *lane, const SparkDraftServerRequest *reque
 	const uint64_t rule = DraftdRuleKey(&request->sampling);
 	const uint32_t source_bit = request->speculator_mask & (~request->speculator_mask + 1u);
 	const DraftdStream *following;
+	const uint32_t cap = request->node_capacity < lane->max_nodes ? request->node_capacity : lane->max_nodes;
 	uint32_t count = 1u, depth;
+	if ( cap == 0u || lane->answer_nodes == 0 ) {
+		lane->answer_status = SPARK_DRAFT_BRIDGE_SERVER_STATUS_BAD_REQUEST;
+		lane->answer_count = 0u;
+		return;
+	}
 	lane->answer_status = SPARK_DRAFT_BRIDGE_SERVER_STATUS_OK;
 	if ( replay->require_taps != 0u && DraftdTapEnd(replay, request->sequence_id) < request->position ) {
 		replay->unavailable++;
@@ -256,8 +264,8 @@ static void DraftdPropose(DraftdLane *lane, const SparkDraftServerRequest *reque
 	depth = following != 0 ? following->count - request->committed_token_count : 0u;
 	if ( depth > request->depth )
 		depth = request->depth;
-	if ( depth > request->node_capacity - 1u )
-		depth = request->node_capacity - 1u;
+	if ( depth > cap - 1u )
+		depth = cap - 1u;
 	for ( uint32_t index = 0u; index < depth; ++index ) {
 		lane->answer_nodes[count].token_id = following->tokens[request->committed_token_count + index];
 		lane->answer_nodes[count].parent_index = index;

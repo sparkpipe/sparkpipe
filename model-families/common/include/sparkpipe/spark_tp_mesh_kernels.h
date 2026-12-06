@@ -117,14 +117,15 @@ SparkGpuError SparkTpLaunchMeshRoundLoop(SparkGpuStream stream,volatile void *ba
         SG_P((void *)band_base),SG_U64(slot_bytes),SG_U64(slots_per_rank),SG_P((void *)entry),SG_P(shipped_cell),SG_P((void *)cancel_cell),SG_P(round_control),SG_U32(rank),SG_U32(degree),SG_P(local_device),SG_P(full_device),SG_U64(bytes));
 }
 
+static inline uint32_t SparkTpGrid256(uint32_t n) { const uint64_t b = ((uint64_t)n + 255u) >> 8u; return b == 0u ? 1u : (b > 65535u ? 65535u : (uint32_t)b); }
+
 SparkGpuError SparkTpLaunchSumRanksF32(SparkGpuStream stream,void *destination,const void *const *sources,uint32_t source_count,uint32_t element_count)
 {
     SparkTpRankSources by_value = {{0}};
-    if ( destination == 0 || sources == 0 || source_count == 0u || source_count > 16u || element_count == 0u ) return SPARK_GPU_ERROR_INVALID_VALUE;
-    for ( uint32_t i = 0u; i < source_count; i++ ) by_value.pointer[i] = sources[i];
-    uint32_t pairs = (element_count + 1u) / 2u,rows = (pairs + 255u) / 256u;
-    return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_tp_sum_ranks_f32,0,rows < 1u ? 1u : rows,1u,1u,256u,stream,
-        SG_P(destination),SG_V(by_value),SG_U32(source_count),SG_U32(pairs));
+    if ( destination == 0 || (((uintptr_t)destination & 1u) != 0u) || sources == 0 || source_count == 0u || source_count > 16u || element_count == 0u ) return SPARK_GPU_ERROR_INVALID_VALUE;
+    for ( uint32_t i = 0u; i < source_count; i++ ) { if ( sources[i] == 0 || (((uintptr_t)sources[i] & 1u) != 0u) ) return SPARK_GPU_ERROR_INVALID_VALUE; by_value.pointer[i] = sources[i]; }
+    return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_tp_sum_ranks_f32,0,SparkTpGrid256(element_count >> 1u),1u,1u,256u,stream,
+        SG_P(destination),SG_V(by_value),SG_U32(source_count),SG_U32(element_count));
 }
 
 SparkGpuError SparkTpLaunchGatherRanks(SparkGpuStream stream,void *destination,const void *const *sources,uint32_t source_count,uint32_t elements_per_rank)
@@ -132,7 +133,7 @@ SparkGpuError SparkTpLaunchGatherRanks(SparkGpuStream stream,void *destination,c
     SparkTpRankSources by_value = {{0}};
     if ( destination == 0 || sources == 0 || source_count == 0u || source_count > 16u || elements_per_rank == 0u ) return SPARK_GPU_ERROR_INVALID_VALUE;
     for ( uint32_t i = 0u; i < source_count; i++ ) { if ( sources[i] == 0 ) return SPARK_GPU_ERROR_INVALID_VALUE; by_value.pointer[i] = sources[i]; }
-    return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_runner_gather_stripes_bf16,0,(elements_per_rank + 255u) / 256u,source_count,1u,256u,stream,
+    return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_runner_gather_stripes_bf16,0,SparkTpGrid256(elements_per_rank),source_count,1u,256u,stream,
         SG_V(by_value),SG_P(destination),SG_U32(source_count),SG_U32(elements_per_rank));
 }
 
@@ -141,14 +142,14 @@ SparkGpuError SparkTpLaunchAccumAdd(SparkGpuStream stream,void *destination_bf16
     if ( destination_bf16 == 0 || source_bf16 == 0 || row_count == 0u || width == 0u || (width & 1u) != 0u ) return SPARK_GPU_ERROR_INVALID_VALUE;
     uint64_t total = (uint64_t)row_count * width;
     if ( total > UINT32_MAX ) return SPARK_GPU_ERROR_INVALID_VALUE;
-    return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_combine_pair_bf16,0,((uint32_t)total + 255u) / 256u,1u,1u,256u,stream,
+    return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_combine_pair_bf16,0,SparkTpGrid256((uint32_t)total),1u,1u,256u,stream,
         SG_P(source_bf16),SG_P(destination_bf16),SG_U32((uint32_t)total));
 }
 
 SparkGpuError SparkTpLaunchAccumU64Max(SparkGpuStream stream,uint64_t *destination,const uint64_t *source,uint32_t element_count)
 {
     if ( destination == 0 || source == 0 || element_count == 0u ) return SPARK_GPU_ERROR_INVALID_VALUE;
-    return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_combine_u64_max,0,(element_count + 255u) / 256u,1u,1u,256u,stream,
+    return ALLREDUCE_SKL2_LAUNCH(ALLREDUCESKL2_stage_combine_u64_max,0,SparkTpGrid256(element_count),1u,1u,256u,stream,
         SG_P(source),SG_P(destination),SG_U32(element_count));
 }
 

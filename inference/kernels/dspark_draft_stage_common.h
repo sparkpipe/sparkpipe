@@ -249,9 +249,14 @@ static inline SparkStatus DsparkDenseBf16(const uint16_t *w, const uint16_t *in,
 	{
 		if ( w == 0 || in == 0 || (ob == 0) == (of == 0) || r == 0u || id == 0u || od == 0u || (id & 7u) != 0u || ((((uintptr_t)w | (uintptr_t)in) & 15u) != 0u) )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		const uint32_t ri = r <= 1u ? 0u : (r <= 4u ? 1u : (r <= 8u ? 2u : 3u)), tile = ri == 0u ? 1u : (ri == 1u ? 4u : (ri == 2u ? 8u : 16u)), gy = (r + tile - 1u) / tile;
 		if ( od <= DSPARK_SKINNY_SPLIT_MAX_OUTPUTS && id / 8u >= DSPARK_THREADS )
-			return DSPARK_LINEAR(LINEARSKL2_std_linear_skinny_split_bf16_256, od, (r + 3u) / 4u, DSPARK_THREADS, s, DA_P(w), DA_P(in), DA_P(ob), DA_P(of), DA_P(0), DA_P(0), DA_P(0), DA_U32(0u), DA_U32(r), DA_U32(id), DA_U32(od), DA_U32(od), DA_U32(0u)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
-		return DSPARK_LINEAR(LINEARSKL2_std_linear_skinny_dense_bf16, (od + 7u) / 8u, (r + 3u) / 4u, DSPARK_THREADS, s, DA_P(w), DA_P(in), DA_P(ob), DA_P(of), DA_P(0), DA_P(0), DA_P(0), DA_P(0), DA_P(0), DA_U32(0u), DA_U32(r), DA_U32(id), DA_U32(od), DA_U32(od), DA_U32(0u), DA_U32(0u)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+		{
+			static const uint32_t kSp[4] = { LINEARSKL2_std_linear_skinny_split_bf16_r1, LINEARSKL2_std_linear_skinny_split_bf16_256, LINEARSKL2_std_linear_skinny_split_bf16_r8, LINEARSKL2_std_linear_skinny_split_bf16_r16 };
+			return DSPARK_LINEAR(kSp[ri], od, gy, DSPARK_THREADS, s, DA_P(w), DA_P(in), DA_P(ob), DA_P(of), DA_P(0), DA_P(0), DA_P(0), DA_U32(0u), DA_U32(r), DA_U32(id), DA_U32(od), DA_U32(od), DA_U32(0u)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
+		}
+		static const uint32_t kDn[4] = { LINEARSKL2_std_linear_skinny_dense_bf16_r1, LINEARSKL2_std_linear_skinny_dense_bf16, LINEARSKL2_std_linear_skinny_dense_bf16_r8, LINEARSKL2_std_linear_skinny_dense_bf16_r16 };
+		return DSPARK_LINEAR(kDn[ri], (od + 7u) / 8u, gy, DSPARK_THREADS, s, DA_P(w), DA_P(in), DA_P(ob), DA_P(of), DA_P(0), DA_P(0), DA_P(0), DA_P(0), DA_P(0), DA_U32(0u), DA_U32(r), DA_U32(id), DA_U32(od), DA_U32(od), DA_U32(0u), DA_U32(0u)) == SPARK_GPU_SUCCESS ? SPARK_STATUS_OK : SPARK_STATUS_INTERNAL_ERROR;
 	}
 	return DsparkStreamGemmBf16(w, in, ob, of, r, id, od, mps, s);
 }
@@ -263,7 +268,9 @@ static inline SparkStatus DsparkSkinnyMxfp8(const uint8_t *w, const uint8_t *sc,
 {
 	if ( w == 0 || sc == 0 || a == 0 || ob == 0 || r == 0u || r > DSPARK_SKINNY_ROWS_WIDE || id == 0u || od == 0u || (id & 15u) != 0u || ((((uintptr_t)w | (uintptr_t)a) & 15u) != 0u) )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( DSPARK_LINEAR(LINEARSKL2_std_linear_skinny_dense_mxfp8, (od + 7u) / 8u, (r + 3u) / 4u, DSPARK_THREADS, s, DA_P(w), DA_P(a), DA_P(ob), DA_P(0), DA_P(sc), DA_P(0), DA_P(0), DA_P(0), DA_P(0), DA_U32(0u), DA_U32(r), DA_U32(id), DA_U32(od), DA_U32(od), DA_U32(0u), DA_U32(id / kg)) != SPARK_GPU_SUCCESS )
+	static const uint32_t kMx[4] = { LINEARSKL2_std_linear_skinny_dense_mxfp8_r1, LINEARSKL2_std_linear_skinny_dense_mxfp8, LINEARSKL2_std_linear_skinny_dense_mxfp8_r8, LINEARSKL2_std_linear_skinny_dense_mxfp8_r16 };
+	const uint32_t ri = r <= 1u ? 0u : (r <= 4u ? 1u : (r <= 8u ? 2u : 3u)), tile = ri == 0u ? 1u : (ri == 1u ? 4u : (ri == 2u ? 8u : 16u));
+	if ( DSPARK_LINEAR(kMx[ri], (od + 7u) / 8u, (r + tile - 1u) / tile, DSPARK_THREADS, s, DA_P(w), DA_P(a), DA_P(ob), DA_P(0), DA_P(sc), DA_P(0), DA_P(0), DA_P(0), DA_P(0), DA_U32(0u), DA_U32(r), DA_U32(id), DA_U32(od), DA_U32(od), DA_U32(0u), DA_U32(id / kg)) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return SPARK_STATUS_OK;
 }

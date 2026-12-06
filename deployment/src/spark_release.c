@@ -213,88 +213,38 @@ static SparkStatus SparkReleaseParseStringArray(
     return SPARK_STATUS_OK;
 }
 
-static SparkStatus SparkReleaseParseFile(
-    const SparkJsonDocument *document,
-    int32_t file_token_index,
-    SparkReleaseFile *file)
+static SparkStatus SparkReleaseParseFile(const SparkJsonDocument *document,int32_t file_token_index,SparkReleaseFile *file)
 {
     SparkStatus status;
     bool flag_value;
-
     if (!SparkJsonTokenIsType(document,file_token_index,SPARK_JSON_TOKEN_OBJECT) || file == 0)
-    {
         return SPARK_STATUS_SCHEMA_ERROR;
-    }
     memset(file,0,sizeof(*file));
     status = SparkReleaseCopyOptionalJsonString(document,file_token_index,"path",file->path,sizeof(file->path),0);
     if (status != SPARK_STATUS_OK || file->path[0] == '\0')
-    {
         return status == SPARK_STATUS_OK ? SPARK_STATUS_SCHEMA_ERROR : status;
-    }
     status = SparkReleaseCopyOptionalJsonString(document,file_token_index,"sha256",file->sha256,sizeof(file->sha256),0);
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
+    if (status != SPARK_STATUS_OK) return status;
     status = SparkReleaseGetOptionalU64(document,file_token_index,"bytes",0u,&file->bytes);
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
+    if (status != SPARK_STATUS_OK) return status;
     status = SparkReleaseGetOptionalBoolean(document,file_token_index,"executable",false,&flag_value);
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
-    if (flag_value)
-    {
-        file->flags |= SPARK_RELEASE_FILE_FLAG_EXECUTABLE;
-    }
+    if (status != SPARK_STATUS_OK) return status;
+    if (flag_value) file->flags |= SPARK_RELEASE_FILE_FLAG_EXECUTABLE;
     status = SparkReleaseGetOptionalBoolean(document,file_token_index,"common",true,&flag_value);
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
-    if (flag_value)
-    {
-        file->flags |= SPARK_RELEASE_FILE_FLAG_COMMON;
-    }
+    if (status != SPARK_STATUS_OK) return status;
+    if (flag_value) file->flags |= SPARK_RELEASE_FILE_FLAG_COMMON;
     status = SparkReleaseGetOptionalBoolean(document,file_token_index,"rank_local",false,&flag_value);
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
-    if (flag_value)
-    {
-        file->flags |= SPARK_RELEASE_FILE_FLAG_RANK_LOCAL;
-    }
+    if (status != SPARK_STATUS_OK) return status;
+    if (flag_value) file->flags |= SPARK_RELEASE_FILE_FLAG_RANK_LOCAL;
     status = SparkReleaseGetOptionalBoolean(document,file_token_index,"cuda_pack",false,&flag_value);
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
-    if (flag_value)
-    {
-        file->flags |= SPARK_RELEASE_FILE_FLAG_CUDA_PACK;
-    }
+    if (status != SPARK_STATUS_OK) return status;
+    if (flag_value) file->flags |= SPARK_RELEASE_FILE_FLAG_CUDA_PACK;
     status = SparkReleaseGetOptionalBoolean(document,file_token_index,"restart_on_change",true,&flag_value);
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
-    if (flag_value)
-    {
-        file->flags |= SPARK_RELEASE_FILE_FLAG_RESTART_ON_CHANGE;
-    }
+    if (status != SPARK_STATUS_OK) return status;
+    if (flag_value) file->flags |= SPARK_RELEASE_FILE_FLAG_RESTART_ON_CHANGE;
     status = SparkReleaseGetOptionalBoolean(document,file_token_index,"resident_reload_boundary",false,&flag_value);
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
-    if (flag_value)
-    {
-        file->flags |= SPARK_RELEASE_FILE_FLAG_RESIDENT_RELOAD_BOUNDARY;
-    }
+    if (status != SPARK_STATUS_OK) return status;
+    if (flag_value) file->flags |= SPARK_RELEASE_FILE_FLAG_RESIDENT_RELOAD_BOUNDARY;
     return SPARK_STATUS_OK;
 }
 
@@ -843,126 +793,69 @@ static SparkStatus SparkReleaseResolveCommandPath(
     {
         return status;
     }
-    if (expanded[0] == '/' || strstr(expanded,"{install_root}") != 0)
+    if (expanded[0] == '/')
     {
         return SparkReleaseCopyStringField(destination,destination_bytes,expanded);
     }
     {
-        char combined[SPARK_RELEASE_MAX_PATH_BYTES];
+        char root_expanded[SPARK_RELEASE_MAX_PATH_BYTES];
 
-        if (snprintf(combined,sizeof(combined),"%s/%s",manifest->install_root,expanded) >= (int)sizeof(combined))
-        {
+        if (destination == 0 || destination_bytes == 0u) return SPARK_STATUS_INVALID_ARGUMENT;
+        status = SparkReleaseExpandTemplate(manifest->install_root,manifest,identity,role,root_expanded,sizeof(root_expanded));
+        if (status != SPARK_STATUS_OK) return status;
+        if (snprintf(destination,destination_bytes,"%s/%s",root_expanded,expanded) >= (int)destination_bytes)
             return SPARK_STATUS_CAPACITY_EXCEEDED;
-        }
-        return SparkReleaseExpandTemplate(combined,manifest,identity,role,destination,destination_bytes);
+        return SPARK_STATUS_OK;
     }
 }
 
-SparkStatus SparkReleaseResolveInstallRoot(
-    const SparkReleaseManifest *manifest,
-    const SparkReleaseNodeIdentity *identity,
-    char *install_root,
-    uint32_t install_root_bytes)
+SparkStatus SparkReleaseResolveInstallRoot(const SparkReleaseManifest *manifest,const SparkReleaseNodeIdentity *identity,char *install_root,uint32_t install_root_bytes)
 {
-    if (manifest == 0 || identity == 0 || install_root == 0 ||
-        install_root_bytes == 0u)
-    {
+    if (manifest == 0 || identity == 0 || install_root == 0 || install_root_bytes == 0u)
         return SPARK_STATUS_INVALID_ARGUMENT;
-    }
-    return SparkReleaseExpandTemplate(
-        manifest->install_root,
-        manifest,
-        identity,
-        0,
-        install_root,
-        install_root_bytes);
+    return SparkReleaseExpandTemplate(manifest->install_root,manifest,identity,0,install_root,install_root_bytes);
 }
 
-SparkStatus SparkReleaseResolveRole(
-    const SparkReleaseManifest *manifest,
-    const SparkReleaseNodeIdentity *identity,
-    const SparkReleaseRole *role,
-    SparkReleaseResolvedRole *resolved_role)
+SparkStatus SparkReleaseResolveRole(const SparkReleaseManifest *manifest,const SparkReleaseNodeIdentity *identity,const SparkReleaseRole *role,SparkReleaseResolvedRole *resolved_role)
 {
-    uint32_t argument_index;
-    uint32_t environment_index;
+    uint32_t argument_index, environment_index;
     SparkStatus status;
-
     if (manifest == 0 || identity == 0 || role == 0 || resolved_role == 0)
-    {
         return SPARK_STATUS_INVALID_ARGUMENT;
-    }
     SparkReleaseResolvedRoleInitialize(resolved_role);
     resolved_role->role = role;
     status = SparkReleaseResolveCommandPath(role->command,manifest,identity,role,resolved_role->command,sizeof(resolved_role->command));
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
+    if (status != SPARK_STATUS_OK) return status;
     resolved_role->argument_count = role->argument_count;
-    for (argument_index = 0u; argument_index < role->argument_count; ++argument_index)
-    {
+    for (argument_index = 0u; argument_index < role->argument_count; ++argument_index) {
         status = SparkReleaseExpandTemplate(role->arguments[argument_index],manifest,identity,role,resolved_role->arguments[argument_index],sizeof(resolved_role->arguments[argument_index]));
-        if (status != SPARK_STATUS_OK)
-        {
-            return status;
-        }
+        if (status != SPARK_STATUS_OK) return status;
     }
     resolved_role->environment_count = role->environment_count;
-    for (environment_index = 0u; environment_index < role->environment_count; ++environment_index)
-    {
+    for (environment_index = 0u; environment_index < role->environment_count; ++environment_index) {
         status = SparkReleaseExpandTemplate(role->environment[environment_index],manifest,identity,role,resolved_role->environment[environment_index],sizeof(resolved_role->environment[environment_index]));
-        if (status != SPARK_STATUS_OK)
-        {
-            return status;
-        }
+        if (status != SPARK_STATUS_OK) return status;
     }
     status = SparkReleaseExpandTemplate(role->pid_file,manifest,identity,role,resolved_role->pid_file,sizeof(resolved_role->pid_file));
-    if (status != SPARK_STATUS_OK)
-    {
-        return status;
-    }
+    if (status != SPARK_STATUS_OK) return status;
     return SparkReleaseExpandTemplate(role->readiness_file,manifest,identity,role,resolved_role->readiness_file,sizeof(resolved_role->readiness_file));
 }
 
-static SparkStatus SparkReleaseBuildInstallPath(
-    const char *install_root,
-    const char *relative_path,
-    char *path,
-    uint32_t path_bytes)
+static SparkStatus SparkReleaseBuildInstallPath(const char *install_root,const char *relative_path,char *path,uint32_t path_bytes)
 {
-    if (install_root == 0 || relative_path == 0 || path == 0)
-    {
-        return SPARK_STATUS_INVALID_ARGUMENT;
-    }
-    if (snprintf(path,path_bytes,"%s/%s",install_root,relative_path) >= (int)path_bytes)
-    {
-        return SPARK_STATUS_CAPACITY_EXCEEDED;
-    }
-    return SPARK_STATUS_OK;
+    if (install_root == 0 || relative_path == 0 || path == 0) return SPARK_STATUS_INVALID_ARGUMENT;
+    return snprintf(path,path_bytes,"%s/%s",install_root,relative_path) >= (int)path_bytes ? SPARK_STATUS_CAPACITY_EXCEEDED : SPARK_STATUS_OK;
 }
 
 SparkStatus SparkReleaseEnsureParentDirectory(const char *path)
 {
-    char parent_path[SPARK_RELEASE_MAX_PATH_BYTES];
-    char *slash;
-
-    if (path == 0 || strlen(path) >= sizeof(parent_path))
-    {
-        return SPARK_STATUS_INVALID_ARGUMENT;
-    }
+    char parent_path[SPARK_RELEASE_MAX_PATH_BYTES], *slash;
+    if (path == 0 || strlen(path) >= sizeof(parent_path)) return SPARK_STATUS_INVALID_ARGUMENT;
     strcpy(parent_path,path);
     slash = strrchr(parent_path,'/');
-    if (slash == 0)
-    {
-        return SPARK_STATUS_OK;
-    }
+    if (slash == 0) return SPARK_STATUS_OK;
     *slash = '\0';
-    if (parent_path[0] == '\0')
-    {
-        return SPARK_STATUS_OK;
-    }
-    return SparkCreateDirectories(parent_path);
+    return parent_path[0] == '\0' ? SPARK_STATUS_OK : SparkCreateDirectories(parent_path);
 }
 
 
@@ -986,7 +879,7 @@ SparkStatus SparkReleaseSyncFilesFromDirectory(
     SparkReleaseSyncResult *result)
 {
     char install_root[SPARK_RELEASE_MAX_PATH_BYTES], manifest_path[SPARK_RELEASE_MAX_PATH_BYTES];
-    uint32_t file_index;
+    uint32_t file_index, boundary_changed = 0u;
     SparkStatus status;
 
     if (manifest == 0 || release_directory == 0 || result == 0)
@@ -1019,89 +912,63 @@ SparkStatus SparkReleaseSyncFilesFromDirectory(
     if (status != SPARK_STATUS_OK) return status;
     for (file_index = 0u; file_index < manifest->file_count; ++file_index)
     {
-        const SparkReleaseFile *file;
-        char source_path[SPARK_RELEASE_MAX_PATH_BYTES];
-        char destination_path[SPARK_RELEASE_MAX_PATH_BYTES];
-        char source_hash[SPARK_SHA256_HEX_BYTES];
-        char destination_hash[SPARK_SHA256_HEX_BYTES];
-        uint32_t destination_changed;
-
-        file = &manifest->files[file_index];
+        const SparkReleaseFile *file = &manifest->files[file_index];
+        char source_path[SPARK_RELEASE_MAX_PATH_BYTES], source_hash[SPARK_SHA256_HEX_BYTES];
+        struct stat st;
         if (snprintf(source_path,sizeof(source_path),"%s/%s",release_directory,file->path) >= (int)sizeof(source_path))
-        {
             return SPARK_STATUS_CAPACITY_EXCEEDED;
-        }
         status = SparkSha256File(source_path,source_hash);
-        if (status != SPARK_STATUS_OK)
-        {
-            return status;
-        }
-        if (strcmp(source_hash,file->sha256) != 0)
-        {
+        if (status != SPARK_STATUS_OK) return status;
+        if (strcmp(source_hash,file->sha256) != 0 || (file->bytes != 0u && (stat(source_path,&st) != 0 || (uint64_t)st.st_size != file->bytes)))
             return SPARK_STATUS_HASH_MISMATCH;
-        }
+    }
+    for (file_index = 0u; file_index < manifest->file_count; ++file_index)
+    {
+        const SparkReleaseFile *file = &manifest->files[file_index];
+        char source_path[SPARK_RELEASE_MAX_PATH_BYTES], destination_path[SPARK_RELEASE_MAX_PATH_BYTES], destination_hash[SPARK_SHA256_HEX_BYTES];
+        uint32_t destination_changed = 1u;
+        struct stat st;
+        (void)snprintf(source_path,sizeof(source_path),"%s/%s",release_directory,file->path);
         status = SparkReleaseBuildInstallPath(install_root,file->path,destination_path,sizeof(destination_path));
-        if (status != SPARK_STATUS_OK)
-        {
-            return status;
-        }
-        destination_changed = 1u;
+        if (status != SPARK_STATUS_OK) return status;
         if (SparkPathExists(destination_path))
         {
             status = SparkSha256File(destination_path,destination_hash);
-            if (status != SPARK_STATUS_OK)
-            {
-                return status;
-            }
-            if (strcmp(destination_hash,file->sha256) == 0)
-            {
+            if (status != SPARK_STATUS_OK) return status;
+            if (strcmp(destination_hash,file->sha256) == 0 && (file->bytes == 0u || (stat(destination_path,&st) == 0 && (uint64_t)st.st_size == file->bytes)))
                 destination_changed = 0u;
-            }
         }
         if (destination_changed != 0u)
         {
             status = SparkReleaseEnsureParentDirectory(destination_path);
-            if (status != SPARK_STATUS_OK)
-            {
-                return status;
-            }
+            if (status != SPARK_STATUS_OK) return status;
             status = SparkReleaseCopyFileAtomically(source_path,destination_path);
-            if (status != SPARK_STATUS_OK)
-            {
-                return status;
-            }
+            if (status != SPARK_STATUS_OK) return status;
             result->copied_file_count += 1u;
             result->changed_file_count += 1u;
             result->action_flags |= SPARK_RELEASE_ACTION_FLAG_FILES_CHANGED;
         }
         status = SparkSha256File(destination_path,destination_hash);
-        if (status != SPARK_STATUS_OK)
-        {
-            return status;
-        }
-        if (strcmp(destination_hash,file->sha256) != 0)
-        {
+        if (status != SPARK_STATUS_OK) return status;
+        if (strcmp(destination_hash,file->sha256) != 0 || (file->bytes != 0u && (stat(destination_path,&st) != 0 || (uint64_t)st.st_size != file->bytes)))
             return SPARK_STATUS_HASH_MISMATCH;
-        }
         if ((file->flags & SPARK_RELEASE_FILE_FLAG_EXECUTABLE) != 0u)
         {
-            chmod(destination_path,0755);
+            if (chmod(destination_path,0755) != 0) return SPARK_STATUS_IO_ERROR;
             result->executable_file_count += 1u;
         }
         if ((file->flags & SPARK_RELEASE_FILE_FLAG_CUDA_PACK) != 0u)
-        {
             result->cuda_pack_file_count += 1u;
-        }
         if ((file->flags & SPARK_RELEASE_FILE_FLAG_RESTART_ON_CHANGE) != 0u && destination_changed != 0u)
-        {
             result->action_flags |= SPARK_RELEASE_ACTION_FLAG_RESTART_REQUIRED;
-        }
+        if ((file->flags & SPARK_RELEASE_FILE_FLAG_RESIDENT_RELOAD_BOUNDARY) != 0u && destination_changed != 0u)
+            boundary_changed = 1u;
         if ((file->flags & SPARK_RELEASE_FILE_FLAG_RESIDENT_RELOAD_BOUNDARY) == 0u && (file->flags & SPARK_RELEASE_FILE_FLAG_CUDA_PACK) != 0u)
-        {
             result->action_flags |= SPARK_RELEASE_ACTION_FLAG_RESIDENT_CACHE_REUSE_ALLOWED;
-        }
         result->verified_file_count += 1u;
     }
+    if (boundary_changed != 0u)
+        result->action_flags &= ~SPARK_RELEASE_ACTION_FLAG_RESIDENT_CACHE_REUSE_ALLOWED;
     return SPARK_STATUS_OK;
 }
 
