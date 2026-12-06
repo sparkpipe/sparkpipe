@@ -821,7 +821,11 @@ static SparkStatus SparkStageKvBindingAttachSnapshot(SparkStageKvBinding *bindin
 	if ( binding->page_cache.state_store != 0 )
 		binding->snapshot_state = (uint8_t *)malloc((size_t)binding->page_cache.state_store->page_bytes);
 	binding->save_order = (SparkKvPageCacheSaveOrder *)calloc(binding->logical_page_count,sizeof(*binding->save_order));
-	(void)SparkStageKvBindingPin(binding,&binding->snapshot_page,binding->page_bytes);
+	status = SparkStageKvBindingPin(binding,&binding->snapshot_page,binding->page_bytes);
+	if ( status != SPARK_STATUS_OK ) {
+		fprintf(stderr,"%s kv binding refused: cannot pin snapshot page status=%s\n",binding->module_tag,SparkStatusToString(status));
+		SPARK_RETURN(status);
+	}
 	if ( binding->snapshot_links == 0 || binding->snapshot_pending == 0 || binding->save_order == 0 || binding->snapshot_page.host == 0 ||
 		(binding->page_cache.state_store != 0 && binding->snapshot_state == 0) ) {
 		fprintf(stderr,"%s kv binding refused: cannot allocate snapshot buffers\n",binding->module_tag);

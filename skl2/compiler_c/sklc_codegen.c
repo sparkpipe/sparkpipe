@@ -1584,9 +1584,13 @@ static Val *eval_ptr_add(KernelCompiler *kc, Skl2Expr *const *args, Val *hint) {
     emit_imad_wide(kc, d, idx_v->regs[0], has_sc ? (uint32_t)sc.ival : str_v->regs[0], has_sc, base);
     return d;
 }
+static uint32_t eval_u32_int(KernelCompiler *kc, const Skl2Expr *e, const char *what) {
+    Val *v = eval_expr(kc, e, NULL); require_nregs(kc, v, 1u, what);
+    if (strcmp(v->vtype, "f32") == 0) skl2_fail(kc->err, "E_TYPE", kc->file, kc->cur_line, "%s expects 32-bit integer operand, got f32", what);
+    return v->regs[0]; }
 static Val *eval_fp_cvt(KernelCompiler *kc, const char *name, Skl2Expr *const *args, Val *hint) {
     if (strcmp(name, "cvt_e2m1x2_f32x2") == 0) {
-        uint32_t br = eval_expr(kc, args[0], NULL)->regs[0];
+        uint32_t br = eval_u32_int(kc, args[0], name);
         Val *d = dst_for(kc, "f32x2", hint, 0, 0);
         uint32_t h = tmp_r(kc, "u32");
         emit_r1(kc, OP_F2FP_E2M1_UNPACK, h, br, 0, 0, PIPE_GEN);
@@ -1594,7 +1598,7 @@ static Val *eval_fp_cvt(KernelCompiler *kc, const char *name, Skl2Expr *const *a
         emit_r1(kc, OP_HADD2_F32_HALF, d->regs[1], h, 1, 0, PIPE_FP32);
         return d; }
     if (strcmp(name, "cvt_e2m1x4_f32x4") == 0) {
-        uint32_t wr = eval_expr(kc, args[0], NULL)->regs[0];
+        uint32_t wr = eval_u32_int(kc, args[0], name);
         uint32_t sh = (uint32_t)const_int_range(kc, args[1], 0, 16, "cvt_e2m1x4_f32x4 shift");
         Val *d = dst_for(kc, "f32x4", hint, 0, 0);
         uint32_t h0 = tmp_r(kc, "u32"), h1 = tmp_r(kc, "u32");
@@ -1606,7 +1610,7 @@ static Val *eval_fp_cvt(KernelCompiler *kc, const char *name, Skl2Expr *const *a
         emit_hadd2_quad(kc, d, h0, h1);
         return d; }
     if (strcmp(name, "cvt_e4m3x4_f32x4") == 0) {
-        uint32_t wr = eval_expr(kc, args[0], NULL)->regs[0];
+        uint32_t wr = eval_u32_int(kc, args[0], name);
         Val *d = dst_for(kc, "f32x4", hint, 0, 0);
         uint32_t h0 = tmp_r(kc, "u32"), h1 = tmp_r(kc, "u32");
         emit_r1(kc, OP_F2FP_E4M3_UNPACK, h0, wr, 0, 0, PIPE_GEN);
@@ -1614,23 +1618,25 @@ static Val *eval_fp_cvt(KernelCompiler *kc, const char *name, Skl2Expr *const *a
         emit_hadd2_quad(kc, d, h0, h1);
         return d; }
     if (strcmp(name, "cvt_e4m3x2_bf16x2") == 0 || strcmp(name, "cvt_e4m3x4_bf16x4") == 0) {
-        uint32_t wr = eval_expr(kc, args[0], NULL)->regs[0]; int is4 = name[9] == '4';
+        uint32_t wr = eval_u32_int(kc, args[0], name); int is4 = name[9] == '4';
         uint32_t s0 = is4 ? 0x1404u : (uint32_t)const_int_range(kc, args[1], 0, 0xFFFF, "cvt_e4m3x2_bf16x2 sel");
         Val *d = dst_for(kc, is4 ? "u32x2" : "u32", hint, is4 ? 0 : 1, 0);
         for (int i = 0; i < (is4 ? 2 : 1); ++i) {
-            uint32_t p = tmp_r(kc, "u32"), sh = tmp_r(kc, "u32"), b = tmp_r(kc, "u32");
+            uint32_t p = tmp_r(kc, "u32"), sh = tmp_r(kc, "u32"), b = tmp_r(kc, "u32"), t = tmp_r(kc, "u32");
             emit_ri(kc, OP_PRMT_I, p, wr, i == 0 ? s0 : 0x3424u, ISA_RZ); emit_shf_r_i(kc, sh, 4u, p, 0);
-            emit_lop3_i(kc, b, sh, 0x07F007F0u, 0xC0u, PIPE_GEN); emit_lop3_ic(kc, b, b, 0x80008000u, p, 0xF8u);
+            emit_lop3_i(kc, b, sh, 0x07F007F0u, 0xC0u, PIPE_GEN);
+            emit_ri(kc, OP_IADD3_I, t, b, 0x00100010u, ISA_RZ); emit_lop3_i(kc, t, t, 0x08000800u, 0xC0u, PIPE_GEN);
+            emit_lop3_ic(kc, b, b, 0x80008000u, p, 0xF8u); emit_ri(kc, OP_IMAD_I, b, t, 15u, b);
             emit_r1(kc, OP_HMUL2_BF16_I, d->regs[i], b, 0, 0, PIPE_FP32)->imm = 0x7B807B80u; }
         return d; }
     if (strcmp(name, "hmul2_bf16") == 0) {
-        uint32_t a = eval_expr(kc, args[0], NULL)->regs[0]; Skl2MetaVal mv;
+        uint32_t a = eval_u32_int(kc, args[0], name); Skl2MetaVal mv;
         Val *d = dst_for(kc, "u32", hint, 1, 0);
         if (try_val_int(kc, args[1], &mv) && !mv.is_u64) emit_r1(kc, OP_HMUL2_BF16_I, d->regs[0], a, 0, 0, PIPE_FP32)->imm = (uint32_t)mv.ival;
-        else emit_r2(kc, OP_HMUL2_BF16_R, d->regs[0], a, eval_expr(kc, args[1], NULL)->regs[0], 0, PIPE_FP32);
+        else emit_r2(kc, OP_HMUL2_BF16_R, d->regs[0], a, eval_u32_int(kc, args[1], name), 0, PIPE_FP32);
         return d; }
     if (strcmp(name, "e4m3_to_f32") == 0) {
-        uint32_t br = eval_expr(kc, args[0], NULL)->regs[0];
+        uint32_t br = eval_u32_int(kc, args[0], name);
         Val *d = dst_for(kc, "f32", hint, 0, 0);
         uint32_t sign = tmp_r(kc, "u32"), absb = tmp_r(kc, "u32"), exp = tmp_r(kc, "u32"), mant = tmp_r(kc, "u32"), sub_s = tmp_r(kc, "f32");
         emit_lop3_i(kc, sign, br, 0x80u, 0xC0u, PIPE_GEN); emit_ri(kc, OP_SHF_L_I, sign, sign, 24u, ISA_RZ);
@@ -1742,7 +1748,7 @@ static Val *eval_bar_intrinsic(KernelCompiler *kc, const char *name, Skl2Expr *c
         if (strcmp(name, kSeq[i].n) == 0) {
             if (strcmp(name, "cluster_sync") == 0 && !kc->kdef->has_cluster)
                 skl2_fail(kc->err, "E_ATTR", kc->file, kc->cur_line, "cluster_sync() requires @cluster(...) on kernel '%s'", kc->kdef->name);
-            if ((strcmp(name, "barrier") == 0 || strcmp(name, "cluster_sync") == 0) && (kc->div_depth > 0u || kc->wdiv_depth > 0u))
+            if ((strcmp(name, "barrier") == 0 || strcmp(name, "cluster_sync") == 0) && (kc->div_depth > 0u || kc->wdiv_depth > 0u || kc->cta_ret_div != 0u))
                 skl2_fail(kc->err, "E_SYNC_DEPTH", kc->file, kc->cur_line, "%s() inside non-CTA-uniform control flow in kernel '%s'", name, kc->kdef->name);
             if (strcmp(name, "warpsync") == 0 && (kc->div_depth > 0u || kc->warp_ret_div != 0u))
                 skl2_fail(kc->err, "E_SYNC_DEPTH", kc->file, kc->cur_line, "warpsync() inside lane-divergent control flow in kernel '%s'", kc->kdef->name);

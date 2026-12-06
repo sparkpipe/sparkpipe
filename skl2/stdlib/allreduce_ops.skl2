@@ -332,8 +332,8 @@ macro mesh_wire_store_scale_s2(scale_base, oct_i, octs, sc_bits, BLOCK) {
             if ((oct_i & 0xFFFFFFFFFFFFFFFC) + 3 >= octs) { stg16(ptr_add(scale_base, (oct_i >> 1) << 1, 1), s0_); }
         }
     } else {
-        reg u32 s1_ = shfl_down(s0_, 1);
-        if ((u64_lo(oct_i) & 1) == 0 && oct_i + 1 < octs) { stg32(ptr_add(scale_base, (oct_i >> 1) << 2, 1), s0_ | (s1_ << 16)); }
+        reg u32 s1_ = shfl_down(s0_, 1); reg u32 lo_i_ = u64_lo(oct_i);
+        if ((lo_i_ & 1) == 0 && oct_i + 1 < octs) { stg32(ptr_add(scale_base, (oct_i >> 1) << 2, 1), s0_ | (s1_ << 16)); } else if ((lo_i_ & 1) == 0 && oct_i + 1 == octs) { stg16(ptr_add(scale_base, oct_i << 1, 1), s0_); }
     }
 }
 macro mesh_wire_store_scale_warp(scale_base, oct_i, octs, sc_bits, BLOCK, SCALE_BYTES) {
@@ -388,9 +388,9 @@ macro mesh_wire_dequant_range(dst_p, src_base, scale_off, cnt, ln, lns, BLOCK, S
 }
 macro mesh_wire_sum_oct(band_p, slot_b, spr, ring_v, deg, scale_off, oct_i, BLOCK, SCALE_BYTES, PHASE1_Q, out_v256) {
     reg f32 sum_[16]; unroll (sk_ = 0..16) { sum_[sk_] = 0.0f; }
-    reg u64 stride_ = mul_wide_u32(u64_lo(spr), u64_lo(slot_b)); reg u64 base_ = ptr_add(band_p, mul_wide_u32(u64_lo(ring_v), u64_lo(slot_b)), 1);
+    reg u64 stride_ = spr * slot_b; reg u64 base_ = ptr_add(band_p, ring_v, slot_b);
     for (reg u32 p_ = 0; p_ < deg; p_ += 1) {
-        reg u64 pbase_ = ptr_add(base_, mul_wide_u32(p_, u64_lo(stride_)), 1);
+        reg u64 pbase_ = ptr_add(base_, p_, stride_);
         if constexpr (PHASE1_Q != 0) {
             reg u32x4 pk_ = ldg128_sys(ptr_add(pbase_, oct_i << 4, 1)); reg f32 sc_ = 0.0f;
             mesh_wire_load_scale(ptr_add(pbase_, scale_off, 1), oct_i, BLOCK, SCALE_BYTES, sc_);

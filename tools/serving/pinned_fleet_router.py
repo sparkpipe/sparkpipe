@@ -282,6 +282,7 @@ def make_handler(pool: PoolState):
                 if k.lower() not in HOP_HEADERS
             ]
             fwd_headers.append(("Content-Length", str(len(out_body))))
+            fwd_headers.append(("Connection", "close"))
 
             last_err = "no healthy replica"
             for upstream_url in candidates:
@@ -300,6 +301,7 @@ def make_handler(pool: PoolState):
                         conn.close()
                     continue
 
+                headers_sent = False
                 try:
                     target = prefix + path + ("?" + parts.query if parts.query else "")
                     conn.putrequest("POST", target, skip_accept_encoding=True)
@@ -308,21 +310,30 @@ def make_handler(pool: PoolState):
                     conn.endheaders()
                     conn.send(out_body)
                     resp = conn.getresponse()
-                    self.send_response(resp.status, resp.reason)
-                    for rk, rv in resp.getheaders():
-                        if rk.lower() not in HOP_HEADERS and rk.lower() not in ("server", "date", "x-sparkpipe-model"):
-                            self.send_header(rk, rv)
-                    self.send_header("X-SparkPipe-Model", spec["id"])
-                    self.send_header("X-SparkPipe-Fleet", pool.fleet)
-                    self.send_header("Connection", "close")
                     ctype = (resp.getheader("Content-Type") or "").lower()
                     if "text/event-stream" not in ctype:
                         resp_bytes = resp.read()
+                        self.send_response(resp.status, resp.reason)
+                        for rk, rv in resp.getheaders():
+                            if rk.lower() not in HOP_HEADERS and rk.lower() not in ("server", "date", "x-sparkpipe-model"):
+                                self.send_header(rk, rv)
+                        self.send_header("X-SparkPipe-Model", spec["id"])
+                        self.send_header("X-SparkPipe-Fleet", pool.fleet)
+                        self.send_header("Connection", "close")
                         self.send_header("Content-Length", str(len(resp_bytes)))
                         self.end_headers()
+                        headers_sent = True
                         self.wfile.write(resp_bytes)
                     else:
+                        self.send_response(resp.status, resp.reason)
+                        for rk, rv in resp.getheaders():
+                            if rk.lower() not in HOP_HEADERS and rk.lower() not in ("server", "date", "x-sparkpipe-model"):
+                                self.send_header(rk, rv)
+                        self.send_header("X-SparkPipe-Model", spec["id"])
+                        self.send_header("X-SparkPipe-Fleet", pool.fleet)
+                        self.send_header("Connection", "close")
                         self.end_headers()
+                        headers_sent = True
                         while True:
                             chunk = resp.read1(65536)
                             if not chunk:
@@ -333,8 +344,12 @@ def make_handler(pool: PoolState):
                     return
                 except (OSError, http.client.HTTPException) as exc:
                     last_err = str(exc)
-                    self.close_connection = True
-                    return
+                    with pool.lock:
+                        pool.health[upstream_url] = (False, 0)
+                    if headers_sent:
+                        self.close_connection = True
+                        return
+                    continue
                 finally:
                     with pool.lock:
                         pool.inflight[upstream_url] = max(0, pool.inflight.get(upstream_url, 1) - 1)

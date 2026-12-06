@@ -54,8 +54,13 @@ D41_STATIC_ASSERT(D41K_HC * sizeof(float) == sizeof(D41U32x4), "a row's four str
 
 static inline float D41Powf(float a, float b)
 {
+	if ( b == 0.0f ) return 1.0f;
+	if ( !(a > 0.0f) ) return a == 0.0f && b > 0.0f ? 0.0f : NAN;
 	const double lg = log2((double)a);
 	const float hi = (float)lg, lo = (float)(lg - (double)hi), ph = b * hi;
+	if ( !isfinite(ph) ) return ph > 0.0f ? INFINITY : (ph < 0.0f ? 0.0f : NAN);
+	if ( ph >= 128.0f ) return INFINITY;
+	if ( ph <= -150.0f ) return 0.0f;
 	const float pl = fmaf(b, lo, fmaf(b, hi, -ph)), ri = nearbyintf(ph), f = (ph - ri) + pl;
 	float p = 0x1.3f971cp-13f;
 	p = fmaf(f, p, 0.0013391353422775864601f);
@@ -68,6 +73,8 @@ static inline float D41Powf(float a, float b)
 
 static inline SparkGpuError D41LaunchFrequencies(float *table, double theta, double compress_theta, double factor, double original, double beta_fast, double beta_slow)
 {
+	if ( table == 0 || !(theta > 0.0) || !(compress_theta > 0.0) || compress_theta == 1.0 || !(factor > 0.0) || !(original > 0.0) || !(beta_fast > 0.0) || !(beta_slow > 0.0) )
+		return SPARK_GPU_ERROR_INVALID_VALUE;
 	const double rope = 2.0 * D41K_ROPE_PAIRS;
 	const double low_raw = rope * log(original / (beta_fast * 2.0 * M_PI)) / (2.0 * log(compress_theta));
 	const double high_raw = rope * log(original / (beta_slow * 2.0 * M_PI)) / (2.0 * log(compress_theta));
