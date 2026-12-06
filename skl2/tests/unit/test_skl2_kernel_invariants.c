@@ -9,7 +9,7 @@
 static const char *const k_tested_syms[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
-    "SKL2-I45", "SKL2-I46", "SKL2-I47", "SKL2-I48",
+    "SKL2-I45", "SKL2-I46", "SKL2-I47", "SKL2-I48", "SKL2-I49",
     "mesh_wire_store_scale_s2", "std_gemm_store_pair", "ink2_mma_store_pair",
     "mm3_mma_store_pair", "g4_moe_mma_store_act_pair", "raon1_moe_mxfp8_mma_tpl",
     "mesh_fast_rsag_wide_reduce_publish", "tp_round_reduce_bf16",
@@ -20,7 +20,9 @@ static const char *const k_tested_syms[] = {
     "mm3_gqa_load_q4", "mm3_sparse_gqa_tpl", "mm3_sparse_gqa_reduce",
     "ergo_norm_op_tpl", "ergo_moe_weighted_finalize_256",
     "mm3_swigluoai_bf16", "mm3_add_bf16", "draft_ms_softcap_tpl",
-    "ergo_bf16_to_f32", "ergo_relu2_bf16"
+    "ergo_bf16_to_f32", "ergo_relu2_bf16",
+    "d41a_store_tile_out", "d41s_merge_head_store", "e55_hca_attend_shard_256",
+    "hy4_flash_engram_unpack_256", "step5_indexer_score_regions", "step5_indexer_topk_regions"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -221,6 +223,15 @@ static void test_skl2_i48_long_ctx_3d_u64_and_1d_tail(void) {
              "}\n", "i48_u64_3d.skl2");
 }
 
+static void test_skl2_i49_dual_plane_and_group_stride_u64(void) {
+    uint32_t rg = 262144u, score_stride = 16384u;
+    assert((uint32_t)(rg * score_stride) == 0u && (uint64_t)rg * score_stride == 0x100000000ull);
+    ck_cubin("kernel[64, 32] k_i49_e55(global u16* q_all, global u16* out, u32 owner, u32 rows, u32 row, u32 lh) {\n"
+             "  reg u64 idx = mul_wide_u32((owner * rows + row) * 4 + lh, 512) + u32_to_u64(tid_x());\n"
+             "  stg16(ptr_add(out, tid_x(), 2), ldg16_persist(ptr_add(q_all, idx, 2)));\n"
+             "}\n", "i49_e55.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -237,6 +248,7 @@ int main(void) {
     test_skl2_i46_policy_tag_uniqueness();
     test_skl2_i47_ldg256_align32_and_cta_ret_barrier();
     test_skl2_i48_long_ctx_3d_u64_and_1d_tail();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I48)\n");
+    test_skl2_i49_dual_plane_and_group_stride_u64();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I49)\n");
     return 0;
 }

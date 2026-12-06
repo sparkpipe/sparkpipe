@@ -9,7 +9,7 @@
 static const char *const k_proved_invs[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
-    "SKL2-I47", "SKL2-I48",
+    "SKL2-I47", "SKL2-I48", "SKL2-I49",
     "mesh_wire_store_scale_s2", "mesh_fast_rsag_wide_reduce_publish",
     "tp_round_reduce_bf16", "tp_sum_vec_bf16", "tp_pf_group", "mesh_wire_sum_oct",
     "allreduce_wqe_stg128", "route_f32_sort_key", "sample_key_u64",
@@ -21,7 +21,9 @@ static const char *const k_proved_invs[] = {
     "mm3_gqa_load_q4", "mm3_sparse_gqa_tpl", "mm3_sparse_gqa_reduce",
     "ergo_norm_op_tpl", "ergo_moe_weighted_finalize_256",
     "mm3_swigluoai_bf16", "mm3_add_bf16", "draft_ms_softcap_tpl",
-    "ergo_bf16_to_f32", "ergo_relu2_bf16"
+    "ergo_bf16_to_f32", "ergo_relu2_bf16",
+    "d41a_store_tile_out", "d41s_merge_head_store", "e55_hca_attend_shard_256",
+    "hy4_flash_engram_unpack_256", "step5_indexer_score_regions", "step5_indexer_topk_regions"
 };
 
 static void ck_cubin(const char *src) {
@@ -251,6 +253,27 @@ static void prove_skl2_i48_long_ctx_3d_u64_and_1d_tail(void) {
              "}\n");
 }
 
+static void prove_skl2_i49_dual_plane_and_group_stride_u64(void) {
+    uint32_t rg_64k = 65536u * 4u, score_stride = 16384u;
+    uint32_t bad_s5 = rg_64k * score_stride;
+    uint64_t ok_s5 = (uint64_t)rg_64k * score_stride;
+    uint32_t ng = 1u, o_rows = 508401u, width = 8192u, grp = 0u, o_row = 508400u;
+    uint32_t bad_d41 = ng * o_rows * width + (grp * o_rows + o_row) * (width >> 5u);
+    uint64_t ok_d41 = (uint64_t)ng * o_rows * width + (uint64_t)(grp * o_rows + o_row) * (width >> 5u);
+    uint32_t owner = 15u, e55_rows = 131073u, loc_h = 4u, lh = 0u;
+    uint32_t bad_e55 = ((owner * e55_rows + (e55_rows - 1u)) * loc_h + lh) * 512u;
+    uint64_t ok_e55 = (((uint64_t)owner * e55_rows + (e55_rows - 1u)) * loc_h + lh) * 512ull;
+    assert(bad_s5 == 0u && ok_s5 == 0x100000000ull);
+    assert(ok_d41 > 0xFFFFFFFFull && (uint64_t)bad_d41 != ok_d41);
+    assert(ok_e55 > 0xFFFFFFFFull && (uint64_t)bad_e55 != ok_e55);
+    ck_cubin("kernel[64, 32] k_i49(global f32* scores, global u8* codes, u32 rg, u32 score_stride, u32 ng, u32 rows, u32 width, u32 row) {\n"
+             "  reg u64 s_off = mul_wide_u32(rg, score_stride) + u32_to_u64(tid_x());\n"
+             "  stg32(ptr_add(scores, s_off, 4), 0);\n"
+             "  reg u64 gs = ptr_add(ptr_add(codes, mul_wide_u32(ng * rows, width), 1), mul_wide_u32(row, width >> 5), 1);\n"
+             "  if (tid_x() == 0) { stg8(gs, 127); }\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -265,6 +288,7 @@ int main(void) {
     prove_skl2_i44_block_residual_smem_and_sentinel_row_pos();
     prove_skl2_i47_ldg256_align32_and_warp_chunk_tail();
     prove_skl2_i48_long_ctx_3d_u64_and_1d_tail();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I48)\n");
+    prove_skl2_i49_dual_plane_and_group_stride_u64();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I49)\n");
     return 0;
 }
