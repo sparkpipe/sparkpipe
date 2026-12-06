@@ -46,6 +46,7 @@ int32_t SparkJsonGetArrayElementNext(const SparkJsonDocument *document, int32_t 
 bool SparkJsonTokenIsType(const SparkJsonDocument *document, int32_t token_index, SparkJsonTokenType expected_type);
 bool SparkJsonStringEquals(const SparkJsonDocument *document, int32_t token_index, const char *expected_text);
 SparkStatus SparkJsonCopyString(const SparkJsonDocument *document, int32_t token_index, char **text);
+SparkStatus SparkJsonCopyStringBytes(const SparkJsonDocument *document, int32_t token_index, char **text, uint32_t *text_bytes);
 SparkStatus SparkJsonCopyRawValue(const SparkJsonDocument *document, int32_t token_index, char **text, uint32_t *text_bytes);
 SparkStatus SparkJsonGetUInt32(const SparkJsonDocument *document, int32_t token_index, uint32_t *value);
 SparkStatus SparkJsonGetUInt64(const SparkJsonDocument *document, int32_t token_index, uint64_t *value);

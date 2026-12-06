@@ -5,19 +5,23 @@
 
 uint64_t SparkPackWindowRegionBytes(uint32_t ranks, uint32_t dense_buffers, uint64_t dense_capacity, uint32_t expert_slots, uint64_t expert_capacity)
 {
-	return (uint64_t)dense_buffers * ranks * dense_capacity + ((uint64_t)expert_slots + 2u * SPARK_PACK_WINDOW_STAGES) * expert_capacity;
+	const uint64_t dc = (uint64_t)dense_buffers * ranks, ec = (uint64_t)expert_slots + 2u * SPARK_PACK_WINDOW_STAGES;
+	if ( (dense_capacity != 0u && dc > UINT64_MAX / dense_capacity) || (expert_capacity != 0u && ec > (UINT64_MAX - dc * dense_capacity) / expert_capacity) )
+		return UINT64_MAX;
+	return dc * dense_capacity + ec * expert_capacity;
 }
 
 SparkStatus SparkPackWindowInitialize(SparkPackWindow *window, const SparkPackWindowConfig *config)
 {
-	uint64_t cursor = 0u;
+	uint64_t cursor = 0u, req;
 	uint32_t buffer,slot,stage;
 	if ( window == 0 || config == 0 || config->stream == 0 || config->region == 0 || config->ranks < 2u || config->rank >= config->ranks ||
 		config->dense_buffers == 0u || config->dense_buffers > SPARK_PACK_WINDOW_MAX_DENSE_BUFFERS ||
 		(config->expert_slots == 0u ? config->expert_capacity != 0u : config->expert_slots < 2u || config->expert_slots > SPARK_PACK_WINDOW_MAX_EXPERT_SLOTS ||
 			config->expert_capacity == 0u || (config->expert_capacity % 2u) != 0u || config->read_partner == 0) ||
 		config->dense_capacity == 0u || config->read_own == 0 ||
-		config->region_bytes < SparkPackWindowRegionBytes(config->ranks,config->dense_buffers,config->dense_capacity,config->expert_slots,config->expert_capacity) )
+		(req = SparkPackWindowRegionBytes(config->ranks,config->dense_buffers,config->dense_capacity,config->expert_slots,config->expert_capacity)) == UINT64_MAX ||
+		config->region_bytes < req )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(window,0,sizeof(*window));
 	window->config = *config;
@@ -42,18 +46,18 @@ SparkStatus SparkPackWindowInitialize(SparkPackWindow *window, const SparkPackWi
 
 void SparkPackWindowUseStage(SparkPackWindow *window, const SparkPackWindowLayer *layer, uint32_t stage)
 {
-	window->own_staging = window->stage_own[stage];
-	window->partner_staging = window->stage_partner[stage];
-	window->staged_layer_offset = layer->experts.offset;
-	window->staged = 1u;
+	if ( window == 0 || layer == 0 || stage >= SPARK_PACK_WINDOW_STAGES ) return;
+	window->own_staging = window->stage_own[stage]; window->partner_staging = window->stage_partner[stage];
+	window->staged_layer_offset = layer->experts.offset; window->staged = 1u;
 }
 
 uint64_t SparkPackWindowDenseBytes(const SparkPackWindowLayer *layer)
 {
 	uint64_t bytes = 0u;
-	uint32_t range;
-	for (range=0u; layer != 0 && range<layer->dense_count && range<SPARK_PACK_WINDOW_MAX_DENSE_RANGES; range++)
+	for (uint32_t range=0u; layer != 0 && range<layer->dense_count && range<SPARK_PACK_WINDOW_MAX_DENSE_RANGES; range++) {
+		if ( layer->dense[range].bytes > UINT64_MAX - bytes ) return UINT64_MAX;
 		bytes += layer->dense[range].bytes;
+	}
 	return bytes;
 }
 
@@ -64,7 +68,7 @@ SparkStatus SparkPackWindowDense(SparkPackWindow *window, const SparkPackWindowL
 	uint32_t range,rank;
 	SparkStatus status;
 	if ( window == 0 || layer == 0 || rank_base == 0 || buffer >= window->config.dense_buffers || layer->dense_count == 0u || layer->dense_count > SPARK_PACK_WINDOW_MAX_DENSE_RANGES ||
-		bytes == 0u || bytes > window->config.dense_capacity )
+		bytes == 0u || bytes == UINT64_MAX || bytes > window->config.dense_capacity )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	own = window->dense_base[buffer] + (uint64_t)window->config.rank * bytes;
 	for (range=0u; range<layer->dense_count; range++) {
@@ -87,7 +91,7 @@ SparkStatus SparkPackWindowExpertStep(SparkPackWindow *window, const SparkPackWi
 	uint64_t half,slot;
 	SparkStatus status;
 	if ( window == 0 || layer == 0 || source == 0 || block == 0 || slot_index >= window->config.expert_slots || layer->experts.bytes == 0u || (layer->experts.bytes % 2u) != 0u ||
-		layer->experts.bytes > window->config.expert_capacity )
+		layer->experts.bytes > window->config.expert_capacity || layer->experts.offset > UINT64_MAX - layer->experts.bytes )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	half = layer->experts.bytes / 2u;
 	if ( window->staged == 0u || window->staged_layer_offset != layer->experts.offset ) {

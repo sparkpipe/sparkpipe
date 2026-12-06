@@ -660,6 +660,7 @@ def main():
     checked += _test_wave3_moe_odd_dim_ink2_and_sync()
     checked += _test_wave4_gc4_odd_vocab()
     checked += _test_wave5_tails_and_shared_w1()
+    checked += _test_wave7_long_context_u64_strides()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -1237,6 +1238,40 @@ def _test_wave5_tails_and_shared_w1():
     assert_close("rmsnorm_f32_16b_misaligned32_weight", read_bf16_buf(rout_b), [2.0] * nd, atol=2e-2, rtol=2e-2)
     print("  PASS wave5 1D remainder tails, shared_w1 (hidden & 127) tail, and 16B-vs-32B f32 weight guard CPU-exec")
     return 8
+
+
+def _test_wave7_long_context_u64_strides():
+    import mmap
+    _, w7fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/stage_mem.skl2", ["hy4_flash_engram_unpack_256"]),
+        ("skl2/kernels/step5.skl2", ["step5_indexer_topk_regions"]),
+    ])
+    stride_bf16 = (1 << 32) + 8
+    span_bytes = (stride_bf16 + 16) * 2
+    mm = mmap.mmap(-1, span_bytes)
+    try:
+        base_p = ctypes.addressof(ctypes.c_char.from_buffer(mm))
+        r0 = [f32_to_bf16_u16(1.5 + i) for i in range(4)]
+        r1 = [f32_to_bf16_u16(10.5 + i) for i in range(4)]
+        mm[0:8] = struct.pack("<4H", *r0)
+        mm[16:24] = struct.pack("<4H", *([f32_to_bf16_u16(-99.0)] * 4))
+        off1 = stride_bf16 * 2
+        mm[off1:off1 + 8] = struct.pack("<4H", *r1)
+        out_b = (ctypes.c_uint16 * 8)()
+        w7fns["hy4_flash_engram_unpack_256"](1, 2, 1, 0, base_p, ctypes.addressof(out_b), 1, 2, 4, stride_bf16)
+        assert list(out_b) == r0 + r1, f"hy4_flash_engram_unpack_256 >4GiB u64 stride mismatch: {list(out_b)} vs {r0 + r1}"
+    finally:
+        mm.close()
+
+    sc_vals = [0.1 * i for i in range(16)] + [5.0, 9.0, 2.0, 7.0] + [-1.0] * 12
+    sc_b = (ctypes.c_float * len(sc_vals))(*sc_vals)
+    rpos_b, rpos_p = make_u32_buf([20 * 8])
+    oreg_b, oreg_p = make_u32_buf([999] * 8)
+    ocnt_b, ocnt_p = make_u32_buf([0])
+    w7fns["step5_indexer_topk_regions"](1, 1, 1, 0, ctypes.addressof(sc_b), rpos_p, oreg_p, ocnt_p, 1, 1, len(sc_vals), 3)
+    assert ocnt_b[0] == 4 and set(list(oreg_b)[:3]) == {17, 19, 16} and oreg_b[3] == 20
+    print("  PASS wave7 >4GiB u64 rank_stride_bf16 (hy4_flash_engram_unpack_256) + step5_indexer_topk_regions CPU-exec")
+    return 2
 
 
 if __name__ == "__main__":

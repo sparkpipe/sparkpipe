@@ -263,22 +263,10 @@ static SparkStatus SparkJsonParseValue(SparkJsonParser *parser, int32_t parent, 
     if (parser == 0 || token_index == 0 || parser->position >= parser->text_bytes)
         SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
     switch (parser->text[parser->position]) {
-        case '{':
-        {
-            return SparkJsonParseObject(parser, parent, depth, token_index);
-        }
-        case '[':
-        {
-            return SparkJsonParseArray(parser, parent, depth, token_index);
-        }
-        case '"':
-        {
-            return SparkJsonParseStringToken(parser, parent, token_index);
-        }
-        default:
-        {
-            return SparkJsonParsePrimitiveToken(parser, parent, token_index);
-        }
+        case '{': return SparkJsonParseObject(parser, parent, depth, token_index);
+        case '[': return SparkJsonParseArray(parser, parent, depth, token_index);
+        case '"': return SparkJsonParseStringToken(parser, parent, token_index);
+        default: return SparkJsonParsePrimitiveToken(parser, parent, token_index);
     }
 }
 
@@ -507,22 +495,18 @@ static uint32_t SparkJsonAppendUtf8(char *destination, uint32_t destination_offs
     return destination_offset;
 }
 
-SparkStatus SparkJsonCopyString(const SparkJsonDocument *document, int32_t token_index, char **text)
+SparkStatus SparkJsonCopyStringBytes(const SparkJsonDocument *document, int32_t token_index, char **text, uint32_t *text_bytes)
 {
     const SparkJsonToken *token;
     char *decoded_text;
-    uint32_t source_offset;
-    uint32_t destination_offset;
-    uint32_t source_bytes;
-    if (!SparkJsonTokenIsType(document, token_index, SPARK_JSON_TOKEN_STRING) || text == 0)
+    uint32_t source_offset = 0u, destination_offset = 0u, source_bytes;
+    if (!SparkJsonTokenIsType(document, token_index, SPARK_JSON_TOKEN_STRING) || text == 0 || text_bytes == 0)
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-    *text = 0;
+    *text = 0; *text_bytes = 0u;
     token = &document->tokens[token_index];
     source_bytes = (uint32_t)(token->end - token->start);
     decoded_text = (char *)malloc((size_t)source_bytes + 1u);
     if (decoded_text == 0) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-    source_offset = 0u;
-    destination_offset = 0u;
     while (source_offset < source_bytes) {
         char character;
         character = document->text[token->start + (int32_t)source_offset++];
@@ -576,16 +560,27 @@ SparkStatus SparkJsonCopyString(const SparkJsonDocument *document, int32_t token
     }
     decoded_text[destination_offset] = '\0';
     *text = decoded_text;
+    *text_bytes = destination_offset;
+    return SPARK_STATUS_OK;
+}
+
+SparkStatus SparkJsonCopyString(const SparkJsonDocument *document, int32_t token_index, char **text)
+{
+    char *decoded = 0; uint32_t bytes = 0u;
+    SparkStatus status = SparkJsonCopyStringBytes(document, token_index, &decoded, &bytes);
+    if (status != SPARK_STATUS_OK) return status;
+    if (strlen(decoded) != bytes) { free(decoded); SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR); }
+    *text = decoded;
     return SPARK_STATUS_OK;
 }
 
 bool SparkJsonStringEquals(const SparkJsonDocument *document, int32_t token_index, const char *expected_text)
 {
-    char *decoded_text;
-    bool equal;
-    if (expected_text == 0 || SparkJsonCopyString(document, token_index, &decoded_text) != SPARK_STATUS_OK)
+    char *decoded_text; uint32_t decoded_bytes = 0u; size_t expected_bytes; bool equal;
+    if (expected_text == 0 || SparkJsonCopyStringBytes(document, token_index, &decoded_text, &decoded_bytes) != SPARK_STATUS_OK)
         return false;
-    equal = strcmp(decoded_text, expected_text) == 0;
+    expected_bytes = strlen(expected_text);
+    equal = expected_bytes == decoded_bytes && memcmp(decoded_text, expected_text, expected_bytes) == 0;
     free(decoded_text);
     return equal;
 }
@@ -656,7 +651,7 @@ SparkStatus SparkJsonGetFloat(const SparkJsonDocument *document, int32_t token_i
     errno = 0;
     end = 0;
     parsed_value = strtof(primitive, &end);
-    if (strchr("-0123456789", primitive[0]) == 0 || strpbrk(primitive, "xXiInN") != 0 || errno != 0 || end == primitive || *end != '\0' || !isfinite(parsed_value)) {
+    if (strchr("-0123456789", primitive[0]) == 0 || strpbrk(primitive, "xXiInN") != 0 || (errno != 0 && errno != ERANGE) || end == primitive || *end != '\0' || !isfinite(parsed_value)) {
         free(primitive);
         SPARK_FAIL(SPARK_STATUS_SCHEMA_ERROR);
     }

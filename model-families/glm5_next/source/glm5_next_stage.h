@@ -1297,10 +1297,11 @@ static inline SparkStatus Glm5NextLane(void *m, uint32_t lane, const SparkStageR
 {
 	Glm5NextModelState *s = (Glm5NextModelState *)m;
 	if ( lane >= SPARK_STAGE_RUNNER_LANES || !step || !sv || !lm || !s->base.lane_states[lane] || !s->lane_scratch ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( step->rows > s->base.max_rows ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+	if ( step->rows > s->base.max_rows || step->commit == 0u ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	Glm5NextLaneFold(s); Glm5NextModelState *copy = (Glm5NextModelState *)s->base.lane_states[lane];
 	memcpy(copy, s, sizeof(*copy)); copy->base.services = sv;
 	if ( lane ) {
+		copy->replay_inputs = 0; copy->replay_retention = 0; copy->replay_write_gate = 0; copy->kda_snapshots = 0;
 		void **dst[G5N_SCRATCH_FIELDS], **src[G5N_SCRATCH_FIELDS]; const uint32_t n = Glm5NextScratch(copy, dst);
 		if ( Glm5NextScratch(s->lane_scratch, src) != n ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		for ( uint32_t i = 0u; i < n; ++i ) *dst[i] = *src[i]; }

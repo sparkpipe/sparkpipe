@@ -733,8 +733,19 @@ typedef struct SparkWeightdVerifySink {
     uint32_t hash, spine_index;
 } SparkWeightdVerifySink;
 
+static int SparkWeightdSpineSpansValid(const SparkWeightdManifest *m, uint64_t limit_bytes) {
+    if (m == 0 || (m->spine_count != 0u && m->spine == 0)) return 0;
+    for (uint32_t i = 0u; i < m->spine_count; i++) {
+        const SparkWeightdSpan *s = &m->spine[i];
+        if (s->bytes == 0u || s->bytes > UINT64_MAX - s->offset || (limit_bytes != 0u && s->offset + s->bytes > limit_bytes) ||
+            (i > 0u && s->offset < m->spine[i - 1u].offset + m->spine[i - 1u].bytes)) return 0;
+    }
+    return 1;
+}
+
 static SparkStatus SparkWeightdVerifySinkWrite(void *context, const uint8_t *data, uint64_t offset, uint64_t bytes) {
     SparkWeightdVerifySink *sink = (SparkWeightdVerifySink *)context;
+    if (bytes > UINT64_MAX - offset) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     SparkStatus paced = SparkWeightdServerPace(sink->server, bytes);
     if (paced != SPARK_STATUS_OK) return paced;
     if (sink->hash == 1u) SparkSha256Update(&sink->sha, data, (size_t)bytes);
@@ -745,11 +756,11 @@ static SparkStatus SparkWeightdVerifySinkWrite(void *context, const uint8_t *dat
         if (ensured != SPARK_STATUS_OK) SPARK_RETURN(ensured);
     }
     if (sink->device != 0 && sink->spine_manifest != 0) {
+        if (!SparkWeightdSpineSpansValid(sink->spine_manifest, 0u)) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
         const uint64_t limit = offset + bytes;
         while (sink->spine_index < sink->spine_manifest->spine_count) {
             const SparkWeightdSpan *span = &sink->spine_manifest->spine[sink->spine_index];
-            uint64_t start = span->offset > offset ? span->offset : offset;
-            uint64_t end = span->offset + span->bytes;
+            uint64_t start = span->offset > offset ? span->offset : offset, end = span->offset + span->bytes;
             if (span->offset >= limit) break;
             if (end > limit) end = limit;
             if (end > start) {
@@ -1194,9 +1205,11 @@ static SparkStatus SparkWeightdPreloadSpine(SparkWeightdServer *server, SparkWei
     uint32_t first_chunk,last_chunk,chunk,index;
     uint64_t missing = 0u;
     if (arena->manifest.spine_count == 0u) return(SPARK_STATUS_OK);
+    if (arena->chunk_bytes == 0u || !SparkWeightdSpineSpansValid(&arena->manifest, (uint64_t)arena->chunk_count * arena->chunk_bytes))
+        SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
     for ( index = 0u; arena->slot_handles == 0 && index < arena->manifest.spine_count; index++ ) {
         span = &arena->manifest.spine[index]; first_chunk = (uint32_t)(span->offset / arena->chunk_bytes);
-        last_chunk = (uint32_t)((span->offset + span->bytes - 1u) / arena->chunk_bytes);
+        last_chunk = (uint32_t)((span->offset + (span->bytes - 1u)) / arena->chunk_bytes);
         for ( chunk = first_chunk; chunk <= last_chunk; chunk++ )
             if ( arena->chunk_handles[chunk] == 0 ) missing += arena->chunk_bytes;
     }
@@ -1206,14 +1219,12 @@ static SparkStatus SparkWeightdPreloadSpine(SparkWeightdServer *server, SparkWei
     }
     for ( index = 0u; index < arena->manifest.spine_count; index++ ) {
         span = &arena->manifest.spine[index]; first_chunk = (uint32_t)(span->offset / arena->chunk_bytes);
-        last_chunk = (uint32_t)((span->offset + span->bytes - 1u) / arena->chunk_bytes);
-        for ( chunk = first_chunk; chunk <= last_chunk; chunk++ ) {
+        last_chunk = (uint32_t)((span->offset + (span->bytes - 1u)) / arena->chunk_bytes);
+        for ( chunk = first_chunk; chunk <= last_chunk; chunk++ )
             if ( arena->chunk_handles[chunk] == 0 ) {
-                SparkStatus chunk_status;
-                chunk_status = SparkWeightdArenaChunkEnsure(server,arena, chunk,chunk);
+                SparkStatus chunk_status = SparkWeightdArenaChunkEnsure(server,arena, chunk,chunk);
                 if ( chunk_status != SPARK_STATUS_OK ) SPARK_RETURN(chunk_status);
             }
-        }
     }
     return(SparkWeightdSpinePreload(fd,&arena->manifest,arena->device_base,SparkWeightdSpinePaceServer,server));
 }
@@ -2206,24 +2217,23 @@ static SparkStatus SparkWeightdKvPoolCreate(SparkWeightdServer *server,const Spa
 		;
 	server->kv_pool_count++; pool = &server->kv_pools[slot]; memset(pool,0,sizeof(*pool)); pool->metadata_fd = -1; memcpy(pool->key,request->key,sizeof(pool->key));
 	memcpy(pool->label,request->label,sizeof(pool->label)); pool->requested_bytes = request->device_bytes; pool->chunk_bytes = request->chunk_bytes;
-	pool->metadata_bytes = request->metadata_bytes; pool->chunk_capacity = (uint32_t)((request->device_bytes + request->chunk_bytes - 1u) / request->chunk_bytes);
+	pool->metadata_bytes = request->metadata_bytes; pool->chunk_capacity = (uint32_t)SparkWeightdKvChunksFor(request->device_bytes,request->chunk_bytes);
 	pool->chunk_handles = (void **)calloc(pool->chunk_capacity,sizeof(void *)); pool->generation = ++server->next_kv_pool_generation;
 	if ( pool->chunk_handles != 0 && request->metadata_bytes != 0u ) {
 #if defined(__linux__)
 		pool->metadata_fd = memfd_create("spark-kv-pool",MFD_CLOEXEC);
 #else
-		{
-			char path[] = "/tmp/spark-kv-pool-XXXXXX";
-			pool->metadata_fd = mkstemp(path);
-			if ( pool->metadata_fd >= 0 ) { (void)unlink(path); (void)fcntl(pool->metadata_fd,F_SETFD,FD_CLOEXEC); }
-		}
+		char path[] = "/tmp/spark-kv-pool-XXXXXX"; pool->metadata_fd = mkstemp(path);
+		if ( pool->metadata_fd >= 0 ) { (void)unlink(path); (void)fcntl(pool->metadata_fd,F_SETFD,FD_CLOEXEC); }
 #endif
 	}
 	if ( pool->chunk_handles == 0 || (request->metadata_bytes != 0u && (pool->metadata_fd < 0 || ftruncate(pool->metadata_fd,(off_t)request->metadata_bytes) != 0)) ) {
 		SparkWeightdKvPoolRelease(server,slot,"create_failed"); SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 	}
-	(void)SparkWeightdKvPoolGrow(server,pool,SparkWeightdKvMinimumChunks(request));
-	pool->wanted_chunks = pool->chunk_count < SparkWeightdKvMinimumChunks(request) ? SparkWeightdKvMinimumChunks(request) - pool->chunk_count : 0u;
+	if ( SparkWeightdKvPoolGrow(server,pool,SparkWeightdKvMinimumChunks(request)) < SparkWeightdKvMinimumChunks(request) ) {
+		SparkWeightdKvPoolRelease(server,slot,"create_short"); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	}
+	pool->wanted_chunks = 0u;
 	*slot_out = slot;
 	return(SPARK_STATUS_OK);
 }
