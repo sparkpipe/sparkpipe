@@ -65,4 +65,5 @@ fi
 
 echo "Installed Antigravity plugin symlink: $TARGET_LINK -> $PLUGIN_DIR"
 echo "Installed CLI symlink:                $BIN_DIR/sp -> $PLUGIN_DIR/bin/sp"
+"$PLUGIN_DIR/bin/sp" use fleet1 -m kimi-k3.1-pro >/dev/null 2>&1 || true
 "$PLUGIN_DIR/bin/sp" status

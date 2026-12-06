@@ -27,8 +27,8 @@ def tunnel_ports():
     ports = set()
     for line in PAY_ENV.read_text().splitlines():
         name, _, value = line.partition("=")
-        if name.strip() in ("SPARKPIPE_POOL_UPSTREAM", "SPARKPIPE_FLEET_UPSTREAMS"):
-            for url in re.findall(r"https?://[^\s\"']+", value):
+        if name.strip() in ("SPARKPIPE_POOL_UPSTREAM", "SPARKPIPE_FLEET_UPSTREAMS", "SPARKPIPE_INTERNAL_UPSTREAMS"):
+            for url in re.findall(r"https?://[^\s\"'@]+", value):
                 ports.add(urllib.parse.urlsplit(url).port)
     return ports
 

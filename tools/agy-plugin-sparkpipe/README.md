@@ -1,33 +1,26 @@
 # SparkPipe Endpoints Plugin for Antigravity
 
-Global Antigravity plugin (`~/.gemini/config/plugins/sparkpipe/`) giving **every Antigravity session across all workspaces** native MCP tools, always-on session rules, a skill guide, and the `sp` CLI for calling SparkPipe inference endpoints (`https://sparkpipe.ai/pay/api` idle Fleets, SSH-tunneled `rtx5090:8581` / Fleet gateways, or local proxies) at **zero Antigravity subagent credit cost** and with **no regional restrictions**.
+Global Antigravity plugin (`~/.gemini/config/plugins/sparkpipe/`) giving **every Antigravity session on MacBook Air, MacBook Pro, and Mac Studio** native MCP tools, session rules, and the `sp` CLI over pinned, non-swapping SparkPipe Fleets — **no Tailscale, no model-swap thrashing, no regional restrictions, and zero Antigravity subagent credit cost**.
 
-## Install on Any Dev Mac (MacBook Air, MacBook Pro, Mac Studio)
+## Install / Update on Any Mac
 
 ```bash
-git pull
+git pull origin main
 ./tools/agy-plugin-sparkpipe/install.sh
 ```
 
-`install.sh` symlinks `~/.gemini/config/plugins/sparkpipe` and `~/.local/bin/sp`, automatically provisions `~/.sparkpipe/keys/pay.key` (`0600`) when `Host rtx5090` is configured in `~/.ssh/config` (or pass `--fetch-key user@host:/path/to/key`), refreshes the live Antigravity MCP server if running inside Antigravity, and prints `sp status` including live `/v1/models` residency.
+`install.sh` symlinks `~/.gemini/config/plugins/sparkpipe` and `~/.local/bin/sp`, auto-provisions `~/.sparkpipe/keys/pay.key` (`0600`) from `rtx5090` over SSH, configures **`fleet1`** + **`fleet2`**, refreshes Antigravity's live MCP server, and prints live replica/model status.
 
-## Common Endpoint Profiles
+## Preconfigured Endpoints
 
-```bash
-# Default: Idle (non-rented) SparkPipe Fleets via https://sparkpipe.ai/pay/api (no Tailscale needed)
-sp use pay -m auto
+- **`fleet1`** *(default)* — **Permanent `kimi-k3.1-pro` (`1M` context, TP16)** for hard reasoning, Stage-2 synthesis, and deep bug/SASS audits:
+  ```bash
+  sp ask "Audit this function for races" -f skl2/kernels/attention.skl2:790-840
+  ```
+- **`fleet2`** — **Permanent TP1 Small-Model Pool** (`5× qwen3.8-27b-fp8` + `1× inkling-2-mini`, least-load balanced) for parallel `sparkpipe_fanout`, Stage-1 sweeps, and fast triage:
+  ```bash
+  sp ask -e fleet2 "Summarize key claims" -m qwen3.8-27b-fp8
+  sp ask -e fleet2 "Quick classification" -m inkling-2-mini
+  ```
 
-# Optional: Add an SSH-tunneled rtx5090 / Fleet endpoint alongside 'pay'
-sp add rtx5090 http://127.0.0.1:8581 -m kimi-k3.1-pro --no-default
-
-# Manual key setup if ever needed (prompts securely; never paste keys in chat)
-sp login pay
-```
-
-## Included MCP Tools (Eager in All Sessions)
-
-- `sparkpipe_status`: Inspect configured endpoints, masked auth status, and live `/v1/models` residency.
-- `sparkpipe_configure`: Add/update endpoints or switch the global default endpoint/model.
-- `sparkpipe_ask`: Query a SparkPipe model (`auto`, `glm-5.3`, `kimi-k3`, `kimi-k3.1-pro`, `deepseek-v4.1-flash`) with direct on-disk `files` (`path` or `path:start-end`) and multi-turn `session_id` KV-cache continuation.
-- `sparkpipe_fanout`: Run up to 16 parallel SparkPipe tasks across files/modules/kernels (`shared_files` + `shared_system` keep prefix caches warm across workers).
-- `sparkpipe_panel`: Run a 2-round multi-model or 3-lens deliberation panel (`KEEP` / `CHALLENGE` / `VERDICT` cross-reactions).
+See [docs/INTERNAL_FLEET_ALLOCATION.md](../../docs/INTERNAL_FLEET_ALLOCATION.md) for the full 3-Fleet -> 5-Fleet model & consumer allocation across `sparkpipe dev`, `memcore`, and `bughunter`.

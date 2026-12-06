@@ -417,7 +417,18 @@ class Config:
                 raise ValueError("SPARKPIPE_FLEET_UPSTREAMS lists FLEET=URL pairs, such as F1B=http://127.0.0.1:18081/v1 F1A=http://127.0.0.1:18083/v1")
             if item:
                 self.upstreams[fleet] = upstream_field(url.rstrip("/"), "SPARKPIPE_FLEET_UPSTREAMS")
-        self.hub = bool(self.pool or self.upstreams)
+        self.internal_upstreams = {}
+        self.internal_order = []
+        for item in re.split(r"[\s,]+", env.get("SPARKPIPE_INTERNAL_UPSTREAMS", "").strip()):
+            if not item:
+                continue
+            name, _, rhs = item.partition("=")
+            url, _, mfleet = rhs.partition("@")
+            if not (re.fullmatch(r"[A-Za-z0-9_-]{1,32}", name) and url and (not mfleet or re.fullmatch(r"[A-Za-z0-9_-]{1,32}", mfleet))):
+                raise ValueError("SPARKPIPE_INTERNAL_UPSTREAMS lists NAME=URL[@MARKET_FLEET] entries, such as fleet1=http://127.0.0.1:18083/v1@F1B")
+            self.internal_upstreams[name] = (upstream_field(url.rstrip("/"), "SPARKPIPE_INTERNAL_UPSTREAMS"), mfleet or None)
+            self.internal_order.append(name)
+        self.hub = bool(self.pool or self.upstreams or self.internal_upstreams)
         capacity = env.get("SPARKPIPE_GATEWAY_CAPACITY", "").strip()
         if not re.fullmatch(r"[0-9]{1,12}", capacity) or int(capacity) < 1:
             raise ValueError("SPARKPIPE_GATEWAY_CAPACITY is required: the requests the gateway serves in 10 minutes, measured with tools/gateway_capacity_check.py "
@@ -1509,6 +1520,15 @@ class App:
     def internal_key_match(self, headers):
         token = credential(headers)
         return bool(self.cfg.internal_key and token) and hmac.compare_digest(token.encode(), self.cfg.internal_key.encode())
+
+    def internal_slot_left(self, mfleet):
+        if not mfleet:
+            return 7 * 86400
+        known = {f["id"]: f for f in self.market.fleets(self.market.settings())}
+        fleet = known.get(mfleet)
+        if not fleet or not fleet["serving"]:
+            return 7 * 86400
+        return self.market.idle_left(mfleet)
 
     def principal(self, headers, ip, scope):
         token = credential(headers)
@@ -2865,29 +2885,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == "POST" and path == "/v1/chat/completions":
             body, named = self.chat_body(body)
             requested = requested or named
+        if app.cfg.internal_order:
+            if requested:
+                target_name = requested if requested in app.cfg.internal_upstreams else next((k for k in app.cfg.internal_order if app.cfg.internal_upstreams[k][1] == requested), None)
+                if not target_name:
+                    raise Refusal(f"No internal Fleet {requested}; available: {', '.join(app.cfg.internal_order)}.", 404, "unknown_fleet")
+                hub, mfleet = app.cfg.internal_upstreams[target_name]
+                left = app.internal_slot_left(mfleet)
+                if left is None:
+                    raise Refusal(f"{target_name} ({mfleet}) is currently rented or in maintenance.", 409, "fleet_rented")
+                return target_name, hub, mfleet, body, left
+            for name in app.cfg.internal_order:
+                hub, mfleet = app.cfg.internal_upstreams[name]
+                left = app.internal_slot_left(mfleet)
+                if left is not None:
+                    return name, hub, mfleet, body, left
+            raise Refusal("Every internal Fleet is rented or in maintenance right now.", 503, "no_idle_fleet")
         served = app.market.admit_idle(requested)
         left = app.market.idle_left(served)
         if left is None:
             raise Refusal(f"{app.market.fleet_name(served)} is rented, in maintenance, or unavailable right now.", 409, "fleet_rented")
-        return served, body, left
+        return served, app.cfg.upstream(served), served, body, left
 
     def hub_internal(self, method, parts, scope, shape):
         app = self.server.app
         path = parts.path
         try:
-            served, body, left = self.admitted_internal(method, path, scope)
+            served, hub, mfleet, body, left = self.admitted_internal(method, path, scope)
         except Refusal as error:
             return self.api_error(error, shape, path)
         if app.cfg.sandbox:
             return self.sandboxed(method, path, body, served, shape, None)
-        hub = app.cfg.upstream(served)
         if not hub:
             return self.api_error(Refusal("The API opens once it is connected to the Fleets.", 503, "closed"), shape, path)
         target = hub[2] + path + ("?" + parts.query if parts.query else "")
         headers = self.internal_upstream_headers(served)
         upstream = []
         self.cutoff = False
-        watch = app.guard.watch(lambda: self.still_internal(served), lambda: self.cut(upstream), fast=True, until=time.monotonic() + left)
+        watch = app.guard.watch(lambda: self.still_internal(mfleet), lambda: self.cut(upstream), fast=True, until=time.monotonic() + left)
         try:
             if method == "GET" and "websocket" in (self.headers.get("Upgrade") or "").lower():
                 return self.tunnel(hub, target, headers, shape, upstream)
@@ -2951,12 +2986,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         left = app.market.hold_left(account, fleet)
         return left if served == fleet else min(left, app.market.failover_left(served, app.market.now()))
 
-    def still_internal(self, served):
+    def still_internal(self, mfleet):
         app = self.server.app
         if not app.internal_key_match(self.headers):
             return None
         app.book.refresh()
-        return app.market.idle_left(served)
+        return app.internal_slot_left(mfleet)
 
     def internal_upstream_headers(self, fleet):
         found = [(name, value) for name, value in self.headers.items()
