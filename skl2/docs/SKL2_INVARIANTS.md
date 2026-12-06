@@ -46,10 +46,10 @@ This document defines the 36 authoritative invariants (`SKL2-I01` through `SKL2-
 
 ## 5. Zero-Spill Register Allocation and Tuple Alignment (`SKL2-I21` – `SKL2-I24`)
 
-- **SKL2-I21 — Strict Zero-Spill GPR and Uniform Register Allocation.** Register allocation assigns physical GPRs within `[0, min(MAX_REGS, 255) - 1]` and uniform registers within `[0, 62]`, reporting `stack_bytes == 0` and failing deterministically with `E_REG_SPILL` whenever live interference or alignment constraints cannot fit within budget. [confirmed]
+- **SKL2-I21 — Strict Zero-Spill GPR and Uniform Register Allocation.** Register allocation assigns physical GPRs within `[0, min(MAX_REGS, SKL2_REG_LIMIT) - 1]` (`SKL2_REG_LIMIT = 248`) and uniform registers within `[0, SKL2_UREG_LIMIT - 1]` (`SKL2_UREG_LIMIT = 64`), reporting `stack_bytes == 0` and failing deterministically with `E_REG_SPILL` whenever live interference or alignment constraints cannot fit within budget. [confirmed]
 - **SKL2-I22 — Natural Tuple Contiguity and Power-of-Two Base Alignment.** Multi-word values allocate contiguous, naturally aligned physical register blocks: 2-word (`u64`, `u32x2`, `f32x2`) at even base `R_{2k}`, 4-word (`u32x4`, `f32x4`, `ldsm.x4`, `ldg128`/`sts128`) at 4-aligned base `R_{4k}`, and 8-word (`u32x8`, `ldg256`/`stg256` split quads) as disjoint 4-aligned quads. [confirmed]
 - **SKL2-I23 — Loop-Carried Live-Interval Closure.** Liveness analysis extends every variable live at a loop header across the entire loop body through all backedges (`[loop_start, max_backedge]`), preventing linear-scan or graph coloring from reusing a loop-carried GPR, UR, or predicate register `P0..P6` mid-iteration. [confirmed]
-- **SKL2-I24 — Hardware Zero and True Sentinel Immutability.** Physical sentinels `ISA_RZ = 255`, `ISA_URZ = 63`, and `ISA_PT = 7` are reserved exclusively as architectural zero/true constants and are never assigned as writable virtual register or predicate destinations. [confirmed]
+- **SKL2-I24 — Hardware Zero and True Sentinel Immutability.** Physical sentinels `ISA_RZ = 0xFF`, `ISA_URZ = 0xFF`, and `ISA_PT = 7` are reserved exclusively as architectural zero/true constants and are never assigned as writable virtual register or predicate destinations. [confirmed]
 
 ---
 
