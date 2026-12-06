@@ -780,6 +780,9 @@ static SparkStatus D41Compress(D41ModelState *s, const D41Layer *l, uint32_t ind
 	const uint32_t rows = step->rows, ratio = D41Ratio(index), cache = D41CacheIndex(index), sms = step->multiprocessors;
 	float *cs = (float *)(s->recurrent + s->ring_bytes) + (uint64_t)cache * 2u * D41_HEAD_DIM;
 	const uint32_t s_stride = (uint32_t)(s->recurrent_bytes / sizeof(float));
+	if ( ratio > 1u && step->commit == 0u && (rows > D41_VERIFY_ROWS || cache >= D41_PAIR_CACHES) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+	float *const c_kv = (ratio > 1u && step->commit == 0u) ? (s->verify_c_kv + (uint64_t)cache * D41_VERIFY_ROWS * D41_HEAD_DIM) : s->c_kv;
+	float *const c_score = (ratio > 1u && step->commit == 0u) ? (s->verify_c_score + (uint64_t)cache * D41_VERIFY_ROWS * D41_HEAD_DIM) : s->c_score;
 	if ( D41_ROWS && s->own_rows != 0u && s->x_complete == 0u )
 	{
 		const uint32_t own = s->own_rows;
@@ -787,30 +790,23 @@ static SparkStatus D41Compress(D41ModelState *s, const D41Layer *l, uint32_t ind
 		if ( D41Project(l->c_wkv, s->own_x, 0, okv, own, D41_HIDDEN, D41_HEAD_DIM, sms, s->row_invariant, stream) != LM_LAUNCH_OK ||
 			(ratio > 1u && D41Project(l->c_wgate, s->own_x, 0, osc, own, D41_HIDDEN, D41_HEAD_DIM, sms, s->row_invariant, stream) != LM_LAUNCH_OK) ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		SparkStatus st = D41Launched();
-		if ( st == SPARK_STATUS_OK ) st = D41Round(s, stream, ALL_GATHER, own, 2u * D41_HEAD_DIM, okv, s->c_kv);
-		if ( st == SPARK_STATUS_OK && ratio > 1u ) st = D41Round(s, stream, ALL_GATHER, own, 2u * D41_HEAD_DIM, osc, s->c_score);
+		if ( st == SPARK_STATUS_OK ) st = D41Round(s, stream, ALL_GATHER, own, 2u * D41_HEAD_DIM, okv, c_kv);
+		if ( st == SPARK_STATUS_OK && ratio > 1u ) st = D41Round(s, stream, ALL_GATHER, own, 2u * D41_HEAD_DIM, osc, c_score);
 		if ( st != SPARK_STATUS_OK ) return st;
 	}
 	else if ( ratio > 1u && (rows <= LM_SKINNY_ROWS_WIDE || s->row_invariant != 0u) )
 	{
 		LmSkinnyDenseTarget t[2]; memset(t, 0, sizeof(t));
-		t[0].weight = (const uint8_t *)l->c_wkv; t[0].output_f32 = s->c_kv; t[0].output_dimension = D41_HEAD_DIM; t[0].scale = LmScaleTensorNone();
-		t[1].weight = (const uint8_t *)l->c_wgate; t[1].output_f32 = s->c_score; t[1].output_dimension = D41_HEAD_DIM; t[1].scale = LmScaleTensorNone();
+		t[0].weight = (const uint8_t *)l->c_wkv; t[0].output_f32 = c_kv; t[0].output_dimension = D41_HEAD_DIM; t[0].scale = LmScaleTensorNone();
+		t[1].weight = (const uint8_t *)l->c_wgate; t[1].output_f32 = c_score; t[1].output_dimension = D41_HEAD_DIM; t[1].scale = LmScaleTensorNone();
 		if ( LmSkinnyDenseMultiC(LM_FMT_BF16, t, 2u, s->x, rows, D41_HIDDEN, stream, s->row_invariant, 1u, LM_SKINNY_MULTI_MAX, 0, 0, 0, 0u) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	else if ( D41Project(l->c_wkv, s->x, 0, s->c_kv, rows, D41_HIDDEN, D41_HEAD_DIM, sms, s->row_invariant, stream) != LM_LAUNCH_OK ||
-		(ratio > 1u && D41Project(l->c_wgate, s->x, 0, s->c_score, rows, D41_HIDDEN, D41_HEAD_DIM, sms, s->row_invariant, stream) != LM_LAUNCH_OK) ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	else if ( D41Project(l->c_wkv, s->x, 0, c_kv, rows, D41_HIDDEN, D41_HEAD_DIM, sms, s->row_invariant, stream) != LM_LAUNCH_OK ||
+		(ratio > 1u && D41Project(l->c_wgate, s->x, 0, c_score, rows, D41_HIDDEN, D41_HEAD_DIM, sms, s->row_invariant, stream) != LM_LAUNCH_OK) ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	const uint32_t save_inline = ratio > 1u && step->commit != 0u && step->tree == 0u && rows == 1u ? 1u : 0u;
-	(void)D41CompressorRowsLaunchC(D41Grid1(rows), stream, s->c_kv, s->c_score, s->c_latent, s->emit_row, cs, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, ratio, s_stride, D41_HEAD_DIM, step->tree != 0u ? step->slots : (const uint32_t *)0, step->tree != 0u ? step->parent_rows : (const uint32_t *)0, l->c_norm, D41_EPS, save_inline);
-	if ( ratio > 1u && step->commit == 0u )
-	{
-		const uint64_t vb = (uint64_t)rows * D41_HEAD_DIM * sizeof(float);
-		if ( rows > D41_VERIFY_ROWS || cache >= D41_PAIR_CACHES ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-		(void)SparkGpuMemcpyAsync(s->verify_c_kv + (uint64_t)cache * D41_VERIFY_ROWS * D41_HEAD_DIM, s->c_kv, vb, SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream);
-		(void)SparkGpuMemcpyAsync(s->verify_c_score + (uint64_t)cache * D41_VERIFY_ROWS * D41_HEAD_DIM, s->c_score, vb, SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream);
-	}
+	(void)D41CompressorRowsLaunchC(D41Grid1(rows), stream, c_kv, c_score, s->c_latent, s->emit_row, cs, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, ratio, s_stride, D41_HEAD_DIM, step->tree != 0u ? step->slots : (const uint32_t *)0, step->tree != 0u ? step->parent_rows : (const uint32_t *)0, l->c_norm, D41_EPS, save_inline);
 	if ( ratio > 1u && step->commit != 0u && save_inline == 0u )
-		(void)D41CompressorSaveLaunchC(D41Grid1(rows), stream, s->c_kv, s->c_score, cs, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->recurrent_index, rows, ratio, s_stride, D41_HEAD_DIM, step->commit, (const uint32_t *)0, (const uint32_t *)0);
+		(void)D41CompressorSaveLaunchC(D41Grid1(rows), stream, c_kv, c_score, cs, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->recurrent_index, rows, ratio, s_stride, D41_HEAD_DIM, step->commit, (const uint32_t *)0, (const uint32_t *)0);
 	if ( D41Project(l->idx_wk, s->c_latent, s->idx_key, 0, rows, D41_HEAD_DIM, D41_INDEX_DIM, sms, s->row_invariant, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	(void)D41CompressFinishStoreLaunchC(cache < 3u ? D41_RATIO2_PAGE_SLOTS : D41_RATIO1_PAGE_SLOTS, D41_SLOT_BYTES, D41Grid1(rows), stream, s->latent_views[cache], s->c_latent, s->idx_key, l->idx_kn, step->positions, 1 - (int32_t)ratio, s->compress_frequency, s->emit_row, step->sequence_of_row, D41_INDEX_DIM, D41_EPS);
 	return D41Launched();
@@ -987,13 +983,11 @@ static SparkStatus D41OutputToOwners(D41ModelState *s, uint32_t index, uint32_t 
 #define D41_SPREAD (D41_ROWS && D41_HEADS % D41_TP == 0u && (D41_HEADS / D41_OGROUPS) % D41_SPREAD_HEADS == 0u && D41_WO_A_ROWS % D41_TP == 0u && D41_HIDDEN % D41_TP == 0u)
 #define D41_SPREAD_ROWS D41_VERIFY_ROWS
 D41_STATIC_ASSERT(!D41_SPREAD || (D41_SPREAD_ROWS <= D41_OWN_ROWS_MIN && D41_SPREAD_ROWS <= D41_VERIFY_ROWS && D41_SPREAD_ROWS * D41_SPREAD_HEADS <= D41_WHOLE_RECORD_ROWS * D41_LOCAL_HEADS && D41_SPREAD_HEADS * D41_HEAD_DIM <= D41_HIDDEN && D41_WO_A_ROWS / D41_TP <= D41_HIDDEN), "a spread step fits moe_gathered, records and verify buffers, and each spread slice fits one collective row");
-static SparkStatus D41VerifyWindow(D41ModelState *s, uint32_t index, const SparkStageRunnerStep *step, SparkGpuStream stream)
+static inline uint16_t *D41WindowDst(const D41ModelState *s, uint32_t index, const SparkStageRunnerStep *step)
 {
-	if ( step->commit != 0u ) return SPARK_STATUS_OK;
-	if ( step->rows > D41_VERIFY_ROWS ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	const uint64_t wb = (uint64_t)step->rows * D41_HEAD_DIM * sizeof(uint16_t);
-	if ( SparkGpuMemcpyAsync(s->verify_window + (uint64_t)index * D41_VERIFY_ROWS * D41_HEAD_DIM, s->window_kv, wb, SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
+	if ( step->commit != 0u ) return s->window_kv;
+	if ( step->rows > D41_VERIFY_ROWS ) return (uint16_t *)0;
+	return s->verify_window + (uint64_t)index * D41_VERIFY_ROWS * D41_HEAD_DIM;
 }
 static uint32_t D41SpreadRow(const D41ModelState *s, const SparkStageRunnerStep *step)
 { return D41_SPREAD && step->rows >= 1u && step->rows <= D41_SPREAD_ROWS && s->own_rows == 0u && s->dump == 0 ? 1u : 0u; }
@@ -1047,8 +1041,10 @@ static SparkStatus D41AttentionSpread(D41ModelState *s, const D41Layer *l, uint3
 	const uint32_t idx_skip = rows <= 64u && s->dump == 0 ? D41_INDEX_TOPK : 0u;
 	s->mx_valid = 0u;
 	D41_STATIC_ASSERT(!D41_SPREAD || D41_LOCAL_HEADS == D41_HEADS, "a spread row starts from every head's weights on every rank");
+	uint16_t *const wkv = D41WindowDst(s, index, step);
+	if ( wkv == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( D41LaunchQaKva(s, l, s->xq, rows, sms, in_mx, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	D41QKvNormRopeQdq(s->q_latent, l->q_norm, q_mx != 0u ? (uint16_t *)0 : s->qrq, q_mx != 0u ? s->mx.codes : (uint8_t *)0, q_mx != 0u ? s->mx.scales : (uint8_t *)0, s->kv, l->kv_norm, step->positions, freq, s->window_kv, rows, stream, rsc);
+	D41QKvNormRopeQdq(s->q_latent, l->q_norm, q_mx != 0u ? (uint16_t *)0 : s->qrq, q_mx != 0u ? s->mx.codes : (uint8_t *)0, q_mx != 0u ? s->mx.scales : (uint8_t *)0, s->kv, l->kv_norm, step->positions, freq, wkv, rows, stream, rsc);
 	if ( D41LaunchQbIdx(s, &q_p, &l->idx_q_b, rows, width, indexed, q_mx, sms, idx_skip != 0u ? step->sequence_of_row : (const uint32_t *)0, idx_skip != 0u ? len : (const uint32_t *)0, idx_skip != 0u ? bnd : (const uint32_t *)0, idx_skip, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	D41Rope(s->q_local, rows, heads, D41_HEAD_DIM, D41_HEAD_DIM - D41_ROPE, step->positions, 0, freq, 0u, 0, stream, rsc);
 	SparkStatus st = D41Launched();
@@ -1060,16 +1056,14 @@ static SparkStatus D41AttentionSpread(D41ModelState *s, const D41Layer *l, uint3
 	{
 		if ( LmLatentShardAttendHeadsLaunchC(kv_sl, kv_b, D41_SLOT_BYTES, D41_HEAD_DIM, 0u, LmKvShardToAnyView(s->latent_views[cache]), s->q_local, (uint64_t)rows * width, heads, heads, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, D41_INDEX_TOPK, qk_s, s->records_received, stride, heads, 1u, rows, stream, (const uint32_t *)0, (const uint32_t *)0, 4u, D41ForkPositions(s, step, ratio), D41SlotOffsets(s, step, ratio)) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	st = D41VerifyWindow(s, index, step, stream);
-	if ( st != SPARK_STATUS_OK ) return st;
 	const uint64_t rstr = s->recurrent_bytes / sizeof(uint16_t);
 	const uint32_t *const parents = step->tree != 0u ? step->parent_rows : (const uint32_t *)0;
 #if D41_SPREAD_HEADS == 4u
 	if ( rows <= 8u || s->row_invariant != 0u )
-		(void)D41WindowFoldSpreadClusterLaunchC(D41Grid2(D41K_WINDOW_PARTS, rows), stream, s->records_received, ratio > 0u ? 1u : 0u, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_RING_ROWS, D41_WINDOW, qk_s, l->sink + hf, rsc, s->attn_merged, oa_mx == 0u ? 1u : 0u, rows, step->commit, parents);
+		(void)D41WindowFoldSpreadClusterLaunchC(D41Grid2(D41K_WINDOW_PARTS, rows), stream, s->records_received, ratio > 0u ? 1u : 0u, s->q_local, wkv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_RING_ROWS, D41_WINDOW, qk_s, l->sink + hf, rsc, s->attn_merged, oa_mx == 0u ? 1u : 0u, rows, step->commit, parents);
 	else
 #endif
-		(void)D41WindowFoldSpreadLaunchC(D41_SPREAD_HEADS, D41Grid2(rows, D41_SPREAD_HEADS / 2u), stream, s->records_received, ratio > 0u ? 1u : 0u, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_RING_ROWS, D41_WINDOW, qk_s, l->sink + hf, rsc, s->attn_merged, oa_mx == 0u ? 1u : 0u, rows, step->commit, parents);
+		(void)D41WindowFoldSpreadLaunchC(D41_SPREAD_HEADS, D41Grid2(rows, D41_SPREAD_HEADS / 2u), stream, s->records_received, ratio > 0u ? 1u : 0u, s->q_local, wkv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_RING_ROWS, D41_WINDOW, qk_s, l->sink + hf, rsc, s->attn_merged, oa_mx == 0u ? 1u : 0u, rows, step->commit, parents);
 	st = D41Launched();
 	if ( st == SPARK_STATUS_OK && g_ranks > 1u ) st = D41SpreadGatherEx(s, stream, rows, width, s->attn_merged, s->group_input, group * g_ranks, g_ranks, g_op, oa_mx != 0u ? &s->mx : (D41Mx *)0, 0u);
 	if ( st != SPARK_STATUS_OK ) return st;
@@ -1091,10 +1085,10 @@ static SparkStatus D41AttentionSpread(D41ModelState *s, const D41Layer *l, uint3
 }
 static uint32_t D41OutputFuses(const D41ModelState *s, uint32_t rows, uint32_t fused)
 { return fused == 0u && s->own_rows == 0u && s->dump == 0 && rows >= 1u && rows <= D41FusedOutputRows && D41MxReady(&s->mx, rows, D41_GROUP_WIDTH, s->row_invariant) == 0u ? 1u : 0u; }
-static SparkStatus D41OutputFused(D41ModelState *s, const D41Layer *l, const SparkStageRunnerStep *step, uint16_t *ring, uint64_t stride, const float *freq, SparkGpuStream stream)
+static SparkStatus D41OutputFused(D41ModelState *s, const D41Layer *l, const SparkStageRunnerStep *step, const uint16_t *wkv, uint16_t *ring, uint64_t stride, const float *freq, SparkGpuStream stream)
 {
 	const uint32_t rows = step->rows;
-	const D41FusedOutputArguments f = { s->records_received, stride, l->sink, step->positions, freq, s->group_input, s->window_kv, ring, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->recurrent_index, s->recurrent_bytes / sizeof(uint16_t), step->commit };
+	const D41FusedOutputArguments f = { s->records_received, stride, l->sink, step->positions, freq, s->group_input, wkv, ring, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->recurrent_index, s->recurrent_bytes / sizeof(uint16_t), step->commit };
 	if ( D41FusedOutputLaunch(&f, rows, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	for ( uint32_t g = 0u; g < D41_LOCAL_GROUPS; ++g )
 		if ( D41SkinnyLinear(&l->o_a[g], s->group_input + (uint64_t)g * rows * D41_GROUP_WIDTH, s->wo_a_out, rows, D41_GROUP_WIDTH, D41_GROUP_ROWS, D41_WO_A_ROWS, g * D41_GROUP_ROWS, s->row_invariant, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -1146,15 +1140,17 @@ static SparkStatus D41AttentionWhole(D41ModelState *s, const D41Layer *l, uint32
 	const uint32_t q_cod = own != 0u && D41MxReady(&s->mx, rows, D41_QLORA, s->row_invariant) != 0u ? 1u : 0u, q_mx = own == 0u && D41MxReady(&s->mx, rows, D41_QLORA, s->row_invariant) != 0u ? 1u : 0u;
 	const uint32_t in_mx = s->mx_valid, kv_sl = cache < 3u ? D41_RATIO2_PAGE_SLOTS : D41_RATIO1_PAGE_SLOTS, kv_b = cache < 3u ? D41_RATIO2_PAGE_BYTES : D41_RATIO1_PAGE_BYTES;
 	s->mx_valid = 0u;
+	uint16_t *const wkv = D41WindowDst(s, index, step);
+	if ( wkv == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	SparkStatus st;
 	if ( D41LaunchQaKva(s, l, own != 0u ? s->own_out : s->xq, proj, sms, in_mx, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( q_cod != 0u ) { uint8_t *b = (uint8_t *)s->moe_send; D41QKvNormRopeQdq(s->q_latent, l->q_norm, (uint16_t *)0, b, b + (uint64_t)own * D41_QLORA, s->kv, l->kv_norm, step->positions + s->own_first, freq, okv, own, stream, rsc + (uint64_t)s->own_first * D41K_ROPE_PAIRS); }
-	else D41QKvNormRopeQdq(s->q_latent, l->q_norm, q_mx != 0u ? (uint16_t *)0 : (own != 0u ? oqrq : s->qrq), q_mx != 0u ? s->mx.codes : (uint8_t *)0, q_mx != 0u ? s->mx.scales : (uint8_t *)0, s->kv, l->kv_norm, step->positions + s->own_first, freq, q_mx != 0u ? s->window_kv : (own != 0u ? okv : s->window_kv), q_mx != 0u ? rows : proj, stream, rsc + (uint64_t)s->own_first * D41K_ROPE_PAIRS);
+	else D41QKvNormRopeQdq(s->q_latent, l->q_norm, q_mx != 0u ? (uint16_t *)0 : (own != 0u ? oqrq : s->qrq), q_mx != 0u ? s->mx.codes : (uint8_t *)0, q_mx != 0u ? s->mx.scales : (uint8_t *)0, s->kv, l->kv_norm, step->positions + s->own_first, freq, q_mx != 0u ? wkv : (own != 0u ? okv : wkv), q_mx != 0u ? rows : proj, stream, rsc + (uint64_t)s->own_first * D41K_ROPE_PAIRS);
 	if ( own != 0u )
 	{
 		st = D41Launched();
 		if ( st == SPARK_STATUS_OK ) st = q_cod != 0u ? D41Round(s, stream, ALL_GATHER, own, D41_Q_CODE_ELEMENTS, s->moe_send, s->moe_received) : D41Round(s, stream, ALL_GATHER, own, D41_QLORA, oqrq, s->qrq);
-		if ( st == SPARK_STATUS_OK ) st = D41Round(s, stream, ALL_GATHER, own, D41_HEAD_DIM, okv, s->window_kv);
+		if ( st == SPARK_STATUS_OK ) st = D41Round(s, stream, ALL_GATHER, own, D41_HEAD_DIM, okv, wkv);
 		if ( st != SPARK_STATUS_OK ) return st;
 	}
 	const uint32_t idx_skip = own == 0u && s->dump == 0 && rows <= 64u ? D41_INDEX_TOPK : 0u;
@@ -1202,20 +1198,18 @@ static SparkStatus D41AttentionWhole(D41ModelState *s, const D41Layer *l, uint32
 		for ( uint32_t r0 = 0u; r0 < rows; r0 += step_rows )
 		{
 			const uint32_t ch = rows - r0 < step_rows ? rows - r0 : step_rows;
-			if ( D41AttendSplitDecodeLaunchC(kv_sl, D41_SLOT_BYTES, D41_HEAD_DIM, coded, s->latent_views[cache], ratio > 0u ? 1u : 0u, s->q_local, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, s->window_kv, ring, rstr, D41_RING_ROWS, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, l->sink, qk_s, rsc, D41_GROUP_WIDTH / D41_HEAD_DIM, coded == 0u ? s->group_input : (uint16_t *)0, coded != 0u ? mc : (uint8_t *)0, s->records_received, s->mix_counters, ch, sp_s, rows == 1u ? step->commit : 0u, stream, r0, forks, offsets, parents, coded != 0u ? rows : 0u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			if ( D41AttendSplitDecodeLaunchC(kv_sl, D41_SLOT_BYTES, D41_HEAD_DIM, coded, s->latent_views[cache], ratio > 0u ? 1u : 0u, s->q_local, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, wkv, ring, rstr, D41_RING_ROWS, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, l->sink, qk_s, rsc, D41_GROUP_WIDTH / D41_HEAD_DIM, coded == 0u ? s->group_input : (uint16_t *)0, coded != 0u ? mc : (uint8_t *)0, s->records_received, s->mix_counters, ch, sp_s, rows == 1u ? step->commit : 0u, stream, r0, forks, offsets, parents, coded != 0u ? rows : 0u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			if ( coded == 0u )
 				for ( uint32_t g = 0u; g < D41_LOCAL_GROUPS; ++g )
 					if ( D41SkinnyLinear(&l->o_a[g], s->group_input + (uint64_t)g * ch * D41_GROUP_WIDTH, s->wo_a_out + (uint64_t)r0 * D41_WO_A_ROWS, ch, D41_GROUP_WIDTH, D41_GROUP_ROWS, D41_WO_A_ROWS, g * D41_GROUP_ROWS, s->row_invariant, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
-		if ( rows > 1u && step->commit != 0u ) D41RingStore(s, step, s->window_kv, ring, 1u, 0u, step->commit, 0, 0, stream);
-		st = D41VerifyWindow(s, index, step, stream);
-		if ( st != SPARK_STATUS_OK ) return st;
+		if ( rows > 1u && step->commit != 0u ) D41RingStore(s, step, wkv, ring, 1u, 0u, step->commit, 0, 0, stream);
 		if ( coded != 0u ) { st = D41LaunchOaGroupsMx(s, l, mc, rows, sms, 1u, stream); if ( st != SPARK_STATUS_OK ) return st; }
 		return D41OutputProject(s, l, index, rows, sms, stream);
 	}
 	if ( fused != 0u )
 	{
-		if ( D41AttendLaunchC(kv_sl, D41_SLOT_BYTES, D41_HEAD_DIM, 1u, 1u, s->latent_views[cache], ratio > 0u ? 1u : 0u, s->q_local, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, s->window_kv, ring, rstr, D41_RING_ROWS, step->positions, s->row_lane, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, l->sink, qk_s, merged, freq, D41_HEAD_DIM - D41_ROPE, D41_GROUP_WIDTH / D41_HEAD_DIM, mc, rows, rows, 0u, stream, 0u, 0u, 0u, forks, offsets, parents, rsc, 1u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if ( D41AttendLaunchC(kv_sl, D41_SLOT_BYTES, D41_HEAD_DIM, 1u, 1u, s->latent_views[cache], ratio > 0u ? 1u : 0u, s->q_local, step->sequence_of_row, len, bnd, s->selected, D41_INDEX_TOPK, wkv, ring, rstr, D41_RING_ROWS, step->positions, s->row_lane, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, l->sink, qk_s, merged, freq, D41_HEAD_DIM - D41_ROPE, D41_GROUP_WIDTH / D41_HEAD_DIM, mc, rows, rows, 0u, stream, 0u, 0u, 0u, forks, offsets, parents, rsc, 1u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else if ( ratio > 0u )
 	{
@@ -1223,16 +1217,15 @@ static SparkStatus D41AttentionWhole(D41ModelState *s, const D41Layer *l, uint32
 	}
 	else if ( D41InitRecords(s->records_received, stride, rows, D41_LOCAL_HEADS, 1u, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( fused == 0u && rows == 1u )
-		(void)D41WindowFoldClusterLaunchC(D41Grid3(D41K_WINDOW_PARTS, D41_LOCAL_HEADS, rows), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s, parents);
+		(void)D41WindowFoldClusterLaunchC(D41Grid3(D41K_WINDOW_PARTS, D41_LOCAL_HEADS, rows), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, wkv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s, parents);
 	else if ( fused == 0u && rows >= 16u && D41_LOCAL_HEADS % 4u == 0u )
-		(void)D41WindowFoldWholeTiled4LaunchC(D41Grid2(rows, D41_LOCAL_HEADS / 4u), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s, parents);
+		(void)D41WindowFoldWholeTiled4LaunchC(D41Grid2(rows, D41_LOCAL_HEADS / 4u), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, wkv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s, parents);
 	else if ( fused == 0u )
-		(void)D41WindowFoldWholeLaunchC(D41Grid2(rows, D41_LOCAL_HEADS), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s, parents);
+		(void)D41WindowFoldWholeLaunchC(D41Grid2(rows, D41_LOCAL_HEADS), stream, s->records_received, D41_LOCAL_HEADS, s->q_local, wkv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, rstr, D41_WINDOW, qk_s, parents);
 	st = D41Launched();
-	if ( st == SPARK_STATUS_OK ) st = D41VerifyWindow(s, index, step, stream);
 	if ( st != SPARK_STATUS_OK ) return st;
-	if ( D41OutputFuses(s, rows, fused) != 0u ) { st = D41OutputFused(s, l, step, ring, stride, freq, stream); return st != SPARK_STATUS_OK ? st : D41OutputProject(s, l, index, rows, sms, stream); }
-	D41RingStore(s, step, s->window_kv, ring, 1u, 0u, step->commit, 0, 0, stream);
+	if ( D41OutputFuses(s, rows, fused) != 0u ) { st = D41OutputFused(s, l, step, wkv, ring, stride, freq, stream); return st != SPARK_STATUS_OK ? st : D41OutputProject(s, l, index, rows, sms, stream); }
+	D41RingStore(s, step, wkv, ring, 1u, 0u, step->commit, 0, 0, stream);
 	if ( fused == 0u ) (void)D41MergeSinkLaunchC(D41Grid2(rows, D41_LOCAL_HEADS), stream, s->records_received, stride, 1u, D41_LOCAL_HEADS, l->sink, s->attn_merged);
 	if ( coded == 0u ) D41Rope(s->attn_merged, rows, D41_LOCAL_HEADS, D41_HEAD_DIM, D41_HEAD_DIM - D41_ROPE, step->positions, 0, freq, 1u, 0, stream, rsc);
 	st = D41Launched();
@@ -1346,9 +1339,11 @@ static SparkStatus D41Attention(D41ModelState *s, const D41Layer *l, uint32_t in
 	uint16_t *ring = (uint16_t *)s->recurrent + (uint64_t)index * D41_RING_ROWS * D41_HEAD_DIM;
 	const uint32_t in_mx = s->mx_valid, q_mx = D41MxReady(&s->mx, rows, D41_QLORA, s->row_invariant);
 	s->mx_valid = 0u;
+	uint16_t *const wkv = D41WindowDst(s, index, step);
+	if ( wkv == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	if ( (in_mx != 0u ? D41LinearPairMx(&l->q_a, &l->kv_a, &s->mx, s->q_latent, s->kv, rows, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, stream) :
 		D41LinearPair(&l->q_a, &l->kv_a, s->xq, s->q_latent, s->kv, rows, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, s->row_invariant, &s->mx, stream)) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	D41QKvNormRopeQdq(s->q_latent, l->q_norm, q_mx != 0u ? (uint16_t *)0 : s->qrq, q_mx != 0u ? s->mx.codes : (uint8_t *)0, q_mx != 0u ? s->mx.scales : (uint8_t *)0, s->kv, l->kv_norm, step->positions, freq, s->window_kv, rows, stream, rsc);
+	D41QKvNormRopeQdq(s->q_latent, l->q_norm, q_mx != 0u ? (uint16_t *)0 : s->qrq, q_mx != 0u ? s->mx.codes : (uint8_t *)0, q_mx != 0u ? s->mx.scales : (uint8_t *)0, s->kv, l->kv_norm, step->positions, freq, wkv, rows, stream, rsc);
 	if ( D41LaunchQbIdx(s, &l->q_b, &l->idx_q_b, rows, lw, indexed, q_mx, sms, 0, 0, 0, 0u, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	D41Rope(s->q_local, rows, D41_LOCAL_HEADS, D41_HEAD_DIM, D41_HEAD_DIM - D41_ROPE, step->positions, 0, freq, 0u, 0, stream, rsc);
 	SparkStatus st = D41Launched();
@@ -1364,13 +1359,12 @@ static SparkStatus D41Attention(D41ModelState *s, const D41Layer *l, uint32_t in
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( local != 0u )
 		for ( uint32_t src = 0u; src < D41_TP; ++src )
-			(void)D41WindowFoldLaunchC(D41Grid2(rows, D41_LOCAL_HEADS), stream, s->records_received + (uint64_t)src * d_stride, d_stride, D41_LOCAL_HEADS, s->q_local, (uint64_t)rows * lw, s->window_kv, s->ring_landing + (uint64_t)src * D41_RING_LANDING_ROWS * D41_HIDDEN + (uint64_t)index * D41_RING_ELEMENTS, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, 0u, D41_RING_ROWS, D41_WINDOW, D41_TP, src, qk_s, D41_LOCAL_HEADS, 1u, (const uint32_t *)0);
+			(void)D41WindowFoldLaunchC(D41Grid2(rows, D41_LOCAL_HEADS), stream, s->records_received + (uint64_t)src * d_stride, d_stride, D41_LOCAL_HEADS, s->q_local, (uint64_t)rows * lw, wkv, s->ring_landing + (uint64_t)src * D41_RING_LANDING_ROWS * D41_HIDDEN + (uint64_t)index * D41_RING_ELEMENTS, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, 0u, D41_RING_ROWS, D41_WINDOW, D41_TP, src, qk_s, D41_LOCAL_HEADS, 1u, (const uint32_t *)0);
 	else
-		(void)D41WindowFoldLaunchC(D41Grid2(rows, D41_HEADS), stream, s->records_send, d_stride, D41_LOCAL_HEADS, s->q_gathered, q_stride, s->window_kv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, s->recurrent_bytes / sizeof(uint16_t), D41_RING_ROWS, D41_WINDOW, D41_TP, s->base.tp_rank, qk_s, rh, rc, step->tree != 0u ? step->parent_rows : (const uint32_t *)0);
+		(void)D41WindowFoldLaunchC(D41Grid2(rows, D41_HEADS), stream, s->records_send, d_stride, D41_LOCAL_HEADS, s->q_gathered, q_stride, wkv, ring, step->positions, s->row_lane, s->row_ordinal, step->sequence_row_begin, step->sequence_row_indices, step->recurrent_index, s->recurrent_bytes / sizeof(uint16_t), D41_RING_ROWS, D41_WINDOW, D41_TP, s->base.tp_rank, qk_s, rh, rc, step->tree != 0u ? step->parent_rows : (const uint32_t *)0);
 	st = D41Launched();
-	if ( st == SPARK_STATUS_OK ) st = D41VerifyWindow(s, index, step, stream);
 	if ( st != SPARK_STATUS_OK ) return st;
-	D41RingStore(s, step, s->window_kv, ring, D41_TP, s->base.tp_rank, step->commit, 0, 0, stream);
+	D41RingStore(s, step, wkv, ring, D41_TP, s->base.tp_rank, step->commit, 0, 0, stream);
 	st = D41Launched();
 	if ( st == SPARK_STATUS_OK && local == 0u ) st = D41Round(s, stream, ALL_TO_ALL, rc * rows, D41_RECORD_ROW_ELEMENTS, s->records_send, s->records_received);
 	if ( st != SPARK_STATUS_OK ) return st;

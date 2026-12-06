@@ -1,6 +1,7 @@
 #pragma once
 #include <stdio.h>
 #include "inference/kernels/gemm.h"
+#include "inference/kernels/weight_prefetch.h"
 #include "runtime/launch.h"
 #include "sparkpipe/spark_weight_codec.h"
 #include <stdint.h>
@@ -88,6 +89,8 @@ static inline int32_t LmGemmDispatchC(LmWeightFormat fmt_b, LmFormatMeta mb, uin
 	{
 		uint64_t elems = (uint64_t)output_dimension * input_dimension;
 		uint32_t w_grp_chunks, rg = args->scale_b.row_group_size != 0u ? args->scale_b.row_group_size : 1u;
+		if ( (grid.mode_flags & 1u) == 0u && mb.stored_bits != 0u )
+			LmWeightPrefetchNote(stream, weight_bytes, (elems * mb.stored_bits) / 8u);
 		if ( (mb.stored_bits != 0u && elems > ((uint64_t)UINT32_MAX * 128u + 127u) / mb.stored_bits) ||
 			args->scale_b.group_stride_entries > UINT32_MAX || args->scale_b.row_group_stride_entries > UINT32_MAX )
 			return LM_LAUNCH_ERR_SHAPE;
