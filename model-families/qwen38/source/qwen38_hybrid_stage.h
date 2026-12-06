@@ -692,7 +692,7 @@ static inline SparkStatus QwenMoe(QwenHybridState *state, const QwenHybridLayer 
 				{ QWENSKL2_moe_nvfp4_skinny_w2_batched_l8, QWENSKL2_moe_nvfp4_skinny_w2_batched_l16, QWENSKL2_moe_nvfp4_skinny_w2_batched_l32 },
 				{ QWENSKL2_moe_nvfp4_skinny_w2_single_l8, QWENSKL2_moe_nvfp4_skinny_w2_single_l16, QWENSKL2_moe_nvfp4_skinny_w2_single_l32 }
 			};
-			const uint32_t sg = (rows == 1u && c->local_experts > 64u) ? 1u : 0u, gy = sg ? routes : c->local_experts;
+			const uint32_t sg = (rows == 1u) ? 1u : 0u, gy = sg ? routes : c->local_experts;
 			const SparkGpuArg ua[12] = { SparkGpuArgP(layer->moe_w1), SparkGpuArgP(layer->moe_w1_scale), SparkGpuArgP(layer->moe_w3), SparkGpuArgP(layer->moe_w3_scale), SparkGpuArgP(normed), SparkGpuArgP(state->packed_weight), SparkGpuArgP(state->group_row_offset), SparkGpuArgP(sg ? state->packed_expert : state->route_source_token), SparkGpuArgP(state->expert_act), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->moe_inter), SparkGpuArgU32(c->local_experts) };
 			const SparkGpuArg da_s[9] = { SparkGpuArgP(layer->moe_w2), SparkGpuArgP(layer->moe_w2_scale), SparkGpuArgP(state->expert_act), SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->packed_expert), SparkGpuArgP(state->expert_out), SparkGpuArgU32(c->moe_inter), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->local_experts) };
 			const SparkGpuArg da_b[8] = { SparkGpuArgP(layer->moe_w2), SparkGpuArgP(layer->moe_w2_scale), SparkGpuArgP(state->expert_act), SparkGpuArgP(state->group_row_offset), SparkGpuArgP(state->expert_out), SparkGpuArgU32(c->moe_inter), SparkGpuArgU32(c->hidden), SparkGpuArgU32(c->local_experts) };
