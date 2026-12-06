@@ -130,17 +130,17 @@ def main():
                 who = (alice, bob, charlie)[idx % 3]
                 app.market.book_hours(who, {"fleet": fid, "start": tm.slot(at(2026, 12, 7, 6)), "hours": 1})
 
-            # 1. Idle fleet auto-selection + strict internal upstream headers + zero ledger pollution
-            st, _, raw = tm.raw_call(port, "GET", "/v1/models", headers={"Authorization": f"Bearer {INTERNAL_KEY}"})
+            # 1. Idle fleet auto-selection + internal OWN_SCOPE upstream headers (no X-SparkPipe-Public, OpenWebUI stripped)
+            st, _, raw = tm.raw_call(
+                port,
+                "GET",
+                "/v1/models",
+                headers={"Authorization": f"Bearer {INTERNAL_KEY}", "X-SparkPipe-Public": "spoof", "X-OpenWebUI-User-Id": "spoof"},
+            )
             if st != 200 or not seen_headers:
                 failures.append(f"internal key failed GET /v1/models on idle fleet: {st} {raw}")
             last_h = seen_headers[-1]
-            if (last_h.get("x-sparkpipe-account"), last_h.get("x-sparkpipe-allow-swap"), last_h.get("x-sparkpipe-public"), last_h.get("authorization")) != (
-                "internal",
-                "0",
-                "1",
-                f"Bearer {POOL_KEY}",
-            ):
+            if "x-sparkpipe-public" in last_h or "x-openwebui-user-id" in last_h or "authorization" in last_h or not last_h.get("x-sparkpipe-fleet"):
                 failures.append(f"unexpected upstream headers for internal key: {last_h}")
 
             # 2. Forbidden mutation / account / market routes must be refused

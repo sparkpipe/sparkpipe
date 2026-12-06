@@ -2959,13 +2959,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return app.market.idle_left(served)
 
     def internal_upstream_headers(self, fleet):
-        app = self.server.app
         found = [(name, value) for name, value in self.headers.items()
-                 if TOKEN.fullmatch(name) and "\r" not in value and "\n" not in value and name.lower() not in DROPPED and not name.lower().startswith("x-forwarded-")
+                 if TOKEN.fullmatch(name) and "\r" not in value and "\n" not in value and name.lower() not in DROPPED
+                 and not name.lower().startswith(("x-forwarded-", "x-openwebui-", "x-webui-"))
                  and (not name.lower().startswith("x-sparkpipe-") or name.lower() in CUSTOMER_HEADERS)]
-        found += [("Authorization", f"Bearer {app.cfg.pool_key}"), ("X-SparkPipe-Public", "1"), ("X-SparkPipe-Account", INTERNAL_ACCOUNT), ("X-SparkPipe-Fleet", fleet),
-                  ("X-SparkPipe-Key", INTERNAL_ACCOUNT), ("X-SparkPipe-Member", INTERNAL_ACCOUNT), ("X-SparkPipe-Role", "member"), ("X-SparkPipe-Scopes", "inference,state"),
-                  ("X-SparkPipe-Allow-Swap", "0")]
+        found.append(("X-SparkPipe-Fleet", fleet))
         return found
 
     def cut(self, upstream):
