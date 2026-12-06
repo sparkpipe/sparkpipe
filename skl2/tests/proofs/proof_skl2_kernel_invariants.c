@@ -9,7 +9,7 @@
 static const char *const k_proved_invs[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
-    "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51", "SKL2-I52",
+    "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51", "SKL2-I52", "SKL2-I53",
     "mesh_wire_store_scale_s2", "mesh_fast_rsag_wide_reduce_publish",
     "tp_round_reduce_bf16", "tp_sum_vec_bf16", "tp_pf_group", "mesh_wire_sum_oct",
     "allreduce_wqe_stg128", "route_f32_sort_key", "sample_key_u64",
@@ -29,7 +29,8 @@ static const char *const k_proved_invs[] = {
     "ink2_gqa_prefill_scan", "ink2_gqa_rel_sink_prefill_tpl", "ink2_fa_prefill_tc_tpl", "ms_gather_norm_tpl",
     "row_active_keys", "index_score_tpl", "index_local_topk_pack_256", "g5n_pool_1d_score_pool",
     "g5n_pool_tiled_score_row", "g5n_pool_mma_score_row", "idx_shard_pack_256",
-    "hy4_flash_index_score_groups_256", "glm52_index_pack_direct_256"
+    "hy4_flash_index_score_groups_256", "glm52_index_pack_direct_256",
+    "e55_vha_v_post_256", "e55_hca_woa_gate_256", "e55_hca_q_kv_rope_256", "gc4_prefill_extract_rope_32"
 };
 
 static void ck_cubin(const char *src) {
@@ -359,6 +360,36 @@ static void prove_skl2_i52_active_keys_and_score_stride(void) {
              "}\n");
 }
 
+static void prove_skl2_i53_nullable_pos_and_preshift_stride_widening(void) {
+    uint32_t r1 = 15u, rows = 262145u, row = 262144u, o_lora = 1024u;
+    uint32_t bad_woa_32 = ((r1 * rows + row) * o_lora) >> 1u;
+    uint64_t ok_woa_64 = (((uint64_t)r1 * rows + row) * o_lora) >> 1u;
+    uint32_t heads = 8u, q_stride = 768u, r_gc4 = 699051u, h_gc4 = 0u;
+    uint32_t bad_rope_32 = (r_gc4 * heads + h_gc4) * q_stride;
+    uint64_t ok_rope_64 = ((uint64_t)r_gc4 * heads + h_gc4) * q_stride;
+    const uint32_t *null_pos = NULL;
+    uint32_t pad_pos = 0xFFFFFFFFu;
+    float pos_f_null = -1.0f, pos_f_pad = -1.0f;
+    if (null_pos != NULL) { pos_f_null = (float)null_pos[0]; } else { pos_f_null = 0.0f; }
+    if (pad_pos != 0xFFFFFFFFu) { pos_f_pad = (float)pad_pos; } else { pos_f_pad = 0.0f; }
+    assert(bad_woa_32 == 7680u && ok_woa_64 == 2147491328ull);
+    assert(bad_rope_32 == 2048u && ok_rope_64 == 4294969344ull);
+    assert(pos_f_null == 0.0f && pos_f_pad == 0.0f && (float)pad_pos == 4294967296.0f);
+    ck_cubin("kernel[64, 32] k_i53(global u32* woa_gathered, global u32* positions, global u32* out_bf16, u32 rows, u32 tp_rank, u32 o_lora, u32 col_off) {\n"
+             "  reg u32 row = ctaid_x();\n"
+             "  reg u32 p = tid_x();\n"
+             "  reg u32 r1 = ((tp_rank >> 1) << 1) + 1;\n"
+             "  reg f32 pos_f = 0.0f;\n"
+             "  if ((positions[0] | positions[1]) != 0) {\n"
+             "    reg u32 pu = ldg32_persist(ptr_add(positions, row, 4));\n"
+             "    if (pu != 0xFFFFFFFF) { pos_f = u32_to_f32(pu); }\n"
+             "  }\n"
+             "  reg u64 elem_off = (mul_wide_u32(r1 * rows + row, o_lora) + u32_to_u64(col_off)) >> 1;\n"
+             "  reg u32 v = ldg32_persist(ptr_add(woa_gathered, elem_off + u32_to_u64(p), 4));\n"
+             "  stg32(ptr_add(out_bf16, mul_wide_u32(row, 64) + u32_to_u64(p), 4), v ^ f32_as_u32(pos_f));\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -377,6 +408,7 @@ int main(void) {
     prove_skl2_i50_chunk_partial_and_collective_pair_bounds();
     prove_skl2_i51_prefill_scan_smem_and_tap_stride();
     prove_skl2_i52_active_keys_and_score_stride();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I52)\n");
+    prove_skl2_i53_nullable_pos_and_preshift_stride_widening();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I53)\n");
     return 0;
 }
