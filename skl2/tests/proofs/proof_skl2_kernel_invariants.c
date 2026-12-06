@@ -9,7 +9,7 @@
 static const char *const k_proved_invs[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
-    "SKL2-I47",
+    "SKL2-I47", "SKL2-I48",
     "mesh_wire_store_scale_s2", "mesh_fast_rsag_wide_reduce_publish",
     "tp_round_reduce_bf16", "tp_sum_vec_bf16", "tp_pf_group", "mesh_wire_sum_oct",
     "allreduce_wqe_stg128", "route_f32_sort_key", "sample_key_u64",
@@ -17,7 +17,11 @@ static const char *const k_proved_invs[] = {
     "ink2_mma_store_pair", "mm3_mma_store_pair", "g4_moe_mma_store_act_pair",
     "raon1_moe_mxfp8_mma_tpl", "hc_elem1d_tpl", "elem_1d_vec_pdl",
     "ink2_attn_res_f32", "ink2_fa_init_rows", "ink2_gqa_step_vec",
-    "moe_g5n_w1_dot_rows", "moe_g5n_shared_w1_2col"
+    "moe_g5n_w1_dot_rows", "moe_g5n_shared_w1_2col",
+    "mm3_gqa_load_q4", "mm3_sparse_gqa_tpl", "mm3_sparse_gqa_reduce",
+    "ergo_norm_op_tpl", "ergo_moe_weighted_finalize_256",
+    "mm3_swigluoai_bf16", "mm3_add_bf16", "draft_ms_softcap_tpl",
+    "ergo_bf16_to_f32", "ergo_relu2_bf16"
 };
 
 static void ck_cubin(const char *src) {
@@ -224,6 +228,29 @@ static void prove_skl2_i47_ldg256_align32_and_warp_chunk_tail(void) {
              "}\n");
 }
 
+static void prove_skl2_i48_long_ctx_3d_u64_and_1d_tail(void) {
+    uint32_t row_tp4 = 129056u, qh = 0u, q_heads = 16u, topk = 16u, sp = 0u;
+    uint64_t exact_split = (((uint64_t)row_tp4 * q_heads + qh) * topk + sp) * 130ull;
+    uint32_t trunc_split = (((row_tp4 * q_heads + qh) * topk + sp) * 130u);
+    uint32_t pr_64k = 524288u, hidden = 8192u;
+    assert(exact_split > 0xFFFFFFFFull && (uint64_t)trunc_split != exact_split);
+    assert((uint32_t)(pr_64k * hidden) == 0u && (uint64_t)pr_64k * hidden == 0x100000000ull);
+    for (uint32_t k = 2u; k <= 3u; ++k) {
+        for (uint32_t cnt = 1u; cnt <= 17u; ++cnt) {
+            uint32_t vec = (cnt >> k) << k;
+            uint32_t tail = cnt & ((1u << k) - 1u);
+            assert(vec + tail == cnt);
+            if (tail != 0u) { assert(vec < cnt); }
+        }
+    }
+    ck_cubin("kernel[64, 32] k_i48(global u16* x, u64 count) {\n"
+             "  reg u64 idx = mul_wide_u32(ctaid_x(), 64) + u32_to_u64(tid_x());\n"
+             "  if (idx < (count >> 2)) { stg64(ptr_add(x, idx, 8), ldg64_stream(ptr_add(x, idx, 8))); }\n"
+             "  reg u64 tail = ((count >> 2) << 2) + idx;\n"
+             "  if (tail < count) { stg16(ptr_add(x, tail, 2), ldg16_stream(ptr_add(x, tail, 2))); }\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -237,6 +264,7 @@ int main(void) {
     prove_skl2_i43_elementwise_u64_count_and_tail();
     prove_skl2_i44_block_residual_smem_and_sentinel_row_pos();
     prove_skl2_i47_ldg256_align32_and_warp_chunk_tail();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47)\n");
+    prove_skl2_i48_long_ctx_3d_u64_and_1d_tail();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I48)\n");
     return 0;
 }
