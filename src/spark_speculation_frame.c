@@ -55,13 +55,14 @@ uint32_t SparkSpeculationFrameRowBucket(uint32_t rows)
 
 uint32_t SparkSpeculationFrameRowBucketLimit(uint32_t bucket)
 {
+	if ( bucket >= SPARK_SPECULATION_FRAME_ROW_BUCKETS ) bucket = SPARK_SPECULATION_FRAME_ROW_BUCKETS - 1u;
 	if ( bucket < SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS ) return(bucket + 1u);
 	return(SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS << (bucket - SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS + 1u));
 }
 
 uint32_t SparkSpeculationFrameContextBucket(uint32_t context)
 {
-	uint32_t bucket = SparkSpeculationFrameLog2Ceil((context + 2047u) / 2048u);
+	uint32_t bucket = SparkSpeculationFrameLog2Ceil(context == 0u ? 0u : 1u + (context - 1u) / 2048u);
 	return(bucket < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS ? bucket : SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS - 1u);
 }
 

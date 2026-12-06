@@ -3,6 +3,15 @@
 #define SpMm3Find SpNeedTensor
 #define SpMm3Raw SpRawBytes
 
+static const uint8_t *SpMm3TypedRaw(const SpCheckpoint *ckpt, const SpTensorMeta *tm, const char *kind, uint32_t d0, uint32_t d1, uint64_t bytes)
+{
+    bool ok_dt = tm != 0 && ((strcmp(kind, "bf16") == 0 && tm->dtype == SP_DTYPE_BF16) || (strcmp(kind, "f32") == 0 && tm->dtype == SP_DTYPE_F32) ||
+        (strcmp(kind, "fp8_e4m3") == 0 && tm->dtype == SP_DTYPE_F8_E4M3) || (strcmp(kind, "u8") == 0 && (tm->dtype == SP_DTYPE_U8 || tm->dtype == SP_DTYPE_F8_E4M3)));
+    bool ok_sh = tm != 0 && (d1 == 0u ? (tm->ndim == 1u && tm->shape[0] == d0) : (tm->ndim == 2u && tm->shape[0] == d0 && tm->shape[1] == d1));
+    if (!ok_dt || !ok_sh) return 0;
+    return SpMm3Raw(ckpt, tm, bytes);
+}
+
 static bool SpMm3EmitRep(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *ckpt,
     const char *src_name, const char *dst_name, const char *kind, uint32_t d0, uint32_t d1, uint32_t elem_bytes)
 {
@@ -12,7 +21,7 @@ static bool SpMm3EmitRep(SpRankWriter *writers, uint32_t tp, const SpCheckpoint 
     uint32_t shape[2] = { d0, d1 };
     uint32_t ndim = d1 != 0u ? 2u : 1u;
     uint32_t r;
-    if (tm == 0 || (raw = SpMm3Raw(ckpt, tm, total)) == 0) return false;
+    if ((raw = SpMm3TypedRaw(ckpt, tm, kind, d0, d1, total)) == 0) return false;
     for (r = 0u; r < tp; ++r)
     {
         if (!SpWriterAppendEntry(&writers[r], dst_name, kind, shape, ndim, raw, (size_t)total, false, 0.0f)) return false;
@@ -29,7 +38,7 @@ static bool SpMm3EmitRow(SpRankWriter *writers, uint32_t tp, const SpCheckpoint 
     const uint8_t *raw;
     uint32_t shape[2] = { shard_rows, cols };
     uint32_t r;
-    if ((rows % tp) != 0u || tm == 0 || (raw = SpMm3Raw(ckpt, tm, (uint64_t)rows * row_bytes)) == 0) return false;
+    if ((rows % tp) != 0u || (raw = SpMm3TypedRaw(ckpt, tm, kind, rows, cols, (uint64_t)rows * row_bytes)) == 0) return false;
     for (r = 0u; r < tp; ++r)
     {
         const uint8_t *slice = raw + (uint64_t)r * (uint64_t)shard_rows * row_bytes;
@@ -48,7 +57,7 @@ static bool SpMm3EmitKv(SpRankWriter *writers, uint32_t tp, const SpCheckpoint *
     const uint8_t *raw;
     uint32_t shape[2] = { local_kv * head_dim, cols };
     uint32_t r;
-    if (tm == 0 || (raw = SpMm3Raw(ckpt, tm, (uint64_t)kv_heads * head_bytes)) == 0) return false;
+    if ((raw = SpMm3TypedRaw(ckpt, tm, kind, kv_heads * head_dim, cols, (uint64_t)kv_heads * head_bytes)) == 0) return false;
     for (r = 0u; r < tp; ++r)
     {
         const uint32_t h0 = tp >= kv_heads ? (r / rep_group) : (r * local_kv);
@@ -70,7 +79,7 @@ static bool SpMm3EmitCol(SpRankWriter *writers, uint32_t tp, const SpCheckpoint 
     uint32_t shape[2] = { rows, shard_cols };
     uint32_t r, row;
     bool ok = true;
-    if ((cols % tp) != 0u || tm == 0 || (raw = SpMm3Raw(ckpt, tm, (uint64_t)rows * src_stride)) == 0) return false;
+    if ((cols % tp) != 0u || (raw = SpMm3TypedRaw(ckpt, tm, kind, rows, cols, (uint64_t)rows * src_stride)) == 0) return false;
     buf = (uint8_t *)malloc((size_t)((uint64_t)rows * dst_stride));
     if (buf == 0) return false;
     for (r = 0u; ok && r < tp; ++r)
@@ -133,19 +142,18 @@ static bool SpMm3EmitNvfp4(SpRankWriter *writers, uint32_t tp, const SpCheckpoin
         {
             const uint32_t e = r * local_e + le;
             const SpTensorMeta *tw, *ts, *tg;
-            const uint8_t *rw, *rs, *rg;
+            const uint8_t *rw, *rs;
             float gval = 1.0f, inv_g = 1.0f;
             snprintf(n_wp, sizeof(n_wp), "language_model.model.layers.%u.block_sparse_moe.experts.%u.%s.weight_packed", layer, e, wtag);
             snprintf(n_ws, sizeof(n_ws), "language_model.model.layers.%u.block_sparse_moe.experts.%u.%s.weight_scale", layer, e, wtag);
             snprintf(n_gs, sizeof(n_gs), "language_model.model.layers.%u.block_sparse_moe.experts.%u.%s.weight_global_scale", layer, e, wtag);
             tw = SpMm3Find(ckpt, n_wp); ts = SpMm3Find(ckpt, n_ws); tg = SpMm3Find(ckpt, n_gs);
-            if (tw == 0 || ts == 0 || tg == 0 ||
-                (rw = SpMm3Raw(ckpt, tw, one_w)) == 0 || (rs = SpMm3Raw(ckpt, ts, one_s)) == 0 || (rg = SpMm3Raw(ckpt, tg, 4u)) == 0)
+            rw = SpMm3TypedRaw(ckpt, tw, "u8", out_dim, in_dim / 2u, one_w);
+            rs = SpMm3TypedRaw(ckpt, ts, "u8", out_dim, in_dim / 16u, one_s);
+            if (rw == 0 || rs == 0 || !SpLoadScalarF32(ckpt, tg, &gval) || (inv_g = gval != 0.0f ? (1.0f / gval) : 1.0f, !isfinite(inv_g)))
             {
                 ok = false; break;
             }
-            memcpy(&gval, rg, sizeof(gval));
-            inv_g = gval != 0.0f ? (1.0f / gval) : 1.0f;
             memcpy(wbuf + (uint64_t)le * one_w, rw, (size_t)one_w);
             memcpy(sbuf + (uint64_t)le * sizeof(float), &inv_g, sizeof(inv_g));
             memcpy(sbuf + (uint64_t)local_e * sizeof(float) + (uint64_t)le * one_s, rs, (size_t)one_s);

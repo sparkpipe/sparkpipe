@@ -33,8 +33,11 @@ typedef struct SparkNamedPack {
 	struct SparkNamedPackPrivate *private_state;
 } SparkNamedPack;
 
+struct SparkJsonDocument;
+
 SparkStatus SparkNamedPackOpen(const char *path, uint32_t magic, uint32_t version, uint32_t alignment, SparkNamedPack *pack);
 void SparkNamedPackClose(SparkNamedPack *pack);
+const struct SparkJsonDocument *SparkNamedPackDocument(const SparkNamedPack *pack);
 SparkStatus SparkNamedPackEntryLoad(const SparkNamedPack *pack, const char *name, SparkNamedPackEntry *entry);
 SparkStatus SparkNamedPackConfigU32(const SparkNamedPack *pack, const char *key, uint32_t *value);
 SparkStatus SparkNamedPackFormatU32(const SparkNamedPack *pack, const char *key, uint32_t *value);

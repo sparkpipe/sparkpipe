@@ -200,12 +200,22 @@ static void TestSocket(void)
 	CHECK(frames[0].required_count == 2u && frames[0].required_index[0] == 2u && frames[0].required_index[1] == 1u &&
 		frames[0].row_elements == TEST_ROW_ELEMENTS && frames[0].hello->tap_rank == 15u,
 		"the frame maps each required entry to its place in the stream's rows");
-	bytes = TestFrame(buffer, &hello, 3u, 7u, 1u, SPARK_TAP_STREAM_FLAG_DECODE, 3u);
+	{
+		const int stray = TestConnect(SparkTapStreamReaderPort(reader));
+		const uint8_t junk[16] = { 0xccu, 0xccu, 0xccu, 0xccu, 0xccu, 0xccu, 0xccu, 0xccu };
+		if ( stray >= 0 ) (void)send(stray, junk, sizeof(junk), 0);
+		bytes = TestFrame(buffer, &hello, 3u, 7u, 1u, SPARK_TAP_STREAM_FLAG_DECODE, 3u);
+		CHECK(send(fd, buffer, bytes, 0) == (ssize_t)bytes && TestCollect(reader, frames + 3, copies + 3, 1u) == 1u &&
+			frames[0].hello->magic == SPARK_TAP_STREAM_MAGIC && frames[3].header.serial == 3u,
+			"a stray connection while rx_buffer is empty neither drops the active stream nor clobbers borrowed hello");
+		if ( stray >= 0 ) (void)close(stray);
+	}
+	bytes = TestFrame(buffer, &hello, 3u, 8u, 1u, SPARK_TAP_STREAM_FLAG_DECODE, 4u);
 	((SparkTapStreamFrame *)(void *)buffer)->fingerprint ^= 1u;
 	CHECK(send(fd, buffer, bytes, 0) == (ssize_t)bytes && TestCollect(reader, frames, copies, 1u) == 0u,
 		"a frame whose fingerprint differs from the hello's is not returned");
 	SparkTapStreamReaderGetStats(reader, &stats);
-	CHECK(stats.refused == 1u && stats.frames == 3u && stats.rows == 7u && stats.streams == 1u, "the reader refused the stream and counts what it read");
+	CHECK(stats.refused == 1u && stats.frames == 4u && stats.rows == 8u && stats.streams == 1u, "the reader refused the stream and counts what it read");
 	if ( fd >= 0 )
 		(void)close(fd);
 	fd = TestConnect(SparkTapStreamReaderPort(reader));
