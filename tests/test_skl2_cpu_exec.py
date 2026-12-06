@@ -658,6 +658,7 @@ def main():
     checked += _test_wave2_nan_strides_tails_and_alignment()
     checked += _test_wave5p_kernels()
     checked += _test_wave3_moe_odd_dim_ink2_and_sync()
+    checked += _test_wave4_gc4_odd_vocab()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -1124,6 +1125,31 @@ def _test_wave3_moe_odd_dim_ink2_and_sync():
 
     print("  PASS wave3 MoE odd-dim pair guards, accum_bf16+out_f32, Inkling2 SMEM/row_pos, and CTA-uniform barrier fixes")
     return 9
+
+
+def _test_wave4_gc4_odd_vocab():
+    _, w4fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/gigachat4.skl2", ["gc4_mtp_softcap_top2_256"]),
+    ])
+    for vocab, vals, exp_tok, exp_sc in (
+        (1, [-3.5], [0, 0], [-3.5, float("-inf")]),
+        (3, [1.0, 2.5, 6.0], [2, 1], [6.0, 2.5]),
+        (515, [0.25] * 513 + [3.0, 7.5], [514, 513], [7.5, 3.0]),
+        (515, [0.25] * 512 + [9.0, 1.0, 4.5], [512, 514], [9.0, 4.5]),
+    ):
+        lb, lp = make_bf16_buf(vals)
+        tb, tp = make_u32_buf([999, 999])
+        sb, sp = make_f32_buf([0.0, 0.0])
+        w4fns["gc4_mtp_softcap_top2_256"](1, 1, 1, 0, lp, tp, sp, vocab, 0.0)
+        assert list(tb) == exp_tok, f"vocab={vocab}: got {list(tb)}, expected {exp_tok}"
+        assert sb[0] == exp_sc[0] and (math.isinf(exp_sc[1]) and sb[1] < 0 or sb[1] == exp_sc[1]), f"vocab={vocab}: scores {list(sb)}"
+    lb, lp = make_bf16_buf([1.0, 2.0, 10.0])
+    tb, tp = make_u32_buf([0, 0])
+    sb, sp = make_f32_buf([0.0, 0.0])
+    w4fns["gc4_mtp_softcap_top2_256"](1, 1, 1, 0, lp, tp, sp, 3, 5.0)
+    assert list(tb) == [2, 1] and abs(sb[0] - 5.0 * math.tanh(2.0)) < 1e-3 and abs(sb[1] - 5.0 * math.tanh(0.4)) < 1e-3
+    print("  PASS wave4 gc4_mtp_softcap_top2_256 odd-vocab tail & softcap CPU-exec")
+    return 1
 
 
 if __name__ == "__main__":

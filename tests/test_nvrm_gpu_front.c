@@ -41,6 +41,13 @@ static void TestOccupancy(void)
 	CHECK(SparkNvrmOccupancy(&limits,64u,0u,0u) == 24u,"with no register count only warps and blocks limit the occupancy");
 	CHECK(SparkNvrmOccupancy(&limits,2048u,16u,0u) == 0u && SparkNvrmOccupancy(&limits,128u,16u,110000u) == 0u && SparkNvrmOccupancy(&limits,0u,16u,0u) == 0u &&
 		SparkNvrmOccupancy(0,128u,16u,0u) == 0u,"a block larger than a multiprocessor, more shared memory than it has, an empty block or no limits give 0");
+	{
+		const SparkNvrmOccupancyLimits u512 = {48u, 65536u, 32u, 100u * 1024u, 256u, 512u};
+		CHECK(SparkNvrmOccupancy(&u512,0xFFFFFFE1u,16u,0u) == 0u &&
+			SparkNvrmOccupancy(&u512,128u,0x08000000u,0u) == 0u &&
+			SparkNvrmOccupancy(&u512,128u,16u,0xFFFFFF01u) == 0u,
+			"near-UINT32_MAX threads, registers, or shared bytes never wrap modulo 2^32 to zero divisors");
+	}
 }
 
 int main(void)

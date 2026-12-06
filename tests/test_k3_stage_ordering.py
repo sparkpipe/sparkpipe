@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "inference" / "runner" / "stage_runner.c"
 MODEL = ROOT / "model-families" / "k3" / "source" / "k3_stage.h"
+SLICE = ROOT / "model-families" / "k3" / "source" / "slice.h"
 ADAPTER = ROOT / "inference" / "runner" / "stage_serving_adapter.c"
 
 
@@ -77,6 +78,9 @@ def check_runner(failures):
     layer = body(model, "K3RunnerLayerCollective")
     if layer.count("K3ModelFail(state)") < 4:
         failures.append("a tensor-parallel layer reduce without its device collective does not fail the step")
+    prefetch = body(SLICE.read_text(), "K3CtxPrefetchRound")
+    if not prefetch or "K3_COLLECTIVE_BEGIN" in prefetch or "K3_COLLECTIVE_FINISH" in prefetch or "EventRecord" in prefetch:
+        failures.append("K3CtxPrefetchRound splits the layer collective or records stream events, disabling static NVRM graph caching and fused allreduce epilogues")
     submit = body(text, "StageRunnerSubmitBody")
     begin = submit.find("StageRunnerChainBegin(state, dispatch->request_id)")
     first_work = min(i for i in (first(submit, "MemcpyAsync(state->token_ids_device"), submit.find("StageRunnerStageInput(")) if i >= 0)

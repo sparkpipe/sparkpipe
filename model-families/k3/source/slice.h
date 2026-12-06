@@ -10,10 +10,6 @@
 #include "sparkpipe/spark_gpu.h"
 
 #define K3_SLICE_ASSERT(cond, msg) static_assert(cond, msg)
-#define K3_ALIGNOF(type) alignof(type)
-#define K3_L2_LOAD_RANGES 8u
-#define K3_L2_LOAD_BYTES (12u << 20)
-#define K3_L2_LOAD_BLOCKS 48u
 
 #define K3_IS_KDA(layer) (K3_LAYER_KIND(layer) == LM_LAYER_RECURRENT)
 #define K3_IS_MLA(layer) (K3_LAYER_KIND(layer) == LM_LAYER_LATENT)
@@ -23,35 +19,6 @@
 #define K3_ATTN_SOURCES(layer) ((((layer) - 1u) / K3_ATTNRES_BLOCK_SIZE) + 2u)
 #define K3_MLP_SOURCES(layer) (((layer) / K3_ATTNRES_BLOCK_SIZE) + 2u)
 #define K3_OUT_SOURCES ((((K3_LAYERS) - 1u) / K3_ATTNRES_BLOCK_SIZE) + 2u)
-
-typedef struct LmL2LoadPlan
-{
-	const uint8_t *base[K3_L2_LOAD_RANGES];
-	uint32_t bytes[K3_L2_LOAD_RANGES];
-	uint32_t count, total, cap;
-} LmL2LoadPlan;
-
-K3_SLICE_ASSERT(sizeof(LmL2LoadPlan) == 112u && K3_ALIGNOF(LmL2LoadPlan) == 8u, "L2 load plan ABI");
-
-static inline void LmL2LoadBegin(LmL2LoadPlan *plan, uint32_t cap)
-{
-	memset(plan, 0, sizeof(*plan));
-	plan->cap = cap;
-}
-
-static inline void LmL2LoadAdd(LmL2LoadPlan *plan, const void *base, uint64_t bytes)
-{
-	if ( base == 0 || ((uintptr_t)base % 16u) != 0u || plan->count == K3_L2_LOAD_RANGES || plan->total >= plan->cap ) return;
-	const uint64_t room = plan->cap - plan->total;
-	bytes = (bytes < room ? bytes : room) & ~(uint64_t)15u;
-	if ( bytes == 0u ) return;
-	plan->base[plan->count] = (const uint8_t *)base; plan->bytes[plan->count++] = (uint32_t)bytes; plan->total += (uint32_t)bytes;
-}
-
-static inline SparkGpuError LmL2LoadLaunch(const LmL2LoadPlan *plan, uint32_t blocks, SparkGpuStream stream)
-{
-	return plan->count == 0u ? SPARK_GPU_SUCCESS : K3Skl2_k3_l2_load_256(blocks, 1u, 1u, 0u, 1u, stream, plan);
-}
 
 typedef struct K3SliceState
 {
@@ -67,9 +34,8 @@ typedef struct K3SliceState
 	int16_t tap_output[K3_LAYERS];
 	uint32_t sequences, kda_rank_heads, kda_state_bf16, first_mla_index, first_kda_index;
 	void (*layer_collective)(void *context, SparkDeviceQueue *stream, uint32_t layer, uint32_t phase);
-	uint32_t (*collective_published)(void *context);
 	void *collective_context, *collective_pair_context;
-	void *pair_stream_a, *pair_stream_b, *pair_fence, *load_stream, *load_fork, *load_join, *lazy_context;
+	void *pair_stream_a, *pair_stream_b, *pair_fence, *lazy_context;
 	int32_t (*lazy_acquire)(void *context, uint32_t layer, void *buffers, void *stream);
 	void (*lazy_release)(void *context, uint32_t layer);
 	uint32_t fuse_shared_out;
@@ -122,57 +88,6 @@ static inline void K3BindLayerState(const K3SliceState *st, uint32_t layer, K3La
 	}
 }
 
-static inline void K3L2PlanMoe(const K3LayerBuffers *b, uint32_t layer, LmL2LoadPlan *plan)
-{
-	const uint64_t row = (uint64_t)K3_HIDDEN * sizeof(uint16_t);
-	const uint32_t moe_in = K3_RANK_DIM(b, routed_down_rows, K3_ROUTED_EXPERT_HIDDEN);
-	const uint32_t experts = K3_EXPERT_CELLS(b) ? K3_EXPERTS / (K3_ROUTED_EXPERT_HIDDEN / moe_in) : K3_EXPERTS;
-	LmL2LoadBegin(plan, K3_L2_LOAD_BYTES);
-	LmL2LoadAdd(plan, b->mlp_norm_weight, row);
-	if ( layer < K3_FIRST_ROUTED_LAYER )
-		{ LmL2LoadAdd(plan, b->dense_gate_up_weight, (uint64_t)K3_RANK_DIM(b, dense_gate_up_rows, K3_DENSE_INTERMEDIATE * 2u) * row); return; }
-	LmL2LoadAdd(plan, (const uint8_t *)b->router_weight + (K3_EXPERT_CELLS(b) ? (uint64_t)b->tp_rank * experts * row : 0u), (uint64_t)experts * row);
-	LmL2LoadAdd(plan, b->routed_down_weight, (uint64_t)moe_in * row);
-	LmL2LoadAdd(plan, b->shared_w1_weight, (uint64_t)K3_RANK_DIM(b, shared_w1_rows, K3_SHARED_INTERMEDIATE * 2u) * row);
-	LmL2LoadAdd(plan, b->shared_w2_weight, (uint64_t)K3_HIDDEN * K3_RANK_DIM(b, shared_w2_input, K3_SHARED_INTERMEDIATE) * sizeof(uint16_t));
-}
-
-static inline void K3L2PlanAttention(const K3LayerBuffers *b, uint32_t layer, LmL2LoadPlan *plan)
-{
-	const uint64_t row = (uint64_t)K3_HIDDEN * sizeof(uint16_t);
-	LmL2LoadBegin(plan, K3_L2_LOAD_BYTES);
-	LmL2LoadAdd(plan, b->attn_norm_weight, row);
-	if ( K3_IS_KDA(layer) )
-	{
-		LmL2LoadAdd(plan, b->kda_qkv_beta_weight, (uint64_t)K3_RANK_DIM(b, kda_qkvb_rows, K3_KDA_QKVB_FUSED_ROWS) * row);
-		LmL2LoadAdd(plan, b->kda_gate_weight, (uint64_t)K3_RANK_DIM(b, kda_gate_rows, K3_KDA_V_DIM) * row);
-	}
-	else
-	{
-		LmL2LoadAdd(plan, b->mla_q_down_weight, (uint64_t)K3_Q_LORA_RANK * row);
-		LmL2LoadAdd(plan, b->mla_kv_a_weight, (uint64_t)K3_MLA_KV_A_DIM * row);
-	}
-}
-
-static inline int32_t K3L2LoadRound(const K3SliceState *st, uint32_t layer, uint32_t phase, const LmL2LoadPlan *plan, SparkGpuStream stream)
-{
-	SparkGpuStream side = (SparkGpuStream)(uintptr_t)st->load_stream;
-	uint32_t forked = 0u;
-	SparkGpuError err = SPARK_GPU_SUCCESS;
-	st->layer_collective(st->collective_context, stream, layer, phase | K3_COLLECTIVE_BEGIN);
-	if ( plan != 0 && plan->count != 0u && side != 0 && st->collective_published != 0 && st->collective_published(st->collective_context) != 0u )
-	{
-		err = SparkGpuEventRecord((SparkGpuEvent)st->load_fork, stream);
-		if ( err == SPARK_GPU_SUCCESS ) err = SparkGpuStreamWaitEvent(side, (SparkGpuEvent)st->load_fork, 0u);
-		if ( err == SPARK_GPU_SUCCESS ) err = LmL2LoadLaunch(plan, K3_L2_LOAD_BLOCKS, side);
-		if ( err == SPARK_GPU_SUCCESS ) err = SparkGpuEventRecord((SparkGpuEvent)st->load_join, side);
-		forked = err == SPARK_GPU_SUCCESS ? 1u : 0u;
-	}
-	st->layer_collective(st->collective_context, stream, layer, phase | K3_COLLECTIVE_FINISH);
-	if ( forked != 0u ) err = SparkGpuStreamWaitEvent(stream, (SparkGpuEvent)st->load_join, 0u);
-	return err == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
-}
-
 static inline int32_t K3SliceFailure(uint32_t layer, const char *phase, int32_t status)
 {
 	fprintf(stderr, "k3 slice failed layer=%u phase=%s status=%d\n", layer, phase, status);
@@ -207,7 +122,6 @@ typedef struct K3SliceCtx
 	K3LayerBuffers *buffers[2];
 	SparkGpuStream streams[3];
 	uint32_t rows[2], sequences, commit, packed_rows, context, multiprocessors;
-	LmL2LoadPlan load;
 } K3SliceCtx;
 
 static inline void K3SliceCtxInit(K3SliceCtx *c, const K3LayerWeights *w, const K3SliceState *st, K3LayerBuffers *a, K3LayerBuffers *b,
@@ -246,16 +160,10 @@ static inline int32_t K3CtxLatentMoe(K3SliceCtx *c, uint32_t lane, uint32_t rows
 static inline int32_t K3CtxPrefetchRound(K3SliceCtx *c, uint32_t offset, uint32_t layer, uint32_t layer_count, uint32_t phase)
 {
 	K3LayerBuffers *b = c->buffers[K3_LANE_A];
-	if ( phase == 0u ) { K3L2PlanMoe(b, layer, &c->load); b->defer_partial_add = 1u; }
-	else
-	{
-		c->load.count = 0u;
-		if ( offset + 1u < layer_count ) { K3LayerBuffers next = *b; K3BindLayer(&c->weights[offset + 1u], &next); K3L2PlanAttention(&next, layer + 1u, &c->load); }
-		b->defer_partial_add = c->state->tap_slab == 0 && (offset + 1u < layer_count || layer + 1u == K3_LAYERS) ? 1u : 0u;
-	}
-	const int32_t st = K3L2LoadRound(c->state, layer, phase, &c->load, K3CtxStream(c, K3_STREAM_MAIN));
+	b->defer_partial_add = phase == 0u || (c->state->tap_slab == 0 && (offset + 1u < layer_count || layer + 1u == K3_LAYERS)) ? 1u : 0u;
+	c->state->layer_collective(c->state->collective_context, K3CtxStream(c, K3_STREAM_MAIN), layer, phase);
 	b->defer_partial_add = 0u;
-	return st;
+	return LM_LAUNCH_OK;
 }
 
 static inline int32_t K3CtxTap(K3SliceCtx *c, uint32_t lane, uint32_t layer, uint32_t row_off, uint32_t s)

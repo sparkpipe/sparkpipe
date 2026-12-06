@@ -105,7 +105,7 @@ typedef struct NemState {
 	uint16_t *mtp_anchor_bf16, *mtp_h_bf16, *mtp_emb_bf16, *mtp_eh_bf16, *mtp_kv_pool;
 	uint32_t *mtp_kv_pt, *mtp_tok_u32, *mtp_seq_u32, *mtp_pos_u32, *mtp_ctx_u32;
 	LmKvShardView mtp_kv_views[NEM_MAX_MTP_DEPTH * NEM_MAX_MTP_SUBLAYERS];
-	uint32_t mtp_pt_uploaded;
+	uint32_t mtp_pt_uploaded, h_mtp_seq, h_mtp_tok, h_mtp_pos, h_mtp_ctx;
 } NemState;
 
 typedef struct NemFrame { const SparkStageRunnerStep *step; } NemFrame;
@@ -591,41 +591,42 @@ static inline SparkStatus NemMtpDraftImpl(void *model, const SparkNemotronHMtpDr
 	if ( NemEnsureMtpKvPt(s, stream) != SPARK_STATUS_OK ) return SPARK_STATUS_IO_ERROR;
 	const uint32_t max_d = c->mtp_use_repeated != 0u ? NEM_MAX_MTP_DEPTH : c->mtp_layers;
 	const uint32_t count = req->draft_count < max_d ? req->draft_count : max_d;
+	if ( count == 0u ) return SPARK_STATUS_OK;
 	const uint32_t vocab_off = b->tp_rank * c->local_vocab;
 	const uint16_t *prev_h = req->anchor_hidden_bf16 != 0 ? req->anchor_hidden_bf16 : s->mtp_anchor_bf16;
 	uint32_t cur_tok = req->anchor_token, cur_pos = req->anchor_position;
-	if ( SparkGpuMemcpyAsync(s->mtp_seq_u32, &req->sequence_slot, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
+	s->h_mtp_seq = req->sequence_slot;
+	if ( SparkGpuMemcpyAsync(s->mtp_seq_u32, &s->h_mtp_seq, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	for ( uint32_t m = 0u; m < count; ++m )
 	{
 		const uint32_t m_phys = c->mtp_use_repeated != 0u ? 0u : m;
 		const uint32_t base_sub = m_phys * c->mtp_sublayers;
-		const uint32_t pos_mod = cur_pos % NEM_MTP_KV_WINDOW;
-		const uint32_t ctx_len = pos_mod + 1u;
 		const NemMtpSub *first = &s->mtp[base_sub];
-		if ( SparkGpuMemcpyAsync(s->mtp_tok_u32, &cur_tok, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
-			SparkGpuMemcpyAsync(s->mtp_pos_u32, &pos_mod, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
-			SparkGpuMemcpyAsync(s->mtp_ctx_u32, &ctx_len, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		s->h_mtp_tok = cur_tok; s->h_mtp_pos = cur_pos % NEM_MTP_KV_WINDOW; s->h_mtp_ctx = s->h_mtp_pos + 1u;
+		if ( SparkGpuMemcpyAsync(s->mtp_tok_u32, &s->h_mtp_tok, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
+			SparkGpuMemcpyAsync(s->mtp_pos_u32, &s->h_mtp_pos, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ||
+			SparkGpuMemcpyAsync(s->mtp_ctx_u32, &s->h_mtp_ctx, sizeof(uint32_t), SPARK_GPU_COPY_HOST_TO_DEVICE, stream) != SPARK_GPU_SUCCESS )
+			{ (void)SparkGpuStreamSynchronize(stream); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 		if ( NemotronHSkl2_nem_embed_gather_256(1u, 1u, 1u, 0u, 1u, stream, s->embed_tokens, s->mtp_tok_u32, s->mtp_emb_bf16, 1u, c->hidden, vocab_off, c->local_vocab) != SPARK_GPU_SUCCESS ||
 			NemMaybeAllReduce(b, s->mtp_emb_bf16, 1u, stream) != SPARK_STATUS_OK ||
 			NemotronHSkl2_nem_mtp_fuse_256(1u, 1u, 1u, 0u, 1u, stream, s->mtp_emb_bf16, prev_h, first->enorm, first->hnorm, s->mtp_eh_bf16, 1u, c->hidden, c->eps) != SPARK_GPU_SUCCESS ||
 			NemRunLinear(&first->eh_proj, s->mtp_eh_bf16, s->mtp_h_bf16, 0, 1u, 2u * c->hidden, c->hidden, req->multiprocessors, stream) != SPARK_STATUS_OK )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			{ (void)SparkGpuStreamSynchronize(stream); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 		for ( uint32_t j = 0u; j < c->mtp_sublayers; ++j )
 		{
 			const NemMtpSub *sub = &s->mtp[base_sub + j];
 			const NemLayer *L = &sub->blk;
 			if ( NemotronHSkl2_nem_rmsnorm_256(1u, 1u, 1u, 0u, 1u, stream, s->mtp_h_bf16, L->norm, s->norm_bf16, 1u, c->hidden, c->eps) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+				{ (void)SparkGpuStreamSynchronize(stream); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 			SparkStatus bst = SPARK_STATUS_OK;
 			if ( L->block_type == NEM_BLK_ATTN )
 				bst = NemRunAttn(s, L, &s->mtp_kv_views[sub->attn_slot], s->mtp_seq_u32, s->mtp_ctx_u32, s->mtp_pos_u32, s->mtp_pos_u32, 0, 0, 1u, req->multiprocessors, stream);
 			else if ( L->block_type == NEM_BLK_MLP ) bst = NemRunDenseMlp(s, L, 1u, req->multiprocessors, stream);
 			else if ( L->block_type == NEM_BLK_MOE ) bst = NemRunMoe(s, L, 1u, req->multiprocessors, stream);
-			else SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
+			else { (void)SparkGpuStreamSynchronize(stream); SPARK_FAIL(SPARK_STATUS_UNSUPPORTED); }
 			if ( bst != SPARK_STATUS_OK || NemotronHSkl2_nem_add_bf16_256((c->hidden + 255u) / 256u, 1u, 1u, 0u, 1u, stream, s->mtp_h_bf16, s->proj_bf16, c->hidden) != SPARK_GPU_SUCCESS )
-				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+				{ (void)SparkGpuStreamSynchronize(stream); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 		}
 		const NemMtpSub *last = &s->mtp[base_sub + c->mtp_sublayers - 1u];
 		const uint16_t *fn_w = last->final_norm != 0 ? last->final_norm : s->norm_f;
@@ -635,7 +636,7 @@ static inline SparkStatus NemMtpDraftImpl(void *model, const SparkNemotronHMtpDr
 			SparkGpuMemcpyAsync(&out->draft_tokens[m], s->mtp_tok_u32, sizeof(uint32_t), SPARK_GPU_COPY_DEVICE_TO_HOST, stream) != SPARK_GPU_SUCCESS ||
 			SparkGpuMemcpyAsync(&out->draft_scores[m], s->mtp_val_f32, sizeof(float), SPARK_GPU_COPY_DEVICE_TO_HOST, stream) != SPARK_GPU_SUCCESS ||
 			SparkGpuStreamSynchronize(stream) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+			{ (void)SparkGpuStreamSynchronize(stream); SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 		out->drafted_count = m + 1u;
 		cur_tok = out->draft_tokens[m];
 		cur_pos += 1u;

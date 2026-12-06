@@ -215,43 +215,27 @@ macro gc4_kv_slot_write(srow, slot, kv_norm, kv_gu, kv_gd, inv_freq, pos_f, eps,
     preexit();
 }
 
-@pdl @concept(head) kernel[GC4_BLK256, 48] gc4_mtp_softcap_top2_256(
-    global u16* logits_bf16, global u32* out_tok, global f32* out_score,
-    u32 vocab, f32 softcap) {
+@pdl @concept(head) kernel[GC4_BLK256, 48] gc4_mtp_softcap_top2_256(global u16* logits_bf16, global u32* out_tok, global f32* out_score, u32 vocab, f32 softcap) {
     shared f32 s_v0[8]; shared u32 s_i0[8]; shared f32 s_v1[8]; shared u32 s_i1[8];
-    acqbulk();
-    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
-    reg f32 b0 = u32_as_f32(0xFF800000); reg u32 i0 = 0;
-    reg f32 b1 = u32_as_f32(0xFF800000); reg u32 i1 = 0;
-    reg u32 half_v = vocab >> 1;
-    for (reg u32 p = tid; p < half_v; p += GC4_BLK256) {
-        reg u32 raw = ldg32_stream(ptr_add(logits_bf16, p, 4));
-        reg f32 x0 = bf16_lo(raw); reg f32 x1 = bf16_hi(raw);
-        reg u32 id0 = p << 1; reg u32 id1 = id0 | 1;
-        reg f32 hi = (x1 > x0) ? x1 : x0;
-        reg u32 hi_i = (x1 > x0) ? id1 : id0;
-        reg f32 lo = (x1 > x0) ? x0 : x1;
-        reg u32 lo_i = (x1 > x0) ? id0 : id1;
-        if (hi > b0) {
-            reg f32 old0 = b0; reg u32 oldi = i0;
-            b0 = hi; i0 = hi_i;
-            b1 = (lo > old0) ? lo : old0;
-            i1 = (lo > old0) ? lo_i : oldi;
-        } else if (hi > b1) {
-            b1 = hi; i1 = hi_i;
-        }
+    acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg f32 b0 = u32_as_f32(0xFF800000); reg u32 i0 = 0; reg f32 b1 = u32_as_f32(0xFF800000); reg u32 i1 = 0;
+    reg u32 half_v = vocab >> 1; reg u32 lim_v = half_v + (vocab & 1);
+    for (reg u32 p = tid; p < lim_v; p += GC4_BLK256) {
+        reg u32 id0 = p << 1; reg u32 id1 = id0 | 1; reg f32 x0 = 0.0f; reg f32 x1 = u32_as_f32(0xFF800000);
+        if (p < half_v) { reg u32 raw = ldg32_stream(ptr_add(logits_bf16, p, 4)); x0 = bf16_lo(raw); x1 = bf16_hi(raw); }
+        else { x0 = bf16_lo(ldg16_stream(ptr_add(logits_bf16, id0, 2))); id1 = 0; }
+        reg f32 hi = maxf(x0, x1); reg f32 lo = minf(x0, x1);
+        reg u32 hi_i = (x1 > x0) ? id1 : id0; reg u32 lo_i = (x1 > x0) ? id0 : id1;
+        if (hi > b0) { reg f32 old0 = b0; reg u32 oldi = i0; b0 = hi; i0 = hi_i; b1 = (lo > old0) ? lo : old0; i1 = (lo > old0) ? lo_i : oldi; }
+        else if (hi > b1) { b1 = hi; i1 = hi_i; }
     }
-    block_argmax_tiebreak_to_smem(b0, i0, s_v0, s_i0, wid, lane);
-    reg f32 w0 = 0.0f; reg u32 wi0 = 0;
+    reg f32 r0 = b0; reg u32 ri0 = i0;
+    block_argmax_tiebreak_to_smem(r0, ri0, s_v0, s_i0, wid, lane); reg f32 w0 = 0.0f; reg u32 wi0 = 0;
     if (tid == 0) { block_argmax_tiebreak_finish(s_v0, s_i0, w0, wi0); sts32(s_v0, 0, w0); sts32(s_i0, 0, wi0); }
-    barrier();
-    wi0 = lds32(s_i0, 0);
-    if (i0 == wi0) { b0 = b1; i0 = i1; }
+    barrier(); wi0 = lds32(s_i0, 0); if (i0 == wi0) { b0 = b1; i0 = i1; }
     block_argmax_tiebreak_to_smem(b0, i0, s_v1, s_i1, wid, lane);
     if (tid == 0) {
-        reg f32 w1 = 0.0f; reg u32 wi1 = 0;
-        block_argmax_tiebreak_finish(s_v1, s_i1, w1, wi1);
-        w0 = lds32(s_v0, 0);
+        reg f32 w1 = 0.0f; reg u32 wi1 = 0; block_argmax_tiebreak_finish(s_v1, s_i1, w1, wi1); w0 = lds32(s_v0, 0);
         if (softcap > 0.0f) {
             reg f32 inv_c = 0.0f; rcp_nr1_f32(softcap, inv_c);
             reg f32 e0 = exp2_ftz(minf(maxf(w0 * inv_c * 2.0f, -80.0f), 80.0f) * 1.4426950408889634f);
@@ -259,8 +243,7 @@ macro gc4_kv_slot_write(srow, slot, kv_norm, kv_gu, kv_gd, inv_freq, pos_f, eps,
             reg f32 e1 = exp2_ftz(minf(maxf(w1 * inv_c * 2.0f, -80.0f), 80.0f) * 1.4426950408889634f);
             reg f32 d1 = 0.0f; rcp_nr1_f32(e1 + 1.0f, d1); w1 = softcap * (e1 - 1.0f) * d1;
         }
-        stg32(out_tok, wi0); stg32(ptr_add(out_tok, 1, 4), wi1);
-        stg32(out_score, f32_as_u32(w0)); stg32(ptr_add(out_score, 1, 4), f32_as_u32(w1));
+        stg32(out_tok, wi0); stg32(ptr_add(out_tok, 1, 4), wi1); stg32(out_score, f32_as_u32(w0)); stg32(ptr_add(out_score, 1, 4), f32_as_u32(w1));
     }
     preexit();
 }

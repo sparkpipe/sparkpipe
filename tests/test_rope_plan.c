@@ -72,6 +72,20 @@ int32_t main(void)
 		degenerate.yarn_factor = 1.0f;
 		SparkRopePlanBuildYarnInvFrequency(&degenerate,sentinel);
 		expect_true("degenerate_factor_untouched",sentinel[0] == -7.0f && sentinel[31] == -7.0f);
+		degenerate = domain;
+		degenerate.theta = 1.0f;
+		SparkRopePlanBuildYarnInvFrequency(&degenerate,sentinel);
+		expect_true("degenerate_theta_one_untouched",sentinel[0] == -7.0f && sentinel[31] == -7.0f);
+		expect_true("degenerate_theta_one_invalid",SparkRopePlanYarnTableIsValid(&degenerate,table) == 0u);
+		sentinel[0] = 1.0f;
+		for (index=1u; index<sizeof(sentinel) / sizeof(sentinel[0]); index++)
+			sentinel[index] = 0.5f;
+		expect_true("flat_non_monotone_invalid",SparkRopePlanYarnTableIsValid(&domain,sentinel) == 0u);
+		SparkRopeYarnRampTable(sentinel,0u,10000.0f,4.0f,32.0f,1.0f,4096u);
+		SparkRopeYarnRampTable(sentinel,TEST_ROPE_ROTARY_DIMENSION,1.0f,4.0f,32.0f,1.0f,4096u);
+		expect_true("ramp_theta_one_zeroed",sentinel[0] == 0.0f && sentinel[31] == 0.0f);
+		SparkRopeYarnRampTable(sentinel,TEST_ROPE_ROTARY_DIMENSION,10000.0f,0.0f,32.0f,1.0f,4096u);
+		expect_true("ramp_factor_zero_zeroed",sentinel[0] == 0.0f && sentinel[31] == 0.0f);
 	}
 	if ( failures == 0u )
 	{
