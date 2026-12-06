@@ -1562,7 +1562,7 @@ static int32_t D41MoeWholeSplitW13(D41ModelState *s, const D41Layer *l, uint16_t
 	{
 		const uint32_t ma = routes < groups ? routes : groups;
 		(void)D41CompactActiveExpertsLaunchC(D41_HELD_EXPERTS, D41Grid1(1u), stream, s->group_row_offset, s->tile_prefix_up, groups);
-		return D41CellMxSplitW13DirectLaunchC(3u, D41_HELD_EXPERTS, D41_HIDDEN, 2u * D41_MOE_INTER, D41Grid1(ma * ((2u * D41_MOE_INTER) / 128u)), stream, l->e_w13_cells, bal != 0u ? l->e_w13_backup : (const uint8_t *)0, bal != 0u ? D41_LOCAL_EXPERTS : 0u, s->mx.codes, s->mx.scales, gu, s->group_row_offset, s->route_source_token, s->tile_prefix_up, routes) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		return D41CellMxSplitW13DirectLaunchC(1u, D41_HELD_EXPERTS, D41_HIDDEN, 2u * D41_MOE_INTER, D41Grid1(ma * ((2u * D41_MOE_INTER) / 64u)), stream, l->e_w13_cells, bal != 0u ? l->e_w13_backup : (const uint8_t *)0, bal != 0u ? D41_LOCAL_EXPERTS : 0u, s->mx.codes, s->mx.scales, gu, s->group_row_offset, s->route_source_token, s->tile_prefix_up, routes) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 #endif
 	(void)fast_dir;
@@ -1575,7 +1575,7 @@ static int32_t D41MoeWholeSplitW2(D41ModelState *s, const D41Layer *l, const uin
 	if ( fast_dir != 0u )
 	{
 		const uint32_t ma = routes < groups ? routes : groups;
-		return D41CellMxSplitW2DirectLaunchC(D41_HELD_EXPERTS, D41_MOE_INTER, D41_HIDDEN, D41Grid1(ma * (D41_HIDDEN / 128u)), stream, l->e_w2_cells, bal != 0u ? l->e_w2_backup : (const uint8_t *)0, bal != 0u ? D41_LOCAL_EXPERTS : 0u, codes, codes + (uint64_t)routes * D41_MOE_INTER, s->expert_slice, s->group_row_offset, s->tile_prefix_up, routes) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		return D41CellMxSplitW2DirectLaunchC(D41_HELD_EXPERTS, D41_MOE_INTER, D41_HIDDEN, D41Grid1(ma * (D41_HIDDEN / 64u)), stream, l->e_w2_cells, bal != 0u ? l->e_w2_backup : (const uint8_t *)0, bal != 0u ? D41_LOCAL_EXPERTS : 0u, codes, codes + (uint64_t)routes * D41_MOE_INTER, s->expert_slice, s->group_row_offset, s->tile_prefix_up, routes) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 #endif
 	(void)fast_dir;

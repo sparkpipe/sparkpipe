@@ -432,6 +432,44 @@ def test_full_cubin_emission_and_cli():
             assert bnd[hdr_sz:hdr_sz + kt_len].count(b"\x00") == kcnt
             assert bnd[hdr_sz + kt_len:hdr_sz + kt_len + m_len] == mtxt.encode("utf-8") + b"\x00"
             assert bnd[hdr_sz + kt_len + m_len:hdr_sz + kt_len + m_len + c_len] == blob
+            if arch == "sm_121a":
+                e_shoff, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<Q10xHHH", blob, 40)
+                sh_str_off, sh_str_sz = struct.unpack_from("<QQ", blob, e_shoff + e_shstrndx * e_shentsize + 24)
+                sh_str = blob[sh_str_off:sh_str_off + sh_str_sz]
+                nv_8b = {}
+                for si in range(e_shnum):
+                    sh_name = struct.unpack_from("<I", blob, e_shoff + si * e_shentsize)[0]
+                    sh_off, sh_sz = struct.unpack_from("<QQ", blob, e_shoff + si * e_shentsize + 24)
+                    sname = sh_str[sh_name:sh_str.find(b"\x00", sh_name)].decode("utf-8")
+                    if sname.startswith(".nv.info."):
+                        sdata = blob[sh_off:sh_off + sh_sz]
+                        p8, cur = set(), 0
+                        while cur + 4 <= len(sdata):
+                            fmt_b, attr_b, asz = struct.unpack_from("<BBH", sdata, cur)
+                            cur += 4
+                            if fmt_b == 4 and attr_b == 0x17 and asz == 12 and cur + 12 <= len(sdata):
+                                _, _, p_off, p_flags = struct.unpack_from("<IIHH", sdata, cur)
+                                if (p_flags >> 2) == 8:
+                                    p8.add(0x380 + p_off)
+                            if fmt_b == 4:
+                                cur += asz
+                        nv_8b[sname[len(".nv.info."):]] = p8
+                narrowed_8b = []
+                for sec_name, insns in sections:
+                    kn = sec_name[len(".text."):] if sec_name.startswith(".text.") else sec_name
+                    p8 = nv_8b.get(kn, ())
+                    if not p8:
+                        continue
+                    ldc_w = {}
+                    for lo, hi in insns:
+                        if (lo & 0xFFFF) == 0x7B82 and ((lo >> 24) & 0xFF) == 255 and ((lo >> 54) & 0x1F) == 0:
+                            co = ((lo >> 38) & 0xFFFF) - (0x10000 if ((lo >> 38) & 0x8000) else 0)
+                            ldc_w.setdefault(co, set()).add((hi >> 8) & 0xFF)
+                    for co in sorted(p8):
+                        ws = ldc_w.get(co)
+                        if ws and 0x0A not in ws and (co + 4) not in ldc_w:
+                            narrowed_8b.append((kn, hex(co)))
+                assert not narrowed_8b, f"8-byte kernel params narrowed to LDC.U32 (SKL2-I38): {narrowed_8b[:10]}"
 
             for required in (
                 "skinny_bf16_b1", "skinny_fp8_b1", "skinny_mxfp4_b1", "skinny_nvfp4_b1",
@@ -5495,7 +5533,325 @@ primitive test.beta @v1 {
         subprocess.run([str(pol_bin)], check=True)
 
 
+def test_wave2_nan_cvt_u64_strides_and_alignment_regressions():
+    for fn, call_expr in (
+        ("cvt_e2m1x2_f32x2", "reg f32x2 v = cvt_e2m1x2_f32x2(bad); stg32(dst, f32_as_u32(v.x));"),
+        ("cvt_e2m1x4_f32x4", "reg f32x4 v = cvt_e2m1x4_f32x4(bad, 0); stg32(dst, f32_as_u32(v.x));"),
+        ("cvt_e4m3x4_f32x4", "reg f32x4 v = cvt_e4m3x4_f32x4(bad); stg32(dst, f32_as_u32(v.x));"),
+        ("cvt_e4m3x2_bf16x2", "reg u32 v = cvt_e4m3x2_bf16x2(bad, 0); stg32(dst, v);"),
+        ("cvt_e4m3x4_bf16x4", "reg u32x2 v = cvt_e4m3x4_bf16x4(bad); stg32(dst, v[0]);"),
+        ("hmul2_bf16", "reg u32 v = hmul2_bf16(bad, 0x3F803F80); stg32(dst, v);"),
+        ("e4m3_to_f32", "reg f32 v = e4m3_to_f32(bad); stg32(dst, f32_as_u32(v));"),
+    ):
+        for bad_decl in ("reg f32 bad = 1.0f;", "reg u64 bad = 1;", "reg u32x2 bad = pack_u32x2(1, 2);"):
+            expect_error(f"kernel[32, 32] bad_{fn}(global u32* dst) {{ {bad_decl} {call_expr} }}", "E_TYPE")
+    expect_error("kernel[32, 32] bad_hmul2_rhs(global u32* dst, u32 a) { reg f32 bad = 1.0f; stg32(dst, hmul2_bf16(a, bad)); }", "E_TYPE")
+
+    cvt_secs, _ = compile_src(
+        "kernel[32, 32] k_e4m3_bf16(global u32* dst, u32 a, u32 b) {\n"
+        "    reg u32 p2 = cvt_e4m3x2_bf16x2(a, 0);\n"
+        "    reg u32x2 p4 = cvt_e4m3x4_bf16x4(b);\n"
+        "    stg32(dst, p2 ^ p4[0] ^ p4[1]);\n"
+        "}\n"
+    )
+    insns = cvt_secs[0][1]
+    imms_by_op = {}
+    for lo, _ in insns:
+        imms_by_op.setdefault(lo & 0xFFFF, []).append((lo >> 32) & 0xFFFFFFFF)
+    assert imms_by_op.get(0x7810, []).count(0x00100010) == 3, f"expected 3 NaN-probe IADD3 0x00100010: {imms_by_op}"
+    assert imms_by_op.get(0x7812, []).count(0x08000800) == 3, f"expected 3 NaN-detect LOP3 0x08000800: {imms_by_op}"
+    assert imms_by_op.get(0x7824, []).count(15) == 3, f"expected 3 NaN-mask IMAD 15: {imms_by_op}"
+    assert imms_by_op.get(0x7832, []).count(0x7B807B80) == 3, f"expected 3 HMUL2.BF16 0x7B807B80: {imms_by_op}"
+
+    for b_in in range(256):
+        sh = (b_in << 4) & 0xFFFFFFFF
+        b_reg = (sh & 0x07F0) | ((b_in & 0x80) << 8)
+        m = (((b_reg + 0x0010) & 0x0800) >> 11) * 0x7800
+        b_nan = b_reg | m
+        if (b_in & 0x7F) == 0x7F:
+            assert b_nan == (0xFFF0 if (b_in & 0x80) else 0x7FF0), f"bad NaN pre-mul bits for {b_in:#x}: {b_nan:#x}"
+        else:
+            assert m == 0, f"spurious NaN mask for finite {b_in:#x}"
+            s_bit, exp, mant = (b_in >> 7) & 1, (b_in >> 3) & 0xF, b_in & 0x7
+            f_val = (-1.0 if s_bit else 1.0) * (mant * (2.0 ** -9) if exp == 0 else (1.0 + mant / 8.0) * (2.0 ** (exp - 7)))
+            f_bits = struct.unpack("<I", struct.pack("<f", f_val))[0]
+            bf_ref = ((f_bits + 0x7FFF + ((f_bits >> 16) & 1)) >> 16) & 0xFFFF
+            bf_pre = struct.unpack("<f", struct.pack("<I", b_nan << 16))[0] * (2.0 ** 120)
+            bf_got = (struct.unpack("<I", struct.pack("<f", bf_pre))[0] >> 16) & 0xFFFF
+            assert bf_got == bf_ref, f"finite E4M3 {b_in:#x} mismatch: {bf_got:#x} != {bf_ref:#x}"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        td = pathlib.Path(tmp)
+        dig_cubin = td / "digest.cubin"
+        res_d = run_skl2c(["--arch", "sm121", "--only", "glm52_row_digest_check_32", str(SKL2_DIR / "kernels" / "stage_mem.skl2"), "-o", str(dig_cubin)])
+        assert res_d.returncode == 0, res_d.stderr
+        dig_insns = list(cubin_code(dig_cubin.read_bytes()))[0][1]
+        wide_stg = [(pc, hex(lo), hex(hi)) for pc, (lo, hi) in enumerate(dig_insns) if (lo & 0xFFF) == 0x986 and (hi & 0x1F00) >= 0x1B00]
+        assert not wide_stg, f"glm52_row_digest_check_32 emitted misaligned STG.E.64/128: {wide_stg}"
+
+        (td / "build").mkdir()
+        (td / "build" / "skl2_norm_embedded.h").write_text("", encoding="utf-8")
+        lin_h = td / "build" / "skl2_linear_embedded.h"
+        res_lh = run_skl2c(["--arch", "sm_121a", "--primitive", "std.linear@latest", "--prefix", "LinearSkl2", "--emit-header", str(lin_h)])
+        assert res_lh.returncode == 0, res_lh.stderr
+        probe_c = td / "gemm_dispatch_probe.c"
+        probe_bin = td / "gemm_dispatch_probe"
+        probe_c.write_text(
+            "#include <assert.h>\n"
+            "#include <stdint.h>\n"
+            "#include <string.h>\n"
+            '#include "runtime/gemm.h"\n'
+            '#include "inference/kernels/stream_gemm.h"\n'
+            "static uint32_t g_last_id, g_last_gx, g_last_gy, g_last_n;\n"
+            "static const void *g_last_gro;\n"
+            "SparkGpuError SparkGpuLaunchArgs(const void *k, const uint8_t *c, uint64_t cb, const char *m, uint64_t mb,\n"
+            "    const char *const *ns, uint32_t kc, uint32_t ki, uint32_t gx, uint32_t gy, uint32_t gz,\n"
+            "    uint32_t bx, uint32_t by, uint32_t bz, uint32_t dep, size_t sh, SparkGpuStream s, const SparkGpuArg *a, uint32_t n) {\n"
+            "    (void)k; (void)c; (void)cb; (void)m; (void)mb; (void)ns; (void)kc; (void)gz; (void)bx; (void)by; (void)bz; (void)dep; (void)sh; (void)s;\n"
+            "    g_last_id = ki; g_last_gx = gx; g_last_gy = gy; g_last_n = n;\n"
+            "    g_last_gro = (n == 15u || n == 21u) ? a[7].v.p : (const void *)0x1;\n"
+            "    return SPARK_GPU_SUCCESS;\n"
+            "}\n"
+            "void *SparkGpuContextZeroBuffer(const void *k, size_t b) { (void)k; (void)b; return 0; }\n"
+            "int main(void) {\n"
+            "    _Alignas(16) uint8_t act[64], wgt[64], sc[64];\n"
+            "    _Alignas(16) uint32_t out_buf[32], gro_buf[4] = { 2u, 130u, 0u, 0u }, pfx_buf[4] = { 0u };\n"
+            "    LmGemmArguments a;\n"
+            "    memset(&a, 0, sizeof(a));\n"
+            "    a.scale_a = LmScaleTensorNone(); a.scale_b = LmScaleTensorNone();\n"
+            "    a.output_bf16 = (uint16_t *)out_buf;\n"
+            "    assert(LmGemmValidateShapeC(128u, 64u, 0u, SPARK_ACTIVATION_CODEC_NONE, 0u, 1u, &a, act, wgt, 128u, 128u, 1u, 1u, 128u, 128u, 1u, 0u) == LM_LAUNCH_OK);\n"
+            "    a.group_tile_prefix = pfx_buf;\n"
+            "    assert(LmGemmValidateShapeC(128u, 64u, 0u, SPARK_ACTIVATION_CODEC_NONE, 0u, 1u, &a, act, wgt, 128u, 128u, 1u, 2u, 128u, 128u, 1u, 1u) == LM_LAUNCH_ERR_SHAPE);\n"
+            "    a.group_tile_prefix = 0; a.output_row_stride = 4096u;\n"
+            "    LmGemmGridC g128 = LmGemmComputeGridC(128u, 1u, 4096u, 0u);\n"
+            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_bf16_128x128 && g_last_n == 6u);\n"
+            "    a.group_row_offset = gro_buf;\n"
+            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_mma_bf16_128 && g_last_n == 21u && g_last_gro == gro_buf);\n"
+            "    a.scale_b.encoding = LM_SCALE_ENCODING_F32; a.scale_b.data = sc; a.scale_b.row_group_stride_entries = 1u;\n"
+            "    assert(LmGemmDispatchC(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_fp8_128x128 && g_last_n == 15u && g_last_gro == gro_buf);\n"
+            "    a.output_bf16 = 0; a.output_f32 = (float *)((uint8_t *)out_buf + 4);\n"
+            "    assert(LmGemmDispatchC(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_mma_fp8_128 && g_last_n == 21u);\n"
+            "    a.output_f32 = (float *)out_buf; a.output_column_offset = 1u; a.output_row_stride = 4098u;\n"
+            "    assert(LmGemmDispatchC(LM_FMT_FP8, LmFormatInfo(LM_FMT_FP8), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g128, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_mma_fp8_128 && g_last_n == 21u);\n"
+            "    LmGemmGridC g16 = LmGemmComputeGridC(16u, 1u, 4096u, 0u);\n"
+            "    a.output_column_offset = 0u; a.output_row_stride = 4096u;\n"
+            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 128u, 4096u, g16, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_b32_bf16_128 && g_last_n == 15u && g_last_gro == gro_buf);\n"
+            "    a.group_row_offset = 0; a.output_f32 = 0; a.output_bf16 = (uint16_t *)out_buf;\n"
+            "    LmGemmGridC ghuge = LmGemmComputeGridC(10000000u, 1u, 10000000u, 0u);\n"
+            "    a.output_row_stride = 10000000u;\n"
+            "    assert(LmGemmDispatchC(LM_FMT_BF16, LmFormatInfo(LM_FMT_BF16), 64u, 0u, 0u, &a, act, wgt, 64u, 10000000u, ghuge, 0) == LM_LAUNCH_OK);\n"
+            "    assert(g_last_id == LINEARSKL2_std_gemm_mma_bf16_128);\n"
+            "    LmStreamGemmArguments sa;\n"
+            "    memset(&sa, 0, sizeof(sa));\n"
+            "    sa.activation = (const uint16_t *)act; sa.weight = wgt; sa.output_bf16 = (uint16_t *)out_buf;\n"
+            "    sa.rows = 10000000u; sa.input_dimension = 128u; sa.output_dimension = 10000000u; sa.output_row_stride = 10000000u;\n"
+            "    assert(LmStreamGemmFast128C(LM_FMT_BF16, &sa, 1u, 0) == LM_LAUNCH_ERR_SHAPE);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        cc = os.environ.get("CC", "cc")
+        subprocess.run([
+            cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+            "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            f"-I{td}", f"-I{ROOT}", f"-I{ROOT / 'include'}",
+            str(probe_c), "-o", str(probe_bin),
+        ], check=True)
+        subprocess.run([str(probe_bin)], check=True)
+
+
+def test_wave3_cta_ret_div_policy_tags_and_mcp_regressions():
+    expect_error("kernel[64, 32] kb1(global u32* o) { if (tid_x() == 0) { return; } barrier(); stg32(o, 1); }", "E_SYNC_DEPTH")
+    expect_error("kernel[64, 32] kb2(global u32* o) { if (warp_id() == 0) { return; } barrier(); stg32(o, 1); }", "E_SYNC_DEPTH")
+    expect_error("@cluster(2, 1, 1) kernel[64, 32] kcl(global u32* o) { if (warp_id() == 0) { return; } cluster_sync(); stg32(o, 1); }", "E_SYNC_DEPTH")
+    compile_src("kernel[64, 32] kb_ok(global u32* o, u32 n) { if (ctaid_x() >= n) { return; } barrier(); stg32(o, 1); }")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        td = pathlib.Path(tmp)
+        p1 = td / "pol_a.skl2"
+        p2 = td / "pol_b.skl2"
+        h1 = td / "pol_a.h"
+        h2 = td / "pol_b.h"
+        p1.write_text(
+            "primitive p.alpha @v1 {\n"
+            "    concept = alpha_pol;\n"
+            "    arch = sm_121a;\n"
+            "    variant v0 { kernel = k0; }\n"
+            "    variant v1 { kernel = k1; }\n"
+            "    variant v2 { kernel = k2; }\n"
+            "    policy {\n"
+            '        when topology == "fast_mesh" => v1;\n'
+            '        when topology == "mla_sparse" => v2;\n'
+            "        default => v0;\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        p2.write_text(
+            "primitive p.beta @v1 {\n"
+            "    concept = beta_pol;\n"
+            "    arch = sm_121a;\n"
+            "    variant b0 { kernel = kb0; }\n"
+            "    variant b1 { kernel = kb1; }\n"
+            "    policy {\n"
+            '        when topology == "mla_sparse" => b1;\n'
+            "        default => b0;\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        assert run_skl2c(["--emit-policy-h", str(h1), str(p1)]).returncode == 0
+        assert run_skl2c(["--emit-policy-h", str(h2), str(p2)]).returncode == 0
+        t1 = h1.read_text(encoding="utf-8")
+        t2 = h2.read_text(encoding="utf-8")
+        for tname in ("SKL2_TAG_FAST_MESH", "SKL2_TAG_MLA_SPARSE"):
+            exp_v = (int(hashlib.sha256(tname.encode("utf-8")).hexdigest()[:16], 16) & 0x7FFFFFFFFFFFFFFF) or 1
+            assert f"#define {tname} {exp_v}ll\n" in t1
+            if tname == "SKL2_TAG_MLA_SPARSE":
+                assert f"#define {tname} {exp_v}ll\n" in t2
+        assert "#define SKL2_TAG_NONE 0ll\n" in t1 and "#define SKL2_TAG_NONE 0ll\n" in t2
+        cc = os.environ.get("CC", "cc")
+        for idx, (first_h, second_h) in enumerate(((h1.name, h2.name), (h2.name, h1.name))):
+            pc = td / f"coexist_{idx}.c"
+            pb = td / f"coexist_{idx}"
+            pc.write_text(
+                "#include <assert.h>\n"
+                f'#include "{first_h}"\n'
+                f'#include "{second_h}"\n'
+                "int main(void) {\n"
+                "    assert(SKL2_TAG_FAST_MESH != SKL2_TAG_MLA_SPARSE && SKL2_TAG_FAST_MESH != SKL2_TAG_NONE && SKL2_TAG_MLA_SPARSE != SKL2_TAG_NONE);\n"
+                "    assert(Skl2Select_alpha_pol(SKL2_TAG_MLA_SPARSE) == SKL2_VAR_ALPHA_POL_V2);\n"
+                "    assert(Skl2Select_beta_pol(SKL2_TAG_MLA_SPARSE) == SKL2_VAR_BETA_POL_B1);\n"
+                "    return 0;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{td}", str(pc), "-o", str(pb)], check=True)
+            subprocess.run([str(pb)], check=True)
+
+        qwen_txt = (ROOT / "model-families" / "qwen38" / "source" / "qwen38_hybrid_stage.h").read_text(encoding="utf-8")
+        d41_txt = (ROOT / "model-families" / "dsv41_flash" / "source" / "dsv41_flash_stage_kernels.h").read_text(encoding="utf-8")
+        qm = re.search(r"static inline uint32_t QwenHybridGatherParts\(.*?\n\}", qwen_txt, re.S)
+        dm = re.search(r"static inline float D41Powf\(.*?return SparkGpuMemcpy\(table, host, sizeof\(host\), SPARK_GPU_COPY_HOST_TO_DEVICE\);\n\}", d41_txt, re.S)
+        assert qm and dm
+        ub_c = td / "wave3_c_probe.c"
+        ub_b = td / "wave3_c_probe"
+        ub_c.write_text(
+            "#include <assert.h>\n"
+            "#include <math.h>\n"
+            "#include <stdint.h>\n"
+            "#include <string.h>\n"
+            "#define D41K_ROPE_PAIRS 32u\n"
+            "#define SPARK_GPU_SUCCESS 0\n"
+            "#define SPARK_GPU_ERROR_INVALID_VALUE 1\n"
+            "#define SPARK_GPU_COPY_HOST_TO_DEVICE 1\n"
+            "typedef int SparkGpuError;\n"
+            "static SparkGpuError SparkGpuMemcpy(void *dst, const void *src, size_t n, int k) { (void)k; memcpy(dst, src, n); return SPARK_GPU_SUCCESS; }\n"
+            f"{qm.group(0)}\n"
+            f"{dm.group(0)}\n"
+            "int main(void) {\n"
+            "    float tbl[64];\n"
+            "    assert(QwenHybridGatherParts(1u, 0u, 0u) == 1u);\n"
+            "    assert(QwenHybridGatherParts(2u, 0u, 128u) == 1u);\n"
+            "    assert(QwenHybridGatherParts(2u, 128u, 0u) == 1u);\n"
+            "    uint32_t gp = QwenHybridGatherParts(2u, 0xFFFFFF80u, 0x100u);\n"
+            "    assert(gp >= 0x1000000u && (0xFFFFFF80u % gp) == 0u);\n"
+            "    assert(QwenHybridGatherParts(2u, 5120u, 2048u) == 4u);\n"
+            "    assert(D41Powf(0.0f, 0.0f) == 1.0f && D41Powf(-3.0f, 0.0f) == 1.0f && D41Powf(0.0f, 2.0f) == 0.0f);\n"
+            "    assert(isnan(D41Powf(-2.0f, 0.5f)) && isinf(D41Powf(2.0f, 1000.0f)) && D41Powf(2.0f, -1000.0f) == 0.0f);\n"
+            "    assert(D41LaunchFrequencies(tbl, 10000.0, 1.0, 4.0, 4096.0, 32.0, 1.0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(D41LaunchFrequencies(tbl, 0.0, 10000.0, 4.0, 4096.0, 32.0, 1.0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(D41LaunchFrequencies(tbl, 10000.0, 10000.0, 0.0, 4096.0, 32.0, 1.0) == SPARK_GPU_ERROR_INVALID_VALUE);\n"
+            "    assert(D41LaunchFrequencies(tbl, 10000.0, 10000.0, 4.0, 4096.0, 32.0, 1.0) == SPARK_GPU_SUCCESS);\n"
+            "    assert(tbl[0] == 1.0f && isfinite(tbl[63]));\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run([cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", str(ub_c), "-lm", "-o", str(ub_b)], check=True)
+        subprocess.run([str(ub_b)], check=True)
+
+    py_check = subprocess.run(
+        [
+            "python3", "-c",
+            "import http.client, importlib.util, io, json, pathlib, socket, tempfile, threading, urllib.request\n"
+            f"root = pathlib.Path({str(ROOT)!r})\n"
+            "mcp_txt = (root / 'tools/agy-plugin-sparkpipe/bin/sparkpipe_mcp.py').read_text()\n"
+            "assert 'resp.fp.readline()' not in mcp_txt and 'resp.readline()' in mcp_txt\n"
+            "ev = json.dumps({'choices': [{'delta': {'content': 'CRITICAL_TOKEN_PAYLOAD'}}]})\n"
+            "sse = f'data: {ev}\\n\\n'.encode()\n"
+            "p1, p2, done = sse[:18], sse[18:], b'data: [DONE]\\n\\n'\n"
+            "raw = (b'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n'\n"
+            "       + f'{len(p1):x}\\r\\n'.encode() + p1 + b'\\r\\n' + f'{len(p2):x}\\r\\n'.encode() + p2 + b'\\r\\n'\n"
+            "       + f'{len(done):x}\\r\\n'.encode() + done + b'\\r\\n0\\r\\n\\r\\n')\n"
+            "class S:\n"
+            "    def __init__(self, b): self.f = io.BufferedReader(io.BytesIO(b))\n"
+            "    def makefile(self, m): return self.f\n"
+            "resp = http.client.HTTPResponse(S(raw))\n"
+            "resp.begin()\n"
+            "got = []\n"
+            "while True:\n"
+            "    rl = resp.readline()\n"
+            "    if not rl: break\n"
+            "    ln = rl.decode().rstrip('\\r\\n')\n"
+            "    if ln.startswith('data:') and ln[5:].strip() != '[DONE]':\n"
+            "        got.append(json.loads(ln[5:].strip())['choices'][0]['delta']['content'])\n"
+            "assert got == ['CRITICAL_TOKEN_PAYLOAD'], got\n"
+            "spec = importlib.util.spec_from_file_location('pfr', root / 'tools/serving/pinned_fleet_router.py')\n"
+            "pfr = importlib.util.module_from_spec(spec); spec.loader.exec_module(pfr)\n"
+            "s_dead = socket.socket(); s_dead.bind(('127.0.0.1', 0)); s_dead.listen(4); p_dead = s_dead.getsockname()[1]\n"
+            "s_ok = socket.socket(); s_ok.bind(('127.0.0.1', 0)); s_ok.listen(4); p_ok = s_ok.getsockname()[1]\n"
+            "def read_http_req(c):\n"
+            "    buf = b''\n"
+            "    while b'\\r\\n\\r\\n' not in buf:\n"
+            "        ch = c.recv(4096)\n"
+            "        if not ch: break\n"
+            "        buf += ch\n"
+            "    hdr, _, rest = buf.partition(b'\\r\\n\\r\\n')\n"
+            "    cl = next((int(l.split(b':', 1)[1]) for l in hdr.split(b'\\r\\n')[1:] if l.lower().startswith(b'content-length:')), 0)\n"
+            "    while len(rest) < cl:\n"
+            "        ch = c.recv(4096)\n"
+            "        if not ch: break\n"
+            "        rest += ch\n"
+            "    return hdr.decode('utf-8', 'replace')\n"
+            "def dead_srv():\n"
+            "    c, _ = s_dead.accept(); read_http_req(c); c.close(); s_dead.close()\n"
+            "seen_conn_hdr = []\n"
+            "def ok_srv():\n"
+            "    c, _ = s_ok.accept(); seen_conn_hdr.append(read_http_req(c))\n"
+            "    body = b'{\"id\":\"ok1\",\"choices\":[{\"message\":{\"content\":\"hi\"}}]}'\n"
+            "    c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n' + body); c.shutdown(socket.SHUT_WR); c.close(); s_ok.close()\n"
+            "threading.Thread(target=dead_srv, daemon=True).start()\n"
+            "threading.Thread(target=ok_srv, daemon=True).start()\n"
+            "u_dead, u_ok = f'http://127.0.0.1:{p_dead}', f'http://127.0.0.1:{p_ok}'\n"
+            "cfg_p = pathlib.Path(tempfile.mkdtemp()) / 'pool.json'\n"
+            "cfg_p.write_text(json.dumps({'fleet': 'F2', 'default_model': 'm1', 'models': [{'id': 'm1', 'upstream_model': 'm1', 'upstreams': [u_dead, u_ok]}]}))\n"
+            "pool = pfr.PoolState(cfg_p, health_interval=9999.0)\n"
+            "pool.health[u_dead] = (True, 1); pool.health[u_ok] = (True, 1)\n"
+            "srv = pfr.ThreadedHTTPServer(('127.0.0.1', 0), pfr.make_handler(pool))\n"
+            "threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
+            "r_port = srv.server_address[1]\n"
+            "req = urllib.request.Request(f'http://127.0.0.1:{r_port}/v1/chat/completions', data=b'{\"model\":\"m1\",\"stream\":false}', headers={'Content-Type': 'application/json'})\n"
+            "with urllib.request.urlopen(req, timeout=5.0) as r:\n"
+            "    out = json.loads(r.read().decode())\n"
+            "srv.shutdown(); srv.server_close()\n"
+            "assert out['id'] == 'ok1' and pool.health[u_dead] == (False, 0) and 'connection: close' in seen_conn_hdr[0].lower()\n",
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    assert py_check.returncode == 0, f"Wave 3 MCP/router regression failed:\n{py_check.stderr}\n{py_check.stdout}"
+
+
 def main():
+    test_wave3_cta_ret_div_policy_tags_and_mcp_regressions()
+    test_wave2_nan_cvt_u64_strides_and_alignment_regressions()
     test_wave1_compiler_hardening_and_reconv_regressions()
     test_cycle15_bssy_cfg_web_coalesce_and_issue_regressions()
     test_cycle14_smem_war_ldc_narrow_and_issue_regressions()

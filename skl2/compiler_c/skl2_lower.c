@@ -560,11 +560,11 @@ void skl2_audit_repo(Skl2Arena *a, Skl2Err *err, const char *root_dir, Skl2Buf *
         skl2_buf_printf(out_json, ",\n      %zu\n    ]", pcs[i].count); }
     skl2_buf_printf(out_json, "%s,\n  \"total_lines\": %zu\n}\n", top_n ? "\n  ]" : "]", total_lines);
     skl2_vec_free(&paths); skl2_vec_free(&items); skl2_vec_free(&model_files); skl2_map_free(&dup_pairs); }
-static uint32_t policy_tag_val(const char *tag) {
-    if (strcmp(tag, "SKL2_TAG_NONE") == 0) return 0u;
-    uint32_t h = 2166136261u;
-    for (const unsigned char *p = (const unsigned char *)tag; *p; ++p) h = (h ^ *p) * 16777619u;
-    h &= 0x7FFFFFFFu; return h ? h : 1u; }
+static int64_t policy_tag_val(const char *tag) {
+    if (strcmp(tag, "SKL2_TAG_NONE") == 0) return 0;
+    char hex[SKL2_SHA256_HEX_LEN]; skl2_sha256_hex(tag, strlen(tag), hex); hex[16] = '\0';
+    uint64_t h = strtoull(hex, NULL, 16) & 0x7FFFFFFFFFFFFFFFull;
+    return (int64_t)(h ? h : 1ull); }
 static char *policy_c_expr_u(Skl2Arena *a, Skl2Err *err, const Skl2Expr *e, Skl2Vec *params, Skl2Vec *tags, Skl2Map *tag_src, const char *file, int line, int *out_u) {
     static const char *const kVars[] = { "msg_bytes", "ranks", "topology", "batch", "mixer", "head_codec", "fuse_rope", "fuse_residual" };
     static const char *const kBin[] = { "&&", "||", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "&", "|", "^", "<<", ">>" };
@@ -1573,10 +1573,12 @@ static void emit_policy_c99(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit, co
             skl2_buf_free(&kcases); }
         skl2_vec_free(&params); skl2_vec_free(&rule_c); skl2_map_free(&vmap); }
     skl2_buf_puts(out, "#ifndef SKL2_POLICY_TAG_T\n#define SKL2_POLICY_TAG_T\ntypedef int64_t Skl2PolicyTag;\n#endif\n");
+    int64_t *tvals = ARENA_ARR(a, int64_t, tags.len ? tags.len : 1u);
     for (size_t i = 0u; i < tags.len; ++i) {
-        const char *tn = (const char *)tags.items[i]; uint32_t tv = policy_tag_val(tn);
-        for (size_t j = 0u; j < i; ++j) if (policy_tag_val((const char *)tags.items[j]) == tv) tv = (tv + 1u) & 0x7FFFFFFFu;
-        skl2_buf_printf(out, "#ifndef %s\n#define %s %" PRId64 "ll\n#endif\n", tn, tn, (int64_t)tv); }
+        const char *tn = (const char *)tags.items[i]; int64_t tv = policy_tag_val(tn); tvals[i] = tv;
+        for (size_t j = 0u; j < i; ++j)
+            if (tvals[j] == tv) skl2_fail(err, "E_DUP_DEF", "policy", 0, "C policy tag hash collision between %s and %s", (const char *)tags.items[j], tn);
+        skl2_buf_printf(out, "#define %s %" PRId64 "ll\n", tn, tv); }
     if (body.len) skl2_buf_push(out, body.data, body.len);
     skl2_buf_free(&body); skl2_vec_free(&tags); skl2_map_free(&seen_con); skl2_map_free(&tag_src);
     if (!prims || !prim_count) skl2_xfree((void *)plist);

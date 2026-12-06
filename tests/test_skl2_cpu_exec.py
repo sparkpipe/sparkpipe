@@ -655,6 +655,9 @@ def main():
                 exp = [sum((s_vals[i] ^ (i * 3)) for i in range(t, n_trip, 32)) & 0xFFFFFFFF for t in range(32)]
                 assert list(o_b) == exp, f"{kn} mismatch at n={n_trip}"
     checked += _test_wave5j_qmma_and_collective()
+    checked += _test_wave2_nan_strides_tails_and_alignment()
+    checked += _test_wave5p_kernels()
+    checked += _test_wave3_moe_odd_dim_ink2_and_sync()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -706,7 +709,7 @@ def _test_wave5j_qmma_and_collective():
     s_b, s_p = make_f32_buf(sc_fp8)
     ob_b, ob_p = make_bf16_buf([0.0] * (M * N))
     of_b, of_p = make_f32_buf([0.0] * (M * N))
-    qfns["std_gemm_fp8_128x128"](2, 2, 1, 73728, w_p, a_p, ob_p, of_p, 0, s_p, gsc_p, 1, 1, M, K, N, N, 0)
+    qfns["std_gemm_fp8_128x128"](2, 2, 1, 73728, w_p, a_p, ob_p, of_p, 0, s_p, gsc_p, 0, 1, 1, M, K, N, N, 0)
     ref_fp8 = [sum(a_f32[m * K + k] * e4_lut[w_fp8[n * K + k]] for k in range(K)) * sc_fp8[n] for m in range(M) for n in range(N)]
     assert rel_l2(list(of_b), ref_fp8) < 1e-3 and max(abs(of_b[n]) for n in range(N)) == 0.0
     ofm_b, ofm_p = make_f32_buf([0.0] * (M * N))
@@ -716,7 +719,7 @@ def _test_wave5j_qmma_and_collective():
     sc_mx = [rng.randint(123, 129) for _ in range(N * 4)]
     smx_b, smx_p = make_u8_buf(sc_mx)
     of2_b, of2_p = make_f32_buf([0.0] * (M * N))
-    qfns["std_gemm_mxfp8_128x128"](2, 2, 1, 101376, w_p, a_p, ob_p, of2_p, 0, smx_p, gsc_p, 4, 1, M, K, N, N, 0)
+    qfns["std_gemm_mxfp8_128x128"](2, 2, 1, 101376, w_p, a_p, ob_p, of2_p, 0, smx_p, gsc_p, 0, 4, 1, M, K, N, N, 0)
     ref_mx8 = [
         sum(math.ldexp(1.0, sc_mx[n * 4 + g] - 127) * sum(a_qf[m * K + g * 32 + k] * e4_lut[w_fp8[n * K + g * 32 + k]] for k in range(32)) for g in range(4))
         for m in range(M) for n in range(N)
@@ -726,7 +729,7 @@ def _test_wave5j_qmma_and_collective():
     w_fp4 = [rng.randint(0, 255) for _ in range(N * (K // 2))]
     w4_b, w4_p = make_u8_buf(w_fp4)
     of4_b, of4_p = make_f32_buf([0.0] * (M * N))
-    qfns["std_gemm_mxfp4_128x128"](2, 2, 1, 76800, w4_p, a_p, ob_p, of4_p, 0, smx_p, gsc_p, 4, 1, M, K, N, N, 0)
+    qfns["std_gemm_mxfp4_128x128"](2, 2, 1, 76800, w4_p, a_p, ob_p, of4_p, 0, smx_p, gsc_p, 0, 4, 1, M, K, N, N, 0)
     ref_mx4 = [
         sum(math.ldexp(1.0, sc_mx[n * 4 + g] - 127) * sum(a_qf[m * K + g * 32 + k] * e2m1[(w_fp4[n * (K // 2) + (g * 32 + k) // 2] >> ((k & 1) * 4)) & 0xF] for k in range(32)) for g in range(4))
         for m in range(M) for n in range(N)
@@ -800,6 +803,327 @@ def _test_wave5j_qmma_and_collective():
     assert list(gout_b) == [v for row in pvs for v in row]
     print("  PASS wave5j QMMA (FP8/MXFP8/MXFP4/K3-c4) + collective prefetch/pipelining CPU-exec")
     return 7
+
+
+def _test_wave2_nan_strides_tails_and_alignment():
+    _, w2fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_fp8_128x128", "std_gemm_mma_fp8_128", "std_gemm_b32_bf16_128"]),
+        ("skl2/kernels/collective.skl2", ["mesh_mxfp8_stage_b16_s2", "mesh_mxfp8_reduce_out_b16_s2"]),
+        ("skl2/stdlib/allreduce.skl2", ["allreduce_wqe_stg128"]),
+        ("skl2/kernels/head.skl2", ["head_certified_rescore_f32_bf16"]),
+        ("skl2/kernels/mxfp_gemm.skl2", ["d41_mx_gemm_small_16x32_f32", "d41_mx_gemm_small_16x32_bf16"]),
+    ])
+
+    M, N, K = 4, 4, 64
+    a_b, a_p = make_bf16_buf([1.0] * (M * K))
+    w_nan = [0] * (N * K)
+    w_nan[0] = 0x7F
+    w_nan[K] = 0xFF
+    w_nan[2 * K] = 0x38
+    w_b, w_p = make_u8_buf(w_nan)
+    sc_b, sc_p = make_f32_buf([1.0] * N)
+    gsc_b, gsc_p = make_f32_buf([1.0])
+    ob_b, ob_p = make_bf16_buf([0.0] * (M * N))
+    of1_b, of1_p = make_f32_buf([0.0] * (M * N))
+    w2fns["std_gemm_fp8_128x128"](1, 1, 1, 73728, w_p, a_p, ob_p, of1_p, 0, sc_p, gsc_p, 0, 1, 1, M, K, N, N, 0)
+    assert math.isnan(of1_b[0]) and math.isnan(of1_b[1]) and abs(of1_b[2] - 1.0) < 1e-5 and of1_b[3] == 0.0
+
+    of_stride = 5
+    of2_raw = (ctypes.c_float * (M * of_stride + 2))(*([-777.0] * (M * of_stride + 2)))
+    of2_misaligned_p = ctypes.addressof(of2_raw) + 4
+    gro_b, gro_p = make_u32_buf([1, 3])
+    w2fns["std_gemm_mma_fp8_128"](1, 1, 1, 0, w_p, a_p, ob_p, of2_misaligned_p, 0, sc_p, gsc_p, gro_p, 0, 0, (N * K) >> 4, N, 1, 1, 0, M, 0, K, N, of_stride, 1)
+    assert of2_raw[1] == -777.0 and of2_raw[1 + of_stride] == -777.0 and of2_raw[1 + 3 * of_stride + 1] == -777.0
+    for r in (1, 2):
+        base = 1 + r * of_stride + 1
+        assert math.isnan(of2_raw[base + 0]) and math.isnan(of2_raw[base + 1]) and abs(of2_raw[base + 2] - 1.0) < 1e-5 and of2_raw[base + 3] == 0.0
+
+    of3_b, of3_p = make_f32_buf([-555.0] * (M * N))
+    w2fns["std_gemm_fp8_128x128"](1, 1, 1, 73728, w_p, a_p, ob_p, of3_p, 0, sc_p, gsc_p, gro_p, 1, 1, M, K, N, N, 0)
+    assert of3_b[0] == -555.0 and of3_b[3 * N] == -555.0 and math.isnan(of3_b[1 * N]) and abs(of3_b[2 * N + 2] - 1.0) < 1e-5
+
+    wb16_b, wb16_p = make_bf16_buf([0.5] * (N * K))
+    ob32_b, ob32_p = make_bf16_buf([-11.0] * (M * N))
+    w2fns["std_gemm_b32_bf16_128"](1, 1, 1, 0, wb16_p, a_p, ob32_p, 0, 0, 0, 0, gro_p, 0, 1, M, K, N, N, 0)
+    ob32_f = read_bf16_buf(ob32_b)
+    assert ob32_f[0] == -11.0 and ob32_f[3 * N] == -11.0 and all(abs(ob32_f[r * N + c] - 32.0) < 1e-3 for r in (1, 2) for c in range(N))
+
+    sl = 48
+    slot_b = 512
+    band = (ctypes.c_uint8 * (2 * slot_b))()
+    entry = (ctypes.c_uint64 * 16)()
+    ctrl = (ctypes.c_uint64 * 64)()
+    staging = (ctypes.c_uint8 * 512)()
+    loc_b, loc_p = make_bf16_buf([16.0] * sl)
+    w2fns["mesh_mxfp8_stage_b16_s2"](1, 1, 1, 0, ctypes.addressof(band), slot_b, 1, ctypes.addressof(entry), ctypes.addressof(ctrl), ctypes.addressof(staging), 256, loc_p, 0, sl, sl, sl, sl, 64, 0, 2, 0)
+    s_scales = [struct.unpack_from("<H", band, sl + i * 2)[0] for i in range(3)]
+    assert s_scales[0] != 0 and s_scales[0] == s_scales[1] == s_scales[2], f"odd-octet scale tail dropped: {[hex(x) for x in s_scales]}"
+    ctypes.memmove(ctypes.addressof(band) + slot_b, ctypes.addressof(band), slot_b)
+    comb_out, comb_p = make_bf16_buf([0.0] * sl)
+    ctrl[3] = 1
+    w2fns["mesh_mxfp8_reduce_out_b16_s2"](1, 1, 1, 0, ctypes.addressof(band), slot_b, 1, ctypes.addressof(ctrl), 2, comb_p, sl, 0, sl, 0, 0, 0)
+    assert_close("mesh_mxfp8_reduce_out_b16_s2_odd_oct", read_bf16_buf(comb_out), [32.0] * sl, atol=0.5, rtol=2e-2)
+
+    wqe_words4 = 512
+    src_wqe = [(i * 17 + 3) & 0xFFFFFFFF for i in range(wqe_words4 * 4)]
+    wqe_src_b, wqe_src_p = make_u32_buf(src_wqe)
+    wqe_dst_b, wqe_dst_p = make_u32_buf([0] * (wqe_words4 * 4))
+    db_b, db_p = make_u32_buf([0])
+    w2fns["allreduce_wqe_stg128"](2, 1, 1, 0, wqe_dst_p, db_p, wqe_src_p, wqe_words4, 0xCAFEBABE)
+    assert list(wqe_dst_b) == src_wqe and db_b[0] == 0xCAFEBABE
+
+    hd = 65
+    h_vals = [0.0] * 64 + [100.0]
+    w_vals = [0.0] * 64 + [1.5] + [0.0] * 64 + [3.0]
+    hb_raw = (ctypes.c_uint16 * (hd + 2))(*([0] + [f32_to_bf16_u16(v) for v in h_vals] + [0]))
+    wb_raw = (ctypes.c_uint16 * (2 * hd + 2))(*([0] + [f32_to_bf16_u16(v) for v in w_vals] + [0]))
+    cids_b, cids_p = make_u32_buf([0, 1])
+    ccnt_b, ccnt_p = make_u32_buf([2])
+    ps_b, ps_p = make_f32_buf([0.0])
+    pc_b, pc_p = make_u32_buf([99])
+    w2fns["head_certified_rescore_f32_bf16"](1, 1, 1, hd * 4, ctypes.addressof(hb_raw) + 2, ctypes.addressof(wb_raw) + 2, cids_p, ccnt_p, ps_p, pc_p, hd)
+    assert abs(ps_b[0] - 300.0) < 1e-3 and pc_b[0] == 1, f"odd/unaligned rescore failed: score={ps_b[0]} cand={pc_b[0]}"
+
+    sm_m, sm_n, sm_k = 2, 3, 128
+    mx_a, mx_ap = make_u8_buf([0x38] * (sm_m * sm_k))
+    mx_as, mx_asp = make_u8_buf([127] * (sm_m * (sm_k // 32)))
+    mx_w, mx_wp = make_u8_buf([0x38] * (sm_n * sm_k))
+    mx_ws, mx_wsp = make_u8_buf([127] * (sm_n * (sm_k // 32)))
+    mx_of, mx_ofp = make_f32_buf([-999.0] * 8)
+    w2fns["d41_mx_gemm_small_16x32_f32"](1, 1, 1, 0, mx_ap, mx_asp, mx_wp, mx_wsp, mx_ofp, sm_n, 0, 0, 0, 0, sm_m, sm_k, sm_n, 0, 0, 0, 0, 0)
+    assert list(mx_of[:6]) == [128.0] * 6 and list(mx_of[6:]) == [-999.0, -999.0], f"odd-out_dim f32 OOB/clobber: {list(mx_of)}"
+    mx_ob, mx_obp = make_bf16_buf([-999.0] * 8)
+    w2fns["d41_mx_gemm_small_16x32_bf16"](1, 1, 1, 0, mx_ap, mx_asp, mx_wp, mx_wsp, mx_obp, sm_n, 0, 0, 0, 0, sm_m, sm_k, sm_n, 0, 0, 0, 0, 0)
+    mx_obf = read_bf16_buf(mx_ob)
+    assert mx_obf[:6] == [128.0] * 6 and mx_obf[6:] == [-1000.0, -1000.0], f"odd-out_dim bf16 OOB/clobber: {mx_obf}"
+
+    with __import__("tempfile").TemporaryDirectory() as td:
+        kp = pathlib.Path(td) / "wave2_unit.skl2"
+        kp.write_text(
+            'import "stdlib/math.skl2";\n'
+            "kernel[32, 32] k_sort_and_ptr(global u32* keys, global f32* vals, u32 n, u64 base_addr, u32 idx, u64 big_stride, global u64* out_addr) {\n"
+            "    reg u32 t = tid_x();\n"
+            "    if (t < n) { reg u32 k = 0; route_f32_sort_key(u32_as_f32(ldg32_persist(ptr_add(vals, t, 4))), k); stg32(ptr_add(keys, t, 4), k); }\n"
+            "    if (t == 0) { stg64(out_addr, ptr_add(base_addr, idx, big_stride)); }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        rel = __import__("os").path.relpath(str(kp), str(ROOT))
+        _, ufns, _ = skl2_ast_c99.compile_and_load([(rel, ["k_sort_and_ptr"])])
+        sv = [float("inf"), 3.4e38, 0.0, -3.4e38, float("-inf"), float("nan")]
+        sv_b, sv_p = make_f32_buf(sv)
+        sk_b, sk_p = make_u32_buf([0] * len(sv))
+        oa_b = (ctypes.c_uint64 * 1)(0)
+        ufns["k_sort_and_ptr"](1, 1, 1, 0, sk_p, sv_p, len(sv), 0x2000000000, 3, 0x100000008, ctypes.addressof(oa_b))
+        ks = list(sk_b)
+        assert ks[0] == 0xFF800000 and ks[0] > ks[1] > ks[2] > ks[3] > ks[4] > ks[5] == 0, f"bad sort keys: {[hex(x) for x in ks]}"
+        assert oa_b[0] == 0x2000000000 + 3 * 0x100000008, f"u64 stride truncated in ptr_add: {oa_b[0]:#x}"
+
+    print("  PASS wave2 FP8->BF16 NaN, group_row_offset, odd-octet/odd-hidden/odd-N tails, WQE barrier, +Inf sort key & u64 strides")
+    return 10
+
+
+def _test_wave5p_kernels():
+    rng = random.Random(5071)
+    _, fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/linear.skl2", ["glm52_kv_b_value_b1_gate_32", "glm52_kv_b_value_chain_r4"]),
+        ("skl2/kernels/moe_mma.skl2", ["glm52_moe_b1_w1_act_bf16", "glm52_moe_exact_w1_act_bf16", "glm52_moe_b1_w2_finalize_bf16", "g5n_moe_b1_w2_finalize_fp8"]),
+        ("skl2/kernels/mxfp_gemm.skl2", ["d41_cell_mx_w13_c1s3", "d41_cell_mx_w13_c2s2", "d41_cell_mx_w2act_c1s3"]),
+    ])
+
+    H, D_IN, D_OUT = 2, 128, 32
+    lat_b, lat_p = make_bf16_buf([rng.gauss(0.0, 0.3) for _ in range(4 * H * D_IN)])
+    kv_b, kv_p = make_bf16_buf([rng.gauss(0.0, 0.2) for _ in range(H * D_OUT * D_IN)])
+    q_b, q_p = make_bf16_buf([0.0] * (4 * H * D_OUT))
+    ob1_b, ob1_p = make_bf16_buf([0.0] * (H * D_OUT))
+    ob4_b, ob4_p = make_bf16_buf([0.0] * (4 * H * D_OUT))
+    fns["glm52_kv_b_value_b1_gate_32"](D_OUT // 16, H, 1, 0, lat_p, kv_p, q_p, ob1_p, D_IN, D_OUT, D_OUT, 0, 0)
+    fns["glm52_kv_b_value_chain_r4"](D_OUT // 16, H, 1, 0, lat_p, kv_p, q_p, ob4_p, H, 4, D_IN, D_OUT, D_OUT, 0, 0)
+    assert list(ob1_b) == list(ob4_b[:H * D_OUT]), "glm52_kv_b_value B1 vs R4 bit-invariance mismatch"
+    lat_f, kv_f = read_bf16_buf(lat_b), read_bf16_buf(kv_b)
+    ref_v = [sum(lat_f[h * D_IN + k] * kv_f[(h * D_OUT + o) * D_IN + k] for k in range(D_IN)) for h in range(H) for o in range(D_OUT)]
+    assert_close("glm52_kv_b_value_b1_gate_32(has_gate=0)", read_bf16_buf(ob1_b), ref_v, atol=2e-2, rtol=2e-2)
+
+    HID, INTER, EXPS = 512, 128, 12
+    act_b, act_p = make_bf16_buf([rng.gauss(0.0, 0.25) for _ in range(4 * HID)])
+    ew1_b, ew1_p = make_bf16_buf([rng.gauss(0.0, 0.15) for _ in range(EXPS * 2 * INTER * HID)])
+    sw1_b, sw1_p = make_bf16_buf([rng.gauss(0.0, 0.15) for _ in range(2 * INTER * HID)])
+    rex_vals = [0, 2, 3, 5, 7, 8, 9, 11]
+    rex_b, rex_p = make_u32_buf(rex_vals)
+    i1_b, i1_p = make_bf16_buf([0.0] * (8 * INTER))
+    si1_b, si1_p = make_bf16_buf([0.0] * INTER)
+    fns["glm52_moe_b1_w1_act_bf16"](8 * (INTER // 8) + INTER // 2, 1, 1, 0, ew1_p, 0, sw1_p, act_p, rex_p, i1_p, si1_p, INTER, HID)
+    gro_vals = [0]
+    rsrc_vals = []
+    for e in range(EXPS):
+        if e in rex_vals:
+            rsrc_vals.extend([0, 1, 2, 3])
+        gro_vals.append(len(rsrc_vals))
+    gro_b, gro_p = make_u32_buf(gro_vals)
+    rsrc_b, rsrc_p = make_u32_buf(rsrc_vals)
+    i4_b, i4_p = make_bf16_buf([0.0] * (len(rsrc_vals) * INTER))
+    fns["glm52_moe_exact_w1_act_bf16"](INTER // 4, EXPS, 1, 0, ew1_p, 0, act_p, gro_p, rsrc_p, i4_p, HID)
+    for sl, e in enumerate(rex_vals):
+        p0 = gro_vals[e]
+        assert list(i1_b[sl * INTER:(sl + 1) * INTER]) == list(i4_b[p0 * INTER:(p0 + 1) * INTER]), f"moe_w1 B1 vs B4 bit-invariance mismatch at slot {sl}"
+
+    ew2_b, ew2_p = make_bf16_buf([rng.gauss(0.0, 0.15) for _ in range(EXPS * HID * INTER)])
+    sw2_b, sw2_p = make_bf16_buf([rng.gauss(0.0, 0.15) for _ in range(HID * INTER)])
+    rwt_vals = [rng.uniform(0.05, 0.25) for _ in range(8)]
+    rwt_b, rwt_p = make_f32_buf(rwt_vals)
+    mo_b, mo_p = make_bf16_buf([0.0] * HID)
+    fns["glm52_moe_b1_w2_finalize_bf16"](HID // 16, 1, 1, 0, ew2_p, 0, sw2_p, i1_p, si1_p, rex_p, rwt_p, mo_p, HID)
+    i1_f, si1_f, ew2_f, sw2_f = read_bf16_buf(i1_b), read_bf16_buf(si1_b), read_bf16_buf(ew2_b), read_bf16_buf(sw2_b)
+    ref_mo = []
+    for o in range(HID):
+        acc = 0.0
+        for sl, e in enumerate(rex_vals):
+            d = sum(i1_f[sl * INTER + k] * ew2_f[(e * HID + o) * INTER + k] for k in range(INTER))
+            acc += bf16_u16_to_f32(f32_to_bf16_u16(d)) * rwt_vals[sl]
+        sd = sum(si1_f[k] * sw2_f[o * INTER + k] for k in range(INTER))
+        ref_mo.append(bf16_u16_to_f32(f32_to_bf16_u16(acc)) + bf16_u16_to_f32(f32_to_bf16_u16(sd)))
+    assert_close("glm52_moe_b1_w2_finalize_bf16", read_bf16_buf(mo_b), ref_mo, atol=2e-2, rtol=2e-2)
+
+    N_OUT, K_IN, NR = 128, 256, 3
+    ncells = N_OUT // 16
+    ktiles = K_IN // 32
+    wc_bytes = bytearray(2 * ktiles * ncells * 272)
+    for g in range(2):
+        for kt in range(ktiles):
+            for c in range(ncells):
+                b0 = ((g * ktiles + kt) * ncells + c) * 272
+                for i in range(256):
+                    wc_bytes[b0 + i] = rng.randint(0, 255)
+                for i in range(16):
+                    wc_bytes[b0 + 256 + i] = rng.randint(124, 128)
+    wc_b, wc_p = make_u8_buf(list(wc_bytes[:ktiles * ncells * 272]))
+    wb_b, wb_p = make_u8_buf(list(wc_bytes[ktiles * ncells * 272:]))
+    valid_e4 = [b for b in range(256) if (b & 0x7F) != 0x7F]
+    ac_b, ac_p = make_u8_buf([rng.choice(valid_e4) for _ in range(NR * K_IN)])
+    as_b, as_p = make_u8_buf([rng.randint(124, 128) for _ in range(NR * ktiles)])
+    gro2_b, gro2_p = make_u32_buf([0, 2, NR])
+    rst2_b, rst2_p = make_u32_buf([0, 2, 1])
+    ae2_b, ae2_p = make_u32_buf([2, 0, 1])
+    o_c1_b, o_c1_p = make_bf16_buf([0.0] * (NR * N_OUT))
+    o_c2_b, o_c2_p = make_bf16_buf([0.0] * (NR * N_OUT))
+    fns["d41_cell_mx_w13_c1s3"](2 * (N_OUT // 64), 1, 1, 0, wc_p, ac_p, as_p, 0, o_c1_p, gro2_p, rst2_p, ae2_p, NR, 0, wb_p, 1, 2, 128, K_IN, N_OUT)
+    fns["d41_cell_mx_w13_c2s2"](2 * (N_OUT // 128), 1, 1, 0, wc_p, ac_p, as_p, 0, o_c2_p, gro2_p, rst2_p, ae2_p, NR, 0, wb_p, 1, 2, 128, K_IN, N_OUT)
+    assert list(o_c1_b) == list(o_c2_b), "d41_cell_mx_w13_c1s3 (N=64) vs c2s2 (N=128) mismatch!"
+    ow2_b, ow2_p = make_bf16_buf([0.0] * (NR * N_OUT))
+    fns["d41_cell_mx_w2act_c1s3"](2 * (N_OUT // 64), 1, 1, 0, wc_p, ac_p, as_p, 0, ow2_p, gro2_p, 0, ae2_p, NR, 0, wb_p, 1, 2, 128, K_IN, N_OUT)
+    o_id_b, o_id_p = make_bf16_buf([0.0] * (NR * N_OUT))
+    rst_id_b, rst_id_p = make_u32_buf([0, 1, 2])
+    fns["d41_cell_mx_w13_c2s2"](2 * (N_OUT // 128), 1, 1, 0, wc_p, ac_p, as_p, 0, o_id_p, gro2_p, rst_id_p, ae2_p, NR, 0, wb_p, 1, 2, 128, K_IN, N_OUT)
+    assert list(ow2_b) == list(o_id_b), "d41_cell_mx_w2act_c1s3 (N=64) vs reference mismatch!"
+    print("  PASS wave5p GLM5.3/5.3-Flash (kvb, w1 ldg256, w2 prefetch) + DSV4.1 (N=64 cell_mx) CPU-exec")
+    return 7
+
+
+def _test_wave3_moe_odd_dim_ink2_and_sync():
+    _, w3fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_mma_fp8_128"]),
+        ("skl2/kernels/inkling2.skl2", ["ink2_moe_mxfp8_mma_w2_m16", "ink2_attn_res_f32", "ink2_kv1_gqa_rel_sink", "ink2_kv1_fa_prefill_tc"]),
+        ("skl2/kernels/minimax_m3.skl2", ["mm3_moe_nvfp4_mma_w2_m16"]),
+        ("skl2/kernels/moe_mma.skl2", ["g4_moe_mma_w2_16x64"]),
+        ("skl2/kernels/raon1.skl2", ["raon1_moe_mxfp8_mma_w2_m16", "raon1_ple_combine_256"]),
+        ("skl2/kernels/attention.skl2", ["qwen_gqa_direct_decode_gate_gen_512"]),
+    ])
+
+    a1_b, a1_p = make_bf16_buf([1.0] * 64)
+    w1_b, w1_p = make_u8_buf([0x38] * (3 * 64))
+    s1_b, s1_p = make_f32_buf([1.0] * 3)
+    gs_b, gs_p = make_f32_buf([1.0])
+    of_b, of_p = make_f32_buf([0.0] * 3)
+    ac_b, ac_p = make_bf16_buf([10.0, 10.0, 10.0])
+    w3fns["std_gemm_mma_fp8_128"](1, 1, 1, 0, w1_p, a1_p, 0, of_p, ac_p, s1_p, gs_p, 0, 0, 0, (3 * 64) >> 4, 3, 1, 1, 0, 1, 0, 64, 3, 3, 0)
+    assert list(of_b) == [64.0, 64.0, 64.0] and read_bf16_buf(ac_b) == [74.0, 74.0, 74.0]
+
+    m_odd, n_odd, k_odd = 2, 3, 128
+    act_b, act_p = make_bf16_buf([1.0] * (m_odd * k_odd))
+    gro_b, gro_p = make_u32_buf([0, m_odd])
+    rsrc_b, rsrc_p = make_u32_buf([0, 1])
+    w_mx8, w_mx8_p = make_u8_buf([0x38] * (n_odd * k_odd))
+    s_mx8, s_mx8_p = make_u8_buf([127] * (n_odd * (k_odd // 32)))
+    out_ink, out_ink_p = make_bf16_buf([-1000.0] * 8)
+    w3fns["ink2_moe_mxfp8_mma_w2_m16"](1, 1, 1, 0, w_mx8_p, s_mx8_p, w_mx8_p, s_mx8_p, act_p, out_ink_p, gro_p, rsrc_p, 1, k_odd, n_odd, 4.0, 25.0)
+    assert read_bf16_buf(out_ink) == [128.0] * 6 + [-1000.0, -1000.0]
+
+    out_r1, out_r1_p = make_bf16_buf([-1000.0] * 8)
+    w3fns["raon1_moe_mxfp8_mma_w2_m16"](1, 1, 1, 0, w_mx8_p, s_mx8_p, w_mx8_p, s_mx8_p, act_p, out_r1_p, gro_p, rsrc_p, 1, k_odd, n_odd, 1.0, 1.0)
+    assert read_bf16_buf(out_r1) == [128.0] * 6 + [-1000.0, -1000.0]
+
+    w_nv4, w_nv4_p = make_u8_buf([0x22] * (n_odd * (k_odd // 2)))
+    s_nv4 = [0, 0, 0x80, 0x3F] + [0x38] * (n_odd * (k_odd // 16))
+    s_nv4_b, s_nv4_p = make_u8_buf(s_nv4)
+    out_mm3, out_mm3_p = make_bf16_buf([-1000.0] * 8)
+    w3fns["mm3_moe_nvfp4_mma_w2_m16"](1, 1, 1, 0, w_nv4_p, s_nv4_p, w_nv4_p, s_nv4_p, act_p, out_mm3_p, gro_p, rsrc_p, 1, k_odd, n_odd, 1.0, 10.0)
+    assert read_bf16_buf(out_mm3) == [128.0] * 6 + [-1000.0, -1000.0]
+
+    k_g4 = 64
+    act_g4, act_g4_p = make_bf16_buf([1.0] * (m_odd * k_g4))
+    w_g4, w_g4_p = make_bf16_buf([1.0] * (n_odd * k_g4))
+    pfx_b, pfx_p = make_u32_buf([0, 1])
+    out_g4, out_g4_p = make_bf16_buf([-1000.0] * 8)
+    w3fns["g4_moe_mma_w2_16x64"](1, 1, 1, 3 * (16 + 64) * 128, w_g4_p, act_g4_p, gro_p, pfx_p, out_g4_p, 1, k_g4, n_odd, 0)
+    assert read_bf16_buf(out_g4) == [64.0] * 6 + [-1000.0, -1000.0]
+
+    nb, nq, h_ink = 20, 5, 64
+    bs_b, bs_p = make_f32_buf([1.0] * (nb * h_ink))
+    pt_b, pt_p = make_f32_buf([1.0] * h_ink)
+    qr_b, qr_p = make_f32_buf([0.25] * (nq * h_ink))
+    os_b, os_p = make_f32_buf([0.0] * (nq * h_ink))
+    w3fns["ink2_attn_res_f32"](1, 1, 1, 0, bs_p, pt_p, qr_p, os_p, 1, 1, h_ink, nb, nq, 1e-6, 1.0 / math.sqrt(h_ink))
+    assert max(abs(v - 1.0) for v in os_b) < 1e-3, f"ink2_attn_res_f32 overflow/non-convex: {list(os_b[:8])}"
+
+    kv_slots = 4
+    kv_buf = (ctypes.c_uint16 * (kv_slots * 256))(*([f32_to_bf16_u16(((s + 1) * 0.25) if (i % 7 == 0) else 0.1) for s in range(kv_slots) for i in range(256)]))
+    ptbl_b, ptbl_p = make_u32_buf([0])
+    kv_view = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIIII", kv_view, 0, ctypes.addressof(kv_buf), ptbl_p, 1, 1, 1, 64, kv_slots * 512, 0, 0)
+    q_ink, q_ink_p = make_bf16_buf([0.5] * (3 * 128))
+    rel_ink, rel_ink_p = make_bf16_buf([0.5] * (3 * 16))
+    rproj_ink, rproj_ink_p = make_f32_buf([float(d + 1) * 0.05 for d in range(16 * 16)])
+    sk_ink, sk_ink_p = make_bf16_buf([-2.0] * 3)
+    gt_ink, gt_ink_p = make_bf16_buf([0.5] * (3 * 128))
+    seq_b, seq_p = make_u32_buf([0])
+    clen_b, clen_p = make_u32_buf([kv_slots])
+    rpos_ff, rpos_ff_p = make_u32_buf([0xFFFFFFFF])
+    rpos_ex, rpos_ex_p = make_u32_buf([kv_slots - 1])
+    o_ff, o_ff_p = make_bf16_buf([0.0] * (3 * 128))
+    o_ex, o_ex_p = make_bf16_buf([0.0] * (3 * 128))
+    w3fns["ink2_kv1_gqa_rel_sink"](1, 1, 1, 0, ctypes.byref(kv_view), q_ink_p, rel_ink_p, rproj_ink_p, sk_ink_p, gt_ink_p, seq_p, clen_p, rpos_ff_p, o_ff_p, 1, 0, 16, 0.125)
+    w3fns["ink2_kv1_gqa_rel_sink"](1, 1, 1, 0, ctypes.byref(kv_view), q_ink_p, rel_ink_p, rproj_ink_p, sk_ink_p, gt_ink_p, seq_p, clen_p, rpos_ex_p, o_ex_p, 1, 0, 16, 0.125)
+    assert list(o_ff) == list(o_ex) and any(v != 0 for v in o_ff)
+
+    ofa_ff, ofa_ff_p = make_bf16_buf([0.0] * (3 * 128))
+    ofa_ex, ofa_ex_p = make_bf16_buf([0.0] * (3 * 128))
+    w3fns["ink2_kv1_fa_prefill_tc"](3, 1, 1, 0, ctypes.byref(kv_view), q_ink_p, rel_ink_p, rproj_ink_p, sk_ink_p, gt_ink_p, seq_p, clen_p, rpos_ff_p, ofa_ff_p, 1, 0, 16, 0.125)
+    w3fns["ink2_kv1_fa_prefill_tc"](3, 1, 1, 0, ctypes.byref(kv_view), q_ink_p, rel_ink_p, rproj_ink_p, sk_ink_p, gt_ink_p, seq_p, clen_p, rpos_ex_p, ofa_ex_p, 1, 0, 16, 0.125)
+    assert list(ofa_ff) == list(ofa_ex) and any(v != 0 for v in ofa_ff)
+
+    ple_d = 64
+    pr_b, pr_p = make_bf16_buf([2.0] * ple_d)
+    tb_b, tb_p = make_bf16_buf([1.0] * ple_d)
+    nw_b, nw_p = make_bf16_buf([1.0] * ple_d)
+    po_b, po_p = make_bf16_buf([-99.0] * (ple_d + 8))
+    w3fns["raon1_ple_combine_256"](1, 1, 1, 0, pr_p, tb_p, nw_p, po_p, 1, 1, ple_d, 1e-6, 1.0)
+    po_f = read_bf16_buf(po_b)
+    assert all(abs(v - 2.0 * 0.70710678) < 2e-2 for v in po_f[:ple_d]) and po_f[ple_d:] == [-99.0] * 8
+
+    q_sl = 8
+    q_kv_buf = (ctypes.c_uint16 * (q_sl * 512))(*([f32_to_bf16_u16(1.0 if s >= 6 else 0.0) for s in range(q_sl) for _ in range(512)]))
+    q_kv_view = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIIII", q_kv_view, 0, ctypes.addressof(q_kv_buf), ptbl_p, 1, 1, 1, 64, q_sl * 1024, 0, 0)
+    qq_b, qq_p = make_bf16_buf([0.5] * (6 * 256))
+    qa_b, qa_p = make_bf16_buf([0.0] * (12 * 256))
+    qcl_b, qcl_p = make_u32_buf([q_sl])
+    qmo_b, qmo_p = make_bf16_buf([-5.0] * (6 * 256))
+    w3fns["qwen_gqa_direct_decode_gate_gen_512"](1, 1, 1, 0, ctypes.byref(q_kv_view), qq_p, qa_p, seq_p, qcl_p, 0, 0.125, qmo_p, 1, 6, 1, 384)
+    qmo_f = read_bf16_buf(qmo_b)
+    assert max(abs(v) for v in qmo_f) > 0.1, f"qwen_gqa_direct_decode_gate_gen_512 dropped staged KV slots 6..7: {qmo_f[:8]}"
+
+    print("  PASS wave3 MoE odd-dim pair guards, accum_bf16+out_f32, Inkling2 SMEM/row_pos, and CTA-uniform barrier fixes")
+    return 9
 
 
 if __name__ == "__main__":

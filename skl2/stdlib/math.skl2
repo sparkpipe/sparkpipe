@@ -238,7 +238,7 @@
 }
 @export macro route_f32_sort_key(val_f, out_key) {
     reg u32 b = f32_as_u32(val_f);
-    if ((b & 0x7F800000) == 0x7F800000) { out_key = 0; } else { out_key = b ^ (((b >> 31) != 0) ? 0xFFFFFFFF : 0x80000000); }
+    if ((b & 0x7FFFFFFF) > 0x7F800000) { out_key = 0; } else { out_key = b ^ (((b >> 31) != 0) ? 0xFFFFFFFF : 0x80000000); }
 }
 @export macro u32_argmax_step(ck, ci, bk, bi) { reg u32 _s_ci = ci; reg u32 _s_ck = ck; if (_s_ck > bk) { bk = _s_ck; bi = _s_ci; } else if (_s_ck == bk) { if (_s_ci > bi) { bk = _s_ck; bi = _s_ci; } } }
 @export macro warp_argmax_u32(bk, bi) {
@@ -644,7 +644,7 @@
     reg u32 own_ok_ = (IS_ALL == 1 || own_ == rk_) ? 1 : 0;
     if (own_ok_ != 0 && seq < seqc_ && pos < kctx_ && loc_ >= kb_ && loc_ < ke_) {
         reg u32 off_ = ldg32_persist(ptr_add(param_u64(view, 88), seq, 4)); reg u64 base_ = param_u64(view, 72);
-        if constexpr (IS_ALL == 1) { reg u64 rs_ = param_u64(view, 80); base_ = ptr_add(base_, own_, rs_[0]); }
+        if constexpr (IS_ALL == 1) { reg u64 rs_ = param_u64(view, 80); base_ = ptr_add(base_, own_, rs_); }
         out_addr = ptr_add(base_, off_ + loc_ - kb_, slot_bytes); out_ok = 1;
     } else {
         reg u32 page_ = 0; reg u32 rem_ = 0; u32_divmod(pos, page_slots, page_, rem_); reg u32 ec_ = (own_ok_ == 0) ? 10 : ((seq >= seqc_) ? 2 : 3);
@@ -865,4 +865,9 @@
     reg f32 _tr = (_ph - _kf) + fma(fpos, _tl, _pe);
     reg f32 _ang = fma(_tr, 6.2831854820251465f, _tr * -1.7484555314695172e-7f);
     sincos_exact_f32(_ang, out_sin, out_cos);
+}
+@export macro store_bf16_pair_col(out_ptr, r, col, output_dim, v0, v1) {
+    reg f32 a_ = v0; reg f32 b_ = v1; reg u64 dst_ = ptr_add(ptr_add(out_ptr, r, output_dim << 1), col, 2);
+    if (col + 1 < output_dim && (dst_[0] & 3) == 0) { stg32(dst_, pack_bf16x2(a_, b_)); }
+    else { stg16(dst_, f32_to_bf16(a_)); if (col + 1 < output_dim) { stg16(ptr_add(dst_, 1, 2), f32_to_bf16(b_)); } }
 }

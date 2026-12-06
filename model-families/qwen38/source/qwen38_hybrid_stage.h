@@ -81,7 +81,8 @@ static inline uint32_t QwenExact(const SparkStageRunnerStep *step) { return step
 
 static inline uint32_t QwenHybridGatherParts(uint32_t ranks, uint32_t width, uint32_t limit)
 {
-	uint32_t parts = ranks == 1u ? 1u : (width + limit - 1u) / limit;
+	if ( ranks <= 1u || width == 0u || limit == 0u ) return 1u;
+	uint32_t parts = (uint32_t)(((uint64_t)width + limit - 1u) / limit);
 	while ( width % parts != 0u ) ++parts;
 	return parts;
 }
@@ -1192,10 +1193,16 @@ static inline SparkStatus QwenPrepareFn(void *model, const SparkStageRunnerConfi
 #ifdef DEBUG
 	if ( c->dump_env && getenv(c->dump_env) )
 	{
+		const uint64_t mr = QwenBaseC(s)->max_rows, row_el = (uint64_t)QwenResidual(c) + c->hidden;
+		if ( mr > SIZE_MAX / sizeof(uint32_t) || row_el > (SIZE_MAX / sizeof(uint16_t)) / (mr != 0u ? mr : 1u) ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		s->dump = fopen(getenv(c->dump_env), "wb");
-		s->dump_rows = (uint16_t *)malloc((size_t)QwenBaseC(s)->max_rows * (QwenResidual(c) + c->hidden) * sizeof(uint16_t));
-		s->dump_positions = (uint32_t *)malloc((size_t)QwenBaseC(s)->max_rows * sizeof(uint32_t));
-		if ( !s->dump || !s->dump_rows || !s->dump_positions ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		s->dump_rows = (uint16_t *)malloc((size_t)(mr * row_el) * sizeof(uint16_t));
+		s->dump_positions = (uint32_t *)malloc((size_t)mr * sizeof(uint32_t));
+		if ( !s->dump || !s->dump_rows || !s->dump_positions ) {
+			if ( s->dump ) { fclose(s->dump); s->dump = 0; }
+			free(s->dump_rows); s->dump_rows = 0; free(s->dump_positions); s->dump_positions = 0;
+			SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+		}
 		fprintf(stderr, "%s: this rank dumps every layer's residual and sublayer output to %s (debug; graphs off)\n", c->tag, getenv(c->dump_env));
 	}
 #endif

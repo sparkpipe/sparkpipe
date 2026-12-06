@@ -81,12 +81,13 @@ macro idx_k3_q_loop(weight, activation, out_a, seq_of_row, ctx_len, positions, r
     reg u32 chunks = hidden >> 3; reg u64 w0 = ptr_add(weight, col0 * chunks, 16); reg u64 w1 = ptr_add(w0, chunks, 16);
     for (reg u32 r_base = 0; r_base < rows; r_base += 8) {
         if (tid == 0) { idx_qk_compact_rows(0, seq_of_row, ctx_len, positions, r_base, (rows - r_base < 8) ? (rows - r_base) : 8, 0, 1, limit, s_rows, s_cnt); } barrier(); reg u32 cnt = lds32(s_cnt, 0); reg f32 a0[8]; reg f32 a1[8];
-        if (cnt != 0) { bf16_exact_2col_rows8(cnt, s_rows, activation, w0, w1, chunks, lane, a0, a1); } else { unroll (r = 0..8) { a0[r] = 0.0f; a1[r] = 0.0f; } } idx_exact_skip_store(2, cnt, s_rows, 0, col0, n_dim, 0, out_a, out_a, lane, a0, a1); if (r_base + 8 < rows) { barrier(); }
+        if (cnt != 0 && col0 < n_dim) { bf16_exact_2col_rows8(cnt, s_rows, activation, w0, w1, chunks, lane, a0, a1); idx_exact_skip_store(2, cnt, s_rows, 0, col0, n_dim, 0, out_a, out_a, lane, a0, a1); }
+        if (r_base + 8 < rows) { barrier(); }
     }
 }
 @pdl @concept(linear) template kernel[THREADS, REGS] index_exact_skip_tpl<MODE, IS_FP8, THREADS, REGS>(global u32* weight, if (IS_FP8 != 0) global u8* scale, global u32* activation, global u32* out_a, if (MODE == 0) global u32* out_b, global u32* seq_of_row, global u32* ctx_len, global u32* positions, u32 rows, u32 hidden, u32 n_dim, if (MODE == 0) u32 k_dim, if (MODE == 0) u32 index_ratio, u32 limit) {
     shared u32 s_rows[8]; shared u32 s_cnt[1]; acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 col0 = (MODE == 1) ? ctaid_x() : (((ctaid_x() << 2) + wid) << 1); reg u32 total_n = (MODE == 0) ? (n_dim + k_dim) : n_dim;
-    if constexpr (MODE == 3) { if (col0 >= n_dim) { preexit(); return; } idx_k3_q_loop(weight, activation, out_a, seq_of_row, ctx_len, positions, rows, hidden, n_dim, limit, col0, tid, lane, s_rows, s_cnt); } else {
+    if constexpr (MODE == 3) { if ((ctaid_x() << 3) >= n_dim) { preexit(); return; } idx_k3_q_loop(weight, activation, out_a, seq_of_row, ctx_len, positions, rows, hidden, n_dim, limit, col0, tid, lane, s_rows, s_cnt); } else {
         reg u32 row_base = ctaid_y() << 3; reg u32 cnt = (row_base < rows) ? ((rows - row_base < 8) ? (rows - row_base) : 8) : 0; reg u32 is_k = (MODE == 0 && (ctaid_x() << 3) >= n_dim) ? 1 : 0; if (tid == 0) { idx_qk_compact_rows((MODE == 0) ? 1 : 0, seq_of_row, ctx_len, positions, row_base, cnt, is_k, (MODE == 0) ? index_ratio : 1, limit, s_rows, s_cnt); }
         barrier(); reg u32 act_cnt = lds32(s_cnt, 0); if (act_cnt == 0 || col0 >= total_n) { preexit(); return; } reg f32 a0[8]; reg f32 a1[8]; idx_exact_skip_run(MODE, IS_FP8, act_cnt, s_rows, activation, weight, (IS_FP8 != 0) ? scale : weight, col0, hidden, lane, a0, a1);
         idx_exact_skip_store(MODE, act_cnt, s_rows, is_k, col0, n_dim, (MODE == 0) ? k_dim : 0, out_a, (MODE == 0) ? out_b : out_a, lane, a0, a1);
@@ -409,8 +410,10 @@ macro glm52_idx_validate_view(index_view, index_query, head_weight, seq_of_row, 
 }
 macro glm52_idx_score_tile(HEAD_TILES, USE_SMEM_Q, s_q, index_view, qbase, wt, seq, deg, rk, gr, fk, soff, first, limit, bound, grp, pr, qk_scale, scores, row, score_stride) {
     reg u32 key = first + grp; reg u64 kslot = 0; reg u32 kok = 0; if (key < limit) { reg u32 sem = 0; kv_shard_local_pos(deg, rk, gr, key, sem); kv_shard_slot_addr(index_view, seq, (sem >= fk) ? (sem + soff) : sem, 256, kslot, kok); } reg f32x4 acc[HEAD_TILES]; unroll (ht = 0..HEAD_TILES) { acc[ht] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+    reg u32 kb0[8]; reg u32 kb1[8];
+    unroll (st = 0..8) { kb0[st] = 0; kb1[st] = 0; if (kok != 0) { kb0[st] = ldg32_stream(ptr_add(kslot, (st << 4) + (pr << 1), 2)); kb1[st] = ldg32_stream(ptr_add(kslot, (st << 4) + (pr << 1) + 8, 2)); } }
     unroll (st = 0..8) {
-        reg u32 b0 = 0; reg u32 b1 = 0; if (kok != 0) { b0 = ldg32_persist(ptr_add(kslot, (st << 4) + (pr << 1), 2)); b1 = ldg32_persist(ptr_add(kslot, (st << 4) + (pr << 1) + 8, 2)); } reg u32x2 bv = pack_u32x2(b0, b1);
+        reg u32x2 bv = pack_u32x2(kb0[st], kb1[st]);
         unroll (ht = 0..HEAD_TILES) { if constexpr (USE_SMEM_Q == 1) { reg u32 top = (((ht << 4) + grp) << 6) + (st << 3) + pr; reg u32 bot = top + 512; acc[ht] = hmma16816_bf16(pack_u32x4(lds32(s_q, top), lds32(s_q, bot), lds32(s_q, top + 4), lds32(s_q, bot + 4)), bv, acc[ht]); } else { reg u64 top = ptr_add(qbase, ((ht << 4) + grp) * 128 + (st << 4) + (pr << 1), 2); reg u64 bot = ptr_add(top, 1024, 2); acc[ht] = hmma16816_bf16(pack_u32x4(ldg32_persist(top), ldg32_persist(bot), ldg32_persist(ptr_add(top, 8, 2)), ldg32_persist(ptr_add(bot, 8, 2))), bv, acc[ht]); } }
     }
     reg f32 lo = 0.0f; reg f32 hi = 0.0f; unroll (ht = 0..HEAD_TILES) { lo = fma(wt[ht * 2 + 1], maxf(acc[ht][2], 0.0f), fma(wt[ht * 2], maxf(acc[ht][0], 0.0f), lo)); hi = fma(wt[ht * 2 + 1], maxf(acc[ht][3], 0.0f), fma(wt[ht * 2], maxf(acc[ht][1], 0.0f), hi)); } unroll (sh = 0..3) { lo = lo + shfl_xor(lo, 4 << sh); hi = hi + shfl_xor(hi, 4 << sh); }
