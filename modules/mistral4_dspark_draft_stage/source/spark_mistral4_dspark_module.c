@@ -60,7 +60,7 @@ typedef struct M4dState
 	M4dLayer layers[M4D_LAYERS];
 	M4dDraft *host_draft, *draft;
 	M4dPicks *host_picks, *picks;
-	uint64_t *ingest_ring_ptr;
+	uint64_t *host_ingest_ring_ptr, *ingest_ring_ptr;
 	uint16_t *host_taps, *taps, *main_raw, *main_norm, *kv_raw, *rings;
 	uint32_t *host_positions, *positions, *cands;
 	uint16_t *x, *normed, *q_raw, *q_abs, *attn_lat, *attn_v, *proj, *gate, *up, *act, *logits, *rnn_z;
@@ -83,7 +83,7 @@ static SparkStatus M4dClose(void *o)
 		st->positions, st->cands, st->x, st->normed, st->q_raw, st->q_abs, st->attn_lat, st->attn_v, st->proj,
 		st->gate, st->up, st->act, st->logits, st->rnn_z, st->rnn_proj_f32, st->rnn_state, st->rnn_vec, st->mrow
 	};
-	void *const host[] = { st->host_draft, st->host_picks, st->host_taps, st->host_positions };
+	void *const host[] = { st->host_draft, st->host_picks, st->host_ingest_ring_ptr, st->host_taps, st->host_positions };
 	DsparkFreeDeviceBuffers(dev, (uint32_t)(sizeof(dev) / sizeof(dev[0])));
 	DsparkFreeHostBuffers(host, (uint32_t)(sizeof(host) / sizeof(host[0])));
 	if ( st->stream != 0 ) (void)SparkGpuStreamDestroy(st->stream);
@@ -165,7 +165,7 @@ static SparkStatus M4dInit(void *o, const SparkDrafterModuleLane *lane)
 	if ( s != SPARK_STATUS_OK ) return s;
 	if ( !DsparkRingPoolInit(&st->ring, M4D_WINDOW, M4D_SEQ_MAX, lane->context_bytes, M4D_RING_ELEMS, &st->rings) ||
 		SparkGpuDeviceGetAttribute(&mps, SPARK_GPU_ATTRIBUTE_MULTIPROCESSOR_COUNT, 0) != SPARK_GPU_SUCCESS ||
-		!DSPARK_HOST(st->host_draft, 1u) || !DSPARK_HOST(st->host_picks, 1u) ||
+		!DSPARK_HOST(st->host_draft, 1u) || !DSPARK_HOST(st->host_picks, 1u) || !DSPARK_HOST(st->host_ingest_ring_ptr, 1u) ||
 		!DSPARK_HOST(st->host_taps, (size_t)M4D_INGEST_ROWS * M4D_TAP_WIDTH) || !DSPARK_HOST(st->host_positions, M4D_INGEST_ROWS) ||
 		!DSPARK_DEVICE(st->draft, 1u) || !DSPARK_DEVICE(st->picks, 1u) || !DSPARK_DEVICE(st->ingest_ring_ptr, 1u) ||
 		!DSPARK_DEVICE(st->taps, (uint64_t)M4D_INGEST_ROWS * M4D_TAP_WIDTH) || !DSPARK_DEVICE(st->positions, M4D_INGEST_ROWS) ||
@@ -197,24 +197,21 @@ static SparkStatus M4dOpen(const SparkDrafterModuleLane *lane, void **state_out,
 static SparkStatus M4dIngestRows(DsparkRingSequence *seq, uint32_t part, void *ctx)
 {
 	M4dState *st = (M4dState *)ctx;
-	const uint64_t ptr_u64 = (uint64_t)(uintptr_t)seq->cache;
-	if ( SparkGpuMemcpyAsync(st->ingest_ring_ptr, &ptr_u64, sizeof(ptr_u64), SPARK_GPU_COPY_HOST_TO_DEVICE, st->stream) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	SparkStatus s = DsparkGemm(st->target_proj, st->taps, st->main_raw, part, M4D_TAP_WIDTH, M4D_HIDDEN, st->multiprocessors, st->stream);
-	if ( s != SPARK_STATUS_OK ) return s;
-	if ( DsparkLaunchRmsBf16(false, st->main_raw, st->target_norm, st->main_norm, part, M4D_HIDDEN, st->epsilon, st->stream) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	for ( uint32_t l = 0u; l < M4D_LAYERS; ++l )
+	*st->host_ingest_ring_ptr = (uint64_t)(uintptr_t)seq->cache;
+	SparkStatus s = SparkGpuMemcpyAsync(st->ingest_ring_ptr, st->host_ingest_ring_ptr, sizeof(uint64_t), SPARK_GPU_COPY_HOST_TO_DEVICE, st->stream) == SPARK_GPU_SUCCESS
+		? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
+	if ( s == SPARK_STATUS_OK ) s = DsparkGemm(st->target_proj, st->taps, st->main_raw, part, M4D_TAP_WIDTH, M4D_HIDDEN, st->multiprocessors, st->stream);
+	if ( s == SPARK_STATUS_OK && DsparkLaunchRmsBf16(false, st->main_raw, st->target_norm, st->main_norm, part, M4D_HIDDEN, st->epsilon, st->stream) != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
+	for ( uint32_t l = 0u; l < M4D_LAYERS && s == SPARK_STATUS_OK; ++l )
 	{
 		const M4dLayer *L = &st->layers[l];
-		if ( (s = DsparkGemm(L->wkv_a, st->main_norm, st->kv_raw, part, M4D_HIDDEN, M4D_SLOT, st->multiprocessors, st->stream)) != SPARK_STATUS_OK )
-			return s;
-		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_m4_kv_ring_store_256, part, 1u, DSPARK_THREADS, 0u, st->stream,
+		s = DsparkGemm(L->wkv_a, st->main_norm, st->kv_raw, part, M4D_HIDDEN, M4D_SLOT, st->multiprocessors, st->stream);
+		if ( s == SPARK_STATUS_OK && DSPARK_DRAFTERS(DRAFTERSSKL2_draft_m4_kv_ring_store_256, part, 1u, DSPARK_THREADS, 0u, st->stream,
 				DA_P(st->kv_raw), DA_P(L->kv_a_norm), DA_P(st->inv_freq), DA_P(st->positions), DA_P(st->ingest_ring_ptr), DA_P(0),
-				DA_U64((uint64_t)l * M4D_LAYER_RING), DA_U32(part), DA_U32(M4D_WINDOW), DA_U32(1u), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+				DA_U64((uint64_t)l * M4D_LAYER_RING), DA_U32(part), DA_U32(M4D_WINDOW), DA_U32(1u), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
 	}
-	return SPARK_STATUS_OK;
+	if ( s == SPARK_STATUS_OK && SparkGpuGetLastError() != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
+	return DsparkSettle(st->stream, s);
 }
 
 static SparkStatus M4dIngest(void *o, const SparkTapStreamReaderFrame *fr)

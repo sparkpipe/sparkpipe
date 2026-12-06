@@ -227,7 +227,8 @@ def main():
     fns["step5_kv_store_192"](n_tok, 1, 1, 0, kv_blob_p, all_k_p, all_v_p, seq_all_p, pos_all_p, n_tok, kvh, page_slots, slot_bytes)
 
     ring_b, ring_p = make_bf16_buf([0.0] * (window * kvh * 2 * hd))
-    fns["step5_kv_ring_store_192"](n_tok, 1, 1, 0, ring_p, all_k_p, all_v_p, seq_all_p, pos_all_p, n_tok, kvh, window)
+    rtag_b, rtag_p = make_u32_buf([0] * window)
+    fns["step5_kv_ring_store_192"](n_tok, 1, 1, 0, ring_p, rtag_p, all_k_p, all_v_p, seq_all_p, pos_all_p, n_tok, kvh, window)
 
     q_dec_b, q_dec_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(2 * qh * hd)])
     g_dec_b, g_dec_p = make_bf16_buf([rng.uniform(-2.0, 2.0) for _ in range(2 * qh)])
@@ -262,7 +263,7 @@ def main():
     r_seq_b, r_seq_p = make_u32_buf([0])
     r_pos_b, r_pos_p = make_u32_buf([n_tok - 1])
     out_ring_b, out_ring_p = make_bf16_buf([0.0] * (qh * hd))
-    fns["step5_ring_swa_attn_192"](1, qh, 1, 0, ring_p, q_dec_p, g_dec_p, r_seq_p, d_ctx_p, r_pos_p, out_ring_p, 1, qh, kvh, window, qk_scale)
+    fns["step5_ring_swa_attn_192"](1, qh, 1, 0, ring_p, rtag_p, q_dec_p, g_dec_p, r_seq_p, d_ctx_p, r_pos_p, out_ring_p, 1, qh, kvh, window, qk_scale)
     exp_ring = []
     st = n_tok - window
     for h in range(qh):
@@ -275,6 +276,22 @@ def main():
             acc = sum(ws[i] * all_v[((st + i) * kvh + kvh_i) * hd + d] for i in range(window))
             exp_ring.append(rbf16(acc * sg))
     assert_close("step5_ring_swa_attn_192", read_bf16_buf(out_ring_b), exp_ring, atol=3e-2, rtol=3e-2)
+
+    # Ring SWA tag-gating check: unpopulated slots (tag == 0) must be skipped instead of diluting softmax
+    sparse_ring_b, sparse_ring_p = make_bf16_buf([0.0] * (window * kvh * 2 * hd))
+    sparse_tag_b, sparse_tag_p = make_u32_buf([0] * window)
+    last_k_b, last_k_p = make_bf16_buf(all_k[(n_tok - 1) * kvh * hd:n_tok * kvh * hd])
+    last_v_b, last_v_p = make_bf16_buf(all_v[(n_tok - 1) * kvh * hd:n_tok * kvh * hd])
+    fns["step5_kv_ring_store_192"](1, 1, 1, 0, sparse_ring_p, sparse_tag_p, last_k_p, last_v_p, r_seq_p, r_pos_p, 1, kvh, window)
+    out_sparse_b, out_sparse_p = make_bf16_buf([0.0] * (qh * hd))
+    fns["step5_ring_swa_attn_192"](1, qh, 1, 0, sparse_ring_p, sparse_tag_p, q_dec_p, g_dec_p, r_seq_p, d_ctx_p, r_pos_p, out_sparse_p, 1, qh, kvh, window, qk_scale)
+    exp_sparse = []
+    for h in range(qh):
+        kvh_i = h // (qh // kvh)
+        sg = sigmoid(g_dec[h])
+        for d in range(hd):
+            exp_sparse.append(rbf16(all_v[((n_tok - 1) * kvh + kvh_i) * hd + d] * sg))
+    assert_close("step5_ring_swa_attn_192(tag-gated)", read_bf16_buf(out_sparse_b), exp_sparse, atol=3e-2, rtol=3e-2)
 
     # Standalone headwise gate
     gw_out_b, gw_out_p = make_bf16_buf([0.0] * (2 * qh * hd))
