@@ -656,6 +656,7 @@ def main():
                 assert list(o_b) == exp, f"{kn} mismatch at n={n_trip}"
     checked += _test_wave5j_qmma_and_collective()
     checked += _test_wave2_nan_strides_tails_and_alignment()
+    checked += _test_wave5p_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -919,6 +920,102 @@ def _test_wave2_nan_strides_tails_and_alignment():
 
     print("  PASS wave2 FP8->BF16 NaN, group_row_offset, odd-octet/odd-hidden/odd-N tails, WQE barrier, +Inf sort key & u64 strides")
     return 10
+
+
+def _test_wave5p_kernels():
+    rng = random.Random(5071)
+    _, fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/linear.skl2", ["glm52_kv_b_value_b1_gate_32", "glm52_kv_b_value_chain_r4"]),
+        ("skl2/kernels/moe_mma.skl2", ["glm52_moe_b1_w1_act_bf16", "glm52_moe_exact_w1_act_bf16", "glm52_moe_b1_w2_finalize_bf16", "g5n_moe_b1_w2_finalize_fp8"]),
+        ("skl2/kernels/mxfp_gemm.skl2", ["d41_cell_mx_w13_c1s3", "d41_cell_mx_w13_c2s2", "d41_cell_mx_w2act_c1s3"]),
+    ])
+
+    H, D_IN, D_OUT = 2, 128, 32
+    lat_b, lat_p = make_bf16_buf([rng.gauss(0.0, 0.3) for _ in range(4 * H * D_IN)])
+    kv_b, kv_p = make_bf16_buf([rng.gauss(0.0, 0.2) for _ in range(H * D_OUT * D_IN)])
+    q_b, q_p = make_bf16_buf([0.0] * (4 * H * D_OUT))
+    ob1_b, ob1_p = make_bf16_buf([0.0] * (H * D_OUT))
+    ob4_b, ob4_p = make_bf16_buf([0.0] * (4 * H * D_OUT))
+    fns["glm52_kv_b_value_b1_gate_32"](D_OUT // 16, H, 1, 0, lat_p, kv_p, q_p, ob1_p, D_IN, D_OUT, D_OUT, 0, 0)
+    fns["glm52_kv_b_value_chain_r4"](D_OUT // 16, H, 1, 0, lat_p, kv_p, q_p, ob4_p, H, 4, D_IN, D_OUT, D_OUT, 0, 0)
+    assert list(ob1_b) == list(ob4_b[:H * D_OUT]), "glm52_kv_b_value B1 vs R4 bit-invariance mismatch"
+    lat_f, kv_f = read_bf16_buf(lat_b), read_bf16_buf(kv_b)
+    ref_v = [sum(lat_f[h * D_IN + k] * kv_f[(h * D_OUT + o) * D_IN + k] for k in range(D_IN)) for h in range(H) for o in range(D_OUT)]
+    assert_close("glm52_kv_b_value_b1_gate_32(has_gate=0)", read_bf16_buf(ob1_b), ref_v, atol=2e-2, rtol=2e-2)
+
+    HID, INTER, EXPS = 512, 128, 12
+    act_b, act_p = make_bf16_buf([rng.gauss(0.0, 0.25) for _ in range(4 * HID)])
+    ew1_b, ew1_p = make_bf16_buf([rng.gauss(0.0, 0.15) for _ in range(EXPS * 2 * INTER * HID)])
+    sw1_b, sw1_p = make_bf16_buf([rng.gauss(0.0, 0.15) for _ in range(2 * INTER * HID)])
+    rex_vals = [0, 2, 3, 5, 7, 8, 9, 11]
+    rex_b, rex_p = make_u32_buf(rex_vals)
+    i1_b, i1_p = make_bf16_buf([0.0] * (8 * INTER))
+    si1_b, si1_p = make_bf16_buf([0.0] * INTER)
+    fns["glm52_moe_b1_w1_act_bf16"](8 * (INTER // 8) + INTER // 2, 1, 1, 0, ew1_p, 0, sw1_p, act_p, rex_p, i1_p, si1_p, INTER, HID)
+    gro_vals = [0]
+    rsrc_vals = []
+    for e in range(EXPS):
+        if e in rex_vals:
+            rsrc_vals.extend([0, 1, 2, 3])
+        gro_vals.append(len(rsrc_vals))
+    gro_b, gro_p = make_u32_buf(gro_vals)
+    rsrc_b, rsrc_p = make_u32_buf(rsrc_vals)
+    i4_b, i4_p = make_bf16_buf([0.0] * (len(rsrc_vals) * INTER))
+    fns["glm52_moe_exact_w1_act_bf16"](INTER // 4, EXPS, 1, 0, ew1_p, 0, act_p, gro_p, rsrc_p, i4_p, HID)
+    for sl, e in enumerate(rex_vals):
+        p0 = gro_vals[e]
+        assert list(i1_b[sl * INTER:(sl + 1) * INTER]) == list(i4_b[p0 * INTER:(p0 + 1) * INTER]), f"moe_w1 B1 vs B4 bit-invariance mismatch at slot {sl}"
+
+    ew2_b, ew2_p = make_bf16_buf([rng.gauss(0.0, 0.15) for _ in range(EXPS * HID * INTER)])
+    sw2_b, sw2_p = make_bf16_buf([rng.gauss(0.0, 0.15) for _ in range(HID * INTER)])
+    rwt_vals = [rng.uniform(0.05, 0.25) for _ in range(8)]
+    rwt_b, rwt_p = make_f32_buf(rwt_vals)
+    mo_b, mo_p = make_bf16_buf([0.0] * HID)
+    fns["glm52_moe_b1_w2_finalize_bf16"](HID // 16, 1, 1, 0, ew2_p, 0, sw2_p, i1_p, si1_p, rex_p, rwt_p, mo_p, HID)
+    i1_f, si1_f, ew2_f, sw2_f = read_bf16_buf(i1_b), read_bf16_buf(si1_b), read_bf16_buf(ew2_b), read_bf16_buf(sw2_b)
+    ref_mo = []
+    for o in range(HID):
+        acc = 0.0
+        for sl, e in enumerate(rex_vals):
+            d = sum(i1_f[sl * INTER + k] * ew2_f[(e * HID + o) * INTER + k] for k in range(INTER))
+            acc += bf16_u16_to_f32(f32_to_bf16_u16(d)) * rwt_vals[sl]
+        sd = sum(si1_f[k] * sw2_f[o * INTER + k] for k in range(INTER))
+        ref_mo.append(bf16_u16_to_f32(f32_to_bf16_u16(acc)) + bf16_u16_to_f32(f32_to_bf16_u16(sd)))
+    assert_close("glm52_moe_b1_w2_finalize_bf16", read_bf16_buf(mo_b), ref_mo, atol=2e-2, rtol=2e-2)
+
+    N_OUT, K_IN, NR = 128, 256, 3
+    ncells = N_OUT // 16
+    ktiles = K_IN // 32
+    wc_bytes = bytearray(2 * ktiles * ncells * 272)
+    for g in range(2):
+        for kt in range(ktiles):
+            for c in range(ncells):
+                b0 = ((g * ktiles + kt) * ncells + c) * 272
+                for i in range(256):
+                    wc_bytes[b0 + i] = rng.randint(0, 255)
+                for i in range(16):
+                    wc_bytes[b0 + 256 + i] = rng.randint(124, 128)
+    wc_b, wc_p = make_u8_buf(list(wc_bytes[:ktiles * ncells * 272]))
+    wb_b, wb_p = make_u8_buf(list(wc_bytes[ktiles * ncells * 272:]))
+    valid_e4 = [b for b in range(256) if (b & 0x7F) != 0x7F]
+    ac_b, ac_p = make_u8_buf([rng.choice(valid_e4) for _ in range(NR * K_IN)])
+    as_b, as_p = make_u8_buf([rng.randint(124, 128) for _ in range(NR * ktiles)])
+    gro2_b, gro2_p = make_u32_buf([0, 2, NR])
+    rst2_b, rst2_p = make_u32_buf([0, 2, 1])
+    ae2_b, ae2_p = make_u32_buf([2, 0, 1])
+    o_c1_b, o_c1_p = make_bf16_buf([0.0] * (NR * N_OUT))
+    o_c2_b, o_c2_p = make_bf16_buf([0.0] * (NR * N_OUT))
+    fns["d41_cell_mx_w13_c1s3"](2 * (N_OUT // 64), 1, 1, 0, wc_p, ac_p, as_p, 0, o_c1_p, gro2_p, rst2_p, ae2_p, NR, 0, wb_p, 1, 2, 128, K_IN, N_OUT)
+    fns["d41_cell_mx_w13_c2s2"](2 * (N_OUT // 128), 1, 1, 0, wc_p, ac_p, as_p, 0, o_c2_p, gro2_p, rst2_p, ae2_p, NR, 0, wb_p, 1, 2, 128, K_IN, N_OUT)
+    assert list(o_c1_b) == list(o_c2_b), "d41_cell_mx_w13_c1s3 (N=64) vs c2s2 (N=128) mismatch!"
+    ow2_b, ow2_p = make_bf16_buf([0.0] * (NR * N_OUT))
+    fns["d41_cell_mx_w2act_c1s3"](2 * (N_OUT // 64), 1, 1, 0, wc_p, ac_p, as_p, 0, ow2_p, gro2_p, 0, ae2_p, NR, 0, wb_p, 1, 2, 128, K_IN, N_OUT)
+    o_id_b, o_id_p = make_bf16_buf([0.0] * (NR * N_OUT))
+    rst_id_b, rst_id_p = make_u32_buf([0, 1, 2])
+    fns["d41_cell_mx_w13_c2s2"](2 * (N_OUT // 128), 1, 1, 0, wc_p, ac_p, as_p, 0, o_id_p, gro2_p, rst_id_p, ae2_p, NR, 0, wb_p, 1, 2, 128, K_IN, N_OUT)
+    assert list(ow2_b) == list(o_id_b), "d41_cell_mx_w2act_c1s3 (N=64) vs reference mismatch!"
+    print("  PASS wave5p GLM5.3/5.3-Flash (kvb, w1 ldg256, w2 prefetch) + DSV4.1 (N=64 cell_mx) CPU-exec")
+    return 7
 
 
 if __name__ == "__main__":

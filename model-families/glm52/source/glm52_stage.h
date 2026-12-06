@@ -504,11 +504,11 @@ static inline int32_t GlmAttentionOutputC(const GlmBuffers *b, uint32_t rows, ui
 	const uint16_t *kv_v = b->weights->kv_b_value + (uint64_t)b->tp_rank * b->attn_heads * c->value * c->latent;
 	const uint32_t qh = GlmQueryHead(c), go = c->nope + c->rope, hg = c->query_gate ? 1u : 0u;
 	uint32_t gated = 0u;
-	if ( c->latent % 64u == 0u && c->value % 16u == 0u )
+	if ( c->latent % 64u == 0u && c->latent <= 512u && c->value % 16u == 0u )
 	{
-		if ( !b->single_sequence_rows && rows == 1u && c->query_gate )
+		if ( !b->single_sequence_rows && rows == 1u )
 		{ if ( Glm52Skl2_glm52_kv_b_value_b1_gate_32(c->value / 16u, b->attn_heads, 1u, 0u, 1u, stream, b->attention_latent_bf16, kv_v, b->q_bf16, b->attention_value_bf16, c->latent, c->value, qh, go, hg) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH); gated = 1u; }
-		else if ( !b->single_sequence_rows && rows > 1u && (rows <= 8u || b->row_exact) && (c->query_gate || rows > 8u) )
+		else if ( !b->single_sequence_rows && rows > 1u && (rows <= 8u || b->row_exact) )
 		{
 			static const uint32_t kIds[3] = { GLM52SKL2_glm52_kv_b_value_chain_r2, GLM52SKL2_glm52_kv_b_value_chain_r4, GLM52SKL2_glm52_kv_b_value_chain_r8 };
 			static const uint32_t kTh[3] = { 64u, 128u, 128u };

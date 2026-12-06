@@ -75,11 +75,9 @@ instantiate skinny_gemv<BF16, plain, 112, 1> as skinny_bf16_b1; instantiate skin
 instantiate skinny_gemv<NVFP4_UE4M3, plain, 96, 1> as skinny_nvfp4_b1; instantiate skinny_gemv<BF16, plain, 112, 2> as skinny_bf16_b2; instantiate skinny_gemv<BF16, plain, 120, 4> as skinny_bf16_b4;
 instantiate skinny_gemv<BF16, residual_add, 112, 1> as skinny_bf16_b1_residual; instantiate skinny_gemv<BF16, silu_mul, 112, 1> as skinny_bf16_b1_silu;
 macro skinny_kloop_bf16x4(acc, w_base, a_base, sub, chunks) {
-    reg u32 lim4 = chunks & 0xFFFFFF80;
-    for (reg u32 c = sub; c < lim4; c += 128) {
-        reg u32x4 wv[4]; reg u32x4 av[4]; unroll (i = 0..4) { wv[i] = ldg128_stream(ptr_add(w_base, i * 32, 16)); av[i] = ldg128_persist(ptr_add(a_base, i * 32, 16)); } unroll (i = 0..4) { bf16_dot8_regs(acc, wv[i], av[i]); }
-        w_base = ptr_add(w_base, 128, 16); a_base = ptr_add(a_base, 128, 16); }
-    for (reg u32 tc = lim4 + sub; tc < chunks; tc += 32) { reg u32x4 wt = ldg128_stream(w_base); reg u32x4 at = ldg128_persist(a_base); bf16_dot8_regs(acc, wt, at); w_base = ptr_add(w_base, 32, 16); a_base = ptr_add(a_base, 32, 16); }
+    reg u32 n_ = (sub < chunks) ? (chunks - sub) : 0;
+    pipeline(3) for (reg u32 c = 0; c < n_; c += 32) {
+        reg u32x4 wt = ldg128_stream(ptr_add(w_base, c, 16)); reg u32x4 at = ldg128_persist(ptr_add(a_base, c, 16)); bf16_dot8_regs(acc, wt, at); }
 }
 macro skinny_should_skip(skip_seq, skip_ctx, skip_pos, skip_max, rows, out_skip) {
     out_skip = 0;
