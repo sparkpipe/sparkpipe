@@ -401,7 +401,11 @@ static inline SparkStatus Ink2StepLayer(void *model, void *frame_raw, uint32_t i
 	Inkling2Frame *f = (Inkling2Frame *)frame_raw;
 	SparkGpuStream stream = (SparkGpuStream)stream_ptr;
 	const SparkStageRunnerStep *step = f->step;
-	const uint32_t visit = (INK2_LOOP_PASSES > 1u && index >= INK2_LOOP_END) ? INK2_LOOP_END + (INK2_LOOP_PASSES - 1u) * INK2_LOOP_LAYERS + (index - INK2_LOOP_END) : index;
+#if INK2_LOOP_PASSES > 1u
+	const uint32_t visit = index >= INK2_LOOP_END ? INK2_LOOP_END + (INK2_LOOP_PASSES - 1u) * INK2_LOOP_LAYERS + (index - INK2_LOOP_END) : index;
+#else
+	const uint32_t visit = index;
+#endif
 	SparkStatus st;
 	if ( index >= INK2_LAYERS ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( INK2_LOOP_PASSES > 1u && index == INK2_LOOP_START )
@@ -413,7 +417,8 @@ static inline SparkStatus Ink2StepLayer(void *model, void *frame_raw, uint32_t i
 	}
 	if ( (st = Ink2RunLayer(s, index, index, false, &f->n_blocks, step, stream)) != SPARK_STATUS_OK ) return st;
 	if ( (st = Ink2MaybeTap(s, step, visit, s->hidden_f32, true, stream)) != SPARK_STATUS_OK ) return st;
-	if ( INK2_LOOP_PASSES > 1u && index + 1u == INK2_LOOP_END )
+#if INK2_LOOP_PASSES > 1u
+	if ( index + 1u == INK2_LOOP_END )
 	{
 		const uint32_t row_floats = step->rows * INK2_HIDDEN, copy_grid = ((row_floats >> 2u) + 255u) / 256u;
 		for ( uint32_t pass = 1u; pass < INK2_LOOP_PASSES; ++pass )
@@ -432,6 +437,7 @@ static inline SparkStatus Ink2StepLayer(void *model, void *frame_raw, uint32_t i
 			}
 		}
 	}
+#endif
 	CudaStageLayerDone(Ink2BaseC(s), index);
 	return SPARK_STATUS_OK;
 }
@@ -585,7 +591,12 @@ static inline SparkStatus Ink2LayerTensorsFn(void *model, uint32_t index, CudaSt
 {
 	Inkling2State *s = (Inkling2State *)model;
 	Inkling2Layer *L = &s->layers[index];
-	const bool is_full = Ink2IsFull(index), is_loop = INK2_LOOP_LAYERS > 0u && index >= INK2_LOOP_START && index < INK2_LOOP_END;
+	const bool is_full = Ink2IsFull(index);
+#if INK2_LOOP_LAYERS > 0u
+	const bool is_loop = index >= INK2_LOOP_START && index < INK2_LOOP_END;
+#else
+	const bool is_loop = false;
+#endif
 	const uint64_t H = INK2_HIDDEN, hb = H * sizeof(float), b2 = sizeof(uint16_t);
 	if ( index > 0u ) CudaStageTensorsAdd(t, "attn_res.attn_query", "f32", (is_full ? 3u : 1u) * hb, (const void **)&L->attn_query, 0u);
 	CudaStageTensorsAdd(t, "attn_res.mlp_query", "f32", hb, (const void **)&L->mlp_query, 0u);
