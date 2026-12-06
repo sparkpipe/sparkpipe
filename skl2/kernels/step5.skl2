@@ -293,7 +293,7 @@ instantiate s5_rmsnorm_f32_tpl<1> as step5_add_rmsnorm_f32_to_bf16;
 }
 
 @pdl @concept(attention) template kernel[256, 48] s5_kv_store_192_tpl<IS_RING>(
-    if (IS_RING == 0) blob[56, 8] kv_view, if (IS_RING == 1) global u16* ring_kv_bf16,
+    if (IS_RING == 0) blob[56, 8] kv_view, if (IS_RING == 1) global u16* ring_kv_bf16, if (IS_RING == 1) global u32* ring_tags,
     global u16* k_bf16, global u16* v_bf16, global u32* seq_of_row, global u32* row_pos,
     u32 rows, u32 kv_heads, if (IS_RING == 0) u32 page_slots, if (IS_RING == 0) u32 slot_bytes,
     if (IS_RING == 1) u32 window) {
@@ -303,15 +303,14 @@ instantiate s5_rmsnorm_f32_tpl<1> as step5_add_rmsnorm_f32_to_bf16;
     reg u32 pos = ldg32_persist(ptr_add(row_pos, row, 4));
     reg u64 dst = 0;
     if constexpr (IS_RING == 0) {
-        reg u32 ok = 0;
-        kv_shard_slot_addr_gen(kv_view, seq, pos, page_slots, slot_bytes, dst, ok);
+        reg u32 ok = 0; kv_shard_slot_addr_gen(kv_view, seq, pos, page_slots, slot_bytes, dst, ok);
         if (ok == 0) { preexit(); return; }
     } else {
         reg u32 q = 0; reg u32 rslot = 0; u32_divmod(pos, window, q, rslot);
         dst = ptr_add(ring_kv_bf16, mul_wide_u32(seq * window + rslot, kv_heads * 384), 2);
+        if (tid == 0 && (ring_tags[0] | ring_tags[1]) != 0) { stg32(ptr_add(ring_tags, seq * window + rslot, 4), pos + 1); }
     }
-    s5_kv_copy_slot_192(dst, k_bf16, v_bf16, row, kv_heads, tid);
-    preexit();
+    s5_kv_copy_slot_192(dst, k_bf16, v_bf16, row, kv_heads, tid); preexit();
 }
 instantiate s5_kv_store_192_tpl<0> as step5_kv_store_192;
 instantiate s5_kv_store_192_tpl<1> as step5_kv_ring_store_192;
@@ -329,7 +328,7 @@ instantiate s5_kv_store_192_tpl<1> as step5_kv_ring_store_192;
 }
 
 @pdl @concept(attention) template kernel[256, 80] s5_attn_192_tpl<MODE>(
-    if (MODE != 1) blob[56, 8] kv_view, if (MODE == 1) global u16* ring_kv_bf16,
+    if (MODE != 1) blob[56, 8] kv_view, if (MODE == 1) global u16* ring_kv_bf16, if (MODE == 1) global u32* ring_tags,
     global u16* q_bf16, global u16* gate_bf16, if (MODE != 1) global f32* ssmax_s_f32,
     if (MODE == 2) global u32* selected_regions, if (MODE == 2) global u32* region_counts,
     global u32* seq_of_row, global u32* ctx_len, global u32* row_pos, global u16* out_bf16,
@@ -359,8 +358,9 @@ instantiate s5_kv_store_192_tpl<1> as step5_kv_ring_store_192;
                 }
             } else {
                 reg u32 tq = 0; reg u32 rslot = 0; u32_divmod(t, window, tq, rslot);
-                reg u64 kvp = ptr_add(ring_kv_bf16, mul_wide_u32(seq * window + rslot, kv_heads * 384) + u32_to_u64(kv_h * 384), 2);
-                s5_attn192_dot_acc(kvp, q0, q1, q2, q3, q4, q5, lane, eff_scale, rmax, rsum, a0, a1, a2, a3, a4, a5);
+                reg u32 ok = 1;
+                if ((ring_tags[0] | ring_tags[1]) != 0) { ok = (ldg32_persist(ptr_add(ring_tags, seq * window + rslot, 4)) == t + 1) ? 1 : 0; }
+                if (ok != 0) { reg u64 kvp = ptr_add(ring_kv_bf16, mul_wide_u32(seq * window + rslot, kv_heads * 384) + u32_to_u64(kv_h * 384), 2); s5_attn192_dot_acc(kvp, q0, q1, q2, q3, q4, q5, lane, eff_scale, rmax, rsum, a0, a1, a2, a3, a4, a5); }
             }
         }
     } else {

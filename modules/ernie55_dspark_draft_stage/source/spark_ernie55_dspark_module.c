@@ -88,7 +88,7 @@ typedef struct E55dState
 	E55dLayer layers[E55D_LAYERS];
 	E55dDraft *host_draft, *draft;
 	E55dPicks *host_picks, *picks;
-	uint64_t *ingest_ring_ptr;
+	uint64_t *host_ingest_ring_ptr, *ingest_ring_ptr;
 	uint16_t *host_taps, *taps, *main_raw, *main_norm, *kv_raw, *rings;
 	uint32_t *host_positions, *positions, *cands;
 	uint16_t *streams, *collapsed, *normed, *q_c, *q_buf, *attn_o, *grp_in, *grp_out, *o_gate, *woa_gated, *proj;
@@ -165,7 +165,7 @@ static SparkStatus E55dClose(void *o)
 		st->vha_z, st->router_f32, st->route_wt, st->packed_wt, st->mrow, st->route_exp, st->route_global, st->packed_exp,
 		st->group_off, st->packed_row, st->route_src, st->tile_up, st->tile_down
 	};
-	void *const host[] = { st->host_draft, st->host_picks, st->host_taps, st->host_positions };
+	void *const host[] = { st->host_draft, st->host_picks, st->host_ingest_ring_ptr, st->host_taps, st->host_positions };
 	DsparkFreeDeviceBuffers(dev, (uint32_t)(sizeof(dev) / sizeof(dev[0])));
 	DsparkFreeHostBuffers(host, (uint32_t)(sizeof(host) / sizeof(host[0])));
 	if ( st->stream != 0 ) (void)SparkGpuStreamDestroy(st->stream);
@@ -279,7 +279,7 @@ static SparkStatus E55dInit(void *o, const SparkDrafterModuleLane *lane)
 	const uint64_t groups = E55D_EXPERTS + 2u;
 	if ( !DsparkRingPoolInit(&st->ring, E55D_WINDOW, E55D_SEQ_MAX, lane->context_bytes, E55D_RING_ELEMS, &st->rings) ||
 		SparkGpuDeviceGetAttribute(&mps, SPARK_GPU_ATTRIBUTE_MULTIPROCESSOR_COUNT, 0) != SPARK_GPU_SUCCESS ||
-		!DSPARK_HOST(st->host_draft, 1u) || !DSPARK_HOST(st->host_picks, 1u) ||
+		!DSPARK_HOST(st->host_draft, 1u) || !DSPARK_HOST(st->host_picks, 1u) || !DSPARK_HOST(st->host_ingest_ring_ptr, 1u) ||
 		!DSPARK_HOST(st->host_taps, (size_t)E55D_INGEST_ROWS * E55D_TAP_WIDTH) || !DSPARK_HOST(st->host_positions, E55D_INGEST_ROWS) ||
 		!DSPARK_DEVICE(st->draft, 1u) || !DSPARK_DEVICE(st->picks, 1u) || !DSPARK_DEVICE(st->ingest_ring_ptr, 1u) ||
 		!DSPARK_DEVICE(st->taps, (uint64_t)E55D_INGEST_ROWS * E55D_TAP_WIDTH) || !DSPARK_DEVICE(st->positions, E55D_INGEST_ROWS) ||
@@ -321,24 +321,21 @@ static SparkStatus E55dOpen(const SparkDrafterModuleLane *lane, void **state_out
 static SparkStatus E55dIngestRows(DsparkRingSequence *seq, uint32_t part, void *ctx)
 {
 	E55dState *st = (E55dState *)ctx;
-	const uint64_t ptr_u64 = (uint64_t)(uintptr_t)seq->cache;
-	if ( SparkGpuMemcpyAsync(st->ingest_ring_ptr, &ptr_u64, sizeof(ptr_u64), SPARK_GPU_COPY_HOST_TO_DEVICE, st->stream) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
-	SparkStatus s = E55dFp8Gemm(&st->feat_proj, st->taps, st->main_raw, part, E55D_TAP_WIDTH, E55D_HIDDEN, st->multiprocessors, st->stream);
-	if ( s != SPARK_STATUS_OK ) return s;
-	if ( DsparkLaunchRmsBf16(false, st->main_raw, st->feat_norm, st->main_norm, part, E55D_HIDDEN, st->epsilon, st->stream) != SPARK_GPU_SUCCESS )
-		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	for ( uint32_t l = 0u; l < E55D_LAYERS; ++l )
+	*st->host_ingest_ring_ptr = (uint64_t)(uintptr_t)seq->cache;
+	SparkStatus s = SparkGpuMemcpyAsync(st->ingest_ring_ptr, st->host_ingest_ring_ptr, sizeof(uint64_t), SPARK_GPU_COPY_HOST_TO_DEVICE, st->stream) == SPARK_GPU_SUCCESS
+		? SPARK_STATUS_OK : SPARK_STATUS_IO_ERROR;
+	if ( s == SPARK_STATUS_OK ) s = E55dFp8Gemm(&st->feat_proj, st->taps, st->main_raw, part, E55D_TAP_WIDTH, E55D_HIDDEN, st->multiprocessors, st->stream);
+	if ( s == SPARK_STATUS_OK && DsparkLaunchRmsBf16(false, st->main_raw, st->feat_norm, st->main_norm, part, E55D_HIDDEN, st->epsilon, st->stream) != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
+	for ( uint32_t l = 0u; l < E55D_LAYERS && s == SPARK_STATUS_OK; ++l )
 	{
 		const E55dLayer *L = &st->layers[l];
-		if ( (s = E55dFp8Gemm(&L->kv_a, st->main_norm, st->kv_raw, part, E55D_HIDDEN, E55D_HEAD_DIM, st->multiprocessors, st->stream)) != SPARK_STATUS_OK )
-			return s;
-		if ( DSPARK_DRAFTERS(DRAFTERSSKL2_draft_e55_kv_ring_store_256, part, 1u, DSPARK_THREADS, 0u, st->stream,
+		s = E55dFp8Gemm(&L->kv_a, st->main_norm, st->kv_raw, part, E55D_HIDDEN, E55D_HEAD_DIM, st->multiprocessors, st->stream);
+		if ( s == SPARK_STATUS_OK && DSPARK_DRAFTERS(DRAFTERSSKL2_draft_e55_kv_ring_store_256, part, 1u, DSPARK_THREADS, 0u, st->stream,
 				DA_P(st->kv_raw), DA_P(L->kv_norm), DA_P(st->inv_freq), DA_P(st->positions), DA_P(st->ingest_ring_ptr), DA_P(0),
-				DA_U64((uint64_t)l * E55D_LAYER_RING), DA_U32(part), DA_U32(E55D_WINDOW), DA_U32(1u), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+				DA_U64((uint64_t)l * E55D_LAYER_RING), DA_U32(part), DA_U32(E55D_WINDOW), DA_U32(1u), DA_F32(st->epsilon)) != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
 	}
-	return SPARK_STATUS_OK;
+	if ( s == SPARK_STATUS_OK && SparkGpuGetLastError() != SPARK_GPU_SUCCESS ) s = SPARK_STATUS_INTERNAL_ERROR;
+	return DsparkSettle(st->stream, s);
 }
 
 static SparkStatus E55dIngest(void *o, const SparkTapStreamReaderFrame *fr)
