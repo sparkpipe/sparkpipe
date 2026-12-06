@@ -497,7 +497,7 @@ instantiate s5_indexer_norm_rope_tpl<1> as step5_indexer_k_ln_rope;
     reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4));
     for (reg u32 h = 0; h < heads_per_group; h += 1) {
         reg u32 qh = grp * heads_per_group + h;
-        reg f32 qv = bf16_to_f32(ldg16_persist(ptr_add(iq_bf16, (row * kv_groups * heads_per_group + qh) * 256 + tid, 2)));
+        reg f32 qv = bf16_to_f32(ldg16_persist(ptr_add(iq_bf16, mul_wide_u32(row * kv_groups * heads_per_group + qh, 256) + u32_to_u64(tid), 2)));
         reg f32 qr = 0.0f; s5_round_e4m3_f32(qv, qr);
         sts32(sh_q, h * 256 + tid, qr);
     }
@@ -521,7 +521,7 @@ instantiate s5_indexer_norm_rope_tpl<1> as step5_indexer_k_ln_rope;
             dot = warp_sum(dot);
             total = fma(maxf(dot, 0.0f), lds32(sh_w, h), total);
         }
-        if (lane == 0) { stg32(ptr_add(out_scores_f32, rg * score_stride + reg_id, 4), f32_as_u32(total)); }
+        if (lane == 0) { stg32(ptr_add(out_scores_f32, mul_wide_u32(rg, score_stride) + u32_to_u64(reg_id), 4), f32_as_u32(total)); }
     }
     preexit();
 }
@@ -612,7 +612,7 @@ macro s5_radix_scatter(srow, dst, hist_regs, thresh, pos_thresh, topk, s_wc, wid
     shared u32 w_hist[2048]; shared u32 hist[256]; shared u32 s_st[8]; shared u32 s_wc[8];
     acqbulk(); reg u32 rg = ctaid_x(); reg u32 max_sel = topk + 1;
     if (rg >= rows * kv_groups) { preexit(); return; }
-    reg u64 dst = ptr_add(out_regions, rg * max_sel, 4);
+    reg u64 dst = ptr_add(out_regions, mul_wide_u32(rg, max_sel), 4);
     reg u32 row = 0; reg u32 grp = 0; u32_divmod(rg, kv_groups, row, grp);
     reg u32 cur_reg = ldg32_persist(ptr_add(row_pos, row, 4)) >> 3;
     reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
@@ -622,7 +622,7 @@ macro s5_radix_scatter(srow, dst, hist_regs, thresh, pos_thresh, topk, s_wc, wid
         preexit(); return;
     }
     reg u32 hist_regs = (cur_reg < score_stride) ? cur_reg : score_stride;
-    reg u64 srow = ptr_add(scores_f32, rg * score_stride, 4);
+    reg u64 srow = ptr_add(scores_f32, mul_wide_u32(rg, score_stride), 4);
     reg u32 thresh = 0; reg u32 pos_thresh = 0xFFFFFFFF;
     s5_radix_select(srow, hist_regs, topk, w_hist, hist, s_st, tid, wid, lane, thresh, pos_thresh);
     s5_radix_scatter(srow, dst, hist_regs, thresh, pos_thresh, topk, s_wc, wid, lane);

@@ -722,7 +722,7 @@ static inline SparkStatus HyEngram(HyState *state, const HyFrame *frame, const H
 		const uint32_t units = (uint32_t)(((uint64_t)rows * local_cols + g->hidden - 1u) / g->hidden);
 		SparkStatus st = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, units, 0u, state->engram_local, state->gathered);
 		if ( st != SPARK_STATUS_OK ) return st;
-		if ( Hy4Skl2_hy4_flash_engram_unpack_256(rows, base->tp_degree, 1u, 0u, 1u, stream, state->gathered, state->engram_embed, rows, base->tp_degree, local_cols, units * g->hidden) != SPARK_GPU_SUCCESS )
+		if ( Hy4Skl2_hy4_flash_engram_unpack_256(rows, base->tp_degree, 1u, 0u, 1u, stream, state->gathered, state->engram_embed, rows, base->tp_degree, local_cols, (uint64_t)units * g->hidden) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		embed_src = state->engram_embed;
 	}

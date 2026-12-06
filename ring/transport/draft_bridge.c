@@ -454,7 +454,9 @@ SparkStatus SparkDraftBridgeValidateConfig(const SparkDraftBridgeConfig *config)
         config->io_timeout_ms == 0u) {
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     }
-    if ((config->tap_row_bytes == 0u) != (config->max_tap_rows == 0u))
+    if ((config->tap_row_bytes == 0u) != (config->max_tap_rows == 0u) ||
+        (uint64_t)config->max_committed_tokens * sizeof(uint32_t) > SIZE_MAX - SPARK_DRAFT_BRIDGE_REQUEST_HEADER_BYTES ||
+        (config->max_tap_rows != 0u && config->tap_row_bytes > (SIZE_MAX - SPARK_DRAFT_BRIDGE_REQUEST_HEADER_BYTES - (uint64_t)config->max_committed_tokens * sizeof(uint32_t)) / config->max_tap_rows))
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     return SPARK_STATUS_OK;
 }
@@ -710,21 +712,16 @@ static SparkStatus SparkDraftBridgeSubmitTree(SparkDraftBridge *bridge, uint32_t
         bridge->inflight[tail].generation = generation;
         bridge->inflight[tail].node_capacity = node_capacity;
         bridge->inflight_count++;
-        if (bridge->inflight_count == 1u) {
-            bridge->response_bytes = 0u;
-            bridge->response_expected = 0u;
-            bridge->node_count = 0u;
-            bridge->server_status = 0u;
-            bridge->stale = 0u;
-            bridge->sent_any = 0u;
-            bridge->phase = SPARK_DRAFT_BRIDGE_PHASE_SEND;
-            bridge->deadline_ns = SparkDraftBridgeDeadline(bridge->io_timeout_ms);
+        const uint32_t queued = bridge->inflight_count;
+        if (queued == 1u) {
+            bridge->response_bytes = 0u; bridge->response_expected = 0u; bridge->node_count = 0u;
+            bridge->server_status = 0u; bridge->stale = 0u; bridge->sent_any = 0u;
+            bridge->phase = SPARK_DRAFT_BRIDGE_PHASE_SEND; bridge->deadline_ns = SparkDraftBridgeDeadline(bridge->io_timeout_ms);
         }
         status = SparkDraftBridgeSendDirect(
             bridge, header, committed_token_ids, token_bytes, tap_rows, tap_bytes, message_bytes);
         if (status != SPARK_STATUS_OK && status != SPARK_STATUS_PENDING) {
-            bridge->inflight_count = 1u;
-            bridge->phase = SPARK_DRAFT_BRIDGE_PHASE_FAILED;
+            bridge->inflight_count = queued; bridge->phase = SPARK_DRAFT_BRIDGE_PHASE_FAILED;
         }
         return SPARK_STATUS_OK;
     }
@@ -758,55 +755,32 @@ static SparkStatus SparkDraftBridgeSubmitTree(SparkDraftBridge *bridge, uint32_t
     bridge->inflight[tail].generation = generation;
     bridge->inflight[tail].node_capacity = node_capacity;
     bridge->inflight_count++;
-    if (bridge->inflight_count == 1u) {
-        bridge->response_bytes = 0u;
-        bridge->response_expected = 0u;
-        bridge->node_count = 0u;
-        bridge->server_status = 0u;
-        bridge->stale = 0u;
-        bridge->sent_any = 0u;
-        if (bridge->socket_fd == SPARK_DRAFT_BRIDGE_DISCONNECTED_FD) {
-            status = SparkDraftBridgeConnect(bridge);
-        } else {
-            bridge->phase = SPARK_DRAFT_BRIDGE_PHASE_SEND;
-            bridge->deadline_ns = SparkDraftBridgeDeadline(bridge->io_timeout_ms);
-            status = SPARK_STATUS_OK;
-        }
-        if (status == SPARK_STATUS_OK && bridge->phase == SPARK_DRAFT_BRIDGE_PHASE_SEND && bridge->batch_cork == 0u)
-            status = SparkDraftBridgeSend(bridge);
-    } else if (bridge->phase != SPARK_DRAFT_BRIDGE_PHASE_CONNECT && bridge->batch_cork == 0u) {
-        status = SparkDraftBridgeSend(bridge);
-    } else {
-        status = SPARK_STATUS_OK;
-    }
-    if (status != SPARK_STATUS_OK && status != SPARK_STATUS_PENDING) {
-        bridge->inflight_count = 1u;
-        bridge->phase = SPARK_DRAFT_BRIDGE_PHASE_FAILED;
-    }
+    const uint32_t queued = bridge->inflight_count;
+    if (queued == 1u) {
+        bridge->response_bytes = 0u; bridge->response_expected = 0u; bridge->node_count = 0u;
+        bridge->server_status = 0u; bridge->stale = 0u; bridge->sent_any = 0u;
+        if (bridge->socket_fd == SPARK_DRAFT_BRIDGE_DISCONNECTED_FD) status = SparkDraftBridgeConnect(bridge);
+        else { bridge->phase = SPARK_DRAFT_BRIDGE_PHASE_SEND; bridge->deadline_ns = SparkDraftBridgeDeadline(bridge->io_timeout_ms); status = SPARK_STATUS_OK; }
+        if (status == SPARK_STATUS_OK && bridge->phase == SPARK_DRAFT_BRIDGE_PHASE_SEND && bridge->batch_cork == 0u) status = SparkDraftBridgeSend(bridge);
+    } else if (bridge->phase != SPARK_DRAFT_BRIDGE_PHASE_CONNECT && bridge->batch_cork == 0u) status = SparkDraftBridgeSend(bridge);
+    else status = SPARK_STATUS_OK;
+    if (status != SPARK_STATUS_OK && status != SPARK_STATUS_PENDING) { bridge->inflight_count = queued; bridge->phase = SPARK_DRAFT_BRIDGE_PHASE_FAILED; }
     return SPARK_STATUS_OK;
 }
 
-void SparkDraftBridgeBeginBatch(SparkDraftBridge *bridge)
-{
-    if (bridge != 0)
-        bridge->batch_cork = 1u;
-}
+void SparkDraftBridgeBeginBatch(SparkDraftBridge *bridge) { if (bridge != 0) bridge->batch_cork = 1u; }
 
 SparkStatus SparkDraftBridgeFlushBatch(SparkDraftBridge *bridge)
 {
     SparkStatus status;
-
     if (bridge == 0) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    const uint32_t queued = bridge->inflight_count;
     bridge->batch_cork = 0u;
-    if (bridge->phase == SPARK_DRAFT_BRIDGE_PHASE_FAILED || bridge->inflight_count == 0u ||
-        bridge->phase == SPARK_DRAFT_BRIDGE_PHASE_CONNECT || bridge->request_sent >= bridge->request_bytes) {
+    if (bridge->phase == SPARK_DRAFT_BRIDGE_PHASE_FAILED || queued == 0u ||
+        bridge->phase == SPARK_DRAFT_BRIDGE_PHASE_CONNECT || bridge->request_sent >= bridge->request_bytes)
         return SPARK_STATUS_OK;
-    }
     status = SparkDraftBridgeSend(bridge);
-    if (status != SPARK_STATUS_OK && status != SPARK_STATUS_PENDING) {
-        bridge->inflight_count = 1u;
-        bridge->phase = SPARK_DRAFT_BRIDGE_PHASE_FAILED;
-    }
+    if (status != SPARK_STATUS_OK && status != SPARK_STATUS_PENDING) { bridge->inflight_count = queued; bridge->phase = SPARK_DRAFT_BRIDGE_PHASE_FAILED; }
     return SPARK_STATUS_OK;
 }
 
@@ -848,12 +822,16 @@ SparkStatus SparkDraftBridgeReply(SparkDraftBridge *bridge, SparkDraftBridgeNode
     *node_count_out = 0u;
     memset(info_out, 0, sizeof(*info_out));
     if (bridge->phase == SPARK_DRAFT_BRIDGE_PHASE_FAILED) {
-        SparkDraftBridgeResetPipeline(bridge);
+        if (--bridge->inflight_count == 0u) SparkDraftBridgeResetPipeline(bridge);
         SPARK_FAIL(SPARK_STATUS_IO_ERROR);
     }
+    const uint32_t queued = bridge->inflight_count;
     bridge->batch_cork = 0u;
     status = SparkDraftBridgeAdvance(bridge);
-    if (status != SPARK_STATUS_OK) return status;
+    if (status != SPARK_STATUS_OK) {
+        if (status != SPARK_STATUS_PENDING && queued > 1u) { bridge->inflight_count = queued - 1u; bridge->phase = SPARK_DRAFT_BRIDGE_PHASE_FAILED; }
+        return status;
+    }
     bridge->inflight_head = (bridge->inflight_head + 1u) % SPARK_DRAFT_BRIDGE_MAX_PIPELINE;
     bridge->inflight_count--;
     if (bridge->inflight_count != 0u) {

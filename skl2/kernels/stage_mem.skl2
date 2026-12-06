@@ -1093,11 +1093,11 @@ instantiate sh_kv_remap_tpl<1, 32> as sh_kv_rows_remap_256;
 }
 instantiate hy4_flash_engram_gather_norm_tpl<1> as hy4_flash_engram_gather_norm_fp8_128;
 instantiate hy4_flash_engram_gather_norm_tpl<0> as hy4_flash_engram_gather_norm_bf16_128;
-@pdl @concept(stage_mem) kernel[BLOCK, 32] hy4_flash_engram_unpack_256(global u16* gathered, global u16* out_embed, u32 rows, u32 tp_degree, u32 local_cols, u32 rank_stride_bf16) {
+@pdl @concept(stage_mem) kernel[BLOCK, 32] hy4_flash_engram_unpack_256(global u16* gathered, global u16* out_embed, u32 rows, u32 tp_degree, u32 local_cols, u64 rank_stride_bf16) {
     acqbulk(); reg u32 row = ctaid_x(); reg u32 rk = ctaid_y(); reg u32 tid = tid_x();
     if (row >= rows || rk >= tp_degree) { preexit(); return; }
-    reg u64 src = ptr_add(gathered, rk * rank_stride_bf16 + row * local_cols, 2);
-    reg u64 dst = ptr_add(out_embed, row * (tp_degree * local_cols) + rk * local_cols, 2);
+    reg u64 src = ptr_add(ptr_add(gathered, rk, rank_stride_bf16 << 1), mul_wide_u32(row, local_cols), 2);
+    reg u64 dst = ptr_add(out_embed, mul_wide_u32(row, tp_degree * local_cols) + mul_wide_u32(rk, local_cols), 2);
     for (reg u32 c = tid; c < local_cols; c += BLOCK) { stg16(ptr_add(dst, c, 2), ldg16_stream(ptr_add(src, c, 2))); }
     preexit();
 }
