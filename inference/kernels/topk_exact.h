@@ -37,9 +37,9 @@ static inline SparkGpuError LmTopkExactLaunchC(const float *scores, uint32_t row
 	if ( scratch_values == 0 || scratch_positions == 0 || (uint64_t)rows * level * 2u > scratch_entries )
 		return SPARK_GPU_ERROR_INVALID_VALUE;
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
-	if ( LmTopkExactCandidateEntries((uint32_t)level, k, chunk) == 0u )
+	if ( level <= UINT32_MAX && LmTopkExactCandidateEntries((uint32_t)level, k, chunk) == 0u )
 	{
-		const uint32_t chunks = (n + chunk - 1u) / chunk;
+		const uint32_t chunks = (uint32_t)(((uint64_t)n + chunk - 1u) / chunk);
 		SparkGpuError err = RouteSkl2_d41_topk_exact_chunk_reg_256(chunks, rows, 1u, 0u, 1u, stream,
 			scores, scratch_values, scratch_positions, n, k, chunk, chunks, out_indices,
 			sequence_of_row, context_length, row_position, dense_limit, pool_stride);

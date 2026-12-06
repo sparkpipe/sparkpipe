@@ -298,7 +298,8 @@ SPARK_DRAFT_STAGE_EXPORT(k31, "k31-dspark", K31Open, K31Ingest, K31Propose, K31C
 __attribute__((visibility("default"))) SparkStatus spark_k31_dspark_context_rows(void *o, uint64_t id, uint32_t l, uint64_t first, uint32_t cnt, uint16_t *host)
 {
 	K31State *st = (K31State *)o; DsparkPagedSequence *seq = st != 0 ? DsparkPagedFind(&st->paged, id, 0u) : 0;
-	if ( seq == 0 || l >= K31_LAYERS || first + cnt > seq->held_end ) return SPARK_STATUS_NOT_FOUND;
+	if ( cnt != 0u && host == 0 ) return SPARK_STATUS_INVALID_ARGUMENT;
+	if ( seq == 0 || l >= K31_LAYERS || !DsparkPagedSpanHeld(&st->paged, seq, first, cnt) ) return SPARK_STATUS_NOT_FOUND;
 	for ( uint32_t r = 0u; r < cnt; r++ ) if ( DsparkReadback(host + (uint64_t)r * K31_LATENT, K31Row(seq, l, first + r), K31_LATENT * sizeof(uint16_t)) != SPARK_STATUS_OK ) return SPARK_STATUS_IO_ERROR;
 	return SPARK_STATUS_OK;
 }
