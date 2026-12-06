@@ -240,6 +240,44 @@ def main():
             st_none, _, raw_none = tm.raw_call(port, "GET", "/v1/models", headers={"Authorization": f"Bearer {INTERNAL_KEY}"})
             if st_none != 503 or json.loads(raw_none)["error"]["code"] != "no_idle_fleet":
                 failures.append(f"expected 503 no_idle_fleet when all serving fleets are rented: {st_none} {raw_none}")
+
+            # 6. SPARKPIPE_INTERNAL_UPSTREAMS routes named fleet1@F1 / fleet2@unserving cleanly and skips rented F1
+            tm.NOW[0] = at(2026, 12, 7, 4, 15, 0)
+            app.uptime.observe("F1", True, tm.NOW[0])
+            cfg_named = sp.Config(dict(
+                base_env,
+                SPARKPIPE_PAY_DATA=str(work / "data"),
+                SPARKPIPE_INTERNAL_KEY_FILE=str(work / "internal_key"),
+                SPARKPIPE_INTERNAL_UPSTREAMS=f"fleet1=http://127.0.0.1:{hub_port}/v1@F1 fleet2=http://127.0.0.1:{hub_port}/v1@F2B",
+            ))
+            srv_named = sp.start(cfg_named, port=0)
+            threading.Thread(target=srv_named.serve_forever, daemon=True).start()
+            nport = srv_named.server_address[1]
+            try:
+                for fid in serving_ids:
+                    srv_named.app.uptime.observe(fid, True, tm.NOW[0])
+                # F1 is rented by Alice at 04:15 -> pinned fleet1 returns 409 fleet_rented, default falls through to fleet2
+                st_f1, _, raw_f1 = tm.raw_call(
+                    nport,
+                    "POST",
+                    "/v1/chat/completions",
+                    json.dumps({"model": "kimi-k3.1-pro", "messages": [{"role": "user", "content": "hi"}]}).encode(),
+                    {"Authorization": f"Bearer {INTERNAL_KEY}", "X-SparkPipe-Fleet": "fleet1", "Content-Type": "application/json"},
+                )
+                if st_f1 != 409 or json.loads(raw_f1)["error"]["code"] != "fleet_rented":
+                    failures.append(f"named fleet1@F1 did not refuse when F1 was rented: {st_f1} {raw_f1}")
+
+                st_def, _, raw_def = tm.raw_call(
+                    nport,
+                    "POST",
+                    "/v1/chat/completions",
+                    json.dumps({"model": "qwen3.8-27b-fp8", "messages": [{"role": "user", "content": "hi"}]}).encode(),
+                    {"Authorization": f"Bearer {INTERNAL_KEY}", "Content-Type": "application/json"},
+                )
+                if st_def != 200 or json.loads(raw_def).get("fleet") != "fleet2":
+                    failures.append(f"default internal upstream did not fall over from rented fleet1 to fleet2: {st_def} {raw_def}")
+            finally:
+                srv_named.shutdown()
         finally:
             stream_release.set()
             server.shutdown()

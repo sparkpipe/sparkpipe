@@ -74,10 +74,29 @@ def _atomic_write_private(path: Path, text: str) -> None:
 
 
 def _default_config() -> Dict[str, Any]:
+    pay_kf = str(KEYS_DIR / "pay.key")
     return {
-        "default_endpoint": "pay",
-        "default_model": "auto",
+        "default_endpoint": "fleet1",
+        "default_model": "kimi-k3.1-pro",
         "endpoints": {
+            "fleet1": {
+                "base_url": "https://sparkpipe.ai/pay/api",
+                "default_model": "kimi-k3.1-pro",
+                "wire": "chat_completions",
+                "priority": "interactive",
+                "fleet": "fleet1",
+                "api_key_env": "SPARKPIPE_API_KEY",
+                "api_key_file": pay_kf,
+            },
+            "fleet2": {
+                "base_url": "https://sparkpipe.ai/pay/api",
+                "default_model": "qwen3.8-27b-fp8",
+                "wire": "chat_completions",
+                "priority": "interactive",
+                "fleet": "fleet2",
+                "api_key_env": "SPARKPIPE_API_KEY",
+                "api_key_file": pay_kf,
+            },
             "pay": {
                 "base_url": "https://sparkpipe.ai/pay/api",
                 "default_model": "auto",
@@ -85,28 +104,36 @@ def _default_config() -> Dict[str, Any]:
                 "priority": "interactive",
                 "fleet": "",
                 "api_key_env": "SPARKPIPE_API_KEY",
-                "api_key_file": str(KEYS_DIR / "pay.key"),
-            }
+                "api_key_file": pay_kf,
+            },
         },
     }
 
 
 def load_config() -> Dict[str, Any]:
+    defaults = _default_config()
     if not CONFIG_PATH.exists():
-        cfg = _default_config()
-        save_config(cfg)
-        return cfg
+        save_config(defaults)
+        return defaults
     try:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
-            return _default_config()
-        data.setdefault("default_endpoint", "pay")
+            return defaults
+        data.setdefault("default_endpoint", "fleet1")
         data.setdefault("default_model", "kimi-k3.1-pro")
         if not isinstance(data.get("endpoints"), dict) or not data["endpoints"]:
-            data["endpoints"] = _default_config()["endpoints"]
+            data["endpoints"] = defaults["endpoints"]
+        else:
+            changed = False
+            for req_ep in ("fleet1", "fleet2", "pay"):
+                if req_ep not in data["endpoints"]:
+                    data["endpoints"][req_ep] = defaults["endpoints"][req_ep]
+                    changed = True
+            if changed:
+                save_config(data)
         return data
     except Exception:
-        return _default_config()
+        return defaults
 
 
 def save_config(cfg: Dict[str, Any]) -> None:
@@ -145,6 +172,11 @@ def resolve_credentials(ep_name: str, ep: Dict[str, Any]) -> Tuple[str, str]:
         val = default_kf.read_text(encoding="utf-8", errors="replace").strip()
         if val:
             return val, f"file:~/.sparkpipe/keys/{ep_name}.key (present)"
+    pay_kf = KEYS_DIR / "pay.key"
+    if "sparkpipe.ai/pay" in str(ep.get("base_url") or "") and pay_kf.is_file():
+        val = pay_kf.read_text(encoding="utf-8", errors="replace").strip()
+        if val:
+            return val, "file:~/.sparkpipe/keys/pay.key (present)"
     key_env = ep.get("api_key_env") or "SPARKPIPE_API_KEY"
     env_val = os.environ.get(key_env, "").strip()
     if env_val:
