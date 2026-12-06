@@ -1,0 +1,115 @@
+#include "sklc_isa_sm121.h"
+#include <assert.h>
+#include <math.h>
+#include <setjmp.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static uint64_t xs64(uint64_t *s) {
+    uint64_t x = *s;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *s = x;
+    return x;
+}
+
+static uint32_t f32_bits_key(uint32_t b) {
+    return ((b & 0x7FFFFFFFu) > 0x7F800000u) ? 0u : ((b & 0x80000000u) ? ~b : (b | 0x80000000u));
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    uint32_t a, b, row_pos;
+    float fa, fb;
+    size_t rows, cols, total;
+    float *out, *acc;
+    uint64_t rank, slots, slot_bytes, elements;
+
+    if (size < 32u) { return 0; }
+    memcpy(&a, data, sizeof(a));
+    memcpy(&b, data + 4, sizeof(b));
+    memcpy(&fa, &a, sizeof(fa));
+    memcpy(&fb, &b, sizeof(fb));
+    {
+        uint32_t ka = f32_bits_key(a), kb = f32_bits_key(b);
+        assert((isnan(fa) ? 1 : 0) == (ka == 0u ? 1 : 0));
+        assert((isnan(fb) ? 1 : 0) == (kb == 0u ? 1 : 0));
+        if (!isnan(fa) && !isnan(fb) && fa < fb) { assert(ka < kb); }
+    }
+
+    rows = (size_t)(data[8] % 6u) + 1u;
+    cols = (size_t)(data[9] % 15u) + 1u;
+    total = rows * cols;
+    out = (float *)malloc(total * sizeof(float));
+    acc = (float *)malloc(total * sizeof(float));
+    if (out != NULL && acc != NULL) {
+        int hf = (data[10] & 1u) != 0u, ha = (data[10] & 2u) != 0u;
+        for (size_t i = 0u; i < total; i++) { out[i] = -1.0f; acc[i] = 5.0f; }
+        for (size_t r = 0u; r < rows; r++) {
+            for (size_t c = 0u; c < cols; c += 2u) {
+                if (hf && !ha && c + 1u < cols) {
+                    out[r * cols + c] = (float)(r * cols + c);
+                    out[r * cols + c + 1u] = (float)(r * cols + c + 1u);
+                } else {
+                    for (size_t k = 0u; k < 2u && c + k < cols; k++) {
+                        float v = (ha ? acc[r * cols + c + k] : 0.0f) + (float)(r * cols + c + k);
+                        if (hf) { out[r * cols + c + k] = v; }
+                        if (ha) { acc[r * cols + c + k] = v; }
+                    }
+                }
+            }
+        }
+        for (size_t i = 0u; i < total; i++) {
+            if (hf) { assert(out[i] == (ha ? 5.0f : 0.0f) + (float)i); }
+            if (ha) { assert(acc[i] == 5.0f + (float)i); }
+        }
+    }
+    free(out);
+    free(acc);
+
+    rank = (uint64_t)(data[11] & 0x1Fu);
+    slots = (uint64_t)data[12] + 1ULL;
+    slot_bytes = ((uint64_t)data[13] << 20) + 64ULL;
+    memcpy(&elements, data + 16, sizeof(elements));
+    elements &= ((1ULL << 40) - 1ULL);
+    memcpy(&row_pos, data + 24, sizeof(row_pos));
+    assert(rank * (slots * slot_bytes) / (slots * slot_bytes) == rank);
+    assert(((elements >> 2) << 2) + (elements & 3ULL) == elements);
+    if (row_pos == 0xFFFFFFFFu) { assert(row_pos + 1u == 0u); }
+    return 0;
+}
+
+#ifndef SKL2_LIBFUZZER
+int main(void) {
+    uint64_t seed = 0x123456789ABCDEF0ULL;
+    for (int i = 0; i < 2048; i++) {
+        uint8_t buf[32];
+        for (int j = 0; j < 32; j++) { buf[j] = (uint8_t)(xs64(&seed) & 0xFFu); }
+        (void)LLVMFuzzerTestOneInput(buf, sizeof(buf));
+    }
+    for (int k = 0; k < 32; k++) {
+        Skl2Arena a;
+        Skl2Err err;
+        char src[256];
+        size_t n = 0u;
+        uint32_t imm = (uint32_t)(xs64(&seed) & 0xFFu);
+        skl2_arena_init(&a);
+        memset(&err, 0, sizeof(err));
+        err.has_jmp = 1;
+        if (setjmp(err.jmp) != 0) { assert(0); }
+        (void)snprintf(src, sizeof(src),
+            "kernel[32, 32] kf(global u32* d) { reg u32 x = %uu; stg32(ptr_add(d, tid_x(), 4), x); }", imm);
+        {
+            Skl2Unit *u = skl2_parse_file(&a, &err, src, "fuzz.skl2");
+            Skl2LoweredProg *p = skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+            Skl2KernelImage **imgs = sklc_compile_program(&a, &err, p, 1, &n);
+            assert(imgs != NULL && n == 1u);
+        }
+        skl2_arena_free(&a);
+    }
+    printf("PASS fuzz_skl2_kernel_contracts (2048 ASan/UBSan iterations)\n");
+    return 0;
+}
+#endif

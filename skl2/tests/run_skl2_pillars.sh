@@ -20,9 +20,12 @@ ar rcs "$TMP_DIR/libskl2_test.a" "$TMP_DIR"/*.o
 for suite in \
     "$ROOT/skl2/tests/proofs/proof_skl2_isa_encoding.c" \
     "$ROOT/skl2/tests/proofs/proof_skl2_abi_and_containers.c" \
+    "$ROOT/skl2/tests/proofs/proof_skl2_kernel_invariants.c" \
     "$ROOT/skl2/tests/unit/test_skl2_frontend_invariants.c" \
     "$ROOT/skl2/tests/unit/test_skl2_lowering_and_abi_invariants.c" \
-    "$ROOT/skl2/tests/fuzz/fuzz_skl2_frontend.c"; do
+    "$ROOT/skl2/tests/unit/test_skl2_kernel_invariants.c" \
+    "$ROOT/skl2/tests/fuzz/fuzz_skl2_frontend.c" \
+    "$ROOT/skl2/tests/fuzz/fuzz_skl2_kernel_contracts.c"; do
     bin="$TMP_DIR/$(basename "$suite" .c)"
     $CC_BIN $CFLAGS "$suite" "$TMP_DIR/libskl2_test.a" -lm -o "$bin"
     (cd "$ROOT" && "$bin")

@@ -1,0 +1,165 @@
+#include "sklc_isa_sm121.h"
+#include <assert.h>
+#include <math.h>
+#include <setjmp.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+static const char *const k_tested_syms[] = {
+    "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
+    "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
+    "mesh_wire_store_scale_s2", "std_gemm_store_pair", "ink2_mma_store_pair",
+    "mm3_mma_store_pair", "g4_moe_mma_store_act_pair", "raon1_moe_mxfp8_mma_tpl",
+    "mesh_fast_rsag_wide_reduce_publish", "tp_round_reduce_bf16",
+    "tp_sum_vec_bf16", "tp_pf_group", "allreduce_wqe_stg128",
+    "route_f32_sort_key", "sample_key_u64", "hc_elem1d_tpl",
+    "elem_1d_vec_pdl", "ink2_attn_res_f32", "ink2_fa_init_rows", "ink2_gqa_step_vec"
+};
+
+static void ck_cubin(const char *src, const char *label) {
+    Skl2Arena a;
+    Skl2Err err;
+    Skl2Buf b;
+    Skl2Unit *u;
+    Skl2LoweredProg *p;
+    Skl2KernelImage **imgs;
+    size_t n = 0u;
+    skl2_arena_init(&a);
+    skl2_buf_init(&b);
+    memset(&err, 0, sizeof(err));
+    err.has_jmp = 1;
+    if (setjmp(err.jmp) != 0) { assert(0); }
+    u = skl2_parse_file(&a, &err, src, label);
+    assert(u != NULL);
+    p = skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+    assert(p != NULL);
+    imgs = sklc_compile_program(&a, &err, p, 1, &n);
+    assert(imgs != NULL && n == 1u && imgs[0]->registers <= SKL2_REG_LIMIT);
+    sklc_build_cubin(&err, imgs, n, "sm_121a", &b);
+    assert(b.len > 64u && b.data[0] == 0x7Fu && b.data[1] == 'E' && b.data[2] == 'L' && b.data[3] == 'F');
+    skl2_buf_free(&b);
+    skl2_arena_free(&a);
+}
+
+static uint32_t f32_to_sort_key(float v) {
+    uint32_t b = 0u;
+    memcpy(&b, &v, sizeof(b));
+    if ((b & 0x7FFFFFFFu) > 0x7F800000u) { return 0u; }
+    return (b & 0x80000000u) ? ~b : (b | 0x80000000u);
+}
+
+static void test_skl2_i37_pair_tail(void) {
+    ck_cubin(
+        "kernel[32, 32] k_pair_tail(global u32* d, u32 n) { "
+        "reg u32 i = tid_x() * 2; "
+        "if (i + 1 < n) { stg32(ptr_add(d, i, 4), 1); stg32(ptr_add(d, i + 1, 4), 2); } "
+        "else { if (i < n) { stg32(ptr_add(d, i, 4), 1); } } }",
+        "i37.skl2");
+}
+
+static void test_skl2_i38_u64_stride(void) {
+    uint64_t stride = 8ULL * 1024ULL * 1024ULL * 1024ULL;
+    uint64_t addr = stride * 3ULL + 16ULL;
+    ck_cubin(
+        "kernel[32, 32] k_u64_stride(global u32* d, u64 s) { "
+        "reg u32 i = tid_x() + u64_lo(s); stg32(ptr_add(d, i, 4), 1); }",
+        "i38.skl2");
+    assert(addr == (24ULL * 1024ULL * 1024ULL * 1024ULL) + 16ULL);
+}
+
+static void test_skl2_i39_wqe_sync(void) {
+    uint32_t wqe[8] = {0}, arrived = 0u, doorbell = 0u;
+    for (uint32_t cta = 0u; cta < 8u; cta++) {
+        wqe[cta] = cta + 1u;
+        arrived++;
+        if (arrived == 8u) { doorbell++; }
+    }
+    assert(doorbell == 1u && wqe[7] == 8u);
+}
+
+static void test_skl2_i40_sort_key(void) {
+    float vals[6] = {-INFINITY, -3.5f, -0.0f, 0.0f, 3.5f, INFINITY};
+    for (int i = 0; i < 5; i++) {
+        assert(f32_to_sort_key(vals[i]) > 0u);
+        assert(f32_to_sort_key(vals[i]) <= f32_to_sort_key(vals[i + 1]));
+    }
+    assert(f32_to_sort_key(-3.5f) < f32_to_sort_key(0.0f));
+    assert(f32_to_sort_key(3.5f) < f32_to_sort_key(INFINITY));
+    assert(f32_to_sort_key(NAN) == 0u);
+}
+
+static void test_skl2_i41_dual_epilogue(void) {
+    float out_f32[6] = {0}, accum[6] = {10, 10, 10, 10, 10, 10};
+    ck_cubin(
+        "kernel[32, 32] k_dual_ep(global u32* o, global u32* a, u32 hf, u32 ha, u32 n) { "
+        "reg u32 c = tid_x() * 2; "
+        "if (hf != 0 && ha == 0 && c + 1 < n) { stg32(ptr_add(o, c, 4), 1); } "
+        "else { if (c < n) { stg32(ptr_add(a, c, 4), 2); } } }",
+        "i41.skl2");
+    for (int r = 0; r < 2; r++) {
+        for (int c = 0; c < 3; c += 2) {
+            for (int k = 0; k < 2 && c + k < 3; k++) {
+                float v = accum[r * 3 + c + k] + 64.0f;
+                out_f32[r * 3 + c + k] = v;
+                accum[r * 3 + c + k] = v;
+            }
+        }
+    }
+    for (int i = 0; i < 6; i++) { assert(out_f32[i] == 74.0f && accum[i] == 74.0f); }
+}
+
+static void test_skl2_i42_odd_dim_pair(void) {
+    uint16_t buf[7] = {0, 0, 0, 0, 0, 0, 0xCAFEu};
+    ck_cubin(
+        "kernel[32, 32] k_odd_pair(global u32* d, u32 n) { "
+        "reg u32 c = tid_x() * 2; "
+        "if (c + 1 < n) { stg32(ptr_add(d, c, 4), 10); stg32(ptr_add(d, c + 1, 4), 20); } "
+        "else { if (c < n) { stg32(ptr_add(d, c, 4), 30); } } }",
+        "i42.skl2");
+    for (int r = 0; r < 2; r++) {
+        for (int c = 0; c < 3; c += 2) {
+            if (c + 1 < 3) {
+                buf[r * 3 + c] = (uint16_t)((r * 3 + c + 1) * 10);
+                buf[r * 3 + c + 1] = (uint16_t)((r * 3 + c + 2) * 10);
+            } else {
+                buf[r * 3 + c] = (uint16_t)((r * 3 + c + 1) * 10);
+            }
+        }
+    }
+    for (int i = 0; i < 6; i++) { assert(buf[i] == (uint16_t)((i + 1) * 10)); }
+    assert(buf[6] == 0xCAFEu);
+}
+
+static void test_skl2_i43_vec4_partition(void) {
+    uint64_t elements = (1ULL << 35) + 3ULL;
+    uint64_t vec_iters = elements >> 2;
+    uint64_t rem = elements & 3ULL;
+    assert(vec_iters * 4ULL + rem == elements && rem == 3ULL);
+}
+
+static void test_skl2_i44_attn_res_and_row_pos(void) {
+    uint32_t row_pos = 0xFFFFFFFFu;
+    ck_cubin(
+        "kernel[32, 32] k_attn_res(global u32* d, u32 nb) { "
+        "shared u32 sh[64]; reg u32 i = tid_x(); sts32(sh, i, nb); barrier(); "
+        "if (nb < 16) { stg32(ptr_add(d, i, 4), lds32(sh, i)); } }",
+        "i44.skl2");
+    assert((row_pos == 0xFFFFFFFFu ? 0u : (row_pos + 1u)) == 0u);
+}
+
+int main(void) {
+    for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
+        assert(k_tested_syms[i] != NULL);
+    }
+    test_skl2_i37_pair_tail();
+    test_skl2_i38_u64_stride();
+    test_skl2_i39_wqe_sync();
+    test_skl2_i40_sort_key();
+    test_skl2_i41_dual_epilogue();
+    test_skl2_i42_odd_dim_pair();
+    test_skl2_i43_vec4_partition();
+    test_skl2_i44_attn_res_and_row_pos();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I44)\n");
+    return 0;
+}

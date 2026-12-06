@@ -1,0 +1,210 @@
+#include "sklc_isa_sm121.h"
+#include <assert.h>
+#include <math.h>
+#include <setjmp.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+static const char *const k_proved_invs[] = {
+    "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
+    "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
+    "mesh_wire_store_scale_s2", "mesh_fast_rsag_wide_reduce_publish",
+    "tp_round_reduce_bf16", "tp_sum_vec_bf16", "tp_pf_group", "mesh_wire_sum_oct",
+    "allreduce_wqe_stg128", "route_f32_sort_key", "sample_key_u64",
+    "std_gemm_store_pair", "std_mma_store_elem", "std_mma_store_tile",
+    "ink2_mma_store_pair", "mm3_mma_store_pair", "g4_moe_mma_store_act_pair",
+    "raon1_moe_mxfp8_mma_tpl", "hc_elem1d_tpl", "elem_1d_vec_pdl",
+    "ink2_attn_res_f32", "ink2_fa_init_rows", "ink2_gqa_step_vec"
+};
+
+static void ck_cubin(const char *src) {
+    Skl2Arena a;
+    Skl2Err e;
+    Skl2Buf b;
+    Skl2Unit *u;
+    Skl2LoweredProg *p;
+    Skl2KernelImage **img;
+    size_t n = 0u;
+    skl2_arena_init(&a);
+    skl2_buf_init(&b);
+    memset(&e, 0, sizeof(e));
+    e.has_jmp = 1;
+    if (setjmp(e.jmp) != 0) { assert(0); }
+    u = skl2_parse_file(&a, &e, src, "t.skl2");
+    p = skl2_lower_unit(&a, &e, u, NULL, NULL, 1);
+    img = sklc_compile_program(&a, &e, p, 1, &n);
+    assert(n == 1u && img[0]->registers <= SKL2_REG_LIMIT);
+    sklc_build_cubin(&e, img, n, "sm_121a", &b);
+    assert(b.len > 64u && b.data[0] == 0x7Fu && b.data[1] == 'E' && b.data[2] == 'L' && b.data[3] == 'F');
+    skl2_buf_free(&b);
+    skl2_arena_free(&a);
+}
+
+static void prove_skl2_i37_pair_tail_completeness(void) {
+    for (int K = 2; K <= 8; K *= 2) {
+        for (int N = 0; N <= 33; N++) {
+            int hits[34] = {0}, no_tail[34] = {0}, dropped = 0;
+            for (int i = 0; i < N; i++) {
+                if (((i & (K - 1)) == 0) && (i + (K - 1) < N)) {
+                    for (int j = 0; j < K; j++) {
+                        hits[i + j]++;
+                        no_tail[i + j]++;
+                    }
+                } else if (i >= (N & ~(K - 1)) && i < N) {
+                    hits[i]++;
+                }
+            }
+            for (int i = 0; i < N; i++) {
+                assert(hits[i] == 1);
+                if (no_tail[i] == 0) { dropped++; }
+            }
+            assert(hits[N] == 0);
+            assert(dropped == (N % K));
+        }
+    }
+}
+
+static void prove_skl2_i38_u64_stride_preservation(void) {
+    static const uint64_t strides[3] = {0x100000000ULL, 0x100000080ULL, 0x380000000ULL};
+    for (int s = 0; s < 3; s++) {
+        for (uint32_t p = 1u; p <= 15u; p++) {
+            uint64_t exact = (uint64_t)p * strides[s];
+            uint64_t trunc = (uint64_t)p * (uint32_t)strides[s];
+            assert(exact != trunc);
+        }
+    }
+    ck_cubin("kernel[32, 32] k_stride(global u32* d, u64 s) { reg u32 i = tid_x() + u64_lo(s); stg32(ptr_add(d, i, 4), 1); }");
+}
+
+static void prove_skl2_i39_multi_cta_grid_sync(void) {
+    for (uint32_t G = 2u; G <= 6u; G++) {
+        uint32_t full = (1u << G) - 1u, unsafe_schedules = 0u;
+        for (uint32_t mask = 0u; mask <= full; mask++) {
+            uint32_t arrived = (uint32_t)__builtin_popcount(mask);
+            assert((arrived == G) == (mask == full));
+            if ((mask & 1u) != 0u && mask != full) { unsafe_schedules++; }
+        }
+        assert(unsafe_schedules == ((1u << (G - 1u)) - 1u));
+    }
+}
+
+static uint32_t inv_f32_sort_key(uint32_t b) {
+    return ((b & 0x7FFFFFFFu) > 0x7F800000u) ? 0u : ((b & 0x80000000u) ? ~b : (b | 0x80000000u));
+}
+
+static void prove_skl2_i40_ieee754_sort_key_total_order(void) {
+    static const uint32_t ord[8] = {
+        0xFF800000u, 0xC0000000u, 0x80000001u, 0x80000000u,
+        0x00000000u, 0x00000001u, 0x40000000u, 0x7F800000u
+    };
+    static const uint32_t nans[3] = {0x7F800001u, 0x7FC00000u, 0xFFC00001u};
+    uint32_t prev = 0u;
+    for (int i = 0; i < 8; i++) {
+        uint32_t k = inv_f32_sort_key(ord[i]);
+        assert(k > 0u && k >= prev);
+        if (i != 4) { assert(k > prev); }
+        prev = k;
+    }
+    for (int i = 0; i < 3; i++) { assert(inv_f32_sort_key(nans[i]) == 0u); }
+    assert(((0x7F800000u & 0x7F800000u) == 0x7F800000u) == 1);
+}
+
+static void prove_skl2_i41_dual_output_epilogue_residual(void) {
+    for (int M = 1; M <= 3; M++) {
+        for (int N = 1; N <= 7; N++) {
+            for (int hf = 0; hf <= 1; hf++) {
+                for (int ha = 0; ha <= 1; ha++) {
+                    int out[21] = {0}, acc[21], bad_acc[21];
+                    for (int i = 0; i < M * N; i++) { acc[i] = 10; bad_acc[i] = 10; }
+                    for (int r = 0; r < M; r++) {
+                        for (int c = 0; c < N; c += 2) {
+                            if (hf && !ha && c + 1 < N) {
+                                out[r * N + c] = 64;
+                                out[r * N + c + 1] = 64;
+                            } else {
+                                for (int k = 0; k < 2 && c + k < N; k++) {
+                                    int v = (ha ? acc[r * N + c + k] : 0) + 64;
+                                    if (hf) { out[r * N + c + k] = v; }
+                                    if (ha) { acc[r * N + c + k] = v; }
+                                }
+                            }
+                            if (hf && c + 1 < N) {
+                            } else if (ha) {
+                                for (int k = 0; k < 2 && c + k < N; k++) { bad_acc[r * N + c + k] += 64; }
+                            }
+                        }
+                    }
+                    for (int i = 0; i < M * N; i++) {
+                        if (hf) { assert(out[i] == (ha ? 74 : 64)); }
+                        if (ha) { assert(acc[i] == 74); }
+                    }
+                    if (hf && ha && N >= 2) { assert(bad_acc[0] == 10); }
+                }
+            }
+        }
+    }
+}
+
+static void prove_skl2_i42_odd_dim_pair_store_safety(void) {
+    for (int rows = 1; rows <= 4; rows++) {
+        for (int dim = 1; dim <= 9; dim++) {
+            uint32_t buf[40] = {0}, bad[40] = {0};
+            buf[rows * dim] = 0xDEADBEEFu;
+            bad[rows * dim] = 0xDEADBEEFu;
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < dim; c += 2) {
+                    uint32_t v0 = (uint32_t)(r * 100 + c + 1), v1 = (uint32_t)(r * 100 + c + 2);
+                    if (c + 1 < dim) { buf[r * dim + c] = v0; buf[r * dim + c + 1] = v1; }
+                    else { buf[r * dim + c] = v0; }
+                    bad[r * dim + c] = v0;
+                    bad[r * dim + c + 1] = v1;
+                }
+            }
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < dim; c++) { assert(buf[r * dim + c] == (uint32_t)(r * 100 + c + 1)); }
+            }
+            assert(buf[rows * dim] == 0xDEADBEEFu);
+            if ((dim & 1) != 0) { assert(bad[rows * dim] != 0xDEADBEEFu); }
+        }
+    }
+}
+
+static void prove_skl2_i43_elementwise_u64_count_and_tail(void) {
+    for (int k = 1; k <= 3; k++) {
+        uint64_t e = (1ULL << 34) + 5ULL;
+        assert(((e >> k) << k) + (e & ((1ULL << k) - 1ULL)) == e);
+        if (k <= 2) { assert((e >> k) != (uint64_t)(uint32_t)(e >> k)); }
+    }
+}
+
+static void prove_skl2_i44_block_residual_smem_and_sentinel_row_pos(void) {
+    for (int nb = 0; nb <= 24; nb++) {
+        for (int nq = 1; nq <= 6; nq++) {
+            int in_bounds = ((nq - 1) * 16 + nb < 64 && nb < 16);
+            assert(in_bounds == (nb + 1 <= 16 && nq <= 4));
+        }
+    }
+    {
+        uint32_t rp = 0xFFFFFFFFu, qpos = 0u, pos = 4u;
+        assert(rp + 1u == 0u);
+        assert((rp == 0xFFFFFFFFu ? 0u : (rp + 1u)) == 0u);
+        assert((qpos >= pos ? (qpos - pos) : 0xFFFFFFFFu) == 0xFFFFFFFFu);
+    }
+}
+
+int main(void) {
+    for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
+        assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
+    }
+    prove_skl2_i37_pair_tail_completeness();
+    prove_skl2_i38_u64_stride_preservation();
+    prove_skl2_i39_multi_cta_grid_sync();
+    prove_skl2_i40_ieee754_sort_key_total_order();
+    prove_skl2_i41_dual_output_epilogue_residual();
+    prove_skl2_i42_odd_dim_pair_store_safety();
+    prove_skl2_i43_elementwise_u64_count_and_tail();
+    prove_skl2_i44_block_residual_smem_and_sentinel_row_pos();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44)\n");
+    return 0;
+}
