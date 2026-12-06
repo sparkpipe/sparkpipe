@@ -4,25 +4,21 @@ const IDX_BLK256 = 256; const IDX_BLK128 = 128;
 macro idx_row_blocks(seq_of_row, ctx_len, positions, row, index_ratio, out_blocks) { reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4)); reg u32 bound = ldg32_persist(ptr_add(ctx_len, seq, 4)); reg u32 p1 = ldg32_persist(ptr_add(positions, row, 4)) + 1; if (p1 < bound) { bound = p1; } reg u32 rem = 0; u32_divmod(bound, index_ratio, out_blocks, rem); }
 macro idx_write_dense_mask(row_mask, mask_words, blocks, tid) { for (reg u32 w = tid; w < mask_words; w += IDX_BLK256) { reg u32 low = w << 5; reg u32 bits = 0; if (blocks >= low + 32) { bits = 0xFFFFFFFF; } else if (blocks > low) { bits = (1 << (blocks - low)) - 1; } stg32(ptr_add(row_mask, w, 4), bits); } }
 macro idx_gath_load(gathered, rank_stride, row, index_blocks, idx, out_score, out_pos) { reg u32 r = 0; reg u32 e = 0; u32_divmod(idx, index_blocks, r, e); reg u32x2 c = ldg64_persist(ptr_add(gathered, r * rank_stride + row * index_blocks + e, 8)); out_score = u32_as_f32(c[0]); out_pos = c[1]; }
-macro idx_pick_bucket(ASC, hist, s_state, shift, check_valid, index_blocks) {
-    reg u32 skip = (ASC == 0) ? lds32(s_state, 5) : 0; if constexpr (ASC == 0) { if (check_valid != 0) { reg u32 valid = 0; for (reg u32 b = 0; b < 256; b += 1) { valid = valid + lds32(hist, b); } if (valid <= index_blocks) { skip = 1; sts32(s_state, 5, 1); sts32(s_state, 4, valid); } } }
-    if (skip == 0) {
-        reg u32 need = lds32(s_state, (ASC == 0) ? 2 : 4); reg u32 running = 0; reg u32 bucket = (ASC == 0) ? 255 : 0; for (reg u32 step = 0; step < 255; step += 1) { reg u32 hc = lds32(hist, bucket); if (running + hc < need) { running = running + hc; bucket = (ASC == 0) ? (bucket - 1) : (bucket + 1); } }
-        if constexpr (ASC == 0) {
-            sts32(s_state, 0, lds32(s_state, 0) | (bucket << shift)); sts32(s_state, 1, lds32(s_state, 1) | (255 << shift)); sts32(s_state, 2, need - running); sts32(s_state, 3, lds32(hist, bucket));
-        } else { sts32(s_state, 1, lds32(s_state, 1) | (bucket << shift)); sts32(s_state, 3, lds32(s_state, 3) | (255 << shift)); sts32(s_state, 4, need - running); }
-    }
-}
+macro idx_block_scan256(c_in, w_hist, wid, lane, inc_out, tot_out) {
+    reg u32 ps_ = c_in; warp_prefix_u32(ps_, lane); if (lane == 31) { sts32(w_hist, wid, ps_); } barrier();
+    if (wid == 0) { reg u32 ws_ = 0; if (lane < 8) { ws_ = lds32(w_hist, lane); } unroll (sh_ = 0..3) { reg u32 a_ = shfl_up(ws_, 1 << sh_); if (lane >= (1 << sh_)) { ws_ = ws_ + a_; } } if (lane < 8) { sts32(w_hist, lane, ws_); } } barrier(); reg u32 wo_ = 0; if (wid > 0) { wo_ = lds32(w_hist, wid - 1); } inc_out = ps_ + wo_; tot_out = lds32(w_hist, 7); }
+macro idx_pick_bucket(ASC, hist, w_hist, s_state, shift, check_valid, index_blocks, tid, wid, lane) {
+    reg u32 b_ = (ASC == 0) ? (255 - tid) : tid; reg u32 c_ = lds32(hist, b_); reg u32 inc_ = 0; reg u32 tot_ = 0; idx_block_scan256(c_, w_hist, wid, lane, inc_, tot_);
+    reg u32 skip = (ASC == 0) ? lds32(s_state, 5) : 0; reg u32 need = lds32(s_state, (ASC == 0) ? 2 : 4); reg u32 s0_ = lds32(s_state, 0); reg u32 s1_ = lds32(s_state, 1); reg u32 s3_ = lds32(s_state, 3); barrier();
+    if constexpr (ASC == 0) { if (check_valid != 0 && tot_ <= index_blocks) { skip = 1; if (tid == 0) { sts32(s_state, 5, 1); sts32(s_state, 4, tot_); } } }
+    if (skip == 0) { reg u32 exc_ = inc_ - c_; if ((exc_ < need && inc_ >= need) || (tid == 255 && inc_ < need)) { if constexpr (ASC == 0) { sts32(s_state, 0, s0_ | (b_ << shift)); sts32(s_state, 1, s1_ | (255 << shift)); sts32(s_state, 2, need - exc_); sts32(s_state, 3, c_); } else { sts32(s_state, 1, s1_ | (b_ << shift)); sts32(s_state, 3, s3_ | (255 << shift)); sts32(s_state, 4, need - exc_); } } } barrier(); }
 macro idx_radix_pass(IS_TIE, IS_GATH, src, rank_stride, row, w_beg, w_end, blocks, k, pass, thresh, w_hist, hist, s_state, tid, wid, lane) {
     reg u32 shift = 24 - (pass << 3); unroll (w_ = 0..8) { sts32(w_hist, (w_ << 8) + tid, 0); } barrier(); reg u32 pfx = lds32(s_state, (IS_TIE == 1) ? 1 : 0); reg u32 msk = lds32(s_state, (IS_TIE == 1) ? 3 : 1);
-    if (lane == 0) {
-        for (reg u32 idx = w_beg; idx < w_end; idx += 1) {
-            reg f32 sc = 0.0f; reg u32 cp = idx; if constexpr (IS_GATH == 1) { idx_gath_load(src, rank_stride, row, k, idx, sc, cp); } else { sc = u32_as_f32(ldg32_persist(ptr_add(src, idx, 4))); } reg u32 key = 0; f32_topk_key(sc, key);
-            if constexpr (IS_TIE == 0) { if (cp < blocks && (key & msk) == pfx) { reg u32 hi = (wid << 8) + ((key >> shift) & 255); sts32(w_hist, hi, lds32(w_hist, hi) + 1); } } else { if (cp < blocks && key == thresh && (cp & msk) == pfx) { reg u32 hi = (wid << 8) + ((cp >> shift) & 255); sts32(w_hist, hi, lds32(w_hist, hi) + 1); } }
-        }
-    }
-    barrier(); reg u32 c = 0; unroll (w_ = 0..8) { c = c + lds32(w_hist, (w_ << 8) + tid); } sts32(hist, tid, c); barrier(); reg u32 chk = 0; if constexpr (IS_TIE == 0 && IS_GATH == 1) { chk = (pass == 0) ? 1 : 0; } if (tid == 0) { idx_pick_bucket(IS_TIE, hist, s_state, shift, chk, k); } barrier();
-}
+    for (reg u32 base = w_beg; base < w_end; base += 32) {
+        reg u32 idx = base + lane; reg u32 valid = 0; reg u32 bkt = 0;
+        if (idx < w_end) { reg f32 sc = 0.0f; reg u32 cp = idx; if constexpr (IS_GATH == 1) { idx_gath_load(src, rank_stride, row, k, idx, sc, cp); } else { sc = u32_as_f32(ldg32_persist(ptr_add(src, idx, 4))); } reg u32 key = 0; f32_topk_key(sc, key); if constexpr (IS_TIE == 0) { if (cp < blocks && (key & msk) == pfx) { valid = 1; bkt = (key >> shift) & 255; } } else { if (cp < blocks && key == thresh && (cp & msk) == pfx) { valid = 1; bkt = (cp >> shift) & 255; } } }
+        reg u32 act = ballot(valid != 0); while (act != 0) { reg u32 b = shfl_idx(bkt, ctz(act)); reg u32 same = ballot(valid != 0 && bkt == b); if (lane == 0) { reg u32 hi = (wid << 8) + b; sts32(w_hist, hi, lds32(w_hist, hi) + popc(same)); } act = act - same; } }
+    barrier(); reg u32 c = 0; unroll (w_ = 0..8) { c = c + lds32(w_hist, (w_ << 8) + tid); } sts32(hist, tid, c); barrier(); reg u32 chk = 0; if constexpr (IS_TIE == 0 && IS_GATH == 1) { chk = (pass == 0) ? 1 : 0; } idx_pick_bucket(IS_TIE, hist, w_hist, s_state, shift, chk, k, tid, wid, lane); }
 macro idx_radix_select(IS_GATH, src, rank_stride, row, n, blocks, k, w_hist, hist, s_state, tid, wid, lane, rs) {
     if (tid == 0) { sts32(s_state, 0, 0); sts32(s_state, 1, 0); sts32(s_state, 2, k); sts32(s_state, 3, 0); sts32(s_state, 4, 0); sts32(s_state, 5, 0); } barrier(); reg u32 slice = (n + 7) >> 3; reg u32 w_beg = wid * slice; reg u32 w_end = (w_beg + slice < n) ? (w_beg + slice) : n;
     for (reg u32 pass = 0; pass < 4; pass += 1) { if (lds32(s_state, 5) == 0) { idx_radix_pass(0, IS_GATH, src, rank_stride, row, w_beg, w_end, blocks, k, pass, 0, w_hist, hist, s_state, tid, wid, lane); } }
@@ -213,24 +209,29 @@ instantiate index_score_tpl<1, 0, 80> as index_gathered_score_gen_256;
 @pdl @concept(route_topk) kernel[IDX_BLK256, 80] index_local_topk_pack_256(u32 degree, u32 rank, u32 grain, global f32* scores, u32 stride, global u32* seq_of_row, global u32* ctx_len, global u32* positions, global u32* local_selected, global u32* candidates, u32 index_ratio, u32 index_blocks) {
     shared u32 w_hist[2048]; shared u32 hist[256]; shared u32 s_state[8]; shared u32 s_wcnt[8]; acqbulk(); reg u32 row = ctaid_x(); reg u32 blocks = 0; idx_row_blocks(seq_of_row, ctx_len, positions, row, index_ratio, blocks); reg u32 local_cnt = 0;
     kv_shard_local_keys(degree, rank, grain, blocks, local_cnt); if (blocks <= index_blocks || local_cnt <= index_blocks) { preexit(); return; } reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u64 row_scores = ptr_add(scores, row * stride, 4); reg u32 rs[4];
-    idx_radix_select(0, row_scores, 0, 0, local_cnt, local_cnt, index_blocks, w_hist, hist, s_state, tid, wid, lane, rs); reg u32 slice = (local_cnt + 7) >> 3; reg u32 w_beg = wid * slice; reg u32 w_end = (w_beg + slice < local_cnt) ? (w_beg + slice) : local_cnt;
-    if (lane == 0) { reg u32 wc = 0; for (reg u32 b = w_beg; b < w_end; b += 1) { reg u32 key = 0; reg u32 sel = 0; f32_topk_key(u32_as_f32(ldg32_persist(ptr_add(row_scores, b, 4))), key); idx_sel_pred(key, rs[2], b, rs[3], sel); if (sel != 0) { wc = wc + 1; } } sts32(s_wcnt, wid, wc); } barrier();
-    if (lane == 0) {
-        reg u32 out_i = 0; for (reg u32 w = 0; w < wid; w += 1) { out_i = out_i + lds32(s_wcnt, w); }
-        for (reg u32 b = w_beg; b < w_end; b += 1) {
-            reg f32 sv = u32_as_f32(ldg32_persist(ptr_add(row_scores, b, 4))); reg u32 key = 0; reg u32 sel = 0; f32_topk_key(sv, key); idx_sel_pred(key, rs[2], b, rs[3], sel);
-            if (sel != 0) { reg u32 gpos = 0xFFFFFFFF; if (sv > u32_as_f32(0xFF800000)) { kv_shard_local_pos(degree, rank, grain, b, gpos); } stg32(ptr_add(local_selected, row * index_blocks + out_i, 4), b); stg64(ptr_add(candidates, row * index_blocks + out_i, 8), pack_u32x2(f32_as_u32(sv), gpos)); out_i = out_i + 1; }
-        }
+    idx_radix_select(0, row_scores, 0, 0, local_cnt, local_cnt, index_blocks, w_hist, hist, s_state, tid, wid, lane, rs); reg u32 slice = (local_cnt + 7) >> 3; reg u32 w_beg = wid * slice; reg u32 w_end = (w_beg + slice < local_cnt) ? (w_beg + slice) : local_cnt; reg u32 wc = 0;
+    for (reg u32 base = w_beg; base < w_end; base += 32) { reg u32 b = base + lane; reg u32 sel = 0; if (b < w_end) { reg u32 key = 0; f32_topk_key(u32_as_f32(ldg32_persist(ptr_add(row_scores, b, 4))), key); idx_sel_pred(key, rs[2], b, rs[3], sel); } wc = wc + popc(ballot(sel != 0)); }
+    if (lane == 0) { sts32(s_wcnt, wid, wc); } barrier(); reg u32 out_i = 0; for (reg u32 w = 0; w < wid; w += 1) { out_i = out_i + lds32(s_wcnt, w); }
+    for (reg u32 base = w_beg; base < w_end; base += 32) {
+        reg u32 b = base + lane; reg f32 sv = 0.0f; reg u32 sel = 0; if (b < w_end) { sv = u32_as_f32(ldg32_persist(ptr_add(row_scores, b, 4))); reg u32 key = 0; f32_topk_key(sv, key); idx_sel_pred(key, rs[2], b, rs[3], sel); }
+        reg u32 m_ = ballot(sel != 0); reg u32 lo_c = popc(m_ & ((1 << lane) - 1));
+        if (sel != 0) { reg u32 gpos = 0xFFFFFFFF; if (sv > u32_as_f32(0xFF800000)) { kv_shard_local_pos(degree, rank, grain, b, gpos); } stg32(ptr_add(local_selected, row * index_blocks + out_i + lo_c, 4), b); stg64(ptr_add(candidates, row * index_blocks + out_i + lo_c, 8), pack_u32x2(f32_as_u32(sv), gpos)); }
+        out_i = out_i + popc(m_);
     }
     preexit();
 }
-macro idx_gath_chunk_fill(gathered, rank_stride, row, total, blocks, index_blocks, skip, thresh, pos_thresh, w_base, w_end, w_hist, have) {
-    for (reg u32 idx = 0; idx < total; idx += 1) {
-        reg f32 sc = 0.0f; reg u32 cp = 0; idx_gath_load(gathered, rank_stride, row, index_blocks, idx, sc, cp); reg u32 w = cp >> 5;
-        if (cp < blocks && w >= w_base && w < w_end) { reg u32 take = skip; if (skip == 0) { reg u32 key = 0; f32_topk_key(sc, key); idx_sel_pred(key, thresh, cp, pos_thresh, take); } if (take != 0) { reg u32 lw = w - w_base; sts32(w_hist, lw, lds32(w_hist, lw) | (1 << (cp & 31))); } }
-    }
-    if (skip != 0 && have < index_blocks) { reg u32 p_end = (w_end << 5 < blocks) ? (w_end << 5) : blocks; for (reg u32 p = w_base << 5; p < p_end; p += 1) { if (have < index_blocks) { reg u32 lw = (p >> 5) - w_base; reg u32 bit = 1 << (p & 31); reg u32 cur = lds32(w_hist, lw); if ((cur & bit) == 0) { sts32(w_hist, lw, cur | bit); have = have + 1; } } } }
-}
+macro idx_gath_warp_or(valid, lw, bit, w_hist, wid, lane) {
+    reg u32 act = ballot(valid != 0); while (act != 0) { reg u32 tlw = shfl_idx(lw, ctz(act)); reg u32 same = ballot(valid != 0 && lw == tlw); reg u32 mb = (valid != 0 && lw == tlw) ? bit : 0; unroll (d_ = 0..5) { mb = mb | shfl_xor(mb, 16 >> d_); } if (lane == 0) { reg u32 hi = (wid << 8) + tlw; sts32(w_hist, hi, lds32(w_hist, hi) | mb); } act = act - same; } }
+macro idx_gath_pad(skip, w_base, chunk, blocks, index_blocks, w_hist, have, tid) {
+    if (tid == 0 && skip != 0 && have < index_blocks) { reg u32 p_end = ((w_base + chunk) << 5 < blocks) ? ((w_base + chunk) << 5) : blocks; for (reg u32 p = w_base << 5; p < p_end; p += 1) { if (have < index_blocks) { reg u32 lw = (p >> 5) - w_base; reg u32 bit = 1 << (p & 31); reg u32 cur = lds32(w_hist, lw); if ((cur & bit) == 0) { sts32(w_hist, lw, cur | bit); have = have + 1; } } } } barrier(); }
+macro idx_gath_chunk_fill(gathered, rank_stride, row, total, blocks, index_blocks, skip, thresh, pos_thresh, w_base, chunk, w_hist, have, tid, wid, lane) {
+    unroll (w_ = 0..8) { sts32(w_hist, (w_ << 8) + tid, 0); } barrier(); reg u32 sl_ = (total + 7) >> 3; reg u32 wb_ = wid * sl_; reg u32 we_ = (wb_ + sl_ < total) ? (wb_ + sl_) : total;
+    for (reg u32 base = wb_; base < we_; base += 32) {
+        reg u32 idx = base + lane; reg u32 valid = 0; reg u32 lw = 0; reg u32 bit = 0;
+        if (idx < we_) { reg f32 sc = 0.0f; reg u32 cp = 0; idx_gath_load(gathered, rank_stride, row, index_blocks, idx, sc, cp); reg u32 w = cp >> 5; if (cp < blocks && w >= w_base && w < w_base + chunk) { reg u32 take = skip; if (skip == 0) { reg u32 key = 0; f32_topk_key(sc, key); idx_sel_pred(key, thresh, cp, pos_thresh, take); } if (take != 0) { valid = 1; lw = w - w_base; bit = 1 << (cp & 31); } } }
+        idx_gath_warp_or(valid, lw, bit, w_hist, wid, lane); }
+    barrier(); if (tid < chunk) { reg u32 m_ = 0; unroll (w_ = 0..8) { m_ = m_ | lds32(w_hist, (w_ << 8) + tid); } sts32(w_hist, tid, m_); } barrier();
+    idx_gath_pad(skip, w_base, chunk, blocks, index_blocks, w_hist, have, tid); }
 @pdl @concept(route_topk) template kernel[IDX_BLK256, 80] index_select_mask_tpl<IS_GATH>( if (IS_GATH == 0) global f32* scores, if (IS_GATH == 0) u32 total_blocks, if (IS_GATH == 1) global u32* gathered, if (IS_GATH == 1) u32 rank_stride, if (IS_GATH == 1) u32 degree, if (IS_GATH == 1) global u32* seq_of_row, if (IS_GATH == 1) global u32* ctx_len, global u32* positions, if (IS_GATH == 0) u32 first_row, if (IS_GATH == 0) u32 chunk_rows, global u32* mask, u32 mask_words, u32 index_ratio, u32 index_blocks) {
     shared u32 w_hist[2048]; shared u32 hist[256]; shared u32 s_state[8]; reg u32 tid = 0; reg u32 wid = 0; reg u32 lane = 0; reg u32 row = 0; reg u32 blocks = 0;
     if constexpr (IS_GATH == 0) {
@@ -245,9 +246,9 @@ macro idx_gath_chunk_fill(gathered, rank_stride, row, total, blocks, index_block
     } else {
         acqbulk(); row = ctaid_x(); tid = tid_x(); wid = warp_id(); lane = lane_id(); idx_row_blocks(seq_of_row, ctx_len, positions, row, index_ratio, blocks); reg u64 row_mask = ptr_add(mask, row * mask_words, 4);
         if (blocks <= index_blocks) { idx_write_dense_mask(row_mask, mask_words, blocks, tid); preexit(); return; } reg u32 total = degree * index_blocks; reg u32 rs[4]; idx_radix_select(1, gathered, rank_stride, row, total, blocks, index_blocks, w_hist, hist, s_state, tid, wid, lane, rs);
-        for (reg u32 w_base = 0; w_base < mask_words; w_base += 2048) {
-            reg u32 chunk = (mask_words - w_base < 2048) ? (mask_words - w_base) : 2048; for (reg u32 i = tid; i < chunk; i += IDX_BLK256) { sts32(w_hist, i, 0); } barrier(); if (tid == 0) { idx_gath_chunk_fill(gathered, rank_stride, row, total, blocks, index_blocks, rs[0], rs[2], rs[3], w_base, w_base + chunk, w_hist, rs[1]); }
-            barrier(); for (reg u32 i = tid; i < chunk; i += IDX_BLK256) { stg32(ptr_add(row_mask, w_base + i, 4), lds32(w_hist, i)); } barrier();
+        for (reg u32 w_base = 0; w_base < mask_words; w_base += 256) {
+            reg u32 chunk = (mask_words - w_base < 256) ? (mask_words - w_base) : 256; idx_gath_chunk_fill(gathered, rank_stride, row, total, blocks, index_blocks, rs[0], rs[2], rs[3], w_base, chunk, w_hist, rs[1], tid, wid, lane);
+            if (tid < chunk) { stg32(ptr_add(row_mask, w_base + tid, 4), lds32(w_hist, tid)); } barrier();
         }
     }
     preexit();
