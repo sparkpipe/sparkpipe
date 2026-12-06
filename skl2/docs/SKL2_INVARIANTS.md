@@ -1,6 +1,6 @@
 # SKL2 Compiler, ISA, and ABI Invariants
 
-This document defines the 36 authoritative invariants (`SKL2-I01` through `SKL2-I36`) governing `skl2c` (`skl2/compiler_c/`), the `.skl2` language frontend/lowering pipeline, the native Blackwell `sm_120a`/`sm_121a` SASS backend, the CUDA ELF64 / `SKL2BIN` binary emitters, and generated ISO C99 host interfaces. Every proof (`skl2/tests/proofs/`), unit test (`skl2/tests/unit/`), and fuzzer (`skl2/tests/fuzz/`) links directly to these canonical invariant IDs.
+This document defines the 46 authoritative invariants (`SKL2-I01` through `SKL2-I46`) governing `skl2c` (`skl2/compiler_c/`), the `.skl2` language frontend/lowering pipeline, the native Blackwell `sm_120a`/`sm_121a` SASS backend, the CUDA ELF64 / `SKL2BIN` binary emitters, and generated ISO C99 host interfaces. Every proof (`skl2/tests/proofs/`), unit test (`skl2/tests/unit/`), and fuzzer (`skl2/tests/fuzz/`) links directly to these canonical invariant IDs.
 
 ---
 
@@ -95,4 +95,12 @@ This document defines the 36 authoritative invariants (`SKL2-I01` through `SKL2-
 - **SKL2-I42 — Multi-Element Pair Store Odd-Dimension Tail Safety.** Every 2-element packed global store (`stg32` with `pack_bf16x2` or `stg64` with `pack_u32x2` in `ink2_mma_store_pair`, `raon1_moe_mma_tpl`, `mx_small_store`, `qmma_store_f32_tile`, `k3_mma_tile_store`) MUST guard `col + 1 < output_dim` (emitting a scalar `stg16`/`stg32` tail store when `col + 1 == output_dim`) and natural 4B/8B row-stride alignment so odd `output_dim` never clobbers row `r + 1` or writes past `rows * output_dim`. [confirmed]
 - **SKL2-I43 — General `@concept(elementwise)` 64-Bit Count and Tail Completeness.** General `@concept(elementwise)` kernels accepting `u64 elements` (`hc_elem1d_tpl`, `elem_1d_vec_pdl`) MUST iterate in 64-bit without `u64_lo(elements >> k)` truncation above `2^(32+k)` elements and MUST process trailing `elements & ((1 << k) - 1)` scalar elements. [confirmed]
 - **SKL2-I44 — Block-Residual Shared-Memory Capacity and Sentinel `row_pos` Safety.** Fixed-capacity shared-memory reductions indexed by runtime block/query counts (`ink2_attn_res_f32` `sh_w[64]`, `sh_inv[16]`) MUST bound `n_blocks + 1 <= 16` and `n_queries <= 4`, and attention kernels accepting `0xFFFFFFFF` (`ATTN_NO_ROW`) in `row_pos` (`ink2_fa_init_rows`, `ink2_gqa_step_vec`) MUST guard `rp + 1` 32-bit wraparound and `qpos - pos` unsigned distance underflow. [confirmed]
+
+---
+
+## 11. Post-Divergent-Return Synchronization and Policy Tag Collision Invariants (`SKL2-I45` – `SKL2-I46`)
+
+- **SKL2-I45 — Post-Divergent-Return Barrier and Synchronization Prohibition (`cta_ret_div` / `warp_ret_div`).** Any kernel control-flow path reachable after a non-CTA-uniform early `return` (`cta_ret_div != 0` in `compile_runtime_if` / `compile_stmt` `STMT_RETURN`) MUST reject subsequent `barrier()` and `cluster_sync()` calls in `eval_bar_intrinsic` with `E_SYNC_DEPTH` (just as lane-divergent `warp_ret_div != 0` rejects `warpsync()`), preventing partial-CTA and partial-cluster hardware barrier deadlocks. [confirmed]
+- **SKL2-I46 — Context-Independent Collision-Free Policy Tag Constants (`Skl2PolicyTag`).** Every emitted `SKL2_TAG_<NAME>` constant in `emit_policy_c99` / `--emit-policy-h` MUST map distinct policy string literals to strictly distinct non-zero `Skl2PolicyTag` (`int64_t`) values (`!= SKL2_TAG_NONE`) invariant to `#include` order across multiple policy headers and free of unprobed raw-hash linear-probe aliasing. [confirmed]
+
 
