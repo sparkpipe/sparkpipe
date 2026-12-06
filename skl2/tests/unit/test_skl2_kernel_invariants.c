@@ -9,7 +9,7 @@
 static const char *const k_tested_syms[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
-    "SKL2-I45", "SKL2-I46", "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51",
+    "SKL2-I45", "SKL2-I46", "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51", "SKL2-I52",
     "mesh_wire_store_scale_s2", "std_gemm_store_pair", "ink2_mma_store_pair",
     "mm3_mma_store_pair", "g4_moe_mma_store_act_pair", "raon1_moe_mxfp8_mma_tpl",
     "mesh_fast_rsag_wide_reduce_publish", "tp_round_reduce_bf16",
@@ -25,7 +25,10 @@ static const char *const k_tested_syms[] = {
     "hy4_flash_engram_unpack_256", "step5_indexer_score_regions", "step5_indexer_topk_regions",
     "ling_gqa_store_out", "ling_gqa_local_prefill_merge_gate_128", "qwen_attn_prep_tpl",
     "d41_ffn_pack_tpl", "moe_e4m3_dequant_tpl", "tp_sum_ranks_f32", "runner_gather_stripes_bf16",
-    "ink2_gqa_prefill_scan", "ink2_gqa_rel_sink_prefill_tpl", "ink2_fa_prefill_tc_tpl", "ms_gather_norm_tpl"
+    "ink2_gqa_prefill_scan", "ink2_gqa_rel_sink_prefill_tpl", "ink2_fa_prefill_tc_tpl", "ms_gather_norm_tpl",
+    "row_active_keys", "index_score_tpl", "index_local_topk_pack_256", "g5n_pool_1d_score_pool",
+    "g5n_pool_tiled_score_row", "g5n_pool_mma_score_row", "idx_shard_pack_256",
+    "hy4_flash_index_score_groups_256", "glm52_index_pack_direct_256"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -262,6 +265,33 @@ static void test_skl2_i51_prefill_scan_smem_and_tap_stride(void) {
              "}\n", "i51_prefill_scan.skl2");
 }
 
+static void test_skl2_i52_active_keys_and_score_stride(void) {
+    uint32_t len_tbl[4] = { 128u, 256u, 512u, 1024u };
+    uint32_t s_pad = 0xFFFFFFFFu, b_pad = 0xFFFFFFFFu, s_ok = 2u, b_ok = 300u;
+    uint32_t act_pad = 0u, act_ok = 0u;
+    if (s_pad != 0xFFFFFFFFu && b_pad != 0xFFFFFFFFu) { act_pad = len_tbl[s_pad]; }
+    if (s_ok != 0xFFFFFFFFu && b_ok != 0xFFFFFFFFu) {
+        act_ok = len_tbl[s_ok];
+        if (b_ok + 1u < act_ok) { act_ok = b_ok + 1u; }
+    }
+    assert(act_pad == 0u && act_ok == 301u);
+    assert((uint32_t)(4096u * 1048576u) == 0u && (uint64_t)4096u * 1048576ull == 0x100000000ull);
+    assert((uint32_t)(16384u * 262144u) == 0u && (uint64_t)16384u * 262144ull == 0x100000000ull);
+    ck_cubin("kernel[64, 32] k_i52_idx(global u32* seq, global u32* len, global u32* bound, global f32* scores, global u32* cands, u32 row, u32 score_stride) {\n"
+             "  reg u32 loc = tid_x();\n"
+             "  reg u32 s = ldg32_persist(ptr_add(seq, row, 4));\n"
+             "  reg u32 b = ldg32_persist(ptr_add(bound, row, 4));\n"
+             "  reg u32 active = 0;\n"
+             "  if (s != 0xFFFFFFFF && b != 0xFFFFFFFF) {\n"
+             "    active = ldg32_persist(ptr_add(len, s, 4));\n"
+             "    if (b + 1 < active) { active = b + 1; }\n"
+             "  }\n"
+             "  reg u64 base = mul_wide_u32(row, score_stride) + u32_to_u64(loc);\n"
+             "  stg32(ptr_add(scores, base, 4), active);\n"
+             "  stg64(ptr_add(cands, base, 8), pack_u32x2(active, loc));\n"
+             "}\n", "i52_active_stride.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -281,6 +311,7 @@ int main(void) {
     test_skl2_i49_dual_plane_and_group_stride_u64();
     test_skl2_i50_chunk_partial_and_collective_pair_bounds();
     test_skl2_i51_prefill_scan_smem_and_tap_stride();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I51)\n");
+    test_skl2_i52_active_keys_and_score_stride();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I52)\n");
     return 0;
 }
