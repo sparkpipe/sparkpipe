@@ -22,6 +22,8 @@ SITE_PATHS = (
     "tests/test_pay.py",
     "tests/test_market.py",
     "tests/test_gateway_holder_cap.py",
+    "tests/test_idle_fleet_gateway.py",
+    "tests/test_pinned_fleet_router.py",
     "deployment/vps/hyor.io/*",
     "deployment/vps/hyor-io.conf",
     "deployment/vps/sparkpipe-ai.conf",
