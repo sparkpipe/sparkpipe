@@ -488,8 +488,8 @@
       "drafter_html": "4-stream DFlash2",
       "drafter_html_ko": "4-스트림 DFlash2",
       "drafter": "4-stream DFlash2",
-      "status": "Driver + Packer Ready · Packed (Mini + DFlash2 + Nano)",
-      "status_ko": "드라이버·패커 준비 완료 · 패킹 완료 (Mini + DFlash2 + Nano)",
+      "status": "Live on 16× GB10 (Verified) · Mini + DFlash2 + Nano Packed",
+      "status_ko": "16× GB10 서빙 검증 완료 · Mini + DFlash2 + Nano 패킹 완료",
       "context": "256K"
     },
     {
@@ -530,8 +530,8 @@
       "drafter_html": "3-layer DSpark MTP",
       "drafter_html_ko": "3레이어 DSpark MTP",
       "drafter": "3-layer DSpark MTP",
-      "status": "Driver + Packer Ready · Weights Packing",
-      "status_ko": "드라이버·패커 준비 완료 · 가중치 패킹 중",
+      "status": "Live on 16× GB10 (Verified) · Packed + DSpark",
+      "status_ko": "16× GB10 서빙 검증 완료 · 가중치 + DSpark 패킹 완료",
       "context": "256K"
     },
     {
@@ -558,8 +558,8 @@
       "drafter_html": "Context lookup",
       "drafter_html_ko": "컨텍스트 조회",
       "drafter": "Context lookup",
-      "status": "Driver + Packer Ready · Packed",
-      "status_ko": "드라이버·패커 준비 완료 · 패킹 완료",
+      "status": "Live on 16× GB10 (Verified) · Packed",
+      "status_ko": "16× GB10 라이브 검증 완료 · 패킹 완료",
       "context": "256K"
     },
     {

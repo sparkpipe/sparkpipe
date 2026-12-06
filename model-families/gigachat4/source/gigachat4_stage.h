@@ -293,7 +293,7 @@ static inline SparkStatus Gc4FullAttn(Gc4State *s, const Gc4Frame *f, const Gc4L
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else if ( LmPerHeadProjectChainLaunchC(GC4_QK_NOPE, GC4_KV_LORA, GC4_QK_DIM, 0u, GC4_SLOT, s->q, L->uk, s->query, lh, rows, stream, exact, prefill ? 1u : 0u) != SPARK_GPU_SUCCESS ||
-		GigaChat4Skl2_glm52_prefill_extract_rope_256((rows + 1u) / 2u, 1u, 1u, 0u, 1u, stream, s->q, s->query, step->positions, s->inv_freq, rows, GC4_QK_DIM, GC4_QK_NOPE, GC4_SLOT, GC4_KV_LORA, 0.0f, 1u) != SPARK_GPU_SUCCESS )
+		GigaChat4Skl2_gc4_prefill_extract_rope_32(rows, lh, 1u, 0u, 1u, stream, s->q, s->query, step->positions, s->inv_freq, rows, lh, GC4_QK_DIM, GC4_QK_NOPE, GC4_SLOT, GC4_KV_LORA) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	const uint32_t gather_ctx = (step->gather_context != 0u && step->gather_context <= s->context_capacity) ? step->gather_context : 0u;
 	const uint64_t comm_min = (uint64_t)degree * s->partial_stride * sizeof(float);

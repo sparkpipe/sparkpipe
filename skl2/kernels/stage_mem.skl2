@@ -58,10 +58,11 @@ macro softcap_elem_f32(v, cap, inv_cap, scale) { if (scale != 0.0f) { v = v * sc
         for (reg u64 v = tid; v < vecs; v += stride) { reg u32x4 raw = ldg128_stream(ptr_add(values, v << 4, 1)); unroll (k = 0..4) { reg f32 xf = u32_as_f32(raw[k]); softcap_elem_f32(xf, cap, inv_cap, scale); raw[k] = f32_as_u32(xf); } stg128(ptr_add(values, v << 4, 1), raw); }
         base_idx = vecs << 2; }
     for (reg u64 i = base_idx + tid; i < count; i += stride) { reg f32 xf = u32_as_f32(ldg32_stream(ptr_add(values, i << 2, 1))); softcap_elem_f32(xf, cap, inv_cap, scale); stg32(ptr_add(values, i << 2, 1), f32_as_u32(xf)); } preexit(); }
-@concept(allreduce) template kernel[BLOCK, 24] stage_combine_tpl<IS_U64_MAX>(global u32* source, global u32* destination, u32 elements) {
-    reg u32 i = ctaid_x() * ntid_x() + tid_x(); if (i >= elements) { return; }
-    if constexpr (IS_U64_MAX == 1) { reg u32x2 sv = ldg64_stream(ptr_add(source, i, 8)); reg u32x2 dv = ldg64_stream(ptr_add(destination, i, 8)); if (sv[1] > dv[1] || (sv[1] == dv[1] && sv[0] > dv[0])) { stg64(ptr_add(destination, i, 8), sv); } }
-    else { stg16(ptr_add(destination, i, 2), f32_to_bf16(bf16_lo(ldg16_stream(ptr_add(destination, i, 2))) + bf16_lo(ldg16_stream(ptr_add(source, i, 2))))); } }
+@concept(allreduce) template kernel[BLOCK, 28] stage_combine_tpl<IS_U64_MAX>(global u32* source, global u32* destination, u32 elements) {
+    reg u64 step = mul_wide_u32(grid_x(), ntid_x());
+    for (reg u64 i = mul_wide_u32(ctaid_x(), ntid_x()) + u32_to_u64(tid_x()); i < u32_to_u64(elements); i += step) {
+        if constexpr (IS_U64_MAX == 1) { reg u32x2 sv = ldg64_stream(ptr_add(source, i << 3, 1)); reg u32x2 dv = ldg64_stream(ptr_add(destination, i << 3, 1)); if (sv[1] > dv[1] || (sv[1] == dv[1] && sv[0] > dv[0])) { stg64(ptr_add(destination, i << 3, 1), sv); } }
+        else { stg16(ptr_add(destination, i << 1, 1), f32_to_bf16(bf16_lo(ldg16_stream(ptr_add(destination, i << 1, 1))) + bf16_lo(ldg16_stream(ptr_add(source, i << 1, 1))))); } } }
 instantiate stage_combine_tpl<0> as stage_combine_pair_bf16;
 instantiate stage_combine_tpl<1> as stage_combine_u64_max;
 @concept(allreduce) kernel[BLOCK, 32] stage_tap_copy_bf16(global u32* source, global u32* destination, u32 rows, u32 dimension, u64 destination_stride) {

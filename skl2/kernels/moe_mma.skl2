@@ -782,8 +782,7 @@ macro moe_g5n_shared_w1_2col(C, CLAMP, MAX_R, shared_w1, shared_s1, act, out_bf1
         reg u32 s_str = (hidden + 31) >> 5; reg u64 wu0 = ptr_add(shared_w1, ch0, hidden); reg u64 wg0 = ptr_add(shared_w1, inter + ch0, hidden); reg u64 wu1 = ptr_add(shared_w1, ch0 + 1, hidden);
         reg u64 wg1 = ptr_add(shared_w1, inter + ch0 + 1, hidden); reg u64 su0 = ptr_add(shared_s1, ch0, s_str); reg u64 sg0 = ptr_add(shared_s1, inter + ch0, s_str); reg u64 su1 = ptr_add(shared_s1, ch0 + 1, s_str);
         reg u64 sg1 = ptr_add(shared_s1, inter + ch0 + 1, s_str); reg u64 a_ptr[MAX_R]; unroll (r = 0..MAX_R) { a_ptr[r] = ptr_add(act, r0 + ((r < cnt) ? r : 0), hidden << 1); }
-        if constexpr (MAX_R == 1) { pipeline(2) for (reg u32 c = wid * c_pw + lane; c < c_end; c += 32) { reg u32x4 vu0 = ldg128_stream(ptr_add(wu0, c, 16)); reg u32x4 vg0 = ldg128_stream(ptr_add(wg0, c, 16)); reg u32x4 vu1 = ldg128_stream(ptr_add(wu1, c, 16)); reg u32x4 vg1 = ldg128_stream(ptr_add(wg1, c, 16)); moe_g5n_w1_fp8_dot_w(1, 4, 0, 1, vu0, vg0, su0, sg0, c, a_ptr, acc, acc); moe_g5n_w1_fp8_dot_w(1, 4, 2, 3, vu1, vg1, su1, sg1, c, a_ptr, acc, acc); } }
-        else { for (reg u32 c = wid * c_pw + lane; c < c_end; c += 32) { reg u32x4 vu0 = ldg128_stream(ptr_add(wu0, c, 16)); reg u32x4 vg0 = ldg128_stream(ptr_add(wg0, c, 16)); reg u32x4 vu1 = ldg128_stream(ptr_add(wu1, c, 16)); reg u32x4 vg1 = ldg128_stream(ptr_add(wg1, c, 16)); moe_g5n_w1_fp8_dot_w(MAX_R, 4, 0, 1, vu0, vg0, su0, sg0, c, a_ptr, acc, acc); moe_g5n_w1_fp8_dot_w(MAX_R, 4, 2, 3, vu1, vg1, su1, sg1, c, a_ptr, acc, acc); } } } else {
+        for (reg u32 c = wid * c_pw + lane; c < c_end; c += 32) { reg u32x4 vu0 = ldg128_stream(ptr_add(wu0, c, 16)); reg u32x4 vg0 = ldg128_stream(ptr_add(wg0, c, 16)); reg u32x4 vu1 = ldg128_stream(ptr_add(wu1, c, 16)); reg u32x4 vg1 = ldg128_stream(ptr_add(wg1, c, 16)); moe_g5n_w1_fp8_dot_w(MAX_R, 4, 0, 1, vu0, vg0, su0, sg0, c, a_ptr, acc, acc); moe_g5n_w1_fp8_dot_w(MAX_R, 4, 2, 3, vu1, vg1, su1, sg1, c, a_ptr, acc, acc); } } else {
         reg u64 wu0 = ptr_add(shared_w1, ch0, hidden << 1); reg u64 wg0 = ptr_add(shared_w1, inter + ch0, hidden << 1); reg u64 wu1 = ptr_add(shared_w1, ch0 + 1, hidden << 1);
         reg u64 wg1 = ptr_add(shared_w1, inter + ch0 + 1, hidden << 1); reg u64 a_ptr[MAX_R]; unroll (r = 0..MAX_R) { a_ptr[r] = ptr_add(act, r0 + ((r < cnt) ? r : 0), hidden << 1); }
         for (reg u32 c = wid * c_pw + lane; c < c_end; c += 32) { reg u32x8 vu0 = ldg256_stream(ptr_add(wu0, c, 32)); reg u32x8 vg0 = ldg256_stream(ptr_add(wg0, c, 32)); reg u32x8 vu1 = ldg256_stream(ptr_add(wu1, c, 32)); reg u32x8 vg1 = ldg256_stream(ptr_add(wg1, c, 32));
@@ -817,7 +816,7 @@ instantiate moe_g5n_shared_w1_act_tile_tpl<0, FP8_E4M3, 4, 128> as glm52_shared_
     moe_g5n_w1_dot_rows(C, 1, exp_w1, exp_s1, exp, exps, exp * (inter << 1), hid, inter, ch, lane, a_ptr, a_up, a_gt); reg f32 su = warp_sum(a_up[0]); reg f32 sg = warp_sum(a_gt[0]);
     if (lane == 0) { reg f32 ov = 0.0f; moe_act_pair_f32(FIXED_G5N, sg, su, ov); stg16(ptr_add(inter_out, slot * inter + ch, 2), f32_to_bf16(ov)); } preexit();
 }
-instantiate moe_g5n_b1_w1_act_tpl<1, FP8_E4M3, 80> as g5n_moe_b1_w1_act_fp8; instantiate moe_g5n_b1_w1_act_tpl<1, BF16, 80> as g5n_moe_b1_w1_act_bf16; instantiate moe_g5n_b1_w1_act_tpl<0, FP8_E4M3, 128> as glm52_moe_b1_w1_act_fp8;
+instantiate moe_g5n_b1_w1_act_tpl<1, FP8_E4M3, 80> as g5n_moe_b1_w1_act_fp8; instantiate moe_g5n_b1_w1_act_tpl<1, BF16, 80> as g5n_moe_b1_w1_act_bf16; instantiate moe_g5n_b1_w1_act_tpl<0, FP8_E4M3, 80> as glm52_moe_b1_w1_act_fp8;
 instantiate moe_g5n_b1_w1_act_tpl<0, BF16, 80> as glm52_moe_b1_w1_act_bf16; instantiate moe_g5n_b1_w1_act_tpl<0, NVFP4_UE4M3, 96> as glm52_moe_b1_w1_act_nvfp4;
 macro moe_g5n_w2_fin_shared_pre(FIXED_G5N, C, shared_w2, shared_s2, out_row, lane, sw_pre, sw_pre2, sw_sc) {
     if constexpr (C.code == 0) { sw_pre = ldg128_stream(ptr_add(ptr_add(shared_w2, out_row, 256), lane, 16)); }
@@ -910,13 +909,13 @@ macro ling_small_w2_shared_dot(LANES, s_sh, shared_down, sc_c, has1, sh_chunks, 
 }
 macro ling_small_w2_expert_dot(IS_FP8, LANES, w2, s2, ar, rb, has1, chunks, sc_str, sub, a0, a1) {
     reg u32 _s_rb = rb; reg u64 w0_ = ptr_add(w2, _s_rb * chunks, 16); reg u64 w1_ = (has1 != 0) ? ptr_add(w0_, chunks, 16) : w0_; a0 = 0.0f; a1 = 0.0f;
-    for (reg u32 c_ = sub; c_ < chunks; c_ += LANES) {
-        reg u32x4 vw0_ = ldg128_stream(ptr_add(w0_, c_, 16)); reg u32x4 vw1_ = ldg128_stream(ptr_add(w1_, c_, 16));
-        if constexpr (IS_FP8 == 1) {
+    if constexpr (IS_FP8 == 1) {
+        for (reg u32 c_ = sub; c_ < chunks; c_ += LANES) {
+            reg u32x4 vw0_ = ldg128_stream(ptr_add(w0_, c_, 16)); reg u32x4 vw1_ = ldg128_stream(ptr_add(w1_, c_, 16));
             reg u32x4 alo_ = ldg128_persist(ptr_add(ar, c_ << 1, 16)); reg u32x4 ahi_ = ldg128_persist(ptr_add(ar, (c_ << 1) + 1, 16)); reg u32 sg_ = c_ >> 3; reg f32 f0_ = u32_as_f32(ldg32_persist(ptr_add(s2, _s_rb * sc_str + sg_, 4)));
             reg f32 f1_ = u32_as_f32(ldg32_persist(ptr_add(s2, (_s_rb + has1) * sc_str + sg_, 4))); reg f32x4 d0_; reg f32x4 d1_; reg f32x4 d2_; reg f32x4 d3_; moe_fp8_dec4(vw0_, d0_, d1_, d2_, d3_);
-            fp8_e4m3_dot16_dec_acc(a0, f0_, d0_, d1_, d2_, d3_, alo_, ahi_); moe_fp8_dec4(vw1_, d0_, d1_, d2_, d3_); fp8_e4m3_dot16_dec_acc(a1, f1_, d0_, d1_, d2_, d3_, alo_, ahi_); }
-        else { reg u32x4 va_ = ldg128_persist(ptr_add(ar, c_, 16)); bf16_dot8_acc(a0, vw0_, va_); bf16_dot8_acc(a1, vw1_, va_); } }
+            fp8_e4m3_dot16_dec_acc(a0, f0_, d0_, d1_, d2_, d3_, alo_, ahi_); moe_fp8_dec4(vw1_, d0_, d1_, d2_, d3_); fp8_e4m3_dot16_dec_acc(a1, f1_, d0_, d1_, d2_, d3_, alo_, ahi_); } }
+    else { pipeline(2) for (reg u32 c_ = sub; c_ < chunks; c_ += LANES) { reg u32x4 vw0_ = ldg128_stream(ptr_add(w0_, c_, 16)); reg u32x4 vw1_ = ldg128_stream(ptr_add(w1_, c_, 16)); reg u32x4 va_ = ldg128_persist(ptr_add(ar, c_, 16)); bf16_dot8_acc(a0, vw0_, va_); bf16_dot8_acc(a1, vw1_, va_); } }
     lanes_reduce_sum(LANES, a0); lanes_reduce_sum(LANES, a1);
 }
 macro moe_zero4_r4(a, b, c, d) { unroll (r_ = 0..4) { a[r_] = 0.0f; b[r_] = 0.0f; c[r_] = 0.0f; d[r_] = 0.0f; } }

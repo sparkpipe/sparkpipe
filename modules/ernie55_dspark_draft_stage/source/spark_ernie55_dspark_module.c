@@ -404,7 +404,7 @@ static SparkStatus E55dReplay(void *ctx)
 				DA_P(st->q_buf), DA_P(&d->ring), DA_P(&d->start), DA_P(&d->block_at), DA_P(&d->masked), DA_P(&d->valid[0]), DA_P(L->attn_sink), DA_P(st->attn_o),
 				DA_U64(loff), DA_U32(E55D_BLOCK), DA_U32(E55D_HEADS), DA_F32(E55D_ATTN_SCALE)) != SPARK_GPU_SUCCESS ||
 			Ernie55Skl2_e55_vha_u_proj_256(E55D_VHA_RANK, E55D_BLOCK, 1u, 0u, 1u, sm, st->attn_o, L->vha_u, st->vha_z, E55D_BLOCK, E55D_HEADS, E55D_HEAD_DIM, E55D_VHA_RANK) != SPARK_GPU_SUCCESS ||
-			Ernie55Skl2_e55_vha_v_post_256(E55D_HEADS, E55D_BLOCK, 1u, 0u, 1u, sm, st->attn_o, L->vha_v, st->vha_z, st->o_gate, st->inv_freq, &d->positions[0], E55D_BLOCK, E55D_HEADS, E55D_HEAD_DIM, E55D_VHA_RANK, E55D_NOPE, 1u) != SPARK_GPU_SUCCESS )
+			Ernie55Skl2_e55_vha_v_post_256(E55D_HEADS, E55D_BLOCK, 1u, 0u, 1u, sm, st->attn_o, L->vha_v, st->vha_z, st->o_gate, st->inv_freq, &d->positions[0], E55D_BLOCK, E55D_HEADS, E55D_HEAD_DIM, E55D_VHA_RANK, E55D_NOPE, 1u, 1u) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		for ( uint32_t g = 0u; g < E55D_O_GROUPS; ++g )
 		{

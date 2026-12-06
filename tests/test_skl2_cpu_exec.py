@@ -661,6 +661,7 @@ def main():
     checked += _test_wave4_gc4_odd_vocab()
     checked += _test_wave5_tails_and_shared_w1()
     checked += _test_wave7_long_context_u64_strides()
+    checked += _test_wave8_tp_sum_ranks_and_1m_prefill_strides()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -1272,6 +1273,96 @@ def _test_wave7_long_context_u64_strides():
     assert ocnt_b[0] == 4 and set(list(oreg_b)[:3]) == {17, 19, 16} and oreg_b[3] == 20
     print("  PASS wave7 >4GiB u64 rank_stride_bf16 (hy4_flash_engram_unpack_256) + step5_indexer_topk_regions CPU-exec")
     return 2
+
+
+def _test_wave8_tp_sum_ranks_and_1m_prefill_strides():
+    import mmap
+    _, w8fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/collective.skl2", ["tp_sum_ranks_f32", "runner_combine_tp4_tree_bf16", "runner_gather_stripes_bf16"]),
+        ("skl2/kernels/mma_gemm.skl2", ["ling_gqa_local_prefill_merge_gate_128"]),
+        ("skl2/kernels/moe_route.skl2", ["d41_slice_gather_256"]),
+    ])
+    for elem_cnt in (1, 3):
+        s0 = [1.25 + i for i in range(elem_cnt)] + [500.0]
+        s1 = [2.5 + 0.5 * i for i in range(elem_cnt)] + [600.0]
+        b0, p0 = make_bf16_buf(s0)
+        b1, p1 = make_bf16_buf(s1)
+        f0, f1 = read_bf16_buf(b0), read_bf16_buf(b1)
+        db = (ctypes.c_uint16 * (elem_cnt + 2))(*([0xDEAD] * (elem_cnt + 2)))
+        srcs = (ctypes.c_uint64 * 16)(p0, p1, *([0] * 14))
+        w8fns["tp_sum_ranks_f32"](1, 1, 1, 0, ctypes.addressof(db), ctypes.addressof(srcs), 2, elem_cnt)
+        assert db[elem_cnt] == 0xDEAD and db[elem_cnt + 1] == 0xDEAD, f"odd tail OOB clobber for {elem_cnt}: {list(db)}"
+        exp = [f32_to_bf16_u16(f0[i] + f1[i]) for i in range(elem_cnt)]
+        assert list(db)[:elem_cnt] == exp, (elem_cnt, list(db)[:elem_cnt], exp)
+
+    raw = (ctypes.c_ubyte * 64)()
+    base = (ctypes.addressof(raw) + 7) & ~3
+    p_s0 = base + 2
+    p_s1 = base + 18
+    p_dst = base + 34
+    assert (p_s0 & 3) == 2 and (p_s1 & 3) == 2 and (p_dst & 3) == 2
+    u_v0 = [1.0, -0.5, 2.25, 3.0, 0.75]
+    u_v1 = [0.5, 1.5, -0.25, 1.0, 1.25]
+    for i in range(5):
+        struct.pack_into("<H", raw, (p_s0 - ctypes.addressof(raw)) + i * 2, f32_to_bf16_u16(u_v0[i]))
+        struct.pack_into("<H", raw, (p_s1 - ctypes.addressof(raw)) + i * 2, f32_to_bf16_u16(u_v1[i]))
+    struct.pack_into("<H", raw, (p_dst - ctypes.addressof(raw)) + 5 * 2, 0xBEEF)
+    srcs_u = (ctypes.c_uint64 * 16)(p_s0, p_s1, *([0] * 14))
+    w8fns["tp_sum_ranks_f32"](1, 1, 1, 0, p_dst, ctypes.addressof(srcs_u), 2, 5)
+    got_u = [struct.unpack_from("<H", raw, (p_dst - ctypes.addressof(raw)) + i * 2)[0] for i in range(6)]
+    assert got_u[5] == 0xBEEF and got_u[:5] == [f32_to_bf16_u16(u_v0[i] + u_v1[i]) for i in range(5)]
+
+    n_tree = 300
+    r_bufs = [make_bf16_buf([0.25 * (rk + 1) + (i % 7) * 0.125 for i in range(n_tree)]) for rk in range(4)]
+    dt_b, dt_p = make_bf16_buf([0.0] * n_tree)
+    w8fns["runner_combine_tp4_tree_bf16"](1, 1, 1, 0, r_bufs[0][1], r_bufs[1][1], r_bufs[2][1], r_bufs[3][1], dt_p, n_tree)
+    r_f = [read_bf16_buf(b) for b, _ in r_bufs]
+    exp_tree = [(r_f[0][i] + r_f[1][i]) + (r_f[2][i] + r_f[3][i]) for i in range(n_tree)]
+    assert_close("runner_combine_tp4_tree_bf16_stride", read_bf16_buf(dt_b), exp_tree, atol=2e-2, rtol=2e-2)
+
+    dg_b, dg_p = make_bf16_buf([0.0] * (2 * n_tree))
+    g_srcs = (ctypes.c_uint64 * 16)(r_bufs[0][1], r_bufs[1][1], *([0] * 14))
+    w8fns["runner_gather_stripes_bf16"](1, 2, 1, 0, ctypes.addressof(g_srcs), dg_p, 2, n_tree)
+    assert list(dg_b) == list(r_bufs[0][0]) + list(r_bufs[1][0])
+
+    rows_l, rh_l = 8192, 1024
+    cstr_f32 = rows_l * rh_l * 130
+    mm_l = mmap.mmap(-1, (cstr_f32 + 256) * 4)
+    try:
+        lp = ctypes.addressof(ctypes.c_char.from_buffer(mm_l))
+        mm_l[0:8] = struct.pack("<2f", 1.0, 2.0)
+        for d in range(128):
+            struct.pack_into("<f", mm_l, (2 + d) * 4, 4.0)
+        off_c1 = cstr_f32 * 4
+        assert off_c1 > (1 << 32)
+        mm_l[off_c1:off_c1 + 8] = struct.pack("<2f", 1.0, 2.0)
+        for d in range(128):
+            struct.pack_into("<f", mm_l, off_c1 + (2 + d) * 4, 8.0)
+        pos_b, pos_p = make_u32_buf([600])
+        gate_b, gate_p = make_bf16_buf([0.0] * 128)
+        mout_b, mout_p = make_bf16_buf([0.0] * 128)
+        w8fns["ling_gqa_local_prefill_merge_gate_128"](1, 1, 1, 0, lp, pos_p, gate_p, rows_l, rh_l, 2, 1.0, mout_p)
+        assert_close("ling_gqa_merge_gate_gt4gib", read_bf16_buf(mout_b), [1.5] * 128, atol=2e-2, rtol=2e-2)
+    finally:
+        mm_l.close()
+
+    a0_s, a1_s, a2_s = 134217729, 16, 2
+    off_rk1 = a0_s * a1_s * 2
+    assert off_rk1 > (1 << 32)
+    mm_s = mmap.mmap(-1, off_rk1 + 128)
+    try:
+        sp = ctypes.addressof(ctypes.c_char.from_buffer(mm_s))
+        rk0_u = [f32_to_bf16_u16(1.0 + i * 0.25) for i in range(a1_s)]
+        rk1_u = [f32_to_bf16_u16(10.0 + i * 0.25) for i in range(a1_s)]
+        mm_s[0:a1_s * 2] = struct.pack(f"<{a1_s}H", *rk0_u)
+        mm_s[off_rk1:off_rk1 + a1_s * 2] = struct.pack(f"<{a1_s}H", *rk1_u)
+        sout_b = (ctypes.c_uint16 * (a1_s * a2_s))()
+        w8fns["d41_slice_gather_256"](1, 1, 1, 0, sp, ctypes.addressof(sout_b), a0_s, a1_s, a2_s)
+        assert list(sout_b) == rk0_u + rk1_u
+    finally:
+        mm_s.close()
+    print("  PASS wave8 tp_sum_ranks_f32 odd/2B-aligned + >4GiB 1M-prefill strides CPU-exec")
+    return 5
 
 
 if __name__ == "__main__":

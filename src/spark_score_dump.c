@@ -283,20 +283,27 @@ SparkStatus SparkScoreDumpOpen(const SparkScoreDumpConfig *config, SparkScoreDum
 			writer->header.tier2 = 1u;
 		}
 	}
-	if ( status == SPARK_STATUS_OK )
+	uint32_t created_rows = 0u, created_tier2 = 0u;
+	if ( status == SPARK_STATUS_OK ) {
 		status = SparkScoreDumpCreate(config->directory, "score", config->tp_rank, writer->rows_path, &writer->rows);
+		if ( status == SPARK_STATUS_OK ) created_rows = 1u;
+	}
 	if ( status == SPARK_STATUS_OK )
 		status = SparkScoreDumpWriteAll(writer->rows, &writer->header, sizeof(writer->header));
 	if ( status == SPARK_STATUS_OK && writer->header.tier2 != 0u ) {
 		status = SparkScoreDumpCreate(config->directory, "tier2", config->tp_rank, writer->tier2_path, &writer->tier2);
+		if ( status == SPARK_STATUS_OK ) created_tier2 = 1u;
 		tier2_header = writer->header;
 		memcpy(tier2_header.magic, SPARK_SCORE_DUMP_TIER2_OUT_MAGIC, sizeof(tier2_header.magic));
 		if ( status == SPARK_STATUS_OK )
 			status = SparkScoreDumpWriteAll(writer->tier2, &tier2_header, sizeof(tier2_header));
 	}
 	writer->end.record_kind = SPARK_SCORE_DUMP_RECORD_END;
-	if ( status != SPARK_STATUS_OK )
+	if ( status != SPARK_STATUS_OK ) {
 		SparkScoreDumpRelease(writer);
+		if ( created_rows != 0u ) (void)unlink(writer->rows_path);
+		if ( created_tier2 != 0u ) (void)unlink(writer->tier2_path);
+	}
 	return(status);
 }
 

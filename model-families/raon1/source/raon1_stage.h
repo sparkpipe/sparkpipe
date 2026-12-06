@@ -297,7 +297,7 @@ static inline SparkStatus Raon1StepBegin(void *model, const SparkStageRunnerStep
 		SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	f->step = step;
 	const uint32_t rows = step->rows;
-	if ( Raon1Skl2_raon1_stream_expand_256(rows, 1u, 1u, 0u, 1u, stream, step->hidden_bf16, s->streams, rows, c->hidden) != SPARK_GPU_SUCCESS )
+	if ( Raon1Skl2_raon1_stream_expand_256(((c->hidden >> 3u) + 255u) / 256u, rows, 1u, 0u, 1u, stream, step->hidden_bf16, s->streams, rows, c->hidden) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( c->ple_dim > 0u )
 	{

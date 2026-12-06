@@ -209,7 +209,7 @@ macro e55_bf16x2_sig_gate(x0, x1, gv, out_p) {
 @pdl @concept(attention) kernel[E55_BLK256, 64] e55_vha_v_post_256(
     global u16* o_bf16, global u16* v_local, global f32* z_f32,
     global u16* gate_bf16, global f32* inv_freq, global u32* positions,
-    u32 rows, u32 local_heads, u32 head_dim, u32 vha_rank, u32 nope_dim, u32 mode) {
+    u32 rows, u32 local_heads, u32 head_dim, u32 vha_rank, u32 nope_dim, u32 mode, u32 tp_degree) {
     shared f32 s_v[64];
     reg u32 row = 0; reg u32 h = 0; reg u32 tid = 0;
     e55_pdl_2d_prologue(rows, local_heads, row, h, tid);
@@ -226,9 +226,9 @@ macro e55_bf16x2_sig_gate(x0, x1, gv, out_p) {
         reg f32 y0 = bf16_lo(pv); reg f32 y1 = bf16_hi(pv);
         for (reg u32 r = 0; r < vha_rank; r += 1) {
             reg f32 vr = lds32(s_v, r);
-            reg u64 zr = ptr_add(z_f32, (row * vha_rank + r) * head_dim, 4);
-            y0 = fma(vr, u32_as_f32(ldg32_persist(ptr_add(zr, d0, 4))), y0);
-            y1 = fma(vr, u32_as_f32(ldg32_persist(ptr_add(zr, d1, 4))), y1);
+            reg f32 z0 = 0.0f; reg f32 z1 = 0.0f;
+            for (reg u32 rk = 0; rk < tp_degree; rk += 1) { reg u64 zr = ptr_add(z_f32, ((rk * rows + row) * vha_rank + r) * head_dim, 4); z0 = z0 + u32_as_f32(ldg32_persist(ptr_add(zr, d0, 4))); z1 = z1 + u32_as_f32(ldg32_persist(ptr_add(zr, d1, 4))); }
+            y0 = fma(vr, z0, y0); y1 = fma(vr, z1, y1);
         }
         reg u32 out_p = pack_bf16x2(y0, y1);
         if (mode == 1) {

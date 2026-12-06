@@ -875,6 +875,17 @@ static inline SparkGpuError H2EmuSampleRows(const SparkGpuArg *a)
 	return SPARK_GPU_SUCCESS;
 }
 
+static inline SparkGpuError H2EmuRouteTopkSelect(uint32_t gx, const SparkGpuArg *a);
+static inline SparkGpuError H2EmuRouteTopkWarp(const SparkGpuArg *a)
+{
+	SparkGpuArg s[13];
+	memset(s, 0, sizeof(s));
+	s[0] = a[0]; s[1] = a[1]; s[2] = a[2]; s[3] = a[4]; s[4] = a[5];
+	s[5].v.u32 = 1u; s[6].v.u32 = 1u;
+	s[7] = a[6]; s[8] = a[7]; s[9] = a[8]; s[10] = a[9]; s[11] = a[10]; s[12] = a[11];
+	return H2EmuRouteTopkSelect(a[3].v.u32, s);
+}
+
 static inline SparkGpuError H2EmuRouteTopkSelect(uint32_t gx, const SparkGpuArg *a)
 {
 	const float *scores = (const float *)a[0].v.p;
@@ -1495,6 +1506,7 @@ static int H2EmuLaunchHook(
 	if ( strcmp(name, "head_logits_rows_pdl_bf16") == 0 ) { *out_err = H2EmuHeadLogitsRows(gy, args); return 1; }
 	if ( strcmp(name, "sample_rows_pdl_1") == 0 || strcmp(name, "sample_rows_pdl_256") == 0 ) { *out_err = H2EmuSampleRows(args); return 1; }
 	if ( strcmp(name, "route_topk_select_256") == 0 ) { *out_err = H2EmuRouteTopkSelect(gx, args); return 1; }
+	if ( strcmp(name, "route_topk_warp_256") == 0 ) { *out_err = H2EmuRouteTopkWarp(args); return 1; }
 	if ( strcmp(name, "d41_topk_exact_fast_256") == 0 ) { *out_err = H2EmuTopkExactFast(gx, args); return 1; }
 	if ( strcmp(name, "d41_topk_exact_chunk_reg_256") == 0 ) { *out_err = H2EmuTopkExactChunk(gx, gy, args); return 1; }
 	if ( strcmp(name, "d41_topk_exact_gather_reg_256") == 0 ) { *out_err = H2EmuTopkExactGather(gx, args); return 1; }

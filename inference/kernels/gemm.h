@@ -55,26 +55,16 @@ LmGemmArguments;
 
 static inline uint32_t LmLinearSkl2DenseId(LmWeightFormat fmt, uint32_t rows, uint32_t *tile)
 {
-	static const uint32_t kR4[6] = {
-		LINEARSKL2_std_linear_skinny_dense_bf16, LINEARSKL2_std_linear_skinny_dense_fp8,
-		LINEARSKL2_std_linear_skinny_dense_mxfp8, LINEARSKL2_std_linear_skinny_dense_nvfp4,
-		LINEARSKL2_std_linear_skinny_dense_mxfp4, LINEARSKL2_std_linear_skinny_dense_bf16
+	static const uint32_t kIds[4][6] = {
+		{ LINEARSKL2_std_linear_skinny_dense_bf16_r1, LINEARSKL2_std_linear_skinny_dense_fp8_r1, LINEARSKL2_std_linear_skinny_dense_mxfp8_r1, LINEARSKL2_std_linear_skinny_dense_nvfp4_r1, LINEARSKL2_std_linear_skinny_dense_mxfp4_r1, LINEARSKL2_std_linear_skinny_dense_bf16_r1 },
+		{ LINEARSKL2_std_linear_skinny_dense_bf16, LINEARSKL2_std_linear_skinny_dense_fp8, LINEARSKL2_std_linear_skinny_dense_mxfp8, LINEARSKL2_std_linear_skinny_dense_nvfp4, LINEARSKL2_std_linear_skinny_dense_mxfp4, LINEARSKL2_std_linear_skinny_dense_bf16 },
+		{ LINEARSKL2_std_linear_skinny_dense_bf16_r8, LINEARSKL2_std_linear_skinny_dense_fp8_r8, LINEARSKL2_std_linear_skinny_dense_mxfp8_r8, LINEARSKL2_std_linear_skinny_dense_nvfp4_r8, LINEARSKL2_std_linear_skinny_dense_mxfp4_r8, LINEARSKL2_std_linear_skinny_dense_bf16_r8 },
+		{ LINEARSKL2_std_linear_skinny_dense_bf16_r16, LINEARSKL2_std_linear_skinny_dense_fp8_r16, LINEARSKL2_std_linear_skinny_dense_mxfp8_r16, LINEARSKL2_std_linear_skinny_dense_nvfp4_r16, LINEARSKL2_std_linear_skinny_dense_mxfp4_r16, LINEARSKL2_std_linear_skinny_dense_bf16_r16 }
 	};
-	static const uint32_t kR8[6] = {
-		LINEARSKL2_std_linear_skinny_dense_bf16_r8, LINEARSKL2_std_linear_skinny_dense_fp8_r8,
-		LINEARSKL2_std_linear_skinny_dense_mxfp8_r8, LINEARSKL2_std_linear_skinny_dense_nvfp4_r8,
-		LINEARSKL2_std_linear_skinny_dense_mxfp4_r8, LINEARSKL2_std_linear_skinny_dense_bf16_r8
-	};
-	static const uint32_t kR16[6] = {
-		LINEARSKL2_std_linear_skinny_dense_bf16_r16, LINEARSKL2_std_linear_skinny_dense_fp8_r16,
-		LINEARSKL2_std_linear_skinny_dense_mxfp8_r16, LINEARSKL2_std_linear_skinny_dense_nvfp4_r16,
-		LINEARSKL2_std_linear_skinny_dense_mxfp4_r16, LINEARSKL2_std_linear_skinny_dense_bf16_r16
-	};
-	uint32_t idx = (uint32_t)fmt < 6u ? (uint32_t)fmt : 0u;
-	if ( rows <= 4u ) { if ( tile ) *tile = 4u; return kR4[idx]; }
-	if ( rows <= 8u ) { if ( tile ) *tile = 8u; return kR8[idx]; }
-	if ( tile ) *tile = 16u;
-	return kR16[idx];
+	static const uint32_t kT[4] = { 1u, 4u, 8u, 16u };
+	uint32_t idx = (uint32_t)fmt < 6u ? (uint32_t)fmt : 0u, ri = rows <= 1u ? 0u : (rows <= 4u ? 1u : (rows <= 8u ? 2u : 3u));
+	if ( tile ) *tile = kT[ri];
+	return kIds[ri][idx];
 }
 
 static inline uint32_t LmLinearSkl2MultiId(LmWeightFormat fmt, uint32_t rows, uint32_t *tile)

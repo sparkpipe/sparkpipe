@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include "sparkpipe/spark_clock.h"
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,7 +66,8 @@ typedef struct HostQueue {
 	uint32_t stop;
 } HostQueue;
 
-static uint64_t host_page_bytes;
+static _Atomic uint64_t host_page_bytes = 4096u;
+static uint64_t HostPageBytes(void) { uint64_t p = atomic_load_explicit(&host_page_bytes,memory_order_relaxed); return(p != 0u ? p : 4096u); }
 
 static void HostDeadline(uint64_t timeout_ns, struct timespec *deadline)
 {
@@ -78,24 +80,25 @@ static void HostDeadline(uint64_t timeout_ns, struct timespec *deadline)
 	deadline->tv_nsec = (long)(nanoseconds % 1000000000ull);
 }
 
-static uint64_t HostRound(uint64_t bytes) { return(bytes == 0u || bytes > (uint64_t)SIZE_MAX - (host_page_bytes - 1u) ? 0u : (bytes + host_page_bytes - 1u) / host_page_bytes * host_page_bytes); }
+static uint64_t HostRound(uint64_t bytes) { uint64_t p = HostPageBytes(); return(bytes == 0u || bytes > (uint64_t)SIZE_MAX - (p - 1u) ? 0u : (bytes + p - 1u) / p * p); }
 
 SparkStatus SparkDeviceBackendInitialize(const SparkDeviceConfiguration *configuration, SparkDeviceProperties *properties)
 {
 	long page = sysconf(_SC_PAGESIZE);
 	long processors = sysconf(_SC_NPROCESSORS_ONLN);
 	long pages = sysconf(_SC_PHYS_PAGES);
+	uint64_t p = page > 0 ? (uint64_t)page : 4096u;
 	if ( configuration->ordinal != 0u )
 		return(SparkDeviceRecordError(SPARK_STATUS_NOT_FOUND,"initialize","",0,"the host backend has one device, ordinal 0"));
-	host_page_bytes = page > 0 ? (uint64_t)page : 4096u;
+	atomic_store_explicit(&host_page_bytes,p,memory_order_relaxed);
 	snprintf(properties->backend,sizeof(properties->backend),"%s","host");
 	snprintf(properties->target,sizeof(properties->target),"%s","host");
 	snprintf(properties->name,sizeof(properties->name),"%s","host queues");
-	properties->page_bytes = (uint32_t)host_page_bytes;
+	properties->page_bytes = (uint32_t)p;
 	properties->compute_units = processors > 0 ? (uint32_t)processors : 1u;
 	properties->simd_width = 32u;
 	properties->memory_budget_bytes = configuration->memory_budget_bytes != 0u ? configuration->memory_budget_bytes :
-		(pages > 0 ? (uint64_t)pages * host_page_bytes : 0u);
+		(pages > 0 ? (uint64_t)pages * p : 0u);
 	properties->max_buffer_bytes = 1ull << 44;
 	properties->properties = SPARK_DEVICE_PROPERTY_PROGRAMS;
 	properties->max_constant_bytes = HOST_CONSTANT_BYTES;
@@ -124,7 +127,7 @@ SparkStatus SparkDeviceBackendThreadBind(SparkDeviceInstance instance)
 	return(SPARK_STATUS_OK);
 }
 
-static uint32_t HostAligned(uint64_t value) { return(value % host_page_bytes == 0u ? 1u : 0u); }
+static uint32_t HostAligned(uint64_t value) { return(value % HostPageBytes() == 0u ? 1u : 0u); }
 
 static int32_t HostRangeAt(const HostRanges *ranges, uint64_t base, uint64_t bytes, uint32_t exact)
 {
@@ -151,6 +154,7 @@ static uint32_t HostRangeOverlaps(const HostRanges *ranges, uint64_t base, uint6
 static uint32_t HostRangeAdd(HostRanges *ranges, uint64_t base, uint64_t bytes)
 {
 	if ( ranges->count == ranges->capacity ) {
+		if ( ranges->capacity > UINT32_MAX / 2u || (size_t)ranges->capacity > SIZE_MAX / (2u * sizeof(HostRange)) ) return(0u);
 		const uint32_t capacity = ranges->capacity != 0u ? ranges->capacity * 2u : 16u;
 		HostRange *grown = (HostRange *)realloc(ranges->ranges,(size_t)capacity * sizeof(*grown));
 		if ( grown == 0 ) return(0u);
@@ -213,7 +217,8 @@ static uint64_t HostMemoryBytes(int fd)
 
 SparkStatus SparkDeviceBackendMemoryGranularity(uint32_t granularity, uint64_t *bytes)
 {
-	*bytes = granularity == SPARK_DEVICE_GRANULARITY_RECOMMENDED && HOST_RECOMMENDED_GRANULARITY > host_page_bytes ? HOST_RECOMMENDED_GRANULARITY : host_page_bytes;
+	uint64_t p = HostPageBytes();
+	*bytes = granularity == SPARK_DEVICE_GRANULARITY_RECOMMENDED && HOST_RECOMMENDED_GRANULARITY > p ? HOST_RECOMMENDED_GRANULARITY : p;
 	return(SPARK_STATUS_OK);
 }
 
@@ -457,7 +462,7 @@ SparkStatus SparkDeviceBackendAdopt(SparkDeviceAllocation *allocation)
 SparkStatus SparkDeviceBackendMapFile(SparkDeviceAllocation *allocation, int fd, uint64_t offset)
 {
 	HostAllocation *host = (HostAllocation *)calloc(1u,sizeof(*host));
-	uint64_t aligned = offset / host_page_bytes * host_page_bytes;
+	uint64_t p = HostPageBytes(), aligned = offset / p * p;
 	SparkStatus status;
 	if ( host == 0 )
 		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"map_file",allocation->owner,ENOMEM,"out of host memory"));
