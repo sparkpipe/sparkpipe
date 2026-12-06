@@ -17,7 +17,7 @@ ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/lib/sparkpipe-pay-sandbox
 ReadOnlyPaths=/var/www/html /opt/sparkpipe-pay
-InaccessiblePaths=-/var/lib/sparkpipe-pay -/etc/sparkpipe-pay/env -/etc/sparkpipe-pay/client_secret -/etc/sparkpipe-pay/pool_key
+InaccessiblePaths=-/var/lib/sparkpipe-pay -/etc/sparkpipe-pay/env -/etc/sparkpipe-pay/client_secret -/etc/sparkpipe-pay/pool_key -/etc/sparkpipe-pay/internal_key
 
 [Install]
 WantedBy=multi-user.target

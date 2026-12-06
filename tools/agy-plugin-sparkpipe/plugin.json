@@ -1,0 +1,18 @@
+{
+  "name": "sparkpipe",
+  "displayName": "SparkPipe Endpoints",
+  "version": "1.0.0",
+  "description": "Connect every Antigravity session to SparkPipe inference endpoints (Kimi K3.1 Pro, GLM-5.3, DeepSeek V4.1, Qwen 3.8, or local/SSH Fleet gateways) for zero-credit code audits, parallel fan-out, and multi-model panels without regional restrictions.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check SparkPipe endpoint status and resident models",
+    "Ask SparkPipe kimi-k3.1-pro to audit this file for subtle bugs and races",
+    "Run a SparkPipe multi-model panel to pressure-test this architecture"
+  ],
+  "author": {
+    "name": "SparkPipe",
+    "url": "https://sparkpipe.ai"
+  },
+  "homepage": "https://sparkpipe.ai",
+  "repository": "https://github.com/sparkpipe/sparkpipe"
+}

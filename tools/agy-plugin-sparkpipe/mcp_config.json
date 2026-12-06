@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "endpoints": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/bin/sparkpipe_mcp.py",
+        "--mcp"
+      ],
+      "tools": {
+        "sparkpipe_status": {
+          "eager": true
+        },
+        "sparkpipe_configure": {
+          "eager": true
+        },
+        "sparkpipe_ask": {
+          "eager": true
+        },
+        "sparkpipe_fanout": {
+          "eager": true
+        },
+        "sparkpipe_panel": {
+          "eager": true
+        }
+      }
+    }
+  }
+}
