@@ -4,9 +4,9 @@
 
 #include "sparkpipe/spark_error_site.h"
 
-static uint32_t SparkSpeculationTreeRoundUp(uint32_t value,uint32_t grain)
+static uint64_t SparkSpeculationTreeRoundUp(uint64_t value,uint32_t grain)
 {
-	return(grain > 1u ? (value + grain - 1u) / grain * grain : value);
+	return(grain > 1u && value != 0u ? (1ull + (value - 1ull) / grain) * (uint64_t)grain : value);
 }
 
 SparkStatus SparkSpeculationTreeLayoutBuild(const uint32_t *parent_rows,const uint32_t *token_ids,uint32_t rows,uint32_t anchor_position,uint32_t slot_grain,
@@ -14,6 +14,7 @@ SparkStatus SparkSpeculationTreeLayoutBuild(const uint32_t *parent_rows,const ui
 {
 	uint32_t first_child[SPARK_SPECULATION_TREE_FRAME_MAX_ROWS];
 	uint32_t row,parent,sibling,extent;
+	uint64_t stride64;
 	if ( parent_rows == 0 || token_ids == 0 || layout == 0 || rows == 0u || rows > SPARK_SPECULATION_TREE_FRAME_MAX_ROWS || parent_rows[0] != SPARK_SPECULATION_TREE_FRAME_NO_ROW )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	memset(layout,0,sizeof(*layout));
@@ -45,9 +46,11 @@ SparkStatus SparkSpeculationTreeLayoutBuild(const uint32_t *parent_rows,const ui
 		if ( layout->row[row].branch == 0u )
 			layout->trunk_depth = layout->row[row].depth;
 	}
-	if ( anchor_position > UINT32_MAX - (layout->max_depth + 1u) * (SPARK_SPECULATION_TREE_FRAME_MAX_BRANCHES + 2u) )
+	stride64 = SparkSpeculationTreeRoundUp((uint64_t)layout->max_depth + 1u,slot_grain);
+	if ( stride64 > UINT32_MAX || stride64 > (UINT64_MAX - layout->max_depth - 1u) / (layout->branches + 1u) ||
+		(uint64_t)anchor_position + (uint64_t)layout->branches * stride64 + layout->max_depth + 1u > UINT32_MAX )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	layout->stride = SparkSpeculationTreeRoundUp(layout->max_depth + 1u,slot_grain);
+	layout->stride = (uint32_t)stride64;
 	extent = 0u;
 	for (row=0u; row<rows; row++) {
 		SparkSpeculationTreeRow *entry = &layout->row[row];

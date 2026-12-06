@@ -1196,36 +1196,18 @@ static int SpCmdVerify(int argc, char **argv)
     int i;
     SparkNamedPack pack;
     SparkStatus status;
-    int fd;
-    uint8_t hdr[SP_PACK_HDR_SIZE];
-    uint64_t manifest_len;
-    char *manifest_buf;
-    SparkJsonDocument doc;
-    int32_t root;
-    int32_t tensors_tok;
-    int32_t key_tok;
+    const SparkJsonDocument *doc;
+    int32_t root, tensors_tok, key_tok;
     SpSpan *spans = 0;
-    size_t span_count = 0u;
-    size_t span_cap = 0u;
-    size_t s;
+    size_t span_count = 0u, span_cap = 0u, s;
     char sha_hex[SPARK_SHA256_HEX_BYTES];
     uint32_t cfg_tp = 0u;
 
     for (i = 0; i < argc; ++i)
     {
-        if (strcmp(argv[i], "--contract") == 0 && i + 1 < argc)
-        {
-            contract_path = argv[++i];
-        }
-        else if (pack_path == 0)
-        {
-            pack_path = argv[i];
-        }
-        else
-        {
-            fprintf(stderr, "sparkpipe_pack verify: unexpected argument %s\n", argv[i]);
-            return 2;
-        }
+        if (strcmp(argv[i], "--contract") == 0 && i + 1 < argc) contract_path = argv[++i];
+        else if (pack_path == 0) pack_path = argv[i];
+        else { fprintf(stderr, "sparkpipe_pack verify: unexpected argument %s\n", argv[i]); return 2; }
     }
     if (pack_path == 0)
     {
@@ -1240,91 +1222,42 @@ static int SpCmdVerify(int argc, char **argv)
             SparkStatusToString(status), pack_path);
         return 1;
     }
-    fd = open(pack_path, O_RDONLY);
-    if (fd < 0 || pread(fd, hdr, sizeof(hdr), 0) != (ssize_t)sizeof(hdr))
-    {
-        fprintf(stderr, "sparkpipe_pack verify: failed to read header of %s\n", pack_path);
-        if (fd >= 0) (void)close(fd);
-        SparkNamedPackClose(&pack);
-        return 1;
-    }
-    manifest_len = SpReadU64Le(hdr + sizeof(uint64_t));
-    manifest_buf = (char *)malloc((size_t)manifest_len + 1u);
-    if (manifest_buf == 0 ||
-        pread(fd, manifest_buf, (size_t)manifest_len, (off_t)sizeof(hdr)) != (ssize_t)manifest_len)
-    {
-        free(manifest_buf);
-        (void)close(fd);
-        SparkNamedPackClose(&pack);
-        return 1;
-    }
-    manifest_buf[manifest_len] = '\0';
-    (void)close(fd);
-
-    SparkJsonDocumentReset(&doc);
-    if (SparkJsonParseText(manifest_buf, (size_t)manifest_len, &doc) != SPARK_STATUS_OK)
-    {
-        fprintf(stderr, "sparkpipe_pack verify: manifest JSON parse failed\n");
-        free(manifest_buf);
-        SparkNamedPackClose(&pack);
-        return 1;
-    }
-    free(manifest_buf);
-    root = SparkJsonGetRootToken(&doc);
-    tensors_tok = SparkJsonFindObjectMember(&doc, root, "tensors");
-    if (tensors_tok < 0 || !SparkJsonTokenIsType(&doc, tensors_tok, SPARK_JSON_TOKEN_OBJECT))
+    doc = SparkNamedPackDocument(&pack);
+    root = doc != 0 ? SparkJsonGetRootToken(doc) : -1;
+    tensors_tok = doc != 0 ? SparkJsonFindObjectMember(doc, root, "tensors") : -1;
+    if (tensors_tok < 0 || !SparkJsonTokenIsType(doc, tensors_tok, SPARK_JSON_TOKEN_OBJECT))
     {
         fprintf(stderr, "sparkpipe_pack verify: missing tensors object\n");
-        SparkJsonDocumentDestroy(&doc);
         SparkNamedPackClose(&pack);
         return 1;
     }
-    key_tok = SpNextChildToken(&doc, tensors_tok, tensors_tok);
+    key_tok = SpNextChildToken(doc, tensors_tok, tensors_tok);
     while (key_tok >= 0)
     {
-        int32_t val_tok = SpNextChildToken(&doc, tensors_tok, key_tok);
+        int32_t val_tok = SpNextChildToken(doc, tensors_tok, key_tok);
         char *tname = 0;
         SparkNamedPackEntry entry;
-        if (val_tok < 0 || SparkJsonCopyString(&doc, key_tok, &tname) != SPARK_STATUS_OK)
+        if (val_tok < 0 || SparkJsonCopyString(doc, key_tok, &tname) != SPARK_STATUS_OK)
         {
-            free(tname);
-            free(spans);
-            SparkJsonDocumentDestroy(&doc);
-            SparkNamedPackClose(&pack);
-            return 1;
+            free(tname); free(spans); SparkNamedPackClose(&pack); return 1;
         }
         status = SparkNamedPackEntryLoad(&pack, tname, &entry);
         if (status != SPARK_STATUS_OK)
         {
             fprintf(stderr, "sparkpipe_pack verify: invalid entry %s (%s)\n", tname, SparkStatusToString(status));
-            free(tname);
-            free(spans);
-            SparkJsonDocumentDestroy(&doc);
-            SparkNamedPackClose(&pack);
-            return 1;
+            free(tname); free(spans); SparkNamedPackClose(&pack); return 1;
         }
         if ((entry.payload_offset % SPARK_NAMED_PACK_ALIGNMENT) != 0u)
         {
             fprintf(stderr, "sparkpipe_pack verify: unaligned tensor %s at offset %llu\n",
                 tname, (unsigned long long)entry.payload_offset);
-            free(tname);
-            free(spans);
-            SparkJsonDocumentDestroy(&doc);
-            SparkNamedPackClose(&pack);
-            return 1;
+            free(tname); free(spans); SparkNamedPackClose(&pack); return 1;
         }
         if (span_count == span_cap)
         {
             size_t nc = span_cap == 0u ? 64u : span_cap * 2u;
             SpSpan *grown = (SpSpan *)realloc(spans, nc * sizeof(*grown));
-            if (grown == 0)
-            {
-                free(tname);
-                free(spans);
-                SparkJsonDocumentDestroy(&doc);
-                SparkNamedPackClose(&pack);
-                return 1;
-            }
+            if (grown == 0) { free(tname); free(spans); SparkNamedPackClose(&pack); return 1; }
             spans = grown;
             span_cap = nc;
         }
@@ -1332,7 +1265,7 @@ static int SpCmdVerify(int argc, char **argv)
         spans[span_count].end = entry.payload_offset + entry.bytes;
         span_count += 1u;
         free(tname);
-        key_tok = SpNextChildToken(&doc, tensors_tok, val_tok);
+        key_tok = SpNextChildToken(doc, tensors_tok, val_tok);
     }
     if (span_count > 1u)
     {
@@ -1343,10 +1276,7 @@ static int SpCmdVerify(int argc, char **argv)
             {
                 fprintf(stderr, "sparkpipe_pack verify: overlapping payload ranges at %llu\n",
                     (unsigned long long)spans[s].begin);
-                free(spans);
-                SparkJsonDocumentDestroy(&doc);
-                SparkNamedPackClose(&pack);
-                return 1;
+                free(spans); SparkNamedPackClose(&pack); return 1;
             }
         }
     }
@@ -1356,22 +1286,14 @@ static int SpCmdVerify(int argc, char **argv)
     {
         SpContract contract;
         uint32_t cfg_val = 0u;
-        if (!SpContractLoad(contract_path, &contract))
-        {
-            SparkJsonDocumentDestroy(&doc);
-            SparkNamedPackClose(&pack);
-            return 1;
-        }
+        if (!SpContractLoad(contract_path, &contract)) { SparkNamedPackClose(&pack); return 1; }
         if (contract.hidden_dimension != 0u &&
             SparkNamedPackConfigU32(&pack, "hidden_dimension", &cfg_val) == SPARK_STATUS_OK &&
             cfg_val != contract.hidden_dimension)
         {
             fprintf(stderr, "sparkpipe_pack verify: hidden_dimension mismatch (%u vs contract %u)\n",
                 cfg_val, contract.hidden_dimension);
-            SpContractDestroy(&contract);
-            SparkJsonDocumentDestroy(&doc);
-            SparkNamedPackClose(&pack);
-            return 1;
+            SpContractDestroy(&contract); SparkNamedPackClose(&pack); return 1;
         }
         if (contract.layer_count != 0u &&
             SparkNamedPackConfigU32(&pack, "layer_count", &cfg_val) == SPARK_STATUS_OK &&
@@ -1379,10 +1301,7 @@ static int SpCmdVerify(int argc, char **argv)
         {
             fprintf(stderr, "sparkpipe_pack verify: layer_count mismatch (%u vs contract %u)\n",
                 cfg_val, contract.layer_count);
-            SpContractDestroy(&contract);
-            SparkJsonDocumentDestroy(&doc);
-            SparkNamedPackClose(&pack);
-            return 1;
+            SpContractDestroy(&contract); SparkNamedPackClose(&pack); return 1;
         }
         if (contract.vocabulary_size != 0u &&
             SparkNamedPackConfigU32(&pack, "vocabulary_size", &cfg_val) == SPARK_STATUS_OK &&
@@ -1390,16 +1309,12 @@ static int SpCmdVerify(int argc, char **argv)
         {
             fprintf(stderr, "sparkpipe_pack verify: vocabulary_size mismatch (%u vs contract %u)\n",
                 cfg_val, contract.vocabulary_size);
-            SpContractDestroy(&contract);
-            SparkJsonDocumentDestroy(&doc);
-            SparkNamedPackClose(&pack);
-            return 1;
+            SpContractDestroy(&contract); SparkNamedPackClose(&pack); return 1;
         }
         SpContractDestroy(&contract);
     }
 
     (void)SparkNamedPackConfigU32(&pack, "tp_degree", &cfg_tp);
-    SparkJsonDocumentDestroy(&doc);
     SparkNamedPackClose(&pack);
 
     status = SparkSha256File(pack_path, sha_hex);

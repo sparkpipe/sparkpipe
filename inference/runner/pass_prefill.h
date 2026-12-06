@@ -1,5 +1,6 @@
 #pragma once
 
+#include <errno.h>
 #include <fcntl.h>
 #include <assert.h>
 #include <pthread.h>
@@ -21,6 +22,7 @@
 #include "sparkpipe/spark_stage_runner_model.h"
 #include "sparkpipe/spark_tp_device_collective.h"
 #include "sparkpipe/spark_weight_stream.h"
+#include "sparkpipe/spark_weightd_attach.h"
 #include "sparkpipe/spark_weightd_lazy_pack.h"
 #include "sparkpipe/spark_weightd_map.h"
 #include "sparkpipe/spark_gpu.h"
@@ -67,9 +69,11 @@ typedef struct LmPassRoundContext
 
 static inline void LmPassRound(void *ctx, void *sm, uint32_t op, uint32_t rows, uint32_t row_e, const void *send, void *recv)
 {
-	LmPassRoundContext *rd = (LmPassRoundContext *)ctx; uint32_t spl = 1u; SparkStatus st;
-	if ( rd == 0 || rd->services == 0 || rd->services->round == 0 ) return;
-	while ( row_e / spl > rd->row_elements || row_e % spl != 0u ) spl++;
+	LmPassRoundContext *rd = (LmPassRoundContext *)ctx; uint32_t spl; SparkStatus st;
+	if ( rd == 0 || rd->services == 0 || rd->services->round == 0 || rows == 0u ) return;
+	if ( row_e == 0u || rd->row_elements == 0u || rd->max_rows == 0u ) { if ( rd->status == SPARK_STATUS_OK ) rd->status = SPARK_STATUS_INVALID_ARGUMENT; return; }
+	spl = 1u + (row_e - 1u) / rd->row_elements;
+	while ( row_e % spl != 0u ) spl++;
 	if ( (uint64_t)rows * spl > UINT32_MAX ) { if ( rd->status == SPARK_STATUS_OK ) rd->status = SPARK_STATUS_CAPACITY_EXCEEDED; return; }
 	rows *= spl; row_e /= spl;
 	const uint64_t rb = (uint64_t)row_e * sizeof(uint16_t), br = LM_PASS_ROUND_BLOCK_BYTES / rb != 0u ? LM_PASS_ROUND_BLOCK_BYTES / rb : 1u;
@@ -115,6 +119,7 @@ static inline int32_t LmPassLayerRanges(const LmPassTensor *ts, uint32_t tc, Spa
 	for ( i = 0u; i < tc; i++ )
 	{
 		const uint64_t f = ts[i].start, l = f + ts[i].bytes;
+		if ( ts[i].bytes > UINT64_MAX - f ) { res = -1; break; }
 		if ( ts[i].expert != 0u ) { es = f < es ? f : es; ee = l > ee ? l : ee; continue; }
 		st[cnt] = f; en[cnt++] = l;
 	}
@@ -126,13 +131,13 @@ static inline int32_t LmPassLayerRanges(const LmPassTensor *ts, uint32_t tc, Spa
 	{
 		const uint32_t cr = ee != 0u && d != 0u && rg->dense[d - 1u].offset < es && st[i] >= ee ? 1u : 0u;
 		if ( ee != 0u && st[i] < ee && en[i] > es ) { res = -1; break; }
-		if ( d != 0u && cr == 0u && st[i] <= rg->dense[d - 1u].offset + rg->dense[d - 1u].bytes + LM_PASS_RANGE_GAP )
+		if ( d != 0u && cr == 0u && rg->dense[d - 1u].bytes <= UINT64_MAX - LM_PASS_RANGE_GAP && st[i] - rg->dense[d - 1u].offset <= rg->dense[d - 1u].bytes + LM_PASS_RANGE_GAP )
 		{ uint64_t re = rg->dense[d - 1u].offset + rg->dense[d - 1u].bytes; if ( en[i] > re ) rg->dense[d - 1u].bytes = en[i] - rg->dense[d - 1u].offset; continue; }
 		if ( d == SPARK_PACK_WINDOW_MAX_DENSE_RANGES ) { res = -1; break; }
 		rg->dense[d].offset = st[i]; rg->dense[d++].bytes = en[i] - st[i];
 	}
 	free(st); free(en); rg->dense_count = d;
-	return res == 0 && d != 0u ? 0 : -1;
+	return res == 0 && (d != 0u || ee != 0u) ? 0 : -1;
 }
 
 typedef struct LmPassStep { uint32_t pass, passes; uint64_t base, pass_tokens; uint32_t rows, pass_rows; uint64_t node_first, node_tokens; uint32_t sequence_slot, reserved0; } LmPassStep;
@@ -178,8 +183,10 @@ typedef struct LmPassModelOps
 
 static inline void *LmPassAllocBytes(LmPass *p, uint64_t count, size_t elem_size)
 {
-	void *ptr = 0; const uint64_t bytes = count * elem_size + 256u;
-	if ( p->allocation_count >= LM_PASS_MAX_ALLOCATIONS || SparkGpuMalloc(&ptr, bytes) != SPARK_GPU_SUCCESS ) return 0;
+	void *ptr = 0; uint64_t bytes;
+	if ( p->allocation_count >= LM_PASS_MAX_ALLOCATIONS || (elem_size != 0u && (count > (UINT64_MAX - 256u) / elem_size || count * elem_size + 256u > SIZE_MAX)) ) return 0;
+	bytes = count * elem_size + 256u;
+	if ( SparkGpuMalloc(&ptr, bytes) != SPARK_GPU_SUCCESS ) return 0;
 	if ( SparkGpuMemset(ptr, 0, bytes) != SPARK_GPU_SUCCESS ) { SparkGpuFree(ptr); return 0; }
 	p->allocations[p->allocation_count++] = ptr; p->engine_bytes += bytes;
 	return ptr;
@@ -190,6 +197,7 @@ static inline uint64_t LmPassNowNs(void) { struct timespec t; clock_gettime(CLOC
 
 static inline SparkStatus LmPassCopyTensor(const LmPass *p, uint64_t start, uint64_t bytes, uint64_t off, uint64_t len, uint8_t *dst)
 {
+	if ( bytes > UINT64_MAX - start || len > UINT64_MAX - off ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const uint64_t f = start > off ? start : off, l = start + bytes < off + len ? start + bytes : off + len; const void *sl = 0;
 	if ( f >= l ) return SPARK_STATUS_OK;
 	if ( SparkWeightdLazyPackSlice(p->lazy_pack, start, bytes, &sl) != SPARK_STATUS_OK || sl == 0 ||
@@ -201,9 +209,11 @@ static inline SparkStatus LmPassCopyTensor(const LmPass *p, uint64_t start, uint
 
 static inline SparkStatus LmPassPreadSpan(int fd, uint64_t off, uint64_t bytes, uint8_t *dst, uint64_t chunk)
 {
+	if ( off > (uint64_t)INT64_MAX || bytes > (uint64_t)INT64_MAX - off ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint64_t done = 0u; done < bytes; )
 	{
 		ssize_t g = pread(fd, dst + done, (size_t)(bytes - done < chunk ? bytes - done : chunk), (off_t)(off + done));
+		if ( g < 0 && errno == EINTR ) continue;
 		if ( g <= 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
 		done += (uint64_t)g;
 	}
@@ -212,6 +222,7 @@ static inline SparkStatus LmPassPreadSpan(int fd, uint64_t off, uint64_t bytes, 
 
 static inline SparkStatus LmPassPread(int fd, int dfd, uint8_t *bnc, uint64_t off, uint64_t bytes, uint8_t *dst)
 {
+	if ( off > (uint64_t)INT64_MAX || bytes > (uint64_t)INT64_MAX - off ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( dfd < 0 || bnc == 0 ) { SparkStatus s = LmPassPreadSpan(fd, off, bytes, dst, 1ull << 30); (void)posix_fadvise(fd, (off_t)off, (off_t)bytes, POSIX_FADV_DONTNEED); return s; }
 	if ( ((off | bytes | (uint64_t)(uintptr_t)dst) % LM_PASS_DIRECT_ALIGN) == 0u ) return LmPassPreadSpan(dfd, off, bytes, dst, LM_PASS_DIRECT_CHUNK);
 	for ( uint64_t done = 0u; done < bytes; )
@@ -219,8 +230,16 @@ static inline SparkStatus LmPassPread(int fd, int dfd, uint8_t *bnc, uint64_t of
 		const uint64_t st = (off + done) / LM_PASS_DIRECT_ALIGN * LM_PASS_DIRECT_ALIGN, sk = off + done - st;
 		const uint64_t w = bytes - done < LM_PASS_DIRECT_CHUNK - sk ? bytes - done : LM_PASS_DIRECT_CHUNK - sk;
 		const uint64_t sp = (sk + w + LM_PASS_DIRECT_ALIGN - 1u) / LM_PASS_DIRECT_ALIGN * LM_PASS_DIRECT_ALIGN;
-		for ( uint64_t got = 0u; got < sk + w; ) { ssize_t g = pread(dfd, bnc + got, (size_t)(sp - got), (off_t)(st + got)); if ( g <= 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR); got += (uint64_t)g; }
-		memcpy(dst + done, bnc + sk, (size_t)w); done += w;
+		int used_fb = 0;
+		for ( uint64_t got = 0u; got < sk + w; ) {
+			ssize_t g = pread(dfd, bnc + got, (size_t)(sp - got), (off_t)(st + got));
+			if ( g < 0 && errno == EINTR ) continue;
+			if ( g <= 0 ) SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+			got += (uint64_t)g;
+			if ( got < sk + w && (got % LM_PASS_DIRECT_ALIGN) != 0u ) { SparkStatus fb = LmPassPreadSpan(fd, off + done, w, dst + done, 1ull << 30); if ( fb != SPARK_STATUS_OK ) return fb; used_fb = 1; break; }
+		}
+		if ( !used_fb ) memcpy(dst + done, bnc + sk, (size_t)w);
+		done += w;
 	}
 	return SPARK_STATUS_OK;
 }
@@ -228,7 +247,7 @@ static inline SparkStatus LmPassPread(int fd, int dfd, uint8_t *bnc, uint64_t of
 static inline SparkStatus LmPassReadOwn(void *ctx, uint64_t off, uint64_t bytes, uint8_t *dst)
 {
 	LmPass *p = (LmPass *)ctx; SparkStatus st = SPARK_STATUS_OK;
-	if ( off + bytes > p->pack_file_bytes ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	if ( bytes > p->pack_file_bytes || off > p->pack_file_bytes - bytes ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t l = 0u; l < p->layers; l++ )
 		if ( p->ranges[l].experts.bytes != 0u && off >= p->ranges[l].experts.offset && off + bytes <= p->ranges[l].experts.offset + p->ranges[l].experts.bytes )
 		{
@@ -241,6 +260,7 @@ static inline SparkStatus LmPassReadOwn(void *ctx, uint64_t off, uint64_t bytes,
 		for ( uint32_t i = p->tensor_first[l]; i < p->tensor_first[l + 1u] && st == SPARK_STATUS_OK; i++ )
 		{
 			const LmPassTensor *t = &p->tensors[i];
+			if ( t->bytes > UINT64_MAX - t->start ) { st = SPARK_STATUS_INVALID_ARGUMENT; break; }
 			if ( t->start < off + bytes && t->start + t->bytes > off && !(p->ranges[l].experts.bytes != 0u && t->start >= p->ranges[l].experts.offset && t->start < p->ranges[l].experts.offset + p->ranges[l].experts.bytes) )
 				st = LmPassCopyTensor(p, t->start, t->bytes, off, bytes, dst);
 		}
@@ -569,12 +589,14 @@ static inline SparkStatus LmPassUpload(void *d, const void *h, uint64_t b, Spark
 
 static inline SparkStatus LmPassHealth(LmPass *p, uint32_t pass)
 {
-	char line[4096]; uint32_t len = 0u, bad = UINT32_MAX;
+	char line[4096]; uint32_t len = 0u, bad = UINT32_MAX; line[0] = '\0';
 	for ( uint32_t l = 0u; l <= p->layers; l++ )
 	{
 		if ( p->health[2u * l] != 0u && bad == UINT32_MAX ) bad = l;
-		if ( len + 16u < sizeof(line) && (l < 8u || l % 8u == 0u || l == p->layers || l == bad) )
-			len += (uint32_t)snprintf(line + len, sizeof(line) - len, " %d:%.3g", (int)l - 1, LmPassBf16(p->health[2u * l + 1u]));
+		if ( len + 16u < sizeof(line) && (l < 8u || l % 8u == 0u || l == p->layers || l == bad) ) {
+			int nw = snprintf(line + len, sizeof(line) - len, " %d:%.3g", (int)l - 1, LmPassBf16(p->health[2u * l + 1u]));
+			if ( nw > 0 ) len += (size_t)nw < sizeof(line) - len ? (uint32_t)nw : (uint32_t)(sizeof(line) - len - 1u);
+		}
 	}
 	fprintf(stderr, "%s: streamed prefill pass %u rank %u hidden absmax by layer (-1 = embedding):%s\n", p->tag, pass, p->rank, line);
 	if ( bad == UINT32_MAX ) return SPARK_STATUS_OK;
@@ -667,11 +689,12 @@ static inline SparkStatus LmPassRunC(LmPass *p, const LmPassModelOps *ops, void 
 		if ( st == SPARK_STATUS_OK ) { ops->pass_report(model, p, pass); st = LmPassMeasureHelp(p, mfrom, p->layers, step.base, rows, step.pass_tokens, sm); LmPassReportHelp(p, pass); }
 		fprintf(stderr, "%s: streamed prefill pass %u/%u rows %u x %u keys to %llu status=%d at %.1f s; streamer waited %.1f s for the GPU to release buffers, compute waited %.1f s for dense and %.1f s for expert blocks; streamer waited %.1f s for the pack reader and spent %.1f s in dense broadcasts and %.1f s in expert steps, %.1f s of them reading the packs\n",
 			p->tag, pass + 1u, plan.passes, rows, LM_PASS_RANKS, (unsigned long long)(step.base + step.pass_tokens), (int)st, (double)(LmPassNowNs() - t0) / 1e9, (double)p->spent[0] / 1e9, (double)p->spent[1] / 1e9, (double)p->spent[2] / 1e9, (double)p->spent[3] / 1e9, (double)p->spent[4] / 1e9, (double)p->spent[5] / 1e9, (double)p->spent[6] / 1e9);
-		char steps[1024]; uint32_t slen = 0u;
+		char steps[1024]; uint32_t slen = 0u; steps[0] = '\0';
 		for ( uint32_t i = 0u; i < LM_PASS_RANKS && slen + 48u < sizeof(steps); i++ )
 		{
 			const double c = p->step_count[i] != 0u ? (double)p->step_count[i] * 1e6 : 1e6;
-			slen += (uint32_t)snprintf(steps + slen, sizeof(steps) - slen, " %u:%.1f/%.1f/%.1f/%.1f", i, (double)p->step_ns[i][0] / c, (double)p->step_ns[i][1] / c, (double)p->step_ns[i][2] / c, (double)p->step_ns[i][3] / c);
+			int nw = snprintf(steps + slen, sizeof(steps) - slen, " %u:%.1f/%.1f/%.1f/%.1f", i, (double)p->step_ns[i][0] / c, (double)p->step_ns[i][1] / c, (double)p->step_ns[i][2] / c, (double)p->step_ns[i][3] / c);
+			if ( nw > 0 ) slen += (size_t)nw < sizeof(steps) - slen ? (uint32_t)nw : (uint32_t)(sizeof(steps) - slen - 1u);
 		}
 		fprintf(stderr, "%s: streamed prefill pass %u step ms ready/posted/done/gap:%s\n", p->tag, pass + 1u, steps);
 		memset(p->step_ns, 0, sizeof(p->step_ns)); memset(p->step_count, 0, sizeof(p->step_count)); memset(p->spent, 0, sizeof(p->spent));
