@@ -17,6 +17,8 @@ module, never from common infrastructure back to a model family.
 | Stage models | Each family's math behind the runner's model interface (open, bind, step, KV attach); no system code | `model-families/<family>/source/` |
 | Family templates | Code shared across forked model families ([FAMILY_TEMPLATES](FAMILY_TEMPLATES.md)) | `include/sparkpipe/family/` |
 | Kernels | Shared compile-time CUDA mechanisms and formats ([KERNEL_PLAYBOOK](KERNEL_PLAYBOOK.md)) | `inference/kernels/` |
+| SKL2 compiler and inference kernels | Pure C11 Blackwell (`sm_120a`/`sm_121a`) SASS/CUBIN compiler, standard library, zero-spill inference kernels, and declarative model manifests ([THE_SKL2_PROGRAMMING_LANGUAGE](THE_SKL2_PROGRAMMING_LANGUAGE.md), [SKLC_ENCODINGS](SKLC_ENCODINGS.md)) | `skl2/compiler_c/`, `skl2/stdlib/`, `skl2/kernels/`, `skl2/models/`, `skl2/tools/` |
+| SKL2 training stack (`kLLM 0.1`) | Training backward/loss/optimizer/collective `.skl2` kernels and pure C11 external-trainer bridge under `SKL2_TRAIN_CEILING` ([THE_SKL2_PROGRAMMING_LANGUAGE](THE_SKL2_PROGRAMMING_LANGUAGE.md)) | `skl2/train/` |
 | Model Modules | Per-driver serving glue (KV region layout, adapter descriptor, topology) and the stage-model instantiation, built into one serving adapter library | `modules/*_resident_decode_stage/` |
 | Speculation | Speculation seam, draft sources, tree and policy; the hub's drafter node | `include/sparkpipe/spark_speculation_*.h`, `src/spark_speculation_*.c`, `deployment/rtx5090_speculation/` ([RTX5090_SPECULATION_NODE](RTX5090_SPECULATION_NODE.md)) |
 | Node | One resident process per rank, the generic batch client, and the HTTP API process | `node/model_residentd.c`, `node/model_batch.c`, `node/model_api.c` |

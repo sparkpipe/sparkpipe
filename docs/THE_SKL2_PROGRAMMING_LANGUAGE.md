@@ -1,18 +1,18 @@
 # The `skl2` Programming Language
 
-*A K&R-Style Manual and Reference for `skl2c-1.2` (`sklc-4.0`, Blackwell `sm_120a` / `sm_121a`)*
+*A K&R-Style Manual and Reference for `skl2c-1.3` (`sklc-4.0`, Blackwell `sm_120a` / `sm_121a`)*
 
 ---
 
 ## Preface
 
-`skl2` is a small, general-purpose GPU kernel language designed for high-performance inference engines on NVIDIA Blackwell (`sm_120a` / `sm_121a`). It compiles directly from source to native SASS machine code, ELF cubins, kernel manifests, and C99 launch headers—without `nvcc`, without C++, without PTX, and without a register spiller.
+`skl2` is a small, general-purpose GPU kernel language designed for high-performance inference and model training on NVIDIA Blackwell (`sm_120a` / `sm_121a`). Its compiler (`skl2/compiler_c/`, built as `./build/skl2c`) is a self-contained, 8-thread parallel pure C11 compiler that lowers `.skl2` source directly to native 128-bit SASS machine code, ELF64 cubins, kernel manifests, and C99 launch headers—without `nvcc`, without C++, without PTX, and without a register spiller.
 
-Like C, `skl2` is not a "very high level" language, nor a "big" one. It provides only the fundamental abstractions that map cleanly onto Blackwell hardware: 32-bit and 64-bit register values, short vectors, explicit global and shared memory operations with cache policies, warp shuffles, block and cluster barriers, asynchronous global-to-shared copies, Tensor Core matrix multiply-accumulate (`HMMA`, `QMMA.SF`, `OMMA.SF`), and Programmatic Dependent Launch (`PDL`). On top of this imperative core sits a small declarative layer—codecs, epilogues, versioned primitives, selection policies, and model manifests—that binds kernels into self-describing, reproducible C99 bundles.
+Like C, `skl2` is not a "very high level" language, nor a "big" one. It provides only the fundamental abstractions that map cleanly onto Blackwell hardware: 32-bit and 64-bit register values, uniform datapath (`UDP`) offloading, short vectors, explicit global and shared memory operations with cache policies, warp shuffles, block and cluster barriers, asynchronous `LDGSTS` and `UTMALDG` (`TMA`) global-to-shared copies with `SYNCS` mbarrier phase tracking, global floating-point atomics and fire-and-forget reductions (`ATOMG`/`REDG`), Tensor Core matrix multiply-accumulate (`HMMA`, `QMMA.SF`, `OMMA.SF`), and Programmatic Dependent Launch (`PDL`). On top of this imperative core sits a small declarative layer—codecs, epilogues, versioned primitives, selection policies, and model manifests—that binds kernels into self-describing, reproducible C99 bundles.
 
-`skl2` refuses to hide machine costs. Every kernel declares its exact thread-block size and register budget; exceeding that budget is a compile-time error (`E_REG_SPILL`), never a silent spill to local memory. Every kernel is checked statically for PDL ordering hazards, dead registers, excessive nesting or cyclomatic complexity, and copy-pasted code subtrees.
+`skl2` refuses to hide machine costs. Every kernel declares its exact thread-block size and register budget; exceeding that budget is a compile-time error (`E_REG_SPILL`), never a silent spill to local memory. Every kernel is checked statically for PDL ordering hazards, dead registers, excessive nesting or cyclomatic complexity, and copy-pasted code subtrees. Repository code-size budgets (`tests/test_code_size.py`) track inference (`SKL2_CEILING`) and training (`SKL2_TRAIN_CEILING` for `skl2/train/`) independently so training bring-up never crowds inference drivers.
 
-This manual follows the organization of Kernighan and Ritchie's *The C Programming Language*. Chapter 1 is a tutorial introduction through working kernels. Chapters 2 through 6 cover types, expressions, control flow, macros and templates, memory and synchronization, and Tensor Core / numeric intrinsics. Chapter 7 describes the declarative architecture layer. Chapter 8 explains the Blackwell machine interface, instruction scheduling, cubin layout, and C99 integration. Appendices A, B, and C provide the formal grammar, complete intrinsic and standard-library tables, and the `skl2c` CLI and diagnostic reference.
+This manual follows the organization of Kernighan and Ritchie's *The C Programming Language*. Chapter 1 is a tutorial introduction through working kernels. Chapters 2 through 6 cover types, expressions, control flow, macros and templates, memory and synchronization, and Tensor Core / numeric intrinsics. Chapter 7 describes the declarative architecture layer. Chapter 8 explains the Blackwell machine interface, uniform datapath offloading, instruction scheduling, cubin layout, and C99 integration. Chapter 9 documents the `kLLM 0.1` training kernel stack (`skl2/train/`), its C11 host bridge, and the `kLLM 0.1` -> `1.0` language and runtime roadmap once hardware qualification items in `TECHDEBT.md` close. Appendices A, B, and C provide the formal grammar, complete intrinsic and standard-library tables, and the `skl2c` CLI and diagnostic reference.
 
 ---
 
@@ -126,7 +126,7 @@ kernel[128, 64] dot_bf16_warp(
 }
 ```
 
-Because the leading statements of the `pipeline for` body are `ldg*` declarations and the loop has the form `c < limit; c += step`, `skl2` automatically allocates two register banks (`bank0` and `bank1`), issues loads for iteration `c + step` onto scoreboard barrier 5 while computing on iteration `c` (waiting on barrier 4), swaps banks on alternate iterations, and emits the two epilogue drains.
+Because the leading statements of the `pipeline for` body are `ldg*` declarations and the loop has the form `c < limit; c += step`, `skl2` automatically allocates two register banks (`bank0` and `bank1`), issues loads for iteration `c + step` onto scoreboard barrier 5 while computing on iteration `c` (waiting on barrier 4), swaps banks on alternate iterations, and emits the two epilogue drains. Deeper multi-stage software pipelines (`2` to `4` stages in flight) can be requested explicitly with `pipeline(K) for (...)` (`K` in `2..4`; see §3.6).
 
 Notice also the two cache hints: `ldg256_stream` (`EF`, evict-first) for weights read once, and `ldg256_persist` (`EL`/constant cache) for activations reused across rows.
 
@@ -270,11 +270,11 @@ Every runtime value in `skl2` occupies one or more 32-bit Blackwell general-purp
 > [!NOTE]
 > `u8` and `u16` live in full 32-bit registers once loaded; their narrower widths affect parameter ABI packing and `ldg8`/`ldg16`/`stg8`/`stg16` memory width. Similarly, `global T*` (or `T*`) is always represented in registers as a `u64` address regardless of `T`.
 
-#### 2.2.1 Typing and Scope Rules (`skl2c-1.2`)
+#### 2.2.1 Typing and Scope Rules (`skl2c-1.3`)
 
-`skl2c-1.2` enforces explicit typing and lexical hygiene at compile time with source `file:line` diagnostics:
+`skl2c-1.3` enforces explicit typing and lexical hygiene at compile time with source `file:line` diagnostics:
 
-- **No implicit float/integer mixing (`E_TYPE`):** Binary arithmetic, comparisons, and ternary branches reject mixing `f32` with integer registers (`u8`, `u16`, `u32`, `i32`, `u64`) or literals. Assigning an integer literal to `f32` (`reg f32 x = 1;`) or a float literal in integer context (`u * 0.5`, `u < 0.5`) is rejected with `E_TYPE`. Convert explicitly with `u32_to_f32(x)`, or reinterpret bits with `u32_as_f32(x)` / `f32_as_u32(x)`.
+- **No implicit float/integer mixing (`E_TYPE`):** Binary arithmetic, comparisons, and ternary branches reject mixing `f32` with integer registers (`u8`, `u16`, `u32`, `i32`, `u64`) or literals. Assigning an integer literal to `f32` (`reg f32 x = 1;`) or a float literal in integer context (`u * 0.5`, `u < 0.5`) is rejected with `E_TYPE`. Convert explicitly with `u32_to_f32(x)` / `i32_to_f32(x)`, or reinterpret bits with `u32_as_f32(x)` / `f32_as_u32(x)`.
 - **Signed `i32` propagation:** Arithmetic (`+`, `-`, `*`, unary `-`), shifts (`>>` via `SHF.R.S32.HI`), comparisons (`<`, `<=`, `>`, `>=`), and ternaries preserve `i32` signedness when either operand is `i32`.
 - **Bounds & arity checks:** Constant shift counts must lie in `0..31` (or `0..63` for `u64`, else `E_SHIFT_RANGE`). Vector and register-array indices must lie in `0..N-1` (`E_VEC_INDEX`). Built-in intrinsic calls validate exact argument counts (`E_ARG_COUNT`), and `@` attributes must be one of `@concept`, `@pdl`, `@cluster`, `@export` (`E_ATTR`).
 - **Shadowing & duplicate definitions:** Redeclaring a variable in the same scope (`E_REDECL`), naming a local after a module `const` (`E_CONST_SHADOW`), or declaring duplicate top-level macros/kernels (`E_DUP_DEF`) is a compile error. Plain `if (const_cond) { reg ... }` keeps its declarations block-scoped (unlike `if constexpr`, which intentionally conditionally declares registers into the enclosing scope).
@@ -290,7 +290,7 @@ reg   f32x4 tile[4];            // compile-time indexed register array (4 x f32x
 shared f32 smem_buf[256];       // static CTA shared memory array (1024 bytes)
 ```
 
-- **`reg` vs. `ureg`:** In `skl2c-1.2`, both `reg` and `ureg` allocate from the general register file (`RegAlloc`, max 248 registers). `ureg` serves as a clear semantic marker for warp-uniform values (such as base row pointers or tile indices). The hardware uniform registers `UR4..UR8` are reserved by the compiler for the global memory descriptor (`UR4:UR5`), block-scaled MMA byte selector (`UR6`), cluster shared-window high bits (`UR7`), and cluster CTA base (`UR8`).
+- **`reg` vs. `ureg` and automatic UDP offloading:** `ureg` marks warp-uniform values (such as base row pointers, grid strides, or tile coordinates), while `reg` declares general per-lane values. In `skl2c-1.3`, the compiler reserves `UR4..UR8` for hardware descriptors (`UR4:UR5` global memory descriptor, `UR6` block-scaled MMA byte selector, `UR7` `SR_SWINHI`, `UR8` cluster CTA base) and automatically offloads warp-uniform constants, kernel parameters (`LDCU`), special registers (`S2UR`), and integer address/index expressions onto the Blackwell Uniform Datapath (`UR9..UR62`: `UIADD3`, `UIMAD`, `USHF`, `ULOP3`, `UMOV`, `R2UR`) in every kernel with `regs >= 16`, relieving vector register pressure and saving vector ALU issue slots.
 - **Register arrays (`reg T a[N];`):** Expanded during lowering into `N` distinct scalar/vector declarations `a__0`, ..., `a__N-1`. Every subscript `a[expr]` must evaluate to a compile-time integer constant, or compilation fails with `E_CONST`.
 - **Initialization:** `reg T x;` without an initializer allocates registers without emitting a `MOV`; assign before reading. A read that comes before the first assignment in source order is `E_UNINIT`; the check reads the source top to bottom and does not follow branches or loop back edges.
 - **Zero-cost SR aliases:** A declaration `reg u32 tid = tid_x();` where `tid` is never reassigned binds directly to the cached special-register `Val` without allocating a second register or emitting a `MOV`.
@@ -455,22 +455,23 @@ unroll (k = 0..4) {
 
 `unroll (var = start..end)` iterates over half-open integer range `[start, end)`. Both bounds must be compile-time constants. Whenever the body contains `if constexpr`, macro calls, or the kernel uses register arrays, unrolling happens in the expander so `var` can index register arrays (`acc[k]`) and drive `if constexpr`.
 
-### 3.6 Software-Pipelined Loops (`pipeline for`)
+### 3.6 Software-Pipelined Loops (`pipeline for` and `pipeline(K) for`)
 
-`pipeline for` transforms a streaming loop into a 2-stage double-buffered software pipeline using dedicated hardware scoreboards `SB4` and `SB5`.
+`pipeline for` (default `K = 2`) and `pipeline(K) for` (`K` in `2..4`) transform a streaming loop into a `K`-stage multi-buffered software pipeline using dedicated hardware scoreboards (`SB4..SB5` for `K = 2`, `SB3..SB5` for `K = 3`, `SB2..SB5` for `K = 4`).
 
-A `pipeline for` is eligible for pipelining when:
+A `pipeline for` / `pipeline(K) for` is eligible for pipelining when:
 1. The condition has the exact form `var < limit`.
 2. The step has the exact form `var += stride`.
 3. The body starts with one or more `reg <T> name = ldg*(...);` declarations, followed by at least one compute statement.
+4. At least one dynamic scoreboard remains available after reserving `K` pipeline barriers (and `SB0` if the kernel also uses `ldgdepbar()`).
 
 When eligible, the compiler:
-- Allocates `bank0` and `bank1` register sets for all leading `ldg*` declarations.
-- Issues iteration 0 loads into `bank0` tagged with write barrier `SB4`.
-- In each steady-state half-step, checks `inext < limit`, issues the next iteration's loads into the opposite bank (`SB5` / `SB4`), then executes the compute body on the current bank with `forced_wait` on its barrier attached to the first consumer instruction.
-- Emits two drain epilogues (`PEPI0`, `PEPI1`) for odd/even trip counts.
+- Allocates `K` rotating register banks (`bank0` .. `bank{K-1}`) for all leading `ldg*` declarations.
+- Issues up to `K - 1` prologue stages tagged with their per-stage write barriers (`SB{6-K}..SB5`).
+- In each steady-state step, checks `inext < limit`, issues stage `t + K - 1` loads into the rotating bank, then executes the compute body on stage `t` with `forced_wait` on its barrier attached to the first consumer instruction.
+- Emits the exact drain epilogues for arbitrary trip counts `0..N`.
 
-If a `pipeline for` does not meet the eligibility pattern, `skl2c-1.2` fails loudly with `E_PIPELINE_SHAPE` (no silent fallback to an unpipelined `for` loop). Using `break` inside `pipeline for` fails with `E_PIPELINE_BREAK`.
+If a `pipeline for` does not meet the eligibility pattern or scoreboard budget, `skl2c-1.3` fails loudly with `E_PIPELINE_SHAPE` (no silent fallback to an unpipelined `for` loop). Using `break` inside `pipeline for` fails with `E_PIPELINE_BREAK`.
 
 **Memory independence precondition:** Because iteration `k + 1`'s leading `ldg*` instructions are issued *before* iteration `k`'s compute body and stores complete, the loop body must not store to any global address read by a subsequent iteration's leading `ldg*` loads.
 
@@ -637,17 +638,22 @@ reg f32 x = lds32(tile, tid ^ 1);
 > [!WARNING]
 > `lds128`/`sts128` (and `*_addr` / `dyn_*128`) require **16-byte alignment** in shared memory. Misaligned 128-bit shared accesses trigger hardware faults (`compute-sanitizer` misaligned shared address).
 
-### 5.4 Asynchronous Global-to-Shared Copies (`LDGSTS`)
+### 5.4 Asynchronous Global-to-Shared Copies (`LDGSTS` and `TMA` / `mbarrier`)
 
-Blackwell MMA pipelines stream tiles asynchronously from global memory directly into shared memory without passing through registers:
+Blackwell MMA pipelines stream tiles asynchronously from global memory directly into shared memory without passing through vector registers, either per-thread via `LDGSTS` or warp-uniformly via the Tensor Memory Accelerator (`UTMALDG.2D` + `SYNCS` shared-memory mbarriers):
 
 | Intrinsic | Semantics |
 | :--- | :--- |
 | `ldgsts128(arr, idx, gptr)` | Async 16-byte copy from `gptr` into `arr[idx]`. |
+| `ldgsts128_addr(smem_byte_off, gptr)` | Async 16-byte copy from `gptr` into raw shared byte offset `smem_byte_off`. |
 | `ldgsts128_z(smem_byte_off, gptr, valid_cond)` | Async 16-byte copy into raw shared byte offset `smem_byte_off`, **zero-filling** shared memory when `valid_cond == 0` (hardware `ZFILL` predicate). |
 | `ldgsts32(smem_byte_off, gptr)` | Async 4-byte copy into raw shared byte offset `smem_byte_off`. |
 | `ldgdepbar()` | Commits all previously issued `ldgsts*` operations into an async group (`LDGDEPBAR` on `SB0`). |
 | `depbar_le(N)` | Stalls until at most `N` committed `ldgsts` groups remain in flight (`DEPBAR.LE SB0, N`). Call `barrier()` afterward before other warps read the tile. |
+| `mbar_init(mbar_smem_off, arrive_count)` | Initializes a 64-bit shared-memory mbarrier at byte offset `mbar_smem_off` (`u64`-aligned) with expected arrival count `arrive_count` (`SYNCS.EXCH.64`). |
+| `mbar_arrive_tx(mbar_smem_off, tx_bytes)` | Arrives on the mbarrier at `mbar_smem_off` and arms an expected byte-transaction count `tx_bytes` (`SYNCS.ARRIVE.TRANS64`). |
+| `mbar_wait_parity(mbar_smem_off, parity_bit)` | Spins with `SYNCS.PHASECHK.TRANS64.TRYWAIT` + `NANOSLEEP 64` until phase `parity_bit` (`0` or `1`) completes on `mbar_smem_off`. |
+| `tma_load_2d(smem_off, tmap_ptr, coord_x, coord_y, mbar_smem_off)` | Marshals `(smem_off, mbar_smem_off, coord_x, coord_y)` and 64-bit `CUtensorMap` pointer `tmap_ptr` into uniform registers via `R2UR` and issues `UTMALDG.2D` (typically elected on one lane per warp after `mbar_arrive_tx`). *(Live GB10 silicon qualification tracked in `TECHDEBT.md`.)* |
 
 ### 5.5 Struct Blobs in Constant Bank 0 (`blob[bytes, align]`)
 
@@ -665,13 +671,17 @@ kernel[256, 64] decode_step(blob[56, 8] kv_view, u32 rows) {
 
 `param_u32(blob, byte_off)`, `param_f32(blob, byte_off)`, and `param_u64(blob, byte_off)` require a compile-time constant `byte_off` that is naturally aligned (4 or 8 bytes) and strictly in bounds of `bytes`. In the generated C99 launcher, a `blob` parameter takes `const void *` and `memcpy`s `bytes` into constant bank 0 at the exact aligned offset.
 
-### 5.6 Atomics, Memory Fences, Cache Invalidation, and Timers
+### 5.6 Atomics, Global Reductions, Memory Fences, Cache Invalidation, and Timers
 
 | Intrinsic | Return | Description |
 | :--- | :---: | :--- |
-| `atomg_add_u32(p, v)` / `atomg_max_u32(p, v)` / `atomg_exch_u32(p, v)` | `u32` | GPU-scope 32-bit global atomic returning old value. |
-| `atomg_add_u64(p, v)` / `atomg_max_u64(p, v)` | `u64` | GPU-scope 64-bit global atomic returning old value. |
+| `atomg_add_u32(p, v)` / `atomg_max_u32(p, v)` / `atomg_exch_u32(p, v)` | `u32` | GPU-scope 32-bit integer global atomic returning old value. |
+| `atomg_add_u64(p, v)` / `atomg_max_u64(p, v)` | `u64` | GPU-scope 64-bit integer global atomic returning old value. |
 | `atomg_cas_u64(p, cmp, val)` | `u64` | Global 64-bit compare-and-swap returning old value. |
+| `atomg_add_f32(p, val_f32)` | `f32` | GPU-scope `FP32` global atomic add (`ATOMG.E.ADD.F32.STRONG.GPU`) returning old `f32`. |
+| `atomg_add_bf16x2(p, packed_bf16x2)` | `u32` | GPU-scope packed `bf16x2` global atomic add (`ATOMG.E.ADD.BF16x2`) returning old `u32`. |
+| `redg_add_f32(p, val_f32)` | — | Fire-and-forget global `FP32` reduction add (`REDG.E.ADD.F32`, no return register or scoreboard stall; used for gradient accumulation such as `dK`/`dV`, `dWeight`, and split-K `dW`). |
+| `redg_add_bf16x2(p, packed_bf16x2)` | — | Fire-and-forget global packed `bf16x2` reduction add (`REDG.E.ADD.BF16x2`). |
 | `membar_gpu()` | — | `MEMBAR.SC.GPU` + `CCTL.IVALL`. |
 | `membar_all_gpu()` | — | `MEMBAR.ALL.GPU`. |
 | `membar_sys()` / `membar_all_sys()` | — | `MEMBAR.SC.SYS` / `MEMBAR.ALL.SYS` (for RDMA / host visibility). |
@@ -844,13 +854,19 @@ Shared memory layout (`2,112` `u32` words = `8,448` bytes): `[0..4095]` holds th
 
 ### 6.3 Packed Formats, Codecs, and Bit Manipulation
 
-**BF16 / FP8 / FP4 Conversions:**
+**BF16 / FP8 / FP4 / Integer Conversions:**
+- `u32_to_f32(u32)` / `i32_to_f32(i32)` — Unsigned / signed 32-bit integer to `f32`.
+- `u32_to_u64(u32)` / `i32_to_u64(i32)` — Zero-extending / sign-extending widen to `u64`.
+- `min_u32(a, b)`, `max_u32(a, b)`, `min_i32(a, b)`, `max_i32(a, b)` — Branchless integer min/max (`ISETP` + `SEL`).
 - `bf16_lo(u32)` / `bf16_to_f32(u32)` — Low 16 bits of `u32` shifted left by 16 (`f32`).
 - `bf16_hi(u32)` — High 16 bits of `u32` masked with `0xFFFF0000` (`f32`).
 - `f32_to_bf16(f32)` — Round-to-nearest-even `F2FP.BF16` into low 16 bits (`u32`).
 - `pack_bf16x2(lo_f32, hi_f32)` — Packs two `f32` values into one `bf16x2` word (`u32`).
-- `cvt_f32x2_e4m3x2(lo_f32, hi_f32)` — Packs two `f32` values into two FP8 `E4M3` bytes (`u32`).
+- `hmul2_bf16(a_bf16x2, b_bf16x2)` — Packed dual-lane `HMUL2.BF16` (`u32`, immediate or register second operand).
+- `cvt_f32x2_e4m3x2(lo_f32, hi_f32)` — Packs two `f32` values into two FP8 `E4M3` bytes (`u32`, `F2FP.SATFINITE.E4M3`).
+- `cvt_f32x2_e2m1x2(lo_f32, hi_f32)` / `cvt_f32x4_e2m1x4(vec_f32x4)` — Hardware `F2FP.E2M1` packing of 2 or 4 `f32` values into packed FP4 `E2M1` nibbles (`u32`).
 - `cvt_e4m3x4_f32x4(u32)` — Hardware `F2FP` unpack of 4 packed FP8 `E4M3` bytes into `f32x4`.
+- `cvt_e4m3x2_bf16x2(u32, sel16_const)` / `cvt_e4m3x4_bf16x4(u32)` — Fast bitwise + `HMUL2.BF16` conversion of 2 selected (`PRMT` selector `sel16_const`) or all 4 FP8 `E4M3` bytes into packed `bf16x2` (`u32` / `u32x2`).
 - `cvt_e2m1x2_f32x2(u32)` — Hardware `F2FP` unpack of low 2 packed FP4 `E2M1` nibbles into `f32x2`.
 - `cvt_e2m1x4_f32x4(u32, shift_const)` — Unpacks 4 packed FP4 `E2M1` nibbles starting at bit `shift_const` (`0` or `16`) into `f32x4`.
 - `e4m3_to_f32(u32)` — Scalar IEEE-exact signed FP8 `E4M3` byte (with subnormals and NaN) to `f32`.
@@ -987,14 +1003,14 @@ Lockfiles (`schema: "skl2.lock.v1"`) record canonical SHA-256 digests of every p
 
 ## Chapter 8. The Machine Interface: ABI, Scheduling, and C99 Integration
 
-### 8.1 Blackwell Register Model and Zero-Spill Contract
+### 8.1 Blackwell Register Model, UDP Offloading, and Zero-Spill Contract
 
 - **Register file:** `R0`–`R247` (248 allocatable 32-bit registers); `RZ` (`0xFF`) is the hardwired zero register.
-- **Predicate file:** `P0` (control flow / branches), `P1` (ternary / comparisons), `P2` (ballot / codec helpers), `P1..P4` (rotating `ldgsts128_z` zfill predicates), `PT` (`7`, always true).
-- **Uniform register file:** `UR4:UR5` (global memory descriptor loaded from `c[0x0][0x358]` in every kernel's prologue), `UR6` (`QMMA.SF`/`OMMA.SF` scale byte selector), `UR7` (`SR_SWINHI` for `cluster_lds32`), `UR8` (`SR_CGA_CTAID << 24` in `@cluster` kernels), `URZ` (`0xFF`).
+- **Predicate file:** `P0` (control flow / branches), `P1` (ternary / comparisons), `P2` (ballot / codec helpers / `mbar_wait_parity`), `P1..P4` (rotating `ldgsts128_z` zfill predicates), `PT` (`7`, always true).
+- **Uniform register file & UDP offloading (`skl2c-1.3`):** `UR4:UR5` holds the global memory descriptor (`c[0x0][0x358]`), `UR6` holds the `QMMA.SF`/`OMMA.SF` scale byte selector, `UR7` caches `SR_SWINHI` for `cluster_lds32`, `UR8` caches `SR_CGA_CTAID << 24` in `@cluster` kernels, and `UR9..UR62` form the general **Uniform Datapath (`UDP`)** pool (with `UR56..UR61` used as scratch descriptors for `UTMALDG.2D` / `SYNCS` marshaling). For every kernel with `regs >= 16`, `skl2c-1.3` automatically promotes warp-uniform scalar parameters (`LDCU`), grid/block special registers (`S2UR`), and 32-bit uniform integer arithmetic (`UIADD3`, `UIMAD`, `USHF`, `ULOP3`, `UMOV`, `R2UR`) onto `UR9..UR62`, freeing vector registers and overlapping uniform scalar math with vector `FFMA`/`HMMA`/`QMMA` issue.
 - **Strict register budget:** After compiling a kernel, `needed_regs = align_up_even(max(peak_r + 3, 16))`. In `skl2c` (`strict_reg_budget=True`), if `needed_regs > declared_regs`, compilation aborts with `E_REG_SPILL`. `stack_bytes`, `spill_stores`, and `spill_loads` are **guaranteed identically `0`** in every emitted cubin and manifest.
 
-### 8.2 List Scheduling, Scoreboards, and Stall Control
+### 8.2 List Scheduling, Scoreboards, Stall Control, and `cmetric`
 
 Every emitted 128-bit Blackwell SASS instruction carries an explicit hardware control word:
 - **`stall` (`0..15` cycles)** and **`yield`** (enabled automatically for `stall == 0` or `stall > 11`)
@@ -1003,13 +1019,15 @@ Every emitted 128-bit Blackwell SASS instruction carries an explicit hardware co
 - **Wait bitmask `wait` (6 bits, `SB0..SB5`)**
 
 The compiler schedules each basic block (delimited by labels, branches, exits, barriers, and forced waits) in three passes:
-1. **Critical-path list scheduler (`list_schedule_block`):** Builds the full RAW/WAR/WAW/memory-ordering DAG and prioritizes variable-latency loads (`LDG`/`LDS`/`LDSM`/`MUFU`/`SHFL`) and highest-latency critical paths to overlap memory and ALU work.
+1. **Critical-path list scheduler (`list_schedule_block`):** Builds the full RAW/WAR/WAW/memory-ordering DAG and prioritizes variable-latency loads (`LDG`/`LDS`/`LDSM`/`MUFU`/`SHFL`) and highest-latency critical paths—including hoisted branch-terminator predicate producers (`ISETP`/`FSETP` height `26`)—to overlap memory, predicate generation, and ALU work.
 2. **Scoreboard allocator (`schedule_and_encode`):** Assigns the 6 hardware scoreboards (`SB0..SB5`):
    - `SB0` is reserved for `LDGDEPBAR` when asynchronous copies are used.
-   - `SB4` and `SB5` are reserved for dual-bank `pipeline for` loops when present.
-   - The highest dynamic slot (`SB3` or `SB5`) serves as the shared `rd` address-read barrier; remaining slots rotate round-robin across variable-latency `wr` producers (capped at 28 outstanding ops per barrier).
+   - `SB{6-K}..SB5` are reserved for `K`-stage `pipeline(K) for` loops (`SB4..SB5` for default 2-stage `pipeline for`).
+   - The highest dynamic slot serves as the shared `rd` address-read barrier; remaining slots rotate round-robin across variable-latency `wr` producers (capped at 28 outstanding ops per barrier).
    - Inserts `NOP` wait points only on self-conflicting barrier reuse or predicated branches with pending dynamic barriers.
-3. **Exact fixed-latency stall insertion:** Tracks producer readiness (`fp32 -> fp32`: 4 cycles; `gen`: 5 cycles; `int64`: +3 cycles; `pred`: 13 cycles; `mma`: 28 cycles RAW / 18 cycles WAR; `var_lat` WAR: 6 cycles; `bar_issue -> wait`: 5 cycles) and sets each instruction's `stall` count (or emits `NOP` if the gap exceeds 15 cycles).
+3. **Exact fixed-latency stall insertion:** Tracks producer readiness (`fp32 -> fp32`: 4 cycles; `gen`: 5 cycles; `int64`: +3 cycles; `pred -> SEL / @Pg ALU`: **5-cycle fast predicate bypass**, empirically characterized on GB10 hardware and enforced in `tests/test_skl2c.py`; `pred -> BRA / EXIT / LSU / MIO`: 13 cycles; `BSSY`: 2 cycles; `mma`: 28 cycles RAW / 18 cycles WAR; `var_lat` WAR: 6 cycles; `bar_issue -> wait`: 5 cycles) and sets each instruction's `stall` count (or emits `NOP` if the gap exceeds 15 cycles).
+
+Code-generation quality across all 1,535 production inference kernels is scored against CUDA 13.0 (`ptxas 13.0.88`) by `tests/cmetric_lib.py` (`100.0` = CUDA parity, weighted by runtime inference share across GEMV/MoE, attention, recurrent delta-rule, norm/RoPE, and collective pillars; target `110.0` tracked in `TECHDEBT.md`).
 
 ### 8.3 Constant Bank 0 Parameter ABI and Cubin ELF Layout
 
@@ -1037,6 +1055,70 @@ Every `.cubin` emitted by `sklc` is a standard 64-bit little-endian NVIDIA CUDA 
 | `--emit-deps file.d` | Makefile dep | `target: file1.skl2 file2.skl2 ...` dependency rule. |
 
 For post-link binary verification across mixed CUDA and `skl2` artifacts, `python3 -I skl2/tools/kernel_spill_audit.py [--cuobjdump PATH] [--print-pending] [--kernel NAME] ARTIFACT...` parses `cuobjdump -res-usage` output and refuses stack frames or local memory in hot-path kernel families (`skinny`, `cell`, `stream GEMM`, `attention`).
+
+---
+
+## Chapter 9. Training Kernels, Host Bridge, and `kLLM 0.1` -> `1.0` Roadmap
+
+While Chapters 1–8 cover the core language used by SparkPipe's inference drivers, `skl2` also serves as the native Blackwell kernel layer for SparkPipe's model-training and post-training stack (`kLLM 0.1` on external Megatron / DeepSeek / Nemotron orchestration today, leading to self-hosted `kLLM 1.0`). Training sources live under `skl2/train/` with their own dedicated line budget (`SKL2_TRAIN_CEILING = 1800` in `tests/test_code_size.py`), separate from inference (`SKL2_CEILING`).
+
+> [!IMPORTANT]
+> **Current verification boundary:** All 16 kernels in `skl2/train/` compile cleanly to zero-spill `sm_121a` cubins via `./build/skl2c` and pass end-to-end numerical gradient checks on the C99 CPU execution backend (`tests/test_skl2_cpu_exec.py`, 188 total inference + training tests). Live GB10 (`sm_121a`) / RTX 5090 (`sm_120a`) silicon qualification, multi-warp Tensor Core backward tiling, writable `weightd` VMM leases, and `kLLM 1.0` language extensions are **not yet hardware-qualified** and are tracked as open engineering items in `TECHDEBT.md`.
+
+### 9.1 In-Tree `kLLM 0.1` Training Stack (`skl2/train/`)
+
+#### Training Standard Library (`skl2/train/train_stdlib.skl2`)
+
+- **Refined FP32 math:** `exp_train_f32`, `log_train_f32`, `sqrt_train_f32` (Newton-refined `MUFU` helpers for numerically stable cross-entropy, KL divergence, and AdamW second-moment square roots).
+- **Counter-based PRNG & stochastic rounding:** `philox2x32_7(seed_lo, seed_hi, ctr0, ctr1, out_r0, out_r1)` (7-round Philox-2x32), `sr_perturb_f32(x, rnd_u32, drop_bits, out_y)` (unbiased mantissa-noise injection before low-precision conversion), and `hadamard32_lane(val)` (5-stage `shfl_xor` warp Walsh-Hadamard transform with `1/sqrt(32)` normalization for outlier rotation).
+- **Stochastic block-scaled quantization & MMA packing:** `quant_sr_mxfp8_warp32` (32-lane `UE8M0` block scale + stochastic `E4M3` quantization) and `qmma_pack_mxfp8_{a,b}_frag` (shared-memory fragment packers for `qmma_mxf8_e4m3`).
+
+#### `kLLM 0.1` Kernel Catalog (`16` Kernels)
+
+| Source File | Kernel (`[block, regs]`) | Concept | Role in `kLLM 0.1` Backward / Optimizer Step |
+| :--- | :--- | :--- | :--- |
+| `skl2/train/train_elem_bwd.skl2` | `swiglu_bwd_bf16` (`[256, 48]`) | `train_elem` | Fused SwiGLU activation backward (`dGate`, `dUp`) with `FP32` sigmoid/SiLU recomputation. |
+| `skl2/train/train_elem_bwd.skl2` | `rope_bwd_exact` (`[256, 48]`) | `train_elem` | Exact inverse rotary-embedding rotation (`cos`/`-sin` transpose) on `dQ`/`dK`. |
+| `skl2/train/train_elem_bwd.skl2` | `fused_residual_rmsnorm_bwd_f32` (`[256, 64]`) | `train_elem` | Fused residual + RMSNorm backward producing `dX` (`BF16`) and atomic `redg_add_f32` `dWeight` (`FP32`). |
+| `skl2/train/train_loss.skl2` | `fused_chunked_vocab_ce_kl_bwd` (`[256, 64]`) | `train_loss` | Online log-sum-exp chunked vocabulary cross-entropy + top-`K` sparse teacher KL distillation forward loss & in-place `dLogits` without materializing full-vocab probabilities. |
+| `skl2/train/train_optim.skl2` | `adamw_master_f32_repack_mxfp` (`[256, 64]`) | `train_optim` | Fused decoupled-decay `FP32` master-weight AdamW step (`m`, `v`, bias correction) + immediate in-place `UE8M0` + `MXFP8` (`E4M3`) or `MXFP4` (`E2M1`) live serving-weight repack. |
+| `skl2/train/train_moe_bwd.skl2` | `moe_combine_unpermute_bwd` (`[256, 64]`) | `train_moe` | Top-`K` MoE weighted combine backward producing permuted `dExpertOut` and `dGateProb` dot products. |
+| `skl2/train/train_moe_bwd.skl2` | `moe_expert_count_hist_256` (`[256, 32]`) | `train_moe` | Shared-memory + global atomic token-load histogram across up to 256 routed experts. |
+| `skl2/train/train_moe_bwd.skl2` | `moe_router_bias_update_auxfree` (`[256, 48]`) | `train_moe` | DeepSeek-style auxiliary-loss-free router bias sign-step update from expert token counts. |
+| `skl2/train/train_attn_bwd.skl2` | `flash_mla_fwd_train` (`[64, 64]`) | `train_attn` | Online-softmax Flash-MLA training forward saving `O` and log-sum-exp `LSE` (`FP32`) for recomputation. |
+| `skl2/train/train_attn_bwd.skl2` | `flash_mla_bwd_dkv_dq` (`[64, 80]`) | `train_attn` | Flash-MLA backward recomputing attention probabilities from `(Q, K, V, O, LSE, dO)` and accumulating `dQ`, `dK`, `dV` (`redg_add_f32`). |
+| `skl2/train/train_attn_bwd.skl2` | `recurrent_gdn_kda_bwd` (`[32, 64]`) | `train_attn` | Reverse-time recurrent Gated DeltaNet / KDA linear-attention backward propagating recurrent state adjoint `dS` and emitting `dQ`, `dK`, `dV`, `dBeta`, `dDecay`. |
+| `skl2/train/train_gemm_bwd.skl2` | `mxfp8_transpose_quant_k128` (`[256, 64]`) | `train_gemm` | `32x32` shared-memory bank-conflict-free transpose + columnwise `UE8M0` / stochastic `E4M3` re-quantization for `dW` / `dX` `QMMA.SF` operands. |
+| `skl2/train/train_gemm_bwd.skl2` | `grouped_moe_bwd_dx_mxfp8` (`[32, 96]`) | `train_gemm` | Grouped-expert `dX = dY * W` block-scaled `qmma_mxf8_e4m3` Tensor Core backward GEMM indexed by `group_off`. |
+| `skl2/train/train_gemm_bwd.skl2` | `grouped_moe_bwd_dw_splitk` (`[32, 96]`) | `train_gemm` | Variable-token grouped-expert `dW = dY^T * X` split-K `qmma_mxf8_e4m3` Tensor Core GEMM accumulating into `FP32` master gradients via `redg_add_f32`. |
+| `skl2/train/train_collective.skl2` | `mesh_allreduce_sum_f32` (`[256, 48]`) | `train_collective` | Fixed rank-`0..degree-1` ordered `FP32` all-reduce sum (`blob[128, 8]` peer pointers, up to 16 ranks) for bit-deterministic gradient synchronization. |
+| `skl2/train/train_collective.skl2` | `mesh_reduce_scatter_sum_f32` (`[256, 48]`) | `train_collective` | Fixed rank-ordered `FP32` reduce-scatter sum producing each rank's ZeRO-1 optimizer gradient shard. |
+
+#### C11 Host & External Trainer Bridge (`skl2/train/spark_megatron_skl2_bridge.h`)
+
+`skl2/train/spark_megatron_skl2_bridge.h` and `skl2/train/spark_megatron_skl2_bridge.c` expose a pure C11 (`extern "C"`) loader and typed dispatch interface over `SparkDeviceLibrary` / `SparkDeviceKernelLaunch` (zero CUDA toolkit headers):
+- `Skl2TrainBridgeOpen` / `Skl2TrainBridgeClose` loads all 16 `Skl2TrainKernelId` symbols from a compiled `skl2_train` cubin.
+- `Skl2TrainArenaBinding` + `SPARK_WEIGHTD_ARENA_TRAINABLE` (`0x100u`) binds an `FP32` master-weight buffer directly alongside a live `MXFP8` (`SKL2_TRAIN_REPACK_MXFP8_E4M3`) or `MXFP4` (`SKL2_TRAIN_REPACK_MXFP4_E2M1`) serving weight/scale arena so `Skl2TrainLaunchAdamwRepack` updates both in one pass.
+- Typed launchers are wired today for loss (`Skl2TrainLaunchVocabCeKlBwd`), optimizer + live repack (`Skl2TrainLaunchAdamwRepack`), Flash-MLA forward/backward (`Skl2TrainLaunchFlashMlaFwd`, `Skl2TrainLaunchFlashMlaBwd`), grouped MoE `dX`/`dW` (`Skl2TrainLaunchGroupedMoeBwdDx`, `Skl2TrainLaunchGroupedMoeBwdDw`), and deterministic `FP32` collectives (`Skl2TrainLaunchDeterministicAllreduceF32`, `Skl2TrainLaunchDeterministicReduceScatterF32`); remaining elementwise/router/GDN/transpose wrappers are tracked in `TECHDEBT.md`.
+
+### 9.2 What `skl2` Will Provide Once Debugged (`kLLM 0.1` -> `kLLM 1.0`)
+
+Developers integrating training workflows, online RL / Lc0 counterfactual loops, or fast-weight updates can target the following capabilities as the engineering items in `TECHDEBT.md` close:
+
+1. **First-Class `tmap` Descriptors and Warp-Specialized Producer/Consumer Pipelines:**
+   - Kernel-parameter `tmap` types backed by `SparkDeviceTensorMapEncode` on the host, paired with `tma_load_{1d,2d,3d}`, `tma_store_2d`, and `tma_red_add_2d` (`UTMASTG` / TMA atomic tile reduction for split-K `dW` epilogues without per-lane `REDG` traffic).
+   - Named partial-CTA warp-group barriers (`bar_arrive(bar_id, thread_count)` / `bar_wait(bar_id, thread_count)`) so dedicated DMA producer warps stream multi-stage `TMA` rings into shared memory while consumer warps issue back-to-back `QMMA.SF` / `OMMA.SF` / `HMMA` tiles without full-CTA `BAR.SYNC 0` stalls.
+2. **Hardware Stochastic-Rounding Pack & Single-Pass Dual-Layout Quantization:**
+   - Hardware `.RS` (stochastic rounding with explicit entropy register) variants of Blackwell `F2FP` FP8/FP4 pack instructions (`cvt_f32x4_e4m3x4_rs`, `cvt_f32x4_e2m1x4_rs`), replacing software Philox mantissa perturbation on silicon.
+   - Single-pass fused Hadamard + dual-layout (`1x32` rowwise for forward/`dX` + `32x1` transposed columnwise in shared memory for `dW`) `MXFP8`/`MXFP4` quantization, halving activation HBM traffic during backward GEMMs.
+3. **Full-Throughput Multi-Warp Tensor Core Attention & Chunk-Parallel Linear-Attention Backward:**
+   - Multi-warp `HMMA`/`QMMA` tiled Flash-MLA forward/backward at full `512` latent + `64` decoupled-RoPE head dimensions with deterministic workspace-reduced `dK`/`dV` (replacing atomic contention at small `kv_heads`).
+   - `64`-token WY-factorized chunk-parallel Gated DeltaNet / KDA backward running intra-chunk gradients on Tensor Cores while carrying inter-chunk recurrent state adjoints in `FP32`.
+4. **Declarative `@train_pair` Contracts in `skl2/models/families.skl2`:**
+   - Paired forward / saved-activation / backward `primitive` and `model` specifications (`@train_pair`) that type-check saved activation layouts (`LSE`, recompute checkpoints, router indices/gates) at compile time and emit matched forward + backward + optimizer C99 bundles from one model manifest.
+5. **Zero-Reload Writable `weightd` VMM Arenas, Deterministic RoCE Grad Mesh, and `kLLM 1.0` Heads:**
+   - End-to-end `SPARK_WEIGHTD_ARENA_TRAINABLE` support in `node/weightd.c` and `runtime/spark_weightd.c` so `adamw_master_f32_repack_mxfp` updates live `MXFP8`/`MXFP4` serving pages in place—enabling zero-reload transitions between Lc0 / rollout generation and gradient steps.
+   - Multi-node dual-rail RoCE `weightd_mesh` integration for rank-ordered bit-deterministic `FP32` gradient reduce-scatter, ZeRO-1 shard all-gather, and expert-parallel gradient all-to-all, plus native `kLLM 1.0` kernels for sparse Engram / fast-weight episodic adapter updates and Lc0 counterfactual value/policy heads.
 
 ---
 
@@ -1084,7 +1166,7 @@ stmt          ::= "shared" TYPE IDENT "[" expr "]" ";"
                 | "while" "(" expr ")" block
                 | if_stmt
                 | "unroll" "(" IDENT "=" expr ".." expr ")" block
-                | [ "pipeline" ] "for" "(" [ "reg" | "ureg" ] TYPE IDENT "=" expr ";" expr ";" expr assign_op expr ")" block
+                | [ "pipeline" [ "(" expr ")" ] ] "for" "(" [ "reg" | "ureg" ] TYPE IDENT "=" expr ";" expr ";" expr assign_op expr ")" block
                 | expr [ assign_op expr ] ";" ;
 
 if_stmt       ::= "if" [ "constexpr" ] "(" expr ")" block [ "else" ( if_stmt | block ) ] ;
@@ -1119,12 +1201,12 @@ token         ::= IDENT | KEYWORD | TYPE | INT | HEX | FLOAT | STRING ;
 | **Global Loads** | `ldg256_{stream,persist,default,sys}`, `ldg128_{stream,persist,sys}`, `ldg64_{stream,persist,u64,sys,gpu,acq_sys,acq_gpu}`, `ldg32_{stream,persist,sys,acq_sys}`, `ldg16_{stream,persist,sys}`, `ldg8_{stream,persist,sys}` |
 | **Global Stores** | `stg256`, `stg256_sys`, `stg128`, `stg128_stream`, `stg128_sys`, `stg64`, `stg64_sys`, `stg64_gpu`, `stg64_rel_sys`, `stg64_rel_gpu`, `stg32`, `stg32_stream`, `stg32_sys`, `stg32_rel_sys`, `stg16`, `stg16_sys`, `stg8`, `stg8_sys` |
 | **Shared Memory** | `lds32`, `lds64`, `lds128`, `sts32`, `sts64`, `sts128`, `lds8_addr`, `lds32_addr`, `lds128_addr`, `sts32_addr`, `sts128_addr`, `dyn_lds32`, `dyn_lds32_f32`, `dyn_lds32_bf32`, `dyn_lds128`, `dyn_lds128_f32`, `dyn_sts32`, `dyn_sts128` |
-| **Async Copy** | `ldgsts128(arr, idx, p)`, `ldgsts128_addr(sm_off, p)`, `ldgsts128_z(sm_off, p, valid)`, `ldgsts32(sm_off, p)`, `ldgdepbar()`, `depbar_le(n)` |
-| **Atomics & Sync** | `atomg_{add,max,exch}_u32`, `atomg_{add,max}_u64`, `atomg_cas_u64`, `barrier()`, `cluster_sync()`, `cluster_lds32(arr, rank, idx)`, `membar_gpu()`, `membar_all_gpu()`, `membar_sys()`, `membar_all_sys()`, `errbar()`, `cctl_ivall()`, `acqbulk()` / `pdl_wait()`, `preexit()` / `pdl_release()`, `globaltimer_u64()`, `nanosleep(ns)`, `prefetch_l2(p)` |
+| **Async Copy & TMA** | `ldgsts128(arr, idx, p)`, `ldgsts128_addr(sm_off, p)`, `ldgsts128_z(sm_off, p, valid)`, `ldgsts32(sm_off, p)`, `ldgdepbar()`, `depbar_le(n)`, `tma_load_2d(sm_off, tmap_ptr, cx, cy, mbar_off)`, `mbar_init(mbar_off, cnt)`, `mbar_arrive_tx(mbar_off, bytes)`, `mbar_wait_parity(mbar_off, par)` |
+| **Atomics, Reductions & Sync** | `atomg_{add,max,exch}_u32`, `atomg_{add,max}_u64`, `atomg_cas_u64`, `atomg_add_f32`, `atomg_add_bf16x2`, `redg_add_f32`, `redg_add_bf16x2`, `barrier()`, `cluster_sync()`, `cluster_lds32(arr, rank, idx)`, `membar_gpu()`, `membar_all_gpu()`, `membar_sys()`, `membar_all_sys()`, `errbar()`, `cctl_ivall()`, `acqbulk()` / `pdl_wait()`, `preexit()` / `pdl_release()`, `globaltimer_u64()`, `nanosleep(ns)`, `prefetch_l2(p)` |
 | **Warp Ops** | `warpsync`, `shfl_xor`, `shfl_down`, `shfl_up`, `shfl_idx`, `shfl_idx_u64`, `shfl_xor_u64`, `ballot`, `warp_sum`, `warp_max`, `oct_sum`, `oct_max`, `quad_sum`, `quad_max` |
 | **Tensor Cores** | `ldsm_x4`, `ldsm_x4_t`, `ldsm_x2`, `hmma16816_bf16`, `hmma1688_tf32`, `qmma_mxf8_e4m3`, `qmma_mxf8_e2m1`, `omma_mxf4` |
-| **Math** | `fma`, `maxf`, `minf`, `fmul_rz`, `fabsf`, `rcp`, `rsqrt`, `exp2_ftz`, `lg2_ftz`, `sin_ftz`, `cos_ftz`, `expf_fast`, `silu` |
-| **Conversions / Pack** | `u32_to_f32`, `u32_as_f32`, `f32_as_u32`, `bf16_lo`, `bf16_to_f32`, `bf16_hi`, `f32_to_bf16`, `pack_bf16x2`, `pack_u16x2`, `cvt_f32x2_e4m3x2`, `cvt_e4m3x4_f32x4`, `cvt_e2m1x2_f32x2`, `cvt_e2m1x4_f32x4`, `e4m3_to_f32`, `ue4m3_to_f32`, `ue8m0_to_f32`, `pow2_ceil_e8m0_bits`, `pack_u32x2`, `pack_u32x4`, `pack_f32x4`, `pack_u32x8`, `lo_u32x2`, `hi_u32x2`, `u64_pack`, `u64_lo`, `u64_hi`, `u32_to_u64` |
+| **Math & Int Min/Max** | `fma`, `maxf`, `minf`, `min_u32`, `max_u32`, `min_i32`, `max_i32`, `fmul_rz`, `fabsf`, `rcp`, `rsqrt`, `exp2_ftz`, `lg2_ftz`, `sin_ftz`, `cos_ftz`, `expf_fast`, `silu`, `hmul2_bf16` |
+| **Conversions / Pack** | `u32_to_f32`, `i32_to_f32`, `u32_as_f32`, `f32_as_u32`, `bf16_lo`, `bf16_to_f32`, `bf16_hi`, `f32_to_bf16`, `pack_bf16x2`, `pack_u16x2`, `cvt_f32x2_e4m3x2`, `cvt_f32x2_e2m1x2`, `cvt_f32x4_e2m1x4`, `cvt_e4m3x4_f32x4`, `cvt_e4m3x2_bf16x2`, `cvt_e4m3x4_bf16x4`, `cvt_e2m1x2_f32x2`, `cvt_e2m1x4_f32x4`, `e4m3_to_f32`, `ue4m3_to_f32`, `ue8m0_to_f32`, `pow2_ceil_e8m0_bits`, `pack_u32x2`, `pack_u32x4`, `pack_f32x4`, `pack_u32x8`, `lo_u32x2`, `hi_u32x2`, `u64_pack`, `u64_lo`, `u64_hi`, `u32_to_u64`, `i32_to_u64` |
 | **Bit Ops / Int64** | `mul_wide_u32`, `prmt_i`, `popc`, `brev`, `ctz`, `bswap32`, `bswap64` |
 
 ### B.2 Standard Library (`skl2/stdlib/`)
@@ -1138,6 +1220,20 @@ token         ::= IDENT | KEYWORD | TYPE | INT | HEX | FLOAT | STRING ;
 | `stdlib/allreduce_ops.skl2` | Reusable RDMA/mailbox/mesh synchronization and combine macros (`mesh_*`). |
 | `stdlib/math.skl2` | Exact arithmetic & reductions (`u32_divmod`, `rcp_nr1_f32`, `rcp_nr2_f32`, `div_nr1_f32`, `rsqrt_exact_div`, `exp_exact_f32`, `tanh_exact_f32`, `silu_exact_f32`, `sigmoid_exact_f32`, `softplus_exact_f32`, `sincos_exact_f32`, `block_reduce_sum_exact`, `warp_argmax_tiebreak`, `warp_prefix_u32`, `bf16x8_*`, `kv_shard_*`, `route_warp_*`). |
 | `stdlib/mma.skl2` | Multi-stage `LDGSTS` + `LDSM` + `HMMA` GEMM pipeline macros (`qmma_*`, `std_mma_*`). |
+
+### B.3 Training Library & Kernel Modules (`skl2/train/`)
+
+| File | Purpose & Key Exports |
+| :--- | :--- |
+| `skl2/train/train_stdlib.skl2` | `exp_train_f32`, `log_train_f32`, `sqrt_train_f32`, `philox2x32_7`, `hadamard32_lane`, `sr_perturb_f32`, `quant_sr_mxfp8_warp32`, `qmma_pack_mxfp8_{a,b}_frag`, `train_row2_init`. |
+| `skl2/train/train_elem_bwd.skl2` | `swiglu_bwd_bf16`, `rope_bwd_exact`, `fused_residual_rmsnorm_bwd_f32`. |
+| `skl2/train/train_loss.skl2` | `fused_chunked_vocab_ce_kl_bwd` (online LSE cross-entropy + top-`K` sparse teacher KL backward). |
+| `skl2/train/train_optim.skl2` | `adamw_master_f32_repack_mxfp` (`FP32` master AdamW + live `MXFP8`/`MXFP4` repack). |
+| `skl2/train/train_moe_bwd.skl2` | `moe_combine_unpermute_bwd`, `moe_expert_count_hist_256`, `moe_router_bias_update_auxfree`. |
+| `skl2/train/train_attn_bwd.skl2` | `flash_mla_fwd_train`, `flash_mla_bwd_dkv_dq`, `recurrent_gdn_kda_bwd`. |
+| `skl2/train/train_gemm_bwd.skl2` | `mxfp8_transpose_quant_k128`, `grouped_moe_bwd_dx_mxfp8`, `grouped_moe_bwd_dw_splitk`. |
+| `skl2/train/train_collective.skl2` | `mesh_allreduce_sum_f32`, `mesh_reduce_scatter_sum_f32` (rank-ordered deterministic `FP32` reductions). |
+| `skl2/train/spark_megatron_skl2_bridge.h` | Pure C11 loader, `SPARK_WEIGHTD_ARENA_TRAINABLE` binding validation, and typed `Skl2TrainLaunch*` host API (`skl2/train/spark_megatron_skl2_bridge.c`). |
 
 ---
 

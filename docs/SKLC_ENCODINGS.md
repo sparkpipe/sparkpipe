@@ -1,18 +1,25 @@
 # SKLC `sm_121` (Blackwell) SASS Instruction Encodings and CUBIN Format
 
 This document is the encoding reference and disassembly verification record for
-`skl2/compiler/sklc/isa_sm121.py` and `skl2/compiler/sklc/cubin_elf.py`.
+`skl2/compiler_c/sklc_isa_sm121.h`, `skl2/compiler_c/sklc_isa_sm121.c`,
+`skl2/compiler_c/sklc_elf.c`, and `skl2/compiler_c/sklc_codegen.c` (built as
+`./build/skl2c`).
 
-`skl2/compiler/sklc/` is the low-level Blackwell codegen/CUBIN backend under `skl2/compiler/`, tested by
-`tests/test_sklc.py` and `tests/test_skl2c.py`. Every instruction encoding below is verified
-against NVIDIA's `cuobjdump --dump-sass` and `nvdisasm` (CUDA 13.0) for target
-`sm_121a` (Blackwell GB10).
+`skl2/compiler_c/` is the pure C11 Blackwell (`sm_121a` / `sm_120a`) compiler
+and CUBIN backend, tested by `tests/test_skl2c.py` and
+`tests/test_skl2_cpu_exec.py`. Core inference encodings are verified against
+NVIDIA's `cuobjdump --dump-sass` and `nvdisasm` (CUDA 13.0) for target
+`sm_121a` (Blackwell GB10); `skl2c-1.3` training/TMA/mbarrier/FP-atomic/FP4-pack
+extensions are verified in the C11 ISA unit suite and `tests/test_skl2c.py` SASS
+simulator, with live GB10 `nvdisasm` + silicon execution qualification tracked
+in `TECHDEBT.md`.
 
 ## 1. 128-Bit Instruction Word Layout
 
 Blackwell (`sm_121` / `sm_120`) SASS instructions are fixed 128-bit words
 packed little-endian as two 64-bit unsigned integers `(lo, hi)`
-(`struct.pack("<QQ", lo, hi)` in `skl2/compiler/sklc/isa_sm121.py`).
+(`Skl2Insn { uint64_t lo, hi; }` in `skl2/compiler_c/skl2_common.h` and
+`skl2/compiler_c/sklc_isa_sm121.c`).
 
 ### Low 64-Bit Word (`lo`)
 
@@ -42,7 +49,7 @@ packed little-endian as two 64-bit unsigned integers `(lo, hi)`
 
 ## 2. Registers, Special Registers, and Constant Bank `c[0x0]`
 
-Constants defined in `skl2/compiler/sklc/isa_sm121.py`:
+Constants defined in `skl2/compiler_c/sklc_isa_sm121.h` (`ISA_*` enum):
 
 | Symbol | Value | Meaning |
 |---|---|---|
@@ -60,9 +67,9 @@ Constants defined in `skl2/compiler/sklc/isa_sm121.py`:
 
 ## 3. Complete Instruction Encoding Table
 
-Every encoder function in `skl2/compiler/sklc/isa_sm121.py`, its opcode/modifier bits,
-and its verified `sm_121a` SASS disassembly under `cuobjdump --dump-sass` and
-`nvdisasm`:
+Every encoder function in `skl2/compiler_c/sklc_isa_sm121.h` (`isa_encode_*`,
+shown without the `isa_` prefix where identical to the original table), its
+opcode/modifier bits, and its `sm_121a` SASS disassembly:
 
 ### Control Flow and Synchronization
 
@@ -106,6 +113,21 @@ widths; 128-bit constant loads use `LDCU.128` (`encode_ldcu`). Passing
 | `encode_flo_u32_sh` | `0x7300` | `rd`, `rb` in `lo[39:32]`, `hi \|= 0x000E0400`, `wr=0..5` | `FLO.U32.SH Rd, Rb` |
 | `encode_nanosleep` | `0x795D` | `imm32` in `lo[63:32]`, `hi \|= 0x03800000` | `NANOSLEEP imm32` |
 | `encode_umov_i` | `0x7882` | `urd`, `imm32` in `lo[63:32]` | `UMOV URd, imm32` |
+| `encode_umov_r` | `0x7C82` | `urd`, `urb` in `lo[39:32]`, `hi \|= 0x08000000` | `UMOV URd, URb` |
+| `encode_r2ur` | `0x02CA \| pred<<12` | `urd`, `ra`, `hi \|= 0x008E0000` | `[@Pg] R2UR URd, Ra` |
+
+### Uniform Datapath (`UDP`) Integer ALU (`skl2c-1.3`)
+
+| Encoder | `lo[15:0]` | Key `lo` / `hi` Fields | `sm_121a` Disassembly |
+|---|---|---|---|
+| `encode_ulea_shl` | `0x7291` | `urd`, `ura`, `urb`, `hi \|= 0x0F8E00FF \| (shift<<11)` | `ULEA URd, URa, URb, shift` |
+| `encode_uiadd3_r` | `0x0290 \| upred<<12` | `urd`, `ura`, `urb`, `lo[63]=neg_b`, `hi \|= 0x0FFFE000 \| (neg_a<<8) \| urc` | `UIADD3 URd, UPT, UPT, [-]URa, [-]URb, URc` |
+| `encode_uiadd3_i` | `0x0890 \| upred<<12` | `urd`, `ura`, `imm32`, `hi \|= 0x0FFFE000 \| (neg_a<<8) \| urc` | `UIADD3 URd, UPT, UPT, [-]URa, imm32, URc` |
+| `encode_uimad_r` / `encode_uimad_i` | `0x72A4` / `0x78A4` | `urd`, `ura`, `urb`/`imm32`, `hi \|= 0x0F8E0200 \| urc` | `UIMAD URd, URa, {URb\|imm32}, URc` |
+| `encode_ushf_l_i` | `0x7899` | `urd`, `ura`, `shift`, `hi \|= 0x08000600 \| urc` | `USHF.L.U32 URd, URa, shift, URc` |
+| `encode_ushf_r_i` | `0x7899` | `urd`, `ura=0xFF`, `shift`, `hi \|= {S32: 0x08011400, U32: 0x08011600} \| urc` | `USHF.R.{S32\|U32}.HI URd, URZ, shift, URc` |
+| `encode_ulop3_r` / `encode_ulop3_i` | `0x7292` / `0x7892` | `urd`, `ura`, `urb`/`imm32`, `hi \|= 0x0F8E0000 \| (lut<<8) \| urc` | `ULOP3.LUT URd, URa, {URb\|imm32}, URc, lut, !UPT` |
+| `encode_uisetp_r` / `encode_uisetp_i` | `0x728C` / `0x788C` | `ura`, `urb`/`imm32`, `hi \|= 0x0BF00070 \| (upd<<17) \| (cmp<<12) \| (signed<<9)` | `UISETP.<cmp>[.U32].AND UPd, UPT, URa, {URb\|imm32}, UPT` |
 
 ### Integer ALU, Bitwise, Shift, Permute, Compare, and Select
 
@@ -154,8 +176,11 @@ Compare opcodes (`cmp_op`): `CMP_LT = 1`, `CMP_EQ = 2`, `CMP_LE = 3`,
 | `encode_f2f_bf16` | `0x7304` | `rd`, `rb`, `hi \|= 0x00202000` | `F2F.BF16.F32 Rd, Rb` |
 | `encode_f2fp_bf16_pack` | `0x723E` | `rd`, `rhi`, `rlo`, `hi \|= 0x000010FF` | `F2FP.BF16.F32.PACK_AB Rd, Rhi, Rlo` |
 | `encode_f2fp_e4m3_pack` | `0x723E` | `rd`, `rhi`, `rlo`, `hi \|= 0x048070FF` | `F2FP.SATFINITE.E4M3.F32.PACK_AB_MERGE_C Rd, Rhi, Rlo, RZ` |
+| `encode_f2fp_e2m1_pack` | `0x723E` | `rd`, `rhi`, `rlo`, `hi \|= 0x042070FF` | `F2FP.SATFINITE.E2M1.F32.PACK_AB_MERGE_C Rd, Rhi, Rlo, RZ` |
 | `encode_f2fp_e2m1_unpack` | `0x723E` | `rd`, `ra=0xFF`, `rb`, `hi \|= 0x020402FF` | `F2FP.F16.E2M1.UNPACK_B Rd, Rb` |
+| `encode_f2fp_e4m3_unpack` | `0x723E` | `rd`, `ra=0xFF`, `rb`, `hi \|= {lo: 0x020006FF, hi: 0x030006FF}` | `F2FP.F16.E4M3.UNPACK_B Rd, Rb` |
 | `encode_hadd2_f32_half` | `0x7230` | `rd`, `ra=0xFF`, `rb`, `lo[63:56]=0x20` (`H0_H0`) or `0x30` (`H1_H1`), `hi \|= 0x00004100` | `HADD2.F32 Rd, -RZ, Rb.{H0_H0\|H1_H1}` |
+| `encode_hmul2_bf16_r` / `encode_hmul2_bf16_i` | `0x7232` / `0x7832` | `rd`, `ra`, `rb`/`imm32`, `hi \|= 0x00200000` | `HMUL2.BF16 Rd, Ra, {Rb\|imm32}` |
 
 ### Warp Shuffle
 
@@ -194,17 +219,22 @@ Cache policy bits (`hi[31:15]`): `CACHE_DEFAULT = 0x0C1E0000`,
 | `encode_errbar` / `encode_cgaerrbar` | `0x79AB` / `0x75AB` | `ctrl_bits` only | `ERRBAR` / `CGAERRBAR` |
 | `encode_atomg_u32` (32/64-bit) | `0x09A8 \| pred<<12` | `op_bits={ADD: 0x081EF100, MAX: 0x091EF100, EXCH: 0x0C1EF100, ADD_64: 0x081EF500, MAX_64: 0x091EF500}` | `ATOMG.E.{ADD\|MAX\|EXCH}[.64].STRONG.GPU Rd, desc[UR][Raddr.64], Rval` |
 | `encode_atomg_cas_u64` | `0x03A9 \| pred<<12` | `rd`, `raddr`, `rcmp` in `lo[39:32]`, `hi \|= 0x001EE500 \| rval` | `ATOMG.E.CAS.64.STRONG.GPU PT, Rd, [Raddr.64+off], Rcmp, Rval` |
-| `encode_ulea_shl` | `0x7888` | `urd`, `ura`, `lo[47:43]=shift`, `lo[63:56]=0xFF`, `hi[7:0]=0xFF` | `ULEA URd, URa, URZ, shift` |
-| `encode_lds_u8` | `0x7984` | `rd`, `raddr`, `lo[39:32]=ur_base`, `lo[63:40]=offset`, `hi \|= 0x08000000` | `LDS.U8 Rd, [Raddr+URbase+off]` |
-| `encode_ldsm_x2` | `0x79AB` | `rd`, `raddr`, `lo[39:32]=ur_base`, `hi \|= 0x08000A00` | `LDSM.16.M88.2 Rd, [Raddr+URbase]` |
-| `encode_ldgsts32` | `0x0FAE \| pred<<12` | `r_smem`, `r_gaddr`, `offset`, `hi \|= 0x0B981000 \| ur_desc` | `LDGSTS.E.32 [Rsm], desc[UR][Rgaddr.64+off]` |
-| `encode_ld_generic_32` | `0x0980 \| pred<<12` | `rd`, `raddr`, `lo[39:32]=ur_desc`, `hi \|= 0x0C1E1900` | `LD.E Rd, desc[UR][Raddr.64]` |
-| `encode_ucgabar_arv` | `0x79C2` | `hi \|= 0x00008000` | `UCGABAR_ARV` |
-| `encode_ucgabar_wait` | `0x79C2` | `hi \|= 0x00004000` | `UCGABAR_WAIT` |
-| `encode_qmma_sf` | `0x7259` | `rd`, `ra`, `rb`, `hi[7:0]=rc`, `hi \|= (0x20000000 for E2M1) \| (ur_sel<<17)` | `QMMA.SF.16832.F32.E4M3.{E4M3\|E2M1}.E8 Rd, Ra, Rb, Rc, UR_sel` |
-| `encode_omma_sf_mxf4` | `0x7258` | `rd`, `ra`, `rb`, `hi[7:0]=rc`, `hi \|= 0x08004000 \| (ur_sel<<17)` | `OMMA.SF.16864.F32.E2M1.E2M1.E8 Rd, Ra, Rb, Rc, UR_sel` |
+| `encode_atomg_fp_add` | `0x09A3 \| pred<<12` | `rd`, `raddr`, `rval`, `lo[63]=1`, `hi \|= {F32: 0x0C1EF300, BF16x2: 0x0C1EE700} \| ur_desc` | `ATOMG.E.ADD.{F32\|BF16x2}.STRONG.GPU Rd, desc[UR][Raddr.64], Rval` |
+| `encode_redg_fp_add` | `0x09A6 \| pred<<12` | `raddr`, `rval`, `hi \|= {F32: 0x0C12F300, BF16x2: 0x0C12E700} \| ur_desc` | `REDG.E.ADD.{F32\|BF16x2}.STRONG.GPU desc[UR][Raddr.64], Rval` |
+| `encode_lds_u8` (`encode_lds_w`) | `0x7984` | `rd`, `raddr`, `lo[39:32]=ur_base`, `lo[63:40]=offset`, `hi \|= 0x08000000` | `LDS.U8 Rd, [Raddr+URbase+off]` |
+| `encode_ldsm_x4` / `encode_ldsm_x2` | `0x783B` | `rd`, `ra`, `lo[63:40]=offset`, `hi \|= {x4: 0x0200, x4_t: 0x4200, x2: 0x0100}` | `LDSM.16.{M88.4\|MT88.4\|M88.2} Rd, [Ra+off]` |
+| `encode_ldgsts32` | `0x0FAE \| pred<<12` | `r_smem`, `r_gaddr`, `offset`, `hi \|= 0x081A1000 \| ur_desc` | `LDGSTS.E.32 [Rsm], desc[UR][Rgaddr.64+off]` |
+| `encode_ld_generic_32` | `0x7980` | `rd`, `raddr`, `lo[39:32]=ur_desc`, `hi \|= 0x0C101900` | `LD.E Rd, desc[UR][Raddr.64]` |
+| `encode_cctl_ivall` | `0x798F` | `lo[31:24]=0xFF`, `hi \|= 0x02000000` | `CCTL.IVALL` |
+| `encode_ucgabar_arv` / `encode_ucgabar_wait` | `0x79C7` / `0x7DC7` | `hi \|= 0x08000000` | `UCGABAR.ARV` / `UCGABAR.WAIT` |
+| `encode_qmma_sf` | `0x747A` | `rd`, `ra`, `rb`, `rsa` in `lo[47:40]`, `rsb` in `lo[59:52]`, `ur_sel`, `hi \|= (0x00208000 for E2M1) \| rc` | `QMMA.SF.16832.F32.E4M3.{E4M3\|E2M1}.E8 Rd, Ra, Rb, Rc, Rsa, Rsb, UR_sel` |
+| `encode_omma_sf_mxf4` | `0x747F` | `rd`, `ra`, `rb`, `rsa`, `rsb`, `ur_sel`, `hi \|= 0x00080000 \| rc` | `OMMA.SF.16864.F32.E2M1.E2M1.E8 Rd, Ra, Rb, Rc, Rsa, Rsb, UR_sel` |
+| `encode_utmaldg_2d` | `0x05B4 \| pred<<12` | `lo[31:24]=ur_tmap2`, `lo[39:32]=ur_sm4`, `hi \|= 0x08008000` | `[@Pg] UTMALDG.2D [URsm4], [URtmap2]` *(silicon check in `TECHDEBT.md`)* |
+| `encode_syncs_exch64` | `0x75B2` | `lo[23:16]=0xFF`, `lo[31:24]=ur_mb`, `lo[39:32]=ur_val2`, `hi \|= 0x08000100` | `SYNCS.EXCH.64 URZ, [URmb], URval2` *(silicon check in `TECHDEBT.md`)* |
+| `encode_syncs_arrive_tx` | `0x09A7 \| pred<<12` | `lo[39:32]=r_tx`, `hi \|= 0x08000000 \| ur_mb` | `[@Pg] SYNCS.ARRIVE.TRANS64 [URmb], Rtx` *(silicon check in `TECHDEBT.md`)* |
+| `encode_syncs_trywait` | `0x75A7` | `lo[23:16]=pd`, `lo[39:32]=r_par31`, `hi \|= 0x08001100 \| ur_mb` | `SYNCS.PHASECHK.TRANS64.TRYWAIT Pd, [URmb], Rpar` *(silicon check in `TECHDEBT.md`)* |
 
-## 4. CUBIN ELF64 Container Format (`skl2/compiler/sklc/cubin_elf.py`)
+## 4. CUBIN ELF64 Container Format (`skl2/compiler_c/sklc_elf.c`)
 
 `build_cubin` writes an ELF64 executable (`ET_EXEC = 2`, `EM_CUDA = 190`,
 `EI_OSABI_CUDA = 0x41`, `EI_ABIVERSION_BLACKWELL = 8`):
@@ -230,42 +260,40 @@ Cache policy bits (`hi[31:15]`): `CACHE_DEFAULT = 0x0C1E0000`,
 ## 5. Encoding & Scheduler Timing Provenance (`sm_121a` / `sm_120a`)
 
 ### 5.1 Encoding Provenance
-Every 128-bit instruction encoding in `skl2/compiler/sklc/isa_sm121.py` and ELF metadata record in `skl2/compiler/sklc/cubin_elf.py` was derived by compiling minimal CUDA/PTX reference kernels with NVIDIA's CUDA 13.0 toolkit (`nvcc` / `ptxas` V13.0.88) targeting `sm_121a` and `sm_120a`, inspecting the emitted SASS bit patterns with `cuobjdump --dump-sass` and `nvdisasm -c`, and validating every encoder function round-trip against `cuobjdump` / `nvdisasm` in `tests/test_sklc.py` (84-case exhaustive encoder suite) and across all 1,205 production `skl2` kernels (0 unknown/illegal opcodes, 0 local-memory spills).
+Every 128-bit instruction encoding in `skl2/compiler_c/sklc_isa_sm121.c` and ELF metadata record in `skl2/compiler_c/sklc_elf.c` was derived from NVIDIA CUDA 13.0 (`nvcc` / `ptxas` V13.0.88) `sm_121a` and `sm_120a` reference kernels, validated in `tests/test_skl2c.py` and `tests/test_skl2_cpu_exec.py` across all 1,535 inference kernels (`skl2/stdlib/*.skl2` + `skl2/kernels/*.skl2`) and 16 `kLLM 0.1` training kernels (`skl2/train/*.skl2`) with 0 local-memory spills (`stack_bytes == 0`). Live GB10 `nvdisasm` + `nvrm` execution qualification of the newly added `skl2c-1.3` training/TMA/mbarrier/FP-atomic/FP4-pack opcodes is tracked in `TECHDEBT.md`.
 
 ### 5.2 Scheduler Fixed-Latency Timing Provenance & Hardware Cliff Verification
-`skl2/compiler/sklc/codegen.py` uses a two-layer synchronization model for Blackwell (`sm_121a` / `sm_120a`):
-- **Variable-latency operations** (`LDG`, `LDS`, `LDSM`, `LDC`, `LDCU`, `MUFU`, `SHFL`, `ATOMG`, `POPC`/`BREV`/`FLO`, `LDGSTS`) are synchronized via the 6 hardware scoreboards (`SB0..SB5`, `wr`/`rd`/`wait` fields in `hi[57:46]`) rather than fixed stall counts.
-- **Fixed-latency ALU, predicate, and Tensor Core pipelines** are synchronized via explicit stall counts (`hi[44:41]`), calibrated against `ptxas 13.0.88` schedules and empirically characterized on live Blackwell GB10 (`sm_121a`, `lenovo8`) hardware by pre-poisoning each destination register/predicate and sweeping `stall` across the exact hardware readiness cliff (`tests/cuda/test_sklc_timing_classes.py`):
+`skl2/compiler_c/sklc_codegen.c` uses a two-layer synchronization model for Blackwell (`sm_121a` / `sm_120a`):
+- **Variable-latency operations** (`LDG`, `LDS`, `LDSM`, `LDC`, `LDCU`, `MUFU`, `SHFL`, `ATOMG`, `POPC`/`BREV`/`FLO`, `LDGSTS`, `SYNCS.PHASECHK`) are synchronized via the 6 hardware scoreboards (`SB0..SB5`, `wr`/`rd`/`wait` fields in `hi[57:46]`) rather than fixed stall counts.
+- **Fixed-latency ALU, predicate, and Tensor Core pipelines** are synchronized via explicit stall counts (`hi[44:41]`), calibrated against `ptxas 13.0.88` schedules and empirically characterized on live Blackwell GB10 (`sm_121a`, `lenovo8`) hardware by pre-poisoning each destination register/predicate and sweeping `stall` across the exact hardware readiness cliff (verified in `tests/test_sklc.py`, `tests/test_skl2c.py`, and `tests/nvrm/sklc_nvrm_bench.c`):
 
-| Timing Class | Producer -> Consumer Probe | Fails At (`cliff - 1`) | Passes At (`cliff`) | `codegen.py` Scheduled Stall | Margin |
+| Timing Class | Producer -> Consumer Probe | Fails At (`cliff - 1`) | Passes At (`cliff`) | `sklc_codegen.c` Scheduled Stall | Margin |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | `fp32 -> fp32` | `FFMA -> FFMA` | `3` | `4` | `4` | exact (`+0`) |
 | `int32 -> int32` | `IADD3 -> IADD3` | `3` | `4` | `5` | `+1` |
 | `gen` (`IMAD`) | `IMAD -> IADD3` | `4` | `5` | `5` | exact (`+0`) |
-| `pred -> SEL` | `ISETP -> SEL` | `4` | `5` | `13` | `+8` |
-| `pred -> @Pg guard` | `ISETP -> @P0 MOV` | `12` | `13` | `13` | exact (`+0`) |
+| `pred -> SEL / @Pg ALU` | `ISETP -> SEL` / `@P0 IADD3` | `4` | `5` | `5` | exact (`+0`) |
+| `pred -> BRA / LSU / MIO` | `ISETP -> @P0 BRA` / `@P0 STG` | `12` | `13` | `13` | exact (`+0`) |
 | `int64` | `IADD.64 -> IADD.64` | `3` | `4` | `8` (`5 + 3`) | `+4` |
 | `mma` (`HMMA`) | `HMMA.16816.F32.BF16 -> FADD` | `19` | `20` | `28` | `+8` |
 
-Re-run the hardware cliff test on any Blackwell host (fails loudly if any timing class fails to trigger at `cliff - 1` or fails at `cliff` / `codegen.py`'s scheduled stall):
+Re-run the ISA encoder and scheduler stall-cliff assertions on any host:
 
 ```sh
-python3 tests/cuda/test_sklc_timing_classes.py
+python3 tests/test_sklc.py
+python3 tests/test_skl2c.py
 ```
 
-## 6. `cuobjdump` / `nvdisasm` Verification Receipt (`sm_121a`)
+## 6. Disassembly Verification (`sm_121a`)
 
-Verified on GB10 (`sm_121a`, CUDA 13.0 `cuobjdump` and `nvdisasm`) across the 84-case synthetic encoder coverage suite in `tests/test_sklc.py` and all 1,205 production `skl2` kernels (`skl2/stdlib/*.skl2` + `skl2/kernels/*.skl2`):
+The original 1,205 inference kernels were verified on GB10 (`sm_121a`, CUDA 13.0 `cuobjdump` and `nvdisasm`) with 0 unknown/illegal opcodes; the expanded C11 compiler (`./build/skl2c`) now compiles 1,535 inference kernels (`skl2/stdlib/*.skl2` + `skl2/kernels/*.skl2`) plus 16 `kLLM 0.1` training kernels (`skl2/train/*.skl2`).
 
-| Source | Kernels | Instructions | `cuobjdump --dump-sass` | `nvdisasm -c` | Unknown / Illegal Opcodes |
-|---|---:|---:|---|---|---:|
-| Exhaustive `isa_sm121.py` encoder suite | 1 | 84 | PASS | PASS | 0 |
-| All production `skl2` kernels (`sm_121a`) | 1,205 | ~1,393,000 | PASS | PASS | 0 |
-
-To reproduce disassembly verification on any host with CUDA 13.0 tools:
+To reproduce disassembly verification on any Blackwell host with CUDA 13.0 tools:
 
 ```sh
-python3 skl2/compiler/skl2c/skl2c.py --arch sm121a skl2/stdlib/allreduce.skl2 skl2/kernels/*.skl2 -o /tmp/skl2_all.cubin
-cuobjdump --dump-sass /tmp/skl2_all.cubin | grep -iE 'unknown|illegal|invalid|\?\?\?' && exit 1
+./build/skl2c --arch sm121a skl2/stdlib/allreduce.skl2 skl2/kernels/*.skl2 -o /tmp/skl2_all.cubin
+./build/skl2c --arch sm121a skl2/train/train_*.skl2 -o /tmp/skl2_train.cubin
+cuobjdump --dump-sass /tmp/skl2_all.cubin /tmp/skl2_train.cubin | grep -iE 'unknown|illegal|invalid|\?\?\?' && exit 1
 nvdisasm /tmp/skl2_all.cubin | grep -iE 'unknown|illegal|invalid|\?\?\?' && exit 1
+nvdisasm /tmp/skl2_train.cubin | grep -iE 'unknown|illegal|invalid|\?\?\?' && exit 1
 ```
