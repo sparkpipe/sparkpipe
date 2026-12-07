@@ -1370,16 +1370,12 @@ SparkStatus SparkKvPageStoreSupersede(SparkKvPageStore *store,uint32_t logical_p
 		memset(job,0,sizeof(*job));
 	for (index=0u; index<store->transfer_capacity; index++) {
 		SparkKvPageStoreJob *read_job = &worker->jobs[index];
-		if ( read_job->direction != SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE || read_job->logical_page_index != logical_page_index )
-			continue;
-		if ( read_job->state == SPARK_KV_PAGE_STORE_JOB_QUEUED ) {
-			read_job->terminal_status = SPARK_STATUS_NOT_FOUND;
-			read_job->state = SPARK_KV_PAGE_STORE_JOB_COMPLETE;
+		if ( read_job->direction != SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE || read_job->logical_page_index != logical_page_index || read_job->generation != generation ) { continue; }
+		if ( read_job->state == SPARK_KV_PAGE_STORE_JOB_QUEUED || (read_job->state == SPARK_KV_PAGE_STORE_JOB_COMPLETE && read_job->read_kind == SPARK_KV_PAGE_STORE_READ_BUFFER) ) {
+			if ( read_job->read_kind == SPARK_KV_PAGE_STORE_READ_BUFFER ) { memset(read_job,0,sizeof(*read_job)); }
+			else { read_job->terminal_status = SPARK_STATUS_NOT_FOUND; read_job->state = SPARK_KV_PAGE_STORE_JOB_COMPLETE; }
 			cancelled = 1u;
-		} else if ( read_job->state == SPARK_KV_PAGE_STORE_JOB_ACTIVE ) {
-			read_job->superseded = 1u;
-			active = 1u;
-		}
+		} else if ( read_job->state == SPARK_KV_PAGE_STORE_JOB_ACTIVE ) { read_job->superseded = 1u; active = 1u; }
 	}
 	if ( cancelled != 0u )
 		(void)pthread_cond_broadcast(&worker->condition);
@@ -1434,7 +1430,8 @@ SparkStatus SparkKvPageStoreListValidPages(const SparkKvPageStore *store,uint32_
 	uint32_t *pages = stack_pages,capacity = stack_capacity,count = 0u,page,end;
 	if ( pages_out == 0 || count_out == 0 || (stack_capacity != 0u && stack_pages == 0) ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	*pages_out = stack_pages; *count_out = 0u;
-	if ( SparkKvPageStoreIsValid(store) == 0u || store->valid_pages == 0 ) return(SPARK_STATUS_OK);
+	if ( SparkKvPageStoreIsValid(store) == 0u ) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
+	if ( store->valid_pages == 0 ) { return(SPARK_STATUS_OK); }
 	worker = (SparkKvPageStoreWorker *)store->worker_state;
 	if ( limit > store->logical_page_capacity ) limit = store->logical_page_capacity;
 	if ( pthread_mutex_lock(&worker->mutex) != 0 ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);

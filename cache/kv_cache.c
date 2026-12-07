@@ -5,37 +5,37 @@
 #include <stdio.h>
 #include <string.h>
 
-static uint64_t SparkKvCacheMulU64(uint64_t left, uint64_t right) { return left * right; }
+static uint64_t SparkKvCacheMulU64(uint64_t left, uint64_t right) { uint64_t out = 0u; return __builtin_mul_overflow(left, right, &out) ? 0u : out; }
 
-static uint64_t SparkKvCacheFp8Bytes(uint64_t elements, uint32_t block_size)
+static int SparkKvCacheFp8BytesChecked(uint64_t elements, uint32_t block_size, uint64_t *out)
 {
-	return elements + SparkCeilDivU64(elements, (uint64_t)block_size) * sizeof(float);
+	uint64_t sc = 0u;
+	return !__builtin_mul_overflow(SparkCeilDivU64(elements, (uint64_t)block_size), (uint64_t)sizeof(float), &sc) && !__builtin_add_overflow(elements, sc, out);
 }
 
-static SparkStatus SparkKvCacheCalculateAttentionBytesPerTokenLayer(const SparkKvCacheCapacityRequest *request,
-	uint64_t *bytes_per_token_per_layer_out)
+static SparkStatus SparkKvCacheCalculateAttentionBytesPerTokenLayer(const SparkKvCacheCapacityRequest *request, uint64_t *bytes_per_token_per_layer_out)
 {
-	uint64_t compressed;
-	if ( request == 0 || bytes_per_token_per_layer_out == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+	uint64_t compressed, heads_qk = 0u, heads_v = 0u, tot = 0u, b0 = 0u, b1 = 0u, b2 = 0u;
+	if ( request == 0 || bytes_per_token_per_layer_out == 0 ) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
 	compressed = (uint64_t)request->compressed_dimension + (uint64_t)request->position_dimension;
 	switch ( request->layout ) {
 	case SPARK_KV_CACHE_LAYOUT_FULL_KEY_VALUE:
-		*bytes_per_token_per_layer_out = (compressed +
-			(uint64_t)request->head_count * ((uint64_t)request->query_key_head_dimension + (uint64_t)request->value_head_dimension)) *
-			(uint64_t)request->bytes_per_scalar;
+		if ( __builtin_mul_overflow((uint64_t)request->head_count, (uint64_t)request->query_key_head_dimension + (uint64_t)request->value_head_dimension, &heads_qk) ||
+			__builtin_add_overflow(compressed, heads_qk, &tot) || __builtin_mul_overflow(tot, (uint64_t)request->bytes_per_scalar, bytes_per_token_per_layer_out) ) {
+			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
 		return SPARK_STATUS_OK;
 	case SPARK_KV_CACHE_LAYOUT_COMPRESSED_KEY_VALUE:
-		*bytes_per_token_per_layer_out = compressed * (uint64_t)request->bytes_per_scalar;
+		if ( __builtin_mul_overflow(compressed, (uint64_t)request->bytes_per_scalar, bytes_per_token_per_layer_out) ) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
 		return SPARK_STATUS_OK;
 	case SPARK_KV_CACHE_LAYOUT_COMPRESSED_KEY_VALUE_FP8_E4M3:
-		if ( request->fp8_scale_block_size == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		*bytes_per_token_per_layer_out = SparkKvCacheFp8Bytes(compressed, request->fp8_scale_block_size);
+		if ( request->fp8_scale_block_size == 0u || !SparkKvCacheFp8BytesChecked(compressed, request->fp8_scale_block_size, bytes_per_token_per_layer_out) ) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
 		return SPARK_STATUS_OK;
 	case SPARK_KV_CACHE_LAYOUT_FULL_KEY_VALUE_FP8_E4M3:
-		if ( request->fp8_scale_block_size == 0u ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-		*bytes_per_token_per_layer_out = SparkKvCacheFp8Bytes(compressed, request->fp8_scale_block_size) +
-			SparkKvCacheFp8Bytes((uint64_t)request->head_count * (uint64_t)request->query_key_head_dimension, request->fp8_scale_block_size) +
-			SparkKvCacheFp8Bytes((uint64_t)request->head_count * (uint64_t)request->value_head_dimension, request->fp8_scale_block_size);
+		if ( request->fp8_scale_block_size == 0u || __builtin_mul_overflow((uint64_t)request->head_count, (uint64_t)request->query_key_head_dimension, &heads_qk) ||
+			__builtin_mul_overflow((uint64_t)request->head_count, (uint64_t)request->value_head_dimension, &heads_v) ||
+			!SparkKvCacheFp8BytesChecked(compressed, request->fp8_scale_block_size, &b0) || !SparkKvCacheFp8BytesChecked(heads_qk, request->fp8_scale_block_size, &b1) ||
+			!SparkKvCacheFp8BytesChecked(heads_v, request->fp8_scale_block_size, &b2) || __builtin_add_overflow(b0, b1, &tot) || __builtin_add_overflow(tot, b2, bytes_per_token_per_layer_out) ) {
+			SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
 		return SPARK_STATUS_OK;
 	default: SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	}
@@ -75,15 +75,16 @@ SparkStatus SparkKvCacheEstimateCapacity(const SparkKvCacheCapacityRequest *requ
             request->index_key_bytes_per_scalar == 0u) {
             SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
         }
-        index_key_bytes_per_token = (uint64_t)request->index_key_layer_count * (uint64_t)request->index_key_dimension *
-            (uint64_t)request->index_key_bytes_per_scalar;
+        if (__builtin_mul_overflow((uint64_t)request->index_key_layer_count * (uint64_t)request->index_key_dimension, (uint64_t)request->index_key_bytes_per_scalar, &index_key_bytes_per_token)) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     }
 
+    uint64_t attn_ctx = 0u, idx_ctx = 0u, raw_ctx = 0u;
     block_count_per_context = SparkCeilDivU64((uint64_t)request->context_token_count, (uint64_t)request->block_token_count);
-    bytes_per_block_per_layer = (uint64_t)request->block_token_count * attention_bytes_per_token_per_layer;
-    bytes_per_context_per_rank = ((uint64_t)request->context_token_count * (uint64_t)request->layer_count *
-         attention_bytes_per_token_per_layer) + ((uint64_t)request->context_token_count * index_key_bytes_per_token);
-    if (bytes_per_context_per_rank == 0u) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if (__builtin_mul_overflow((uint64_t)request->block_token_count, attention_bytes_per_token_per_layer, &bytes_per_block_per_layer) ||
+        __builtin_mul_overflow((uint64_t)request->context_token_count * (uint64_t)request->layer_count, attention_bytes_per_token_per_layer, &attn_ctx) ||
+        __builtin_mul_overflow((uint64_t)request->context_token_count, index_key_bytes_per_token, &idx_ctx) ||
+        __builtin_add_overflow(attn_ctx, idx_ctx, &bytes_per_context_per_rank) || bytes_per_context_per_rank == 0u) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
+    raw_ctx = request->cache_bytes_per_rank / bytes_per_context_per_rank;
 
     memset(estimate, 0, sizeof(*estimate));
     estimate->abi_version = SPARK_KV_CACHE_ABI_VERSION;
@@ -93,7 +94,7 @@ SparkStatus SparkKvCacheEstimateCapacity(const SparkKvCacheCapacityRequest *requ
     estimate->block_token_count = request->block_token_count;
     estimate->layer_count = request->layer_count;
     estimate->block_count_per_context = (uint32_t)block_count_per_context;
-    estimate->contexts_per_rank = (uint32_t)(request->cache_bytes_per_rank / bytes_per_context_per_rank);
+    estimate->contexts_per_rank = raw_ctx > (uint64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)raw_ctx;
     estimate->attention_bytes_per_token_per_layer = attention_bytes_per_token_per_layer;
     estimate->index_key_bytes_per_token = index_key_bytes_per_token;
     estimate->bytes_per_block_per_layer = bytes_per_block_per_layer;
@@ -190,6 +191,7 @@ SparkStatus SparkKvCacheArenaInitialize(SparkKvCacheArena *arena, const SparkKvC
         SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 
     default_stride_bytes = SparkKvCacheDefaultBlockStrideBytes(configuration);
+    if ((configuration->key_block_stride_bytes == 0u && default_stride_bytes == 0u) || (SparkKvCacheConfigurationHasValuePayload(configuration) != 0u && configuration->value_block_stride_bytes == 0u && default_stride_bytes == 0u)) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     memset(arena, 0, sizeof(*arena));
     arena->abi_version = SPARK_KV_CACHE_ABI_VERSION;
     arena->descriptor_bytes = SPARK_KV_CACHE_ARENA_DESCRIPTOR_BYTES;
@@ -221,16 +223,8 @@ SparkStatus SparkKvCacheArenaInitialize(SparkKvCacheArena *arena, const SparkKvC
     arena->evict_context = configuration->evict_context;
     arena->free_logical_block_head = 0u;
 
-    for (logical_block_index = 0u;
-         logical_block_index < arena->logical_block_count;
-         ++logical_block_index) {
-        SparkKvCacheInitializeBlock(arena, logical_block_index);
-    }
-    for (resident_slot_index = 0u;
-         resident_slot_index < arena->resident_block_capacity;
-         ++resident_slot_index) {
-        arena->resident_slot_logical_block_indices[resident_slot_index] = SPARK_KV_CACHE_NO_BLOCK;
-    }
+    for (logical_block_index = 0u; logical_block_index < arena->logical_block_count; ++logical_block_index) { SparkKvCacheInitializeBlock(arena, logical_block_index); }
+    for (resident_slot_index = 0u; resident_slot_index < arena->resident_block_capacity; ++resident_slot_index) { arena->resident_slot_logical_block_indices[resident_slot_index] = SPARK_KV_CACHE_NO_BLOCK; }
     return SPARK_STATUS_OK;
 }
 
@@ -441,6 +435,7 @@ SparkStatus SparkKvCacheArenaMarkBlockDirty(SparkKvCacheArena *arena, uint32_t l
     if (status != SPARK_STATUS_OK) return status;
     if (logical_block_index >= arena->logical_block_count) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
     block = &arena->blocks[logical_block_index];
+    if ((block->flags & SPARK_KV_CACHE_BLOCK_FLAG_SHARED) != 0u) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     if ((block->flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) == 0u ||
         (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u ||
         (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENCY_RESERVED) != 0u) {
@@ -872,7 +867,8 @@ uint32_t SparkKvCacheArenaBlockIsParkable(const SparkKvCacheArena *arena, uint32
     block = &arena->blocks[logical_block_index];
     if ((block->flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) == 0u ||
         (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u ||
-        (block->flags & (SPARK_KV_CACHE_BLOCK_FLAG_SHARED | SPARK_KV_CACHE_BLOCK_FLAG_RESIDENCY_RESERVED)) != 0u || block->residency_reference_count != 0u) {
+        (block->flags & (SPARK_KV_CACHE_BLOCK_FLAG_SHARED | SPARK_KV_CACHE_BLOCK_FLAG_RESIDENCY_RESERVED)) != 0u || block->residency_reference_count != 0u ||
+        (arena->evict_function == 0 && block->reference_count != 0u)) {
         return 0u;
     }
     return 1u;
@@ -1418,16 +1414,8 @@ SparkStatus SparkKvCacheArenaReset(SparkKvCacheArena *arena)
 
     status = SparkKvCacheArenaValidate(arena);
     if (status != SPARK_STATUS_OK) return status;
-    for (logical_block_index = 0u;
-         logical_block_index < arena->logical_block_count;
-         ++logical_block_index) {
-        SparkKvCacheInitializeBlock(arena, logical_block_index);
-    }
-    for (resident_slot_index = 0u;
-         resident_slot_index < arena->resident_block_capacity;
-         ++resident_slot_index) {
-        arena->resident_slot_logical_block_indices[resident_slot_index] = SPARK_KV_CACHE_NO_BLOCK;
-    }
+    for (logical_block_index = 0u; logical_block_index < arena->logical_block_count; ++logical_block_index) { SparkKvCacheInitializeBlock(arena, logical_block_index); }
+    for (resident_slot_index = 0u; resident_slot_index < arena->resident_block_capacity; ++resident_slot_index) { arena->resident_slot_logical_block_indices[resident_slot_index] = SPARK_KV_CACHE_NO_BLOCK; }
     arena->free_logical_block_head = 0u;
     arena->next_resident_slot_scan = 0u;
     arena->epoch = 0u;

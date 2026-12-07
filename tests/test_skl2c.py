@@ -7822,7 +7822,223 @@ kernel[32, 32] k_trans_alias_reg(global u32* o, u32 x) {
         assert found >= 1, "expected mesh_gate_submit_ship gate+0x30 store in mesh_fast_2d_stage"
 
 
+def test_wave13_2749_2661_2678_and_slack_hoist_regressions():
+    # 1. #2749 Item 2: reorder_ops must preserve WARPSYNC.ALL (0x7948) after predicated @P0 EXIT (0x94D) before SHFL.IDX (0x7589).
+    secs_ws, _ = compile_src("""
+kernel[32, 32] bug_exit_warpsync(u32 n, global u32* src, global u32* dst) {
+    reg u32 lane = lane_id();
+    reg u32 x = ldg32_persist(ptr_add(src, lane, 4));
+    if (lane >= n) { return; }
+    reg u32 y = shfl_idx(x, 0);
+    reg u32 m = ballot(x > 0);
+    stg32(ptr_add(dst, lane, 4), y ^ m);
+}
+""")
+    ins_ws = dict(secs_ws)[".text.bug_exit_warpsync"]
+    exit_pcs = [i for i, (lo, _) in enumerate(ins_ws) if (lo & 0xFFF) == 0x94D and ((lo >> 12) & 7) != 7]
+    shfl_pcs = [i for i, (lo, _) in enumerate(ins_ws) if (lo & 0xFFFF) == 0x7589]
+    assert exit_pcs and shfl_pcs, f"expected @P0 EXIT and SHFL.IDX, got {exit_pcs}, {shfl_pcs}"
+    ws_between = [i for i in range(exit_pcs[0] + 1, shfl_pcs[0]) if (ins_ws[i][0] & 0xFFFF) == 0x7948]
+    assert ws_between, "reorder_ops stripped WARPSYNC.ALL after predicated @P0 EXIT before SHFL.IDX"
+
+    # 2. #2749 Item 4 SASS check: hy4_multi_linear_fp8_16x64 emits 64-bit IMAD.WIDE for activation row*k_dim address.
+    with tempfile.TemporaryDirectory(prefix="skl2-w13-mlin-") as td:
+        cub = pathlib.Path(td) / "mlin.cubin"
+        res = run_skl2c([
+            "--arch", "sm_121a", "--only", "hy4_multi_linear_fp8_16x64",
+            str(SKL2_DIR / "kernels" / "mma_gemm.skl2"),
+            *(str(p) for p in sorted((SKL2_DIR / "stdlib").glob("*.skl2"))),
+            "-o", str(cub),
+        ])
+        assert res.returncode == 0, res.stderr
+        ins_ml = dict(cubin_code(cub.read_bytes()))[".text.hy4_multi_linear_fp8_16x64"]
+        assert any((lo & 0xFFF) in (0x225, 0x825) for lo, _ in ins_ml), "expected 64-bit IMAD.WIDE in hy4_multi_linear_fp8_16x64"
+
+    # 3. Compound fast-ALU branch folding (emit_branch_cond) + post-phys UR slack hoisting (opt_hoist_phys_slack) via SM121 SASS sim.
+    secs_sh, _ = compile_src("""
+kernel[32, 64] k_w13_branch_and_slack(global u32* src, global u32* dst, u32 a, u32 b, u32 c, u32 lim) {
+    reg u32 acc = 0;
+    if ((a < b && b < c) || (a == 7 && c > 10)) {
+        for (reg u32 i = 0; i < lim; i += 1) {
+            reg u32 v = ldg32_persist(ptr_add(src, i, 4));
+            acc = acc + v + a + b + (c ^ 3);
+        }
+    } else {
+        acc = 999;
+    }
+    stg32(dst, acc);
+}
+""")
+    ins_sh = dict(secs_sh)[".text.k_w13_branch_and_slack"]
+    gmem = bytearray(256)
+    for k in range(4):
+        struct.pack_into("<I", gmem, k * 4, 10 * (k + 1))
+    cbank = bytearray(0x400)
+    struct.pack_into("<QQIIII", cbank, 0x380, 0, 128, 7, 5, 12, 4)
+    sim_sm121_lane(ins_sh, 0, cbank, gmem)
+    got_t = struct.unpack_from("<I", gmem, 128)[0]
+    assert got_t == sum(10 * (k + 1) + 7 + 5 + (12 ^ 3) for k in range(4)), f"compound branch true path mismatch: {got_t}"
+    struct.pack_into("<QQIIII", cbank, 0x380, 0, 128, 8, 5, 9, 4)
+    sim_sm121_lane(ins_sh, 0, cbank, gmem)
+    assert struct.unpack_from("<I", gmem, 128)[0] == 999
+
+    # 4. C11 ASan + UBSan probe covering #2661 (kv_cache.c) & #2678 (kv_page_store.c, kv_page_cache.c, kv_snapshot.c, prefix_cache.c).
+    from host_c_compiler import host_c_cc
+    with tempfile.TemporaryDirectory(prefix="skl2-w13-cache-") as td:
+        tdp = pathlib.Path(td)
+        snap_dir = tdp / "snap"
+        snap_dir.mkdir()
+        subprocess.run(
+            ["make", "-s", "-j8", "build/libsparkpipe_core.a", "build/libsparkpipe_model_common.a"],
+            cwd=str(ROOT), check=True,
+        )
+        p_c = tdp / "probe_w13_cache.c"
+        p_bin = tdp / "probe_w13_cache"
+        p_c.write_text(
+            "#include <assert.h>\n"
+            "#include <fcntl.h>\n"
+            "#include <pthread.h>\n"
+            "#include <stdio.h>\n"
+            "#include <stdlib.h>\n"
+            "#include <string.h>\n"
+            "#include <unistd.h>\n"
+            '#include "sparkpipe/spark_kv_cache.h"\n'
+            '#include "sparkpipe/spark_prefix_cache.h"\n'
+            '#include "cache/kv_page_store.c"\n'
+            '#include "cache/kv_page_cache.c"\n'
+            '#include "cache/kv_snapshot.c"\n'
+            "int main(int argc, char **argv) {\n"
+            "    assert(argc == 2);\n"
+            "    /* A. #2661 Items 1 & 2: MarkBlockDirty rejects SHARED; BlockIsParkable rejects retained block when evict_function == NULL. */\n"
+            "    SparkKvCacheArena arena; SparkKvCacheBlock blocks[4]; uint32_t owners[2]; uint8_t dev[128];\n"
+            "    SparkKvCacheConfiguration cfg;\n"
+            "    memset(&arena, 0, sizeof(arena)); memset(blocks, 0, sizeof(blocks)); memset(owners, 0, sizeof(owners)); memset(dev, 0, sizeof(dev)); memset(&cfg, 0, sizeof(cfg));\n"
+            "    cfg.abi_version = SPARK_KV_CACHE_ABI_VERSION; cfg.descriptor_bytes = SPARK_KV_CACHE_CONFIGURATION_DESCRIPTOR_BYTES;\n"
+            "    cfg.logical_block_count = 4u; cfg.block_token_count = 4u; cfg.resident_block_capacity = 2u;\n"
+            "    cfg.layer_count = 1u; cfg.kv_head_count = 1u; cfg.head_dim = 8u; cfg.bytes_per_scalar = 1u;\n"
+            "    cfg.key_block_stride_bytes = 32u; cfg.key_device_base = dev; cfg.blocks = blocks; cfg.resident_slot_logical_block_indices = owners;\n"
+            "    assert(SparkKvCacheArenaInitialize(&arena, &cfg) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvCacheArenaSetSharedWindow(&arena, 2u, 2u) == SPARK_STATUS_OK);\n"
+            "    uint32_t sh_blk = 0u, r_blk = 0u;\n"
+            "    assert(SparkKvCacheArenaAdoptSharedBlock(&arena, 1u, &sh_blk) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvCacheArenaMarkBlockDirty(&arena, sh_blk) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    assert((blocks[sh_blk].flags & SPARK_KV_CACHE_BLOCK_FLAG_DIRTY) == 0u);\n"
+            "    assert(SparkKvCacheArenaAcquireBlock(&arena, &r_blk) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvCacheArenaRetainBlock(&arena, r_blk) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvCacheArenaMarkBlockResident(&arena, r_blk) == SPARK_STATUS_OK);\n"
+            "    assert(arena.evict_function == 0 && blocks[r_blk].reference_count == 1u);\n"
+            "    assert(SparkKvCacheArenaParkResidentBlock(&arena, r_blk) == SPARK_STATUS_BUSY);\n"
+            "    assert(SparkKvCacheArenaBlockIsParkable(&arena, r_blk) == 0u);\n"
+            "    assert(SparkKvCacheArenaReleaseBlockReference(&arena, r_blk) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvCacheArenaBlockIsParkable(&arena, r_blk) == 1u);\n"
+            "\n"
+            "    /* B. #2661 Item 3: EstimateCapacity clamps contexts_per_rank >= 2^32 to UINT32_MAX & catches overflow; ArenaInitialize rejects 2^64->0 stride wrap. */\n"
+            "    SparkKvCacheCapacityRequest creq; SparkKvCacheCapacityEstimate cest;\n"
+            "    memset(&creq, 0, sizeof(creq)); memset(&cest, 0, sizeof(cest));\n"
+            "    creq.abi_version = SPARK_KV_CACHE_ABI_VERSION; creq.descriptor_bytes = SPARK_KV_CACHE_CAPACITY_REQUEST_DESCRIPTOR_BYTES;\n"
+            "    creq.layout = SPARK_KV_CACHE_LAYOUT_COMPRESSED_KEY_VALUE;\n"
+            "    creq.context_token_count = 1u; creq.block_token_count = 1u; creq.layer_count = 1u; creq.compressed_dimension = 6u; creq.position_dimension = 2u; creq.bytes_per_scalar = 2u;\n"
+            "    creq.cache_bytes_per_rank = 64ull << 30;\n"
+            "    assert(SparkKvCacheEstimateCapacity(&creq, &cest) == SPARK_STATUS_OK);\n"
+            "    assert(cest.contexts_per_rank == UINT32_MAX && cest.unused_cache_bytes_per_rank == 16ull);\n"
+            "    creq.layout = SPARK_KV_CACHE_LAYOUT_FULL_KEY_VALUE; creq.head_count = UINT32_MAX; creq.query_key_head_dimension = UINT32_MAX; creq.value_head_dimension = 1u; creq.bytes_per_scalar = UINT32_MAX;\n"
+            "    assert(SparkKvCacheEstimateCapacity(&creq, &cest) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    SparkKvCacheConfiguration bad_cfg = cfg; SparkKvCacheArena bad_arena;\n"
+            "    bad_cfg.key_block_stride_bytes = 0u; bad_cfg.value_block_stride_bytes = 0u;\n"
+            "    bad_cfg.block_token_count = 256u; bad_cfg.layer_count = 256u; bad_cfg.kv_head_count = 1u << 24; bad_cfg.head_dim = 1u << 23; bad_cfg.bytes_per_scalar = 2u;\n"
+            "    assert(SparkKvCacheArenaInitialize(&bad_arena, &bad_cfg) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "\n"
+            "    /* C. #2678 Items 1 & 3: ListValidPages rejects NULL/unvalidated store; Supersede checks generation & clears READ_BUFFER jobs. */\n"
+            "    uint32_t sp_buf[4] = {0}, *sp_out = 0, sp_cnt = 99u;\n"
+            "    SparkKvPageStore zps; memset(&zps, 0, sizeof(zps));\n"
+            "    assert(SparkKvPageStoreListValidPages(0, 4u, sp_buf, 4u, &sp_out, &sp_cnt) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    assert(SparkKvPageStoreListValidPages(&zps, 4u, sp_buf, 4u, &sp_out, &sp_cnt) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    SparkKvPageStore ps; SparkKvPageStoreWorker pw; SparkKvPageStoreJob jobs[2];\n"
+            "    uint64_t gens[4] = {0}; uint8_t vpages[4] = {0}, stg[64] = {0}, recl[4] = {0};\n"
+            "    uint32_t bslots[4] = {0u, 1u, SPARK_KV_CACHE_NO_BLOCK, SPARK_KV_CACHE_NO_BLOCK}, lpages[4] = {0u, 1u, SPARK_KV_CACHE_NO_BLOCK, SPARK_KV_CACHE_NO_BLOCK};\n"
+            "    memset(&ps, 0, sizeof(ps)); memset(&pw, 0, sizeof(pw)); memset(jobs, 0, sizeof(jobs));\n"
+            "    pthread_mutex_init(&pw.mutex, 0); pthread_cond_init(&pw.condition, 0);\n"
+            "    pw.jobs = jobs; pw.backing_slot_capacity = 4u; pw.backing_slots_by_logical_page = bslots; pw.logical_pages_by_backing_slot = lpages; pw.slot_reclaim_pending = recl;\n"
+            "    ps.abi_version = SPARK_KV_PAGE_STORE_ABI_VERSION; ps.descriptor_bytes = SPARK_KV_PAGE_STORE_BYTES;\n"
+            "    ps.logical_page_capacity = 4u; ps.transfer_capacity = 2u; ps.page_bytes = 64u; ps.maximum_backing_bytes = 256u;\n"
+            "    ps.file_descriptor = 0; ps.flags = 0u; ps.backing_page_count = 2u;\n"
+            "    ps.staging_address = stg; ps.staging_bytes = 64u; ps.worker_state = &pw; ps.generations = gens; ps.valid_pages = vpages; pw.store = &ps;\n"
+            "    pw.mapped_base = stg; pw.mapped_bytes = 256u;\n"
+            "    vpages[1] = SPARK_KV_PAGE_STORE_PAGE_VALID; gens[1] = 2u;\n"
+            "    jobs[0].state = SPARK_KV_PAGE_STORE_JOB_QUEUED; jobs[0].direction = SPARK_KV_PAGE_STORE_COPY_HOST_TO_DEVICE;\n"
+            "    jobs[0].read_kind = SPARK_KV_PAGE_STORE_READ_BUFFER; jobs[0].logical_page_index = 1u; jobs[0].generation = 2u;\n"
+            "    assert(SparkKvPageStoreSupersede(&ps, 1u, 1u) == SPARK_STATUS_OK && jobs[0].state == SPARK_KV_PAGE_STORE_JOB_QUEUED);\n"
+            "    assert(SparkKvPageStoreInvalidate(&ps, 1u, 2u) == SPARK_STATUS_BUSY);\n"
+            "    assert(SparkKvPageStoreSupersede(&ps, 1u, 2u) == SPARK_STATUS_OK && jobs[0].state == SPARK_KV_PAGE_STORE_JOB_FREE);\n"
+            "    assert(SparkKvPageStoreInvalidate(&ps, 1u, 2u) == SPARK_STATUS_OK && SparkKvPageStoreReleaseIdle(&ps, 1u, 2u) == SPARK_STATUS_NOT_FOUND);\n"
+            "    pthread_cond_destroy(&pw.condition); pthread_mutex_destroy(&pw.mutex);\n"
+            "\n"
+            "    /* D. #2678 Item 2: SparkKvPageCacheAppendStateEntry handles *capacity == 0 without ASan overflow & rejects >UINT32_MAX growth. */\n"
+            "    uint32_t *se_ptr = 0, se_cnt = 0u, se_cap = 0u;\n"
+            "    assert(SparkKvPageCacheAppendStateEntry(&se_ptr, &se_cnt, &se_cap, 0, 77u) == SPARK_STATUS_OK);\n"
+            "    assert(se_ptr != 0 && se_cap == 256u && se_cnt == 1u && se_ptr[0] == 77u);\n"
+            "    free(se_ptr);\n"
+            "    uint32_t se_stk[1] = {0}; se_ptr = se_stk; se_cnt = 0x80000001u; se_cap = 0x80000001u;\n"
+            "    assert(SparkKvPageCacheAppendStateEntry(&se_ptr, &se_cnt, &se_cap, se_stk, 1u) == SPARK_STATUS_CAPACITY_EXCEEDED);\n"
+            "\n"
+            "    /* E. #2678 Item 4: SparkKvSnapshotDiscard publishes updated bytes to SparkKvLedger; ScanShard deduplicates crash-window duplicate key. */\n"
+            "    SparkKvSnapshotStore ss; SparkKvLedger led; SparkKvLedgerUsage luse; char led_path[1024], p_a[1024], p_b[1024];\n"
+            "    memset(&ss, 0, sizeof(ss)); memset(&led, 0, sizeof(led)); memset(&luse, 0, sizeof(luse));\n"
+            "    (void)snprintf(led_path, sizeof(led_path), \"%s/ledger.bin\", argv[1]);\n"
+            "    assert(SparkKvLedgerOpen(&led, led_path, 16ull << 20) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvSnapshotStoreOpen(&ss, argv[1], &led, 4ull << 20) == SPARK_STATUS_OK);\n"
+            "    SparkKvSnapshotKey k_cor, k_dup, p_zero, p_alt; uint8_t pay[32] = {9, 8, 7, 6};\n"
+            "    SparkKvSnapshotSegment seg; memset(&seg, 0, sizeof(seg)); seg.kind = 1u; seg.data = pay; seg.bytes = sizeof(pay);\n"
+            "    memset(&k_cor, 0, sizeof(k_cor)); memset(&k_dup, 0, sizeof(k_dup)); memset(&p_zero, 0, sizeof(p_zero)); memset(&p_alt, 0, sizeof(p_alt));\n"
+            "    k_cor.identity_sha256[0] = 0x41u; k_cor.token_count = 4u; k_cor.file_kind = SPARK_KV_SNAPSHOT_FILE_PAGES;\n"
+            "    assert(SparkKvSnapshotStoreFile(&ss, &k_cor, &p_zero, &seg, 1u, 100u) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvLedgerSample(&led, &luse) == SPARK_STATUS_OK && luse.snapshot_bytes > 0u && luse.snapshot_bytes == ss.used_bytes);\n"
+            "    SparkKvSnapshotDiscard(&ss, &k_cor);\n"
+            "    assert(SparkKvLedgerSample(&led, &luse) == SPARK_STATUS_OK && ss.used_bytes == 0u && luse.snapshot_bytes == 0u);\n"
+            "    k_dup.identity_sha256[0] = 0x52u; k_dup.token_count = 8u; k_dup.file_kind = SPARK_KV_SNAPSHOT_FILE_PAGES;\n"
+            "    p_alt.identity_sha256[0] = 0x11u; p_alt.token_count = 4u; p_alt.file_kind = SPARK_KV_SNAPSHOT_FILE_PAGES;\n"
+            "    assert(SparkKvSnapshotStoreFile(&ss, &k_dup, &p_zero, &seg, 1u, 100u) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvSnapshotPath(&ss, &k_dup, &p_zero, p_a, sizeof(p_a)) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvSnapshotPath(&ss, &k_dup, &p_alt, p_b, sizeof(p_b)) == SPARK_STATUS_OK);\n"
+            "    FILE *fa = fopen(p_a, \"rb\"), *fb = fopen(p_b, \"wb\"); uint8_t fbuf[4096]; size_t fn;\n"
+            "    assert(fa != 0 && fb != 0);\n"
+            "    while ((fn = fread(fbuf, 1u, sizeof(fbuf), fa)) > 0u) { assert(fwrite(fbuf, 1u, fn, fb) == fn); }\n"
+            "    fclose(fa); fclose(fb);\n"
+            "    SparkKvSnapshotStoreClose(&ss);\n"
+            "    memset(&ss, 0, sizeof(ss));\n"
+            "    assert(SparkKvSnapshotStoreOpen(&ss, argv[1], &led, 4ull << 20) == SPARK_STATUS_OK);\n"
+            "    assert(ss.file_count == 1u && SparkKvSnapshotStored(&ss, &k_dup) == 1u);\n"
+            "    assert(SparkKvSnapshotRemove(&ss, &k_dup) == SPARK_STATUS_OK && SparkKvSnapshotStored(&ss, &k_dup) == 0u);\n"
+            "    SparkKvSnapshotStoreClose(&ss);\n"
+            "    SparkKvLedgerClose(&led);\n"
+            "\n"
+            "    /* F. #2678 Item 5: SparkPrefixCacheExportCommitted rejects unvalidated zeroed SparkPrefixCache without dereferencing NULL entries. */\n"
+            "    SparkPrefixCache zpc; SparkPrefixCacheCommittedRecord precs[4]; uint32_t pcnt = 99u;\n"
+            "    memset(&zpc, 0, sizeof(zpc)); zpc.entry_count = 16u; zpc.inserted_block_count = 4u;\n"
+            "    assert(SparkPrefixCacheExportCommitted(&zpc, precs, 4u, &pcnt) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+                f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'tests' / 'cuda_stub'}",
+                f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+                str(p_c),
+                str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+                str(ROOT / "build" / "libsparkpipe_model_common.a"),
+                str(ROOT / "build" / "libsparkpipe_core.a"),
+                "-ldl", "-lm", "-o", str(p_bin),
+            ],
+            cwd=str(ROOT), check=True,
+        )
+        subprocess.run([str(p_bin), str(snap_dir)], cwd=str(ROOT), check=True)
+
+
 def main():
+    test_wave13_2749_2661_2678_and_slack_hoist_regressions()
     test_dedup_phys_bwd_pdef_and_trans_alias_regressions()
     test_wave12_mov_u_hoist_tp_gather_stage_and_cache_regressions()
     test_wave11_cmetric_udp_and_2736_regressions()
