@@ -5012,7 +5012,7 @@ static void opt_dedup_phys(KernelCompiler *kc) {
             for (uint32_t r = 0u; r < 255u; ++r) if (mwar[r] > 0u) mwar[r]--;
             if (op->pipe == PIPE_MMA) for (uint32_t wi = 0u; wi < 4u; ++wi)
                 for (uint64_t m = op->reads.w[wi] | op->writes.w[wi]; m != 0u; m &= m - 1u) { uint32_t r = (wi << 6u) + (uint32_t)__builtin_ctzll(m); if (r < 255u) mwar[r] = 18u; }
-            if (op->pred == ISA_PT && op->forced_wait == 0u && mwar[op->a] == 0u && !op->is_store && !op->is_bar && !op->is_branch && !op->is_exit && op->pwrites == 0u && op->uwrites == 0u && !rset_has(&vpend, op->a) && is_single_gpr_wr(op)) {
+            if (op->pred == ISA_PT && op->forced_wait == 0u && !op->is_store && !op->is_bar && !op->is_branch && !op->is_exit && op->pwrites == 0u && op->uwrites == 0u && is_single_gpr_wr(op) && mwar[op->a] == 0u && !rset_has(&vpend, op->a)) {
                 CodeOp *pd = pdef[op->a];
                 int eq = (op->kind == OP_MOV_I && pd && pd->kind == OP_MOV_I && pd->imm == op->imm) ||
                          (op->kind == OP_MOV_R && op->b < 255u && mwar[op->b] == 0u && !rset_has(&vpend, op->b) && ((pd && pd->kind == OP_MOV_R && pd->b == op->b) || (pdef[op->b] && pdef[op->b]->kind == OP_MOV_R && pdef[op->b]->b == op->a))) ||
