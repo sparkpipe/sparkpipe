@@ -1214,7 +1214,7 @@ static int var_immut_for_decl(KernelCompiler *kc, const char *name) {
     if (hi - lo > 6u) return 0;
     Skl2StmtList rem = { &kc->cur_stmts->items[lo], (hi <= kc->cur_stmts->len ? hi : kc->cur_stmts->len) - lo, 0u };
     Skl2Map mut = {0}; collect_assigned_stmts(&rem, &mut); int ok = !skl2_map_has(&mut, name); skl2_map_free(&mut);
-    if (ok) kc->aliased_mut = 1u; return ok; }
+    if (ok) { kc->aliased_mut = 1u; } return ok; }
 static int try_peek_lane_reg(KernelCompiler *kc, const Skl2Expr *e, int req_immut, uint8_t *out_r) {
     if (e->kind == EXPR_IDENT) {
         Val *v = lookup_var(kc, e->sval);
