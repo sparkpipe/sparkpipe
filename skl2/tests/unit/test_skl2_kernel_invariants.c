@@ -437,16 +437,11 @@ static void test_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64(void
         uint32_t bits = b_nan + t * 15u;
         assert((bits & 0xFFFFu) == 0x7FF0u && ((bits >> 16u) & 0xFFFFu) == 0x7FF0u);
     }
-    ck_cubin("kernel[64, 32] k_i58_grp(global u16* act, global u32* src_map, global u16* out, u32 r, u32 in_dim, u32 ok) {
-"
-             "  reg u32 sr = (ok != 0) ? ldg32_persist(ptr_add(src_map, r, 4)) : 0;
-"
-             "  reg u64 ap = ptr_add(ptr_add(act, (ok != 0) ? sr : 0, in_dim << 1), tid_x() << 3, 2);
-"
-             "  stg16(ptr_add(out, tid_x(), 2), ldg16_persist(ap));
-"
-             "}
-", "i58_grp_ptr64.skl2");
+    ck_cubin("kernel[64, 32] k_i58_grp(global u16* act, global u32* src_map, global u16* out, u32 r, u32 in_dim, u32 ok) {\n"
+             "  reg u32 sr = 0; if (ok != 0) { sr = ldg32_persist(ptr_add(src_map, r, 4)); }\n"
+             "  reg u64 ap = ptr_add(ptr_add(act, (ok != 0) ? sr : 0, in_dim << 1), tid_x() << 3, 2);\n"
+             "  stg16(ptr_add(out, tid_x(), 2), ldg16_persist(ap));\n"
+             "}\n", "i58_grp_ptr64.skl2");
 }
 
 int main(void) {
