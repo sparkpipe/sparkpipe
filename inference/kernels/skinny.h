@@ -183,7 +183,7 @@ static inline int32_t LmSkinnyDenseMultiC(LmWeightFormat fmt, const LmSkinnyDens
 		if ( LmSkinnyValidateC(fmt, a, any) != LM_LAUNCH_OK ) SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	}
 	const LmFormatMeta m = LmFormatInfo(fmt);
-	const uint32_t allow_split = (spl != 0u && tot <= LM_SKINNY_SPLIT_MAX_OUTPUTS) ? 1u : 0u;
+	const uint32_t allow_split = (spl > 1u || (spl != 0u && tot <= LM_SKINNY_SPLIT_MAX_OUTPUTS)) ? 1u : 0u;
 	if ( cnt >= 2u && (fmt == LM_FMT_BF16 || fmt == LM_FMT_FP8) && !(fmt == LM_FMT_BF16 && allow_split != 0u && k / m.skinny_elements >= LM_SKINNY_SPLIT_WARPS * LM_WARP_LANES) )
 	{
 		LmSkinnyMultiDesc d; memset(&d, 0, sizeof(d)); d.count = cnt; uint32_t blks = 0u, tile = 4u;
