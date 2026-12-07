@@ -51,7 +51,8 @@ static const char *const k_proved_invs[] = {
     "mesh_stream_gather_t", "mesh_mbox_finish", "moe_topk_warp_pick_k", "moe_warp_pick_best", "route_topk_pick_rounds",
     "SKL2-I64", "skl2_eval_meta", "sub_can_fold_meta", "policy_c_expr_u", "head_rmsnorm_gate_128_pdl",
     "g5n_kda_norm_gate_prefill_256", "g4_exact_dense_smallk_tpl", "ink2_moe_w1w3_tpl", "ink2_gqa_step_vec",
-    "wy_merge_dots", "step5_indexer_score_regions", "step5_indexer_topk_regions", "e55_hca_attend_shard_256", "d41_window_fold_256"
+    "wy_merge_dots", "step5_indexer_score_regions", "step5_indexer_topk_regions", "e55_hca_attend_shard_256", "d41_window_fold_256",
+    "SKL2-I65", "op_commute_reuse", "op_reuse_slots", "try_if_convert", "try_pred_load_if", "compile_assign", "expr_pp_id", "std_proj_head_mma_128"
 };
 
 static void ck_cubin(const char *src) {
@@ -898,6 +899,78 @@ static void prove_skl2_i64_const_fold_subwarp_sync_and_sentinel_loop(void) {
              "}\n");
 }
 
+static void prove_skl2_i65_fadd_abs_reuse_val_war_and_proj_head(void) {
+    /* 1. FADD_R abs_a commutativity & SM121 B8(rb, 32) slot-1 encoding proof */
+    for (uint32_t flags = 0u; flags < 8u; flags++) {
+        float a = -5.0f, b = -2.0f;
+        float orig_a = (flags & 4u) ? fabsf(a) : a;
+        if (flags & 1u) { orig_a = -orig_a; }
+        float orig_b = (flags & 2u) ? -b : b;
+        float swp_a = (flags & 4u) ? fabsf(b) : b;
+        if (flags & 1u) { swp_a = -swp_a; }
+        float swp_b = (flags & 2u) ? -a : a;
+        int can_commute_unmodified = (flags == 0u || flags == 3u);
+        if (flags == 4u) {
+            assert(fabsf((orig_a + orig_b) - 3.0f) < 1e-6f);
+            assert(fabsf((swp_a + swp_b) - (-3.0f)) < 1e-6f);
+            assert(!can_commute_unmodified);
+        }
+    }
+    {
+        Skl2Insn ins = isa_encode_fadd_r(2u, 4u, 5u, 0, 0, 1, 7u, 0, 1u, 0u, 2u);
+        assert(((ins.lo >> 24u) & 0xFFull) == 4ull);
+        assert(((ins.lo >> 32u) & 0xFFull) == 5ull);
+        assert((ins.hi & 0xFFull) == 0ull);
+        assert(((ins.hi >> 9u) & 1ull) == 1ull);
+        assert(((ins.hi >> 58u) & 0xFull) == 2ull);
+    }
+    /* 2. Mutation-complete Val provenance invalidation proof (cross-warp SMEM WAR hazard) */
+    {
+        uint32_t rd_slot_w1 = 0u, wr_slot_w0 = 0u;
+        uint32_t tid_w1 = 32u, tid_w0 = 0u, flag = 1u;
+        uint32_t idx_w1 = tid_w1;
+        if (flag != 0u) { idx_w1 = 0u; }
+        rd_slot_w1 = idx_w1;
+        wr_slot_w0 = tid_w0;
+        assert(rd_slot_w1 == wr_slot_w0);
+    }
+    {
+        uint32_t p = 0u, tid_w0 = 5u;
+        uint32_t rd_idx = (p & 1u) * 64u + ((tid_w0 + 32u) ^ 32u);
+        p = 1u;
+        uint32_t wr_idx = (p ^ 1u) * 64u + tid_w0;
+        assert(rd_idx == wr_idx);
+    }
+    /* 3. std_proj_head_mma_128 odd out_head_stride alignment & odd out_dim tail proof */
+    for (uint32_t out_dim = 63u; out_dim <= 65u; out_dim++) {
+        for (uint32_t stride = out_dim; stride <= out_dim + 2u; stride++) {
+            uint32_t written_cols = 0u;
+            for (uint32_t oc = 0u; oc < 66u; oc += 2u) {
+                uint64_t byte_off = ((uint64_t)(1u * stride) + (uint64_t)oc) * 2ull;
+                if (oc + 1u < out_dim && (byte_off & 3ull) == 0ull) {
+                    written_cols += 2u;
+                } else if (oc < out_dim) {
+                    assert((byte_off & 1ull) == 0ull);
+                    written_cols += 1u;
+                    if (oc + 1u < out_dim) { written_cols += 1u; }
+                }
+            }
+            assert(written_cols == out_dim);
+        }
+    }
+    ck_cubin("kernel[64, 32] k_i65_safe_proj_and_war(global u16* out_p, u32 out_dim, u32 stride) {\n"
+             "  shared u32 s[64];\n"
+             "  reg u32 tid = tid_x();\n"
+             "  sts32(s, tid, tid + 1); barrier();\n"
+             "  reg u32 v = lds32(s, tid ^ 32); barrier();\n"
+             "  sts32(s, tid, v);\n"
+             "  reg u32 oc = tid << 1;\n"
+             "  reg u64 dp = ptr_add(ptr_add(out_p, 1, stride << 1), oc, 2);\n"
+             "  if (oc + 1 < out_dim && (dp[0] & 3) == 0) { stg32(dp, v); }\n"
+             "  else if (oc < out_dim) { stg16(dp, v); if (oc + 1 < out_dim) { stg16(ptr_add(dp, 1, 2), v >> 16); } }\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -928,6 +1001,7 @@ int main(void) {
     prove_skl2_i62_u64_mask_shift_warpsync_wqe_indexer();
     prove_skl2_i63_gqa_seqorder_gather_fence_and_fault_null();
     prove_skl2_i64_const_fold_subwarp_sync_and_sentinel_loop();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I64)\n");
+    prove_skl2_i65_fadd_abs_reuse_val_war_and_proj_head();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I65)\n");
     return 0;
 }

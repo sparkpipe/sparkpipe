@@ -50,7 +50,8 @@ static const char *const k_tested_syms[] = {
     "mesh_stream_gather_t", "mesh_mbox_finish", "moe_topk_warp_pick_k", "moe_warp_pick_best", "route_topk_pick_rounds",
     "SKL2-I64", "skl2_eval_meta", "sub_can_fold_meta", "policy_c_expr_u", "head_rmsnorm_gate_128_pdl",
     "g5n_kda_norm_gate_prefill_256", "g4_exact_dense_smallk_tpl", "ink2_moe_w1w3_tpl", "ink2_gqa_step_vec",
-    "wy_merge_dots", "step5_indexer_score_regions", "step5_indexer_topk_regions", "e55_hca_attend_shard_256", "d41_window_fold_256"
+    "wy_merge_dots", "step5_indexer_score_regions", "step5_indexer_topk_regions", "e55_hca_attend_shard_256", "d41_window_fold_256",
+    "SKL2-I65", "op_commute_reuse", "op_reuse_slots", "try_if_convert", "try_pred_load_if", "compile_assign", "expr_pp_id", "std_proj_head_mma_128"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -717,6 +718,45 @@ static void test_skl2_i64_subwarp_conv_and_sentinel_pos_sass(void) {
              "}\n", "i64_sentinel_pos.skl2");
 }
 
+static void test_skl2_i65_fadd_abs_encoding_and_proj_tail_sass(void) {
+    Skl2Arena a;
+    Skl2Err err;
+    size_t n = 0u;
+    skl2_arena_init(&a);
+    memset(&err, 0, sizeof(err));
+    err.has_jmp = 1;
+    if (setjmp(err.jmp) != 0) { assert(0); }
+    {
+        const char *src =
+            "kernel[32, 32] k_i65_fadd_abs(global u32* src, global f32* dst) {\n"
+            "  reg u32 ln = lane_id();\n"
+            "  reg f32 x = u32_as_f32(ldg32_stream(ptr_add(src, ln, 4)));\n"
+            "  reg f32 y = u32_as_f32(ldg32_stream(ptr_add(src, ln + 32, 4)));\n"
+            "  stg32(ptr_add(dst, ln, 4), f32_as_u32(fabsf(x) + y));\n"
+            "}\n";
+        Skl2Unit *u = skl2_parse_file(&a, &err, src, "i65_fadd_abs.skl2");
+        Skl2LoweredProg *p = skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+        Skl2KernelImage **imgs = sklc_compile_program(&a, &err, p, 1, &n);
+        int saw_abs_fadd = 0;
+        assert(imgs != NULL && n == 1u);
+        for (size_t i = 0u; i < imgs[0]->insn_count; i++) {
+            uint64_t lo = imgs[0]->insns[i].lo, hi = imgs[0]->insns[i].hi;
+            if ((lo & 0xFFFull) == 0x221ull && ((hi >> 9u) & 1ull) == 1ull) {
+                assert((hi & 0xFFull) == 0ull);
+                saw_abs_fadd = 1;
+            }
+        }
+        assert(saw_abs_fadd == 1);
+    }
+    skl2_arena_free(&a);
+    ck_cubin("kernel[64, 32] k_i65_pair_tail(global u16* out_p, u32 out_dim, u32 stride, f32 a, f32 b) {\n"
+             "  reg u32 oc = tid_x() << 1;\n"
+             "  reg u64 dp = ptr_add(ptr_add(out_p, 1, stride << 1), oc, 2);\n"
+             "  if (oc + 1 < out_dim && (dp[0] & 3) == 0) { stg32(dp, pack_bf16x2(a, b)); }\n"
+             "  else if (oc < out_dim) { stg16(dp, f32_to_bf16(a)); if (oc + 1 < out_dim) { stg16(ptr_add(dp, 1, 2), f32_to_bf16(b)); } }\n"
+             "}\n", "i65_pair_tail.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -749,6 +789,7 @@ int main(void) {
     test_skl2_i62_u64_mask_shift_warpsync_wqe_indexer();
     test_skl2_i63_gather_membar_and_nullable_fault_sass();
     test_skl2_i64_subwarp_conv_and_sentinel_pos_sass();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I64)\n");
+    test_skl2_i65_fadd_abs_encoding_and_proj_tail_sass();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I65)\n");
     return 0;
 }

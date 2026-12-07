@@ -178,6 +178,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 assert((rp >> 3u) == 0x1FFFFFFFu);
             }
         }
+        {
+            float fa = -((float)(data[0] & 31u) + 1.0f);
+            float fb = -((float)(data[1] & 15u) + 0.5f);
+            if (fabsf(fa) != fabsf(fb)) {
+                assert(fabsf((fabsf(fa) + fb) - (fabsf(fb) + fa)) > 1e-5f);
+            }
+            uint32_t stride = ((uint32_t)data[2] << 1u) | 1u;
+            uint32_t h_idx = ((uint32_t)data[3] << 1u) | 1u;
+            uint64_t boff = (uint64_t)h_idx * ((uint64_t)stride << 1u);
+            assert((boff & 3ull) == 2ull);
+        }
     }
     return 0;
 }
