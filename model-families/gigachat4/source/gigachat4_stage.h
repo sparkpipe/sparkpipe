@@ -322,9 +322,9 @@ static inline SparkStatus Gc4FullAttn(Gc4State *s, const Gc4Frame *f, const Gc4L
 				const uint32_t own_rows = own_first < rows ? (rows - own_first < select_slice ? rows - own_first : select_slice) : 0u;
 				if ( padded_rows > rows && GigaChat4Skl2_g5n_pad_candidates_256((uint32_t)(((uint64_t)(padded_rows - rows) * keep + GC4_THREADS - 1u) / GC4_THREADS), 1u, 1u, 0u, 1u, stream, cand_local, rows, padded_rows, keep) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, 2u * select_slice, 2u * keep, s->received, s->send)) != SPARK_STATUS_OK ) return status;
+				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, 4u * select_slice, keep, s->received, s->send)) != SPARK_STATUS_OK ) return status;
 				if ( (status = Gc4MergeChunked(s, iv->shard, s->send, (uint64_t)select_slice * keep, keep, step, own_first, own_rows, s->split_positions, stream)) != SPARK_STATUS_OK ) return status;
-				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, select_slice, 2u * GC4_IDX_TOPK, s->split_positions, s->selected)) != SPARK_STATUS_OK ) return status;
+				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, 2u * select_slice, GC4_IDX_TOPK, s->split_positions, s->selected)) != SPARK_STATUS_OK ) return status;
 			}
 			else if ( (status = Gc4MergeChunked(s, iv->shard, cand_local, (uint64_t)rows * keep, keep, step, 0u, rows, s->selected, stream)) != SPARK_STATUS_OK ) return status;
 			if ( GigaChat4Skl2_hy4_split_selected_256(rows, 1u, 1u, 0u, 1u, stream, iv->shard.degree, iv->shard.rank, iv->shard.grain, s->selected, step->sequence_of_row, step->context_length, step->positions, GC4_IDX_TOPK, s->split_positions, s->split_offsets) != SPARK_GPU_SUCCESS )

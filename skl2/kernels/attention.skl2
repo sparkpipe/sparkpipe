@@ -102,7 +102,7 @@ macro gqa_gate_pair(a0, a1, denom, inv_d, gate_word, out_word) {
 }
 @pdl @concept(attention) template kernel[BLOCK, 64] gqa_split_reduce_tpl<IS_GEN>(global u32* partials_f32, global u32* attn_local_bf16, global u32* sequence_of_row, global u32* context_length, global u32* row_position, global u32* merged_out_bf16, u32 rows, if (IS_GEN == 1) u32 heads_in, if (IS_GEN == 1) u32 qkv_v_in) {
     acqbulk(); reg u32 heads = 24; reg u32 qkv_v = 1792; if constexpr (IS_GEN == 1) { heads = heads_in; qkv_v = qkv_v_in; } reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 head = ctaid_x() * 8 + wid; reg u32 row = ctaid_y();
-    if (row >= rows || head >= heads) { preexit(); return; } reg u32 seq = ldg32_persist(ptr_add(sequence_of_row, row, 4)); reg u32 limit = ldg32_persist(ptr_add(context_length, seq, 4)); reg u32 rp_nz = row_position[0] | row_position[1];
+    if (row >= rows || head >= heads) { preexit(); return; } reg u32 seq = ldg32_persist(ptr_add(sequence_of_row, row, 4)); if (seq == 0xFFFFFFFF) { preexit(); return; } reg u32 limit = ldg32_persist(ptr_add(context_length, seq, 4)); reg u32 rp_nz = row_position[0] | row_position[1];
     if (rp_nz != 0) { reg u32 rp = ldg32_persist(ptr_add(row_position, row, 4)); if (rp != 0xFFFFFFFF && rp + 1 < limit) { limit = rp + 1; } } if (limit <= 64) { preexit(); return; } reg u32 slen = ((((limit + 767) >> 8) * 21846) >> 16) << 6;
     if (slen >= limit) { preexit(); return; } reg f32 gmax = u32_as_f32(0xFF800000); reg f32 gsum = 0.0f; reg f32 acc[8]; unroll (i = 0..8) { acc[i] = 0.0f; } reg u32 lane8 = lane << 3;
     for (reg u32 s = 0; s < 12; s += 1) {

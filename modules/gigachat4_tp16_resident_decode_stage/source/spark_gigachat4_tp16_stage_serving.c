@@ -17,6 +17,18 @@
 #error "GIGACHAT4_VARIANT_HIDDEN, GIGACHAT4_VARIANT_LAYERS, GIGACHAT4_VARIANT_FULL_LAYERS and GIGACHAT4_VARIANT_RUNNER must select the model size"
 #endif
 
+static uint32_t Gc4Tp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_degree)
+{
+	if ( tp_degree <= 1u ) return rows;
+	const uint32_t heads = GIGACHAT4_VARIANT_HIDDEN == SPARK_GIGACHAT4_37B_HIDDEN ? SPARK_GIGACHAT4_37B_HEADS : SPARK_GIGACHAT4_708B_HEADS;
+	const uint32_t lh = heads / tp_degree, su = 4u * ((rows + tp_degree - 1u) / tp_degree), du = 2u * rows + 1u;
+	const uint64_t ub = (uint64_t)GIGACHAT4_VARIANT_HIDDEN * sizeof(uint16_t);
+	const uint32_t gu = (uint32_t)(((uint64_t)rows * lh * SPARK_GIGACHAT4_TP16_STAGE_KV_SLOT_BYTES + (uint64_t)rows * SPARK_GIGACHAT4_MODEL_INDEX_TOPK * 8u + ub - 1u) / ub);
+	const uint32_t pu = (uint32_t)(((uint64_t)rows * lh * (SPARK_GIGACHAT4_TP16_STAGE_LATENT + 2u) * sizeof(float) + ub - 1u) / ub);
+	const uint32_t m0 = gu > pu ? gu : pu, m1 = su > du ? su : du;
+	return m0 > m1 ? m0 : m1;
+}
+
 static void Gc4Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
 {
 	SparkStageKvInitCompressed(kv, tp_rank, tp_degree, SPARK_STAGE_KV_REGION_PAGE_MAJOR,
@@ -48,7 +60,7 @@ static const SparkStageServingModel GigaChat4Tp16StageServing =
 	.cache_block_token_count = SPARK_GIGACHAT4_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
 	.kv_layout = Gc4Tp16ServingKvLayout,
-	.collective_sequences = SparkStageCollectiveDoubleRows,
+	.collective_sequences = Gc4Tp16ServingCollectiveSequences,
 };
 
 SPARK_STAGE_SERVING_EXPORT(GigaChat4Tp16StageServing)

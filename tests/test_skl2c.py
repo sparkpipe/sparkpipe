@@ -6654,7 +6654,7 @@ kernel[32, 32] k_w8_peepholes(global u32* out, u32 x, f32 fx, f32 fy, f32 fz) {
     assert abs(got_f - ((2.5 * -1.5) + (2.5 * -1.5 + 0.75))) < 1e-5
 
     from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
-    ensure_skl2_embedded(DEFAULT_SKL2_HEADERS)
+    ensure_skl2_embedded([*DEFAULT_SKL2_HEADERS, "build/skl2_allreduce_embedded.h"])
     for tgt in (
         "build/libsparkpipe_core.a",
         "build/libsparkpipe_runtime.a",
@@ -6941,7 +6941,218 @@ kernel[32, 32] k_w8_peepholes(global u32* out, u32 x, f32 fx, f32 fy, f32 fz) {
         subprocess.run([str(probe_api_bin)], cwd=str(ROOT), check=True)
 
 
+def test_wave9_sass_speed_ernie55_serving_and_stage_regressions():
+    src = """
+kernel[32, 32] k_w9_peepholes(global u32* out, u32 x, u32 y) {
+    reg u64 p1 = ptr_add(out, 1, 0x80);
+    reg u64 p2 = ptr_add(p1, 1, 0x800000);
+    reg u32 a = ((x < 1u) ? x : 7u) * 5u;
+    reg u32 b = (y == 9u) ? y : 0u;
+    if (lane_id() == 0u) {
+        stg32(out, a ^ b);
+        stg32(p1, a);
+        stg32(p2, b);
+    }
+}
+"""
+    secs, _ = compile_src(src)
+    ins = dict(secs)[".text.k_w9_peepholes"]
+    imad_wides = [(lo >> 32) & 0xFFFFFFFF for lo, _ in ins if (lo & 0xFFFF) == 0x7825]
+    assert imad_wides == [0x800080], f"expected single folded IMAD_WIDE_I +0x800080, got {[hex(v) for v in imad_wides]}"
+    assert not any((lo & 0xFFFF) == 0x7824 for lo, _ in ins), "expected (x < 1 ? x : 7) * 5 to fold into SEL_I RZ, 35 without IMAD_I"
+    sels = [(((lo >> 24) & 0xFF), ((lo >> 32) & 0xFFFFFFFF)) for lo, _ in ins if (lo & 0xFFFF) == 0x7807]
+    assert sorted(sels) == [(255, 9), (255, 35)], f"expected both SEL_I arms to read RZ (255), got {sels}"
+    for xv, yv, ea, eb in ((0, 9, 0, 9), (1, 9, 35, 9), (42, 0, 35, 0), (0, 10, 0, 0)):
+        gw9 = bytearray(0x800100)
+        cbw9 = bytearray(0x400)
+        struct.pack_into("<QII", cbw9, 0x380, 0, xv, yv)
+        sim_sm121_lane(ins, 0, cbw9, gw9)
+        assert struct.unpack_from("<I", gw9, 0)[0] == (ea ^ eb)
+        assert struct.unpack_from("<I", gw9, 0x80)[0] == ea, (xv, yv, struct.unpack_from("<I", gw9, 0x80)[0], ea)
+        assert struct.unpack_from("<I", gw9, 0x800080)[0] == eb, (xv, yv, struct.unpack_from("<I", gw9, 0x800080)[0], eb)
+
+    from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
+    ensure_skl2_embedded([
+        *DEFAULT_SKL2_HEADERS,
+        "build/skl2_beam_embedded.h",
+        "build/skl2_ergo_embedded.h",
+        "build/skl2_muse_spark_embedded.h",
+    ])
+    for tgt in ("build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a"):
+        if not (ROOT / tgt).is_file():
+            subprocess.run(["make", "-j4", tgt], cwd=str(ROOT), check=True)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-wave9-") as td:
+        tdp = pathlib.Path(td).resolve()
+        probe_c = tdp / "probe_w9.c"
+        probe_bin = tdp / "probe_w9"
+        probe_c.write_text(
+            "#include <assert.h>\n"
+            "#include <stdio.h>\n"
+            "#include <string.h>\n"
+            '#include "sparkpipe/spark_tokenizer.h"\n'
+            '#include "inference/runner/stage_model_gpu.h"\n'
+            '#include "sparkpipe/spark_beam_tp16_stage_model.h"\n'
+            '#include "model-families/beam/source/beam_stage.h"\n'
+            '#include "sparkpipe/spark_ergo_tp16_stage_model.h"\n'
+            '#include "model-families/ergo/source/ergo_stage.h"\n'
+            '#include "sparkpipe/spark_muse_spark_tp16_stage_model.h"\n'
+            '#include "model-families/muse_spark/source/muse_spark_stage.h"\n'
+            '#include "sparkpipe/spark_stage_serving_adapter.h"\n'
+            '#define SparkStageServingAdapterInterface CapGc4Iface\n'
+            '#define SparkModelServingAdapterGetInterface GetGc4Iface\n'
+            '#define GIGACHAT4_CONTRACT_SHA256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n'
+            '#define GIGACHAT4_MODEL_REVISION "rev"\n'
+            '#define GIGACHAT4_WEIGHT_CODEC SPARK_WEIGHT_CODEC_FP8_E4M3\n'
+            '#define GIGACHAT4_ADAPTER_ID "gc4-37b"\n'
+            '#define GIGACHAT4_MODEL_ID "ai-forever/GigaChat4-37B"\n'
+            '#define GIGACHAT4_MODULE_TAG "gc4_37b"\n'
+            '#define GIGACHAT4_PROGRAM "gigachat4"\n'
+            '#define GIGACHAT4_VARIANT_HIDDEN SPARK_GIGACHAT4_37B_HIDDEN\n'
+            '#define GIGACHAT4_VARIANT_LAYERS SPARK_GIGACHAT4_37B_LAYERS\n'
+            '#define GIGACHAT4_VARIANT_FULL_LAYERS SPARK_GIGACHAT4_37B_FULL_LAYERS\n'
+            '#define GIGACHAT4_VARIANT_RUNNER SparkGigaChat437bTp16StageModel\n'
+            "static const SparkStageServingModel *g_cap_srv;\n"
+            "static const SparkModelServingAdapterInterface *CapGc4Iface(const SparkStageServingModel *m) { g_cap_srv = m; return 0; }\n"
+            '#include "modules/gigachat4_tp16_resident_decode_stage/source/spark_gigachat4_tp16_stage_serving.c"\n'
+            "#undef SparkModelServingAdapterGetInterface\n"
+            "#define SparkModelServingAdapterGetInterface GetM4Iface\n"
+            '#define MISTRAL4_1T_CONTRACT_SHA256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n'
+            '#define MISTRAL4_1T_MODEL_REVISION "rev"\n'
+            '#define MISTRAL4_1T_EXPERT_CODEC SPARK_WEIGHT_CODEC_NVFP4_E2M1\n'
+            '#define MISTRAL4_1T_ADAPTER_ID "m4-1t"\n'
+            '#define MISTRAL4_1T_MODEL_ID "mistralai/Mistral-4"\n'
+            '#define MISTRAL4_1T_MODULE_TAG "m4_1t"\n'
+            '#include "modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_serving.c"\n'
+            "#undef SparkModelServingAdapterGetInterface\n"
+            "#define SparkModelServingAdapterGetInterface GetGlmFullIface\n"
+            '#define GLM53_FULL_CONTRACT_SHA256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n'
+            '#define GLM53_FULL_MODEL_REVISION "rev"\n'
+            '#define GLM53_FULL_LINEAR_CODEC SPARK_WEIGHT_CODEC_FP8_E4M3\n'
+            '#define GLM53_FULL_EXPERT_CODEC SPARK_WEIGHT_CODEC_FP8_E4M3\n'
+            '#define GLM53_FULL_ADAPTER_ID "glm53-full"\n'
+            '#define GLM53_FULL_MODEL_ID "THUDM/GLM-5.3"\n'
+            '#define GLM53_FULL_MODULE_TAG "glm53_full"\n'
+            '#include "modules/glm53_full_tp16_resident_decode_stage/source/spark_glm53_full_tp16_stage_serving.c"\n'
+            "#undef SparkModelServingAdapterGetInterface\n"
+            "#define SparkModelServingAdapterGetInterface GetAxk2Iface\n"
+            '#define AXK2_CONTRACT_SHA256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n'
+            '#define AXK2_MODEL_REVISION "rev"\n'
+            '#include "modules/axk2_tp16_resident_decode_stage/source/spark_axk2_tp16_stage_serving.c"\n'
+            "#undef SparkModelServingAdapterGetInterface\n"
+            "#define SparkModelServingAdapterGetInterface GetKeyeIface\n"
+            '#define KEYE_VL_CONTRACT_SHA256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n'
+            '#include "modules/keye_vl_tp16_resident_decode_stage/source/spark_keye_vl_tp16_stage_serving.c"\n'
+            "static uint32_t g_last_seq = 999u, g_last_old = 999u;\n"
+            "static void RecRun(void *ctx, uint32_t idx, uint32_t seq_id, uint32_t row0, uint32_t cnt, uint32_t old_ctx) {\n"
+            "    (void)ctx; (void)idx; (void)row0; (void)cnt; g_last_seq = seq_id; g_last_old = old_ctx;\n"
+            "}\n"
+            "int main(int argc, char **argv) {\n"
+            "    assert(argc == 2);\n"
+            "    char tpath[512];\n"
+            "    snprintf(tpath, sizeof(tpath), \"%s/ernie55_w9.json\", argv[1]);\n"
+            "    FILE *f = fopen(tpath, \"wb\"); assert(f != 0);\n"
+            "    assert(fputs(\n"
+            "        \"{\\\"normalizer\\\":null,\\\"pre_tokenizer\\\":{\\\"type\\\":\\\"Sequence\\\",\\\"pretokenizers\\\":[\"\n"
+            "        \"{\\\"type\\\":\\\"Digits\\\",\\\"individual_digits\\\":false},\"\n"
+            "        \"{\\\"type\\\":\\\"Split\\\",\\\"pattern\\\":{\\\"Regex\\\":\\\"\\\\\\\\p{Nd}{1,510}(?=(?>\\\\\\\\p{Nd}{510})*(?:\\\\\\\\P{Nd}|$))|\\\\\\\\G\\\\\\\\p{Nd}{510}\\\"},\\\"behavior\\\":\\\"Isolated\\\",\\\"invert\\\":false},\"\n"
+            "        \"{\\\"type\\\":\\\"Split\\\",\\\"pattern\\\":{\\\"Regex\\\":\\\"\\\\\\\\A\\\\\\\\p{Nd}{1,2}(?=\\\\\\\\p{Nd}{3}+\\\\\\\\z)\\\"},\\\"behavior\\\":\\\"Isolated\\\",\\\"invert\\\":false},\"\n"
+            "        \"{\\\"type\\\":\\\"Split\\\",\\\"pattern\\\":{\\\"Regex\\\":\\\"\\\\\\\\A\\\\\\\\p{Nd}{3}|\\\\\\\\G\\\\\\\\p{Nd}{3}\\\"},\\\"behavior\\\":\\\"Isolated\\\",\\\"invert\\\":false},\"\n"
+            "        \"{\\\"type\\\":\\\"Split\\\",\\\"pattern\\\":{\\\"Regex\\\":\\\"[\\xE4\\xB8\\x80-\\xE9\\xBE\\xA5\\xE3\\x81\\x80-\\xE3\\x82\\x9F\\xE3\\x82\\xA0-\\xE3\\x83\\xBF]+\\\"},\\\"behavior\\\":\\\"Isolated\\\",\\\"invert\\\":false},\"\n"
+            "        \"{\\\"type\\\":\\\"Split\\\",\\\"pattern\\\":{\\\"Regex\\\":\\\"[!\\\\\\\"#$%&'()*+,\\\\\\\\-./:;<=>?@\\\\\\\\[\\\\\\\\\\\\\\\\\\\\\\\\]^_`{|}~][A-Za-z]+|[^\\\\r\\\\n\\\\\\\\p{L}\\\\\\\\p{P}\\\\\\\\p{S}]?[\\\\\\\\p{L}\\\\\\\\p{M}]+| ?[\\\\\\\\p{P}\\\\\\\\p{S}]+[\\\\r\\\\n]*|\\\\\\\\s*[\\\\r\\\\n]+|\\\\\\\\s+(?!\\\\\\\\S)|\\\\\\\\s+\\\"},\\\"behavior\\\":\\\"Isolated\\\",\\\"invert\\\":false},\"\n"
+            "        \"{\\\"type\\\":\\\"ByteLevel\\\",\\\"add_prefix_space\\\":false,\\\"trim_offsets\\\":true,\\\"use_regex\\\":false}]},\"\n"
+            "        \"\\\"added_tokens\\\":[],\\\"model\\\":{\\\"type\\\":\\\"BPE\\\",\\\"vocab\\\":{\\\"<unk>\\\":0,\\\"0\\\":1,\\\"1\\\":2},\\\"merges\\\":[]}}\", f) >= 0);\n"
+            "    assert(fclose(f) == 0);\n"
+            "    SparkTokenizer tok; SparkTokenizerReset(&tok);\n"
+            "    SparkTokenizerHuggingFaceJsonConfiguration cfg; memset(&cfg, 0, sizeof(cfg));\n"
+            "    cfg.abi_version = SPARK_TOKENIZER_ABI_VERSION;\n"
+            "    cfg.descriptor_bytes = SPARK_TOKENIZER_HF_JSON_CONFIGURATION_DESCRIPTOR_BYTES;\n"
+            "    cfg.tokenizer_json_path = tpath;\n"
+            "    assert(SparkTokenizerLoadHuggingFaceJson(&tok, &cfg) == SPARK_STATUS_OK);\n"
+            "    uint32_t ends[16], n = 0u;\n"
+            "    assert(SparkTokenizerSplitUtf8(&tok, \"100\\xC2\\xB2\", 5u, ends, 16u, &n) == SPARK_STATUS_OK);\n"
+            "    assert(n == 2u && ends[0] == 3u && ends[1] == 5u);\n"
+            "    assert(SparkTokenizerSplitUtf8(&tok, \"\\xC2\\xB2\" \"1000\", 6u, ends, 16u, &n) == SPARK_STATUS_OK);\n"
+            "    assert(n == 3u && ends[0] == 2u && ends[1] == 3u && ends[2] == 6u);\n"
+            "    assert(SparkTokenizerSplitUtf8(&tok, \"\\xE2\\x91\\xA0\\xE2\\x91\\xA1\\xE2\\x91\\xA2\\xE2\\x91\\xA3\", 12u, ends, 16u, &n) == SPARK_STATUS_OK);\n"
+            "    assert(n == 1u && ends[0] == 12u);\n"
+            "    assert(SparkTokenizerSplitUtf8(&tok, \"\\xF0\\x90\\xB5\\x80\\xF0\\x90\\xB5\\x81\\xF0\\x90\\xB5\\x82\\xF0\\x90\\xB5\\x83\", 16u, ends, 16u, &n) == SPARK_STATUS_OK);\n"
+            "    assert(n == 2u && ends[0] == 4u && ends[1] == 16u);\n"
+            "    SparkTokenizerDestroy(&tok);\n"
+            "\n"
+            "    (void)GetGc4Iface(); assert(g_cap_srv->collective_sequences(1u, 16u) >= 4u && g_cap_srv->collective_sequences(256u, 16u) >= 935u);\n"
+            "    (void)GetM4Iface(); assert(g_cap_srv->cache_checkpoint_token_count == 16384u && g_cap_srv->collective_sequences(256u, 16u) >= 512u);\n"
+            "    (void)GetGlmFullIface(); assert(g_cap_srv->cache_checkpoint_token_count == 16384u && g_cap_srv->collective_sequences(1u, 16u) >= 16u && g_cap_srv->collective_sequences(256u, 16u) >= 512u);\n"
+            "    (void)GetAxk2Iface(); assert(g_cap_srv->cache_checkpoint_token_count == 16384u && g_cap_srv->collective_sequences(1u, 16u) >= 16u && g_cap_srv->collective_sequences(256u, 16u) >= 512u);\n"
+            "    (void)GetKeyeIface(); assert(g_cap_srv->cache_checkpoint_token_count == 16384u);\n"
+            "\n"
+            "    uint32_t hseq[3] = { 7u, 7u, 7u }, hpos_bad[3] = { 10u, 12u, 13u }, hpos_ok[3] = { 10u, 11u, 12u }, rc = 0u;\n"
+            "    SparkStageRunnerStep stp; memset(&stp, 0, sizeof(stp));\n"
+            "    stp.rows = 3u; stp.sequences = 1u; stp.gather_context = 13u; stp.host_sequence_of_row = hseq; stp.host_positions = hpos_bad;\n"
+            "    assert(!CudaStageScanPrefillRunsC(&stp, 64u, &rc, RecRun, 0));\n"
+            "    stp.host_positions = hpos_ok;\n"
+            "    assert(CudaStageScanPrefillRunsC(&stp, 64u, &rc, RecRun, 0) && rc == 1u && g_last_seq == 7u && g_last_old == 10u);\n"
+            "\n"
+            "    BeamState bs, bl; memset(&bs, 0, sizeof(bs)); memset(&bl, 0, sizeof(bl));\n"
+            "    assert(SparkGpuMalloc((void **)&bs.rope_turns, sizeof(bs.rope_host)) == SPARK_GPU_SUCCESS);\n"
+            "    assert(BeamArrange(&bs) == SPARK_STATUS_OK && BeamUpload(&bs) == SPARK_STATUS_OK && bs.rope_uploaded == 1u);\n"
+            "    BeamLaneSharedCopy(&bl, &bs); assert(bl.rope_uploaded == 1u);\n"
+            "    (void)SparkGpuFree(bs.rope_turns);\n"
+            "\n"
+            "    ErgoState es, el; memset(&es, 0, sizeof(es)); memset(&el, 0, sizeof(el));\n"
+            "    assert(SparkGpuMalloc((void **)&es.rope_turns, sizeof(es.rope_host)) == SPARK_GPU_SUCCESS);\n"
+            "    assert(ErgoArrange(&es) == SPARK_STATUS_OK && ErgoUpload(&es) == SPARK_STATUS_OK && es.rope_uploaded == 1u);\n"
+            "    ErgoLaneSharedCopy(&el, &es); assert(el.rope_uploaded == 1u);\n"
+            "    (void)SparkGpuFree(es.rope_turns);\n"
+            "\n"
+            "    MuseSparkState ms, ml; memset(&ms, 0, sizeof(ms)); memset(&ml, 0, sizeof(ml));\n"
+            "    ms.pack_state.base.max_rows = 4u; ms.pack_state.base.tp_degree = 16u;\n"
+            "    assert(SparkGpuMalloc((void **)&ms.inv_freq, sizeof(ms.inv_freq_host)) == SPARK_GPU_SUCCESS);\n"
+            "    assert(SparkGpuMalloc((void **)&ms.ones_f32, 4u * MS_TOP_K * sizeof(float)) == SPARK_GPU_SUCCESS);\n"
+            "    assert(MsArrangeFn(&ms) == SPARK_STATUS_OK && MsUploadFn(&ms) == SPARK_STATUS_OK && ms.tables_uploaded == 1u);\n"
+            "    MsLaneSharedCopy(&ml, &ms); assert(ml.tables_uploaded == 1u);\n"
+            "    (void)SparkGpuFree(ms.inv_freq); (void)SparkGpuFree(ms.ones_f32);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+                "-DLM_GPU_LAUNCH_ACTIVE", "-DSPARKPIPE_SKL2_HOST_LAUNCH",
+                f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'build'}",
+                f"-I{ROOT / 'tests' / 'cuda_stub'}", f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+                f"-I{ROOT / 'model-families' / 'beam' / 'include'}", f"-I{ROOT / 'model-families' / 'ergo' / 'include'}",
+                f"-I{ROOT / 'model-families' / 'muse_spark' / 'include'}",
+                f"-I{ROOT / 'modules' / 'beam_tp16_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'modules' / 'ergo_tp16_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'modules' / 'muse_spark_tp16_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'model-families' / 'gigachat4' / 'include'}", f"-I{ROOT / 'model-families' / 'mistral4' / 'include'}",
+                f"-I{ROOT / 'model-families' / 'glm52' / 'include'}", f"-I{ROOT / 'model-families' / 'keye_vl' / 'include'}",
+                f"-I{ROOT / 'modules' / 'gigachat4_tp16_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'modules' / 'mistral4_tp16_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'modules' / 'glm53_full_tp16_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'modules' / 'axk2_tp16_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'modules' / 'keye_vl_tp16_resident_decode_stage' / 'include'}",
+                str(probe_c),
+                str(ROOT / "text" / "tokenizer_test_shim.c") if (ROOT / "text" / "tokenizer_test_shim.c").is_file() else str(ROOT / "runtime" / "device" / "device.c"),
+                *([] if not (ROOT / "text" / "tokenizer_test_shim.c").is_file() else [str(ROOT / "runtime" / "device" / "device.c")]),
+                str(ROOT / "runtime" / "device" / "program.c"),
+                str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+                str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+                str(ROOT / "build" / "libsparkpipe_model_common.a"),
+                str(ROOT / "build" / "libsparkpipe_runtime.a"),
+                str(ROOT / "build" / "libsparkpipe_core.a"),
+                "-ldl", "-lm", "-o", str(probe_bin),
+            ],
+            cwd=str(ROOT), check=True,
+        )
+        subprocess.run([str(probe_bin), str(tdp)], cwd=str(ROOT), check=True)
+
+
 def main():
+    test_wave9_sass_speed_ernie55_serving_and_stage_regressions()
     test_wave8_sass_dedup_prmt_shf_and_issue_regressions()
     test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_regressions = test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_window_regressions
     test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_regressions()

@@ -544,6 +544,15 @@ static inline SparkStatus ErgoArrange(void *model)
 	return SPARK_STATUS_OK;
 }
 
+static inline SparkStatus ErgoUpload(void *model)
+{
+	ErgoState *s = (ErgoState *)model;
+	if ( SparkGpuMemcpy(s->rope_turns, s->rope_host, sizeof(s->rope_host), SPARK_GPU_COPY_HOST_TO_DEVICE) != SPARK_GPU_SUCCESS )
+		SPARK_FAIL(SPARK_STATUS_IO_ERROR);
+	s->rope_uploaded = 1u;
+	return SPARK_STATUS_OK;
+}
+
 static inline uint32_t ErgoReportFields(const void *model, CudaStageReportField *fields)
 {
 	const ErgoState *s = (const ErgoState *)model;
@@ -575,7 +584,7 @@ static const SparkGpuStageSpec kErgoSpec = {
 	ERGO_TAG, ERGO_REPORT_TAG, 0, ERGO_TP, ERGO_HIDDEN, ERGO_VOCAB, ERGO_LAYERS, ERGO_EPSILON,
 	ERGO_PACK_ALIGNMENT, 1u, 1u, (uint32_t)sizeof(ErgoState), SPARK_STATUS_UNSUPPORTED, kErgoKv, 2u,
 	ErgoAccepts, 0, ErgoConfigCheck, ErgoShapeFn, ErgoPlan, ErgoHead, ErgoGlobalTensors, ErgoLayerTensors, 0, ErgoBindRefusal,
-	ErgoArrange, 0, 0, 0, ErgoReportFields, 0, 0, ErgoLaneSharedCopy, 0, 0
+	ErgoArrange, ErgoUpload, 0, 0, ErgoReportFields, 0, 0, ErgoLaneSharedCopy, 0, 0
 };
 
 static inline SparkStatus ErgoOpen(const SparkStageRunnerModelOpen *request, void **model, SparkStageRunnerModelGeometry *geometry)
