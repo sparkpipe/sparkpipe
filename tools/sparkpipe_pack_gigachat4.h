@@ -370,9 +370,9 @@ static int SpCmdPackGigaChat4(int argc, char **argv)
         else { fprintf(stderr, "sparkpipe_pack pack-gigachat4: unexpected argument %s\n", argv[i]); return 2; }
     }
     if (!aok || source_dir == 0 || out_dir == 0 || !SpIsSafeName(pack_name) ||
-        (tp != 16u && tp != 1u) || only_rank >= (int32_t)tp)
+        (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || only_rank >= (int32_t)tp)
     {
-        fprintf(stderr, "usage: sparkpipe_pack pack-gigachat4 --source <dir> --out <dir> [--tp 16] [--rank R] [--name gigachat4]\n");
+        fprintf(stderr, "usage: sparkpipe_pack pack-gigachat4 --source <dir> --out <dir> [--tp 1|2|4|8|16] [--rank R] [--name gigachat4]\n");
         return 2;
     }
     if (!SpGc4ParseConfig(source_dir, &c)) return 1;

@@ -1,6 +1,10 @@
 #include "sparkpipe/spark_gigachat4_tp16_stage_model.h"
 #include "gigachat4_stage.h"
 
+#ifndef GIGACHAT4_TP_DEGREE
+#error "GIGACHAT4_TP_DEGREE must name the rank count of this build"
+#endif
+
 static const Gc4Variant kGc4Var37b = {
 	SPARK_GIGACHAT4_37B_HIDDEN, SPARK_GIGACHAT4_37B_LAYERS, SPARK_GIGACHAT4_37B_FULL_LAYERS,
 	SPARK_GIGACHAT4_37B_GDN_LAYERS, SPARK_GIGACHAT4_37B_DENSE_LAYERS, SPARK_GIGACHAT4_37B_DENSE_INTER,
@@ -28,14 +32,14 @@ static const CudaStageKvViewDesc kGc4Kv708b[2] = {
 };
 
 static const SparkGpuStageSpec kGc4Spec37b = {
-	"sparkpipe_gigachat4_37b", "GC4-37B-STATE", &kGc4Var37b, GC4_TP, SPARK_GIGACHAT4_37B_HIDDEN, GC4_VOCAB, SPARK_GIGACHAT4_37B_LAYERS, GC4_EPS,
+	"sparkpipe_gigachat4_37b", "GC4-37B-STATE", &kGc4Var37b, GIGACHAT4_TP_DEGREE, SPARK_GIGACHAT4_37B_HIDDEN, GC4_VOCAB, SPARK_GIGACHAT4_37B_LAYERS, GC4_EPS,
 	SPARK_NAMED_PACK_ALIGNMENT, 1u, 1u, (uint32_t)sizeof(Gc4State), SPARK_STATUS_UNSUPPORTED, kGc4Kv37b, 2u,
 	Gc4Accepts, Gc4Prepare, Gc4ConfigCheck, Gc4ShapeFn, Gc4Plan, Gc4Head, Gc4GlobalTensors, Gc4LayerTensors, 0, Gc4BindRefusal,
 	Gc4Arrange, 0, 0, Gc4RecurrentParts, Gc4ReportFields, 0, 0, Gc4LaneSharedCopy, 0, 0
 };
 
 static const SparkGpuStageSpec kGc4Spec708b = {
-	"sparkpipe_gigachat4_708b", "GC4-708B-STATE", &kGc4Var708b, GC4_TP, SPARK_GIGACHAT4_708B_HIDDEN, GC4_VOCAB, SPARK_GIGACHAT4_708B_LAYERS, GC4_EPS,
+	"sparkpipe_gigachat4_708b", "GC4-708B-STATE", &kGc4Var708b, GIGACHAT4_TP_DEGREE, SPARK_GIGACHAT4_708B_HIDDEN, GC4_VOCAB, SPARK_GIGACHAT4_708B_LAYERS, GC4_EPS,
 	SPARK_NAMED_PACK_ALIGNMENT, 1u, 1u, (uint32_t)sizeof(Gc4State), SPARK_STATUS_UNSUPPORTED, kGc4Kv708b, 2u,
 	Gc4Accepts, Gc4Prepare, Gc4ConfigCheck, Gc4ShapeFn, Gc4Plan, Gc4Head, Gc4GlobalTensors, Gc4LayerTensors, 0, Gc4BindRefusal,
 	Gc4Arrange, 0, 0, Gc4RecurrentParts, Gc4ReportFields, 0, 0, Gc4LaneSharedCopy, 0, 0

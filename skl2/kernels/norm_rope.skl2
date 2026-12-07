@@ -501,7 +501,7 @@ macro glm52_proj_source(col, total, tp_deg, out_rk, out_off) {
 }
 macro glm52_proj_norm_body(gathered, norm_w, row, rows, tp_deg, width, col_off, total, norm_d, eps, round_first, tid, wid, lane, s_red, out_staged, out_v) {
     reg u32 idx = tid << 3; out_staged = pack_u32x4(0, 0, 0, 0); reg f32 sq = 0.0f;
-    if (idx < total) { reg u32 rk = 0; reg u32 off = 0; glm52_proj_source(idx, total, tp_deg, rk, off); out_staged = ldg128_stream(ptr_add(gathered, ((rk * rows + row) * width + col_off + off) >> 3, 16)); if (idx < norm_d) { bf16x8_sumsq(out_staged, sq); } }
+    if (idx < total) { reg u32 rk = 0; reg u32 off = 0; glm52_proj_source(idx, total, tp_deg, rk, off); out_staged = ldg128_stream(ptr_add(gathered, (mul_wide_u32(rk * rows + row, width) + u32_to_u64(col_off + off)) >> 3, 16)); if (idx < norm_d) { bf16x8_sumsq(out_staged, sq); } }
     reg f32 sum_sq = 0.0f; reg f32 sc = 0.0f; block_reduce_sum_exact(sq, s_red, wid, lane, sum_sq); rsqrt_exact_div(sum_sq, u32_to_f32(norm_d), eps, sc); out_v = out_staged;
     if (idx < norm_d) { if (round_first != 0) { bf16x8_scale_weight(0, 1, 0, out_v, norm_w, tid, sc); } else { bf16x8_scale_weight(0, 0, 0, out_v, norm_w, tid, sc); } }
 }
@@ -926,9 +926,10 @@ macro hy4f_rope_pair(bits, pos_f, pair, dummy_ptr, log2_theta, out_bits) {
 @pdl @concept(norm_rope) kernel[32, 48] hy4_flash_extract_rope_32(global u16* q_bf16, global u16* out_bf16, global u32* positions, u32 rows, u32 rank_heads, u32 qk_dim, u32 nope, u32 slot, u32 latent, f32 log2_theta) {
     acqbulk(); reg u32 row = ctaid_x(); reg u32 head = ctaid_y(); reg u32 lane = lane_id();
     if (row >= rows || head >= rank_heads) { preexit(); return; }
-    reg u32 idx = row * rank_heads + head; reg u32 pv = ldg32_stream(ptr_add(q_bf16, idx * qk_dim + nope + (lane << 1), 2));
-    reg u32 ro = 0; hy4f_rope_pair(pv, u32_to_f32(ldg32_persist(ptr_add(positions, row, 4))), lane, q_bf16, log2_theta, ro);
-    stg32(ptr_add(out_bf16, idx * slot + latent + (lane << 1), 2), ro); preexit();
+    reg u32 idx = row * rank_heads + head; reg u32 pv = ldg32_stream(ptr_add(q_bf16, mul_wide_u32(idx, qk_dim) + u32_to_u64(nope + (lane << 1)), 2));
+    reg u32 pos_u = ldg32_persist(ptr_add(positions, row, 4)); reg u32 ro = pv;
+    if (pos_u != 0xFFFFFFFF) { hy4f_rope_pair(pv, u32_to_f32(pos_u), lane, q_bf16, log2_theta, ro); }
+    stg32(ptr_add(out_bf16, mul_wide_u32(idx, slot) + u32_to_u64(latent + (lane << 1)), 2), ro); preexit();
 }
 @pdl @concept(norm_rope) kernel[128, 96] hy4_flash_index_pool_group_128(global f32* key_val, global f32* key_gate, global f32* intra_ape, global f32* key_norm, global u32* positions, global u32* store_positions, global u32* seq_of_row, blob[56, 8] tok_view, blob[56, 8] grp_view, f32 norm_eps, f32 log2_theta) {
     shared f32 s_tok[512]; shared f32 red[4]; shared u32 s_gk[64]; acqbulk();

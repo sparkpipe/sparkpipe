@@ -1,8 +1,8 @@
 #include "sparkpipe/spark_mimo26_pro_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef MIMO26_PRO_TP16_CONTRACT_SHA256
-#error "MIMO26_PRO_TP16_CONTRACT_SHA256 must identify the model contract"
+#if !defined(MIMO26_PRO_TP16_CONTRACT_SHA256) || !defined(MIMO26_PRO_TP_DEGREE) || !defined(MIMO26_PRO_ADAPTER_ID) || !defined(MIMO26_PRO_MODULE_TAG)
+#error "MIMO26_PRO_TP16_CONTRACT_SHA256, MIMO26_PRO_TP_DEGREE, MIMO26_PRO_ADAPTER_ID and MIMO26_PRO_MODULE_TAG must identify this build"
 #endif
 
 static void Mimo26ProTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
@@ -24,14 +24,14 @@ static uint32_t Mimo26ProTp16ServingCollectiveSequences(uint32_t rows, uint32_t 
 
 static const SparkStageServingModel Mimo26ProTp16StageServing =
 {
-	.adapter_id = "mimo26_pro-tp16",
+	.adapter_id = MIMO26_PRO_ADAPTER_ID,
 	.model_id = "XiaomiMiMo/MiMo-V2.6-Pro-RL",
 	.model_revision = "54b10491b1811c76aa9681a9d0ff872396a4064c",
 	.program = "mimo26_pro",
 	.contract_sha256 = MIMO26_PRO_TP16_CONTRACT_SHA256,
-	.module_tag = "mimo26_pro_tp16_stage",
+	.module_tag = MIMO26_PRO_MODULE_TAG,
 	.runner_model = SparkMimo26ProTp16StageModel,
-	.tp_degree = SPARK_MIMO26_PRO_TP16_STAGE_TP_DEGREE,
+	.tp_degree = MIMO26_PRO_TP_DEGREE,
 	.layer_count = SPARK_MIMO26_PRO_TP16_STAGE_LAYERS,
 	.hidden = SPARK_MIMO26_PRO_TP16_STAGE_HIDDEN,
 	.linear_weight_codec = SPARK_WEIGHT_CODEC_FP8_E4M3,
@@ -39,7 +39,7 @@ static const SparkStageServingModel Mimo26ProTp16StageServing =
 	.max_rows = 2048u,
 	.verify_rows = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE,
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
-	.tree_slot_grain = SPARK_MIMO26_PRO_TP16_STAGE_TP_DEGREE,
+	.tree_slot_grain = MIMO26_PRO_TP_DEGREE,
 	.cache_block_token_count = SPARK_MIMO26_PRO_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
 	.kv_layout = Mimo26ProTp16ServingKvLayout,
