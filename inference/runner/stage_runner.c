@@ -2027,7 +2027,12 @@ static void StageRunnerModelStep(const SparkStageRunnerState *state, const Spark
 	in->gather_context = (d->flags & (SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL | SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY)) != 0u && d->active_sequence_count == 1u ? d->gather_context : 0u;
 	in->gather_sequence = in->gather_context != 0u ? d->gather_sequence : 0u;
 	in->rows = rows; in->sequences = d->active_sequence_count; in->commit = (d->flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY) != 0u ? 0u : 1u;
-	in->context = state->max_context; in->multiprocessors = state->multiprocessors; in->last_rows_only = state->head_last_rows;
+	uint32_t ctx = state->max_context;
+	if ( state->geometry.sparse_context_threshold != 0u && state->geometry.sparse_context_threshold < state->max_context && d->host_positions != 0 && rows != 0u ) {
+		uint64_t mp = 0u, cs = d->chain_steps > 1u ? d->chain_steps : 1u;
+		for ( uint32_t r = 0u; r < rows; ++r ) { if ( (uint64_t)d->host_positions[r] + cs > mp ) mp = (uint64_t)d->host_positions[r] + cs; if ( d->tree != 0u && d->host_slots != 0 && (uint64_t)d->host_slots[r] + 1u > mp ) mp = (uint64_t)d->host_slots[r] + 1u; }
+		if ( mp <= state->geometry.sparse_context_threshold ) ctx = state->geometry.sparse_context_threshold; }
+	in->context = ctx; in->multiprocessors = state->multiprocessors; in->last_rows_only = state->head_last_rows;
 	in->every_row_hidden = runner->owns_final_head == 0u || state->tap_final_entry != UINT32_MAX ? 1u : 0u;
 	in->token_ids = state->token_ids_device; in->host_positions = d->host_positions; in->host_sequence_of_row = d->host_sequence_of_row;
 	in->host_state_target = d->host_state_target; in->tree = d->tree; in->slots = d->tree != 0u ? d->slots : d->positions;

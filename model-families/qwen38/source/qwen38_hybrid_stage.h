@@ -490,7 +490,7 @@ static inline SparkStatus QwenAttention(QwenHybridState *state, const QwenHybrid
 	QwenScanCtx sctx = { &plan, view->shard.grain, deg, 0u, 0u, 0u, 0u };
 	const bool plan_ok = prefill && uniform_kvh && c->head_dim == 256u && (c->heads % c->kv_heads) == 0u && CudaStageScanPrefillRunsC(step, QH_PREFILL_MAX_SEQS, &plan.count, QwenScanRun, &sctx);
 	const uint32_t idx_blocks = QwenIndexBlocks(c);
-	const bool host_dense = indexer && plan_ok && sctx.max_seq_total_ctx != 0u && (sctx.max_seq_total_ctx / c->index_ratio) <= idx_blocks;
+	const bool host_dense = indexer && ((plan_ok && sctx.max_seq_total_ctx != 0u && (sctx.max_seq_total_ctx / c->index_ratio) <= idx_blocks) || (step->context != 0u && (step->context / c->index_ratio) <= idx_blocks));
 	const uint64_t ubytes = (uint64_t)c->hidden * 2u, cap_b = (uint64_t)deg * state->record_stride * 4u;
 	const uint32_t a2a_u = (deg > 1u && plan.total_prior != 0u) ? (uint32_t)(((uint64_t)plan.total_peer * local_kvh * (2u * c->head_dim) * 2u + ubytes - 1u) / ubytes) : 0u;
 	const uint64_t a2a_st = (uint64_t)a2a_u * ubytes, kv_cur_b = (uint64_t)local_kvh * rows * (2u * c->head_dim) * 2u, prior_b = (uint64_t)local_kvh * plan.total_prior * (2u * c->head_dim) * 2u;
@@ -1220,7 +1220,7 @@ static inline SparkStatus QwenHeadFn(void *m, SparkStageRunnerModelGeometry *g)
 {
 	QwenHybridState *s = (QwenHybridState *)m;
 	const QwenHybridConfig *c = QwenCfg(s);
-	g->tree_verify = QwenTreeVerify(c) ? 1u : 0u; g->graph_ignores_gather = 0u; g->head_prenormed = QwenIsHyper(c) ? 1u : 0u;
+	g->tree_verify = QwenTreeVerify(c) ? 1u : 0u; g->graph_ignores_gather = 0u; g->head_prenormed = QwenIsHyper(c) ? 1u : 0u; g->sparse_context_threshold = QwenIsIndexer(c) ? c->index_budget : 0u;
 	return CudaStageHeadRangesC(c->tag, &s->pack.pack, g, false, QwenIsHyper(c));
 }
 
