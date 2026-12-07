@@ -10,8 +10,8 @@
 #ifndef GIGACHAT4_WEIGHT_CODEC
 #error "GIGACHAT4_WEIGHT_CODEC must name the linear and expert weight codec of the packs this build serves"
 #endif
-#if !defined(GIGACHAT4_ADAPTER_ID) || !defined(GIGACHAT4_MODEL_ID) || !defined(GIGACHAT4_MODULE_TAG) || !defined(GIGACHAT4_PROGRAM)
-#error "GIGACHAT4_ADAPTER_ID, GIGACHAT4_MODEL_ID, GIGACHAT4_MODULE_TAG and GIGACHAT4_PROGRAM must name this build"
+#if !defined(GIGACHAT4_ADAPTER_ID) || !defined(GIGACHAT4_MODEL_ID) || !defined(GIGACHAT4_MODULE_TAG) || !defined(GIGACHAT4_PROGRAM) || !defined(GIGACHAT4_TP_DEGREE)
+#error "GIGACHAT4_ADAPTER_ID, GIGACHAT4_MODEL_ID, GIGACHAT4_MODULE_TAG, GIGACHAT4_PROGRAM and GIGACHAT4_TP_DEGREE must name this build"
 #endif
 #if !defined(GIGACHAT4_VARIANT_HIDDEN) || !defined(GIGACHAT4_VARIANT_LAYERS) || !defined(GIGACHAT4_VARIANT_FULL_LAYERS) || !defined(GIGACHAT4_VARIANT_RUNNER)
 #error "GIGACHAT4_VARIANT_HIDDEN, GIGACHAT4_VARIANT_LAYERS, GIGACHAT4_VARIANT_FULL_LAYERS and GIGACHAT4_VARIANT_RUNNER must select the model size"
@@ -48,7 +48,7 @@ static const SparkStageServingModel GigaChat4Tp16StageServing =
 	.contract_sha256 = GIGACHAT4_CONTRACT_SHA256,
 	.module_tag = GIGACHAT4_MODULE_TAG,
 	.runner_model = GIGACHAT4_VARIANT_RUNNER,
-	.tp_degree = SPARK_GIGACHAT4_TP16_STAGE_TP_DEGREE,
+	.tp_degree = GIGACHAT4_TP_DEGREE,
 	.layer_count = GIGACHAT4_VARIANT_LAYERS,
 	.hidden = GIGACHAT4_VARIANT_HIDDEN,
 	.linear_weight_codec = GIGACHAT4_WEIGHT_CODEC,

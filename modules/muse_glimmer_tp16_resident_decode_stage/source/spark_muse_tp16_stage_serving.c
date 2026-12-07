@@ -1,8 +1,8 @@
 #include "sparkpipe/spark_muse_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef MUSE_TP16_CONTRACT_SHA256
-#error "MUSE_TP16_CONTRACT_SHA256 must identify the model contract"
+#if !defined(MUSE_TP16_CONTRACT_SHA256) || !defined(MUSE_TP_DEGREE) || !defined(MUSE_ADAPTER_ID) || !defined(MUSE_MODULE_TAG)
+#error "MUSE_TP16_CONTRACT_SHA256, MUSE_TP_DEGREE, MUSE_ADAPTER_ID and MUSE_MODULE_TAG must identify this build"
 #endif
 
 static void MuseTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
@@ -21,14 +21,14 @@ static uint32_t MuseTp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_de
 
 static const SparkStageServingModel MuseTp16StageServing =
 {
-	.adapter_id = "muse_glimmer-tp16",
+	.adapter_id = MUSE_ADAPTER_ID,
 	.model_id = "meta-models/Muse-Glimmer-30B",
-	.model_revision = "muse_glimmer-tp16",
+	.model_revision = MUSE_ADAPTER_ID,
 	.program = "muse_glimmer",
 	.contract_sha256 = MUSE_TP16_CONTRACT_SHA256,
-	.module_tag = "muse_glimmer_stage",
+	.module_tag = MUSE_MODULE_TAG,
 	.runner_model = SparkMuseTp16StageModel,
-	.tp_degree = SPARK_MUSE_TP16_STAGE_TP_DEGREE,
+	.tp_degree = MUSE_TP_DEGREE,
 	.layer_count = SPARK_MUSE_TP16_STAGE_LAYERS,
 	.hidden = SPARK_MUSE_TP16_STAGE_HIDDEN,
 	.linear_weight_codec = SPARK_WEIGHT_CODEC_BF16,
@@ -36,7 +36,7 @@ static const SparkStageServingModel MuseTp16StageServing =
 	.max_rows = 2048u,
 	.verify_rows = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE,
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
-	.tree_slot_grain = SPARK_MUSE_TP16_STAGE_TP_DEGREE,
+	.tree_slot_grain = MUSE_TP_DEGREE,
 	.cache_block_token_count = SPARK_MUSE_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
 	.kv_layout = MuseTp16ServingKvLayout,

@@ -98,7 +98,7 @@ typedef struct HyLayer
 typedef struct HyState
 {
 	CudaStagePackStateC pack;
-	uint32_t ffn_rows, shared_rows, expert_first, context_capacity, local_capacity, bitmap_words, indexing_units_max, engram_pad_compressed;
+	uint32_t ffn_rows, shared_rows, expert_first, context_capacity, local_capacity, bitmap_words, indexing_units_max, collective_capacity, engram_pad_compressed;
 	uint32_t engram_table_rows[4];
 	uint64_t partial_stride;
 	HyLayer layers[HY_MAX_LAYERS];
@@ -374,8 +374,8 @@ static inline SparkStatus HyAttention(HyState *state, const HyFrame *frame, cons
 	const uint64_t kv_rank_stride = (uint64_t)kv_pack_units * unit_bytes;
 	const uint32_t select_slice = (rows + degree - 1u) / degree;
 	const uint32_t idx_keep = gather_ctx != 0u ? (SparkKvShardGatherKeys(view->shard, gather_ctx) < g->index_topk ? SparkKvShardGatherKeys(view->shard, gather_ctx) : g->index_topk) : 0u;
-	const bool use_kv_gather = prefill_unified && gather_ctx >= rows && kv_pack_units <= state->indexing_units_max && kv_rank_stride <= send_cap_bytes &&
-		(host_dense || is_swa || (uint64_t)degree * select_slice * idx_keep * LM_INDEX_SHARD_CANDIDATE_BYTES <= send_cap_bytes);
+	const bool use_kv_gather = prefill_unified && gather_ctx >= rows && kv_pack_units <= state->indexing_units_max && (state->collective_capacity == 0u || kv_pack_units <= state->collective_capacity) &&
+		kv_rank_stride <= send_cap_bytes && (host_dense || is_swa || (uint64_t)degree * select_slice * idx_keep * LM_INDEX_SHARD_CANDIDATE_BYTES <= send_cap_bytes);
 	const uint32_t *store_pos = step->tree != 0u ? step->slots : step->positions;
 	CudaStageRowState(base, index, SPARK_STAGE_RUNNER_ROW_STATE_READ);
 	if ( Hy4Skl2_hy4_kv_prep_store_256(rows, 1u, 1u, 0u, 1u, stream, state->kv, layer->kv_norm, step->positions, store_pos, step->sequence_of_row, view, (uint32_t)(use_kv_gather ? 1u : 0u), g->epsilon, log2_theta) != SPARK_GPU_SUCCESS )
@@ -924,7 +924,12 @@ static inline SparkStatus HyShapeFn(void *model)
 
 static inline uint32_t HyAccepts(const SparkStageRunnerConfiguration *conf) { return conf->kv_pages_per_sequence != 0u ? 1u : 0u; }
 static inline SparkStatus HyPrepare(void *model, const SparkStageRunnerConfiguration *conf)
-{ ((HyState *)model)->context_capacity = conf->kv_pages_per_sequence * HyCfg((const HyState *)model)->page_slots; return SPARK_STATUS_OK; }
+{
+	HyState *s = (HyState *)model;
+	s->context_capacity = conf->kv_pages_per_sequence * HyCfg(s)->page_slots;
+	s->collective_capacity = conf->device_collective != 0 ? conf->device_collective->max_active_sequence_count : 0u;
+	return SPARK_STATUS_OK;
+}
 
 static inline SparkStatus HyConfigCheck(void *model, const SparkStageRunnerConfiguration *conf)
 {

@@ -334,10 +334,10 @@ static int SpCmdPackBeam(int argc, char **argv)
         fprintf(stderr, "sparkpipe_pack pack-beam: unsupported --dtype '%s' (expected bf16 or fp8)\n", dtype);
         return 2;
     }
-    if (!aok || !source_dir || !out_dir || (tp != 16u && tp != 1u) || !SpIsSafeName(pack_name) ||
+    if (!aok || !source_dir || !out_dir || (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || !SpIsSafeName(pack_name) ||
         single_rank >= (int32_t)tp)
     {
-        fprintf(stderr, "usage: sparkpipe_pack pack-beam --source <dir> --out <dir> [--tp 16|1] [--rank R] [--dtype bf16|fp8] [--name <prefix>]\n");
+        fprintf(stderr, "usage: sparkpipe_pack pack-beam --source <dir> --out <dir> [--tp 1|2|4|8|16] [--rank R] [--dtype bf16|fp8] [--name <prefix>]\n");
         return 2;
     }
     if (!SpBeamParseConfig(source_dir, &cfg))

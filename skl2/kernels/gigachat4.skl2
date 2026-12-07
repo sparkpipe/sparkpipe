@@ -217,7 +217,7 @@ macro gc4_kv_slot_write(srow, slot, kv_norm, kv_gu, kv_gd, inv_freq, pos_f, eps,
 
 @pdl @concept(norm_rope) kernel[32, 48] gc4_prefill_extract_rope_32(global u32* q_bf16, global u32* out_bf16, global u32* positions, global f32* inv_freq, u32 rows, u32 heads, u32 q_stride, u32 q_off, u32 out_stride, u32 out_off) {
     acqbulk(); reg u32 r = ctaid_x(); reg u32 h = ctaid_y(); reg u32 lane = lane_id();
-    if (r < rows && h < heads) { reg u32 pv = ldg32_stream(ptr_add(q_bf16, (r * heads + h) * q_stride + q_off + (lane << 1), 2)); reg f32 lo = 0.0f; reg f32 hi = 0.0f; gc4_rope_pair(bf16_lo(pv), bf16_hi(pv), u32_to_f32(ldg32_persist(ptr_add(positions, r, 4))), inv_freq, lane, lo, hi); stg32(ptr_add(out_bf16, (r * heads + h) * out_stride + out_off + (lane << 1), 2), pack_bf16x2(lo, hi)); } preexit(); }
+    if (r < rows && h < heads) { reg u32 idx = r * heads + h; reg u32 pv = ldg32_stream(ptr_add(q_bf16, mul_wide_u32(idx, q_stride) + u32_to_u64(q_off + (lane << 1)), 2)); reg u32 pos_u = ldg32_persist(ptr_add(positions, r, 4)); reg u32 ro = pv; if (pos_u != 0xFFFFFFFF) { reg f32 lo = 0.0f; reg f32 hi = 0.0f; gc4_rope_pair(bf16_lo(pv), bf16_hi(pv), u32_to_f32(pos_u), inv_freq, lane, lo, hi); ro = pack_bf16x2(lo, hi); } stg32(ptr_add(out_bf16, mul_wide_u32(idx, out_stride) + u32_to_u64(out_off + (lane << 1)), 2), ro); } preexit(); }
 
 @pdl @concept(head) kernel[GC4_BLK256, 48] gc4_mtp_softcap_top2_256(global u16* logits_bf16, global u32* out_tok, global f32* out_score, u32 vocab, f32 softcap) {
     shared f32 s_v0[8]; shared u32 s_i0[8]; shared f32 s_v1[8]; shared u32 s_i1[8];
