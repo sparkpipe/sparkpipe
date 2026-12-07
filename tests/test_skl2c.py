@@ -7771,7 +7771,59 @@ kernel[32, 32] k_w12_mov_u_hoist(global u32* base_a, global u32* base_b, global 
         subprocess.run([str(p2_bin), str(snap_dir)], cwd=str(ROOT), check=True)
 
 
+def test_dedup_phys_bwd_pdef_and_trans_alias_regressions():
+    secs_a, _ = compile_src("""
+kernel[32, 32] k_trans_alias_reg(global u32* o, u32 x) {
+    reg u32 c = x;
+    reg u32 b = c;
+    reg u32 a = b;
+    c = x + 99;
+    stg32(ptr_add(o, 0, 4), a);
+    stg32(ptr_add(o, 1, 4), c);
+}
+""")
+    cb_a = bytearray(0x400)
+    gm_a = bytearray(256)
+    struct.pack_into("<QI", cb_a, 0x380, 0, 17)
+    sim_sm121_lane(secs_a[0][1], 0, cb_a, gm_a)
+    got_a, got_c = struct.unpack_from("<II", gm_a, 0)
+    assert (got_a, got_c) == (17, 116), f"transitive mutable alias clobbered a: got={(got_a, got_c)}"
+
+    with tempfile.TemporaryDirectory(prefix="skl2-bwd-pdef-") as td:
+        cubin = pathlib.Path(td) / "allreduce.cubin"
+        res = run_skl2c([
+            "--arch", "sm_121", "-o", str(cubin),
+            str(SKL2_DIR / "stdlib" / "allreduce.skl2"),
+            str(SKL2_DIR / "kernels" / "collective.skl2"),
+            str(SKL2_DIR / "kernels" / "stage_mem.skl2"),
+        ])
+        assert res.returncode == 0, res.stderr
+        ins = dict(cubin_code(cubin.read_bytes()))[".text.mesh_fast_2d_stage"]
+        found = 0
+        for idx, (lo, _) in enumerate(ins):
+            if (lo & 0xFFF) == 0x986 and ((lo >> 40) & 0xFFFF) == 0x30:
+                prev_offs = [((ins[j][0] >> 40) & 0xFFFF) for j in range(max(0, idx - 12), idx) if (ins[j][0] & 0xFFF) == 0x986]
+                if 0x18 in prev_offs and 0x20 in prev_offs and 0x28 in prev_offs:
+                    found += 1
+                    cur = (lo >> 32) & 0xFF
+                    stg18 = max(j for j in range(max(0, idx - 12), idx) if (ins[j][0] & 0xFFF) == 0x986 and ((ins[j][0] >> 40) & 0xFFFF) == 0x18)
+                    got_imm1 = False
+                    for j in range(idx - 1, stg18, -1):
+                        jlo = ins[j][0]
+                        if ((jlo >> 16) & 0xFF) == cur:
+                            if (jlo & 0xFFF) == 0x802 and ((jlo >> 32) & 0xFFFFFFFF) == 1:
+                                got_imm1 = True
+                                break
+                            if (jlo & 0xFFF) == 0x202:
+                                cur = (jlo >> 32) & 0xFF
+                            else:
+                                break
+                    assert got_imm1, f"stale pdef in opt_dedup_phys dropped MOV R{cur}, 1 before gate+0x30 STG at pc=0x{idx * 16:x}"
+        assert found >= 1, "expected mesh_gate_submit_ship gate+0x30 store in mesh_fast_2d_stage"
+
+
 def main():
+    test_dedup_phys_bwd_pdef_and_trans_alias_regressions()
     test_wave12_mov_u_hoist_tp_gather_stage_and_cache_regressions()
     test_wave11_cmetric_udp_and_2736_regressions()
     test_wave10_sass_peepholes_hy4_ernie55_and_2505_regressions()
