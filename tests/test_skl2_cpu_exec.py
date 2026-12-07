@@ -664,6 +664,7 @@ def main():
     checked += _test_wave8_tp_sum_ranks_and_1m_prefill_strides()
     checked += _test_wave9_sentinel_bounds_64bit_strides_ink2_and_muse()
     checked += _test_wave10_ernie55_glm52_gc4_hy4_64bit_and_sentinels()
+    checked += _test_wave11_hyperconn_gt4gib_and_mma_store()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -1572,6 +1573,101 @@ def _test_wave10_ernie55_glm52_gc4_hy4_64bit_and_sentinels():
 
     print("  PASS wave10 ERNIE 5.5 VHA null/sentinel, >4GiB pre-shift rank offsets, and GC4/HY4 RoPE CPU-exec")
     return 7
+
+
+def _test_wave11_hyperconn_gt4gib_and_mma_store():
+    import mmap
+    _, w11fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/hyperconn.skl2", ["d41_hc_post_fused_m2_256", "hc_inject_norm_256_w2048"]),
+        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_mma_mxfp8_128", "std_gemm_mma_bf16_128"]),
+        ("skl2/kernels/recurrent.skl2", ["sh_delta_rule_chunk_16", "sh_delta_rule_column_128"]),
+    ])
+
+    mflags = mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS | getattr(mmap, "MAP_NORESERVE", 0)
+    rows_big, width_d41, degree = 210000, 5120, 2
+    off_src1 = rows_big * width_d41 * 4
+    off_wrap = off_src1 & 0xFFFFFFFF
+    assert off_src1 > (1 << 32) and off_wrap == 5832704
+    mm_gath = mmap.mmap(-1, off_src1 + 32768, flags=mflags)
+    try:
+        g_p = ctypes.addressof(ctypes.c_char.from_buffer(mm_gath))
+        mm_gath[0:width_d41 * 4] = struct.pack(f"<{width_d41}f", *([1.5] * width_d41))
+        mm_gath[off_wrap:off_wrap + width_d41 * 4] = struct.pack(f"<{width_d41}f", *([-999.0] * width_d41))
+        mm_gath[off_src1:off_src1 + width_d41 * 4] = struct.pack(f"<{width_d41}f", *([2.5] * width_d41))
+        post_b, post_p = make_f32_buf([1.0, 1.0, 1.0, 1.0])
+        comb_b, comb_p = make_f32_buf([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+        str_b, str_p = make_bf16_buf([0.5] * (4 * width_d41))
+        w11fns["d41_hc_post_fused_m2_256"](3, 1, 1, 0, g_p, post_p, comb_p, str_p, rows_big, width_d41, degree, 0)
+        assert_close("d41_hc_post_fused_m2_gt4gib", read_bf16_buf(str_b), [4.5] * (4 * width_d41), atol=2e-2, rtol=2e-2)
+    finally:
+        mm_gath.close()
+
+    groups_big, w_inj = 1 << 20, 2048
+    off_r1 = groups_big * w_inj * 2
+    assert off_r1 == (1 << 32)
+    mm_res = mmap.mmap(-1, off_r1 + 8192, flags=mflags)
+    mm_out = mmap.mmap(-1, off_r1 + 8192, flags=mflags)
+    mm_inj = mmap.mmap(-1, groups_big * 4 + 4096, flags=mflags)
+    try:
+        res_p = ctypes.addressof(ctypes.c_char.from_buffer(mm_res))
+        out_p = ctypes.addressof(ctypes.c_char.from_buffer(mm_out))
+        inj_p = ctypes.addressof(ctypes.c_char.from_buffer(mm_inj))
+        mm_res[0:w_inj * 2] = struct.pack(f"<{w_inj}H", *([f32_to_bf16_u16(1.0)] * w_inj))
+        mm_res[off_r1:off_r1 + w_inj * 2] = struct.pack(f"<{w_inj}H", *([f32_to_bf16_u16(1.0)] * w_inj))
+        mm_inj[0:4] = struct.pack("<f", 0.0)
+        mm_inj[groups_big * 4:groups_big * 4 + 4] = struct.pack("<f", 1.5)
+        part_b, part_p = make_bf16_buf([0.0] * w_inj + [2.0] * w_inj)
+        nw_b, nw_p = make_f32_buf([3.0] * w_inj)
+        w11fns["hc_inject_norm_256_w2048"](1, 2, 1, 0, res_p, part_p, inj_p, nw_p, out_p, groups_big, w_inj, 1e-6)
+        r0_res = [struct.unpack("<f", struct.pack("<I", u << 16))[0] for u in struct.unpack_from("<8H", mm_res, 0)]
+        r1_res = [struct.unpack("<f", struct.pack("<I", u << 16))[0] for u in struct.unpack_from("<8H", mm_res, off_r1)]
+        r0_out = [struct.unpack("<f", struct.pack("<I", u << 16))[0] for u in struct.unpack_from("<8H", mm_out, 0)]
+        r1_out = [struct.unpack("<f", struct.pack("<I", u << 16))[0] for u in struct.unpack_from("<8H", mm_out, off_r1)]
+        assert_close("hc_inject_norm_r0_unclobbered", r0_res, [1.0] * 8, atol=2e-2, rtol=2e-2)
+        assert_close("hc_inject_norm_r1_injected_gt4gib", r1_res, [4.0] * 8, atol=2e-2, rtol=2e-2)
+        assert_close("hc_inject_norm_r0_out", r0_out, [3.0] * 8, atol=3e-2, rtol=3e-2)
+        assert_close("hc_inject_norm_r1_out_gt4gib", r1_out, [3.0] * 8, atol=3e-2, rtol=3e-2)
+    finally:
+        mm_res.close()
+        mm_out.close()
+        mm_inj.close()
+
+    for n_out in (64, 5):
+        m_rows, k_dim = 2, 128
+        a_b, a_p = make_bf16_buf([1.0] * (m_rows * k_dim))
+        w_mx, w_mx_p = make_u8_buf([0x38] * (n_out * k_dim))
+        s_mx, s_mx_p = make_u8_buf([127] * (n_out * (k_dim // 32)))
+        ob_b, ob_p = make_bf16_buf([-777.0] * (m_rows * n_out + 4))
+        of_b, of_p = make_f32_buf([-777.0] * (m_rows * n_out + 4))
+        w11fns["std_gemm_mma_mxfp8_128"](1, 1, 1, 0, w_mx_p, a_p, 0, of_p, 0, s_mx_p, 0, 0, 0, 0, (n_out * k_dim) >> 4, n_out * (k_dim // 32), k_dim // 32, 32, 0, m_rows, 0, k_dim, n_out, n_out, 0)
+        w11fns["std_gemm_mma_mxfp8_128"](1, 1, 1, 0, w_mx_p, a_p, ob_p, 0, 0, s_mx_p, 0, 0, 0, 0, (n_out * k_dim) >> 4, n_out * (k_dim // 32), k_dim // 32, 32, 0, m_rows, 0, k_dim, n_out, n_out, 0)
+        assert list(of_b[:m_rows * n_out]) == [128.0] * (m_rows * n_out) and list(of_b[m_rows * n_out:]) == [-777.0] * 4
+        assert read_bf16_buf(ob_b)[:m_rows * n_out] == [128.0] * (m_rows * n_out) and read_bf16_buf(ob_b)[m_rows * n_out:] == read_bf16_buf(make_bf16_buf([-777.0] * 4)[0])
+
+        wb_b, wb_p = make_bf16_buf([0.5] * (n_out * k_dim))
+        obb_b, obb_p = make_bf16_buf([-555.0] * (m_rows * n_out + 4))
+        w11fns["std_gemm_mma_bf16_128"](1, 1, 1, 0, wb_p, a_p, obb_p, 0, 0, 0, 0, 0, 0, 0, (n_out * k_dim) >> 3, 0, 0, 0, 0, m_rows, 0, k_dim, n_out, n_out, 0)
+        assert read_bf16_buf(obb_b)[:m_rows * n_out] == [64.0] * (m_rows * n_out)
+
+    sp_b, sp_p = make_f32_buf([0.05] * (128 * 128))
+    sp_ref_b, sp_ref_p = make_f32_buf([0.05] * (128 * 128))
+    si_b, si_p = make_u32_buf([0])
+    srb_b, srb_p = make_u32_buf([0])
+    src_b, src_p = make_u32_buf([4])
+    qv_b, qv_p = make_bf16_buf([0.25] * (4 * 128))
+    kv_b, kv_p = make_bf16_buf([0.25] * (4 * 128))
+    vv_b, vv_p = make_bf16_buf([0.5] * (4 * 128))
+    fg_b, fg_p = make_f32_buf([0.9] * (4 * 128))
+    wg_b, wg_p = make_f32_buf([0.2] * 4)
+    dc_out, dc_out_p = make_bf16_buf([0.0] * (4 * 128))
+    dc_ref, dc_ref_p = make_bf16_buf([0.0] * (4 * 128))
+    w11fns["sh_delta_rule_chunk_16"](1, 1, 8, 65536, sp_p, 65536, si_p, srb_p, src_p, qv_p, kv_p, vv_p, fg_p, wg_p, dc_out_p, 1, 1, 1, 1, 0)
+    w11fns["sh_delta_rule_column_128"](1, 1, 4, 0, sp_ref_p, 65536, si_p, srb_p, src_p, qv_p, kv_p, vv_p, fg_p, wg_p, dc_ref_p, 1, 1, 1, 1, 0, 0, 0, 0)
+    assert_close("sh_delta_rule_chunk_16_vs_column_128", read_bf16_buf(dc_out), read_bf16_buf(dc_ref), atol=2e-2, rtol=2e-2)
+    assert_close("sh_delta_rule_chunk_16_state_vs_column_128", list(sp_b), list(sp_ref_b), atol=2e-3, rtol=2e-2)
+
+    print("  PASS wave11 hyperconn >4GiB 64-bit strides (#2736), std_mma_store_mn fast/slow paths, and sh_delta_rule_chunk_16 dual-HMMA CPU-exec")
+    return 5
 
 
 if __name__ == "__main__":

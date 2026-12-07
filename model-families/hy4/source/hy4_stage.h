@@ -313,7 +313,7 @@ static inline SparkStatus HyAttention(HyState *state, const HyFrame *frame, cons
 	const uint32_t kv_slot_b = HyKvSlotBytes(g), kv_page_b = kv_slot_b * g->page_slots, idx_slot_b = HyIndexSlotBytes(g);
 	const bool prefill_unified = CudaStagePrefillUnified(step), has_idx = HyIndexerLayer(index), is_swa = HyLayerIsSwa(g, index);
 	const bool is_compressed = g->index_kpool > 1u && has_idx;
-	const bool host_dense = !is_swa && step->gather_context != 0u && step->gather_context <= g->index_topk, run_idx = has_idx && !host_dense;
+	const bool host_dense = !is_swa && ((step->gather_context != 0u && step->gather_context <= g->index_topk) || (step->context != 0u && step->context <= g->index_topk)), run_idx = has_idx && !host_dense;
 	const uint64_t unit_bytes = (uint64_t)g->hidden * sizeof(uint16_t), record_unit = unit_bytes / sizeof(float);
 	const uint64_t partial_stride = ((uint64_t)rows * rank_heads * HyRecord(g) + record_unit - 1u) / record_unit * record_unit;
 	const LmKvShardView *view = &state->kv_views[index];
@@ -965,7 +965,7 @@ static inline SparkStatus HyHead(void *model, SparkStageRunnerModelGeometry *geo
 {
 	HyState *state = (HyState *)model;
 	const HyConfig *g = HyCfg(state);
-	geometry->tree_verify = 1u;
+	geometry->tree_verify = 1u; geometry->sparse_context_threshold = g->index_topk;
 	if ( g->index_kpool > 1u ) geometry->tree_slot_grain = g->tp_degree * g->index_kpool;
 	return CudaStageHeadCheckC(g->tag, &state->pack.pack, HyBaseC(state)->tp_degree, g->vocab, g->hidden, geometry, false, false, true);
 }

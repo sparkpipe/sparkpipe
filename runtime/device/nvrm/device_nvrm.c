@@ -1246,13 +1246,13 @@ static SparkStatus NvrmSharedAdd(uint32_t handle, uint64_t bytes, uint32_t host,
 	SparkStatus status = SPARK_STATUS_OK;
 	pthread_mutex_lock(&nvrm_shared_lock);
 	if ( nvrm_shared_count == nvrm_shared_capacity ) {
-		const uint32_t capacity = nvrm_shared_capacity != 0u ? nvrm_shared_capacity * 2u : 64u;
-		NvrmShared *grown = (NvrmShared *)realloc(nvrm_shared,(size_t)capacity * sizeof(*grown));
+		const size_t cap = nvrm_shared_capacity > UINT32_MAX / 2u ? 0u : (nvrm_shared_capacity != 0u ? (size_t)nvrm_shared_capacity * 2u : 64u);
+		NvrmShared *grown = (cap != 0u && cap <= SIZE_MAX / sizeof(*grown)) ? (NvrmShared *)realloc(nvrm_shared,cap * sizeof(*grown)) : 0;
 		if ( grown == 0 )
 			status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,operation,"",ENOMEM,"out of host memory for the shared memory table");
 		else {
 			nvrm_shared = grown;
-			nvrm_shared_capacity = capacity;
+			nvrm_shared_capacity = (uint32_t)cap;
 		}
 	}
 	if ( status == SPARK_STATUS_OK ) {

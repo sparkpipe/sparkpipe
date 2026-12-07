@@ -1031,7 +1031,7 @@ static SparkStatus D41AttentionSpread(D41ModelState *s, const D41Layer *l, uint3
 	const float *freq = ratio > 0u ? s->compress_frequency : s->full_frequency, qk_s = 1.0f / sqrtf((float)D41_HEAD_DIM);
 	const D41Float2 *rsc = ratio > 0u ? s->rope_sc_compress : s->rope_sc_full;
 	const uint32_t *bnd = ratio == 2u ? s->bound_ratio2 : s->bound_ratio1, *len = ratio == 2u ? s->length_ratio2 : s->length_ratio1;
-	const uint32_t indexed = ratio > 0u && D41IndexSource(index) ? 1u : 0u, kv_sl = cache < 3u ? D41_RATIO2_PAGE_SLOTS : D41_RATIO1_PAGE_SLOTS, kv_b = cache < 3u ? D41_RATIO2_PAGE_BYTES : D41_RATIO1_PAGE_BYTES;
+	const uint32_t indexed = ratio > 0u && D41IndexSource(index) && !(step->tree == 0u && s->dump == 0 && s->step_reach <= ratio * D41_INDEX_TOPK) ? 1u : 0u, kv_sl = cache < 3u ? D41_RATIO2_PAGE_SLOTS : D41_RATIO1_PAGE_SLOTS, kv_b = cache < 3u ? D41_RATIO2_PAGE_BYTES : D41_RATIO1_PAGE_BYTES;
 	const uint64_t stride = D41DestinationStride(rows, heads);
 	uint16_t *ring = (uint16_t *)s->recurrent + (uint64_t)index * D41_RING_ROWS * D41_HEAD_DIM;
 	uint16_t *gi = g_ranks == 1u ? s->attn_merged : rows == 1u ? s->group_input + (uint64_t)group * gh * D41_HEAD_DIM : s->group_input;
@@ -1134,7 +1134,7 @@ static SparkStatus D41AttentionWhole(D41ModelState *s, const D41Layer *l, uint32
 	const D41Float2 *rsc = ratio > 0u ? s->rope_sc_compress : s->rope_sc_full;
 	const uint32_t *bnd = ratio == 2u ? s->bound_ratio2 : s->bound_ratio1, *len = ratio == 2u ? s->length_ratio2 : s->length_ratio1;
 	const uint32_t lw = D41_LOCAL_HEADS * D41_HEAD_DIM, own = s->own_rows, proj = own != 0u ? own : rows;
-	const uint32_t indexed = ratio > 0u && D41IndexSource(index) && !(own != 0u && step->tree == 0u && s->dump == 0 && s->step_reach <= ratio * D41_INDEX_TOPK) ? 1u : 0u;
+	const uint32_t indexed = ratio > 0u && D41IndexSource(index) && !(step->tree == 0u && s->dump == 0 && s->step_reach <= ratio * D41_INDEX_TOPK) ? 1u : 0u;
 	const uint64_t stride = D41DestinationStride(rows, D41_LOCAL_HEADS), q_stride = (uint64_t)rows * lw, rstr = s->recurrent_bytes / sizeof(uint16_t);
 	uint16_t *ring = (uint16_t *)s->recurrent + (uint64_t)index * D41_RING_ROWS * D41_HEAD_DIM, *packed = s->q_local + q_stride, *oqrq = s->own_q, *okv = s->own_q + (uint64_t)own * D41_QLORA;
 	const uint32_t q_cod = own != 0u && D41MxReady(&s->mx, rows, D41_QLORA, s->row_invariant) != 0u ? 1u : 0u, q_mx = own == 0u && D41MxReady(&s->mx, rows, D41_QLORA, s->row_invariant) != 0u ? 1u : 0u;
@@ -1332,7 +1332,7 @@ static SparkStatus D41Attention(D41ModelState *s, const D41Layer *l, uint32_t in
 	const D41Float2 *rsc = ratio > 0u ? s->rope_sc_compress : s->rope_sc_full;
 	const uint32_t pair = D41PairRecords(s, rows), local = (index < D41_CANDIDATE_SOURCE ? s->local_attention : s->local_upper) != 0u ? 1u : 0u;
 	const uint32_t rh = pair != 0u ? 2u * D41_LOCAL_HEADS : D41_LOCAL_HEADS, rc = pair != 0u ? 2u : 1u, lw = D41_LOCAL_HEADS * D41_HEAD_DIM;
-	const uint32_t indexed = ratio > 0u && D41IndexSource(index) ? 1u : 0u, gw = lw + (indexed != 0u ? D41_INDEX_PACK : 0u);
+	const uint32_t indexed = ratio > 0u && D41IndexSource(index) && !(step->tree == 0u && s->dump == 0 && s->step_reach <= ratio * D41_INDEX_TOPK) ? 1u : 0u, gw = lw + (indexed != 0u ? D41_INDEX_PACK : 0u);
 	const uint32_t *bnd = ratio == 2u ? s->bound_ratio2 : s->bound_ratio1, *len = ratio == 2u ? s->length_ratio2 : s->length_ratio1;
 	const uint32_t kv_sl = cache < 3u ? D41_RATIO2_PAGE_SLOTS : D41_RATIO1_PAGE_SLOTS, kv_b = cache < 3u ? D41_RATIO2_PAGE_BYTES : D41_RATIO1_PAGE_BYTES;
 	const uint64_t d_stride = D41DestinationStride(rows, rh), q_stride = (uint64_t)rows * gw;
@@ -2004,11 +2004,11 @@ static void D41PlanLocalAttention(D41ModelState *s, uint32_t rows, uint32_t reac
 static SparkStatus D41StepReach(D41ModelState *s, const SparkStageRunnerStep *step)
 {
 	const uint32_t unc = step->commit != 0u && step->rows > step->sequences && step->host_positions != 0 ? 1u : 0u;
-	uint32_t reach = s->max_positions, row, contig = 1u;
+	uint32_t reach = step->tree == 0u && step->context != 0u && step->context < s->max_positions ? step->context : s->max_positions, row, contig = 1u;
 	s->tail_target = s->local_attention = s->local_upper = 0u;
 	if ( unc != 0u ) for ( row = 0u, reach = 0u; row < step->rows; ++row ) { if ( step->host_positions[row] + 1u > reach ) reach = step->host_positions[row] + 1u; contig &= step->host_positions[row] == step->host_positions[0] + row ? 1u : 0u; }
 	if ( reach > s->max_positions ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	s->step_reach = unc != 0u ? reach : s->max_positions;
+	s->step_reach = reach;
 	s->step_score_stride = ((SparkKvShardGatherKeys(s->shard, reach) + 63u) / 64u) * 64u;
 	if ( s->step_score_stride > s->local_score_stride ) s->step_score_stride = s->local_score_stride;
 	s->step_ratio2_stride = ((SparkKvShardGatherKeys(s->shard, reach / 2u) + 63u) / 64u) * 64u;
@@ -2363,9 +2363,9 @@ static SparkStatus D41StageHyperPost(void *m, void *fv, D41Part part)
 	uint16_t *st = s->streams + first * D41K_HC * D41_HIDDEN;
 	s->post_mode = 0u;
 	if ( mode == 4u ) return SPARK_STATUS_OK;
-	if ( mode >= 1u && mode <= 3u ) (void)D41HcPostFusedLaunchC(mode, D41Grid2(D41Blocks(D41_HIDDEN / 8u), rows), f->stream, s->moe_gathered, pp, cp, st, rows, D41_HIDDEN, D41_TP, mode == 1u ? D41_HIDDEN / D41_TP : 0u);
-	else if ( LmHcPostF32SourceMajor4C(1u, rows, f->stream, own != 0u ? s->own_out : s->partial, pp, cp, st, D41_HIDDEN) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
+	if ( mode >= 1u && mode <= 3u ) { if ( D41HcPostFusedLaunchC(mode, D41Grid2(D41Blocks(D41_HIDDEN / 8u), rows), f->stream, s->moe_gathered, pp, cp, st, rows, D41_HIDDEN, D41_TP, mode == 1u ? D41_HIDDEN / D41_TP : 0u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); return D41Launched(); }
+	if ( LmHcPostF32SourceMajor4C(1u, rows, f->stream, own != 0u ? s->own_out : s->partial, pp, cp, st, D41_HIDDEN) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	return D41Launched();
 }
 static SparkStatus D41StageMoe(void *m, void *fv, uint32_t i)
 {
@@ -2723,7 +2723,7 @@ static SparkStatus D41StageConfigure(D41ModelState *s, const SparkStageRunnerCon
 	const D41PackEntry *emb = D41Find(s, SPARK_DSV41_FLASH_STAGEPACK_TENSOR_EMBEDDING, SPARK_DSV41_FLASH_STAGEPACK_GLOBAL_LAYER), *nrm = D41Find(s, SPARK_DSV41_FLASH_STAGEPACK_TENSOR_FINAL_NORM, SPARK_DSV41_FLASH_STAGEPACK_GLOBAL_LAYER), *hd = D41Find(s, SPARK_DSV41_FLASH_STAGEPACK_TENSOR_LM_HEAD, SPARK_DSV41_FLASH_STAGEPACK_GLOBAL_LAYER);
 	if ( emb == 0 || nrm == 0 || hd == 0 ) SPARK_FAIL(SPARK_STATUS_PARSE_ERROR);
 	g->hidden = D41_HIDDEN; g->vocab = D41_VOCAB; g->total_layers = g->layer_count = D41_LAYERS; g->rms_epsilon = D41_EPS; g->pack_bytes = pb;
-	g->embed_offset = emb->payload_offset; g->embed_bytes = emb->payload_bytes; g->embed_rows = emb->rows; g->embed_gather = D41_ROWS ? 1u : 0u; g->graph_ignores_gather = 1u;
+	g->embed_offset = emb->payload_offset; g->embed_bytes = emb->payload_bytes; g->embed_rows = emb->rows; g->embed_gather = D41_ROWS ? 1u : 0u; g->graph_ignores_gather = 1u; g->sparse_context_threshold = D41_INDEX_TOPK;
 	g->head_norm_offset = nrm->payload_offset; g->head_norm_bytes = nrm->payload_bytes; g->head_offset = hd->payload_offset; g->head_bytes = hd->payload_bytes; g->head_rows = hd->rows;
 	CudaStageKvGeometryC(kD41KvDescs, (uint32_t)CUDA_STAGE_ARRAY_LEN(kD41KvDescs), g);
 	g->kv_shard = s->shard; g->recurrent_bytes = s->recurrent_bytes; g->tree_verify = 1u; g->tree_slot_grain = (D41_KV_TP > 1u ? 2u : 1u) * D41_GRAIN * D41_KV_TP;

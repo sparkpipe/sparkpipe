@@ -2159,13 +2159,18 @@ static bool SpTensorShapeSpan(const SpTensorMeta *tm, uint32_t out_shape[SPARK_N
     return true;
 }
 
+static bool SpTensorInShardBounds(const SpCheckpoint *ckpt, const SpTensorMeta *tm, uint64_t expected_bytes)
+{
+    return ckpt != 0 && tm != 0 && tm->shard_index < ckpt->shard_count && ckpt->shards[tm->shard_index].base != 0 &&
+           tm->data_begin <= tm->data_end && tm->data_end <= ckpt->shards[tm->shard_index].file_size &&
+           (tm->data_end - tm->data_begin) == expected_bytes;
+}
+
 static const uint8_t *SpRawBytes(const SpCheckpoint *ckpt, const SpTensorMeta *tm, uint64_t expected_bytes)
 {
-    if (tm == 0) return 0;
-    if ((tm->data_end - tm->data_begin) != expected_bytes)
+    if (!SpTensorInShardBounds(ckpt, tm, expected_bytes))
     {
-        fprintf(stderr, "sparkpipe_pack: tensor %s bytes=%llu expected=%llu\n",
-            tm->name, (unsigned long long)(tm->data_end - tm->data_begin), (unsigned long long)expected_bytes);
+        if (tm != 0) fprintf(stderr, "sparkpipe_pack: tensor %s out of shard bounds or size mismatch (expected=%llu)\n", tm->name, (unsigned long long)expected_bytes);
         return 0;
     }
     return ckpt->shards[tm->shard_index].base + tm->data_begin;
@@ -2175,9 +2180,9 @@ static const uint8_t *SpTensorTypedRaw(const SpCheckpoint *ckpt, const SpTensorM
 {
     const size_t w = tm != 0 ? SpSrcDtypeWidth(tm->dtype) : 0u;
     const bool ok_dt = tm != 0 && (SpIsFloatDtype(tm->dtype) || (allow_fp8 && tm->dtype == SP_DTYPE_F8_E4M3));
-    if (!ok_dt || w == 0u || elems > UINT64_MAX / w || SpR1Elems(tm) != elems || (tm->data_end - tm->data_begin) != elems * w)
+    if (!ok_dt || w == 0u || elems > UINT64_MAX / w || SpR1Elems(tm) != elems || !SpTensorInShardBounds(ckpt, tm, elems * w))
     {
-        if (tm != 0) fprintf(stderr, "sparkpipe_pack: bad tensor dtype or shape for %s\n", tm->name);
+        if (tm != 0) fprintf(stderr, "sparkpipe_pack: bad tensor dtype, shape, or shard bounds for %s\n", tm->name);
         return 0;
     }
     return ckpt->shards[tm->shard_index].base + tm->data_begin;

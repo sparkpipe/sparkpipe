@@ -780,7 +780,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
         res_lin = run_skl2c(["--arch", "sm_121a", "--primitive", "std.linear@latest", "--prefix", "LinearTest", "--emit-header", str(lin_hdr)])
         assert res_lin.returncode == 0, res_lin.stderr
         lintxt = lin_hdr.read_text(encoding="utf-8")
-        for tok in ("LINEARTEST_std_linear_skinny_dense_bf16_r1", "LINEARTEST_std_linear_skinny_dense_fp8_r1", "LINEARTEST_std_linear_skinny_dense_bf16", "LINEARTEST_std_linear_skinny_split_bf16_r1", "LINEARTEST_std_linear_skinny_split_bf16_256", "LINEARTEST_std_linear_skinny_cell_256", "LINEARTEST_std_gemm_mma_bf16_128", "LINEARTEST_std_gemm_bf16_128x128", "LINEARTEST_std_gemm_bf16_f32_128x128", "LINEARTEST_std_gemm_fp8_128x128", "LINEARTEST_std_gemm_mxfp4_128x128", "LINEARTEST_std_gemm_nvfp4_128x128", "LINEARTEST_std_gemm_b32_bf16_128", "LINEARTEST_std_gemm_b32_mxfp4_128", "LINEARTEST_std_gemm_b32_nvfp4_128", "LINEARTEST_std_gemm_multi_fp8_128x128", "LINEARTEST_std_gemm_multi_mxfp8_128x128", "LINEARTEST_std_cell_mma_128", "LINEARTEST_std_proj_head_mma_128", "LINEARTEST_std_proj_split2_256", "kLinearTestNames[66]"):
+        for tok in ("LINEARTEST_std_linear_skinny_dense_bf16_r1", "LINEARTEST_std_linear_skinny_dense_fp8_r1", "LINEARTEST_std_linear_skinny_dense_bf16", "LINEARTEST_std_linear_skinny_split_bf16_r1", "LINEARTEST_std_linear_skinny_split_bf16_256", "LINEARTEST_std_linear_skinny_cell_256", "LINEARTEST_std_gemm_mma_bf16_128", "LINEARTEST_std_gemm_bf16_128x128", "LINEARTEST_std_gemm_bf16_f32_128x128", "LINEARTEST_std_gemm_fp8_128x128", "LINEARTEST_std_gemm_mxfp4_128x128", "LINEARTEST_std_gemm_nvfp4_128x128", "LINEARTEST_std_gemm_b32_bf16_128", "LINEARTEST_std_gemm_b32_mxfp4_128", "LINEARTEST_std_gemm_b32_nvfp4_128", "LINEARTEST_std_gemm_multi_fp8_128x128", "LINEARTEST_std_gemm_multi_mxfp8_128x128", "LINEARTEST_std_cell_mma_128", "LINEARTEST_std_proj_head_mma_128", "LINEARTEST_std_proj_split2_256", "LINEARTEST_std_gemm_grp_fp8_128x128", "LINEARTEST_std_gemm_grp_fp8_64x128", "LINEARTEST_std_gemm_grp_fp8_32x128", "kLinearTestNames[69]"):
             assert tok in lintxt, f"missing {tok!r} in std.linear@latest embedded header"
         cc_lin = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-x", "c", str(lin_hdr)], capture_output=True, text=True, check=False)
         assert cc_lin.returncode == 0, cc_lin.stderr
@@ -2211,6 +2211,7 @@ int main(void) {
 
 def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
     regs = [0] * 256
+    uregs = [0] * 64
     preds = [False] * 8
     preds[7] = True
 
@@ -2220,6 +2221,13 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
     def sr_wr(r, v):
         if (r & 0xFF) != 0xFF:
             regs[r & 0xFF] = v & 0xFFFFFFFF
+
+    def ur(u):
+        return 0 if (u & 0xFF) >= 63 else (uregs[u & 0x3F] & 0xFFFFFFFF)
+
+    def ur_wr(u, v):
+        if (u & 0xFF) < 63:
+            uregs[u & 0x3F] = v & 0xFFFFFFFF
 
     def sxt(v, bits):
         m = 1 << (bits - 1)
@@ -2240,7 +2248,7 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
         ra = (lo >> 24) & 0xFF
         op32 = (lo >> 32) & 0xFFFFFFFF
         rc = hi & 0xFF
-        if opc16 in (0x7918, 0x79C3, 0x77AC, 0x7945, 0x7941, 0x782E, 0x782D, 0x7948, 0x798D, 0x7954, 0x7B1D, 0x7992, 0x798F):
+        if opc16 in (0x7918, 0x7945, 0x7941, 0x782E, 0x782D, 0x7948, 0x798D, 0x7954, 0x7B1D, 0x7992, 0x798F):
             pc += 1
             continue
         if opc12 == 0x94D:
@@ -2259,6 +2267,19 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
         if opc16 == 0x7919:
             sr_id = (hi >> 8) & 0xFF
             sr_wr(rd, lane_id if sr_id in (0x00, 0x21) else 0)
+        elif opc16 == 0x79C3:
+            ur_wr(rd, 0)
+        elif opc16 == 0x77AC:
+            nw = 4 if (hi & 0xFF00) == 0x0C00 else (2 if (hi & 0xFF00) == 0x0A00 else 1)
+            coff = sxt(((lo >> 39) & 0x3FFF) << 2, 16) & 0xFFFFFFFF
+            assert (coff & (7 if nw >= 2 else 3)) == 0, f"misaligned LDCU.{nw * 32} at {coff:#x}"
+            if coff + nw * 4 <= len(cbank):
+                for k in range(nw):
+                    ur_wr(rd + k, struct.unpack_from("<I", cbank, coff + 4 * k)[0])
+        elif opc16 == 0x7882:
+            ur_wr(rd, op32)
+        elif opc16 == 0x7291:
+            ur_wr(rd, (ur(ra) + (ur(op32 & 0xFF) << ((hi >> 11) & 0x1F))) & 0xFFFFFFFF)
         elif opc16 == 0x7B82:
             is64 = (hi & 0xFF00) == 0x0A00
             coff = (sxt(((lo >> 40) & 0x3FFF) << 2, 16) + gr(ra)) & 0xFFFFFFFF
@@ -2266,9 +2287,9 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
             sr_wr(rd, struct.unpack_from("<I", cbank, coff)[0])
             if is64:
                 sr_wr(rd + 1, struct.unpack_from("<I", cbank, coff + 4)[0])
-        elif opc12 in (0x202, 0x802):
+        elif opc12 in (0x202, 0x802, 0xC02):
             if p_ok:
-                sr_wr(rd, gr(op32 & 0xFF) if opc12 == 0x202 else op32)
+                sr_wr(rd, gr(op32 & 0xFF) if opc12 == 0x202 else (ur(op32 & 0xFF) if opc12 == 0xC02 else op32))
         elif opc12 in (0x210, 0x810):
             if p_ok:
                 va = (-gr(ra) if ((hi >> 8) & 1) else gr(ra)) & 0xFFFFFFFF
@@ -7309,7 +7330,145 @@ kernel[32, 32] k_w10_smem_const_and_pred_mov(global u32* out, u32 x, u32 cond) {
         subprocess.run([str(probe_bin)], cwd=str(ROOT), check=True)
 
 
+def test_wave11_cmetric_udp_and_2736_regressions():
+    import cmetric_lib
+    assert abs(sum(cmetric_lib.FLEET_MODEL_WEIGHTS.values()) - 1.0) < 1e-9
+    assert abs(sum(cmetric_lib.CATEGORY_WEIGHTS.values()) - 1.0) < 1e-9
+    assert all(abs(sum(v) - 1.0) < 1e-9 for v in cmetric_lib.CATEGORY_ASPECT_WEIGHTS.values())
+
+    secs_udp, _ = compile_src("""
+macro w11_vec_add4(v, bias, out_sum) {
+    reg u32x4 _s_v = v;
+    out_sum = (_s_v[0] + _s_v[1]) + (_s_v[2] + _s_v[3]) + bias;
+}
+kernel[64, 64] k_w11_udp_and_immut(global u32* out, global u32x4* src, u32 alpha, u32 beta, u32 gamma) {
+    reg u32 tid = tid_x();
+    reg u32 bx = ctaid_x();
+    reg u32 gx = grid_x();
+    reg u32x4 q = ldg128_stream(ptr_add(src, tid, 16));
+    reg u32 acc = 0;
+    w11_vec_add4(q, alpha + beta + gamma + bx * 7 + gx * 11, acc);
+    stg32(ptr_add(out, tid, 4), acc);
+}
+""")
+    ins_u = secs_udp[0][1]
+    has_ldcu = any((lo & 0xFFFF) == 0x77AC for lo, _ in ins_u)
+    has_s2ur = any((lo & 0xFFFF) == 0x79C3 for lo, _ in ins_u)
+    has_movu = any((lo & 0xFFF) == 0xC02 for lo, _ in ins_u)
+    mov_r_cnt = sum(1 for lo, _ in ins_u if (lo & 0xFFF) == 0x202)
+    assert has_ldcu and has_s2ur and has_movu, f"expected LDCU+S2UR+MOV_U on >=64-reg kernel: ldcu={has_ldcu} s2ur={has_s2ur} movu={has_movu}"
+    assert mov_r_cnt == 0, f"expected zero MOV_R for short-span _s_v macro hygiene, got {mov_r_cnt}"
+
+    meta_u = {"threads": 64, "registers": 24, "smem": 0, "stack": 0, "pdl": 0}
+    st_clean = cmetric_lib.score_kernel_sass("k_w11_udp_and_immut", "norm_hc_route_epilogue", meta_u, ins_u)
+    mov_u_nop = next((lo, hi) for lo, hi in ins_u if (lo & 0xFFF) == 0xC02)
+    st_spammed = cmetric_lib.score_kernel_sass("k_w11_udp_and_immut", "norm_hc_route_epilogue", meta_u, list(ins_u[:-1]) + [mov_u_nop] * 24 + [ins_u[-1]])
+    assert st_spammed["cmetric"] <= st_clean["cmetric"], f"cmetric anti-gaming violated on MOV_U spam: {st_spammed['cmetric']} > {st_clean['cmetric']}"
+
+    cb_u = bytearray(0x400)
+    gm_u = bytearray(4096)
+    struct.pack_into("<I", cb_u, 0x360, 64)
+    struct.pack_into("<I", cb_u, 0x370, 5)
+    for ln in range(8):
+        struct.pack_into("<IIII", gm_u, 1024 + ln * 16, 10 + ln, 20 + ln, 30 + ln, 40 + ln)
+    struct.pack_into("<QQIII", cb_u, 0x380, 0, 1024, 3, 5, 9)
+    for ln in range(8):
+        sim_sm121_lane(ins_u, ln, cb_u, gm_u)
+        got = struct.unpack_from("<I", gm_u, ln * 4)[0]
+        exp = (10 + ln) + (20 + ln) + (30 + ln) + (40 + ln) + 3 + 5 + 9 + 5 * 11
+        assert got == exp, f"lane {ln}: got {got}, expected {exp}"
+
+    from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
+    ensure_skl2_embedded((*DEFAULT_SKL2_HEADERS, "build/skl2_dsv41_embedded.h"))
+    for tgt in ("build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a", "build/sparkpipe_pack"):
+        if not (ROOT / tgt).is_file():
+            subprocess.run(["make", "-j4", tgt], cwd=str(ROOT), check=True)
+
+    def write_st(path: pathlib.Path, meta: dict, payload: bytes):
+        hdr = json.dumps(meta, separators=(",", ":")).encode("utf-8")
+        hdr += b" " * ((8 - (len(hdr) % 8)) % 8)
+        path.write_bytes(struct.pack("<Q", len(hdr)) + hdr + payload)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-wave11-") as td:
+        tdp = pathlib.Path(td).resolve()
+        pack_bin = ROOT / "build" / "sparkpipe_pack"
+        ck = tdp / "ck"
+        ck.mkdir()
+        out_dir = tdp / "out"
+        out_dir.mkdir()
+        (ck / "config.json").write_text(json.dumps({
+            "hidden_size": 128, "num_hidden_layers": 1, "vocab_size": 256,
+            "hybrid_override_pattern": "M", "mamba_num_heads": 16, "mamba_head_dim": 8,
+            "ssm_state_size": 16, "n_groups": 8, "num_attention_heads": 16, "num_key_value_heads": 8, "head_dim": 64,
+        }), encoding="utf-8")
+        write_st(ck / "model.safetensors", {"lm_head.weight": {"dtype": "F8_E4M3", "shape": [256, 128], "data_offsets": [0, 32768]}}, b"\x00" * 16)
+        r_tp0 = subprocess.run([str(pack_bin), "pack-nemotron", "--source", str(ck), "--out", str(out_dir), "--tp", "0"], capture_output=True, text=True)
+        assert r_tp0.returncode != 0, r_tp0.stderr
+        r_oob = subprocess.run([str(pack_bin), "pack-nemotron", "--source", str(ck), "--out", str(out_dir), "--tp", "1"], capture_output=True, text=True)
+        assert r_oob.returncode != 0, r_oob.stderr
+
+        probe_c = tdp / "probe_w11.c"
+        probe_bin = tdp / "probe_w11"
+        probe_c.write_text(
+            "#include <assert.h>\n"
+            "#include <string.h>\n"
+            '#define DSV41_FLASH_CONTRACT_SHA256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n'
+            '#include "sparkpipe/spark_dsv41_flash_stage_model.h"\n'
+            '#include "model-families/dsv41_flash/source/dsv41_flash_stage.h"\n'
+            '#include "runtime/stage_kv_binding.c"\n'
+            "int main(void) {\n"
+            "    static D41ModelState ms;\n"
+            "    SparkStageRunnerStep step;\n"
+            "    D41Frame fr;\n"
+            "    memset(&ms, 0, sizeof(ms)); memset(&step, 0, sizeof(step)); memset(&fr, 0, sizeof(fr));\n"
+            "    ms.post_mode = 2u; step.rows = 0u; fr.current = &step;\n"
+            "    assert(D41StageHyperPost(&ms, &fr, D41_FFN_PART) == SPARK_STATUS_INTERNAL_ERROR);\n"
+            "\n"
+            "    uint64_t gran = 0u, reg_off[SPARK_STAGE_KV_MAX_REGIONS] = {0}, *offs = 0;\n"
+            "    assert(SparkWeightdKvPoolGranularity(&gran) == SPARK_STATUS_OK && gran > 0u);\n"
+            "    static SparkStageKvBinding kb;\n"
+            "    SparkWeightdKvPoolRequest req;\n"
+            "    memset(&kb, 0, sizeof(kb)); memset(&req, 0, sizeof(req));\n"
+            "    kb.module_tag = \"w11_test\";\n"
+            "    kb.physical_page_count = 64u;\n"
+            "    kb.shared_alignment_pages = 33u;\n"
+            "    kb.pages_per_sequence = 33u;\n"
+            "    kb.region_count = 1u;\n"
+            "    kb.region_packed_page_bytes[0] = ((1ull << 32) / 33ull + 2ull) * gran;\n"
+            "    kb.page_bytes = kb.region_packed_page_bytes[0];\n"
+            "    assert(SparkStageKvBindingPoolLayoutWindowed(&kb, 64u, &req, reg_off, &offs) == SPARK_STATUS_CAPACITY_EXCEEDED);\n"
+            "    assert(offs == 0 && kb.kv_pool_chunk_need == 0);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+                "-DLM_GPU_LAUNCH_ACTIVE", "-DSPARKPIPE_SKL2_HOST_LAUNCH", "-DDSV41_FLASH_TP_DEGREE=16u",
+                f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'build'}",
+                f"-I{ROOT / 'tests' / 'cuda_stub'}", f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+                f"-I{ROOT / 'modules' / 'dsv41_flash_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'model-families' / 'dsv41_flash' / 'source'}",
+                f"-I{ROOT / 'model-families' / 'dsv41_flash' / 'include'}",
+                str(probe_c),
+                str(ROOT / "runtime" / "device" / "device.c"),
+                str(ROOT / "runtime" / "device" / "program.c"),
+                str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+                str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+                str(ROOT / "build" / "libsparkpipe_model_common.a"),
+                str(ROOT / "build" / "libsparkpipe_runtime.a"),
+                str(ROOT / "build" / "libsparkpipe_core.a"),
+                "-ldl", "-lm", "-o", str(probe_bin),
+            ],
+            cwd=str(ROOT), check=True,
+        )
+        subprocess.run([str(probe_bin)], cwd=str(ROOT), check=True)
+
+
 def main():
+    test_wave11_cmetric_udp_and_2736_regressions()
     test_wave10_sass_peepholes_hy4_ernie55_and_2505_regressions()
     test_wave9_sass_speed_ernie55_serving_and_stage_regressions()
     test_wave8_sass_dedup_prmt_shf_and_issue_regressions()
