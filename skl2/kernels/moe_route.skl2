@@ -894,18 +894,16 @@ macro route_topk_pick_rounds(rk, ri, k, tid, wid, lane, fault, s_wk, s_wi, s_cho
     }
     preexit();
 }
+macro route_topk_warp_load(S0, S1, scores, logits_bf16, bias, has_bf16, has_bias, base, n, xform, lane, ck) {
+    unroll (sl_ = S0..S1) { reg u32 e_ = lane + (sl_ << 5); ck[sl_] = 0; if (e_ < n) { reg f32 val_ = 0.0f; route_topk_read_val(scores, logits_bf16, has_bf16, base + e_, xform, val_); reg f32 bv_ = 0.0f; if (has_bias != 0) { bv_ = u32_as_f32(ldg32_persist(ptr_add(bias, e_, 4))); } route_f32_sort_key(val_ + bv_ + 0.0f, ck[sl_]); } }
+}
 @pdl @concept(route_topk) kernel[MOE_BLK256, 64] route_topk_warp_256(global f32* scores, global u16* logits_bf16, global f32* selection_bias, u32 rows, u32 n, u32 k, u32 score_transform, u32 renormalise, f32 mixture_scale, global u32* out_indices, global f32* out_values, global u32* fault) {
-    shared u32 s_keys[8 * 512]; acqbulk(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 row = (ctaid_x() << 3) + wid;
+    acqbulk(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 row = (ctaid_x() << 3) + wid;
     if (row >= rows) { preexit(); return; }
     reg u32 has_bf16 = ((logits_bf16[0] | logits_bf16[1]) != 0) ? 1 : 0; reg u32 has_bias = ((selection_bias[0] | selection_bias[1]) != 0) ? 1 : 0;
-    reg u32 base = row * n; reg u32 soff = wid << 9;
-    for (reg u32 e = lane; e < n; e += 32) {
-        reg f32 val = 0.0f; route_topk_read_val(scores, logits_bf16, has_bf16, base + e, score_transform, val);
-        reg f32 bv = 0.0f; if (has_bias != 0) { bv = u32_as_f32(ldg32_persist(ptr_add(selection_bias, e, 4))); }
-        reg u32 kv = 0; route_f32_sort_key(val + bv + 0.0f, kv); sts32(s_keys, soff + e, kv);
-    }
-    reg u32 ck[16]; unroll (sl = 0..16) { reg u32 e = lane + (sl << 5); ck[sl] = 0; if (e < n) { ck[sl] = lds32(s_keys, soff + e); } }
-    reg u32 ch = 0; moe_topk_warp_pick_k(16, ck, k, lane, fault, ch);
+    reg u32 base = row * n; reg u32 ck[16]; reg u32 ch = 0;
+    route_topk_warp_load(0, 8, scores, logits_bf16, selection_bias, has_bf16, has_bias, base, n, score_transform, lane, ck);
+    if (n <= 256) { moe_topk_warp_pick_k(8, ck, k, lane, fault, ch); } else { route_topk_warp_load(8, 16, scores, logits_bf16, selection_bias, has_bf16, has_bias, base, n, score_transform, lane, ck); moe_topk_warp_pick_k(16, ck, k, lane, fault, ch); }
     reg f32 sc = 0.0f;
     if (lane < k) {
         if (ch < n) { route_topk_read_val(scores, logits_bf16, has_bf16, base + ch, score_transform, sc); }
