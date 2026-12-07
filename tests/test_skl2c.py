@@ -1881,7 +1881,7 @@ kernel[64, 40] rdma_prefetch_overlap(global u32* o, global u32* w_ptr, global u6
     r3_div_guards = """
 kernel[32, 32] div_if_and_break(global u32* o, global u32* s, u32 n) {
     reg u32 acc = 0;
-    if (lane_id() < 4) { acc = ldg32_stream(ptr_add(s, lane_id(), 4)); }
+    if (lane_id() < 4) { acc = ldg32_stream(ptr_add(s, lane_id(), 4)) + 1; }
     for (reg u32 i = 0; i < n; i += 1) {
         if (lane_id() == i) { break; }
         acc += 1;
@@ -8037,7 +8037,180 @@ kernel[32, 64] k_w13_branch_and_slack(global u32* src, global u32* dst, u32 a, u
         subprocess.run([str(p_bin), str(snap_dir)], cwd=str(ROOT), check=True)
 
 
+def test_wave14_2753_2654_2657_and_codegen_regressions():
+    # 1. #2753 Item 1: verify_smem_war catches dynamic unbounded cross-warp SMEM reads followed by STS / LDGSTS without barrier().
+    expect_error("""
+kernel[64, 32] bug_dyn_war_sts(global u32* idx, global u32* out) {
+    shared u32 s[64];
+    reg u32 tid = tid_x();
+    sts32(s, tid, tid + 1);
+    barrier();
+    reg u32 v = lds32(s, ldg32_persist(ptr_add(idx, tid, 4)));
+    sts32(s, tid, 99);
+    stg32(ptr_add(out, tid, 4), v);
+}
+""", "E_SMEM_WAR")
+
+    expect_error("""
+kernel[64, 32] bug_dyn_war_ldgsts(global u32* idx, global u32* src, global u32* out) {
+    shared u32 s[256];
+    reg u32 tid = tid_x();
+    sts32(s, tid, tid + 1);
+    barrier();
+    reg u32 v = lds32(s, ldg32_persist(ptr_add(idx, tid, 4)));
+    ldgsts128_z(smem_base(s) + (tid << 4), ptr_add(src, tid, 16), 1);
+    stg32(ptr_add(out, tid, 4), v);
+}
+""", "E_SMEM_WAR")
+
+    # 2. opt_hoist_before_acqbulk (<64-reg @pdl LDC/S2R hoist) + nested-if && try_pred_load_if (@Pn LDG without BSSY) + op_commute_reuse.
+    secs_pl, _ = compile_src("""
+@pdl kernel[64, 48] k_w14_pdl_pred_load_reuse(global u32* src, global f32* dst, u32 lim, u32 flag, f32 bias) {
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 v = 77;
+    if (tid < lim) {
+        if (flag != 0) {
+            v = ldg32_persist(ptr_add(src, tid, 4));
+        }
+    }
+    reg f32 fv = u32_to_f32(v);
+    reg f32 a = bias + fv;
+    reg f32 b = maxf(bias, fv);
+    stg32(ptr_add(dst, tid, 4), f32_as_u32(a + b));
+    preexit();
+}
+""")
+    ins_pl = dict(secs_pl)[".text.k_w14_pdl_pred_load_reuse"]
+    acq_pcs = [i for i, (lo, _) in enumerate(ins_pl) if (lo & 0xFFFF) == 0x782E]
+    assert acq_pcs and acq_pcs[0] >= 2, f"expected LDC/S2R hoisted before ACQBULK in <64-reg @pdl kernel, acq_pcs={acq_pcs}"
+    bssy_pcs = [i for i, (lo, _) in enumerate(ins_pl) if (lo & 0xFFF) == 0x945]
+    pred_ldg_pcs = [i for i, (lo, _) in enumerate(ins_pl) if (lo & 0xFFF) == 0x981 and ((lo >> 12) & 7) != 7]
+    assert not bssy_pcs and len(pred_ldg_pcs) == 1, f"expected predicated @Pn LDG without BSSY, got bssy={bssy_pcs}, pred_ldg={pred_ldg_pcs}"
+
+    gmem_pl = bytearray(128)
+    for k in range(3):
+        struct.pack_into("<I", gmem_pl, k * 4, 100 + k * 10)
+    cb_pl = bytearray(0x400)
+    struct.pack_into("<QQIIf", cb_pl, 0x380, 0, 64, 3, 1, 5.0)
+    for ln in (0, 2, 3, 15):
+        sim_sm121_lane(ins_pl, ln, cb_pl, gmem_pl)
+    for ln, exp_v in ((0, 100.0), (2, 120.0), (3, 77.0), (15, 77.0)):
+        got_f = struct.unpack_from("<f", gmem_pl, 64 + ln * 4)[0]
+        assert abs(got_f - ((5.0 + exp_v) + max(5.0, exp_v))) < 1e-5, f"lane {ln} mismatch: {got_f}"
+
+    # 3. C11 ASan + UBSan probe covering #2657 (kv_snapshot_purge.c & kv_ledger.c) and #2654 (stage_kv_binding.c).
+    from host_c_compiler import host_c_cc
+    with tempfile.TemporaryDirectory(prefix="skl2-w14-c11-") as td:
+        tdp = pathlib.Path(td)
+        snap_dir = tdp / "snap"
+        snap_dir.mkdir()
+        subprocess.run(
+            ["make", "-s", "-j8", "build/libsparkpipe_core.a", "build/libsparkpipe_model_common.a"],
+            cwd=str(ROOT), check=True,
+        )
+        p_c = tdp / "probe_w14_c11.c"
+        p_bin = tdp / "probe_w14_c11"
+        p_c.write_text(
+            "#include <assert.h>\n"
+            "#include <limits.h>\n"
+            "#include <stdio.h>\n"
+            "#include <stdlib.h>\n"
+            "#include <string.h>\n"
+            "#include <sys/stat.h>\n"
+            "#include <unistd.h>\n"
+            '#include "cache/kv_ledger.c"\n'
+            '#include "cache/kv_snapshot.c"\n'
+            '#include "cache/kv_snapshot_purge.c"\n'
+            '#include "runtime/stage_kv_binding.c"\n'
+            "static uint64_t stub_own_bytes(void *ctx) { return *(uint64_t *)ctx; }\n"
+            "static uint64_t stub_own_oldest(void *ctx) { (void)ctx; return SPARK_KV_LEDGER_NO_OLDEST; }\n"
+            "int main(int argc, char **argv) {\n"
+            "    assert(argc == 2);\n"
+            "    /* A. #2657: ProcessStart sign-wrap guard, PurgeOldest oldest_used_seconds preservation when freed==0, and MakeRoom deadline/no-spin. */\n"
+            "    assert(SparkKvLedgerProcessStart(0u) == 0u);\n"
+            "    assert(SparkKvLedgerProcessStart(0xFFFFFFFFu) == 0u);\n"
+            "    assert(SparkKvLedgerProcessStart((uint32_t)INT_MAX + 1u) == 0u);\n"
+            "    assert(SparkKvLedgerProcessStart((uint32_t)getpid()) != 0u);\n"
+            "    SparkKvLedger led; SparkKvSnapshotStore ss; char led_p[1024], back_p[1024], f_p[1024], sh_p[1024];\n"
+            "    memset(&led, 0, sizeof(led)); memset(&ss, 0, sizeof(ss));\n"
+            "    (void)snprintf(led_p, sizeof(led_p), \"%s/ledger.bin\", argv[1]);\n"
+            "    (void)snprintf(back_p, sizeof(back_p), \"%s/backing\", argv[1]);\n"
+            "    assert(mkdir(back_p, 0700) == 0);\n"
+            "    assert(SparkKvLedgerOpen(&led, led_p, 16384u) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvSnapshotStoreOpen(&ss, argv[1], &led, 16384u) == SPARK_STATUS_OK);\n"
+            "    SparkKvSnapshotKey k0, pz; uint8_t pay[64] = {1, 2, 3, 4};\n"
+            "    SparkKvSnapshotSegment seg; memset(&seg, 0, sizeof(seg)); seg.kind = 1u; seg.data = pay; seg.bytes = sizeof(pay);\n"
+            "    memset(&k0, 0, sizeof(k0)); memset(&pz, 0, sizeof(pz));\n"
+            "    k0.identity_sha256[0] = 0xABu; k0.token_count = 4u; k0.file_kind = SPARK_KV_SNAPSHOT_FILE_PAGES;\n"
+            "    assert(SparkKvSnapshotStoreFile(&ss, &k0, &pz, &seg, 1u, 100u) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvSnapshotPath(&ss, &k0, &pz, f_p, sizeof(f_p)) == SPARK_STATUS_OK);\n"
+            "    SparkKvSnapshotStoreClose(&ss);\n"
+            "    uint64_t freed = 99u;\n"
+            "    assert(SparkKvSnapshotPurgeOldest(&led, argv[1], 0u, &freed) == SPARK_STATUS_OK && freed == 0u);\n"
+            "    uint32_t snap_slot = SparkKvLedgerFind(led.file, SPARK_KV_LEDGER_KIND_SNAPSHOT, argv[1]);\n"
+            "    assert(snap_slot != SPARK_KV_LEDGER_NO_SLOT);\n"
+            "    assert(led.file->slots[snap_slot].bytes > 0u && led.file->slots[snap_slot].oldest_used_seconds != SPARK_KV_LEDGER_NO_OLDEST);\n"
+            "    if (geteuid() != 0) {\n"
+            "        char *slash = strrchr(f_p, '/'); assert(slash != 0);\n"
+            "        size_t sh_len = (size_t)(slash - f_p); memcpy(sh_p, f_p, sh_len); sh_p[sh_len] = '\\0';\n"
+            "        assert(chmod(sh_p, 0500) == 0);\n"
+            "        uint32_t bslot = 0u; uint64_t own_b = 0u;\n"
+            "        assert(SparkKvLedgerJoin(&led, SPARK_KV_LEDGER_KIND_BACKING, back_p, &bslot) == SPARK_STATUS_OK);\n"
+            "        assert(SparkKvLedgerMakeRoom(&led, bslot, 12288u, 1000ull, 0, &own_b, stub_own_bytes, stub_own_oldest) == SPARK_STATUS_CAPACITY_EXCEEDED);\n"
+            "        assert(led.file->slots[snap_slot].oldest_used_seconds != SPARK_KV_LEDGER_NO_OLDEST);\n"
+            "        assert(SparkKvLedgerMakeRoom(&led, bslot, 32768u, UINT64_MAX, 0, &own_b, stub_own_bytes, stub_own_oldest) == SPARK_STATUS_CAPACITY_EXCEEDED);\n"
+            "        SparkKvLedgerLeave(&led, bslot);\n"
+            "        assert(chmod(sh_p, 0700) == 0);\n"
+            "    }\n"
+            "    SparkKvLedgerClose(&led);\n"
+            "\n"
+            "    /* B. #2654: SparkStageKvReclaimAllStaged preserves in-use staged_map slots & FinishCaptureLocked rejects raced reset_generation. */\n"
+            "    SparkStageKvBinding bnd; memset(&bnd, 0, sizeof(bnd));\n"
+            "    size_t stride = 4096u;\n"
+            "    uint8_t *smap = (uint8_t *)mmap(0, stride * 2u, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);\n"
+            "    assert(smap != MAP_FAILED);\n"
+            "    memset(smap, 0xA5, stride); memset(smap + stride, 0x5A, stride);\n"
+            "    uint32_t in_use[2] = {1u, 0u}, held_p[2] = {7u, 9u};\n"
+            "    uint8_t in_map[2] = {1u, 1u}, sflags[2] = {SPARK_STAGE_KV_LANE_STATE_CAPTURED, 0u};\n"
+            "    bnd.resident_sequence_capacity = 2u; bnd.staged_map = smap; bnd.staged_slot_stride = stride; bnd.staged_map_bytes = stride * 2u;\n"
+            "    bnd.lane_state_in_use = in_use; bnd.lane_staged_in_map = in_map; bnd.lane_held_pages = held_p; bnd.lane_state_flags = sflags;\n"
+            "    SparkStageKvReclaimAllStaged(&bnd);\n"
+            "    assert(in_map[0] == 1u && held_p[0] == 7u && smap[0] == 0xA5u && smap[stride - 1u] == 0xA5u);\n"
+            "    assert(in_map[1] == 0u && held_p[1] == SPARK_KV_CACHE_NO_BLOCK);\n"
+            "    bnd.reset_generation = 2u;\n"
+            "    uint32_t dslots[1] = {0u}; SparkStatus cstat = SPARK_STATUS_OK;\n"
+            "    SparkStageKvFinishCaptureLocked(&bnd, 1u, dslots, 1u, 1u, 0, 0u, 0u, &cstat);\n"
+            "    assert(cstat == SPARK_STATUS_VALIDATION_FAILED && in_use[0] == 0u && in_map[0] == 0u && held_p[0] == SPARK_KV_CACHE_NO_BLOCK && sflags[0] == 0u);\n"
+            "    munmap(smap, stride * 2u);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+                f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'tests' / 'cuda_stub'}",
+                f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+                str(p_c),
+                str(ROOT / "runtime" / "kv_device_copy.c"),
+                str(ROOT / "runtime" / "stage_module_claims.c"),
+                str(ROOT / "runtime" / "device" / "device.c"),
+                str(ROOT / "runtime" / "device" / "program.c"),
+                str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+                str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+                str(ROOT / "build" / "libsparkpipe_model_common.a"),
+                str(ROOT / "build" / "libsparkpipe_core.a"),
+                "-ldl", "-lm", "-o", str(p_bin),
+            ],
+            cwd=str(ROOT), check=True,
+        )
+        subprocess.run([str(p_bin), str(snap_dir)], cwd=str(ROOT), check=True)
+
+
 def main():
+    test_wave14_2753_2654_2657_and_codegen_regressions()
     test_wave13_2749_2661_2678_and_slack_hoist_regressions()
     test_dedup_phys_bwd_pdef_and_trans_alias_regressions()
     test_wave12_mov_u_hoist_tp_gather_stage_and_cache_regressions()

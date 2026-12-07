@@ -189,8 +189,9 @@ SparkStatus SparkKvSnapshotPurgeOldest(SparkKvLedger *ledger,const char *directo
 	if ( status == SPARK_STATUS_OK )
 		status = SparkKvSnapshotPurgeVisit(directory,SparkKvSnapshotPurgeCut,&tally);
 	free(tally.bucket_bytes);
-	if ( status == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND )
-		(void)SparkKvLedgerRecord(ledger,directory,tally.remaining_bytes,tally.freed_bytes != 0u ? tally.oldest_seconds : SPARK_KV_LEDGER_NO_OLDEST);
+	if ( status == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND ) {
+		(void)SparkKvLedgerRecord(ledger,directory,tally.remaining_bytes,tally.remaining_bytes != 0u ? tally.oldest_seconds : SPARK_KV_LEDGER_NO_OLDEST);
+	}
 	if ( lock >= 0 )
 		(void)close(lock);
 	*freed_bytes = tally.freed_bytes;

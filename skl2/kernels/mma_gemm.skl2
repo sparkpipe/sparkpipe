@@ -15,8 +15,8 @@ macro mma_store_tile(OUT_BF16, c_ptr, row0, row1, col_off, n_dim, dv) {
     if constexpr (OUT_BF16 == 1) { stg32(ptr_add(c_ptr, (row0 * n_dim + col_off) >> 1, 4), pack_bf16x2(dv[0], dv[1])); stg32(ptr_add(c_ptr, (row1 * n_dim + col_off) >> 1, 4), pack_bf16x2(dv[2], dv[3])); }
     else { stg64(ptr_add(c_ptr, (row0 * n_dim + col_off) >> 1, 8), pack_u32x2(f32_as_u32(dv[0]), f32_as_u32(dv[1]))); stg64(ptr_add(c_ptr, (row1 * n_dim + col_off) >> 1, 8), pack_u32x2(f32_as_u32(dv[2]), f32_as_u32(dv[3]))); }
 }
-@concept(linear) template kernel[MMA_BLOCK, 96] mma_bf16_tile32x32<OUT_BF16>(global u32* a_bf16, global u32* b_bf16, global u32* c_out, u32 m_dim, u32 n_dim, u32 k_dim) {
-    shared u32 sm_a[512]; shared u32 sm_b[512]; reg u32 bm = ctaid_y() << 5; reg u32 bn = ctaid_x() << 5; if (bm >= m_dim || bn >= n_dim) { return; } reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+@pdl @concept(linear) template kernel[MMA_BLOCK, 96] mma_bf16_tile32x32<OUT_BF16>(global u32* a_bf16, global u32* b_bf16, global u32* c_out, u32 m_dim, u32 n_dim, u32 k_dim) {
+    shared u32 sm_a[512]; shared u32 sm_b[512]; reg u32 tid = tid_x(); acqbulk(); reg u32 bm = ctaid_y() << 5; reg u32 bn = ctaid_x() << 5; if (bm >= m_dim || bn >= n_dim) { preexit(); return; } reg u32 wid = warp_id(); reg u32 lane = lane_id();
     reg u32 gid = lane >> 2; reg u32 tg = lane & 3; reg u32 arow0 = ((wid >> 1) << 4) + gid; reg u32 brow0 = ((wid & 1) << 4) + gid; reg u32 k_vec16 = k_dim >> 3; reg u32 k_tiles = k_dim >> 4;
     ureg u64 a_tile = ptr_add(a_bf16, bm * k_vec16, 16); ureg u64 b_tile = ptr_add(b_bf16, bn * k_vec16, 16); reg f32x4 d0 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); reg f32x4 d1 = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
     if (k_tiles > 0) { mma_stage_load(sm_a, sm_b, a_tile, b_tile, tid, 0, 0, k_vec16); } reg u32 stage = 0;
@@ -24,7 +24,7 @@ macro mma_store_tile(OUT_BF16, c_ptr, row0, row1, col_off, n_dim, dv) {
         reg u32 next_s = stage ^ 1; mma_stage_load(sm_a, sm_b, a_tile, b_tile, tid, next_s << 8, kt + 1, k_vec16); depbar_le(1); barrier(); mma_warp_tile(sm_a, sm_b, stage << 8, arow0, arow0 + 8, brow0, brow0 + 8, tg, d0, d1); barrier();
         stage = next_s; }
     if (k_tiles > 0) { depbar_le(0); barrier(); mma_warp_tile(sm_a, sm_b, stage << 8, arow0, arow0 + 8, brow0, brow0 + 8, tg, d0, d1); } reg u32 c_col0 = bn + ((wid & 1) << 4) + (tg << 1);
-    mma_store_tile(OUT_BF16, c_out, bm + arow0, bm + arow0 + 8, c_col0, n_dim, d0); mma_store_tile(OUT_BF16, c_out, bm + arow0, bm + arow0 + 8, c_col0 + 8, n_dim, d1);
+    mma_store_tile(OUT_BF16, c_out, bm + arow0, bm + arow0 + 8, c_col0, n_dim, d0); mma_store_tile(OUT_BF16, c_out, bm + arow0, bm + arow0 + 8, c_col0 + 8, n_dim, d1); preexit();
 }
 instantiate mma_bf16_tile32x32<1> as mma_bf16_gemm_bf16; instantiate mma_bf16_tile32x32<0> as mma_bf16_gemm_f32;
 macro exact_bf16_unpack8(v, out_f) { unroll (k = 0..4) { out_f[k * 2] = bf16_lo(v[k]); out_f[k * 2 + 1] = bf16_hi(v[k]); } }
@@ -789,7 +789,7 @@ macro hy4_mlin_select_target(TILE_N, args, ntg, ks, w_ptr, s_ptr, out_n, nbase) 
 macro hy4_mlin_store_bf16(MF, NF, o_ptr, r_off, c_off, r_lim, out_n, lane, acc) {
     reg u32 r0_ = r_off + (lane >> 2);
     unroll (i_ = 0..MF) { unroll (j_ = 0..NF) { reg u32 col_ = c_off + (j_ << 3) + ((lane & 3) << 1);
-        if (col_ + 1 < out_n) { reg u32 rr_ = r0_ + (i_ << 4); if (rr_ < r_lim) { stg32(ptr_add(ptr_add(o_ptr, rr_, out_n << 1), col_, 2), pack_bf16x2(acc[i_ * NF + j_][0], acc[i_ * NF + j_][1])); } if (rr_ + 8 < r_lim) { stg32(ptr_add(ptr_add(o_ptr, rr_ + 8, out_n << 1), col_, 2), pack_bf16x2(acc[i_ * NF + j_][2], acc[i_ * NF + j_][3])); } } } } }
+        if (col_ < out_n) { reg u32 rr_ = r0_ + (i_ << 4); if (rr_ < r_lim) { store_bf16_pair_tail(o_ptr, rr_, col_, out_n, acc[i_ * NF + j_][0], acc[i_ * NF + j_][1]); } if (rr_ + 8 < r_lim) { store_bf16_pair_tail(o_ptr, rr_ + 8, col_, out_n, acc[i_ * NF + j_][2], acc[i_ * NF + j_][3]); } } } } }
 @pdl @concept(linear) template kernel[256, REGS] hy4_multi_linear_mma_tpl<IS_FP8, TILE_M, TILE_N, WARPS_M, WARPS_N, STAGES, REGS>(blob[136, 8] args, global u32* activation, u32 rows, u32 k_dim) {
     acqbulk(); reg u32 mt_ = ctaid_x(); reg u32 nt_ = ctaid_y();
     if constexpr (TILE_M == 128 && TILE_N == 128) { reg u32 bm_ = (rows + 127) >> 7; reg u32 bn_ = param_u32(args, 112 + (param_u32(args, 132) << 2)); k3_prefill_band_tile(nt_ * bm_ + mt_, bm_, bn_, 8, mt_, nt_); }
@@ -853,7 +853,7 @@ macro std_gemm_init_a_k64(act, src_map, frame_error, has_src, src_count, rb, rl,
 macro std_gemm_bf16_tail(sba, act, w_grp, src_map, frame_error, has_src, src_count, rb, rl, nbase, out_dim, k_beg, in_dim, tid, wm_r0, wn_n0, lane, acc) {
     reg u32 sbb_ = sba + 4096; reg u32 r0_ = tid >> 2; reg u32 c0_ = tid & 3;
     for (reg u32 k0_ = k_beg; k0_ < in_dim; k0_ += 32) {
-        reg u32 ke_ = k0_ + (c0_ << 3);
+        barrier(); reg u32 ke_ = k0_ + (c0_ << 3);
         unroll (p_ = 0..2) {
             reg u32 lr_ = r0_ + (p_ << 5); reg u32 pr_ = rb + lr_; reg u32 gn_ = nbase + lr_; reg u32x4 av_ = pack_u32x4(0, 0, 0, 0); reg u32x4 bv_ = pack_u32x4(0, 0, 0, 0);
             if (pr_ < rl && ke_ < in_dim) {
@@ -861,7 +861,7 @@ macro std_gemm_bf16_tail(sba, act, w_grp, src_map, frame_error, has_src, src_cou
                 std_mma_load_bf16_vec8(ptr_add(act, sr_, in_dim << 1), ke_, in_dim, av_); }
             if (gn_ < out_dim && ke_ < in_dim) { std_mma_load_bf16_vec8(ptr_add(w_grp, gn_, in_dim << 1), ke_, in_dim, bv_); }
             sts128_addr(sba + (lr_ << 6) + (c0_ << 4), av_); sts128_addr(sbb_ + (lr_ << 6) + (c0_ << 4), bv_); }
-        barrier(); std_mma_k32_consume_addr(sba, sbb_, wm_r0, wn_n0, lane, acc); barrier(); }
+        barrier(); std_mma_k32_consume_addr(sba, sbb_, wm_r0, wn_n0, lane, acc); }
 }
 macro std_gemm_run_bf16(STAGES, smem, act, w_grp, out_bf16, out_f32, accum_bf16, src_map, frame_error, st, src_row_count, in_dim, out_dim, out_row_stride, out_col_off) {
     reg u32 r0_ = st[0] >> 3; reg u32 c0_ = st[0] & 7; reg u32 b_sm_[4]; reg u64 b_src_[4]; reg u32 b_mask_ = 0;
@@ -876,7 +876,7 @@ macro std_gemm_run_bf16(STAGES, smem, act, w_grp, out_bf16, out_f32, accum_bf16,
             reg u32 a_sm_[4]; reg u64 a_src_[4]; reg u32 a_mask_ = 0; std_gemm_init_a_k64(act, src_map, frame_error, st[5], src_row_count, rb_, st[8], in_dim, r0_, c0_, a_sm_, a_src_, a_mask_);
             reg u32x4 a0_[2]; reg u32x4 a1_[2]; reg u32x4 bg0_[2]; reg u32x4 bg1_[2]; reg u32x4 bu0_[1]; reg u32x4 bu1_[1];
             qmma_run_pipeline(STAGES, 0, 2, 2, 4, 4, 16384, kt64_, smem_base(smem), a_sm_, b_sm_, a_src_, b_src_, a_mask_, b_mask_, a_off_, bg_off_, bu_off_, a0_, a1_, bg0_, bg1_, bu0_, bu1_, acc_, acc_u_); }
-        if (k_tail_ < in_dim) { barrier(); std_gemm_bf16_tail(smem_base(smem), act, w_grp, src_map, frame_error, st[5], src_row_count, rb_, st[8], st[11], out_dim, k_tail_, in_dim, st[0], st[3], st[4], st[2], acc_); }
+        if (k_tail_ < in_dim) { std_gemm_bf16_tail(smem_base(smem), act, w_grp, src_map, frame_error, st[5], src_row_count, rb_, st[8], st[11], out_dim, k_tail_, in_dim, st[0], st[3], st[4], st[2], acc_); }
         std_mma_store_tile(out_bf16, out_f32, accum_bf16, rb_, st[8], st[3], st[11], st[4], out_dim, out_row_stride, out_col_off, st[2], acc_); if (rb_ + st[9] < st[8]) { barrier(); } }
 }
 macro std_gemm_q_issue(CODEC, k_full, in_dim, c0, bc0, a_sm, b_sm, a_src, b_src, a_mask, b_mask, st_off, kp) {

@@ -62,12 +62,17 @@
         b_sm[q] = (TILE_M << 7) + ((br << 7) | ((c0 ^ (((br & 1) << 2) | ((br >> 1) & 3))) << 4));
         b_src[q] = ptr_add(ptr_add(wgt, (vb != 0) ? wrow : 0, k_dim << 1), (vb != 0) ? (c0 << 3) : 0, 2); b_mask = b_mask | (vb << q); }
 }
+@export macro store_bf16_pair_tail(out_ptr, r, col, N, v0, v1) {
+    reg u64 dp_ = ptr_add(ptr_add(out_ptr, r, N << 1), col, 2);
+    if (col + 1 < N && (dp_[0] & 3) == 0) { stg32(dp_, pack_bf16x2(v0, v1)); }
+    else if (col < N) { stg16(dp_, f32_to_bf16(v0)); if (col + 1 < N) { stg16(ptr_add(dp_, 1, 2), f32_to_bf16(v1)); } }
+}
 @export macro qmma_store_pair(FUSED, out_ptr, r, col, N, g0, g1, u0, u1) {
     reg f32 v0 = g0; reg f32 v1 = g1;
     if constexpr (FUSED == 1) {
         reg f32 s0 = 0.0f; reg f32 s1 = 0.0f; silu_exact_f32(bf16_lo(f32_to_bf16(g0)), s0); silu_exact_f32(bf16_lo(f32_to_bf16(g1)), s1);
         v0 = s0 * bf16_lo(f32_to_bf16(u0)); v1 = s1 * bf16_lo(f32_to_bf16(u1)); }
-    if (col + 1 < N && (N & 1) == 0 && (out_ptr[0] & 3) == 0) { stg32(ptr_add(ptr_add(out_ptr, r, N << 1), col, 2), pack_bf16x2(v0, v1)); } else if (col < N) { stg16(ptr_add(ptr_add(out_ptr, r, N << 1), col, 2), f32_to_bf16(v0)); if (col + 1 < N) { stg16(ptr_add(ptr_add(out_ptr, r, N << 1), col + 1, 2), f32_to_bf16(v1)); } }
+    store_bf16_pair_tail(out_ptr, r, col, N, v0, v1);
 }
 @export macro qmma_store_ij(FUSED, output, r0, r1, c0, rows, n_dim, g_v, u_v) {
     if (r0 < rows) { qmma_store_pair(FUSED, output, r0, c0, n_dim, g_v[0], g_v[1], u_v[0], u_v[1]); }
@@ -200,7 +205,6 @@ macro std_mma_store_slow_mn(MF, NF, out_bf16, out_f32, accum_bf16, has_f32, has_
     reg u32 same_acc_ = (has_acc_ != 0 && accum_bf16[0] == out_bf16[0] && accum_bf16[1] == out_bf16[1]) ? 1 : 0; reg u32 even_ = (((out_dim | out_stride | out_col_off) & 1) == 0) ? 1 : 0;
     reg u32 rb0_ = rb + wm_r0 + (lane >> 2); reg u32 c0_ = nbase + wn_n0 + ((lane & 3) << 1); reg u32 oc0_ = out_col_off + c0_;
     if (has_acc_ == 0 && has_f32_ == 0 && even_ != 0 && ((out_bf16[0] & 3) == 0)) { std_mma_store_fast_mn(0, MF, NF, out_bf16, rb0_, rows, c0_, oc0_, out_dim, out_stride, acc); }
-    else if (has_acc_ == 0 && has_f32_ != 0 && even_ != 0 && ((out_f32[0] & 7) == 0)) { std_mma_store_fast_mn(1, MF, NF, out_f32, rb0_, rows, c0_, oc0_, out_dim, out_stride, acc); }
     else { std_mma_store_slow_mn(MF, NF, out_bf16, out_f32, accum_bf16, has_f32_, has_acc_, same_acc_, rb0_, rows, c0_, out_dim, out_stride, out_col_off, acc); } }
 @export macro std_mma_store_tile(out_bf16, out_f32, accum_bf16, rb, rl, wm_r0, nbase, wn_n0, out_dim, out_stride, out_col_off, lane, acc) {
     std_mma_store_mn(2, 4, out_bf16, out_f32, accum_bf16, rb, rl, wm_r0, nbase, wn_n0, out_dim, out_stride, out_col_off, lane, acc); }
