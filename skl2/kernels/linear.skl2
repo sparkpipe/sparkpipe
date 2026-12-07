@@ -64,12 +64,13 @@ macro gemv_fp4_body(IS_NV, E, w_r0, w_r1, scales_ptr, gscale_ptr, act_bf16, aux_
     if constexpr (IS_NV == 1) { gemv_warp_store_pair(E, out_bf16, aux_bf16, out_col_off + row0, (a0 + a1) * gscale, (b0 + b1) * gscale, lane); }
     else { gemv_warp_store_pair(E, out_bf16, aux_bf16, out_col_off + row0, a0 + a1, b0 + b1, lane); }
 }
-@concept(linear) template kernel[BLOCK128, REGS] skinny_gemv<C, E, REGS, BATCH_M>(global u32* weight, global u32* act_bf16, if (C.scale_bytes == 4) global u32* scales_ptr, if (C.scale_bytes == 2) global u16* scales_ptr, if (C.has_gscale == 1) global f32* global_scale_ptr, if (E.needs_aux == 1) global u16* aux_bf16, global u16* out_bf16, u32 chunks, u32 out_dim, u32 out_col_off) {
-    reg u32 row0 = ((ctaid_x() << 2) + warp_id()) << 1; reg u32 lane = lane_id(); if (row0 >= out_dim) { return; } ureg u64 w_r0 = ptr_add(weight, row0 * chunks, 32); ureg u64 w_r1 = ptr_add(w_r0, chunks, 32);
+@pdl @concept(linear) template kernel[BLOCK128, REGS] skinny_gemv<C, E, REGS, BATCH_M>(global u32* weight, global u32* act_bf16, if (C.scale_bytes == 4) global u32* scales_ptr, if (C.scale_bytes == 2) global u16* scales_ptr, if (C.has_gscale == 1) global f32* global_scale_ptr, if (E.needs_aux == 1) global u16* aux_bf16, global u16* out_bf16, u32 chunks, u32 out_dim, u32 out_col_off) {
+    acqbulk(); reg u32 row0 = ((ctaid_x() << 2) + warp_id()) << 1; reg u32 lane = lane_id(); if (row0 >= out_dim) { preexit(); return; } ureg u64 w_r0 = ptr_add(weight, row0 * chunks, 32); ureg u64 w_r1 = ptr_add(w_r0, chunks, 32);
     if constexpr (C.code == 0) { gemv_bf16_body(E, BATCH_M, w_r0, w_r1, act_bf16, aux_bf16, out_bf16, chunks, out_dim, out_col_off, row0, lane); }
     else if constexpr (C.code == 1) { gemv_fp8_body(E, w_r0, w_r1, scales_ptr, act_bf16, aux_bf16, out_bf16, chunks, out_col_off, row0, lane); }
     else if constexpr (C.code == 2) { gemv_fp4_body(0, E, w_r0, w_r1, scales_ptr, scales_ptr, act_bf16, aux_bf16, out_bf16, chunks, out_col_off, row0, lane); }
     else if constexpr (C.code == 3) { gemv_fp4_body(1, E, w_r0, w_r1, scales_ptr, global_scale_ptr, act_bf16, aux_bf16, out_bf16, chunks, out_col_off, row0, lane); }
+    preexit();
 }
 instantiate skinny_gemv<BF16, plain, 112, 1> as skinny_bf16_b1; instantiate skinny_gemv<FP8_E4M3, plain, 96, 1> as skinny_fp8_b1; instantiate skinny_gemv<MXFP4_UE8M0, plain, 80, 1> as skinny_mxfp4_b1;
 instantiate skinny_gemv<NVFP4_UE4M3, plain, 96, 1> as skinny_nvfp4_b1; instantiate skinny_gemv<BF16, plain, 112, 2> as skinny_bf16_b2; instantiate skinny_gemv<BF16, plain, 120, 4> as skinny_bf16_b4;
@@ -376,7 +377,7 @@ instantiate glm52_kvb_b1_tpl<0> as glm52_kv_b_key_rope_b1_32; instantiate glm52_
             reg f32 tot = 0.0f; for (reg u32 kk = 0; kk < vecs; kk += 1) { bf16_dot8_seq_acc(tot, lds128(in_tile, r_i * str32 + (kk << 2)), lds128(w_tile, out_i * str32 + (kk << 2))); }
             if constexpr (IS_VAL == 0) { glm52_kvb_store_elem(0, in_bf16, out_bf16, (r0 + r_i) * heads + head, out_dim, q_head_dim, fo, out_i, 0, 0, tot); }
             else { glm52_kvb_store_elem(1, q_bf16, out_bf16, (r0 + r_i) * heads + head, out_dim, q_head_dim, fo, out_i, gate_off, has_gate, tot); } }
-        if constexpr (MULTI == 1) { if (r0 + MAX_ROWS < rows) { barrier(); } } }
+        if (r0 + MAX_ROWS < r_end) { barrier(); } }
     preexit();
 }
 instantiate glm52_kvb_chain_tpl<0, 2, 32, 0> as glm52_kv_b_key_rope_chain_r2; instantiate glm52_kvb_chain_tpl<0, 4, 64, 0> as glm52_kv_b_key_rope_chain_r4; instantiate glm52_kvb_chain_tpl<0, 8, 128, 0> as glm52_kv_b_key_rope_chain_r8;
