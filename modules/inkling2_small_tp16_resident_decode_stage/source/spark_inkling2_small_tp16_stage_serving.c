@@ -1,8 +1,8 @@
 #include "sparkpipe/spark_inkling2_small_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef INKLING2_SMALL_TP16_CONTRACT_SHA256
-#error "INKLING2_SMALL_TP16_CONTRACT_SHA256 must identify the model contract"
+#if !defined(INKLING2_SMALL_TP16_CONTRACT_SHA256) || !defined(INKLING2_SMALL_ADAPTER_ID) || !defined(INKLING2_SMALL_MODULE_TAG)
+#error "INKLING2_SMALL_TP16_CONTRACT_SHA256, INKLING2_SMALL_ADAPTER_ID and INKLING2_SMALL_MODULE_TAG must name this build"
 #endif
 
 static void Inkling2SmallTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
@@ -24,12 +24,12 @@ static uint32_t Inkling2SmallTp16ServingCollectiveSequences(uint32_t rows, uint3
 
 static const SparkStageServingModel Inkling2SmallTp16StageServing =
 {
-	.adapter_id = "inkling2_small-tp16",
+	.adapter_id = INKLING2_SMALL_ADAPTER_ID,
 	.model_id = "thinkingmachines/Inkling-2-Small",
 	.model_revision = "inkling2_small-tp16",
 	.program = "inkling2_small",
 	.contract_sha256 = INKLING2_SMALL_TP16_CONTRACT_SHA256,
-	.module_tag = "inkling2_small_tp16_stage",
+	.module_tag = INKLING2_SMALL_MODULE_TAG,
 	.runner_model = SparkInkling2SmallTp16StageModel,
 	.tp_degree = SPARK_INKLING2_SMALL_TP16_STAGE_TP_DEGREE,
 	.layer_count = SPARK_INKLING2_SMALL_TP16_STAGE_LAYERS,

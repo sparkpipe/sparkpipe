@@ -213,6 +213,7 @@ STAGE_CHECK_C = r"""
 #include <stdlib.h>
 #include <string.h>
 
+#define KEYE_VL_TP_DEGREE 16u
 #include "sparkpipe/spark_keye_vl_tp16_stage_model.h"
 #include "sparkpipe/spark_model_serving_adapter.h"
 #include "keye_vl_stage.h"

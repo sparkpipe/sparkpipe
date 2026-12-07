@@ -206,6 +206,7 @@ STAGE_CHECK_C = r"""
 #include <stdlib.h>
 #include <string.h>
 
+#define BEAM_TP_DEGREE 16u
 #include "sparkpipe/spark_beam_tp16_stage_model.h"
 #include "sparkpipe/spark_model_serving_adapter.h"
 #include "beam_stage.h"

@@ -1,8 +1,8 @@
 #include "sparkpipe/spark_muse_spark_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef MUSE_SPARK_TP16_CONTRACT_SHA256
-#error "MUSE_SPARK_TP16_CONTRACT_SHA256 must identify the model contract"
+#if !defined(MUSE_SPARK_TP16_CONTRACT_SHA256) || !defined(MUSE_SPARK_ADAPTER_ID) || !defined(MUSE_SPARK_MODULE_TAG)
+#error "MUSE_SPARK_TP16_CONTRACT_SHA256, MUSE_SPARK_ADAPTER_ID and MUSE_SPARK_MODULE_TAG must name this build"
 #endif
 
 static void MuseSparkTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
@@ -25,12 +25,12 @@ static uint32_t MuseSparkTp16ServingCollectiveSequences(uint32_t rows, uint32_t 
 
 static const SparkStageServingModel MuseSparkTp16StageServing =
 {
-	.adapter_id = "muse_spark-tp16",
+	.adapter_id = MUSE_SPARK_ADAPTER_ID,
 	.model_id = "meta-models/Muse-Spark-Open-816B-A42B-NVFP4",
-	.model_revision = "muse_spark-tp16",
+	.model_revision = MUSE_SPARK_ADAPTER_ID,
 	.program = "muse_spark",
 	.contract_sha256 = MUSE_SPARK_TP16_CONTRACT_SHA256,
-	.module_tag = "muse_spark_tp16_stage",
+	.module_tag = MUSE_SPARK_MODULE_TAG,
 	.runner_model = SparkMuseSparkTp16StageModel,
 	.tp_degree = SPARK_MUSE_SPARK_TP16_STAGE_TP_DEGREE,
 	.layer_count = SPARK_MUSE_SPARK_TP16_STAGE_LAYERS,

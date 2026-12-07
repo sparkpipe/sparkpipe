@@ -8,7 +8,10 @@
 extern "C" {
 #endif
 
-#define SPARK_BEAM_TP16_STAGE_TP_DEGREE 16u
+#ifndef BEAM_TP_DEGREE
+#error "BEAM_TP_DEGREE must name the rank count of this build"
+#endif
+#define SPARK_BEAM_TP16_STAGE_TP_DEGREE BEAM_TP_DEGREE
 
 const SparkStageRunnerModelInterface *SparkBeamTp16StageModel(void);
 

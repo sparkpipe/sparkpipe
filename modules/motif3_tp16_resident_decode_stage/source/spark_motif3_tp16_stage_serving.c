@@ -1,8 +1,8 @@
 #include "sparkpipe/spark_motif3_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef MOTIF3_TP16_CONTRACT_SHA256
-#error "MOTIF3_TP16_CONTRACT_SHA256 must identify the model contract"
+#if !defined(MOTIF3_TP16_CONTRACT_SHA256) || !defined(MOTIF3_ADAPTER_ID) || !defined(MOTIF3_MODULE_TAG)
+#error "MOTIF3_TP16_CONTRACT_SHA256, MOTIF3_ADAPTER_ID and MOTIF3_MODULE_TAG must name this build"
 #endif
 
 static void Motif3Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
@@ -15,12 +15,12 @@ static void Motif3Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, Spar
 
 static const SparkStageServingModel Motif3Tp16StageServing =
 {
-	.adapter_id = "motif3-tp16",
+	.adapter_id = MOTIF3_ADAPTER_ID,
 	.model_id = "Motif-Technologies/Motif-3",
 	.model_revision = "2ed2ed5cfabffa10fdabb2fc0d0288f8e6de893a",
 	.program = "motif3",
 	.contract_sha256 = MOTIF3_TP16_CONTRACT_SHA256,
-	.module_tag = "motif3_stage",
+	.module_tag = MOTIF3_MODULE_TAG,
 	.runner_model = SparkMotif3Tp16StageModel,
 	.tp_degree = SPARK_MOTIF3_TP16_STAGE_TP_DEGREE,
 	.layer_count = SPARK_MOTIF3_TP16_STAGE_LAYERS,

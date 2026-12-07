@@ -4530,6 +4530,10 @@ kernel[32, 32] c13_nested_if(global u32* out, u32 a, u32 b, u32 n) {
             '#include <assert.h>\n'
             '#include <string.h>\n'
             '#include "model-families/ling/source/ling_stage.h"\n'
+            "#define ERGO_TP_DEGREE 16u\n"
+            "#define MISTRAL4_1T_TP_DEGREE 16u\n"
+            "#define ERNIE55_FLASH_TP_DEGREE 16u\n"
+            "#define MOTIF3_TP_DEGREE 16u\n"
             '#include "sparkpipe/spark_ergo_tp16_stage_model.h"\n'
             '#include "model-families/ergo/source/ergo_stage.h"\n'
             '#include "model-families/mimo26/source/mimo26_stage.h"\n'
@@ -7057,9 +7061,16 @@ kernel[32, 32] k_w9_peepholes(global u32* out, u32 x, u32 y) {
             "#include <string.h>\n"
             '#include "sparkpipe/spark_tokenizer.h"\n'
             '#include "inference/runner/stage_model_gpu.h"\n'
+            "#define BEAM_TP_DEGREE 16u\n"
+            "#define ERGO_TP_DEGREE 16u\n"
+            "#define MUSE_SPARK_TP_DEGREE 16u\n"
             '#include "sparkpipe/spark_beam_tp16_stage_model.h"\n'
             '#include "model-families/beam/source/beam_stage.h"\n'
             '#include "sparkpipe/spark_ergo_tp16_stage_model.h"\n'
+            "#define ERGO_TP_DEGREE 16u\n"
+            "#define MISTRAL4_1T_TP_DEGREE 16u\n"
+            "#define ERNIE55_FLASH_TP_DEGREE 16u\n"
+            "#define MOTIF3_TP_DEGREE 16u\n"
             '#include "model-families/ergo/source/ergo_stage.h"\n'
             '#include "sparkpipe/spark_muse_spark_tp16_stage_model.h"\n'
             '#include "model-families/muse_spark/source/muse_spark_stage.h"\n'
@@ -7089,6 +7100,7 @@ kernel[32, 32] k_w9_peepholes(global u32* out, u32 x, u32 y) {
             '#define MISTRAL4_1T_ADAPTER_ID "m4-1t"\n'
             '#define MISTRAL4_1T_MODEL_ID "mistralai/Mistral-4"\n'
             '#define MISTRAL4_1T_MODULE_TAG "m4_1t"\n'
+            '#define MISTRAL4_1T_TP_DEGREE 16u\n'
             '#include "modules/mistral4_tp16_resident_decode_stage/source/spark_mistral4_tp16_stage_serving.c"\n'
             "#undef SparkModelServingAdapterGetInterface\n"
             "#define SparkModelServingAdapterGetInterface GetGlmFullIface\n"
@@ -7108,6 +7120,9 @@ kernel[32, 32] k_w9_peepholes(global u32* out, u32 x, u32 y) {
             "#undef SparkModelServingAdapterGetInterface\n"
             "#define SparkModelServingAdapterGetInterface GetKeyeIface\n"
             '#define KEYE_VL_CONTRACT_SHA256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n'
+            '#define KEYE_VL_TP_DEGREE 16u\n'
+            '#define KEYE_VL_ADAPTER_ID "keye_vl-tp16"\n'
+            '#define KEYE_VL_MODULE_TAG "keye_vl_tp16_stage"\n'
             '#include "modules/keye_vl_tp16_resident_decode_stage/source/spark_keye_vl_tp16_stage_serving.c"\n'
             "static uint32_t g_last_seq = 999u, g_last_old = 999u;\n"
             "static void RecRun(void *ctx, uint32_t idx, uint32_t seq_id, uint32_t row0, uint32_t cnt, uint32_t old_ctx) {\n"
@@ -7284,6 +7299,8 @@ kernel[32, 32] k_w10_smem_const_and_pred_mov(global u32* out, u32 x, u32 cond) {
             "#include <string.h>\n"
             '#include "inference/kernels/skinny.h"\n'
             '#include "model-families/hy4/source/hy4_stage.h"\n'
+            "#define ERNIE55_FLASH_TP_DEGREE 16u\n"
+            "#define KEYE_VL_TP_DEGREE 16u\n"
             '#include "model-families/ernie55/source/ernie55_stage.h"\n'
             '#include "model-families/gigachat4/source/gigachat4_stage.h"\n'
             '#include "model-families/keye_vl/source/keye_vl_stage.h"\n'

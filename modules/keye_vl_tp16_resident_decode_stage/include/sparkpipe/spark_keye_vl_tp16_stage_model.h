@@ -7,7 +7,10 @@
 extern "C" {
 #endif
 
-#define SPARK_KEYE_VL_TP16_STAGE_TP_DEGREE 16u
+#ifndef KEYE_VL_TP_DEGREE
+#error "KEYE_VL_TP_DEGREE must name the rank count of this build"
+#endif
+#define SPARK_KEYE_VL_TP16_STAGE_TP_DEGREE KEYE_VL_TP_DEGREE
 
 const SparkStageRunnerModelInterface *SparkKeyeVlTp16StageModel(void);
 

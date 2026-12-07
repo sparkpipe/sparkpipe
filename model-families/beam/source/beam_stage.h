@@ -24,7 +24,7 @@
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_beam_embedded.h"
 
-#define BEAM_TP 16u
+#define BEAM_TP BEAM_TP_DEGREE
 #define BEAM_HIDDEN SPARK_BEAM_MODEL_HIDDEN
 #define BEAM_LAYERS SPARK_BEAM_MODEL_LAYERS
 #define BEAM_FULL_LAYERS SPARK_BEAM_MODEL_FULL_LAYERS

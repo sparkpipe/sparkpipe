@@ -29,7 +29,7 @@
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_ernie55_embedded.h"
 
-#define E55_TP 16u
+#define E55_TP ERNIE55_FLASH_TP_DEGREE
 #define E55_HIDDEN SPARK_ERNIE55_MODEL_HIDDEN
 #define E55_LAYERS SPARK_ERNIE55_MODEL_LAYERS
 #define E55_HCA_LAYERS SPARK_ERNIE55_MODEL_HCA_LAYERS
