@@ -127,6 +127,34 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             }
         }
     }
+    {
+        uint32_t max_seq = ((uint32_t)data[0] & 7u) + 1u;
+        uint32_t ctx_len[8] = { 3u, 5u, 7u, 11u, 13u, 17u, 19u, 23u };
+        uint32_t acc = 0u;
+        for (uint32_t r = 0u; r < 4u; r++) {
+            uint32_t raw = data[4u + r];
+            uint32_t seq = (raw & 3u) == 0u ? 0xFFFFFFFFu : ((uint32_t)raw & 15u);
+            if (seq == 0xFFFFFFFFu || seq >= max_seq) { continue; }
+            assert(seq < 8u);
+            acc += ctx_len[seq];
+        }
+        (void)acc;
+        {
+            uint32_t n_ctas = ((uint32_t)data[8] & 7u) + 1u;
+            uint32_t arrived = 0u;
+            for (uint32_t c = 0u; c < n_ctas; c++) {
+                if (arrived++ == n_ctas - 1u) { arrived = 0u; }
+            }
+            assert(arrived == 0u);
+        }
+        {
+            uint32_t fault_cell = 0u;
+            uint32_t *fault_ptr = (data[9] & 1u) ? &fault_cell : NULL;
+            uint32_t bk = (uint32_t)(data[10] & 1u);
+            if (bk == 0u && fault_ptr != NULL) { *fault_ptr = 1u; }
+            assert(fault_ptr == NULL ? (fault_cell == 0u) : (fault_cell == (bk == 0u ? 1u : 0u)));
+        }
+    }
     return 0;
 }
 

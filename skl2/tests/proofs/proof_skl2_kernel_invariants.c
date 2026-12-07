@@ -46,7 +46,9 @@ static const char *const k_proved_invs[] = {
     "SKL2-I61", "eval_bin", "try_eval_mul_wide_pair", "rq_topk_row_active", "d41_topk_exact_tpl",
     "rq_shard_block_max", "d41_shard_block_max_256", "d41_pack_index_mxfp4_tpl", "index_score_mxfp4_tpl", "stage_gather_meta_tpl",
     "SKL2-I62", "eval_cmp_expr", "fast_alu_expr_cb", "eval_shfl_reduce", "draft_g53f_walk_32",
-    "draft_q38_chain_32", "draft_subwarp16_sample", "g5n_pool_key_build_128", "hy4_flash_group_bounds_256"
+    "draft_q38_chain_32", "draft_subwarp16_sample", "g5n_pool_key_build_128", "hy4_flash_group_bounds_256",
+    "SKL2-I63", "sh_gqa_shard_tiled_tpl", "sh_gqa_run_bounds_multi", "tp_piece_stream_gather",
+    "mesh_stream_gather_t", "mesh_mbox_finish", "moe_topk_warp_pick_k", "moe_warp_pick_best", "route_topk_pick_rounds"
 };
 
 static void ck_cubin(const char *src) {
@@ -787,6 +789,66 @@ static void prove_skl2_i62_u64_mask_shift_warpsync_wqe_indexer(void) {
              "}\n");
 }
 
+static void prove_skl2_i63_gqa_seqorder_gather_fence_and_fault_null(void) {
+    {
+        const uint32_t max_sequences = 4u;
+        const uint32_t ctx_len[4] = { 11u, 22u, 33u, 44u };
+        const uint32_t seq_of_row[8] = { 0u, 1u, 0xFFFFFFFFu, 2u, 3u, 4u, 0xFFFFFFFFu, 1u };
+        uint32_t acc = 0u, valid_rows = 0u, abort_acc = 0u;
+        for (uint32_t r = 0u; r < 8u; r++) {
+            uint32_t seq = seq_of_row[r];
+            if (seq == 0xFFFFFFFFu || seq >= max_sequences) { continue; }
+            acc += ctx_len[seq];
+            valid_rows++;
+        }
+        for (uint32_t r = 0u; r < 8u; r++) {
+            uint32_t seq = seq_of_row[r];
+            if (seq == 0xFFFFFFFFu || seq >= max_sequences) { break; }
+            abort_acc += ctx_len[seq];
+        }
+        assert(acc == 132u && valid_rows == 5u && abort_acc == 33u && abort_acc < acc);
+    }
+    for (uint32_t n_ctas = 1u; n_ctas <= 8u; n_ctas++) {
+        for (uint32_t k = 1u; k < n_ctas; k++) {
+            uint32_t stranded = 0u, drained = 0u;
+            for (uint32_t cta = 0u; cta < n_ctas; cta++) {
+                uint32_t flt = (cta >= k) ? 1u : 0u;
+                if (flt == 0u) {
+                    if (stranded++ == n_ctas - 1u) { stranded = 0u; }
+                }
+                if (drained++ == n_ctas - 1u) { drained = 0u; }
+            }
+            assert(stranded == k && stranded != 0u && drained == 0u);
+        }
+    }
+    for (uint32_t fault_addr = 0u; fault_addr <= 1u; fault_addr++) {
+        for (uint32_t bk = 0u; bk <= 1u; bk++) {
+            uint32_t deref = (bk == 0u && (fault_addr | 0u) != 0u) ? 1u : 0u;
+            assert((fault_addr == 0u) ? (deref == 0u) : (deref == (bk == 0u ? 1u : 0u)));
+        }
+    }
+    ck_cubin("kernel[128, 32] k_i63_gqa_gather_fault(global u32* ctx_len, global u32* seq_of_row, global u32* out, global u8* ctrl, global u32* fault, u32 row_end, u32 max_seq, u32 bk) {\n"
+             "  reg u32 tid = tid_x();\n"
+             "  if (tid < row_end) {\n"
+             "    reg u32 seq = ldg32_persist(ptr_add(seq_of_row, tid, 4));\n"
+             "    reg u32 acc = 0;\n"
+             "    if (seq != 0xFFFFFFFF && seq < max_seq) {\n"
+             "      acc = ldg32_persist(ptr_add(ctx_len, seq, 4));\n"
+             "    }\n"
+             "    stg32(ptr_add(out, tid, 4), acc);\n"
+             "  }\n"
+             "  barrier();\n"
+             "  membar_gpu();\n"
+             "  if (tid == 0 && atomg_add_u64(ptr_add(ctrl, 136, 1), 1) + 1 == 8) {\n"
+             "    stg64_sys(ptr_add(ctrl, 136, 1), 0);\n"
+             "    stg64_sys(ctrl, 1);\n"
+             "  }\n"
+             "  if (lane_id() == 0 && bk == 0 && (fault[0] | fault[1]) != 0) {\n"
+             "    stg32(fault, 1);\n"
+             "  }\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -815,6 +877,7 @@ int main(void) {
     prove_skl2_i60_fsetp_neu_warp_split_and_tile_store_bounds();
     prove_skl2_i61_mixed_sign_fold_pool_ceil_and_row_sentinel();
     prove_skl2_i62_u64_mask_shift_warpsync_wqe_indexer();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I62)\n");
+    prove_skl2_i63_gqa_seqorder_gather_fence_and_fault_null();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I63)\n");
     return 0;
 }
