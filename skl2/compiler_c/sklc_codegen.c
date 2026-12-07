@@ -1029,7 +1029,7 @@ static uint32_t eval_raw_smem_addr(KernelCompiler *kc, const Skl2Expr *arg, cons
     int64_t c_off = 0; const Skl2Expr *be = split_smem_idx(kc, arg, 1u, &c_off);
     *out_soff = 0;
     if (c_off >= -0x800000ll && c_off <= 0x7FFFFFll) { *out_soff = (int32_t)c_off; if (be == NULL) return ISA_RZ; arg = be; }
-    Val *ra = eval_expr(kc, arg, NULL); if (nm != NULL) require_nregs(kc, ra, 1u, nm);
+    Val *ra = ensure_gpr(kc, eval_expr(kc, arg, NULL)); if (nm != NULL) require_nregs(kc, ra, 1u, nm);
     return ra->regs[0]; }
 static void emit_store(KernelCompiler *kc, const char *name, Skl2Expr *const *args, size_t argc, uint32_t pred) {
     check_arity(kc, name, argc);
@@ -1804,7 +1804,7 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
         if (strcmp(name, kLdsAddr[i].n) == 0) {
             uint32_t nb = kLdsAddr[i].wb == 0x08000800u ? 4u : (kLdsAddr[i].wb == 0x08000000u ? 1u : 16u);
             int32_t soff = 0; uint32_t sym = expr_smem_sym(kc, args[0]), priv = kLdsAddr[i].k == OP_LDS_W ? expr_smem_priv_n(kc, args[0], nb) : 0u;
-            uint32_t ra = kLdsAddr[i].k == OP_LDS_W ? eval_raw_smem_addr(kc, args[0], NULL, &soff) : ensure_gpr(kc, eval_expr(kc, args[0], NULL))->regs[0];
+            uint32_t ra = eval_raw_smem_addr(kc, args[0], NULL, &soff);
             Val *d = dst_for(kc, kLdsAddr[i].vt, hint, kLdsAddr[i].any_s, 0);
             CodeOp *op = emit_op(kc, kLdsAddr[i].k);
             op->a = d->regs[0]; op->b = ra; op->flags = kLdsAddr[i].fl; op->offset = soff; op->f = pack_smem_f(kc, sym, priv, args[0], 1);
@@ -4470,7 +4470,14 @@ static void optimize_ops(KernelCompiler *kc, int mode) {
 }
 static void reorder_ops(KernelCompiler *kc, int allow_reuse) {
     if (kc->op_len == 0u) return;
-    CodeOp **out = (CodeOp **)skl2_xmalloc(kc->op_len * sizeof(CodeOp *));
+    int wconv = 1; size_t wout = 0u;
+    for (size_t i = 0u; i < kc->op_len; ++i) {
+        CodeOp *op = kc->ops[i];
+        if (op->kind == OP_LABEL || op->is_branch || op->kind == OP_BSSY || op->is_store) wconv = 0;
+        else if (op->kind == OP_BAR_SYNC || op->kind == OP_BSYNC || (op->kind == OP_WARPSYNC_ALL && op->flags == 0)) wconv = 1;
+        else if (op->kind == OP_WARPSYNC_ALL && op->flags == 1) { if (wconv && op->forced_wait == 0u) continue; wconv = 1; }
+        kc->ops[wout++] = op; }
+    kc->op_len = wout; CodeOp **out = (CodeOp **)skl2_xmalloc(kc->op_len * sizeof(CodeOp *));
     size_t olen = 0u, bstart = 0u;
     for (size_t i = 0u; i < kc->op_len; ++i) {
         CodeOp *op = kc->ops[i];
@@ -4519,7 +4526,7 @@ static Skl2Insn encode_one_op(const CodeOp *op, int64_t delta, uint32_t reuse) {
     case OP_LDG: return isa_encode_ldg(op->a, op->b, op->c, op->d, op->e, op->offset, op->pred, op->pred_neg, op->wr, op->rd, st, op->wait); case OP_LDG256: return isa_encode_ldg256(op->a, op->b, op->c, op->d, op->e, op->pred, op->pred_neg, op->wr, op->rd, st, op->wait);
     case OP_STG: return isa_encode_stg(op->a, op->b, op->c, op->d, op->e, op->offset, op->pred, op->pred_neg, op->rd, st, op->wait); case OP_STG256: return isa_encode_stg256(op->a, op->b, op->c, op->d, op->flags, op->pred, op->pred_neg, op->rd, st, op->wait);
     case OP_LDS_W: return isa_encode_lds_w(op->a, op->b, op->c, op->offset, op->d, op->wr, op->rd, st, op->wait); case OP_STS: return isa_encode_sts(op->a, op->b, op->offset, op->pred, op->pred_neg, op->flags == 2, op->flags == 1, op->c, op->rd, st, op->wait);
-    case OP_LDSM_X4: return isa_encode_ldsm_x4(op->a, op->b, op->flags, 0, op->wr, op->rd, st, op->wait); case OP_LDSM_X2: return isa_encode_ldsm_x2(op->a, op->b, 0, op->wr, op->rd, st, op->wait);
+    case OP_LDSM_X4: return isa_encode_ldsm_x4(op->a, op->b, op->flags, op->offset, op->wr, op->rd, st, op->wait); case OP_LDSM_X2: return isa_encode_ldsm_x2(op->a, op->b, op->offset, op->wr, op->rd, st, op->wait);
     case OP_HMMA: return isa_encode_hmma_16816_f32_bf16(op->a, op->b, op->c, op->d, op->flags, st, op->wait); case OP_QMMA_SF: return isa_encode_qmma_sf(op->a, op->b, op->c, op->d, op->e, op->f, op->imm, op->flags, st, op->wait);
     case OP_OMMA_SF: return isa_encode_omma_sf_mxf4(op->a, op->b, op->c, op->d, op->e, op->f, op->imm, st, op->wait); case OP_LDGSTS128: return isa_encode_ldgsts128(op->a, op->b, op->c, op->offset, op->pred, op->pred_neg, op->d, op->rd, st, op->wait);
     case OP_LDGSTS32: return isa_encode_ldgsts32(op->a, op->b, op->c, op->offset, op->pred, op->pred_neg, op->d, op->rd, st, op->wait); case OP_LDGDEPBAR: return isa_encode_ldgdepbar(0u, st, op->wait);
