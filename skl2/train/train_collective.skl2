@@ -1,0 +1,38 @@
+import "train_stdlib.skl2";
+
+macro det_rank_order_sum_f32(peer_srcs, elem_idx, deg, out_sum) {
+    reg f32 acc = 0.0f;
+    for (reg u32 r = 0; r < deg; r += 1) {
+        reg u64 p = param_u64(peer_srcs, r << 3);
+        reg f32 v = u32_as_f32(ldg32_persist(ptr_add(p, elem_idx, 4)));
+        acc = acc + v;
+    }
+    out_sum = acc;
+}
+
+@pdl @concept(train_collective) kernel[256, 48] mesh_allreduce_sum_f32(
+    blob[128, 8] peer_srcs, global f32* dst_f32, u32 count, u32 degree) {
+    acqbulk();
+    reg u32 deg = (degree < 16) ? degree : 16;
+    reg u32 idx = ctaid_x() * 256 + tid_x();
+    if (idx < count && deg > 0) {
+        reg f32 sum_v = 0.0f;
+        det_rank_order_sum_f32(peer_srcs, idx, deg, sum_v);
+        stg32(ptr_add(dst_f32, idx, 4), f32_as_u32(sum_v));
+    }
+    preexit();
+}
+
+@pdl @concept(train_collective) kernel[256, 48] mesh_reduce_scatter_sum_f32(
+    blob[128, 8] peer_srcs, global f32* dst_shard_f32, u32 shard_count, u32 degree, u32 rank) {
+    acqbulk();
+    reg u32 deg = (degree < 16) ? degree : 16;
+    reg u32 idx = ctaid_x() * 256 + tid_x();
+    if (idx < shard_count && rank < deg) {
+        reg u32 src_idx = rank * shard_count + idx;
+        reg f32 sum_v = 0.0f;
+        det_rank_order_sum_f32(peer_srcs, src_idx, deg, sum_v);
+        stg32(ptr_add(dst_shard_f32, idx, 4), f32_as_u32(sum_v));
+    }
+    preexit();
+}

@@ -25,13 +25,14 @@ static int is_store_call(const char *s) {
         "stg256", "stg256_sys", "stg128", "stg128_stream", "stg128_sys",
         "stg64", "stg64_sys", "stg64_gpu", "stg64_rel_sys", "stg64_rel_gpu",
         "stg32", "stg32_stream", "stg32_sys", "stg32_rel_sys", "stg16", "stg16_sys", "stg8", "stg8_sys",
-        "atomg_add_u32", "atomg_max_u32", "atomg_exch_u32", "atomg_add_u64", "atomg_max_u64", "atomg_cas_u64"
+        "atomg_add_u32", "atomg_max_u32", "atomg_exch_u32", "atomg_add_u64", "atomg_max_u64", "atomg_cas_u64",
+        "atomg_add_f32", "atomg_add_bf16x2", "redg_add_f32", "redg_add_bf16x2"
     }; return is_in_list(s, kStores, ARRAY_LEN(kStores)); }
 static int is_mem_call_prefix(const char *s) {
-    static const char *const kPfx[] = { "ldg", "lds", "stg", "sts", "dyn_lds", "dyn_sts", "atomg", "ldsm_", "cluster_lds32" };
+    static const char *const kPfx[] = { "ldg", "lds", "stg", "sts", "dyn_lds", "dyn_sts", "atomg", "redg_", "tma_load", "ldsm_", "cluster_lds32" };
     return has_prefix_in(s, kPfx, ARRAY_LEN(kPfx)); }
 static int is_load_call_prefix(const char *s) {
-    static const char *const kPfx[] = { "ldg", "lds", "dyn_lds", "atomg", "ldsm_", "cluster_lds32" };
+    static const char *const kPfx[] = { "ldg", "lds", "dyn_lds", "atomg", "tma_load", "ldsm_", "cluster_lds32" };
     return !str_starts_with(s, "ldgsts") && has_prefix_in(s, kPfx, ARRAY_LEN(kPfx)); }
 static const char **map_sorted_keys(const Skl2Map *m, int skip_priv, size_t *out_n) {
     size_t n = 0u; const char **ks = m->len ? (const char **)skl2_xmalloc(m->len * sizeof(*ks)) : NULL;
@@ -293,7 +294,7 @@ static void param_use_expr_cb(const Skl2Expr *e, void *ctx) {
             Skl2MacroDef * sub = (Skl2MacroDef *)skl2_map_get(&unit->macros, st->e1->sval);
             size_t lim = sub->param_count < st->e1->arg_count ? sub->param_count : st->e1->arg_count;
             for (size_t a = 0u; a < st->e1->arg_count; ++a) {
-                int aw = (a < lim && cc && cc[a] > 0) ? weight * cc[a] : weight; ParamUseCtx pc = { m, counts, aw };
+                int aw = (a < lim && cc != NULL) ? weight * cc[a] : weight; ParamUseCtx pc = { m, counts, aw };
                 walk_expr(st->e1->args[a], param_use_expr_cb, &pc); }
             continue; }
         int sub_w = (st->kind == STMT_FOR || st->kind == STMT_PIPELINE_FOR || st->kind == STMT_WHILE || st->kind == STMT_UNROLL) ? weight * 2 : weight;
@@ -308,26 +309,28 @@ static void param_use_expr_cb(const Skl2Expr *e, void *ctx) {
             walk_stmt_exprs(st, 0, param_use_expr_cb, &pc);
         }
         if (st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) {
-            count_macro_param_uses(&st->body, unit, macro_uses, m, counts, weight);
-            count_macro_param_uses(&st->else_body, unit, macro_uses, m, counts, weight);
-        } else if (stmt_has_body(st->kind)) count_macro_param_uses(&st->body, unit, macro_uses, m, counts, sub_w);
+            int cw = st->kind == STMT_IF_CONSTEXPR ? weight * 2 : weight;
+            count_macro_param_uses(&st->body, unit, macro_uses, m, counts, cw);
+            count_macro_param_uses(&st->else_body, unit, macro_uses, m, counts, cw);
+        } else if (stmt_has_body(st->kind)) { count_macro_param_uses(&st->body, unit, macro_uses, m, counts, sub_w); }
     } }
 typedef struct { Skl2Err *err; const Skl2Unit *unit; const Skl2Map *macro_uses; const char *owner, *file; } MeCtx;
 static int check_me_stmt_cb(const Skl2Stmt *st, void *ctx) {
     MeCtx *mc = (MeCtx *)ctx;
-    if (st->kind != STMT_EXPR || st->e1->kind != EXPR_CALL || !skl2_map_has(&mc->unit->macros, st->e1->sval)) return 0;
+    if (st->kind != STMT_EXPR || st->e1->kind != EXPR_CALL || !skl2_map_has(&mc->unit->macros, st->e1->sval)) { return 0; }
     const char *mn = st->e1->sval; Skl2MacroDef *md = (Skl2MacroDef *)skl2_map_get(&mc->unit->macros, mn);
     int *counts = (int *)skl2_map_get(mc->macro_uses, mn);
     size_t lim = md->param_count < st->e1->arg_count ? md->param_count : st->e1->arg_count;
     for (size_t p = 0u; p < lim; ++p) {
-        if (!counts || counts[p] <= 1) continue;
+        if (counts != NULL && counts[p] == 1) { continue; }
         Skl2Vec cs = {0}; walk_expr_refs(st->e1->args[p], NULL, NULL, &cs, NULL);
         for (size_t c = 0u; c < cs.len; ++c) {
             const char *cn = (const char *)cs.items[c];
-            if (is_load_call_prefix(cn)) {
+            if (is_load_call_prefix(cn) || is_store_call(cn)) {
+                int uc = counts != NULL ? counts[p] : 0;
                 skl2_vec_free(&cs); skl2_fail(mc->err, "E_MACRO_MULTI_EVAL", mc->file, st->line,
-                          "passing memory load %s() to multi-use param '%s' (%dx) of macro %s in %s; bind to a reg first",
-                          cn, md->params[p], counts[p], mn, mc->owner); } }
+                          "passing memory op %s() to %s-use param '%s' (%dx) of macro %s in %s; bind to a reg first",
+                          cn, uc == 0 ? "zero" : "multi", md->params[p], uc, mn, mc->owner); } }
         skl2_vec_free(&cs); }
     return 0; }
 static void check_ternary_and_macros(Skl2Arena *a, Skl2Err *err, const Skl2Unit *unit) {
@@ -531,16 +534,17 @@ void skl2_audit_repo(Skl2Arena *a, Skl2Err *err, const char *root_dir, Skl2Buf *
     static const char *const kModelPfx[] = {
         "dsv41_", "k3_", "glm5next_", "glm52_", "ling_", "gemma4_", "hy4_", "mimo26_", "motif_"
     }; Skl2Vec paths = {0}, items = {0}, model_files = {0}; walk_dir_skl2(a, root_dir, &paths);
-    if (paths.len > 1u) qsort(paths.items, paths.len, sizeof(void *), skl2_str_cmp_ptr);
-    size_t total_lines = 0u, root_len = strlen(root_dir);
-    while (root_len > 0u && root_dir[root_len - 1u] == '/') root_len--;
+    if (paths.len > 1u) { qsort(paths.items, paths.len, sizeof(void *), skl2_str_cmp_ptr); }
+    size_t total_lines = 0u, train_lines = 0u, root_len = strlen(root_dir);
+    while (root_len > 0u && root_dir[root_len - 1u] == '/') { root_len--; }
     for (size_t i = 0u; i < paths.len; ++i) {
-        const char *p = (const char *)paths.items[i]; size_t n = 0u; char *txt = skl2_read_file(p, &n);
-        if (!txt) continue;
-        for (size_t k = 0u; k < n; ++k) if (txt[k] == '\n') total_lines++;
-        if (n && txt[n - 1u] != '\n') total_lines++;
+        const char *p = (const char *)paths.items[i]; size_t n = 0u, flines = 0u; char *txt = skl2_read_file(p, &n);
+        if (!txt) { continue; }
+        for (size_t k = 0u; k < n; ++k) { if (txt[k] == '\n') { flines++; } }
+        if (n && txt[n - 1u] != '\n') { flines++; }
         const char *rel = (strlen(p) > root_len && p[root_len] == '/') ? p + root_len + 1u : p, *base = strrchr(p, '/');
-        if (has_prefix_in(base ? base + 1 : p, kModelPfx, ARRAY_LEN(kModelPfx))) skl2_vec_push(&model_files, (void *)rel);
+        if (str_starts_with(rel, "train/")) { train_lines += flines; } else { total_lines += flines; }
+        if (has_prefix_in(base ? base + 1 : p, kModelPfx, ARRAY_LEN(kModelPfx))) { skl2_vec_push(&model_files, (void *)rel); }
         Skl2Unit *u = skl2_parse_file(a, err, txt, p); skl2_xfree(txt); UnitOwner o;
         for (size_t oi = 0u; unit_owner_at(u, oi, &o); ++oi)
             push_dup_item(a, &items, skl2_arena_sprintf(a, "%s %s", o.is_macro ? "macro" : "kernel", o.name), rel, o.body);
@@ -558,7 +562,7 @@ void skl2_audit_repo(Skl2Arena *a, Skl2Err *err, const char *root_dir, Skl2Buf *
     for (size_t i = 0u; i < top_n; ++i) {
         skl2_buf_puts(out_json, i ? ",\n    [\n      " : "\n    [\n      "); json_escape(out_json, pcs[i].pair);
         skl2_buf_printf(out_json, ",\n      %zu\n    ]", pcs[i].count); }
-    skl2_buf_printf(out_json, "%s,\n  \"total_lines\": %zu\n}\n", top_n ? "\n  ]" : "]", total_lines);
+    skl2_buf_printf(out_json, "%s,\n  \"total_lines\": %zu,\n  \"train_lines\": %zu\n}\n", top_n ? "\n  ]" : "]", total_lines, train_lines);
     skl2_vec_free(&paths); skl2_vec_free(&items); skl2_vec_free(&model_files); skl2_map_free(&dup_pairs); }
 static int64_t policy_tag_val(const char *tag) {
     if (strcmp(tag, "SKL2_TAG_NONE") == 0) return 0;
@@ -687,7 +691,9 @@ static Skl2Expr *sub_expr(Expander *ex, const Skl2Expr *e, const Skl2Map *rename
         Skl2Expr *rep = (Skl2Expr *)skl2_map_get(rename, e->sval);
         if (rep) return rep;
         Skl2MetaVal *mv = (Skl2MetaVal *)skl2_map_get(ex->env, e->sval);
-        Skl2Expr *me = mv ? meta_to_expr(a, mv, 0) : NULL; return me ? me : mk_sval(a, EXPR_IDENT, e->sval); }
+        Skl2Expr *me = mv ? meta_to_expr(a, mv, 0) : NULL;
+        if (me != NULL && me->kind == EXPR_INT) { me->sval = e->sval; }
+        return me ? me : mk_sval(a, EXPR_IDENT, e->sval); }
     if (e->kind == EXPR_TERNARY) {
         Skl2Expr *c = sub_expr(ex, e->a, rename, line); Skl2MetaVal cv;
         if (is_const_leaf(c) && skl2_try_eval_meta(a, c, ex->env, &cv))
@@ -778,21 +784,122 @@ static Skl2StmtList expand_scoped_stmts(Expander *ex, const Skl2StmtList *stmts,
     Skl2StmtList res = expand_stmts(ex, stmts, rename);
     skl2_map_free(&ex->active_arrays); ex->active_arrays = saved; return res;
 }
+static int lval_const_lane(const Skl2Expr *e) {
+    if (e->kind == EXPR_INDEX && e->b != NULL && e->b->kind == EXPR_INT && !e->b->is_u64 && e->b->ival >= 0 && e->b->ival < 16) { return (int)e->b->ival; }
+    if (e->kind == EXPR_FIELD && e->sval != NULL && e->sval[0] != '\0' && e->sval[1] == '\0') {
+        const char *p = strchr("xyzw", e->sval[0]); if (p != NULL) { return (int)(p - "xyzw"); }
+    }
+    return -1;
+}
+static const char *lval_root_ident_lane(const Skl2Expr *e, int *out_lane) {
+    int lane = -1;
+    if (e != NULL && (e->kind == EXPR_INDEX || e->kind == EXPR_FIELD) && e->a != NULL && e->a->kind == EXPR_IDENT) {
+        lane = lval_const_lane(e);
+    }
+    while (e != NULL && (e->kind == EXPR_INDEX || e->kind == EXPR_FIELD)) { e = e->a; }
+    if (out_lane != NULL) { *out_lane = lane; }
+    return (e != NULL && e->kind == EXPR_IDENT) ? e->sval : NULL;
+}
+static const char *lval_root_ident(const Skl2Expr *e) { return lval_root_ident_lane(e, NULL); }
+typedef struct { const char *id; int lane, hit; } AliasHitCtx;
+static void expr_alias_walk(const Skl2Expr *e, AliasHitCtx *ac) {
+    if (e == NULL || ac->hit) { return; }
+    if ((e->kind == EXPR_INDEX || e->kind == EXPR_FIELD) && e->a != NULL && e->a->kind == EXPR_IDENT && strcmp(e->a->sval, ac->id) == 0) {
+        int ln = lval_const_lane(e);
+        if (ac->lane < 0 || ln < 0 || ac->lane == ln) { ac->hit = 1; }
+        if (e->b != NULL) { expr_alias_walk(e->b, ac); }
+        return;
+    }
+    if (e->kind == EXPR_IDENT && strcmp(e->sval, ac->id) == 0) { ac->hit = 1; return; }
+    expr_alias_walk(e->a, ac); expr_alias_walk(e->b, ac); expr_alias_walk(e->c, ac);
+    for (size_t i = 0u; i < e->arg_count; ++i) { expr_alias_walk(e->args[i], ac); }
+}
+static int param_idx_of(const Skl2MacroDef *md, const char *nm) {
+    if (nm == NULL) { return -1; }
+    for (size_t p = 0u; p < md->param_count && p < 64u; ++p) { if (strcmp(md->params[p], nm) == 0) { return (int)p; } }
+    return -1;
+}
+typedef struct { Expander *ex; const Skl2MacroDef *md; const Skl2Map *sub_ren; Skl2Expr *const *sargs; const uint64_t *alias_of; uint64_t wmask; int ln; } WbrCtx;
+static void wbr_expr_cb(const Skl2Expr *e, void *ctx) {
+    if (e->kind != EXPR_IDENT) { return; }
+    WbrCtx *wc = (WbrCtx *)ctx; int pr = param_idx_of(wc->md, e->sval);
+    if (pr >= 0 && (wc->alias_of[pr] & wc->wmask) != 0ull) {
+        int pw = __builtin_ctzll(wc->alias_of[pr] & wc->wmask);
+        skl2_fail(wc->ex->err, "E_MACRO_ALIAS", wc->ex->file, wc->ln,
+                  "macro %s writes param '%s' before reading aliased arg '%s' in param '%s'; snapshot to a local reg first",
+                  wc->md->name, wc->md->params[pw], lval_root_ident(wc->sargs[pw]), wc->md->params[pr]);
+    }
+}
+static int stmt_assigns_id_cb(const Skl2Stmt *st, void *ctx) {
+    const char *nm = (const char *)ctx;
+    if (st->kind == STMT_ASSIGN) { const char *id = lval_root_ident(st->e1); return id != NULL && strcmp(id, nm) == 0; }
+    return 0;
+}
+static void check_macro_wbr_stmts(WbrCtx *wc, const Skl2StmtList *stmts) {
+    for (size_t i = 0u; i < stmts->len; ++i) {
+        const Skl2Stmt *st = stmts->items[i];
+        if (st->kind == STMT_ASSIGN) {
+            if (strcmp(st->op, "=") != 0) { walk_expr(st->e1, wbr_expr_cb, wc); }
+            else if (st->e1->kind == EXPR_INDEX) { walk_expr(st->e1->b, wbr_expr_cb, wc); }
+            walk_expr(st->e2, wbr_expr_cb, wc);
+            int pw = param_idx_of(wc->md, lval_root_ident(st->e1));
+            if (pw >= 0) { wc->wmask |= (1ull << (unsigned)pw); }
+        } else if (st->kind == STMT_EXPR && st->e1->kind == EXPR_CALL && skl2_map_has(wc->ex->macros, st->e1->sval)) {
+            Skl2MacroDef *sub = (Skl2MacroDef *)skl2_map_get(wc->ex->macros, st->e1->sval); uint64_t add_w = 0ull;
+            for (size_t a = 0u; a < st->e1->arg_count && a < sub->param_count; ++a) {
+                int sub_wr = walk_stmts(&sub->body, stmt_assigns_id_cb, (void *)sub->params[a]);
+                if (!sub_wr) { walk_expr(st->e1->args[a], wbr_expr_cb, wc); }
+                else { int pw = param_idx_of(wc->md, lval_root_ident(st->e1->args[a])); if (pw >= 0) { add_w |= (1ull << (unsigned)pw); } }
+            }
+            wc->wmask |= add_w;
+        } else if (st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) {
+            Skl2MetaVal cv;
+            if (st->kind == STMT_IF_CONSTEXPR && skl2_try_eval_meta(wc->ex->a, sub_expr(wc->ex, st->e1, wc->sub_ren, wc->ln), wc->ex->env, &cv)) {
+                check_macro_wbr_stmts(wc, skl2_meta_truthy(&cv) ? &st->body : &st->else_body);
+                continue;
+            }
+            walk_expr(st->e1, wbr_expr_cb, wc); uint64_t w0 = wc->wmask, w1 = w0, w2 = w0;
+            wc->wmask = w1; check_macro_wbr_stmts(wc, &st->body); w1 = wc->wmask;
+            wc->wmask = w2; check_macro_wbr_stmts(wc, &st->else_body); w2 = wc->wmask;
+            wc->wmask = w1 | w2;
+        } else if (stmt_has_body(st->kind)) {
+            walk_stmt_exprs(st, 0, wbr_expr_cb, wc); check_macro_wbr_stmts(wc, &st->body);
+            if (st->step != NULL) { walk_stmt_exprs(st->step, 0, wbr_expr_cb, wc); }
+        } else { walk_stmt_exprs(st, 0, wbr_expr_cb, wc); }
+    }
+}
+static void check_macro_arg_aliasing(Expander *ex, const Skl2MacroDef *md, const Skl2Map *sub_ren, Skl2Expr *const *sargs, int ln) {
+    if (md->param_count <= 1u || md->param_count > 64u) { return; }
+    uint64_t alias_of[64] = {0}, any = 0ull;
+    for (size_t pw = 0u; pw < md->param_count; ++pw) {
+        int lane_w = -1; const char *id_w = lval_root_ident_lane(sargs[pw], &lane_w);
+        if (id_w == NULL || !walk_stmts(&md->body, stmt_assigns_id_cb, (void *)md->params[pw])) { continue; }
+        for (size_t pr = 0u; pr < md->param_count; ++pr) {
+            if (pr == pw) { continue; }
+            AliasHitCtx ac = { id_w, lane_w, 0 }; expr_alias_walk(sargs[pr], &ac);
+            if (ac.hit) { alias_of[pr] |= (1ull << (unsigned)pw); any = 1ull; }
+        }
+    }
+    if (any != 0ull) { WbrCtx wc = { ex, md, sub_ren, sargs, alias_of, 0ull, ln }; check_macro_wbr_stmts(&wc, &md->body); }
+}
 static Skl2StmtList expand_stmts(Expander *ex, const Skl2StmtList *stmts, const Skl2Map *rename) {
     Skl2StmtList out = {0};
     ex->expanded_stmts += stmts->len;
-    if (ex->expanded_stmts > 16384u) skl2_fail(ex->err, "E_COMPLEXITY", ex->file, stmts->len ? stmts->items[0]->line : 1, "expanded statement count exceeds 16384");
+    if (ex->expanded_stmts > 16384u) { skl2_fail(ex->err, "E_COMPLEXITY", ex->file, stmts->len ? stmts->items[0]->line : 1, "expanded statement count exceeds 16384"); }
     for (size_t i = 0u; i < stmts->len; ++i) {
         const Skl2Stmt *st = stmts->items[i]; int ln = st->line;
         if (st->kind == STMT_EXPR && st->e1->kind == EXPR_CALL && skl2_map_has(ex->macros, st->e1->sval)) {
             const char *mn = st->e1->sval;
-            if (is_in_list(mn, ex->mstack, ex->mdepth)) skl2_fail(ex->err, "E_MACRO_RECURSION", ex->file, ln, "recursive macro expansion: %s", mn);
+            if (is_in_list(mn, ex->mstack, ex->mdepth)) { skl2_fail(ex->err, "E_MACRO_RECURSION", ex->file, ln, "recursive macro expansion: %s", mn); }
             Skl2MacroDef *md = (Skl2MacroDef *)skl2_map_get(ex->macros, mn);
-            if (st->e1->arg_count != md->param_count)
-                skl2_fail(ex->err, "E_MACRO_ARITY", ex->file, ln, "macro %s expects %zu args, got %zu", mn, md->param_count, st->e1->arg_count);
+            if (st->e1->arg_count != md->param_count) {
+                skl2_fail(ex->err, "E_MACRO_ARITY", ex->file, ln, "macro %s expects %zu args, got %zu", mn, md->param_count, st->e1->arg_count); }
             ex->uid++; Skl2Map sub_ren = {0}, m_locals = {0}; map_copy_vals(rename, &sub_ren, NULL);
-            for (size_t p = 0u; p < md->param_count; ++p)
-                skl2_map_set(&sub_ren, md->params[p], sub_expr(ex, st->e1->args[p], rename, ln));
+            Skl2Expr **sargs = ARENA_ARR(ex->a, Skl2Expr *, md->param_count ? md->param_count : 1u);
+            for (size_t p = 0u; p < md->param_count; ++p) {
+                sargs[p] = sub_expr(ex, st->e1->args[p], rename, ln);
+                skl2_map_set(&sub_ren, md->params[p], sargs[p]); }
+            check_macro_arg_aliasing(ex, md, &sub_ren, sargs, ln);
             walk_stmts(&md->body, collect_locals_cb, &m_locals);
             for (size_t l = 0u; l < m_locals.len; ++l)
                 if (!is_in_list(m_locals.order[l], md->params, md->param_count))

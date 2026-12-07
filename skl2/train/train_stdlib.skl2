@@ -1,0 +1,106 @@
+import "../stdlib/math.skl2";
+
+const TRAIN_NEG_INF_BITS = 0xFF800000;
+const TRAIN_LOG2E = 1.4426950408889634f;
+const TRAIN_LN2 = 0.6931471805599453f;
+const TRAIN_INV_SQRT32 = 0.17677669529663689f;
+const PHILOX_M0 = 0xD256D193;
+const PHILOX_W0 = 0x9E3779B9;
+
+@export macro exp_train_f32(x, out_e) {
+    reg f32 xc = maxf(minf(x, 88.0f), -88.0f);
+    out_e = exp2_ftz(xc * TRAIN_LOG2E);
+}
+
+@export macro log_train_f32(x, out_l) {
+    out_l = lg2_ftz(maxf(x, 1.0e-38f)) * TRAIN_LN2;
+}
+
+@export macro sqrt_train_f32(x, out_s) {
+    reg f32 xv = x;
+    out_s = (xv > 0.0f) ? (xv * rsqrt(xv)) : 0.0f;
+}
+
+@export macro philox2x32_round(c0, c1, k0) {
+    reg u64 prod = mul_wide_u32(c0, PHILOX_M0);
+    c0 = u64_hi(prod) ^ k0 ^ c1;
+    c1 = u64_lo(prod);
+}
+
+@export macro philox2x32_7(seed_lo, seed_hi, ctr0, ctr1, out_r0, out_r1) {
+    reg u32 a0 = ctr0 ^ seed_hi;
+    reg u32 a1 = ctr1;
+    reg u32 key = seed_lo;
+    unroll (r_ = 0..7) {
+        philox2x32_round(a0, a1, key);
+        key = key + PHILOX_W0;
+    }
+    out_r0 = a0;
+    out_r1 = a1;
+}
+
+@export macro hadamard32_lane(val) {
+    reg u32 ln = lane_id();
+    unroll (s_ = 0..5) {
+        reg u32 mask = 1 << s_;
+        reg f32 mate = shfl_xor(val, mask);
+        val = ((ln & mask) != 0) ? (mate - val) : (val + mate);
+    }
+    val = val * TRAIN_INV_SQRT32;
+}
+
+@export macro sr_perturb_f32(x, rnd_u32, drop_bits, out_y) {
+    reg f32 xv = x;
+    reg u32 xb = f32_as_u32(fabsf(xv));
+    reg u32 exp_b = (xb >> 23) & 0xFF;
+    reg f32 u01 = u32_to_f32(rnd_u32 >> 8) * 5.9604644775390625e-08f;
+    out_y = xv;
+    if (exp_b > drop_bits && exp_b < 255) {
+        reg f32 ulp = u32_as_f32((exp_b - (23 - drop_bits)) << 23);
+        out_y = fma(u01 - 0.5f, ulp, xv);
+    }
+}
+
+@export macro quant_sr_mxfp8_warp32(val, seed_lo, seed_hi, ctr_base, out_code_u8, out_ue8m0) {
+    reg f32 v0 = val;
+    reg f32 amax = warp_max(fabsf(v0));
+    reg u32 ue8 = pow2_ceil_e8m0_bits(amax);
+    reg f32 sc = ue8m0_to_f32(ue8);
+    reg f32 inv_s = 0.0f;
+    rcp_nr1_f32(maxf(sc, 1.0e-38f), inv_s);
+    reg u32 r0 = 0; reg u32 r1 = 0;
+    philox2x32_7(seed_lo, seed_hi, ctr_base, lane_id(), r0, r1);
+    reg f32 noisy = 0.0f;
+    sr_perturb_f32(v0 * inv_s, r0 ^ r1, 20, noisy);
+    out_code_u8 = cvt_f32x2_e4m3x2(noisy, 0.0f) & 0xFF;
+    out_ue8m0 = ue8;
+}
+
+@export macro qmma_pack_mxfp8_a_frag(s_a, row0, k_base, lane, out_frag) {
+    reg u32 grp = lane >> 2;
+    reg u32 q4 = (lane & 3) << 2;
+    reg u32 r_lo = row0 + grp;
+    reg u32 r_hi = r_lo + 8;
+    out_frag = pack_u32x4(
+        lds32(s_a, ((r_lo << 5) + k_base + q4) >> 2),
+        lds32(s_a, ((r_hi << 5) + k_base + q4) >> 2),
+        lds32(s_a, ((r_lo << 5) + k_base + 16 + q4) >> 2),
+        lds32(s_a, ((r_hi << 5) + k_base + 16 + q4) >> 2));
+}
+
+@export macro qmma_pack_mxfp8_b_frag(s_b, col0, k_base, lane, out_frag) {
+    reg u32 c = col0 + (lane >> 2);
+    reg u32 q4 = (lane & 3) << 2;
+    out_frag = pack_u32x2(
+        lds32(s_b, ((c << 5) + k_base + q4) >> 2),
+        lds32(s_b, ((c << 5) + k_base + 16 + q4) >> 2));
+}
+
+@export macro train_row2_init(p0, p1, rows, width, out_row, out_r0, out_r1, out_ok) {
+    out_row = ctaid_x();
+    out_ok = (out_row < rows && width > 0) ? 1 : 0;
+    reg u64 base_el = mul_wide_u32((out_ok != 0) ? out_row : 0, width);
+    out_r0 = ptr_add(p0, base_el, 4);
+    out_r1 = ptr_add(p1, base_el, 4);
+}
+

@@ -1666,9 +1666,14 @@ CEILING = 381715
 # MoE MMA odd-dim pair-store guards + Inkling2 SMEM/0xFFFFFFFF row_pos fixes, Qwen38 /
 # DSV41 / DeviceInsert / RecordKey / KvBindingPin UB & overflow guards, and sparkpipe_mcp
 # chunked SSE + pinned_fleet_router dead-tunnel failover (+25 inference, +18 skl2, +16 tools).
-CEILING = 234275
+# SKL2 Wave 17 skl2c-1.3, #2771 fixes & kLLM 0.1 skl2_train budget: 8-thread
+# parallel codegen, SM121a training/TMA/UDP ISA encoders, per-BB uniform ALU
+# pass, #2771 negative-literal/macro-alias/wdiv/top-k fixes (+489 skl2), plus
+# dedicated SKL2_TRAIN_CEILING = 1800 budget for skl2/train/ kLLM 0.1 stack.
+CEILING = 234764
 INFERENCE_CEILING = 161154
-SKL2_CEILING = 32652
+SKL2_CEILING = 33141
+SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 
 
@@ -1706,10 +1711,11 @@ def budget():
 
 
 def main():
-    ceiling = CEILING + budget()
+    ceiling = CEILING + SKL2_TRAIN_CEILING + budget()
     inference = 0
     vendor_nvrm = 0
     skl2 = 0
+    skl2_train = 0
     tools = 0
     for path in ROOT.rglob('*'):
         relative = path.relative_to(ROOT)
@@ -1720,7 +1726,9 @@ def main():
         if path.suffix in EXTENSIONS or path.name == 'Makefile':
             count = sum(1 for _ in path.open(errors='surrogateescape'))
             top = relative.parts[0]
-            if top == 'skl2':
+            if relative.parts[:2] == ('skl2', 'train'):
+                skl2_train += count
+            elif top == 'skl2':
                 skl2 += count
             elif top == 'tools':
                 tools += count
@@ -1728,16 +1736,18 @@ def main():
                 vendor_nvrm += count
             else:
                 inference += count
-    total = inference + skl2 + tools
-    print(f"inference lines: {inference} (ceiling {INFERENCE_CEILING})")
-    print(f"vendor lines:    {vendor_nvrm} (third-party NVIDIA NVRM ioctl headers, excluded from authored)")
-    print(f"skl2 lines:      {skl2} (ceiling {SKL2_CEILING})")
-    print(f"tools lines:     {tools} (ceiling {TOOLS_CEILING})")
-    print(f"total non-test authored lines: {total} (ceiling {ceiling} = {CEILING} + {ceiling - CEILING} from {BUDGET.relative_to(ROOT)})")
+    total = inference + skl2 + skl2_train + tools
+    print(f"inference lines:  {inference} (ceiling {INFERENCE_CEILING})")
+    print(f"vendor lines:     {vendor_nvrm} (third-party NVIDIA NVRM ioctl headers, excluded from authored)")
+    print(f"skl2 lines:       {skl2} (ceiling {SKL2_CEILING})")
+    print(f"skl2_train lines: {skl2_train} (ceiling {SKL2_TRAIN_CEILING})")
+    print(f"tools lines:      {tools} (ceiling {TOOLS_CEILING})")
+    print(f"total non-test authored lines: {total} (ceiling {ceiling} = {CEILING} + {SKL2_TRAIN_CEILING} skl2_train + {ceiling - CEILING - SKL2_TRAIN_CEILING} from {BUDGET.relative_to(ROOT)})")
     failed = False
     for name, value, limit in (
         ('inference', inference, INFERENCE_CEILING),
         ('skl2', skl2, SKL2_CEILING),
+        ('skl2_train', skl2_train, SKL2_TRAIN_CEILING),
         ('tools', tools, TOOLS_CEILING),
     ):
         if value > limit:

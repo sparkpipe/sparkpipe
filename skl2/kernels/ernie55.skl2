@@ -454,20 +454,21 @@ macro e55_hca_local_win(seq, pend, sequences, seq_row_begin, seq_row_indices, se
 }
 macro e55_smem_pop_max(arr, n, out_idx) {
     reg f32 best_ = u32_as_f32(0xFF800000);
-    out_idx = 0;
+    out_idx = 0xFFFFFFFF;
     for (reg u32 i_ = 0; i_ < n; i_ += 1) {
         reg f32 sv_ = lds32(arr, i_);
         if (sv_ > best_) { best_ = sv_; out_idx = i_; }
     }
-    sts32(arr, out_idx, u32_as_f32(0xFF800000));
+    if (out_idx != 0xFFFFFFFF) { sts32(arr, out_idx, u32_as_f32(0xFF800000)); }
 }
 @pdl @concept(indexer) kernel[E55_BLK128, 64] e55_flashindexer_select_128(
     global f32* gate_f32, global f32* bias_f32, global f32* idx_w, u32 rows, u32 n_heads, u32 topk_heads) {
     shared f32 s_sc[64]; shared f32 s_gt[64]; shared f32 s_ow[64];
     acqbulk();
     reg u32 tid = tid_x(); reg u32 row = ctaid_x();
+    reg u32 nh = (n_heads < 64) ? n_heads : 64; reg u32 kh = (topk_heads < nh) ? topk_heads : nh;
     if (row < rows) {
-        if (tid < n_heads) {
+        if (tid < nh) {
             sts32(s_ow, tid, 0.0f);
             reg f32 g = u32_as_f32(ldg32_persist(ptr_add(gate_f32, row * n_heads + tid, 4)));
             sts32(s_gt, tid, g);
@@ -475,13 +476,13 @@ macro e55_smem_pop_max(arr, n, out_idx) {
         }
         barrier();
         if (tid == 0) {
-            for (reg u32 k = 0; k < topk_heads; k += 1) {
-                reg u32 bi = 0; e55_smem_pop_max(s_sc, n_heads, bi);
-                sts32(s_ow, bi, u32_as_f32(ldg32_persist(ptr_add(idx_w, row * n_heads + bi, 4))) * lds32(s_gt, bi));
+            for (reg u32 k = 0; k < kh; k += 1) {
+                reg u32 bi = 0; e55_smem_pop_max(s_sc, nh, bi);
+                if (bi != 0xFFFFFFFF) { sts32(s_ow, bi, u32_as_f32(ldg32_persist(ptr_add(idx_w, row * n_heads + bi, 4))) * lds32(s_gt, bi)); }
             }
         }
         barrier();
-        if (tid < n_heads) { stg32(ptr_add(idx_w, row * n_heads + tid, 4), f32_as_u32(lds32(s_ow, tid))); }
+        if (tid < nh) { stg32(ptr_add(idx_w, row * n_heads + tid, 4), f32_as_u32(lds32(s_ow, tid))); }
     }
     preexit();
 }
@@ -517,9 +518,9 @@ macro e55_smem_pop_max(arr, n, out_idx) {
     acqbulk();
     reg u32 row = ctaid_x();
     if (row >= rows) { preexit(); return; }
-    reg u32 tid = tid_x();
+    reg u32 tid = tid_x(); reg u32 n_exp = (experts < 512) ? experts : 512; reg u32 tk = (top_k < 16) ? top_k : 16;
     reg u64 lr = ptr_add(logits_f32, row * (experts << 1), 4);
-    for (reg u32 e = tid; e < experts; e += E55_BLK256) {
+    for (reg u32 e = tid; e < n_exp; e += E55_BLK256) {
         reg f32 g0 = 0.0f; reg f32 g1 = 0.0f;
         sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(lr, e, 4))), g0);
         sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(lr, experts + e, 4))), g1);
@@ -530,19 +531,22 @@ macro e55_smem_pop_max(arr, n, out_idx) {
     barrier();
     if (tid == 0) {
         reg f32 wsum = 0.0f;
-        for (reg u32 k = 0; k < top_k; k += 1) {
-            reg u32 bi = 0; e55_smem_pop_max(s_sel, experts, bi);
-            reg f32 w = lds32(s_sc, bi);
+        for (reg u32 k = 0; k < tk; k += 1) {
+            reg u32 bi = 0; e55_smem_pop_max(s_sel, n_exp, bi);
+            reg f32 w = 0.0f;
+            if (bi != 0xFFFFFFFF) { w = lds32(s_sc, bi); }
             sts32(s_ids, k, bi); sts32(s_wts, k, w); wsum = wsum + w;
         }
         reg f32 den = maxf(wsum, 1.0e-20f);
         reg f32 inv_d = 0.0f; rcp_nr2_f32(den, inv_d);
-        for (reg u32 k = 0; k < top_k; k += 1) {
-            reg u32 eid = lds32(s_ids, k);
-            reg f32 nw = 0.0f; div_nr1_f32(lds32(s_wts, k), den, inv_d, nw);
-            nw = nw * u32_as_f32(ldg32_persist(ptr_add(scale_f32, eid, 4)));
+        for (reg u32 k = 0; k < tk; k += 1) {
+            reg u32 eid = lds32(s_ids, k); reg f32 nw = 0.0f;
+            if (eid != 0xFFFFFFFF) {
+                div_nr1_f32(lds32(s_wts, k), den, inv_d, nw);
+                nw = nw * u32_as_f32(ldg32_persist(ptr_add(scale_f32, eid, 4)));
+            }
             reg u32 slot = row * top_k + k;
-            reg u32 loc = (eid >= first_exp && eid < first_exp + local_experts) ? (eid - first_exp) : local_experts;
+            reg u32 loc = (eid < n_exp && eid >= first_exp && eid < first_exp + local_experts) ? (eid - first_exp) : local_experts;
             stg32(ptr_add(route_exp, slot, 4), loc);
             stg32(ptr_add(route_wt, slot, 4), f32_as_u32(nw));
             stg32(ptr_add(route_global, slot, 4), eid);

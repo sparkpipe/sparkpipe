@@ -1,0 +1,136 @@
+#ifndef SPARKPIPE_SPARK_MEGATRON_SKL2_BRIDGE_H
+#define SPARKPIPE_SPARK_MEGATRON_SKL2_BRIDGE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "sparkpipe/spark_device.h"
+#include "sparkpipe/spark_status.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SPARK_WEIGHTD_ARENA_TRAINABLE 0x00000100u
+#define SKL2_TRAIN_MAX_PEERS 16u
+#define SKL2_TRAIN_REPACK_NONE 0u
+#define SKL2_TRAIN_REPACK_MXFP8_E4M3 1u
+#define SKL2_TRAIN_REPACK_MXFP4_E2M1 2u
+
+typedef enum Skl2TrainKernelId {
+    SKL2_TRAIN_K_SWIGLU_BWD = 0,
+    SKL2_TRAIN_K_ROPE_BWD = 1,
+    SKL2_TRAIN_K_RMSNORM_BWD = 2,
+    SKL2_TRAIN_K_VOCAB_CE_KL_BWD = 3,
+    SKL2_TRAIN_K_ADAMW_REPACK = 4,
+    SKL2_TRAIN_K_MOE_COMBINE_BWD = 5,
+    SKL2_TRAIN_K_MOE_HIST = 6,
+    SKL2_TRAIN_K_MOE_BIAS_AUXFREE = 7,
+    SKL2_TRAIN_K_FLASH_MLA_FWD = 8,
+    SKL2_TRAIN_K_FLASH_MLA_BWD = 9,
+    SKL2_TRAIN_K_GDN_KDA_BWD = 10,
+    SKL2_TRAIN_K_MXFP8_TRANSPOSE_QUANT = 11,
+    SKL2_TRAIN_K_GROUPED_MOE_BWD_DX = 12,
+    SKL2_TRAIN_K_GROUPED_MOE_BWD_DW = 13,
+    SKL2_TRAIN_K_MESH_ALLREDUCE_F32 = 14,
+    SKL2_TRAIN_K_MESH_REDUCE_SCATTER_F32 = 15,
+    SKL2_TRAIN_KERNEL_COUNT = 16
+} Skl2TrainKernelId;
+
+typedef struct Skl2TrainArenaBinding {
+    SparkDeviceAddress master_f32;
+    SparkDeviceAddress live_codes;
+    SparkDeviceAddress live_scales;
+    uint64_t numel;
+    uint32_t arena_flags;
+    uint32_t repack_mode;
+} Skl2TrainArenaBinding;
+
+typedef struct Skl2GroupedMmaDesc {
+    SparkDeviceAddress dy_codes;
+    SparkDeviceAddress dy_scales;
+    SparkDeviceAddress rhs_codes;
+    SparkDeviceAddress rhs_scales;
+    SparkDeviceAddress group_off;
+    SparkDeviceAddress out_f32;
+    uint32_t experts;
+    uint32_t n_dim;
+    uint32_t k_dim;
+    uint32_t m_padded;
+    uint32_t split_k;
+} Skl2GroupedMmaDesc;
+
+typedef struct Skl2VocabCeKlArgs {
+    SparkDeviceAddress logits_f32;
+    SparkDeviceAddress targets;
+    SparkDeviceAddress teacher_idx;
+    SparkDeviceAddress teacher_prob;
+    SparkDeviceAddress dlogits_f32;
+    SparkDeviceAddress loss_out;
+    uint32_t rows;
+    uint32_t vocab;
+    uint32_t teacher_k;
+    float alpha_ce;
+    float alpha_kl;
+    float grad_scale;
+} Skl2VocabCeKlArgs;
+
+typedef struct Skl2AdamwStepArgs {
+    Skl2TrainArenaBinding arena;
+    SparkDeviceAddress grad_f32;
+    SparkDeviceAddress exp_avg;
+    SparkDeviceAddress exp_avg_sq;
+    float lr;
+    float beta1;
+    float beta2;
+    float bc1_inv;
+    float bc2_inv;
+    float eps;
+    float weight_decay;
+    float grad_scale;
+} Skl2AdamwStepArgs;
+
+typedef struct Skl2FlashMlaBwdArgs {
+    SparkDeviceAddress q_f32;
+    SparkDeviceAddress k_f32;
+    SparkDeviceAddress v_f32;
+    SparkDeviceAddress o_f32;
+    SparkDeviceAddress lse_f32;
+    SparkDeviceAddress do_f32;
+    SparkDeviceAddress dq_f32;
+    SparkDeviceAddress dk_f32;
+    SparkDeviceAddress dv_f32;
+    uint32_t seq_q;
+    uint32_t seq_kv;
+    uint32_t heads;
+    uint32_t kv_heads;
+    float scale;
+    uint32_t causal;
+} Skl2FlashMlaBwdArgs;
+
+typedef struct Skl2TrainBridge {
+    SparkDeviceLibrary *library;
+    SparkDeviceKernel *kernels[SKL2_TRAIN_KERNEL_COUNT];
+} Skl2TrainBridge;
+
+const char *Skl2TrainKernelName(Skl2TrainKernelId id);
+SparkStatus Skl2TrainBridgeOpen(Skl2TrainBridge *bridge, const char *cubin_path);
+void Skl2TrainBridgeClose(Skl2TrainBridge *bridge);
+SparkStatus Skl2TrainValidateArenaBinding(const Skl2TrainArenaBinding *binding);
+
+SparkStatus Skl2TrainLaunchVocabCeKlBwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue, const Skl2VocabCeKlArgs *args);
+SparkStatus Skl2TrainLaunchAdamwRepack(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue, const Skl2AdamwStepArgs *args);
+SparkStatus Skl2TrainLaunchFlashMlaFwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue, const Skl2FlashMlaBwdArgs *args);
+SparkStatus Skl2TrainLaunchFlashMlaBwd(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue, const Skl2FlashMlaBwdArgs *args);
+SparkStatus Skl2TrainLaunchGroupedMoeBwdDx(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue, const Skl2GroupedMmaDesc *desc);
+SparkStatus Skl2TrainLaunchGroupedMoeBwdDw(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue, const Skl2GroupedMmaDesc *desc);
+SparkStatus Skl2TrainLaunchDeterministicAllreduceF32(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+    const SparkDeviceAddress *peer_srcs, uint32_t degree, SparkDeviceAddress dst_f32, uint32_t count);
+SparkStatus Skl2TrainLaunchDeterministicReduceScatterF32(const Skl2TrainBridge *bridge, SparkDeviceQueue *queue,
+    const SparkDeviceAddress *peer_srcs, uint32_t degree, uint32_t rank, SparkDeviceAddress dst_shard_f32, uint32_t shard_count);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

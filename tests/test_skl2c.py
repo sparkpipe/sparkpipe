@@ -697,6 +697,7 @@ def test_repo_wide_dry_policy_and_model_cubin():
     audit = json.loads(res_aud.stdout)
     assert not audit["model_files"], f"FORBIDDEN model-prefixed .skl2 files (use parameterized stdlib instead): {audit['model_files']}"
     assert audit["total_lines"] <= 29623, f".skl2 line budget exceeded: {audit['total_lines']} > 29623"
+    assert audit.get("train_lines", 0) <= 1500, f".skl2 kLLM-0.1 train line budget exceeded: {audit.get('train_lines', 0)} > 1500"
     assert audit["dup_cross"] == 0, f"cross-file 8-stmt structural duplicates must be 0, got {audit['dup_cross']} ({audit['top_dup_pairs'][:5]})"
     assert audit["dup_total"] == 0, f"repo-wide 8-stmt structural duplicates must be 0, got {audit['dup_total']} ({audit['top_dup_pairs'][:5]})"
     with tempfile.TemporaryDirectory() as tmp:
@@ -2278,8 +2279,44 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
                     ur_wr(rd + k, struct.unpack_from("<I", cbank, coff + 4 * k)[0])
         elif opc16 == 0x7882:
             ur_wr(rd, op32)
+        elif opc16 == 0x7C82:
+            ur_wr(rd, ur(op32 & 0xFF))
+        elif opc12 == 0x2CA:
+            if p_ok:
+                ur_wr(rd, gr(ra))
         elif opc16 == 0x7291:
             ur_wr(rd, (ur(ra) + (ur(op32 & 0xFF) << ((hi >> 11) & 0x1F))) & 0xFFFFFFFF)
+        elif opc12 in (0x290, 0x890):
+            if p_ok:
+                va = (-ur(ra) if ((hi >> 8) & 1) else ur(ra)) & 0xFFFFFFFF
+                vb = (ur(op32 & 0xFF) if opc12 == 0x290 else op32) & 0xFFFFFFFF
+                if opc12 == 0x290 and ((lo >> 63) & 1):
+                    vb = (-vb) & 0xFFFFFFFF
+                ur_wr(rd, (va + vb + ur(rc)) & 0xFFFFFFFF)
+        elif opc16 in (0x78A4, 0x72A4):
+            vb = ur(op32 & 0xFF) if opc16 == 0x72A4 else op32
+            ur_wr(rd, (ur(ra) * vb + ur(rc)) & 0xFFFFFFFF)
+        elif opc16 == 0x7899:
+            sh = op32 & 31
+            if (hi & 0x1000) != 0:
+                cv = ur(rc)
+                if (hi & 0x200) == 0 and (cv & 0x80000000):
+                    ur_wr(rd, ((cv - 0x100000000) >> sh) & 0xFFFFFFFF)
+                else:
+                    ur_wr(rd, cv >> sh)
+            else:
+                ur_wr(rd, (ur(ra) << sh) & 0xFFFFFFFF)
+        elif opc16 in (0x7892, 0x7292):
+            vb = ur(op32 & 0xFF) if opc16 == 0x7292 else op32
+            va, vc, lut = ur(ra), ur(rc), (hi >> 8) & 0xFF
+            out = 0
+            for b in range(8):
+                t = va if (b & 4) else (~va & 0xFFFFFFFF)
+                t &= vb if (b & 2) else (~vb & 0xFFFFFFFF)
+                t &= vc if (b & 1) else (~vc & 0xFFFFFFFF)
+                if (lut >> b) & 1:
+                    out |= t
+            ur_wr(rd, out)
         elif opc16 == 0x7B82:
             is64 = (hi & 0xFF00) == 0x0A00
             coff = (sxt(((lo >> 40) & 0x3FFF) << 2, 16) + gr(ra)) & 0xFFFFFFFF
@@ -4251,7 +4288,7 @@ kernel[32, 32] c13_nested_if(global u32* out, u32 a, u32 b, u32 n) {
     assert sum(1 for lo, _ in ins_cw if (lo & 0xFFFF) in (0x7825, 0x7225)) == 2, (
         "ptr_add(vin, (ln << 1) + 1, 16) must share ptr_add(vin, ln << 1, 16) via +16B displacement (2 IMAD.WIDE total with out)"
     )
-    assert sum(1 for lo, _ in ins_cw if (lo & 0xFFFF) in (0x7824, 0x7224)) == 1, (
+    assert sum(1 for lo, _ in ins_cw if (lo & 0xFFFF) in (0x7824, 0x7224, 0x78A4, 0x72A4)) == 1, (
         "(idx + 3) * 13 must CSE against idx * 13"
     )
     assert sum(1 for lo, _ in ins_nif if (lo & 0xFFFF) == 0x7945) == 1, (
@@ -8684,7 +8721,170 @@ kernel[32, 32] k_w16_tern_const_i32(global u64* out_p, global u32* out_u, u64 ba
         assert len(ins_g) < 2400, f"expected compact predicated store_bf16_pair_tail in std_gemm_grp_fp8_128x128, got {len(ins_g)} insns"
 
 
+def test_wave17_skl2c13_train_and_2771_regressions():
+    # 1. #2771 Defect 1: negative signed constant `/` and `>>` in u32 decl/assign + unscoped ctx_sgn leakage into calls & cmps.
+    secs_cs, _ = compile_src("""
+kernel[32, 32] repro_ctx_sgn(global u32* out_u, global u64* out_p, u64 base) {
+    reg u32 u_div_decl = (-16) / 2;
+    reg u32 u_shr_decl = (-16) >> 2;
+    reg u32 u_div_asn = 0; u_div_asn = (-16) / 2;
+    reg u32 u_shr_asn = 0; u_shr_asn = (-16) >> 2;
+    stg32(out_u, u_div_decl);
+    stg32(ptr_add(out_u, 1, 4), (-16) / 2);
+    stg32(ptr_add(out_u, 2, 4), u_shr_decl);
+    stg32(ptr_add(out_u, 3, 4), (-16) >> 2);
+    stg32(ptr_add(out_u, 4, 4), (u_div_asn == 0xFFFFFFF8 && u_shr_asn == 0xFFFFFFFC) ? 1 : 0);
+    reg u64 p_u64 = ptr_add(base, 0x80000000 >> 1, 4);
+    reg i32 cmp_leak = (ptr_add(base, 0x80000000 >> 1, 4) < base) ? 1 : 0;
+    reg u32 cmp_ref = (ptr_add(base, 0x80000000 >> 1, 4) < base) ? 1 : 0;
+    reg i32 cmp_sub = ((0x80000000 >> 1) < 0) ? 1 : 0;
+    stg64(out_p, p_u64);
+    stg32(ptr_add(out_u, 5, 4), cmp_leak);
+    stg32(ptr_add(out_u, 6, 4), cmp_ref);
+    stg32(ptr_add(out_u, 7, 4), cmp_sub);
+}
+""")
+    gmem_cs, cb_cs = bytearray(256), bytearray(0x400)
+    struct.pack_into("<QQQ", cb_cs, 0x380, 16, 128, 0x200000000)
+    sim_sm121_lane(dict(secs_cs)[".text.repro_ctx_sgn"], 0, cb_cs, gmem_cs)
+    got_u = struct.unpack_from("<8I", gmem_cs, 16)
+    got_p = struct.unpack_from("<Q", gmem_cs, 128)[0]
+    assert got_u == (0xFFFFFFF8, 0xFFFFFFF8, 0xFFFFFFFC, 0xFFFFFFFC, 1, 0, 0, 0), got_u
+    assert got_p == 0x300000000, hex(got_p)
+
+    # 2. #2771 Defect 2A & 2B: macro write-before-read aliasing, 0-use / if-constexpr side-effect elision, kv_shard_slot_index_page alias safety, and wdiv BAR.SYNC rejection.
+    for bad_me in (
+        """
+macro drop_unused_arg(unused_x, out_v) { out_v = 77; }
+kernel[32, 32] k_drop0(global u32* cnt, global u32* out_u) {
+    reg u32 r1 = 0; drop_unused_arg(atomg_add_u32(cnt, 1), r1); stg32(out_u, r1);
+}
+""",
+        """
+macro drop_constexpr_arg(FLAG, side_x, out_v) {
+    if constexpr (FLAG == 1) { out_v = side_x; } else { out_v = 88; }
+}
+kernel[32, 32] k_drop_ce(global u32* cnt, global u32* out_u) {
+    reg u32 r2 = 0; drop_constexpr_arg(0, atomg_add_u32(cnt, 10), r2); stg32(out_u, r2);
+}
+""",
+    ):
+        expect_error(bad_me, "E_MACRO_MULTI_EVAL")
+
+    expect_error("""
+macro clobber_first(in_x, out_y) { out_y = 0; out_y = in_x + 1; }
+kernel[32, 32] k_alias_bad(global u32* out_u, u32 v) {
+    reg u32 a = v; clobber_first(a, a); stg32(out_u, a);
+}
+""", "E_MACRO_ALIAS")
+
+    for bad_wdiv in (
+        """
+kernel[64, 32] repro_wdiv_barsync(global u32* out_u) {
+    reg u32 lim = 3;
+    if (warp_id() == 0) { nanosleep(1); lim = 1; }
+    for (reg u32 i = 0; i < lim; i += 1) { barrier(); }
+    if (tid_x() == 0) { stg32(out_u, lim); }
+}
+""",
+        """
+kernel[64, 32] repro_wdiv_pack_alias(global u32* out_u) {
+    reg u32x2 p = pack_u32x2(warp_id(), 0);
+    if (p[0] == 0) { barrier(); }
+    if (tid_x() == 0) { stg32(out_u, p[0]); }
+}
+""",
+    ):
+        expect_error(bad_wdiv, "E_SYNC_DEPTH")
+
+    with tempfile.TemporaryDirectory() as td:
+        kv_src = pathlib.Path(td) / "kv_alias.skl2"
+        kv_src.write_text(f"""
+import "{(SKL2_DIR / 'stdlib' / 'math.skl2').as_posix()}";
+kernel[32, 48] k_kv_alias(global u32* out_u, blob[64, 16] kv_view) {{
+    reg u32 idx_or_pos = 5; reg u32 ok1 = 0;
+    kv_shard_slot_index_page(kv_view, 0, idx_or_pos, 0, idx_or_pos, 16, idx_or_pos, ok1);
+    stg32(out_u, idx_or_pos); stg32(ptr_add(out_u, 1, 4), ok1);
+}}
+""", encoding="utf-8")
+        cub_kv = pathlib.Path(td) / "kv.cubin"
+        r_kv = run_skl2c(["--arch", "sm_121a", str(kv_src), "-o", str(cub_kv)])
+        assert r_kv.returncode == 0, r_kv.stderr
+        ins_kv = dict(cubin_code(cub_kv.read_bytes()))[".text.k_kv_alias"]
+        gm_kv, cb_kv = bytearray(256), bytearray(0x400)
+        struct.pack_into("<I", gm_kv, 64, 0)
+        struct.pack_into("<Q", cb_kv, 0x380, 16)
+        # kv_view aligned to 16 at offset 0x390: pool_ptr=128, pt_ptr=64, pt_stride=4, seq_cnt=2, pool_pages=8, ..., degree=1 at +40
+        struct.pack_into("<QQIIIIIII", cb_kv, 0x390, 128, 64, 4, 2, 8, 0, 0, 0, 1)
+        sim_sm121_lane(ins_kv, 0, cb_kv, gm_kv)
+        assert struct.unpack_from("<II", gm_kv, 16) == (5, 1), struct.unpack_from("<II", gm_kv, 16)
+
+    # 3. skl2c-1.3 SM121a hardware ISA encoders (UIADD3/UIMAD/USHF, ATOMG.FP, REDG.FP, F2FP.E2M1, UTMALDG.2D + SYNCS mbarrier).
+    secs_isa, _ = compile_src("""
+kernel[32, 64] k_c13_isa_probe(
+    global f32* pf, global u32* pbf, global u32* pout, u64 tmap_ptr,
+    u32 a, u32 b, f32 x0, f32 x1, f32 x2, f32 x3) {
+    shared u32 s_buf[64]; shared u64 s_mb[2];
+    reg u32 u_expr = ((a + b * 3) >> 2) + (a << 1);
+    reg u32 mb_off = smem_base(s_mb);
+    if (lane_id() == 0) {
+        mbar_init(mb_off, 1);
+        mbar_arrive_tx(mb_off, 64);
+        tma_load_2d(smem_base(s_buf), tmap_ptr, a, b, mb_off);
+    }
+    mbar_wait_parity(mb_off, 0);
+    reg f32 old_f = atomg_add_f32(pf, x0);
+    reg u32 old_bf = atomg_add_bf16x2(pbf, pack_bf16x2(x1, x2));
+    redg_add_f32(ptr_add(pf, 1, 4), old_f + x3);
+    redg_add_bf16x2(ptr_add(pbf, 1, 4), old_bf);
+    reg u32 e4 = cvt_f32x4_e2m1x4(pack_f32x4(x0, x1, x2, x3));
+    stg32(pout, u_expr ^ e4 ^ lds32(s_buf, 0));
+}
+""")
+    ins_isa = dict(secs_isa)[".text.k_c13_isa_probe"]
+    op12 = {lo & 0xFFF for lo, _ in ins_isa}
+    op16 = {lo & 0xFFFF for lo, _ in ins_isa}
+    assert 0x9A3 in op12, "missing ATOMG.E.ADD.{F32,BF16x2} (0x9A3)"
+    assert 0x9A6 in op12, "missing REDG.E.ADD.{F32,BF16x2} (0x9A6)"
+    assert 0x5B4 in op12, "missing UTMALDG.2D (0x5B4)"
+    assert 0x9A7 in op12, "missing SYNCS.ARRIVE.TRANS64 (0x9A7)"
+    assert 0x75B2 in op16, "missing SYNCS.EXCH.64 (0x75B2)"
+    assert 0x75A7 in op16, "missing SYNCS.PHASECHK.TRANS64.TRYWAIT (0x75A7)"
+    assert 0x2CA in op12, "missing R2UR.BROADCAST (0x2CA)"
+    assert any((lo & 0xFFFF) == 0x723E and (hi & 0x0FFFFFFF) == 0x042070FF for lo, hi in ins_isa), "missing F2FP.E2M1.PACK_AB_MERGE_C"
+    assert (0x290 in op12 or 0x890 in op12) and (0x72A4 in op16 or 0x78A4 in op16) and (0x7899 in op16), "missing uniform ALU lowering (UIADD3/UIMAD/USHF)"
+
+    # 4. kLLM 0.1 skl2/train/*.skl2 compilation (sm_121a & sm_120a) + spark_megatron_skl2_bridge.c C11 build.
+    train_files = sorted((SKL2_DIR / "train").glob("train_*.skl2"))
+    assert len(train_files) == 8, train_files
+    expected_train_kernels = {
+        "swiglu_bwd_bf16", "rope_bwd_exact", "fused_residual_rmsnorm_bwd_f32",
+        "fused_chunked_vocab_ce_kl_bwd", "adamw_master_f32_repack_mxfp",
+        "moe_combine_unpermute_bwd", "moe_expert_count_hist_256", "moe_router_bias_update_auxfree",
+        "flash_mla_fwd_train", "flash_mla_bwd_dkv_dq", "recurrent_gdn_kda_bwd",
+        "mxfp8_transpose_quant_k128", "grouped_moe_bwd_dx_mxfp8", "grouped_moe_bwd_dw_splitk",
+        "mesh_allreduce_sum_f32", "mesh_reduce_scatter_sum_f32",
+    }
+    with tempfile.TemporaryDirectory() as td:
+        for arch in ("sm_121a", "sm_120a"):
+            cub_tr = pathlib.Path(td) / f"train_{arch}.cubin"
+            man_tr = pathlib.Path(td) / f"train_{arch}.json"
+            r_tr = run_skl2c(["--arch", arch, *[str(p) for p in train_files], "-o", str(cub_tr), "--manifest", str(man_tr)])
+            assert r_tr.returncode == 0, (arch, r_tr.stderr)
+            got_k = {s[len(".text."):] for s, _ in cubin_code(cub_tr.read_bytes())}
+            assert got_k == expected_train_kernels, (arch, got_k ^ expected_train_kernels)
+        bridge_o = pathlib.Path(td) / "bridge.o"
+        rc_b = subprocess.run(
+            ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+             "-I", str(ROOT / "include"), "-I", str(SKL2_DIR / "train"),
+             "-c", str(SKL2_DIR / "train" / "spark_megatron_skl2_bridge.c"), "-o", str(bridge_o)],
+            capture_output=True, text=True,
+        )
+        assert rc_b.returncode == 0, rc_b.stderr
+
+
 def main():
+    test_wave17_skl2c13_train_and_2771_regressions()
     test_wave16_2766_2768_and_cmetric_regressions()
     test_fmnmx_pipe_stall_and_fadd_abs_commute_regressions()
     test_wave15_2756_2757_2758_2761_2763_regressions()

@@ -97,6 +97,13 @@ OPC12_KIND: dict[int, str] = {
     0x986: "STG",
     0x388: "STS",
     0x988: "STS",
+    0x290: "UIADD3_R",
+    0x890: "UIADD3_I",
+    0x2CA: "R2UR",
+    0x5B4: "UTMALDG",
+    0x9A3: "ATOMG_FP",
+    0x9A6: "REDG_FP",
+    0x9A7: "SYNCS_ARRIVE",
     0x9A8: "ATOMG",
     0x3A9: "ATOMG_CAS",
     0xFAE: "LDGSTS",
@@ -121,7 +128,17 @@ OPC16_KIND: dict[int, str] = {
     0x7300: "FLO",
     0x795D: "NANOSLEEP",
     0x7882: "UMOV_I",
+    0x7C82: "UMOV_R",
     0x7291: "ULEA",
+    0x72A4: "UIMAD_R",
+    0x78A4: "UIMAD_I",
+    0x7899: "USHF_I",
+    0x7292: "ULOP3_R",
+    0x7892: "ULOP3_I",
+    0x728C: "UISETP_R",
+    0x788C: "UISETP_I",
+    0x75B2: "SYNCS_EXCH",
+    0x75A7: "SYNCS_TRYWAIT",
     0x7235: "IADD64",
     0x7824: "IMAD_I",
     0x7224: "IMAD_R",
@@ -323,15 +340,19 @@ def score_kernel_sass(
         "HMMA", "QMMA", "OMMA",
         "FFMA_R", "FFMA_I", "FADD_R", "FADD_I", "FMUL_R", "FMUL_I",
         "FMNMX", "MUFU", "F2FP", "HADD2", "HMUL2_I", "HMUL2_R", "I2FP",
-        "LDG", "LDG256", "STG", "STG256", "LDS", "STS", "LDSM", "LDGSTS",
-        "ATOMG", "ATOMG_CAS", "SHFL", "SHFL_IDX", "VOTE", "POPC", "BREV", "FLO", "PRMT_I",
+        "LDG", "LDG256", "STG", "STG256", "LDS", "STS", "LDSM", "LDGSTS", "UTMALDG",
+        "ATOMG", "ATOMG_CAS", "ATOMG_FP", "REDG_FP", "SHFL", "SHFL_IDX", "VOTE", "POPC", "BREV", "FLO", "PRMT_I",
     }
     addr_int_kinds = {
         "IADD3_R", "IADD3_I", "IADD64", "IMAD_I", "IMAD_R", "IMAD_WIDE_I", "IMAD_WIDE_R",
         "SHF_I", "SHF_R", "LOP3_I", "LOP3_R", "ISETP_R", "ISETP_I", "FSETP_R", "FSETP_I",
         "SEL_I", "SEL_R",
     }
-    udp_kinds = {"LDCU", "S2UR", "UMOV_I", "ULEA"}
+    udp_kinds = {
+        "LDCU", "S2UR", "UMOV_I", "UMOV_R", "R2UR", "ULEA",
+        "UIADD3_R", "UIADD3_I", "UIMAD_R", "UIMAD_I", "USHF_I",
+        "ULOP3_R", "ULOP3_I", "UISETP_R", "UISETP_I", "UTMALDG",
+    }
     distinct_mov_u_urs: set[int] = set()
 
     w_prod_cyc = 0.0

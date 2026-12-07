@@ -1,0 +1,99 @@
+import "train_stdlib.skl2";
+
+@pdl @concept(train_elem) kernel[256, 48] swiglu_bwd_bf16(
+    global u16* gate_up_bf16, global u16* dout_bf16, global u16* dgate_up_bf16,
+    u32 rows, u32 inter_dim) {
+    acqbulk();
+    reg u32 idx = ctaid_x() * 256 + tid_x();
+    reg u32 total = rows * inter_dim;
+    if (idx < total) {
+        reg u32 row = 0; reg u32 col = 0;
+        u32_divmod(idx, inter_dim, row, col);
+        reg u32 gu_off = row * (inter_dim << 1) + col;
+        reg f32 g = bf16_to_f32(ldg16_persist(ptr_add(gate_up_bf16, gu_off, 2)));
+        reg f32 u = bf16_to_f32(ldg16_persist(ptr_add(gate_up_bf16, gu_off + inter_dim, 2)));
+        reg f32 dy = bf16_to_f32(ldg16_persist(ptr_add(dout_bf16, idx, 2)));
+        reg f32 sig = 0.0f;
+        sigmoid_exact_f32(g, sig);
+        reg f32 silu_g = g * sig;
+        reg f32 dsilu = sig * fma(g, 1.0f - sig, 1.0f);
+        reg f32 dg = dy * u * dsilu;
+        reg f32 du = dy * silu_g;
+        stg16(ptr_add(dgate_up_bf16, gu_off, 2), f32_to_bf16(dg));
+        stg16(ptr_add(dgate_up_bf16, gu_off + inter_dim, 2), f32_to_bf16(du));
+    }
+    preexit();
+}
+
+@pdl @concept(train_elem) kernel[256, 48] rope_bwd_exact(
+    global u16* dy_bf16, global u32* positions, global f32* inv_freq, global u16* dx_bf16,
+    u32 rows, u32 heads, u32 head_dim) {
+    acqbulk();
+    reg u32 half_d = head_dim >> 1;
+    reg u32 pairs_per_row = heads * half_d;
+    reg u32 idx = ctaid_x() * 256 + tid_x();
+    if (idx < rows * pairs_per_row && half_d > 0) {
+        reg u32 row = 0; reg u32 rem = 0;
+        u32_divmod(idx, pairs_per_row, row, rem);
+        reg u32 head = 0; reg u32 pair = 0;
+        u32_divmod(rem, half_d, head, pair);
+        reg u32 pos = ldg32_persist(ptr_add(positions, row, 4));
+        reg u32 base = (row * heads + head) * head_dim + (pair << 1);
+        reg u32 raw = ldg32_persist(ptr_add(dy_bf16, base, 2));
+        reg u32 out_p = raw;
+        if (pos != 0xFFFFFFFF) {
+            reg f32 dy0 = bf16_lo(raw);
+            reg f32 dy1 = bf16_hi(raw);
+            reg f32 freq = u32_as_f32(ldg32_persist(ptr_add(inv_freq, pair, 4)));
+            reg f32 sn = 0.0f; reg f32 cs = 0.0f;
+            sincos_pos_f32(u32_to_f32(pos) * freq, sn, cs);
+            out_p = pack_bf16x2(fma(dy0, cs, dy1 * sn), fma(-dy0, sn, dy1 * cs));
+        }
+        stg32(ptr_add(dx_bf16, base, 2), out_p);
+    }
+    preexit();
+}
+
+@pdl @concept(train_elem) kernel[256, 64] fused_residual_rmsnorm_bwd_f32(
+    global f32* x_f32, global f32* gamma_f32, global f32* dy_f32, global f32* dres_in_f32,
+    global f32* dx_f32, global f32* dgamma_f32, u32 rows, u32 dim, f32 eps) {
+    shared f32 s_red[8];
+    acqbulk();
+    reg u32 row = ctaid_x();
+    if (row < rows && dim > 0) {
+        reg u32 has_res = ((dres_in_f32[0] | dres_in_f32[1]) != 0) ? 1 : 0;
+        reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+        reg u64 row_el = mul_wide_u32(row, dim);
+        reg u64 xr = ptr_add(x_f32, row_el, 4);
+        reg u64 dyr = ptr_add(dy_f32, row_el, 4);
+        reg u64 dxr = ptr_add(dx_f32, row_el, 4);
+        reg f32 sq_loc = 0.0f; reg f32 dot_loc = 0.0f;
+        for (reg u32 c = tid; c < dim; c += 256) {
+            reg f32 xv = u32_as_f32(ldg32_persist(ptr_add(xr, c, 4)));
+            reg f32 gv = u32_as_f32(ldg32_persist(ptr_add(gamma_f32, c, 4)));
+            reg f32 dv = u32_as_f32(ldg32_persist(ptr_add(dyr, c, 4)));
+            sq_loc = fma(xv, xv, sq_loc);
+            dot_loc = fma(dv * gv, xv, dot_loc);
+        }
+        reg f32 sq_sum = 0.0f;
+        block_reduce_sum_exact(sq_loc, s_red, wid, lane, sq_sum);
+        barrier();
+        reg f32 dot_sum = 0.0f;
+        block_reduce_sum_exact(dot_loc, s_red, wid, lane, dot_sum);
+        reg f32 inv_dim = 0.0f; rcp_nr2_f32(u32_to_f32(dim), inv_dim);
+        reg f32 rstd = rsqrt(fma(sq_sum, inv_dim, eps));
+        reg f32 c_coeff = (dot_sum * inv_dim) * (rstd * rstd);
+        for (reg u32 c = tid; c < dim; c += 256) {
+            reg f32 xv = u32_as_f32(ldg32_persist(ptr_add(xr, c, 4)));
+            reg f32 gv = u32_as_f32(ldg32_persist(ptr_add(gamma_f32, c, 4)));
+            reg f32 dv = u32_as_f32(ldg32_persist(ptr_add(dyr, c, 4)));
+            reg f32 dxv = rstd * fma(-xv, c_coeff, dv * gv);
+            if (has_res != 0) {
+                dxv = dxv + u32_as_f32(ldg32_persist(ptr_add(dres_in_f32, row_el + u32_to_u64(c), 4)));
+            }
+            stg32(ptr_add(dxr, c, 4), f32_as_u32(dxv));
+            redg_add_f32(ptr_add(dgamma_f32, c, 4), dv * xv * rstd);
+        }
+    }
+    preexit();
+}

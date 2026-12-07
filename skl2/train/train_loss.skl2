@@ -1,0 +1,79 @@
+import "train_stdlib.skl2";
+
+macro loss_teacher_kl_eval(row_z, teacher_idx, teacher_prob, row, tk, lse, out_kl, out_tsum) {
+    reg f32 kl = 0.0f; reg f32 ts = 0.0f;
+    for (reg u32 m = 0; m < tk; m += 1) {
+        reg u32 ti = ldg32_persist(ptr_add(teacher_idx, row * tk + m, 4));
+        reg f32 tp = u32_as_f32(ldg32_persist(ptr_add(teacher_prob, row * tk + m, 4)));
+        if (tp > 0.0f) {
+            reg f32 tz = u32_as_f32(ldg32_persist(ptr_add(row_z, ti, 4)));
+            reg f32 ltp = 0.0f; log_train_f32(tp, ltp);
+            kl = fma(tp, ltp - (tz - lse), kl);
+            ts = ts + tp;
+        }
+    }
+    out_kl = kl; out_tsum = ts;
+}
+
+macro loss_online_lse_256(row_z, vocab, tid, wid, lane, s_red, out_lse) {
+    reg f32 lmax = u32_as_f32(TRAIN_NEG_INF_BITS);
+    for (reg u32 j = tid; j < vocab; j += 256) {
+        lmax = maxf(lmax, u32_as_f32(ldg32_persist(ptr_add(row_z, j, 4))));
+    }
+    reg f32 rmax = 0.0f; block_reduce_max_exact(lmax, s_red, wid, lane, rmax); barrier();
+    reg f32 lsum = 0.0f;
+    for (reg u32 j = tid; j < vocab; j += 256) {
+        reg f32 ej = 0.0f; exp_train_f32(u32_as_f32(ldg32_persist(ptr_add(row_z, j, 4))) - rmax, ej);
+        lsum = lsum + ej;
+    }
+    reg f32 rsum = 0.0f; block_reduce_sum_exact(lsum, s_red, wid, lane, rsum);
+    reg f32 lrsum = 0.0f; log_train_f32(rsum, lrsum);
+    out_lse = rmax + lrsum;
+}
+
+macro loss_apply_teacher_grad(row_dz, teacher_idx, teacher_prob, row, vocab, tk, tid, alpha_kl, grad_scale) {
+    if (tk > 0 && alpha_kl != 0.0f && tid < tk) {
+        reg u32 ti = ldg32_persist(ptr_add(teacher_idx, row * tk + tid, 4));
+        reg f32 tp = u32_as_f32(ldg32_persist(ptr_add(teacher_prob, row * tk + tid, 4)));
+        if (ti < vocab && tp != 0.0f) { redg_add_f32(ptr_add(row_dz, ti, 4), -(grad_scale * alpha_kl * tp)); }
+    }
+}
+
+@pdl @concept(train_loss) kernel[256, 64] fused_chunked_vocab_ce_kl_bwd(
+    global f32* logits_f32, global u32* targets, global u32* teacher_idx, global f32* teacher_prob,
+    global f32* dlogits_f32, global f32* loss_out, u32 rows, u32 vocab, u32 teacher_k,
+    f32 alpha_ce, f32 alpha_kl, f32 grad_scale) {
+    shared f32 s_red[8]; shared f32 s_meta[2];
+    acqbulk();
+    reg u32 row = 0; reg u32 ok = 0; reg u64 row_z = 0; reg u64 row_dz = 0;
+    train_row2_init(logits_f32, dlogits_f32, rows, vocab, row, row_z, row_dz, ok);
+    if (ok == 0) { preexit(); return; }
+    reg u32 tid = tid_x();
+    reg u32 tgt = ldg32_persist(ptr_add(targets, row, 4));
+    if (tgt >= vocab) {
+        if (tid == 0) { stg32(ptr_add(loss_out, row, 4), 0); }
+        for (reg u32 j = tid; j < vocab; j += 256) { stg32(ptr_add(row_dz, j, 4), 0); }
+        preexit(); return;
+    }
+    reg f32 lse = 0.0f;
+    loss_online_lse_256(row_z, vocab, tid, warp_id(), lane_id(), s_red, lse);
+    reg u32 tk = (teacher_k < 64) ? teacher_k : 64;
+    if (tid == 0) {
+        reg f32 z_tgt = u32_as_f32(ldg32_persist(ptr_add(row_z, tgt, 4)));
+        reg f32 kl = 0.0f; reg f32 tsum = 0.0f;
+        if (tk > 0 && alpha_kl != 0.0f) { loss_teacher_kl_eval(row_z, teacher_idx, teacher_prob, row, tk, lse, kl, tsum); }
+        stg32(ptr_add(loss_out, row, 4), f32_as_u32(alpha_ce * (lse - z_tgt) + alpha_kl * kl));
+        sts32(s_meta, 0, lse);
+        sts32(s_meta, 1, grad_scale * (alpha_ce + alpha_kl * tsum));
+    }
+    barrier();
+    reg f32 lse_b = lds32(s_meta, 0); reg f32 coeff = lds32(s_meta, 1);
+    for (reg u32 j = tid; j < vocab; j += 256) {
+        reg f32 pj = 0.0f; exp_train_f32(u32_as_f32(ldg32_persist(ptr_add(row_z, j, 4))) - lse_b, pj);
+        reg f32 gj = coeff * pj - ((j == tgt) ? (grad_scale * alpha_ce) : 0.0f);
+        stg32(ptr_add(row_dz, j, 4), f32_as_u32(gj));
+    }
+    barrier();
+    loss_apply_teacher_grad(row_dz, teacher_idx, teacher_prob, row, vocab, tk, tid, alpha_kl, grad_scale);
+    preexit();
+}
