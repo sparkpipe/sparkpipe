@@ -933,7 +933,7 @@ def _test_wave5p_kernels():
     rng = random.Random(5071)
     _, fns, _ = skl2_ast_c99.compile_and_load([
         ("skl2/kernels/linear.skl2", ["glm52_kv_b_value_b1_gate_32", "glm52_kv_b_value_chain_r4"]),
-        ("skl2/kernels/moe_mma.skl2", ["glm52_moe_b1_w1_act_bf16", "glm52_moe_exact_w1_act_bf16", "glm52_moe_b1_w2_finalize_bf16", "g5n_moe_b1_w2_finalize_fp8"]),
+        ("skl2/kernels/moe_mma.skl2", ["glm52_moe_b1_w1_act_bf16", "glm52_moe_exact_w1_act_bf16", "glm52_moe_b1_w2_finalize_bf16", "glm52_moe_small_w2_finalize_bf16", "g5n_moe_b1_w2_finalize_fp8"]),
         ("skl2/kernels/mxfp_gemm.skl2", ["d41_cell_mx_w13_c1s3", "d41_cell_mx_w13_c2s2", "d41_cell_mx_w2act_c1s3"]),
     ])
 
@@ -989,6 +989,14 @@ def _test_wave5p_kernels():
         sd = sum(si1_f[k] * sw2_f[o * INTER + k] for k in range(INTER))
         ref_mo.append(bf16_u16_to_f32(f32_to_bf16_u16(acc)) + bf16_u16_to_f32(f32_to_bf16_u16(sd)))
     assert_close("glm52_moe_b1_w2_finalize_bf16", read_bf16_buf(mo_b), ref_mo, atol=2e-2, rtol=2e-2)
+    rpr_vals = [gro_vals[e] + r for r in range(4) for e in rex_vals]
+    rex4_b, rex4_p = make_u32_buf(rex_vals * 4)
+    rpr4_b, rpr4_p = make_u32_buf(rpr_vals)
+    rwt4_b, rwt4_p = make_f32_buf(rwt_vals * 4)
+    si4_b, si4_p = make_bf16_buf(read_bf16_buf(si1_b) * 4)
+    mo4_b, mo4_p = make_bf16_buf([0.0] * (4 * HID))
+    fns["glm52_moe_small_w2_finalize_bf16"](HID // 16, 4, 1, 0, ew2_p, 0, sw2_p, i4_p, si4_p, rex4_p, rpr4_p, rwt4_p, mo4_p, HID)
+    assert list(mo_b) == list(mo4_b[:HID]), "glm52_moe_small_w2_finalize_bf16 row 0 vs b1 bit-invariance mismatch"
 
     N_OUT, K_IN, NR = 128, 256, 3
     ncells = N_OUT // 16

@@ -375,15 +375,16 @@ static uint32_t SparkSpeculationFrameHasRows(const SparkSpeculationFrameModel *m
 float SparkSpeculationFrameBatchCost(const SparkSpeculationFrameModel *model, uint32_t lanes, uint32_t rows, uint32_t context)
 {
 	const uint32_t slot = lanes >= 2u && rows >= lanes ? SparkSpeculationFrameBatchSlot(model,lanes,context) : SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS;
-	float cost,step;
+	float cost,step,base;
 	if ( lanes < 2u ) return(SparkSpeculationFrameCost(model,rows,context));
 	if ( slot < SPARK_SPECULATION_FRAME_CONTEXT_BUCKETS &&
 		((cost = SparkSpeculationFrameRowEstimate(model->batch_frame[slot],(float)rows,model->batch_observed[slot],1u)) != 0.0f ||
 		 (cost = SparkSpeculationFrameRowEstimate(model->batch_frame[slot],(float)rows,model->batch_observed[slot],0u)) != 0.0f) )
 		return(cost);
-	if ( SparkSpeculationFrameHasRows(model,lanes) != 0u && (cost = SparkSpeculationFrameCost(model,rows,context)) != 0.0f )
-		return(cost + SparkSpeculationFrameBatchSpread(model,lanes,context));
 	step = SparkSpeculationFrameBatchStepCost(model,lanes,context);
+	base = SparkSpeculationFrameHasRows(model,lanes) != 0u ? SparkSpeculationFrameCost(model,lanes,context) : 0.0f;
+	if ( base != 0.0f && (step == 0.0f || base <= step) && (cost = SparkSpeculationFrameCost(model,rows,context)) != 0.0f )
+		return(cost + SparkSpeculationFrameBatchSpread(model,lanes,context));
 	if ( step != 0.0f && rows >= lanes ) return(step * (1.0f + (float)(rows - lanes) / (float)(2u * lanes)));
 	cost = SparkSpeculationFrameCost(model,rows,context);
 	return(cost != 0.0f ? cost + SparkSpeculationFrameBatchSpread(model,lanes,context) : 0.0f);
