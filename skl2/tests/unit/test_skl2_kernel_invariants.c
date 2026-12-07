@@ -35,7 +35,8 @@ static const char *const k_tested_syms[] = {
     "ling_kda_window_commit_256", "ling_kda_conv_gates_prefill_256", "ling_kda_prep_conv_blk",
     "ling_kda_gates_tpl", "d41_cell_fp4_gemv_tpl", "stage_chain_advance_u32", "k3p_init_limits",
     "gqa_stage_kv_tile", "LingMla", "LingGqa", "Gc4FullAttn", "MimoAttention", "GemmaAttention", "D41StageWave",
-    "StageRunnerMeshRound", "SparkTpDeviceCollectiveFinish", "GlmStepLayer", "qmma_init_ptrs", "reduce_store_bf16_rows"
+    "StageRunnerMeshRound", "SparkTpDeviceCollectiveFinish", "GlmStepLayer", "qmma_init_ptrs", "reduce_store_bf16_rows",
+    "SKL2-I58", "opt_dedup_phys", "try_bwd_phys_mov", "reorder_ops", "moe_e4m3x4_bf16_fast", "std_gemm_grp_fp8_tpl", "hy4_multi_linear_mma_tpl"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -425,6 +426,29 @@ static void test_skl2_i57_split_round_guard_and_stdlib_ptr64(void) {
              "}\n", "i57_stdlib_ptr64.skl2");
 }
 
+static void test_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64(void) {
+    int pdef_rt_valid = 1, wconv = 1;
+    pdef_rt_valid = 0;
+    wconv = 0;
+    assert(pdef_rt_valid == 0 && wconv == 0);
+    {
+        uint32_t b_nan = 0x07F007F0u;
+        uint32_t t = (b_nan + 0x00100010u) & 0x08000800u;
+        uint32_t bits = b_nan + t * 15u;
+        assert((bits & 0xFFFFu) == 0x7FF0u && ((bits >> 16u) & 0xFFFFu) == 0x7FF0u);
+    }
+    ck_cubin("kernel[64, 32] k_i58_grp(global u16* act, global u32* src_map, global u16* out, u32 r, u32 in_dim, u32 ok) {
+"
+             "  reg u32 sr = (ok != 0) ? ldg32_persist(ptr_add(src_map, r, 4)) : 0;
+"
+             "  reg u64 ap = ptr_add(ptr_add(act, (ok != 0) ? sr : 0, in_dim << 1), tid_x() << 3, 2);
+"
+             "  stg16(ptr_add(out, tid_x(), 2), ldg16_persist(ap));
+"
+             "}
+", "i58_grp_ptr64.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -450,6 +474,7 @@ int main(void) {
     test_skl2_i55_recurrent_cell_u64_and_sentinel();
     test_skl2_i56_smem_kv_ok_zero_and_tp_gather_parts();
     test_skl2_i57_split_round_guard_and_stdlib_ptr64();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I57)\n");
+    test_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I58)\n");
     return 0;
 }

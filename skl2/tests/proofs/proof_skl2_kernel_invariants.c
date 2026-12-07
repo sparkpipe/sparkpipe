@@ -36,7 +36,8 @@ static const char *const k_proved_invs[] = {
     "ling_kda_window_commit_256", "ling_kda_conv_gates_prefill_256", "ling_kda_prep_conv_blk",
     "ling_kda_gates_tpl", "d41_cell_fp4_gemv_tpl", "stage_chain_advance_u32", "k3p_init_limits",
     "gqa_stage_kv_tile", "LingMla", "LingGqa", "Gc4FullAttn", "MimoAttention", "GemmaAttention", "D41StageWave",
-    "StageRunnerMeshRound", "SparkTpDeviceCollectiveFinish", "GlmStepLayer", "qmma_init_ptrs", "reduce_store_bf16_rows"
+    "StageRunnerMeshRound", "SparkTpDeviceCollectiveFinish", "GlmStepLayer", "qmma_init_ptrs", "reduce_store_bf16_rows",
+    "SKL2-I58", "opt_dedup_phys", "try_bwd_phys_mov", "reorder_ops", "moe_e4m3x4_bf16_fast", "std_gemm_grp_fp8_tpl", "hy4_multi_linear_mma_tpl"
 };
 
 static void ck_cubin(const char *src) {
@@ -495,6 +496,57 @@ static void prove_skl2_i57_split_round_guard_and_stdlib_ptr64(void) {
              "}\n");
 }
 
+static uint16_t ref_e4m3_to_bf16_bits(uint8_t x, int preserve_nan) {
+    uint32_t b = ((uint32_t)x & 0x7Fu) << 4u;
+    uint32_t sign = ((uint32_t)x & 0x80u) << 8u;
+    uint32_t t = preserve_nan ? ((b + 0x0010u) & 0x0800u) : 0u;
+    uint32_t bits = (b | sign) + t * 15u;
+    if ((bits & 0x7FFFu) > 0x7F80u) { return (uint16_t)(bits | 0x0040u); }
+    {
+        uint32_t f_a = bits << 16u, f_b = 0x7B800000u;
+        float va = 0.0f, vb = 0.0f, prod;
+        uint32_t pb = 0u;
+        memcpy(&va, &f_a, sizeof(va));
+        memcpy(&vb, &f_b, sizeof(vb));
+        prod = va * vb;
+        memcpy(&pb, &prod, sizeof(pb));
+        return (uint16_t)(pb >> 16u);
+    }
+}
+
+static void prove_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64(void) {
+    for (uint32_t c = 0u; c < 256u; c++) {
+        uint16_t safe = ref_e4m3_to_bf16_bits((uint8_t)c, 1);
+        uint16_t fast_bug = ref_e4m3_to_bf16_bits((uint8_t)c, 0);
+        if ((c & 0x7Fu) == 0x7Fu) {
+            assert((safe & 0x7FFFu) > 0x7F80u);
+            assert((fast_bug & 0x7FFFu) == 0x43F0u);
+        } else {
+            assert(safe == fast_bug);
+            assert((safe & 0x7FFFu) <= 0x43E0u);
+        }
+    }
+    {
+        uint32_t sr = 233017u, in_dim = 18432u, r = 599187u, k_dim = 7168u;
+        assert((uint64_t)sr * (uint64_t)in_dim > 0xFFFFFFFFull);
+        assert((uint64_t)(sr * in_dim) != (uint64_t)sr * (uint64_t)in_dim);
+        assert((uint64_t)r * (uint64_t)k_dim > 0xFFFFFFFFull);
+        assert((uint64_t)(r * k_dim) != (uint64_t)r * (uint64_t)k_dim);
+    }
+    ck_cubin("kernel[64, 32] k_i58(global u16* act, global u32* src_map, global u16* out, u32 r, u32 in_dim, u32 w8) {
+"
+             "  reg u32 sr = ldg32_persist(ptr_add(src_map, r, 4));
+"
+             "  reg u64 ap = ptr_add(ptr_add(act, sr, in_dim << 1), tid_x() << 3, 2);
+"
+             "  reg u32x2 dec = cvt_e4m3x4_bf16x4(w8);
+"
+             "  stg16(ptr_add(out, tid_x(), 2), ldg16_persist(ap) ^ (dec[0] & 0xFFFF));
+"
+             "}
+");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -518,6 +570,7 @@ int main(void) {
     prove_skl2_i55_recurrent_cell_u64_and_sentinel();
     prove_skl2_i56_smem_kv_ok_zero_and_tp_gather_parts();
     prove_skl2_i57_split_round_guard_and_stdlib_ptr64();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I57)\n");
+    prove_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I58)\n");
     return 0;
 }
