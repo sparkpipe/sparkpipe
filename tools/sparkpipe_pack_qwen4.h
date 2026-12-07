@@ -430,10 +430,13 @@ static bool SpQ4EmitNvfp4Proj(SpRankWriter *w, const SpCheckpoint *ckpt, const S
         for (i = 0u; i < le; ++i)
         {
             const uint8_t *rw, *rs;
+            const SpTensorMeta *ts;
             snprintf(sw, sizeof(sw), "%slayers.%u.mlp.experts.%u.%s.weight", c->pfx, l, e0 + i, proj);
             snprintf(ss, sizeof(ss), "%slayers.%u.mlp.experts.%u.%s.weight_scale", c->pfx, l, e0 + i, proj);
             snprintf(sg, sizeof(sg), "%slayers.%u.mlp.experts.%u.%s.weight_scale_2", c->pfx, l, e0 + i, proj);
-            rw = SpQ4TypedRaw(ckpt, sw, SP_DTYPE_U8, ow); rs = SpQ4TypedRaw(ckpt, ss, SP_DTYPE_U8, os);
+            rw = SpQ4TypedRaw(ckpt, sw, SP_DTYPE_U8, ow);
+            ts = SpQ4Find(ckpt, ss);
+            rs = (ts != 0 && (ts->dtype == SP_DTYPE_F8_E4M3 || ts->dtype == SP_DTYPE_U8) && SpR1Elems(ts) == os) ? SpRawBytes(ckpt, ts, os) : 0;
             if (rw == 0 || rs == 0 || !SpLoadScalarF32(ckpt, SpQ4Find(ckpt, sg), &gs[i])) { ok = false; break; }
             wc[i] = rw; ws[i] = ow; sc[i + 1u] = rs; ssz[i + 1u] = os;
         }
