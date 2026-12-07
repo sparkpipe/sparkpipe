@@ -36,7 +36,10 @@ static const char *const k_tested_syms[] = {
     "ling_kda_gates_tpl", "d41_cell_fp4_gemv_tpl", "stage_chain_advance_u32", "k3p_init_limits",
     "gqa_stage_kv_tile", "LingMla", "LingGqa", "Gc4FullAttn", "MimoAttention", "GemmaAttention", "D41StageWave",
     "StageRunnerMeshRound", "SparkTpDeviceCollectiveFinish", "GlmStepLayer", "qmma_init_ptrs", "reduce_store_bf16_rows",
-    "SKL2-I58", "opt_dedup_phys", "try_bwd_phys_mov", "reorder_ops", "moe_e4m3x4_bf16_fast", "std_gemm_grp_fp8_tpl", "hy4_multi_linear_mma_tpl"
+    "SKL2-I58", "opt_dedup_phys", "try_bwd_phys_mov", "reorder_ops", "moe_e4m3x4_bf16_fast", "std_gemm_grp_fp8_tpl", "hy4_multi_linear_mma_tpl",
+    "SKL2-I59", "verify_smem_war", "smem_op_span", "ling_mma_store_w1w3", "hy4_moe_mma_store", "hy4_mlin_store_bf16",
+    "hy4_moe_mma_tpl", "mimo_mxfp4_experts_mma_tpl", "mimo_moe_fast_skinny_tpl", "mimo_moe_small_w2_finalize_128",
+    "ling_moe_mma_w1w3_bf16_tpl", "draft_embed_tpl", "draft_latent_norm_rope_tpl"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -444,6 +447,39 @@ static void test_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64(void
              "}\n", "i58_grp_ptr64.skl2");
 }
 
+static void test_skl2_i59_smem_war_epilogue_tail_and_moe_embed_ptr64(void) {
+    {
+        Skl2Arena a;
+        Skl2Err err;
+        volatile int caught = 0;
+        skl2_arena_init(&a);
+        memset(&err, 0, sizeof(err));
+        err.has_jmp = 1;
+        if (setjmp(err.jmp) == 0) {
+            Skl2Unit *u = skl2_parse_file(&a, &err,
+                "kernel[64, 32] k_war_bad(global u32* out) {\n"
+                "  shared u32 s[64]; reg u32 t = tid_x(); sts32(s, t, t); barrier();\n"
+                "  reg u32 v = lds32(s, t ^ 32); sts32(s, t, v + 1); barrier(); stg32(ptr_add(out, t, 4), lds32(s, t));\n"
+                "}\n", "i59_war_bad.skl2");
+            Skl2LoweredProg *p = skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+            size_t n = 0u;
+            (void)sklc_compile_program(&a, &err, p, 1, &n);
+        } else {
+            caught = strcmp(err.code, "E_SMEM_WAR") == 0;
+        }
+        assert(caught == 1);
+        skl2_arena_free(&a);
+    }
+    ck_cubin("kernel[64, 32] k_i59_safe(global u16* act, global u16* embed, global u16* out, u32 pk, u32 k_dim, u32 tok, u32 hidden, u32 n_dim) {\n"
+             "  reg u32 tid = tid_x(); reg u32 rr = tid >> 5; reg u32 c0 = (tid & 31) << 1;\n"
+             "  reg u64 ap = ptr_add(ptr_add(act, pk, k_dim << 1), tid << 3, 2);\n"
+             "  reg u64 ep = ptr_add(ptr_add(embed, tok, hidden << 1), tid, 2);\n"
+             "  reg u32 val = ldg16_persist(ap) ^ ldg16_persist(ep);\n"
+             "  if (rr < 2 && c0 + 1 < n_dim) { stg32(ptr_add(ptr_add(out, rr, n_dim << 1), c0, 2), val | (val << 16)); }\n"
+             "  else if (rr < 2 && c0 < n_dim) { stg16(ptr_add(ptr_add(out, rr, n_dim << 1), c0, 2), val); }\n"
+             "}\n", "i59_moe_embed_epilogue.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -470,6 +506,7 @@ int main(void) {
     test_skl2_i56_smem_kv_ok_zero_and_tp_gather_parts();
     test_skl2_i57_split_round_guard_and_stdlib_ptr64();
     test_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I58)\n");
+    test_skl2_i59_smem_war_epilogue_tail_and_moe_embed_ptr64();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I59)\n");
     return 0;
 }

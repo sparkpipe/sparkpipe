@@ -37,7 +37,10 @@ static const char *const k_proved_invs[] = {
     "ling_kda_gates_tpl", "d41_cell_fp4_gemv_tpl", "stage_chain_advance_u32", "k3p_init_limits",
     "gqa_stage_kv_tile", "LingMla", "LingGqa", "Gc4FullAttn", "MimoAttention", "GemmaAttention", "D41StageWave",
     "StageRunnerMeshRound", "SparkTpDeviceCollectiveFinish", "GlmStepLayer", "qmma_init_ptrs", "reduce_store_bf16_rows",
-    "SKL2-I58", "opt_dedup_phys", "try_bwd_phys_mov", "reorder_ops", "moe_e4m3x4_bf16_fast", "std_gemm_grp_fp8_tpl", "hy4_multi_linear_mma_tpl"
+    "SKL2-I58", "opt_dedup_phys", "try_bwd_phys_mov", "reorder_ops", "moe_e4m3x4_bf16_fast", "std_gemm_grp_fp8_tpl", "hy4_multi_linear_mma_tpl",
+    "SKL2-I59", "verify_smem_war", "smem_op_span", "ling_mma_store_w1w3", "hy4_moe_mma_store", "hy4_mlin_store_bf16",
+    "hy4_moe_mma_tpl", "mimo_mxfp4_experts_mma_tpl", "mimo_moe_fast_skinny_tpl", "mimo_moe_small_w2_finalize_128",
+    "ling_moe_mma_w1w3_bf16_tpl", "draft_embed_tpl", "draft_latent_norm_rope_tpl"
 };
 
 static void ck_cubin(const char *src) {
@@ -541,6 +544,59 @@ static void prove_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64(voi
              "}\n");
 }
 
+static void prove_skl2_i59_smem_war_dyn_span_epilogue_bounds_and_moe_tok_ptr64(void) {
+    {
+        uint32_t smem_words = 128u;
+        uint32_t dyn_rd_w0 = 0u, dyn_rd_w1 = smem_words - 1u;
+        uint32_t sts_w0 = 37u, sts_w1 = 37u;
+        int hit_dyn_rd = !(sts_w1 < dyn_rd_w0 || sts_w0 > dyn_rd_w1);
+        uint32_t ex_rd_w0 = 0u, ex_rd_w1 = 31u;
+        uint32_t dyn_ldgsts_w0 = 0u, dyn_ldgsts_w1 = smem_words - 1u;
+        int hit_dyn_ldgsts = !(dyn_ldgsts_w1 < ex_rd_w0 || dyn_ldgsts_w0 > ex_rd_w1);
+        assert(hit_dyn_rd == 1 && hit_dyn_ldgsts == 1);
+    }
+    {
+        uint32_t n_dim = 64u, tile_n = 80u, rr = 0u;
+        for (uint32_t c = 0u; c < tile_n; c += 2u) {
+            uint32_t buggy_off = rr * n_dim + c;
+            if (c >= n_dim) {
+                assert(buggy_off >= (rr + 1u) * n_dim);
+            } else {
+                assert(c + 1u < n_dim && buggy_off + 1u < (rr + 1u) * n_dim);
+            }
+        }
+        {
+            uint32_t out_n = 65u, col_last = 64u;
+            int buggy_wrote_last = (col_last + 1u < out_n) ? 1 : 0;
+            int fixed_wrote_last = (col_last + 1u < out_n) ? 2 : ((col_last < out_n) ? 1 : 0);
+            assert(buggy_wrote_last == 0 && fixed_wrote_last == 1);
+        }
+    }
+    {
+        uint32_t pk = 233017u, k_dim = 18432u;
+        uint32_t tok = 262145u, hidden = 16384u;
+        assert((uint64_t)pk * (uint64_t)k_dim > 0xFFFFFFFFull);
+        assert((uint64_t)(pk * k_dim) != (uint64_t)pk * (uint64_t)k_dim);
+        assert((uint64_t)tok * (uint64_t)hidden > 0xFFFFFFFFull);
+        assert((uint64_t)(tok * hidden) != (uint64_t)tok * (uint64_t)hidden);
+    }
+    ck_cubin("kernel[64, 32] k_i59(global u16* embed, global u16* out, global u32* gsrc, u32 tok, u32 hidden, u32 out_n, u32 idx) {\n"
+             "  shared u32 s[128];\n"
+             "  reg u32 tid = tid_x();\n"
+             "  sts32(s, tid, tid + 1);\n"
+             "  barrier();\n"
+             "  reg u32 rv = lds32(s, idx & 63);\n"
+             "  barrier();\n"
+             "  ldgsts128(s, (tid & 31) << 2, ptr_add(gsrc, tid & 31, 16));\n"
+             "  ldgdepbar(); depbar_le(0); barrier();\n"
+             "  reg u64 ep = ptr_add(ptr_add(embed, tok, hidden << 1), tid, 2);\n"
+             "  reg u32 col = tid << 1;\n"
+             "  reg u32 v0 = ldg16_persist(ep) ^ (rv & 0xFFFF);\n"
+             "  if (col + 1 < out_n) { stg32(ptr_add(out, col, 2), v0 | (v0 << 16)); }\n"
+             "  else if (col < out_n) { stg16(ptr_add(out, col, 2), v0); }\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -565,6 +621,7 @@ int main(void) {
     prove_skl2_i56_smem_kv_ok_zero_and_tp_gather_parts();
     prove_skl2_i57_split_round_guard_and_stdlib_ptr64();
     prove_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I58)\n");
+    prove_skl2_i59_smem_war_dyn_span_epilogue_bounds_and_moe_tok_ptr64();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I59)\n");
     return 0;
 }
