@@ -561,7 +561,14 @@ static inline int32_t Glm5NextDenseMlp(const Glm5NextLayerBuffers *b, uint32_t r
 	return Glm5NextLinear(b, b->intermediate_bf16, w->dense_down, b->attention_out_bf16, rows, b->dense_intermediate, G5N_HIDDEN, sms, stream);
 }
 
-static inline int32_t Glm5NextMoeRoute(const Glm5NextLayerBuffers *b, uint32_t rows, uint32_t sms, SparkGpuStream stream)
+static inline uint32_t Glm5NextMoeB1Fused(uint32_t codec, const Glm5NextLayerBuffers *b, uint32_t rows)
+{
+	const uint32_t fp8 = codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u;
+	return (fp8 || codec == SPARK_WEIGHT_CODEC_BF16) && !b->prefill_wave && rows == 1u && b->expert_w1_weight && b->expert_w2_weight && (!fp8 || (b->expert_w1_scale && b->expert_w2_scale)) &&
+		b->expert_intermediate == 128u && b->shared_intermediate == 128u && (fp8 ? LmIsAligned16(b->expert_w1_weight) : LmIsAligned32(b->expert_w1_weight)) && LmIsAligned16(b->expert_w2_weight) && LmIsAligned32(b->w->shared_gate_up) && LmIsAligned16(b->w->shared_down) && LmIsAligned32(b->normed_bf16) ? 1u : 0u;
+}
+
+static inline int32_t Glm5NextMoeRoute(const Glm5NextLayerBuffers *b, uint32_t rows, uint32_t sms, SparkGpuStream stream, uint32_t skip_build)
 {
 	const Glm5NextLayerWeights *w = b->w;
 	if ( !w->post_attn_norm || !w->router || !w->router_correction || !w->shared_gate_up || !w->shared_down ) SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
@@ -572,9 +579,8 @@ static inline int32_t Glm5NextMoeRoute(const Glm5NextLayerBuffers *b, uint32_t r
 			? Glm5NextExactLinearLaunch(b->normed_bf16, w->router, 0, b->router_logits, rows, G5N_HIDDEN, G5N_EXPERTS, 1u, stream)
 			: LmDenseRowsC(LM_FMT_BF16, w->router, LmScaleTensorNone(), b->normed_bf16, 0, b->router_logits, rows, G5N_HIDDEN, G5N_EXPERTS, b->row_invariant, sms, stream));
 	if ( st != LM_LAUNCH_OK ) return st;
-	const int32_t rt = LmTopkRouteBuildC(G5N_EXPERTS, G5N_TOP_K, 1u, LM_TOPK_SCORE_SIGMOID, b->router_logits, w->router_correction, 0, (float)G5N_ROUTED_SCALE,
-		b->route_fault, rows, rows * G5N_TOP_K, b->route_expert, b->route_weight, b->group_row_offset, b->route_packed_row, b->route_source_token,
-		b->expert_w1_rows, G5N_HIDDEN, G5N_TILE_N, b->group_tile_prefix_w1, b->group_tile_prefix_w2, stream);
+	const int32_t rt = skip_build ? (LmTopkRouteLaunchC(rows, G5N_TOP_K, 1u, LM_TOPK_SCORE_SIGMOID, b->router_logits, G5N_EXPERTS, b->route_expert, b->route_weight, w->router_correction, 0, (float)G5N_ROUTED_SCALE, b->route_fault, stream) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH)
+		: LmTopkRouteBuildC(G5N_EXPERTS, G5N_TOP_K, 1u, LM_TOPK_SCORE_SIGMOID, b->router_logits, w->router_correction, 0, (float)G5N_ROUTED_SCALE, b->route_fault, rows, rows * G5N_TOP_K, b->route_expert, b->route_weight, b->group_row_offset, b->route_packed_row, b->route_source_token, b->expert_w1_rows, G5N_HIDDEN, G5N_TILE_N, b->group_tile_prefix_w1, b->group_tile_prefix_w2, stream);
 	return rt != LM_LAUNCH_OK ? rt : Glm5NextLaunched();
 }
 
@@ -1159,16 +1165,13 @@ static inline SparkStatus Glm5NextStepLayer(void *model, void *frame_void, uint3
 		if ( layer >= G5N_FIRST_ROUTED )
 		{
 			const void *w1 = 0, *w2 = 0;
-			st = CudaStageCheckLaunch(s->cfg->tag, Glm5NextMoeRoute(&f->b, step->rows, step->multiprocessors, f->stream), "moe route", layer, 1u);
-			if ( st == SPARK_STATUS_OK ) st = s->base.services->expert_weights(s->base.services->context, layer, f->b.group_row_offset, step->rows * G5N_TOP_K, &w1, &w2);
+			const uint32_t ahead = step->rows == 1u && s->base.services->expert_weights_ahead && s->base.services->expert_weights_ahead(s->base.services->context, layer, step->rows * G5N_TOP_K, &w1, &w2) == SPARK_STATUS_OK && w1 && w2 ? 1u : 0u;
+			if ( ahead ) { f->b.expert_w1_weight = w1; f->b.expert_w2_weight = w2; if ( LmWeightCodecScaleEncodingC(s->cfg->expert_codec) != LM_SCALE_ENCODING_NONE ) { f->b.expert_w1_scale = (const uint8_t *)w1 - f->b.w->expert_w1_offset + f->b.w->expert_w1_scale_offset; f->b.expert_w2_scale = (const uint8_t *)w2 - f->b.w->expert_w2_offset + f->b.w->expert_w2_scale_offset; } }
+			st = CudaStageCheckLaunch(s->cfg->tag, Glm5NextMoeRoute(&f->b, step->rows, step->multiprocessors, f->stream, ahead && Glm5NextMoeB1Fused(s->cfg->expert_codec, &f->b, step->rows) ? 1u : 0u), "moe route", layer, 1u);
+			if ( st == SPARK_STATUS_OK && !ahead ) st = s->base.services->expert_weights(s->base.services->context, layer, f->b.group_row_offset, step->rows * G5N_TOP_K, &w1, &w2);
 			if ( st == SPARK_STATUS_OK )
 			{
-				f->b.expert_w1_weight = w1; f->b.expert_w2_weight = w2;
-				if ( LmWeightCodecScaleEncodingC(s->cfg->expert_codec) != LM_SCALE_ENCODING_NONE )
-				{
-					f->b.expert_w1_scale = (const uint8_t *)w1 - f->b.w->expert_w1_offset + f->b.w->expert_w1_scale_offset;
-					f->b.expert_w2_scale = (const uint8_t *)w2 - f->b.w->expert_w2_offset + f->b.w->expert_w2_scale_offset;
-				}
+				if ( !ahead ) { f->b.expert_w1_weight = w1; f->b.expert_w2_weight = w2; if ( LmWeightCodecScaleEncodingC(s->cfg->expert_codec) != LM_SCALE_ENCODING_NONE ) { f->b.expert_w1_scale = (const uint8_t *)w1 - f->b.w->expert_w1_offset + f->b.w->expert_w1_scale_offset; f->b.expert_w2_scale = (const uint8_t *)w2 - f->b.w->expert_w2_offset + f->b.w->expert_w2_scale_offset; } }
 				st = CudaStageCheckLaunch(s->cfg->tag, Glm5NextMoeExpertsC(s->cfg->expert_codec, &f->b, step->rows, step->multiprocessors, f->stream), "moe experts", layer, 1u);
 				s->base.services->layer_done(s->base.services->context, layer);
 			}
