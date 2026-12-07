@@ -1229,6 +1229,9 @@ class KernelC99Emitter:
         if name == "prmt_i":
             a, _ = self.emit_expr(args[0]); b, _ = self.emit_expr(args[1]); s, _ = self.emit_expr(args[2])
             return f"skl2_prmt_i((uint32_t)({a}), (uint32_t)({b}), (uint32_t)({s}))", "u32"
+        if name == "const_p2":
+            a, _ = self.emit_expr(args[0])
+            return f"(((uint32_t)({a}) != 0u && (((uint32_t)({a}) & ((uint32_t)({a}) - 1u)) == 0u)) ? 1u : 0u)", "u32"
         if name in ("popc", "brev", "ctz", "bswap32"):
             a, _ = self.emit_expr(args[0])
             return f"skl2_{name}((uint32_t)({a}))", "u32"
