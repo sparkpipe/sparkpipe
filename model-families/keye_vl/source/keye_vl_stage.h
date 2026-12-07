@@ -69,7 +69,7 @@ typedef struct KeyeLayer
 typedef struct KeyeState
 {
 	CudaStagePackStateC pack;
-	uint32_t is_fp8, local_heads, local_experts, expert_first, dense_rows, shared_rows, context_capacity, gather_units_max;
+	uint32_t is_fp8, local_heads, local_experts, expert_first, dense_rows, shared_rows, context_capacity, gather_units_max, collective_capacity;
 	uint64_t partial_stride, comm_bytes, tap_stride;
 	const float *inv_freq;
 	const uint16_t *final_norm;
@@ -141,7 +141,8 @@ static inline SparkStatus KeyeAttention(KeyeState *s, const KeyeFrame *f, const 
 	const uint32_t local_kv_keys = gather_ctx != 0u ? SparkKvShardGatherKeys(kv_view->shard, gather_ctx) : 0u;
 	const uint32_t kv_pack_units = local_kv_keys != 0u ? (uint32_t)(((uint64_t)local_kv_keys * KEYE_KV_SLOT_BYTES + unit_bytes - 1u) / unit_bytes) : 0u;
 	const uint64_t kv_rank_stride = (uint64_t)kv_pack_units * unit_bytes;
-	const bool use_kv_gather = prefill && gather_ctx >= rows && kv_pack_units != 0u && kv_pack_units <= s->gather_units_max && kv_rank_stride <= s->comm_bytes;
+	const bool use_kv_gather = prefill && gather_ctx >= rows && kv_pack_units != 0u && kv_pack_units <= s->gather_units_max &&
+		(s->collective_capacity == 0u || kv_pack_units <= s->collective_capacity) && kv_rank_stride <= s->comm_bytes;
 	if ( use_kv_gather )
 	{
 		LmKvShardGatherAllView all_view;
@@ -324,6 +325,7 @@ static inline SparkStatus KeyePrepare(void *model, const SparkStageRunnerConfigu
 	KeyeState *s = (KeyeState *)model;
 	s->is_fp8 = cfg->linear_weight_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u;
 	s->context_capacity = cfg->kv_pages_per_sequence * KEYE_PAGE_SLOTS;
+	s->collective_capacity = cfg->device_collective != 0 ? cfg->device_collective->max_active_sequence_count : 0u;
 	return SPARK_STATUS_OK;
 }
 
