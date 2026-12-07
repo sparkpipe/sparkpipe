@@ -678,6 +678,7 @@ PYTHON_TESTS := \
 	tests/test_release_build.py \
 	tests/test_kv_shard_host.py \
 	tests/test_index_shard_host.py \
+	tests/test_sparse_context_threshold.py \
 	tests/test_tree_slot_grain_adapters.py \
 	tests/test_weight_stream_loopback.py \
 	tests/test_pack_window_loopback.py \
