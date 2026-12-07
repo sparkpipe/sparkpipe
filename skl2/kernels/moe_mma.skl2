@@ -865,6 +865,7 @@ instantiate moe_g5n_w2_finalize_tpl<1, FP8_E4M3, 0, 80> as g5n_moe_small_w2_fina
 instantiate moe_g5n_w2_finalize_tpl<1, FP8_E4M3, 1, 80> as g5n_moe_b1_w2_finalize_fp8; instantiate moe_g5n_w2_finalize_tpl<1, BF16, 1, 64> as g5n_moe_b1_w2_finalize_bf16;
 instantiate moe_g5n_w2_finalize_tpl<0, FP8_E4M3, 1, 80> as glm52_moe_b1_w2_finalize_fp8; instantiate moe_g5n_w2_finalize_tpl<0, BF16, 1, 64> as glm52_moe_b1_w2_finalize_bf16;
 instantiate moe_g5n_w2_finalize_tpl<0, NVFP4_UE4M3, 1, 80> as glm52_moe_b1_w2_finalize_nvfp4;
+instantiate moe_g5n_w2_finalize_tpl<0, FP8_E4M3, 0, 80> as glm52_moe_small_w2_finalize_fp8; instantiate moe_g5n_w2_finalize_tpl<0, BF16, 0, 64> as glm52_moe_small_w2_finalize_bf16; instantiate moe_g5n_w2_finalize_tpl<0, NVFP4_UE4M3, 0, 80> as glm52_moe_small_w2_finalize_nvfp4;
 @pdl @concept(moe) kernel[MMOE_BLK256, 64] g5n_shared_down_finalize_exact_r8(global u32* shared_w2, global u32* shared_inter, global u32* expert_out, global u32* route_packed_row, global f32* route_weight, global u32* out_bf16, u32 rows) {
     shared u32 s_sh[512]; shared u32 s_pr[64]; shared f32 s_wt[64]; acqbulk(); reg u32 tid = tid_x(); reg u32 lane = tid & 15; reg u32 out_col = (ctaid_x() << 4) + (tid >> 4); reg u32 r0 = ctaid_y() << 3;
     reg u32 cnt = (r0 < rows) ? ((rows - r0 < 8) ? (rows - r0) : 8) : 0; if (cnt == 0) { preexit(); return; } if (tid < (cnt << 4)) { sts128(s_sh, tid << 2, ldg128_persist(ptr_add(ptr_add(shared_inter, r0, 256), tid, 16))); }

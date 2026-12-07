@@ -686,6 +686,20 @@ static void TestColdCaptureOutlierGuard(void)
 	request.match_length = 64u;
 	SparkSpeculationFrameChoose(&model,0,&request,&choice);
 	assert(choice.drafts == 1u && choice.probe == 1u);
+	/* Unobserved B=8 must anchor to measured B=8 step_ns when B=1 rows=8 is slower than B=8 step_ns (k-exaone-2.0 / solar-open-2) */
+	memset(&model,0,sizeof(model));
+	SparkSpeculationFrameObserveChain(&model,8u,2048u,8u * 39300000ull);
+	SparkSpeculationFrameObserveFrame(&model,8u,2048u,124800000ull);
+	SparkSpeculationFrameObserveFrame(&model,10u,2048u,142800000ull);
+	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 71500000ull);
+	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) - 71500000.0f * 1.5f) < 256.0f);
+	memset(&model,0,sizeof(model));
+	SparkSpeculationFrameObserveChain(&model,8u,2048u,8u * 18300000ull);
+	SparkSpeculationFrameObserveFrame(&model,4u,2048u,42190000ull);
+	SparkSpeculationFrameObserveFrame(&model,8u,2048u,43210000ull);
+	SparkSpeculationFrameObserveFrame(&model,12u,2048u,60220000ull);
+	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 33300000ull);
+	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) - 33300000.0f * 1.5f) < 256.0f);
 }
 
 int main(void)
