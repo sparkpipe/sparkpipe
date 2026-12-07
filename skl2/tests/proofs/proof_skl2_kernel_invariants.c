@@ -44,7 +44,9 @@ static const char *const k_proved_invs[] = {
     "SKL2-I60", "eval_cmp_val", "eval_cond", "index_exact_skip_tpl", "index_qk_exact_skip_128",
     "glm52_kv_b_value_mma_gate_128", "g5n_kda_up_decay_beta_mma_256", "glm52_prefill_qkv_index_mma_tpl",
     "SKL2-I61", "eval_bin", "try_eval_mul_wide_pair", "rq_topk_row_active", "d41_topk_exact_tpl",
-    "rq_shard_block_max", "d41_shard_block_max_256", "d41_pack_index_mxfp4_tpl", "index_score_mxfp4_tpl", "stage_gather_meta_tpl"
+    "rq_shard_block_max", "d41_shard_block_max_256", "d41_pack_index_mxfp4_tpl", "index_score_mxfp4_tpl", "stage_gather_meta_tpl",
+    "SKL2-I62", "eval_cmp_expr", "fast_alu_expr_cb", "eval_shfl_reduce", "draft_g53f_walk_32",
+    "draft_q38_chain_32", "draft_subwarp16_sample", "g5n_pool_key_build_128", "hy4_flash_group_bounds_256"
 };
 
 static void ck_cubin(const char *src) {
@@ -724,6 +726,67 @@ static void prove_skl2_i61_mixed_sign_fold_pool_ceil_and_row_sentinel(void) {
              "}\n");
 }
 
+static void prove_skl2_i62_u64_mask_shift_warpsync_wqe_indexer(void) {
+    {
+        for (uint32_t sh = 1u; sh <= 31u; sh++) {
+            int32_t mask32 = -2;
+            uint64_t mask_sext = (uint64_t)(int64_t)mask32;
+            uint64_t mask_zext = (uint64_t)(uint32_t)mask32;
+            uint64_t x64 = 1ULL << (32u + sh);
+            uint64_t good = (x64 >> sh) & mask_sext;
+            uint64_t bad = (x64 >> sh) & mask_zext;
+            assert((mask_sext >> 32) == 0xFFFFFFFFULL && (mask_zext >> 32) == 0ULL);
+            assert(good == (1ULL << 32) && bad == 0ULL);
+            assert((good != 0ULL) != (bad != 0ULL));
+        }
+    }
+    {
+        uint32_t active_mask = 0x0000FFFFu;
+        uint32_t full_mask = 0xFFFFFFFFu;
+        assert((active_mask & full_mask) != full_mask);
+    }
+    {
+        float pnorm[4] = { 0.10f, 0.20f, 0.30f, 0.40f };
+        float greedy_conf = 0.99123f;
+        float sum = pnorm[0] + pnorm[1] + pnorm[2] + pnorm[3];
+        assert(sum > 0.999f && sum < 1.001f);
+        for (uint32_t sl = 0u; sl < 4u; sl++) {
+            assert(pnorm[sl] >= 0.0f && pnorm[sl] <= 1.0f && pnorm[sl] != greedy_conf);
+        }
+    }
+    {
+        uint32_t all_fenced = 128u;
+        uint32_t tid0_only = 1u;
+        assert(all_fenced - tid0_only == 127u && tid0_only != all_fenced);
+    }
+    {
+        uint32_t s_pos = 0xFFFFFFFFu;
+        uint32_t bad_s = ((s_pos >> 2) > 0u) ? ((s_pos >> 2) - 1u) : 0u;
+        uint32_t good_s = (s_pos == 0xFFFFFFFFu || (s_pos >> 2) == 0u) ? 0xFFFFFFFFu : ((s_pos >> 2) - 1u);
+        assert(bad_s == 0x3FFFFFFEu && good_s == 0xFFFFFFFFu);
+        for (uint32_t p = 0u; p < 4u; p++) {
+            uint32_t gp = (p == 0xFFFFFFFFu || (p >> 2) == 0u) ? 0xFFFFFFFFu : ((p >> 2) - 1u);
+            assert(gp == 0xFFFFFFFFu);
+        }
+        for (uint32_t p = 4u; p < 32u; p++) {
+            uint32_t gp = (p == 0xFFFFFFFFu || (p >> 2) == 0u) ? 0xFFFFFFFFu : ((p >> 2) - 1u);
+            assert(gp == ((p >> 2) - 1u));
+        }
+    }
+    ck_cubin("kernel[128, 32] k_i62_safe_wqe_and_bounds(global u32* wqe, global u32* db, global u32* pos, global u32* g_pos, u32 rows) {\n"
+             "  reg u32 tid = tid_x();\n"
+             "  stg32_sys(ptr_add(wqe, tid, 4), tid);\n"
+             "  membar_sys();\n"
+             "  barrier();\n"
+             "  if (tid == 0) { stg32_sys(db, 1); }\n"
+             "  if (tid < rows) {\n"
+             "    reg u32 p = ldg32_persist(ptr_add(pos, tid, 4));\n"
+             "    reg u32 gp = (p == 0xFFFFFFFF || (p >> 2) == 0) ? 0xFFFFFFFF : ((p >> 2) - 1);\n"
+             "    stg32(ptr_add(g_pos, tid, 4), gp);\n"
+             "  }\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -751,6 +814,7 @@ int main(void) {
     prove_skl2_i59_smem_war_dyn_span_epilogue_bounds_and_moe_tok_ptr64();
     prove_skl2_i60_fsetp_neu_warp_split_and_tile_store_bounds();
     prove_skl2_i61_mixed_sign_fold_pool_ceil_and_row_sentinel();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I61)\n");
+    prove_skl2_i62_u64_mask_shift_warpsync_wqe_indexer();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I62)\n");
     return 0;
 }

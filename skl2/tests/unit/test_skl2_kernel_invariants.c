@@ -43,7 +43,9 @@ static const char *const k_tested_syms[] = {
     "SKL2-I60", "eval_cmp_val", "eval_cond", "index_exact_skip_tpl", "index_qk_exact_skip_128",
     "glm52_kv_b_value_mma_gate_128", "g5n_kda_up_decay_beta_mma_256", "glm52_prefill_qkv_index_mma_tpl",
     "SKL2-I61", "eval_bin", "try_eval_mul_wide_pair", "rq_topk_row_active", "d41_topk_exact_tpl",
-    "rq_shard_block_max", "d41_shard_block_max_256", "d41_pack_index_mxfp4_tpl", "index_score_mxfp4_tpl", "stage_gather_meta_tpl"
+    "rq_shard_block_max", "d41_shard_block_max_256", "d41_pack_index_mxfp4_tpl", "index_score_mxfp4_tpl", "stage_gather_meta_tpl",
+    "SKL2-I62", "eval_cmp_expr", "fast_alu_expr_cb", "eval_shfl_reduce", "draft_g53f_walk_32",
+    "draft_q38_chain_32", "draft_subwarp16_sample", "g5n_pool_key_build_128", "hy4_flash_group_bounds_256"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -558,6 +560,69 @@ static void test_skl2_i61_mixed_sign_fold_pool_ceil_and_row_sentinel(void) {
              "}\n", "i61_pool_ceil_and_sentinel.skl2");
 }
 
+static void test_skl2_i62_u64_mask_shift_warpsync_wqe_indexer(void) {
+    {
+        Skl2Arena a;
+        Skl2Err err;
+        size_t n = 0u;
+        int saw_hi_lop3 = 0;
+        skl2_arena_init(&a);
+        memset(&err, 0, sizeof(err));
+        err.has_jmp = 1;
+        if (setjmp(err.jmp) != 0) { assert(0); }
+        {
+            Skl2Unit *u = skl2_parse_file(&a, &err,
+                "kernel[32, 32] k_i62_sep(global u32* out_u, u64 x64) {\n"
+                "  if (tid_x() == 0) {\n"
+                "    reg u64 t_sep = (x64 >> 4) & ~1;\n"
+                "    stg32(out_u, (t_sep != 0) ? 1 : 0);\n"
+                "  }\n"
+                "}\n", "i62_sep.skl2");
+            Skl2LoweredProg *p = skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+            Skl2KernelImage **imgs = sklc_compile_program(&a, &err, p, 1, &n);
+            assert(imgs != NULL && n == 1u);
+            for (size_t i = 0u; i < imgs[0]->insn_count; i++) {
+                uint64_t lo = imgs[0]->insns[i].lo;
+                uint64_t hi = imgs[0]->insns[i].hi;
+                if ((lo & 0xFFFull) == 0x812ull && ((lo >> 32u) & 0xFFFFFFFFull) == 0xFFFFFFFEull && (hi & 0xFFull) != 0xFFull) {
+                    saw_hi_lop3 = 1;
+                }
+            }
+        }
+        assert(saw_hi_lop3 == 1);
+        skl2_arena_free(&a);
+    }
+    {
+        Skl2Arena a;
+        Skl2Err err;
+        volatile int caught = 0;
+        skl2_arena_init(&a);
+        memset(&err, 0, sizeof(err));
+        err.has_jmp = 1;
+        if (setjmp(err.jmp) == 0) {
+            size_t n = 0u;
+            Skl2Unit *u = skl2_parse_file(&a, &err,
+                "kernel[32, 32] k_i62_div_ws(global u32* d) {\n"
+                "  reg u32 tid = tid_x();\n"
+                "  if (tid < 16) { warpsync(); }\n"
+                "  stg32(ptr_add(d, tid, 4), tid);\n"
+                "}\n", "i62_div_ws.skl2");
+            Skl2LoweredProg *p = skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+            (void)sklc_compile_program(&a, &err, p, 1, &n);
+        } else {
+            caught = strcmp(err.code, "E_SYNC_DEPTH") == 0;
+        }
+        assert(caught == 1);
+        skl2_arena_free(&a);
+    }
+    ck_cubin("kernel[32, 32] k_i62_conv_shfl(global u32* d) {\n"
+             "  reg u32 tid = tid_x();\n"
+             "  reg u32 v = ldg32_persist(ptr_add(d, tid, 4));\n"
+             "  reg u32 s = shfl_idx(v, 0);\n"
+             "  stg32(ptr_add(d, tid, 4), s);\n"
+             "}\n", "i62_conv_shfl.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -587,6 +652,7 @@ int main(void) {
     test_skl2_i59_smem_war_epilogue_tail_and_moe_embed_ptr64();
     test_skl2_i60_fsetp_neu_warp_split_and_tile_store_bounds();
     test_skl2_i61_mixed_sign_fold_pool_ceil_and_row_sentinel();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I61)\n");
+    test_skl2_i62_u64_mask_shift_warpsync_wqe_indexer();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I62)\n");
     return 0;
 }
