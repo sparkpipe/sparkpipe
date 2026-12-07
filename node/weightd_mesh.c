@@ -383,20 +383,53 @@ static uint32_t SparkWeightdMeshReadyMarkerCurrent(void) {
     return strcmp(text,expected) == 0 ? 1u : 0u;
 }
 
+static int SparkWeightdMeshWriteAll(int fd,const void *data,size_t bytes) {
+    const uint8_t *cursor = (const uint8_t *)data;
+    size_t remaining = bytes;
+    while (remaining > 0u) {
+        const ssize_t written = write(fd,cursor,remaining);
+        if (written < 0) { if (errno == EINTR) { continue; } return errno != 0 ? errno : EIO; }
+        if (written == 0) { return EIO; }
+        cursor += (size_t)written; remaining -= (size_t)written;
+    }
+    return 0;
+}
+
+static int SparkWeightdMeshReadAll(int fd,void *data,size_t bytes) {
+    uint8_t *cursor = (uint8_t *)data;
+    size_t remaining = bytes;
+    while (remaining > 0u) {
+        const ssize_t got = read(fd,cursor,remaining);
+        if (got < 0) { if (errno == EINTR) { continue; } return -1; }
+        if (got == 0) { return -1; }
+        cursor += (size_t)got; remaining -= (size_t)got;
+    }
+    return 0;
+}
+
+static int SparkWeightdMeshFormatRecordPath(char *path,size_t capacity,uint32_t rank) {
+    const int n = snprintf(path,capacity,"%s/mesh-%x.rec",weightd_mesh_dir,rank);
+    return n > 0 && (size_t)n < capacity ? 1 : 0;
+}
+
 static void SparkWeightdMeshReadyMarkerWrite(void) {
     char path[256],temp[264],text[384];
-    int fd,length,error = 0;
-    SparkWeightdMeshReadyPath(path,sizeof(path)); (void)snprintf(temp,sizeof(temp),"%s.tmp",path); length = SparkWeightdMeshReadyText(text,sizeof(text));
-    length = length < 0 ? 0 : length < (int)sizeof(text) ? length : (int)sizeof(text) - 1; fd = open(temp,O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,0644);
-    if ( fd < 0 ) error = errno;
+    int fd,length,error = 0,tp_n;
+    SparkWeightdMeshReadyPath(path,sizeof(path)); tp_n = snprintf(temp,sizeof(temp),"%s.tmp",path); length = SparkWeightdMeshReadyText(text,sizeof(text));
+    if ( tp_n <= 0 || (size_t)tp_n >= sizeof(temp) ) { error = ENAMETOOLONG; }
     else {
-        if ( write(fd,text,(size_t)length) != (ssize_t)length ) error = errno != 0 ? errno : EIO;
-        (void)close(fd);
-        if ( error == 0 && rename(temp,path) != 0 ) error = errno;
-        if ( error != 0 ) (void)unlink(temp);
+        length = length < 0 ? 0 : length < (int)sizeof(text) ? length : (int)sizeof(text) - 1;
+        do { fd = open(temp,O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,0644); } while (fd < 0 && errno == EINTR);
+        if ( fd < 0 ) { error = errno; }
+        else {
+            error = SparkWeightdMeshWriteAll(fd,text,(size_t)length);
+            (void)close(fd);
+            if ( error == 0 && rename(temp,path) != 0 ) { error = errno; }
+            if ( error != 0 ) { (void)unlink(temp); }
+        }
     }
     if ( error == 0 ) { weightd_mesh.ready_write_logged = 0u; return; }
-    if ( weightd_mesh.ready_write_logged == 0u ) fprintf(stderr,"WD-MESH-READY-WRITE-FAIL path=%s errno=%d\n",path,error);
+    if ( weightd_mesh.ready_write_logged == 0u ) { fprintf(stderr,"WD-MESH-READY-WRITE-FAIL path=%s errno=%d\n",path,error); }
     weightd_mesh.ready_write_logged = 1u;
 }
 
@@ -435,23 +468,14 @@ static void SparkWeightdMeshPhase(const char *name) {
 
 static SparkStatus SparkWeightdMeshWriteRecord(const SparkWeightdMeshRecord *record) {
     char path[256], temp[280];
-    int fd;
-    const char *cursor;
-    size_t remaining;
-    ssize_t written;
-    (void)mkdir(weightd_mesh_dir,0755); snprintf(path,sizeof(path),"%s/mesh-%x.rec", weightd_mesh_dir,weightd_mesh.local_rank);
-    snprintf(temp,sizeof(temp),"%s.tmp",path); fd = open(temp,O_WRONLY | O_CREAT | O_TRUNC,0644);
+    int fd, tp_n;
+    (void)mkdir(weightd_mesh_dir,0755);
+    if (!SparkWeightdMeshFormatRecordPath(path,sizeof(path),weightd_mesh.local_rank)) { return SPARK_STATUS_INVALID_ARGUMENT; }
+    tp_n = snprintf(temp,sizeof(temp),"%s.tmp",path);
+    if (tp_n <= 0 || (size_t)tp_n >= sizeof(temp)) { return SPARK_STATUS_INVALID_ARGUMENT; }
+    do { fd = open(temp,O_WRONLY | O_CREAT | O_TRUNC,0644); } while (fd < 0 && errno == EINTR);
     if (fd < 0) { fprintf(stderr,"weightd-mesh: open %s failed errno=%d\n",temp,errno); return SPARK_STATUS_IO_ERROR; }
-    cursor = (const char *)record; remaining = sizeof(*record);
-    while (remaining > 0u) {
-        written = write(fd,cursor,remaining);
-        if (written <= 0) {
-            (void)close(fd); (void)unlink(temp);
-            return SPARK_STATUS_IO_ERROR;
-        }
-        cursor += (size_t)written; remaining -= (size_t)written;
-    }
-    if (fsync(fd) != 0) {
+    if (SparkWeightdMeshWriteAll(fd,record,sizeof(*record)) != 0 || fsync(fd) != 0) {
         (void)close(fd); (void)unlink(temp);
         return SPARK_STATUS_IO_ERROR;
     }
@@ -463,17 +487,10 @@ static SparkStatus SparkWeightdMeshWriteRecord(const SparkWeightdMeshRecord *rec
 static SparkStatus SparkWeightdMeshReadPeerRecord(uint32_t peer_rank, SparkWeightdMeshRecord *record) {
     char path[256];
     int fd;
-    char *cursor;
-    size_t remaining;
-    ssize_t bytes_read;
-    snprintf(path,sizeof(path),"%s/mesh-%x.rec", weightd_mesh_dir,peer_rank); fd = open(path,O_RDONLY);
-    if (fd < 0) return SPARK_STATUS_BUSY;
-    cursor = (char *)record; remaining = sizeof(*record);
-    while (remaining > 0u) {
-        bytes_read = read(fd,cursor,remaining);
-        if (bytes_read <= 0) { (void)close(fd); return SPARK_STATUS_BUSY; }
-        cursor += (size_t)bytes_read; remaining -= (size_t)bytes_read;
-    }
+    if (!SparkWeightdMeshFormatRecordPath(path,sizeof(path),peer_rank)) { return SPARK_STATUS_INVALID_ARGUMENT; }
+    do { fd = open(path,O_RDONLY); } while (fd < 0 && errno == EINTR);
+    if (fd < 0) { return SPARK_STATUS_BUSY; }
+    if (SparkWeightdMeshReadAll(fd,record,sizeof(*record)) != 0) { (void)close(fd); return SPARK_STATUS_BUSY; }
     (void)close(fd);
     if (record->magic != SPARK_WEIGHTD_MESH_MAGIC) {
         fprintf(stderr,"WD-MESH-ABI-MISMATCH peer=%u magic=%llx expected=%llx\n",
@@ -2825,14 +2842,17 @@ void SparkWeightdMeshPoll(void) {
         int artifact_fd;
         uint32_t stale = 1u;
         weightd_mesh.artifact_check_ns = SparkWeightdMeshRealtimeNs();
-        if (SparkWeightdMeshReadyMarkerCurrent() == 0u) SparkWeightdMeshReadyMarkerWrite();
-        (void)snprintf(artifact_path,sizeof(artifact_path),"%s/mesh-%x.rec",weightd_mesh_dir,weightd_mesh.local_rank); artifact_fd = open(artifact_path,O_RDONLY);
+        if (SparkWeightdMeshReadyMarkerCurrent() == 0u) { SparkWeightdMeshReadyMarkerWrite(); }
+        artifact_fd = -1;
+        if (SparkWeightdMeshFormatRecordPath(artifact_path,sizeof(artifact_path),weightd_mesh.local_rank)) {
+            do { artifact_fd = open(artifact_path,O_RDONLY); } while (artifact_fd < 0 && errno == EINTR);
+        }
         if (artifact_fd >= 0) {
             memset(&existing,0,sizeof(existing));
-            if (read(artifact_fd,&existing,sizeof(existing)) == (ssize_t)sizeof(existing) &&
+            if (SparkWeightdMeshReadAll(artifact_fd,&existing,sizeof(existing)) == 0 &&
                 existing.magic == SPARK_WEIGHTD_MESH_MAGIC && existing.boot_ns == weightd_mesh.boot_ns && existing.wire_generation == weightd_mesh.wire_generation &&
-                existing.recv_addr == (uint64_t)(uintptr_t)weightd_mesh.recv_buffer) stale = 0u;
-                close(artifact_fd);
+                existing.recv_addr == (uint64_t)(uintptr_t)weightd_mesh.recv_buffer) { stale = 0u; }
+            (void)close(artifact_fd);
         }
         if (stale != 0u) { SparkWeightdMeshFillRecord(&own_record); (void)SparkWeightdMeshWriteRecord(&own_record); }
     }

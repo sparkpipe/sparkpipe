@@ -434,7 +434,7 @@ static Val *get_param(KernelCompiler *kc, const char *name, Val *hint) {
     Val *ex = (Val *)skl2_map_get(&kc->param_loaded, name);
     if (ex != NULL) return ex;
     ParamSlot *ps = (ParamSlot *)skl2_map_get(&kc->param_offsets, name); uint8_t nr = type_regs(ps->vtype);
-    int can_ur = kc->kdef->regs >= 40u && (kc->kdef->regs >= 56u || ps->is_ptr || ps->pbytes == 4u) && ps->c_off < 0x8000u &&
+    int can_ur = kc->kdef->regs >= 16u && (kc->kdef->regs >= 56u || ps->is_ptr || ps->pbytes == 4u) && ps->c_off < 0x8000u &&
                  ((ps->pbytes == 4u && nr == 1u && (ps->c_off & 3u) == 0u) || (ps->pbytes == 8u && nr == 2u && (ps->c_off & 7u) == 0u));
     int ur = can_ur ? kc_get_uni(kc, 1u, ps->c_off, nr) : -1;
     if (ur >= 0 && kc->temp_depth > 0u && kc->kdef->regs >= 56u) {
@@ -459,7 +459,7 @@ static Val *get_sr(KernelCompiler *kc, const char *key, Val *hint) {
         {"lane_id", ISA_SR_LANEID, 0}, {"ntid_x", ISA_C0_NTID_X, 1}, {"ntid_y", ISA_C0_NTID_Y, 1}, {"grid_x", ISA_C0_NCTAID_X, 1}, {"grid_y", ISA_C0_NCTAID_Y, 1} };
     Val *v = NULL;
     for (size_t i = 0u; i < sizeof(kSr) / sizeof(kSr[0]); ++i) if (strcmp(key, kSr[i].k) == 0) {
-        int ur = (kc->kdef->regs >= 40u && i != 3u && i != 4u) ? kc_get_uni(kc, kSr[i].is_c0 ? 1u : 2u, kSr[i].id, 1u) : -1;
+        int ur = (kc->kdef->regs >= 16u && i != 3u && i != 4u) ? kc_get_uni(kc, kSr[i].is_c0 ? 1u : 2u, kSr[i].id, 1u) : -1;
         if (ur >= 0 && kc->temp_depth > 0u && kc->kdef->regs >= 56u) {
             Val *tv = dst_for(kc, "u32", hint, 0, 1); if (tv != hint) { tv->is_wuni = 1u; } emit_mov_u(kc, tv->regs[0], (uint32_t)ur); return tv; }
         v = alloc_val(kc, "u32", 0, NULL);
@@ -1982,7 +1982,7 @@ static Val *eval_call_inner(KernelCompiler *kc, const char *name, Skl2Expr *cons
             Val *ov = eval_expr(kc, be, NULL); if (ov->nregs != 1u || strcmp(ov->vtype, "f32") == 0) { skl2_fail(kc->err, "E_TYPE", kc->file, kc->cur_line, "%s dynamic offset must be 32-bit integer", name); }
             raddr = ov->regs[0]; }
         Val *d = dst_for(kc, name + 6, hint, 0, 0);
-        int ur = (kc->kdef->regs >= 40u && raddr == ISA_RZ && align8 && coff < 0x8000u && ((width == 32u && (coff & 3u) == 0u) || (width == 64u && (coff & 7u) == 0u))) ? kc_get_uni(kc, 1u, coff, (uint8_t)(width >> 5u)) : -1;
+        int ur = (kc->kdef->regs >= 16u && raddr == ISA_RZ && align8 && coff < 0x8000u && ((width == 32u && (coff & 3u) == 0u) || (width == 64u && (coff & 7u) == 0u))) ? kc_get_uni(kc, 1u, coff, (uint8_t)(width >> 5u)) : -1;
         if (ur >= 0) { for (uint8_t k = 0u; k < d->nregs; ++k) { emit_mov_u(kc, d->regs[k], (uint32_t)ur + k); } } else { emit_ldc(kc, d, coff, width, raddr, align8); }
         return d; }
     static const struct { const char *n, *vt; uint32_t eb; int is128; } kDynLds[] = {
@@ -2727,6 +2727,12 @@ static int op_commute_reuse(CodeOp *op, const uint32_t ls[3], const RegSet *lwr,
                 else if (op->kind == OP_SEL_R) { op->flags ^= 1; } } } }
     return best; }
 static int op_reuse_hits(const CodeOp *op, const uint32_t ls[3], const RegSet *lwr) { CodeOp cp = *op; return op_commute_reuse(&cp, ls, lwr, 0); }
+static int op_fast_pred_read(const CodeOp *op) {
+    return !op->is_branch && !op->is_exit && !op->is_bar && !op->is_store && !op->var_lat && rset_empty(&op->mem_addr_reads) && op->pipe != PIPE_MMA;
+}
+static int op_base_stall(const CodeOp *op) {
+    return op->kind == OP_BSSY ? 2 : ((op->is_exit || op->is_branch || op->is_bar) ? 5 : 1);
+}
 static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out, int allow_reuse, const CodeOp *term, int post_phys) {
     if (n <= 2u) { for (size_t i = 0u; i < n; ++i) { out[i] = block[i]; } return; }
     typedef struct Edge { size_t to; int lat; struct Edge *next; } Edge;
@@ -2747,7 +2753,7 @@ static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out, int allo
                 else if ((oi->pipe == PIPE_FP32 && oj->pipe == PIPE_FP32) || (op_is_int32_pipe(oi) && op_is_int32_pipe(oj))) lat = 4;
                 else if (oj->pipe == PIPE_MMA && oi->pipe != PIPE_MMA) lat = (int)oi->fixed_lat + 3;
                 else lat = (int)oi->fixed_lat; }
-            if ((oi->pwrites & oj->preads) != 0u) lat = imax(lat, ((oj->kind == OP_SEL_I || oj->kind == OP_SEL_R) && oj->pred == ISA_PT) ? 5 : 13);
+            if ((oi->pwrites & oj->preads) != 0u) { lat = imax(lat, op_fast_pred_read(oj) ? 5 : 13); }
             if (rset_intersects(&oi->reads, &oj->writes) || rset_intersects(&oi->mem_addr_reads, &oj->writes) || (oi->ureads & oj->uwrites) != 0u || (oi->preads & oj->pwrites) != 0u) {
                 int war = (rset_intersects(&oi->mem_addr_reads, &oj->writes) ||
                            (oi->var_lat && (rset_intersects(&oi->reads, &oj->writes) || (oi->ureads & oj->uwrites) != 0u)) ||
@@ -2762,7 +2768,7 @@ static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out, int allo
     for (size_t i = n; i > 0u; --i) {
         const CodeOp *oi = block[i - 1u]; int is_ls = oi->kind == OP_LDGSTS128 || oi->kind == OP_LDGSTS32;
         int h = is_ls ? 24 : ((post_phys && !oi->var_lat) ? (int)oi->fixed_lat : 1);
-        if (term != NULL && ((oi->pwrites & term->preads) != 0u || (term->kind == OP_BSSY && oi->pwrites != 0u))) { h = imax(h, term->kind == OP_BSSY ? 10 : 14); }
+        if (term != NULL && ((oi->pwrites & term->preads) != 0u || (term->kind == OP_BSSY && oi->pwrites != 0u))) { h = imax(h, post_phys ? 26 : (term->kind == OP_BSSY ? 10 : 14)); }
         if (post_phys && term != NULL && (rset_intersects(&oi->writes, &term->reads) || rset_intersects(&oi->writes, &term->mem_addr_reads))) { h = imax(h, (int)oi->fixed_lat + 2); }
         for (Edge *e = adj[i - 1u]; e != NULL; e = e->next) { h = imax(h, e->lat + height[e->to]); }
         height[i - 1u] = h; }
@@ -4764,7 +4770,7 @@ static void sched_step_back(CodeOp *const *ops, size_t bs, size_t be, const Sche
     for (size_t ri = be; ri > bs; --ri) {
         const CodeOp *op = ops[ri - 1u];
         if (op->kind == OP_LABEL) continue;
-        int step = imax((op->is_exit || op->is_branch || op->is_bar) ? 5 : 1, (int)op->min_stall);
+        int step = imax(op_base_stall(op), (int)op->min_stall);
         sched_adv_bytes((int8_t *)&cur, sizeof(cur), step);
         if (op->pred == ISA_PT) {
             for (uint32_t wi = 0u; wi < 4u; ++wi) for (uint64_t wm = op->writes.w[wi]; wm != 0u; wm &= wm - 1u) { uint32_t r = (wi << 6u) + (uint32_t)__builtin_ctzll(wm); if (r < 255u) cur.rd[r] = SD_INF; }
@@ -4778,7 +4784,7 @@ static void sched_step_back(CodeOp *const *ops, size_t bs, size_t be, const Sche
         for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u) {
             if ((op->uwrites & (1ull << u)) != 0u) cur.uwr[u] = 0;
             if ((op->ureads & (1ull << u)) != 0u) { int ex = op->pipe == PIPE_MMA ? 3 : 0; if (-ex < (int)cur.urd[u]) cur.urd[u] = (int8_t)(-ex); } }
-        int sel_p = (op->kind == OP_SEL_I || op->kind == OP_SEL_R) && op->pred == ISA_PT;
+        int sel_p = op_fast_pred_read(op);
         for (uint32_t p = 0u; p < SKL2_PRED_LIMIT; ++p) {
             if ((op->pwrites & (1u << p)) != 0u) cur.pwr[p] = 0;
             if ((op->preads & (1u << p)) != 0u) { int slk = sel_p ? 8 : 0; if (slk < (int)cur.prd[p]) cur.prd[p] = (int8_t)slk; } }
@@ -5430,7 +5436,7 @@ static void reset_uni_bb_state(int ur_of[256], uint8_t has_imm[256], uint32_t im
     memcpy(ur_of, dom_ur, 256u * sizeof(int)); memcpy(has_imm, dom_hi, 256u * sizeof(uint8_t)); memcpy(imm_of, dom_im, 256u * sizeof(uint32_t));
 }
 static void opt_lower_uniform_alu(KernelCompiler *kc) {
-    if (kc->kdef->regs < 40u || kc->op_len < 4u) { return; }
+    if (kc->kdef->regs < 16u || kc->op_len < 4u) { return; }
     uint32_t wr_cnt[256] = {0}, imm_of[256] = {0}, dom_im[256] = {0}; uint8_t has_imm[256] = {0}, dom_hi[256] = {0}; int ur_of[256], dom_ur[256];
     for (size_t k = 0u; k < 256u; ++k) { ur_of[k] = dom_ur[k] = -1; }
     for (size_t i = 0u; i < kc->op_len; ++i) {
@@ -5541,7 +5547,7 @@ static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
             for (uint32_t u = 0u; u < SKL2_UREG_LIMIT; ++u) {
                 if ((op->ureads & (1ull << u)) != 0u && ss.ready_ur_has[u]) need = imax(need, ss.ready_ur_cyc[u] + ss.ready_ur_lat[u] + (op->pipe == PIPE_MMA ? 3 : 0));
                 if ((op->uwrites & (1ull << u)) != 0u) need = imax(need, ss.war_ready_ur[u]); }
-            int sel_p = (op->kind == OP_SEL_I || op->kind == OP_SEL_R) && op->pred == ISA_PT;
+            int sel_p = op_fast_pred_read(op);
             for (uint32_t p = 0u; p < SKL2_PRED_LIMIT; ++p) {
                 if ((op->preads & (1u << p)) != 0u) need = imax(need, ss.ready_p[p] - (sel_p ? 8 : 0));
                 if ((op->pwrites & (1u << p)) != 0u) need = imax(need, ss.war_ready_p[p]); }
@@ -5549,7 +5555,7 @@ static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
             int is_cf = (i + 1u == g.blk_e[b]) && (op->kind == OP_BRA || op->kind == OP_BSYNC);
             if (is_cf) for (int k = 0; k < 2; ++k) if (g.succ[b][k] >= 0) need = imax(need, sched_need_succ(&ss, bar_issue_has, bar_issue_cyc, cur_cycle, &in_dist[g.succ[b][k]]) - imax(5, (int)op->min_stall));
             drain_stall_gap(kc->a, &sched_ops, &last_real, &cur_cycle, need - cur_cycle);
-            op->stall = (op->is_exit || op->is_branch || op->is_bar) ? 5u : 1u;
+            op->stall = (uint8_t)op_base_stall(op);
             int mma_war = op->kind == OP_HMMA ? 10 : 18;
             for (uint32_t wj = 0u; wj < 4u; ++wj) {
                 for (uint64_t wm = op->writes.w[wj]; wm != 0u; wm &= wm - 1u) { int r = (int)((wj << 6u) + (uint32_t)__builtin_ctzll(wm)); if (r < 255) { ss.ready_r_has[r] = 1; ss.ready_r_cyc[r] = cur_cycle; ss.ready_r_pipe[r] = op->pipe; ss.ready_r_lat[r] = op->fixed_lat; ss.ready_r_i32[r] = (uint8_t)op_i32; } }
@@ -5634,7 +5640,7 @@ static Skl2KernelImage *compile_one_kernel(Skl2Arena *a, Skl2Err *err, const Skl
         for (size_t i = 0u; i < ui.len; ++i) { const char *nm = ui.order[i]; if (skl2_map_has(&kc.param_offsets, nm)) { if (!skl2_map_has(&first_param, nm)) skl2_map_set(&first_param, nm, (void *)(uintptr_t)(idx + 1u)); skl2_map_set(&last_param, nm, (void *)(uintptr_t)(idx + 1u)); } else skl2_map_set(&last_var, nm, (void *)(uintptr_t)(idx + 1u)); }
         for (size_t i = 0u; i < us.len; ++i) { if (!skl2_map_has(&first_sr, us.order[i])) skl2_map_set(&first_sr, us.order[i], (void *)(uintptr_t)(idx + 1u)); skl2_map_set(&last_sr, us.order[i], (void *)(uintptr_t)(idx + 1u)); }
         skl2_map_free(&ui); skl2_map_free(&us); }
-    if (kdef->regs >= 40u) {
+    if (kdef->regs >= 16u) {
         for (uint8_t pw = 2u; pw >= 1u; --pw) { LoopUniCtx luc = { &kc, pw }; (void)skl2_walk_stmts(&kdef->body, loop_root_stmt_cb, &luc); }
         for (int pass_w = 2; pass_w >= 1; --pass_w) { for (size_t p = 0u; p < kdef->param_count; ++p) { if (!kdef->params[p].is_blob && skl2_map_has(&first_param, kdef->params[p].name)) {
             ParamSlot *ps = (ParamSlot *)skl2_map_get(&kc.param_offsets, kdef->params[p].name); uint8_t nr = type_regs(ps->vtype);

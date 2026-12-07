@@ -32,9 +32,10 @@ static SparkStatus SparkNamedPackPread(int32_t fd, void *dst, size_t bytes, off_
 {
 	uint8_t *out = (uint8_t *)dst;
 	for ( size_t done = 0u; done < bytes; ) {
-		ssize_t got = pread(fd, out + done, bytes - done, offset + (off_t)done);
-		if ( got < 0 && errno == EINTR ) continue;
-		if ( got <= 0 ) return(SPARK_STATUS_IO_ERROR);
+		const size_t chunk = bytes - done > (size_t)INT_MAX ? (size_t)INT_MAX : bytes - done;
+		ssize_t got = pread(fd, out + done, chunk, offset + (off_t)done);
+		if ( got < 0 && errno == EINTR ) { continue; }
+		if ( got <= 0 ) { return(SPARK_STATUS_IO_ERROR); }
 		done += (size_t)got;
 	}
 	return(SPARK_STATUS_OK);

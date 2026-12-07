@@ -135,8 +135,8 @@ SparkStatus SparkPrefixIndexFileRemoveStale(const char *path,uint32_t *removed_o
 		if ( strncmp(entry->d_name,prefix,prefix_bytes) != 0 ) continue;
 		errno = 0;
 		pid = strtol(entry->d_name + prefix_bytes,&end,10);
-		if ( end == entry->d_name + prefix_bytes || (*end != '\0' && *end != '-') || pid <= 0 || errno != 0 ) continue;
-		if ( pid == (long)getpid() || kill((pid_t)pid,0) == 0 || errno == EPERM ) continue;
+		if ( end == entry->d_name + prefix_bytes || (*end != '\0' && *end != '-') || pid <= 0 || errno != 0 ) { continue; }
+		if ( (long)(pid_t)pid == pid && (pid == (long)getpid() || kill((pid_t)pid,0) == 0 || errno == EPERM) ) { continue; }
 		if ( unlinkat(dirfd(directory),entry->d_name,0) == 0 )
 			(*removed_out)++;
 	}

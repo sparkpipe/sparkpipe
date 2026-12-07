@@ -2339,12 +2339,16 @@ macro sh_q16_block_setup(cache, sequence_of_row, row_position, block_table, rows
         if (bad_ == 0) { kv_view_check_seq(cache, out_first, out_seq, out_ok); }
     }
 }
+macro sh_q16_load_q_side(SIDE, query_latent_bf16, query_rope_bf16, r_idx, row_end, h_idx, half, l0, lane, qf) {
+    if (r_idx < row_end) {
+        reg u64 lp_ = ptr_add(query_latent_bf16, (r_idx * 4 + h_idx) * 512 + l0, 2);
+        reg u64 tp_ = (half == 0) ? ptr_add(lp_, 224, 2) : ptr_add(query_rope_bf16, (r_idx * 4 + h_idx) * 64 + ((lane & 3) << 1), 2);
+        unroll (st_ = 0..14) { qf[st_][SIDE] = ldg32_persist(ptr_add(lp_, st_ << 4, 2)); qf[st_][SIDE + 2] = ldg32_persist(ptr_add(lp_, (st_ << 4) + 8, 2)); }
+        unroll (st_ = 0..4) { qf[14 + st_][SIDE] = ldg32_persist(ptr_add(tp_, st_ << 4, 2)); qf[14 + st_][SIDE + 2] = ldg32_persist(ptr_add(tp_, (st_ << 4) + 8, 2)); } } }
 macro sh_q16_load_q(query_latent_bf16, query_rope_bf16, first_row, row_end, half, lane, q_lo, q_hi, rl, rh, qf) {
-    reg u32 h0_ = q_lo & 3; reg u32 h1_ = q_hi & 3;
-    unroll (st_ = 0..18) { reg u32 off0_ = ((half * 18 + st_) << 4) + ((lane & 3) << 1); reg u32 off1_ = off0_ + 8; reg u32 is_lat_ = (st_ < 14) ? 1 : ((off0_ < 512) ? 1 : 0); reg u32 v0_ = 0; reg u32 v1_ = 0; reg u32 v2_ = 0; reg u32 v3_ = 0;
-        if (rl < row_end) { if (is_lat_ != 0) { v0_ = ldg32_persist(ptr_add(query_latent_bf16, (rl * 4 + h0_) * 512 + off0_, 2)); v2_ = ldg32_persist(ptr_add(query_latent_bf16, (rl * 4 + h0_) * 512 + off1_, 2)); } else { v0_ = ldg32_persist(ptr_add(query_rope_bf16, (rl * 4 + h0_) * 64 + (off0_ - 512), 2)); v2_ = ldg32_persist(ptr_add(query_rope_bf16, (rl * 4 + h0_) * 64 + (off1_ - 512), 2)); } }
-        if (rh < row_end) { if (is_lat_ != 0) { v1_ = ldg32_persist(ptr_add(query_latent_bf16, (rh * 4 + h1_) * 512 + off0_, 2)); v3_ = ldg32_persist(ptr_add(query_latent_bf16, (rh * 4 + h1_) * 512 + off1_, 2)); } else { v1_ = ldg32_persist(ptr_add(query_rope_bf16, (rh * 4 + h1_) * 64 + (off0_ - 512), 2)); v3_ = ldg32_persist(ptr_add(query_rope_bf16, (rh * 4 + h1_) * 64 + (off1_ - 512), 2)); } }
-        qf[st_] = pack_u32x4(v0_, v1_, v2_, v3_); } }
+    reg u32 l0_ = half * 288 + ((lane & 3) << 1); unroll (st_ = 0..18) { qf[st_] = pack_u32x4(0, 0, 0, 0); }
+    sh_q16_load_q_side(0, query_latent_bf16, query_rope_bf16, rl, row_end, q_lo & 3, half, l0_, lane, qf);
+    sh_q16_load_q_side(1, query_latent_bf16, query_rope_bf16, rh, row_end, q_hi & 3, half, l0_, lane, qf); }
 macro sh_q16_resolve_tile(SPARSE, cache, seq, first_row, row_end, last_pos, rlim, tbl, sub, union_positions, union_masks, union_cap, listed_k, tile, slot_u32, s_krow, krow_off, page_slots, page_bytes, slot_bytes, tid) {
     if (tid < 32) {
         reg u32 lx_ = (tile << 5) + tid; reg u32 pos_ = 0xFFFFFFFF; reg u32 mem_ = 0; if constexpr (SPARSE == 1) { if (lx_ < listed_k) { pos_ = ldg32_persist(ptr_add(union_positions, tbl * union_cap + lx_, 4)); mem_ = ldg8_persist(ptr_add(union_masks, tbl * union_cap + lx_, 1)) >> (sub << 2); } } else { pos_ = lx_; mem_ = 15; }
@@ -2367,11 +2371,9 @@ macro sh_q16_qk_softmax(key_b0, sc_u32, wh_w, stat_u32, s_krow, krow_off, qf, sl
         reg u32 buf = tile & 1; reg u32 nbuf = buf ^ 1;
         if (tile + 1 < ntiles) { sh_q16_resolve_tile(SPARSE, cache, seq, first_row, row_end, last_pos, rlim, tbl, sub, union_positions, union_masks, union_cap, listed_k, tile + 1, 19840 + (nbuf << 6), s_krow, nbuf << 5, page_slots, page_bytes, slot_bytes, tid); attn_copy_kv_swz(32, 72, 1152, 19840 + (nbuf << 6), key_b0 + nbuf * 36864, 0, query_latent_bf16, 8, tid); depbar_le(1); } else { depbar_le(0); }
         barrier(); sh_q16_qk_softmax(key_b0 + buf * 36864, 18432, 19456, 19776, s_krow, buf << 5, qf, slog2, wid >> 2, wid & 3, lane, tid); attn_mla_pv_1tile(8, 1152, key_b0 + buf * 36864, key_b0 + 77824, 0, wid, 3, 19808, q_lo, q_hi, lane >> 3, lane & 7, out_m); barrier(); }
-    reg f32 inv_l = 0.0f; if (rl < row_end) { inv_l = rcp(dyn_lds32_f32(19792 + q_lo)); } reg f32 inv_h = 0.0f; if (rh < row_end) { inv_h = rcp(dyn_lds32_f32(19792 + q_hi)); }
-    unroll (fr = 0..8) {
-        reg u32 col = (wid << 6) + (fr << 3) + ((lane & 3) << 1); if (rl < row_end) { stg32_stream(ptr_add(output_bf16, (rl * 4 + (q_lo & 3)) * 512 + col, 2), pack_bf16x2(out_m[fr][0] * inv_l, out_m[fr][1] * inv_l)); }
-        if (rh < row_end) { stg32_stream(ptr_add(output_bf16, (rh * 4 + (q_hi & 3)) * 512 + col, 2), pack_bf16x2(out_m[fr][2] * inv_h, out_m[fr][3] * inv_h)); }
-    }
+    reg u32 c0 = (wid << 6) + ((lane & 3) << 1);
+    if (rl < row_end) { reg f32 inv_l = rcp(dyn_lds32_f32(19792 + q_lo)); reg u64 op0 = ptr_add(output_bf16, (rl * 4 + (q_lo & 3)) * 512 + c0, 2); unroll (fr = 0..8) { stg32_stream(ptr_add(op0, fr << 3, 2), pack_bf16x2(out_m[fr][0] * inv_l, out_m[fr][1] * inv_l)); } }
+    if (rh < row_end) { reg f32 inv_h = rcp(dyn_lds32_f32(19792 + q_hi)); reg u64 op1 = ptr_add(output_bf16, (rh * 4 + (q_hi & 3)) * 512 + c0, 2); unroll (fr = 0..8) { stg32_stream(ptr_add(op1, fr << 3, 2), pack_bf16x2(out_m[fr][2] * inv_h, out_m[fr][3] * inv_h)); } }
     preexit();
 }
 instantiate sh_attn_latent_prefill_q16_tpl<0> as sh_attn_latent_prefill_q16_dense;

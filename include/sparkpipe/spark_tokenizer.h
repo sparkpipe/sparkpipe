@@ -146,6 +146,7 @@ typedef struct SparkTokenizerWorkspace {
     uint32_t piece_cache_token_used;
     struct SparkTokenizerPieceCacheEntry *piece_cache_entries;
     uint32_t *piece_cache_token_pool;
+    uint64_t bound_tokenizer_digest;
 } SparkTokenizerWorkspace;
 
 typedef struct SparkTokenizerBatchEncodeConfiguration {
@@ -196,6 +197,7 @@ typedef struct SparkTokenizer {
     uint32_t fast_merge_bucket_count;
     uint32_t default_worker_count;
     uint32_t normalizer_nfc;
+    uint64_t cache_digest;
 } SparkTokenizer;
 
 void SparkTokenizerReset(SparkTokenizer *tokenizer);

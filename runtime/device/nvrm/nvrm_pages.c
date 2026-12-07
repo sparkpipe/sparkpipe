@@ -85,12 +85,18 @@ uint32_t SparkNvrmFreeHugeBlocks(const char *buddyinfo, uint64_t page_bytes, uin
 
 static int PagesRead(const char *path, char *text, size_t capacity)
 {
-	const int fd = open(path,O_RDONLY | O_CLOEXEC);
+	int fd;
 	size_t done = 0u;
-	if ( fd < 0 ) return(0);
+	if ( path == 0 || text == 0 || capacity < 2u ) { return(0); }
+	do { fd = open(path,O_RDONLY | O_CLOEXEC); } while ( fd < 0 && errno == EINTR );
+	if ( fd < 0 ) { return(0); }
 	while ( done + 1u < capacity ) {
 		const ssize_t got = read(fd,text + done,capacity - 1u - done);
-		if ( got <= 0 ) break;
+		if ( got < 0 ) {
+			if ( errno == EINTR ) { continue; }
+			(void)close(fd); text[0] = '\0'; return(0);
+		}
+		if ( got == 0 ) { break; }
 		done += (size_t)got;
 	}
 	(void)close(fd); text[done] = '\0';

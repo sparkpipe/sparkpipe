@@ -1675,9 +1675,15 @@ CEILING = 381715
 # dominator MOV_U/MOV_I forwarding, x*1.0f FMUL_I identity fold, kz-backed HMMA
 # RZ accumulator fold, unused QMMA UR6..UR23 reclamation, G5N/GLM52 MoE W2 + HY4
 # multi-linear + GQA shard tiled load/mask/epilogue hoisting (+54 skl2).
-CEILING = 234818
-INFERENCE_CEILING = 161154
-SKL2_CEILING = 33195
+# SKL2 Wave 19 cmetric 93.76 hill-climb & #2656/#2665/#2679 C11 fixes: regs>=16
+# UDP LDCU/S2UR/uniform-ALU offloading, 5-cycle ALU predicate bypass + BSSY stall
+# 2 + terminator-predicate height 26 scheduling, sh_q16_load_q_side + hoisted q16
+# epilogue, delta-rule SMEM prefetch (+15 skl2), plus release_manager fd/PID/HTTP
+# guards, nvrm_pages/named_pack/prefix_index_file/weightd_mesh EINTR & truncation
+# hardening, and tokenizer workspace digest/v2-tiktoken/UTF-8 validation (+154 inference).
+CEILING = 234987
+INFERENCE_CEILING = 161308
+SKL2_CEILING = 33210
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 
