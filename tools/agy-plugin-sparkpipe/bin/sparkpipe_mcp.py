@@ -79,6 +79,15 @@ def _default_config() -> Dict[str, Any]:
         "default_endpoint": "fleet1",
         "default_model": "kimi-k3.1-pro",
         "endpoints": {
+            "all": {
+                "base_url": "https://sparkpipe.ai/pay/api",
+                "default_model": "kimi-k3.1-pro",
+                "wire": "chat_completions",
+                "priority": "interactive",
+                "fleet": "all",
+                "api_key_env": "SPARKPIPE_API_KEY",
+                "api_key_file": pay_kf,
+            },
             "fleet1": {
                 "base_url": "https://sparkpipe.ai/pay/api",
                 "default_model": "kimi-k3.1-pro",
@@ -90,10 +99,28 @@ def _default_config() -> Dict[str, Any]:
             },
             "fleet2": {
                 "base_url": "https://sparkpipe.ai/pay/api",
-                "default_model": "qwen3.8-27b-fp8",
+                "default_model": "glm-5.3",
                 "wire": "chat_completions",
                 "priority": "interactive",
                 "fleet": "fleet2",
+                "api_key_env": "SPARKPIPE_API_KEY",
+                "api_key_file": pay_kf,
+            },
+            "fleet3": {
+                "base_url": "https://sparkpipe.ai/pay/api",
+                "default_model": "qwen3.8-max",
+                "wire": "chat_completions",
+                "priority": "interactive",
+                "fleet": "fleet3",
+                "api_key_env": "SPARKPIPE_API_KEY",
+                "api_key_file": pay_kf,
+            },
+            "fleet4": {
+                "base_url": "https://sparkpipe.ai/pay/api",
+                "default_model": "deepseek-v4.1-flash",
+                "wire": "chat_completions",
+                "priority": "interactive",
+                "fleet": "fleet4",
                 "api_key_env": "SPARKPIPE_API_KEY",
                 "api_key_file": pay_kf,
             },
@@ -108,6 +135,42 @@ def _default_config() -> Dict[str, Any]:
             },
         },
     }
+
+
+_PINNED_MODEL_ENDPOINTS: Dict[str, str] = {
+    "kimi-k3.1-pro": "fleet1",
+    "glm-5.3": "fleet2",
+    "qwen3.8-max": "fleet3",
+    "deepseek-v4.1-flash": "fleet4",
+    "qwen3.8-27b-fp8": "fleet4",
+    "inkling-2-mini": "fleet4",
+    "gemma-4-26b-a4b": "fleet4",
+    "muse-glimmer-30b": "fleet4",
+}
+
+
+def _resolve_target_endpoint(cfg: Dict[str, Any], explicit_ep: str, explicit_model: str) -> str:
+    eps = cfg.get("endpoints") or {}
+    if explicit_ep:
+        return explicit_ep
+    default_ep = str(cfg.get("default_endpoint") or "pay").strip()
+    if explicit_model and explicit_model != "auto" and default_ep in eps:
+        cur = eps[default_ep]
+        cur_url = normalize_api_root(str(cur.get("base_url") or ""))
+        cur_fleet = str(cur.get("fleet") or "").strip()
+        if cur_url == "https://sparkpipe.ai/pay/api" and cur_fleet and cur_fleet != "all":
+            if str(cur.get("default_model") or "").strip() != explicit_model:
+                mapped = _PINNED_MODEL_ENDPOINTS.get(explicit_model)
+                if mapped and mapped in eps:
+                    return mapped
+                for cand_name, cand_ep in eps.items():
+                    if (
+                        cand_name != "all"
+                        and normalize_api_root(str(cand_ep.get("base_url") or "")) == cur_url
+                        and str(cand_ep.get("default_model") or "").strip() == explicit_model
+                    ):
+                        return cand_name
+    return default_ep
 
 
 def load_config() -> Dict[str, Any]:
@@ -125,10 +188,20 @@ def load_config() -> Dict[str, Any]:
             data["endpoints"] = defaults["endpoints"]
         else:
             changed = False
-            for req_ep in ("fleet1", "fleet2", "pay"):
+            for req_ep in ("all", "fleet1", "fleet2", "fleet3", "fleet4", "pay"):
                 if req_ep not in data["endpoints"]:
                     data["endpoints"][req_ep] = defaults["endpoints"][req_ep]
                     changed = True
+            f2 = data["endpoints"].get("fleet2")
+            if (
+                isinstance(f2, dict)
+                and str(f2.get("fleet") or "").strip() == "fleet2"
+                and str(f2.get("default_model") or "").strip() == "qwen3.8-27b-fp8"
+            ):
+                f2["default_model"] = "glm-5.3"
+                if data.get("default_endpoint") == "fleet2" and data.get("default_model") == "qwen3.8-27b-fp8":
+                    data["default_model"] = "glm-5.3"
+                changed = True
             if changed:
                 save_config(data)
         return data
@@ -573,7 +646,9 @@ def _resolve_auto_model(ep_name: str, ep: Dict[str, Any], api_key: str) -> str:
 
 def run_ask(args: Dict[str, Any]) -> str:
     cfg = load_config()
-    ep_name = str(args.get("endpoint") or cfg.get("default_endpoint") or "pay").strip()
+    explicit_ep = str(args.get("endpoint") or "").strip()
+    explicit_model = str(args.get("model") or "").strip()
+    ep_name = _resolve_target_endpoint(cfg, explicit_ep, explicit_model)
     eps = cfg.get("endpoints") or {}
     if ep_name not in eps:
         raise ValueError(f"Unknown endpoint {ep_name!r}. Configured: {', '.join(sorted(eps))}")
@@ -588,7 +663,6 @@ def run_ask(args: Dict[str, Any]) -> str:
             f"(or configure a LAN/tunnel endpoint via `sparkpipe_configure`)."
         )
 
-    explicit_model = str(args.get("model") or "").strip()
     model = explicit_model or str(ep.get("default_model") or cfg.get("default_model") or "auto")
     if model == "auto":
         model = _resolve_auto_model(ep_name, ep, api_key)
@@ -732,7 +806,8 @@ PANEL_LENSES = [
 
 def run_panel(args: Dict[str, Any]) -> str:
     cfg = load_config()
-    ep_name = str(args.get("endpoint") or cfg.get("default_endpoint") or "pay").strip()
+    explicit_ep = str(args.get("endpoint") or "").strip()
+    ep_name = explicit_ep or str(cfg.get("default_endpoint") or "pay").strip()
     prompt = str(args.get("prompt") or "").strip()
     if not prompt:
         raise ValueError("'prompt' is required")
@@ -749,7 +824,8 @@ def run_panel(args: Dict[str, Any]) -> str:
             if ":" in ms and ms.split(":", 1)[0] in (cfg.get("endpoints") or {}):
                 ep_i, mod_i = ms.split(":", 1)
             else:
-                ep_i, mod_i = ep_name, ms
+                mod_i = ms
+                ep_i = _resolve_target_endpoint(cfg, explicit_ep, mod_i)
             lens_name, lens_sys = PANEL_LENSES[i % len(PANEL_LENSES)]
             specs.append((f"{mod_i} ({ep_i})", ep_i, mod_i, lens_sys if len(set(raw_models)) == 1 else "Give an independent, direct, high-signal technical assessment."))
     else:
@@ -882,7 +958,7 @@ TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "endpoint": {"type": "string", "description": "Optional endpoint name to inspect (e.g. 'pay', 'fleet1')."},
+                "endpoint": {"type": "string", "description": "Optional endpoint name to inspect (e.g. 'fleet1', 'fleet2', 'fleet3', 'fleet4', 'all', 'pay')."},
                 "probe": {"type": "boolean", "description": "Probe live GET /v1/models on configured endpoints (default true)."},
             },
         },
@@ -893,10 +969,10 @@ TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Endpoint profile name (e.g. 'pay', 'fleet1', 'fleet2', 'local')."},
+                "name": {"type": "string", "description": "Endpoint profile name (e.g. 'fleet1', 'fleet2', 'fleet3', 'fleet4', 'all', 'pay', 'local')."},
                 "base_url": {"type": "string", "description": "SparkPipe API base URL (e.g. 'https://sparkpipe.ai/pay/api' or 'http://127.0.0.1:15721')."},
-                "default_model": {"type": "string", "description": "Default model ID (e.g. 'kimi-k3.1-pro', 'kimi-k3', 'glm-5.3', 'glm-5.3-flash', 'deepseek-v4.1-flash', 'qwen3.8-max', or 'auto')."},
-                "fleet": {"type": "string", "description": "Optional X-SparkPipe-Fleet target (e.g. 'F1A')."},
+                "default_model": {"type": "string", "description": "Default model ID (e.g. 'kimi-k3.1-pro', 'glm-5.3', 'qwen3.8-max', 'deepseek-v4.1-flash', 'qwen3.8-27b-fp8', or 'auto')."},
+                "fleet": {"type": "string", "description": "Optional X-SparkPipe-Fleet target (e.g. 'fleet1', 'fleet2', 'fleet3', 'fleet4', 'all')."},
                 "wire": {"type": "string", "enum": ["chat_completions", "messages"], "description": "Wire protocol ('chat_completions' or Anthropic 'messages')."},
                 "priority": {"type": "string", "enum": ["interactive", "background"], "description": "Default X-SparkPipe-Priority request class."},
                 "api_key_env": {"type": "string", "description": "Environment variable name holding the Bearer API key."},
@@ -914,8 +990,8 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "prompt": {"type": "string", "description": "Task instructions and desired output format."},
                 "files": {"type": "array", "items": {"type": "string"}, "description": "Local file paths (optionally with ':start-end' 1-based line ranges) read directly on disk and sent to SparkPipe."},
-                "model": {"type": "string", "description": "Model ID override (e.g. 'kimi-k3.1-pro', 'glm-5.3', 'glm-5.3-flash', 'deepseek-v4.1-flash', 'auto')."},
-                "endpoint": {"type": "string", "description": "Named SparkPipe endpoint override."},
+                "model": {"type": "string", "description": "Model ID override (e.g. 'kimi-k3.1-pro', 'glm-5.3', 'qwen3.8-max', 'deepseek-v4.1-flash', 'qwen3.8-27b-fp8', 'auto')."},
+                "endpoint": {"type": "string", "description": "Named SparkPipe endpoint override (e.g. 'fleet1', 'fleet2', 'fleet3', 'fleet4', 'all'). Omit to auto-route known pinned models."},
                 "system": {"type": "string", "description": "Optional system prompt."},
                 "session_id": {"type": "string", "description": "Optional session_id from a prior call for prefix-cache-warm multi-turn continuation."},
                 "max_tokens": {"type": "integer", "description": "Maximum completion tokens (default 8192)."},
@@ -1150,6 +1226,27 @@ def run_selftest() -> int:
         th = threading.Thread(target=srv.serve_forever, daemon=True)
         th.start()
         try:
+            # Verify default multi-fleet seed + legacy fleet2 migration + implicit model routing
+            legacy_cfg = {
+                "default_endpoint": "fleet1",
+                "default_model": "kimi-k3.1-pro",
+                "endpoints": {
+                    "fleet1": _default_config()["endpoints"]["fleet1"],
+                    "fleet2": {**_default_config()["endpoints"]["fleet2"], "default_model": "qwen3.8-27b-fp8"},
+                    "pay": _default_config()["endpoints"]["pay"],
+                },
+            }
+            save_config(legacy_cfg)
+            migrated = load_config()
+            assert migrated["endpoints"]["fleet2"]["default_model"] == "glm-5.3"
+            assert migrated["endpoints"]["fleet3"]["default_model"] == "qwen3.8-max"
+            assert migrated["endpoints"]["fleet4"]["default_model"] == "deepseek-v4.1-flash"
+            assert "all" in migrated["endpoints"]
+            assert _resolve_target_endpoint(migrated, "", "glm-5.3") == "fleet2"
+            assert _resolve_target_endpoint(migrated, "", "deepseek-v4.1-flash") == "fleet4"
+            assert _resolve_target_endpoint(migrated, "", "qwen3.8-27b-fp8") == "fleet4"
+            assert _resolve_target_endpoint(migrated, "fleet1", "glm-5.3") == "fleet1"
+
             _atomic_write_private(KEYS_DIR / "mock.key", "sp-test-secret-key-1234567890\n")
             r_init = handle_mcp_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
             assert r_init and r_init["result"]["protocolVersion"] == "2025-03-26"
