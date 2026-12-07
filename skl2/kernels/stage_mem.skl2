@@ -131,9 +131,9 @@ instantiate kv_unpack_prior_tpl<64, 1024, 1> as g5n_unpack_prior_kv_64;
 @pdl @concept(stage_mem) template kernel[32, REGS] stage_gather_meta_tpl<PACKED, REGS>(if (PACKED == 1 || PACKED == 2) global u32* plan, if (PACKED == 1 || PACKED == 2) u32 capacity, if (PACKED != 2) global u32* sequence_of_row, if (PACKED == 1) global u32* length, if (PACKED == 0) u32 old_ctx, if (PACKED == 0) global u32* gather_seq, if (PACKED == 3) u32 seq_id, if (PACKED == 3) u32 use_seq_row, if (PACKED == 3) u32 ctx_off, if (PACKED == 3) u32 total_ctx, if (PACKED == 0 || PACKED == 3) global u32* gather_offset, if (PACKED == 0 || PACKED == 3) global u32* gather_prior_ctx, if (PACKED == 2) u32 seq_imm, if (PACKED == 2) u32 ctx_imm) {
     acqbulk();
     if (tid_x() == 0) {
-        if constexpr (PACKED == 2) { stg32(plan, seq_imm); stg32(ptr_add(plan, capacity + seq_imm, 4), 0); stg32(ptr_add(plan, (capacity << 1) + seq_imm, 4), ctx_imm); }
-        else if constexpr (PACKED == 3) { reg u32 seq = seq_id; if (use_seq_row != 0) { seq = ldg32_persist(sequence_of_row); } stg32(ptr_add(gather_offset, seq, 4), ctx_off); stg32(ptr_add(gather_prior_ctx, seq, 4), total_ctx); }
-        else { reg u32 seq = ldg32_stream(sequence_of_row); if constexpr (PACKED == 1) { stg32(plan, seq); stg32(ptr_add(plan, capacity + seq, 4), 0); stg32(ptr_add(plan, (capacity << 1) + seq, 4), ldg32_stream(ptr_add(length, seq, 4))); } else { stg32(gather_seq, seq); stg32(ptr_add(gather_offset, seq, 4), 0); stg32(ptr_add(gather_prior_ctx, seq, 4), old_ctx); } } }
+        if constexpr (PACKED == 2) { stg32(plan, seq_imm); if (seq_imm < capacity) { stg32(ptr_add(plan, capacity + seq_imm, 4), 0); stg32(ptr_add(plan, (capacity << 1) + seq_imm, 4), ctx_imm); } }
+        else if constexpr (PACKED == 3) { reg u32 seq = seq_id; if (use_seq_row != 0) { seq = ldg32_persist(sequence_of_row); } if (seq != STG_NO_ROW) { stg32(ptr_add(gather_offset, seq, 4), ctx_off); stg32(ptr_add(gather_prior_ctx, seq, 4), total_ctx); } }
+        else { reg u32 seq = ldg32_stream(sequence_of_row); if constexpr (PACKED == 1) { stg32(plan, seq); if (seq < capacity) { stg32(ptr_add(plan, capacity + seq, 4), 0); stg32(ptr_add(plan, (capacity << 1) + seq, 4), ldg32_stream(ptr_add(length, seq, 4))); } } else { stg32(gather_seq, seq); if (seq != STG_NO_ROW) { stg32(ptr_add(gather_offset, seq, 4), 0); stg32(ptr_add(gather_prior_ctx, seq, 4), old_ctx); } } } }
     preexit(); }
 instantiate stage_gather_meta_tpl<1, 32> as d41_gather_plan_32;
 instantiate stage_gather_meta_tpl<0, 32> as g5n_gather_meta_32;
@@ -672,7 +672,7 @@ macro stg_topk_run16(IS_FINAL, ck, ci, wid, lane, s_wk, s_wi, out_chosen, out_la
     stg_topk_run16(0, ck, ci, wid, lane, s_wk, s_wi, chosen, last_k); barrier();
     if (wid == 0) {
         unroll (sl = 0..4) { ck[sl] = lds32(s_wk, lane + (sl << 5)); ci[sl] = lds32(s_wi, lane + (sl << 5)); }
-        stg_topk_run16(1, ck, ci, wid, lane, s_wk, s_wi, chosen, last_k); if (lane == 0 && last_k == 0) { stg32(route_fault, 1); } reg f32 val = 0.0f; reg f32 wv = 0.0f;
+        stg_topk_run16(1, ck, ci, wid, lane, s_wk, s_wi, chosen, last_k); if ((lane | last_k) == 0 && (route_fault[0] | route_fault[1]) != 0) { stg32(route_fault, 1); } reg f32 val = 0.0f; reg f32 wv = 0.0f;
         if (lane < 16) { sts32(sel, lane, chosen); stg32(ptr_add(route_expert, lane, 4), chosen); if (chosen < experts) { sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(router_logits, chosen, 4))), val); } }
         warp_norm_sum_f32(val, lane, wv); if (lane < 16) { stg32(ptr_add(route_weight, lane, 4), f32_as_u32(wv * scale)); } }
     barrier(); reg u32 has_act = active_experts[0] | active_experts[1];
@@ -738,8 +738,8 @@ instantiate glm52_tap_scatter_tpl<1> as glm52_tap_scatter_add_256;
 @pdl @concept(stage_mem) kernel[32, 32] glm52_wave_context_32(global u32* slots, global u32* positions, global u32* ctx_len, u32 rows) {
     acqbulk();
     if (ctaid_x() == 0 && tid_x() == 0) {
-        for (reg u32 r = 0; r < rows; r += 1) { stg32(ptr_add(ctx_len, ldg32_persist(ptr_add(slots, r, 4)), 4), 0); }
-        for (reg u32 r = 0; r < rows; r += 1) { reg u32 sl = ldg32_persist(ptr_add(slots, r, 4)); reg u32 cand = ldg32_persist(ptr_add(positions, r, 4)) + 1; reg u64 dst = ptr_add(ctx_len, sl, 4); if (cand > ldg32_stream(dst)) { stg32(dst, cand); } } }
+        for (reg u32 r = 0; r < rows; r += 1) { reg u32 sl = ldg32_persist(ptr_add(slots, r, 4)); if (sl != STG_NO_ROW) { stg32(ptr_add(ctx_len, sl, 4), 0); } }
+        for (reg u32 r = 0; r < rows; r += 1) { reg u32 sl = ldg32_persist(ptr_add(slots, r, 4)); reg u32 pos = ldg32_persist(ptr_add(positions, r, 4)); if (sl != STG_NO_ROW && pos != STG_NO_ROW) { reg u32 cand = pos + 1; reg u64 dst = ptr_add(ctx_len, sl, 4); if (cand > ldg32_stream(dst)) { stg32(dst, cand); } } } }
     preexit(); }
 macro glm52_gather_plan_report_err(err_buf, r, sr, pr, prev_p, out_bad) { out_bad = 1; if ((err_buf[0] | err_buf[1]) != 0 && ldg32_stream(err_buf) == 0) { stg32(ptr_add(err_buf, 1, 4), 2); stg32(ptr_add(err_buf, 2, 4), r); stg32(ptr_add(err_buf, 3, 4), sr); stg32(ptr_add(err_buf, 4, 4), pr); stg32(ptr_add(err_buf, 5, 4), prev_p); membar_gpu(); reg u32 dummy = atomg_exch_u32(err_buf, 3); out_bad = (dummy == dummy) ? 1 : 1; } }
 @pdl @concept(stage_mem) kernel[32, 32] glm52_gather_plan_32(global u32* slots, global u32* positions, u32 rows, u32 capacity, global u32* plan, global u32* err_buf) {
