@@ -3022,6 +3022,8 @@ static SparkStatus SparkStageKvBindingPublishStates(SparkStageKvBinding *binding
 	status = SparkStageKvAcquireLaneStatesLocked(binding,indices,lane_count,SPARK_STAGE_KV_LOCK_SITE_PUBLISH,held);
 	if ( status == SPARK_STATUS_OK ) {
 		if ( binding->reset_generation == reset ) {
+			uint32_t lane;
+			for (lane=0u; lane<lane_count; lane++) { SparkStageKvReclaimStagedSlot(binding,indices[lane]); SparkStageKvLaneForgets(binding,indices[lane]); }
 			SparkStageKvBindingUnlock(binding,SPARK_STAGE_KV_LOCK_SITE_PUBLISH,*held);
 			status = SparkStageKvBindingCopyLanes(binding,SPARK_STAGE_KV_RECURRENT_TO_BUFFER,indices,lane_count,0);
 			(void)SparkStageKvBindingLock(binding,held);
