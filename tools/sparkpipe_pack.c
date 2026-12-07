@@ -3274,9 +3274,9 @@ static int SpCmdPackMuseSpark(int argc, char **argv)
         else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &single_rank);
         else { fprintf(stderr, "sparkpipe_pack pack-muse-spark: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (!aok || !source_dir || !out_dir || (tp != 16u && tp != 1u) || single_rank >= (int32_t)tp || !SpIsSafeName(pack_name))
+    if (!aok || !source_dir || !out_dir || (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || single_rank >= (int32_t)tp || !SpIsSafeName(pack_name))
     {
-        fprintf(stderr, "usage: sparkpipe_pack pack-muse-spark --source <dir> --out <dir> [--tp 16] [--rank R] [--name <prefix>]\n");
+        fprintf(stderr, "usage: sparkpipe_pack pack-muse-spark --source <dir> --out <dir> [--tp 1|2|4|8|16] [--rank R] [--name <prefix>]\n");
         return 2;
     }
     if (!SpCheckpointLoad(source_dir, &ckpt)) return 1;

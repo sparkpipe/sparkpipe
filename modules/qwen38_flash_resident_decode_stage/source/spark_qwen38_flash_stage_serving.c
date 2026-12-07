@@ -7,8 +7,8 @@
 #ifndef QWEN38_FLASH_EXPERT_CODEC
 #error "QWEN38_FLASH_EXPERT_CODEC must name the routed-expert weight codec of the packs this build serves"
 #endif
-#if !defined(QWEN38_FLASH_ADAPTER_ID) || !defined(QWEN38_FLASH_MODULE_TAG)
-#error "QWEN38_FLASH_ADAPTER_ID and QWEN38_FLASH_MODULE_TAG must name this build's adapter and KV label"
+#if !defined(QWEN38_FLASH_ADAPTER_ID) || !defined(QWEN38_FLASH_MODULE_TAG) || !defined(QWEN38_FLASH_TP_DEGREE)
+#error "QWEN38_FLASH_ADAPTER_ID, QWEN38_FLASH_MODULE_TAG and QWEN38_FLASH_TP_DEGREE must name this build's adapter, KV label and rank count"
 #endif
 
 static void Qwen38FlashServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
@@ -38,7 +38,7 @@ static const SparkStageServingModel Qwen38FlashStageServing =
 	.contract_sha256 = QWEN38_FLASH_CONTRACT_SHA256,
 	.module_tag = QWEN38_FLASH_MODULE_TAG,
 	.runner_model = SparkQwen38FlashStageModel,
-	.tp_degree = SPARK_QWEN38_FLASH_STAGE_TP_DEGREE,
+	.tp_degree = QWEN38_FLASH_TP_DEGREE,
 	.layer_count = SPARK_QWEN38_FLASH_STAGE_LAYERS,
 	.hidden = SPARK_QWEN38_FLASH_STAGE_HIDDEN,
 	.linear_weight_codec = SPARK_WEIGHT_CODEC_BF16,

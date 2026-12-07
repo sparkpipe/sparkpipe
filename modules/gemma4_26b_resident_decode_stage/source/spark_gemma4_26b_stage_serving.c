@@ -1,8 +1,8 @@
 #include "sparkpipe/spark_gemma4_26b_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef GEMMA4_26B_CONTRACT_SHA256
-#error "GEMMA4_26B_CONTRACT_SHA256 must identify the model contract"
+#if !defined(GEMMA4_26B_CONTRACT_SHA256) || !defined(GEMMA4_26B_TP_DEGREE) || !defined(GEMMA4_26B_ADAPTER_ID) || !defined(GEMMA4_26B_MODULE_TAG)
+#error "GEMMA4_26B_CONTRACT_SHA256, GEMMA4_26B_TP_DEGREE, GEMMA4_26B_ADAPTER_ID and GEMMA4_26B_MODULE_TAG must identify this build"
 #endif
 
 static void Gemma4_26bServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
@@ -21,14 +21,14 @@ static uint32_t Gemma4_26bServingCollectiveSequences(uint32_t rows, uint32_t tp_
 
 static const SparkStageServingModel Gemma4_26bStageServing =
 {
-	.adapter_id = "gemma4_26b-tp16",
+	.adapter_id = GEMMA4_26B_ADAPTER_ID,
 	.model_id = "google/gemma-4-26B-A4B-it",
-	.model_revision = "gemma4_26b-tp16",
+	.model_revision = GEMMA4_26B_ADAPTER_ID,
 	.program = "gemma4_26b",
 	.contract_sha256 = GEMMA4_26B_CONTRACT_SHA256,
-	.module_tag = "gemma4_26b_stage",
+	.module_tag = GEMMA4_26B_MODULE_TAG,
 	.runner_model = SparkGemma4_26bStageModel,
-	.tp_degree = SPARK_GEMMA4_26B_STAGE_TP_DEGREE,
+	.tp_degree = GEMMA4_26B_TP_DEGREE,
 	.layer_count = SPARK_GEMMA4_26B_STAGE_LAYERS,
 	.hidden = SPARK_GEMMA4_26B_STAGE_HIDDEN,
 	.linear_weight_codec = SPARK_WEIGHT_CODEC_BF16,
@@ -36,7 +36,7 @@ static const SparkStageServingModel Gemma4_26bStageServing =
 	.max_rows = 2048u,
 	.verify_rows = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE,
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
-	.tree_slot_grain = SPARK_GEMMA4_26B_STAGE_TP_DEGREE,
+	.tree_slot_grain = GEMMA4_26B_TP_DEGREE,
 	.cache_block_token_count = SPARK_GEMMA4_26B_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
 	.kv_layout = Gemma4_26bServingKvLayout,

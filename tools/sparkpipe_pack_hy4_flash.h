@@ -588,10 +588,10 @@ static int SpCmdPackHy4Flash(int argc, char **argv)
         else if (strcmp(argv[i], "--rank") == 0 && i + 1 < argc) aok = aok && SpParseRankArg(argv[++i], &single_rank);
         else { fprintf(stderr, "sparkpipe_pack pack-hy4-flash: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (!aok || !source_dir || !out_dir || (tp != 16u && tp != 1u) || !SpIsSafeName(pack_name) ||
+    if (!aok || !source_dir || !out_dir || (tp != 1u && tp != 2u && tp != 4u && tp != 8u && tp != 16u) || !SpIsSafeName(pack_name) ||
         single_rank >= (int32_t)tp)
     {
-        fprintf(stderr, "usage: sparkpipe_pack pack-hy4-flash --source <dir> --out <dir> [--tp 16|1] [--rank R] [--name <prefix>]\n");
+        fprintf(stderr, "usage: sparkpipe_pack pack-hy4-flash --source <dir> --out <dir> [--tp 1|2|4|8|16] [--rank R] [--name <prefix>]\n");
         return 2;
     }
     if (!SpHy4fParseConfig(source_dir, &cfg))

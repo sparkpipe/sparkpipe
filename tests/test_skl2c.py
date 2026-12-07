@@ -7008,6 +7008,7 @@ kernel[32, 32] k_w9_peepholes(global u32* out, u32 x, u32 y) {
             '#define GIGACHAT4_MODEL_ID "ai-forever/GigaChat4-37B"\n'
             '#define GIGACHAT4_MODULE_TAG "gc4_37b"\n'
             '#define GIGACHAT4_PROGRAM "gigachat4"\n'
+            '#define GIGACHAT4_TP_DEGREE 16u\n'
             '#define GIGACHAT4_VARIANT_HIDDEN SPARK_GIGACHAT4_37B_HIDDEN\n'
             '#define GIGACHAT4_VARIANT_LAYERS SPARK_GIGACHAT4_37B_LAYERS\n'
             '#define GIGACHAT4_VARIANT_FULL_LAYERS SPARK_GIGACHAT4_37B_FULL_LAYERS\n'
