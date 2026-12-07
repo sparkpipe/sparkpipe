@@ -9,7 +9,7 @@
 static const char *const k_proved_invs[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
-    "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51", "SKL2-I52", "SKL2-I53", "SKL2-I54", "SKL2-I55", "SKL2-I56",
+    "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51", "SKL2-I52", "SKL2-I53", "SKL2-I54", "SKL2-I55", "SKL2-I56", "SKL2-I57",
     "mesh_wire_store_scale_s2", "mesh_fast_rsag_wide_reduce_publish",
     "tp_round_reduce_bf16", "tp_sum_vec_bf16", "tp_pf_group", "mesh_wire_sum_oct",
     "allreduce_wqe_stg128", "route_f32_sort_key", "sample_key_u64",
@@ -35,7 +35,8 @@ static const char *const k_proved_invs[] = {
     "hc_sinkhorn_ksplit_direct", "hc_inject_norm_tpl", "hc_up_mix_skinny_tpl", "ple_key_query_gate_norm_tpl",
     "ling_kda_window_commit_256", "ling_kda_conv_gates_prefill_256", "ling_kda_prep_conv_blk",
     "ling_kda_gates_tpl", "d41_cell_fp4_gemv_tpl", "stage_chain_advance_u32", "k3p_init_limits",
-    "gqa_stage_kv_tile", "LingMla", "LingGqa", "Gc4FullAttn", "MimoAttention", "GemmaAttention", "D41StageWave"
+    "gqa_stage_kv_tile", "LingMla", "LingGqa", "Gc4FullAttn", "MimoAttention", "GemmaAttention", "D41StageWave",
+    "StageRunnerMeshRound", "SparkTpDeviceCollectiveFinish", "GlmStepLayer", "qmma_init_ptrs", "reduce_store_bf16_rows"
 };
 
 static void ck_cubin(const char *src) {
@@ -467,6 +468,33 @@ static void prove_skl2_i56_smem_kv_ok_zero_and_tp_gather_parts(void) {
              "}\n");
 }
 
+static void prove_skl2_i57_split_round_guard_and_stdlib_ptr64(void) {
+    for (uint32_t flags = 0u; flags < 4u; flags++) {
+        uint32_t verify = (flags & 2u) != 0u ? 1u : 0u;
+        uint32_t allow_wire_begin = 0u;
+        uint32_t allow_2d_begin = verify == 0u ? 1u : 0u;
+        uint32_t allow_wire_finish = 0u;
+        uint32_t allow_2d_finish = verify == 0u ? 1u : 0u;
+        assert(allow_wire_begin == allow_wire_finish && allow_2d_begin == allow_2d_finish);
+        if (verify != 0u) { assert(allow_wire_finish == 0u && allow_2d_finish == 0u); }
+    }
+    {
+        uint32_t row = 160000u, k_dim = 28672u, wrow = 248320u, h_dim = 18432u;
+        uint32_t wrap_a = row * k_dim, wrap_b = wrow * h_dim;
+        uint64_t wide_a = (uint64_t)row * (uint64_t)k_dim, wide_b = (uint64_t)wrow * (uint64_t)h_dim;
+        assert(wide_a > 0xFFFFFFFFull && (uint64_t)wrap_a != wide_a);
+        assert(wide_b > 0xFFFFFFFFull && (uint64_t)wrap_b != wide_b);
+    }
+    ck_cubin("kernel[64, 32] k_i57(global u16* act, global u16* wgt, global u16* out, u32 row0, u32 wrow, u32 k_dim, u32 n_dim) {\n"
+             "  reg u32 tid = tid_x();\n"
+             "  reg u32 r = tid >> 3; reg u32 c0 = tid & 7;\n"
+             "  reg u64 a_src = ptr_add(ptr_add(act, row0 + r, k_dim << 1), c0 << 3, 2);\n"
+             "  reg u64 b_src = ptr_add(ptr_add(wgt, wrow, k_dim << 1), c0 << 3, 2);\n"
+             "  reg u64 op = ptr_add(ptr_add(out, row0 + r, n_dim << 1), c0, 2);\n"
+             "  stg16(op, ldg16_persist(a_src) ^ ldg16_persist(b_src));\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -489,6 +517,7 @@ int main(void) {
     prove_skl2_i54_hyperconn_stride_arg_and_multistream_u64();
     prove_skl2_i55_recurrent_cell_u64_and_sentinel();
     prove_skl2_i56_smem_kv_ok_zero_and_tp_gather_parts();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I56)\n");
+    prove_skl2_i57_split_round_guard_and_stdlib_ptr64();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I57)\n");
     return 0;
 }

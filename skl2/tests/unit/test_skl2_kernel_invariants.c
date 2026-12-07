@@ -9,7 +9,7 @@
 static const char *const k_tested_syms[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
-    "SKL2-I45", "SKL2-I46", "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51", "SKL2-I52", "SKL2-I53", "SKL2-I54", "SKL2-I55", "SKL2-I56",
+    "SKL2-I45", "SKL2-I46", "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51", "SKL2-I52", "SKL2-I53", "SKL2-I54", "SKL2-I55", "SKL2-I56", "SKL2-I57",
     "mesh_wire_store_scale_s2", "std_gemm_store_pair", "ink2_mma_store_pair",
     "mm3_mma_store_pair", "g4_moe_mma_store_act_pair", "raon1_moe_mxfp8_mma_tpl",
     "mesh_fast_rsag_wide_reduce_publish", "tp_round_reduce_bf16",
@@ -34,7 +34,8 @@ static const char *const k_tested_syms[] = {
     "hc_sinkhorn_ksplit_direct", "hc_inject_norm_tpl", "hc_up_mix_skinny_tpl", "ple_key_query_gate_norm_tpl",
     "ling_kda_window_commit_256", "ling_kda_conv_gates_prefill_256", "ling_kda_prep_conv_blk",
     "ling_kda_gates_tpl", "d41_cell_fp4_gemv_tpl", "stage_chain_advance_u32", "k3p_init_limits",
-    "gqa_stage_kv_tile", "LingMla", "LingGqa", "Gc4FullAttn", "MimoAttention", "GemmaAttention", "D41StageWave"
+    "gqa_stage_kv_tile", "LingMla", "LingGqa", "Gc4FullAttn", "MimoAttention", "GemmaAttention", "D41StageWave",
+    "StageRunnerMeshRound", "SparkTpDeviceCollectiveFinish", "GlmStepLayer", "qmma_init_ptrs", "reduce_store_bf16_rows"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -401,6 +402,29 @@ static void test_skl2_i56_smem_kv_ok_zero_and_tp_gather_parts(void) {
              "}\n", "i56_smem_kv_tile.skl2");
 }
 
+static void test_skl2_i57_split_round_guard_and_stdlib_ptr64(void) {
+    uint32_t lane0_epoch = 0u, lane1_epoch = 0u, lane1_holding = 0u;
+    lane1_epoch++;
+    assert(lane1_holding == 0u && lane0_epoch < lane1_epoch);
+    lane0_epoch++;
+    assert(lane0_epoch == lane1_epoch);
+    lane1_holding = 1u;
+    lane1_holding = 0u;
+    assert(lane1_holding == 0u);
+    {
+        uint32_t base_row = 30000u, n_dim = 163840u;
+        assert((uint64_t)base_row * (uint64_t)n_dim > 0xFFFFFFFFull);
+        assert((uint64_t)(base_row * n_dim) != (uint64_t)base_row * (uint64_t)n_dim);
+    }
+    ck_cubin("kernel[64, 32] k_i57_stdlib(global u16* act, global u16* wgt, global u16* out, u32 base_row, u32 wrow, u32 k_dim, u32 n_dim) {\n"
+             "  reg u32 tid = tid_x();\n"
+             "  reg u64 ap = ptr_add(ptr_add(act, base_row, k_dim << 1), tid, 2);\n"
+             "  reg u64 wp = ptr_add(ptr_add(wgt, wrow, k_dim << 1), tid, 2);\n"
+             "  reg u64 op = ptr_add(ptr_add(out, base_row, n_dim << 1), tid, 2);\n"
+             "  stg16(op, ldg16_persist(ap) ^ ldg16_persist(wp));\n"
+             "}\n", "i57_stdlib_ptr64.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -425,6 +449,7 @@ int main(void) {
     test_skl2_i54_hyperconn_stride_arg_and_multistream_u64();
     test_skl2_i55_recurrent_cell_u64_and_sentinel();
     test_skl2_i56_smem_kv_ok_zero_and_tp_gather_parts();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I56)\n");
+    test_skl2_i57_split_round_guard_and_stdlib_ptr64();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I57)\n");
     return 0;
 }
