@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 #include <errno.h>
+#include <limits.h>
 #include "sparkpipe/spark_clock.h"
 #include <fcntl.h>
 #include <pwd.h>
@@ -38,7 +39,8 @@ uint64_t SparkKvLedgerProcessStart(uint32_t pid)
 	if ( cursor == 0 || sscanf(cursor + 1,"%llu",&start) != 1 ) return(0u);
 	return((uint64_t)start + 1u);
 #else
-	return(pid != 0u && kill((pid_t)pid,0) == 0 ? 1u : 0u);
+	if ( pid == 0u || pid > (uint32_t)INT_MAX ) { return(0u); }
+	return((kill((pid_t)pid,0) == 0 || errno == EPERM) ? 1u : 0u);
 #endif
 }
 
@@ -279,22 +281,24 @@ SparkStatus SparkKvLedgerRecord(SparkKvLedger *ledger,const char *directory,uint
 	return(SPARK_STATUS_OK);
 }
 
+static uint64_t SparkKvLedgerSatAdd(uint64_t a,uint64_t b) { return(b > UINT64_MAX - a ? UINT64_MAX : a + b); }
+
 static uint64_t SparkKvLedgerUsedLocked(const SparkKvLedgerFile *file,SparkKvLedgerUsage *usage)
 {
 	uint32_t index;
 	memset(usage,0,sizeof(*usage));
 	usage->quota_bytes = file->quota_bytes;
 	for (index=0u; index<SPARK_KV_LEDGER_SLOTS; index++) {
-		if ( SparkKvLedgerSlotCounted(&file->slots[index]) == 0u ) continue;
+		if ( SparkKvLedgerSlotCounted(&file->slots[index]) == 0u ) { continue; }
 		if ( file->slots[index].kind == SPARK_KV_LEDGER_KIND_SNAPSHOT ) {
-			usage->snapshot_bytes += file->slots[index].bytes;
+			usage->snapshot_bytes = SparkKvLedgerSatAdd(usage->snapshot_bytes,file->slots[index].bytes);
 			usage->snapshot_slots++;
 		} else {
-			usage->backing_bytes += file->slots[index].bytes;
+			usage->backing_bytes = SparkKvLedgerSatAdd(usage->backing_bytes,file->slots[index].bytes);
 			usage->backing_slots++;
 		}
 	}
-	usage->used_bytes = usage->snapshot_bytes + usage->backing_bytes;
+	usage->used_bytes = SparkKvLedgerSatAdd(usage->snapshot_bytes,usage->backing_bytes);
 	return(usage->used_bytes);
 }
 
@@ -389,25 +393,23 @@ SparkStatus SparkKvLedgerMakeRoom(SparkKvLedger *ledger,uint32_t slot,uint64_t i
 {
 	const struct timespec pause = {0,5000000L};
 	SparkKvLedgerVictim victim;
-	uint64_t deadline = SparkMonotonicNs() + wait_ns,freed;
+	uint64_t now = SparkMonotonicNs(),deadline = wait_ns > UINT64_MAX - now ? UINT64_MAX : now + wait_ns,freed,before;
 	SparkStatus status;
 	for (;;) {
-		status = SparkKvLedgerReserve(ledger,slot,own_bytes(context),incoming_bytes,own_oldest(context),&victim);
-		if ( status != SPARK_STATUS_CAPACITY_EXCEEDED || victim.slot == SPARK_KV_LEDGER_NO_SLOT )
-			SPARK_RETURN(status);
+		before = own_bytes(context);
+		status = SparkKvLedgerReserve(ledger,slot,before,incoming_bytes,own_oldest(context),&victim);
+		if ( status != SPARK_STATUS_CAPACITY_EXCEEDED || victim.slot == SPARK_KV_LEDGER_NO_SLOT ) { SPARK_RETURN(status); }
 		if ( victim.slot == slot ) {
-			if ( evict_own == 0 || evict_own(context,SPARK_KV_LEDGER_NO_OLDEST) == 0u )
-				SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+			if ( evict_own == 0 || evict_own(context,SPARK_KV_LEDGER_NO_OLDEST) == 0u || (own_bytes(context) >= before && SparkMonotonicNs() >= deadline) ) { SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 			continue;
 		}
 		if ( victim.live == 0u ) {
 			freed = 0u;
 			status = SparkKvSnapshotPurgeOldest(ledger,victim.directory,victim.shortfall_bytes,&freed);
-			if ( status == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND ) continue;
-			if ( status != SPARK_STATUS_BUSY ) SPARK_RETURN(status);
-		}
-		SparkKvLedgerRequest(ledger,&victim);
-		if ( SparkMonotonicNs() >= deadline ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+			if ( (status == SPARK_STATUS_OK || status == SPARK_STATUS_NOT_FOUND) && freed != 0u ) { continue; }
+			if ( status != SPARK_STATUS_OK && status != SPARK_STATUS_NOT_FOUND && status != SPARK_STATUS_BUSY ) { SPARK_RETURN(status); }
+		} else { SparkKvLedgerRequest(ledger,&victim); }
+		if ( SparkMonotonicNs() >= deadline ) { SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 		(void)nanosleep(&pause,0);
 	}
 }

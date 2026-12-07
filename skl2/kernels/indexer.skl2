@@ -221,7 +221,7 @@ instantiate index_score_tpl<1, 0, 80> as index_gathered_score_gen_256;
     preexit();
 }
 macro idx_gath_warp_or(valid, lw, bit, w_hist, wid, lane) {
-    reg u32 act = ballot(valid != 0); while (act != 0) { reg u32 tlw = shfl_idx(lw, ctz(act)); reg u32 same = ballot(valid != 0 && lw == tlw); reg u32 mb = (valid != 0 && lw == tlw) ? bit : 0; unroll (d_ = 0..5) { mb = mb | shfl_xor(mb, 16 >> d_); } if (lane == 0) { reg u32 hi = (wid << 8) + tlw; sts32(w_hist, hi, lds32(w_hist, hi) | mb); } act = act - same; } }
+    reg u32 act = ballot(valid != 0); while (act != 0) { reg u32 tlw = shfl_idx(lw, ctz(act)); reg u32 same = ballot(valid != 0 && lw == tlw); reg u32 mb = (valid != 0 && lw == tlw) ? bit : 0; unroll (d_ = 0..5) { mb = mb | shfl_xor(mb, 16 >> d_); } if (lane == 0) { reg u32 hi = (wid << 8) + (tlw & 255); sts32(w_hist, hi, lds32(w_hist, hi) | mb); } act = act - same; } }
 macro idx_gath_pad(skip, w_base, chunk, blocks, index_blocks, w_hist, have, tid) {
     if (tid == 0 && skip != 0 && have < index_blocks) { reg u32 p_end = ((w_base + chunk) << 5 < blocks) ? ((w_base + chunk) << 5) : blocks; for (reg u32 p = w_base << 5; p < p_end; p += 1) { if (have < index_blocks) { reg u32 lw = (p >> 5) - w_base; reg u32 bit = 1 << (p & 31); reg u32 cur = lds32(w_hist, lw); if ((cur & bit) == 0) { sts32(w_hist, lw, cur | bit); have = have + 1; } } } } barrier(); }
 macro idx_gath_chunk_fill(gathered, rank_stride, row, total, blocks, index_blocks, skip, thresh, pos_thresh, w_base, chunk, w_hist, have, tid, wid, lane) {

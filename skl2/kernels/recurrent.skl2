@@ -614,7 +614,7 @@ macro sh_delta_col_copy_state(IS_STORE, state_p, state_s, col_base, tid) {
 }
 macro sh_delta_col_step_math(wid, lane, state_s, key_s, query_s, forget_s, val_f, beta_f, coeff_s, out_tot) {
     if (wid == 0) { reg f32 pred_ = 0.0f; for (reg u32 k_ = 0; k_ < 128; k_ += 4) { reg f32x4 kv_ = lds128(key_s, k_); reg f32x4 fv_ = lds128(forget_s, k_); unroll (j_ = 0..4) { pred_ = fma(lds32(state_s, ((k_ + j_) << 5) + lane) * kv_[j_], fv_[j_], pred_); } } sts32(coeff_s, lane, beta_f * (val_f - pred_)); }
-    barrier(); reg f32 coeff_ = lds32(coeff_s, lane); reg u32 k0_ = wid << 5; for (reg u32 k_ = k0_; k_ < k0_ + 32; k_ += 4) { reg f32x4 kv_ = lds128(key_s, k_); reg f32x4 fv_ = lds128(forget_s, k_); unroll (j_ = 0..4) { reg u32 so_ = ((k_ + j_) << 5) + lane; sts32(state_s, so_, fma(fv_[j_], lds32(state_s, so_), coeff_ * kv_[j_])); } }
+    barrier(); reg f32 coeff_ = lds32(coeff_s, lane); reg u32 k0_ = wid << 5; for (reg u32 kr_ = 0; kr_ < 32; kr_ += 4) { reg u32 kw_ = k0_ + (kr_ & 28); reg f32x4 kv_ = lds128(key_s, kw_); reg f32x4 fv_ = lds128(forget_s, kw_); unroll (j_ = 0..4) { reg u32 so_ = ((kw_ + j_) << 5) + lane; sts32(state_s, so_, fma(fv_[j_], lds32(state_s, so_), coeff_ * kv_[j_])); } }
     barrier(); if (wid == 0) { out_tot = 0.0f; for (reg u32 k_ = 0; k_ < 128; k_ += 4) { reg f32x4 qv_ = lds128(query_s, k_); unroll (j_ = 0..4) { out_tot = fma(lds32(state_s, ((k_ + j_) << 5) + lane), qv_[j_], out_tot); } } }
 }
 @pdl @concept(recurrent) kernel[BLOCK_DELTA, 80] sh_delta_rule_column_128(global u32* state_pool, u32 slot_bytes, global u32* state_index, global u32* sequence_row_begin, global u32* sequence_row_count, global u32* query_bf16, global u32* key_bf16, global u32* value_bf16, global u32* forget_gate, global u32* write_gate, global u32* output_bf16, u32 key_heads, u32 value_heads_per_key, u32 sequences, u32 commit, global u32* sequence_row_indices, global u32* state_loads, global u32* state_saves, global f32* snapshots) {
@@ -651,12 +651,8 @@ macro sh_dc_tri_and_qk(V_GROUPS, K_SPLIT, K_BLOCKS, rows, wid, lane, gid, tg, wa
     if (wid == 7 && lane < 16) { reg f32 x[16]; unroll (t = 0..16) { reg f32 tot = 0.0f; if (t == lane) { tot = dyn_lds32_f32(10368 + t); } unroll (j = 0..t) { tot = fma(0.0f - dyn_lds32_f32(8448 + (t << 4) + j), x[j], tot); } x[t] = (t < rows) ? tot : 0.0f; } unroll (t = 0..16) { dyn_sts32(8960 + (t << 4) + lane, f32_as_u32(x[t])); } }
     unroll (ct = 0..2) { p[ct] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); o[ct] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); u[ct] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
     unroll (kb = 0..K_BLOCKS) {
-        reg u32x4 ah; reg u32x4 al; tf32_split_a4(s[kb][0], s[kb][2], s[kb][1], s[kb][3], ah, al); reg u32 k0 = k_base + (kb << 3) + tg; reg u32 k1 = k0 + 4;
-        unroll (ct = 0..2) {
-            reg u32 cr = (ct << 3) + gid; reg u32x2 bkh; reg u32x2 bkl; reg u32x2 bqh; reg u32x2 bql; tf32_split_b2(dyn_lds32_f32(cr * 132 + k0), dyn_lds32_f32(cr * 132 + k1), bkh, bkl);
-            tf32_split_b2(dyn_lds32_f32(2112 + cr * 132 + k0), dyn_lds32_f32(2112 + cr * 132 + k1), bqh, bql); tf32_mma_fp32_pair(p[ct], ah, al, bkh, bkl, o[ct], ah, al, bqh, bql);
-        }
-    }
+        reg u32 k0 = k_base + (kb << 3) + tg; reg u32 k1 = k0 + 4; reg u32x4 ah; reg u32x4 al; tf32_split_a4(s[kb][0], s[kb][2], s[kb][1], s[kb][3], ah, al);
+        unroll (ct = 0..2) { reg u32 cr = (ct << 3) + gid; reg f32 bk0_ = dyn_lds32_f32(cr * 132 + k0); reg f32 bk1_ = dyn_lds32_f32(cr * 132 + k1); reg f32 bq0_ = dyn_lds32_f32(2112 + cr * 132 + k0); reg f32 bq1_ = dyn_lds32_f32(2112 + cr * 132 + k1); reg u32x2 bkh; reg u32x2 bkl; reg u32x2 bqh; reg u32x2 bql; tf32_split_b2(bk0_, bk1_, bkh, bkl); tf32_split_b2(bq0_, bq1_, bqh, bql); tf32_mma_fp32_pair(p[ct], ah, al, bkh, bkl, o[ct], ah, al, bqh, bql); } }
     if constexpr (K_SPLIT > 1) { reg u32 rb_ = (K_SPLIT == 2) ? 10384 : 12432; if (warp_k > 0) { recurrent_reduce_io(1, 2, rb_ + (warp_v * (K_SPLIT - 1) + (warp_k - 1)) * 256, p, lane); } if (warp_k != 1) { recurrent_reduce_io(1, 2, rb_ + (V_GROUPS * (K_SPLIT - 1) + warp_v * (K_SPLIT - 1) + ((warp_k == 0) ? 0 : (warp_k - 1))) * 256, o, lane); } } barrier();
 }
 macro sh_dc_solve_u(COL_SLICE, V_GROUPS, K_SPLIT, rows, warp_v, warp_k, lane, tg, k_perm, v0_l, v1_l, p, o, u) {
@@ -668,10 +664,10 @@ macro sh_dc_solve_u(COL_SLICE, V_GROUPS, K_SPLIT, rows, warp_v, warp_k, lane, tg
             if (cod < rows) { a1 = dyn_lds32_f32(6336 + cod * (COL_SLICE + 4) + v0_l) - p[ct][1]; a3 = dyn_lds32_f32(6336 + cod * (COL_SLICE + 4) + v1_l) - p[ct][3]; } p[ct] = pack_f32x4(a0, a1, a2, a3);
         }
         unroll (ci = 0..2) {
-            reg u32x4 awh; reg u32x4 awl; tf32_split_a4(p[ci][0], p[ci][2], p[ci][1], p[ci][3], awh, awl); reg u32 jev = (ci << 3) + (tg << 1);
-            reg u32x2 bxh0; reg u32x2 bxl0; reg u32x2 bxh1; reg u32x2 bxl1;
-            tf32_split_b2(dyn_lds32_f32(8960 + (k_perm << 4) + jev), dyn_lds32_f32(8960 + (k_perm << 4) + jev + 1), bxh0, bxl0);
-            tf32_split_b2(dyn_lds32_f32(8960 + ((8 + k_perm) << 4) + jev), dyn_lds32_f32(8960 + ((8 + k_perm) << 4) + jev + 1), bxh1, bxl1);
+            reg u32 jev = (ci << 3) + (tg << 1); reg f32 x00_ = dyn_lds32_f32(8960 + (k_perm << 4) + jev); reg f32 x01_ = dyn_lds32_f32(8960 + (k_perm << 4) + jev + 1);
+            reg f32 x10_ = dyn_lds32_f32(8960 + ((8 + k_perm) << 4) + jev); reg f32 x11_ = dyn_lds32_f32(8960 + ((8 + k_perm) << 4) + jev + 1);
+            reg u32x4 awh; reg u32x4 awl; tf32_split_a4(p[ci][0], p[ci][2], p[ci][1], p[ci][3], awh, awl);
+            reg u32x2 bxh0; reg u32x2 bxl0; reg u32x2 bxh1; reg u32x2 bxl1; tf32_split_b2(x00_, x01_, bxh0, bxl0); tf32_split_b2(x10_, x11_, bxh1, bxl1);
             tf32_mma_fp32_pair(u[0], awh, awl, bxh0, bxl0, u[1], awh, awl, bxh1, bxl1);
         }
         if constexpr (K_SPLIT > 1) { recurrent_reduce_io(1, 2, rb_ + warp_v * (K_SPLIT - 1) * 256, u, lane); }
@@ -699,10 +695,7 @@ macro sh_dc_update_state(K_BLOCKS, k_base, tg, k_perm, u, s) {
     unroll (kb = 0..K_BLOCKS) { reg f32 t0 = dyn_lds32_f32(9216 + k_base + (kb << 3) + tg); reg f32 t1 = dyn_lds32_f32(9216 + k_base + (kb << 3) + tg + 4); s[kb][0] *= t0; s[kb][1] *= t1; s[kb][2] *= t0; s[kb][3] *= t1; }
     unroll (kb2 = 0..(K_BLOCKS / 2)) {
         reg u32 kc0 = k_base + (kb2 << 4) + k_perm; reg u32 kc1 = kc0 + 8;
-        unroll (ci = 0..2) { reg u32 j0 = (ci << 3) + tg; reg u32x2 bh0; reg u32x2 bl0; reg u32x2 bh1; reg u32x2 bl1;
-            tf32_split_b2(dyn_lds32_f32(4224 + j0 * 132 + kc0), dyn_lds32_f32(4224 + (j0 + 4) * 132 + kc0), bh0, bl0);
-            tf32_split_b2(dyn_lds32_f32(4224 + j0 * 132 + kc1), dyn_lds32_f32(4224 + (j0 + 4) * 132 + kc1), bh1, bl1);
-            tf32_mma_fp32_pair(s[kb2 * 2], auh_all[ci], aul_all[ci], bh0, bl0, s[kb2 * 2 + 1], auh_all[ci], aul_all[ci], bh1, bl1); } }
+        unroll (ci = 0..2) { reg u32 j0 = (ci << 3) + tg; reg f32 k00_ = dyn_lds32_f32(4224 + j0 * 132 + kc0); reg f32 k01_ = dyn_lds32_f32(4224 + (j0 + 4) * 132 + kc0); reg f32 k10_ = dyn_lds32_f32(4224 + j0 * 132 + kc1); reg f32 k11_ = dyn_lds32_f32(4224 + (j0 + 4) * 132 + kc1); reg u32x2 bh0; reg u32x2 bl0; reg u32x2 bh1; reg u32x2 bl1; tf32_split_b2(k00_, k01_, bh0, bl0); tf32_split_b2(k10_, k11_, bh1, bl1); tf32_mma_fp32_pair(s[kb2 * 2], auh_all[ci], aul_all[ci], bh0, bl0, s[kb2 * 2 + 1], auh_all[ci], aul_all[ci], bh1, bl1); } }
 }
 @pdl @concept(recurrent) template kernel[BLOCK_CONV, 128] sh_delta_rule_chunk_tpl<COL_SLICE, V_GROUPS, K_SPLIT, KS_SH, K_BLOCKS, V_PASSES>(global u32* state_pool, u32 slot_bytes, global u32* state_index, global u32* sequence_row_begin, global u32* sequence_row_count, global u32* query_bf16, global u32* key_bf16, global u32* value_bf16, global u32* forget_gate, global u32* write_gate, global u32* output_bf16, u32 key_heads, u32 value_heads_per_key, u32 sequences, u32 commit, global u32* sequence_row_indices) {
     reg u32 seq = ctaid_x(); reg u32 head = ctaid_y(); reg u32 col_cta = ctaid_z() * (COL_SLICE * V_PASSES); if (seq >= sequences || head >= key_heads || col_cta >= 128) { preexit(); return; } acqbulk(); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 warp_v = wid >> KS_SH; reg u32 warp_k = wid & (K_SPLIT - 1);
