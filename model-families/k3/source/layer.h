@@ -912,6 +912,8 @@ static inline int32_t K3LayerMlaShardPartialsC(const K3LayerBuffers *b, uint32_t
 	if ( K3LayerMlaShardReady(b, rows) == 0u ) SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	const uint32_t heads = K3_RANK_DIM(b, mla_heads_rank, K3_MLA_HEADS);
 	const LmKvAnyView any_cache = LmKvShardToAnyView(b->cache_shard);
+	if ( K3LayerIndexed(b) != 0u && b->index_active == 0u && b->index_send != 0 && b->prefill_wave == 0u && rows <= LM_SKINNY_ROWS_WIDE )
+		return LmLatentShardPartialHeadsLaunchC(K3_GLOBAL_KV_PAGE_SLOTS, K3_GLOBAL_KV_PAGE_BYTES, K3_GLOBAL_KV_SLOT_BYTES, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM, any_cache, b->shard_query_gathered_bf16, b->shard_query_rank_stride, heads, heads * any_cache.shard.degree, b->sequence_of_row, b->context_length, b->positions, 0, 0u, K3_INDEX_TOPK, (float)K3_MLA_QK_SCALE, b->shard_partials_f32, b->shard_partial_rank_stride, heads, 1u, rows, stream, 0, 0, 1u, b->fork_positions, b->slot_offsets) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	if ( b->index_active != 0u || b->row_invariant != 0u || K3LayerIndexed(b) != 0u || (b->prefill_wave == 0u && rows < LM_LATENT_SHARD_PREFILL_MIN_ROWS) )
 		return LmLatentShardAttendCoopLaunchC(K3_GLOBAL_KV_PAGE_SLOTS, K3_GLOBAL_KV_PAGE_BYTES, K3_GLOBAL_KV_SLOT_BYTES, K3_KV_LORA_RANK, K3_QK_UNROTATED_DIM,
 			any_cache, b->shard_query_gathered_bf16, b->shard_query_rank_stride, heads, b->sequence_of_row, b->context_length, b->positions,

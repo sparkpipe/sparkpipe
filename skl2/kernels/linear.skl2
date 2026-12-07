@@ -343,18 +343,16 @@ macro glm52_kvb_store_elem(IS_VAL, q_bf16, out_bf16, h_idx, out_dim, q_head_dim,
         if (has_gate != 0) { reg f32 sg = 0.0f; sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(q_bf16, h_idx * q_head_dim + gate_off + fo + out_i, 2))), sg); if (has_gate == 2) { sg = bf16_lo(f32_to_bf16(sg)); } val = val * sg; }
         stg16(ptr_add(out_bf16, h_idx * out_dim + fo + out_i, 2), f32_to_bf16(val)); }
 }
-macro glm52_kvb_b1_issue(w_tile, st, k0, in_dim, w_base, tid) {
-    unroll (it = 0..4) { reg u32 idx = tid + (it << 5); ldgsts128_z(smem_base(w_tile) + (st * 16 + (idx >> 3)) * 144 + ((idx & 7) << 4), ptr_add(ptr_add(w_base, idx >> 3, in_dim << 1), k0 + ((idx & 7) << 3), 2), 1); } ldgdepbar();
-}
 @pdl @concept(linear) template kernel[32, 64] glm52_kvb_b1_tpl<IS_VAL>(global u32* in_bf16, global u32* w_bf16, if (IS_VAL == 0) global u32* positions, if (IS_VAL == 0) global f32* rope_table, if (IS_VAL == 1) global u16* q_bf16, global u16* out_bf16, u32 in_dim, u32 out_dim, u32 q_head_dim, if (IS_VAL == 0) u32 use_table, if (IS_VAL == 0) u32 rounded_terms, if (IS_VAL == 0) f32 log2_theta, if (IS_VAL == 1) u32 gate_off, if (IS_VAL == 1) u32 has_gate) {
-    shared u32 in_tile[(IS_VAL == 1) ? 256 : 128]; shared u32 w_tile[2 * 16 * 36]; acqbulk(); reg u32 tid = tid_x(); reg u32 fo = ctaid_x() << 4; reg u32 head = ctaid_y(); reg u64 w_base = ptr_add(w_bf16, (head * out_dim + fo) * in_dim, 2);
+    shared u32 in_tile[(IS_VAL == 1) ? 256 : 128]; acqbulk(); reg u32 tid = tid_x(); reg u32 fo = ctaid_x() << 4; reg u32 head = ctaid_y(); reg u64 w_base = ptr_add(w_bf16, (head * out_dim + fo) * in_dim, 2);
     if constexpr (IS_VAL == 0) { if (ctaid_x() == 0) { glm52_kvb_rope_pair(in_bf16, ldg32_persist(positions), rope_table, out_bf16, head, tid, in_dim, out_dim, q_head_dim, use_table, rounded_terms, log2_theta); } }
     reg u32 in_str = (IS_VAL == 1) ? in_dim : q_head_dim; reg u32 vecs = in_dim >> 3; for (reg u32 i = tid; i < vecs; i += 32) { sts128(in_tile, i << 2, ldg128_persist(ptr_add(ptr_add(in_bf16, head, in_str << 1), i, 16))); } barrier();
-    glm52_kvb_b1_issue(w_tile, 0, 0, in_dim, w_base, tid); reg f32 tot = 0.0f; reg u32 st = 0;
-    for (reg u32 k0 = 0; k0 < in_dim; k0 += 64) {
-        reg u32 hn = (k0 + 64 < in_dim) ? 1 : 0; if (hn != 0) { glm52_kvb_b1_issue(w_tile, st ^ 1, k0 + 64, in_dim, w_base, tid); depbar_le(1); } else { depbar_le(0); } barrier();
-        if (tid < 16) { unroll (kk = 0..8) { bf16_dot8_seq_acc(tot, lds128(in_tile, (k0 >> 1) + (kk << 2)), lds128(w_tile, (st * 16 + tid) * 36 + (kk << 2))); } } st = st ^ 1; if (hn != 0) { barrier(); } }
     if (tid < 16) {
+        reg u64 w_row = ptr_add(w_base, tid, in_dim << 1); reg f32 tot = 0.0f;
+        if ((w_row[0] & 31) == 0 && (vecs & 1) == 0) {
+            reg u32 vecs2 = vecs >> 1;
+            pipeline(4) for (reg u32 k2 = 0; k2 < vecs2; k2 += 1) { reg u32x8 wv = ldg256_stream(ptr_add(w_row, k2, 32)); bf16_dot8_seq_acc(tot, lds128(in_tile, k2 << 3), pack_u32x4(wv[0], wv[1], wv[2], wv[3])); bf16_dot8_seq_acc(tot, lds128(in_tile, (k2 << 3) + 4), pack_u32x4(wv[4], wv[5], wv[6], wv[7])); }
+        } else { pipeline(4) for (reg u32 kk = 0; kk < vecs; kk += 1) { reg u32x4 wv = ldg128_stream(ptr_add(w_row, kk, 16)); bf16_dot8_seq_acc(tot, lds128(in_tile, kk << 2), wv); } }
         if constexpr (IS_VAL == 0) { glm52_kvb_store_elem(0, in_bf16, out_bf16, head, out_dim, q_head_dim, fo, tid, 0, 0, tot); }
         else { glm52_kvb_store_elem(1, q_bf16, out_bf16, head, out_dim, q_head_dim, fo, tid, gate_off, has_gate, tot); } }
     preexit();

@@ -466,7 +466,13 @@ SparkStatus SparkNvrmSystemAllocate(SparkNvrmGpu *gpu, uint64_t bytes, uint64_t 
 	}
 	for (step = 0u; step < 3u; step++) {
 		const uint64_t sz = fallbacks[step];
-		const SparkStatus status = gpu->integrated != 0u && sz == SPARK_NVRM_HUGE_PAGE_BYTES && SparkNvrmHugePagesAvailable(bytes) == 0u ? SPARK_STATUS_CAPACITY_EXCEEDED :
+		uint32_t no_huge = gpu->integrated != 0u && sz == SPARK_NVRM_HUGE_PAGE_BYTES && SparkNvrmHugePagesAvailable(bytes) == 0u;
+		if ( no_huge != 0u ) {
+			const uint64_t need = (bytes + SPARK_NVRM_HUGE_PAGE_BYTES - 1u) / SPARK_NVRM_HUGE_PAGE_BYTES;
+			(void)SparkNvrmHugePagesPull(need > 256u ? need : 256u);
+			no_huge = SparkNvrmHugePagesAvailable(bytes) == 0u;
+		}
+		const SparkStatus status = no_huge != 0u ? SPARK_STATUS_CAPACITY_EXCEEDED :
 			GpuSystemAllocatePage(gpu,bytes,sz,step > 0u && sz == SPARK_NVRM_PAGE_BYTES ? 1u : 0u,kind,handle,owner);
 		if ( status == SPARK_STATUS_OK ) return(SPARK_STATUS_OK);
 		if ( status != SPARK_STATUS_CAPACITY_EXCEEDED || sz == SPARK_NVRM_PAGE_BYTES ) SPARK_FAIL(status);
