@@ -2609,6 +2609,95 @@ static void TestMidBlockCowMultiPageRestore(void)
 	printf("mid-block CoW multi-page restore: evicted sub-block prefix spanning two mutable pages restores cleanly without false CoW validation failure: ok\n");
 }
 
+static void TestRecurrentRestoreSurvivesAbortAndActiveTrim(void)
+{
+	SparkStageKvConfiguration configuration;
+	const uint64_t lane_bytes = 1024u * 1024u;
+	const uint32_t warm = SPARK_STAGE_KV_STATE_STORE_WARM_SLOTS;
+	const uint32_t lanes = warm + 2u;
+	uint8_t *lanes_data;
+	uint32_t slot,attempt;
+	uint64_t jobs;
+	TestStep step,reader,probe,other;
+	TestFinished finished;
+	SparkStatus status;
+	SparkDeviceQueue *queue = 0;
+	lanes_data = (uint8_t *)calloc((size_t)lanes,(size_t)lane_bytes);
+	assert(lanes_data != 0);
+	assert(SparkDeviceQueueCreate(&queue,"kvtest abort restore") == SPARK_STATUS_OK);
+	MakeDirectories();
+	ConfigureRecurrent(&configuration);
+	configuration.resident_sequence_capacity = lanes;
+	configuration.logical_page_count = lanes * (TEST_POSITIONS / TEST_BLOCK) * 4u;
+	configuration.physical_page_count = lanes * (TEST_POSITIONS / TEST_BLOCK) * 2u;
+	configuration.backing_maximum_bytes = (uint64_t)(configuration.logical_page_count + 2u) * TEST_PAGE_BYTES;
+	configuration.recurrent.lane_bytes = lane_bytes;
+	configuration.recurrent.copy = TestLargeRecurrentCopy;
+	configuration.recurrent.context = lanes_data;
+	configuration.recurrent.memory_bytes = (uint64_t)(2u * lanes + 2u) * lane_bytes;
+	assert(OpenWith(&configuration) == SPARK_STATUS_OK);
+	memset(&finished,0,sizeof(finished));
+	memset(lanes_data,0x5au,(size_t)lane_bytes);
+	StepInit(&step,900u,0u,0u,4u);
+	StepPublish(&step,4u,0xa1u);
+	StepStart(&step);
+	assert(SparkStageKvBindingRecurrentCapture(&BINDING,&step.slot,1u,queue) == SPARK_STATUS_OK);
+	assert(StepFinish(&step,SPARK_STATUS_OK,&finished) == SPARK_STATUS_OK);
+	assert(SparkStageKvBindingQuiesce(&BINDING,1000000000ull) == SPARK_STATUS_OK && finished.status == SPARK_STATUS_OK);
+	ReleaseSequence(900u,0u);
+	StepInit(&reader,901u,1u,4u,5u);
+	StepPrefix(&reader,4u,0xa1u);
+	assert(StepAdmit(&reader,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_PREPARE) == SPARK_STATUS_OK);
+	assert(StepAdmit(&reader,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_ABORT) == SPARK_STATUS_OK);
+	WaitSavesIdle();
+	for (slot=0u; slot<warm; slot++)
+	{
+		memset(&finished,0,sizeof(finished));
+		memset(lanes_data + (size_t)slot * (size_t)lane_bytes,(int)(0x20u + slot),(size_t)lane_bytes);
+		StepInit(&step,910u + slot,slot,0u,4u);
+		StepPublish(&step,4u,(uint8_t)(0xb0u + slot));
+		StepStart(&step);
+		assert(SparkStageKvBindingRecurrentCapture(&BINDING,&step.slot,1u,queue) == SPARK_STATUS_OK);
+		assert(StepFinish(&step,SPARK_STATUS_OK,&finished) == SPARK_STATUS_OK);
+		assert(SparkStageKvBindingQuiesce(&BINDING,1000000000ull) == SPARK_STATUS_OK && finished.status == SPARK_STATUS_OK);
+		ReleaseSequence(910u + slot,slot);
+	}
+	StepInit(&probe,950u,0u,4u,5u);
+	StepPrefix(&probe,4u,0xa1u);
+	assert(SparkKvPageCachePrefixReady(&BINDING.page_cache,&probe.lane.prefix_identity,4u) == 0u);
+	status = SPARK_STATUS_PENDING;
+	for (attempt=0u; attempt<1000u && status == SPARK_STATUS_PENDING; attempt++)
+	{
+		status = StepAdmit(&probe,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_PREPARE);
+		if ( status == SPARK_STATUS_PENDING )
+			SleepMs(1u);
+	}
+	assert(status == SPARK_STATUS_OK);
+	jobs = BINDING.restore_jobs;
+	assert(StepAdmit(&probe,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_ABORT) == SPARK_STATUS_OK);
+	assert(SparkKvPageCachePrefixReady(&BINDING.page_cache,&probe.lane.prefix_identity,4u) == 1u);
+	assert(StepAdmit(&probe,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_PREPARE) == SPARK_STATUS_OK);
+	assert(BINDING.restore_jobs == jobs);
+	assert(StepAdmit(&probe,SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_ABORT) == SPARK_STATUS_OK);
+	StepInit(&other,960u,1u,4u,5u);
+	StepPrefix(&other,4u,0xc2u);
+	SetRestoreSlot(0u,&other.lane,SPARK_STAGE_KV_RESTORE_RUNNING);
+	memset(&finished,0,sizeof(finished));
+	StepInit(&step,961u,2u,0u,4u);
+	StepPublish(&step,4u,0xc3u);
+	StepStart(&step);
+	assert(SparkStageKvBindingRecurrentCapture(&BINDING,&step.slot,1u,queue) == SPARK_STATUS_OK);
+	assert(StepFinish(&step,SPARK_STATUS_OK,&finished) == SPARK_STATUS_OK);
+	assert(SparkStageKvBindingQuiesce(&BINDING,1000000000ull) == SPARK_STATUS_OK && finished.status == SPARK_STATUS_OK);
+	ReleaseSequence(961u,2u);
+	assert(SparkKvPageCachePrefixReady(&BINDING.page_cache,&probe.lane.prefix_identity,4u) == 1u);
+	SetRestoreSlot(0u,&other.lane,SPARK_STAGE_KV_RESTORE_FREE);
+	Close();
+	SparkDeviceQueueDestroy(queue);
+	free(lanes_data);
+	printf("recurrent restore survives abort and active trim: CACHE_ABORT and active restore slots never demote just-restored states into a status=18 livelock: ok\n");
+}
+
 static void RunScenarios(void)
 {
 	if ( POOL_SOURCE == SPARK_STAGE_KV_POOL_SOURCE_WEIGHTD )
@@ -2654,6 +2743,7 @@ static void RunScenarios(void)
 	TestRecurrentStagedBounceAndStateTrim();
 	TestRecurrentWarmBatchReuseAndFastMiss();
 	TestMidBlockCowMultiPageRestore();
+	TestRecurrentRestoreSurvivesAbortAndActiveTrim();
 	TestReleaseAfterFailedRun();
 }
 

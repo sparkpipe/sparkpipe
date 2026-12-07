@@ -1847,16 +1847,15 @@ SparkStatus SparkStageKvBindingAdmit(SparkStageKvBinding *binding,const SparkMod
 		status = SparkKvLaneTransactionsAdmit(&binding->transactions,request);
 	if ( status == SPARK_STATUS_OK && binding->recurrent.lane_bytes != 0u )
 		status = SparkStageKvBindingRecurrentAdmit(binding,request,&held);
-	if ( status == SPARK_STATUS_OK )
-		binding->control_generation = request->control_generation;
-	if ( status == SPARK_STATUS_OK && (request->frame_flags & SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_RELEASE) != 0u )
+	if ( status == SPARK_STATUS_OK ) binding->control_generation = request->control_generation;
+	if ( status == SPARK_STATUS_OK && (request->frame_flags & SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_RELEASE) != 0u ) {
 		for (lane=0u; lane<request->cache_lane_count; lane++)
 			atomic_store_explicit(&binding->lane_bound[request->cache_lanes[lane].resident_sequence_slot],0u,memory_order_release);
-	if ( status == SPARK_STATUS_OK && ((request->frame_flags & SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_RELEASE) != 0u ||
-		request->admission_flags == SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_ABORT) ) {
+		SparkStageKvTrimStateStoreLocked(binding,SparkStageKvStateStoreKeepLimit(binding));
+	}
+	if ( status == SPARK_STATUS_OK && ((request->frame_flags & SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_RELEASE) != 0u || request->admission_flags == SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_ABORT) ) {
 		doomed_count = SparkStageKvTrimLaneStatesLocked(binding,SPARK_STAGE_KV_LANE_STATE_WARM_SLOTS,doomed,SPARK_STAGE_KV_RESTORE_SLOTS);
 		doomed_count += SparkStageKvTrimStagedBounceLocked(binding,0u,doomed + doomed_count,SPARK_STAGE_KV_STAGED_BOUNCE_SLOTS);
-		SparkStageKvTrimStateStoreLocked(binding,SparkStageKvStateStoreKeepLimit(binding));
 	}
 	SparkStageKvBindingWakeSaver(binding);
 	SparkStageKvBindingUnlock(binding,SPARK_STAGE_KV_LOCK_SITE_ADMIT,held);
@@ -2154,13 +2153,14 @@ static uint32_t SparkStageKvActiveBoundCount(const SparkStageKvBinding *binding)
 
 static uint32_t SparkStageKvStateStoreKeepLimit(const SparkStageKvBinding *binding)
 {
-	return(SparkStageKvActiveBoundCount(binding) > SPARK_STAGE_KV_STATE_BURST_ACTIVE_LANES ?
-		SPARK_STAGE_KV_LANE_STATE_WARM_SLOTS : SPARK_STAGE_KV_STATE_STORE_WARM_SLOTS);
+	return(SparkStageKvActiveBoundCount(binding) > SPARK_STAGE_KV_STATE_BURST_ACTIVE_LANES ? SPARK_STAGE_KV_LANE_STATE_WARM_SLOTS : SPARK_STAGE_KV_STATE_STORE_WARM_SLOTS);
 }
 
 static void SparkStageKvTrimStateStoreLocked(SparkStageKvBinding *binding,uint32_t keep_limit)
 {
+	uint32_t index;
 	if ( binding->recurrent.lane_bytes < SPARK_STAGE_KV_STATE_TRIM_MIN_BYTES ) return;
+	for (index=0u; index<SPARK_STAGE_KV_RESTORE_SLOTS; index++) if ( binding->restores[index].state != SPARK_STAGE_KV_RESTORE_FREE ) return;
 	while ( binding->state_store.backing_page_count > keep_limit )
 		if ( SparkKvPageCacheDemoteState(&binding->page_cache,0,0u) != SPARK_STATUS_OK ) break;
 }
