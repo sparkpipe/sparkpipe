@@ -174,6 +174,7 @@ static inline SparkStatus E55RunVha(E55State *s, const E55Layer *L, uint16_t *o_
 {
 	const CudaStageState *base = E55BaseC(s);
 	const uint32_t deg = base->tp_degree, units_per_row = 2u * E55_VHA_RANK * head_dim / E55_HIDDEN;
+	if ( mode == 1u && step->positions == 0 ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t first = 0u; first < rows; first += E55_SELECT_CHUNK )
 	{
 		const uint32_t chunk = rows - first < E55_SELECT_CHUNK ? rows - first : E55_SELECT_CHUNK;
@@ -418,6 +419,8 @@ static inline SparkStatus E55StepBegin(void *model, const SparkStageRunnerStep *
 	E55Frame *f = (E55Frame *)frame_void;
 	const CudaStageState *base = E55BaseC(s);
 	SparkGpuStream stream = (SparkGpuStream)queue;
+	if ( !s || !step || !step->hidden_bf16 || !step->positions || !step->sequence_of_row || !step->context_length )
+		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( step->tree != 0u ) SPARK_FAIL(SPARK_STATUS_UNSUPPORTED);
 	if ( step->rows == 0u || step->rows > base->max_rows || step->sequences == 0u || step->sequences > base->slots )
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
@@ -484,7 +487,7 @@ static inline SparkStatus E55KeepRows(void *model, const SparkStageRunnerStep *s
 	E55State *s = (E55State *)model;
 	const CudaStageState *base = E55BaseC(s);
 	SparkGpuStream stream = (SparkGpuStream)stream_void;
-	if ( !s || !step || !kept || step->commit != 0u || step->tree != 0u || step->rows == 0u || step->rows > E55_VERIFY_ROWS || step->sequences == 0u || step->sequences > base->slots )
+	if ( !s || !step || !kept || !step->positions || !step->sequence_of_row || step->commit != 0u || step->tree != 0u || step->rows == 0u || step->rows > E55_VERIFY_ROWS || step->sequences == 0u || step->sequences > base->slots )
 		SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	for ( uint32_t i = 0u; i < E55_LAYERS; ++i )
 	{

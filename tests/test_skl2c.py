@@ -7151,7 +7151,165 @@ kernel[32, 32] k_w9_peepholes(global u32* out, u32 x, u32 y) {
         subprocess.run([str(probe_bin), str(tdp)], cwd=str(ROOT), check=True)
 
 
+def test_wave10_sass_peepholes_hy4_ernie55_and_2505_regressions():
+    src = """
+kernel[32, 32] k_w10_smem_const_and_pred_mov(global u32* out, u32 x, u32 cond) {
+    shared u32 sm[32];
+    reg u32 ln = lane_id();
+    reg u32 zero_idx = (ln >> 5) << 4;
+    if (ln == 0) {
+        sts32_addr(smem_base(sm) + zero_idx + 12, x + 7u);
+    }
+    barrier();
+    reg u32 v = lds32_addr(smem_base(sm) + zero_idx + 12);
+    reg u32 z = 0u;
+    reg u32 k = 0x12345678u;
+    reg u32 r0 = x;
+    reg u32 r1 = x;
+    if (cond != 0u) {
+        r0 = z;
+        r1 = k;
+    }
+    stg32(ptr_add(out, ln, 4), v + r0 + r1);
+}
+"""
+    secs, _ = compile_src(src)
+    by_nm = {nm: ins for nm, ins in secs}
+    ins_k = by_nm[".text.k_w10_smem_const_and_pred_mov"]
+    lds_ops = [(lo, hi) for lo, hi in ins_k if (lo & 0xFFFF) == 0x7984]
+    assert len(lds_ops) == 1 and ((lds_ops[0][0] >> 24) & 0xFF) == 0xFF and ((lds_ops[0][0] >> 40) & 0xFFFFFF) == 12, (
+        f"LDS with kz-folded zero_idx must fold into [RZ+12], got {[(hex(lo), hex(hi)) for lo, hi in lds_ops]}"
+    )
+    pred_mov_r = [(lo, hi) for lo, hi in ins_k if (lo & 0xFFF) == 0x202 and ((lo >> 12) & 0x7) != 7]
+    assert all(((lo >> 32) & 0xFF) == 0xFF for lo, _ in pred_mov_r), (
+        f"predicated MOV_R from 0 must use RZ directly, got {[(hex(lo), hex(hi)) for lo, hi in pred_mov_r]}"
+    )
+    for cond_v in (0, 1):
+        gk = bytearray(256)
+        cbk = bytearray(0x400)
+        struct.pack_into("<QII", cbk, 0x380, 0, 100, cond_v)
+        smem = bytearray(256)
+        for ln in range(32):
+            sim_sm121_lane(ins_k, ln, cbk, gk, smem=smem)
+        exp_v = 107 + (0 + 0x12345678 if cond_v else 200)
+        assert struct.unpack_from("<I", gk, 0)[0] == (exp_v & 0xFFFFFFFF)
+
+    skinny_txt = (ROOT / "inference" / "kernels" / "skinny.h").read_text(encoding="utf-8")
+    assert "LmSkinnyFrameShape" not in skinny_txt and "LmSkinnyLaunchRows" not in skinny_txt
+
+    from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
+    ensure_skl2_embedded([
+        *DEFAULT_SKL2_HEADERS,
+        "build/skl2_hy4_embedded.h",
+        "build/skl2_ernie55_embedded.h",
+        "build/skl2_gigachat4_embedded.h",
+        "build/skl2_keye_vl_embedded.h",
+    ])
+    for tgt in ("build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a"):
+        if not (ROOT / tgt).is_file():
+            subprocess.run(["make", "-j4", tgt], cwd=str(ROOT), check=True)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-wave10-") as td:
+        tdp = pathlib.Path(td).resolve()
+        probe_c = tdp / "probe_w10.c"
+        probe_bin = tdp / "probe_w10"
+        probe_c.write_text(
+            "#include <assert.h>\n"
+            "#include <string.h>\n"
+            '#include "inference/kernels/skinny.h"\n'
+            '#include "model-families/hy4/source/hy4_stage.h"\n'
+            '#include "model-families/ernie55/source/ernie55_stage.h"\n'
+            '#include "model-families/gigachat4/source/gigachat4_stage.h"\n'
+            '#include "model-families/keye_vl/source/keye_vl_stage.h"\n'
+            '#include "sparkpipe/spark_stage_serving_adapter.h"\n'
+            "static const SparkStageServingModel *g_w10_srv;\n"
+            "static const SparkModelServingAdapterInterface *CapW10Iface(const SparkStageServingModel *m) { g_w10_srv = m; return 0; }\n"
+            "#define SparkStageServingAdapterInterface CapW10Iface\n"
+            "#define SparkModelServingAdapterGetInterface GetHy4FlashIface\n"
+            '#define HY4_TP16_CONTRACT_SHA256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n'
+            "#define HY4_FLASH 1\n"
+            '#include "modules/hy4_tp16_resident_decode_stage/source/spark_hy4_tp16_stage_serving.c"\n'
+            "#undef HY4_FLASH\n"
+            "#undef SPARK_HY4_TP16_ADAPTER_ID\n"
+            "#undef SPARK_HY4_TP16_MODEL_ID\n"
+            "#undef SPARK_HY4_TP16_MODEL_REVISION\n"
+            "#undef SPARK_HY4_TP16_PROGRAM\n"
+            "#undef SPARK_HY4_TP16_MODULE_TAG\n"
+            "#undef SPARK_HY4_TP16_CODEC\n"
+            "#undef SPARK_HY4_SERVING_HIDDEN\n"
+            "#undef SPARK_HY4_SERVING_LAYERS\n"
+            "#undef SPARK_HY4_SERVING_INDEX_LAYERS\n"
+            "#undef SPARK_HY4_SERVING_TREE_GRAIN\n"
+            "#undef SparkModelServingAdapterGetInterface\n"
+            "#define SparkModelServingAdapterGetInterface GetHy4BaseIface\n"
+            "#define Hy4Tp16ServingCollectiveSequences Hy4BaseCollectiveSequences\n"
+            "#define Hy4Tp16ServingKvLayout Hy4BaseKvLayout\n"
+            "#define Hy4Tp16StageServing Hy4BaseStageServing\n"
+            '#include "modules/hy4_tp16_resident_decode_stage/source/spark_hy4_tp16_stage_serving.c"\n'
+            "int main(void) {\n"
+            "    (void)GetHy4FlashIface();\n"
+            "    assert(g_w10_srv->collective_sequences(2048u, 16u) == 6998u);\n"
+            "    assert(g_w10_srv->collective_sequences(256u, 16u) == 875u);\n"
+            "    assert(g_w10_srv->collective_sequences(512u, 16u) == 1750u);\n"
+            "    (void)GetHy4BaseIface();\n"
+            "    assert(g_w10_srv->collective_sequences(2048u, 16u) == 4097u);\n"
+            "    assert(g_w10_srv->collective_sequences(2048u, 8u) == 4267u);\n"
+            "\n"
+            "    SparkTpDeviceCollectiveConfig coll; memset(&coll, 0, sizeof(coll)); coll.max_active_sequence_count = 4096u;\n"
+            "    SparkStageRunnerConfiguration conf; memset(&conf, 0, sizeof(conf));\n"
+            "    conf.kv_pages_per_sequence = 16u; conf.device_collective = &coll;\n"
+            "    const HyConfig hcfg = { .page_slots = 64u };\n"
+            "    const SparkGpuStageSpec hspec = { .cfg = &hcfg };\n"
+            "    HyState hs; memset(&hs, 0, sizeof(hs)); hs.pack.base.spec = &hspec;\n"
+            "    assert(HyPrepare(&hs, &conf) == SPARK_STATUS_OK && hs.collective_capacity == 4096u);\n"
+            "    Gc4State gs; memset(&gs, 0, sizeof(gs));\n"
+            "    assert(Gc4Prepare(&gs, &conf) == SPARK_STATUS_OK && gs.collective_capacity == 4096u);\n"
+            "    KeyeState ks; memset(&ks, 0, sizeof(ks));\n"
+            "    assert(KeyePrepare(&ks, &conf) == SPARK_STATUS_OK && ks.collective_capacity == 4096u);\n"
+            "\n"
+            "    E55State e5; memset(&e5, 0, sizeof(e5)); e5.pack.base.max_rows = 16u; e5.pack.base.slots = 4u; e5.pack.base.tp_degree = 1u;\n"
+            "    E55Layer el; memset(&el, 0, sizeof(el));\n"
+            "    E55Frame ef; memset(&ef, 0, sizeof(ef));\n"
+            "    uint16_t hid[16]; uint32_t seq[2] = {0u, 0u}, ctx[2] = {4u, 4u}, kept[2] = {1u, 1u};\n"
+            "    SparkStageRunnerStep st; memset(&st, 0, sizeof(st));\n"
+            "    st.rows = 2u; st.sequences = 1u; st.hidden_bf16 = hid; st.sequence_of_row = seq; st.context_length = ctx; st.positions = 0;\n"
+            "    assert(E55StepBegin(&e5, &st, &ef, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    assert(E55KeepRows(&e5, &st, kept, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    assert(E55RunVha(&e5, &el, hid, 2u, E55_HCA_DIM, E55_HCA_NOPE, 1u, &st, 0) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+                "-DLM_GPU_LAUNCH_ACTIVE", "-DSPARKPIPE_SKL2_HOST_LAUNCH",
+                f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'build'}",
+                f"-I{ROOT / 'tests' / 'cuda_stub'}", f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+                f"-I{ROOT / 'model-families' / 'hy4' / 'include'}", f"-I{ROOT / 'model-families' / 'ernie55' / 'include'}",
+                f"-I{ROOT / 'model-families' / 'gigachat4' / 'include'}", f"-I{ROOT / 'model-families' / 'keye_vl' / 'include'}",
+                f"-I{ROOT / 'modules' / 'hy4_tp16_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'modules' / 'ernie55_tp16_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'modules' / 'gigachat4_tp16_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'modules' / 'keye_vl_tp16_resident_decode_stage' / 'include'}",
+                str(probe_c),
+                str(ROOT / "runtime" / "device" / "device.c"),
+                str(ROOT / "runtime" / "device" / "program.c"),
+                str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+                str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+                str(ROOT / "build" / "libsparkpipe_model_common.a"),
+                str(ROOT / "build" / "libsparkpipe_runtime.a"),
+                str(ROOT / "build" / "libsparkpipe_core.a"),
+                "-ldl", "-lm", "-o", str(probe_bin),
+            ],
+            cwd=str(ROOT), check=True,
+        )
+        subprocess.run([str(probe_bin)], cwd=str(ROOT), check=True)
+
+
 def main():
+    test_wave10_sass_peepholes_hy4_ernie55_and_2505_regressions()
     test_wave9_sass_speed_ernie55_serving_and_stage_regressions()
     test_wave8_sass_dedup_prmt_shf_and_issue_regressions()
     test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_regressions = test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_window_regressions

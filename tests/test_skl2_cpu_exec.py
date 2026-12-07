@@ -663,6 +663,7 @@ def main():
     checked += _test_wave7_long_context_u64_strides()
     checked += _test_wave8_tp_sum_ranks_and_1m_prefill_strides()
     checked += _test_wave9_sentinel_bounds_64bit_strides_ink2_and_muse()
+    checked += _test_wave10_ernie55_glm52_gc4_hy4_64bit_and_sentinels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -1472,6 +1473,97 @@ def _test_wave9_sentinel_bounds_64bit_strides_ink2_and_muse():
     assert all(math.isfinite(v) for v in iout_f) and max(abs(v) for v in iout_f[:128]) > 0.1
     print("  PASS wave9 sentinel 0xFFFFFFFF guards, >4GiB 64-bit strides, Inkling2 KV tile zeroing, and MuseSpark tail/tap CPU-exec")
     return 8
+
+
+def _test_wave10_ernie55_glm52_gc4_hy4_64bit_and_sentinels():
+    import mmap
+    _, w10fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/ernie55.skl2", ["e55_vha_v_post_256", "e55_hca_woa_gate_256", "e55_hca_q_kv_rope_256", "e55_sub_clamp_u32_256"]),
+        ("skl2/kernels/norm_rope.skl2", ["glm52_projection_norm_256", "hy4_flash_extract_rope_32"]),
+        ("skl2/kernels/gigachat4.skl2", ["gc4_prefill_extract_rope_32"]),
+    ])
+
+    sc_in, sc_in_p = make_u32_buf([10, 600, 0xFFFFFFFF])
+    sc_out, sc_out_p = make_u32_buf([777, 777, 777])
+    w10fns["e55_sub_clamp_u32_256"](1, 1, 1, 0, sc_in_p, sc_out_p, 3, 512)
+    assert list(sc_out) == [0, 88, 0xFFFFFFFF], f"e55_sub_clamp_u32_256 corrupted sentinel: {list(sc_out)}"
+
+    o_b, o_p = make_bf16_buf([1.0] * (2 * 8))
+    vl_b, vl_p = make_bf16_buf([0.5, 0.0])
+    zf_b, zf_p = make_f32_buf([2.0] * 8 + [0.0] * 8 + [4.0] * 8 + [0.0] * 8)
+    gt_b, gt_p = make_bf16_buf([0.0] * (2 * 8))
+    if_b, if_p = make_f32_buf([0.5, 0.25])
+    w10fns["e55_vha_v_post_256"](1, 2, 1, 0, o_p, vl_p, zf_p, gt_p, if_p, 0, 2, 1, 8, 2, 4, 1, 1)
+    assert_close("e55_vha_null_positions", read_bf16_buf(o_b), [2.0] * 8 + [3.0] * 8, atol=2e-2, rtol=2e-2)
+
+    o2_b, o2_p = make_bf16_buf([1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0] * 2)
+    vp_b, vp_p = make_u32_buf([2, 0xFFFFFFFF])
+    w10fns["e55_vha_v_post_256"](1, 2, 1, 0, o2_p, vl_p, zf_p, gt_p, if_p, vp_p, 2, 1, 8, 2, 4, 1, 1)
+    o2_f = read_bf16_buf(o2_b)
+    assert abs(o2_f[4] - (2.0 * math.cos(-1.0) - 1.0 * math.sin(-1.0))) < 0.05 and abs(o2_f[5] - (1.0 * math.cos(-1.0) + 2.0 * math.sin(-1.0))) < 0.05
+    assert_close("e55_vha_sentinel_row1", o2_f[8:], [3.0, 2.0, 3.0, 2.0, 3.0, 2.0, 3.0, 2.0], atol=2e-2, rtol=2e-2)
+
+    eq_b, eq_p = make_bf16_buf([1.0, 0.0] * 8)
+    ek_b, ek_p = make_bf16_buf([1.0, 0.0] * 8)
+    w10fns["e55_hca_q_kv_rope_256"](2, 1, 1, 0, eq_p, ek_p, if_p, vp_p, 2, 1, 8, 4)
+    eq_f = read_bf16_buf(eq_b)
+    assert abs(eq_f[4] - math.cos(1.0)) < 0.03 and eq_f[12] == 1.0 and eq_f[13] == 0.0
+
+    gq_b, gq_p = make_bf16_buf(([1.0, 0.0] * 32) * 2)
+    go_b, go_p = make_bf16_buf([-9.0] * (2 * 64))
+    gif_b, gif_p = make_f32_buf([0.25] * 32)
+    w10fns["gc4_prefill_extract_rope_32"](2, 1, 1, 0, gq_p, go_p, vp_p, gif_p, 2, 1, 64, 0, 64, 0)
+    go_f = read_bf16_buf(go_b)
+    assert abs(go_f[0] - math.cos(0.5)) < 0.03 and go_f[64] == 1.0 and go_f[65] == 0.0
+
+    hq_b, hq_p = make_bf16_buf(([1.0, 0.0] * 32) * 2)
+    ho_b, ho_p = make_bf16_buf([-9.0] * (2 * 64))
+    w10fns["hy4_flash_extract_rope_32"](2, 1, 1, 0, hq_p, ho_p, vp_p, 2, 1, 64, 0, 64, 0, math.log2(10000.0))
+    ho_f = read_bf16_buf(ho_b)
+    assert abs(ho_f[0] - math.cos(2.0)) < 0.03 and ho_f[64] == 1.0 and ho_f[65] == 0.0
+
+    mflags = mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS | getattr(mmap, "MAP_NORESERVE", 0)
+    olora = 1 << 28
+    off_r0 = 16 * olora * 2
+    off_r1 = 17 * olora * 2
+    assert (16 * olora) == (1 << 32)
+    mm_w = mmap.mmap(-1, off_r1 + 256, flags=mflags)
+    try:
+        wp = ctypes.addressof(ctypes.c_char.from_buffer(mm_w))
+        mm_w[0:8] = struct.pack("<4H", *[f32_to_bf16_u16(99.0)] * 4)
+        mm_w[off_r0:off_r0 + 8] = struct.pack("<4H", *[f32_to_bf16_u16(1.5)] * 4)
+        mm_w[off_r1:off_r1 + 8] = struct.pack("<4H", *[f32_to_bf16_u16(2.5)] * 4)
+        wg_b, wg_p = make_bf16_buf([0.0] * 4)
+        wo_b, wo_p = make_bf16_buf([0.0] * 4)
+        w10fns["e55_hca_woa_gate_256"](1, 1, 1, 0, wp, wg_p, wo_p, 1, 16, 4, olora)
+        assert_close("e55_hca_woa_gate_gt4gib_preshift", read_bf16_buf(wo_b), [2.0] * 4, atol=3e-2, rtol=3e-2)
+    finally:
+        mm_w.close()
+
+    gwidth = 1 << 28
+    off_rk8 = (8 * 2) * gwidth * 2
+    assert (8 * 2 * gwidth) == (1 << 32)
+    mm_g = mmap.mmap(-1, (16 * 2) * gwidth * 2 + 256, flags=mflags)
+    try:
+        gp = ctypes.addressof(ctypes.c_char.from_buffer(mm_g))
+        mm_g[0:16] = struct.pack("<8H", *[f32_to_bf16_u16(50.0)] * 8)
+        for rk in range(1, 16):
+            off_rk = (rk * 2) * gwidth * 2
+            val = 4.0 if rk == 8 else 1.0
+            mm_g[off_rk:off_rk + 16] = struct.pack("<8H", *[f32_to_bf16_u16(val)] * 8)
+        gn_b, gn_p = make_bf16_buf([1.0] * 128)
+        gp_b, gp_p = make_u32_buf([0, 0])
+        go2_b, go2_p = make_bf16_buf([0.0] * (2 * 128))
+        gs_b, gs_p = make_bf16_buf([0.0] * (2 * 128))
+        dummy_sh = (ctypes.c_ubyte * 56)()
+        w10fns["glm52_projection_norm_256"](2, 1, 1, 0, gp, gn_p, gn_p, gp_p, go2_p, gs_p, 2, 16, gwidth, 128, 128, 128, 128, 1.0, 1e-6, 0, 0, ctypes.byref(dummy_sh), gp_p, gp_p, 0, 64, 0)
+        go2_f = read_bf16_buf(go2_b)
+        assert go2_f[64] < 0.5 and abs(go2_f[64] / go2_f[8] - 4.0) < 0.15, f"glm52_projection_norm_256 wrapped rk=8: rk8={go2_f[64]}, rk1={go2_f[8]}"
+    finally:
+        mm_g.close()
+
+    print("  PASS wave10 ERNIE 5.5 VHA null/sentinel, >4GiB pre-shift rank offsets, and GC4/HY4 RoPE CPU-exec")
+    return 7
 
 
 if __name__ == "__main__":

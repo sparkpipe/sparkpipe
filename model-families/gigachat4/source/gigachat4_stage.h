@@ -89,7 +89,7 @@ typedef struct Gc4State
 {
 	CudaStagePackStateC pack;
 	uint32_t is_fp8, local_heads, local_experts, expert_first, dense_rows, shared_rows;
-	uint32_t gdn_heads, gdn_qk, gdn_v, gdn_channels, context_capacity, local_capacity, bitmap_words, indexing_units_max;
+	uint32_t gdn_heads, gdn_qk, gdn_v, gdn_channels, context_capacity, local_capacity, bitmap_words, indexing_units_max, collective_capacity;
 	uint64_t gdn_state_bytes, gdn_window_bytes, partial_stride, tap_stride;
 	const float *inv_freq;
 	Gc4Norm final_norm;
@@ -304,8 +304,8 @@ static inline SparkStatus Gc4FullAttn(Gc4State *s, const Gc4Frame *f, const Gc4L
 	const uint64_t kv_rank_stride = (uint64_t)kv_pack_units * unit_bytes;
 	const uint32_t select_slice = (rows + degree - 1u) / degree;
 	const uint32_t idx_keep = gather_ctx != 0u ? (local_kv_keys < GC4_IDX_TOPK ? local_kv_keys : GC4_IDX_TOPK) : 0u;
-	const bool use_kv_gather = prefill && gather_ctx >= rows && kv_pack_units <= s->indexing_units_max && kv_rank_stride <= send_cap_bytes &&
-		(host_dense || (uint64_t)degree * select_slice * idx_keep * LM_INDEX_SHARD_CANDIDATE_BYTES <= send_cap_bytes);
+	const bool use_kv_gather = prefill && gather_ctx >= rows && kv_pack_units <= s->indexing_units_max && (s->collective_capacity == 0u || kv_pack_units <= s->collective_capacity) &&
+		kv_rank_stride <= send_cap_bytes && (host_dense || (uint64_t)degree * select_slice * idx_keep * LM_INDEX_SHARD_CANDIDATE_BYTES <= send_cap_bytes);
 	if ( use_kv_gather )
 	{
 		if ( run_idx )
@@ -559,6 +559,7 @@ static inline SparkStatus Gc4Prepare(void *model, const SparkStageRunnerConfigur
 	Gc4State *s = (Gc4State *)model;
 	s->is_fp8 = cfg->linear_weight_codec == SPARK_WEIGHT_CODEC_FP8_E4M3 ? 1u : 0u;
 	s->context_capacity = cfg->kv_pages_per_sequence * GC4_PAGE_SLOTS;
+	s->collective_capacity = cfg->device_collective != 0 ? cfg->device_collective->max_active_sequence_count : 0u;
 	return SPARK_STATUS_OK;
 }
 

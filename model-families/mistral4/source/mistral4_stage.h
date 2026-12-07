@@ -84,7 +84,7 @@ typedef struct M4Layer
 typedef struct M4State
 {
 	CudaStagePackStateC pack;
-	uint32_t expert_codec, dense_rows, shared_rows, expert_first, context_capacity, local_capacity, bitmap_words, indexing_units_max;
+	uint32_t expert_codec, dense_rows, shared_rows, expert_first, context_capacity, local_capacity, bitmap_words, indexing_units_max, collective_capacity;
 	uint64_t partial_stride, tap_stride;
 	const float *inv_freq;
 	M4Layer layers[M4_LAYERS];
@@ -228,8 +228,8 @@ static inline SparkStatus M4Attention(M4State *s, const M4Frame *f, const M4Laye
 	const uint64_t kv_rank_stride = (uint64_t)kv_pack_units * unit_bytes;
 	const uint32_t select_slice = (rows + degree - 1u) / degree;
 	const uint32_t idx_keep = gather_ctx != 0u ? (local_kv_keys < M4_INDEX_TOPK ? local_kv_keys : M4_INDEX_TOPK) : 0u;
-	const bool use_kv_gather = prefill && gather_ctx >= rows && kv_pack_units <= s->indexing_units_max && kv_rank_stride <= send_cap_bytes &&
-		(host_dense || (uint64_t)degree * select_slice * idx_keep * LM_INDEX_SHARD_CANDIDATE_BYTES <= send_cap_bytes);
+	const bool use_kv_gather = prefill && gather_ctx >= rows && kv_pack_units <= s->indexing_units_max && (s->collective_capacity == 0u || kv_pack_units <= s->collective_capacity) &&
+		kv_rank_stride <= send_cap_bytes && (host_dense || (uint64_t)degree * select_slice * idx_keep * LM_INDEX_SHARD_CANDIDATE_BYTES <= send_cap_bytes);
 	if ( use_kv_gather )
 	{
 		if ( run_idx )
@@ -507,6 +507,7 @@ static inline SparkStatus M4ConfigCheck(void *model, const SparkStageRunnerConfi
 	s->shared_rows = M4_SHARED_INTER / cfg->tp_degree;
 	s->expert_first = expected_first;
 	s->context_capacity = cfg->kv_pages_per_sequence * M4_PAGE_SLOTS;
+	s->collective_capacity = cfg->device_collective != 0 ? cfg->device_collective->max_active_sequence_count : 0u;
 	return SPARK_STATUS_OK;
 }
 
