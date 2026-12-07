@@ -2,45 +2,30 @@
 
 #include <string.h>
 
-static const uint16_t SparkSpeculationFrameCandidates[] =
-{
-	1u, 2u, 3u, 5u, 7u, 11u, 15u, 23u, 31u, 47u, 63u, 95u, 127u, 191u, 255u
-};
+static const uint16_t SparkSpeculationFrameCandidates[] = { 1u, 2u, 3u, 5u, 7u, 11u, 15u, 23u, 31u, 47u, 63u, 95u, 127u, 191u, 255u };
 
-static uint32_t SparkSpeculationFrameLog2Ceil(uint32_t value)
-{
+static uint32_t SparkSpeculationFrameLog2Ceil(uint32_t value) {
 	uint32_t bits = 0u;
 	if ( value <= 1u ) return(0u);
-	value--;
-	while ( value != 0u ) {
-		bits++;
-		value >>= 1u;
-	}
+	for (value--; value != 0u; value >>= 1u) bits++;
 	return(bits);
 }
 
-uint32_t SparkSpeculationFrameClass(uint32_t match_length, uint32_t sampled)
-{
+uint32_t SparkSpeculationFrameClass(uint32_t match_length, uint32_t sampled) {
 	uint32_t match_class = match_length < 4u ? 0u : match_length < 8u ? 1u : match_length < 16u ? 2u : match_length < 32u ? 3u : match_length < 64u ? 4u : 5u;
 	return(match_class + (sampled != 0u ? SPARK_SPECULATION_FRAME_MATCH_CLASSES : 0u));
 }
 
-uint32_t SparkSpeculationFrameModelClass(uint32_t sampled)
-{
-	return(2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES + (sampled != 0u ? 1u : 0u));
-}
-float SparkSpeculationFrameReach(float previous, float path, float observed, float predicted, float prior)
-{
+uint32_t SparkSpeculationFrameModelClass(uint32_t sampled) { return(2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES + (sampled != 0u ? 1u : 0u)); }
+float SparkSpeculationFrameReach(float previous, float path, float observed, float predicted, float prior) {
 	const float reach = path * (observed + prior) / (predicted + prior);
 	return(reach < previous ? reach : previous);
 }
 
-uint32_t SparkSpeculationFrameClassIsModel(uint32_t frame_class)
-{
+uint32_t SparkSpeculationFrameClassIsModel(uint32_t frame_class) {
 	return(frame_class >= 2u * SPARK_SPECULATION_FRAME_MATCH_CLASSES && frame_class < SPARK_SPECULATION_FRAME_CLASSES ? 1u : 0u);
 }
-uint32_t SparkSpeculationFrameDepthBucket(uint32_t draft_index)
-{
+uint32_t SparkSpeculationFrameDepthBucket(uint32_t draft_index) {
 	uint32_t bucket = SparkSpeculationFrameLog2Ceil(draft_index);
 	return(bucket < SPARK_SPECULATION_FRAME_DEPTH_BUCKETS ? bucket : SPARK_SPECULATION_FRAME_DEPTH_BUCKETS - 1u);
 }
@@ -416,23 +401,14 @@ static uint32_t SparkSpeculationFrameFreeDrafts(const SparkSpeculationFrameModel
 }
 
 static void SparkSpeculationFrameProbe(const SparkSpeculationFrameModel *model, const SparkSpeculationHazard *engine_hazard, const SparkSpeculationHazard *request_hazard,
-	const SparkSpeculationFrameRequest *request, uint32_t lanes, uint32_t limit, SparkSpeculationFrameChoice *choice)
-{
+	const SparkSpeculationFrameRequest *request, uint32_t lanes, uint32_t limit, SparkSpeculationFrameChoice *choice) {
 	uint32_t drafts = SparkSpeculationFrameFreeDrafts(model,request,lanes,limit,choice->chain_token_ns);
 	float cost;
-	if ( drafts > SPARK_SPECULATION_FRAME_PROBE_DRAFTS )
-		drafts = SPARK_SPECULATION_FRAME_PROBE_DRAFTS;
+	if ( drafts > SPARK_SPECULATION_FRAME_PROBE_DRAFTS ) drafts = SPARK_SPECULATION_FRAME_PROBE_DRAFTS;
 	cost = SparkSpeculationFrameBatchCost(model,lanes,request->base_rows + drafts + 1u,request->context);
-	if ( request->cost_cap_ns != 0.0f && cost > request->cost_cap_ns ) {
-		choice->drafts = 0u;
-		choice->expected_tokens = 0.0f;
-		choice->frame_ns = 0.0f;
-		return;
-	}
-	choice->drafts = drafts;
-	choice->probe = 1u;
-	choice->expected_tokens = SparkSpeculationFrameExpected(engine_hazard,request_hazard,drafts);
-	choice->frame_ns = cost;
+	if ( request->cost_cap_ns != 0.0f && cost > request->cost_cap_ns ) { choice->drafts = 0u; choice->expected_tokens = 0.0f; choice->frame_ns = 0.0f; return; }
+	choice->drafts = drafts; choice->probe = 1u;
+	choice->expected_tokens = SparkSpeculationFrameExpected(engine_hazard,request_hazard,drafts); choice->frame_ns = cost;
 }
 
 const SparkSpeculationHazard *SparkSpeculationFrameClassHazard(const SparkSpeculationFrameModel *model, uint32_t frame_class, uint32_t inherit)
@@ -490,6 +466,8 @@ void SparkSpeculationFrameChoose(const SparkSpeculationFrameModel *model, const 
 		}
 	if ( choice->drafts == 0u && engine_hazard != &model->classes[frame_class] && model->classes[frame_class].frames == 0u )
 		SparkSpeculationFrameProbe(model,&model->classes[frame_class],request_hazard,request,lanes,feasible,choice);
+	else if ( choice->drafts == 0u && request_hazard != 0 && request_hazard->frames == 0u && (request->match_length >= 8u || engine_hazard->frames < 4u) )
+		SparkSpeculationFrameProbe(model,engine_hazard,request_hazard,request,lanes,feasible,choice);
 	else if ( choice->drafts != 0u && request_hazard != 0 && request->proven_drafts == 0u )
 		SparkSpeculationFrameProbe(model,engine_hazard,request_hazard,request,lanes,choice->drafts,choice);
 }

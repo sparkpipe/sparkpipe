@@ -700,6 +700,29 @@ static void TestColdCaptureOutlierGuard(void)
 	SparkSpeculationFrameObserveFrame(&model,12u,2048u,60220000ull);
 	SparkSpeculationFrameObserveBatchStep(&model,8u,8u,2048u,8u * 33300000ull);
 	assert(fabsf(SparkSpeculationFrameBatchCost(&model,8u,16u,2048u) - 33300000.0f * 1.5f) < 256.0f);
+	/* Fresh request with strong match (>=8) or thin engine history (<4) still gets one conservative probe */
+	memset(&model,0,sizeof(model));
+	memset(&request,0,sizeof(request));
+	SparkSpeculationFrameObserveChain(&model,8u,2048u,8u * 65400000ull);
+	SparkSpeculationFrameObserveFrame(&model,2u,2048u,88000000ull);
+	SparkSpeculationHazardObserve(&model.classes[SparkSpeculationFrameClass(2u,0u)],1u,0u,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
+	for (index=0u; index<20u; index++)
+		SparkSpeculationHazardObserve(&model.classes[SparkSpeculationFrameClass(12u,0u)],15u,0u,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
+	{
+		SparkSpeculationHazard fresh_req;
+		memset(&fresh_req,0,sizeof(fresh_req));
+		request.feasible = 16u;
+		request.context = 2048u;
+		request.match_length = 2u;
+		SparkSpeculationFrameChoose(&model,&fresh_req,&request,&choice);
+		assert(choice.drafts == 1u && choice.probe == 1u);
+		request.match_length = 12u;
+		SparkSpeculationFrameChoose(&model,&fresh_req,&request,&choice);
+		assert(choice.drafts == 1u && choice.probe == 1u);
+		SparkSpeculationHazardObserve(&fresh_req,1u,0u,SPARK_SPECULATION_FRAME_REQUEST_DECAY);
+		SparkSpeculationFrameChoose(&model,&fresh_req,&request,&choice);
+		assert(choice.drafts == 0u);
+	}
 }
 
 int main(void)

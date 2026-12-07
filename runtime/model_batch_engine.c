@@ -90,7 +90,7 @@ typedef struct SparkModelBatchRequestState {
 	uint32_t draft_count, drafts_disabled, cache_point_count, cache_points[SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS], cache_point_min_advance, model_draft_rows;
 	uint32_t draft_class, draft_match;
 	float draft_expected, draft_frame_ns, draft_path[SPARK_MODEL_RESIDENT_DRAFT_MAX_DEPTH];
-	uint32_t draft_source_end, draft_run_drafts, draft_run_source, draft_proven;
+	uint32_t draft_source_end, draft_run_drafts, draft_run_source, draft_proven, draft_rejected_source;
 	SparkSpeculationHazard draft_hazards[SPARK_SPECULATION_FRAME_CLASSES];
 	uint32_t draft_tokens[SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE], draft_tree, draft_trunk_rows;
 	uint32_t draft_parent_rows[SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE];
@@ -1012,6 +1012,7 @@ static SparkStatus SparkModelBatchAcceptTreeLane(SparkModelBatchEngine *engine, 
 		if ( kept - 1u > request->draft_proven ) request->draft_proven = kept - 1u;
 		request->draft_run_drafts = trunk_accepted == request->draft_trunk_rows && kept - 1u == trunk_accepted ? request->draft_trunk_rows : 0u;
 		request->draft_run_source = request->draft_source_end + kept;
+		if ( kept == 1u ) request->draft_rejected_source = request->draft_source_end;
 	}
 	request->draft_count = 0u; request->draft_tree = 0u;
 	return(SPARK_STATUS_OK);
@@ -1060,6 +1061,7 @@ static SparkStatus SparkModelBatchAcceptVerifiedLane(SparkModelBatchEngine *engi
 			SparkSpeculationHazardObserve(&engine->frame_model.classes[request->draft_class],draft_count,accepted,SPARK_SPECULATION_FRAME_ENGINE_DECAY);
 			SparkSpeculationHazardObserve(&request->draft_hazards[request->draft_class],draft_count,accepted,SPARK_SPECULATION_FRAME_REQUEST_DECAY);
 			if ( accepted > request->draft_proven ) request->draft_proven = accepted;
+			if ( accepted == 0u ) request->draft_rejected_source = request->draft_source_end;
 			request->draft_run_drafts = accepted == draft_count ? draft_count : 0u; request->draft_run_source = request->draft_source_end + kept;
 		}
 	}
@@ -1654,7 +1656,7 @@ SparkStatus SparkModelBatchEngineSubmit(SparkModelBatchEngine *engine, const Spa
 	state->prompt_token_count = request->prompt_token_count; state->output_token_budget = request->output_token_budget; state->request_id = request->request_id;
 	state->sequence_id = request->sequence_id; state->handle = SparkModelBatchMakeHandle(slot,state->generation); state->accepted_ns = SparkMonotonicNs();
 	memcpy(SparkModelBatchRequestTokens(engine,slot),request->prompt_token_ids,(size_t)request->prompt_token_count * sizeof(uint32_t)); state->draft_count = 0u;
-	state->draft_tree = 0u; state->draft_trunk_rows = 0u; state->draft_class = 0u; state->draft_run_drafts = 0u; state->draft_proven = 0u;
+	state->draft_tree = 0u; state->draft_trunk_rows = 0u; state->draft_class = 0u; state->draft_run_drafts = 0u; state->draft_proven = 0u; state->draft_rejected_source = UINT32_MAX;
 	state->model_rate_tokens = 0.0f; state->model_rate_ns = 0.0f; state->model_rate_frames = 0.0f; state->model_wait_ns = 0.0f; state->trace_draft_wait_ns = 0.0f;
 	state->trace_completed_ns = 0u; state->model_backoff_until = 0u; state->model_backoff_tokens = SPARK_MODEL_BATCH_MODEL_DRAFT_BACKOFF_TOKENS;
 	state->batch_model_backoff_until = 0u; state->batch_model_backoff_tokens = 0u; memset(state->draft_hazards,0,sizeof(state->draft_hazards));
@@ -2713,6 +2715,19 @@ static uint32_t SparkModelBatchLaneDraftLimit(const SparkModelBatchEngine *engin
 	return(limit);
 }
 
+static uint32_t SparkModelBatchLookupFind(const SparkModelBatchRequestState *request, const uint32_t *tokens,
+	SparkSpeculationLookupMatch *match_out, SparkSpeculationLookupMatch *ranked, uint32_t *ranked_count, uint32_t need_ranked) {
+	SparkSpeculationLookupMatch local[2], *buf = need_ranked != 0u ? ranked : local;
+	uint32_t cap = need_ranked != 0u ? SPARK_MODEL_BATCH_TREE_LOOKUP_ALTERNATES + 1u : 2u, cnt = 0u, i;
+	if ( need_ranked == 0u && request->draft_rejected_source == UINT32_MAX )
+		return(SparkSpeculationLookupIndexFind(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,match_out) == SPARK_STATUS_OK ? 1u : 0u);
+	if ( SparkSpeculationLookupIndexFindRanked(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,buf,cap,&cnt) != SPARK_STATUS_OK || cnt == 0u )
+		return(0u);
+	if ( ranked_count != 0 ) *ranked_count = cnt;
+	for (i=0u; i<cnt; i++) if ( buf[i].source_end != request->draft_rejected_source ) { *match_out = buf[i]; return(1u); }
+	return(0u);
+}
+
 static uint32_t SparkModelBatchPlanDraft(SparkModelBatchEngine *engine,
 	const SparkModelBatchPlan *shared, SparkModelBatchRequestState *request, uint32_t slot, uint32_t draft_limit) {
 	SparkSpeculationLookupMatch match,ranked[SPARK_MODEL_BATCH_TREE_LOOKUP_ALTERNATES + 1u];
@@ -2729,13 +2744,8 @@ static uint32_t SparkModelBatchPlanDraft(SparkModelBatchEngine *engine,
 		const float chain = 8.0f * SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u > plan.context ? position + 1u : plan.context);
 		if ( chain != 0.0f && (plan.cost_cap_ns == 0.0f || chain < plan.cost_cap_ns) ) plan.cost_cap_ns = chain;
 	}
-	if ( engine->tree_capable != 0u && plan.lanes == 1u && request->sampling.logprobs == 0u ) {
-		ranked_valid = 1u;
-		if ( SparkSpeculationLookupIndexFindRanked(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,
-				ranked,SPARK_MODEL_BATCH_TREE_LOOKUP_ALTERNATES + 1u,&ranked_count) == SPARK_STATUS_OK && ranked_count != 0u ) { match = ranked[0]; found = 1u;
-		}
-	} else if ( SparkSpeculationLookupIndexFind(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&match) == SPARK_STATUS_OK )
-		found = 1u;
+	ranked_valid = engine->tree_capable != 0u && plan.lanes == 1u && request->sampling.logprobs == 0u ? 1u : 0u;
+	found = SparkModelBatchLookupFind(request,tokens,&match,ranked,&ranked_count,ranked_valid);
 	if ( found == 0u && engine->draft_bridge == 0 && plan.lanes == 1u && position >= 3u &&
 		SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u) >= 50.0e6f ) { const uint32_t floor_pos = position > 4096u ? position - 4096u : 1u;
 		const uint32_t t_last = tokens[position];
@@ -2777,7 +2787,8 @@ static uint32_t SparkModelBatchPlanDraft(SparkModelBatchEngine *engine,
 		const uint32_t doubled = 2u * request->draft_run_drafts < limit ? 2u * request->draft_run_drafts : limit;
 		const float chain_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,frame.context);
 		const float doubled_ns = SparkSpeculationFrameCost(&engine->frame_model,doubled + 1u,frame.context);
-		if ( doubled < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS && (chain_ns == 0.0f || doubled_ns == 0.0f || doubled_ns <= SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO * chain_ns) )
+		const float max_ratio = request->draft_run_drafts <= 4u ? 3.2f : SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO;
+		if ( doubled < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS && (chain_ns == 0.0f || doubled_ns == 0.0f || doubled_ns <= max_ratio * chain_ns) )
 			frame.minimum = doubled;
 	}
 	frame.match_length = match.match_length; frame.sampled = request->sampling.inverse_temperature != 0.0f ? 1u : 0u; frame.cost_cap_ns = plan.cost_cap_ns;
@@ -2856,8 +2867,7 @@ static uint32_t SparkModelBatchPrefetchBatchDrafts(SparkModelBatchEngine *engine
 		if ( SparkModelBatchHasDraftAsk(engine,request,slot,position) != 0u ) open_asks = 1u;
 		if ( !(SparkModelBatchBaselineStepCost(engine,lane_count,position + 1u > context ? position + 1u : context) > 0.0f) ) continue;
 		st->lane_lookup_checked[lane] = 1u;
-		st->lane_lookup_found[lane] = SparkSpeculationLookupIndexFind(&request->lookup,tokens,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,
-			SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&st->lane_lookup[lane]) == SPARK_STATUS_OK ? 1u : 0u;
+		st->lane_lookup_found[lane] = (uint8_t)SparkModelBatchLookupFind(request,tokens,&st->lane_lookup[lane],0,0,0u);
 		if ( st->lane_lookup_found[lane] != 0u && st->lane_lookup[lane].match_length >= SPARK_MODEL_BATCH_MODEL_DRAFT_MIN_LOOKUP_MATCH ) { lookup_ready++; continue; }
 		depth = engine->draft_depth < limit ? engine->draft_depth : limit;
 		if ( depth == 0u ) continue;
@@ -2919,8 +2929,11 @@ static void SparkModelBatchPrepLookupLane(SparkModelBatchEngine *engine, SparkMo
 			(match->match_length >= SPARK_MODEL_BATCH_MODEL_DRAFT_MIN_LOOKUP_MATCH ? 16u : 4u);
 	if ( cap < limit ) limit = cap;
 	if ( limit == 0u ) return;
+	const uint32_t fresh_probe = request_hazard->frames == 0u && (match->match_length >= 8u || engine_hazard->frames < 4u) &&
+		SparkSpeculationHazardAt(engine_hazard,request_hazard,0u) > SPARK_SPECULATION_FRAME_HAZARD_PRIOR ? 1u : 0u;
+	if ( fresh_probe != 0u && limit > 4u ) limit = 4u;
 	for (bucket=0u; bucket<SPARK_SPECULATION_FRAME_DEPTH_BUCKETS; bucket++)
-		st->lane_hazard[lane][bucket] = SparkSpeculationHazardAt(engine_hazard,request_hazard,bucket);
+		st->lane_hazard[lane][bucket] = SparkSpeculationHazardAt(fresh_probe != 0u ? 0 : engine_hazard,request_hazard,bucket);
 	st->lane_kind[lane] = 1u; st->lane_cap[lane] = limit; st->lane_source_end[lane] = match->source_end; st->lane_distance[lane] = distance;
 	st->lane_match[lane] = match->match_length; st->lane_class[lane] = frame_class; st->next_survival[lane] = 1.0f - st->lane_hazard[lane][0];
 }
@@ -3070,7 +3083,7 @@ static uint32_t SparkModelBatchPlanBatchDrafts(SparkModelBatchEngine *engine, ui
 		if ( st.lane_lookup_checked[lane] != 0u ) {
 			has_match = st.lane_lookup_found[lane]; match = st.lane_lookup[lane];
 		} else
-			has_match = SparkSpeculationLookupIndexFind(&request->lookup,tokens_ptr,SPARK_MODEL_BATCH_LOOKUP_MAX_MATCH,SPARK_MODEL_BATCH_LOOKUP_CANDIDATES,&match) == SPARK_STATUS_OK ? 1u : 0u;
+			has_match = SparkModelBatchLookupFind(request,tokens_ptr,&match,0,0,0u);
 		if ( has_match != 0u && (engine->draft_bridge == 0 || match.match_length >= SPARK_MODEL_BATCH_MODEL_DRAFT_MIN_LOOKUP_MATCH) )
 			SparkModelBatchPrepLookupLane(engine,&st,lane,request,tokens_ptr,&match,position,sampled,limit);
 		else if ( engine->draft_bridge != 0 && allow_model_drafts != 0u && lane_count <= SPARK_MODEL_BATCH_MODEL_DRAFT_LANES )
