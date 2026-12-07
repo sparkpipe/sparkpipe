@@ -668,6 +668,7 @@ def main():
     checked += _test_wave12_2740_2742_2746_and_cmetric_kernels()
     checked += _test_wave13_2749_and_cmetric_kernels()
     checked += _test_wave14_2753_and_cmetric_kernels()
+    checked += _test_wave15_2756_2757_2758_2761_2763_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -2186,6 +2187,245 @@ def _test_wave14_2753_and_cmetric_kernels():
 
     print("  PASS wave14 #2753 odd-N/tail canary guards, >4GiB 64-bit offsets, sh_gqa_shard_tiled_128_128_p, and u32_rcp/u32_divmod_rcp CPU-exec")
     return 7
+
+
+def _test_wave15_2756_2757_2758_2761_2763_kernels():
+    _, w15fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/indexer.skl2", [
+            "index_qk_exact_skip_128", "g5n_index_q_exact_skip_128",
+            "hy4_index_q_mma_skip_bf16_256", "g5n_pool_key_build_128", "hy4_flash_group_bounds_256",
+        ]),
+        ("skl2/kernels/mma_gemm.skl2", [
+            "glm52_kv_b_value_mma_gate_128", "g5n_kda_up_decay_beta_mma_256",
+            "glm52_prefill_qkv_idx_bf16_m16", "std_proj_head_mma_128",
+        ]),
+        ("skl2/kernels/route_quant.skl2", [
+            "d41_shard_block_max_256", "d41_topk_exact_fast_256",
+            "d41_shard_block_mask_256", "d41_pack_index_keys_mxfp4_256",
+        ]),
+        ("skl2/kernels/stage_mem.skl2", [
+            "d41_gather_plan_32", "glm52_wave_context_32", "k3_topk_route_build_row1_256",
+        ]),
+        ("skl2/kernels/head.skl2", ["draft_q38_chain_32"]),
+        ("skl2/kernels/collective.skl2", ["tp_piece_stream_gather"]),
+        ("skl2/kernels/moe_route.skl2", ["ling_group_topk_256"]),
+        ("skl2/kernels/step5.skl2", ["step5_indexer_topk_regions", "step5_indexer_score_regions"]),
+        ("skl2/kernels/ernie55.skl2", ["e55_hca_attend_shard_256"]),
+        ("skl2/kernels/attention.skl2", ["d41_window_fold_256", "sh_gqa_shard_tiled_128_128_p"]),
+    ])
+
+    canary_bf = bf16_u16_to_f32(f32_to_bf16_u16(-777.0))
+
+    # 1. #2756 Item 2: index_qk_exact_skip_128 Q + K dispatch for even (4, 8) and odd straddling (3, 5) + Q-skip K-compute + g5n_index_q_exact_skip_128 odd n_dim=3.
+    z1_b, z1_p = make_u32_buf([0])
+    c8_b, c8_p = make_u32_buf([8])
+    p7_b, p7_p = make_u32_buf([7])
+    for n_d, k_d in ((4, 8), (3, 5)):
+        hid = 8
+        gx = (n_d + k_d + 7) // 8
+        wq_vals = [float(r + 1) for r in range(n_d) for _ in range(hid)]
+        wk_vals = [float((r + 1) * 0.5) for r in range(k_d) for _ in range(hid)]
+        w_b, w_p = make_bf16_buf(wq_vals + wk_vals)
+        act_b, act_p = make_bf16_buf([1.0] * hid)
+        oa_b, oa_p = make_bf16_buf([-777.0] * (n_d + 4))
+        ob_b, ob_p = make_bf16_buf([-777.0] * (k_d + 4))
+        w15fns["index_qk_exact_skip_128"](gx, 1, 1, 0, w_p, act_p, oa_p, ob_p, z1_p, c8_p, p7_p, 1, hid, n_d, k_d, 1, 2)
+        oa_f, ob_f = read_bf16_buf(oa_b), read_bf16_buf(ob_b)
+        assert oa_f[:n_d] == [float((r + 1) * hid) for r in range(n_d)] and oa_f[n_d:] == [canary_bf] * 4, (n_d, oa_f)
+        assert ob_f[:k_d] == [float((r + 1) * 0.5 * hid) for r in range(k_d)] and ob_f[k_d:] == [canary_bf] * 4, (k_d, ob_f)
+        oa2_b, oa2_p = make_bf16_buf([-777.0] * (n_d + 4))
+        ob2_b, ob2_p = make_bf16_buf([-777.0] * (k_d + 4))
+        w15fns["index_qk_exact_skip_128"](gx, 1, 1, 0, w_p, act_p, oa2_p, ob2_p, z1_p, z1_p, z1_p, 1, hid, n_d, k_d, 1, 2)
+        oa2_f, ob2_f = read_bf16_buf(oa2_b), read_bf16_buf(ob2_b)
+        assert oa2_f == [canary_bf] * (n_d + 4) and ob2_f[:k_d] == [float((r + 1) * 0.5 * hid) for r in range(k_d)] and ob2_f[k_d:] == [canary_bf] * 4, (n_d, oa2_f, ob2_f)
+
+    wg5_b, wg5_p = make_bf16_buf([2.0] * (3 * 8))
+    ag5_b, ag5_p = make_bf16_buf([0.5] * 8)
+    og5_b, og5_p = make_bf16_buf([-777.0] * 7)
+    w15fns["g5n_index_q_exact_skip_128"](1, 1, 1, 0, wg5_p, ag5_p, og5_p, z1_p, c8_p, p7_p, 1, 8, 3, 2)
+    og5_f = read_bf16_buf(og5_b)
+    assert og5_f[:3] == [8.0] * 3 and og5_f[3:] == [canary_bf] * 4, og5_f
+
+    # 2. #2756 Item 3: odd column/tail MMA bounds guards without clobbering trailing canaries.
+    n_odd, k64 = 33, 64
+    w33_b, w33_p = make_bf16_buf([0.5] * (n_odd * k64))
+    a64_b, a64_p = make_bf16_buf([1.0] * k64)
+    ohy_b, ohy_p = make_bf16_buf([-777.0] * (n_odd + 4))
+    w15fns["hy4_index_q_mma_skip_bf16_256"](1, 1, 1, 0, w33_p, a64_p, ohy_p, z1_p, c8_p, p7_p, 1, k64, n_odd, 2)
+    ohy_f = read_bf16_buf(ohy_b)
+    assert ohy_f[:n_odd] == [32.0] * n_odd and ohy_f[n_odd:] == [canary_bf] * 4, ohy_f
+
+    okv_b, okv_p = make_bf16_buf([-777.0] * (n_odd + 4))
+    w15fns["glm52_kv_b_value_mma_gate_128"](1, 1, 1, 0, a64_p, w33_p, 0, okv_p, 1, 1, k64, n_odd, 0, 0, 0)
+    okv_f = read_bf16_buf(okv_b)
+    assert okv_f[:n_odd] == [32.0] * n_odd and okv_f[n_odd:] == [canary_bf] * 4, okv_f
+
+    oph_b, oph_p = make_bf16_buf([-777.0] * (n_odd + 4))
+    w15fns["std_proj_head_mma_128"](1, 1, 1, 0, a64_p, w33_p, oph_p, 1, 1, k64, n_odd, k64, 0, n_odd)
+    oph_f = read_bf16_buf(oph_b)
+    assert oph_f[:n_odd] == [32.0] * n_odd and oph_f[n_odd:] == [canary_bf] * 4, oph_f
+
+    fdg_b, fdg_p = make_bf16_buf([1.0] * 256)
+    dup_b, dup_p = make_bf16_buf([0.0] * (n_odd * 128))
+    gup_b, gup_p = make_bf16_buf([0.5] * (n_odd * 128))
+    db_b, db_p = make_f32_buf([0.0] * n_odd)
+    hls_b, hls_p = make_f32_buf([0.0])
+    bsrc_b, bsrc_p = make_bf16_buf([0.0])
+    ret_b, ret_p = make_f32_buf([-777.0] * (n_odd + 4))
+    gout_b, gout_p = make_bf16_buf([-777.0] * (n_odd + 4))
+    wg_b, wg_p = make_f32_buf([-777.0] * 2)
+    w15fns["g5n_kda_up_decay_beta_mma_256"](1, 1, 1, 0, fdg_p, dup_p, gup_p, db_p, hls_p, bsrc_p, 1, 0, ret_p, gout_p, wg_p, n_odd, 1, 1, -100.0)
+    assert list(ret_b[n_odd:]) == [-777.0] * 4 and read_bf16_buf(gout_b)[n_odd:] == [canary_bf] * 4
+    assert all(x > 0.0 for x in list(ret_b[:n_odd]))
+
+    oidx_b, oidx_p = make_bf16_buf([-777.0] * (n_odd + 4))
+    ploc_b, ploc_p = make_bf16_buf([0.0] * 16)
+    w15fns["glm52_prefill_qkv_idx_bf16_m16"](1, 1, 1, 0, a64_p, w33_p, 0, 0, w33_p, 0, 0, w33_p, 0, 1, n_odd, ploc_p, 0, 0, oidx_p, 1, k64)
+    oidx_f = read_bf16_buf(oidx_b)
+    assert oidx_f[:n_odd] == [32.0] * n_odd and oidx_f[n_odd:] == [canary_bf] * 4, oidx_f
+
+    # 3. #2757 Items 2 & 3: ceiling block retention (act=19, grain=8 -> block 2 kept) + 0xFFFFFFFF padded-row safety.
+    sh_blob = (ctypes.c_ubyte * 12)()
+    struct.pack_into("<III", sh_blob, 0, 1, 0, 8)
+    sc19_b, sc19_p = make_f32_buf([float(i) for i in range(24)] + [0.0] * 24)
+    seq_pad_b, seq_pad_p = make_u32_buf([0, 0xFFFFFFFF])
+    ctx19_b, ctx19_p = make_u32_buf([19])
+    pos19_b, pos19_p = make_u32_buf([18, 0xFFFFFFFF])
+    bsc_b, bsc_p = make_f32_buf([-999.0] * 8)
+    w15fns["d41_shard_block_max_256"](2, 1, 1, 0, sc19_p, 24, ctypes.byref(sh_blob), seq_pad_p, ctx19_p, pos19_p, bsc_p, 4)
+    assert math.isinf(bsc_b[2]) and bsc_b[2] > 0 and all(x < -1e30 for x in list(bsc_b[4:8])), list(bsc_b)
+    sel_b, sel_p = make_u32_buf([99] * 4)
+    w15fns["d41_topk_exact_fast_256"](2, 1, 1, 0, bsc_p, 0, 0, 4, 2, 8, 0, sel_p, seq_pad_p, ctx19_p, pos19_p, 0, 8)
+    assert 2 in list(sel_b[:2]) and list(sel_b[2:4]) == [0xFFFFFFFF, 0xFFFFFFFF], list(sel_b)
+    msk_b, msk_p = make_u8_buf([0] * 8)
+    w15fns["d41_shard_block_mask_256"](2, 1, 1, 0, 4, sel_p, 2, ctypes.byref(sh_blob), msk_p, 4)
+    assert msk_b[2] == 1 and list(msk_b[4:8]) == [0, 0, 0, 0], list(msk_b)
+
+    kv56 = (ctypes.c_ubyte * 56)()
+    pk_pool_b, pk_pool_p = make_bf16_buf([1.0] * 1024)
+    pt1_b, pt1_p = make_u32_buf([0, 0])
+    struct.pack_into("<QQIIIIIII", kv56, 0, pk_pool_p, pt1_p, 1, 1, 2, 16, 256, 0, 0)
+    pk_c_b, pk_c_p = make_u8_buf([0] * 256)
+    pk_s_b, pk_s_p = make_u8_buf([0] * 64)
+    w15fns["d41_pack_index_keys_mxfp4_256"](1, 1, 1, 0, ctypes.byref(kv56), seq_pad_p, ctx19_p, 4, pk_c_p, pk_s_p, 16, 256)
+    seq_no_b, seq_no_p = make_u32_buf([0xFFFFFFFF])
+    w15fns["d41_pack_index_keys_mxfp4_256"](1, 1, 1, 0, ctypes.byref(kv56), seq_no_p, ctx19_p, 4, pk_c_p, pk_s_p, 16, 256)
+
+    gplan_b, gplan_p = make_u32_buf([1] * 64)
+    seq32_b, seq32_p = make_u32_buf([0xFFFFFFFF] * 4)
+    w15fns["d41_gather_plan_32"](1, 1, 1, 0, gplan_p, 4, seq32_p, ctx19_p)
+    wctx_b, wctx_p = make_u32_buf([99, 99, 99])
+    wpos_b, wpos_p = make_u32_buf([4, 0xFFFFFFFF, 0xFFFFFFFF])
+    wsl_b, wsl_p = make_u32_buf([0, 0xFFFFFFFF, 1])
+    w15fns["glm52_wave_context_32"](1, 1, 1, 0, wsl_p, wpos_p, wctx_p, 3)
+    assert list(wctx_b) == [5, 0, 99], list(wctx_b)
+
+    # 4. #2758 Items 2.2 & 4: draft_q38_chain_32 (greedy=0 writes sampled probability), g5n_pool_key_build_128 (u32x2 ptr_add + 0xFFFFFFFF), hy4_flash_group_bounds_256.
+    seed_b = (ctypes.c_uint64 * 1)(1234567)
+    pos0_b, pos0_p = make_u32_buf([0])
+    grd_b, grd_p = make_u32_buf([0])
+    tk_b, tk_p = make_u32_buf([4])
+    invt_b, invt_p = make_f32_buf([1.0])
+    nuc_b, nuc_p = make_f32_buf([1.0])
+    tr_b, tr_p = make_u32_buf([0])
+    cand_b, cand_p = make_u32_buf([100 + i for i in range(15 * 16)])
+    tbl_b, tbl_p = make_u32_buf([0] * (15 * 16))
+    atbl_b, atbl_p = make_u32_buf([1] * (15 * 16))
+    conf_b, conf_p = make_f32_buf([-999.0] * (15 * 16))
+    aconf_b, aconf_p = make_f32_buf([-999.0] * (15 * 16))
+    ref_b, ref_p = make_f32_buf([3.0 if (i & 15) == 2 else 0.0 for i in range(15 * 256)])
+    ptok_b, ptok_p = make_u32_buf([0] * 15)
+    psc_b, psc_p = make_f32_buf([-1.0] * 15)
+    pbt_b, pbt_p = make_u32_buf([0] * 60)
+    pbs_b, pbs_p = make_f32_buf([0.0] * 60)
+    w15fns["draft_q38_chain_32"](1, 1, 1, 0, ctypes.addressof(seed_b), pos0_p, grd_p, tk_p, invt_p, nuc_p, tr_p, cand_p, tbl_p, atbl_p, conf_p, aconf_p, ref_p, ptok_p, psc_p, pbt_p, pbs_p)
+    assert all(0.0 < x <= 1.0 for x in list(psc_b)), list(psc_b)
+
+    ape_b, ape_p = make_f32_buf([0.0] * (64 * 128))
+    ko_b, ko_p = make_bf16_buf([0.0] * (4 * 128))
+    rdy_b, rdy_p = make_u8_buf([9, 9])
+    ctx_g5_b, ctx_g5_p = make_u32_buf([64])
+    pool_g5_b, pool_g5_p = make_bf16_buf([1.0] * (64 * 128))
+    kv_g5 = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIIII", kv_g5, 0, pool_g5_p, pt1_p, 1, 1, 1, 64, 64 * 256, 0, 0)
+    w15fns["g5n_pool_key_build_128"](1, 2, 1, 0, ctypes.byref(kv_g5), seq_pad_p, ctx_g5_p, ape_p, 1, 0, 1, 2, ko_p, rdy_p)
+    assert list(rdy_b) == [1, 0], list(rdy_b)
+
+    hy_pos_b, hy_pos_p = make_u32_buf([0xFFFFFFFF, 0, 3, 4])
+    hy_ctx_b, hy_ctx_p = make_u32_buf([0, 1, 4, 9])
+    gp_b, gp_p = make_u32_buf([77] * 4)
+    gc_b, gc_p = make_u32_buf([77] * 4)
+    w15fns["hy4_flash_group_bounds_256"](1, 1, 1, 0, hy_pos_p, hy_ctx_p, gp_p, gc_p, 4, 4)
+    assert list(gp_b) == [0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0] and list(gc_b) == [0, 0, 1, 2], (list(gp_b), list(gc_b))
+
+    # 5. #2761 Items 1, 2, 3: sh_gqa_shard_tiled_128_128_p invalid-seq in multi-row batch, tp_piece_stream_gather ctrl+136 reset, NULL fault topk.
+    sh_pool_b, sh_pool_p = make_bf16_buf(([0.0] * 128 + [4.0] * 128) * 16)
+    err_gqa_b, err_gqa_p = make_u32_buf([0] * 16)
+    kv112 = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", kv112, 0, sh_pool_p, pt1_p, 1, 1, 1, 0, err_gqa_p, 1, 0, 1)
+    qg_b, qg_p = make_bf16_buf([0.25] * (2 * 2 * 128))
+    ctx_g_b, ctx_g_p = make_u32_buf([4])
+    rpos_g_b, rpos_g_p = make_u32_buf([3, 0xFFFFFFFF])
+    send_g_b, send_g_p = make_f32_buf([-5.0] * (2 * 262))
+    w15fns["sh_gqa_shard_tiled_128_128_p"](1, 1, 1, 32768, ctypes.byref(kv112), qg_p, 2, 1, seq_pad_p, ctx_g_p, rpos_g_p, 0.125, send_g_p, 2 * 262, 2, 0, 0, 16, 0, 0, 0, 16, 16 * 512, 512)
+    assert err_gqa_b[0] != 0 and abs(send_g_b[257] - 4.0) < 1e-3 and abs(send_g_b[0] / 4.0 - 4.0) < 3e-2, (err_gqa_b[0], send_g_b[0], send_g_b[257])
+
+    ctrl_sg = (ctypes.c_ubyte * 512)()
+    struct.pack_into("<Q", ctrl_sg, 64, 0xDEAD)
+    struct.pack_into("<Q", ctrl_sg, 136, 0)
+    band_sg, band_sg_p = make_u8_buf([0] * 1024)
+    out_sg, out_sg_p = make_bf16_buf([0.0] * 64)
+    w15fns["tp_piece_stream_gather"](2, 2, 1, 0, band_sg_p, 256, 2, ctypes.addressof(ctrl_sg), out_sg_p, 16, 0, 8, 1000, 0, 2, 0, 1)
+    assert struct.unpack_from("<Q", ctrl_sg, 136)[0] == 0
+
+    nan_f = float("nan")
+    lg_nan_b, lg_nan_p = make_f32_buf([nan_f] * 16)
+    bias_z_b, bias_z_p = make_f32_buf([0.0] * 16)
+    re_b, re_p = make_u32_buf([99] * 8)
+    rw_b, rw_p = make_f32_buf([-1.0] * 8)
+    w15fns["ling_group_topk_256"](1, 1, 1, 0, lg_nan_p, bias_z_p, 1, 16, 2, 1, 0, 16, 1.0, 0, re_p, rw_p)
+    assert all(x < 16 for x in list(re_b)), list(re_b)
+
+    lg_f32_nan_b, lg_f32_nan_p = make_f32_buf([nan_f] * 32)
+    bias_bf_b, bias_bf_p = make_f32_buf([0.0] * 32)
+    re16_b, re16_p = make_u32_buf([99] * 16)
+    rw16_b, rw16_p = make_f32_buf([-1.0] * 16)
+    gro_k3_b, gro_k3_p = make_u32_buf([0] * 400)
+    rpr_k3_b, rpr_k3_p = make_u32_buf([0] * 16)
+    rst_k3_b, rst_k3_p = make_u32_buf([0] * 16)
+    ae_k3_b, ae_k3_p = make_u32_buf([0] * 400)
+    w15fns["k3_topk_route_build_row1_256"](1, 1, 1, 0, lg_f32_nan_p, bias_bf_p, re16_p, rw16_p, 0, gro_k3_p, rpr_k3_p, rst_k3_p, ae_k3_p, 32, 1.0)
+
+    # 6. #2763 Item 3: 0xFFFFFFFF row_pos / positions sentinels in step5_indexer_*, e55_hca_attend_shard_256, and d41_window_fold_256.
+    s5_pos_b, s5_pos_p = make_u32_buf([0xFFFFFFFF])
+    s5_cnt_b, s5_cnt_p = make_u32_buf([77])
+    s5_reg_b, s5_reg_p = make_u32_buf([77] * 8)
+    s5_sc_b, s5_sc_p = make_f32_buf([-777.0] * 8)
+    w15fns["step5_indexer_topk_regions"](1, 1, 1, 0, s5_sc_p, s5_pos_p, s5_reg_p, s5_cnt_p, 1, 1, 8, 4)
+    assert s5_cnt_b[0] == 0
+    iq_b, iq_p = make_bf16_buf([1.0] * 128)
+    iw_b, iw_p = make_f32_buf([1.0] * 4)
+    sum_b, sum_p = make_u8_buf([0] * 512)
+    w15fns["step5_indexer_score_regions"](1, 1, 1, 0, iq_p, iw_p, sum_p, z1_p, s5_pos_p, s5_sc_p, 1, 1, 1, 4, 8, 1.0)
+    assert list(s5_sc_b) == [-777.0] * 8
+
+    e55_rec_b, e55_rec_p = make_f32_buf([-777.0] * 600)
+    e55_q_b, e55_q_p = make_bf16_buf([1.0] * 576)
+    e55_wkv_b, e55_wkv_p = make_bf16_buf([1.0] * 576)
+    e55_rb_b, e55_rb_p = make_u8_buf([0] * 1024)
+    e55_snk_b, e55_snk_p = make_f32_buf([0.0] * 4)
+    e55_srb_b, e55_srb_p = make_u32_buf([0, 0])
+    w15fns["e55_hca_attend_shard_256"](1, 1, 1, 0, e55_q_p, e55_wkv_p, e55_rb_p, e55_snk_p, ctypes.byref(kv56), s5_pos_p, z1_p, e55_srb_p, z1_p, z1_p, e55_rec_p, 600, 1024, 0, 1, 1, 1, 1, 0, 16, 1152, 0.125)
+    assert e55_rec_b[513] == 0.0
+
+    d41_rec_b, d41_rec_p = make_f32_buf([-1.0e30, 3.5] + [1.25] * 512 + [-777.0] * 686)
+    d41_q_b, d41_q_p = make_bf16_buf([1.0] * 576)
+    d41_srb_b, d41_srb_p = make_u32_buf([0, 1])
+    w15fns["d41_window_fold_256"](1, 1, 1, 0, d41_rec_p, 600, 1, d41_q_p, 576, e55_wkv_p, e55_wkv_p, s5_pos_p, z1_p, z1_p, d41_srb_p, z1_p, z1_p, 1152, 4, 4, 1, 0, 0.125, 1, 2, 0)
+    assert d41_rec_b[1] == 3.5 and d41_rec_b[601] == 3.5 and d41_rec_b[514] == -777.0
+
+    print("  PASS wave15 #2756/#2757/#2758/#2761/#2763 Q+K/odd-N bounds, ceiling block topk, draft_q38 sample prob, NULL fault, and 0xFFFFFFFF sentinel CPU-exec")
+    return 22
 
 
 if __name__ == "__main__":

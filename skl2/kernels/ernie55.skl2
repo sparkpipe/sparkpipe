@@ -1,10 +1,8 @@
 import "stdlib/math.skl2";
-
 const E55_BLK256 = 256;
 const E55_BLK128 = 128;
 const E55_HC_KMIX = 24;
 const E55_HC_KTASKS = 25;
-
 macro e55_rope_pair(raw_pair, pos_f, inv_freq, pr, out_pair) {
     reg u32 rawp_ = raw_pair;
     reg f32 ang_ = pos_f * u32_as_f32(ldg32_persist(ptr_add(inv_freq, pr, 4)));
@@ -12,7 +10,6 @@ macro e55_rope_pair(raw_pair, pos_f, inv_freq, pr, out_pair) {
     rope_rotate_pair_f32(bf16_lo(rawp_), bf16_hi(rawp_), ang_, 0, lo_, hi_);
     out_pair = pack_bf16x2(lo_, hi_);
 }
-
 macro e55_sink_step(sink_val, rmax, rsum, acc0, acc1) {
     reg f32 sv_ = sink_val;
     if (rsum <= 0.0f) { rmax = sv_; rsum = 1.0f; }
@@ -24,7 +21,6 @@ macro e55_sink_step(sink_val, rmax, rsum, acc0, acc1) {
         rsum = rsum + ex_;
     }
 }
-
 macro e55_attn_step_512(kp, q0, q1, scale, s_ws, s_sc, tid, wid, lane, rmax, rsum, acc0, acc1) {
     reg f32 v0_ = bf16_lo(ldg16_stream(ptr_add(kp, tid, 2)));
     reg f32 v1_ = bf16_lo(ldg16_stream(ptr_add(kp, 256 + tid, 2)));
@@ -52,7 +48,6 @@ macro e55_attn_step_512(kp, q0, q1, scale, s_ws, s_sc, tid, wid, lane, rmax, rsu
     acc1 = fma(acc1, kp_, wt_ * v1_);
     barrier();
 }
-
 macro e55_wht_128(val, s_w, tid) {
     unroll (st_ = 0..5) {
         reg f32 pv_ = shfl_xor(val, 1 << st_);
@@ -67,7 +62,6 @@ macro e55_wht_128(val, s_w, tid) {
     val = (((tid & 64) == 0) ? (val + p64_) : (p64_ - val)) * 0.08838834764831845f;
     barrier();
 }
-
 macro e55_multimax_apply(x, r0, r1, r2, r3, t0, t1, t2, t3, out_y) {
     reg f32 a_ = maxf(r0 - x, 0.0f);
     reg f32 b_ = maxf(x - r1, 0.0f);
@@ -78,7 +72,6 @@ macro e55_multimax_apply(x, r0, r1, r2, r3, t0, t1, t2, t3, out_y) {
     y_ = y_ + t2 * (c_ * c_);
     out_y = y_ + t3 * (d_ * d_);
 }
-
 @pdl @concept(elementwise) kernel[E55_BLK256, 48] e55_situ_mul_256(
     global u32* gate_up, global u32* out_bf16, u32 rows, u32 inter, f32 beta, f32 lin_beta) {
     acqbulk();
@@ -98,7 +91,6 @@ macro e55_multimax_apply(x, r0, r1, r2, r3, t0, t1, t2, t3, out_y) {
     }
     preexit();
 }
-
 macro e55_multimax_apply_ptr(x, ranges, ts, out_y) {
     reg f32 r0_ = u32_as_f32(ldg32_persist(ranges)); reg f32 r1_ = u32_as_f32(ldg32_persist(ptr_add(ranges, 1, 4)));
     reg f32 r2_ = u32_as_f32(ldg32_persist(ptr_add(ranges, 2, 4))); reg f32 r3_ = u32_as_f32(ldg32_persist(ptr_add(ranges, 3, 4)));
@@ -106,7 +98,6 @@ macro e55_multimax_apply_ptr(x, ranges, ts, out_y) {
     reg f32 t2_ = u32_as_f32(ldg32_persist(ptr_add(ts, 2, 4))); reg f32 t3_ = u32_as_f32(ldg32_persist(ptr_add(ts, 3, 4)));
     e55_multimax_apply(x, r0_, r1_, r2_, r3_, t0_, t1_, t2_, t3_, out_y);
 }
-
 @pdl @concept(head) kernel[E55_BLK256, 48] e55_multimax_f32_256(
     global f32* values, global f32* ranges, global f32* ts, u64 count) {
     acqbulk();
@@ -122,7 +113,6 @@ macro e55_multimax_apply_ptr(x, ranges, ts, out_y) {
     }
     preexit();
 }
-
 @pdl @concept(hyperconn) kernel[E55_BLK256, 64] e55_hc_head_contract_256(
     global u32* streams, global f32* fn, global f32* scale, global f32* base,
     global u32* out_bf16, u32 rows, u32 width, f32 rms_eps, f32 hc_eps) {
@@ -175,7 +165,6 @@ macro e55_multimax_apply_ptr(x, ranges, ts, out_y) {
     }
     preexit();
 }
-
 @pdl @concept(attention) kernel[E55_BLK256, 48] e55_vha_u_proj_256(
     global u16* o_bf16, global u16* u_local, global f32* z_f32,
     u32 rows, u32 local_heads, u32 head_dim, u32 vha_rank) {
@@ -193,19 +182,16 @@ macro e55_multimax_apply_ptr(x, ranges, ts, out_y) {
     }
     preexit();
 }
-
 macro e55_pdl_2d_prologue(rows, heads, out_row, out_h, out_tid) {
     acqbulk(); out_row = ctaid_y(); out_h = ctaid_x();
     if (out_row >= rows || out_h >= heads) { preexit(); return; }
     out_tid = tid_x();
 }
-
 macro e55_bf16x2_sig_gate(x0, x1, gv, out_p) {
     reg u32 gp_ = gv; reg f32 s0_ = 0.0f; reg f32 s1_ = 0.0f;
     sigmoid_exact_f32(bf16_lo(gp_), s0_); sigmoid_exact_f32(bf16_hi(gp_), s1_);
     out_p = pack_bf16x2(x0 * bf16_lo(f32_to_bf16(s0_)), x1 * bf16_lo(f32_to_bf16(s1_)));
 }
-
 @pdl @concept(attention) kernel[E55_BLK256, 64] e55_vha_v_post_256(
     global u16* o_bf16, global u16* v_local, global f32* z_f32,
     global u16* gate_bf16, global f32* inv_freq, global u32* positions,
@@ -238,7 +224,6 @@ macro e55_bf16x2_sig_gate(x0, x1, gv, out_p) {
     }
     preexit();
 }
-
 @pdl @concept(attention) kernel[E55_BLK256, 48] e55_hca_woa_gate_256(
     global u32* woa_gathered, global u32* gate_bf16, global u32* out_bf16,
     u32 rows, u32 tp_rank, u32 slice_cols, u32 o_lora) {
@@ -257,7 +242,6 @@ macro e55_bf16x2_sig_gate(x0, x1, gv, out_p) {
     }
     preexit();
 }
-
 @pdl @concept(norm_rope) kernel[E55_BLK256, 48] e55_hca_q_kv_rope_256(
     global u32* q_bf16, global u32* kv_bf16, global f32* inv_freq, global u32* positions,
     u32 rows, u32 local_heads, u32 head_dim, u32 nope_dim) {
@@ -281,7 +265,6 @@ macro e55_bf16x2_sig_gate(x0, x1, gv, out_p) {
     }
     preexit();
 }
-
 macro e55_comp_online_step(wpos, k, s, m, l, num) {
     if (wpos == 0) { m = s; l = 1.0f; num = k; }
     else {
@@ -290,7 +273,6 @@ macro e55_comp_online_step(wpos, k, s, m, l, num) {
         l = fma(l, a_, b_); num = fma(num, a_, k * b_); m = mn_;
     }
 }
-
 macro e55_norm_rope_512(p0, p1, norm_w, inv_freq, rope_pos_f, eps, s_red, s_out, tid, wid, lane) {
     reg f32 sq_ = fma(p1, p1, p0 * p0);
     reg f32 ssq_ = 0.0f; reg f32 rsc_ = 0.0f;
@@ -311,7 +293,6 @@ macro e55_norm_rope_512(p0, p1, norm_w, inv_freq, rope_pos_f, eps, s_red, s_out,
     }
     barrier();
 }
-
 @pdl @concept(attention) kernel[E55_BLK256, 80] e55_hca_ring_compress_256(
     global u16* kv_bf16, global f32* c_kv_f32, global f32* c_score_f32,
     global f32* ape_f32, global u16* c_norm, global f32* inv_freq,
@@ -368,7 +349,23 @@ macro e55_norm_rope_512(p0, p1, norm_w, inv_freq, rope_pos_f, eps, s_red, s_out,
     }
     preexit();
 }
-
+macro e55_hca_local_win(seq, pend, sequences, seq_row_begin, seq_row_indices, seq_of_row, positions, rec_slot, rec_base, rec_stride, layer_off, wave_kv, attn_sink, lh, q0, q1, qk_scale, s_ws, s_sc, tid, wid, lane, rmax, rsum, acc0, acc1) {
+    reg u32 ln = 0;
+    for (reg u32 s = 0; s < sequences; s += 1) {
+        reg u32 b0 = ldg32_persist(ptr_add(seq_row_begin, s, 4)); reg u32 e0 = ldg32_persist(ptr_add(seq_row_begin, s + 1, 4));
+        if (b0 < e0) { reg u32 r_first = ldg32_persist(ptr_add(seq_row_indices, b0, 4)); if (ldg32_persist(ptr_add(seq_of_row, r_first, 4)) == seq) { ln = s; } }
+    }
+    reg u32 rb = ldg32_persist(ptr_add(seq_row_begin, ln, 4)); reg u32 re = ldg32_persist(ptr_add(seq_row_begin, ln + 1, 4));
+    reg u32 wave_first = 0xFFFFFFFF; if (rb < re) { wave_first = ldg32_persist(ptr_add(positions, ldg32_persist(ptr_add(seq_row_indices, rb, 4)), 4)); }
+    reg u64 lring = ptr_add(rec_base, u32_to_u64(ldg32_persist(ptr_add(rec_slot, ln, 4))) * rec_stride + layer_off, 1);
+    reg u32 k0 = (pend > 128) ? (pend - 128) : 0;
+    for (reg u32 kp_pos = k0; kp_pos < pend; kp_pos += 1) {
+        reg u64 kp = ptr_add(lring, (kp_pos & 127) * 512, 2);
+        if (kp_pos >= wave_first && (kp_pos - wave_first) < (re - rb)) { kp = ptr_add(wave_kv, ldg32_persist(ptr_add(seq_row_indices, rb + (kp_pos - wave_first), 4)) * 512, 2); }
+        e55_attn_step_512(kp, q0, q1, qk_scale, s_ws, s_sc, tid, wid, lane, rmax, rsum, acc0, acc1);
+    }
+    e55_sink_step(u32_as_f32(ldg32_persist(ptr_add(attn_sink, lh, 4))), rmax, rsum, acc0, acc1);
+}
 @pdl @concept(attention) kernel[E55_BLK256, 80] e55_hca_attend_shard_256(
     global u16* q_all, global u16* wave_kv, global u8* rec_base, global f32* attn_sink,
     blob[56, 8] kv_view, global u32* positions, global u32* seq_of_row,
@@ -388,38 +385,14 @@ macro e55_norm_rope_512(p0, p1, norm_w, inv_freq, rope_pos_f, eps, s_red, s_out,
     reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4));
     reg f32 rmax = u32_as_f32(0xFF800000); reg f32 rsum = 0.0f;
     reg f32 acc0 = 0.0f; reg f32 acc1 = 0.0f;
-    reg u32 n_comp = (pos + 1) >> 7;
-    reg u32 loc_n = 0;
-    kv_shard_local_keys(degree, rank, 1, n_comp, loc_n);
-    for (reg u32 li = 0; li < loc_n; li += 1) {
-        reg u32 cp = 0; kv_shard_local_pos(degree, rank, 1, li, cp);
-        reg u64 kslot = 0; reg u32 ok = 0;
-        kv_shard_slot_addr_gen(kv_view, seq, cp, page_slots, slot_bytes, kslot, ok);
-        if (ok != 0) { e55_attn_step_512(kslot, q0, q1, qk_scale, s_ws, s_sc, tid, wid, lane, rmax, rsum, acc0, acc1); }
-    }
-    if (owner == rank) {
-        reg u32 ln = 0;
-        for (reg u32 s = 0; s < sequences; s += 1) {
-            reg u32 b0 = ldg32_persist(ptr_add(seq_row_begin, s, 4));
-            reg u32 r_first = ldg32_persist(ptr_add(seq_row_indices, b0, 4));
-            if (ldg32_persist(ptr_add(seq_of_row, r_first, 4)) == seq) { ln = s; }
+    if (pos != 0xFFFFFFFF && seq != 0xFFFFFFFF) {
+        reg u32 pend = pos + 1; reg u32 n_comp = pend >> 7; reg u32 loc_n = 0; kv_shard_local_keys(degree, rank, 1, n_comp, loc_n);
+        for (reg u32 li = 0; li < loc_n; li += 1) {
+            reg u32 cp = 0; kv_shard_local_pos(degree, rank, 1, li, cp); reg u64 kslot = 0; reg u32 ok = 0;
+            kv_shard_slot_addr_gen(kv_view, seq, cp, page_slots, slot_bytes, kslot, ok);
+            if (ok != 0) { e55_attn_step_512(kslot, q0, q1, qk_scale, s_ws, s_sc, tid, wid, lane, rmax, rsum, acc0, acc1); }
         }
-        reg u32 rb = ldg32_persist(ptr_add(seq_row_begin, ln, 4));
-        reg u32 re = ldg32_persist(ptr_add(seq_row_begin, ln + 1, 4));
-        reg u32 wf_row = ldg32_persist(ptr_add(seq_row_indices, rb, 4));
-        reg u32 wave_first = ldg32_persist(ptr_add(positions, wf_row, 4));
-        reg u32 rslot = ldg32_persist(ptr_add(rec_slot, ln, 4));
-        reg u64 lring = ptr_add(rec_base, u32_to_u64(rslot) * rec_stride + layer_off, 1);
-        reg u32 k0 = (pos + 1 > 128) ? (pos + 1 - 128) : 0;
-        for (reg u32 kp_pos = k0; kp_pos <= pos; kp_pos += 1) {
-            reg u64 kp = ptr_add(lring, (kp_pos & 127) * 512, 2);
-            if (kp_pos >= wave_first && (kp_pos - wave_first) < (re - rb)) {
-                reg u32 wr = ldg32_persist(ptr_add(seq_row_indices, rb + (kp_pos - wave_first), 4));
-                kp = ptr_add(wave_kv, wr * 512, 2);
-            }
-            e55_attn_step_512(kp, q0, q1, qk_scale, s_ws, s_sc, tid, wid, lane, rmax, rsum, acc0, acc1);
-        }
-        e55_sink_step(u32_as_f32(ldg32_persist(ptr_add(attn_sink, lh, 4))), rmax, rsum, acc0, acc1);
+        if (owner == rank) { e55_hca_local_win(seq, pend, sequences, seq_row_begin, seq_row_indices, seq_of_row, positions, rec_slot, rec_base, rec_stride, layer_off, wave_kv, attn_sink, lh, q0, q1, qk_scale, s_ws, s_sc, tid, wid, lane, rmax, rsum, acc0, acc1); }
     }
     reg u64 dst = ptr_add(records_send, u32_to_u64(owner) * partial_stride + mul_wide_u32(row * local_heads + lh, 514), 4);
     stg32(ptr_add(dst, 2 + tid, 4), f32_as_u32(acc0));
@@ -427,7 +400,6 @@ macro e55_norm_rope_512(p0, p1, norm_w, inv_freq, rope_pos_f, eps, s_red, s_out,
     if (tid == 0) { stg32(dst, f32_as_u32(rmax)); stg32(ptr_add(dst, 1, 4), f32_as_u32(rsum)); }
     preexit();
 }
-
 @pdl @concept(norm_rope) kernel[E55_BLK128, 80] e55_dsa_idx_prep_wht_128(
     global u16* idx_q, global u16* idx_k, global f32* k_norm, global f32* k_bias,
     global f32* idx_w, global f32* inv_freq, global u32* positions, global u32* store_pos,
@@ -480,7 +452,6 @@ macro e55_norm_rope_512(p0, p1, norm_w, inv_freq, rope_pos_f, eps, s_red, s_out,
     }
     preexit();
 }
-
 macro e55_smem_pop_max(arr, n, out_idx) {
     reg f32 best_ = u32_as_f32(0xFF800000);
     out_idx = 0;
@@ -490,7 +461,6 @@ macro e55_smem_pop_max(arr, n, out_idx) {
     }
     sts32(arr, out_idx, u32_as_f32(0xFF800000));
 }
-
 @pdl @concept(indexer) kernel[E55_BLK128, 64] e55_flashindexer_select_128(
     global f32* gate_f32, global f32* bias_f32, global f32* idx_w, u32 rows, u32 n_heads, u32 topk_heads) {
     shared f32 s_sc[64]; shared f32 s_gt[64]; shared f32 s_ow[64];
@@ -515,7 +485,6 @@ macro e55_smem_pop_max(arr, n, out_idx) {
     }
     preexit();
 }
-
 @pdl @concept(indexer) kernel[E55_BLK256, 48] e55_dsa_merge_swa_topk_256(
     global u32* idx_sel, global u32* positions, global u32* out_sel,
     u32 rows, u32 idx_topk, u32 swa_win, u32 out_stride) {
@@ -535,13 +504,11 @@ macro e55_smem_pop_max(arr, n, out_idx) {
     }
     preexit();
 }
-
 @pdl @concept(indexer) kernel[E55_BLK256, 32] e55_sub_clamp_u32_256(global u32* src, global u32* dst, u32 count, u32 sub_val) {
     acqbulk(); reg u32 i = ctaid_x() * E55_BLK256 + tid_x();
     if (i < count) { reg u32 v = ldg32_persist(ptr_add(src, i, 4)); stg32(ptr_add(dst, i, 4), (v == 0xFFFFFFFF) ? 0xFFFFFFFF : ((v >= sub_val) ? (v - sub_val) : 0)); }
     preexit();
 }
-
 @pdl @concept(moe) kernel[E55_BLK256, 64] e55_moe_split_route_256(
     global f32* logits_f32, global f32* bias_f32, global f32* scale_f32,
     global u32* route_exp, global f32* route_wt, global u32* route_global,
@@ -583,7 +550,6 @@ macro e55_smem_pop_max(arr, n, out_idx) {
     }
     preexit();
 }
-
 @pdl @concept(moe) template kernel[E55_BLK128, 96] e55_moe_w1w3_situ_tpl<IS_MXFP4>(
     global u8* w1, if (IS_MXFP4 == 1) global u8* s1, if (IS_MXFP4 == 0) global f32* s1,
     global u8* w3, if (IS_MXFP4 == 1) global u8* s3, if (IS_MXFP4 == 0) global f32* s3,
@@ -645,7 +611,6 @@ macro e55_smem_pop_max(arr, n, out_idx) {
 }
 instantiate e55_moe_w1w3_situ_tpl<1> as e55_moe_mxfp4_w1w3_situ_128;
 instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
-
 @pdl @concept(moe) kernel[E55_BLK128, 80] e55_moe_fp8_b128_w2_128(
     global u8* w2, global f32* s2, global u32* inter_bf16, global u32* group_off,
     global u16* out_bf16, u32 local_experts, u32 inter_dim, u32 out_dim) {
@@ -679,7 +644,6 @@ instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
     }
     preexit();
 }
-
 @pdl @concept(moe) kernel[E55_BLK256, 48] e55_moe_latent_reduce_256(
     global u16* exp_out, global u32* packed_row, global u32* route_exp, global f32* route_wt,
     global u16* out_bf16, u32 rows, u32 top_k, u32 local_experts, u32 latent_dim) {
@@ -700,7 +664,6 @@ instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
     stg16(ptr_add(out_bf16, row * latent_dim + col, 2), f32_to_bf16(sum));
     preexit();
 }
-
 @pdl @concept(elementwise) kernel[E55_BLK256, 32] e55_bf16_add_256(
     global u32* a, global u32* b, global u32* out_bf16, u32 elems) {
     acqbulk();
@@ -712,7 +675,6 @@ instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
     stg32(ptr_add(out_bf16, idx, 4), pack_bf16x2(bf16_lo(va) + bf16_lo(vb), bf16_hi(va) + bf16_hi(vb)));
     preexit();
 }
-
 @pdl @concept(elementwise) kernel[E55_BLK256, 32] e55_slice_cols_256(
     global u32* src, global u32* dst, u32 rows, u32 src_dim, u32 col_off, u32 dst_dim) {
     acqbulk();
@@ -724,7 +686,6 @@ instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
     for (reg u32 p = tid_x(); p < half_d; p += E55_BLK256) { stg32(ptr_add(dp, p, 4), ldg32_persist(ptr_add(sp, p, 4))); }
     preexit();
 }
-
 @pdl @concept(head) kernel[E55_BLK256, 32] draft_e55_embed_256(
     global u32* embed, global u32* anchor_ptr, global u32* streams_bf16,
     u32 block, u32 hidden, u32 noise_tok) {
@@ -742,7 +703,6 @@ instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
     }
     preexit();
 }
-
 @pdl @concept(norm_rope) kernel[E55_BLK256, 64] draft_e55_kv_ring_store_256(
     global u16* kv_raw, global u16* kv_norm, global f32* inv_freq, global u32* positions,
     global u64* cache_ptr_ptr, global u32* block_at_ptr, u64 layer_off, u32 rows, u32 win, u32 ring_mode, f32 eps) {
@@ -762,7 +722,6 @@ instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
     stg32(ptr_add(dst, tid, 4), lds32(s_row, tid));
     preexit();
 }
-
 @pdl @concept(attention) kernel[E55_BLK256, 80] draft_e55_swa_attn_256(
     global u16* q_bf16, global u64* cache_ptr_ptr, global u32* start_ptr, global u32* block_at_ptr,
     global u32* masked_ptr, global u8* valid_mask, global f32* attn_sink, global u16* out_bf16,
@@ -795,7 +754,6 @@ instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
     stg16(ptr_add(op, 256 + tid, 2), f32_to_bf16(acc1 * inv));
     preexit();
 }
-
 @pdl @concept(attention) kernel[E55_BLK256, 48] draft_e55_group_gate_256(
     global u32* grp_out, global u32* o_gate, global u32* woa_gated,
     u32 rows, u32 col_off, u32 o_lora, u32 o_width) {
@@ -813,7 +771,6 @@ instantiate e55_moe_w1w3_situ_tpl<0> as e55_moe_fp8_b128_w1w3_situ_128;
     }
     preexit();
 }
-
 @pdl @concept(head) kernel[E55_BLK256, 64] draft_e55_markov_row_256(
     global u32* cands, global u16* base_logits, global u32* markov_w1, global u32* markov_w2,
     global u32* anchor_ptr, global u32* out_toks, global f32* ranges, global f32* ts,

@@ -1018,20 +1018,23 @@ class KernelC99Emitter:
         if name == "globaltimer_u64":
             return "0ULL", "u64"
         if name == "ptr_add":
-            bc, _ = self.emit_expr(args[0])
+            bc, bt = self.emit_expr(args[0])
+            bw = f"(((uint64_t)({bc}).v[1] << 32) | (uint64_t)({bc}).v[0])" if bt == "u32x2" else f"(uint64_t)({bc})"
             ic, it = self.emit_expr(args[1])
             sc, st = self.emit_expr(args[2])
             iw = f"(uint64_t)(int64_t)(int32_t)({ic})" if it == "i32" else (f"(uint64_t)({ic})" if it == "u64" else f"(uint64_t)(uint32_t)({ic})")
             sw = f"(uint64_t)(int64_t)(int32_t)({sc})" if st == "i32" else (f"(uint64_t)({sc})" if st == "u64" else f"(uint64_t)(uint32_t)({sc})")
-            return f"((uint64_t)({bc}) + {iw} * {sw})", "u64"
+            return f"({bw} + {iw} * {sw})", "u64"
         if name in LOAD_CALL_SPEC:
             vt, nb = LOAD_CALL_SPEC[name]
-            ac, _ = self.emit_expr(args[0])
+            ac, at = self.emit_expr(args[0])
+            if at == "u32x2": ac = f"(((uint64_t)({ac}).v[1] << 32) | (uint64_t)({ac}).v[0])"
             fn = {1: "skl2_ldg8", 2: "skl2_ldg16", 4: "skl2_ldg32", 8: ("skl2_ldg64_u64" if vt == "u64" else "skl2_ldg64"), 16: "skl2_ldg128", 32: "skl2_ldg256"}[nb]
             return f"{fn}({ac})", vt
         if name in STORE_CALL_BYTES:
             nb = STORE_CALL_BYTES[name]
-            ac, _ = self.emit_expr(args[0])
+            ac, at = self.emit_expr(args[0])
+            if at == "u32x2": ac = f"(((uint64_t)({ac}).v[1] << 32) | (uint64_t)({ac}).v[0])"
             vc, vt = self.emit_expr(args[1])
             if nb == 1: return f"(skl2_stg8({ac}, (uint32_t)({vc})), 0u)", "u32"
             if nb == 2: return f"(skl2_stg16({ac}, (uint32_t)({vc})), 0u)", "u32"

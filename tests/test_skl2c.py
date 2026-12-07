@@ -2357,9 +2357,10 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
         elif opc16 in (0x780B, 0x720B):
             fa = struct.unpack("<f", struct.pack("<I", gr(ra)))[0]
             fb = struct.unpack("<f", struct.pack("<I", gr(op32 & 0xFF) if opc16 == 0x720B else op32))[0]
-            cmp_op = (hi >> 12) & 7
+            cmp_op = (hi >> 12) & 0xF
             pd = (hi >> 17) & 7
-            preds[pd] = {1: fa < fb, 2: fa == fb, 3: fa <= fb, 4: fa > fb, 5: fa != fb, 6: fa >= fb}[cmp_op]
+            is_nan = (fa != fa) or (fb != fb)
+            preds[pd] = bool(cmp_op & 8) if is_nan else bool(cmp_op & (1 if fa < fb else (2 if fa == fb else 4)))
         elif opc16 in (0x780C, 0x720C):
             vb = gr(op32 & 0xFF) if opc16 == 0x720C else op32
             va = gr(ra)
@@ -8262,8 +8263,166 @@ kernel[32, 32] fadd_abs_no_commute(global f32* dst, f32 a, f32 b, f32 c) {
     assert ra_a not in b_or_c and rb_a in b_or_c, f"fabsf(a)+b must keep a in ra (abs slot), got ra=R{ra_a} rb=R{rb_a} vs b*c={b_or_c}"
 
 
+def test_wave15_2756_2757_2758_2761_2763_regressions():
+    # 1. #2756 Item 1: f32 != and if (x) must emit IEEE-754 unordered-true FSETP.NEU (cmp_op == 13).
+    secs_nan, _ = compile_src("""
+kernel[32, 32] k_w15_f32_neu(global u32* out, f32 x, f32 y) {
+    if (lane_id() == 0) {
+        reg u32 m = 0;
+        if (x != y) { m = m | 1u; }
+        if (x != x) { m = m | 2u; }
+        if (x != 0.0f) { m = m | 4u; }
+        if (x) { m = m | 8u; }
+        reg u32 s = (x != y) ? 16u : 0u;
+        stg32(out, m | s);
+    }
+}
+""")
+    ins_nan = dict(secs_nan)[".text.k_w15_f32_neu"]
+    fsetp_cmps = [((hi >> 12) & 0xF) for lo, hi in ins_nan if (lo & 0xFFFF) in (0x780B, 0x720B)]
+    assert fsetp_cmps and all(c == 13 for c in fsetp_cmps), f"expected all FSETP.NEU (13), got {fsetp_cmps}"
+    for xv_u, yv_u, exp_m in (
+        (0x7FC00000, 0x3F800000, 0x1F),
+        (0x3F800000, 0x7FC00000, 0x1D),
+        (0x00000000, 0x00000000, 0x00),
+        (0x40000000, 0x40000000, 0x0C),
+    ):
+        gm_n, cb_n = bytearray(64), bytearray(0x400)
+        struct.pack_into("<QII", cb_n, 0x380, 0, xv_u, yv_u)
+        sim_sm121_lane(ins_nan, 0, cb_n, gm_n)
+        got_m = struct.unpack_from("<I", gm_n, 0)[0]
+        assert got_m == exp_m, f"x={xv_u:#x} y={yv_u:#x}: got {got_m:#x}, expected {exp_m:#x}"
+
+    # 2. #2757 Item 1: mixed u32/i32 identity-constant fold preserves i32 signedness; mul_wide_u32 rejects wide/neg consts while u64 + wide succeeds.
+    expect_error("""
+kernel[32, 32] k_bad_mw_wide(global u64* out, u32 a) { stg64(out, mul_wide_u32(a, 0x100000005)); }
+""", "E_TYPE")
+    expect_error("""
+kernel[32, 32] k_bad_mw_neg(global u64* out, u32 a) { stg64(out, mul_wide_u32(a, -1)); }
+""", "E_TYPE")
+    secs_id, _ = compile_src("""
+const Z_U = 0u;
+const ONE_U = 1u;
+kernel[32, 32] k_w15_i32_id_and_u64(global u32* out, global u64* out64, i32 a, u32 b) {
+    if (lane_id() == 0) {
+        reg u32 m = 0;
+        if ((a + Z_U) < 0) { m = m | 1u; }
+        if ((Z_U + a) < 0) { m = m | 2u; }
+        if ((a * ONE_U) < 0) { m = m | 4u; }
+        if ((ONE_U * a) < 0) { m = m | 8u; }
+        reg i32 sh = (a + Z_U) >> 4;
+        stg32(out, m);
+        stg32(ptr_add(out, 1, 4), sh);
+        stg64(out64, u32_to_u64(b) + 0x100000005);
+    }
+}
+""")
+    ins_id = dict(secs_id)[".text.k_w15_i32_id_and_u64"]
+    gm_id, cb_id = bytearray(64), bytearray(0x400)
+    struct.pack_into("<QQiI", cb_id, 0x380, 0, 16, -32, 3)
+    sim_sm121_lane(ins_id, 0, cb_id, gm_id)
+    assert struct.unpack_from("<Ii", gm_id, 0) == (0xF, -2)
+    assert struct.unpack_from("<Q", gm_id, 16)[0] == 0x100000008
+
+    # 3. #2758 Item 1 & #2763 Item 1: 64-bit ((x64 >> sh) & neg_mask) != 0 keeps hi word; runtime if(!x) rejected even with dead inner if(0); target-typed 32-bit const shifts/cmps.
+    expect_error("""
+kernel[32, 32] k_bad_bang_dead(global u32* out, u32 x) {
+    if (!x) { if (0) { stg32(out, 1u); } }
+}
+""", "E_UNSUPPORTED_OP")
+    expect_error("""
+const BAD_ORD = (0x80000000 < 0) ? 1 : 0;
+kernel[32, 32] k_bad_ord(global u32* out) { stg32(out, BAD_ORD); }
+""", "E_CONST")
+    secs_c64, _ = compile_src("""
+const M_NEG2 = -2;
+const H_BIT31 = 0x80000000;
+kernel[32, 32] k_w15_u64_mask_and_fold(global u32* out, u64 x64) {
+    if (lane_id() == 0) {
+        reg u32 hit = (((x64 >> 4) & ~1) != 0) ? 1u : 0u;
+        reg u32 c_ushr = M_NEG2 >> 1;
+        reg i32 c_ishr = H_BIT31 >> 1;
+        reg i32 c_icmp = (0x80000000 < 0) ? 1 : 0;
+        reg u32 c_ucmp = (0x80000000 < 0) ? 1 : 0;
+        stg32(out, hit);
+        stg32(ptr_add(out, 1, 4), c_ushr);
+        stg32(ptr_add(out, 2, 4), c_ishr);
+        stg32(ptr_add(out, 3, 4), (c_icmp << 4) | c_ucmp);
+    }
+}
+""")
+    ins_c64 = dict(secs_c64)[".text.k_w15_u64_mask_and_fold"]
+    gm_c64, cb_c64 = bytearray(64), bytearray(0x400)
+    struct.pack_into("<QQ", cb_c64, 0x380, 0, 0x1000000000)
+    sim_sm121_lane(ins_c64, 0, cb_c64, gm_c64)
+    got_hit, got_ushr, got_ishr, got_cmps = struct.unpack_from("<IIiI", gm_c64, 0)
+    assert (got_hit, got_ushr, got_ishr, got_cmps) == (1, 0x7FFFFFFF, -1073741824, 0x10)
+
+    # 4. #2758 Items 2.1, 3 & #2761 Item 2 & #2763 Item 2: no divergent WARPSYNC.ALL (0x7948) after warp-divergent early exit or inside BSSY..BSYNC; MEMBAR ordering.
+    secs_ws, _ = compile_src("""
+@pdl kernel[32, 32] k_w15_div_exit_shfl(global f32* out, f32 x) {
+    acqbulk();
+    reg u32 ln = lane_id();
+    if (ln >= 16u) { preexit(); return; }
+    reg f32 v = x + shfl_xor(x, 1);
+    reg u32 b = ballot(v > 0.0f);
+    if (ln == 0u) { stg32(out, f32_as_u32(v) ^ b); }
+    preexit();
+}
+kernel[32, 32] k_w15_bssy_shfl(global f32* out, f32 x) {
+    reg u32 ln = lane_id();
+    if (ln < 16u) {
+        reg f32 v = x + shfl_down(x, 2);
+        reg u32 b = ballot(v > 0.0f);
+        if (ln == 0u) { stg32(out, f32_as_u32(v) ^ b); }
+    }
+}
+""")
+    for kn_ws in (".text.k_w15_div_exit_shfl", ".text.k_w15_bssy_shfl"):
+        ins_ws = dict(secs_ws)[kn_ws]
+        assert not any((lo & 0xFFFF) == 0x7948 for lo, _ in ins_ws), f"{kn_ws} emitted divergent WARPSYNC.ALL"
+
+    stdlib_paths = [str(p) for p in sorted((SKL2_DIR / "stdlib").glob("*.skl2"))]
+    for kfile, kname in (
+        ("head.skl2", "draft_g53f_walk_32"),
+        ("head.skl2", "draft_q38_chain_32"),
+        ("norm_rope.skl2", "g5n_kda_norm_gate_prefill_256"),
+        ("linear.skl2", "g4_exact_smallk_l16_r4"),
+        ("step5.skl2", "step5_moe_fp8_b128_w1w3"),
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            cub = pathlib.Path(td) / "ws.cubin"
+            r = run_skl2c(["--arch", "sm_121a", "--only", kname, str(SKL2_DIR / "kernels" / kfile), *stdlib_paths, "-o", str(cub)])
+            assert r.returncode == 0, (kname, r.stderr)
+            ins = dict(cubin_code(cub.read_bytes()))[f".text.{kname}"]
+            bssy_d = 0
+            for idx_i, (lo, _) in enumerate(ins):
+                if (lo & 0xFFF) == 0x945:
+                    bssy_d += 1
+                elif (lo & 0xFFF) == 0x941:
+                    bssy_d = max(0, bssy_d - 1)
+                elif (lo & 0xFFFF) == 0x7948:
+                    assert bssy_d == 0, f"{kname} emitted WARPSYNC.ALL inside BSSY at {idx_i}"
+
+    with tempfile.TemporaryDirectory() as td:
+        cub_c = pathlib.Path(td) / "col.cubin"
+        r = run_skl2c(["--arch", "sm_121a", "--only", "mesh_fast_peer_stage_wide", "--only", "tp_piece_stream_gather", str(SKL2_DIR / "kernels" / "collective.skl2"), *stdlib_paths, "-o", str(cub_c)])
+        assert r.returncode == 0, r.stderr
+        c_map = dict(cubin_code(cub_c.read_bytes()))
+        ins_wqe = c_map[".text.mesh_fast_peer_stage_wide"]
+        mem_pcs = [i for i, (lo, _) in enumerate(ins_wqe) if (lo & 0xFFFF) == 0x7992]
+        bar_pcs = [i for i, (lo, _) in enumerate(ins_wqe) if (lo & 0xFFF) == 0xB1D]
+        assert mem_pcs and bar_pcs and mem_pcs[0] < bar_pcs[-1], (mem_pcs, bar_pcs)
+
+        ins_sg = c_map[".text.tp_piece_stream_gather"]
+        sg_mem = [i for i, (lo, _) in enumerate(ins_sg) if (lo & 0xFFFF) == 0x7992]
+        sg_bar = [i for i, (lo, _) in enumerate(ins_sg) if (lo & 0xFFF) == 0xB1D]
+        assert sg_bar and any(m < sg_bar[-1] for m in sg_mem) and any(m > sg_bar[-1] for m in sg_mem), (sg_mem, sg_bar)
+
+
 def main():
     test_fmnmx_pipe_stall_and_fadd_abs_commute_regressions()
+    test_wave15_2756_2757_2758_2761_2763_regressions()
     test_wave14_2753_2654_2657_and_codegen_regressions()
     test_wave13_2749_2661_2678_and_slack_hoist_regressions()
     test_dedup_phys_bwd_pdef_and_trans_alias_regressions()

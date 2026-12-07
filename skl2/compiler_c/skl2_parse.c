@@ -522,8 +522,9 @@ int skl2_eval_meta(Skl2Arena *a, const Skl2Expr *e, const Skl2Map *env, Skl2Meta
             int is_u = lv.is_u64 || rv.is_u64 || lv.explicit_u || rv.explicit_u, lv_u = lv.is_u64 || lv.explicit_u;
             if (cid >= 0) {
                 if (is_u) { out->kind = META_INT; out->ival = EVAL_CMP(cid, (uint64_t)x, (uint64_t)y); return 1; }
-                int64_t lo = x < y ? x : y, hi = x > y ? x : y;
-                if (lo < 0 && hi >= 0x80000000ll) { if (errbuf) snprintf(errbuf, errcap, "comparing %" PRId64 " with %" PRId64 " disagrees on 32-bit registers", x, y); return 0; }
+                if (x >= -0x80000000ll && x <= 0xFFFFFFFFll && y >= -0x80000000ll && y <= 0xFFFFFFFFll && EVAL_CMP(cid, x, y) != EVAL_CMP(cid, (int32_t)(uint32_t)x, (int32_t)(uint32_t)y)) {
+                    if (errbuf) { snprintf(errbuf, errcap, "comparing %" PRId64 " with %" PRId64 " disagrees on 32-bit registers", x, y); }
+                    return 0; }
                 out->kind = META_INT; out->ival = EVAL_CMP(cid, x, y); return 1; }
             out->kind = META_INT; out->explicit_u = (uint8_t)is_u;
             if (strcmp(op, "+") == 0) { uint64_t u = (uint64_t)x + (uint64_t)y; out->ival = (int64_t)u; out->is_u64 = (uint8_t)(is_u && u > (uint64_t)INT64_MAX); return 1; }

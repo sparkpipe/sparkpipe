@@ -186,8 +186,8 @@ kernel[128, 32] allreduce_wqe_stg128(
     if (ctaid_x() == 0) {
         reg u32 tid = tid_x();
         for (reg u32 idx = tid; idx < wqe_words4; idx += 128) { stg128_sys(ptr_add(wqe_ring, idx, 16), ldg128_stream(ptr_add(payload_src, idx, 16))); }
-        barrier();
-        if (tid == 0) { membar_sys(); stg32_sys(doorbell_reg, doorbell_val); }
+        membar_sys(); barrier();
+        if (tid == 0) { stg32_sys(doorbell_reg, doorbell_val); }
     }
     preexit();
 }
