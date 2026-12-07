@@ -85,13 +85,13 @@ macro head_gate_apply(GATE_MODE, in_v, scale, w_v, g_v, out_f) {
 @concept(norm_rope) @pdl template kernel[BLK, 48] head_rmsnorm_gate_128_pdl<GATE_MODE, W_F32, LINEAR_GRID, BLK>(global u32* input_bf16, global u32* gate_bf16, global u32* weight_bf16, if (LINEAR_GRID != 1) global u32* output_bf16, if (LINEAR_GRID == 0) u32 rows, if (LINEAR_GRID != 2) u32 heads, if (LINEAR_GRID == 0) u32 gate_row_stride, if (LINEAR_GRID == 0) u32 gate_col_offset, if (LINEAR_GRID != 0) f32 epsilon, if (LINEAR_GRID != 0) u32 rows_lin) {
     acqbulk();
     if constexpr (LINEAR_GRID == 2) {
-        reg u32 task = (ctaid_x() << 4) + (tid_x() >> 4);
-        if (task < rows_lin) {
-            reg u32 off = (tid_x() & 15) << 3; reg u32 base = (task << 7) + off; reg u32x4 vec = ldg128_stream(ptr_add(input_bf16, base, 2));
+        reg u32 wtask = (ctaid_x() << 4) + (warp_id() << 1); reg u32 task = (ctaid_x() << 4) + (tid_x() >> 4);
+        if (wtask < rows_lin) {
+            reg u32 vt = (task < rows_lin) ? 1 : 0; reg u32 off = (tid_x() & 15) << 3; reg u32 base = (((vt != 0) ? task : wtask) << 7) + off; reg u32x4 vec = ldg128_stream(ptr_add(input_bf16, base, 2));
             reg f32 sq = 0.0f; bf16x8_sumsq(vec, sq); g4_half_warp_sum_down(sq); sq = shfl_idx(sq, lane_id() & 16);
             reg f32 scale = rsqrt(fma(sq, 0.0078125f, epsilon)); reg u32x4 gvec = ldg128_stream(ptr_add(gate_bf16, base, 2)); reg u32 pk[4];
             unroll (k = 0..4) { reg f32 o0 = 0.0f; reg f32 o1 = 0.0f; reg u32x2 w2 = ldg64_persist(ptr_add(weight_bf16, off + (k << 1), 4)); head_gate_apply(GATE_MODE, bf16_lo(vec[k]), scale, u32_as_f32(w2[0]), bf16_lo(gvec[k]), o0); head_gate_apply(GATE_MODE, bf16_hi(vec[k]), scale, u32_as_f32(w2[1]), bf16_hi(gvec[k]), o1); pk[k] = pack_bf16x2(o0, o1); }
-            stg128(ptr_add(output_bf16, base, 2), pack_u32x4(pk[0], pk[1], pk[2], pk[3]));
+            if (vt != 0) { stg128(ptr_add(output_bf16, base, 2), pack_u32x4(pk[0], pk[1], pk[2], pk[3])); }
         }
     } else {
         reg u32 lane = lane_id(); reg u32 base = 0; reg u32 gbase = 0; reg u32 active = 0;

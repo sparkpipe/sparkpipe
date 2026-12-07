@@ -568,15 +568,27 @@
     barrier(); prefix = prefix | (lds32(s_st, st_base) << shift); mask = mask | (15 << shift);
     need = need - lds32(s_st, st_base + 1); if (lds32(s_st, st_base + 2) == need) { done = 1; }
 }
-@export macro draft_subwarp16_sample(val, cand, lane, seed, pos, nucleus, top_k, out_choice, out_runner, out_rprob) {
+@export macro moe_subwarp_row_init(SH, ROW_MUL, rows, dim, sw) {
+    acqbulk(); sw[0] = ctaid_x(); sw[1] = tid_x(); sw[2] = sw[1] & ((1 << SH) - 1);
+    sw[3] = ctaid_y() * ((256 >> SH) * ROW_MUL) + ((sw[1] >> SH) * ROW_MUL);
+    reg u32 wr_ = ctaid_y() * ((256 >> SH) * ROW_MUL) + ((warp_id() << (5 - SH)) * ROW_MUL);
+    if (sw[0] >= rows || wr_ >= dim) { preexit(); return; }
+    sw[4] = (sw[3] < dim) ? sw[3] : wr_;
+}
+@export macro moe_subwarp_w13_init(SH, ROW_MUL, route_idx, rows, top_k, experts, inter, sw, out_exp, out_row) {
+    moe_subwarp_row_init(SH, ROW_MUL, rows * top_k, inter, sw);
+    out_exp = ldg32_persist(ptr_add(route_idx, sw[0], 4)); if (out_exp >= experts) { preexit(); return; }
+    reg u32 ks_ = 0; u32_divmod(sw[0], top_k, out_row, ks_);
+}
+@export macro draft_subwarp16_sample(val, cand, lane, seed, pos, nucleus, top_k, out_choice, out_cprob, out_runner, out_rprob) {
     reg u32 rank_ = 0; reg f32 pnorm_ = 0.0f; reg f32 before_ = 0.0f; draft_subwarp16_rank_prob(val, lane, rank_, pnorm_, before_);
     reg u32 keep_ = (rank_ == 0) ? 1 : 0; reg u32 nuc_ok_ = (nucleus <= 0.0f) ? 1 : ((before_ < nucleus) ? 1 : 0);
     reg u32 tk_ok_ = (top_k == 0) ? 1 : ((rank_ < top_k) ? 1 : 0); if ((nuc_ok_ & tk_ok_) != 0) { keep_ = 1; }
     reg u64 key_ = 0; if (keep_ != 0) { reg f32 gn_ = 0.0f; gumbel_noise_f32(seed, pos, cand, gn_); draft_sample_key(val + gn_, rank_, key_); }
     subwarp_max_u64(16, key_); reg u32 win_rank_ = 0xFFFFFFFF - u64_lo(key_); reg u32 run_rank_ = (win_rank_ == 0) ? 1 : 0;
-    out_choice = 0; out_runner = 0; out_rprob = 0.0f;
+    out_choice = 0; out_cprob = 0.0f; out_runner = 0; out_rprob = 0.0f;
     for (reg u32 o_ = 0; o_ < 16; o_ += 1) {
-        reg u32 or_ = shfl_idx(rank_, o_); reg f32 op_ = shfl_idx(pnorm_, o_); if (or_ == win_rank_) { out_choice = o_; }
+        reg u32 or_ = shfl_idx(rank_, o_); reg f32 op_ = shfl_idx(pnorm_, o_); if (or_ == win_rank_) { out_choice = o_; out_cprob = op_; }
         if (or_ == run_rank_) { out_runner = o_; out_rprob = op_; }
     }
 }

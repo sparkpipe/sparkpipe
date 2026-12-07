@@ -230,11 +230,13 @@ macro mesh_mbox_wait_peer(mbox_p, peer_idx, mb_ok, mb_fail, tail_p, ctrl_p, tag_
 }
 macro mesh_clear_mbox(mbox_p) { if (mbox_p != 0) { unroll (mi_ = 0..18) { stg64_gpu(ptr_add(mbox_p, mi_, 8), 0); } } }
 macro mesh_mbox_finish(ctrl_p, mbox_p, total_blk, is_last) {
+    membar_gpu(); barrier();
     if (tid_x() == 0) {
+        membar_gpu();
         if (atomg_add_u64(ptr_add(ctrl_p, 136, 1), 1) + 1 == total_blk) {
             reg u64 end_ns_ = globaltimer_u64(); reg u64 st_ns_ = ldg64_sys(ptr_add(ctrl_p, 120, 1));
             stg64_sys(ptr_add(ctrl_p, 136, 1), 0); stg64_sys(ptr_add(ctrl_p, 120, 1), 0); stg64_sys(ptr_add(ctrl_p, 128, 1), 0);
-            mesh_clear_mbox(mbox_p);
+            mesh_clear_mbox(mbox_p); membar_gpu();
             if (ldg64_sys(ptr_add(ctrl_p, 64, 1)) == 0) {
                 if (st_ns_ != 0 && end_ns_ > st_ns_) { stg64_sys(ptr_add(ctrl_p, 104, 1), ldg64_sys(ptr_add(ctrl_p, 104, 1)) + (end_ns_ - st_ns_)); }
                 stg64_sys(ptr_add(ctrl_p, 0, 1), ldg64_sys(ptr_add(ctrl_p, 48, 1)));
