@@ -67,11 +67,11 @@
     if (_s_seq < seq_cnt && page < pt_stride) {
         reg u32 owns = 1; reg u32 sip = slot_in_page; reg u32 sh_page_slots = page_slots;
         if (degree > 1) {
-            reg u32 rank = param_u32(kv_view, 44); reg u32 grain = param_u32(kv_view, 48); reg u32 qg = 0; reg u32 rg = 0;
-            u32_divmod(pos, grain, qg, rg); reg u32 qd = 0; reg u32 owner = 0; u32_divmod(qg, degree, qd, owner);
+            reg u32 rank = param_u32(kv_view, 44); reg u32 grain = param_u32(kv_view, 48); reg u32 r_gr = 0; reg u32 r_dg = 0; u32_rcp(grain, r_gr); u32_rcp(degree, r_dg);
+            reg u32 qg = 0; reg u32 rg = 0; u32_divmod_rcp(pos, grain, r_gr, qg, rg); reg u32 qd = 0; reg u32 owner = 0; u32_divmod_rcp(qg, degree, r_dg, qd, owner);
             if (owner != rank) { owns = 0; } else {
-                reg u32 gq = 0; reg u32 gr = 0; u32_divmod(sip, grain, gq, gr); reg u32 sq = 0; reg u32 sr = 0;
-                u32_divmod(gq, degree, sq, sr); sip = sq * grain + gr; reg u32 psr = 0; u32_divmod(page_slots, degree, sh_page_slots, psr);
+                reg u32 gq = 0; reg u32 gr = 0; u32_divmod_rcp(sip, grain, r_gr, gq, gr); reg u32 sq = 0; reg u32 sr = 0;
+                u32_divmod_rcp(gq, degree, r_dg, sq, sr); sip = sq * grain + gr; reg u32 psr = 0; u32_divmod_rcp(page_slots, degree, r_dg, sh_page_slots, psr);
             }
         }
         if (owns != 0) {
@@ -129,12 +129,16 @@
     reg f32 sg = 0.0f; sigmoid_exact_f32(signed_m, sg); out_gate = bf16_lo(f32_to_bf16(sg));
 }
 @export macro f32_topk_key(val_f, out_key) { reg u32 b = f32_as_u32(val_f); out_key = b ^ (((b >> 31) != 0) ? 0xFFFFFFFF : 0x80000000); }
-@export macro kv_shard_local_keys(degree, rank, grain, keys, out_local) { reg u32 _s_keys = keys;
+@export macro kv_shard_local_keys_rcp(degree, rank, grain, span, r_span, keys, out_local) { reg u32 _s_keys = keys;
     if (degree <= 1) { out_local = _s_keys; } else {
-        reg u32 span = grain * degree; reg u32 qk = 0; reg u32 rest = 0; u32_divmod(_s_keys, span, qk, rest); reg u32 first = rank * grain;
+        reg u32 qk = 0; reg u32 rest = 0; u32_divmod_rcp(_s_keys, span, r_span, qk, rest); reg u32 first = rank * grain;
         reg u32 extra = 0; if (rest > first) { extra = (rest - first < grain) ? (rest - first) : grain; }
         out_local = qk * grain + extra;
     }
+}
+@export macro kv_shard_local_keys(degree, rank, grain, keys, out_local) {
+    reg u32 _sp = grain * degree; reg u32 _rsp = 0; if (degree > 1) { u32_rcp(_sp, _rsp); }
+    kv_shard_local_keys_rcp(degree, rank, grain, _sp, _rsp, keys, out_local);
 }
 @export macro kv_shard_local_pos(degree, rank, grain, local, out_pos) { reg u32 _s_degree = degree; reg u32 _s_grain = grain;
     if (_s_degree <= 1) { out_pos = local; } else {
@@ -635,7 +639,8 @@
 @export macro kv_paged_slot_checked(is_rep, view, seq, pos, row, kind, page_slots, page_bytes, slot_bytes, out_addr, out_ok) {
     out_ok = 0; out_addr = 0; reg u32 sq_ = seq; reg u32 deg_ = param_u32(view, 40); reg u32 rk_ = param_u32(view, 44); reg u32 gr_ = param_u32(view, 48);
     reg u32 page_ = 0; reg u32 sip_ = 0; u32_divmod(pos, page_slots, page_, sip_);
-    reg u32 own_ = rk_; if (deg_ > 1) { kv_shard_owner(deg_, gr_, pos, own_); }
+    reg u32 own_ = rk_; reg u32 r_dg_ = 0; reg u32 r_gr_ = 0;
+    if (deg_ > 1) { u32_rcp(deg_, r_dg_); u32_rcp(gr_, r_gr_); reg u32 qg_ = 0; reg u32 rg_ = 0; reg u32 qd_ = 0; u32_divmod_rcp(pos, gr_, r_gr_, qg_, rg_); u32_divmod_rcp(qg_, deg_, r_dg_, qd_, own_); }
     reg u32 seqc_ = param_u32(view, 20); reg u32 pts_ = param_u32(view, 16); reg u32 ppc_ = param_u32(view, 24);
     if (own_ != rk_ || sq_ >= seqc_ || page_ >= pts_) {
         reg u32 ec_ = (own_ != rk_) ? 10 : ((sq_ >= seqc_) ? 2 : 3);
@@ -646,7 +651,7 @@
             frame_err_report(param_u64(view, 32), (phys_ == 0xFFFFFFFF) ? 4 : 5, kind, row, sq_, pos, (phys_ == 0xFFFFFFFF) ? page_ : phys_);
         } else {
             reg u32 pstr_ = page_bytes; reg u32 lsip_ = sip_;
-            if (is_rep == 0 && deg_ > 1) { reg u32 rem_ = 0; u32_divmod(page_bytes, deg_, pstr_, rem_); kv_shard_local_idx(deg_, gr_, sip_, lsip_); }
+            if (is_rep == 0 && deg_ > 1) { reg u32 rem_ = 0; reg u32 gq_ = 0; reg u32 gr2_ = 0; reg u32 sq2_ = 0; u32_divmod_rcp(page_bytes, deg_, r_dg_, pstr_, rem_); u32_divmod_rcp(sip_, gr_, r_gr_, gq_, gr2_); u32_divmod_rcp(gq_, deg_, r_dg_, sq2_, rem_); lsip_ = sq2_ * gr_ + gr2_; }
             out_addr = ptr_add(ptr_add(param_u64(view, 0), phys_, pstr_), lsip_, slot_bytes); out_ok = 1;
         }
     }
