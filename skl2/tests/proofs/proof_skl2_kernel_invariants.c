@@ -40,7 +40,9 @@ static const char *const k_proved_invs[] = {
     "SKL2-I58", "opt_dedup_phys", "try_bwd_phys_mov", "reorder_ops", "moe_e4m3x4_bf16_fast", "std_gemm_grp_fp8_tpl", "hy4_multi_linear_mma_tpl",
     "SKL2-I59", "verify_smem_war", "smem_op_span", "ling_mma_store_w1w3", "hy4_moe_mma_store", "hy4_mlin_store_bf16",
     "hy4_moe_mma_tpl", "mimo_mxfp4_experts_mma_tpl", "mimo_moe_fast_skinny_tpl", "mimo_moe_small_w2_finalize_128",
-    "ling_moe_mma_w1w3_bf16_tpl", "draft_embed_tpl", "draft_latent_norm_rope_tpl"
+    "ling_moe_mma_w1w3_bf16_tpl", "draft_embed_tpl", "draft_latent_norm_rope_tpl",
+    "SKL2-I60", "eval_cmp_val", "eval_cond", "index_exact_skip_tpl", "index_qk_exact_skip_128",
+    "glm52_kv_b_value_mma_gate_128", "g5n_kda_up_decay_beta_mma_256", "glm52_prefill_qkv_index_mma_tpl"
 };
 
 static void ck_cubin(const char *src) {
@@ -597,6 +599,72 @@ static void prove_skl2_i59_smem_war_dyn_span_epilogue_bounds_and_moe_tok_ptr64(v
              "}\n");
 }
 
+static void prove_skl2_i60_fsetp_neu_warp_split_and_tile_store_bounds(void) {
+    {
+        static const uint32_t kRelStates[4] = { 1u, 2u, 4u, 8u };
+        for (size_t si = 0u; si < 4u; si++) {
+            uint32_t rel = kRelStates[si];
+            int eq_res = (2u & rel) != 0u;
+            int neu_res = (13u & rel) != 0u;
+            int ord_ne_res = ((uint32_t)ISA_CMP_NE & rel) != 0u;
+            assert(neu_res == (!eq_res));
+            if (rel == 8u) {
+                assert(eq_res == 0 && neu_res == 1 && ord_ne_res == 0);
+            } else {
+                assert(ord_ne_res == neu_res);
+            }
+        }
+        assert((2u ^ 15u) == 13u);
+    }
+    {
+        uint32_t n_dim = 4u, k_dim = 8u, ctaid_x = 0u, rows = 4u;
+        for (uint32_t wid = 0u; wid < 4u; wid++) {
+            uint32_t col0 = ((ctaid_x << 2) + wid) << 1;
+            int cta_is_k = ((ctaid_x << 3) >= n_dim) ? 1 : 0;
+            int warp_is_k = (col0 >= n_dim) ? 1 : 0;
+            if (wid >= 2u) {
+                uint32_t sr = rows - 1u;
+                assert(cta_is_k == 0 && warp_is_k == 1);
+                assert(sr * n_dim + col0 >= rows * n_dim);
+                assert(col0 - n_dim < k_dim);
+            } else {
+                assert(cta_is_k == 0 && warp_is_k == 0 && col0 + 1u < n_dim);
+            }
+        }
+    }
+    {
+        for (uint32_t lim = 1u; lim <= 65u; lim++) {
+            int hits[66] = {0};
+            for (uint32_t col = 0u; col < 64u; col += 2u) {
+                if (col + 1u < lim) {
+                    hits[col]++;
+                    hits[col + 1u]++;
+                } else if (col < lim) {
+                    hits[col]++;
+                }
+            }
+            for (uint32_t c = 0u; c < 64u && c < lim; c++) { assert(hits[c] == 1); }
+            for (uint32_t c = lim; c < 66u; c++) { assert(hits[c] == 0); }
+        }
+    }
+    ck_cubin("kernel[128, 32] k_i60_safe(global u16* out_a, global u16* out_b, u32 n_dim, u32 k_dim) {\n"
+             "  reg u32 wid = warp_id(); reg u32 lane = lane_id();\n"
+             "  reg u32 col0 = ((ctaid_x() << 2) + wid) << 1;\n"
+             "  reg u32 is_k = (col0 >= n_dim) ? 1 : 0;\n"
+             "  reg u32 col = (is_k != 0) ? (col0 - n_dim) : col0;\n"
+             "  reg u32 lim = (is_k != 0) ? k_dim : n_dim;\n"
+             "  if (lane == 0) {\n"
+             "    if (is_k == 0) {\n"
+             "      if (col + 1 < lim) { stg32(ptr_add(out_a, col, 2), 0x3F803F80); }\n"
+             "      else if (col < lim) { stg16(ptr_add(out_a, col, 2), 0x3F80); }\n"
+             "    } else {\n"
+             "      if (col + 1 < lim) { stg32(ptr_add(out_b, col, 2), 0x3F803F80); }\n"
+             "      else if (col < lim) { stg16(ptr_add(out_b, col, 2), 0x3F80); }\n"
+             "    }\n"
+             "  }\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -622,6 +690,7 @@ int main(void) {
     prove_skl2_i57_split_round_guard_and_stdlib_ptr64();
     prove_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64();
     prove_skl2_i59_smem_war_dyn_span_epilogue_bounds_and_moe_tok_ptr64();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I59)\n");
+    prove_skl2_i60_fsetp_neu_warp_split_and_tile_store_bounds();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I60)\n");
     return 0;
 }

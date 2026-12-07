@@ -78,6 +78,29 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     assert(rank * (slots * slot_bytes) / (slots * slot_bytes) == rank);
     assert(((elements >> 2) << 2) + (elements & 3ULL) == elements);
     if (row_pos == 0xFFFFFFFFu) { assert(row_pos + 1u == 0u); }
+    {
+        uint32_t n_dim = ((uint32_t)data[14] & 15u) + 1u;
+        uint32_t k_dim = ((uint32_t)data[15] & 15u) + 1u;
+        uint32_t tot_n = n_dim + k_dim;
+        uint8_t hit_a[32] = {0}, hit_b[32] = {0};
+        for (uint32_t cta = 0u; cta < (tot_n + 7u) / 8u; cta++) {
+            for (uint32_t wid = 0u; wid < 4u; wid++) {
+                uint32_t col0 = ((cta << 2) + wid) << 1;
+                if (col0 >= tot_n) { continue; }
+                if (col0 < n_dim) {
+                    hit_a[col0]++;
+                    if (col0 + 1u < n_dim) { hit_a[col0 + 1u]++; }
+                    else if (col0 + 1u < tot_n) { hit_b[0]++; }
+                } else {
+                    uint32_t kc = col0 - n_dim;
+                    hit_b[kc]++;
+                    if (kc + 1u < k_dim) { hit_b[kc + 1u]++; }
+                }
+            }
+        }
+        for (uint32_t i = 0u; i < n_dim; i++) { assert(hit_a[i] == 1u); }
+        for (uint32_t i = 0u; i < k_dim; i++) { assert(hit_b[i] == 1u); }
+    }
     return 0;
 }
 

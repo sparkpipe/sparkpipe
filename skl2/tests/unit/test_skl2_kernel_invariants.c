@@ -39,7 +39,9 @@ static const char *const k_tested_syms[] = {
     "SKL2-I58", "opt_dedup_phys", "try_bwd_phys_mov", "reorder_ops", "moe_e4m3x4_bf16_fast", "std_gemm_grp_fp8_tpl", "hy4_multi_linear_mma_tpl",
     "SKL2-I59", "verify_smem_war", "smem_op_span", "ling_mma_store_w1w3", "hy4_moe_mma_store", "hy4_mlin_store_bf16",
     "hy4_moe_mma_tpl", "mimo_mxfp4_experts_mma_tpl", "mimo_moe_fast_skinny_tpl", "mimo_moe_small_w2_finalize_128",
-    "ling_moe_mma_w1w3_bf16_tpl", "draft_embed_tpl", "draft_latent_norm_rope_tpl"
+    "ling_moe_mma_w1w3_bf16_tpl", "draft_embed_tpl", "draft_latent_norm_rope_tpl",
+    "SKL2-I60", "eval_cmp_val", "eval_cond", "index_exact_skip_tpl", "index_qk_exact_skip_128",
+    "glm52_kv_b_value_mma_gate_128", "g5n_kda_up_decay_beta_mma_256", "glm52_prefill_qkv_index_mma_tpl"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -480,6 +482,34 @@ static void test_skl2_i59_smem_war_epilogue_tail_and_moe_embed_ptr64(void) {
              "}\n", "i59_moe_embed_epilogue.skl2");
 }
 
+static void test_skl2_i60_fsetp_neu_warp_split_and_tile_store_bounds(void) {
+    Skl2Insn neu_r = isa_encode_fsetp_r(1u, 2u, 3u, 13u, 5u, 0u, 0u);
+    Skl2Insn neu_i = isa_encode_fsetp_i(1u, 2u, 0.0, 13u, 5u, 0u, 0u);
+    assert((neu_r.lo & 0xFFFFull) == 0x720Bull && ((neu_r.hi >> 12u) & 0xFull) == 13ull);
+    assert((neu_i.lo & 0xFFFFull) == 0x780Bull && ((neu_i.hi >> 12u) & 0xFull) == 13ull);
+    ck_cubin("kernel[128, 32] k_i60_warp_split_and_odd_tail(global u16* out_a, global u16* out_b, global f32* ret, u32 rows, u32 n_dim, u32 k_dim, u32 rank_qk) {\n"
+             "  reg u32 wid = warp_id(); reg u32 lane = lane_id();\n"
+             "  reg u32 col0 = ((ctaid_x() << 2) + wid) << 1;\n"
+             "  reg u32 is_k = (col0 >= n_dim) ? 1 : 0;\n"
+             "  reg u32 col = (is_k != 0) ? (col0 - n_dim) : col0;\n"
+             "  reg u32 lim = (is_k != 0) ? k_dim : n_dim;\n"
+             "  if (lane == 0 && rows > 0) {\n"
+             "    if (is_k == 0) {\n"
+             "      if (col + 1 < lim) { stg32(ptr_add(out_a, col, 2), 0x3F803F80); }\n"
+             "      else if (col < lim) { stg16(ptr_add(out_a, col, 2), 0x3F80); }\n"
+             "    } else {\n"
+             "      if (col + 1 < lim) { stg32(ptr_add(out_b, col, 2), 0x3F803F80); }\n"
+             "      else if (col < lim) { stg16(ptr_add(out_b, col, 2), 0x3F80); }\n"
+             "    }\n"
+             "  }\n"
+             "  reg u32 rc = (lane & 15) << 1;\n"
+             "  if (wid == 0 && rows > 0) {\n"
+             "    if (rc + 1 < rank_qk) { stg64(ptr_add(ret, rc, 4), pack_u32x2(0x3F800000, 0x3F800000)); }\n"
+             "    else if (rc < rank_qk) { stg32(ptr_add(ret, rc, 4), 0x3F800000); }\n"
+             "  }\n"
+             "}\n", "i60_warp_split_and_odd_tail.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -507,6 +537,7 @@ int main(void) {
     test_skl2_i57_split_round_guard_and_stdlib_ptr64();
     test_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64();
     test_skl2_i59_smem_war_epilogue_tail_and_moe_embed_ptr64();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I59)\n");
+    test_skl2_i60_fsetp_neu_warp_split_and_tile_store_bounds();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I60)\n");
     return 0;
 }
