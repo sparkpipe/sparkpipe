@@ -41,7 +41,9 @@ static const char *const k_tested_syms[] = {
     "hy4_moe_mma_tpl", "mimo_mxfp4_experts_mma_tpl", "mimo_moe_fast_skinny_tpl", "mimo_moe_small_w2_finalize_128",
     "ling_moe_mma_w1w3_bf16_tpl", "draft_embed_tpl", "draft_latent_norm_rope_tpl",
     "SKL2-I60", "eval_cmp_val", "eval_cond", "index_exact_skip_tpl", "index_qk_exact_skip_128",
-    "glm52_kv_b_value_mma_gate_128", "g5n_kda_up_decay_beta_mma_256", "glm52_prefill_qkv_index_mma_tpl"
+    "glm52_kv_b_value_mma_gate_128", "g5n_kda_up_decay_beta_mma_256", "glm52_prefill_qkv_index_mma_tpl",
+    "SKL2-I61", "eval_bin", "try_eval_mul_wide_pair", "rq_topk_row_active", "d41_topk_exact_tpl",
+    "rq_shard_block_max", "d41_shard_block_max_256", "d41_pack_index_mxfp4_tpl", "index_score_mxfp4_tpl", "stage_gather_meta_tpl"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -510,6 +512,52 @@ static void test_skl2_i60_fsetp_neu_warp_split_and_tile_store_bounds(void) {
              "}\n", "i60_warp_split_and_odd_tail.skl2");
 }
 
+static void test_skl2_i61_mixed_sign_fold_pool_ceil_and_row_sentinel(void) {
+    Skl2Insn isetp_s = isa_encode_isetp_i(1u, 2u, 0u, ISA_CMP_LT, 0, 5u, 0u, 0u);
+    Skl2Insn isetp_u = isa_encode_isetp_i(1u, 2u, 0u, ISA_CMP_LT, 1, 5u, 0u, 0u);
+    Skl2Insn shf_s = isa_encode_shf_r_u32_hi_i(1u, 4u, 2u, 5u, 0u, 1, 0u);
+    Skl2Insn shf_u = isa_encode_shf_r_u32_hi_i(1u, 4u, 2u, 5u, 0u, 0, 0u);
+    assert((isetp_s.lo & 0xFFFFull) == 0x780Cull && ((isetp_s.hi >> 9u) & 1ull) == 1ull);
+    assert((isetp_u.lo & 0xFFFFull) == 0x780Cull && ((isetp_u.hi >> 9u) & 1ull) == 0ull);
+    assert((shf_s.lo & 0xFFFFull) == 0x7819ull && ((shf_s.hi >> 8u) & 0x1FFull) == 0x114ull);
+    assert((shf_u.lo & 0xFFFFull) == 0x7819ull && ((shf_u.hi >> 8u) & 0x1FFull) == 0x116ull);
+    {
+        Skl2Arena a;
+        Skl2Err err;
+        int caught = 0;
+        size_t n = 0u;
+        skl2_arena_init(&a);
+        memset(&err, 0, sizeof(err));
+        err.has_jmp = 1;
+        if (setjmp(err.jmp) == 0) {
+            Skl2Unit *u = skl2_parse_file(&a, &err,
+                "kernel[32, 32] k_mw_bad(global u64* out, u32 x, u64 b_u64) {\n"
+                "  stg64(out, mul_wide_u32(x, b_u64));\n"
+                "}\n", "i61_mw_bad.skl2");
+            Skl2LoweredProg *p = skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+            (void)sklc_compile_program(&a, &err, p, 1, &n);
+        } else {
+            caught = strcmp(err.code, "E_TYPE") == 0;
+        }
+        assert(caught == 1);
+        skl2_arena_free(&a);
+    }
+    ck_cubin("kernel[64, 32] k_i61_pool_ceil_and_sentinel(global u32* seq_of_row, global u32* ctx_len, global u32* row_pos, global u32* out) {\n"
+             "  reg u32 row = ctaid_x(); reg u32 tid = tid_x();\n"
+             "  reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4));\n"
+             "  reg u32 b = 0;\n"
+             "  if (seq != 0xFFFFFFFF) {\n"
+             "    b = ldg32_persist(ptr_add(ctx_len, seq, 4));\n"
+             "    if ((row_pos[0] | row_pos[1]) != 0) {\n"
+             "      reg u32 rp = ldg32_persist(ptr_add(row_pos, row, 4));\n"
+             "      if (rp == 0xFFFFFFFF) { b = 0; } else if (rp + 1 < b) { b = rp + 1; }\n"
+             "    }\n"
+             "  }\n"
+             "  reg u32 act_blks = (b + 7) >> 3;\n"
+             "  if (tid == 0) { stg32(ptr_add(out, row, 4), act_blks); }\n"
+             "}\n", "i61_pool_ceil_and_sentinel.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -538,6 +586,7 @@ int main(void) {
     test_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64();
     test_skl2_i59_smem_war_epilogue_tail_and_moe_embed_ptr64();
     test_skl2_i60_fsetp_neu_warp_split_and_tile_store_bounds();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I60)\n");
+    test_skl2_i61_mixed_sign_fold_pool_ceil_and_row_sentinel();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I61)\n");
     return 0;
 }

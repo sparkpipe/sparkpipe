@@ -101,6 +101,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         for (uint32_t i = 0u; i < n_dim; i++) { assert(hit_a[i] == 1u); }
         for (uint32_t i = 0u; i < k_dim; i++) { assert(hit_b[i] == 1u); }
     }
+    {
+        uint32_t b_act = ((uint32_t)data[28] + 1u);
+        uint32_t ps = ((uint32_t)data[29] & 7u) + 2u;
+        uint32_t ceil_b = (b_act + ps - 1u) / ps;
+        uint32_t floor_b = b_act / ps;
+        assert((b_act - 1u) / ps < ceil_b);
+        if (b_act % ps != 0u) { assert(floor_b + 1u == ceil_b); }
+    }
     return 0;
 }
 

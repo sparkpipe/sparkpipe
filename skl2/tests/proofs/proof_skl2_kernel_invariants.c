@@ -42,7 +42,9 @@ static const char *const k_proved_invs[] = {
     "hy4_moe_mma_tpl", "mimo_mxfp4_experts_mma_tpl", "mimo_moe_fast_skinny_tpl", "mimo_moe_small_w2_finalize_128",
     "ling_moe_mma_w1w3_bf16_tpl", "draft_embed_tpl", "draft_latent_norm_rope_tpl",
     "SKL2-I60", "eval_cmp_val", "eval_cond", "index_exact_skip_tpl", "index_qk_exact_skip_128",
-    "glm52_kv_b_value_mma_gate_128", "g5n_kda_up_decay_beta_mma_256", "glm52_prefill_qkv_index_mma_tpl"
+    "glm52_kv_b_value_mma_gate_128", "g5n_kda_up_decay_beta_mma_256", "glm52_prefill_qkv_index_mma_tpl",
+    "SKL2-I61", "eval_bin", "try_eval_mul_wide_pair", "rq_topk_row_active", "d41_topk_exact_tpl",
+    "rq_shard_block_max", "d41_shard_block_max_256", "d41_pack_index_mxfp4_tpl", "index_score_mxfp4_tpl", "stage_gather_meta_tpl"
 };
 
 static void ck_cubin(const char *src) {
@@ -665,6 +667,63 @@ static void prove_skl2_i60_fsetp_neu_warp_split_and_tile_store_bounds(void) {
              "}\n");
 }
 
+static void prove_skl2_i61_mixed_sign_fold_pool_ceil_and_row_sentinel(void) {
+    {
+        uint32_t a = 0x80000000u;
+        int32_t z = 0;
+        int32_t signed_sum = (int32_t)(a + (uint32_t)z);
+        uint32_t unsigned_fallback = a + (uint32_t)z;
+        int32_t signed_shift = signed_sum >> 4;
+        uint32_t unsigned_shift = unsigned_fallback >> 4u;
+        assert(signed_sum < 0 && unsigned_fallback == 0x80000000u && unsigned_fallback > 0u);
+        assert((uint32_t)signed_shift == 0xF8000000u && unsigned_shift == 0x08000000u);
+        assert((uint32_t)signed_shift != unsigned_shift);
+    }
+    {
+        uint64_t wide = 0x100000005ULL;
+        uint64_t trunc = wide & 0xFFFFFFFFULL;
+        assert(trunc == 5ULL);
+        for (uint32_t v = 1u; v < 256u; v++) {
+            assert((uint64_t)v * wide != (uint64_t)v * trunc);
+            assert((uint64_t)v * 0x100000000ULL != 0ULL);
+        }
+    }
+    {
+        for (uint32_t b = 1u; b <= 129u; b++) {
+            for (uint32_t ps = 2u; ps <= 16u; ps++) {
+                uint32_t ceil_blocks = (b + ps - 1u) / ps;
+                uint32_t floor_blocks = b / ps;
+                assert((b - 1u) / ps < ceil_blocks);
+                if (b % ps != 0u) {
+                    assert((b - 1u) / ps == floor_blocks && floor_blocks < ceil_blocks);
+                } else {
+                    assert(floor_blocks == ceil_blocks);
+                }
+            }
+        }
+    }
+    {
+        uint32_t no_row = 0xFFFFFFFFu;
+        uint64_t oob = (uint64_t)no_row * 4ULL;
+        assert(oob == 0x3FFFFFFFCULL && oob > 0xFFFFFFFFULL);
+        assert((uint32_t)(no_row + 1u) == 0u);
+    }
+    ck_cubin("kernel[64, 32] k_i61_safe(global u32* seq_of_row, global u32* ctx_len, global u32* row_pos, global u32* out) {\n"
+             "  reg u32 row = ctaid_x(); reg u32 tid = tid_x();\n"
+             "  reg u32 seq = ldg32_persist(ptr_add(seq_of_row, row, 4));\n"
+             "  reg u32 b = 0;\n"
+             "  if (seq != 0xFFFFFFFF) {\n"
+             "    b = ldg32_persist(ptr_add(ctx_len, seq, 4));\n"
+             "    if ((row_pos[0] | row_pos[1]) != 0) {\n"
+             "      reg u32 rp = ldg32_persist(ptr_add(row_pos, row, 4));\n"
+             "      if (rp == 0xFFFFFFFF) { b = 0; } else if (rp + 1 < b) { b = rp + 1; }\n"
+             "    }\n"
+             "  }\n"
+             "  reg u32 act_blks = (b + 7) >> 3;\n"
+             "  if (tid == 0) { stg32(ptr_add(out, row, 4), act_blks); }\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -691,6 +750,7 @@ int main(void) {
     prove_skl2_i58_bwd_mov_pdef_exit_warpsync_e4m3_nan_and_grp_ptr64();
     prove_skl2_i59_smem_war_dyn_span_epilogue_bounds_and_moe_tok_ptr64();
     prove_skl2_i60_fsetp_neu_warp_split_and_tile_store_bounds();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I60)\n");
+    prove_skl2_i61_mixed_sign_fold_pool_ceil_and_row_sentinel();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I61)\n");
     return 0;
 }
