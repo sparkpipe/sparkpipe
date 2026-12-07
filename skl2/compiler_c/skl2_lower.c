@@ -869,57 +869,55 @@ static Skl2StmtList expand_stmts(Expander *ex, const Skl2StmtList *stmts, const 
             if (st->kind == STMT_WHILE) { ns->body = expand_scoped_stmts(ex, &st->body, rename, NULL); lower_loop_cond(ex, &ns->e1, &ns->body, ln); }
             sl_append(&out, ns); } }
     return out; }
-typedef struct { int acq, rel, may_rel, exited; } PdlState;
+typedef struct { int acq, rel, may_rel, exited, brk, brk_noacq, brk_may_rel; } PdlState;
 static void pdl_scan_expr_calls(const Skl2Expr *e, Skl2Err *err, const char *kname, const char *file, int ln, PdlState *cur) {
-    if (e == NULL) return;
+    if (e == NULL) { return; }
     Skl2Vec calls = {0}; walk_expr_refs(e, NULL, NULL, &calls, NULL);
     for (size_t c = 0u; c < calls.len; ++c) {
         const char *cn = (const char *)calls.items[c];
-        if (is_pdl_wait(cn)) cur->acq = 1;
+        if (is_pdl_wait(cn)) { cur->acq = 1; }
         else if (is_pdl_release(cn)) { cur->rel = 1; cur->may_rel = 1; }
         else if (is_store_call(cn) && (!cur->acq || cur->may_rel)) {
             skl2_vec_free(&calls);
-            skl2_fail(err, "E_PDL_HAZARD", file, ln, "PDL kernel %s performs global write %s() %s",
-                      kname, cn, !cur->acq ? "before acqbulk()/pdl_wait()" : "after preexit()/pdl_release()"); } }
-    skl2_vec_free(&calls);
-}
+            skl2_fail(err, "E_PDL_HAZARD", file, ln, "PDL kernel %s performs global write %s() %s", kname, cn, !cur->acq ? "before acqbulk()/pdl_wait()" : "after preexit()/pdl_release()"); } }
+    skl2_vec_free(&calls); }
 static PdlState pdl_step_lowered(Skl2Arena *a, Skl2Err *err, const Skl2StmtList *stmts, const Skl2Map *env, const char *kname, const char *file, PdlState cur) {
     for (size_t i = 0u; i < stmts->len; ++i) {
         const Skl2Stmt *st = stmts->items[i];
-        pdl_scan_expr_calls(st->e1, err, kname, file, st->line, &cur);
-        pdl_scan_expr_calls(st->e2, err, kname, file, st->line, &cur);
-        pdl_scan_expr_calls(st->e3, err, kname, file, st->line, &cur);
+        pdl_scan_expr_calls(st->e1, err, kname, file, st->line, &cur); pdl_scan_expr_calls(st->e2, err, kname, file, st->line, &cur); pdl_scan_expr_calls(st->e3, err, kname, file, st->line, &cur);
         if (st->kind == STMT_RETURN) {
-            if (!cur.rel) skl2_fail(err, "E_PDL_HAZARD", file, st->line, "PDL kernel %s returns without calling preexit()/pdl_release()", kname);
+            if (!cur.rel) { skl2_fail(err, "E_PDL_HAZARD", file, st->line, "PDL kernel %s returns without calling preexit()/pdl_release()", kname); }
             cur.exited = 1; return cur; }
+        if (st->kind == STMT_BREAK) { cur.brk = 1; if (!cur.acq) { cur.brk_noacq = 1; } if (cur.may_rel) { cur.brk_may_rel = 1; } cur.exited = 1; return cur; }
         if (st->kind == STMT_IF || st->kind == STMT_IF_CONSTEXPR) {
             Skl2MetaVal cv;
             if (skl2_try_eval_meta(a, st->e1, env, &cv)) {
                 cur = pdl_step_lowered(a, err, skl2_meta_truthy(&cv) ? &st->body : &st->else_body, env, kname, file, cur);
-                if (cur.exited) return cur;
+                if (cur.exited) { return cur; }
             } else {
-                PdlState s1 = pdl_step_lowered(a, err, &st->body, env, kname, file, cur);
-                PdlState s2 = st->else_body.len ? pdl_step_lowered(a, err, &st->else_body, env, kname, file, cur) : cur;
-                if (s1.exited && s2.exited) return (PdlState){ s1.acq && s2.acq, s1.rel && s2.rel, s1.may_rel || s2.may_rel, 1 };
+                PdlState s1 = pdl_step_lowered(a, err, &st->body, env, kname, file, cur), s2 = st->else_body.len ? pdl_step_lowered(a, err, &st->else_body, env, kname, file, cur) : cur;
+                int ba = s1.brk || s2.brk, bna = s1.brk_noacq || s2.brk_noacq || (s1.brk && !s2.acq) || (s2.brk && !s1.acq), bmr = s1.brk_may_rel || s2.brk_may_rel || (s1.brk && s2.may_rel) || (s2.brk && s1.may_rel);
+                if (s1.exited && s2.exited) { return (PdlState){ s1.acq && s2.acq, s1.rel && s2.rel, s1.may_rel || s2.may_rel, 1, ba, bna, bmr }; }
                 cur.acq = s1.exited ? s2.acq : (s2.exited ? s1.acq : (s1.acq && s2.acq));
                 cur.rel = s1.exited ? s2.rel : (s2.exited ? s1.rel : (s1.rel && s2.rel));
-                cur.may_rel = s1.exited ? s2.may_rel : (s2.exited ? s1.may_rel : (s1.may_rel || s2.may_rel)); }
+                cur.may_rel = s1.exited ? s2.may_rel : (s2.exited ? s1.may_rel : (s1.may_rel || s2.may_rel));
+                cur.brk |= ba; cur.brk_noacq |= bna; cur.brk_may_rel |= bmr; }
         } else if (st->kind == STMT_UNROLL) {
             Skl2MetaVal sv, ev;
             int cb = skl2_try_eval_meta(a, st->e1, env, &sv) && skl2_try_eval_meta(a, st->e2, env, &ev) && sv.kind == META_INT && ev.kind == META_INT;
-            if (cb && ev.ival <= sv.ival) continue;
+            if (cb && ev.ival <= sv.ival) { continue; }
             int trips = (!cb || ev.ival - sv.ival > 1) ? 2 : 1;
-            for (int t = 0; t < trips; ++t) { cur = pdl_step_lowered(a, err, &st->body, env, kname, file, cur); if (cur.exited) return cur; }
+            for (int t = 0; t < trips; ++t) { cur = pdl_step_lowered(a, err, &st->body, env, kname, file, cur); if (cur.exited) { return cur; } }
         } else if (stmt_has_body(st->kind)) {
-            PdlState sub = pdl_step_lowered(a, err, &st->body, env, kname, file, cur);
+            PdlState sub = pdl_step_lowered(a, err, &st->body, env, kname, file, (PdlState){ cur.acq, cur.rel, cur.may_rel, 0, 0, 0, 0 });
             if (!sub.exited && st->step) { pdl_scan_expr_calls(st->step->e1, err, kname, file, st->line, &sub); pdl_scan_expr_calls(st->step->e2, err, kname, file, st->line, &sub); }
             if (!sub.exited && sub.may_rel) {
                 (void)pdl_step_lowered(a, err, &st->body, env, kname, file, sub);
                 pdl_scan_expr_calls(st->e1, err, kname, file, st->line, &sub); pdl_scan_expr_calls(st->e2, err, kname, file, st->line, &sub);
                 cur.may_rel = 1; }
-        }
-    } return cur;
-}
+            if (sub.brk_noacq) { cur.acq = 0; }
+            if (sub.brk_may_rel) { cur.may_rel = 1; } }
+    } return cur; }
 static void check_pdl_lowered(Skl2Arena *a, Skl2Err *err, const Skl2LoweredKernel *lk, const Skl2Map *env) {
     Skl2Map refs = {0}, calls = {0}; collect_refs_and_calls(&lk->body, &refs, &calls);
     int has_pdl = lk->pdl;
@@ -927,7 +925,7 @@ static void check_pdl_lowered(Skl2Arena *a, Skl2Err *err, const Skl2LoweredKerne
         if (is_pdl_wait(calls.order[i]) || is_pdl_release(calls.order[i])) has_pdl = 1;
     skl2_map_free(&refs); skl2_map_free(&calls);
     if (!has_pdl) return;
-    PdlState end = pdl_step_lowered(a, err, &lk->body, env, lk->name, lk->file, (PdlState){0, 0, 0, 0});
+    PdlState end = pdl_step_lowered(a, err, &lk->body, env, lk->name, lk->file, (PdlState){0});
     if (!end.exited && !end.rel) skl2_fail(err, "E_PDL_HAZARD", lk->file, lk->line, "PDL kernel %s exits without calling preexit()/pdl_release()", lk->name);
 }
 static Skl2LoweredKernel *lower_kernel(Skl2Arena *a, Skl2Err *err, const Skl2KernelDef *kdef, const char *name, Skl2Map *env, const Skl2Map *macros) {

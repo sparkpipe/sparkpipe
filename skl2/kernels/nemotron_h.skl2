@@ -524,7 +524,7 @@ macro nem_group_top2_mask(sh_sc, sh_gsc, sh_gmask, experts, n_group, topk_group,
     barrier();
     for (reg u32 _e = tid; _e < experts; _e += 256) {
         reg u32 _g = 0; u32_divmod(_e, _gsz, _g, _gr);
-        if (lds32(sh_gmask, _g) == 0) { sts32(sh_sc, _e, 0.0f); }
+        if (lds32(sh_gmask, _g) == 0) { sts32(sh_sc, _e, u32_as_f32(NEM_NEG_INF)); }
     }
     barrier();
 }

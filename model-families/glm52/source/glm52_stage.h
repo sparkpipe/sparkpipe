@@ -483,9 +483,9 @@ static inline int32_t GlmAttentionPrologueC(const GlmBuffers *b, uint32_t rows, 
 	const uint16_t *kv_w = b->weights->kv_b_key + (uint64_t)b->tp_rank * b->attn_heads * c->latent * c->nope; LmWeightPrefetchNote(stream, kv_w, (uint64_t)b->attn_heads * c->latent * c->nope * sizeof(uint16_t));
 	if ( pq )
 	{
-		if ( c->nope % 64u == 0u && c->latent % 16u == 0u && !b->single_sequence_rows && rows == 1u && (c->latent / 16u) * b->attn_heads >= 48u )
-			return Glm52Skl2_glm52_kv_b_key_rope_b1_32(c->latent / 16u, b->attn_heads, 1u, 0u, 1u, stream, b->q_bf16, kv_w, b->positions, b->rope_table, pq, c->nope, c->latent, qh, ut, rt, l2t) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
-		if ( c->latent % 16u == 0u && !b->single_sequence_rows && rows > 1u && (rows <= 8u || b->row_exact) )
+		if ( c->nope % 64u == 0u && c->nope <= 256u && c->rope == 64u && c->latent % 16u == 0u && !b->single_sequence_rows && rows == 1u && (c->latent / 16u) * b->attn_heads >= 48u )
+		{ return Glm52Skl2_glm52_kv_b_key_rope_b1_32(c->latent / 16u, b->attn_heads, 1u, 0u, 1u, stream, b->q_bf16, kv_w, b->positions, b->rope_table, pq, c->nope, c->latent, qh, ut, rt, l2t) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH; }
+		if ( c->nope % 8u == 0u && c->nope <= 200u && c->rope == 64u && c->latent % 16u == 0u && !b->single_sequence_rows && rows > 1u && (rows <= 8u || b->row_exact) )
 		{
 			static const uint32_t kIds[4] = { GLM52SKL2_glm52_kv_b_key_rope_chain_r2, GLM52SKL2_glm52_kv_b_key_rope_chain_r4, GLM52SKL2_glm52_kv_b_key_rope_chain_r8, GLM52SKL2_glm52_kv_b_key_rope_chain_multi };
 			static const uint32_t kTh[4] = { 32u, 64u, 128u, 128u };

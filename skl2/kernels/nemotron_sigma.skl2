@@ -47,33 +47,25 @@ macro nsig_attn_accum(k_ptr, v_ptr, q0, q1, q2, q3, scale, mw, lw, a0, a1, a2, a
 
 macro nsig_z_row_setup(IS_PRIOR, z, sh_z, block_len, embed_dim, gamma, out_row, out_tid, out_col) {
     acqbulk(); out_row = ctaid_y(); out_tid = tid_x(); out_col = (ctaid_x() << 8) + out_tid;
-    if (out_row >= block_len) { preexit(); return; }
+    if (out_row >= block_len || embed_dim == 0 || embed_dim > 256) { preexit(); return; }
+    reg f32 _zv0 = 0.0f;
     if (out_tid < embed_dim) {
-        reg f32 _asq = 0.0f; reg f32 _ssq = 0.0f; nsig_gamma_sq(gamma, _asq, _ssq);
-        reg f32 _sc = 0.0f;
-        if constexpr (IS_PRIOR == 1) {
-            reg f32 _al = 0.0f; sqrt_nr1_f32(_asq, _al);
-            reg f32 _is = 0.0f; rcp_nr2_f32(_ssq, _is);
-            div_nr1_f32(_al, _ssq, _is, _sc);
-        } else {
-            reg f32 _ied = 0.0f; rcp_nr2_f32(u32_to_f32(embed_dim), _ied);
-            reg f32 _zv = fma(_asq, _ied, _ssq);
-            _sc = rsqrt(_zv); _sc = _sc * fma(-0.5f * _zv, _sc * _sc, 1.5f);
-        }
-        sts32(sh_z, out_tid, u32_as_f32(ldg32_stream(ptr_add(z, out_row * embed_dim + out_tid, 4))) * _sc);
-    }
+        reg f32 _asq = 0.0f; reg f32 _ssq = 0.0f; nsig_gamma_sq(gamma, _asq, _ssq); reg f32 _sc = 0.0f;
+        if constexpr (IS_PRIOR == 1) { reg f32 _al = 0.0f; sqrt_nr1_f32(_asq, _al); reg f32 _is = 0.0f; rcp_nr2_f32(_ssq, _is); div_nr1_f32(_al, _ssq, _is, _sc); }
+        else { reg f32 _ied = 0.0f; rcp_nr2_f32(u32_to_f32(embed_dim), _ied); reg f32 _zv = fma(_asq, _ied, _ssq); _sc = rsqrt(_zv); _sc = _sc * fma(-0.5f * _zv, _sc * _sc, 1.5f); }
+        _zv0 = u32_as_f32(ldg32_stream(ptr_add(z, out_row * embed_dim + out_tid, 4))) * _sc; }
+    sts32(sh_z, out_tid, _zv0);
 }
 
 @pdl @concept(norm) kernel[256, 48] nsig_cond_input_256(
     global f32* z, global f32* x_selfcond, global u32* w_in, global u32* w_sc, global u32* w_gamma,
     global u32* out_h, u32 block_len, u32 hidden, u32 embed_dim, u32 has_selfcond, u32 has_time, f32 gamma) {
-    shared f32 sh_x[32]; shared f32 sh_sc[32]; shared f32 sh_g[64];
+    shared f32 sh_x[256]; shared f32 sh_sc[256]; shared f32 sh_g[64];
     reg u32 row = 0; reg u32 tid = 0; reg u32 col = 0;
     nsig_z_row_setup(0, z, sh_x, block_len, embed_dim, gamma, row, tid, col);
-    if (has_selfcond != 0 && tid < embed_dim) {
-        reg f32 sed = 0.0f; sqrt_nr1_f32(u32_to_f32(embed_dim), sed);
-        sts32(sh_sc, tid, u32_as_f32(ldg32_stream(ptr_add(x_selfcond, row * embed_dim + tid, 4))) * sed);
-    }
+    reg f32 scv = 0.0f;
+    if (has_selfcond != 0 && tid < embed_dim) { reg f32 sed = 0.0f; sqrt_nr1_f32(u32_to_f32(embed_dim), sed); scv = u32_as_f32(ldg32_stream(ptr_add(x_selfcond, row * embed_dim + tid, 4))) * sed; }
+    sts32(sh_sc, tid, scv);
     if (has_time != 0 && tid < 32) {
         reg f32 freq = 0.0f; exp_exact_f32(fma(u32_to_f32(tid), 0.3225806451612903f, -5.0f), freq);
         reg f32 sn = 0.0f; reg f32 cs = 0.0f; sincos_exact_f32(freq * gamma, sn, cs);
@@ -169,7 +161,7 @@ instantiate nsig_rope_tpl<0> as nsig_rope_k_128;
 @pdl @concept(head) kernel[256, 48] nsig_diffusion_prior_256(
     global f32* logits, global f32* z, global f32* emb_matrix,
     u32 block_len, u32 vocab_size, u32 embed_dim, f32 gamma) {
-    shared f32 sh_z[32]; reg u32 row = 0; reg u32 tid = 0; reg u32 v = 0;
+    shared f32 sh_z[256]; reg u32 row = 0; reg u32 tid = 0; reg u32 v = 0;
     nsig_z_row_setup(1, z, sh_z, block_len, embed_dim, gamma, row, tid, v);
     barrier();
     if (v < vocab_size) {
