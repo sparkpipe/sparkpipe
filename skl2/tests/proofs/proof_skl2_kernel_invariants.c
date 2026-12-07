@@ -9,7 +9,7 @@
 static const char *const k_proved_invs[] = {
     "SKL2-I37", "SKL2-I38", "SKL2-I39", "SKL2-I40",
     "SKL2-I41", "SKL2-I42", "SKL2-I43", "SKL2-I44",
-    "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51", "SKL2-I52", "SKL2-I53", "SKL2-I54",
+    "SKL2-I47", "SKL2-I48", "SKL2-I49", "SKL2-I50", "SKL2-I51", "SKL2-I52", "SKL2-I53", "SKL2-I54", "SKL2-I55",
     "mesh_wire_store_scale_s2", "mesh_fast_rsag_wide_reduce_publish",
     "tp_round_reduce_bf16", "tp_sum_vec_bf16", "tp_pf_group", "mesh_wire_sum_oct",
     "allreduce_wqe_stg128", "route_f32_sort_key", "sample_key_u64",
@@ -32,7 +32,9 @@ static const char *const k_proved_invs[] = {
     "hy4_flash_index_score_groups_256", "glm52_index_pack_direct_256",
     "e55_vha_v_post_256", "e55_hca_woa_gate_256", "e55_hca_q_kv_rope_256", "gc4_prefill_extract_rope_32",
     "hc_post4_fused_tpl", "d41_hc_post_fused_m2_256", "d41_hc_post_fused_m3_256",
-    "hc_sinkhorn_ksplit_direct", "hc_inject_norm_tpl", "hc_up_mix_skinny_tpl", "ple_key_query_gate_norm_tpl"
+    "hc_sinkhorn_ksplit_direct", "hc_inject_norm_tpl", "hc_up_mix_skinny_tpl", "ple_key_query_gate_norm_tpl",
+    "ling_kda_window_commit_256", "ling_kda_conv_gates_prefill_256", "ling_kda_prep_conv_blk",
+    "ling_kda_gates_tpl", "d41_cell_fp4_gemv_tpl", "stage_chain_advance_u32", "k3p_init_limits"
 };
 
 static void ck_cubin(const char *src) {
@@ -415,6 +417,31 @@ static void prove_skl2_i54_hyperconn_stride_arg_and_multistream_u64(void) {
              "}\n");
 }
 
+static void prove_skl2_i55_recurrent_cell_u64_and_sentinel(void) {
+    uint32_t rows_short = 2u, channels = 24576u;
+    uint32_t bad_uf = (rows_short - 4u) * channels;
+    uint32_t rows_lc = 174764u;
+    uint32_t bad_kda = (rows_lc - 1u) * channels;
+    uint64_t ok_kda = (uint64_t)(rows_lc - 1u) * channels;
+    uint32_t routes = 2097156u, slice_w = 2048u;
+    uint32_t bad_sc = routes * slice_w;
+    uint64_t ok_sc = (uint64_t)routes * slice_w;
+    uint64_t bad_seq_off = (uint64_t)0xFFFFFFFFu * 4ull;
+    assert(bad_uf == 0xFFFF4000u);
+    assert(bad_kda == 8192u && ok_kda == 4294975488ull);
+    assert(bad_sc == 8192u && ok_sc == 4294975488ull);
+    assert(bad_seq_off == 0x3FFFFFFFCull);
+    ck_cubin("kernel[64, 32] k_i55(global u16* qkv, global u8* rb, global u32* ctx_len, global u32* seq_of_row, u32 rows, u32 channels, u32 routes, u32 slice_w) {\n"
+             "  reg u32 tid = tid_x();\n"
+             "  if (rows >= 4 && tid < channels) {\n"
+             "    reg u32 c3 = ldg16_persist(ptr_add(ptr_add(qkv, rows - 1, channels << 1), tid, 2));\n"
+             "    reg u32 sb = ldg8_persist(ptr_add(ptr_add(rb, routes, slice_w), tid, 1));\n"
+             "    reg u32 sq = ldg32_stream(ptr_add(seq_of_row, tid, 4));\n"
+             "    if (sq != 0xFFFFFFFF) { stg32(ptr_add(ctx_len, sq, 4), c3 ^ sb); }\n"
+             "  }\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -435,6 +462,7 @@ int main(void) {
     prove_skl2_i52_active_keys_and_score_stride();
     prove_skl2_i53_nullable_pos_and_preshift_stride_widening();
     prove_skl2_i54_hyperconn_stride_arg_and_multistream_u64();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I54)\n");
+    prove_skl2_i55_recurrent_cell_u64_and_sentinel();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I55)\n");
     return 0;
 }
