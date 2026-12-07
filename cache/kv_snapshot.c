@@ -1330,10 +1330,8 @@ static void SparkKvSnapshotDiscard(SparkKvSnapshotStore *store,const SparkKvSnap
 	pthread_mutex_lock(&runtime->mutex);
 	failures = ++store->checksum_failure_count;
 	index = SparkKvSnapshotIndexFind(runtime,key);
-	if ( index != SPARK_KV_SNAPSHOT_NO_ENTRY )
-		SparkKvSnapshotUnlinkEntryLocked(store,index);
-	else if ( key->file_kind == SPARK_KV_SNAPSHOT_FILE_STATE && SparkKvSnapshotPath(store,key,0,path,sizeof(path)) == SPARK_STATUS_OK )
-		(void)unlink(path);
+	if ( index != SPARK_KV_SNAPSHOT_NO_ENTRY ) { if ( runtime->entries[index].pins == 0u ) { SparkKvSnapshotUnlinkEntryLocked(store,index); } }
+	else if ( key->file_kind == SPARK_KV_SNAPSHOT_FILE_STATE && SparkKvSnapshotPath(store,key,0,path,sizeof(path)) == SPARK_STATUS_OK ) { (void)unlink(path); }
 	pthread_mutex_unlock(&runtime->mutex);
 	fprintf(stderr,"KV-SNAPSHOT discarded corrupt file tokens=%u checksum_failures=%llu\n",key->token_count,(unsigned long long)failures);
 }

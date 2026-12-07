@@ -104,7 +104,7 @@
         if (r_ < cnt) {
             lanes_reduce_sum(LANES, a0[r_]); if constexpr (CPG == 2) { lanes_reduce_sum(LANES, a1[r_]); }
             if (sub == 0 && vc != 0) {
-                reg u64 op_ = ptr_add(output, (base_row + r_) * n_dim + col0, 2);
+                reg u64 op_ = ptr_add(ptr_add(output, base_row + r_, n_dim << 1), col0, 2);
                 if (has1 != 0) { stg32(op_, pack_bf16x2(a0[r_], a1[r_])); } else { stg16(op_, f32_to_bf16(a0[r_])); }
             }
         }

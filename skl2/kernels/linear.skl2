@@ -266,19 +266,19 @@ macro cell_fp4_accum_tile(s_act, abuf, step_off, count, wv, sc, acc) {
                 c2 = fma(hi_p[wi][2], bf16_lo(av[3]), fma(lo_p[wi][2], bf16_lo(av[1]), c2)); c3 = fma(hi_p[wi][3], bf16_hi(av[3]), fma(lo_p[wi][3], bf16_hi(av[1]), c3)); }
             acc[r] = fma(sc, (c0 + c1) + (c2 + c3), acc[r]); } }
 }
-macro cell_fp4_load_act(MODE_RECV, s_act, abuf, k_idx, count, tid, src_tok, act_bf16, in_dim, r0, r1, r2, r3, sc_off_base, slice_w, s_blocks) {
+macro cell_fp4_load_act(MODE_RECV, s_act, abuf, k_idx, count, tid, src_tok, act_bf16, in_dim, r0, r1, r2, r3, routes, slice_w, s_blocks) {
     if (tid < (count << 4)) {
         reg u32 r = tid >> 4; reg u32 q = tid & 15; reg u32 tok = (r == 0) ? src_tok[0] : ((r == 1) ? src_tok[1] : ((r == 2) ? src_tok[2] : src_tok[3]));
         if constexpr (MODE_RECV == 0) { sts128(s_act, (abuf * 4 + r) * 64 + q * 4, ldg128_persist(ptr_add(ptr_add(act_bf16, tok, in_dim << 1), (k_idx << 7) + (q << 3), 2))); } else {
             reg u32 sr = 0; reg u32 within = 0; u32_divmod((k_idx << 7) + (q << 3), slice_w, sr, within); reg u64 rb = (sr == 0) ? r0 : ((sr == 1) ? r1 : ((sr == 2) ? r2 : r3));
-            reg u32 sbits = ldg8_persist(ptr_add(ptr_add(rb, sc_off_base, 1), tok * s_blocks + (within >> 5), 1)) << 23; reg u64 bp = ptr_add(ptr_add(rb, tok, slice_w), within, 1); reg u32x4 dq;
+            reg u32 sbits = ldg8_persist(ptr_add(ptr_add(rb, routes, slice_w), mul_wide_u32(tok, s_blocks) + u32_to_u64(within >> 5), 1)) << 23; reg u64 bp = ptr_add(ptr_add(rb, tok, slice_w), within, 1); reg u32x4 dq;
             fp8_e4m3_dequant8_bf16(pack_u16x2(ldg16_persist(bp), ldg16_persist(ptr_add(bp, 1, 2))), pack_u16x2(ldg16_persist(ptr_add(bp, 2, 2)), ldg16_persist(ptr_add(bp, 3, 2))), sbits, dq); sts128(s_act, (abuf * 4 + r) * 64 + q * 4, dq); } }
 }
-macro cell_fp4_kloop(CELLS, MODE_RECV, s_w, s_act, group_cells, act_bf16, r0, r1, r2, r3, sc_off_base, slice_w, s_blocks, in_dim, k_iters, count, src_tok, tile_stride, w_off0, w_off1, w_off2, tid, wid, half, sub, acc) {
+macro cell_fp4_kloop(CELLS, MODE_RECV, s_w, s_act, group_cells, act_bf16, r0, r1, r2, r3, routes, slice_w, s_blocks, in_dim, k_iters, count, src_tok, tile_stride, w_off0, w_off1, w_off2, tid, wid, half, sub, acc) {
     reg u32 w_u32_stage = 4 * CELLS * 68; reg u64 w_base = group_cells; reg u32 kp = 0; reg u32 sp_u32 = 0; reg u32 sc_u32 = 0;
     unroll (s = 0..2) { if (kp < k_iters) { cell_fp4_produce_w(CELLS, s_w, sp_u32, w_base, w_off0, w_off1, w_off2, tid, tile_stride); } ldgdepbar(); kp = kp + 1; sp_u32 = sp_u32 + w_u32_stage; } unroll (r = 0..4) { acc[r] = 0.0f; }
     for (reg u32 ks = 0; ks < k_iters; ks += 1) {
-        reg u32 abuf = ks & 1; cell_fp4_load_act(MODE_RECV, s_act, abuf, ks, count, tid, src_tok, act_bf16, in_dim, r0, r1, r2, r3, sc_off_base, slice_w, s_blocks); depbar_le(1); barrier();
+        reg u32 abuf = ks & 1; cell_fp4_load_act(MODE_RECV, s_act, abuf, ks, count, tid, src_tok, act_bf16, in_dim, r0, r1, r2, r3, routes, slice_w, s_blocks); depbar_le(1); barrier();
         if (kp < k_iters) { cell_fp4_produce_w(CELLS, s_w, sp_u32, w_base, w_off0, w_off1, w_off2, tid, tile_stride); kp = kp + 1; sp_u32 = sp_u32 + w_u32_stage; if (sp_u32 == 3 * w_u32_stage) { sp_u32 = 0; } } ldgdepbar();
         reg u32 wst = sc_u32 + wid * 68;
         unroll (si = 0..2) {
@@ -298,7 +298,7 @@ macro cell_fp4_kloop(CELLS, MODE_RECV, s_w, s_act, group_cells, act_bf16, r0, r1
     for (reg u32 first = start; first < end; first += 4) {
         reg u32 count = (end - first < 4) ? (end - first) : 4; reg u32 src_tok[4]; reg f32 acc[4];
         unroll (r = 0..4) { src_tok[r] = 0; if (r < count) { if constexpr (MODE_RECV == 0) { src_tok[r] = ldg32_persist(ptr_add(route_source_token, first + r, 4)); } else { src_tok[r] = first + r; } } }
-        cell_fp4_kloop(CELLS, MODE_RECV, s_w, s_act, group_cells, act_bf16, r0, r1, r2, r3, routes * slice_w, slice_w, slice_w >> 5, in_dim, in_dim >> 7, count, src_tok, tile_stride, w_off0, w_off1, w_off2, tid, wid, half, sub, acc);
+        cell_fp4_kloop(CELLS, MODE_RECV, s_w, s_act, group_cells, act_bf16, r0, r1, r2, r3, routes, slice_w, slice_w >> 5, in_dim, in_dim >> 7, count, src_tok, tile_stride, w_off0, w_off1, w_off2, tid, wid, half, sub, acc);
         unroll (r = 0..4) { acc[r] = acc[r] + shfl_xor(acc[r], 16); }
         if (half == 0) { reg u32 col = (block_cell0 + wid) * 16 + sub; unroll (r = 0..4) { if (r < count) { stg16(ptr_add(ptr_add(output_bf16, first + r, out_dim << 1), col, 2), f32_to_bf16(acc[r])); } } }
         if (first + 4 < end) { barrier(); } }

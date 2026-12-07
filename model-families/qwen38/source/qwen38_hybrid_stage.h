@@ -79,14 +79,6 @@ static inline uint32_t QwenLaneBucket(uint32_t x) { return x >= 32u ? 2u : (x >=
 static inline uint32_t QwenHiddenBucket(uint32_t h) { return h <= 2048u ? 0u : (h <= 4096u ? 1u : 2u); }
 static inline uint32_t QwenExact(const SparkStageRunnerStep *step) { return step->commit == 0u && step->sequences < QH_VERIFY_INVARIANT_SEQS ? 1u : 0u; }
 
-static inline uint32_t QwenHybridGatherParts(uint32_t ranks, uint32_t width, uint32_t limit)
-{
-	if ( ranks <= 1u || width == 0u || limit == 0u ) return 1u;
-	uint32_t parts = (uint32_t)(((uint64_t)width + limit - 1u) / limit);
-	while ( width % parts != 0u ) ++parts;
-	return parts;
-}
-
 typedef struct QwenHybridLayer
 {
 	const uint8_t *mix_weight, *out_weight, *ffn_gate_up, *ffn_down;
@@ -470,7 +462,7 @@ static inline SparkStatus QwenAttention(QwenHybridState *state, const QwenHybrid
 	const SparkStageRunnerStep *step = frame->step;
 	SparkGpuStream stream = frame->stream;
 	const uint32_t rows = step->rows, sms = step->multiprocessors, deg = base->tp_degree, exact = QwenExact(step), warps = QH_THREADS / LM_WARP_LANES;
-	const uint32_t q_w = QwenQWidth(c), kv_w = QwenKvWidth(c), qkv_w = QwenQkvWidth(c), gparts = QwenHybridGatherParts(c->tp_degree, qkv_w / c->tp_degree, c->hidden);
+	const uint32_t q_w = QwenQWidth(c), kv_w = QwenKvWidth(c), qkv_w = QwenQkvWidth(c);
 	const uint64_t units = ((uint64_t)rows * LmGqaShardRecordFloats(c->heads, c->head_dim, deg) * 4u + c->hidden * 2u - 1u) / (c->hidden * 2u);
 	const uint64_t stride = units * c->hidden * 2u / 4u;
 	const LmKvShardView *view = &state->kv_views[layer->kv_index];
@@ -508,7 +500,7 @@ static inline SparkStatus QwenAttention(QwenHybridState *state, const QwenHybrid
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, kvl, state->attn_query, state->attn_gathered);
 			}
-			else status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows * gparts, state->attn_rows / gparts, state->attn_local, state->attn_gathered);
+			else { status = CudaStageAllGather(base, stream, rows, state->attn_rows, c->hidden, state->attn_local, state->attn_gathered); }
 			if ( status != SPARK_STATUS_OK ) return status;
 		}
 		uint16_t *kv_cur = deg > 1u ? (state->attn_query + q_used) : (uint16_t *)state->send;
@@ -557,7 +549,7 @@ static inline SparkStatus QwenAttention(QwenHybridState *state, const QwenHybrid
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, ql, state->attn_query, state->attn_gathered);
 		}
-		else status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows * gparts, state->attn_rows / gparts, state->attn_local, state->attn_gathered);
+		else { status = CudaStageAllGather(base, stream, rows, state->attn_rows, c->hidden, state->attn_local, state->attn_gathered); }
 		if ( status != SPARK_STATUS_OK ) return status;
 	}
 	CudaStageRowState(base, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_READ);

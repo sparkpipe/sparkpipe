@@ -335,8 +335,8 @@ SparkStatus SparkKvCacheArenaRecycleBlock(SparkKvCacheArena *arena, uint32_t log
     if (logical_block_index >= arena->logical_block_count) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 
     block = &arena->blocks[logical_block_index];
-    if ((block->flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) == 0u)
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    if ((block->flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) == 0u ||
+        (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_SHARED) != 0u) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     if (block->reference_count != 0u || block->residency_reference_count != 0u ||
         (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENCY_RESERVED) != 0u) {
         SPARK_FAIL(SPARK_STATUS_BUSY);
@@ -868,11 +868,11 @@ uint32_t SparkKvCacheArenaBlockIsParkable(const SparkKvCacheArena *arena, uint32
 {
     const SparkKvCacheBlock *block;
 
-    if (arena == 0 || logical_block_index >= arena->logical_block_count) return 0u;
+    if (arena == 0 || logical_block_index >= arena->logical_block_count) { return 0u; }
     block = &arena->blocks[logical_block_index];
     if ((block->flags & SPARK_KV_CACHE_BLOCK_FLAG_ALLOCATED) == 0u ||
         (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENT) == 0u ||
-        (block->flags & SPARK_KV_CACHE_BLOCK_FLAG_RESIDENCY_RESERVED) != 0u || block->residency_reference_count != 0u) {
+        (block->flags & (SPARK_KV_CACHE_BLOCK_FLAG_SHARED | SPARK_KV_CACHE_BLOCK_FLAG_RESIDENCY_RESERVED)) != 0u || block->residency_reference_count != 0u) {
         return 0u;
     }
     return 1u;

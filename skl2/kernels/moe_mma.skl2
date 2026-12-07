@@ -1538,13 +1538,14 @@ macro std_cell_load_b_tile(s_b, seg_ptrs, grp_off, col_seg, col_cell0, seg_cells
     if (tid < 64) {
         reg u32 gn_ = nbase + tid;
         if (gn_ < out_dim) {
-            reg u32 local_cell_ = col_cell0 + (tid >> 4); reg u32 r16_ = tid & 15; reg u32 seg_i_ = col_seg; reg u32 seg_t_ = kt;
+            reg u32 local_cell_ = col_cell0 + (tid >> 4); reg u32 r16_ = tid & 15; reg u32 seg_i_ = col_seg; reg u32 seg_t_ = kt; reg u32x4 wv_; reg f32 sc_ = 0.0f;
             if (cell_k == 32) {
                 if (seg_tiles > 0) { u32_divmod(kt, seg_tiles, seg_i_, seg_t_); seg_i_ = col_seg + seg_i_; } reg u64 base_ = 0; std_cell_pick_seg(seg_ptrs, seg_i_, base_);
-                reg u64 ct_ = ptr_add(ptr_add(ptr_add(base_, grp_off, 1), seg_t_, seg_cells * 272), local_cell_, 272); reg u32x4 wv_ = ldg128_stream(ptr_add(ct_, r16_, 16));
-                reg f32 sc_ = ue8m0_to_f32(ldg8_stream(ptr_add(ct_, 256 + r16_, 1))); std_mma_pack_e2m1_row32(wv_, sc_, sc_, s_b, tid); } else {
+                reg u64 ct_ = ptr_add(ptr_add(ptr_add(base_, grp_off, 1), seg_t_, seg_cells * 272), local_cell_, 272); wv_ = ldg128_stream(ptr_add(ct_, r16_, 16));
+                sc_ = ue8m0_to_f32(ldg8_stream(ptr_add(ct_, 256 + r16_, 1))); } else {
                 reg u32 k128_ = kt >> 2; reg u32 ksub_ = kt & 3; reg u64 base_ = param_u64(seg_ptrs, 0); reg u64 ct_ = ptr_add(ptr_add(ptr_add(base_, grp_off, 1), k128_, seg_cells * 1088), local_cell_, 1088);
-                reg u32x4 wv_ = ldg128_stream(ptr_add(ct_, (r16_ << 2) + ksub_, 16)); reg f32 sc_ = ue8m0_to_f32(ldg8_stream(ptr_add(ct_, 1024 + (r16_ << 2) + ksub_, 1))); std_mma_pack_e2m1_row32(wv_, sc_, sc_, s_b, tid); } }
+                wv_ = ldg128_stream(ptr_add(ct_, (r16_ << 2) + ksub_, 16)); sc_ = ue8m0_to_f32(ldg8_stream(ptr_add(ct_, 1024 + (r16_ << 2) + ksub_, 1))); }
+            std_mma_pack_e2m1_row32(wv_, sc_, sc_, s_b, tid); }
         else { reg u32x4 zv_ = pack_u32x4(0, 0, 0, 0); unroll (q_ = 0..4) { sts128(s_b, (tid << 4) + (q_ << 2), zv_); } } }
 }
 @pdl @concept(linear) kernel[128, 128] std_cell_mma_128(blob[128, 8] seg_ptrs, global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16, global u32* group_row_offset, global u32* src_map, global u32* frame_error, u64 group_bytes, u64 upper_offset, u32 split_grp, u32 seg_tiles, u32 col_cells, u32 cell_k, u32 mode_flags, u32 groups_or_rows, u32 src_row_count, u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off) {

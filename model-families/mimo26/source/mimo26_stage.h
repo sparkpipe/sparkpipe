@@ -131,8 +131,7 @@ static inline SparkStatus MimoAttention(MimoState *state, const MimoFrame *frame
 	if ( base->kv_attached == 0u || stride > state->record_stride ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	if ( MimoFp8(&layer->qkv, state->normed, state->attn_local, rows, g->hidden, local_rows, step, stream) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, local_rows, state->attn_local, state->attn_gathered)) != SPARK_STATUS_OK )
-		return status;
+	if ( (status = CudaStageAllGather(base, stream, rows, local_rows, g->hidden, state->attn_local, state->attn_gathered)) != SPARK_STATUS_OK ) { return status; }
 	const uint32_t rank_heads = g->heads / degree, group = g->heads / kvh;
 	const bool uniform_kvh = (degree == 1u) || ((g->heads % degree) == 0u && ((group % rank_heads) == 0u || (rank_heads % group) == 0u));
 	const uint32_t q_first = base->tp_rank * rank_heads, kv_first = q_first / group, local_kvh = (q_first + rank_heads - 1u) / group - kv_first + 1u;

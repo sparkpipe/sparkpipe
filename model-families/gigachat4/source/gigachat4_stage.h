@@ -363,7 +363,7 @@ static inline SparkStatus Gc4FullAttn(Gc4State *s, const Gc4Frame *f, const Gc4L
 			if ( GigaChat4Skl2_hy4_split_selected_256(rows, 1u, 1u, 0u, 1u, stream, iv->shard.degree, iv->shard.rank, iv->shard.grain, s->selected, step->sequence_of_row, step->context_length, step->positions, GC4_IDX_TOPK, s->split_positions, s->split_offsets) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
-		else if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, lh * GC4_SLOT, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
+		else if ( (status = CudaStageAllGather(base, stream, rows, lh * GC4_SLOT, v->hidden, s->query, s->gathered)) != SPARK_STATUS_OK ) { return status; }
 		if ( LmLatentShardAttendHeadsLaunchC(GC4_PAGE_SLOTS, GC4_KV_PAGE_BYTES, GC4_KV_SLOT_BYTES, GC4_KV_LORA, GC4_QK_ROPE, LmKvShardToAnyView(*kv_view), s->gathered, query_stride, lh, v->heads, step->sequence_of_row, step->context_length, step->positions, host_dense ? 0 : s->selected, GC4_IDX_TOPK, GC4_IDX_TOPK, GC4_MLA_SCALE, s->send, partial_stride, lh, 1u, rows, stream, host_dense ? 0 : s->split_positions, host_dense ? 0 : s->split_offsets, 4u, step->tree != 0u ? step->fork_positions : 0, step->tree != 0u ? step->slot_offsets : 0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)(partial_stride / record_unit), 0u, s->send, s->received)) != SPARK_STATUS_OK ) return status;
