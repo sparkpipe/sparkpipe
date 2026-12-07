@@ -2,9 +2,8 @@
     if ((dv & (dv - 1)) == 0) { qv = (dv != 0) ? (nv >> ctz(dv)) : 0xFFFFFFFF; rv = nv & (dv - 1); } else {
         reg u32 xv = f32_as_u32(rcp(u32_to_f32(dv))); reg u32 ex = 125 - (xv >> 23); xv = (((xv & 0x7FFFFF) + 0x7FFFC0) << 7) >> ex;
         xv = xv + u64_hi(mul_wide_u32(xv, 0 - dv * xv)); qv = u64_hi(mul_wide_u32(nv, xv)); rv = nv - qv * dv;
-        if ((rv >> 1) >= dv) { rv = rv - (dv << 1); qv = qv + 2; } if (rv >= dv) { rv = rv - dv; qv = qv + 1; }
-    } out_q = qv; out_r = rv;
-}
+        reg u32 g2_ = ((rv >> 1) >= dv) ? 1 : 0; rv = (g2_ != 0) ? (rv - (dv << 1)) : rv; qv = qv + (g2_ << 1);
+        reg u32 g1_ = (rv >= dv) ? 1 : 0; rv = (g1_ != 0) ? (rv - dv) : rv; qv = qv + g1_; } out_q = qv; out_r = rv; }
 @export macro warp_sum_down(val) { unroll (d_ = 0..5) { val = val + shfl_down(val, 16 >> d_); } }
 @export macro block_sum_128_exact(val, red4, wid, lane, out_sum) {
     reg f32 ws_ = warp_sum(val); if (lane == 0) { sts32(red4, wid, ws_); } barrier();
@@ -104,7 +103,7 @@
         if (r_ < cnt) {
             lanes_reduce_sum(LANES, a0[r_]); if constexpr (CPG == 2) { lanes_reduce_sum(LANES, a1[r_]); }
             if (sub == 0 && vc != 0) {
-                reg u64 op_ = ptr_add(output, (base_row + r_) * n_dim + col0, 2);
+                reg u64 op_ = ptr_add(ptr_add(output, base_row + r_, n_dim << 1), col0, 2);
                 if (has1 != 0) { stg32(op_, pack_bf16x2(a0[r_], a1[r_])); } else { stg16(op_, f32_to_bf16(a0[r_])); }
             }
         }

@@ -21,7 +21,8 @@ static uint32_t Gc4Tp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_deg
 {
 	if ( tp_degree <= 1u ) return rows;
 	const uint32_t heads = GIGACHAT4_VARIANT_HIDDEN == SPARK_GIGACHAT4_37B_HIDDEN ? SPARK_GIGACHAT4_37B_HEADS : SPARK_GIGACHAT4_708B_HEADS;
-	const uint32_t lh = heads / tp_degree, su = 4u * ((rows + tp_degree - 1u) / tp_degree), du = 2u * rows + 1u;
+	const uint32_t lh = heads / tp_degree, su = 4u * ((rows + tp_degree - 1u) / tp_degree);
+	const uint32_t gp = SparkStageGatherParts(tp_degree, lh * SPARK_GIGACHAT4_TP16_STAGE_SLOT, GIGACHAT4_VARIANT_HIDDEN), du = (gp > 2u ? gp : 2u) * rows + 1u;
 	const uint64_t ub = (uint64_t)GIGACHAT4_VARIANT_HIDDEN * sizeof(uint16_t);
 	const uint32_t gu = (uint32_t)(((uint64_t)rows * lh * SPARK_GIGACHAT4_TP16_STAGE_KV_SLOT_BYTES + (uint64_t)rows * SPARK_GIGACHAT4_MODEL_INDEX_TOPK * 8u + ub - 1u) / ub);
 	const uint32_t pu = (uint32_t)(((uint64_t)rows * lh * (SPARK_GIGACHAT4_TP16_STAGE_LATENT + 2u) * sizeof(float) + ub - 1u) / ub);

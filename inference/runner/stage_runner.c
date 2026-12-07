@@ -305,13 +305,13 @@ static void StageRunnerSubmissionInit(SparkTpDeviceCollectiveSubmission *submiss
 }
 
 static SparkStatus StageRunnerEnqueueGuarded(SparkStageRunnerState *state, const SparkTpDeviceCollectiveSubmission *submission,
-	uint32_t operation, uint32_t begin_only, uint32_t allow_wire, uint32_t allow_2d)
+	uint32_t operation, uint32_t stage, uint32_t allow_wire, uint32_t allow_2d)
 {
 	const uint32_t prev_wire = SparkTpMeshFastSetWireCodecAllowed(allow_wire);
 	const uint32_t prev_2d = SparkTpMeshFastSetTwoDAllowed(allow_2d);
-	const SparkStatus status = begin_only != 0u
-		? SparkTpDeviceCollectiveBegin(&state->device_collective, submission, operation)
-		: SparkTpDeviceCollectiveEnqueue(&state->device_collective, submission, operation);
+	const SparkStatus status = stage == SPARK_STAGE_RUNNER_ROUND_FINISH ? SparkTpDeviceCollectiveFinish(&state->device_collective)
+		: (stage == SPARK_STAGE_RUNNER_ROUND_BEGIN ? SparkTpDeviceCollectiveBegin(&state->device_collective, submission, operation)
+			: SparkTpDeviceCollectiveEnqueue(&state->device_collective, submission, operation));
 	(void)SparkTpMeshFastSetTwoDAllowed(prev_2d);
 	(void)SparkTpMeshFastSetWireCodecAllowed(prev_wire);
 	return status;
@@ -439,17 +439,15 @@ static SparkStatus StageRunnerMeshRound(SparkStageRunnerState *state, uint32_t f
 			status = StageRunnerMeshRound(state, flags, stream_void, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, stage, rows / state->tp_degree, row_elements, state->sum_share, full);
 		return status;
 	}
-	if ( stage == SPARK_STAGE_RUNNER_ROUND_FINISH )
-		status = SparkTpDeviceCollectiveFinish(&state->device_collective);
-	else
+	const uint32_t allow_wire = stage == SPARK_STAGE_RUNNER_ROUND_ALL &&
+		(flags & (SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL | SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY)) == SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL ? 1u : 0u;
+	const uint32_t allow_2d = (flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY) == 0u ? 1u : 0u;
+	if ( stage != SPARK_STAGE_RUNNER_ROUND_FINISH )
 	{
-		const uint32_t allow_wire = stage == SPARK_STAGE_RUNNER_ROUND_ALL &&
-			(flags & (SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL | SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY)) == SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL ? 1u : 0u;
-		const uint32_t allow_2d = (flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY) == 0u ? 1u : 0u;
 		StageRunnerSubmissionInit(&submission, state->device_collective_deferred, state, stream_void, rows, local, full, state->tp_next_ordinal++);
 		submission.row_elements = row_elements;
-		status = StageRunnerEnqueueGuarded(state, &submission, operation, stage == SPARK_STAGE_RUNNER_ROUND_BEGIN ? 1u : 0u, allow_wire, allow_2d);
 	}
+	status = StageRunnerEnqueueGuarded(state, &submission, operation, stage, allow_wire, allow_2d);
 	if ( status != SPARK_STATUS_OK ) state->tp_collective_failed = 1u;
 	else if ( stage != SPARK_STAGE_RUNNER_ROUND_FINISH ) StageRunnerCountSum(state, operation);
 	return status;

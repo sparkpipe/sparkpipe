@@ -741,23 +741,18 @@ static void SparkKvPageCacheMarkLiveStates(SparkKvPageCache *cache)
 	}
 }
 
-static SparkStatus SparkKvPageCacheAppendStateEntry(uint32_t **entries, uint32_t *count, uint32_t *capacity,
-	uint32_t *stack_entries, uint32_t entry)
+static SparkStatus SparkKvPageCacheAppendStateEntry(uint32_t **entries, uint32_t *count, uint32_t *capacity, uint32_t *stack_entries, uint32_t entry)
 {
 	if ( *count == *capacity ) {
-		uint32_t next_capacity = *capacity * 2u;
-		uint32_t *grown = (uint32_t *)malloc((size_t)next_capacity * sizeof(*grown));
+		size_t next_capacity = *capacity != 0u ? (size_t)(*capacity) * 2u : 256u;
+		uint32_t *grown = next_capacity <= (size_t)UINT32_MAX ? (uint32_t *)malloc(next_capacity * sizeof(*grown)) : 0;
 		if ( grown == 0 ) {
-			if ( *entries != stack_entries )
-				free(*entries);
-			*entries = stack_entries;
-			SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
+			if ( *entries != stack_entries ) { free(*entries); }
+			*entries = stack_entries; SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 		}
-		memcpy(grown,*entries,(size_t)(*count) * sizeof(*grown));
-		if ( *entries != stack_entries )
-			free(*entries);
-		*entries = grown;
-		*capacity = next_capacity;
+		if ( *count != 0u ) { memcpy(grown,*entries,(size_t)(*count) * sizeof(*grown)); }
+		if ( *entries != stack_entries ) { free(*entries); }
+		*entries = grown; *capacity = (uint32_t)next_capacity;
 	}
 	(*entries)[(*count)++] = entry;
 	return(SPARK_STATUS_OK);
@@ -1852,6 +1847,7 @@ static SparkStatus SparkKvPageCacheMarkMutableWritten(SparkKvPageCache *cache,co
 	SparkStatus status;
 	for (index=0u; index<sequence->mutable_page_count; index++) {
 		uint32_t page = SparkKvPageCacheMutablePage(sequence,index);
+		if ( page < cache->kv_cache_arena->logical_block_count && (cache->kv_cache_arena->blocks[page].flags & SPARK_KV_CACHE_BLOCK_FLAG_SHARED) != 0u ) { continue; }
 		if ( cache->page_store != 0 && page < cache->kv_cache_arena->logical_block_count ) {
 			status = SparkKvPageStoreSupersede(cache->page_store,page, cache->kv_cache_arena->blocks[page].generation);
 			if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
