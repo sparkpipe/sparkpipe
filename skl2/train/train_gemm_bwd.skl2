@@ -1,0 +1,137 @@
+import "train_stdlib.skl2";
+
+@pdl @concept(train_gemm) kernel[256, 64] mxfp8_transpose_quant_k128(
+    global f32* src_f32, global u8* dst_codes, global u8* dst_scales,
+    u32 rows, u32 cols, u32 seed_lo, u32 seed_hi) {
+    shared f32 s_tile[1056];
+    acqbulk();
+    reg u32 scale_cols = (rows + 31) >> 5;
+    reg u32 m0 = ctaid_y() << 5; reg u32 n0 = ctaid_x() << 5;
+    if (m0 >= rows || n0 >= cols || scale_cols == 0) { preexit(); return; }
+    reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    unroll (u = 0..4) {
+        reg u32 mr = (wid << 2) + u; reg f32 sv = 0.0f;
+        if (m0 + mr < rows && n0 + lane < cols) {
+            sv = u32_as_f32(ldg32_persist(ptr_add(src_f32, mul_wide_u32(m0 + mr, cols) + u32_to_u64(n0 + lane), 4)));
+        }
+        sts32(s_tile, mr * 33 + lane, sv);
+    }
+    barrier();
+    unroll (u = 0..4) {
+        reg u32 nc = (wid << 2) + u;
+        if (n0 + nc < cols) {
+            reg f32 tv = lds32(s_tile, lane * 33 + nc);
+            reg u32 code8 = 0; reg u32 ue8 = 0;
+            quant_sr_mxfp8_warp32(tv, seed_lo, seed_hi, (n0 + nc) * scale_cols + ctaid_y(), code8, ue8);
+            reg u32 mate8 = shfl_xor(code8, 1);
+            if ((lane & 1) == 0 && m0 + lane < rows) {
+                stg16(ptr_add(dst_codes, mul_wide_u32(n0 + nc, rows) + u32_to_u64(m0 + lane), 1), code8 | (mate8 << 8));
+            }
+            if (lane == 0) {
+                stg8(ptr_add(dst_scales, (n0 + nc) * scale_cols + ctaid_y(), 1), ue8);
+            }
+        }
+    }
+    preexit();
+}
+
+macro qmma_stage_mxfp8_rows(CHUNKS, IS_A, smem_arr, codes, scales, base_r, lim_r, stride_k, sc_cols, kt, lane, out_sc) {
+    unroll (u = 0..CHUNKS) {
+        reg u32 idx = (u << 5) + lane;
+        reg u32 lr = idx >> 3;
+        reg u32 lk4 = (idx & 7) << 2;
+        reg u32 v32 = 0;
+        if (base_r + lr < lim_r) {
+            v32 = ldg32_persist(ptr_add(codes, mul_wide_u32(base_r + lr, stride_k) + u32_to_u64((kt << 5) + lk4), 1));
+        }
+        sts32(smem_arr, idx, v32);
+    }
+    reg u32 sr = base_r + (lane >> 2) + ((IS_A != 0) ? ((lane & 1) << 3) : 0);
+    out_sc = 127;
+    if (sr < lim_r) { out_sc = ldg8_persist(ptr_add(scales, sr * sc_cols + kt, 1)); }
+}
+
+macro qmma_mxfp8_k32_step(s_a, s_b, a_ptr, as_ptr, a_base, a_lim, b_ptr, bs_ptr, b_base, b_lim, stride_k, sc_cols, kt, lane, acc) {
+    reg u32 sa = 127; reg u32 sb = 127;
+    qmma_stage_mxfp8_rows(4, 1, s_a, a_ptr, as_ptr, a_base, a_lim, stride_k, sc_cols, kt, lane, sa);
+    qmma_stage_mxfp8_rows(2, 0, s_b, b_ptr, bs_ptr, b_base, b_lim, stride_k, sc_cols, kt, lane, sb);
+    warpsync();
+    reg u32x4 fa; reg u32x2 fb;
+    qmma_pack_mxfp8_a_frag(s_a, 0, 0, lane, fa);
+    qmma_pack_mxfp8_b_frag(s_b, 0, 0, lane, fb);
+    acc = qmma_mxf8_e4m3(fa, fb, acc, sa, sb, 0, 0);
+    warpsync();
+}
+
+macro qmma_emit_16x8_row_pair(USE_REDG, out_ptr, r, r_lim, c0, k_dim, v0, v1) {
+    if (r < r_lim && c0 < k_dim) {
+        reg u64 dst0 = ptr_add(out_ptr, mul_wide_u32(r, k_dim) + u32_to_u64(c0), 4);
+        if constexpr (USE_REDG == 1) { redg_add_f32(dst0, v0); } else { stg32(dst0, f32_as_u32(v0)); }
+        if (c0 + 1 < k_dim) {
+            reg u64 dst1 = ptr_add(dst0, 1, 4);
+            if constexpr (USE_REDG == 1) { redg_add_f32(dst1, v1); } else { stg32(dst1, f32_as_u32(v1)); }
+        }
+    }
+}
+
+macro qmma_emit_16x8_f32(USE_REDG, out_ptr, r0, r_lim, k0, k_dim, lane, acc) {
+    reg u32 r_lo = r0 + (lane >> 2);
+    reg u32 c0 = k0 + ((lane & 3) << 1);
+    qmma_emit_16x8_row_pair(USE_REDG, out_ptr, r_lo, r_lim, c0, k_dim, acc[0], acc[1]);
+    qmma_emit_16x8_row_pair(USE_REDG, out_ptr, r_lo + 8, r_lim, c0, k_dim, acc[2], acc[3]);
+}
+
+@pdl @concept(train_gemm) kernel[32, 96] grouped_moe_bwd_dx_mxfp8(
+    global u8* dy_codes, global u8* dy_scales, global u8* wt_codes, global u8* wt_scales,
+    global u32* group_off, global f32* dx_f32, u32 experts, u32 n_dim, u32 k_dim) {
+    shared u32 s_a[128]; shared u32 s_b[64];
+    acqbulk();
+    reg u32 exp_id = ctaid_z();
+    if (exp_id >= experts) { preexit(); return; }
+    reg u32 tok_beg = ldg32_persist(ptr_add(group_off, exp_id, 4));
+    reg u32 tok_end = ldg32_persist(ptr_add(group_off, exp_id + 1, 4));
+    reg u32 m0 = tok_beg + (ctaid_y() << 4);
+    reg u32 k0 = ctaid_x() << 3;
+    if (m0 >= tok_end || k0 >= k_dim) { preexit(); return; }
+    reg u32 lane = lane_id();
+    reg u32 n_tiles = n_dim >> 5;
+    reg u64 wt_e = ptr_add(wt_codes, mul_wide_u32(exp_id * k_dim, n_dim), 1);
+    reg u64 wts_e = ptr_add(wt_scales, mul_wide_u32(exp_id * k_dim, n_tiles), 1);
+    reg f32x4 acc = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    for (reg u32 kt = 0; kt < n_tiles; kt += 1) {
+        qmma_mxfp8_k32_step(s_a, s_b, dy_codes, dy_scales, m0, tok_end, wt_e, wts_e, k0, k_dim, n_dim, n_tiles, kt, lane, acc);
+    }
+    qmma_emit_16x8_f32(0, dx_f32, m0, tok_end, k0, k_dim, lane, acc);
+    preexit();
+}
+
+@pdl @concept(train_gemm) kernel[32, 96] grouped_moe_bwd_dw_splitk(
+    global u8* dyt_codes, global u8* dyt_scales, global u8* xt_codes, global u8* xt_scales,
+    global f32* dw_f32, u32 experts, u32 n_dim, u32 k_dim, u32 m_padded, u32 split_k) {
+    shared u32 s_a[128]; shared u32 s_b[64];
+    acqbulk();
+    if (split_k == 0) { preexit(); return; }
+    reg u32 exp_id = 0; reg u32 sp_id = 0;
+    u32_divmod(ctaid_z(), split_k, exp_id, sp_id);
+    reg u32 n0 = ctaid_y() << 4;
+    reg u32 k0 = ctaid_x() << 3;
+    if (exp_id >= experts || n0 >= n_dim || k0 >= k_dim) { preexit(); return; }
+    reg u32 m_tiles = m_padded >> 5;
+    reg u32 per_sp = 0; reg u32 rem_sp = 0;
+    u32_divmod(m_tiles + split_k - 1, split_k, per_sp, rem_sp);
+    reg u32 kt_beg = sp_id * per_sp + (rem_sp & 0);
+    reg u32 kt_end = (kt_beg + per_sp < m_tiles) ? (kt_beg + per_sp) : m_tiles;
+    if (kt_beg >= kt_end) { preexit(); return; }
+    reg u32 lane = lane_id();
+    reg u64 dyt_e = ptr_add(dyt_codes, mul_wide_u32(exp_id * n_dim, m_padded), 1);
+    reg u64 dyts_e = ptr_add(dyt_scales, mul_wide_u32(exp_id * n_dim, m_tiles), 1);
+    reg u64 xt_e = ptr_add(xt_codes, mul_wide_u32(exp_id * k_dim, m_padded), 1);
+    reg u64 xts_e = ptr_add(xt_scales, mul_wide_u32(exp_id * k_dim, m_tiles), 1);
+    reg f32x4 acc = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    for (reg u32 kt = kt_beg; kt < kt_end; kt += 1) {
+        qmma_mxfp8_k32_step(s_a, s_b, dyt_e, dyts_e, n0, n_dim, xt_e, xts_e, k0, k_dim, m_padded, m_tiles, kt, lane, acc);
+    }
+    reg u64 dw_e = ptr_add(dw_f32, mul_wide_u32(exp_id * n_dim, k_dim), 4);
+    qmma_emit_16x8_f32(1, dw_e, n0, n_dim, k0, k_dim, lane, acc);
+    preexit();
+}

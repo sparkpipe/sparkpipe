@@ -61,29 +61,31 @@
 @export macro sincos_pos_f32(angle, out_sin, out_cos) {
     reg f32 turns = fmul_rz(angle, 0.15915493667125702f); out_sin = sin_ftz(turns); out_cos = cos_ftz(turns);
 }
-@export macro kv_shard_slot_index_page(kv_view, seq, pos, page, slot_in_page, page_slots, out_idx, out_ok) { reg u32 _s_seq = seq;
+@export macro kv_shard_slot_index_page(kv_view, seq, pos, page, slot_in_page, page_slots, out_idx, out_ok) {
+    reg u32 _s_seq = seq; reg u32 _s_pos = pos; reg u32 _s_page = page; reg u32 _s_sip = slot_in_page; reg u32 _s_ps = page_slots;
     out_ok = 0; out_idx = 0xFFFFFFFF; reg u32 pt_stride = param_u32(kv_view, 16); reg u32 seq_cnt = param_u32(kv_view, 20);
     reg u32 pool_pages = param_u32(kv_view, 24); reg u32 degree = param_u32(kv_view, 40);
-    if (_s_seq < seq_cnt && page < pt_stride) {
-        reg u32 owns = 1; reg u32 sip = slot_in_page; reg u32 sh_page_slots = page_slots;
+    if (_s_seq < seq_cnt && _s_page < pt_stride) {
+        reg u32 owns = 1; reg u32 sip = _s_sip; reg u32 sh_page_slots = _s_ps;
         if (degree > 1) {
             reg u32 rank = param_u32(kv_view, 44); reg u32 grain = param_u32(kv_view, 48); reg u32 r_gr = 0; reg u32 r_dg = 0; u32_rcp(grain, r_gr); u32_rcp(degree, r_dg);
-            reg u32 qg = 0; reg u32 rg = 0; u32_divmod_rcp(pos, grain, r_gr, qg, rg); reg u32 qd = 0; reg u32 owner = 0; u32_divmod_rcp(qg, degree, r_dg, qd, owner);
+            reg u32 qg = 0; reg u32 rg = 0; u32_divmod_rcp(_s_pos, grain, r_gr, qg, rg); reg u32 qd = 0; reg u32 owner = 0; u32_divmod_rcp(qg, degree, r_dg, qd, owner);
             if (owner != rank) { owns = 0; } else {
                 reg u32 gq = 0; reg u32 gr = 0; u32_divmod_rcp(sip, grain, r_gr, gq, gr); reg u32 sq = 0; reg u32 sr = 0;
-                u32_divmod_rcp(gq, degree, r_dg, sq, sr); sip = sq * grain + gr; reg u32 psr = 0; u32_divmod_rcp(page_slots, degree, r_dg, sh_page_slots, psr);
+                u32_divmod_rcp(gq, degree, r_dg, sq, sr); sip = sq * grain + gr; reg u32 psr = 0; u32_divmod_rcp(_s_ps, degree, r_dg, sh_page_slots, psr);
             }
         }
         if (owns != 0) {
-            reg u64 pt_ptr = param_u64(kv_view, 8); reg u32 phys = ldg32_persist(ptr_add(pt_ptr, _s_seq * pt_stride + page, 4));
+            reg u64 pt_ptr = param_u64(kv_view, 8); reg u32 phys = ldg32_persist(ptr_add(pt_ptr, _s_seq * pt_stride + _s_page, 4));
             if (phys < pool_pages) { out_idx = phys * sh_page_slots + sip; out_ok = 1; }
         }
     }
 }
 @export macro kv_shard_slot_addr_page(kv_view, seq, pos, page, slot_in_page, page_slots, slot_bytes, out_addr, out_ok) {
-    out_addr = param_u64(kv_view, 0); reg u32 sidx = 0xFFFFFFFF;
+    reg u32 _s_sb = slot_bytes; reg u32 sidx = 0xFFFFFFFF;
     kv_shard_slot_index_page(kv_view, seq, pos, page, slot_in_page, page_slots, sidx, out_ok);
-    if (out_ok != 0) { out_addr = ptr_add(out_addr, sidx, slot_bytes); }
+    out_addr = param_u64(kv_view, 0);
+    if (out_ok != 0) { out_addr = ptr_add(out_addr, sidx, _s_sb); }
 }
 @export macro kv_shard_slot_addr(kv_view, seq, pos, slot_bytes, out_addr, out_ok) { reg u32 _s_pos = pos;
     kv_shard_slot_addr_page(kv_view, seq, _s_pos, _s_pos >> 6, _s_pos & 63, 64, slot_bytes, out_addr, out_ok);

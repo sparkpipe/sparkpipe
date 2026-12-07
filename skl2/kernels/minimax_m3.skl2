@@ -552,54 +552,58 @@ macro mm3_tail_logsumexp(tmax, tsum, total, out_tail) {
     reg f32 _lp = 0.0f; log1p_exact_f32(0.0f - minf(_er, 0.9999999f), _lp);
     out_tail = total + _lp;
 }
+macro mm3_sort_and_emit_topk(s_val, s_tok, candidates, unary, tail, step, top_k, tk_n, total) {
+    for (reg u32 i = 1; i < tk_n; i += 1) {
+        reg f32 kv = lds32(s_val, i); reg u32 kt = lds32(s_tok, i); reg u32 pos = i;
+        while (pos > 0) {
+            reg f32 pv = lds32(s_val, pos - 1); reg u32 pt = lds32(s_tok, pos - 1);
+            if (kv > pv || (kv == pv && kt < pt)) { sts32(s_val, pos, pv); sts32(s_tok, pos, pt); pos = pos - 1; } else { break; }
+        }
+        sts32(s_val, pos, kv); sts32(s_tok, pos, kt);
+    }
+    reg f32 tmax = lds32(s_val, 0); reg f32 tsum = 0.0f;
+    for (reg u32 i = 0; i < tk_n; i += 1) {
+        reg f32 vi = lds32(s_val, i);
+        stg32(ptr_add(candidates, step * top_k + i, 4), lds32(s_tok, i));
+        stg32(ptr_add(unary, step * top_k + i, 4), f32_as_u32(vi));
+        reg f32 ex = 0.0f; exp_exact_f32(vi - tmax, ex); tsum = tsum + ex;
+    }
+    reg f32 tail_v = 0.0f; mm3_tail_logsumexp(tmax, tsum, total, tail_v);
+    stg32(ptr_add(tail, step, 4), f32_as_u32(tail_v));
+}
 @pdl @concept(head) kernel[256, 64] mm3_draft_logits_summary_256(
     global u16* logits, global u32* candidates, global f32* unary, global f32* tail, u32 vocab, u32 top_k) {
     shared f32 s_red[8]; shared u32 s_tok[32]; shared f32 s_val[32]; acqbulk();
-    reg u32 step = ctaid_x(); reg u32 half_v = vocab >> 1;
-    reg u64 row = ptr_add(logits, mul_wide_u32(step, vocab), 2);
+    reg u32 tk_n = (top_k < 32) ? top_k : 32;
+    if (vocab == 0 || tk_n == 0) { preexit(); return; }
+    reg u32 step = ctaid_x(); reg u64 row = ptr_add(logits, mul_wide_u32(step, vocab), 2);
     reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
-    reg f32 lmax = u32_as_f32(MM3_NEG_INF);
-    for (reg u32 i = tid; i < half_v; i += 256) {
-        reg u32 p = ldg32_persist(ptr_add(row, i, 4));
+    reg u32 unal = (row[0] & 3) >> 1; reg u32 rem = vocab - unal; reg u32 pairs = rem >> 1;
+    reg u32 has_e = ((unal != 0 && tid == 0) || ((rem & 1) != 0 && tid == 1)) ? 1 : 0;
+    reg f32 edge_v = u32_as_f32(MM3_NEG_INF);
+    if (has_e != 0) { edge_v = bf16_to_f32(ldg16_persist(ptr_add(row, (tid == 0) ? 0 : (vocab - 1), 2))); }
+    reg u64 row_al = ptr_add(row, unal, 2); reg f32 lmax = edge_v;
+    for (reg u32 i = tid; i < pairs; i += 256) {
+        reg u32 p = ldg32_persist(ptr_add(row_al, i, 4));
         lmax = maxf(lmax, maxf(bf16_lo(p), bf16_hi(p)));
     }
     reg f32 rmax = 0.0f; block_reduce_max_exact(lmax, s_red, wid, lane, rmax); barrier();
     reg f32 lsum = 0.0f;
-    for (reg u32 i = tid; i < half_v; i += 256) {
-        reg u32 p = ldg32_persist(ptr_add(row, i, 4));
+    if (has_e != 0) { exp_exact_f32(edge_v - rmax, lsum); }
+    for (reg u32 i = tid; i < pairs; i += 256) {
+        reg u32 p = ldg32_persist(ptr_add(row_al, i, 4));
         reg f32 e0 = 0.0f; reg f32 e1 = 0.0f;
         exp_exact_f32(bf16_lo(p) - rmax, e0); exp_exact_f32(bf16_hi(p) - rmax, e1);
         lsum = lsum + e0 + e1;
     }
     reg f32 rsum = 0.0f; block_reduce_sum_exact(lsum, s_red, wid, lane, rsum);
     reg f32 lrsum = 0.0f; log_exact_f32(rsum, lrsum); reg f32 total = rmax + lrsum;
-    if (tid < top_k) {
-        reg u32 tk = ldg32_persist(ptr_add(candidates, step * top_k + tid, 4));
-        sts32(s_tok, tid, tk); sts32(s_val, tid, bf16_to_f32(ldg16_persist(ptr_add(row, tk, 2))));
+    if (tid < tk_n) {
+        reg u32 tk = ldg32_persist(ptr_add(candidates, step * top_k + tid, 4)); reg u32 tk_c = (tk < vocab) ? tk : (vocab - 1);
+        sts32(s_tok, tid, tk); sts32(s_val, tid, bf16_to_f32(ldg16_persist(ptr_add(row, tk_c, 2))));
     }
     barrier();
-    if (tid == 0) {
-        for (reg u32 i = 1; i < top_k; i += 1) {
-            reg f32 kv = lds32(s_val, i); reg u32 kt = lds32(s_tok, i);
-            reg u32 pos = i;
-            while (pos > 0) {
-                reg f32 pv = lds32(s_val, pos - 1); reg u32 pt = lds32(s_tok, pos - 1);
-                if (kv > pv || (kv == pv && kt < pt)) {
-                    sts32(s_val, pos, pv); sts32(s_tok, pos, pt); pos = pos - 1;
-                } else { break; }
-            }
-            sts32(s_val, pos, kv); sts32(s_tok, pos, kt);
-        }
-        reg f32 tmax = lds32(s_val, 0); reg f32 tsum = 0.0f;
-        for (reg u32 i = 0; i < top_k; i += 1) {
-            reg f32 vi = lds32(s_val, i);
-            stg32(ptr_add(candidates, step * top_k + i, 4), lds32(s_tok, i));
-            stg32(ptr_add(unary, step * top_k + i, 4), f32_as_u32(vi));
-            reg f32 ex = 0.0f; exp_exact_f32(vi - tmax, ex); tsum = tsum + ex;
-        }
-        reg f32 tail_v = 0.0f; mm3_tail_logsumexp(tmax, tsum, total, tail_v);
-        stg32(ptr_add(tail, step, 4), f32_as_u32(tail_v));
-    }
+    if (tid == 0) { mm3_sort_and_emit_topk(s_val, s_tok, candidates, unary, tail, step, top_k, tk_n, total); }
     preexit();
 }
 @pdl @concept(head) kernel[256, 48] mm3_draft_lattice_256(

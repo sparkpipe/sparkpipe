@@ -402,6 +402,29 @@ static inline uint32_t skl2_cvt_f32x2_e4m3x2(float lo, float hi) {
     return skl2_f32_to_e4m3(lo) | (skl2_f32_to_e4m3(hi) << 8);
 }
 
+static inline uint32_t skl2_f32_to_e2m1(float x) {
+    static const float kTab[8] = { 0.0f, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f };
+    uint32_t bits; memcpy(&bits, &x, 4);
+    uint32_t sign = (bits >> 28) & 8u;
+    if (isnan(x)) return 0u;
+    float ax = fabsf(x);
+    if (ax >= 6.0f) return sign | 7u;
+    int best = 0; float best_d = ax;
+    for (int c = 1; c < 8; ++c) {
+        float d = fabsf(ax - kTab[c]);
+        if (d < best_d || (d == best_d && (c & 1) == 0)) { best_d = d; best = c; }
+    }
+    return sign | (uint32_t)best;
+}
+
+static inline uint32_t skl2_cvt_f32x2_e2m1x2(float lo, float hi) {
+    return skl2_f32_to_e2m1(lo) | (skl2_f32_to_e2m1(hi) << 4);
+}
+
+static inline uint32_t skl2_cvt_f32x4_e2m1x4(skl2_f32x4 v) {
+    return skl2_cvt_f32x2_e2m1x2(v.v[0], v.v[1]) | (skl2_cvt_f32x2_e2m1x2(v.v[2], v.v[3]) << 8);
+}
+
 static inline uint32_t skl2_prmt_i(uint32_t a, uint32_t c, uint32_t sel) {
     uint8_t bytes[8];
     memcpy(bytes, &a, 4);
@@ -478,6 +501,78 @@ static inline uint64_t skl2_atomg_max_u64(uint64_t a, uint64_t v) {
     uint64_t old = __atomic_load_n(p, __ATOMIC_SEQ_CST);
     while (v > old && !__atomic_compare_exchange_n(p, &old, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
     return old;
+}
+
+static inline float skl2_atomg_add_f32(uint64_t a, float v) {
+    uint32_t *p = (uint32_t *)(uintptr_t)a;
+    uint32_t old_b = __atomic_load_n(p, __ATOMIC_SEQ_CST);
+    for (;;) {
+        float old_f; memcpy(&old_f, &old_b, 4);
+        float new_f = old_f + v;
+        uint32_t new_b; memcpy(&new_b, &new_f, 4);
+        if (__atomic_compare_exchange_n(p, &old_b, new_b, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return old_f;
+    }
+}
+
+static inline uint32_t skl2_atomg_add_bf16x2(uint64_t a, uint32_t v) {
+    uint32_t *p = (uint32_t *)(uintptr_t)a;
+    uint32_t old_b = __atomic_load_n(p, __ATOMIC_SEQ_CST);
+    for (;;) {
+        uint32_t new_b = skl2_pack_bf16x2(skl2_bf16_lo(old_b) + skl2_bf16_lo(v), skl2_bf16_hi(old_b) + skl2_bf16_hi(v));
+        if (__atomic_compare_exchange_n(p, &old_b, new_b, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return old_b;
+    }
+}
+
+typedef struct {
+    uint64_t base_addr;
+    uint32_t dim_x, dim_y, stride_y_bytes, box_x, box_y, elem_bytes;
+} skl2_sim_tmap2d_t;
+
+static inline void skl2_mbar_init(skl2_cta_t *cta, uint32_t mbar_off, uint32_t arrive_cnt) {
+    (void)arrive_cnt;
+    uint64_t *mb = (uint64_t *)(cta->smem + mbar_off);
+    __atomic_store_n(mb, 0ULL, __ATOMIC_SEQ_CST);
+}
+
+static inline void skl2_mbar_arrive_tx(skl2_cta_t *cta, uint32_t mbar_off, uint32_t tx_bytes) {
+    uint64_t *mb = (uint64_t *)(cta->smem + mbar_off);
+    if (tx_bytes == 0u) {
+        __atomic_fetch_xor(mb, 1ULL, __ATOMIC_SEQ_CST);
+    } else {
+        uint64_t prev = __atomic_fetch_add(mb, (uint64_t)tx_bytes << 8, __ATOMIC_SEQ_CST);
+        if (((prev >> 8) + (uint64_t)tx_bytes) == 0ULL) {
+            __atomic_fetch_xor(mb, 1ULL, __ATOMIC_SEQ_CST);
+        }
+    }
+}
+
+static inline void skl2_mbar_wait_parity(skl2_cta_t *cta, uint32_t mbar_off, uint32_t parity) {
+    uint64_t *mb = (uint64_t *)(cta->smem + mbar_off);
+    uint64_t want = (uint64_t)(parity & 1u);
+    while ((__atomic_load_n(mb, __ATOMIC_SEQ_CST) & 1ULL) == want) {}
+}
+
+static inline void skl2_tma_load_2d(skl2_cta_t *cta, uint32_t smem_off, uint64_t tmap_ptr, uint32_t cx, uint32_t cy, uint32_t mbar_off) {
+    const skl2_sim_tmap2d_t *tm = (const skl2_sim_tmap2d_t *)(uintptr_t)tmap_ptr;
+    uint32_t eb = tm->elem_bytes ? tm->elem_bytes : 1u;
+    uint32_t row_b = tm->box_x * eb;
+    for (uint32_t y = 0u; y < tm->box_y; ++y) {
+        uint8_t *dst = cta->smem + smem_off + y * row_b;
+        if (cy + y < tm->dim_y && cx < tm->dim_x) {
+            uint32_t valid_x = (cx + tm->box_x <= tm->dim_x) ? tm->box_x : (tm->dim_x - cx);
+            const uint8_t *src = (const uint8_t *)(uintptr_t)(tm->base_addr + (uint64_t)(cy + y) * tm->stride_y_bytes + (uint64_t)cx * eb);
+            memcpy(dst, src, valid_x * eb);
+            if (valid_x < tm->box_x) memset(dst + valid_x * eb, 0, (tm->box_x - valid_x) * eb);
+        } else {
+            memset(dst, 0, row_b);
+        }
+    }
+    uint64_t *mb = (uint64_t *)(cta->smem + mbar_off);
+    uint64_t sub = ((uint64_t)(tm->box_y * row_b)) << 8;
+    uint64_t prev = __atomic_fetch_sub(mb, sub, __ATOMIC_SEQ_CST);
+    if ((prev & ~1ULL) == sub) {
+        __atomic_fetch_xor(mb, 1ULL, __ATOMIC_SEQ_CST);
+    }
 }
 
 static inline uint32_t skl2_shfl_u32(skl2_cta_t *cta, uint32_t wid, uint32_t lane, uint32_t val, uint32_t src_lane) {
@@ -1177,9 +1272,12 @@ class KernelC99Emitter:
         if name == "f32_to_bf16":
             a, _ = self.emit_expr(args[0])
             return f"skl2_f32_to_bf16((float)({a}))", "u32"
-        if name in ("pack_bf16x2", "cvt_f32x2_e4m3x2"):
+        if name in ("pack_bf16x2", "cvt_f32x2_e4m3x2", "cvt_f32x2_e2m1x2"):
             a, _ = self.emit_expr(args[0]); b, _ = self.emit_expr(args[1])
             return f"skl2_{name}((float)({a}), (float)({b}))", "u32"
+        if name == "cvt_f32x4_e2m1x4":
+            a, _ = self.emit_expr(args[0])
+            return f"skl2_cvt_f32x4_e2m1x4({a})", "u32"
         if name == "pack_u16x2":
             a, _ = self.emit_expr(args[0]); b, _ = self.emit_expr(args[1])
             return f"skl2_pack_u16x2((uint32_t)({a}), (uint32_t)({b}))", "u32"
@@ -1244,9 +1342,31 @@ class KernelC99Emitter:
         if name == "ballot":
             a, _ = self.emit_expr(args[0])
             return f"skl2_ballot(_cta, _wid, _lane, (uint32_t)({a}))", "u32"
-        if name in ("atomg_add_u32", "atomg_max_u32", "atomg_exch_u32"):
+        if name in ("atomg_add_u32", "atomg_max_u32", "atomg_exch_u32", "atomg_add_bf16x2"):
             a, _ = self.emit_expr(args[0]); v, _ = self.emit_expr(args[1])
             return f"skl2_{name}({a}, (uint32_t)({v}))", "u32"
+        if name == "atomg_add_f32":
+            a, _ = self.emit_expr(args[0]); v, _ = self.emit_expr(args[1])
+            return f"skl2_atomg_add_f32({a}, (float)({v}))", "f32"
+        if name == "redg_add_f32":
+            a, _ = self.emit_expr(args[0]); v, _ = self.emit_expr(args[1])
+            return f"((void)skl2_atomg_add_f32({a}, (float)({v})))", "void"
+        if name == "redg_add_bf16x2":
+            a, _ = self.emit_expr(args[0]); v, _ = self.emit_expr(args[1])
+            return f"((void)skl2_atomg_add_bf16x2({a}, (uint32_t)({v})))", "void"
+        if name == "mbar_init":
+            a, _ = self.emit_expr(args[0]); b, _ = self.emit_expr(args[1])
+            return f"(skl2_mbar_init(_cta, (uint32_t)({a}), (uint32_t)({b})), 0u)", "u32"
+        if name == "mbar_arrive_tx":
+            a, _ = self.emit_expr(args[0]); b, _ = self.emit_expr(args[1])
+            return f"(skl2_mbar_arrive_tx(_cta, (uint32_t)({a}), (uint32_t)({b})), 0u)", "u32"
+        if name == "mbar_wait_parity":
+            a, _ = self.emit_expr(args[0]); b, _ = self.emit_expr(args[1])
+            return f"(skl2_mbar_wait_parity(_cta, (uint32_t)({a}), (uint32_t)({b})), 0u)", "u32"
+        if name == "tma_load_2d":
+            s, _ = self.emit_expr(args[0]); tp, _ = self.emit_expr(args[1])
+            cx, _ = self.emit_expr(args[2]); cy, _ = self.emit_expr(args[3]); mb, _ = self.emit_expr(args[4])
+            return f"(skl2_tma_load_2d(_cta, (uint32_t)({s}), (uint64_t)({tp}), (uint32_t)({cx}), (uint32_t)({cy}), (uint32_t)({mb})), 0u)", "u32"
         if name in ("atomg_add_u64", "atomg_max_u64"):
             a, _ = self.emit_expr(args[0]); v, _ = self.emit_expr(args[1])
             return f"skl2_{name}({a}, (uint64_t)({v}))", "u64"

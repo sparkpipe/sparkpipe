@@ -671,6 +671,7 @@ def main():
     checked += _test_wave15_2756_2757_2758_2761_2763_kernels()
     checked += _test_wave16_2766_2768_and_cmetric_kernels()
     checked += _test_hyperconn_lanes32_col_shift()
+    checked += _test_wave17_2771_and_kllm01_train_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -2587,6 +2588,321 @@ def _test_hyperconn_lanes32_col_shift():
         assert_close(kname, got, exp, atol=5e-2, rtol=2e-2)
     print("  PASS hyperconn LANES=32 column shift (hc_up_mix_skinny_r1_l32 / r4_l32) CPU-exec")
     return 2
+
+
+def _test_wave17_2771_and_kllm01_train_kernels():
+    _, w17fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/minimax_m3.skl2", ["mm3_draft_logits_summary_256"]),
+        ("skl2/kernels/ernie55.skl2", ["e55_flashindexer_select_128", "e55_moe_split_route_256"]),
+        ("skl2/kernels/gigachat4.skl2", ["gc4_mtp_softcap_top2_256"]),
+        ("skl2/train/train_elem_bwd.skl2", ["swiglu_bwd_bf16", "rope_bwd_exact", "fused_residual_rmsnorm_bwd_f32"]),
+        ("skl2/train/train_loss.skl2", ["fused_chunked_vocab_ce_kl_bwd"]),
+        ("skl2/train/train_optim.skl2", ["adamw_master_f32_repack_mxfp"]),
+        ("skl2/train/train_moe_bwd.skl2", ["moe_combine_unpermute_bwd", "moe_expert_count_hist_256", "moe_router_bias_update_auxfree"]),
+        ("skl2/train/train_attn_bwd.skl2", ["flash_mla_fwd_train", "flash_mla_bwd_dkv_dq", "recurrent_gdn_kda_bwd"]),
+        ("skl2/train/train_gemm_bwd.skl2", ["mxfp8_transpose_quant_k128", "grouped_moe_bwd_dx_mxfp8", "grouped_moe_bwd_dw_splitk"]),
+        ("skl2/train/train_collective.skl2", ["mesh_allreduce_sum_f32", "mesh_reduce_scatter_sum_f32"]),
+    ])
+    ninf = float("-inf")
+
+    # 1. #2771 Defect 3: mm3 odd-vocab misaligned step + tail, e55 -inf masking sentinel, gc4 -inf distinct top-2.
+    mm_lg_b, mm_lg_p = make_bf16_buf([0.0, 0.0, 0.0, 0.0, 10.0, 1.0, 0.0, 0.0, 0.0, 8.0])
+    mm_cd_b, mm_cd_p = make_u32_buf([0, 1, 2, 3])
+    mm_un_b, mm_un_p = make_f32_buf([0.0] * 4)
+    mm_tl_b, mm_tl_p = make_f32_buf([-1.0, -1.0])
+    w17fns["mm3_draft_logits_summary_256"](2, 1, 1, 0, mm_lg_p, mm_cd_p, mm_un_p, mm_tl_p, 5, 2)
+    exp_t0 = math.log(math.exp(0.0) + math.exp(0.0) + math.exp(10.0))
+    exp_t1 = math.log(math.exp(0.0) + math.exp(0.0) + math.exp(8.0))
+    assert abs(mm_tl_b[0] - exp_t0) < 2e-3 and abs(mm_tl_b[1] - exp_t1) < 2e-3, list(mm_tl_b)
+
+    e55_gt_b, e55_gt_p = make_f32_buf([3.0, 4.0, 2.0, 5.0])
+    e55_bi_b, e55_bi_p = make_f32_buf([ninf, ninf, 0.0, ninf])
+    e55_iw_b, e55_iw_p = make_f32_buf([2.5, 2.5, 2.5, 2.5])
+    w17fns["e55_flashindexer_select_128"](1, 1, 1, 0, e55_gt_p, e55_bi_p, e55_iw_p, 1, 4, 2)
+    assert_close("e55_flashindexer_masked", list(e55_iw_b), [0.0, 0.0, 5.0, 0.0], atol=1e-5, rtol=1e-5)
+
+    e55_rl_b, e55_rl_p = make_f32_buf([0.0] * 8)
+    e55_sc_b, e55_sc_p = make_f32_buf([1.5, 1.5, 1.5, 1.5])
+    e55_re_b, e55_re_p = make_u32_buf([99, 99])
+    e55_rw_b, e55_rw_p = make_f32_buf([-1.0, -1.0])
+    e55_rg_b, e55_rg_p = make_u32_buf([99, 99])
+    w17fns["e55_moe_split_route_256"](1, 1, 1, 0, e55_rl_p, e55_bi_p, e55_sc_p, e55_re_p, e55_rw_p, e55_rg_p, 1, 4, 2, 0, 4)
+    assert list(e55_rg_b) == [2, 0xFFFFFFFF] and list(e55_re_b) == [2, 4], (list(e55_rg_b), list(e55_re_b))
+    assert abs(e55_rw_b[0] - 1.5) < 1e-4 and e55_rw_b[1] == 0.0, list(e55_rw_b)
+
+    gc_lg_b, gc_lg_p = make_bf16_buf([20.0, ninf, ninf, ninf])
+    gc_ot_b, gc_ot_p = make_u32_buf([99, 99])
+    gc_os_b, gc_os_p = make_f32_buf([0.0, 0.0])
+    w17fns["gc4_mtp_softcap_top2_256"](1, 1, 1, 0, gc_lg_p, gc_ot_p, gc_os_p, 4, 0.0)
+    assert list(gc_ot_b) == [0, 1], list(gc_ot_b)
+
+    # 2. kLLM 0.1 Finite-Difference Verification — swiglu_bwd_bf16, rope_bwd_exact, fused_residual_rmsnorm_bwd_f32.
+    gu_vals = [0.6, -1.1, 1.4, -0.3, 0.8, 1.2, -0.5, 0.9]
+    dy_sw = [0.7, -0.4, 1.1, -0.8]
+    gu_b, gu_p = make_bf16_buf(gu_vals)
+    dysw_b, dysw_p = make_bf16_buf(dy_sw)
+    dgu_b, dgu_p = make_bf16_buf([0.0] * 8)
+    w17fns["swiglu_bwd_bf16"](1, 1, 1, 0, gu_p, dysw_p, dgu_p, 1, 4)
+    got_dgu = read_bf16_buf(dgu_b)
+    gu_bf = read_bf16_buf(gu_b)
+    dysw_bf = read_bf16_buf(dysw_b)
+    def _sw_loss(vec):
+        s = 0.0
+        for c in range(4):
+            g, u = vec[c], vec[4 + c]
+            sig = 1.0 / (1.0 + math.exp(-g))
+            s += (g * sig * u) * dysw_bf[c]
+        return s
+    eps_fd = 1e-5
+    exp_dgu = [(_sw_loss(gu_bf[:k] + [gu_bf[k] + eps_fd] + gu_bf[k + 1:]) - _sw_loss(gu_bf[:k] + [gu_bf[k] - eps_fd] + gu_bf[k + 1:])) / (2 * eps_fd) for k in range(8)]
+    assert_close("swiglu_bwd_bf16", got_dgu, exp_dgu, atol=2.5e-2, rtol=2.5e-2)
+
+    rp_dy = [1.25, -0.75, 0.5, 1.5]
+    rp_dy_b, rp_dy_p = make_bf16_buf(rp_dy)
+    rp_pos_b, rp_pos_p = make_u32_buf([7])
+    rp_fr_b, rp_fr_p = make_f32_buf([0.1, 0.03])
+    rp_dx_b, rp_dx_p = make_bf16_buf([0.0] * 4)
+    w17fns["rope_bwd_exact"](1, 1, 1, 0, rp_dy_p, rp_pos_p, rp_fr_p, rp_dx_p, 1, 1, 4)
+    got_rpdx = read_bf16_buf(rp_dx_b)
+    exp_rpdx = []
+    for pr in range(2):
+        ang = 7.0 * [0.1, 0.03][pr]
+        sn, cs = math.sin(ang), math.cos(ang)
+        y0, y1 = read_bf16_buf(rp_dy_b)[2 * pr], read_bf16_buf(rp_dy_b)[2 * pr + 1]
+        exp_rpdx.extend([y0 * cs + y1 * sn, -y0 * sn + y1 * cs])
+    assert_close("rope_bwd_exact", got_rpdx, exp_rpdx, atol=2e-2, rtol=2e-2)
+
+    rng = random.Random(20261208)
+    rm_rows, rm_dim, rm_eps = 2, 8, 1e-5
+    rm_x = [rng.uniform(-1.5, 1.5) for _ in range(rm_rows * rm_dim)]
+    rm_g = [rng.uniform(0.3, 1.7) for _ in range(rm_dim)]
+    rm_dy = [rng.uniform(-1.0, 1.0) for _ in range(rm_rows * rm_dim)]
+    rm_dr = [rng.uniform(-0.5, 0.5) for _ in range(rm_rows * rm_dim)]
+    xb, xp = make_f32_buf(rm_x); gb, gp = make_f32_buf(rm_g)
+    dyb, dyp = make_f32_buf(rm_dy); drb, drp = make_f32_buf(rm_dr)
+    dxb, dxp = make_f32_buf([0.0] * (rm_rows * rm_dim))
+    dgb, dgp = make_f32_buf([0.0] * rm_dim)
+    w17fns["fused_residual_rmsnorm_bwd_f32"](rm_rows, 1, 1, 0, xp, gp, dyp, drp, dxp, dgp, rm_rows, rm_dim, rm_eps)
+    def _rms_obj(xv, gv):
+        tot = 0.0
+        for r in range(rm_rows):
+            sl = xv[r * rm_dim:(r + 1) * rm_dim]
+            rs = 1.0 / math.sqrt(sum(v * v for v in sl) / rm_dim + rm_eps)
+            for c in range(rm_dim):
+                tot += (sl[c] * rs * gv[c]) * rm_dy[r * rm_dim + c] + sl[c] * rm_dr[r * rm_dim + c]
+        return tot
+    fd_dx = [(_rms_obj(rm_x[:i] + [rm_x[i] + eps_fd] + rm_x[i + 1:], rm_g) - _rms_obj(rm_x[:i] + [rm_x[i] - eps_fd] + rm_x[i + 1:], rm_g)) / (2 * eps_fd) for i in range(len(rm_x))]
+    fd_dg = [(_rms_obj(rm_x, rm_g[:i] + [rm_g[i] + eps_fd] + rm_g[i + 1:]) - _rms_obj(rm_x, rm_g[:i] + [rm_g[i] - eps_fd] + rm_g[i + 1:])) / (2 * eps_fd) for i in range(rm_dim)]
+    assert_close("rmsnorm_bwd_dx", list(dxb), fd_dx, atol=2e-4, rtol=2e-4)
+    assert_close("rmsnorm_bwd_dgamma", list(dgb), fd_dg, atol=2e-4, rtol=2e-4)
+
+    # 3. fused_chunked_vocab_ce_kl_bwd against f64 central finite differences.
+    ce_rows, ce_v, ce_tk = 2, 11, 3
+    ce_z = [rng.uniform(-2.0, 2.0) for _ in range(ce_rows * ce_v)]
+    ce_tgt = [3, 8]
+    ce_ti = [1, 3, 9, 0, 5, 8]
+    ce_tp = [0.2, 0.5, 0.3, 0.25, 0.25, 0.5]
+    a_ce, a_kl, g_sc = 0.7, 0.3, 0.5
+    zb, zp = make_f32_buf(ce_z); tb, tp = make_u32_buf(ce_tgt)
+    tib, tip = make_u32_buf(ce_ti); tpb, tpp = make_f32_buf(ce_tp)
+    dzb, dzp = make_f32_buf([0.0] * (ce_rows * ce_v)); lb, lp = make_f32_buf([0.0] * ce_rows)
+    w17fns["fused_chunked_vocab_ce_kl_bwd"](ce_rows, 1, 1, 0, zp, tp, tip, tpp, dzp, lp, ce_rows, ce_v, ce_tk, a_ce, a_kl, g_sc)
+    def _ce_kl_row(zv, r):
+        mx = max(zv)
+        lse = mx + math.log(sum(math.exp(x - mx) for x in zv))
+        ce = a_ce * (lse - zv[ce_tgt[r]])
+        kl = sum(ce_tp[r * ce_tk + m] * (math.log(ce_tp[r * ce_tk + m]) - (zv[ce_ti[r * ce_tk + m]] - lse)) for m in range(ce_tk))
+        return ce + a_kl * kl
+    exp_losses = [_ce_kl_row(ce_z[r * ce_v:(r + 1) * ce_v], r) for r in range(ce_rows)]
+    assert_close("vocab_ce_kl_loss", list(lb), exp_losses, atol=2e-4, rtol=2e-4)
+    def _ce_kl_tot(zv):
+        return g_sc * sum(_ce_kl_row(zv[r * ce_v:(r + 1) * ce_v], r) for r in range(ce_rows))
+    fd_dz = [(_ce_kl_tot(ce_z[:i] + [ce_z[i] + eps_fd] + ce_z[i + 1:]) - _ce_kl_tot(ce_z[:i] + [ce_z[i] - eps_fd] + ce_z[i + 1:])) / (2 * eps_fd) for i in range(len(ce_z))]
+    assert_close("vocab_ce_kl_dlogits", list(dzb), fd_dz, atol=2e-4, rtol=2e-4)
+
+    # 4. adamw_master_f32_repack_mxfp (repack_mode=1 MXFP8 & repack_mode=2 MXFP4 cvt_f32x4_e2m1x4).
+    aw_n = 32
+    aw_w0 = [rng.uniform(-1.8, 1.8) for _ in range(aw_n)]
+    aw_g = [rng.uniform(-0.5, 0.5) for _ in range(aw_n)]
+    aw_m0 = [rng.uniform(-0.1, 0.1) for _ in range(aw_n)]
+    aw_v0 = [rng.uniform(0.01, 0.2) for _ in range(aw_n)]
+    lr, b1, b2, bc1i, bc2i, aeps, wd, gsc = 1e-2, 0.9, 0.95, 1.0 / (1.0 - 0.9), 1.0 / (1.0 - 0.95), 1e-8, 0.1, 0.5
+    exp_w = []
+    for i in range(aw_n):
+        gi = aw_g[i] * gsc
+        mn = b1 * aw_m0[i] + (1.0 - b1) * gi
+        vn = b2 * aw_v0[i] + (1.0 - b2) * gi * gi
+        exp_w.append(aw_w0[i] * (1.0 - lr * wd) - lr * (mn * bc1i) / (math.sqrt(vn * bc2i) + aeps))
+    e2m1_lut = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0]
+    for rmode in (1, 2):
+        wb, wp = make_f32_buf(aw_w0); grb, grp = make_f32_buf(aw_g)
+        mb, mp = make_f32_buf(aw_m0); vb, vp = make_f32_buf(aw_v0)
+        cb, cp = make_u8_buf([0] * 32); sb, sp = make_u8_buf([0] * 4)
+        w17fns["adamw_master_f32_repack_mxfp"](1, 1, 1, 0, wp, grp, mp, vp, cp, sp, aw_n, lr, b1, b2, bc1i, bc2i, aeps, wd, gsc, rmode)
+        assert_close(f"adamw_master_mode{rmode}", list(wb), exp_w, atol=1e-5, rtol=1e-5)
+        sc_f = 0.0 if sb[0] == 255 else (struct.unpack("<f", struct.pack("<I", 0x00400000))[0] if sb[0] == 0 else math.ldexp(1.0, int(sb[0]) - 127))
+        if rmode == 1:
+            deq = [e4m3_u8_to_f32(cb[i]) * sc_f for i in range(aw_n)]
+            assert_close("adamw_repack_mxfp8", deq, exp_w, atol=0.15, rtol=0.15)
+        else:
+            deq4 = [e2m1_lut[(cb[i >> 1] >> (4 * (i & 1))) & 0xF] * sc_f for i in range(aw_n)]
+            assert_close("adamw_repack_mxfp4", deq4, exp_w, atol=0.45, rtol=0.35)
+
+    # 5. moe_combine_unpermute_bwd (REDG.BF16x2) + moe_expert_count_hist_256 + moe_router_bias_update_auxfree.
+    mc_toks, mc_tk, mc_h, mc_slots = 2, 2, 8, 3
+    mc_dy_b, mc_dy_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(mc_toks * mc_h)])
+    mc_xe_b, mc_xe_p = make_bf16_buf([rng.uniform(-1.0, 1.0) for _ in range(mc_slots * mc_h)])
+    mc_rs = [0, 1, 1, 0xFFFFFFFF]
+    mc_rw = [0.6, 0.4, 0.75, 0.0]
+    rs_b, rs_p = make_u32_buf(mc_rs); rw_b, rw_p = make_f32_buf(mc_rw)
+    dxe_b, dxe_p = make_bf16_buf([0.0] * (mc_slots * mc_h))
+    drw_b, drw_p = make_f32_buf([-9.0] * (mc_toks * mc_tk))
+    w17fns["moe_combine_unpermute_bwd"](mc_toks * mc_tk, 1, 1, 0, mc_dy_p, mc_xe_p, rs_p, rw_p, dxe_p, drw_p, mc_toks, mc_tk, mc_h)
+    dy_f, xe_f = read_bf16_buf(mc_dy_b), read_bf16_buf(mc_xe_b)
+    exp_drw = [0.0 if mc_rs[r] == 0xFFFFFFFF else sum(dy_f[(r // mc_tk) * mc_h + c] * xe_f[mc_rs[r] * mc_h + c] for c in range(mc_h)) for r in range(4)]
+    exp_dxe = [0.0] * (mc_slots * mc_h)
+    for r in range(4):
+        if mc_rs[r] != 0xFFFFFFFF:
+            for c in range(mc_h):
+                exp_dxe[mc_rs[r] * mc_h + c] += mc_rw[r] * dy_f[(r // mc_tk) * mc_h + c]
+    assert_close("moe_combine_droute_wt", list(drw_b), exp_drw, atol=1e-4, rtol=1e-4)
+    assert_close("moe_combine_dx_exp", read_bf16_buf(dxe_b), exp_dxe, atol=2.5e-2, rtol=2.5e-2)
+
+    rg_h_b, rg_h_p = make_u32_buf([0, 0, 0, 2, 0xFFFFFFFF, 1])
+    ec_b, ec_p = make_u32_buf([0, 0, 0, 0])
+    bi_b, bi_p = make_f32_buf([0.0, 0.0, 0.0, 0.01])
+    w17fns["moe_expert_count_hist_256"](1, 1, 1, 0, rg_h_p, ec_p, 6, 4)
+    assert list(ec_b) == [3, 1, 1, 0], list(ec_b)
+    w17fns["moe_router_bias_update_auxfree"](1, 1, 1, 0, ec_p, bi_p, 4, 4, 0.05, 0.04)
+    assert list(ec_b) == [0, 0, 0, 0]
+    assert_close("moe_router_bias_auxfree", list(bi_b), [-0.04, 0.0, 0.0, 0.04], atol=1e-6, rtol=1e-6)
+
+    # 6. flash_mla_fwd_train + flash_mla_bwd_dkv_dq (GQA heads=4, kv_heads=2, causal=1) against f64 central finite differences.
+    sq, skv, nh, nkvh, hd = 3, 3, 4, 2, 64
+    asc = 1.0 / math.sqrt(hd)
+    aq = [rng.uniform(-0.6, 0.6) for _ in range(sq * nh * hd)]
+    ak = [rng.uniform(-0.6, 0.6) for _ in range(skv * nkvh * hd)]
+    av = [rng.uniform(-0.6, 0.6) for _ in range(skv * nkvh * hd)]
+    ado = [rng.uniform(-0.5, 0.5) for _ in range(sq * nh * hd)]
+    qb, qp = make_f32_buf(aq); kb, kp = make_f32_buf(ak); vbf, vp_a = make_f32_buf(av); dob, dop = make_f32_buf(ado)
+    ob, op_a = make_f32_buf([0.0] * len(aq)); lseb, lsep = make_f32_buf([0.0] * (sq * nh))
+    dqb, dqp = make_f32_buf([0.0] * len(aq)); dkb, dkp = make_f32_buf([0.0] * len(ak)); dvb, dvp = make_f32_buf([0.0] * len(av))
+    w17fns["flash_mla_fwd_train"](sq, nh, 1, 0, qp, kp, vp_a, op_a, lsep, sq, skv, nh, nkvh, asc, 1)
+    w17fns["flash_mla_bwd_dkv_dq"](sq, nh, 1, 0, qp, kp, vp_a, op_a, lsep, dop, dqp, dkp, dvp, sq, skv, nh, nkvh, asc, 1)
+    def _attn_obj(qv, kv, vv):
+        tot = 0.0
+        for qi in range(sq):
+            for h in range(nh):
+                kvh = h // (nh // nkvh)
+                qvec = qv[(qi * nh + h) * hd:(qi * nh + h + 1) * hd]
+                scs = [sum(qvec[d] * kv[(kj * nkvh + kvh) * hd + d] for d in range(hd)) * asc for kj in range(qi + 1)]
+                mx = max(scs)
+                ex = [math.exp(s - mx) for s in scs]
+                sm = sum(ex)
+                for d in range(hd):
+                    od = sum(ex[kj] * vv[(kj * nkvh + kvh) * hd + d] for kj in range(qi + 1)) / sm
+                    tot += od * ado[(qi * nh + h) * hd + d]
+        return tot
+    for idx_chk in (0, 17, 131, len(aq) - 1):
+        fd = (_attn_obj(aq[:idx_chk] + [aq[idx_chk] + eps_fd] + aq[idx_chk + 1:], ak, av) - _attn_obj(aq[:idx_chk] + [aq[idx_chk] - eps_fd] + aq[idx_chk + 1:], ak, av)) / (2 * eps_fd)
+        assert abs(dqb[idx_chk] - fd) < 3e-4, (idx_chk, dqb[idx_chk], fd)
+    for idx_chk in (0, 33, 95, len(ak) - 1):
+        fdk = (_attn_obj(aq, ak[:idx_chk] + [ak[idx_chk] + eps_fd] + ak[idx_chk + 1:], av) - _attn_obj(aq, ak[:idx_chk] + [ak[idx_chk] - eps_fd] + ak[idx_chk + 1:], av)) / (2 * eps_fd)
+        fdv = (_attn_obj(aq, ak, av[:idx_chk] + [av[idx_chk] + eps_fd] + av[idx_chk + 1:]) - _attn_obj(aq, ak, av[:idx_chk] + [av[idx_chk] - eps_fd] + av[idx_chk + 1:])) / (2 * eps_fd)
+        assert abs(dkb[idx_chk] - fdk) < 3e-4 and abs(dvb[idx_chk] - fdv) < 3e-4, (idx_chk, dkb[idx_chk], fdk, dvb[idx_chk], fdv)
+
+    # 7. recurrent_gdn_kda_bwd against f64 central finite differences across q, k, v, g.
+    gbh, gseq, gdv = 2, 4, 3
+    gq = [rng.uniform(-0.5, 0.5) for _ in range(gbh * gseq * 32)]
+    gk = [rng.uniform(-0.5, 0.5) for _ in range(gbh * gseq * 32)]
+    gv = [rng.uniform(-0.5, 0.5) for _ in range(gbh * gseq * gdv)]
+    gg = [rng.uniform(0.3, 0.95) for _ in range(gbh * gseq)]
+    gdo = [rng.uniform(-0.5, 0.5) for _ in range(gbh * gseq * gdv)]
+    gqb, gqp = make_f32_buf(gq); gkb, gkp = make_f32_buf(gk); gvb, gvp = make_f32_buf(gv)
+    ggb, ggp = make_f32_buf(gg); gdob, gdop = make_f32_buf(gdo)
+    gsbb, gsbp = make_f32_buf([0.0] * (gbh * gdv * gseq * 32))
+    gdqb, gdqp = make_f32_buf([0.0] * len(gq)); gdkb, gdkp = make_f32_buf([0.0] * len(gk))
+    gdvb, gdvp = make_f32_buf([0.0] * len(gv)); gdgb, gdgp = make_f32_buf([0.0] * len(gg))
+    w17fns["recurrent_gdn_kda_bwd"](gbh, gdv, 1, 0, gqp, gkp, gvp, ggp, gdop, gsbp, gdqp, gdkp, gdvp, gdgp, gbh, gseq, gdv)
+    def _gdn_obj(qv, kv, vv, gv_g):
+        tot = 0.0
+        for bh in range(gbh):
+            st = [[0.0] * gdv for _ in range(32)]
+            for t in range(gseq):
+                bt = bh * gseq + t
+                gt = gv_g[bt]
+                for i in range(32):
+                    kt = kv[bt * 32 + i]
+                    qt = qv[bt * 32 + i]
+                    for j in range(gdv):
+                        st[i][j] = gt * st[i][j] + kt * vv[bt * gdv + j]
+                        tot += st[i][j] * qt * gdo[bt * gdv + j]
+        return tot
+    fd_gdg = [(_gdn_obj(gq, gk, gv, gg[:i] + [gg[i] + eps_fd] + gg[i + 1:]) - _gdn_obj(gq, gk, gv, gg[:i] + [gg[i] - eps_fd] + gg[i + 1:])) / (2 * eps_fd) for i in range(len(gg))]
+    fd_gdv = [(_gdn_obj(gq, gk, gv[:i] + [gv[i] + eps_fd] + gv[i + 1:], gg) - _gdn_obj(gq, gk, gv[:i] + [gv[i] - eps_fd] + gv[i + 1:], gg)) / (2 * eps_fd) for i in range(len(gv))]
+    assert_close("gdn_kda_dg", list(gdgb), fd_gdg, atol=2e-4, rtol=2e-4)
+    assert_close("gdn_kda_dv", list(gdvb), fd_gdv, atol=2e-4, rtol=2e-4)
+    for idx_chk in (0, 15, 77, len(gq) - 1):
+        fdq = (_gdn_obj(gq[:idx_chk] + [gq[idx_chk] + eps_fd] + gq[idx_chk + 1:], gk, gv, gg) - _gdn_obj(gq[:idx_chk] + [gq[idx_chk] - eps_fd] + gq[idx_chk + 1:], gk, gv, gg)) / (2 * eps_fd)
+        fdk = (_gdn_obj(gq, gk[:idx_chk] + [gk[idx_chk] + eps_fd] + gk[idx_chk + 1:], gv, gg) - _gdn_obj(gq, gk[:idx_chk] + [gk[idx_chk] - eps_fd] + gk[idx_chk + 1:], gv, gg)) / (2 * eps_fd)
+        assert abs(gdqb[idx_chk] - fdq) < 2e-4 and abs(gdkb[idx_chk] - fdk) < 2e-4, (idx_chk, gdqb[idx_chk], fdq, gdkb[idx_chk], fdk)
+
+    # 8. mxfp8_transpose_quant_k128 + grouped_moe_bwd_dx_mxfp8 + grouped_moe_bwd_dw_splitk (SM121 qmma_mxf8_e4m3 + split-K redg_add_f32).
+    tm_m, tm_n = 32, 32
+    tm_src = [float(((r + 1) * (c + 2)) % 11 - 5) * 0.25 for r in range(tm_m) for c in range(tm_n)]
+    tsrc_b, tsrc_p = make_f32_buf(tm_src)
+    tdc_b, tdc_p = make_u8_buf([0] * (tm_n * tm_m))
+    tds_b, tds_p = make_u8_buf([0] * tm_n)
+    w17fns["mxfp8_transpose_quant_k128"](1, 1, 1, 0, tsrc_p, tdc_p, tds_p, tm_m, tm_n, 0x12345678, 0x9ABCDEF0)
+    for c in range(tm_n):
+        sc_f = math.ldexp(1.0, int(tds_b[c]) - 127)
+        for r in range(tm_m):
+            got_v = e4m3_u8_to_f32(tdc_b[c * tm_m + r]) * sc_f
+            assert abs(got_v - tm_src[r * tm_n + c]) < 0.2, (r, c, got_v, tm_src[r * tm_n + c])
+
+    # Exact representable E4M3 values (0.5, -0.5, 1.0, 0.25) with UE8M0=127 (scale=1.0) so QMMA product is exact!
+    gm_toks, gm_n, gm_k = 16, 32, 8
+    dy_ex = [0.5 if ((m + n) % 3 == 0) else -0.25 for m in range(gm_toks) for n in range(gm_n)]
+    wt_ex = [1.0 if ((k + n) % 2 == 0) else -0.5 for k in range(gm_k) for n in range(gm_n)]
+    dyc_b, dyc_p = make_u8_buf([f32_to_e4m3_u8(v) for v in dy_ex])
+    dys_b, dys_p = make_u8_buf([127] * gm_toks)
+    wtc_b, wtc_p = make_u8_buf([f32_to_e4m3_u8(v) for v in wt_ex])
+    wts_b, wts_p = make_u8_buf([127] * gm_k)
+    goff_b, goff_p = make_u32_buf([0, gm_toks])
+    dx_o_b, dx_o_p = make_f32_buf([0.0] * (gm_toks * gm_k))
+    w17fns["grouped_moe_bwd_dx_mxfp8"](1, 1, 1, 0, dyc_p, dys_p, wtc_p, wts_p, goff_p, dx_o_p, 1, gm_n, gm_k)
+    exp_dx = [sum(dy_ex[m * gm_n + n] * wt_ex[k * gm_n + n] for n in range(gm_n)) for m in range(gm_toks) for k in range(gm_k)]
+    assert_close("grouped_moe_bwd_dx_mxfp8", list(dx_o_b), exp_dx, atol=1e-5, rtol=1e-5)
+
+    dw_n, dw_k, dw_m, spk = 16, 8, 64, 2
+    dyt_ex = [0.5 if ((n + m) % 3 == 0) else -0.25 for n in range(dw_n) for m in range(dw_m)]
+    xt_ex = [1.0 if ((k + m) % 2 == 0) else -0.5 for k in range(dw_k) for m in range(dw_m)]
+    dytc_b, dytc_p = make_u8_buf([f32_to_e4m3_u8(v) for v in dyt_ex])
+    dyts_b, dyts_p = make_u8_buf([127] * (dw_n * 2))
+    xtc_b, xtc_p = make_u8_buf([f32_to_e4m3_u8(v) for v in xt_ex])
+    xts_b, xts_p = make_u8_buf([127] * (dw_k * 2))
+    dwo_b, dwo_p = make_f32_buf([0.0] * (dw_n * dw_k))
+    w17fns["grouped_moe_bwd_dw_splitk"](1, 1, spk, 0, dytc_p, dyts_p, xtc_p, xts_p, dwo_p, 1, dw_n, dw_k, dw_m, spk)
+    exp_dw = [sum(dyt_ex[n * dw_m + m] * xt_ex[k * dw_m + m] for m in range(dw_m)) for n in range(dw_n) for k in range(dw_k)]
+    assert_close("grouped_moe_bwd_dw_splitk", list(dwo_b), exp_dw, atol=1e-5, rtol=1e-5)
+
+    # 9. Bit-identical deterministic IEEE-754 f32 collectives (non-associative order sensitivity test!).
+    p0_b, p0_p = make_f32_buf([1.0e8, 3.0, 10.0, -5.0])
+    p1_b, p1_p = make_f32_buf([-1.0e8, 4.0, 20.0, 1.0e8])
+    p2_b, p2_p = make_f32_buf([1.0, 5.0, 30.0, -1.0e8])
+    p3_b, p3_p = make_f32_buf([0.5, 6.0, 40.0, 0.25])
+    peers_blob = (ctypes.c_uint8 * 128)()
+    struct.pack_into("<4Q", peers_blob, 0, p0_p, p1_p, p2_p, p3_p)
+    ar_b, ar_p = make_f32_buf([0.0] * 4)
+    w17fns["mesh_allreduce_sum_f32"](1, 1, 1, 0, ctypes.byref(peers_blob), ar_p, 4, 4)
+    # Note: ((1e8 + -1e8) + 1.0) + 0.5 == 1.5 in f32, whereas 1e8 + (-1e8 + (1.0 + 0.5)) == 0.0 in f32!
+    assert ar_b[0] == 1.5 and ar_b[1] == 18.0 and ar_b[2] == 100.0, list(ar_b)
+    rs_out_b, rs_out_p = make_f32_buf([0.0] * 2)
+    w17fns["mesh_reduce_scatter_sum_f32"](1, 1, 1, 0, ctypes.byref(peers_blob), rs_out_p, 2, 4, 0)
+    assert list(rs_out_b) == [1.5, 18.0], list(rs_out_b)
+
+    print("  PASS wave17 #2771 mm3/e55/gc4 regressions + kLLM 0.1 skl2/train finite-difference & bit-deterministic collective CPU-exec")
+    return 19
 
 
 if __name__ == "__main__":

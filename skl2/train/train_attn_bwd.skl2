@@ -1,0 +1,123 @@
+import "train_stdlib.skl2";
+
+macro attn64_reduce_sum(val, s_red, wid, lane, out_sum) {
+    reg f32 ws = warp_sum(val);
+    if (lane == 0) { sts32(s_red, wid, ws); }
+    barrier();
+    out_sum = lds32(s_red, 0) + lds32(s_red, 1);
+    barrier();
+}
+
+macro attn64_gqa_setup(qi, h, seq_kv, heads, kv_heads, causal, d, out_kvh, out_qoff, out_kvlim) {
+    reg u32 gqa = 0; reg u32 rem0 = 0; u32_divmod(heads, kv_heads, gqa, rem0);
+    reg u32 rem1 = 0; u32_divmod(h, (gqa > 0) ? gqa : 1, out_kvh, rem1);
+    out_qoff = (qi * heads + h) * 64 + d + (rem0 & 0) + (rem1 & 0);
+    out_kvlim = (causal != 0 && qi + 1 < seq_kv) ? (qi + 1) : seq_kv;
+}
+
+@pdl @concept(train_attn) template kernel[64, REGS] flash_mla_train_tpl<IS_BWD, REGS>(
+    global f32* q_f32, global f32* k_f32, global f32* v_f32,
+    global f32* o_f32, global f32* lse_f32,
+    if (IS_BWD == 1) global f32* do_f32,
+    if (IS_BWD == 1) global f32* dq_f32,
+    if (IS_BWD == 1) global f32* dk_f32,
+    if (IS_BWD == 1) global f32* dv_f32,
+    u32 seq_q, u32 seq_kv, u32 heads, u32 kv_heads, f32 scale, u32 causal) {
+    shared f32 s_red[2];
+    acqbulk();
+    reg u32 qi = ctaid_x(); reg u32 h = ctaid_y();
+    if (qi >= seq_q || h >= heads || kv_heads == 0) { preexit(); return; }
+    reg u32 d = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg u32 kvh = 0; reg u32 q_off = 0; reg u32 kv_lim = 0;
+    attn64_gqa_setup(qi, h, seq_kv, heads, kv_heads, causal, d, kvh, q_off, kv_lim);
+    reg f32 qd = u32_as_f32(ldg32_persist(ptr_add(q_f32, q_off, 4)));
+    if constexpr (IS_BWD == 0) {
+        reg f32 m_cur = u32_as_f32(TRAIN_NEG_INF_BITS);
+        reg f32 l_cur = 0.0f; reg f32 acc = 0.0f;
+        for (reg u32 kj = 0; kj < kv_lim; kj += 1) {
+            reg u32 kv_off = (kj * kv_heads + kvh) * 64 + d;
+            reg f32 kd = u32_as_f32(ldg32_persist(ptr_add(k_f32, kv_off, 4)));
+            reg f32 vd = u32_as_f32(ldg32_persist(ptr_add(v_f32, kv_off, 4)));
+            reg f32 dot_qk = 0.0f; attn64_reduce_sum(qd * kd, s_red, wid, lane, dot_qk);
+            reg f32 sc = dot_qk * scale; reg f32 m_new = maxf(m_cur, sc);
+            reg f32 alpha = 0.0f; exp_train_f32(m_cur - m_new, alpha);
+            reg f32 p = 0.0f; exp_train_f32(sc - m_new, p);
+            l_cur = fma(l_cur, alpha, p); acc = fma(acc, alpha, p * vd); m_cur = m_new;
+        }
+        reg f32 inv_l = 0.0f; rcp_nr2_f32(maxf(l_cur, 1.0e-38f), inv_l);
+        stg32(ptr_add(o_f32, q_off, 4), f32_as_u32(acc * inv_l));
+        if (d == 0) {
+            reg f32 ln_l = 0.0f; log_train_f32(l_cur, ln_l);
+            stg32(ptr_add(lse_f32, qi * heads + h, 4), f32_as_u32(m_cur + ln_l));
+        }
+    } else {
+        reg f32 od = u32_as_f32(ldg32_persist(ptr_add(o_f32, q_off, 4)));
+        reg f32 dod = u32_as_f32(ldg32_persist(ptr_add(do_f32, q_off, 4)));
+        reg f32 lse = u32_as_f32(ldg32_persist(ptr_add(lse_f32, qi * heads + h, 4)));
+        reg f32 di = 0.0f; attn64_reduce_sum(dod * od, s_red, wid, lane, di);
+        reg f32 dq_acc = 0.0f;
+        for (reg u32 kj = 0; kj < kv_lim; kj += 1) {
+            reg u32 kv_off = (kj * kv_heads + kvh) * 64 + d;
+            reg f32 kd = u32_as_f32(ldg32_persist(ptr_add(k_f32, kv_off, 4)));
+            reg f32 vd = u32_as_f32(ldg32_persist(ptr_add(v_f32, kv_off, 4)));
+            reg f32 dot_qk = 0.0f; attn64_reduce_sum(qd * kd, s_red, wid, lane, dot_qk);
+            reg f32 p = 0.0f; exp_train_f32(dot_qk * scale - lse, p);
+            reg f32 dp = 0.0f; attn64_reduce_sum(dod * vd, s_red, wid, lane, dp);
+            reg f32 ds = p * (dp - di) * scale;
+            dq_acc = fma(ds, kd, dq_acc);
+            redg_add_f32(ptr_add(dk_f32, kv_off, 4), ds * qd);
+            redg_add_f32(ptr_add(dv_f32, kv_off, 4), p * dod);
+        }
+        stg32(ptr_add(dq_f32, q_off, 4), f32_as_u32(dq_acc));
+    }
+    preexit();
+}
+instantiate flash_mla_train_tpl<0, 64> as flash_mla_fwd_train;
+instantiate flash_mla_train_tpl<1, 80> as flash_mla_bwd_dkv_dq;
+
+macro gdn_load_kgv(k_f32, v_f32, g_f32, bt, dv_dim, i, j, out_kt, out_vt, out_gt) {
+    out_gt = u32_as_f32(ldg32_persist(ptr_add(g_f32, bt, 4)));
+    out_kt = u32_as_f32(ldg32_persist(ptr_add(k_f32, (bt << 5) + i, 4)));
+    out_vt = u32_as_f32(ldg32_persist(ptr_add(v_f32, bt * dv_dim + j, 4)));
+}
+
+@pdl @concept(train_attn) kernel[32, 64] recurrent_gdn_kda_bwd(
+    global f32* q_f32, global f32* k_f32, global f32* v_f32, global f32* g_f32,
+    global f32* do_f32, global f32* state_buf_f32,
+    global f32* dq_f32, global f32* dk_f32, global f32* dv_f32, global f32* dg_f32,
+    u32 batch_heads, u32 seq_len, u32 dv_dim) {
+    acqbulk();
+    reg u32 bh = ctaid_x(); reg u32 j = ctaid_y(); reg u32 i = lane_id();
+    if (bh >= batch_heads || j >= dv_dim || seq_len == 0) { preexit(); return; }
+    reg u64 sb_base = ptr_add(state_buf_f32, mul_wide_u32(bh * dv_dim + j, seq_len << 5), 4);
+    reg f32 s_ij = 0.0f;
+    for (reg u32 t = 0; t < seq_len; t += 1) {
+        reg f32 kt = 0.0f; reg f32 vt = 0.0f; reg f32 gt = 0.0f;
+        gdn_load_kgv(k_f32, v_f32, g_f32, bh * seq_len + t, dv_dim, i, j, kt, vt, gt);
+        s_ij = fma(gt, s_ij, kt * vt);
+        stg32(ptr_add(sb_base, (t << 5) + i, 4), f32_as_u32(s_ij));
+    }
+    reg f32 ds_ij = 0.0f;
+    for (reg u32 rev = 0; rev < seq_len; rev += 1) {
+        reg u32 t = seq_len - 1 - rev;
+        reg u32 bt = bh * seq_len + t;
+        reg f32 kt = 0.0f; reg f32 vt = 0.0f; reg f32 gt = 0.0f;
+        gdn_load_kgv(k_f32, v_f32, g_f32, bt, dv_dim, i, j, kt, vt, gt);
+        reg f32 qt = u32_as_f32(ldg32_persist(ptr_add(q_f32, (bt << 5) + i, 4)));
+        reg f32 dot_j = u32_as_f32(ldg32_persist(ptr_add(do_f32, bt * dv_dim + j, 4)));
+        reg f32 st_cur = u32_as_f32(ldg32_persist(ptr_add(sb_base, (t << 5) + i, 4)));
+        reg f32 st_prev = 0.0f;
+        if (t > 0) { st_prev = u32_as_f32(ldg32_persist(ptr_add(sb_base, ((t - 1) << 5) + i, 4))); }
+        redg_add_f32(ptr_add(dq_f32, (bt << 5) + i, 4), st_cur * dot_j);
+        ds_ij = fma(qt, dot_j, ds_ij);
+        redg_add_f32(ptr_add(dk_f32, (bt << 5) + i, 4), ds_ij * vt);
+        reg f32 dv_sum = warp_sum(ds_ij * kt);
+        reg f32 dg_sum = warp_sum(ds_ij * st_prev);
+        if (i == 0) {
+            stg32(ptr_add(dv_f32, bt * dv_dim + j, 4), f32_as_u32(dv_sum));
+            redg_add_f32(ptr_add(dg_f32, bt, 4), dg_sum);
+        }
+        ds_ij = gt * ds_ij;
+    }
+    preexit();
+}

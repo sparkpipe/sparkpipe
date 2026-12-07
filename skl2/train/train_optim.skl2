@@ -1,0 +1,61 @@
+import "train_stdlib.skl2";
+
+macro adamw_repack_mxfp8_warp(w_val, live_codes, live_scales, blk, lane) {
+    reg f32 amax = warp_max(fabsf(w_val));
+    reg u32 ue8 = pow2_ceil_e8m0_bits(amax);
+    reg f32 sc = ue8m0_to_f32(ue8);
+    reg f32 inv_s = 0.0f; rcp_nr1_f32(maxf(sc, 1.0e-38f), inv_s);
+    reg f32 q0 = w_val * inv_s;
+    reg f32 q1 = shfl_xor(q0, 1);
+    if ((lane & 1) == 0) {
+        reg u32 p16 = cvt_f32x2_e4m3x2(q0, q1);
+        stg16(ptr_add(live_codes, (blk << 4) + (lane >> 1), 2), p16);
+    }
+    if (lane == 0) { stg8(ptr_add(live_scales, blk, 1), ue8); }
+}
+
+macro adamw_repack_mxfp4_warp(w_val, live_codes, live_scales, blk, lane) {
+    reg f32 amax = warp_max(fabsf(w_val));
+    reg u32 ue8 = pow2_ceil_e8m0_bits(amax * 74.66666412353516f);
+    reg f32 sc = ue8m0_to_f32(ue8);
+    reg f32 inv_s = 0.0f; rcp_nr1_f32(maxf(sc, 1.0e-38f), inv_s);
+    reg f32 q0 = w_val * inv_s;
+    reg f32 q1 = shfl_xor(q0, 1);
+    reg f32 q2 = shfl_xor(q0, 2);
+    reg f32 q3 = shfl_xor(q0, 3);
+    if ((lane & 3) == 0) {
+        reg u32 p16 = cvt_f32x4_e2m1x4(pack_f32x4(q0, q1, q2, q3));
+        stg16(ptr_add(live_codes, (blk << 3) + (lane >> 2), 2), p16);
+    }
+    if (lane == 0) { stg8(ptr_add(live_scales, blk, 1), ue8); }
+}
+
+@pdl @concept(train_optim) kernel[256, 64] adamw_master_f32_repack_mxfp(
+    global f32* master_w, global f32* grad_f32, global f32* exp_avg, global f32* exp_avg_sq,
+    global u8* live_codes, global u8* live_scales, u32 numel, f32 lr, f32 beta1, f32 beta2,
+    f32 bc1_inv, f32 bc2_inv, f32 eps, f32 weight_decay, f32 grad_scale, u32 repack_mode) {
+    acqbulk();
+    reg u32 blk = ctaid_x() * 8 + warp_id();
+    reg u32 lane = lane_id();
+    reg u32 idx = (blk << 5) + lane;
+    reg u32 num_blks = (numel + 31) >> 5;
+    if (blk >= num_blks) { preexit(); return; }
+    reg f32 w_new = 0.0f;
+    if (idx < numel) {
+        reg f32 w = u32_as_f32(ldg32_persist(ptr_add(master_w, idx, 4)));
+        reg f32 g = u32_as_f32(ldg32_persist(ptr_add(grad_f32, idx, 4))) * grad_scale;
+        reg f32 m = u32_as_f32(ldg32_persist(ptr_add(exp_avg, idx, 4)));
+        reg f32 v = u32_as_f32(ldg32_persist(ptr_add(exp_avg_sq, idx, 4)));
+        reg f32 m_n = fma(beta1, m, (1.0f - beta1) * g);
+        reg f32 v_n = fma(beta2, v, (1.0f - beta2) * (g * g));
+        reg f32 v_hat_sqrt = 0.0f; sqrt_train_f32(v_n * bc2_inv, v_hat_sqrt);
+        reg f32 inv_den = 0.0f; rcp_nr2_f32(v_hat_sqrt + eps, inv_den);
+        w_new = fma(w, 1.0f - lr * weight_decay, -(lr * (m_n * bc1_inv) * inv_den));
+        stg32(ptr_add(master_w, idx, 4), f32_as_u32(w_new));
+        stg32(ptr_add(exp_avg, idx, 4), f32_as_u32(m_n));
+        stg32(ptr_add(exp_avg_sq, idx, 4), f32_as_u32(v_n));
+    }
+    if (repack_mode == 1) { adamw_repack_mxfp8_warp(w_new, live_codes, live_scales, blk, lane); }
+    else if (repack_mode == 2) { adamw_repack_mxfp4_warp(w_new, live_codes, live_scales, blk, lane); }
+    preexit();
+}
