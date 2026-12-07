@@ -502,20 +502,18 @@ macro ink2_gqa_tile_load(KV_H, kv_view, seq0, kv_h, t0, t_cnt, tid, s_k, s_v) {
     for (reg u32 idx = tid; idx < t_cnt * 32; idx += 96) {
         reg u32 tk = idx >> 5; reg u32 ln = idx & 31; reg u64 slot = 0; reg u32 ok = 0;
         kv_shard_slot_addr(kv_view, seq0, t0 + tk, KV_H * 512, slot, ok);
-        if (ok != 0) {
-            reg u32x2 kv = ldg64_stream(ptr_add(slot, kv_h * 32 + ln, 8));
-            reg u32x2 vv = ldg64_stream(ptr_add(slot, (KV_H + kv_h) * 32 + ln, 8));
-            sts32(s_k, (tk << 6) + (ln << 1), kv[0]); sts32(s_k, (tk << 6) + (ln << 1) + 1, kv[1]);
-            sts32(s_v, (tk << 6) + (ln << 1), vv[0]); sts32(s_v, (tk << 6) + (ln << 1) + 1, vv[1]);
-        }
+        reg u32x2 kv = pack_u32x2(0, 0); reg u32x2 vv = pack_u32x2(0, 0);
+        if (ok != 0) { kv = ldg64_stream(ptr_add(slot, kv_h * 32 + ln, 8)); vv = ldg64_stream(ptr_add(slot, (KV_H + kv_h) * 32 + ln, 8)); }
+        sts32(s_k, (tk << 6) + (ln << 1), kv[0]); sts32(s_k, (tk << 6) + (ln << 1) + 1, kv[1]);
+        sts32(s_v, (tk << 6) + (ln << 1), vv[0]); sts32(s_v, (tk << 6) + (ln << 1) + 1, vv[1]);
     }
 }
 
-macro ink2_gqa_prefill_scan(seq_of_row, ctx_len, row_pos, row0, rcnt, window, seq0, same_seq, qpos_arr, lim_arr, start_arr, min_start, max_lim) {
+macro ink2_gqa_prefill_scan(max_seq, seq_of_row, ctx_len, row_pos, row0, rcnt, window, seq0, same_seq, qpos_arr, lim_arr, start_arr, min_start, max_lim) {
     unroll (m = 0..4) {
         reg u32 r = row0 + ((m < rcnt) ? m : 0); reg u32 sq = ldg32_persist(ptr_add(seq_of_row, r, 4));
         if (m < rcnt && sq != seq0) { same_seq = 0; }
-        reg u32 lm = ldg32_persist(ptr_add(ctx_len, sq, 4)); reg u32 qp = ldg32_persist(ptr_add(row_pos, r, 4));
+        reg u32 lm = 0; if (sq < max_seq) { lm = ldg32_persist(ptr_add(ctx_len, sq, 4)); } reg u32 qp = ldg32_persist(ptr_add(row_pos, r, 4));
         if (qp == 0xFFFFFFFF) { qp = (lm > 0) ? (lm - 1) : 0; } else if (qp + 1 < lm) { lm = qp + 1; }
         reg u32 st = (window != 0 && lm > window) ? (lm - window) : 0;
         qpos_arr[m] = qp; lim_arr[m] = lm; start_arr[m] = st;
@@ -546,7 +544,7 @@ macro ink2_gqa_prefill_tile_step(s_k, s_v, t0, t_cnt, rcnt, start_arr, lim_arr, 
     reg u32 rcnt = (rows - row0 < 4) ? (rows - row0) : 4; reg u32 head = kv_h * 3 + wid;
     reg u32 seq0 = ldg32_persist(ptr_add(seq_of_row, row0, 4)); reg u32 same_seq = 1;
     reg u32 qpos_arr[4]; reg u32 lim_arr[4]; reg u32 start_arr[4]; reg u32 min_start = 0xFFFFFFFF; reg u32 max_lim = 0;
-    ink2_gqa_prefill_scan(seq_of_row, ctx_len, row_pos, row0, rcnt, window, seq0, same_seq, qpos_arr, lim_arr, start_arr, min_start, max_lim);
+    ink2_gqa_prefill_scan(param_u32(kv_view, 20), seq_of_row, ctx_len, row_pos, row0, rcnt, window, seq0, same_seq, qpos_arr, lim_arr, start_arr, min_start, max_lim);
     if (same_seq == 0) {
         for (reg u32 m = 0; m < rcnt; m += 1) {
             ink2_gqa_row_single(0, KV_H, kv_view, query_bf16, rel_bf16, rel_proj_t_f32, sink_bf16, gate_bf16, seq_of_row, ctx_len, row_pos, row_pos, row_pos, out_bf16, row0 + m, kv_h, head, window, rel_extent, qk_scale, lane);

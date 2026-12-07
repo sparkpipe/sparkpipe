@@ -32,7 +32,7 @@ static const SparkStageServingModel KeyeVlTp16StageServing =
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
 	.tree_slot_grain = SPARK_KEYE_VL_TP16_STAGE_TP_DEGREE,
 	.cache_block_token_count = SPARK_KEYE_VL_MODEL_PAGE_SLOTS,
-	.cache_checkpoint_token_count = 0u,
+	.cache_checkpoint_token_count = 16384u,
 	.kv_layout = KeyeVlTp16ServingKvLayout,
 	.collective_sequences = SparkStageCollectiveDoubleRows,
 };

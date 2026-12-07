@@ -190,11 +190,12 @@ instantiate index_dense_expand_tpl<1> as g5n_pool_expand_256;
     } else {
         reg u32 limit = dim_or_pools;
         if (dense_limit != 0 && has_seq_ctx != 0) {
-            reg u32 ctx = ldg32_persist(ptr_add(context_length, ldg32_persist(ptr_add(sequence_of_row, row, 4)), 4));
+            reg u32 seq = ldg32_persist(ptr_add(sequence_of_row, row, 4)); if (seq == 0xFFFFFFFF) { preexit(); return; }
+            reg u32 ctx = ldg32_persist(ptr_add(context_length, seq, 4));
             if (has_row_pos != 0) { reg u32 rp = ldg32_persist(ptr_add(row_positions, row, 4)) + 1; if (rp < ctx) { ctx = rp; } }
             if (ctx <= dense_limit) { preexit(); return; } if ((ctx >> 2) < limit) { limit = ctx >> 2; } }
-        reg u64 drow = ptr_add(src1_or_dst, row, dim_or_pools << 2); reg u32 rlb = (row * local_stride) << 2;
-        for (reg u32 pool = tid; pool < limit; pool += BLOCK) { reg u32 owner = 0; reg u32 loc = pool; if (degree > 1) { u32_divmod(pool, degree, loc, owner); } stg32(ptr_add(drow, pool, 4), ldg32_persist(ptr_add(ptr_add(src0, owner, peer_stride_bytes), rlb + (loc << 2), 1))); } }
+        reg u64 drow = ptr_add(src1_or_dst, row, dim_or_pools << 2); reg u64 srow = ptr_add(src0, mul_wide_u32(row, local_stride), 4);
+        for (reg u32 pool = tid; pool < limit; pool += BLOCK) { reg u32 owner = 0; reg u32 loc = pool; if (degree > 1) { u32_divmod(pool, degree, loc, owner); } stg32(ptr_add(drow, pool, 4), ldg32_persist(ptr_add(ptr_add(srow, owner, peer_stride_bytes), loc, 4))); } }
     preexit(); }
 instantiate index_pool_pack_tpl<0> as g5n_pool_permute_256;
 instantiate index_pool_pack_tpl<1> as g5n_index_pack_256;
@@ -751,7 +752,7 @@ macro glm52_gather_plan_report_err(err_buf, r, sr, pr, prev_p, out_bad) { out_ba
     acqbulk(); for (reg u32 r = ctaid_x() * BLOCK + tid_x(); r < padded; r += grid_x() * BLOCK) { reg u32 sr = (r < rows) ? r : (rows - 1); stg32(ptr_add(padded_pos, r, 4), ldg32_persist(ptr_add(positions, sr, 4))); stg32(ptr_add(padded_slots, r, 4), ldg32_persist(ptr_add(slots, sr, 4))); } preexit(); }
 @pdl @concept(stage_mem) kernel[BLOCK, 40] glm52_index_pack_direct_256(u32 degree, u32 rank, u32 grain, global f32* scores, u32 score_stride, u32 rows, global u64* candidates) {
     acqbulk(); reg u32 row = ctaid_y();
-    if (row < rows) { reg u32 base = row * score_stride; for (reg u32 loc = ctaid_x() * BLOCK + tid_x(); loc < score_stride; loc += grid_x() * BLOCK) { reg u32 sb = ldg32_stream(ptr_add(scores, base + loc, 4)); reg u32 pos = 0xFFFFFFFF; if (u32_as_f32(sb) > u32_as_f32(0xFF800000)) { kv_shard_local_pos(degree, rank, grain, loc, pos); } stg64(ptr_add(candidates, base + loc, 8), pack_u32x2(sb, pos)); } } preexit(); }
+    if (row < rows) { reg u64 base = mul_wide_u32(row, score_stride); for (reg u32 loc = ctaid_x() * BLOCK + tid_x(); loc < score_stride; loc += grid_x() * BLOCK) { reg u32 sb = ldg32_stream(ptr_add(scores, base + loc, 4)); reg u32 pos = 0xFFFFFFFF; if (u32_as_f32(sb) > u32_as_f32(0xFF800000)) { kv_shard_local_pos(degree, rank, grain, loc, pos); } stg64(ptr_add(candidates, base + loc, 8), pack_u32x2(sb, pos)); } } preexit(); }
 @pdl @concept(elementwise) template kernel[BLOCK, 32] ling_elem_bf16x8_tpl<IS_GATE>(global u32* dst_bf16, global u32* src_bf16, u32 count_or_dim) {
     acqbulk(); reg u32 vecs = (IS_GATE == 1) ? (count_or_dim >> 3) : count_or_dim; reg u32 base = ((IS_GATE == 1) ? ctaid_x() : ctaid_y()) * vecs;
     reg u32 c0 = (IS_GATE == 1) ? tid_x() : (ctaid_x() * BLOCK + tid_x()); reg u32 step = (IS_GATE == 1) ? BLOCK : (grid_x() * BLOCK);

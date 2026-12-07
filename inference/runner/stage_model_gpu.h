@@ -232,7 +232,7 @@ static inline bool CudaStageScanPrefillRunsC(const SparkStageRunnerStep *step, u
 {
 	const uint32_t rows = step->rows;
 	if ( step->sequences == 0u || step->sequences > max_seqs ) return false;
-	if ( step->sequences == 1u )
+	if ( step->sequences == 1u && (!step->host_positions || !step->host_sequence_of_row) )
 	{
 		if ( step->gather_context < rows ) return false;
 		on_run(ctx, 0u, 0u, 0u, rows, step->gather_context - rows);
