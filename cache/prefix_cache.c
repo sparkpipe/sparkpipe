@@ -1744,14 +1744,12 @@ uint32_t SparkPrefixCacheResumeTokenCount(SparkPrefixCache *cache, const uint32_
     return resume;
 }
 
-SparkStatus SparkPrefixCacheExportCommitted(const SparkPrefixCache *cache,
-    SparkPrefixCacheCommittedRecord *records, uint32_t record_capacity, uint32_t *record_count_out)
+SparkStatus SparkPrefixCacheExportCommitted(const SparkPrefixCache *cache, SparkPrefixCacheCommittedRecord *records, uint32_t record_capacity, uint32_t *record_count_out)
 {
-    uint32_t entry_index,entry_limit;
-    uint32_t count = 0u;
-
-    if (cache == 0 || record_count_out == 0 || (record_capacity != 0u && records == 0))
-        SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
+    uint32_t entry_index, entry_limit, count = 0u;
+    SparkStatus status = SparkPrefixCacheValidate(cache);
+    if (status != SPARK_STATUS_OK) { return status; }
+    if (record_count_out == 0 || (record_capacity != 0u && records == 0)) { SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
     *record_count_out = 0u;
     entry_limit = SparkPrefixCacheEntryScanLimit(cache);
     for (entry_index = 0u; entry_index < entry_limit; ++entry_index) {

@@ -666,6 +666,7 @@ def main():
     checked += _test_wave10_ernie55_glm52_gc4_hy4_64bit_and_sentinels()
     checked += _test_wave11_hyperconn_gt4gib_and_mma_store()
     checked += _test_wave12_2740_2742_2746_and_cmetric_kernels()
+    checked += _test_wave13_2749_and_cmetric_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -1872,6 +1873,164 @@ def _test_wave12_2740_2742_2746_and_cmetric_kernels():
 
     print("  PASS wave12 #2740/#2742/#2746 >4GiB offsets, sentinels, unmapped-page GQA decode, async-depbar GQA tiled, and recurrent chunk CPU-exec")
     return 10
+
+
+def _test_wave13_2749_and_cmetric_kernels():
+    import mmap
+    _, w13fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mma_gemm.skl2", [
+            "hy4_multi_linear_fp8_16x64",
+            "std_gemm_grp_fp8_32x128",
+            "std_gemm_mma_bf16_128",
+        ]),
+        ("skl2/kernels/moe_mma.skl2", ["hy4_moe_mma_w1w3_fp8_m16"]),
+        ("skl2/kernels/attention.skl2", [
+            "sh_attn_latent_prefill_q16_dense",
+            "sh_attn_latent_prefill_q16_sparse",
+            "sh_gqa_shard_tiled_128_128_d",
+        ]),
+    ])
+
+    # 1. #2749 Item 3: OCP FP8 E4M3 0x7F (+NaN) & 0xFF (-NaN) propagation in moe_fp8_decode_pair_gen.
+    k_fp8, n_fp8 = 128, 8
+    w_bytes = [0x38] * (n_fp8 * k_fp8)
+    w_bytes[0 * k_fp8 + 0] = 0x7F
+    w_bytes[1 * k_fp8 + 3] = 0xFF
+    wb_fp8, wp_fp8 = make_u8_buf(w_bytes)
+    sb_fp8, sp_fp8 = make_f32_buf([1.0] * n_fp8)
+    ab_fp8, ap_fp8 = make_bf16_buf([1.0] * (2 * k_fp8))
+    ob_mlin, op_mlin = make_bf16_buf([-33.0] * (2 * n_fp8))
+    args_mlin = (ctypes.c_ubyte * 136)()
+    struct.pack_into("<QQQQ", args_mlin, 0, wp_fp8, 0, 0, 0)
+    struct.pack_into("<QQQQ", args_mlin, 32, sp_fp8, 0, 0, 0)
+    struct.pack_into("<QQQQ", args_mlin, 64, op_mlin, 0, 0, 0)
+    struct.pack_into("<IIII", args_mlin, 96, n_fp8, 0, 0, 0)
+    struct.pack_into("<IIIIII", args_mlin, 112, 0, 1, 1, 1, 1, 1)
+    w13fns["hy4_multi_linear_fp8_16x64"](1, 1, 1, 36864, ctypes.byref(args_mlin), ap_fp8, 2, k_fp8)
+    mlin_out = read_bf16_buf(ob_mlin)
+    assert math.isnan(mlin_out[0]) and math.isnan(mlin_out[1]), f"FP8 E4M3 NaN failed to propagate in hy4_multi_linear_fp8_16x64: {mlin_out[:4]}"
+    assert mlin_out[2:n_fp8] == [128.0] * (n_fp8 - 2) and mlin_out[n_fp8 + 2:2 * n_fp8] == [128.0] * (n_fp8 - 2)
+
+    gro01_b, gro01_p = make_u32_buf([0, 2])
+    ob_grp, op_grp = make_bf16_buf([-44.0] * (2 * n_fp8))
+    w13fns["std_gemm_grp_fp8_32x128"](1, 1, 1, 73728, wp_fp8, ap_fp8, op_grp, sp_fp8, gro01_p, 0, (n_fp8 * k_fp8) >> 4, n_fp8, 1, 1, k_fp8, n_fp8)
+    grp_out = read_bf16_buf(ob_grp)
+    assert math.isnan(grp_out[0]) and math.isnan(grp_out[1]) and grp_out[2:n_fp8] == [128.0] * (n_fp8 - 2)
+
+    # 2. #2749 Item 4: >8 GiB (>2^32 elements) 64-bit row*dim activation offset in std_gemm_grp_fp8_32x128 & hy4_moe_mma_w1w3_fp8_m16.
+    mflags = mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS | getattr(mmap, "MAP_NORESERVE", 0)
+    r_huge = (1 << 25) + 3
+    assert ((r_huge * k_fp8) & 0xFFFFFFFF) == 3 * k_fp8
+    off_wrap_b = 3 * k_fp8 * 2
+    off_huge_b = r_huge * k_fp8 * 2
+    assert off_huge_b > (1 << 33)
+    mm_act = mmap.mmap(-1, off_huge_b + 32768, flags=mflags)
+    try:
+        act_huge_p = ctypes.addressof(ctypes.c_char.from_buffer(mm_act))
+        mm_act[off_wrap_b:off_wrap_b + k_fp8 * 2] = struct.pack(f"<{k_fp8}H", *([f32_to_bf16_u16(-777.0)] * k_fp8))
+        mm_act[off_huge_b:off_huge_b + k_fp8 * 2] = struct.pack(f"<{k_fp8}H", *([f32_to_bf16_u16(0.5)] * k_fp8))
+        w_clean_b, w_clean_p = make_u8_buf([0x38] * (64 * k_fp8))
+        s_clean_b, s_clean_p = make_f32_buf([1.0] * 64)
+        smap_b, smap_p = make_u32_buf([r_huge])
+        gro1_b, gro1_p = make_u32_buf([0, 1])
+        og_huge_b, og_huge_p = make_bf16_buf([0.0] * 8)
+        w13fns["std_gemm_grp_fp8_32x128"](1, 1, 1, 73728, w_clean_p, act_huge_p, og_huge_p, s_clean_p, gro1_p, smap_p, (8 * k_fp8) >> 4, 8, 1, 1, k_fp8, 8)
+        assert read_bf16_buf(og_huge_b) == [64.0] * 8, f"std_gemm_grp_fp8_32x128 wrapped 32-bit sr*in_dim: {read_bf16_buf(og_huge_b)}"
+
+        pwt_b, pwt_p = make_f32_buf([1.0])
+        omoe_b, omoe_p = make_bf16_buf([0.0] * 64)
+        w13fns["hy4_moe_mma_w1w3_fp8_m16"](1, 1, 1, 41216, w_clean_p, s_clean_p, w_clean_p, s_clean_p, act_huge_p, pwt_p, smap_p, gro1_p, omoe_p, 1, k_fp8, 64, 1000.0)
+        exp_moe = (64.0 / (1.0 + math.exp(-64.0))) * 64.0
+        assert_close("hy4_moe_mma_w1w3_fp8_m16_gt8gib_act", read_bf16_buf(omoe_b)[:8], [exp_moe] * 8, atol=16.0, rtol=1e-2)
+    finally:
+        mm_act.close()
+
+    # 3. sh_attn_latent_prefill_q16_dense & sh_attn_latent_prefill_q16_sparse across ntiles=3 (68 keys, depbar_le(1) KV ping-pong).
+    n_keys = 68
+    kv_vals = []
+    for pos in range(n_keys):
+        v = 1.0 if pos < 32 else (3.0 if pos < 64 else 7.0)
+        kv_vals.extend([v] * 512 + [0.0] * 64)
+    kv_q16_b, kv_q16_p = make_bf16_buf(kv_vals)
+    pt0_b, pt0_p = make_u32_buf([0])
+    err_b, err_p = make_u32_buf([0] * 16)
+    kv_blob56 = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIQIII", kv_blob56, 0, kv_q16_p, pt0_p, 1, 1, 1, 0, err_p, 1, 0, 1)
+    qlat_b, qlat_p = make_bf16_buf([0.125] * (4 * 4 * 512))
+    qrop_b, qrop_p = make_bf16_buf([0.0] * (4 * 4 * 64))
+    seq4_b, seq4_p = make_u32_buf([0, 0, 0, 0])
+    rpos4_b, rpos4_p = make_u32_buf([64, 65, 66, 67])
+    odense_b, odense_p = make_bf16_buf([0.0] * (4 * 4 * 512))
+    w13fns["sh_attn_latent_prefill_q16_dense"](1, 1, 1, 80000, qlat_p, qrop_p, ctypes.byref(kv_blob56), seq4_p, rpos4_p, 0.0, odense_p, 4, 0, 0, 0, 0, 0, 128, 128 * 1152, 1152)
+    odense_f = read_bf16_buf(odense_b)
+    for r in range(4):
+        exp_r = (32.0 * 1.0 + 32.0 * 3.0 + (1 + r) * 7.0) / (65 + r)
+        assert_close(f"sh_attn_latent_prefill_q16_dense_r{r}", odense_f[r * 2048:(r + 1) * 2048:64], [exp_r] * 32, atol=2e-2, rtol=2e-2)
+
+    upos_b, upos_p = make_u32_buf(list(range(66)))
+    umsk_b, umsk_p = make_u8_buf([0x0F] * 32 + [0x05] * 32 + [0x0F] * 2)
+    ucnt_b, ucnt_p = make_u32_buf([66])
+    osparse_b, osparse_p = make_bf16_buf([0.0] * (4 * 4 * 512))
+    w13fns["sh_attn_latent_prefill_q16_sparse"](1, 1, 1, 80000, qlat_p, qrop_p, ctypes.byref(kv_blob56), seq4_p, rpos4_p, 0.0, osparse_p, 4, 0, upos_p, umsk_p, ucnt_p, 66, 128, 128 * 1152, 1152)
+    osparse_f = read_bf16_buf(osparse_b)
+    exp_sp = [135.0 / 65.0, 46.0 / 34.0, 142.0 / 66.0, 46.0 / 34.0]
+    for r in range(4):
+        assert_close(f"sh_attn_latent_prefill_q16_sparse_r{r}", osparse_f[r * 2048:(r + 1) * 2048:64], [exp_sp[r]] * 32, atol=2e-2, rtol=2e-2)
+
+    # 4. sh_gqa_shard_tiled_128_128_d (168 regs, s_cfg[7] + act_m staging) with fork_positions + slot_offsets branch span.
+    sh_pool_fk, sh_pool_fk_p = make_bf16_buf(([0.0] * 128 + [2.0] * 128) * 16 + ([0.0] * 128 + [10.0] * 128) * 16)
+    kv_blob112_fk = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", kv_blob112_fk, 0, sh_pool_fk_p, pt0_p, 1, 1, 1, 0, err_p, 1, 0, 1)
+    q128_b, q128_p = make_bf16_buf([0.25] * (2 * 128))
+    seq1_b, seq1_p = make_u32_buf([0])
+    ctx8_b, ctx8_p = make_u32_buf([8])
+    fk4_b, fk4_p = make_u32_buf([4])
+    so12_b, so12_p = make_u32_buf([12])
+    send_fk_b, send_fk_p = make_f32_buf([0.0] * 264)
+    w13fns["sh_gqa_shard_tiled_128_128_d"](1, 1, 1, 32768, ctypes.byref(kv_blob112_fk), q128_p, 2, 1, seq1_p, ctx8_p, 0, 0.125, send_fk_p, 264, 1, 0, 0, 0, 0, fk4_p, so12_p, 32, 32 * 512, 512)
+    sfk = list(send_fk_b)
+    assert_close("sh_gqa_128_128_d_s_cfg_fork_rsum", [sfk[257], sfk[259]], [8.0, 8.0], atol=1e-3, rtol=1e-3)
+    assert_close("sh_gqa_128_128_d_s_cfg_fork_vals", [x / 8.0 for x in sfk[:256]], [6.0] * 256, atol=2e-2, rtol=2e-2)
+
+    # 5. u32_divmod straight-line SEL ternary edge cases & std_gemm_mma_bf16_128 unaligned <8 tail + fast/slow store.
+    for m_t, n_t, k_t in ((3, 5, 67), (3, 8, 67)):
+        a_tail, a_tail_p = make_bf16_buf([0.5] * (m_t * k_t))
+        w_tail, w_tail_p = make_bf16_buf([2.0] * (n_t * k_t))
+        o_tail, o_tail_p = make_bf16_buf([-99.0] * (m_t * n_t + 3))
+        w13fns["std_gemm_mma_bf16_128"](1, 1, 1, 0, w_tail_p, a_tail_p, o_tail_p, 0, 0, 0, 0, 0, 0, 0, (n_t * k_t + 7) >> 3, 0, 0, 0, 0, m_t, 0, k_t, n_t, n_t, 0)
+        ot_f = read_bf16_buf(o_tail)
+        assert ot_f[:m_t * n_t] == [float(k_t)] * (m_t * n_t) and ot_f[m_t * n_t:] == read_bf16_buf(make_bf16_buf([-99.0] * 3)[0])
+
+    with __import__("tempfile").TemporaryDirectory() as td:
+        kp = pathlib.Path(td) / "wave13_divmod.skl2"
+        kp.write_text(
+            'import "stdlib/math.skl2";\n'
+            "kernel[32, 32] k_divmod_edges(global u32* nums, global u32* dens, global u32* qs, global u32* rs, u32 cnt) {\n"
+            "    reg u32 t = tid_x();\n"
+            "    if (t < cnt) {\n"
+            "        reg u32 q = 0; reg u32 r = 0;\n"
+            "        u32_divmod(ldg32_persist(ptr_add(nums, t, 4)), ldg32_persist(ptr_add(dens, t, 4)), q, r);\n"
+            "        stg32(ptr_add(qs, t, 4), q); stg32(ptr_add(rs, t, 4), r);\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        rel = __import__("os").path.relpath(str(kp), str(ROOT))
+        _, dfns, _ = skl2_ast_c99.compile_and_load([(rel, ["k_divmod_edges"])])
+        pairs = [
+            (0, 1), (0, 24), (23, 24), (24, 24), (25, 24), (1535, 24),
+            (0x80000000, 3), (0xFFFFFFFF, 3), (0xFFFFFFFF, 1),
+            (0xFFFFFFFF, 0x80000000), (0xFFFFFFFF, 0xFFFFFFFF), (0xFFFFFFFE, 0x7FFFFFFF),
+        ]
+        nb, np_ = make_u32_buf([p[0] for p in pairs])
+        db, dp_ = make_u32_buf([p[1] for p in pairs])
+        qb, qp_ = make_u32_buf([0] * len(pairs))
+        rb, rp_ = make_u32_buf([0] * len(pairs))
+        dfns["k_divmod_edges"](1, 1, 1, 0, np_, dp_, qp_, rp_, len(pairs))
+        assert list(qb) == [a // b for a, b in pairs] and list(rb) == [a % b for a, b in pairs]
+
+    print("  PASS wave13 #2749 FP8 NaN & >8GiB 64-bit offsets, sh_attn_latent_prefill_q16 depbar_le(1) ping-pong, sh_gqa s_cfg, and u32_divmod/mma tails CPU-exec")
+    return 8
 
 
 if __name__ == "__main__":
