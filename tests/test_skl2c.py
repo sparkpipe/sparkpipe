@@ -934,10 +934,10 @@ def test_skl2c_1_1_hardening():
     }
     """
     shf_secs, _ = compile_src(shf_src)
-    shf_insns = [(lo & 0xFFFF, hi & 0x0003FF00) for lo, hi in shf_secs[0][1] if (lo & 0xFFF) in (0x819, 0x219) and (hi & 0x00010000)]
-    assert shf_insns.count((0x7819, 0x00011400)) >= 1, f"missing imm SHF.R.S32.HI: {shf_insns}"
+    shf_insns = [(lo & 0xFFFF, hi & 0x0003FF00) for lo, hi in shf_secs[0][1] if (lo & 0xFFF) in (0x819, 0x219, 0x899) and (hi & 0x00010000)]
+    assert any(op in (0x7819, 0x7899) and fl == 0x00011400 for op, fl in shf_insns), f"missing imm SHF/USHF.R.S32.HI: {shf_insns}"
     assert shf_insns.count((0x7219, 0x00011400)) >= 1, f"missing reg SHF.R.S32.HI: {shf_insns}"
-    assert shf_insns.count((0x7819, 0x00011600)) >= 1, f"missing imm SHF.R.U32.HI: {shf_insns}"
+    assert any(op in (0x7819, 0x7899) and fl == 0x00011600 for op, fl in shf_insns), f"missing imm SHF/USHF.R.U32.HI: {shf_insns}"
     assert shf_insns.count((0x7219, 0x00011600)) >= 1, f"missing reg SHF.R.U32.HI: {shf_insns}"
 
     # 5. E_MACRO_MULTI_EVAL rejects passing memory load into multi-use macro param
@@ -1526,7 +1526,7 @@ kernel[32, 32] i32_ptr(global u32* o, i32 d) {
 }
 """
     secs, _ = compile_src(i32_src)
-    assert any((lo & 0xFFFF) == 0x7819 and (hi & 0x0001FF00) == 0x00011400 and ((lo >> 32) & 0xFF) == 31 for lo, hi in secs[0][1]), "i32 ptr_add must sign-extend via SHF.R.S32.HI 31"
+    assert any((lo & 0xFFFF) in (0x7819, 0x7899) and (hi & 0x0001FF00) == 0x00011400 and ((lo >> 32) & 0xFF) == 31 for lo, hi in secs[0][1]), "i32 ptr_add must sign-extend via SHF/USHF.R.S32.HI 31"
 
     meta_src = """
 const A = (0 && (1 / 0));
@@ -1728,9 +1728,9 @@ kernel[32, 32] fuse3(global u32* o, u32 a, u32 b, u32 c) {
 """
     secs, _ = compile_src(fuse_src)
     insns = secs[0][1]
-    iadd3s = [(lo, hi) for lo, hi in insns if (lo & 0xFFF) == 0x210]
-    imads = [(lo, hi) for lo, hi in insns if (lo & 0xFFFF) == 0x7224]
-    lop3s = [(lo, hi) for lo, hi in insns if (lo & 0xFFFF) == 0x7212]
+    iadd3s = [(lo, hi) for lo, hi in insns if (lo & 0xFFF) in (0x210, 0x290)]
+    imads = [(lo, hi) for lo, hi in insns if (lo & 0xFFFF) in (0x7224, 0x72A4)]
+    lop3s = [(lo, hi) for lo, hi in insns if (lo & 0xFFFF) in (0x7212, 0x7292)]
     assert len(iadd3s) == 1 and (iadd3s[0][1] & 0xFF) != 0xFF, iadd3s
     assert len(imads) == 1 and (imads[0][1] & 0xFF) != 0xFF, imads
     assert len(lop3s) == 1 and (lop3s[0][1] & 0xFF) != 0xFF and ((lop3s[0][1] >> 8) & 0xFF) == 0xF8, lop3s
@@ -1816,8 +1816,8 @@ kernel[32, 32] bf16_round_shf(global u32* o, f32 x, u32 u) {
     insns = secs[0][1]
     f2fps = [lo for lo, _ in insns if (lo & 0xFFFF) == 0x723E]
     assert len(f2fps) == 1 and ((f2fps[0] >> 32) & 0xFF) == 0xFF, f2fps
-    assert sum(1 for lo, _ in insns if (lo & 0xFFFF) == 0x7819) == 1
-    assert not any((lo & 0xFFFF) == 0x7812 and ((lo >> 32) & 0xFFFFFFFF) == 0xFFFF for lo, _ in insns)
+    assert sum(1 for lo, _ in insns if (lo & 0xFFFF) in (0x7819, 0x7899)) == 1
+    assert not any((lo & 0xFFFF) in (0x7812, 0x7892) and ((lo >> 32) & 0xFFFFFFFF) == 0xFFFF for lo, _ in insns)
 
     r2_pdl_cval = """@pdl
 kernel[32, 32] pdl_early_cval(global u32* o, u32 idx, u32 n) {
@@ -3142,8 +3142,8 @@ kernel[64, 32] k_c7_dom_ldc64_and_jmp(blob[32, 8] desc, u32 n, u32 mode) {
     assert abs(got_f - exp_f) < 1e-5, (got_f, exp_f)
 
     ins_d = by_nm[".text.k_c7_dom_ldc64_and_jmp"]
-    ldc64_offs = [((lo >> 40) & 0xFFFF) * 4 for lo, hi in ins_d if (lo & 0xFFF) == 0xB82 and ((hi >> 8) & 0xF) == 10]
-    assert ldc64_offs.count(0x388) == 1, f"loop-invariant param_u64(desc, 8) must hoist to 1 LDC.64, got {ldc64_offs}"
+    ldc64_offs = [((((lo >> 39) & 0x3FFF) * 4) if (lo & 0xFFFF) == 0x77AC else (((lo >> 40) & 0xFFFF) * 4)) for lo, hi in ins_d if (lo & 0xFFFF) in (0x7B82, 0x77AC) and ((hi >> 8) & 0xF) == 10]
+    assert ldc64_offs.count(0x388) == 1, f"loop-invariant param_u64(desc, 8) must hoist to 1 LDC/LDCU.64, got {ldc64_offs}"
     assert not any((lo & 0xFFFF) == 0x7812 and ((lo >> 32) & 0xFFFFFFFF) == 63 for lo, _ in ins_d), (
         "entry-dominator kz for tid_x in block=64 must eliminate (tid & 63) inside loop"
     )
@@ -3221,12 +3221,12 @@ kernel[32, 32] k_c8_kz_wide_and_smem(global u32* out, global u32* tab, u32 wrap_
     assert len(funnel_shfs) >= 4, f"expected >=4 hardware funnel SHF.L.U32.HI (ra!=RZ, rc!=RZ) ops, got {len(funnel_shfs)}"
     iadd3_i_dup = [
         (lo, hi) for lo, hi in ins_u
-        if (lo & 0xFFF) == 0x810 and ((lo >> 24) & 0xFF) == (hi & 0xFF) and ((lo >> 32) & 0xFFFFFFFF) == 7
+        if (lo & 0xFFF) in (0x810, 0x890) and ((lo >> 24) & 0xFF) == (hi & 0xFF) and ((lo >> 32) & 0xFFFFFFFF) == 7
     ]
     assert len(iadd3_i_dup) == 1, "(x << 1) + 7 must fuse into single IADD3_I(x, 7, x)"
     iadd3_r_sub = [
         (lo, hi) for lo, hi in ins_u
-        if (lo & 0xFFF) == 0x210 and ((lo >> 32) & 0xFF) == (hi & 0xFF) and ((hi >> 8) & 1) == 1
+        if (lo & 0xFFF) in (0x210, 0x290) and ((lo >> 32) & 0xFF) == (hi & 0xFF) and ((hi >> 8) & 1) == 1
     ]
     assert len(iadd3_r_sub) == 1, "(y << 1) - x must fuse into single IADD3_R(-x + y + y)"
     assert any(((hi >> 58) & 0x7) != 0 and (lo & 0xFFF) in (0x810, 0x210, 0x812, 0x824, 0x224, 0x819) for lo, hi in ins_u), (
@@ -5933,7 +5933,7 @@ def test_wave4_sass_peepholes_and_issue_regressions():
         "}\n"
     )
     smem_ins = sec_smem[0][1]
-    assert all((lo & 0xFFF) != 0x7AC for lo, _ in smem_ins), "dead LDCU UR4 should be eliminated in pure-SMEM kernel"
+    assert not any((lo & 0xFFF) == 0x7AC and ((lo >> 16) & 0xFF) == 4 for lo, _ in smem_ins), "dead LDCU UR4 should be eliminated in pure-SMEM kernel"
     assert any((lo & 0xFFF) == 0x810 and ((lo >> 32) & 0xFFFFFFFF) == 1 for lo, _ in smem_ins), "expected (tid << 1) | 1 -> IADD3 tid, 1, tid"
 
     sec_cas, _ = compile_src(
@@ -6537,8 +6537,8 @@ def test_wave7_sass_fsetp_dom_lanes_weightd_and_pack_window_regressions():
         "}\n"
     )
     int_ins = sec_int[0][1]
-    assert sum(1 for lo, _ in int_ins if (lo & 0xFFF) == 0x210) <= 1, int_ins
-    assert any((lo & 0xFFFF) == 0x7824 and ((lo >> 32) & 0xFFFFFFFF) == 5 for lo, _ in int_ins), int_ins
+    assert sum(1 for lo, _ in int_ins if (lo & 0xFFF) in (0x210, 0x290)) <= 1, int_ins
+    assert any((lo & 0xFFFF) in (0x7824, 0x78A4) and ((lo >> 32) & 0xFFFFFFFF) == 5 for lo, _ in int_ins), int_ins
 
     sec_dom, _ = compile_src(
         "kernel[64, 32] dom_cse_last_use_if_arm(global u32* buf, u32 n) {\n"
@@ -8995,7 +8995,366 @@ kernel[32, 64] k_w18_hmma_kz(global u32* dst, u32 flag, u32 a0, u32 b0) {
     assert len(secs_qm[0][1]) > 0
 
 
+def test_wave19_udp16_pred_sched_and_2656_2665_2679_regressions():
+    # 1. regs >= 16 (< 40) UDP LDCU + S2UR + uniform ALU lowering while preserving <56-reg non-ptr u64 scalar LDC narrowing.
+    secs_u16, _ = compile_src("""
+kernel[32, 32] k_w19_udp16(global u32* dst, global u32* src, blob[16, 4] cfg, u32 scale, u32 bias, u64 raw_count) {
+    reg u32 tid = tid_x();
+    reg u32 u_comb = scale * 7 + bias + param_u32(cfg, 4) + ctaid_x() * 3 + grid_x() * 5;
+    reg u32 v = ldg32_stream(ptr_add(src, tid, 4));
+    stg32(ptr_add(dst, tid, 4), v + u_comb + u64_lo(raw_count));
+}
+""")
+    ins_u16 = secs_u16[0][1]
+    op16_u16 = {lo & 0xFFFF for lo, _ in ins_u16}
+    op12_u16 = {lo & 0xFFF for lo, _ in ins_u16}
+    assert 0x77AC in op16_u16 and 0x79C3 in op16_u16, f"expected LDCU (0x77AC) + S2UR (0x79C3) on 32-reg kernel, got {[hex(x) for x in op16_u16]}"
+    assert (0x290 in op12_u16 or 0x890 in op12_u16) and (0x72A4 in op16_u16 or 0x78A4 in op16_u16), "expected UIADD3 + UIMAD on 32-reg kernel"
+    assert any((lo & 0xFFFF) == 0x7B82 and (hi & 0x0F00) == 0x0800 for lo, hi in ins_u16), "expected narrowed 32-bit LDC for non-ptr u64 raw_count"
+    cb_u16, gm_u16 = bytearray(0x400), bytearray(1024)
+    struct.pack_into("<I", cb_u16, 0x360, 32)
+    struct.pack_into("<I", cb_u16, 0x370, 4)
+    for ln in range(8):
+        struct.pack_into("<I", gm_u16, 256 + ln * 4, 100 + ln)
+    struct.pack_into("<QQIIIIIIQ", cb_u16, 0x380, 512, 256, 11, 22, 33, 44, 9, 17, 0x1234567800000055)
+    for ln in range(8):
+        sim_sm121_lane(ins_u16, ln, cb_u16, gm_u16)
+        got = struct.unpack_from("<I", gm_u16, 512 + ln * 4)[0]
+        exp = ((100 + ln) + (9 * 7 + 17 + 22 + 4 * 5) + 0x55) & 0xFFFFFFFF
+        assert got == exp, (ln, got, exp)
+
+    # 2. op_fast_pred_read (5-cycle ISETP -> pure ALU predicate consumer), OP_BSSY stall == 2, and post_phys ISETP hoisting.
+    secs_ps, _ = compile_src("""
+kernel[32, 32] k_w19_pred_sel(global u32* dst, global u32* src, u32 a, u32 b) {
+    reg u32 tid = tid_x();
+    reg u32 x = ldg32_stream(ptr_add(src, tid, 4));
+    reg u32 v = (x > 5) ? a : b;
+    stg32(ptr_add(dst, tid, 4), v);
+}
+kernel[32, 32] k_w19_pred_bssy(global u32* dst, global u32* src, u32 y, u32 z, u32 w) {
+    reg u32 tid = tid_x();
+    reg u32 x = ldg32_stream(ptr_add(src, tid, 4));
+    reg u32 a0 = (tid * 3 + y);
+    reg u32 a1 = (tid * 5 + z);
+    reg u32 a2 = (tid * 7 + w);
+    reg u32 a3 = (a0 ^ a1) + a2 + x;
+    if ((tid & 1) == 0) {
+        membar_gpu();
+        stg32(ptr_add(dst, tid, 4), a3 + 100);
+    } else {
+        stg32(ptr_add(dst, tid, 4), a3 + 200);
+    }
+}
+""")
+    ins_psel, ins_pbssy = secs_ps[0][1], secs_ps[1][1]
+    isetp_sel = [((hi >> 41) & 0xF) for lo, hi in ins_psel if (lo & 0xFFFF) in (0x780C, 0x720C)]
+    assert isetp_sel and min(isetp_sel) <= 5, f"expected <=5-cycle fast ALU predicate stall on ISETP->SEL, got {isetp_sel}"
+    bssy_stalls = [((hi >> 41) & 0xF) for lo, hi in ins_pbssy if (lo & 0xFFFF) == 0x7945]
+    isetp_br = [((hi >> 41) & 0xF) for lo, hi in ins_pbssy if (lo & 0xFFFF) in (0x780C, 0x720C)]
+    assert bssy_stalls == [2], f"expected OP_BSSY base stall 2, got {bssy_stalls}"
+    assert isetp_br == [1], f"expected terminator ISETP hoisted ahead of independent LDG+ALU (stall==1), got {isetp_br}"
+    cb_pb, gm_pb = bytearray(0x400), bytearray(1024)
+    for ln in range(4):
+        struct.pack_into("<I", gm_pb, 512 + ln * 4, 1000 + ln * 9)
+    struct.pack_into("<QQIII", cb_pb, 0x380, 128, 512, 13, 29, 41)
+    for ln in (0, 1, 2, 3):
+        sim_sm121_lane(ins_pbssy, ln, cb_pb, gm_pb)
+        a0 = (ln * 3 + 13) & 0xFFFFFFFF
+        a1 = (ln * 5 + 29) & 0xFFFFFFFF
+        a2 = (ln * 7 + 41) & 0xFFFFFFFF
+        a3 = ((a0 ^ a1) + a2 + (1000 + ln * 9)) & 0xFFFFFFFF
+        exp = (a3 + (100 if (ln & 1) == 0 else 200)) & 0xFFFFFFFF
+        assert struct.unpack_from("<I", gm_pb, 128 + ln * 4)[0] == exp
+
+    # 3. ASan+UBSan C11 regression harnesses for #2679, #2665, and #2656.
+    from host_c_compiler import host_c_cc
+    cc = host_c_cc()
+    for lib_tgt in (
+        "build/libsparkpipe_core.a",
+        "build/libsparkpipe_runtime.a",
+        "build/libsparkpipe_model_common.a",
+        "build/libsparkpipe_deployment.a",
+    ):
+        if not (ROOT / lib_tgt).is_file():
+            subprocess.run(["make", "-j4", lib_tgt], cwd=str(ROOT), check=True)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-w19-c11-") as td:
+        tdp = pathlib.Path(td)
+        # 3a. #2679 (tokenizer workspace digest, v2 tiktoken rank_ordered_merges & schema guards, overlong/surrogate UTF-8)
+        #   + #2665 (prefix_index_file LP64 PID truncation, named_pack pread, nvrm_pages EINTR/missing buddyinfo).
+        san_a = tdp / "w19_tok_runtime_san.c"
+        bin_a = tdp / "w19_tok_runtime_san"
+        san_a.write_text(
+            '#include <assert.h>\n'
+            '#include <fcntl.h>\n'
+            '#include <stdint.h>\n'
+            '#include <stdio.h>\n'
+            '#include <string.h>\n'
+            '#include <unistd.h>\n'
+            '#include "sparkpipe/spark_tokenizer.h"\n'
+            '#include "sparkpipe/spark_prefix_index_file.h"\n'
+            '#include "sparkpipe/spark_named_pack.h"\n'
+            '#include "runtime/device/nvrm/nvrm_gpu.h"\n'
+            'static void write_u32(FILE *f, uint32_t v) { assert(fwrite(&v, sizeof(v), 1u, f) == 1u); }\n'
+            'static void write_u64(FILE *f, uint64_t v) { assert(fwrite(&v, sizeof(v), 1u, f) == 1u); }\n'
+            'static void write_v2_sptok(const char *path, uint32_t model_kind, uint32_t has_unk, uint32_t vocab_cnt) {\n'
+            '    FILE *f = fopen(path, "wb"); assert(f != 0);\n'
+            '    write_u64(f, SPARK_TOKENIZER_COMPILED_FILE_MAGIC);\n'
+            '    write_u32(f, SPARK_TOKENIZER_COMPILED_FILE_TIKTOKEN_VERSION);\n'
+            '    write_u32(f, model_kind); write_u32(f, 0u); write_u32(f, 0u); write_u32(f, has_unk);\n'
+            '    write_u32(f, 0u); write_u32(f, 10u); write_u32(f, 1u);\n'
+            '    write_u32(f, vocab_cnt); write_u32(f, 0u); write_u32(f, 0u);\n'
+            '    if (vocab_cnt >= 1u) { write_u32(f, 0u); write_u32(f, 1u); assert(fwrite("a", 1u, 1u, f) == 1u); }\n'
+            '    if (vocab_cnt >= 2u) { write_u32(f, 1u); write_u32(f, 1u); assert(fwrite("b", 1u, 1u, f) == 1u); }\n'
+            '    if (vocab_cnt >= 3u) { write_u32(f, 2u); write_u32(f, 2u); assert(fwrite("ab", 1u, 2u, f) == 2u); }\n'
+            '    fclose(f);\n'
+            '}\n'
+            'int main(int argc, char **argv) {\n'
+            '    assert(argc == 2);\n'
+            '    const char *dir = argv[1];\n'
+            '    char pa[512], pb[512], pv2[512], pmeta[512], pbase[512], ptmp1[512], ptmp2[512], ppack[512], pbud[512], pres[512];\n'
+            '    snprintf(pa, sizeof(pa), "%s/a.tiktoken", dir);\n'
+            '    snprintf(pb, sizeof(pb), "%s/b.tiktoken", dir);\n'
+            '    FILE *fa = fopen(pa, "wb"); assert(fa != 0);\n'
+            '    fputs("aA== 0\\naQ== 1\\naGk= 7\\n", fa); fclose(fa);\n'
+            '    FILE *fb = fopen(pb, "wb"); assert(fb != 0);\n'
+            '    fputs("aA== 0\\naQ== 1\\naGk= 42\\n", fb); fclose(fb);\n'
+            '    SparkTokenizer ta, tb; SparkTokenizerReset(&ta); SparkTokenizerReset(&tb);\n'
+            '    SparkTokenizerTiktokenRanksConfiguration rca = { SPARK_TOKENIZER_ABI_VERSION, SPARK_TOKENIZER_TIKTOKEN_RANKS_CONFIGURATION_DESCRIPTOR_BYTES, pa, 0u, 0u };\n'
+            '    SparkTokenizerTiktokenRanksConfiguration rcb = { SPARK_TOKENIZER_ABI_VERSION, SPARK_TOKENIZER_TIKTOKEN_RANKS_CONFIGURATION_DESCRIPTOR_BYTES, pb, 0u, 0u };\n'
+            '    assert(SparkTokenizerLoadTiktokenRanks(&ta, &rca) == SPARK_STATUS_OK);\n'
+            '    assert(SparkTokenizerLoadTiktokenRanks(&tb, &rcb) == SPARK_STATUS_OK);\n'
+            '    assert(ta.cache_digest != 0u && tb.cache_digest != 0u && ta.cache_digest != tb.cache_digest);\n'
+            '    SparkTokenizerWorkspace ws; SparkTokenizerWorkspaceReset(&ws);\n'
+            '    assert(SparkTokenizerWorkspaceInitialize(&ws, 64u) == SPARK_STATUS_OK);\n'
+            '    uint32_t ids[16]; SparkTokenizerEncoding enc;\n'
+            '    SparkTokenizerEncodingReset(&enc); enc.token_ids = ids; enc.token_capacity = 16u;\n'
+            '    assert(SparkTokenizerEncodeUtf8WithWorkspace(&ta, "hi", 2u, 0u, &ws, &enc) == SPARK_STATUS_OK);\n'
+            '    assert(enc.token_count == 1u && ids[0] == 7u);\n'
+            '    SparkTokenizerEncodingReset(&enc); enc.token_ids = ids; enc.token_capacity = 16u;\n'
+            '    assert(SparkTokenizerEncodeUtf8WithWorkspace(&tb, "hi", 2u, 0u, &ws, &enc) == SPARK_STATUS_OK);\n'
+            '    assert(enc.token_count == 1u && ids[0] == 42u);\n'
+            '    SparkTokenizerWorkspaceDestroy(&ws); SparkTokenizerDestroy(&ta); SparkTokenizerDestroy(&tb);\n'
+            '    snprintf(pv2, sizeof(pv2), "%s/v2.sptok", dir);\n'
+            '    SparkTokenizerCompiledFileConfiguration cc = { SPARK_TOKENIZER_ABI_VERSION, SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES, pv2, 0u, 0u };\n'
+            '    SparkTokenizer tv2; SparkTokenizerReset(&tv2);\n'
+            '    write_v2_sptok(pv2, SPARK_TOKENIZER_BPE_MODEL_KIND_BYTE_LEVEL, 0u, 3u);\n'
+            '    assert(SparkTokenizerLoadCompiledFile(&tv2, &cc) == SPARK_STATUS_OK);\n'
+            '    assert(tv2.rank_ordered_merges == 1u);\n'
+            '    SparkTokenizerEncodingReset(&enc); enc.token_ids = ids; enc.token_capacity = 16u;\n'
+            '    assert(SparkTokenizerEncodeUtf8(&tv2, "ab", 2u, 0u, &enc) == SPARK_STATUS_OK && enc.token_count == 1u && ids[0] == 2u);\n'
+            '    SparkTokenizerDestroy(&tv2);\n'
+            '    write_v2_sptok(pv2, 99u, 0u, 3u); assert(SparkTokenizerLoadCompiledFile(&tv2, &cc) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    write_v2_sptok(pv2, SPARK_TOKENIZER_BPE_MODEL_KIND_BYTE_LEVEL, 7u, 3u); assert(SparkTokenizerLoadCompiledFile(&tv2, &cc) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    write_v2_sptok(pv2, SPARK_TOKENIZER_BPE_MODEL_KIND_BYTE_LEVEL, 0u, 0u); assert(SparkTokenizerLoadCompiledFile(&tv2, &cc) == SPARK_STATUS_SCHEMA_ERROR);\n'
+            '    snprintf(pmeta, sizeof(pmeta), "%s/meta.sptok", dir);\n'
+            '    write_v2_sptok(pmeta, SPARK_TOKENIZER_BPE_MODEL_KIND_METASPACE, 0u, 2u);\n'
+            '    SparkTokenizerCompiledFileConfiguration ccm = { SPARK_TOKENIZER_ABI_VERSION, SPARK_TOKENIZER_COMPILED_FILE_CONFIGURATION_DESCRIPTOR_BYTES, pmeta, 0u, 0u };\n'
+            '    SparkTokenizer tm; SparkTokenizerReset(&tm);\n'
+            '    assert(SparkTokenizerLoadCompiledFile(&tm, &ccm) == SPARK_STATUS_OK);\n'
+            '    const char bad_overlong[2] = { (char)0xC0, (char)0xA0 };\n'
+            '    const char bad_surr[3] = { (char)0xED, (char)0xA0, (char)0x80 };\n'
+            '    const char bad_hi[4] = { (char)0xF4, (char)0x90, (char)0x80, (char)0x80 };\n'
+            '    SparkTokenizerEncodingReset(&enc); enc.token_ids = ids; enc.token_capacity = 16u;\n'
+            '    assert(SparkTokenizerEncodeUtf8(&tm, bad_overlong, 2u, 0u, &enc) == SPARK_STATUS_PARSE_ERROR);\n'
+            '    SparkTokenizerEncodingReset(&enc); enc.token_ids = ids; enc.token_capacity = 16u;\n'
+            '    assert(SparkTokenizerEncodeUtf8(&tm, bad_surr, 3u, 0u, &enc) == SPARK_STATUS_PARSE_ERROR);\n'
+            '    SparkTokenizerEncodingReset(&enc); enc.token_ids = ids; enc.token_capacity = 16u;\n'
+            '    assert(SparkTokenizerEncodeUtf8(&tm, bad_hi, 4u, 0u, &enc) == SPARK_STATUS_PARSE_ERROR);\n'
+            '    SparkTokenizerDestroy(&tm);\n'
+            '    snprintf(pbase, sizeof(pbase), "%s/pidx.bin", dir);\n'
+            '    snprintf(ptmp1, sizeof(ptmp1), "%s/pidx.bin.tmp-4294967295-1", dir);\n'
+            '    snprintf(ptmp2, sizeof(ptmp2), "%s/pidx.bin.tmp-4294967296-1", dir);\n'
+            '    FILE *ft1 = fopen(ptmp1, "wb"); assert(ft1 != 0); fclose(ft1);\n'
+            '    FILE *ft2 = fopen(ptmp2, "wb"); assert(ft2 != 0); fclose(ft2);\n'
+            '    uint32_t removed = 0u;\n'
+            '    assert(SparkPrefixIndexFileRemoveStale(pbase, &removed) == SPARK_STATUS_OK && removed == 2u);\n'
+            '    assert(access(ptmp1, F_OK) != 0 && access(ptmp2, F_OK) != 0);\n'
+            '    snprintf(ppack, sizeof(ppack), "%s/tiny.pack", dir);\n'
+            '    const char *jtxt = "{\\"format\\":\\"bf16\\",\\"config\\":{},\\"tensors\\":{\\"w\\":{\\"kind\\":\\"f32\\",\\"shape\\":[2],\\"offset\\":0,\\"bytes\\":8}}}";\n'
+            '    uint64_t jb = strlen(jtxt); uint64_t pad_end = ((16ull + jb + 127ull) & ~127ull);\n'
+            '    uint8_t pimg[512]; memset(pimg, 0, sizeof(pimg));\n'
+            '    uint32_t pm = SPARK_NAMED_PACK_MAGIC, pv = SPARK_NAMED_PACK_VERSION;\n'
+            '    memcpy(pimg, &pm, sizeof(pm)); memcpy(pimg + 4u, &pv, sizeof(pv)); memcpy(pimg + 8u, &jb, sizeof(jb));\n'
+            '    memcpy(pimg + 16u, jtxt, jb);\n'
+            '    FILE *fpk = fopen(ppack, "wb"); assert(fpk != 0); assert(fwrite(pimg, 1u, pad_end + 128u, fpk) == pad_end + 128u); fclose(fpk);\n'
+            '    SparkNamedPack np; memset(&np, 0, sizeof(np));\n'
+            '    assert(SparkNamedPackOpen(ppack, SPARK_NAMED_PACK_MAGIC, SPARK_NAMED_PACK_VERSION, SPARK_NAMED_PACK_ALIGNMENT, &np) == SPARK_STATUS_OK);\n'
+            '    SparkNamedPackEntry nt; memset(&nt, 0, sizeof(nt));\n'
+            '    assert(SparkNamedPackEntryLoad(&np, "w", &nt) == SPARK_STATUS_OK && nt.bytes == 8u && nt.shape[0] == 2u);\n'
+            '    SparkNamedPackClose(&np);\n'
+            '    snprintf(pbud, sizeof(pbud), "%s/buddyinfo", dir);\n'
+            '    snprintf(pres, sizeof(pres), "%s/min_free_kbytes", dir);\n'
+            '    FILE *fres = fopen(pres, "wb"); assert(fres != 0); fputs("4096\\n", fres); fclose(fres);\n'
+            '    SparkNvrmHugeSource hs; memset(&hs, 0, sizeof(hs));\n'
+            '    hs.buddyinfo = pbud; hs.min_free_kbytes = pres; hs.page_bytes = 4096u; hs.poll_ns = 1000000u;\n'
+            '    assert(SparkNvrmHugePagesWait(&hs, 2u << 20, "w19") == SPARK_STATUS_OK);\n'
+            '    FILE *fbud = fopen(pbud, "wb"); assert(fbud != 0);\n'
+            '    fputs("Node 0, zone   Normal      0      0      0      0      0      0      0      0      0     64      0\\n", fbud); fclose(fbud);\n'
+            '    assert(SparkNvrmHugePagesWait(&hs, 4u << 20, "w19") == SPARK_STATUS_OK);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'text'}",
+            f"-I{ROOT / 'tests' / 'cuda_stub'}", f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+            f"-I{ROOT / 'runtime' / 'device' / 'nvrm' / 'release' / '580.178.04'}",
+            f"-I{ROOT / 'runtime' / 'device' / 'nvrm' / 'vendor' / 'open-gpu-kernel-modules' / '580.178.04'}",
+            f"-I{ROOT / 'runtime' / 'device' / 'nvrm' / 'vendor' / 'open-gpu-doc'}",
+            str(san_a),
+            str(ROOT / "text" / "tokenizer.c"),
+            str(ROOT / "runtime" / "prefix_index_file.c"),
+            str(ROOT / "runtime" / "named_pack.c"),
+            str(ROOT / "runtime" / "device" / "nvrm" / "nvrm_pages.c"),
+            str(ROOT / "runtime" / "device" / "device.c"),
+            str(ROOT / "runtime" / "device" / "program.c"),
+            str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+            str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+            str(ROOT / "build" / "libsparkpipe_model_common.a"),
+            str(ROOT / "build" / "libsparkpipe_runtime.a"),
+            str(ROOT / "build" / "libsparkpipe_core.a"),
+            "-ldl", "-lm", "-o", str(bin_a),
+        ], cwd=str(ROOT), check=True)
+        subprocess.run([str(bin_a), str(tdp)], cwd=str(ROOT), check=True)
+
+        # 3b. #2656 (sparkpipe_release_manager.c fd > STDERR_FILENO, ReadPidFile LP64/trailing validation, HTTP Content-Length truncation, RunAgentOnce guards).
+        san_b = tdp / "w19_relmgr_san.c"
+        bin_b = tdp / "w19_relmgr_san"
+        san_b.write_text(
+            '#define main SparkReleaseManagerToolMain\n'
+            '#include "deployment/tools/sparkpipe_release_manager.c"\n'
+            '#undef main\n'
+            '#include <assert.h>\n'
+            '#include <sys/socket.h>\n'
+            'int main(int argc, char **argv) {\n'
+            '    assert(argc == 2);\n'
+            '    const char *dir = argv[1];\n'
+            '    SparkReleaseResolvedRole role; memset(&role, 0, sizeof(role));\n'
+            '    snprintf(role.pid_file, sizeof(role.pid_file), "%s/role.pid", dir);\n'
+            '    int saved_in = dup(STDIN_FILENO), saved_out = dup(STDOUT_FILENO);\n'
+            '    assert(saved_in > STDERR_FILENO && saved_out > STDERR_FILENO);\n'
+            '    close(STDIN_FILENO); close(STDOUT_FILENO);\n'
+            '    int nfd = -1, lfd = -1;\n'
+            '    SparkStatus st_fd = SparkReleaseManagerOpenRoleDescriptors(&role, &nfd, &lfd);\n'
+            '    assert(dup2(saved_in, STDIN_FILENO) == STDIN_FILENO && dup2(saved_out, STDOUT_FILENO) == STDOUT_FILENO);\n'
+            '    close(saved_in); close(saved_out);\n'
+            '    assert(st_fd == SPARK_STATUS_OK && nfd > STDERR_FILENO && lfd > STDERR_FILENO);\n'
+            '    close(nfd); close(lfd);\n'
+            '    char pidf[512]; snprintf(pidf, sizeof(pidf), "%s/test.pid", dir);\n'
+            '    const char *bad_pids[] = { "4294967338\\n", "-7\\n", "0\\n", "123garbage\\n", "   \\n" };\n'
+            '    for (size_t i = 0u; i < sizeof(bad_pids) / sizeof(bad_pids[0]); ++i) {\n'
+            '        FILE *fp = fopen(pidf, "wb"); assert(fp != 0); fputs(bad_pids[i], fp); fclose(fp);\n'
+            '        pid_t p_out = 0;\n'
+            '        assert(SparkReleaseManagerReadPidFile(pidf, &p_out) == SPARK_STATUS_PARSE_ERROR);\n'
+            '    }\n'
+            '    FILE *fp_ok = fopen(pidf, "wb"); assert(fp_ok != 0); fputs(" 12345 \\n", fp_ok); fclose(fp_ok);\n'
+            '    pid_t pid_ok = 0;\n'
+            '    assert(SparkReleaseManagerReadPidFile(pidf, &pid_ok) == SPARK_STATUS_OK && pid_ok == (pid_t)12345);\n'
+            '    char outf[512]; snprintf(outf, sizeof(outf), "%s/http.out", dir);\n'
+            '    int sv[2];\n'
+            '    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);\n'
+            '    const char *resp_trunc = "HTTP/1.1 200 OK\\r\\nContent-Length: 100\\r\\n\\r\\nshort";\n'
+            '    assert(send(sv[1], resp_trunc, strlen(resp_trunc), 0) == (ssize_t)strlen(resp_trunc));\n'
+            '    close(sv[1]);\n'
+            '    assert(SparkReleaseManagerReadHttpResponseToFile(sv[0], outf) == SPARK_STATUS_IO_ERROR);\n'
+            '    close(sv[0]); assert(access(outf, F_OK) != 0);\n'
+            '    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);\n'
+            '    const char *resp_badcl = "HTTP/1.1 200 OK\\r\\nContent-Length: nope\\r\\n\\r\\nhello";\n'
+            '    assert(send(sv[1], resp_badcl, strlen(resp_badcl), 0) == (ssize_t)strlen(resp_badcl));\n'
+            '    close(sv[1]);\n'
+            '    assert(SparkReleaseManagerReadHttpResponseToFile(sv[0], outf) == SPARK_STATUS_PARSE_ERROR);\n'
+            '    close(sv[0]); assert(access(outf, F_OK) != 0);\n'
+            '    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);\n'
+            '    const char *resp_ok = "HTTP/1.1 200 OK\\r\\nContent-Length: 5\\r\\n\\r\\nhello";\n'
+            '    assert(send(sv[1], resp_ok, strlen(resp_ok), 0) == (ssize_t)strlen(resp_ok));\n'
+            '    close(sv[1]);\n'
+            '    assert(SparkReleaseManagerReadHttpResponseToFile(sv[0], outf) == SPARK_STATUS_OK);\n'
+            '    close(sv[0]);\n'
+            '    char buf[16] = {0}; FILE *fo = fopen(outf, "rb"); assert(fo != 0 && fread(buf, 1u, sizeof(buf), fo) == 5u); fclose(fo);\n'
+            '    assert(memcmp(buf, "hello", 5u) == 0);\n'
+            '    SparkReleaseManagerAgentConfig acfg; memset(&acfg, 0, sizeof(acfg));\n'
+            '    assert(SparkReleaseManagerRunAgentOnce(&acfg) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    char huge_dir[SPARK_RELEASE_MAX_PATH_BYTES + 16u]; memset(huge_dir, \'a\', SPARK_RELEASE_MAX_PATH_BYTES); huge_dir[SPARK_RELEASE_MAX_PATH_BYTES] = \'\\0\';\n'
+            '    acfg.release_directory = huge_dir;\n'
+            '    assert(SparkReleaseManagerRunAgentOnce(&acfg) == SPARK_STATUS_CAPACITY_EXCEEDED);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}",
+            f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+            f"-I{ROOT / 'model-families' / 'glm52' / 'include'}",
+            f"-I{ROOT / 'model-families' / 'k3' / 'include'}",
+            f"-I{ROOT / 'deployment' / 'include'}", f"-I{ROOT / 'deployment' / 'src'}",
+            str(san_b),
+            str(ROOT / "build" / "libsparkpipe_deployment.a"),
+            str(ROOT / "build" / "libsparkpipe_core.a"),
+            "-ldl", "-lm", "-o", str(bin_b),
+        ], cwd=str(ROOT), check=True)
+        subprocess.run([str(bin_b), str(tdp)], cwd=str(ROOT), check=True)
+
+        # 3c. #2665 weightd_mesh.c FormatRecordPath truncation check (preventing rank 0/1 collision) + WriteAll/ReadAll chunked I/O.
+        san_c = tdp / "w19_wmesh_san.c"
+        bin_c = tdp / "w19_wmesh_san"
+        san_c.write_text(
+            '#include "node/weightd_mesh.c"\n'
+            '#include <assert.h>\n'
+            '#if defined(__APPLE__)\n'
+            'int memfd_create(const char *name, unsigned int flags) { (void)name; (void)flags; return -1; }\n'
+            '#endif\n'
+            'uint64_t spark_stub_mlx5_wr_id(uint32_t qpn, uint32_t idx) { (void)qpn; (void)idx; return UINT64_MAX; }\n'
+            'int spark_stub_mlx5_cq_live(const struct ibv_cq *cq) { (void)cq; return 0; }\n'
+            'int main(void) {\n'
+            '    char long_dir[252]; memset(long_dir, \'x\', 250u); long_dir[0] = \'/\'; long_dir[250] = \'\\0\';\n'
+            '    weightd_mesh_dir = long_dir;\n'
+            '    char p0[256], p1[256];\n'
+            '    assert(SparkWeightdMeshFormatRecordPath(p0, sizeof(p0), 0u) == 0);\n'
+            '    assert(SparkWeightdMeshFormatRecordPath(p1, sizeof(p1), 1u) == 0);\n'
+            '    weightd_mesh_dir = "/tmp/w19-mesh";\n'
+            '    assert(SparkWeightdMeshFormatRecordPath(p0, sizeof(p0), 0u) == 1);\n'
+            '    assert(SparkWeightdMeshFormatRecordPath(p1, sizeof(p1), 1u) == 1);\n'
+            '    assert(strcmp(p0, p1) != 0);\n'
+            '    int pfd[2]; assert(pipe(pfd) == 0);\n'
+            '    static const char payload[] = "meshdata!";\n'
+            '    assert(SparkWeightdMeshWriteAll(pfd[1], payload, 4u) == 0);\n'
+            '    assert(SparkWeightdMeshWriteAll(pfd[1], payload + 4u, 5u) == 0);\n'
+            '    close(pfd[1]);\n'
+            '    char rbuf[9] = {0};\n'
+            '    assert(SparkWeightdMeshReadAll(pfd[0], rbuf, sizeof(rbuf)) == 0);\n'
+            '    assert(memcmp(rbuf, payload, sizeof(rbuf)) == 0);\n'
+            '    assert(SparkWeightdMeshReadAll(pfd[0], rbuf, 1u) == -1);\n'
+            '    close(pfd[0]);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            cc, "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE",
+            f"-I{ROOT / 'tests' / 'ibv_stub'}", f"-I{ROOT / 'tests' / 'cuda_stub'}",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}",
+            f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+            str(san_c),
+            str(ROOT / "tests" / "ibv_stub" / "verbs.c"),
+            str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+            str(ROOT / "runtime" / "device" / "device.c"),
+            str(ROOT / "runtime" / "device" / "program.c"),
+            str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+            str(ROOT / "build" / "libsparkpipe_runtime.a"),
+            str(ROOT / "build" / "libsparkpipe_core.a"),
+            "-ldl", "-lm", "-o", str(bin_c),
+        ], cwd=str(ROOT), check=True)
+        subprocess.run([str(bin_c)], cwd=str(ROOT), check=True)
+
+
 def main():
+    test_wave19_udp16_pred_sched_and_2656_2665_2679_regressions()
     test_wave18_self_mov_dom_pdef_and_epilogue_regressions()
     test_wave17_skl2c13_train_and_2771_regressions()
     test_wave16_2766_2768_and_cmetric_regressions()

@@ -314,6 +314,54 @@ static SparkStatus SparkReleaseManagerWriteAll(int socket_fd,const void *data,si
     return SPARK_STATUS_OK;
 }
 
+static uint32_t SparkReleaseManagerAsciiLower(char c)
+{
+    return (c >= 'A' && c <= 'Z') ? (uint32_t)(c - 'A' + 'a') : (uint32_t)(unsigned char)c;
+}
+
+static SparkStatus SparkReleaseManagerParseContentLength(
+    const char *header,
+    uint32_t *has_length_out,
+    uint64_t *length_out)
+{
+    static const char kPrefix[] = "content-length:";
+    const size_t prefix_len = sizeof(kPrefix) - 1u;
+    const char *line = strchr(header,'\n');
+    *has_length_out = 0u;
+    *length_out = 0u;
+    while (line != 0 && *line != '\0')
+    {
+        size_t idx = 0u;
+        line++;
+        while (idx < prefix_len && line[idx] != '\0' && SparkReleaseManagerAsciiLower(line[idx]) == (uint32_t)kPrefix[idx])
+        {
+            idx++;
+        }
+        if (idx == prefix_len)
+        {
+            const char *p = line + prefix_len;
+            uint64_t val = 0u;
+            uint32_t digits = 0u;
+            while (*p == ' ' || *p == '\t') { p++; }
+            while (*p >= '0' && *p <= '9')
+            {
+                uint64_t d = (uint64_t)(*p - '0');
+                if (val > (UINT64_MAX - d) / 10u) { return SPARK_STATUS_PARSE_ERROR; }
+                val = val * 10u + d;
+                digits++;
+                p++;
+            }
+            while (*p == ' ' || *p == '\t' || *p == '\r') { p++; }
+            if (digits == 0u || (*p != '\n' && *p != '\0')) { return SPARK_STATUS_PARSE_ERROR; }
+            if (*has_length_out != 0u && *length_out != val) { return SPARK_STATUS_PARSE_ERROR; }
+            *has_length_out = 1u;
+            *length_out = val;
+        }
+        line = strchr(line,'\n');
+    }
+    return SPARK_STATUS_OK;
+}
+
 static SparkStatus SparkReleaseManagerReadHttpResponseToFile(
     int socket_fd,
     const char *output_path)
@@ -323,6 +371,9 @@ static SparkStatus SparkReleaseManagerReadHttpResponseToFile(
     uint32_t header_bytes;
     uint32_t header_done;
     uint32_t status_ok;
+    uint32_t has_content_length;
+    uint64_t content_length;
+    uint64_t body_bytes;
     uint8_t buffer[SPARK_RELEASE_MANAGER_BUFFER_BYTES];
 
     output = fopen(output_path,"wb");
@@ -333,6 +384,9 @@ static SparkStatus SparkReleaseManagerReadHttpResponseToFile(
     header_bytes = 0u;
     header_done = 0u;
     status_ok = 0u;
+    has_content_length = 0u;
+    content_length = 0u;
+    body_bytes = 0u;
     while (1)
     {
         ssize_t bytes_read;
@@ -389,12 +443,21 @@ static SparkStatus SparkReleaseManagerReadHttpResponseToFile(
                         unlink(output_path);
                         return SPARK_STATUS_NOT_FOUND;
                     }
+                    if (SparkReleaseManagerParseContentLength(header,&has_content_length,&content_length) != SPARK_STATUS_OK)
+                    {
+                        fclose(output);
+                        unlink(output_path);
+                        return SPARK_STATUS_PARSE_ERROR;
+                    }
                 }
             }
         }
         if (header_done != 0u && offset < (uint32_t)bytes_read)
         {
-            if (fwrite(buffer + offset,1u,(uint32_t)bytes_read - offset,output) != (uint32_t)bytes_read - offset)
+            const uint32_t chunk_bytes = (uint32_t)bytes_read - offset;
+            body_bytes += chunk_bytes;
+            if ((has_content_length != 0u && body_bytes > content_length) ||
+                fwrite(buffer + offset,1u,chunk_bytes,output) != chunk_bytes)
             {
                 fclose(output);
                 unlink(output_path);
@@ -402,7 +465,7 @@ static SparkStatus SparkReleaseManagerReadHttpResponseToFile(
             }
         }
     }
-    if (header_done == 0u || status_ok == 0u)
+    if (header_done == 0u || status_ok == 0u || (has_content_length != 0u && body_bytes != content_length))
     {
         fclose(output);
         unlink(output_path);
@@ -585,13 +648,23 @@ static SparkStatus SparkReleaseManagerReadPidFile(const char *pid_file,pid_t *pi
         return status;
     }
     (void)text_bytes;
-    errno = 0;
-    end = 0;
-    value = strtol(text,&end,10);
-    free(text);
-    if (errno != 0 || end == 0 || value <= 0)
     {
-        return SPARK_STATUS_PARSE_ERROR;
+        const char *start = text;
+        uint32_t ok = 0u;
+        while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') { start++; }
+        errno = 0;
+        end = 0;
+        value = (*start >= '0' && *start <= '9') ? strtol(start,&end,10) : 0;
+        if (errno == 0 && end != 0 && end != start && value > 0 && (long)(pid_t)value == value && (pid_t)value > 0)
+        {
+            while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') { end++; }
+            if (*end == '\0') { ok = 1u; }
+        }
+        free(text);
+        if (ok == 0u)
+        {
+            return SPARK_STATUS_PARSE_ERROR;
+        }
     }
     *pid_out = (pid_t)value;
     return SPARK_STATUS_OK;
@@ -739,6 +812,17 @@ static SparkStatus SparkReleaseManagerRememberRoleManifest(
     return SparkWriteEntireFileAtomically(path,state_text,strlen(state_text));
 }
 
+static int SparkReleaseManagerMoveAboveStdio(int fd)
+{
+    if (fd >= 0 && fd <= STDERR_FILENO)
+    {
+        int high_fd = fcntl(fd,F_DUPFD,STDERR_FILENO + 1);
+        close(fd);
+        return high_fd;
+    }
+    return fd;
+}
+
 static SparkStatus SparkReleaseManagerOpenRoleDescriptors(
     const SparkReleaseResolvedRole *resolved_role,
     int *null_fd_out,
@@ -748,18 +832,24 @@ static SparkStatus SparkReleaseManagerOpenRoleDescriptors(
     int written_bytes;
 
     if (resolved_role == 0 || null_fd_out == 0 || log_fd_out == 0)
+    {
         return SPARK_STATUS_INVALID_ARGUMENT;
+    }
     written_bytes = snprintf(
         log_path,
         sizeof(log_path),
         "%s.log",
         resolved_role->pid_file);
     if (written_bytes < 0 || (uint32_t)written_bytes >= sizeof(log_path))
+    {
         return SPARK_STATUS_CAPACITY_EXCEEDED;
-    *null_fd_out = open("/dev/null",O_RDONLY);
+    }
+    *null_fd_out = SparkReleaseManagerMoveAboveStdio(open("/dev/null",O_RDONLY));
     if (*null_fd_out < 0)
+    {
         return SPARK_STATUS_IO_ERROR;
-    *log_fd_out = open(log_path,O_WRONLY | O_CREAT | O_APPEND,0644);
+    }
+    *log_fd_out = SparkReleaseManagerMoveAboveStdio(open(log_path,O_WRONLY | O_CREAT | O_APPEND,0644));
     if (*log_fd_out < 0)
     {
         close(*null_fd_out);
@@ -799,8 +889,8 @@ static SparkStatus SparkReleaseManagerStartRole(const SparkReleaseResolvedRole *
     pid = fork();
     if (pid < 0)
     {
-        close(null_fd);
-        close(log_fd);
+        if (null_fd > STDERR_FILENO) { close(null_fd); }
+        if (log_fd > STDERR_FILENO) { close(log_fd); }
         return SPARK_STATUS_IO_ERROR;
     }
     if (pid == 0)
@@ -812,8 +902,8 @@ static SparkStatus SparkReleaseManagerStartRole(const SparkReleaseResolvedRole *
         {
             _exit(126);
         }
-        close(null_fd);
-        close(log_fd);
+        if (null_fd > STDERR_FILENO) { close(null_fd); }
+        if (log_fd > STDERR_FILENO) { close(log_fd); }
         for (environment_index = 0u; environment_index < resolved_role->environment_count; ++environment_index)
         {
             char *equals;
@@ -883,13 +973,18 @@ static SparkStatus SparkReleaseManagerRunAgentOnce(SparkReleaseManagerAgentConfi
     {
         configuration->staging_directory = "/tmp/sparkpipe_release_staging";
     }
-    if (configuration->release_url != 0)
     {
-        snprintf(manifest_path,sizeof(manifest_path),"%s/sparkpipe.json",configuration->staging_directory);
-    }
-    else
-    {
-        snprintf(manifest_path,sizeof(manifest_path),"%s/sparkpipe.json",configuration->release_directory);
+        const char *manifest_dir = configuration->release_url != 0 ? configuration->staging_directory : configuration->release_directory;
+        int manifest_written;
+        if (manifest_dir == 0)
+        {
+            return SPARK_STATUS_INVALID_ARGUMENT;
+        }
+        manifest_written = snprintf(manifest_path,sizeof(manifest_path),"%s/sparkpipe.json",manifest_dir);
+        if (manifest_written < 0 || (size_t)manifest_written >= sizeof(manifest_path))
+        {
+            return SPARK_STATUS_CAPACITY_EXCEEDED;
+        }
     }
     status = SparkReleaseManagerLoadManifestFromSource(configuration,manifest_path,&manifest);
     if (status != SPARK_STATUS_OK)
@@ -1246,6 +1341,10 @@ static int SparkReleaseManagerServe(const char *release_directory,const char *bi
                 {
                     break;
                 }
+            }
+            if (ferror(file) != 0)
+            {
+                shutdown(client_fd,SHUT_RDWR);
             }
         }
         fclose(file);

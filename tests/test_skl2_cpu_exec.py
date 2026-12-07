@@ -673,6 +673,7 @@ def main():
     checked += _test_hyperconn_lanes32_col_shift()
     checked += _test_wave17_2771_and_kllm01_train_kernels()
     checked += _test_wave18_moe_gemm_and_gqa_kernels()
+    checked += _test_wave19_q16_prefill_and_delta_chunk_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -2953,6 +2954,85 @@ def _test_wave18_moe_gemm_and_gqa_kernels():
 
     print("  PASS wave18 glm52_moe_mma_w2_k128_{bf16,fp8}_m64 + hy4_multi_linear_fp8_128x128 hoisted epilogue CPU-exec")
     return 3
+
+
+def _test_wave19_q16_prefill_and_delta_chunk_kernels():
+    _, w19fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/attention.skl2", ["sh_attn_latent_prefill_q16_dense", "sh_attn_latent_prefill_q16_sparse"]),
+        ("skl2/kernels/recurrent.skl2", ["sh_delta_rule_chunk_16", "sh_delta_rule_chunk_32", "sh_delta_rule_column_128"]),
+    ])
+    canary_v = bf16_u16_to_f32(f32_to_bf16_u16(-777.0))
+
+    # 1. sh_attn_latent_prefill_q16_{dense,sparse}: exercises sh_q16_load_q_side half=0 (latent) & half=1 (latent+RoPE)
+    #    plus hoisted epilogue with partial rows=3 (<4) leaving row 3 untouched at canary -777.0.
+    n_keys = 40
+    kv_vals = []
+    for pos in range(n_keys):
+        if pos < 32:
+            kv_vals.extend([2.0] * 512 + [0.5] * 64)
+        else:
+            kv_vals.extend([10.0] * 512 + [-0.5] * 64)
+    kv_b, kv_p = make_bf16_buf(kv_vals)
+    pt0_b, pt0_p = make_u32_buf([0])
+    err_b, err_p = make_u32_buf([0] * 16)
+    kv_blob56 = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIQIII", kv_blob56, 0, kv_p, pt0_p, 1, 1, 1, 0, err_p, 1, 0, 1)
+
+    qlat_b, qlat_p = make_bf16_buf([0.0] * (4 * 4 * 512))
+    q_rope_rows = [1.0, -1.0, 0.0, 0.0]
+    qrop_b, qrop_p = make_bf16_buf([s for s in q_rope_rows for _ in range(4 * 64)])
+    seq3_b, seq3_p = make_u32_buf([0, 0, 0, 0])
+    rpos3_b, rpos3_p = make_u32_buf([35, 37, 39, 39])
+
+    od_b, od_p = make_bf16_buf([-777.0] * (4 * 4 * 512))
+    w19fns["sh_attn_latent_prefill_q16_dense"](1, 1, 1, 80000, qlat_p, qrop_p, ctypes.byref(kv_blob56), seq3_p, rpos3_p, 1.0 / 32.0, od_p, 3, 0, 0, 0, 0, 0, 128, 128 * 1152, 1152)
+    od_f = read_bf16_buf(od_b)
+    for r, (s_r, n1) in enumerate(((1.0, 4), (-1.0, 6), (0.0, 8))):
+        w0, w1 = 32.0 * math.exp(s_r), float(n1) * math.exp(-s_r)
+        exp_v = (w0 * 2.0 + w1 * 10.0) / (w0 + w1)
+        assert_close(f"w19_q16_dense_rope_r{r}", od_f[r * 2048:(r + 1) * 2048:32], [exp_v] * 64, atol=3e-2, rtol=2e-2)
+    assert od_f[3 * 2048:] == [canary_v] * 2048
+
+    upos_b, upos_p = make_u32_buf(list(range(n_keys)))
+    umsk_b, umsk_p = make_u8_buf([0x07] * 32 + [0x05] * 8)
+    ucnt_b, ucnt_p = make_u32_buf([n_keys])
+    os_b, os_p = make_bf16_buf([-777.0] * (4 * 4 * 512))
+    w19fns["sh_attn_latent_prefill_q16_sparse"](1, 1, 1, 80000, qlat_p, qrop_p, ctypes.byref(kv_blob56), seq3_p, rpos3_p, 1.0 / 32.0, os_p, 3, 0, upos_p, umsk_p, ucnt_p, n_keys, 128, 128 * 1152, 1152)
+    os_f = read_bf16_buf(os_b)
+    for r, (s_r, n1) in enumerate(((1.0, 4), (-1.0, 0), (0.0, 8))):
+        w0, w1 = 32.0 * math.exp(s_r), float(n1) * math.exp(-s_r)
+        exp_v = (w0 * 2.0 + w1 * 10.0) / (w0 + w1)
+        assert_close(f"w19_q16_sparse_rope_r{r}", os_f[r * 2048:(r + 1) * 2048:32], [exp_v] * 64, atol=3e-2, rtol=2e-2)
+    assert os_f[3 * 2048:] == [canary_v] * 2048
+
+    # 2. sh_delta_rule_chunk_16 & sh_delta_rule_chunk_32 (prefetched SMEM operands) vs sh_delta_rule_column_128 across 22 rows.
+    rng = random.Random(2019)
+    n_rows = 22
+    st_init = [rng.uniform(-0.07, 0.07) for _ in range(128 * 128)]
+    sp16_b, sp16_p = make_f32_buf(st_init)
+    sp32_b, sp32_p = make_f32_buf(st_init)
+    spref_b, spref_p = make_f32_buf(st_init)
+    si_b, si_p = make_u32_buf([0])
+    srb_b, srb_p = make_u32_buf([0])
+    src_b, src_p = make_u32_buf([n_rows])
+    q_b, q_p = make_bf16_buf([rng.uniform(-0.45, 0.45) for _ in range(n_rows * 128)])
+    k_b, k_p = make_bf16_buf([rng.uniform(-0.45, 0.45) for _ in range(n_rows * 128)])
+    v_b, v_p = make_bf16_buf([rng.uniform(-0.45, 0.45) for _ in range(n_rows * 128)])
+    fg_b, fg_p = make_f32_buf([rng.uniform(0.84, 0.98) for _ in range(n_rows * 128)])
+    wg_b, wg_p = make_f32_buf([rng.uniform(0.05, 0.30) for _ in range(n_rows)])
+    o16_b, o16_p = make_bf16_buf([0.0] * (n_rows * 128))
+    o32_b, o32_p = make_bf16_buf([0.0] * (n_rows * 128))
+    oref_b, oref_p = make_bf16_buf([0.0] * (n_rows * 128))
+    w19fns["sh_delta_rule_chunk_16"](1, 1, 8, 65536, sp16_p, 65536, si_p, srb_p, src_p, q_p, k_p, v_p, fg_p, wg_p, o16_p, 1, 1, 1, 1, 0)
+    w19fns["sh_delta_rule_chunk_32"](1, 1, 4, 65536, sp32_p, 65536, si_p, srb_p, src_p, q_p, k_p, v_p, fg_p, wg_p, o32_p, 1, 1, 1, 1, 0)
+    w19fns["sh_delta_rule_column_128"](1, 1, 4, 0, spref_p, 65536, si_p, srb_p, src_p, q_p, k_p, v_p, fg_p, wg_p, oref_p, 1, 1, 1, 1, 0, 0, 0, 0)
+    assert_close("w19_delta_chunk_16_out", read_bf16_buf(o16_b), read_bf16_buf(oref_b), atol=3e-2, rtol=3e-2)
+    assert_close("w19_delta_chunk_32_out", read_bf16_buf(o32_b), read_bf16_buf(oref_b), atol=3e-2, rtol=3e-2)
+    assert_close("w19_delta_chunk_16_state", list(sp16_b), list(spref_b), atol=4e-3, rtol=3e-2)
+    assert_close("w19_delta_chunk_32_state", list(sp32_b), list(spref_b), atol=4e-3, rtol=3e-2)
+
+    print("  PASS wave19 sh_attn_latent_prefill_q16_{dense,sparse} RoPE/tail + sh_delta_rule_chunk_{16,32} prefetch CPU-exec")
+    return 4
 
 
 if __name__ == "__main__":
