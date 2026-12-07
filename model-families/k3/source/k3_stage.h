@@ -621,7 +621,7 @@ static SparkStatus K3ModelOpen(const SparkStageRunnerModelOpen *req, void **mode
 	geom->rms_epsilon = K3_RMS_EPSILON; geom->sideband_bytes_per_row = SPARK_K3_RESIDUAL_BANK_BYTES_PER_ROW;
 	geom->pack_bytes = st->module.pack.file_bytes; geom->kv_layer_count = st->dispatch.mla_count; geom->kv_layer_page_bytes = K3_GLOBAL_KV_PAGE_BYTES;
 #if SPARK_K3_SERVING_INDEXER != 0
-	geom->kv_second_layer_count = st->dispatch.mla_count; geom->kv_second_layer_page_bytes = K3_INDEX_KV_PAGE_BYTES;
+	geom->kv_second_layer_count = st->dispatch.mla_count; geom->kv_second_layer_page_bytes = K3_INDEX_KV_PAGE_BYTES; geom->sparse_context_threshold = K3_INDEX_TOPK;
 #endif
 	geom->kv_shard = st->tp_degree > 1u ? st->dispatch.buffers->kv_shard : SparkK3KvShardContext(0u, 1u);
 	geom->recurrent_bytes = K3ModelRecurrentBytes(st); geom->tree_verify = st->dispatch.replay_rows != 0u ? 1u : 0u;
@@ -745,7 +745,7 @@ static uint32_t K3StepContext(const SparkK3ModelState *st, const SparkStageRunne
 	SparkGpuCaptureStatus cap = SPARK_GPU_CAPTURE_STATUS_NONE;
 	uint32_t ctx = 0u;
 	if ( step->host_positions == 0 || SparkGpuStreamIsCapturing(stream, &cap) != SPARK_GPU_SUCCESS || cap != SPARK_GPU_CAPTURE_STATUS_NONE )
-		return st->position_capacity;
+		return step->context != 0u && step->context < st->position_capacity ? step->context : st->position_capacity;
 	for ( uint32_t r = 0u; r < step->rows; r++ ) if ( step->host_positions[r] + 1u > ctx ) ctx = step->host_positions[r] + 1u;
 	return ctx;
 }

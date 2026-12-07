@@ -1057,7 +1057,7 @@ static inline SparkStatus GlmOpenWith(const GlmConfig *c, const SparkStageRunner
 	g->head_offset = hd->payload_offset; g->head_bytes = hd->payload_bytes; g->head_rows = hd->rows; g->head_prenormed = 1u;
 	g->kv_layer_count = c->layers; g->kv_layer_page_bytes = (uint64_t)GLM_PAGE_SLOTS * GlmSlotBytes(c);
 	g->kv_second_layer_count = c->index_layers; g->kv_second_layer_page_bytes = GlmIndexKvPageBytes(c);
-	g->kv_shard = s->shard; g->tree_verify = 1u; g->tree_slot_grain = s->shard.degree * s->shard.grain; g->experts = c->experts; g->top_k = c->top_k;
+	g->kv_shard = s->shard; g->tree_verify = 1u; g->tree_slot_grain = s->shard.degree * s->shard.grain; g->experts = c->experts; g->top_k = c->top_k; g->sparse_context_threshold = c->index_layers ? c->selected : 0u;
 	for ( uint32_t l = c->first_routed; l < c->layers; ++l )
 	{ s->w1_offset[l] = GlmFindEntry(s, SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_UP_GATE, l)->payload_offset; s->w2_offset[l] = GlmFindEntry(s, SPARK_GLM52_STAGEPACK_TENSOR_EXPERT_DOWN, l)->payload_offset; }
 	g->expert_w1_offset = s->w1_offset; g->expert_w2_offset = s->w2_offset;
@@ -1272,7 +1272,7 @@ static inline SparkStatus GlmStepWave(void *m, void *fv, void *sv, uint32_t *mor
 	w->rows = f->ordered ? SparkRowLayoutPackedSpanWaveRowCount(f->first, step->rows, s->host_slots, GlmSelectionRegime, &f->regime, s->base.max_rows, 1u)
 		: (step->rows - f->first < s->scatter_rows ? step->rows - f->first : s->scatter_rows);
 	if ( !w->rows ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
-	if ( !w->ordered ) { w->context = s->max_positions; GlmScatterSizes(s, w->rows, &w->query_units, &w->indexing_units, &w->partial_units, &w->candidate_offset); }
+	if ( !w->ordered ) { w->context = step->context && step->context < s->max_positions ? step->context : s->max_positions; GlmScatterSizes(s, w->rows, &w->query_units, &w->indexing_units, &w->partial_units, &w->candidate_offset); }
 	else
 	{
 		for ( uint32_t r = 0u; r < w->rows; ++r ) if ( s->host_positions[w->first + r] + 1u > w->context ) w->context = s->host_positions[w->first + r] + 1u;
