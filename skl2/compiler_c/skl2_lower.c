@@ -599,7 +599,8 @@ static char *policy_c_expr_u(Skl2Arena *a, Skl2Err *err, const Skl2Expr *e, Skl2
         if (strcmp(e->op, "&&") == 0 || strcmp(e->op, "||") == 0) return skl2_arena_sprintf(a, "(%s %s %s)", l, e->op, r);
         if (strcmp(e->op, "<<") == 0 || strcmp(e->op, ">>") == 0) {
             *out_u = lu;
-            return lu ? skl2_arena_sprintf(a, "((uint64_t)%s %s %s)", l, e->op, r) : skl2_arena_sprintf(a, "(%s %s %s)", l, e->op, r); }
+            if (strcmp(e->op, "<<") == 0) { return lu ? skl2_arena_sprintf(a, "((uint64_t)%s << ((uint64_t)%s & 63u))", l, r) : skl2_arena_sprintf(a, "((int64_t)((uint64_t)%s << ((uint64_t)%s & 63u)))", l, r); }
+            return lu ? skl2_arena_sprintf(a, "((uint64_t)%s >> ((uint64_t)%s & 63u))", l, r) : skl2_arena_sprintf(a, "((int64_t)%s >> ((uint64_t)%s & 63u))", l, r); }
         int is_cmp = strcmp(e->op, "==") == 0 || strcmp(e->op, "!=") == 0 || strcmp(e->op, "<") == 0 || strcmp(e->op, "<=") == 0 || strcmp(e->op, ">") == 0 || strcmp(e->op, ">=") == 0;
         int is_u = lu || ru; *out_u = is_cmp ? 0 : is_u;
         if (is_u) return skl2_arena_sprintf(a, "((uint64_t)%s %s (uint64_t)%s)", l, e->op, r);
@@ -670,9 +671,11 @@ static int sub_can_fold_meta(Skl2ExprKind orig_k, const Skl2Expr *out, const Skl
         if (!is_const_leaf(out->a)) return 0;
         if (out->a->kind != EXPR_INT || out->a->is_u64 || strcmp(out->op, "!") == 0) return 1;
         return strcmp(out->op, "-") == 0 && !out->a->explicit_u && !mv->is_u64 && mv->ival >= -0x80000000ll; }
-    if (out->kind != EXPR_BIN || !is_const_leaf(out->a) || !is_const_leaf(out->b)) return 0;
-    if (out->a->kind != EXPR_INT || out->b->kind != EXPR_INT || out->a->is_u64 || out->b->is_u64) return 1;
-    if (strcmp(out->op, "-") == 0 && (out->a->explicit_u || out->b->explicit_u) && out->a->ival < out->b->ival) return 0;
+    if (out->kind != EXPR_BIN || !is_const_leaf(out->a) || !is_const_leaf(out->b)) { return 0; }
+    if (out->a->kind != EXPR_INT || out->b->kind != EXPR_INT || out->a->is_u64 || out->b->is_u64) { return 1; }
+    if (strcmp(out->op, "-") == 0 && (out->a->explicit_u || out->b->explicit_u) && out->a->ival < out->b->ival) { return 0; }
+    if (strcmp(out->op, ">>") == 0 && !out->a->explicit_u && (out->a->ival < 0 || out->a->ival >= 0x80000000ll)) { return 0; }
+    if (strcmp(out->op, "/") == 0 && !out->a->explicit_u && !out->b->explicit_u && (out->a->ival < 0 || out->a->ival >= 0x80000000ll || out->b->ival < 0 || out->b->ival >= 0x80000000ll)) { return 0; }
     return !mv->is_u64 && mv->ival >= -0x80000000ll && mv->ival <= 0xFFFFFFFFll;
 }
 static Skl2Expr *sub_expr(Expander *ex, const Skl2Expr *e, const Skl2Map *rename, int line) {

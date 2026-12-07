@@ -78,12 +78,12 @@ instantiate quant_group_qdq_tpl<0> as d41_kv_fp4_qdq_256; instantiate quant_grou
     acqbulk(); reg u32 packed = 0; reg u32 sc = 0;
     if constexpr (IS_KEYS == 0) { reg u64 gtid = mul_wide_u32(ctaid_x(), ntid_x()) + u32_to_u64(tid_x()); if (gtid >= octets) { preexit(); return; } rq_pack_fp4_block8(ldg128_stream(ptr_add(src, gtid, 16)), packed, sc); stg32(ptr_add(codes, gtid, 4), packed); if ((gtid[0] & 3) == 0) { stg8(ptr_add(scales_q, gtid >> 2, 1), sc); } }
     else {
-        reg u32 key = (ctaid_x() * ntid_x() + tid_x()) >> 4; reg u32 lane16 = tid_x() & 15; if (key >= stride) { preexit(); return; }
-        reg u32 seq = ldg32_persist(seq_of_row); reg u32 deg = param_u32(view, 40); reg u32 rk = param_u32(view, 44); reg u32 gr = param_u32(view, 48);
-        reg u32 lim = 0; kv_shard_local_keys(deg, rk, gr, ldg32_persist(ptr_add(length, seq, 4)), lim); if (key >= lim) { preexit(); return; }
-        reg u32 lpos = 0; kv_shard_local_pos(deg, rk, gr, key, lpos); reg u64 slot = 0; reg u32 ok = 0; kv_shard_slot_addr_gen(view, seq, lpos, page_slots, slot_bytes, slot, ok);
-        reg u32x4 raw = pack_u32x4(0, 0, 0, 0); if (ok != 0) { raw = ldg128_stream(ptr_add(slot, lane16, 16)); } rq_pack_fp4_block8(raw, packed, sc); stg32(ptr_add(codes, key * 16 + lane16, 4), packed);
-        reg u32 s4 = shfl_down(sc, 4); reg u32 s8 = shfl_down(sc, 8); reg u32 s12 = shfl_down(sc, 12); if (lane16 == 0) { stg32(ptr_add(scales_k, key, 4), sc | (s4 << 8) | (s8 << 16) | (s12 << 24)); }
+        reg u32 key = (ctaid_x() * ntid_x() + tid_x()) >> 4; reg u32 wkey = key & 0xFFFFFFFE; reg u32 lane16 = tid_x() & 15; if (wkey >= stride) { preexit(); return; }
+        reg u32 seq = ldg32_persist(seq_of_row); if (seq == 0xFFFFFFFF) { preexit(); return; } reg u32 deg = param_u32(view, 40); reg u32 rk = param_u32(view, 44); reg u32 gr = param_u32(view, 48);
+        reg u32 lim = 0; kv_shard_local_keys(deg, rk, gr, ldg32_persist(ptr_add(length, seq, 4)), lim); if (wkey >= lim) { preexit(); return; }
+        reg u32 vk = (key < stride && key < lim) ? 1 : 0; reg u32 lpos = 0; kv_shard_local_pos(deg, rk, gr, key, lpos); reg u64 slot = 0; reg u32 ok = 0; if (vk != 0) { kv_shard_slot_addr_gen(view, seq, lpos, page_slots, slot_bytes, slot, ok); }
+        reg u32x4 raw = pack_u32x4(0, 0, 0, 0); if (ok != 0) { raw = ldg128_stream(ptr_add(slot, lane16, 16)); } rq_pack_fp4_block8(raw, packed, sc); if (vk != 0) { stg32(ptr_add(codes, key * 16 + lane16, 4), packed); }
+        reg u32 s4 = shfl_down(sc, 4); reg u32 s8 = shfl_down(sc, 8); reg u32 s12 = shfl_down(sc, 12); if (lane16 == 0 && vk != 0) { stg32(ptr_add(scales_k, key, 4), sc | (s4 << 8) | (s8 << 16) | (s12 << 24)); }
     }
     preexit();
 }
@@ -155,7 +155,7 @@ macro rq_cand_filter(blocks, blk_cnt, topk_blocks, s_cnt, s_thr, tid, wid, lane,
 }
 macro rq_shard_block_max(scores_f32, score_stride, shard, seq_of_row, ctx_len, row_pos, block_scores_f32, block_stride, tid) {
     reg u32 row = ctaid_x(); reg u64 scores = ptr_add(scores_f32, row, score_stride << 2); reg u64 blocks = ptr_add(block_scores_f32, row, block_stride << 2);
-    reg u32 reach = ldg32_persist(ptr_add(ctx_len, ldg32_persist(ptr_add(seq_of_row, row, 4)), 4)); reg u32 rp = ldg32_persist(ptr_add(row_pos, row, 4)); if (rp + 1 < reach) { reach = rp + 1; }
+    reg u32 reach = 0; row_active_keys(row, seq_of_row, ctx_len, row_pos, reach);
     reg u32 deg = param_u32(shard, 0); reg u32 rk = param_u32(shard, 4); reg u32 gr = param_u32(shard, 8);
     reg u32 local = 0; kv_shard_local_keys(deg, rk, gr, reach, local); reg u32 pinned = RQ_NO_ROW; if (reach != 0) { reg u32 rem = 0; u32_divmod(reach - 1, gr, pinned, rem); }
     for (reg u32 blk = tid; blk < block_stride; blk += 256) {
@@ -288,11 +288,9 @@ instantiate d41_exchange_slots_tpl<4, 1> as d41_exchange_slots_r4_e384; instanti
 instantiate d41_engram_slots_tpl<4> as d41_engram_slots_r4; instantiate d41_engram_slots_tpl<16> as d41_engram_slots_r16;
 macro rq_topk_row_active(row, n, seq, len, bound, dense_limit, pool_stride, out_eff, out_skip) {
     out_skip = 0; out_eff = n;
-    if (dense_limit != 0 && (seq[0] | seq[1]) != 0) {
-        if ((len[0] | len[1]) != 0) {
-            reg u32 b_ = ldg32_persist(ptr_add(len, ldg32_persist(ptr_add(seq, row, 4)), 4)); if ((bound[0] | bound[1]) != 0) { reg u32 rp1_ = ldg32_persist(ptr_add(bound, row, 4)) + 1; if (rp1_ < b_) { b_ = rp1_; } }
-            if (b_ <= dense_limit) { out_skip = 1; out_eff = 0; } else { reg u32 act_ = b_; if (pool_stride > 1) { reg u32 qr_ = 0; u32_divmod(b_, pool_stride, act_, qr_); } out_eff = (act_ < n) ? act_ : n; }
-        }
+    if ((seq[0] | seq[1]) != 0 && (len[0] | len[1]) != 0) {
+        reg u32 b_ = 0; row_active_keys(row, seq, len, bound, b_);
+        if (dense_limit != 0 && b_ <= dense_limit) { out_skip = 1; out_eff = 0; } else { reg u32 act_ = b_; if (pool_stride > 1) { reg u32 qr_ = 0; u32_divmod(b_, pool_stride, act_, qr_); if (qr_ != 0) { act_ = act_ + 1; } } out_eff = (act_ < n) ? act_ : n; }
     }
 }
 macro rq_topk_load4(row_ptr, idx, eff_n, aligned16, kv) {
