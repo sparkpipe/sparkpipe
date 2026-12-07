@@ -8209,7 +8209,61 @@ kernel[64, 32] bug_dyn_war_ldgsts(global u32* idx, global u32* src, global u32* 
         subprocess.run([str(p_bin), str(snap_dir)], cwd=str(ROOT), check=True)
 
 
+def test_fmnmx_pipe_stall_and_fadd_abs_commute_regressions():
+    src = """
+kernel[32, 32] fmnmx_cross_pipe(global f32* dst, f32 a, f32 b, f32 c) {
+    reg f32 m = maxf(a, b);
+    reg f32 s = m + c;
+    reg f32 n = minf(s, c);
+    reg f32 p = fma(n, a, b);
+    reg f32 w = warp_max(p);
+    stg32(dst, f32_as_u32(w - c));
+}
+kernel[32, 32] fadd_abs_no_commute(global f32* dst, f32 a, f32 b, f32 c) {
+    reg f32 x = b * c;
+    reg f32 y = fabsf(a) + b;
+    stg32(dst, f32_as_u32(x + y + c));
+}
+"""
+    secs, _ = compile_src(src)
+    by_name = {k.replace(".text.", ""): v for k, v in secs}
+    insns = by_name["fmnmx_cross_pipe"]
+    fmnmx_idxs = [i for i, (lo, _) in enumerate(insns) if (lo & 0xFFFF) == 0x7209]
+    assert len(fmnmx_idxs) >= 3, f"expected >=3 FMNMX ops, got {len(fmnmx_idxs)}"
+    fp_opcs = {0x220, 0x820, 0x221, 0x421, 0x223, 0x823}
+    checked = 0
+    for fi in fmnmx_idxs:
+        rd = (insns[fi][0] >> 16) & 0xFF
+        cyc = (insns[fi][1] >> 41) & 0xF
+        for j in range(fi + 1, len(insns)):
+            lo, hi = insns[j]
+            opc12 = lo & 0xFFF
+            if opc12 in fp_opcs:
+                ra = (lo >> 24) & 0xFF
+                rb = (lo >> 32) & 0xFF if opc12 in {0x220, 0x221, 0x223} else 255
+                rc = hi & 0xFF if opc12 in {0x223, 0x823} else 255
+                if rd in (ra, rb, rc):
+                    assert cyc >= 5, f"FMNMX->{hex(opc12)} cross-pipe RAW stall must be >=5 cycles, got {cyc} at insns {fi}->{j}"
+                    checked += 1
+                    break
+            if ((lo >> 16) & 0xFF) == rd and (lo & 0xFFF) not in {0x986, 0x97F, 0x947, 0x94D}:
+                break
+            cyc += (hi >> 41) & 0xF
+    assert checked >= 3, f"expected >=3 checked FMNMX->FP32 edges, got {checked}"
+
+    insns2 = by_name["fadd_abs_no_commute"]
+    fadd_abs = [(lo, hi) for lo, hi in insns2 if (lo & 0xFFF) == 0x221 and ((hi >> 9) & 1) == 1]
+    assert len(fadd_abs) == 1, f"expected 1 FADD with abs_a bit, got {len(fadd_abs)}"
+    lo_a, _ = fadd_abs[0]
+    ra_a, rb_a = (lo_a >> 24) & 0xFF, (lo_a >> 32) & 0xFF
+    fmul_r = [(lo, hi) for lo, hi in insns2 if (lo & 0xFFF) == 0x220]
+    assert fmul_r, "expected FMUL_R for b * c"
+    b_or_c = {(fmul_r[0][0] >> 24) & 0xFF, (fmul_r[0][0] >> 32) & 0xFF}
+    assert ra_a not in b_or_c and rb_a in b_or_c, f"fabsf(a)+b must keep a in ra (abs slot), got ra=R{ra_a} rb=R{rb_a} vs b*c={b_or_c}"
+
+
 def main():
+    test_fmnmx_pipe_stall_and_fadd_abs_commute_regressions()
     test_wave14_2753_2654_2657_and_codegen_regressions()
     test_wave13_2749_2661_2678_and_slack_hoist_regressions()
     test_dedup_phys_bwd_pdef_and_trans_alias_regressions()

@@ -1643,7 +1643,7 @@ static Val *eval_shfl_reduce(KernelCompiler *kc, const char *name, Skl2Expr *con
         if (d->regs[0] != v->regs[0]) emit_mov_r(kc, d->regs[0], v->regs[0]);
         for (size_t i = kRed[k].start; i < 5u; ++i) {
             emit_shfl(kc, OP_SHFL_BFLY, tmp, d->regs[0], kWM[i], 0);
-            emit_r2(kc, kRed[k].is_max ? OP_FMNMX_R : OP_FADD_R, d->regs[0], d->regs[0], tmp, kRed[k].is_max ? 1 : 0, PIPE_FP32); }
+            emit_r2(kc, kRed[k].is_max ? OP_FMNMX_R : OP_FADD_R, d->regs[0], d->regs[0], tmp, kRed[k].is_max ? 1 : 0, kRed[k].is_max ? PIPE_GEN : PIPE_FP32); }
         return d; }
     return NULL; }
 static Val *eval_bar_intrinsic(KernelCompiler *kc, const char *name, Skl2Expr *const *args) {
@@ -1738,7 +1738,7 @@ static Val *eval_call(KernelCompiler *kc, const char *name, Skl2Expr *const *arg
     for (size_t i = 0u; i < sizeof(kBin) / sizeof(kBin[0]); ++i) if (strcmp(name, kBin[i].n) == 0) {
         uint32_t ar = eval_expr(kc, args[0], NULL)->regs[0], br = eval_expr(kc, args[1], NULL)->regs[0]; Val *d = dst_for(kc, kBin[i].vt, hint, kBin[i].any_s, 0);
         if (kBin[i].k == OP_PRMT_I) emit_ri(kc, OP_PRMT_I, d->regs[0], ar, 0x5410u, br);
-        else if (kBin[i].k == OP_FMNMX_R) emit_r2(kc, OP_FMNMX_R, d->regs[0], ar, br, kBin[i].fl, PIPE_FP32);
+        else if (kBin[i].k == OP_FMNMX_R) emit_r2(kc, OP_FMNMX_R, d->regs[0], ar, br, kBin[i].fl, PIPE_GEN);
         else emit_r2(kc, kBin[i].k, d->regs[0], br, ar, 0, PIPE_GEN);
         return d; }
     if (strcmp(name, "ctz") == 0) {
@@ -2537,7 +2537,7 @@ static int op_commute_reuse(CodeOp *op, const uint32_t ls[3], const RegSet *lwr,
         if (apply && bi >= 0) { op->b = o[kP[bi][0]]; op->c = o[kP[bi][1]]; op->d = o[kP[bi][2]]; }
         return best; }
     int sw01 = op->kind == OP_FFMA_R || op->kind == OP_FMUL_R || op->kind == OP_IMAD_R || op->kind == OP_IMAD_WIDE_R || op->kind == OP_HMUL2_BF16_R || (op->kind == OP_FMNMX_R && (op->flags & 6) == 0);
-    int sw02 = (op->kind == OP_FADD_R && (op->flags & 3) == 0) || (op->kind == OP_IADD3_I && op->flags == 0);
+    int sw02 = (op->kind == OP_FADD_R && op->flags == 0) || (op->kind == OP_IADD3_I && op->flags == 0);
     if (sw01 || sw02) {
         uint32_t t[3] = { s[0], s[1], s[2] }; int q = sw01 ? 1 : 2; uint32_t tmp = t[0]; t[0] = t[q]; t[q] = tmp;
         int h = count_reuse_s(ls, lwr, t);
