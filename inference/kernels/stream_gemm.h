@@ -123,6 +123,17 @@ static inline int32_t LmStreamGemmLaunchC(LmWeightFormat fmt, const LmStreamGemm
 		};
 		return LinearSkl2LaunchArgs(LINEARSKL2_std_gemm_b32_bf16_128, (args->output_dimension + 63u) / 64u, 1u, 1u, 128u, 1u, 0u, stream, ga, 15u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
+	if ( args->group_row_offset != 0 && fmt == LM_FMT_FP8 && args->output_bf16 != 0 && args->output_f32 == 0 && args->output_column_offset == 0u && args->output_row_stride == args->output_dimension && (args->input_dimension & 127u) == 0u && args->scale.row_group_stride_entries == args->input_dimension / 128u && args->groups <= 65535u && args->output_dimension >= 64u ) {
+		const uint32_t mean = (args->rows + args->groups - 1u) / args->groups;
+		if ( mean >= 16u ) {
+			const uint32_t tm = mean > 64u ? 128u : (mean > 32u ? 64u : 32u), kid = tm == 128u ? LINEARSKL2_std_gemm_grp_fp8_128x128 : (tm == 64u ? LINEARSKL2_std_gemm_grp_fp8_64x128 : LINEARSKL2_std_gemm_grp_fp8_32x128), sh = tm == 32u ? 73728u : 98304u;
+			uint32_t sl = (uint32_t)(((uint64_t)args->rows + (uint64_t)args->groups * tm - 1u) / ((uint64_t)args->groups * tm));
+			if ( sl < 1u ) sl = 1u;
+			if ( sl > 8u ) sl = 8u;
+			const SparkGpuArg ga[12] = { SparkGpuArgP(args->weight), SparkGpuArgP(args->activation), SparkGpuArgP(args->output_bf16), SparkGpuArgP(args->scale.data), SparkGpuArgP(args->group_row_offset), SparkGpuArgP(args->source_row_map), SparkGpuArgU32((uint32_t)(args->weight_group_bytes >> 4u)), SparkGpuArgU32((uint32_t)args->scale.group_stride_entries), SparkGpuArgU32(sl), SparkGpuArgU32(args->groups), SparkGpuArgU32(args->input_dimension), SparkGpuArgU32(args->output_dimension) };
+			return LinearSkl2LaunchArgs(kid, (args->output_dimension + 127u) / 128u, args->groups, sl, 256u, 1u, sh, stream, ga, 12u) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
+		}
+	}
 	n_tiles = (args->output_dimension + 63u) / 64u; gx = n_tiles; gy = (args->rows + 63u) / 64u; gz = 1u;
 	mode_flags = 0u; rows_or_groups = args->rows;
 	if ( args->group_row_offset != 0 ) {

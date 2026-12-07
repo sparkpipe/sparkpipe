@@ -1065,8 +1065,7 @@ static SparkStatus SparkStageKvBindingPoolLayout(SparkStageKvBinding *binding,ui
 	offsets = (uint64_t *)malloc((size_t)count * sizeof(uint64_t));
 	binding->kv_pool_chunk_need = (uint32_t *)malloc((size_t)count * sizeof(uint32_t));
 	if ( slots == 0 || offsets == 0 || binding->kv_pool_chunk_need == 0 ) {
-		free(slots);
-		free(offsets);
+		free(slots); free(offsets); free(binding->kv_pool_chunk_need); binding->kv_pool_chunk_need = 0;
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	for (index=0u; index<count; index++) {
@@ -1185,7 +1184,7 @@ static void SparkStageKvBindingWindowOffsets(const SparkStageKvBinding *binding,
 static SparkStatus SparkStageKvBindingPoolLayoutWindowed(SparkStageKvBinding *binding,uint64_t lane_entries,SparkWeightdKvPoolRequest *request,uint64_t region_offsets[SPARK_STAGE_KV_MAX_REGIONS],uint64_t **offsets_out)
 {
 	SparkStageKvPoolSlot *slots;
-	uint64_t granularity = 0u,chunk,group,pages,table_span,cursor,raw,bytes,piece,start,step,*offsets;
+	uint64_t granularity = 0u,chunk,group,pages,table_span,cursor,raw,bytes,piece,start,step,*offsets,count64;
 	uint32_t count = 0u,index,region,layer,layers,minimum = 0u,given_up;
 	SparkStatus status = SparkWeightdKvPoolGranularity(&granularity);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
@@ -1212,21 +1211,22 @@ static SparkStatus SparkStageKvBindingPoolLayoutWindowed(SparkStageKvBinding *bi
 		region_offsets[region] = cursor;
 		cursor += ((uint64_t)binding->physical_page_count + binding->shared_page_count) * binding->region_packed_page_bytes[region];
 	}
-	count = (uint32_t)(table_span / chunk);
-	for (region=0u; region<binding->region_count; region++)
-		count += (uint32_t)((uint64_t)binding->physical_page_count * binding->region_packed_page_bytes[region] / chunk);
-	if ( count > SPARK_WEIGHTD_KV_POOL_CHUNKS_MAX || (uint64_t)binding->shared_page_count * binding->page_bytes / granularity != binding->kv_shared.chunk_count ) {
-		fprintf(stderr,"%s kv binding refused: the windowed KV pool needs %u chunks of %llu bytes (weightd carries %u) and a %u-chunk window\n",binding->module_tag,count,
+	count64 = table_span / chunk;
+	for (region=0u; region<binding->region_count && count64 <= SPARK_WEIGHTD_KV_POOL_CHUNKS_MAX; region++)
+		count64 += (uint64_t)binding->physical_page_count * binding->region_packed_page_bytes[region] / chunk;
+	if ( count64 > SPARK_WEIGHTD_KV_POOL_CHUNKS_MAX || (uint64_t)binding->shared_page_count * binding->page_bytes / granularity != binding->kv_shared.chunk_count ) {
+		fprintf(stderr,"%s kv binding refused: the windowed KV pool needs %llu chunks of %llu bytes (weightd carries %u) and a %u-chunk window\n",binding->module_tag,(unsigned long long)count64,
 			(unsigned long long)chunk,SPARK_WEIGHTD_KV_POOL_CHUNKS_MAX,binding->kv_shared.chunk_count);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	slots = (SparkStageKvPoolSlot *)calloc(count,sizeof(*slots));
-	offsets = (uint64_t *)malloc((size_t)count * sizeof(uint64_t));
-	binding->kv_pool_chunk_need = (uint32_t *)malloc((size_t)count * sizeof(uint32_t));
-	binding->shared_chunk_offsets = (uint64_t *)malloc((size_t)binding->kv_shared.chunk_count * sizeof(uint64_t));
+	count = (uint32_t)count64;
+	slots = (SparkStageKvPoolSlot *)calloc(count ? count : 1u,sizeof(*slots));
+	offsets = (uint64_t *)malloc((size_t)(count ? count : 1u) * sizeof(uint64_t));
+	binding->kv_pool_chunk_need = (uint32_t *)malloc((size_t)(count ? count : 1u) * sizeof(uint32_t));
+	binding->shared_chunk_offsets = (uint64_t *)malloc((size_t)(binding->kv_shared.chunk_count ? binding->kv_shared.chunk_count : 1u) * sizeof(uint64_t));
 	if ( slots == 0 || offsets == 0 || binding->kv_pool_chunk_need == 0 || binding->shared_chunk_offsets == 0 ) {
-		free(slots);
-		free(offsets);
+		free(slots); free(offsets); free(binding->kv_pool_chunk_need); free(binding->shared_chunk_offsets);
+		binding->kv_pool_chunk_need = 0; binding->shared_chunk_offsets = 0;
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	index = 0u;
@@ -1847,16 +1847,15 @@ SparkStatus SparkStageKvBindingAdmit(SparkStageKvBinding *binding,const SparkMod
 		status = SparkKvLaneTransactionsAdmit(&binding->transactions,request);
 	if ( status == SPARK_STATUS_OK && binding->recurrent.lane_bytes != 0u )
 		status = SparkStageKvBindingRecurrentAdmit(binding,request,&held);
-	if ( status == SPARK_STATUS_OK )
-		binding->control_generation = request->control_generation;
-	if ( status == SPARK_STATUS_OK && (request->frame_flags & SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_RELEASE) != 0u )
+	if ( status == SPARK_STATUS_OK ) binding->control_generation = request->control_generation;
+	if ( status == SPARK_STATUS_OK && (request->frame_flags & SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_RELEASE) != 0u ) {
 		for (lane=0u; lane<request->cache_lane_count; lane++)
 			atomic_store_explicit(&binding->lane_bound[request->cache_lanes[lane].resident_sequence_slot],0u,memory_order_release);
-	if ( status == SPARK_STATUS_OK && ((request->frame_flags & SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_RELEASE) != 0u ||
-		request->admission_flags == SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_ABORT) ) {
+		SparkStageKvTrimStateStoreLocked(binding,SparkStageKvStateStoreKeepLimit(binding));
+	}
+	if ( status == SPARK_STATUS_OK && ((request->frame_flags & SPARK_MODEL_DRIVER_FRAME_FLAG_CACHE_RELEASE) != 0u || request->admission_flags == SPARK_MODEL_DRIVER_ADMISSION_FLAG_CACHE_ABORT) ) {
 		doomed_count = SparkStageKvTrimLaneStatesLocked(binding,SPARK_STAGE_KV_LANE_STATE_WARM_SLOTS,doomed,SPARK_STAGE_KV_RESTORE_SLOTS);
 		doomed_count += SparkStageKvTrimStagedBounceLocked(binding,0u,doomed + doomed_count,SPARK_STAGE_KV_STAGED_BOUNCE_SLOTS);
-		SparkStageKvTrimStateStoreLocked(binding,SparkStageKvStateStoreKeepLimit(binding));
 	}
 	SparkStageKvBindingWakeSaver(binding);
 	SparkStageKvBindingUnlock(binding,SPARK_STAGE_KV_LOCK_SITE_ADMIT,held);
@@ -2154,13 +2153,14 @@ static uint32_t SparkStageKvActiveBoundCount(const SparkStageKvBinding *binding)
 
 static uint32_t SparkStageKvStateStoreKeepLimit(const SparkStageKvBinding *binding)
 {
-	return(SparkStageKvActiveBoundCount(binding) > SPARK_STAGE_KV_STATE_BURST_ACTIVE_LANES ?
-		SPARK_STAGE_KV_LANE_STATE_WARM_SLOTS : SPARK_STAGE_KV_STATE_STORE_WARM_SLOTS);
+	return(SparkStageKvActiveBoundCount(binding) > SPARK_STAGE_KV_STATE_BURST_ACTIVE_LANES ? SPARK_STAGE_KV_LANE_STATE_WARM_SLOTS : SPARK_STAGE_KV_STATE_STORE_WARM_SLOTS);
 }
 
 static void SparkStageKvTrimStateStoreLocked(SparkStageKvBinding *binding,uint32_t keep_limit)
 {
+	uint32_t index;
 	if ( binding->recurrent.lane_bytes < SPARK_STAGE_KV_STATE_TRIM_MIN_BYTES ) return;
+	for (index=0u; index<SPARK_STAGE_KV_RESTORE_SLOTS; index++) if ( binding->restores[index].state != SPARK_STAGE_KV_RESTORE_FREE ) return;
 	while ( binding->state_store.backing_page_count > keep_limit )
 		if ( SparkKvPageCacheDemoteState(&binding->page_cache,0,0u) != SPARK_STATUS_OK ) break;
 }

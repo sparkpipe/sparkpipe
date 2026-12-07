@@ -318,6 +318,7 @@ static bool SpNemEmitConverted1D(SpRankWriter *writers, uint32_t tp, const SpChe
     const char *src_name, const char *dst_name, uint32_t count, bool shard, bool to_f32)
 {
     const SpTensorMeta *tm = 0;
+    if (tp == 0u || (shard && (count % tp) != 0u)) return false;
     const uint32_t local_n = shard ? (count / tp) : count;
     const uint32_t out_elem = to_f32 ? (uint32_t)sizeof(float) : (uint32_t)sizeof(uint16_t);
     const char *kind = to_f32 ? "f32" : "bf16";
@@ -326,7 +327,6 @@ static bool SpNemEmitConverted1D(SpRankWriter *writers, uint32_t tp, const SpChe
     uint32_t shape[1] = { local_n };
     uint32_t r, k;
     bool ok = true;
-    if (shard && (count % tp) != 0u) return false;
     raw = SpNeedFloatRaw(ckpt, src_name, (uint64_t)count, &tm);
     if (raw == 0 || (buf = (uint8_t *)malloc((size_t)local_n * out_elem)) == 0) return false;
     for (r = 0u; ok && r < tp; ++r)
@@ -353,7 +353,7 @@ static bool SpNemEmitBf16Tensor(SpRankWriter *writers, uint32_t tp, const SpChec
     const uint8_t *src_bytes;
     uint32_t r, row;
     bool ok = true;
-    if (raw == 0) return false;
+    if (raw == 0 || tp == 0u) return false;
     if (tm->dtype == SP_DTYPE_BF16) src_bytes = raw;
     else
     {
@@ -392,11 +392,11 @@ static bool SpNemEmitBf16Tensor(SpRankWriter *writers, uint32_t tp, const SpChec
     }
     else
     {
+        if (kv_heads == 0u || (rows % kv_heads) != 0u || ((kv_heads % tp) != 0u && (tp % kv_heads) != 0u)) { free(bf); return false; }
         const uint32_t hd = rows / kv_heads;
         const uint32_t lkv = tp <= kv_heads ? (kv_heads / tp) : 1u;
         const uint32_t rg = tp <= kv_heads ? 1u : (tp / kv_heads);
         uint32_t sh[2] = { lkv * hd, cols };
-        ok = kv_heads > 0u && (rows % kv_heads) == 0u && ((kv_heads % tp) == 0u || (tp % kv_heads) == 0u);
         for (r = 0u; ok && r < tp; ++r)
         {
             const uint32_t h0 = tp <= kv_heads ? r * lkv : r / rg;
@@ -449,7 +449,7 @@ static bool SpNemEmitNvfp4Linear(SpRankWriter *writers, uint32_t tp, const SpChe
     float s2 = 1.0f;
     uint32_t r, row;
     bool ok = true;
-    if ((cols % 16u) != 0u || mode > 2u) return false;
+    if (tp == 0u || (cols % 16u) != 0u || mode > 2u) return false;
     snprintf(n_ws, sizeof(n_ws), "%s.weight_scale", src_base);
     snprintf(n_s2, sizeof(n_s2), "%s.weight_scale_2", src_base);
     snprintf(ds, sizeof(ds), "%s.scale", dst_name);
@@ -848,6 +848,7 @@ static bool SpNemEmitHead(SpRankWriter *writers, uint32_t tp, const SpCheckpoint
 {
     char wkey[SP_NAME_CAP], skey[SP_NAME_CAP];
     const SpTensorMeta *tw, *ts;
+    if (writers == 0 || ckpt == 0 || c == 0 || tp == 0u || (c->vocab % tp) != 0u) return false;
     if (c->head_is_embed)
     {
         tw = SpNemFind(ckpt, c->embed_name);
@@ -865,11 +866,11 @@ static bool SpNemEmitHead(SpRankWriter *writers, uint32_t tp, const SpCheckpoint
         float sc = 1.0f;
         const uint32_t sr = c->vocab / tp;
         const size_t slice_elems = (size_t)sr * c->hidden;
-        const uint8_t *raw = ckpt->shards[tw->shard_index].base + tw->data_begin;
-        uint16_t *bf = (uint16_t *)malloc(slice_elems * sizeof(uint16_t));
+        const uint8_t *raw = (tw->ndim == 2u && tw->shape[0] == c->vocab && tw->shape[1] == c->hidden)
+            ? SpTensorTypedRaw(ckpt, tw, (uint64_t)c->vocab * c->hidden, true) : 0;
+        uint16_t *bf = raw != 0 ? (uint16_t *)malloc((slice_elems ? slice_elems : 1u) * sizeof(uint16_t)) : 0;
         uint32_t sh[2] = { sr, c->hidden }, r;
-        bool ok = (c->vocab % tp) == 0u && bf != 0 && tw->ndim == 2u && tw->shape[0] == c->vocab && tw->shape[1] == c->hidden &&
-                  (tw->data_end - tw->data_begin) == (uint64_t)c->vocab * c->hidden && (ts == 0 || SpLoadScalarF32(ckpt, ts, &sc));
+        bool ok = raw != 0 && bf != 0 && (ts == 0 || SpLoadScalarF32(ckpt, ts, &sc));
         for (r = 0u; ok && r < tp; ++r)
         {
             const uint8_t *src = raw + (size_t)r * slice_elems;
@@ -964,7 +965,7 @@ static int SpPackNemotronRun(const char *source_dir, const char *out_dir, const 
     uint32_t r, l;
     bool ok = true;
     if (!SpNemLoadConfig(source_dir, &cfg)) return 1;
-    if ((cfg.vocab % tp) != 0u) return 1;
+    if (tp == 0u || (cfg.vocab % tp) != 0u) return 1;
     if (!SpCheckpointLoad(source_dir, &ckpt)) return 1;
     if (!SpNemDiscoverPrefixes(&ckpt, &cfg) || (cfg.mtp_layers > 0u && cfg.mtp_sublayers == 0u) || !SpMakeDirs(out_dir))
     {
