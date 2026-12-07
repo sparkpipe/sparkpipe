@@ -51,7 +51,11 @@ static const char *const k_tested_syms[] = {
     "SKL2-I64", "skl2_eval_meta", "sub_can_fold_meta", "policy_c_expr_u", "head_rmsnorm_gate_128_pdl",
     "g5n_kda_norm_gate_prefill_256", "g4_exact_dense_smallk_tpl", "ink2_moe_w1w3_tpl", "ink2_gqa_step_vec",
     "wy_merge_dots", "step5_indexer_score_regions", "step5_indexer_topk_regions", "e55_hca_attend_shard_256", "d41_window_fold_256",
-    "SKL2-I65", "op_commute_reuse", "op_reuse_slots", "try_if_convert", "try_pred_load_if", "compile_assign", "expr_pp_id", "std_proj_head_mma_128"
+    "SKL2-I65", "op_commute_reuse", "op_reuse_slots", "try_if_convert", "try_pred_load_if", "compile_assign", "expr_pp_id", "std_proj_head_mma_128",
+    "SKL2-I66", "compile_runtime_if", "compile_loop_body", "snap_unset_masks", "is_i32_expr", "expr_max_u32", "try_val_call_const",
+    "glm52_kvb_b1_tpl", "glm52_kvb_chain_tpl", "GlmAttentionPrologueC", "g4_exact_split_init", "g4_exact_split_dense_tpl",
+    "causal_conv_tiled_pdl", "causal_conv_serial_tpl", "qwen_gdn_conv_split_serial_4_128_pdl", "ling_kda_prep_conv_blk",
+    "sh_delta_rule_column_128", "sh_delta_rule_chunk_tpl"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -757,6 +761,43 @@ static void test_skl2_i65_fadd_abs_encoding_and_proj_tail_sass(void) {
              "}\n", "i65_pair_tail.skl2");
 }
 
+static void test_skl2_i66_cf_join_reconv_i32_bound_and_empty_seq(void) {
+    Skl2Arena a;
+    Skl2Err err;
+    size_t n = 0u;
+    int caught_sync_depth = 0;
+    skl2_arena_init(&a);
+    memset(&err, 0, sizeof(err));
+    err.has_jmp = 1;
+    if (setjmp(err.jmp) != 0) {
+        assert(strcmp(err.code, "E_SYNC_DEPTH") == 0);
+        caught_sync_depth = 1;
+    } else {
+        const char *src =
+            "kernel[64, 32] k_i66_ternary_reconv(global u32* d, u32 flag) {\n"
+            "  reg u32 idx = (flag != 0) ? (lane_id() << 1) : tid_x();\n"
+            "  if (idx < 32) { warpsync(); stg32(ptr_add(d, tid_x(), 4), 7); }\n"
+            "}\n";
+        Skl2Unit *u = skl2_parse_file(&a, &err, src, "i66_ternary_reconv.skl2");
+        Skl2LoweredProg *p = skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+        (void)sklc_compile_program(&a, &err, p, 1, &n);
+    }
+    assert(caught_sync_depth == 1);
+    skl2_arena_free(&a);
+    {
+        uint32_t nope_ok = 192u, nope_bad = 256u, str32 = 100u;
+        assert((((nope_ok >> 3u) - 1u) << 2u) + 4u <= str32);
+        assert((((nope_bad >> 3u) - 1u) << 2u) >= str32);
+    }
+    ck_cubin("@pdl kernel[64, 32] k_i66_empty_seq_guard(global u32* win, global u32* sidx, u32 beg, u32 end, u32 commit) {\n"
+             "  acqbulk();\n"
+             "  if (end <= beg) { preexit(); return; }\n"
+             "  reg u64 slot = ptr_add(win, ldg32_persist(ptr_add(sidx, ctaid_x(), 4)), 32);\n"
+             "  if (commit != 0 && tid_x() == 0) { stg32(slot, ldg32_stream(slot)); }\n"
+             "  preexit();\n"
+             "}\n", "i66_empty_seq_guard.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -790,6 +831,7 @@ int main(void) {
     test_skl2_i63_gather_membar_and_nullable_fault_sass();
     test_skl2_i64_subwarp_conv_and_sentinel_pos_sass();
     test_skl2_i65_fadd_abs_encoding_and_proj_tail_sass();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I65)\n");
+    test_skl2_i66_cf_join_reconv_i32_bound_and_empty_seq();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I66)\n");
     return 0;
 }

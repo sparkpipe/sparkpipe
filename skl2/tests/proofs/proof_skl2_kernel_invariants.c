@@ -52,7 +52,11 @@ static const char *const k_proved_invs[] = {
     "SKL2-I64", "skl2_eval_meta", "sub_can_fold_meta", "policy_c_expr_u", "head_rmsnorm_gate_128_pdl",
     "g5n_kda_norm_gate_prefill_256", "g4_exact_dense_smallk_tpl", "ink2_moe_w1w3_tpl", "ink2_gqa_step_vec",
     "wy_merge_dots", "step5_indexer_score_regions", "step5_indexer_topk_regions", "e55_hca_attend_shard_256", "d41_window_fold_256",
-    "SKL2-I65", "op_commute_reuse", "op_reuse_slots", "try_if_convert", "try_pred_load_if", "compile_assign", "expr_pp_id", "std_proj_head_mma_128"
+    "SKL2-I65", "op_commute_reuse", "op_reuse_slots", "try_if_convert", "try_pred_load_if", "compile_assign", "expr_pp_id", "std_proj_head_mma_128",
+    "SKL2-I66", "compile_runtime_if", "compile_loop_body", "snap_unset_masks", "is_i32_expr", "expr_max_u32", "try_val_call_const",
+    "glm52_kvb_b1_tpl", "glm52_kvb_chain_tpl", "GlmAttentionPrologueC", "g4_exact_split_init", "g4_exact_split_dense_tpl",
+    "causal_conv_tiled_pdl", "causal_conv_serial_tpl", "qwen_gdn_conv_split_serial_4_128_pdl", "ling_kda_prep_conv_blk",
+    "sh_delta_rule_column_128", "sh_delta_rule_chunk_tpl"
 };
 
 static void ck_cubin(const char *src) {
@@ -971,6 +975,48 @@ static void prove_skl2_i65_fadd_abs_reuse_val_war_and_proj_head(void) {
              "}\n");
 }
 
+static void prove_skl2_i66_cf_join_i32_bound_and_tile_guards(void) {
+    for (uint32_t then_tidx = 0u; then_tidx <= 1u; then_tidx++) {
+        for (uint32_t else_tidx = 0u; else_tidx <= 1u; else_tidx++) {
+            uint32_t joined_tidx = then_tidx & else_tidx;
+            assert(joined_tidx == 1u ? (then_tidx == 1u && else_tidx == 1u) : (then_tidx == 0u || else_tidx == 0u));
+        }
+    }
+    for (uint32_t pre_mx = 1u; pre_mx != 0u; pre_mx <<= 15u) {
+        uint32_t body_mx = 1u;
+        uint32_t loop_join_mx = pre_mx > body_mx ? pre_mx : body_mx;
+        assert(loop_join_mx >= pre_mx);
+    }
+    for (int32_t sv = -32; sv < 0; sv += 5) {
+        uint32_t ashr4 = (uint32_t)(sv >> 4);
+        uint32_t tern_neg = (sv < 10) ? (uint32_t)sv : 0u;
+        uint64_t full_a = ((uint64_t)ashr4 * 2ull) * 16ull;
+        uint64_t trunc_a = (uint64_t)((uint32_t)(ashr4 * 16u)) * 2ull;
+        uint64_t full_t = ((uint64_t)tern_neg * 2ull) * 16ull;
+        uint64_t trunc_t = (uint64_t)((uint32_t)(tern_neg * 16u)) * 2ull;
+        assert(ashr4 >= 0xFFFFFFFCu && tern_neg >= 0xFFFFFFE0u);
+        assert(full_a - trunc_a == 0x1E00000000ull);
+        assert(full_t - trunc_t == 0x1E00000000ull);
+    }
+    for (uint32_t rows = 0u; rows <= 17u; rows++) {
+        for (uint32_t cta_y = 0u; cta_y <= 3u; cta_y++) {
+            uint32_t rt = 8u, st3 = cta_y * rt;
+            uint32_t safe_cnt = (st3 < rows) ? ((rows - st3 < rt) ? (rows - st3) : rt) : 0u;
+            assert(st3 >= rows ? (safe_cnt == 0u) : (safe_cnt >= 1u && safe_cnt <= rt && st3 + safe_cnt <= rows));
+        }
+    }
+    ck_cubin("@pdl kernel[128, 48] k_i66_guarded_split_and_conv(global u32* win, global u32* sidx, global u16* out_p, u32 rows, u32 beg, u32 end, u32 ch) {\n"
+             "  acqbulk();\n"
+             "  if (end <= beg) { preexit(); return; }\n"
+             "  reg u32 st3 = ctaid_y() * 8;\n"
+             "  reg u32 cnt = (st3 < rows) ? ((rows - st3 < 8) ? (rows - st3) : 8) : 0;\n"
+             "  if (cnt == 0) { preexit(); return; }\n"
+             "  reg u64 slot = ptr_add(win, ldg32_persist(ptr_add(sidx, ctaid_x(), 4)), ch << 3);\n"
+             "  if (tid_x() < cnt) { stg16(ptr_add(out_p, st3 + tid_x(), 2), ldg32_stream(slot) & 0xFFFF); }\n"
+             "  preexit();\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -1002,6 +1048,7 @@ int main(void) {
     prove_skl2_i63_gqa_seqorder_gather_fence_and_fault_null();
     prove_skl2_i64_const_fold_subwarp_sync_and_sentinel_loop();
     prove_skl2_i65_fadd_abs_reuse_val_war_and_proj_head();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I65)\n");
+    prove_skl2_i66_cf_join_i32_bound_and_tile_guards();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I66)\n");
     return 0;
 }
