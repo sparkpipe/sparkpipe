@@ -2826,3 +2826,139 @@ items below.
   contain every CUDA allocation, and the driver ledger omits some direct
   allocations and graph and context overhead. Enforce complete budgets
   before co-resident drivers rely on them.
+
+## SKL2 language, compiler, and training stack (kLLM 0.1 to 1.0)
+
+- **Silicon disassembly and hardware numerical qualification of `skl2c-1.3`
+  training opcodes and `skl2/train/` kernels.** The `skl2c-1.3` ISA encoders
+  for `UTMALDG.2D`, `SYNCS` mbarriers (`EXCH.64`, `ARRIVE.TRANS64`,
+  `PHASECHK.TRANS64.TRYWAIT`), global floating-point atomics and reductions
+  (`ATOMG.E.ADD.{F32,BF16x2}`, `REDG.E.ADD.{F32,BF16x2}`), and `F2FP.E2M1`
+  FP4 packing (`skl2/compiler_c/sklc_isa_sm121.c`,
+  `skl2/compiler_c/sklc_codegen.c`), together with all 16 `kLLM 0.1` training
+  kernels (`skl2/train/train_*.skl2`), are verified only by the host SASS bit
+  simulator (`tests/test_skl2c.py`) and the C99 CPU execution backend
+  (`tests/test_skl2_cpu_exec.py`). None of those new training opcodes or
+  backward/optimizer kernels have run on GB10 (`sm_121a`) or RTX 5090
+  (`sm_120a`) silicon yet, so an opcode-modifier bit mismatch or descriptor
+  hazard would fault at first hardware launch. Close with: (1) zero
+  unknown/illegal instructions under CUDA 13.0 `cuobjdump --dump-sass` and
+  `nvdisasm -c` on `skl2_train.cubin` for both `sm_121a` and `sm_120a`; and
+  (2) a live GB10 + RTX 5090 `nvrm` execution receipt checking all 16
+  `skl2/train/` kernels and a 2D TMA tile-load smoke kernel against FP64 /
+  PyTorch autograd references under `compute-sanitizer` (0 memory, race, or
+  sync hazards).
+- **Incomplete `spark_megatron_skl2_bridge` launchers, build target, and
+  external `kLLM 0.1` trainer FFI.** `skl2/train/spark_megatron_skl2_bridge.h`
+  and `skl2/train/spark_megatron_skl2_bridge.c` load all 16 `Skl2TrainKernelId`
+  symbols from `skl2_train.cubin` (`Skl2TrainBridgeOpen`), but expose typed
+  `Skl2TrainLaunch*` wrappers for only 8 of them (`fused_chunked_vocab_ce_kl_bwd`,
+  `adamw_master_f32_repack_mxfp`, `flash_mla_fwd_train`,
+  `flash_mla_bwd_dkv_dq`, `grouped_moe_bwd_dx_mxfp8`,
+  `grouped_moe_bwd_dw_splitk`, `mesh_allreduce_sum_f32`,
+  `mesh_reduce_scatter_sum_f32`). The remaining 8 kernels (`swiglu_bwd_bf16`,
+  `rope_bwd_exact`, `fused_residual_rmsnorm_bwd_f32`,
+  `moe_combine_unpermute_bwd`, `moe_expert_count_hist_256`,
+  `moe_router_bias_update_auxfree`, `recurrent_gdn_kda_bwd`,
+  `mxfp8_transpose_quant_k128`) have no C11 launcher wrappers, `Makefile` does
+  not yet build an embedded `skl2_train` bundle/archive alongside `./build/skl2c`,
+  and no Python/C++ dlopen shim connects Megatron / DeepSeek / Nemotron
+  `kLLM 0.1` runs to the bridge. Close by adding typed launchers for all 16
+  kernels (generated or verified against `--emit-c-header` constant-bank
+  offsets), adding the `Makefile` build + CI size/ABI check under
+  `SKL2_TRAIN_CEILING` (`tests/test_code_size.py`), and running an end-to-end
+  `kLLM 0.1` micro-step on GB10 through the bridge with matching loss and
+  parameter updates.
+- **Reference-grade attention, GDN/KDA, and grouped-MoE backward geometry in
+  `skl2/train/`.** To fit the initial `kLLM 0.1` bring-up budget, three
+  backward families in `skl2/train/` use single-warp or fixed-dimension
+  schedules that leave most Blackwell Tensor Core throughput unused at full
+  model widths:
+  - `flash_mla_train_tpl` (`skl2/train/train_attn_bwd.skl2`) runs two warps
+    per `(query, head)` at fixed `D = 64` scalar dot products and accumulates
+    `dK`/`dV` with global `redg_add_f32`, which will contend across queries at
+    small `kv_heads` and does not yet tile `512`-wide MLA latent + `64`-wide
+    decoupled RoPE heads on `HMMA`/`QMMA.SF`;
+  - `recurrent_gdn_kda_bwd` (`skl2/train/train_attn_bwd.skl2`) walks tokens
+    sequentially in reverse (`1` warp, `D <= 32`) rather than the `64`-token
+    WY-factorized chunk-parallel backward needed to keep Tensor Cores busy on
+    Qwen 3.8 / KDA hybrid layers;
+  - `grouped_moe_bwd_dx_mxfp8` and `grouped_moe_bwd_dw_splitk`
+    (`skl2/train/train_gemm_bwd.skl2`) compute `16x8` single-warp `QMMA.SF`
+    tiles without multi-warp `128x128` double-buffered shared-memory staging
+    or `OMMA.SF` MXFP4 backward variants.
+  Close by upgrading all three to multi-warp Tensor Core tiled kernels
+  (workspace-reduced deterministic `dK`/`dV` for `512+64` Flash-MLA,
+  `64`-token WY chunk-parallel GDN/KDA backward, and `128x128` pipelined
+  grouped-MoE `dX`/`dW`), proven on GB10 at >=70% of CUDA/CUTLASS backward
+  TFLOP/s with FP64-checked gradients.
+- **`skl2` language and `skl2c` compiler extensions required for `kLLM 1.0`
+  ([`docs/THE_SKL2_PROGRAMMING_LANGUAGE.md`](docs/THE_SKL2_PROGRAMMING_LANGUAGE.md),
+  §9.2).** `skl2c-1.3` (`skl2/compiler_c/skl2_parse.c`,
+  `skl2/compiler_c/skl2_lower.c`, `skl2/compiler_c/sklc_codegen.c`) still lacks
+  four language-level mechanisms promised for native `kLLM 1.0` training and
+  high-occupancy Blackwell kernels:
+  1. first-class `tmap` kernel parameters wired to host `CUtensorMap` encoding
+      in `include/sparkpipe/spark_device.h`, plus `tma_load_{1d,3d}`,
+     `tma_store_2d` (`UTMASTG`), and `tma_red_add_2d` (TMA atomic tile
+     reduction for split-K `dW` epilogues without per-lane `REDG` traffic);
+  2. named partial-CTA warp-group barriers (`bar_arrive(id, count)` /
+     `bar_wait(id, count)` over hardware barriers `1..15`) so producer TMA
+     warps and consumer `QMMA.SF`/`OMMA.SF` warps overlap without full-CTA
+     `BAR.SYNC 0` stalls;
+  3. hardware stochastic-rounding `.RS` `F2FP` FP8/FP4 pack intrinsics (taking
+     a hardware/Philox entropy register instead of software mantissa
+     perturbation) and a single-pass dual-layout (`1x32` rowwise + `32x1`
+     shared-memory transposed columnwise) Hadamard `MXFP8`/`MXFP4` quantizer;
+  4. declarative `@train_pair` forward / saved-activation / backward contracts
+     in `skl2/models/families.skl2` that verify saved tensor shapes/dtypes at
+     compile time and emit matched forward + backward + optimizer C99 bundles.
+  Close with `skl2c` frontend/lowering/ISA support, negative diagnostic tests
+  in `tests/test_skl2c.py`, CPU-exec parity in `tests/test_skl2_cpu_exec.py`,
+  and GB10 `nvdisasm` + execution receipts.
+- **Writable `SPARK_WEIGHTD_ARENA_TRAINABLE` VMM leases, deterministic RoCE
+  gradient collectives, and `kLLM 1.0` native heads.**
+  `SPARK_WEIGHTD_ARENA_TRAINABLE` is validated in
+  `skl2/train/spark_megatron_skl2_bridge.c`, but `node/weightd.c` and
+  `runtime/spark_weightd.c` still export weight arenas read-only; updating
+  serving weights after an optimizer step therefore requires reloading packs
+  instead of letting `adamw_master_f32_repack_mxfp` repack live `MXFP8`/`MXFP4`
+  pages in place. Likewise, `mesh_allreduce_sum_f32` and
+  `mesh_reduce_scatter_sum_f32` (`skl2/train/train_collective.skl2`) currently
+  read peer device pointers passed in a `blob[128, 8]` parameter rather than
+  scheduling multi-node dual-rail RoCE RDMA rounds and ZeRO-1 all-gathers over
+  `node/weightd_mesh.c`, and `skl2/train/` has no kernels yet for `kLLM 1.0`
+  sparse Engram / fast-weight episodic adapter updates or Lc0 counterfactual
+  value/policy heads. Close by implementing gated writable VMM leases in
+  `weightd` (writable only on an authorized training lane at step boundaries,
+  read-only to serving lanes), wiring rank-ordered bit-deterministic multi-node
+  `FP32` reduce-scatter / all-gather / expert all-to-all over `weightd_mesh`,
+  adding the Engram/fast-weight and Lc0 head backward kernels, and proving
+  zero-reload rollout -> AdamW repack -> bit-identical serving decode across a
+  16-Spark fleet.
+- **Closing the balanced SM121 `cmetric` gap from `93.76` to `110.0` (`+10%`
+  over CUDA 13.0).** Wave 19 lifted the runtime-weighted SASS code-generation
+  score across all 1,535 inference kernels (`tests/cmetric_lib.py`) from
+  `83.9` to `93.76` (`100.0` = CUDA `ptxas 13.0.88` parity), which still leaves
+  `skl2` `6.24` points short of CUDA parity and `16.24` points short of the
+  `110.0` target (`>= 57.3` fleet RAIS against the `52.15` CUDA Wave-9
+  baseline). The remaining gap sits in four concrete compiler/kernel
+  bottlenecks:
+  1. attention register-pressure cliffs in `skl2/kernels/attention.skl2`
+     (`sh_gqa_shard_tiled_*` at 106–112 regs vs. 96 target;
+     `sh_attn_latent_prefill_512_*` at 134–168 regs vs. 128 target), capping
+     SM121 warp occupancy during decode and long-context prefill;
+  2. recurrent state-loop register footprint in
+     `skl2/kernels/recurrent.skl2` (`sh_delta_rule_chunk_*` at 98–104 regs vs.
+     64–80 target);
+  3. residual vector `MOV` copy overhead in `skl2/compiler_c/sklc_codegen.c`
+     from non-coalesced phi/register-array bank copies around unrolled MMA and
+     pipeline boundaries;
+  4. single-stage `LDGSTS` synchronization stalls in
+     `skl2/kernels/moe_mma.skl2` and `skl2/kernels/mma_gemm.skl2`, which do not
+     yet overlap `TMA` B-tile streaming with warp-specialized
+     `QMMA.SF`/`OMMA.SF` consumer warps.
+  Close by landing live-range splitting + global copy coalescing in
+  `skl2/compiler_c/sklc_codegen.c` and refactoring the attention, recurrent,
+  and grouped-MoE kernels until `tests/cmetric_lib.py` reaches `>= 110.0` with
+  0 spills and fleet RAIS beats the `52.15` CUDA baseline by `>= 10%` on GB10.

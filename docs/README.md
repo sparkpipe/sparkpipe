@@ -67,9 +67,14 @@ current authority.
 - [`FUSED_KERNELS.md`](FUSED_KERNELS.md): the fused kernel generator, its
   plans and op catalogue, the bit-exact test it writes, and the fused
   hyper-connection block of the DeepSeek V4.1 Flash decode step.
+- [`THE_SKL2_PROGRAMMING_LANGUAGE.md`](THE_SKL2_PROGRAMMING_LANGUAGE.md):
+  the `skl2` kernel language manual (`skl2c-1.3`), built-in intrinsics,
+  declarative model/primitive manifests, the `skl2/train/` `kLLM 0.1`
+  training stack and C11 bridge, and the `kLLM 0.1` -> `1.0` language roadmap.
 - [`SKLC_ENCODINGS.md`](SKLC_ENCODINGS.md): `sm_121` (Blackwell) 128-bit SASS
-  instruction encodings, CUBIN ELF64 container layout, and `cuobjdump` /
-  `nvdisasm` verification receipt for `skl2/compiler/sklc/`.
+  instruction encodings, CUBIN ELF64 container layout, scheduler timing
+  provenance, and `cuobjdump` / `nvdisasm` verification record for
+  `skl2/compiler_c/`.
 - [`STAGEPACK_NAMING.md`](STAGEPACK_NAMING.md): pack directory and
   runtime-root naming; `tools/stagepack_naming.json` is the machine source.
 - [`DATAFILE_NAMING.md`](DATAFILE_NAMING.md): serving recipe datafile and KV
