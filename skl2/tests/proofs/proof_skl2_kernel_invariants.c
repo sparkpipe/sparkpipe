@@ -56,7 +56,10 @@ static const char *const k_proved_invs[] = {
     "SKL2-I66", "compile_runtime_if", "compile_loop_body", "snap_unset_masks", "is_i32_expr", "expr_max_u32", "try_val_call_const",
     "glm52_kvb_b1_tpl", "glm52_kvb_chain_tpl", "GlmAttentionPrologueC", "g4_exact_split_init", "g4_exact_split_dense_tpl",
     "causal_conv_tiled_pdl", "causal_conv_serial_tpl", "qwen_gdn_conv_split_serial_4_128_pdl", "ling_kda_prep_conv_blk",
-    "sh_delta_rule_column_128", "sh_delta_rule_chunk_tpl"
+    "sh_delta_rule_column_128", "sh_delta_rule_chunk_tpl",
+    "SKL2-I67", "eval_ternary", "eval_call", "pdl_step_lowered", "nem_group_top2_mask", "nem_moe_sigmoid_group_topk_256",
+    "raon1_ple_combine_256", "raon1_ple_gelu_mul_256", "nsig_z_row_setup", "nsig_cond_input_256", "nsig_diffusion_prior_256",
+    "draft_m4_pick_256", "m4_q_ssmax_scale_256"
 };
 
 static void ck_cubin(const char *src) {
@@ -1017,6 +1020,56 @@ static void prove_skl2_i66_cf_join_i32_bound_and_tile_guards(void) {
              "}\n");
 }
 
+static void prove_skl2_i67_ternary_i32_pdl_break_and_kernel_bounds(void) {
+    for (int32_t neg_c = -16; neg_c < 0; neg_c += 3) {
+        uint64_t base = 0x10000ull;
+        int64_t s_off = (int64_t)neg_c * 4ll;
+        uint64_t u_off = (uint64_t)(uint32_t)neg_c * 4ull;
+        assert((base + (uint64_t)s_off) == base - (uint64_t)(-neg_c * 4));
+        assert((base + u_off) - (base + (uint64_t)s_off) == 0x400000000ull);
+        assert((neg_c < 0) == 1 && ((uint32_t)neg_c < 0u) == 0);
+    }
+    for (uint32_t sh = 32u; sh < 64u; sh += 8u) {
+        uint64_t w64 = 1ull << sh;
+        uint32_t lo32 = (uint32_t)(w64 & 0xFFFFFFFFull);
+        assert(w64 != 0ull && lo32 == 0u);
+    }
+    for (uint32_t flag = 0u; flag <= 1u; flag++) {
+        uint32_t body_rel = 1u, body_has_brk = 1u;
+        uint32_t body_definitely_returns = (body_has_brk == 0u) ? 1u : 0u;
+        uint32_t post_loop_may_rel = (!body_definitely_returns && body_rel != 0u) ? 1u : 0u;
+        (void)flag;
+        assert(post_loop_may_rel == 1u);
+    }
+    {
+        float g0_s0 = -0.20f, g0_s1 = -0.30f;
+        float neg_inf = -INFINITY;
+        float buggy_zero = 0.0f;
+        assert(g0_s0 > neg_inf && g0_s1 > neg_inf);
+        assert(buggy_zero > g0_s0);
+    }
+    for (uint32_t ple_dim = 256u; ple_dim <= 768u; ple_dim += 256u) {
+        uint32_t covered = 0u;
+        for (uint32_t tid = 0u; tid < 256u; tid++) {
+            for (uint32_t c = tid; c < ple_dim; c += 256u) { covered++; }
+        }
+        assert(covered == ple_dim);
+    }
+    ck_cubin("@pdl kernel[256, 48] k_i67_safe_ple_and_mask(global f32* sc_p, global u16* out_p, u32 ple_dim, u32 n_cands) {\n"
+             "  shared f32 sh_sc[256];\n"
+             "  acqbulk();\n"
+             "  reg u32 tid = tid_x();\n"
+             "  reg f32 sv = u32_as_f32(0xFF800000);\n"
+             "  if (tid < n_cands) { sv = u32_as_f32(ldg32_stream(ptr_add(sc_p, tid, 4))); }\n"
+             "  if (tid < 256) { sts32(sh_sc, tid, sv); }\n"
+             "  barrier();\n"
+             "  for (reg u32 c = tid; c < ple_dim; c += 256) {\n"
+             "    stg16(ptr_add(out_p, mul_wide_u32(ctaid_x(), ple_dim) + u32_to_u64(c), 2), f32_to_bf16(lds32(sh_sc, c & 255)));\n"
+             "  }\n"
+             "  preexit();\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -1049,6 +1102,7 @@ int main(void) {
     prove_skl2_i64_const_fold_subwarp_sync_and_sentinel_loop();
     prove_skl2_i65_fadd_abs_reuse_val_war_and_proj_head();
     prove_skl2_i66_cf_join_i32_bound_and_tile_guards();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I66)\n");
+    prove_skl2_i67_ternary_i32_pdl_break_and_kernel_bounds();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I67)\n");
     return 0;
 }

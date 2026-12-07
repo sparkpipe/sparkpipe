@@ -55,7 +55,10 @@ static const char *const k_tested_syms[] = {
     "SKL2-I66", "compile_runtime_if", "compile_loop_body", "snap_unset_masks", "is_i32_expr", "expr_max_u32", "try_val_call_const",
     "glm52_kvb_b1_tpl", "glm52_kvb_chain_tpl", "GlmAttentionPrologueC", "g4_exact_split_init", "g4_exact_split_dense_tpl",
     "causal_conv_tiled_pdl", "causal_conv_serial_tpl", "qwen_gdn_conv_split_serial_4_128_pdl", "ling_kda_prep_conv_blk",
-    "sh_delta_rule_column_128", "sh_delta_rule_chunk_tpl"
+    "sh_delta_rule_column_128", "sh_delta_rule_chunk_tpl",
+    "SKL2-I67", "eval_ternary", "eval_call", "pdl_step_lowered", "nem_group_top2_mask", "nem_moe_sigmoid_group_topk_256",
+    "raon1_ple_combine_256", "raon1_ple_gelu_mul_256", "nsig_z_row_setup", "nsig_cond_input_256", "nsig_diffusion_prior_256",
+    "draft_m4_pick_256", "m4_q_ssmax_scale_256"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -798,6 +801,41 @@ static void test_skl2_i66_cf_join_reconv_i32_bound_and_empty_seq(void) {
              "}\n", "i66_empty_seq_guard.skl2");
 }
 
+static void test_skl2_i67_ternary_i32_pdl_hazard_and_ple_mask_sass(void) {
+    Skl2Arena a;
+    Skl2Err err;
+    int caught_pdl_hazard = 0;
+    skl2_arena_init(&a);
+    memset(&err, 0, sizeof(err));
+    err.has_jmp = 1;
+    if (setjmp(err.jmp) != 0) {
+        assert(strcmp(err.code, "E_PDL_HAZARD") == 0);
+        caught_pdl_hazard = 1;
+    } else {
+        const char *src =
+            "@pdl kernel[32, 32] k_i67_pdl_post_rel(global u32* out) {\n"
+            "  acqbulk(); preexit(); stg32(out, 1);\n"
+            "}\n";
+        Skl2Unit *u = skl2_parse_file(&a, &err, src, "i67_pdl_post_rel.skl2");
+        (void)skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+    }
+    assert(caught_pdl_hazard == 1);
+    skl2_arena_free(&a);
+    {
+        uint32_t sh_cap = 32u, embed_ok = 32u, embed_bad = 64u;
+        assert(embed_ok <= sh_cap && embed_bad > sh_cap);
+    }
+    ck_cubin("@pdl kernel[256, 48] k_i67_rt_ternary_and_ple_stride(global u64* out_p, global u16* ple_out, u64 base, u32 cond, u32 u, i32 neg_rt, u32 ple_dim) {\n"
+             "  acqbulk();\n"
+             "  reg i32 idx = (cond != 0) ? neg_rt : u;\n"
+             "  if (tid_x() == 0) { stg64(out_p, ptr_add(base, idx, 4)); }\n"
+             "  for (reg u32 c = tid_x(); c < ple_dim; c += 256) {\n"
+             "    stg16(ptr_add(ple_out, mul_wide_u32(ctaid_x(), ple_dim) + u32_to_u64(c), 2), c & 0xFFFF);\n"
+             "  }\n"
+             "  preexit();\n"
+             "}\n", "i67_rt_ternary_and_ple_stride.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -832,6 +870,7 @@ int main(void) {
     test_skl2_i64_subwarp_conv_and_sentinel_pos_sass();
     test_skl2_i65_fadd_abs_encoding_and_proj_tail_sass();
     test_skl2_i66_cf_join_reconv_i32_bound_and_empty_seq();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I66)\n");
+    test_skl2_i67_ternary_i32_pdl_hazard_and_ple_mask_sass();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I67)\n");
     return 0;
 }

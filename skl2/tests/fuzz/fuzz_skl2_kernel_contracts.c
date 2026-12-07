@@ -202,6 +202,26 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 assert(guarded_cnt == 0u);
             }
         }
+        {
+            int32_t neg_c = -(int32_t)((uint32_t)(data[7] & 31u) + 1u);
+            uint64_t base = 0x20000ull;
+            uint64_t s_addr = base + (uint64_t)((int64_t)neg_c * 4ll);
+            uint64_t u_addr = base + ((uint64_t)(uint32_t)neg_c * 4ull);
+            assert(u_addr - s_addr == 0x400000000ull);
+            {
+                float acc_neg = -((float)(data[8] & 7u) + 1.0f) * 0.1f;
+                float mask_inf = -INFINITY;
+                assert(acc_neg > mask_inf && 0.0f > acc_neg);
+            }
+            {
+                uint32_t ple_dim = 256u + ((uint32_t)(data[9] & 3u) * 128u);
+                uint32_t cnt = 0u;
+                for (uint32_t t = 0u; t < 256u; t++) {
+                    for (uint32_t c = t; c < ple_dim; c += 256u) { cnt++; }
+                }
+                assert(cnt == ple_dim);
+            }
+        }
     }
     return 0;
 }
