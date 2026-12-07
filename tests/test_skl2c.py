@@ -2882,8 +2882,8 @@ kernel[32, 48] k_ldc_wuni(blob[32, 8] args, u32 trip) {
     secs_lw, _ = compile_src(ldc_wuni_src)
     ins_lw = secs_lw[0][1]
     assert not any((lo & 0xFFFF) == 0x7945 for lo, _ in ins_lw), "macro-assigned wuni + uniform pipeline loop must elide all BSSY"
-    ldc_offs = [((lo >> 40) & 0xFFFF) << 2 for lo, _ in ins_lw if (lo & 0xFFFF) == 0x7B82]
-    assert ldc_offs.count(0x380 + 16) == 1 and ldc_offs.count(0x380 + 12) == 1, f"expected CSE/hoisted LDCs, got {ldc_offs}"
+    ldc_offs = [((((lo >> 39) & 0x3FFF) << 2) if (lo & 0xFFFF) == 0x77AC else (((lo >> 40) & 0xFFFF) << 2)) for lo, _ in ins_lw if (lo & 0xFFFF) in (0x7B82, 0x77AC)]
+    assert ldc_offs.count(0x380 + 16) == 1 and ldc_offs.count(0x380 + 12) == 1, f"expected CSE/hoisted LDC/LDCUs, got {ldc_offs}"
 
 
 def test_cycle5_fixes_and_optimizations():
@@ -8900,7 +8900,103 @@ kernel[32, 64] k_c13_isa_probe(
         assert rc_b.returncode == 0, rc_b.stderr
 
 
+def test_wave18_self_mov_dom_pdef_and_epilogue_regressions():
+    # 1. Zero MOV Rk, Rk self-moves across all predicates (@PT, @P0..@P6, wait!=0) in production MoE/GEMM/Attention cubins.
+    with tempfile.TemporaryDirectory(prefix="skl2-w18-") as td:
+        tdp = pathlib.Path(td)
+        for rel in ("kernels/moe_mma.skl2", "kernels/mma_gemm.skl2", "kernels/attention.skl2"):
+            cub = tdp / (pathlib.Path(rel).stem + ".cubin")
+            r = run_skl2c(["--arch", "sm_121a", str(SKL2_DIR / rel), "-o", str(cub)])
+            assert r.returncode == 0, (rel, r.stderr)
+            for sname, ins in cubin_code(cub.read_bytes()):
+                self_movs = [idx for idx, (lo, _) in enumerate(ins) if (lo & 0xFFF) == 0x202 and ((lo >> 16) & 0xFF) == ((lo >> 32) & 0xFF)]
+                assert not self_movs, (rel, sname, self_movs[:8])
+
+        # 2. runtime/device/host/device_host.c compiles cleanly with -std=c11 -Wall -Wextra -Werror -Wtype-limits.
+        from host_c_compiler import host_c_cc
+        dh_obj = tdp / "device_host.o"
+        rc_dh = subprocess.run(
+            [host_c_cc(), "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wtype-limits", "-O2",
+             "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+             f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'runtime'}",
+             "-c", str(ROOT / "runtime" / "device" / "host" / "device_host.c"), "-o", str(dh_obj)],
+            capture_output=True, text=True,
+        )
+        assert rc_dh.returncode == 0, rc_dh.stderr
+
+    # 3. OP_FMUL_I x * 1.0f and (-x) * (-1.0f) fold to exact register identity (preserving -0.0f sign and +/-Inf).
+    secs_fm, _ = compile_src("""
+kernel[32, 32] k_w18_fmul1(global u32* dst, global u32* src) {
+    reg u32 tid = tid_x();
+    reg f32 x = u32_as_f32(ldg32_stream(ptr_add(src, tid, 4)));
+    reg f32 a = x * 1.0f;
+    reg f32 b = (-x) * -1.0f;
+    stg32(ptr_add(dst, tid * 2, 4), f32_as_u32(a));
+    stg32(ptr_add(dst, tid * 2 + 1, 4), f32_as_u32(b));
+}
+""")
+    ins_fm = secs_fm[0][1]
+    assert not [lo for lo, _ in ins_fm if (lo & 0xFFF) in (0x220, 0x420, 0x820)], "FMUL by 1.0f / (-x)*-1.0f must fold away"
+    test_bits = [0x00000000, 0x80000000, 0x40600000, 0xC0E80000, 0x7F800000, 0xFF800000]
+    g_fm = bytearray(1024)
+    for ln, b in enumerate(test_bits):
+        struct.pack_into("<I", g_fm, 256 + ln * 4, b)
+    cb_fm = bytearray(0x400)
+    struct.pack_into("<QQ", cb_fm, 0x380, 512, 256)
+    for ln, b in enumerate(test_bits):
+        sim_sm121_lane(ins_fm, ln, cb_fm, g_fm)
+        g0, g1 = struct.unpack_from("<II", g_fm, 512 + ln * 8)
+        assert g0 == b and g1 == b, (ln, hex(b), hex(g0), hex(g1))
+
+    # 4. Cross-BB dominator MOV_U deduplication (seed_phys_dom_pdef) + kz-backed HMMA RZ accumulator fold + QMMA UR6..UR23 reclamation.
+    secs_dom, _ = compile_src("""
+kernel[32, 48] k_w18_dom_ur(global u32* dst, blob[32, 4] cfg, u32 cond) {
+    reg u32 v0 = param_u32(cfg, 4);
+    reg u32 v1 = param_u32(cfg, 8);
+    reg u32 acc = v0 + 1;
+    if (cond != 0) {
+        acc = acc ^ (v1 << 1);
+    } else {
+        acc = acc + (v1 * 3);
+    }
+    stg32(ptr_add(dst, tid_x(), 4), acc + (v0 ^ v1));
+}
+""")
+    ins_dom = secs_dom[0][1]
+    mov_u_urs = [(lo >> 32) & 0xFF for lo, _ in ins_dom if (lo & 0xFFFF) == 0x7C02]
+    assert len(mov_u_urs) == len(set(mov_u_urs)), f"expected each UR materialized at most once across diamond, got {mov_u_urs}"
+    for cond_v, exp_v in ((0, (10 + 1 + 20 * 3) + (10 ^ 20)), (1, ((10 + 1) ^ (20 << 1)) + (10 ^ 20))):
+        g_d = bytearray(512)
+        cb_d = bytearray(0x400)
+        struct.pack_into("<QIIIIIIIII", cb_d, 0x380, 128, 0, 10, 20, 0, 0, 0, 0, 0, cond_v)
+        sim_sm121_lane(ins_dom, 0, cb_d, g_d)
+        assert struct.unpack_from("<I", g_d, 128)[0] == exp_v
+
+    secs_hm, _ = compile_src("""
+kernel[32, 64] k_w18_hmma_kz(global u32* dst, u32 flag, u32 a0, u32 b0) {
+    reg f32x4 acc = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (flag != 0) {
+        acc = hmma16816_bf16(pack_u32x4(a0, a0, a0, a0), pack_u32x2(b0, b0), acc);
+        stg32(ptr_add(dst, tid_x(), 4), f32_as_u32(acc[0]));
+    }
+}
+""")
+    hm_ops = [(lo, hi) for lo, hi in secs_hm[0][1] if (lo & 0xFFF) == 0x23C]
+    assert len(hm_ops) == 1 and (hm_ops[0][1] & 0xFF) == 255, f"expected HMMA src3 == RZ (255), got {hm_ops}"
+
+    u_params = ", ".join(f"u32 p{i}" for i in range(44))
+    u_sum = " + ".join(f"p{i}" for i in range(44))
+    secs_qm, _ = compile_src(
+        f"kernel[32, 64] k_w18_qmma_ur(global u32* dst, {u_params}) {{\n"
+        f"    reg f32x4 c = qmma_mxf8_e4m3(pack_u32x4(p0, p1, p2, p3), pack_u32x2(p4, p5), pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f), p6, p7);\n"
+        f"    stg32(ptr_add(dst, tid_x(), 4), f32_as_u32(c[0]) ^ ({u_sum}));\n"
+        f"}}\n"
+    )
+    assert len(secs_qm[0][1]) > 0
+
+
 def main():
+    test_wave18_self_mov_dom_pdef_and_epilogue_regressions()
     test_wave17_skl2c13_train_and_2771_regressions()
     test_wave16_2766_2768_and_cmetric_regressions()
     test_fmnmx_pipe_stall_and_fadd_abs_commute_regressions()

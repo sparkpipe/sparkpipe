@@ -672,6 +672,7 @@ def main():
     checked += _test_wave16_2766_2768_and_cmetric_kernels()
     checked += _test_hyperconn_lanes32_col_shift()
     checked += _test_wave17_2771_and_kllm01_train_kernels()
+    checked += _test_wave18_moe_gemm_and_gqa_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -2903,6 +2904,55 @@ def _test_wave17_2771_and_kllm01_train_kernels():
 
     print("  PASS wave17 #2771 mm3/e55/gc4 regressions + kLLM 0.1 skl2/train finite-difference & bit-deterministic collective CPU-exec")
     return 19
+
+
+def _test_wave18_moe_gemm_and_gqa_kernels():
+    _, w18fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/moe_mma.skl2", ["glm52_moe_mma_w2_k128_bf16_m64", "glm52_moe_mma_w2_k128_fp8_m64"]),
+        ("skl2/kernels/mma_gemm.skl2", ["hy4_multi_linear_fp8_128x128"]),
+    ])
+    canary_v = bf16_u16_to_f32(f32_to_bf16_u16(-777.0))
+
+    # 1. glm52_moe_mma_w2_k128_{bf16,fp8}_m64 hoisted outer-i/inner-j epilogue with tail cur_rl=10 (8 < 10 < 16) + canary rows.
+    hid, k128, rows_act, rows_tot = 128, 128, 10, 14
+    gro_b, gro_p = make_u32_buf([0, rows_act])
+    tp_b, tp_p = make_u32_buf([0, 1])
+
+    w2_bf_b, w2_bf_p = make_bf16_buf([0.5] * (hid * k128))
+    in_bf_b, in_bf_p = make_bf16_buf([1.0 if r < rows_act else 9.0 for r in range(rows_tot) for _ in range(k128)])
+    out_bf_b, out_bf_p = make_bf16_buf([-777.0] * (rows_tot * hid))
+    w18fns["glm52_moe_mma_w2_k128_bf16_m64"](1, 1, 1, 49152, w2_bf_p, in_bf_p, gro_p, tp_p, out_bf_p, 0, 1, 0, hid, 1)
+    got_bf = read_bf16_buf(out_bf_b)
+    assert got_bf[:rows_act * hid] == [64.0] * (rows_act * hid), got_bf[:16]
+    assert got_bf[rows_act * hid:] == [canary_v] * ((rows_tot - rows_act) * hid), got_bf[rows_act * hid:rows_act * hid + 16]
+
+    w2_fp8_b, w2_fp8_p = make_u8_buf([f32_to_e4m3_u8(0.5)] * (hid * k128))
+    s2_fp8_b, s2_fp8_p = make_f32_buf([0.25 if (c & 1) == 0 else 0.5 for c in range(hid)])
+    out_fp8_b, out_fp8_p = make_bf16_buf([-777.0] * (rows_tot * hid))
+    w18fns["glm52_moe_mma_w2_k128_fp8_m64"](1, 1, 1, 65536, w2_fp8_p, s2_fp8_p, in_bf_p, gro_p, tp_p, out_fp8_p, 0, 1, 0, hid, 1)
+    got_fp8 = read_bf16_buf(out_fp8_b)
+    exp_row = [16.0 if (c & 1) == 0 else 32.0 for c in range(hid)]
+    assert got_fp8[:rows_act * hid] == exp_row * rows_act, got_fp8[:16]
+    assert got_fp8[rows_act * hid:] == [canary_v] * ((rows_tot - rows_act) * hid)
+
+    # 2. hy4_multi_linear_fp8_128x128 (254-reg ceiling + hy4_mlin_store_bf16 hoisted row pointers) on rows=10, odd n_dim=13.
+    n_ml, r_ml = 13, 10
+    w_ml_b, w_ml_p = make_u8_buf([0x38] * (n_ml * k128))
+    s_ml_b, s_ml_p = make_f32_buf([0.5] * n_ml)
+    a_ml_b, a_ml_p = make_bf16_buf([1.0] * (r_ml * k128))
+    o_ml_b, o_ml_p = make_bf16_buf([-777.0] * (r_ml * n_ml + 8))
+    args_ml128 = (ctypes.c_ubyte * 136)()
+    struct.pack_into("<QQQQ", args_ml128, 0, w_ml_p, 0, 0, 0)
+    struct.pack_into("<QQQQ", args_ml128, 32, s_ml_p, 0, 0, 0)
+    struct.pack_into("<QQQQ", args_ml128, 64, o_ml_p, 0, 0, 0)
+    struct.pack_into("<IIII", args_ml128, 96, n_ml, 0, 0, 0)
+    struct.pack_into("<IIIIII", args_ml128, 112, 0, 1, 1, 1, 1, 1)
+    w18fns["hy4_multi_linear_fp8_128x128"](1, 1, 1, 49152, ctypes.byref(args_ml128), a_ml_p, r_ml, k128)
+    got_ml = read_bf16_buf(o_ml_b)
+    assert got_ml[:r_ml * n_ml] == [64.0] * (r_ml * n_ml) and got_ml[r_ml * n_ml:] == [canary_v] * 8
+
+    print("  PASS wave18 glm52_moe_mma_w2_k128_{bf16,fp8}_m64 + hy4_multi_linear_fp8_128x128 hoisted epilogue CPU-exec")
+    return 3
 
 
 if __name__ == "__main__":

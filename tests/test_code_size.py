@@ -1670,9 +1670,14 @@ CEILING = 381715
 # parallel codegen, SM121a training/TMA/UDP ISA encoders, per-BB uniform ALU
 # pass, #2771 negative-literal/macro-alias/wdiv/top-k fixes (+489 skl2), plus
 # dedicated SKL2_TRAIN_CEILING = 1800 budget for skl2/train/ kLLM 0.1 stack.
-CEILING = 234764
+# SKL2 Wave 18 cmetric 93.51 hill-climb & host-tests GCC13 fix: OpSnap opt_mode
+# preservation + universal MOV Rk,Rk elimination (7051 -> 0 self-moves), cross-BB
+# dominator MOV_U/MOV_I forwarding, x*1.0f FMUL_I identity fold, kz-backed HMMA
+# RZ accumulator fold, unused QMMA UR6..UR23 reclamation, G5N/GLM52 MoE W2 + HY4
+# multi-linear + GQA shard tiled load/mask/epilogue hoisting (+54 skl2).
+CEILING = 234818
 INFERENCE_CEILING = 161154
-SKL2_CEILING = 33141
+SKL2_CEILING = 33195
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 
