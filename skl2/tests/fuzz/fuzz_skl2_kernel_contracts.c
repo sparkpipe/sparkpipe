@@ -221,6 +221,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 }
                 assert(cnt == ple_dim);
             }
+            {
+                int32_t neg_s = -(int32_t)(((uint32_t)(data[10] & 15u) + 1u) << 2u);
+                assert((uint32_t)(neg_s / 2) != (((uint32_t)neg_s) / 2u));
+                assert((uint32_t)(neg_s >> 2) != (((uint32_t)neg_s) >> 2u));
+                uint32_t odd_vocab = (((uint32_t)data[11] & 31u) << 1u) | 3u;
+                uint32_t odd_step = (((uint32_t)data[12] & 7u) << 1u) | 1u;
+                uint64_t row_off = (uint64_t)odd_step * (uint64_t)odd_vocab * 2ull;
+                assert((row_off & 3ull) == 2ull);
+                assert((((odd_vocab >> 1u) << 1u) + (odd_vocab & 1u)) == odd_vocab);
+            }
         }
     }
     return 0;

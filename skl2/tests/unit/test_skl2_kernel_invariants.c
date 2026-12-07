@@ -58,7 +58,10 @@ static const char *const k_tested_syms[] = {
     "sh_delta_rule_column_128", "sh_delta_rule_chunk_tpl",
     "SKL2-I67", "eval_ternary", "eval_call", "pdl_step_lowered", "nem_group_top2_mask", "nem_moe_sigmoid_group_topk_256",
     "raon1_ple_combine_256", "raon1_ple_gelu_mul_256", "nsig_z_row_setup", "nsig_cond_input_256", "nsig_diffusion_prior_256",
-    "draft_m4_pick_256", "m4_q_ssmax_scale_256"
+    "draft_m4_pick_256", "m4_q_ssmax_scale_256",
+    "SKL2-I68", "try_val_bin_const", "expand_stmts", "check_me_stmt_cb", "count_macro_param_uses",
+    "kv_shard_slot_index_page", "kv_shard_slot_addr_page", "mm3_draft_logits_summary_256",
+    "e55_smem_pop_max", "e55_moe_split_route_256", "e55_flashindexer_select_128", "gc4_mtp_softcap_top2_256"
 };
 
 static void ck_cubin(const char *src, const char *label) {
@@ -836,6 +839,71 @@ static void test_skl2_i67_ternary_i32_pdl_hazard_and_ple_mask_sass(void) {
              "}\n", "i67_rt_ternary_and_ple_stride.skl2");
 }
 
+static void test_skl2_i68_ctx_sgn_macro_multi_eval_wdiv_and_topk_sass(void) {
+    {
+        Skl2Arena a;
+        Skl2Err err;
+        int caught_multi_eval = 0;
+        skl2_arena_init(&a);
+        memset(&err, 0, sizeof(err));
+        err.has_jmp = 1;
+        if (setjmp(err.jmp) != 0) {
+            assert(strcmp(err.code, "E_MACRO_MULTI_EVAL") == 0);
+            caught_multi_eval = 1;
+        } else {
+            const char *src =
+                "macro m_dup(x, o) { o = x + x; }\n"
+                "kernel[32, 32] k_i68_dup(global u32* p) { reg u32 o = 0; m_dup(ldg32_stream(p), o); stg32(p, o); }\n";
+            Skl2Unit *u = skl2_parse_file(&a, &err, src, "i68_dup.skl2");
+            (void)skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+        }
+        assert(caught_multi_eval == 1);
+        skl2_arena_free(&a);
+    }
+    {
+        Skl2Arena a;
+        Skl2Err err;
+        size_t n = 0u;
+        int caught_wdiv_bar = 0;
+        skl2_arena_init(&a);
+        memset(&err, 0, sizeof(err));
+        err.has_jmp = 1;
+        if (setjmp(err.jmp) != 0) {
+            assert(strcmp(err.code, "E_SYNC_DEPTH") == 0);
+            caught_wdiv_bar = 1;
+        } else {
+            const char *src =
+                "kernel[64, 32] k_i68_wdiv(global u32* p) {\n"
+                "  if (warp_id() == 0) { barrier(); }\n"
+                "  if (tid_x() == 0) { stg32(p, 1); }\n"
+                "}\n";
+            Skl2Unit *u = skl2_parse_file(&a, &err, src, "i68_wdiv.skl2");
+            Skl2LoweredProg *p = skl2_lower_unit(&a, &err, u, NULL, NULL, 1);
+            (void)sklc_compile_program(&a, &err, p, 1, &n);
+        }
+        assert(caught_wdiv_bar == 1);
+        skl2_arena_free(&a);
+    }
+    ck_cubin("@pdl kernel[256, 48] k_i68_safe_odd_vocab_and_distinct_topk(global u16* logits, global u32* out_tok, u32 vocab, u32 top_k) {\n"
+             "  shared u32 s_tok[32];\n"
+             "  acqbulk();\n"
+             "  reg u32 step = ctaid_x(); reg u32 tid = tid_x();\n"
+             "  reg u32 tk_lim = (top_k <= 32) ? top_k : 32;\n"
+             "  reg u64 row = ptr_add(logits, mul_wide_u32(step, vocab), 2);\n"
+             "  reg f32 lmax = u32_as_f32(0xFF800000);\n"
+             "  for (reg u32 i = tid; i < vocab; i += 256) {\n"
+             "    lmax = maxf(lmax, bf16_lo(ldg16_persist(ptr_add(row, i, 2))));\n"
+             "  }\n"
+             "  if (tid < tk_lim) { sts32(s_tok, tid, tid); }\n"
+             "  barrier();\n"
+             "  if (tid == 0 && tk_lim >= 2) {\n"
+             "    stg32(out_tok, lds32(s_tok, 0));\n"
+             "    stg32(ptr_add(out_tok, 1, 4), lds32(s_tok, 1) + (f32_as_u32(lmax) & 0));\n"
+             "  }\n"
+             "  preexit();\n"
+             "}\n", "i68_safe_odd_vocab_and_distinct_topk.skl2");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_tested_syms) / sizeof(k_tested_syms[0]); i++) {
         assert(k_tested_syms[i] != NULL);
@@ -871,6 +939,7 @@ int main(void) {
     test_skl2_i65_fadd_abs_encoding_and_proj_tail_sass();
     test_skl2_i66_cf_join_reconv_i32_bound_and_empty_seq();
     test_skl2_i67_ternary_i32_pdl_hazard_and_ple_mask_sass();
-    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I67)\n");
+    test_skl2_i68_ctx_sgn_macro_multi_eval_wdiv_and_topk_sass();
+    printf("PASS test_skl2_kernel_invariants (SKL2-I37..SKL2-I68)\n");
     return 0;
 }

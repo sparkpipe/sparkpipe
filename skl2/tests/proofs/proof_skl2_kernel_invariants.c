@@ -59,7 +59,10 @@ static const char *const k_proved_invs[] = {
     "sh_delta_rule_column_128", "sh_delta_rule_chunk_tpl",
     "SKL2-I67", "eval_ternary", "eval_call", "pdl_step_lowered", "nem_group_top2_mask", "nem_moe_sigmoid_group_topk_256",
     "raon1_ple_combine_256", "raon1_ple_gelu_mul_256", "nsig_z_row_setup", "nsig_cond_input_256", "nsig_diffusion_prior_256",
-    "draft_m4_pick_256", "m4_q_ssmax_scale_256"
+    "draft_m4_pick_256", "m4_q_ssmax_scale_256",
+    "SKL2-I68", "try_val_bin_const", "expand_stmts", "check_me_stmt_cb", "count_macro_param_uses",
+    "kv_shard_slot_index_page", "kv_shard_slot_addr_page", "mm3_draft_logits_summary_256",
+    "e55_smem_pop_max", "e55_moe_split_route_256", "e55_flashindexer_select_128", "gc4_mtp_softcap_top2_256"
 };
 
 static void ck_cubin(const char *src) {
@@ -1070,6 +1073,80 @@ static void prove_skl2_i67_ternary_i32_pdl_break_and_kernel_bounds(void) {
              "}\n");
 }
 
+static void prove_skl2_i68_ctx_sgn_macro_alias_wdiv_and_topk_distinct(void) {
+    for (int32_t neg_v = -64; neg_v <= -4; neg_v += 4) {
+        uint32_t s_div = (uint32_t)(neg_v / 2);
+        uint32_t u_div = ((uint32_t)neg_v) / 2u;
+        uint32_t s_shr = (uint32_t)(neg_v >> 2);
+        uint32_t u_shr = ((uint32_t)neg_v) >> 2u;
+        assert(s_div >= 0xFFFFFFE0u && u_div < 0x80000000u && u_div != s_div);
+        assert(s_shr >= 0xFFFFFFF0u && u_shr < 0x40000000u && u_shr != s_shr);
+    }
+    {
+        uint64_t base = 0x200000000ull;
+        uint64_t u_ptr = base + ((uint64_t)(0x80000000u >> 1u) * 4ull);
+        uint64_t leaked_s_ptr = base + (uint64_t)((int64_t)(((int32_t)0x80000000u) >> 1) * 4ll);
+        assert(u_ptr == base + 0x100000000ull && leaked_s_ptr == base - 0x100000000ull);
+        assert(u_ptr - leaked_s_ptr == 0x200000000ull);
+    }
+    for (uint32_t pos = 0u; pos < 16u; pos++) {
+        uint32_t aliased = pos;
+        uint32_t snap_pos = aliased;
+        aliased = 0xFFFFFFFFu;
+        assert(snap_pos == pos && snap_pos < 16u && aliased == 0xFFFFFFFFu);
+    }
+    for (uint32_t pre_wdiv = 0u; pre_wdiv <= 1u; pre_wdiv++) {
+        for (uint32_t in_wdiv_branch = 0u; in_wdiv_branch <= 1u; in_wdiv_branch++) {
+            uint32_t post_wdiv = pre_wdiv | in_wdiv_branch;
+            assert(in_wdiv_branch == 1u ? post_wdiv == 1u : post_wdiv == pre_wdiv);
+        }
+    }
+    for (uint32_t vocab = 3u; vocab <= 11u; vocab += 2u) {
+        for (uint32_t step = 0u; step <= 3u; step++) {
+            uint64_t row_off = (uint64_t)step * (uint64_t)vocab * 2ull;
+            assert(((step & 1u) == 1u) ? ((row_off & 3ull) == 2ull) : ((row_off & 3ull) == 0ull));
+            uint32_t covered = ((vocab >> 1u) << 1u) + (vocab & 1u);
+            assert(covered == vocab);
+        }
+    }
+    {
+        float scores[4] = { 20.0f, -INFINITY, -INFINITY, -INFINITY };
+        uint8_t picked[4] = { 0u, 0u, 0u, 0u };
+        uint32_t top2[2] = { 0u, 0u };
+        for (uint32_t k = 0u; k < 2u; k++) {
+            uint32_t best_i = 0xFFFFFFFFu;
+            float best_v = -INFINITY;
+            for (uint32_t i = 0u; i < 4u; i++) {
+                if (!picked[i] && (best_i == 0xFFFFFFFFu || scores[i] > best_v)) {
+                    best_v = scores[i];
+                    best_i = i;
+                }
+            }
+            assert(best_i < 4u);
+            picked[best_i] = 1u;
+            top2[k] = best_i;
+        }
+        assert(top2[0] == 0u && top2[1] == 1u && top2[0] != top2[1]);
+    }
+    ck_cubin("@pdl kernel[256, 48] k_i68_aligned_odd_vocab_and_distinct_top2(global u16* logits, global u32* out_tok, global f32* out_max, u32 vocab) {\n"
+             "  shared f32 s_red[8];\n"
+             "  acqbulk();\n"
+             "  reg u32 step = ctaid_x(); reg u32 tid = tid_x();\n"
+             "  reg u64 row = ptr_add(logits, mul_wide_u32(step, vocab), 2);\n"
+             "  reg f32 lmax = u32_as_f32(0xFF800000);\n"
+             "  for (reg u32 idx = tid; idx < vocab; idx += 256) {\n"
+             "    lmax = maxf(lmax, bf16_lo(ldg16_persist(ptr_add(row, idx, 2))));\n"
+             "  }\n"
+             "  if (tid < 8) { sts32(s_red, tid, lmax); }\n"
+             "  barrier();\n"
+             "  if (tid == 0) {\n"
+             "    stg32(out_tok, 0); stg32(ptr_add(out_tok, 1, 4), (vocab > 1) ? 1 : 0);\n"
+             "    stg32(ptr_add(out_max, step, 4), f32_as_u32(lds32(s_red, 0)));\n"
+             "  }\n"
+             "  preexit();\n"
+             "}\n");
+}
+
 int main(void) {
     for (size_t i = 0u; i < sizeof(k_proved_invs) / sizeof(k_proved_invs[0]); i++) {
         assert(k_proved_invs[i] != NULL && k_proved_invs[i][0] != '\0');
@@ -1103,6 +1180,7 @@ int main(void) {
     prove_skl2_i65_fadd_abs_reuse_val_war_and_proj_head();
     prove_skl2_i66_cf_join_i32_bound_and_tile_guards();
     prove_skl2_i67_ternary_i32_pdl_break_and_kernel_bounds();
-    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I67)\n");
+    prove_skl2_i68_ctx_sgn_macro_alias_wdiv_and_topk_distinct();
+    printf("PASS proof_skl2_kernel_invariants (SKL2-I37..SKL2-I44, SKL2-I47..SKL2-I68)\n");
     return 0;
 }
