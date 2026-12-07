@@ -2363,9 +2363,9 @@ static SparkStatus D41StageHyperPost(void *m, void *fv, D41Part part)
 	uint16_t *st = s->streams + first * D41K_HC * D41_HIDDEN;
 	s->post_mode = 0u;
 	if ( mode == 4u ) return SPARK_STATUS_OK;
-	if ( mode >= 1u && mode <= 3u ) (void)D41HcPostFusedLaunchC(mode, D41Grid2(D41Blocks(D41_HIDDEN / 8u), rows), f->stream, s->moe_gathered, pp, cp, st, rows, D41_HIDDEN, D41_TP, mode == 1u ? D41_HIDDEN / D41_TP : 0u);
-	else if ( LmHcPostF32SourceMajor4C(1u, rows, f->stream, own != 0u ? s->own_out : s->partial, pp, cp, st, D41_HIDDEN) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	return SPARK_STATUS_OK;
+	if ( mode >= 1u && mode <= 3u ) { if ( D41HcPostFusedLaunchC(mode, D41Grid2(D41Blocks(D41_HIDDEN / 8u), rows), f->stream, s->moe_gathered, pp, cp, st, rows, D41_HIDDEN, D41_TP, mode == 1u ? D41_HIDDEN / D41_TP : 0u) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); return D41Launched(); }
+	if ( LmHcPostF32SourceMajor4C(1u, rows, f->stream, own != 0u ? s->own_out : s->partial, pp, cp, st, D41_HIDDEN) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	return D41Launched();
 }
 static SparkStatus D41StageMoe(void *m, void *fv, uint32_t i)
 {

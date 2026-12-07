@@ -1065,8 +1065,7 @@ static SparkStatus SparkStageKvBindingPoolLayout(SparkStageKvBinding *binding,ui
 	offsets = (uint64_t *)malloc((size_t)count * sizeof(uint64_t));
 	binding->kv_pool_chunk_need = (uint32_t *)malloc((size_t)count * sizeof(uint32_t));
 	if ( slots == 0 || offsets == 0 || binding->kv_pool_chunk_need == 0 ) {
-		free(slots);
-		free(offsets);
+		free(slots); free(offsets); free(binding->kv_pool_chunk_need); binding->kv_pool_chunk_need = 0;
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	for (index=0u; index<count; index++) {
@@ -1185,7 +1184,7 @@ static void SparkStageKvBindingWindowOffsets(const SparkStageKvBinding *binding,
 static SparkStatus SparkStageKvBindingPoolLayoutWindowed(SparkStageKvBinding *binding,uint64_t lane_entries,SparkWeightdKvPoolRequest *request,uint64_t region_offsets[SPARK_STAGE_KV_MAX_REGIONS],uint64_t **offsets_out)
 {
 	SparkStageKvPoolSlot *slots;
-	uint64_t granularity = 0u,chunk,group,pages,table_span,cursor,raw,bytes,piece,start,step,*offsets;
+	uint64_t granularity = 0u,chunk,group,pages,table_span,cursor,raw,bytes,piece,start,step,*offsets,count64;
 	uint32_t count = 0u,index,region,layer,layers,minimum = 0u,given_up;
 	SparkStatus status = SparkWeightdKvPoolGranularity(&granularity);
 	if ( status != SPARK_STATUS_OK ) SPARK_RETURN(status);
@@ -1212,21 +1211,22 @@ static SparkStatus SparkStageKvBindingPoolLayoutWindowed(SparkStageKvBinding *bi
 		region_offsets[region] = cursor;
 		cursor += ((uint64_t)binding->physical_page_count + binding->shared_page_count) * binding->region_packed_page_bytes[region];
 	}
-	count = (uint32_t)(table_span / chunk);
-	for (region=0u; region<binding->region_count; region++)
-		count += (uint32_t)((uint64_t)binding->physical_page_count * binding->region_packed_page_bytes[region] / chunk);
-	if ( count > SPARK_WEIGHTD_KV_POOL_CHUNKS_MAX || (uint64_t)binding->shared_page_count * binding->page_bytes / granularity != binding->kv_shared.chunk_count ) {
-		fprintf(stderr,"%s kv binding refused: the windowed KV pool needs %u chunks of %llu bytes (weightd carries %u) and a %u-chunk window\n",binding->module_tag,count,
+	count64 = table_span / chunk;
+	for (region=0u; region<binding->region_count && count64 <= SPARK_WEIGHTD_KV_POOL_CHUNKS_MAX; region++)
+		count64 += (uint64_t)binding->physical_page_count * binding->region_packed_page_bytes[region] / chunk;
+	if ( count64 > SPARK_WEIGHTD_KV_POOL_CHUNKS_MAX || (uint64_t)binding->shared_page_count * binding->page_bytes / granularity != binding->kv_shared.chunk_count ) {
+		fprintf(stderr,"%s kv binding refused: the windowed KV pool needs %llu chunks of %llu bytes (weightd carries %u) and a %u-chunk window\n",binding->module_tag,(unsigned long long)count64,
 			(unsigned long long)chunk,SPARK_WEIGHTD_KV_POOL_CHUNKS_MAX,binding->kv_shared.chunk_count);
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
-	slots = (SparkStageKvPoolSlot *)calloc(count,sizeof(*slots));
-	offsets = (uint64_t *)malloc((size_t)count * sizeof(uint64_t));
-	binding->kv_pool_chunk_need = (uint32_t *)malloc((size_t)count * sizeof(uint32_t));
-	binding->shared_chunk_offsets = (uint64_t *)malloc((size_t)binding->kv_shared.chunk_count * sizeof(uint64_t));
+	count = (uint32_t)count64;
+	slots = (SparkStageKvPoolSlot *)calloc(count ? count : 1u,sizeof(*slots));
+	offsets = (uint64_t *)malloc((size_t)(count ? count : 1u) * sizeof(uint64_t));
+	binding->kv_pool_chunk_need = (uint32_t *)malloc((size_t)(count ? count : 1u) * sizeof(uint32_t));
+	binding->shared_chunk_offsets = (uint64_t *)malloc((size_t)(binding->kv_shared.chunk_count ? binding->kv_shared.chunk_count : 1u) * sizeof(uint64_t));
 	if ( slots == 0 || offsets == 0 || binding->kv_pool_chunk_need == 0 || binding->shared_chunk_offsets == 0 ) {
-		free(slots);
-		free(offsets);
+		free(slots); free(offsets); free(binding->kv_pool_chunk_need); free(binding->shared_chunk_offsets);
+		binding->kv_pool_chunk_need = 0; binding->shared_chunk_offsets = 0;
 		SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 	}
 	index = 0u;
