@@ -61,7 +61,7 @@ macro hc_up_mix_stage_low(RG, hc_low, s_low, first_row, count, chunks, tid) {
 @pdl @concept(linear) template kernel[HC_BLK256, REGS] hc_up_mix_skinny_tpl<RG, LANES, REGS>(global u32* up, global u32* hc_low, global u32* hc_normed, global u32* mixed, u32 rows, u32 streams, u32 width, u32 low_rank) {
     shared u32 s_low[RG * 256]; acqbulk(); reg u32 chunks = low_rank >> 3; reg u32 row_groups = (rows + RG - 1) >> ((RG == 1) ? 0 : 2);
     reg u32 col_blk = 0; reg u32 rg_i = 0; u32_divmod(ctaid_x(), row_groups, col_blk, rg_i); reg u32 tid = tid_x();
-    reg u32 col = col_blk * (HC_BLK256 / LANES) + (tid >> (3 + (LANES >> 4) + (LANES >> 5))); reg u32 wcol = col_blk * (HC_BLK256 / LANES) + ((tid & 0xFFFFFFE0) >> (3 + (LANES >> 4) + (LANES >> 5))); reg u32 sub = tid & (LANES - 1);
+    reg u32 col = col_blk * (HC_BLK256 / LANES) + (tid >> (3 + (LANES >> 4))); reg u32 wcol = col_blk * (HC_BLK256 / LANES) + ((tid & 0xFFFFFFE0) >> (3 + (LANES >> 4))); reg u32 sub = tid & (LANES - 1);
     reg u32 first_row = rg_i * RG; reg u32 count = (rows - first_row < RG) ? (rows - first_row) : RG;
     hc_up_mix_stage_low(RG, hc_low, s_low, first_row, count, chunks, tid); if (wcol >= width) { preexit(); return; } reg u32 c0 = (col < width) ? col : wcol;
     reg f32 total[RG]; unroll (r = 0..RG) { total[r] = 0.0f; }

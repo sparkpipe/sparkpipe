@@ -670,6 +670,7 @@ def main():
     checked += _test_wave14_2753_and_cmetric_kernels()
     checked += _test_wave15_2756_2757_2758_2761_2763_kernels()
     checked += _test_wave16_2766_2768_and_cmetric_kernels()
+    checked += _test_hyperconn_lanes32_col_shift()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -2567,6 +2568,25 @@ def _test_wave16_2766_2768_and_cmetric_kernels():
 
     print("  PASS wave16 #2766/#2768/#2770 branchless store_bf16_pair_tail, GLM52/G4/NSIG/M4 bounds, Raon1 PLE >256, Nemotron group -inf, and empty-seq CPU-exec")
     return 20
+
+
+def _test_hyperconn_lanes32_col_shift():
+    _, hcfns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/hyperconn.skl2", ["hc_up_mix_skinny_r1_l32", "hc_up_mix_skinny_r4_l32"]),
+    ])
+    streams, width, low_rank = 2, 8, 256
+    up_b, up_p = make_bf16_buf([0.0] * (streams * width * low_rank))
+    for kname, rows in (("hc_up_mix_skinny_r1_l32", 1), ("hc_up_mix_skinny_r4_l32", 3)):
+        low_b, low_p = make_bf16_buf([0.0] * (rows * low_rank))
+        norm_vals = [float(2 * (c + 1) + r * 4) for r in range(rows) for _ in range(streams) for c in range(width)]
+        norm_b, norm_p = make_bf16_buf(norm_vals)
+        out_b, out_p = make_bf16_buf([-777.0] * (rows * width))
+        hcfns[kname](1, 1, 1, 0, up_p, low_p, norm_p, out_p, rows, streams, width, low_rank)
+        got = read_bf16_buf(out_b)
+        exp = [float((c + 1) + r * 2) for r in range(rows) for c in range(width)]
+        assert_close(kname, got, exp, atol=5e-2, rtol=2e-2)
+    print("  PASS hyperconn LANES=32 column shift (hc_up_mix_skinny_r1_l32 / r4_l32) CPU-exec")
+    return 2
 
 
 if __name__ == "__main__":
