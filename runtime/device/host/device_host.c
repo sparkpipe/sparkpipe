@@ -154,7 +154,8 @@ static uint32_t HostRangeOverlaps(const HostRanges *ranges, uint64_t base, uint6
 static uint32_t HostRangeAdd(HostRanges *ranges, uint64_t base, uint64_t bytes)
 {
 	if ( ranges->count == ranges->capacity ) {
-		if ( ranges->capacity > UINT32_MAX / 2u || (size_t)ranges->capacity > SIZE_MAX / (2u * sizeof(HostRange)) ) return(0u);
+		const size_t cur_cap = ranges->capacity;
+		if ( ranges->capacity > UINT32_MAX / 2u || cur_cap > SIZE_MAX / (2u * sizeof(HostRange)) ) { return(0u); }
 		const uint32_t capacity = ranges->capacity != 0u ? ranges->capacity * 2u : 16u;
 		HostRange *grown = (HostRange *)realloc(ranges->ranges,(size_t)capacity * sizeof(*grown));
 		if ( grown == 0 ) return(0u);
@@ -280,8 +281,8 @@ SparkStatus SparkDeviceBackendAddressReserve(SparkDeviceAddress *address, uint64
 {
 	void *base;
 	uint32_t recorded;
-	if ( bytes == 0u || bytes > (uint64_t)SIZE_MAX || HostAligned(bytes) == 0u )
-		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"address_reserve",owner,0,"the size is not a multiple of the minimum granularity"));
+	if ( bytes == 0u || (uint64_t)(size_t)bytes != bytes || HostAligned(bytes) == 0u ) {
+		return(SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"address_reserve",owner,0,"the size is not a multiple of the minimum granularity")); }
 	base = mmap(0,(size_t)bytes,PROT_NONE,MAP_PRIVATE | MAP_ANON | MAP_NORESERVE,-1,0);
 	if ( base == MAP_FAILED )
 		return(SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"address_reserve",owner,errno,"mmap of the reservation failed"));
@@ -321,21 +322,21 @@ SparkStatus SparkDeviceBackendMemoryMap(SparkDeviceAddress address, uint64_t byt
 	const int protection = (access & SPARK_DEVICE_ACCESS_DEVICE_WRITE) != 0u ? PROT_READ | PROT_WRITE : PROT_READ;
 	SparkStatus status = SPARK_STATUS_OK;
 	pthread_mutex_lock(&host_shared_mutex);
-	if ( object_bytes == 0u )
+	if ( object_bytes == 0u ) {
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"not a memory handle");
-	else if ( bytes == 0u || bytes > (uint64_t)SIZE_MAX || HostAligned(address) == 0u || HostAligned(bytes) == 0u || HostAligned(offset) == 0u || offset > object_bytes || bytes > object_bytes - offset )
+	} else if ( bytes == 0u || (uint64_t)(size_t)bytes != bytes || HostAligned(address) == 0u || HostAligned(bytes) == 0u || HostAligned(offset) == 0u || offset > object_bytes || bytes > object_bytes - offset ) {
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"the range is unaligned or runs past the memory");
-	else if ( HostRangeAt(&host_reservations,address,bytes,0u) < 0 )
+	} else if ( HostRangeAt(&host_reservations,address,bytes,0u) < 0 ) {
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"the range is not inside one reservation");
-	else if ( HostRangeOverlaps(&host_mappings,address,bytes) != 0u )
+	} else if ( HostRangeOverlaps(&host_mappings,address,bytes) != 0u ) {
 		status = SparkDeviceRecordError(SPARK_STATUS_INVALID_ARGUMENT,"memory_map","",0,"the range is already mapped");
-	else if ( mmap((void *)(uintptr_t)address,(size_t)bytes,protection,MAP_SHARED | MAP_FIXED,fd,(off_t)offset) == MAP_FAILED )
+	} else if ( mmap((void *)(uintptr_t)address,(size_t)bytes,protection,MAP_SHARED | MAP_FIXED,fd,(off_t)offset) == MAP_FAILED ) {
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"memory_map","",errno,"mmap of the memory failed");
-	else if ( HostRangeAdd(&host_mappings,address,bytes) == 0u ) {
+	} else if ( HostRangeAdd(&host_mappings,address,bytes) == 0u ) {
 		(void)mmap((void *)(uintptr_t)address,(size_t)bytes,PROT_NONE,MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE,-1,0);
 		status = SparkDeviceRecordError(SPARK_STATUS_CAPACITY_EXCEEDED,"memory_map","",ENOMEM,"out of host memory for the mapping record");
-	} else
-		host_mappings.ranges[host_mappings.count - 1u].writable = (access & SPARK_DEVICE_ACCESS_DEVICE_WRITE) != 0u ? 1u : 0u;
+	} else {
+		host_mappings.ranges[host_mappings.count - 1u].writable = (access & SPARK_DEVICE_ACCESS_DEVICE_WRITE) != 0u ? 1u : 0u; }
 	pthread_mutex_unlock(&host_shared_mutex);
 	return(status);
 }
