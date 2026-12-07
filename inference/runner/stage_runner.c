@@ -396,7 +396,7 @@ static SparkStatus StageRunnerReduceBf16(SparkStageRunnerState *state, SparkGpuS
 	if ( state->device_collective_created == 0 ) return state->tp_degree > 1u ? SPARK_STATUS_INTERNAL_ERROR : SPARK_STATUS_OK;
 	const uint32_t operation = StageRunnerSumOperation(state, state->sum_flags, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16, SPARK_STAGE_RUNNER_ROUND_ALL, rows, 0u);
 	const uint32_t allow_wire = (state->sum_flags & (SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL | SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY)) == SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL ? 1u : 0u;
-	const uint32_t allow_2d = (state->sum_flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY) == 0u ? 1u : 0u;
+	const uint32_t allow_2d = 0u;
 	StageRunnerSubmissionInit(&submission, state->device_collective_deferred, state, stream, rows, device_values, (void *)device_values, state->tp_next_ordinal++);
 	const SparkStatus status = StageRunnerEnqueueGuarded(state, &submission, operation, 0u, allow_wire, allow_2d);
 	if ( status == SPARK_STATUS_OK ) StageRunnerCountSum(state, operation);
@@ -441,7 +441,7 @@ static SparkStatus StageRunnerMeshRound(SparkStageRunnerState *state, uint32_t f
 	}
 	const uint32_t allow_wire = stage == SPARK_STAGE_RUNNER_ROUND_ALL &&
 		(flags & (SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL | SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY)) == SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL ? 1u : 0u;
-	const uint32_t allow_2d = (flags & SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY) == 0u ? 1u : 0u;
+	const uint32_t allow_2d = 0u;
 	if ( stage != SPARK_STAGE_RUNNER_ROUND_FINISH )
 	{
 		StageRunnerSubmissionInit(&submission, state->device_collective_deferred, state, stream_void, rows, local, full, state->tp_next_ordinal++);
@@ -1571,11 +1571,11 @@ static uint32_t StageRunnerGraphSlot(uint32_t key, uint32_t rows, uint32_t sampl
 static uint32_t StageRunnerGraphCollectiveReady(const SparkStageRunnerState *state)
 { return state->device_collective_created != 0 ? (state->device_collective_deferred != 0u ? 1u : 0u) : (state->tp_degree == 1u ? 1u : 0u); }
 
-static uint32_t StageRunnerGraphEligible(const SparkStageRunnerState *state, const SparkStageRunner *runner, uint32_t key, uint32_t rows, uint32_t sequences, uint32_t commit, uint32_t tree)
+static uint32_t StageRunnerGraphEligible(const SparkStageRunnerState *state, const SparkStageRunner *runner, uint32_t key, uint32_t rows, uint32_t sequences, uint32_t commit, uint32_t tree, uint32_t last_rows_only)
 {
 	const uint32_t verify_key = (key == 2u && state->model_interface->graph_key != 0) || (key == 1u && commit == 0u) ? 1u : 0u;
 	const uint32_t shape = (key == 1u && rows == sequences) || (verify_key != 0u && rows > sequences && (sequences == 1u || (sequences > 1u && tree == 0u))) ? 1u : 0u;
-	return state->programs != 0u && state->graph_max_active != 0u && (state->resident != 0u || state->geometry.experts == 0u) && StageRunnerGraphCollectiveReady(state) != 0u &&
+	return last_rows_only == 0u && state->programs != 0u && state->graph_max_active != 0u && (state->resident != 0u || state->geometry.experts == 0u) && StageRunnerGraphCollectiveReady(state) != 0u &&
 		runner->owns_embedding != 0u && runner->owns_final_head != 0u && state->head_weight != 0 && shape != 0u && rows <= STAGE_RUNNER_GRAPH_ROWS ? 1u : 0u;
 }
 
@@ -1691,6 +1691,7 @@ static void StageRunnerGraphCapture(SparkStageRunnerState *state, const SparkSta
 	StageRunnerGraphEvictLru(state, slot);
 	const uint64_t avail_before = StageRunnerMemInfo(0);
 	LmWeightPrefetchPlan *prefetch = StageRunnerGraphPrefetch(state, slot);
+	if ( state->device_collective_created != 0 ) SparkTpMeshFastHybridPreMap(stream);
 	SparkStatus status = prefetch == 0 ? SPARK_STATUS_CAPACITY_EXCEEDED :
 		state->device_collective_created != 0 ? SparkTpDeviceCollectiveArmCapture(&state->device_collective) : SPARK_STATUS_OK;
 	memset(&info, 0, sizeof(info));
@@ -1799,7 +1800,7 @@ static SparkStatus StageRunnerStep(SparkStageRunnerState *state, const SparkStag
 	const SparkStageRunnerDispatch *dispatch = state->step_dispatch;
 	SparkStageRunnerStep identity;
 	if ( state->embed_gather == 1u ) { const SparkStatus g = StageRunnerGatherEmbedding(state, stream); if ( g != SPARK_STATUS_OK ) return g; }
-	if ( slot_key != 0u && slot_key <= STAGE_RUNNER_GRAPH_KEYS && dispatch != 0 && StageRunnerGraphEligible(state, runner, in->graph_key, rows, in->sequences, in->commit, in->tree) != 0u )
+	if ( slot_key != 0u && slot_key <= STAGE_RUNNER_GRAPH_KEYS && dispatch != 0 && StageRunnerGraphEligible(state, runner, in->graph_key, rows, in->sequences, in->commit, in->tree, in->last_rows_only) != 0u )
 	{
 		const uint32_t slot = StageRunnerGraphSlot(slot_key, rows, StageRunnerStepSampled(state), in->last_rows_only);
 		if ( state->graph_disabled[slot] == 0u )

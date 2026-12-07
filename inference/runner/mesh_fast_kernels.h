@@ -174,6 +174,19 @@ static inline uint8_t *SparkTpMeshFastHybridMapShm(SparkGpuStream stream,const S
     return st->shm_dev;
 }
 
+static inline void SparkTpMeshFastHybridPreMap(SparkGpuStream stream)
+{
+    if ( SparkTpMeshFastHybridDisabled() != 0u ) return;
+    for ( uint32_t i = 0u; i < SparkTpMeshFastHybridHost.region_count; ++i )
+    {
+        const uint8_t *hb = (const uint8_t *)SparkTpMeshFastHybridHost.regions[i].host;
+        if ( hb == 0 ) continue;
+        const SparkWeightdMeshHybridCtrl *ch = (const SparkWeightdMeshHybridCtrl *)(hb + SPARK_WEIGHTD_MESH_DOORBELL_OFFSET + SPARK_WEIGHTD_MESH_HYBRID_OFFSET);
+        if ( ch->magic == SPARK_WEIGHTD_MESH_HYBRID_MAGIC && ch->version == SPARK_WEIGHTD_MESH_HYBRID_VERSION )
+            (void)SparkTpMeshFastHybridMapShm(stream,ch);
+    }
+}
+
 typedef struct SparkTpFastHyb { SparkWeightdMeshHybridCtrl *ctrl; uint8_t *shm; void *cache; uint32_t band; } SparkTpFastHyb;
 
 static inline SparkTpFastHyb SparkTpFastHybGet(SparkGpuStream stream,const void *entry,const void *gate,uint64_t slot_bytes)
@@ -455,7 +468,7 @@ SparkGpuError SparkTpMeshHardwarePrepareFast(void *host,void **device_out)
 {
     if ( SparkTpMeshHybridDevCachePtr() == 0 ) return SPARK_GPU_ERROR_INVALID_VALUE;
     SparkGpuError p = SparkTpMeshHardwarePrepare(host,device_out);
-    if ( p == SPARK_GPU_SUCCESS && device_out != 0 ) SparkTpMeshFastHybridRecordRegion(host,*device_out);
+    if ( p == SPARK_GPU_SUCCESS && device_out != 0 ) { SparkTpMeshFastHybridRecordRegion(host,*device_out); SparkTpMeshFastHybridPreMap(0); }
     return p;
 }
 
