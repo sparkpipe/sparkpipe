@@ -786,31 +786,28 @@ instantiate raon1_moe_mxfp8_mma_tpl<0, 4, 1, 2> as raon1_moe_mxfp8_mma_w2_m64;
 @pdl @concept(norm) kernel[256, 48] raon1_ple_combine_256(
     global u16* proj_bf16, global u16* table_bf16, global u16* norm_w, global u16* out_bf16,
     u32 rows, u32 layers, u32 ple_dim, f32 eps, f32 sqrt_ple) {
-    shared f32 sh_red[8];
-    reg u32 row = 0; reg u32 l = 0; reg u32 tid = 0; reg u32 wid = 0; reg u32 lane = 0;
+    shared f32 sh_red[8]; reg u32 row = 0; reg u32 l = 0; reg u32 tid = 0; reg u32 wid = 0; reg u32 lane = 0;
     r1_row_head_prologue(rows, layers, row, l, tid, wid, lane);
-    reg u64 off = mul_wide_u32(row * layers + l, ple_dim) + u32_to_u64(tid);
-    reg f32 px = 0.0f; if (tid < ple_dim) { px = bf16_to_f32(ldg16_stream(ptr_add(proj_bf16, off, 2))); }
-    reg f32 sq = px * px;
+    reg u64 base = mul_wide_u32(row * layers + l, ple_dim); reg f32 sq = 0.0f;
+    for (reg u32 c = tid; c < ple_dim; c += 256) { reg f32 px = bf16_to_f32(ldg16_stream(ptr_add(proj_bf16, base + u32_to_u64(c), 2))); sq = fma(px, px, sq); }
     reg f32 tot = 0.0f; block_reduce_sum_exact(sq, sh_red, wid, lane, tot);
     reg f32 inv = 0.0f; rsqrt_exact_div(tot, u32_to_f32(ple_dim), eps, inv);
-    if (tid < ple_dim) {
-        reg f32 pn = bf16_lo(f32_to_bf16((px * inv) * bf16_to_f32(ldg16_persist(ptr_add(norm_w, tid, 2)))));
+    for (reg u32 c = tid; c < ple_dim; c += 256) {
+        reg u64 off = base + u32_to_u64(c); reg f32 px = bf16_to_f32(ldg16_stream(ptr_add(proj_bf16, off, 2)));
+        reg f32 pn = bf16_lo(f32_to_bf16((px * inv) * bf16_to_f32(ldg16_persist(ptr_add(norm_w, c, 2)))));
         reg f32 tr = bf16_lo(f32_to_bf16(bf16_to_f32(ldg16_stream(ptr_add(table_bf16, off, 2))) * sqrt_ple));
-        stg16(ptr_add(out_bf16, off, 2), f32_to_bf16(bf16_lo(f32_to_bf16(pn + tr)) * R1_INV_SQRT2));
-    }
+        stg16(ptr_add(out_bf16, off, 2), f32_to_bf16(bf16_lo(f32_to_bf16(pn + tr)) * R1_INV_SQRT2)); }
     preexit();
 }
 @pdl @concept(memory) kernel[256, 48] raon1_ple_gelu_mul_256(
     global u16* gate_bf16, global u16* ple_all_bf16, global u16* out_bf16,
     u32 rows, u32 layers, u32 layer_idx, u32 ple_dim) {
-    acqbulk();
-    reg u32 row = ctaid_x(); reg u32 tid = tid_x();
-    if (row >= rows || tid >= ple_dim) { preexit(); return; }
-    reg f32 gx = bf16_to_f32(ldg16_stream(ptr_add(gate_bf16, mul_wide_u32(row, ple_dim) + u32_to_u64(tid), 2)));
-    reg f32 gy = 0.0f; r1_gelu_tanh_f32(gx, gy);
-    reg f32 li = bf16_to_f32(ldg16_stream(ptr_add(ple_all_bf16, mul_wide_u32(row * layers + layer_idx, ple_dim) + u32_to_u64(tid), 2)));
-    stg16(ptr_add(out_bf16, mul_wide_u32(row, ple_dim) + u32_to_u64(tid), 2), f32_to_bf16(bf16_lo(f32_to_bf16(gy)) * li));
+    acqbulk(); reg u32 row = ctaid_x(); reg u32 tid = tid_x(); if (row >= rows) { preexit(); return; }
+    reg u64 gbase = mul_wide_u32(row, ple_dim); reg u64 pbase = mul_wide_u32(row * layers + layer_idx, ple_dim);
+    for (reg u32 c = tid; c < ple_dim; c += 256) {
+        reg f32 gx = bf16_to_f32(ldg16_stream(ptr_add(gate_bf16, gbase + u32_to_u64(c), 2))); reg f32 gy = 0.0f; r1_gelu_tanh_f32(gx, gy);
+        reg f32 li = bf16_to_f32(ldg16_stream(ptr_add(ple_all_bf16, pbase + u32_to_u64(c), 2)));
+        stg16(ptr_add(out_bf16, gbase + u32_to_u64(c), 2), f32_to_bf16(bf16_lo(f32_to_bf16(gy)) * li)); }
     preexit();
 }
 @pdl @concept(norm) kernel[256, 64] raon1_ple_norm_add_stream_256(

@@ -669,6 +669,7 @@ def main():
     checked += _test_wave13_2749_and_cmetric_kernels()
     checked += _test_wave14_2753_and_cmetric_kernels()
     checked += _test_wave15_2756_2757_2758_2761_2763_kernels()
+    checked += _test_wave16_2766_2768_and_cmetric_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -2426,6 +2427,146 @@ def _test_wave15_2756_2757_2758_2761_2763_kernels():
 
     print("  PASS wave15 #2756/#2757/#2758/#2761/#2763 Q+K/odd-N bounds, ceiling block topk, draft_q38 sample prob, NULL fault, and 0xFFFFFFFF sentinel CPU-exec")
     return 22
+
+
+def _test_wave16_2766_2768_and_cmetric_kernels():
+    _, w16fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mma_gemm.skl2", ["std_proj_head_mma_128", "std_gemm_mma_bf16_128"]),
+        ("skl2/kernels/linear.skl2", [
+            "glm52_kv_b_key_rope_b1_32", "glm52_kv_b_value_b1_gate_32",
+            "glm52_kv_b_key_rope_chain_r2", "g4_exact_split_dense_r8_b4",
+        ]),
+        ("skl2/kernels/recurrent.skl2", [
+            "causal_conv_tiled_4_swish_bf16_pdl", "causal_conv_serial_256_4_swish_bf16_pdl",
+            "qwen_gdn_conv_split_serial_4_128_pdl", "g5n_kda_wy_state_256",
+            "ling_kda_prep_serial_256", "sh_delta_rule_column_128", "sh_delta_rule_chunk_16",
+        ]),
+        ("skl2/kernels/nemotron_h.skl2", ["nem_moe_sigmoid_group_topk_256"]),
+        ("skl2/kernels/raon1.skl2", ["raon1_ple_combine_256", "raon1_ple_gelu_mul_256"]),
+        ("skl2/kernels/nemotron_sigma.skl2", ["nsig_cond_input_256", "nsig_diffusion_prior_256"]),
+        ("skl2/kernels/mistral4.skl2", ["draft_m4_pick_256", "m4_q_ssmax_scale_256"]),
+    ])
+    canary_bf = bf16_u16_to_f32(f32_to_bf16_u16(-777.0))
+
+    # 1. Branchless store_bf16_pair_tail & std_proj_head_mma_128 / std_gemm_mma_bf16_128 on aligned + 2B-unaligned + odd-N multi-row outputs.
+    n_odd, k64, heads, rows = 33, 64, 2, 2
+    inp_vals = [1.0 if r == 0 else 0.5 for r in range(rows) for _ in range(heads * k64)]
+    w_vals = [0.25 if h == 0 else 0.5 for h in range(heads) for _ in range(n_odd * k64)]
+    inp_b, inp_p = make_bf16_buf(inp_vals)
+    w_b, w_p = make_bf16_buf(w_vals)
+    total_out = rows * heads * n_odd
+    for lead in (0, 1):
+        out_b, out_p = make_bf16_buf([-777.0] * (lead + total_out + 5))
+        w16fns["std_proj_head_mma_128"](1, heads, 1, 0, inp_p, w_p, out_p + lead * 2, heads, rows, k64, n_odd, k64, 0, n_odd)
+        out_f = read_bf16_buf(out_b)
+        assert out_f[:lead] == [canary_bf] * lead and out_f[lead + total_out:] == [canary_bf] * 5, (lead, out_f)
+        for r in range(rows):
+            for h in range(heads):
+                base = lead + (r * heads + h) * n_odd
+                exp_v = (1.0 if r == 0 else 0.5) * (0.25 if h == 0 else 0.5) * k64
+                assert out_f[base:base + n_odd] == [exp_v] * n_odd, (lead, r, h, out_f[base:base + n_odd])
+
+        gm_a_b, gm_a_p = make_bf16_buf([1.0] * k64 + [2.0] * k64)
+        gm_w_b, gm_w_p = make_bf16_buf([0.5] * (n_odd * k64))
+        gm_o_b, gm_o_p = make_bf16_buf([-777.0] * (lead + 2 * n_odd + 5))
+        w16fns["std_gemm_mma_bf16_128"](1, 1, 1, 0, gm_w_p, gm_a_p, gm_o_p + lead * 2, 0, 0, 0, 0, 0, 0, 0, (n_odd * k64 + 7) >> 3, 0, 0, 0, 0, 2, 0, k64, n_odd, n_odd, 0)
+        gm_f = read_bf16_buf(gm_o_b)
+        assert gm_f[:lead] == [canary_bf] * lead and gm_f[lead:lead + n_odd] == [32.0] * n_odd
+        assert gm_f[lead + n_odd:lead + 2 * n_odd] == [64.0] * n_odd and gm_f[lead + 2 * n_odd:] == [canary_bf] * 5
+
+    # 2. #2768 Defect 3: GLM52 kv_b SMEM guards & g4_exact_split_dense_r8_b4 oversized grid_y guard.
+    z_in_b, z_in_p = make_bf16_buf([1.0] * 1024)
+    z_w_b, z_w_p = make_bf16_buf([1.0] * (16 * 640))
+    pos0_b, pos0_p = make_u32_buf([0, 0])
+    rt_b, rt_p = make_f32_buf([0.0] * 64)
+    ko_b, ko_p = make_bf16_buf([-777.0] * 256)
+    w16fns["glm52_kv_b_key_rope_b1_32"](1, 1, 1, 0, z_in_p, z_w_p, pos0_p, rt_p, ko_p, 320, 16, 384, 0, 0, 10.0)
+    assert read_bf16_buf(ko_b) == [canary_bf] * 256
+    w16fns["glm52_kv_b_value_b1_gate_32"](1, 1, 1, 0, z_in_p, z_w_p, z_in_p, ko_p, 576, 16, 576, 0, 0)
+    assert read_bf16_buf(ko_b) == [canary_bf] * 256
+    w16fns["glm52_kv_b_key_rope_chain_r2"](1, 1, 1, 0, z_in_p, z_w_p, pos0_p, rt_p, ko_p, 1, 2, 256, 16, 320, 0, 0, 10.0)
+    assert read_bf16_buf(ko_b) == [canary_bf] * 256
+
+    g4_w_b, g4_w_p = make_bf16_buf([0.5] * (4 * 64))
+    g4_a_b, g4_a_p = make_bf16_buf([1.0] * 64)
+    g4_o_b, g4_o_p = make_bf16_buf([-777.0] * 12)
+    w16fns["g4_exact_split_dense_r8_b4"](1, 2, 1, 0, g4_w_p, 0, g4_a_p, g4_o_p, 0, 0, 0, 1, 64, 4, 0)
+    g4_f = read_bf16_buf(g4_o_b)
+    assert g4_f[:4] == [32.0] * 4 and g4_f[4:] == [canary_bf] * 8, g4_f
+
+    # 3. #2768 Defect 4: Empty-sequence (begin == end, state_index=[0xFFFFFFFF], commit=1) guards across recurrent kernels.
+    bad_si_b, bad_si_p = make_u32_buf([0xFFFFFFFF])
+    empty_srb_b, empty_srb_p = make_u32_buf([3, 3])
+    win_b, win_p = make_bf16_buf([-777.0] * 512)
+    out_r_b, out_r_p = make_bf16_buf([-777.0] * 512)
+    cw_b, cw_p = make_bf16_buf([1.0] * 1024)
+    f1_b, f1_p = make_f32_buf([0.0] * 512)
+    ws_b, ws_p = make_f32_buf([0.0] * 32768)
+
+    w16fns["causal_conv_tiled_4_swish_bf16_pdl"](1, 1, 1, 0, win_p, bad_si_p, empty_srb_p, 0, z_in_p, cw_p, out_r_p, 32, 1, 1, 0)
+    w16fns["causal_conv_serial_256_4_swish_bf16_pdl"](1, 1, 1, 0, win_p, bad_si_p, empty_srb_p, 0, z_in_p, cw_p, out_r_p, 32, 1, 1, 0, 0)
+    w16fns["qwen_gdn_conv_split_serial_4_128_pdl"](1, 1, 1, 0, win_p, bad_si_p, empty_srb_p, 0, z_in_p, cw_p, z_in_p, f1_p, f1_p, out_r_p, out_r_p, out_r_p, f1_p, f1_p, 0, 128, 128, 1, 384, 2, 1, 1, 0)
+    w16fns["g5n_kda_wy_state_256"](1, 1, 1, 0, win_p, 65536, bad_si_p, empty_srb_p, 0, ws_p, out_r_p, 1, 1, 0, 1)
+    w16fns["ling_kda_prep_serial_256"](1, 1, 1, 0, win_p, bad_si_p, empty_srb_p, 0, z_in_p, cw_p, z_in_p, f1_p, f1_p, z_in_p, z_in_p, z_in_p, out_r_p, out_r_p, out_r_p, f1_p, f1_p, 0, 0, 0, 384, 128, 1, 128, 1, 0, 1, 0, -10.0)
+    w16fns["sh_delta_rule_column_128"](1, 1, 1, 0, win_p, 65536, bad_si_p, empty_srb_p, 0, z_in_p, z_in_p, z_in_p, f1_p, f1_p, out_r_p, 1, 1, 1, 1, 0, 0, 0, 0)
+    w16fns["sh_delta_rule_chunk_16"](1, 1, 1, 49152, win_p, 65536, bad_si_p, empty_srb_p, 0, z_in_p, z_in_p, z_in_p, f1_p, f1_p, out_r_p, 1, 1, 1, 1, 0)
+    assert read_bf16_buf(win_b) == [canary_bf] * 512 and read_bf16_buf(out_r_b) == [canary_bf] * 512
+
+    # 4. #2770 Defect 3: Nemotron group mask -inf, Raon1 PLE >256 stride loops, Nemotron-Sigma embed_dim=64 SMEM, and Mistral4 pick n_cands=1 / ssmax 0xFFFFFFFF.
+    nem_lg_b, nem_lg_p = make_f32_buf([0.0, 0.0, 0.0, 0.0])
+    nem_bi_b, nem_bi_p = make_f32_buf([-0.70, -0.80, -1.10, -1.20])
+    nem_oi_b, nem_oi_p = make_u32_buf([99])
+    nem_ow_b, nem_ow_p = make_f32_buf([-1.0])
+    w16fns["nem_moe_sigmoid_group_topk_256"](1, 1, 1, 0, nem_lg_p, nem_bi_p, nem_oi_p, nem_ow_p, 1, 4, 1, 2, 1, 0, 1.0, 0, 4)
+    assert nem_oi_b[0] == 0 and abs(nem_ow_b[0] - 0.5) < 1e-4, (nem_oi_b[0], nem_ow_b[0])
+
+    ple_d = 512
+    r1_pr_b, r1_pr_p = make_bf16_buf([2.0] * ple_d)
+    r1_tb_b, r1_tb_p = make_bf16_buf([1.0] * ple_d)
+    r1_nw_b, r1_nw_p = make_bf16_buf([1.0] * ple_d)
+    r1_co_b, r1_co_p = make_bf16_buf([-777.0] * (ple_d + 4))
+    w16fns["raon1_ple_combine_256"](1, 1, 1, 0, r1_pr_p, r1_tb_p, r1_nw_p, r1_co_p, 1, 1, ple_d, 1e-6, 2.0)
+    r1_co_f = read_bf16_buf(r1_co_b)
+    assert all(abs(x - 3.0 * (2.0 ** -0.5)) < 0.03 for x in r1_co_f[:ple_d]) and r1_co_f[ple_d:] == [canary_bf] * 4
+
+    r1_gt_b, r1_gt_p = make_bf16_buf([1.0] * ple_d)
+    r1_pa_b, r1_pa_p = make_bf16_buf([2.0] * ple_d)
+    r1_go_b, r1_go_p = make_bf16_buf([-777.0] * (ple_d + 4))
+    w16fns["raon1_ple_gelu_mul_256"](1, 1, 1, 0, r1_gt_p, r1_pa_p, r1_go_p, 1, 1, 0, ple_d)
+    r1_go_f = read_bf16_buf(r1_go_b)
+    assert all(abs(x - 1.68) < 0.05 for x in r1_go_f[:ple_d]) and r1_go_f[ple_d:] == [canary_bf] * 4
+
+    ns_z_b, ns_z_p = make_f32_buf([1.0] * 64)
+    ns_sc_b, ns_sc_p = make_f32_buf([0.5] * 64)
+    ns_w_b, ns_w_p = make_bf16_buf([1.0] * (16 * 64))
+    ns_oh_b, ns_oh_p = make_bf16_buf([-777.0] * 20)
+    w16fns["nsig_cond_input_256"](1, 1, 1, 0, ns_z_p, ns_sc_p, ns_w_p, ns_w_p, ns_w_p, ns_oh_p, 1, 16, 64, 1, 0, 0.0)
+    ns_oh_f = read_bf16_buf(ns_oh_b)
+    assert all(x > 250.0 for x in ns_oh_f[:16]) and ns_oh_f[16:] == [canary_bf] * 4
+    ns_lg_b, ns_lg_p = make_f32_buf([1.0] * 8 + [-777.0] * 4)
+    ns_em_b, ns_em_p = make_f32_buf([0.25] * (8 * 64))
+    w16fns["nsig_diffusion_prior_256"](1, 1, 1, 0, ns_lg_p, ns_z_p, ns_em_p, 1, 8, 64, 0.0)
+    assert all(abs(x - (1.0 + 64 * 0.25 * (2.0 ** 0.5))) < 0.05 for x in list(ns_lg_b[:8])) and list(ns_lg_b[8:]) == [-777.0] * 4
+
+    m4_r_b, m4_r_p = make_f32_buf([2.5])
+    m4_c_b, m4_c_p = make_u32_buf([42])
+    m4_it_b, m4_it_p = make_f32_buf([1.0])
+    m4_ot_b, m4_ot_p = make_u32_buf([0])
+    m4_os_b, m4_os_p = make_f32_buf([-1.0])
+    m4_at_b, m4_at_p = make_u32_buf([0])
+    m4_as_b, m4_as_p = make_f32_buf([-1.0])
+    w16fns["draft_m4_pick_256"](1, 1, 1, 0, m4_r_p, m4_c_p, m4_it_p, m4_ot_p, m4_os_p, m4_at_p, m4_as_p, 0, 1)
+    assert m4_ot_b[0] == 42 and abs(m4_os_b[0] - 1.0) < 1e-4 and m4_at_b[0] == 42 and m4_as_b[0] == 0.0
+
+    m4_q_b, m4_q_p = make_bf16_buf([3.0] * 8)
+    m4_s_b, m4_s_p = make_f32_buf([0.5])
+    m4_b_b, m4_b_p = make_f32_buf([1.0])
+    m4_p_b, m4_p_p = make_u32_buf([0xFFFFFFFF])
+    w16fns["m4_q_ssmax_scale_256"](1, 1, 1, 0, m4_q_p, m4_s_p, m4_b_p, m4_p_p, 1, 1, 8)
+    assert read_bf16_buf(m4_q_b) == [3.0] * 8
+
+    print("  PASS wave16 #2766/#2768/#2770 branchless store_bf16_pair_tail, GLM52/G4/NSIG/M4 bounds, Raon1 PLE >256, Nemotron group -inf, and empty-seq CPU-exec")
+    return 20
 
 
 if __name__ == "__main__":

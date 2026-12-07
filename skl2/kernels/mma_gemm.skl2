@@ -309,9 +309,8 @@ macro k3_kda_proj_select_part(args, tile_idx, out_part, out_local_tile, out_part
     else { out_part = 2; out_local_tile = tile_idx - t_qkvb - t_gate; out_part_n = param_u32(args, 116); out_wptr = param_u64(args, 16); }
 }
 macro k3_mma_store_bf16_pair(base, idx, rem, pair) {
-    reg u64 dst_ = ptr_add(base, idx, 2); reg u32 r_ = rem; reg u32 p_ = pair;
-    if (r_ > 1 && (dst_[0] & 3) == 0) { stg32(dst_, p_); }
-    else { stg16(dst_, p_ & 0xFFFF); if (r_ > 1) { stg16(ptr_add(dst_, 1, 2), p_ >> 16); } }
+    reg u64 dst_ = ptr_add(base, idx, 2); reg u32 p_ = pair; reg u32 al_ = dst_[0] & 3; reg u32 fr_ = (al_ == 0) ? rem : 1;
+    if (fr_ > 1) { stg32(dst_, p_); } if (fr_ <= 1) { stg16(dst_, p_); } if (((al_ != 0) ? rem : 1) > 1) { stg16(ptr_add(dst_, 1, 2), p_ >> 16); }
 }
 macro k3_kda_proj_store_pair(args, part, row, col, pair) {
     if (part == 0) {
@@ -354,9 +353,8 @@ macro k3_mma_tile_run(TAIL_GUARD, TILE_M, TILE_N, WARPS_M, STAGES, smem, act, wg
             if (k_tiles > 0) { depbar_le(0); barrier(); qmma_ksteps_body(0, 1, (TILE_N / (4 / WARPS_M)) / 16, 2, (TILE_M + TILE_N) * 128, 0, sc_off, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc_g, acc_u); } depbar_le(0); } }
 }
 macro k3_mma_store_f32_pair(sc_b, r, tc4, rem, v0, v1) {
-    reg u64 dst_ = ptr_add(sc_b, r, tc4); reg u32 r_ = rem; reg u32 a_ = f32_as_u32(v0); reg u32 b_ = f32_as_u32(v1);
-    if (r_ > 1 && (dst_[0] & 7) == 0) { stg64(dst_, pack_u32x2(a_, b_)); }
-    else { stg32(dst_, a_); if (r_ > 1) { stg32(ptr_add(dst_, 1, 4), b_); } }
+    reg u64 dst_ = ptr_add(sc_b, r, tc4); reg u32 a_ = f32_as_u32(v0); reg u32 b_ = f32_as_u32(v1); reg u32 al_ = dst_[0] & 7; reg u32 fr_ = (al_ == 0) ? rem : 1;
+    if (fr_ > 1) { stg64(dst_, pack_u32x2(a_, b_)); } if (fr_ <= 1) { stg32(dst_, a_); } if (((al_ != 0) ? rem : 1) > 1) { stg32(ptr_add(dst_, 1, 4), b_); }
 }
 macro k3_mma_tile_store(MODE, TILE_N, args2, args3, out1, part, sk, tile_idx, tc, col0, rows, tgt_n, wm_r0, wn_n0, lane, NF, acc_g) {
     reg u32 r0 = wm_r0 + (lane >> 2);

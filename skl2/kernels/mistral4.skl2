@@ -2,7 +2,7 @@ import "stdlib/math.skl2";
 const M4_BLK256 = 256;
 const M4_BLK128 = 128;
 macro m4_ssmax_factor(ss_s, ss_b, pos_u, head, out_fac) {
-    reg f32 x_ = u32_to_f32(pos_u + 1); reg f32 lnp_ = 0.0f; log_exact_f32(x_, lnp_);
+    reg f32 x_ = u32_to_f32((pos_u == 0xFFFFFFFF) ? 1 : (pos_u + 1)); reg f32 lnp_ = 0.0f; log_exact_f32(x_, lnp_);
     out_fac = fma(u32_as_f32(ldg32_persist(ptr_add(ss_s, head, 4))), lnp_, u32_as_f32(ldg32_persist(ptr_add(ss_b, head, 4))));
 }
 macro m4_rope_pair(raw_pair, pos_f, inv_freq, pr, out_pair) {
@@ -26,7 +26,7 @@ macro m4_kv_norm_rope_576(src_row, kv_norm, inv_freq, pos_f, dst_row, is_nope, e
 @pdl @concept(norm_rope) kernel[M4_BLK256, 48] m4_q_ssmax_scale_256(global u32* q_bf16, global f32* ss_s, global f32* ss_b, global u32* positions, u32 rows, u32 local_heads, u32 head_dim) {
     acqbulk(); reg u32 row = ctaid_x(); if (row >= rows) { preexit(); return; }
     reg u32 tid = tid_x(); reg u32 half_d = head_dim >> 1; reg u32 total_p = local_heads * half_d;
-    reg u32 pos_u = ldg32_persist(ptr_add(positions, row, 4));
+    reg u32 pos_u = ldg32_persist(ptr_add(positions, row, 4)); if (pos_u == 0xFFFFFFFF) { preexit(); return; }
     for (reg u32 idx = tid; idx < total_p; idx += M4_BLK256) {
         reg u32 h = 0; reg u32 dp = 0; u32_divmod(idx, half_d, h, dp);
         reg f32 fac = 1.0f; m4_ssmax_factor(ss_s, ss_b, pos_u, h, fac);
@@ -97,7 +97,7 @@ macro m4_index_q_ssmax_rope(index_q, ss_s, ss_b, inv_freq, pos_u, pos_f, row, he
     reg u32 tid = tid_x();
     reg u32 row = (key_only != 0) ? ctaid_x() : ctaid_y();
     reg u32 task = (key_only != 0) ? index_heads : ctaid_x();
-    reg u32 pos_u = ldg32_persist(ptr_add(positions, row, 4));
+    reg u32 pos_u = ldg32_persist(ptr_add(positions, row, 4)); if (pos_u == 0xFFFFFFFF) { preexit(); return; }
     reg f32 pos_f = u32_to_f32(pos_u);
     if (task == index_heads) {
         reg u64 slot = 0; reg u32 has_slot = 0;
@@ -147,7 +147,7 @@ macro m4_index_q_ssmax_rope(index_q, ss_s, ss_b, inv_freq, pos_u, pos_f, row, he
     acqbulk();
     reg u32 row = ctaid_x();
     if (row >= rows) { preexit(); return; }
-    reg u32 pos_u = ldg32_persist(ptr_add(positions, row, 4));
+    reg u32 pos_u = ldg32_persist(ptr_add(positions, row, 4)); if (pos_u == 0xFFFFFFFF) { preexit(); return; }
     reg u32 sl = 0;
     if (ring_mode != 0) { reg u32 q_ = 0; u32_divmod(pos_u, win, q_, sl); }
     else { sl = ldg32_persist(block_at_ptr) + row; }
@@ -346,26 +346,21 @@ macro draft_m4_merge_o_512(s_m, s_l, s_o, out_bf16, q_idx, tid) {
     global f32* row, global u32* cands, global f32* invt_ptr,
     global u32* out_toks, global f32* out_sc, global u32* out_alt_toks, global f32* out_alt_sc,
     u32 step, u32 n_cands) {
-    shared f32 s_v[256]; shared f32 s_red[8];
-    acqbulk();
-    reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
-    reg f32 inv_t = u32_as_f32(ldg32_persist(invt_ptr));
-    reg f32 sc = (inv_t > 0.0f) ? inv_t : 1.0f;
+    shared f32 s_v[256]; shared f32 s_red[8]; acqbulk(); if (n_cands == 0) { preexit(); return; }
+    reg u32 nc = (n_cands < 256) ? n_cands : 256; reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
+    reg f32 inv_t = u32_as_f32(ldg32_persist(invt_ptr)); reg f32 sc = (inv_t > 0.0f) ? inv_t : 1.0f;
     reg f32 val = u32_as_f32(0xFF800000);
-    if (tid < n_cands) { val = u32_as_f32(ldg32_persist(ptr_add(row, tid, 4))); }
-    sts32(s_v, tid, val);
-    reg f32 pk = 0.0f; block_reduce_max_exact(val, s_red, wid, lane, pk);
-    barrier();
-    reg f32 ex = 0.0f;
-    if (tid < n_cands) { exp_exact_f32((val - pk) * sc, ex); }
+    if (tid < nc) { val = u32_as_f32(ldg32_persist(ptr_add(row, tid, 4))); }
+    sts32(s_v, tid, val); reg f32 pk = 0.0f; block_reduce_max_exact(val, s_red, wid, lane, pk); barrier();
+    reg f32 ex = 0.0f; if (tid < nc) { exp_exact_f32((val - pk) * sc, ex); }
     reg f32 denom = 0.0f; block_reduce_sum_exact(ex, s_red, wid, lane, denom);
     if (tid == 0) {
         reg f32 b0 = u32_as_f32(0xFF800000); reg u32 i0 = 0;
-        for (reg u32 i = 0; i < n_cands; i += 1) { reg f32 v = lds32(s_v, i); if (v > b0) { b0 = v; i0 = i; } }
-        reg f32 b1 = u32_as_f32(0xFF800000); reg u32 i1 = (i0 == 0) ? 1 : 0;
-        for (reg u32 i = 0; i < n_cands; i += 1) { if (i != i0) { reg f32 v = lds32(s_v, i); if (v > b1) { b1 = v; i1 = i; } } }
+        for (reg u32 i = 0; i < nc; i += 1) { reg f32 v = lds32(s_v, i); if (v > b0) { b0 = v; i0 = i; } }
+        reg f32 b1 = u32_as_f32(0xFF800000); reg u32 i1 = (nc > 1) ? ((i0 == 0) ? 1 : 0) : i0;
+        for (reg u32 i = 0; i < nc; i += 1) { if (i != i0) { reg f32 v = lds32(s_v, i); if (v > b1) { b1 = v; i1 = i; } } }
         reg f32 e0 = 0.0f; exp_exact_f32((b0 - pk) * sc, e0);
-        reg f32 e1 = 0.0f; exp_exact_f32((b1 - pk) * sc, e1);
+        reg f32 e1 = 0.0f; if (nc > 1) { exp_exact_f32((b1 - pk) * sc, e1); }
         reg f32 inv_d = 0.0f; if (denom > 0.0f) { rcp_nr2_f32(denom, inv_d); }
         stg32(ptr_add(out_toks, step, 4), ldg32_persist(ptr_add(cands, step * n_cands + i0, 4)));
         stg32(ptr_add(out_sc, step, 4), f32_as_u32(e0 * inv_d));

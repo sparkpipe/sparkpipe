@@ -63,9 +63,11 @@
         b_src[q] = ptr_add(ptr_add(wgt, (vb != 0) ? wrow : 0, k_dim << 1), (vb != 0) ? (c0 << 3) : 0, 2); b_mask = b_mask | (vb << q); }
 }
 @export macro store_bf16_pair_tail(out_ptr, r, col, N, v0, v1) {
-    reg u64 dp_ = ptr_add(ptr_add(out_ptr, r, N << 1), col, 2);
-    if (col + 1 < N && (dp_[0] & 3) == 0) { stg32(dp_, pack_bf16x2(v0, v1)); }
-    else if (col < N) { stg16(dp_, f32_to_bf16(v0)); if (col + 1 < N) { stg16(ptr_add(dp_, 1, 2), f32_to_bf16(v1)); } }
+    reg u64 dp_ = ptr_add(ptr_add(out_ptr, r, N << 1), col, 2); reg u32 pk_ = pack_bf16x2(v0, v1);
+    reg u32 al_ = dp_[0] & 3; reg u32 fc_ = (al_ == 0) ? (col + 1) : N;
+    if (fc_ < N) { stg32(dp_, pk_); }
+    if (((fc_ < N) ? N : col) < N) { stg16(dp_, pk_); }
+    if (((al_ != 0) ? (col + 1) : N) < N) { stg16(ptr_add(dp_, 1, 2), pk_ >> 16); }
 }
 @export macro qmma_store_pair(FUSED, out_ptr, r, col, N, g0, g1, u0, u1) {
     reg f32 v0 = g0; reg f32 v1 = g1;

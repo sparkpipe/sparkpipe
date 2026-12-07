@@ -346,9 +346,9 @@ macro glm52_kvb_store_elem(IS_VAL, q_bf16, out_bf16, h_idx, out_dim, q_head_dim,
         stg16(ptr_add(out_bf16, h_idx * out_dim + fo + out_i, 2), f32_to_bf16(val)); }
 }
 @pdl @concept(linear) template kernel[32, 64] glm52_kvb_b1_tpl<IS_VAL>(global u32* in_bf16, global u32* w_bf16, if (IS_VAL == 0) global u32* positions, if (IS_VAL == 0) global f32* rope_table, if (IS_VAL == 1) global u16* q_bf16, global u16* out_bf16, u32 in_dim, u32 out_dim, u32 q_head_dim, if (IS_VAL == 0) u32 use_table, if (IS_VAL == 0) u32 rounded_terms, if (IS_VAL == 0) f32 log2_theta, if (IS_VAL == 1) u32 gate_off, if (IS_VAL == 1) u32 has_gate) {
-    shared u32 in_tile[(IS_VAL == 1) ? 256 : 128]; acqbulk(); reg u32 tid = tid_x(); reg u32 fo = ctaid_x() << 4; reg u32 head = ctaid_y(); reg u64 w_base = ptr_add(w_bf16, (head * out_dim + fo) * in_dim, 2);
+    shared u32 in_tile[(IS_VAL == 1) ? 256 : 128]; acqbulk(); reg u32 vecs = in_dim >> 3; if (vecs > ((IS_VAL == 1) ? 64 : 32)) { preexit(); return; } reg u32 tid = tid_x(); reg u32 fo = ctaid_x() << 4; reg u32 head = ctaid_y(); reg u64 w_base = ptr_add(w_bf16, (head * out_dim + fo) * in_dim, 2);
     if constexpr (IS_VAL == 0) { if (ctaid_x() == 0) { glm52_kvb_rope_pair(in_bf16, ldg32_persist(positions), rope_table, out_bf16, head, tid, in_dim, out_dim, q_head_dim, use_table, rounded_terms, log2_theta); } }
-    reg u32 in_str = (IS_VAL == 1) ? in_dim : q_head_dim; reg u32 vecs = in_dim >> 3; for (reg u32 i = tid; i < vecs; i += 32) { sts128(in_tile, i << 2, ldg128_persist(ptr_add(ptr_add(in_bf16, head, in_str << 1), i, 16))); } barrier();
+    reg u32 in_str = (IS_VAL == 1) ? in_dim : q_head_dim; for (reg u32 i = tid; i < vecs; i += 32) { sts128(in_tile, i << 2, ldg128_persist(ptr_add(ptr_add(in_bf16, head, in_str << 1), i, 16))); } barrier();
     if (tid < 16) {
         reg u64 w_row = ptr_add(w_base, tid, in_dim << 1); reg f32 tot = 0.0f;
         if ((w_row[0] & 31) == 0 && (vecs & 1) == 0) {
@@ -362,7 +362,7 @@ macro glm52_kvb_store_elem(IS_VAL, q_bf16, out_bf16, h_idx, out_dim, q_head_dim,
 instantiate glm52_kvb_b1_tpl<0> as glm52_kv_b_key_rope_b1_32; instantiate glm52_kvb_b1_tpl<1> as glm52_kv_b_value_b1_gate_32;
 @pdl @concept(linear) template kernel[THREADS, 64] glm52_kvb_chain_tpl<IS_VAL, MAX_ROWS, THREADS, MULTI>(global u32* in_bf16, global u32* w_bf16, if (IS_VAL == 0) global u32* positions, if (IS_VAL == 0) global f32* rope_table, if (IS_VAL == 1) global u16* q_bf16, global u16* out_bf16, u32 heads, u32 rows, u32 in_dim, u32 out_dim, u32 q_head_dim, if (IS_VAL == 0) u32 use_table, if (IS_VAL == 0) u32 rounded_terms, if (IS_VAL == 0) f32 log2_theta, if (IS_VAL == 1) u32 gate_off, if (IS_VAL == 1) u32 has_gate) {
     shared u32 w_tile[16 * ((IS_VAL == 1) ? 260 : 100)]; shared u32 in_tile[MAX_ROWS * ((IS_VAL == 1) ? 260 : 100)]; acqbulk(); reg u32 tid = tid_x(); reg u32 fo = ctaid_x() << 4; reg u32 head = ctaid_y(); reg u32 vecs = in_dim >> 3;
-    reg u32 str32 = (IS_VAL == 1) ? 260 : 100; reg u64 w_base = ptr_add(w_bf16, (head * out_dim + fo) * in_dim, 2);
+    reg u32 str32 = (IS_VAL == 1) ? 260 : 100; if ((vecs << 2) > str32) { preexit(); return; } reg u64 w_base = ptr_add(w_bf16, (head * out_dim + fo) * in_dim, 2);
     for (reg u32 i = tid; i < (vecs << 4); i += THREADS) { reg u32 r = 0; reg u32 c = 0; u32_divmod(i, vecs, r, c); sts128(w_tile, r * str32 + (c << 2), ldg128_persist(ptr_add(w_base, i, 16))); }
     if constexpr (IS_VAL == 0) {
         if (ctaid_x() == 0) {
@@ -509,7 +509,7 @@ macro g4_exact_split_kloop(BN, RT, w_rows, act, r0, cnt, chunks, first, seg, one
     unroll (b_ = 0..BN) { unroll (r_ = 0..RT) { reg f32 s_ = warp_sum(acc_[b_ * RT + r_]); if (sub == 0) { sts32(partial, (wid * BN + b_) * RT + r_, s_); } } } barrier();
 }
 macro g4_exact_split_init(RT, k_dim, rows, st) {
-    acqbulk(); st[0] = warp_id(); st[1] = lane_id(); st[2] = ctaid_x(); st[3] = ctaid_y() * RT; st[4] = (rows - st[3] < RT) ? (rows - st[3]) : RT; st[5] = k_dim >> 3; st[6] = (st[5] * st[0]) >> 3;
+    acqbulk(); st[3] = ctaid_y() * RT; if (st[3] >= rows) { preexit(); return; } st[0] = warp_id(); st[1] = lane_id(); st[2] = ctaid_x(); st[4] = (rows - st[3] < RT) ? (rows - st[3]) : RT; st[5] = k_dim >> 3; st[6] = (st[5] * st[0]) >> 3;
     st[7] = ((st[5] * (st[0] + 1)) >> 3) - st[6];
 }
 @pdl @concept(linear) template kernel[256, REGS] g4_exact_split_dense_tpl<RT, BN, REGS>(global u32* w0, global u32* w1, global u32* act, global u16* out0, global f32* out0_f32, global u16* out1, global f32* out1_f32, u32 rows, u32 k_dim, u32 n0, u32 n1) {

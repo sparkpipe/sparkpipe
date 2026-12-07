@@ -7821,10 +7821,15 @@ kernel[32, 32] k_trans_alias_reg(global u32* o, u32 x) {
                 if 0x18 in prev_offs and 0x20 in prev_offs and 0x28 in prev_offs:
                     found += 1
                     cur = (lo >> 32) & 0xFF
-                    stg18 = max(j for j in range(max(0, idx - 12), idx) if (ins[j][0] & 0xFFF) == 0x986 and ((ins[j][0] >> 40) & 0xFFFF) == 0x18)
                     got_imm1 = False
-                    for j in range(idx - 1, stg18, -1):
+                    no_rd_12 = {0x986, 0x97F, 0x388, 0x988, 0xFAE}
+                    no_rd_16 = {0x720C, 0x780C, 0x720B, 0x780B, 0x7992, 0x7918, 0x791A, 0x79AF, 0x7948, 0x798F}
+                    for j in range(idx - 1, -1, -1):
                         jlo = ins[j][0]
+                        if (jlo & 0xFFF) == 0x947 or (jlo & 0xFFFF) in (0x7941, 0x7B1D):
+                            break
+                        if (jlo & 0xFFF) in no_rd_12 or (jlo & 0xFFFF) in no_rd_16:
+                            continue
                         if ((jlo >> 16) & 0xFF) == cur:
                             if (jlo & 0xFFF) == 0x802 and ((jlo >> 32) & 0xFFFFFFFF) == 1:
                                 got_imm1 = True
@@ -8434,7 +8439,227 @@ kernel[32, 32] k_w15_bssy_shfl(global f32* out, f32 x) {
         assert sg_bar and any(m < sg_bar[-1] for m in sg_mem) and any(m > sg_bar[-1] for m in sg_mem), (sg_mem, sg_bar)
 
 
+def test_wave16_2766_2768_and_cmetric_regressions():
+    for bad_war in (
+        """
+kernel[64, 32] k_w16_if1_tidx(global u32* out, u32 flag) {
+    shared u32 s[64];
+    reg u32 idx = tid_x();
+    sts32(s, tid_x(), tid_x());
+    barrier();
+    if (flag != 0) { stg32(out, 1); idx = 0; }
+    reg u32 v = lds32(s, idx);
+    sts32(s, tid_x(), v + 1);
+}
+""",
+        """
+kernel[64, 32] k_w16_ifconv_tidx(global u32* out, u32 flag) {
+    shared u32 s[64];
+    reg u32 idx = tid_x();
+    sts32(s, tid_x(), tid_x());
+    barrier();
+    if (flag != 0) { idx = 0; }
+    reg u32 v = lds32(s, idx);
+    sts32(s, tid_x(), v + 1);
+    if (tid_x() == 0) { stg32(out, v); }
+}
+""",
+        """
+kernel[64, 32] k_w16_predload_tidx(global u32* src, global u32* out, u32 flag) {
+    shared u32 s[64];
+    reg u32 idx = tid_x();
+    sts32(s, tid_x(), tid_x());
+    barrier();
+    if (flag != 0) { idx = ldg32_persist(src); }
+    reg u32 v = lds32(s, idx & 63);
+    sts32(s, tid_x(), v + 1);
+    if (tid_x() == 0) { stg32(out, v); }
+}
+""",
+        """
+kernel[64, 32] k_w16_bad_pp_xor(global u32* out, u32 n) {
+    shared u32 s[128];
+    sts32(s, tid_x(), tid_x());
+    barrier();
+    for (reg u32 p = 0; p < n; p += 1) {
+        reg u32 a = lds32(s, (p & 1) * 64 + tid_x());
+        sts32(s, (p ^ 1) * 64 + ((tid_x() + 1) & 63), a);
+        barrier();
+    }
+    if (tid_x() == 0) { stg32(out, lds32(s, 0)); }
+}
+""",
+        """
+kernel[64, 32] k_w16_bad_pp_mut(global u32* out, u32 n) {
+    shared u32 s[128];
+    reg u32 ph = 0;
+    sts32(s, tid_x(), tid_x());
+    barrier();
+    for (reg u32 i = 0; i < n; i += 1) {
+        reg u32 a = lds32(s, (ph & 1) * 64 + tid_x());
+        ph = ph + 1;
+        sts32(s, ((ph & 1) ^ 1) * 64 + ((tid_x() + 1) & 63), a);
+        barrier();
+    }
+    if (tid_x() == 0) { stg32(out, lds32(s, 0)); }
+}
+""",
+    ):
+        expect_error(bad_war, "E_SMEM_WAR")
+
+    for bad_sync in (
+        """
+kernel[64, 32] k_w16_ifconv_wdiv_bar(u32 x) {
+    reg u32 u = x;
+    if (tid_x() < 32) { u = 1; }
+    if (u != 0) { barrier(); }
+}
+""",
+        """
+kernel[32, 32] k_w16_ifconv_ldiv_ws(u32 x) {
+    reg u32 u = x;
+    if (lane_id() == 0) { u = 1; }
+    if (u != 0) { warpsync(); }
+}
+""",
+    ):
+        expect_error(bad_sync, "E_SYNC_DEPTH")
+
+    w16_src = """
+kernel[32, 32] k_w16_zero_trip_bounds(global u32* src, global u64* out, u32 n) {
+    reg u32 b0 = 0x80000000;
+    for (reg u32 i = 0; i < n; i += 1) { b0 = 3; }
+    reg u32 b1 = 0x80000000;
+    pipeline(2) for (reg u32 j = 0; j < n; j += 1) { reg u32 ld = ldg32_persist(ptr_add(src, j, 4)); b1 = ld & 3; }
+    stg64(out, mul_wide_u32(b0, 4) * 16);
+    stg64(ptr_add(out, 1, 8), mul_wide_u32(b1, 4) * 16);
+}
+kernel[32, 32] k_w16_signed_i32_wide(global u64* out, i32 x, u32 s) {
+    reg u64 p0 = mul_wide_u32((x < 10) ? x : 0, s) * 16;
+    reg i32 m = (x < 10) ? x : 10;
+    reg u64 p1 = mul_wide_u32(m, s) * 16;
+    reg i32 y = x;
+    reg u64 p2 = 0;
+    if (y < 10) { p2 = mul_wide_u32(y, s) * 16; }
+    stg64(out, p0);
+    stg64(ptr_add(out, 1, 8), p1);
+    stg64(ptr_add(out, 2, 8), p2);
+}
+kernel[32, 32] k_w16_fadd_neg_both(global f32* out, f32 a, f32 b, f32 c) {
+    reg f32 x = (-a) + (-b);
+    reg f32 y = c + (-a);
+    stg32(out, f32_as_u32(x + y));
+}
+"""
+    w16_secs = dict(compile_src(w16_src)[0])
+
+    gmem0 = bytearray(64)
+    cb0 = bytearray(0x400)
+    struct.pack_into("<QQI", cb0, 0x380, 0, 16, 0)
+    sim_sm121_lane(w16_secs[".text.k_w16_zero_trip_bounds"], 0, cb0, gmem0)
+    assert struct.unpack_from("<QQ", gmem0, 16) == (0x80000000 * 64, 0x80000000 * 64), struct.unpack_from("<QQ", gmem0, 16)
+
+    gmem1 = bytearray(64)
+    cb1 = bytearray(0x400)
+    struct.pack_into("<QiI", cb1, 0x380, 16, -5, 3)
+    sim_sm121_lane(w16_secs[".text.k_w16_signed_i32_wide"], 0, cb1, gmem1)
+    exp_u64 = (0xFFFFFFFB * 3) * 16
+    assert struct.unpack_from("<QQQ", gmem1, 16) == (exp_u64, exp_u64, exp_u64), struct.unpack_from("<QQQ", gmem1, 16)
+
+    fadd_ins = w16_secs[".text.k_w16_fadd_neg_both"]
+    for lo, hi in fadd_ins:
+        if (lo & 0xFFF) == 0x221:
+            assert (((hi >> 58) & 0xF) & 0x2) == 0, f"illegal slot-1 reuse bit on FADD_R: {hex((hi >> 58) & 0xF)}"
+    gmem2 = bytearray(64)
+    cb2 = bytearray(0x400)
+    struct.pack_into("<Qfff", cb2, 0x380, 16, 1.5, 2.25, 10.0)
+    sim_sm121_lane(fadd_ins, 0, cb2, gmem2)
+    got_f = struct.unpack_from("<f", gmem2, 16)[0]
+    assert abs(got_f - ((-1.5 + -2.25) + (10.0 - 1.5))) < 1e-6, got_f
+
+    pc_txt = (ROOT / "inference" / "kernels" / "project_chain.h").read_text(encoding="utf-8")
+    assert "(((uintptr_t)input_bf16 | (uintptr_t)weight_bf16) & 15u) == 0u" in pc_txt
+    glm_txt = (ROOT / "model-families" / "glm52" / "source" / "glm52_stage.h").read_text(encoding="utf-8")
+    assert "c->nope <= 256u" in glm_txt and "c->nope <= 200u" in glm_txt
+
+    for bad_w16_type in (
+        "kernel[32, 32] bt0(global u32* o, u64 h) { stg32(o, popc(h)); }",
+        "kernel[32, 32] bt1(global u32* o, u64 h) { stg32(o, ctz(h)); }",
+        "kernel[32, 32] bt2(global u32* o, f32 f) { stg32(o, f32_as_u32(u32_to_f32(f))); }",
+        "kernel[32, 32] bt3(global u32* o, u32 u) { stg32(o, f32_as_u32(fabsf(u))); }",
+        "kernel[32, 32] bt4(global u32* o, u64 h) { stg32(o, f32_as_u32(ue4m3_to_f32(h))); }",
+        "kernel[32, 32] bt5(global u32* o, u32 u) { stg32(o, pow2_ceil_e8m0_bits(u)); }",
+        "kernel[32, 32] bt6(global u32* o, u32 u, f32 f) { stg32(o, f32_as_u32(maxf(u, f))); }",
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            src_p = pathlib.Path(td) / "bt.skl2"
+            src_p.write_text(bad_w16_type, encoding="utf-8")
+            rr = run_skl2c(["--arch", "sm121", str(src_p), "-o", str(pathlib.Path(td) / "bt.cubin")])
+            assert rr.returncode != 0 and ("E_TYPE" in rr.stderr or "E_WIDTH" in rr.stderr), (bad_w16_type, rr.stderr)
+
+    for bad_pdl_brk in (
+        """
+@pdl
+kernel[32, 32] k_w16_pdl_brk1(global u32* out, u32 n) {
+    acqbulk();
+    for (reg u32 i = 0; i < n; i += 1) {
+        if (tid_x() != 0) {
+            if (n > 0) { break; }
+            preexit();
+            return;
+        } else {
+            preexit();
+            return;
+        }
+    }
+    stg32(ptr_add(out, tid_x(), 4), 99);
+    preexit();
+}
+""",
+        """
+@pdl
+kernel[32, 32] k_w16_pdl_brk2(global u32* out, u32 n) {
+    acqbulk();
+    for (reg u32 i = 0; i < n; i += 1) {
+        if (i == 0) { preexit(); break; }
+    }
+    stg32(out, 1);
+    preexit();
+}
+""",
+    ):
+        expect_error(bad_pdl_brk, "E_PDL_HAZARD")
+
+    tern_secs = dict(compile_src("""
+kernel[32, 32] k_w16_tern_const_i32(global u64* out_p, global u32* out_u, u64 base, u32 cond, u32 u, i32 neg_rt) {
+    reg i32 neg_c = -5;
+    reg i32 rt_ref = (cond != 0) ? neg_rt : u;
+    stg64(out_p, ptr_add(base, rt_ref, 4));
+    stg64(ptr_add(out_p, 1, 8), ptr_add(base, (cond != 0) ? neg_c : u, 4));
+    stg64(ptr_add(out_p, 2, 8), ptr_add(base, (cond == 0) ? u : -5, 4));
+    stg32(out_u, ((cond != 0) ? neg_rt : u) < 0 ? 1 : 0);
+    stg32(ptr_add(out_u, 1, 4), ((cond != 0) ? neg_c : u) < 0 ? 1 : 0);
+    stg32(ptr_add(out_u, 2, 4), ((cond == 0) ? u : -5) >> 1);
+}
+""")[0])
+    gmem_t = bytearray(128)
+    cb_t = bytearray(0x400)
+    struct.pack_into("<QQQIIi", cb_t, 0x380, 16, 64, 0x1000, 1, 7, -5)
+    sim_sm121_lane(tern_secs[".text.k_w16_tern_const_i32"], 0, cb_t, gmem_t)
+    assert struct.unpack_from("<QQQ", gmem_t, 16) == (0x0FEC, 0x0FEC, 0x0FEC), struct.unpack_from("<QQQ", gmem_t, 16)
+    assert struct.unpack_from("<III", gmem_t, 64) == (1, 1, 0xFFFFFFFD), struct.unpack_from("<III", gmem_t, 64)
+
+    stdlib_paths = [str(p) for p in sorted((SKL2_DIR / "stdlib").glob("*.skl2"))]
+    with tempfile.TemporaryDirectory() as td:
+        cub_g = pathlib.Path(td) / "grp.cubin"
+        r = run_skl2c(["--arch", "sm_121a", "--only", "std_gemm_grp_fp8_128x128", str(SKL2_DIR / "kernels" / "mma_gemm.skl2"), *stdlib_paths, "-o", str(cub_g)])
+        assert r.returncode == 0, r.stderr
+        ins_g = dict(cubin_code(cub_g.read_bytes()))[".text.std_gemm_grp_fp8_128x128"]
+        assert len(ins_g) < 2400, f"expected compact predicated store_bf16_pair_tail in std_gemm_grp_fp8_128x128, got {len(ins_g)} insns"
+
+
 def main():
+    test_wave16_2766_2768_and_cmetric_regressions()
     test_fmnmx_pipe_stall_and_fadd_abs_commute_regressions()
     test_wave15_2756_2757_2758_2761_2763_regressions()
     test_wave14_2753_2654_2657_and_codegen_regressions()
