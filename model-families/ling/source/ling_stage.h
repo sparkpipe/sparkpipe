@@ -528,7 +528,7 @@ static inline SparkStatus LingMla(LingState *state, const LingLayer *layer, cons
 		const SparkGpuError prep_err = LingSkl2_ling_mla_prep_store_256(mla_rh + 1u, rows, 1u, 0u, 1u, stream, state->mla_q, state->mla_kv, layer->mla_kv_norm, step->positions, step->tree != 0u ? step->slots : step->positions, step->sequence_of_row, view, state->mla_query, mla_rh, qk_dim, c->nope, round_f, c->norm_epsilon, log2_theta);
 		CudaStageRowState(base, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 		if ( prep_err != SPARK_GPU_SUCCESS || CudaStageLaunched() != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, mla_rh * slot, state->mla_query, state->mla_gathered)) != SPARK_STATUS_OK ) return status;
+		if ( (status = CudaStageAllGather(base, stream, rows, mla_rh * slot, c->hidden, state->mla_query, state->mla_gathered)) != SPARK_STATUS_OK ) { return status; }
 		const LmKvAnyView any_view = LmKvShardToAnyView(*view);
 		const SparkGpuError attn_err = (rows >= LM_LATENT_SHARD_PREFILL_MIN_ROWS && step->commit != 0u && (mla_rh * degree) % LM_LATENT_SHARD_QUERIES == 0u)
 			? LmLatentShardPrefillRowsLaunchC(c->page_slots, kv_page_bytes, kv_slot_bytes, c->latent, c->rope, 1u, any_view, state->mla_gathered, query_stride, mla_rh, mla_rh * view->shard.degree, step->sequence_of_row, step->context_length, step->positions, scale, state->attn_send, partial_stride, rows, 1u, 0u, stream, LmLatentShardDenseC(mla_rh, 0, 0))
@@ -564,7 +564,7 @@ static inline SparkStatus LingGqa(LingState *state, const LingLayer *layer, cons
 	if ( base->kv_attached == 0u || partial_stride > state->partial_stride ) SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT);
 	const LmSkinnyDenseTarget t[2] = { { layer->gqa_qkv, state->gqa_local, 0, gqa_rf, 0u, 0u, LmScaleTensorNone() }, { layer->gqa_gate, state->gqa_gate, 0, gqa_rw, 0u, 0u, LmScaleTensorNone() } };
 	if ( LingLinearMulti(c, t, 2u, state->normed, rows, c->hidden, step, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, gqa_rf, state->gqa_local, state->gqa_gathered)) != SPARK_STATUS_OK ) return status;
+	if ( (status = CudaStageAllGather(base, stream, rows, gqa_rf, c->hidden, state->gqa_local, state->gqa_gathered)) != SPARK_STATUS_OK ) { return status; }
 	const uint32_t rank_heads = c->gqa_heads / degree, group = c->gqa_heads / c->gqa_kv_heads, q_first = base->tp_rank * rank_heads, kv_first = q_first / group;
 	const uint32_t local_kvh = ((q_first + rank_heads - 1u) / group) - kv_first + 1u;
 	LingGqaPrefillSeqPlan plan;

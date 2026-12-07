@@ -1333,10 +1333,10 @@ static inline SparkStatus GlmStepLayer(void *m, void *fv, uint32_t layer, void *
 	if ( (st = CudaStageCheckLaunch(c->tag, GlmAttentionProjectC(b, rows, sms, stream, &ik_done, ov ? 0u : fi), "attention projection", layer, 0u)) != SPARK_STATUS_OK ) return st;
 	if ( ov )
 	{
-		if ( (st = s->base.services->round(s->base.services->context, (void *)stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_BEGIN, rows, pw, s->projection_local, s->projection_gather)) != SPARK_STATUS_OK ) return st;
 		CudaStageRowState(&s->base, layer, SPARK_STAGE_RUNNER_ROW_STATE_READ);
+		if ( (st = s->base.services->round(s->base.services->context, (void *)stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_BEGIN, rows, pw, s->projection_local, s->projection_gather)) != SPARK_STATUS_OK ) { return st; }
 		code = GlmIndexerKeysC(b, rows, sms, stream, 0u);
-		if ( code == LM_LAUNCH_OK ) ik_done = 2u;
+		if ( code == LM_LAUNCH_OK ) { ik_done = 2u; }
 		const SparkStatus fin = s->base.services->round(s->base.services->context, (void *)stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_FINISH, rows, pw, s->projection_local, s->projection_gather);
 		if ( (st = CudaStageCheckLaunch(c->tag, code, "indexer keys", layer, 0u)) != SPARK_STATUS_OK ) return st;
 		if ( fin != SPARK_STATUS_OK ) return fin;

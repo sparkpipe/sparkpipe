@@ -1446,13 +1446,13 @@ SparkStatus SparkKvPageStoreListValidPages(const SparkKvPageStore *store,uint32_
 			end = page + 8u;
 		} else end = limit;
 		for (; page<end; page++) {
-			if ( store->valid_pages[page] == 0u ) continue;
+			if ( store->valid_pages[page] != SPARK_KV_PAGE_STORE_PAGE_VALID ) { continue; }
 			if ( count == capacity ) {
-				uint32_t next = capacity != 0u ? capacity * 2u : 256u;
-				uint32_t *grown = pages == stack_pages ? (uint32_t *)malloc((size_t)next * sizeof(*grown)) : (uint32_t *)realloc(pages,(size_t)next * sizeof(*grown));
-				if ( grown == 0 ) { if ( pages != stack_pages ) free(pages); (void)pthread_mutex_unlock(&worker->mutex); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
-				if ( pages == stack_pages && count != 0u ) memcpy(grown,stack_pages,(size_t)count * sizeof(*grown));
-				pages = grown; capacity = next;
+				size_t next = capacity != 0u ? (size_t)capacity * 2u : 256u;
+				uint32_t *grown = next <= (size_t)UINT32_MAX ? (pages == stack_pages ? (uint32_t *)malloc(next * sizeof(*grown)) : (uint32_t *)realloc(pages,next * sizeof(*grown))) : 0;
+				if ( grown == 0 ) { if ( pages != stack_pages ) { free(pages); } (void)pthread_mutex_unlock(&worker->mutex); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
+				if ( pages == stack_pages && count != 0u ) { memcpy(grown,stack_pages,(size_t)count * sizeof(*grown)); }
+				pages = grown; capacity = (uint32_t)next;
 			}
 			pages[count++] = page;
 		}

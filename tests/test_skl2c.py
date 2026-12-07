@@ -5757,9 +5757,9 @@ def test_wave3_cta_ret_div_policy_tags_and_mcp_regressions():
             subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{td}", str(pc), "-o", str(pb)], check=True)
             subprocess.run([str(pb)], check=True)
 
-        qwen_txt = (ROOT / "model-families" / "qwen38" / "source" / "qwen38_hybrid_stage.h").read_text(encoding="utf-8")
+        srm_txt = (ROOT / "include" / "sparkpipe" / "spark_stage_runner_model.h").read_text(encoding="utf-8")
         d41_txt = (ROOT / "model-families" / "dsv41_flash" / "source" / "dsv41_flash_stage_kernels.h").read_text(encoding="utf-8")
-        qm = re.search(r"static inline uint32_t QwenHybridGatherParts\(.*?\n\}", qwen_txt, re.S)
+        qm = re.search(r"static inline uint32_t SparkStageGatherParts\(.*?\n\}", srm_txt, re.S)
         dm = re.search(r"static inline float D41Powf\(.*?return SparkGpuMemcpy\(table, host, sizeof\(host\), SPARK_GPU_COPY_HOST_TO_DEVICE\);\n\}", d41_txt, re.S)
         assert qm and dm
         ub_c = td / "wave3_c_probe.c"
@@ -5776,6 +5776,7 @@ def test_wave3_cta_ret_div_policy_tags_and_mcp_regressions():
             "typedef int SparkGpuError;\n"
             "static SparkGpuError SparkGpuMemcpy(void *dst, const void *src, size_t n, int k) { (void)k; memcpy(dst, src, n); return SPARK_GPU_SUCCESS; }\n"
             f"{qm.group(0)}\n"
+            "#define QwenHybridGatherParts SparkStageGatherParts\n"
             f"{dm.group(0)}\n"
             "int main(void) {\n"
             "    float tbl[64];\n"
@@ -7379,7 +7380,7 @@ kernel[64, 64] k_w11_udp_and_immut(global u32* out, global u32x4* src, u32 alpha
         assert got == exp, f"lane {ln}: got {got}, expected {exp}"
 
     from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
-    ensure_skl2_embedded((*DEFAULT_SKL2_HEADERS, "build/skl2_dsv41_embedded.h"))
+    ensure_skl2_embedded((*DEFAULT_SKL2_HEADERS, "build/skl2_dsv41_embedded.h", "build/skl2_allreduce_policy.h", "build/skl2_allreduce_embedded.h"))
     for tgt in ("build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a", "build/sparkpipe_pack"):
         if not (ROOT / tgt).is_file():
             subprocess.run(["make", "-j4", tgt], cwd=str(ROOT), check=True)
@@ -7467,7 +7468,311 @@ kernel[64, 64] k_w11_udp_and_immut(global u32* out, global u32x4* src, u32 alpha
         subprocess.run([str(probe_bin)], cwd=str(ROOT), check=True)
 
 
+def test_wave12_mov_u_hoist_tp_gather_stage_and_cache_regressions():
+    # 1. sklc_codegen.c: 64-bit pair & 32-bit MOV_U hoisting across branches + EntryDom MOV_U CSE.
+    mov_u_src = """
+kernel[32, 32] k_w12_mov_u_hoist(global u32* base_a, global u32* base_b, global u32* out, u32 n, u32 bias) {
+    reg u32 ln = lane_id();
+    reg u32 acc = 0;
+    for (reg u32 i = 0; i < n; i += 1) {
+        if (((i + ln) & 1) == 0) {
+            acc += ldg32_stream(ptr_add(base_a, i * 32 + ln, 4)) + bias;
+        } else {
+            acc += ldg32_stream(ptr_add(base_a, i * 32 + ln, 4)) + ldg32_stream(ptr_add(base_b, ln, 4)) + bias;
+        }
+    }
+    stg32(ptr_add(out, ln, 4), acc);
+}
+"""
+    secs, _ = compile_src(mov_u_src)
+    ins_mu = secs[0][1]
+    mov_u_urs = [((lo >> 32) & 0xFF) for lo, _ in ins_mu if (lo & 0xFFF) == 0xC02]
+    assert len(mov_u_urs) == len(set(mov_u_urs)), f"expected zero duplicate MOV_U per UR, got {mov_u_urs}"
+    g_mu = bytearray(2048)
+    cb_mu = bytearray(0x400)
+    oa, ob, oo = 128, 1024, 1536
+    struct.pack_into("<QQQII", cb_mu, 0x380, oa, ob, oo, 4, 7)
+    for idx in range(128):
+        struct.pack_into("<I", g_mu, oa + idx * 4, idx + 1)
+    for ln in range(32):
+        struct.pack_into("<I", g_mu, ob + ln * 4, 100 + ln)
+    for ln in range(32):
+        sim_sm121_lane(ins_mu, ln, cb_mu, g_mu)
+        exp = 0
+        for i in range(4):
+            av = (i * 32 + ln) + 1
+            if ((i + ln) & 1) == 0:
+                exp += av + 7
+            else:
+                exp += av + (100 + ln) + 7
+        assert struct.unpack_from("<I", g_mu, oo + ln * 4)[0] == exp
+
+    from host_c_compiler import DEFAULT_SKL2_HEADERS, ensure_skl2_embedded, host_c_cc
+    ensure_skl2_embedded((*DEFAULT_SKL2_HEADERS, "build/skl2_dsv41_embedded.h", "build/skl2_allreduce_policy.h", "build/skl2_allreduce_embedded.h"))
+    for tgt in ("build/libsparkpipe_core.a", "build/libsparkpipe_runtime.a", "build/libsparkpipe_model_common.a"):
+        if not (ROOT / tgt).is_file():
+            subprocess.run(["make", "-j4", tgt], cwd=str(ROOT), check=True)
+
+    with tempfile.TemporaryDirectory(prefix="skl2-wave12-") as td:
+        tdp = pathlib.Path(td).resolve()
+
+        # 2. C11 ASan/UBSan probe A: #2742 SparkStageGatherParts / CudaStageAllGather & D41StageWave error check.
+        p1_c = tdp / "probe_w12_tp_d41.c"
+        p1_bin = tdp / "probe_w12_tp_d41"
+        p1_c.write_text(
+            "#include <assert.h>\n"
+            "#include <stdlib.h>\n"
+            "#include <string.h>\n"
+            '#define DSV41_FLASH_CONTRACT_SHA256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n'
+            '#include "inference/kernels/route.h"\n'
+            "#define LmDenseRowOffsetsLaunch(o, r, st) SPARK_GPU_SUCCESS\n"
+            '#include "sparkpipe/spark_dsv41_flash_stage_model.h"\n'
+            '#include "model-families/dsv41_flash/source/dsv41_flash_stage.h"\n'
+            "typedef struct MockGatherCtx { uint32_t tp_degree, last_rows, last_elems; const uint16_t *ranks[4]; } MockGatherCtx;\n"
+            "static SparkStatus MockGatherRound(void *ctx, SparkDeviceQueue *q, uint32_t op, uint32_t stg, uint32_t rows, uint32_t elems, const void *loc, void *full) {\n"
+            "    MockGatherCtx *mc = (MockGatherCtx *)ctx;\n"
+            "    (void)q; (void)loc;\n"
+            "    assert(op == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER && stg == SPARK_STAGE_RUNNER_ROUND_ALL);\n"
+            "    mc->last_rows = rows; mc->last_elems = elems;\n"
+            "    uint16_t *dst = (uint16_t *)full;\n"
+            "    for (uint32_t r = 0u; r < mc->tp_degree; ++r) {\n"
+            "        memcpy(dst + (size_t)r * rows * elems, mc->ranks[r], (size_t)rows * elems * sizeof(uint16_t));\n"
+            "    }\n"
+            "    return SPARK_STATUS_OK;\n"
+            "}\n"
+            "int main(void) {\n"
+            "    const struct { uint32_t tp, width, hidden, exp_parts; } cases[] = {\n"
+            "        {4u, 18432u, 7168u, 3u}, {4u, 10240u, 7168u, 2u},\n"
+            "        {4u, 8192u, 2048u, 4u}, {2u, 16384u, 2048u, 8u},\n"
+            "        {4u, 8192u, 4096u, 2u}, {2u, 16384u, 4096u, 4u},\n"
+            "        {2u, 8192u, 5376u, 2u}, {2u, 4096u, 2816u, 2u},\n"
+            "        {2u, 6144u, 5120u, 2u}, {1u, 18432u, 7168u, 1u},\n"
+            "    };\n"
+            "    for (size_t i = 0u; i < sizeof(cases) / sizeof(cases[0]); ++i) {\n"
+            "        const uint32_t p = SparkStageGatherParts(cases[i].tp, cases[i].width, cases[i].hidden);\n"
+            "        assert(p == cases[i].exp_parts && cases[i].width % p == 0u);\n"
+            "        if (cases[i].tp > 1u) { assert(cases[i].width / p <= cases[i].hidden); }\n"
+            "    }\n"
+            "    MockGatherCtx mc; memset(&mc, 0, sizeof(mc)); mc.tp_degree = 4u;\n"
+            "    const uint32_t rows = 3u, width = 12u, limit = 5u;\n"
+            "    uint16_t src[4][36], full[144];\n"
+            "    for (uint32_t r = 0u; r < 4u; ++r) {\n"
+            "        for (uint32_t j = 0u; j < rows * width; ++j) { src[r][j] = (uint16_t)(r * 1000u + j + 1u); }\n"
+            "        mc.ranks[r] = src[r];\n"
+            "    }\n"
+            "    SparkStageRunnerServices svc; memset(&svc, 0, sizeof(svc)); svc.context = &mc; svc.round = MockGatherRound;\n"
+            "    CudaStageState cs; memset(&cs, 0, sizeof(cs)); cs.services = &svc; cs.tp_degree = 4u;\n"
+            "    assert(CudaStageAllGather(&cs, 0, rows, width, limit, src[0], full) == SPARK_STATUS_OK);\n"
+            "    assert(mc.last_rows == 9u && mc.last_elems == 4u);\n"
+            "    for (uint32_t r = 0u; r < 4u; ++r) {\n"
+            "        assert(memcmp(full + r * rows * width, src[r], rows * width * sizeof(uint16_t)) == 0);\n"
+            "    }\n"
+            "    static D41ModelState ms; static D41Frame fr; SparkStageRunnerStep root;\n"
+            "    uint32_t hseq[2] = {0u, 0u}, trb[4] = {0}, more = 0u;\n"
+            "    memset(&ms, 0, sizeof(ms)); memset(&fr, 0, sizeof(fr)); memset(&root, 0, sizeof(root));\n"
+            "    ms.tail_row_begin = trb; root.rows = 2u; root.host_sequence_of_row = hseq;\n"
+            "    fr.root = &root; fr.wave_split = 1u;\n"
+            "    assert(D41StageWave(&ms, &fr, &more) == SPARK_STATUS_INTERNAL_ERROR && fr.wave_seq == 0u);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        cc_common = [
+            host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror", "-pthread", "-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE",
+            "-DLM_GPU_LAUNCH_ACTIVE", "-DSPARKPIPE_SKL2_HOST_LAUNCH",
+            f"-I{ROOT}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'build'}",
+            f"-I{ROOT / 'tests' / 'cuda_stub'}", f"-I{ROOT / 'model-families' / 'common' / 'include'}",
+        ]
+        subprocess.run(
+            cc_common + [
+                "-DDSV41_FLASH_TP_DEGREE=16u",
+                f"-I{ROOT / 'modules' / 'dsv41_flash_resident_decode_stage' / 'include'}",
+                f"-I{ROOT / 'model-families' / 'dsv41_flash' / 'source'}",
+                f"-I{ROOT / 'model-families' / 'dsv41_flash' / 'include'}",
+                str(p1_c),
+                str(ROOT / "runtime" / "device" / "device.c"),
+                str(ROOT / "runtime" / "device" / "program.c"),
+                str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+                str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+                str(ROOT / "build" / "libsparkpipe_model_common.a"),
+                str(ROOT / "build" / "libsparkpipe_runtime.a"),
+                str(ROOT / "build" / "libsparkpipe_core.a"),
+                "-ldl", "-lm", "-o", str(p1_bin),
+            ],
+            cwd=str(ROOT), check=True,
+        )
+        subprocess.run([str(p1_bin)], cwd=str(ROOT), check=True)
+
+        # 3. C11 ASan/UBSan probe B: #2742 cache/ fixes + #2746 StageRunnerMeshRound VERIFY guard & 2-lane row_state/round order.
+        p2_c = tdp / "probe_w12_cache_runner.c"
+        p2_bin = tdp / "probe_w12_cache_runner"
+        snap_dir = tdp / "snap"
+        snap_dir.mkdir()
+        p2_c.write_text(
+            "#include <assert.h>\n"
+            "#include <fcntl.h>\n"
+            "#include <pthread.h>\n"
+            "#include <stdlib.h>\n"
+            "#include <string.h>\n"
+            "#include <unistd.h>\n"
+            '#include "sparkpipe/spark_kv_cache.h"\n'
+            '#include "cache/kv_page_store.c"\n'
+            '#include "cache/kv_snapshot.c"\n'
+            "static uint32_t g_finish_wire = 99u, g_finish_2d = 99u, g_finish_calls = 0u;\n"
+            "static uint32_t g_begin_calls = 0u, g_enq_calls = 0u;\n"
+            '#include "sparkpipe/spark_tp_device_collective.h"\n'
+            "static SparkStatus MockTpFinish(SparkTpDeviceCollective *c);\n"
+            "static SparkStatus MockTpBegin(SparkTpDeviceCollective *c, const SparkTpDeviceCollectiveSubmission *s, uint32_t op);\n"
+            "static SparkStatus MockTpEnqueue(SparkTpDeviceCollective *c, const SparkTpDeviceCollectiveSubmission *s, uint32_t op);\n"
+            "#define SparkTpDeviceCollectiveFinish MockTpFinish\n"
+            "#define SparkTpDeviceCollectiveBegin MockTpBegin\n"
+            "#define SparkTpDeviceCollectiveEnqueue MockTpEnqueue\n"
+            "#define SparkTpLaunchMeshRoundLoop W12MeshRoundLoop\n"
+            "#define SparkTpLaunchMeshCopyDown W12MeshCopyDown\n"
+            "#define SparkTpLaunchMeshTree W12MeshTree\n"
+            "#define SparkTpLaunchMeshSeqPad W12MeshSeqPad\n"
+            "#define SparkTpLaunchMeshPublish W12MeshPublish\n"
+            "#define SparkTpLaunchMeshWait W12MeshWait\n"
+            "#define SparkTpMeshHardwarePrepare W12MeshHwPrep\n"
+            "#define SparkTpLaunchMeshHardware W12MeshHw\n"
+            "#define SparkTpLaunchMeshGuard W12MeshGuard\n"
+            '#include "inference/runner/stage_runner.c"\n'
+            "static SparkStatus MockTpFinish(SparkTpDeviceCollective *c) {\n"
+            "    (void)c; g_finish_wire = SparkTpMeshFastWireCodecAllowed(); g_finish_2d = SparkTpMeshFastTwoDAllowed();\n"
+            "    g_finish_calls++; return SPARK_STATUS_OK;\n"
+            "}\n"
+            "static SparkStatus MockTpBegin(SparkTpDeviceCollective *c, const SparkTpDeviceCollectiveSubmission *s, uint32_t op) {\n"
+            "    (void)c; (void)s; (void)op; g_begin_calls++; return SPARK_STATUS_OK;\n"
+            "}\n"
+            "static SparkStatus MockTpEnqueue(SparkTpDeviceCollective *c, const SparkTpDeviceCollectiveSubmission *s, uint32_t op) {\n"
+            "    (void)c; (void)s; (void)op; g_enq_calls++; return SPARK_STATUS_OK;\n"
+            "}\n"
+            "static void *Lane0Thread(void *arg) {\n"
+            "    StageRunnerLane *l0 = (StageRunnerLane *)arg;\n"
+            "    uint16_t buf[8] = {0};\n"
+            "    StageRunnerLaneRowState(l0, 0u, SPARK_STAGE_RUNNER_ROW_STATE_READ);\n"
+            "    assert(StageRunnerLaneRound(l0, l0->stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_BEGIN, 1u, 8u, buf, buf) == SPARK_STATUS_OK);\n"
+            "    assert(StageRunnerLaneRound(l0, l0->stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_FINISH, 1u, 8u, buf, buf) == SPARK_STATUS_OK);\n"
+            "    assert(StageRunnerLaneRound(l0, l0->stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_ALL, 1u, 8u, buf, buf) == SPARK_STATUS_OK);\n"
+            "    StageRunnerLaneRowState(l0, 0u, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);\n"
+            "    assert(StageRunnerLaneRound(l0, l0->stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, SPARK_STAGE_RUNNER_ROUND_ALL, 1u, 8u, buf, buf) == SPARK_STATUS_OK);\n"
+            "    return 0;\n"
+            "}\n"
+            "static void *Lane1Thread(void *arg) {\n"
+            "    StageRunnerLane *l1 = (StageRunnerLane *)arg;\n"
+            "    uint16_t buf[8] = {0};\n"
+            "    StageRunnerLaneRowState(l1, 0u, SPARK_STAGE_RUNNER_ROW_STATE_READ);\n"
+            "    assert(StageRunnerLaneRound(l1, l1->stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_BEGIN, 1u, 8u, buf, buf) == SPARK_STATUS_OK);\n"
+            "    assert(StageRunnerLaneRound(l1, l1->stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_FINISH, 1u, 8u, buf, buf) == SPARK_STATUS_OK);\n"
+            "    return 0;\n"
+            "}\n"
+            "int main(int argc, char **argv) {\n"
+            "    assert(argc == 2);\n"
+            "    /* A. #2742: SparkKvCacheArena shared-block BlockIsParkable & RecycleBlock guards. */\n"
+            "    SparkKvCacheArena arena; SparkKvCacheBlock blocks[4]; uint32_t owners[2]; uint8_t dev[64];\n"
+            "    SparkKvCacheConfiguration cfg;\n"
+            "    memset(&arena, 0, sizeof(arena)); memset(blocks, 0, sizeof(blocks)); memset(owners, 0, sizeof(owners)); memset(dev, 0, sizeof(dev)); memset(&cfg, 0, sizeof(cfg));\n"
+            "    cfg.abi_version = SPARK_KV_CACHE_ABI_VERSION; cfg.descriptor_bytes = SPARK_KV_CACHE_CONFIGURATION_DESCRIPTOR_BYTES;\n"
+            "    cfg.logical_block_count = 4u; cfg.block_token_count = 4u; cfg.resident_block_capacity = 2u;\n"
+            "    cfg.layer_count = 1u; cfg.kv_head_count = 1u; cfg.head_dim = 8u; cfg.bytes_per_scalar = 1u;\n"
+            "    cfg.key_block_stride_bytes = 32u; cfg.key_device_base = dev; cfg.blocks = blocks; cfg.resident_slot_logical_block_indices = owners;\n"
+            "    assert(SparkKvCacheArenaInitialize(&arena, &cfg) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvCacheArenaSetSharedWindow(&arena, 2u, 2u) == SPARK_STATUS_OK);\n"
+            "    uint32_t sh_blk = 0u;\n"
+            "    assert(SparkKvCacheArenaAdoptSharedBlock(&arena, 1u, &sh_blk) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvCacheArenaBlockIsParkable(&arena, sh_blk) == 0u);\n"
+            "    assert(SparkKvCacheArenaRecycleBlock(&arena, sh_blk) == SPARK_STATUS_INVALID_ARGUMENT);\n"
+            "    assert((blocks[sh_blk].flags & SPARK_KV_CACHE_BLOCK_FLAG_SHARED) != 0u);\n"
+            "    assert(SparkKvCacheArenaFreeBlock(&arena, sh_blk) == SPARK_STATUS_OK && arena.shared_block_count == 0u);\n"
+            "\n"
+            "    /* B. #2742: SparkKvPageStoreListValidPages skips RESERVED (2) and WRITE_FAILED (3). */\n"
+            "    SparkKvPageStore ps; SparkKvPageStoreWorker pw; uint64_t gens[10] = {0}; uint8_t vpages[10] = {0}, stg[64] = {0};\n"
+            "    memset(&ps, 0, sizeof(ps)); memset(&pw, 0, sizeof(pw)); pthread_mutex_init(&pw.mutex, 0);\n"
+            "    ps.abi_version = SPARK_KV_PAGE_STORE_ABI_VERSION; ps.descriptor_bytes = SPARK_KV_PAGE_STORE_BYTES;\n"
+            "    ps.logical_page_capacity = 10u; ps.transfer_capacity = 2u; ps.page_bytes = 64u; ps.maximum_backing_bytes = 640u;\n"
+            "    ps.file_descriptor = 0; ps.staging_address = stg; ps.staging_bytes = 64u; ps.worker_state = &pw;\n"
+            "    ps.generations = gens; ps.valid_pages = vpages;\n"
+            "    vpages[1] = SPARK_KV_PAGE_STORE_PAGE_VALID; vpages[2] = SPARK_KV_PAGE_STORE_PAGE_RESERVED;\n"
+            "    vpages[5] = SPARK_KV_PAGE_STORE_PAGE_WRITE_FAILED; vpages[8] = SPARK_KV_PAGE_STORE_PAGE_VALID;\n"
+            "    uint32_t stack_p[4] = {0}, *out_p = 0, out_cnt = 0u;\n"
+            "    assert(SparkKvPageStoreListValidPages(&ps, 10u, stack_p, 4u, &out_p, &out_cnt) == SPARK_STATUS_OK);\n"
+            "    assert(out_cnt == 2u && out_p[0] == 1u && out_p[1] == 8u);\n"
+            "    pthread_mutex_destroy(&pw.mutex);\n"
+            "\n"
+            "    /* C. #2742: SparkKvSnapshotDiscard preserves pinned entry (pins > 0) and unlinks unpinned entry. */\n"
+            "    SparkKvSnapshotStore ss; SparkKvLedger led; char led_path[1024];\n"
+            "    memset(&ss, 0, sizeof(ss)); memset(&led, 0, sizeof(led));\n"
+            "    (void)snprintf(led_path, sizeof(led_path), \"%s/ledger.bin\", argv[1]);\n"
+            "    assert(SparkKvLedgerOpen(&led, led_path, 16ull << 20) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvSnapshotStoreOpen(&ss, argv[1], &led, 4ull << 20) == SPARK_STATUS_OK);\n"
+            "    SparkKvSnapshotKey k_pin, k_free, k_zero; uint8_t pay[16] = {1, 2, 3, 4};\n"
+            "    SparkKvSnapshotSegment seg; memset(&seg, 0, sizeof(seg)); seg.kind = 1u; seg.data = pay; seg.bytes = sizeof(pay);\n"
+            "    memset(&k_pin, 0, sizeof(k_pin)); memset(&k_free, 0, sizeof(k_free)); memset(&k_zero, 0, sizeof(k_zero));\n"
+            "    k_pin.identity_sha256[0] = 0x11u; k_pin.token_count = 4u; k_pin.file_kind = SPARK_KV_SNAPSHOT_FILE_PAGES;\n"
+            "    k_free.identity_sha256[0] = 0x22u; k_free.token_count = 8u; k_free.file_kind = SPARK_KV_SNAPSHOT_FILE_PAGES;\n"
+            "    assert(SparkKvSnapshotStoreFile(&ss, &k_pin, &k_zero, &seg, 1u, 100u) == SPARK_STATUS_OK);\n"
+            "    assert(SparkKvSnapshotStoreFile(&ss, &k_free, &k_zero, &seg, 1u, 100u) == SPARK_STATUS_OK);\n"
+            "    SparkKvSnapshotRuntime *rt = SparkKvSnapshotRuntimeOf(&ss);\n"
+            "    uint32_t idx_pin = SparkKvSnapshotIndexFind(rt, &k_pin);\n"
+            "    assert(idx_pin != SPARK_KV_SNAPSHOT_NO_ENTRY);\n"
+            "    rt->entries[idx_pin].pins = 1u;\n"
+            "    SparkKvSnapshotDiscard(&ss, &k_pin);\n"
+            "    SparkKvSnapshotDiscard(&ss, &k_free);\n"
+            "    assert(SparkKvSnapshotContains(&ss, &k_pin) == 1u && SparkKvSnapshotContains(&ss, &k_free) == 0u);\n"
+            "    rt->entries[idx_pin].pins = 0u;\n"
+            "    SparkKvSnapshotStoreClose(&ss);\n"
+            "    SparkKvLedgerClose(&led);\n"
+            "\n"
+            "    /* D. #2746 item 1: StageRunnerMeshRound ROUND_FINISH enforces allow_wire=0 & allow_2d=0 under VERIFY. */\n"
+            "    static SparkStageRunnerState srs; uint16_t dbuf[8] = {0};\n"
+            "    memset(&srs, 0, sizeof(srs)); srs.device_collective_created = 1; srs.tp_degree = 4u; srs.geometry.hidden = 128u;\n"
+            "    (void)SparkTpMeshFastSetWireCodecAllowed(1u); (void)SparkTpMeshFastSetTwoDAllowed(1u);\n"
+            "    assert(StageRunnerMeshRound(&srs, SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL | SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY,\n"
+            "        0, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_FINISH, 2u, 128u, dbuf, dbuf) == SPARK_STATUS_OK);\n"
+            "    assert(g_finish_calls == 1u && g_finish_wire == 0u && g_finish_2d == 0u);\n"
+            "    assert(SparkTpMeshFastWireCodecAllowed() == 1u && SparkTpMeshFastTwoDAllowed() == 1u);\n"
+            "\n"
+            "    /* E. #2746 item 2: 2-lane StageRunnerLaneRowState(READ) before ROUND_BEGIN completes without deadlock. */\n"
+            "    pthread_mutex_init(&srs.lanes.lock, 0); pthread_cond_init(&srs.lanes.wake, 0);\n"
+            "    assert(SparkGpuStreamCreateWithPriority(&srs.stream, SPARK_GPU_STREAM_NON_BLOCKING, 0) == SPARK_GPU_SUCCESS);\n"
+            "    for (uint32_t li = 0u; li < 2u; ++li) {\n"
+            "        srs.lanes.lane[li].state = &srs; srs.lanes.lane[li].index = li;\n"
+            "        assert(SparkGpuStreamCreateWithPriority(&srs.lanes.lane[li].stream, SPARK_GPU_STREAM_NON_BLOCKING, 0) == SPARK_GPU_SUCCESS);\n"
+            "        assert(SparkGpuEventCreateWithFlags(&srs.lanes.lane[li].ready, SPARK_GPU_EVENT_DISABLE_TIMING) == SPARK_GPU_SUCCESS);\n"
+            "        assert(SparkGpuEventCreateWithFlags(&srs.lanes.lane[li].landed, SPARK_GPU_EVENT_DISABLE_TIMING) == SPARK_GPU_SUCCESS);\n"
+            "        for (uint32_t ei = 0u; ei < STAGE_RUNNER_LANE_EPOCH_EVENTS; ++ei) {\n"
+            "            assert(SparkGpuEventCreateWithFlags(&srs.lanes.lane[li].epoch_event[ei], SPARK_GPU_EVENT_DISABLE_TIMING) == SPARK_GPU_SUCCESS);\n"
+            "        }\n"
+            "    }\n"
+            "    pthread_t t0, t1;\n"
+            "    assert(pthread_create(&t1, 0, Lane1Thread, &srs.lanes.lane[1]) == 0);\n"
+            "    assert(pthread_create(&t0, 0, Lane0Thread, &srs.lanes.lane[0]) == 0);\n"
+            "    assert(pthread_join(t0, 0) == 0 && pthread_join(t1, 0) == 0);\n"
+            "    assert(srs.lanes.failed == 0u && srs.lanes.lane[0].epoch == 1u && srs.lanes.lane[1].epoch == 1u && srs.lanes.lane[1].holding == 0u);\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            cc_common + [
+                str(p2_c),
+                str(ROOT / "runtime" / "device" / "device.c"),
+                str(ROOT / "runtime" / "device" / "program.c"),
+                str(ROOT / "tests" / "cuda_stub" / "device_stub.c"),
+                str(ROOT / "tests" / "cuda_stub" / "cuda_runtime_stub.c"),
+                str(ROOT / "build" / "libsparkpipe_model_common.a"),
+                str(ROOT / "build" / "libsparkpipe_runtime.a"),
+                str(ROOT / "build" / "libsparkpipe_core.a"),
+                "-ldl", "-lm", "-o", str(p2_bin),
+            ],
+            cwd=str(ROOT), check=True,
+        )
+        subprocess.run([str(p2_bin), str(snap_dir)], cwd=str(ROOT), check=True)
+
+
 def main():
+    test_wave12_mov_u_hoist_tp_gather_stage_and_cache_regressions()
     test_wave11_cmetric_udp_and_2736_regressions()
     test_wave10_sass_peepholes_hy4_ernie55_and_2505_regressions()
     test_wave9_sass_speed_ernie55_serving_and_stage_regressions()
