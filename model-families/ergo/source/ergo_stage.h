@@ -193,7 +193,7 @@ static inline SparkStatus ErgoAttentionDecode(ErgoState *s, const SparkStageRunn
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, (uint32_t)units, 0u, s->send, s->received)) != SPARK_STATUS_OK )
 		return status;
-	if ( degree == ERGO_TP )
+	if ( ERGO_HEADS / degree == 4u )
 	{
 		if ( ErgoSkl2_mimo_gqa_shard_merge_h4_128(rows, 1u, 1u, 0u, 1u, stream, s->received, stride, degree, base->tp_rank, s->merged, (const float *)0) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);

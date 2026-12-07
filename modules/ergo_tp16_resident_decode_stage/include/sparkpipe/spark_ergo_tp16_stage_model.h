@@ -7,7 +7,10 @@
 extern "C" {
 #endif
 
-#define SPARK_ERGO_TP16_STAGE_TP_DEGREE 16u
+#ifndef ERGO_TP_DEGREE
+#error "ERGO_TP_DEGREE must name the rank count of this build"
+#endif
+#define SPARK_ERGO_TP16_STAGE_TP_DEGREE ERGO_TP_DEGREE
 #define SPARK_ERGO_TP16_STAGE_PAGE_SLOTS 64u
 #define SPARK_ERGO_TP16_STAGE_HIDDEN 8192u
 #define SPARK_ERGO_TP16_STAGE_LAYERS 64u

@@ -28,7 +28,7 @@
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_mistral4_embedded.h"
 
-#define M4_TP 16u
+#define M4_TP MISTRAL4_1T_TP_DEGREE
 #define M4_HIDDEN SPARK_MISTRAL4_MODEL_HIDDEN
 #define M4_LAYERS SPARK_MISTRAL4_MODEL_LAYERS
 #define M4_UNIQUE_KV SPARK_MISTRAL4_MODEL_UNIQUE_KV_LAYERS

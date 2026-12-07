@@ -1,8 +1,8 @@
 #include "sparkpipe/spark_ergo_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef ERGO_TP16_CONTRACT_SHA256
-#error "ERGO_TP16_CONTRACT_SHA256 must identify the model contract"
+#if !defined(ERGO_TP16_CONTRACT_SHA256) || !defined(ERGO_ADAPTER_ID) || !defined(ERGO_MODULE_TAG)
+#error "ERGO_TP16_CONTRACT_SHA256, ERGO_ADAPTER_ID and ERGO_MODULE_TAG must name this build"
 #endif
 
 static void ErgoTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
@@ -23,12 +23,12 @@ static uint32_t ErgoTp16ServingCollectiveSequences(uint32_t rows, uint32_t tp_de
 
 static const SparkStageServingModel ErgoTp16StageServing =
 {
-	.adapter_id = "ergo-tp16",
+	.adapter_id = ERGO_ADAPTER_ID,
 	.model_id = "Amazon-FMR/Ergo",
 	.model_revision = "5700ec7df58e",
 	.program = "ergo",
 	.contract_sha256 = ERGO_TP16_CONTRACT_SHA256,
-	.module_tag = "ergo_tp16_stage",
+	.module_tag = ERGO_MODULE_TAG,
 	.runner_model = SparkErgoTp16StageModel,
 	.tp_degree = SPARK_ERGO_TP16_STAGE_TP_DEGREE,
 	.layer_count = SPARK_ERGO_TP16_STAGE_LAYERS,

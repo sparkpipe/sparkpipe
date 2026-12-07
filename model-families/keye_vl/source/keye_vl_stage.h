@@ -26,7 +26,7 @@
 #include "sparkpipe/spark_gpu.h"
 #include "skl2_keye_vl_embedded.h"
 
-#define KEYE_TP 16u
+#define KEYE_TP KEYE_VL_TP_DEGREE
 #define KEYE_HIDDEN SPARK_KEYE_VL_MODEL_HIDDEN
 #define KEYE_LAYERS SPARK_KEYE_VL_MODEL_LAYERS
 #define KEYE_DENSE_LAYERS SPARK_KEYE_VL_MODEL_DENSE_LAYERS

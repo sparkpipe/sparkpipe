@@ -1,8 +1,8 @@
 #include "sparkpipe/spark_keye_vl_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef KEYE_VL_CONTRACT_SHA256
-#error "KEYE_VL_CONTRACT_SHA256 must identify the model contract"
+#if !defined(KEYE_VL_CONTRACT_SHA256) || !defined(KEYE_VL_ADAPTER_ID) || !defined(KEYE_VL_MODULE_TAG)
+#error "KEYE_VL_CONTRACT_SHA256, KEYE_VL_ADAPTER_ID and KEYE_VL_MODULE_TAG must name this build"
 #endif
 
 static void KeyeVlTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
@@ -15,12 +15,12 @@ static void KeyeVlTp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, Spar
 
 static const SparkStageServingModel KeyeVlTp16StageServing =
 {
-	.adapter_id = "keye_vl-tp16",
+	.adapter_id = KEYE_VL_ADAPTER_ID,
 	.model_id = "Kwai-Keye/Keye-VL-671B-A37B",
 	.model_revision = "dfbf86e7942f",
 	.program = "keye_vl",
 	.contract_sha256 = KEYE_VL_CONTRACT_SHA256,
-	.module_tag = "keye_vl_tp16_stage",
+	.module_tag = KEYE_VL_MODULE_TAG,
 	.runner_model = SparkKeyeVlTp16StageModel,
 	.tp_degree = SPARK_KEYE_VL_TP16_STAGE_TP_DEGREE,
 	.layer_count = SPARK_KEYE_VL_MODEL_LAYERS,
