@@ -979,9 +979,12 @@ static void SparkKvSnapshotScanShard(SparkKvSnapshotScanWork *work,uint32_t shar
 				work->removed_misplaced++;
 			continue;
 		}
-		if ( fstatat(descriptor,item->d_name,&info,AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(info.st_mode) )
-			continue;
+		if ( fstatat(descriptor,item->d_name,&info,AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(info.st_mode) ) { continue; }
 		pthread_mutex_lock(&runtime->mutex);
+		{ uint32_t dup_idx = SparkKvSnapshotIndexFind(runtime,&key);
+		  if ( dup_idx != SPARK_KV_SNAPSHOT_NO_ENTRY ) {
+			if ( (uint64_t)info.st_mtime < runtime->entries[dup_idx].recency ) { (void)unlinkat(descriptor,item->d_name,0); pthread_mutex_unlock(&runtime->mutex); continue; }
+			SparkKvSnapshotUnlinkEntryLocked(store,dup_idx); } }
 		work->status = SparkKvSnapshotIndexInsert(store,&key,&parent,(uint64_t)info.st_size,(uint64_t)info.st_mtime,(uint64_t)info.st_mtime,0u);
 		pthread_mutex_unlock(&runtime->mutex);
 	}
@@ -1330,10 +1333,8 @@ static void SparkKvSnapshotDiscard(SparkKvSnapshotStore *store,const SparkKvSnap
 	pthread_mutex_lock(&runtime->mutex);
 	failures = ++store->checksum_failure_count;
 	index = SparkKvSnapshotIndexFind(runtime,key);
-	if ( index != SPARK_KV_SNAPSHOT_NO_ENTRY )
-		SparkKvSnapshotUnlinkEntryLocked(store,index);
-	else if ( key->file_kind == SPARK_KV_SNAPSHOT_FILE_STATE && SparkKvSnapshotPath(store,key,0,path,sizeof(path)) == SPARK_STATUS_OK )
-		(void)unlink(path);
+	if ( index != SPARK_KV_SNAPSHOT_NO_ENTRY ) { if ( runtime->entries[index].pins == 0u ) { SparkKvSnapshotUnlinkEntryLocked(store,index); SparkKvSnapshotPublishLocked(store); } }
+	else if ( key->file_kind == SPARK_KV_SNAPSHOT_FILE_STATE && SparkKvSnapshotPath(store,key,0,path,sizeof(path)) == SPARK_STATUS_OK ) { (void)unlink(path); }
 	pthread_mutex_unlock(&runtime->mutex);
 	fprintf(stderr,"KV-SNAPSHOT discarded corrupt file tokens=%u checksum_failures=%llu\n",key->token_count,(unsigned long long)failures);
 }

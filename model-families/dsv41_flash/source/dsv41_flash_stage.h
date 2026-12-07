@@ -2176,7 +2176,7 @@ static SparkStatus D41StageWave(void *m, void *fv, uint32_t *more)
 		f->wave_step.slots = f->wave_step.positions; f->wave_step.host_slots = f->wave_step.host_positions;
 		f->wave_step.dispatch_row_offset = f->root->dispatch_row_offset + first;
 		if ( LmDenseRowOffsetsLaunch(s->tail_row_begin, count, f->stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		(void)D41WaveRowIndicesLaunchC(D41Grid1((count + 255u) / 256u), f->stream, s->wave_row_indices, count);
+		if ( D41WaveRowIndicesLaunchC(D41Grid1((count + 255u) / 256u), f->stream, s->wave_row_indices, count) != SPARK_GPU_SUCCESS ) { SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 		f->wave_first = first; f->wave_next = end; f->wave_seq++;
 	}
 	*more = 1u;

@@ -176,6 +176,13 @@ struct SparkStageRunnerModelInterface {
 	SparkStatus (*post_logits)(void *model, float *logits, uint64_t count, SparkDeviceQueue *stream);
 };
 
+static inline uint32_t SparkStageGatherParts(uint32_t ranks, uint32_t width, uint32_t limit)
+{
+	uint32_t p = (ranks <= 1u || width == 0u || limit == 0u) ? 1u : (uint32_t)(((uint64_t)width + limit - 1u) / limit);
+	while ( width != 0u && width % p != 0u ) { ++p; }
+	return p;
+}
+
 #ifdef __cplusplus
 }
 #endif

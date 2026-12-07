@@ -405,7 +405,7 @@ static inline SparkStatus GemmaAttention(GemmaState *state, const SparkStageRunn
 	}
 	if ( !gate_done && GemmaProject(layer->qkv, state->normed, state->attn_local, 0, rows, c->hidden, local_rows, step, stream) != LM_LAUNCH_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, local_rows, state->attn_local, state->attn_gathered);
+	status = CudaStageAllGather(base, stream, rows, local_rows, c->hidden, state->attn_local, state->attn_gathered);
 	if ( status != SPARK_STATUS_OK ) return status;
 	const uint32_t rank_heads = heads / degree, group = heads / kvh, q_first = base->tp_rank * rank_heads;
 	const uint32_t kv_first = q_first / group, local_kvh = (q_first + rank_heads - 1u) / group - kv_first + 1u, window = full ? 0u : layer->window;
