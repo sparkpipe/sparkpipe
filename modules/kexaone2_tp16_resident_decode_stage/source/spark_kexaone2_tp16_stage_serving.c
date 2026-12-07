@@ -1,8 +1,8 @@
 #include "sparkpipe/spark_kexaone2_tp16_stage_model.h"
 #include "sparkpipe/spark_stage_serving_adapter.h"
 
-#ifndef KEXAONE2_TP16_CONTRACT_SHA256
-#error "KEXAONE2_TP16_CONTRACT_SHA256 must identify the model contract"
+#if !defined(KEXAONE2_TP16_CONTRACT_SHA256) || !defined(KEXAONE2_TP_DEGREE) || !defined(KEXAONE2_ADAPTER_ID) || !defined(KEXAONE2_MODULE_TAG)
+#error "KEXAONE2_TP16_CONTRACT_SHA256, KEXAONE2_TP_DEGREE, KEXAONE2_ADAPTER_ID and KEXAONE2_MODULE_TAG must identify this build"
 #endif
 
 static void Kexaone2Tp16ServingKvLayout(uint32_t tp_rank, uint32_t tp_degree, SparkStageKvConfiguration *kv)
@@ -21,14 +21,14 @@ static uint32_t Kexaone2Tp16ServingCollectiveSequences(uint32_t rows, uint32_t t
 
 static const SparkStageServingModel Kexaone2Tp16StageServing =
 {
-	.adapter_id = "kexaone2-tp16",
+	.adapter_id = KEXAONE2_ADAPTER_ID,
 	.model_id = "LGAI-EXAONE/K-EXAONE-2.0-750B-A37B",
-	.model_revision = "kexaone2-tp16",
+	.model_revision = KEXAONE2_ADAPTER_ID,
 	.program = "kexaone2",
 	.contract_sha256 = KEXAONE2_TP16_CONTRACT_SHA256,
-	.module_tag = "kexaone2_stage",
+	.module_tag = KEXAONE2_MODULE_TAG,
 	.runner_model = SparkKexaone2Tp16StageModel,
-	.tp_degree = SPARK_KEXAONE2_TP16_STAGE_TP_DEGREE,
+	.tp_degree = KEXAONE2_TP_DEGREE,
 	.layer_count = SPARK_KEXAONE2_TP16_STAGE_LAYERS,
 	.hidden = SPARK_KEXAONE2_TP16_STAGE_HIDDEN,
 	.linear_weight_codec = SPARK_WEIGHT_CODEC_BF16,
@@ -36,7 +36,7 @@ static const SparkStageServingModel Kexaone2Tp16StageServing =
 	.max_rows = 2048u,
 	.verify_rows = 2048u,
 	.speculative_tokens = SPARK_MODEL_SERVING_ADAPTER_MAX_VERIFY_TOKENS_PER_SEQUENCE - 1u,
-	.tree_slot_grain = SPARK_KEXAONE2_TP16_STAGE_TP_DEGREE,
+	.tree_slot_grain = KEXAONE2_TP_DEGREE,
 	.cache_block_token_count = SPARK_KEXAONE2_TP16_STAGE_PAGE_SLOTS,
 	.cache_checkpoint_token_count = 16384u,
 	.kv_layout = Kexaone2Tp16ServingKvLayout,

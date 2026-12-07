@@ -1,9 +1,13 @@
 #include "sparkpipe/spark_gemma4_31b_stage_model.h"
 #include "gemma4_stage.h"
 
+#if !defined(GEMMA4_31B_TP_DEGREE)
+#error "GEMMA4_31B_TP_DEGREE must name the rank count of this build"
+#endif
+
 static const GemmaConfig kGemma4_31bCfg =
 {
-	.tp_degree = SPARK_GEMMA4_31B_STAGE_TP_DEGREE, .hidden = SPARK_GEMMA4_31B_STAGE_HIDDEN, .layers = SPARK_GEMMA4_31B_STAGE_LAYERS,
+	.tp_degree = GEMMA4_31B_TP_DEGREE, .hidden = SPARK_GEMMA4_31B_STAGE_HIDDEN, .layers = SPARK_GEMMA4_31B_STAGE_LAYERS,
 	.vocab = 262144u, .period = SPARK_GEMMA4_31B_STAGE_PERIOD, .phase = 5u, .sliding_heads = 32u, .full_heads = 32u,
 	.sliding_kv_heads = SPARK_GEMMA4_31B_STAGE_SLIDING_KV_HEADS, .sliding_dim = SPARK_GEMMA4_31B_STAGE_SLIDING_DIM,
 	.full_kv_heads = SPARK_GEMMA4_31B_STAGE_FULL_KV_HEADS, .full_dim = SPARK_GEMMA4_31B_STAGE_FULL_DIM,
