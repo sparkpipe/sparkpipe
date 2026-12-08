@@ -286,7 +286,7 @@ static inline int32_t K3SplitKOne(const void *w, uint16_t *out, uint32_t n, cons
 }
 
 #define K3_ROW_DISPATCH_4(rows, f1, f4, f8, f12, ...) \
-	((rows) == 1u ? f1(__VA_ARGS__) : (rows) <= 4u ? f4(__VA_ARGS__) : (rows) <= 8u ? f8(__VA_ARGS__) : f12(__VA_ARGS__))
+	((rows) == 1u ? f1(__VA_ARGS__) : (rows) <= 4u ? f4(__VA_ARGS__) : ((rows) <= 8u || ((rows) > 12u && (rows) <= 16u)) ? f8(__VA_ARGS__) : f12(__VA_ARGS__))
 #endif
 
 static inline uint32_t K3ProjectStreams(uint32_t in_dim, const uint16_t *acc) { return acc == 0 && in_dim % K3_STREAM_INPUT_MULTIPLE == 0u ? 1u : 0u; }
@@ -566,7 +566,7 @@ static inline int32_t K3LayerKdaFinishC(const K3LayerBuffers *b, uint32_t rows, 
 #if defined(LM_GPU_LAUNCH_ACTIVE)
 	if ( b->tp_sharded != 0u && b->kda_out_scale == 0 && K3_RANK_DIM(b, kda_heads_rank, K3_KDA_HEADS) == 6u &&
 		K3_RANK_DIM(b, kda_out_input, K3_KDA_V_DIM) == 6u * K3_KDA_VALUE_DIM &&
-		((rows <= 12u && b->prefill_wave == 0u) || b->row_invariant != 0u) && LmIsAligned16(b->kda_out_weight) && LmIsAligned16(destination) )
+		((rows <= LM_SKINNY_ROWS_WIDE && b->prefill_wave == 0u) || b->row_invariant != 0u) && LmIsAligned16(b->kda_out_weight) && LmIsAligned16(destination) )
 	{
 		LmWeightPrefetchNote(stream, b->kda_out_weight, (uint64_t)K3_HIDDEN * 6u * K3_KDA_VALUE_DIM * sizeof(uint16_t));
 		return K3_ROW_DISPATCH_4(rows, K3Skl2_k3_kda_norm_gate_out_r1, K3Skl2_k3_kda_norm_gate_out_r4, K3Skl2_k3_kda_norm_gate_out_r8,
@@ -862,7 +862,7 @@ static inline int32_t K3LayerMlaGatedC(const K3LayerBuffers *b, uint32_t rows, u
 static inline int32_t K3LayerMlaOutputC(const K3LayerBuffers *b, uint32_t rows, uint16_t *partial_accumulate, uint32_t gate_ready, uint32_t multiprocessors, SparkGpuStream stream)
 {
 #if defined(LM_GPU_LAUNCH_ACTIVE)
-	if ( b->tp_sharded != 0u && b->mla_out_scale == 0 && ((rows <= 12u && b->prefill_wave == 0u) || b->row_invariant != 0u) &&
+	if ( b->tp_sharded != 0u && b->mla_out_scale == 0 && ((rows <= LM_SKINNY_ROWS_WIDE && b->prefill_wave == 0u) || b->row_invariant != 0u) &&
 		K3_RANK_DIM(b, mla_heads_rank, K3_MLA_HEADS) == 6u && K3_RANK_DIM(b, mla_out_input, K3_MLA_OUT_DIM) == 6u * K3_V_HEAD_DIM &&
 		K3_RANK_DIM(b, mla_gate_rows, K3_MLA_OUT_DIM) == 6u * K3_V_HEAD_DIM && LmIsAligned16(b->mla_out_weight) && LmIsAligned16(b->attention_out_bf16) )
 	{
@@ -1330,7 +1330,7 @@ static inline int32_t K3LayerSharedUpC(const K3LayerBuffers *b, uint32_t rows, u
 			return K3SharedW1SituPrefillMmaLaunch(b->shared_w1_weight, b->normed_bf16, intermediate, rows, ch, stream);
 		if ( b->prefill_wave == 0u && rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 && (ch % 16u) == 0u )
 			return K3SplitKOne(b->shared_w1_weight, 0, w1_rows, b->normed_bf16, (float *)b->gate_up_bf16, rows, K3_HIDDEN, 4u, intermediate, stream);
-		if ( (rows <= 12u && b->prefill_wave == 0u) || b->row_invariant != 0u )
+		if ( (rows <= LM_SKINNY_ROWS_WIDE && b->prefill_wave == 0u) || b->row_invariant != 0u )
 		{
 			LmWeightPrefetchNote(stream, b->shared_w1_weight, (uint64_t)w1_rows * K3_HIDDEN * sizeof(uint16_t));
 			return K3_ROW_DISPATCH_4(rows, K3Skl2_k3_shared_w1_situ_skinny_r1, K3Skl2_k3_shared_w1_situ_skinny_r4, K3Skl2_k3_shared_w1_situ_skinny_r8,

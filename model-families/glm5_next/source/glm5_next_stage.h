@@ -338,7 +338,7 @@ static inline int32_t Glm5NextKda(const Glm5NextLayerBuffers *b, uint32_t rows, 
 		if ( Glm5NextSkl2_g5n_kda_decay_beta_256(rows, 1u, 1u, 0u, 1u, stream, b->kda_decay_logit_bf16, w->kda_decay_bias, w->kda_head_log_scale, kb.kda_beta_logit, b->kda_retention, b->kda_write_gate, heads, rows) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 	}
-	const uint32_t fo = !b->prefill_unified && heads == 4u && (rows <= 8u || b->row_invariant) && b->attention_latent_bf16 && LmIsAligned16(w->kda_out) ? 1u : 0u;
+	const uint32_t fo = !b->prefill_unified && heads == 4u && (rows <= 16u || b->row_invariant) && b->attention_latent_bf16 && LmIsAligned16(w->kda_out) ? 1u : 0u;
 	if ( fo ) kb.attention_out_bf16 = b->attention_latent_bf16;
 	if ( (st = Glm5NextKdaRecur(&kb, rows, seqs, 0, commit, stream)) != LM_LAUNCH_OK ) return st;
 	if ( fo )
@@ -682,7 +682,7 @@ static inline int32_t Glm5NextMoeExpertsC(uint32_t codec, const Glm5NextLayerBuf
 					SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 				return LM_LAUNCH_OK;
 			}
-			if ( b->prefill_wave || (!b->row_invariant && rows >= 32u) )
+			if ( b->prefill_wave || (!b->row_invariant && rows > 16u) )
 			{
 				if ( (st = Glm5NextSharedMmaW1ActLaunch(b, rows, stream, 0)) != LM_LAUNCH_OK ) return st;
 				if ( (rows <= 32u ? Glm5NextSkl2_g5n_shared_down_finalize_add_mma_m32(G5N_HIDDEN / 128u, (rows + 31u) / 32u, 1u, 2u * (32u * 128u + 16384u), 1u, stream, b->w->shared_down, b->intermediate_bf16, b->expert_out_bf16, b->route_packed_row, b->route_weight, b->attention_out_bf16, rows, 0u, G5N_HIDDEN) : Glm5NextSkl2_g5n_shared_down_finalize_add_mma_m64(G5N_HIDDEN / 128u, (rows + 63u) / 64u, 1u, 2u * (64u * 128u + 16384u), 1u, stream, b->w->shared_down, b->intermediate_bf16, b->expert_out_bf16, b->route_packed_row, b->route_weight, b->attention_out_bf16, rows, 0u, G5N_HIDDEN)) != SPARK_GPU_SUCCESS )
