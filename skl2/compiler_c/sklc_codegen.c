@@ -47,7 +47,7 @@ typedef struct KernelCompiler {
     size_t op_len, op_cap, scope_depth, param_count, temp_depth, loop_depth, prologue_end_op, unrolled_stmts;
     uint32_t smem_bytes, barriers, bssy_depth, div_depth, wdiv_depth, single_lane_depth, cta_ret_div, warp_ret_div, swarp_id, tid_lt, lt_depth, pp_seq, tsh_seq, val_ver, label_counter, batch_counter, zpred, ifconv_pred;
     uint32_t ur_desc, ur_mma_sel, ur_cga, param_total_bytes, mma_sel_imms[16], war_until[256];
-    UniSlot uni_slots[58]; uint8_t mma_sel_ur[16], mma_sel_count, uni_count, uni_next, uni_hole[32], uni_holes, aliased_mut, ur_tma4, ur_tma2; Skl2ParamMeta *param_meta; Skl2Vec temp_stack[64];
+    UniSlot uni_slots[58]; uint8_t mma_sel_ur[16], mma_sel_count, uni_count, uni_next, uni_hole[32], uni_holes, aliased_mut, ur_tma4, ur_tma2, uses_dyn_smem; Skl2ParamMeta *param_meta; Skl2Vec temp_stack[64];
 } KernelCompiler;
 static int is_prol_uni_op(OpKind k) {
     return k == OP_LDCU || k == OP_S2UR || k == OP_UMOV_I || k == OP_UMOV_R || k == OP_ULEA_SHL ||
@@ -287,7 +287,7 @@ static int try_val_call_const_inner(KernelCompiler *kc, const Skl2Expr *e, Skl2M
     if (strcmp(e->sval, "smem_base") == 0 && e->arg_count == 1u && e->args[0]->kind == EXPR_IDENT && skl2_map_has(&kc->smem, e->args[0]->sval)) {
         memset(mv, 0, sizeof(*mv)); mv->kind = META_INT; mv->ival = (int64_t)smem_lookup(kc, e->args[0])->offset; return 1; }
     if (strcmp(e->sval, "dyn_smem_base") == 0 && e->arg_count == 0u) {
-        memset(mv, 0, sizeof(*mv)); mv->kind = META_INT; mv->ival = (int64_t)((kc->smem_bytes + 15u) & ~15u); return 1; }
+        kc->uses_dyn_smem = 1u; memset(mv, 0, sizeof(*mv)); mv->kind = META_INT; mv->ival = (int64_t)((kc->smem_bytes + 15u) & ~15u); return 1; }
     if (strcmp(e->sval, "warp_id") == 0 && e->arg_count == 0u && kc->kdef->block > 0u && kc->kdef->block <= 32u) {
         memset(mv, 0, sizeof(*mv)); mv->kind = META_INT; mv->explicit_u = 1u; return 1; }
     if (strcmp(e->sval, "mul_wide_u32") == 0 && e->arg_count == 2u) {
@@ -1163,7 +1163,7 @@ static void emit_store(KernelCompiler *kc, const char *name, Skl2Expr *const *ar
         emit_sts_op(kc, raddr, val, kc->ur_cga, soff, pred, is128 ? 2 : 0)->f = pack_smem_f(kc, sym, priv, args[0], 1);
         return; }
     if (strcmp(name, "dyn_sts32") == 0 || strcmp(name, "dyn_sts128") == 0) {
-        emit_smem_store(kc, (kc->smem_bytes + 15u) & ~15u, 4u, 0u, args[0], args[1], pred, strcmp(name, "dyn_sts128") == 0, 0);
+        kc->uses_dyn_smem = 1u; emit_smem_store(kc, (kc->smem_bytes + 15u) & ~15u, 4u, 0u, args[0], args[1], pred, strcmp(name, "dyn_sts128") == 0, 0);
         return; }
     if (strcmp(name, "sts32") == 0 || strcmp(name, "sts64") == 0 || strcmp(name, "sts128") == 0) {
         SmemEntry *se = smem_lookup(kc, args[0]);
@@ -1987,12 +1987,13 @@ static Val *eval_call_inner(KernelCompiler *kc, const char *name, Skl2Expr *cons
         return d; }
     static const struct { const char *n, *vt; uint32_t eb; int is128; } kDynLds[] = {
         {"dyn_lds32", "u32", 4u, 0}, {"dyn_lds32_f32", "f32", 4u, 0}, {"dyn_lds32_bf32", "u32", 1u, 0}, {"dyn_lds128", "u32x4", 4u, 1}, {"dyn_lds128_f32", "f32x4", 4u, 1} };
-    for (size_t i = 0u; i < 5u; ++i) { if (strcmp(name, kDynLds[i].n) == 0) { return emit_smem_load(kc, (kc->smem_bytes + 15u) & ~15u, kDynLds[i].eb, 0u, args[0], dst_for(kc, kDynLds[i].vt, hint, !kDynLds[i].is128, 0), kDynLds[i].is128, 0); } }
+    for (size_t i = 0u; i < 5u; ++i) { if (strcmp(name, kDynLds[i].n) == 0) { kc->uses_dyn_smem = 1u; return emit_smem_load(kc, (kc->smem_bytes + 15u) & ~15u, kDynLds[i].eb, 0u, args[0], dst_for(kc, kDynLds[i].vt, hint, !kDynLds[i].is128, 0), kDynLds[i].is128, 0); } }
     if (strcmp(name, "lo_u32x2") == 0 || strcmp(name, "hi_u32x2") == 0) {
         Val *v = eval_expr(kc, args[0], NULL); if (v->nregs < 4u) { skl2_fail(kc->err, "E_TYPE", kc->file, kc->cur_line, "%s expects >=4-reg value, got %s (%u regs)", name, v->vtype, (unsigned)v->nregs); }
         Val *r = (Val *)skl2_arena_alloc(kc->a, sizeof(Val)); int off = name[0] == 'l' ? 0 : 2; r->vtype = "u32x2"; r->nregs = 2u; r->regs[0] = v->regs[off]; r->regs[1] = v->regs[off + 1]; return r; }
     if (strcmp(name, "smem_base") == 0 || strcmp(name, "dyn_smem_base") == 0) {
-        Val *d = dst_for(kc, "u32", hint, 0, 1); emit_mov_i(kc, d->regs[0], strcmp(name, "smem_base") == 0 ? smem_lookup(kc, args[0])->offset : ((kc->smem_bytes + 15u) & ~15u)); return d; }
+        int is_dyn = strcmp(name, "dyn_smem_base") == 0; if (is_dyn) kc->uses_dyn_smem = 1u;
+        Val *d = dst_for(kc, "u32", hint, 0, 1); emit_mov_i(kc, d->regs[0], !is_dyn ? smem_lookup(kc, args[0])->offset : ((kc->smem_bytes + 15u) & ~15u)); return d; }
     if (strcmp(name, "lds128") == 0 || strcmp(name, "lds64") == 0 || strcmp(name, "lds32") == 0) {
         SmemEntry *se = smem_lookup(kc, args[0]); int is128 = strcmp(name, "lds128") == 0, is64 = strcmp(name, "lds64") == 0;
         const char *vt = is128 ? (strcmp(se->vtype, "f32") == 0 ? "f32x4" : "u32x4") : (is64 ? (strcmp(se->vtype, "u64") == 0 ? "u64" : "u32x2") : se->vtype);
@@ -5339,37 +5340,29 @@ static void opt_hoist_before_acqbulk(KernelCompiler *kc) {
         if (op->pred == ISA_PT && op->forced_wait == 0u && op->preads == 0u && op->pwrites == 0u && ((op->kind == OP_LDC && op->d == ISA_RZ) || op->kind == OP_S2R || is_prol_uni_op(op->kind)) && !rset_intersects(&op->writes, &sr) && (op->uwrites & su) == 0ull) {
             for (size_t k = j; k > acq; --k) { kc->ops[k] = kc->ops[k - 1u]; } kc->ops[acq++] = op;
         } else { rset_or(&sr, &op->reads); rset_or(&sr, &op->writes); rset_or(&sr, &op->mem_addr_reads); su |= op->ureads | op->uwrites; } } }
+static int is_zero_gpr_uni_mov(const CodeOp *m) { return !m->var_lat && m->pred == ISA_PT && (m->kind == OP_MOV_U || m->kind == OP_MOV_I || is_prol_uni_op(m->kind)); }
 static uint32_t tune_block_reuse(CodeOp **ops, size_t len, size_t i, uint32_t latch_r[3]) {
     CodeOp *op = ops[i]; uint32_t reuse = 0u, s0[3], s1[3], s2[3], sc[3];
-    if (op->is_branch || op->is_exit || op->is_bar || op->pipe == PIPE_MMA) { latch_r[0] = latch_r[1] = latch_r[2] = ISA_RZ; return 0u; }
+    if (op->is_branch || op->is_exit || op->is_bar || op->pipe == PIPE_MMA || op->var_lat || op->rd < SKL2_BAR_COUNT) { latch_r[0] = latch_r[1] = latch_r[2] = ISA_RZ; return 0u; }
     if (!op_reuse_slots(op, s0)) {
-        if (!rset_empty(&op->reads)) latch_r[0] = latch_r[1] = latch_r[2] = ISA_RZ;
+        if (!is_zero_gpr_uni_mov(op)) latch_r[0] = latch_r[1] = latch_r[2] = ISA_RZ;
         else for (uint32_t k = 0u; k < 3u; ++k) if (latch_r[k] < 255u && rset_has(&op->writes, latch_r[k])) latch_r[k] = ISA_RZ;
         return 0u; }
     CodeOp *p1 = NULL, *p2 = NULL; RegSet clob = op->writes, clob2; rset_clear(&clob2);
     for (size_t j = i + 1u; j < len && j <= i + 8u; ++j) {
-        CodeOp *m = ops[j]; if (m->kind == OP_LABEL || m->is_branch || m->is_exit || m->is_bar || m->pipe == PIPE_MMA) break;
+        CodeOp *m = ops[j]; if (m->kind == OP_LABEL || m->is_branch || m->is_exit || m->is_bar || m->pipe == PIPE_MMA || m->var_lat || m->rd < SKL2_BAR_COUNT) break;
         if (op_reuse_slots(m, sc)) { if (p1 == NULL) { p1 = m; clob2 = m->writes; } else { p2 = m; break; } }
-        else if (!rset_empty(&m->reads)) break;
+        else if (!is_zero_gpr_uni_mov(m)) break;
         else if (p1 == NULL) rset_or(&clob, &m->writes); else rset_or(&clob2, &m->writes); }
     if (p1 != NULL && op_reuse_slots(p1, s1)) {
         if (!((s0[0] < 255u && s0[0] == latch_r[0]) || (s0[1] < 255u && s0[1] == latch_r[1]) || (s0[2] < 255u && s0[2] == latch_r[2]))) {
             CodeOp cp0 = *op; (void)op_commute_reuse(&cp0, s1, &clob, 1); (void)op_reuse_slots(&cp0, sc);
             if (count_reuse_s(sc, &clob, s1) > count_reuse_s(s0, &clob, s1)) { *op = cp0; memcpy(s0, sc, sizeof(s0)); } }
-        if (!((s0[0] == ISA_RZ && s1[0] < 255u && s1[0] == latch_r[0]) || (s0[1] == ISA_RZ && s1[1] < 255u && s1[1] == latch_r[1]) || (s0[2] == ISA_RZ && s1[2] < 255u && s1[2] == latch_r[2]))) {
-            int h2 = p2 != NULL && op_reuse_slots(p2, s2), base = count_reuse_s(s0, &clob, s1) + (h2 ? count_reuse_s(s1, &clob2, s2) : 0);
-            CodeOp cp = *p1; (void)op_commute_reuse(&cp, s0, &clob, 1); (void)op_reuse_slots(&cp, sc);
-            if (count_reuse_s(s0, &clob, sc) + (h2 ? count_reuse_s(sc, &clob2, s2) : 0) > base) *p1 = cp; } }
-    for (uint32_t k = 0u; k < 3u; ++k) {
-        if (s0[k] >= 255u || rset_has(&op->writes, s0[k])) continue;
-        for (size_t j = i + 1u; j < len && j <= i + 8u; ++j) {
-            const CodeOp *m = ops[j]; if (m->kind == OP_LABEL || m->is_branch || m->is_exit || m->is_bar || m->pipe == PIPE_MMA) break;
-            if (op_reuse_slots(m, sc)) { if (sc[k] == s0[k]) reuse |= (1u << k); if (sc[k] != ISA_RZ) break; }
-            else if (!rset_empty(&m->reads)) break;
-            if (rset_has(&m->writes, s0[k])) break; } }
-    for (uint32_t k = 0u; k < 3u; ++k)
-        if ((reuse & (1u << k)) != 0u) latch_r[k] = s0[k];
-        else if (s0[k] != ISA_RZ || (latch_r[k] < 255u && rset_has(&op->writes, latch_r[k]))) latch_r[k] = ISA_RZ;
+        int h2 = p2 != NULL && op_reuse_slots(p2, s2), base = count_reuse_s(s0, &clob, s1) + (h2 ? count_reuse_s(s1, &clob2, s2) : 0);
+        CodeOp cp = *p1; (void)op_commute_reuse(&cp, s0, &clob, 1); (void)op_reuse_slots(&cp, sc);
+        if (count_reuse_s(s0, &clob, sc) + (h2 ? count_reuse_s(sc, &clob2, s2) : 0) > base) { *p1 = cp; memcpy(s1, sc, sizeof(s1)); }
+        for (uint32_t k = 0u; k < 3u; ++k) if (s0[k] < 255u && s0[k] == s1[k] && !rset_has(&clob, s0[k])) reuse |= (1u << k); }
+    for (uint32_t k = 0u; k < 3u; ++k) latch_r[k] = (reuse & (1u << k)) != 0u ? s0[k] : ISA_RZ;
     return reuse; }
 static int kc_alloc_ur1(KernelCompiler *kc) { return kc->uni_holes > 0u ? (int)kc->uni_hole[--kc->uni_holes] : (kc->uni_next >= 63u ? -1 : (int)kc->uni_next++); }
 static int ur_or_urz(uint32_t r, const int ur_of[256]) { return r == ISA_RZ ? (int)ISA_URZ : (r < 255u ? ur_of[r] : -1); }
@@ -5599,6 +5592,7 @@ static Skl2KernelImage *compile_one_kernel(Skl2Arena *a, Skl2Err *err, const Skl
         compile_stmt(&kc, st); kc.cur_stmts = NULL;
         prune_dead_map(&kc, &kc.param_loaded, &last_param, idx + 1u, 0); prune_dead_map(&kc, &kc.cached_sr, &last_sr, idx + 1u, 0); prune_dead_map(&kc, &kc.scopes[0], &last_var, idx + 1u, 1); }
     skl2_map_free(&first_param); skl2_map_free(&last_param); skl2_map_free(&first_sr); skl2_map_free(&last_sr); skl2_map_free(&last_var);
+    if (kc.uses_dyn_smem) kc.smem_bytes = (kc.smem_bytes + 15u) & ~15u;
     if (kc.has_preexit) { emit_label(&kc, kc.epilogue_label); emit_bar_op(&kc, OP_PREEXIT, 0u, 8u, 0u); }
     emit_op(&kc, OP_EXIT)->is_exit = 1u;
     if (kc.uni_count > 0u || kc.mma_sel_count > 0u) {
