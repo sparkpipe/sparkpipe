@@ -12,9 +12,8 @@ macro attn_online_softmax_2row(N_FRAGS, CHECK_INF, pk0, pk1, scale_log2, score, 
     }
 }
 macro attn_pv_mma_bf16(P_STEPS, ROW_B, v_base, col_base, mat, wit, score, out_acc) {
-    reg u32x4 wp_[P_STEPS]; unroll (st_ = 0..P_STEPS) { wp_[st_] = pack_u32x4(pack_bf16x2(score[st_ * 2][0], score[st_ * 2][1]), pack_bf16x2(score[st_ * 2][2], score[st_ * 2][3]), pack_bf16x2(score[st_ * 2 + 1][0], score[st_ * 2 + 1][1]), pack_bf16x2(score[st_ * 2 + 1][2], score[st_ * 2 + 1][3])); }
     reg u32 vb0_ = v_base + (((mat & 1) << 3) + wit) * ROW_B; reg u32 bc_ = col_base + (mat >> 1);
-    unroll (st_ = 0..P_STEPS) { reg u32 vrb_ = vb0_ + st_ * (16 * ROW_B); reg u32x4 vc_ = ldsm_x4_t(vrb_ + ((bc_ ^ wit) << 4)); attn_pv_ldsm_pipe(8, vrb_, bc_, wit, wp_[st_], vc_, out_acc); } }
+    unroll (st_ = 0..P_STEPS) { reg u32 vrb_ = vb0_ + st_ * (16 * ROW_B); reg u32x4 vc_ = ldsm_x4_t(vrb_ + ((bc_ ^ wit) << 4)); reg u32x4 wp_ = pack_u32x4(pack_bf16x2(score[st_ * 2][0], score[st_ * 2][1]), pack_bf16x2(score[st_ * 2][2], score[st_ * 2][3]), pack_bf16x2(score[st_ * 2 + 1][0], score[st_ * 2 + 1][1]), pack_bf16x2(score[st_ * 2 + 1][2], score[st_ * 2 + 1][3])); attn_pv_ldsm_pipe(8, vrb_, bc_, wit, wp_, vc_, out_acc); } }
 macro attn_prefill_load_q(HD, Q_WARPS, THREADS, HD_SH, query_bf16, rank_heads, local_h, row_first, row_end, tid, qw, vw, mat, wit, q_frag) {
     for (reg u32 idx_ = tid; idx_ < (Q_WARPS << 4) * (HD >> 3); idx_ += THREADS) {
         reg u32 r_ = idx_ >> HD_SH; reg u32 c_ = idx_ & ((HD >> 3) - 1); reg u32 vr_ = (row_first + r_ < row_end) ? 1 : 0; ldgsts128_z(r_ * (HD << 1) + ((c_ ^ (r_ & 7)) << 4), ptr_add(query_bf16, (vr_ != 0) ? (((row_first + r_) * rank_heads + local_h) * (HD >> 3) + c_) : 0, 16), vr_);
