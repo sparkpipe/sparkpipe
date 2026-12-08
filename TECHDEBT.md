@@ -2926,11 +2926,11 @@ items below.
   adding the Engram/fast-weight and Lc0 head backward kernels, and proving
   zero-reload rollout -> AdamW repack -> bit-identical serving decode across a
   16-Spark fleet.
-- **Closing the balanced SM121 `cmetric` gap from `93.87` to `110.0` (`+10%`
+- **Closing the balanced SM121 `cmetric` gap from `93.96` to `110.0` (`+10%`
   over CUDA 13.0).** The runtime-weighted SASS code-generation score across all
-  1,535 inference kernels (`tests/cmetric_lib.py`) stands at `93.87` (`100.0` =
-  CUDA `ptxas 13.0.88` parity), which still leaves `skl2` `6.13` points short of
-  CUDA parity and `16.13` points short of the `110.0` target (`>= 57.3` fleet
+  1,535 inference kernels (`tests/cmetric_lib.py`) stands at `93.96` (`100.0` =
+  CUDA `ptxas 13.0.88` parity), which still leaves `skl2` `6.04` points short of
+  CUDA parity and `16.04` points short of the `110.0` target (`>= 57.3` fleet
   RAIS against the `52.15` CUDA Wave-9 baseline). The remaining gap sits in four
   concrete compiler/kernel bottlenecks:
   1. attention register-pressure cliffs in `skl2/kernels/attention.skl2`

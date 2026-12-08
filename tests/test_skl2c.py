@@ -9650,7 +9650,76 @@ kernel[32, 32] k_w21_pred_ldc64_safe(global u32* out, u64 ptr, u32 k, u32 lim) {
                 assert kmap[kn]["registers"] <= cap, f"{kn} registers={kmap[kn]['registers']} exceeds cap {cap}"
 
 
+def test_wave22_post_phys_load_height_and_16warp_fp8_occ_regressions():
+    from cmetric_lib import parse_manifest
+    from pathlib import Path
+
+    # 1. Post-regalloc list_schedule_block gives non-store variable-latency loads whose consumer is in a successor block
+    #    base critical-path height vh (32 for LDG, 18 for LDS/LDSM) so address ALU + LDG hoist ahead of independent ALU chains.
+    w22_src = """
+kernel[32, 32] k_w22_cross_blk_load_sched(global u32* src, global u32* dst, u32 a, u32 b, u32 lim) {
+    reg u32 ln = lane_id();
+    reg u32 x = (ln ^ a) + b;
+    x = (x * 5 + 3) ^ (x << 2);
+    x = (x * 7 + 11) ^ (x >> 1);
+    x = (x * 9 + 13) ^ a;
+    reg u32 pf = ldg32_persist(ptr_add(src, ln * 3 + 1, 4));
+    if (ln < lim) {
+        x = x + pf;
+    }
+    stg32(ptr_add(dst, ln, 4), x);
+}
+"""
+    ins_w22 = dict(compile_src(w22_src)[0])[".text.k_w22_cross_blk_load_sched"]
+    ldg_pos = next(idx for idx, (lo, _) in enumerate(ins_w22) if (lo & 0xFFF) == 0x981)
+    bssy_or_bra = next(idx for idx, (lo, _) in enumerate(ins_w22) if (lo & 0xFFF) in (0x945, 0x947))
+    assert bssy_or_bra - ldg_pos >= 4, f"expected cross-block LDG + addr ALU to hoist ahead of independent ALU chain: ldg={ldg_pos}, br={bssy_or_bra}"
+
+    g_w22 = bytearray(512)
+    for i in range(96):
+        struct.pack_into("<I", g_w22, 128 + i * 4, 1000 + i * 17)
+    cb_w22 = bytearray(0x400)
+    struct.pack_into("<QQIII", cb_w22, 0x380, 128, 0, 0x5A, 7, 16)
+    for ln in (0, 5, 15, 16, 31):
+        sim_sm121_lane(ins_w22, ln, cb_w22, g_w22)
+        got = struct.unpack_from("<I", g_w22, ln * 4)[0]
+        x = ((ln ^ 0x5A) + 7) & 0xFFFFFFFF
+        x = (((x * 5 + 3) & 0xFFFFFFFF) ^ ((x << 2) & 0xFFFFFFFF)) & 0xFFFFFFFF
+        x = (((x * 7 + 11) & 0xFFFFFFFF) ^ (x >> 1)) & 0xFFFFFFFF
+        x = (((x * 9 + 13) & 0xFFFFFFFF) ^ 0x5A) & 0xFFFFFFFF
+        if ln < 16:
+            x = (x + 1000 + (ln * 3 + 1) * 17) & 0xFFFFFFFF
+        assert got == x, (ln, got, x)
+
+    # 2. Verify all 9 Wave 22 FP8 GEMM & MoE m64/m96 kernels compile at <=128 regs (16 active warps on SM121).
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        for rel, kns in (
+            ("skl2/kernels/mma_gemm.skl2", ("std_gemm_mma_fp8_128", "std_gemm_grp_fp8_64x128")),
+            (
+                "skl2/kernels/moe_mma.skl2",
+                (
+                    "g5n_moe_mma_w1_act_fp8_m64",
+                    "glm52_moe_mma_w1_act_fp8_m64",
+                    "ling_moe_mma_w1w3_fp8_m32",
+                    "ling_moe_mma_w1w3_fp8_m64",
+                    "hy4_moe_mma_w1w3_fp8_m64",
+                    "hy4_moe_mma_w2_fp8_m64",
+                    "hy4_moe_mma_w2_fp8_m96",
+                ),
+            ),
+        ):
+            cub = td_p / "out.cubin"
+            man = td_p / "out.manifest"
+            res = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(cub), "--manifest", str(man)])
+            assert res.returncode == 0, res.stderr
+            kmap = parse_manifest(man.read_text(encoding="utf-8"))
+            for kn in kns:
+                assert kmap[kn]["registers"] <= 128, f"{kn} registers={kmap[kn]['registers']} exceeds 128-reg 16-warp cap"
+
+
 def main():
+    test_wave22_post_phys_load_height_and_16warp_fp8_occ_regressions()
     test_wave21_bar_pdef_pred_fwd_and_gqa_occ_regressions()
     test_wave20_reuse_stall_delta_and_16_train_bridge_regressions()
     test_wave19_udp16_pred_sched_and_2656_2665_2679_regressions()

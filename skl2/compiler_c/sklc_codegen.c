@@ -2767,7 +2767,8 @@ static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out, int allo
             if (lat > 0) { Edge *e = &epool[eused++]; e->to = j; e->lat = lat; e->next = adj[i]; adj[i] = e; indeg[j]++; } } }
     for (size_t i = n; i > 0u; --i) {
         const CodeOp *oi = block[i - 1u]; int is_ls = oi->kind == OP_LDGSTS128 || oi->kind == OP_LDGSTS32;
-        int h = is_ls ? 24 : (post_phys ? (oi->pwrites != 0u ? 13 : ((oi->is_store || oi->var_lat) ? 1 : (int)oi->fixed_lat)) : 1);
+        int vh = (oi->kind == OP_LDG || oi->kind == OP_LDG256) ? 32 : (!rset_empty(&oi->mem_addr_reads) ? 18 : 10);
+        int h = is_ls ? 24 : (post_phys ? (oi->pwrites != 0u ? 13 : (oi->is_store ? 1 : (oi->var_lat ? vh : (int)oi->fixed_lat))) : 1);
         if (term != NULL && ((oi->pwrites & term->preads) != 0u || (term->kind == OP_BSSY && oi->pwrites != 0u))) { h = imax(h, post_phys ? 26 : (term->kind == OP_BSSY ? 10 : 14)); }
         if (post_phys && term != NULL && (rset_intersects(&oi->writes, &term->reads) || rset_intersects(&oi->writes, &term->mem_addr_reads))) { h = imax(h, (int)oi->fixed_lat + 2); }
         for (Edge *e = adj[i - 1u]; e != NULL; e = e->next) { h = imax(h, e->lat + height[e->to]); }
