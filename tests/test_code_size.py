@@ -1681,14 +1681,13 @@ CEILING = 381715
 # epilogue, delta-rule SMEM prefetch (+15 skl2), plus release_manager fd/PID/HTTP
 # guards, nvrm_pages/named_pack/prefix_index_file/weightd_mesh EINTR & truncation
 # hardening, and tokenizer workspace digest/v2-tiktoken/UTF-8 validation (+154 inference).
-# SKL2 Wave 21 cmetric 93.87 hill-climb: barrier-crossing & dominator pure-ALU
-# CSE in opt_dedup_phys, predicated read-only copy forwarding, region-disjoint
-# MOV_U slack hoisting, a_sm0/b_sm0 swizzle + std_gemm_grp_fp8_32x128 16-warp
-# occupancy, and sh_gqa_shard_tiled_{192_128,512_512}_d Q-tail SMEM staging
-# lifting SM121 decode occupancy 8->12 warps (-21 skl2).
-CEILING = 234946
+# SKL2 Wave 22 cmetric 93.97 hill-climb: post-regalloc variable-latency load
+# critical-path height in list_schedule_block, 128-K pair M-chunked FP8 MMA
+# partial accumulators + scalar a_sm0/b_sm0/a_foff0 swizzles lifting 9 FP8 GEMM
+# & MoE m64/m96 kernels to <=128 regs / 16 SM121 warps (-14 skl2).
+CEILING = 234932
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33169
+SKL2_CEILING = 33155
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

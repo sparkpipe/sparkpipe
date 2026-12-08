@@ -675,6 +675,7 @@ def main():
     checked += _test_wave18_moe_gemm_and_gqa_kernels()
     checked += _test_wave19_q16_prefill_and_delta_chunk_kernels()
     checked += _test_wave21_gqa_qtail_smem_and_grp_fp8_kernels()
+    checked += _test_wave22_16warp_fp8_gemm_and_moe_m64_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -3124,6 +3125,94 @@ def _test_wave21_gqa_qtail_smem_and_grp_fp8_kernels():
 
     print("  PASS wave21 sh_gqa_shard_tiled_192_128_d Q-tail SMEM + std_gemm_grp_fp8_32x128 q<<12 swizzle CPU-exec")
     return 2
+
+
+def _test_wave22_16warp_fp8_gemm_and_moe_m64_kernels():
+    _, w22fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_mma_fp8_128", "std_gemm_grp_fp8_64x128"]),
+        ("skl2/kernels/moe_mma.skl2", ["hy4_moe_mma_w1w3_fp8_m64", "hy4_moe_mma_w2_fp8_m64"]),
+    ])
+
+    # 1. std_gemm_mma_fp8_128 (128 regs / 16 warps): M=45 (spans mh_=0 rows 0..31 & mh_=1 rows 32..44),
+    #    N=20, K=192 (k_tiles=3: exercises paired kb_=0 kt=0..1 s0+s1 AND odd tail kb_=1 kt=2 s0-only).
+    m1, n1, k1 = 45, 20, 192
+    w1_b, w1_p = make_u8_buf([0x38] * (n1 * k1))
+    sc1 = []
+    for c in range(n1):
+        sc1.extend([0.5 + 0.02 * (c & 3), 1.25 + 0.02 * (c & 3)])
+    sc1_b, sc1_p = make_f32_buf(sc1)
+    gsc_b, gsc_p = make_f32_buf([1.0])
+    act1 = []
+    for r in range(m1):
+        rv = 0.25 + 0.0625 * (r & 3)
+        act1.extend([rv] * 128 + [2.0 * rv] * 64)
+    act1_b, act1_p = make_bf16_buf(act1)
+    ob1_b, ob1_p = make_bf16_buf([0.0] * (m1 * n1))
+    of1_b, of1_p = make_f32_buf([-99.0] * (m1 * n1))
+    w22fns["std_gemm_mma_fp8_128"](
+        1, 1, 1, 0, w1_p, act1_p, ob1_p, of1_p, 0, sc1_p, gsc_p, 0, 0, 0,
+        (n1 * k1) >> 4, n1 * 2, 2, 1, 0, m1, 0, k1, n1, n1, 0,
+    )
+    exp1 = []
+    for r in range(m1):
+        rv = 0.25 + 0.0625 * (r & 3)
+        for c in range(n1):
+            exp1.append(128.0 * rv * (0.5 + 0.02 * (c & 3)) + 64.0 * (2.0 * rv) * (1.25 + 0.02 * (c & 3)))
+    assert_close("w22_std_gemm_mma_fp8_128_kt3_mh1", list(of1_b), exp1, atol=1e-2, rtol=1e-3)
+
+    # 2. std_gemm_grp_fp8_64x128 (128 regs / 16 warps, MF=4 chunked part[NF]): M=52 (ch=0..3), N=80, K=256 (kt=0..1).
+    m2, n2, k2 = 52, 80, 256
+    w2_b, w2_p = make_u8_buf([0x38] * (n2 * k2))
+    sc2 = []
+    for c in range(n2):
+        sc2.extend([0.5 + 0.01 * (c & 7), 1.5 + 0.01 * (c & 7)])
+    sc2_b, sc2_p = make_f32_buf(sc2)
+    act2 = []
+    for r in range(m2):
+        rv = 0.25 + 0.0625 * (r & 3)
+        act2.extend([rv] * 128 + [1.5 * rv] * 128)
+    act2_b, act2_p = make_bf16_buf(act2)
+    gro2_b, gro2_p = make_u32_buf([0, m2])
+    out2_b, out2_p = make_bf16_buf([-77.0] * (m2 * n2))
+    w22fns["std_gemm_grp_fp8_64x128"](
+        1, 1, 1, 98304, w2_p, act2_p, out2_p, sc2_p, gro2_p, 0,
+        (n2 * k2) >> 4, n2 * 2, 1, 1, k2, n2,
+    )
+    exp2 = [
+        128.0 * (0.25 + 0.0625 * (r & 3)) * (0.5 + 0.01 * (c & 7))
+        + 128.0 * 1.5 * (0.25 + 0.0625 * (r & 3)) * (1.5 + 0.01 * (c & 7))
+        for r in range(m2) for c in range(n2)
+    ]
+    assert_close("w22_std_gemm_grp_fp8_64x128_mf4", read_bf16_buf(out2_b), exp2, atol=1.0, rtol=1.5e-2)
+
+    # 3. hy4_moe_mma_w1w3_fp8_m64 & hy4_moe_mma_w2_fp8_m64 (128 regs / 16 warps, sequential DUAL & scalar swizzles).
+    m3, n3_w1, n3_w2, k3 = 40, 48, 80, 128
+    w3_1_b, w3_1_p = make_u8_buf([0x38] * (n3_w1 * k3))
+    w3_3_b, w3_3_p = make_u8_buf([0x38] * (n3_w1 * k3))
+    s3_1_b, s3_1_p = make_f32_buf([0.5] * n3_w1)
+    s3_3_b, s3_3_p = make_f32_buf([0.75] * n3_w1)
+    act3_b, act3_p = make_bf16_buf([0.25] * (m3 * k3))
+    pwt3_b, pwt3_p = make_f32_buf([1.0] * m3)
+    smap3_b, smap3_p = make_u32_buf(list(range(m3)))
+    gro3_b, gro3_p = make_u32_buf([0, m3])
+    om3_b, om3_p = make_bf16_buf([-55.0] * (m3 * n3_w1))
+    w22fns["hy4_moe_mma_w1w3_fp8_m64"](
+        1, 1, 1, 100352, w3_1_p, s3_1_p, w3_3_p, s3_3_p, act3_p, pwt3_p, smap3_p, gro3_p, om3_p, 1, k3, n3_w1, 1000.0,
+    )
+    g_val, u_val = 16.0, 24.0
+    exp_w1w3 = (g_val / (1.0 + math.exp(-g_val))) * u_val
+    assert_close("w22_hy4_moe_mma_w1w3_fp8_m64", read_bf16_buf(om3_b), [exp_w1w3] * (m3 * n3_w1), atol=4.0, rtol=1.5e-2)
+
+    w2_m_b, w2_m_p = make_u8_buf([0x38] * (n3_w2 * k3))
+    s2_m_b, s2_m_p = make_f32_buf([0.5] * n3_w2)
+    om2_b, om2_p = make_bf16_buf([-55.0] * (m3 * n3_w2))
+    w22fns["hy4_moe_mma_w2_fp8_m64"](
+        1, 1, 1, 100352, w2_m_p, s2_m_p, act3_p, gro3_p, om2_p, 1, k3, n3_w2,
+    )
+    assert_close("w22_hy4_moe_mma_w2_fp8_m64", read_bf16_buf(om2_b), [16.0] * (m3 * n3_w2), atol=0.5, rtol=1e-2)
+
+    print("  PASS wave22 std_gemm_mma_fp8_128 + std_gemm_grp_fp8_64x128 + hy4_moe_mma_{w1w3,w2}_fp8_m64 16-warp CPU-exec")
+    return 4
 
 
 if __name__ == "__main__":
