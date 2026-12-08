@@ -674,6 +674,7 @@ def main():
     checked += _test_wave17_2771_and_kllm01_train_kernels()
     checked += _test_wave18_moe_gemm_and_gqa_kernels()
     checked += _test_wave19_q16_prefill_and_delta_chunk_kernels()
+    checked += _test_wave21_gqa_qtail_smem_and_grp_fp8_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -3033,6 +3034,89 @@ def _test_wave19_q16_prefill_and_delta_chunk_kernels():
 
     print("  PASS wave19 sh_attn_latent_prefill_q16_{dense,sparse} RoPE/tail + sh_delta_rule_chunk_{16,32} prefetch CPU-exec")
     return 4
+
+
+def _test_wave21_gqa_qtail_smem_and_grp_fp8_kernels():
+    _, w21fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/attention.skl2", ["sh_gqa_shard_tiled_192_128_d"]),
+        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_grp_fp8_32x128"]),
+    ])
+
+    # 1. sh_gqa_shard_tiled_192_128_d (WARP_K_STEPS=12 > 8, 168 regs / 12 warps):
+    #    zero dims 0..95 (in-register st_=0..5) and place distinct non-zero Q/K weights
+    #    solely on dims 96..191 (st_=6..11 staged via thread-private s_qtail SMEM).
+    n_tok = 4
+    kv_slots = []
+    for t in range(64):
+        if t < n_tok:
+            k_vec = [0.0] * 96 + [0.25 * (t + 1)] * 96
+            v_vec = [2.0 * (t + 1)] * 128
+        else:
+            k_vec = [0.0] * 192
+            v_vec = [0.0] * 128
+        kv_slots.extend(k_vec + v_vec)
+    pool_b, pool_p = make_bf16_buf(kv_slots)
+    pt_b, pt_p = make_u32_buf([0])
+    err_b, err_p = make_u32_buf([0])
+    seq_b, seq_p = make_u32_buf([0])
+    ctx_b, ctx_p = make_u32_buf([n_tok])
+    kv_blob = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", kv_blob, 0, pool_p, pt_p, 1, 1, 1, 0, err_p, 1, 0, 1)
+    q_vals = []
+    for h in range(4):
+        q_vals.extend([0.0] * 96 + [0.125 * (h + 1)] * 96)
+    q_b, q_p = make_bf16_buf(q_vals)
+    send_b, send_p = make_f32_buf([0.0] * 640)
+    qk_scale = 0.25
+    w21fns["sh_gqa_shard_tiled_192_128_d"](
+        1, 1, 1, 49152, ctypes.byref(kv_blob), q_p, 4, 1, seq_p, ctx_p, 0, qk_scale,
+        send_p, 528, 1, 0, 0, 0, 0, 0, 0, 64, 64 * 640, 640,
+    )
+    got_s = list(send_b)
+    for h in range(4):
+        scores = [96.0 * (0.125 * (h + 1)) * (0.25 * (t + 1)) * qk_scale for t in range(n_tok)]
+        m_sc = max(scores)
+        exps = [math.exp(sc - m_sc) for sc in scores]
+        rsum_ref = sum(exps)
+        v_ref = sum(exps[t] * (2.0 * (t + 1)) for t in range(n_tok)) / rsum_ref
+        rmax_got, rsum_got = got_s[512 + 2 * h], got_s[513 + 2 * h]
+        assert abs(rmax_got - m_sc) < 2e-2, (h, rmax_got, m_sc)
+        assert abs(rsum_got - rsum_ref) / rsum_ref < 2e-2, (h, rsum_got, rsum_ref)
+        head_out = [x / rsum_got for x in got_s[h * 128:(h + 1) * 128]]
+        assert_close(f"w21_gqa_192_128_d_qtail_h{h}", head_out, [v_ref] * 128, atol=3e-2, rtol=2e-2)
+
+    # 2. std_gemm_grp_fp8_32x128 (128 regs / 16 warps, computed a_sm0/b_sm0 q<<12 swizzle + a_foff[1]):
+    #    m_rows=24 (q=0..1), n_cols=80 (q=0..1), k_dim=256 (kt=0..1) with distinct kt scales.
+    m_rows, n_cols, k_dim = 24, 80, 256
+    # 0x38 = 1.0 in OCP FP8 E4M3; scale kt=0 by 0.5 and kt=1 by 1.5 across 128-col K blocks.
+    w_b, w_p = make_u8_buf([0x38] * (n_cols * k_dim))
+    sc_vals = []
+    for c in range(n_cols):
+        sc_vals.extend([0.5 + 0.01 * (c & 7), 1.5 + 0.01 * (c & 7)])
+    sc_b, sc_p = make_f32_buf(sc_vals)
+    act_vals = []
+    for r in range(m_rows):
+        rv = 0.25 + 0.0625 * (r & 3)
+        act_vals.extend([rv] * 128 + [2.0 * rv] * 128)
+    act_b, act_p = make_bf16_buf(act_vals)
+    gro_b, gro_p = make_u32_buf([0, m_rows])
+    out_b, out_p = make_bf16_buf([-99.0] * (m_rows * n_cols))
+    w21fns["std_gemm_grp_fp8_32x128"](
+        1, 1, 1, 73728, w_p, act_p, out_p, sc_p, gro_p, 0,
+        (n_cols * k_dim) >> 4, n_cols * 2, 1, 1, k_dim, n_cols,
+    )
+    got_grp = read_bf16_buf(out_b)
+    exp_grp = []
+    for r in range(m_rows):
+        rv = 0.25 + 0.0625 * (r & 3)
+        for c in range(n_cols):
+            s0 = 0.5 + 0.01 * (c & 7)
+            s1 = 1.5 + 0.01 * (c & 7)
+            exp_grp.append(128.0 * rv * s0 + 128.0 * (2.0 * rv) * s1)
+    assert_close("w21_std_gemm_grp_fp8_32x128_q1_swizzle", got_grp, exp_grp, atol=1.0, rtol=1.5e-2)
+
+    print("  PASS wave21 sh_gqa_shard_tiled_192_128_d Q-tail SMEM + std_gemm_grp_fp8_32x128 q<<12 swizzle CPU-exec")
+    return 2
 
 
 if __name__ == "__main__":

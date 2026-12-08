@@ -101,21 +101,21 @@
     if constexpr (IS_MX == 1) { reg u32 sp_ = pack_bf16x2(sc, sc); out0 = pack_u32x2(hmul2_bf16(bx_[0], sp_), hmul2_bf16(bx_[1], sp_)); out1 = pack_u32x2(hmul2_bf16(by_[0], sp_), hmul2_bf16(by_[1], sp_)); } else { out0 = bx_; out1 = by_; } }
 macro moe_fp8_hmma_m(NF, jh, i, p, q, b0_0, b0_1, b1_0, b1_1, acc) { acc[i * NF + jh * 2] = hmma16816_bf16(p, b0_0, acc[i * NF + jh * 2]); acc[i * NF + jh * 2] = hmma16816_bf16(q, b0_1, acc[i * NF + jh * 2]); if constexpr (NF > 1) { acc[i * NF + jh * 2 + 1] = hmma16816_bf16(p, b1_0, acc[i * NF + jh * 2 + 1]); acc[i * NF + jh * 2 + 1] = hmma16816_bf16(q, b1_1, acc[i * NF + jh * 2 + 1]); } }
 macro moe_fp8_mma_step_acc(IS_MX, MF, NF, st_off, b_off, a_foff, wn_n0, step, lane, sp, acc) {
-    reg u32 a_lo_ = st_off + (a_foff[0] ^ (step << 6)); reg u32 a_hi_ = st_off + (a_foff[0] ^ ((step << 6) | 32)); reg u32x4 a0[2]; reg u32x4 a1[2];
+    reg u32 a_lo_ = st_off + (a_foff ^ (step << 6)); reg u32 a_hi_ = st_off + (a_foff ^ ((step << 6) | 32)); reg u32x4 a0[2]; reg u32x4 a1[2];
     unroll (jh = 0..(NF == 1 ? 1 : (NF / 2))) {
         reg u32 br = wn_n0 + (jh << 4) + (lane & 7) + ((NF == 1) ? 0 : (((lane >> 4) & 1) << 3)); reg u32 swz = ((step << 1) + ((lane >> 3) & 1)) ^ (((br & 1) << 2) | ((br >> 1) & 3)); reg u32x4 raw = ldsm_x4(b_off + (br << 7) + (swz << 4));
         a0[0] = ldsm_x4(a_lo_); a1[0] = ldsm_x4(a_hi_); reg u32x2 b0_0; reg u32x2 b0_1; reg u32x2 b1_0 = pack_u32x2(0, 0); reg u32x2 b1_1 = pack_u32x2(0, 0);
         moe_fp8_decode_pair_gen(IS_MX, raw[0], raw[1], lane, ue8m0_to_f32((sp[jh * 2] >> (step << 3)) & 0xFF), b0_0, b0_1); if constexpr (NF > 1) { moe_fp8_decode_pair_gen(IS_MX, raw[2], raw[3], lane, ue8m0_to_f32((sp[jh * 2 + 1] >> (step << 3)) & 0xFF), b1_0, b1_1); }
         unroll (i = 0..MF) { if constexpr (i + 1 < MF) { a0[(i + 1) & 1] = ldsm_x4(a_lo_ + ((i + 1) << 12)); a1[(i + 1) & 1] = ldsm_x4(a_hi_ + ((i + 1) << 12)); } moe_fp8_hmma_m(NF, jh, i, a0[i & 1], a1[i & 1], b0_0, b0_1, b1_0, b1_1, acc); } } }
-macro moe_fp8_init_a_foff(MF, wm_r0, lane, a_foff) { reg u32 ac0 = (lane >> 4) & 1; reg u32 ar = wm_r0 + (lane & 15); a_foff[0] = (ar << 8) + ((ac0 ^ (((ar & 1) << 2) | ((ar >> 1) & 3))) << 4); }
+macro moe_fp8_init_a_foff(wm_r0, lane, a_foff) { reg u32 ac0 = (lane >> 4) & 1; reg u32 ar = wm_r0 + (lane & 15); a_foff = (ar << 8) + ((ac0 ^ (((ar & 1) << 2) | ((ar >> 1) & 3))) << 4); }
 @export macro moe_fp8_mma_k128_scale_acc(MF, NF, st_off, b_off, wm_r0, wn_n0, col_base, col_lim, scale, k_tiles, kt, lane, acc) {
-    reg u32 a_foff[MF]; moe_fp8_init_a_foff(MF, wm_r0, lane, a_foff); reg f32 s0[NF]; reg f32 s1[NF]; reg u32 dmy_[1]; dmy_[0] = 0;
+    reg u32 a_foff = 0; moe_fp8_init_a_foff(wm_r0, lane, a_foff); reg f32 s0[NF]; reg f32 s1[NF]; reg u32 dmy_[1]; dmy_[0] = 0;
     unroll (j = 0..NF) { reg u32 c = col_base + wn_n0 + (j << 3) + ((lane & 3) << 1); s0[j] = u32_as_f32(ldg32_persist(ptr_add(scale, ((c < col_lim) ? c : 0) * k_tiles + kt, 4))); s1[j] = u32_as_f32(ldg32_persist(ptr_add(scale, ((c + 1 < col_lim) ? (c + 1) : 0) * k_tiles + kt, 4))); }
     reg f32x4 part[MF * NF]; unroll (z = 0..(MF * NF)) { part[z] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
     unroll (step = 0..4) { moe_fp8_mma_step_acc(0, MF, NF, st_off, b_off, a_foff, wn_n0, step, lane, dmy_, part); }
     unroll (j = 0..NF) { unroll (i = 0..MF) { acc[i * NF + j] = pack_f32x4(fma(part[i * NF + j][0], s0[j], acc[i * NF + j][0]), fma(part[i * NF + j][1], s1[j], acc[i * NF + j][1]), fma(part[i * NF + j][2], s0[j], acc[i * NF + j][2]), fma(part[i * NF + j][3], s1[j], acc[i * NF + j][3])); } } }
 @export macro moe_mxfp8_mma_k128_acc(MF, NF, st_off, b_off, wm_r0, wn_n0, col_base, col_lim, scale_u8, k_tiles, kt, lane, acc) {
-    reg u32 a_foff[MF]; moe_fp8_init_a_foff(MF, wm_r0, lane, a_foff); reg u32 sp[NF];
+    reg u32 a_foff = 0; moe_fp8_init_a_foff(wm_r0, lane, a_foff); reg u32 sp[NF];
     unroll (j = 0..NF) { reg u32 cb = col_base + wn_n0 + (j << 3) + (lane >> 2); sp[j] = 0; if (cb < col_lim) { sp[j] = ldg32_persist(ptr_add(scale_u8, cb * (k_tiles << 2) + (kt << 2), 1)); } }
     unroll (step = 0..4) { moe_fp8_mma_step_acc(1, MF, NF, st_off, b_off, a_foff, wn_n0, step, lane, sp, acc); } }
 @export macro moe_scaled_mma_k128_acc(IS_FP8, MF, NF, st_off, b_off, wm_r0, wn_n0, col_base, col_lim, scale, k_tiles, kt, lane, acc) {
