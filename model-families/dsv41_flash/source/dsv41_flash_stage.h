@@ -1644,7 +1644,7 @@ static SparkStatus D41MoeWhole(D41ModelState *s, const D41Layer *l, const SparkS
 				LmPackedRouteWeightLaunch(s->route_packed_row, s->route_weight, s->packed_weight, routes, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 	}
-	const uint32_t fast_r16 = D41_ROWS && s->dump == 0 && (rows <= 12u || s->row_invariant != 0u) ? 1u : 0u;
+	const uint32_t fast_r16 = D41_ROWS && s->dump == 0 && (rows <= 16u || s->row_invariant != 0u) ? 1u : 0u;
 	const uint32_t sp_mx = split != 0u && in_mx != 0u && D41MxReady(&s->mx, rows, sp_width, s->row_invariant) != 0u ? 1u : 0u;
 	const uint32_t sh_mx = sh_rows != 0u && D41MxReady(&s->mx, sh_rows, s->shared_width, s->row_invariant) != 0u ? 1u : 0u;
 	D41Mx sh_in = { s->mx.codes + (uint64_t)sf * D41_HIDDEN, s->mx.scales + (uint64_t)sf * (D41_HIDDEN / D41_FP8_BLOCK), s->mx.grid };
