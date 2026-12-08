@@ -9563,7 +9563,95 @@ kernel[32, 48] k_w20_ldgdepbar_stalls(global u32* src, global u32* dst, u32 a, u
         assert len(seen_tr) == 16, seen_tr
 
 
+def test_wave21_bar_pdef_pred_fwd_and_gqa_occ_regressions():
+    from cmetric_lib import parse_manifest
+    from pathlib import Path
+
+    # 1. opt_dedup_phys pure-ALU CSE across barrier() + dominator tree + predicated @P read-only copy forwarding,
+    #    plus opt_ldc64_step predicated partial-overwrite safety on a 64-bit register pair.
+    w21_src = """
+kernel[32, 32] k_w21_bar_cse_and_pred_fwd(global u32* out, u64 ptr, u32 k, u32 lim) {
+    shared u32 sm[32];
+    reg u32 ln = lane_id();
+    reg u32 addr = (ln << 4) + 128;
+    reg u32 cst = 0x12345;
+    sts32(sm, ln, addr ^ cst);
+    barrier();
+    reg u32 addr2 = (ln << 4) + 128;
+    reg u32 acc = lds32(sm, (ln + 1) & 31) + addr2;
+    if (ln < lim) {
+        reg u32 addr3 = (ln << 4) + 128;
+        acc = acc + addr3 + cst + k;
+    }
+    reg u64 p = ptr;
+    if ((ln & 1) != 0) {
+        p[0] = p[0] + 16;
+    }
+    reg u32 lo = ldg32_persist(p);
+    stg32(ptr_add(out, ln, 4), acc + lo);
+}
+"""
+    secs_w21, _ = compile_src(w21_src)
+    ins_w21 = dict(secs_w21)[".text.k_w21_bar_cse_and_pred_fwd"]
+    # `(ln << 4) + 128` must be computed once (SHF/IMAD + IADD3 +128) and reused across barrier() and into `if (ln < lim)`.
+    iadd_128 = [
+        idx for idx, (lo, _) in enumerate(ins_w21)
+        if (lo & 0xFFF) == 0x810 and ((lo >> 32) & 0xFFFFFFFF) == 128
+    ]
+    assert len(iadd_128) == 1, f"expected pure (ln<<4)+128 CSE across barrier() and dominator branch, got {len(iadd_128)} IADD3 +128 ops"
+
+    g_w21 = bytearray(512)
+    struct.pack_into("<I", g_w21, 256, 1000)
+    struct.pack_into("<I", g_w21, 272, 2000)
+    cb_w21 = bytearray(0x400)
+    struct.pack_into("<QQII", cb_w21, 0x380, 64, 256, 77, 16)
+    # Single-lane sim_sm121_lane uses lane-local SMEM unless pre-seeded; verify predicated 64-bit partial write + branch CSE on self-read kernel too.
+    w21_lane_src = """
+kernel[32, 32] k_w21_pred_ldc64_safe(global u32* out, u64 ptr, u32 k, u32 lim) {
+    reg u32 ln = lane_id();
+    reg u32 addr = (ln << 4) + 128;
+    reg u32 cst = 0x12345;
+    reg u32 acc = addr ^ cst;
+    if (ln < lim) {
+        acc = acc + ((ln << 4) + 128) + cst + k;
+    }
+    reg u64 p = ptr;
+    if ((ln & 1) != 0) {
+        p[0] = p[0] + 16;
+    }
+    stg32(ptr_add(out, ln, 4), acc + ldg32_persist(p));
+}
+"""
+    ins_lane = dict(compile_src(w21_lane_src)[0])[".text.k_w21_pred_ldc64_safe"]
+    for ln in (0, 1, 15, 16, 17, 31):
+        sim_sm121_lane(ins_lane, ln, cb_w21, g_w21)
+        got = struct.unpack_from("<I", g_w21, 64 + ln * 4)[0]
+        addr = (ln << 4) + 128
+        exp = addr ^ 0x12345
+        if ln < 16:
+            exp = (exp + addr + 0x12345 + 77) & 0xFFFFFFFF
+        exp = (exp + (2000 if (ln & 1) else 1000)) & 0xFFFFFFFF
+        assert got == exp, (ln, got, exp)
+
+    # 2. Verify SM121 occupancy register caps on sh_gqa_shard_tiled_{192_128,512_512}_d (<=168 regs -> 12 warps)
+    #    and std_gemm_grp_fp8_32x128 (<=128 regs -> 16 warps).
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        for rel, checks in (
+            ("skl2/kernels/attention.skl2", {"sh_gqa_shard_tiled_192_128_d": 168, "sh_gqa_shard_tiled_512_512_d": 168}),
+            ("skl2/kernels/mma_gemm.skl2", {"std_gemm_grp_fp8_32x128": 128}),
+        ):
+            cub = td_p / "out.cubin"
+            man = td_p / "out.manifest"
+            res = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(cub), "--manifest", str(man)])
+            assert res.returncode == 0, res.stderr
+            kmap = parse_manifest(man.read_text(encoding="utf-8"))
+            for kn, cap in checks.items():
+                assert kmap[kn]["registers"] <= cap, f"{kn} registers={kmap[kn]['registers']} exceeds cap {cap}"
+
+
 def main():
+    test_wave21_bar_pdef_pred_fwd_and_gqa_occ_regressions()
     test_wave20_reuse_stall_delta_and_16_train_bridge_regressions()
     test_wave19_udp16_pred_sched_and_2656_2665_2679_regressions()
     test_wave18_self_mov_dom_pdef_and_epilogue_regressions()
