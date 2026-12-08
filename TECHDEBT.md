@@ -2848,27 +2848,17 @@ items below.
   `skl2/train/` kernels and a 2D TMA tile-load smoke kernel against FP64 /
   PyTorch autograd references under `compute-sanitizer` (0 memory, race, or
   sync hazards).
-- **Incomplete `spark_megatron_skl2_bridge` launchers, build target, and
-  external `kLLM 0.1` trainer FFI.** `skl2/train/spark_megatron_skl2_bridge.h`
-  and `skl2/train/spark_megatron_skl2_bridge.c` load all 16 `Skl2TrainKernelId`
-  symbols from `skl2_train.cubin` (`Skl2TrainBridgeOpen`), but expose typed
-  `Skl2TrainLaunch*` wrappers for only 8 of them (`fused_chunked_vocab_ce_kl_bwd`,
-  `adamw_master_f32_repack_mxfp`, `flash_mla_fwd_train`,
-  `flash_mla_bwd_dkv_dq`, `grouped_moe_bwd_dx_mxfp8`,
-  `grouped_moe_bwd_dw_splitk`, `mesh_allreduce_sum_f32`,
-  `mesh_reduce_scatter_sum_f32`). The remaining 8 kernels (`swiglu_bwd_bf16`,
-  `rope_bwd_exact`, `fused_residual_rmsnorm_bwd_f32`,
-  `moe_combine_unpermute_bwd`, `moe_expert_count_hist_256`,
-  `moe_router_bias_update_auxfree`, `recurrent_gdn_kda_bwd`,
-  `mxfp8_transpose_quant_k128`) have no C11 launcher wrappers, `Makefile` does
-  not yet build an embedded `skl2_train` bundle/archive alongside `./build/skl2c`,
-  and no Python/C++ dlopen shim connects Megatron / DeepSeek / Nemotron
-  `kLLM 0.1` runs to the bridge. Close by adding typed launchers for all 16
-  kernels (generated or verified against `--emit-c-header` constant-bank
-  offsets), adding the `Makefile` build + CI size/ABI check under
-  `SKL2_TRAIN_CEILING` (`tests/test_code_size.py`), and running an end-to-end
-  `kLLM 0.1` micro-step on GB10 through the bridge with matching loss and
-  parameter updates.
+- **Unwired `spark_megatron_skl2_bridge` build target and external `kLLM 0.1`
+  trainer FFI.** `skl2/train/spark_megatron_skl2_bridge.h` and
+  `skl2/train/spark_megatron_skl2_bridge.c` expose `Skl2TrainBridgeOpen` and
+  typed `Skl2TrainLaunch*` wrappers for all 16 `Skl2TrainKernelId` symbols in
+  `skl2_train.cubin`, but `Makefile` does not yet build a standalone
+  `skl2_train` archive or embedded `skl2_train` bundle alongside
+  `./build/skl2c`, and no Python/C++ dlopen shim connects Megatron / DeepSeek /
+  Nemotron `kLLM 0.1` runs to the bridge. Close by adding the `Makefile` build +
+  CI size/ABI check under `SKL2_TRAIN_CEILING` (`tests/test_code_size.py`),
+  wiring the external FFI shim, and running an end-to-end `kLLM 0.1` micro-step
+  on GB10 through the bridge with matching loss and parameter updates.
 - **Reference-grade attention, GDN/KDA, and grouped-MoE backward geometry in
   `skl2/train/`.** To fit the initial `kLLM 0.1` bring-up budget, three
   backward families in `skl2/train/` use single-warp or fixed-dimension
@@ -2936,14 +2926,13 @@ items below.
   adding the Engram/fast-weight and Lc0 head backward kernels, and proving
   zero-reload rollout -> AdamW repack -> bit-identical serving decode across a
   16-Spark fleet.
-- **Closing the balanced SM121 `cmetric` gap from `93.76` to `110.0` (`+10%`
-  over CUDA 13.0).** Wave 19 lifted the runtime-weighted SASS code-generation
-  score across all 1,535 inference kernels (`tests/cmetric_lib.py`) from
-  `83.9` to `93.76` (`100.0` = CUDA `ptxas 13.0.88` parity), which still leaves
-  `skl2` `6.24` points short of CUDA parity and `16.24` points short of the
-  `110.0` target (`>= 57.3` fleet RAIS against the `52.15` CUDA Wave-9
-  baseline). The remaining gap sits in four concrete compiler/kernel
-  bottlenecks:
+- **Closing the balanced SM121 `cmetric` gap from `93.82` to `110.0` (`+10%`
+  over CUDA 13.0).** The runtime-weighted SASS code-generation score across all
+  1,535 inference kernels (`tests/cmetric_lib.py`) stands at `93.82` (`100.0` =
+  CUDA `ptxas 13.0.88` parity), which still leaves `skl2` `6.18` points short of
+  CUDA parity and `16.18` points short of the `110.0` target (`>= 57.3` fleet
+  RAIS against the `52.15` CUDA Wave-9 baseline). The remaining gap sits in four
+  concrete compiler/kernel bottlenecks:
   1. attention register-pressure cliffs in `skl2/kernels/attention.skl2`
      (`sh_gqa_shard_tiled_*` at 106–112 regs vs. 96 target;
      `sh_attn_latent_prefill_512_*` at 134–168 regs vs. 128 target), capping

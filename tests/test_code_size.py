@@ -1681,9 +1681,13 @@ CEILING = 381715
 # epilogue, delta-rule SMEM prefetch (+15 skl2), plus release_manager fd/PID/HTTP
 # guards, nvrm_pages/named_pack/prefix_index_file/weightd_mesh EINTR & truncation
 # hardening, and tokenizer workspace digest/v2-tiktoken/UTF-8 validation (+154 inference).
-CEILING = 234987
+# SKL2 Wave 20 cmetric 94.21 hill-climb & 16-kernel C11 training bridge: multi-op
+# intra-block .reuse across UDP/imm slots, boolean round-trip folding, LDGDEPBAR/BSYNC
+# stalls + branchless delta-rule WY solve (-20 skl2), and all 16 Skl2TrainLaunch*
+# wrappers + FlashMlaFwd 64B ABI fix under SKL2_TRAIN_CEILING.
+CEILING = 234967
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33210
+SKL2_CEILING = 33190
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

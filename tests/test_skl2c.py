@@ -9365,7 +9365,206 @@ kernel[32, 32] k_w19_pred_vote(global u32* dst, global u32* src) {
         subprocess.run([str(bin_c)], cwd=str(ROOT), check=True)
 
 
+def test_wave20_reuse_stall_delta_and_16_train_bridge_regressions():
+    from host_c_compiler import host_c_cc
+
+    # 1. Multi-op intra-block .reuse across zero-GPR-read UDP MOV_U / MOV_I + boolean round-trip elimination.
+    w20_src = """
+kernel[32, 48] k_w20_reuse_and_bool(global f32* out, f32 u0, f32 u1, f32 u2, u32 n) {
+    reg u32 ln = lane_id();
+    reg u32 ok = (ln < n) ? 1 : 0;
+    reg u32 t1 = (ln < 4) ? 10 : 20;
+    reg u32 t2 = (ln < 8) ? 30 : 40;
+    reg u32 t3 = (ln < 12) ? 50 : 60;
+    reg u32 t4 = (ln < 16) ? 70 : 80;
+    reg u32 t5 = (ln < 20) ? 90 : 100;
+    reg u32 t6 = (ln < 24) ? 110 : 120;
+    reg f32 x = u32_to_f32(ln + t1 + t2 + t3 + t4 + t5 + t6);
+    reg f32 a = fma(x, u0, 1.5f);
+    reg f32 b = fma(x, u1, a);
+    reg f32 c = fma(x, u2, b);
+    if (ok == 0) { c = -u32_to_f32(n); }
+    stg32(ptr_add(out, ln, 4), f32_as_u32(c));
+}
+kernel[32, 48] k_w20_bool_clobber_safe(global f32* out, f32 u0, f32 u1, f32 u2, u32 n) {
+    reg u32 ln = lane_id();
+    reg u32 ok = (ln < n) ? 1 : 0;
+    reg f32 x = u32_to_f32(ln + 1);
+    reg f32 c = fma(x, u2, fma(x, u1, fma(x, u0, 1.5f)));
+    if (ok == 0) { c = -1.0f; }
+    stg32(ptr_add(out, ln, 4), f32_as_u32(c));
+}
+kernel[32, 48] k_w20_ldgdepbar_stalls(global u32* src, global u32* dst, u32 a, u32 b) {
+    shared u32 sm[64];
+    reg u32 ln = lane_id();
+    reg u32 p0 = a + ln;
+    reg u32 p1 = b ^ (ln << 1);
+    ldgsts32(smem_base(sm) + (ln << 2), ptr_add(src, ln, 4));
+    ldgdepbar();
+    reg u32 s = (p0 + 3) ^ (p1 + 5);
+    s = (s + p0) * 5;
+    depbar_le(0);
+    ldgsts32(smem_base(sm) + ((ln + 32) << 2), ptr_add(src, ln + 32, 4));
+    ldgdepbar();
+    depbar_le(0);
+    warpsync();
+    stg32(ptr_add(dst, ln, 4), lds32(sm, ln) + lds32(sm, ln + 32) + s);
+}
+"""
+    secs_w20, _ = compile_src(w20_src)
+    by_w20 = dict(secs_w20)
+    ins_rb = by_w20[".text.k_w20_reuse_and_bool"]
+    ffma_reuse = [((hi >> 58) & 0x7) for lo, hi in ins_rb if (lo & 0xFFF) in (0x223, 0x823)]
+    assert sum(1 for rm in ffma_reuse if (rm & 0x1) != 0) >= 2, f"expected >=2 slot-0 .reuse hits across UDP MOV_U/FFMA chain: {ffma_reuse}"
+    # Dead boolean temp `ok = (ln < n) ? 1 : 0` used only in `if (ok == 0)` after 6 predicate clobbers must fold to direct ISETP without SEL_I(_, RZ, 1).
+    sel_one = [
+        idx for idx, (lo, _) in enumerate(ins_rb)
+        if (lo & 0xFFFF) == 0x7807 and ((lo >> 24) & 0xFF) == 0xFF and ((lo >> 32) & 0xFFFFFFFF) == 1
+    ]
+    assert not sel_one, f"boolean round-trip ok=(ln<n)?1:0 -> if(ok==0) must fold away SEL_I 1: {sel_one}"
+    g_rb = bytearray(256)
+    cb_rb = bytearray(0x400)
+    struct.pack_into("<QfffI", cb_rb, 0x380, 64, 2.0, 3.0, 0.5, 10)
+    for ln in (0, 5, 9, 10, 25, 31):
+        sim_sm121_lane(ins_rb, ln, cb_rb, g_rb)
+        got = struct.unpack_from("<f", g_rb, 64 + ln * 4)[0]
+        if ln >= 10:
+            assert got == -10.0, (ln, got)
+        else:
+            tsum = (
+                (10 if ln < 4 else 20) + (30 if ln < 8 else 40) + (50 if ln < 12 else 60)
+                + (70 if ln < 16 else 80) + (90 if ln < 20 else 100) + (110 if ln < 24 else 120)
+            )
+            xv = float(ln + tsum)
+            exp = xv * 0.5 + (xv * 3.0 + (xv * 2.0 + 1.5))
+            assert abs(got - exp) < 1e-4, (ln, got, exp)
+        sim_sm121_lane(by_w20[".text.k_w20_bool_clobber_safe"], ln, cb_rb, g_rb)
+        got2 = struct.unpack_from("<f", g_rb, 64 + ln * 4)[0]
+        exp2 = -1.0 if ln >= 10 else ((ln + 1) * 5.5 + 1.5)
+        assert abs(got2 - exp2) < 1e-4, (ln, got2, exp2)
+
+    # 2. LDGDEPBAR stall == 1 when followed by independent ALU, and >=5 cycles before immediate DEPBAR.LE SB0.
+    ins_ld = by_w20[".text.k_w20_ldgdepbar_stalls"]
+    ldbars = [i for i, (lo, _) in enumerate(ins_ld) if (lo & 0xFFFF) == 0x79AF]
+    depbars = [i for i, (lo, _) in enumerate(ins_ld) if (lo & 0xFFFF) == 0x791A]
+    assert len(ldbars) == 2 and len(depbars) == 2, (ldbars, depbars)
+    st_ld0 = (ins_ld[ldbars[0]][1] >> 41) & 0xF
+    assert st_ld0 == 1, f"LDGDEPBAR followed by ALU should issue with 1-cycle stall, got {st_ld0}"
+    cyc_ld1_to_dep1 = sum((ins_ld[k][1] >> 41) & 0xF for k in range(ldbars[1], depbars[1]))
+    assert cyc_ld1_to_dep1 >= 5, f"LDGDEPBAR -> DEPBAR.LE SB0 must preserve >=5-cycle SB0 propagation, got {cyc_ld1_to_dep1}"
+
+    # 3. Verify all 16 typed C11 launchers in skl2/train/spark_megatron_skl2_bridge.{h,c} against skl2c --manifest ABI.
+    train_files = sorted((SKL2_DIR / "train").glob("train_*.skl2"))
+    with tempfile.TemporaryDirectory(prefix="skl2-w20-tr-") as td:
+        tdp = pathlib.Path(td)
+        cub_tr = tdp / "train.cubin"
+        man_tr = tdp / "train.manifest"
+        r_tr = run_skl2c(["--arch", "sm_121a", *[str(p) for p in train_files], "-o", str(cub_tr), "--manifest", str(man_tr)])
+        assert r_tr.returncode == 0, r_tr.stderr
+        k_threads: dict[str, int] = {}
+        k_pbytes: dict[str, int] = {}
+        for mline in man_tr.read_text(encoding="utf-8").splitlines():
+            toks = mline.split()
+            if len(toks) >= 6 and toks[0] == "bound" and toks[2] == "maxntid":
+                k_threads[toks[1]] = int(toks[3])
+            elif len(toks) >= 10 and toks[0] == "param":
+                end_b = int(toks[9]) + int(toks[7])
+                k_pbytes[toks[1]] = max(k_pbytes.get(toks[1], 0), end_b)
+        assert len(k_threads) == 16 and len(k_pbytes) == 16, (sorted(k_threads), sorted(k_pbytes))
+
+        harness_c = tdp / "bridge_abi_test.c"
+        harness_bin = tdp / "bridge_abi_test"
+        harness_c.write_text(
+            '#include "spark_megatron_skl2_bridge.h"\n'
+            '#include <assert.h>\n'
+            '#include <stdio.h>\n'
+            '#include <stdlib.h>\n'
+            '#include <string.h>\n'
+            'struct SparkDeviceLibrary { int tag; };\n'
+            'struct SparkDeviceKernel { char name[64]; };\n'
+            'struct SparkDeviceQueue { int q; };\n'
+            'static struct SparkDeviceLibrary g_lib = { 1 };\n'
+            'static struct SparkDeviceKernel g_kerns[32];\n'
+            'static uint32_t g_kern_n = 0u;\n'
+            'SparkStatus SparkDeviceLibraryLoad(SparkDeviceLibrary **lib, const char *path, const char *owner) {\n'
+            '    (void)owner; if (!lib || !path || !path[0]) return SPARK_STATUS_INVALID_ARGUMENT;\n'
+            '    *lib = &g_lib; g_kern_n = 0u; return SPARK_STATUS_OK;\n'
+            '}\n'
+            'SparkStatus SparkDeviceLibraryUnload(SparkDeviceLibrary *lib) { assert(lib == &g_lib); return SPARK_STATUS_OK; }\n'
+            'SparkStatus SparkDeviceKernelCreate(SparkDeviceKernel **k, SparkDeviceLibrary *lib, const char *name) {\n'
+            '    assert(lib == &g_lib && g_kern_n < 32u);\n'
+            '    snprintf(g_kerns[g_kern_n].name, sizeof(g_kerns[g_kern_n].name), "%s", name);\n'
+            '    *k = &g_kerns[g_kern_n++]; return SPARK_STATUS_OK;\n'
+            '}\n'
+            'SparkStatus SparkDeviceKernelDestroy(SparkDeviceKernel *k) { assert(k != NULL); return SPARK_STATUS_OK; }\n'
+            'SparkStatus SparkDeviceKernelLaunch(SparkDeviceQueue *q, const SparkDeviceKernel *k, const SparkDeviceLaunch *l) {\n'
+            '    assert(q != NULL && k != NULL && l != NULL && l->constants != NULL && l->dependent == 1u);\n'
+            '    printf("%s %u %u %u %u %u\\n", k->name, l->threads.x, l->groups.x, l->groups.y, l->groups.z, l->constant_bytes);\n'
+            '    return SPARK_STATUS_OK;\n'
+            '}\n'
+            'int main(void) {\n'
+            '    Skl2TrainBridge br; struct SparkDeviceQueue q = { 7 };\n'
+            '    assert(Skl2TrainBridgeOpen(&br, "/tmp/skl2_train.cubin") == SPARK_STATUS_OK);\n'
+            '    Skl2SwigluBwdArgs sw = { 0x1000u, 0x2000u, 0x3000u, 4u, 512u };\n'
+            '    assert(Skl2TrainLaunchSwigluBwd(&br, &q, &sw) == SPARK_STATUS_OK);\n'
+            '    Skl2SwigluBwdArgs sw_bad = sw; sw_bad.rows = 0u;\n'
+            '    assert(Skl2TrainLaunchSwigluBwd(&br, &q, &sw_bad) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    Skl2RopeBwdArgs rp = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 8u, 16u, 64u };\n'
+            '    assert(Skl2TrainLaunchRopeBwd(&br, &q, &rp) == SPARK_STATUS_OK);\n'
+            '    Skl2RopeBwdArgs rp_odd = rp; rp_odd.head_dim = 63u;\n'
+            '    assert(Skl2TrainLaunchRopeBwd(&br, &q, &rp_odd) == SPARK_STATUS_INVALID_ARGUMENT);\n'
+            '    Skl2RmsnormBwdArgs rn = { 0x1000u, 0x2000u, 0x3000u, 0u, 0x5000u, 0x6000u, 12u, 1024u, 1e-6f };\n'
+            '    assert(Skl2TrainLaunchRmsnormBwd(&br, &q, &rn) == SPARK_STATUS_OK);\n'
+            '    Skl2VocabCeKlArgs vc = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 0x5000u, 0x6000u, 6u, 32000u, 8u, 1.0f, 0.5f, 1.0f };\n'
+            '    assert(Skl2TrainLaunchVocabCeKlBwd(&br, &q, &vc) == SPARK_STATUS_OK);\n'
+            '    Skl2AdamwStepArgs ad = { { 0x1000u, 0x2000u, 0x3000u, 1024ull, SPARK_WEIGHTD_ARENA_TRAINABLE, SKL2_TRAIN_REPACK_MXFP8_E4M3 },\n'
+            '                             0x4000u, 0x5000u, 0x6000u, 1e-4f, 0.9f, 0.95f, 1.1f, 1.05f, 1e-8f, 0.01f, 1.0f };\n'
+            '    assert(Skl2TrainLaunchAdamwRepack(&br, &q, &ad) == SPARK_STATUS_OK);\n'
+            '    Skl2MoeCombineBwdArgs mc = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 0x5000u, 0x6000u, 10u, 8u, 2048u };\n'
+            '    assert(Skl2TrainLaunchMoeCombineBwd(&br, &q, &mc) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchMoeExpertHist(&br, &q, 0x1000u, 0x2000u, 600u, 256u) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchMoeRouterBiasAuxfree(&br, &q, 0x2000u, 0x3000u, 600u, 256u, 1e-3f, 0.1f) == SPARK_STATUS_OK);\n'
+            '    Skl2FlashMlaBwdArgs fm = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 0x5000u, 0x6000u, 0x7000u, 0x8000u, 0x9000u, 16u, 16u, 8u, 2u, 0.125f, 1u };\n'
+            '    assert(Skl2TrainLaunchFlashMlaFwd(&br, &q, &fm) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchFlashMlaBwd(&br, &q, &fm) == SPARK_STATUS_OK);\n'
+            '    Skl2GdnKdaBwdArgs gd = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 0x5000u, 0x6000u, 0x7000u, 0x8000u, 0x9000u, 0xA000u, 4u, 32u, 64u };\n'
+            '    assert(Skl2TrainLaunchGdnKdaBwd(&br, &q, &gd) == SPARK_STATUS_OK);\n'
+            '    Skl2Mxfp8TransposeQuantArgs tq = { 0x1000u, 0x2000u, 0x3000u, 64u, 96u, 11u, 22u };\n'
+            '    assert(Skl2TrainLaunchMxfp8TransposeQuant(&br, &q, &tq) == SPARK_STATUS_OK);\n'
+            '    Skl2GroupedMmaDesc gm = { 0x1000u, 0x2000u, 0x3000u, 0x4000u, 0x5000u, 0x6000u, 8u, 64u, 128u, 64u, 2u };\n'
+            '    assert(Skl2TrainLaunchGroupedMoeBwdDx(&br, &q, &gm) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchGroupedMoeBwdDw(&br, &q, &gm) == SPARK_STATUS_OK);\n'
+            '    SparkDeviceAddress peers[2] = { 0x1000u, 0x2000u };\n'
+            '    assert(Skl2TrainLaunchDeterministicAllreduceF32(&br, &q, peers, 2u, 0x3000u, 512u) == SPARK_STATUS_OK);\n'
+            '    assert(Skl2TrainLaunchDeterministicReduceScatterF32(&br, &q, peers, 2u, 1u, 0x3000u, 256u) == SPARK_STATUS_OK);\n'
+            '    Skl2TrainBridgeClose(&br);\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([
+            host_c_cc(), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-Wall", "-Wextra", "-Werror",
+            f"-I{ROOT / 'include'}", f"-I{SKL2_DIR / 'train'}",
+            str(harness_c), str(SKL2_DIR / "train" / "spark_megatron_skl2_bridge.c"),
+            "-o", str(harness_bin),
+        ], cwd=str(ROOT), check=True)
+        out_tr = subprocess.run([str(harness_bin)], cwd=str(ROOT), capture_output=True, text=True, check=True).stdout.strip().splitlines()
+        assert len(out_tr) == 16, out_tr
+        seen_tr = set()
+        for line in out_tr:
+            kn, bx, gx, gy, gz, cbytes = line.split()
+            seen_tr.add(kn)
+            assert int(bx) == k_threads[kn], (kn, bx, k_threads[kn])
+            assert int(cbytes) == k_pbytes[kn], f"{kn}: bridge constant_bytes={cbytes} != skl2c param_bytes={k_pbytes[kn]}"
+            assert int(gx) > 0 and int(gy) > 0 and int(gz) > 0, line
+            if kn == "mxfp8_transpose_quant_k128":
+                assert (int(gx), int(gy)) == (3, 2), f"transpose grid must map cols->x (3), rows->y (2): {line}"
+        assert len(seen_tr) == 16, seen_tr
+
+
 def main():
+    test_wave20_reuse_stall_delta_and_16_train_bridge_regressions()
     test_wave19_udp16_pred_sched_and_2656_2665_2679_regressions()
     test_wave18_self_mov_dom_pdef_and_epilogue_regressions()
     test_wave17_skl2c13_train_and_2771_regressions()
