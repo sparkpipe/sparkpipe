@@ -194,7 +194,7 @@ static inline int32_t QwenProject(LmWeightFormat fmt, const void *w, const float
 {
 	if ( fmt == LM_FMT_BF16 )
 	{
-		const bool use_mma = force_stream || (exact == 0u && rows > LM_SKINNY_ROWS_WIDE);
+		const bool use_mma = force_stream || (exact == 0u && rows >= LM_SKINNY_ROWS_WIDE);
 		if ( use_mma && (K % 64u) == 0u && (N & 1u) == 0u )
 		{
 			const int32_t st = QwenLaunchBf16Mma((const uint16_t *)w, src, dst, rows, K, N, s);
@@ -276,10 +276,10 @@ static inline SparkStatus QwenGdn(QwenHybridState *state, const QwenHybridFrame 
 	SparkGpuStream stream = frame->stream;
 	const uint32_t rows = step->rows, heads = state->gdn_heads, exact = QwenExact(step), sms = step->multiprocessors, qkvz_w = state->gdn_channels + state->gdn_v;
 	const uint64_t replay = (uint64_t)layer->recurrent_index * c->verify_rows, ba_w = (uint64_t)heads + heads;
-	const bool prefill = CudaStagePrefillWave(step), fused_qkvz = (prefill || rows > LM_SKINNY_ROWS_WIDE) && exact == 0u && step->tree == 0u;
+	const bool prefill = CudaStagePrefillWave(step), fused_qkvz = (prefill || rows >= LM_SKINNY_ROWS_WIDE) && exact == 0u && step->tree == 0u;
 	uint16_t *qkv_dst = step->commit == 0u ? state->replay_qkv + replay * state->gdn_channels : state->qkv;
 	uint16_t *ba_dst = step->commit == 0u ? state->replay_ba + replay * ba_w : state->ba;
-	if ( !prefill && (rows <= LM_SKINNY_ROWS_WIDE || exact != 0u) )
+	if ( !prefill && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u) )
 	{
 		if ( state->linear_bytes == 2u )
 		{
@@ -347,7 +347,7 @@ static inline SparkStatus QwenIndexPrepare(QwenHybridState *state, const QwenHyb
 			if ( QwenProject(LM_FMT_BF16, layer->index_qk + (uint64_t)q_dim * c->hidden, 0, state->normed, state->index_key, rows, c->hidden, c->index_dim, exact, sms, stream, force_stream) != LM_LAUNCH_OK )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
-		else if ( !force_stream && (rows <= LM_SKINNY_ROWS_WIDE || exact != 0u) )
+		else if ( !force_stream && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u) )
 		{
 			if ( QwenSkl2_index_qk_exact_skip_128((QwenIndexWidth(c) + 7u) >> 3u, (rows + 7u) >> 3u, 1u, 0u, 1u, stream, layer->index_qk, state->normed, state->index_qk, state->index_key, step->sequence_of_row, step->context_length, step->positions, rows, c->hidden, q_dim, c->index_dim, c->index_ratio, idx_blocks) != SPARK_GPU_SUCCESS ||
 				QwenSkl2LaunchArgs(qprep_id, rows, 1u, 1u, qprep_blk, 1u, 0u, stream, qa, 15u) != SPARK_GPU_SUCCESS )
@@ -623,7 +623,7 @@ static inline SparkStatus QwenMoe(QwenHybridState *state, const QwenHybridLayer 
 {
 	const QwenHybridConfig *c = QwenCfg(state);
 	const uint32_t sms = step->multiprocessors, routes = rows * c->top_k, exact = QwenExact(step);
-	const bool prefill = CudaStagePrefillWave(step), multi_sh = !prefill && (rows <= LM_SKINNY_ROWS_WIDE || exact != 0u);
+	const bool prefill = CudaStagePrefillWave(step), multi_sh = !prefill && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u);
 	const uint16_t *normed = state->normed + (uint64_t)first * c->hidden;
 	const LmWeightFormat efmt = LmWeightCodecFormatC(c->expert_codec);
 	const LmLocalExpertRoutes er = { state->group_row_offset, state->route_source_token, state->tile_prefix_up, state->tile_prefix_down, rows, routes, c->top_k, c->local_experts, sms };
@@ -779,7 +779,7 @@ static inline SparkStatus QwenFfn(QwenHybridState *state, const QwenHybridFrame 
 	bool fused = false;
 	if ( state->linear_bytes == 2u && c->hidden >= 256u && (c->hidden & 7u) == 0u && (state->ffn_rows & 1u) == 0u )
 	{
-		const bool use_mma = (prefill || (exact == 0u && rows > LM_SKINNY_ROWS_WIDE)) && (c->hidden % 64u) == 0u;
+		const bool use_mma = (prefill || (exact == 0u && rows >= LM_SKINNY_ROWS_WIDE)) && (c->hidden % 64u) == 0u;
 		const SparkGpuArg a[6] = { SparkGpuArgP(layer->ffn_gate_up), SparkGpuArgP(state->normed), SparkGpuArgP(state->intermediate), SparkGpuArgU32(rows), SparkGpuArgU32(c->hidden), SparkGpuArgU32(state->ffn_rows) };
 		if ( use_mma || (rows >= 2u && rows <= 32u) ) LmWeightPrefetchNote(stream, layer->ffn_gate_up, (uint64_t)2u * state->ffn_rows * c->hidden * sizeof(uint16_t));
 		if ( use_mma )
@@ -838,7 +838,7 @@ static inline SparkStatus QwenHcPre(QwenHybridState *state, const float *norm, c
 	const QwenHybridConfig *c = QwenCfg(state);
 	if ( !QwenIsHyper(c) ) return CudaStageLaunched();
 	const uint32_t res_w = QwenResidual(c), hb = QwenHiddenBucket(c->hidden);
-	const bool skinny = !prefill_u && (rows <= LM_SKINNY_ROWS_WIDE || exact != 0u);
+	const bool skinny = !prefill_u && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u);
 	if ( state->hc_pending_inject != 0u )
 	{
 		static const uint32_t kIn[3] = { QWENSKL2_hc_inject_norm_256_w2048, QWENSKL2_hc_inject_norm_256_w4096, QWENSKL2_hc_inject_norm_256_w8192 };
@@ -931,7 +931,7 @@ static inline SparkStatus QwenPle(QwenHybridState *state, const QwenHybridFrame 
 	status = CudaStageLaunched();
 	if ( status == SPARK_STATUS_OK ) status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16, rows, 0u, state->ple_embed, state->ple_embed);
 	if ( status != SPARK_STATUS_OK ) return status;
-	if ( !CudaStagePrefillWave(step) && (rows <= LM_SKINNY_ROWS_WIDE || exact != 0u) )
+	if ( !CudaStagePrefillWave(step) && (rows < LM_SKINNY_ROWS_WIDE || exact != 0u) )
 	{
 		const QwenBf16Part parts[2] = { { state->ple_key_weight, state->ple_key, res_w, 0u }, { state->ple_value_weight, state->ple_value, c->hidden, 0u } };
 		if ( QwenLaunchBf16MultiOrSkinny(parts, 2u, state->ple_embed, rows, c->hidden, exact, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);

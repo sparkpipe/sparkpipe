@@ -91,7 +91,7 @@ model glm53 extends ReferenceMlaTransformer@latest {
     index_heads = 32;
     index_topk = 2048;
     rms_eps = 1e-5;
-    bundle_select = ["glm52_*", "g5n_index_q_exact_skip_128", "g5n_index_q_mma_skip_32x64"];
+    bundle_select = ["glm52_*", "g5n_index_q_exact_skip_128", "g5n_index_q_mma_skip_32x64", "g5n_shared_down_finalize_add_mma_m*"];
 }
 
 model glm53_flash extends ReferenceMlaTransformer@latest {
