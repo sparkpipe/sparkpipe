@@ -236,7 +236,7 @@ void SparkSpeculationFrameObserveBatchFrame(SparkSpeculationFrameModel *model, u
 	if ( step > 0.0f ) {
 		cand = (float)ns > step ? 0.5f * (step + (float)ns) : step;
 		if ( anchor->samples == 0.0f )
-			*anchor = (SparkSpeculationCost){ cand, (float)lanes, 1.0f, model->batch_observed[bucket] };
+			*anchor = (SparkSpeculationCost){ step, (float)lanes, 1.0f, model->batch_observed[bucket] };
 		else if ( anchor->samples == 1.0f && cost->samples == 1.0f && (float)ns < cost->ns && cand < anchor->ns )
 			anchor->ns = cand;
 	}
@@ -300,8 +300,8 @@ static float SparkSpeculationFrameRowEstimate(const SparkSpeculationCost *row, f
 	if ( below >= 0 ) {
 		for (index=(uint32_t)below; index-- > 0u;)
 			if ( SparkSpeculationCostUsable(&row[index],observed,fresh) != 0u && row[index].rows < row[below].rows ) {
-				const float span = row[below].rows - row[index].rows;
-				const float raw = (row[below].ns - row[index].ns) / span;
+				const float span = row[below].rows - row[index].rows, raw = (row[below].ns - row[index].ns) / span;
+				if ( raw < 0.0f ) continue;
 				const float cap = span < 4.0f ? row[below].ns / (row[below].rows + 8.0f) : row[below].ns / row[below].rows;
 				const float slope = raw > cap ? cap : raw;
 				return(row[below].ns + (slope > 0.0f ? slope : 0.0f) * (rows - row[below].rows));
