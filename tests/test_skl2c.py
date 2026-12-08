@@ -9023,7 +9023,7 @@ kernel[32, 32] k_w19_udp16(global u32* dst, global u32* src, blob[16, 4] cfg, u3
         exp = ((100 + ln) + (9 * 7 + 17 + 22 + 4 * 5) + 0x55) & 0xFFFFFFFF
         assert got == exp, (ln, got, exp)
 
-    # 2. op_fast_pred_read (5-cycle ISETP -> pure ALU predicate consumer), OP_BSSY stall == 2, and post_phys ISETP hoisting.
+    # 2. op_fast_pred_read (5-cycle ISETP -> unpredicated SEL/ISETP only; >=13-cycle for VOTE.ANY & @P guard), OP_BSSY stall == 5, and post_phys ISETP hoisting.
     secs_ps, _ = compile_src("""
 kernel[32, 32] k_w19_pred_sel(global u32* dst, global u32* src, u32 a, u32 b) {
     reg u32 tid = tid_x();
@@ -9045,14 +9045,26 @@ kernel[32, 32] k_w19_pred_bssy(global u32* dst, global u32* src, u32 y, u32 z, u
         stg32(ptr_add(dst, tid, 4), a3 + 200);
     }
 }
+kernel[32, 32] k_w19_pred_vote(global u32* dst, global u32* src) {
+    reg u32 tid = tid_x();
+    reg u32 x = ldg32_stream(ptr_add(src, tid, 4));
+    reg u32 m = ballot(x != 0);
+    stg32(ptr_add(dst, tid, 4), m);
+}
 """)
-    ins_psel, ins_pbssy = secs_ps[0][1], secs_ps[1][1]
+    ins_psel, ins_pbssy, ins_pvote = secs_ps[0][1], secs_ps[1][1], secs_ps[2][1]
     isetp_sel = [((hi >> 41) & 0xF) for lo, hi in ins_psel if (lo & 0xFFFF) in (0x780C, 0x720C)]
     assert isetp_sel and min(isetp_sel) <= 5, f"expected <=5-cycle fast ALU predicate stall on ISETP->SEL, got {isetp_sel}"
     bssy_stalls = [((hi >> 41) & 0xF) for lo, hi in ins_pbssy if (lo & 0xFFFF) == 0x7945]
     isetp_br = [((hi >> 41) & 0xF) for lo, hi in ins_pbssy if (lo & 0xFFFF) in (0x780C, 0x720C)]
-    assert bssy_stalls == [2], f"expected OP_BSSY base stall 2, got {bssy_stalls}"
+    assert bssy_stalls == [5], f"expected OP_BSSY base stall 5, got {bssy_stalls}"
     assert isetp_br == [1], f"expected terminator ISETP hoisted ahead of independent LDG+ALU (stall==1), got {isetp_br}"
+    vote_idx = [idx for idx, (lo, _) in enumerate(ins_pvote) if (lo & 0xFFFF) == 0x7806]
+    assert vote_idx, "expected VOTE.ANY in k_w19_pred_vote"
+    isetp_idx = [idx for idx, (lo, _) in enumerate(ins_pvote[:vote_idx[0]]) if (lo & 0xFFFF) in (0x780C, 0x720C)]
+    assert isetp_idx, "expected ISETP before VOTE.ANY"
+    vote_gap = sum(((ins_pvote[k][1] >> 41) & 0xF) for k in range(isetp_idx[-1], vote_idx[0]))
+    assert vote_gap >= 13, f"expected >=13 cycles between ISETP and VOTE.ANY on SM121, got {vote_gap}"
     cb_pb, gm_pb = bytearray(0x400), bytearray(1024)
     for ln in range(4):
         struct.pack_into("<I", gm_pb, 512 + ln * 4, 1000 + ln * 9)
