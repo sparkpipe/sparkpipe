@@ -2728,10 +2728,10 @@ static int op_commute_reuse(CodeOp *op, const uint32_t ls[3], const RegSet *lwr,
     return best; }
 static int op_reuse_hits(const CodeOp *op, const uint32_t ls[3], const RegSet *lwr) { CodeOp cp = *op; return op_commute_reuse(&cp, ls, lwr, 0); }
 static int op_fast_pred_read(const CodeOp *op) {
-    return !op->is_branch && !op->is_exit && !op->is_bar && !op->is_store && !op->var_lat && rset_empty(&op->mem_addr_reads) && op->pipe != PIPE_MMA;
+    return op->pred == ISA_PT && (op->kind == OP_SEL_I || op->kind == OP_SEL_R || op->kind == OP_ISETP_R || op->kind == OP_ISETP_I);
 }
 static int op_base_stall(const CodeOp *op) {
-    return op->kind == OP_BSSY ? 2 : ((op->is_exit || op->is_branch || op->is_bar) ? 5 : 1);
+    return (op->is_exit || op->is_branch || op->is_bar) ? 5 : 1;
 }
 static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out, int allow_reuse, const CodeOp *term, int post_phys) {
     if (n <= 2u) { for (size_t i = 0u; i < n; ++i) { out[i] = block[i]; } return; }
