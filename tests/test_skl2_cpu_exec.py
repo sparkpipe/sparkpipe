@@ -3045,10 +3045,46 @@ def _test_wave19_q16_prefill_and_delta_chunk_kernels():
 
 
 def _test_wave21_gqa_qtail_smem_and_grp_fp8_kernels():
+    import subprocess
     _, w21fns, _ = skl2_ast_c99.compile_and_load([
-        ("skl2/kernels/attention.skl2", ["sh_gqa_shard_tiled_192_128_d"]),
+        ("skl2/kernels/attention.skl2", ["sh_gqa_shard_tiled_192_128_d", "sh_gqa_shard_tiled_512_512_d"]),
         ("skl2/kernels/mma_gemm.skl2", ["std_gemm_grp_fp8_32x128"]),
     ])
+
+    # 0. Verify skl2_ast_c99 traps misaligned 16B SMEM sts128_addr (e.g. offset 0x34 after 13 u32s).
+    bad_align_py = (
+        "import ctypes, skl2_ast_c99, tempfile\n"
+        "from pathlib import Path\n"
+        "with tempfile.TemporaryDirectory() as td:\n"
+        "    p = Path(td) / 'bad.skl2'\n"
+        "    p.write_text('kernel[32, 32] k_bad16(global u32* out) { shared u32 a[6]; shared u32 b[7]; shared u32 c[32]; "
+        "if (tid_x() == 0) { sts32(a, 0, 1); sts32(b, 0, 2); sts128_addr(smem_base(c), pack_u32x4(1, 2, 3, 4)); stg32(out, lds32(a, 0) + lds32(b, 0) + lds32(c, 0)); } }\\n')\n"
+        "    _, fns, _ = skl2_ast_c99.compile_and_load([(str(p), ['k_bad16'])])\n"
+        "    buf = (ctypes.c_uint32 * 4)()\n"
+        "    fns['k_bad16'](1, 1, 1, 0, ctypes.addressof(buf))\n"
+    )
+    r_bad = subprocess.run([sys.executable, "-c", bad_align_py], cwd=str(ROOT / "tests"), capture_output=True, text=True)
+    assert r_bad.returncode != 0 and "SKL2 misaligned shared memory in sts128_addr: offset 0x34" in r_bad.stderr, (
+        f"expected misaligned sts128_addr trap at 0x34, got rc={r_bad.returncode}, stderr={r_bad.stderr!r}"
+    )
+
+    # 0b. sh_gqa_shard_tiled_512_512_d (Gemma-4 HD=512, VD=512, WARP_K_STEPS=16 > 8, V_GROUPS=2) 16B s_qtail alignment & Q-tail dot.
+    kv512 = ([0.0] * 96 + [0.25] * 416 + [3.0] * 512) * 2 + ([0.0] * 1024) * 30
+    p512_b, p512_p = make_bf16_buf(kv512)
+    pt512_b, pt512_p = make_u32_buf([0])
+    err512_b, err512_p = make_u32_buf([0])
+    seq512_b, seq512_p = make_u32_buf([0])
+    ctx512_b, ctx512_p = make_u32_buf([2])
+    blob512 = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", blob512, 0, p512_p, pt512_p, 1, 1, 1, 0, err512_p, 1, 0, 1)
+    q512_b, q512_p = make_bf16_buf(([0.0] * 96 + [0.125] * 416) * 2)
+    send512_b, send512_p = make_f32_buf([0.0] * 2048)
+    w21fns["sh_gqa_shard_tiled_512_512_d"](
+        2, 1, 1, 81920, ctypes.byref(blob512), q512_p, 2, 1, seq512_p, ctx512_p, 0, 0.25,
+        send512_p, 1040, 1, 0, 0, 0, 0, 0, 0, 32, 32 * 2048, 2048,
+    )
+    s512 = list(send512_b)
+    assert abs(s512[1025] - 2.0) < 2e-2 and abs(s512[0] / s512[1025] - 3.0) < 3e-2, (s512[0], s512[1024:1028])
 
     # 1. sh_gqa_shard_tiled_192_128_d (WARP_K_STEPS=12 > 8, 168 regs / 12 warps):
     #    zero dims 0..95 (in-register st_=0..5) and place distinct non-zero Q/K weights

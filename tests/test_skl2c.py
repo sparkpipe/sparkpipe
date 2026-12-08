@@ -9453,6 +9453,49 @@ kernel[32, 48] k_w20_ldgdepbar_stalls(global u32* src, global u32* dst, u32 a, u
     cyc_ld1_to_dep1 = sum((ins_ld[k][1] >> 41) & 0xF for k in range(ldbars[1], depbars[1]))
     assert cyc_ld1_to_dep1 >= 5, f"LDGDEPBAR -> DEPBAR.LE SB0 must preserve >=5-cycle SB0 propagation, got {cyc_ld1_to_dep1}"
 
+    # 2b. Wave 6F.1: .reuse must never cross GPR-collector clobbers (IMAD.WIDE 64-bit Rc, SHF.R Ra=RZ, HADD2) or scoreboard waits, and dynamic SMEM pads static smem_bytes to 16B.
+    w6f_src = """
+kernel[32, 48] k_w6f_reuse_hazards_and_dyn_smem(global u32* src, global u32* dst, u64 base, u32 a, u32 b) {
+    shared u32 s_odd[13];
+    reg u32 ln = lane_id();
+    reg u32 v = ldg32_persist(ptr_add(src, ln, 4));
+    reg u32 m0 = a & 0xFF;
+    reg u64 p = ptr_add(base, ln + m0, 4);
+    reg u32 m1 = (a ^ u64_lo(p)) + (b >> 3) + (a * 7);
+    if (ln == 0) { sts32(s_odd, 0, a); }
+    dyn_sts128(ln << 2, pack_u32x4(v + a, m1, u64_hi(p), b));
+    warpsync();
+    reg u32x4 q = dyn_lds128(ln << 2);
+    stg32(ptr_add(dst, ln, 4), q.x + q.y + lds32(s_odd, 0));
+}
+"""
+    with tempfile.TemporaryDirectory(prefix="skl2-w6f-") as td6:
+        td6p = pathlib.Path(td6)
+        cub6 = td6p / "w6f.cubin"
+        man6 = td6p / "w6f.manifest"
+        src6 = td6p / "w6f.skl2"
+        src6.write_text(w6f_src, encoding="utf-8")
+        r6 = run_skl2c(["--arch", "sm_121a", str(src6), "-o", str(cub6), "--manifest", str(man6)])
+        assert r6.returncode == 0, r6.stderr
+        m6_txt = man6.read_text(encoding="utf-8")
+        assert "smem 64" in m6_txt, f"expected 52B static SMEM + dyn_sts128/dyn_lds128 to round manifest smem to 64B: {m6_txt}"
+        ins6 = dict(cubin_code(cub6.read_bytes()))[".text.k_w6f_reuse_hazards_and_dyn_smem"]
+        for idx6, (lo6, hi6) in enumerate(ins6[:-1]):
+            rm6 = (hi6 >> 58) & 0x7
+            if rm6 == 0:
+                continue
+            j6 = idx6 + 1
+            while j6 < len(ins6) and (ins6[j6][0] & 0xFFF) in (0x802, 0xC02):
+                j6 += 1
+            assert j6 < len(ins6), f"dangling .reuse at {idx6}"
+            nlo6, nhi6 = ins6[j6]
+            assert (nlo6 & 0xFFFF) not in (0x7918, 0x7B82, 0x7919), f".reuse crossed non-collector op {hex(nlo6 & 0xFFFF)} at {idx6}->{j6}"
+            if rm6 & 0x4:
+                assert (nlo6 & 0xFFFF) not in (0x7825, 0x7225), f"slot-2 .reuse crossed IMAD.WIDE 64-bit Rc at {idx6}->{j6}"
+                assert (lo6 & 0xFFF) == 0x221 or (lo6 & 0xFFFF) == 0x7230 or (nhi6 & 0xFF) == (hi6 & 0xFF) != 0xFF, (
+                    f"slot-2 .reuse mismatched Rc at {idx6}->{j6}: {hex(hi6 & 0xFF)} vs {hex(nhi6 & 0xFF)}"
+                )
+
     # 3. Verify all 16 typed C11 launchers in skl2/train/spark_megatron_skl2_bridge.{h,c} against skl2c --manifest ABI.
     train_files = sorted((SKL2_DIR / "train").glob("train_*.skl2"))
     with tempfile.TemporaryDirectory(prefix="skl2-w20-tr-") as td:
