@@ -196,7 +196,7 @@ instantiate index_dense_expand_tpl<1> as g5n_pool_expand_256;
             if (has_row_pos != 0) { reg u32 rp = ldg32_persist(ptr_add(row_positions, row, 4)) + 1; if (rp < ctx) { ctx = rp; } }
             if (ctx <= dense_limit) { preexit(); return; } if ((ctx >> 2) < limit) { limit = ctx >> 2; } }
         reg u64 drow = ptr_add(src1_or_dst, row, dim_or_pools << 2); reg u64 srow = ptr_add(src0, mul_wide_u32(row, local_stride), 4);
-        for (reg u32 pool = tid; pool < limit; pool += BLOCK) { reg u32 owner = 0; reg u32 loc = pool; if (degree > 1) { u32_divmod(pool, degree, loc, owner); } stg32(ptr_add(drow, pool, 4), ldg32_persist(ptr_add(ptr_add(srow, owner, peer_stride_bytes), loc, 4))); } }
+        for (reg u32 pool = tid; pool < limit; pool += BLOCK) { reg u32 owner = 0; reg u32 loc = pool; if (degree > 1) { u32_divmod(pool, degree, loc, owner); } stg32(ptr_add(drow, pool, 4), ldg32_persist(ptr_add(ptr_add(srow, owner, peer_stride_bytes), loc, 4))); } if (tid == 0 && limit < dim_or_pools) { stg32(ptr_add(drow, limit, 4), 0xFF800000); } }
     preexit(); }
 instantiate index_pool_pack_tpl<0> as g5n_pool_permute_256;
 instantiate index_pool_pack_tpl<1> as g5n_index_pack_256;

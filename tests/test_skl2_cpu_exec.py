@@ -1433,6 +1433,13 @@ def _test_wave9_sentinel_bounds_64bit_strides_ink2_and_muse():
     finally:
         mm_p.close()
 
+    psrc_tail_b, psrc_tail_p = make_u32_buf([0x3F800000, 0x40000000, 0x40400000, 0x40800000])
+    pseq_tail_b, pseq_tail_p = make_u32_buf([0])
+    pctx_tail_b, pctx_tail_p = make_u32_buf([14])
+    pdst_tail_b, pdst_tail_p = make_u32_buf([0x4479C000] * 8)
+    w9fns["g5n_pool_permute_256"](1, 1, 1, 0, psrc_tail_p, pdst_tail_p, 8, 4, 0, 1, pseq_tail_p, pctx_tail_p, 0, 8, 1, 0)
+    assert list(pdst_tail_b)[:4] == [0x3F800000, 0x40000000, 0x40400000, 0xFF800000]
+
     sstr = (1 << 31) + 4
     off_sc = 2 * sstr * 4
     assert (2 * sstr) > (1 << 32)

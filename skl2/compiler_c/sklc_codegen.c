@@ -4224,9 +4224,9 @@ static int opt_defrag_units(KernelCompiler *kc, uint32_t step) {
         t += step; moved = 1; }
     if (moved) apply_gpr_remap(kc, remap);
     return moved; }
-typedef struct OpSnap { CodeOp **p, *o; size_t len; int opt_mode; uint8_t uni_next, uni_holes, uni_hole[32]; } OpSnap;
-static OpSnap snap_ops(const KernelCompiler *kc) { size_t n = kc->op_len > 0u ? kc->op_len : 1u; OpSnap s = { (CodeOp **)skl2_xmalloc(n * sizeof(CodeOp *)), (CodeOp *)skl2_xmalloc(n * sizeof(CodeOp)), kc->op_len, kc->opt_mode, kc->uni_next, kc->uni_holes, {0} }; memcpy(s.uni_hole, kc->uni_hole, sizeof(s.uni_hole)); for (size_t i = 0u; i < kc->op_len; ++i) { s.p[i] = kc->ops[i]; s.o[i] = *kc->ops[i]; } return s; }
-static void restore_ops(KernelCompiler *kc, const OpSnap *s) { kc->op_len = s->len; kc->opt_mode = s->opt_mode; kc->uni_next = s->uni_next; kc->uni_holes = s->uni_holes; memcpy(kc->uni_hole, s->uni_hole, sizeof(kc->uni_hole)); for (size_t i = 0u; i < s->len; ++i) { *s->p[i] = s->o[i]; kc->ops[i] = s->p[i]; } }
+typedef struct OpSnap { CodeOp **p, *o; size_t len; uint8_t uni_next, uni_holes, uni_hole[32]; } OpSnap;
+static OpSnap snap_ops(const KernelCompiler *kc) { size_t n = kc->op_len > 0u ? kc->op_len : 1u; OpSnap s = { (CodeOp **)skl2_xmalloc(n * sizeof(CodeOp *)), (CodeOp *)skl2_xmalloc(n * sizeof(CodeOp)), kc->op_len, kc->uni_next, kc->uni_holes, {0} }; memcpy(s.uni_hole, kc->uni_hole, sizeof(s.uni_hole)); for (size_t i = 0u; i < kc->op_len; ++i) { s.p[i] = kc->ops[i]; s.o[i] = *kc->ops[i]; } return s; }
+static void restore_ops(KernelCompiler *kc, const OpSnap *s) { kc->op_len = s->len; kc->uni_next = s->uni_next; kc->uni_holes = s->uni_holes; memcpy(kc->uni_hole, s->uni_hole, sizeof(kc->uni_hole)); for (size_t i = 0u; i < s->len; ++i) { *s->p[i] = s->o[i]; kc->ops[i] = s->p[i]; } }
 static void free_snap(OpSnap *s) { skl2_xfree(s->p); skl2_xfree(s->o); }
 static int ops_eq(const KernelCompiler *kc, const OpSnap *s) { if (kc->op_len != s->len) return 0; for (size_t i = 0u; i < s->len; ++i) { if (memcmp(kc->ops[i], &s->o[i], sizeof(CodeOp)) != 0) return 0; } return 1; }
 static uint32_t kc_used_regs(const KernelCompiler *kc, int *out_mr) { int mr = (int)max_used_gpr_lim(kc) - 1; if (out_mr != NULL) { *out_mr = mr; } uint32_t br = (uint32_t)(mr + 1) + 2u; return ((br > 16u ? br : 16u) + 1u) & ~1u; }
@@ -5183,7 +5183,7 @@ static void opt_dedup_phys(KernelCompiler *kc) {
     while (ins_p < kc->op_len && is_prol_uni_op(kc->ops[ins_p]->kind)) ins_p++;
     for (size_t i = ins_p; i < kc->op_len; ++i) body_uwr |= kc->ops[i]->uwrites;
     for (int pass = 0; kc->opt_mode >= 1 && pass < 5; ++pass) {
-    CfgLive cl; cfg_build_liveness(kc, &cl); int pany = 0;
+    int sm = kc->opt_mode; if (sm > 1) kc->opt_mode = 1; CfgLive cl; cfg_build_liveness(kc, &cl); kc->opt_mode = sm; int pany = 0;
     uint64_t (*dom)[4] = NULL; int16_t *idom = NULL; uint16_t *depth = NULL; RegSet *bwr = NULL; CodeOp *(*pd_out)[256] = NULL;
     if (cl.nb > 1u && cl.nb <= 256u) {
         dom = (uint64_t (*)[4])skl2_xcalloc(256u, sizeof(*dom)); idom = (int16_t *)skl2_xmalloc(cl.nb * sizeof(*idom));
@@ -5287,7 +5287,7 @@ static void opt_hoist_phys_slack(KernelCompiler *kc) {
         if (kc->ops[i]->kind == OP_LABEL) skl2_map_set(&lbl_pos, kc->ops[i]->label, (void *)(uintptr_t)(i + 1u));
         else if (kc->ops[i]->kind == OP_BRA && kc->ops[i]->target_label != NULL) { size_t lp = (size_t)(uintptr_t)skl2_map_get(&lbl_pos, kc->ops[i]->target_label); if (lp > 0u && lp - 1u < i) for (size_t k = lp - 1u; k <= i; ++k) in_loop[k] = 1u; } }
     CodeOp *cms[128]; size_t cm_n = opt_unify_ro_mov_u(kc, ins_pos, body_uwr, in_loop, &used_r, done1, done2, cms);
-    CfgLive cl; cfg_build_liveness(kc, &cl); size_t nbz = cl.nb > 0u ? cl.nb : 1u;
+    int sm = kc->opt_mode; if (sm > 1) kc->opt_mode = 1; CfgLive cl; cfg_build_liveness(kc, &cl); kc->opt_mode = sm; size_t nbz = cl.nb > 0u ? cl.nb : 1u;
     RegSet *b_touch = (RegSet *)skl2_xcalloc(nbz, sizeof(RegSet)), *avail = (RegSet *)skl2_xcalloc(nbz, sizeof(RegSet)), claimed = {{0}};
     for (size_t c = 0u; c < cm_n; ++c) rset_add(&claimed, cms[c]->a);
     for (size_t b = 0u; b < cl.nb; ++b) for (size_t i = cl.bb_s[b]; i < cl.bb_e[b]; ++i) { const CodeOp *op = kc->ops[i]; if (!(op->kind == OP_MOV_R && op->a == op->b && op->pred == ISA_PT)) { rset_or(&b_touch[b], &op->reads); rset_or(&b_touch[b], &op->writes); rset_or(&b_touch[b], &op->mem_addr_reads); } }
