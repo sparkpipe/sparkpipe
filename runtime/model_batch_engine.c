@@ -2467,7 +2467,7 @@ static uint32_t SparkModelBatchPlanModelDraft(SparkModelBatchEngine *engine,
 		const uint32_t context = position + 1u > plan->context ? position + 1u : plan->context;
 		const uint32_t batch_lanes = plan->lanes > 1u && plan->draftable_lanes > 1u ? plan->draftable_lanes : 0u;
 		const float token_ns = SparkModelBatchBaselineStepCost(engine,plan->lanes,context);
-		float best_rate = 0.0f, best_gain = 0.0f, drafted = 0.0f, reach = 1.0f, batch_wait;
+		float best_rate = 0.0f, best_score = 0.0f, best_gain = 0.0f, drafted = 0.0f, reach = 1.0f, batch_wait;
 		wait_ns = engine->model_draft_rounds != 0u ? (float)engine->model_draft_wait_us * 1000.0f / (float)engine->model_draft_rounds : 0.0f;
 		batch_wait = plan->wave_wait_ns > 0.0f ? plan->wave_wait_ns : (float)batch_lanes * wait_ns;
 		for (index=1u; index<=depth; index++) {
@@ -2491,8 +2491,8 @@ static uint32_t SparkModelBatchPlanModelDraft(SparkModelBatchEngine *engine,
 				cost = SparkModelBatchPlanFrameCost(engine,plan,index + 1u,context,token_ns,plan->base_wait_ns + wait_ns);
 				rate = cost > 0.0f ? (plan->base_tokens + 1.0f + drafted) / cost : 0.0f;
 			}
-			if ( rate > best_rate ) {
-				best_rate = rate; best_gain = drafted; drafts = index; expected = 1.0f + drafted; all_accepted = reach;
+			if ( SparkSpeculationFrameScore(rate,cost,token_ns,plan->lanes) > best_score ) {
+				best_score = SparkSpeculationFrameScore(rate,cost,token_ns,plan->lanes); best_rate = rate; best_gain = drafted; drafts = index; expected = 1.0f + drafted; all_accepted = reach;
 			}
 		}
 		if ( best_gain < SPARK_MODEL_BATCH_MODEL_DRAFT_MIN_GAIN ) drafts = 0u;
@@ -2639,7 +2639,7 @@ static uint32_t SparkModelBatchPlanBranches(SparkModelBatchEngine *engine,
 	}
 	token_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,context);
 	if ( node_budget > SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS - 1u ) node_budget = SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS - 1u;
-	if ( token_ns >= 50000000.0f && node_budget > SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 1u ) node_budget = SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 1u;
+	if ( token_ns >= 15000000.0f && node_budget > SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 1u ) node_budget = SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 1u;
 	if ( engine->tree_capable == 0u || plan->lanes != 1u || request->sampling.logprobs != 0u || block_remaining < 3u || node_budget <= trunk ) return 0u;
 	branch_cap = block_remaining - 2u < depth_cap ? block_remaining - 2u : depth_cap;
 	wait_ns = model_rows != 0u && engine->model_draft_rounds != 0u ? (float)engine->model_draft_wait_us * 1000.0f / (float)engine->model_draft_rounds : 0.0f;

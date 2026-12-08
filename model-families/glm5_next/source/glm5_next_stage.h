@@ -278,7 +278,7 @@ static inline int32_t Glm5NextKda(const Glm5NextLayerBuffers *b, uint32_t rows, 
 	if ( !b->kda_state_pool || b->kda_state_slot_bytes != rqk * G5N_KDA_VALUE * 4u || !w->kda_qkv_beta || !w->kda_decay_gate_down || !w->kda_decay_up || !w->kda_gate_up || !w->kda_q_conv || !w->kda_k_conv || !w->kda_v_conv || !w->kda_decay_bias || !w->kda_head_log_scale || !w->kda_out_norm || !w->kda_out )
 		SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	if ( !b->prenormed && NormSkl2_bf16_rmsnorm_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, stream, b->hc_collapsed_bf16, w->attn_norm, b->normed_bf16, G5N_HIDDEN, G5N_HIDDEN, (float)G5N_EPS) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-	const uint32_t skinny = !b->prefill_wave && (rows <= 8u || b->row_invariant) ? 1u : 0u;
+	const uint32_t skinny = !b->prefill_wave && (rows <= 16u || b->row_invariant) ? 1u : 0u;
 	const uint32_t fused_p = !skinny && heads == 4u && (b->prefill_wave || (!b->row_invariant && rows >= 32u)) && b->fused_qkvb_bf16 && LmIsAligned16(b->normed_bf16) && LmIsAligned16(w->kda_qkv_beta) && LmIsAligned16(w->kda_decay_gate_down) ? 1u : 0u;
 	uint16_t *pq = b->fused_qkvb_bf16, *pk = pq + (uint64_t)rows * rqk, *pv = pq + (uint64_t)rows * 2u * rqk;
 	if ( skinny )
@@ -634,17 +634,17 @@ static inline int32_t Glm5NextMoeExpertsC(uint32_t codec, const Glm5NextLayerBuf
 			if ( e1 != SPARK_GPU_SUCCESS || e2 != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			return LM_LAUNCH_OK;
 		}
-		if ( !b->prefill_wave && rows >= 2u && rows <= 4u && fa )
+		if ( !b->prefill_wave && rows >= 2u && rows <= (fp8 ? 8u : 4u) && fa )
 		{
 			const SparkGpuError e1 = fp8 ? Glm5NextSkl2_g5n_moe_exact_w1_act_fp8(b->expert_intermediate / 4u, G5N_EXPERTS, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->normed_bf16, b->group_row_offset, b->route_source_token, b->intermediate_bf16)
 				: Glm5NextSkl2_g5n_moe_exact_w1_act_bf16(b->expert_intermediate / 4u, G5N_EXPERTS, 1u, 0u, 1u, stream, b->expert_w1_weight, b->expert_w1_scale, b->normed_bf16, b->group_row_offset, b->route_source_token, b->intermediate_bf16);
-			const SparkGpuError e2 = Glm5NextSkl2_g5n_shared_w1_act_tile_r4(b->shared_intermediate / 2u, 1u, 1u, 0u, 1u, stream, b->w->shared_gate_up, b->normed_bf16, b->gate_up_bf16, rows);
+			const SparkGpuError e2 = rows <= 4u ? Glm5NextSkl2_g5n_shared_w1_act_tile_r4(b->shared_intermediate / 2u, 1u, 1u, 0u, 1u, stream, b->w->shared_gate_up, b->normed_bf16, b->gate_up_bf16, rows) : Glm5NextSkl2_g5n_shared_w1_act_tile_r8(b->shared_intermediate / 2u, 1u, 1u, 0u, 1u, stream, b->w->shared_gate_up, b->normed_bf16, b->gate_up_bf16, rows);
 			const SparkGpuError e3 = fp8 ? Glm5NextSkl2_g5n_moe_small_w2_finalize_fp8(G5N_HIDDEN / 32u, rows, 1u, 0u, 1u, stream, b->expert_w2_weight, b->expert_w2_scale, b->w->shared_down, b->intermediate_bf16, b->gate_up_bf16, b->route_expert, b->route_packed_row, b->route_weight, b->attention_out_bf16)
 				: Glm5NextSkl2_g5n_moe_small_w2_finalize_bf16(G5N_HIDDEN / 16u, rows, 1u, 0u, 1u, stream, b->expert_w2_weight, b->expert_w2_scale, b->w->shared_down, b->intermediate_bf16, b->gate_up_bf16, b->route_expert, b->route_packed_row, b->route_weight, b->attention_out_bf16);
 			if ( e1 != SPARK_GPU_SUCCESS || e2 != SPARK_GPU_SUCCESS || e3 != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
 			return LM_LAUNCH_OK;
 		}
-		if ( (rows > 4u || b->prefill_wave) && fa && LmIsAligned16(b->intermediate_bf16) && LmIsAligned16(b->expert_out_bf16) )
+		if ( (rows > (fp8 ? 8u : 4u) || b->prefill_wave) && fa && LmIsAligned16(b->intermediate_bf16) && LmIsAligned16(b->expert_out_bf16) )
 		{
 			const uint32_t mean = (packed + G5N_EXPERTS - 1u) / G5N_EXPERTS;
 			if ( Glm5NextStreamExpertsC(fmt, b, rows, G5N_STREAM_EXPERT_ROWS) )
