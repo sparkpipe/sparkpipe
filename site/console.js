@@ -27,8 +27,14 @@
       thermalSub: (s, b) => `평균 ${s.temp_avg_c.toFixed(1)}°C · 스로틀 ${s.throttled_gpus} · ${s.power_kw.toFixed(1)}/${b} kW`,
       mcp: 'MCP 서빙 모델',
       mcpSub: (n) => `상시 ${n}개 모델 · 플릿별 + 통합 라우터`,
-      ceph: 'Ceph 웜 스토리지',
-      cephSub: (s, c) => c ? `${c.used_tb.toFixed(1)}/${c.total_tb.toFixed(1)} TB (${c.used_pct.toFixed(0)}%) · OSD ${s.ceph_osds_up}/${s.ceph_osds_total}` : `OSD ${s.ceph_osds_up}/${s.ceph_osds_total} UP · 20G USB ${s.ceph_usb20g_ok}/${s.ceph_osds_total}`,
+      ceph: '스토리지 & SSD SMART',
+      cephSub: (s, c) => {
+        const err = (s.ssd_errors_total || 0) + (s.ext_ssd_errors_total || 0);
+        const tbw = ((s.ssd_tbw_total || 0) + (s.ext_ssd_tbw_total || 0)).toFixed(0);
+        return c
+          ? `${c.used_tb.toFixed(1)}/${c.total_tb.toFixed(1)} TB (${c.used_pct.toFixed(0)}%) · 20G ${s.ceph_usb20g_ok}/${s.ceph_osds_total} · SSD 오류 ${err} · ${tbw} TBW`
+          : `OSD ${s.ceph_osds_up}/${s.ceph_osds_total} · 20G ${s.ceph_usb20g_ok}/${s.ceph_osds_total} · SSD 오류 ${err}`;
+      },
     },
     sev: { urgent: '긴급', hill_climb: '고도화', infra: '인프라', watchlist: '관찰 중' },
     status: { healthy: '정상', degraded: '저하', down: '중단', broken: '고장', planned: '예정', empty: '비어 있음', connected: '연결됨', unconnected: '미연결', up: 'UP', unused: '미사용' },
@@ -58,22 +64,27 @@
     charts: { temp: 'GPU 온도 (°C)', gpuPower: 'GPU 사용률 (%) / 전력 (W)', cpu: 'CPU 사용률 (%)', bw: '네트워크 대역폭 (RX / TX)', swBw: '스위치 대역폭 (RX / TX)', swTemp: '스위치 ASIC / 최고 온도 (°C)' },
     sensorsTitle: '실시간 NX-OS 온도 센서 (show environment temperature)',
     sensorsSub: '흡기 허용 범위 0–40°C · Minor 알람 / Major 셧다운 임계치',
-    metrics: { health: '색상: 상태', temp: '색상: 온도 °C', disk: '색상: 디스크 여유', cpu: '색상: CPU %', fabric: '색상: 100G 링크' },
+    swSsdTitle: '스위치 내부 Bootflash SSD SMART 상태',
+    swSsdSub: '5년+(43,800h) 노후 드라이브 또는 마모 ≥ 25% 시 주의 표시 · 시리얼 비공개',
+    metrics: { health: '색상: 상태', temp: '색상: 온도 °C', disk: '색상: 디스크 여유', ssd: '색상: SSD SMART', cpu: '색상: CPU %', fabric: '색상: 100G 링크' },
     searchPh: '노드, 스위치, 플릿, 좌표 검색…',
     legend: {
       health: [['var(--ok)', '정상'], ['var(--warn)', '저하'], ['var(--crit)', '중단'], ['var(--info)', '33번째 헬퍼'], ['var(--plan)', '비어 있음']],
       temp: [['var(--info)', '< 36°C'], ['var(--ok)', '36–44°C'], ['var(--warn)', '45–59°C'], ['var(--crit)', '≥ 60°C']],
       disk: [['var(--ok)', '여유 ≥ 30%'], ['var(--warn)', '여유 15–29%'], ['var(--crit)', '여유 < 15%']],
+      ssd: [['var(--ok)', '오류 0 · 정상'], ['var(--warn)', '수명 ≥ 20% / USB 480M / 오류로그'], ['var(--crit)', '미디어 오류 / 경고 / 예비 < 20%']],
       cpu: [['var(--info)', '< 20%'], ['var(--ok)', '20–69%'], ['var(--warn)', '70–89%'], ['var(--crit)', '≥ 90%']],
       fabric: [['var(--ok)', '100G UP'], ['var(--info)', '10G'], ['var(--warn)', '저하'], ['var(--crit)', '다운']],
     },
-    stats: { temp: '온도', power: '전력', clock: '클럭', gpu: 'GPU 사용률', cpu: 'CPU', avgCpu: '평균 CPU', disk: '디스크 여유', minDisk: '최소 디스크 여유', bw: '대역폭 (RX/TX)', totalBw: '총 대역폭', fabric: '패브릭', ceph: 'Ceph OSD', role: '역할 / 모델' },
+    stats: { temp: '온도', power: '전력', clock: '클럭', gpu: 'GPU 사용률', cpu: 'CPU', avgCpu: '평균 CPU', disk: '디스크 여유', minDisk: '최소 디스크 여유', ssd: 'SSD 수명 / TBW', bw: '대역폭 (RX/TX)', totalBw: '총 대역폭', fabric: '패브릭', ceph: 'Ceph OSD', role: '역할 / 모델' },
+    ssdPanelTitle: '실시간 SSD SMART 수명 / 쓰기량 / 오류 통계',
+    ssdPanelSub: '내장 NVMe 및 외장 Ceph USB-NVMe (5분 주기 SMART 수집 · 시리얼 비공개)',
     cephTitle: 'Ceph ds4warm 스토리지',
     cephAvail: (c) => `여유 ${c.avail_tb.toFixed(2)} TB / 전체 ${c.total_tb.toFixed(2)} TB (${c.used_pct.toFixed(1)}% 사용 · ${c.osds_up}/${c.osds_total} OSD · 20G ${c.usb20g_ok}/${c.osds_total})`,
     cols: {
       slot: '플릿.번호', id: '노드', status: '상태', role: '역할 / 모델',
       temp_c: '온도', gpu_util_pct: 'GPU', power_w: '전력', clock_mhz: '클럭', cpu_pct: 'CPU',
-      disk_free_gb: '디스크 여유', bw_total: '대역폭 (RX/TX)', link_100g: '패브릭', ceph_osd: 'Ceph OSD', note: '비고',
+      disk_free_gb: '디스크 여유', ssd_tbw: 'SSD 수명/TBW', ssd_media_errors: 'SSD 오류', bw_total: '대역폭 (RX/TX)', link_100g: '패브릭', ceph_osd: 'Ceph OSD (USB / 수명)', note: '비고',
     },
     sidePools: { m5ue: 'M5 Ultra 풀', workstations: '워크스테이션 & 헬퍼', 'sparks-dev': 'Fleet 0 (개발/검증)' },
     served: (n) => `${n.toLocaleString()} req`,
@@ -98,8 +109,14 @@
       thermalSub: (s, b) => `Avg ${s.temp_avg_c.toFixed(1)}°C · ${s.throttled_gpus} throttled · ${s.power_kw.toFixed(1)}/${b} kW`,
       mcp: 'MCP Served Models',
       mcpSub: (n) => `${n} resident models · pinned fleets + unified all`,
-      ceph: 'Ceph Warm Storage',
-      cephSub: (s, c) => c ? `${c.used_tb.toFixed(1)}/${c.total_tb.toFixed(1)} TB (${c.used_pct.toFixed(0)}%) · ${s.ceph_osds_up}/${s.ceph_osds_total} OSDs` : `${s.ceph_osds_up}/${s.ceph_osds_total} OSDs UP · ${s.ceph_usb20g_ok}/${s.ceph_osds_total} @ 20G`,
+      ceph: 'Storage & SSD SMART',
+      cephSub: (s, c) => {
+        const err = (s.ssd_errors_total || 0) + (s.ext_ssd_errors_total || 0);
+        const tbw = ((s.ssd_tbw_total || 0) + (s.ext_ssd_tbw_total || 0)).toFixed(0);
+        return c
+          ? `${c.used_tb.toFixed(1)}/${c.total_tb.toFixed(1)} TB (${c.used_pct.toFixed(0)}%) · 20G ${s.ceph_usb20g_ok}/${s.ceph_osds_total} · ${err} SSD err · ${tbw} TBW`
+          : `${s.ceph_osds_up}/${s.ceph_osds_total} OSDs · 20G ${s.ceph_usb20g_ok}/${s.ceph_osds_total} · ${err} SSD err`;
+      },
     },
     sev: { urgent: 'URGENT', hill_climb: 'HILL-CLIMB', infra: 'INFRA', watchlist: 'WATCHLIST' },
     status: { healthy: 'HEALTHY', degraded: 'DEGRADED', down: 'DOWN', broken: 'BROKEN', planned: 'PLANNED', empty: 'EMPTY', connected: 'CONNECTED', unconnected: 'UNCONNECTED', up: 'UP', unused: 'UNUSED' },
@@ -129,22 +146,27 @@
     charts: { temp: 'GPU Temp (°C)', gpuPower: 'GPU Util (%) & Power (W)', cpu: 'CPU Usage (%)', bw: 'Network Bandwidth (RX / TX)', swBw: 'Switch Bandwidth (RX / TX)', swTemp: 'Switch ASIC / Max Temp (°C)' },
     sensorsTitle: 'Live NX-OS Thermal Sensors (show environment temperature)',
     sensorsSub: 'Intake spec 0–40°C · NX-OS Minor alarm / Major shutdown thresholds',
-    metrics: { health: 'Color: Health', temp: 'Color: Temp °C', disk: 'Color: Disk Free', cpu: 'Color: CPU %', fabric: 'Color: 100G Link' },
+    swSsdTitle: 'Switch Internal Bootflash SSD (SMART)',
+    swSsdSub: 'Watchlist highlights ≥ 5 yr (43,800h) power-on age or ≥ 25% wear · no serials',
+    metrics: { health: 'Color: Health', temp: 'Color: Temp °C', disk: 'Color: Disk Free', ssd: 'Color: SSD SMART', cpu: 'Color: CPU %', fabric: 'Color: 100G Link' },
     searchPh: 'Jump to node, switch, fleet, coord…',
     legend: {
       health: [['var(--ok)', 'Healthy'], ['var(--warn)', 'Degraded'], ['var(--crit)', 'Down'], ['var(--info)', '33rd Helper'], ['var(--plan)', 'Empty']],
       temp: [['var(--info)', '< 36°C'], ['var(--ok)', '36–44°C'], ['var(--warn)', '45–59°C'], ['var(--crit)', '≥ 60°C']],
       disk: [['var(--ok)', '≥ 30% free'], ['var(--warn)', '15–29% free'], ['var(--crit)', '< 15% free']],
+      ssd: [['var(--ok)', '0 err · Healthy'], ['var(--warn)', 'Wear ≥ 20% / USB 480M / Err Log'], ['var(--crit)', 'Media Err / Crit Warn / Spare Low']],
       cpu: [['var(--info)', '< 20%'], ['var(--ok)', '20–69%'], ['var(--warn)', '70–89%'], ['var(--crit)', '≥ 90%']],
       fabric: [['var(--ok)', '100G UP'], ['var(--info)', '10G'], ['var(--warn)', 'Degraded'], ['var(--crit)', 'Down']],
     },
-    stats: { temp: 'Temp', power: 'Power', clock: 'Clock', gpu: 'GPU Util', cpu: 'CPU', avgCpu: 'Avg CPU', disk: 'Disk Free', minDisk: 'Min Disk Free', bw: 'Bandwidth (RX/TX)', totalBw: 'Bandwidth', fabric: 'Fabric', ceph: 'Ceph OSD', role: 'Role / Model' },
+    stats: { temp: 'Temp', power: 'Power', clock: 'Clock', gpu: 'GPU Util', cpu: 'CPU', avgCpu: 'Avg CPU', disk: 'Disk Free', minDisk: 'Min Disk Free', ssd: 'SSD Wear / TBW', bw: 'Bandwidth (RX/TX)', totalBw: 'Bandwidth', fabric: 'Fabric', ceph: 'Ceph OSD', role: 'Role / Model' },
+    ssdPanelTitle: 'Live SSD SMART Health, Wear & Error Stats',
+    ssdPanelSub: 'Internal NVMe + External Ceph USB-NVMe (5-min SMART cache · no serials)',
     cephTitle: 'Ceph ds4warm Storage',
     cephAvail: (c) => `${c.avail_tb.toFixed(2)} TB free / ${c.total_tb.toFixed(2)} TB total (${c.used_pct.toFixed(1)}% used · ${c.osds_up}/${c.osds_total} OSDs · ${c.usb20g_ok}/${c.osds_total} @ 20G)`,
     cols: {
       slot: 'Fleet.n', id: 'Node', status: 'Status', role: 'Role / Model',
       temp_c: 'Temp', gpu_util_pct: 'GPU', power_w: 'Power', clock_mhz: 'Clock', cpu_pct: 'CPU',
-      disk_free_gb: 'Disk Free', bw_total: 'Bandwidth (RX/TX)', link_100g: 'Fabric', ceph_osd: 'Ceph OSD', note: 'Notes',
+      disk_free_gb: 'Disk Free', ssd_tbw: 'SSD Wear/TBW', ssd_media_errors: 'SSD Err', bw_total: 'Bandwidth (RX/TX)', link_100g: 'Fabric', ceph_osd: 'Ceph OSD (USB / Wear)', note: 'Notes',
     },
     sidePools: { m5ue: 'M5 Ultra Pool', workstations: 'Workstations & Helpers', 'sparks-dev': 'Fleet 0 (Dev / Qual)' },
     served: (n) => `${n.toLocaleString()} req`,
@@ -238,6 +260,18 @@
       if (node.disk_used_pct === null || node.disk_used_pct === undefined) return node.status === 'down' ? 'down' : '';
       const freePct = 100 - node.disk_used_pct;
       return freePct < 15 ? 't-hot' : freePct < 30 ? 't-warm' : 't-norm';
+    }
+    if (metric === 'ssd') {
+      const ext = node.ext_ssd;
+      const crit = (node.ssd_media_errors || 0) > 0 || (node.ssd_crit_warn || 0) > 0
+        || (node.ssd_spare_pct != null && node.ssd_spare_pct <= 20) || (node.ssd_wear_pct != null && node.ssd_wear_pct >= 80)
+        || (ext && ((ext.media_errors || 0) > 0 || (ext.crit_warn || 0) > 0 || (ext.spare_pct != null && ext.spare_pct <= 20) || (ext.wear_pct != null && ext.wear_pct >= 80)));
+      if (crit) return 't-hot';
+      const warn = (node.ssd_err_log || 0) > 0 || (node.ssd_wear_pct != null && node.ssd_wear_pct >= 20) || (node.ssd_temp_c != null && node.ssd_temp_c >= 65)
+        || (ext && ((ext.err_log || 0) > 0 || (ext.wear_pct != null && ext.wear_pct >= 20) || (ext.temp_c != null && ext.temp_c >= 65) || (ext.usb_speed_mbps != null && ext.usb_speed_mbps < 10000)));
+      if (warn) return 't-warm';
+      if (node.ssd_wear_pct == null && !ext) return node.status === 'down' ? 'down' : '';
+      return 't-norm';
     }
     if (metric === 'cpu') {
       if (node.cpu_pct === null || node.cpu_pct === undefined) return node.status === 'down' ? 'down' : '';
@@ -637,7 +671,9 @@
     const gpuPct = s.gpus_total ? (100 * s.gpus_active) / s.gpus_total : 0;
     const fabricPct = s.roce_100g_total ? (100 * s.roce_100g_healthy) / s.roce_100g_total : 100;
     const cephPct = ceph ? ceph.used_pct : (s.ceph_osds_total ? (100 * s.ceph_osds_up) / s.ceph_osds_total : 100);
-    const cephBarCls = ceph ? (ceph.used_pct >= 85 ? 'crit' : ceph.used_pct >= 75 ? 'warn' : 'info') : '';
+    const totalSsdErr = (s.ssd_errors_total || 0) + (s.ext_ssd_errors_total || 0);
+    const usbDegraded = s.ceph_osds_total && s.ceph_usb20g_ok != null && s.ceph_usb20g_ok < s.ceph_osds_total;
+    const cephBarCls = totalSsdErr > 0 || (ceph && ceph.used_pct >= 85) ? 'crit' : (usbDegraded || (ceph && ceph.used_pct >= 75) ? 'warn' : 'info');
 
     wrap.append(
       makeKpi(T.kpis.compute, `${s.gpus_active}/${s.gpus_total}`, T.kpis.computeSub(s), gpuPct, gpuPct < 90 ? 'warn' : ''),
@@ -1225,12 +1261,12 @@
     );
     view.append(charts);
 
-    // Storage Card (Local NVMe + Ceph OSD if present)
+    // Storage Card (Local NVMe + SMART Health + External Ceph USB-NVMe if present)
     if (node.disk_free_gb !== null && node.disk_free_gb !== undefined) {
       const dc = el('div', undefined, 'dc-disk-card');
       const dh = el('div', undefined, 'dc-ceph-top');
       const usedPct = node.disk_used_pct ?? 0;
-      dh.append(el('span', `Local Storage · ${fmtDisk(node.disk_free_gb)} free / ${fmtDisk(node.disk_total_gb)} total`), el('span', `${usedPct.toFixed(1)}% used`, `dc-badge ${usedPct >= 85 ? 'down' : usedPct >= 70 ? 'degraded' : 'healthy'}`));
+      dh.append(el('span', `Local Filesystem · ${fmtDisk(node.disk_free_gb)} free / ${fmtDisk(node.disk_total_gb)} total`), el('span', `${usedPct.toFixed(1)}% used`, `dc-badge ${usedPct >= 85 ? 'down' : usedPct >= 70 ? 'degraded' : 'healthy'}`));
       const bar = el('div', undefined, 'dc-ceph-bar');
       const fill = el('i', '', usedPct >= 85 ? 'crit' : usedPct >= 70 ? 'warn' : '');
       fill.style.width = `${Math.min(100, usedPct)}%`;
@@ -1238,6 +1274,72 @@
       dc.append(dh, bar);
       if (node.ceph_osd && fl.ceph) dc.append(makeCephBox(fl.ceph));
       view.append(dc);
+    }
+
+    const buildSsdCard = (title, model, d, extraBadge = null) => {
+      const hasCrit = (d.media_errors || 0) > 0 || (d.crit_warn || 0) > 0 || (d.spare_pct != null && d.spare_pct <= 20) || (d.wear_pct != null && d.wear_pct >= 80);
+      const hasWarn = (d.err_log || 0) > 0 || (d.wear_pct != null && d.wear_pct >= 20) || (d.temp_c != null && d.temp_c >= 65) || (d.usb_speed_mbps != null && d.usb_speed_mbps < 10000);
+      const sev = hasCrit ? 'crit' : hasWarn ? 'warn' : '';
+      const card = el('div', undefined, 'dc-ssd-card' + (sev ? ` ${sev}` : ''));
+      const head = el('div', undefined, 'dc-ssd-head');
+      const leftT = el('div', undefined, 'dc-ssd-title');
+      leftT.append(el('span', title));
+      if (model) leftT.append(el('span', model, 'dc-chip'));
+      const badges = el('div', undefined, 'dc-tabs');
+      if (extraBadge) badges.append(extraBadge);
+      const errCnt = (d.media_errors || 0) + (d.crit_warn || 0);
+      badges.append(el('span', errCnt === 0 ? '0 MEDIA ERR · OK' : `${errCnt} ERR / WARN`, `dc-badge ${hasCrit ? 'down' : hasWarn ? 'degraded' : 'healthy'}`));
+      head.append(leftT, badges);
+
+      const wear = d.wear_pct ?? 0;
+      const wbar = el('div', undefined, 'dc-ceph-bar');
+      const wfill = el('i', '', wear >= 80 ? 'crit' : wear >= 20 ? 'warn' : '');
+      wfill.style.width = `${Math.max(2, Math.min(100, wear))}%`;
+      wbar.append(wfill);
+
+      const grid = el('div', undefined, 'dc-ssd-metrics');
+      const items = [
+        ['Wear Used', d.wear_pct != null ? `${d.wear_pct}%` : '—', wear >= 80 ? 'crit' : wear >= 20 ? 'warn' : 'ok'],
+        ['TBW (Written)', d.tbw != null ? `${d.tbw.toFixed(2)} TB` : '—', ''],
+        ['TBR (Read)', d.tbr != null ? `${d.tbr.toFixed(2)} TB` : '—', ''],
+        ['SSD Temp', d.temp_c != null ? `${d.temp_c}°C` : '—', d.temp_c >= 70 ? 'crit' : d.temp_c >= 60 ? 'warn' : ''],
+        ['Media Errors', d.media_errors != null ? String(d.media_errors) : '—', (d.media_errors || 0) > 0 ? 'crit' : 'ok'],
+        ['Error Log', d.err_log != null ? String(d.err_log) : '—', (d.err_log || 0) > 0 ? 'warn' : 'ok'],
+        ['Crit Warning', d.crit_warn != null ? `0x${d.crit_warn.toString(16)}` : '—', (d.crit_warn || 0) > 0 ? 'crit' : 'ok'],
+        ['Avail Spare', d.spare_pct != null ? `${d.spare_pct}%` : '—', d.spare_pct != null && d.spare_pct <= 20 ? 'crit' : 'ok'],
+        ['Unsafe Shdn', d.unsafe_shutdowns != null ? String(d.unsafe_shutdowns) : '—', ''],
+        ['Power-On', d.power_on_hrs != null ? `${d.power_on_hrs} h` : '—', ''],
+      ];
+      items.forEach(([k, v, cls]) => {
+        const kv = el('div', undefined, 'dc-ssd-kv');
+        kv.append(el('span', k, 'k'), el('span', v, 'v' + (cls ? ` ${cls}` : '')));
+        grid.append(kv);
+      });
+      card.append(head, wbar, grid);
+      return card;
+    };
+
+    if (node.ssd_wear_pct != null || node.ssd_tbw != null || node.ext_ssd) {
+      const ssdSec = el('section', undefined, 'dc-sensors-card');
+      const ssdHead = el('div', undefined, 'dc-sensors-head');
+      ssdHead.append(el('div', T.ssdPanelTitle, 'dc-spine-title'), el('div', T.ssdPanelSub, 'dc-l2-sub'));
+      const ssdGrid = el('div', undefined, 'dc-ssd-grid');
+      if (node.ssd_wear_pct != null || node.ssd_tbw != null) {
+        ssdGrid.append(buildSsdCard('Internal NVMe (nvme0n1)', node.ssd_model, {
+          wear_pct: node.ssd_wear_pct, tbw: node.ssd_tbw, tbr: node.ssd_tbr, temp_c: node.ssd_temp_c,
+          spare_pct: node.ssd_spare_pct, media_errors: node.ssd_media_errors, err_log: node.ssd_err_log,
+          crit_warn: node.ssd_crit_warn, unsafe_shutdowns: node.ssd_unsafe_shutdowns, power_on_hrs: node.ssd_power_on_hrs,
+        }));
+      }
+      if (node.ext_ssd) {
+        const usbSpd = node.ext_ssd.usb_speed_mbps;
+        const usbBadge = usbSpd != null
+          ? el('span', usbSpd >= 10000 ? `USB ${(usbSpd / 1000).toFixed(0)}G` : `USB ${usbSpd}M (SLOW)`, `dc-badge ${usbSpd >= 10000 ? 'healthy' : 'degraded'}`)
+          : null;
+        ssdGrid.append(buildSsdCard(`Ceph ${node.ceph_osd || 'OSD'} (USB-NVMe)`, node.ext_ssd.model, node.ext_ssd, usbBadge));
+      }
+      ssdSec.append(ssdHead, ssdGrid);
+      view.append(ssdSec);
     }
 
     return view;
@@ -1293,6 +1395,10 @@
     hdr.append(top);
 
     const st = fleetStats(fl);
+    const flTbw = allNodes.reduce((a, n) => a + (n.ssd_tbw || 0), 0);
+    const flWearMax = allNodes.reduce((m, n) => (n.ssd_wear_pct != null && n.ssd_wear_pct > m ? n.ssd_wear_pct : m), -1);
+    const flSsdErr = allNodes.reduce((a, n) => a + (n.ssd_media_errors || 0) + (n.ssd_crit_warn || 0) + ((n.ext_ssd && ((n.ext_ssd.media_errors || 0) + (n.ext_ssd.crit_warn || 0))) || 0), 0);
+    const ssdStatTxt = flWearMax >= 0 ? `max ${flWearMax}% · ${flTbw.toFixed(1)} TBW · ${flSsdErr} err` : '—';
     const kpis = el('div', undefined, 'dc-l3-kpis');
     [
       [T.stats.temp, fl.temp_min_c !== null ? `${fl.temp_min_c}–${fl.temp_max_c}°C` : '—'],
@@ -1300,6 +1406,7 @@
       [T.stats.fabric, fl.roce_total ? `${fl.roce_healthy}/${fl.roce_total} 100G` : '10G'],
       [T.stats.avgCpu, st.avgCpu],
       [T.stats.minDisk, st.minDisk],
+      [T.stats.ssd, ssdStatTxt],
       [T.stats.totalBw, st.totalBw],
     ].forEach(([k, v]) => { const box = el('div', undefined, 'dc-stat'); box.append(el('span', k, 'k'), el('span', v, 'v')); kpis.append(box); });
     hdr.append(kpis);
@@ -1332,10 +1439,13 @@
     }
 
     const hasCeph = allNodes.some((n) => n.ceph_osd);
-    const colKeys = ['slot', 'id', 'status', 'role', 'temp_c', 'gpu_util_pct', 'power_w', 'clock_mhz', 'cpu_pct', 'disk_free_gb', 'bw_total', 'link_100g'];
+    const hasSsd = allNodes.some((n) => n.ssd_tbw != null || n.ssd_wear_pct != null);
+    const colKeys = ['slot', 'id', 'status', 'role', 'temp_c', 'gpu_util_pct', 'power_w', 'clock_mhz', 'cpu_pct', 'disk_free_gb'];
+    if (hasSsd) colKeys.push('ssd_tbw', 'ssd_media_errors');
+    colKeys.push('bw_total', 'link_100g');
     if (hasCeph) colKeys.push('ceph_osd');
     colKeys.push('note');
-    const numCols = new Set(['temp_c', 'gpu_util_pct', 'power_w', 'clock_mhz', 'cpu_pct', 'disk_free_gb', 'bw_total']);
+    const numCols = new Set(['temp_c', 'gpu_util_pct', 'power_w', 'clock_mhz', 'cpu_pct', 'disk_free_gb', 'ssd_tbw', 'ssd_media_errors', 'bw_total']);
 
     allNodes.sort((a, b) => {
       const k = state.sortBy;
@@ -1356,7 +1466,7 @@
       const th = el('th', (T.cols[k] || k) + arrow, numCols.has(k) ? 'num' : '');
       th.addEventListener('click', () => {
         if (state.sortBy === k) state.sortDir *= -1;
-        else { state.sortBy = k; state.sortDir = (k === 'temp_c' || k === 'gpu_util_pct' || k === 'power_w' || k === 'cpu_pct' || k === 'bw_total') ? -1 : 1; }
+        else { state.sortBy = k; state.sortDir = (k === 'temp_c' || k === 'gpu_util_pct' || k === 'power_w' || k === 'cpu_pct' || k === 'bw_total' || k === 'ssd_tbw' || k === 'ssd_media_errors') ? -1 : 1; }
         renderStage(activeData());
       });
       hrow.append(th);
@@ -1394,10 +1504,29 @@
       } else { diskTd.textContent = '—'; diskTd.className = 'num dim'; }
       tr.append(diskTd);
 
+      if (hasSsd) {
+        const wearTxt = n.ssd_wear_pct != null || n.ssd_tbw != null
+          ? `${n.ssd_wear_pct ?? '—'}% · ${n.ssd_tbw != null ? n.ssd_tbw.toFixed(1) + 'T' : '—'}`
+          : '—';
+        tr.append(el('td', wearTxt, n.ssd_wear_pct >= 80 ? 'num hot' : n.ssd_wear_pct >= 20 ? 'num warm' : 'num'));
+        const errs = (n.ssd_media_errors || 0) + (n.ssd_crit_warn || 0) + (n.ssd_err_log || 0);
+        const errCls = (n.ssd_media_errors || 0) > 0 || (n.ssd_crit_warn || 0) > 0 ? 'num crit' : (n.ssd_err_log || 0) > 0 ? 'num warm' : 'num ok';
+        tr.append(el('td', n.ssd_media_errors != null ? String(errs) : '—', n.ssd_media_errors != null ? errCls : 'num dim'));
+      }
       tr.append(el('td', fmtBw(n.bw_rx_mbps, n.bw_tx_mbps), 'num'));
       const linkTxt = n.link_100g === 'up' ? '100G UP' : (n.link_100g || '—').toUpperCase();
       tr.append(el('td', linkTxt, n.link_100g === 'up' ? 'ok' : n.link_100g === 'down' ? 'crit' : 'dim'));
-      if (hasCeph) tr.append(el('td', n.ceph_osd || '—', n.ceph_osd ? '' : 'dim'));
+      if (hasCeph) {
+        if (n.ceph_osd && n.ext_ssd) {
+          const ex = n.ext_ssd;
+          const spd = ex.usb_speed_mbps != null ? (ex.usb_speed_mbps >= 10000 ? `${(ex.usb_speed_mbps / 1000).toFixed(0)}G` : `${ex.usb_speed_mbps}M`) : '?';
+          const exErr = (ex.media_errors || 0) + (ex.crit_warn || 0);
+          const cls = exErr > 0 ? 'crit' : (ex.usb_speed_mbps != null && ex.usb_speed_mbps < 10000 ? 'warm' : 'ok');
+          tr.append(el('td', `${n.ceph_osd} · ${spd} · ${ex.wear_pct ?? 0}% · ${ex.tbw != null ? ex.tbw.toFixed(1) + 'T' : '—'}${exErr ? ' · ERR ' + exErr : ''}`, cls));
+        } else {
+          tr.append(el('td', n.ceph_osd || '—', n.ceph_osd ? '' : 'dim'));
+        }
+      }
       tr.append(el('td', n.note || '', 'note'));
       tbody.append(tr);
     });
@@ -1443,6 +1572,10 @@
     const tempKpiVal = (sw.temp_intake_c !== null && sw.temp_intake_c !== undefined && sw.temp_max_c !== null && sw.temp_max_c !== undefined)
       ? `${sw.temp_intake_c}°C in / ${sw.temp_max_c}°C max`
       : (sw.temp_c !== null && sw.temp_c !== undefined ? `${sw.temp_c}°C` : '—');
+    const bf = sw.bootflash_ssd;
+    const bfKpiVal = bf
+      ? `${bf.wear_pct ?? '—'}% wear · ${bf.power_on_hrs != null ? (bf.power_on_hrs / 8760).toFixed(1) + ' yr' : '—'} · ${(bf.media_errors || 0) + (bf.reallocated_sectors || 0)} err`
+      : '—';
     [
       ['Physical Location', sw.physical_pos || (sw.under_coord ? `Under ${sw.under_coord}` : 'Core Spine')],
       ['Role', sw.role || '—'],
@@ -1453,6 +1586,7 @@
       ['Power Draw', sw.power_w !== null && sw.power_w !== undefined ? `${Math.round(sw.power_w)} W` : '—'],
       ['PSUs', sw.psu_status || '—'],
       ['Fans', sw.fan_status || '—'],
+      ['Bootflash SSD', bfKpiVal],
       ['Uplink', sw.uplink || '—'],
     ].forEach(([k, v]) => { const b = el('div', undefined, 'dc-stat'); b.append(el('span', k, 'k'), el('span', v, 'v')); kpis.append(b); });
     hdr.append(kpis);
@@ -1514,6 +1648,55 @@
       });
       scard.append(shead, sgrid);
       view.append(scard);
+    }
+
+    // Live Switch Bootflash SSD SMART Health Card
+    if (bf) {
+      const bfSec = el('section', undefined, 'dc-sensors-card');
+      const bfHead = el('div', undefined, 'dc-sensors-head');
+      bfHead.append(el('div', T.swSsdTitle, 'dc-spine-title'), el('div', T.swSsdSub, 'dc-l2-sub'));
+      const errTot = (bf.media_errors || 0) + (bf.reallocated_sectors || 0);
+      const isCrit = errTot > 0 || (bf.wear_pct != null && bf.wear_pct >= 80) || (bf.life_left_pct != null && bf.life_left_pct <= 20) || (bf.status && bf.status.toLowerCase() !== 'ok' && bf.status.toLowerCase() !== 'passed');
+      const isOld = bf.power_on_hrs != null && bf.power_on_hrs >= 43800;
+      const isHighWear = bf.wear_pct != null && bf.wear_pct >= 25;
+      const isWarn = !isCrit && (isOld || isHighWear || (bf.used_pct != null && bf.used_pct >= 80));
+      const sev = isCrit ? 'crit' : isWarn ? 'warn' : '';
+
+      const card = el('div', undefined, 'dc-ssd-card' + (sev ? ` ${sev}` : ''));
+      const ch = el('div', undefined, 'dc-ssd-head');
+      const ct = el('div', undefined, 'dc-ssd-title');
+      ct.append(el('span', `${sw.id} bootflash:`));
+      if (bf.model) ct.append(el('span', bf.model, 'dc-chip'));
+      const badges = el('div', undefined, 'dc-tabs');
+      if (isOld) badges.append(el('span', `AGE ${(bf.power_on_hrs / 8760).toFixed(1)} YR · WATCH`, 'dc-badge degraded'));
+      if (isHighWear) badges.append(el('span', `WEAR ${bf.wear_pct}% · WATCH`, 'dc-badge degraded'));
+      badges.append(el('span', errTot === 0 ? `${(bf.status || 'OK').toUpperCase()} · 0 ERR` : `${errTot} ERR`, `dc-badge ${isCrit ? 'down' : isWarn ? 'degraded' : 'healthy'}`));
+      ch.append(ct, badges);
+
+      const wear = bf.wear_pct ?? 0;
+      const wbar = el('div', undefined, 'dc-ceph-bar');
+      const wfill = el('i', '', wear >= 80 ? 'crit' : wear >= 25 ? 'warn' : '');
+      wfill.style.width = `${Math.max(2, Math.min(100, wear))}%`;
+      wbar.append(wfill);
+
+      const grid = el('div', undefined, 'dc-ssd-metrics');
+      [
+        ['Wear / Life Left', bf.wear_pct != null ? `${bf.wear_pct}% / ${bf.life_left_pct ?? (100 - bf.wear_pct)}%` : '—', wear >= 80 ? 'crit' : wear >= 25 ? 'warn' : 'ok'],
+        ['TBW (Written)', bf.tbw != null ? `${bf.tbw.toFixed(2)} TB` : '—', bf.tbw >= 25 ? 'warn' : ''],
+        ['Power-On Age', bf.power_on_hrs != null ? `${bf.power_on_hrs.toLocaleString()} h (${(bf.power_on_hrs / 8760).toFixed(1)}y)` : '—', isOld ? 'warn' : ''],
+        ['SSD Temp', bf.temp_c != null ? `${bf.temp_c}°C` : '—', bf.temp_c >= 65 ? 'crit' : bf.temp_c >= 55 ? 'warn' : ''],
+        ['Media Errors', bf.media_errors != null ? String(bf.media_errors) : '—', (bf.media_errors || 0) > 0 ? 'crit' : 'ok'],
+        ['Realloc Sectors', bf.reallocated_sectors != null ? String(bf.reallocated_sectors) : '—', (bf.reallocated_sectors || 0) > 0 ? 'crit' : 'ok'],
+        ['Bootflash Free', bf.free_gb != null ? `${bf.free_gb.toFixed(1)} / ${bf.total_gb?.toFixed(1) ?? '—'} GB` : '—', ''],
+        ['Bootflash Used', bf.used_pct != null ? `${bf.used_pct.toFixed(1)}%` : '—', bf.used_pct >= 80 ? 'warn' : 'ok'],
+      ].forEach(([k, v, cls]) => {
+        const kv = el('div', undefined, 'dc-ssd-kv');
+        kv.append(el('span', k, 'k'), el('span', v, 'v' + (cls ? ` ${cls}` : '')));
+        grid.append(kv);
+      });
+      card.append(ch, wbar, grid);
+      bfSec.append(bfHead, card);
+      view.append(bfSec);
     }
 
     // Interactive Physical Connector Faceplate
