@@ -1600,22 +1600,28 @@
       });
     });
 
-    // Planned / pending inter-switch cables (clearly marked dashed & toggleable)
-    const addPlanned = (aId, aPort, bId, bPort, speed, note) => {
+    // Planned / pending inter-switch cables (target L3 OSPF/ECMP + 2x100G LACP fabric plan)
+    const addPlanned = (key, aId, aPort, bId, bPort, speed, note, force = false) => {
       if (!swMap.has(aId) || !swMap.has(bId)) return;
-      const alreadyLive = cables.some((c) => (c.aId === aId && c.bId === bId) || (c.aId === bId && c.bId === aId));
-      if (alreadyLive) return;
+      if (!force) {
+        const alreadyLive = cables.some((c) => (c.aId === aId && c.bId === bId) || (c.aId === bId && c.bId === aId));
+        if (alreadyLive) return;
+      }
       cables.push({
-        id: `plan-${aId}-${bId}`, key: `plan-${aId}-${bId}`,
+        id: `plan-${key}`, key: `plan-${key}`,
         aId, aPort, aPortIdx: null, aCoord: swMap.get(aId).under_coord || 'spine',
         bId, bLabel: bId, bPort, bPortIdx: null, bCoord: swMap.get(bId).under_coord || 'spine',
         speed, kind: 'planned', status: 'unconnected', planned: true,
         bwRx: 0, bwTx: 0, note,
       });
     };
-    addPlanned('ciscoa', 'Uplink', 'spine-9236c', 'Pending', '100G', 'Pending 5m QSFP28 spine cable (ciscoa @ 0.1 ↔ spine-9236c)');
-    addPlanned('cisco8', 'Uplink', 'spine-9236c', 'Pending', '100G', 'Pending 5m QSFP28 spine cable (cisco8 @ 0.3 ↔ spine-9236c)');
-    addPlanned('b4', 'Eth1/54', 'a4', 'Eth1/54', '100G', 'Planned Aisle-1 stack interconnect (b4 ↔ Root a4 under 1.d)');
+    addPlanned('c15-c4-2', 'c15', 'Eth1/51', 'c4', 'Eth1/54', '100G', '2nd 100G LACP trunk → upgrades c15 ↔ c4 to 200 Gbps (leaves 2×100G open on c15 after c15↔d15)', true);
+    addPlanned('d15-d4-2', 'd15', 'Eth1/50', 'd4', 'Eth1/50', '100G', '2nd 100G LACP trunk → upgrades d15 ↔ d4 to 200 Gbps (leaves 2×100G open on d15 after c15↔d15)', true);
+    addPlanned('c15-d15', 'c15', 'Eth1/52–53', 'd15', 'Eth1/51–52', '200G', 'Planned 2×100G L3 OSPF/ECMP direct table-half link (covers 16×10G Ceph ceiling; requires L3 migration so STP does not block)', true);
+    addPlanned('c4-d4', 'c4', 'Eth1/51', 'd4', 'Eth1/51', '100G', 'Planned 4th-row L3 ECMP peer link under 0.d (gives 200 Gbps c4↔d4 via direct + a4 ECMP)', true);
+    addPlanned('b4-a4', 'b4', 'Eth1/53–54', 'a4', 'Eth1/51,54', '200G', 'Planned 2×100G stack trunk under 1.d (uses a4 6th QSFP28 port)', false);
+    addPlanned('ciscoa-spine', 'ciscoa', 'Uplink', 'spine-9236c', 'Pending', '100G', 'Pending 5m QSFP28 spine cable (ciscoa @ 0.1 ↔ spine-9236c)', false);
+    addPlanned('cisco8-spine', 'cisco8', 'Uplink', 'spine-9236c', 'Pending', '100G', 'Pending 5m QSFP28 spine cable (cisco8 @ 0.3 ↔ spine-9236c)', false);
     return cables;
   };
 
@@ -1760,10 +1766,10 @@
         const midY = c.aId === 'ciscoa' ? 276 : 284;
         d = `M ${aCx} ${A.y + A.h} L ${aCx} ${midY} L ${bx} ${midY} L ${bx} ${B.y}`;
         lx = c.aId === 'ciscoa' ? 98 : 272; ly = 248;
-      } else if (c.planned && c.aId === 'b4' && c.bId === 'a4') {
+      } else if (c.planned && ((c.aId === 'b4' && c.bId === 'a4') || (c.aId === 'c15' && c.bId === 'd15') || (c.aId === 'c4' && c.bId === 'd4'))) {
         const xLoop = A.x - 16;
         d = `M ${A.x} ${aCy} L ${xLoop} ${aCy} L ${xLoop} ${bCy} L ${B.x} ${bCy}`;
-        lx = xLoop - 44; ly = (aCy + bCy) / 2;
+        lx = xLoop - 62; ly = (aCy + bCy) / 2;
       } else if (c.kind === 'mgmt') {
         // Out-of-band 1G mgmt0 from d4 (@0.d) to ciscoa (@0.1) & cisco8 (@0.3) along clean top corridor
         const laneY = c.bId === 'ciscoa' ? 34 : 46;
@@ -1778,11 +1784,13 @@
         d = `M ${A.x + A.w} ${y1} L ${laneX} ${y1} L ${laneX} ${y2} L ${B.x + B.w} ${y2}`;
         lx = laneX + (isC4 ? -2 : 4); ly = isC4 ? 304 : 334;
       } else {
-        // Horizontal intra-aisle 100G trunk (c15 -> c4, d15 -> d4)
+        // Horizontal intra-aisle 100G trunk (c15 -> c4, d15 -> d4, plus planned 2nd LACP cable offset cleanly)
         const isTop = c.aId === 'c15' || c.bId === 'c15';
-        const midX = isTop ? 820 : 870;
-        d = `M ${A.x + A.w} ${aCy} L ${midX} ${aCy} L ${midX} ${bCy} L ${B.x} ${bCy}`;
-        lx = isTop ? 670 : 720; ly = isTop ? aCy - 7 : aCy + 14;
+        const offY = c.planned ? (isTop ? -9 : 9) : 0;
+        const midX = isTop ? (c.planned ? 804 : 820) : (c.planned ? 886 : 870);
+        d = `M ${A.x + A.w} ${aCy + offY} L ${midX} ${aCy + offY} L ${midX} ${bCy + offY} L ${B.x} ${bCy + offY}`;
+        lx = isTop ? (c.planned ? 610 : 720) : (c.planned ? 610 : 720);
+        ly = isTop ? (c.planned ? aCy - 18 : aCy - 4) : (c.planned ? aCy + 26 : aCy + 12);
       }
       return { d, lx, ly };
     };
