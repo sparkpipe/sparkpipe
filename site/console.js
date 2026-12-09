@@ -4,6 +4,7 @@
   const LIVE_URL = '/dc-status-live.json';
   const FALLBACK_URL = '/dc-status.json';
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  const HEX = '0123456789abcdef';
 
   const T = KO ? {
     live: '실시간',
@@ -11,8 +12,7 @@
     snapshot: '스냅샷',
     sim: '512+26 확장 미리보기',
     updated: (ts, sec) => `${ts} · ${sec}초 후 갱신`,
-    updatedSim: '시뮬레이션 미리보기 · 512 Sparks (32 플릿) + 26 M5 Ultra + 워크스테이션',
-    refresh: '새로고침',
+    updatedSim: '시뮬레이션 미리보기 · Aisle 0 & 1 (512 Sparks) + 26 M5 Ultra + 워크스테이션',
     simBtn: '512+26 미리보기',
     liveBtn: '실시간(64+1) 복귀',
     kpis: {
@@ -21,45 +21,47 @@
       compute: '가동 GPU / 노드',
       computeSub: (s) => `운영 ${s.gpus_active}/${s.gpus_total} · Dev ${s.sparks_dev} · M5UE ${s.m5ue_active}/${s.m5ue_target}`,
       fabric: '100G RoCEv2 패브릭',
-      fabricSub: (s) => `듀얼 레일 ${s.roce_100g_healthy}/${s.roce_100g_total} 정상 (${s.roce_100g_healthy * 2}/${s.roce_100g_total * 2} 포트)`,
+      fabricSub: (s) => `듀얼 레일 ${s.roce_100g_healthy}/${s.roce_100g_total} (${s.roce_100g_healthy * 2}/${s.roce_100g_total * 2} 포트)`,
       thermal: '열 · 전력',
       thermalSub: (s, b) => `평균 ${s.temp_avg_c.toFixed(1)}°C · 스로틀 ${s.throttled_gpus} · ${s.power_kw.toFixed(1)}/${b} kW`,
       mcp: 'MCP 서빙 모델',
       mcpSub: (n) => `상시 ${n}개 모델 · 플릿별 + 통합 라우터`,
       ceph: 'Ceph 웜 스토리지',
-      cephSub: (s) => `OSD ${s.ceph_osds_up}/${s.ceph_osds_total} UP · 20G USB ${s.ceph_usb20g_ok}/${s.ceph_osds_total}`,
+      cephSub: (s, c) => c ? `${c.used_tb.toFixed(1)}/${c.total_tb.toFixed(1)} TB (${c.used_pct.toFixed(0)}%) · OSD ${s.ceph_osds_up}/${s.ceph_osds_total}` : `OSD ${s.ceph_osds_up}/${s.ceph_osds_total} UP · 20G USB ${s.ceph_usb20g_ok}/${s.ceph_osds_total}`,
     },
     sev: { urgent: '긴급', hill_climb: '고도화', infra: '인프라', watchlist: '관찰 중' },
-    status: { healthy: '정상', degraded: '저하', down: '중단', planned: '도입 예정' },
+    status: { healthy: '정상', degraded: '저하', down: '중단', planned: '예정', empty: '비어 있음', connected: '연결됨', unconnected: '미연결' },
+    swSpine: '스파인 / 코어 스위치',
+    swUnderOdd: '스위치 (홀수 플릿 하단)',
     actionsFilter: { all: '전체', urgent: '긴급', hill_climb: '고도화', infra: '인프라', watchlist: '관찰' },
     nextStep: '다음 조치:',
-    noActions: '해당 필터에 표시할 조치 항목이 없습니다.',
-    pools: { all: '전체 풀', 'sparks-prod': '운영 Spark', m5ue: 'M5 Ultra', workstations: '워크스테이션/헬퍼', 'sparks-dev': 'Fleet 0 (개발)' },
-    views: { cards: '플릿 카드', aisle: '복도 배치', heatmap: '고밀도 히트맵' },
-    metrics: { health: '상태별 색상', temp: '온도 (°C)', fabric: '100G 링크', clock: 'GPU 클럭' },
-    statusFilter: { all: '전체 상태', issues: '이슈만 보기', healthy: '정상만 보기' },
-    searchPh: '노드, 모델, 플릿 검색…',
-    noMatch: '필터 조건에 맞는 플릿이나 노드가 없습니다.',
-    expandNodes: (n) => `${n}개 노드 보기 ▸`,
-    collapseNodes: '접기 ▾',
-    expandAll: '모두 펼치기',
-    collapseAll: '모두 접기',
-    cols: { slot: '슬롯/랭크', id: '노드', status: '상태', role: '역할 / 모델', temp_c: '온도', power_w: '전력', clock_mhz: '클럭', link_100g: '패브릭', ceph_osd: 'Ceph OSD', note: '비고' },
-    corridor: (p) => `통로 페어 ${p}`,
-    plannedBody: (f) => `목표 ${f.gpus_total}대 배치 예정 (${f.switch_leaf}). 상단 "512+26 미리보기"에서 확장 배치를 미리 확인할 수 있습니다.`,
+    noActions: '표시할 조치 항목이 없습니다.',
+    floorplan: '배치도',
+    aisle: (a) => `Aisle ${a}`,
+    aisleAxis: (a) => `${a}.0–${a}.f · 상단 짝수 / 하단 홀수 · 좌→우 증가`,
+    table: (t) => `Table ${t}`,
+    tableHint: '클릭하여 4개 플릿 상세 보기',
+    fleetHint: '클릭하여 전체 16개 노드 상세 보기 →',
+    emptySlot: '미배치',
+    helperTag: (id) => `+1 ${id}`,
+    metrics: { health: 'LED: 상태', temp: 'LED: 온도 °C', disk: 'LED: 디스크 여유', cpu: 'LED: CPU %', fabric: 'LED: 100G 링크' },
+    searchPh: '노드, 좌표(0.3), 모델 검색…',
     legend: {
-      health: [['var(--ok)', '정상'], ['var(--warn)', '저하'], ['var(--crit)', '중단'], ['var(--plan)', '예정']],
+      health: [['var(--ok)', '정상'], ['var(--warn)', '저하'], ['var(--crit)', '중단'], ['var(--plan)', '미배치']],
       temp: [['var(--info)', '< 36°C'], ['var(--ok)', '36–44°C'], ['var(--warn)', '45–59°C'], ['var(--crit)', '≥ 60°C']],
-      fabric: [['var(--ok)', '100G 듀얼 UP'], ['var(--info)', '10G / 관리'], ['var(--warn)', '저하'], ['var(--crit)', '링크 다운']],
-      clock: [['var(--ok)', '≥ 2.0 GHz'], ['var(--warn)', '감속/스로틀'], ['var(--crit)', '오프라인']],
+      disk: [['var(--ok)', '여유 ≥ 30%'], ['var(--warn)', '여유 15–29%'], ['var(--crit)', '여유 < 15%']],
+      cpu: [['var(--info)', '< 20%'], ['var(--ok)', '20–69%'], ['var(--warn)', '70–89%'], ['var(--crit)', '≥ 90%']],
+      fabric: [['var(--ok)', '100G UP'], ['var(--info)', '10G'], ['var(--warn)', '저하'], ['var(--crit)', '다운']],
     },
-    drawer: {
-      node: '노드 상세', fleet: '플릿 상세', status: '상태', location: '물리 위치',
-      role: '워크로드 / 역할', temp: 'GPU 온도', power: '소비 전력', clock: 'GPU 클럭',
-      link: '패브릭 링크', ceph: 'Ceph OSD', gpus: '가동 GPU', fabric: '100G 패브릭',
-      mcp: 'MCP 엔드포인트', switchLeaf: '리프 스위치', actions: '연결된 조치 항목',
-      nodes: '소속 노드 (클릭하여 상세 보기)', throttled: '스로틀링 발생', none: '없음',
+    stats: { temp: '온도', power: '전력', cpu: '평균 CPU', disk: '최소 디스크 여유', bw: '총 대역폭', fabric: '100G 패브릭' },
+    cephTitle: 'Ceph ds4warm 스토리지',
+    cephAvail: (c) => `여유 ${c.avail_tb.toFixed(2)} TB / 전체 ${c.total_tb.toFixed(2)} TB (${c.used_pct.toFixed(1)}% 사용 · ${c.osds_up}/${c.osds_total} OSD · 20G ${c.usb20g_ok}/${c.osds_total})`,
+    cols: {
+      slot: '슬롯/랭크', id: '노드', status: '상태', role: '역할 / 모델',
+      temp_c: '온도', power_w: '전력', clock_mhz: '클럭', cpu_pct: 'CPU',
+      disk_free_gb: '디스크 여유', bw_total: '대역폭 (RX/TX)', link_100g: '패브릭', ceph_osd: 'Ceph OSD', note: '비고',
     },
+    sidePools: { m5ue: 'M5 Ultra 풀', workstations: '워크스테이션 & 헬퍼', 'sparks-dev': 'Fleet 0 (개발/검증)' },
     served: (n) => `${n.toLocaleString()} req`,
     failLoad: '텔레메트리 데이터를 불러오지 못했습니다.',
   } : {
@@ -68,8 +70,7 @@
     snapshot: 'SNAPSHOT',
     sim: '512+26 SCALE PREVIEW',
     updated: (ts, sec) => `${ts} · next refresh in ${sec}s`,
-    updatedSim: 'Simulated scale preview · 512 Sparks (32 fleets) + 26 M5 Ultra + Workstations',
-    refresh: 'Refresh',
+    updatedSim: 'Simulated scale preview · Aisles 0 & 1 (512 Sparks) + 26 M5 Ultra + Workstations',
     simBtn: 'Preview 512+26 scale',
     liveBtn: 'Back to Live (64+1)',
     kpis: {
@@ -84,39 +85,41 @@
       mcp: 'MCP Served Models',
       mcpSub: (n) => `${n} resident models · pinned fleets + unified all`,
       ceph: 'Ceph Warm Storage',
-      cephSub: (s) => `${s.ceph_osds_up}/${s.ceph_osds_total} OSDs UP · ${s.ceph_usb20g_ok}/${s.ceph_osds_total} at 20 Gbps`,
+      cephSub: (s, c) => c ? `${c.used_tb.toFixed(1)}/${c.total_tb.toFixed(1)} TB (${c.used_pct.toFixed(0)}%) · ${s.ceph_osds_up}/${s.ceph_osds_total} OSDs` : `${s.ceph_osds_up}/${s.ceph_osds_total} OSDs UP · ${s.ceph_usb20g_ok}/${s.ceph_osds_total} @ 20G`,
     },
     sev: { urgent: 'URGENT', hill_climb: 'HILL-CLIMB', infra: 'INFRA', watchlist: 'WATCHLIST' },
-    status: { healthy: 'HEALTHY', degraded: 'DEGRADED', down: 'DOWN', planned: 'PLANNED' },
+    status: { healthy: 'HEALTHY', degraded: 'DEGRADED', down: 'DOWN', planned: 'PLANNED', empty: 'EMPTY', connected: 'CONNECTED', unconnected: 'UNCONNECTED' },
+    swSpine: 'Spine & Core Switches',
+    swUnderOdd: 'Switches (under Odd fleets)',
     actionsFilter: { all: 'All', urgent: 'Urgent', hill_climb: 'Hill-Climb', infra: 'Infra', watchlist: 'Watchlist' },
     nextStep: 'Next:',
     noActions: 'No action items match this filter.',
-    pools: { all: 'All Pools', 'sparks-prod': 'Production Sparks', m5ue: 'M5 Ultra', workstations: 'Workstations & Helpers', 'sparks-dev': 'Fleet 0 (Dev)' },
-    views: { cards: 'Fleet Cards', aisle: 'Aisle Topology', heatmap: 'Dense Heatmap' },
-    metrics: { health: 'Color: Health', temp: 'Color: Temp °C', fabric: 'Color: 100G Link', clock: 'Color: GPU Clock' },
-    statusFilter: { all: 'All statuses', issues: 'Issues only', healthy: 'Healthy only' },
-    searchPh: 'Search node, model, fleet…',
-    noMatch: 'No fleets or nodes match your filters.',
-    expandNodes: (n) => `All ${n} nodes ▸`,
-    collapseNodes: 'Hide ▾',
-    expandAll: 'Expand all',
-    collapseAll: 'Collapse all',
-    cols: { slot: 'Slot / Rank', id: 'Node', status: 'Status', role: 'Role / Model', temp_c: 'Temp', power_w: 'Power', clock_mhz: 'Clock', link_100g: 'Fabric', ceph_osd: 'Ceph OSD', note: 'Notes' },
-    corridor: (p) => `Aisle Pair ${p}`,
-    plannedBody: (f) => `Target capacity: ${f.gpus_total} units (${f.switch_leaf}). Use "Preview 512+26 scale" above to inspect the full populated pool.`,
+    floorplan: 'Floorplan',
+    aisle: (a) => `Aisle ${a}`,
+    aisleAxis: (a) => `${a}.0–${a}.f · Top Even / Bottom Odd · L→R`,
+    table: (t) => `Table ${t}`,
+    tableHint: 'Click table for 4-fleet view',
+    fleetHint: 'Click fleet for all 16 nodes →',
+    emptySlot: 'Unpopulated',
+    helperTag: (id) => `+1 ${id}`,
+    metrics: { health: 'LED: Health', temp: 'LED: Temp °C', disk: 'LED: Disk Free', cpu: 'LED: CPU %', fabric: 'LED: 100G Link' },
+    searchPh: 'Jump to node, coord (0.3), model…',
     legend: {
-      health: [['var(--ok)', 'Healthy'], ['var(--warn)', 'Degraded'], ['var(--crit)', 'Down'], ['var(--plan)', 'Planned']],
+      health: [['var(--ok)', 'Healthy'], ['var(--warn)', 'Degraded'], ['var(--crit)', 'Down'], ['var(--plan)', 'Empty']],
       temp: [['var(--info)', '< 36°C'], ['var(--ok)', '36–44°C'], ['var(--warn)', '45–59°C'], ['var(--crit)', '≥ 60°C']],
-      fabric: [['var(--ok)', '100G Dual UP'], ['var(--info)', '10G / Mgmt'], ['var(--warn)', 'Degraded'], ['var(--crit)', 'Link Down']],
-      clock: [['var(--ok)', '≥ 2.0 GHz'], ['var(--warn)', 'Throttled'], ['var(--crit)', 'Offline']],
+      disk: [['var(--ok)', '≥ 30% free'], ['var(--warn)', '15–29% free'], ['var(--crit)', '< 15% free']],
+      cpu: [['var(--info)', '< 20%'], ['var(--ok)', '20–69%'], ['var(--warn)', '70–89%'], ['var(--crit)', '≥ 90%']],
+      fabric: [['var(--ok)', '100G UP'], ['var(--info)', '10G'], ['var(--warn)', 'Degraded'], ['var(--crit)', 'Down']],
     },
-    drawer: {
-      node: 'Node Inspector', fleet: 'Fleet Inspector', status: 'Status', location: 'Physical Location',
-      role: 'Workload / Role', temp: 'GPU Temp', power: 'Power Draw', clock: 'GPU Clock',
-      link: 'Fabric Link', ceph: 'Ceph OSD', gpus: 'Active GPUs', fabric: '100G Fabric',
-      mcp: 'MCP Endpoint', switchLeaf: 'Leaf Switch', actions: 'Linked Action Items',
-      nodes: 'Nodes (click any tile to inspect)', throttled: 'Throttled', none: 'None',
+    stats: { temp: 'Temp', power: 'Power', cpu: 'Avg CPU', disk: 'Min Disk Free', bw: 'Bandwidth', fabric: '100G Fabric' },
+    cephTitle: 'Ceph ds4warm Storage',
+    cephAvail: (c) => `${c.avail_tb.toFixed(2)} TB free / ${c.total_tb.toFixed(2)} TB total (${c.used_pct.toFixed(1)}% used · ${c.osds_up}/${c.osds_total} OSDs · ${c.usb20g_ok}/${c.osds_total} @ 20G)`,
+    cols: {
+      slot: 'Slot / Rank', id: 'Node', status: 'Status', role: 'Role / Model',
+      temp_c: 'Temp', power_w: 'Power', clock_mhz: 'Clock', cpu_pct: 'CPU',
+      disk_free_gb: 'Disk Free', bw_total: 'Bandwidth (RX/TX)', link_100g: 'Fabric', ceph_osd: 'Ceph OSD', note: 'Notes',
     },
+    sidePools: { m5ue: 'M5 Ultra Pool', workstations: 'Workstations & Helpers', 'sparks-dev': 'Fleet 0 (Dev / Qual)' },
     served: (n) => `${n.toLocaleString()} req`,
     failLoad: 'Could not load datacenter telemetry.',
   };
@@ -127,16 +130,15 @@
     simMode: false,
     showDims: false,
     actionFilter: 'all',
-    pool: 'all',
-    view: 'cards',
     metric: 'health',
-    statusFilter: 'all',
-    search: '',
-    countdown: 60,
-    expandedFleets: new Set(),
+    level: 'floor', // 'floor' | 'table' | 'fleet'
+    aisle: 0,
+    table: 1,
+    fleetId: null,
     focusNode: null,
     sortBy: 'slot',
     sortDir: 1,
+    countdown: 60,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -150,8 +152,22 @@
   const fmtKst = (iso) => {
     if (!iso) return '-';
     const ms = Date.parse(iso);
-    if (Number.isNaN(ms)) return iso;
-    return new Date(ms + 9 * 3600000).toISOString().slice(0, 19).replace('T', ' ') + ' KST';
+    return Number.isNaN(ms) ? iso : new Date(ms + 9 * 3600000).toISOString().slice(0, 19).replace('T', ' ') + ' KST';
+  };
+
+  const fmtDisk = (gb) => {
+    if (gb === null || gb === undefined) return '—';
+    return gb >= 1000 ? `${(gb / 1024).toFixed(2)} TB` : `${gb.toFixed(0)} GB`;
+  };
+
+  const fmtBw = (rx, tx) => {
+    if ((rx === null || rx === undefined) && (tx === null || tx === undefined)) return '—';
+    const f = (v) => {
+      const x = v || 0;
+      if (x >= 1000) return `${(x / 1000).toFixed(2)}G`;
+      return `${x.toFixed(0)}M`;
+    };
+    return `${f(rx)} / ${f(tx)}`;
   };
 
   const shortNode = (id) => {
@@ -160,13 +176,34 @@
     return id.slice(0, 4);
   };
 
-  const nodeColorClass = (node, metric) => {
-    if (node.status === 'planned') return 'planned';
+  /* Resolve fleet coordinate ("0.0".."1.f") cleanly from live JSON */
+  const fleetCoord = (f) => {
+    if (f.coord) return String(f.coord).toLowerCase();
+    const fallback = { fleet2: '0.0', fleet1: '0.1', fleet4: '0.2', fleet3: '0.3' };
+    return fallback[f.id] || null;
+  };
+
+  const nodeLedClass = (node, metric) => {
+    if (!node || node.status === 'planned' || node.status === 'empty') return 'empty';
     if (metric === 'temp') {
       const t = node.temp_c || 0;
       if (t >= 60) return 't-hot';
       if (t >= 45) return 't-warm';
       if (t < 36) return 't-cool';
+      return 't-norm';
+    }
+    if (metric === 'disk') {
+      if (node.disk_used_pct === null || node.disk_used_pct === undefined) return node.status === 'down' ? 'down' : '';
+      const freePct = 100 - node.disk_used_pct;
+      if (freePct < 15) return 't-hot';
+      if (freePct < 30) return 't-warm';
+      return 't-norm';
+    }
+    if (metric === 'cpu') {
+      if (node.cpu_pct === null || node.cpu_pct === undefined) return node.status === 'down' ? 'down' : '';
+      if (node.cpu_pct >= 90) return 't-hot';
+      if (node.cpu_pct >= 70) return 't-warm';
+      if (node.cpu_pct < 20) return 't-cool';
       return 't-norm';
     }
     if (metric === 'fabric') {
@@ -175,17 +212,25 @@
       if (node.link_100g === '10g' || node.link_100g === 'na') return 't-cool';
       return '';
     }
-    if (metric === 'clock') {
-      if (node.status === 'down') return 'down';
-      if (node.throttled || (node.clock_mhz && node.clock_mhz < 2000)) return 'degraded';
-      return '';
-    }
     if (node.status === 'down') return 'down';
     if (node.status === 'degraded') return 'degraded';
     return '';
   };
 
-  /* Deterministic 512-Spark + 26 M5UE + 12 Workstations scale preview generator */
+  const fleetStats = (f) => {
+    const nodes = f.nodes || [];
+    const cpus = nodes.map((n) => n.cpu_pct).filter((v) => v !== null && v !== undefined);
+    const disks = nodes.map((n) => n.disk_free_gb).filter((v) => v !== null && v !== undefined);
+    const bw = nodes.reduce((acc, n) => acc + (n.bw_rx_mbps || 0) + (n.bw_tx_mbps || 0), 0);
+    const hasBw = nodes.some((n) => n.bw_rx_mbps !== null && n.bw_rx_mbps !== undefined);
+    return {
+      avgCpu: cpus.length ? `${(cpus.reduce((a, b) => a + b, 0) / cpus.length).toFixed(1)}%` : '—',
+      minDisk: disks.length ? fmtDisk(Math.min(...disks)) : '—',
+      totalBw: hasBw ? (bw >= 1000 ? `${(bw / 1000).toFixed(2)} Gbps` : `${bw.toFixed(0)} Mbps`) : '—',
+    };
+  };
+
+  /* Deterministic 512-Spark + 26 M5UE full-floorplan scale preview */
   const buildScalePreview = (base) => {
     const clone = JSON.parse(JSON.stringify(base));
     const models = [
@@ -196,92 +241,104 @@
       ['qwen4-35b-a3b', '16×TP1', '128K'],
       ['glm-5.3-flash', '16×TP1', '128K'],
     ];
-    const prodFleets = clone.fleets.filter((f) => f.pool === 'sparks-prod');
-    for (let idx = 5; idx <= 32; idx++) {
-      const pair = Math.ceil(idx / 2);
-      const side = idx % 2 === 1 ? 'odd' : 'even';
-      const [mName, topo, ctx] = models[(idx - 1) % models.length];
-      const nodes = [];
-      for (let s = 1; s <= 16; s++) {
-        const nid = `spark${(idx * 16 + s).toString(16)}`;
-        const temp = 34 + ((idx * 7 + s * 3) % 13);
-        const isWarn = idx === 19 && s === 11;
-        nodes.push({
-          id: nid, slot: s, rank: s - 1,
-          status: isWarn ? 'degraded' : 'healthy',
-          role: `${mName} r${s - 1}`,
-          temp_c: isWarn ? 54 : temp,
-          power_w: 80 + ((idx + s) % 12),
-          clock_mhz: isWarn ? 1950 : 2200,
-          throttled: isWarn,
-          link_100g: 'up',
-          ceph_osd: null,
-          note: isWarn ? 'Simulated thermal watch item' : '',
+    const existingCoords = new Set(clone.fleets.map(fleetCoord).filter(Boolean));
+    for (let aisle = 0; aisle <= 1; aisle++) {
+      for (let h = 0; h < 16; h++) {
+        const coord = `${aisle}.${HEX[h]}`;
+        if (existingCoords.has(coord)) continue;
+        const tbl = Math.floor(h / 4) + 1;
+        const [mName, topo, ctx] = models[(aisle * 16 + h) % models.length];
+        const nodes = [];
+        for (let s = 1; s <= 16; s++) {
+          const nid = `spark${aisle}${HEX[h]}${HEX[s - 1]}`;
+          const isWarn = aisle === 1 && h === 5 && s === 11;
+          nodes.push({
+            id: nid, slot: s, rank: s - 1,
+            status: isWarn ? 'degraded' : 'healthy',
+            role: `${mName} r${s - 1}`,
+            temp_c: isWarn ? 54 : 34 + ((h * 5 + s * 3) % 12),
+            power_w: 80 + ((h + s) % 12),
+            clock_mhz: isWarn ? 1950 : 2200,
+            throttled: isWarn,
+            link_100g: 'up',
+            cpu_pct: 12 + ((h * 7 + s * 5) % 45),
+            disk_free_gb: 1450 + ((h * 110 + s * 45) % 1800),
+            disk_total_gb: 3650,
+            disk_used_pct: 32 + ((h * 3 + s) % 38),
+            bw_rx_mbps: 180 + ((h * 90 + s * 35) % 900),
+            bw_tx_mbps: 160 + ((h * 85 + s * 30) % 850),
+            ceph_osd: null,
+            note: isWarn ? 'Simulated thermal watch' : '',
+          });
+        }
+        const helpers = (h % 4 === 3) ? [{
+          id: `helper${aisle}t${tbl}`, slot: 33, rank: null, status: 'healthy',
+          role: 'Cold-RAID / Staging Helper (+1)', temp_c: 35, power_w: 44, clock_mhz: 2200,
+          throttled: false, link_100g: '10g', cpu_pct: 8.5, disk_free_gb: 2800, disk_total_gb: 3650,
+          disk_used_pct: 23.3, bw_rx_mbps: 120, bw_tx_mbps: 95, ceph_osd: null, note: `Table ${tbl} helper`,
+        }] : [];
+        clone.fleets.push({
+          id: `f-${aisle}-${HEX[h]}`, name: `Fleet ${coord}`, pool: 'sparks-prod',
+          aisle, table: tbl, coord,
+          aisle_slot: `${h % 2 === 1 ? 'Odd' : 'Even'}-${h + 1}`,
+          aisle_side: h % 2 === 1 ? 'odd' : 'even',
+          switch_leaf: `Leaf ${aisle}-${Math.floor(h / 2) + 1}`,
+          mcp_endpoint: `f${aisle}${HEX[h]}`, hw_class: 'dgx-spark',
+          status: (aisle === 1 && h === 5) ? 'degraded' : 'healthy',
+          gpus_active: 16, gpus_total: 16, roce_healthy: 16, roce_total: 16,
+          temp_min_c: 34, temp_max_c: (aisle === 1 && h === 5) ? 54 : 45,
+          power_kw: 1.35, ceph_osds_up: 0, ceph_osds_total: 0,
+          helper_nodes: helpers,
+          workloads: [{ model: mName, topology: topo, context: ctx, replicas: 1, status: (aisle === 1 && h === 5) ? 'degraded' : 'healthy' }],
+          nodes,
         });
       }
-      prodFleets.push({
-        id: `fleet${idx}`,
-        name: `Fleet ${idx}`,
-        pool: 'sparks-prod',
-        aisle_slot: `${side === 'odd' ? 'Odd' : 'Even'}-${idx}`,
-        aisle_side: side,
-        aisle_pair: pair,
-        switch_leaf: `Leaf ${String.fromCharCode(65 + ((pair - 1) % 16))} (${side})`,
-        mcp_endpoint: `fleet${idx}`,
-        hw_class: 'dgx-spark',
-        status: idx === 19 ? 'degraded' : 'healthy',
-        gpus_active: 16, gpus_total: 16,
-        roce_healthy: 16, roce_total: 16,
-        temp_min_c: 34, temp_max_c: idx === 19 ? 54 : 46,
-        power_kw: 1.36,
-        ceph_osds_up: 0, ceph_osds_total: 0,
-        workloads: [{ model: mName, topology: topo, context: ctx, replicas: 1, status: idx === 19 ? 'degraded' : 'healthy' }],
-        nodes,
-      });
     }
     const m5Nodes = [];
     for (let i = 0; i < 26; i++) {
       m5Nodes.push({
-        id: `m5u${i}`, slot: i + 1, rank: i,
-        status: 'healthy',
+        id: `m5u${i}`, slot: i + 1, rank: i, status: 'healthy',
         role: i < 16 ? 'Metal 512GB unified inference' : 'Metal compile & draft pool',
-        temp_c: 38 + (i % 9),
-        power_w: 145 + (i % 20),
-        clock_mhz: 1620,
-        throttled: false,
-        link_100g: '10g',
-        ceph_osd: null,
-        note: 'Apple Silicon M5 Ultra 512 GB',
+        temp_c: 38 + (i % 9), power_w: 145 + (i % 18), clock_mhz: 1620, throttled: false,
+        link_100g: '10g', cpu_pct: 22 + (i % 35), disk_free_gb: 2200 + (i * 40) % 1400,
+        disk_total_gb: 4000, disk_used_pct: 35, bw_rx_mbps: 420, bw_tx_mbps: 380,
+        ceph_osd: null, note: 'M5 Ultra 512 GB',
       });
     }
-    const m5Fleet = {
-      id: 'm5ue-pool', name: 'M5 Ultra Pool', pool: 'm5ue',
-      aisle_slot: 'M5UE Rack', aisle_side: 'pool', aisle_pair: 0,
-      switch_leaf: 'TB5 / 100G', mcp_endpoint: 'metal',
-      hw_class: 'm5-ultra', status: 'healthy',
-      gpus_active: 26, gpus_total: 26, roce_healthy: 0, roce_total: 0,
-      temp_min_c: 38, temp_max_c: 46, power_kw: 4.0,
-      ceph_osds_up: 0, ceph_osds_total: 0,
+    clone.fleets.push({
+      id: 'm5ue-pool', name: 'M5 Ultra Pool', pool: 'm5ue', hw_class: 'm5-ultra',
+      status: 'healthy', gpus_active: 26, gpus_total: 26, roce_healthy: 0, roce_total: 0,
+      temp_min_c: 38, temp_max_c: 46, power_kw: 4.0, ceph_osds_up: 0, ceph_osds_total: 0,
       workloads: [{ model: 'Metal Unified Pool', topology: '26× M5 Ultra', context: '512 GB/node', replicas: 26, status: 'healthy' }],
       nodes: m5Nodes,
-    };
-    const other = clone.fleets.filter((f) => f.pool !== 'sparks-prod' && f.pool !== 'm5ue');
-    clone.fleets = [...prodFleets, m5Fleet, ...other];
+    });
     clone.summary = {
       ...clone.summary,
       dmetric: 94.8, dmetric_potential: 98.5,
-      gpus_active: 496, gpus_total: 512,
-      sparks_prod: 512, m5ue_active: 26, m5ue_target: 26,
+      gpus_active: 496, gpus_total: 512, sparks_prod: 512,
+      m5ue_active: 26, m5ue_target: 26,
       roce_100g_healthy: 511, roce_100g_total: 512,
-      temp_avg_c: 39.4, temp_max_c: 54.0, throttled_gpus: 1,
+      temp_avg_c: 39.2, temp_max_c: 54.0, throttled_gpus: 1,
       power_kw: 48.2, resident_models_count: 14,
     };
-    clone.pools = [
-      { id: 'sparks-prod', name: T.pools['sparks-prod'], hw_class: 'dgx-spark', active: 496, total: 512, target: 512 },
-      { id: 'm5ue', name: T.pools.m5ue, hw_class: 'm5-ultra', active: 26, total: 26, target: 26 },
-      { id: 'workstations', name: T.pools.workstations, hw_class: 'workstation', active: 4, total: 4, target: 12 },
-      { id: 'sparks-dev', name: T.pools['sparks-dev'], hw_class: 'dgx-spark-dev', active: 16, total: 16, target: 16 },
-    ];
+    if (!clone.switches) clone.switches = [];
+    for (let aisle = 0; aisle <= 1; aisle++) {
+      for (let tbl = 1; tbl <= 4; tbl++) {
+        const base = (tbl - 1) * 4;
+        [base + 1, base + 3].forEach((oddH) => {
+          const uc = `${aisle}.${HEX[oddH]}`;
+          if (!clone.switches.some((sw) => sw.under_coord === uc && (sw.role || '').includes('100G'))) {
+            clone.switches.push({
+              id: `leaf-${aisle}-${HEX[oddH]}`, model: 'Nexus 9232C', role: '100G RoCEv2 Leaf',
+              aisle, table: tbl, under_coord: uc,
+              serves_coords: [`${aisle}.${HEX[oddH - 1]}`, uc],
+              status: 'connected', ports_up: 32, ports_total: 32,
+              uplink: '100G → Nexus 9236C Spine', note: `Odd → ${uc}, Even → ${aisle}.${HEX[oddH - 1]}`,
+            });
+          }
+        });
+      }
+    }
     return clone;
   };
 
@@ -292,8 +349,7 @@
     svg.setAttribute('viewBox', '0 0 64 64');
     svg.setAttribute('class', 'dc-ring');
     svg.setAttribute('aria-hidden', 'true');
-    const r = 25;
-    const c = 2 * Math.PI * r;
+    const r = 25; const c = 2 * Math.PI * r;
     const bg = document.createElementNS(SVG_NS, 'circle');
     bg.setAttribute('cx', '32'); bg.setAttribute('cy', '32'); bg.setAttribute('r', String(r));
     bg.setAttribute('class', 'dc-ring-bg');
@@ -303,8 +359,7 @@
     fg.setAttribute('stroke-dasharray', c.toFixed(2));
     fg.setAttribute('stroke-dashoffset', (c * (1 - Math.max(0, Math.min(100, score)) / 100)).toFixed(2));
     const txt = document.createElementNS(SVG_NS, 'text');
-    txt.setAttribute('x', '32'); txt.setAttribute('y', '32');
-    txt.setAttribute('class', 'dc-ring-txt');
+    txt.setAttribute('x', '32'); txt.setAttribute('y', '32'); txt.setAttribute('class', 'dc-ring-txt');
     txt.textContent = score.toFixed(0);
     svg.append(bg, fg, txt);
     return svg;
@@ -321,13 +376,8 @@
       meta.textContent = T.updatedSim;
     } else {
       const ageSec = data.generated_at ? Math.max(0, Math.round((Date.now() - Date.parse(data.generated_at)) / 1000)) : 0;
-      if (state.sourceKind === 'snapshot') {
-        pill.classList.add('snapshot');
-        label = T.snapshot;
-      } else if (ageSec > 300) {
-        pill.classList.add('stale');
-        label = `${T.stale} (${Math.floor(ageSec / 60)}m)`;
-      }
+      if (state.sourceKind === 'snapshot') { pill.classList.add('snapshot'); label = T.snapshot; }
+      else if (ageSec > 300) { pill.classList.add('stale'); label = `${T.stale} (${Math.floor(ageSec / 60)}m)`; }
       meta.textContent = T.updated(fmtKst(data.generated_at), state.countdown);
     }
     pill.replaceChildren(el('span', '', 'dc-dot'), el('span', label));
@@ -339,33 +389,22 @@
   const renderKpis = (data) => {
     const s = data.summary;
     const budget = (data.site && data.site.facility_power_kw_budget) || 150;
+    const cephFleet = (data.fleets || []).find((f) => f.ceph);
+    const ceph = cephFleet ? cephFleet.ceph : null;
     const wrap = $('dc-kpis');
     wrap.replaceChildren();
 
-    // 1. dmetric radial card
     const dm = el('button', undefined, 'dc-kpi dc-kpi-dmetric');
     dm.type = 'button';
-    dm.style.textAlign = 'left';
-    dm.addEventListener('click', () => {
-      state.showDims = !state.showDims;
-      $('dc-dmetric-panel').hidden = !state.showDims;
-    });
+    dm.addEventListener('click', () => { state.showDims = !state.showDims; $('dc-dmetric-panel').hidden = !state.showDims; });
     const dmInfo = el('div');
-    dmInfo.append(
-      el('div', T.kpis.dmetric, 'dc-kpi-label'),
-      el('div', `${s.dmetric.toFixed(2)}`, 'dc-kpi-val'),
-      el('div', T.kpis.dmetricSub(s.dmetric_potential || s.dmetric), 'dc-kpi-sub')
-    );
+    dmInfo.append(el('div', T.kpis.dmetric, 'dc-kpi-label'), el('div', s.dmetric.toFixed(2), 'dc-kpi-val'), el('div', T.kpis.dmetricSub(s.dmetric_potential || s.dmetric), 'dc-kpi-sub'));
     dm.append(buildRing(s.dmetric), dmInfo);
     wrap.append(dm);
 
     const makeKpi = (label, val, sub, pct, barCls) => {
       const card = el('div', undefined, 'dc-kpi');
-      card.append(
-        el('div', label, 'dc-kpi-label'),
-        el('div', val, 'dc-kpi-val'),
-        el('div', sub, 'dc-kpi-sub')
-      );
+      card.append(el('div', label, 'dc-kpi-label'), el('div', val, 'dc-kpi-val'), el('div', sub, 'dc-kpi-sub'));
       if (pct !== null) {
         const bar = el('div', undefined, 'dc-kpi-bar');
         const fill = el('i', '', barCls || '');
@@ -378,14 +417,15 @@
 
     const gpuPct = s.gpus_total ? (100 * s.gpus_active) / s.gpus_total : 0;
     const fabricPct = s.roce_100g_total ? (100 * s.roce_100g_healthy) / s.roce_100g_total : 100;
-    const cephPct = s.ceph_osds_total ? (100 * s.ceph_osds_up) / s.ceph_osds_total : 100;
+    const cephPct = ceph ? ceph.used_pct : (s.ceph_osds_total ? (100 * s.ceph_osds_up) / s.ceph_osds_total : 100);
+    const cephBarCls = ceph ? (ceph.used_pct >= 85 ? 'crit' : ceph.used_pct >= 75 ? 'warn' : 'info') : '';
 
     wrap.append(
       makeKpi(T.kpis.compute, `${s.gpus_active}/${s.gpus_total}`, T.kpis.computeSub(s), gpuPct, gpuPct < 90 ? 'warn' : ''),
       makeKpi(T.kpis.fabric, `${s.roce_100g_healthy}/${s.roce_100g_total}`, T.kpis.fabricSub(s), fabricPct, fabricPct < 100 ? 'warn' : ''),
       makeKpi(T.kpis.thermal, `${s.temp_max_c.toFixed(0)}°C max`, T.kpis.thermalSub(s, budget), (100 * s.power_kw) / budget, s.throttled_gpus > 0 ? 'warn' : 'info'),
       makeKpi(T.kpis.mcp, `${s.resident_models_count} models`, T.kpis.mcpSub(s.resident_models_count), 100, 'info'),
-      makeKpi(T.kpis.ceph, `${s.ceph_osds_up}/${s.ceph_osds_total}`, T.kpis.cephSub(s), cephPct, cephPct < 100 ? 'crit' : '')
+      makeKpi(T.kpis.ceph, ceph ? `${ceph.avail_tb.toFixed(1)} TB free` : `${s.ceph_osds_up}/${s.ceph_osds_total}`, T.kpis.cephSub(s, ceph), cephPct, cephBarCls)
     );
 
     const panel = $('dc-dmetric-panel');
@@ -402,6 +442,25 @@
       box.append(head, bar, el('div', d.detail, 'dc-dim-desc'));
       panel.append(box);
     });
+  };
+
+  const openFloor = () => { state.level = 'floor'; state.fleetId = null; state.focusNode = null; renderStage(activeData()); };
+  const openTable = (aisle, table) => { state.level = 'table'; state.aisle = aisle; state.table = table; state.fleetId = null; state.focusNode = null; renderStage(activeData()); };
+  const openFleet = (fleetId, nodeId = null) => {
+    const data = activeData();
+    const fl = (data.fleets || []).find((f) => f.id === fleetId);
+    if (!fl) return;
+    const coord = fleetCoord(fl);
+    if (coord) {
+      state.aisle = Number(coord.split('.')[0]);
+      state.table = Math.floor(parseInt(coord.split('.')[1], 16) / 4) + 1;
+    }
+    state.level = 'fleet';
+    state.fleetId = fleetId;
+    state.focusNode = nodeId;
+    renderStage(data);
+    const target = nodeId ? document.querySelector(`[data-node-row="${nodeId}"]`) : $('floorplan');
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
   const renderActions = (data) => {
@@ -423,10 +482,8 @@
     const list = state.actionFilter === 'all' ? actions : actions.filter((a) => a.severity === state.actionFilter);
     const grid = $('dc-actions-grid');
     grid.replaceChildren();
-    if (!list.length) {
-      grid.append(el('div', T.noActions, 'dc-empty'));
-      return;
-    }
+    if (!list.length) { grid.append(el('div', T.noActions, 'dc-empty')); return; }
+
     list.forEach((a) => {
       const card = el('article', undefined, `dc-action ${a.severity}`);
       const top = el('div', undefined, 'dc-action-top');
@@ -436,16 +493,8 @@
       if (a.impact) right.append(el('span', a.impact, 'dc-chip'));
       if (a.dmetric_delta) right.append(el('span', `${a.dmetric_delta} dmetric`, 'dc-delta'));
       top.append(right);
-      card.append(
-        top,
-        el('div', a.title, 'dc-action-title'),
-        el('div', a.location || '', 'dc-action-loc'),
-        el('p', a.summary, 'dc-action-desc'),
-        el('div', `${T.nextStep} ${a.next_step}`, 'dc-action-next')
-      );
-      card.addEventListener('click', () => {
-        if (a.fleet_id) jumpToFleet(a.fleet_id, a.node_id || null);
-      });
+      card.append(top, el('div', a.title, 'dc-action-title'), el('div', a.location || '', 'dc-action-loc'), el('p', a.summary, 'dc-action-desc'), el('div', `${T.nextStep} ${a.next_step}`, 'dc-action-next'));
+      card.addEventListener('click', () => { if (a.fleet_id) openFleet(a.fleet_id, a.node_id || null); });
       grid.append(card);
     });
   };
@@ -456,117 +505,437 @@
     (data.mcp_endpoints || []).forEach((ep) => {
       const card = el('article', undefined, 'dc-mcp-card' + (ep.status === 'degraded' ? ' degraded' : ''));
       const head = el('div', undefined, 'dc-mcp-head');
-      head.append(
-        el('span', ep.label, 'dc-mcp-id'),
-        el('span', T.status[ep.status] || ep.status, `dc-badge ${ep.status}`)
-      );
+      const fl = (data.fleets || []).find((f) => f.id === ep.fleet_id || f.mcp_endpoint === ep.id);
+      const coord = fl ? fleetCoord(fl) : null;
+      head.append(el('span', coord ? `${ep.label} (${coord})` : ep.label, 'dc-mcp-id'), el('span', T.status[ep.status] || ep.status, `dc-badge ${ep.status}`));
       const list = el('div', undefined, 'dc-mcp-models');
       (ep.models || []).forEach((m) => {
         const row = el('div', undefined, 'dc-mcp-model');
-        row.append(
-          el('span', m.name, 'name'),
-          el('span', `${m.topology} · ${m.served_count ? T.served(m.served_count) : m.context}`, 'meta')
-        );
+        row.append(el('span', m.name, 'name'), el('span', `${m.topology} · ${m.served_count ? T.served(m.served_count) : m.context}`, 'meta'));
         list.append(row);
       });
       card.append(head, list);
-      card.addEventListener('click', () => {
-        const fl = (data.fleets || []).find((f) => f.id === ep.fleet_id || f.mcp_endpoint === ep.id);
-        if (fl) jumpToFleet(fl.id, null);
-      });
+      if (fl) card.addEventListener('click', () => openFleet(fl.id, null));
       wrap.append(card);
     });
   };
 
-  const filterFleets = (data) => {
-    const q = state.search.trim().toLowerCase();
-    const baseFleets = [...(data.fleets || [])];
-    (data.pools || []).forEach((p) => {
-      if (!baseFleets.some((f) => f.pool === p.id)) {
-        baseFleets.push({
-          id: `${p.id}-pool`, name: T.pools[p.id] || p.name, pool: p.id,
-          aisle_slot: p.hw_class === 'm5-ultra' ? 'M5UE Rack' : 'Infra',
-          aisle_side: 'pool', aisle_pair: 0,
-          switch_leaf: p.hw_class === 'm5-ultra' ? 'TB5 / 100G' : '10G Mgmt',
-          mcp_endpoint: null, hw_class: p.hw_class,
-          status: p.active > 0 ? 'healthy' : 'planned',
-          gpus_active: p.active, gpus_total: p.total || p.target,
-          roce_healthy: 0, roce_total: 0, temp_min_c: null, temp_max_c: null,
-          power_kw: 0, ceph_osds_up: 0, ceph_osds_total: 0,
-          workloads: [{ model: p.name, topology: `${p.active}/${p.target}`, context: p.active > 0 ? 'Active' : 'Planned', replicas: p.active, status: p.active > 0 ? 'healthy' : 'planned' }],
-          nodes: [],
-        });
+  const makeCephBox = (ceph) => {
+    const box = el('div', undefined, 'dc-ceph-box');
+    const top = el('div', undefined, 'dc-ceph-top');
+    const hCls = ceph.health === 'HEALTH_OK' ? 'healthy' : 'degraded';
+    top.append(el('span', T.cephTitle), el('span', ceph.health || 'CEPH', `dc-badge ${hCls}`));
+    const bar = el('div', undefined, 'dc-ceph-bar');
+    const fill = el('i', '', ceph.used_pct >= 85 ? 'crit' : ceph.used_pct >= 75 ? 'warn' : '');
+    fill.style.width = `${Math.min(100, ceph.used_pct)}%`;
+    bar.append(fill);
+    box.append(top, bar, el('div', T.cephAvail(ceph), 'dc-l2-sub'));
+    return box;
+  };
+
+  const renderCrumbsAndLegend = (data) => {
+    const leg = $('dc-legend');
+    leg.replaceChildren();
+    (T.legend[state.metric] || T.legend.health).forEach(([col, txt]) => {
+      const s = el('span'); const sw = el('i', '', 'dc-sw'); sw.style.background = col;
+      s.append(sw, document.createTextNode(txt)); leg.append(s);
+    });
+
+    const crumbs = $('dc-crumbs');
+    crumbs.replaceChildren();
+    const b1 = el('button', T.floorplan, 'dc-crumb' + (state.level === 'floor' ? ' current' : ''));
+    b1.type = 'button'; b1.addEventListener('click', openFloor);
+    crumbs.append(b1);
+
+    if (state.level === 'table' || state.level === 'fleet') {
+      const fl = state.fleetId ? (data.fleets || []).find((f) => f.id === state.fleetId) : null;
+      const hasCoord = fl ? Boolean(fleetCoord(fl)) : true;
+      if (hasCoord) {
+        const base = (state.table - 1) * 4;
+        const tLabel = `${T.aisle(state.aisle)} · ${T.table(state.table)} (${state.aisle}.${HEX[base]}–${state.aisle}.${HEX[base + 3]})`;
+        crumbs.append(el('span', '›', 'dc-crumb-sep'));
+        const b2 = el('button', tLabel, 'dc-crumb' + (state.level === 'table' ? ' current' : ''));
+        b2.type = 'button'; b2.addEventListener('click', () => openTable(state.aisle, state.table));
+        crumbs.append(b2);
       }
-    });
-    return baseFleets.filter((f) => {
-      if (state.pool !== 'all' && f.pool !== state.pool) return false;
-      if (state.statusFilter === 'issues' && f.status === 'healthy') return false;
-      if (state.statusFilter === 'healthy' && f.status !== 'healthy') return false;
-      if (!q) return true;
-      if (f.name.toLowerCase().includes(q) || (f.aisle_slot || '').toLowerCase().includes(q)) return true;
-      if ((f.mcp_endpoint || '').toLowerCase().includes(q)) return true;
-      if ((f.workloads || []).some((w) => w.model.toLowerCase().includes(q))) return true;
-      if ((f.nodes || []).some((n) => n.id.toLowerCase().includes(q) || (n.role || '').toLowerCase().includes(q))) return true;
-      return false;
-    });
-  };
-
-  const jumpToFleet = (fleetId, nodeId) => {
-    state.pool = 'all';
-    state.statusFilter = 'all';
-    state.expandedFleets.add(fleetId);
-    state.focusNode = nodeId;
-    renderFleetsSection(activeData());
-    const target = nodeId ? document.querySelector(`[data-node-row="${nodeId}"]`) : document.querySelector(`[data-fleet-id="${fleetId}"]`);
-    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  };
-
-  const toggleFleet = (fleetId, nodeId) => {
-    if (nodeId) {
-      state.expandedFleets.add(fleetId);
-      state.focusNode = nodeId;
-    } else if (state.expandedFleets.has(fleetId)) {
-      state.expandedFleets.delete(fleetId);
-      state.focusNode = null;
-    } else {
-      state.expandedFleets.add(fleetId);
-      state.focusNode = null;
-    }
-    renderFleetsSection(activeData());
-    if (nodeId) {
-      const row = document.querySelector(`[data-node-row="${nodeId}"]`);
-      if (row) row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      if (state.level === 'fleet' && fl) {
+        const c = fleetCoord(fl);
+        crumbs.append(el('span', '›', 'dc-crumb-sep'));
+        const b3 = el('button', c ? `${c} · ${fl.name}` : fl.name, 'dc-crumb current');
+        b3.type = 'button';
+        crumbs.append(b3);
+      }
     }
   };
 
+  /* LEVEL 1: HORIZONTAL PHYSICAL FLOORPLAN (Aisle 1 Top, Aisle 0 Bottom, 4 Tables L->R) */
+  const renderFloorplan = (data) => {
+    const byCoord = new Map();
+    (data.fleets || []).forEach((f) => { const c = fleetCoord(f); if (c) byCoord.set(c, f); });
+
+    const floor = el('div', undefined, 'dc-floor');
+    [1, 0].forEach((aisle) => {
+      const block = el('div', undefined, 'dc-aisle-block');
+      const head = el('div', undefined, 'dc-aisle-head');
+      let aisleActive = 0; let aisleTotal = 0;
+      for (let h = 0; h < 16; h++) {
+        const fl = byCoord.get(`${aisle}.${HEX[h]}`);
+        if (fl) { aisleActive += fl.gpus_active; aisleTotal += fl.gpus_total; }
+      }
+      const title = el('div', undefined, 'dc-aisle-title');
+      title.append(el('span', T.aisle(aisle)), el('span', aisleTotal ? `${aisleActive}/${aisleTotal} GPUs` : T.emptySlot, `dc-badge ${aisleTotal ? (aisleActive < aisleTotal ? 'degraded' : 'healthy') : 'empty'}`));
+      head.append(title, el('span', T.aisleAxis(aisle), 'dc-aisle-axis'));
+      block.append(head);
+
+      const row = el('div', undefined, 'dc-tables-row');
+      for (let tbl = 1; tbl <= 4; tbl++) {
+        const base = (tbl - 1) * 4;
+        // 2x2 quad: Top row = Even (base, base+2), Bottom row = Odd (base+1, base+3)
+        const order = [base, base + 2, base + 1, base + 3];
+        const tblFleets = order.map((h) => byCoord.get(`${aisle}.${HEX[h]}`) || null);
+        const pop = tblFleets.filter(Boolean);
+        const helpers = pop.flatMap((f) => f.helper_nodes || []);
+        const hasIssue = pop.some((f) => f.status === 'degraded' || f.status === 'down');
+        const gActive = pop.reduce((a, f) => a + f.gpus_active, 0);
+        const gTotal = pop.reduce((a, f) => a + f.gpus_total, 0);
+
+        const card = el('article', undefined, 'dc-table-card' + (hasIssue ? ' has-issue' : '') + (!pop.length ? ' empty-table' : ''));
+        card.title = T.tableHint;
+        card.addEventListener('click', () => openTable(aisle, tbl));
+
+        const th = el('div', undefined, 'dc-table-head');
+        th.append(el('span', `${T.table(tbl)} · ${aisle}.${HEX[base]}–${aisle}.${HEX[base + 3]}`, 'dc-table-id'));
+        const tm = el('span', pop.length ? `${gActive}/${gTotal}` : '0/64', 'dc-table-meta');
+        th.append(tm);
+        card.append(th);
+
+        const quad = el('div', undefined, 'dc-table-quad');
+        order.forEach((h) => {
+          const coord = `${aisle}.${HEX[h]}`;
+          const fl = byCoord.get(coord);
+          const box = el('div', undefined, 'dc-fleet-led-box' + (!fl ? ' empty' : fl.status === 'degraded' || fl.status === 'down' ? ' degraded' : ''));
+          const top = el('div', undefined, 'dc-fleet-led-top');
+          top.append(el('span', coord, 'dc-coord'));
+          const mLabel = fl && fl.workloads && fl.workloads[0] ? fl.workloads[0].model : T.emptySlot;
+          top.append(el('span', mLabel, 'dc-fleet-led-model'));
+          box.append(top);
+
+          const leds = el('div', undefined, 'dc-leds');
+          for (let i = 0; i < 16; i++) {
+            const nd = fl && fl.nodes ? fl.nodes[i] : null;
+            const led = el('span', '', 'dc-led ' + nodeLedClass(nd, state.metric));
+            if (nd) led.title = `${nd.id} (${coord}) · ${nd.status} · ${nd.temp_c}°C`;
+            leds.append(led);
+          }
+          box.append(leds);
+
+          if (fl && fl.ceph) {
+            const cb = el('div', undefined, 'dc-kpi-bar');
+            const cf = el('i', '', fl.ceph.used_pct >= 85 ? 'crit' : fl.ceph.used_pct >= 75 ? 'warn' : 'info');
+            cf.style.width = `${Math.min(100, fl.ceph.used_pct)}%`;
+            cb.append(cf);
+            cb.title = T.cephAvail(fl.ceph);
+            box.append(cb);
+          }
+          quad.append(box);
+        });
+        card.append(quad);
+
+        if (helpers.length) {
+          const hRow = el('div', undefined, 'dc-led-helper-row');
+          hRow.append(el('span', '33rd / Helper'));
+          helpers.forEach((hn) => {
+            const pill = el('span', undefined, 'dc-helper-pill');
+            pill.append(el('i', '', 'dc-helper-dot' + (hn.status === 'down' ? ' down' : '')), el('span', T.helperTag(hn.id)));
+            hRow.append(pill);
+          });
+          card.append(hRow);
+        }
+
+        const tblSwitches = (data.switches || []).filter((sw) => sw.aisle === aisle && sw.table === tbl);
+        if (tblSwitches.length) {
+          const swRow = el('div', undefined, 'dc-sw-strip');
+          tblSwitches.forEach((sw) => {
+            const p = el('span', undefined, `dc-sw-pill ${sw.status || 'connected'}`);
+            const portTxt = sw.ports_total ? ` ${sw.ports_up}/${sw.ports_total}` : '';
+            p.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id}${sw.under_coord ? ' @' + sw.under_coord : ''}${portTxt}`));
+            p.title = `${sw.id} (${sw.model}) · ${sw.role} · ${sw.status}${sw.uplink ? ' · ' + sw.uplink : ''}`;
+            swRow.append(p);
+          });
+          card.append(swRow);
+        }
+        row.append(card);
+      }
+      block.append(row);
+      floor.append(block);
+    });
+
+    // Core / Spine & Unassigned Switches Bar
+    const coreSwitches = (data.switches || []).filter((sw) => sw.aisle === null || sw.aisle === undefined || !sw.table);
+    if (coreSwitches.length) {
+      const sb = el('div', undefined, 'dc-spine-bar');
+      sb.append(el('span', T.swSpine, 'dc-spine-title'));
+      const sl = el('div', undefined, 'dc-spine-list');
+      coreSwitches.forEach((sw) => {
+        const p = el('span', undefined, `dc-sw-pill ${sw.status || 'connected'}`);
+        const portTxt = sw.ports_total ? ` · ${sw.ports_up}/${sw.ports_total}` : '';
+        p.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id} (${sw.model} · ${sw.role}${portTxt})`));
+        p.title = sw.note || sw.uplink || sw.role;
+        sl.append(p);
+      });
+      sb.append(sl);
+      floor.append(sb);
+    }
+
+    // Non-aisle pools (M5 Ultra, Workstations, Fleet 0 Dev)
+    const side = el('div', undefined, 'dc-side-pools');
+    const devFleet = (data.fleets || []).find((f) => f.pool === 'sparks-dev');
+    const m5Fleet = (data.fleets || []).find((f) => f.pool === 'm5ue');
+    const wsPool = (data.pools || []).find((p) => p.id === 'workstations');
+    const m5Pool = (data.pools || []).find((p) => p.id === 'm5ue');
+
+    const makeSideCard = (title, badgeTxt, badgeCls, nodes, sub, onClick) => {
+      const c = el('article', undefined, 'dc-side-pool');
+      const h = el('div', undefined, 'dc-side-pool-head');
+      h.append(el('h3', title), el('span', badgeTxt, `dc-badge ${badgeCls}`));
+      c.append(h);
+      if (nodes && nodes.length) {
+        const leds = el('div', undefined, 'dc-leds');
+        leds.style.gridTemplateColumns = `repeat(${Math.min(16, nodes.length)}, minmax(0, 1fr))`;
+        nodes.forEach((n) => {
+          const l = el('span', '', 'dc-led ' + nodeLedClass(n, state.metric));
+          l.title = `${n.id} · ${n.status}`;
+          leds.append(l);
+        });
+        c.append(leds);
+      }
+      c.append(el('div', sub, 'dc-l2-sub'));
+      if (onClick) c.addEventListener('click', onClick);
+      return c;
+    };
+
+    side.append(
+      makeSideCard(
+        T.sidePools.m5ue,
+        m5Fleet ? `${m5Fleet.gpus_active}/${m5Fleet.gpus_total}` : `0/${(m5Pool && m5Pool.target) || 26}`,
+        m5Fleet ? 'm5' : 'planned',
+        m5Fleet ? m5Fleet.nodes : [],
+        m5Fleet ? 'Metal 512 GB unified pool · Click for nodes' : 'Target 26× M5 Ultra · Preview in 512+26 mode',
+        m5Fleet ? () => openFleet(m5Fleet.id, null) : null
+      ),
+      makeSideCard(
+        T.sidePools.workstations,
+        `${(wsPool && wsPool.active) || 1}/${(wsPool && wsPool.target) || 12}`,
+        'healthy',
+        (data.fleets || []).flatMap((f) => f.helper_nodes || []),
+        'Control plane, dev workstations & cold-RAID helpers',
+        () => openTable(0, 1)
+      ),
+      makeSideCard(
+        T.sidePools['sparks-dev'],
+        devFleet ? `${devFleet.gpus_active}/${devFleet.gpus_total}` : '16/16',
+        'healthy',
+        devFleet ? devFleet.nodes : [],
+        'Reserved for sparkpipe dev qualification · Click for 16 nodes',
+        devFleet ? () => openFleet(devFleet.id, null) : null
+      )
+    );
+    floor.append(side);
+    return floor;
+  };
+
+  /* LEVEL 2: TABLE VIEW (4 Fleets in 2x2 Even/Odd layout with progressive detail) */
+  const renderTableView = (data) => {
+    const byCoord = new Map();
+    (data.fleets || []).forEach((f) => { const c = fleetCoord(f); if (c) byCoord.set(c, f); });
+
+    const base = (state.table - 1) * 4;
+    const order = [base, base + 2, base + 1, base + 3];
+    const view = el('div', undefined, 'dc-table-view');
+    const grid = el('div', undefined, 'dc-table-grid');
+
+    order.forEach((h) => {
+      const coord = `${state.aisle}.${HEX[h]}`;
+      const fl = byCoord.get(coord);
+      if (!fl) {
+        const empty = el('article', undefined, 'dc-l2-card empty');
+        empty.append(
+          el('div', `${coord} · ${h % 2 === 1 ? 'Odd' : 'Even'}`, 'dc-coord'),
+          el('div', T.emptySlot, 'dc-empty')
+        );
+        grid.append(empty);
+        return;
+      }
+
+      const card = el('article', undefined, `dc-l2-card ${fl.status}`);
+      card.addEventListener('click', () => openFleet(fl.id, null));
+
+      const head = el('div', undefined, 'dc-l2-head');
+      const title = el('div', undefined, 'dc-l2-title');
+      const h3 = el('h3');
+      h3.append(el('span', coord, 'dc-coord'), el('span', fl.name));
+      if (fl.mcp_endpoint) h3.append(el('span', fl.mcp_endpoint, 'dc-chip'));
+      if (fl.ceph) h3.append(el('span', 'CEPH', 'dc-chip ceph'));
+      title.append(h3, el('div', `${fl.aisle_slot || ''} · ${fl.switch_leaf || fl.hw_class}`, 'dc-l2-sub'));
+      head.append(title, el('span', `${T.status[fl.status] || fl.status} ${fl.gpus_active}/${fl.gpus_total}`, `dc-badge ${fl.status}`));
+      card.append(head);
+
+      const wWrap = el('div', undefined, 'dc-tabs');
+      (fl.workloads || []).forEach((w) => {
+        wWrap.append(el('span', `${w.model} · ${w.topology}`, 'dc-chip' + (w.status === 'degraded' ? ' degraded' : '')));
+      });
+      card.append(wWrap);
+
+      const ng = el('div', undefined, 'dc-node-grid');
+      (fl.nodes || []).forEach((n) => {
+        const cell = el('button', shortNode(n.id), 'dc-node-cell ' + nodeLedClass(n, state.metric));
+        cell.type = 'button';
+        cell.title = `${n.id} · ${n.role} · ${n.temp_c}°C · CPU ${n.cpu_pct ?? '—'}% · Disk ${fmtDisk(n.disk_free_gb)}`;
+        cell.addEventListener('click', (e) => { e.stopPropagation(); openFleet(fl.id, n.id); });
+        ng.append(cell);
+      });
+      card.append(ng);
+
+      const st = fleetStats(fl);
+      const statsGrid = el('div', undefined, 'dc-l2-stats');
+      [
+        [T.stats.temp, fl.temp_min_c !== null ? `${fl.temp_min_c}–${fl.temp_max_c}°C` : '—'],
+        [T.stats.power, `${fl.power_kw.toFixed(2)} kW`],
+        [T.stats.fabric, fl.roce_total ? `${fl.roce_healthy}/${fl.roce_total} 100G` : '10G'],
+        [T.stats.cpu, st.avgCpu],
+        [T.stats.disk, st.minDisk],
+        [T.stats.bw, st.totalBw],
+      ].forEach(([k, v]) => {
+        const box = el('div', undefined, 'dc-stat');
+        box.append(el('span', k, 'k'), el('span', v, 'v'));
+        statsGrid.append(box);
+      });
+      card.append(statsGrid);
+
+      if (fl.ceph) card.append(makeCephBox(fl.ceph));
+      if (fl.helper_nodes && fl.helper_nodes.length) {
+        const hBox = el('div', undefined, 'dc-led-helper-row');
+        hBox.append(el('span', '33rd / Helper Node'));
+        fl.helper_nodes.forEach((hn) => {
+          const p = el('span', undefined, 'dc-helper-pill');
+          p.append(el('i', '', 'dc-helper-dot' + (hn.status === 'down' ? ' down' : '')), el('span', `${hn.id} · ${fmtDisk(hn.disk_free_gb)} free`));
+          hBox.append(p);
+        });
+        card.append(hBox);
+      }
+
+      const foot = el('div', T.fleetHint, 'dc-action-loc');
+      card.append(foot);
+      grid.append(card);
+    });
+
+    view.append(grid);
+
+    // Table Switches (positioned under the Odd fleets)
+    const tblSwitches = (data.switches || []).filter((sw) => sw.aisle === state.aisle && sw.table === state.table);
+    if (tblSwitches.length) {
+      view.append(el('div', T.swUnderOdd, 'dc-spine-title'));
+      const swGrid = el('div', undefined, 'dc-sw-grid');
+      tblSwitches.forEach((sw) => {
+        const sc = el('div', undefined, `dc-sw-card ${sw.status || 'connected'}`);
+        const sh = el('div', undefined, 'dc-sw-card-head');
+        sh.append(
+          el('span', `${sw.id}${sw.under_coord ? ' @ ' + sw.under_coord : ''}`),
+          el('span', T.status[sw.status] || sw.status, `dc-badge ${sw.status === 'connected' ? 'healthy' : sw.status === 'unconnected' ? 'empty' : 'degraded'}`)
+        );
+        sc.append(
+          sh,
+          el('div', `${sw.model} · ${sw.role}${sw.ports_total ? ' · ' + sw.ports_up + '/' + sw.ports_total + ' ports UP' : ''}`, 'dc-l2-sub'),
+          el('div', `${sw.serves_coords && sw.serves_coords.length ? 'Serves: ' + sw.serves_coords.join(', ') + ' · ' : ''}${sw.uplink || ''}`, 'dc-l2-sub')
+        );
+        if (sw.note) sc.append(el('div', sw.note, 'dc-action-desc'));
+        swGrid.append(sc);
+      });
+      view.append(swGrid);
+    }
+    return view;
+  };
+
+  /* LEVEL 3: FLEET FULL DETAIL VIEW (ALL Metrics for ALL Nodes in 1 Sortable Table) */
   const statusOrder = { down: 0, degraded: 1, healthy: 2, planned: 3 };
 
-  const buildFleetDetailPanel = (f, data) => {
-    const panel = el('div', undefined, 'dc-fleet-detail');
-    const linked = (data.actions || []).filter((a) => a.fleet_id === f.id);
-    linked.forEach((a) => {
-      panel.append(el('div', `[${T.sev[a.severity] || a.severity}] ${a.title} — ${a.next_step}`, 'dc-note-box' + (a.severity === 'urgent' ? ' urgent' : '')));
+  const renderFleetView = (data) => {
+    const fl = (data.fleets || []).find((f) => f.id === state.fleetId);
+    if (!fl) return el('div', T.emptySlot, 'dc-empty');
+
+    const view = el('div', undefined, 'dc-l3-view');
+    const hdr = el('div', undefined, 'dc-l3-header');
+    const top = el('div', undefined, 'dc-l3-top');
+    const coord = fleetCoord(fl);
+
+    const left = el('div');
+    const h2 = el('h2');
+    if (coord) h2.append(el('span', coord, 'dc-coord'));
+    h2.append(el('span', fl.name));
+    h2.append(el('span', `${T.status[fl.status] || fl.status} ${fl.gpus_active}/${fl.gpus_total}`, `dc-badge ${fl.status}`));
+    const fSwitches = coord ? (data.switches || []).filter((sw) => (sw.serves_coords || []).includes(coord) || sw.under_coord === coord) : [];
+    fSwitches.forEach((sw) => {
+      const sp = el('span', undefined, `dc-sw-pill ${sw.status || 'connected'}`);
+      sp.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id} ${sw.ports_up}/${sw.ports_total}`));
+      h2.append(sp);
     });
+    left.append(h2, el('div', `${fl.aisle_slot || ''} · ${fl.switch_leaf || fl.hw_class}${fl.mcp_endpoint ? ' · MCP: ' + fl.mcp_endpoint : ''}`, 'dc-l2-sub'));
 
-    const nodes = [...(f.nodes || [])];
-    if (!nodes.length) {
-      panel.append(el('div', T.plannedBody(f), 'dc-note-box'));
-      return panel;
+    // Sibling fleet switcher pills within the same table (1-click jump across all 4 fleets!)
+    const sibWrap = el('div', undefined, 'dc-tabs');
+    if (coord) {
+      const base = (state.table - 1) * 4;
+      [base, base + 1, base + 2, base + 3].forEach((h) => {
+        const sc = `${state.aisle}.${HEX[h]}`;
+        const sf = (data.fleets || []).find((x) => fleetCoord(x) === sc);
+        if (!sf) return;
+        const b = el('button', `${sc} · ${sf.name}`, 'dc-tab' + (sf.id === fl.id ? ' active' : ''));
+        b.type = 'button';
+        b.addEventListener('click', () => openFleet(sf.id, null));
+        sibWrap.append(b);
+      });
     }
+    top.append(left, sibWrap);
+    hdr.append(top);
 
-    const hasCeph = nodes.some((n) => n.ceph_osd);
-    const colKeys = ['slot', 'id', 'status', 'role', 'temp_c', 'power_w', 'clock_mhz', 'link_100g'];
+    const st = fleetStats(fl);
+    const kpis = el('div', undefined, 'dc-l3-kpis');
+    [
+      [T.stats.temp, fl.temp_min_c !== null ? `${fl.temp_min_c}–${fl.temp_max_c}°C` : '—'],
+      [T.stats.power, `${fl.power_kw.toFixed(2)} kW`],
+      [T.stats.fabric, fl.roce_total ? `${fl.roce_healthy}/${fl.roce_total} 100G` : '10G'],
+      [T.stats.cpu, st.avgCpu],
+      [T.stats.disk, st.minDisk],
+      [T.stats.bw, st.totalBw],
+    ].forEach(([k, v]) => {
+      const box = el('div', undefined, 'dc-stat');
+      box.append(el('span', k, 'k'), el('span', v, 'v'));
+      kpis.append(box);
+    });
+    hdr.append(kpis);
+    if (fl.ceph) hdr.append(makeCephBox(fl.ceph));
+
+    const linked = (data.actions || []).filter((a) => a.fleet_id === fl.id);
+    linked.forEach((a) => {
+      hdr.append(el('div', `[${T.sev[a.severity] || a.severity}] ${a.title} — ${a.next_step}`, 'dc-note-box' + (a.severity === 'urgent' ? ' urgent' : '')));
+    });
+    view.append(hdr);
+
+    // Full sortable node table (includes attached +1 helper nodes at the bottom!)
+    const allNodes = [...(fl.nodes || []), ...(fl.helper_nodes || [])];
+    const hasCeph = allNodes.some((n) => n.ceph_osd);
+    const colKeys = ['slot', 'id', 'status', 'role', 'temp_c', 'power_w', 'clock_mhz', 'cpu_pct', 'disk_free_gb', 'bw_total', 'link_100g'];
     if (hasCeph) colKeys.push('ceph_osd');
     colKeys.push('note');
-    const numCols = new Set(['temp_c', 'power_w', 'clock_mhz']);
+    const numCols = new Set(['temp_c', 'power_w', 'clock_mhz', 'cpu_pct', 'disk_free_gb', 'bw_total']);
 
-    nodes.sort((a, b) => {
+    allNodes.sort((a, b) => {
       const k = state.sortBy;
-      let va = a[k];
-      let vb = b[k];
+      let va = k === 'bw_total' ? ((a.bw_rx_mbps || 0) + (a.bw_tx_mbps || 0)) : a[k];
+      let vb = k === 'bw_total' ? ((b.bw_rx_mbps || 0) + (b.bw_tx_mbps || 0)) : b[k];
       if (k === 'status') { va = statusOrder[va] ?? 9; vb = statusOrder[vb] ?? 9; }
-      if (va === null || va === undefined) va = '';
-      if (vb === null || vb === undefined) vb = '';
+      if (va === null || va === undefined) va = -1;
+      if (vb === null || vb === undefined) vb = -1;
       if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * state.sortDir;
       return String(va).localeCompare(String(vb)) * state.sortDir;
     });
@@ -580,8 +949,8 @@
       const th = el('th', (T.cols[k] || k) + arrow, numCols.has(k) ? 'num' : '');
       th.addEventListener('click', () => {
         if (state.sortBy === k) state.sortDir *= -1;
-        else { state.sortBy = k; state.sortDir = k === 'temp_c' || k === 'power_w' ? -1 : 1; }
-        renderFleetsSection(activeData());
+        else { state.sortBy = k; state.sortDir = (k === 'temp_c' || k === 'power_w' || k === 'cpu_pct' || k === 'bw_total') ? -1 : 1; }
+        renderStage(activeData());
       });
       hrow.append(th);
     });
@@ -589,7 +958,7 @@
     tbl.append(thead);
 
     const tbody = el('tbody');
-    nodes.forEach((n) => {
+    allNodes.forEach((n) => {
       const cls = [];
       if (n.status === 'down') cls.push('row-down');
       else if (n.status === 'degraded') cls.push('row-degraded');
@@ -597,22 +966,41 @@
       const tr = el('tr', undefined, cls.join(' '));
       tr.dataset.nodeRow = n.id;
 
-      const slotTxt = `#${String(n.slot || 0).padStart(2, '0')}${n.rank !== null && n.rank !== undefined ? ' · r' + n.rank : ''}`;
+      const slotTxt = n.slot ? `#${String(n.slot).padStart(2, '0')}${n.rank !== null && n.rank !== undefined ? ' · r' + n.rank : ''}` : '+1';
       tr.append(el('td', slotTxt, 'dim'));
       tr.append(el('td', n.id));
-      const stTd = el('td');
-      stTd.append(el('span', T.status[n.status] || n.status, `dc-badge ${n.status}`));
-      tr.append(stTd);
+      const stTd = el('td'); stTd.append(el('span', T.status[n.status] || n.status, `dc-badge ${n.status}`)); tr.append(stTd);
       tr.append(el('td', n.role || '—'));
 
-      const tempCls = n.temp_c >= 60 ? 'num hot' : (n.temp_c >= 45 ? 'num warm' : 'num');
+      const tempCls = n.temp_c >= 60 ? 'num hot' : n.temp_c >= 45 ? 'num warm' : 'num';
       tr.append(el('td', n.temp_c !== null && n.temp_c !== undefined ? `${n.temp_c}°C` : '—', tempCls));
       tr.append(el('td', n.power_w ? `${n.power_w} W` : '—', 'num'));
-      const clkTxt = n.clock_mhz ? `${n.clock_mhz} MHz${n.throttled ? ' !' : ''}` : '—';
-      tr.append(el('td', clkTxt, n.throttled ? 'num warm' : 'num'));
+      tr.append(el('td', n.clock_mhz ? `${n.clock_mhz} MHz${n.throttled ? ' !' : ''}` : '—', n.throttled ? 'num warm' : 'num'));
+
+      const cpuCls = n.cpu_pct >= 90 ? 'num hot' : n.cpu_pct >= 70 ? 'num warm' : 'num';
+      tr.append(el('td', n.cpu_pct !== null && n.cpu_pct !== undefined ? `${n.cpu_pct.toFixed(1)}%` : '—', cpuCls));
+
+      const diskTd = el('td', undefined, 'num');
+      if (n.disk_free_gb !== null && n.disk_free_gb !== undefined) {
+        diskTd.append(document.createTextNode(fmtDisk(n.disk_free_gb)));
+        if (n.disk_used_pct !== null && n.disk_used_pct !== undefined) {
+          const mb = el('span', undefined, 'dc-mini-bar');
+          const fi = el('i', '', n.disk_used_pct >= 85 ? 'crit' : n.disk_used_pct >= 70 ? 'warn' : '');
+          fi.style.width = `${Math.min(100, n.disk_used_pct)}%`;
+          mb.append(fi);
+          mb.title = `${n.disk_used_pct.toFixed(1)}% used`;
+          diskTd.append(mb);
+        }
+      } else {
+        diskTd.textContent = '—';
+        diskTd.className = 'num dim';
+      }
+      tr.append(diskTd);
+
+      tr.append(el('td', fmtBw(n.bw_rx_mbps, n.bw_tx_mbps), 'num'));
 
       const linkTxt = n.link_100g === 'up' ? '100G UP' : (n.link_100g || '—').toUpperCase();
-      const linkCls = n.link_100g === 'up' ? 'ok' : (n.link_100g === 'down' ? 'crit' : 'dim');
+      const linkCls = n.link_100g === 'up' ? 'ok' : n.link_100g === 'down' ? 'crit' : 'dim';
       tr.append(el('td', linkTxt, linkCls));
 
       if (hasCeph) tr.append(el('td', n.ceph_osd || '—', n.ceph_osd ? '' : 'dim'));
@@ -621,298 +1009,17 @@
     });
     tbl.append(tbody);
     scroll.append(tbl);
-    panel.append(scroll);
-    return panel;
+    view.append(scroll);
+    return view;
   };
 
-  const makeFleetCard = (f, data, inlineExpand = true) => {
-    const isExp = state.expandedFleets.has(f.id);
-    const card = el('article', undefined, `dc-fleet ${f.status}` + (inlineExpand && isExp ? ' expanded' : ''));
-    card.dataset.fleetId = f.id;
-    const head = el('div', undefined, 'dc-fleet-head');
-    const title = el('div', undefined, 'dc-fleet-title');
-    const h3 = el('h3', f.name);
-    if (f.mcp_endpoint) h3.append(el('span', f.mcp_endpoint, 'dc-chip'));
-    title.append(h3, el('div', `${f.aisle_slot} · ${f.switch_leaf || f.hw_class}`, 'dc-fleet-sub'));
-
-    const right = el('div', undefined, 'dc-fleet-head-right');
-    const badgeCls = f.hw_class === 'm5-ultra' && f.status === 'healthy' ? 'm5' : f.status;
-    right.append(el('span', `${T.status[f.status] || f.status} ${f.gpus_active}/${f.gpus_total}`, `dc-badge ${badgeCls}`));
-    if (f.nodes && f.nodes.length) {
-      const expBtn = el('button', isExp ? T.collapseNodes : T.expandNodes(f.nodes.length), 'dc-expand-btn');
-      expBtn.type = 'button';
-      expBtn.setAttribute('aria-expanded', String(isExp));
-      right.append(expBtn);
-    }
-    head.append(title, right);
-    head.addEventListener('click', () => toggleFleet(f.id, null));
-    card.append(head);
-
-    const wWrap = el('div', undefined, 'dc-fleet-workloads');
-    (f.workloads || []).forEach((w) => {
-      wWrap.append(el('span', `${w.model} · ${w.topology}`, 'dc-chip' + (w.status === 'degraded' ? ' degraded' : '')));
-    });
-    card.append(wWrap);
-
-    if (f.nodes && f.nodes.length) {
-      const grid = el('div', undefined, 'dc-node-grid');
-      f.nodes.forEach((n) => {
-        const cell = el('button', shortNode(n.id), 'dc-node-cell ' + nodeColorClass(n, state.metric));
-        cell.type = 'button';
-        cell.title = `${n.id} · ${n.role} · ${n.temp_c}°C · ${n.link_100g}`;
-        cell.addEventListener('click', () => toggleFleet(f.id, n.id));
-        grid.append(cell);
-      });
-      card.append(grid);
-    } else {
-      card.append(el('div', T.plannedBody(f), 'dc-note-box'));
-    }
-
-    const foot = el('div', undefined, 'dc-fleet-foot');
-    const tempTxt = f.temp_min_c !== null && f.temp_min_c !== undefined ? `${f.temp_min_c}–${f.temp_max_c}°C` : '—';
-    const items = [
-      `Temp ${tempTxt}`,
-      f.roce_total ? `100G ${f.roce_healthy}/${f.roce_total}` : f.switch_leaf || 'Mgmt',
-      `${f.power_kw.toFixed(2)} kW`,
-    ];
-    if (f.ceph_osds_total) items.push(`Ceph ${f.ceph_osds_up}/${f.ceph_osds_total}`);
-    items.forEach((txt) => foot.append(el('span', txt)));
-    card.append(foot);
-
-    if (inlineExpand && isExp && f.nodes && f.nodes.length) {
-      card.append(buildFleetDetailPanel(f, data));
-    }
-    return card;
-  };
-
-  const renderFleetsSection = (data) => {
-    const poolsWrap = $('dc-pool-tabs');
-    poolsWrap.replaceChildren();
-    const totalActive = (data.pools || []).reduce((a, p) => a + p.active, 0);
-    const totalTarget = (data.pools || []).reduce((a, p) => a + p.total, 0);
-    const allBtn = el('button', undefined, 'dc-tab' + (state.pool === 'all' ? ' active' : ''));
-    allBtn.type = 'button';
-    allBtn.append(el('span', T.pools.all), el('span', `${totalActive}/${totalTarget}`, 'n'));
-    allBtn.addEventListener('click', () => { state.pool = 'all'; renderFleetsSection(activeData()); });
-    poolsWrap.append(allBtn);
-
-    (data.pools || []).forEach((p) => {
-      const b = el('button', undefined, 'dc-tab' + (state.pool === p.id ? ' active' : ''));
-      b.type = 'button';
-      const lbl = T.pools[p.id] || p.name;
-      const cnt = p.total > 0 ? `${p.active}/${p.total}` : `0/${p.target}`;
-      b.append(el('span', lbl), el('span', cnt, 'n'));
-      b.addEventListener('click', () => { state.pool = p.id; renderFleetsSection(activeData()); });
-      poolsWrap.append(b);
-    });
-
-    const viewWrap = $('dc-view-seg');
-    viewWrap.replaceChildren();
-    ['cards', 'aisle', 'heatmap'].forEach((v) => {
-      const b = el('button', T.views[v], 'dc-btn' + (state.view === v ? ' active' : ''));
-      b.type = 'button';
-      b.addEventListener('click', () => { state.view = v; renderFleetsSection(activeData()); });
-      viewWrap.append(b);
-    });
-
-    const legWrap = $('dc-legend');
-    legWrap.replaceChildren();
-    (T.legend[state.metric] || T.legend.health).forEach(([col, txt]) => {
-      const s = el('span');
-      const sw = el('i', '', 'dc-sw');
-      sw.style.background = col;
-      s.append(sw, document.createTextNode(txt));
-      legWrap.append(s);
-    });
-
-    const fleets = filterFleets(data);
-    const expandable = fleets.filter((f) => f.nodes && f.nodes.length);
-    const allOpen = expandable.length > 0 && expandable.every((f) => state.expandedFleets.has(f.id));
-    const expAllBtn = $('dc-expand-all-btn');
-    if (expAllBtn) {
-      expAllBtn.textContent = allOpen ? T.collapseAll : T.expandAll;
-      expAllBtn.classList.toggle('active', allOpen);
-    }
-    const host = $('dc-fleets-host');
-    host.replaceChildren();
-    if (!fleets.length) {
-      host.append(el('div', T.noMatch, 'dc-empty'));
-      return;
-    }
-
-    if (state.view === 'cards') {
-      const grid = el('div', undefined, 'dc-fleets-grid');
-      fleets.forEach((f) => grid.append(makeFleetCard(f, data, true)));
-      host.append(grid);
-      return;
-    }
-
-    if (state.view === 'aisle') {
-      const wrap = el('div', undefined, 'dc-aisle-wrap');
-      const paired = fleets.filter((f) => f.aisle_pair > 0);
-      const other = fleets.filter((f) => !f.aisle_pair);
-      const pairNums = [...new Set(paired.map((f) => f.aisle_pair))].sort((a, b) => a - b);
-      pairNums.forEach((pn) => {
-        const odd = paired.find((f) => f.aisle_pair === pn && f.aisle_side === 'odd');
-        const even = paired.find((f) => f.aisle_pair === pn && f.aisle_side === 'even');
-        const row = el('div', undefined, 'dc-aisle-pair');
-        row.append(
-          odd ? makeFleetCard(odd, data, false) : el('div', '—', 'dc-empty'),
-          el('div', T.corridor(pn), 'dc-aisle-corridor'),
-          even ? makeFleetCard(even, data, false) : el('div', '—', 'dc-empty')
-        );
-        wrap.append(row);
-        [odd, even].forEach((sideFleet) => {
-          if (sideFleet && state.expandedFleets.has(sideFleet.id) && sideFleet.nodes && sideFleet.nodes.length) {
-            const box = el('div', undefined, 'dc-fleet expanded');
-            const h = el('div', undefined, 'dc-fleet-head');
-            h.append(el('h3', `${sideFleet.name} · ${sideFleet.aisle_slot}`), el('button', T.collapseNodes, 'dc-expand-btn'));
-            h.addEventListener('click', () => toggleFleet(sideFleet.id, null));
-            box.append(h, buildFleetDetailPanel(sideFleet, data));
-            wrap.append(box);
-          }
-        });
-      });
-      if (other.length) {
-        const rest = el('div', undefined, 'dc-fleets-grid');
-        other.forEach((f) => rest.append(makeFleetCard(f, data, true)));
-        wrap.append(rest);
-      }
-      host.append(wrap);
-      return;
-    }
-
-    // Ultra-dense heatmap matrix view (scales cleanly to 512+ nodes on one screen, 1 click per fleet expands all nodes)
-    const hm = el('div', undefined, 'dc-heatmap-wrap');
-    fleets.forEach((f) => {
-      const isExp = state.expandedFleets.has(f.id);
-      const grp = el('div', undefined, 'dc-heatmap-group');
-      grp.dataset.fleetId = f.id;
-      const head = el('div', undefined, 'dc-heatmap-head');
-      const left = el('span', `${f.name} · ${f.aisle_slot}${f.workloads && f.workloads[0] ? ' · ' + f.workloads[0].model : ''}`);
-      left.style.cursor = 'pointer';
-      left.addEventListener('click', () => toggleFleet(f.id, null));
-      const right = el('div', undefined, 'dc-fleet-head-right');
-      right.append(el('span', `${f.gpus_active}/${f.gpus_total}`, `dc-badge ${f.status}`));
-      if (f.nodes && f.nodes.length) {
-        const b = el('button', isExp ? T.collapseNodes : T.expandNodes(f.nodes.length), 'dc-expand-btn');
-        b.type = 'button';
-        b.addEventListener('click', () => toggleFleet(f.id, null));
-        right.append(b);
-      }
-      head.append(left, right);
-      const tiles = el('div', undefined, 'dc-heatmap-tiles');
-      if (f.nodes && f.nodes.length) {
-        f.nodes.forEach((n) => {
-          const t = el('button', '', 'dc-hm-tile ' + nodeColorClass(n, state.metric));
-          t.type = 'button';
-          t.title = `${n.id} (${f.name}) · ${n.status} · ${n.temp_c}°C · ${n.role}`;
-          t.setAttribute('aria-label', t.title);
-          t.addEventListener('click', () => toggleFleet(f.id, n.id));
-          tiles.append(t);
-        });
-      } else {
-        for (let i = 0; i < f.gpus_total; i++) {
-          const t = el('span', '', 'dc-hm-tile planned');
-          t.title = `${f.name} #${i + 1} (${T.status.planned})`;
-          tiles.append(t);
-        }
-      }
-      grp.append(head, tiles);
-      if (isExp && f.nodes && f.nodes.length) {
-        grp.append(buildFleetDetailPanel(f, data));
-      }
-      hm.append(grp);
-    });
-    host.append(hm);
-  };
-
-  const closeDrawer = () => {
-    $('dc-backdrop').hidden = true;
-    $('dc-drawer').hidden = true;
-  };
-
-  const openDrawer = (title, sub, bodyNodes) => {
-    const dr = $('dc-drawer');
-    dr.replaceChildren();
-    const head = el('div', undefined, 'dc-drawer-head');
-    const left = el('div');
-    left.append(el('h3', title), el('div', sub, 'dc-fleet-sub'));
-    const cls = el('button', '×', 'dc-close');
-    cls.type = 'button';
-    cls.setAttribute('aria-label', 'Close');
-    cls.addEventListener('click', closeDrawer);
-    head.append(left, cls);
-    dr.append(head, ...bodyNodes);
-    $('dc-backdrop').hidden = false;
-    dr.hidden = false;
-  };
-
-  const kvGrid = (pairs) => {
-    const g = el('div', undefined, 'dc-kv-grid');
-    pairs.forEach(([k, v]) => {
-      const box = el('div', undefined, 'dc-kv');
-      box.append(el('span', k, 'k'), el('span', v, 'v'));
-      g.append(box);
-    });
-    return g;
-  };
-
-  const openNodeDrawer = (fleet, node, data) => {
-    const body = [];
-    body.push(kvGrid([
-      [T.drawer.status, T.status[node.status] || node.status],
-      [T.drawer.location, `${fleet.aisle_slot} · Slot #${node.slot}${node.rank !== null && node.rank !== undefined ? ' (r' + node.rank + ')' : ''}`],
-      [T.drawer.temp, node.temp_c !== null && node.temp_c !== undefined ? `${node.temp_c}°C` : '—'],
-      [T.drawer.power, node.power_w ? `${node.power_w} W` : '—'],
-      [T.drawer.clock, node.clock_mhz ? `${node.clock_mhz} MHz${node.throttled ? ' (' + T.drawer.throttled + ')' : ''}` : '—'],
-      [T.drawer.link, (node.link_100g || '—').toUpperCase()],
-      [T.drawer.role, node.role || '—'],
-      [T.drawer.ceph, node.ceph_osd || T.drawer.none],
-    ]));
-    if (node.note) {
-      body.push(el('div', node.note, 'dc-note-box' + (node.status === 'down' ? ' urgent' : '')));
-    }
-    const linked = (data.actions || []).filter((a) => a.node_id === node.id || a.fleet_id === fleet.id);
-    if (linked.length) {
-      body.push(el('div', T.drawer.actions, 'dc-kpi-label'));
-      linked.forEach((a) => {
-        const box = el('div', `${a.title} — ${a.next_step}`, 'dc-note-box' + (a.severity === 'urgent' ? ' urgent' : ''));
-        body.push(box);
-      });
-    }
-    openDrawer(node.id, `${T.drawer.node} · ${fleet.name}`, body);
-  };
-
-  const openFleetDrawer = (fleet, data) => {
-    const body = [];
-    body.push(kvGrid([
-      [T.drawer.status, T.status[fleet.status] || fleet.status],
-      [T.drawer.gpus, `${fleet.gpus_active} / ${fleet.gpus_total}`],
-      [T.drawer.location, fleet.aisle_slot],
-      [T.drawer.switchLeaf, fleet.switch_leaf || '—'],
-      [T.drawer.fabric, fleet.roce_total ? `${fleet.roce_healthy}/${fleet.roce_total} 100G` : '10G / Mgmt'],
-      [T.drawer.mcp, fleet.mcp_endpoint || T.drawer.none],
-    ]));
-    if (fleet.nodes && fleet.nodes.length) {
-      body.push(el('div', T.drawer.nodes, 'dc-kpi-label'));
-      const grid = el('div', undefined, 'dc-node-grid');
-      fleet.nodes.forEach((n) => {
-        const cell = el('button', shortNode(n.id), 'dc-node-cell ' + nodeColorClass(n, state.metric));
-        cell.type = 'button';
-        cell.addEventListener('click', () => openNodeDrawer(fleet, n, data));
-        grid.append(cell);
-      });
-      body.push(grid);
-    }
-    const linked = (data.actions || []).filter((a) => a.fleet_id === fleet.id);
-    if (linked.length) {
-      body.push(el('div', T.drawer.actions, 'dc-kpi-label'));
-      linked.forEach((a) => {
-        body.push(el('div', `${a.title} — ${a.next_step}`, 'dc-note-box' + (a.severity === 'urgent' ? ' urgent' : '')));
-      });
-    }
-    openDrawer(fleet.name, `${T.drawer.fleet} · ${fleet.hw_class}`, body);
+  const renderStage = (data) => {
+    renderCrumbsAndLegend(data);
+    const stage = $('dc-stage');
+    stage.replaceChildren();
+    if (state.level === 'table') stage.append(renderTableView(data));
+    else if (state.level === 'fleet') stage.append(renderFleetView(data));
+    else stage.append(renderFloorplan(data));
   };
 
   const renderAll = () => {
@@ -922,20 +1029,36 @@
     renderKpis(data);
     renderActions(data);
     renderMcp(data);
-    renderFleetsSection(data);
+    renderStage(data);
+  };
+
+  const handleSearch = (query) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return;
+    const data = activeData();
+    if (!data) return;
+    for (const f of data.fleets || []) {
+      const c = fleetCoord(f);
+      if (c === q || f.id.toLowerCase() === q || f.name.toLowerCase().includes(q)) {
+        openFleet(f.id, null); return;
+      }
+      const allN = [...(f.nodes || []), ...(f.helper_nodes || [])];
+      const nd = allN.find((n) => n.id.toLowerCase() === q || n.id.toLowerCase().includes(q));
+      if (nd) { openFleet(f.id, nd.id); return; }
+      if ((f.workloads || []).some((w) => w.model.toLowerCase().includes(q))) {
+        openFleet(f.id, null); return;
+      }
+    }
   };
 
   const load = async () => {
     try {
       let res = await fetch(LIVE_URL, { credentials: 'omit', cache: 'no-store' });
-      if (res.ok) {
-        state.liveData = await res.json();
-        state.sourceKind = 'live';
-      } else {
+      if (res.ok) { state.liveData = await res.json(); state.sourceKind = 'live'; }
+      else {
         res = await fetch(FALLBACK_URL, { credentials: 'omit', cache: 'no-store' });
         if (!res.ok) throw new Error(String(res.status));
-        state.liveData = await res.json();
-        state.sourceKind = 'snapshot';
+        state.liveData = await res.json(); state.sourceKind = 'snapshot';
       }
       state.countdown = (state.liveData && state.liveData.refresh_seconds) || 60;
       renderAll();
@@ -946,51 +1069,22 @@
 
   const init = () => {
     $('dc-refresh-btn').addEventListener('click', load);
-    $('dc-sim-btn').addEventListener('click', () => {
-      state.simMode = !state.simMode;
-      renderAll();
-    });
-    const metricSel = $('dc-metric-select');
-    Object.entries(T.metrics).forEach(([k, v]) => {
-      const o = el('option', v); o.value = k; metricSel.append(o);
-    });
-    metricSel.addEventListener('change', (e) => { state.metric = e.target.value; renderFleetsSection(activeData()); });
+    $('dc-sim-btn').addEventListener('click', () => { state.simMode = !state.simMode; renderAll(); });
 
-    const statusSel = $('dc-status-select');
-    Object.entries(T.statusFilter).forEach(([k, v]) => {
-      const o = el('option', v); o.value = k; statusSel.append(o);
-    });
-    statusSel.addEventListener('change', (e) => { state.statusFilter = e.target.value; renderFleetsSection(activeData()); });
+    const metricSel = $('dc-metric-select');
+    Object.entries(T.metrics).forEach(([k, v]) => { const o = el('option', v); o.value = k; metricSel.append(o); });
+    metricSel.addEventListener('change', (e) => { state.metric = e.target.value; renderStage(activeData()); });
 
     const searchIn = $('dc-search');
     searchIn.placeholder = T.searchPh;
-    searchIn.addEventListener('input', (e) => { state.search = e.target.value; renderFleetsSection(activeData()); });
-
-    const expAllBtn = $('dc-expand-all-btn');
-    if (expAllBtn) {
-      expAllBtn.addEventListener('click', () => {
-        const data = activeData();
-        const visible = filterFleets(data).filter((f) => f.nodes && f.nodes.length);
-        const allOpen = visible.length > 0 && visible.every((f) => state.expandedFleets.has(f.id));
-        if (allOpen) visible.forEach((f) => state.expandedFleets.delete(f.id));
-        else visible.forEach((f) => state.expandedFleets.add(f.id));
-        state.focusNode = null;
-        renderFleetsSection(data);
-      });
-    }
-
-    $('dc-backdrop').addEventListener('click', closeDrawer);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+    searchIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') handleSearch(e.target.value); });
 
     load();
     setInterval(() => {
       if (state.simMode) return;
       state.countdown -= 1;
-      if (state.countdown <= 0) {
-        load();
-      } else if (state.liveData) {
-        renderCommandBar(state.liveData);
-      }
+      if (state.countdown <= 0) load();
+      else if (state.liveData) renderCommandBar(state.liveData);
     }, 1000);
   };
 

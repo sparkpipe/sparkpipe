@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Datacenter Console · SparkPipe</title>
-<meta name="description" content="Live SparkPipe datacenter operations console: dmetric utility score, urgent action items, MCP model residency, and fleet-by-fleet node telemetry scaling from 64+1 to 512 Sparks, 26 M5 Ultra, and workstations.">
+<meta name="description" content="Live SparkPipe datacenter operations console: spatial floorplan (0.0–0.f / 1.0–1.f), table drill-down, full-fleet node telemetry (temp, power, clock, CPU, disk, bandwidth, Ceph), dmetric score, and MCP model residency.">
 <meta name="theme-color" content="#0a0c10">
 <link rel="canonical" href="https://sparkpipe.ai/console.html">
 <link rel="alternate" hreflang="en" href="https://sparkpipe.ai/console.html">
@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400..700&display=swap">
 <link rel="stylesheet" href="site.css?v=91e4a0e1">
-<link rel="stylesheet" href="console.css?v=2">
+<link rel="stylesheet" href="console.css?v=3">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -28,7 +28,7 @@
       <a href="#overview">Overview</a>
       <a href="#actions">Actions</a>
       <a href="#mcp">MCP Models</a>
-      <a href="#fleets">Fleets</a>
+      <a href="#floorplan">Floorplan</a>
       <a href="status.html">SLA Status</a>
       <a href="rais.html">RAIS</a>
       <a href="index.html">Home</a>
@@ -77,29 +77,23 @@
     <div id="dc-mcp-strip" class="dc-mcp-strip"></div>
   </section>
 
-  <section id="fleets" aria-label="Fleet-by-fleet compute topology">
+  <section id="floorplan" aria-label="Spatial floorplan and progressive drill-down">
     <div class="dc-sec-head">
       <div class="dc-sec-title">
-        <h2>Fleets &amp; Hardware Pools</h2>
+        <h2>Spatial Floorplan &amp; Drill-Down</h2>
       </div>
       <div id="dc-legend" class="dc-legend" aria-label="Color legend"></div>
     </div>
-    <div class="dc-toolbar">
-      <div id="dc-pool-tabs" class="dc-tabs" role="tablist" aria-label="Hardware pools"></div>
+    <div class="dc-nav-bar">
+      <nav id="dc-crumbs" class="dc-crumbs" aria-label="Drill-down breadcrumb"></nav>
       <div class="dc-controls">
-        <button id="dc-expand-all-btn" class="dc-btn" type="button">Expand all</button>
-        <div id="dc-view-seg" class="dc-seg" role="group" aria-label="View mode"></div>
-        <select id="dc-metric-select" class="dc-select" aria-label="Color overlay"></select>
-        <select id="dc-status-select" class="dc-select" aria-label="Status filter"></select>
-        <input id="dc-search" class="dc-search" type="search" aria-label="Search nodes or models">
+        <select id="dc-metric-select" class="dc-select" aria-label="LED color overlay"></select>
+        <input id="dc-search" class="dc-search" type="search" aria-label="Jump to node, coord, or model">
       </div>
     </div>
-    <div id="dc-fleets-host"></div>
+    <div id="dc-stage"></div>
   </section>
 </main>
-
-<div id="dc-backdrop" class="dc-backdrop" hidden></div>
-<aside id="dc-drawer" class="dc-drawer" aria-label="Node and fleet details" hidden></aside>
 
 <footer class="foot">
   <div class="wrap">
@@ -107,6 +101,6 @@
     <nav aria-label="Footer"><a href="index.html">Home</a><a href="status.html">SLA Status</a><a href="fleets.html">Fleet List</a><a href="rais.html">RAIS</a><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
   </div>
 </footer>
-<script src="console.js?v=2"></script>
+<script src="console.js?v=3"></script>
 </body>
 </html>
