@@ -513,6 +513,32 @@
 .dc-note-box.urgent { border-color: var(--crit-bd); background: var(--crit-bg); color: #fecaca; }
 .dc-empty { border: 1px dashed var(--rule-strong); border-radius: 6px; padding: 24px 18px; text-align: center; font: 500 12.5px/1.5 var(--mono); color: var(--faint); }
 
+/* Live NX-OS Switch Thermal Sensors Breakdown */
+.dc-sensors-card {
+  border: 1px solid var(--rule); border-radius: 7px; background: var(--sheet);
+  padding: 12px 14px; display: grid; gap: 10px;
+}
+.dc-sensors-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.dc-sensors-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.dc-sensor {
+  border: 1px solid var(--rule); border-radius: 5px; background: var(--screen);
+  padding: 9px 11px; display: grid; gap: 6px;
+}
+.dc-sensor.warn { border-color: var(--warn-bd); background: color-mix(in srgb, var(--warn) 6%, var(--screen)); }
+.dc-sensor.crit { border-color: var(--crit-bd); background: color-mix(in srgb, var(--crit) 8%, var(--screen)); }
+.dc-sensor-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 700 11.5px/1.2 var(--mono); }
+.dc-sensor-role { color: var(--faint); font-weight: 500; font-size: 10px; margin-left: 5px; }
+.dc-sensor-val { font: 800 18px/1 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.dc-sensor-headroom { font: 600 10.5px/1 var(--mono); color: #86efac; }
+.dc-sensor-headroom.warn { color: #fcd34d; }
+.dc-sensor-headroom.crit { color: #fca5a5; }
+.dc-sensor-bar { position: relative; height: 6px; border-radius: 3px; background: var(--paper); overflow: visible; }
+.dc-sensor-bar > i { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
+.dc-sensor-bar > i.warn { background: var(--warn); }
+.dc-sensor-bar > i.crit { background: var(--crit); }
+.dc-sensor-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--warn); opacity: .85; border-radius: 1px; }
+.dc-sensor-meta { font: 500 10px/1.2 var(--mono); color: var(--faint); display: flex; justify-content: space-between; }
+
 @media (max-width: 1280px) {
   .dc-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dc-tables-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
