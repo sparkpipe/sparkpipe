@@ -2639,7 +2639,7 @@ static uint32_t SparkModelBatchPlanBranches(SparkModelBatchEngine *engine,
 	}
 	token_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,context);
 	if ( node_budget > SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS - 1u ) node_budget = SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS - 1u;
-	if ( token_ns >= 15000000.0f && node_budget > SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 1u ) node_budget = SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 1u;
+	if ( token_ns >= 8000000.0f && node_budget > SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 1u ) node_budget = SPARK_SPECULATION_FRAME_SINGLE_ROW_BUCKETS - 1u;
 	if ( engine->tree_capable == 0u || plan->lanes != 1u || request->sampling.logprobs != 0u || block_remaining < 3u || node_budget <= trunk ) return 0u;
 	branch_cap = block_remaining - 2u < depth_cap ? block_remaining - 2u : depth_cap;
 	wait_ns = model_rows != 0u && engine->model_draft_rounds != 0u ? (float)engine->model_draft_wait_us * 1000.0f / (float)engine->model_draft_rounds : 0.0f;
