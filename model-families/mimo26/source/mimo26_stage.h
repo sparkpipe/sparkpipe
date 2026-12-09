@@ -181,7 +181,7 @@ static inline SparkStatus MimoAttention(MimoState *state, const MimoFrame *frame
 		if ( Mimo26Skl2_mimo_attn_prep_store_256(prep_blocks, rows, 1u, 0u, 1u, stream, state->attn_gathered, step->positions, step->tree != 0u ? step->slots : step->positions, step->sequence_of_row, full ? state->full_inv_freq : state->sliding_inv_freq, view, state->query, rows, g->heads, kvh, local_v, q_v, k_v, slot_bytes, g->value_scale) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		CudaStageRowState(base, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
-		if ( !full && g->head_dim == 192u && g->value_dim == 128u && (g->heads % kvh) == 0u && (g->heads % g->tp_degree) == 0u && (group == 8u || group == 16u) && degree == g->tp_degree )
+		if ( g->head_dim == 192u && g->value_dim == 128u && (g->heads % kvh) == 0u && (g->heads % g->tp_degree) == 0u && (group == 8u || group == 16u) && degree == g->tp_degree )
 		{
 			const SparkGpuError err = step->tree != 0u
 				? (group == 8u
@@ -268,7 +268,14 @@ static inline SparkStatus MimoExpertRows(MimoState *state, const MimoLayer *laye
 	}
 	const bool prefill_unified = CudaStagePrefillUnified(step);
 	const uint32_t expected_local = (uint32_t)(((uint64_t)routes * g->local_experts + g->experts - 1u) / g->experts);
-	if ( !prefill_unified && (exact != 0u || rows <= 64u || expected_local <= 4u * g->local_experts) )
+	if ( (g->hidden % 512u) == 0u && (g->moe_inter % 512u) == 0u && exact == 0u && (prefill_unified || rows >= 16u) )
+	{
+		const uint32_t max_m = ((expected_local + g->local_experts - 1u) / g->local_experts) > 40u ? 4u : 1u;
+		if ( MimoMxfp4Launch(g, max_m, 2u, true, layer->moe_w1.weight, (const uint8_t *)layer->moe_w1.scale, layer->moe_w3.weight, (const uint8_t *)layer->moe_w3.scale, normed, state->expert_act, state->group_row_offset, state->route_source_token, routes, g->hidden, g->moe_inter, step->multiprocessors, stream) != LM_LAUNCH_OK ||
+			MimoMxfp4Launch(g, max_m, 2u, false, layer->moe_w2.weight, (const uint8_t *)layer->moe_w2.scale, 0, 0, state->expert_act, state->expert_out, state->group_row_offset, 0, routes, g->moe_inter, g->hidden, step->multiprocessors, stream) != LM_LAUNCH_OK )
+			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	}
+	else if ( !prefill_unified && (exact != 0u || rows <= 64u || expected_local <= 4u * g->local_experts) )
 	{
 		const uint32_t persistent_blocks = (step->multiprocessors != 0u ? step->multiprocessors : 48u) * 4u;
 		if ( Mimo26Skl2_mimo_moe_fast_w1w3_silu_128(persistent_blocks, 1u, 1u, 0u, 1u, stream, layer->moe_w1.weight, (const uint8_t *)layer->moe_w1.scale, layer->moe_w3.weight, (const uint8_t *)layer->moe_w3.scale, normed, state->route_source_token, state->group_row_offset, state->expert_act, rows, g->hidden, g->moe_inter, g->local_experts) != SPARK_GPU_SUCCESS )
@@ -280,13 +287,6 @@ static inline SparkStatus MimoExpertRows(MimoState *state, const MimoLayer *laye
 			return CudaStageLaunched();
 		}
 		if ( Mimo26Skl2_mimo_moe_fast_w2_128(persistent_blocks, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, (const uint8_t *)layer->moe_w2.scale, state->expert_act, state->group_row_offset, state->expert_out, g->moe_inter, g->hidden, g->local_experts) != SPARK_GPU_SUCCESS )
-			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	}
-	else if ( (g->hidden % 512u) == 0u && (g->moe_inter % 512u) == 0u && exact == 0u && (prefill_unified || rows >= 32u) )
-	{
-		const uint32_t max_m = ((expected_local + g->local_experts - 1u) / g->local_experts) > 40u ? 4u : 1u;
-		if ( MimoMxfp4Launch(g, max_m, 2u, true, layer->moe_w1.weight, (const uint8_t *)layer->moe_w1.scale, layer->moe_w3.weight, (const uint8_t *)layer->moe_w3.scale, normed, state->expert_act, state->group_row_offset, state->route_source_token, routes, g->hidden, g->moe_inter, step->multiprocessors, stream) != LM_LAUNCH_OK ||
-			MimoMxfp4Launch(g, max_m, 2u, false, layer->moe_w2.weight, (const uint8_t *)layer->moe_w2.scale, 0, 0, state->expert_act, state->expert_out, state->group_row_offset, 0, routes, g->moe_inter, g->hidden, step->multiprocessors, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	else

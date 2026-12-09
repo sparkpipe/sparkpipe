@@ -285,8 +285,8 @@ static inline int32_t K3SplitKOne(const void *w, uint16_t *out, uint32_t n, cons
 	return K3SplitKMmaLaunch(st, 1u, act, scratch, rows, k, split_k, situ_out, stream);
 }
 
-#define K3_ROW_DISPATCH_4(rows, f1, f4, f8, f12, ...) \
-	((rows) == 1u ? f1(__VA_ARGS__) : (rows) <= 4u ? f4(__VA_ARGS__) : ((rows) <= 8u || ((rows) > 12u && (rows) <= 16u)) ? f8(__VA_ARGS__) : f12(__VA_ARGS__))
+#define K3_ROW_DISPATCH_4(rows, f1, f4, f8, f16, ...) \
+	((rows) == 1u ? f1(__VA_ARGS__) : (rows) <= 4u ? f4(__VA_ARGS__) : (rows) <= 8u ? f8(__VA_ARGS__) : f16(__VA_ARGS__))
 #endif
 
 static inline uint32_t K3ProjectStreams(uint32_t in_dim, const uint16_t *acc) { return acc == 0 && in_dim % K3_STREAM_INPUT_MULTIPLE == 0u ? 1u : 0u; }
@@ -570,7 +570,7 @@ static inline int32_t K3LayerKdaFinishC(const K3LayerBuffers *b, uint32_t rows, 
 	{
 		LmWeightPrefetchNote(stream, b->kda_out_weight, (uint64_t)K3_HIDDEN * 6u * K3_KDA_VALUE_DIM * sizeof(uint16_t));
 		return K3_ROW_DISPATCH_4(rows, K3Skl2_k3_kda_norm_gate_out_r1, K3Skl2_k3_kda_norm_gate_out_r4, K3Skl2_k3_kda_norm_gate_out_r8,
-			K3Skl2_k3_kda_norm_gate_out_r12, K3_HIDDEN / 32u, rows <= 8u ? 1u : (rows + 11u) / 12u, 1u, 0u, 1u, stream,
+			K3Skl2_k3_kda_norm_gate_out_r16, K3_HIDDEN / 32u, (rows + 15u) / 16u, 1u, 0u, 1u, stream,
 			b->attention_out_bf16, b->gate_bf16, b->kda_out_norm_weight, b->kda_out_weight, destination, rows, K3_HIDDEN, (float)K3_RMS_EPSILON) == SPARK_GPU_SUCCESS
 			? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
@@ -871,7 +871,7 @@ static inline int32_t K3LayerMlaOutputC(const K3LayerBuffers *b, uint32_t rows, 
 		if ( st != LM_LAUNCH_OK ) return st;
 		LmWeightPrefetchNote(stream, b->mla_out_weight, (uint64_t)K3_HIDDEN * 6u * K3_V_HEAD_DIM * sizeof(uint16_t));
 		return K3_ROW_DISPATCH_4(rows, K3Skl2_k3_mla_gate_out_r1, K3Skl2_k3_mla_gate_out_r4, K3Skl2_k3_mla_gate_out_r8,
-			K3Skl2_k3_mla_gate_out_r12, K3_HIDDEN / 32u, rows <= 8u ? 1u : (rows + 11u) / 12u, 1u, 0u, 1u, stream,
+			K3Skl2_k3_mla_gate_out_r16, K3_HIDDEN / 32u, (rows + 15u) / 16u, 1u, 0u, 1u, stream,
 			b->value_bf16, b->gate_bf16, b->mla_out_weight, b->attention_out_bf16, rows, K3_HIDDEN) == SPARK_GPU_SUCCESS
 			? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
@@ -1334,7 +1334,7 @@ static inline int32_t K3LayerSharedUpC(const K3LayerBuffers *b, uint32_t rows, u
 		{
 			LmWeightPrefetchNote(stream, b->shared_w1_weight, (uint64_t)w1_rows * K3_HIDDEN * sizeof(uint16_t));
 			return K3_ROW_DISPATCH_4(rows, K3Skl2_k3_shared_w1_situ_skinny_r1, K3Skl2_k3_shared_w1_situ_skinny_r4, K3Skl2_k3_shared_w1_situ_skinny_r8,
-				K3Skl2_k3_shared_w1_situ_skinny_r12, ch, rows <= 8u ? 1u : (rows + 11u) / 12u, 1u, 0u, 1u, stream,
+				K3Skl2_k3_shared_w1_situ_skinny_r16, ch, (rows + 15u) / 16u, 1u, 0u, 1u, stream,
 				b->shared_w1_weight, b->normed_bf16, intermediate, rows, K3_HIDDEN, ch, (float)K3_SITU_BETA, (float)K3_SITU_LINEAR_BETA) == SPARK_GPU_SUCCESS
 				? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 		}

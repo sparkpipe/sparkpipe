@@ -344,10 +344,10 @@ static inline int32_t Glm5NextKda(const Glm5NextLayerBuffers *b, uint32_t rows, 
 	if ( fo )
 	{
 		LmWeightPrefetchNote(stream, w->kda_out, (uint64_t)G5N_HIDDEN * rv * sizeof(uint16_t));
-		const uint32_t gx = (G5N_HIDDEN + 31u) / 32u, gy = rows <= 4u ? 1u : (rows + 7u) / 8u;
+		const uint32_t gx = (G5N_HIDDEN + 31u) / 32u, gy = (rows + 15u) / 16u;
 		const SparkGpuError e = rows == 1u ? Glm5NextSkl2_g5n_kda_norm_gate_out_r1(gx, gy, 1u, 0u, 1u, stream, b->attention_latent_bf16, b->kda_gate_bf16, w->kda_out_norm, w->kda_out, b->attention_out_bf16, rows, G5N_HIDDEN, (float)G5N_EPS)
 			: (rows <= 4u ? Glm5NextSkl2_g5n_kda_norm_gate_out_r4(gx, gy, 1u, 0u, 1u, stream, b->attention_latent_bf16, b->kda_gate_bf16, w->kda_out_norm, w->kda_out, b->attention_out_bf16, rows, G5N_HIDDEN, (float)G5N_EPS)
-			: Glm5NextSkl2_g5n_kda_norm_gate_out_r8(gx, gy, 1u, 0u, 1u, stream, b->attention_latent_bf16, b->kda_gate_bf16, w->kda_out_norm, w->kda_out, b->attention_out_bf16, rows, G5N_HIDDEN, (float)G5N_EPS));
+			: (rows <= 8u ? Glm5NextSkl2_g5n_kda_norm_gate_out_r8(gx, gy, 1u, 0u, 1u, stream, b->attention_latent_bf16, b->kda_gate_bf16, w->kda_out_norm, w->kda_out, b->attention_out_bf16, rows, G5N_HIDDEN, (float)G5N_EPS) : Glm5NextSkl2_g5n_kda_norm_gate_out_r16(gx, gy, 1u, 0u, 1u, stream, b->attention_latent_bf16, b->kda_gate_bf16, w->kda_out_norm, w->kda_out, b->attention_out_bf16, rows, G5N_HIDDEN, (float)G5N_EPS)));
 		return e == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 	if ( LmIsAligned16(b->attention_out_bf16) && LmIsAligned16(b->kda_gate_bf16) && LmIsAligned16(w->kda_out_norm) && LmIsAligned16(b->kv_slot_bf16) )
