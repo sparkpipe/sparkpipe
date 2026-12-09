@@ -181,7 +181,7 @@ static inline SparkStatus MimoAttention(MimoState *state, const MimoFrame *frame
 		if ( Mimo26Skl2_mimo_attn_prep_store_256(prep_blocks, rows, 1u, 0u, 1u, stream, state->attn_gathered, step->positions, step->tree != 0u ? step->slots : step->positions, step->sequence_of_row, full ? state->full_inv_freq : state->sliding_inv_freq, view, state->query, rows, g->heads, kvh, local_v, q_v, k_v, slot_bytes, g->value_scale) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		CudaStageRowState(base, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
-		if ( g->head_dim == 192u && g->value_dim == 128u && (g->heads % kvh) == 0u && (g->heads % g->tp_degree) == 0u && (group == 8u || group == 16u) && degree == g->tp_degree )
+		if ( (!full || rows >= 16u) && g->head_dim == 192u && g->value_dim == 128u && (g->heads % kvh) == 0u && (g->heads % g->tp_degree) == 0u && (group == 8u || group == 16u) && degree == g->tp_degree )
 		{
 			const SparkGpuError err = step->tree != 0u
 				? (group == 8u
