@@ -437,6 +437,26 @@
   border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet);
   padding: 13px 15px; display: grid; gap: 8px;
 }
+
+/* Switch-Only Floorplan (Interactive SVG Inter-Switch Topology) */
+.dc-sw-map-wrap { display: grid; gap: 14px; }
+.dc-sw-map-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 14px; padding: 10px 14px;
+  border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet);
+}
+.dc-sw-svg-card {
+  border: 1px solid var(--rule-strong); border-radius: 8px; background: #070a10;
+  padding: 12px; overflow-x: auto;
+}
+.dc-sw-svg { width: 100%; min-width: 980px; height: auto; display: block; }
+.dc-svg-sw { cursor: pointer; transition: opacity .15s; }
+.dc-svg-sw:hover rect.sw-box { stroke: #f5a524; stroke-width: 2; }
+.dc-svg-cable { cursor: pointer; transition: opacity .15s, stroke-width .15s; }
+.dc-svg-cable:hover path.cable-vis { stroke-width: 4.2; }
+.dc-svg-cable.selected path.cable-vis { stroke: #f5a524 !important; stroke-width: 4.5; }
+.dc-svg-cable.dimmed { opacity: .18; }
+.dc-svg-sw.dimmed { opacity: .35; }
 @media (max-width: 820px) { .dc-charts-grid { grid-template-columns: 1fr; } }
 
 /* ============================================================================
