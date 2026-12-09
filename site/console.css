@@ -1,27 +1,27 @@
-/* SparkPipe Datacenter Status Console — 3-Level Spatial Drill-Down (Floorplan -> Table -> Fleet) */
+/* SparkPipe Datacenter Status Console — Spatially Consistent 3-Level Pi-Triad + Switch Faceplate Console */
 
 :root {
   --ok: #22c55e;
-  --ok-bg: rgba(34, 197, 94, .13);
-  --ok-bd: rgba(34, 197, 94, .38);
+  --ok-bg: rgba(34, 197, 94, .14);
+  --ok-bd: rgba(34, 197, 94, .42);
   --warn: #f59e0b;
-  --warn-bg: rgba(245, 158, 11, .14);
-  --warn-bd: rgba(245, 158, 11, .42);
+  --warn-bg: rgba(245, 158, 11, .15);
+  --warn-bd: rgba(245, 158, 11, .45);
   --crit: #ef4444;
-  --crit-bg: rgba(239, 68, 68, .15);
-  --crit-bd: rgba(239, 68, 68, .48);
+  --crit-bg: rgba(239, 68, 68, .17);
+  --crit-bd: rgba(239, 68, 68, .55);
   --info: #38bdf8;
-  --info-bg: rgba(56, 189, 248, .12);
-  --info-bd: rgba(56, 189, 248, .36);
+  --info-bg: rgba(56, 189, 248, .13);
+  --info-bd: rgba(56, 189, 248, .38);
   --m5: #a78bfa;
-  --m5-bg: rgba(167, 139, 250, .13);
-  --m5-bd: rgba(167, 139, 250, .38);
+  --m5-bg: rgba(167, 139, 250, .14);
+  --m5-bd: rgba(167, 139, 250, .42);
   --plan: #475569;
   --plan-bg: rgba(71, 85, 105, .14);
-  --plan-bd: rgba(71, 85, 105, .32);
+  --plan-bd: rgba(71, 85, 105, .34);
 }
 
-.dc-wrap { max-width: 1480px; margin: 0 auto; padding-inline: var(--gutter); }
+.dc-wrap { max-width: 1520px; margin: 0 auto; padding-inline: var(--gutter); }
 .dc-main { padding: 20px 0 72px; display: grid; gap: 18px; }
 
 /* Command bar */
@@ -101,12 +101,13 @@
 .dc-badge.urgent, .dc-badge.down { background: var(--crit-bg); color: #fca5a5; border: 1px solid var(--crit-bd); }
 .dc-badge.degraded, .dc-badge.infra { background: var(--warn-bg); color: #fcd34d; border: 1px solid var(--warn-bd); }
 .dc-badge.hill_climb { background: var(--info-bg); color: #7dd3fc; border: 1px solid var(--info-bd); }
-.dc-badge.healthy, .dc-badge.watchlist { background: var(--ok-bg); color: #86efac; border: 1px solid var(--ok-bd); }
-.dc-badge.planned, .dc-badge.empty { background: var(--plan-bg); color: #94a3b8; border: 1px solid var(--plan-bd); }
+.dc-badge.healthy, .dc-badge.watchlist, .dc-badge.up, .dc-badge.connected { background: var(--ok-bg); color: #86efac; border: 1px solid var(--ok-bd); }
+.dc-badge.planned, .dc-badge.empty, .dc-badge.unused, .dc-badge.unconnected { background: var(--plan-bg); color: #94a3b8; border: 1px solid var(--plan-bd); }
 .dc-badge.m5 { background: var(--m5-bg); color: #c4b5fd; border: 1px solid var(--m5-bd); }
 .dc-chip { font: 500 10.5px/1.2 var(--mono); padding: 3px 6px; border-radius: 3px; border: 1px solid var(--rule); background: var(--screen); color: var(--ink); white-space: nowrap; }
 .dc-chip.degraded { border-color: var(--crit-bd); color: #fca5a5; }
 .dc-chip.ceph { border-color: var(--info-bd); color: #7dd3fc; background: var(--info-bg); }
+.dc-coord { font: 600 10px/1 var(--mono); color: var(--faint); padding: 2px 5px; border-radius: 3px; background: var(--screen); border: 1px solid var(--rule); flex: none; }
 .dc-delta { font: 700 10.5px/1 var(--mono); color: #86efac; background: var(--ok-bg); border: 1px solid var(--ok-bd); padding: 3px 6px; border-radius: 3px; }
 
 /* Urgent Actions */
@@ -142,7 +143,7 @@
 .dc-mcp-model .name { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-mcp-model .meta { color: var(--faint); flex: none; font-size: 10.5px; }
 
-/* Spatial Drill-Down Navigation Bar */
+/* Spatial Navigation Bar */
 .dc-nav-bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 10px 14px; padding: 10px 14px;
@@ -167,123 +168,144 @@
 .dc-tab:hover { color: var(--ink); border-color: var(--rule-strong); }
 .dc-tab.active { color: var(--signal-ink); background: var(--signal); border-color: var(--signal); }
 .dc-select, .dc-search {
-  min-height: 29px; padding: 0 9px; border: 1px solid var(--rule-strong); border-radius: 4px;
-  background: var(--screen); color: var(--ink); font: 500 11.5px/1 var(--mono);
+  min-height: 30px; padding: 4px 10px; border: 1px solid var(--rule-strong); border-radius: 4px;
+  background: var(--screen); color: var(--ink); font: 500 11.5px/1.25 var(--mono);
 }
-.dc-search { min-width: 155px; }
+.dc-search { min-width: 230px; }
 .dc-legend { display: flex; flex-wrap: wrap; gap: 11px; align-items: center; font: 500 11px/1 var(--mono); color: var(--faint); }
 .dc-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.dc-sw { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.dc-sw { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
 
 /* ============================================================================
-   LEVEL 1: HORIZONTAL PHYSICAL FLOORPLAN (Aisle 1 Top, Aisle 0 Bottom, 4 Tables L->R)
+   UNIFIED PI-TRIAD GEOMETRY (1 Horizontal TOP over 2 Vertical BOTTOM-LEFT / BOTTOM-RIGHT)
+   Used consistently at Level 1 (compact), Level 2 (medium), and Level 3 (full detail)
+   ============================================================================ */
+.dc-triad-row {
+  display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 4px;
+}
+.dc-triad {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: auto 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, .02);
+  border: 1px solid rgba(255, 255, 255, .05);
+}
+.dc-triad-slot {
+  border: 1px solid var(--ok-bd);
+  background: var(--ok-bg);
+  color: #bbf7d0;
+  border-radius: 2px;
+  padding: 0;
+  cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font-family: var(--mono); font-weight: 700;
+  transition: transform .1s, border-color .1s, box-shadow .1s;
+  overflow: hidden;
+}
+.dc-triad-slot:hover { transform: scale(1.12); border-color: #fff; z-index: 5; box-shadow: 0 0 8px rgba(255,255,255,.35); }
+.dc-triad-slot.top { grid-column: 1 / 3; grid-row: 1; }
+.dc-triad-slot.bl  { grid-column: 1; grid-row: 2; }
+.dc-triad-slot.br  { grid-column: 2; grid-row: 2; }
+
+/* Level 1 compact pi-triad sizing */
+.dc-triad-row.l1 .dc-triad-slot.top { height: 8px; }
+.dc-triad-row.l1 .dc-triad-slot.bl,
+.dc-triad-row.l1 .dc-triad-slot.br  { height: 18px; }
+
+/* Level 2 medium pi-triad sizing (shows node short ID + temp) */
+.dc-triad-row.l2 { gap: 6px; }
+.dc-triad-row.l2 .dc-triad { gap: 3px; padding: 4px; background: var(--screen); border-color: var(--rule); }
+.dc-triad-row.l2 .dc-triad-slot.top { min-height: 28px; font-size: 10px; line-height: 1.1; flex-direction: row; gap: 4px; padding: 2px 3px; }
+.dc-triad-row.l2 .dc-triad-slot.bl,
+.dc-triad-row.l2 .dc-triad-slot.br  { min-height: 54px; font-size: 10px; line-height: 1.15; gap: 2px; padding: 2px; }
+.dc-triad-sub { font-size: 8.5px; font-weight: 500; opacity: .82; }
+
+/* Level 3 zoomed fleet pi-triads (shows ID, rank, temp, power, CPU, disk) */
+.dc-triad-row.l3 { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }
+.dc-triad-row.l3 .dc-triad { gap: 5px; padding: 7px; background: var(--screen); border-color: var(--rule-strong); border-radius: 6px; }
+.dc-triad-row.l3 .dc-triad-head { grid-column: 1 / 3; font: 600 10px/1 var(--mono); color: var(--faint); text-transform: uppercase; letter-spacing: .08em; display: flex; justify-content: space-between; margin-bottom: 2px; }
+.dc-triad-row.l3 .dc-triad-slot.top { grid-row: 2; min-height: 56px; padding: 6px 8px; align-items: flex-start; gap: 3px; }
+.dc-triad-row.l3 .dc-triad-slot.bl  { grid-row: 3; min-height: 92px; padding: 6px 6px; align-items: flex-start; gap: 3px; }
+.dc-triad-row.l3 .dc-triad-slot.br  { grid-row: 3; min-height: 92px; padding: 6px 6px; align-items: flex-start; gap: 3px; }
+.dc-triad-row.l3 .dc-triad-slot:hover { transform: scale(1.02); }
+.dc-triad-row.l3 .dc-triad-slot.focused { border-color: var(--signal); box-shadow: 0 0 0 2px color-mix(in srgb, var(--signal) 45%, transparent); }
+.dc-t3-id { font-size: 12px; font-weight: 800; color: var(--ink); }
+.dc-t3-meta { font-size: 10px; font-weight: 500; color: var(--steel); line-height: 1.3; }
+
+/* Semantic state colors for pi-triad slots */
+.dc-triad-slot.down { background: var(--crit-bg); border-color: var(--crit); color: #fecaca; box-shadow: inset 0 0 8px rgba(239,68,68,.35); }
+.dc-triad-slot.degraded { background: var(--warn-bg); border-color: var(--warn); color: #fde68a; }
+.dc-triad-slot.helper { background: var(--info-bg); border-color: var(--info); color: #bae6fd; }
+.dc-triad-slot.other-fleet { opacity: .45; border-style: dashed; }
+.dc-triad-slot.empty { background: var(--plan-bg); border-color: var(--plan-bd); color: #64748b; opacity: .32; cursor: default; pointer-events: none; }
+.dc-triad-slot.t-cool { background: rgba(56, 189, 248, .2); border-color: rgba(56, 189, 248, .5); color: #bae6fd; }
+.dc-triad-slot.t-norm { background: rgba(34, 197, 94, .18); border-color: rgba(34, 197, 94, .48); color: #bbf7d0; }
+.dc-triad-slot.t-warm { background: rgba(245, 158, 11, .24); border-color: rgba(245, 158, 11, .6); color: #fde68a; }
+.dc-triad-slot.t-hot  { background: rgba(239, 68, 68, .28); border-color: rgba(239, 68, 68, .75); color: #fecaca; }
+
+/* ============================================================================
+   LEVEL 1: FLOORPLAN (Aisle 0 TOP, Aisle 1 BOTTOM; 4 Dual-Table Pods L->R)
    ============================================================================ */
 .dc-floor { display: grid; gap: 14px; }
 .dc-aisle-block {
   border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet);
   padding: 12px 14px; display: grid; gap: 10px;
 }
-.dc-aisle-head {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-}
+.dc-aisle-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .dc-aisle-title { display: flex; align-items: center; gap: 10px; font: 700 13.5px/1 var(--mono); color: var(--ink); }
 .dc-aisle-axis { font: 500 11px/1 var(--mono); color: var(--faint); }
 
 .dc-tables-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.dc-table-card {
+.dc-pod-card {
   border: 1px solid var(--rule); border-radius: 6px; background: var(--screen);
-  padding: 10px; display: grid; gap: 8px; cursor: pointer;
-  transition: border-color .15s, background .15s;
+  padding: 10px; display: grid; gap: 8px; align-content: start;
 }
-.dc-table-card:hover { border-color: var(--rule-strong); background: color-mix(in srgb, var(--raise) 75%, var(--screen)); }
-.dc-table-card.has-issue { border-color: var(--crit-bd); }
-.dc-table-card.empty-table { opacity: .66; border-style: dashed; }
-.dc-table-card.empty-table:hover { opacity: .94; }
-
-.dc-table-head {
+.dc-pod-card.has-issue { border-color: var(--crit-bd); }
+.dc-pod-card.empty-pod { opacity: .68; border-style: dashed; }
+.dc-pod-head {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  padding: 2px 4px; border-radius: 4px;
+  padding: 4px 6px; border-radius: 4px; background: var(--sheet); border: 1px solid var(--rule);
+  cursor: pointer;
 }
-.dc-table-head:hover { background: rgba(255, 255, 255, .04); }
-.dc-table-id { font: 700 12px/1 var(--mono); color: var(--ink); }
-.dc-table-meta { display: flex; align-items: center; gap: 6px; font: 600 10.5px/1 var(--mono); color: var(--steel); }
-.dc-table-cue { color: var(--signal); font-size: 10px; }
+.dc-pod-head:hover { border-color: var(--signal); background: var(--raise); }
+.dc-pod-title { font: 700 11.5px/1.1 var(--mono); color: var(--ink); }
+.dc-pod-cue { font: 600 10px/1 var(--mono); color: var(--signal); white-space: nowrap; }
 
-/* 2x2 fleet quads inside a Table (Top = Odd, Bottom = Even) */
-.dc-table-quad { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.dc-fleet-led-box {
-  border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet);
-  padding: 7px 8px; display: grid; gap: 5px; cursor: pointer;
+/* Fleet label bars above Odd triads & below Even triads */
+.dc-side-labels { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.dc-fleet-pill {
+  display: flex; align-items: center; justify-content: space-between; gap: 5px;
+  padding: 4px 7px; border-radius: 4px; border: 1px solid var(--rule); background: var(--sheet);
+  cursor: pointer; text-align: left; font: 600 11px/1.1 var(--display); color: var(--ink);
   transition: border-color .12s, background .12s;
 }
-.dc-fleet-led-box:hover { border-color: var(--signal); background: var(--raise); }
-.dc-fleet-led-box.degraded { border-color: var(--crit-bd); background: color-mix(in srgb, var(--crit) 7%, var(--sheet)); }
-.dc-fleet-led-box.empty { border-style: dashed; border-color: var(--plan-bd); background: transparent; cursor: default; }
-.dc-fleet-led-box.empty:hover { border-color: var(--plan-bd); background: transparent; }
-.dc-fleet-led-top { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; }
-.dc-fleet-name-sm { font: 750 11.5px/1.1 var(--display); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dc-fleet-led-box.empty .dc-fleet-name-sm { color: var(--faint); font-weight: 600; }
-.dc-coord { font: 600 10px/1 var(--mono); color: var(--faint); padding: 1px 4px; border-radius: 3px; background: var(--screen); border: 1px solid var(--rule); flex: none; }
-.dc-fleet-led-model { font: 500 9.5px/1.15 var(--mono); color: var(--steel); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-fleet-pill:hover { border-color: var(--signal); background: var(--raise); }
+.dc-fleet-pill.degraded { border-color: var(--crit-bd); background: color-mix(in srgb, var(--crit) 8%, var(--sheet)); }
+.dc-fleet-pill.empty { border-style: dashed; border-color: var(--plan-bd); background: transparent; color: var(--faint); cursor: default; }
+.dc-fleet-pill.empty:hover { border-color: var(--plan-bd); background: transparent; }
+.dc-fleet-pill-sub { font: 500 9.5px/1 var(--mono); color: var(--steel); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 16 clickable LED buttons (+ optional helper) */
-.dc-leds { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; align-items: center; }
-.dc-led {
-  width: 100%; aspect-ratio: 1 / 1; max-width: 12px; border-radius: 50%; border: 1px solid transparent; padding: 0;
-  background: var(--ok); box-shadow: 0 0 4px rgba(34, 197, 94, .45);
-  justify-self: center; cursor: pointer; transition: transform .1s, border-color .1s;
+/* Physical Switch Bay directly under Odd fleets (between Odd and Even triads) */
+.dc-sw-bay {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  padding: 5px 6px; border-radius: 4px;
+  background: rgba(15, 23, 42, .65); border: 1px dashed var(--rule-strong);
 }
-.dc-led:hover { transform: scale(1.45); border-color: #fff; z-index: 3; }
-.dc-led.down { background: var(--crit); box-shadow: 0 0 6px rgba(239, 68, 68, .85); }
-.dc-led.degraded { background: var(--warn); box-shadow: 0 0 5px rgba(245, 158, 11, .7); }
-.dc-led.empty { background: var(--plan); opacity: .28; box-shadow: none; cursor: default; pointer-events: none; }
-.dc-led.t-cool { background: var(--info); box-shadow: 0 0 4px rgba(56, 189, 248, .5); }
-.dc-led.t-norm { background: var(--ok); box-shadow: 0 0 4px rgba(34, 197, 94, .45); }
-.dc-led.t-warm { background: var(--warn); box-shadow: 0 0 5px rgba(245, 158, 11, .7); }
-.dc-led.t-hot { background: var(--crit); box-shadow: 0 0 6px rgba(239, 68, 68, .85); }
-
-.dc-led-helper-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  padding-top: 5px; border-top: 1px dashed var(--rule);
-  font: 500 10px/1 var(--mono); color: var(--steel);
-}
-.dc-helper-pill {
-  display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px;
-  border-radius: 3px; border: 1px solid var(--info-bd); background: var(--info-bg); color: #bae6fd;
-}
-.dc-helper-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; }
-.dc-helper-dot.down { background: var(--crit); }
-
-/* Switches under Odd fleets & Spine bar */
-.dc-sw-strip {
-  display: flex; flex-wrap: wrap; gap: 4px; padding-top: 6px;
-  border-top: 1px dashed var(--rule);
-}
+.dc-sw-slot { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .dc-sw-pill {
-  display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px;
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px;
   border-radius: 3px; font: 600 10px/1.1 var(--mono); cursor: pointer;
   border: 1px solid var(--ok-bd); background: var(--ok-bg); color: #bbf7d0;
-  transition: border-color .12s, transform .1s;
+  transition: border-color .12s, transform .1s, background .12s;
 }
-.dc-sw-pill:hover { border-color: var(--ink); transform: translateY(-1px); }
+.dc-sw-pill:hover { border-color: #fff; transform: translateY(-1px); background: color-mix(in srgb, var(--ok) 24%, var(--screen)); }
 .dc-sw-pill.degraded { border-color: var(--warn-bd); background: var(--warn-bg); color: #fde68a; }
+.dc-sw-pill.degraded:hover { border-color: #fff; background: color-mix(in srgb, var(--warn) 26%, var(--screen)); }
 .dc-sw-pill.unconnected { border-style: dashed; border-color: var(--plan-bd); background: var(--plan-bg); color: #94a3b8; }
-
-/* Selected Node Spotlight & Switch Inspector Panel */
-.dc-spotlight {
-  border: 1px solid color-mix(in srgb, var(--signal) 55%, var(--rule-strong));
-  border-radius: 6px; background: color-mix(in srgb, var(--signal) 6%, var(--sheet));
-  padding: 14px 16px; display: grid; gap: 10px;
-}
-.dc-spotlight.down { border-color: var(--crit-bd); background: color-mix(in srgb, var(--crit) 8%, var(--sheet)); }
-.dc-spotlight-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.dc-spotlight-head h3 { font-size: 16px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
-.dc-close-sm {
-  width: 26px; height: 26px; border-radius: 4px; border: 1px solid var(--rule-strong);
-  background: var(--screen); color: var(--ink); font: 600 14px/1 var(--mono); cursor: pointer;
-}
-.dc-close-sm:hover { border-color: var(--ink); }
-.dc-row-clickable { cursor: pointer; }
+.dc-sw-pill.unconnected:hover { border-color: var(--ink); color: var(--ink); }
 .dc-sw-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 
 .dc-spine-bar {
@@ -291,75 +313,52 @@
   padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: 8px 14px;
 }
-.dc-spine-title { font: 700 12px/1 var(--mono); color: var(--steel); text-transform: uppercase; letter-spacing: .07em; }
+.dc-spine-title { font: 700 11.5px/1 var(--mono); color: var(--steel); text-transform: uppercase; letter-spacing: .07em; }
 .dc-spine-list { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.dc-sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-.dc-sw-card {
-  border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet);
-  padding: 11px 13px; display: grid; gap: 6px;
-}
-.dc-sw-card.degraded { border-color: var(--warn-bd); }
-.dc-sw-card.unconnected { border-style: dashed; border-color: var(--plan-bd); opacity: .78; }
-.dc-sw-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 700 13px/1 var(--mono); }
-
-/* Non-aisle pools strip below the floorplan */
 .dc-side-pools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .dc-side-pool {
   border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet);
   padding: 12px 14px; display: grid; gap: 8px; cursor: pointer;
-  transition: border-color .15s, background .15s;
 }
 .dc-side-pool:hover { border-color: var(--signal); background: var(--raise); }
 .dc-side-pool-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .dc-side-pool h3 { font-size: 13.5px; font-weight: 750; }
+.dc-leds { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 3px; }
+.dc-led {
+  width: 100%; aspect-ratio: 1 / 1; max-width: 12px; border-radius: 50%; border: 1px solid transparent; padding: 0;
+  background: var(--ok); cursor: pointer; justify-self: center;
+}
+.dc-led:hover { transform: scale(1.4); border-color: #fff; }
 
 /* ============================================================================
-   LEVEL 2: TABLE VIEW (4 Fleets in 2x2 Even/Odd layout with progressive detail)
+   LEVEL 2: TABLE ZOOM (11-Triad Odd Top + Switch Faceplate Bay + 11-Triad Even Bottom)
    ============================================================================ */
-.dc-table-view { display: grid; gap: 14px; }
-.dc-table-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.dc-l2-card {
-  border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet);
-  padding: 15px 16px; display: grid; gap: 12px; align-content: start;
-  cursor: pointer; transition: border-color .15s, background .15s;
+.dc-l2-wrap { display: grid; gap: 14px; }
+.dc-l2-band {
+  border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet);
+  padding: 14px 16px; display: grid; gap: 12px;
 }
-.dc-l2-card:hover { border-color: var(--signal); background: var(--raise); }
-.dc-l2-card.degraded { border-color: var(--crit-bd); }
-.dc-l2-card.empty { border-style: dashed; opacity: .72; }
-.dc-l2-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.dc-l2-title { display: grid; gap: 3px; }
-.dc-l2-title h3 { font-size: 16px; font-weight: 750; display: flex; align-items: center; gap: 8px; }
+.dc-l2-fleets-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dc-l2-summary {
+  border: 1px solid var(--rule); border-radius: 6px; background: var(--screen);
+  padding: 12px 14px; display: grid; gap: 9px; cursor: pointer;
+}
+.dc-l2-summary:hover { border-color: var(--signal); background: var(--raise); }
+.dc-l2-summary.degraded { border-color: var(--crit-bd); }
+.dc-l2-summary.empty { border-style: dashed; opacity: .65; cursor: default; }
+.dc-l2-summary-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dc-l2-summary-head h3 { font-size: 15px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
+.dc-l2-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.dc-stat { border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet); padding: 6px 8px; display: grid; gap: 2px; }
+.dc-stat .k { font: 600 9px/1.2 var(--mono); text-transform: uppercase; letter-spacing: .07em; color: var(--faint); }
+.dc-stat .v { font: 700 12px/1.2 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
 .dc-l2-sub { font: 500 11px/1.3 var(--mono); color: var(--faint); }
 
-.dc-node-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
-.dc-node-cell {
-  aspect-ratio: 1.3 / 1; min-height: 26px; border-radius: 3px;
-  border: 1px solid var(--ok-bd); background: var(--ok-bg); color: #bbf7d0;
-  font: 600 10px/1 var(--mono); display: flex; align-items: center; justify-content: center;
-  cursor: pointer; padding: 0;
-}
-.dc-node-cell:hover { border-color: var(--ink); }
-.dc-node-cell.down { background: var(--crit-bg); border-color: var(--crit); color: #fecaca; }
-.dc-node-cell.degraded { background: var(--warn-bg); border-color: var(--warn); color: #fde68a; }
-.dc-node-cell.empty { background: var(--plan-bg); border-color: var(--plan-bd); color: #94a3b8; }
-.dc-node-cell.t-cool { background: rgba(56, 189, 248, .18); border-color: rgba(56, 189, 248, .45); color: #bae6fd; }
-.dc-node-cell.t-norm { background: rgba(34, 197, 94, .18); border-color: rgba(34, 197, 94, .45); color: #bbf7d0; }
-.dc-node-cell.t-warm { background: rgba(245, 158, 11, .22); border-color: rgba(245, 158, 11, .55); color: #fde68a; }
-.dc-node-cell.t-hot { background: rgba(239, 68, 68, .25); border-color: rgba(239, 68, 68, .65); color: #fecaca; }
-
-.dc-l2-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.dc-stat {
-  border: 1px solid var(--rule); border-radius: 4px; background: var(--screen);
-  padding: 7px 9px; display: grid; gap: 2px;
-}
-.dc-stat .k { font: 600 9.5px/1.2 var(--mono); text-transform: uppercase; letter-spacing: .07em; color: var(--faint); }
-.dc-stat .v { font: 700 12.5px/1.2 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
-
-/* Ceph Storage Status Card (Level 2 & Level 3) */
+/* Ceph Box */
 .dc-ceph-box {
   border: 1px solid var(--info-bd); border-radius: 5px; background: color-mix(in srgb, var(--info) 6%, var(--screen));
-  padding: 10px 12px; display: grid; gap: 6px;
+  padding: 9px 11px; display: grid; gap: 5px;
 }
 .dc-ceph-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font: 600 11.5px/1.2 var(--mono); }
 .dc-ceph-bar { height: 6px; border-radius: 3px; background: var(--paper); overflow: hidden; }
@@ -368,33 +367,84 @@
 .dc-ceph-bar > i.crit { background: var(--crit); }
 
 /* ============================================================================
-   LEVEL 3: FLEET FULL DETAIL VIEW (ALL Info for ALL Nodes in 1 Sortable Table)
+   LEVEL 3B: DEDICATED SWITCH HARDWARE & CONNECTOR FACEPLATE VIEW
+   ============================================================================ */
+.dc-sw-view { display: grid; gap: 14px; }
+.dc-sw-mini-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 10px; }
+.dc-faceplate-card {
+  border: 1px solid var(--rule-strong); border-radius: 7px; background: #0c1018;
+  padding: 14px 16px; display: grid; gap: 10px;
+}
+.dc-faceplate-card.clickable { cursor: pointer; }
+.dc-faceplate-card.clickable:hover { border-color: var(--signal); }
+.dc-fp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.dc-fp-title { display: flex; align-items: center; gap: 8px; font: 750 14px/1 var(--mono); color: var(--ink); }
+.dc-fp-chassis {
+  border: 2px solid #2b3446; border-radius: 5px; background: #070a0f;
+  padding: 10px 12px; display: grid; gap: 8px; overflow-x: auto;
+}
+.dc-fp-row-label { font: 600 10px/1 var(--mono); color: var(--faint); text-transform: uppercase; letter-spacing: .08em; }
+.dc-fp-bank { display: flex; align-items: center; gap: 14px; min-width: max-content; }
+.dc-fp-ports { display: grid; gap: 4px; }
+.dc-fp-ports.cols-16 { grid-template-columns: repeat(16, minmax(32px, 1fr)); }
+.dc-fp-ports.cols-18 { grid-template-columns: repeat(18, minmax(30px, 1fr)); }
+.dc-fp-ports.cols-24 { grid-template-columns: repeat(24, minmax(24px, 1fr)); }
+.dc-fp-ports.cols-3  { grid-template-columns: repeat(3, minmax(34px, 1fr)); }
+.dc-fp-ports.mini-16 { grid-template-columns: repeat(16, minmax(14px, 1fr)); gap: 3px; }
+.dc-fp-ports.mini-18 { grid-template-columns: repeat(18, minmax(12px, 1fr)); gap: 2px; }
+.dc-fp-ports.mini-24 { grid-template-columns: repeat(24, minmax(9px, 1fr)); gap: 2px; }
+.dc-fp-ports.mini-3  { grid-template-columns: repeat(3, minmax(14px, 1fr)); gap: 3px; }
+
+.dc-port {
+  height: 28px; border-radius: 3px; border: 1px solid var(--ok-bd); background: var(--ok-bg);
+  color: #bbf7d0; font: 700 10px/1 var(--mono); padding: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  cursor: pointer; transition: transform .1s, border-color .1s;
+}
+.dc-port.mini { height: 14px; font-size: 7px; border-radius: 2px; }
+.dc-port:hover { transform: scale(1.16); border-color: #fff; z-index: 4; }
+.dc-port.selected { border-color: var(--signal); box-shadow: 0 0 0 2px color-mix(in srgb, var(--signal) 50%, transparent); }
+.dc-port.down { background: var(--crit-bg); border-color: var(--crit); color: #fecaca; box-shadow: 0 0 6px rgba(239,68,68,.5); }
+.dc-port.unused { background: #111622; border-color: #262f40; color: #475569; }
+.dc-port.uplink { border-color: var(--info-bd); background: var(--info-bg); color: #bae6fd; }
+.dc-port.uplink.unused { background: #0e1420; border-color: #243248; color: #475569; }
+
+/* ============================================================================
+   LEVEL 3A: FLEET FULL DETAIL + SPOTLIGHTS + TABLES
    ============================================================================ */
 .dc-l3-view { display: grid; gap: 14px; }
-.dc-l3-header {
-  border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet);
-  padding: 16px 18px; display: grid; gap: 12px;
-}
+.dc-l3-header { border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); padding: 15px 17px; display: grid; gap: 12px; }
 .dc-l3-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.dc-l3-top h2 { font-size: 20px; font-weight: 800; display: flex; align-items: center; gap: 9px; }
+.dc-l3-top h2 { font-size: 20px; font-weight: 800; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .dc-l3-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
 
-.dc-table-scroll { overflow-x: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--screen); }
-.dc-node-table {
-  width: 100%; border-collapse: collapse; font: 500 12px/1.35 var(--mono);
-  font-variant-numeric: tabular-nums;
+.dc-spotlight {
+  border: 1px solid color-mix(in srgb, var(--signal) 55%, var(--rule-strong));
+  border-radius: 6px; background: color-mix(in srgb, var(--signal) 6%, var(--sheet));
+  padding: 14px 16px; display: grid; gap: 10px;
 }
+.dc-spotlight.down { border-color: var(--crit-bd); background: color-mix(in srgb, var(--crit) 8%, var(--sheet)); }
+.dc-spotlight-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.dc-spotlight-head h3 { font-size: 16px; font-weight: 800; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dc-close-sm {
+  width: 26px; height: 26px; border-radius: 4px; border: 1px solid var(--rule-strong);
+  background: var(--screen); color: var(--ink); font: 600 14px/1 var(--mono); cursor: pointer;
+}
+.dc-close-sm:hover { border-color: var(--ink); }
+
+.dc-table-scroll { overflow-x: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--screen); }
+.dc-node-table { width: 100%; border-collapse: collapse; font: 500 12px/1.35 var(--mono); font-variant-numeric: tabular-nums; }
 .dc-node-table th {
   text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--rule-strong);
   background: var(--raise); color: var(--faint); font: 600 10px/1.2 var(--mono);
-  text-transform: uppercase; letter-spacing: .07em; white-space: nowrap;
-  cursor: pointer; user-select: none;
+  text-transform: uppercase; letter-spacing: .07em; white-space: nowrap; cursor: pointer; user-select: none;
 }
 .dc-node-table th:hover { color: var(--ink); }
 .dc-node-table th.num, .dc-node-table td.num { text-align: right; }
 .dc-node-table td { padding: 7px 10px; border-bottom: 1px solid var(--rule); color: var(--ink); white-space: nowrap; }
 .dc-node-table tr:last-child td { border-bottom: 0; }
 .dc-node-table tr:hover td { background: rgba(255, 255, 255, .03); }
+.dc-node-table tr.dc-row-clickable { cursor: pointer; }
 .dc-node-table tr.row-down td { background: rgba(239, 68, 68, .12); }
 .dc-node-table tr.row-degraded td { background: rgba(245, 158, 11, .10); }
 .dc-node-table tr.row-focus td { outline: 1px solid var(--signal); background: rgba(245, 165, 36, .14); }
@@ -413,14 +463,13 @@
 .dc-note-box.urgent { border-color: var(--crit-bd); background: var(--crit-bg); color: #fecaca; }
 .dc-empty { border: 1px dashed var(--rule-strong); border-radius: 6px; padding: 24px 18px; text-align: center; font: 500 12.5px/1.5 var(--mono); color: var(--faint); }
 
-@media (max-width: 1220px) {
+@media (max-width: 1280px) {
   .dc-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dc-tables-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dc-dmetric-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 820px) {
   .dc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dc-tables-row, .dc-table-grid, .dc-side-pools { grid-template-columns: 1fr; }
+  .dc-tables-row, .dc-l2-fleets-pair, .dc-side-pools { grid-template-columns: 1fr; }
   .dc-dmetric-panel { grid-template-columns: 1fr; }
-  .dc-node-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
