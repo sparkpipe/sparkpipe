@@ -40,6 +40,11 @@
     statusFilter: { all: '전체 상태', issues: '이슈만 보기', healthy: '정상만 보기' },
     searchPh: '노드, 모델, 플릿 검색…',
     noMatch: '필터 조건에 맞는 플릿이나 노드가 없습니다.',
+    expandNodes: (n) => `${n}개 노드 보기 ▸`,
+    collapseNodes: '접기 ▾',
+    expandAll: '모두 펼치기',
+    collapseAll: '모두 접기',
+    cols: { slot: '슬롯/랭크', id: '노드', status: '상태', role: '역할 / 모델', temp_c: '온도', power_w: '전력', clock_mhz: '클럭', link_100g: '패브릭', ceph_osd: 'Ceph OSD', note: '비고' },
     corridor: (p) => `통로 페어 ${p}`,
     plannedBody: (f) => `목표 ${f.gpus_total}대 배치 예정 (${f.switch_leaf}). 상단 "512+26 미리보기"에서 확장 배치를 미리 확인할 수 있습니다.`,
     legend: {
@@ -92,6 +97,11 @@
     statusFilter: { all: 'All statuses', issues: 'Issues only', healthy: 'Healthy only' },
     searchPh: 'Search node, model, fleet…',
     noMatch: 'No fleets or nodes match your filters.',
+    expandNodes: (n) => `All ${n} nodes ▸`,
+    collapseNodes: 'Hide ▾',
+    expandAll: 'Expand all',
+    collapseAll: 'Collapse all',
+    cols: { slot: 'Slot / Rank', id: 'Node', status: 'Status', role: 'Role / Model', temp_c: 'Temp', power_w: 'Power', clock_mhz: 'Clock', link_100g: 'Fabric', ceph_osd: 'Ceph OSD', note: 'Notes' },
     corridor: (p) => `Aisle Pair ${p}`,
     plannedBody: (f) => `Target capacity: ${f.gpus_total} units (${f.switch_leaf}). Use "Preview 512+26 scale" above to inspect the full populated pool.`,
     legend: {
@@ -123,6 +133,10 @@
     statusFilter: 'all',
     search: '',
     countdown: 60,
+    expandedFleets: new Set(),
+    focusNode: null,
+    sortBy: 'slot',
+    sortDir: 1,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -430,14 +444,7 @@
         el('div', `${T.nextStep} ${a.next_step}`, 'dc-action-next')
       );
       card.addEventListener('click', () => {
-        if (a.fleet_id) {
-          const fl = (data.fleets || []).find((f) => f.id === a.fleet_id);
-          if (fl && a.node_id) {
-            const nd = (fl.nodes || []).find((n) => n.id === a.node_id);
-            if (nd) { openNodeDrawer(fl, nd, data); return; }
-          }
-          if (fl) openFleetDrawer(fl, data);
-        }
+        if (a.fleet_id) jumpToFleet(a.fleet_id, a.node_id || null);
       });
       grid.append(card);
     });
@@ -465,7 +472,7 @@
       card.append(head, list);
       card.addEventListener('click', () => {
         const fl = (data.fleets || []).find((f) => f.id === ep.fleet_id || f.mcp_endpoint === ep.id);
-        if (fl) openFleetDrawer(fl, data);
+        if (fl) jumpToFleet(fl.id, null);
       });
       wrap.append(card);
     });
@@ -504,16 +511,141 @@
     });
   };
 
-  const makeFleetCard = (f, data) => {
-    const card = el('article', undefined, `dc-fleet ${f.status}`);
+  const jumpToFleet = (fleetId, nodeId) => {
+    state.pool = 'all';
+    state.statusFilter = 'all';
+    state.expandedFleets.add(fleetId);
+    state.focusNode = nodeId;
+    renderFleetsSection(activeData());
+    const target = nodeId ? document.querySelector(`[data-node-row="${nodeId}"]`) : document.querySelector(`[data-fleet-id="${fleetId}"]`);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const toggleFleet = (fleetId, nodeId) => {
+    if (nodeId) {
+      state.expandedFleets.add(fleetId);
+      state.focusNode = nodeId;
+    } else if (state.expandedFleets.has(fleetId)) {
+      state.expandedFleets.delete(fleetId);
+      state.focusNode = null;
+    } else {
+      state.expandedFleets.add(fleetId);
+      state.focusNode = null;
+    }
+    renderFleetsSection(activeData());
+    if (nodeId) {
+      const row = document.querySelector(`[data-node-row="${nodeId}"]`);
+      if (row) row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  };
+
+  const statusOrder = { down: 0, degraded: 1, healthy: 2, planned: 3 };
+
+  const buildFleetDetailPanel = (f, data) => {
+    const panel = el('div', undefined, 'dc-fleet-detail');
+    const linked = (data.actions || []).filter((a) => a.fleet_id === f.id);
+    linked.forEach((a) => {
+      panel.append(el('div', `[${T.sev[a.severity] || a.severity}] ${a.title} — ${a.next_step}`, 'dc-note-box' + (a.severity === 'urgent' ? ' urgent' : '')));
+    });
+
+    const nodes = [...(f.nodes || [])];
+    if (!nodes.length) {
+      panel.append(el('div', T.plannedBody(f), 'dc-note-box'));
+      return panel;
+    }
+
+    const hasCeph = nodes.some((n) => n.ceph_osd);
+    const colKeys = ['slot', 'id', 'status', 'role', 'temp_c', 'power_w', 'clock_mhz', 'link_100g'];
+    if (hasCeph) colKeys.push('ceph_osd');
+    colKeys.push('note');
+    const numCols = new Set(['temp_c', 'power_w', 'clock_mhz']);
+
+    nodes.sort((a, b) => {
+      const k = state.sortBy;
+      let va = a[k];
+      let vb = b[k];
+      if (k === 'status') { va = statusOrder[va] ?? 9; vb = statusOrder[vb] ?? 9; }
+      if (va === null || va === undefined) va = '';
+      if (vb === null || vb === undefined) vb = '';
+      if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * state.sortDir;
+      return String(va).localeCompare(String(vb)) * state.sortDir;
+    });
+
+    const scroll = el('div', undefined, 'dc-table-scroll');
+    const tbl = el('table', undefined, 'dc-node-table');
+    const thead = el('thead');
+    const hrow = el('tr');
+    colKeys.forEach((k) => {
+      const arrow = state.sortBy === k ? (state.sortDir === 1 ? ' ▲' : ' ▼') : '';
+      const th = el('th', (T.cols[k] || k) + arrow, numCols.has(k) ? 'num' : '');
+      th.addEventListener('click', () => {
+        if (state.sortBy === k) state.sortDir *= -1;
+        else { state.sortBy = k; state.sortDir = k === 'temp_c' || k === 'power_w' ? -1 : 1; }
+        renderFleetsSection(activeData());
+      });
+      hrow.append(th);
+    });
+    thead.append(hrow);
+    tbl.append(thead);
+
+    const tbody = el('tbody');
+    nodes.forEach((n) => {
+      const cls = [];
+      if (n.status === 'down') cls.push('row-down');
+      else if (n.status === 'degraded') cls.push('row-degraded');
+      if (state.focusNode === n.id) cls.push('row-focus');
+      const tr = el('tr', undefined, cls.join(' '));
+      tr.dataset.nodeRow = n.id;
+
+      const slotTxt = `#${String(n.slot || 0).padStart(2, '0')}${n.rank !== null && n.rank !== undefined ? ' · r' + n.rank : ''}`;
+      tr.append(el('td', slotTxt, 'dim'));
+      tr.append(el('td', n.id));
+      const stTd = el('td');
+      stTd.append(el('span', T.status[n.status] || n.status, `dc-badge ${n.status}`));
+      tr.append(stTd);
+      tr.append(el('td', n.role || '—'));
+
+      const tempCls = n.temp_c >= 60 ? 'num hot' : (n.temp_c >= 45 ? 'num warm' : 'num');
+      tr.append(el('td', n.temp_c !== null && n.temp_c !== undefined ? `${n.temp_c}°C` : '—', tempCls));
+      tr.append(el('td', n.power_w ? `${n.power_w} W` : '—', 'num'));
+      const clkTxt = n.clock_mhz ? `${n.clock_mhz} MHz${n.throttled ? ' !' : ''}` : '—';
+      tr.append(el('td', clkTxt, n.throttled ? 'num warm' : 'num'));
+
+      const linkTxt = n.link_100g === 'up' ? '100G UP' : (n.link_100g || '—').toUpperCase();
+      const linkCls = n.link_100g === 'up' ? 'ok' : (n.link_100g === 'down' ? 'crit' : 'dim');
+      tr.append(el('td', linkTxt, linkCls));
+
+      if (hasCeph) tr.append(el('td', n.ceph_osd || '—', n.ceph_osd ? '' : 'dim'));
+      tr.append(el('td', n.note || '', 'note'));
+      tbody.append(tr);
+    });
+    tbl.append(tbody);
+    scroll.append(tbl);
+    panel.append(scroll);
+    return panel;
+  };
+
+  const makeFleetCard = (f, data, inlineExpand = true) => {
+    const isExp = state.expandedFleets.has(f.id);
+    const card = el('article', undefined, `dc-fleet ${f.status}` + (inlineExpand && isExp ? ' expanded' : ''));
+    card.dataset.fleetId = f.id;
     const head = el('div', undefined, 'dc-fleet-head');
     const title = el('div', undefined, 'dc-fleet-title');
     const h3 = el('h3', f.name);
     if (f.mcp_endpoint) h3.append(el('span', f.mcp_endpoint, 'dc-chip'));
     title.append(h3, el('div', `${f.aisle_slot} · ${f.switch_leaf || f.hw_class}`, 'dc-fleet-sub'));
+
+    const right = el('div', undefined, 'dc-fleet-head-right');
     const badgeCls = f.hw_class === 'm5-ultra' && f.status === 'healthy' ? 'm5' : f.status;
-    head.append(title, el('span', `${T.status[f.status] || f.status} ${f.gpus_active}/${f.gpus_total}`, `dc-badge ${badgeCls}`));
-    head.addEventListener('click', () => openFleetDrawer(f, data));
+    right.append(el('span', `${T.status[f.status] || f.status} ${f.gpus_active}/${f.gpus_total}`, `dc-badge ${badgeCls}`));
+    if (f.nodes && f.nodes.length) {
+      const expBtn = el('button', isExp ? T.collapseNodes : T.expandNodes(f.nodes.length), 'dc-expand-btn');
+      expBtn.type = 'button';
+      expBtn.setAttribute('aria-expanded', String(isExp));
+      right.append(expBtn);
+    }
+    head.append(title, right);
+    head.addEventListener('click', () => toggleFleet(f.id, null));
     card.append(head);
 
     const wWrap = el('div', undefined, 'dc-fleet-workloads');
@@ -528,7 +660,7 @@
         const cell = el('button', shortNode(n.id), 'dc-node-cell ' + nodeColorClass(n, state.metric));
         cell.type = 'button';
         cell.title = `${n.id} · ${n.role} · ${n.temp_c}°C · ${n.link_100g}`;
-        cell.addEventListener('click', () => openNodeDrawer(f, n, data));
+        cell.addEventListener('click', () => toggleFleet(f.id, n.id));
         grid.append(cell);
       });
       card.append(grid);
@@ -546,6 +678,10 @@
     if (f.ceph_osds_total) items.push(`Ceph ${f.ceph_osds_up}/${f.ceph_osds_total}`);
     items.forEach((txt) => foot.append(el('span', txt)));
     card.append(foot);
+
+    if (inlineExpand && isExp && f.nodes && f.nodes.length) {
+      card.append(buildFleetDetailPanel(f, data));
+    }
     return card;
   };
 
@@ -590,6 +726,13 @@
     });
 
     const fleets = filterFleets(data);
+    const expandable = fleets.filter((f) => f.nodes && f.nodes.length);
+    const allOpen = expandable.length > 0 && expandable.every((f) => state.expandedFleets.has(f.id));
+    const expAllBtn = $('dc-expand-all-btn');
+    if (expAllBtn) {
+      expAllBtn.textContent = allOpen ? T.collapseAll : T.expandAll;
+      expAllBtn.classList.toggle('active', allOpen);
+    }
     const host = $('dc-fleets-host');
     host.replaceChildren();
     if (!fleets.length) {
@@ -599,7 +742,7 @@
 
     if (state.view === 'cards') {
       const grid = el('div', undefined, 'dc-fleets-grid');
-      fleets.forEach((f) => grid.append(makeFleetCard(f, data)));
+      fleets.forEach((f) => grid.append(makeFleetCard(f, data, true)));
       host.append(grid);
       return;
     }
@@ -614,30 +757,50 @@
         const even = paired.find((f) => f.aisle_pair === pn && f.aisle_side === 'even');
         const row = el('div', undefined, 'dc-aisle-pair');
         row.append(
-          odd ? makeFleetCard(odd, data) : el('div', '—', 'dc-empty'),
+          odd ? makeFleetCard(odd, data, false) : el('div', '—', 'dc-empty'),
           el('div', T.corridor(pn), 'dc-aisle-corridor'),
-          even ? makeFleetCard(even, data) : el('div', '—', 'dc-empty')
+          even ? makeFleetCard(even, data, false) : el('div', '—', 'dc-empty')
         );
         wrap.append(row);
+        [odd, even].forEach((sideFleet) => {
+          if (sideFleet && state.expandedFleets.has(sideFleet.id) && sideFleet.nodes && sideFleet.nodes.length) {
+            const box = el('div', undefined, 'dc-fleet expanded');
+            const h = el('div', undefined, 'dc-fleet-head');
+            h.append(el('h3', `${sideFleet.name} · ${sideFleet.aisle_slot}`), el('button', T.collapseNodes, 'dc-expand-btn'));
+            h.addEventListener('click', () => toggleFleet(sideFleet.id, null));
+            box.append(h, buildFleetDetailPanel(sideFleet, data));
+            wrap.append(box);
+          }
+        });
       });
       if (other.length) {
         const rest = el('div', undefined, 'dc-fleets-grid');
-        other.forEach((f) => rest.append(makeFleetCard(f, data)));
+        other.forEach((f) => rest.append(makeFleetCard(f, data, true)));
         wrap.append(rest);
       }
       host.append(wrap);
       return;
     }
 
-    // Ultra-dense heatmap matrix view (scales cleanly to 512+ nodes on one screen)
+    // Ultra-dense heatmap matrix view (scales cleanly to 512+ nodes on one screen, 1 click per fleet expands all nodes)
     const hm = el('div', undefined, 'dc-heatmap-wrap');
     fleets.forEach((f) => {
+      const isExp = state.expandedFleets.has(f.id);
       const grp = el('div', undefined, 'dc-heatmap-group');
+      grp.dataset.fleetId = f.id;
       const head = el('div', undefined, 'dc-heatmap-head');
       const left = el('span', `${f.name} · ${f.aisle_slot}${f.workloads && f.workloads[0] ? ' · ' + f.workloads[0].model : ''}`);
       left.style.cursor = 'pointer';
-      left.addEventListener('click', () => openFleetDrawer(f, data));
-      head.append(left, el('span', `${f.gpus_active}/${f.gpus_total}`, `dc-badge ${f.status}`));
+      left.addEventListener('click', () => toggleFleet(f.id, null));
+      const right = el('div', undefined, 'dc-fleet-head-right');
+      right.append(el('span', `${f.gpus_active}/${f.gpus_total}`, `dc-badge ${f.status}`));
+      if (f.nodes && f.nodes.length) {
+        const b = el('button', isExp ? T.collapseNodes : T.expandNodes(f.nodes.length), 'dc-expand-btn');
+        b.type = 'button';
+        b.addEventListener('click', () => toggleFleet(f.id, null));
+        right.append(b);
+      }
+      head.append(left, right);
       const tiles = el('div', undefined, 'dc-heatmap-tiles');
       if (f.nodes && f.nodes.length) {
         f.nodes.forEach((n) => {
@@ -645,7 +808,7 @@
           t.type = 'button';
           t.title = `${n.id} (${f.name}) · ${n.status} · ${n.temp_c}°C · ${n.role}`;
           t.setAttribute('aria-label', t.title);
-          t.addEventListener('click', () => openNodeDrawer(f, n, data));
+          t.addEventListener('click', () => toggleFleet(f.id, n.id));
           tiles.append(t);
         });
       } else {
@@ -656,6 +819,9 @@
         }
       }
       grp.append(head, tiles);
+      if (isExp && f.nodes && f.nodes.length) {
+        grp.append(buildFleetDetailPanel(f, data));
+      }
       hm.append(grp);
     });
     host.append(hm);
@@ -799,6 +965,19 @@
     const searchIn = $('dc-search');
     searchIn.placeholder = T.searchPh;
     searchIn.addEventListener('input', (e) => { state.search = e.target.value; renderFleetsSection(activeData()); });
+
+    const expAllBtn = $('dc-expand-all-btn');
+    if (expAllBtn) {
+      expAllBtn.addEventListener('click', () => {
+        const data = activeData();
+        const visible = filterFleets(data).filter((f) => f.nodes && f.nodes.length);
+        const allOpen = visible.length > 0 && visible.every((f) => state.expandedFleets.has(f.id));
+        if (allOpen) visible.forEach((f) => state.expandedFleets.delete(f.id));
+        else visible.forEach((f) => state.expandedFleets.add(f.id));
+        state.focusNode = null;
+        renderFleetsSection(data);
+      });
+    }
 
     $('dc-backdrop').addEventListener('click', closeDrawer);
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
