@@ -55,7 +55,9 @@
     portCols: { idx: '포트', row: '열', status: '상태', speed: '속도', bw: '대역폭 (RX/TX)', peer: '연결 대상', fleet: '플릿', vlan: 'VLAN', errors: '오류', note: '비고' },
     openPeer: (p) => `노드 ${p} 차트 보기 →`,
     openFleetBtn: (name) => `${name} 전체 노드 →`,
-    charts: { temp: 'GPU 온도 (°C)', gpuPower: 'GPU 사용률 (%) / 전력 (W)', cpu: 'CPU 사용률 (%)', bw: '네트워크 대역폭 (RX / TX)', swBw: '스위치 대역폭 (RX / TX)', swTemp: '스위치 섀시 온도 (°C)' },
+    charts: { temp: 'GPU 온도 (°C)', gpuPower: 'GPU 사용률 (%) / 전력 (W)', cpu: 'CPU 사용률 (%)', bw: '네트워크 대역폭 (RX / TX)', swBw: '스위치 대역폭 (RX / TX)', swTemp: '스위치 ASIC / 최고 온도 (°C)' },
+    sensorsTitle: '실시간 NX-OS 온도 센서 (show environment temperature)',
+    sensorsSub: '흡기 허용 범위 0–40°C · Minor 알람 / Major 셧다운 임계치',
     metrics: { health: '색상: 상태', temp: '색상: 온도 °C', disk: '색상: 디스크 여유', cpu: '색상: CPU %', fabric: '색상: 100G 링크' },
     searchPh: '노드, 스위치, 플릿, 좌표 검색…',
     legend: {
@@ -124,7 +126,9 @@
     portCols: { idx: 'Port', row: 'Row', status: 'Status', speed: 'Speed', bw: 'Bandwidth (RX/TX)', peer: 'Connected Peer', fleet: 'Fleet', vlan: 'VLAN', errors: 'Errors', note: 'Notes' },
     openPeer: (p) => `Inspect node ${p} charts →`,
     openFleetBtn: (name) => `All ${name} nodes →`,
-    charts: { temp: 'GPU Temp (°C)', gpuPower: 'GPU Util (%) & Power (W)', cpu: 'CPU Usage (%)', bw: 'Network Bandwidth (RX / TX)', swBw: 'Switch Bandwidth (RX / TX)', swTemp: 'Switch Chassis Temp (°C)' },
+    charts: { temp: 'GPU Temp (°C)', gpuPower: 'GPU Util (%) & Power (W)', cpu: 'CPU Usage (%)', bw: 'Network Bandwidth (RX / TX)', swBw: 'Switch Bandwidth (RX / TX)', swTemp: 'Switch ASIC / Max Temp (°C)' },
+    sensorsTitle: 'Live NX-OS Thermal Sensors (show environment temperature)',
+    sensorsSub: 'Intake spec 0–40°C · NX-OS Minor alarm / Major shutdown thresholds',
     metrics: { health: 'Color: Health', temp: 'Color: Temp °C', disk: 'Color: Disk Free', cpu: 'Color: CPU %', fabric: 'Color: 100G Link' },
     searchPh: 'Jump to node, switch, fleet, coord…',
     legend: {
@@ -743,11 +747,15 @@
       el('span', sw.physical_pos || (sw.under_coord ? `Under ${sw.under_coord}` : 'Spine'), 'dc-coord')
     );
     const right = el('div', undefined, 'dc-tabs');
+    const swTempTxt = (sw.temp_intake_c !== null && sw.temp_intake_c !== undefined && sw.temp_max_c !== null && sw.temp_max_c !== undefined)
+      ? `${sw.temp_intake_c}°/${sw.temp_max_c}°C`
+      : (sw.temp_c !== null && sw.temp_c !== undefined ? `${sw.temp_c}°C` : null);
     right.append(
       el('span', `${sw.ports_up}/${sw.ports_total} UP`, `dc-badge ${sw.status || 'unconnected'}`),
       el('span', `BW ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)}`, 'dc-chip'),
-      sw.temp_c !== null && sw.temp_c !== undefined ? el('span', `${sw.temp_c}°C`, 'dc-chip') : el('span', sw.psu_status || '', 'dc-chip')
+      swTempTxt ? el('span', swTempTxt, 'dc-chip') : el('span', sw.psu_status || '', 'dc-chip')
     );
+    if (sw.power_w !== null && sw.power_w !== undefined) right.append(el('span', `${Math.round(sw.power_w)}W`, 'dc-chip'));
     head.append(left, right);
     card.append(head);
 
@@ -1432,13 +1440,17 @@
     hdr.append(top);
 
     const kpis = el('div', undefined, 'dc-l3-kpis');
+    const tempKpiVal = (sw.temp_intake_c !== null && sw.temp_intake_c !== undefined && sw.temp_max_c !== null && sw.temp_max_c !== undefined)
+      ? `${sw.temp_intake_c}°C in / ${sw.temp_max_c}°C max`
+      : (sw.temp_c !== null && sw.temp_c !== undefined ? `${sw.temp_c}°C` : '—');
     [
       ['Physical Location', sw.physical_pos || (sw.under_coord ? `Under ${sw.under_coord}` : 'Core Spine')],
       ['Role', sw.role || '—'],
       ['Ports UP', `${sw.ports_up} / ${sw.ports_total}`],
       ['Bandwidth (RX/TX)', fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)],
       ['NX-OS', sw.nxos || '—'],
-      ['Chassis Temp', sw.temp_c !== null && sw.temp_c !== undefined ? `${sw.temp_c}°C` : '—'],
+      ['Intake / Max Temp', tempKpiVal],
+      ['Power Draw', sw.power_w !== null && sw.power_w !== undefined ? `${Math.round(sw.power_w)} W` : '—'],
       ['PSUs', sw.psu_status || '—'],
       ['Fans', sw.fan_status || '—'],
       ['Uplink', sw.uplink || '—'],
@@ -1450,15 +1462,59 @@
     // Switch Bandwidth & Temp Live History Charts
     const sh = (state.history.switches && state.history.switches[sw.id]) || { rx: [sw.bw_rx_mbps ?? 0], tx: [sw.bw_tx_mbps ?? 0], temp: sw.temp_c !== null && sw.temp_c !== undefined ? [sw.temp_c] : [] };
     const ts = state.history.timestamps && state.history.timestamps.length ? state.history.timestamps : [data.generated_at];
+    const swTempMaxY = Math.max(70, ...(sh.temp || []).map((v) => (v || 0) + 10));
     const swCharts = el('div', undefined, 'dc-charts-grid');
     swCharts.append(
       buildTimeSeriesChart(T.charts.swBw, ' Mbps', [
         { values: sh.rx, color: '#22c55e', fill: true, prefix: 'RX ', unit: 'M', dec: 1 },
         { values: sh.tx, color: '#38bdf8', fill: false, prefix: 'TX ', unit: 'M', dec: 1 },
       ], ts, 0, 10),
-      buildTimeSeriesChart(T.charts.swTemp, '°C', [{ values: sh.temp, color: '#f59e0b', fill: true }], ts, 20, 65)
+      buildTimeSeriesChart(T.charts.swTemp, '°C', [{ values: sh.temp, color: '#f59e0b', fill: true }], ts, 15, swTempMaxY)
     );
     view.append(swCharts);
+
+    // Live NX-OS Per-Sensor Thermal Breakdown (Intake / Exhaust / CPU / ASIC + Minor/Major thresholds)
+    if (Array.isArray(sw.temp_sensors) && sw.temp_sensors.length) {
+      const scard = el('section', undefined, 'dc-sensors-card');
+      const shead = el('div', undefined, 'dc-sensors-head');
+      shead.append(el('div', T.sensorsTitle, 'dc-spine-title'), el('div', T.sensorsSub, 'dc-l2-sub'));
+      const sgrid = el('div', undefined, 'dc-sensors-grid');
+      sw.temp_sensors.forEach((s) => {
+        const up = (s.name || '').toUpperCase();
+        const roleTag = (up === 'FRONT' || up === 'BACK') ? (s.minor_c <= 50 ? 'Intake' : 'Exhaust') : (up === 'CPU' ? 'Control Plane' : 'Switch ASIC');
+        const margin = (s.minor_c != null && s.cur_c != null) ? (s.minor_c - s.cur_c) : null;
+        const sev = (s.status && s.status.toLowerCase() === 'major') || (s.major_c && s.cur_c >= s.major_c)
+          ? 'crit'
+          : ((s.status && s.status.toLowerCase() === 'minor') || (s.minor_c && s.cur_c >= s.minor_c) || (margin !== null && margin <= 5) ? 'warn' : '');
+        const item = el('div', undefined, 'dc-sensor' + (sev ? ` ${sev}` : ''));
+        const topRow = el('div', undefined, 'dc-sensor-top');
+        const nameSpan = el('span');
+        nameSpan.append(el('span', s.name), el('span', roleTag, 'dc-sensor-role'));
+        topRow.append(nameSpan, el('span', (s.status || 'Ok').toUpperCase(), `dc-badge ${sev === 'crit' ? 'down' : sev === 'warn' ? 'degraded' : 'healthy'}`));
+        const valRow = el('div', undefined, 'dc-sensor-val');
+        valRow.append(el('span', `${s.cur_c}°C`));
+        if (margin !== null) {
+          valRow.append(el('span', margin >= 0 ? `${margin}°C below Minor` : `+${Math.abs(margin)}°C over Minor`, 'dc-sensor-headroom' + (sev ? ` ${sev}` : '')));
+        }
+        const bar = el('div', undefined, 'dc-sensor-bar');
+        const maxScale = s.major_c || 100;
+        const fill = el('i', '', sev);
+        fill.style.width = `${Math.max(4, Math.min(100, (s.cur_c / maxScale) * 100))}%`;
+        bar.append(fill);
+        if (s.minor_c && maxScale) {
+          const mark = el('span', '', 'dc-sensor-mark');
+          mark.style.left = `${Math.min(98, (s.minor_c / maxScale) * 100)}%`;
+          mark.title = `Minor threshold: ${s.minor_c}°C`;
+          bar.append(mark);
+        }
+        const meta = el('div', undefined, 'dc-sensor-meta');
+        meta.append(el('span', `Minor ${s.minor_c ?? '—'}°C`), el('span', `Major ${s.major_c ?? '—'}°C`));
+        item.append(topRow, valRow, bar, meta);
+        sgrid.append(item);
+      });
+      scard.append(shead, sgrid);
+      view.append(scard);
+    }
 
     // Interactive Physical Connector Faceplate
     view.append(buildSwitchFaceplate(sw, false));
@@ -1862,10 +1918,12 @@
         const modShort = (sw.model || '').replace('Nexus ', '');
         addSvg('text', { x: box.x + box.w - 6, y: box.y + 15, 'text-anchor': 'end', fill: '#94a3b8', 'font-size': 8.5, 'font-family': 'JetBrains Mono, monospace' }, g, modShort);
         if (box.h >= 50) {
-          addSvg('text', { x: box.x + 10, y: box.y + 33, fill: '#cbd5e1', 'font-size': 9.2, 'font-family': 'JetBrains Mono, monospace' }, g, `${sw.ports_up}/${sw.ports_total} UP · ${sw.temp_c ? sw.temp_c + '°C' : sw.status}`);
+          const swT = (sw.temp_intake_c != null && sw.temp_max_c != null) ? `${sw.temp_intake_c}°/${sw.temp_max_c}°C` : (sw.temp_c != null ? `${sw.temp_c}°C` : sw.status);
+          addSvg('text', { x: box.x + 10, y: box.y + 33, fill: '#cbd5e1', 'font-size': 9.2, 'font-family': 'JetBrains Mono, monospace' }, g, `${sw.ports_up}/${sw.ports_total} UP · ${swT}`);
           addSvg('text', { x: box.x + 10, y: box.y + 48, fill: '#7dd3fc', 'font-size': 9, 'font-family': 'JetBrains Mono, monospace' }, g, `BW ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)}`);
         } else {
-          addSvg('text', { x: box.x + 10, y: box.y + 27, fill: '#cbd5e1', 'font-size': 8.5, 'font-family': 'JetBrains Mono, monospace' }, g, `${sw.ports_up}/${sw.ports_total} UP · ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)}`);
+          const swT = (sw.temp_intake_c != null && sw.temp_max_c != null) ? ` · ${sw.temp_intake_c}°/${sw.temp_max_c}°C` : '';
+          addSvg('text', { x: box.x + 10, y: box.y + 27, fill: '#cbd5e1', 'font-size': 8.5, 'font-family': 'JetBrains Mono, monospace' }, g, `${sw.ports_up}/${sw.ports_total} UP${swT}`);
         }
         g.addEventListener('mouseenter', () => setHoverSwitch(sw.id));
         g.addEventListener('mouseleave', () => setHoverSwitch(null));
