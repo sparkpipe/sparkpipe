@@ -1606,7 +1606,7 @@ static SparkStatus D41MoeWhole(D41ModelState *s, const D41Layer *l, const SparkS
 	uint32_t sp_first = 0u, sp_width = 0u; uint16_t *gu = s->expert_slice; uint8_t *codes = (uint8_t *)s->expert_act;
 	s->mx_valid = 0u;
 	if ( split != 0u ) D41SharedPart(s->base.tp_rank, D41_TP, D41_MOE_INTER / D41_SHARED_GRANULE, D41_SHARED_GRANULE, &sp_first, &sp_width);
-	if ( D41_ROWS && split == 0u ) { const uint64_t zb = (uint64_t)rows * D41_HIDDEN * sizeof(uint16_t); if ( SparkGpuMemsetAsync(s->shared_out, 0, zb, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
+	if ( D41_ROWS && split == 0u && sh_rows != 0u && sh_rows < rows ) { const uint64_t zb = (uint64_t)rows * D41_HIDDEN * sizeof(uint16_t); if ( SparkGpuMemsetAsync(s->shared_out, 0, zb, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR); }
 	const uint32_t routed = bal == 0u ? D41RoutesFuse(s, rows) : 0u, bal_ri = s->row_invariant != 0u || rows <= D41_VERIFY_INVARIANT_SEQS ? 1u : 0u;
 	const uint32_t fbal = bal != 0u && s->own_rows == 0u && s->dump == 0 && rows <= 256u && D41_HELD_EXPERTS + 1u <= 96u ? 1u : 0u;
 	const uint32_t frbal = fbal != 0u && rows <= 12u && (((uintptr_t)l->router | (uintptr_t)s->x) & 15u) == 0u ? 1u : 0u;
@@ -1685,7 +1685,7 @@ static SparkStatus D41MoeWhole(D41ModelState *s, const D41Layer *l, const SparkS
 		(void)D41SumSourcesF32LaunchC(D41Grid1(D41Blocks((uint64_t)rows * D41_HIDDEN / 8u)), stream, (const float *)s->moe_gathered, s->partial, (uint64_t)rows * D41_HIDDEN, D41_TP);
 		return D41Launched();
 	}
-	if ( LmMoeLocalFinalizeLaunch(s->expert_slice, s->route_packed_row, s->route_expert, s->shared_out, s->moe_final, rows, D41_TOPK, groups, D41_HIDDEN, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+	if ( LmMoeLocalFinalizeLaunch(s->expert_slice, s->route_packed_row, s->route_expert, sh_rows != 0u ? s->shared_out : (const uint16_t *)0, s->moe_final, rows, D41_TOPK, groups, D41_HIDDEN, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	st = D41Launched();
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( s->own_rows != 0u )

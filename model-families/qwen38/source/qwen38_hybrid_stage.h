@@ -174,7 +174,7 @@ static inline int32_t QwenLaunchBf16Mma(const uint16_t *w, const uint16_t *src, 
 {
 	const SparkGpuArg a[6] = { SparkGpuArgP(w), SparkGpuArgP(src), SparkGpuArgP(dst), SparkGpuArgU32(rows), SparkGpuArgU32(K), SparkGpuArgU32(N) };
 	LmWeightPrefetchNote(s, w, (uint64_t)N * K * sizeof(uint16_t));
-	if ( N < 512u && (K % 256u) == 0u )
+	if ( (N < 512u || (rows <= 32u && N < 1280u)) && (K % 256u) == 0u )
 	{
 		const bool wide = rows > 16u && (N >= 16u || rows >= 1024u);
 		const uint32_t tm = wide ? 32u : 16u;
@@ -785,8 +785,9 @@ static inline SparkStatus QwenFfn(QwenHybridState *state, const QwenHybridFrame 
 		if ( use_mma )
 		{
 			static const uint32_t kIds[4] = { QWENSKL2_qwen_bf16_fused_swiglu_mma_16x64, QWENSKL2_qwen_bf16_fused_swiglu_mma_32x64, QWENSKL2_qwen_bf16_fused_swiglu_mma_64x32, QWENSKL2_qwen_bf16_fused_swiglu_mma_128x64 };
-			const uint32_t idx = rows <= 16u ? 0u : (rows <= 32u ? 1u : (rows <= 64u ? 2u : 3u)), tm = 16u << idx, tn = idx == 2u ? 32u : 64u;
-			if ( QwenSkl2LaunchArgs(kIds[idx], ((rows + tm - 1u) / tm) * ((state->ffn_rows + tn - 1u) / tn), 1u, 1u, idx == 0u ? 128u : 256u, 1u, idx == 3u ? 3u * 256u * 128u : 0u, stream, a, 6u) != SPARK_GPU_SUCCESS )
+			const bool sm16 = rows <= 16u && state->ffn_rows < 1280u && (c->hidden % 256u) == 0u;
+			const uint32_t idx = rows <= 16u ? 0u : (rows <= 32u ? 1u : (rows <= 64u ? 2u : 3u)), tm = 16u << idx, tn = sm16 ? 16u : (idx == 2u ? 32u : 64u);
+			if ( QwenSkl2LaunchArgs(sm16 ? (uint32_t)QWENSKL2_qwen_shared_gate_up_swiglu_wide_16 : kIds[idx], ((rows + tm - 1u) / tm) * ((state->ffn_rows + tn - 1u) / tn), 1u, 1u, idx == 0u ? 128u : 256u, 1u, sm16 ? 49152u : (idx == 3u ? 3u * 256u * 128u : 0u), stream, a, 6u) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			fused = true;
 		}

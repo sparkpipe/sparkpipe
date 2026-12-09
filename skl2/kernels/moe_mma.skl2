@@ -740,10 +740,10 @@ macro moe_g5n_w2_smem_dot(C, BATCH, exp_w2, exp_s2, gsc, experts, s_act, s_row0,
         else { reg f32 wf_[8]; bf16_unpack8_f32(w, wf_); unroll (r = 0..BATCH) { reg f32 dot = 0.0f; bf16_dot8_wf_acc(dot, wf_, lds128(s_act, ((s_row0 + r) << 6) + (lane << 2))); lanes_reduce_sum(16, dot); out_dots[r] = dot; } } }
 }
 macro moe_g5n_exact_exp_range(FIXED_G5N, group_row_offset, hidden_in, out_exp, out_first, out_end, out_hid) {
-    out_exp = ctaid_y(); out_first = ldg32_persist(ptr_add(group_row_offset, out_exp, 4)); out_end = ldg32_persist(ptr_add(group_row_offset, out_exp + 1, 4)); out_hid = G5N_HIDDEN; if constexpr (FIXED_G5N == 0) { out_hid = hidden_in; }
+    out_exp = ctaid_y(); out_first = ldg32_persist(ptr_add(group_row_offset, out_exp, 4)); out_end = ldg32_persist(ptr_add(group_row_offset, out_exp + 1, 4)); if (out_first >= out_end) { preexit(); return; } out_hid = G5N_HIDDEN; if constexpr (FIXED_G5N == 0) { out_hid = hidden_in; }
 }
 @pdl @concept(moe) template kernel[MMOE_BLK128, REGS] moe_g5n_exact_w1_act_tpl<FIXED_G5N, C, REGS>(global u8* exp_w1, global f32* exp_s1, global u32* act, global u32* group_row_offset, global u32* route_src, global u32* inter_out, if (FIXED_G5N == 0) u32 hidden_in, if (C.code == 3) u32 experts_in) {
-    acqbulk(); reg u32 exp = 0; reg u32 first = 0; reg u32 end = 0; reg u32 hid = 0; moe_g5n_exact_exp_range(FIXED_G5N, group_row_offset, hidden_in, exp, first, end, hid); if (first >= end) { preexit(); return; }
+    acqbulk(); reg u32 exp = 0; reg u32 first = 0; reg u32 end = 0; reg u32 hid = 0; moe_g5n_exact_exp_range(FIXED_G5N, group_row_offset, hidden_in, exp, first, end, hid);
     reg u32 ch = (ctaid_x() << 2) + warp_id(); reg u32 lane = lane_id(); reg u32 exps = 1; if constexpr (C.code == 3) { exps = experts_in; }
     for (reg u32 base = first; base < end; base += 8) {
         reg u32 cnt = (end - base < 8) ? (end - base) : 8; reg u64 a_ptr[8]; reg f32 a_up[8]; reg f32 a_gt[8];
@@ -758,9 +758,9 @@ instantiate moe_g5n_exact_w1_act_tpl<1, FP8_E4M3, 128> as g5n_moe_exact_w1_act_f
 instantiate moe_g5n_exact_w1_act_tpl<0, FP8_E4M3, 128> as glm52_moe_exact_w1_act_fp8; instantiate moe_g5n_exact_w1_act_tpl<0, BF16, 112> as glm52_moe_exact_w1_act_bf16;
 instantiate moe_g5n_exact_w1_act_tpl<0, NVFP4_UE4M3, 128> as glm52_moe_exact_w1_act_nvfp4;
 @pdl @concept(moe) template kernel[MMOE_BLK256, REGS] moe_g5n_exact_w2_tpl<FIXED_G5N, C, REGS>(global u8* exp_w2, global f32* exp_s2, global u32* inter_in, global u32* group_row_offset, global u32* out_bf16, if (FIXED_G5N == 0) u32 hidden_in, if (C.code == 3) u32 experts_in) {
-    shared u32 s_act[512]; acqbulk(); reg u32 tid = tid_x(); reg u32 grp = tid >> 4; reg u32 lane = tid & 15; reg u32 cols_blk = 16;
+    shared u32 s_act[512]; acqbulk(); reg u32 exp = 0; reg u32 first = 0; reg u32 end = 0; reg u32 hid = 0; moe_g5n_exact_exp_range(FIXED_G5N, group_row_offset, hidden_in, exp, first, end, hid);
+    reg u32 tid = tid_x(); reg u32 grp = tid >> 4; reg u32 lane = tid & 15; reg u32 cols_blk = 16;
     if constexpr (C.code == 1) { grp = tid >> 3; lane = tid & 7; cols_blk = 32; } else if constexpr (C.code == 3) { grp = tid >> 2; lane = tid & 3; cols_blk = 64; }
-    reg u32 exp = 0; reg u32 first = 0; reg u32 end = 0; reg u32 hid = 0; moe_g5n_exact_exp_range(FIXED_G5N, group_row_offset, hidden_in, exp, first, end, hid);
     reg u32 exps = 1; reg f32 gsc = 1.0f; if constexpr (C.code == 3) { exps = experts_in; gsc = u32_as_f32(ldg32_persist(ptr_add(exp_s2, exp, 4))); }
     for (reg u32 base = first; base < end; base += 8) {
         reg u32 cnt = (end - base < 8) ? (end - base) : 8; if (tid < (cnt << 4)) { sts128(s_act, tid << 2, ldg128_persist(ptr_add(ptr_add(inter_in, base, 256), tid, 16))); } barrier();
