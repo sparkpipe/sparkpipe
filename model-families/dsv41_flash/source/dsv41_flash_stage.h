@@ -440,7 +440,7 @@ static inline int32_t D41Project(const uint16_t *w, const uint16_t *src, uint16_
 { return D41ProjectSkip(w, src, dst, dst_f32, rows, in_d, out_d, sms, row_inv, stream, 0, 0, 0, 0u); }
 
 static uint32_t D41MxReady(const D41Mx *mx, uint32_t rows, uint32_t in_d, uint32_t row_inv)
-{ return mx != 0 && mx->codes != 0 && rows >= D41_MX_MIN_ROWS && (row_inv == 0u || (D41_WHOLE && rows <= 128u)) && in_d % D41_MX_TILE_K == 0u && in_d <= D41_MX_WIDTH ? 1u : 0u; }
+{ return mx != 0 && mx->codes != 0 && rows >= D41_MX_MIN_ROWS && (row_inv == 0u || rows <= 128u) && in_d % D41_MX_TILE_K == 0u && in_d <= D41_MX_WIDTH ? 1u : 0u; }
 static uint32_t D41RowsAttention(const D41ModelState *s) { return D41_ROWS && s->own_rows != 0u && D41MxReady(&s->mx, s->own_rows, D41_QLORA, s->row_invariant) != 0u ? 1u : 0u; }
 static uint32_t D41AttentionSplitOwn(const D41ModelState *s, const SparkStageRunnerStep *step)
 {
@@ -1341,7 +1341,7 @@ static SparkStatus D41Attention(D41ModelState *s, const D41Layer *l, uint32_t in
 	s->mx_valid = 0u;
 	uint16_t *const wkv = D41WindowDst(s, index, step);
 	if ( wkv == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
-	if ( (in_mx != 0u ? D41LinearPairMx(&l->q_a, &l->kv_a, &s->mx, s->q_latent, s->kv, rows, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, stream) :
+	if ( (in_mx != 0u ? D41LinearPairMxEx(&l->q_a, &l->kv_a, &s->mx, s->q_latent, s->kv, rows, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, stream, 0, 0, 0, 0u, s->row_invariant) :
 		D41LinearPair(&l->q_a, &l->kv_a, s->xq, s->q_latent, s->kv, rows, D41_HIDDEN, D41_QLORA, D41_HEAD_DIM, sms, s->row_invariant, &s->mx, stream)) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	D41QKvNormRopeQdq(s->q_latent, l->q_norm, q_mx != 0u ? (uint16_t *)0 : s->qrq, q_mx != 0u ? s->mx.codes : (uint8_t *)0, q_mx != 0u ? s->mx.scales : (uint8_t *)0, s->kv, l->kv_norm, step->positions, freq, wkv, rows, stream, rsc);
 	if ( D41LaunchQbIdx(s, &l->q_b, &l->idx_q_b, rows, lw, indexed, q_mx, sms, 0, 0, 0, 0u, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -1385,7 +1385,7 @@ static SparkStatus D41Attention(D41ModelState *s, const D41Layer *l, uint32_t in
 		}
 	}
 	if ( st != SPARK_STATUS_OK ) return st;
-	if ( (oa_mx != 0u ? D41LinearMx(&l->o_a[0], &s->mx, s->wo_a_out, rows, 2u * lw, D41_WO_A_ROWS, sms, stream) :
+	if ( (oa_mx != 0u ? D41LinearMxEx(&l->o_a[0], &s->mx, s->wo_a_out, rows, 2u * lw, D41_WO_A_ROWS, sms, stream, 0u, 0u, 0, 0, 0, 0u, s->row_invariant) :
 		D41QdqLinear(&l->o_a[0], s->group_input, s->wo_a_out, rows, 2u * lw, D41_WO_A_ROWS, sms, s->row_invariant, &s->mx, stream)) != LM_LAUNCH_OK ||
 		D41QdqLinear(&l->o_b, s->wo_a_out, s->partial, rows, D41_WO_A_ROWS, D41_HIDDEN, sms, s->row_invariant, &s->mx, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	return D41Launched();
@@ -1706,13 +1706,10 @@ static SparkStatus D41Moe(D41ModelState *s, const D41Layer *l, const SparkStageR
 	if ( s->moe_whole != 0u ) return D41MoeWhole(s, l, step, stream);
 	const uint32_t rows = step->rows, sms = step->multiprocessors, routes = rows * D41_TOPK;
 	const uint64_t stride = (uint64_t)rows * D41_MOE_ROW_ELEMENTS, sh_off = (uint64_t)routes * D41_MOE_ROUTE_ELEMENTS, rbase = (uint64_t)rows * D41_MOE_SHARED_ELEMENTS;
-#if D41_TP == 4u && D41_MOE_CODES != 0u && D41_SHARED_ROUTED != 0u
-	const uint32_t ftp4_w13 = s->dump == 0 && (2u * D41_EXPERT_SLICE) % 128u == 0u && D41_HIDDEN % 128u == 0u && (rows <= 12u || s->row_invariant != 0u) ? 1u : 0u;
-	const uint32_t ftp4_w2 = s->dump == 0 && D41_HIDDEN_SLICE % 128u == 0u && D41_MOE_INTER % 128u == 0u && (rows <= 12u || s->row_invariant != 0u) ? 1u : 0u;
-#else
-	const uint32_t ftp4_w13 = 0u, ftp4_w2 = 0u;
-#endif
-	const uint32_t need_act = ftp4_w13 != 0u || ftp4_w2 != 0u ? 1u : 0u;
+	const uint32_t dir_ok = s->dump == 0 && rows >= (D41_MOE_CODES != 0u ? 1u : 2u) && (rows <= (D41_MOE_CODES != 0u ? 12u : 16u) || s->row_invariant != 0u) ? 1u : 0u;
+	const uint32_t wc13 = D41_MOE_CODES != 0u && (2u * D41_EXPERT_SLICE) % 128u == 0u ? 3u : 1u, bw13 = wc13 == 3u ? 128u : 64u;
+	const uint32_t ftp4_w13 = dir_ok != 0u && (2u * D41_EXPERT_SLICE) % 16u == 0u && D41_HIDDEN % 128u == 0u && (D41_MOE_CODES == 0u || (D41_TP == 4u && D41_SHARED_ROUTED != 0u && wc13 == 3u)) ? 1u : 0u;
+	const uint32_t ftp4_w2 = dir_ok != 0u && D41_MOE_INTER % 128u == 0u && (D41_MOE_CODES != 0u ? (D41_TP == 4u && D41_SHARED_ROUTED != 0u && D41_HIDDEN_SLICE % 128u == 0u) : (D41_HIDDEN_SLICE % 16u == 0u)) ? 1u : 0u, need_act = ftp4_w13 | ftp4_w2;
 	const uint32_t f_route = s->own_rows == 0u && s->dump == 0 && rows <= 16u && D41_EXPERTS <= 512u ? 1u : 0u;
 	const uint32_t f_router = f_route != 0u && rows <= 8u && (((uintptr_t)l->router | (uintptr_t)s->x) & 15u) == 0u ? 1u : 0u;
 	if ( f_router != 0u )
@@ -1746,11 +1743,9 @@ static SparkStatus D41Moe(D41ModelState *s, const D41Layer *l, const SparkStageR
 	if ( need_act != 0u && f_route == 0u ) (void)D41CompactActiveExpertsLaunchC(D41_EXPERTS, D41Grid1(1u), stream, s->group_row_offset, s->tile_prefix_up, D41_EXPERTS);
 	if ( ftp4_w13 != 0u && mx_up != 0u )
 	{
-#if D41_TP == 4u && D41_MOE_CODES != 0u && D41_SHARED_ROUTED != 0u
 		const uint32_t ma = routes < D41_EXPERTS ? routes : D41_EXPERTS;
-		if ( D41CellMxW13DirectLaunchC(3u, D41_EXPERTS, D41_HIDDEN, 2u * D41_EXPERT_SLICE, D41Grid1(ma * ((2u * D41_EXPERT_SLICE) / 128u)), stream, l->e_w13_cells, s->mx.codes, s->mx.scales, s->expert_gate_up, s->group_row_offset, s->route_source_token, s->tile_prefix_up, routes) != SPARK_GPU_SUCCESS ||
+		if ( D41CellMxW13DirectLaunchC(wc13, D41_EXPERTS, D41_HIDDEN, 2u * D41_EXPERT_SLICE, D41Grid1(ma * ((2u * D41_EXPERT_SLICE + bw13 - 1u) / bw13)), stream, l->e_w13_cells, s->mx.codes, s->mx.scales, s->expert_gate_up, s->group_row_offset, s->route_source_token, s->tile_prefix_up, routes) != SPARK_GPU_SUCCESS ||
 			D41SharedUp(s, l, rows, sms, in_mx, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-#endif
 	}
 	else if ( (mx_up != 0u ? D41CellMxExperts(l->e_w13_cells, s->mx.codes, s->mx.scales, s->expert_gate_up, s->group_row_offset, s->route_source_token, D41_EXPERTS, routes, 0u, D41_HIDDEN, 2u * D41_EXPERT_SLICE, stream) :
 			D41ExpertsSplit(l->e_w13_cells, s->xq, s->expert_gate_up, s, rows, routes, 0u, D41_HIDDEN, 2u * D41_EXPERT_SLICE, D41_EXPERTS, stream, 0, 0u)) != LM_LAUNCH_OK ||
@@ -1775,20 +1770,20 @@ static SparkStatus D41Moe(D41ModelState *s, const D41Layer *l, const SparkStageR
 	if ( st != SPARK_STATUS_OK ) return st;
 	const uint32_t mx_down = s->dump == 0 && rows > D41_SKINNY_EXPERT_ROWS ? 1u : 0u;
 	const uint8_t *dc = (const uint8_t *)s->expert_act;
-	if ( ftp4_w2 != 0u )
+	if ( D41_MOE_CODES != 0u && D41_SHARED_ROUTED != 0u && ftp4_w2 != 0u )
 	{
-#if D41_TP == 4u && D41_MOE_CODES != 0u && D41_SHARED_ROUTED != 0u
 		const uint32_t ma = routes < D41_EXPERTS ? routes : D41_EXPERTS;
 		if ( D41CellMxW2DirectLaunchC(3u, D41_EXPERTS, D41_EXPERT_SLICE, D41_MOE_INTER, D41_HIDDEN_SLICE, D41Grid1(ma * (D41_HIDDEN_SLICE / 128u)), stream, l->e_w2_cells, s->moe_received + rbase, s->expert_slice, s->group_row_offset, s->tile_prefix_up, routes, stride) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-#endif
 	}
 	else
 	{
+		const uint32_t ma = routes < D41_EXPERTS ? routes : D41_EXPERTS;
 		if ( mx_down != 0u && D41_MOE_CODES != 0u ) (void)D41ActAssembleCodesLaunchC(D41ItemGridC(D41Blocks(D41_MOE_INTER / 16u + D41_MOE_INTER / (2u * D41_FP8_BLOCK)), routes), stream, s->moe_received + rbase, (uint8_t *)s->expert_act, D41_EXPERT_SLICE, D41_MOE_INTER, stride, routes);
 		else if ( mx_down != 0u ) (void)D41ActAssembleMxLaunchC(D41ItemGridC(D41Blocks(D41_MOE_INTER / 8u), routes), stream, s->moe_received + rbase, (uint8_t *)s->expert_act, D41_EXPERT_SLICE, D41_MOE_INTER, stride, routes);
 		else if ( routes >= 48u ) (void)D41ActAssembleQdqVecLaunchC(D41ItemGridC(D41Blocks(D41_MOE_INTER / 8u), routes), stream, s->moe_received + rbase, s->expert_act, D41_EXPERT_SLICE, D41_MOE_INTER, stride, routes, D41_MOE_CODES);
 		else (void)D41ActAssembleQdqLaunchC(D41ItemGridC(D41_MOE_INTER / D41_THREADS, routes), stream, s->moe_received + rbase, s->expert_act, D41_EXPERT_SLICE, D41_MOE_INTER, stride, routes, D41_MOE_CODES);
-		if ( (mx_down != 0u ? D41CellMxExperts(l->e_w2_cells, dc, dc + (uint64_t)routes * D41_MOE_INTER, s->expert_slice, s->group_row_offset, (const uint32_t *)0, D41_EXPERTS, routes, 1u, D41_MOE_INTER, D41_HIDDEN_SLICE, stream) :
+		if ( (mx_down != 0u && ftp4_w2 != 0u && D41_MOE_CODES == 0u ? (D41CellMxSplitW2DirectLaunchC(D41_EXPERTS, D41_MOE_INTER, D41_HIDDEN_SLICE, D41Grid1(ma * ((D41_HIDDEN_SLICE + 63u) / 64u)), stream, l->e_w2_cells, (const uint8_t *)0, 0u, dc, dc + (uint64_t)routes * D41_MOE_INTER, s->expert_slice, s->group_row_offset, s->tile_prefix_up, routes) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH) :
+			mx_down != 0u ? D41CellMxExperts(l->e_w2_cells, dc, dc + (uint64_t)routes * D41_MOE_INTER, s->expert_slice, s->group_row_offset, (const uint32_t *)0, D41_EXPERTS, routes, 1u, D41_MOE_INTER, D41_HIDDEN_SLICE, stream) :
 			D41ExpertsSplit(l->e_w2_cells, s->expert_act, s->expert_slice, s, rows, routes, 1u, D41_MOE_INTER, D41_HIDDEN_SLICE, D41_EXPERTS, stream, 0, 0u)) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
 	if ( D41_SHARED_ROUTED != 0u ) { st = D41SharedPartials(s, l, rows, stride, sms, stream); if ( st != SPARK_STATUS_OK ) return st; }
