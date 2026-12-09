@@ -539,6 +539,24 @@
 .dc-sensor-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--warn); opacity: .85; border-radius: 1px; }
 .dc-sensor-meta { font: 500 10px/1.2 var(--mono); color: var(--faint); display: flex; justify-content: space-between; }
 
+/* Live NVMe & External Ceph SSD SMART Cards */
+.dc-ssd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.dc-ssd-card {
+  border: 1px solid var(--rule); border-radius: 6px; background: var(--screen);
+  padding: 11px 13px; display: grid; gap: 8px;
+}
+.dc-ssd-card.warn { border-color: var(--warn-bd); background: color-mix(in srgb, var(--warn) 6%, var(--screen)); }
+.dc-ssd-card.crit { border-color: var(--crit-bd); background: color-mix(in srgb, var(--crit) 8%, var(--screen)); }
+.dc-ssd-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.dc-ssd-title { font: 700 12.5px/1.2 var(--mono); color: var(--ink); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dc-ssd-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.dc-ssd-kv { border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet); padding: 5px 7px; display: grid; gap: 2px; }
+.dc-ssd-kv .k { font: 600 8.5px/1.15 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
+.dc-ssd-kv .v { font: 700 11.5px/1.2 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+.dc-ssd-kv .v.ok { color: #86efac; }
+.dc-ssd-kv .v.warn { color: #fcd34d; }
+.dc-ssd-kv .v.crit { color: #fca5a5; }
+
 @media (max-width: 1280px) {
   .dc-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dc-tables-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
