@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Datacenter Console · SparkPipe</title>
-<meta name="description" content="Live SparkPipe datacenter operations console: spatial floorplan (0.0–0.f / 1.0–1.f), table drill-down, full-fleet node telemetry (temp, power, clock, CPU, disk, bandwidth, Ceph), dmetric score, and MCP model residency.">
+<meta name="description" content="Live SparkPipe datacenter operations console: physical pi-triad floorplan, single-node time-series charts, Nexus switch connector faceplates with live bandwidth, dmetric utility score, and MCP model residency.">
 <meta name="theme-color" content="#0a0c10">
 <link rel="canonical" href="https://sparkpipe.ai/console.html">
 <link rel="alternate" hreflang="en" href="https://sparkpipe.ai/console.html">
@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400..700&display=swap">
 <link rel="stylesheet" href="site.css?v=91e4a0e1">
-<link rel="stylesheet" href="console.css?v=5">
+<link rel="stylesheet" href="console.css?v=6">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -26,9 +26,9 @@
     <a class="brand" href="index.html"><picture class="logo"><img src="hyor-ai-logo-reversed.svg" width="144" height="20" alt="HYOR AI"></picture><img class="seal" src="hyor-seal.svg" width="28" height="28" alt="HYOR AI"><span class="product">SparkPipe</span><span class="tag">console</span></a>
     <nav class="nav-links" aria-label="Sections">
       <a href="#overview">Overview</a>
+      <a href="#floorplan">Floorplan</a>
       <a href="#actions">Actions</a>
       <a href="#mcp">MCP Models</a>
-      <a href="#floorplan">Floorplan</a>
       <a href="status.html">SLA Status</a>
       <a href="rais.html">RAIS</a>
       <a href="index.html">Home</a>
@@ -57,6 +57,23 @@
     <div id="dc-dmetric-panel" class="dc-dmetric-panel" hidden></div>
   </section>
 
+  <section id="floorplan" aria-label="Physical floorplan and progressive drill-down">
+    <div class="dc-sec-head">
+      <div class="dc-sec-title">
+        <h2>Physical Floorplan</h2>
+      </div>
+      <div id="dc-legend" class="dc-legend" aria-label="Color legend"></div>
+    </div>
+    <div class="dc-nav-bar">
+      <nav id="dc-crumbs" class="dc-crumbs" aria-label="Drill-down breadcrumb"></nav>
+      <div class="dc-controls">
+        <select id="dc-metric-select" class="dc-select" aria-label="Color overlay"></select>
+        <input id="dc-search" class="dc-search" type="search" aria-label="Jump to node, switch, fleet, or coord">
+      </div>
+    </div>
+    <div id="dc-stage"></div>
+  </section>
+
   <section id="actions" aria-label="Urgent action items and hill-climb queue">
     <div class="dc-sec-head">
       <div class="dc-sec-title">
@@ -76,23 +93,6 @@
     </div>
     <div id="dc-mcp-strip" class="dc-mcp-strip"></div>
   </section>
-
-  <section id="floorplan" aria-label="Spatial floorplan and progressive drill-down">
-    <div class="dc-sec-head">
-      <div class="dc-sec-title">
-        <h2>Spatial Floorplan &amp; Drill-Down</h2>
-      </div>
-      <div id="dc-legend" class="dc-legend" aria-label="Color legend"></div>
-    </div>
-    <div class="dc-nav-bar">
-      <nav id="dc-crumbs" class="dc-crumbs" aria-label="Drill-down breadcrumb"></nav>
-      <div class="dc-controls">
-        <select id="dc-metric-select" class="dc-select" aria-label="LED color overlay"></select>
-        <input id="dc-search" class="dc-search" type="search" aria-label="Jump to node, coord, or model">
-      </div>
-    </div>
-    <div id="dc-stage"></div>
-  </section>
 </main>
 
 <footer class="foot">
@@ -101,6 +101,6 @@
     <nav aria-label="Footer"><a href="index.html">Home</a><a href="status.html">SLA Status</a><a href="fleets.html">Fleet List</a><a href="rais.html">RAIS</a><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
   </div>
 </footer>
-<script src="console.js?v=5"></script></script>
+<script src="console.js?v=6"></script>
 </body>
 </html>

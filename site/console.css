@@ -211,6 +211,8 @@
 .dc-triad-slot.br  { grid-column: 2; grid-row: 2; }
 
 /* Level 1 compact pi-triad sizing */
+.dc-triad-row.l1 { gap: 2px; }
+.dc-triad-row.l1 .dc-triad { padding: 1px; gap: 1px; min-width: 0; }
 .dc-triad-row.l1 .dc-triad-slot.top { height: 8px; }
 .dc-triad-row.l1 .dc-triad-slot.bl,
 .dc-triad-row.l1 .dc-triad-slot.br  { height: 18px; }
@@ -386,28 +388,56 @@
 .dc-fp-row-label { font: 600 10px/1 var(--mono); color: var(--faint); text-transform: uppercase; letter-spacing: .08em; }
 .dc-fp-bank { display: flex; align-items: center; gap: 14px; min-width: max-content; }
 .dc-fp-ports { display: grid; gap: 4px; }
-.dc-fp-ports.cols-16 { grid-template-columns: repeat(16, minmax(32px, 1fr)); }
-.dc-fp-ports.cols-18 { grid-template-columns: repeat(18, minmax(30px, 1fr)); }
-.dc-fp-ports.cols-24 { grid-template-columns: repeat(24, minmax(24px, 1fr)); }
-.dc-fp-ports.cols-3  { grid-template-columns: repeat(3, minmax(34px, 1fr)); }
-.dc-fp-ports.mini-16 { grid-template-columns: repeat(16, minmax(14px, 1fr)); gap: 3px; }
-.dc-fp-ports.mini-18 { grid-template-columns: repeat(18, minmax(12px, 1fr)); gap: 2px; }
+.dc-fp-ports.cols-16 { grid-template-columns: repeat(16, minmax(36px, 1fr)); }
+.dc-fp-ports.cols-18 { grid-template-columns: repeat(18, minmax(32px, 1fr)); }
+.dc-fp-ports.cols-24 { grid-template-columns: repeat(24, minmax(22px, 1fr)); }
+.dc-fp-ports.cols-3  { grid-template-columns: repeat(3, minmax(54px, 1fr)); gap: 5px; }
+.dc-fp-ports.mini-16 { grid-template-columns: repeat(16, minmax(15px, 1fr)); gap: 3px; }
+.dc-fp-ports.mini-18 { grid-template-columns: repeat(18, minmax(13px, 1fr)); gap: 2px; }
 .dc-fp-ports.mini-24 { grid-template-columns: repeat(24, minmax(9px, 1fr)); gap: 2px; }
-.dc-fp-ports.mini-3  { grid-template-columns: repeat(3, minmax(14px, 1fr)); gap: 3px; }
+.dc-fp-ports.mini-3  { grid-template-columns: repeat(3, minmax(24px, 1fr)); gap: 3px; }
 
 .dc-port {
-  height: 28px; border-radius: 3px; border: 1px solid var(--ok-bd); background: var(--ok-bg);
-  color: #bbf7d0; font: 700 10px/1 var(--mono); padding: 0;
+  height: 26px; border-radius: 3px; border: 1px solid var(--ok-bd); background: var(--ok-bg);
+  color: #bbf7d0; font: 700 10px/1 var(--mono); padding: 0; position: relative;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   cursor: pointer; transition: transform .1s, border-color .1s;
 }
-.dc-port.mini { height: 14px; font-size: 7px; border-radius: 2px; }
+/* Physically accurate wider rectangular horizontal QSFP28 cages vs square RJ45 jacks */
+.dc-port.qsfp { height: 22px; border-radius: 2px; border-width: 1.5px; letter-spacing: -.02em; }
+.dc-port.qsfp.mini { height: 11px; border-width: 1px; }
+.dc-port.rj45 { height: 26px; aspect-ratio: 1 / 1; border-radius: 2px; }
+.dc-port.rj45.mini { height: 12px; width: 100%; aspect-ratio: auto; }
+.dc-port.mini { font-size: 7px; }
 .dc-port:hover { transform: scale(1.16); border-color: #fff; z-index: 4; }
 .dc-port.selected { border-color: var(--signal); box-shadow: 0 0 0 2px color-mix(in srgb, var(--signal) 50%, transparent); }
 .dc-port.down { background: var(--crit-bg); border-color: var(--crit); color: #fecaca; box-shadow: 0 0 6px rgba(239,68,68,.5); }
+.dc-port.broken {
+  background: rgba(127, 29, 29, .45); border-color: var(--crit); color: #fca5a5;
+  background-image: linear-gradient(135deg, transparent 44%, #ef4444 45%, #ef4444 55%, transparent 56%),
+                    linear-gradient(45deg, transparent 44%, #ef4444 45%, #ef4444 55%, transparent 56%);
+}
 .dc-port.unused { background: #111622; border-color: #262f40; color: #475569; }
 .dc-port.uplink { border-color: var(--info-bd); background: var(--info-bg); color: #bae6fd; }
 .dc-port.uplink.unused { background: #0e1420; border-color: #243248; color: #475569; }
+
+/* Dedicated Single-Node Charts View */
+.dc-node-view { display: grid; gap: 14px; }
+.dc-charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.dc-chart-card {
+  border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet);
+  padding: 13px 15px; display: grid; gap: 8px;
+}
+.dc-chart-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.dc-chart-title { font: 700 12px/1.2 var(--mono); color: var(--steel); text-transform: uppercase; letter-spacing: .06em; }
+.dc-chart-cur { font: 800 18px/1 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+.dc-chart-stats { font: 500 10.5px/1 var(--mono); color: var(--faint); display: flex; gap: 10px; }
+.dc-chart-svg { width: 100%; height: 130px; display: block; background: var(--screen); border: 1px solid var(--rule); border-radius: 4px; }
+.dc-disk-card {
+  border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet);
+  padding: 13px 15px; display: grid; gap: 8px;
+}
+@media (max-width: 820px) { .dc-charts-grid { grid-template-columns: 1fr; } }
 
 /* ============================================================================
    LEVEL 3A: FLEET FULL DETAIL + SPOTLIGHTS + TABLES

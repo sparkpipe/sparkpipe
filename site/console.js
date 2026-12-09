@@ -2,6 +2,7 @@
   'use strict';
   const KO = document.documentElement.lang === 'ko';
   const LIVE_URL = '/dc-status-live.json';
+  const HIST_URL = '/dc-history-live.json';
   const FALLBACK_URL = '/dc-status.json';
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const HEX = '0123456789abcdef';
@@ -30,23 +31,25 @@
       cephSub: (s, c) => c ? `${c.used_tb.toFixed(1)}/${c.total_tb.toFixed(1)} TB (${c.used_pct.toFixed(0)}%) · OSD ${s.ceph_osds_up}/${s.ceph_osds_total}` : `OSD ${s.ceph_osds_up}/${s.ceph_osds_total} UP · 20G USB ${s.ceph_usb20g_ok}/${s.ceph_osds_total}`,
     },
     sev: { urgent: '긴급', hill_climb: '고도화', infra: '인프라', watchlist: '관찰 중' },
-    status: { healthy: '정상', degraded: '저하', down: '중단', planned: '예정', empty: '비어 있음', connected: '연결됨', unconnected: '미연결', up: 'UP', unused: '미사용' },
+    status: { healthy: '정상', degraded: '저하', down: '중단', broken: '고장', planned: '예정', empty: '비어 있음', connected: '연결됨', unconnected: '미연결', up: 'UP', unused: '미사용' },
     actionsFilter: { all: '전체', urgent: '긴급', hill_climb: '고도화', infra: '인프라', watchlist: '관찰' },
     nextStep: '다음 조치:',
     noActions: '표시할 조치 항목이 없습니다.',
     floorplan: '배치도',
     aisle: (a) => `Aisle ${a}`,
-    aisleAxis: (a) => `상단 홀수 (${a}.1–${a}.f) / 하단 짝수 (${a}.0–${a}.e) · 11× π-트라이어드 · Spark 클릭=노드 상세 · 스위치 클릭=포트/커넥터 상세`,
+    aisleAxis: (a) => `상단 홀수 (${a}.1–${a}.f) / 하단 짝수 (${a}.0–${a}.e) · 11× π-트라이어드 (0 상단 / 1 좌 / 2 우) · Spark=단일 노드 차트 · 플릿=16노드 · 스위치=커넥터`,
     zoomPod: '확대 ▸',
     oddSide: '홀수 측 (상단 · 11× π-트라이어드)',
     evenSide: '짝수 측 (하단 · 11× π-트라이어드)',
-    swBayTitle: '물리 스위치 베이 (스위치 또는 포트를 클릭하여 커넥터 상세 보기)',
+    swBayTitle: '이 테이블의 물리 스위치 (클릭하여 커넥터 및 대역폭 상세 보기)',
     emptySlot: '미배치',
     swSpine: '스파인 / 코어 스위치',
     swDetail: '스위치',
-    portFilters: { all: '전체 포트', up: '연결됨 (UP)', down: '장애 / 다운', unused: '미사용' },
-    portCols: { idx: '포트', row: '열', status: '상태', speed: '속도', peer: '연결 대상', fleet: '플릿', vlan: 'VLAN', errors: '오류', note: '비고' },
-    openPeer: (p) => `연결 노드 ${p} 보기 →`,
+    portFilters: { all: '전체 포트', up: '연결됨 (UP)', down: '장애 / 고장', unused: '미사용' },
+    portCols: { idx: '포트', row: '열', status: '상태', speed: '속도', bw: '대역폭 (RX/TX)', peer: '연결 대상', fleet: '플릿', vlan: 'VLAN', errors: '오류', note: '비고' },
+    openPeer: (p) => `노드 ${p} 차트 보기 →`,
+    openFleetBtn: (name) => `${name} 전체 노드 →`,
+    charts: { temp: 'GPU 온도 (°C)', gpuPower: 'GPU 사용률 (%) / 전력 (W)', cpu: 'CPU 사용률 (%)', bw: '네트워크 대역폭 (RX / TX)', swBw: '스위치 대역폭 (RX / TX)', swTemp: '스위치 섀시 온도 (°C)' },
     metrics: { health: '색상: 상태', temp: '색상: 온도 °C', disk: '색상: 디스크 여유', cpu: '색상: CPU %', fabric: '색상: 100G 링크' },
     searchPh: '노드, 스위치, 플릿, 좌표 검색…',
     legend: {
@@ -56,12 +59,12 @@
       cpu: [['var(--info)', '< 20%'], ['var(--ok)', '20–69%'], ['var(--warn)', '70–89%'], ['var(--crit)', '≥ 90%']],
       fabric: [['var(--ok)', '100G UP'], ['var(--info)', '10G'], ['var(--warn)', '저하'], ['var(--crit)', '다운']],
     },
-    stats: { temp: '온도', power: '전력', clock: '클럭', cpu: 'CPU', avgCpu: '평균 CPU', disk: '디스크 여유', minDisk: '최소 디스크 여유', bw: '대역폭 (RX/TX)', totalBw: '총 대역폭', fabric: '패브릭', ceph: 'Ceph OSD', role: '역할 / 모델' },
+    stats: { temp: '온도', power: '전력', clock: '클럭', gpu: 'GPU 사용률', cpu: 'CPU', avgCpu: '평균 CPU', disk: '디스크 여유', minDisk: '최소 디스크 여유', bw: '대역폭 (RX/TX)', totalBw: '총 대역폭', fabric: '패브릭', ceph: 'Ceph OSD', role: '역할 / 모델' },
     cephTitle: 'Ceph ds4warm 스토리지',
     cephAvail: (c) => `여유 ${c.avail_tb.toFixed(2)} TB / 전체 ${c.total_tb.toFixed(2)} TB (${c.used_pct.toFixed(1)}% 사용 · ${c.osds_up}/${c.osds_total} OSD · 20G ${c.usb20g_ok}/${c.osds_total})`,
     cols: {
-      slot: '배치/랭크', id: '노드', status: '상태', role: '역할 / 모델',
-      temp_c: '온도', power_w: '전력', clock_mhz: '클럭', cpu_pct: 'CPU',
+      slot: '플릿.번호', id: '노드', status: '상태', role: '역할 / 모델',
+      temp_c: '온도', gpu_util_pct: 'GPU', power_w: '전력', clock_mhz: '클럭', cpu_pct: 'CPU',
       disk_free_gb: '디스크 여유', bw_total: '대역폭 (RX/TX)', link_100g: '패브릭', ceph_osd: 'Ceph OSD', note: '비고',
     },
     sidePools: { m5ue: 'M5 Ultra 풀', workstations: '워크스테이션 & 헬퍼', 'sparks-dev': 'Fleet 0 (개발/검증)' },
@@ -91,23 +94,25 @@
       cephSub: (s, c) => c ? `${c.used_tb.toFixed(1)}/${c.total_tb.toFixed(1)} TB (${c.used_pct.toFixed(0)}%) · ${s.ceph_osds_up}/${s.ceph_osds_total} OSDs` : `${s.ceph_osds_up}/${s.ceph_osds_total} OSDs UP · ${s.ceph_usb20g_ok}/${s.ceph_osds_total} @ 20G`,
     },
     sev: { urgent: 'URGENT', hill_climb: 'HILL-CLIMB', infra: 'INFRA', watchlist: 'WATCHLIST' },
-    status: { healthy: 'HEALTHY', degraded: 'DEGRADED', down: 'DOWN', planned: 'PLANNED', empty: 'EMPTY', connected: 'CONNECTED', unconnected: 'UNCONNECTED', up: 'UP', unused: 'UNUSED' },
+    status: { healthy: 'HEALTHY', degraded: 'DEGRADED', down: 'DOWN', broken: 'BROKEN', planned: 'PLANNED', empty: 'EMPTY', connected: 'CONNECTED', unconnected: 'UNCONNECTED', up: 'UP', unused: 'UNUSED' },
     actionsFilter: { all: 'All', urgent: 'Urgent', hill_climb: 'Hill-Climb', infra: 'Infra', watchlist: 'Watchlist' },
     nextStep: 'Next:',
     noActions: 'No action items match this filter.',
     floorplan: 'Floorplan',
     aisle: (a) => `Aisle ${a}`,
-    aisleAxis: (a) => `Top Odd (${a}.1–${a}.f) / Bottom Even (${a}.0–${a}.e) · 11× π-Triads · Click Spark = node · Click fleet = 16 nodes · Click switch = connectors`,
+    aisleAxis: (a) => `Top Odd (${a}.1–${a}.f) / Bottom Even (${a}.0–${a}.e) · 11× π-Triads (0 top / 1 left / 2 right) · Click Spark = single-node charts · Click switch = connectors`,
     zoomPod: 'Zoom pod ▸',
     oddSide: 'Odd Side (Top · 11× π-Triads)',
     evenSide: 'Even Side (Bottom · 11× π-Triads)',
-    swBayTitle: 'Physical Switch Bay (click any switch or connector socket for port details)',
+    swBayTitle: 'Switches Physically Under This Table (click any switch or connector for details)',
     emptySlot: 'Unassigned',
     swSpine: 'Spine & Core Switches',
     swDetail: 'Switch',
-    portFilters: { all: 'All ports', up: 'Connected (UP)', down: 'Down / Errors', unused: 'Unused' },
-    portCols: { idx: 'Port', row: 'Row', status: 'Status', speed: 'Speed', peer: 'Connected Peer', fleet: 'Fleet', vlan: 'VLAN', errors: 'Errors', note: 'Notes' },
-    openPeer: (p) => `Inspect peer ${p} →`,
+    portFilters: { all: 'All ports', up: 'Connected (UP)', down: 'Down / Fault', unused: 'Unused' },
+    portCols: { idx: 'Port', row: 'Row', status: 'Status', speed: 'Speed', bw: 'Bandwidth (RX/TX)', peer: 'Connected Peer', fleet: 'Fleet', vlan: 'VLAN', errors: 'Errors', note: 'Notes' },
+    openPeer: (p) => `Inspect node ${p} charts →`,
+    openFleetBtn: (name) => `All ${name} nodes →`,
+    charts: { temp: 'GPU Temp (°C)', gpuPower: 'GPU Util (%) & Power (W)', cpu: 'CPU Usage (%)', bw: 'Network Bandwidth (RX / TX)', swBw: 'Switch Bandwidth (RX / TX)', swTemp: 'Switch Chassis Temp (°C)' },
     metrics: { health: 'Color: Health', temp: 'Color: Temp °C', disk: 'Color: Disk Free', cpu: 'Color: CPU %', fabric: 'Color: 100G Link' },
     searchPh: 'Jump to node, switch, fleet, coord…',
     legend: {
@@ -117,12 +122,12 @@
       cpu: [['var(--info)', '< 20%'], ['var(--ok)', '20–69%'], ['var(--warn)', '70–89%'], ['var(--crit)', '≥ 90%']],
       fabric: [['var(--ok)', '100G UP'], ['var(--info)', '10G'], ['var(--warn)', 'Degraded'], ['var(--crit)', 'Down']],
     },
-    stats: { temp: 'Temp', power: 'Power', clock: 'Clock', cpu: 'CPU', avgCpu: 'Avg CPU', disk: 'Disk Free', minDisk: 'Min Disk Free', bw: 'Bandwidth (RX/TX)', totalBw: 'Bandwidth', fabric: 'Fabric', ceph: 'Ceph OSD', role: 'Role / Model' },
+    stats: { temp: 'Temp', power: 'Power', clock: 'Clock', gpu: 'GPU Util', cpu: 'CPU', avgCpu: 'Avg CPU', disk: 'Disk Free', minDisk: 'Min Disk Free', bw: 'Bandwidth (RX/TX)', totalBw: 'Bandwidth', fabric: 'Fabric', ceph: 'Ceph OSD', role: 'Role / Model' },
     cephTitle: 'Ceph ds4warm Storage',
     cephAvail: (c) => `${c.avail_tb.toFixed(2)} TB free / ${c.total_tb.toFixed(2)} TB total (${c.used_pct.toFixed(1)}% used · ${c.osds_up}/${c.osds_total} OSDs · ${c.usb20g_ok}/${c.osds_total} @ 20G)`,
     cols: {
-      slot: 'Bay / Rank', id: 'Node', status: 'Status', role: 'Role / Model',
-      temp_c: 'Temp', power_w: 'Power', clock_mhz: 'Clock', cpu_pct: 'CPU',
+      slot: 'Fleet.n', id: 'Node', status: 'Status', role: 'Role / Model',
+      temp_c: 'Temp', gpu_util_pct: 'GPU', power_w: 'Power', clock_mhz: 'Clock', cpu_pct: 'CPU',
       disk_free_gb: 'Disk Free', bw_total: 'Bandwidth (RX/TX)', link_100g: 'Fabric', ceph_osd: 'Ceph OSD', note: 'Notes',
     },
     sidePools: { m5ue: 'M5 Ultra Pool', workstations: 'Workstations & Helpers', 'sparks-dev': 'Fleet 0 (Dev / Qual)' },
@@ -132,16 +137,17 @@
 
   const state = {
     liveData: null,
+    history: { timestamps: [], nodes: {}, switches: {} },
     sourceKind: 'snapshot',
     simMode: false,
     showDims: false,
     actionFilter: 'all',
     metric: 'health',
-    level: 'floor', // 'floor' | 'table' | 'fleet' | 'switch'
+    level: 'floor', // 'floor' | 'table' | 'fleet' | 'node' | 'switch'
     aisle: 0,
     table: 1,
     fleetId: null,
-    focusNode: null,
+    nodeId: null,
     switchId: null,
     focusPortIdx: null,
     portFilter: 'all',
@@ -166,11 +172,22 @@
   const fmtDisk = (gb) => (gb === null || gb === undefined ? '—' : gb >= 1000 ? `${(gb / 1024).toFixed(2)} TB` : `${gb.toFixed(0)} GB`);
   const fmtBw = (rx, tx) => {
     if ((rx === null || rx === undefined) && (tx === null || tx === undefined)) return '—';
-    const f = (v) => ((v || 0) >= 1000 ? `${((v || 0) / 1000).toFixed(2)}G` : `${(v || 0).toFixed(0)}M`);
+    const f = (v) => {
+      const x = v || 0;
+      if (x >= 1000) return `${(x / 1000).toFixed(2)}G`;
+      if (x >= 10) return `${x.toFixed(0)}M`;
+      return `${x.toFixed(1)}M`;
+    };
     return `${f(rx)} / ${f(tx)}`;
   };
   const shortNode = (id) => (id.startsWith('spark') ? id.slice(5) : id.startsWith('m5u') ? 'm' + id.slice(3) : id.slice(0, 4));
   const fleetCoord = (f) => (f && f.coord ? String(f.coord).toLowerCase() : ({ fleet2: '0.0', fleet1: '0.1', fleet4: '0.2', fleet3: '0.3' }[f && f.id] || null));
+
+  const nodeCoordLabel = (fl, node) => {
+    const c = fleetCoord(fl);
+    const idx = node.rank !== null && node.rank !== undefined ? node.rank : 'h';
+    return c ? `${c}.${idx}` : `${fl.id}.${idx}`;
+  };
 
   const parseCoord = (c) => {
     if (!c || !/^[01]\.[0-9a-f]$/i.test(c)) return null;
@@ -179,64 +196,16 @@
     return { aisle: Number(a), hexIdx: hi, table: Math.floor(hi / 4) + 1, isOdd: hi % 2 === 1, halfIdx: (hi % 4) >= 2 ? 1 : 0 };
   };
 
-  /* Physical placement of switches strictly by under_coord (no misleading placements) */
-  const switchPhysicalLoc = (sw) => {
-    const pc = parseCoord(sw.under_coord);
-    if (pc) return pc;
-    return null; // spine / core
-  };
+  /* Strictly use physical under_coord from live telemetry — ZERO guessed placements */
+  const switchPhysicalLoc = (sw) => parseCoord(sw.under_coord);
 
-  const makeEmptyPorts = (model) => {
-    if ((model || '').includes('9232')) {
-      return Array.from({ length: 32 }, (_, i) => ({
-        port: `Eth1/${i + 1}`, idx: i + 1, row: i % 2 === 0 ? 'top' : 'bottom',
-        status: 'unused', speed: null, peer: null, fleet: null, vlan: null, errors: 0, note: 'Unconnected',
-      }));
-    }
-    if ((model || '').includes('93108')) {
-      return Array.from({ length: 54 }, (_, i) => ({
-        port: `Eth1/${i + 1}`, idx: i + 1, row: i % 2 === 0 ? 'top' : 'bottom',
-        status: 'unused', speed: null, peer: null, fleet: null, vlan: null, errors: 0, note: i >= 48 ? '100G QSFP28 Uplink (unconnected)' : '10G (unconnected)',
-      }));
-    }
-    return Array.from({ length: 36 }, (_, i) => ({
-      port: `Eth1/${i + 1}`, idx: i + 1, row: i % 2 === 0 ? 'top' : 'bottom',
-      status: 'unused', speed: null, peer: null, fleet: null, vlan: null, errors: 0, note: '100G Spine port (unconnected)',
-    }));
-  };
-
-  const mergedSwitches = (data) => {
-    const out = (data.switches || []).map((s) => ({ ...s, ports: (s.ports && s.ports.length) ? s.ports : makeEmptyPorts(s.model) }));
-    const hasMatch = (uc, key) => out.some((s) => (s.under_coord || '').toLowerCase() === uc && (s.model || '').includes(key));
-    for (let aisle = 0; aisle <= 1; aisle++) {
-      for (let h = 1; h < 16; h += 2) {
-        const oddC = `${aisle}.${HEX[h]}`;
-        const evenC = `${aisle}.${HEX[h - 1]}`;
-        const tbl = Math.floor(h / 4) + 1;
-        if (!hasMatch(oddC, '9232')) {
-          out.push({
-            id: `9232-${oddC}`, model: 'Nexus 9232C', role: '100G RoCEv2 Leaf', mgmt_role: 'Planned 100G Leaf',
-            aisle, table: tbl, under_coord: oddC, physical_pos: `Under ${oddC}`, serves_coords: [oddC, evenC],
-            status: 'unconnected', ports_up: 0, ports_total: 32, nxos: null, temp_c: null,
-            psu_status: 'Unconnected', fan_status: 'Unconnected',
-            uplink: '100G → spine-9236c',
-            note: `Top row sockets (Eth1/1..31 odd) → ${oddC}; Bottom row sockets (Eth1/2..32 even) → ${evenC}.`,
-            ports: makeEmptyPorts('Nexus 9232C'),
-          });
-        }
-      }
-    }
-    return out;
-  };
+  const realSwitches = (data) => (data.switches || []).map((s) => ({ ...s, ports: s.ports || [] }));
 
   const podHeaderTitle = (aisle, tbl, byCoord) => {
     const base = (tbl - 1) * 4;
     const coords = [base + 1, base + 3, base, base + 2].map((h) => `${aisle}.${HEX[h]}`);
     const deployed = coords.map((c) => byCoord.get(c)).filter(Boolean);
-    if (deployed.length) {
-      return deployed.map((f) => f.name).join(' · ');
-    }
-    return `${aisle}.${HEX[base]} – ${aisle}.${HEX[base + 3]}`;
+    return deployed.length ? deployed.map((f) => f.name).join(' · ') : `${aisle}.${HEX[base]} – ${aisle}.${HEX[base + 3]}`;
   };
 
   const nodeColorClass = (node, metric, isHelper = false) => {
@@ -287,19 +256,34 @@
     return bays;
   };
 
-  /* Render 11 physically accurate Pi-Triads (Top horizontal over Bottom-Left & Bottom-Right vertical) */
+  /* Exact Pi-Triad layout:
+       0   (Top)
+     1   2 (Bottom-Left = 1, Bottom-Right = 2)
+     On Triad #11 without the 33rd Spark: Top is left EMPTY; #31 -> Bottom-Left, #32 -> Bottom-Right! */
   const renderPiTriadRow = (bays, mode, focusFleetId = null) => {
     const row = el('div', undefined, `dc-triad-row ${mode}`);
+    const has33rd = Boolean(bays[33]);
     const triadsToShow = [];
+
     for (let t = 1; t <= 11; t++) {
-      const pTop = (t - 1) * 3 + 1; // (p-1)%3 == 0 -> TOP
-      const pBr  = (t - 1) * 3 + 2; // (p-1)%3 == 1 -> BOTTOM-RIGHT
-      const pBl  = (t - 1) * 3 + 3; // (p-1)%3 == 2 -> BOTTOM-LEFT
-      const slots = [
-        { pos: 'top', bay: pTop, item: bays[pTop] },
-        { pos: 'bl',  bay: pBl,  item: bays[pBl] },
-        { pos: 'br',  bay: pBr,  item: bays[pBr] },
-      ];
+      let slots;
+      if (t === 11 && !has33rd) {
+        // Without 33rd Spark, TOP bay is left physically empty; #31 & #32 sit in Left (1) and Right (2) legs
+        slots = [
+          { pos: 'top', bay: 33, item: null },
+          { pos: 'bl',  bay: 31, item: bays[31] },
+          { pos: 'br',  bay: 32, item: bays[32] },
+        ];
+      } else {
+        const p0 = (t - 1) * 3 + 1; // 0 = Top
+        const p1 = (t - 1) * 3 + 2; // 1 = Bottom-Left
+        const p2 = (t - 1) * 3 + 3; // 2 = Bottom-Right
+        slots = [
+          { pos: 'top', bay: p0, item: bays[p0] },
+          { pos: 'bl',  bay: p1, item: bays[p1] },
+          { pos: 'br',  bay: p2, item: bays[p2] },
+        ];
+      }
       if (mode === 'l3' && focusFleetId) {
         if (!slots.some((s) => s.item && s.item.fleet && s.item.fleet.id === focusFleetId)) continue;
       }
@@ -322,25 +306,26 @@
           const c = nodeColorClass(item.node, state.metric, item.isHelper);
           if (c) cls.push(c);
           if (isOther) cls.push('other-fleet');
-          if (state.focusNode && item.node.id === state.focusNode) cls.push('focused');
+          if (state.nodeId && item.node.id === state.nodeId) cls.push('focused');
         }
         const btn = el('button', undefined, cls.join(' '));
         btn.type = 'button';
         if (item) {
           const n = item.node;
-          const posName = pos === 'top' ? 'Top' : pos === 'br' ? 'Bot-Right' : 'Bot-Left';
-          btn.title = `${n.id} (${item.fleet.name} · Triad #${t} ${posName} · Bay #${bay}) · ${n.status} · ${n.temp_c ?? '—'}°C · Disk ${fmtDisk(n.disk_free_gb)} — click for full details`;
+          const fn = nodeCoordLabel(item.fleet, n);
+          btn.title = `${n.id} (${fn} · ${item.fleet.name}) · ${n.status} · ${n.temp_c ?? '—'}°C · Disk ${fmtDisk(n.disk_free_gb)} — click for single-node charts`;
           btn.setAttribute('aria-label', btn.title);
           btn.addEventListener('click', (e) => {
             e.stopPropagation();
-            openFleet(item.fleet.id, n.id);
+            openNode(item.fleet.id, n.id);
           });
           if (mode === 'l2') {
             btn.append(el('span', shortNode(n.id)), el('span', n.temp_c !== null && n.temp_c !== undefined ? `${n.temp_c}°` : '', 'dc-triad-sub'));
           } else if (mode === 'l3') {
+            // NO redundant "Top / Bot-Left / Bot-Right" text — show useful fleet.n + node vitals!
             btn.append(
               el('span', n.id, 'dc-t3-id'),
-              el('span', `${posName}${n.rank !== null && n.rank !== undefined ? ' · r' + n.rank : ' · +1'}`, 'dc-t3-meta'),
+              el('span', fn, 'dc-t3-meta'),
               el('span', `${n.temp_c ?? '—'}°C · ${n.power_w ? n.power_w + 'W' : '—'}`, 'dc-t3-meta'),
               el('span', `Disk ${fmtDisk(n.disk_free_gb)}`, 'dc-t3-meta')
             );
@@ -365,8 +350,115 @@
     return {
       avgCpu: cpus.length ? `${(cpus.reduce((a, b) => a + b, 0) / cpus.length).toFixed(1)}%` : '—',
       minDisk: disks.length ? fmtDisk(Math.min(...disks)) : '—',
-      totalBw: hasBw ? (bw >= 1000 ? `${(bw / 1000).toFixed(2)} Gbps` : `${bw.toFixed(0)} Mbps`) : '—',
+      totalBw: hasBw ? (bw >= 1000 ? `${(bw / 1000).toFixed(2)} Gbps` : `${bw.toFixed(1)} Mbps`) : '—',
     };
+  };
+
+  /* Clean zero-dependency SVG time-series chart builder (supports 1 or 2 series + axes + stats) */
+  const buildTimeSeriesChart = (title, unit, seriesList, timestamps, yMinFixed = 0, yMaxHint = null) => {
+    const card = el('div', undefined, 'dc-chart-card');
+    const head = el('div', undefined, 'dc-chart-head');
+    head.append(el('span', title, 'dc-chart-title'));
+
+    const allVals = seriesList.flatMap((s) => (s.values || []).filter((v) => v !== null && v !== undefined && !Number.isNaN(v)));
+    const curTxt = seriesList.map((s) => {
+      const vals = (s.values || []).filter((v) => v !== null && v !== undefined);
+      const last = vals.length ? vals[vals.length - 1] : null;
+      return last !== null ? `${s.prefix || ''}${last.toFixed(s.dec ?? 1)}${s.unit !== undefined ? s.unit : unit}` : '—';
+    }).join('  /  ');
+    head.append(el('span', curTxt, 'dc-chart-cur'));
+    card.append(head);
+
+    const W = 440, H = 130, padL = 38, padR = 12, padT = 12, padB = 22;
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('class', 'dc-chart-svg');
+
+    let yMin = yMinFixed !== null ? yMinFixed : (allVals.length ? Math.min(...allVals) : 0);
+    let yMax = allVals.length ? Math.max(...allVals) : (yMaxHint || 100);
+    if (yMaxHint !== null && yMax < yMaxHint) yMax = yMaxHint;
+    if (yMax <= yMin) yMax = yMin + 10;
+    const ySpan = yMax - yMin;
+
+    // Horizontal gridlines & Y-axis labels
+    [0, 0.5, 1].forEach((f) => {
+      const y = padT + (1 - f) * (H - padT - padB);
+      const line = document.createElementNS(SVG_NS, 'line');
+      line.setAttribute('x1', String(padL)); line.setAttribute('x2', String(W - padR));
+      line.setAttribute('y1', y.toFixed(1)); line.setAttribute('y2', y.toFixed(1));
+      line.setAttribute('stroke', '#1d2533'); line.setAttribute('stroke-width', '1');
+      svg.append(line);
+      const lbl = document.createElementNS(SVG_NS, 'text');
+      lbl.setAttribute('x', String(padL - 5)); lbl.setAttribute('y', (y + 3).toFixed(1));
+      lbl.setAttribute('text-anchor', 'end'); lbl.setAttribute('fill', '#64748b');
+      lbl.setAttribute('font-size', '9'); lbl.setAttribute('font-family', 'JetBrains Mono, monospace');
+      lbl.textContent = (yMin + f * ySpan).toFixed(yMax >= 100 ? 0 : 1);
+      svg.append(lbl);
+    });
+
+    const nPts = Math.max(1, ...seriesList.map((s) => (s.values || []).length));
+    const xFor = (i) => (nPts <= 1 ? (padL + W - padR) / 2 : padL + (i / (nPts - 1)) * (W - padL - padR));
+    const yFor = (v) => padT + (1 - (Math.max(yMin, Math.min(yMax, v)) - yMin) / ySpan) * (H - padT - padB);
+
+    seriesList.forEach((s) => {
+      const vals = s.values || [];
+      if (!vals.length) return;
+      if (vals.length === 1) {
+        const cx = xFor(0), cy = yFor(vals[0]);
+        const guide = document.createElementNS(SVG_NS, 'line');
+        guide.setAttribute('x1', String(padL)); guide.setAttribute('x2', String(W - padR));
+        guide.setAttribute('y1', cy.toFixed(1)); guide.setAttribute('y2', cy.toFixed(1));
+        guide.setAttribute('stroke', s.color); guide.setAttribute('stroke-width', '1.5');
+        guide.setAttribute('stroke-dasharray', '4 3'); guide.setAttribute('opacity', '0.7');
+        const dot = document.createElementNS(SVG_NS, 'circle');
+        dot.setAttribute('cx', cx.toFixed(1)); dot.setAttribute('cy', cy.toFixed(1));
+        dot.setAttribute('r', '4'); dot.setAttribute('fill', s.color);
+        svg.append(guide, dot);
+      } else {
+        const pts = vals.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ');
+        if (s.fill) {
+          const area = document.createElementNS(SVG_NS, 'polygon');
+          area.setAttribute('points', `${xFor(0).toFixed(1)},${(H - padB).toFixed(1)} ${pts} ${xFor(vals.length - 1).toFixed(1)},${(H - padB).toFixed(1)}`);
+          area.setAttribute('fill', s.color); area.setAttribute('opacity', '0.12');
+          svg.append(area);
+        }
+        const poly = document.createElementNS(SVG_NS, 'polyline');
+        poly.setAttribute('points', pts); poly.setAttribute('fill', 'none');
+        poly.setAttribute('stroke', s.color); poly.setAttribute('stroke-width', '2');
+        poly.setAttribute('stroke-linejoin', 'round');
+        svg.append(poly);
+        const last = document.createElementNS(SVG_NS, 'circle');
+        last.setAttribute('cx', xFor(vals.length - 1).toFixed(1)); last.setAttribute('cy', yFor(vals[vals.length - 1]).toFixed(1));
+        last.setAttribute('r', '3.5'); last.setAttribute('fill', s.color);
+        svg.append(last);
+      }
+    });
+
+    // Time labels along bottom
+    const tsList = timestamps || [];
+    const fmtShort = (iso) => (iso ? new Date(Date.parse(iso) + 9 * 3600000).toISOString().slice(11, 16) : '');
+    if (tsList.length) {
+      const t0 = document.createElementNS(SVG_NS, 'text');
+      t0.setAttribute('x', String(padL)); t0.setAttribute('y', String(H - 6));
+      t0.setAttribute('fill', '#64748b'); t0.setAttribute('font-size', '9'); t0.setAttribute('font-family', 'JetBrains Mono, monospace');
+      t0.textContent = fmtShort(tsList[0]);
+      svg.append(t0);
+      if (tsList.length > 1) {
+        const t1 = document.createElementNS(SVG_NS, 'text');
+        t1.setAttribute('x', String(W - padR)); t1.setAttribute('y', String(H - 6));
+        t1.setAttribute('text-anchor', 'end'); t1.setAttribute('fill', '#64748b'); t1.setAttribute('font-size', '9'); t1.setAttribute('font-family', 'JetBrains Mono, monospace');
+        t1.textContent = fmtShort(tsList[tsList.length - 1]) + ' KST';
+        svg.append(t1);
+      }
+    }
+    card.append(svg);
+
+    const stats = el('div', undefined, 'dc-chart-stats');
+    const mn = allVals.length ? Math.min(...allVals).toFixed(1) : '—';
+    const mx = allVals.length ? Math.max(...allVals).toFixed(1) : '—';
+    stats.append(el('span', `min ${mn}${unit}`), el('span', `max ${mx}${unit}`), el('span', `${nPts} sample${nPts === 1 ? '' : 's'} (60s cadence)`));
+    card.append(stats);
+    return card;
   };
 
   const buildScalePreview = (base) => {
@@ -382,20 +474,20 @@
         if (existingCoords.has(coord)) continue;
         const tbl = Math.floor(h / 4) + 1;
         const [mName, topo, ctx] = models[(aisle * 16 + h) % models.length];
-        const nodes = [];
-        for (let s = 1; s <= 16; s++) {
-          const nid = `spark${aisle}${HEX[h]}${HEX[s - 1]}`;
+        const nodes = Array.from({ length: 16 }, (_, s0) => {
+          const s = s0 + 1;
           const isWarn = aisle === 1 && h === 5 && s === 11;
-          nodes.push({
-            id: nid, slot: (h % 4 >= 2 ? 16 + s : s), rank: s - 1, status: isWarn ? 'degraded' : 'healthy',
-            role: `${mName} r${s - 1}`, temp_c: isWarn ? 54 : 34 + ((h * 5 + s * 3) % 12),
+          return {
+            id: `spark${aisle}${HEX[h]}${HEX[s0]}`, slot: (h % 4 >= 2 ? 16 + s : s), rank: s0,
+            status: isWarn ? 'degraded' : 'healthy', role: `${mName} r${s0}`,
+            temp_c: isWarn ? 54 : 34 + ((h * 5 + s * 3) % 12), gpu_util_pct: 42 + ((h * 7 + s * 3) % 48),
             power_w: 80 + ((h + s) % 12), clock_mhz: isWarn ? 1950 : 2200, throttled: isWarn,
             link_100g: 'up', cpu_pct: 12 + ((h * 7 + s * 5) % 45),
             disk_free_gb: 1450 + ((h * 110 + s * 45) % 1800), disk_total_gb: 3650, disk_used_pct: 32 + ((h * 3 + s) % 38),
             bw_rx_mbps: 180 + ((h * 90 + s * 35) % 900), bw_tx_mbps: 160 + ((h * 85 + s * 30) % 850),
             ceph_osd: null, note: isWarn ? 'Simulated thermal watch' : '',
-          });
-        }
+          };
+        });
         clone.fleets.push({
           id: `f-${aisle}-${HEX[h]}`, name: `Fleet ${coord}`, pool: 'sparks-prod',
           aisle, table: tbl, coord, aisle_slot: coord, aisle_side: h % 2 === 1 ? 'odd' : 'even',
@@ -412,7 +504,7 @@
     const m5Nodes = Array.from({ length: 26 }, (_, i) => ({
       id: `m5u${i}`, slot: i + 1, rank: i, status: 'healthy',
       role: i < 16 ? 'Metal 512GB unified inference' : 'Metal compile & draft pool',
-      temp_c: 38 + (i % 9), power_w: 145 + (i % 18), clock_mhz: 1620, throttled: false,
+      temp_c: 38 + (i % 9), gpu_util_pct: 35 + (i % 40), power_w: 145 + (i % 18), clock_mhz: 1620, throttled: false,
       link_100g: '10g', cpu_pct: 22 + (i % 35), disk_free_gb: 2200 + (i * 40) % 1400,
       disk_total_gb: 4000, disk_used_pct: 35, bw_rx_mbps: 420, bw_tx_mbps: 380, ceph_osd: null, note: 'M5 Ultra 512 GB',
     }));
@@ -450,16 +542,26 @@
     return svg;
   };
 
-  /* Navigation */
-  const openFloor = () => { state.level = 'floor'; state.fleetId = null; state.focusNode = null; state.switchId = null; state.focusPortIdx = null; renderStage(activeData()); };
-  const openTable = (aisle, table) => { state.level = 'table'; state.aisle = aisle; state.table = table; state.fleetId = null; state.focusNode = null; state.switchId = null; state.focusPortIdx = null; renderStage(activeData()); $('floorplan').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
-  const openFleet = (fleetId, nodeId = null) => {
+  /* Context-aware navigation */
+  const openFloor = () => { state.level = 'floor'; state.fleetId = null; state.nodeId = null; state.switchId = null; state.focusPortIdx = null; renderStage(activeData()); };
+  const openTable = (aisle, table) => { state.level = 'table'; state.aisle = aisle; state.table = table; state.fleetId = null; state.nodeId = null; state.switchId = null; state.focusPortIdx = null; renderStage(activeData()); $('floorplan').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const openFleet = (fleetId) => {
     const data = activeData();
     const fl = (data.fleets || []).find((f) => f.id === fleetId);
     if (!fl) return;
     const pc = parseCoord(fleetCoord(fl));
     if (pc) { state.aisle = pc.aisle; state.table = pc.table; }
-    state.level = 'fleet'; state.fleetId = fleetId; state.focusNode = nodeId; state.switchId = null; state.focusPortIdx = null;
+    state.level = 'fleet'; state.fleetId = fleetId; state.nodeId = null; state.switchId = null; state.focusPortIdx = null;
+    renderStage(data);
+    $('floorplan').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const openNode = (fleetId, nodeId) => {
+    const data = activeData();
+    const fl = (data.fleets || []).find((f) => f.id === fleetId);
+    if (!fl) return;
+    const pc = parseCoord(fleetCoord(fl));
+    if (pc) { state.aisle = pc.aisle; state.table = pc.table; }
+    state.level = 'node'; state.fleetId = fleetId; state.nodeId = nodeId; state.switchId = null; state.focusPortIdx = null;
     renderStage(data);
     $('floorplan').scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -569,7 +671,10 @@
       if (a.dmetric_delta) right.append(el('span', `${a.dmetric_delta} dmetric`, 'dc-delta'));
       top.append(right);
       card.append(top, el('div', a.title, 'dc-action-title'), el('div', a.location || '', 'dc-action-loc'), el('p', a.summary, 'dc-action-desc'), el('div', `${T.nextStep} ${a.next_step}`, 'dc-action-next'));
-      card.addEventListener('click', () => { if (a.fleet_id) openFleet(a.fleet_id, a.node_id || null); });
+      card.addEventListener('click', () => {
+        if (a.fleet_id && a.node_id) openNode(a.fleet_id, a.node_id);
+        else if (a.fleet_id) openFleet(a.fleet_id);
+      });
       grid.append(card);
     });
   };
@@ -590,7 +695,7 @@
         list.append(row);
       });
       card.append(head, list);
-      if (fl) card.addEventListener('click', () => openFleet(fl.id, null));
+      if (fl) card.addEventListener('click', () => openFleet(fl.id));
       wrap.append(card);
     });
   };
@@ -607,7 +712,7 @@
     return box;
   };
 
-  /* Build physical Nexus front-panel connector faceplate (used mini in Level 2 & full in Level 3 Switch View) */
+  /* Physically accurate Nexus connector faceplate (wide rectangular QSFP28 cages vs square RJ45 jacks + broken X) */
   const buildSwitchFaceplate = (sw, mini = false) => {
     const is9232 = (sw.model || '').includes('9232');
     const is93108 = (sw.model || '').includes('93108');
@@ -624,7 +729,8 @@
     const right = el('div', undefined, 'dc-tabs');
     right.append(
       el('span', `${sw.ports_up}/${sw.ports_total} UP`, `dc-badge ${sw.status || 'unconnected'}`),
-      sw.temp_c ? el('span', `${sw.temp_c}°C`, 'dc-chip') : el('span', sw.psu_status || '', 'dc-chip')
+      el('span', `BW ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)}`, 'dc-chip'),
+      sw.temp_c !== null && sw.temp_c !== undefined ? el('span', `${sw.temp_c}°C`, 'dc-chip') : el('span', sw.psu_status || '', 'dc-chip')
     );
     head.append(left, right);
     card.append(head);
@@ -632,21 +738,19 @@
     const chassis = el('div', undefined, 'dc-fp-chassis');
     const ports = sw.ports || [];
 
-    const makePortBtn = (p, isUplink = false) => {
-      const cls = ['dc-port'];
+    const makePortBtn = (p, isQsfp, isUplink = false) => {
+      const cls = ['dc-port', isQsfp ? 'qsfp' : 'rj45'];
       if (mini) cls.push('mini');
       if (isUplink) cls.push('uplink');
-      if (p.status === 'down') cls.push('down');
+      if (p.status === 'broken' || p.status === 'fault') cls.push('broken');
+      else if (p.status === 'down') cls.push('down');
       else if (p.status !== 'up') cls.push('unused');
       if (!mini && state.focusPortIdx === p.idx) cls.push('selected');
       const b = el('button', mini ? '' : String(p.idx), cls.join(' '));
       b.type = 'button';
-      b.title = `${sw.id} ${p.port} (${p.row}) · ${p.status.toUpperCase()}${p.speed ? ' ' + p.speed : ''}${p.peer ? ' → ' + p.peer : ''}${p.fleet ? ' (' + p.fleet + ')' : ''}${p.note ? ' · ' + p.note : ''}`;
+      b.title = `${sw.id} ${p.port} (${isQsfp ? 'QSFP28' : 'RJ45'}) · ${p.status.toUpperCase()}${p.speed ? ' ' + p.speed : ''}${p.peer ? ' → ' + p.peer : ''} · BW ${fmtBw(p.bw_rx_mbps, p.bw_tx_mbps)}${p.note ? ' · ' + p.note : ''}`;
       b.setAttribute('aria-label', b.title);
-      b.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openSwitch(sw.id, p.idx);
-      });
+      b.addEventListener('click', (e) => { e.stopPropagation(); openSwitch(sw.id, p.idx); });
       return b;
     };
 
@@ -658,30 +762,26 @@
       const topUp = uplinks.filter((p) => p.idx % 2 === 1);
       const botUp = uplinks.filter((p) => p.idx % 2 === 0);
 
-      if (!mini) chassis.append(el('div', '10GBASE-T (Eth1/1–48)  +  100G QSFP28 Uplinks (Eth1/49–54)', 'dc-fp-row-label'));
+      if (!mini) chassis.append(el('div', '48× 10GBASE-T RJ45 (Eth1/1–48)   |   6× 100G QSFP28 Uplinks (Eth1/49–54)', 'dc-fp-row-label'));
       const bank = el('div', undefined, 'dc-fp-bank');
       const mainGrid = el('div', undefined, 'dc-fp-ports ' + (mini ? 'mini-24' : 'cols-24'));
-      [...topMain, ...botMain].forEach((p) => mainGrid.append(makePortBtn(p, false)));
+      [...topMain, ...botMain].forEach((p) => mainGrid.append(makePortBtn(p, false, false)));
       const upGrid = el('div', undefined, 'dc-fp-ports ' + (mini ? 'mini-3' : 'cols-3'));
-      [...topUp, ...botUp].forEach((p) => upGrid.append(makePortBtn(p, true)));
+      [...topUp, ...botUp].forEach((p) => upGrid.append(makePortBtn(p, true, true)));
       bank.append(mainGrid, upGrid);
       chassis.append(bank);
     } else {
       const topRow = ports.filter((p) => p.idx % 2 === 1);
       const botRow = ports.filter((p) => p.idx % 2 === 0);
       const colCls = is9232 ? (mini ? 'mini-16' : 'cols-16') : (mini ? 'mini-18' : 'cols-18');
-      if (!mini && is9232) {
-        chassis.append(el('div', `TOP ROW — Odd QSFP28 sockets (Eth1/1..31) → Odd Fleet (${(sw.serves_coords && sw.serves_coords[0]) || ''})`, 'dc-fp-row-label'));
-      }
+      if (!mini && is9232) chassis.append(el('div', `TOP ROW — Odd QSFP28 cages (Eth1/1..31) → Odd Fleet (${(sw.serves_coords && sw.serves_coords[0]) || ''})`, 'dc-fp-row-label'));
       const gTop = el('div', undefined, `dc-fp-ports ${colCls}`);
-      topRow.forEach((p) => gTop.append(makePortBtn(p, !is9232)));
+      topRow.forEach((p) => gTop.append(makePortBtn(p, true, !is9232)));
       chassis.append(gTop);
       const gBot = el('div', undefined, `dc-fp-ports ${colCls}`);
-      botRow.forEach((p) => gBot.append(makePortBtn(p, !is9232)));
+      botRow.forEach((p) => gBot.append(makePortBtn(p, true, !is9232)));
       chassis.append(gBot);
-      if (!mini && is9232) {
-        chassis.append(el('div', `BOTTOM ROW — Even QSFP28 sockets (Eth1/2..32) → Even Fleet (${(sw.serves_coords && sw.serves_coords[1]) || ''})`, 'dc-fp-row-label'));
-      }
+      if (!mini && is9232) chassis.append(el('div', `BOTTOM ROW — Even QSFP28 cages (Eth1/2..32) → Even Fleet (${(sw.serves_coords && sw.serves_coords[1]) || ''})`, 'dc-fp-row-label'));
     }
     card.append(chassis);
     if (mini && sw.note) card.append(el('div', sw.note, 'dc-l2-sub'));
@@ -720,7 +820,7 @@
       return;
     }
 
-    if (state.level === 'table' || state.level === 'fleet') {
+    if (state.level === 'table' || state.level === 'fleet' || state.level === 'node') {
       const fl = state.fleetId ? (data.fleets || []).find((f) => f.id === state.fleetId) : null;
       const hasCoord = fl ? Boolean(fleetCoord(fl)) : true;
       if (hasCoord) {
@@ -729,16 +829,22 @@
         b2.type = 'button'; b2.addEventListener('click', () => openTable(state.aisle, state.table));
         crumbs.append(b2);
       }
-      if (state.level === 'fleet' && fl) {
+      if ((state.level === 'fleet' || state.level === 'node') && fl) {
         const c = fleetCoord(fl);
         crumbs.append(el('span', '›', 'dc-crumb-sep'));
-        const b3 = el('button', c ? `${fl.name} (${c})` : fl.name, 'dc-crumb current');
-        b3.type = 'button'; crumbs.append(b3);
+        const b3 = el('button', c ? `${fl.name} (${c})` : fl.name, 'dc-crumb' + (state.level === 'fleet' ? ' current' : ''));
+        b3.type = 'button'; b3.addEventListener('click', () => openFleet(fl.id));
+        crumbs.append(b3);
+      }
+      if (state.level === 'node' && state.nodeId) {
+        crumbs.append(el('span', '›', 'dc-crumb-sep'));
+        const b4 = el('button', state.nodeId, 'dc-crumb current');
+        b4.type = 'button'; crumbs.append(b4);
       }
     }
   };
 
-  /* LEVEL 1: HORIZONTAL FLOORPLAN (Aisle 0 TOP, Aisle 1 BOTTOM; Odd 11-Triad Top, Switches Under Odd, Even 11-Triad Bottom) */
+  /* LEVEL 1: PHYSICAL FLOORPLAN (Primary View — Aisle 0 TOP, Aisle 1 BOTTOM; Real Switches Strictly at Physical Coords) */
   const renderFloorplan = (data, switches) => {
     const byCoord = new Map();
     (data.fleets || []).forEach((f) => { const c = fleetCoord(f); if (c) byCoord.set(c, f); });
@@ -760,22 +866,18 @@
       const row = el('div', undefined, 'dc-tables-row');
       for (let tbl = 1; tbl <= 4; tbl++) {
         const base = (tbl - 1) * 4;
-        const cOdd1 = `${aisle}.${HEX[base + 1]}`;
-        const cOdd2 = `${aisle}.${HEX[base + 3]}`;
-        const cEv1  = `${aisle}.${HEX[base]}`;
-        const cEv2  = `${aisle}.${HEX[base + 2]}`;
-        const fOdd1 = byCoord.get(cOdd1) || null;
-        const fOdd2 = byCoord.get(cOdd2) || null;
-        const fEv1  = byCoord.get(cEv1)  || null;
-        const fEv2  = byCoord.get(cEv2)  || null;
+        const cOdd1 = `${aisle}.${HEX[base + 1]}`, cOdd2 = `${aisle}.${HEX[base + 3]}`;
+        const cEv1  = `${aisle}.${HEX[base]}`,     cEv2  = `${aisle}.${HEX[base + 2]}`;
+        const fOdd1 = byCoord.get(cOdd1) || null, fOdd2 = byCoord.get(cOdd2) || null;
+        const fEv1  = byCoord.get(cEv1)  || null, fEv2  = byCoord.get(cEv2)  || null;
         const pop = [fOdd1, fOdd2, fEv1, fEv2].filter(Boolean);
+        const podSwitches = switches.filter((sw) => { const loc = switchPhysicalLoc(sw); return loc && loc.aisle === aisle && loc.table === tbl; });
         const hasIssue = pop.some((f) => f.status === 'degraded' || f.status === 'down');
         const gActive = pop.reduce((a, f) => a + f.gpus_active, 0);
         const gTotal = pop.reduce((a, f) => a + f.gpus_total, 0);
 
-        const pod = el('article', undefined, 'dc-pod-card' + (hasIssue ? ' has-issue' : '') + (!pop.length ? ' empty-pod' : ''));
+        const pod = el('article', undefined, 'dc-pod-card' + (hasIssue ? ' has-issue' : '') + (!pop.length && !podSwitches.length ? ' empty-pod' : ''));
 
-        // Header button -> opens Level 2 Table Zoom
         const ph = el('button', undefined, 'dc-pod-head');
         ph.type = 'button';
         ph.addEventListener('click', () => openTable(aisle, tbl));
@@ -789,9 +891,8 @@
           const btn = el('button', undefined, 'dc-fleet-pill' + (!fl ? ' empty' : fl.status === 'degraded' || fl.status === 'down' ? ' degraded' : ''));
           btn.type = 'button';
           if (fl) {
-            btn.addEventListener('click', () => openFleet(fl.id, null));
-            const left = el('span');
-            left.append(document.createTextNode(fl.name + ' '));
+            btn.addEventListener('click', () => openFleet(fl.id));
+            const left = el('span', fl.name);
             const sub = el('span', fl.workloads && fl.workloads[0] ? fl.workloads[0].model : '', 'dc-fleet-pill-sub');
             btn.append(left, sub, el('span', coord, 'dc-coord'));
           } else {
@@ -806,28 +907,26 @@
         oddLabels.append(makeFleetPill(fOdd1, cOdd1), makeFleetPill(fOdd2, cOdd2));
         pod.append(oddLabels, renderPiTriadRow(buildSideBays(fOdd1, fOdd2), 'l1'));
 
-        // MIDDLE: Physical Switch Bay directly under Odd fleets (and 93108s placed at this pod's coords!)
-        const podSwitches = switches.filter((sw) => {
-          const loc = switchPhysicalLoc(sw);
-          return loc && loc.aisle === aisle && loc.table === tbl;
-        });
-        const leftSw = podSwitches.filter((sw) => switchPhysicalLoc(sw).halfIdx === 0);
-        const rightSw = podSwitches.filter((sw) => switchPhysicalLoc(sw).halfIdx === 1);
-        const bay = el('div', undefined, 'dc-sw-bay');
-        [leftSw, rightSw].forEach((grp) => {
-          const slot = el('div', undefined, 'dc-sw-slot');
-          grp.forEach((sw) => {
-            const p = el('button', undefined, `dc-sw-pill ${sw.status || 'unconnected'}`);
-            p.type = 'button';
-            const pt = sw.status !== 'unconnected' ? ` ${sw.ports_up}/${sw.ports_total}` : '';
-            p.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id} @${sw.under_coord}${pt}`));
-            p.title = `${sw.id} (${sw.model}) · ${sw.physical_pos || sw.under_coord} · ${sw.ports_up}/${sw.ports_total} UP — click for connector faceplate`;
-            p.addEventListener('click', (e) => { e.stopPropagation(); openSwitch(sw.id, null); });
-            slot.append(p);
+        // MIDDLE: ONLY real switches physically located at this table's coordinates!
+        if (podSwitches.length) {
+          const leftSw = podSwitches.filter((sw) => switchPhysicalLoc(sw).halfIdx === 0);
+          const rightSw = podSwitches.filter((sw) => switchPhysicalLoc(sw).halfIdx === 1);
+          const bay = el('div', undefined, 'dc-sw-bay');
+          [leftSw, rightSw].forEach((grp) => {
+            const slot = el('div', undefined, 'dc-sw-slot');
+            grp.forEach((sw) => {
+              const p = el('button', undefined, `dc-sw-pill ${sw.status || 'unconnected'}`);
+              p.type = 'button';
+              const pt = sw.status !== 'unconnected' ? ` ${sw.ports_up}/${sw.ports_total}` : '';
+              p.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id} @${sw.under_coord}${pt}`));
+              p.title = `${sw.id} (${sw.model}) · ${sw.physical_pos || sw.under_coord} · BW ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)} — click for connector faceplate`;
+              p.addEventListener('click', (e) => { e.stopPropagation(); openSwitch(sw.id, null); });
+              slot.append(p);
+            });
+            bay.append(slot);
           });
-          bay.append(slot);
-        });
-        pod.append(bay);
+          pod.append(bay);
+        }
 
         // BOTTOM (Even Side): 11 Pi-Triads + Fleet labels
         const evenLabels = el('div', undefined, 'dc-side-labels');
@@ -840,7 +939,6 @@
       floor.append(block);
     });
 
-    // Core Spine Bar
     const coreSwitches = switches.filter((sw) => !switchPhysicalLoc(sw));
     if (coreSwitches.length) {
       const sb = el('div', undefined, 'dc-spine-bar');
@@ -849,8 +947,7 @@
       coreSwitches.forEach((sw) => {
         const p = el('button', undefined, `dc-sw-pill ${sw.status || 'unconnected'}`);
         p.type = 'button';
-        p.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id} (${sw.model} · ${sw.ports_up}/${sw.ports_total} UP)`));
-        p.title = `${sw.id} (${sw.model}) — click for 36-port spine faceplate`;
+        p.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id} (${sw.model} · ${sw.ports_up}/${sw.ports_total} UP · BW ${fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)})`));
         p.addEventListener('click', () => openSwitch(sw.id, null));
         sl.append(p);
       });
@@ -876,7 +973,7 @@
         leds.style.gridTemplateColumns = `repeat(${Math.min(16, nodes.length)}, minmax(0, 1fr))`;
         nodes.forEach((n) => {
           const l = el('button', '', 'dc-led');
-          l.type = 'button'; l.title = `${n.id} · ${n.status}`;
+          l.type = 'button'; l.title = `${n.id} · ${n.status} — click for charts`;
           if (onNodeClick) l.addEventListener('click', (e) => { e.stopPropagation(); onNodeClick(n); });
           leds.append(l);
         });
@@ -888,15 +985,15 @@
     };
 
     side.append(
-      makeSideCard(T.sidePools.m5ue, m5Fleet ? `${m5Fleet.gpus_active}/${m5Fleet.gpus_total}` : `0/${(m5Pool && m5Pool.target) || 26}`, m5Fleet ? 'm5' : 'planned', m5Fleet ? m5Fleet.nodes : [], m5Fleet ? 'Metal 512 GB unified pool' : 'Target 26× M5 Ultra · Preview in 512+26 mode', m5Fleet ? () => openFleet(m5Fleet.id, null) : null, m5Fleet ? (n) => openFleet(m5Fleet.id, n.id) : null),
-      makeSideCard(T.sidePools.workstations, `${(wsPool && wsPool.active) || allHelpers.length}/${(wsPool && wsPool.target) || 12}`, 'healthy', allHelpers.map((x) => x.node), 'Control plane, dev workstations & cold-RAID helpers', () => openTable(0, 1), (n) => { const found = allHelpers.find((x) => x.node.id === n.id); if (found) openFleet(found.fleet.id, n.id); }),
-      makeSideCard(T.sidePools['sparks-dev'], devFleet ? `${devFleet.gpus_active}/${devFleet.gpus_total}` : '16/16', 'healthy', devFleet ? devFleet.nodes : [], 'Reserved for sparkpipe dev qualification · Click dot or card', devFleet ? () => openFleet(devFleet.id, null) : null, devFleet ? (n) => openFleet(devFleet.id, n.id) : null)
+      makeSideCard(T.sidePools.m5ue, m5Fleet ? `${m5Fleet.gpus_active}/${m5Fleet.gpus_total}` : `0/${(m5Pool && m5Pool.target) || 26}`, m5Fleet ? 'm5' : 'planned', m5Fleet ? m5Fleet.nodes : [], m5Fleet ? 'Metal 512 GB unified pool' : 'Target 26× M5 Ultra · Preview in 512+26 mode', m5Fleet ? () => openFleet(m5Fleet.id) : null, m5Fleet ? (n) => openNode(m5Fleet.id, n.id) : null),
+      makeSideCard(T.sidePools.workstations, `${(wsPool && wsPool.active) || allHelpers.length}/${(wsPool && wsPool.target) || 12}`, 'healthy', allHelpers.map((x) => x.node), 'Control plane, dev workstations & cold-RAID helpers', () => openTable(0, 1), (n) => { const found = allHelpers.find((x) => x.node.id === n.id); if (found) openNode(found.fleet.id, n.id); }),
+      makeSideCard(T.sidePools['sparks-dev'], devFleet ? `${devFleet.gpus_active}/${devFleet.gpus_total}` : '16/16', 'healthy', devFleet ? devFleet.nodes : [], 'Reserved for sparkpipe dev qualification · Click dot = charts', devFleet ? () => openFleet(devFleet.id) : null, devFleet ? (n) => openNode(devFleet.id, n.id) : null)
     );
     floor.append(side);
     return floor;
   };
 
-  /* LEVEL 2: TABLE ZOOM (Exact same spatial layout: Odd 11-Triads Top + Switch Faceplate Bay Middle + Even 11-Triads Bottom) */
+  /* LEVEL 2: POD ZOOM (Odd 11-Triads Top + ONLY Switches Physically Located Under This Pod + Even 11-Triads Bottom) */
   const renderTableView = (data, switches) => {
     const byCoord = new Map();
     (data.fleets || []).forEach((f) => { const c = fleetCoord(f); if (c) byCoord.set(c, f); });
@@ -914,7 +1011,7 @@
         return emp;
       }
       const card = el('article', undefined, `dc-l2-summary ${fl.status}`);
-      card.addEventListener('click', () => openFleet(fl.id, null));
+      card.addEventListener('click', () => openFleet(fl.id));
       const h = el('div', undefined, 'dc-l2-summary-head');
       const h3 = el('h3');
       h3.append(el('span', fl.name), el('span', coord, 'dc-coord'));
@@ -944,7 +1041,6 @@
 
     const wrap = el('div', undefined, 'dc-l2-wrap');
 
-    // ODD BAND (TOP)
     const oddBand = el('section', undefined, 'dc-l2-band');
     oddBand.append(el('div', T.oddSide, 'dc-spine-title'));
     const oddSum = el('div', undefined, 'dc-l2-fleets-pair');
@@ -952,24 +1048,20 @@
     oddBand.append(oddSum, renderPiTriadRow(buildSideBays(fOdd1, fOdd2), 'l2'));
     wrap.append(oddBand);
 
-    // PHYSICAL SWITCH BAY (MIDDLE — mini faceplates of switches physically at this table OR serving its coords!)
-    const podCoords = new Set([cOdd1, cOdd2, cEv1, cEv2]);
-    const relevantSw = switches.filter((sw) => {
+    // STRICTLY switches physically located under this table (no pulling in switches from other tables!)
+    const hereSwitches = switches.filter((sw) => {
       const loc = switchPhysicalLoc(sw);
-      const isHere = loc && loc.aisle === state.aisle && loc.table === state.table;
-      const servesHere = (sw.serves_coords || []).some((c) => podCoords.has(c));
-      return isHere || servesHere;
+      return loc && loc.aisle === state.aisle && loc.table === state.table;
     });
-    if (relevantSw.length) {
+    if (hereSwitches.length) {
       const swBand = el('section', undefined, 'dc-l2-band');
       swBand.append(el('div', T.swBayTitle, 'dc-spine-title'));
       const mg = el('div', undefined, 'dc-sw-mini-grid');
-      relevantSw.forEach((sw) => mg.append(buildSwitchFaceplate(sw, true)));
+      hereSwitches.forEach((sw) => mg.append(buildSwitchFaceplate(sw, true)));
       swBand.append(mg);
       wrap.append(swBand);
     }
 
-    // EVEN BAND (BOTTOM)
     const evenBand = el('section', undefined, 'dc-l2-band');
     evenBand.append(el('div', T.evenSide, 'dc-spine-title'));
     const evenSum = el('div', undefined, 'dc-l2-fleets-pair');
@@ -980,35 +1072,134 @@
     return wrap;
   };
 
-  /* LEVEL 3A: FLEET FULL DETAIL (Node Spotlight + Zoomed Same Pi-Triads + Complete Sortable Table) */
-  const statusOrder = { down: 0, degraded: 1, healthy: 2, planned: 3 };
+  /* LEVEL 3A: DEDICATED SINGLE-NODE VIEW WITH LIVE TIME-SERIES CHARTS (NO LIST DUMP OF OTHER NODES!) */
+  const renderSingleNodeView = (data, switches) => {
+    const fl = (data.fleets || []).find((f) => f.id === state.fleetId);
+    if (!fl) return el('div', T.emptySlot, 'dc-empty');
+    const allNodes = [...(fl.nodes || []), ...(fl.helper_nodes || [])];
+    const idx = allNodes.findIndex((n) => n.id === state.nodeId);
+    const node = idx >= 0 ? allNodes[idx] : null;
+    if (!node) return el('div', T.emptySlot, 'dc-empty');
 
-  const makeNodeSpotlight = (fl, node) => {
-    const box = el('div', undefined, 'dc-spotlight' + (node.status === 'down' ? ' down' : ''));
-    const head = el('div', undefined, 'dc-spotlight-head');
-    const h3 = el('h3');
-    h3.append(el('span', node.id), el('span', T.status[node.status] || node.status, `dc-badge ${node.status}`), el('span', `${fl.name}${fleetCoord(fl) ? ' · ' + fleetCoord(fl) : ''} · Bay #${node.slot || 33}${node.rank !== null && node.rank !== undefined ? ' (r' + node.rank + ')' : ''}`, 'dc-chip'));
-    const cls = el('button', '×', 'dc-close-sm'); cls.type = 'button'; cls.setAttribute('aria-label', 'Close');
-    cls.addEventListener('click', () => { state.focusNode = null; renderStage(activeData()); });
-    head.append(h3, cls);
-    box.append(head);
+    const view = el('div', undefined, 'dc-node-view');
+    const coord = fleetCoord(fl);
+    const fn = nodeCoordLabel(fl, node);
 
+    // Find every live switch port connected to this exact node!
+    const connectedPorts = [];
+    switches.forEach((sw) => {
+      (sw.ports || []).forEach((p) => {
+        if (p.peer === node.id) connectedPorts.push({ sw, port: p });
+      });
+    });
+
+    // Header
+    const hdr = el('div', undefined, 'dc-l3-header');
+    const top = el('div', undefined, 'dc-l3-top');
+    const left = el('div');
+    const h2 = el('h2');
+    h2.append(
+      el('span', node.id),
+      el('span', fn, 'dc-coord'),
+      el('span', T.status[node.status] || node.status, `dc-badge ${node.status}`)
+    );
+    left.append(h2, el('div', `${fl.name}${coord ? ' (' + coord + ')' : ''} · ${node.role || '—'}`, 'dc-l2-sub'));
+
+    const navRight = el('div', undefined, 'dc-tabs');
+    if (idx > 0) {
+      const prev = el('button', `← ${allNodes[idx - 1].id}`, 'dc-btn');
+      prev.type = 'button'; prev.addEventListener('click', () => openNode(fl.id, allNodes[idx - 1].id));
+      navRight.append(prev);
+    }
+    if (idx < allNodes.length - 1) {
+      const next = el('button', `${allNodes[idx + 1].id} →`, 'dc-btn');
+      next.type = 'button'; next.addEventListener('click', () => openNode(fl.id, allNodes[idx + 1].id));
+      navRight.append(next);
+    }
+    const allBtn = el('button', T.openFleetBtn(fl.name), 'dc-btn');
+    allBtn.type = 'button'; allBtn.addEventListener('click', () => openFleet(fl.id));
+    navRight.append(allBtn);
+    top.append(left, navRight);
+    hdr.append(top);
+
+    // Switch connections strip (1 click jumps straight to that exact connector on the switch!)
+    if (connectedPorts.length) {
+      const swLinks = el('div', undefined, 'dc-tabs');
+      connectedPorts.forEach(({ sw, port }) => {
+        const b = el('button', undefined, `dc-sw-pill ${port.status === 'down' || port.status === 'broken' ? 'degraded' : 'connected'}`);
+        b.type = 'button';
+        b.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id} ${port.port} (${port.speed || port.status.toUpperCase()}) →`));
+        b.addEventListener('click', () => openSwitch(sw.id, port.idx));
+        swLinks.append(b);
+      });
+      hdr.append(swLinks);
+    }
+
+    // Core Single-Node Vitals
     const kpis = el('div', undefined, 'dc-l3-kpis');
     [
-      [T.stats.role, node.role || '—'],
       [T.stats.temp, node.temp_c !== null && node.temp_c !== undefined ? `${node.temp_c}°C` : '—'],
+      [T.stats.gpu, node.gpu_util_pct !== null && node.gpu_util_pct !== undefined ? `${node.gpu_util_pct.toFixed(0)}%` : '—'],
       [T.stats.power, node.power_w ? `${node.power_w} W` : '—'],
-      [T.stats.clock, node.clock_mhz ? `${node.clock_mhz} MHz${node.throttled ? ' !' : ''}` : '—'],
+      [T.stats.clock, node.clock_mhz ? `${node.clock_mhz} / 2200 MHz${node.throttled ? ' !' : ''}` : '—'],
       [T.stats.cpu, node.cpu_pct !== null && node.cpu_pct !== undefined ? `${node.cpu_pct.toFixed(1)}%` : '—'],
-      [T.stats.disk, node.disk_free_gb !== null && node.disk_free_gb !== undefined ? `${fmtDisk(node.disk_free_gb)} (${(100 - (node.disk_used_pct || 0)).toFixed(0)}% free)` : '—'],
       [T.stats.bw, fmtBw(node.bw_rx_mbps, node.bw_tx_mbps)],
       [T.stats.fabric, node.link_100g === 'up' ? '100G Dual UP' : (node.link_100g || '—').toUpperCase()],
       [T.stats.ceph, node.ceph_osd || '—'],
-    ].forEach(([k, v]) => { const s = el('div', undefined, 'dc-stat'); s.append(el('span', k, 'k'), el('span', v, 'v')); kpis.append(s); });
-    box.append(kpis);
-    if (node.note) box.append(el('div', node.note, 'dc-note-box' + (node.status === 'down' ? ' urgent' : '')));
-    return box;
+    ].forEach(([k, v]) => { const b = el('div', undefined, 'dc-stat'); b.append(el('span', k, 'k'), el('span', v, 'v')); kpis.append(b); });
+    hdr.append(kpis);
+    if (node.note) hdr.append(el('div', node.note, 'dc-note-box' + (node.status === 'down' || node.status === 'degraded' ? ' urgent' : '')));
+    (data.actions || []).filter((a) => a.node_id === node.id).forEach((a) => {
+      hdr.append(el('div', `[${T.sev[a.severity] || a.severity}] ${a.title} — ${a.next_step}`, 'dc-note-box' + (a.severity === 'urgent' ? ' urgent' : '')));
+    });
+    view.append(hdr);
+
+    // 4 Live Time-Series Charts (from /dc-history-live.json + live appends)
+    const nh = (state.history.nodes && state.history.nodes[node.id]) || {
+      temp: node.temp_c !== null ? [node.temp_c] : [],
+      gpu: [node.gpu_util_pct ?? 0],
+      cpu: [node.cpu_pct ?? 0],
+      power: [node.power_w ?? 0],
+      rx: [node.bw_rx_mbps ?? 0],
+      tx: [node.bw_tx_mbps ?? 0],
+    };
+    const ts = state.history.timestamps && state.history.timestamps.length ? state.history.timestamps : [data.generated_at];
+
+    const charts = el('div', undefined, 'dc-charts-grid');
+    charts.append(
+      buildTimeSeriesChart(T.charts.temp, '°C', [{ values: nh.temp, color: '#f59e0b', fill: true }], ts, 20, 75),
+      buildTimeSeriesChart(T.charts.gpuPower, '', [
+        { values: nh.gpu, color: '#22c55e', fill: true, prefix: 'GPU ', unit: '%', dec: 0 },
+        { values: nh.power, color: '#a78bfa', fill: false, prefix: 'Pwr ', unit: 'W', dec: 1 },
+      ], ts, 0, 120),
+      buildTimeSeriesChart(T.charts.cpu, '%', [{ values: nh.cpu, color: '#38bdf8', fill: true }], ts, 0, 100),
+      buildTimeSeriesChart(T.charts.bw, ' Mbps', [
+        { values: nh.rx, color: '#22c55e', fill: true, prefix: 'RX ', unit: 'M', dec: 1 },
+        { values: nh.tx, color: '#38bdf8', fill: false, prefix: 'TX ', unit: 'M', dec: 1 },
+      ], ts, 0, 10)
+    );
+    view.append(charts);
+
+    // Storage Card (Local NVMe + Ceph OSD if present)
+    if (node.disk_free_gb !== null && node.disk_free_gb !== undefined) {
+      const dc = el('div', undefined, 'dc-disk-card');
+      const dh = el('div', undefined, 'dc-ceph-top');
+      const usedPct = node.disk_used_pct ?? 0;
+      dh.append(el('span', `Local Storage · ${fmtDisk(node.disk_free_gb)} free / ${fmtDisk(node.disk_total_gb)} total`), el('span', `${usedPct.toFixed(1)}% used`, `dc-badge ${usedPct >= 85 ? 'down' : usedPct >= 70 ? 'degraded' : 'healthy'}`));
+      const bar = el('div', undefined, 'dc-ceph-bar');
+      const fill = el('i', '', usedPct >= 85 ? 'crit' : usedPct >= 70 ? 'warn' : '');
+      fill.style.width = `${Math.min(100, usedPct)}%`;
+      bar.append(fill);
+      dc.append(dh, bar);
+      if (node.ceph_osd && fl.ceph) dc.append(makeCephBox(fl.ceph));
+      view.append(dc);
+    }
+
+    return view;
   };
+
+  /* LEVEL 3B: FLEET VIEW (When user explicitly clicks a Fleet — Zoomed π-Triads + Fleet Table) */
+  const statusOrder = { down: 0, degraded: 1, healthy: 2, planned: 3 };
 
   const renderFleetView = (data, switches) => {
     const fl = (data.fleets || []).find((f) => f.id === state.fleetId);
@@ -1022,11 +1213,6 @@
     const view = el('div', undefined, 'dc-l3-view');
     const allNodes = [...(fl.nodes || []), ...(fl.helper_nodes || [])];
 
-    if (state.focusNode) {
-      const targetNode = allNodes.find((n) => n.id === state.focusNode);
-      if (targetNode) view.append(makeNodeSpotlight(fl, targetNode));
-    }
-
     const hdr = el('div', undefined, 'dc-l3-header');
     const top = el('div', undefined, 'dc-l3-top');
     const left = el('div');
@@ -1034,12 +1220,13 @@
     h2.append(el('span', fl.name));
     if (coord) h2.append(el('span', coord, 'dc-coord'));
     h2.append(el('span', `${T.status[fl.status] || fl.status} ${fl.gpus_active}/${fl.gpus_total}`, `dc-badge ${fl.status}`));
-    const fSwitches = coord ? switches.filter((sw) => (sw.serves_coords || []).includes(coord) || sw.under_coord === coord) : [];
-    fSwitches.forEach((sw) => {
+
+    // Strictly switches physically placed under this exact fleet coordinate
+    const underSw = coord ? switches.filter((sw) => (sw.under_coord || '').toLowerCase() === coord) : [];
+    underSw.forEach((sw) => {
       const sp = el('button', undefined, `dc-sw-pill ${sw.status || 'unconnected'}`);
       sp.type = 'button';
       sp.append(el('i', '', 'dc-sw-dot'), el('span', `${sw.id} (${sw.ports_up}/${sw.ports_total})`));
-      sp.title = `Open ${sw.id} connector faceplate`;
       sp.addEventListener('click', () => openSwitch(sw.id, null));
       h2.append(sp);
     });
@@ -1053,7 +1240,7 @@
         const sf = byCoord.get(sc);
         if (!sf) return;
         const b = el('button', `${sf.name} (${sc})`, 'dc-tab' + (sf.id === fl.id ? ' active' : ''));
-        b.type = 'button'; b.addEventListener('click', () => openFleet(sf.id, null));
+        b.type = 'button'; b.addEventListener('click', () => openFleet(sf.id));
         sibWrap.append(b);
       });
     }
@@ -1077,24 +1264,33 @@
     });
     view.append(hdr);
 
-    // Zoomed physical Pi-Triads (exact same geometry as Level 1 & Level 2!)
+    // Zoomed physical Pi-Triads for this fleet (clicking any Spark opens Single-Node Charts!)
     if (pc) {
       const base = (pc.table - 1) * 4;
       const leftC  = `${pc.aisle}.${HEX[pc.isOdd ? base + 1 : base]}`;
       const rightC = `${pc.aisle}.${HEX[pc.isOdd ? base + 3 : base + 2]}`;
       const bays = buildSideBays(byCoord.get(leftC) || null, byCoord.get(rightC) || null);
       const triPanel = el('section', undefined, 'dc-l2-band');
-      triPanel.append(el('div', `${fl.name} (${coord}) · Physical π-Triads (Top / Bot-Left / Bot-Right)`, 'dc-spine-title'));
+      triPanel.append(el('div', `${fl.name} (${coord}) · Physical π-Triads (click any Spark for single-node charts)`, 'dc-spine-title'));
       triPanel.append(renderPiTriadRow(bays, 'l3', fl.id));
       view.append(triPanel);
     }
 
-    // Complete sortable table of ALL nodes in this fleet
+    // Switches physically under this exact fleet
+    if (underSw.length) {
+      const swBand = el('section', undefined, 'dc-l2-band');
+      swBand.append(el('div', `Switches physically under ${fl.name} (${coord})`, 'dc-spine-title'));
+      const mg = el('div', undefined, 'dc-sw-mini-grid');
+      underSw.forEach((sw) => mg.append(buildSwitchFaceplate(sw, true)));
+      swBand.append(mg);
+      view.append(swBand);
+    }
+
     const hasCeph = allNodes.some((n) => n.ceph_osd);
-    const colKeys = ['slot', 'id', 'status', 'role', 'temp_c', 'power_w', 'clock_mhz', 'cpu_pct', 'disk_free_gb', 'bw_total', 'link_100g'];
+    const colKeys = ['slot', 'id', 'status', 'role', 'temp_c', 'gpu_util_pct', 'power_w', 'clock_mhz', 'cpu_pct', 'disk_free_gb', 'bw_total', 'link_100g'];
     if (hasCeph) colKeys.push('ceph_osd');
     colKeys.push('note');
-    const numCols = new Set(['temp_c', 'power_w', 'clock_mhz', 'cpu_pct', 'disk_free_gb', 'bw_total']);
+    const numCols = new Set(['temp_c', 'gpu_util_pct', 'power_w', 'clock_mhz', 'cpu_pct', 'disk_free_gb', 'bw_total']);
 
     allNodes.sort((a, b) => {
       const k = state.sortBy;
@@ -1115,7 +1311,7 @@
       const th = el('th', (T.cols[k] || k) + arrow, numCols.has(k) ? 'num' : '');
       th.addEventListener('click', () => {
         if (state.sortBy === k) state.sortDir *= -1;
-        else { state.sortBy = k; state.sortDir = (k === 'temp_c' || k === 'power_w' || k === 'cpu_pct' || k === 'bw_total') ? -1 : 1; }
+        else { state.sortBy = k; state.sortDir = (k === 'temp_c' || k === 'gpu_util_pct' || k === 'power_w' || k === 'cpu_pct' || k === 'bw_total') ? -1 : 1; }
         renderStage(activeData());
       });
       hrow.append(th);
@@ -1128,17 +1324,15 @@
       const cls = ['dc-row-clickable'];
       if (n.status === 'down') cls.push('row-down');
       else if (n.status === 'degraded') cls.push('row-degraded');
-      if (state.focusNode === n.id) cls.push('row-focus');
       const tr = el('tr', undefined, cls.join(' '));
-      tr.dataset.nodeRow = n.id;
-      tr.addEventListener('click', () => { state.focusNode = state.focusNode === n.id ? null : n.id; renderStage(activeData()); });
+      tr.addEventListener('click', () => openNode(fl.id, n.id));
 
-      const slotTxt = n.slot ? `#${String(n.slot).padStart(2, '0')}${n.rank !== null && n.rank !== undefined ? ' · r' + n.rank : ''}` : '+1';
-      tr.append(el('td', slotTxt, 'dim'));
+      tr.append(el('td', nodeCoordLabel(fl, n), 'dim'));
       tr.append(el('td', n.id));
       const stTd = el('td'); stTd.append(el('span', T.status[n.status] || n.status, `dc-badge ${n.status}`)); tr.append(stTd);
       tr.append(el('td', n.role || '—'));
       tr.append(el('td', n.temp_c !== null && n.temp_c !== undefined ? `${n.temp_c}°C` : '—', n.temp_c >= 60 ? 'num hot' : n.temp_c >= 45 ? 'num warm' : 'num'));
+      tr.append(el('td', n.gpu_util_pct !== null && n.gpu_util_pct !== undefined ? `${n.gpu_util_pct.toFixed(0)}%` : '—', 'num'));
       tr.append(el('td', n.power_w ? `${n.power_w} W` : '—', 'num'));
       tr.append(el('td', n.clock_mhz ? `${n.clock_mhz} MHz${n.throttled ? ' !' : ''}` : '—', n.throttled ? 'num warm' : 'num'));
       tr.append(el('td', n.cpu_pct !== null && n.cpu_pct !== undefined ? `${n.cpu_pct.toFixed(1)}%` : '—', n.cpu_pct >= 90 ? 'num hot' : n.cpu_pct >= 70 ? 'num warm' : 'num'));
@@ -1168,7 +1362,7 @@
     return view;
   };
 
-  /* LEVEL 3B: DEDICATED SWITCH HARDWARE & CONNECTOR FACEPLATE VIEW */
+  /* LEVEL 3C: DEDICATED SWITCH HARDWARE, BANDWIDTH CHARTS & CONNECTOR FACEPLATE VIEW */
   const renderSwitchView = (data, switches) => {
     const sw = switches.find((s) => s.id === state.switchId);
     if (!sw) return el('div', T.emptySlot, 'dc-empty');
@@ -1184,24 +1378,17 @@
 
     const view = el('div', undefined, 'dc-sw-view');
 
-    // Switch header & hardware vitals
     const hdr = el('div', undefined, 'dc-l3-header');
     const top = el('div', undefined, 'dc-l3-top');
     const left = el('div');
     const h2 = el('h2');
-    h2.append(
-      el('span', sw.id),
-      el('span', sw.model, 'dc-chip'),
-      el('span', T.status[sw.status] || sw.status, `dc-badge ${sw.status || 'unconnected'}`)
-    );
+    h2.append(el('span', sw.id), el('span', sw.model, 'dc-chip'), el('span', T.status[sw.status] || sw.status, `dc-badge ${sw.status || 'unconnected'}`));
     left.append(h2, el('div', `${sw.physical_pos || (sw.under_coord ? 'Under ' + sw.under_coord : 'Core Spine')} · ${sw.mgmt_role || sw.role}`, 'dc-l2-sub'));
 
-    // Quick switcher across all real datacenter switches
     const swTabs = el('div', undefined, 'dc-tabs');
-    (data.switches || []).forEach((other) => {
+    switches.forEach((other) => {
       const b = el('button', other.id, 'dc-tab' + (other.id === sw.id ? ' active' : ''));
-      b.type = 'button';
-      b.addEventListener('click', () => openSwitch(other.id, null));
+      b.type = 'button'; b.addEventListener('click', () => openSwitch(other.id, null));
       swTabs.append(b);
     });
     top.append(left, swTabs);
@@ -1212,6 +1399,7 @@
       ['Physical Location', sw.physical_pos || (sw.under_coord ? `Under ${sw.under_coord}` : 'Core Spine')],
       ['Role', sw.role || '—'],
       ['Ports UP', `${sw.ports_up} / ${sw.ports_total}`],
+      ['Bandwidth (RX/TX)', fmtBw(sw.bw_rx_mbps, sw.bw_tx_mbps)],
       ['NX-OS', sw.nxos || '—'],
       ['Chassis Temp', sw.temp_c !== null && sw.temp_c !== undefined ? `${sw.temp_c}°C` : '—'],
       ['PSUs', sw.psu_status || '—'],
@@ -1222,46 +1410,58 @@
     if (sw.note) hdr.append(el('div', sw.note, 'dc-note-box'));
     view.append(hdr);
 
+    // Switch Bandwidth & Temp Live History Charts
+    const sh = (state.history.switches && state.history.switches[sw.id]) || { rx: [sw.bw_rx_mbps ?? 0], tx: [sw.bw_tx_mbps ?? 0], temp: sw.temp_c !== null && sw.temp_c !== undefined ? [sw.temp_c] : [] };
+    const ts = state.history.timestamps && state.history.timestamps.length ? state.history.timestamps : [data.generated_at];
+    const swCharts = el('div', undefined, 'dc-charts-grid');
+    swCharts.append(
+      buildTimeSeriesChart(T.charts.swBw, ' Mbps', [
+        { values: sh.rx, color: '#22c55e', fill: true, prefix: 'RX ', unit: 'M', dec: 1 },
+        { values: sh.tx, color: '#38bdf8', fill: false, prefix: 'TX ', unit: 'M', dec: 1 },
+      ], ts, 0, 10),
+      buildTimeSeriesChart(T.charts.swTemp, '°C', [{ values: sh.temp, color: '#f59e0b', fill: true }], ts, 20, 65)
+    );
+    view.append(swCharts);
+
     // Interactive Physical Connector Faceplate
     view.append(buildSwitchFaceplate(sw, false));
 
-    // Selected Connector Spotlight (when a port socket or table row is clicked)
     const ports = sw.ports || [];
     if (state.focusPortIdx) {
       const p = ports.find((x) => x.idx === state.focusPortIdx);
       if (p) {
-        const sp = el('div', undefined, 'dc-spotlight' + (p.status === 'down' ? ' down' : ''));
-        const sh = el('div', undefined, 'dc-spotlight-head');
+        const sp = el('div', undefined, 'dc-spotlight' + (p.status === 'down' || p.status === 'broken' ? ' down' : ''));
+        const shd = el('div', undefined, 'dc-spotlight-head');
         const sh3 = el('h3');
         sh3.append(el('span', `${sw.id} · ${p.port}`), el('span', T.status[p.status] || p.status, `dc-badge ${p.status}`));
         const right = el('div', undefined, 'dc-tabs');
         const peerFleetId = findNodeFleet(p.peer);
         if (peerFleetId) {
           const go = el('button', T.openPeer(p.peer), 'dc-btn');
-          go.type = 'button'; go.addEventListener('click', () => openFleet(peerFleetId, p.peer));
+          go.type = 'button'; go.addEventListener('click', () => openNode(peerFleetId, p.peer));
           right.append(go);
         }
         const cls = el('button', '×', 'dc-close-sm'); cls.type = 'button';
         cls.addEventListener('click', () => { state.focusPortIdx = null; renderStage(activeData()); });
         right.append(cls);
-        sh.append(sh3, right);
-        sp.append(sh);
+        shd.append(sh3, right);
+        sp.append(shd);
         const pk = el('div', undefined, 'dc-l3-kpis');
         [
           ['Connector', p.port], ['Row', (p.row || '—').toUpperCase()], ['Speed', p.speed || '—'],
-          ['Peer', p.peer || '—'], ['Fleet', p.fleet || '—'], ['VLAN', p.vlan !== null && p.vlan !== undefined ? String(p.vlan) : '—'],
+          ['Bandwidth (RX/TX)', fmtBw(p.bw_rx_mbps, p.bw_tx_mbps)], ['Peer', p.peer || '—'],
+          ['Fleet', p.fleet || '—'], ['VLAN', p.vlan !== null && p.vlan !== undefined ? String(p.vlan) : '—'],
           ['Errors', String(p.errors ?? 0)],
         ].forEach(([k, v]) => { const b = el('div', undefined, 'dc-stat'); b.append(el('span', k, 'k'), el('span', v, 'v')); pk.append(b); });
         sp.append(pk);
-        if (p.note) sp.append(el('div', p.note, 'dc-note-box' + (p.status === 'down' ? ' urgent' : '')));
+        if (p.note) sp.append(el('div', p.note, 'dc-note-box' + (p.status === 'down' || p.status === 'broken' ? ' urgent' : '')));
         view.append(sp);
       }
     }
 
-    // Port filter bar + Complete Port-by-Port Table
     const fBar = el('div', undefined, 'dc-tabs');
     ['all', 'up', 'down', 'unused'].forEach((fk) => {
-      const cnt = fk === 'all' ? ports.length : ports.filter((p) => (fk === 'down' ? (p.status === 'down' || p.errors > 0) : p.status === fk)).length;
+      const cnt = fk === 'all' ? ports.length : ports.filter((p) => (fk === 'down' ? (p.status === 'down' || p.status === 'broken' || p.errors > 0) : p.status === fk)).length;
       const b = el('button', `${T.portFilters[fk]} (${cnt})`, 'dc-tab' + (state.portFilter === fk ? ' active' : ''));
       b.type = 'button'; b.addEventListener('click', () => { state.portFilter = fk; renderStage(activeData()); });
       fBar.append(b);
@@ -1269,14 +1469,14 @@
     view.append(fBar);
 
     const shownPorts = state.portFilter === 'all' ? ports
-      : ports.filter((p) => (state.portFilter === 'down' ? (p.status === 'down' || p.errors > 0) : p.status === state.portFilter));
+      : ports.filter((p) => (state.portFilter === 'down' ? (p.status === 'down' || p.status === 'broken' || p.errors > 0) : p.status === state.portFilter));
 
     const scroll = el('div', undefined, 'dc-table-scroll');
     const tbl = el('table', undefined, 'dc-node-table');
     const thead = el('thead');
     const hrow = el('tr');
-    ['idx', 'row', 'status', 'speed', 'peer', 'fleet', 'vlan', 'errors', 'note'].forEach((k) => {
-      hrow.append(el('th', T.portCols[k] || k, k === 'errors' || k === 'vlan' ? 'num' : ''));
+    ['idx', 'row', 'status', 'speed', 'bw', 'peer', 'fleet', 'vlan', 'errors', 'note'].forEach((k) => {
+      hrow.append(el('th', T.portCols[k] || k, k === 'errors' || k === 'vlan' || k === 'bw' ? 'num' : ''));
     });
     thead.append(hrow);
     tbl.append(thead);
@@ -1284,7 +1484,7 @@
     const tbody = el('tbody');
     shownPorts.forEach((p) => {
       const cls = ['dc-row-clickable'];
-      if (p.status === 'down') cls.push('row-down');
+      if (p.status === 'down' || p.status === 'broken') cls.push('row-down');
       if (state.focusPortIdx === p.idx) cls.push('row-focus');
       const tr = el('tr', undefined, cls.join(' '));
       tr.addEventListener('click', () => { state.focusPortIdx = state.focusPortIdx === p.idx ? null : p.idx; renderStage(activeData()); });
@@ -1292,6 +1492,7 @@
       tr.append(el('td', (p.row || '—').toUpperCase(), 'dim'));
       const stTd = el('td'); stTd.append(el('span', T.status[p.status] || p.status, `dc-badge ${p.status}`)); tr.append(stTd);
       tr.append(el('td', p.speed || '—', p.status === 'up' ? 'ok' : 'dim'));
+      tr.append(el('td', fmtBw(p.bw_rx_mbps, p.bw_tx_mbps), 'num'));
       tr.append(el('td', p.peer || '—', p.peer ? '' : 'dim'));
       tr.append(el('td', p.fleet || '—', p.fleet ? '' : 'dim'));
       tr.append(el('td', p.vlan !== null && p.vlan !== undefined ? String(p.vlan) : '—', 'num dim'));
@@ -1306,12 +1507,13 @@
   };
 
   const renderStage = (data) => {
-    const switches = mergedSwitches(data);
+    const switches = realSwitches(data);
     renderCrumbsAndLegend(data, switches);
     const stage = $('dc-stage');
     stage.replaceChildren();
     if (state.level === 'table') stage.append(renderTableView(data, switches));
     else if (state.level === 'fleet') stage.append(renderFleetView(data, switches));
+    else if (state.level === 'node') stage.append(renderSingleNodeView(data, switches));
     else if (state.level === 'switch') stage.append(renderSwitchView(data, switches));
     else stage.append(renderFloorplan(data, switches));
   };
@@ -1331,15 +1533,15 @@
     if (!q) return;
     const data = activeData();
     if (!data) return;
-    const sw = mergedSwitches(data).find((s) => s.id.toLowerCase() === q || s.id.toLowerCase().includes(q));
+    const sw = realSwitches(data).find((s) => s.id.toLowerCase() === q || s.id.toLowerCase().includes(q));
     if (sw) { openSwitch(sw.id, null); return; }
     for (const f of data.fleets || []) {
       const c = fleetCoord(f);
-      if (c === q || f.id.toLowerCase() === q || f.name.toLowerCase().includes(q)) { openFleet(f.id, null); return; }
+      if (c === q || f.id.toLowerCase() === q || f.name.toLowerCase().includes(q)) { openFleet(f.id); return; }
       const allN = [...(f.nodes || []), ...(f.helper_nodes || [])];
       const nd = allN.find((n) => n.id.toLowerCase() === q || n.id.toLowerCase().includes(q));
-      if (nd) { openFleet(f.id, nd.id); return; }
-      if ((f.workloads || []).some((w) => w.model.toLowerCase().includes(q))) { openFleet(f.id, null); return; }
+      if (nd) { openNode(f.id, nd.id); return; }
+      if ((f.workloads || []).some((w) => w.model.toLowerCase().includes(q))) { openFleet(f.id); return; }
     }
   };
 
@@ -1352,6 +1554,10 @@
         if (!res.ok) throw new Error(String(res.status));
         state.liveData = await res.json(); state.sourceKind = 'snapshot';
       }
+      try {
+        const hRes = await fetch(HIST_URL, { credentials: 'omit', cache: 'no-store' });
+        if (hRes.ok) state.history = await hRes.json();
+      } catch (_) {}
       state.countdown = (state.liveData && state.liveData.refresh_seconds) || 60;
       renderAll();
     } catch (err) {

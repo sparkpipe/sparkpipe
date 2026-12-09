@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>데이터센터 콘솔 · SparkPipe</title>
-<meta name="description" content="SparkPipe 데이터센터 실시간 운영 콘솔: 물리 좌표 배치도(0.0–0.f / 1.0–1.f), 테이블별 상세, 플릿 전체 노드 텔레메트리(온도·전력·클럭·CPU·디스크·대역폭·Ceph) 및 MCP 모델 현황.">
+<meta name="description" content="SparkPipe 데이터센터 실시간 운영 콘솔: 물리 π-트라이어드 배치도, 단일 노드 시계열 차트, 스위치 커넥터 페이스플레이트 및 실시간 대역폭, dmetric 점수, MCP 모델 현황.">
 <meta name="theme-color" content="#0a0c10">
 <link rel="canonical" href="https://sparkpipe.ai/console-ko.html">
 <link rel="alternate" hreflang="en" href="https://sparkpipe.ai/console.html">
@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400..700&display=swap">
 <link rel="stylesheet" href="site.css?v=91e4a0e1">
-<link rel="stylesheet" href="console.css?v=5">
+<link rel="stylesheet" href="console.css?v=6">
 </head>
 <body>
 <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -26,9 +26,9 @@
     <a class="brand" href="index-ko.html"><picture class="logo"><img src="hyor-ai-logo-reversed.svg" width="144" height="20" alt="HYOR AI"></picture><img class="seal" src="hyor-seal.svg" width="28" height="28" alt="HYOR AI"><span class="product">SparkPipe</span><span class="tag">console</span></a>
     <nav class="nav-links" aria-label="섹션">
       <a href="#overview">개요</a>
+      <a href="#floorplan">배치도</a>
       <a href="#actions">조치 항목</a>
       <a href="#mcp">MCP 모델</a>
-      <a href="#floorplan">배치도</a>
       <a href="status-ko.html">SLA 상태</a>
       <a href="rais-ko.html">RAIS</a>
       <a href="index-ko.html">홈</a>
@@ -57,6 +57,23 @@
     <div id="dc-dmetric-panel" class="dc-dmetric-panel" hidden></div>
   </section>
 
+  <section id="floorplan" aria-label="물리 배치도 및 3단계 드릴다운">
+    <div class="dc-sec-head">
+      <div class="dc-sec-title">
+        <h2>물리 배치도</h2>
+      </div>
+      <div id="dc-legend" class="dc-legend" aria-label="색상 범례"></div>
+    </div>
+    <div class="dc-nav-bar">
+      <nav id="dc-crumbs" class="dc-crumbs" aria-label="탐색 경로"></nav>
+      <div class="dc-controls">
+        <select id="dc-metric-select" class="dc-select" aria-label="색상 기준"></select>
+        <input id="dc-search" class="dc-search" type="search" aria-label="노드, 스위치, 플릿, 좌표 검색">
+      </div>
+    </div>
+    <div id="dc-stage"></div>
+  </section>
+
   <section id="actions" aria-label="긴급 조치 항목 및 고도화 대기열">
     <div class="dc-sec-head">
       <div class="dc-sec-title">
@@ -76,23 +93,6 @@
     </div>
     <div id="dc-mcp-strip" class="dc-mcp-strip"></div>
   </section>
-
-  <section id="floorplan" aria-label="물리 좌표 배치도 및 3단계 드릴다운">
-    <div class="dc-sec-head">
-      <div class="dc-sec-title">
-        <h2>물리 배치도 &amp; 드릴다운</h2>
-      </div>
-      <div id="dc-legend" class="dc-legend" aria-label="색상 범례"></div>
-    </div>
-    <div class="dc-nav-bar">
-      <nav id="dc-crumbs" class="dc-crumbs" aria-label="탐색 경로"></nav>
-      <div class="dc-controls">
-        <select id="dc-metric-select" class="dc-select" aria-label="LED 색상 기준"></select>
-        <input id="dc-search" class="dc-search" type="search" aria-label="노드, 좌표, 모델 검색">
-      </div>
-    </div>
-    <div id="dc-stage"></div>
-  </section>
 </main>
 
 <footer class="foot">
@@ -101,6 +101,6 @@
     <nav aria-label="바닥글"><a href="index-ko.html">홈</a><a href="status-ko.html">SLA 상태</a><a href="fleets-ko.html">플릿 목록</a><a href="rais-ko.html">RAIS</a><a href="terms-ko.html">약관</a><a href="privacy-ko.html">개인정보</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
   </div>
 </footer>
-<script src="console.js?v=5"></script></script>
+<script src="console.js?v=6"></script>
 </body>
 </html>
