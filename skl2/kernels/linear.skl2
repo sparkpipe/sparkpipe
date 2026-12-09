@@ -146,7 +146,7 @@ macro skinny_multi_sel4(multi, part, o0, o1, o2, o3, v0, v1, v2, v3) {
     preexit();
 }
 instantiate k3_shared_w1_situ_skinny_tpl<1, 64> as k3_shared_w1_situ_skinny_r1; instantiate k3_shared_w1_situ_skinny_tpl<4, 80> as k3_shared_w1_situ_skinny_r4; instantiate k3_shared_w1_situ_skinny_tpl<8, 96> as k3_shared_w1_situ_skinny_r8;
-instantiate k3_shared_w1_situ_skinny_tpl<12, 112> as k3_shared_w1_situ_skinny_r12;
+instantiate k3_shared_w1_situ_skinny_tpl<16, 128> as k3_shared_w1_situ_skinny_r16;
 macro staged_gate_norm_row(HEADS, ROUND_NORM, primary, gate, row, within, half_id, w_in_h, lane, nw, eps, s_wsum, s_in, r) {
     unroll (h0 = 0..(HEADS / 2)) {
         reg u32 h = (h0 << 1) + half_id; reg u32 idx = (row * HEADS + h) * 128 + within; reg f32 v = bf16_lo(ldg16_persist(ptr_add(primary, idx, 2))); reg f32 sq = warp_sum(v * v);
@@ -174,10 +174,10 @@ macro staged_gate_norm_row(HEADS, ROUND_NORM, primary, gate, row, within, half_i
     preexit();
 }
 instantiate staged_gate_out_gemv_tpl<1, 6, 1, 1, 64> as k3_kda_norm_gate_out_r1; instantiate staged_gate_out_gemv_tpl<1, 6, 1, 4, 80> as k3_kda_norm_gate_out_r4;
-instantiate staged_gate_out_gemv_tpl<1, 6, 1, 8, 96> as k3_kda_norm_gate_out_r8; instantiate staged_gate_out_gemv_tpl<1, 6, 1, 12, 112> as k3_kda_norm_gate_out_r12; instantiate staged_gate_out_gemv_tpl<0, 6, 1, 1, 64> as k3_mla_gate_out_r1;
-instantiate staged_gate_out_gemv_tpl<0, 6, 1, 4, 80> as k3_mla_gate_out_r4; instantiate staged_gate_out_gemv_tpl<0, 6, 1, 8, 96> as k3_mla_gate_out_r8; instantiate staged_gate_out_gemv_tpl<0, 6, 1, 12, 112> as k3_mla_gate_out_r12;
+instantiate staged_gate_out_gemv_tpl<1, 6, 1, 8, 96> as k3_kda_norm_gate_out_r8; instantiate staged_gate_out_gemv_tpl<1, 6, 1, 16, 128> as k3_kda_norm_gate_out_r16; instantiate staged_gate_out_gemv_tpl<0, 6, 1, 1, 64> as k3_mla_gate_out_r1;
+instantiate staged_gate_out_gemv_tpl<0, 6, 1, 4, 80> as k3_mla_gate_out_r4; instantiate staged_gate_out_gemv_tpl<0, 6, 1, 8, 96> as k3_mla_gate_out_r8; instantiate staged_gate_out_gemv_tpl<0, 6, 1, 16, 128> as k3_mla_gate_out_r16;
 instantiate staged_gate_out_gemv_tpl<1, 4, 0, 1, 64> as g5n_kda_norm_gate_out_r1; instantiate staged_gate_out_gemv_tpl<1, 4, 0, 4, 80> as g5n_kda_norm_gate_out_r4;
-instantiate staged_gate_out_gemv_tpl<1, 4, 0, 8, 96> as g5n_kda_norm_gate_out_r8;
+instantiate staged_gate_out_gemv_tpl<1, 4, 0, 8, 96> as g5n_kda_norm_gate_out_r8; instantiate staged_gate_out_gemv_tpl<1, 4, 0, 16, 128> as g5n_kda_norm_gate_out_r16;
 @pdl @concept(linear) kernel[BLOCK128, 64] g5n_kda_up_decay_beta_128(global u32* fused_dg, global u32* decay_up_w, global u32* gate_up_w, global f32* decay_bias, global f32* head_log_scale, global u16* beta_src, u32 beta_stride, u32 beta_offset, global f32* retention, global u16* gate_out, global f32* write_gate, u32 rank_qk, u32 heads, u32 rows, u32 tile_r, f32 gate_lower) {
     acqbulk(); reg u32 tid = tid_x(); reg u32 lane = tid & 15; reg u32 row_base = ctaid_y() * tile_r; if (row_base >= rows) { preexit(); return; } reg u32 cnt = (rows - row_base < tile_r) ? (rows - row_base) : tile_r;
     if (ctaid_x() == 0 && tid < heads) {
