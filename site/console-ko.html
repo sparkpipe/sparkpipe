@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>데이터센터 콘솔 · SparkPipe</title>
+<meta name="description" content="SparkPipe 데이터센터 실시간 운영 콘솔: dmetric 효용 점수, 긴급 조치 항목, MCP 모델 상주 현황 및 64+1에서 512 Sparks·26 M5 Ultra·워크스테이션까지 확장되는 플릿별 노드 텔레메트리.">
+<meta name="theme-color" content="#0a0c10">
+<link rel="canonical" href="https://sparkpipe.ai/console-ko.html">
+<link rel="alternate" hreflang="en" href="https://sparkpipe.ai/console.html">
+<link rel="alternate" hreflang="ko" href="https://sparkpipe.ai/console-ko.html">
+<link rel="alternate" hreflang="x-default" href="https://sparkpipe.ai/console.html">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400..700&display=swap">
+<link rel="stylesheet" href="site.css?v=91e4a0e1">
+<link rel="stylesheet" href="console.css?v=1">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="index-ko.html"><picture class="logo"><img src="hyor-ai-logo-reversed.svg" width="144" height="20" alt="HYOR AI"></picture><img class="seal" src="hyor-seal.svg" width="28" height="28" alt="HYOR AI"><span class="product">SparkPipe</span><span class="tag">console</span></a>
+    <nav class="nav-links" aria-label="섹션">
+      <a href="#overview">개요</a>
+      <a href="#actions">조치 항목</a>
+      <a href="#mcp">MCP 모델</a>
+      <a href="#fleets">플릿</a>
+      <a href="status-ko.html">SLA 상태</a>
+      <a href="rais-ko.html">RAIS</a>
+      <a href="index-ko.html">홈</a>
+    </nav>
+    <div class="nav-actions">
+      <div class="lang" role="group" aria-label="Language / 언어"><a href="console.html?lang=en" hreflang="en" lang="en">EN</a><a href="console-ko.html?lang=ko" hreflang="ko" aria-current="true">한국어</a></div>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="dc-wrap dc-main">
+  <section id="overview" class="dc-cmdbar" aria-label="데이터센터 텔레메트리 헤더">
+    <div class="dc-cmdbar-left">
+      <h1>데이터센터 콘솔</h1>
+      <span id="dc-live-pill" class="dc-live-pill snapshot"><span class="dc-dot"></span><span>불러오는 중…</span></span>
+      <span id="dc-meta" class="dc-meta" aria-live="polite">텔레메트리 연결 중…</span>
+    </div>
+    <div class="dc-cmdbar-right">
+      <button id="dc-sim-btn" class="dc-btn" type="button">512+26 미리보기</button>
+      <button id="dc-refresh-btn" class="dc-btn" type="button">새로고침</button>
+    </div>
+  </section>
+
+  <section aria-label="주요 데이터센터 지표">
+    <div id="dc-kpis" class="dc-kpis"></div>
+    <div id="dc-dmetric-panel" class="dc-dmetric-panel" hidden></div>
+  </section>
+
+  <section id="actions" aria-label="긴급 조치 항목 및 고도화 대기열">
+    <div class="dc-sec-head">
+      <div class="dc-sec-title">
+        <h2>긴급 조치 및 고도화 대기열</h2>
+        <span id="dc-actions-count" class="dc-count">0</span>
+      </div>
+      <div id="dc-action-filters" class="dc-tabs" role="group" aria-label="조치 항목 필터"></div>
+    </div>
+    <div id="dc-actions-grid" class="dc-actions-grid"></div>
+  </section>
+
+  <section id="mcp" aria-label="MCP 서빙 모델 현황">
+    <div class="dc-sec-head">
+      <div class="dc-sec-title">
+        <h2>MCP 모델 상주 현황</h2>
+      </div>
+    </div>
+    <div id="dc-mcp-strip" class="dc-mcp-strip"></div>
+  </section>
+
+  <section id="fleets" aria-label="플릿별 컴퓨트 토폴로지">
+    <div class="dc-sec-head">
+      <div class="dc-sec-title">
+        <h2>플릿 및 하드웨어 풀</h2>
+      </div>
+      <div id="dc-legend" class="dc-legend" aria-label="색상 범례"></div>
+    </div>
+    <div class="dc-toolbar">
+      <div id="dc-pool-tabs" class="dc-tabs" role="tablist" aria-label="하드웨어 풀"></div>
+      <div class="dc-controls">
+        <div id="dc-view-seg" class="dc-seg" role="group" aria-label="보기 모드"></div>
+        <select id="dc-metric-select" class="dc-select" aria-label="색상 기준"></select>
+        <select id="dc-status-select" class="dc-select" aria-label="상태 필터"></select>
+        <input id="dc-search" class="dc-search" type="search" aria-label="노드 또는 모델 검색">
+      </div>
+    </div>
+    <div id="dc-fleets-host"></div>
+  </section>
+</main>
+
+<div id="dc-backdrop" class="dc-backdrop" hidden></div>
+<aside id="dc-drawer" class="dc-drawer" aria-label="노드 및 플릿 상세" hidden></aside>
+
+<footer class="foot">
+  <div class="wrap">
+    <a class="maker" href="https://hyor.io/"><img src="hyor-seal.svg" width="20" height="20" alt="">© 2026 HYOR AI Tech Ltd</a>
+    <nav aria-label="바닥글"><a href="index-ko.html">홈</a><a href="status-ko.html">SLA 상태</a><a href="fleets-ko.html">플릿 목록</a><a href="rais-ko.html">RAIS</a><a href="terms-ko.html">약관</a><a href="privacy-ko.html">개인정보</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
+  </div>
+</footer>
+<script src="console.js?v=1"></script>
+</body>
+</html>

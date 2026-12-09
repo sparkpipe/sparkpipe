@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Datacenter Console · SparkPipe</title>
+<meta name="description" content="Live SparkPipe datacenter operations console: dmetric utility score, urgent action items, MCP model residency, and fleet-by-fleet node telemetry scaling from 64+1 to 512 Sparks, 26 M5 Ultra, and workstations.">
+<meta name="theme-color" content="#0a0c10">
+<link rel="canonical" href="https://sparkpipe.ai/console.html">
+<link rel="alternate" hreflang="en" href="https://sparkpipe.ai/console.html">
+<link rel="alternate" hreflang="ko" href="https://sparkpipe.ai/console-ko.html">
+<link rel="alternate" hreflang="x-default" href="https://sparkpipe.ai/console.html">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400..700&display=swap">
+<link rel="stylesheet" href="site.css?v=91e4a0e1">
+<link rel="stylesheet" href="console.css?v=1">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="index.html"><picture class="logo"><img src="hyor-ai-logo-reversed.svg" width="144" height="20" alt="HYOR AI"></picture><img class="seal" src="hyor-seal.svg" width="28" height="28" alt="HYOR AI"><span class="product">SparkPipe</span><span class="tag">console</span></a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#overview">Overview</a>
+      <a href="#actions">Actions</a>
+      <a href="#mcp">MCP Models</a>
+      <a href="#fleets">Fleets</a>
+      <a href="status.html">SLA Status</a>
+      <a href="rais.html">RAIS</a>
+      <a href="index.html">Home</a>
+    </nav>
+    <div class="nav-actions">
+      <div class="lang" role="group" aria-label="Language / 언어"><a href="console.html?lang=en" hreflang="en" aria-current="true">EN</a><a href="console-ko.html?lang=ko" hreflang="ko" lang="ko">한국어</a></div>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="dc-wrap dc-main">
+  <section id="overview" class="dc-cmdbar" aria-label="Datacenter telemetry header">
+    <div class="dc-cmdbar-left">
+      <h1>Datacenter Console</h1>
+      <span id="dc-live-pill" class="dc-live-pill snapshot"><span class="dc-dot"></span><span>Loading…</span></span>
+      <span id="dc-meta" class="dc-meta" aria-live="polite">Connecting to telemetry…</span>
+    </div>
+    <div class="dc-cmdbar-right">
+      <button id="dc-sim-btn" class="dc-btn" type="button">Preview 512+26 scale</button>
+      <button id="dc-refresh-btn" class="dc-btn" type="button">Refresh</button>
+    </div>
+  </section>
+
+  <section aria-label="Key datacenter metrics">
+    <div id="dc-kpis" class="dc-kpis"></div>
+    <div id="dc-dmetric-panel" class="dc-dmetric-panel" hidden></div>
+  </section>
+
+  <section id="actions" aria-label="Urgent action items and hill-climb queue">
+    <div class="dc-sec-head">
+      <div class="dc-sec-title">
+        <h2>Urgent Actions &amp; Hill-Climb Queue</h2>
+        <span id="dc-actions-count" class="dc-count">0</span>
+      </div>
+      <div id="dc-action-filters" class="dc-tabs" role="group" aria-label="Filter action items"></div>
+    </div>
+    <div id="dc-actions-grid" class="dc-actions-grid"></div>
+  </section>
+
+  <section id="mcp" aria-label="MCP served models">
+    <div class="dc-sec-head">
+      <div class="dc-sec-title">
+        <h2>MCP Model Residency</h2>
+      </div>
+    </div>
+    <div id="dc-mcp-strip" class="dc-mcp-strip"></div>
+  </section>
+
+  <section id="fleets" aria-label="Fleet-by-fleet compute topology">
+    <div class="dc-sec-head">
+      <div class="dc-sec-title">
+        <h2>Fleets &amp; Hardware Pools</h2>
+      </div>
+      <div id="dc-legend" class="dc-legend" aria-label="Color legend"></div>
+    </div>
+    <div class="dc-toolbar">
+      <div id="dc-pool-tabs" class="dc-tabs" role="tablist" aria-label="Hardware pools"></div>
+      <div class="dc-controls">
+        <div id="dc-view-seg" class="dc-seg" role="group" aria-label="View mode"></div>
+        <select id="dc-metric-select" class="dc-select" aria-label="Color overlay"></select>
+        <select id="dc-status-select" class="dc-select" aria-label="Status filter"></select>
+        <input id="dc-search" class="dc-search" type="search" aria-label="Search nodes or models">
+      </div>
+    </div>
+    <div id="dc-fleets-host"></div>
+  </section>
+</main>
+
+<div id="dc-backdrop" class="dc-backdrop" hidden></div>
+<aside id="dc-drawer" class="dc-drawer" aria-label="Node and fleet details" hidden></aside>
+
+<footer class="foot">
+  <div class="wrap">
+    <a class="maker" href="https://hyor.io/"><img src="hyor-seal.svg" width="20" height="20" alt="">© 2026 HYOR AI Tech Ltd</a>
+    <nav aria-label="Footer"><a href="index.html">Home</a><a href="status.html">SLA Status</a><a href="fleets.html">Fleet List</a><a href="rais.html">RAIS</a><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
+  </div>
+</footer>
+<script src="console.js?v=1"></script>
+</body>
+</html>
