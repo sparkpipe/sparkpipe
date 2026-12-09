@@ -584,7 +584,7 @@ instantiate g4_exact_split_gate_up_router_tpl<8, 2, 128> as g4_exact_split_gu_r8
     unroll (n = 0..4) {
         unroll (r = 0..RG) { acc[n * RG + r] = warp_sum(acc[n * RG + r]); } if (sub == 0 && col0 + n < n_dim) { unroll (r = 0..RG) { if (r < cnt) { stg16(ptr_add(output, (r0 + r) * n_dim + col0 + n, 2), f32_to_bf16(acc[n * RG + r])); } } } } preexit();
 }
-instantiate g4_exact_gate_out_tpl<1, 64> as g4_exact_gate_out_r1; instantiate g4_exact_gate_out_tpl<4, 96> as g4_exact_gate_out_r4;
+instantiate g4_exact_gate_out_tpl<1, 64> as g4_exact_gate_out_r1; instantiate g4_exact_gate_out_tpl<4, 96> as g4_exact_gate_out_r4; instantiate g4_exact_gate_out_tpl<8, 128> as g4_exact_gate_out_r8;
 macro fp8_load_sc(IS_FP8, sc_ptr, c, out_sc) { if constexpr (IS_FP8 == 1) { out_sc = u32_as_f32(ldg32_persist(ptr_add(sc_ptr, c >> 3, 4))); } else { out_sc = ue8m0_to_f32(ldg8_persist(ptr_add(sc_ptr, c >> 1, 1))); } }
 @pdl @concept(linear) template kernel[64, REGS] hy4_shared_gate_up_silu_tpl<CODEC, REGS>(global u32* weight, if (CODEC != 0) global u8* scales, global u32* activation, global u16* output, u32 k_dim, u32 shared_rows, u32 rows) {
     acqbulk(); reg u32 col = (ctaid_x() << 1) + warp_id(); reg u32 lane = lane_id(); if (col >= shared_rows) { preexit(); return; } reg u32 chunks = (CODEC == 0) ? (k_dim >> 3) : (k_dim >> 4); reg u64 wg = ptr_add(weight, col * chunks, 16);

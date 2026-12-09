@@ -470,7 +470,7 @@ static inline SparkStatus GemmaAttention(GemmaState *state, const SparkStageRunn
 		CudaStageRowState(base, layer->kv_index, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 		if ( pe != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		const uint32_t fast_id = (heads % kvh == 0u) ? GemmaGqaDecodeId(hd, group) : (uint32_t)GEMMA4SKL2_COUNT;
-		if ( fast_id != (uint32_t)GEMMA4SKL2_COUNT && exact == 0u && step->tree == 0u && rows >= 32u && rows <= 64u )
+		if ( fast_id != (uint32_t)GEMMA4SKL2_COUNT && exact == 0u && step->tree == 0u && rows >= 16u && rows * kvh >= 64u && rows <= 64u )
 		{
 			const SparkGpuArg da[14] = { SparkGpuArgBuf(view, 56u, 8u), SparkGpuArgP(state->query), SparkGpuArgP(step->sequence_of_row),
 				SparkGpuArgP(step->context_length), SparkGpuArgP(step->positions), SparkGpuArgF32(c->attention_scale), SparkGpuArgP(state->send),
@@ -491,11 +491,11 @@ static inline SparkStatus GemmaAttention(GemmaState *state, const SparkStageRunn
 	{
 		if ( !gate_done && GemmaProject(layer->gate, state->normed, state->gate_logits, 0, rows, c->hidden, gate_out, step, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( !prefill_wave && rows <= 4u && width >= 256u && width <= 1024u && (width & 7u) == 0u )
+		if ( !prefill_wave && (rows <= 8u || exact != 0u) && width >= 256u && width <= 1024u && (width & 7u) == 0u )
 		{
 			const SparkGpuArg a[10] = { SparkGpuArgP(state->merged), SparkGpuArgP(state->gate_logits), SparkGpuArgP(layer->out), SparkGpuArgP(state->partial),
 				SparkGpuArgU32(rows), SparkGpuArgU32(width), SparkGpuArgU32(c->hidden), SparkGpuArgU32(hd), SparkGpuArgU32(gate_out), SparkGpuArgU32(c->head_gate != 0u ? 1u : 0u) };
-			if ( Gemma4Skl2LaunchArgs(rows == 1u ? (uint32_t)GEMMA4SKL2_g4_exact_gate_out_r1 : (uint32_t)GEMMA4SKL2_g4_exact_gate_out_r4, (c->hidden + 15u) / 16u, 1u, 1u, 128u, 1u, 0u, stream, a, 10u) != SPARK_GPU_SUCCESS )
+			if ( Gemma4Skl2LaunchArgs(rows == 1u ? (uint32_t)GEMMA4SKL2_g4_exact_gate_out_r1 : (rows <= 4u ? (uint32_t)GEMMA4SKL2_g4_exact_gate_out_r4 : (uint32_t)GEMMA4SKL2_g4_exact_gate_out_r8), (c->hidden + 15u) / 16u, rows <= 4u ? 1u : (rows + 7u) / 8u, 1u, 128u, 1u, 0u, stream, a, 10u) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			return SPARK_STATUS_OK;
 		}
