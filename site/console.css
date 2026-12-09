@@ -193,40 +193,50 @@
 .dc-table-card {
   border: 1px solid var(--rule); border-radius: 6px; background: var(--screen);
   padding: 10px; display: grid; gap: 8px; cursor: pointer;
-  transition: border-color .15s, transform .12s, background .15s;
+  transition: border-color .15s, background .15s;
 }
-.dc-table-card:hover { border-color: var(--signal); background: var(--raise); transform: translateY(-1px); }
+.dc-table-card:hover { border-color: var(--rule-strong); background: color-mix(in srgb, var(--raise) 75%, var(--screen)); }
 .dc-table-card.has-issue { border-color: var(--crit-bd); }
-.dc-table-card.empty-table { opacity: .62; border-style: dashed; }
-.dc-table-card.empty-table:hover { opacity: .92; }
+.dc-table-card.empty-table { opacity: .66; border-style: dashed; }
+.dc-table-card.empty-table:hover { opacity: .94; }
 
-.dc-table-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.dc-table-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 2px 4px; border-radius: 4px;
+}
+.dc-table-head:hover { background: rgba(255, 255, 255, .04); }
 .dc-table-id { font: 700 12px/1 var(--mono); color: var(--ink); }
-.dc-table-meta { display: flex; align-items: center; gap: 5px; font: 600 10.5px/1 var(--mono); color: var(--steel); }
+.dc-table-meta { display: flex; align-items: center; gap: 6px; font: 600 10.5px/1 var(--mono); color: var(--steel); }
+.dc-table-cue { color: var(--signal); font-size: 10px; }
 
-/* 2x2 fleet quads inside a Table (Top = Even, Bottom = Odd) */
+/* 2x2 fleet quads inside a Table (Top = Odd, Bottom = Even) */
 .dc-table-quad { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .dc-fleet-led-box {
   border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet);
-  padding: 7px 8px; display: grid; gap: 6px;
+  padding: 7px 8px; display: grid; gap: 5px; cursor: pointer;
+  transition: border-color .12s, background .12s;
 }
+.dc-fleet-led-box:hover { border-color: var(--signal); background: var(--raise); }
 .dc-fleet-led-box.degraded { border-color: var(--crit-bd); background: color-mix(in srgb, var(--crit) 7%, var(--sheet)); }
-.dc-fleet-led-box.empty { border-style: dashed; border-color: var(--plan-bd); background: transparent; }
-.dc-fleet-led-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-.dc-coord { font: 800 11.5px/1 var(--mono); color: var(--signal); }
-.dc-fleet-led-box.empty .dc-coord { color: var(--faint); }
-.dc-fleet-led-model { font: 500 9.5px/1.1 var(--mono); color: var(--steel); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-fleet-led-box.empty { border-style: dashed; border-color: var(--plan-bd); background: transparent; cursor: default; }
+.dc-fleet-led-box.empty:hover { border-color: var(--plan-bd); background: transparent; }
+.dc-fleet-led-top { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; }
+.dc-fleet-name-sm { font: 750 11.5px/1.1 var(--display); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dc-fleet-led-box.empty .dc-fleet-name-sm { color: var(--faint); font-weight: 600; }
+.dc-coord { font: 600 10px/1 var(--mono); color: var(--faint); padding: 1px 4px; border-radius: 3px; background: var(--screen); border: 1px solid var(--rule); flex: none; }
+.dc-fleet-led-model { font: 500 9.5px/1.15 var(--mono); color: var(--steel); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 16 crisp colored LEDs (+ optional 17th/33rd helper LED) */
+/* 16 clickable LED buttons (+ optional helper) */
 .dc-leds { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; align-items: center; }
 .dc-led {
-  width: 100%; aspect-ratio: 1 / 1; max-width: 11px; border-radius: 50%;
+  width: 100%; aspect-ratio: 1 / 1; max-width: 12px; border-radius: 50%; border: 1px solid transparent; padding: 0;
   background: var(--ok); box-shadow: 0 0 4px rgba(34, 197, 94, .45);
-  justify-self: center;
+  justify-self: center; cursor: pointer; transition: transform .1s, border-color .1s;
 }
+.dc-led:hover { transform: scale(1.45); border-color: #fff; z-index: 3; }
 .dc-led.down { background: var(--crit); box-shadow: 0 0 6px rgba(239, 68, 68, .85); }
 .dc-led.degraded { background: var(--warn); box-shadow: 0 0 5px rgba(245, 158, 11, .7); }
-.dc-led.empty { background: var(--plan); opacity: .32; box-shadow: none; }
+.dc-led.empty { background: var(--plan); opacity: .28; box-shadow: none; cursor: default; pointer-events: none; }
 .dc-led.t-cool { background: var(--info); box-shadow: 0 0 4px rgba(56, 189, 248, .5); }
 .dc-led.t-norm { background: var(--ok); box-shadow: 0 0 4px rgba(34, 197, 94, .45); }
 .dc-led.t-warm { background: var(--warn); box-shadow: 0 0 5px rgba(245, 158, 11, .7); }
@@ -251,11 +261,29 @@
 }
 .dc-sw-pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px;
-  border-radius: 3px; font: 600 10px/1.1 var(--mono);
+  border-radius: 3px; font: 600 10px/1.1 var(--mono); cursor: pointer;
   border: 1px solid var(--ok-bd); background: var(--ok-bg); color: #bbf7d0;
+  transition: border-color .12s, transform .1s;
 }
+.dc-sw-pill:hover { border-color: var(--ink); transform: translateY(-1px); }
 .dc-sw-pill.degraded { border-color: var(--warn-bd); background: var(--warn-bg); color: #fde68a; }
 .dc-sw-pill.unconnected { border-style: dashed; border-color: var(--plan-bd); background: var(--plan-bg); color: #94a3b8; }
+
+/* Selected Node Spotlight & Switch Inspector Panel */
+.dc-spotlight {
+  border: 1px solid color-mix(in srgb, var(--signal) 55%, var(--rule-strong));
+  border-radius: 6px; background: color-mix(in srgb, var(--signal) 6%, var(--sheet));
+  padding: 14px 16px; display: grid; gap: 10px;
+}
+.dc-spotlight.down { border-color: var(--crit-bd); background: color-mix(in srgb, var(--crit) 8%, var(--sheet)); }
+.dc-spotlight-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.dc-spotlight-head h3 { font-size: 16px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+.dc-close-sm {
+  width: 26px; height: 26px; border-radius: 4px; border: 1px solid var(--rule-strong);
+  background: var(--screen); color: var(--ink); font: 600 14px/1 var(--mono); cursor: pointer;
+}
+.dc-close-sm:hover { border-color: var(--ink); }
+.dc-row-clickable { cursor: pointer; }
 .dc-sw-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 
 .dc-spine-bar {
