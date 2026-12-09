@@ -1,0 +1,471 @@
+{
+  "schema": "sparkpipe-dc-status/v1",
+  "generated_at": "2026-12-09T00:15:00Z",
+  "refresh_seconds": 60,
+  "site": {
+    "name": "SparkPipe Datacenter",
+    "facility_power_kw_budget": 150,
+    "target_scale": {
+      "sparks": 512,
+      "m5ue": 26,
+      "fleets": 32,
+      "aisles": 3
+    }
+  },
+  "summary": {
+    "dmetric": 72.66,
+    "dmetric_potential": 88.0,
+    "gpus_active": 48,
+    "gpus_total": 64,
+    "sparks_prod": 64,
+    "sparks_dev": 16,
+    "sparks_helper": 1,
+    "m5ue_active": 0,
+    "m5ue_target": 26,
+    "workstations_active": 4,
+    "roce_100g_healthy": 63,
+    "roce_100g_total": 64,
+    "temp_avg_c": 36.2,
+    "temp_max_c": 42.0,
+    "throttled_gpus": 0,
+    "power_kw": 4.9,
+    "ceph_osds_up": 16,
+    "ceph_osds_total": 16,
+    "ceph_usb20g_ok": 16,
+    "resident_models_count": 8
+  },
+  "dmetric_dimensions": [
+    {
+      "id": "D1",
+      "name": "Active GPUs",
+      "score": 18.75,
+      "max": 25.0,
+      "detail": "48/64 production GPUs serving (Fleet 3 degraded on spark4d)"
+    },
+    {
+      "id": "D2",
+      "name": "Quality & Diversity",
+      "score": 18.0,
+      "max": 25.0,
+      "detail": "2 active frontier families (Kimi 1M, GLM-5.3 1M) + Fleet 4 pool"
+    },
+    {
+      "id": "D3",
+      "name": "Throughput & Spec",
+      "score": 14.91,
+      "max": 20.0,
+      "detail": "63/64 100G RoCEv2, 10 S1 replicas, 0 draftd, 0 throttled"
+    },
+    {
+      "id": "D4",
+      "name": "Consumer Fit",
+      "score": 9.0,
+      "max": 15.0,
+      "detail": "memcore + bughunter + unified all MCP live"
+    },
+    {
+      "id": "D5",
+      "name": "Reliability & Storage",
+      "score": 12.0,
+      "max": 15.0,
+      "detail": "16/16 Ceph ds4warm OSDs at 20 Gbps; 4/5 routers healthy"
+    }
+  ],
+  "actions": [
+    {
+      "id": "spark4d-cx7-aer",
+      "severity": "urgent",
+      "title": "spark4d CX-7 PCIe AER drop blocking Fleet 3",
+      "impact": "+16 GPUs",
+      "dmetric_delta": "+15.34",
+      "fleet_id": "fleet3",
+      "node_id": "spark4d",
+      "location": "Even-4 · Pos #23 · Bottom-Right",
+      "summary": "Recurring ConnectX-7 PCIe AER fatal drop (NIC IFC still 7, disconnect). Fleet 3 qwen3.8-max TP16 is at 15/16 ranks (missing rank 6).",
+      "next_step": "Reseat QSFP cable and run 30s cold AC power-cycle, or swap spark4d with a TP1 node / RMA."
+    },
+    {
+      "id": "f4-tp1-upgrade",
+      "severity": "hill_climb",
+      "title": "Upgrade Fleet 4 TP1 pool to qwen4-35b-a3b + glm-5.3-flash",
+      "impact": "Stage-1 quality",
+      "dmetric_delta": "+6.0",
+      "fleet_id": "fleet4",
+      "node_id": null,
+      "location": "Even-2 · Pos #01–#16",
+      "summary": "Replace low-demand legacy TP1 slots with modern NVFP4/FP8 Stage-1 sweepers once memcore/bughunter sign off on #2693.",
+      "next_step": "Collect consumer signoff in #2693 and sync TP1 packs to cold archive."
+    },
+    {
+      "id": "draftd-frontier",
+      "severity": "hill_climb",
+      "title": "Enable speculative decoding (draftd) on Fleets 1–3",
+      "impact": "2–3× TP16 decode",
+      "dmetric_delta": "+5.0",
+      "fleet_id": "fleet1",
+      "node_id": null,
+      "location": "Odd-1 · Odd-3 · Even-4",
+      "summary": "Deploy low-latency local draftd service for kimi-k3.1-pro, glm-5.3, and qwen3.8-max TP16 fleets.",
+      "next_step": "Stage local datacenter draftd host with low-latency tap link."
+    },
+    {
+      "id": "spine-cabling",
+      "severity": "infra",
+      "title": "Nexus 9236C 5m spine cabling & spark3f cold-RAID drives",
+      "impact": "Expansion ready",
+      "dmetric_delta": "",
+      "fleet_id": "helpers",
+      "node_id": "spark3f",
+      "location": "Aisle 1 · Spine / Helper",
+      "summary": "Complete 5m 100G spine cabling between Nexus 9232C leaves and Nexus 9236C spine; populate Nextu cold-RAID enclosure on spark3f.",
+      "next_step": "Install 5m QSFP28 cables and mount incoming Nextu drives on spark3f."
+    },
+    {
+      "id": "watch-spark1f-spark50",
+      "severity": "watchlist",
+      "title": "Resolved watchlist: spark1f 100G & spark50 Ceph osd.13",
+      "impact": "Monitoring",
+      "dmetric_delta": "",
+      "fleet_id": "fleet2",
+      "node_id": "spark50",
+      "location": "Even-2 #06 · Odd-3 #14",
+      "summary": "spark1f recovered to 100G/100G UP after QSFP reseat; spark50 Ceph osd.13 recovered to 20000M/x2 (16/16 OSDs UP).",
+      "next_step": "Continue passive monitoring across 4-hour health digests."
+    }
+  ],
+  "mcp_endpoints": [
+    {
+      "id": "fleet1",
+      "label": "fleet1",
+      "fleet_id": "fleet1",
+      "status": "healthy",
+      "router_ok": true,
+      "models": [
+        { "name": "kimi-k3.1-pro", "topology": "TP16", "context": "1M", "replicas": 1, "served_count": 5256 }
+      ]
+    },
+    {
+      "id": "fleet2",
+      "label": "fleet2",
+      "fleet_id": "fleet2",
+      "status": "healthy",
+      "router_ok": true,
+      "models": [
+        { "name": "glm-5.3", "topology": "TP16", "context": "1M", "replicas": 1, "served_count": 1420 }
+      ]
+    },
+    {
+      "id": "fleet3",
+      "label": "fleet3",
+      "fleet_id": "fleet3",
+      "status": "degraded",
+      "router_ok": false,
+      "models": [
+        { "name": "qwen3.8-max", "topology": "TP16", "context": "262K", "replicas": 1, "served_count": 612 }
+      ]
+    },
+    {
+      "id": "fleet4",
+      "label": "fleet4",
+      "fleet_id": "fleet4",
+      "status": "healthy",
+      "router_ok": true,
+      "models": [
+        { "name": "deepseek-v4.1-flash", "topology": "2×TP4", "context": "262K", "replicas": 2, "served_count": 3180 },
+        { "name": "qwen3.8-27b-fp8", "topology": "5×TP1", "context": "128K", "replicas": 5, "served_count": 2840 },
+        { "name": "gemma-4-26b-a4b", "topology": "TP1", "context": "128K", "replicas": 1, "served_count": 195 },
+        { "name": "muse-glimmer-30b", "topology": "TP1", "context": "128K", "replicas": 1, "served_count": 112 },
+        { "name": "inkling-2-mini", "topology": "TP1", "context": "128K", "replicas": 1, "served_count": 88 }
+      ]
+    },
+    {
+      "id": "all",
+      "label": "all (unified)",
+      "fleet_id": null,
+      "status": "healthy",
+      "router_ok": true,
+      "models": [
+        { "name": "8 resident models", "topology": "Auto-routed", "context": "Up to 1M", "replicas": 13, "served_count": 13703 }
+      ]
+    }
+  ],
+  "pools": [
+    { "id": "sparks-prod", "name": "Production Sparks", "hw_class": "dgx-spark", "active": 48, "total": 64, "target": 512 },
+    { "id": "m5ue", "name": "M5 Ultra Pool", "hw_class": "m5-ultra", "active": 0, "total": 0, "target": 26 },
+    { "id": "workstations", "name": "Workstations & Helpers", "hw_class": "workstation", "active": 4, "total": 4, "target": 12 },
+    { "id": "sparks-dev", "name": "Fleet 0 (Dev / Qual)", "hw_class": "dgx-spark-dev", "active": 16, "total": 16, "target": 16 }
+  ],
+  "fleets": [
+    {
+      "id": "fleet1",
+      "name": "Fleet 1",
+      "pool": "sparks-prod",
+      "aisle_slot": "Odd-1",
+      "aisle_side": "odd",
+      "aisle_pair": 1,
+      "switch_leaf": "Leaf A (odd)",
+      "mcp_endpoint": "fleet1",
+      "hw_class": "dgx-spark",
+      "status": "healthy",
+      "gpus_active": 16,
+      "gpus_total": 16,
+      "roce_healthy": 16,
+      "roce_total": 16,
+      "temp_min_c": 34,
+      "temp_max_c": 40,
+      "power_kw": 1.35,
+      "ceph_osds_up": 0,
+      "ceph_osds_total": 0,
+      "workloads": [
+        { "model": "kimi-k3.1-pro", "topology": "TP16", "context": "1M", "replicas": 1, "status": "healthy" }
+      ],
+      "nodes": [
+        { "id": "spark28", "slot": 1, "rank": 0, "status": "healthy", "role": "kimi-k3.1-pro r0", "temp_c": 35, "power_w": 84, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark2c", "slot": 2, "rank": 1, "status": "healthy", "role": "kimi-k3.1-pro r1", "temp_c": 36, "power_w": 85, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark2d", "slot": 3, "rank": 2, "status": "healthy", "role": "kimi-k3.1-pro r2", "temp_c": 36, "power_w": 84, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark31", "slot": 4, "rank": 3, "status": "healthy", "role": "kimi-k3.1-pro r3", "temp_c": 37, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark32", "slot": 5, "rank": 4, "status": "healthy", "role": "kimi-k3.1-pro r4", "temp_c": 37, "power_w": 85, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark33", "slot": 6, "rank": 5, "status": "healthy", "role": "kimi-k3.1-pro r5", "temp_c": 38, "power_w": 84, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark36", "slot": 7, "rank": 6, "status": "healthy", "role": "kimi-k3.1-pro r6", "temp_c": 38, "power_w": 85, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark16", "slot": 8, "rank": 7, "status": "healthy", "role": "kimi-k3.1-pro r7", "temp_c": 39, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark17", "slot": 9, "rank": 8, "status": "healthy", "role": "kimi-k3.1-pro r8", "temp_c": 40, "power_w": 85, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark18", "slot": 10, "rank": 9, "status": "healthy", "role": "kimi-k3.1-pro r9", "temp_c": 39, "power_w": 84, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark1c", "slot": 11, "rank": 10, "status": "healthy", "role": "kimi-k3.1-pro r10", "temp_c": 38, "power_w": 84, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark1d", "slot": 12, "rank": 11, "status": "healthy", "role": "kimi-k3.1-pro r11", "temp_c": 37, "power_w": 83, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark1e", "slot": 13, "rank": 12, "status": "healthy", "role": "kimi-k3.1-pro r12", "temp_c": 36, "power_w": 84, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark22", "slot": 14, "rank": 13, "status": "healthy", "role": "kimi-k3.1-pro r13", "temp_c": 36, "power_w": 83, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark34", "slot": 15, "rank": 14, "status": "healthy", "role": "kimi-k3.1-pro r14", "temp_c": 35, "power_w": 83, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark2f", "slot": 16, "rank": 15, "status": "healthy", "role": "kimi-k3.1-pro r15", "temp_c": 34, "power_w": 82, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" }
+      ]
+    },
+    {
+      "id": "fleet4",
+      "name": "Fleet 4",
+      "pool": "sparks-prod",
+      "aisle_slot": "Even-2",
+      "aisle_side": "even",
+      "aisle_pair": 1,
+      "switch_leaf": "Leaf A (even)",
+      "mcp_endpoint": "fleet4",
+      "hw_class": "dgx-spark",
+      "status": "healthy",
+      "gpus_active": 16,
+      "gpus_total": 16,
+      "roce_healthy": 16,
+      "roce_total": 16,
+      "temp_min_c": 33,
+      "temp_max_c": 41,
+      "power_kw": 1.28,
+      "ceph_osds_up": 0,
+      "ceph_osds_total": 0,
+      "workloads": [
+        { "model": "deepseek-v4.1-flash", "topology": "2×TP4", "context": "262K", "replicas": 2, "status": "healthy" },
+        { "model": "qwen3.8-27b-fp8", "topology": "5×TP1", "context": "128K", "replicas": 5, "status": "healthy" },
+        { "model": "gemma-4-26b-a4b", "topology": "TP1", "context": "128K", "replicas": 1, "status": "healthy" },
+        { "model": "muse-glimmer-30b", "topology": "TP1", "context": "128K", "replicas": 1, "status": "healthy" },
+        { "model": "inkling-2-mini", "topology": "TP1", "context": "128K", "replicas": 1, "status": "healthy" }
+      ],
+      "nodes": [
+        { "id": "spark1a", "slot": 1, "rank": 0, "status": "healthy", "role": "deepseek-v4.1-flash A r0", "temp_c": 37, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #01" },
+        { "id": "spark1b", "slot": 2, "rank": 1, "status": "healthy", "role": "deepseek-v4.1-flash A r1", "temp_c": 38, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #02" },
+        { "id": "spark19", "slot": 3, "rank": 2, "status": "healthy", "role": "deepseek-v4.1-flash A r2", "temp_c": 38, "power_w": 85, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #03" },
+        { "id": "spark21", "slot": 4, "rank": 3, "status": "healthy", "role": "deepseek-v4.1-flash A r3", "temp_c": 39, "power_w": 87, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #04" },
+        { "id": "spark20", "slot": 5, "rank": 4, "status": "healthy", "role": "qwen3.8-27b-fp8 #1", "temp_c": 36, "power_w": 78, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #05" },
+        { "id": "spark1f", "slot": 6, "rank": 5, "status": "healthy", "role": "inkling-2-mini", "temp_c": 35, "power_w": 72, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #06 · Watchlist: 100G/100G UP after QSFP reseat" },
+        { "id": "spark2e", "slot": 7, "rank": 6, "status": "healthy", "role": "deepseek-v4.1-flash B r0", "temp_c": 39, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #07" },
+        { "id": "spark23", "slot": 8, "rank": 7, "status": "healthy", "role": "deepseek-v4.1-flash B r1", "temp_c": 40, "power_w": 88, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #08" },
+        { "id": "spark30", "slot": 9, "rank": 8, "status": "healthy", "role": "deepseek-v4.1-flash B r2", "temp_c": 41, "power_w": 87, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #09" },
+        { "id": "spark26", "slot": 10, "rank": 9, "status": "healthy", "role": "deepseek-v4.1-flash B r3", "temp_c": 39, "power_w": 85, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #10" },
+        { "id": "spark27", "slot": 11, "rank": 10, "status": "healthy", "role": "qwen3.8-27b-fp8 #2", "temp_c": 36, "power_w": 78, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #11" },
+        { "id": "spark2b", "slot": 12, "rank": 11, "status": "healthy", "role": "qwen3.8-27b-fp8 #3", "temp_c": 35, "power_w": 77, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #12" },
+        { "id": "spark25", "slot": 13, "rank": 12, "status": "healthy", "role": "qwen3.8-27b-fp8 #4", "temp_c": 35, "power_w": 77, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #13" },
+        { "id": "spark2a", "slot": 14, "rank": 13, "status": "healthy", "role": "qwen3.8-27b-fp8 #5", "temp_c": 34, "power_w": 76, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #14" },
+        { "id": "spark37", "slot": 15, "rank": 14, "status": "healthy", "role": "muse-glimmer-30b", "temp_c": 34, "power_w": 73, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #15" },
+        { "id": "spark24", "slot": 16, "rank": 15, "status": "healthy", "role": "gemma-4-26b-a4b", "temp_c": 33, "power_w": 72, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #16" }
+      ]
+    },
+    {
+      "id": "fleet2",
+      "name": "Fleet 2",
+      "pool": "sparks-prod",
+      "aisle_slot": "Odd-3",
+      "aisle_side": "odd",
+      "aisle_pair": 2,
+      "switch_leaf": "Leaf B (odd)",
+      "mcp_endpoint": "fleet2",
+      "hw_class": "dgx-spark",
+      "status": "healthy",
+      "gpus_active": 16,
+      "gpus_total": 16,
+      "roce_healthy": 16,
+      "roce_total": 16,
+      "temp_min_c": 34,
+      "temp_max_c": 42,
+      "power_kw": 1.38,
+      "ceph_osds_up": 16,
+      "ceph_osds_total": 16,
+      "workloads": [
+        { "model": "glm-5.3", "topology": "TP16", "context": "1M", "replicas": 1, "status": "healthy" },
+        { "model": "Ceph ds4warm", "topology": "16×4 TB USB 20G", "context": "Warm Tier", "replicas": 16, "status": "healthy" }
+      ],
+      "nodes": [
+        { "id": "spark38", "slot": 1, "rank": 0, "status": "healthy", "role": "glm-5.3 r0", "temp_c": 35, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.0 (20G)", "note": "" },
+        { "id": "spark15", "slot": 2, "rank": 1, "status": "healthy", "role": "glm-5.3 r1", "temp_c": 36, "power_w": 87, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.1 (20G)", "note": "" },
+        { "id": "spark3c", "slot": 3, "rank": 2, "status": "healthy", "role": "glm-5.3 r2", "temp_c": 37, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.16 (20G)", "note": "" },
+        { "id": "spark12", "slot": 4, "rank": 3, "status": "healthy", "role": "glm-5.3 r3", "temp_c": 37, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.2 (20G)", "note": "" },
+        { "id": "spark3b", "slot": 5, "rank": 4, "status": "healthy", "role": "glm-5.3 r4", "temp_c": 38, "power_w": 87, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.4 (20G)", "note": "" },
+        { "id": "spark35", "slot": 6, "rank": 5, "status": "healthy", "role": "glm-5.3 r5", "temp_c": 39, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.5 (20G)", "note": "" },
+        { "id": "spark13", "slot": 7, "rank": 6, "status": "healthy", "role": "glm-5.3 r6", "temp_c": 40, "power_w": 87, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.6 (20G)", "note": "" },
+        { "id": "spark3d", "slot": 8, "rank": 7, "status": "healthy", "role": "glm-5.3 r7", "temp_c": 42, "power_w": 88, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.7 (20G)", "note": "" },
+        { "id": "spark40", "slot": 9, "rank": 8, "status": "healthy", "role": "glm-5.3 r8", "temp_c": 41, "power_w": 87, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.8 (20G)", "note": "" },
+        { "id": "spark41", "slot": 10, "rank": 9, "status": "healthy", "role": "glm-5.3 r9", "temp_c": 40, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.9 (20G)", "note": "" },
+        { "id": "spark11", "slot": 11, "rank": 10, "status": "healthy", "role": "glm-5.3 r10", "temp_c": 39, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.10 (20G)", "note": "" },
+        { "id": "spark10", "slot": 12, "rank": 11, "status": "healthy", "role": "glm-5.3 r11", "temp_c": 38, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.11 (20G)", "note": "Ceph MON 1" },
+        { "id": "spark39", "slot": 13, "rank": 12, "status": "healthy", "role": "glm-5.3 r12", "temp_c": 37, "power_w": 85, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.12 (20G)", "note": "Ceph MON 2" },
+        { "id": "spark50", "slot": 14, "rank": 13, "status": "healthy", "role": "glm-5.3 r13", "temp_c": 36, "power_w": 86, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.13 (20G)", "note": "Watchlist: USB-C recovered to 20000M/x2" },
+        { "id": "spark3e", "slot": 15, "rank": 14, "status": "healthy", "role": "glm-5.3 r14", "temp_c": 35, "power_w": 85, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.14 (20G)", "note": "" },
+        { "id": "spark42", "slot": 16, "rank": 15, "status": "healthy", "role": "glm-5.3 r15", "temp_c": 34, "power_w": 85, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": "osd.15 (20G)", "note": "Ceph MON 3" }
+      ]
+    },
+    {
+      "id": "fleet3",
+      "name": "Fleet 3",
+      "pool": "sparks-prod",
+      "aisle_slot": "Even-4",
+      "aisle_side": "even",
+      "aisle_pair": 2,
+      "switch_leaf": "Leaf B (even)",
+      "mcp_endpoint": "fleet3",
+      "hw_class": "dgx-spark",
+      "status": "degraded",
+      "gpus_active": 0,
+      "gpus_total": 16,
+      "roce_healthy": 15,
+      "roce_total": 16,
+      "temp_min_c": 32,
+      "temp_max_c": 37,
+      "power_kw": 0.88,
+      "ceph_osds_up": 0,
+      "ceph_osds_total": 0,
+      "workloads": [
+        { "model": "qwen3.8-max", "topology": "TP16", "context": "262K", "replicas": 1, "status": "degraded" }
+      ],
+      "nodes": [
+        { "id": "spark14", "slot": 1, "rank": 0, "status": "healthy", "role": "qwen3.8-max r0", "temp_c": 33, "power_w": 55, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #17" },
+        { "id": "spark29", "slot": 2, "rank": 1, "status": "healthy", "role": "qwen3.8-max r1", "temp_c": 33, "power_w": 55, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #18" },
+        { "id": "spark4e", "slot": 3, "rank": 2, "status": "healthy", "role": "qwen3.8-max r2", "temp_c": 34, "power_w": 56, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #19" },
+        { "id": "spark4f", "slot": 4, "rank": 3, "status": "healthy", "role": "qwen3.8-max r3", "temp_c": 34, "power_w": 55, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #20" },
+        { "id": "spark4a", "slot": 5, "rank": 4, "status": "healthy", "role": "qwen3.8-max r4", "temp_c": 35, "power_w": 55, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #21" },
+        { "id": "spark4b", "slot": 6, "rank": 5, "status": "healthy", "role": "qwen3.8-max r5", "temp_c": 36, "power_w": 56, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #22" },
+        { "id": "spark4d", "slot": 7, "rank": 6, "status": "down", "role": "qwen3.8-max r6 (missing)", "temp_c": 35, "power_w": 52, "clock_mhz": 2200, "throttled": false, "link_100g": "down", "ceph_osd": null, "note": "URGENT: Pos #23 Bottom-Right · CX-7 PCIe AER disconnect blocking TP16" },
+        { "id": "spark4c", "slot": 8, "rank": 7, "status": "healthy", "role": "qwen3.8-max r7", "temp_c": 36, "power_w": 55, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #24" },
+        { "id": "spark46", "slot": 9, "rank": 8, "status": "healthy", "role": "qwen3.8-max r8", "temp_c": 37, "power_w": 56, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #25" },
+        { "id": "spark47", "slot": 10, "rank": 9, "status": "healthy", "role": "qwen3.8-max r9", "temp_c": 36, "power_w": 55, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #26" },
+        { "id": "spark45", "slot": 11, "rank": 10, "status": "healthy", "role": "qwen3.8-max r10", "temp_c": 35, "power_w": 55, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #27" },
+        { "id": "spark49", "slot": 12, "rank": 11, "status": "healthy", "role": "qwen3.8-max r11", "temp_c": 34, "power_w": 55, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #28" },
+        { "id": "spark48", "slot": 13, "rank": 12, "status": "healthy", "role": "qwen3.8-max r12", "temp_c": 34, "power_w": 54, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #29" },
+        { "id": "spark43", "slot": 14, "rank": 13, "status": "healthy", "role": "qwen3.8-max r13", "temp_c": 33, "power_w": 54, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #30" },
+        { "id": "spark44", "slot": 15, "rank": 14, "status": "healthy", "role": "qwen3.8-max r14", "temp_c": 33, "power_w": 54, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #31" },
+        { "id": "spark51", "slot": 16, "rank": 15, "status": "healthy", "role": "qwen3.8-max r15", "temp_c": 32, "power_w": 54, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Pos #32" }
+      ]
+    },
+    {
+      "id": "fleet0",
+      "name": "Fleet 0 (Dev / Qual)",
+      "pool": "sparks-dev",
+      "aisle_slot": "Lab",
+      "aisle_side": "dev",
+      "aisle_pair": 0,
+      "switch_leaf": "Lab 100G",
+      "mcp_endpoint": null,
+      "hw_class": "dgx-spark-dev",
+      "status": "healthy",
+      "gpus_active": 16,
+      "gpus_total": 16,
+      "roce_healthy": 16,
+      "roce_total": 16,
+      "temp_min_c": 35,
+      "temp_max_c": 44,
+      "power_kw": 1.15,
+      "ceph_osds_up": 0,
+      "ceph_osds_total": 0,
+      "workloads": [
+        { "model": "sparkpipe dev qualification", "topology": "TP16 / TP4 / TP1", "context": "Reserved", "replicas": 1, "status": "healthy" }
+      ],
+      "nodes": [
+        { "id": "spark0", "slot": 1, "rank": 0, "status": "healthy", "role": "dev qual r0", "temp_c": 38, "power_w": 72, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "Reserved for sparkpipe dev" },
+        { "id": "spark1", "slot": 2, "rank": 1, "status": "healthy", "role": "dev qual r1", "temp_c": 38, "power_w": 71, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark2", "slot": 3, "rank": 2, "status": "healthy", "role": "dev qual r2", "temp_c": 39, "power_w": 72, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark3", "slot": 4, "rank": 3, "status": "healthy", "role": "dev qual r3", "temp_c": 39, "power_w": 72, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark4", "slot": 5, "rank": 4, "status": "healthy", "role": "dev qual r4", "temp_c": 40, "power_w": 73, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark5", "slot": 6, "rank": 5, "status": "healthy", "role": "dev qual r5", "temp_c": 40, "power_w": 72, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark6", "slot": 7, "rank": 6, "status": "healthy", "role": "dev qual r6", "temp_c": 41, "power_w": 72, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark7", "slot": 8, "rank": 7, "status": "healthy", "role": "dev qual r7", "temp_c": 42, "power_w": 73, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark8", "slot": 9, "rank": 8, "status": "healthy", "role": "dev qual r8", "temp_c": 44, "power_w": 74, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "spark9", "slot": 10, "rank": 9, "status": "healthy", "role": "dev qual r9", "temp_c": 42, "power_w": 72, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "sparka", "slot": 11, "rank": 10, "status": "healthy", "role": "dev qual r10", "temp_c": 40, "power_w": 71, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "sparkb", "slot": 12, "rank": 11, "status": "healthy", "role": "dev qual r11", "temp_c": 39, "power_w": 71, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "sparkc", "slot": 13, "rank": 12, "status": "healthy", "role": "dev qual r12", "temp_c": 38, "power_w": 71, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "sparkd", "slot": 14, "rank": 13, "status": "healthy", "role": "dev qual r13", "temp_c": 37, "power_w": 70, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "sparke", "slot": 15, "rank": 14, "status": "healthy", "role": "dev qual r14", "temp_c": 36, "power_w": 70, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" },
+        { "id": "sparkf", "slot": 16, "rank": 15, "status": "healthy", "role": "dev qual r15", "temp_c": 35, "power_w": 70, "clock_mhz": 2200, "throttled": false, "link_100g": "up", "ceph_osd": null, "note": "" }
+      ]
+    },
+    {
+      "id": "helpers",
+      "name": "Workstations & Helpers",
+      "pool": "workstations",
+      "aisle_slot": "Infra",
+      "aisle_side": "pool",
+      "aisle_pair": 0,
+      "switch_leaf": "10G Mgmt",
+      "mcp_endpoint": null,
+      "hw_class": "workstation",
+      "status": "healthy",
+      "gpus_active": 4,
+      "gpus_total": 4,
+      "roce_healthy": 0,
+      "roce_total": 0,
+      "temp_min_c": 34,
+      "temp_max_c": 46,
+      "power_kw": 0.65,
+      "ceph_osds_up": 0,
+      "ceph_osds_total": 0,
+      "workloads": [
+        { "model": "Control Plane & Routers", "topology": "MCP + Archive", "context": "24/7", "replicas": 1, "status": "healthy" },
+        { "model": "Cold-RAID Helper", "topology": "10G + Nextu", "context": "Staging", "replicas": 1, "status": "healthy" }
+      ],
+      "nodes": [
+        { "id": "spark3f", "slot": 1, "rank": null, "status": "healthy", "role": "Cold-RAID helper (+1 Spark)", "temp_c": 34, "power_w": 42, "clock_mhz": 2200, "throttled": false, "link_100g": "10g", "ceph_osd": null, "note": "Pending Nextu cold-RAID drives" },
+        { "id": "ctrl-plane", "slot": 2, "rank": null, "status": "healthy", "role": "Routing & Model Archive", "temp_c": 46, "power_w": 240, "clock_mhz": 2520, "throttled": false, "link_100g": "10g", "ceph_osd": null, "note": "Serves fleet1..fleet4 + all MCP routers" },
+        { "id": "ws-dev-1", "slot": 3, "rank": null, "status": "healthy", "role": "Dev Workstation 1", "temp_c": 42, "power_w": 185, "clock_mhz": 2400, "throttled": false, "link_100g": "10g", "ceph_osd": null, "note": "Qualification & build lane" },
+        { "id": "ws-dev-2", "slot": 4, "rank": null, "status": "healthy", "role": "Dev Workstation 2", "temp_c": 40, "power_w": 180, "clock_mhz": 2400, "throttled": false, "link_100g": "10g", "ceph_osd": null, "note": "Qualification & build lane" }
+      ]
+    },
+    {
+      "id": "m5ue-pool",
+      "name": "M5 Ultra Pool (Planned)",
+      "pool": "m5ue",
+      "aisle_slot": "M5UE Rack",
+      "aisle_side": "pool",
+      "aisle_pair": 0,
+      "switch_leaf": "TB5 / 100G",
+      "mcp_endpoint": null,
+      "hw_class": "m5-ultra",
+      "status": "planned",
+      "gpus_active": 0,
+      "gpus_total": 26,
+      "roce_healthy": 0,
+      "roce_total": 0,
+      "temp_min_c": null,
+      "temp_max_c": null,
+      "power_kw": 0.0,
+      "ceph_osds_up": 0,
+      "ceph_osds_total": 0,
+      "workloads": [
+        { "model": "Metal Unified Memory Pool", "topology": "26× M5 Ultra", "context": "Planned", "replicas": 0, "status": "planned" }
+      ],
+      "nodes": []
+    }
+  ]
+}
