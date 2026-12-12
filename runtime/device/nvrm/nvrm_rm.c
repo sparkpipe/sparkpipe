@@ -83,6 +83,19 @@ static SparkStatus RmOpenNode(const char *path, int *fd, const char *owner)
 	SPARK_FAIL(status);
 }
 
+static int RmSameMajorBranch(const char *loaded, const char *built)
+{
+	const char *loaded_dot = strchr(loaded,'.');
+	const char *built_dot = strchr(built,'.');
+	size_t length;
+	if ( loaded_dot == NULL || built_dot == NULL )
+		return(0);
+	length = (size_t)(built_dot - built);
+	if ( length == 0u || (size_t)(loaded_dot - loaded) != length )
+		return(0);
+	return(memcmp(loaded,built,length) == 0);
+}
+
 static SparkStatus RmCheckVersion(SparkNvrmRm *rm, const char *owner)
 {
 	nv_ioctl_rm_api_version_t check;
@@ -97,11 +110,18 @@ static SparkStatus RmCheckVersion(SparkNvrmRm *rm, const char *owner)
 	}
 	memset(&check,0,sizeof(check));
 	check.cmd = NV_RM_API_VERSION_CMD_QUERY;
-	if ( RmCall(rm->control,RmNumber(NV_ESC_CHECK_VERSION_STR,(uint32_t)sizeof(check)),&check) == 0 )
-		snprintf(rm->loaded_version,sizeof(rm->loaded_version),"%.*s",(int)sizeof(check.versionString),check.versionString);
-	else
+	if ( RmCall(rm->control,RmNumber(NV_ESC_CHECK_VERSION_STR,(uint32_t)sizeof(check)),&check) == 0 && check.versionString[0] != '\0' ) {
+		snprintf(rm->loaded_version,sizeof(rm->loaded_version),"%.*s",(int)(sizeof(rm->loaded_version) - 1u),check.versionString);
+		if ( RmSameMajorBranch(rm->loaded_version,SPARK_NVRM_MODULE_VERSION) ) {
+			memset(&check,0,sizeof(check));
+			check.cmd = NV_RM_API_VERSION_CMD_STRICT;
+			snprintf(check.versionString,sizeof(check.versionString),"%.*s",(int)(sizeof(check.versionString) - 1u),rm->loaded_version);
+			if ( RmCall(rm->control,RmNumber(NV_ESC_CHECK_VERSION_STR,(uint32_t)sizeof(check)),&check) == 0 )
+				return(SPARK_STATUS_OK);
+		}
+	} else
 		snprintf(rm->loaded_version,sizeof(rm->loaded_version),"%s","an unknown version");
-	snprintf(text,sizeof(text),"the open kernel module is %s; this backend is built for %s only",rm->loaded_version,SPARK_NVRM_MODULE_VERSION);
+	snprintf(text,sizeof(text),"the open kernel module is %s; this backend is built for %s (same major branch required)",rm->loaded_version,SPARK_NVRM_MODULE_VERSION);
 	status = SparkDeviceRecordError(SPARK_STATUS_TARGET_MISMATCH,"initialize",owner,0,text);
 	SPARK_FAIL(status);
 }
