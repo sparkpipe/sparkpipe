@@ -100,10 +100,8 @@ static SparkStatus RmCheckVersion(SparkNvrmRm *rm, const char *owner)
 	if ( RmCall(rm->control,RmNumber(NV_ESC_CHECK_VERSION_STR,(uint32_t)sizeof(check)),&check) == 0 && check.versionString[0] != '\0' ) {
 		snprintf(rm->loaded_version,sizeof(rm->loaded_version),"%.*s",(int)(sizeof(rm->loaded_version) - 1u),check.versionString);
 		if ( major > 1u && strncmp(rm->loaded_version,SPARK_NVRM_MODULE_VERSION,major) == 0 ) {
-			check.cmd = NV_RM_API_VERSION_CMD_STRICT;
-			check.reply = 0u;
-			if ( RmCall(rm->control,RmNumber(NV_ESC_CHECK_VERSION_STR,(uint32_t)sizeof(check)),&check) == 0 )
-				return(SPARK_STATUS_OK);
+			check.cmd = NV_RM_API_VERSION_CMD_STRICT; check.reply = 0u;
+			if ( RmCall(rm->control,RmNumber(NV_ESC_CHECK_VERSION_STR,(uint32_t)sizeof(check)),&check) == 0 ) return(SPARK_STATUS_OK);
 		}
 	} else
 		snprintf(rm->loaded_version,sizeof(rm->loaded_version),"%s","an unknown version");
