@@ -447,7 +447,7 @@ static inline int32_t Glm5NextAttentionHead(const Glm5NextLayerBuffers *b, uint3
 	int32_t st;
 	if ( !w->attn_norm || !w->q_a || !w->q_a_norm || !w->q_b || !w->kv_a || !w->kv_a_norm || !b->kv_b_key || !b->kv_b_value || !w->attn_output ) SPARK_FAIL(LM_LAUNCH_ERR_SHAPE);
 	if ( !b->prenormed && NormSkl2_bf16_rmsnorm_pdl_bf16x8(rows, 1u, 1u, 0u, 1u, stream, b->hc_collapsed_bf16, w->attn_norm, b->normed_bf16, G5N_HIDDEN, G5N_HIDDEN, (float)G5N_EPS) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH);
-	const uint32_t proj = !b->prefill_wave && (rows <= 8u || b->row_invariant) ? 1u : 0u;
+	const uint32_t proj = !b->prefill_wave && (rows <= 16u || b->row_invariant) ? 1u : 0u;
 	const uint32_t fused = !proj && (b->prefill_wave || !b->row_invariant) && LmIsAligned16(b->normed_bf16) && LmIsAligned16(w->q_a) && LmIsAligned16(w->kv_a) && LmIsAligned16(w->index_k) && LmIsAligned16(w->index_compress_gate) && LmIsAligned16(w->index_head) ? 1u : 0u;
 	if ( proj )
 	{

@@ -513,7 +513,7 @@ static inline int32_t GlmAttentionOutputC(const GlmBuffers *b, uint32_t rows, ui
 	{
 		if ( !b->single_sequence_rows && rows == 1u )
 		{ if ( Glm52Skl2_glm52_kv_b_value_b1_gate_32(c->value / 16u, b->attn_heads, 1u, 0u, 1u, stream, b->attention_latent_bf16, kv_v, b->q_bf16, b->attention_value_bf16, c->latent, c->value, qh, go, hg) != SPARK_GPU_SUCCESS ) SPARK_FAIL(LM_LAUNCH_ERR_LAUNCH); gated = 1u; }
-		else if ( !b->single_sequence_rows && rows > 1u && (rows <= 8u || b->row_exact) )
+		else if ( !b->single_sequence_rows && rows > 1u && (rows <= 16u || b->row_exact) )
 		{
 			static const uint32_t kIds[3] = { GLM52SKL2_glm52_kv_b_value_chain_r2, GLM52SKL2_glm52_kv_b_value_chain_r4, GLM52SKL2_glm52_kv_b_value_chain_r8 };
 			static const uint32_t kTh[3] = { 64u, 128u, 128u };
