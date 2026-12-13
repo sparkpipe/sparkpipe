@@ -2880,13 +2880,14 @@ static uint32_t SparkModelBatchPrefetchBatchDrafts(SparkModelBatchEngine *engine
 	if ( open_asks == 0u && engine->draft_ask_count == 0u && engine->batch_draft_wait_ns > 0.0f ) {
 		const float wave_wait_ns = SparkModelBatchEstimateBatchDraftWaitNs(engine,eligible);
 		const uint32_t dmax = lane_count >= 8u && engine->draft_depth > 2u ? 2u : engine->draft_depth;
-		float step_ns = SparkModelBatchBaselineStepCost(engine,lane_count,context);
+		float step_ns = SparkModelBatchBaselineStepCost(engine,lane_count,context), reach = 1.0f, gain = 0.0f;
 		uint32_t d,profitable = 0u;
 		if ( step_ns == 0.0f ) step_ns = SparkSpeculationFrameCost(&engine->frame_model,lane_count,context);
 		for (d=1u; step_ns > 0.0f && d<=dmax && profitable == 0u; d++) {
 			const uint32_t rows = lane_count + eligible * d < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS ? lane_count + eligible * d : SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS;
 			const float frame_ns = SparkSpeculationFrameBatchCost(&engine->frame_model,lane_count,rows,context), eff_ns = (frame_ns > step_ns ? frame_ns : step_ns) + wave_wait_ns;
-			const float rate = lane_count >= 8u ? SparkSpeculationFrameScore((float)rows / eff_ns,eff_ns,step_ns,lane_count) : (float)rows / eff_ns;
+			reach = SparkSpeculationFrameReach(reach,1.0f,engine->model_depth_observed[d - 1u],engine->model_depth_predicted[d - 1u],SPARK_MODEL_BATCH_MODEL_DRAFT_PRIOR); gain += reach;
+			const float exp_tok = (float)lane_count + (float)eligible * gain, rate = lane_count >= 8u ? SparkSpeculationFrameScore(exp_tok / eff_ns,eff_ns,step_ns,lane_count) : exp_tok / eff_ns;
 			if ( frame_ns > 0.0f && rate * step_ns >= SPARK_SPECULATION_FRAME_MARGIN * (float)lane_count ) profitable = 1u;
 		}
 		if ( step_ns > 0.0f && profitable == 0u ) return(1u);

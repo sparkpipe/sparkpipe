@@ -367,7 +367,7 @@ float SparkSpeculationFrameBatchCost(const SparkSpeculationFrameModel *model, ui
 		 (cost = SparkSpeculationFrameRowEstimate(model->batch_frame[slot],(float)rows,model->batch_observed[slot],0u)) != 0.0f) )
 		return(cost);
 	step = SparkSpeculationFrameBatchStepCost(model,lanes,context);
-	base = SparkSpeculationFrameHasRows(model,lanes) != 0u ? SparkSpeculationFrameCost(model,lanes,context) : 0.0f;
+	base = SparkSpeculationFrameHasRows(model,rows) != 0u ? SparkSpeculationFrameCost(model,lanes,context) : 0.0f;
 	if ( base != 0.0f && (step == 0.0f || base <= step) && (cost = SparkSpeculationFrameCost(model,rows,context)) != 0.0f )
 		return(cost + SparkSpeculationFrameBatchSpread(model,lanes,context));
 	if ( step != 0.0f && rows >= lanes ) return(step * (1.0f + (float)(rows - lanes) / (float)(2u * lanes)));
