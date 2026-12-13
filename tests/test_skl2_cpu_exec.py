@@ -678,6 +678,7 @@ def main():
     checked += _test_wave22_16warp_fp8_gemm_and_moe_m64_kernels()
     checked += _test_wave23_cmetric_9423_kernels()
     checked += _test_wave24_stages2_depbar1_gemm_kernels()
+    checked += _test_wave25_skinny_fp4_and_g5n_shared_down_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -3526,6 +3527,99 @@ def _test_wave24_stages2_depbar1_gemm_kernels():
     assert_close("w24_std_gemm_mma_mxfp8_128_kt3", list(ofm_b), exp_m, atol=1e-2, rtol=1e-3)
 
     print("  PASS wave24 std_gemm_mma_{bf16,fp8,mxfp8}_128 STAGES==2 async depbar_le(1) CPU-exec")
+    return 3
+
+
+def _test_wave25_skinny_fp4_and_g5n_shared_down_kernels():
+    _, w25fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/linear.skl2", ["std_linear_skinny_dense_mxfp4_r16", "std_linear_skinny_dense_nvfp4_r16"]),
+        ("skl2/kernels/moe_mma.skl2", ["g5n_shared_down_finalize_add_mma_m32"]),
+    ])
+
+    rows, in_dim, out_dim = 13, 64, 6
+    w_bytes = []
+    sc_mx_bytes = []
+    sc_nv_bytes = []
+    for c in range(out_dim):
+        # Chunk 0 (32 weights = 16B): lo16 = 0x22 (1.0), hi16 = 0x44 (2.0); Chunk 1: lo16 = 0x33 (1.5), hi16 = 0x11 (0.5)
+        w_bytes.extend([0x22] * 8 + [0x44] * 8 + [0x33] * 8 + [0x11] * 8)
+        sc_mx_bytes.extend([126 + (c & 1), 128])
+        sc_nv_bytes.extend([0x38 if (c & 1) else 0x30, 0x40, 0x38, 0x40])
+    wb_b, wb_p = make_u8_buf(w_bytes)
+    sc_mx_b, sc_mx_p = make_u8_buf(sc_mx_bytes)
+    sc_nv_b, sc_nv_p = make_u8_buf(sc_nv_bytes)
+    gsc_b, gsc_p = make_f32_buf([0.5])
+
+    act_vals = []
+    for r in range(rows):
+        rv = 0.25 + 0.0625 * (r & 7)
+        act_vals.extend([rv] * 16 + [1.5 * rv] * 16 + [0.5 * rv] * 16 + [2.0 * rv] * 16)
+    act_b, act_p = make_bf16_buf(act_vals)
+    ob_b, ob_p = make_bf16_buf([0.0] * (rows * out_dim))
+
+    of_mx_b, of_mx_p = make_f32_buf([-55.0] * (rows * out_dim))
+    w25fns["std_linear_skinny_dense_mxfp4_r16"](
+        1, 1, 1, 0, wb_p, act_p, ob_p, of_mx_p, sc_mx_p, gsc_p,
+        0, 0, 0, 0, rows, in_dim, out_dim, out_dim, 0, 2,
+    )
+    exp_mx = []
+    for r in range(rows):
+        rv = 0.25 + 0.0625 * (r & 7)
+        for c in range(out_dim):
+            s0 = 1.0 if (c & 1) else 0.5
+            s1 = 2.0
+            d0_lo, d0_hi = 16.0 * 1.0 * rv, 16.0 * 2.0 * (1.5 * rv)
+            d1_lo, d1_hi = 16.0 * 1.5 * (0.5 * rv), 16.0 * 0.5 * (2.0 * rv)
+            exp_mx.append(s0 * (d0_lo + d0_hi) + s1 * (d1_lo + d1_hi))
+    assert_close("w25_std_linear_skinny_dense_mxfp4_r16", list(of_mx_b), exp_mx, atol=1e-4, rtol=1e-4)
+
+    of_nv_b, of_nv_p = make_f32_buf([-44.0] * (rows * out_dim))
+    w25fns["std_linear_skinny_dense_nvfp4_r16"](
+        1, 1, 1, 0, wb_p, act_p, ob_p, of_nv_p, sc_nv_p, gsc_p,
+        0, 0, 0, 0, rows, in_dim, out_dim, out_dim, 0, 4,
+    )
+    exp_nv = []
+    for r in range(rows):
+        rv = 0.25 + 0.0625 * (r & 7)
+        for c in range(out_dim):
+            ns00 = 0.5 * (1.0 if (c & 1) else 0.5)
+            ns01, ns10, ns11 = 0.5 * 2.0, 0.5 * 1.0, 0.5 * 2.0
+            exp_nv.append(
+                ns00 * (16.0 * 1.0 * rv) + ns01 * (16.0 * 2.0 * 1.5 * rv)
+                + ns10 * (16.0 * 1.5 * 0.5 * rv) + ns11 * (16.0 * 0.5 * 2.0 * rv)
+            )
+    assert_close("w25_std_linear_skinny_dense_nvfp4_r16", list(of_nv_b), exp_nv, atol=1e-4, rtol=1e-4)
+
+    # 3. g5n_shared_down_finalize_add_mma_m32 (2-stage async depbar_le(1) BF16 shared down + 8-route weighted add).
+    rm, hm = 20, 128
+    sw2_vals = []
+    for col in range(hm):
+        cw = 0.125 + 0.0625 * (col & 3)
+        sw2_vals.extend([cw] * 64 + [0.5 * cw] * 64)
+    sw2_b, sw2_p = make_bf16_buf(sw2_vals)
+    sin_vals = []
+    for r in range(rm):
+        rw = 0.25 + 0.125 * (r & 3)
+        sin_vals.extend([rw] * 64 + [1.5 * rw] * 64)
+    sin_b, sin_p = make_bf16_buf(sin_vals)
+    eout_b, eout_p = make_bf16_buf([0.25 + 0.25 * (e & 3) for e in range(8) for _ in range(hm)])
+    prow_b, prow_p = make_u32_buf([(r + rt) & 7 for r in range(rm) for rt in range(8)])
+    rwt_b, rwt_p = make_f32_buf([0.125] * (rm * 8))
+    mout_b, mout_p = make_bf16_buf([0.0] * (rm * hm))
+    w25fns["g5n_shared_down_finalize_add_mma_m32"](
+        1, 1, 1, 40960, sw2_p, sin_p, eout_p, prow_p, rwt_p, mout_p, rm, 0, hm,
+    )
+    exp_g5n = []
+    for r in range(rm):
+        rw = 0.25 + 0.125 * (r & 3)
+        routed_sum = sum(0.125 * (0.25 + 0.25 * (((r + rt) & 7) & 3)) for rt in range(8))
+        for col in range(hm):
+            cw = 0.125 + 0.0625 * (col & 3)
+            sh_val = 64.0 * rw * cw + 64.0 * (1.5 * rw) * (0.5 * cw)
+            exp_g5n.append(routed_sum + sh_val)
+    assert_close("w25_g5n_shared_down_finalize_add_mma_m32", read_bf16_buf(mout_b), exp_g5n, atol=2e-2, rtol=1e-2)
+
+    print("  PASS wave25 std_linear_skinny_dense_{mxfp4,nvfp4}_r16 + g5n_shared_down_finalize_add_mma_m32 CPU-exec")
     return 3
 
 
