@@ -2747,19 +2747,19 @@ static uint32_t SparkModelBatchPlanDraft(SparkModelBatchEngine *engine,
 	ranked_valid = engine->tree_capable != 0u && plan.lanes == 1u && request->sampling.logprobs == 0u ? 1u : 0u;
 	found = SparkModelBatchLookupFind(request,tokens,&match,ranked,&ranked_count,ranked_valid);
 	if ( found == 0u && engine->draft_bridge == 0 && plan.lanes == 1u && position >= 3u &&
-		SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u) >= 10.0e6f ) { const uint32_t floor_pos = position > 4096u ? position - 4096u : 1u;
-		const float tok_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u);
-		const uint32_t t_last = tokens[position], t_prev = tokens[position - 1u], cap2 = tok_ns >= 50.0e6f ? 4u : 3u;
+		SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u) >= 50.0e6f ) { const uint32_t floor_pos = position > 4096u ? position - 4096u : 1u;
+		const uint32_t t_last = tokens[position];
+		const uint32_t t_prev = tokens[position - 1u];
 		uint32_t scan;
 		for (scan = position - 1u; scan >= floor_pos; scan--) {
 			if ( tokens[scan] == t_last && tokens[scan - 1u] == t_prev ) {
 				match.source_end = scan; match.match_length = 2u; found = 1u;
-				if ( limit > cap2 ) limit = cap2;
+				if ( limit > 4u ) limit = 4u;
 				break;
 			}
 			if ( scan == floor_pos ) break;
 		}
-		if ( found == 0u && tok_ns >= 20.0e6f ) {
+		if ( found == 0u && SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u) >= 100.0e6f ) {
 			const uint32_t single_floor = position > 512u ? position - 512u : 0u;
 			for (scan = position - 1u; ; scan--) {
 				if ( tokens[scan] == t_last ) {
@@ -3098,7 +3098,7 @@ static uint32_t SparkModelBatchPlanBatchDrafts(SparkModelBatchEngine *engine, ui
 		avail_drafts += st.lane_cap[lane];
 	}
 	if ( st.fetched_model != 0u && st.wave_wait_ns > 0.0f ) SparkModelBatchObserveBatchDraftWait(engine,st.wave_wait_ns,st.fetched_model);
-	if ( lane_count >= 8u && (engine->draft_bridge != 0 ? step_ns >= 10.0e6f : step_ns >= 42.0e6f) && rows_left > lane_count ) rows_left = lane_count;
+	if ( lane_count >= 8u && (engine->draft_bridge != 0 ? step_ns >= 10.0e6f : step_ns >= 37.0e6f) && rows_left > lane_count ) rows_left = lane_count;
 	if ( avail_drafts > rows_left ) avail_drafts = rows_left;
 	if ( SparkSpeculationFrameBatchObserved(&engine->frame_model,lane_count,context) == 0u && avail_drafts > 3u * lane_count ) avail_drafts = 3u * lane_count;
 	expected = (float)lane_count;
