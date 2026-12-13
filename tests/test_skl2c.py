@@ -10201,7 +10201,103 @@ def test_wave27_mwar_read_fwd_tri16_shfl_and_24_32warp_latent_partial():
                 assert kmap[kn]["smem"] == exp_sm, f"{kn} smem={kmap[kn]['smem']} != {exp_sm}"
 
 
+def test_wave28_lop3i_imad1_reuse_16warp_moe_w2_m64_and_async_depbar():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest
+    src = '''
+    kernel[32, 32] w28_lop3i_imad1_reuse_sim(global u32* out, global u32* src, u32 k) {
+        reg u32 ln = lane_id();
+        reg u32 a = ldg32_persist(ptr_add(src, ln, 4));
+        reg u32 b = ldg32_persist(ptr_add(src, ln + 32u, 4));
+        reg u32 c = (b ^ 0x5A5A5A5Au) + k;
+        reg u32 d = (a & 0x0F0F0F0Fu) | (b & 0xF0F0F0F0u);
+        reg u32 e = (k * 1u) + b;
+        stg32(ptr_add(out, ln, 4), (c ^ d) + e);
+    }
+    '''
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        sk, cb, mf = p / "w28.skl2", p / "w28.cubin", p / "w28.manifest"
+        sk.write_text(src, encoding="utf-8")
+        res = run_skl2c(["--arch", "sm121", str(sk), "-o", str(cb), "--manifest", str(mf)])
+        assert res.returncode == 0, res.stderr
+        secs = dict(parse_cubin_text_sections(cb.read_bytes()))
+        ins_sim = secs["w28_lop3i_imad1_reuse_sim"]
+        lop3i_reuse = [hi for lo, hi in ins_sim if (lo & 0xFFFF) == 0x7812 and (((hi >> 58) & 1) or ((hi >> 60) & 1))]
+        assert len(lop3i_reuse) >= 1, "expected LOP3_I non-RZ 3-input op to commute and set .reuse"
+
+        cbank = bytearray(0x400)
+        out_addr, src_addr, k_val = 0x100, 0x400, 0x13572468
+        struct.pack_into("<QQI", cbank, 0x380, out_addr, src_addr, k_val)
+        gmem_init = bytearray(0x1000)
+        for idx in range(64):
+            struct.pack_into("<I", gmem_init, src_addr + 4 * idx, (idx * 0x10203041 + 0x77) & 0xFFFFFFFF)
+        for lane in (0, 7, 16, 31):
+            gmem = bytearray(gmem_init)
+            sim_sm121_lane(ins_sim, lane, bytes(cbank), gmem)
+            got = struct.unpack_from("<I", gmem, out_addr + 4 * lane)[0]
+            a_v = (lane * 0x10203041 + 0x77) & 0xFFFFFFFF
+            b_v = ((lane + 32) * 0x10203041 + 0x77) & 0xFFFFFFFF
+            c_v = ((b_v ^ 0x5A5A5A5A) + k_val) & 0xFFFFFFFF
+            d_v = (a_v & 0x0F0F0F0F) | (b_v & 0xF0F0F0F0)
+            e_v = (k_val + b_v) & 0xFFFFFFFF
+            exp = ((c_v ^ d_v) + e_v) & 0xFFFFFFFF
+            assert got == exp, f"lane {lane}: got {hex(got)}, expected {hex(exp)}"
+
+        for rel, req_depbar1, reg_caps in (
+            (
+                "skl2/kernels/moe_mma.skl2",
+                (
+                    "g5n_moe_mma_w2_k128_fp8_m16",
+                    "g5n_moe_mma_w2_k128_fp8_m32",
+                    "g5n_moe_mma_w2_k128_bf16_m16",
+                    "g5n_moe_mma_w2_k128_bf16_m32",
+                    "g5n_moe_mma_w2_k128_bf16_m64",
+                    "g5n_moe_mma_w2_k128_bf16_m128",
+                    "glm52_moe_mma_w2_k128_fp8_m16",
+                    "glm52_moe_mma_w2_k128_fp8_m32",
+                    "glm52_moe_mma_w2_k128_bf16_m16",
+                    "glm52_moe_mma_w2_k128_bf16_m32",
+                    "glm52_moe_mma_w2_k128_bf16_m64",
+                    "glm52_moe_mma_w2_k128_nvfp4_m16",
+                    "glm52_moe_mma_w2_k128_nvfp4_m32",
+                    "glm52_moe_mma_w2_k128_nvfp4_m64",
+                    "ling_moe_mma_w2_k80_m16",
+                    "ling_moe_mma_w2_k80_m32",
+                    "ling_moe_mma_w2_k80_m64",
+                ),
+                {
+                    "g5n_moe_mma_w2_k128_fp8_m64": 80,
+                    "g5n_moe_mma_w2_k128_bf16_m64": 80,
+                    "glm52_moe_mma_w2_k128_fp8_m64": 80,
+                    "glm52_moe_mma_w2_k128_bf16_m64": 80,
+                    "glm52_moe_mma_w2_k128_nvfp4_m64": 128,
+                },
+            ),
+            ("skl2/kernels/mxfp_gemm.skl2", ("d41_cell_mx_w13_c2s2", "d41_cell_mx_w2recv_c2s2"), {}),
+            ("skl2/kernels/recurrent.skl2", ("g5n_kda_wy_state_256",), {}),
+            (
+                "skl2/kernels/attention.skl2",
+                ("d41_attend_split_decode_m0_128", "d41_attend_split_decode_m1_128"),
+                {
+                    "sh_gqa_shard_tiled_256_256_p": 128,
+                    "sh_gqa_shard_tiled_256_256_d": 128,
+                },
+            ),
+        ):
+            c_out, m_out = p / "w28k.cubin", p / "w28k.manifest"
+            r_out = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(c_out), "--manifest", str(m_out)])
+            assert r_out.returncode == 0, r_out.stderr
+            secs_k = dict(parse_cubin_text_sections(c_out.read_bytes()))
+            kmap = parse_manifest(m_out.read_text(encoding="utf-8"))
+            for kn in req_depbar1:
+                dnz = sum(1 for lo, _ in secs_k[kn] if (lo & 0xFFFF) == 0x791A and ((lo >> 38) & 0x3F) > 0)
+                assert dnz >= 1, f"expected async depbar_le(>=1) in {kn}, got dnz={dnz}"
+            for kn, lim in reg_caps.items():
+                assert kmap[kn]["registers"] <= lim, f"{kn} registers={kmap[kn]['registers']} > {lim}"
+
+
 def main():
+    test_wave28_lop3i_imad1_reuse_16warp_moe_w2_m64_and_async_depbar()
     test_wave27_mwar_read_fwd_tri16_shfl_and_24_32warp_latent_partial()
     test_wave26_wide_movr_fwd_intraloop_movu_and_async_depbar()
     test_wave25_load_unalias_dom_movu_nvfp4_moe_and_skinny_occ()
