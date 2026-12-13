@@ -1716,9 +1716,14 @@ CEILING = 381715
 # 3-scale multi-window slack hoisting, 16-warp sh_gqa_shard_tiled_{128_128_d,
 # 192_128_d,256_256_p}, 20-warp 96-reg std_cell_mma_128 & qwen_gdn_scalar_chunk_16,
 # d41_attend RoPE precompute, and loop-compacted cold scale/tail loaders (-5 skl2).
-CEILING = 234880
+# Wave 31 cmetric 95.04 -> 95.22: local-decl/unroll/ldgsts predicated store &
+# local-decl predicated load if-conversion (0 loop BSSY), cross-BB dominator
+# MOV_R/MOV_U dedup + 1-wide copy forwarding, 3-op reuse commutation lookahead,
+# unified ping-pong std_gemm_q_consume_m (-11 lines), and 24-warp 80-reg
+# head_certified_fp8_score_mma_64x64 (-7 skl2).
+CEILING = 234857
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33103
+SKL2_CEILING = 33084
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 
