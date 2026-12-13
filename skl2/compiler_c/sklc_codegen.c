@@ -5107,25 +5107,25 @@ static void opt_dedup_phys(KernelCompiler *kc) {
                 for (size_t s = 0u; s < wsn; ++s) if (!wsl[s].is_wr && (wsl[s].width == 2u || wsl[s].width == 4u)) {
                     uint32_t r0 = *wsl[s].reg, w = wsl[s].width, rs0 = (r0 + w <= 255u && (r0 & (w - 1u)) == 0u && pdef[r0] && pdef[r0]->kind == OP_MOV_R) ? pdef[r0]->b : 255u;
                     int ok = rs0 != r0 && rs0 + w <= 255u && (rs0 & (w - 1u)) == 0u;
-                    for (uint32_t c = 0u; ok && c < w; ++c) if (!pdef[r0 + c] || pdef[r0 + c]->kind != OP_MOV_R || pdef[r0 + c]->b != rs0 + c || mwar[r0 + c] || mwar[rs0 + c] || rset_has(&vpend, r0 + c) || rset_has(&vpend, rs0 + c) || rset_has(&op->writes, r0 + c) || rset_has(&op->writes, rs0 + c)) ok = 0;
+                    for (uint32_t c = 0u; ok && c < w; ++c) if (!pdef[r0 + c] || pdef[r0 + c]->kind != OP_MOV_R || pdef[r0 + c]->b != rs0 + c || rset_has(&vpend, r0 + c) || rset_has(&vpend, rs0 + c) || rset_has(&op->writes, r0 + c) || rset_has(&op->writes, rs0 + c)) ok = 0;
                     if (ok && (op->pipe == PIPE_MMA || op->var_lat || op->is_store || !rset_empty(&op->mem_addr_reads))) {
                         size_t win = op->pipe == PIPE_MMA ? 20u : 8u;
                         for (size_t k = i + 1u; ok && k < cl.bb_e[b] && k <= i + win; ++k) for (uint32_t c = 0u; c < w; ++c) if (rset_has(&kc->ops[k]->writes, rs0 + c)) ok = 0;
                         if (ok && op->pipe == PIPE_MMA && i + win >= cl.bb_e[b]) for (int q = 0; q < 2; ++q) if (cl.succ[b][q] >= 0) { size_t sb = (size_t)cl.succ[b][q]; for (size_t k = cl.bb_s[sb]; ok && k < cl.bb_e[sb] && k < cl.bb_s[sb] + win; ++k) for (uint32_t c = 0u; c < w; ++c) if (rset_has(&kc->ops[k]->writes, rs0 + c)) ok = 0; } }
                     if (ok) { *wsl[s].reg = rs0; wchg = pany = any = 1; } }
                 if (wchg) opt_refresh_slots_rw(op, wsl, wsn); }
-            if (op->pipe == PIPE_MMA) for (uint32_t wi = 0u; wi < 4u; ++wi) for (uint64_t m = op->reads.w[wi] | op->writes.w[wi]; m != 0u; m &= m - 1u) { uint32_t r = (wi << 6u) + (uint32_t)__builtin_ctzll(m); if (r < 255u) mwar[r] = 18u; }
+            if (op->pipe == PIPE_MMA) { uint8_t mw = op->kind == OP_HMMA ? 8u : 16u; for (uint32_t wi = 0u; wi < 4u; ++wi) for (uint64_t m = op->reads.w[wi] | op->writes.w[wi]; m != 0u; m &= m - 1u) { uint32_t r = (wi << 6u) + (uint32_t)__builtin_ctzll(m); if (r < 255u && mwar[r] < mw) mwar[r] = mw; } }
             if (op->pred == ISA_PT && op->forced_wait == 0u && !op->is_store && !op->is_bar && !op->is_branch && !op->is_exit && op->pwrites == 0u && op->uwrites == 0u && is_single_gpr_wr(op) && mwar[op->a] == 0u && !rset_has(&vpend, op->a)) {
                 CodeOp *pd = pdef[op->a];
-                int eq = (op->kind == OP_MOV_I && pd && pd->kind == OP_MOV_I && pd->imm == op->imm) || (op->kind == OP_MOV_R && op->b < 255u && mwar[op->b] == 0u && !rset_has(&vpend, op->b) && ((pd && pd->kind == OP_MOV_R && pd->b == op->b) || (pdef[op->b] && pdef[op->b]->kind == OP_MOV_R && pdef[op->b]->b == op->a))) || (!op->var_lat && pd && !pd->var_lat && !rset_has(&op->reads, op->a) && opt_pure_cse_eq(op, pd));
+                int eq = (op->kind == OP_MOV_I && pd && pd->kind == OP_MOV_I && pd->imm == op->imm) || (op->kind == OP_MOV_R && op->b < 255u && !rset_has(&vpend, op->b) && ((pd && pd->kind == OP_MOV_R && pd->b == op->b) || (pdef[op->b] && pdef[op->b]->kind == OP_MOV_R && pdef[op->b]->b == op->a))) || (!op->var_lat && pd && !pd->var_lat && !rset_has(&op->reads, op->a) && opt_pure_cse_eq(op, pd));
                 if (eq) { opt_set_mov(op, op->a); pany = any = 1; continue; }
-                if (op->kind == OP_MOV_R && op->b < 255u && mwar[op->b] == 0u && !rset_has(&vpend, op->b)) {
+                if (op->kind == OP_MOV_R && op->b < 255u && !rset_has(&vpend, op->b)) {
                     uint32_t rd = op->a, rt = op->b;
                     if (try_fwd_phys_mov(kc, i, cl.bb_e[b], &cl.lout[b])) { pany = any = 1; continue; }
-                    if (try_bwd_phys_mov(kc, cl.bb_s[b], i, cl.bb_e[b], &cl.lout[b])) { pdef[rd] = pdef[rt] = NULL; rset_del(&vpend, rd); rset_del(&vpend, rt); for (uint32_t k = 0u; k < 255u; ++k) if (pdef[k] && (rset_has(&pdef[k]->reads, rd) || rset_has(&pdef[k]->reads, rt))) pdef[k] = NULL; pany = any = 1; continue; } }
+                    if (mwar[rt] == 0u && try_bwd_phys_mov(kc, cl.bb_s[b], i, cl.bb_e[b], &cl.lout[b])) { pdef[rd] = pdef[rt] = NULL; rset_del(&vpend, rd); rset_del(&vpend, rt); for (uint32_t k = 0u; k < 255u; ++k) if (pdef[k] && (rset_has(&pdef[k]->reads, rd) || rset_has(&pdef[k]->reads, rt))) pdef[k] = NULL; pany = any = 1; continue; } }
                 if (!op->var_lat && !rset_has(&op->reads, op->a) && ((op->kind == OP_MOV_I && op->imm != 0u) || op->kind != OP_MOV_I)) {
                     int m = 0;
-                    for (uint32_t k = 0u; k < 255u; ++k) if (k != op->a && mwar[k] == 0u && pdef[k] && !pdef[k]->var_lat && !rset_has(&vpend, k) && ((op->kind == OP_MOV_I && pdef[k]->kind == OP_MOV_I && pdef[k]->imm == op->imm) || opt_pure_cse_eq(op, pdef[k]))) { CodeOp bak = *op; opt_set_mov(op, k); if (try_fwd_phys_mov(kc, i, cl.bb_e[b], &cl.lout[b])) { pany = any = 1; m = 1; break; } *op = bak; }
+                    for (uint32_t k = 0u; k < 255u; ++k) if (k != op->a && pdef[k] && !pdef[k]->var_lat && !rset_has(&vpend, k) && ((op->kind == OP_MOV_I && pdef[k]->kind == OP_MOV_I && pdef[k]->imm == op->imm) || opt_pure_cse_eq(op, pdef[k]))) { CodeOp bak = *op; opt_set_mov(op, k); if (try_fwd_phys_mov(kc, i, cl.bb_e[b], &cl.lout[b])) { pany = any = 1; m = 1; break; } *op = bak; }
                     if (m) continue; } }
             if (op->pred == ISA_PT) { rset_sub(&vpend, &op->reads); rset_sub(&vpend, &op->writes); }
             if (op->var_lat) rset_or(&vpend, &op->writes);
@@ -5133,7 +5133,7 @@ static void opt_dedup_phys(KernelCompiler *kc) {
             if (op->pwrites || op->uwrites) for (uint32_t k = 0u; k < 255u; ++k) if (pdef[k] && ((pdef[k]->preads & op->pwrites) || (pdef[k]->ureads & op->uwrites))) pdef[k] = NULL;
             for (uint32_t wi = 0u; wi < 4u; ++wi) for (uint64_t wm = op->writes.w[wi]; wm != 0u; wm &= wm - 1u) { uint32_t w = (wi << 6u) + (uint32_t)__builtin_ctzll(wm); if (w < 255u) { pdef[w] = NULL; for (uint32_t k = 0u; k < 255u; ++k) if (pdef[k] && rset_has(&pdef[k]->reads, w)) pdef[k] = NULL; } }
             if (op->pred == ISA_PT && !op->var_lat && !op->is_store && !op->is_bar && !op->is_branch && !op->is_exit && op->kind != OP_CS2R_GT && op->kind != OP_VOTE_ANY && op->pwrites == 0u && op->uwrites == 0u && is_single_gpr_wr(op) && !rset_has(&op->reads, op->a)) pdef[op->a] = op; }
-        if (pd_out != NULL) for (uint32_t r = 0u; r < 255u; ++r) { CodeOp *pd = pdef[r]; if (pd != NULL && mwar[r] == 0u && !rset_has(&vpend, r) && pd->preads == 0u && (pd->ureads & body_uwr) == 0ull && (pd->kind == OP_MOV_U || (pd->kind == OP_MOV_I && pd->imm != 0u) || opt_pure_cse_eq(pd, pd))) pd_out[b][r] = pd; } }
+        if (pd_out != NULL) for (uint32_t r = 0u; r < 255u; ++r) { CodeOp *pd = pdef[r]; if (pd != NULL && !rset_has(&vpend, r) && pd->preads == 0u && (pd->ureads & body_uwr) == 0ull && (pd->kind == OP_MOV_U || (pd->kind == OP_MOV_I && pd->imm != 0u) || opt_pure_cse_eq(pd, pd))) pd_out[b][r] = pd; } }
     skl2_xfree(pd_out); skl2_xfree(bwr); skl2_xfree(depth); skl2_xfree(idom); skl2_xfree(dom); cfg_free_liveness(&cl); if (!pany) break; }
     if (any && kc->opt_mode >= 1) opt_eliminate_dead_writes(kc, kc->opt_mode);
     for (int uchg = 1; uchg;) {
@@ -5181,7 +5181,7 @@ static size_t find_mov_u_mate(KernelCompiler *kc, size_t i, size_t be, uint32_t 
     const CodeOp *op = kc->ops[i]; uint32_t lo = op->b == bu ? 1u : 0u;
     if ((op->b != bu && op->b != bu + 1u) || (op->a & 1u) != (1u - lo) || op->a >= 254u + (1u - lo)) return be;
     uint32_t rd = op->a & ~1u, wr = op->a ^ 1u, wu = lo ? (bu + 1u) : bu;
-    for (size_t m = i + 1u; m < be && m <= i + 32u; ++m) {
+    for (size_t m = i + 1u; m < be && m <= i + 64u; ++m) {
         const CodeOp *om = kc->ops[m];
         if (om->kind == OP_MOV_U && om->pred == ISA_PT && om->forced_wait == 0u && om->a == wr && om->b == wu) { *out_rd = rd; return m; }
         if (om->kind == OP_LABEL || om->is_bar || om->is_branch || om->is_exit || rset_has(&om->reads, rd) || rset_has(&om->reads, rd + 1u) || rset_has(&om->writes, rd) || rset_has(&om->writes, rd + 1u) || rset_has(&om->mem_addr_reads, rd) || rset_has(&om->mem_addr_reads, rd + 1u)) break; }

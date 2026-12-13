@@ -10105,7 +10105,104 @@ def test_wave26_wide_movr_fwd_intraloop_movu_and_async_depbar():
                 assert bar_cnt == 2, f"expected 2 BAR.SYNC (1 inner K-loop + 1 persistent row loop) in std_cell_mma_128, got {bar_cnt}"
 
 
+def test_wave27_mwar_read_fwd_tri16_shfl_and_24_32warp_latent_partial():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest
+    src = '''
+    kernel[32, 48] w27_hmma_mwar_read_fwd(global u32* out, global u32* src) {
+        reg u32 ln = lane_id();
+        reg u32x4 a = ldg128_persist(ptr_add(src, ln << 2, 4));
+        reg u32x2 b = ldg64_persist(ptr_add(src, (ln + 32u) << 1, 4));
+        reg f32x4 acc = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f);
+        acc = hmma16816_bf16(a, b, acc);
+        reg u32x4 cp = pack_u32x4(a[0], a[1], a[2], a[3]);
+        stg128(ptr_add(out, (ln + 32u) << 2, 4), cp);
+        a = ldg128_persist(ptr_add(src, (ln + 64u) << 2, 4));
+        stg32(ptr_add(out, ln, 4), f32_as_u32(acc[0]) ^ a[0]);
+    }
+    kernel[32, 32] w27_ur64_mate_sim(global u32* out, global u32* base, u32 n, u32 stride) {
+        reg u32 ln = lane_id();
+        ureg u64 p = ptr_add(base, stride, 4);
+        reg u32 acc = ln + 7u;
+        for (ureg u32 i = 0u; i < n; i += 1u) {
+            reg u32 v0 = ldg32_stream(ptr_add(base, ln + i, 4));
+            acc = ((acc ^ v0) + (ln * 3u)) ^ (i + 11u);
+            acc = (acc + (v0 >> 1)) ^ ((acc << 3) + 5u);
+            acc = (acc ^ (v0 * 7u)) + (ln ^ 0x5Au);
+        }
+        reg u32 tail = ldg32_persist(ptr_add(p, ln, 4));
+        stg32(ptr_add(out, ln, 4), acc + tail);
+    }
+    '''
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        sk, cb, mf = p / "w27.skl2", p / "w27.cubin", p / "w27.manifest"
+        sk.write_text(src, encoding="utf-8")
+        res = run_skl2c(["--arch", "sm121", str(sk), "-o", str(cb), "--manifest", str(mf)])
+        assert res.returncode == 0, res.stderr
+        secs = dict(parse_cubin_text_sections(cb.read_bytes()))
+        ins_hmma = secs["w27_hmma_mwar_read_fwd"]
+        mov_r_cnt = sum(1 for lo, _ in ins_hmma if (lo & 0xFFF) == 0x202)
+        assert mov_r_cnt == 0, f"expected post-HMMA 4-wide MOV_R forwarded across read-only mwar (0 MOV_R), got {mov_r_cnt}"
+
+        ins_sim = secs["w27_ur64_mate_sim"]
+        cbank = bytearray(0x400)
+        out_addr, base_addr = 0x100, 0x500
+        n_v, stride_v = 4, 48
+        struct.pack_into("<QQII", cbank, 0x380, out_addr, base_addr, n_v, stride_v)
+        gmem_init = bytearray(0x1000)
+        for idx in range(128):
+            struct.pack_into("<I", gmem_init, base_addr + 4 * idx, (idx * 131 + 29) & 0xFFFFFFFF)
+        for lane in (0, 15, 16, 31):
+            gmem = bytearray(gmem_init)
+            sim_sm121_lane(ins_sim, lane, bytes(cbank), gmem)
+            got = struct.unpack_from("<I", gmem, out_addr + 4 * lane)[0]
+            acc = (lane + 7) & 0xFFFFFFFF
+            for i in range(n_v):
+                v0 = ((lane + i) * 131 + 29) & 0xFFFFFFFF
+                acc = (((acc ^ v0) + ((lane * 3) & 0xFFFFFFFF)) & 0xFFFFFFFF) ^ (i + 11)
+                acc = ((acc + (v0 >> 1)) & 0xFFFFFFFF) ^ ((((acc << 3) & 0xFFFFFFFF) + 5) & 0xFFFFFFFF)
+                acc = ((acc ^ ((v0 * 7) & 0xFFFFFFFF)) + (lane ^ 0x5A)) & 0xFFFFFFFF
+            tail = ((stride_v + lane) * 131 + 29) & 0xFFFFFFFF
+            exp = (acc + tail) & 0xFFFFFFFF
+            assert got == exp, f"lane {lane}: got {hex(got)}, expected {hex(exp)}"
+
+        for rel, reg_caps, smem_eq in (
+            (
+                "skl2/kernels/recurrent.skl2",
+                {
+                    "sh_delta_rule_chunk_16": 80,
+                    "sh_delta_rule_chunk_32": 80,
+                },
+                {},
+            ),
+            (
+                "skl2/kernels/attention.skl2",
+                {
+                    "sh_attn_latent_partial_512_64_h1": 64,
+                    "sh_attn_latent_partial_512_0_h1": 64,
+                    "sh_attn_latent_partial_512_64_h2": 80,
+                    "sh_attn_latent_partial_512_0_h2": 80,
+                },
+                {
+                    "sh_attn_latent_partial_512_64_h1": 8304,
+                    "sh_attn_latent_partial_512_0_h1": 8304,
+                    "sh_attn_latent_partial_512_64_h2": 16592,
+                    "sh_attn_latent_partial_512_0_h2": 16592,
+                },
+            ),
+        ):
+            c_out, m_out = p / "w27k.cubin", p / "w27k.manifest"
+            r_out = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(c_out), "--manifest", str(m_out)])
+            assert r_out.returncode == 0, r_out.stderr
+            kmap = parse_manifest(m_out.read_text(encoding="utf-8"))
+            for kn, lim in reg_caps.items():
+                assert kmap[kn]["registers"] <= lim, f"{kn} registers={kmap[kn]['registers']} > {lim}"
+            for kn, exp_sm in smem_eq.items():
+                assert kmap[kn]["smem"] == exp_sm, f"{kn} smem={kmap[kn]['smem']} != {exp_sm}"
+
+
 def main():
+    test_wave27_mwar_read_fwd_tri16_shfl_and_24_32warp_latent_partial()
     test_wave26_wide_movr_fwd_intraloop_movu_and_async_depbar()
     test_wave25_load_unalias_dom_movu_nvfp4_moe_and_skinny_occ()
     test_wave24_lop3_reuse_dom1024_preheader_movu_and_stages2_depbar()
