@@ -168,10 +168,15 @@ macro nv4_run_kloop(MAX_M_TILES, STAGES, sbase, k_tiles, a_sm, b_sm, a_ptrs, b_p
         reg u32 sc0_lo_ = 0; reg u32 sc0_hi_ = 0; reg u32 sc1_lo_ = 0; reg u32 sc1_hi_ = 0;
         if (ok0 != 0) { sc0_lo_ = ldg32_persist(ptr_add(sc0_base, kt_ << 1, 4)); sc0_hi_ = ldg32_persist(ptr_add(sc0_base, (kt_ << 1) + 1, 4)); }
         if (ok1 != 0) { sc1_lo_ = ldg32_persist(ptr_add(sc1_base, kt_ << 1, 4)); sc1_hi_ = ldg32_persist(ptr_add(sc1_base, (kt_ << 1) + 1, 4)); }
-        if constexpr (STAGES == 2) { depbar_le(0); } else { depbar_le(STAGES - 2); } barrier();
-        if (kt_ + (STAGES - 1) < k_tiles) { nv4_issue_k(MAX_M_TILES, a_sm, b_sm, a_ptrs, b_ptrs, a_valid, b_valid, sp_, kt_ + (STAGES - 1)); qmma_adv_stage(STAGES, MAX_M_TILES * 4096 + 8192, sp_); }
-        ldgdepbar(); nv4_consume_half(MAX_M_TILES, sc_, a_foff, b_off0, b_off1, b_swz, 0, sc0_lo_, sc1_lo_, g0, g1, sh, acc0, acc1);
-        nv4_consume_half(MAX_M_TILES, sc_, a_foff, b_off0, b_off1, b_swz, 2, sc0_hi_, sc1_hi_, g0, g1, sh, acc0, acc1); qmma_adv_stage(STAGES, MAX_M_TILES * 4096 + 8192, sc_); }
+        if constexpr (STAGES == 2) {
+            if (kt_ + 1 < k_tiles) { nv4_issue_k(MAX_M_TILES, a_sm, b_sm, a_ptrs, b_ptrs, a_valid, b_valid, sp_, kt_ + 1); qmma_adv_stage(2, MAX_M_TILES * 4096 + 8192, sp_); ldgdepbar(); depbar_le(1); } else { depbar_le(0); }
+            barrier(); nv4_consume_half(MAX_M_TILES, sc_, a_foff, b_off0, b_off1, b_swz, 0, sc0_lo_, sc1_lo_, g0, g1, sh, acc0, acc1);
+            nv4_consume_half(MAX_M_TILES, sc_, a_foff, b_off0, b_off1, b_swz, 2, sc0_hi_, sc1_hi_, g0, g1, sh, acc0, acc1); qmma_adv_stage(2, MAX_M_TILES * 4096 + 8192, sc_); if (kt_ + 1 < k_tiles) { barrier(); }
+        } else {
+            depbar_le(STAGES - 2); barrier();
+            if (kt_ + (STAGES - 1) < k_tiles) { nv4_issue_k(MAX_M_TILES, a_sm, b_sm, a_ptrs, b_ptrs, a_valid, b_valid, sp_, kt_ + (STAGES - 1)); qmma_adv_stage(STAGES, MAX_M_TILES * 4096 + 8192, sp_); }
+            ldgdepbar(); nv4_consume_half(MAX_M_TILES, sc_, a_foff, b_off0, b_off1, b_swz, 0, sc0_lo_, sc1_lo_, g0, g1, sh, acc0, acc1);
+            nv4_consume_half(MAX_M_TILES, sc_, a_foff, b_off0, b_off1, b_swz, 2, sc0_hi_, sc1_hi_, g0, g1, sh, acc0, acc1); qmma_adv_stage(STAGES, MAX_M_TILES * 4096 + 8192, sc_); } }
     depbar_le(0); }
 @pdl @concept(moe) template kernel[MMOE_BLK256, REGS] moe_nvfp4_experts_mma_tpl<MAX_M_TILES, ACTIVATION_PACKED, FUSED, STAGES, REGS>(global u8* w1, global u8* w1_scale_blob, global u8* w3, global u8* w3_scale_blob, global u32* act, global f32* packed_weight, global u32* output, global u32* group_row_offset, global u32* route_src, u32 groups, u32 input_dim, u32 output_dim) {
     shared u32 smem[STAGES * (MAX_M_TILES * 1024 + 2048)]; acqbulk(); reg u32 tile_n = 128 - (FUSED << 6); reg u32 grp = 0; reg u32 n_blk = 0;
@@ -1237,9 +1242,9 @@ macro mimo_mx4_mma_load_scales(NF, FUSED_GU, n_ok, sc1_p, sc3_p, kt, sc1_all, sc
         unroll (ij = 0..((FUSED_GU == 1) ? (MF * NF) : 1)) { acc1[ij] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } if (k_tiles > 0) { mimo_mx4_mma_issue_k(A_PT, TILE_M * 256, 0, a_src, a_mask, b_src, b_mask, b_row0, b_col0, tid); }
         reg u32 sp_off = TILE_M * 256 + 8192; reg u32 sc_off = 0;
         for (reg u32 kt = 0; kt < k_tiles; kt += 1) {
-            depbar_le(0); barrier(); if (kt + 1 < k_tiles) { mimo_mx4_mma_issue_k(A_PT, TILE_M * 256, sp_off, a_src, a_mask, b_src, b_mask, b_row0, b_col0, tid); sp_off = (sp_off == 0) ? (TILE_M * 256 + 8192) : 0; } reg u32 sc1_all[NF];
-            reg u32 sc3_all[NF]; mimo_mx4_mma_load_scales(NF, FUSED_GU, n_ok, sc1_p, sc3_p, kt, sc1_all, sc3_all);
-            mimo_mx4_mma_k_body(MF, NF, FUSED_GU, TILE_M * 256, WARP_M, WARP_N, sc_off, warp_m, warp_n, g, c, a_sw, sc1_all, sc3_all, acc0, acc1); sc_off = (sc_off == 0) ? (TILE_M * 256 + 8192) : 0; }
+            if (kt + 1 < k_tiles) { mimo_mx4_mma_issue_k(A_PT, TILE_M * 256, sp_off, a_src, a_mask, b_src, b_mask, b_row0, b_col0, tid); sp_off = (sp_off == 0) ? (TILE_M * 256 + 8192) : 0; depbar_le(1); } else { depbar_le(0); }
+            barrier(); reg u32 sc1_all[NF]; reg u32 sc3_all[NF]; mimo_mx4_mma_load_scales(NF, FUSED_GU, n_ok, sc1_p, sc3_p, kt, sc1_all, sc3_all);
+            mimo_mx4_mma_k_body(MF, NF, FUSED_GU, TILE_M * 256, WARP_M, WARP_N, sc_off, warp_m, warp_n, g, c, a_sw, sc1_all, sc3_all, acc0, acc1); sc_off = (sc_off == 0) ? (TILE_M * 256 + 8192) : 0; if (kt + 1 < k_tiles) { barrier(); } }
         depbar_le(0); moe_mma_store_tile((FUSED_GU == 1) ? 4 : ((FUSED_GU == 2) ? 5 : 0), MF, NF, output, output, first, row_end, warp_m * WARP_M, n_base, warp_n * WARP_N, output_dim, lane, acc0, acc1); if (tile + grid_x() < total_tiles) { barrier(); } }
     preexit();
 }
@@ -1470,12 +1475,19 @@ macro hy4_moe_mma_kloop(DUAL, IS_FP8, TILE_M, TILE_N, WARPS_M, WARPS_N, STAGES, 
     reg u32 kp = 0; reg u32 sp_off = 0; reg u32 sc_off = 0;
     unroll (ps = 0..(STAGES - 1)) { if (kp < k_tiles) { hy4_moe_mma_issue(DUAL, (TILE_M * 16) / 256, (TILE_N * 8) / 256, TILE_N * 128, sp_off, a_sm, b_sm, a_src, b1_base, b3_base, act, k_dim, a_mask, b_mask); } ldgdepbar(); kp = kp + 1; qmma_adv_stage(STAGES, TILE_M * 256 + (1 + DUAL) * TILE_N * 128, sp_off); }
     for (reg u32 kt = 0; kt < k_tiles; kt += 1) {
-        if constexpr (STAGES == 2) { depbar_le(0); } else { depbar_le(1); } barrier();
-        if (kp < k_tiles) { hy4_moe_mma_issue(DUAL, (TILE_M * 16) / 256, (TILE_N * 8) / 256, TILE_N * 128, sp_off, a_sm, b_sm, a_src, b1_base, b3_base, act, k_dim, a_mask, b_mask); kp = kp + 1; qmma_adv_stage(STAGES, TILE_M * 256 + (1 + DUAL) * TILE_N * 128, sp_off); }
-        ldgdepbar();
-        if constexpr (IS_FP8 == 1) { moe_fp8_k128_scale_acc_ex(DUAL, (TILE_M / WARPS_M) / 16, (TILE_N / WARPS_N) / 8, TILE_M * 256, sc_off, a_foff, b_row0, b_swz, sh, sc_a0, sc_b0, sc_c0, n_dim, k_tiles, kt, acc0, acc1); }
-        else { hy4_mxfp8_k128_acc(DUAL, (TILE_M / WARPS_M) / 16, (TILE_N / WARPS_N) / 8, TILE_M * 256, TILE_N * 128, sc_off, a_foff, b_row0, b_swz, sh, sc_a0, sc_b0, sc_c0, n_dim, k_tiles, kt, acc0, acc1); }
-        qmma_adv_stage(STAGES, TILE_M * 256 + (1 + DUAL) * TILE_N * 128, sc_off); }
+        if constexpr (STAGES == 2) {
+            if (kp < k_tiles) { hy4_moe_mma_issue(DUAL, (TILE_M * 16) / 256, (TILE_N * 8) / 256, TILE_N * 128, sp_off, a_sm, b_sm, a_src, b1_base, b3_base, act, k_dim, a_mask, b_mask); kp = kp + 1; qmma_adv_stage(2, TILE_M * 256 + (1 + DUAL) * TILE_N * 128, sp_off); ldgdepbar(); depbar_le(1); } else { depbar_le(0); }
+            barrier();
+            if constexpr (IS_FP8 == 1) { moe_fp8_k128_scale_acc_ex(DUAL, (TILE_M / WARPS_M) / 16, (TILE_N / WARPS_N) / 8, TILE_M * 256, sc_off, a_foff, b_row0, b_swz, sh, sc_a0, sc_b0, sc_c0, n_dim, k_tiles, kt, acc0, acc1); }
+            else { hy4_mxfp8_k128_acc(DUAL, (TILE_M / WARPS_M) / 16, (TILE_N / WARPS_N) / 8, TILE_M * 256, TILE_N * 128, sc_off, a_foff, b_row0, b_swz, sh, sc_a0, sc_b0, sc_c0, n_dim, k_tiles, kt, acc0, acc1); }
+            qmma_adv_stage(2, TILE_M * 256 + (1 + DUAL) * TILE_N * 128, sc_off); if (kt + 1 < k_tiles) { barrier(); }
+        } else {
+            depbar_le(1); barrier();
+            if (kp < k_tiles) { hy4_moe_mma_issue(DUAL, (TILE_M * 16) / 256, (TILE_N * 8) / 256, TILE_N * 128, sp_off, a_sm, b_sm, a_src, b1_base, b3_base, act, k_dim, a_mask, b_mask); kp = kp + 1; qmma_adv_stage(STAGES, TILE_M * 256 + (1 + DUAL) * TILE_N * 128, sp_off); }
+            ldgdepbar();
+            if constexpr (IS_FP8 == 1) { moe_fp8_k128_scale_acc_ex(DUAL, (TILE_M / WARPS_M) / 16, (TILE_N / WARPS_N) / 8, TILE_M * 256, sc_off, a_foff, b_row0, b_swz, sh, sc_a0, sc_b0, sc_c0, n_dim, k_tiles, kt, acc0, acc1); }
+            else { hy4_mxfp8_k128_acc(DUAL, (TILE_M / WARPS_M) / 16, (TILE_N / WARPS_N) / 8, TILE_M * 256, TILE_N * 128, sc_off, a_foff, b_row0, b_swz, sh, sc_a0, sc_b0, sc_c0, n_dim, k_tiles, kt, acc0, acc1); }
+            qmma_adv_stage(STAGES, TILE_M * 256 + (1 + DUAL) * TILE_N * 128, sc_off); } }
     depbar_le(0); }
 macro hy4_moe_mma_store(DUAL, MF, NF, out_bf16, packed_wt, rb, rl, wm_r0, nbase, wn_n0, n_dim, limit, lane, g_tot, u_tot) {
     if constexpr (DUAL == 0) { moe_mma_store_tile(0, MF, NF, out_bf16, out_bf16, rb, rl, wm_r0, nbase, wn_n0, n_dim, lane, g_tot, u_tot); } else {
