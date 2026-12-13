@@ -643,15 +643,15 @@ macro d41w_init_kptrs(row, positions, row_lane, row_ordinal, seq_row_begin, seq_
     }
 }
 macro d41w_window_tile_loop(NH, END_BAR, count, kptr_lo, kptr_hi, s_k, s_wsums, s_max, s_sum, s_keep, s_wt, qk_scale, q0, q1, acc0, acc1, tid, lane, wid) {
-    for (reg u32 j = 0; j < count; j += 16) {
-        reg u32 n = (count - j < 16) ? (count - j) : 16; reg u32 lim = n << 6; for (reg u32 idx = tid; idx < lim; idx += 256) { reg u32 t = idx >> 6; reg u32 qv = idx & 63; reg u64 kp; kp[0] = lds32(kptr_lo, j + t); kp[1] = lds32(kptr_hi, j + t); sts128(s_k, (t << 8) + (qv << 2), ldg128_persist(ptr_add(kp, qv, 16))); } barrier();
-        for (reg u32 t = 0; t < n; t += 1) { reg f32 a = 0.0f; reg f32 b = 0.0f; d41w_read_sk_bf16(s_k, t, tid, a, b); unroll (h = 0..NH) { reg f32 p = fma(q1[h], b, q0[h] * a); warp_sum_down(p); if (lane == 0) { sts32(s_wsums, (h * 16 + t) * 8 + wid, p); } } } barrier();
+    for (ureg u32 j = 0; j < count; j += 12) {
+        ureg u32 n = (count - j < 12) ? (count - j) : 12; ureg u32 lim = n << 6; for (reg u32 idx = tid; idx < lim; idx += 256) { reg u32 t = idx >> 6; reg u32 qv = idx & 63; reg u64 kp; kp[0] = lds32(kptr_lo, j + t); kp[1] = lds32(kptr_hi, j + t); sts128(s_k, (t << 8) + (qv << 2), ldg128_persist(ptr_add(kp, qv, 16))); } barrier();
+        for (ureg u32 t = 0; t < n; t += 1) { reg f32 a = 0.0f; reg f32 b = 0.0f; d41w_read_sk_bf16(s_k, t, tid, a, b); unroll (h = 0..NH) { reg f32 p = fma(q1[h], b, q0[h] * a); warp_sum_down(p); if (lane == 0) { sts32(s_wsums, (h * 16 + t) * 8 + wid, p); } } } barrier();
         if (tid < NH) {
             reg f32 rm = lds32(s_max, tid); reg f32 rs = lds32(s_sum, tid);
             for (reg u32 t = 0; t < n; t += 1) { reg f32 tot = 0.0f; unroll (w = 0..8) { tot = tot + lds32(s_wsums, (tid * 16 + t) * 8 + w); } reg f32 kp = 0.0f; reg f32 wt = 0.0f; attn_scalar_online_step(tot * qk_scale, rm, rs, kp, wt); sts32(s_keep, tid * 16 + t, kp); sts32(s_wt, tid * 16 + t, wt); } sts32(s_max, tid, rm); sts32(s_sum, tid, rs);
         }
-        barrier(); for (reg u32 t = 0; t < n; t += 1) { reg f32 va = 0.0f; reg f32 vb = 0.0f; d41w_read_sk_bf16(s_k, t, tid, va, vb); unroll (h = 0..NH) { reg f32 kp = lds32(s_keep, h * 16 + t); reg f32 wt = lds32(s_wt, h * 16 + t); acc0[h] = fma(acc0[h], kp, wt * va); acc1[h] = fma(acc1[h], kp, wt * vb); } }
-        if constexpr (END_BAR == 1) { barrier(); } else { if (j + 16 < count) { barrier(); } }
+        barrier(); for (ureg u32 t = 0; t < n; t += 1) { reg f32 va = 0.0f; reg f32 vb = 0.0f; d41w_read_sk_bf16(s_k, t, tid, va, vb); unroll (h = 0..NH) { reg f32 kp = lds32(s_keep, h * 16 + t); reg f32 wt = lds32(s_wt, h * 16 + t); acc0[h] = fma(acc0[h], kp, wt * va); acc1[h] = fma(acc1[h], kp, wt * vb); } }
+        if constexpr (END_BAR == 1) { barrier(); } else { if (j + 12 < count) { barrier(); } }
     }
 }
 macro d41w_load_q_acc(NH, HAS_CARRY_FLAG, has_carried, query, records, row, heads, hbase, tid, q0, q1, acc0, acc1, s_max, s_sum) {
@@ -688,7 +688,7 @@ macro d41w_spread_epilogue(row, hbase, heads, tid, pos, ln, sring, wave_kv, seq_
     if (ctaid_y() == 0 && commit != 0 && row < rows && pos != ATTN_NO_ROW && ln != ATTN_NO_ROW) { d41_ring_commit(seq_row_begin, ln, row_ordinal, row, pos, window, ring_rows, sring, wave_kv, tid); }
 }
 @pdl @concept(attention) template kernel[256, REGS] window_fold_whole_tpl<SPREAD, NH, REGS>(global f32* records, if (SPREAD == 1) u32 has_carried, u32 heads, global u32* query, global u32* wave_kv, global u32* ring, global u32* positions, global u32* row_lane, global u32* row_ordinal, global u32* seq_row_begin, global u32* seq_row_indices, global u32* recurrent_slot, u64 ring_slot_stride, if (SPREAD == 1) u32 ring_rows, u32 window, f32 qk_scale, if (SPREAD == 1) global f32* sink, if (SPREAD == 1) global f32* rope_sc, if (SPREAD == 1) global u32* output, if (SPREAD == 1) u32 qdq, if (SPREAD == 1) u32 rows, if (SPREAD == 1) u32 commit, global u32* parent_rows) {
-    shared u32 kptr_lo[128]; shared u32 kptr_hi[128]; shared u32 s_k[4096]; shared f32 s_wsums[NH * 128]; shared f32 s_keep[NH * 16]; shared f32 s_wt[NH * 16]; shared f32 s_max[NH]; shared f32 s_sum[NH];
+    shared u32 kptr_lo[128]; shared u32 kptr_hi[128]; shared u32 s_k[3072]; shared f32 s_wsums[NH * 128]; shared f32 s_keep[NH * 16]; shared f32 s_wt[NH * 16]; shared f32 s_max[NH]; shared f32 s_sum[NH];
     reg u32 row = 0; reg u32 hbase = 0; reg u32 tid = 0; reg u32 pos = 0; reg u32 ln = 0; reg u64 sring = 0; reg f32 acc0[NH]; reg f32 acc1[NH]; reg u32 hc_v = 1; if constexpr (SPREAD == 1) { hc_v = has_carried; }
     d41w_fold_run(NH, SPREAD, SPREAD, hc_v, query, records, wave_kv, ring, positions, row_lane, row_ordinal, seq_row_begin, seq_row_indices, recurrent_slot, ring_slot_stride, window, heads, qk_scale, parent_rows, kptr_lo, kptr_hi, s_k, s_wsums, s_max, s_sum, s_keep, s_wt, row, hbase, tid, pos, ln, sring, acc0, acc1);
     if constexpr (SPREAD == 0) {

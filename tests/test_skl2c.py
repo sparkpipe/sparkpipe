@@ -10641,7 +10641,94 @@ def test_wave33_uni_per_ur_smem_cliffs_and_4stage_mxfp_b16():
                     assert dnz >= 1, f"{kn}: expected depbar_le(>=1), got {dnz}"
 
 
+def test_wave34_recurrent_hi_reg_xor_idx_skinny_32w_and_moe_w2_depbar():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest, sm121_active_warps
+
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        for rel, checks in (
+            (
+                "skl2/kernels/recurrent.skl2",
+                (
+                    ("qwen_gdn_exact_edge_pre_128_128_pdl", 80, 15632, 24, False),
+                    ("qwen_gdn_exact_edge_post_128_128_pdl", 80, 15632, 24, False),
+                    ("sh_delta_rule_column_128", 80, 16016, 24, False),
+                ),
+            ),
+            (
+                "skl2/kernels/indexer.skl2",
+                (
+                    ("d41_index_score_direct_256", 64, 24576, 32, False),
+                ),
+            ),
+            (
+                "skl2/kernels/head.skl2",
+                (
+                    ("head_certified_fp8_score_mma_16x64", 72, 14336, 28, True),
+                    ("head_certified_fp8_score_mma_32x64", 64, 18432, 32, True),
+                    ("head_certified_fp8_score_mma_64x64", 80, 26624, 24, True),
+                ),
+            ),
+            (
+                "skl2/kernels/attention.skl2",
+                (
+                    ("d41_window_fold_whole_256", 40, 13960, 48, False),
+                    ("d41_window_fold_whole_tiled4_256", 40, 15904, 48, False),
+                    ("d41_window_fold_spread_256", 40, 14608, 48, False),
+                ),
+            ),
+            (
+                "skl2/kernels/linear.skl2",
+                (
+                    ("std_linear_skinny_cell_256", 64, 4096, 32, False),
+                    ("std_linear_skinny_dense_fp8_r16", 64, 0, 32, False),
+                    ("std_linear_skinny_dense_mxfp8_r16", 64, 0, 32, False),
+                    ("std_linear_skinny_dense_mxfp4_r16", 64, 0, 32, False),
+                    ("std_linear_skinny_grouped_fp8", 64, 0, 32, False),
+                    ("std_linear_skinny_grouped_mxfp8", 64, 0, 32, False),
+                    ("std_linear_skinny_grouped_mxfp4", 64, 0, 32, False),
+                    ("std_linear_skinny_grouped_nvfp4", 64, 0, 32, False),
+                    ("std_linear_skinny_multi_fp8_r4", 64, 0, 32, False),
+                    ("std_linear_skinny_multi_fp8_r8", 64, 0, 32, False),
+                ),
+            ),
+            (
+                "skl2/kernels/moe_mma.skl2",
+                (
+                    ("moe_nvfp4_skinny_w1w3_single_l8", 64, 0, 32, False),
+                    ("moe_nvfp4_skinny_w1w3_single_l16", 64, 0, 32, False),
+                    ("moe_nvfp4_skinny_w1w3_single_l32", 64, 0, 32, False),
+                    ("g5n_moe_mma_w2_k128_bf16_m16", 64, 0, 32, True),
+                    ("g5n_moe_mma_w2_k128_bf16_m32", 64, 0, 32, True),
+                    ("g5n_moe_mma_w2_k128_bf16_m64", 80, 0, 24, True),
+                    ("g5n_moe_mma_w2_k128_bf16_m128", 128, 0, 16, True),
+                    ("glm52_moe_mma_w2_k128_bf16_m16", 64, 0, 32, True),
+                    ("glm52_moe_mma_w2_k128_bf16_m32", 64, 0, 32, True),
+                    ("glm52_moe_mma_w2_k128_bf16_m64", 80, 0, 24, True),
+                    ("glm52_moe_mma_w2_k128_nvfp4_m16", 80, 0, 24, True),
+                    ("glm52_moe_mma_w2_k128_nvfp4_m32", 128, 0, 16, True),
+                    ("glm52_moe_mma_w2_k128_nvfp4_m64", 128, 0, 16, True),
+                ),
+            ),
+        ):
+            co, mo = p / "k34.cubin", p / "k34.manifest"
+            rk = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(co), "--manifest", str(mo)])
+            assert rk.returncode == 0, rk.stderr
+            secs = dict(parse_cubin_text_sections(co.read_bytes()))
+            km = parse_manifest(mo.read_text(encoding="utf-8"))
+            for kn, max_r, max_sm, min_w, req_db1 in checks:
+                m = km[kn]
+                _, aw = sm121_active_warps(m["threads"], m["registers"], m["smem"])
+                assert m["registers"] <= max_r, f"{kn}: regs={m['registers']} > {max_r}"
+                assert m["smem"] <= max_sm, f"{kn}: smem={m['smem']} > {max_sm}"
+                assert aw >= min_w, f"{kn}: active_warps={aw} < {min_w}"
+                if req_db1:
+                    dnz = sum(1 for lo, _ in secs[kn] if (lo & 0xFFFF) == 0x791A and ((lo >> 38) & 0x3F) > 0)
+                    assert dnz >= 1, f"{kn}: expected depbar_le(>=1), got {dnz}"
+
+
 def main():
+    test_wave34_recurrent_hi_reg_xor_idx_skinny_32w_and_moe_w2_depbar()
     test_wave33_uni_per_ur_smem_cliffs_and_4stage_mxfp_b16()
     test_wave32_uni_planner_wuni_mask_ifconv_and_12_16_24warp_occ()
     test_wave31_pred_store_load_decl_dom_movr_and_24warp_head_cert()

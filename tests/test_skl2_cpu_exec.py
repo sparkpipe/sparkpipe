@@ -687,6 +687,7 @@ def main():
     checked += _test_wave31_fp8_mxfp8_pingpong_and_24warp_head_cert_64x64()
     checked += _test_wave32_idx_merge_topk_24warp_g5n_w2_m64_and_12warp_d41_m0()
     checked += _test_wave33_xor_head_proj_q38_draft_gqa128_and_nvfp4_w2()
+    checked += _test_wave34_recurrent_snapshots_xor_idx_tile12_and_skinny_32w()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -4887,6 +4888,226 @@ def _test_wave33_xor_head_proj_q38_draft_gqa128_and_nvfp4_w2():
 
     print("  PASS wave33 24-warp XOR head_bf16_proj + 24/32-warp draft_q38 + 24-warp draft_split_gqa128 + 24-warp moe_nvfp4_skinny_w2 + parity s_run sh_gqa_128_128_d CPU-exec")
     return 8
+
+
+def _test_wave34_recurrent_snapshots_xor_idx_tile12_and_skinny_32w():
+    _, w34fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/recurrent.skl2", [
+            "sh_delta_rule_column_128",
+            "qwen_gdn_exact_edge_pre_128_128_pdl",
+            "qwen_gdn_exact_edge_post_128_128_pdl",
+        ]),
+        ("skl2/kernels/indexer.skl2", [
+            "d41_index_score_direct_256",
+            "d41_index_score_ref_256",
+        ]),
+        ("skl2/kernels/head.skl2", [
+            "head_certified_fp8_score_mma_16x64",
+        ]),
+        ("skl2/kernels/attention.skl2", [
+            "d41_window_fold_whole_256",
+        ]),
+        ("skl2/kernels/linear.skl2", [
+            "std_linear_skinny_cell_256",
+            "std_linear_skinny_dense_fp8_r16",
+            "std_linear_skinny_multi_fp8_r8",
+        ]),
+        ("skl2/kernels/moe_mma.skl2", [
+            "glm52_moe_mma_w2_k128_nvfp4_m16",
+            "moe_nvfp4_skinny_w1w3_single_l16",
+        ]),
+    ])
+    canary_bf34 = bf16_u16_to_f32(f32_to_bf16_u16(-777.0))
+
+    # 1. sh_delta_rule_column_128 (state_s[3584] + st_hi[16] rows 112..127) with snapshot save at step 0, poison step 1, restore at step 2 + commit=1 vs 2-step clean run!
+    init_st = [0.02 * ((r % 11) - 5) + 0.005 * (c & 7) for r in range(128) for c in range(128)]
+    sp_snap_b, sp_snap_p = make_f32_buf(init_st)
+    sp_cln_b, sp_cln_p = make_f32_buf(init_st)
+    snap_buf_b, snap_buf_p = make_f32_buf([0.0] * (2 * 16384))
+    si0_b, si0_p = make_u32_buf([0])
+    srb0_b, srb0_p = make_u32_buf([0])
+    src3_b, src3_p = make_u32_buf([3])
+    src2_b, src2_p = make_u32_buf([2])
+    row0_q = [0.125 * (1 + (i & 3)) for i in range(128)]
+    row0_k = [0.25 * (1 + ((i + 1) & 3)) for i in range(128)]
+    row0_v = [0.5 * (1 + (i & 1)) for i in range(128)]
+    row1_bad = [3.5] * 128
+    row2_q = [-0.125 * (1 + ((i + 2) & 3)) for i in range(128)]
+    row2_k = [0.125 * (1 + (i & 3)) for i in range(128)]
+    row2_v = [-0.25 * (1 + ((i + 1) & 1)) for i in range(128)]
+    q3_b, q3_p = make_bf16_buf(row0_q + row1_bad + row2_q)
+    k3_b, k3_p = make_bf16_buf(row0_k + row1_bad + row2_k)
+    v3_b, v3_p = make_bf16_buf(row0_v + row1_bad + row2_v)
+    fg3_b, fg3_p = make_f32_buf([-0.05] * 128 + [-2.0] * 128 + [-0.10] * 128)
+    wg3_b, wg3_p = make_f32_buf([0.20, 0.95, 0.30])
+    sl3_b, sl3_p = make_u32_buf([0, 0, 2])
+    ss3_b, ss3_p = make_u32_buf([0b10, 0, 0])
+    o3_b, o3_p = make_bf16_buf([0.0] * (3 * 128))
+    w34fns["sh_delta_rule_column_128"](1, 1, 4, 0, sp_snap_p, 65536, si0_p, srb0_p, src3_p, q3_p, k3_p, v3_p, fg3_p, wg3_p, o3_p, 1, 1, 1, 1, 0, sl3_p, ss3_p, snap_buf_p)
+
+    q2_b, q2_p = make_bf16_buf(row0_q + row2_q)
+    k2_b, k2_p = make_bf16_buf(row0_k + row2_k)
+    v2_b, v2_p = make_bf16_buf(row0_v + row2_v)
+    fg2_b, fg2_p = make_f32_buf([-0.05] * 128 + [-0.10] * 128)
+    wg2_b, wg2_p = make_f32_buf([0.20, 0.30])
+    o2_b, o2_p = make_bf16_buf([0.0] * (2 * 128))
+    w34fns["sh_delta_rule_column_128"](1, 1, 4, 0, sp_cln_p, 65536, si0_p, srb0_p, src2_p, q2_p, k2_p, v2_p, fg2_p, wg2_p, o2_p, 1, 1, 1, 1, 0, 0, 0, 0)
+    assert_close("w34_delta_col_snap_out", read_bf16_buf(o3_b)[256:], read_bf16_buf(o2_b)[128:], atol=1e-3, rtol=1e-3)
+    assert_close("w34_delta_col_snap_state_all128", list(sp_snap_b), list(sp_cln_b), atol=1e-5, rtol=1e-5)
+
+    # 2. qwen_gdn_exact_edge_pre_128_128_pdl (pos=[30], count=34 -> lead=2 rows) vs post (pos=[0], count=2 -> tail=2 rows) across all 128 state rows (including 112..127 st_hi)!
+    sp_pre_b, sp_pre_p = make_f32_buf(init_st)
+    sp_pst_b, sp_pst_p = make_f32_buf(init_st)
+    src34_b, src34_p = make_u32_buf([34])
+    pos_pre_b, pos_pre_p = make_u32_buf([30] + [0] * 33)
+    pos_pst_b, pos_pst_p = make_u32_buf([0, 1])
+    ba_b, ba_p = make_bf16_buf([0.25, -0.5] * 34)
+    alog_b, alog_p = make_f32_buf([0.5])
+    dtb_b, dtb_p = make_f32_buf([0.1])
+    q34_b, q34_p = make_bf16_buf(row0_q + row2_q + [0.0] * (32 * 128))
+    k34_b, k34_p = make_bf16_buf(row0_k + row2_k + [0.0] * (32 * 128))
+    v34_b, v34_p = make_bf16_buf(row0_v + row2_v + [0.0] * (32 * 128))
+    opre_b, opre_p = make_bf16_buf([0.0] * (34 * 128))
+    opst_b, opst_p = make_bf16_buf([0.0] * (2 * 128))
+    w34fns["qwen_gdn_exact_edge_pre_128_128_pdl"](1, 1, 4, 0, sp_pre_p, 65536, si0_p, srb0_p, src34_p, pos_pre_p, q34_p, k34_p, v34_p, ba_p, alog_p, dtb_p, opre_p, 1, 1, 1, 1, 0)
+    w34fns["qwen_gdn_exact_edge_post_128_128_pdl"](1, 1, 4, 0, sp_pst_p, 65536, si0_p, srb0_p, src2_p, pos_pst_p, q2_p, k2_p, v2_p, ba_p, alog_p, dtb_p, opst_p, 1, 1, 1, 1, 0)
+    assert_close("w34_gdn_pre_vs_post_out", read_bf16_buf(opre_b)[:256], read_bf16_buf(opst_b), atol=1e-3, rtol=1e-3)
+    assert_close("w34_gdn_pre_vs_post_state_hi", list(sp_pre_b)[112 * 128:], list(sp_pst_b)[112 * 128:], atol=1e-5, rtol=1e-5)
+
+    # 3. d41_index_score_direct_256 (32-warp XOR-swizzled s_k[4096], 13 keys = 8 + 5) vs exact d41_index_score_ref_256!
+    n_keys = 13
+    iq_vals = [0.125 * (((h * 7 + d * 3) % 9) - 4) for h in range(32) for d in range(128)]
+    ik_vals = [0.25 * (((k * 5 + d * 2) % 7) - 3) for k in range(16) for d in range(128)]
+    hw_vals = [0.25 * (1 + (h & 3)) for h in range(32)]
+    iq_b, iq_p = make_bf16_buf(iq_vals)
+    ik_b, ik_p = make_bf16_buf(ik_vals)
+    hw_b, hw_p = make_bf16_buf(hw_vals)
+    pt_idx_b, pt_idx_p = make_u32_buf([0])
+    err_idx_b, err_idx_p = make_u32_buf([0] * 16)
+    iv56 = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIQIII", iv56, 0, ik_p, pt_idx_p, 1, 1, 1, 0, err_idx_p, 1, 0, 1)
+    cl_idx_b, cl_idx_p = make_u32_buf([n_keys])
+    rp_idx_b, rp_idx_p = make_u32_buf([n_keys - 1])
+    sc_dir_b, sc_dir_p = make_f32_buf([-99.0] * 16)
+    sc_ref_b, sc_ref_p = make_f32_buf([-99.0] * n_keys)
+    w34fns["d41_index_score_direct_256"](1, 1, 1, 0, iq_p, hw_p, ctypes.byref(iv56), si0_p, cl_idx_p, rp_idx_p, 0, 0, 1, 16, 1.0, sc_dir_p, 0, 0, 0, 16, 256)
+    w34fns["d41_index_score_ref_256"](2, 1, 1, 0, iq_p, ik_p, hw_p, sc_ref_p, n_keys, 32, 128)
+    assert_close("w34_d41_index_score_direct_xor_vs_ref", list(sc_dir_b)[:n_keys], list(sc_ref_b), atol=2e-2, rtol=1e-2)
+    assert all(x < -1e30 for x in list(sc_dir_b)[n_keys:16])
+
+    # 4. head_certified_fp8_score_mma_16x64 (28-warp L1 hidden_norm_f32, rows=11, cand=21, hidden_dim=128, row_stride=32):
+    e4_codes34 = (0x38, 0x3C, 0x30, 0x40)
+    e4_vals34 = (1.0, 1.5, 0.5, 2.0)
+    mh34, nh34, kh34, str34 = 11, 21, 128, 32
+    hb34, hp34 = make_bf16_buf([0.25 * (1 + ((r + (k >> 5)) & 3)) for r in range(mh34) for k in range(kh34)])
+    spb34, spp34 = make_u8_buf([e4_codes34[(c + (k >> 4)) & 3] for c in range(nh34) for k in range(kh34)])
+    sscb34, sscp34 = make_f32_buf([0.5 + 0.25 * ((c + g) & 3) for c in range(nh34) for g in range(4)])
+    cnb34, cnp34 = make_f32_buf([0.125 * (1 + ((c + g) & 3)) for c in range(nh34) for g in range(4)])
+    hnb34, hnp34 = make_f32_buf([x for r in range(mh34) for x in ([0.5 * (1 + ((r + g) & 3)) for g in range(4)] + [999.0] * (str34 - 4))])
+    csb34, csp34 = make_f32_buf([-7.0] * (mh34 * str34))
+    bdb34, bdp34 = make_f32_buf([-7.0] * (mh34 * str34))
+    w34fns["head_certified_fp8_score_mma_16x64"](1, 1, 1, 0, hp34, spp34, sscp34, cnp34, hnp34, csp34, bdp34, str34, mh34, nh34, kh34)
+    u_eps34 = 5.9604645e-8
+    bsc34 = 1.0 + (10.0 * u_eps34) / (1.0 - 10.0 * u_eps34)
+    for r in range(mh34):
+        for c in range(nh34):
+            es = sum((16.0 * (0.25 * (1 + ((r + g) & 3))) * (e4_vals34[(c + g * 2) & 3] + e4_vals34[(c + g * 2 + 1) & 3])) * (0.5 + 0.25 * ((c + g) & 3)) for g in range(4))
+            eb = sum((0.125 * (1 + ((c + g) & 3))) * (0.5 * (1 + ((r + g) & 3))) for g in range(4)) * bsc34
+            assert abs(csb34[r * str34 + c] - es) < 1e-3 and abs(bdb34[r * str34 + c] - eb) < 1e-3
+        assert csb34[r * str34 + nh34] == -7.0
+
+    # 5. d41_window_fold_whole_256 (48 warps, 12-key tile loop across 29 keys = 12 + 12 + 5 tiles, pos=28, wave_first=28):
+    #    Ring keys 0..27 have V=2.0, wave key 28 has V=31.0 (all Q*K=0 with qk_scale=0 -> uniform weight 1 each -> sum=29, unnormalized acc = 28*2 + 31 = 87.0)!
+    rec_w_b, rec_w_p = make_f32_buf([-1.0e30, 0.0] + [0.0] * 512)
+    qw_b, qw_p = make_bf16_buf([0.25] * 512)
+    wkv_b, wkv_p = make_bf16_buf([31.0] * 512)
+    ring_b, ring_p = make_bf16_buf(([2.0] * 512) * 32)
+    pos_w_b, pos_w_p = make_u32_buf([28])
+    z_u32_b, z_u32_p = make_u32_buf([0, 0])
+    w34fns["d41_window_fold_whole_256"](1, 1, 1, 0, rec_w_p, 1, qw_p, wkv_p, ring_p, pos_w_p, z_u32_p, z_u32_p, z_u32_p, z_u32_p, z_u32_p, 32 * 512, 32, 0.0, 0)
+    assert_close("w34_window_fold_whole_tile12_rsum", [rec_w_b[1]], [29.0], atol=1e-4, rtol=1e-4)
+    assert_close("w34_window_fold_whole_tile12_acc", list(rec_w_b)[2:514], [87.0] * 512, atol=1e-3, rtol=1e-3)
+
+    # 6. std_linear_skinny_cell_256 (red[1024] across 5 rows = 4 + 1 tiles), std_linear_skinny_dense_fp8_r16 (13 rows), std_linear_skinny_multi_fp8_r8 (2 parts):
+    kt_c, cells_c, rows_c, in_c, out_c = 2, 1, 5, 64, 16
+    cell_w = bytearray(kt_c * cells_c * 272)
+    for t in range(kt_c):
+        cell_w[t * 272:t * 272 + 256] = bytes([0x22 if t == 0 else 0x44]) * 256
+        cell_w[t * 272 + 256:t * 272 + 272] = bytes([127 + t]) * 16
+    cw_b34, cw_p34 = make_u8_buf(list(cell_w))
+    ca_b34, ca_p34 = make_bf16_buf([0.25 * (r + 1) for r in range(rows_c) for _ in range(in_c)])
+    cgro_b34, cgro_p34 = make_u32_buf([0, rows_c])
+    co_b34, co_p34 = make_bf16_buf([-777.0] * (rows_c * out_c))
+    w34fns["std_linear_skinny_cell_256"](1, 1, 1, 0, cw_p34, 0, ca_p34, co_p34, cgro_p34, 0, (kt_c * 272) >> 4, 1, 1, 1, in_c, out_c, kt_c, cells_c)
+    exp_co = [0.25 * (r + 1) * (32.0 * 1.0 * 1.0 + 32.0 * 2.0 * 2.0) for r in range(rows_c) for _ in range(out_c)]
+    assert_close("w34_skinny_cell_256_5rows", read_bf16_buf(co_b34), exp_co, atol=1e-2, rtol=1e-3)
+
+    r_d16, k_d16, n_d16 = 13, 32, 5
+    wd16_b, wd16_p = make_u8_buf([0x38] * (n_d16 * k_d16))
+    sd16_b, sd16_p = make_f32_buf([0.5 * (c + 1) for c in range(n_d16)])
+    ad16_b, ad16_p = make_bf16_buf([0.25 * (r + 1) for r in range(r_d16) for _ in range(k_d16)])
+    od16_b, od16_p = make_bf16_buf([-777.0] * (r_d16 * (n_d16 + 1)))
+    w34fns["std_linear_skinny_dense_fp8_r16"](1, 1, 1, 0, wd16_p, ad16_p, od16_p, 0, sd16_p, 0, 0, 0, 0, 0, r_d16, k_d16, n_d16, n_d16 + 1, 0, 1)
+    got_d16 = read_bf16_buf(od16_b)
+    for r in range(r_d16):
+        assert_close(f"w34_dense_fp8_r16_r{r}", got_d16[r * (n_d16 + 1):r * (n_d16 + 1) + n_d16], [32.0 * 0.25 * (r + 1) * 0.5 * (c + 1) for c in range(n_d16)], atol=1e-2, rtol=1e-3)
+        assert got_d16[r * (n_d16 + 1) + n_d16] == canary_bf34
+
+    wm0_b, wm0_p = make_u8_buf([0x38] * (4 * 32))
+    wm1_b, wm1_p = make_u8_buf([0x40] * (3 * 32))
+    sm0_b, sm0_p = make_f32_buf([1.0] * 4)
+    sm1_b, sm1_p = make_f32_buf([0.5] * 3)
+    om0_b, om0_p = make_bf16_buf([-777.0] * (6 * 4))
+    om1_b, om1_p = make_bf16_buf([-777.0] * (6 * 3))
+    mdesc = (ctypes.c_ubyte * 216)()
+    struct.pack_into("<QQ", mdesc, 0, wm0_p, wm1_p)
+    struct.pack_into("<QQ", mdesc, 32, om0_p, om1_p)
+    struct.pack_into("<QQ", mdesc, 96, sm0_p, sm1_p)
+    struct.pack_into("<II", mdesc, 128, 4, 3)
+    struct.pack_into("<II", mdesc, 144, 4, 3)
+    struct.pack_into("<II", mdesc, 176, 1, 1)
+    struct.pack_into("<II", mdesc, 192, 0, 1)
+    struct.pack_into("<II", mdesc, 208, 2, 0)
+    w34fns["std_linear_skinny_multi_fp8_r8"](2, 1, 1, 0, ctypes.byref(mdesc), ad16_p, 0, 0, 0, 0, 6, 32)
+    assert_close("w34_multi_fp8_r8_p0", read_bf16_buf(om0_b), [32.0 * 0.25 * (r + 1) for r in range(6) for _ in range(4)], atol=1e-2, rtol=1e-3)
+    assert_close("w34_multi_fp8_r8_p1", read_bf16_buf(om1_b), [32.0 * 0.25 * (r + 1) * 2.0 * 0.5 for r in range(6) for _ in range(3)], atol=1e-2, rtol=1e-3)
+
+    # 7. glm52_moe_mma_w2_k128_nvfp4_m16 (3-tile persistent depbar_le(1) wraparound, grid_x=1, experts=3) & 32-warp moe_nvfp4_skinny_w1w3_single_l16:
+    hid_nv = 128
+    w2_nv3 = [0x22] * (hid_nv * 64) + [0x44] * (hid_nv * 64) + [0x33] * (hid_nv * 64)
+    w2_nv3_b, w2_nv3_p = make_u8_buf(w2_nv3)
+    s2_nv3_bytes = bytearray(3 * 4 + 3 * hid_nv * 8)
+    struct.pack_into("<fff", s2_nv3_bytes, 0, 1.0, 0.5, 1.0)
+    s2_nv3_bytes[12:] = bytes([0x38]) * (3 * hid_nv * 8)
+    s2_nv3_b, s2_nv3_p = make_u8_buf(list(s2_nv3_bytes))
+    in_nv3_b, in_nv3_p = make_bf16_buf([0.5] * (3 * 128))
+    gro_nv3_b, gro_nv3_p = make_u32_buf([0, 1, 2, 3])
+    tp_nv3_b, tp_nv3_p = make_u32_buf([0, 1, 2, 3])
+    out_nv3_b, out_nv3_p = make_bf16_buf([-777.0] * (3 * hid_nv))
+    w34fns["glm52_moe_mma_w2_k128_nvfp4_m16"](1, 1, 1, 32768, w2_nv3_p, s2_nv3_p, in_nv3_p, gro_nv3_p, tp_nv3_p, out_nv3_p, 0, 1, 0, hid_nv, 3)
+    got_nv3 = read_bf16_buf(out_nv3_b)
+    assert_close("w34_glm52_w2_nvfp4_3tiles_e0", got_nv3[:128], [64.0] * 128, atol=1e-2, rtol=1e-2)
+    assert_close("w34_glm52_w2_nvfp4_3tiles_e1", got_nv3[128:256], [64.0] * 128, atol=1e-2, rtol=1e-2)
+    assert_close("w34_glm52_w2_nvfp4_3tiles_e2", got_nv3[256:384], [96.0] * 128, atol=1e-2, rtol=1e-2)
+
+    kw1, nw1 = 64, 4
+    w1_s_b, w1_s_p = make_u32_buf([0x22222222] * (nw1 * (kw1 // 32) * 4))
+    w3_s_b, w3_s_p = make_u32_buf([0x44444444] * (nw1 * (kw1 // 32) * 4))
+    s1_s_b, s1_s_p = make_u8_buf([0, 0, 0x80, 0x3F] + [0x38] * (nw1 * (kw1 // 32) * 2))
+    a1_s_b, a1_s_p = make_bf16_buf([0.0625] * kw1)
+    pw_s_b, pw_s_p = make_f32_buf([0.5])
+    gro1_b, gro1_p = make_u32_buf([0, 1])
+    out_w13_b, out_w13_p = make_bf16_buf([-777.0] * (nw1 + 1))
+    w34fns["moe_nvfp4_skinny_w1w3_single_l16"](1, 1, 1, 0, w1_s_p, s1_s_p, w3_s_p, s1_s_p, a1_s_p, pw_s_p, gro1_p, z_u32_p, out_w13_p, kw1, nw1, 1)
+    exp_g = 64.0 * 0.0625 * 1.0
+    exp_u = 64.0 * 0.0625 * 2.0
+    exp_w13 = (exp_g / (1.0 + math.exp(-exp_g))) * exp_u * 0.5
+    got_w13 = read_bf16_buf(out_w13_b)
+    assert_close("w34_moe_nvfp4_skinny_w1w3_single_l16", got_w13[:nw1], [exp_w13] * nw1, atol=3e-2, rtol=5e-3)
+    assert got_w13[nw1] == canary_bf34
+
+    print("  PASS wave34 recurrent st_hi snapshots + 32-warp XOR d41_index_score + 28-warp head_cert_16x64 + 48-warp tile-12 window_fold + 32-warp skinny/moe_nvfp4 + 3-tile w2_nvfp4 CPU-exec")
+    return 10
 
 
 if __name__ == "__main__":
