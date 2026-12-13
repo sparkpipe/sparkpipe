@@ -64,7 +64,7 @@
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_DECAY 0.9f
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_FRAMES 4.0f
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_FLOOR 1.00f
-#define SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO 3.2f
+#define SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO 2.5f
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_BACKOFF_TOKENS 64u
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_FAILURE_TOKENS 8u
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_BACKOFF_MAX_TOKENS 1024u
@@ -2791,9 +2791,8 @@ static uint32_t SparkModelBatchPlanDraft(SparkModelBatchEngine *engine,
 	frame.proven_drafts = request->draft_proven; frame.context = position + 1u > plan.context ? position + 1u : plan.context;
 	if ( request->draft_run_drafts != 0u && match.source_end == request->draft_run_source ) {
 		const uint32_t doubled = 2u * request->draft_run_drafts < limit ? 2u * request->draft_run_drafts : limit;
-		const float chain_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,frame.context);
-		const float doubled_ns = SparkSpeculationFrameCost(&engine->frame_model,doubled + 1u,frame.context);
-		if ( doubled < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS && (chain_ns == 0.0f || doubled_ns == 0.0f || doubled_ns <= SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO * chain_ns) )
+		const float chain_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,frame.context), doubled_ns = SparkSpeculationFrameCost(&engine->frame_model,doubled + 1u,frame.context);
+		if ( doubled < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS && (chain_ns == 0.0f || doubled_ns == 0.0f || doubled_ns <= (request->draft_run_drafts <= 4u ? 3.2f : SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO) * chain_ns) )
 			frame.minimum = doubled;
 	}
 	frame.match_length = match.match_length; frame.sampled = request->sampling.inverse_temperature != 0.0f ? 1u : 0u; frame.cost_cap_ns = plan.cost_cap_ns;
@@ -3627,8 +3626,8 @@ static void SparkModelBatchPeriodicWork(SparkModelBatchEngine *engine) {
 	if ( engine->peer_prefix_index_count != 0u && now >= engine->peer_prefix_next_import_ns ) {
 		SparkModelBatchImportPeerPrefixes(engine); engine->peer_prefix_next_import_ns = now + SPARK_MODEL_BATCH_PEER_PREFIX_INTERVAL_NS;
 	}
-	if ( now >= engine->next_status_ns ) {
-		if ( engine->live_request_count == 0u && engine->verify_lane_count >= engine->frame_logged + 64u ) SparkModelBatchLogFrames(engine);
+	if ( now >= engine->next_status_ns && (engine->live_request_count == 0u || engine->context_tokens == 0u || now >= engine->next_status_ns + 15u * SPARK_MODEL_BATCH_STATUS_INTERVAL_NS) ) {
+		if ( engine->verify_lane_count >= engine->frame_logged + 64u ) SparkModelBatchLogFrames(engine);
 		(void)SparkModelPipelineClientRequestStatus(engine->pipeline); engine->next_status_ns = now + SPARK_MODEL_BATCH_STATUS_INTERVAL_NS;
 	}
 	if ( now >= engine->prefix_index_next_save_ns && engine->prefix_index_dirty != 0u &&
