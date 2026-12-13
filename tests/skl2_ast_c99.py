@@ -191,9 +191,13 @@ RUNTIME_HEADER = r'''
 #include <stdlib.h>
 #include <string.h>
 
-static inline uint32_t skl2_chk_smem_align(uint32_t off, uint32_t align, const char *op) {
+static inline uint32_t skl2_chk_smem_align(uint32_t off, uint32_t align, uint32_t limit, const char *op) {
     if ((off & (align - 1u)) != 0u) {
         fprintf(stderr, "SKL2 misaligned shared memory in %s: offset 0x%x is not %u-byte aligned\n", op, off, align);
+        abort();
+    }
+    if (off > limit || limit - off < align) {
+        fprintf(stderr, "SKL2 out-of-bounds shared memory in %s: offset 0x%x + %u > 0x%x\n", op, off, align, limit);
         abort();
     }
     return off;
@@ -250,6 +254,7 @@ typedef struct {
     uint32_t bx, by, bz;
     uint32_t ntid_x;
     uint32_t dyn_smem_base;
+    uint32_t total_smem;
     uint8_t *smem;
     uint32_t cluster_size;
     uint8_t **cluster_smem;
@@ -539,12 +544,12 @@ typedef struct {
 
 static inline void skl2_mbar_init(skl2_cta_t *cta, uint32_t mbar_off, uint32_t arrive_cnt) {
     (void)arrive_cnt;
-    uint64_t *mb = (uint64_t *)(cta->smem + skl2_chk_smem_align(mbar_off, 8u, "mbar_init"));
+    uint64_t *mb = (uint64_t *)(cta->smem + skl2_chk_smem_align(mbar_off, 8u, cta->total_smem, "mbar_init"));
     __atomic_store_n(mb, 0ULL, __ATOMIC_SEQ_CST);
 }
 
 static inline void skl2_mbar_arrive_tx(skl2_cta_t *cta, uint32_t mbar_off, uint32_t tx_bytes) {
-    uint64_t *mb = (uint64_t *)(cta->smem + skl2_chk_smem_align(mbar_off, 8u, "mbar_arrive_tx"));
+    uint64_t *mb = (uint64_t *)(cta->smem + skl2_chk_smem_align(mbar_off, 8u, cta->total_smem, "mbar_arrive_tx"));
     if (tx_bytes == 0u) {
         __atomic_fetch_xor(mb, 1ULL, __ATOMIC_SEQ_CST);
     } else {
@@ -556,13 +561,13 @@ static inline void skl2_mbar_arrive_tx(skl2_cta_t *cta, uint32_t mbar_off, uint3
 }
 
 static inline void skl2_mbar_wait_parity(skl2_cta_t *cta, uint32_t mbar_off, uint32_t parity) {
-    uint64_t *mb = (uint64_t *)(cta->smem + skl2_chk_smem_align(mbar_off, 8u, "mbar_wait_parity"));
+    uint64_t *mb = (uint64_t *)(cta->smem + skl2_chk_smem_align(mbar_off, 8u, cta->total_smem, "mbar_wait_parity"));
     uint64_t want = (uint64_t)(parity & 1u);
     while ((__atomic_load_n(mb, __ATOMIC_SEQ_CST) & 1ULL) == want) {}
 }
 
 static inline void skl2_ldgsts128_z(skl2_cta_t *cta, uint32_t sm_off, uint64_t g_addr, uint32_t pred) {
-    uint8_t *dst = cta->smem + skl2_chk_smem_align(sm_off, 16u, "ldgsts128_z");
+    uint8_t *dst = cta->smem + skl2_chk_smem_align(sm_off, 16u, cta->total_smem, "ldgsts128_z");
     if (pred) memcpy(dst, (const void *)(uintptr_t)g_addr, 16);
     else memset(dst, 0, 16);
 }
@@ -782,14 +787,14 @@ static inline skl2_u32x4 skl2_ldsm_x4(skl2_cta_t *cta, uint32_t wid, uint32_t la
     skl2_u32x4 out;
     if (!trans) {
         for (uint32_t m = 0u; m < 4u; ++m) {
-            uint32_t src_addr = skl2_chk_smem_align(cta->warp_ldsm[wid][m * 8u + gid], 16u, "ldsm_x4") + tg * 4u;
+            uint32_t src_addr = skl2_chk_smem_align(cta->warp_ldsm[wid][m * 8u + gid], 16u, cta->total_smem, "ldsm_x4") + tg * 4u;
             memcpy(&out.v[m], cta->smem + src_addr, 4);
         }
     } else {
         for (uint32_t m = 0u; m < 4u; ++m) {
             uint16_t lo, hi;
-            uint32_t a0 = skl2_chk_smem_align(cta->warp_ldsm[wid][m * 8u + 2u * tg + 0u], 16u, "ldsm_x4_t") + gid * 2u;
-            uint32_t a1 = skl2_chk_smem_align(cta->warp_ldsm[wid][m * 8u + 2u * tg + 1u], 16u, "ldsm_x4_t") + gid * 2u;
+            uint32_t a0 = skl2_chk_smem_align(cta->warp_ldsm[wid][m * 8u + 2u * tg + 0u], 16u, cta->total_smem, "ldsm_x4_t") + gid * 2u;
+            uint32_t a1 = skl2_chk_smem_align(cta->warp_ldsm[wid][m * 8u + 2u * tg + 1u], 16u, cta->total_smem, "ldsm_x4_t") + gid * 2u;
             memcpy(&lo, cta->smem + a0, 2);
             memcpy(&hi, cta->smem + a1, 2);
             out.v[m] = (uint32_t)lo | ((uint32_t)hi << 16);
@@ -806,7 +811,7 @@ static inline skl2_u32x2 skl2_ldsm_x2(skl2_cta_t *cta, uint32_t wid, uint32_t la
     uint32_t tg = lane & 3u;
     skl2_u32x2 out;
     for (uint32_t m = 0u; m < 2u; ++m) {
-        uint32_t src_addr = skl2_chk_smem_align(cta->warp_ldsm[wid][m * 8u + gid], 16u, "ldsm_x2") + tg * 4u;
+        uint32_t src_addr = skl2_chk_smem_align(cta->warp_ldsm[wid][m * 8u + gid], 16u, cta->total_smem, "ldsm_x2") + tg * 4u;
         memcpy(&out.v[m], cta->smem + src_addr, 4);
     }
     skl2_bar_wait(&cta->warp_bar[wid]);
@@ -857,6 +862,7 @@ static void skl2_launch_grid(void *(*fn)(void *), uint32_t gx, uint32_t gy, uint
                             c->bx = bx0 + lx; c->by = by0 + ly; c->bz = bz0 + lz;
                             c->ntid_x = block_threads;
                             c->dyn_smem_base = dyn_base;
+                            c->total_smem = total_smem;
                             c->smem = cl_smem[r];
                             c->cluster_size = cl_n;
                             c->cluster_smem = cl_smem;
@@ -1124,7 +1130,7 @@ class KernelC99Emitter:
             rk_c, _ = self.emit_expr(args[1])
             ic, _ = self.emit_expr(args[2])
             ct = C_TYPES[elem_t]
-            return f"(*({ct} *)(_cta->cluster_smem[(uint32_t)({rk_c}) % _cta->cluster_size] + skl2_chk_smem_align({bo}u + (uint32_t)({ic}) * {eb}u, 4u, \"cluster_lds32\")))", elem_t
+            return f"(*({ct} *)(_cta->cluster_smem[(uint32_t)({rk_c}) % _cta->cluster_size] + skl2_chk_smem_align({bo}u + (uint32_t)({ic}) * {eb}u, 4u, _cta->total_smem, \"cluster_lds32\")))", elem_t
         if name == "globaltimer_u64":
             return "0ULL", "u64"
         if name == "ptr_add":
@@ -1176,50 +1182,50 @@ class KernelC99Emitter:
             else:
                 vt = "f32x4" if elem_t == "f32" else "u32x4"
             ct = C_TYPES[vt]
-            return f"(*({ct} *)(_cta->smem + skl2_chk_smem_align({bo}u + (uint32_t)({ic}) * {eb}u, {al}u, \"{name}\")))", vt
+            return f"(*({ct} *)(_cta->smem + skl2_chk_smem_align({bo}u + (uint32_t)({ic}) * {eb}u, {al}u, _cta->total_smem, \"{name}\")))", vt
         if name in ("sts32", "sts64", "sts128"):
             _, eb, _, bo = self.smem_map[args[0][1]]
             ic, _ = self.emit_expr(args[1])
             vc, vt = self.emit_expr(args[2])
             al = 16 if name == "sts128" else (8 if name == "sts64" else 4)
-            off_c = f"skl2_chk_smem_align({bo}u + (uint32_t)({ic}) * {eb}u, {al}u, \"{name}\")"
+            off_c = f"skl2_chk_smem_align({bo}u + (uint32_t)({ic}) * {eb}u, {al}u, _cta->total_smem, \"{name}\")"
             if name == "sts64" and vt in ("u32", "i32", "u16", "u8"):
                 return f"(*(uint64_t *)(_cta->smem + {off_c}) = (uint64_t)(uint32_t)({vc}), 0u)", "u32"
             ct = C_TYPES[vt]
             return f"(*({ct} *)(_cta->smem + {off_c}) = ({ct})({vc}), 0u)", "u32"
         if name in ("lds8_addr", "lds32_addr", "lds128_addr"):
             ac, _ = self.emit_expr(args[0])
-            if name == "lds8_addr": return f"((uint32_t)(*(uint8_t *)(_cta->smem + (uint32_t)({ac}))))", "u32"
-            if name == "lds32_addr": return f"(*(uint32_t *)(_cta->smem + skl2_chk_smem_align((uint32_t)({ac}), 4u, \"lds32_addr\")))", "u32"
-            return f"(*(skl2_u32x4 *)(_cta->smem + skl2_chk_smem_align((uint32_t)({ac}), 16u, \"lds128_addr\")))", "u32x4"
+            if name == "lds8_addr": return f"((uint32_t)(*(uint8_t *)(_cta->smem + skl2_chk_smem_align((uint32_t)({ac}), 1u, _cta->total_smem, \"lds8_addr\"))))", "u32"
+            if name == "lds32_addr": return f"(*(uint32_t *)(_cta->smem + skl2_chk_smem_align((uint32_t)({ac}), 4u, _cta->total_smem, \"lds32_addr\")))", "u32"
+            return f"(*(skl2_u32x4 *)(_cta->smem + skl2_chk_smem_align((uint32_t)({ac}), 16u, _cta->total_smem, \"lds128_addr\")))", "u32x4"
         if name in ("sts32_addr", "sts128_addr"):
             ac, _ = self.emit_expr(args[0])
             vc, vt = self.emit_expr(args[1])
             ct = C_TYPES[vt]
             al = 16 if name == "sts128_addr" else 4
-            return f"(*({ct} *)(_cta->smem + skl2_chk_smem_align((uint32_t)({ac}), {al}u, \"{name}\")) = ({ct})({vc}), 0u)", "u32"
+            return f"(*({ct} *)(_cta->smem + skl2_chk_smem_align((uint32_t)({ac}), {al}u, _cta->total_smem, \"{name}\")) = ({ct})({vc}), 0u)", "u32"
         if name in ("dyn_lds32", "dyn_lds32_f32", "dyn_lds32_bf32", "dyn_lds128", "dyn_lds128_f32"):
             ic, _ = self.emit_expr(args[0])
             eb = 1 if name == "dyn_lds32_bf32" else 4
             al = 16 if "128" in name else 4
             vt = ("f32x4" if "128" in name else "f32") if name.endswith("f32") else ("u32x4" if "128" in name else "u32")
             ct = C_TYPES[vt]
-            return f"(*({ct} *)(_cta->smem + skl2_chk_smem_align(_cta->dyn_smem_base + (uint32_t)({ic}) * {eb}u, {al}u, \"{name}\")))", vt
+            return f"(*({ct} *)(_cta->smem + skl2_chk_smem_align(_cta->dyn_smem_base + (uint32_t)({ic}) * {eb}u, {al}u, _cta->total_smem, \"{name}\")))", vt
         if name in ("dyn_sts32", "dyn_sts128"):
             ic, _ = self.emit_expr(args[0])
             vc, vt = self.emit_expr(args[1])
             ct = C_TYPES[vt]
             al = 16 if name == "dyn_sts128" else 4
-            return f"(*({ct} *)(_cta->smem + skl2_chk_smem_align(_cta->dyn_smem_base + (uint32_t)({ic}) * 4u, {al}u, \"{name}\")) = ({ct})({vc}), 0u)", "u32"
+            return f"(*({ct} *)(_cta->smem + skl2_chk_smem_align(_cta->dyn_smem_base + (uint32_t)({ic}) * 4u, {al}u, _cta->total_smem, \"{name}\")) = ({ct})({vc}), 0u)", "u32"
         if name == "ldgsts128":
             _, eb, _, bo = self.smem_map[args[0][1]]
             ic, _ = self.emit_expr(args[1])
             gc, _ = self.emit_expr(args[2])
-            return f"(memcpy(_cta->smem + skl2_chk_smem_align({bo}u + (uint32_t)({ic}) * {eb}u, 16u, \"ldgsts128\"), (const void *)(uintptr_t)({gc}), 16), 0u)", "u32"
+            return f"(memcpy(_cta->smem + skl2_chk_smem_align({bo}u + (uint32_t)({ic}) * {eb}u, 16u, _cta->total_smem, \"ldgsts128\"), (const void *)(uintptr_t)({gc}), 16), 0u)", "u32"
         if name == "ldgsts128_addr":
             sc, _ = self.emit_expr(args[0])
             gc, _ = self.emit_expr(args[1])
-            return f"(memcpy(_cta->smem + skl2_chk_smem_align((uint32_t)({sc}), 16u, \"ldgsts128_addr\"), (const void *)(uintptr_t)({gc}), 16), 0u)", "u32"
+            return f"(memcpy(_cta->smem + skl2_chk_smem_align((uint32_t)({sc}), 16u, _cta->total_smem, \"ldgsts128_addr\"), (const void *)(uintptr_t)({gc}), 16), 0u)", "u32"
         if name == "ldgsts128_z":
             sc, _ = self.emit_expr(args[0])
             gc, _ = self.emit_expr(args[1])
@@ -1228,7 +1234,7 @@ class KernelC99Emitter:
         if name == "ldgsts32":
             sc, _ = self.emit_expr(args[0])
             gc, _ = self.emit_expr(args[1])
-            return f"(memcpy(_cta->smem + skl2_chk_smem_align((uint32_t)({sc}), 4u, \"ldgsts32\"), (const void *)(uintptr_t)({gc}), 4), 0u)", "u32"
+            return f"(memcpy(_cta->smem + skl2_chk_smem_align((uint32_t)({sc}), 4u, _cta->total_smem, \"ldgsts32\"), (const void *)(uintptr_t)({gc}), 4), 0u)", "u32"
         if name in ("ldsm_x4", "ldsm_x4_t"):
             sc, _ = self.emit_expr(args[0])
             return f"skl2_ldsm_x4(_cta, _wid, _lane, (uint32_t)({sc}), {1 if name == 'ldsm_x4_t' else 0})", "u32x4"
