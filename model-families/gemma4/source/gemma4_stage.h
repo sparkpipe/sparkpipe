@@ -491,7 +491,7 @@ static inline SparkStatus GemmaAttention(GemmaState *state, const SparkStageRunn
 	{
 		if ( !gate_done && GemmaProject(layer->gate, state->normed, state->gate_logits, 0, rows, c->hidden, gate_out, step, stream) != LM_LAUNCH_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( !prefill_wave && (rows <= 16u || exact != 0u) && width >= 256u && width <= 1024u && (width & 7u) == 0u )
+		if ( !prefill_wave && (rows <= 8u || exact != 0u) && width >= 256u && width <= 1024u && (width & 7u) == 0u )
 		{
 			const SparkGpuArg a[10] = { SparkGpuArgP(state->merged), SparkGpuArgP(state->gate_logits), SparkGpuArgP(layer->out), SparkGpuArgP(state->partial),
 				SparkGpuArgU32(rows), SparkGpuArgU32(width), SparkGpuArgU32(c->hidden), SparkGpuArgU32(hd), SparkGpuArgU32(gate_out), SparkGpuArgU32(c->head_gate != 0u ? 1u : 0u) };
@@ -537,7 +537,7 @@ static inline SparkStatus GemmaMlp(GemmaState *state, const SparkStageRunnerStep
 				{ fused_rt = true; state->router_fused_done = 1u; }
 		}
 	}
-	if ( !done && !fused_rt && !prefill && (rows <= 16u || exact != 0u) && (c->hidden & 7u) == 0u )
+	if ( !done && !fused_rt && !prefill && (rows <= 8u || exact != 0u) && (c->hidden & 7u) == 0u )
 	{
 		if ( 2u * ffn <= LM_SKINNY_SPLIT_MAX_OUTPUTS && c->hidden >= 2048u )
 		{
