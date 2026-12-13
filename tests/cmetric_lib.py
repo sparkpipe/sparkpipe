@@ -89,6 +89,7 @@ OPC12_KIND: dict[int, str] = {
     0x421: "FADD_I",
     0x223: "FFMA_R",
     0x823: "FFMA_I",
+    0x547: "BRA",
     0x947: "BRA",
     0x94D: "EXIT",
     0x97E: "LDG256",
@@ -328,7 +329,7 @@ def score_kernel_sass(
     in_loop = [0] * n
     loop_count = 0
     for idx, (lo, hi) in enumerate(raw_insns):
-        if (lo & 0xFFF) == 0x947:
+        if (lo & 0xFFF) in (0x947, 0x547):
             tgt = decode_bra_target(idx, lo, hi)
             if 0 <= tgt <= idx:
                 loop_count += 1
