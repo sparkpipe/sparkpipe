@@ -681,6 +681,7 @@ def main():
     checked += _test_wave25_skinny_fp4_and_g5n_shared_down_kernels()
     checked += _test_wave26_batch16_kda_up_fp4_128_grp_fp8_and_cell_mma()
     checked += _test_wave27_tri16_solve_and_latent_partial_wacc_kernels()
+    checked += _test_wave28_moe_w2_async_ling_k80_wy_state_and_split_decode()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -3982,6 +3983,146 @@ def _test_wave27_tri16_solve_and_latent_partial_wacc_kernels():
         assert_close(f"w27_prefill_512_64_vs_partial_h2_head{h}", out_pf, out_h2, atol=1.5e-2, rtol=1.5e-2)
 
     print("  PASS wave27 sh_delta_rule_chunk_32 (24w) + qwen_gdn_scalar_chunk_32 vs exact serial + sh_attn_latent_partial_{h1(32w),h2(24w)} + sh_attn_latent_prefill_512_64 CPU-exec")
+    return 6
+
+
+def _test_wave28_moe_w2_async_ling_k80_wy_state_and_split_decode():
+    rng28 = random.Random(20261228)
+    _, w28fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/moe_mma.skl2", [
+            "glm52_moe_mma_w2_k128_bf16_m64",
+            "glm52_moe_mma_w2_k128_fp8_m32",
+            "ling_moe_mma_w2_k80_m32",
+        ]),
+        ("skl2/kernels/recurrent.skl2", [
+            "g5n_kda_wy_prepare_256",
+            "g5n_kda_wy_state_256",
+            "sh_delta_rule_column_128",
+        ]),
+        ("skl2/kernels/attention.skl2", [
+            "d41_attend_split_decode_m1_128",
+            "d41_attend_qt1_table_256",
+        ]),
+    ])
+    canary_v = bf16_u16_to_f32(f32_to_bf16_u16(-777.0))
+
+    # 1. Multi-tile persistent (grid_x=1, total_tiles=2 experts) glm52_moe_mma_w2_k128_bf16_m64 and glm52_moe_mma_w2_k128_fp8_m32
+    #    exercising has_nxt=1 async depbar_le(1) SMEM ping-pong across 2 active experts + canary tail!
+    hid, k128 = 128, 128
+    e0_rows, e1_rows, tot_rows = 6, 9, 18
+    gro2_b, gro2_p = make_u32_buf([0, e0_rows, e0_rows + e1_rows])
+    tp2_b, tp2_p = make_u32_buf([0, 1, 2])
+    w2_bf2_b, w2_bf2_p = make_bf16_buf([0.25] * (hid * k128) + [-0.5] * (hid * k128))
+    in_bf2_b, in_bf2_p = make_bf16_buf(
+        [1.0] * (e0_rows * k128) + [2.0] * (e1_rows * k128) + [9.0] * ((tot_rows - e0_rows - e1_rows) * k128)
+    )
+    out_bf2_b, out_bf2_p = make_bf16_buf([-777.0] * (tot_rows * hid))
+    w28fns["glm52_moe_mma_w2_k128_bf16_m64"](1, 1, 1, 49152, w2_bf2_p, in_bf2_p, gro2_p, tp2_p, out_bf2_p, 0, 1, 0, hid, 2)
+    got_bf2 = read_bf16_buf(out_bf2_b)
+    assert got_bf2[:e0_rows * hid] == [32.0] * (e0_rows * hid)
+    assert got_bf2[e0_rows * hid:(e0_rows + e1_rows) * hid] == [-128.0] * (e1_rows * hid)
+    assert got_bf2[(e0_rows + e1_rows) * hid:] == [canary_v] * ((tot_rows - e0_rows - e1_rows) * hid)
+
+    w2_fp8_2_b, w2_fp8_2_p = make_u8_buf([f32_to_e4m3_u8(0.5)] * (hid * k128) + [f32_to_e4m3_u8(1.0)] * (hid * k128))
+    s2_fp8_2_b, s2_fp8_2_p = make_f32_buf([0.5] * hid + [0.25] * hid)
+    out_fp8_2_b, out_fp8_2_p = make_bf16_buf([-777.0] * (tot_rows * hid))
+    w28fns["glm52_moe_mma_w2_k128_fp8_m32"](1, 1, 1, 49152, w2_fp8_2_p, s2_fp8_2_p, in_bf2_p, gro2_p, tp2_p, out_fp8_2_p, 0, 1, 0, hid, 2)
+    got_fp8_2 = read_bf16_buf(out_fp8_2_b)
+    assert got_fp8_2[:e0_rows * hid] == [32.0] * (e0_rows * hid)
+    assert got_fp8_2[e0_rows * hid:(e0_rows + e1_rows) * hid] == [64.0] * (e1_rows * hid)
+    assert got_fp8_2[(e0_rows + e1_rows) * hid:] == [canary_v] * ((tot_rows - e0_rows - e1_rows) * hid)
+
+    # 2. ling_moe_mma_w2_k80_m32 (power-of-two 64 + 16 = 80 split with depbar_le(1)) across 2 experts with distinct K=0..63 vs K=64..79 weights!
+    n_ling, k_ling = 64, 80
+    w2_l80_vals = []
+    for e_idx, (w_lo, w_hi) in enumerate(((0.5, 1.5), (-0.25, 0.75))):
+        for _ in range(n_ling):
+            w2_l80_vals.extend([w_lo] * 64 + [w_hi] * 16)
+    w2_l80_b, w2_l80_p = make_bf16_buf(w2_l80_vals)
+    in_l80_b, in_l80_p = make_bf16_buf(
+        ([1.0] * 64 + [2.0] * 16) * e0_rows
+        + ([2.0] * 64 + [-1.0] * 16) * e1_rows
+        + ([9.0] * 80) * (tot_rows - e0_rows - e1_rows)
+    )
+    out_l80_b, out_l80_p = make_bf16_buf([-777.0] * (tot_rows * n_ling))
+    w28fns["ling_moe_mma_w2_k80_m32"](1, 1, 1, 16384, w2_l80_p, in_l80_p, gro2_p, tp2_p, out_l80_p, 2, n_ling, 0, n_ling)
+    got_l80 = read_bf16_buf(out_l80_b)
+    # expert 0: 64*(0.5*1.0) + 16*(1.5*2.0) = 32 + 48 = 80.0; expert 1: 64*(-0.25*2.0) + 16*(0.75*-1.0) = -32 - 12 = -44.0
+    assert got_l80[:e0_rows * n_ling] == [80.0] * (e0_rows * n_ling)
+    assert got_l80[e0_rows * n_ling:(e0_rows + e1_rows) * n_ling] == [-44.0] * (e1_rows * n_ling)
+    assert got_l80[(e0_rows + e1_rows) * n_ling:] == [canary_v] * ((tot_rows - e0_rows - e1_rows) * n_ling)
+
+    # 3. g5n_kda_wy_prepare_256 -> g5n_kda_wy_state_256 (2-group async depbar_le(1) across 2 chunks = 40 rows) vs sh_delta_rule_column_128!
+    wy_rows, wy_chunks = 40, 2
+    st_init = [rng28.uniform(-0.05, 0.05) for _ in range(128 * 128)]
+    sp_wy_b, sp_wy_p = make_f32_buf(st_init)
+    sp_col_b, sp_col_p = make_f32_buf(st_init)
+    si0_b, si0_p = make_u32_buf([0])
+    srb_wy_b, srb_wy_p = make_u32_buf([0, wy_rows])
+    srb_col_b, srb_col_p = make_u32_buf([0])
+    src_col_b, src_col_p = make_u32_buf([wy_rows])
+    q_wy_b, q_wy_p = make_bf16_buf([rng28.uniform(-0.35, 0.35) for _ in range(wy_rows * 128)])
+    k_wy_b, k_wy_p = make_bf16_buf([rng28.uniform(-0.35, 0.35) for _ in range(wy_rows * 128)])
+    v_wy_b, v_wy_p = make_bf16_buf([rng28.uniform(-0.35, 0.35) for _ in range(wy_rows * 128)])
+    # Note g5n_kda_wy_prepare_256 takes raw log-decay forget_gate <= 0 (expf(fg)) whereas sh_delta_rule_column_128 also takes log-decay forget_gate (exp2(fg * log2e))!
+    fg_wy_vals = [rng28.uniform(-0.25, -0.02) for _ in range(wy_rows * 128)]
+    wg_wy_vals = [rng28.uniform(0.05, 0.35) for _ in range(wy_rows)]
+    fg_wy_b, fg_wy_p = make_f32_buf(fg_wy_vals)
+    wg_wy_b, wg_wy_p = make_f32_buf(wg_wy_vals)
+    ws_wy_b, ws_wy_p = make_f32_buf([0.0] * (wy_chunks * 5 * 4096 + wy_chunks * 128))
+    out_wy_b, out_wy_p = make_bf16_buf([0.0] * (wy_rows * 128))
+    out_col_b, out_col_p = make_bf16_buf([0.0] * (wy_rows * 128))
+    w28fns["g5n_kda_wy_prepare_256"](wy_chunks, 1, 1, 66048, srb_wy_p, 0, q_wy_p, k_wy_p, v_wy_p, fg_wy_p, wg_wy_p, ws_wy_p, 1, wy_chunks, wy_rows)
+    w28fns["g5n_kda_wy_state_256"](1, 8, 1, 66048, sp_wy_p, 65536, si0_p, srb_wy_p, 0, ws_wy_p, out_wy_p, 1, wy_chunks, wy_rows, 1)
+    w28fns["sh_delta_rule_column_128"](1, 1, 4, 0, sp_col_p, 65536, si0_p, srb_col_p, src_col_p, q_wy_p, k_wy_p, v_wy_p, fg_wy_p, wg_wy_p, out_col_p, 1, 1, 1, 1, 0, 0, 0, 0)
+    assert_close("w28_g5n_kda_wy_state_256_out", read_bf16_buf(out_wy_b), read_bf16_buf(out_col_b), atol=3e-2, rtol=3e-2)
+    assert_close("w28_g5n_kda_wy_state_256_state", list(sp_wy_b), list(sp_col_b), atol=4e-3, rtol=3e-2)
+
+    # 4. d41_attend_split_decode_m1_128 (2-half swizzled depbar_le(1) stage_qk across splits=2) vs d41_attend_qt1_table_256 (hoisted loop barrier) on 20-token window!
+    win_pos, ring_rows = 19, 128
+    cache56 = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIIII", cache56, 0, 0, 0, 1, 1, 1, 1, 0, 1, 1)
+    q16_b, q16_p = make_bf16_buf([rng28.uniform(-0.3, 0.3) for _ in range(16 * 512)])
+    ring_vals = [rng28.uniform(-0.25, 0.25) if r < win_pos else 0.0 for r in range(ring_rows) for _ in range(512)]
+    ring_sd_b, ring_sd_p = make_bf16_buf(ring_vals)
+    ring_qt_b, ring_qt_p = make_bf16_buf(ring_vals)
+    wkv_b, wkv_p = make_bf16_buf([rng28.uniform(-0.25, 0.25) for _ in range(512)])
+    pos_d41_b, pos_d41_p = make_u32_buf([win_pos])
+    zero_u32_b, zero_u32_p = make_u32_buf([0])
+    srb_d41_b, srb_d41_p = make_u32_buf([0, 1])
+    sri_d41_b, sri_d41_p = make_u32_buf([0])
+    sink_b, sink_p = make_f32_buf([-2.5 + 0.1 * h for h in range(16)])
+    rope_vals = []
+    for p_i in range(32):
+        ang = 0.03 * (p_i + 1)
+        rope_vals.extend([math.sin(ang), math.cos(ang)])
+    rope_b, rope_p = make_f32_buf(rope_vals)
+    codes_sd_b, codes_sd_p = make_u8_buf([0] * 8448)
+    codes_qt_b, codes_qt_p = make_u8_buf([0] * 8448)
+    part_sd_b, part_sd_p = make_f32_buf([0.0] * (2 * 32 + 2 * 8192))
+    cnt_sd_b, cnt_sd_p = make_u32_buf([0])
+    qk_sc_d41 = 1.0 / math.sqrt(512.0)
+
+    w28fns["d41_attend_split_decode_m1_128"](
+        2, 1, 1, 0, ctypes.byref(cache56), 0, q16_p, zero_u32_p, zero_u32_p, zero_u32_p, 0, 0,
+        wkv_p, ring_sd_p, ring_rows * 512, ring_rows, pos_d41_p, zero_u32_p, zero_u32_p, srb_d41_p, sri_d41_p,
+        zero_u32_p, sink_p, qk_sc_d41, rope_p, 16, 0, codes_sd_p, part_sd_p, cnt_sd_p, 1, 2, 0, 0, 0, 0, 0, 1, 1, 1024,
+    )
+    w28fns["d41_attend_qt1_table_256"](
+        1, 1, 1, 73728, ctypes.byref(cache56), 0, q16_p, 8192, zero_u32_p, zero_u32_p, zero_u32_p, 0, 0,
+        wkv_p, ring_qt_p, ring_rows * 512, ring_rows, pos_d41_p, zero_u32_p, srb_d41_p, sri_d41_p,
+        zero_u32_p, sink_p, qk_sc_d41, 0, 0, 0, rope_p, 448, 16, codes_qt_p, 8448, 1, 1, 0, 0, 0, 0, 1, 1024,
+    )
+    def decode_mxfp8_row(raw_u8):
+        out_f = []
+        for blk in range(256):
+            sc = struct.unpack("<f", struct.pack("<I", raw_u8[8192 + blk] << 23))[0]
+            for j in range(32):
+                out_f.append(e4m3_u8_to_f32(raw_u8[blk * 32 + j]) * sc)
+        return out_f
+    assert_close("w28_d41_split_decode_m1_vs_attend_qt1_table", decode_mxfp8_row(list(codes_sd_b)), decode_mxfp8_row(list(codes_qt_b)), atol=6e-2, rtol=8e-2)
+
+    print("  PASS wave28 multi-tile async MoE W2 (bf16_m64, fp8_m32) + ling_w2_k80_m32 + g5n_kda_wy_state_256 + d41_attend_split_decode_m1_128 CPU-exec")
     return 6
 
 

@@ -1704,9 +1704,13 @@ CEILING = 381715
 # 64-op UR pair mate pinning, lane-parallel shfl_idx tri16_solve_warp,
 # 24-warp sh_delta_rule_chunk_{16,32}, and w_acc-staged 24/32-warp
 # sh_attn_latent_partial (-6 skl2).
-CEILING = 234896
+# Wave 28 adds general OP_LOP3_I & OP_IMAD_I(1) slot-0/2 .reuse commutation,
+# 2-stage async depbar_le(1) across 13 MoE W2 + ling k80 + d41_cell_mx_c2s2 +
+# g5n_kda_wy_state_256 + d41_attend_split_decode_m{0,1}_128, attn_mla_pv dedup,
+# and zero-copy sh_gqa_shard_tiled Q/B prefetch (-6 skl2).
+CEILING = 234890
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33119
+SKL2_CEILING = 33113
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

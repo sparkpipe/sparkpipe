@@ -2722,7 +2722,7 @@ static int op_commute_reuse(CodeOp *op, const uint32_t ls[3], const RegSet *lwr,
         if (apply && bi >= 0) { op->b = o[kP[bi][0]]; op->c = o[kP[bi][1]]; op->d = o[kP[bi][2]]; if (op->kind == OP_LOP3_R) op->e = perm_lop3_lut(op->e, kP[bi][0], kP[bi][1], kP[bi][2]); else op->flags = ng[kP[bi][0]] | (ng[kP[bi][1]] << 1); }
         return best; }
     int sw01 = op->kind == OP_FFMA_R || op->kind == OP_FMUL_R || op->kind == OP_IMAD_R || op->kind == OP_IMAD_WIDE_R || op->kind == OP_HMUL2_BF16_R || (op->kind == OP_FMNMX_R && (op->flags & 6) == 0) || op->kind == OP_ISETP_R || op->kind == OP_FSETP_R || op->kind == OP_SEL_R;
-    int sw02 = (op->kind == OP_FADD_R && ((op->flags & 7) == 0 || (op->flags & 7) == 3)) || (op->kind == OP_IADD3_I && op->flags == 0) || (op->kind == OP_LOP3_I && op->c == ISA_RZ);
+    int sw02 = (op->kind == OP_FADD_R && ((op->flags & 7) == 0 || (op->flags & 7) == 3)) || (op->kind == OP_IADD3_I && op->flags == 0) || (op->kind == OP_IMAD_I && op->imm == 1u) || op->kind == OP_LOP3_I;
     if (sw01 || sw02) {
         uint32_t t[3] = { s[0], s[1], s[2] }; int q = sw01 ? 1 : 2; uint32_t tmp = t[0]; t[0] = t[q]; t[q] = tmp; int h = count_reuse_s(ls, lwr, t);
         if (h > best) { best = h; if (apply) { uint32_t r = op->b; op->b = op->c; op->c = r; if (op->kind == OP_ISETP_R || op->kind == OP_FSETP_R) op->d = commute_cmp_code(op->d); else if (op->kind == OP_SEL_R) op->flags ^= 1; else if (op->kind == OP_LOP3_I) op->d = perm_lop3_lut(op->d, 2, 1, 0); } } }
