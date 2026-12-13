@@ -64,7 +64,7 @@
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_DECAY 0.9f
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_FRAMES 4.0f
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_RATE_FLOOR 1.00f
-#define SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO 2.5f
+#define SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO 3.2f
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_BACKOFF_TOKENS 64u
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_FAILURE_TOKENS 8u
 #define SPARK_MODEL_BATCH_MODEL_DRAFT_BACKOFF_MAX_TOKENS 1024u
@@ -88,7 +88,7 @@ typedef struct SparkModelBatchRequestState {
 	SparkModelServingCacheIdentity cache_published_identity;
 	SparkSha256Context cache_published_digest_context;
 	uint32_t draft_count, drafts_disabled, cache_point_count, cache_points[SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS], cache_point_min_advance, model_draft_rows;
-	uint32_t draft_class, draft_match;
+	uint32_t draft_class, draft_match, high_prior_alpha;
 	float draft_expected, draft_frame_ns, draft_path[SPARK_MODEL_RESIDENT_DRAFT_MAX_DEPTH];
 	uint32_t draft_source_end, draft_run_drafts, draft_run_source, draft_proven, draft_rejected_source;
 	SparkSpeculationHazard draft_hazards[SPARK_SPECULATION_FRAME_CLASSES];
@@ -1660,6 +1660,8 @@ SparkStatus SparkModelBatchEngineSubmit(SparkModelBatchEngine *engine, const Spa
 	state->model_rate_tokens = 0.0f; state->model_rate_ns = 0.0f; state->model_rate_frames = 0.0f; state->model_wait_ns = 0.0f; state->trace_draft_wait_ns = 0.0f;
 	state->trace_completed_ns = 0u; state->model_backoff_until = 0u; state->model_backoff_tokens = SPARK_MODEL_BATCH_MODEL_DRAFT_BACKOFF_TOKENS;
 	state->batch_model_backoff_until = 0u; state->batch_model_backoff_tokens = 0u; memset(state->draft_hazards,0,sizeof(state->draft_hazards));
+	state->high_prior_alpha = engine->verify_lane_count >= 8u && engine->accepted_draft_token_count * 20u >= 43u * engine->verify_lane_count ?
+		(engine->accepted_draft_token_count >= 3u * engine->verify_lane_count ? 5u : 7u) : 0u;
 	if ( engine->verify_capable != 0u ) {
 		status = SparkSpeculationLookupIndexBind(&state->lookup,&engine->lookup_heads[(uint64_t)slot * SPARK_MODEL_BATCH_LOOKUP_BUCKETS],SPARK_MODEL_BATCH_LOOKUP_BUCKETS,
 			&engine->lookup_chain[(uint64_t)slot * engine->max_context_tokens],engine->max_context_tokens,SPARK_MODEL_BATCH_LOOKUP_GRAM);
@@ -2776,9 +2778,9 @@ static uint32_t SparkModelBatchPlanDraft(SparkModelBatchEngine *engine,
 			SparkModelBatchPlanModelDraft(engine,&plan,request,slot,tokens,position,limit) : 0u;
 		return(count != 0u ? count + SparkModelBatchPlanBranches(engine,&plan,request,tokens,position,depth_cap,draft_limit,ranked,ranked_count,ranked_valid) : 0u);
 	}
-	if ( plan.lanes == 1u && engine->model_draft_frames >= 16u && engine->model_draft_accepted >= 2u * engine->model_draft_frames &&
-		SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u) >= 10.0e6f ) {
-		limit = limit > 7u ? 7u : limit; depth_cap = depth_cap > 7u ? 7u : depth_cap; draft_limit = draft_limit > 7u ? 7u : draft_limit;
+	if ( plan.lanes == 1u && request->high_prior_alpha != 0u && SparkSpeculationFrameTokenCost(&engine->frame_model,position + 1u) >= 10.0e6f ) {
+		const uint32_t cap = request->high_prior_alpha;
+		limit = limit > cap ? cap : limit; depth_cap = depth_cap > cap ? cap : depth_cap; draft_limit = draft_limit > cap ? cap : draft_limit;
 	}
 	distance = position - match.source_end;
 	if ( distance == 0u ) return(0u);
@@ -2791,8 +2793,7 @@ static uint32_t SparkModelBatchPlanDraft(SparkModelBatchEngine *engine,
 		const uint32_t doubled = 2u * request->draft_run_drafts < limit ? 2u * request->draft_run_drafts : limit;
 		const float chain_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,frame.context);
 		const float doubled_ns = SparkSpeculationFrameCost(&engine->frame_model,doubled + 1u,frame.context);
-		const float max_ratio = request->draft_run_drafts <= 4u ? 3.2f : SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO;
-		if ( doubled < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS && (chain_ns == 0.0f || doubled_ns == 0.0f || doubled_ns <= max_ratio * chain_ns) )
+		if ( doubled < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS && (chain_ns == 0.0f || doubled_ns == 0.0f || doubled_ns <= SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO * chain_ns) )
 			frame.minimum = doubled;
 	}
 	frame.match_length = match.match_length; frame.sampled = request->sampling.inverse_temperature != 0.0f ? 1u : 0u; frame.cost_cap_ns = plan.cost_cap_ns;
@@ -3098,7 +3099,7 @@ static uint32_t SparkModelBatchPlanBatchDrafts(SparkModelBatchEngine *engine, ui
 		avail_drafts += st.lane_cap[lane];
 	}
 	if ( st.fetched_model != 0u && st.wave_wait_ns > 0.0f ) SparkModelBatchObserveBatchDraftWait(engine,st.wave_wait_ns,st.fetched_model);
-	if ( lane_count >= 8u && (engine->draft_bridge != 0 ? step_ns >= 10.0e6f : step_ns >= 37.0e6f) && rows_left > lane_count ) rows_left = lane_count;
+	if ( lane_count >= 8u && engine->draft_bridge != 0 && step_ns >= 10.0e6f && rows_left > lane_count ) rows_left = lane_count;
 	if ( avail_drafts > rows_left ) avail_drafts = rows_left;
 	if ( SparkSpeculationFrameBatchObserved(&engine->frame_model,lane_count,context) == 0u && avail_drafts > 3u * lane_count ) avail_drafts = 3u * lane_count;
 	expected = (float)lane_count;
@@ -3627,10 +3628,11 @@ static void SparkModelBatchPeriodicWork(SparkModelBatchEngine *engine) {
 		SparkModelBatchImportPeerPrefixes(engine); engine->peer_prefix_next_import_ns = now + SPARK_MODEL_BATCH_PEER_PREFIX_INTERVAL_NS;
 	}
 	if ( now >= engine->next_status_ns ) {
-		if ( engine->verify_lane_count >= engine->frame_logged + 64u ) SparkModelBatchLogFrames(engine);
+		if ( engine->live_request_count == 0u && engine->verify_lane_count >= engine->frame_logged + 64u ) SparkModelBatchLogFrames(engine);
 		(void)SparkModelPipelineClientRequestStatus(engine->pipeline); engine->next_status_ns = now + SPARK_MODEL_BATCH_STATUS_INTERVAL_NS;
 	}
-	if ( now >= engine->prefix_index_next_save_ns && engine->prefix_index_dirty != 0u ) {
+	if ( now >= engine->prefix_index_next_save_ns && engine->prefix_index_dirty != 0u &&
+		(engine->live_request_count == 0u || now >= engine->prefix_index_next_save_ns + 6u * SPARK_MODEL_BATCH_PREFIX_INDEX_SAVE_INTERVAL_NS) ) {
 		SparkModelBatchSavePrefixIndex(engine,now); engine->prefix_index_next_save_ns = now + SPARK_MODEL_BATCH_PREFIX_INDEX_SAVE_INTERVAL_NS;
 	}
 }
