@@ -1721,9 +1721,14 @@ CEILING = 381715
 # MOV_R/MOV_U dedup + 1-wide copy forwarding, 3-op reuse commutation lookahead,
 # unified ping-pong std_gemm_q_consume_m (-11 lines), and 24-warp 80-reg
 # head_certified_fp8_score_mma_64x64 (-7 skl2).
-CEILING = 234857
+# Wave 32 cmetric 95.17 -> 95.30: 2-tier scoped uniform planner + direct ureg
+# aliasing, bitwise warp-uniformity (wuni_mask), live-register occupancy-gated
+# if-conversion & vector-lane @P0 LDG, 12-warp d41_attend_split_decode_m{0,1}_128,
+# 24-warp g5n/glm52 W2 m64, 16-warp std_gemm_mma_mxfp4_128, power-of-two 64+16
+# async ling_moe_mma_w2_k80, and unrolled 96-reg sh_delta_rule_chunk (-19 skl2).
+CEILING = 234838
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33084
+SKL2_CEILING = 33065
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

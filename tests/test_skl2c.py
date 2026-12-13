@@ -10248,11 +10248,11 @@ def test_wave28_lop3i_imad1_reuse_16warp_moe_w2_m64_and_async_depbar():
                 "skl2/kernels/moe_mma.skl2",
                 (),
                 {
-                    "g5n_moe_mma_w2_k128_fp8_m64": 160,
-                    "g5n_moe_mma_w2_k128_bf16_m64": 144,
-                    "glm52_moe_mma_w2_k128_fp8_m64": 160,
-                    "glm52_moe_mma_w2_k128_bf16_m64": 144,
-                    "glm52_moe_mma_w2_k128_nvfp4_m64": 160,
+                    "g5n_moe_mma_w2_k128_fp8_m64": 80,
+                    "g5n_moe_mma_w2_k128_bf16_m64": 80,
+                    "glm52_moe_mma_w2_k128_fp8_m64": 80,
+                    "glm52_moe_mma_w2_k128_bf16_m64": 80,
+                    "glm52_moe_mma_w2_k128_nvfp4_m64": 128,
                 },
             ),
             ("skl2/kernels/recurrent.skl2", ("g5n_kda_wy_state_256",), {}),
@@ -10482,7 +10482,92 @@ kernel[128, 64] pred_store_load_no_bssy(global u32* src, global u32* dst, u32 ro
         assert kh["head_certified_fp8_score_mma_64x64"]["registers"] <= 128, kh["head_certified_fp8_score_mma_64x64"]
 
 
+def test_wave32_uni_planner_wuni_mask_ifconv_and_12_16_24warp_occ():
+    from pathlib import Path
+    from cmetric_lib import parse_manifest, parse_cubin_text_sections, sm121_active_warps
+    src32 = """
+@pdl
+kernel[128, 64] wuni_mask_and_vec_pred_ldg(global u32* out, global u32* inp, u32 n) {
+    acqbulk();
+    reg u32 wid = warp_id();
+    reg u32 lane = lane_id();
+    reg u32 act_m = (wid & 1) | ((lane & 1) << 1) | ((lane & 2) << 1);
+    unroll (sc_ = 0..1) {
+        reg f32x4 scratch[13];
+        unroll (i = 0..13) { scratch[i] = pack_f32x4(1.0f * i, 2.0f, 3.0f, 4.0f); }
+        stg32(ptr_add(out, tid_x(), 4), f32_as_u32(scratch[0][0] + scratch[12][3]));
+    }
+    if ((act_m & 2) != 0) { act_m = act_m & 5; }
+    reg u32x4 qv = pack_u32x4(0, 0, 0, 0);
+    for (ureg u32 t = 0; t < n; t += 1) {
+        if ((act_m & 2) != 0) {
+            qv[0] = ldg32_persist(ptr_add(inp, t * 128 + tid_x(), 4));
+            qv[2] = ldg32_persist(ptr_add(inp, t * 128 + tid_x(), 4));
+        }
+        if ((act_m & 1) != 0) {
+            qv[1] = qv[0] + 3;
+            qv[3] = qv[2] ^ 7;
+        }
+    }
+    stg32(ptr_add(out, tid_x(), 4), qv[0] + qv[1] + qv[2] + qv[3]);
+    preexit();
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td)
+        sf, cf, mf = p / "w32.skl2", p / "w32.cubin", p / "w32.manifest"
+        sf.write_text(src32, encoding="utf-8")
+        r32 = run_skl2c(["--arch", "sm121", str(sf), "-o", str(cf), "--manifest", str(mf)])
+        assert r32.returncode == 0, r32.stderr
+        ins32 = parse_cubin_text_sections(cf.read_bytes())["wuni_mask_and_vec_pred_ldg"]
+        assert not any((lo & 0xFFFF) == 0x7945 for lo, _ in ins32), "expected 0 BSSY with bitwise wuni_mask + vector @P0 LDG + live-reg if-convert"
+
+        for rel, checks in (
+            (
+                "skl2/kernels/attention.skl2",
+                (
+                    ("d41_attend_split_decode_m0_128", 255, 33792, 12, True),
+                    ("d41_attend_split_decode_m1_128", 255, 33792, 12, True),
+                ),
+            ),
+            (
+                "skl2/kernels/mma_gemm.skl2",
+                (("std_gemm_mma_mxfp4_128", 128, 25600, 16, True),),
+            ),
+            (
+                "skl2/kernels/moe_mma.skl2",
+                (
+                    ("g5n_moe_mma_w2_k128_fp8_m64", 80, 102400, 24, False),
+                    ("glm52_moe_mma_w2_k128_bf16_m64", 80, 102400, 24, False),
+                    ("ling_moe_mma_w2_k80_m32", 48, 102400, 32, True),
+                ),
+            ),
+            (
+                "skl2/kernels/recurrent.skl2",
+                (
+                    ("sh_delta_rule_chunk_64", 96, 102400, 16, False),
+                    ("sh_delta_rule_chunk_128", 96, 102400, 16, False),
+                ),
+            ),
+        ):
+            co, mo = p / "k32.cubin", p / "k32.manifest"
+            rk = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(co), "--manifest", str(mo)])
+            assert rk.returncode == 0, rk.stderr
+            secs = dict(parse_cubin_text_sections(co.read_bytes()))
+            km = parse_manifest(mo.read_text(encoding="utf-8"))
+            for kn, max_r, max_sm, min_w, req_db1 in checks:
+                m = km[kn]
+                _, aw = sm121_active_warps(m["threads"], m["registers"], m["smem"])
+                assert m["registers"] <= max_r, f"{kn}: regs={m['registers']} > {max_r}"
+                assert m["smem"] <= max_sm, f"{kn}: smem={m['smem']} > {max_sm}"
+                assert aw >= min_w, f"{kn}: active_warps={aw} < {min_w}"
+                if req_db1:
+                    dnz = sum(1 for lo, _ in secs[kn] if (lo & 0xFFFF) == 0x791A and ((lo >> 38) & 0x3F) > 0)
+                    assert dnz >= 1, f"{kn}: expected depbar_le(>=1), got {dnz}"
+
+
 def main():
+    test_wave32_uni_planner_wuni_mask_ifconv_and_12_16_24warp_occ()
     test_wave31_pred_store_load_decl_dom_movr_and_24warp_head_cert()
     test_wave30_movu_pair_cse_divmod_p2_16warp_gqa_d_and_20warp_cell_mma()
     test_wave29_m_neg1_mode0_dedup_16warp_gqa_latent_prefill_and_2d_fp8_gemm()
