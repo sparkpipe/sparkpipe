@@ -680,6 +680,7 @@ def main():
     checked += _test_wave24_stages2_depbar1_gemm_kernels()
     checked += _test_wave25_skinny_fp4_and_g5n_shared_down_kernels()
     checked += _test_wave26_batch16_kda_up_fp4_128_grp_fp8_and_cell_mma()
+    checked += _test_wave27_tri16_solve_and_latent_partial_wacc_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -3851,6 +3852,136 @@ def _test_wave26_batch16_kda_up_fp4_128_grp_fp8_and_cell_mma():
     assert_close("w26_std_cell_mma_128_cellk128", list(of5b_b), [32.0 * 0.5 * (1.0 + 2.0 + 1.5 + 0.5)] * (m5b * n5b), atol=2e-2, rtol=1e-3)
 
     print("  PASS wave26 d41_mx_gemm_batch16_n8 + g5n_kda_up_decay_beta_mma_256 + std_gemm_mma_{mxfp4,nvfp4}_128 + std_gemm_grp_fp8_128x128 + std_cell_mma_128 CPU-exec")
+    return 6
+
+
+def _test_wave27_tri16_solve_and_latent_partial_wacc_kernels():
+    _, w27fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/recurrent.skl2", [
+            "sh_delta_rule_chunk_32",
+            "sh_delta_rule_column_128",
+            "qwen_gdn_scalar_chunk_128_128_32_pdl",
+            "qwen_gdn_exact_edge_post_128_128_pdl",
+        ]),
+        ("skl2/kernels/attention.skl2", [
+            "sh_attn_latent_partial_512_64_h1",
+            "sh_attn_latent_partial_512_64_h2",
+            "sh_attn_latent_prefill_512_64",
+        ]),
+    ])
+    rng27 = random.Random(27027)
+
+    # 1. sh_delta_rule_chunk_32 (24 warps/SM at <=80 regs, tri16_solve_warp + sh_dc_solve_u prefetch) vs sh_delta_rule_column_128 across 25 rows (2 chunks).
+    dr_rows = 25
+    sp32_b, sp32_p = make_f32_buf([0.01 * ((i % 9) - 4) for i in range(128 * 128)])
+    spref_b, spref_p = make_f32_buf(list(sp32_b))
+    si_b, si_p = make_u32_buf([0])
+    srb_b, srb_p = make_u32_buf([0])
+    src_b, src_p = make_u32_buf([dr_rows])
+    q_dr_b, q_dr_p = make_bf16_buf([rng27.uniform(-0.3, 0.3) for _ in range(dr_rows * 128)])
+    k_dr_b, k_dr_p = make_bf16_buf([rng27.uniform(-0.3, 0.3) for _ in range(dr_rows * 128)])
+    v_dr_b, v_dr_p = make_bf16_buf([rng27.uniform(-0.5, 0.5) for _ in range(dr_rows * 128)])
+    fg_dr_b, fg_dr_p = make_f32_buf([rng27.uniform(0.85, 0.99) for _ in range(dr_rows * 128)])
+    wg_dr_b, wg_dr_p = make_f32_buf([rng27.uniform(0.05, 0.25) for _ in range(dr_rows)])
+    o32_b, o32_p = make_bf16_buf([0.0] * (dr_rows * 128))
+    oref_b, oref_p = make_bf16_buf([0.0] * (dr_rows * 128))
+    w27fns["sh_delta_rule_chunk_32"](
+        1, 1, 4, 65536, sp32_p, 65536, si_p, srb_p, src_p,
+        q_dr_p, k_dr_p, v_dr_p, fg_dr_p, wg_dr_p, o32_p, 1, 1, 1, 1, 0,
+    )
+    w27fns["sh_delta_rule_column_128"](
+        1, 1, 4, 0, spref_p, 65536, si_p, srb_p, src_p,
+        q_dr_p, k_dr_p, v_dr_p, fg_dr_p, wg_dr_p, oref_p, 1, 1, 1, 1, 0, 0, 0, 0,
+    )
+    assert_close("w27_sh_delta_rule_chunk_32_out", read_bf16_buf(o32_b), read_bf16_buf(oref_b), atol=3e-2, rtol=3e-2)
+    assert_close("w27_sh_delta_rule_chunk_32_state", list(sp32_b), list(spref_b), atol=4e-3, rtol=3e-2)
+
+    # 2. qwen_gdn_scalar_chunk_128_128_32_pdl (gz=4, tri16_solve_warp on both wid=0 and wid=1 16x16 blocks) vs exact serial qwen_gdn_exact_edge_post_128_128_pdl (two 16-row steps).
+    g_rows = 32
+    gst0 = [rng27.uniform(-0.05, 0.05) for _ in range(128 * 128)]
+    gsp32_b, gsp32_p = make_f32_buf(gst0)
+    gsp_ser_b, gsp_ser_p = make_f32_buf(gst0)
+    gsrb32_b, gsrb32_p = make_u32_buf([0, g_rows])
+    gsrc32_b, gsrc32_p = make_u32_buf([g_rows])
+    gq_b, gq_p = make_bf16_buf([rng27.uniform(-0.4, 0.4) for _ in range(g_rows * 128)])
+    gk_b, gk_p = make_bf16_buf([rng27.uniform(-0.4, 0.4) for _ in range(g_rows * 128)])
+    gv_b, gv_p = make_bf16_buf([rng27.uniform(-0.4, 0.4) for _ in range(g_rows * 128)])
+    gba_b, gba_p = make_bf16_buf([rng27.uniform(-0.5, 0.5) for _ in range(g_rows * 2)])
+    gal_b, gal_p = make_f32_buf([-1.15])
+    gdt_b, gdt_p = make_f32_buf([0.12])
+    go32_b, go32_p = make_bf16_buf([0.0] * (g_rows * 128))
+    goser_b, goser_p = make_bf16_buf([0.0] * (g_rows * 128))
+    w27fns["qwen_gdn_scalar_chunk_128_128_32_pdl"](
+        1, 1, 4, 86016, gsp32_p, 65536, si_p, gsrb32_p, gsrc32_p, 0,
+        gq_p, gk_p, gv_p, gba_p, gal_p, gdt_p, go32_p, 1, 1, 1, 1, 0,
+    )
+    for half_beg in (0, 16):
+        srb_h_b, srb_h_p = make_u32_buf([half_beg, half_beg + 16])
+        src_h_b, src_h_p = make_u32_buf([16])
+        w27fns["qwen_gdn_exact_edge_post_128_128_pdl"](
+            1, 1, 4, 0, gsp_ser_p, 65536, si_p, srb_h_p, src_h_p, 0,
+            gq_p, gk_p, gv_p, gba_p, gal_p, gdt_p, goser_p, 1, 1, 1, 1, 0,
+        )
+    assert_close("w27_qwen_gdn_chunk_32_vs_exact_serial_out", read_bf16_buf(go32_b), read_bf16_buf(goser_b), atol=2e-2, rtol=2e-2)
+    assert_close("w27_qwen_gdn_chunk_32_vs_exact_serial_state", list(gsp32_b), list(gsp_ser_b), atol=3e-3, rtol=2e-2)
+
+    # 3. sh_attn_latent_partial_512_64_h1 (32 warps/SM), sh_attn_latent_partial_512_64_h2 (24 warps/SM),
+    #    and sh_attn_latent_prefill_512_64 (multi-tile ping-pong across 40 keys with trailing BAR.SYNC removed)
+    #    cross-verified against each other across distinct heads and both sl_=0..255 and sl_=256..511 halves!
+    n_keys = 40
+    page_slots = 64
+    kv_vals = []
+    for t in range(page_slots):
+        if t < n_keys:
+            kv_vals.extend([0.05 * ((t + d) % 11 - 5) for d in range(512)] + [0.04 * ((t * 3 + r) % 9 - 4) for r in range(64)])
+        else:
+            kv_vals.extend([0.0] * 576)
+    kv_b, kv_p = make_bf16_buf(kv_vals)
+    pt_b, pt_p = make_u32_buf([0])
+    err_b, err_p = make_u32_buf([0] * 16)
+    cache_blob = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", cache_blob, 0, kv_p, pt_p, 1, 1, 1, 0, err_p, 1, 0, 1)
+
+    q_h0 = [0.06 * ((d * 5 + 1) % 13 - 6) for d in range(512)] + [0.08 * ((r * 7 + 2) % 11 - 5) for r in range(64)]
+    q_h1 = [0.07 * ((d * 3 + 4) % 11 - 5) for d in range(512)] + [-0.06 * ((r * 5 + 3) % 9 - 4) for r in range(64)]
+    q2_b, q2_p = make_bf16_buf(q_h0 + q_h1)
+    seq0_b, seq0_p = make_u32_buf([0])
+    ctx40_b, ctx40_p = make_u32_buf([n_keys])
+    rpos39_b, rpos39_p = make_u32_buf([n_keys - 1])
+    qk_sc = 1.0 / 24.0
+
+    part_h1_b, part_h1_p = make_f32_buf([0.0] * (2 * 514))
+    w27fns["sh_attn_latent_partial_512_64_h1"](
+        2, 1, 1, 0, ctypes.byref(cache_blob), q2_p, 2 * 576, 2, seq0_p, ctx40_p, rpos39_p,
+        0, 0, 0, qk_sc, part_h1_p, 2 * 514, 2, 1, 0, 0, 0, 0, page_slots, page_slots * 1152, 1152,
+    )
+    part_h2_b, part_h2_p = make_f32_buf([0.0] * (2 * 514))
+    w27fns["sh_attn_latent_partial_512_64_h2"](
+        1, 1, 1, 0, ctypes.byref(cache_blob), q2_p, 2 * 576, 2, seq0_p, ctx40_p, rpos39_p,
+        0, 0, 0, qk_sc, part_h2_p, 2 * 514, 2, 1, 0, 0, 0, 0, page_slots, page_slots * 1152, 1152,
+    )
+    ph1, ph2 = list(part_h1_b), list(part_h2_b)
+    for h in range(2):
+        hb = h * 514
+        out_h1 = [ph1[hb + 2 + d] / ph1[hb + 1] for d in range(512)]
+        out_h2 = [ph2[hb + 2 + d] / ph2[hb + 1] for d in range(512)]
+        assert_close(f"w27_lp_h1_vs_h2_head{h}", out_h1, out_h2, atol=1e-4, rtol=1e-4)
+
+    sel_blob = (ctypes.c_ubyte * 88)()
+    struct.pack_into("<IIII", sel_blob, 48, 2, 1, 0, 2)
+    part_pf_b, part_pf_p = make_f32_buf([0.0] * (2 * 514))
+    w27fns["sh_attn_latent_prefill_512_64"](
+        1, 1, 1, 86016, ctypes.byref(cache_blob), q2_p, 2 * 576, 2, seq0_p, ctx40_p, rpos39_p,
+        qk_sc, part_pf_p, 2 * 514, 1, 1, 0, ctypes.byref(sel_blob), 1, page_slots, page_slots * 1152, 1152,
+    )
+    ppf = list(part_pf_b)
+    for h in range(2):
+        hb = h * 514
+        out_h2 = [ph2[hb + 2 + d] / ph2[hb + 1] for d in range(512)]
+        out_pf = [ppf[hb + 2 + d] / ppf[hb + 1] for d in range(512)]
+        assert_close(f"w27_prefill_512_64_vs_partial_h2_head{h}", out_pf, out_h2, atol=1.5e-2, rtol=1.5e-2)
+
+    print("  PASS wave27 sh_delta_rule_chunk_32 (24w) + qwen_gdn_scalar_chunk_32 vs exact serial + sh_attn_latent_partial_{h1(32w),h2(24w)} + sh_attn_latent_prefill_512_64 CPU-exec")
     return 6
 
 

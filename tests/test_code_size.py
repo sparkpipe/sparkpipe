@@ -1700,9 +1700,13 @@ CEILING = 381715
 # intra-loop dominator & sub-block MOV_U pinning, 3-stage batch16 & 2-stage
 # kda_up depbar_le(1), 128-reg FP4 GEMM, and double-buffered 1-barrier
 # std_cell_mma_128 (-6 skl2).
-CEILING = 234902
+# Wave 27 adds per-opcode HMMA/QMMA mwar & read-only copy/const forwarding,
+# 64-op UR pair mate pinning, lane-parallel shfl_idx tri16_solve_warp,
+# 24-warp sh_delta_rule_chunk_{16,32}, and w_acc-staged 24/32-warp
+# sh_attn_latent_partial (-6 skl2).
+CEILING = 234896
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33125
+SKL2_CEILING = 33119
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 
