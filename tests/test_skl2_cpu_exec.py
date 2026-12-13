@@ -679,6 +679,7 @@ def main():
     checked += _test_wave23_cmetric_9423_kernels()
     checked += _test_wave24_stages2_depbar1_gemm_kernels()
     checked += _test_wave25_skinny_fp4_and_g5n_shared_down_kernels()
+    checked += _test_wave26_batch16_kda_up_fp4_128_grp_fp8_and_cell_mma()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -3621,6 +3622,236 @@ def _test_wave25_skinny_fp4_and_g5n_shared_down_kernels():
 
     print("  PASS wave25 std_linear_skinny_dense_{mxfp4,nvfp4}_r16 + g5n_shared_down_finalize_add_mma_m32 CPU-exec")
     return 3
+
+
+def _test_wave26_batch16_kda_up_fp4_128_grp_fp8_and_cell_mma():
+    _, w26fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mxfp_gemm.skl2", ["d41_mx_gemm_batch16_n8"]),
+        (
+            "skl2/kernels/mma_gemm.skl2",
+            [
+                "g5n_kda_up_decay_beta_mma_256",
+                "std_gemm_mma_mxfp4_128",
+                "std_gemm_mma_nvfp4_128",
+                "std_gemm_grp_fp8_128x128",
+            ],
+        ),
+        ("skl2/kernels/moe_mma.skl2", ["std_cell_mma_128"]),
+    ])
+    canary_bf = bf16_u16_to_f32(f32_to_bf16_u16(-777.0))
+
+    # 1. d41_mx_gemm_batch16_n8 (3-stage depbar_le(1) over 4-slot SMEM ring): in_dim=640 (k_tiles=5 wraparound), rows=11, odd out_dim=7.
+    r1, k1, n1 = 11, 640, 7
+    a1_b, a1_p = make_u8_buf([0x38] * (r1 * k1))
+    w1_b, w1_p = make_u8_buf([0x38] * (n1 * k1))
+    asc1 = []
+    for r in range(r1):
+        for kt in range(5):
+            asc1.extend([127 + ((r + kt) & 1)] * 4)
+    wsc1 = []
+    for c in range(n1):
+        for kt in range(5):
+            wsc1.extend([126 + ((c + kt) & 1)] * 4)
+    asc1_b, asc1_p = make_u8_buf(asc1)
+    wsc1_b, wsc1_p = make_u8_buf(wsc1)
+    out1_b, out1_p = make_bf16_buf([-777.0] * (r1 * (n1 + 1)))
+    desc1 = (ctypes.c_ubyte * 272)()
+    struct.pack_into("<Q", desc1, 0, a1_p)
+    struct.pack_into("<Q", desc1, 32, asc1_p)
+    struct.pack_into("<Q", desc1, 64, w1_p)
+    struct.pack_into("<Q", desc1, 96, wsc1_p)
+    struct.pack_into("<Q", desc1, 128, out1_p)
+    struct.pack_into("<I", desc1, 160, k1)
+    struct.pack_into("<I", desc1, 176, n1)
+    struct.pack_into("<I", desc1, 192, n1 + 1)
+    struct.pack_into("<I", desc1, 208, 0)
+    struct.pack_into("<III", desc1, 224, 8, 8, 8)
+    struct.pack_into("<I", desc1, 268, 99)
+    w26fns["d41_mx_gemm_batch16_n8"](1, 1, 1, 0, ctypes.byref(desc1), r1)
+    got1 = read_bf16_buf(out1_b)
+    for r in range(r1):
+        for c in range(n1):
+            exp_v = sum(
+                128.0 * (2.0 ** ((127 + ((r + kt) & 1)) - 127)) * (2.0 ** ((126 + ((c + kt) & 1)) - 127))
+                for kt in range(5)
+            )
+            assert_close(f"w26_b16_n8_r{r}_c{c}", [got1[r * (n1 + 1) + c]], [exp_v], atol=1e-2, rtol=1e-3)
+        assert got1[r * (n1 + 1) + n1] == canary_bf
+
+    # 2. g5n_kda_up_decay_beta_mma_256 (2-stage async depbar_le(1) smem[8192]): rows=18, rank_qk=35, distinct kt=0 vs kt=1 tiles.
+    r2, n2 = 18, 35
+    fdg2 = []
+    for r in range(r2):
+        rv = 0.25 + 0.125 * (r & 3)
+        fdg2.extend([rv] * 64 + [1.5 * rv] * 64 + [0.5 * rv] * 64 + [2.0 * rv] * 64)
+    fdg2_b, fdg2_p = make_bf16_buf(fdg2)
+    dup2_b, dup2_p = make_bf16_buf([0.125] * (n2 * 128))
+    gup2 = []
+    for c in range(n2):
+        cv = 0.25 + 0.0625 * (c & 3)
+        gup2.extend([cv] * 64 + [0.75 * cv] * 64)
+    gup2_b, gup2_p = make_bf16_buf(gup2)
+    db2_b, db2_p = make_f32_buf([0.0] * n2)
+    hls2_b, hls2_p = make_f32_buf([0.0])
+    bsrc2_b, bsrc2_p = make_bf16_buf([0.0] * (r2 * 2))
+    ret2_b, ret2_p = make_f32_buf([-777.0] * (r2 * n2 + 4))
+    gout2_b, gout2_p = make_bf16_buf([-777.0] * (r2 * n2 + 4))
+    wg2_b, wg2_p = make_f32_buf([-777.0] * (r2 * 2))
+    w26fns["g5n_kda_up_decay_beta_mma_256"](
+        1, 1, 1, 0, fdg2_p, dup2_p, gup2_p, db2_p, hls2_p, bsrc2_p, 2, 0,
+        ret2_p, gout2_p, wg2_p, n2, 2, r2, -100.0,
+    )
+    gout2_f = read_bf16_buf(gout2_b)
+    exp_g2 = [
+        64.0 * (0.5 * (0.25 + 0.125 * (r & 3))) * (0.25 + 0.0625 * (c & 3))
+        + 64.0 * (2.0 * (0.25 + 0.125 * (r & 3))) * (0.75 * (0.25 + 0.0625 * (c & 3)))
+        for r in range(r2) for c in range(n2)
+    ]
+    assert_close("w26_kda_up_gate_out", gout2_f[:r2 * n2], exp_g2, atol=2e-2, rtol=1e-2)
+    assert gout2_f[r2 * n2:] == [canary_bf] * 4
+
+    # 3. std_gemm_mma_mxfp4_128 & std_gemm_mma_nvfp4_128 (<=128 regs unified std_gemm_q_consume_m): K=256 (k_tiles=4), M=35, N=19.
+    m3, n3, k3 = 35, 19, 256
+    w3_bytes = []
+    sc_mx3 = []
+    sc_nv3 = []
+    for c in range(n3):
+        for kt in range(4):
+            w3_bytes.extend([0x22] * 16 + [0x44] * 16)
+            sc_mx3.extend([126 + ((c + kt) & 1), 127 + (kt & 1)])
+            sc_nv3.extend([0x38, 0x40, 0x30, 0x38])
+    w3_b, w3_p = make_u8_buf(w3_bytes)
+    sc_mx3_b, sc_mx3_p = make_u8_buf(sc_mx3)
+    sc_nv3_b, sc_nv3_p = make_u8_buf(sc_nv3)
+    gsc3_b, gsc3_p = make_f32_buf([0.5])
+    a3_vals = []
+    for r in range(m3):
+        rv = 0.25 + 0.0625 * (r & 3)
+        for _ in range(4):
+            a3_vals.extend([rv] * 32 + [1.5 * rv] * 32)
+    a3_b, a3_p = make_bf16_buf(a3_vals)
+    ob3_b, ob3_p = make_bf16_buf([0.0] * (m3 * n3))
+    of_mx3_b, of_mx3_p = make_f32_buf([-99.0] * (m3 * n3))
+    w26fns["std_gemm_mma_mxfp4_128"](
+        1, 1, 1, 0, w3_p, a3_p, ob3_p, of_mx3_p, 0, sc_mx3_p, gsc3_p, 0, 0, 0,
+        (n3 * (k3 // 2)) >> 4, n3 * 8, 8, 1, 0, m3, 0, k3, n3, n3, 0,
+    )
+    exp_mx3 = []
+    for r in range(m3):
+        rv = 0.25 + 0.0625 * (r & 3)
+        for c in range(n3):
+            exp_mx3.append(sum(
+                32.0 * rv * 1.0 * (2.0 ** ((126 + ((c + kt) & 1)) - 127))
+                + 32.0 * (1.5 * rv) * 2.0 * (2.0 ** ((127 + (kt & 1)) - 127))
+                for kt in range(4)
+            ))
+    assert_close("w26_std_gemm_mma_mxfp4_128", list(of_mx3_b), exp_mx3, atol=2e-2, rtol=1e-3)
+
+    of_nv3_b, of_nv3_p = make_f32_buf([-88.0] * (m3 * n3))
+    w26fns["std_gemm_mma_nvfp4_128"](
+        1, 1, 1, 0, w3_p, a3_p, ob3_p, of_nv3_p, 0, sc_nv3_p, gsc3_p, 0, 0, 0,
+        (n3 * (k3 // 2)) >> 4, n3 * 16, 16, 1, 0, m3, 0, k3, n3, n3, 0,
+    )
+    exp_nv3 = [
+        4.0 * (
+            16.0 * (0.25 + 0.0625 * (r & 3)) * 1.0 * 0.5
+            + 16.0 * (0.25 + 0.0625 * (r & 3)) * 1.0 * 1.0
+            + 16.0 * (1.5 * (0.25 + 0.0625 * (r & 3))) * 2.0 * 0.25
+            + 16.0 * (1.5 * (0.25 + 0.0625 * (r & 3))) * 2.0 * 0.5
+        )
+        for r in range(m3) for c in range(n3)
+    ]
+    assert_close("w26_std_gemm_mma_nvfp4_128", list(of_nv3_b), exp_nv3, atol=2e-2, rtol=1e-3)
+
+    # 4. std_gemm_grp_fp8_128x128 (2x4 warp tiling MF=4, NF=4 at <=192 regs): M=100 (spans both wm halves), N=105 (spans all 4 wn quarters + odd tail), K=256.
+    m4, n4, k4 = 100, 105, 256
+    w4_b, w4_p = make_u8_buf([0x38] * (n4 * k4))
+    sc4 = [v for c in range(n4) for v in (0.5 + 0.01 * (c & 7), 1.25 + 0.01 * (c & 7))]
+    sc4_b, sc4_p = make_f32_buf(sc4)
+    act4 = [v for r in range(m4) for v in ([0.25 + 0.0625 * (r & 3)] * 128 + [1.5 * (0.25 + 0.0625 * (r & 3))] * 128)]
+    act4_b, act4_p = make_bf16_buf(act4)
+    gro4_b, gro4_p = make_u32_buf([0, m4])
+    out4_b, out4_p = make_bf16_buf([-33.0] * (m4 * n4))
+    w26fns["std_gemm_grp_fp8_128x128"](
+        1, 1, 1, 98304, w4_p, act4_p, out4_p, sc4_p, gro4_p, 0,
+        (n4 * k4) >> 4, n4 * 2, 1, 1, k4, n4,
+    )
+    exp4 = [
+        128.0 * (0.25 + 0.0625 * (r & 3)) * (0.5 + 0.01 * (c & 7))
+        + 128.0 * 1.5 * (0.25 + 0.0625 * (r & 3)) * (1.25 + 0.01 * (c & 7))
+        for r in range(m4) for c in range(n4)
+    ]
+    assert_close("w26_std_gemm_grp_fp8_128x128_2x4", read_bf16_buf(out4_b), exp4, atol=1.0, rtol=1.5e-2)
+
+    # 5. std_cell_mma_128 (double-buffered 16KB s_a/s_b, 1-barrier K-loop, incremental seg_t==seg_lim):
+    #    (a) cell_k=32, seg_tiles=2, k_tiles=3 (in_dim=96) crossing seg0->seg1 + 2 persistent row tiles (M=70, mode_flags=0x0101) + odd tail N=19.
+    m5, n5, k5 = 70, 19, 96
+    seg_cells5 = 2
+    seg0_bytes = bytearray(2 * seg_cells5 * 272)
+    seg1_bytes = bytearray(1 * seg_cells5 * 272)
+    for st_i, nib, sc_u8 in ((0, 0x22, 127), (1, 0x44, 126)):
+        for lc in range(seg_cells5):
+            base = (st_i * seg_cells5 + lc) * 272
+            for r16 in range(16):
+                if lc * 16 + r16 < n5:
+                    seg0_bytes[base + r16 * 16:base + (r16 + 1) * 16] = bytes([nib]) * 16
+                    seg0_bytes[base + 256 + r16] = sc_u8 + ((lc + r16) & 1)
+    for lc in range(seg_cells5):
+        base = lc * 272
+        for r16 in range(16):
+            if lc * 16 + r16 < n5:
+                seg1_bytes[base + r16 * 16:base + (r16 + 1) * 16] = bytes([0x33]) * 16
+                seg1_bytes[base + 256 + r16] = 127
+    s0_b, s0_p = make_u8_buf(list(seg0_bytes))
+    s1_b, s1_p = make_u8_buf(list(seg1_bytes))
+    seg_blob = (ctypes.c_ubyte * 128)()
+    struct.pack_into("<QQ", seg_blob, 0, s0_p, s1_p)
+    act5 = []
+    for r in range(m5):
+        rv = 0.25 + 0.0625 * (r & 3)
+        act5.extend([rv] * 32 + [1.5 * rv] * 32 + [0.5 * rv] * 32)
+    act5_b, act5_p = make_bf16_buf(act5)
+    gro5_b, gro5_p = make_u32_buf([0, m5])
+    ob5_b, ob5_p = make_bf16_buf([0.0] * (m5 * n5))
+    of5_b, of5_p = make_f32_buf([-77.0] * (m5 * n5))
+    w26fns["std_cell_mma_128"](
+        1, 1, 1, 0, ctypes.byref(seg_blob), act5_p, ob5_p, of5_p, 0, gro5_p, 0, 0,
+        0, 0, 0, 2, seg_cells5, 32, 0x0101, 1, 0, k5, n5, n5, 0,
+    )
+    exp5 = []
+    for r in range(m5):
+        rv = 0.25 + 0.0625 * (r & 3)
+        for c in range(n5):
+            lc, r16 = c // 16, c % 16
+            s_t0 = 2.0 ** ((127 + ((lc + r16) & 1)) - 127)
+            s_t1 = 2.0 ** ((126 + ((lc + r16) & 1)) - 127)
+            exp5.append(32.0 * rv * 1.0 * s_t0 + 32.0 * (1.5 * rv) * 2.0 * s_t1 + 32.0 * (0.5 * rv) * 1.5 * 1.0)
+    assert_close("w26_std_cell_mma_128_cellk32_segswitch", list(of5_b), exp5, atol=2e-2, rtol=1e-3)
+
+    #    (b) cell_k=128, in_dim=128 (k_tiles=4 sub-tiles ks_=(r16<<2)+(kt&3)).
+    m5b, n5b, k5b = 20, 17, 128
+    seg128 = bytearray(seg_cells5 * 1088)
+    for lc in range(seg_cells5):
+        base = lc * 1088
+        for r16 in range(16):
+            for ksub, nib in enumerate((0x22, 0x44, 0x33, 0x11)):
+                ks = (r16 << 2) + ksub
+                seg128[base + ks * 16:base + (ks + 1) * 16] = bytes([nib]) * 16
+                seg128[base + 1024 + ks] = 127
+    s128_b, s128_p = make_u8_buf(list(seg128))
+    seg128_blob = (ctypes.c_ubyte * 128)()
+    struct.pack_into("<Q", seg128_blob, 0, s128_p)
+    act5b_b, act5b_p = make_bf16_buf([0.5] * (m5b * k5b))
+    ob5b_b, ob5b_p = make_bf16_buf([0.0] * (m5b * n5b))
+    of5b_b, of5b_p = make_f32_buf([-66.0] * (m5b * n5b))
+    w26fns["std_cell_mma_128"](
+        1, 1, 1, 0, ctypes.byref(seg128_blob), act5b_p, ob5b_p, of5b_p, 0, 0, 0, 0,
+        0, 0, 0, 0, seg_cells5, 128, 0, m5b, 0, k5b, n5b, n5b, 0,
+    )
+    assert_close("w26_std_cell_mma_128_cellk128", list(of5b_b), [32.0 * 0.5 * (1.0 + 2.0 + 1.5 + 0.5)] * (m5b * n5b), atol=2e-2, rtol=1e-3)
+
+    print("  PASS wave26 d41_mx_gemm_batch16_n8 + g5n_kda_up_decay_beta_mma_256 + std_gemm_mma_{mxfp4,nvfp4}_128 + std_gemm_grp_fp8_128x128 + std_cell_mma_128 CPU-exec")
+    return 6
 
 
 if __name__ == "__main__":

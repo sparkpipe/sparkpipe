@@ -10016,7 +10016,97 @@ def test_wave25_load_unalias_dom_movu_nvfp4_moe_and_skinny_occ():
                 assert kmap[kn]["registers"] <= lim, f"{kn} registers={kmap[kn]['registers']} > {lim}"
 
 
+def test_wave26_wide_movr_fwd_intraloop_movu_and_async_depbar():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest
+    src = '''
+    kernel[32, 32] w26_wide_movr_and_intraloop_movu(global u32* out, global u32* data, u32 n, u32 ub, u32 us) {
+        reg u32 ln = lane_id();
+        reg u32x4 q0 = ldg128_persist(ptr_add(data, ln << 2, 4));
+        reg u32x4 cp = pack_u32x4(q0[0], q0[1], q0[2], q0[3]);
+        stg128(ptr_add(out, (ln + 32u) << 2, 4), cp);
+        q0 = ldg128_persist(ptr_add(data, (ln + 32u) << 2, 4));
+        reg u32 acc = q0[0] + q0[3];
+        for (ureg u32 i = 0u; i < n; i += 1u) {
+            ureg u32 ui = ((i + 1u) * ub) ^ us;
+            reg u32 br = 0u;
+            if (ln < 16u) {
+                br = ldg32_stream(ptr_add(data, ln + i, 4)) + (ln ^ ui) + (ln * ui);
+            } else {
+                br = ((ln + 7u) ^ ui) + ((ln + 3u) * ui);
+            }
+            acc = acc + br + (ui ^ (ln + 5u));
+        }
+        stg32(ptr_add(out, ln, 4), acc);
+    }
+    '''
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        sk, cb, mf = p / "w26.skl2", p / "w26.cubin", p / "w26.manifest"
+        sk.write_text(src, encoding="utf-8")
+        res = run_skl2c(["--arch", "sm121", str(sk), "-o", str(cb), "--manifest", str(mf)])
+        assert res.returncode == 0, res.stderr
+        insns = dict(parse_cubin_text_sections(cb.read_bytes()))["w26_wide_movr_and_intraloop_movu"]
+        mov_r_cnt = sum(1 for lo, _ in insns if (lo & 0xFFF) == 0x202)
+        assert mov_r_cnt == 0, f"expected 4-wide MOV_R quad forwarded away (0 MOV_R), got {mov_r_cnt}"
+        mov_u_urs = [((lo >> 24) & 0xFF) for lo, _ in insns if (lo & 0xFFF) == 0x802 and ((lo >> 24) & 0xFF) < 63]
+        dup_urs = [u for u in set(mov_u_urs) if mov_u_urs.count(u) > 1]
+        assert not dup_urs, f"expected intra-loop dominator MOV_U hoisting to eliminate duplicate UR reads, got {mov_u_urs}"
+
+        cbank = bytearray(0x400)
+        out_addr, data_addr = 0x100, 0x600
+        n_v, ub_v, us_v = 3, 19, 0x5A3C
+        struct.pack_into("<QQIII", cbank, 0x380, out_addr, data_addr, n_v, ub_v, us_v)
+        gmem_init = bytearray(0x1000)
+        for idx in range(256):
+            struct.pack_into("<I", gmem_init, data_addr + 4 * idx, 100 + idx)
+        for lane in (0, 15, 16, 31):
+            gmem = bytearray(gmem_init)
+            sim_sm121_lane(insns, lane, bytes(cbank), gmem)
+            got_q = struct.unpack_from("<IIII", gmem, out_addr + 16 * (lane + 32))
+            exp_q = tuple(100 + 4 * lane + k for k in range(4))
+            assert got_q == exp_q, f"lane {lane} quad: got {got_q}, expected {exp_q}"
+            got = struct.unpack_from("<I", gmem, out_addr + 4 * lane)[0]
+            q1 = [100 + 4 * (lane + 32) + k for k in range(4)]
+            exp = (q1[0] + q1[3]) & 0xFFFFFFFF
+            for i in range(n_v):
+                ui = (((i + 1) * ub_v) & 0xFFFFFFFF) ^ us_v
+                if lane < 16:
+                    br = ((100 + lane + i) + (lane ^ ui) + ((lane * ui) & 0xFFFFFFFF)) & 0xFFFFFFFF
+                else:
+                    br = (((lane + 7) ^ ui) + (((lane + 3) * ui) & 0xFFFFFFFF)) & 0xFFFFFFFF
+                exp = (exp + br + (ui ^ (lane + 5))) & 0xFFFFFFFF
+            assert got == exp, f"lane {lane}: got {hex(got)}, expected {hex(exp)}"
+
+        for rel, req_depbar1, reg_caps in (
+            ("skl2/kernels/mxfp_gemm.skl2", ("d41_mx_gemm_batch16_n8", "d41_mx_gemm_batch16_n16"), {}),
+            (
+                "skl2/kernels/mma_gemm.skl2",
+                ("g5n_kda_up_decay_beta_mma_256",),
+                {
+                    "std_gemm_mma_mxfp4_128": 128,
+                    "std_gemm_mma_nvfp4_128": 128,
+                },
+            ),
+            ("skl2/kernels/moe_mma.skl2", (), {"std_cell_mma_128": 128}),
+        ):
+            c_out, m_out = p / "w26k.cubin", p / "w26k.manifest"
+            r_out = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(c_out), "--manifest", str(m_out)])
+            assert r_out.returncode == 0, r_out.stderr
+            secs_k = dict(parse_cubin_text_sections(c_out.read_bytes()))
+            kmap = parse_manifest(m_out.read_text(encoding="utf-8"))
+            for kn in req_depbar1:
+                dnz = sum(1 for lo, _ in secs_k[kn] if (lo & 0xFFFF) == 0x791A and ((lo >> 38) & 0x3F) > 0)
+                assert dnz >= 1, f"expected async depbar_le(>=1) in {kn}, got dnz={dnz}"
+            for kn, lim in reg_caps.items():
+                assert kmap[kn]["registers"] <= lim, f"{kn} registers={kmap[kn]['registers']} > {lim}"
+            if "std_cell_mma_128" in secs_k:
+                assert kmap["std_cell_mma_128"]["smem"] == 16384
+                bar_cnt = sum(1 for lo, _ in secs_k["std_cell_mma_128"] if (lo & 0xFFFF) == 0x7B1D)
+                assert bar_cnt == 2, f"expected 2 BAR.SYNC (1 inner K-loop + 1 persistent row loop) in std_cell_mma_128, got {bar_cnt}"
+
+
 def main():
+    test_wave26_wide_movr_fwd_intraloop_movu_and_async_depbar()
     test_wave25_load_unalias_dom_movu_nvfp4_moe_and_skinny_occ()
     test_wave24_lop3_reuse_dom1024_preheader_movu_and_stages2_depbar()
     test_wave23_ureg_loops_and_licm()

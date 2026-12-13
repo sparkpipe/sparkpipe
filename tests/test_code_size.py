@@ -1696,9 +1696,13 @@ CEILING = 381715
 # bottom-up dominator & intra-block MOV_U slack pinning, high-to-low tmp_ur,
 # nvfp4_moe_kloop STAGES==2 depbar_le(1), recurrent LDS prefetch, and unified
 # FP4 skinny rows promoting mxfp4_r16 to 24 warps & bf16_r8 to 32 warps (-10 skl2).
-CEILING = 234908
+# Wave 26 adds multi-GPR kill & 2/4-wide MOV_R copy propagation, top-down
+# intra-loop dominator & sub-block MOV_U pinning, 3-stage batch16 & 2-stage
+# kda_up depbar_le(1), 128-reg FP4 GEMM, and double-buffered 1-barrier
+# std_cell_mma_128 (-6 skl2).
+CEILING = 234902
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33131
+SKL2_CEILING = 33125
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 
