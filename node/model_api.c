@@ -94,15 +94,9 @@ typedef struct ApiRequest {
 	volatile uint32_t tokens_json_len;
 	uint32_t *output_token_ids;
 	uint64_t *token_ready_ns;
-	uint64_t accepted_ns;
-	uint64_t first_dispatch_ns;
-	uint32_t stale_prefix_recompute_count;
-	uint32_t cached_prompt_token_count;
-	uint32_t matched_prompt_token_count;
-	uint64_t restore_wait_ns;
-	uint64_t background_wait_ns;
-	uint32_t engine_completed;
-	volatile uint32_t output_token_count;
+	uint64_t accepted_ns, first_dispatch_ns, restore_wait_ns, background_wait_ns;
+	uint32_t stale_prefix_recompute_count, cached_prompt_token_count, matched_prompt_token_count, engine_completed;
+	volatile uint32_t output_token_count, published_token_count;
 	volatile int done;
 	volatile int submitted;
 	volatile int inflight;
@@ -111,12 +105,7 @@ typedef struct ApiRequest {
 	volatile uint32_t status;
 	SparkModelBatchRequestHandle handle;
 	uint32_t *stop_tokens;
-	uint32_t served_counted;
-	uint32_t stop_token_count;
-	uint32_t priority;
-	uint32_t stream;
-	uint32_t deadline_expired;
-	uint32_t engine_latched;
+	uint32_t served_counted, stop_token_count, priority, stream, deadline_expired, engine_latched;
 	uint64_t deadline_ms;
 	float temperature;
 	uint64_t seed;
@@ -161,7 +150,7 @@ typedef struct ApiState {
 	volatile uint32_t bringup_attempts;
 	const char *volatile bringup_phase;
 	uint64_t bringup_started_ms;
-	uint32_t prefix_checkpoint_interval;
+	uint32_t prefix_checkpoint_interval, batching_events;
 } ApiState;
 
 static ApiState S;
@@ -384,13 +373,14 @@ static void api_event(void *ctx, const SparkModelBatchEvent *ev)
 				if ( r->logprob_count != 0u )
 					memcpy(r->logprobs + (size_t)r->output_token_count * r->logprob_count,ev->logprobs,(size_t)r->logprob_count * sizeof(r->logprobs[0]));
 				r->output_token_ids[r->output_token_count++] = ev->token_id;
-				pthread_mutex_lock(&r->mutex);
-				pthread_cond_signal(&r->cond);
-				pthread_mutex_unlock(&r->mutex);
+				if ( S.batching_events == 0u ) {
+					pthread_mutex_lock(&r->mutex); r->published_token_count = r->output_token_count; pthread_cond_signal(&r->cond); pthread_mutex_unlock(&r->mutex);
+				}
 			}
 		}
 		if (ev->kind == SPARK_MODEL_BATCH_EVENT_REQUEST_COMPLETED || ev->kind == SPARK_MODEL_BATCH_EVENT_ERROR) {
 			pthread_mutex_lock(&r->mutex);
+			r->published_token_count = r->output_token_count;
 			r->status = ev->status;
 			r->engine_completed = ev->kind == SPARK_MODEL_BATCH_EVENT_REQUEST_COMPLETED ? 1u : 0u;
 			r->done = 1;
@@ -702,6 +692,17 @@ static void api_publish_health_and_status(void)
 	}
 }
 
+static void api_progress_engine(void)
+{
+	S.batching_events = 1u; (void)SparkModelBatchEngineProgress(S.engine,4u); S.batching_events = 0u;
+	pthread_mutex_lock(&S.queue_mutex);
+	for (ApiRequest *r = S.queue_head; r != 0; r = r->next)
+		if ( r->published_token_count != r->output_token_count ) {
+			pthread_mutex_lock(&r->mutex); r->published_token_count = r->output_token_count; pthread_cond_signal(&r->cond); pthread_mutex_unlock(&r->mutex);
+		}
+	pthread_mutex_unlock(&S.queue_mutex);
+}
+
 static void api_stop(void)
 {
 	const uint64_t deadline_ms = api_now_ms() + API_STOP_DRAIN_MS;
@@ -721,7 +722,7 @@ static void api_stop(void)
 			_exit(0);
 		}
 		api_drain_worker_wake();
-		(void)SparkModelBatchEngineProgress(S.engine,4u);
+		api_progress_engine();
 		api_poll_engine(1u);
 	}
 }
@@ -765,7 +766,7 @@ static void *api_worker(void *arg)
 		api_cancel_queued();
 		api_reap_orphans();
 		busy = api_submit_pending();
-		(void)SparkModelBatchEngineProgress(S.engine,4u);
+		api_progress_engine();
 		api_cache_probe_step();
 		api_publish_health_and_status();
 		api_log_engine_measurements();
@@ -1149,7 +1150,7 @@ static void api_abandon(ApiRequest *req, uint32_t status, uint32_t deadline_expi
 
 static uint32_t api_ready(const ApiRequest *req, uint32_t sent, uint32_t mode)
 {
-	return req->done != 0 || (mode == API_WAIT_TOKENS && req->output_token_count != sent) || (mode == API_WAIT_ADMISSION && req->submitted != 0) ? 1u : 0u;
+	return req->done != 0 || (mode == API_WAIT_TOKENS && req->published_token_count != sent) || (mode == API_WAIT_ADMISSION && req->submitted != 0) ? 1u : 0u;
 }
 
 static void api_wait_slice(ApiRequest *req, uint32_t sent, uint32_t mode, uint64_t now_ms)
@@ -1257,7 +1258,7 @@ static uint32_t api_stream_take(ApiRequest *req, ApiStream *stream, uint32_t *to
 {
 	uint32_t count;
 	pthread_mutex_lock(&S.queue_mutex);
-	count = req->output_token_count - stream->sent_tokens;
+	count = req->published_token_count - stream->sent_tokens;
 	count = count > API_STREAM_BATCH_TOKENS ? API_STREAM_BATCH_TOKENS : count;
 	memcpy(tokens,req->output_token_ids + stream->sent_tokens,(size_t)count * sizeof(uint32_t));
 	stream->sent_tokens += count;
@@ -1356,10 +1357,7 @@ static void api_stream_close(int fd, const ApiRequest *req, ApiStream *stream, i
 		alive = api_stream_text(stream,0,0u,1u) && api_stream_event(fd,stream,chat_format,req,stream->sent_tokens,0,0u,req);
 	if ( alive )
 		(void)send_all(fd,done,sizeof(done) - 1u);
-	free(stream->pending);
-	free(stream->piece);
-	free(stream->escaped);
-	free(stream->event);
+	free(stream->pending); free(stream->piece); free(stream->escaped); free(stream->event);
 }
 
 static void api_send_completion(int fd, const ApiRequest *req, int chat_format)
@@ -1409,10 +1407,7 @@ static void api_send_completion(int fd, const ApiRequest *req, int chat_format)
 		(void)snprintf(err,sizeof(err),"{\"error\":{\"message\":\"tokenizer sidecar failed to decode the completion (status %u)\",\"type\":\"model_error\",\"code\":%u}}",(unsigned)status,(unsigned)status);
 		send_response(fd,500,err);
 	}
-	free(text);
-	free(escaped);
-	free(response);
-	free(logprobs);
+	free(text); free(escaped); free(response); free(logprobs);
 }
 
 static void api_release_request(ApiRequest *req)

@@ -2790,9 +2790,9 @@ static uint32_t SparkModelBatchPlanDraft(SparkModelBatchEngine *engine,
 	memset(&frame,0,sizeof(frame)); frame.feasible = limit; frame.lanes = plan.lanes; frame.base_rows = plan.base_rows; frame.base_tokens = plan.base_tokens;
 	frame.proven_drafts = request->draft_proven; frame.context = position + 1u > plan.context ? position + 1u : plan.context;
 	if ( request->draft_run_drafts != 0u && match.source_end == request->draft_run_source ) {
-		const uint32_t doubled = 2u * request->draft_run_drafts < limit ? 2u * request->draft_run_drafts : limit;
+		const uint32_t run_cap = limit < 16u ? limit : 16u, doubled = 2u * request->draft_run_drafts < run_cap ? 2u * request->draft_run_drafts : run_cap;
 		const float chain_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,frame.context), doubled_ns = SparkSpeculationFrameCost(&engine->frame_model,doubled + 1u,frame.context);
-		if ( doubled < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS && (chain_ns == 0.0f || doubled_ns == 0.0f || doubled_ns <= (request->draft_run_drafts <= (engine->draft_bridge == 0 ? 8u : 4u) ? 3.2f : SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO) * chain_ns) )
+		if ( doubled != 0u && (chain_ns == 0.0f || doubled_ns == 0.0f || doubled_ns <= (request->draft_run_drafts <= (engine->model_draft_frames == 0u ? 8u : 4u) ? 3.2f : SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO) * chain_ns) )
 			frame.minimum = doubled;
 	}
 	frame.match_length = match.match_length; frame.sampled = request->sampling.inverse_temperature != 0.0f ? 1u : 0u; frame.cost_cap_ns = plan.cost_cap_ns;
