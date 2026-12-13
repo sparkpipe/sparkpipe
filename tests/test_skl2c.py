@@ -2260,9 +2260,9 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
                 break
             pc += 1
             continue
-        if opc12 == 0x947:
-            bu_idx = (hi >> 23) & 7
-            bu_neg = ((hi >> 26) & 1) != 0
+        if opc12 in (0x947, 0x547):
+            bu_idx = ((lo >> 24) & 7) if opc12 == 0x547 else ((hi >> 23) & 7)
+            bu_neg = (((lo >> 27) & 1) != 0) if opc12 == 0x547 else (((hi >> 26) & 1) != 0)
             bu_ok = (not upreds[bu_idx]) if bu_neg else upreds[bu_idx]
             if p_ok and bu_ok:
                 off4 = ((lo >> 16) & 0xFF) | (((lo >> 34) & 0x3FFFFFFF) << 8) | ((hi & 0x3FFFF) << 38)
@@ -5265,7 +5265,7 @@ def _assert_bssy_well_formed(insns, label):
     for bssy_pc, bsync_pc in spans:
         for idx in range((bssy_pc // 16) + 1, bsync_pc // 16):
             lo, hi = insns[idx]
-            if (lo & 0xFFF) == 0x947:
+            if (lo & 0xFFF) in (0x947, 0x547):
                 off4 = ((lo >> 16) & 0xFF) | (((lo >> 34) & 0x3FFFFFFF) << 8) | ((hi & 0x3FFFF) << 38)
                 if off4 & (1 << 55):
                     off4 -= (1 << 56)
@@ -9729,7 +9729,7 @@ kernel[32, 32] k_w22_cross_blk_load_sched(global u32* src, global u32* dst, u32 
 """
     ins_w22 = dict(compile_src(w22_src)[0])[".text.k_w22_cross_blk_load_sched"]
     ldg_pos = next(idx for idx, (lo, _) in enumerate(ins_w22) if (lo & 0xFFF) == 0x981)
-    bssy_or_bra = next(idx for idx, (lo, _) in enumerate(ins_w22) if (lo & 0xFFF) in (0x945, 0x947))
+    bssy_or_bra = next(idx for idx, (lo, _) in enumerate(ins_w22) if (lo & 0xFFF) in (0x945, 0x947, 0x547))
     assert bssy_or_bra - ldg_pos >= 4, f"expected cross-block LDG + addr ALU to hoist ahead of independent ALU chain: ldg={ldg_pos}, br={bssy_or_bra}"
 
     g_w22 = bytearray(512)
@@ -9802,8 +9802,8 @@ def test_wave23_ureg_loops_and_licm():
         assert res.returncode == 0, res.stderr
         insns = parse_cubin_text_sections(cb.read_bytes())["w23_ureg_loop_sim"]
         has_uisetp = any((lo & 0xFFFF) in (0x728C, 0x788C) for lo, _ in insns)
-        has_bra_u = any((lo & 0xFFFF) == 0x7947 and (((hi >> 23) & 7) != 7) for lo, hi in insns)
-        assert has_uisetp and has_bra_u, "expected hardware UISETP + uniform-predicated BRA"
+        has_bra_u = any((lo & 0xFFFF) == 0x7547 and ((lo >> 32) & 1) == 1 and (((lo >> 24) & 7) != 7) and ((hi >> 23) & 0x1F) == 0x17 for lo, hi in insns)
+        assert has_uisetp and has_bra_u, "expected hardware UISETP + uniform-predicated BRA.U (0x7547)"
         cbank = bytearray(0x400)
         out_addr = 0x100
         struct.pack_into("<QII", cbank, 0x380, out_addr, 5, 7)
@@ -9813,6 +9813,21 @@ def test_wave23_ureg_loops_and_licm():
             got = struct.unpack_from("<I", gmem, out_addr + 4 * lane)[0]
             exp = sum((i * 7 + 3) + lane * 7 for i in range(5))
             assert got == exp, f"lane {lane}: got {got}, expected {exp}"
+        r2ur_src = '''
+        @export
+        kernel[32, 32] w23_r2ur_sb(global u32* inp, global u32* out) {
+            reg u32 v = shfl_idx(ldg32_stream(inp), 0);
+            ureg u64 dst = ptr_add(out, v, 4);
+            stg32(dst, v + 1);
+        }
+        '''
+        sk.write_text(r2ur_src, encoding="utf-8")
+        res_r2u = run_skl2c(["--arch", "sm121", str(sk), "-o", str(cb)])
+        assert res_r2u.returncode == 0, res_r2u.stderr
+        r2u_insns = parse_cubin_text_sections(cb.read_bytes())["w23_r2ur_sb"]
+        r2u_wrs = [((hi >> 46) & 7) for lo, hi in r2u_insns if (lo & 0xFFF) == 0x2CA]
+        assert r2u_wrs and all(w < 6 for w in r2u_wrs), f"R2UR must allocate dynamic write scoreboard barrier, got {r2u_wrs}"
+        assert any(((hi >> 52) & (1 << r2u_wrs[0])) != 0 for _, hi in r2u_insns), "R2UR consumer must wait on R2UR write scoreboard"
         for rel, caps in (
             (
                 "skl2/kernels/attention.skl2",
