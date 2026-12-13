@@ -1712,9 +1712,13 @@ CEILING = 381715
 # opt_dedup_phys, 16-warp 128-reg sh_attn_latent_prefill_512_{0,64} and
 # sh_gqa_shard_tiled_{128_128_p,192_128_p,512_512_d,512_512_p}, and 2D 2x4
 # warp-tiled 168-reg std_gemm_grp_fp8_128x128 & hy4_multi_linear_fp8_128x128 (-5 skl2).
-CEILING = 234885
+# Wave 30 adds 2-wide MOV_U pair CSE, transitive pdef survival across MOV_R,
+# 3-scale multi-window slack hoisting, 16-warp sh_gqa_shard_tiled_{128_128_d,
+# 192_128_d,256_256_p}, 20-warp 96-reg std_cell_mma_128 & qwen_gdn_scalar_chunk_16,
+# d41_attend RoPE precompute, and loop-compacted cold scale/tail loaders (-5 skl2).
+CEILING = 234880
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33108
+SKL2_CEILING = 33103
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

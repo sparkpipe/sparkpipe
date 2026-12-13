@@ -683,6 +683,7 @@ def main():
     checked += _test_wave27_tri16_solve_and_latent_partial_wacc_kernels()
     checked += _test_wave28_moe_w2_async_ling_k80_wy_state_and_split_decode()
     checked += _test_wave29_16warp_gqa_prefill_latent_prefill_and_2d_fp8_gemm()
+    checked += _test_wave30_gqa256_d41_rope_bf16_tail_unaligned_scales_and_cell96()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -4337,6 +4338,202 @@ def _test_wave29_16warp_gqa_prefill_latent_prefill_and_2d_fp8_gemm():
 
     print("  PASS wave29 16-warp sh_gqa_shard_tiled_{128,192,512}_p (+NaN tail immunity) + 16-warp sh_attn_latent_prefill_512_{64,0} + 2D 2x4 FP8 128x128 GEMMs CPU-exec")
     return 7
+
+
+def _test_wave30_gqa256_d41_rope_bf16_tail_unaligned_scales_and_cell96():
+    rng30 = random.Random(20261230)
+    _, w30fns, _ = skl2_ast_c99.compile_and_load([
+        (
+            "skl2/kernels/attention.skl2",
+            [
+                "sh_gqa_shard_tiled_256_256_p",
+                "sh_gqa_shard_tiled_256_256_d",
+                "d41_attend_qt2_freq_256",
+                "d41_attend_qt2_table_256",
+            ],
+        ),
+        (
+            "skl2/kernels/mma_gemm.skl2",
+            [
+                "std_gemm_mma_bf16_128",
+                "std_gemm_mma_mxfp4_128",
+                "std_gemm_mma_nvfp4_128",
+            ],
+        ),
+        ("skl2/kernels/moe_mma.skl2", ["std_cell_mma_128"]),
+    ])
+
+    # 1. sh_gqa_shard_tiled_256_256_p (Q_REGS=99, 4160 B static SMEM) vs 16-warp sh_gqa_shard_tiled_256_256_d + NaN tail canary.
+    hd, vd, n_keys, page_slots, dyn_b = 256, 256, 40, 64, 37376
+    rows_g, heads_g = 3, 3
+    slot_b = (hd + vd) * 2
+    kv_vals = []
+    for t in range(page_slots):
+        kv_vals.extend([rng30.uniform(-0.25, 0.25) for _ in range(hd + vd)] if t < n_keys else [0.0] * (hd + vd))
+    kv_b, kv_p = make_bf16_buf(kv_vals)
+    pt_b, pt_p = make_u32_buf([0])
+    err_b, err_p = make_u32_buf([0] * 16)
+    blob112 = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", blob112, 0, kv_p, pt_p, 1, 1, 1, 0, err_p, 1, 0, 1)
+    q_b, q_p = make_bf16_buf([rng30.uniform(-0.3, 0.3) for _ in range(rows_g * heads_g * hd)])
+    seq_b, seq_p = make_u32_buf([0] * rows_g)
+    ctx_b, ctx_p = make_u32_buf([n_keys])
+    rpos_b, rpos_p = make_u32_buf([17, 29, n_keys - 1])
+    width = heads_g * vd
+    rec = width + (((width + vd - 1) // vd + 1) << 1)
+    dstr = rows_g * rec
+    qk_sc = 1.0 / 16.0
+    sp_b, sp_p = make_f32_buf([0.0] * dstr)
+    sd_b, sd_p = make_f32_buf([0.0] * dstr)
+    w30fns["sh_gqa_shard_tiled_256_256_p"](
+        1, 1, 1, dyn_b, ctypes.byref(blob112), q_p, heads_g, 1, seq_p, ctx_p, rpos_p, qk_sc,
+        sp_p, dstr, rows_g, 0, 0, 0, 0, 0, 0, page_slots, page_slots * slot_b, slot_b,
+    )
+    w30fns["sh_gqa_shard_tiled_256_256_d"](
+        rows_g, 1, 1, dyn_b, ctypes.byref(blob112), q_p, heads_g, 1, seq_p, ctx_p, rpos_p, qk_sc,
+        sd_p, dstr, rows_g, 0, 0, 0, 0, 0, 0, page_slots, page_slots * slot_b, slot_b,
+    )
+    sp_l, sd_l = list(sp_b), list(sd_b)
+    for r in range(rows_g):
+        rb = r * rec
+        for h in range(heads_g):
+            op = [sp_l[rb + h * vd + d] / sp_l[rb + width + 2 * h + 1] for d in range(vd)]
+            od = [sd_l[rb + h * vd + d] / sd_l[rb + width + 2 * h + 1] for d in range(vd)]
+            assert_close(f"w30_gqa_256_p_vs_d_r{r}_h{h}", op, od, atol=1.5e-2, rtol=1.5e-2)
+    for d in range(hd):
+        q_b[d] = 0x7FFF
+    sp_nan_b, sp_nan_p = make_f32_buf([0.0] * dstr)
+    w30fns["sh_gqa_shard_tiled_256_256_p"](
+        1, 1, 1, dyn_b, ctypes.byref(blob112), q_p, heads_g, 1, seq_p, ctx_p, rpos_p, qk_sc,
+        sp_nan_p, dstr, rows_g, 0, 0, 0, 0, 0, 0, page_slots, page_slots * slot_b, slot_b,
+    )
+    sp_nan = list(sp_nan_b)
+    for r in range(1, rows_g):
+        rb = r * rec
+        for h in range(heads_g):
+            rsp_n = sp_nan[rb + width + 2 * h + 1]
+            assert math.isfinite(rsp_n) and rsp_n > 0.0
+            op_n = [sp_nan[rb + h * vd + d] / rsp_n for d in range(vd)]
+            od = [sd_l[rb + h * vd + d] / sd_l[rb + width + 2 * h + 1] for d in range(vd)]
+            assert_close(f"w30_gqa_256_p_nan_r{r}_h{h}", op_n, od, atol=1.5e-2, rtol=1.5e-2)
+
+    # 2. d41_attend_qt2_freq_256 vs d41_attend_qt2_table_256 (shared 8-pair RoPE precomputation across qt=0..1, hi=0..1).
+    win_pos, ring_rows = 15, 128
+    cache56 = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIIII", cache56, 0, 0, 0, 1, 1, 1, 1, 0, 1, 1)
+    q32_b, q32_p = make_bf16_buf([rng30.uniform(-0.3, 0.3) for _ in range(32 * 512)])
+    ring_vals = [rng30.uniform(-0.25, 0.25) if r < win_pos else 0.0 for r in range(ring_rows) for _ in range(512)]
+    ring_b, ring_p = make_bf16_buf(ring_vals)
+    wkv_b, wkv_p = make_bf16_buf([rng30.uniform(-0.25, 0.25) for _ in range(512)])
+    pos_b, pos_p = make_u32_buf([win_pos])
+    z_b, z_p = make_u32_buf([0])
+    srb_b, srb_p = make_u32_buf([0, 1])
+    sri_b, sri_p = make_u32_buf([0])
+    sink32_b, sink32_p = make_f32_buf([-4.0] * 32)
+    freqs = [1.0 / (10000.0 ** (j / 32.0)) for j in range(32)]
+    freq_b, freq_p = make_f32_buf(freqs)
+    rope_tbl = []
+    for f in freqs:
+        ang = float(win_pos) * f
+        rope_tbl.extend([math.sin(ang), math.cos(ang)])
+    rope_b, rope_p = make_f32_buf(rope_tbl)
+    codes_fr_b, codes_fr_p = make_u8_buf([0] * (2 * 8448))
+    codes_tb_b, codes_tb_p = make_u8_buf([0] * (2 * 8448))
+    qk_sc_d41 = 1.0 / math.sqrt(512.0)
+    w30fns["d41_attend_qt2_freq_256"](
+        1, 1, 1, 73728, ctypes.byref(cache56), 0, q32_p, 8192, z_p, z_p, z_p, 0, 0,
+        wkv_p, ring_p, ring_rows * 512, ring_rows, pos_p, z_p, srb_p, sri_p,
+        z_p, sink32_p, qk_sc_d41, 0, 0, freq_p, 0, 448, 16, codes_fr_p, 8448, 1, 1, 0, 0, 0, 0, 1, 1024,
+    )
+    w30fns["d41_attend_qt2_table_256"](
+        1, 1, 1, 73728, ctypes.byref(cache56), 0, q32_p, 8192, z_p, z_p, z_p, 0, 0,
+        wkv_p, ring_p, ring_rows * 512, ring_rows, pos_p, z_p, srb_p, sri_p,
+        z_p, sink32_p, qk_sc_d41, 0, 0, 0, rope_p, 448, 16, codes_tb_p, 8448, 1, 1, 0, 0, 0, 0, 1, 1024,
+    )
+    def dec_qt2(raw_u8):
+        vals = []
+        for qt in range(2):
+            off = qt * 8448
+            for blk in range(256):
+                sc = struct.unpack("<f", struct.pack("<I", raw_u8[off + 8192 + blk] << 23))[0]
+                for j in range(32):
+                    vals.append(e4m3_u8_to_f32(raw_u8[off + blk * 32 + j]) * sc)
+        return vals
+    assert_close("w30_d41_qt2_freq_vs_table_rope", dec_qt2(list(codes_fr_b)), dec_qt2(list(codes_tb_b)), atol=1e-3, rtol=1e-3)
+
+    # 3. std_gemm_mma_bf16_128 with odd in_dim=77 (64 K64 + 13 tail exercising loop-compacted std_mma_load_bf16_vec8 for rem=8 & rem=5).
+    mb, nb, kb = 19, 21, 77
+    wb_vals = [0.125 * (((n * 3 + k) % 7) - 3) for n in range(nb) for k in range(kb)]
+    ab_vals = [0.25 * (((r * 5 + k) % 5) - 2) for r in range(mb) for k in range(kb)]
+    wb_b, wb_p = make_bf16_buf(wb_vals)
+    ab_b, ab_p = make_bf16_buf([0.0] + ab_vals)
+    ob_b, ob_p = make_bf16_buf([0.0] * (mb * nb))
+    of_b, of_p = make_f32_buf([-99.0] * (mb * nb))
+    w30fns["std_gemm_mma_bf16_128"](
+        1, 1, 1, 0, wb_p, ab_p + 2, ob_p, of_p, 0, 0, 0, 0, 0, 0,
+        (nb * kb * 2) >> 4, 0, 0, 1, 0, mb, 0, kb, nb, nb, 0,
+    )
+    exp_bf = [sum(ab_vals[r * kb + k] * wb_vals[n * kb + k] for k in range(kb)) for r in range(mb) for n in range(nb)]
+    assert_close("w30_std_gemm_mma_bf16_128_odd_k77_unaln", list(of_b), exp_bf, atol=2e-2, rtol=2e-3)
+
+    # 4. std_gemm_mma_mxfp4_128 (sc_row_stride=3) & std_gemm_mma_nvfp4_128 (sc_row_stride=6) exercising std_gemm_q_load_sc_slow.
+    m4, n4, k4 = 17, 13, 96
+    w4_bytes = []
+    sc_mx4 = []
+    sc_nv4 = []
+    for c in range(n4):
+        w4_bytes.extend(([0x22] * 16 + [0x44] * 16) + ([0x33] * 16))
+        sc_mx4.extend([127, 126, 128])
+        sc_nv4.extend([0x38, 0x40, 0x30, 0x38, 0x38, 0x30])
+    w4_b, w4_p = make_u8_buf(w4_bytes)
+    sc_mx4_b, sc_mx4_p = make_u8_buf(sc_mx4)
+    sc_nv4_b, sc_nv4_p = make_u8_buf(sc_nv4)
+    gsc4_b, gsc4_p = make_f32_buf([0.5])
+    a4_b, a4_p = make_bf16_buf([0.5] * (m4 * k4))
+    ob4_b, ob4_p = make_bf16_buf([0.0] * (m4 * n4))
+    of_mx4_b, of_mx4_p = make_f32_buf([-99.0] * (m4 * n4))
+    w30fns["std_gemm_mma_mxfp4_128"](
+        1, 1, 1, 0, w4_p, a4_p, ob4_p, of_mx4_p, 0, sc_mx4_p, gsc4_p, 0, 0, 0,
+        (n4 * (k4 // 2)) >> 4, n4 * 3, 3, 1, 0, m4, 0, k4, n4, n4, 0,
+    )
+    exp_mx4 = [16.0 * 1.0 * 1.0 + 16.0 * 2.0 * 0.5 + 16.0 * 1.5 * 2.0] * (m4 * n4)
+    assert_close("w30_std_gemm_mma_mxfp4_128_sc_slow", list(of_mx4_b), exp_mx4, atol=1e-2, rtol=1e-3)
+
+    of_nv4_b, of_nv4_p = make_f32_buf([-99.0] * (m4 * n4))
+    w30fns["std_gemm_mma_nvfp4_128"](
+        1, 1, 1, 0, w4_p, a4_p, ob4_p, of_nv4_p, 0, sc_nv4_p, gsc4_p, 0, 0, 0,
+        (n4 * (k4 // 2)) >> 4, n4 * 6, 6, 1, 0, m4, 0, k4, n4, n4, 0,
+    )
+    exp_nv4 = [0.5 * (8.0 * 1.0 * 1.0 + 8.0 * 1.0 * 2.0 + 8.0 * 2.0 * 0.5 + 8.0 * 2.0 * 1.0 + 8.0 * 1.5 * 1.0 + 8.0 * 1.5 * 0.5)] * (m4 * n4)
+    assert_close("w30_std_gemm_mma_nvfp4_128_sc_slow", list(of_nv4_b), exp_nv4, atol=1e-2, rtol=1e-3)
+
+    # 5. 96-reg 20-warp std_cell_mma_128 with unaligned act pointer (+2 bytes, unaln != 0) + double-buffered std_mma_k32_consume_addr.
+    mc, nc, kc = 21, 17, 64
+    seg_c = bytearray(2 * 2 * 272)
+    for st_i, nib in ((0, 0x22), (1, 0x44)):
+        for lc in range(2):
+            base = (st_i * 2 + lc) * 272
+            for r16 in range(16):
+                if lc * 16 + r16 < nc:
+                    seg_c[base + r16 * 16:base + (r16 + 1) * 16] = bytes([nib]) * 16
+                    seg_c[base + 256 + r16] = 127
+    sc_b, sc_p = make_u8_buf(list(seg_c))
+    seg_blob_c = (ctypes.c_ubyte * 128)()
+    struct.pack_into("<Q", seg_blob_c, 0, sc_p)
+    ac_vals = [0.25 + 0.125 * (r & 3) for r in range(mc) for _ in range(kc)]
+    ac_b, ac_p = make_bf16_buf([0.0] + ac_vals)
+    groc_b, groc_p = make_u32_buf([0, mc])
+    obc_b, obc_p = make_bf16_buf([0.0] * (mc * nc))
+    ofc_b, ofc_p = make_f32_buf([-55.0] * (mc * nc))
+    w30fns["std_cell_mma_128"](
+        1, 1, 1, 0, ctypes.byref(seg_blob_c), ac_p + 2, obc_p, ofc_p, 0, groc_p, 0, 0,
+        0, 0, 0, 4, 2, 32, 0x0101, 1, 0, kc, nc, nc, 0,
+    )
+    exp_c = [(32.0 * 1.0 + 32.0 * 2.0) * (0.25 + 0.125 * (r & 3)) for r in range(mc) for _ in range(nc)]
+    assert_close("w30_std_cell_mma_128_96reg_unaln", list(ofc_b), exp_c, atol=2e-2, rtol=1e-3)
+
+    print("  PASS wave30 sh_gqa_256_p (+NaN canary) + d41_attend_qt2 RoPE precompute + bf16_128 odd/unaln tail + mxfp4/nvfp4 slow scales + 96-reg cell_mma unaln CPU-exec")
+    return 8
 
 
 if __name__ == "__main__":

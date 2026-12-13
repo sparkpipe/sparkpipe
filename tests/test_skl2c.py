@@ -10373,7 +10373,79 @@ kernel[256, 128] tight_budget_128(global f32* out, global u32* inp, u32 n) {
             assert len(sg[kn]) < 2400, f"{kn} insns={len(sg[kn])} >= 2400"
 
 
+def test_wave30_movu_pair_cse_divmod_p2_16warp_gqa_d_and_20warp_cell_mma():
+    from pathlib import Path
+    from cmetric_lib import parse_manifest, parse_cubin_text_sections
+
+    src30 = """
+import "stdlib/math.skl2";
+
+@pdl
+kernel[32, 64] divmod_p2_and_pair_cse(global u32* a, global u32* b, global u32* out, u32 v) {
+    acqbulk();
+    reg u32 q = 0;
+    reg u32 r = 0;
+    u32_divmod(v, 32, q, r);
+    reg u32 x0 = ldg32_persist(ptr_add(a, q, 4));
+    reg u32 x1 = ldg32_persist(ptr_add(b, r, 4));
+    reg u32 y0 = ldg32_persist(ptr_add(a, q + 1, 4));
+    reg u32 y1 = ldg32_persist(ptr_add(b, r + 1, 4));
+    stg32(ptr_add(out, tid_x(), 4), x0 + x1 + y0 + y1);
+    preexit();
+}
+
+@pdl
+kernel[32, 64] divmod_rt_ref(global u32* a, global u32* b, global u32* out, u32 v, u32 d) {
+    acqbulk();
+    reg u32 q = 0;
+    reg u32 r = 0;
+    u32_divmod(v, d, q, r);
+    reg u32 x0 = ldg32_persist(ptr_add(a, q, 4));
+    reg u32 x1 = ldg32_persist(ptr_add(b, r, 4));
+    reg u32 y0 = ldg32_persist(ptr_add(a, q + 1, 4));
+    reg u32 y1 = ldg32_persist(ptr_add(b, r + 1, 4));
+    stg32(ptr_add(out, tid_x(), 4), x0 + x1 + y0 + y1);
+    preexit();
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td)
+        sf, cf, mf = p / "w30.skl2", p / "w30.cubin", p / "w30.manifest"
+        sf.write_text(src30, encoding="utf-8")
+        r30 = run_skl2c(["--arch", "sm121", str(sf), "-o", str(cf), "--manifest", str(mf)])
+        assert r30.returncode == 0, r30.stderr
+        all_s30 = parse_cubin_text_sections(cf.read_bytes())
+        assert len(all_s30["divmod_p2_and_pair_cse"]) + 15 < len(all_s30["divmod_rt_ref"]), (
+            len(all_s30["divmod_p2_and_pair_cse"]),
+            len(all_s30["divmod_rt_ref"]),
+        )
+
+        ca, ma = p / "attn30.cubin", p / "attn30.manifest"
+        ra = run_skl2c(["--arch", "sm121", str(ROOT / "skl2/kernels/attention.skl2"), "-o", str(ca), "--manifest", str(ma)])
+        assert ra.returncode == 0, ra.stderr
+        ka = parse_manifest(ma.read_text(encoding="utf-8"))
+        sa = parse_cubin_text_sections(ca.read_bytes())
+        for kn in ("sh_gqa_shard_tiled_128_128_d", "sh_gqa_shard_tiled_192_128_d", "sh_gqa_shard_tiled_256_256_p"):
+            assert ka[kn]["registers"] <= 128, f"{kn} regs={ka[kn]['registers']} > 128"
+        assert ka["sh_gqa_shard_tiled_256_256_p"]["smem"] == 4160
+        assert 2 * (ka["sh_gqa_shard_tiled_256_256_p"]["smem"] + 37376) <= 101376
+        assert len(sa["d41_attend_qt2_freq_256"]) < 4150, len(sa["d41_attend_qt2_freq_256"])
+
+        cm_f, mm_f = p / "moe30.cubin", p / "moe30.manifest"
+        rm = run_skl2c(["--arch", "sm121", str(ROOT / "skl2/kernels/moe_mma.skl2"), "-o", str(cm_f), "--manifest", str(mm_f)])
+        assert rm.returncode == 0, rm.stderr
+        km = parse_manifest(mm_f.read_text(encoding="utf-8"))
+        assert km["std_cell_mma_128"]["registers"] <= 96, km["std_cell_mma_128"]
+
+        cr_f, mr_f = p / "rec30.cubin", p / "rec30.manifest"
+        rr = run_skl2c(["--arch", "sm121", str(ROOT / "skl2/kernels/recurrent.skl2"), "-o", str(cr_f), "--manifest", str(mr_f)])
+        assert rr.returncode == 0, rr.stderr
+        kr = parse_manifest(mr_f.read_text(encoding="utf-8"))
+        assert kr["qwen_gdn_scalar_chunk_128_128_16_pdl"]["registers"] <= 96, kr["qwen_gdn_scalar_chunk_128_128_16_pdl"]
+
+
 def main():
+    test_wave30_movu_pair_cse_divmod_p2_16warp_gqa_d_and_20warp_cell_mma()
     test_wave29_m_neg1_mode0_dedup_16warp_gqa_latent_prefill_and_2d_fp8_gemm()
     test_wave28_lop3i_imad1_reuse_16warp_moe_w2_m64_and_async_depbar()
     test_wave27_mwar_read_fwd_tri16_shfl_and_24_32warp_latent_partial()
