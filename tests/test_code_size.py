@@ -1731,9 +1731,13 @@ CEILING = 381715
 # across head_bf16_proj, draft_q38, draft_split_gqa128, idx_merge_topk,
 # glm52_kvb_chain, g4_exact_gate_out, hy4_shared_gate_up, moe_nvfp4_skinny_w2,
 # and 4-stage async d41_mx_gemm_batch16 (-11 skl2).
-CEILING = 234826
+# Wave 34 promotes 20->24-48 warps across qwen_gdn_exact_edge, sh_delta_rule_column_128,
+# d41_index_score_direct_256, head_certified_fp8_score_mma_16x64, window_fold_whole_tpl,
+# std_linear_skinny_cell_256, std_linear_skinny_{dense_r16,grouped,multi_fp8},
+# moe_nvfp4_skinny_w1w3_single, and depbar_le(1) moe_w2_k128_{bf16,nvfp4} (-19 skl2).
+CEILING = 234807
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33053
+SKL2_CEILING = 33034
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 
