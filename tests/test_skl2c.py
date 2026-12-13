@@ -10078,7 +10078,7 @@ def test_wave26_wide_movr_fwd_intraloop_movu_and_async_depbar():
             assert got == exp, f"lane {lane}: got {hex(got)}, expected {hex(exp)}"
 
         for rel, req_depbar1, reg_caps in (
-            ("skl2/kernels/mxfp_gemm.skl2", ("d41_mx_gemm_batch16_n8", "d41_mx_gemm_batch16_n16"), {}),
+            ("skl2/kernels/mxfp_gemm.skl2", (), {"d41_mx_gemm_batch16_n8": 80, "d41_mx_gemm_batch16_n16": 80}),
             (
                 "skl2/kernels/mma_gemm.skl2",
                 ("g5n_kda_up_decay_beta_mma_256",),

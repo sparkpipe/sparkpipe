@@ -323,7 +323,7 @@ static inline SparkStatus LingKda(LingState *state, const SparkStageRunnerStep *
 			{ layer->kda_f_a.weight, state->kda_low_f, 0, c->kda_rank, 0u, 0u, LmScaleTensorNone() }, { layer->kda_g_a.weight, state->kda_low_g, 0, c->kda_rank, 0u, 0u, LmScaleTensorNone() }
 		};
 		if ( LingLinearMulti(c, t, 4u, state->normed, rows, c->hidden, step, stream) != LM_LAUNCH_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( !pw && rows <= 16u && c->kda_rank == 128u && !layer->kda_f.scale && !layer->kda_g.scale )
+		if ( !pw && rows <= 8u && c->kda_rank == 128u && !layer->kda_f.scale && !layer->kda_g.scale )
 		{
 			const uint32_t bx = (kda_w + 7u) / 8u;
 			const SparkGpuError err = rows == 1u

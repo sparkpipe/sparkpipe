@@ -39,6 +39,7 @@
 #define STAGE_SERVING_TAP_RETRY_NS 5000000000ull
 #define STAGE_SERVING_TAP_SEND_TIMEOUT_MS 200
 #define STAGE_SERVING_TAP_SEND_BUFFER_BYTES (64 << 20)
+#define STAGE_SERVING_TAP_STREAM_ROWS 2048u
 #define STAGE_SERVING_VERIFY_BUCKETS 4u
 #define STAGE_SERVING_PROGRAM_ID 1u
 #define STAGE_SERVING_BUFFERS 30u
@@ -519,38 +520,37 @@ static void StageServingTapEmit(SparkStageServingState *state, const SparkModelS
 		const uint32_t count = listed - skip, begin = runs[s] + skip, first_row = count != 0u ? order[begin] : 0u;
 		const uint16_t *base = SparkStageRunnerTapRows(&state->runner, 0u, rows, &stride);
 		if ( base == 0 || count == 0u ) continue;
-		const uint64_t row_bytes = stride * sizeof(uint16_t), bytes = sizeof(SparkTapStreamFrame) + (uint64_t)count * (sizeof(uint32_t) + row_bytes);
-		if ( state->tap_socket < 0 && state->tap_written + bytes > state->tap_file_max_bytes )
+		const uint64_t row_bytes = stride * sizeof(uint16_t), cap = state->tap_stream != 0 ? STAGE_SERVING_TAP_STREAM_ROWS : count;
+		for ( uint32_t k = 0u; k < count; ++k ) tokens[k] = chain != 0u ? (k == 0u ? submission->token_ids[first_row] : completed[(k - 1u) * rows + first_row]) : submission->token_ids[order[begin + k]];
+		for ( uint32_t off = 0u, part = 0u; off < count; off += part )
 		{
-			if ( state->tap_full == 0u )
-				fprintf(stderr, "%s adapter: tap file %s reached %llu bytes; later frames are not written\n", state->model->module_tag, state->tap_file, (unsigned long long)state->tap_written);
-			state->tap_full = 1u; return;
+			part = count - off > cap ? (uint32_t)cap : count - off;
+			const uint64_t bytes = sizeof(SparkTapStreamFrame) + (uint64_t)part * (sizeof(uint32_t) + row_bytes);
+			if ( state->tap_socket < 0 && state->tap_written + bytes > state->tap_file_max_bytes )
+			{ if ( state->tap_full == 0u ) fprintf(stderr, "%s adapter: tap file %s reached %llu bytes; later frames are not written\n", state->model->module_tag, state->tap_file, (unsigned long long)state->tap_written); state->tap_full = 1u; return; }
+			const SparkTapStreamFrame frame = { .magic = SPARK_TAP_STREAM_MAGIC, .version = SPARK_TAP_STREAM_VERSION, .kind = SPARK_TAP_STREAM_KIND_FRAME,
+				.header_bytes = (uint32_t)sizeof(frame), .fingerprint = state->tap_fingerprint, .control_generation = submission->control_generation,
+				.request_id = submission->lanes[s].request_id, .request_generation = submission->lanes[s].request_generation,
+				.sequence_id = submission->lanes[s].sequence_id, .first_position = positions[first_row] + off, .serial = state->tap_serial++, .row_count = part,
+				.flags = submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL ? SPARK_TAP_STREAM_FLAG_PREFILL :
+					kept != 0 ? SPARK_TAP_STREAM_FLAG_VERIFY : chain != 0u ? SPARK_TAP_STREAM_FLAG_DECODE | SPARK_TAP_STREAM_FLAG_CHAIN : SPARK_TAP_STREAM_FLAG_DECODE,
+				.tail_token = state->runner.owns_final_head == 0u || off + part < count ? SPARK_TAP_STREAM_NO_TOKEN :
+					chain != 0u ? completed[(steps - 1u) * rows + first_row] : completed[order[begin + count - 1u]],
+				.entry_count = state->tap_count, .payload_bytes = bytes - sizeof(frame) };
+			if ( StageServingTapWrite(state, &frame, sizeof(frame)) != 0 || StageServingTapWrite(state, tokens + off, (size_t)part * sizeof(uint32_t)) != 0 ) state->tap_full = 1u;
+			for ( uint32_t k = 0u; k < part && state->tap_full == 0u; ++k )
+			{
+				const uint16_t *row = chain != 0u ? SparkStageRunnerTapRows(&state->runner, off + k, rows, &stride) + (uint64_t)first_row * stride : base + (uint64_t)order[begin + off + k] * stride;
+				if ( StageServingTapWrite(state, row, (size_t)row_bytes) != 0 ) state->tap_full = 1u;
+			}
+			if ( state->tap_full != 0u )
+			{
+				fprintf(stderr, "%s adapter: tap %s write failed: %s\n", state->model->module_tag, StageServingTapName(state), strerror(errno));
+				if ( state->tap_stream != 0 ) { state->tap_full = 0u; StageServingTapStreamDrop(state); } else StageServingTapClose(state);
+				return;
+			}
+			state->tap_written += bytes;
 		}
-		for ( uint32_t k = 0u; k < count; ++k )
-			tokens[k] = chain != 0u ? (k == 0u ? submission->token_ids[first_row] : completed[(k - 1u) * rows + first_row]) : submission->token_ids[order[begin + k]];
-		const SparkTapStreamFrame frame = { .magic = SPARK_TAP_STREAM_MAGIC, .version = SPARK_TAP_STREAM_VERSION, .kind = SPARK_TAP_STREAM_KIND_FRAME,
-			.header_bytes = (uint32_t)sizeof(frame), .fingerprint = state->tap_fingerprint, .control_generation = submission->control_generation,
-			.request_id = submission->lanes[s].request_id, .request_generation = submission->lanes[s].request_generation,
-			.sequence_id = submission->lanes[s].sequence_id, .first_position = positions[first_row], .serial = state->tap_serial++, .row_count = count,
-			.flags = submission->work_kind == SPARK_MODEL_SERVING_WORK_KIND_PREFILL ? SPARK_TAP_STREAM_FLAG_PREFILL :
-				kept != 0 ? SPARK_TAP_STREAM_FLAG_VERIFY : chain != 0u ? SPARK_TAP_STREAM_FLAG_DECODE | SPARK_TAP_STREAM_FLAG_CHAIN : SPARK_TAP_STREAM_FLAG_DECODE,
-			.tail_token = state->runner.owns_final_head == 0u ? SPARK_TAP_STREAM_NO_TOKEN :
-				chain != 0u ? completed[(steps - 1u) * rows + first_row] : completed[order[begin + count - 1u]],
-			.entry_count = state->tap_count, .payload_bytes = bytes - sizeof(frame) };
-		if ( StageServingTapWrite(state, &frame, sizeof(frame)) != 0 || StageServingTapWrite(state, tokens, (size_t)count * sizeof(uint32_t)) != 0 )
-			state->tap_full = 1u;
-		for ( uint32_t k = 0u; k < count && state->tap_full == 0u; ++k )
-		{
-			const uint16_t *row = chain != 0u ? SparkStageRunnerTapRows(&state->runner, k, rows, &stride) + (uint64_t)first_row * stride : base + (uint64_t)order[begin + k] * stride;
-			if ( StageServingTapWrite(state, row, (size_t)row_bytes) != 0 ) state->tap_full = 1u;
-		}
-		if ( state->tap_full != 0u )
-		{
-			fprintf(stderr, "%s adapter: tap %s write failed: %s\n", state->model->module_tag, StageServingTapName(state), strerror(errno));
-			if ( state->tap_stream != 0 ) { state->tap_full = 0u; StageServingTapStreamDrop(state); } else StageServingTapClose(state);
-			return;
-		}
-		state->tap_written += bytes;
 	}
 	if ( state->tap_socket >= 0 && StageServingTapFlush(state) != 0 )
 	{

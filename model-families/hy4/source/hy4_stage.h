@@ -643,7 +643,7 @@ static inline SparkStatus HyExperts(HyState *state, const HyFrame *frame, const 
 	const uint32_t force_stream = CudaStagePrefillUnified(step) ? 1u : 0u, sms = step->multiprocessors != 0u ? step->multiprocessors : 48u;
 	const uint32_t expected_local = (uint32_t)(((uint64_t)routes * g->local_experts + g->experts - 1u) / g->experts);
 	const bool uniform_quant = layer->moe_w1.codec != HY_CODEC_BF16 && layer->moe_w1.codec == layer->moe_w3.codec && layer->moe_w1.codec == layer->moe_w2.codec;
-	if ( force_stream == 0u && (exact != 0u || rows <= 8u || expected_local <= 3u * g->local_experts) && uniform_quant )
+	if ( force_stream == 0u && (exact != 0u || rows <= 8u) && uniform_quant )
 	{
 		const uint32_t pblk = sms * 4u, dn_lanes = (g->moe_inter / 16u) >= 32u ? 32u : 16u, dn_cols = (128u / dn_lanes) * 4u;
 		const bool fp8_f32 = layer->moe_w1.codec == HY_CODEC_FP8_BLOCK128;
@@ -668,7 +668,7 @@ static inline SparkStatus HyExperts(HyState *state, const HyFrame *frame, const 
 				: Hy4Skl2_hy4_moe_fast_w2_mxfp8_l16_128(pblk, 1u, 1u, 0u, 1u, stream, layer->moe_w2.weight, layer->moe_w2.scale, state->expert_act, state->group_row_offset, state->expert_out, g->local_experts, g->moe_inter, moe_h));
 		if ( w2_err != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	}
-	else if ( exact == 0u && uniform_quant )
+	else if ( exact == 0u && (force_stream != 0u || rows > 8u) && uniform_quant )
 	{
 		const SparkStatus st = HyDispatchFusedMoePair(g, layer->moe_w1.codec == HY_CODEC_FP8_BLOCK128, state, layer, moe_in, expected_local, sms, stream);
 		if ( st != SPARK_STATUS_OK ) return st;
