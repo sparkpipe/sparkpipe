@@ -9829,9 +9829,8 @@ def test_wave23_ureg_loops_and_licm():
         res_r2u = run_skl2c(["--arch", "sm121", str(sk), "-o", str(cb)])
         assert res_r2u.returncode == 0, res_r2u.stderr
         r2u_insns = parse_cubin_text_sections(cb.read_bytes())["w23_r2ur_sb"]
-        r2u_wrs = [((hi >> 46) & 7) for lo, hi in r2u_insns if (lo & 0xFFF) == 0x2CA]
-        assert r2u_wrs and all(w < 6 for w in r2u_wrs), f"R2UR must allocate dynamic write scoreboard barrier, got {r2u_wrs}"
-        assert any(((hi >> 52) & (1 << r2u_wrs[0])) != 0 for _, hi in r2u_insns), "R2UR consumer must wait on R2UR write scoreboard"
+        r2u_his = [hi for lo, hi in r2u_insns if (lo & 0xFFF) == 0x2CA]
+        assert r2u_his and all((hi & 0x00FF0000) == 0x000E0000 and ((hi >> 46) & 7) == 7 for hi in r2u_his), "R2UR must encode SM121a 0x000E0000 fixed-latency without wr scoreboard"
         for rel, caps in (
             (
                 "skl2/kernels/attention.skl2",

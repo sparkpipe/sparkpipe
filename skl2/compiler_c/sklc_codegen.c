@@ -1640,7 +1640,7 @@ static uint32_t tmp_ur(KernelCompiler *kc) {
 static void rel_ur(KernelCompiler *kc, uint32_t u) { if (u < 63u) { uint64_t m = 1ull << u; kc->ur_used &= ~m; kc->temp_ur_stack[kc->temp_depth - 1u] &= ~m; } }
 static CodeOp *emit_umov_i(KernelCompiler *kc, uint32_t urd, uint32_t imm) { CodeOp *u = emit_op(kc, OP_UMOV_I); u->a = urd; u->imm = imm; u->fixed_lat = 6u; op_add_ur(&u->uwrites, urd); return u; }
 static CodeOp *emit_umov_r(KernelCompiler *kc, uint32_t urd, uint32_t urs) { if (urs == ISA_URZ) return emit_umov_i(kc, urd, 0u); CodeOp *u = emit_op(kc, OP_UMOV_R); u->a = urd; u->b = urs; u->fixed_lat = 6u; op_add_ur(&u->ureads, urs); op_add_ur(&u->uwrites, urd); return u; }
-static CodeOp *emit_r2ur(KernelCompiler *kc, uint32_t urd, uint32_t rs) { if (rs == ISA_RZ) return emit_umov_i(kc, urd, 0u); CodeOp *u = emit_op(kc, OP_R2UR); u->a = urd; u->b = rs; u->var_lat = 1u; op_add_r(&u->reads, rs); op_add_ur(&u->uwrites, urd); return u; }
+static CodeOp *emit_r2ur(KernelCompiler *kc, uint32_t urd, uint32_t rs) { if (rs == ISA_RZ) return emit_umov_i(kc, urd, 0u); CodeOp *u = emit_op(kc, OP_R2UR); u->a = urd; u->b = rs; u->fixed_lat = 15u; op_add_r(&u->reads, rs); op_add_ur(&u->uwrites, urd); return u; }
 static CodeOp *emit_uiadd3_r(KernelCompiler *kc, uint32_t urd, uint32_t ua, uint32_t ub, uint32_t uc, int fl) { CodeOp *u = emit_op(kc, OP_UIADD3_R); u->a = urd; u->b = ua; u->c = ub; u->d = uc; u->flags = fl; u->fixed_lat = 6u; op_add_ur(&u->ureads, ua); op_add_ur(&u->ureads, ub); op_add_ur(&u->ureads, uc); op_add_ur(&u->uwrites, urd); return u; }
 static CodeOp *emit_uiadd3_i(KernelCompiler *kc, uint32_t urd, uint32_t ua, uint32_t imm, uint32_t uc, int fl) { CodeOp *u = emit_op(kc, OP_UIADD3_I); u->a = urd; u->b = ua; u->imm = imm; u->c = uc; u->flags = fl; u->fixed_lat = 6u; op_add_ur(&u->ureads, ua); op_add_ur(&u->ureads, uc); op_add_ur(&u->uwrites, urd); return u; }
 static CodeOp *emit_uimad_r(KernelCompiler *kc, uint32_t urd, uint32_t ua, uint32_t ub, uint32_t uc) { CodeOp *u = emit_op(kc, OP_UIMAD_R); u->a = urd; u->b = ua; u->c = ub; u->d = uc; u->fixed_lat = 6u; op_add_ur(&u->ureads, ua); op_add_ur(&u->ureads, ub); op_add_ur(&u->ureads, uc); op_add_ur(&u->uwrites, urd); return u; }
@@ -2752,8 +2752,8 @@ static void list_schedule_block(CodeOp **block, size_t n, CodeOp **out, int allo
                 else lat = (int)oi->fixed_lat; }
             if ((oi->pwrites & oj->preads) != 0u) { lat = imax(lat, op_fast_pred_read(oj) ? 5 : 13); }
             if (rset_intersects(&oi->reads, &oj->writes) || rset_intersects(&oi->mem_addr_reads, &oj->writes) || (oi->ureads & oj->uwrites) != 0u || (oi->preads & oj->pwrites) != 0u) {
-                int war = (rset_intersects(&oi->mem_addr_reads, &oj->writes) ||
-                           (oi->var_lat && (rset_intersects(&oi->reads, &oj->writes) || (oi->ureads & oj->uwrites) != 0u)) ||
+                int war = (rset_intersects(&oi->mem_addr_reads, &oj->writes) || (oi->ureads & oj->uwrites) != 0u ||
+                           ((oi->var_lat || oi->kind == OP_R2UR) && rset_intersects(&oi->reads, &oj->writes)) ||
                            ((oi->var_lat || !rset_empty(&oi->mem_addr_reads)) && (oi->preads & oj->pwrites) != 0u)) ? 6 : 1;
                 if (oi->pipe == PIPE_MMA && (rset_intersects(&oi->reads, &oj->writes) || (oi->ureads & oj->uwrites) != 0u)) war = oi->kind == OP_HMMA ? 10 : 18;
                 lat = imax(lat, war); }
@@ -4625,7 +4625,7 @@ static Skl2Insn encode_one_op(const CodeOp *op, int64_t delta, uint32_t reuse) {
     case OP_MOV_R: return isa_encode_mov_r(op->a, op->b, op->pred, op->pred_neg, st, op->wait); case OP_MOV_I: return isa_encode_mov_i(op->a, op->imm, op->pred, op->pred_neg, st, op->wait); case OP_MOV_U: return isa_encode_mov_u(op->a, op->b, op->pred, op->pred_neg, st, op->wait);
     case OP_POPC: return isa_encode_popc(op->a, op->b, op->wr, st, op->wait); case OP_BREV: return isa_encode_brev(op->a, op->b, op->wr, st, op->wait); case OP_FLO_U32_SH: return isa_encode_flo_u32_sh(op->a, op->b, op->wr, st, op->wait);
     case OP_NANOSLEEP: return isa_encode_nanosleep(op->imm, st, op->wait); case OP_UMOV_I: return isa_encode_umov_i(op->a, op->imm, st, op->wait); case OP_UMOV_R: return isa_encode_umov_r(op->a, op->b, st, op->wait);
-    case OP_R2UR: return isa_encode_r2ur(op->a, op->b, op->pred, op->pred_neg, op->wr, st, op->wait); case OP_ULEA_SHL: return isa_encode_ulea_shl(op->a, op->b, op->c, op->d, st, op->wait); case OP_PRMT_I: return isa_encode_prmt_i(op->a, op->b, op->imm, op->c, st, op->wait, reuse);
+    case OP_R2UR: return isa_encode_r2ur(op->a, op->b, op->pred, op->pred_neg, st, op->wait); case OP_ULEA_SHL: return isa_encode_ulea_shl(op->a, op->b, op->c, op->d, st, op->wait); case OP_PRMT_I: return isa_encode_prmt_i(op->a, op->b, op->imm, op->c, st, op->wait, reuse);
     case OP_UIADD3_R: return isa_encode_uiadd3_r(op->a, op->b, op->c, op->d, (op->flags & 1) != 0, (op->flags & 2) != 0, op->pred >= 8u ? (op->pred - 8u) : ISA_PT, op->pred >= 8u ? op->pred_neg : 0, st, op->wait);
     case OP_UIADD3_I: return isa_encode_uiadd3_i(op->a, op->b, op->imm, op->c, (op->flags & 1) != 0, op->pred >= 8u ? (op->pred - 8u) : ISA_PT, op->pred >= 8u ? op->pred_neg : 0, st, op->wait);
     case OP_UIMAD_R: return isa_encode_uimad_r(op->a, op->b, op->c, op->d, st, op->wait); case OP_UIMAD_I: return isa_encode_uimad_i(op->a, op->b, op->imm, op->c, st, op->wait);
@@ -5503,10 +5503,10 @@ static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
             for (uint32_t wj = 0u; wj < 4u; ++wj) {
                 for (uint64_t wm = op->writes.w[wj]; wm != 0u; wm &= wm - 1u) { int r = (int)((wj << 6u) + (uint32_t)__builtin_ctzll(wm)); if (r < 255) { ss.ready_r_has[r] = 1; ss.ready_r_cyc[r] = cur_cycle; ss.ready_r_pipe[r] = op->pipe; ss.ready_r_lat[r] = op->fixed_lat; ss.ready_r_i32[r] = (uint8_t)op_i32; } }
                 for (uint64_t mm = op->mem_addr_reads.w[wj]; mm != 0u; mm &= mm - 1u) { int r = (int)((wj << 6u) + (uint32_t)__builtin_ctzll(mm)); if (r < 255) ss.war_ready_r[r] = imax(ss.war_ready_r[r], cur_cycle + 6); }
-                if (op->var_lat || op->pipe == PIPE_MMA) for (uint64_t rm = op->reads.w[wj]; rm != 0u; rm &= rm - 1u) { int r = (int)((wj << 6u) + (uint32_t)__builtin_ctzll(rm)); if (r < 255) ss.war_ready_r[r] = imax(ss.war_ready_r[r], cur_cycle + (op->pipe == PIPE_MMA ? mma_war : 6)); } }
+                if (op->var_lat || op->pipe == PIPE_MMA || op->kind == OP_R2UR) for (uint64_t rm = op->reads.w[wj]; rm != 0u; rm &= rm - 1u) { int r = (int)((wj << 6u) + (uint32_t)__builtin_ctzll(rm)); if (r < 255) ss.war_ready_r[r] = imax(ss.war_ready_r[r], cur_cycle + (op->pipe == PIPE_MMA ? mma_war : 6)); } }
             for (uint32_t u = 0u; u < 64u; ++u) {
                 if ((op->uwrites & (1ull << u)) != 0u) { ss.ready_ur_has[u] = 1; ss.ready_ur_cyc[u] = cur_cycle; ss.ready_ur_lat[u] = (int)op->fixed_lat; }
-                if ((op->var_lat || op->pipe == PIPE_MMA) && (op->ureads & (1ull << u)) != 0u) ss.war_ready_ur[u] = imax(ss.war_ready_ur[u], cur_cycle + (op->pipe == PIPE_MMA ? mma_war : 6)); }
+                if ((op->ureads & (1ull << u)) != 0u) ss.war_ready_ur[u] = imax(ss.war_ready_ur[u], cur_cycle + (op->pipe == PIPE_MMA ? mma_war : 6)); }
             for (uint32_t p = 0u; p < SKL2_PRED_LIMIT; ++p) {
                 if ((op->pwrites & (1u << p)) != 0u) ss.ready_p[p] = cur_cycle + 13;
                 if ((op->var_lat || !rset_empty(&op->mem_addr_reads)) && (op->preads & (1u << p)) != 0u) ss.war_ready_p[p] = imax(ss.war_ready_p[p], cur_cycle + 6); }

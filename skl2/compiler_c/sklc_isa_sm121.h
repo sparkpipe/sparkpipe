@@ -39,7 +39,7 @@ Skl2Insn isa_encode_vote_any(uint32_t rd, uint32_t pp, int neg_p, uint32_t stall
 Skl2Insn isa_encode_popc(uint32_t rd, uint32_t rb, uint32_t wr, uint32_t stall, uint32_t wait); Skl2Insn isa_encode_brev(uint32_t rd, uint32_t rb, uint32_t wr, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_flo_u32_sh(uint32_t rd, uint32_t rb, uint32_t wr, uint32_t stall, uint32_t wait); Skl2Insn isa_encode_nanosleep(uint32_t imm32, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_umov_i(uint32_t urd, uint32_t imm32, uint32_t stall, uint32_t wait); Skl2Insn isa_encode_umov_r(uint32_t urd, uint32_t urb, uint32_t stall, uint32_t wait);
-Skl2Insn isa_encode_r2ur(uint32_t urd, uint32_t ra, uint32_t pred, int neg, uint32_t wr, uint32_t stall, uint32_t wait);
+Skl2Insn isa_encode_r2ur(uint32_t urd, uint32_t ra, uint32_t pred, int neg, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_ulea_shl(uint32_t urd, uint32_t ura, uint32_t urb, uint32_t shift, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_uiadd3_r(uint32_t urd, uint32_t ura, uint32_t urb, uint32_t urc, int neg_a, int neg_b, uint32_t upred, int uneg, uint32_t stall, uint32_t wait); Skl2Insn isa_encode_uiadd3_i(uint32_t urd, uint32_t ura, uint32_t imm32, uint32_t urc, int neg_a, uint32_t upred, int uneg, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_uimad_r(uint32_t urd, uint32_t ura, uint32_t urb, uint32_t urc, uint32_t stall, uint32_t wait); Skl2Insn isa_encode_uimad_i(uint32_t urd, uint32_t ura, uint32_t imm32, uint32_t urc, uint32_t stall, uint32_t wait);
