@@ -2792,7 +2792,7 @@ static uint32_t SparkModelBatchPlanDraft(SparkModelBatchEngine *engine,
 	if ( request->draft_run_drafts != 0u && match.source_end == request->draft_run_source ) {
 		const uint32_t doubled = 2u * request->draft_run_drafts < limit ? 2u * request->draft_run_drafts : limit;
 		const float chain_ns = SparkSpeculationFrameTokenCost(&engine->frame_model,frame.context), doubled_ns = SparkSpeculationFrameCost(&engine->frame_model,doubled + 1u,frame.context);
-		if ( doubled < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS && (chain_ns == 0.0f || doubled_ns == 0.0f || doubled_ns <= (request->draft_run_drafts <= 4u ? 3.2f : SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO) * chain_ns) )
+		if ( doubled < SPARK_MODEL_BATCH_VERIFY_GRAPH_ROWS && (chain_ns == 0.0f || doubled_ns == 0.0f || doubled_ns <= (request->draft_run_drafts <= (engine->draft_bridge == 0 ? 8u : 4u) ? 3.2f : SPARK_MODEL_BATCH_RUN_DOUBLE_MAX_RATIO) * chain_ns) )
 			frame.minimum = doubled;
 	}
 	frame.match_length = match.match_length; frame.sampled = request->sampling.inverse_temperature != 0.0f ? 1u : 0u; frame.cost_cap_ns = plan.cost_cap_ns;
