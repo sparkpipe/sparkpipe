@@ -126,11 +126,10 @@ macro moe_fp8_init_a_foff(wm_r0, lane, a_foff) { reg u32 ac0 = (lane >> 4) & 1; 
     if (ke < in_dim) {
         reg u64 p_ = ptr_add(base_ptr, ke, 2);
         if (ke + 8 <= in_dim && (p_[0] & 15) == 0) { out_v = ldg128_persist(p_); } else {
-            reg u32 rem_ = in_dim - ke; reg u32 w_[4];
-            unroll (j_ = 0..4) {
-                reg u32 lo_ = ldg16_persist(ptr_add(p_, (j_ * 2 < rem_) ? (j_ * 2) : 0, 2)); lo_ = (j_ * 2 < rem_) ? (lo_ & 0xFFFF) : 0;
-                reg u32 hi_ = ldg16_persist(ptr_add(p_, (j_ * 2 + 1 < rem_) ? (j_ * 2 + 1) : 0, 2)); hi_ = (j_ * 2 + 1 < rem_) ? (hi_ << 16) : 0; w_[j_] = lo_ | hi_; }
-            out_v = pack_u32x4(w_[0], w_[1], w_[2], w_[3]); } } }
+            reg u32 lim_ = (in_dim - ke < 8) ? (in_dim - ke) : 8;
+            for (reg u32 i_ = 0; i_ < lim_; i_ += 1) {
+                reg u32 v_ = (ldg16_persist(ptr_add(p_, i_, 2)) & 0xFFFF) << ((i_ & 1) << 4); reg u32 q_ = i_ >> 1;
+                out_v = pack_u32x4(out_v[0] | ((q_ == 0) ? v_ : 0), out_v[1] | ((q_ == 1) ? v_ : 0), out_v[2] | ((q_ == 2) ? v_ : 0), out_v[3] | ((q_ == 3) ? v_ : 0)); } } } }
 @export macro std_mma_report_route_err(frame_error, pr, sr, rb, src_count) {
     if ((frame_error[0] | frame_error[1]) != 0) {
         if (atomg_max_u32(frame_error, 7) == 0) {
@@ -162,12 +161,13 @@ macro moe_fp8_init_a_foff(wm_r0, lane, a_foff) { reg u32 ac0 = (lane >> 4) & 1; 
         sts128(s_b, dst_ + (k_ << 2), pack_u32x4(pack_bf16x2(q0_.x * sc_, q0_.y * sc_), pack_bf16x2(q0_.z * sc_, q0_.w * sc_), pack_bf16x2(q1_.x * sc_, q1_.y * sc_), pack_bf16x2(q1_.z * sc_, q1_.w * sc_))); }
 }
 @export macro std_mma_k32_consume_addr(sba_, sbb_, wm_r0, wn_n0, lane, acc) {
-    reg u32 ac_ = ((lane >> 4) & 1) << 4; reg u32 bc_ = ((lane >> 3) & 1) << 4; reg u32 ar_ = wm_r0 + (lane & 15); reg u32 br_ = wn_n0 + (lane & 7) + (((lane >> 4) & 1) << 3); reg u32x4 a0_; reg u32x4 a1_; reg u32x4 b0_; reg u32x4 b1_;
+    reg u32 ac_ = ((lane >> 4) & 1) << 4; reg u32 bc_ = ((lane >> 3) & 1) << 4; reg u32 ar_ = wm_r0 + (lane & 15); reg u32 br_ = wn_n0 + (lane & 7) + (((lane >> 4) & 1) << 3);
+    reg u32x4 a0_ = ldsm_x4(sba_ + (ar_ << 6) + ac_); reg u32x4 a1_ = ldsm_x4(sba_ + ((ar_ + 16) << 6) + ac_); reg u32x4 b0_ = ldsm_x4(sbb_ + (br_ << 6) + bc_); reg u32x4 b1_ = ldsm_x4(sbb_ + ((br_ + 16) << 6) + bc_);
+    reg u32x4 an0_ = ldsm_x4(sba_ + (ar_ << 6) + 32 + ac_); reg u32x4 an1_ = ldsm_x4(sba_ + ((ar_ + 16) << 6) + 32 + ac_); reg u32x4 bn0_ = ldsm_x4(sbb_ + (br_ << 6) + 32 + bc_); reg u32x4 bn1_ = ldsm_x4(sbb_ + ((br_ + 16) << 6) + 32 + bc_);
     unroll (ks_ = 0..2) {
-        a0_ = ldsm_x4(sba_ + (ar_ << 6) + (ks_ << 5) + ac_); a1_ = ldsm_x4(sba_ + ((ar_ + 16) << 6) + (ks_ << 5) + ac_);
-        b0_ = ldsm_x4(sbb_ + (br_ << 6) + (ks_ << 5) + bc_); b1_ = ldsm_x4(sbb_ + ((br_ + 16) << 6) + (ks_ << 5) + bc_);
-        acc[0] = hmma16816_bf16(a0_, lo_u32x2(b0_), acc[0]); acc[1] = hmma16816_bf16(a0_, hi_u32x2(b0_), acc[1]); acc[2] = hmma16816_bf16(a0_, lo_u32x2(b1_), acc[2]); acc[3] = hmma16816_bf16(a0_, hi_u32x2(b1_), acc[3]);
-        acc[4] = hmma16816_bf16(a1_, lo_u32x2(b0_), acc[4]); acc[5] = hmma16816_bf16(a1_, hi_u32x2(b0_), acc[5]); acc[6] = hmma16816_bf16(a1_, lo_u32x2(b1_), acc[6]); acc[7] = hmma16816_bf16(a1_, hi_u32x2(b1_), acc[7]); }
+        reg u32x4 ca0_ = (ks_ == 0) ? a0_ : an0_; reg u32x4 ca1_ = (ks_ == 0) ? a1_ : an1_; reg u32x4 cb0_ = (ks_ == 0) ? b0_ : bn0_; reg u32x4 cb1_ = (ks_ == 0) ? b1_ : bn1_;
+        acc[0] = hmma16816_bf16(ca0_, lo_u32x2(cb0_), acc[0]); acc[1] = hmma16816_bf16(ca0_, hi_u32x2(cb0_), acc[1]); acc[2] = hmma16816_bf16(ca0_, lo_u32x2(cb1_), acc[2]); acc[3] = hmma16816_bf16(ca0_, hi_u32x2(cb1_), acc[3]);
+        acc[4] = hmma16816_bf16(ca1_, lo_u32x2(cb0_), acc[4]); acc[5] = hmma16816_bf16(ca1_, hi_u32x2(cb0_), acc[5]); acc[6] = hmma16816_bf16(ca1_, lo_u32x2(cb1_), acc[6]); acc[7] = hmma16816_bf16(ca1_, hi_u32x2(cb1_), acc[7]); }
 }
 @export macro std_mma_k32_consume(s_a, s_b, wm_r0, wn_n0, lane, acc) { std_mma_k32_consume_addr(smem_base(s_a), smem_base(s_b), wm_r0, wn_n0, lane, acc); }
 @export macro std_mma_store_elem(out_bf16, out_f32, accum_bf16, has_f32, has_acc, same_acc, row, col, out_dim, out_stride, out_col_off, val) {
@@ -195,12 +195,12 @@ macro std_mma_store_fast_mn(IS_F32, MF, NF, out_p, rb0, rows, c0, oc0, out_dim, 
             if constexpr (IS_F32 == 0) { reg u32 v01_ = pack_bf16x2(v_[0], v_[1]); reg u32 v23_ = pack_bf16x2(v_[2], v_[3]); if (cok_ != 0 && r0_ < rows) { stg32(ptr_add(p0_, j_ << 3, 2), v01_); } if (cok_ != 0 && r0_ + 8 < rows) { stg32(ptr_add(p1_, j_ << 3, 2), v23_); } }
             else { reg u32x2 v01_ = pack_u32x2(f32_as_u32(v_[0]), f32_as_u32(v_[1])); reg u32x2 v23_ = pack_u32x2(f32_as_u32(v_[2]), f32_as_u32(v_[3])); if (cok_ != 0 && r0_ < rows) { stg64(ptr_add(p0_, j_ << 3, 4), v01_); } if (cok_ != 0 && r0_ + 8 < rows) { stg64(ptr_add(p1_, j_ << 3, 4), v23_); } } } } }
 macro std_mma_store_slow_mn(MF, NF, out_bf16, out_f32, accum_bf16, has_f32, has_acc, same_acc, rb0, rows, c0, out_dim, out_stride, out_col_off, acc) {
-    for (reg u32 idx_ = 0; idx_ < (MF * NF); idx_ += 1) {
+    for (ureg u32 idx_ = 0; idx_ < (MF * NF); idx_ += 1) {
         reg u32 j_ = idx_ & (NF - 1); reg u32 m_ = idx_ >> ((NF == 2) ? 1 : 2); reg u32 r0_ = rb0 + (m_ << 4); reg u32 col_ = c0 + (j_ << 3);
         if (col_ < out_dim) {
             reg f32 v0_ = acc[0][0]; reg f32 v1_ = acc[0][1]; reg f32 v2_ = acc[0][2]; reg f32 v3_ = acc[0][3];
             unroll (k_ = 1..(MF * NF)) { reg u32 eq_ = (idx_ == k_) ? 1 : 0; v0_ = (eq_ != 0) ? acc[k_][0] : v0_; v1_ = (eq_ != 0) ? acc[k_][1] : v1_; v2_ = (eq_ != 0) ? acc[k_][2] : v2_; v3_ = (eq_ != 0) ? acc[k_][3] : v3_; }
-            for (reg u32 e_ = 0; e_ < 4; e_ += 1) { reg u32 rr_ = r0_ + ((e_ >> 1) << 3); reg f32 vv_ = ((e_ & 1) != 0) ? (((e_ >> 1) != 0) ? v3_ : v1_) : (((e_ >> 1) != 0) ? v2_ : v0_); if (rr_ < rows) { std_mma_store_elem(out_bf16, out_f32, accum_bf16, has_f32, has_acc, same_acc, rr_, col_ + (e_ & 1), out_dim, out_stride, out_col_off, vv_); } } } } }
+            for (ureg u32 e_ = 0; e_ < 4; e_ += 1) { reg u32 rr_ = r0_ + ((e_ >> 1) << 3); reg f32 vv_ = ((e_ & 1) != 0) ? (((e_ >> 1) != 0) ? v3_ : v1_) : (((e_ >> 1) != 0) ? v2_ : v0_); if (rr_ < rows) { std_mma_store_elem(out_bf16, out_f32, accum_bf16, has_f32, has_acc, same_acc, rr_, col_ + (e_ & 1), out_dim, out_stride, out_col_off, vv_); } } } } }
 @export macro std_mma_store_mn(MF, NF, out_bf16, out_f32, accum_bf16, rb, rows, wm_r0, nbase, wn_n0, out_dim, out_stride, out_col_off, lane, acc) {
     reg u32 has_f32_ = ((out_f32[0] | out_f32[1]) != 0) ? 1 : 0; reg u32 has_acc_ = ((accum_bf16[0] | accum_bf16[1]) != 0) ? 1 : 0;
     reg u32 same_acc_ = (has_acc_ != 0 && accum_bf16[0] == out_bf16[0] && accum_bf16[1] == out_bf16[1]) ? 1 : 0; reg u32 even_ = (((out_dim | out_stride | out_col_off) & 1) == 0) ? 1 : 0;

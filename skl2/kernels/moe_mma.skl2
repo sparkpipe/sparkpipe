@@ -1561,24 +1561,25 @@ macro std_cell_load_b_step(cur_seg, grp_off, col_cell0, seg_cells, cell_k, nbase
         else { reg u32 ks_ = (r16_ << 2) + (kt & 3); reg u64 ct_ = ptr_add(ptr_add(ptr_add(cur_seg, grp_off, 1), kt >> 2, seg_cells * 1088), lc_, 1088); out_wv = ldg128_stream(ptr_add(ct_, ks_, 16)); out_sc = ue8m0_to_f32(ldg8_stream(ptr_add(ct_, 1024 + ks_, 1))); } } }
 macro std_cell_commit_ab(s_a, s_b, st_idx, a_rp, a_ok, unaln, k0, nbase, out_dim, tid, wv, sc) {
     reg u32 ar0_ = tid >> 2; reg u32 ac_ = tid & 3; reg u32 ke_ = k0 + (ac_ << 3); reg u32 sw_ = st_idx << 10;
-    unroll (p_ = 0..2) { reg u32 lr_ = ar0_ + (p_ << 5); reg u32x4 av_ = pack_u32x4(0, 0, 0, 0);
-        if (a_ok[p_] != 0) { reg u64 ap_ = ptr_add(a_rp[p_], ke_, 2); if (unaln == 0) { av_ = ldg128_persist(ap_); } else { reg u32 w_[4]; unroll (j_ = 0..4) { w_[j_] = (ldg16_persist(ptr_add(ap_, j_ << 1, 2)) & 0xFFFF) | (ldg16_persist(ptr_add(ap_, (j_ << 1) + 1, 2)) << 16); } av_ = pack_u32x4(w_[0], w_[1], w_[2], w_[3]); } }
+    for (ureg u32 p_ = 0; p_ < 2; p_ += 1) { reg u32 lr_ = ar0_ + (p_ << 5); reg u32x4 av_ = pack_u32x4(0, 0, 0, 0);
+        if (((p_ == 0) ? a_ok[0] : a_ok[1]) != 0) { reg u64 ap_ = ptr_add((p_ == 0) ? a_rp[0] : a_rp[1], ke_, 2);
+            if (unaln == 0) { av_ = ldg128_persist(ap_); } else { for (ureg u32 i_ = 0; i_ < 8; i_ += 1) { reg u32 v_ = (ldg16_persist(ptr_add(ap_, i_, 2)) & 0xFFFF) << ((i_ & 1) << 4); reg u32 q_ = i_ >> 1; av_ = pack_u32x4(av_[0] | ((q_ == 0) ? v_ : 0), av_[1] | ((q_ == 1) ? v_ : 0), av_[2] | ((q_ == 2) ? v_ : 0), av_[3] | ((q_ == 3) ? v_ : 0)); } } }
         sts128(s_a, sw_ + (lr_ << 4) + (ac_ << 2), av_); }
     if (tid < 64 && nbase + tid < out_dim) { std_mma_pack_e2m1_row32(wv, sc, sc, s_b, (st_idx << 6) + tid); } }
-@pdl @concept(linear) kernel[128, 128] std_cell_mma_128(blob[128, 8] seg_ptrs, global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16, global u32* group_row_offset, global u32* src_map, global u32* frame_error, u64 group_bytes, u64 upper_offset, u32 split_grp, u32 seg_tiles, u32 col_cells, u32 cell_k, u32 mode_flags, u32 groups_or_rows, u32 src_row_count, u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off) {
+@pdl @concept(linear) kernel[128, 96] std_cell_mma_128(blob[128, 8] seg_ptrs, global u16* act, global u16* out_bf16, global f32* out_f32, global u16* accum_bf16, global u32* group_row_offset, global u32* src_map, global u32* frame_error, u64 group_bytes, u64 upper_offset, u32 split_grp, u32 seg_tiles, u32 col_cells, u32 cell_k, u32 mode_flags, u32 groups_or_rows, u32 src_row_count, u32 in_dim, u32 out_dim, u32 out_row_stride, u32 out_col_off) {
     shared u32 s_a[2048]; shared u32 s_b[2048]; reg u32 k_tiles = in_dim >> 5; reg u32 seg_cells = (col_cells != 0) ? col_cells : (out_dim >> 4); reg u32 grp_chunks = (group_bytes[0] >> 4) | (group_bytes[1] << 28); reg u64 seg0 = param_u64(seg_ptrs, 0); acqbulk(); reg u32 st[12];
     std_mma_tile_setup(group_row_offset, src_map, mode_flags, groups_or_rows, out_dim, st[11], st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7], st[8], st[9], st[10]); if (st[10] == 0) { preexit(); return; }
     reg u32 unaln = (act[0] | (in_dim << 1)) & 15; reg u32 seg_lim = (cell_k == 32) ? seg_tiles : 0; reg u32 col_seg = 0; reg u32 col_cell0 = 0; u32_divmod(st[11] >> 4, seg_cells, col_seg, col_cell0);
     if (st[0] < 64) { reg u32x4 zv = pack_u32x4(0, 0, 0, 0); unroll (q = 0..4) { sts128(s_b, (st[0] << 4) + (q << 2), zv); sts128(s_b, 1024 + (st[0] << 4) + (q << 2), zv); } }
-    reg u64 grp_off = 0; if (split_grp != 0 && st[6] >= split_grp) { grp_off = ptr_add(upper_offset, (st[6] - split_grp) << 4, grp_chunks); } else { grp_off = ptr_add(grp_off, st[6] << 4, grp_chunks); } reg u32 rb = st[7];
-    while (rb < st[8]) {
+    ureg u32 grp_u = shfl_idx(st[6], 0); ureg u64 grp_off = 0; if (split_grp != 0 && grp_u >= split_grp) { grp_off = ptr_add(upper_offset, (grp_u - split_grp) << 4, grp_chunks); } else { grp_off = ptr_add(grp_off, grp_u << 4, grp_chunks); } ureg u32 rb = shfl_idx(st[7], 0); ureg u32 rl_u = shfl_idx(st[8], 0); ureg u32 step_u = shfl_idx(st[9], 0);
+    while (rb < rl_u) {
         reg f32x4 acc[8]; std_mma_zero_acc(acc); reg u64 a_rp[2]; reg u32 a_ok[2]; a_rp[0] = act; a_rp[1] = act; a_ok[0] = 0; a_ok[1] = 0; reg u32 seg_i = col_seg; reg u32 seg_t = 0; reg u64 cur_seg = seg0;
-        if (k_tiles > 0) { std_cell_init_a(act, src_map, frame_error, st[5], src_row_count, rb, st[8], in_dim, st[0], a_rp, a_ok); if (cell_k == 32) { std_cell_pick_seg(seg_ptrs, seg_i, cur_seg); }
+        if (k_tiles > 0) { std_cell_init_a(act, src_map, frame_error, st[5], src_row_count, rb, rl_u, in_dim, st[0], a_rp, a_ok); if (cell_k == 32) { std_cell_pick_seg(seg_ptrs, seg_i, cur_seg); }
             reg u32x4 wv0; reg f32 sc0 = 0.0f; std_cell_load_b_step(cur_seg, grp_off, col_cell0, seg_cells, cell_k, st[11], out_dim, 0, 0, st[0], wv0, sc0); std_cell_commit_ab(s_a, s_b, 0, a_rp, a_ok, unaln, 0, st[11], out_dim, st[0], wv0, sc0); }
         reg u32 cur_s = 0;
         for (ureg u32 kt = 0; kt < k_tiles; kt += 1) { barrier();
             if (kt + 1 < k_tiles) { seg_t = seg_t + 1; if (seg_t == seg_lim) { seg_t = 0; seg_i = seg_i + 1; std_cell_pick_seg(seg_ptrs, seg_i, cur_seg); }
                 reg u32x4 wv_n; reg f32 sc_n = 0.0f; std_cell_load_b_step(cur_seg, grp_off, col_cell0, seg_cells, cell_k, st[11], out_dim, kt + 1, seg_t, st[0], wv_n, sc_n); std_cell_commit_ab(s_a, s_b, cur_s ^ 1, a_rp, a_ok, unaln, (kt + 1) << 5, st[11], out_dim, st[0], wv_n, sc_n); }
             std_mma_k32_consume_addr(smem_base(s_a) + (cur_s << 12), smem_base(s_b) + (cur_s << 12), st[3], st[4], st[2], acc); cur_s = cur_s ^ 1; }
-        std_mma_store_tile(out_bf16, out_f32, accum_bf16, rb, st[8], st[3], st[11], st[4], out_dim, out_row_stride, out_col_off, st[2], acc); rb = rb + st[9]; if (rb < st[8]) { barrier(); } }
+        std_mma_store_tile(out_bf16, out_f32, accum_bf16, rb, rl_u, st[3], st[11], st[4], out_dim, out_row_stride, out_col_off, st[2], acc); rb = rb + step_u; if (rb < rl_u) { barrier(); } }
     preexit(); }
