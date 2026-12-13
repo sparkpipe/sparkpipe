@@ -684,6 +684,7 @@ def main():
     checked += _test_wave28_moe_w2_async_ling_k80_wy_state_and_split_decode()
     checked += _test_wave29_16warp_gqa_prefill_latent_prefill_and_2d_fp8_gemm()
     checked += _test_wave30_gqa256_d41_rope_bf16_tail_unaligned_scales_and_cell96()
+    checked += _test_wave31_fp8_mxfp8_pingpong_and_24warp_head_cert_64x64()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -4534,6 +4535,113 @@ def _test_wave30_gqa256_d41_rope_bf16_tail_unaligned_scales_and_cell96():
 
     print("  PASS wave30 sh_gqa_256_p (+NaN canary) + d41_attend_qt2 RoPE precompute + bf16_128 odd/unaln tail + mxfp4/nvfp4 slow scales + 96-reg cell_mma unaln CPU-exec")
     return 8
+
+
+def _test_wave31_fp8_mxfp8_pingpong_and_24warp_head_cert_64x64():
+    _, w31fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_mma_fp8_128", "std_gemm_mma_mxfp8_128"]),
+        ("skl2/kernels/head.skl2", ["head_certified_fp8_score_mma_64x64"]),
+    ])
+    gsc_b, gsc_p = make_f32_buf([1.0])
+
+    # 1. std_gemm_mma_fp8_128: distinct values across each 16-element ks_=0..3 slice to test ping-pong w0_/w1_/ac_.
+    mf, nf, kf = 37, 21, 128
+    e4_codes = [0x38, 0x40, 0x30, 0x3C]  # 1.0, 2.0, 0.5, 1.5
+    e4_vals = [1.0, 2.0, 0.5, 1.5]
+    wf_bytes = []
+    for c in range(nf):
+        for kt in range(2):
+            for ks in range(4):
+                wf_bytes.extend([e4_codes[(ks + c + kt) & 3]] * 16)
+    wf_b, wf_p = make_u8_buf(wf_bytes)
+    scf_b, scf_p = make_f32_buf([0.75 + 0.125 * (c & 3) for c in range(nf)])
+    af_vals = []
+    for r in range(mf):
+        for kt in range(2):
+            for ks in range(4):
+                af_vals.extend([0.25 * (1 + ((r + ks + kt) & 3))] * 16)
+    af_b, af_p = make_bf16_buf(af_vals)
+    obf_b, obf_p = make_bf16_buf([0.0] * (mf * nf))
+    off_b, off_p = make_f32_buf([-99.0] * (mf * nf))
+    w31fns["std_gemm_mma_fp8_128"](
+        1, 1, 1, 0, wf_p, af_p, obf_p, off_p, 0, scf_p, gsc_p, 0, 0, 0,
+        (nf * kf) >> 4, nf, 1, 1, 0, mf, 0, kf, nf, nf, 0,
+    )
+    exp_f = []
+    for r in range(mf):
+        for c in range(nf):
+            acc_v = 0.0
+            for kt in range(2):
+                for ks in range(4):
+                    acc_v += 16.0 * (0.25 * (1 + ((r + ks + kt) & 3))) * e4_vals[(ks + c + kt) & 3]
+            exp_f.append(acc_v * (0.75 + 0.125 * (c & 3)))
+    assert_close("w31_std_gemm_mma_fp8_128_pingpong", list(off_b), exp_f, atol=1e-2, rtol=1e-3)
+
+    # 2. std_gemm_mma_mxfp8_128: distinct ks_=0..3 slices + distinct UE8M0 scales per 32-element half.
+    scm_bytes = []
+    for c in range(nf):
+        scm_bytes.extend([126 + (c & 1), 127 + (c & 1), 128, 126])
+    scm_b, scm_p = make_u8_buf(scm_bytes)
+    ofm_b, ofm_p = make_f32_buf([-88.0] * (mf * nf))
+    w31fns["std_gemm_mma_mxfp8_128"](
+        1, 1, 1, 0, wf_p, af_p, obf_p, ofm_p, 0, scm_p, gsc_p, 0, 0, 0,
+        (nf * kf) >> 4, nf * 4, 4, 1, 0, mf, 0, kf, nf, nf, 0,
+    )
+    ue_map = {126: 0.5, 127: 1.0, 128: 2.0}
+    exp_m = []
+    for r in range(mf):
+        for c in range(nf):
+            scs = [ue_map[126 + (c & 1)], ue_map[127 + (c & 1)], 2.0, 0.5]
+            acc_v = 0.0
+            for kt in range(2):
+                for ks in range(4):
+                    sc_u = scs[kt * 2 + (ks >> 1)]
+                    acc_v += 16.0 * (0.25 * (1 + ((r + ks + kt) & 3))) * e4_vals[(ks + c + kt) & 3] * sc_u
+            exp_m.append(acc_v)
+    assert_close("w31_std_gemm_mma_mxfp8_128_pingpong", list(ofm_b), exp_m, atol=1e-2, rtol=1e-3)
+
+    # 3. head_certified_fp8_score_mma_64x64 (24-warp 80-reg batched LDS): rows=50, cand=53, hidden_dim=128 (2 tiles, 4 grps).
+    mh, nh, kh, stride_h = 50, 53, 128, 64
+    h_vals = [0.25 * (1 + ((r + (k >> 5)) & 3)) for r in range(mh) for k in range(kh)]
+    h_b, h_p = make_bf16_buf(h_vals)
+    sp_bytes = [e4_codes[(c + (k >> 4)) & 3] for c in range(nh) for k in range(kh)]
+    sp_b, sp_p = make_u8_buf(sp_bytes)
+    ssc_vals = [0.5 + 0.25 * ((c + g) & 3) for c in range(nh) for g in range(4)]
+    ssc_b, ssc_p = make_f32_buf(ssc_vals)
+    cn_vals = [0.125 * (1 + ((c + g) & 3)) for c in range(nh) for g in range(4)]
+    cn_b, cn_p = make_f32_buf(cn_vals)
+    hn_vals = []
+    for r in range(mh):
+        row_hn = [0.5 * (1 + ((r + g) & 3)) for g in range(4)] + [0.0] * (stride_h - 4)
+        hn_vals.extend(row_hn)
+    hn_b, hn_p = make_f32_buf(hn_vals)
+    cs_b, cs_p = make_f32_buf([-1.0] * (mh * stride_h))
+    bd_b, bd_p = make_f32_buf([-1.0] * (mh * stride_h))
+    w31fns["head_certified_fp8_score_mma_64x64"](
+        1, 1, 1, 0, h_p, sp_p, ssc_p, cn_p, hn_p, cs_p, bd_p, stride_h, mh, nh, kh,
+    )
+    cs_out, bd_out = list(cs_b), list(bd_b)
+    exp_cs, got_cs, exp_bd, got_bd = [], [], [], []
+    u_eps = 5.9604645e-8
+    g_f = (10.0 * u_eps) / (1.0 - 10.0 * u_eps)
+    bsc = 1.0 + g_f
+    for r in range(mh):
+        for c in range(nh):
+            sc_tot = 0.0
+            bd_tot = 0.0
+            for g in range(4):
+                gdot = 16.0 * (0.25 * (1 + ((r + g) & 3))) * e4_vals[(c + g * 2) & 3] + 16.0 * (0.25 * (1 + ((r + g) & 3))) * e4_vals[(c + g * 2 + 1) & 3]
+                sc_tot += gdot * (0.5 + 0.25 * ((c + g) & 3))
+                bd_tot += (0.125 * (1 + ((c + g) & 3))) * (0.5 * (1 + ((r + g) & 3)))
+            exp_cs.append(sc_tot)
+            got_cs.append(cs_out[r * stride_h + c])
+            exp_bd.append(bd_tot * bsc)
+            got_bd.append(bd_out[r * stride_h + c])
+    assert_close("w31_head_certified_fp8_score_mma_64x64_scores", got_cs, exp_cs, atol=1e-3, rtol=1e-4)
+    assert_close("w31_head_certified_fp8_score_mma_64x64_bounds", got_bd, exp_bd, atol=1e-3, rtol=1e-4)
+
+    print("  PASS wave31 std_gemm_mma_{fp8,mxfp8}_128 ping-pong + 24-warp head_certified_fp8_score_mma_64x64 CPU-exec")
+    return 3
 
 
 if __name__ == "__main__":

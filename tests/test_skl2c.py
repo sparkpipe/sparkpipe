@@ -10425,7 +10425,65 @@ kernel[32, 64] divmod_rt_ref(global u32* a, global u32* b, global u32* out, u32 
         assert kr["qwen_gdn_scalar_chunk_128_128_16_pdl"]["registers"] <= 96, kr["qwen_gdn_scalar_chunk_128_128_16_pdl"]
 
 
+def test_wave31_pred_store_load_decl_dom_movr_and_24warp_head_cert():
+    from pathlib import Path
+    from cmetric_lib import parse_manifest, parse_cubin_text_sections
+
+    src31 = """
+@pdl
+kernel[128, 64] pred_store_load_no_bssy(global u32* src, global u32* dst, u32 rows, u32 cols) {
+    shared u32 sm[512];
+    acqbulk();
+    reg u32 tid = tid_x();
+    reg u32 lane = lane_id();
+    for (ureg u32 k = 0; k < cols; k += 32) {
+        reg u32x4 r0 = pack_u32x4(0, 0, 0, 0);
+        reg u32x4 r1 = pack_u32x4(0, 0, 0, 0);
+        if (tid < rows) {
+            reg u64 ap = ptr_add(src, tid * cols + k, 4);
+            r0 = ldg128_persist(ap);
+            r1 = ldg128_persist(ptr_add(ap, 4, 4));
+        }
+        if (tid < 64) {
+            reg u32 sm_off = smem_base(sm) + (tid << 4);
+            reg u32 ok = (tid < rows) ? 1 : 0;
+            ldgsts128_z(sm_off, (ok != 0) ? ptr_add(src, tid * 4, 4) : src, ok);
+        }
+        ldgdepbar();
+        depbar_le(0);
+        barrier();
+        reg u32 sv = lds32(sm, (tid & 63) * 4);
+        if (lane < 8 && tid < rows) {
+            reg u64 dp = ptr_add(dst, tid * cols + k, 4);
+            unroll (j = 0..4) {
+                stg32(ptr_add(dp, j, 4), r0[j] + r1[j] + sv + j);
+            }
+        }
+        barrier();
+    }
+    preexit();
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td)
+        sf, cf, mf = p / "w31.skl2", p / "w31.cubin", p / "w31.manifest"
+        sf.write_text(src31, encoding="utf-8")
+        r31 = run_skl2c(["--arch", "sm121", str(sf), "-o", str(cf), "--manifest", str(mf)])
+        assert r31.returncode == 0, r31.stderr
+        ins31 = parse_cubin_text_sections(cf.read_bytes())["pred_store_load_no_bssy"]
+        assert not any((lo & 0xFFFF) == 0x7945 for lo, _ in ins31), "expected 0 BSSY in predicated load/store/ldgsts loop"
+
+        ch, mh = p / "head31.cubin", p / "head31.manifest"
+        rh = run_skl2c(["--arch", "sm121", str(ROOT / "skl2/kernels/head.skl2"), "-o", str(ch), "--manifest", str(mh)])
+        assert rh.returncode == 0, rh.stderr
+        kh = parse_manifest(mh.read_text(encoding="utf-8"))
+        assert kh["head_certified_fp8_score_mma_16x64"]["registers"] <= 72, kh["head_certified_fp8_score_mma_16x64"]
+        assert kh["head_certified_fp8_score_mma_32x64"]["registers"] <= 64, kh["head_certified_fp8_score_mma_32x64"]
+        assert kh["head_certified_fp8_score_mma_64x64"]["registers"] <= 128, kh["head_certified_fp8_score_mma_64x64"]
+
+
 def main():
+    test_wave31_pred_store_load_decl_dom_movr_and_24warp_head_cert()
     test_wave30_movu_pair_cse_divmod_p2_16warp_gqa_d_and_20warp_cell_mma()
     test_wave29_m_neg1_mode0_dedup_16warp_gqa_latent_prefill_and_2d_fp8_gemm()
     test_wave28_lop3i_imad1_reuse_16warp_moe_w2_m64_and_async_depbar()
