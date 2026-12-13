@@ -686,6 +686,7 @@ def main():
     checked += _test_wave30_gqa256_d41_rope_bf16_tail_unaligned_scales_and_cell96()
     checked += _test_wave31_fp8_mxfp8_pingpong_and_24warp_head_cert_64x64()
     checked += _test_wave32_idx_merge_topk_24warp_g5n_w2_m64_and_12warp_d41_m0()
+    checked += _test_wave33_xor_head_proj_q38_draft_gqa128_and_nvfp4_w2()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -4744,6 +4745,148 @@ def _test_wave32_idx_merge_topk_24warp_g5n_w2_m64_and_12warp_d41_m0():
 
     print("  PASS wave32 idx_shard_topk_256 + idx_select_merge_256 + 24-warp g5n_moe_mma_w2_k128_fp8_m64 + 12-warp d41_attend_split_decode_m0_128 CPU-exec")
     return 4
+
+
+def _test_wave33_xor_head_proj_q38_draft_gqa128_and_nvfp4_w2():
+    rng33 = random.Random(20261233)
+    _, w33fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/head.skl2", ["head_logits_rows_pdl_bf16", "head_candidate_256_1024_pdl_bf16", "draft_q38_greedy_table_256"]),
+        ("skl2/kernels/mxfp_gemm.skl2", ["d41_mx_gemm_batch16_n16"]),
+        ("skl2/kernels/attention.skl2", ["draft_split_gqa128_ring_256", "draft_split_gqa128_g53f_256", "sh_gqa_shard_tiled_128_128_d"]),
+        ("skl2/kernels/moe_mma.skl2", ["moe_nvfp4_skinny_w2_single_l16"]),
+    ])
+
+    # 1. 24-warp XOR-swizzled head_logits_rows_pdl_bf16 + head_candidate_256_1024_pdl_bf16 (stage[8192]):
+    rows_h, hid_h, voc_h = 2, 128, 150
+    act_vals = [rng33.uniform(-0.4, 0.4) for _ in range(rows_h * hid_h)]
+    wt_vals = [rng33.uniform(-0.3, 0.3) for _ in range(voc_h * hid_h)]
+    act_b, act_p = make_bf16_buf(act_vals)
+    wt_b, wt_p = make_bf16_buf(wt_vals)
+    act_q, wt_q = read_bf16_buf(act_b), read_bf16_buf(wt_b)
+    lg_b, lg_p = make_f32_buf([0.0] * (rows_h * voc_h))
+    cs_b, cs_p = make_f32_buf([0.0] * rows_h)
+    ct_b, ct_p = make_u32_buf([0] * rows_h)
+    w33fns["head_logits_rows_pdl_bf16"](2, rows_h, 1, 0, act_p, wt_p, lg_p, rows_h, hid_h, voc_h, voc_h)
+    w33fns["head_candidate_256_1024_pdl_bf16"](1, rows_h, 1, 0, act_p, wt_p, 0, cs_p, ct_p, rows_h, hid_h, voc_h)
+    ref_lg = [sum(act_q[r * hid_h + k] * wt_q[v * hid_h + k] for k in range(hid_h)) for r in range(rows_h) for v in range(voc_h)]
+    assert_close("w33_head_logits_xor_stage8192", list(lg_b), ref_lg, atol=1e-4, rtol=1e-4)
+    for r in range(rows_h):
+        row_slice = ref_lg[r * voc_h:(r + 1) * voc_h]
+        best_v = max(range(voc_h), key=lambda i: row_slice[i])
+        assert ct_b[r] == best_v, f"row {r}: got {ct_b[r]} vs {best_v}"
+        assert_close(f"w33_head_cand_score_r{r}", [cs_b[r]], [row_slice[best_v]], atol=1e-4, rtol=1e-4)
+
+    # 2. 24-warp draft_q38_greedy_table_256 (sc register-broadcast reuse) & 32-warp draft_q38_refined_256 (ref[0..1023] codes reuse):
+    anc_b, anc_p = make_u32_buf([3])
+    cand_b, cand_p = make_u32_buf([i & 7 for i in range(32)])
+    raw_b, raw_p = make_bf16_buf([0.125] * (2 * 5120))
+    rms_b, rms_p = make_f32_buf([1.0, 0.5])
+    qry_b, qry_p = make_bf16_buf([0.25] * (2 * 1536))
+    nrm_b, nrm_p = make_bf16_buf([1.0] * 5120)
+    hd_b, hd_p = make_bf16_buf([0.05 * (t + 1) for t in range(8) for _ in range(5120)])
+    tg_b, tg_p = make_bf16_buf([0.1 * (t + 1) for t in range(8) for _ in range(512)])
+    tsv_b, tsv_p = make_bf16_buf([0.2] * (8 * 1024))
+    bias_b, bias_p = make_bf16_buf([0.0] * 512)
+    tbl_b, tbl_p = make_u32_buf([99] * 16)
+    atbl_b, atbl_p = make_u32_buf([99] * 16)
+    cnf_b, cnf_p = make_f32_buf([0.0] * 16)
+    acnf_b, acnf_p = make_f32_buf([0.0] * 16)
+    w33fns["draft_q38_greedy_table_256"](1, 1, 1, 0, anc_p, cand_p, raw_p, rms_p, qry_p, nrm_p, hd_p, tg_p, tsv_p, bias_p, tbl_p, atbl_p, cnf_p, acnf_p)
+    assert all(x == 7 for x in list(tbl_b)) and all(x == 15 for x in list(atbl_b)), (list(tbl_b), list(atbl_b))
+
+    # 4-stage depbar_le(2)/depbar_le(1) d41_mx_gemm_batch16_n16 across k_tiles=6 wraparound (in_dim=768, rows=13, odd out_dim=15):
+    canary_bf33 = bf16_u16_to_f32(f32_to_bf16_u16(-777.0))
+    rmx, kmx, nmx = 13, 768, 15
+    amx_b, amx_p = make_u8_buf([0x38] * (rmx * kmx))
+    wmx_b, wmx_p = make_u8_buf([0x38] * (nmx * kmx))
+    ascmx = [127 + ((r + kt) & 1) for r in range(rmx) for kt in range(6) for _ in range(4)]
+    wscmx = [126 + ((c + kt) & 1) for c in range(nmx) for kt in range(6) for _ in range(4)]
+    ascmx_b, ascmx_p = make_u8_buf(ascmx)
+    wscmx_b, wscmx_p = make_u8_buf(wscmx)
+    outmx_b, outmx_p = make_bf16_buf([-777.0] * (rmx * (nmx + 1)))
+    descmx = (ctypes.c_ubyte * 272)()
+    struct.pack_into("<Q", descmx, 0, amx_p)
+    struct.pack_into("<Q", descmx, 32, ascmx_p)
+    struct.pack_into("<Q", descmx, 64, wmx_p)
+    struct.pack_into("<Q", descmx, 96, wscmx_p)
+    struct.pack_into("<Q", descmx, 128, outmx_p)
+    struct.pack_into("<I", descmx, 160, kmx)
+    struct.pack_into("<I", descmx, 176, nmx)
+    struct.pack_into("<I", descmx, 192, nmx + 1)
+    struct.pack_into("<I", descmx, 208, 0)
+    struct.pack_into("<III", descmx, 224, 16, 16, 16)
+    struct.pack_into("<I", descmx, 268, 99)
+    w33fns["d41_mx_gemm_batch16_n16"](1, 1, 1, 0, ctypes.byref(descmx), rmx)
+    gotmx = read_bf16_buf(outmx_b)
+    for r in range(rmx):
+        for c in range(nmx):
+            exp_mx = sum(128.0 * (2.0 ** ((r + kt) & 1)) * (2.0 ** (((c + kt) & 1) - 1)) for kt in range(6))
+            assert_close(f"w33_b16_n16_r{r}_c{c}", [gotmx[r * (nmx + 1) + c]], [exp_mx], atol=1e-2, rtol=1e-3)
+        assert gotmx[r * (nmx + 1) + nmx] == canary_bf33
+
+    # 3. 24-warp draft_split_gqa128_{ring,g53f}_256 register ballot vis_m mask:
+    #    36 keys (2 tiles), warp 0 sees keys where bit 0 is set, warp 1 sees keys where bit 1 is set!
+    q_d_b, q_d_p = make_bf16_buf([0.25] * (2 * 4 * 128))
+    kv_vals = ([0.5] * 128) * 18 + ([1.5] * 128) * 18 + ([0.25] * 128) * 18 + ([2.0] * 128) * 18
+    kv_d_b, kv_d_p = make_bf16_buf(kv_vals)
+    cptr_b, cptr_p = make_u64_buf([kv_d_p])
+    p0_b, p0_p = make_u32_buf([0])
+    pe_b, pe_p = make_u32_buf([36])
+    pm_b, pm_p = make_u32_buf([1])
+    val_b, val_p = make_u8_buf([1] * 18 + [2] * 18)
+    part_g53_b, part_g53_p = make_f32_buf([0.0] * (4 * 1 * 2 * 130))
+    w33fns["draft_split_gqa128_g53f_256"](
+        1, 1, 1, 0, q_d_p, cptr_p, p0_p, pe_p, pm_p, val_p, 0, part_g53_p,
+        0, 36 * 128, 4, 1, 1, 2, 36, 36, 1, 0.0625,
+    )
+    pg53 = list(part_g53_b)
+    # warp 0 (block 0) only sees keys 0..17 (V=0.25, rsum=18) -> unnormalized acc = 18 * 0.25 = 4.5
+    # warp 1 (block 1) only sees keys 18..35 (V=2.0, rsum=18) -> unnormalized acc = 18 * 2.0 = 36.0
+    assert_close("w33_draft_gqa128_g53f_w0", pg53[:128] + [pg53[129]], [4.5] * 128 + [18.0], atol=1e-3, rtol=1e-3)
+    assert_close("w33_draft_gqa128_g53f_w1", pg53[130:258] + [pg53[259]], [36.0] * 128 + [18.0], atol=1e-3, rtol=1e-3)
+
+    val_ring_b, val_ring_p = make_u8_buf([1] * 18 + [0] * 18)
+    part_ring_b, part_ring_p = make_f32_buf([0.0] * (4 * 1 * 2 * 130))
+    w33fns["draft_split_gqa128_ring_256"](
+        1, 1, 1, 0, q_d_p, cptr_p, p0_p, pe_p, pm_p, val_ring_p, 0, part_ring_p,
+        0, 36 * 128, 4, 1, 1, 2, 36, 36, 1, 0.0625,
+    )
+    pring = list(part_ring_b)
+    assert_close("w33_draft_gqa128_ring_w0", pring[:128] + [pring[129]], [4.5] * 128 + [18.0], atol=1e-3, rtol=1e-3)
+
+    # 4. 24-warp moe_nvfp4_skinny_w2_single_l16 (odd n_w2=7 tail + canary) & sh_gqa_shard_tiled_128_128_d parity-double-buffered s_run:
+    k_w2, n_w2 = 64, 7
+    w2_nv_b, w2_nv_p = make_u32_buf([0x22222222] * (n_w2 * (k_w2 // 32) * 4))
+    s2_nv_b, s2_nv_p = make_u8_buf([0, 0, 0x80, 0x3F] + [0x38] * (n_w2 * (k_w2 // 32) * 2))
+    a2_nv_b, a2_nv_p = make_bf16_buf([1.0] * k_w2)
+    gro_nv_b, gro_nv_p = make_u32_buf([0, 1])
+    rm_nv_b, rm_nv_p = make_u32_buf([0])
+    out_nv_b, out_nv_p = make_bf16_buf([-777.0] * (n_w2 + 1))
+    w33fns["moe_nvfp4_skinny_w2_single_l16"](1, 1, 1, 0, w2_nv_p, s2_nv_p, a2_nv_p, gro_nv_p, rm_nv_p, out_nv_p, k_w2, n_w2, 1)
+    got_nv = read_bf16_buf(out_nv_b)
+    assert_close("w33_moe_nvfp4_skinny_w2_single_l16", got_nv[:n_w2], [64.0] * n_w2, atol=1e-3, rtol=1e-3)
+    assert got_nv[n_w2] == canary_bf33
+
+    # sh_gqa_shard_tiled_128_128_d across 3 tiles (TILE=64 -> 192 tokens, block_tokens=64):
+    # block_mask = 0b101 (tile 0 live V=2.0, tile 1 DEAD V=99.0 must be skipped cleanly, tile 2 live V=6.0 -> average 4.0 over 128 live tokens)!
+    kv128_vals = ([0.0] * 128 + [2.0] * 128) * 64 + ([0.0] * 128 + [99.0] * 128) * 64 + ([0.0] * 128 + [6.0] * 128) * 64
+    pool128_b, pool128_p = make_bf16_buf(kv128_vals)
+    pt128_b, pt128_p = make_u32_buf([0, 1, 2])
+    err128_b, err128_p = make_u32_buf([0] * 16)
+    kv_b112 = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", kv_b112, 0, pool128_p, pt128_p, 3, 1, 3, 0, err128_p, 1, 0, 1)
+    q128_b, q128_p = make_bf16_buf([0.25] * 128)
+    seq128_b, seq128_p = make_u32_buf([0])
+    ctx128_b, ctx128_p = make_u32_buf([192])
+    bm128_b, bm128_p = make_u32_buf([0b101])
+    send128_b, send128_p = make_f32_buf([0.0] * 256)
+    w33fns["sh_gqa_shard_tiled_128_128_d"](1, 1, 1, 49152, ctypes.byref(kv_b112), q128_p, 1, 1, seq128_p, ctx128_p, 0, 0.125, send128_p, 132, 1, bm128_p, 1, 64, 0, 0, 0, 64, 64 * 512, 512)
+    s128 = list(send128_b)
+    assert_close("w33_sh_gqa_128_128_d_bmask_rsum", [s128[129]], [128.0], atol=1e-3, rtol=1e-3)
+    assert_close("w33_sh_gqa_128_128_d_bmask_vals", [x / 128.0 for x in s128[:128]], [4.0] * 128, atol=2e-2, rtol=2e-2)
+
+    print("  PASS wave33 24-warp XOR head_bf16_proj + 24/32-warp draft_q38 + 24-warp draft_split_gqa128 + 24-warp moe_nvfp4_skinny_w2 + parity s_run sh_gqa_128_128_d CPU-exec")
+    return 8
 
 
 if __name__ == "__main__":

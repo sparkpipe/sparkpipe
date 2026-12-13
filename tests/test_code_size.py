@@ -1726,9 +1726,14 @@ CEILING = 381715
 # if-conversion & vector-lane @P0 LDG, 12-warp d41_attend_split_decode_m{0,1}_128,
 # 24-warp g5n/glm52 W2 m64, 16-warp std_gemm_mma_mxfp4_128, power-of-two 64+16
 # async ling_moe_mma_w2_k80, and unrolled 96-reg sh_delta_rule_chunk (-19 skl2).
-CEILING = 234838
+# SKL2 Wave 33 cmetric 95.49 hill-climb: per-UR loop candidate bucket planner,
+# single-BB MOV_U hoist savings check, 24-32-48-warp SMEM/reg cliff promotions
+# across head_bf16_proj, draft_q38, draft_split_gqa128, idx_merge_topk,
+# glm52_kvb_chain, g4_exact_gate_out, hy4_shared_gate_up, moe_nvfp4_skinny_w2,
+# and 4-stage async d41_mx_gemm_batch16 (-11 skl2).
+CEILING = 234826
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33065
+SKL2_CEILING = 33053
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

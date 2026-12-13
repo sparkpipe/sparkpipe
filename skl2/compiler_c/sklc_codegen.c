@@ -5065,7 +5065,7 @@ static void opt_dedup_phys(KernelCompiler *kc) {
             if (op->pipe == PIPE_MMA) { uint8_t mw = op->kind == OP_HMMA ? 8u : 16u; for (uint32_t wi = 0u; wi < 4u; ++wi) for (uint64_t m = op->reads.w[wi] | op->writes.w[wi]; m != 0u; m &= m - 1u) { uint32_t r = (wi << 6u) + (uint32_t)__builtin_ctzll(m); if (r < 255u && mwar[r] < mw) mwar[r] = mw; } }
             if (op->pred == ISA_PT && op->forced_wait == 0u && !op->is_store && !op->is_bar && !op->is_branch && !op->is_exit && op->pwrites == 0u && op->uwrites == 0u && is_single_gpr_wr(op) && mwar[op->a] == 0u && !rset_has(&vpend, op->a)) {
                 CodeOp *pd = pdef[op->a];
-                int eq = (op->kind == OP_MOV_I && pd && pd->kind == OP_MOV_I && pd->imm == op->imm) || (op->kind == OP_MOV_R && op->b < 255u && !rset_has(&vpend, op->b) && ((pd && pd->kind == OP_MOV_R && pd->b == op->b) || (pdef[op->b] && pdef[op->b]->kind == OP_MOV_R && pdef[op->b]->b == op->a))) || (!op->var_lat && pd && !pd->var_lat && !rset_has(&op->reads, op->a) && opt_pure_cse_eq(op, pd));
+                int eq = (op->kind == OP_MOV_I && pd && pd->kind == OP_MOV_I && pd->imm == op->imm) || (op->kind == OP_MOV_R && op->b < 255u && !rset_has(&vpend, op->b) && ((pd && pd->kind == OP_MOV_R && pd->b == op->b) || (pdef[op->b] && pdef[op->b]->kind == OP_MOV_R && pdef[op->b]->b == op->a) || (pd && pdef[op->b] && !pd->var_lat && !pdef[op->b]->var_lat && ((pd->kind == OP_MOV_I && pdef[op->b]->kind == OP_MOV_I && pd->imm == pdef[op->b]->imm) || opt_pure_cse_eq(pd, pdef[op->b]))))) || (!op->var_lat && pd && !pd->var_lat && !rset_has(&op->reads, op->a) && opt_pure_cse_eq(op, pd));
                 if (eq) { opt_set_mov(op, op->a); pany = any = 1; continue; }
                 if (op->kind == OP_MOV_R && op->b < 255u && !rset_has(&vpend, op->b)) {
                     uint32_t rd = op->a, rt = op->b; if (try_fwd_phys_mov(kc, i, cl.bb_e[b], &cl.lout[b])) { pany = any = 1; continue; }
@@ -5168,7 +5168,8 @@ static void hoist_mov_u_site(KernelCompiler *kc, const CfgLive *cl, size_t flr, 
             if (rs > min_s && rs + bon > best_rs) { best_rs = rs + bon; fr = r; } }
         if (bu >= 63u || fr >= 255u || *cm_n + 2u > max_cm) { if (bu < 63u && *cm_n + 2u <= max_cm) { if (pw == 2) d2[bu] = 1u; else d1[bu] = 1u; continue; } break; }
         if (pw == 2) d2[bu] = 1u; else d1[bu] = 1u;
-        uint32_t hits = 0u, h0 = 0u, h1 = 0u;
+        uint32_t hits = 0u, elim = 0u, h0 = 0u, h1 = 0u; size_t s0 = cl->nb == 1u && cl->bb_s[0] < flr ? flr : cl->bb_s[0], sn = cl->nb == 1u && cl->bb_e[0] > s0 ? cl->bb_e[0] - s0 : 0u;
+        CodeOp *snap = sn > 0u ? (CodeOp *)skl2_xmalloc(sn * sizeof(CodeOp)) : NULL; for (size_t k = 0u; k < sn; ++k) { snap[k] = *kc->ops[s0 + k]; }
         for (size_t b = 0u; b < cl->nb; ++b) if (rset_has(&av[b], fr) && (pw == 1 || rset_has(&av[b], fr + 1u))) {
             uint64_t wuc = 0ull;
             for (size_t i = cl->bb_s[b] > flr ? cl->bb_s[b] : flr; i < cl->bb_e[b]; ++i) {
@@ -5180,9 +5181,10 @@ static void hoist_mov_u_site(KernelCompiler *kc, const CfgLive *cl, size_t flr, 
                         for (size_t k = mpos + 1u; k < cl->bb_e[b] && !(k0 && k1); ++k) if (!opt_ldc64_step(kc->ops[k], rd, fr, 0, &k0, &k1, &l0, &l1)) { ok = 0; break; }
                         if (ok && l0 + l1 > 0u && (k0 || !rset_has(&cl->lout[b], rd)) && (k1 || !rset_has(&cl->lout[b], rd + 1u))) {
                             k0 = k1 = 0; l0 = l1 = 0u; for (size_t k = mpos + 1u; k < cl->bb_e[b] && !(k0 && k1); ++k) (void)opt_ldc64_step(kc->ops[k], rd, fr, 1, &k0, &k1, &l0, &l1);
-                            opt_set_mov(op, op->a); opt_set_mov(kc->ops[mpos], kc->ops[mpos]->a); hits++; if (l0) h0 = 1u; if (l1) h1 = 1u; if (trk_u) wuc |= op->uwrites; continue; } }
-                    if (op->b == bu || (pw == 2 && op->b == bu + 1u)) { uint32_t tfr = fr + (op->b - bu); CodeOp bak = *op; opt_set_mov(op, tfr); if (try_fwd_phys_mov(kc, i, cl->bb_e[b], &cl->lout[b])) { hits++; if (bak.b == bu) h0 = 1u; else h1 = 1u; } else *op = bak; } }
+                            opt_set_mov(op, op->a); opt_set_mov(kc->ops[mpos], kc->ops[mpos]->a); hits++; elim += 2u; if (l0) h0 = 1u; if (l1) h1 = 1u; if (trk_u) wuc |= op->uwrites; continue; } }
+                    if (op->b == bu || (pw == 2 && op->b == bu + 1u)) { uint32_t tfr = fr + (op->b - bu); CodeOp bak = *op; opt_set_mov(op, tfr); if (try_fwd_phys_mov(kc, i, cl->bb_e[b], &cl->lout[b])) { hits++; elim++; if (bak.b == bu) h0 = 1u; else h1 = 1u; } else *op = bak; } }
                 if (trk_u) wuc |= op->uwrites; } }
+        if (snap != NULL && elim <= (h0 ? 1u : 0u) + (pw == 2 && h1 ? 1u : 0u)) { for (size_t k = 0u; k < sn; ++k) { *kc->ops[s0 + k] = snap[k]; } hits = 0u; } skl2_xfree(snap);
         if (hits > 0u) for (uint32_t w = 0u; w < (uint32_t)pw; ++w) if (w == 0u ? h0 : h1) { if (unused_r) rset_add(unused_r, fr + w); rset_add(clm, fr + w); d1[bu + w] = 1u; CodeOp *cm = alloc_code_op(kc->a, OP_MOV_U); cm->a = fr + w; cm->b = bu + w; op_add_ur(&cm->ureads, bu + w); op_add_r(&cm->writes, fr + w); cms[(*cm_n)++] = cm; } }
     skl2_xfree(bs2); skl2_xfree(bs1); }
 static void kc_add_op_touch(RegSet *bt, const CodeOp *op) { if (!(op->kind == OP_MOV_R && op->a == op->b && op->pred == ISA_PT)) { rset_or(bt, &op->reads); rset_or(bt, &op->writes); rset_or(bt, &op->mem_addr_reads); } }
@@ -5240,14 +5242,14 @@ static void opt_hoist_phys_slack(KernelCompiler *kc) {
         skl2_xfree(is_pre); skl2_xfree(bmu); skl2_xfree(depth); skl2_xfree(idom); skl2_xfree(u_ok); skl2_xfree(buwr); skl2_xfree(dom); skl2_xfree(ilp); skl2_xfree(av); skl2_xfree(bt); cfg_free_liveness(&cl2);
         if (dcm_n == 0u) break;
         insert_ops_at(kc, d_pos, dcms, dcm_n); any_h = 1; }
-    for (int wp = 0; wp < 3; ++wp) { static const size_t kWS[3] = { 0u, 240u, 80u }; CfgLive cl3; kc_build_live1(kc, &cl3);
+    for (int wp = 0; wp < 6; ++wp) { static const size_t kWS[6] = { 0u, 640u, 640u, 260u, 260u, 88u }; CfgLive cl3; kc_build_live1(kc, &cl3);
       for (size_t rb = cl3.nb; rb > 0u; --rb) {
           size_t b = rb - 1u, s0 = (b == 0u && ins_pos > cl3.bb_s[0]) ? ins_pos : cl3.bb_s[b], be = cl3.bb_e[b]; while (s0 < be && kc->ops[s0]->kind == OP_LABEL) s0++;
           if (s0 + 2u >= be) continue;
-          size_t nb_op = be - s0, step = kWS[wp] == 0u ? nb_op : kWS[wp]; if (wp > 0 && nb_op <= step + 16u) continue;
+          size_t nb_op = be - s0, step = kWS[wp] == 0u ? nb_op : kWS[wp], sh = (wp == 2 || wp == 4) ? (step >> 1u) : 0u; if (wp > 0 && nb_op <= step + sh + 16u) continue;
           RegSet *lv = (RegSet *)skl2_xcalloc(nb_op + 1u, sizeof(RegSet)); lv[nb_op] = cl3.lout[b];
           for (size_t k = nb_op; k > 0u; --k) { const CodeOp *op = kc->ops[s0 + k - 1u]; RegSet c = lv[k]; if (op->pred == ISA_PT) rset_sub(&c, &op->writes); else rset_or(&c, &op->writes); rset_or(&c, &op->reads); rset_or(&c, &op->mem_addr_reads); lv[k - 1u] = c; }
-          for (size_t we = be, ws = 0u; we > s0 + 2u; we = ws) {
+          for (size_t we = be - sh, ws = 0u; we > s0 + 2u; we = ws) {
               ws = we > s0 + step ? we - step : s0; size_t bn = 0u, p0 = ws > cl3.bb_s[b] + 20u ? ws - 20u : cl3.bb_s[b], p1 = we + 20u < kc->op_len ? we + 20u : kc->op_len; while (ws < we && kc->ops[ws]->kind == OP_LABEL) ws++;
               if (ws + 2u < we) { RegSet busy = lv[ws - s0], av_w = {{0}}, clm_w = {{0}}; rset_or(&busy, &lv[we - s0]);
                   for (size_t i = p0; i < p1; ++i) if ((i >= ws && i < we) || kc->ops[i]->pipe == PIPE_MMA || kc->ops[i]->var_lat || !rset_empty(&kc->ops[i]->mem_addr_reads)) kc_add_op_touch(&busy, kc->ops[i]);
@@ -5488,7 +5490,7 @@ static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
     skl2_map_free(&label_pc); skl2_vec_free(&real_ops); skl2_vec_free(&sched_ops);
     *out_count = wi; return insns; }
 typedef struct UniCand { uint8_t kind, width, is_p, in_lp; uint32_t key, score; } UniCand;
-typedef struct UniPlanCtx { KernelCompiler *kc; UniCand c[160]; uint32_t n, loop_d, umul, cur_uw, peak_uw, u64_w; } UniPlanCtx;
+typedef struct UniPlanCtx { KernelCompiler *kc; UniCand c[160]; uint32_t n, loop_d, umul, cur_uw, peak_uw, peak_req, u64_w; } UniPlanCtx;
 static void uni_plan_add(UniPlanCtx *uc, uint8_t kd, uint32_t key, uint8_t w, uint32_t sc, uint8_t is_p) {
     uint8_t lp = uc->loop_d > 0u ? 1u : 0u;
     for (uint32_t i = 0u; i < uc->n; ++i) if (uc->c[i].kind == kd && uc->c[i].key == key && uc->c[i].width == w) { uc->c[i].in_lp |= lp; uc->c[i].score += (is_p && !lp) ? 1u : sc; return; }
@@ -5510,8 +5512,8 @@ static void uni_plan_stmts(UniPlanCtx *uc, const Skl2StmtList *sl) {
     for (size_t i = 0u; i < sl->len; ++i) {
         const Skl2Stmt *st = sl->items[i]; int is_lp = st->kind == STMT_FOR || st->kind == STMT_WHILE || st->kind == STMT_PIPELINE_FOR; uint32_t for_uw = uc->cur_uw;
         if ((st->kind == STMT_DECL || st->kind == STMT_FOR) && st->storage != NULL && strcmp(st->storage, "ureg") == 0 && (strcmp(st->vtype, "u32") == 0 || strcmp(st->vtype, "i32") == 0 || strcmp(st->vtype, "u64") == 0)) {
-            uint8_t nr = type_regs(st->vtype); int dir = (st->kind == STMT_DECL && st->e1 != NULL && !skl2_map_has(&uc->kc->assigned_vars, st->name)) ? (try_direct_uni_ur(uc->kc, st->e1, nr, 0) >= 0) : 0;
-            if (!dir) { uc->cur_uw += nr; if (uc->cur_uw > uc->peak_uw) uc->peak_uw = uc->cur_uw; if (nr == 2u) { uint8_t need_u = (st->e1 != NULL && st->e1->kind == EXPR_TERNARY) ? 15u : 9u; if (need_u > uc->u64_w) uc->u64_w = need_u; } } }
+            uint8_t nr = type_regs(st->vtype), sc_u = nr > 1u ? ((st->e1 != NULL && st->e1->kind == EXPR_TERNARY) ? 15u : 9u) : 4u; int dir = (st->kind == STMT_DECL && st->e1 != NULL && !skl2_map_has(&uc->kc->assigned_vars, st->name)) ? (try_direct_uni_ur(uc->kc, st->e1, nr, 0) >= 0) : 0;
+            if (!dir) { uc->cur_uw += nr; if (uc->cur_uw > uc->peak_uw) { uc->peak_uw = uc->cur_uw; } if (uc->cur_uw + sc_u > uc->peak_req) { uc->peak_req = uc->cur_uw + sc_u; } if (nr == 2u && sc_u > uc->u64_w) { uc->u64_w = sc_u; } } }
         if (is_lp) uc->loop_d++;
         skl2_walk_stmt_exprs(st, 0, uni_plan_expr_cb, uc);
         if (st->kind == STMT_UNROLL) { Skl2MetaVal a0, a1; uint32_t sv = uc->umul; if (try_val_int(uc->kc, st->e1, &a0) && try_val_int(uc->kc, st->e2, &a1) && a1.ival > a0.ival) { uint32_t c = (uint32_t)(a1.ival - a0.ival); uc->umul = sv * (c > 4u ? 4u : c); if (uc->umul > 8u) uc->umul = 8u; } uni_plan_stmts(uc, &st->body); uc->umul = sv; }
@@ -5556,12 +5558,12 @@ static Skl2KernelImage *compile_one_kernel(Skl2Arena *a, Skl2Err *err, const Skl
         if (body_has_call(&kdef->body, "utmaldg_1d", "utmaldg_2d") || body_has_call(&kdef->body, "mbar_init", "utmaldg_3d")) kc_ensure_tma_urs(&kc);
         UniPlanCtx up; memset(&up, 0, sizeof(up)); up.kc = &kc; up.umul = 1u; uni_plan_stmts(&up, &kdef->body);
         kc.ur_scratch = up.u64_w ? up.u64_w : (up.peak_uw ? 4u : 0u);
-        uint8_t lres = up.u64_w ? (uint8_t)(up.u64_w + 2u) : (up.peak_uw ? 5u : 0u);
-        uint8_t nres = up.peak_uw ? (uint8_t)((up.peak_uw > 12u ? 12u : up.peak_uw) + kc.ur_scratch) : 0u;
-        if (nres < lres) nres = lres;
-        for (uint32_t i = 1u; i < up.n; ++i) { UniCand x = up.c[i]; uint32_t j = i, xv = x.in_lp ? ((uint32_t)x.width * 1024u + x.score) : ((x.score * 2u) / x.width); while (j > 0u) { UniCand y = up.c[j - 1u]; uint32_t yv = y.in_lp ? ((uint32_t)y.width * 1024u + y.score) : ((y.score * 2u) / y.width); if (y.in_lp > x.in_lp || (y.in_lp == x.in_lp && (yv > xv || (yv == xv && y.width >= x.width)))) break; up.c[j] = y; --j; } up.c[j] = x; }
-        for (uint32_t i = 0u; i < up.n; ++i) { kc.ur_reserve = up.c[i].in_lp ? lres : nres; (void)kc_get_uni(&kc, up.c[i].kind, up.c[i].key, up.c[i].width); }
-        kc.ur_reserve = nres; }
+        uint8_t pr = (uint8_t)(up.peak_req > 40u ? 40u : up.peak_req), lres = kdef->regs > 168u ? (up.u64_w ? (uint8_t)(up.u64_w + 2u) : (up.peak_uw ? 5u : 0u)) : pr, nres = pr > lres ? pr : lres;
+        for (uint32_t i = 1u; i < up.n; ++i) { UniCand x = up.c[i]; uint32_t j = i, xv = (kdef->regs > 168u && x.in_lp) ? ((uint32_t)x.width * 1024u + x.score) : ((x.score * 2u) / x.width); while (j > 0u) { UniCand y = up.c[j - 1u]; uint32_t yv = (kdef->regs > 168u && y.in_lp) ? ((uint32_t)y.width * 1024u + y.score) : ((y.score * 2u) / y.width); if (y.in_lp > x.in_lp || (y.in_lp == x.in_lp && (yv > xv || (yv == xv && y.width >= x.width)))) { break; } up.c[j] = y; --j; } up.c[j] = x; }
+        uint32_t av_ur = (uint32_t)(63 - kc.ur_min_prol - __builtin_popcountll(kc.ur_used >> kc.ur_min_prol)), fit_n = 0u, lp_n = 0u, uw_sum = 0u;
+        while (lp_n < up.n && up.c[lp_n].in_lp) { if (lp_n == fit_n && uw_sum + up.c[lp_n].width + lres <= av_ur) { uw_sum += up.c[fit_n++].width; } lp_n++; }
+        if (kdef->regs <= 168u) { for (uint32_t i = 1u; i < lp_n; ++i) { uint32_t lo = i < fit_n ? 0u : fit_n, j = i; UniCand x = up.c[i]; while (j > lo && up.c[j - 1u].width < x.width) { up.c[j] = up.c[j - 1u]; --j; } up.c[j] = x; } }
+        for (uint32_t i = 0u; i < up.n; ++i) { kc.ur_reserve = up.c[i].in_lp ? lres : nres; (void)kc_get_uni(&kc, up.c[i].kind, up.c[i].key, up.c[i].width); } kc.ur_reserve = nres; }
     for (size_t idx = 0u; idx < kdef->body.len; ++idx) {
         for (size_t p = 0u; p < kdef->param_count; ++p) { if (!kdef->params[p].is_blob && (uintptr_t)skl2_map_get(&first_param, kdef->params[p].name) == idx + 1u) {
             ParamSlot *ps = (ParamSlot *)skl2_map_get(&kc.param_offsets, kdef->params[p].name);
