@@ -123,11 +123,7 @@ static inline const HyConfig *HyCfg(const HyState *s) { return (const HyConfig *
 static inline LmWeightFormat HyToFormat(uint8_t c) { return c == HY_CODEC_BF16 ? LM_FMT_BF16 : (c == HY_CODEC_FP8_BLOCK128 ? LM_FMT_FP8 : LM_FMT_MXFP8); }
 
 static inline LmScaleTensor HyScales(const HyScaled *w, uint32_t groups, uint32_t rows, uint32_t in_dim)
-{
-	if ( w->codec == HY_CODEC_FP8_BLOCK128 ) return LmScaleTensorBuild(w->scale, LM_SCALE_ENCODING_F32, groups, rows, in_dim, 1u, HY_FP8_BLOCK);
-	if ( w->codec == HY_CODEC_MXFP8 ) return LmScaleTensorBuild(w->scale, LM_SCALE_ENCODING_UE8M0, groups, rows, in_dim, 1u, HY_SCALE_GROUP);
-	return LmScaleTensorNone();
-}
+{ return w->codec == HY_CODEC_FP8_BLOCK128 ? LmScaleTensorBuild(w->scale, LM_SCALE_ENCODING_F32, groups, rows, in_dim, 1u, HY_FP8_BLOCK) : (w->codec == HY_CODEC_MXFP8 ? LmScaleTensorBuild(w->scale, LM_SCALE_ENCODING_UE8M0, groups, rows, in_dim, 1u, HY_SCALE_GROUP) : LmScaleTensorNone()); }
 
 static inline int32_t HySkinnyMulti(uint8_t codec, const LmSkinnyDenseTarget *targets, uint32_t count, const uint16_t *src, uint32_t rows,
 	uint32_t in_dim, SparkGpuStream stream, uint32_t exact, uint32_t skip_part, const SparkStageRunnerStep *skip_step, uint32_t skip_max_ctx)

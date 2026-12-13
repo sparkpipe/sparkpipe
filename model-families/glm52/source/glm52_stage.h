@@ -834,11 +834,7 @@ static inline SparkKvShardSectionLayout GlmGatherLayout(const GlmState *s, uint3
 static inline uint32_t GlmSelectionRegime(void *ctx, uint32_t row) { const GlmRegime *r = (const GlmRegime *)ctx; return r->positions[row] + 1u > r->selected ? 1u : 0u; }
 
 static inline uint32_t GlmOldBound(const uint32_t *pos, uint32_t rows)
-{
-	uint32_t first = pos[0], end = pos[0] + 1u, contig = 1u;
-	for ( uint32_t r = 1u; r < rows; ++r ) { if ( pos[r] < pos[r - 1u] ) return UINT32_MAX; if ( pos[r] - pos[r - 1u] > 1u ) contig = 0u; end = pos[r] + 1u; }
-	return contig ? first : end;
-}
+{ uint32_t first = pos[0], end = pos[0] + 1u, contig = 1u; for ( uint32_t r = 1u; r < rows; ++r ) { if ( pos[r] < pos[r - 1u] ) return UINT32_MAX; contig &= pos[r] - pos[r - 1u] <= 1u; end = pos[r] + 1u; } return contig ? first : end; }
 
 static inline uint64_t GlmPlan(void *model, uint8_t *base, uint32_t lane)
 {
