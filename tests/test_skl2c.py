@@ -2215,6 +2215,8 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
     uregs = [0] * 64
     preds = [False] * 8
     preds[7] = True
+    upreds = [False] * 8
+    upreds[7] = True
 
     def gr(r):
         return 0 if (r & 0xFF) == 0xFF else (regs[r & 0xFF] & 0xFFFFFFFF)
@@ -2245,6 +2247,7 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
         p_idx = (lo >> 12) & 7
         p_neg = ((lo >> 15) & 1) != 0
         p_ok = (not preds[p_idx]) if p_neg else preds[p_idx]
+        up_ok = (not upreds[p_idx]) if p_neg else upreds[p_idx]
         rd = (lo >> 16) & 0xFF
         ra = (lo >> 24) & 0xFF
         op32 = (lo >> 32) & 0xFFFFFFFF
@@ -2258,7 +2261,10 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
             pc += 1
             continue
         if opc12 == 0x947:
-            if p_ok:
+            bu_idx = (hi >> 23) & 7
+            bu_neg = ((hi >> 26) & 1) != 0
+            bu_ok = (not upreds[bu_idx]) if bu_neg else upreds[bu_idx]
+            if p_ok and bu_ok:
                 off4 = ((lo >> 16) & 0xFF) | (((lo >> 34) & 0x3FFFFFFF) << 8) | ((hi & 0x3FFFF) << 38)
                 delta = sxt(off4, 56) << 2
                 pc += 1 + (delta // 16)
@@ -2287,12 +2293,20 @@ def sim_sm121_lane(insns, lane_id, cbank, gmem, smem=None):
         elif opc16 == 0x7291:
             ur_wr(rd, (ur(ra) + (ur(op32 & 0xFF) << ((hi >> 11) & 0x1F))) & 0xFFFFFFFF)
         elif opc12 in (0x290, 0x890):
-            if p_ok:
+            if up_ok:
                 va = (-ur(ra) if ((hi >> 8) & 1) else ur(ra)) & 0xFFFFFFFF
                 vb = (ur(op32 & 0xFF) if opc12 == 0x290 else op32) & 0xFFFFFFFF
                 if opc12 == 0x290 and ((lo >> 63) & 1):
                     vb = (-vb) & 0xFFFFFFFF
                 ur_wr(rd, (va + vb + ur(rc)) & 0xFFFFFFFF)
+        elif opc16 in (0x788C, 0x728C):
+            vb = ur(op32 & 0xFF) if opc16 == 0x728C else op32
+            va = ur(ra)
+            if (hi >> 9) & 1:
+                va, vb = sxt(va, 32), sxt(vb, 32)
+            cmp_op = (hi >> 12) & 7
+            upd = (hi >> 17) & 7
+            upreds[upd] = {1: va < vb, 2: va == vb, 3: va <= vb, 4: va > vb, 5: va != vb, 6: va >= vb}[cmp_op]
         elif opc16 in (0x78A4, 0x72A4):
             vb = ur(op32 & 0xFF) if opc16 == 0x72A4 else op32
             ur_wr(rd, (ur(ra) * vb + ur(rc)) & 0xFFFFFFFF)
@@ -9761,7 +9775,75 @@ kernel[32, 32] k_w22_cross_blk_load_sched(global u32* src, global u32* dst, u32 
                 assert kmap[kn]["registers"] <= 128, f"{kn} registers={kmap[kn]['registers']} exceeds 128-reg 16-warp cap"
 
 
+def test_wave23_ureg_loops_and_licm():
+    try:
+        from cmetric_lib import parse_cubin_text_sections, parse_manifest
+    except ImportError:
+        from tests.cmetric_lib import parse_cubin_text_sections, parse_manifest
+    src = '''
+    @export
+    kernel[32, 32] w23_ureg_loop_sim(global u32* out, u32 n, u32 scale) {
+        reg u32 lane = lane_id();
+        reg u32 acc = 0;
+        for (ureg u32 i = 0; i < n; i += 1) {
+            ureg u32 term = i * scale + 3;
+            acc = acc + term + (lane * scale);
+        }
+        stg32(ptr_add(out, lane, 4), acc);
+    }
+    '''
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        sk = p / "w23.skl2"
+        cb = p / "w23.cubin"
+        mf = p / "w23.manifest"
+        sk.write_text(src, encoding="utf-8")
+        res = run_skl2c(["--arch", "sm121", str(sk), "-o", str(cb), "--manifest", str(mf)])
+        assert res.returncode == 0, res.stderr
+        insns = parse_cubin_text_sections(cb.read_bytes())["w23_ureg_loop_sim"]
+        has_uisetp = any((lo & 0xFFFF) in (0x728C, 0x788C) for lo, _ in insns)
+        has_bra_u = any((lo & 0xFFFF) == 0x7947 and (((hi >> 23) & 7) != 7) for lo, hi in insns)
+        assert has_uisetp and has_bra_u, "expected hardware UISETP + uniform-predicated BRA"
+        cbank = bytearray(0x400)
+        out_addr = 0x100
+        struct.pack_into("<QII", cbank, 0x380, out_addr, 5, 7)
+        gmem = bytearray(0x400)
+        for lane in (0, 3, 31):
+            sim_sm121_lane(insns, lane, bytes(cbank), gmem)
+            got = struct.unpack_from("<I", gmem, out_addr + 4 * lane)[0]
+            exp = sum((i * 7 + 3) + lane * 7 for i in range(5))
+            assert got == exp, f"lane {lane}: got {got}, expected {exp}"
+        for rel, caps in (
+            (
+                "skl2/kernels/attention.skl2",
+                {
+                    "sh_attn_latent_prefill_q16_dense": 80,
+                    "sh_attn_latent_prefill_q16_sparse": 80,
+                    "sh_gqa_shard_tiled_256_256_d": 128,
+                    "sh_gqa_shard_tiled_256_256_p": 128,
+                },
+            ),
+            (
+                "skl2/kernels/recurrent.skl2",
+                {
+                    "sh_delta_rule_chunk_16": 80,
+                    "sh_delta_rule_chunk_32": 128,
+                    "sh_delta_rule_chunk_64": 128,
+                    "sh_delta_rule_chunk_128": 128,
+                },
+            ),
+        ):
+            c_out = p / "occ.cubin"
+            m_out = p / "occ.manifest"
+            r_occ = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(c_out), "--manifest", str(m_out)])
+            assert r_occ.returncode == 0, r_occ.stderr
+            kmap = parse_manifest(m_out.read_text(encoding="utf-8"))
+            for kn, lim in caps.items():
+                assert kmap[kn]["registers"] <= lim, f"{kn} registers={kmap[kn]['registers']} > {lim}"
+
+
 def main():
+    test_wave23_ureg_loops_and_licm()
     test_wave22_post_phys_load_height_and_16warp_fp8_occ_regressions()
     test_wave21_bar_pdef_pred_fwd_and_gqa_occ_regressions()
     test_wave20_reuse_stall_delta_and_16_train_bridge_regressions()

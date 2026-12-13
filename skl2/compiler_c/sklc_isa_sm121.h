@@ -27,7 +27,7 @@ enum {
 uint32_t isa_f32_bits(double value);
 uint64_t isa_ctrl_bits(uint32_t stall, int yield_flag, uint32_t wr, uint32_t rd, uint32_t wait, uint32_t reuse);
 Skl2Insn isa_encode_nop(uint32_t stall, int yield_flag, uint32_t wait); Skl2Insn isa_encode_exit(uint32_t pred, int neg, uint32_t stall, int yield_flag, uint32_t wait);
-Skl2Insn isa_encode_bra(int64_t delta_bytes, uint32_t pred, int neg, uint32_t stall, int yield_flag, uint32_t wait);
+Skl2Insn isa_encode_bra(int64_t delta_bytes, uint32_t pred, int neg, uint32_t stall, int yield_flag, uint32_t wait); Skl2Insn isa_encode_bra_u(int64_t delta_bytes, uint32_t upred, int uneg, uint32_t stall, int yield_flag, uint32_t wait);
 Skl2Insn isa_encode_bar_sync(uint32_t bar, uint32_t stall, uint32_t wait); Skl2Insn isa_encode_warpsync_all(uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_bssy(int64_t delta_bytes, uint32_t bar, uint32_t stall, uint32_t wait); Skl2Insn isa_encode_bsync(uint32_t bar, uint32_t stall, uint32_t wait);
 Skl2Insn isa_encode_acqbulk(uint32_t stall, uint32_t wait); Skl2Insn isa_encode_preexit(uint32_t stall, uint32_t wait);

@@ -102,7 +102,7 @@ typedef struct Skl2ParamMeta { const char *name; const char *kind; uint32_t alig
 typedef struct Skl2Insn { uint64_t lo; uint64_t hi; } Skl2Insn;
 typedef struct Skl2KernelImage {
     const char *name; Skl2Insn *insns; size_t insn_count; Skl2ParamMeta *params; size_t param_count;
-    uint32_t param_bytes; uint32_t registers; uint32_t max_threads; uint32_t barriers;
+    uint32_t param_bytes; uint32_t registers; uint32_t uregisters; uint32_t max_threads; uint32_t barriers;
     uint32_t smem_bytes; uint32_t stack_bytes; int has_cluster; uint32_t cluster[3];
 } Skl2KernelImage;
 typedef struct Skl2ResolvedModel {
