@@ -286,7 +286,7 @@ static int is_i32_expr(KernelCompiler *kc, const Skl2Expr *e) {
 static int is_f32_expr(KernelCompiler *kc, const Skl2Expr *e) {
     Skl2MetaVal mv; if (e == NULL) return 0;
     if (e->kind == EXPR_FLOAT || (try_val_num(kc, e, &mv) && mv.kind == META_FLOAT)) return 1;
-    if (e->kind == EXPR_IDENT) { Val *v = lookup_var(kc, e->sval); if (v != NULL) return strncmp(v->vtype, "f32", 3u) == 0; ParamSlot *ps = (ParamSlot *)skl2_map_get(&kc->param_offsets, e->sval); return ps != NULL && strncmp(ps->vtype, "f32", 3u) == 0; }
+    if (e->kind == EXPR_IDENT) { Val *v = lookup_var(kc, e->sval); if (v != NULL) return strncmp(v->vtype, "f32", sizeof("f32") - 1u) == 0; ParamSlot *ps = (ParamSlot *)skl2_map_get(&kc->param_offsets, e->sval); return ps != NULL && strncmp(ps->vtype, "f32", sizeof("f32") - 1u) == 0; }
     if (e->kind == EXPR_INDEX || e->kind == EXPR_FIELD || e->kind == EXPR_UN) return (e->kind != EXPR_UN || strcmp(e->op, "!") != 0) && is_f32_expr(kc, e->a);
     if (e->kind == EXPR_TERNARY) return is_f32_expr(kc, e->b) || is_f32_expr(kc, e->c);
     if (e->kind == EXPR_BIN) return cmp_op_code(e->op) == 0u && strcmp(e->op, "&&") != 0 && strcmp(e->op, "||") != 0 && (is_f32_expr(kc, e->a) || is_f32_expr(kc, e->b));
