@@ -39,15 +39,15 @@
     unroll (ps = 0..(STAGES - 1)) { if (ps < k_tiles) { qmma_issue_k(A_PER_T, B_PER_T, a_sm, b_sm, a_src, b_src, a_mask, b_mask, sp_off, ps); } ldgdepbar(); qmma_adv_stage(STAGES, STAGE_BYTES, sp_off); }
     if constexpr (STAGES == 3) {
         depbar_le(1); barrier(); qmma_load_frag(FUSED, MF, NF_H, sc_off, 0, a_off, bg_off, bu_off, a0, bg0, bu0);
-        for (reg u32 kt = 0; kt + 2 < k_tiles; kt += 1) {
+        for (ureg u32 kt = 0; kt + 2 < k_tiles; kt += 1) {
             qmma_issue_k(A_PER_T, B_PER_T, a_sm, b_sm, a_src, b_src, a_mask, b_mask, sp_off, kt + 2); qmma_adv_stage(3, STAGE_BYTES, sp_off); ldgdepbar();
             qmma_ksteps_body(FUSED, MF, NF_H, 3, STAGE_BYTES, 1, sc_off, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc_g, acc_u); }
         if (k_tiles >= 2) { ldgdepbar(); qmma_ksteps_body(FUSED, MF, NF_H, 3, STAGE_BYTES, 1, sc_off, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc_g, acc_u); }
         if (k_tiles >= 1) { qmma_ksteps_body(FUSED, MF, NF_H, 3, STAGE_BYTES, 0, sc_off, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc_g, acc_u); }
     } else {
-        for (reg u32 kt = 0; kt + 1 < k_tiles; kt += 1) {
+        for (ureg u32 kt = 0; kt + 1 < k_tiles; kt += 1) {
             qmma_issue_k(A_PER_T, B_PER_T, a_sm, b_sm, a_src, b_src, a_mask, b_mask, sp_off, kt + 1); qmma_adv_stage(2, STAGE_BYTES, sp_off); ldgdepbar();
-            depbar_le(1); barrier(); qmma_ksteps_body(FUSED, MF, NF_H, 2, STAGE_BYTES, 0, sc_off, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc_g, acc_u); if (kt + 2 < k_tiles) { barrier(); } }
+            depbar_le(1); barrier(); qmma_ksteps_body(FUSED, MF, NF_H, 2, STAGE_BYTES, 0, sc_off, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc_g, acc_u); barrier(); }
         if (k_tiles >= 1) { depbar_le(0); barrier(); qmma_ksteps_body(FUSED, MF, NF_H, 2, STAGE_BYTES, 0, sc_off, a_off, bg_off, bu_off, a0, a1, bg0, bg1, bu0, bu1, acc_g, acc_u); } }
     depbar_le(0);
 }

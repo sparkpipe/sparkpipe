@@ -769,11 +769,13 @@
     unroll (ps = 0..(STAGES - 1)) { if (ps < k_tiles) { nvfp4_moe_issue(IS_MXFP8, K_HALF, MAX_M_TILES, st_p, a_sm0, a_ptrs, a_valid, b_sm0, b_src, b_mask, ps); } ldgdepbar(); nvfp4_moe_ring_adv(STAGES, STAGE_B, sbase, st_p); }
     reg u32 sc0 = 0; reg u32 sc1 = 0; nvfp4_moe_load_sc_word(s0_row, s1_row, 0, sc0, sc1);
     unroll (m = 0..MAX_M_TILES) { acc0[m] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); acc1[m] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
-    for (reg u32 kt = 0; kt < k_tiles; kt += 1) {
-        if constexpr (STAGES == 2) { if (kt + 1 < k_tiles) { nvfp4_moe_issue(IS_MXFP8, K_HALF, MAX_M_TILES, st_p, a_sm0, a_ptrs, a_valid, b_sm0, b_src, b_mask, kt + 1); nvfp4_moe_ring_adv(2, STAGE_B, sbase, st_p); ldgdepbar(); depbar_le(1); } else { depbar_le(0); } barrier(); }
-        else { depbar_le(STAGES - 2); barrier(); if (kt + STAGES - 1 < k_tiles) { nvfp4_moe_issue(IS_MXFP8, K_HALF, MAX_M_TILES, st_p, a_sm0, a_ptrs, a_valid, b_sm0, b_src, b_mask, kt + STAGES - 1); nvfp4_moe_ring_adv(STAGES, STAGE_B, sbase, st_p); } ldgdepbar(); }
-        nvfp4_moe_kstep_compute(IS_MXFP8, K_HALF, MAX_M_TILES, st_c, a_off0, b_off0, b_off1, s0_row, s1_row, kt, k_tiles, lane, sc0, sc1, acc0, acc1);
-        nvfp4_moe_ring_adv(STAGES, STAGE_B, sbase, st_c); if constexpr (STAGES == 2) { if (kt + 1 < k_tiles) { barrier(); } }
+    ureg u32 kt = 0;
+    if constexpr (STAGES == 2) {
+        while (kt + 1 < k_tiles) { nvfp4_moe_issue(IS_MXFP8, K_HALF, MAX_M_TILES, st_p, a_sm0, a_ptrs, a_valid, b_sm0, b_src, b_mask, kt + 1); nvfp4_moe_ring_adv(2, STAGE_B, sbase, st_p); ldgdepbar(); depbar_le(1); barrier(); nvfp4_moe_kstep_compute(IS_MXFP8, K_HALF, MAX_M_TILES, st_c, a_off0, b_off0, b_off1, s0_row, s1_row, kt, k_tiles, lane, sc0, sc1, acc0, acc1); nvfp4_moe_ring_adv(2, STAGE_B, sbase, st_c); barrier(); kt = kt + 1; }
+        if (kt < k_tiles) { depbar_le(0); barrier(); nvfp4_moe_kstep_compute(IS_MXFP8, K_HALF, MAX_M_TILES, st_c, a_off0, b_off0, b_off1, s0_row, s1_row, kt, k_tiles, lane, sc0, sc1, acc0, acc1); }
+    } else {
+        while (kt + STAGES - 1 < k_tiles) { depbar_le(STAGES - 2); barrier(); nvfp4_moe_issue(IS_MXFP8, K_HALF, MAX_M_TILES, st_p, a_sm0, a_ptrs, a_valid, b_sm0, b_src, b_mask, kt + STAGES - 1); nvfp4_moe_ring_adv(STAGES, STAGE_B, sbase, st_p); ldgdepbar(); nvfp4_moe_kstep_compute(IS_MXFP8, K_HALF, MAX_M_TILES, st_c, a_off0, b_off0, b_off1, s0_row, s1_row, kt, k_tiles, lane, sc0, sc1, acc0, acc1); nvfp4_moe_ring_adv(STAGES, STAGE_B, sbase, st_c); kt = kt + 1; }
+        unroll (dr = 0..(STAGES - 1)) { if (kt < k_tiles) { depbar_le(STAGES - 2 - dr); barrier(); nvfp4_moe_kstep_compute(IS_MXFP8, K_HALF, MAX_M_TILES, st_c, a_off0, b_off0, b_off1, s0_row, s1_row, kt, k_tiles, lane, sc0, sc1, acc0, acc1); nvfp4_moe_ring_adv(STAGES, STAGE_B, sbase, st_c); kt = kt + 1; } }
     } depbar_le(0); }
 @export macro attn_pv_ldsm_pipe(NP, rb, cb, wit, ah, b0, out) {
     reg u32x4 b1_ = pack_u32x4(0, 0, 0, 0);

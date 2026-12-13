@@ -688,6 +688,7 @@ def main():
     checked += _test_wave32_idx_merge_topk_24warp_g5n_w2_m64_and_12warp_d41_m0()
     checked += _test_wave33_xor_head_proj_q38_draft_gqa128_and_nvfp4_w2()
     checked += _test_wave34_recurrent_snapshots_xor_idx_tile12_and_skinny_32w()
+    checked += _test_wave35_48warp_topk_prmt_head_cert_srun_gqa_and_peeled_kloops()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -5108,6 +5109,135 @@ def _test_wave34_recurrent_snapshots_xor_idx_tile12_and_skinny_32w():
 
     print("  PASS wave34 recurrent st_hi snapshots + 32-warp XOR d41_index_score + 28-warp head_cert_16x64 + 48-warp tile-12 window_fold + 32-warp skinny/moe_nvfp4 + 3-tile w2_nvfp4 CPU-exec")
     return 10
+
+
+def _test_wave35_48warp_topk_prmt_head_cert_srun_gqa_and_peeled_kloops():
+    _, w35fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/route_quant.skl2", ["d41_topk_exact_chunk_reg_256", "idx_select_local_256"]),
+        ("skl2/kernels/head.skl2", ["head_certified_fp8_score_mma_16x64"]),
+        ("skl2/kernels/attention.skl2", ["sh_gqa_shard_tiled_128_128_d"]),
+        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_mma_fp8_128", "glm52_kv_b_value_mma_gate_128"]),
+        ("skl2/kernels/linear.skl2", ["g4_exact_gate_up_act_r4"]),
+    ])
+
+    # 1. 48-warp (40-reg) d41_topk_exact_chunk_reg_256 & idx_select_local_256 with 8-bit ge_ bitpack + ties at threshold across IS_REG==1 (n=1500 <= 4096):
+    n_tk, k_tk = 1500, 12
+    sc_vals = [-5.0 + 0.001 * (i % 97) for i in range(n_tk)]
+    for pos_hi, val_hi in ((17, 9.5), (311, 8.25), (1029, 7.75), (1498, 6.5)):
+        sc_vals[pos_hi] = val_hi
+    tie_positions = [5, 130, 512, 777, 1024, 1100, 1250, 1333, 1400, 1490]
+    for tp in tie_positions:
+        sc_vals[tp] = 5.0
+    sc_b, sc_p = make_f32_buf(sc_vals)
+    vo_b, vo_p = make_f32_buf([-999.0] * k_tk)
+    po_b, po_p = make_u32_buf([0xFFFFFFFF] * k_tk)
+    seq0_b, seq0_p = make_u32_buf([0])
+    len_tk_b, len_tk_p = make_u32_buf([n_tk])
+    bnd_no_b, bnd_no_p = make_u32_buf([0xFFFFFFFF])
+    w35fns["d41_topk_exact_chunk_reg_256"](1, 1, 1, 0, sc_p, vo_p, po_p, n_tk, k_tk, 2048, 1, 0, seq0_p, len_tk_p, 0, 0, 1)
+    got_pairs = sorted(zip(list(vo_b), list(po_b)), key=lambda x: (-x[0], x[1]))
+    exp_top = [(9.5, 17), (8.25, 311), (7.75, 1029), (6.5, 1498)] + [(5.0, tp) for tp in tie_positions[:8]]
+    assert got_pairs == exp_top, f"d41_topk_exact_chunk_reg_256 mismatch: {got_pairs} vs {exp_top}"
+
+    cand_b, cand_p = make_u32_buf([0] * (k_tk * 2))
+    err_tk_b, err_tk_p = make_u32_buf([0] * 16)
+    bnd_idx_b, bnd_idx_p = make_u32_buf([n_tk - 1])
+    w35fns["idx_select_local_256"](1, 1, 1, 0, sc_p, seq0_p, len_tk_p, bnd_idx_p, cand_p, err_tk_p, 2, 1, 4, n_tk, k_tk, 16)
+    local_n = (n_tk // 8) * 4 + max(0, min(4, (n_tk % 8) - 4))
+    got_idx = []
+    for i in range(k_tk):
+        fv = struct.unpack("<f", struct.pack("<I", cand_b[2 * i]))[0]
+        got_idx.append((fv, cand_b[2 * i + 1]))
+    got_idx.sort(key=lambda x: (-x[0], x[1]))
+    exp_local = sorted(
+        [(sc_b[e], ((e // 4) * 2 + 1) * 4 + (e % 4)) for e in range(local_n)],
+        key=lambda x: (-x[0], x[1]),
+    )[:k_tk]
+    assert err_tk_b[0] == 0 and got_idx == exp_local, (err_tk_b[0], got_idx, exp_local)
+
+    # 2. head_certified_fp8_score_mma_16x64 with native prmt_i + cvt_e4m3x4_bf16x4 across peeled k_tiles=1 (K=64) & k_tiles=3 (K=192) and odd row_stride=23:
+    e4_c35 = (0x38, 0x3C, 0x30, 0x40)
+    e4_v35 = (1.0, 1.5, 0.5, 2.0)
+    u_eps35 = 5.9604645e-8
+    for kh35 in (64, 192):
+        ng35 = kh35 // 32
+        mh35, nh35, str35 = 9, 19, 23
+        hb35, hp35 = make_bf16_buf([0.25 * (1 + ((r + (k >> 5)) & 3)) for r in range(mh35) for k in range(kh35)])
+        spb35, spp35 = make_u8_buf([e4_c35[(c + (k >> 4)) & 3] for c in range(nh35) for k in range(kh35)])
+        sscb35, sscp35 = make_f32_buf([0.5 + 0.25 * ((c + g) & 3) for c in range(nh35) for g in range(ng35)])
+        cnb35, cnp35 = make_f32_buf([0.125 * (1 + ((c + g) & 3)) for c in range(nh35) for g in range(ng35)])
+        hnb35, hnp35 = make_f32_buf([x for r in range(mh35) for x in ([0.5 * (1 + ((r + g) & 3)) for g in range(ng35)] + [999.0] * (str35 - ng35))])
+        csb35, csp35 = make_f32_buf([-7.0] * (mh35 * str35))
+        bdb35, bdp35 = make_f32_buf([-7.0] * (mh35 * str35))
+        w35fns["head_certified_fp8_score_mma_16x64"](1, 1, 1, 0, hp35, spp35, sscp35, cnp35, hnp35, csp35, bdp35, str35, mh35, nh35, kh35)
+        n_terms = float(2 * ng35 + 6)
+        bsc35 = 1.0 + (n_terms * u_eps35) / (1.0 - n_terms * u_eps35)
+        for r in range(mh35):
+            for c in range(nh35):
+                es = sum((16.0 * (0.25 * (1 + ((r + g) & 3))) * (e4_v35[(c + g * 2) & 3] + e4_v35[(c + g * 2 + 1) & 3])) * (0.5 + 0.25 * ((c + g) & 3)) for g in range(ng35))
+                eb = sum((0.125 * (1 + ((c + g) & 3))) * (0.5 * (1 + ((r + g) & 3))) for g in range(ng35)) * bsc35
+                assert abs(csb35[r * str35 + c] - es) < 1e-3 and abs(bdb35[r * str35 + c] - eb) < 1e-3, (kh35, r, c, csb35[r * str35 + c], es)
+            assert csb35[r * str35 + nh35] == -7.0
+
+    # 3. sh_gqa_shard_tiled_128_128_d with partial sub-tile block_mask across sub_=0 (keys 0..31) & sub_=1 (keys 32..49) via s_run ballot bitmask:
+    kv_vals35 = []
+    for t in range(64):
+        blk = t // 8
+        v_val = 2.0 if blk == 0 else (6.0 if blk == 2 else (10.0 if blk == 4 else (18.0 if blk == 6 else 999.0)))
+        kv_vals35.extend([0.0] * 128 + [v_val] * 128)
+    pool35_b, pool35_p = make_bf16_buf(kv_vals35)
+    pt35_b, pt35_p = make_u32_buf([0])
+    err35_b, err35_p = make_u32_buf([0] * 16)
+    kv35 = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", kv35, 0, pool35_p, pt35_p, 1, 1, 1, 0, err35_p, 1, 0, 1)
+    q35_b, q35_p = make_bf16_buf([0.0] * (2 * 128))
+    ctx50_b, ctx50_p = make_u32_buf([50])
+    bm35_b, bm35_p = make_u32_buf([0b010101])
+    send35_b, send35_p = make_f32_buf([-9.0] * 300)
+    w35fns["sh_gqa_shard_tiled_128_128_d"](1, 1, 1, 49152, ctypes.byref(kv35), q35_p, 2, 1, seq0_p, ctx50_p, 0, 0.125, send35_p, 300, 1, bm35_p, 1, 8, 0, 0, 0, 64, 64 * 512, 512)
+    s35 = list(send35_b)
+    assert err35_b[0] == 0 and abs(s35[257] - 26.0) < 1e-3, (err35_b[0], s35[256:262])
+    assert_close("w35_sh_gqa_128_128_d_bmask_ballot", s35[:256], [180.0] * 256, atol=2e-2, rtol=2e-2)
+
+    # 4. Peeled std_gemm_mma_fp8_128 across k_tiles = 1, 2, 3, 5 (K = 64, 128, 192, 320), plus peeled glm52_kv_b_value_mma_gate_128 & g4_exact_gate_up_act_r4:
+    for kt35 in (1, 2, 3, 5):
+        k35, m35, n35 = kt35 * 64, 19, 35
+        a35_b, a35_p = make_bf16_buf([0.5 * (1 + ((r + (k >> 6)) & 1)) for r in range(m35) for k in range(k35)])
+        w35_b, w35_p = make_u8_buf([0x38 if ((c + (k >> 7)) & 1) == 0 else 0x40 for c in range(n35) for k in range(k35)])
+        nb35 = (k35 + 127) // 128
+        sc35_b, sc35_p = make_f32_buf([0.5 * (1 + (b & 1)) for _ in range(n35) for b in range(nb35)])
+        gs35_b, gs35_p = make_f32_buf([1.0])
+        of35_b, of35_p = make_f32_buf([-99.0] * (m35 * n35))
+        w35fns["std_gemm_mma_fp8_128"](1, 1, 1, 0, w35_p, a35_p, 0, of35_p, 0, sc35_p, gs35_p, 0, 0, 0, (n35 * k35) >> 4, n35 * nb35, nb35, 1, 0, m35, 0, k35, n35, n35, 0)
+        exp35 = []
+        for r in range(m35):
+            for c in range(n35):
+                tot = 0.0
+                for t in range(kt35):
+                    av = 0.5 * (1 + ((r + t) & 1))
+                    wv = 1.0 if ((c + (t >> 1)) & 1) == 0 else 2.0
+                    sv = 0.5 * (1 + ((t >> 1) & 1))
+                    tot += 64.0 * av * wv * sv
+                exp35.append(tot)
+        assert_close(f"w35_std_gemm_mma_fp8_128_kt{kt35}", list(of35_b), exp35, atol=1e-2, rtol=1e-3)
+
+    for kt_kv in (1, 3):
+        in_kv = kt_kv * 64
+        in_b, in_p = make_bf16_buf([0.5] * (3 * 2 * in_kv))
+        wk_b, wk_p = make_bf16_buf([0.25] * (2 * 17 * in_kv))
+        ok_b, ok_p = make_bf16_buf([-77.0] * (3 * 2 * 17))
+        w35fns["glm52_kv_b_value_mma_gate_128"](1, 2, 1, 0, in_p, wk_p, 0, ok_p, 2, 3, in_kv, 17, 17, 0, 0)
+        assert_close(f"w35_glm52_kv_b_val_kt{kt_kv}", read_bf16_buf(ok_b), [0.125 * in_kv] * (3 * 2 * 17), atol=1e-2, rtol=1e-3)
+
+    gu_k, gu_ffn, gu_m = 320, 7, 3
+    gu_w_b, gu_w_p = make_bf16_buf([0.0] * (gu_ffn * gu_k) + [0.5] * (gu_ffn * gu_k))
+    gu_a_b, gu_a_p = make_bf16_buf([0.25] * (gu_m * gu_k))
+    gu_o_b, gu_o_p = make_bf16_buf([-77.0] * (gu_m * gu_ffn))
+    w35fns["g4_exact_gate_up_act_r4"](2, 1, 1, 0, gu_w_p, gu_a_p, gu_o_p, gu_m, gu_k, gu_ffn, 0, 0.0)
+    assert_close("w35_g4_exact_gate_up_act_r4", read_bf16_buf(gu_o_b), [0.0] * (gu_m * gu_ffn), atol=1e-3, rtol=1e-3)
+
+    print("  PASS wave35 48-warp ge_ topk/idx_select + prmt head_cert_16x64 (kt=1,3 odd-stride) + s_run ballot gqa_128_d + peeled fp8/kv_b/g4_gu CPU-exec")
+    return 7
 
 
 if __name__ == "__main__":

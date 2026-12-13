@@ -703,4 +703,4 @@ macro sh_dc_update_state(K_BLOCKS, k_base, tg, k_perm, u, s) {
     preexit();
 }
 instantiate sh_delta_rule_chunk_tpl<16, 1, 8, 3, 2, 1, 80> as sh_delta_rule_chunk_16; instantiate sh_delta_rule_chunk_tpl<32, 2, 4, 2, 4, 1, 80> as sh_delta_rule_chunk_32;
-instantiate sh_delta_rule_chunk_tpl<64, 4, 2, 1, 8, 1, 96> as sh_delta_rule_chunk_64; instantiate sh_delta_rule_chunk_tpl<64, 4, 2, 1, 8, 2, 96> as sh_delta_rule_chunk_128;
+instantiate sh_delta_rule_chunk_tpl<64, 4, 2, 1, 8, 1, 128> as sh_delta_rule_chunk_64; instantiate sh_delta_rule_chunk_tpl<64, 4, 2, 1, 8, 2, 128> as sh_delta_rule_chunk_128;

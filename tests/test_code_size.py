@@ -1735,9 +1735,14 @@ CEILING = 381715
 # d41_index_score_direct_256, head_certified_fp8_score_mma_16x64, window_fold_whole_tpl,
 # std_linear_skinny_cell_256, std_linear_skinny_{dense_r16,grouped,multi_fp8},
 # moe_nvfp4_skinny_w1w3_single, and depbar_le(1) moe_w2_k128_{bf16,nvfp4} (-19 skl2).
-CEILING = 234807
+# Wave 35 promotes d41_topk_exact_{fast,chunk_reg,gather_reg}_256 & idx_select_local_256
+# to 48 warps/SM (40 regs via 8-bit ge_ bitpack), k3_cell_mma_w1_situ_c1 to 32 warps,
+# native prmt_i+cvt_e4m3x4_bf16x4 on head_certified_fp8_score_mma_*, s_run ballot
+# bitmask on sh_gqa_shard_tiled_*_d, depbar_le(1) on moe_g5n_w2_k128 & cell_mx_k_loop,
+# and peeled straight-line ureg K-loops across mma/math/moe_mma/mma_gemm/mxfp_gemm/attention (-25 skl2).
+CEILING = 234782
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33034
+SKL2_CEILING = 33009
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 
