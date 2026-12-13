@@ -183,15 +183,15 @@ macro mx_b16_mma_stage(TILE_N, st, a_ldm, b_ldm, lane, wsh, total) {
     reg u32 tid = tid_x(); reg u32 warp_k = warp_id(); reg u32 lane = lane_id(); reg u32 k_tiles = in_dim >> 7; reg u32 r_cp = 0; reg u32 a_live = 0; reg u32 b_live = 0; reg u64 a_row = act; reg u64 b_row = w; reg u32 sa_dst = 0;
     reg u32 sb_dst = 0; reg u32 has_sc = 0; reg u64 sc_src = act_scale;
     mx_b16_setup_cp(TILE_N, tid, row_base, n_base, rows, out_dim, in_dim, in_dim >> 5, act, act_scale, w, ws, r_cp, a_live, b_live, a_row, b_row, sa_dst, sb_dst, has_sc, sc_src); reg u32 sbase = smem_base(smem);
-    reg u32 st_c = 0; reg f32x4 total[TILE_N / 8]; unroll (j = 0..(TILE_N / 8)) { total[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
-    if (k_tiles > 0) { mx_b16_issue(TILE_N, sbase, 0, tid, r_cp, sa_dst, sb_dst, a_row, b_row, a_live, b_live, sc_src, has_sc); }
-    if (k_tiles > 1) { mx_b16_issue(TILE_N, sbase + (16 + TILE_N) * 132, 1, tid, r_cp, sa_dst, sb_dst, a_row, b_row, a_live, b_live, sc_src, has_sc); }
-    ldgdepbar(); reg u32 ar = (((lane >> 3) & 1) << 3) + (lane & 7); reg u32 br = ((TILE_N == 16) ? ((lane >> 4) << 3) : 0) + (lane & 7);
+    reg f32x4 total[TILE_N / 8]; unroll (j = 0..(TILE_N / 8)) { total[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+    unroll (s_ = 0..3) { if (s_ < k_tiles) { mx_b16_issue(TILE_N, sbase + s_ * ((16 + TILE_N) * 132), s_, tid, r_cp, sa_dst, sb_dst, a_row, b_row, a_live, b_live, sc_src, has_sc); ldgdepbar(); } }
+    reg u32 ar = (((lane >> 3) & 1) << 3) + (lane & 7); reg u32 br = ((TILE_N == 16) ? ((lane >> 4) << 3) : 0) + (lane & 7);
     reg u32 a_ldm = (ar << 7) + ((((warp_k << 1) + (lane >> 4)) ^ (ar & 7)) << 4); reg u32 b_ldm = 2048 + (br << 7) + ((((warp_k << 1) + ((lane >> 3) & 1)) ^ (br & 7)) << 4);
-    for (ureg u32 k = 0; k < k_tiles; k += 2) {
-        depbar_le(0); barrier(); reg u32 nxt_p = st_c ^ (2 * (16 + TILE_N) * 132);
-        if (k + 2 < k_tiles) { mx_b16_issue(TILE_N, sbase + nxt_p, k + 2, tid, r_cp, sa_dst, sb_dst, a_row, b_row, a_live, b_live, sc_src, has_sc); if (k + 3 < k_tiles) { mx_b16_issue(TILE_N, sbase + nxt_p + (16 + TILE_N) * 132, k + 3, tid, r_cp, sa_dst, sb_dst, a_row, b_row, a_live, b_live, sc_src, has_sc); } }
-        ldgdepbar(); mx_b16_mma_stage(TILE_N, sbase + st_c, a_ldm, b_ldm, lane, warp_k << 3, total); if (k + 1 < k_tiles) { mx_b16_mma_stage(TILE_N, sbase + st_c + (16 + TILE_N) * 132, a_ldm, b_ldm, lane, warp_k << 3, total); } st_c = nxt_p; }
+    for (ureg u32 k = 0; k < k_tiles; k += 1) {
+        if (k + 2 < k_tiles) { depbar_le(2); } else if (k + 1 < k_tiles) { depbar_le(1); } else { depbar_le(0); }
+        barrier();
+        if (k + 3 < k_tiles) { mx_b16_issue(TILE_N, sbase + ((k + 3) & 3) * ((16 + TILE_N) * 132), k + 3, tid, r_cp, sa_dst, sb_dst, a_row, b_row, a_live, b_live, sc_src, has_sc); ldgdepbar(); }
+        mx_b16_mma_stage(TILE_N, sbase + (k & 3) * ((16 + TILE_N) * 132), a_ldm, b_ldm, lane, warp_k << 3, total); }
     depbar_le(0); barrier(); mx_b16_epilogue(TILE_N / 8, smem, warp_k, lane, row_base, n_base, rows, out_dim, out_stride, out_col, out_ptr, total); preexit();
 }
 instantiate mx_gemm_batch16_tpl<8, 80> as d41_mx_gemm_batch16_n8; instantiate mx_gemm_batch16_tpl<16, 80> as d41_mx_gemm_batch16_n16;

@@ -10566,7 +10566,83 @@ kernel[128, 64] wuni_mask_and_vec_pred_ldg(global u32* out, global u32* inp, u32
                     assert dnz >= 1, f"{kn}: expected depbar_le(>=1), got {dnz}"
 
 
+def test_wave33_uni_per_ur_smem_cliffs_and_4stage_mxfp_b16():
+    from cmetric_lib import parse_manifest, parse_cubin_text_sections, sm121_active_warps
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        for rel, checks in (
+            (
+                "skl2/kernels/head.skl2",
+                (
+                    ("sample_rows_pdl_256", 44, 33792, 40, False),
+                    ("head_logits_rows_pdl_bf16", 72, 33792, 24, False),
+                    ("head_candidate_256_1024_pdl_bf16", 72, 33792, 24, False),
+                    ("draft_q38_greedy_table_256", 64, 33792, 24, False),
+                    ("draft_q38_refined_256", 64, 25344, 32, False),
+                ),
+            ),
+            (
+                "skl2/kernels/attention.skl2",
+                (
+                    ("draft_split_gqa128_ring_256", 96, 33792, 24, True),
+                    ("draft_split_gqa128_paged_256", 96, 33792, 24, True),
+                    ("draft_split_gqa128_g53f_256", 96, 33792, 24, True),
+                    ("sh_gqa_shard_tiled_128_128_p", 128, 33792, 16, True),
+                    ("sh_gqa_shard_tiled_192_128_p", 128, 33792, 16, True),
+                ),
+            ),
+            (
+                "skl2/kernels/indexer.skl2",
+                (
+                    ("idx_shard_topk_256", 56, 16896, 32, False),
+                    ("idx_select_merge_256", 64, 16896, 32, False),
+                ),
+            ),
+            (
+                "skl2/kernels/linear.skl2",
+                (
+                    ("glm52_kv_b_key_rope_chain_r2", 64, 1024, 16, False),
+                    ("glm52_kv_b_value_chain_r2", 64, 2560, 24, False),
+                    ("glm52_kv_b_value_chain_r4", 64, 4608, 32, False),
+                    ("g4_exact_gate_out_r4", 72, 10240, 28, False),
+                    ("hy4_shared_gate_up_silu_fp8_64", 80, 1024, 24, False),
+                    ("hy4_shared_gate_up_silu_mxfp8_64", 80, 1024, 24, False),
+                ),
+            ),
+            (
+                "skl2/kernels/moe_mma.skl2",
+                (
+                    ("moe_nvfp4_skinny_w2_single_l8", 80, 1024, 24, False),
+                    ("moe_nvfp4_skinny_w2_single_l16", 80, 1024, 24, False),
+                    ("moe_nvfp4_skinny_w2_single_l32", 80, 1024, 24, False),
+                ),
+            ),
+            (
+                "skl2/kernels/mxfp_gemm.skl2",
+                (
+                    ("d41_mx_gemm_batch16_n8", 80, 16896, 16, True),
+                    ("d41_mx_gemm_batch16_n16", 80, 16896, 16, True),
+                ),
+            ),
+        ):
+            co, mo = p / "k33.cubin", p / "k33.manifest"
+            rk = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(co), "--manifest", str(mo)])
+            assert rk.returncode == 0, rk.stderr
+            secs = dict(parse_cubin_text_sections(co.read_bytes()))
+            km = parse_manifest(mo.read_text(encoding="utf-8"))
+            for kn, max_r, max_sm, min_w, req_db1 in checks:
+                m = km[kn]
+                _, aw = sm121_active_warps(m["threads"], m["registers"], m["smem"])
+                assert m["registers"] <= max_r, f"{kn}: regs={m['registers']} > {max_r}"
+                assert m["smem"] <= max_sm, f"{kn}: smem={m['smem']} > {max_sm}"
+                assert aw >= min_w, f"{kn}: active_warps={aw} < {min_w}"
+                if req_db1:
+                    dnz = sum(1 for lo, _ in secs[kn] if (lo & 0xFFFF) == 0x791A and ((lo >> 38) & 0x3F) > 0)
+                    assert dnz >= 1, f"{kn}: expected depbar_le(>=1), got {dnz}"
+
+
 def main():
+    test_wave33_uni_per_ur_smem_cliffs_and_4stage_mxfp_b16()
     test_wave32_uni_planner_wuni_mask_ifconv_and_12_16_24warp_occ()
     test_wave31_pred_store_load_decl_dom_movr_and_24warp_head_cert()
     test_wave30_movu_pair_cse_divmod_p2_16warp_gqa_d_and_20warp_cell_mma()

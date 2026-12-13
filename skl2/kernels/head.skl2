@@ -187,7 +187,7 @@ macro head_screen_compact_chunk(WARPS, keep, idx, out_ids, s_wcnt, s_cur, wid, l
     low = warp_max(low); if (lane == 0) { sts32(s_wlow, wid, low); } barrier();
     if (wid == 0) { reg f32 v = -3.0e38f; if (lane < (BLK / 32)) { v = lds32(s_wlow, lane); } v = warp_max(v); if (lane == 0) { sts32(s_wlow, 0, v); sts32(s_cur, 0, 0); } }
     barrier(); reg f32 thresh = lds32(s_wlow, 0);
-    for (reg u32 base = 0; base < vocabulary_count; base += BLK) {
+    for (ureg u32 base = 0; base < vocabulary_count; base += BLK) {
         reg u32 idx = base + tid; reg u32 keep = 0;
         if (idx < vocabulary_count) { reg u32 ub = 0; head_nextafter_up_u32(u32_as_f32(ldg32_stream(ptr_add(cs, idx, 4))) + u32_as_f32(ldg32_stream(ptr_add(bn, idx, 4))), ub); if (u32_as_f32(ub) >= thresh) { keep = 1; } }
         head_screen_compact_chunk(BLK / 32, keep, idx, out_ids, s_wcnt, s_cur, wid, lane); }
@@ -208,6 +208,7 @@ macro sample_target_u64(total, nucleus, out_t) {
     else if (sh_ == 32) { out_t = phi_; } else if (sh_ < 64) { reg u32 s_ = sh_ - 32; out_t = u64_pack((p1_ >> s_) | (p2_ << (32 - s_)), p2_ >> s_); } else { out_t = 0; }
     if (out_t == 0) { out_t = 1; } }
 macro sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tok, out_val) { reg u32 sh_ = 0; reg u32 off_ = tok; if (tok >= shard_tokens) { u32_divmod_rcp(tok, shard_tokens, st_rcp, sh_, off_); } out_val = u32_as_f32(ldg32_stream(ptr_add(row_logits, u32_to_u64(sh_) * shard_stride + u32_to_u64(off_), 4))); }
+macro sample_load_logit_pair(row_logits, shard_stride, shard_tokens, st_rcp, tk, step, vocab, def_v, lg_out, v_out) { unroll (u_ = 0..2) { lg_out[u_] = def_v; v_out[u_] = (tk + u_ * step < vocab) ? 1 : 0; if (v_out[u_] != 0) { sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tk + u_ * step, lg_out[u_]); } } }
 macro sample_warp_reduce_u64(IS_MAX, val) { unroll (s_ = 0..5) { reg u64 ot_ = u64_pack(shfl_down(u64_lo(val), 16 >> s_), shfl_down(u64_hi(val), 16 >> s_)); if constexpr (IS_MAX == 1) { if (ot_ > val) { val = ot_; } } else { val = val + ot_; } } }
 macro sample_block_reduce_u64(SINGLE, IS_MAX, val, s_red64, wid, lane, out_v) {
     if constexpr (SINGLE == 1) { out_v = shfl_idx_u64(val, 0); } else {
@@ -227,8 +228,8 @@ macro sample_hist_pick(SINGLE, s_hist, s_red64, prefix_io, above_io, target, shi
     reg u64 np_ = 0; reg u64 nr_ = 0;
     if (tid_x() == 0) {
         reg u64 run_ = above_io; reg u32 ch_ = 0; reg u32 fnd_ = 0;
-        for (reg u32 dg_ = 0; dg_ < 256; dg_ += 1) { reg u32 rev_ = 255 - dg_; reg u64 hv_ = lds64(s_hist, rev_); if (hv_ != 0 && fnd_ == 0) { if (run_ + hv_ >= target) { ch_ = rev_; fnd_ = 1; } else { run_ = run_ + hv_; } } }
-        if (fnd_ == 0) { for (reg u32 dg_ = 0; dg_ < 256; dg_ += 1) { if (lds64(s_hist, dg_) != 0 && fnd_ == 0) { ch_ = dg_; fnd_ = 1; } } }
+        for (ureg u32 dg_ = 0; dg_ < 256; dg_ += 1) { ureg u32 rev_ = 255 - dg_; reg u64 hv_ = lds64(s_hist, rev_); if (hv_ != 0 && fnd_ == 0) { if (run_ + hv_ >= target) { ch_ = rev_; fnd_ = 1; } else { run_ = run_ + hv_; } } }
+        if (fnd_ == 0) { for (ureg u32 dg_ = 0; dg_ < 256; dg_ += 1) { if (lds64(s_hist, dg_) != 0 && fnd_ == 0) { ch_ = dg_; fnd_ = 1; } } }
         np_ = prefix_io | u64_pack((shift < 32) ? (ch_ << shift) : 0, (shift >= 32) ? (ch_ << (shift - 32)) : 0); nr_ = run_; if constexpr (SINGLE == 0) { sts64(s_red64, 8, np_); sts64(s_red64, 9, nr_); } }
     if constexpr (SINGLE == 1) { prefix_io = shfl_idx_u64(np_, 0); above_io = shfl_idx_u64(nr_, 0); } else { barrier(); prefix_io = lds64(s_red64, 8); above_io = lds64(s_red64, 9); } }
 macro sample_select_eval(HAS_FLOOR, row_logits, shard_stride, shard_tokens, st_rcp, tok, floor_key, pmask, pref, sh, by_mass, maximum, inv_t, ok_out, dg_out, wt_out) {
@@ -237,9 +238,9 @@ macro sample_select_eval(HAS_FLOOR, row_logits, shard_stride, shard_tokens, st_r
     if (ge_ != 0 && (ky_ & pmask) == pref) { wt_out = 1; if (by_mass != 0) { sample_mass_u64(lg_, maximum, inv_t, wt_out); } if (wt_out != 0) { ok_out = 1; dg_out = (((sh >= 32) ? u64_hi(ky_) : u64_lo(ky_)) >> (sh & 31)) & 255; } } }
 macro sample_select_u64(SINGLE, HAS_FLOOR, row_logits, shard_stride, shard_tokens, st_rcp, vocab, floor_key, target, by_mass, maximum, inv_t, s_hist, s_red64, wid, lane, out_pref) {
     reg u64 pref_ = 0; reg u64 pmask_ = 0; reg u64 abv_ = 0; reg u32 tid_ = tid_x();
-    for (reg u32 pass_ = 0; pass_ < 8; pass_ += 1) {
-        reg u32 sh_ = 56 - (pass_ << 3); for (reg u32 hi_ = tid_; hi_ < ((SINGLE == 1) ? 256 : 2048); hi_ += ((SINGLE == 1) ? 32 : 256)) { sts64(s_hist, hi_, 0); } if constexpr (SINGLE == 1) { warpsync(); } else { barrier(); }
-        for (reg u32 base_ = 0; base_ < vocab; base_ += ((SINGLE == 1) ? 1 : 256)) {
+    for (ureg u32 pass_ = 0; pass_ < 8; pass_ += 1) {
+        ureg u32 sh_ = 56 - (pass_ << 3); for (reg u32 hi_ = tid_; hi_ < ((SINGLE == 1) ? 256 : 2048); hi_ += ((SINGLE == 1) ? 32 : 256)) { sts64(s_hist, hi_, 0); } if constexpr (SINGLE == 1) { warpsync(); } else { barrier(); }
+        for (ureg u32 base_ = 0; base_ < vocab; base_ += ((SINGLE == 1) ? 1 : 256)) {
             reg u32 tok_ = base_ + tid_; reg u32 ok_ = 0; reg u32 dg_ = 0; reg u64 wt_ = 0;
             if ((SINGLE == 0 || tid_ == 0) && tok_ < vocab) { sample_select_eval(HAS_FLOOR, row_logits, shard_stride, shard_tokens, st_rcp, tok_, floor_key, pmask_, pref_, sh_, by_mass, maximum, inv_t, ok_, dg_, wt_); }
             sample_hist_accum(SINGLE, ok_, dg_, wt_, by_mass, s_hist, wid, lane); }
@@ -256,31 +257,31 @@ macro sample_top_logprobs_prefix(SINGLE, s_meta, lane) { reg u32 nw_ = (SINGLE =
 macro sample_top_logprobs(SINGLE, row_logits, shard_stride, shard_tokens, st_rcp, vocab, cnt, lse, out_p, s_hist, s_red64, s_meta, wid, lane) {
     reg u64 thresh_ = 0; sample_select_u64(SINGLE, 0, row_logits, shard_stride, shard_tokens, st_rcp, vocab, 0, u32_to_u64(cnt), 0, 0.0f, 0.0f, s_hist, s_red64, wid, lane, thresh_); reg u32 tid_ = tid_x();
     if constexpr (SINGLE == 1) {
-        if (tid_ == 0) { reg u32 pk_ = 0; for (reg u32 tok_ = 0; tok_ < vocab; tok_ += 1) { reg f32 lg_ = 0.0f; sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tok_, lg_); reg u64 ky_ = 0; sample_key_u64(lg_, tok_, ky_); if (ky_ >= thresh_ && pk_ < cnt) { sts64(s_red64, 10 + pk_, ky_); pk_ = pk_ + 1; } } sts32(s_meta, 8, pk_); sample_top_logprobs_sort_write(row_logits, shard_stride, shard_tokens, st_rcp, cnt, lse, out_p, s_red64, s_meta); }
+        if (tid_ == 0) { reg u32 pk_ = 0; for (ureg u32 tok_ = 0; tok_ < vocab; tok_ += 1) { reg f32 lg_ = 0.0f; sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tok_, lg_); reg u64 ky_ = 0; sample_key_u64(lg_, tok_, ky_); if (ky_ >= thresh_ && pk_ < cnt) { sts64(s_red64, 10 + pk_, ky_); pk_ = pk_ + 1; } } sts32(s_meta, 8, pk_); sample_top_logprobs_sort_write(row_logits, shard_stride, shard_tokens, st_rcp, cnt, lse, out_p, s_red64, s_meta); }
     } else {
         if (tid_ == 0) { sts32(s_meta, 8, 0); } barrier();
-        for (reg u32 base_ = 0; base_ < vocab; base_ += 256) {
+        for (ureg u32 base_ = 0; base_ < vocab; base_ += 256) {
             reg u32 tok_ = base_ + tid_; reg u32 keep_ = 0; reg u64 ky_ = 0; if (tok_ < vocab) { reg f32 lg_ = 0.0f; sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tok_, lg_); sample_key_u64(lg_, tok_, ky_); if (ky_ >= thresh_) { keep_ = 1; } }
             reg u32 mk_ = ballot(keep_ != 0); reg u32 lo_ = popc(mk_ & ((1 << lane) - 1)); if (lane == 0) { sts32(s_meta, wid, popc(mk_)); } barrier(); if (wid == 0) { sample_top_logprobs_prefix(0, s_meta, lane); } barrier();
             if (keep_ != 0) { reg u32 sl_ = lds32(s_meta, wid) + lo_; if (sl_ < cnt) { sts64(s_red64, 10 + sl_, ky_); } } barrier(); }
         if (tid_ == 0) { sample_top_logprobs_sort_write(row_logits, shard_stride, shard_tokens, st_rcp, cnt, lse, out_p, s_red64, s_meta); } barrier(); } }
 macro sample_max_lse(SINGLE, row_logits, shard_stride, shard_tokens, st_rcp, vocab, need_max, need_lp, s_redf, wid, lane, out_max, out_lse) {
-    out_max = u32_as_f32(0xFF800000); reg u32 tid_ = tid_x(); reg u32 step_ = (SINGLE == 1) ? 1 : 256;
-    if (need_max != 0) { if (SINGLE == 0 || tid_ == 0) { for (reg u32 tk_ = tid_; tk_ < vocab; tk_ += step_ * 2) { reg f32 lg_[2]; unroll (u_ = 0..2) { lg_[u_] = out_max; if (tk_ + u_ * step_ < vocab) { sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tk_ + u_ * step_, lg_[u_]); } } out_max = maxf(out_max, maxf(lg_[0], lg_[1])); } } sample_block_reduce_f32(SINGLE, 1, out_max, s_redf, wid, lane, out_max); }
+    out_max = u32_as_f32(0xFF800000); reg u32 tid_ = tid_x(); ureg u32 step_ = (SINGLE == 1) ? 1 : 256;
+    if (need_max != 0) { if (SINGLE == 0 || tid_ == 0) { for (ureg u32 b_ = 0; b_ < vocab; b_ += step_ * 2) { reg f32 lg_[2]; reg u32 v_[2]; sample_load_logit_pair(row_logits, shard_stride, shard_tokens, st_rcp, b_ + tid_, step_, vocab, out_max, lg_, v_); out_max = maxf(out_max, maxf(lg_[0], lg_[1])); } } sample_block_reduce_f32(SINGLE, 1, out_max, s_redf, wid, lane, out_max); }
     out_lse = out_max;
-    if (need_lp != 0) { reg f32 sm_ = 0.0f; if (SINGLE == 0 || tid_ == 0) { for (reg u32 tk_ = tid_; tk_ < vocab; tk_ += step_ * 2) { reg f32 lg_[2]; reg u32 v_[2]; unroll (u_ = 0..2) { lg_[u_] = 0.0f; v_[u_] = (tk_ + u_ * step_ < vocab) ? 1 : 0; if (v_[u_] != 0) { sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tk_ + u_ * step_, lg_[u_]); } } unroll (u_ = 0..2) { if (v_[u_] != 0) { reg f32 ex_ = 0.0f; exp_exact_f32(lg_[u_] - out_max, ex_); sm_ = sm_ + ex_; } } } } sample_block_reduce_f32(SINGLE, 0, sm_, s_redf, wid, lane, sm_); reg f32 ln_ = 0.0f; log_exact_f32(sm_, ln_); out_lse = out_max + ln_; } }
+    if (need_lp != 0) { reg f32 sm_ = 0.0f; if (SINGLE == 0 || tid_ == 0) { for (ureg u32 b_ = 0; b_ < vocab; b_ += step_ * 2) { reg f32 lg_[2]; reg u32 v_[2]; sample_load_logit_pair(row_logits, shard_stride, shard_tokens, st_rcp, b_ + tid_, step_, vocab, 0.0f, lg_, v_); unroll (u_ = 0..2) { if (v_[u_] != 0) { reg f32 ex_ = 0.0f; exp_exact_f32(lg_[u_] - out_max, ex_); sm_ = sm_ + ex_; } } } } sample_block_reduce_f32(SINGLE, 0, sm_, s_redf, wid, lane, sm_); reg f32 ln_ = 0.0f; log_exact_f32(sm_, ln_); out_lse = out_max + ln_; } }
 macro sample_pick_nucleus(SINGLE, row_logits, shard_stride, shard_tokens, st_rcp, vocab, inv_t, nucleus, maximum, flr_io, s_hist, s_red64, wid, lane) {
-    reg u32 tid_ = tid_x(); reg u32 step_ = (SINGLE == 1) ? 1 : 256; reg u64 tot_ = 0;
-    if (SINGLE == 0 || tid_ == 0) { for (reg u32 tk_ = tid_; tk_ < vocab; tk_ += step_) { reg f32 lg_ = 0.0f; sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tk_, lg_); reg u64 ky_ = 0; sample_key_u64(lg_, tk_, ky_); if (ky_ >= flr_io) { reg u64 ms_ = 0; sample_mass_u64(lg_, maximum, inv_t, ms_); tot_ = tot_ + ms_; } } }
+    reg u32 tid_ = tid_x(); ureg u32 step_ = (SINGLE == 1) ? 1 : 256; reg u64 tot_ = 0;
+    for (ureg u32 b_ = 0; b_ < vocab; b_ += step_) { reg u32 tk_ = b_ + tid_; if ((SINGLE == 0 || tid_ == 0) && tk_ < vocab) { reg f32 lg_ = 0.0f; sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tk_, lg_); reg u64 ky_ = 0; sample_key_u64(lg_, tk_, ky_); if (ky_ >= flr_io) { reg u64 ms_ = 0; sample_mass_u64(lg_, maximum, inv_t, ms_); tot_ = tot_ + ms_; } } }
     sample_block_reduce_u64(SINGLE, 0, tot_, s_red64, wid, lane, tot_); reg u64 tgt_ = 0; sample_target_u64(tot_, nucleus, tgt_);
     reg u64 nk_ = 0; sample_select_u64(SINGLE, 1, row_logits, shard_stride, shard_tokens, st_rcp, vocab, flr_io, tgt_, 1, maximum, inv_t, s_hist, s_red64, wid, lane, nk_); if (nk_ > flr_io) { flr_io = nk_; } }
 macro sample_pick_gumbel(SINGLE, row_logits, shard_stride, shard_tokens, st_rcp, vocab, inv_t, seed, pos, flr_v, out_best) {
-    reg u32 tid_ = tid_x(); reg u32 step_ = (SINGLE == 1) ? 1 : 256;
-    if (SINGLE == 0 || tid_ == 0) { for (reg u32 tk_ = tid_; tk_ < vocab; tk_ += step_) { reg f32 lg_ = 0.0f; sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tk_, lg_); reg u64 ky_ = 0; sample_key_u64(lg_, tk_, ky_); if (ky_ >= flr_v) { reg f32 gn_ = 0.0f; gumbel_noise_f32(seed, pos, tk_, gn_); reg u64 gk_ = 0; sample_key_u64(fma(lg_, inv_t, gn_), tk_, gk_); if (gk_ > out_best) { out_best = gk_; } } } } }
+    reg u32 tid_ = tid_x(); ureg u32 step_ = (SINGLE == 1) ? 1 : 256;
+    for (ureg u32 b_ = 0; b_ < vocab; b_ += step_) { reg u32 tk_ = b_ + tid_; if ((SINGLE == 0 || tid_ == 0) && tk_ < vocab) { reg f32 lg_ = 0.0f; sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tk_, lg_); reg u64 ky_ = 0; sample_key_u64(lg_, tk_, ky_); if (ky_ >= flr_v) { reg f32 gn_ = 0.0f; gumbel_noise_f32(seed, pos, tk_, gn_); reg u64 gk_ = 0; sample_key_u64(fma(lg_, inv_t, gn_), tk_, gk_); out_best = (gk_ > out_best) ? gk_ : out_best; } } } }
 macro sample_pick_greedy(SINGLE, row_logits, shard_stride, shard_tokens, st_rcp, vocab, tid, step, out_best) {
     if (SINGLE == 0 || tid == 0) {
-        for (reg u32 tk_ = tid; tk_ < vocab; tk_ += step * 2) {
-            reg f32 lg_[2]; reg u32 v_[2]; unroll (u_ = 0..2) { lg_[u_] = 0.0f; v_[u_] = (tk_ + u_ * step < vocab) ? 1 : 0; if (v_[u_] != 0) { sample_load_logit(row_logits, shard_stride, shard_tokens, st_rcp, tk_ + u_ * step, lg_[u_]); } }
+        for (ureg u32 b_ = 0; b_ < vocab; b_ += step * 2) {
+            reg u32 tk_ = b_ + tid; reg f32 lg_[2]; reg u32 v_[2]; sample_load_logit_pair(row_logits, shard_stride, shard_tokens, st_rcp, tk_, step, vocab, 0.0f, lg_, v_);
             unroll (u_ = 0..2) { if (v_[u_] != 0) { reg u64 ky_ = 0; sample_key_u64(lg_[u_], tk_ + u_ * step, ky_); if (ky_ > out_best) { out_best = ky_; } } } } } }
 macro sample_pick_best(SINGLE, row_logits, shard_stride, shard_tokens, st_rcp, vocab, row, inv_t, nucleus, top_k, seed, pos, maximum, greedy_tokens, source_rows, s_hist, s_red64, wid, lane, out_best) {
     reg u32 tid_ = tid_x(); reg u32 step_ = (SINGLE == 1) ? 1 : 256; out_best = 0;
@@ -315,15 +316,15 @@ instantiate sample_rows_pdl_t<0> as sample_rows_pdl_256;
 macro head_cand_load_slot(idx, sl, vec_off, vocabulary, has_tok, token_ids, head_weight_bf16, row_bytes, out_st) { out_st = pack_u32x4(0, 0, 0, 0); if (idx < vocabulary) { reg u32 tk = idx; if (has_tok != 0) { tk = ldg32_persist(ptr_add(token_ids, idx, 4)); } out_st = ldg128_stream(ptr_add(ptr_add(head_weight_bf16, tk, row_bytes), vec_off + (sl & 7), 16)); } }
 macro head_sub_dot_128(tid, base_index, vocabulary, chunks, has_tok, token_ids, head_weight_bf16, act_row, row_bytes, stage, input_s, out_total) {
     out_total = 0.0f; reg u32x4 st[4]; reg u32 sl[4]; reg u32 ii[4]; reg u32 ww[4];
-    unroll (q = 0..4) { sl[q] = tid + (q << 8); ii[q] = base_index + (sl[q] >> 3); ww[q] = (sl[q] >> 3) * 33 + ((sl[q] & 7) << 2); head_cand_load_slot(ii[q], sl[q], 0, vocabulary, has_tok, token_ids, head_weight_bf16, row_bytes, st[q]); unroll (j = 0..4) { sts32(stage, ww[q] + j, st[q][j]); } }
+    unroll (q = 0..4) { sl[q] = tid + (q << 8); ii[q] = base_index + (sl[q] >> 3); ww[q] = ((sl[q] >> 3) << 5) | (((sl[q] & 7) << 2) ^ ((sl[q] >> 3) & 31)); head_cand_load_slot(ii[q], sl[q], 0, vocabulary, has_tok, token_ids, head_weight_bf16, row_bytes, st[q]); unroll (j = 0..4) { sts32(stage, ww[q] ^ j, st[q][j]); } }
     if (tid < 64) { sts32(input_s, tid, bf16_lo(ldg16_persist(ptr_add(act_row, tid, 2)))); } barrier();
-    for (reg u32 chunk = 0; chunk < chunks; chunk += 1) {
-        reg u32 buf = chunk & 1; reg u32 nbuf = buf ^ 1;
-        if (chunk + 1 < chunks) { reg u32 nvec = ((chunk + 1) << 6) >> 3; unroll (q = 0..4) { head_cand_load_slot(ii[q], sl[q], nvec, vocabulary, has_tok, token_ids, head_weight_bf16, row_bytes, st[q]); } }
+    for (ureg u32 chunk = 0; chunk < chunks; chunk += 1) {
+        ureg u32 buf = chunk & 1; ureg u32 nbuf = buf ^ 1;
+        if (chunk + 1 < chunks) { ureg u32 nvec = (chunk + 1) << 3; unroll (q = 0..4) { head_cand_load_slot(ii[q], sl[q], nvec, vocabulary, has_tok, token_ids, head_weight_bf16, row_bytes, st[q]); } }
         if (tid < 128) {
-            reg u32 sbase = buf * 4224 + tid * 33; reg u32 ibase = buf << 6;
-            for (reg u32 el = 0; el < 32; el += 1) { reg u32 word = lds32(stage, sbase + el); out_total = fma(lds32(input_s, ibase + (el << 1)), bf16_lo(word), out_total); out_total = fma(lds32(input_s, ibase + (el << 1) + 1), bf16_hi(word), out_total); } }
-        if (chunk + 1 < chunks) { reg u32 nsbase = nbuf * 4224; unroll (q = 0..4) { unroll (j = 0..4) { sts32(stage, nsbase + ww[q] + j, st[q][j]); } } if (tid < 64) { sts32(input_s, (nbuf << 6) + tid, bf16_lo(ldg16_persist(ptr_add(act_row, ((chunk + 1) << 6) + tid, 2)))); } }
+            reg u32 sbase = (buf << 12) + (tid << 5); reg u32 swz = tid & 31; reg u32 ibase = buf << 6;
+            for (ureg u32 el = 0; el < 32; el += 1) { reg u32 word = lds32(stage, sbase + (el ^ swz)); out_total = fma(lds32(input_s, ibase + (el << 1)), bf16_lo(word), out_total); out_total = fma(lds32(input_s, ibase + (el << 1) + 1), bf16_hi(word), out_total); } }
+        if (chunk + 1 < chunks) { ureg u32 nsbase = nbuf << 12; unroll (q = 0..4) { unroll (j = 0..4) { sts32(stage, nsbase + (ww[q] ^ j), st[q][j]); } } if (tid < 64) { sts32(input_s, (nbuf << 6) + tid, bf16_lo(ldg16_persist(ptr_add(act_row, ((chunk + 1) << 6) + tid, 2)))); } }
         barrier(); } }
 macro head_scalar_dot_bf16(act_row, w_row, hidden, out_tot) { out_tot = 0.0f; for (reg u32 el_ = 0; el_ < hidden; el_ += 1) { out_tot = fma(bf16_lo(ldg16_persist(ptr_add(act_row, el_, 2))), bf16_lo(ldg16_stream(ptr_add(w_row, el_, 2))), out_tot); } }
 macro argmax_gt_shfl(delta, best, best_tok) { reg f32 os = shfl_down(best, delta); reg u32 ot = shfl_down(best_tok, delta); if (os > best) { best = os; best_tok = ot; } }
@@ -340,7 +341,7 @@ macro head_cand_slow_loop(tile, tid, vocabulary, has_tok, token_ids, head_weight
     reg u32 tend = (tile + 1) << 10; if (tend > vocabulary) { tend = vocabulary; }
     for (reg u32 idx = (tile << 10) + tid; idx < tend; idx += BLOCK) { reg u32 tok = idx; if (has_tok != 0) { tok = ldg32_persist(ptr_add(token_ids, idx, 4)); } reg f32 total = 0.0f; head_scalar_dot_bf16(act_row, ptr_add(head_weight_bf16, tok, row_bytes), hidden, total); if (total > best) { best = total; best_tok = tok; } } }
 @pdl @concept(head) template kernel[BLOCK, 72] head_bf16_proj_t<IS_CAND>(global u32* normed_bf16, global u32* head_weight_bf16, if (IS_CAND == 1) global u32* token_ids, if (IS_CAND == 1) global u32* candidate_score, if (IS_CAND == 1) global u32* candidate_token, if (IS_CAND == 0) global f32* logits, u32 rows, u32 hidden, u32 vocabulary, if (IS_CAND == 0) u32 logit_stride) {
-    shared u32 stage[8448]; shared f32 input_s[128]; if constexpr (IS_CAND == 1) { shared f32 shared_score[8]; shared u32 shared_token[8]; }
+    shared u32 stage[8192]; shared f32 input_s[128]; if constexpr (IS_CAND == 1) { shared f32 shared_score[8]; shared u32 shared_token[8]; }
     acqbulk(); reg u32 tid = tid_x(); reg u32 row = ctaid_y(); reg u32 row_bytes = hidden << 1; ureg u64 act_row = ptr_add(normed_bf16, row, row_bytes); reg u32 fast_ok = (((hidden & 63) | (head_weight_bf16[0] & 15)) == 0) ? 1 : 0;
     if constexpr (IS_CAND == 1) {
         reg u32 tile = ctaid_x(); reg u32 has_tok = token_ids[0] | token_ids[1]; reg f32 best = u32_as_f32(0xFF800000); reg u32 best_tok = 0;
@@ -677,28 +678,28 @@ macro draft_q38_greedy_pick(sc, scale, row, tid, table, alt_table, conf, alt_con
     reg f32 ac_ = 0.0f; div_nr1_f32(exs_, tot_, inv_t_, ac_); reg u32 oidx_ = (row << 4) + tid;
     stg32(ptr_add(table, oidx_, 4), pk_); stg32(ptr_add(alt_table, oidx_, 4), apk_); stg32(ptr_add(conf, oidx_, 4), f32_as_u32(inv_t_)); stg32(ptr_add(alt_conf, oidx_, 4), f32_as_u32(ac_)); }
 @concept(head) @pdl kernel[256, 64] draft_q38_greedy_table_256(global u32* anchor_ptr, global u32* candidates, global u32* raw, global f32* rms, global u32* query, global u32* norm, global u32* head, global u32* tg, global u32* tsv, global u32* bias, global u32* table, global u32* alt_table, global f32* conf, global f32* alt_conf) {
-    shared f32 base[16]; shared f32 msg[8192]; shared f32 sc[256]; acqbulk();
+    shared f32 msg[8192]; shared f32 sc[256]; acqbulk();
     reg u32 row = ctaid_x(); reg u32 src = row + 1; reg f32 scale = u32_as_f32(ldg32_persist(ptr_add(rms, src, 4))); reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     for (reg u32 it = wid; it < 16; it += 8) {
         reg u64 wt = ptr_add(head, ldg32_persist(ptr_add(candidates, (row << 4) + it, 4)) * 5120, 2); reg f32 dot = 0.0f;
         for (reg u32 i = lane; i < 5120; i += 32) { dot = fma(bf16_lo(ldg16_persist(ptr_add(wt, i, 2))), bf16_lo(ldg16_persist(ptr_add(raw, src * 5120 + i, 2))) * bf16_lo(ldg16_persist(ptr_add(norm, i, 2))), dot); }
-        dot = warp_sum(dot); if (lane == 0) { sts32(base, it, dot); } }
+        dot = warp_sum(dot); if (lane == 0) { sts32(sc, it, dot); } }
     for (reg u32 idx = tid; idx < 8192; idx += 256) {
         reg u32 snd = idx >> 9; reg u32 col = idx & 511; reg u32 stok = 0; draft_prev_cand16(row, snd, anchor_ptr, candidates, stok); reg u64 pr = ptr_add(tsv, stok << 10, 2);
         reg f32 sg = 0.0f; sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(query, src * 1536 + col, 2))) + bf16_lo(ldg16_persist(ptr_add(pr, col, 2))) + bf16_lo(ldg16_persist(ptr_add(bias, col, 2))), sg);
         sts32(msg, idx, sg * bf16_lo(ldg16_persist(ptr_add(pr, 512 + col, 2)))); }
-    barrier();
-    for (reg u32 it = wid; it < 256; it += 8) { reg u32 snd = it >> 4; reg u32 ch = it & 15; reg f32 dot = 0.0f; draft_warp_dot_bf16_smem(msg, snd << 9, ptr_add(tg, ldg32_persist(ptr_add(candidates, (row << 4) + ch, 4)) << 9, 2), 512, lane, dot); if (lane == 0) { sts32(sc, it, fma(scale, dot, lds32(base, ch))); } }
+    barrier(); reg f32 b_ch = lds32(sc, lane & 15); barrier();
+    for (reg u32 it = wid; it < 256; it += 8) { reg u32 snd = it >> 4; reg u32 ch = it & 15; reg f32 dot = 0.0f; draft_warp_dot_bf16_smem(msg, snd << 9, ptr_add(tg, ldg32_persist(ptr_add(candidates, (row << 4) + ch, 4)) << 9, 2), 512, lane, dot); reg f32 bv = shfl_idx(b_ch, ch); if (lane == 0) { sts32(sc, it, fma(scale, dot, bv)); } }
     barrier(); if (tid < 16) { draft_q38_greedy_pick(sc, scale, row, tid, table, alt_table, conf, alt_conf); } preexit(); }
 @concept(head) @pdl kernel[256, 64] draft_q38_refined_256(global u32* anchor_ptr, global u32* candidates, global u32* raw, global f32* rms, global u32* query, global u32* codebook, global u32* snd_w, global u32* val_w, global u32* bias, global u32* write_w, global u32* norm, global u32* head, global f32* ref_table, f32 eps) {
-    shared f32 codes[1024]; shared f32 msg[512]; shared f32 ref[5120]; shared f32 red[8]; acqbulk();
+    shared f32 msg[512]; shared f32 ref[5120]; shared f32 red[8]; acqbulk();
     reg u32 row = ctaid_x() >> 4; reg u32 snd = ctaid_x() & 15; if (row == 0 && snd != 0) { preexit(); return; }
     reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 src = row + 1; reg u32 tok = 0; draft_prev_cand16(row, snd, anchor_ptr, candidates, tok);
     reg f32 scale = u32_as_f32(ldg32_persist(ptr_add(rms, src, 4)));
-    for (reg u32 i = tid; i < 1024; i += 256) { sts32(codes, i, 32.0f * bf16_lo(ldg16_persist(ptr_add(codebook, (tok << 10) + i, 2)))); } barrier();
+    for (reg u32 i = tid; i < 1024; i += 256) { sts32(ref, i, 32.0f * bf16_lo(ldg16_persist(ptr_add(codebook, (tok << 10) + i, 2)))); } barrier();
     for (reg u32 o = wid; o < 512; o += 8) {
         reg u64 gr = ptr_add(snd_w, o << 10, 2); reg u64 vr = ptr_add(val_w, o << 10, 2); reg f32 g = 0.0f; reg f32 v = 0.0f;
-        for (reg u32 i = lane; i < 1024; i += 32) { reg f32 c = lds32(codes, i); g = fma(c, bf16_lo(ldg16_persist(ptr_add(gr, i, 2))), g); v = fma(c, bf16_lo(ldg16_persist(ptr_add(vr, i, 2))), v); }
+        for (reg u32 i = lane; i < 1024; i += 32) { reg f32 c = lds32(ref, i); g = fma(c, bf16_lo(ldg16_persist(ptr_add(gr, i, 2))), g); v = fma(c, bf16_lo(ldg16_persist(ptr_add(vr, i, 2))), v); }
         g = warp_sum(g); v = warp_sum(v); if (lane == 0) { reg f32 sg = 0.0f; sigmoid_exact_f32(bf16_lo(ldg16_persist(ptr_add(query, src * 1536 + o, 2))) + g + bf16_lo(ldg16_persist(ptr_add(bias, o, 2))), sg); sts32(msg, o, sg * v); } }
     barrier();
     for (reg u32 o = wid; o < 5120; o += 8) { reg f32 dot = 0.0f; draft_warp_dot_bf16_smem(msg, 0, ptr_add(write_w, o << 9, 2), 512, lane, dot); if (lane == 0) { sts32(ref, o, fma(scale, dot, bf16_lo(ldg16_persist(ptr_add(raw, src * 5120 + o, 2))))); } }
