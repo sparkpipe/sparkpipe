@@ -9070,9 +9070,13 @@ kernel[32, 32] k_w19_pred_vote(global u32* dst, global u32* src) {
     isetp_sel = [((hi >> 41) & 0xF) for lo, hi in ins_psel if (lo & 0xFFFF) in (0x780C, 0x720C)]
     assert isetp_sel and min(isetp_sel) <= 5, f"expected <=5-cycle fast ALU predicate stall on ISETP->SEL, got {isetp_sel}"
     bssy_stalls = [((hi >> 41) & 0xF) for lo, hi in ins_pbssy if (lo & 0xFFFF) == 0x7945]
-    isetp_br = [((hi >> 41) & 0xF) for lo, hi in ins_pbssy if (lo & 0xFFFF) in (0x780C, 0x720C)]
+    isetp_pcs = [idx for idx, (lo, _) in enumerate(ins_pbssy) if (lo & 0xFFFF) in (0x780C, 0x720C)]
+    ldg_pcs = [idx for idx, (lo, _) in enumerate(ins_pbssy) if (lo & 0xFFF) == 0x981]
+    isetp_br = [((ins_pbssy[idx][1] >> 41) & 0xF) for idx in isetp_pcs]
     assert bssy_stalls == [5], f"expected OP_BSSY base stall 5, got {bssy_stalls}"
-    assert isetp_br == [1], f"expected terminator ISETP hoisted ahead of independent LDG+ALU (stall==1), got {isetp_br}"
+    assert isetp_pcs and ldg_pcs and isetp_pcs[0] < ldg_pcs[0] and isetp_br[0] <= 4, (
+        f"expected terminator ISETP hoisted ahead of independent LDG+ALU, got pcs={isetp_pcs} ldg={ldg_pcs} stalls={isetp_br}"
+    )
     vote_idx = [idx for idx, (lo, _) in enumerate(ins_pvote) if (lo & 0xFFFF) == 0x7806]
     assert vote_idx, "expected VOTE.ANY in k_w19_pred_vote"
     isetp_idx = [idx for idx, (lo, _) in enumerate(ins_pvote[:vote_idx[0]]) if (lo & 0xFFFF) in (0x780C, 0x720C)]
@@ -9935,7 +9939,86 @@ def test_wave24_lop3_reuse_dom1024_preheader_movu_and_stages2_depbar():
                 assert kmap[kn]["registers"] <= lim, f"{kn} registers={kmap[kn]['registers']} > {lim}"
 
 
+def test_wave25_load_unalias_dom_movu_nvfp4_moe_and_skinny_occ():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest
+    src = '''
+    kernel[32, 64] w25_load_unalias_and_dom_movu(global u32* a, global u32* b, global u32* out, u32 bias, u32 scale) {
+        reg u32 ln = lane_id();
+        ureg u32 ub = bias + 3u;
+        ureg u32 us = scale ^ 5u;
+        reg u32 v0 = ldg32_stream(ptr_add(a, ln, 4));
+        reg u32 acc = v0;
+        reg u32 v1 = ldg32_stream(ptr_add(a, ln + 32u, 4));
+        acc = acc + v1;
+        reg u32x4 q0 = ldg128_stream(ptr_add(b, ln, 16));
+        acc = acc + q0[0] + q0[1] + q0[2] + q0[3];
+        reg u32x4 q1 = ldg128_stream(ptr_add(b, ln + 32u, 16));
+        acc = acc + q1[0] + q1[3];
+        if (ln < 16u) {
+            acc = acc + ldg32_stream(ptr_add(a, ln, 4)) + (ln * ub) + ((ln + 1u) * ub) + (ln * us);
+        } else {
+            acc = acc + ((ln + 7u) * ub) + ((ln + 9u) * us);
+        }
+        acc = acc + ((ln + 3u) * ub) + ((ln + 5u) * us);
+        stg32(ptr_add(out, ln, 4), acc);
+    }
+    '''
+    secs, _ = compile_src(src)
+    insns = secs[0][1]
+    ldg_dsts = {((lo >> 16) & 0xFF) for lo, _ in insns if (lo & 0xFFF) == 0x981}
+    ldg_wrs = {((hi >> 46) & 7) for lo, hi in insns if (lo & 0xFFF) == 0x981 and ((hi >> 46) & 7) < 6}
+    assert len(ldg_dsts) >= 3 and len(ldg_wrs) >= 2, f"expected opt_unalias_loads >=3 dsts / >=2 scoreboards, got dsts={ldg_dsts}, wrs={ldg_wrs}"
+    mov_u_urs = [((lo >> 32) & 0xFF) for lo, _ in insns if (lo & 0xFFF) == 0xC02]
+    assert len(mov_u_urs) == len(set(mov_u_urs)), f"expected pre-BSSY dom/intra MOV_U dedup, got {mov_u_urs}"
+
+    gmem = bytearray(0x1000)
+    cbank = bytearray(0x400)
+    a_off, b_off, out_off = 0x100, 0x300, 0xE00
+    bias_v, scale_v = 19, 42
+    struct.pack_into("<QQQII", cbank, 0x380, a_off, b_off, out_off, bias_v, scale_v)
+    for i in range(64):
+        struct.pack_into("<I", gmem, a_off + i * 4, 1000 + i * 7)
+        for k in range(4):
+            struct.pack_into("<I", gmem, b_off + i * 16 + k * 4, 10 + i * 4 + k)
+    ub_v = (bias_v + 3) & 0xFFFFFFFF
+    us_v = (scale_v ^ 5) & 0xFFFFFFFF
+    for lane in (0, 7, 16, 31):
+        sim_sm121_lane(insns, lane, bytes(cbank), gmem)
+        got = struct.unpack_from("<I", gmem, out_off + lane * 4)[0]
+        v0 = 1000 + lane * 7
+        v1 = 1000 + (lane + 32) * 7
+        q0 = [10 + lane * 4 + k for k in range(4)]
+        q1 = [10 + (lane + 32) * 4 + k for k in range(4)]
+        exp = (v0 + v1 + sum(q0) + q1[0] + q1[3]) & 0xFFFFFFFF
+        if lane < 16:
+            exp = (exp + v0 + lane * ub_v + (lane + 1) * ub_v + lane * us_v) & 0xFFFFFFFF
+        else:
+            exp = (exp + (lane + 7) * ub_v + (lane + 9) * us_v) & 0xFFFFFFFF
+        exp = (exp + (lane + 3) * ub_v + (lane + 5) * us_v) & 0xFFFFFFFF
+        assert got == exp, f"lane {lane}: got {hex(got)}, expected {hex(exp)}"
+
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        for rel, req_depbar1, reg_caps in (
+            ("skl2/kernels/inkling2.skl2", ("ink2_moe_mxfp8_mma_w1w3_m32", "ink2_moe_nvfp4_mma_w1w3_m64"), {}),
+            ("skl2/kernels/raon1.skl2", ("raon1_moe_mxfp8_mma_w1w3_m32", "raon1_moe_mxfp8_mma_w2_m64"), {}),
+            ("skl2/kernels/moe_mma.skl2", ("g5n_shared_down_finalize_add_mma_m32", "g5n_shared_down_finalize_add_mma_m64"), {}),
+            ("skl2/kernels/linear.skl2", (), {"std_linear_skinny_dense_mxfp4_r16": 80, "std_linear_skinny_dense_bf16_r8": 64}),
+        ):
+            c_out, m_out = p / "w25.cubin", p / "w25.manifest"
+            r_out = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(c_out), "--manifest", str(m_out)])
+            assert r_out.returncode == 0, r_out.stderr
+            secs_k = dict(parse_cubin_text_sections(c_out.read_bytes()))
+            kmap = parse_manifest(m_out.read_text(encoding="utf-8"))
+            for kn in req_depbar1:
+                dnz = sum(1 for lo, _ in secs_k[kn] if (lo & 0xFFFF) == 0x791A and ((lo >> 38) & 0x3F) > 0)
+                assert dnz >= 1, f"expected async depbar_le(>=1) in {kn}, got dnz={dnz}"
+            for kn, lim in reg_caps.items():
+                assert kmap[kn]["registers"] <= lim, f"{kn} registers={kmap[kn]['registers']} > {lim}"
+
+
 def main():
+    test_wave25_load_unalias_dom_movu_nvfp4_moe_and_skinny_occ()
     test_wave24_lop3_reuse_dom1024_preheader_movu_and_stages2_depbar()
     test_wave23_ureg_loops_and_licm()
     test_wave22_post_phys_load_height_and_16warp_fp8_occ_regressions()

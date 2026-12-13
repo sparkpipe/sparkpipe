@@ -1692,9 +1692,13 @@ CEILING = 381715
 # Wave 24 lifts CFG_DOM_MAX to 1024, adds LOP3/signed-IADD3 .reuse commutation,
 # DRYs preheader MOV_U slack hoisting, and upgrades STAGES==2 pipelines to
 # async depbar_le(1) (-5 skl2).
-CEILING = 234918
+# Wave 25 adds post-compaction 32/64/128-bit load false-dependency unaliasing,
+# bottom-up dominator & intra-block MOV_U slack pinning, high-to-low tmp_ur,
+# nvfp4_moe_kloop STAGES==2 depbar_le(1), recurrent LDS prefetch, and unified
+# FP4 skinny rows promoting mxfp4_r16 to 24 warps & bf16_r8 to 32 warps (-10 skl2).
+CEILING = 234908
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33141
+SKL2_CEILING = 33131
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

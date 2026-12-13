@@ -411,7 +411,7 @@ instantiate glm52_moe_mma_w2_k128_nvfp4_tpl<4, 6, 160> as glm52_moe_mma_w2_k128_
     reg u32 tid = tid_x(); reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 wm_r0 = ((TILE_M == 32) ? (wid >> 2) : (wid >> 1)) << 4; reg u32 wn_n0 = (wid & (((TILE_M == 32) ? 4 : 2) - 1)) * ((TILE_M == 32) ? 32 : 64);
     reg u32 qrow = lane >> 2; reg u32 quad = lane & 3; reg u32 lcb = ctaid_x() << 7; reg u32 cb = col_offset + lcb; reg u32 st_bytes = TILE_M * 128 + 16384;
     moe_k128_bf16_issue_half(TILE_M, TILE_M * 128, shared_w2, shared_inter, 0, expert_stride, rb, rows, cb, 0, 0, tid); reg f32x4 acc[(TILE_M == 32) ? 4 : 8];
-    unroll (j = 0..((TILE_M == 32) ? 4 : 8)) { acc[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } depbar_le(0); barrier(); moe_k128_bf16_issue_half(TILE_M, TILE_M * 128, shared_w2, shared_inter, 0, expert_stride, rb, rows, cb, 64, st_bytes, tid);
+    unroll (j = 0..((TILE_M == 32) ? 4 : 8)) { acc[j] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } moe_k128_bf16_issue_half(TILE_M, TILE_M * 128, shared_w2, shared_inter, 0, expert_stride, rb, rows, cb, 64, st_bytes, tid); depbar_le(1); barrier();
     moe_bf16_half_mma(1, (TILE_M == 32) ? 4 : 8, TILE_M * 128, wm_r0, wn_n0, lane, 0, acc); depbar_le(0); barrier(); moe_bf16_half_mma(1, (TILE_M == 32) ? 4 : 8, TILE_M * 128, wm_r0, wn_n0, lane, st_bytes, acc); barrier();
     unroll (j = 0..((TILE_M == 32) ? 4 : 8)) {
         reg u32 lr0 = wm_r0 + qrow; reg u32 lc = wn_n0 + (j << 3) + (quad << 1); dyn_sts32((lr0 << 6) + (lc >> 1), pack_bf16x2(acc[j][0], acc[j][1])); dyn_sts32(((lr0 + 8) << 6) + (lc >> 1), pack_bf16x2(acc[j][2], acc[j][3])); }
