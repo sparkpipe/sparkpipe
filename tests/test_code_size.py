@@ -1685,9 +1685,13 @@ CEILING = 381715
 # critical-path height in list_schedule_block, 128-K pair M-chunked FP8 MMA
 # partial accumulators + scalar a_sm0/b_sm0/a_foff0 swizzles lifting 9 FP8 GEMM
 # & MoE m64/m96 kernels to <=128 regs / 16 SM121 warps (-14 skl2).
-CEILING = 234932
+# SKL2 Wave 23 cmetric hill-climb: UISETP/@UP0 BRA hardware ureg loops, mode-2
+# unbloated occupancy probe, 24-warp sh_attn_latent_prefill_q16 shared Q,
+# 16-warp sh_gqa_shard_tiled_256_256_{d,p}, delta-rule SMEM pipelining, and
+# single-warp shfl_idx sampling (-9 skl2).
+CEILING = 234923
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33155
+SKL2_CEILING = 33146
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

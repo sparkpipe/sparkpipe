@@ -676,6 +676,7 @@ def main():
     checked += _test_wave19_q16_prefill_and_delta_chunk_kernels()
     checked += _test_wave21_gqa_qtail_smem_and_grp_fp8_kernels()
     checked += _test_wave22_16warp_fp8_gemm_and_moe_m64_kernels()
+    checked += _test_wave23_cmetric_9423_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -3249,6 +3250,193 @@ def _test_wave22_16warp_fp8_gemm_and_moe_m64_kernels():
 
     print("  PASS wave22 std_gemm_mma_fp8_128 + std_gemm_grp_fp8_64x128 + hy4_moe_mma_{w1w3,w2}_fp8_m64 16-warp CPU-exec")
     return 4
+
+
+def _test_wave23_cmetric_9423_kernels():
+    _, w23fns, _ = skl2_ast_c99.compile_and_load([
+        (
+            "skl2/kernels/attention.skl2",
+            [
+                "sh_attn_latent_prefill_q16_dense",
+                "sh_attn_latent_prefill_q16_sparse",
+                "sh_gqa_shard_tiled_256_256_p",
+                "sh_attn_latent_partial_512_64_h2",
+            ],
+        ),
+        ("skl2/kernels/recurrent.skl2", ["sh_delta_rule_chunk_64", "sh_delta_rule_column_128"]),
+        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_grp_fp8_128x128"]),
+        ("skl2/kernels/head.skl2", ["sample_rows_pdl_1", "sample_rows_pdl_256"]),
+    ])
+
+    # 1. 24-warp sh_attn_latent_prefill_q16_{dense,sparse}: 10 rows spanning qw=0..3 & half=0,1 (s_q16 + s_krow[64..67]).
+    n_keys_q16 = 36
+    kv_q16 = []
+    for t in range(128):
+        v = float((t % 5) + 1) if t < n_keys_q16 else 0.0
+        kv_q16.extend([0.125 * ((t & 3) + 1)] * 512 + [0.25] * 64)
+        kv_q16[-576] = v
+    pool_q16_b, pool_q16_p = make_bf16_buf(kv_q16)
+    pt_q16_b, pt_q16_p = make_u32_buf([0])
+    err_q16_b, err_q16_p = make_u32_buf([0] * 16)
+    blob56 = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIQIII", blob56, 0, pool_q16_p, pt_q16_p, 1, 1, 1, 0, err_q16_p, 1, 0, 1)
+    rows_q16 = 10
+    qlat_b, qlat_p = make_bf16_buf([0.25] * (rows_q16 * 4 * 512))
+    qrop_b, qrop_p = make_bf16_buf([0.125] * (rows_q16 * 4 * 64))
+    seq_q16_b, seq_q16_p = make_u32_buf([0] * rows_q16)
+    rpos_q16_b, rpos_q16_p = make_u32_buf([10 + r * 2 for r in range(rows_q16)])
+    od_q16_b, od_q16_p = make_bf16_buf([-1.0] * (rows_q16 * 4 * 512))
+    os_q16_b, os_q16_p = make_bf16_buf([-1.0] * (rows_q16 * 4 * 512))
+    upos_b, upos_p = make_u32_buf(list(range(n_keys_q16)) * 3)
+    umsk_b, umsk_p = make_u8_buf([0x0F] * (n_keys_q16 * 3))
+    ucnt_b, ucnt_p = make_u32_buf([n_keys_q16] * 3)
+    w23fns["sh_attn_latent_prefill_q16_dense"](
+        3, 1, 1, 80000, qlat_p, qrop_p, ctypes.byref(blob56), seq_q16_p, rpos_q16_p,
+        1.0 / 64.0, od_q16_p, rows_q16, 0, 0, 0, 0, 0, 128, 128 * 1152, 1152,
+    )
+    w23fns["sh_attn_latent_prefill_q16_sparse"](
+        3, 1, 1, 80000, qlat_p, qrop_p, ctypes.byref(blob56), seq_q16_p, rpos_q16_p,
+        1.0 / 64.0, os_q16_p, rows_q16, 0, upos_p, umsk_p, ucnt_p, n_keys_q16, 128, 128 * 1152, 1152,
+    )
+    assert_close("w23_q16_dense_vs_sparse_all_rows", read_bf16_buf(od_q16_b), read_bf16_buf(os_q16_b), atol=2e-2, rtol=2e-2)
+
+    # 2. 16-warp sh_gqa_shard_tiled_256_256_p: 3 rows across 2 sequence runs + block_mask slow path + deg=3 straddle store.
+    kv256 = []
+    for s in range(2):
+        for t in range(16):
+            kv256.extend([0.125] * 256 + [4.0 if s == 0 else 8.0] * 256)
+    p256_b, p256_p = make_bf16_buf(kv256)
+    pt256_b, pt256_p = make_u32_buf([0, 1])
+    err256_b, err256_p = make_u32_buf([0] * 16)
+    blob112 = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", blob112, 0, p256_p, pt256_p, 1, 2, 2, 0, err256_p, 2, 0, 1)
+    q256_b, q256_p = make_bf16_buf([0.25] * (3 * 3 * 256))
+    seq3_b, seq3_p = make_u32_buf([0, 0, 1])
+    ctx3_b, ctx3_p = make_u32_buf([8, 12, 8])
+    rpos3_b, rpos3_p = make_u32_buf([7, 11, 7])
+    bm_b, bm_p = make_u32_buf([0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF])
+    # heads=3, VD=256, deg=2 -> width=384, sl_q = (384+255)//256 = 2, record = 384 + 6 = 390
+    rec256 = 390
+    send256_b, send256_p = make_f32_buf([0.0] * (2 * 3 * rec256))
+    w23fns["sh_gqa_shard_tiled_256_256_p"](
+        1, 1, 1, 49408, ctypes.byref(blob112), q256_p, 3, 1, seq3_p, ctx3_p, rpos3_p,
+        0.125, send256_p, 3 * rec256, 3, bm_p, 1, 4, 0, 0, 0, 32, 32 * 1024, 1024,
+    )
+    s256 = list(send256_b)
+    for r, exp_v in ((0, 4.0), (1, 4.0), (2, 8.0)):
+        r0_b = r * rec256
+        r1_b = 3 * rec256 + r * rec256
+        rs_h0 = s256[r0_b + 384 + 1]
+        rs_h1 = s256[r0_b + 384 + 3]
+        assert rs_h0 > 0.0 and rs_h1 > 0.0
+        # Head 0 (cols 0..255 on rank 0) & straddled Head 1 (cols 256..383 on rank 0, cols 0..127 on rank 1)
+        assert_close(f"w23_gqa_256_p_r{r}_h0", [x / rs_h0 for x in s256[r0_b:r0_b + 256]], [exp_v] * 256, atol=2e-2, rtol=2e-2)
+        assert_close(f"w23_gqa_256_p_r{r}_h1_rk0", [x / rs_h1 for x in s256[r0_b + 256:r0_b + 384]], [exp_v] * 128, atol=2e-2, rtol=2e-2)
+        assert_close(f"w23_gqa_256_p_r{r}_h1_rk1", [x / rs_h1 for x in s256[r1_b:r1_b + 128]], [exp_v] * 128, atol=2e-2, rtol=2e-2)
+
+    # 3. sh_attn_latent_partial_512_64_h2 (batched pk_[8] + rpk_ loads across 10 keys).
+    kv_lp = []
+    for t in range(32):
+        kv_lp.extend(([3.0] + [0.125] * 511 + [0.25] * 64) if t < 10 else [0.0] * 576)
+    plp_b, plp_p = make_bf16_buf(kv_lp)
+    ptlp_b, ptlp_p = make_u32_buf([0])
+    errlp_b, errlp_p = make_u32_buf([0] * 16)
+    blob_lp = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", blob_lp, 0, plp_p, ptlp_p, 1, 1, 1, 0, errlp_p, 1, 0, 1)
+    qlp_b, qlp_p = make_bf16_buf([0.25] * (2 * 576))
+    seqlp_b, seqlp_p = make_u32_buf([0])
+    ctxlp_b, ctxlp_p = make_u32_buf([10])
+    part_lp_b, part_lp_p = make_f32_buf([0.0] * (2 * 514))
+    w23fns["sh_attn_latent_partial_512_64_h2"](
+        1, 1, 1, 1024, ctypes.byref(blob_lp), qlp_p, 2 * 576, 2, seqlp_p, ctxlp_p, 0,
+        0, 0, 0, 1.0 / 32.0, part_lp_p, 2 * 514, 2, 1, 0, 0, 0, 0, 32, 32 * 1152, 1152,
+    )
+    plp = list(part_lp_b)
+    for h in range(2):
+        hb = h * 514
+        assert_close(f"w23_lp_h{h}_c0", [plp[hb + 2] / plp[hb + 1]], [3.0], atol=2e-2, rtol=2e-2)
+        assert_close(f"w23_lp_h{h}_tail", [plp[hb + 513] / plp[hb + 1]], [0.125], atol=1e-2, rtol=2e-2)
+
+    # 4. sh_delta_rule_chunk_64 (half-step sh_dc_load_qk4/upd4 SMEM pipeline) vs sh_delta_rule_column_128 across 70 rows.
+    rng23 = random.Random(23023)
+    dr_rows = 70
+    sp64_b, sp64_p = make_f32_buf([0.01 * ((i % 7) - 3) for i in range(128 * 128)])
+    spref_b, spref_p = make_f32_buf(list(sp64_b))
+    si64_b, si64_p = make_u32_buf([0])
+    srb64_b, srb64_p = make_u32_buf([0, dr_rows])
+    src64_b, src64_p = make_u32_buf(list(range(dr_rows)))
+    q64_b, q64_p = make_bf16_buf([rng23.uniform(-0.25, 0.25) for _ in range(dr_rows * 128)])
+    k64_b, k64_p = make_bf16_buf([rng23.uniform(-0.25, 0.25) for _ in range(dr_rows * 128)])
+    v64_b, v64_p = make_bf16_buf([rng23.uniform(-0.5, 0.5) for _ in range(dr_rows * 128)])
+    fg64_b, fg64_p = make_f32_buf([rng23.uniform(0.85, 0.99) for _ in range(dr_rows)])
+    wg64_b, wg64_p = make_f32_buf([rng23.uniform(0.05, 0.25) for _ in range(dr_rows)])
+    o64_b, o64_p = make_bf16_buf([0.0] * (dr_rows * 128))
+    oref64_b, oref64_p = make_bf16_buf([0.0] * (dr_rows * 128))
+    w23fns["sh_delta_rule_chunk_64"](
+        1, 1, 2, 65536, sp64_p, 65536, si64_p, srb64_p, src64_p,
+        q64_p, k64_p, v64_p, fg64_p, wg64_p, o64_p, 1, 1, 1, 1, 0,
+    )
+    w23fns["sh_delta_rule_column_128"](
+        1, 1, 4, 0, spref_p, 65536, si64_p, srb64_p, src64_p,
+        q64_p, k64_p, v64_p, fg64_p, wg64_p, oref64_p, 1, 1, 1, 1, 0, 0, 0, 0,
+    )
+    assert_close("w23_delta_rule_chunk_64_out", read_bf16_buf(o64_b), read_bf16_buf(oref64_b), atol=3e-2, rtol=3e-2)
+    assert_close("w23_delta_rule_chunk_64_state", list(sp64_b), list(spref_b), atol=4e-3, rtol=3e-2)
+
+    # 5. std_gemm_grp_fp8_128x128 (MF=8 chunked CM=2 moe_fp8_mma_k128_scale_acc): M=100 (all 4 chunks), N=80, K=256.
+    m5, n5, k5 = 100, 80, 256
+    w5_b, w5_p = make_u8_buf([0x38] * (n5 * k5))
+    sc5 = []
+    for c in range(n5):
+        sc5.extend([0.5 + 0.01 * (c & 7), 1.25 + 0.01 * (c & 7)])
+    sc5_b, sc5_p = make_f32_buf(sc5)
+    act5 = []
+    for r in range(m5):
+        rv = 0.25 + 0.0625 * (r & 3)
+        act5.extend([rv] * 128 + [1.5 * rv] * 128)
+    act5_b, act5_p = make_bf16_buf(act5)
+    gro5_b, gro5_p = make_u32_buf([0, m5])
+    out5_b, out5_p = make_bf16_buf([-33.0] * (m5 * n5))
+    w23fns["std_gemm_grp_fp8_128x128"](
+        1, 1, 1, 98304, w5_p, act5_p, out5_p, sc5_p, gro5_p, 0,
+        (n5 * k5) >> 4, n5 * 2, 1, 1, k5, n5,
+    )
+    exp5 = [
+        128.0 * (0.25 + 0.0625 * (r & 3)) * (0.5 + 0.01 * (c & 7))
+        + 128.0 * 1.5 * (0.25 + 0.0625 * (r & 3)) * (1.25 + 0.01 * (c & 7))
+        for r in range(m5) for c in range(n5)
+    ]
+    assert_close("w23_std_gemm_grp_fp8_128x128_mf8", read_bf16_buf(out5_b), exp5, atol=1.0, rtol=1.5e-2)
+
+    # 6. sample_rows_pdl_1 (single-warp shfl_idx reductions + single-lane top-logprobs) vs sample_rows_pdl_256 parity.
+    vocab6 = 300
+    lg6 = [math.sin(0.17 * i) * 3.0 + 0.01 * (i % 13) for i in range(vocab6)]
+    lg6_b, lg6_p = make_f32_buf(lg6)
+    rule_bytes = struct.pack("<QffII", 0x123456789ABCDEF0, 1.25, 0.75, 12, 5)
+    rl6_b = (ctypes.c_uint64 * 3).from_buffer_copy(rule_bytes)
+    rl6_p = ctypes.addressof(rl6_b)
+    pos6_b, pos6_p = make_u32_buf([7])
+    tok1_b, tok1_p = make_u32_buf([999999])
+    tok256_b, tok256_p = make_u32_buf([888888])
+    lgo1_b, lgo1_p = make_f32_buf([-99.0])
+    lgo256_b, lgo256_p = make_f32_buf([-88.0])
+    lpo1_b, lpo1_p = make_u32_buf([0] * 42)
+    lpo256_b, lpo256_p = make_u32_buf([0] * 42)
+    w23fns["sample_rows_pdl_1"](
+        1, 1, 1, 0, lg6_p, vocab6, vocab6, vocab6, vocab6, rl6_p, pos6_p, 0, 0, 0, tok1_p, lgo1_p, lpo1_p, 1,
+    )
+    w23fns["sample_rows_pdl_256"](
+        1, 1, 1, 0, lg6_p, vocab6, vocab6, vocab6, vocab6, rl6_p, pos6_p, 0, 0, 0, tok256_p, lgo256_p, lpo256_p, 1,
+    )
+    assert list(tok1_b) == list(tok256_b), (list(tok1_b), list(tok256_b))
+    assert_close("w23_sample_rows_pdl_1_logit", list(lgo1_b), list(lgo256_b), atol=1e-6, rtol=1e-6)
+    assert list(lpo1_b)[:10:2] == list(lpo256_b)[:10:2], (list(lpo1_b)[:10], list(lpo256_b)[:10])
+    lp1_f = [struct.unpack("<f", struct.pack("<I", w))[0] for w in list(lpo1_b)[1:10:2]]
+    lp256_f = [struct.unpack("<f", struct.pack("<I", w))[0] for w in list(lpo256_b)[1:10:2]]
+    assert_close("w23_sample_rows_pdl_1_top_logprobs", lp1_f, lp256_f, atol=1e-5, rtol=1e-5)
+
+    print("  PASS wave23 q16 24-warp + gqa_256_p 16-warp + lp_512_64_h2 + delta_chunk_64 + grp_fp8_128x128 + sample_rows_pdl_1 CPU-exec")
+    return 9
 
 
 if __name__ == "__main__":
