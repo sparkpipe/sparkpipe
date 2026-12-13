@@ -9842,7 +9842,86 @@ def test_wave23_ureg_loops_and_licm():
                 assert kmap[kn]["registers"] <= lim, f"{kn} registers={kmap[kn]['registers']} > {lim}"
 
 
+def test_wave24_lop3_reuse_dom1024_preheader_movu_and_stages2_depbar():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest
+    src = '''
+    kernel[32, 32] w24_lop3_iadd3_reuse_and_prehdr(global u32* out, u32 n, u32 a, u32 b, u32 c, u32 d) {
+        reg u32 ln = lane_id();
+        reg u32 acc = 0;
+        for (reg u32 i = 0; i < n; i += 1) {
+            reg u32 x = ln + i;
+            reg u32 l0 = (a & b) | x;
+            reg u32 l1 = (x ^ c) & 0x7FFFu;
+            reg u32 s0 = c - x + d;
+            reg u32 s1 = d - a + x;
+            acc = acc + (l0 ^ l1) + (s0 ^ s1);
+        }
+        for (reg u32 j = 0; j < n; j += 1) {
+            acc = acc + ((j + a) ^ (b + c + d));
+        }
+        stg32(ptr_add(out, ln, 4), acc);
+    }
+    '''
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        sk, cb, mf = p / "w24.skl2", p / "w24.cubin", p / "w24.manifest"
+        sk.write_text(src, encoding="utf-8")
+        res = run_skl2c(["--arch", "sm121", str(sk), "-o", str(cb), "--manifest", str(mf)])
+        assert res.returncode == 0, res.stderr
+        insns = dict(parse_cubin_text_sections(cb.read_bytes()))["w24_lop3_iadd3_reuse_and_prehdr"]
+        reuse_cnt = sum(bin((hi >> 58) & 0xF).count("1") for _, hi in insns)
+        assert reuse_cnt >= 2, f"expected >=2 .reuse bits on LOP3/signed-IADD3 loop, got {reuse_cnt}"
+        cbank = bytearray(0x400)
+        out_addr = 0x100
+        n_v, a_v, b_v, c_v, d_v = 4, 0x13579BDF, 0x2468ACE0, 0x10203040, 0x05060708
+        struct.pack_into("<QIIIII", cbank, 0x380, out_addr, n_v, a_v, b_v, c_v, d_v)
+        gmem = bytearray(0x400)
+        for lane in (0, 7, 31):
+            sim_sm121_lane(insns, lane, bytes(cbank), gmem)
+            got = struct.unpack_from("<I", gmem, out_addr + 4 * lane)[0]
+            acc = 0
+            for i in range(n_v):
+                x = (lane + i) & 0xFFFFFFFF
+                l0 = ((a_v & b_v) | x) & 0xFFFFFFFF
+                l1 = (x ^ c_v) & 0x7FFF
+                s0 = (c_v - x + d_v) & 0xFFFFFFFF
+                s1 = (d_v - a_v + x) & 0xFFFFFFFF
+                acc = (acc + (l0 ^ l1) + (s0 ^ s1)) & 0xFFFFFFFF
+            for j in range(n_v):
+                acc = (acc + (((j + a_v) & 0xFFFFFFFF) ^ ((b_v + c_v + d_v) & 0xFFFFFFFF))) & 0xFFFFFFFF
+            assert got == acc, f"lane {lane}: got {hex(got)}, expected {hex(acc)}"
+
+        for rel, req_depbar1, reg_caps in (
+            (
+                "skl2/kernels/mma_gemm.skl2",
+                ("std_gemm_mma_bf16_128", "std_gemm_mma_fp8_128", "std_gemm_mma_mxfp8_128", "glm52_kv_b_value_mma_gate_128"),
+                {"std_gemm_mma_fp8_128": 128, "std_gemm_mma_mxfp8_128": 128},
+            ),
+            (
+                "skl2/kernels/indexer.skl2",
+                ("index_q_mma_skip_32x64", "hy4_index_q_mma_skip_bf16_256", "hy4_index_q_mma_skip_fp8_256"),
+                {},
+            ),
+            (
+                "skl2/kernels/attention.skl2",
+                ("k3_expanded_gather_prefill_256",),
+                {"sh_gqa_shard_tiled_256_256_p": 128},
+            ),
+        ):
+            c_out, m_out = p / "dep.cubin", p / "dep.manifest"
+            r_dep = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(c_out), "--manifest", str(m_out)])
+            assert r_dep.returncode == 0, r_dep.stderr
+            secs = dict(parse_cubin_text_sections(c_out.read_bytes()))
+            kmap = parse_manifest(m_out.read_text(encoding="utf-8"))
+            for kn in req_depbar1:
+                dnz = sum(1 for lo, _ in secs[kn] if (lo & 0xFFFF) == 0x791A and ((lo >> 38) & 0x3F) > 0)
+                assert dnz >= 1, f"expected async depbar_le(>=1) in {kn}, got dnz={dnz}"
+            for kn, lim in reg_caps.items():
+                assert kmap[kn]["registers"] <= lim, f"{kn} registers={kmap[kn]['registers']} > {lim}"
+
+
 def main():
+    test_wave24_lop3_reuse_dom1024_preheader_movu_and_stages2_depbar()
     test_wave23_ureg_loops_and_licm()
     test_wave22_post_phys_load_height_and_16warp_fp8_occ_regressions()
     test_wave21_bar_pdef_pred_fwd_and_gqa_occ_regressions()

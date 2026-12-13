@@ -1689,9 +1689,12 @@ CEILING = 381715
 # unbloated occupancy probe, 24-warp sh_attn_latent_prefill_q16 shared Q,
 # 16-warp sh_gqa_shard_tiled_256_256_{d,p}, delta-rule SMEM pipelining, and
 # single-warp shfl_idx sampling (-9 skl2).
-CEILING = 234923
+# Wave 24 lifts CFG_DOM_MAX to 1024, adds LOP3/signed-IADD3 .reuse commutation,
+# DRYs preheader MOV_U slack hoisting, and upgrades STAGES==2 pipelines to
+# async depbar_le(1) (-5 skl2).
+CEILING = 234918
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33146
+SKL2_CEILING = 33141
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

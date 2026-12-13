@@ -677,6 +677,7 @@ def main():
     checked += _test_wave21_gqa_qtail_smem_and_grp_fp8_kernels()
     checked += _test_wave22_16warp_fp8_gemm_and_moe_m64_kernels()
     checked += _test_wave23_cmetric_9423_kernels()
+    checked += _test_wave24_stages2_depbar1_gemm_kernels()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -3437,6 +3438,95 @@ def _test_wave23_cmetric_9423_kernels():
 
     print("  PASS wave23 q16 24-warp + gqa_256_p 16-warp + lp_512_64_h2 + delta_chunk_64 + grp_fp8_128x128 + sample_rows_pdl_1 CPU-exec")
     return 9
+
+
+def _test_wave24_stages2_depbar1_gemm_kernels():
+    _, w24fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mma_gemm.skl2", ["std_gemm_mma_bf16_128", "std_gemm_mma_fp8_128", "std_gemm_mma_mxfp8_128"]),
+    ])
+    gsc_b, gsc_p = make_f32_buf([1.0])
+
+    # 1. std_gemm_mma_bf16_128 (STAGES==2 async depbar_le(1) qmma_run_pipeline): K=192 (k_tiles=3).
+    mb, nb, kb = 36, 24, 192
+    wb_vals = []
+    for c in range(nb):
+        cw = 0.25 + 0.0625 * (c & 3)
+        wb_vals.extend([cw] * 64 + [0.5 * cw] * 64 + [1.5 * cw] * 64)
+    wb_b, wb_p = make_bf16_buf(wb_vals)
+    ab_vals = []
+    for r in range(mb):
+        rw = 0.5 + 0.125 * (r & 3)
+        ab_vals.extend([rw] * 64 + [2.0 * rw] * 64 + [0.75 * rw] * 64)
+    ab_b, ab_p = make_bf16_buf(ab_vals)
+    obb_b, obb_p = make_bf16_buf([0.0] * (mb * nb))
+    ofb_b, ofb_p = make_f32_buf([-99.0] * (mb * nb))
+    w24fns["std_gemm_mma_bf16_128"](
+        1, 1, 1, 0, wb_p, ab_p, obb_p, ofb_p, 0, 0, gsc_p, 0, 0, 0,
+        (nb * kb * 2) >> 4, 0, 0, 1, 0, mb, 0, kb, nb, nb, 0,
+    )
+    exp_b = []
+    for r in range(mb):
+        rw = 0.5 + 0.125 * (r & 3)
+        for c in range(nb):
+            cw = 0.25 + 0.0625 * (c & 3)
+            exp_b.append(64.0 * rw * cw + 64.0 * (2.0 * rw) * (0.5 * cw) + 64.0 * (0.75 * rw) * (1.5 * cw))
+    assert_close("w24_std_gemm_mma_bf16_128_kt3", list(ofb_b), exp_b, atol=1e-2, rtol=1e-3)
+
+    # 2. std_gemm_mma_fp8_128 (CODEC==1 depbar_le(1) + 2nd kb_ reload): K=256 (k_tiles=4 -> kb_=0,1).
+    mf, nf, kf = 35, 18, 256
+    wf_b, wf_p = make_u8_buf([0x38] * (nf * kf))
+    scf = []
+    for c in range(nf):
+        scf.extend([0.5 + 0.02 * (c & 3), 1.25 + 0.02 * (c & 3)])
+    scf_b, scf_p = make_f32_buf(scf)
+    af = []
+    for r in range(mf):
+        rv = 0.25 + 0.0625 * (r & 3)
+        af.extend([rv] * 128 + [1.5 * rv] * 128)
+    af_b, af_p = make_bf16_buf(af)
+    obf_b, obf_p = make_bf16_buf([0.0] * (mf * nf))
+    off_b, off_p = make_f32_buf([-88.0] * (mf * nf))
+    w24fns["std_gemm_mma_fp8_128"](
+        1, 1, 1, 0, wf_p, af_p, obf_p, off_p, 0, scf_p, gsc_p, 0, 0, 0,
+        (nf * kf) >> 4, nf * 2, 2, 1, 0, mf, 0, kf, nf, nf, 0,
+    )
+    exp_f = [
+        128.0 * (0.25 + 0.0625 * (r & 3)) * (0.5 + 0.02 * (c & 3))
+        + 128.0 * 1.5 * (0.25 + 0.0625 * (r & 3)) * (1.25 + 0.02 * (c & 3))
+        for r in range(mf) for c in range(nf)
+    ]
+    assert_close("w24_std_gemm_mma_fp8_128_kt4", list(off_b), exp_f, atol=1e-2, rtol=1e-3)
+
+    # 3. std_gemm_mma_mxfp8_128 (CODEC==2 STAGES==2 depbar_le(1)): K=192 (k_tiles=3, 6 UE8M0 blocks/row).
+    mm, nm, km = 33, 20, 192
+    wm_b, wm_p = make_u8_buf([0x38] * (nm * km))
+    # UE8M0: 127 -> 2^0 = 1.0, 126 -> 0.5, 128 -> 2.0 (8 bytes/row aligned for fast_sc=1).
+    scm_bytes = []
+    for c in range(nm):
+        e0 = 126 + (c & 1)
+        scm_bytes.extend([e0, e0, 127, 127, 128, 128, 127, 127])
+    scm_b, scm_p = make_u8_buf(scm_bytes)
+    am = []
+    for r in range(mm):
+        rv = 0.25 + 0.0625 * (r & 3)
+        am.extend([rv] * 64 + [1.5 * rv] * 64 + [0.5 * rv] * 64)
+    am_b, am_p = make_bf16_buf(am)
+    obm_b, obm_p = make_bf16_buf([0.0] * (mm * nm))
+    ofm_b, ofm_p = make_f32_buf([-77.0] * (mm * nm))
+    w24fns["std_gemm_mma_mxfp8_128"](
+        1, 1, 1, 0, wm_p, am_p, obm_p, ofm_p, 0, scm_p, gsc_p, 0, 0, 0,
+        (nm * km) >> 4, nm * 8, 8, 1, 0, mm, 0, km, nm, nm, 0,
+    )
+    exp_m = []
+    for r in range(mm):
+        rv = 0.25 + 0.0625 * (r & 3)
+        for c in range(nm):
+            s0 = 0.5 if (c & 1) == 0 else 1.0
+            exp_m.append(64.0 * rv * s0 + 64.0 * (1.5 * rv) * 1.0 + 64.0 * (0.5 * rv) * 2.0)
+    assert_close("w24_std_gemm_mma_mxfp8_128_kt3", list(ofm_b), exp_m, atol=1e-2, rtol=1e-3)
+
+    print("  PASS wave24 std_gemm_mma_{bf16,fp8,mxfp8}_128 STAGES==2 async depbar_le(1) CPU-exec")
+    return 3
 
 
 if __name__ == "__main__":
