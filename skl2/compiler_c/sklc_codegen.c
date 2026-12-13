@@ -5375,7 +5375,7 @@ static void opt_hoist_before_acqbulk(KernelCompiler *kc) {
     for (size_t j = acq + 1u; j < kc->op_len; ++j) {
         CodeOp *op = kc->ops[j]; if (op->kind == OP_LABEL || op->is_branch || op->is_exit || op->is_bar) break;
         if (op->pred == ISA_PT && op->forced_wait == 0u && op->preads == 0u && op->pwrites == 0u && ((op->kind == OP_LDC && op->d == ISA_RZ) || op->kind == OP_S2R || is_prol_uni_op(op->kind)) && !rset_intersects(&op->reads, &sr) && !rset_intersects(&op->writes, &sr) && ((op->ureads | op->uwrites) & su) == 0ull) {
-            for (size_t k = j; k > acq; --k) kc->ops[k] = kc->ops[k - 1u]; kc->ops[acq++] = op;
+            for (size_t k = j; k > acq; --k) { kc->ops[k] = kc->ops[k - 1u]; } kc->ops[acq++] = op;
         } else { rset_or(&sr, &op->reads); rset_or(&sr, &op->writes); rset_or(&sr, &op->mem_addr_reads); su |= op->ureads | op->uwrites; } } }
 static uint32_t tune_block_reuse(CodeOp **ops, size_t len, size_t i, uint32_t latch_r[3]) {
     CodeOp *op = ops[i], *p1 = NULL, *p2 = NULL, *p3 = NULL; uint32_t reuse = 0u, s0[3], s1[3], s2[3], s3[3], sc[3];
