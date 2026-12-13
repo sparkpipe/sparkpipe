@@ -10296,7 +10296,85 @@ def test_wave28_lop3i_imad1_reuse_16warp_moe_w2_m64_and_async_depbar():
                 assert kmap[kn]["registers"] <= lim, f"{kn} registers={kmap[kn]['registers']} > {lim}"
 
 
+def test_wave29_m_neg1_mode0_dedup_16warp_gqa_latent_prefill_and_2d_fp8_gemm():
+    from pathlib import Path
+    from cmetric_lib import parse_manifest, parse_cubin_text_sections
+    # 1. Verify opt_dedup_phys runs even at opt_mode == 0 (when tight strict_reg_budget selects m <= 0),
+    #    eliminating redundant physical MOV_R / duplicate MOV_I ops while staying within the 128-reg budget.
+    tight_src = """
+@pdl
+kernel[256, 128] tight_budget_128(global f32* out, global u32* inp, u32 n) {
+    acqbulk();
+    reg f32x4 acc[22];
+    unroll (i = 0..22) { acc[i] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); }
+    for (ureg u32 t = 0; t < n; t += 1) {
+        reg u32 v = ldg32_persist(ptr_add(inp, t * 256 + tid_x(), 4));
+        reg f32 fv = exp2_ftz(u32_as_f32(v));
+        unroll (i = 0..22) {
+            acc[i][0] = fma(fv, 1.0f + 0.01f * i, acc[i][0]);
+            acc[i][1] = fma(fv, 1.02f + 0.01f * i, acc[i][1]);
+            acc[i][2] = fma(fv, 1.04f + 0.01f * i, acc[i][2]);
+            acc[i][3] = fma(fv, 1.06f + 0.01f * i, acc[i][3]);
+        }
+    }
+    reg f32 s = 0.0f;
+    unroll (i = 0..22) { s = s + acc[i][0] + acc[i][1] + acc[i][2] + acc[i][3]; }
+    stg32(ptr_add(out, tid_x(), 4), f32_as_u32(s));
+    preexit();
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td)
+        st_f, ct_f, mt_f = p / "tight.skl2", p / "tight.cubin", p / "tight.manifest"
+        st_f.write_text(tight_src, encoding="utf-8")
+        rt = run_skl2c(["--arch", "sm121", str(st_f), "-o", str(ct_f), "--manifest", str(mt_f)])
+        assert rt.returncode == 0, rt.stderr
+        secs = parse_cubin_text_sections(ct_f.read_bytes())
+        kmap_t = parse_manifest(mt_f.read_text(encoding="utf-8"))
+        assert kmap_t["tight_budget_128"]["registers"] <= 128, kmap_t["tight_budget_128"]
+        for lo, _ in secs["tight_budget_128"]:
+            if (lo & 0xFFF) == 0x202:
+                rd = (lo >> 16) & 0xFF
+                rs = (lo >> 32) & 0xFF
+                assert rd != rs, f"unexpected self-move R{rd} <- R{rs}"
+
+        ca, ma = p / "attn.cubin", p / "attn.manifest"
+        ra = run_skl2c(["--arch", "sm121", str(ROOT / "skl2/kernels/attention.skl2"), "-o", str(ca), "--manifest", str(ma)])
+        assert ra.returncode == 0, ra.stderr
+        ka = parse_manifest(ma.read_text(encoding="utf-8"))
+        for kn in (
+            "sh_attn_latent_prefill_512_64",
+            "sh_attn_latent_prefill_512_0",
+            "sh_gqa_shard_tiled_128_128_p",
+            "sh_gqa_shard_tiled_192_128_p",
+            "sh_gqa_shard_tiled_256_256_d",
+            "sh_gqa_shard_tiled_256_256_p",
+            "sh_gqa_shard_tiled_512_512_d",
+            "sh_gqa_shard_tiled_512_512_p",
+        ):
+            assert ka[kn]["registers"] <= 128, f"{kn} regs={ka[kn]['registers']} > 128"
+        assert ka["sh_attn_latent_prefill_512_64"]["smem"] == 16
+        assert ka["sh_attn_latent_prefill_512_0"]["smem"] == 16
+        for kn, dyn_b in (
+            ("sh_gqa_shard_tiled_128_128_p", 33280),
+            ("sh_gqa_shard_tiled_192_128_p", 41472),
+            ("sh_gqa_shard_tiled_512_512_p", 45056),
+        ):
+            assert ka[kn]["smem"] == 4160, f"{kn} static smem={ka[kn]['smem']}"
+            assert 2 * (ka[kn]["smem"] + dyn_b) <= 101376, f"2 CTAs of {kn} exceed 101,376 B GB10 SMEM"
+
+        cg, mg = p / "gemm.cubin", p / "gemm.manifest"
+        rg = run_skl2c(["--arch", "sm121", str(ROOT / "skl2/kernels/mma_gemm.skl2"), "-o", str(cg), "--manifest", str(mg)])
+        assert rg.returncode == 0, rg.stderr
+        kg = parse_manifest(mg.read_text(encoding="utf-8"))
+        sg = parse_cubin_text_sections(cg.read_bytes())
+        for kn in ("std_gemm_grp_fp8_128x128", "hy4_multi_linear_fp8_128x128"):
+            assert kg[kn]["registers"] <= 240, f"{kn} regs={kg[kn]['registers']} > 240"
+            assert len(sg[kn]) < 2400, f"{kn} insns={len(sg[kn])} >= 2400"
+
+
 def main():
+    test_wave29_m_neg1_mode0_dedup_16warp_gqa_latent_prefill_and_2d_fp8_gemm()
     test_wave28_lop3i_imad1_reuse_16warp_moe_w2_m64_and_async_depbar()
     test_wave27_mwar_read_fwd_tri16_shfl_and_24_32warp_latent_partial()
     test_wave26_wide_movr_fwd_intraloop_movu_and_async_depbar()

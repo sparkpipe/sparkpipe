@@ -1708,9 +1708,13 @@ CEILING = 381715
 # 2-stage async depbar_le(1) across 13 MoE W2 + ling k80 + d41_cell_mx_c2s2 +
 # g5n_kda_wy_state_256 + d41_attend_split_decode_m{0,1}_128, attn_mla_pv dedup,
 # and zero-copy sh_gqa_shard_tiled Q/B prefetch (-6 skl2).
-CEILING = 234890
+# Wave 29 adds m==-1 strict-budget pre-RA rescue & opt_mode==0 post-RA
+# opt_dedup_phys, 16-warp 128-reg sh_attn_latent_prefill_512_{0,64} and
+# sh_gqa_shard_tiled_{128_128_p,192_128_p,512_512_d,512_512_p}, and 2D 2x4
+# warp-tiled 168-reg std_gemm_grp_fp8_128x128 & hy4_multi_linear_fp8_128x128 (-5 skl2).
+CEILING = 234885
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33113
+SKL2_CEILING = 33108
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

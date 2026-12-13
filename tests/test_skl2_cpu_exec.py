@@ -682,6 +682,7 @@ def main():
     checked += _test_wave26_batch16_kda_up_fp4_128_grp_fp8_and_cell_mma()
     checked += _test_wave27_tri16_solve_and_latent_partial_wacc_kernels()
     checked += _test_wave28_moe_w2_async_ling_k80_wy_state_and_split_decode()
+    checked += _test_wave29_16warp_gqa_prefill_latent_prefill_and_2d_fp8_gemm()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -4124,6 +4125,218 @@ def _test_wave28_moe_w2_async_ling_k80_wy_state_and_split_decode():
 
     print("  PASS wave28 multi-tile async MoE W2 (bf16_m64, fp8_m32) + ling_w2_k80_m32 + g5n_kda_wy_state_256 + d41_attend_split_decode_m1_128 CPU-exec")
     return 6
+
+
+def _test_wave29_16warp_gqa_prefill_latent_prefill_and_2d_fp8_gemm():
+    rng29 = random.Random(20261229)
+    _, w29fns, _ = skl2_ast_c99.compile_and_load([
+        (
+            "skl2/kernels/attention.skl2",
+            [
+                "sh_gqa_shard_tiled_128_128_p",
+                "sh_gqa_shard_tiled_128_128_d",
+                "sh_gqa_shard_tiled_192_128_p",
+                "sh_gqa_shard_tiled_192_128_d",
+                "sh_gqa_shard_tiled_512_512_p",
+                "sh_gqa_shard_tiled_512_512_d",
+                "sh_attn_latent_prefill_512_64",
+                "sh_attn_latent_partial_512_64_h2",
+                "sh_attn_latent_prefill_512_0",
+                "sh_attn_latent_partial_512_0_h2",
+            ],
+        ),
+        (
+            "skl2/kernels/mma_gemm.skl2",
+            [
+                "std_gemm_grp_fp8_128x128",
+                "hy4_multi_linear_fp8_128x128",
+            ],
+        ),
+    ])
+
+    # 1. 16-warp sh_gqa_shard_tiled_{128_128,192_128,512_512}_p (branchless 0x80000000 q_off0/q_off1 m0_/m1_ L1-persist Q streaming
+    #    + compile-time unroll(sub_=0..2) 32-key online-softmax sub-stepping) vs sh_gqa_shard_tiled_*_d across multi-tile KV
+    #    PLUS explicit BF16 NaN (0x7FFF) canary in query_bf16[0..HD-1] proving inactive val1==0 tail lanes are 100% NaN-immune!
+    for hd, vd, n_keys, page_slots, dyn_b, fn_p, fn_d in (
+        (128, 128, 70, 128, 49152, "sh_gqa_shard_tiled_128_128_p", "sh_gqa_shard_tiled_128_128_d"),
+        (192, 128, 70, 128, 49152, "sh_gqa_shard_tiled_192_128_p", "sh_gqa_shard_tiled_192_128_d"),
+        (512, 512, 40, 64, 81920, "sh_gqa_shard_tiled_512_512_p", "sh_gqa_shard_tiled_512_512_d"),
+    ):
+        rows_g, heads_g = 3, 3
+        slot_b = (hd + vd) * 2
+        kv_vals = []
+        for t in range(page_slots):
+            if t < n_keys:
+                kv_vals.extend([rng29.uniform(-0.25, 0.25) for _ in range(hd + vd)])
+            else:
+                kv_vals.extend([0.0] * (hd + vd))
+        kv_b, kv_p = make_bf16_buf(kv_vals)
+        pt_b, pt_p = make_u32_buf([0])
+        err_b, err_p = make_u32_buf([0] * 16)
+        blob112 = (ctypes.c_ubyte * 112)()
+        struct.pack_into("<QQIIIIQIII", blob112, 0, kv_p, pt_p, 1, 1, 1, 0, err_p, 1, 0, 1)
+
+        q_vals = [rng29.uniform(-0.3, 0.3) for _ in range(rows_g * heads_g * hd)]
+        q_b, q_p = make_bf16_buf(q_vals)
+        seq_b, seq_p = make_u32_buf([0] * rows_g)
+        ctx_b, ctx_p = make_u32_buf([n_keys])
+        rpos_b, rpos_p = make_u32_buf([35, 52, n_keys - 1])
+        width = heads_g * vd
+        sl_q = (width + vd - 1) // vd
+        rec = width + ((sl_q + 1) << 1)
+        dstr = rows_g * rec
+        parts = vd // 256 if vd >= 512 else 1
+        qk_sc = 1.0 / math.sqrt(float(hd))
+
+        sp_b, sp_p = make_f32_buf([0.0] * dstr)
+        sd_b, sd_p = make_f32_buf([0.0] * dstr)
+        w29fns[fn_p](
+            parts, 1, 1, dyn_b, ctypes.byref(blob112), q_p, heads_g, 1, seq_p, ctx_p, rpos_p, qk_sc,
+            sp_p, dstr, rows_g, 0, 0, 0, 0, 0, 0, page_slots, page_slots * slot_b, slot_b,
+        )
+        w29fns[fn_d](
+            rows_g * parts, 1, 1, dyn_b, ctypes.byref(blob112), q_p, heads_g, 1, seq_p, ctx_p, rpos_p, qk_sc,
+            sd_p, dstr, rows_g, 0, 0, 0, 0, 0, 0, page_slots, page_slots * slot_b, slot_b,
+        )
+        sp_l, sd_l = list(sp_b), list(sd_b)
+        for r in range(rows_g):
+            rb = r * rec
+            for h in range(heads_g):
+                mp, rsp = sp_l[rb + width + 2 * h], sp_l[rb + width + 2 * h + 1]
+                md, rsd = sd_l[rb + width + 2 * h], sd_l[rb + width + 2 * h + 1]
+                assert_close(f"w29_{fn_p}_rmax_r{r}_h{h}", [mp], [md], atol=1e-4, rtol=1e-4)
+                op = [sp_l[rb + h * vd + d] / rsp for d in range(vd)]
+                od = [sd_l[rb + h * vd + d] / rsd for d in range(vd)]
+                assert_close(f"w29_{fn_p}_vs_{fn_d}_r{r}_h{h}", op, od, atol=1.5e-2, rtol=1.5e-2)
+
+        # Plant BF16 quiet NaNs (0x7FFF) across row 0 head 0 (elements 0..hd-1) where val1==0 lanes read & mask by 0.
+        for d in range(hd):
+            q_b[d] = 0x7FFF
+        sp_nan_b, sp_nan_p = make_f32_buf([0.0] * dstr)
+        w29fns[fn_p](
+            parts, 1, 1, dyn_b, ctypes.byref(blob112), q_p, heads_g, 1, seq_p, ctx_p, rpos_p, qk_sc,
+            sp_nan_p, dstr, rows_g, 0, 0, 0, 0, 0, 0, page_slots, page_slots * slot_b, slot_b,
+        )
+        sp_nan = list(sp_nan_b)
+        for r in range(rows_g):
+            rb = r * rec
+            for h in range(heads_g):
+                if r == 0 and h == 0:
+                    continue
+                rsp_n = sp_nan[rb + width + 2 * h + 1]
+                assert math.isfinite(rsp_n) and rsp_n > 0.0, f"{fn_p} NaN leaked into (r={r}, h={h}) rsum={rsp_n}"
+                op_n = [sp_nan[rb + h * vd + d] / rsp_n for d in range(vd)]
+                od = [sd_l[rb + h * vd + d] / sd_l[rb + width + 2 * h + 1] for d in range(vd)]
+                assert_close(f"w29_{fn_p}_nan_immune_r{r}_h{h}", op_n, od, atol=1.5e-2, rtol=1.5e-2)
+
+    # 2. 16-warp sh_attn_latent_prefill_512_{64,0} across 40 keys (2 KV tiles) with rows=2, rows_per_block=2, heads_per_rank=16
+    #    (exercising packed q_pk, r_pk, h_pk across both row 0 in wid 0..3 and row 1 in wid 4..7) vs sh_attn_latent_partial_512_{64,0}_h2!
+    for rope_d, fn_pf, fn_pt in (
+        (64, "sh_attn_latent_prefill_512_64", "sh_attn_latent_partial_512_64_h2"),
+        (0, "sh_attn_latent_prefill_512_0", "sh_attn_latent_partial_512_0_h2"),
+    ):
+        dim_l = 512 + rope_d
+        slot_l = dim_l * 2
+        n_kl, pslots_l, rows_l, hpr_l = 40, 64, 2, 16
+        kv_l = []
+        for t in range(pslots_l):
+            kv_l.extend([rng29.uniform(-0.25, 0.25) for _ in range(dim_l)] if t < n_kl else [0.0] * dim_l)
+        kvl_b, kvl_p = make_bf16_buf(kv_l)
+        ptl_b, ptl_p = make_u32_buf([0])
+        errl_b, errl_p = make_u32_buf([0] * 16)
+        cblob_l = (ctypes.c_ubyte * 112)()
+        struct.pack_into("<QQIIIIQIII", cblob_l, 0, kvl_p, ptl_p, 1, 1, 1, 0, errl_p, 1, 0, 1)
+        ql_b, ql_p = make_bf16_buf([rng29.uniform(-0.3, 0.3) for _ in range(rows_l * hpr_l * dim_l)])
+        seql_b, seql_p = make_u32_buf([0, 0])
+        ctxl_b, ctxl_p = make_u32_buf([n_kl])
+        rposl_b, rposl_p = make_u32_buf([25, n_kl - 1])
+        qk_scl = 1.0 / 24.0
+
+        sel_l = (ctypes.c_ubyte * 88)()
+        struct.pack_into("<IIII", sel_l, 48, hpr_l, 1, 0, 0)
+        ppf_b, ppf_p = make_f32_buf([0.0] * (rows_l * hpr_l * 514))
+        ppt_b, ppt_p = make_f32_buf([0.0] * (rows_l * hpr_l * 514))
+        w29fns[fn_pf](
+            1, 1, 1, 90112, ctypes.byref(cblob_l), ql_p, rows_l * hpr_l * dim_l, hpr_l, seql_p, ctxl_p, rposl_p,
+            qk_scl, ppf_p, rows_l * hpr_l * 514, rows_l, 1, 0, ctypes.byref(sel_l), 2, pslots_l, pslots_l * slot_l, slot_l,
+        )
+        w29fns[fn_pt](
+            hpr_l // 2, rows_l, 1, 0, ctypes.byref(cblob_l), ql_p, rows_l * hpr_l * dim_l, hpr_l, seql_p, ctxl_p, rposl_p,
+            0, 0, 0, qk_scl, ppt_p, rows_l * hpr_l * 514, hpr_l, 1, 0, 0, 0, 0, pslots_l, pslots_l * slot_l, slot_l,
+        )
+        ppf_l, ppt_l = list(ppf_b), list(ppt_b)
+        for rh in range(rows_l * hpr_l):
+            hb = rh * 514
+            opf = [ppf_l[hb + 2 + d] / ppf_l[hb + 1] for d in range(512)]
+            opt = [ppt_l[hb + 2 + d] / ppt_l[hb + 1] for d in range(512)]
+            assert_close(f"w29_{fn_pf}_vs_partial_rh{rh}", opf, opt, atol=1.5e-2, rtol=1.5e-2)
+
+    # 3. 2D 2x4 warp-tiled std_gemm_grp_fp8_128x128 (rows=90 spanning wm_r0=0 & 64, out_dim=100 spanning wn_n0=0,32,64,96, in_dim=256)
+    #    and hy4_multi_linear_fp8_128x128 (rows=75, out_n=101, k_dim=256) vs exact FP32 reference!
+    fp8_lut = [(0x38, 1.0), (0x30, 0.5), (0x40, 2.0), (0xB8, -1.0)]
+    in_g, out_g, rows_grp = 256, 100, 90
+    w_codes = [fp8_lut[(n * 7 + (k >> 7) * 3) & 3][0] for n in range(out_g) for k in range(in_g)]
+    w_floats = [fp8_lut[(n * 7 + (k >> 7) * 3) & 3][1] for n in range(out_g) for k in range(in_g)]
+    sc_vals = [0.25 + 0.125 * ((n + kt) & 3) for kt in range(in_g >> 7) for n in range(out_g)]
+    wg_b, wg_p = make_u8_buf(w_codes)
+    sg_b, sg_p = make_f32_buf(sc_vals)
+    act_vals = [0.125 * (((r * 5 + (k >> 6)) % 7) - 3) for r in range(rows_grp) for k in range(in_g)]
+    ag_b, ag_p = make_bf16_buf(act_vals)
+    smap_list = [rows_grp - 1 - r for r in range(rows_grp)]
+    sm_b, sm_p = make_u32_buf(smap_list)
+    gro_b, gro_p = make_u32_buf([0, rows_grp])
+    canary_bf = bf16_u16_to_f32(f32_to_bf16_u16(-555.0))
+    og_b, og_p = make_bf16_buf([-555.0] * (rows_grp * out_g + 8))
+    w29fns["std_gemm_grp_fp8_128x128"](
+        1, 1, 1, 98304, wg_p, ag_p, og_p, sg_p, gro_p, sm_p,
+        (out_g * in_g) >> 4, (in_g >> 7) * out_g, 1, 1, in_g, out_g,
+    )
+    got_grp = read_bf16_buf(og_b)
+    exp_grp = []
+    for r in range(rows_grp):
+        sr = smap_list[r]
+        for n in range(out_g):
+            acc_v = 0.0
+            for kt in range(in_g >> 7):
+                s_kt = sc_vals[n * (in_g >> 7) + kt]
+                sub = 0.0
+                for kk in range(128):
+                    k = kt * 128 + kk
+                    sub += act_vals[sr * in_g + k] * w_floats[n * in_g + k]
+                acc_v += sub * s_kt
+            exp_grp.append(acc_v)
+    assert_close("w29_std_gemm_grp_fp8_128x128_2x4", got_grp[:rows_grp * out_g], exp_grp, atol=3e-2, rtol=1.5e-2)
+    assert got_grp[rows_grp * out_g:] == [canary_bf] * 8
+
+    rows_hy, out_hy = 75, 101
+    wh_codes = [fp8_lut[(n * 5 + (k >> 7)) & 3][0] for n in range(out_hy) for k in range(in_g)]
+    wh_floats = [fp8_lut[(n * 5 + (k >> 7)) & 3][1] for n in range(out_hy) for k in range(in_g)]
+    sh_vals = [0.5 + 0.25 * ((n + kt) & 1) for kt in range(in_g >> 7) for n in range(out_hy)]
+    wh_b, wh_p = make_u8_buf(wh_codes)
+    sh_b, sh_p = make_f32_buf(sh_vals)
+    oh_b, oh_p = make_bf16_buf([-555.0] * (rows_hy * out_hy + 8))
+    args_hy = (ctypes.c_ubyte * 136)()
+    struct.pack_into("<QQQQ", args_hy, 0, wh_p, 0, 0, 0)
+    struct.pack_into("<QQQQ", args_hy, 32, sh_p, 0, 0, 0)
+    struct.pack_into("<QQQQ", args_hy, 64, oh_p, 0, 0, 0)
+    struct.pack_into("<IIII", args_hy, 96, out_hy, 0, 0, 0)
+    struct.pack_into("<IIIIII", args_hy, 112, 0, 1, 1, 1, 1, 1)
+    w29fns["hy4_multi_linear_fp8_128x128"](1, 1, 1, 98304, ctypes.byref(args_hy), ag_p, rows_hy, in_g)
+    got_hy = read_bf16_buf(oh_b)
+    exp_hy = []
+    for r in range(rows_hy):
+        for n in range(out_hy):
+            acc_v = 0.0
+            for kt in range(in_g >> 7):
+                s_kt = sh_vals[n * (in_g >> 7) + kt]
+                sub = sum(act_vals[r * in_g + kt * 128 + kk] * wh_floats[n * in_g + kt * 128 + kk] for kk in range(128))
+                acc_v += sub * s_kt
+            exp_hy.append(acc_v)
+    assert_close("w29_hy4_multi_linear_fp8_128x128_2x4", got_hy[:rows_hy * out_hy], exp_hy, atol=3e-2, rtol=1.5e-2)
+    assert got_hy[rows_hy * out_hy:] == [canary_bf] * 8
+
+    print("  PASS wave29 16-warp sh_gqa_shard_tiled_{128,192,512}_p (+NaN tail immunity) + 16-warp sh_attn_latent_prefill_512_{64,0} + 2D 2x4 FP8 128x128 GEMMs CPU-exec")
+    return 7
 
 
 if __name__ == "__main__":

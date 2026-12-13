@@ -5088,7 +5088,7 @@ static void opt_dedup_phys(KernelCompiler *kc) {
     if (kc->op_len == 0u) return;
     int any = 0; size_t ins_p = 1u; while (ins_p < kc->op_len && is_prol_uni_op(kc->ops[ins_p]->kind)) ins_p++;
     uint64_t body_uwr = kc_mutable_urs(kc, ins_p);
-    for (int pass = 0; kc->opt_mode >= 1 && pass < 5; ++pass) {
+    for (int pass = 0; pass < 5; ++pass) {
     CfgLive cl; kc_build_live1(kc, &cl); int pany = 0;
     uint64_t (*dom)[CFG_DOM_W] = NULL; int16_t *idom = NULL; uint16_t *depth = NULL; RegSet *bwr = NULL; CodeOp *(*pd_out)[256] = NULL;
     if (cl.nb > 1u && cl.nb <= CFG_DOM_MAX) {
@@ -5135,7 +5135,7 @@ static void opt_dedup_phys(KernelCompiler *kc) {
             if (op->pred == ISA_PT && !op->var_lat && !op->is_store && !op->is_bar && !op->is_branch && !op->is_exit && op->kind != OP_CS2R_GT && op->kind != OP_VOTE_ANY && op->pwrites == 0u && op->uwrites == 0u && is_single_gpr_wr(op) && !rset_has(&op->reads, op->a)) pdef[op->a] = op; }
         if (pd_out != NULL) for (uint32_t r = 0u; r < 255u; ++r) { CodeOp *pd = pdef[r]; if (pd != NULL && !rset_has(&vpend, r) && pd->preads == 0u && (pd->ureads & body_uwr) == 0ull && (pd->kind == OP_MOV_U || (pd->kind == OP_MOV_I && pd->imm != 0u) || opt_pure_cse_eq(pd, pd))) pd_out[b][r] = pd; } }
     skl2_xfree(pd_out); skl2_xfree(bwr); skl2_xfree(depth); skl2_xfree(idom); skl2_xfree(dom); cfg_free_liveness(&cl); if (!pany) break; }
-    if (any && kc->opt_mode >= 1) opt_eliminate_dead_writes(kc, kc->opt_mode);
+    if (any) opt_eliminate_dead_writes(kc, kc->opt_mode);
     for (int uchg = 1; uchg;) {
         uint64_t u_used = 0ull; size_t uw = 0u; uchg = 0;
         for (size_t i = 0u; i < kc->op_len; ++i) if (!(kc->ops[i]->kind == OP_MOV_R && kc->ops[i]->a == kc->ops[i]->b)) u_used |= kc->ops[i]->ureads;
@@ -5450,8 +5450,8 @@ static Skl2Insn *schedule_and_encode(KernelCompiler *kc, size_t *out_count) {
     uint32_t rbest = kc_used_regs(kc, NULL), obest = sm121_cta_occ(kc->kdef->block, rbest, kc->smem_bytes), r2 = rbest, wpc = (kc->kdef->block + 31u) / 32u;
     if (rbest > 18u && ((kc->strict_reg_budget && rbest > kc->kdef->regs) || sm121_cta_occ(kc->kdef->block, 32u, kc->smem_bytes) > obest)) {
         OpSnap sb = snap_ops(kc);
-        for (int m = 2; m >= 0 && ((kc->strict_reg_budget && rbest > kc->kdef->regs) || ((m > 0 || obest * wpc < 28u) && sm121_cta_occ(kc->kdef->block, m == 2 ? 32u : (r2 > 36u ? r2 - 20u : 16u), kc->smem_bytes) > obest)); --m) {
-            kc->ur_used = kc->ur_ever = u_s0; restore_ops(kc, &s0); optimize_ops(kc, m); reorder_ops(kc, m > 0, 0);
+        for (int m = 2; m >= -1 && ((kc->strict_reg_budget && rbest > kc->kdef->regs) || (m >= 0 && (m > 0 || obest * wpc < 28u) && sm121_cta_occ(kc->kdef->block, m == 2 ? 32u : (r2 > 36u ? r2 - 20u : 16u), kc->smem_bytes) > obest)); --m) {
+            kc->ur_used = kc->ur_ever = u_s0; restore_ops(kc, &s0); optimize_ops(kc, m > 0 ? m : 0); if (m >= 0) reorder_ops(kc, m > 0, 0);
             if ((m >= 2) == prev_c && ops_eq(kc, &spre)) continue;
             free_snap(&spre); spre = snap_ops(kc); prev_c = m >= 2;
             opt_compact_regs(kc, 1); opt_dedup_phys(kc); opt_clean_cfg(kc);
