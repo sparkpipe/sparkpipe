@@ -1740,9 +1740,13 @@ CEILING = 381715
 # native prmt_i+cvt_e4m3x4_bf16x4 on head_certified_fp8_score_mma_*, s_run ballot
 # bitmask on sh_gqa_shard_tiled_*_d, depbar_le(1) on moe_g5n_w2_k128 & cell_mx_k_loop,
 # and peeled straight-line ureg K-loops across mma/math/moe_mma/mma_gemm/mxfp_gemm/attention (-25 skl2).
-CEILING = 234782
+# Wave 36 (cmetric 96.25 -> 96.39): 101376B SM121 SMEM ceiling & pre-ACQBULK uniform hoist,
+# 16-48 warp promotions across d41_mx_gemm_small_32x64, qwen_hc_up/k3_32x64, k3_partial_add_attnres,
+# d41_hc_mix_norm_{staged,ksplit}_r{4,8}, g4_moe_exact_r4, mimo_mxfp4_m1, d41_cell_fp4_gemv,
+# skinny_dense_nvfp4_r16, ldsm_x4/pipeline(2) head kernels, and peeled causal_conv_tiled (-19 skl2).
+CEILING = 234763
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 33009
+SKL2_CEILING = 32990
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

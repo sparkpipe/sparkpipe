@@ -689,6 +689,7 @@ def main():
     checked += _test_wave33_xor_head_proj_q38_draft_gqa128_and_nvfp4_w2()
     checked += _test_wave34_recurrent_snapshots_xor_idx_tile12_and_skinny_32w()
     checked += _test_wave35_48warp_topk_prmt_head_cert_srun_gqa_and_peeled_kloops()
+    checked += _test_wave36_mxfp_small_head_ldsm_pipeline_attnres_and_peeled_conv()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -5237,6 +5238,117 @@ def _test_wave35_48warp_topk_prmt_head_cert_srun_gqa_and_peeled_kloops():
     assert_close("w35_g4_exact_gate_up_act_r4", read_bf16_buf(gu_o_b), [0.0] * (gu_m * gu_ffn), atol=1e-3, rtol=1e-3)
 
     print("  PASS wave35 48-warp ge_ topk/idx_select + prmt head_cert_16x64 (kt=1,3 odd-stride) + s_run ballot gqa_128_d + peeled fp8/kv_b/g4_gu CPU-exec")
+    return 7
+
+
+def _test_wave36_mxfp_small_head_ldsm_pipeline_attnres_and_peeled_conv():
+    _, w36fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mxfp_gemm.skl2", ["d41_mx_gemm_small_32x64_bf16"]),
+        (
+            "skl2/kernels/head.skl2",
+            [
+                "head_certified_rescore_f32_bf16",
+                "head_certified_fp8_quantize_256",
+                "head_certified_fp8_score_mma_16x64",
+                "head_softmax_pdl_f32",
+            ],
+        ),
+        ("skl2/kernels/recurrent.skl2", ["causal_conv_tiled_4_swish_bf16_pdl"]),
+        ("skl2/kernels/norm_rope.skl2", ["k3_partial_add_attnres_slice_256"]),
+    ])
+
+    # 1. Peeled 2-stage depbar_le(1) d41_mx_gemm_small_32x64_bf16 across k_tiles = 1, 2, 4 (K = 128, 256, 512):
+    for kt36 in (1, 2, 4):
+        m36, n36, k36 = 19, 37, kt36 * 128
+        ma_b, ma_p = make_u8_buf([0x38 if ((r + (k >> 5)) & 1) == 0 else 0x40 for r in range(m36) for k in range(k36)])
+        as_b, as_p = make_u8_buf([127] * (m36 * (k36 // 32)))
+        mw_b, mw_p = make_u8_buf([0x30] * (n36 * k36))
+        ws_b, ws_p = make_u8_buf([127] * (n36 * (k36 // 32)))
+        ob_b, ob_p = make_bf16_buf([-777.0] * (m36 * n36))
+        w36fns["d41_mx_gemm_small_32x64_bf16"](1, 1, 1, 0, ma_p, as_p, mw_p, ws_p, ob_p, n36, 0, 0, 0, 0, m36, k36, n36, 0, 0, 0, 0, 0)
+        exp_mx36 = []
+        for r in range(m36):
+            tot = sum(32.0 * (1.0 if ((r + g) & 1) == 0 else 2.0) * 0.5 for g in range(k36 // 32))
+            exp_mx36.extend([tot] * n36)
+        assert_close(f"w36_d41_mx_gemm_small_32x64_bf16_kt{kt36}", read_bf16_buf(ob_b), exp_mx36, atol=1e-2, rtol=1e-3)
+
+    # 2. head_certified_rescore_f32_bf16 16B-aligned pipeline(2) ldg128 + tail (hd=520, 16B aligned rows):
+    hd36 = 520
+    h36_b, h36_p = make_bf16_buf([0.5 if (i & 1) == 0 else 0.25 for i in range(hd36)])
+    w36_vals = [1.0] * hd36 + [2.0] * hd36 + [0.5] * hd36
+    w36_b, w36_p = make_bf16_buf(w36_vals)
+    cids36_b, cids36_p = make_u32_buf([0, 1, 2])
+    ccnt36_b, ccnt36_p = make_u32_buf([3])
+    ps36_b, ps36_p = make_f32_buf([0.0])
+    pc36_b, pc36_p = make_u32_buf([99])
+    w36fns["head_certified_rescore_f32_bf16"](1, 1, 1, hd36 * 4, h36_p, w36_p, cids36_p, ccnt36_p, ps36_p, pc36_p, hd36)
+    exp_best = sum((0.5 if (i & 1) == 0 else 0.25) * 2.0 for i in range(hd36))
+    assert abs(ps36_b[0] - exp_best) < 1e-2 and pc36_b[0] == 1, (ps36_b[0], exp_best, pc36_b[0])
+
+    # 3. head_certified_fp8_quantize_256 pipeline(2) g8+=8 fast path + tail groups + head_certified_fp8_score_mma_16x64 ldsm_x4:
+    hq_cand, hq_dim = 5, 320
+    hq_grps = hq_dim // 32
+    hq_w_b, hq_w_p = make_bf16_buf([0.5 * (1 + (c % 3)) for c in range(hq_cand) for _ in range(hq_dim)])
+    sh_p_b, sh_p_p = make_u8_buf([0] * (hq_cand * hq_dim))
+    sh_s_b, sh_s_p = make_f32_buf([0.0] * (hq_cand * hq_grps))
+    cn_b, cn_p = make_f32_buf([0.0] * (hq_cand * hq_grps))
+    w36fns["head_certified_fp8_quantize_256"](1, 1, 1, 0, hq_w_p, sh_p_p, sh_s_p, cn_p, hq_cand, hq_dim)
+    assert all(s > 0.0 for s in sh_s_b), list(sh_s_b)[:12]
+    mh36 = 3
+    hh_b, hh_p = make_bf16_buf([0.25] * (mh36 * hq_dim))
+    hn_b, hn_p = make_f32_buf([math.sqrt(32 * 0.0625)] * (mh36 * hq_grps))
+    cs_b, cs_p = make_f32_buf([-99.0] * (mh36 * hq_cand))
+    bn_b, bn_p = make_f32_buf([-99.0] * (mh36 * hq_cand))
+    w36fns["head_certified_fp8_score_mma_16x64"](1, 1, 1, 0, hh_p, sh_p_p, sh_s_p, cn_p, hn_p, cs_p, bn_p, hq_cand, mh36, hq_cand, hq_dim)
+    for r in range(mh36):
+        for c in range(hq_cand):
+            exact = hq_dim * 0.25 * (0.5 * (1 + (c % 3)))
+            got_c = cs_b[r * hq_cand + c]
+            got_b = bn_b[r * hq_cand + c]
+            assert abs(got_c - exact) <= got_b and got_b < 2.0, (r, c, got_c, exact, got_b)
+
+    # 4. head_softmax_pdl_f32 FAST==1 (16B-aligned, vocab=520) and FAST==0 (vocab=519):
+    for sm_v in (520, 519):
+        lg_vals = [float((i % 7) - 3) for i in range(sm_v)]
+        lg_b, lg_p = make_f32_buf(lg_vals)
+        w36fns["head_softmax_pdl_f32"](1, 1, 1, 0, lg_p, 1, sm_v, 2.0)
+        exps = [math.exp((x * 0.5) - max(y * 0.5 for y in lg_vals)) for x in lg_vals]
+        s_exps = sum(exps)
+        assert_close(f"w36_head_softmax_v{sm_v}", list(lg_b), [e / s_exps for e in exps], atol=1e-4, rtol=1e-3)
+
+    # 5. Peeled multi-tile causal_conv_tiled_4_swish_bf16_pdl across 140 rows (64 + 64 + 12) + commit=1 state writeback:
+    cv_ch, cv_rows = 32, 140
+    win36_b, win36_p = make_bf16_buf([0.25] * (cv_ch * 4))
+    si36_b, si36_p = make_u32_buf([0])
+    srb36_b, srb36_p = make_u32_buf([0])
+    src36_b, src36_p = make_u32_buf([cv_rows])
+    cin36_vals = [0.5 if ((r // 17) & 1) == 0 else -0.25 for r in range(cv_rows) for _ in range(cv_ch)]
+    cin36_b, cin36_p = make_bf16_buf(cin36_vals)
+    cw36_b, cw36_p = make_bf16_buf([0.25, 0.5, 0.25, 1.0] * cv_ch)
+    cout36_b, cout36_p = make_bf16_buf([-99.0] * (cv_rows * cv_ch))
+    w36fns["causal_conv_tiled_4_swish_bf16_pdl"](1, 1, 1, 0, win36_p, si36_p, srb36_p, src36_p, cin36_p, cw36_p, cout36_p, cv_ch, 1, 1, 0)
+    got_cv = read_bf16_buf(cout36_b)
+    hist_taps = [0.25, 0.25, 0.25] + [0.5 if ((r // 17) & 1) == 0 else -0.25 for r in range(cv_rows)]
+    exp_cv = []
+    for r in range(cv_rows):
+        s_lin = 0.25 * hist_taps[r] + 0.5 * hist_taps[r + 1] + 0.25 * hist_taps[r + 2] + 1.0 * hist_taps[r + 3]
+        sw = s_lin / (1.0 + math.exp(-s_lin))
+        exp_cv.extend([sw] * cv_ch)
+    assert_close("w36_causal_conv_peeled_140rows", got_cv, exp_cv, atol=2e-2, rtol=2e-2)
+    win_after = read_bf16_buf(win36_b)
+    assert_close("w36_causal_conv_commit_window", win_after[:4], hist_taps[-4:], atol=1e-3, rtol=1e-3)
+
+    # 6. 48-warp k3_partial_add_attnres_slice_256 (s_sw removed, direct ldg128_persist(score_w)):
+    ar_src, ar_rows, ar_hid = 2, 2, 64
+    ar_bank_b, ar_bank_p = make_bf16_buf([1.0] * (ar_rows * ar_hid) + [0.0] * (ar_rows * ar_hid))
+    ar_part_b, ar_part_p = make_bf16_buf([0.5] * (ar_rows * ar_hid))
+    ar_io_b, ar_io_p = make_bf16_buf([0.5] * (ar_rows * ar_hid))
+    ar_sw_b, ar_sw_p = make_bf16_buf([0.0] * ar_hid)
+    w36fns["k3_partial_add_attnres_slice_256"](2, 1, 1, 0, ar_bank_p, ar_part_p, ar_io_p, ar_sw_p, ar_src, ar_rows, 0, ar_rows, 0, ar_hid, 1e-5)
+    assert_close("w36_k3_partial_add_attnres_slice_partial", read_bf16_buf(ar_part_b), [1.0] * (ar_rows * ar_hid), atol=1e-2, rtol=1e-2)
+    assert_close("w36_k3_partial_add_attnres_slice_mix", read_bf16_buf(ar_io_b), [1.0] * (ar_rows * ar_hid), atol=1e-2, rtol=1e-2)
+
+    print("  PASS wave36 peeled 32x64 mxfp_gemm + 16B rescore/quantize/ldsm_x4/softmax head + 140-row peeled causal_conv + 48-warp attnres_slice CPU-exec")
     return 7
 
 
