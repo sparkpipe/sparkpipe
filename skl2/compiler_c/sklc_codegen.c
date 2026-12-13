@@ -4155,7 +4155,7 @@ static uint32_t sm121_cta_occ(uint32_t threads, uint32_t regs, uint32_t smem_byt
     uint32_t warps = (threads + 31u) / 32u, blocks = 48u / (warps ? warps : 1u) < 24u ? 48u / (warps ? warps : 1u) : 24u;
     if (threads == 0u || warps > 48u) return 0u;
     if (regs != 0u) { uint32_t pw = ((regs * 32u) + 255u) & ~255u, rb = 65536u / pw / warps; if (rb < blocks) blocks = rb; }
-    if (smem_bytes != 0u) { uint32_t pb = (smem_bytes + 127u) & ~127u, sb = pb <= 102400u ? 102400u / pb : 0u; if (sb < blocks) blocks = sb; }
+    if (smem_bytes != 0u) { uint32_t pb = (smem_bytes + 127u) & ~127u, sb = pb <= 101376u ? 101376u / pb : 0u; if (sb < blocks) blocks = sb; }
     return blocks; }
 static void opt_compact_regs(KernelCompiler *kc, int allow_sub) {
     if (kc->op_len == 0u) return;
@@ -5300,7 +5300,7 @@ static void opt_hoist_before_acqbulk(KernelCompiler *kc) {
     for (size_t i = 0u; i < kc->op_len; ++i) { const CodeOp *op = kc->ops[i]; if (op->kind == OP_ACQBULK && op->pred == ISA_PT) { acq = i; break; } if (op->kind == OP_LABEL || op->is_branch || op->is_exit || op->is_bar) return; }
     for (size_t j = acq + 1u; j < kc->op_len; ++j) {
         CodeOp *op = kc->ops[j]; if (op->kind == OP_LABEL || op->is_branch || op->is_exit || op->is_bar) break;
-        if (op->pred == ISA_PT && op->forced_wait == 0u && op->preads == 0u && op->pwrites == 0u && ((op->kind == OP_LDC && op->d == ISA_RZ) || op->kind == OP_S2R || is_prol_uni_op(op->kind)) && !rset_intersects(&op->reads, &sr) && !rset_intersects(&op->writes, &sr) && ((op->ureads | op->uwrites) & su) == 0ull) {
+        if (op->pred == ISA_PT && op->forced_wait == 0u && op->preads == 0u && op->pwrites == 0u && ((op->kind == OP_LDC && op->d == ISA_RZ) || op->kind == OP_S2R || op->kind == OP_LDCU || op->kind == OP_S2UR || op->kind == OP_UMOV_I || is_prol_uni_op(op->kind)) && !rset_intersects(&op->reads, &sr) && !rset_intersects(&op->writes, &sr) && ((op->ureads | op->uwrites) & su) == 0ull) {
             for (size_t k = j; k > acq; --k) { kc->ops[k] = kc->ops[k - 1u]; } kc->ops[acq++] = op;
         } else { rset_or(&sr, &op->reads); rset_or(&sr, &op->writes); rset_or(&sr, &op->mem_addr_reads); su |= op->ureads | op->uwrites; } } }
 static uint32_t tune_block_reuse(CodeOp **ops, size_t len, size_t i, uint32_t latch_r[3]) {
