@@ -136,7 +136,7 @@ instantiate head_rmsnorm_generic_pdl<1, 2, 0, 48> as head_rmsnorm_sigmoid_gate_o
     } else if constexpr (MODE == 1) {
         reg u32 lane = lane_id(); reg u32 task = (ctaid_x() << 2) + warp_id();
         if (task < rows1 * heads) {
-            reg u32 q_row = 0; reg u32 head = 0; u32_divmod(task, heads, q_row, head);
+            reg u32 head = task; if (head >= heads) { reg u32 q_row = 0; u32_divmod(task, heads, q_row, head); }
             reg u64 qp = ptr_add(query_bf16, task, 256); reg u64 kp = ptr_add(key_bf16, task, 256); reg u64 dp = ptr_add(decay_logit_bf16, task, 256); reg u64 cbp = ptr_add(channel_bias, head, 512); reg u64 rp = ptr_add(retention, task, 512);
             reg f32 qv[4]; reg f32 kv[4]; reg f32 qs[4]; reg f32 ks[4];
             unroll (i = 0..4) { reg u32 off = (i << 5) + lane; qv[i] = bf16_lo(ldg16_stream(ptr_add(qp, off, 2))); kv[i] = bf16_lo(ldg16_stream(ptr_add(kp, off, 2))); warp_sq_bcast(qv[i], qs[i]); warp_sq_bcast(kv[i], ks[i]); }

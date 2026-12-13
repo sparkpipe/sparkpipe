@@ -18,8 +18,7 @@
 #define LM_CAUSAL_CONV_SERIAL_ROWS 4u
 
 typedef enum LmConvActivation { LM_CONV_NONE = 0, LM_CONV_SWISH = 1, LM_CONV_SWISH_ONCE = 2 } LmConvActivation;
-typedef struct LmCausalConvStreamsC { uint16_t *window[LM_CAUSAL_CONV_STREAMS]; const uint16_t *input_bf16[LM_CAUSAL_CONV_STREAMS]; const void *weight[LM_CAUSAL_CONV_STREAMS]; uint16_t *output_bf16[LM_CAUSAL_CONV_STREAMS]; uint32_t channels[LM_CAUSAL_CONV_STREAMS]; } LmCausalConvStreamsC;
-
+typedef struct LmCausalConvStreamsC { uint16_t *window[LM_CAUSAL_CONV_STREAMS]; const uint16_t *input_bf16[LM_CAUSAL_CONV_STREAMS]; const void *weight[LM_CAUSAL_CONV_STREAMS]; uint16_t *output_bf16[LM_CAUSAL_CONV_STREAMS]; uint32_t channels[LM_CAUSAL_CONV_STREAMS]; } LmCausalConvStreamsC; _Static_assert(sizeof(LmCausalConvStreamsC) == 112u && _Alignof(LmCausalConvStreamsC) == 8u, "LmCausalConvStreamsC blob ABI");
 static inline uint64_t LmDeltaRuleSnapshotBytes(uint32_t kh, uint32_t kd, uint32_t vd) { return (uint64_t)LM_DELTA_SNAPSHOT_MAX * kh * kd * vd * sizeof(float); }
 
 #if defined(SPARKPIPE_SKL2_HOST_LAUNCH)
@@ -69,6 +68,9 @@ static inline SparkGpuError LmCausalConvLaunchC(uint32_t k, uint32_t act, uint32
 
 static inline SparkGpuError LmCausalConvStreamsLaunchC(uint32_t k, uint32_t act, uint32_t wf32, const LmCausalConvStreamsC *st, const uint32_t *si, const uint32_t *srb, const uint32_t *src, uint32_t seq, uint32_t cmt, const uint32_t *sri, uint32_t rows, SparkGpuStream sm, const uint32_t *pr)
 {
+	const uint32_t c01 = st->channels[0] > st->channels[1] ? st->channels[0] : st->channels[1], cm = c01 > st->channels[2] ? c01 : st->channels[2], gs = (cm + LM_CAUSAL_CONV_TILE_THREADS - 1u) / LM_CAUSAL_CONV_TILE_THREADS;
+	if ( k == 4u && act == LM_CONV_SWISH && seq != 0u && st->channels[0] != 0u && st->channels[1] != 0u && st->channels[2] != 0u && (pr != 0 || rows <= LM_CAUSAL_CONV_SERIAL_ROWS * seq) && (uint64_t)seq * gs * LM_CAUSAL_CONV_STREAMS <= 20u && (wf32 != 0u || pr == 0) )
+		return wf32 != 0u ? AttnSharedSkl2_sh_causal_conv_3s_serial_4_swish_f32(seq, gs, LM_CAUSAL_CONV_STREAMS, 0u, 1u, sm, st, si, srb, src, seq, cmt, sri, pr) : AttnSharedSkl2_sh_causal_conv_3s_serial_4_swish_bf16(seq, gs, LM_CAUSAL_CONV_STREAMS, 0u, 1u, sm, st, si, srb, src, seq, cmt, sri, pr);
 	for ( uint32_t i = 0u; i < LM_CAUSAL_CONV_STREAMS; ++i )
 	{ SparkGpuError e = LmCausalConvLaunchC(k, act, wf32, 1u, st->window[i], si, srb, src, st->input_bf16[i], st->weight[i], st->output_bf16[i], st->channels[i], seq, cmt, sri, rows, sm, pr); if ( e != SPARK_GPU_SUCCESS ) return e; }
 	return SPARK_GPU_SUCCESS;
