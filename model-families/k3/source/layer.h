@@ -610,8 +610,7 @@ static inline int32_t K3LayerMlaDownSlice(const K3LayerBuffers *b, uint32_t rows
 	if ( b->prefill_wave == 0u && rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
 		LmIsAligned16(qw) && LmIsAligned16(kw) && LmIsAligned16(b->normed_bf16) && (query & 1u) == 0u && (key & 1u) == 0u )
 	{
-		K3SplitKTarget st[2];
-		memset(st, 0, sizeof(st));
+		K3SplitKTarget st[2] = { { 0 } };
 		st[0].weight = qw; st[0].out_bf16 = b->latent_bf16; st[0].n = query; st[0].stride = query + key;
 		st[1].weight = kw; st[1].out_bf16 = b->latent_bf16; st[1].n = key; st[1].stride = query + key; st[1].col_offset = query;
 		return K3SplitKMmaLaunch(st, 2u, b->normed_bf16, (float *)b->gate_up_bf16, rows, K3_HIDDEN, 10u, (uint16_t *)0, stream);
@@ -1497,8 +1496,7 @@ static inline int32_t K3LayerLatentMoeC(const K3LayerBuffers *b, uint32_t rows, 
 				if ( b->prefill_wave == 0u && rows > LM_SKINNY_ROWS_WIDE && rows <= 64u && b->row_invariant == 0u && b->gate_up_bf16 != 0 &&
 					LmIsAligned16(b->routed_down_weight) && LmIsAligned16(rslice) && LmIsAligned16(b->normed_bf16) && (slice & 1u) == 0u && (experts & 1u) == 0u )
 				{
-					K3SplitKTarget st[2];
-					memset(st, 0, sizeof(st));
+					K3SplitKTarget st[2] = { { 0 } };
 					st[0].weight = (const uint8_t *)b->routed_down_weight; st[0].out_bf16 = b->latent_bf16; st[0].n = slice; st[0].stride = slice;
 					st[1].weight = rslice; st[1].out_f32 = K3_ROUTER_SLICE(b, rows); st[1].n = experts; st[1].stride = experts;
 					return K3SplitKMmaLaunch(st, 2u, b->normed_bf16, (float *)b->gate_up_bf16, rows, K3_HIDDEN, 8u, (uint16_t *)0, stream);

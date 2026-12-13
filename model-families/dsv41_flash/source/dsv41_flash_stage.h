@@ -1541,11 +1541,11 @@ static int32_t D41FusedRoutes(D41ModelState *s, const D41Layer *l, const SparkSt
 	return D41FusedRouteLaunch(&f, rows, stream);
 }
 #if D41_HELD_EXPERTS + 1u <= 96u
-static SparkStatus D41LaunchFusedRouterBalance(D41ModelState *s, const D41Layer *l, const SparkStageRunnerStep *step, uint32_t index, uint32_t copies, uint32_t rows, uint32_t bal_ri, SparkGpuStream stream)
+static SparkStatus D41LaunchFusedRouterBalance(D41ModelState *s, const D41Layer *l, const SparkStageRunnerStep *step, uint32_t index, uint32_t copies, uint32_t rows, uint32_t bal_ri, uint32_t act_groups, SparkGpuStream stream)
 {
 	const uint32_t mr = rows == 1u ? 1u : rows <= 4u ? 4u : rows <= 8u ? 8u : 12u;
 	LmWeightPrefetchNote(stream, l->router, (uint64_t)D41_EXPERTS * D41_HIDDEN * sizeof(uint16_t));
-	(void)D41FusedRouterBalanceLaunchC(D41_TP, D41_LOCAL_EXPERTS, D41_HELD_EXPERTS + 1u, mr, D41Grid1(D41_EXPERTS), stream, l->router, s->x, s->router_logits, l->router_bias, D41_ROUTE_SCALE, step->route_fault, s->route_expert, s->route_weight, s->route_global, rows, s->base.tp_rank, copies, bal_ri, s->expert_owner + (uint64_t)index * D41_EXPERTS, s->expert_backup + (uint64_t)index * D41_BACKUP_COPIES * D41_EXPERTS, s->expert_group + (uint64_t)index * D41_EXPERTS, s->group_row_offset, s->route_packed_row, s->route_source_token, (uint32_t)LmLaunchGroupedTileM(rows, D41_TOPK, D41_HELD_EXPERTS + 1u), (2u * D41_MOE_INTER + D41_GEMM_TILE_N - 1u) / D41_GEMM_TILE_N, s->tile_prefix_up, (D41_HIDDEN + D41_GEMM_TILE_N - 1u) / D41_GEMM_TILE_N, s->tile_prefix_down, s->packed_weight, s->route_counters, (const uint32_t *)0);
+	(void)D41FusedRouterBalanceLaunchC(D41_TP, D41_LOCAL_EXPERTS, D41_HELD_EXPERTS + 1u, mr, D41Grid1(D41_EXPERTS), stream, l->router, s->x, s->router_logits, l->router_bias, D41_ROUTE_SCALE, step->route_fault, s->route_expert, s->route_weight, s->route_global, rows, s->base.tp_rank, copies, bal_ri, s->expert_owner + (uint64_t)index * D41_EXPERTS, s->expert_backup + (uint64_t)index * D41_BACKUP_COPIES * D41_EXPERTS, s->expert_group + (uint64_t)index * D41_EXPERTS, s->group_row_offset, s->route_packed_row, s->route_source_token, (uint32_t)LmLaunchGroupedTileM(rows, D41_TOPK, D41_HELD_EXPERTS + 1u), (2u * D41_MOE_INTER + D41_GEMM_TILE_N - 1u) / D41_GEMM_TILE_N, s->tile_prefix_up, act_groups != 0u ? act_groups : (D41_HIDDEN + D41_GEMM_TILE_N - 1u) / D41_GEMM_TILE_N, act_groups != 0u ? (uint32_t *)0 : s->tile_prefix_down, s->packed_weight, s->route_counters, (const uint32_t *)0);
 	return D41Launched();
 }
 #endif
@@ -1555,7 +1555,7 @@ static int32_t D41MoeWholeSplitW13(D41ModelState *s, const D41Layer *l, uint16_t
 	if ( fast_dir != 0u )
 	{
 		const uint32_t ma = routes < groups ? routes : groups;
-		(void)D41CompactActiveExpertsLaunchC(D41_HELD_EXPERTS, D41Grid1(1u), stream, s->group_row_offset, s->tile_prefix_up, groups);
+		if ( fast_dir == 1u ) (void)D41CompactActiveExpertsLaunchC(D41_HELD_EXPERTS, D41Grid1(1u), stream, s->group_row_offset, s->tile_prefix_up, groups);
 		return D41CellMxSplitW13DirectLaunchC(1u, D41_HELD_EXPERTS, D41_HIDDEN, 2u * D41_MOE_INTER, D41Grid1(ma * ((2u * D41_MOE_INTER) / 64u)), stream, l->e_w13_cells, bal != 0u ? l->e_w13_backup : (const uint8_t *)0, bal != 0u ? D41_LOCAL_EXPERTS : 0u, s->mx.codes, s->mx.scales, gu, s->group_row_offset, s->route_source_token, s->tile_prefix_up, routes) == SPARK_GPU_SUCCESS ? LM_LAUNCH_OK : LM_LAUNCH_ERR_LAUNCH;
 	}
 #endif
@@ -1610,11 +1610,12 @@ static SparkStatus D41MoeWhole(D41ModelState *s, const D41Layer *l, const SparkS
 	const uint32_t routed = bal == 0u ? D41RoutesFuse(s, rows) : 0u, bal_ri = s->row_invariant != 0u || rows <= D41_VERIFY_INVARIANT_SEQS ? 1u : 0u;
 	const uint32_t fbal = bal != 0u && s->own_rows == 0u && s->dump == 0 && rows <= 256u && D41_HELD_EXPERTS + 1u <= 96u ? 1u : 0u;
 	const uint32_t frbal = fbal != 0u && rows <= 12u && (((uintptr_t)l->router | (uintptr_t)s->x) & 15u) == 0u ? 1u : 0u;
-	const uint32_t fbal_topk = fbal != 0u && rows <= 8u ? 1u : 0u;
+	const uint32_t fbal_topk = fbal != 0u && rows <= 8u ? 1u : 0u, fast_r16 = D41_ROWS && s->dump == 0 && (rows <= 16u || s->row_invariant != 0u) ? 1u : 0u;
+	const uint32_t act_bal = fbal != 0u && fast_r16 != 0u && in_mx != 0u && mx_down != 0u ? 1u : 0u;
 	if ( frbal != 0u )
 	{
 #if D41_HELD_EXPERTS + 1u <= 96u
-		if ( D41LaunchFusedRouterBalance(s, l, step, index, copies, rows, bal_ri, stream) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
+		if ( D41LaunchFusedRouterBalance(s, l, step, index, copies, rows, bal_ri, act_bal != 0u ? groups : 0u, stream) != SPARK_STATUS_OK ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 #endif
 	}
 	else if ( s->own_rows == 0u && (D41Project(l->router, s->x, 0, s->router_logits, rows, D41_HIDDEN, D41_EXPERTS, sms, s->row_invariant, stream) != LM_LAUNCH_OK ||
@@ -1632,7 +1633,7 @@ static SparkStatus D41MoeWhole(D41ModelState *s, const D41Layer *l, const SparkS
 		if ( fbal != 0u )
 		{
 #if D41_HELD_EXPERTS + 1u <= 96u
-			(void)D41TopkBalanceRouteLaunchC(D41_TP, D41_LOCAL_EXPERTS, D41_HELD_EXPERTS + 1u, fbal_topk, D41Grid1(1u), stream, s->router_logits, l->router_bias, D41_ROUTE_SCALE, step->route_fault, s->route_expert, s->route_weight, s->route_global, rows, s->base.tp_rank, copies, bal_ri, s->expert_owner + (uint64_t)index * D41_EXPERTS, s->expert_backup + (uint64_t)index * D41_BACKUP_COPIES * D41_EXPERTS, s->expert_group + (uint64_t)index * D41_EXPERTS, s->group_row_offset, s->route_packed_row, s->route_source_token, (uint32_t)LmLaunchGroupedTileM(rows, D41_TOPK, D41_HELD_EXPERTS + 1u), (2u * D41_MOE_INTER + D41_GEMM_TILE_N - 1u) / D41_GEMM_TILE_N, s->tile_prefix_up, (D41_HIDDEN + D41_GEMM_TILE_N - 1u) / D41_GEMM_TILE_N, s->tile_prefix_down, s->packed_weight);
+			(void)D41TopkBalanceRouteLaunchC(D41_TP, D41_LOCAL_EXPERTS, D41_HELD_EXPERTS + 1u, fbal_topk, D41Grid1(1u), stream, s->router_logits, l->router_bias, D41_ROUTE_SCALE, step->route_fault, s->route_expert, s->route_weight, s->route_global, rows, s->base.tp_rank, copies, bal_ri, s->expert_owner + (uint64_t)index * D41_EXPERTS, s->expert_backup + (uint64_t)index * D41_BACKUP_COPIES * D41_EXPERTS, s->expert_group + (uint64_t)index * D41_EXPERTS, s->group_row_offset, s->route_packed_row, s->route_source_token, (uint32_t)LmLaunchGroupedTileM(rows, D41_TOPK, D41_HELD_EXPERTS + 1u), (2u * D41_MOE_INTER + D41_GEMM_TILE_N - 1u) / D41_GEMM_TILE_N, s->tile_prefix_up, act_bal != 0u ? groups : (D41_HIDDEN + D41_GEMM_TILE_N - 1u) / D41_GEMM_TILE_N, act_bal != 0u ? (uint32_t *)0 : s->tile_prefix_down, s->packed_weight);
 #endif
 		}
 		else if ( bal != 0u )
@@ -1644,11 +1645,10 @@ static SparkStatus D41MoeWhole(D41ModelState *s, const D41Layer *l, const SparkS
 				LmPackedRouteWeightLaunch(s->route_packed_row, s->route_weight, s->packed_weight, routes, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
 	}
-	const uint32_t fast_r16 = D41_ROWS && s->dump == 0 && (rows <= 16u || s->row_invariant != 0u) ? 1u : 0u;
 	const uint32_t sp_mx = split != 0u && in_mx != 0u && D41MxReady(&s->mx, rows, sp_width, s->row_invariant) != 0u ? 1u : 0u;
 	const uint32_t sh_mx = sh_rows != 0u && D41MxReady(&s->mx, sh_rows, s->shared_width, s->row_invariant) != 0u ? 1u : 0u;
 	D41Mx sh_in = { s->mx.codes + (uint64_t)sf * D41_HIDDEN, s->mx.scales + (uint64_t)sf * (D41_HIDDEN / D41_FP8_BLOCK), s->mx.grid };
-	if ( (in_mx != 0u && mx_down != 0u ? D41MoeWholeSplitW13(s, l, gu, bal, groups, routes, fast_r16, stream) :
+	if ( (in_mx != 0u && mx_down != 0u ? D41MoeWholeSplitW13(s, l, gu, bal, groups, routes, fast_r16 + act_bal, stream) :
 			D41ExpertsSplit(l->e_w13_cells, s->xq, gu, s, rows, routes, 0u, D41_HIDDEN, 2u * D41_MOE_INTER, groups, stream, bal != 0u ? l->e_w13_backup : (const uint8_t *)0, D41_LOCAL_EXPERTS)) != LM_LAUNCH_OK ||
 		(split != 0u ? (sp_mx != 0u ? D41LinearPairMxEx(&l->sh_w1_split, &l->sh_w3_split, &s->mx, s->shared_gate, s->shared_up, rows, D41_HIDDEN, sp_width, sp_width, sms, stream, 0, 0, 0, 0u, s->row_invariant) :
 			D41LinearPair(&l->sh_w1_split, &l->sh_w3_split, s->xq, s->shared_gate, s->shared_up, rows, D41_HIDDEN, sp_width, sp_width, sms, s->row_invariant, (const D41Mx *)0, stream)) != LM_LAUNCH_OK :

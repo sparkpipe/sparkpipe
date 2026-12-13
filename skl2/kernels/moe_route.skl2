@@ -192,11 +192,12 @@ macro moe_d41_balance_seq(route_expert, route_weight, route_global, rows, tk, ra
 macro moe_d41_balance_pack(route_expert, route_weight, routes, tk, held_plus_one, tile_m, neuron_tiles_up, neuron_tiles_down, group_row_offset, tile_prefix_up, tile_prefix_down, route_packed_row, route_source_token, packed_weight, s_whist, s_scan, tid, wid, lane) {
     reg u32 w_beg = 0; reg u32 w_end = 0; route_warp_hist_count(route_expert, routes, held_plus_one, wid, lane, s_whist, w_beg, w_end);
     reg u32 c = 0; if (tid < held_plus_one) { unroll (w = 0..8) { c = c + lds32(s_whist, w * held_plus_one + tid); } }
-    reg u32 mt = 0; moe_tile_count_div(c, tile_m, mt); reg u32 up = mt * neuron_tiles_up; reg u32 dn = mt * neuron_tiles_down;
-    reg u32 bc = 0; reg u32 bu = 0; reg u32 bd = 0; moe_block_scan3_u32(c, up, dn, s_scan, 0, wid, lane, bc, bu, bd); reg u32 has_tp = 0; moe_has_tile_prefix(tile_prefix_up, tile_prefix_down, has_tp);
+    reg u32 has_tp = 0; moe_has_tile_prefix(tile_prefix_up, tile_prefix_down, has_tp); reg u32 has_act = (has_tp == 0 && (tile_prefix_up[0] | tile_prefix_up[1]) != 0) ? 1 : 0;
+    reg u32 mt = 0; moe_tile_count_div(c, tile_m, mt); reg u32 up = (has_act != 0) ? ((tid < neuron_tiles_down && c != 0) ? 1 : 0) : (mt * neuron_tiles_up); reg u32 dn = mt * neuron_tiles_down;
+    reg u32 bc = 0; reg u32 bu = 0; reg u32 bd = 0; moe_block_scan3_u32(c, up, dn, s_scan, 0, wid, lane, bc, bu, bd);
     if (tid < held_plus_one) {
-        moe_emit_tile_prefixes(group_row_offset, tile_prefix_up, tile_prefix_down, tid, bc, bu, bd, has_tp);
-        if (tid + 1 == held_plus_one) { moe_emit_tile_prefixes(group_row_offset, tile_prefix_up, tile_prefix_down, held_plus_one, bc + c, bu + up, bd + dn, has_tp); }
+        moe_emit_tile_prefixes(group_row_offset, tile_prefix_up, tile_prefix_down, tid, bc, bu, bd, has_tp); if (has_act != 0 && up != 0) { stg32(ptr_add(tile_prefix_up, bu, 4), tid); }
+        if (tid + 1 == held_plus_one) { moe_emit_tile_prefixes(group_row_offset, tile_prefix_up, tile_prefix_down, held_plus_one, bc + c, bu + up, bd + dn, has_tp); if (has_act != 0) { stg32(ptr_add(tile_prefix_up, tid, 4), bu + up); } }
         reg u32 run = bc; unroll (w = 0..8) { reg u32 cnt = lds32(s_whist, w * held_plus_one + tid); sts32(s_whist, w * held_plus_one + tid, run); run = run + cnt; }
     }
     barrier();
