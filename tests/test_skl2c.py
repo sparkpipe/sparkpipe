@@ -10900,7 +10900,88 @@ def test_wave36_16_48warp_occ_peeled_mxfp_conv_and_head_ldsm_pipeline():
                     assert ldsm >= min_ldsm, f"{kn}: expected ldsm >= {min_ldsm}, got {ldsm}"
 
 
+def test_wave37_vec128_linear_head_nemotron_32warp_route_and_ldsm_bf16_mma():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest, sm121_active_warps
+
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        for rel, checks in (
+            (
+                "skl2/kernels/linear.skl2",
+                (("d41_bf16_linear_256", 40, 0, 48, 0),),
+            ),
+            (
+                "skl2/kernels/moe_route.skl2",
+                (
+                    ("ling_group_route_small_256", 64, 4364, 32, 0),
+                    ("ling_group_topk_256", 64, 0, 32, 0),
+                    ("hy4_sigmoid_route_small_256", 48, 384, 40, 0),
+                ),
+            ),
+            (
+                "skl2/kernels/mma_gemm.skl2",
+                (
+                    ("mma_bf16_gemm_bf16", 40, 4096, 48, 6),
+                    ("mma_bf16_gemm_f32", 40, 4096, 48, 6),
+                    ("g4_dense_mma_64x16", 96, 20480, 16, 16),
+                    ("g4_dense_mma_64x32", 128, 24576, 16, 24),
+                ),
+            ),
+            (
+                "skl2/kernels/indexer.skl2",
+                (
+                    ("g5n_pool_score_mma_256", 40, 0, 48, 0),
+                    ("index_local_topk_pack_256", 40, 9280, 48, 0),
+                ),
+            ),
+            (
+                "skl2/kernels/head.skl2",
+                (
+                    ("head_certified_hidden_norm_256", 24, 0, 48, 0),
+                    ("head_certified_hidden_norm_batched_256", 24, 0, 48, 0),
+                    ("draft_markov_row_256", 40, 2048, 48, 0),
+                    ("draft_g53f_logits_summary_256", 40, 160, 48, 0),
+                    ("draft_q38_greedy_table_256", 64, 33792, 24, 0),
+                    ("draft_q38_refined_256", 64, 22560, 32, 0),
+                    ("sample_rows_pdl_256", 40, 16736, 48, 0),
+                ),
+            ),
+            (
+                "skl2/kernels/nemotron_h.skl2",
+                (
+                    ("nem_relu2_256", 24, 0, 48, 0),
+                    ("nem_add_bf16_256", 24, 0, 48, 0),
+                    ("nem_mamba_state_copy_256", 28, 0, 48, 0),
+                ),
+            ),
+            (
+                "skl2/kernels/attention.skl2",
+                (
+                    ("sh_gqa_shard_tiled_128_128_p", 128, 4160, 16, 32),
+                    ("sh_gqa_shard_tiled_192_128_p", 128, 4160, 16, 32),
+                    ("sh_gqa_shard_tiled_256_256_p", 128, 4160, 16, 32),
+                    ("sh_gqa_shard_tiled_512_512_p", 128, 4160, 16, 32),
+                ),
+            ),
+        ):
+            co, mo = p / "k37.cubin", p / "k37.manifest"
+            rk = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(co), "--manifest", str(mo)])
+            assert rk.returncode == 0, rk.stderr
+            secs = dict(parse_cubin_text_sections(co.read_bytes()))
+            km = parse_manifest(mo.read_text(encoding="utf-8"))
+            for kn, max_r, max_sm, min_w, min_ldsm in checks:
+                m = km[kn]
+                _, aw = sm121_active_warps(m["threads"], m["registers"], m["smem"])
+                assert m["registers"] <= max_r, f"{kn}: regs={m['registers']} > {max_r}"
+                assert m["smem"] <= max_sm, f"{kn}: smem={m['smem']} > {max_sm}"
+                assert aw >= min_w, f"{kn}: active_warps={aw} < {min_w}"
+                if min_ldsm > 0:
+                    ldsm = sum(1 for lo, _ in secs[kn] if (lo & 0xFFFF) == 0x783B)
+                    assert ldsm >= min_ldsm, f"{kn}: expected ldsm >= {min_ldsm}, got {ldsm}"
+
+
 def main():
+    test_wave37_vec128_linear_head_nemotron_32warp_route_and_ldsm_bf16_mma()
     test_wave36_16_48warp_occ_peeled_mxfp_conv_and_head_ldsm_pipeline()
     test_wave35_48warp_topk_32warp_k3_cell_depbar1_and_peeled_kloops()
     test_wave34_recurrent_hi_reg_xor_idx_skinny_32w_and_moe_w2_depbar()

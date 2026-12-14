@@ -609,57 +609,48 @@ macro ling_group_top2_sum(sv, experts, per_g, grp, lane, out_sum) {
     reg u32 lo_ = grp * per_g; reg u32 hi_ = lo_ + per_g; if (hi_ > experts) { hi_ = experts; }
     unroll (j = 0..16) { reg u32 e = lane + (j << 5); if (e >= lo_ && e < hi_) { reg f32 v = sv[j]; if (v > m1) { m2 = m1; m1 = v; } else if (v > m2) { m2 = v; } } }
     unroll (sh = 0..5) { reg f32 om1 = shfl_down(m1, 16 >> sh); reg f32 om2 = shfl_down(m2, 16 >> sh); if (om1 > m1) { m2 = maxf(m1, om2); m1 = om1; } else { m2 = maxf(m2, om1); } }
-    out_sum = m1 + m2;
-}
-macro ling_group_pick_open(gsc, groups, topk_groups, out_mask) {
-    out_mask = 0;
-    for (reg u32 pk = 0; pk < topk_groups; pk += 1) { reg u32 best = groups; reg f32 bv = u32_as_f32(0xFF800000); unroll (g = 0..8) { if (g < groups && ((out_mask >> g) & 1) == 0) { if (best == groups || gsc[g] > bv) { best = g; bv = gsc[g]; } } } out_mask = out_mask | (1 << best); }
-}
+    out_sum = m1 + m2; }
 macro ling_group_mask_warp(sv, kh, experts, groups, topk_groups, lane) {
-    reg u32 per_g = 0; reg u32 gr = 0; u32_divmod(experts, groups, per_g, gr); reg f32 gsc[8]; unroll (g = 0..8) { gsc[g] = u32_as_f32(0xFF800000); }
-    for (reg u32 g = 0; g < groups; g += 1) {
-        reg f32 gs_ = 0.0f; ling_group_top2_sum(sv, experts, per_g, g, lane, gs_);
-        unroll (gi = 0..8) { if (g == gi) { gsc[gi] = gs_; } } }
-    reg u32 open_m = 0; if (lane == 0) { ling_group_pick_open(gsc, groups, topk_groups, open_m); } open_m = shfl_idx(open_m, 0);
-    for (reg u32 g = 0; g < groups; g += 1) {
-        if (((open_m >> g) & 1) == 0) {
-            reg u32 lo_ = g * per_g; reg u32 hi_ = lo_ + per_g;
-            unroll (j = 0..16) { reg u32 e = lane + (j << 5); if (e >= lo_ && e < hi_) { kh[j] = 0; } } } }
-}
+    reg u32 pg_r = 0; reg u32 gr = 0; u32_divmod(experts, groups, pg_r, gr); ureg u32 per_g = shfl_idx(pg_r, 0); reg f32 my_gsc = u32_as_f32(0xFF800000);
+    for (ureg u32 g = 0; g < groups; g += 1) { reg f32 gs_ = 0.0f; ling_group_top2_sum(sv, experts, per_g, g, lane, gs_); gs_ = shfl_idx(gs_, 0); if (lane == g) { my_gsc = gs_; } }
+    ureg u32 open_m = 0;
+    for (ureg u32 pk = 0; pk < topk_groups; pk += 1) {
+        reg u32 best = groups; reg f32 bv = u32_as_f32(0xFF800000);
+        for (ureg u32 g = 0; g < groups; g += 1) { reg f32 gv = shfl_idx(my_gsc, g); if (((open_m >> g) & 1) == 0 && (best == groups || gv > bv)) { best = g; bv = gv; } }
+        open_m = open_m | (1 << shfl_idx(best, 0)); }
+    for (ureg u32 g = 0; g < groups; g += 1) {
+        if (((open_m >> g) & 1) == 0) { reg u32 lo_ = g * per_g; reg u32 hi_ = lo_ + per_g; unroll (j = 0..16) { reg u32 e = lane + (j << 5); if (e >= lo_ && e < hi_) { kh[j] = 0; } } } } }
 macro moe_warp_pick_best(N_SLOTS, sc, ck, lane, fault, out_e, out_s) {
     reg u32 bk_ = 0; reg u32 bi_ = 0; unroll (j_ = 0..N_SLOTS) { u32_argmax_step(ck[j_], 0xFFFFFFFF - (lane + (j_ << 5)), bk_, bi_); }
     warp_argmax_u32(bk_, bi_); out_e = 0xFFFFFFFF - bi_; reg f32 ps_ = 0.0f;
     unroll (j_ = 0..N_SLOTS) { if (lane + (j_ << 5) == out_e) { ps_ = sc[j_]; ck[j_] = 0; } } out_s = shfl_idx(ps_, out_e & 31); if (lane == 0 && bk_ == 0 && (fault[0] | fault[1]) != 0) { stg32(fault, 1); }
 }
 macro ling_group_topk_warp(logits, bias, row, experts, groups, topk_groups, expert_first, local_experts, scale, fault, out_exp, out_wt, lane) {
-    reg f32 sc[16]; reg f32 sv[16]; reg u32 kh[16]; reg u32 has_bias = bias[0] | bias[1]; reg u32 rbase = row * experts;
+    reg f32 sc[16]; reg f32 sv[16]; reg u32 kh[16]; ureg u32 has_bias = bias[0] | bias[1]; reg u32 rbase = row * experts;
     unroll (j = 0..16) {
         reg u32 e = lane + (j << 5); sc[j] = 0.0f; sv[j] = u32_as_f32(0xFF800000); kh[j] = 0;
         if (e < experts) { reg f32 s = 0.0f; sigmoid_exact_f32(u32_as_f32(ldg32_persist(ptr_add(logits, rbase + e, 4))), s); reg f32 bv = 0.0f; if (has_bias != 0) { bv = u32_as_f32(ldg32_persist(ptr_add(bias, e, 4))); } sc[j] = s; sv[j] = s + bv; route_f32_sort_key(s + bv + 0.0f, kh[j]); }
     }
     if (groups > 1) { ling_group_mask_warp(sv, kh, experts, groups, topk_groups, lane); }
-    reg u32 pe[8]; reg f32 pw[8]; reg f32 total = 0.0f; unroll (pk = 0..8) { reg u32 e = 0; reg f32 ps = 0.0f; moe_warp_pick_best(16, sc, kh, lane, fault, e, ps); total = total + ps; pe[pk] = e; pw[pk] = ps; }
-    if (lane == 0) {
-        reg f32 denom = total + 1.0e-20f; reg f32 inv_d = 0.0f; rcp_nr1_f32(denom, inv_d);
-        unroll (pk = 0..8) { reg u32 ge = pe[pk]; if (ge >= expert_first && ge < expert_first + local_experts) { out_exp[pk] = ge - expert_first; reg f32 q = 0.0f; div_nr1_f32(pw[pk], denom, inv_d, q); out_wt[pk] = q * scale; } else { out_exp[pk] = local_experts; out_wt[pk] = 0.0f; } }
-    } else { unroll (pk = 0..8) { out_exp[pk] = 0; out_wt[pk] = 0.0f; } }
-}
+    reg u32 ch_e = 0; reg f32 ch_s = 0.0f; reg f32 total = 0.0f;
+    for (ureg u32 pk = 0; pk < 8; pk += 1) { reg u32 e = 0; reg f32 ps = 0.0f; moe_warp_pick_best(16, sc, kh, lane, fault, e, ps); total = total + ps; if (lane == pk) { ch_e = e; ch_s = ps; } }
+    out_exp = local_experts; out_wt = 0.0f; reg f32 denom = total + 1.0e-20f; reg f32 inv_d = 0.0f; rcp_nr1_f32(denom, inv_d);
+    if (lane < 8 && ch_e >= expert_first && ch_e < expert_first + local_experts) { out_exp = ch_e - expert_first; reg f32 q = 0.0f; div_nr1_f32(ch_s, denom, inv_d, q); out_wt = q * scale; } }
 @pdl @concept(route_topk) template kernel[MOE_BLK256, 128] ling_group_route_tpl<MODE>(global f32* logits, global f32* bias, u32 rows, u32 experts, if (MODE != 2) u32 groups, if (MODE != 2) u32 topk_groups, u32 expert_first, u32 local_experts, f32 scale, global u32* fault, global u32* route_expert, global f32* route_weight, if (MODE != 1) global u32* packed_expert, if (MODE != 1) global u32* group_row_offset, if (MODE != 1) global u32* route_packed_row, if (MODE != 1) global u32* route_source_token, if (MODE != 1) global f32* packed_weight, if (MODE == 0) global u32* active_experts, if (MODE == 2) u32 tile_m, if (MODE == 2) u32 n_up, if (MODE == 2) global u32* tile_prefix_up, if (MODE == 2) u32 n_down, if (MODE == 2) global u32* tile_prefix_down) {
     if constexpr (MODE != 1) { shared u32 s_exp[32]; shared f32 s_wt[32]; }
     if constexpr (MODE == 0) { shared u32 s_cnt[513]; shared u32 s_off[514]; }
     if constexpr (MODE == 2) { shared u32 tile_inc[32]; }
     acqbulk(); reg u32 wid = warp_id(); reg u32 lane = lane_id();
     if constexpr (MODE == 1) {
-        reg u32 row = (ctaid_x() << 3) + wid;
-        if (row < rows) { reg u32 pe[8]; reg f32 pw[8]; ling_group_topk_warp(logits, bias, row, experts, groups, topk_groups, expert_first, local_experts, scale, fault, pe, pw, lane); if (lane == 0) { unroll (pk = 0..8) { stg32(ptr_add(route_expert, (row << 3) + pk, 4), pe[pk]); stg32(ptr_add(route_weight, (row << 3) + pk, 4), f32_as_u32(pw[pk])); } } }
+        ureg u32 row = (ctaid_x() << 3) + warp_id();
+        if (row < rows) { reg u32 pe = 0; reg f32 pw = 0.0f; ling_group_topk_warp(logits, bias, row, experts, groups, topk_groups, expert_first, local_experts, scale, fault, pe, pw, lane); if (lane < 8) { stg32(ptr_add(route_expert, (row << 3) + lane, 4), pe); stg32(ptr_add(route_weight, (row << 3) + lane, 4), f32_as_u32(pw)); } }
     } else {
-        reg u32 tid = tid_x(); reg u32 routes = rows << 3;
+        reg u32 tid = tid_x(); ureg u32 routes = rows << 3;
         if (wid < rows) {
-            reg u32 pe[8]; reg f32 pw[8];
+            reg u32 pe = 0; reg f32 pw = 0.0f;
             if constexpr (MODE == 0) { ling_group_topk_warp(logits, bias, wid, experts, groups, topk_groups, expert_first, local_experts, scale, fault, pe, pw, lane); }
             else { ling_group_topk_warp(logits, bias, wid, experts, 1, 1, expert_first, local_experts, scale, fault, pe, pw, lane); }
-            if (lane == 0) { unroll (pk = 0..8) { sts32(s_exp, (wid << 3) + pk, pe[pk]); sts32(s_wt, (wid << 3) + pk, pw[pk]); } }
-        }
+            if (lane < 8) { sts32(s_exp, (wid << 3) + lane, pe); sts32(s_wt, (wid << 3) + lane, pw); } }
         if constexpr (MODE == 0) {
             reg u32 slots = local_experts + 1; for (reg u32 e = tid; e < slots; e += 256) { sts32(s_cnt, e, 0); } barrier();
             if (tid == 0) {
