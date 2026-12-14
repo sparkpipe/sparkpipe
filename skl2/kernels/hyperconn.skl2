@@ -30,7 +30,7 @@ macro hc_rgs_row_pair(p0, p1, nw, groups, width, out_r0, out_r1, out_gw, out_rg)
     unroll (sl = 0..SLOTS) { hc_wave_sq_step(DO_INJECT, res_row, part_row, weight, sq_wave, sl << 11, tid, width, staged[sl], total); if constexpr (sl + 1 < SLOTS) { barrier(); } }
     hc_norm_store_waves(SLOTS, staged, g_weight, out_row, total, reduction, warp_id(), lane_id(), tid, width, u32_to_f32(width), eps); preexit();
 }
-instantiate hc_inject_norm_tpl<1, 1, 64> as hc_inject_norm_256_w2048; instantiate hc_inject_norm_tpl<1, 2, 80> as hc_inject_norm_256_w4096; instantiate hc_inject_norm_tpl<1, 4, 96> as hc_inject_norm_256_w8192;
+instantiate hc_inject_norm_tpl<1, 1, 64> as hc_inject_norm_256_w2048; instantiate hc_inject_norm_tpl<1, 2, 80> as hc_inject_norm_256_w4096; instantiate hc_inject_norm_tpl<1, 4, 40> as hc_inject_norm_256_w8192;
 instantiate hc_inject_norm_tpl<0, 1, 64> as hc_group_rmsnorm_256_w2048; instantiate hc_inject_norm_tpl<0, 2, 80> as hc_group_rmsnorm_256_w4096; instantiate hc_inject_norm_tpl<0, 4, 96> as hc_group_rmsnorm_256_w8192;
 @pdl @concept(linear) template kernel[THREADS, REGS] hc_down_gate_inject_skinny_tpl<THREADS, RG, REGS>(global u32* down, global u32* inject_w, global u32* hc_normed, global u32* hc_low, global f32* hc_inject, u32 rows, u32 streams, u32 width, u32 low_rank) {
     shared f32 partial[(THREADS / 32) * RG]; acqbulk(); reg u32 chunks = (streams * width) >> 3;

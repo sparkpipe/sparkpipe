@@ -10980,7 +10980,83 @@ def test_wave37_vec128_linear_head_nemotron_32warp_route_and_ldsm_bf16_mma():
                     assert ldsm >= min_ldsm, f"{kn}: expected ldsm >= {min_ldsm}, got {ldsm}"
 
 
+def test_wave38_12_16_32_48warp_occ_ink2_fa_mxfp_dense_hy4_m96_and_lds128_head():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest, sm121_active_warps
+
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        for rel, checks in (
+            (
+                "skl2/kernels/inkling2.skl2",
+                (
+                    ("ink2_fa_prefill_tc", 168, 32768, 12),
+                    ("ink2_kv1_fa_prefill_tc", 168, 32768, 12),
+                ),
+            ),
+            (
+                "skl2/kernels/mxfp_gemm.skl2",
+                (
+                    ("d41_mx_gemm_dense_128x128", 128, 0, 16),
+                    ("d41_mx_gemm_dense_16x32", 40, 0, 48),
+                    ("d41_cell_mx_exp_c4", 128, 0, 16),
+                ),
+            ),
+            (
+                "skl2/kernels/moe_mma.skl2",
+                (
+                    ("hy4_moe_mma_w1w3_mxfp8_m96", 128, 0, 16),
+                    ("hy4_moe_mma_w2_mxfp8_m32", 80, 0, 24),
+                    ("k3_cell_mma_w2_slice_c2", 72, 9984, 28),
+                    ("k3_cell_mma_w2_slice_c1", 56, 8256, 36),
+                    ("k3_cell_mma_w1_situ_c2", 72, 9984, 28),
+                    ("moe_nvfp4_skinny_w2_single_l16", 64, 0, 32),
+                ),
+            ),
+            (
+                "skl2/kernels/linear.skl2",
+                (
+                    ("ling_staged_gate_out_fp8_l16_r4", 64, 8704, 32),
+                    ("ling_staged_gate_out_fp8_l32_r4", 64, 8704, 32),
+                    ("g4_exact_gate_out_r8", 80, 16640, 24),
+                    ("skinny_bf16_dense_l32_r1_n1_pdl", 40, 64, 48),
+                ),
+            ),
+            (
+                "skl2/kernels/collective.skl2",
+                (("mesh_fast_2d_reduce_publish", 64, 208, 32),),
+            ),
+            (
+                "skl2/kernels/hyperconn.skl2",
+                (("hc_inject_norm_256_w8192", 40, 8224, 48),),
+            ),
+            (
+                "skl2/kernels/head.skl2",
+                (
+                    ("head_logits_rows_pdl_bf16", 64, 33792, 24),
+                    ("head_candidate_256_1024_pdl_bf16", 72, 33792, 24),
+                ),
+            ),
+            (
+                "skl2/kernels/route_quant.skl2",
+                (("d41_topk_exact_gather_reg_256", 40, 16528, 48),),
+            ),
+        ):
+            co, mo = p / "k38.cubin", p / "k38.manifest"
+            rk = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(co), "--manifest", str(mo)])
+            assert rk.returncode == 0, rk.stderr
+            secs = dict(parse_cubin_text_sections(co.read_bytes()))
+            km = parse_manifest(mo.read_text(encoding="utf-8"))
+            for kn, max_r, max_sm, min_w in checks:
+                m = km[kn]
+                _, aw = sm121_active_warps(m["threads"], m["registers"], m["smem"])
+                assert m["registers"] <= max_r, f"{kn}: regs={m['registers']} > {max_r}"
+                assert m["smem"] <= max_sm, f"{kn}: smem={m['smem']} > {max_sm}"
+                assert aw >= min_w, f"{kn}: active_warps={aw} < {min_w}"
+                assert len(secs[kn]) > 0
+
+
 def main():
+    test_wave38_12_16_32_48warp_occ_ink2_fa_mxfp_dense_hy4_m96_and_lds128_head()
     test_wave37_vec128_linear_head_nemotron_32warp_route_and_ldsm_bf16_mma()
     test_wave36_16_48warp_occ_peeled_mxfp_conv_and_head_ldsm_pipeline()
     test_wave35_48warp_topk_32warp_k3_cell_depbar1_and_peeled_kloops()

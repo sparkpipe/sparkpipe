@@ -325,7 +325,7 @@ macro rq_topk_select_core(IS_REG, MODE, row_ptr, eff_n, k, al16, first, out, val
     ureg u32 prefix_ = 0; ureg u32 mask_ = 0; ureg u32 need_ = k; ureg u32 done_ = 0; ureg u32 emitted_ = 0; ureg u32 seen_eq_ = 0;
     for (ureg u32 pass_ = 0; pass_ < 8; pass_ += 1) {
         if (done_ == 0) {
-            reg u32 sh_ = 28 - (pass_ << 2); reg u32 mk_ = mask_; reg u32 pf_ = prefix_; unroll (p_ = 0..16) { sts32(s_mem, (p_ << 8) + tid, 0); }
+            ureg u32 sh_ = 28 - (pass_ << 2); reg u32 mk_ = mask_; reg u32 pf_ = prefix_; unroll (b_ = 0..16) { sts32(s_mem, (b_ << 8) + tid, 0); }
             if constexpr (IS_REG == 1) { unroll (c_ = 0..4) { unroll (j_ = 0..4) { tmp_[j_] = rk_[c_ * 4 + j_]; } rq_topk_hist4(tmp_, c_ * 1024 + tid * 4, eff_n, mk_, pf_, sh_, tid, s_mem); } }
             else { for (ureg u32 base_ = 0; base_ < eff_n; base_ += 1024) { rq_topk_load4(row_ptr, base_ + tid * 4, eff_n, al16, tmp_); rq_topk_hist4(tmp_, base_ + tid * 4, eff_n, mk_, pf_, sh_, tid, s_mem); } }
             radix16_hist_reduce(s_mem, 4096, tid); radix16_pick_bucket(1, s_mem, 4096, s_mem, 4112, sh_, tid & 31, tid, prefix_, mask_, need_, done_);
