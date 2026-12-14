@@ -1744,9 +1744,13 @@ CEILING = 381715
 # 16-48 warp promotions across d41_mx_gemm_small_32x64, qwen_hc_up/k3_32x64, k3_partial_add_attnres,
 # d41_hc_mix_norm_{staged,ksplit}_r{4,8}, g4_moe_exact_r4, mimo_mxfp4_m1, d41_cell_fp4_gemv,
 # skinny_dense_nvfp4_r16, ldsm_x4/pipeline(2) head kernels, and peeled causal_conv_tiled (-19 skl2).
-CEILING = 234763
+# Wave 37 (cmetric 96.39 -> 96.44): 128-bit pipeline(2) d41_bf16_linear_256, draft_warp_dot_bf16_smem,
+# head_certified_hidden_norm, draft_g53f/q38, nem_relu2/add_bf16/mamba_state_copy, sts128 radix zeroing
+# in sample_rows_pdl & idx_radix_pass, 32-warp ling_group_route/topk, swizzled ldsm mma_bf16_gemm,
+# 16-warp g4_dense_mma_{64x16,64x32}, peeled index_score_mxfp4, and sh_gqa_*_p rcp hoist (-8 skl2).
+CEILING = 234755
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 32990
+SKL2_CEILING = 32982
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

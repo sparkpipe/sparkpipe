@@ -106,30 +106,31 @@ instantiate nem_rmsnorm_tpl<1> as nem_residual_add_rmsnorm_256;
 
 @pdl @concept(memory) template kernel[256, 32] nem_elem_tpl<MODE>(
     global u16* src0, if (MODE == 1) global u16* src1, if (MODE == 0) global u16* dst, u32 count) {
-    acqbulk(); reg u32 idx = ctaid_x() * 256 + tid_x();
-    if (idx < count) {
-        reg f32 v0 = bf16_to_f32(ldg16_stream(ptr_add(src0, idx, 2)));
+    acqbulk(); ureg u32 base = ctaid_x() * 256; if (base >= count) { preexit(); return; }
+    ureg u32 rem = (count - base < 256) ? (count - base) : 256; reg u32 tid = tid_x();
+    ureg u32 v8 = (((src0[0] | (MODE == 1 ? src1[0] : dst[0])) & 15) == 0) ? (rem >> 3) : 0;
+    if (tid < v8) {
+        reg u32 off = (base >> 3) + tid; reg u32x4 a = ldg128_stream(ptr_add(src0, off, 16));
         if constexpr (MODE == 0) {
-            reg f32 r = maxf(v0, 0.0f);
-            stg16(ptr_add(dst, idx, 2), f32_to_bf16(r * r));
-        } else {
-            reg f32 v1 = bf16_to_f32(ldg16_stream(ptr_add(src1, idx, 2)));
-            stg16(ptr_add(src0, idx, 2), f32_to_bf16(v0 + v1));
-        }
-    }
-    preexit();
-}
+            reg u32x4 o; unroll (k = 0..4) { reg f32 r0 = maxf(bf16_lo(a[k]), 0.0f); reg f32 r1 = maxf(bf16_hi(a[k]), 0.0f); o[k] = pack_bf16x2(r0 * r0, r1 * r1); }
+            stg128(ptr_add(dst, off, 16), o);
+        } else { reg u32x4 b = ldg128_stream(ptr_add(src1, off, 16)); bf16x8_add(a, b); stg128(ptr_add(src0, off, 16), a); } }
+    reg u32 idx = base + (v8 << 3) + tid;
+    if (idx < base + rem) {
+        reg f32 v0 = bf16_to_f32(ldg16_stream(ptr_add(src0, idx, 2)));
+        if constexpr (MODE == 0) { reg f32 r = maxf(v0, 0.0f); stg16(ptr_add(dst, idx, 2), f32_to_bf16(r * r)); }
+        else { stg16(ptr_add(src0, idx, 2), f32_to_bf16(v0 + bf16_to_f32(ldg16_stream(ptr_add(src1, idx, 2))))); } }
+    preexit(); }
 instantiate nem_elem_tpl<0> as nem_relu2_256;
 instantiate nem_elem_tpl<1> as nem_add_bf16_256;
 
 @pdl @concept(memory) kernel[256, 32] nem_mamba_state_copy_256(
     global u32* src, global u32* dst, u32 words) {
-    acqbulk();
-    for (reg u32 idx = ctaid_x() * 256 + tid_x(); idx < words; idx += grid_x() * 256) {
-        stg32(ptr_add(dst, idx, 4), ldg32_stream(ptr_add(src, idx, 4)));
-    }
-    preexit();
-}
+    acqbulk(); reg u32 gid = ctaid_x() * 256 + tid_x(); ureg u32 gstep = grid_x() * 256;
+    ureg u32 vec4 = (((src[0] | dst[0]) & 15) == 0) ? (words >> 2) : 0;
+    pipeline(2) for (reg u32 v = gid; v < vec4; v += gstep) { reg u32x4 q = ldg128_stream(ptr_add(src, v, 16)); stg128(ptr_add(dst, v, 16), q); }
+    for (reg u32 idx = (vec4 << 2) + gid; idx < words; idx += gstep) { stg32(ptr_add(dst, idx, 4), ldg32_stream(ptr_add(src, idx, 4))); }
+    preexit(); }
 
 macro nem_conv_snap_load(has_sl, state_loads, conv_snapshots, row, local_conv_dim, ch, s0, s1, s2, s3) {
     if (has_sl != 0) {

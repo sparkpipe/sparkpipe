@@ -225,12 +225,14 @@ macro f32x4_dot_u32x4(part, d, av) { part = fma(d[3], u32_as_f32(av[3]), fma(d[2
                 f32x4_dot_u32x4(part, d0, a0); f32x4_dot_u32x4(part, d1, a1); }
             total = fma(part, ue8m0_to_f32(ldg8_persist(ptr_add(sc_r, k >> 5, 1))), total); }
         warp_sum_down(total); if (lane == 0) { stg16(ptr_add(out_bf16, out_i, 2), f32_to_bf16(total)); } } else {
-        reg u64 wt = ptr_add(weight, out_i, input_dim << 1); for (reg u32 k = lane; k < input_dim; k += 32) { total = fma(bf16_lo(ldg16_stream(ptr_add(wt, k, 2))), bf16_lo(ldg16_persist(ptr_add(act, k, 2))), total); } warp_sum_down(total);
+        reg u64 wt = ptr_add(weight, out_i, input_dim << 1); ureg u32 vec8 = (((wt[0] | act[0]) & 15) == 0) ? (input_dim >> 3) : 0;
+        pipeline(2) for (reg u32 v = lane; v < vec8; v += 32) { reg u32x4 wv = ldg128_stream(ptr_add(wt, v, 16)); reg u32x4 av = ldg128_persist(ptr_add(act, v, 16)); bf16_dot8_acc(total, wv, av); }
+        for (reg u32 k = (vec8 << 3) + lane; k < input_dim; k += 32) { total = fma(bf16_lo(ldg16_stream(ptr_add(wt, k, 2))), bf16_lo(ldg16_persist(ptr_add(act, k, 2))), total); } warp_sum_down(total);
         if (lane == 0) { if ((out_f32[0] | out_f32[1]) != 0) { stg32(ptr_add(out_f32, out_i, 4), f32_as_u32(total)); } if ((out_bf16[0] | out_bf16[1]) != 0) { stg16(ptr_add(out_bf16, out_i, 2), f32_to_bf16(total)); } } }
     preexit();
 }
 instantiate warp_ref_linear_tpl<0, 48> as d41_fp8_block_linear_256; instantiate warp_ref_linear_tpl<1, 48> as d41_grouped_fp8_linear_256; instantiate warp_ref_linear_tpl<2, 48> as d41_mxfp4_linear_256;
-instantiate warp_ref_linear_tpl<3, 32> as d41_bf16_linear_256;
+instantiate warp_ref_linear_tpl<3, 40> as d41_bf16_linear_256;
 @pdl @concept(linear) template kernel[BLOCK256, 80] d41_shared_partials_tpl<MAX_R>(blob[112, 8] desc, global u32* received, u64 stride, u32 rows, u32 out_dim) {
     shared u32 s_act[MAX_R * 320]; acqbulk(); reg u32 tid = tid_x(); reg u32 src = 0; reg u32 ob = 0; u32_divmod(ctaid_x(), out_dim >> 4, src, ob); reg u32 row_base = ctaid_y() * MAX_R; if (row_base >= rows) { preexit(); return; }
     reg u32 live = (rows - row_base < MAX_R) ? (rows - row_base) : MAX_R; reg u32 si = (src < 4) ? src : 0; reg u32 width = param_u32(desc, 96 + (si << 2)); reg u64 w_ptr = param_u64(desc, si << 3);

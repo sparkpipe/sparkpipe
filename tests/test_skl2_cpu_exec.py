@@ -690,6 +690,7 @@ def main():
     checked += _test_wave34_recurrent_snapshots_xor_idx_tile12_and_skinny_32w()
     checked += _test_wave35_48warp_topk_prmt_head_cert_srun_gqa_and_peeled_kloops()
     checked += _test_wave36_mxfp_small_head_ldsm_pipeline_attnres_and_peeled_conv()
+    checked += _test_wave37_vec128_bf16_linear_32warp_ling_route_ldsm_bf16_mma_and_head_norm()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -5350,6 +5351,123 @@ def _test_wave36_mxfp_small_head_ldsm_pipeline_attnres_and_peeled_conv():
 
     print("  PASS wave36 peeled 32x64 mxfp_gemm + 16B rescore/quantize/ldsm_x4/softmax head + 140-row peeled causal_conv + 48-warp attnres_slice CPU-exec")
     return 7
+
+
+def _test_wave37_vec128_bf16_linear_32warp_ling_route_ldsm_bf16_mma_and_head_norm():
+    _, w37fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/linear.skl2", ["d41_bf16_linear_256"]),
+        ("skl2/kernels/moe_route.skl2", ["ling_group_route_small_256", "ling_group_topk_256"]),
+        ("skl2/kernels/mma_gemm.skl2", ["mma_bf16_gemm_bf16", "mma_bf16_gemm_f32"]),
+        ("skl2/kernels/head.skl2", ["head_certified_hidden_norm_batched_256"]),
+        ("skl2/kernels/indexer.skl2", ["index_local_topk_pack_256"]),
+        ("skl2/kernels/attention.skl2", ["sh_gqa_shard_tiled_128_128_p"]),
+    ])
+
+    # 1. d41_bf16_linear_256 128-bit pipeline(2) + odd scalar tail (in_dim=261 = 32*8 + 5, out_dim=5):
+    in_d, out_d = 261, 5
+    act_vals = [0.5 if (i & 1) == 0 else -0.25 for i in range(in_d)]
+    wt_vals = [float((o + 1) * (0.25 if (i % 3) != 0 else -0.5)) for o in range(out_d) for i in range(in_d)]
+    act_b, act_p = make_bf16_buf(act_vals)
+    wt_b, wt_p = make_bf16_buf(wt_vals)
+    of_b, of_p = make_f32_buf([-99.0] * out_d)
+    ob_b, ob_p = make_bf16_buf([-99.0] * out_d)
+    w37fns["d41_bf16_linear_256"](1, 1, 1, 0, wt_p, act_p, of_p, ob_p, in_d, out_d)
+    exp_lin = [sum(act_vals[i] * wt_vals[o * in_d + i] for i in range(in_d)) for o in range(out_d)]
+    assert_close("w37_d41_bf16_linear_f32", list(of_b), exp_lin, atol=1e-3, rtol=1e-3)
+    assert_close("w37_d41_bf16_linear_bf16", read_bf16_buf(ob_b), exp_lin, atol=3e-2, rtol=1e-2)
+
+    # 2. 32-warp ling_group_topk_256 & ling_group_route_small_256 (32 experts, 8 groups of 4, topk_groups=3):
+    lg_rows = [0.0] * 64
+    # Row 0: groups 1 (4..7), 3 (12..15), 6 (24..27) dominate -> top 8 come strictly from those 3 groups (12 experts).
+    for g_win, base_v in ((1, 5.0), (3, 4.0), (6, 3.0)):
+        for k in range(4):
+            lg_rows[g_win * 4 + k] = base_v - 0.1 * k
+    lg_rows[0] = 2.9  # group 0 has single high expert 2.9, but pair sum (2.9 + 0.5 = 3.4) loses to groups 1,3,6!
+    for r1_i in range(32):
+        lg_rows[32 + r1_i] = float(r1_i) * 0.2
+    lg_b, lg_p = make_f32_buf(lg_rows)
+    bi_b, bi_p = make_f32_buf([0.0] * 32)
+    flt_b, flt_p = make_u32_buf([0])
+    re1_b, re1_p = make_u32_buf([99] * 16)
+    rw1_b, rw1_p = make_f32_buf([-1.0] * 16)
+    w37fns["ling_group_topk_256"](1, 1, 1, 0, lg_p, bi_p, 2, 32, 8, 3, 0, 32, 2.0, flt_p, re1_p, rw1_p)
+    r0_exps = list(re1_b[:8])
+    assert set(r0_exps).issubset({4, 5, 6, 7, 12, 13, 14, 15, 24, 25, 26, 27}) and 0 not in r0_exps, r0_exps
+    assert abs(sum(rw1_b[:8]) - 2.0) < 1e-3 and abs(sum(rw1_b[8:16]) - 2.0) < 1e-3, (list(rw1_b[:8]), list(rw1_b[8:]))
+    re0_b, re0_p = make_u32_buf([99] * 16)
+    rw0_b, rw0_p = make_f32_buf([-1.0] * 16)
+    pe_b, pe_p = make_u32_buf([99] * 16)
+    gro_b, gro_p = make_u32_buf([0] * 34)
+    rpr_b, rpr_p = make_u32_buf([99] * 16)
+    rst_b, rst_p = make_u32_buf([99] * 16)
+    pw_b, pw_p = make_f32_buf([-1.0] * 16)
+    ae_b, ae_p = make_u32_buf([0] * 34)
+    w37fns["ling_group_route_small_256"](1, 1, 1, 0, lg_p, bi_p, 2, 32, 8, 3, 0, 32, 2.0, flt_p, re0_p, rw0_p, pe_p, gro_p, rpr_p, rst_p, pw_p, ae_p)
+    assert list(re0_b) == list(re1_b), (list(re0_b), list(re1_b))
+    assert_close("w37_ling_group_route_weights", list(rw0_b), list(rw1_b), atol=1e-5, rtol=1e-5)
+    assert gro_b[33] == 16 and sorted(pe_b) == sorted(re0_b), (gro_b[33], list(pe_b))
+
+    # 3. Swizzled ldgsts128_z + ldsm_x4/ldsm_x2 mma_bf16_gemm_{bf16,f32} across multi-tile K=48 (3 tiles) and 2x1 CTA grid (M=32, N=64):
+    mm, mn, mk = 32, 64, 48
+    ma_v = [0.25 * ((r % 5) - 2) + 0.125 * (k % 3) for r in range(mm) for k in range(mk)]
+    mb_v = [0.25 * ((c % 4) - 1) - 0.125 * (k % 5) for c in range(mn) for k in range(mk)]
+    ma_b, ma_p = make_bf16_buf(ma_v)
+    mb_b, mb_p = make_bf16_buf(mb_v)
+    mcf_b, mcf_p = make_f32_buf([-99.0] * (mm * mn))
+    mcb_b, mcb_p = make_bf16_buf([-99.0] * (mm * mn))
+    gx, gy = mn // 32, mm // 32
+    w37fns["mma_bf16_gemm_f32"](gx, gy, 1, 0, ma_p, mb_p, mcf_p, mm, mn, mk)
+    w37fns["mma_bf16_gemm_bf16"](gx, gy, 1, 0, ma_p, mb_p, mcb_p, mm, mn, mk)
+    maf, mbf = read_bf16_buf(ma_b), read_bf16_buf(mb_b)
+    exp_mm = [sum(maf[r * mk + k] * mbf[c * mk + k] for k in range(mk)) for r in range(mm) for c in range(mn)]
+    assert_close("w37_mma_bf16_gemm_f32", list(mcf_b), exp_mm, atol=1e-4, rtol=1e-4)
+    assert_close("w37_mma_bf16_gemm_bf16", read_bf16_buf(mcb_b), exp_mm, atol=2e-2, rtol=2e-2)
+
+    # 4. head_certified_hidden_norm_batched_256 16B-aligned fast path + +2B unaligned scalar fallback:
+    hn_vals = [0.0] + [0.5 * (1 + (r & 1)) for r in range(2) for _ in range(64)]
+    hn_in_b, hn_in_p = make_bf16_buf(hn_vals)
+    hn_fast_b, hn_fast_p = make_f32_buf([0.0] * 4)
+    hn_slow_b, hn_slow_p = make_f32_buf([0.0] * 4)
+    w37fns["head_certified_hidden_norm_batched_256"](1, 2, 1, 0, hn_in_p + 2, hn_slow_p, 2, 64, 2)
+    hn_al_b, hn_al_p = make_bf16_buf(hn_vals[1:])
+    w37fns["head_certified_hidden_norm_batched_256"](1, 2, 1, 0, hn_al_p, hn_fast_p, 2, 64, 2)
+    assert_close("w37_head_cert_hnorm_fast_vs_slow", list(hn_fast_b), list(hn_slow_b), atol=1e-4, rtol=1e-4)
+
+    # 5. index_local_topk_pack_256 with sts128 w_hist zeroing & ureg radix passes:
+    sc_idx = [float(i % 19) + (0.5 if i in (7, 33, 51, 62) else 0.0) for i in range(64)]
+    sc_b, sc_p = make_f32_buf(sc_idx)
+    sor_b, sor_p = make_u32_buf([0])
+    cl_b, cl_p = make_u32_buf([64])
+    pos_b, pos_p = make_u32_buf([63])
+    ls_b, ls_p = make_u32_buf([999] * 8)
+    cd_b, cd_p = make_u32_buf([0] * 16)
+    w37fns["index_local_topk_pack_256"](1, 1, 1, 0, 1, 0, 1, sc_p, 64, sor_p, cl_p, pos_p, ls_p, cd_p, 1, 8)
+    top8_ref = sorted(range(64), key=lambda i: (-sc_idx[i], i))[:8]
+    assert sorted(ls_b) == sorted(top8_ref), (sorted(ls_b), sorted(top8_ref))
+
+    # 6. sh_gqa_shard_tiled_128_128_p across 2 sequences in one CTA (while r_cur <= r_end with hoisted rsp_u):
+    kv_gqa = ([1.0] * 128 + [2.0] * 128) + ([1.0] * 128 + [6.0] * 128) + ([0.0] * 256) * 62
+    kv_gqa += ([1.0] * 128 + [10.0] * 128) + ([0.0] * 256) * 63
+    pg_b, pg_p = make_bf16_buf(kv_gqa)
+    ptg_b, ptg_p = make_u32_buf([0, 1])
+    errg_b, errg_p = make_u32_buf([0])
+    seqg_b, seqg_p = make_u32_buf([0, 1])
+    ctxg_b, ctxg_p = make_u32_buf([2, 1])
+    blobg = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", blobg, 0, pg_p, ptg_p, 1, 2, 2, 0, errg_p, 1, 0, 1)
+    qg_b, qg_p = make_bf16_buf([0.0] * 256)
+    sg_b, sg_p = make_f32_buf([0.0] * 1024)
+    w37fns["sh_gqa_shard_tiled_128_128_p"](
+        1, 1, 1, 49152, ctypes.byref(blobg), qg_p, 1, 1, seqg_p, ctxg_p, 0, 0.125,
+        sg_p, 512, 2, 0, 0, 0, 0, 0, 0, 64, 64 * 512, 512,
+    )
+    rec = 128 + 4
+    assert abs(sg_b[0] / sg_b[128 + 1] - 4.0) < 1e-2 and abs(sg_b[rec] / sg_b[rec + 128 + 1] - 10.0) < 1e-2, (
+        sg_b[0], sg_b[129], sg_b[rec], sg_b[rec + 129]
+    )
+
+    print("  PASS wave37 vec128 d41_bf16_linear + 32-warp ling_group_route/topk + swizzled ldsm mma_bf16_gemm + head_hnorm + idx_topk + multi-seq gqa_p CPU-exec")
+    return 8
 
 
 if __name__ == "__main__":
