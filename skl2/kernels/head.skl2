@@ -325,14 +325,14 @@ macro head_cand_load_slot(idx, sl, vec_off, vocabulary, has_tok, token_ids, head
 macro head_sub_dot_128(tid, base_index, vocabulary, chunks, has_tok, token_ids, head_weight_bf16, act_row, row_bytes, stage, input_s, out_total) {
     out_total = 0.0f; reg u32x4 st[4]; reg u32 sl[4]; reg u32 ii[4]; reg u32 ww[4];
     unroll (q = 0..4) { sl[q] = tid + (q << 8); ii[q] = base_index + (sl[q] >> 3); ww[q] = ((sl[q] >> 3) << 5) | (((sl[q] & 7) << 2) ^ ((sl[q] >> 3) & 31)); head_cand_load_slot(ii[q], sl[q], 0, vocabulary, has_tok, token_ids, head_weight_bf16, row_bytes, st[q]); unroll (j = 0..4) { sts32(stage, ww[q] ^ j, st[q][j]); } }
-    if (tid < 64) { sts32(input_s, tid, bf16_lo(ldg16_persist(ptr_add(act_row, tid, 2)))); } barrier();
+    if (tid < 64) { sts32(input_s, tid, f32_as_u32(bf16_lo(ldg16_persist(ptr_add(act_row, tid, 2))))); } barrier();
     for (ureg u32 chunk = 0; chunk < chunks; chunk += 1) {
         ureg u32 buf = chunk & 1; ureg u32 nbuf = buf ^ 1;
         if (chunk + 1 < chunks) { ureg u32 nvec = (chunk + 1) << 3; unroll (q = 0..4) { head_cand_load_slot(ii[q], sl[q], nvec, vocabulary, has_tok, token_ids, head_weight_bf16, row_bytes, st[q]); } }
         if (tid < 128) {
-            reg u32 sbase = (buf << 12) + (tid << 5); reg u32 swz = tid & 31; reg u32 ibase = buf << 6;
-            for (ureg u32 el = 0; el < 32; el += 1) { reg u32 word = lds32(stage, sbase + (el ^ swz)); out_total = fma(lds32(input_s, ibase + (el << 1)), bf16_lo(word), out_total); out_total = fma(lds32(input_s, ibase + (el << 1) + 1), bf16_hi(word), out_total); } }
-        if (chunk + 1 < chunks) { ureg u32 nsbase = nbuf << 12; unroll (q = 0..4) { unroll (j = 0..4) { sts32(stage, nsbase + (ww[q] ^ j), st[q][j]); } } if (tid < 64) { sts32(input_s, (nbuf << 6) + tid, bf16_lo(ldg16_persist(ptr_add(act_row, ((chunk + 1) << 6) + tid, 2)))); } }
+            reg u32 sbase = (buf << 12) + (tid << 5); reg u32 swz = tid & 31; ureg u32 ibase = buf << 6;
+            for (ureg u32 el = 0; el < 32; el += 2) { reg u32 w0 = lds32(stage, sbase + (el ^ swz)); reg u32 w1 = lds32(stage, sbase + ((el + 1) ^ swz)); reg u32x4 iv = lds128(input_s, ibase + (el << 1)); out_total = fma(u32_as_f32(iv[0]), bf16_lo(w0), fma(u32_as_f32(iv[1]), bf16_hi(w0), fma(u32_as_f32(iv[2]), bf16_lo(w1), fma(u32_as_f32(iv[3]), bf16_hi(w1), out_total)))); } }
+        if (chunk + 1 < chunks) { ureg u32 nsbase = nbuf << 12; unroll (q = 0..4) { unroll (j = 0..4) { sts32(stage, nsbase + (ww[q] ^ j), st[q][j]); } } if (tid < 64) { sts32(input_s, (nbuf << 6) + tid, f32_as_u32(bf16_lo(ldg16_persist(ptr_add(act_row, ((chunk + 1) << 6) + tid, 2))))); } }
         barrier(); } }
 macro head_scalar_dot_bf16(act_row, w_row, hidden, out_tot) { out_tot = 0.0f; for (reg u32 el_ = 0; el_ < hidden; el_ += 1) { out_tot = fma(bf16_lo(ldg16_persist(ptr_add(act_row, el_, 2))), bf16_lo(ldg16_stream(ptr_add(w_row, el_, 2))), out_tot); } }
 macro argmax_gt_shfl(delta, best, best_tok) { reg f32 os = shfl_down(best, delta); reg u32 ot = shfl_down(best_tok, delta); if (os > best) { best = os; best_tok = ot; } }
@@ -349,7 +349,7 @@ macro head_cand_slow_loop(tile, tid, vocabulary, has_tok, token_ids, head_weight
     reg u32 tend = (tile + 1) << 10; if (tend > vocabulary) { tend = vocabulary; }
     for (reg u32 idx = (tile << 10) + tid; idx < tend; idx += BLOCK) { reg u32 tok = idx; if (has_tok != 0) { tok = ldg32_persist(ptr_add(token_ids, idx, 4)); } reg f32 total = 0.0f; head_scalar_dot_bf16(act_row, ptr_add(head_weight_bf16, tok, row_bytes), hidden, total); if (total > best) { best = total; best_tok = tok; } } }
 @pdl @concept(head) template kernel[BLOCK, 72] head_bf16_proj_t<IS_CAND>(global u32* normed_bf16, global u32* head_weight_bf16, if (IS_CAND == 1) global u32* token_ids, if (IS_CAND == 1) global u32* candidate_score, if (IS_CAND == 1) global u32* candidate_token, if (IS_CAND == 0) global f32* logits, u32 rows, u32 hidden, u32 vocabulary, if (IS_CAND == 0) u32 logit_stride) {
-    shared u32 stage[8192]; shared f32 input_s[128]; if constexpr (IS_CAND == 1) { shared f32 shared_score[8]; shared u32 shared_token[8]; }
+    shared u32 stage[8192]; shared u32 input_s[128]; if constexpr (IS_CAND == 1) { shared f32 shared_score[8]; shared u32 shared_token[8]; }
     acqbulk(); reg u32 tid = tid_x(); reg u32 row = ctaid_y(); reg u32 row_bytes = hidden << 1; ureg u64 act_row = ptr_add(normed_bf16, row, row_bytes); reg u32 fast_ok = (((hidden & 63) | (head_weight_bf16[0] & 15)) == 0) ? 1 : 0;
     if constexpr (IS_CAND == 1) {
         reg u32 tile = ctaid_x(); reg u32 has_tok = token_ids[0] | token_ids[1]; reg f32 best = u32_as_f32(0xFF800000); reg u32 best_tok = 0;

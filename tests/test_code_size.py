@@ -1748,9 +1748,15 @@ CEILING = 381715
 # head_certified_hidden_norm, draft_g53f/q38, nem_relu2/add_bf16/mamba_state_copy, sts128 radix zeroing
 # in sample_rows_pdl & idx_radix_pass, 32-warp ling_group_route/topk, swizzled ldsm mma_bf16_gemm,
 # 16-warp g4_dense_mma_{64x16,64x32}, peeled index_score_mxfp4, and sh_gqa_*_p rcp hoist (-8 skl2).
-CEILING = 234755
+# Wave 38 (cmetric 96.44 -> 96.50): 12-warp ink2_{fa,kv1_fa}_prefill_tc (32768B SMEM, 168 regs),
+# 16-warp d41_mx_gemm_dense_128x128, d41_cell_mx_exp_c4, and hy4_moe_mma_w1w3_mxfp8_m96 (128 regs),
+# 24-48 warp promotions across hy4_moe_mma_w2_mxfp8_m32, k3_cell_mma_{w1_situ_c2,w2_slice_c1/c2},
+# moe_nvfp4_skinny_w2_single_l16, ling_staged_gate_out_fp8_l{16,32}_r4, g4_exact_gate_out_r8,
+# skinny_bf16_dense_l32_r1_n1_pdl, mesh_fast_2d_reduce_publish, hc_inject_norm_256_w8192,
+# lds128 head_sub_dot_128, and ureg sh_ rq_topk_select_core (-14 skl2).
+CEILING = 234741
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 32982
+SKL2_CEILING = 32968
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

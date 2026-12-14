@@ -452,7 +452,7 @@ macro mesh_2d_round_prologue(gate, control, slots_per_rank, rank, cur_tag_o, cur
 macro mesh_2d_prefetch_own0(own_src, span, sub_slice, tid, own0_out) {
     reg u64 ln0_ = u32_to_u64(ctaid_x() * 256 + tid); reg u64 r0_len_ = span < sub_slice ? span : sub_slice; own0_out = pack_u32x4(0, 0, 0, 0);
     if (ln0_ < (r0_len_ >> 3)) { own0_out = ldg128_stream(ptr_add(own_src, ln0_ << 4, 1)); } }
-@concept(allreduce) @pdl kernel[256, 128] mesh_fast_2d_reduce_publish(global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* gate, global u8* control, global u16* staging, u64 stg_slot_elems, global u16* own_src, global u16* output, global u64* mbox, u32 rank, u32 is_col, u64 out_offset, u64 span, u64 sub_slice, u64 in_bytes, u64 next_db, u64 next_route, u64 timeout_ns, global u8* hctrl, global u8* hshm, global u8* hcache_base, u32 hband) {
+@concept(allreduce) @pdl kernel[256, 64] mesh_fast_2d_reduce_publish(global u8* band, u64 slot_bytes, u64 slots_per_rank, global u64* entry, global u8* gate, global u8* control, global u16* staging, u64 stg_slot_elems, global u16* own_src, global u16* output, global u64* mbox, u32 rank, u32 is_col, u64 out_offset, u64 span, u64 sub_slice, u64 in_bytes, u64 next_db, u64 next_route, u64 timeout_ns, global u8* hctrl, global u8* hshm, global u8* hcache_base, u32 hband) {
     shared u32 s_ctl[2]; shared u64 s_ae[1]; shared u32 s_hyb[48]; acqbulk(); reg u32 tid = tid_x(); reg u32 self_k = is_col != 0 ? (rank >> 2) : (rank & 3);
     reg u32x4 own0; mesh_2d_prefetch_own0(own_src, span, sub_slice, tid, own0);
     reg u64 cur_tag = 0; reg u64 cur_ring = 0; reg u64 next_seq = 0; reg u64 next_tag = 0; reg u64 next_slot = 0; reg u32 cap = 0;

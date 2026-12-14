@@ -691,6 +691,7 @@ def main():
     checked += _test_wave35_48warp_topk_prmt_head_cert_srun_gqa_and_peeled_kloops()
     checked += _test_wave36_mxfp_small_head_ldsm_pipeline_attnres_and_peeled_conv()
     checked += _test_wave37_vec128_bf16_linear_32warp_ling_route_ldsm_bf16_mma_and_head_norm()
+    checked += _test_wave38_16warp_mxfp_dense_cell_exp_c4_hy4_m96_and_topk_gather()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -5468,6 +5469,89 @@ def _test_wave37_vec128_bf16_linear_32warp_ling_route_ldsm_bf16_mma_and_head_nor
 
     print("  PASS wave37 vec128 d41_bf16_linear + 32-warp ling_group_route/topk + swizzled ldsm mma_bf16_gemm + head_hnorm + idx_topk + multi-seq gqa_p CPU-exec")
     return 8
+
+
+def _test_wave38_16warp_mxfp_dense_cell_exp_c4_hy4_m96_and_topk_gather():
+    _, w38fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/mxfp_gemm.skl2", ["d41_mx_gemm_dense_128x128", "d41_cell_mx_exp_c4"]),
+        ("skl2/kernels/moe_mma.skl2", ["hy4_moe_mma_w1w3_mxfp8_m96"]),
+        ("skl2/kernels/route_quant.skl2", ["d41_topk_exact_gather_reg_256"]),
+    ])
+
+    # 1. 16-warp d41_mx_gemm_dense_128x128 (single-buffered bvp[2] MF=4 NF=4 loop, M=99, N=101, K=256):
+    m_d, n_d, k_d = 99, 101, 256
+    da_b, da_p = make_u8_buf([0x38 if ((r + (k >> 7)) & 1) == 0 else 0x40 for r in range(m_d) for k in range(k_d)])
+    das_b, das_p = make_u8_buf([127] * (m_d * (k_d // 32)))
+    dw_b, dw_p = make_u8_buf([0x30] * (n_d * k_d))
+    dws_b, dws_p = make_u8_buf([127] * (n_d * (k_d // 32)))
+    dout_b, dout_p = make_bf16_buf([-777.0] * (m_d * n_d))
+    desc_d = (ctypes.c_ubyte * 296)()
+    struct.pack_into("<Q", desc_d, 0, da_p)
+    struct.pack_into("<Q", desc_d, 64, das_p)
+    struct.pack_into("<Q", desc_d, 128, dw_p)
+    struct.pack_into("<Q", desc_d, 192, dws_p)
+    struct.pack_into("<I", desc_d, 256, 0)
+    struct.pack_into("<I", desc_d, 288, 1)
+    w38fns["d41_mx_gemm_dense_128x128"](1, 1, 1, 101376, ctypes.byref(desc_d), dout_p, m_d, k_d, n_d, n_d)
+    exp_d = []
+    for r in range(m_d):
+        v = 128.0 * (1.0 if (r & 1) == 0 else 2.0) * 0.5 + 128.0 * (1.0 if ((r + 1) & 1) == 0 else 2.0) * 0.5
+        exp_d.extend([v] * n_d)
+    assert_close("w38_d41_mx_gemm_dense_128x128", read_bf16_buf(dout_b), exp_d, atol=1e-2, rtol=1e-3)
+
+    # 2. 16-warp d41_cell_mx_exp_c4 (ureg WARP_CHUNKS=4 path across M=70 routed rows, out_dim=64, in_dim=256):
+    m_c, n_c, k_c = 70, 64, 256
+    tcells = n_c // 16
+    ktiles_c = k_c // 32
+    wcells_b, wcells_p = make_u8_buf(([0x22] * 256 + [127] * 16) * (tcells * ktiles_c))
+    ac_b, ac_p = make_u8_buf([0x38 if (r & 1) == 0 else 0x30 for r in range(m_c) for _ in range(k_c)])
+    as_c_b, as_c_p = make_u8_buf([127] * (m_c * ktiles_c))
+    gro_c_b, gro_c_p = make_u32_buf([0, m_c])
+    rst_c_b, rst_c_p = make_u32_buf(list(range(m_c)))
+    orow_c_b, orow_c_p = make_u32_buf(list(range(m_c)))
+    oc_b, oc_p = make_bf16_buf([-555.0] * (m_c * n_c))
+    w38fns["d41_cell_mx_exp_c4"](
+        1, 1, 1, 81920, wcells_p, 0, 0, ac_p, as_c_p, k_c, ktiles_c,
+        oc_p, orow_c_p, oc_p, gro_c_p, rst_c_p, 1, 0, k_c, n_c,
+    )
+    exp_c = [x for r in range(m_c) for x in ([256.0 if (r & 1) == 0 else 128.0] * n_c)]
+    assert_close("w38_d41_cell_mx_exp_c4", read_bf16_buf(oc_b), exp_c, atol=1e-2, rtol=1e-3)
+
+    # 3. 16-warp hy4_moe_mma_w1w3_mxfp8_m96 (128 regs, ureg TILE_M=96 across M=75 rows, N=48, K=128):
+    m_h, n_h, k_h = 75, 48, 128
+    wh1_b, wh1_p = make_u8_buf([0x38] * (n_h * k_h))
+    wh3_b, wh3_p = make_u8_buf([0x38] * (n_h * k_h))
+    sh1_b, sh1_p = make_u32_buf([0x7E7E7E7E] * n_h)
+    sh3_b, sh3_p = make_u32_buf([0x7F7F7F7F] * n_h)
+    ah_b, ah_p = make_bf16_buf([0.25] * (m_h * k_h))
+    pw_h_b, pw_h_p = make_f32_buf([1.0] * m_h)
+    rs_h_b, rs_h_p = make_u32_buf(list(range(m_h)))
+    gro_h_b, gro_h_p = make_u32_buf([0, m_h])
+    oh_b, oh_p = make_bf16_buf([-99.0] * (m_h * n_h))
+    w38fns["hy4_moe_mma_w1w3_mxfp8_m96"](
+        1, 1, 1, 86016, wh1_p, sh1_p, wh3_p, sh3_p, ah_p, pw_h_p, rs_h_p, gro_h_p, oh_p, 1, k_h, n_h, 1000.0,
+    )
+    gv_h, uv_h = 16.0, 32.0
+    exp_h = (gv_h / (1.0 + math.exp(-gv_h))) * uv_h
+    assert_close("w38_hy4_moe_mma_w1w3_mxfp8_m96", read_bf16_buf(oh_b), [exp_h] * (m_h * n_h), atol=4.0, rtol=1.5e-2)
+
+    # 4. ureg sh_ radix pass in d41_topk_exact_gather_reg_256 (3 chunks x k=8 -> exact top-8 indices):
+    ac_g, k_g = 3, 8
+    n_g = ac_g * k_g
+    cand_ids = [1000 + i * 7 for i in range(n_g)]
+    sc_g = [float((i * 17) % 97) * 0.25 for i in range(n_g)]
+    sc_g[2], sc_g[11], sc_g[17], sc_g[22] = 88.0, 77.5, 66.25, 55.0
+    scg_b, scg_p = make_f32_buf(sc_g)
+    cid_b, cid_p = make_u32_buf(cand_ids)
+    out_g_b, out_g_p = make_u32_buf([0xFFFFFFFF] * k_g)
+    seq_g_b, seq_g_p = make_u32_buf([0])
+    len_g_b, len_g_p = make_u32_buf([1500])
+    w38fns["d41_topk_exact_gather_reg_256"](1, 1, 1, 0, 0, scg_p, cid_p, 1500, k_g, 512, 4, out_g_p, seq_g_p, len_g_p, 0, 0, 1)
+    exp_g = sorted([cand_ids[i] for i in sorted(range(n_g), key=lambda i: (-sc_g[i], cand_ids[i]))[:k_g]])
+    assert sorted(out_g_b) == exp_g, f"d41_topk_exact_gather_reg_256 mismatch: {sorted(out_g_b)} vs {exp_g}"
+
+    print("  PASS wave38 16-warp d41_mx_gemm_dense_128x128 + d41_cell_mx_exp_c4 + hy4_moe_mma_w1w3_mxfp8_m96 + ureg d41_topk_exact_gather CPU-exec")
+    return 4
 
 
 if __name__ == "__main__":

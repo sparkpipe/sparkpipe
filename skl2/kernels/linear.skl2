@@ -96,7 +96,7 @@ macro skinny_args_skip_guard(args, out_rows) {
 macro skinny_multi_sel4(multi, part, o0, o1, o2, o3, v0, v1, v2, v3) {
     reg u32 _po = (part < 4) ? (part * 216) : 0; v0 = param_u32(multi, _po + o0); v1 = param_u32(multi, _po + o1); v2 = param_u64(multi, _po + o2); v3 = param_u64(multi, _po + o3);
 }
-@concept(linear) @pdl kernel[BLOCK256, 80] skinny_bf16_dense_l32_r1_n1_pdl(blob[216, 8] args) {
+@concept(linear) @pdl kernel[BLOCK256, 40] skinny_bf16_dense_l32_r1_n1_pdl(blob[216, 8] args) {
     shared u32 meta[16]; reg u32 sub = lane_id(); reg u64 w_base = param_u64(args, 0); reg u64 a_base = param_u64(args, 8); reg u32 rows = 0; skinny_args_skip_guard(args, rows); reg u32 bx = ctaid_x(); reg u32 wid = warp_id();
     reg u32 block_q = bx; reg u32 first = 0; if (rows > 1) { u32_divmod(bx, rows, block_q, first); } reg u32 task = (block_q << 3) + wid; reg u32 out_dim = param_u32(args, 168); reg u64 route_expert = param_u64(args, 32);
     reg u32 has_route = route_expert[0] | route_expert[1]; if (task >= ((has_route != 0) ? (param_u32(args, 148) * out_dim) : out_dim)) { preexit(); return; } reg u32 group = 0; reg u32 source = 0; reg u32 target = 0; reg u32 neuron = task;
@@ -454,8 +454,8 @@ macro staged_gate_out_row_init(RG, rows, r0, cnt, tid) { acqbulk(); r0 = ctaid_y
 }
 instantiate ling_staged_gate_out_tpl<0, 32, 1, 2, 64> as ling_staged_gate_out_bf16_l32_r1; instantiate ling_staged_gate_out_tpl<0, 32, 4, 2, 80> as ling_staged_gate_out_bf16_l32_r4;
 instantiate ling_staged_gate_out_tpl<0, 32, 8, 1, 96> as ling_staged_gate_out_bf16_l32_r8; instantiate ling_staged_gate_out_tpl<1, 16, 1, 2, 80> as ling_staged_gate_out_fp8_l16_r1;
-instantiate ling_staged_gate_out_tpl<1, 16, 4, 2, 96> as ling_staged_gate_out_fp8_l16_r4; instantiate ling_staged_gate_out_tpl<1, 32, 1, 2, 80> as ling_staged_gate_out_fp8_l32_r1;
-instantiate ling_staged_gate_out_tpl<1, 32, 4, 2, 96> as ling_staged_gate_out_fp8_l32_r4;
+instantiate ling_staged_gate_out_tpl<1, 16, 4, 2, 64> as ling_staged_gate_out_fp8_l16_r4; instantiate ling_staged_gate_out_tpl<1, 32, 1, 2, 80> as ling_staged_gate_out_fp8_l32_r1;
+instantiate ling_staged_gate_out_tpl<1, 32, 4, 2, 64> as ling_staged_gate_out_fp8_l32_r4;
 macro g4_exact_stage_aw(USE_SW, THREADS, TILE_M, TILE_N, sa_base, sw_base, a4, w4, m_blk, n_blk, rows, n_dim, chunks, k_base, tid) {
     for (reg u32 idx_ = tid; idx_ < TILE_M * 32; idx_ += THREADS) {
         reg u32 ok_ = (m_blk + (idx_ >> 5) < rows && k_base + (idx_ & 31) < chunks) ? 1 : 0; ldgsts128_z(sa_base + (idx_ << 4), (ok_ != 0) ? ptr_add(a4, (m_blk + (idx_ >> 5)) * chunks + k_base + (idx_ & 31), 16) : a4, ok_); }
@@ -582,7 +582,7 @@ instantiate g4_exact_split_gate_up_router_tpl<8, 2, 128> as g4_exact_split_gu_r8
     unroll (n = 0..4) {
         unroll (r = 0..RG) { acc[n * RG + r] = warp_sum(acc[n * RG + r]); } if (sub == 0 && col0 + n < n_dim) { unroll (r = 0..RG) { if (r < cnt) { stg16(ptr_add(output, (r0 + r) * n_dim + col0 + n, 2), f32_to_bf16(acc[n * RG + r])); } } } } preexit();
 }
-instantiate g4_exact_gate_out_tpl<1, 64> as g4_exact_gate_out_r1; instantiate g4_exact_gate_out_tpl<4, 72> as g4_exact_gate_out_r4; instantiate g4_exact_gate_out_tpl<8, 128> as g4_exact_gate_out_r8;
+instantiate g4_exact_gate_out_tpl<1, 64> as g4_exact_gate_out_r1; instantiate g4_exact_gate_out_tpl<4, 72> as g4_exact_gate_out_r4; instantiate g4_exact_gate_out_tpl<8, 80> as g4_exact_gate_out_r8;
 macro fp8_load_sc(IS_FP8, sc_ptr, c, out_sc) { if constexpr (IS_FP8 == 1) { out_sc = u32_as_f32(ldg32_persist(ptr_add(sc_ptr, c >> 3, 4))); } else { out_sc = ue8m0_to_f32(ldg8_persist(ptr_add(sc_ptr, c >> 1, 1))); } }
 @pdl @concept(linear) template kernel[64, REGS] hy4_shared_gate_up_silu_tpl<CODEC, REGS>(global u32* weight, if (CODEC != 0) global u8* scales, global u32* activation, global u16* output, u32 k_dim, u32 shared_rows, u32 rows) {
     acqbulk(); ureg u32 col = (ctaid_x() << 1) + warp_id(); reg u32 lane = lane_id(); if (col >= shared_rows) { preexit(); return; } ureg u32 chunks = (CODEC == 0) ? (k_dim >> 3) : (k_dim >> 4); ureg u64 wg = ptr_add(weight, col * chunks, 16);
