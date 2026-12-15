@@ -2,25 +2,21 @@
     reg u32 d_ = (den >= 2) ? den : 2; reg u32 xv_ = f32_as_u32(rcp(u32_to_f32(d_)));
     reg u32 sh_ = 126 - (xv_ >> 23); out_x = (sh_ < 32) ? ((((xv_ & 0x7FFFFF) + 0x7FFFC0) << 8) >> sh_) : 0;
     out_x = out_x + u64_hi(mul_wide_u32(out_x, 0 - d_ * out_x));
-    if (0 - d_ * out_x >= d_) { out_x = out_x + 1; }
-}
+    if (0 - d_ * out_x >= d_) { out_x = out_x + 1; } }
 @export macro u32_divmod_rcp(num, den, rcp_x, out_q, out_r) {
     reg u32 nv_ = num; reg u32 dv_ = den; reg u32 qv_ = u64_hi(mul_wide_u32(nv_, rcp_x)); reg u32 rv_ = nv_ - qv_ * dv_;
     if (rv_ >= dv_) { qv_ = qv_ + 1; rv_ = rv_ - dv_; }
-    out_q = (dv_ >= 2) ? qv_ : ((dv_ == 1) ? nv_ : 0xFFFFFFFF); out_r = (dv_ >= 2) ? rv_ : ((dv_ == 1) ? 0 : nv_);
-}
+    out_q = (dv_ >= 2) ? qv_ : ((dv_ == 1) ? nv_ : 0xFFFFFFFF); out_r = (dv_ >= 2) ? rv_ : ((dv_ == 1) ? 0 : nv_); }
 @export macro u32_divmod(num, den, out_q, out_r) { reg u32 nv = num; reg u32 dv = den;
     if (const_p2(dv) != 0) { out_q = nv >> ctz(dv); out_r = nv & (dv - 1); } else { reg u32 rx_ = 0; u32_rcp(dv, rx_); u32_divmod_rcp(nv, dv, rx_, out_q, out_r); } }
 @export macro warp_sum_down(val) { unroll (d_ = 0..5) { val = val + shfl_down(val, 16 >> d_); } }
 @export macro block_sum_128_exact(val, red4, wid, lane, out_sum) {
     reg f32 ws_ = warp_sum(val); if (lane == 0) { sts32(red4, wid, ws_); } barrier();
-    if (wid == 0) { reg f32 v_ = 0.0f; if (lane < 4) { v_ = lds32(red4, lane); } v_ = v_ + shfl_down(v_, 2); v_ = v_ + shfl_down(v_, 1); if (lane == 0) { sts32(red4, 0, v_); } } barrier(); out_sum = lds32(red4, 0);
-}
+    if (wid == 0) { reg f32 v_ = 0.0f; if (lane < 4) { v_ = lds32(red4, lane); } v_ = v_ + shfl_down(v_, 2); v_ = v_ + shfl_down(v_, 1); if (lane == 0) { sts32(red4, 0, v_); } } barrier(); out_sum = lds32(red4, 0); }
 @export macro block_reduce_sum_exact(total, reduction, wid, lane, out_sum) {
     warp_sum_down(total); if (lane == 0) { sts32(reduction, wid, total); }
     barrier(); reg f32 b = 0.0f; if (lane < 8) { b = lds32(reduction, lane); }
-    unroll (d_ = 0..3) { b = b + shfl_down(b, 4 >> d_); } out_sum = shfl_idx(b, 0);
-}
+    unroll (d_ = 0..3) { b = b + shfl_down(b, 4 >> d_); } out_sum = shfl_idx(b, 0); }
 @export macro block_reduce_max_exact(val, reduction, wid, lane, out_max) {
     unroll (d_ = 0..5) { val = maxf(val, shfl_down(val, 16 >> d_)); } if (lane == 0) { sts32(reduction, wid, val); }
     barrier(); reg f32 b = u32_as_f32(0xFF800000); if (lane < 8) { b = lds32(reduction, lane); }
@@ -557,10 +553,13 @@
     out_rank = rank_; out_before = before_;
 }
 @export macro radix16_hist_reduce(s_hist, dst_base, tid) {
-    barrier(); reg u32 bk_ = tid >> 4; reg u32 sub_ = tid & 15; reg u32 sm_ = 0;
-    unroll (di_ = 0..16) { sm_ = sm_ + lds32(s_hist, (bk_ << 8) + (di_ << 4) + sub_); }
+    barrier(); reg u32 bk_ = tid >> 4; reg u32 base_ = (bk_ << 8) + ((tid & 15) << 2);
+    reg u32x4 q0_ = lds128(s_hist, base_); reg u32x4 q1_ = lds128(s_hist, base_ + 64);
+    reg u32 sm_ = (q0_[0] + q0_[1]) + (q0_[2] + q0_[3]) + (q1_[0] + q1_[1]) + (q1_[2] + q1_[3]);
+    q0_ = lds128(s_hist, base_ + 128); q1_ = lds128(s_hist, base_ + 192);
+    sm_ = sm_ + (q0_[0] + q0_[1]) + (q0_[2] + q0_[3]) + (q1_[0] + q1_[1]) + (q1_[2] + q1_[3]);
     sm_ = sm_ + shfl_xor(sm_, 8); sm_ = sm_ + shfl_xor(sm_, 4); sm_ = sm_ + shfl_xor(sm_, 2); sm_ = sm_ + shfl_xor(sm_, 1);
-    if (sub_ == 0) { sts32(s_hist, dst_base + bk_, sm_); } barrier();
+    if ((tid & 15) == 0) { sts32(s_hist, dst_base + bk_, sm_); } barrier();
 }
 @export macro radix16_pick_bucket(DESC, s_hist, hist_base, s_st, st_base, shift, lane, tid, prefix, mask, need, done) {
     if (tid < 32) {
