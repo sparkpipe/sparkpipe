@@ -1754,9 +1754,13 @@ CEILING = 381715
 # moe_nvfp4_skinny_w2_single_l16, ling_staged_gate_out_fp8_l{16,32}_r4, g4_exact_gate_out_r8,
 # skinny_bf16_dense_l32_r1_n1_pdl, mesh_fast_2d_reduce_publish, hc_inject_norm_256_w8192,
 # lds128 head_sub_dot_128, and ureg sh_ rq_topk_select_core (-14 skl2).
-CEILING = 234741
+# Wave 39 (cmetric 96.50 -> 96.57): 28-warp delta_rule_decode1_256_128_128_4_pdl (72 regs),
+# 16-warp k3_expanded_gather_prefill_256 (128 regs), 24-warp qwen_gdn_scalar_chunk_128_128_16_pdl
+# (80 regs), swizzled ldsm_x4 mimo/ergo MXFP4 MoE experts (-500+ MOVs), ping-ponged
+# g5n/glm52_moe_mma_w2_k128_bf16_m{32,64,128}, and 48-reg draft_markov_pick_1024 (-13 skl2).
+CEILING = 234728
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 32968
+SKL2_CEILING = 32955
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

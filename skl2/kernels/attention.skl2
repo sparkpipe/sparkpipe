@@ -1568,9 +1568,7 @@ macro k3eg_init_plan(cache, seq, rows, context_length, row_position, out_bad, ou
     if (out_bad != 0) { if (tid_x() == 0) { reg u32 lp = 0; kv_shard_local_pos(degree, rank, grain, avail, lp); frame_err_report(param_u64(cache, 32), 3, 1, row, seq, lp, lp >> 6); } } else {
         out_wb = param_u32(cache, 80); out_lim = (count < param_u32(cache, 84)) ? count : param_u32(cache, 84); reg u32 tid = tid_x();
         if (tid < 32) { reg u32 rc = 0; if (row + tid <= last_row) { reg u32 rp = ldg32_persist(ptr_add(row_position, row + tid, 4)); kv_shard_local_keys(degree, rank, grain, (rp < dense) ? (rp + 1) : dense, rc); } dyn_sts32(10944 + tid, rc); }
-        barrier(); out_ko = ldg32_persist(ptr_add(param_u64(cache, 64), seq, 4)) - out_wb; out_tf = out_wb >> 4; out_tiles = (out_lim > out_wb) ? (((out_lim + 15) >> 4) - out_tf) : 0;
-    }
-}
+        barrier(); out_ko = ldg32_persist(ptr_add(param_u64(cache, 64), seq, 4)) - out_wb; out_tf = out_wb >> 4; out_tiles = (out_lim > out_wb) ? (((out_lim + 15) >> 4) - out_tf) : 0; } }
 macro k3eg_tile_m(tstart, win_begin, lim, scale_log2, qf, mx_lo, mx_hi, sm_lo, sm_hi, out_m) {
     reg u32x4 wf = pack_u32x4(0, 0, 0, 0);
     if (lim != 0) {
@@ -1578,30 +1576,24 @@ macro k3eg_tile_m(tstart, win_begin, lim, scale_log2, qf, mx_lo, mx_hi, sm_lo, s
         if (lim != 0) {
             reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 mat = lane >> 3; reg u32 wit = lane & 7; reg u32 half = wid & 1; reg u32 krb = (((mat >> 1) << 3) + wit) * 1168 + ((half * 36 + (mat & 1)) << 4); reg u32 q_r = ((wid >> 1) << 4) + ((mat & 1) << 3) + wit;
             unroll (s = 0..14) { reg u32x4 b0 = ldsm_x4(krb + (s << 5)); attn_pv_pair(qf[s], b0, p0, p1); }
-            unroll (s = 0..4) { reg u32 tc = (half << 3) + (s << 1) + (mat >> 1); reg u32x4 b0 = ldsm_x4(krb + ((14 + s) << 5)); reg u32x4 qa = ldsm_x4(27392 + (q_r << 8) + ((tc ^ (q_r & 7)) << 4)); attn_pv_pair(qa, b0, p0, p1); }
-        }
-        if (lim != 0) { k3eg_softmax_m(p0, p1, tstart, win_begin, lim, scale_log2, warp_id(), lane_id(), mx_lo, mx_hi, sm_lo, sm_hi, out_m, wf); }
-    }
+            unroll (s = 0..4) { reg u32 tc = (half << 3) + (s << 1) + (mat >> 1); reg u32x4 b0 = ldsm_x4(krb + ((14 + s) << 5)); reg u32x4 qa = ldsm_x4(27392 + (q_r << 8) + ((tc ^ (q_r & 7)) << 4)); attn_pv_pair(qa, b0, p0, p1); } }
+        if (lim != 0) { k3eg_softmax_m(p0, p1, tstart, win_begin, lim, scale_log2, warp_id(), lane_id(), mx_lo, mx_hi, sm_lo, sm_hi, out_m, wf); } }
     if (lim != 0) {
         reg u32 wid = warp_id(); reg u32 lane = lane_id(); reg u32 mat = lane >> 3; reg u32 half = wid & 1; reg u32 vrb = 18688 + (wid >> 2) * 4352 + (((mat & 1) << 3) + (lane & 7)) * 272 + (((half << 3) + (mat >> 1)) << 4);
-        unroll (fp = 0..4) { reg u32x4 b0 = ldsm_x4_t(vrb + (fp << 5)); attn_pv_pair(wf, b0, out_m[fp * 2], out_m[fp * 2 + 1]); }
-    }
-}
-@pdl @concept(attention) kernel[256, 160] k3_expanded_gather_prefill_256(blob[88, 8] cache, global u8* values, global u16* query_bf16, u32 heads_per_rank, global u32* sequence_of_row, global u32* context_length, global u32* row_position, f32 qk_scale, global f32* partials, u32 rows, u64 key_source_stride, u64 value_source_stride, u64 partial_source_stride) {
-    acqbulk(); reg u32 seq = 0; reg u32 bad = 0; k3eg_check_view(cache, rows, sequence_of_row, seq, bad); if (bad != 0) { preexit(); return; } reg u32 win_begin = 0; reg u32 lim = 0; reg u32 key_origin = 0; reg u32 tile_first = 0; reg u32 tiles = 0;
-    k3eg_init_plan(cache, seq, rows, context_length, row_position, bad, win_begin, lim, key_origin, tile_first, tiles); if (bad != 0) { preexit(); return; } reg u32x4 qf0[14]; k3eg_stage_queries(query_bf16, rows, heads_per_rank, qf0);
-    ureg u32 tiles_u = shfl_idx(tiles, 0); reg f32x4 out0[8]; unroll (f = 0..8) { out0[f] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } reg f32 scale_log2 = qk_scale * 1.4426950408889634f; reg f32 mx_lo0 = u32_as_f32(ATTN_NEG_INF); reg f32 mx_hi0 = u32_as_f32(ATTN_NEG_INF); reg f32 sm_lo0 = 0.0f; reg f32 sm_hi0 = 0.0f;
+        unroll (fp = 0..4) { reg u32x4 b0 = ldsm_x4_t(vrb + (fp << 5)); attn_pv_pair(wf, b0, out_m[fp * 2], out_m[fp * 2 + 1]); } } }
+@pdl @concept(attention) kernel[256, 128] k3_expanded_gather_prefill_256(blob[88, 8] cache, global u8* values, global u16* query_bf16, u32 heads_per_rank, global u32* sequence_of_row, global u32* context_length, global u32* row_position, f32 qk_scale, global f32* partials, u32 rows, u64 key_source_stride, u64 value_source_stride, u64 partial_source_stride) {
+    acqbulk(); reg u32 seq = 0; reg u32 bad = 0; k3eg_check_view(cache, rows, sequence_of_row, seq, bad); if (bad != 0) { preexit(); return; } reg u32 wb_r = 0; reg u32 lm_r = 0; reg u32 ko_r = 0; reg u32 tf_r = 0; reg u32 tiles = 0;
+    k3eg_init_plan(cache, seq, rows, context_length, row_position, bad, wb_r, lm_r, ko_r, tf_r, tiles); if (bad != 0) { preexit(); return; } reg u32x4 qf0[14]; k3eg_stage_queries(query_bf16, rows, heads_per_rank, qf0);
+    ureg u32 win_begin = shfl_idx(wb_r, 0); ureg u32 lim = shfl_idx(lm_r, 0); ureg u32 key_origin = shfl_idx(ko_r, 0); ureg u32 tile_first = shfl_idx(tf_r, 0); ureg u32 tiles_u = shfl_idx(tiles, 0);
+    reg f32x4 out0[8]; unroll (f = 0..8) { out0[f] = pack_f32x4(0.0f, 0.0f, 0.0f, 0.0f); } reg f32 mx_lo0 = u32_as_f32(ATTN_NEG_INF); reg f32 mx_hi0 = u32_as_f32(ATTN_NEG_INF); reg f32 sm_lo0 = 0.0f; reg f32 sm_hi0 = 0.0f;
     for (ureg u32 used = 0; used < tiles_u; used += 1) {
         k3eg_load_tile(used, tile_first, win_begin, lim, key_origin, cache, values, key_source_stride, value_source_stride, heads_per_rank); depbar_le(1); barrier();
-        k3eg_tile_m((tile_first + used) << 4, win_begin, lim, scale_log2, qf0, mx_lo0, mx_hi0, sm_lo0, sm_hi0, out0); barrier();
-    }
+        k3eg_tile_m((tile_first + used) << 4, win_begin, lim, qk_scale * 1.4426950408889634f, qf0, mx_lo0, mx_hi0, sm_lo0, sm_hi0, out0); barrier(); }
     depbar_le(0);
     reg u32 row = ctaid_x() << 5; reg u32 last_row = ((row + 32 < rows) ? (row + 32) : rows) - 1; reg u64 src_part = ptr_add(partials, ctaid_z(), partial_source_stride << 2);
-    k3eg_write_m(row, last_row, ctaid_y() << 1, heads_per_rank, qk_scale, src_part, mx_lo0, mx_hi0, sm_lo0, sm_hi0, out0); preexit();
-}
+    k3eg_write_m(row, last_row, ctaid_y() << 1, heads_per_rank, qk_scale, src_part, mx_lo0, mx_hi0, sm_lo0, sm_hi0, out0); preexit(); }
 macro draft_attn_online_warp(sc, rmax, rsum, out_res, out_wt, out_tsum) {
-    reg f32 tmax_ = warp_max(sc); reg f32 nmax_ = maxf(rmax, tmax_); reg f32 ninf_ = u32_as_f32(0xFF800000); out_res = 0.0f; if (rmax != ninf_) { exp_exact_f32(rmax - nmax_, out_res); } out_wt = 0.0f; if (sc != ninf_) { exp_exact_f32(sc - nmax_, out_wt); } out_tsum = warp_sum(out_wt); rsum = fma(rsum, out_res, out_tsum); rmax = nmax_;
-}
+    reg f32 tmax_ = warp_max(sc); reg f32 nmax_ = maxf(rmax, tmax_); reg f32 ninf_ = u32_as_f32(0xFF800000); out_res = 0.0f; if (rmax != ninf_) { exp_exact_f32(rmax - nmax_, out_res); } out_wt = 0.0f; if (sc != ninf_) { exp_exact_f32(sc - nmax_, out_wt); } out_tsum = warp_sum(out_wt); rsum = fma(rsum, out_res, out_tsum); rmax = nmax_; }
 macro draft_vis_store32(s_vis, valid, tfirst, stop, masked, slot_base, full_val, tid) { if (tid < 32) { reg u32 col_ = tfirst + tid; reg u32 v_ = 0; if (col_ < stop) { if (masked == 0) { v_ = full_val; } else { v_ = ldg8_persist(ptr_add(valid, col_, 1)); } } sts32(s_vis, slot_base + tid, v_); } }
 macro draft_warp_tile_rescale4(s_sc, wid, lane, nkeys, rmax, rsum, a0, a1, a2, a3) {
     warpsync(); reg f32 scl_ = u32_as_f32(0xFF800000); if (lane < nkeys) { scl_ = lds32(s_sc, (wid << 5) + lane); } reg f32 res_ = 0.0f; reg f32 wt_ = 0.0f; reg f32 ts_ = 0.0f; draft_attn_online_warp(scl_, rmax, rsum, res_, wt_, ts_); a0 = a0 * res_; a1 = a1 * res_; a2 = a2 * res_; a3 = a3 * res_; sts32(s_sc, (wid << 5) + lane, wt_); warpsync();

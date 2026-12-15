@@ -11055,7 +11055,60 @@ def test_wave38_12_16_32_48warp_occ_ink2_fa_mxfp_dense_hy4_m96_and_lds128_head()
                 assert len(secs[kn]) > 0
 
 
+def test_wave39_28warp_delta_decode1_16warp_k3_expanded_24warp_gdn16_and_ldsm_mimo():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest, sm121_active_warps
+
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        for rel, checks in (
+            (
+                "skl2/kernels/recurrent.skl2",
+                (
+                    ("delta_rule_decode1_256_128_128_4_pdl", 96, 1552, 24, 0, 20),
+                    ("qwen_gdn_scalar_chunk_128_128_16_pdl", 80, 0, 24, 0, 220),
+                ),
+            ),
+            (
+                "skl2/kernels/attention.skl2",
+                (("k3_expanded_gather_prefill_256", 128, 0, 16, 20, 80),),
+            ),
+            (
+                "skl2/kernels/moe_mma.skl2",
+                (
+                    ("mimo_mxfp4_experts_m1_w13_256", 64, 0, 32, 8, 40),
+                    ("mimo_mxfp4_experts_m4_w13_256", 128, 0, 16, 16, 60),
+                    ("mimo_mxfp4_experts_m4_w2_256", 128, 0, 16, 16, 60),
+                    ("ergo_mxfp4_experts_m4_up_relu2_256", 128, 0, 16, 16, 60),
+                    ("g5n_moe_mma_w2_k128_bf16_m32", 64, 0, 32, 8, 95),
+                    ("glm52_moe_mma_w2_k128_bf16_m32", 64, 0, 32, 8, 95),
+                    ("g5n_moe_mma_w2_k128_bf16_m64", 80, 0, 24, 16, 145),
+                    ("g5n_moe_mma_w2_k128_bf16_m128", 128, 0, 16, 32, 115),
+                ),
+            ),
+            (
+                "skl2/kernels/head.skl2",
+                (("draft_markov_pick_1024", 48, 17036, 32, 0, 30),),
+            ),
+        ):
+            co, mo = p / "k39.cubin", p / "k39.manifest"
+            rk = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(co), "--manifest", str(mo)])
+            assert rk.returncode == 0, rk.stderr
+            secs = dict(parse_cubin_text_sections(co.read_bytes()))
+            km = parse_manifest(mo.read_text(encoding="utf-8"))
+            for kn, max_r, max_sm, min_w, min_ldsm, max_mov in checks:
+                m = km[kn]
+                _, aw = sm121_active_warps(m["threads"], m["registers"], m["smem"])
+                assert m["registers"] <= max_r, f"{kn}: regs={m['registers']} > {max_r}"
+                assert m["smem"] <= max_sm, f"{kn}: smem={m['smem']} > {max_sm}"
+                assert aw >= min_w, f"{kn}: active_warps={aw} < {min_w}"
+                ldsm = sum(1 for lo, _ in secs[kn] if (lo & 0xFFFF) == 0x783B)
+                mov_r = sum(1 for lo, _ in secs[kn] if (lo & 0xFFFF) == 0x7202)
+                assert ldsm >= min_ldsm, f"{kn}: expected ldsm >= {min_ldsm}, got {ldsm}"
+                assert mov_r <= max_mov, f"{kn}: expected mov_r <= {max_mov}, got {mov_r}"
+
+
 def main():
+    test_wave39_28warp_delta_decode1_16warp_k3_expanded_24warp_gdn16_and_ldsm_mimo()
     test_wave38_12_16_32_48warp_occ_ink2_fa_mxfp_dense_hy4_m96_and_lds128_head()
     test_wave37_vec128_linear_head_nemotron_32warp_route_and_ldsm_bf16_mma()
     test_wave36_16_48warp_occ_peeled_mxfp_conv_and_head_ldsm_pipeline()
