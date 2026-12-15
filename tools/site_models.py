@@ -122,12 +122,8 @@ def build_model_history(mid, snaps):
 
 
 def derive_checkpoint(fm):
-    if fm.get("checkpoint"):
-        return fm["checkpoint"]
     url = fm.get("license_url") or ""
-    if "huggingface.co/" in url:
-        return url.split("huggingface.co/", 1)[1].strip("/")
-    return None
+    return fm.get("checkpoint") or (url.split("huggingface.co/", 1)[1].strip("/") if "huggingface.co/" in url else None)
 
 
 def build_unified_catalog(catalog_src, perf_map, rais_data, history_snaps, wave6_map):
@@ -136,28 +132,18 @@ def build_unified_catalog(catalog_src, perf_map, rais_data, history_snaps, wave6
     entries = []
     for group, is_staging in (("fleet_models", False), ("staging_models", True)):
         for fm in catalog_src.get(group, []):
-            mid = fm["id"]
-            spec = rais_score.MODEL_SPECS.get(mid)
-            perf, basket, hist = perf_map.get(mid), basket_by_id.get(mid), build_model_history(mid, history_snaps)
-            rf = model_rooflines(mid)
-            in_b = bool(spec and spec.fleet_weight > 0.0)
-            ckpt = derive_checkpoint(fm)
-            aliases = list((fm.get("rais") or {}).get("aliases") or [])
+            mid, spec = fm["id"], rais_score.MODEL_SPECS.get(fm["id"])
+            perf, basket, hist, rf = perf_map.get(mid), basket_by_id.get(mid), build_model_history(mid, history_snaps), model_rooflines(mid)
             entry = {
                 "id": mid, "name": fm["name"], "publisher": fm.get("publisher", ""),
                 "publisher_ko": fm.get("publisher_ko", fm.get("publisher", "")),
-                "license": fm.get("license", "Open weights (qualifying)"),
-                "license_url": fm.get("license_url"),
-                "checkpoint": ckpt,
-                "checkpoint_date": fm.get("checkpoint_date"),
+                "license": fm.get("license", "Open weights (qualifying)"), "license_url": fm.get("license_url"),
+                "checkpoint": derive_checkpoint(fm), "checkpoint_date": fm.get("checkpoint_date"),
                 "supported_checkpoints": fm.get("supported_checkpoints") or ([fm["checkpoint_date"]] if fm.get("checkpoint_date") else []),
-                "checkpoint_note": fm.get("checkpoint_note"),
-                "checkpoint_note_ko": fm.get("checkpoint_note_ko"),
-                "aliases": aliases,
-                "context": fm.get("context", "256K"),
-                "track": "staging" if is_staging else fm["track"],
-                "listing": "staging" if is_staging else fm["listing"],
-                "in_basket": in_b, "precision": fm.get("precision", ""), "drafter": fm.get("drafter", ""),
+                "checkpoint_note": fm.get("checkpoint_note"), "checkpoint_note_ko": fm.get("checkpoint_note_ko"),
+                "aliases": list((fm.get("rais") or {}).get("aliases") or []), "context": fm.get("context", "256K"),
+                "track": "staging" if is_staging else fm["track"], "listing": "staging" if is_staging else fm["listing"],
+                "in_basket": bool(spec and spec.fleet_weight > 0.0), "precision": fm.get("precision", ""), "drafter": fm.get("drafter", ""),
                 "perf_decode": perf["decode"] if perf else None, "perf_prefill": perf["prefill"] if perf else None,
                 "perf_rais": perf["perf_rais"] if perf else None, "swap_s": perf["swap_s"] if perf else None,
                 "history": hist, "status": "STAGING" if is_staging else "PENDING",
@@ -255,50 +241,26 @@ def render_fleet_models_table(catalog_src, catalog_by_id, lang):
     )
     rows = [header]
     for fm in catalog_src["fleet_models"]:
-        e = catalog_by_id[fm["id"]]
-        mid, name = html.escape(fm["id"]), html.escape(fm["name"])
+        e, mid, name = catalog_by_id[fm["id"]], html.escape(fm["id"]), html.escape(fm["name"])
         pub = html.escape(fm["publisher_ko"] if ko else fm["publisher"])
         lic, url = html.escape(fm["license"]), html.escape(fm["license_url"], quote=True)
-        ckpt = e.get("checkpoint") or ""
+        ckpt, ckpt_date = e.get("checkpoint") or "", fm.get("checkpoint_date")
         short_ckpt = ckpt.split("/", 1)[1] if "/" in ckpt else ckpt
-        ckpt_date = fm.get("checkpoint_date")
-        sup = fm.get("supported_checkpoints") or []
-        other_revs = [r for r in sup if r != ckpt_date]
-        ckpt_parts = []
-        if ckpt_date:
-            ckpt_parts.append(f'<span class="ckpt-badge">{html.escape(ckpt_date)}</span> ')
-        if short_ckpt:
-            ckpt_parts.append(f'<span class="mono ckpt-repo">{html.escape(short_ckpt)}</span>')
-        if other_revs:
-            compat_txt = (f"호환: {', '.join(other_revs)}" if ko else f"also supports {', '.join(other_revs)}")
-            ckpt_parts.append(f'<br><span class="ckpt-compat">{html.escape(compat_txt)}</span>')
-        ckpt_cell = "".join(ckpt_parts) or "–"
+        other_revs = [r for r in (fm.get("supported_checkpoints") or []) if r != ckpt_date]
+        ckpt_cell = (f'<span class="ckpt-badge">{html.escape(ckpt_date)}</span> ' if ckpt_date else "") + (f'<span class="mono ckpt-repo">{html.escape(short_ckpt)}</span>' if short_ckpt else "") + (f'<br><span class="ckpt-compat">{html.escape(("호환: " if ko else "also supports ") + ", ".join(other_revs))}</span>' if other_revs else "") or "–"
         dec = "–" if e["perf_decode"] is None else f"{e['perf_decode']:.1f} tok/s{' ¹' if fm.get('decode_footnote') else ''}"
         pf = "–" if e["perf_prefill"] is None else f"{e['perf_prefill']:,} tok/s"
         rais = f'<a href="{rais_page}?model={mid}#scorecard">{e["rais"]:.2f}</a>' if e["rais"] is not None else "–"
-        rows.append(
-            f'      <tr><td><b>{name}</b><br><span class="mono">{mid}</span></td>'
-            f'<td class="ckpt-cell">{ckpt_cell}</td><td>{pub}</td>'
-            f'<td><a href="{url}">{lic}</a></td><td class="num">{html.escape(fm["context"])}</td>'
-            f'<td class="num">{dec}</td><td class="num">{pf}</td><td class="num">{rais}</td>'
-            f'<td>{(TRACK_KO if ko else TRACK_EN)[fm["track"]]}</td><td>{(LISTING_KO if ko else LISTING_EN)[fm["listing"]]}</td></tr>'
-        )
+        rows.append(f'      <tr><td><b>{name}</b><br><span class="mono">{mid}</span></td><td class="ckpt-cell">{ckpt_cell}</td><td>{pub}</td><td><a href="{url}">{lic}</a></td><td class="num">{html.escape(fm["context"])}</td><td class="num">{dec}</td><td class="num">{pf}</td><td class="num">{rais}</td><td>{(TRACK_KO if ko else TRACK_EN)[fm["track"]]}</td><td>{(LISTING_KO if ko else LISTING_EN)[fm["listing"]]}</td></tr>')
     return "    <table>\n" + "\n".join(rows) + "\n    </table>"
 
 
 def render_staging_table(catalog_src, lang):
     ko = lang == "ko"
-    header = "      <tr><th>모델 계열</th><th>정밀도 / 아키텍처</th><th>추측 / 드래프터</th><th>현재 상태</th></tr>" if ko else "      <tr><th>Model family</th><th>Precision / Architecture</th><th>Speculation / Drafter</th><th>Status</th></tr>"
-    rows = [header]
+    rows = ["      <tr><th>모델 계열</th><th>정밀도 / 아키텍처</th><th>추측 / 드래프터</th><th>현재 상태</th></tr>" if ko else "      <tr><th>Model family</th><th>Precision / Architecture</th><th>Speculation / Drafter</th><th>Status</th></tr>"]
     for sm in catalog_src.get("staging_models", []):
-        cdate = sm.get("checkpoint_date")
-        cbadge = f' <span class="ckpt-badge">{html.escape(cdate)}</span>' if cdate else ""
-        rows.append(
-            f'      <tr><td><b>{html.escape(sm["name"])}</b>{cbadge}</td>'
-            f'<td>{sm["precision_html_ko"] if ko else sm["precision_html"]}</td>'
-            f'<td>{sm["drafter_html_ko"] if ko else sm["drafter_html"]}</td>'
-            f'<td>{html.escape(sm["status_ko"] if ko else sm["status"])}</td></tr>'
-        )
+        cbadge = f' <span class="ckpt-badge">{html.escape(sm["checkpoint_date"])}</span>' if sm.get("checkpoint_date") else ""
+        rows.append(f'      <tr><td><b>{html.escape(sm["name"])}</b>{cbadge}</td><td>{sm["precision_html_ko"] if ko else sm["precision_html"]}</td><td>{sm["drafter_html_ko"] if ko else sm["drafter_html"]}</td><td>{html.escape(sm["status_ko"] if ko else sm["status"])}</td></tr>')
     return "    <table>\n" + "\n".join(rows) + "\n    </table>"
 
 
