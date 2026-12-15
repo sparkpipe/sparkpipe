@@ -11371,7 +11371,60 @@ def test_wave43_idx_unroll_16w_mxfp_small_32w_skinny_multi_delta_and_attn():
                 assert len(secs[kn]) <= max_ins, f"{kn}: insns={len(secs[kn])} > {max_ins}"
 
 
+def test_wave44_qstream_24_16warp_mla_d41_48warp_conv_and_24warp_gdn32():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest, sm121_active_warps
+
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        for rel, checks in (
+            (
+                "skl2/kernels/attention.skl2",
+                (
+                    ("d41_attend_tree_qt1_256", 80, 0, 24, 1980),
+                    ("d41_attend_qt1_table_256", 80, 0, 24, 2530),
+                    ("d41_attend_qt1_freq_256", 80, 0, 24, 2570),
+                    ("d41_attend_qt2_table_256", 128, 0, 16, 4030),
+                    ("d41_attend_qt2_freq_256", 128, 0, 16, 4000),
+                    ("hy4_gather_prefill_dense_256", 80, 0, 24, 2440),
+                    ("hy4_gather_prefill_sparse_256", 80, 0, 24, 2465),
+                    ("g5n_mla_gather_prefill_dense_256", 128, 0, 16, 2030),
+                    ("g5n_mla_gather_prefill_sparse_256", 128, 0, 16, 2085),
+                    ("k3_mla_gather_prefill_sparse_256", 80, 0, 24, 1820),
+                    ("motif_mla_local_prefill_256", 80, 0, 24, 1105),
+                    ("draft_k31_ctx_attn_256", 128, 0, 16, 1520),
+                ),
+            ),
+            (
+                "skl2/kernels/recurrent.skl2",
+                (
+                    ("causal_conv_tiled_4_swish_bf16_pdl", 40, 8576, 48, 520),
+                    ("sh_causal_conv_tiled_4_swish_f32", 40, 8576, 48, 675),
+                    ("sh_causal_conv_tiled_4_d3_swish_bf16", 40, 9344, 48, 600),
+                    ("gdn_conv_split_tiled_4_128_pdl", 40, 8576, 48, 975),
+                    ("ling_kda_conv_split_tiled_256", 40, 8576, 48, 775),
+                    ("qwen_gdn_conv_prefill_2d_4_128_pdl", 40, 8576, 48, 315),
+                    ("qwen_gdn_scalar_chunk_128_128_32_pdl", 80, 0, 24, 3730),
+                    ("qwen_gdn_scalar_chunk_128_128_64_pdl", 96, 0, 16, 4340),
+                    ("qwen_gdn_scalar_chunk_128_128_128_pdl", 112, 0, 16, 4345),
+                ),
+            ),
+        ):
+            co, mo = p / "k44.cubin", p / "k44.manifest"
+            rk = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(co), "--manifest", str(mo)])
+            assert rk.returncode == 0, rk.stderr
+            secs = dict(parse_cubin_text_sections(co.read_bytes()))
+            km = parse_manifest(mo.read_text(encoding="utf-8"))
+            for kn, max_r, max_sm, min_w, max_ins in checks:
+                m = km[kn]
+                _, aw = sm121_active_warps(m["threads"], m["registers"], m["smem"])
+                assert m["registers"] <= max_r, f"{kn}: regs={m['registers']} > {max_r}"
+                assert m["smem"] <= max_sm, f"{kn}: smem={m['smem']} > {max_sm}"
+                assert aw >= min_w, f"{kn}: active_warps={aw} < {min_w}"
+                assert len(secs[kn]) <= max_ins, f"{kn}: insns={len(secs[kn])} > {max_ins}"
+
+
 def main():
+    test_wave44_qstream_24_16warp_mla_d41_48warp_conv_and_24warp_gdn32()
     test_wave43_idx_unroll_16w_mxfp_small_32w_skinny_multi_delta_and_attn()
     test_wave42_16_24_32warp_prefill_delta_index_hc_moe_and_conv()
     test_wave41_16warp_mxfp_mla_32_40warp_idx_and_branchless_mimo_route()
