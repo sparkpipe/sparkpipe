@@ -1776,11 +1776,14 @@ CEILING = 381715
 # sh_delta_rule_column_128, unrolls 1-trip wy_merge stages in sh_delta_rule_chunk_{16,32,64,128},
 # and optimizes sh_attn_latent_partial_512_*_h1, sh_attn_prefill_sparse_union_256,
 # sh_gqa_shard_tiled_{128_128,192_128}_{p,d}, d41_attend_*, and norm_rope kernels (-10 skl2).
-CEILING = 234688
+# DRY RAIS v1.2 all-weights scorer (tools/rais_score.py, 977; tools/site_models.py +17;
+# tools/ci_lanes.py +3) derives all 60 model roofline geometries and baskets from
+# site/models-catalog.json with zero duplicated ModelSpec tables in Python.
+CEILING = 235689
 INFERENCE_CEILING = 161308
 SKL2_CEILING = 32915
 SKL2_TRAIN_CEILING = 1800
-TOOLS_CEILING = 40469
+TOOLS_CEILING = 41466
 
 
 ROOT = Path(__file__).resolve().parent.parent

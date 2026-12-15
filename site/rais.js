@@ -15,10 +15,11 @@
     },
     statusLabels: {
       VALID: "인증 완료",
+      PARTIAL: "부분 바스켓 (진행 중)",
       INVALID: "무효 (게이트 실패)",
       UNVERIFIED: "부분 실측",
-      PENDING: "스윕 대기",
-      STAGING: "드라이버 준비"
+      PENDING: "스윕 대기 (0점)",
+      STAGING: "추론 구동 대기 (0점)"
     },
     trackLabels: {
       core: "핵심",
@@ -34,8 +35,8 @@
       return "스윕 대기";
     },
     kpiHw: "선택한 하드웨어",
-    kpiCoverage: "지원 · 인증 모델",
-    kpiRais: "플릿 RAIS (인증 모델)",
+    kpiCoverage: "가중치 보유 · 인증 모델",
+    kpiRais: "엄격 플릿 RAIS (미구동=0)",
     kpiRaisPending: "부분 RAIS (미인증)",
     kpiRoi: "최우선 최적화 여지",
     pendingShort: "스윕 대기",
@@ -62,6 +63,7 @@
     gatesLabel: "이진 정확성 게이트",
     stagingInfo: "순수 C11 + skl2 TP16 서빙 드라이버와 순수 C 패커가 main에 반영되어 16× GB10 플릿 RAIS 검증을 기다리고 있습니다.",
     bottlenecks: {
+      bringup: "0→1 첫 추론 구동",
       memory: "메모리 대역폭", network: "네트워크 집합통신", compute: "연산",
       speculation: "추측 디코딩", jitter: "지터", capacity_cap: "동시성 상한",
       storage: "NVMe 부팅", memory_footprint: "KV 메모리 점유", determinism: "배치 비트 일치", unknown: "–"
@@ -87,10 +89,11 @@
     },
     statusLabels: {
       VALID: "Certified VALID",
+      PARTIAL: "Partial basket (in progress)",
       INVALID: "INVALID (gate failed)",
       UNVERIFIED: "Partial receipts",
-      PENDING: "Pending sweep",
-      STAGING: "Driver ready"
+      PENDING: "Pending sweep (0 pts)",
+      STAGING: "Awaiting bring-up (0 pts)"
     },
     trackLabels: {
       core: "Core",
@@ -106,8 +109,8 @@
       return "Pending sweep";
     },
     kpiHw: "Selected hardware",
-    kpiCoverage: "Supported & certified",
-    kpiRais: "Valid Fleet RAIS",
+    kpiCoverage: "Weight-backed & certified",
+    kpiRais: "Strict Fleet RAIS (unrun = 0)",
     kpiRaisPending: "Partial RAIS (unverified)",
     kpiRoi: "Top ROI headroom",
     pendingShort: "Pending sweep",
@@ -134,6 +137,7 @@
     gatesLabel: "Binary correctness gates",
     stagingInfo: "Pure C11 + skl2 TP16 serving driver and pure-C packer are landed on main and staged for 16× GB10 fleet RAIS qualification.",
     bottlenecks: {
+      bringup: "0->1 bring-up",
       memory: "memory", network: "network", compute: "compute",
       speculation: "speculation", jitter: "jitter", capacity_cap: "capacity_cap",
       storage: "storage", memory_footprint: "memory_footprint", determinism: "determinism", unknown: "–"
@@ -551,6 +555,20 @@
       });
       panel.appendChild(rawGrid);
     } else {
+      if (rf) {
+        var rfOnly = mk("div", "rais-raw-grid");
+        [
+          [T.b1Floor, fmtTok(rf.b1_floor_tok_s) + " tok/s", bnLabel(rf.b1_bottleneck) + " · Tc=" + rf.b1_t_c_ms + " Tm=" + rf.b1_t_m_ms + " Tn=" + rf.b1_t_n_ms + " ms"],
+          [T.pf8kFloor, fmtTok(rf.pf8k_floor_tok_s) + " tok/s", bnLabel(rf.pf8k_bottleneck) + " · " + T.overlapMax + " " + rf.pf8k_overlap_max + "×"]
+        ].forEach(function (c) {
+          var d = mk("div", "rais-rf-card");
+          d.appendChild(mk("span", "label", c[0]));
+          d.appendChild(mk("strong", "num", c[1]));
+          d.appendChild(mk("small", "mono", c[2]));
+          rfOnly.appendChild(d);
+        });
+        panel.appendChild(rfOnly);
+      }
       panel.appendChild(mk("p", "rais-detail-sub", T.stagingInfo));
     }
 
@@ -604,17 +622,24 @@
     if (!kpi) return;
     kpi.textContent = "";
     var validCat = allCat.filter(function (m) { return m.status === "VALID"; });
-    var stagedCat = allCat.filter(function (m) { return m.track === "staging"; });
+    var basketCat = allCat.filter(function (m) { return m.in_basket; });
+    var totModels = prof.fleet.total_models || basketCat.length || allCat.length;
+    var valModels = prof.fleet.valid_models != null ? prof.fleet.valid_models : validCat.length;
+    var unrunCount = Math.max(0, totModels - valModels);
+    Array.prototype.forEach.call(document.querySelectorAll("[data-rais-basket-count]"), function (node) {
+      node.textContent = ko ? (totModels + "개 모델") : (totModels + " models");
+    });
     var topRoi = prof.roi_top && prof.roi_top.length ? prof.roi_top[0] : null;
-    var hasValid = prof.fleet.rais_covered != null;
-    var covVal = validCat.length + " VALID / " + allCat.length;
+    var primaryScore = prof.fleet.rais_strict != null ? prof.fleet.rais_strict : prof.fleet.rais_covered;
+    var hasValid = primaryScore != null;
+    var covVal = valModels + " VALID / " + totModels;
     var covSub = ko
-      ? (prof.fleet.valid_models || validCat.length) + "/19 바스켓 인증 · +" + stagedCat.length + "종 드라이버 준비"
-      : (prof.fleet.valid_models || validCat.length) + "/19 index basket VALID · +" + stagedCat.length + " staged C11+skl2 drivers";
+      ? valModels + "/" + totModels + " 바스켓 인증 (" + (prof.fleet.coverage_pct != null ? prof.fleet.coverage_pct.toFixed(1) : "0.0") + "% 가중치) · 미구동 " + unrunCount + "종"
+      : valModels + "/" + totModels + " basket VALID (" + (prof.fleet.coverage_pct != null ? prof.fleet.coverage_pct.toFixed(1) : "0.0") + "% wt) · " + unrunCount + " awaiting bring-up";
     var raisLbl = hasValid ? T.kpiRais : T.kpiRaisPending;
-    var raisNum = hasValid ? (prof.fleet.rais_covered.toFixed(2) + " / 100") : T.pendingCell;
+    var raisNum = hasValid ? (primaryScore.toFixed(2) + " / 100") : T.pendingCell;
     var raisSub = hasValid
-      ? ((ko ? "엄격 플릿 " : "Strict fleet ") + (prof.fleet.rais_strict != null ? prof.fleet.rais_strict.toFixed(2) : "–") + " · " + (prof.fleet.receipt || ""))
+      ? ((ko ? "구동 평균 " : "Covered mean ") + (prof.fleet.rais_covered != null ? prof.fleet.rais_covered.toFixed(2) : "–") + " · " + (prof.fleet.receipt || ""))
       : T.pendingShort;
     var stackBadge = prof.fleet && prof.fleet.stack_badge;
     [
@@ -1161,7 +1186,7 @@
   var statusEl = el("rais-status");
   if (statusEl) statusEl.textContent = T.loading;
   wireControls();
-  fetch("rais-data.json?v=14")
+  fetch("rais-data.json?v=15")
     .then(function (r) {
       if (!r.ok) throw new Error(String(r.status));
       return r.json();

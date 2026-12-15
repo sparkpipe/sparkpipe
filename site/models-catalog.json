@@ -1,6 +1,255 @@
 {
-  "schema_version": 1,
-  "description": "Single DRY source of truth for all SparkPipe supported and staged models. Rendered to site/pricing.js, site/fleets.html, site/fleets-ko.html, and site/rais-data.json by tools/site_models.py.",
+  "schema_version": 2,
+  "description": "Single DRY source of truth for all SparkPipe models with weights, hardware profiles, roofline physics, and RAIS baskets. Consumed by tools/rais_score.py, tools/rais_bench.py, and tools/site_models.py.",
+  "rais_version": "1.2",
+  "default_basket": "v1.2-all-weights",
+  "tier_weight_units": {
+    "1": 3.0,
+    "2": 1.5,
+    "3": 1.0
+  },
+  "dtype_defaults": {
+    "BF16": {
+      "prec": [
+        "bf16",
+        "bf16"
+      ],
+      "bpp": [
+        2.0,
+        2.0
+      ]
+    },
+    "FP8": {
+      "prec": [
+        "fp8",
+        "fp8"
+      ],
+      "bpp": [
+        1.0,
+        1.0
+      ]
+    },
+    "MXFP8": {
+      "prec": [
+        "fp8",
+        "fp8"
+      ],
+      "bpp": [
+        1.03125,
+        1.03125
+      ]
+    },
+    "NVFP4": {
+      "prec": [
+        "fp4",
+        "fp4"
+      ],
+      "bpp": [
+        0.5625,
+        0.5625
+      ]
+    },
+    "MXFP4": {
+      "prec": [
+        "fp4",
+        "fp4"
+      ],
+      "bpp": [
+        0.53125,
+        0.53125
+      ]
+    },
+    "BF16+FP8": {
+      "prec": [
+        "bf16",
+        "fp8"
+      ],
+      "bpp": [
+        2.0,
+        1.03125
+      ]
+    },
+    "BF16+MXFP4": {
+      "prec": [
+        "bf16",
+        "fp4"
+      ],
+      "bpp": [
+        2.0,
+        0.53125
+      ]
+    },
+    "BF16+NVFP4": {
+      "prec": [
+        "bf16",
+        "fp4"
+      ],
+      "bpp": [
+        2.0,
+        0.5625
+      ]
+    },
+    "FP8+MXFP4": {
+      "prec": [
+        "fp8",
+        "fp4"
+      ],
+      "bpp": [
+        1.03125,
+        0.53125
+      ]
+    },
+    "FP8+NVFP4": {
+      "prec": [
+        "fp8",
+        "fp4"
+      ],
+      "bpp": [
+        1.03125,
+        0.5625
+      ]
+    },
+    "MXFP8+NVFP4": {
+      "prec": [
+        "fp8",
+        "fp4"
+      ],
+      "bpp": [
+        1.03125,
+        0.5625
+      ]
+    }
+  },
+  "hardware_profiles": {
+    "16x-gb10-1x100g": {
+      "description": "16x NVIDIA DGX Spark (GB10, 128 GB, 273 GB/s) over 1x100GbE RoCE",
+      "ranks": 16,
+      "mem_bw_gb_s_per_rank": 273.0,
+      "bf16_tflops_per_rank": 90.0,
+      "fp8_tflops_per_rank": 210.0,
+      "fp4_tflops_per_rank": 420.0,
+      "net_bw_gb_s_per_rank": 12.5,
+      "net_hop_us": 16.0,
+      "vram_gb_per_rank": 128.0,
+      "nvme_bw_gb_s_per_rank": 5.0,
+      "ram_gib_per_rank": 128.0,
+      "os_reserve_gib_per_rank": 12.0
+    },
+    "16x-gb10-2x100g": {
+      "description": "16x NVIDIA DGX Spark (GB10, 128 GB, 273 GB/s) over dual 100GbE + direct pair rail",
+      "ranks": 16,
+      "mem_bw_gb_s_per_rank": 273.0,
+      "bf16_tflops_per_rank": 90.0,
+      "fp8_tflops_per_rank": 210.0,
+      "fp4_tflops_per_rank": 420.0,
+      "net_bw_gb_s_per_rank": 25.0,
+      "net_hop_us": 16.0,
+      "vram_gb_per_rank": 128.0,
+      "nvme_bw_gb_s_per_rank": 5.0,
+      "ram_gib_per_rank": 128.0,
+      "os_reserve_gib_per_rank": 12.0
+    },
+    "4x-gb10-1x100g": {
+      "description": "4x NVIDIA DGX Spark (GB10, 128 GB, 273 GB/s) over 1x100GbE RoCE",
+      "ranks": 4,
+      "mem_bw_gb_s_per_rank": 273.0,
+      "bf16_tflops_per_rank": 90.0,
+      "fp8_tflops_per_rank": 210.0,
+      "fp4_tflops_per_rank": 420.0,
+      "net_bw_gb_s_per_rank": 12.5,
+      "net_hop_us": 12.0,
+      "vram_gb_per_rank": 128.0,
+      "nvme_bw_gb_s_per_rank": 5.0,
+      "ram_gib_per_rank": 128.0,
+      "os_reserve_gib_per_rank": 12.0
+    },
+    "4x-gb10-2x100g": {
+      "description": "4x NVIDIA DGX Spark (GB10, 128 GB, 273 GB/s) over dual 100GbE RoCE",
+      "ranks": 4,
+      "mem_bw_gb_s_per_rank": 273.0,
+      "bf16_tflops_per_rank": 90.0,
+      "fp8_tflops_per_rank": 210.0,
+      "fp4_tflops_per_rank": 420.0,
+      "net_bw_gb_s_per_rank": 25.0,
+      "net_hop_us": 12.0,
+      "vram_gb_per_rank": 128.0,
+      "nvme_bw_gb_s_per_rank": 5.0,
+      "ram_gib_per_rank": 128.0,
+      "os_reserve_gib_per_rank": 12.0
+    },
+    "1x-gb10": {
+      "description": "Single NVIDIA DGX Spark (GB10, 128 GB, 273 GB/s)",
+      "ranks": 1,
+      "mem_bw_gb_s_per_rank": 273.0,
+      "bf16_tflops_per_rank": 90.0,
+      "fp8_tflops_per_rank": 210.0,
+      "fp4_tflops_per_rank": 420.0,
+      "net_bw_gb_s_per_rank": 0.0,
+      "net_hop_us": 0.0,
+      "vram_gb_per_rank": 128.0,
+      "nvme_bw_gb_s_per_rank": 5.0,
+      "ram_gib_per_rank": 128.0,
+      "os_reserve_gib_per_rank": 12.0
+    },
+    "1x-m5-ultra": {
+      "description": "Single Apple Mac Studio M5 Ultra (256 GB, 1144 GB/s unified memory)",
+      "ranks": 1,
+      "mem_bw_gb_s_per_rank": 1144.0,
+      "bf16_tflops_per_rank": 95.0,
+      "fp8_tflops_per_rank": 190.0,
+      "fp4_tflops_per_rank": 190.0,
+      "net_bw_gb_s_per_rank": 0.0,
+      "net_hop_us": 0.0,
+      "vram_gb_per_rank": 256.0,
+      "nvme_bw_gb_s_per_rank": 7.0,
+      "ram_gib_per_rank": 256.0,
+      "os_reserve_gib_per_rank": 32.0
+    },
+    "8x-h200-nvlink": {
+      "description": "8x NVIDIA H200 SXM (141 GB HBM3e, 4.8 TB/s, 900 GB/s NVLink)",
+      "ranks": 8,
+      "mem_bw_gb_s_per_rank": 4800.0,
+      "bf16_tflops_per_rank": 989.0,
+      "fp8_tflops_per_rank": 1979.0,
+      "fp4_tflops_per_rank": 1979.0,
+      "net_bw_gb_s_per_rank": 450.0,
+      "net_hop_us": 2.0,
+      "vram_gb_per_rank": 141.0,
+      "nvme_bw_gb_s_per_rank": 7.0,
+      "ram_gib_per_rank": 141.0,
+      "os_reserve_gib_per_rank": 4.0
+    }
+  },
+  "baskets": {
+    "v1.0-initial": {
+      "divisor": 1.0,
+      "weights": {
+        "kimi-k3.1-pro": 0.13,
+        "glm-5.3": 0.12,
+        "glm-5.3-flash": 0.11,
+        "deepseek-v4.1-flash": 0.1,
+        "kimi-k3": 0.09,
+        "qwen3.8-27b": 0.05,
+        "qwen3.8-max": 0.04,
+        "mimo-v2.6-pro": 0.035,
+        "hy4-preview": 0.035,
+        "k-exaone-2.0": 0.03,
+        "a.x-k2": 0.03,
+        "solar-open-2": 0.03,
+        "mimo-v2.6-flash": 0.035,
+        "gemma-4-31b": 0.03,
+        "gemma-4-26b-a4b": 0.03,
+        "ling-3.0-flash": 0.03,
+        "muse-glimmer-30b": 0.025,
+        "laguna-s-2.1": 0.025,
+        "qwen3.8-flash": 0.025
+      }
+    },
+    "v1.2-all-weights": {
+      "divisor": 1.0,
+      "mode": "tier_auto"
+    }
+  },
   "fleet_models": [
     {
       "id": "kimi-k3.1-pro",
@@ -15,7 +264,35 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "BF16 + MXFP4 MoE",
-      "drafter": "DSpark / DFlash2"
+      "drafter": "DSpark / DFlash2",
+      "has_weights": true,
+      "rais": {
+        "family": "k3",
+        "tier": 1,
+        "dtype": "BF16+MXFP4",
+        "hidden": 7168,
+        "layers": 93,
+        "kv_layers": 24,
+        "kv_row_bytes": 1152,
+        "state_shape": [
+          69,
+          96,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 55.6,
+        "active_expert_params_b": 48.6,
+        "expert_count": 896,
+        "experts_per_token": 16,
+        "q_heads": 96,
+        "qk_v_dim": 320,
+        "context_tokens": 1048576,
+        "max_sequences": 8,
+        "aliases": [
+          "k31_pro"
+        ]
+      }
     },
     {
       "id": "kimi-k3",
@@ -30,7 +307,14 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "BF16 + MXFP4 MoE",
-      "drafter": "DFlash2 + lookup"
+      "drafter": "DFlash2 + lookup",
+      "has_weights": true,
+      "rais": {
+        "base": "kimi-k3.1-pro",
+        "aliases": [
+          "k3"
+        ]
+      }
     },
     {
       "id": "glm-5.3",
@@ -45,7 +329,31 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "FP8 / BF16",
-      "drafter": "DSpark + lookup"
+      "drafter": "DSpark + lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "glm52",
+        "tier": 1,
+        "dtype": "FP8",
+        "hidden": 6144,
+        "layers": 78,
+        "kv_layers": 78,
+        "kv_row_bytes": 1152,
+        "non_expert_params_b": 17.5,
+        "active_expert_params_b": 22.7,
+        "expert_count": 256,
+        "experts_per_token": 8,
+        "q_heads": 64,
+        "qk_v_dim": 320,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 5376,
+        "context_tokens": 1048576,
+        "max_sequences": 8,
+        "aliases": [
+          "glm53_full",
+          "glmfull"
+        ]
+      }
     },
     {
       "id": "glm-5.3-flash",
@@ -60,7 +368,38 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "FP8 / BF16",
-      "drafter": "DFlash2"
+      "drafter": "DFlash2",
+      "has_weights": true,
+      "rais": {
+        "family": "glm5_next",
+        "tier": 1,
+        "dtype": "FP8",
+        "hidden": 4096,
+        "layers": 45,
+        "kv_layers": 11,
+        "kv_row_bytes": 1024,
+        "state_shape": [
+          34,
+          64,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 7.0,
+        "active_expert_params_b": 11.0,
+        "expert_count": 288,
+        "experts_per_token": 8,
+        "q_heads": 64,
+        "qk_v_dim": 512,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 2816,
+        "context_tokens": 131072,
+        "max_sequences": 16,
+        "aliases": [
+          "glm53_flash",
+          "glmflash"
+        ]
+      }
     },
     {
       "id": "deepseek-v4.1-flash",
@@ -75,7 +414,33 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "MXFP4 MoE + FP8",
-      "drafter": "DSpark"
+      "drafter": "DSpark",
+      "has_weights": true,
+      "rais": {
+        "family": "dsv41_flash",
+        "tier": 1,
+        "dtype": "FP8+MXFP4",
+        "hidden": 5120,
+        "layers": 40,
+        "kv_layers": 38,
+        "kv_bytes_per_token": 3200,
+        "non_expert_params_b": 6.2,
+        "active_expert_params_b": 8.5,
+        "expert_count": 384,
+        "experts_per_token": 6,
+        "q_heads": 64,
+        "qk_v_dim": 1024,
+        "sparse_ctx_cap": 512,
+        "index_bytes_per_token": 1024,
+        "swa_window": 128,
+        "swa_kv_bytes_per_token": 5120,
+        "context_tokens": 1048576,
+        "max_sequences": 8,
+        "aliases": [
+          "dsv41_flash",
+          "dsv41_flash_rows16"
+        ]
+      }
     },
     {
       "id": "k-exaone-2.0",
@@ -90,7 +455,30 @@
       "decode_footnote": true,
       "in_basket": true,
       "precision": "FP8 MoE",
-      "drafter": "DSpark + lookup"
+      "drafter": "DSpark + lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "kexaone2",
+        "tier": 2,
+        "dtype": "BF16",
+        "hidden": 6144,
+        "layers": 78,
+        "kv_layers": 20,
+        "kv_row_bytes": 4096,
+        "non_expert_params_b": 14.5,
+        "active_expert_params_b": 23.0,
+        "expert_count": 256,
+        "experts_per_token": 8,
+        "q_heads": 64,
+        "qk_v_dim": 256,
+        "swa_window": 128,
+        "swa_kv_bytes_per_token": 237568,
+        "context_tokens": 262144,
+        "max_sequences": 4,
+        "aliases": [
+          "kexaone2"
+        ]
+      }
     },
     {
       "id": "a.x-k2",
@@ -105,7 +493,34 @@
       "decode_footnote": true,
       "in_basket": true,
       "precision": "FP8 MoE",
-      "drafter": "DSpark + lookup"
+      "drafter": "DSpark + lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "axk2",
+        "tier": 2,
+        "dtype": "FP8",
+        "bpp": [
+          1.03125,
+          1.03125
+        ],
+        "hidden": 7168,
+        "layers": 61,
+        "kv_layers": 61,
+        "kv_row_bytes": 1152,
+        "non_expert_params_b": 16.0,
+        "active_expert_params_b": 21.1,
+        "expert_count": 256,
+        "experts_per_token": 8,
+        "q_heads": 64,
+        "qk_v_dim": 320,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 15616,
+        "context_tokens": 262144,
+        "max_sequences": 8,
+        "aliases": [
+          "axk2"
+        ]
+      }
     },
     {
       "id": "solar-open-2",
@@ -120,7 +535,35 @@
       "decode_footnote": true,
       "in_basket": true,
       "precision": "BF16 MoE",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "solar_open2",
+        "tier": 2,
+        "dtype": "BF16",
+        "hidden": 4096,
+        "layers": 48,
+        "kv_layers": 12,
+        "kv_row_bytes": 4096,
+        "state_shape": [
+          36,
+          64,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 6.5,
+        "active_expert_params_b": 6.0,
+        "expert_count": 320,
+        "experts_per_token": 8,
+        "q_heads": 64,
+        "qk_v_dim": 256,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "solar_open2"
+        ]
+      }
     },
     {
       "id": "motif-3",
@@ -133,9 +576,32 @@
       "track": "verifying",
       "listing": "listed",
       "decode_footnote": false,
-      "in_basket": false,
+      "in_basket": true,
       "precision": "Pure skl2 TP16",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "motif",
+        "tier": 2,
+        "dtype": "BF16",
+        "hidden": 4096,
+        "layers": 53,
+        "kv_layers": 14,
+        "kv_row_bytes": 1152,
+        "non_expert_params_b": 5.8,
+        "active_expert_params_b": 6.3,
+        "expert_count": 384,
+        "experts_per_token": 8,
+        "q_heads": 80,
+        "qk_v_dim": 384,
+        "swa_window": 128,
+        "swa_kv_bytes_per_token": 44928,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "motif3"
+        ]
+      }
     },
     {
       "id": "inkling-2-mini",
@@ -148,9 +614,32 @@
       "track": "verifying",
       "listing": "listed",
       "decode_footnote": false,
-      "in_basket": false,
+      "in_basket": true,
       "precision": "NVFP4 + MXFP8 (skl2)",
-      "drafter": "Inkling-2-Mini DFlash2"
+      "drafter": "Inkling-2-Mini DFlash2",
+      "has_weights": true,
+      "rais": {
+        "family": "inkling2",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 2304,
+        "layers": 24,
+        "kv_layers": 4,
+        "kv_row_bytes": 4096,
+        "non_expert_params_b": 1.6,
+        "active_expert_params_b": 1.5,
+        "expert_count": 128,
+        "experts_per_token": 8,
+        "q_heads": 24,
+        "qk_v_dim": 256,
+        "swa_window": 1024,
+        "swa_kv_bytes_per_token": 81920,
+        "context_tokens": 1048576,
+        "max_sequences": 16,
+        "aliases": [
+          "inkling2_mini"
+        ]
+      }
     },
     {
       "id": "mimo-v2.6-pro",
@@ -165,7 +654,30 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "MXFP4 MoE + FP8",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "mimo26",
+        "tier": 2,
+        "dtype": "FP8+MXFP4",
+        "hidden": 6144,
+        "layers": 70,
+        "kv_layers": 10,
+        "kv_row_bytes": 5120,
+        "non_expert_params_b": 19.2,
+        "active_expert_params_b": 20.8,
+        "expert_count": 384,
+        "experts_per_token": 8,
+        "q_heads": 128,
+        "qk_v_dim": 320,
+        "swa_window": 128,
+        "swa_kv_bytes_per_token": 307200,
+        "context_tokens": 32768,
+        "max_sequences": 16,
+        "aliases": [
+          "mimo26_pro"
+        ]
+      }
     },
     {
       "id": "mimo-v2.6-flash",
@@ -180,7 +692,30 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "MXFP4 MoE + FP8",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "mimo26",
+        "tier": 3,
+        "dtype": "FP8+MXFP4",
+        "hidden": 4096,
+        "layers": 48,
+        "kv_layers": 9,
+        "kv_row_bytes": 2560,
+        "non_expert_params_b": 5.5,
+        "active_expert_params_b": 9.5,
+        "expert_count": 256,
+        "experts_per_token": 8,
+        "q_heads": 64,
+        "qk_v_dim": 320,
+        "swa_window": 128,
+        "swa_kv_bytes_per_token": 199680,
+        "context_tokens": 32768,
+        "max_sequences": 16,
+        "aliases": [
+          "mimo26_flash"
+        ]
+      }
     },
     {
       "id": "gemma-4-31b",
@@ -195,7 +730,28 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "BF16 Dense",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "gemma4",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 5376,
+        "layers": 60,
+        "kv_layers": 10,
+        "kv_row_bytes": 8192,
+        "non_expert_params_b": 30.7,
+        "active_expert_params_b": 0.0,
+        "q_heads": 32,
+        "qk_v_dim": 1024,
+        "swa_window": 1024,
+        "swa_kv_bytes_per_token": 819200,
+        "context_tokens": 32768,
+        "max_sequences": 16,
+        "aliases": [
+          "gemma4_31b"
+        ]
+      }
     },
     {
       "id": "gemma-4-26b-a4b",
@@ -210,7 +766,30 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "BF16 MoE",
-      "drafter": "DSpark + lookup"
+      "drafter": "DSpark + lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "gemma4",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 2816,
+        "layers": 30,
+        "kv_layers": 5,
+        "kv_row_bytes": 4096,
+        "non_expert_params_b": 1.9,
+        "active_expert_params_b": 1.9,
+        "expert_count": 128,
+        "experts_per_token": 8,
+        "q_heads": 16,
+        "qk_v_dim": 1024,
+        "swa_window": 1024,
+        "swa_kv_bytes_per_token": 204800,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "gemma4_26b"
+        ]
+      }
     },
     {
       "id": "ling-3.0-flash",
@@ -225,7 +804,35 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "BF16 MoE",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "ling",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 2560,
+        "layers": 42,
+        "kv_layers": 7,
+        "kv_row_bytes": 1152,
+        "state_shape": [
+          35,
+          32,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 2.6,
+        "active_expert_params_b": 2.5,
+        "expert_count": 512,
+        "experts_per_token": 8,
+        "q_heads": 32,
+        "qk_v_dim": 320,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "ling3_flash"
+        ]
+      }
     },
     {
       "id": "ling-3.0-flash-fin",
@@ -238,9 +845,16 @@
       "track": "qualified",
       "listing": "listed",
       "decode_footnote": false,
-      "in_basket": false,
+      "in_basket": true,
       "precision": "BF16 MoE",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "base": "ling-3.0-flash",
+        "aliases": [
+          "ling3_fin"
+        ]
+      }
     },
     {
       "id": "ling-3.1-flash",
@@ -253,9 +867,37 @@
       "track": "qualified",
       "listing": "listed",
       "decode_footnote": false,
-      "in_basket": false,
+      "in_basket": true,
       "precision": "BF16 MoE",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "ling",
+        "tier": 2,
+        "dtype": "FP8",
+        "hidden": 4096,
+        "layers": 72,
+        "kv_layers": 9,
+        "kv_row_bytes": 1152,
+        "state_shape": [
+          63,
+          64,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 15.7,
+        "active_expert_params_b": 8.6,
+        "expert_count": 512,
+        "experts_per_token": 8,
+        "q_heads": 64,
+        "qk_v_dim": 320,
+        "context_tokens": 262144,
+        "max_sequences": 8,
+        "aliases": [
+          "ling31_flash"
+        ]
+      }
     },
     {
       "id": "ling-3.2-air",
@@ -268,9 +910,17 @@
       "track": "qualified",
       "listing": "listed",
       "decode_footnote": false,
-      "in_basket": false,
+      "in_basket": true,
       "precision": "BF16 MoE",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "base": "ling-3.0-flash",
+        "dtype": "FP8",
+        "aliases": [
+          "ling32_air"
+        ]
+      }
     },
     {
       "id": "sage-s2.1-flash",
@@ -283,9 +933,18 @@
       "track": "qualified",
       "listing": "listed",
       "decode_footnote": false,
-      "in_basket": false,
+      "in_basket": true,
       "precision": "FP8 MoE",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "base": "glm-5.3-flash",
+        "tier": 2,
+        "aliases": [
+          "sage21_flash",
+          "sage_s21_flash"
+        ]
+      }
     },
     {
       "id": "laguna-s-2.1",
@@ -300,7 +959,30 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "BF16 MoE",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "laguna",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 3072,
+        "layers": 48,
+        "kv_layers": 12,
+        "kv_row_bytes": 4096,
+        "non_expert_params_b": 3.1,
+        "active_expert_params_b": 4.4,
+        "expert_count": 256,
+        "experts_per_token": 10,
+        "q_heads": 48,
+        "qk_v_dim": 256,
+        "swa_window": 512,
+        "swa_kv_bytes_per_token": 147456,
+        "context_tokens": 32768,
+        "max_sequences": 16,
+        "aliases": [
+          "laguna"
+        ]
+      }
     },
     {
       "id": "muse-glimmer-30b",
@@ -315,7 +997,28 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "BF16 Dense",
-      "drafter": "DSpark + lookup"
+      "drafter": "DSpark + lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "muse_glimmer",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 6656,
+        "layers": 52,
+        "kv_layers": 13,
+        "kv_row_bytes": 1024,
+        "non_expert_params_b": 29.2,
+        "active_expert_params_b": 0.0,
+        "q_heads": 32,
+        "qk_v_dim": 256,
+        "swa_window": 2048,
+        "swa_kv_bytes_per_token": 39936,
+        "context_tokens": 131072,
+        "max_sequences": 16,
+        "aliases": [
+          "muse_glimmer"
+        ]
+      }
     },
     {
       "id": "hy4-preview",
@@ -330,7 +1033,30 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "MXFP8 MoE",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "hy4",
+        "tier": 2,
+        "dtype": "MXFP8",
+        "hidden": 6144,
+        "layers": 78,
+        "kv_layers": 78,
+        "kv_row_bytes": 1152,
+        "non_expert_params_b": 24.0,
+        "active_expert_params_b": 25.0,
+        "expert_count": 256,
+        "experts_per_token": 8,
+        "q_heads": 64,
+        "qk_v_dim": 512,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 5376,
+        "context_tokens": 32768,
+        "max_sequences": 16,
+        "aliases": [
+          "hy4"
+        ]
+      }
     },
     {
       "id": "hy4-fp8",
@@ -345,7 +1071,21 @@
       "decode_footnote": false,
       "in_basket": false,
       "precision": "FP8 MoE",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "base": "hy4-preview",
+        "dtype": "BF16+FP8",
+        "bpp": [
+          1.4,
+          1.0
+        ],
+        "context_tokens": 1048576,
+        "canonical_model": "hy4-preview",
+        "aliases": [
+          "hy4_fp8"
+        ]
+      }
     },
     {
       "id": "qwen3.8-27b",
@@ -360,7 +1100,33 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "BF16 / FP8 Dense",
-      "drafter": "DSpine + lookup"
+      "drafter": "DSpine + lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "qwen38",
+        "tier": 2,
+        "dtype": "BF16",
+        "hidden": 5120,
+        "layers": 64,
+        "kv_layers": 16,
+        "kv_row_bytes": 4096,
+        "state_shape": [
+          48,
+          48,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 27.0,
+        "active_expert_params_b": 0.0,
+        "q_heads": 24,
+        "qk_v_dim": 512,
+        "context_tokens": 262144,
+        "max_sequences": 8,
+        "aliases": [
+          "qwen38_27b"
+        ]
+      }
     },
     {
       "id": "qwen3.8-flash",
@@ -375,7 +1141,37 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "BF16 + FP8 MoE",
-      "drafter": "Context lookup"
+      "drafter": "Context lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "qwen38",
+        "tier": 3,
+        "dtype": "BF16+FP8",
+        "hidden": 2560,
+        "layers": 48,
+        "kv_layers": 12,
+        "kv_row_bytes": 2048,
+        "state_shape": [
+          36,
+          48,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 3.0,
+        "active_expert_params_b": 2.4,
+        "expert_count": 512,
+        "experts_per_token": 10,
+        "q_heads": 24,
+        "qk_v_dim": 512,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 1536,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "qwen38_flash"
+        ]
+      }
     },
     {
       "id": "qwen3.8-max",
@@ -390,7 +1186,35 @@
       "decode_footnote": false,
       "in_basket": true,
       "precision": "MXFP4 / NVFP4 MoE",
-      "drafter": "DSpark + lookup"
+      "drafter": "DSpark + lookup",
+      "has_weights": true,
+      "rais": {
+        "family": "qwen38",
+        "tier": 1,
+        "dtype": "BF16+NVFP4",
+        "hidden": 8192,
+        "layers": 92,
+        "kv_layers": 23,
+        "kv_row_bytes": 4096,
+        "state_shape": [
+          69,
+          128,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 48.7,
+        "active_expert_params_b": 46.3,
+        "expert_count": 512,
+        "experts_per_token": 10,
+        "q_heads": 64,
+        "qk_v_dim": 512,
+        "context_tokens": 32768,
+        "max_sequences": 16,
+        "aliases": [
+          "qwen38_max"
+        ]
+      }
     }
   ],
   "staging_models": [
@@ -406,10 +1230,34 @@
       "drafter": "Ergo-DSpark",
       "status": "Driver + Packer Ready · Packed",
       "status_ko": "드라이버 + 패커 준비 · 패킹 완료",
-      "context": "1M"
+      "context": "1M",
+      "rais": {
+        "family": "ergo",
+        "tier": 1,
+        "dtype": "BF16+MXFP4",
+        "hidden": 8192,
+        "layers": 64,
+        "kv_layers": 16,
+        "kv_row_bytes": 4096,
+        "non_expert_params_b": 29.5,
+        "active_expert_params_b": 48.0,
+        "expert_count": 256,
+        "experts_per_token": 8,
+        "q_heads": 64,
+        "qk_v_dim": 256,
+        "swa_window": 512,
+        "swa_kv_bytes_per_token": 196608,
+        "context_tokens": 1048576,
+        "max_sequences": 8,
+        "aliases": [
+          "ergo"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
-      "id": "muse-spark-open",
+      "id": "muse-spark",
       "name": "Meta Muse Spark Open",
       "publisher": "meta-models",
       "precision_html": "816B/42B NVFP4 (<span class=\"mono\">muse_spark.nvfp4.tp16</span>)",
@@ -420,7 +1268,32 @@
       "drafter": "DFlash2 / DSpark",
       "status": "Driver + Packer Ready · Packed",
       "status_ko": "드라이버 + 패커 준비 · 패킹 완료",
-      "context": "256K"
+      "context": "256K",
+      "rais": {
+        "family": "muse_spark",
+        "tier": 1,
+        "dtype": "BF16+NVFP4",
+        "hidden": 8192,
+        "layers": 62,
+        "kv_layers": 16,
+        "kv_row_bytes": 4096,
+        "non_expert_params_b": 17.0,
+        "active_expert_params_b": 25.0,
+        "expert_count": 256,
+        "experts_per_token": 8,
+        "q_heads": 128,
+        "qk_v_dim": 128,
+        "swa_window": 2048,
+        "swa_kv_bytes_per_token": 188416,
+        "context_tokens": 262144,
+        "max_sequences": 8,
+        "aliases": [
+          "muse_spark",
+          "muse-spark-open"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "minimax-m3.1-flash",
@@ -434,7 +1307,32 @@
       "drafter": "DFlash2",
       "status": "Driver + Packer Ready · Packed",
       "status_ko": "드라이버 + 패커 준비 · 패킹 완료",
-      "context": "1M"
+      "context": "1M",
+      "rais": {
+        "family": "minimax_m3",
+        "tier": 2,
+        "dtype": "MXFP8+NVFP4",
+        "hidden": 6144,
+        "layers": 60,
+        "kv_layers": 60,
+        "kv_row_bytes": 2048,
+        "non_expert_params_b": 14.5,
+        "active_expert_params_b": 12.9,
+        "expert_count": 128,
+        "experts_per_token": 4,
+        "q_heads": 64,
+        "qk_v_dim": 256,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 15360,
+        "context_tokens": 1048576,
+        "max_sequences": 16,
+        "aliases": [
+          "minimax_m31_flash",
+          "minimax_m3"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "step-5-preview",
@@ -448,21 +1346,119 @@
       "drafter": "3× MTP",
       "status": "Driver + Packer Ready · Packed",
       "status_ko": "드라이버 + 패커 준비 · 패킹 완료",
-      "context": "256K"
+      "context": "256K",
+      "rais": {
+        "family": "step5",
+        "tier": 2,
+        "dtype": "FP8",
+        "hidden": 4096,
+        "layers": 92,
+        "kv_layers": 23,
+        "kv_row_bytes": 3072,
+        "non_expert_params_b": 12.4,
+        "active_expert_params_b": 13.3,
+        "expert_count": 352,
+        "experts_per_token": 8,
+        "q_heads": 64,
+        "qk_v_dim": 384,
+        "sparse_ctx_cap": 2048,
+        "swa_window": 512,
+        "swa_kv_bytes_per_token": 211968,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "step5_preview"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "nemotron-3.5-super-vl",
-      "name": "NVIDIA Nemotron-3.5 Super VL & Nemotron-3 Nano Omni",
+      "name": "NVIDIA Nemotron-3.5 Super VL",
       "publisher": "NVIDIA",
-      "precision_html": "120B/12B NVFP4 &amp; 30B/3B BF16",
-      "precision_html_ko": "120B/12B NVFP4 및 30B/3B BF16",
-      "precision": "120B/12B NVFP4 & 30B/3B BF16",
-      "drafter_html": "Nemotron-Labs-Sigma (3B &amp; 8B block-diffusion)",
-      "drafter_html_ko": "Nemotron-Labs-Sigma (3B·8B 블록 디퓨전)",
-      "drafter": "Nemotron-Labs-Sigma (3B/8B)",
+      "precision_html": "120B/12B NVFP4 (<span class=\"mono\">nemotron_35_super_vl.nvfp4.tp16</span>)",
+      "precision_html_ko": "120B/12B NVFP4 (<span class=\"mono\">nemotron_35_super_vl.nvfp4.tp16</span>)",
+      "precision": "120B/12B NVFP4",
+      "drafter_html": "Nemotron-Labs-Sigma (8B block-diffusion)",
+      "drafter_html_ko": "Nemotron-Labs-Sigma (8B 블록 디퓨전)",
+      "drafter": "Nemotron-Labs-Sigma 8B",
       "status": "Driver + Packer Ready · Packed",
       "status_ko": "드라이버 + 패커 준비 · 패킹 완료",
-      "context": "256K"
+      "context": "256K",
+      "rais": {
+        "family": "nemotron_h",
+        "tier": 2,
+        "dtype": "BF16+NVFP4",
+        "hidden": 4096,
+        "layers": 88,
+        "kv_layers": 8,
+        "kv_row_bytes": 1024,
+        "state_shape": [
+          40,
+          128,
+          64,
+          128,
+          4
+        ],
+        "non_expert_params_b": 4.2,
+        "active_expert_params_b": 7.8,
+        "expert_count": 512,
+        "experts_per_token": 22,
+        "q_heads": 32,
+        "qk_v_dim": 256,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "nemotron_35_super_vl",
+          "nemotron_h"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "nemotron-3-nano-omni",
+      "name": "NVIDIA Nemotron-3 Nano Omni",
+      "publisher": "NVIDIA",
+      "precision_html": "30B/3B BF16 (<span class=\"mono\">nemotron_3_nano_omni.bf16.tp16</span>)",
+      "precision_html_ko": "30B/3B BF16 (<span class=\"mono\">nemotron_3_nano_omni.bf16.tp16</span>)",
+      "precision": "30B/3B BF16",
+      "drafter_html": "Nemotron-Labs-Sigma (3B block-diffusion)",
+      "drafter_html_ko": "Nemotron-Labs-Sigma (3B 블록 디퓨전)",
+      "drafter": "Nemotron-Labs-Sigma 3B",
+      "status": "Driver + Packer Ready · Packed",
+      "status_ko": "드라이버 + 패커 준비 · 패킹 완료",
+      "context": "256K",
+      "rais": {
+        "family": "nemotron_h",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 2688,
+        "layers": 52,
+        "kv_layers": 6,
+        "kv_row_bytes": 1024,
+        "state_shape": [
+          23,
+          64,
+          64,
+          128,
+          4
+        ],
+        "non_expert_params_b": 1.6,
+        "active_expert_params_b": 1.5,
+        "expert_count": 128,
+        "experts_per_token": 6,
+        "q_heads": 32,
+        "qk_v_dim": 256,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "nemotron_3_nano_omni"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "qwen4-35b-a3b",
@@ -476,25 +1472,112 @@
       "drafter": "DFlash2",
       "status": "Driver + Packer Ready · Packed",
       "status_ko": "드라이버 + 패커 준비 · 패킹 완료",
-      "context": "256K"
+      "context": "256K",
+      "rais": {
+        "family": "qwen38",
+        "tier": 3,
+        "dtype": "FP8+NVFP4",
+        "hidden": 2048,
+        "layers": 40,
+        "kv_layers": 10,
+        "kv_row_bytes": 2048,
+        "state_shape": [
+          30,
+          32,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 1.8,
+        "active_expert_params_b": 1.3,
+        "expert_count": 256,
+        "experts_per_token": 8,
+        "q_heads": 16,
+        "qk_v_dim": 512,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 1280,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "qwen4_35b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
-      "id": "raon-1-mini-nano",
-      "name": "Krafton Raon-1-Mini & Raon-1-Nano",
+      "id": "raon-1-mini",
+      "name": "Krafton Raon-1-Mini",
       "publisher": "Krafton",
-      "precision_html": "MXFP8 MoE &amp; BF16 + PLE",
-      "precision_html_ko": "MXFP8 MoE 및 BF16 + PLE",
-      "precision": "MXFP8 MoE & BF16 + PLE",
+      "precision_html": "MXFP8 MoE (<span class=\"mono\">raon1_mini.mxfp8.tp16</span>)",
+      "precision_html_ko": "MXFP8 MoE (<span class=\"mono\">raon1_mini.mxfp8.tp16</span>)",
+      "precision": "MXFP8 MoE",
       "drafter_html": "4-stream DFlash2",
       "drafter_html_ko": "4-스트림 DFlash2",
       "drafter": "4-stream DFlash2",
-      "status": "Live on 16× GB10 (Verified) · Mini + DFlash2 + Nano Packed",
-      "status_ko": "16× GB10 서빙 검증 완료 · Mini + DFlash2 + Nano 패킹 완료",
-      "context": "256K"
+      "status": "Live on 16× GB10 (Verified) · Packed + DFlash2",
+      "status_ko": "16× GB10 서빙 검증 완료 · 패킹 + DFlash2 완료",
+      "context": "256K",
+      "rais": {
+        "family": "raon1",
+        "tier": 3,
+        "dtype": "MXFP8",
+        "hidden": 2560,
+        "layers": 25,
+        "kv_layers": 25,
+        "kv_row_bytes": 1152,
+        "non_expert_params_b": 1.9,
+        "active_expert_params_b": 1.3,
+        "expert_count": 128,
+        "experts_per_token": 6,
+        "q_heads": 40,
+        "qk_v_dim": 320,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "raon1_mini"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "raon-1-nano",
+      "name": "Krafton Raon-1-Nano",
+      "publisher": "Krafton",
+      "precision_html": "BF16 + PLE (<span class=\"mono\">raon1_nano.bf16.tp1</span>)",
+      "precision_html_ko": "BF16 + PLE (<span class=\"mono\">raon1_nano.bf16.tp1</span>)",
+      "precision": "BF16 Dense + PLE",
+      "drafter_html": "Context lookup",
+      "drafter_html_ko": "컨텍스트 조회",
+      "drafter": "Context lookup",
+      "status": "Driver + Packer Ready · Packed",
+      "status_ko": "드라이버 + 패커 준비 · 패킹 완료",
+      "context": "256K",
+      "rais": {
+        "family": "raon1",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 1536,
+        "layers": 24,
+        "kv_layers": 24,
+        "kv_row_bytes": 1152,
+        "non_expert_params_b": 3.2,
+        "active_expert_params_b": 0.0,
+        "q_heads": 32,
+        "qk_v_dim": 320,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "raon1_nano"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "inkling-2-small",
-      "name": "Inkling-2-Small & Inkling-2-Mini DFlash2",
+      "name": "Inkling-2-Small",
       "publisher": "Thinking Machines",
       "precision_html": "594B/17B NVFP4 + MXFP8",
       "precision_html_ko": "594B/17B NVFP4 + MXFP8",
@@ -502,9 +1585,33 @@
       "drafter_html": "Inkling-2-Mini DFlash2",
       "drafter_html_ko": "Inkling-2-Mini DFlash2",
       "drafter": "Inkling-2-Mini DFlash2",
-      "status": "Driver + Packer Ready · Drafter Packed",
-      "status_ko": "드라이버 + 패커 준비 · 드래프터 패킹 완료",
-      "context": "1M"
+      "status": "Driver + Packer Ready · Packed",
+      "status_ko": "드라이버 + 패커 준비 · 패킹 완료",
+      "context": "1M",
+      "rais": {
+        "family": "inkling2",
+        "tier": 2,
+        "dtype": "MXFP8+NVFP4",
+        "hidden": 4608,
+        "layers": 48,
+        "kv_layers": 8,
+        "kv_row_bytes": 4096,
+        "non_expert_params_b": 6.4,
+        "active_expert_params_b": 11.2,
+        "expert_count": 384,
+        "experts_per_token": 8,
+        "q_heads": 48,
+        "qk_v_dim": 256,
+        "swa_window": 1024,
+        "swa_kv_bytes_per_token": 163840,
+        "context_tokens": 1048576,
+        "max_sequences": 8,
+        "aliases": [
+          "inkling2_small"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "mistral-large-4",
@@ -516,9 +1623,34 @@
       "drafter_html": "3-layer DSpark MTP",
       "drafter_html_ko": "3레이어 DSpark MTP",
       "drafter": "3-layer DSpark MTP",
-      "status": "Driver + Packer Ready",
-      "status_ko": "드라이버 + 패커 준비",
-      "context": "256K"
+      "status": "Driver + Packer Ready · Packed",
+      "status_ko": "드라이버 + 패커 준비 · 패킹 완료",
+      "context": "256K",
+      "rais": {
+        "family": "mistral4",
+        "tier": 1,
+        "dtype": "BF16+MXFP4",
+        "hidden": 6144,
+        "layers": 72,
+        "kv_layers": 72,
+        "kv_row_bytes": 1152,
+        "non_expert_params_b": 20.5,
+        "active_expert_params_b": 31.5,
+        "expert_count": 128,
+        "experts_per_token": 4,
+        "q_heads": 64,
+        "qk_v_dim": 256,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 9216,
+        "context_tokens": 262144,
+        "max_sequences": 8,
+        "aliases": [
+          "mistral4_1t",
+          "mistral4"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "ernie-5.5-flash",
@@ -532,21 +1664,123 @@
       "drafter": "3-layer DSpark MTP",
       "status": "Live on 16× GB10 (Verified) · Packed + DSpark",
       "status_ko": "16× GB10 서빙 검증 완료 · 가중치 + DSpark 패킹 완료",
-      "context": "256K"
+      "context": "256K",
+      "rais": {
+        "family": "ernie55",
+        "tier": 2,
+        "dtype": "FP8+MXFP4",
+        "hidden": 4096,
+        "layers": 43,
+        "kv_layers": 42,
+        "kv_bytes_per_token": 7984,
+        "non_expert_params_b": 5.2,
+        "active_expert_params_b": 8.8,
+        "expert_count": 512,
+        "experts_per_token": 10,
+        "q_heads": 64,
+        "qk_v_dim": 960,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 1536,
+        "swa_window": 128,
+        "swa_kv_bytes_per_token": 2560,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "ernie55_flash"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
-      "id": "gigachat4",
-      "name": "GigaChat4-37B-A4B & GigaChat4-708B-A41B",
+      "id": "gigachat4-37b-a4b",
+      "name": "GigaChat4-37B-A4B",
       "publisher": "Sber",
-      "precision_html": "FP8/BF16 (37B-A4B) &amp; FP8 (708B-A41B)",
-      "precision_html_ko": "FP8/BF16 (37B-A4B) 및 FP8 (708B-A41B)",
-      "precision": "FP8/BF16 (37B & 708B)",
+      "precision_html": "FP8/BF16 (<span class=\"mono\">gigachat4_37b.fp8.tp16</span>)",
+      "precision_html_ko": "FP8/BF16 (<span class=\"mono\">gigachat4_37b.fp8.tp16</span>)",
+      "precision": "FP8/BF16 MoE",
       "drafter_html": "1-layer MTP",
       "drafter_html_ko": "1레이어 MTP",
       "drafter": "1-layer MTP",
-      "status": "Driver + Packer Ready · 37B-A4B + MTP Packed",
-      "status_ko": "드라이버·패커 준비 완료 · 37B-A4B + MTP 패킹 완료",
-      "context": "256K"
+      "status": "Driver + Packer Ready · Packed + MTP",
+      "status_ko": "드라이버·패커 준비 완료 · 패킹 + MTP 완료",
+      "context": "256K",
+      "rais": {
+        "family": "gigachat4",
+        "tier": 3,
+        "dtype": "FP8",
+        "hidden": 2560,
+        "layers": 32,
+        "kv_layers": 8,
+        "kv_row_bytes": 1152,
+        "state_shape": [
+          24,
+          32,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 2.3,
+        "active_expert_params_b": 1.6,
+        "expert_count": 192,
+        "experts_per_token": 8,
+        "q_heads": 32,
+        "qk_v_dim": 320,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 2048,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "gigachat4_37b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "gigachat4-708b-a41b",
+      "name": "GigaChat4-708B-A41B",
+      "publisher": "Sber",
+      "precision_html": "708B/41B FP8 MLA + GDN MoE",
+      "precision_html_ko": "708B/41B FP8 MLA + GDN MoE",
+      "precision": "708B/41B FP8 MoE",
+      "drafter_html": "1-layer MTP",
+      "drafter_html_ko": "1레이어 MTP",
+      "drafter": "1-layer MTP",
+      "status": "Driver + Packer Ready · Weights on RAID",
+      "status_ko": "드라이버·패커 준비 완료 · 가중치 보유",
+      "context": "256K",
+      "rais": {
+        "family": "gigachat4",
+        "tier": 1,
+        "dtype": "FP8",
+        "hidden": 7168,
+        "layers": 64,
+        "kv_layers": 16,
+        "kv_row_bytes": 1152,
+        "state_shape": [
+          48,
+          64,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 16.5,
+        "active_expert_params_b": 24.5,
+        "expert_count": 256,
+        "experts_per_token": 8,
+        "q_heads": 64,
+        "qk_v_dim": 320,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 4096,
+        "context_tokens": 262144,
+        "max_sequences": 8,
+        "aliases": [
+          "gigachat4_708b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "hy4-flash",
@@ -560,7 +1794,33 @@
       "drafter": "Context lookup",
       "status": "Live on 16× GB10 (Verified) · Packed",
       "status_ko": "16× GB10 라이브 검증 완료 · 패킹 완료",
-      "context": "256K"
+      "context": "256K",
+      "rais": {
+        "family": "hy4",
+        "tier": 2,
+        "dtype": "FP8",
+        "hidden": 3072,
+        "layers": 42,
+        "kv_layers": 11,
+        "kv_row_bytes": 1152,
+        "non_expert_params_b": 4.2,
+        "active_expert_params_b": 7.6,
+        "expert_count": 512,
+        "experts_per_token": 16,
+        "q_heads": 32,
+        "qk_v_dim": 512,
+        "sparse_ctx_cap": 2048,
+        "index_bytes_per_token": 2816,
+        "swa_window": 512,
+        "swa_kv_bytes_per_token": 35712,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "hy4_flash"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "beam-1.0-501b",
@@ -572,9 +1832,34 @@
       "drafter_html": "Context lookup",
       "drafter_html_ko": "컨텍스트 조회",
       "drafter": "Context lookup",
-      "status": "Driver + Packer Ready",
-      "status_ko": "드라이버 + 패커 준비",
-      "context": "256K"
+      "status": "Driver + Packer Ready · Weights on RAID",
+      "status_ko": "드라이버 + 패커 준비 · 가중치 보유",
+      "context": "256K",
+      "rais": {
+        "family": "beam",
+        "tier": 2,
+        "dtype": "BF16",
+        "hidden": 5120,
+        "layers": 52,
+        "kv_layers": 9,
+        "kv_row_bytes": 4096,
+        "non_expert_params_b": 7.8,
+        "active_expert_params_b": 15.4,
+        "expert_count": 256,
+        "experts_per_token": 8,
+        "q_heads": 48,
+        "qk_v_dim": 256,
+        "swa_window": 512,
+        "swa_kv_bytes_per_token": 176128,
+        "context_tokens": 262144,
+        "max_sequences": 8,
+        "aliases": [
+          "beam",
+          "beam_501b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "keye-vl-671b",
@@ -586,51 +1871,522 @@
       "drafter_html": "Context lookup",
       "drafter_html_ko": "컨텍스트 조회",
       "drafter": "Context lookup",
-      "status": "Driver + Packer Ready",
-      "status_ko": "드라이버 + 패커 준비",
-      "context": "256K"
+      "status": "Driver + Packer Ready · Weights on RAID",
+      "status_ko": "드라이버 + 패커 준비 · 가중치 보유",
+      "context": "128K",
+      "rais": {
+        "family": "keye_vl",
+        "tier": 1,
+        "dtype": "FP8",
+        "hidden": 7168,
+        "layers": 61,
+        "kv_layers": 61,
+        "kv_row_bytes": 1152,
+        "non_expert_params_b": 15.0,
+        "active_expert_params_b": 22.0,
+        "expert_count": 256,
+        "experts_per_token": 8,
+        "q_heads": 128,
+        "qk_v_dim": 320,
+        "context_tokens": 131072,
+        "max_sequences": 8,
+        "aliases": [
+          "keye_vl",
+          "keye_vl_671b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
-      "id": "lingsante-3.1",
-      "name": "LingSante-3.1",
+      "id": "lingsante-3.1-flash",
+      "name": "LingSante-3.1-Flash",
       "publisher": "inclusionAI",
-      "precision_html": "BF16/FP8 Ling MoE family",
-      "precision_html_ko": "BF16/FP8 Ling MoE 계열",
-      "precision": "BF16/FP8 Ling MoE",
+      "precision_html": "MXFP4 / BF16 72L Ling MoE",
+      "precision_html_ko": "MXFP4 / BF16 72L Ling MoE",
+      "precision": "MXFP4 / BF16 Ling MoE",
+      "drafter_html": "1-layer MTP",
+      "drafter_html_ko": "1레이어 MTP",
+      "drafter": "1-layer MTP",
+      "status": "Driver + Packer Ready · Weights on RAID",
+      "status_ko": "드라이버 + 패커 준비 · 가중치 보유",
+      "context": "256K",
+      "rais": {
+        "base": "ling-3.1-flash",
+        "dtype": "FP8+MXFP4",
+        "aliases": [
+          "lingsante31_flash"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "lingsante-3.1-air-vl",
+      "name": "LingSante-3.1-Air-VL",
+      "publisher": "inclusionAI",
+      "precision_html": "MXFP4 / BF16 42L Ling VL MoE",
+      "precision_html_ko": "MXFP4 / BF16 42L Ling VL MoE",
+      "precision": "MXFP4 / BF16 Ling VL MoE",
       "drafter_html": "Context lookup",
       "drafter_html_ko": "컨텍스트 조회",
       "drafter": "Context lookup",
-      "status": "Driver + Packer Ready",
-      "status_ko": "드라이버 + 패커 준비",
-      "context": "256K"
+      "status": "Driver + Packer Ready · Weights on RAID",
+      "status_ko": "드라이버 + 패커 준비 · 가중치 보유",
+      "context": "128K",
+      "rais": {
+        "base": "ling-3.2-air",
+        "dtype": "FP8+MXFP4",
+        "context_tokens": 131072,
+        "aliases": [
+          "lingsante31_air",
+          "lingsante31_air_vl"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "ling-3.2-flash",
+      "name": "Ling 3.2 Flash",
+      "publisher": "inclusionAI",
+      "precision_html": "BF16 / NVFP4 72L Ling VL MoE",
+      "precision_html_ko": "BF16 / NVFP4 72L Ling VL MoE",
+      "precision": "BF16 / NVFP4 Ling MoE",
+      "drafter_html": "Context lookup",
+      "drafter_html_ko": "컨텍스트 조회",
+      "drafter": "Context lookup",
+      "status": "Family Driver Ready · Weights on RAID",
+      "status_ko": "계열 드라이버 준비 · 가중치 보유",
+      "context": "256K",
+      "rais": {
+        "base": "ling-3.1-flash",
+        "dtype": "FP8+NVFP4",
+        "aliases": [
+          "ling32_flash"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "daisyrose-27b",
       "name": "DaisyRose-27B",
       "publisher": "Qwen3.8 family",
-      "precision_html": "BF16/FP8 Qwen3.8 hybrid family",
-      "precision_html_ko": "BF16/FP8 Qwen3.8 하이브리드 계열",
-      "precision": "BF16/FP8 Qwen3.8 hybrid",
+      "precision_html": "FP8 / BF16 Qwen3.8 hybrid family",
+      "precision_html_ko": "FP8 / BF16 Qwen3.8 하이브리드 계열",
+      "precision": "FP8 / BF16 Qwen3.8 hybrid",
       "drafter_html": "DSpine + lookup",
       "drafter_html_ko": "DSpine + 조회",
       "drafter": "DSpine + lookup",
-      "status": "Driver + Packer Ready",
-      "status_ko": "드라이버 + 패커 준비",
-      "context": "256K"
+      "status": "Driver + Packer Ready · Weights on RAID",
+      "status_ko": "드라이버 + 패커 준비 · 가중치 보유",
+      "context": "256K",
+      "rais": {
+        "base": "qwen3.8-27b",
+        "tier": 3,
+        "dtype": "FP8",
+        "aliases": [
+          "daisyrose_27b",
+          "daisyrose-27b-fp8"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
     },
     {
       "id": "intern-s2-397b",
       "name": "Intern-S2-397B",
       "publisher": "InternLM",
-      "precision_html": "FP8/BF16 Qwen3.8 MoE family",
-      "precision_html_ko": "FP8/BF16 Qwen3.8 MoE 계열",
-      "precision": "FP8/BF16 MoE",
+      "precision_html": "BF16 60L Qwen3.8 MoE family",
+      "precision_html_ko": "BF16 60L Qwen3.8 MoE 계열",
+      "precision": "BF16 512E MoE",
+      "drafter_html": "1-layer MTP",
+      "drafter_html_ko": "1레이어 MTP",
+      "drafter": "1-layer MTP",
+      "status": "Driver + Packer Ready · Weights on RAID",
+      "status_ko": "드라이버 + 패커 준비 · 가중치 보유",
+      "context": "256K",
+      "rais": {
+        "family": "qwen38",
+        "tier": 2,
+        "dtype": "BF16",
+        "hidden": 4096,
+        "layers": 60,
+        "kv_layers": 15,
+        "kv_row_bytes": 2048,
+        "state_shape": [
+          45,
+          64,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 9.8,
+        "active_expert_params_b": 7.6,
+        "expert_count": 512,
+        "experts_per_token": 10,
+        "q_heads": 32,
+        "qk_v_dim": 512,
+        "context_tokens": 262144,
+        "max_sequences": 8,
+        "aliases": [
+          "intern_s2_397b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "name": "DeepSeek V4 Pro",
+      "publisher": "DeepSeek",
+      "precision_html": "FP8 + MXFP4/NVFP4 61L CSA/HCA + 384E MoE",
+      "precision_html_ko": "FP8 + MXFP4/NVFP4 61L CSA/HCA + 384E MoE",
+      "precision": "FP8 + NVFP4 384E MoE",
+      "drafter_html": "3-layer DSpark",
+      "drafter_html_ko": "3레이어 DSpark",
+      "drafter": "3-layer DSpark",
+      "status": "Weights on RAID · Qualifying",
+      "status_ko": "가중치 보유 · 검증 준비",
+      "context": "1M",
+      "rais": {
+        "family": "dsv41_flash",
+        "tier": 1,
+        "dtype": "FP8+NVFP4",
+        "hidden": 7168,
+        "layers": 61,
+        "kv_layers": 58,
+        "kv_bytes_per_token": 4864,
+        "non_expert_params_b": 14.2,
+        "active_expert_params_b": 23.6,
+        "expert_count": 384,
+        "experts_per_token": 6,
+        "q_heads": 128,
+        "qk_v_dim": 1024,
+        "sparse_ctx_cap": 1024,
+        "index_bytes_per_token": 1536,
+        "swa_window": 128,
+        "swa_kv_bytes_per_token": 7680,
+        "context_tokens": 1048576,
+        "max_sequences": 8,
+        "aliases": [
+          "dsv4_pro",
+          "deepseek-v4-pro-0813"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "deepseek-prover-v2-671b",
+      "name": "DeepSeek-Prover-V2 671B",
+      "publisher": "DeepSeek",
+      "precision_html": "FP8 61L MLA + 256E MoE",
+      "precision_html_ko": "FP8 61L MLA + 256E MoE",
+      "precision": "FP8 61L MLA + 256E MoE",
+      "drafter_html": "1-layer MTP",
+      "drafter_html_ko": "1레이어 MTP",
+      "drafter": "1-layer MTP",
+      "status": "Weights on RAID · Qualifying",
+      "status_ko": "가중치 보유 · 검증 준비",
+      "context": "128K",
+      "rais": {
+        "base": "keye-vl-671b",
+        "tier": 2,
+        "context_tokens": 163840,
+        "aliases": [
+          "deepseek_prover_v2_671b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "deepseek-prover-v2-7b",
+      "name": "DeepSeek-Prover-V2 7B",
+      "publisher": "DeepSeek",
+      "precision_html": "BF16 30L Dense",
+      "precision_html_ko": "BF16 30L 밀집",
+      "precision": "BF16 Dense",
       "drafter_html": "Context lookup",
       "drafter_html_ko": "컨텍스트 조회",
       "drafter": "Context lookup",
-      "status": "Driver + Packer Ready",
-      "status_ko": "드라이버 + 패커 준비",
-      "context": "256K"
+      "status": "Weights on RAID · Qualifying",
+      "status_ko": "가중치 보유 · 검증 준비",
+      "context": "64K",
+      "rais": {
+        "family": "llama",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 4096,
+        "layers": 30,
+        "kv_layers": 30,
+        "kv_row_bytes": 16384,
+        "non_expert_params_b": 6.9,
+        "active_expert_params_b": 0.0,
+        "q_heads": 32,
+        "qk_v_dim": 256,
+        "context_tokens": 65536,
+        "max_sequences": 16,
+        "aliases": [
+          "deepseek_prover_v2_7b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "gemma-4-12b",
+      "name": "Gemma 4 12B",
+      "publisher": "Google",
+      "precision_html": "BF16 48L Dense SWA + Global",
+      "precision_html_ko": "BF16 48L 밀집 SWA + 글로벌",
+      "precision": "BF16 Dense",
+      "drafter_html": "Context lookup",
+      "drafter_html_ko": "컨텍스트 조회",
+      "drafter": "Context lookup",
+      "status": "Family Driver Ready · Weights on RAID",
+      "status_ko": "계열 드라이버 준비 · 가중치 보유",
+      "context": "256K",
+      "rais": {
+        "family": "gemma4",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 3840,
+        "layers": 48,
+        "kv_layers": 8,
+        "kv_row_bytes": 2048,
+        "non_expert_params_b": 12.2,
+        "active_expert_params_b": 0.0,
+        "q_heads": 16,
+        "qk_v_dim": 1024,
+        "swa_window": 1024,
+        "swa_kv_bytes_per_token": 327680,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "gemma4_12b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "gemma-4-e4b",
+      "name": "Gemma 4 E4B",
+      "publisher": "Google",
+      "precision_html": "BF16 42L Dense + PLE",
+      "precision_html_ko": "BF16 42L 밀집 + PLE",
+      "precision": "BF16 Dense + PLE",
+      "drafter_html": "Context lookup",
+      "drafter_html_ko": "컨텍스트 조회",
+      "drafter": "Context lookup",
+      "status": "Family Driver Ready · Weights on RAID",
+      "status_ko": "계열 드라이버 준비 · 가중치 보유",
+      "context": "128K",
+      "rais": {
+        "family": "gemma4",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 2560,
+        "layers": 42,
+        "kv_layers": 7,
+        "kv_row_bytes": 2048,
+        "non_expert_params_b": 4.5,
+        "active_expert_params_b": 0.0,
+        "q_heads": 8,
+        "qk_v_dim": 1024,
+        "swa_window": 512,
+        "swa_kv_bytes_per_token": 71680,
+        "context_tokens": 131072,
+        "max_sequences": 16,
+        "aliases": [
+          "gemma4_e4b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "mimo-v2.6-distill-qwen-9b",
+      "name": "MiMo V2.6 Distill Qwen 9B",
+      "publisher": "Xiaomi",
+      "precision_html": "BF16 32L Qwen3.8 GDN + GQA Dense",
+      "precision_html_ko": "BF16 32L Qwen3.8 GDN + GQA 밀집",
+      "precision": "BF16 Dense",
+      "drafter_html": "1-layer MTP",
+      "drafter_html_ko": "1레이어 MTP",
+      "drafter": "1-layer MTP",
+      "status": "Family Driver Ready · Weights on RAID",
+      "status_ko": "계열 드라이버 준비 · 가중치 보유",
+      "context": "256K",
+      "rais": {
+        "family": "qwen38",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 4096,
+        "layers": 32,
+        "kv_layers": 8,
+        "kv_row_bytes": 4096,
+        "state_shape": [
+          24,
+          32,
+          128,
+          128,
+          8
+        ],
+        "non_expert_params_b": 9.4,
+        "active_expert_params_b": 0.0,
+        "q_heads": 16,
+        "qk_v_dim": 512,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "mimo26_distill_qwen_9b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "longcat-flash-omni",
+      "name": "LongCat-Flash-Omni",
+      "publisher": "Meituan",
+      "precision_html": "BF16 560B/27B MLA + Zero-Expert MoE",
+      "precision_html_ko": "BF16 560B/27B MLA + 제로 전문가 MoE",
+      "precision": "BF16 560B/27B MoE",
+      "drafter_html": "Context lookup",
+      "drafter_html_ko": "컨텍스트 조회",
+      "drafter": "Context lookup",
+      "status": "Weights on RAID · Qualifying",
+      "status_ko": "가중치 보유 · 검증 준비",
+      "context": "128K",
+      "rais": {
+        "family": "longcat",
+        "tier": 2,
+        "dtype": "BF16",
+        "hidden": 6144,
+        "layers": 28,
+        "kv_layers": 28,
+        "kv_row_bytes": 1152,
+        "non_expert_params_b": 11.0,
+        "active_expert_params_b": 16.0,
+        "expert_count": 512,
+        "experts_per_token": 12,
+        "q_heads": 64,
+        "qk_v_dim": 320,
+        "context_tokens": 131072,
+        "max_sequences": 8,
+        "aliases": [
+          "longcat_flash_omni"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "joyai-vl-interaction",
+      "name": "JoyAI-VL-Interaction",
+      "publisher": "JD AI",
+      "precision_html": "BF16 36L Qwen3-VL Dense",
+      "precision_html_ko": "BF16 36L Qwen3-VL 밀집",
+      "precision": "BF16 Dense",
+      "drafter_html": "Context lookup",
+      "drafter_html_ko": "컨텍스트 조회",
+      "drafter": "Context lookup",
+      "status": "Weights on RAID · Qualifying",
+      "status_ko": "가중치 보유 · 검증 준비",
+      "context": "256K",
+      "rais": {
+        "family": "qwen3_vl",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 4096,
+        "layers": 36,
+        "kv_layers": 36,
+        "kv_row_bytes": 4096,
+        "non_expert_params_b": 8.2,
+        "active_expert_params_b": 0.0,
+        "q_heads": 32,
+        "qk_v_dim": 256,
+        "context_tokens": 262144,
+        "max_sequences": 16,
+        "aliases": [
+          "joyai_vl"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    },
+    {
+      "id": "aion-1.0-instruct-2.3b",
+      "name": "Aion-1.0-Instruct 2.3B",
+      "publisher": "Aion",
+      "precision_html": "BF16 28L Dense SWA",
+      "precision_html_ko": "BF16 28L 밀집 SWA",
+      "precision": "BF16 Dense",
+      "drafter_html": "Context lookup",
+      "drafter_html_ko": "컨텍스트 조회",
+      "drafter": "Context lookup",
+      "status": "Weights on RAID · Qualifying",
+      "status_ko": "가중치 보유 · 검증 준비",
+      "context": "32K",
+      "rais": {
+        "family": "aion",
+        "tier": 3,
+        "dtype": "BF16",
+        "hidden": 2048,
+        "layers": 28,
+        "kv_layers": 7,
+        "kv_row_bytes": 4096,
+        "non_expert_params_b": 2.3,
+        "active_expert_params_b": 0.0,
+        "q_heads": 24,
+        "qk_v_dim": 256,
+        "swa_window": 2048,
+        "swa_kv_bytes_per_token": 86016,
+        "context_tokens": 32768,
+        "max_sequences": 16,
+        "aliases": [
+          "aion_2b"
+        ]
+      },
+      "has_weights": true,
+      "in_basket": true
+    }
+  ],
+  "variants": [
+    {
+      "id": "glm-5.3-fp8",
+      "rais": {
+        "base": "glm-5.3",
+        "canonical_model": "glm-5.3",
+        "aliases": [
+          "glm53_full_fp8"
+        ]
+      }
+    },
+    {
+      "id": "glm-5.3-flash-fp8",
+      "rais": {
+        "base": "glm-5.3-flash",
+        "canonical_model": "glm-5.3-flash",
+        "aliases": [
+          "glm53_flash_fp8"
+        ]
+      }
+    },
+    {
+      "id": "qwen3.8-27b-fp8",
+      "rais": {
+        "base": "qwen3.8-27b",
+        "dtype": "FP8",
+        "canonical_model": "qwen3.8-27b",
+        "aliases": [
+          "qwen38_27b_fp8"
+        ]
+      }
     }
   ]
 }
