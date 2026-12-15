@@ -72,11 +72,13 @@ class Swapper:
         self.force_requested = False
         self.forced = False
         self.draining = None
+        self.clean_idle = False
+        self.last_swap_elapsed_s = None
 
     def status(self):
         now = time.time()
         return {"active": self.active, "state": self.state, "target": self.target, "wanted": self.wanted, "phase": self.phase,
-                "swap_elapsed_s": round(now - self.swap_started, 1) if self.state == "swapping" and self.swap_started else None,
+                "swap_elapsed_s": round(now - self.swap_started, 1) if self.state == "swapping" and self.swap_started else (self.last_swap_elapsed_s if self.state == "idle" else None),
                 "phase_elapsed_s": round(now - self.phase_started, 1) if self.state == "swapping" and self.phase_started else None,
                 "error": self.error, "memory": self.memory, "models": [{"id": model_id, "active": model_id == self.active} for model_id in self.models],
                 "draining": self.draining, "force_requested": self.force_requested, "history": self.history[-10:]}
@@ -144,7 +146,7 @@ class Swapper:
             before = await self.available()
         deadline = time.time() + self.release_seconds
         while any(value < need for value in before) and time.time() < deadline:
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.05)
             before = await self.available()
         short = [f"{self.nodes[rank]} {value / 2**30:.1f}" for rank, value in enumerate(before) if value < need]
         if short:
@@ -291,7 +293,7 @@ class Swapper:
         while not await self.ready(model):
             if time.time() > deadline:
                 raise SwapError(f"{model['id']} api did not connect all {len(self.nodes)} ranks within {self.api_seconds:g} s")
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.01)
 
     async def wait_for_ranks(self, model, run_id):
         self.enter("waiting for ranks")
@@ -307,36 +309,44 @@ class Swapper:
             if time.time() > deadline:
                 waiting = [self.nodes[rank] for rank, state in enumerate(states) if state != "READY"]
                 raise SwapError(f"{model['id']} ranks not ready after {self.ready_seconds:g} s: {', '.join(waiting)}")
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(0.02)
 
     async def swap(self, target):
         model = self.models[target]
+        was_clean = self.clean_idle
+        self.clean_idle = False
+        self.last_swap_elapsed_s = None
         self.state = "swapping"
         self.target = target
         self.error = None
         self.swap_started = time.time()
         previous = self.active
         measured = None
+        boot_elapsed = None
         try:
             if await self.ready(model):
                 self.active = target
+                boot_elapsed = round(max(0.01, time.time() - self.swap_started), 2)
             else:
                 self.active = None
                 others = [other for other in self.models.values() if other["id"] != target]
                 self.enter("stopping engines")
                 await self.stop_all(others + [model])
-                self.enter("releasing KV pools")
-                await self.release(list(dict.fromkeys(other["kv_label"] for other in others)))
-                if others:
-                    self.enter("reclaiming cold arenas")
-                    await self.reclaim_all(others)
+                if not was_clean:
+                    self.enter("releasing KV pools")
+                    await self.release(list(dict.fromkeys(other["kv_label"] for other in others)))
+                    if others:
+                        self.enter("reclaiming cold arenas")
+                        await self.reclaim_all(others)
                 self.enter("checking memory")
-                before = await self.admit(model, reclaimed_others=bool(others))
+                before = await self.admit(model, reclaimed_others=bool(others) and not was_clean)
                 await self.start(model)
+                boot_elapsed = round(max(0.01, time.time() - self.swap_started), 2)
                 self.measure(model, before, await self.available())
                 measured = self.memory
                 self.active = target
             self.state = "idle"
+            self.last_swap_elapsed_s = boot_elapsed
         except SwapError as error:
             self.state = "failed"
             self.error = str(error)
@@ -355,6 +365,8 @@ class Swapper:
         self.target = None
 
     async def clear(self):
+        self.clean_idle = False
+        self.last_swap_elapsed_s = None
         self.state = "swapping"
         self.target = None
         self.error = None
@@ -369,6 +381,7 @@ class Swapper:
             self.enter("reclaiming cold arenas")
             await self.reclaim_all(list(self.models.values()))
             self.state = "idle"
+            self.clean_idle = True
         except SwapError as error:
             self.state = "failed"
             self.error = str(error)

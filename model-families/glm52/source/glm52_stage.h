@@ -1213,12 +1213,12 @@ static inline SparkStatus GlmRowShard(GlmState *s, const GlmWave *w, uint32_t la
 {
 	const GlmConfig *c = s->cfg;
 	const GlmRowShare row = GlmRowShareOf(w->rows, s->base.tp_degree, s->base.tp_rank);
-	SparkStatus st = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16, row.share * s->base.tp_degree, 0u, partial, s->row_share);
+	SparkStatus st = CudaStageRoundNoWire(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16, row.share * s->base.tp_degree, 0u, partial, s->row_share);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( GlmRowShareNormC(c->norm_round_first, &row, s->row_share, s->residual, weight, keep, s->row_normed, c->hidden, c->rms_epsilon, stream) != SPARK_GPU_SUCCESS ||
 		GlmLaunched() != LM_LAUNCH_OK || GlmNormGateC(c, s->row_normed, gd, gu, s->gate_bottleneck, row.count, stream) != LM_LAUNCH_OK )
 		return CudaStageCheckLaunch(c->tag, LM_LAUNCH_ERR_LAUNCH, "row shard norm", layer, 0u);
-	return CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, row.share, 0u, s->row_normed, s->normed);
+	return CudaStageRoundNoWire(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, row.share, 0u, s->row_normed, s->normed);
 }
 
 static inline uint32_t GlmFrameShape(const SparkStageRunnerStep *step)
@@ -1340,14 +1340,14 @@ static inline SparkStatus GlmStepLayer(void *m, void *fv, uint32_t layer, void *
 	if ( ov )
 	{
 		CudaStageRowState(&s->base, layer, SPARK_STAGE_RUNNER_ROW_STATE_READ);
-		if ( (st = s->base.services->round(s->base.services->context, (void *)stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_BEGIN, rows, pw, s->projection_local, s->projection_gather)) != SPARK_STATUS_OK ) { return st; }
+		if ( (st = s->base.services->round(s->base.services->context, (void *)stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_BEGIN | SPARK_STAGE_RUNNER_ROUND_NO_WIRE, rows, pw, s->projection_local, s->projection_gather)) != SPARK_STATUS_OK ) { return st; }
 		code = GlmIndexerKeysC(b, rows, sms, stream, 0u);
 		if ( code == LM_LAUNCH_OK ) { ik_done = 2u; }
-		const SparkStatus fin = s->base.services->round(s->base.services->context, (void *)stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_FINISH, rows, pw, s->projection_local, s->projection_gather);
+		const SparkStatus fin = s->base.services->round(s->base.services->context, (void *)stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_FINISH | SPARK_STAGE_RUNNER_ROUND_NO_WIRE, rows, pw, s->projection_local, s->projection_gather);
 		if ( (st = CudaStageCheckLaunch(c->tag, code, "indexer keys", layer, 0u)) != SPARK_STATUS_OK ) return st;
 		if ( fin != SPARK_STATUS_OK ) return fin;
 	}
-	else if ( (st = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, pw, s->projection_local, s->projection_gather)) != SPARK_STATUS_OK ) return st;
+	else if ( (st = CudaStageRoundNoWire(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, pw, s->projection_local, s->projection_gather)) != SPARK_STATUS_OK ) return st;
 	if ( w->gather )
 	{
 		CudaStageRowState(&s->base, layer, SPARK_STAGE_RUNNER_ROW_STATE_READ);
@@ -1359,7 +1359,7 @@ static inline SparkStatus GlmStepLayer(void *m, void *fv, uint32_t layer, void *
 			const uint64_t rc = (uint64_t)w->select_slice * w->select_keep;
 			if ( w->context > s->max_positions ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);
 			const uint32_t cr = GlmIndexerChunkRows(b->selection_floats, w->select_slice, w->context);
-			if ( (st = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, 2u * w->select_slice, 2u * w->select_keep, s->select_candidates, s->select_received)) != SPARK_STATUS_OK ) return st;
+			if ( (st = CudaStageRoundNoWire(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, 2u * w->select_slice, 2u * w->select_keep, s->select_candidates, s->select_received)) != SPARK_STATUS_OK ) return st;
 			for ( uint32_t first = 0u; first < w->select_slice; first += cr )
 			{
 				const uint32_t cnt = w->select_slice - first < cr ? w->select_slice - first : cr;
@@ -1382,12 +1382,12 @@ static inline SparkStatus GlmStepLayer(void *m, void *fv, uint32_t layer, void *
 		code = GlmShardScatterMidC(b, rows, w->context, layer, stream);
 		CudaStageRowState(&s->base, layer, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 		if ( (st = CudaStageCheckLaunch(c->tag, code, "scatter mid", layer, 0u)) != SPARK_STATUS_OK ) return st;
-		if ( (st = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, w->partial_units, 0u, s->shard_partials, s->shard_partials_received)) != SPARK_STATUS_OK ) return st;
+		if ( (st = CudaStageRoundNoWire(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, w->partial_units, 0u, s->shard_partials, s->shard_partials_received)) != SPARK_STATUS_OK ) return st;
 		code = LmLatentShardMergeLaunchC(c->latent, b->shard_partials_received, b->shard_partial_stride, b->kv_shard.degree, b->attn_heads, b->attention_latent_bf16, rows, stream, 0) == SPARK_GPU_SUCCESS ? GlmAttentionOutputC(b, rows, sms, stream) : LM_LAUNCH_ERR_LAUNCH;
 		if ( (st = CudaStageCheckLaunch(c->tag, code, "scatter post", layer, 0u)) != SPARK_STATUS_OK ) return st;
 	}
 	st = sharded ? GlmRowShard(s, w, layer, s->attention_out, s->layers[layer].post_norm, 1u, s->layers[layer].post_gate_down, s->layers[layer].post_gate_up, stream)
-		: CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16, rows, 0u, s->attention_out, s->attention_out);
+		: CudaStageRoundNoWire(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16, rows, 0u, s->attention_out, s->attention_out);
 	if ( st != SPARK_STATUS_OK ) return st;
 	b->prenormed = sharded;
 	if ( layer >= c->first_routed )
@@ -1405,7 +1405,7 @@ static inline SparkStatus GlmStepLayer(void *m, void *fv, uint32_t layer, void *
 	if ( (st = CudaStageCheckLaunch(c->tag, code, "mlp", layer, 0u)) != SPARK_STATUS_OK ) return st;
 	const uint32_t last = layer + 1u == c->layers ? 1u : 0u, keep = !last || (s->taps && s->tap_output[layer] >= 0) ? 1u : 0u;
 	st = sharded ? GlmRowShard(s, w, layer, f->hidden, last ? s->final_norm : s->layers[layer + 1u].attn_norm, keep, last ? 0 : s->layers[layer + 1u].attn_gate_down, last ? 0 : s->layers[layer + 1u].attn_gate_up, stream)
-		: CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16, rows, 0u, f->hidden, f->hidden);
+		: CudaStageRoundNoWire(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16, rows, 0u, f->hidden, f->hidden);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( s->taps && s->tap_output[layer] >= 0 )
 	{
