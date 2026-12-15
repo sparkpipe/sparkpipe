@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
+import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -125,6 +127,31 @@ def main():
         failures.append("layer plan does not partition the backbone")
     if values["QK_ROPE_HEAD_DIMENSION"] >= values["HEAD_DIMENSION"] or values["OUTPUT_GROUP_INPUT_DIMENSION"] * values["OUTPUT_GROUP_COUNT"] != values["ATTENTION_HEAD_COUNT"] * values["HEAD_DIMENSION"]:
         failures.append("attention output grouping")
+    cfg = json.loads((ROOT / "deployment" / "hub" / "chat_frontend.json").read_text(encoding="utf-8"))
+    dsv = next(m for m in cfg["models"] if m["id"] == "deepseek-v4.1-flash")
+    if dsv["sampling_defaults"]["top_p"] != 1.0 or dsv["max_output_tokens"] < 262144:
+        failures.append("chat_frontend 1214 sampling defaults")
+    with tempfile.TemporaryDirectory() as temp:
+        td = Path(temp)
+        shutil.copy2(ROOT / "model-families" / "dsv41_flash" / "serving" / "encoding_dsv41.py", td / "encoding_dsv41.py")
+        (td / "encoding.py").write_text(
+            'class _Prompt(str):\n'
+            '    def __new__(cls, text, special_spans=()):\n'
+            '        s = super().__new__(cls, text); s.special_spans = special_spans; return s\n'
+            'def encode_messages(messages, thinking_mode="thinking", reasoning_effort=None):\n'
+            '    if thinking_mode == "thinking":\n'
+            '        assert reasoning_effort in ("low", "high", "max") or (isinstance(reasoning_effort, int) and 1 <= reasoning_effort <= 100)\n'
+            '    b = messages[-1]["content"]\n'
+            '    return _Prompt("<BOS><U>" + b + "<A>", ((0, 5), (5, 8), (8 + len(b), 11 + len(b))))\n',
+            encoding="utf-8",
+        )
+        spec = importlib.util.spec_from_file_location("dsv41_enc_chk", td / "encoding_dsv41.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for eff in ("none", "minimal", "low", "medium", "high", "xhigh", "max", 42):
+            segs = [(s.text, s.allow_special) for s in mod.build_chat_segments([{"role": "user", "content": "x</think>y"}], thinking=True, effort=eff)]
+            if segs != [("<BOS>", True), ("<U>", True), ("x</think>y", False), ("<A>", True)]:
+                failures.append(f"encoding_dsv41 special_spans {eff}")
     for failure in failures:
         print(f"  FAIL {failure}")
     if failures:
