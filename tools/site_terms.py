@@ -209,9 +209,9 @@ FOOTER = {
         <span class="foot-note">Dedicated pure C + skl2 fleets in Seoul · <a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></span>
       </div>
       <div class="foot-cols">
-        <div class="foot-col"><h4>Product</h4><a href="index.html">Home</a><a href="fleets.html#models">Models &amp; Checkpoints</a><a href="fleets.html">Fleet List</a><a href="index.html#prices">Prices</a><a href="compare.html">Cost Calculator</a><a href="catalogue.html">Software Catalogue</a></div>
-        <div class="foot-col"><h4>Live &amp; Benchmarks</h4><a href="rais.html">RAIS Scorecard</a><a href="console.html">Datacenter Console</a><a href="status.html">SLA Status</a><a href="availability.html">Availability Board</a></div>
-        <div class="foot-col"><h4>Account &amp; Legal</h4><a href="market.html">Your Account</a><a href="buy.html">Book / Buy HC</a><a href="security.html">Security</a><a href="terms.html">All Terms</a><a href="privacy.html">Privacy</a><a href="dpa.html">DPA</a><a href="agreement.html">Agreement</a></div>
+        <div class="foot-col"><span class="foot-h">Product</span><a href="index.html">Home</a><a href="fleets.html#models">Models &amp; Checkpoints</a><a href="fleets.html">Fleet List</a><a href="index.html#prices">Prices</a><a href="compare.html">Cost Calculator</a><a href="catalogue.html">Software Catalogue</a></div>
+        <div class="foot-col"><span class="foot-h">Live &amp; Benchmarks</span><a href="rais.html">RAIS Scorecard</a><a href="console.html">Datacenter Console</a><a href="status.html">SLA Status</a><a href="availability.html">Availability Board</a></div>
+        <div class="foot-col"><span class="foot-h">Account &amp; Legal</span><a href="market.html">Your Account</a><a href="buy.html">Book / Buy HC</a><a href="security.html">Security</a><a href="terms.html">All Terms</a><a href="privacy.html">Privacy</a><a href="dpa.html">DPA</a><a href="agreement.html">Agreement</a></div>
       </div>
     </div>""",
     "ko": """<div class="foot-top">
@@ -220,9 +220,9 @@ FOOTER = {
         <span class="foot-note">서울 전용 순수 C + skl2 플릿 · <a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></span>
       </div>
       <div class="foot-cols">
-        <div class="foot-col"><h4>제품</h4><a href="index-ko.html">홈</a><a href="fleets-ko.html#models">모델 &amp; 체크포인트</a><a href="fleets-ko.html">플릿 목록</a><a href="index-ko.html#prices">가격</a><a href="compare-ko.html">비용 비교</a><a href="catalogue-ko.html">소프트웨어 목록</a></div>
-        <div class="foot-col"><h4>실시간 &amp; 벤치마크</h4><a href="rais-ko.html">RAIS 스코어카드</a><a href="console-ko.html">데이터센터 콘솔</a><a href="status-ko.html">SLA 상태</a><a href="availability-ko.html">예약 현황</a></div>
-        <div class="foot-col"><h4>계정 &amp; 약관</h4><a href="market.html" hreflang="en">내 계정</a><a href="buy.html" hreflang="en">예약 / HC 구매</a><a href="security-ko.html">보안</a><a href="terms-ko.html">약관 목록</a><a href="privacy-ko.html">개인정보처리방침</a><a href="dpa-ko.html">DPA</a><a href="agreement-ko.html">고객 계약</a></div>
+        <div class="foot-col"><span class="foot-h">제품</span><a href="index-ko.html">홈</a><a href="fleets-ko.html#models">모델 &amp; 체크포인트</a><a href="fleets-ko.html">플릿 목록</a><a href="index-ko.html#prices">가격</a><a href="compare-ko.html">비용 비교</a><a href="catalogue-ko.html">소프트웨어 목록</a></div>
+        <div class="foot-col"><span class="foot-h">실시간 &amp; 벤치마크</span><a href="rais-ko.html">RAIS 스코어카드</a><a href="console-ko.html">데이터센터 콘솔</a><a href="status-ko.html">SLA 상태</a><a href="availability-ko.html">예약 현황</a></div>
+        <div class="foot-col"><span class="foot-h">계정 &amp; 약관</span><a href="market.html" hreflang="en">내 계정</a><a href="buy.html" hreflang="en">예약 / HC 구매</a><a href="security-ko.html">보안</a><a href="terms-ko.html">약관 목록</a><a href="privacy-ko.html">개인정보처리방침</a><a href="dpa-ko.html">DPA</a><a href="agreement-ko.html">고객 계약</a></div>
       </div>
     </div>""",
 }

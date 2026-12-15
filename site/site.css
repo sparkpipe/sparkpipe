@@ -246,7 +246,7 @@ td.you { color: var(--ink); }
 .foot-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 24px 40px; }
 .foot-cols { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)); gap: 18px 36px; }
 .foot-col { display: grid; gap: 6px; align-content: start; }
-.foot-col h4 { margin: 0 0 4px; font: 700 10.5px/1.2 var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--ink); }
+.foot-col .foot-h { margin: 0 0 4px; font: 700 10.5px/1.2 var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--ink); }
 .foot-col a { color: var(--steel); text-decoration: none; }
 .foot-col a:hover { color: var(--signal); }
 .foot nav { display: flex; flex-wrap: wrap; gap: 18px; }
