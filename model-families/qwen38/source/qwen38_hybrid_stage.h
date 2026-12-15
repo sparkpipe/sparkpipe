@@ -410,7 +410,7 @@ static inline SparkStatus QwenIndexSelect(QwenHybridState *state, const QwenHybr
 		const uint32_t chunk_rows = (uint32_t)(score_f / total_blocks) < rows ? (uint32_t)(score_f / total_blocks) : rows;
 		if ( QwenSkl2_index_pack_local_keys_256(max_local, 1u, 1u, 0u, 1u, stream, view, step->sequence_of_row, total_blocks, max_local, deg > 1u ? pack_buf : keys_buf, c->index_dim, idx_ps) != SPARK_GPU_SUCCESS || CudaStageLaunched() != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( deg > 1u ) { const SparkStatus st = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, max_local, c->index_dim, pack_buf, keys_buf); if ( st != SPARK_STATUS_OK ) return st; }
+		if ( deg > 1u ) { const SparkStatus st = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, max_local, c->index_dim, pack_buf, keys_buf); if ( st != SPARK_STATUS_OK ) return st; }
 		for ( uint32_t first = 0u; first < rows; first += chunk_rows )
 		{
 			const uint32_t cnt = rows - first < chunk_rows ? rows - first : chunk_rows;
@@ -431,7 +431,7 @@ static inline SparkStatus QwenIndexSelect(QwenHybridState *state, const QwenHybr
 		QwenSkl2_index_local_topk_pack_256(rows, 1u, 1u, 0u, 1u, stream, view->shard.degree, view->shard.rank, view->shard.grain, state->index_scores, state->index_local_stride, step->sequence_of_row, step->context_length, step->positions, state->index_local_selected, state->index_candidates, c->index_ratio, idx_blocks) != SPARK_GPU_SUCCESS ||
 		CudaStageLaunched() != SPARK_STATUS_OK )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-	const SparkStatus st = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, idx_blocks * 4u, state->index_candidates, state->index_gathered);
+	const SparkStatus st = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, idx_blocks * 4u, state->index_candidates, state->index_gathered);
 	if ( st != SPARK_STATUS_OK ) return st;
 	if ( QwenSkl2_index_gathered_select_mask_256(rows, 1u, 1u, 0u, 1u, stream, state->index_gathered, (uint32_t)((uint64_t)rows * idx_blocks), deg, step->sequence_of_row, step->context_length, step->positions, state->index_mask, state->index_mask_words, c->index_ratio, idx_blocks) != SPARK_GPU_SUCCESS )
 		SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);

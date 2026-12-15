@@ -422,7 +422,7 @@ static inline SparkStatus HyAttention(HyState *state, const HyFrame *frame, cons
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, 2u * select_slice, 2u * keep, state->received, state->send)) != SPARK_STATUS_OK ) return status;
 				if ( (status = HyMergeChunked(state, sel_shard, state->send, (uint64_t)select_slice * keep, keep, step, sel_ctx, sel_pos, group_recall, own_first, own_rows, state->split_positions, stream)) != SPARK_STATUS_OK ) return status;
-				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, select_slice, 2u * group_recall, state->split_positions, merge_dst)) != SPARK_STATUS_OK ) return status;
+				if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, select_slice, 2u * group_recall, state->split_positions, merge_dst)) != SPARK_STATUS_OK ) return status;
 			}
 			else if ( (status = HyMergeChunked(state, sel_shard, cand_local, (uint64_t)rows * keep, keep, step, sel_ctx, sel_pos, group_recall, 0u, rows, merge_dst, stream)) != SPARK_STATUS_OK ) return status;
 			if ( is_compressed && Hy4Skl2_hy4_flash_expand_groups_256(rows, 1u, 1u, 0u, 1u, stream, state->recalled_groups, step->sequence_of_row, step->context_length, step->positions, state->selected, rows, group_recall, g->index_topk) != SPARK_GPU_SUCCESS )
@@ -435,7 +435,7 @@ static inline SparkStatus HyAttention(HyState *state, const HyFrame *frame, cons
 			if ( Hy4Skl2_g5n_gather_meta_32(1u, 1u, 1u, 0u, 1u, stream, step->sequence_of_row, prior_ctx, state->gather_seq, state->gather_offset, state->gather_context) != SPARK_GPU_SUCCESS ||
 				LmKvShardGatherPackRangeLaunchC(*view, state->gather_seq, state->gather_offset, state->gather_context, 1u, 0u, LM_KV_SHARD_KEYS_ALL, prior_local_keys, (uint8_t *)state->send, g->page_slots, kv_page_b, kv_slot_b, stream) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pack_units, 0u, state->send, state->gathered)) != SPARK_STATUS_OK ) return status;
+			if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pack_units, 0u, state->send, state->gathered)) != SPARK_STATUS_OK ) return status;
 			if ( LmKvShardGatherAllViewInitC(&all_view, g->page_slots, 1u, view->pages, view->shard, (const uint8_t *)state->gathered, kv_rank_stride, state->gather_offset, state->gather_context) != 0 )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
@@ -498,7 +498,7 @@ static inline SparkStatus HyAttention(HyState *state, const HyFrame *frame, cons
 			}
 			if ( LmIndexSelectLocalLaunchC(sel_shard, state->index_scores, score_stride, step->sequence_of_row, sel_ctx, sel_pos, keep, group_recall, rows, (uint8_t *)state->query + cand_offset, HyBase(state)->kv_error, stream) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, gather_units, 0u, state->query, state->gathered)) != SPARK_STATUS_OK ) return status;
+			if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, gather_units, 0u, state->query, state->gathered)) != SPARK_STATUS_OK ) return status;
 			query_stride = (uint64_t)gather_units * g->hidden;
 			if ( (status = HyMergeChunked(state, sel_shard, (const uint8_t *)state->gathered + cand_offset, (uint64_t)gather_units * (unit_bytes / LM_INDEX_SHARD_CANDIDATE_BYTES), keep, step, sel_ctx, sel_pos, group_recall, 0u, rows, merge_dst, stream)) != SPARK_STATUS_OK ) return status;
 			if ( is_compressed && Hy4Skl2_hy4_flash_expand_groups_256(rows, 1u, 1u, 0u, 1u, stream, state->recalled_groups, step->sequence_of_row, step->context_length, step->positions, state->selected, rows, group_recall, g->index_topk) != SPARK_GPU_SUCCESS )

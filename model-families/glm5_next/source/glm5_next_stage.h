@@ -991,6 +991,12 @@ static inline SparkStatus Glm5NextRound(Glm5NextModelState *s, SparkGpuStream st
 	if ( !rows || rows > s->collective_capacity ) { fprintf(stderr, "%s: %u-seq collective exceeds %u\n", s->cfg->tag, rows, s->collective_capacity); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
 	return CudaStageRound(&s->base, stream, op, rows, 0u, local, full);
 }
+static inline SparkStatus Glm5NextRoundNoWire(Glm5NextModelState *s, SparkGpuStream stream, uint32_t op, uint32_t rows, const void *local, void *full)
+{
+	if ( s->base.tp_degree <= 1u ) return SPARK_STATUS_OK;
+	if ( !rows || rows > s->collective_capacity ) { fprintf(stderr, "%s: %u-seq collective exceeds %u\n", s->cfg->tag, rows, s->collective_capacity); SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED); }
+	return CudaStageRoundNoWire(&s->base, stream, op, rows, 0u, local, full);
+}
 
 static inline SparkStatus Glm5NextLatentAttention(Glm5NextModelState *s, const Glm5NextLayerBuffers *b, const SparkStageRunnerStep *step, uint32_t ctx, SparkGpuStream stream)
 {
@@ -1037,7 +1043,7 @@ static inline SparkStatus Glm5NextLatentAttention(Glm5NextModelState *s, const G
 					if ( e != SPARK_GPU_SUCCESS || LmTopkExactRowsLaunchC(b->selection_scores, orows, pools, keep, b->selected_pools, stream, b->sequence_of_row + of, b->context_length, b->positions + of, G5N_SELECTED, G5N_KPOOL) != SPARK_GPU_SUCCESS || SparkGpuPeekAtLastError() != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				}
-				st = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, sslice, 2u * keep, b->selected_pools, b->shard_partials_f32);
+				st = CudaStageRoundNoWire(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, sslice, 2u * keep, b->selected_pools, b->shard_partials_f32);
 				if ( st == SPARK_STATUS_OK && Glm5NextSkl2_g5n_pool_expand_256(rows, 1u, 1u, 0u, 1u, stream, b->shard_partials_f32, b->sequence_of_row, b->context_length, b->positions, b->selected_positions, rows, G5N_SELECTED, 1u) != SPARK_GPU_SUCCESS )
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 			}
@@ -1047,7 +1053,7 @@ static inline SparkStatus Glm5NextLatentAttention(Glm5NextModelState *s, const G
 			if ( Glm5NextSkl2_g5n_gather_meta_32(1u, 1u, 1u, 0u, 1u, stream, b->sequence_of_row, old_ctx, s->gather_seq, s->gather_offset, s->gather_prior_ctx) != SPARK_GPU_SUCCESS ||
 				LmKvShardGatherPackRangeLaunchC(b->cache, s->gather_seq, s->gather_offset, s->gather_prior_ctx, 1u, 0u, LM_KV_SHARD_KEYS_ALL, prior_lk, (uint8_t *)b->shard_partials_f32, G5N_PAGE_SLOTS, G5N_KV_PAGE_BYTES, G5N_KV_SLOT_BYTES, stream) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			st = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pu, 0u, b->shard_partials_f32, b->shard_query_gathered_bf16);
+			st = CudaStageRoundNoWire(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pu, 0u, b->shard_partials_f32, b->shard_query_gathered_bf16);
 			if ( st == SPARK_STATUS_OK && Glm5NextSkl2_g5n_unpack_prior_kv_64(prior_lk, D, 1u, 0u, 1u, stream, b->cache.shard.degree, b->cache.shard.grain, b->shard_query_gathered_bf16, kv_rs, prior_lk, old_ctx, kv_all) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		}
@@ -1076,7 +1082,7 @@ static inline SparkStatus Glm5NextLatentAttention(Glm5NextModelState *s, const G
 	CudaStageRowState(&s->base, layer, SPARK_STAGE_RUNNER_ROW_STATE_WRITTEN);
 	if ( combine )
 	{
-		if ( st == SPARK_STATUS_OK ) st = Glm5NextRound(s, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, qseqs + iseqs, b->query_latent_bf16, b->shard_query_gathered_bf16);
+		if ( st == SPARK_STATUS_OK ) st = (iseqs != 0u ? Glm5NextRoundNoWire : Glm5NextRound)(s, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, qseqs + iseqs, b->query_latent_bf16, b->shard_query_gathered_bf16);
 		if ( st == SPARK_STATUS_OK && iseqs )
 		{
 			lb.shard_query_stride = (uint64_t)(qseqs + iseqs) * G5N_HIDDEN;
@@ -1085,7 +1091,7 @@ static inline SparkStatus Glm5NextLatentAttention(Glm5NextModelState *s, const G
 	}
 	else
 	{
-		if ( st == SPARK_STATUS_OK ) st = Glm5NextRound(s, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, iseqs, cand ? (const void *)b->selection_scores : (const void *)b->index_local_scores, (void *)b->index_gathered_scores);
+		if ( st == SPARK_STATUS_OK ) st = Glm5NextRoundNoWire(s, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, iseqs, cand ? (const void *)b->selection_scores : (const void *)b->index_local_scores, (void *)b->index_gathered_scores);
 		if ( st == SPARK_STATUS_OK )
 		{
 			const int32_t ts = Glm5NextIndexSelect(b, rows, ctx, stream, 0, 0u, 0u);

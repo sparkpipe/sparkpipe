@@ -324,7 +324,7 @@ static inline SparkStatus Gc4FullAttn(Gc4State *s, const Gc4Frame *f, const Gc4L
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, 4u * select_slice, keep, s->received, s->send)) != SPARK_STATUS_OK ) return status;
 				if ( (status = Gc4MergeChunked(s, iv->shard, s->send, (uint64_t)select_slice * keep, keep, step, own_first, own_rows, s->split_positions, stream)) != SPARK_STATUS_OK ) return status;
-				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, 2u * select_slice, GC4_IDX_TOPK, s->split_positions, s->selected)) != SPARK_STATUS_OK ) return status;
+				if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, 2u * select_slice, GC4_IDX_TOPK, s->split_positions, s->selected)) != SPARK_STATUS_OK ) return status;
 			}
 			else if ( (status = Gc4MergeChunked(s, iv->shard, cand_local, (uint64_t)rows * keep, keep, step, 0u, rows, s->selected, stream)) != SPARK_STATUS_OK ) return status;
 			if ( GigaChat4Skl2_hy4_split_selected_256(rows, 1u, 1u, 0u, 1u, stream, iv->shard.degree, iv->shard.rank, iv->shard.grain, s->selected, step->sequence_of_row, step->context_length, step->positions, GC4_IDX_TOPK, s->split_positions, s->split_offsets) != SPARK_GPU_SUCCESS )
@@ -335,7 +335,7 @@ static inline SparkStatus Gc4FullAttn(Gc4State *s, const Gc4Frame *f, const Gc4L
 		if ( GigaChat4Skl2_g5n_gather_meta_32(1u, 1u, 1u, 0u, 1u, stream, step->sequence_of_row, gather_ctx, s->gather_seq, s->gather_offset, s->gather_context) != SPARK_GPU_SUCCESS ||
 			LmKvShardGatherPackRangeLaunchC(*kv_view, s->gather_seq, s->gather_offset, s->gather_context, 1u, 0u, LM_KV_SHARD_KEYS_ALL, local_kv_keys, (uint8_t *)s->send, GC4_PAGE_SLOTS, GC4_KV_PAGE_BYTES, GC4_KV_SLOT_BYTES, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pack_units, 0u, s->send, s->gathered)) != SPARK_STATUS_OK ) return status;
+		if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pack_units, 0u, s->send, s->gathered)) != SPARK_STATUS_OK ) return status;
 		if ( LmKvShardGatherAllViewInitC(&all_view, GC4_PAGE_SLOTS, 1u, kv_view->pages, kv_view->shard, (const uint8_t *)s->gathered, kv_rank_stride, s->gather_offset, s->gather_context) != 0 )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( LmLatentShardAttendHeadsLaunchC(GC4_PAGE_SLOTS, GC4_KV_PAGE_BYTES, GC4_KV_SLOT_BYTES, GC4_KV_LORA, GC4_QK_ROPE, LmKvShardGatherAllToAnyView(all_view), s->query, (uint64_t)rows * lh * GC4_SLOT, lh, lh, step->sequence_of_row, step->context_length, step->positions, host_dense ? 0 : s->selected, GC4_IDX_TOPK, GC4_IDX_TOPK, GC4_MLA_SCALE, s->send, (uint64_t)rows * lh * LM_LATENT_SHARD_RECORD_FLOATS(GC4_KV_LORA), lh, 1u, rows, stream, host_dense ? 0 : s->split_positions, host_dense ? 0 : s->split_offsets, 4u, 0, 0) != SPARK_GPU_SUCCESS ||
@@ -357,7 +357,7 @@ static inline SparkStatus Gc4FullAttn(Gc4State *s, const Gc4Frame *f, const Gc4L
 			if ( LmWeightedSparseScoreLaunchC(GC4_PAGE_SLOTS, GC4_IDX_SLOT_BYTES, GC4_IDX_HEADS, GC4_IDX_DIM, 0u, 1u, 0, *iv, s->idx_q, s->idx_weights, step->sequence_of_row, step->context_length, step->positions, rows, score_stride, GC4_IDX_QK_SCALE, s->idx_scores, stream, forks, offs, GC4_IDX_TOPK) != SPARK_GPU_SUCCESS ||
 				LmIndexSelectLocalLaunchC(iv->shard, s->idx_scores, score_stride, step->sequence_of_row, step->context_length, step->positions, keep, GC4_IDX_TOPK, rows, (uint8_t *)s->query + cand_offset, Gc4Base(s)->kv_error, stream) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, gather_units, 0u, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
+			if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, gather_units, 0u, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
 			query_stride = (uint64_t)gather_units * v->hidden;
 			if ( (status = Gc4MergeChunked(s, iv->shard, (const uint8_t *)s->gathered + cand_offset, (uint64_t)gather_units * (unit_bytes / LM_INDEX_SHARD_CANDIDATE_BYTES), keep, step, 0u, rows, s->selected, stream)) != SPARK_STATUS_OK ) return status;
 			if ( GigaChat4Skl2_hy4_split_selected_256(rows, 1u, 1u, 0u, 1u, stream, iv->shard.degree, iv->shard.rank, iv->shard.grain, s->selected, step->sequence_of_row, step->context_length, step->positions, GC4_IDX_TOPK, s->split_positions, s->split_offsets) != SPARK_GPU_SUCCESS )

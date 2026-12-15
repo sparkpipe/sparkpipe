@@ -168,7 +168,7 @@ static void K3RunnerShardExchange(SparkK3ModelState *state, K3LayerBuffers *b, S
 		const uint32_t width = b->index_keep * (uint32_t)(sizeof(K3IndexCandidate) / sizeof(uint16_t)), split = width > K3_HIDDEN ? 2u : 1u;
 		K3_STATIC_ASSERT(K3_INDEX_TOPK * (sizeof(K3IndexCandidate) / sizeof(uint16_t)) / 2u <= K3_HIDDEN, "half an index candidate row fits one collective row");
 		K3RunnerRound(state, stream, (share != 0u ? share : count) * split, b->index_send, b->index_received, width / split,
-			share != 0u ? SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL : SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, stage);
+			share != 0u ? SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL : SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, stage | (share != 0u ? 0u : SPARK_STAGE_RUNNER_ROUND_NO_WIRE));
 		return;
 	}
 	if ( base == K3_COLLECTIVE_MLA_SELECTED )
@@ -178,7 +178,7 @@ static void K3RunnerShardExchange(SparkK3ModelState *state, K3LayerBuffers *b, S
 		if ( b->index_active == 0u || count == 0u || b->index_selected == 0 || b->index_selected_own == 0 ) { K3ModelFail(state); return; }
 		if ( share != 0u )
 			K3RunnerRound(state, stream, share, b->index_selected_own, b->index_selected + (uint64_t)K3LayerIndexChunkFirst(b) * K3_INDEX_TOPK,
-				K3_INDEX_TOPK * (uint32_t)(sizeof(uint32_t) / sizeof(uint16_t)), SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, K3_RUNNER_STAGE_ALL);
+				K3_INDEX_TOPK * (uint32_t)(sizeof(uint32_t) / sizeof(uint16_t)), SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, K3_RUNNER_STAGE_ALL | SPARK_STAGE_RUNNER_ROUND_NO_WIRE);
 		return;
 	}
 	if ( base == K3_COLLECTIVE_MLA_MHA_PARTIALS )
@@ -207,7 +207,7 @@ static void K3RunnerGatherLatent(SparkK3ModelState *state, K3LayerBuffers *b, Sp
 	const uint32_t experts = with_logits != 0u ? K3_EXPERTS / ranks : 0u;
 	uint16_t *gathered = rows == 1u && with_logits == 0u ? b->latent_full_bf16 : state->fused_device;
 	if ( with_logits != 0u && experts * ranks != K3_EXPERTS ) { K3ModelFail(state); return; }
-	K3RunnerRound(state, stream, rows, b->latent_bf16, gathered, slice + 2u * experts, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, stage);
+	K3RunnerRound(state, stream, rows, b->latent_bf16, gathered, slice + 2u * experts, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, stage | (with_logits != 0u ? SPARK_STAGE_RUNNER_ROUND_NO_WIRE : 0u));
 	if ( stage == K3_RUNNER_STAGE_BEGIN ) return;
 	if ( with_logits != 0u )
 	{

@@ -501,7 +501,7 @@ static inline SparkStatus LingMla(LingState *state, const LingLayer *layer, cons
 				for ( uint32_t s = 0u; s < plan.count; ++s )
 					if ( plan.peer_keys[s] != 0u && LingSkl2_ling_mla_pack_prior_kv_128((plan.peer_keys[s] + 3u) / 4u, 1u, 1u, 0u, 1u, stream, view, step->sequence_of_row, state->attn_send, plan.seq_id[s], use_seq_row, plan.old_ctx[s], plan.ctx_off[s], plan.peer_off[s], plan.peer_keys[s]) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pack_units, 0u, state->attn_send, state->mla_gathered)) != SPARK_STATUS_OK ) return status;
+				if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pack_units, 0u, state->attn_send, state->mla_gathered)) != SPARK_STATUS_OK ) return status;
 				for ( uint32_t s = 0u; s < plan.count; ++s )
 					if ( plan.peer_keys[s] != 0u && LingSkl2_ling_mla_unpack_prior_kv_128((plan.peer_keys[s] + 3u) / 4u, degree, 1u, 0u, 1u, stream, view->shard.degree, view->shard.grain, state->mla_gathered, kv_rank_stride, kv_all, plan.seq_id[s], use_seq_row, plan.old_ctx[s], plan.ctx_off[s], plan.peer_off[s], plan.peer_keys[s]) != SPARK_GPU_SUCCESS )
 						SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);

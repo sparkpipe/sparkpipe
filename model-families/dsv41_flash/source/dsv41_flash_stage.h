@@ -416,7 +416,7 @@ static SparkStatus D41LaunchedAt(uint32_t line)
 	SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 }
 #define D41Launched() D41LaunchedAt(__LINE__)
-#define D41Round(st, stream, op, rows, width, send, recv) CudaStageRound(&(st)->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_##op, rows, width, send, recv)
+#define D41Round(st, stream, op, rows, width, send, recv) (SPARK_TP_DEVICE_COLLECTIVE_OPERATION_##op == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER ? CudaStageRoundNoWire(&(st)->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_##op, rows, width, send, recv) : CudaStageRound(&(st)->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_##op, rows, width, send, recv))
 #define D41PadZeroBf16(dst, pad, cols, stream) do { if ( (pad) != 0u ) { const uint64_t pb_ = (uint64_t)(pad) * (cols) * sizeof(uint16_t); (void)SparkGpuMemsetAsync((dst), 0, pb_, (stream)); } } while ( 0 )
 
 static int32_t D41ProjectSkip(const uint16_t *w, const uint16_t *src, uint16_t *dst, float *dst_f32, uint32_t rows, uint32_t in_d, uint32_t out_d,
@@ -1314,7 +1314,7 @@ static SparkStatus D41AttentionSplit(D41ModelState *s, const D41Layer *l, uint32
 	if ( live != 0u && SparkGpuMemcpyAsync(s->own_out, s->xq + (uint64_t)first * D41_HIDDEN, lb, SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ) SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 	s->own_rows = own; s->own_first = first; s->own_pad = own * D41_TP - rows;
 	SparkStatus st = D41AttentionRows(s, l, index, step, stream);
-	if ( st == SPARK_STATUS_OK ) st = D41Round(s, stream, ALL_GATHER, own, D41_HIDDEN, s->own_out, s->partial);
+	if ( st == SPARK_STATUS_OK ) st = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, own, D41_HIDDEN, s->own_out, s->partial);
 	s->own_rows = 0u; s->own_first = 0u; s->own_pad = 0u; s->owner_reduced = 1u;
 	return st;
 }
@@ -2269,7 +2269,7 @@ static SparkStatus D41StageEndWave(D41ModelState *s, D41Frame *f, SparkStatus st
 		const uint64_t cb = (uint64_t)f->current->rows * D41_HIDDEN * sizeof(uint16_t);
 		if ( LmHcCollapse4C(1u, D41Blocks(D41_HIDDEN), own, stream, s->streams + (uint64_t)s->own_first * D41K_HC * D41_HIDDEN, s->pre_head + (uint64_t)s->own_first * D41K_HC, s->own_x, D41_HIDDEN) != SPARK_GPU_SUCCESS ) st = SPARK_STATUS_INTERNAL_ERROR;
 		st = D41Launched();
-		if ( st == SPARK_STATUS_OK ) st = D41Round(s, stream, ALL_GATHER, own, D41_HIDDEN, s->own_x, s->x);
+		if ( st == SPARK_STATUS_OK ) st = CudaStageRound(&s->base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, own, D41_HIDDEN, s->own_x, s->x);
 		if ( st == SPARK_STATUS_OK && SparkGpuMemcpyAsync(f->current->hidden_bf16, s->x, cb, SPARK_GPU_COPY_DEVICE_TO_DEVICE, stream) != SPARK_GPU_SUCCESS ) st = SPARK_STATUS_INTERNAL_ERROR;
 	}
 	else if ( st == SPARK_STATUS_OK && f->current->rows != 0u && LmHcCollapse4C(1u, D41Blocks(D41_HIDDEN), f->current->rows, stream, s->streams, s->pre_head, f->current->hidden_bf16, D41_HIDDEN) != SPARK_GPU_SUCCESS ) st = SPARK_STATUS_INTERNAL_ERROR;
@@ -2334,7 +2334,7 @@ static SparkStatus D41StageCollapseNorm(void *m, void *fv, uint32_t index, D41Pa
 	if ( own != 0u && (ffn != 0u || gx != 0u) )
 	{
 		SparkStatus st = D41Launched();
-		if ( st == SPARK_STATUS_OK ) st = ffn != 0u ? (D41Exchanges(s) != 0u ? D41FfnExchange(s, l, f->current, pre_coded, f->stream) : D41FfnGather(s, l, f->current, pre_coded, f->stream)) : D41Round(s, f->stream, ALL_GATHER, own, D41_HIDDEN, s->own_x, s->x);
+		if ( st == SPARK_STATUS_OK ) st = ffn != 0u ? (D41Exchanges(s) != 0u ? D41FfnExchange(s, l, f->current, pre_coded, f->stream) : D41FfnGather(s, l, f->current, pre_coded, f->stream)) : CudaStageRound(&s->base, f->stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, own, D41_HIDDEN, s->own_x, s->x);
 		if ( st != SPARK_STATUS_OK ) return st;
 	}
 	return index < 2u ? D41DumpRows(s, index, ffn != 0u ? 4u : 3u, ffn != 0u && own != 0u ? s->xq : s->x, rows, D41_HIDDEN, f->stream) : SPARK_STATUS_OK;

@@ -67,55 +67,24 @@
 #define API_WORKSPACE_POOL_MAX_SYMBOLS (1024u * 1024u)
 
 typedef struct ApiOptions {
-	uint32_t stream;
-	uint32_t priority;
-	uint32_t deadline_ms;
-	uint32_t seeded;
-	float temperature;
+	uint32_t stream, priority, deadline_ms, seeded, top_k, logprobs, drafts_disabled;
+	uint32_t explicit_cache_points, cache_point_count, cache_points[SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS], cache_point_min_advance;
+	float temperature, top_p;
 	uint64_t seed;
-	float top_p;
-	uint32_t top_k;
-	uint32_t logprobs;
-	uint32_t drafts_disabled;
-	uint32_t explicit_cache_points;
-	uint32_t cache_point_count;
-	uint32_t cache_points[SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS];
-	uint32_t cache_point_min_advance;
 } ApiOptions;
 
 typedef struct ApiRequest {
-	uint64_t id;
-	uint64_t started_ms;
-	uint32_t *prompt_tokens;
-	uint32_t prompt_count;
-	uint32_t max_tokens;
+	uint64_t id, started_ms, *token_ready_ns, accepted_ns, first_dispatch_ns, restore_wait_ns, background_wait_ns, deadline_ms, seed;
+	uint32_t *prompt_tokens, prompt_count, max_tokens, *output_token_ids, cancel_pending, *stop_tokens;
+	uint32_t stale_prefix_recompute_count, cached_prompt_token_count, matched_prompt_token_count, engine_completed;
+	uint32_t served_counted, stop_token_count, priority, stream, deadline_expired, engine_latched, top_k, logprob_count, drafts_disabled;
+	uint32_t cache_point_count, cache_points[SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS], cache_point_min_advance;
 	char *tokens_json;
 	size_t tokens_json_capacity;
-	volatile uint32_t tokens_json_len;
-	uint32_t *output_token_ids;
-	uint64_t *token_ready_ns;
-	uint64_t accepted_ns, first_dispatch_ns, restore_wait_ns, background_wait_ns;
-	uint32_t stale_prefix_recompute_count, cached_prompt_token_count, matched_prompt_token_count, engine_completed;
-	volatile uint32_t output_token_count, published_token_count;
-	volatile int done;
-	volatile int submitted;
-	volatile int inflight;
-	volatile int orphaned;
-	uint32_t cancel_pending;
-	volatile uint32_t status;
+	volatile uint32_t tokens_json_len, output_token_count, published_token_count, status;
+	volatile int done, submitted, inflight, orphaned;
+	float temperature, top_p;
 	SparkModelBatchRequestHandle handle;
-	uint32_t *stop_tokens;
-	uint32_t served_counted, stop_token_count, priority, stream, deadline_expired, engine_latched;
-	uint64_t deadline_ms;
-	float temperature;
-	uint64_t seed;
-	float top_p;
-	uint32_t top_k;
-	uint32_t logprob_count;
-	uint32_t drafts_disabled;
-	uint32_t cache_point_count;
-	uint32_t cache_points[SPARK_MODEL_BATCH_ENGINE_MAX_CACHE_POINTS];
-	uint32_t cache_point_min_advance;
 	SparkSamplingLogprob *logprobs;
 	pthread_mutex_t mutex;
 	pthread_cond_t cond;
@@ -126,60 +95,42 @@ typedef struct ApiState {
 	SparkModelBatchEngine *engine;
 	pthread_mutex_t queue_mutex;
 	int wake_fds[2];
-	ApiRequest *queue_head;
-	ApiRequest *queue_tail;
-	volatile int running;
-	uint64_t next_id;
-	uint64_t served;
-	const char *runtime_root;
-	const char *prefix_index_path;
-	uint64_t seq_saved_ms;
-	uint32_t context_limit;
-	volatile int ready;
+	ApiRequest *queue_head, *queue_tail;
+	volatile int running, ready;
+	uint64_t next_id, served, seq_saved_ms;
+	const char *runtime_root, *prefix_index_path;
+	uint32_t context_limit, health_rank_count, health_connected_rank_count, health_missing_rank, health_degraded_rank, health_write_alert_rank;
 	volatile uint32_t bringup_status;
-	uint32_t health_rank_count;
-	uint32_t health_connected_rank_count;
-	uint32_t health_missing_rank;
-	uint32_t health_degraded_rank;
-	uint32_t health_write_alert_rank;
-	uint64_t health_kv_capacity_tokens;
-	uint64_t health_kv_capacity_max_tokens;
-	uint32_t health_failed_status;
-	uint32_t health_live_requests;
-	uint64_t last_activity_ms;
+	uint64_t health_kv_capacity_tokens, health_kv_capacity_max_tokens, last_activity_ms, bringup_started_ms;
+	uint32_t health_failed_status, health_live_requests, prefix_checkpoint_interval, batching_events;
 	volatile uint32_t bringup_attempts;
 	const char *volatile bringup_phase;
-	uint64_t bringup_started_ms;
-	uint32_t prefix_checkpoint_interval, batching_events;
 } ApiState;
 
 static ApiState S;
-
 static SparkTokenizerSidecar Sidecar;
-static int HaveSidecar;
+static int HaveSidecar, HaveQuantArm;
 static pthread_mutex_t ApiWorkspacePoolMutex = PTHREAD_MUTEX_INITIALIZER;
 static SparkTokenizerWorkspace ApiWorkspacePool[API_WORKSPACE_POOL_SIZE];
-static uint32_t ApiWorkspacePoolCount;
-static uint32_t ApiOutputVocabulary;
+static uint32_t ApiWorkspacePoolCount, ApiOutputVocabulary, TextPromptPrefixCount, ChatStopTokenCount;
 static SparkQuantArm QuantArm;
-static int HaveQuantArm;
 static const SparkModelResidentChatTemplate *ChatTemplate;
 static uint32_t TextPromptPrefix[SPARK_MODEL_RESIDENT_DEPLOYMENT_MAX_TEXT_PROMPT_PREFIX_COUNT];
-static uint32_t TextPromptPrefixCount;
 static uint32_t ChatStopTokens[SPARK_MODEL_RESIDENT_CHAT_TEMPLATE_MAX_STOP_MARKERS];
-static uint32_t ChatStopTokenCount;
-static char ApiBootTag[32];
-static char ApiBootId[48];
-static char ApiBinarySha256[SPARK_SHA256_HEX_BYTES];
+static char ApiBootTag[32], ApiBootId[48], ApiBinarySha256[SPARK_SHA256_HEX_BYTES];
+
+typedef struct ApiTokCacheSlot {
+	uint64_t hash, tick;
+	char *text;
+	uint32_t *tokens, bytes, count, chat, suffix_off, cache_pt, min_adv;
+} ApiTokCacheSlot;
+static ApiTokCacheSlot ApiTokCache[8];
+static uint64_t ApiTokCacheTick;
 
 typedef struct ApiCacheProbe {
 	pthread_mutex_t mutex;
 	pthread_cond_t cond;
-	uint32_t stage;
-	uint32_t status;
-	uint32_t *tokens;
-	uint32_t token_count;
-	uint32_t by_identity;
+	uint32_t stage, status, *tokens, token_count, by_identity;
 	uint64_t deadline_ms;
 	SparkModelServingCacheIdentity identity;
 	SparkModelBatchCacheState state;
@@ -1563,51 +1514,123 @@ static void api_maybe_add_periodic_cache_points(uint32_t prompt_len, ApiOptions 
 	}
 }
 
-static int api_encode_prompt_text(int fd, char *prompt_text, uint32_t prompt_text_bytes,
-	uint32_t chat_request, uint32_t chat_suffix_offset, ApiOptions *options,
-	uint32_t **prompt_out, uint32_t *prompt_len_out)
+static uint64_t api_fnv1a64(const char *s, uint32_t n)
 {
-	SparkTokenizerWorkspace workspace;
-	SparkTokenizerEncoding encoding;
-	SparkStatus encode_status;
-	uint32_t *prompt;
-	uint32_t prefix_count;
+	uint64_t h = 14695981039346656037ull;
+	for (uint32_t i = 0u; i < n; ++i) { h ^= (uint8_t)s[i]; h *= 1099511628211ull; }
+	return h;
+}
+
+static void api_tok_cache_put(const char *text, uint32_t bytes, uint32_t chat, uint32_t suffix_off, const uint32_t *toks, uint32_t count, const ApiOptions *opt)
+{
+	if (bytes < 1024u || bytes > (1u << 20) || count == 0u) return;
+	char *tc = malloc(bytes); uint32_t *kc = malloc((size_t)count * sizeof(uint32_t));
+	if (tc == 0 || kc == 0) { free(tc); free(kc); return; }
+	memcpy(tc, text, bytes); memcpy(kc, toks, (size_t)count * sizeof(uint32_t));
+	const uint64_t h = api_fnv1a64(text, bytes);
+	pthread_mutex_lock(&ApiWorkspacePoolMutex);
+	uint32_t vic = 0u;
+	for (uint32_t i = 0u; i < 8u; ++i) {
+		if (ApiTokCache[i].text == 0 || (ApiTokCache[i].hash == h && ApiTokCache[i].bytes == bytes)) { vic = i; break; }
+		if (ApiTokCache[i].tick < ApiTokCache[vic].tick) vic = i;
+	}
+	free(ApiTokCache[vic].text); free(ApiTokCache[vic].tokens);
+	ApiTokCache[vic] = (ApiTokCacheSlot){h, ++ApiTokCacheTick, tc, kc, bytes, count, chat, suffix_off,
+		opt->cache_point_count == 1u ? opt->cache_points[0] : 0u, opt->cache_point_min_advance};
+	pthread_mutex_unlock(&ApiWorkspacePoolMutex);
+}
+
+static int api_tok_cache_try(const char *text, uint32_t bytes, uint32_t chat, uint32_t suffix_off, uint32_t pfx_n, ApiOptions *opt, uint32_t **out_p, uint32_t *out_n)
+{
+	if (bytes < 1024u || bytes > (1u << 20)) return 0;
+	const uint64_t h = api_fnv1a64(text, bytes);
+	uint32_t *base_toks = 0, base_cnt = 0u, base_bytes = 0u;
+	pthread_mutex_lock(&ApiWorkspacePoolMutex);
+	for (uint32_t i = 0u; i < 8u; ++i) {
+		ApiTokCacheSlot *e = &ApiTokCache[i];
+		if (e->text != 0 && e->hash == h && e->bytes == bytes && e->chat == chat && e->suffix_off == suffix_off && memcmp(e->text, text, bytes) == 0) {
+			uint32_t *dst = malloc(((size_t)e->count + pfx_n) * sizeof(uint32_t));
+			if (dst != 0) {
+				e->tick = ++ApiTokCacheTick;
+				memcpy(dst, TextPromptPrefix, (size_t)pfx_n * sizeof(uint32_t));
+				memcpy(dst + pfx_n, e->tokens, (size_t)e->count * sizeof(uint32_t));
+				if (chat != 0u && opt->cache_point_count == 0u && e->cache_pt != 0u) {
+					opt->cache_points[0] = e->cache_pt; opt->cache_point_count = 1u; opt->cache_point_min_advance = e->min_adv;
+				}
+				pthread_mutex_unlock(&ApiWorkspacePoolMutex);
+				*out_p = dst; *out_n = e->count + pfx_n; return 1;
+			}
+		}
+		if (e->text != 0 && e->bytes >= 2048u && e->count >= 64u && bytes > e->bytes && bytes - e->bytes <= 16384u && e->bytes > base_bytes && memcmp(e->text, text, e->bytes) == 0) {
+			free(base_toks); base_toks = malloc((size_t)e->count * sizeof(uint32_t));
+			if (base_toks != 0) { memcpy(base_toks, e->tokens, (size_t)e->count * sizeof(uint32_t)); base_cnt = e->count; base_bytes = e->bytes; e->tick = ++ApiTokCacheTick; }
+		}
+	}
+	pthread_mutex_unlock(&ApiWorkspacePoolMutex);
+	if (base_toks == 0) return 0;
+	uint32_t back = base_bytes > 768u ? base_bytes - 512u : 256u;
+	while (back > 128u && ((uint8_t)text[back] & 0xc0u) == 0x80u) back--;
+	while (back > 128u && base_bytes - back < 640u && text[back] != '\n' && text[back] != ' ') back--;
+	const uint32_t tail_b = bytes - back;
+	SparkTokenizerWorkspace ws; SparkTokenizerEncoding tenc;
+	uint32_t *tail_ids = malloc(((size_t)tail_b + 1u) * sizeof(uint32_t));
+	if (tail_ids == 0 || !api_workspace_acquire(&ws, tail_b + 1u)) { free(base_toks); free(tail_ids); return 0; }
+	SparkTokenizerEncodingReset(&tenc); tenc.token_capacity = tail_b + 1u; tenc.token_ids = tail_ids;
+	const SparkStatus st = SparkTokenizerSidecarEncodeText(&Sidecar, text + back, tail_b, 0u, &ws, &tenc);
+	uint32_t k_hit = 0u, matches = 0u, k_max = base_cnt < tenc.token_count ? base_cnt : tenc.token_count;
+	if (k_max > 256u) k_max = 256u;
+	for (uint32_t k = 16u; st == SPARK_STATUS_OK && k <= k_max; ++k) {
+		if (memcmp(base_toks + (base_cnt - k), tail_ids, (size_t)k * sizeof(uint32_t)) == 0) { k_hit = k; matches++; }
+	}
+	uint32_t *dst = matches == 1u ? malloc(((size_t)(base_cnt - k_hit) + tenc.token_count + pfx_n) * sizeof(uint32_t)) : 0;
+	if (dst != 0) {
+		const uint32_t tot = base_cnt - k_hit + tenc.token_count;
+		memcpy(dst, TextPromptPrefix, (size_t)pfx_n * sizeof(uint32_t));
+		memcpy(dst + pfx_n, base_toks, (size_t)(base_cnt - k_hit) * sizeof(uint32_t));
+		memcpy(dst + pfx_n + base_cnt - k_hit, tail_ids, (size_t)tenc.token_count * sizeof(uint32_t));
+		SparkTokenizerEncoding fenc = {.token_ids = dst + pfx_n, .token_count = tot, .token_capacity = tot};
+		if (chat != 0u && opt->cache_point_count == 0u && suffix_off < bytes)
+			api_maybe_set_chat_cache_point(text, bytes, suffix_off, pfx_n, &ws, &fenc, opt);
+		api_workspace_release(&ws); free(base_toks); free(tail_ids);
+		api_tok_cache_put(text, bytes, chat, suffix_off, dst + pfx_n, tot, opt);
+		*out_p = dst; *out_n = tot + pfx_n; return 1;
+	}
+	api_workspace_release(&ws); free(base_toks); free(tail_ids);
+	return 0;
+}
+
+static int api_encode_prompt_text(int fd, char *prompt_text, uint32_t prompt_text_bytes,
+	uint32_t chat_request, uint32_t chat_suffix_offset, ApiOptions *options, uint32_t **prompt_out, uint32_t *prompt_len_out)
+{
+	SparkTokenizerWorkspace workspace; SparkTokenizerEncoding encoding; SparkStatus encode_status;
+	uint32_t *prompt, prefix_count = chat_request == 0u ? TextPromptPrefixCount : 0u;
 	if (prompt_text_bytes == 0u) {
 		free(prompt_text);
-		send_response(fd, 400, "{\"error\":{\"message\":\"prompt is empty\","
-			"\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}");
+		send_response(fd, 400, "{\"error\":{\"message\":\"prompt is empty\",\"type\":\"invalid_request_error\",\"code\":\"invalid_prompt\"}}");
 		return 0;
 	}
-	prefix_count = chat_request == 0u ? TextPromptPrefixCount : 0u;
+	if (api_tok_cache_try(prompt_text, prompt_text_bytes, chat_request, chat_suffix_offset, prefix_count, options, prompt_out, prompt_len_out)) {
+		free(prompt_text); return 1;
+	}
 	prompt = malloc(((size_t)prompt_text_bytes + 1u + prefix_count) * sizeof(uint32_t));
 	if (prompt == 0 || !api_workspace_acquire(&workspace, prompt_text_bytes + 1u)) {
-		free(prompt_text);
-		free(prompt);
-		send_response(fd, 500, "{\"error\":\"oom\"}");
-		return 0;
+		free(prompt_text); free(prompt); send_response(fd, 500, "{\"error\":\"oom\"}"); return 0;
 	}
-	SparkTokenizerEncodingReset(&encoding);
-	encoding.token_capacity = prompt_text_bytes + 1u;
-	encoding.token_ids = prompt + prefix_count;
+	SparkTokenizerEncodingReset(&encoding); encoding.token_capacity = prompt_text_bytes + 1u; encoding.token_ids = prompt + prefix_count;
 	encode_status = SparkTokenizerSidecarEncodeText(&Sidecar, prompt_text, prompt_text_bytes, 0u, &workspace, &encoding);
-	if (encode_status == SPARK_STATUS_OK && chat_request != 0u && options->cache_point_count == 0u &&
-		chat_suffix_offset < prompt_text_bytes)
-		api_maybe_set_chat_cache_point(prompt_text, prompt_text_bytes, chat_suffix_offset,
-			prefix_count, &workspace, &encoding, options);
+	if (encode_status == SPARK_STATUS_OK && chat_request != 0u && options->cache_point_count == 0u && chat_suffix_offset < prompt_text_bytes)
+		api_maybe_set_chat_cache_point(prompt_text, prompt_text_bytes, chat_suffix_offset, prefix_count, &workspace, &encoding, options);
 	api_workspace_release(&workspace);
+	if (encode_status == SPARK_STATUS_OK)
+		api_tok_cache_put(prompt_text, prompt_text_bytes, chat_request, chat_suffix_offset, prompt + prefix_count, encoding.token_count, options);
 	free(prompt_text);
 	if (encode_status != SPARK_STATUS_OK) {
-		char err[160];
-		free(prompt);
-		(void)snprintf(err, sizeof(err), "{\"error\":{\"message\":\"tokenizer sidecar failed to "
-			"encode the prompt (status %u)\","
-			"\"type\":\"invalid_request_error\",\"code\":\"encode_failed\"}}", (unsigned)encode_status);
-		send_response(fd, 400, err);
-		return 0;
+		char err[160]; free(prompt);
+		(void)snprintf(err, sizeof(err), "{\"error\":{\"message\":\"tokenizer sidecar failed to encode the prompt (status %u)\",\"type\":\"invalid_request_error\",\"code\":\"encode_failed\"}}", (unsigned)encode_status);
+		send_response(fd, 400, err); return 0;
 	}
 	memcpy(prompt, TextPromptPrefix, (size_t)prefix_count * sizeof(uint32_t));
-	*prompt_out = prompt;
-	*prompt_len_out = encoding.token_count + prefix_count;
+	*prompt_out = prompt; *prompt_len_out = encoding.token_count + prefix_count;
 	return 1;
 }
 
@@ -1636,112 +1659,72 @@ static void handle_completion(int fd, char *body, uint32_t body_len, int chat_fo
 {
 	SparkJsonDocument doc;
 	int32_t root, mt;
-	uint32_t request_stops[API_MAX_STOP_TOKENS];
-	uint32_t request_stop_count = 0;
-	uint32_t chat_request = 0;
-	uint32_t chat_suffix_offset = 0;
+	uint32_t request_stops[API_MAX_STOP_TOKENS], request_stop_count = 0, chat_request = 0, chat_suffix_offset = 0;
+	uint32_t *prompt = 0, prompt_len = 0, max_tokens = 32, prompt_text_bytes = 0;
 	bool chat_thinking = false;
-	memset(&doc,0,sizeof(doc));
-	uint32_t *prompt = 0, prompt_len = 0, max_tokens = 32;
 	ApiOptions options;
 	char *prompt_text = 0;
-	uint32_t prompt_text_bytes = 0;
 	ApiRequest *req;
-	if (SparkJsonParseText(body, body_len, &doc) != SPARK_STATUS_OK) {
-		send_response(fd, 400, "{\"error\":\"invalid json\"}");
-		return;
-	}
+	(void)chat_format;
+	memset(&doc,0,sizeof(doc));
+	if (SparkJsonParseText(body, body_len, &doc) != SPARK_STATUS_OK) { send_response(fd, 400, "{\"error\":\"invalid json\"}"); return; }
 	root = SparkJsonGetRootToken(&doc);
-	if (!api_parse_prompt_fields(fd, &doc, root, &prompt, &prompt_len, &prompt_text, &prompt_text_bytes))
-		return;
-	if (!api_parse_chat_thinking(&doc, root, &chat_thinking) || ((prompt_text != 0 || prompt != 0) &&
-			SparkJsonFindObjectMember(&doc, root, "chat_template_kwargs") >= 0)) {
-		SparkJsonDocumentDestroy(&doc);
-		free(prompt);
-		free(prompt_text);
-		send_response(fd, 400, "{\"error\":{\"message\":\"chat_template_kwargs applies only to messages and "
-			"must be exactly {\\\"enable_thinking\\\": boolean}\","
-			"\"type\":\"invalid_request_error\",\"code\":\"invalid_option\"}}");
+	if (!api_parse_prompt_fields(fd, &doc, root, &prompt, &prompt_len, &prompt_text, &prompt_text_bytes)) return;
+	if (!api_parse_chat_thinking(&doc, root, &chat_thinking) || ((prompt_text != 0 || prompt != 0) && SparkJsonFindObjectMember(&doc, root, "chat_template_kwargs") >= 0)) {
+		SparkJsonDocumentDestroy(&doc); free(prompt); free(prompt_text);
+		send_response(fd, 400, "{\"error\":{\"message\":\"chat_template_kwargs applies only to messages and must be exactly {\\\"enable_thinking\\\": boolean}\",\"type\":\"invalid_request_error\",\"code\":\"invalid_option\"}}");
 		return;
 	}
 	if (prompt_text == 0 && prompt == 0 && root >= 0) {
-		char *chat_text = 0;
-		uint32_t chat_bytes = 0u;
-		SparkChatTemplateOutcome chat_outcome = SparkChatTemplateRenderWithSuffix(ChatTemplate,
-			&doc, root, chat_thinking, &chat_text, &chat_bytes, &chat_suffix_offset);
+		char *chat_text = 0; uint32_t chat_bytes = 0u;
+		SparkChatTemplateOutcome chat_outcome = SparkChatTemplateRenderWithSuffix(ChatTemplate, &doc, root, chat_thinking, &chat_text, &chat_bytes, &chat_suffix_offset);
 		if (chat_outcome == SPARK_CHAT_TEMPLATE_RENDERED) {
-			prompt_text = chat_text;
-			prompt_text_bytes = chat_bytes;
-			chat_request = 1u;
+			prompt_text = chat_text; prompt_text_bytes = chat_bytes; chat_request = 1u;
 		} else if (chat_outcome != SPARK_CHAT_TEMPLATE_NOT_CHAT) {
-			char error_body[512];
-			SparkJsonDocumentDestroy(&doc);
-			(void)snprintf(error_body, sizeof(error_body),
-				"{\"error\":{\"message\":\"%s\",\"type\":\"invalid_request_error\",\"code\":\"%s\"}}",
-				SparkChatTemplateOutcomeMessage(chat_outcome), SparkChatTemplateOutcomeCode(chat_outcome));
+			char error_body[512]; SparkJsonDocumentDestroy(&doc);
+			(void)snprintf(error_body, sizeof(error_body), "{\"error\":{\"message\":\"%s\",\"type\":\"invalid_request_error\",\"code\":\"%s\"}}", SparkChatTemplateOutcomeMessage(chat_outcome), SparkChatTemplateOutcomeCode(chat_outcome));
 			send_response(fd, chat_outcome == SPARK_CHAT_TEMPLATE_OUT_OF_MEMORY ? 500 : 400, error_body);
 			return;
 		}
 	}
 	if (root >= 0) {
 		int32_t stop_member = SparkJsonFindObjectMember(&doc, root, "stop_token_ids");
-		uint32_t *stops = 0;
-		uint32_t stop_len = 0u;
-		if (stop_member >= 0 && !(SparkJsonTokenIsType(&doc, stop_member, SPARK_JSON_TOKEN_ARRAY) &&
-				SparkJsonGetArrayElementCount(&doc, stop_member) == 0)) {
+		uint32_t *stops = 0, stop_len = 0u;
+		if (stop_member >= 0 && !(SparkJsonTokenIsType(&doc, stop_member, SPARK_JSON_TOKEN_ARRAY) && SparkJsonGetArrayElementCount(&doc, stop_member) == 0)) {
 			stop_len = parse_token_array(&doc, root, "stop_token_ids", &stops);
 			if (stop_len == 0u || stop_len > API_MAX_STOP_TOKENS) {
-				free(stops);
-				SparkJsonDocumentDestroy(&doc);
-				free(prompt);
-				free(prompt_text);
-				send_response(fd, 400,
-					"{\"error\":{\"message\":\"stop_token_ids must be an array of at most 16 token ids\","
-					"\"type\":\"invalid_request_error\",\"code\":\"invalid_stop_token_ids\"}}");
+				free(stops); SparkJsonDocumentDestroy(&doc); free(prompt); free(prompt_text);
+				send_response(fd, 400, "{\"error\":{\"message\":\"stop_token_ids must be an array of at most 16 token ids\",\"type\":\"invalid_request_error\",\"code\":\"invalid_stop_token_ids\"}}");
 				return;
 			}
-			memcpy(request_stops, stops, (size_t)stop_len * sizeof(uint32_t));
-			request_stop_count = stop_len;
-			free(stops);
+			memcpy(request_stops, stops, (size_t)stop_len * sizeof(uint32_t)); request_stop_count = stop_len; free(stops);
 		}
 	}
 	for (uint32_t marker = 0u; chat_request != 0u && marker < ChatStopTokenCount; ++marker) {
 		uint32_t present = 0u;
 		for (uint32_t index = 0u; index < request_stop_count; ++index)
 			present |= request_stops[index] == ChatStopTokens[marker] ? 1u : 0u;
-		if (present == 0u && request_stop_count < API_MAX_STOP_TOKENS)
-			request_stops[request_stop_count++] = ChatStopTokens[marker];
+		if (present == 0u && request_stop_count < API_MAX_STOP_TOKENS) request_stops[request_stop_count++] = ChatStopTokens[marker];
 	}
 	mt = SparkJsonFindObjectMember(&doc, root, "max_tokens");
 	if (mt >= 0) {
 		uint32_t v;
 		if (SparkJsonGetUInt32(&doc, mt, &v) != SPARK_STATUS_OK || v == 0u || v > API_MAX_OUTPUT_TOKENS) {
-			SparkJsonDocumentDestroy(&doc);
-			free(prompt);
-			free(prompt_text);
+			SparkJsonDocumentDestroy(&doc); free(prompt); free(prompt_text);
 			send_response(fd, 400, "{\"error\":{\"message\":\"max_tokens must be an integer from 1 to 131072\",\"type\":\"invalid_request_error\"}}");
 			return;
 		}
 		max_tokens = v;
 	}
 	if (!api_parse_serving_options(&doc, root, &options)) {
-		SparkJsonDocumentDestroy(&doc);
-		free(prompt);
-		free(prompt_text);
-		send_response(fd, 400, "{\"error\":{\"message\":\"stream must be a boolean; priority, deadline_ms and seed "
-			"must be unsigned integers, deadline_ms nonzero; temperature must be 0 or between "
-			"0.0001 and 2; top_p must be above 0 and at most 1; top_k must be an unsigned "
-			"integer of at most 1048576; logprobs must be an unsigned integer of at most 20\","
-			"\"type\":\"invalid_request_error\",\"code\":\"invalid_option\"}}");
+		SparkJsonDocumentDestroy(&doc); free(prompt); free(prompt_text);
+		send_response(fd, 400, "{\"error\":{\"message\":\"stream must be a boolean; priority, deadline_ms and seed must be unsigned integers, deadline_ms nonzero; temperature must be 0 or between 0.0001 and 2; top_p must be above 0 and at most 1; top_k must be an unsigned integer of at most 1048576; logprobs must be an unsigned integer of at most 20\",\"type\":\"invalid_request_error\",\"code\":\"invalid_option\"}}");
 		return;
 	}
 	SparkJsonDocumentDestroy(&doc);
 	if (prompt_text != 0 && prompt != 0) {
-		free(prompt_text);
-		free(prompt);
-		send_response(fd, 400, "{\"error\":{\"message\":\"prompt and prompt_token_ids are "
-			"mutually exclusive\",\"type\":\"invalid_request_error\","
-			"\"code\":\"ambiguous_prompt\"}}");
+		free(prompt_text); free(prompt);
+		send_response(fd, 400, "{\"error\":{\"message\":\"prompt and prompt_token_ids are mutually exclusive\",\"type\":\"invalid_request_error\",\"code\":\"ambiguous_prompt\"}}");
 		return;
 	}
 	if (prompt_text != 0 && !HaveSidecar) {

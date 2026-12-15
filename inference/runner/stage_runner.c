@@ -37,7 +37,7 @@
 #define STAGE_RUNNER_GRAPH_VERIFY_LANES 16u
 #define STAGE_RUNNER_GRAPH_KEYS (2u + STAGE_RUNNER_GRAPH_VERIFY_LANES)
 #define STAGE_RUNNER_GRAPH_SLOTS (4u * STAGE_RUNNER_GRAPH_KEYS * STAGE_RUNNER_GRAPH_ROWS)
-#define STAGE_RUNNER_GRAPH_MAX_ACTIVE_DEFAULT SKL2_ALLREDUCE_GRAPH_MAX_ACTIVE
+#define STAGE_RUNNER_GRAPH_MAX_ACTIVE_DEFAULT 32u
 #define STAGE_RUNNER_GRAPH_MAX_BYTES_DEFAULT SKL2_ALLREDUCE_GRAPH_MAX_BYTES
 #define STAGE_RUNNER_GRAPH_MEM_FLOOR_DIV SKL2_ALLREDUCE_GRAPH_MEM_FLOOR_DIV
 #define STAGE_RUNNER_KEEP_GRAPH_SLOTS (STAGE_RUNNER_GRAPH_KEYS * STAGE_RUNNER_GRAPH_ROWS)
@@ -395,7 +395,8 @@ static SparkStatus StageRunnerReduceBf16(SparkStageRunnerState *state, SparkGpuS
 	SparkTpDeviceCollectiveSubmission submission;
 	if ( state->device_collective_created == 0 ) return state->tp_degree > 1u ? SPARK_STATUS_INTERNAL_ERROR : SPARK_STATUS_OK;
 	const uint32_t operation = StageRunnerSumOperation(state, state->sum_flags, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_REDUCE_SUM_BF16, SPARK_STAGE_RUNNER_ROUND_ALL, rows, 0u);
-	const uint32_t allow_wire = (state->sum_flags & (SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL | SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY)) == SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL ? 1u : 0u;
+	const uint32_t allow_wire = (state->sum_flags & (SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL | SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY)) == SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL &&
+		(state->logical_sequence_count == 1u ? state->rows >= 512u : state->logical_sequence_count > 8u) ? 3u : 0u;
 	const uint32_t allow_2d = 0u;
 	StageRunnerSubmissionInit(&submission, state->device_collective_deferred, state, stream, rows, device_values, (void *)device_values, state->tp_next_ordinal++);
 	const SparkStatus status = StageRunnerEnqueueGuarded(state, &submission, operation, 0u, allow_wire, allow_2d);
@@ -427,8 +428,10 @@ static SparkStatus StageRunnerLoneRound(SparkStageRunnerState *state, SparkDevic
 static SparkStatus StageRunnerMeshRound(SparkStageRunnerState *state, uint32_t flags, SparkDeviceQueue *stream_void, uint32_t operation, uint32_t stage,
 	uint32_t rows, uint32_t row_elements, const void *local, void *full)
 {
+	const uint32_t nw = (stage & SPARK_STAGE_RUNNER_ROUND_NO_WIRE) != 0u ? 1u : 0u;
 	SparkTpDeviceCollectiveSubmission submission;
 	SparkStatus status;
+	stage &= ~SPARK_STAGE_RUNNER_ROUND_NO_WIRE;
 	if ( state->device_collective_created == 0 && state->tp_degree == 1u ) return StageRunnerLoneRound(state, stream_void, operation, stage, rows, row_elements, local, full);
 	if ( state->device_collective_created == 0 ) { state->tp_collective_failed = 1u; SPARK_FAIL(SPARK_STATUS_INVALID_ARGUMENT); }
 	operation = StageRunnerSumOperation(state, flags, operation, stage, rows, row_elements);
@@ -439,8 +442,9 @@ static SparkStatus StageRunnerMeshRound(SparkStageRunnerState *state, uint32_t f
 			status = StageRunnerMeshRound(state, flags, stream_void, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, stage, rows / state->tp_degree, row_elements, state->sum_share, full);
 		return status;
 	}
-	const uint32_t allow_wire = stage == SPARK_STAGE_RUNNER_ROUND_ALL &&
-		(flags & (SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL | SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY)) == SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL ? 1u : 0u;
+	const uint32_t allow_wire = nw == 0u && stage == SPARK_STAGE_RUNNER_ROUND_ALL &&
+		(state->logical_sequence_count == 1u ? state->rows >= 512u : state->logical_sequence_count > 8u) &&
+		(flags & (SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL | SPARK_STAGE_RUNNER_DISPATCH_FLAG_VERIFY)) == SPARK_STAGE_RUNNER_DISPATCH_FLAG_PREFILL ? 3u : 0u;
 	const uint32_t allow_2d = 0u;
 	if ( stage != SPARK_STAGE_RUNNER_ROUND_FINISH )
 	{
@@ -1332,20 +1336,21 @@ static SparkStatus StageRunnerLaneRound(void *context, SparkDeviceQueue *stream_
 	SparkStageRunnerState *state = lane->state;
 	StageRunnerLanes *lanes = &state->lanes;
 	StageRunnerLane *other = &lanes->lane[lane->index ^ 1u];
+	const uint32_t sb = stage & ~SPARK_STAGE_RUNNER_ROUND_NO_WIRE;
 	SparkStatus status = SPARK_STATUS_OK;
-	if ( (SparkGpuStream)stream_void != lane->stream || (stage == SPARK_STAGE_RUNNER_ROUND_FINISH) != (lane->holding != 0u) )
+	if ( (SparkGpuStream)stream_void != lane->stream || (sb == SPARK_STAGE_RUNNER_ROUND_FINISH) != (lane->holding != 0u) )
 	{
-		fprintf(stderr, "sparkpipe_stage_runner: lane %u refused a stage %u round (holding %u) on its stream %s\n", lane->index, stage,
+		fprintf(stderr, "sparkpipe_stage_runner: lane %u refused a stage %u round (holding %u) on its stream %s\n", lane->index, sb,
 			lane->holding, (SparkGpuStream)stream_void == lane->stream ? "yes" : "no");
 		status = SPARK_STATUS_UNSUPPORTED;
 	}
 	pthread_mutex_lock(&lanes->lock);
 	while ( status == SPARK_STATUS_OK && lanes->failed == 0u && StageRunnerLaneTurn(lane, other) == 0u ) pthread_cond_wait(&lanes->wake, &lanes->lock);
 	if ( lanes->failed != 0u ) status = SPARK_STATUS_INTERNAL_ERROR;
-	if ( status == SPARK_STATUS_OK && stage != SPARK_STAGE_RUNNER_ROUND_FINISH && (SparkGpuEventRecord(lane->ready, lane->stream) != SPARK_GPU_SUCCESS ||
+	if ( status == SPARK_STATUS_OK && sb != SPARK_STAGE_RUNNER_ROUND_FINISH && (SparkGpuEventRecord(lane->ready, lane->stream) != SPARK_GPU_SUCCESS ||
 		SparkGpuStreamWaitEvent(state->stream, lane->ready, 0u) != SPARK_GPU_SUCCESS) ) status = SPARK_STATUS_IO_ERROR;
 	if ( status == SPARK_STATUS_OK ) status = StageRunnerMarkedRound(state, lane->sum_flags, state->stream, operation, stage, rows, row_elements, local, full);
-	lane->holding = status == SPARK_STATUS_OK && stage == SPARK_STAGE_RUNNER_ROUND_BEGIN ? 1u : 0u;
+	lane->holding = status == SPARK_STATUS_OK && sb == SPARK_STAGE_RUNNER_ROUND_BEGIN ? 1u : 0u;
 	if ( status == SPARK_STATUS_OK && lane->holding == 0u && (SparkGpuEventRecord(lane->landed, state->stream) != SPARK_GPU_SUCCESS ||
 		SparkGpuStreamWaitEvent(lane->stream, lane->landed, 0u) != SPARK_GPU_SUCCESS) ) status = SPARK_STATUS_IO_ERROR;
 	if ( lane->holding == 0u ) { lane->rounds++; lane->group_rounds++; }

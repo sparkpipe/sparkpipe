@@ -185,7 +185,7 @@ static inline SparkStatus E55RunVha(E55State *s, const E55Layer *L, uint16_t *o_
 		SparkStatus status;
 		if ( Ernie55Skl2_e55_vha_u_proj_256(E55_VHA_RANK, chunk, 1u, 0u, 1u, stream, o_ptr, L->vha_u, s->vha_z, chunk, E55_LOCAL_HEADS, head_dim, E55_VHA_RANK) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( deg > 1u && (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, chunk * units_per_row, 0u, s->vha_z, s->gathered)) != SPARK_STATUS_OK )
+		if ( deg > 1u && (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, chunk * units_per_row, 0u, s->vha_z, s->gathered)) != SPARK_STATUS_OK )
 			return status;
 		if ( Ernie55Skl2_e55_vha_v_post_256(E55_LOCAL_HEADS, chunk, 1u, 0u, 1u, stream, o_ptr, L->vha_v, z_src, g_ptr, s->hca_inv_freq, pos_ptr, chunk, E55_LOCAL_HEADS, head_dim, E55_VHA_RANK, nope_dim, mode, deg) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
@@ -335,7 +335,7 @@ static inline SparkStatus E55DsaAttention(E55State *s, const E55Frame *f, const 
 			LmWeightedSparseScoreLaunchC(E55_PAGE_SLOTS, E55_INDEX_SLOT_BYTES, E55_IDX_HEADS, E55_IDX_DIM, 0u, 1u, 0, *iv, s->idx_q, s->idx_weights, step->sequence_of_row, step->context_length, s->idx_positions, rows, score_stride, 1.0f, s->idx_scores, stream, 0, 0, E55_IDX_TOPK) != SPARK_GPU_SUCCESS ||
 			LmIndexSelectLocalLaunchC(iv->shard, s->idx_scores, score_stride, step->sequence_of_row, step->context_length, s->idx_positions, keep, E55_IDX_TOPK, rows, (uint8_t *)s->query + cand_offset, E55Base(s)->kv_error, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, gather_units, 0u, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
+		if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, gather_units, 0u, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
 		query_stride = (uint64_t)gather_units * E55_HIDDEN;
 		if ( (status = E55MergeChunked(s, iv->shard, (const uint8_t *)s->gathered + cand_offset, (uint64_t)gather_units * (unit_bytes / LM_INDEX_SHARD_CANDIDATE_BYTES), keep, step, s->idx_positions, 0u, rows, s->selected, stream)) != SPARK_STATUS_OK ) return status;
 		if ( Ernie55Skl2_e55_dsa_merge_swa_topk_256(rows, 1u, 1u, 0u, 1u, stream, s->selected, step->positions, s->merged_sel, rows, E55_IDX_TOPK, E55_SWA, E55_IDX_MERGED) != SPARK_GPU_SUCCESS ||
