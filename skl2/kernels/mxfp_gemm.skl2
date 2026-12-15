@@ -97,7 +97,7 @@ macro mx_gemm_k_pipeline(TILE_M, TILE_N, WARPS_M, WARPS_N, STAGES, sbase, k_tile
     mx_small_store(OUT_F32, 1, TILE_M / WARPS_M, TILE_N / WARPS_N, TILE_N / (WARPS_N * 8), out_ptr, out_stride, out_col, out_dim, rows, row_base, n_base, wid >> 1, wid & 1, lane >> 2, lane & 3, total); preexit();
 }
 instantiate mx_gemm_small_tpl<32, 64, 2, 2, 2, 0, 96> as d41_mx_gemm_small_32x64_bf16; instantiate mx_gemm_small_tpl<32, 64, 2, 2, 2, 1, 96> as d41_mx_gemm_small_32x64_f32;
-instantiate mx_gemm_small_tpl<16, 32, 1, 2, 4, 0, 80> as d41_mx_gemm_small_16x32_bf16; instantiate mx_gemm_small_tpl<16, 32, 1, 2, 4, 1, 80> as d41_mx_gemm_small_16x32_f32;
+instantiate mx_gemm_small_tpl<16, 32, 1, 2, 2, 0, 80> as d41_mx_gemm_small_16x32_bf16; instantiate mx_gemm_small_tpl<16, 32, 1, 2, 2, 1, 80> as d41_mx_gemm_small_16x32_f32;
 macro mx_dense_select_tile(TILE_M, TILE_N, desc, whole, group_tiles, row_tiles, neuron_tiles, count, act, act_scale, w, ws, out_col, row_base, n_base) {
     reg u32 member = 0; reg u32 tile = whole; if (count > 1) { u32_divmod(whole, group_tiles, member, tile); } reg u32 gm = (member < 8) ? member : 0; reg u32 g8 = gm << 3;
     act = param_u64(desc, g8); act_scale = param_u64(desc, 64 + g8); w = param_u64(desc, 128 + g8); ws = param_u64(desc, 192 + g8); out_col = param_u32(desc, 256 + (gm << 2));
