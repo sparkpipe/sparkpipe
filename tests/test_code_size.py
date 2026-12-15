@@ -1761,9 +1761,13 @@ CEILING = 381715
 # Wave 40 (cmetric 96.57 -> 96.77): 24-warp pipeline(2) moe_nvfp4_skinny_w1w3_batched_l{8,16,32}
 # (80 regs via nvfp4_dot16_lowreg), unified 16-pass idx_merge_topk + lds128 radix16_hist_reduce,
 # 2x/4x unrolled causal_conv_{tiled,serial}, 128-bit sh_attn_latent_partial, and ureg sh_gqa_*_p (-12 skl2).
-CEILING = 234716
+# Wave 41 (cmetric 96.77 -> 96.89): 16-warp std_gemm_mxfp{8,4}_128x128, std_gemm_multi_mxfp8_128x128,
+# hy4_multi_linear_mxfp8_128x128, k3_mla_gather_prefill_sparse_256, hy4_gather_prefill_{dense,sparse}_256,
+# and motif_mla_local_prefill_256 (<=128 regs), 32/40-warp lds128 glm52_index_score_skip_h{64,32}_r1,
+# branchless mimo_sigmoid_{topk_local,route_small}_e{256,384}_256, and 1-bar-fewer sh_attn_latent_prefill (-8 skl2).
+CEILING = 234708
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 32943
+SKL2_CEILING = 32935
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

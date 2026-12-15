@@ -694,6 +694,7 @@ def main():
     checked += _test_wave38_16warp_mxfp_dense_cell_exp_c4_hy4_m96_and_topk_gather()
     checked += _test_wave39_delta_decode1_gdn16_mimo_ldsm_moe_bf16_ping_and_k3_expanded()
     checked += _test_wave40_nvfp4_w1w3_batched_idx_topk_conv_unroll_and_vec128_latent()
+    checked += _test_wave41_16warp_mxfp_mla_32_40warp_idx_and_branchless_mimo_route()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -5874,6 +5875,203 @@ def _test_wave40_nvfp4_w1w3_batched_idx_topk_conv_unroll_and_vec128_latent():
         assert_close(f"w40_sh_gqa_128_128_p_r{r}_val", [sgp[r * 132 + d] / den_r for d in range(128)], [exp_v_gp] * 128, atol=2e-2, rtol=2e-2)
 
     print("  PASS wave40 24w moe_nvfp4_w1w3_batched + unified 16-pass idx_topk + 2x/4x causal_conv_d1/d3 + 128b sh_attn_latent_partial + prefetched sh_gqa_128_128_p CPU-exec")
+    return 10
+
+
+def _test_wave41_16warp_mxfp_mla_32_40warp_idx_and_branchless_mimo_route():
+    rng41 = random.Random(20261241)
+    _, w41fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/moe_route.skl2", [
+            "mimo_sigmoid_topk_local_e384_256",
+            "mimo_sigmoid_route_small_e256_256",
+        ]),
+        ("skl2/kernels/indexer.skl2", [
+            "glm52_index_score_skip_h32_r1",
+            "glm52_index_score_skip_h32_r8",
+        ]),
+        ("skl2/kernels/mma_gemm.skl2", [
+            "std_gemm_multi_mxfp8_128x128",
+        ]),
+        ("skl2/kernels/head.skl2", [
+            "head_certified_fp8_score_mma_32x64",
+        ]),
+        ("skl2/kernels/attention.skl2", [
+            "k3_mla_gather_prefill_sparse_256",
+            "hy4_gather_prefill_sparse_256",
+            "motif_mla_local_prefill_256",
+            "sh_attn_decode_256",
+        ]),
+    ])
+
+    # 1. Branchless mimo_sigmoid_topk_local_e384_256 (with tie-breaking on e=25 vs e=90) & mimo_sigmoid_route_small_e256_256:
+    rows_m, exp_m, efirst_m, eloc_m = 3, 384, 10, 128
+    logits_m = []
+    bias_m = [0.125 if (e % 7 == 0) else -0.0625 for e in range(exp_m)]
+    bias_m[25] = 0.25
+    bias_m[90] = 0.25
+    exp_re, exp_rw = [], []
+    for r in range(rows_m):
+        row_l = [-4.0 + 0.005 * ((r * 31 + e * 17) % 97) for e in range(exp_m)]
+        boosted = [12 + r, 25, 33 + r, 48, 61 + r, 74, 83 + r, 90, 105 + r]
+        for idx_b, eb in enumerate(boosted):
+            row_l[eb] = 0.2 if eb in (25, 90) else (3.5 - 0.15 * idx_b)
+        logits_m.extend(row_l)
+        sc_r = [1.0 / (1.0 + math.exp(-x)) for x in row_l]
+        top8 = sorted(range(exp_m), key=lambda e: (-(sc_r[e] + bias_m[e]), e))[:8]
+        assert 25 in top8 and 90 not in top8, f"expected tie-break 25 < 90 in {top8}"
+        tot_s = sum(sc_r[e] for e in top8)
+        exp_re.extend([e - efirst_m for e in top8])
+        exp_rw.extend([sc_r[e] / tot_s for e in top8])
+    lg_m_b, lg_m_p = make_f32_buf(logits_m)
+    bi_m_b, bi_m_p = make_f32_buf(bias_m)
+    flt_m_b, flt_m_p = make_u32_buf([0])
+    re_m_b, re_m_p = make_u32_buf([999] * (rows_m * 8))
+    rw_m_b, rw_m_p = make_f32_buf([0.0] * (rows_m * 8))
+    w41fns["mimo_sigmoid_topk_local_e384_256"](
+        1, 1, 1, 0, lg_m_p, bi_m_p, rows_m, exp_m, efirst_m, eloc_m, flt_m_p, re_m_p, rw_m_p,
+    )
+    assert list(re_m_b) == exp_re, f"mimo_sigmoid_topk_local_e384_256 experts: {list(re_m_b)} vs {exp_re}"
+    assert_close("w41_mimo_topk_e384_weights", list(rw_m_b), exp_rw, atol=1e-5, rtol=1e-5)
+
+    rows_s, exp_s, eloc_s = 2, 256, 32
+    lg_s_b, lg_s_p = make_f32_buf([2.5 if e < 8 else -5.0 for _ in range(rows_s) for e in range(exp_s)])
+    re_s_b, re_s_p = make_u32_buf([999] * (rows_s * 8))
+    rw_s_b, rw_s_p = make_f32_buf([0.0] * (rows_s * 8))
+    pe_s_b, pe_s_p = make_u32_buf([999] * (rows_s * 8))
+    gro_s_b, gro_s_p = make_u32_buf([0] * (eloc_s + 2))
+    rpr_s_b, rpr_s_p = make_u32_buf([0] * (rows_s * 8))
+    rst_s_b, rst_s_p = make_u32_buf([0] * (rows_s * 8))
+    tpu_s_b, tpu_s_p = make_u32_buf([0] * (eloc_s + 2))
+    tpd_s_b, tpd_s_p = make_u32_buf([0] * (eloc_s + 2))
+    w41fns["mimo_sigmoid_route_small_e256_256"](
+        1, 1, 1, 0, lg_s_p, 0, rows_s, exp_s, 0, eloc_s, flt_m_p, re_s_p, rw_s_p,
+        pe_s_p, gro_s_p, rpr_s_p, rst_s_p, 16, 2, tpu_s_p, 1, tpd_s_p,
+    )
+    assert list(re_s_b) == list(range(8)) * rows_s
+    assert gro_s_b[eloc_s] == rows_s * 8
+
+    # 2. 40-warp pre-swizzled lds128 glm52_index_score_skip_h32_r1 vs r8 & exact FP32 reference:
+    rows_g, keys_g, stride_g = 2, 11, 16
+    iq_vals = [((r * 19 + h * 7 + d * 3) % 17 - 8) * 0.125 for r in range(rows_g) for h in range(32) for d in range(128)]
+    ik_vals = [((t * 11 + d * 5) % 15 - 7) * 0.125 for t in range(16) for d in range(128)]
+    hw_vals = [0.25 + 0.03125 * ((r * 5 + h) % 9) for r in range(rows_g) for h in range(32)]
+    iq_b, iq_p = make_bf16_buf(iq_vals)
+    ik_b, ik_p = make_bf16_buf(ik_vals)
+    hw_b, hw_p = make_f32_buf(hw_vals)
+    pt_g_b, pt_g_p = make_u32_buf([0])
+    err_g_b, err_g_p = make_u32_buf([0] * 16)
+    c_idx = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIQIII", c_idx, 0, ik_p, pt_g_p, 1, 1, 1, 0, err_g_p, 1, 0, 1)
+    sor_g_b, sor_g_p = make_u32_buf([0] * rows_g)
+    ctx_g_b, ctx_g_p = make_u32_buf([keys_g])
+    rp_g_b, rp_g_p = make_u32_buf([keys_g - 1] * rows_g)
+    sc_r1_b, sc_r1_p = make_f32_buf([0.0] * (rows_g * stride_g))
+    sc_r8_b, sc_r8_p = make_f32_buf([0.0] * (rows_g * stride_g))
+    w41fns["glm52_index_score_skip_h32_r1"](
+        1, rows_g, 1, 0, iq_p, hw_p, ctypes.byref(c_idx), sor_g_p, ctx_g_p, rp_g_p,
+        rows_g, stride_g, 0.125, sc_r1_p, 0, 0, 0,
+    )
+    w41fns["glm52_index_score_skip_h32_r8"](
+        1, 1, 1, 0, iq_p, hw_p, ctypes.byref(c_idx), sor_g_p, ctx_g_p, rp_g_p,
+        rows_g, stride_g, 0.125, sc_r8_p, 0, 0, 0,
+    )
+    iq_f, ik_f = read_bf16_buf(iq_b), read_bf16_buf(ik_b)
+    for r in range(rows_g):
+        got1 = [sc_r1_b[r * stride_g + t] for t in range(keys_g)]
+        got8 = [sc_r8_b[r * stride_g + t] for t in range(keys_g)]
+        exp_g = []
+        for t in range(keys_g):
+            acc_t = 0.0
+            for h in range(32):
+                dot_h = sum(iq_f[(r * 32 + h) * 128 + d] * ik_f[t * 128 + d] for d in range(128))
+                acc_t += hw_vals[r * 32 + h] * max(dot_h, 0.0)
+            exp_g.append(acc_t * 0.125)
+        assert_close(f"w41_glm52_idx_r1_vs_r8_row{r}", got1, got8, atol=1e-5, rtol=1e-5)
+        assert_close(f"w41_glm52_idx_r1_vs_ref_row{r}", got1, exp_g, atol=2e-2, rtol=1e-2)
+        assert math.isinf(sc_r1_b[r * stride_g + keys_g]) and sc_r1_b[r * stride_g + keys_g] < 0.0
+
+    # 3. 16-warp std_gemm_multi_mxfp8_128x128 (2 targets, out_n=[64, 64], k_dim=128):
+    m_ml, k_ml = 5, 128
+    w0_ml_b, w0_ml_p = make_u8_buf([0x38] * (64 * k_ml))
+    w1_ml_b, w1_ml_p = make_u8_buf([0xB0] * (64 * k_ml))
+    s0_ml_b, s0_ml_p = make_u8_buf([127] * (64 * (k_ml // 32)))
+    s1_ml_b, s1_ml_p = make_u8_buf([128] * (64 * (k_ml // 32)))
+    act_ml_b, act_ml_p = make_bf16_buf([0.5 * (1 + (r % 2)) for r in range(m_ml) for _ in range(k_ml)])
+    o0_ml_b, o0_ml_p = make_bf16_buf([-99.0] * (m_ml * 64))
+    o1_ml_b, o1_ml_p = make_bf16_buf([-99.0] * (m_ml * 64))
+    args_ml = (ctypes.c_ubyte * 136)()
+    struct.pack_into("<QQQQ", args_ml, 0, w0_ml_p, w1_ml_p, 0, 0)
+    struct.pack_into("<QQQQ", args_ml, 32, s0_ml_p, s1_ml_p, 0, 0)
+    struct.pack_into("<QQQQ", args_ml, 64, o0_ml_p, o1_ml_p, 0, 0)
+    struct.pack_into("<IIII", args_ml, 96, 64, 64, 0, 0)
+    struct.pack_into("<IIIIII", args_ml, 112, 0, 1, 2, 2, 2, 2)
+    w41fns["std_gemm_multi_mxfp8_128x128"](1, 2, 1, 102400, ctypes.byref(args_ml), act_ml_p, m_ml, k_ml)
+    assert_close("w41_multi_mxfp8_t0", read_bf16_buf(o0_ml_b), [64.0 * (1 + (r % 2)) for r in range(m_ml) for _ in range(64)], atol=1e-2, rtol=1e-2)
+    assert_close("w41_multi_mxfp8_t1", read_bf16_buf(o1_ml_b), [-64.0 * (1 + (r % 2)) for r in range(m_ml) for _ in range(64)], atol=1e-2, rtol=1e-2)
+
+    # 4. 32-warp lds128 head_certified_fp8_score_mma_32x64 (rows=5, cand=19, hid=64):
+    r_hc, c_hc, h_hc, str_hc = 5, 19, 64, 20
+    hid_hc_b, hid_hc_p = make_bf16_buf([0.5] * (r_hc * h_hc))
+    sp_hc_b, sp_hc_p = make_u8_buf([0x38] * (c_hc * h_hc))
+    ss_hc_b, ss_hc_p = make_f32_buf([1.5, 0.5] * c_hc)
+    cn_hc_b, cn_hc_p = make_f32_buf([2.0, 3.0] * c_hc)
+    hn_hc_b, hn_hc_p = make_f32_buf(([0.25, 0.5] + [0.0] * (str_hc - 2)) * r_hc)
+    cs_hc_b, cs_hc_p = make_f32_buf([-1.0] * (r_hc * str_hc))
+    bd_hc_b, bd_hc_p = make_f32_buf([-1.0] * (r_hc * str_hc))
+    w41fns["head_certified_fp8_score_mma_32x64"](
+        1, 1, 1, 0, hid_hc_p, sp_hc_p, ss_hc_p, cn_hc_p, hn_hc_p, cs_hc_p, bd_hc_p, str_hc, r_hc, c_hc, h_hc,
+    )
+    for r in range(r_hc):
+        assert_close(f"w41_head_cert_32x64_scores_r{r}", [cs_hc_b[r * str_hc + c] for c in range(c_hc)], [32.0] * c_hc, atol=1e-3, rtol=1e-3)
+        for c in range(c_hc):
+            assert 2.0 <= bd_hc_b[r * str_hc + c] <= 2.01, f"unexpected cert bound {bd_hc_b[r * str_hc + c]}"
+
+    # 5. 16-warp MLA gather/local prefill (k3_mla_gather_prefill_sparse_256, hy4_gather_prefill_sparse_256, motif_mla_local_prefill_256) + sh_attn_decode_256:
+    kv_mla = ([1.5] * 512 + [0.25] * 64) * 6 + ([-0.5] * 512 + [0.25] * 64) * 6
+    kv_mla_b, kv_mla_p = make_bf16_buf(kv_mla)
+    q_mla_b, q_mla_p = make_bf16_buf(([0.0] * 512 + [0.25] * 64) * 16)
+    sor_mla_b, sor_mla_p = make_u32_buf([0] * 12)
+    ctx_mla_b, ctx_mla_p = make_u32_buf([12])
+    rp_mla_b, rp_mla_p = make_u32_buf([11] * 12)
+    upos_b, upos_p = make_u32_buf([0, 2, 4, 6, 8, 10])
+    umsk_b, umsk_p = make_u8_buf([0xFF] * 6)
+    ucnt_b, ucnt_p = make_u32_buf([6])
+    out_k3s_b, out_k3s_p = make_bf16_buf([-99.0] * (4 * 2 * 512))
+    w41fns["k3_mla_gather_prefill_sparse_256"](
+        1, 1, 1, 98304, q_mla_p, kv_mla_p, sor_mla_p, ctx_mla_p, rp_mla_p,
+        0.125, out_k3s_p, 4, 2, 12, upos_p, umsk_p, ucnt_p, 6,
+    )
+    exp_mla_v = (3.0 * 1.5 + 3.0 * (-0.5)) / 6.0
+    assert_close("w41_k3_mla_gather_sparse_256", read_bf16_buf(out_k3s_b), [exp_mla_v] * (4 * 2 * 512), atol=2e-2, rtol=2e-2)
+
+    sinks_hy_b, sinks_hy_p = make_f32_buf([-1e30] * 4)
+    c_hy = (ctypes.c_ubyte * 104)()
+    out_hys_b, out_hys_p = make_bf16_buf([-99.0] * (12 * 4 * 512))
+    w41fns["hy4_gather_prefill_sparse_256"](
+        1, 1, 1, 98304, q_mla_p, ctypes.byref(c_hy), kv_mla_p, 0, sor_mla_p, rp_mla_p,
+        sinks_hy_p, 0.125, out_hys_p, 12, upos_p, umsk_p, ucnt_p, 6,
+    )
+    assert_close("w41_hy4_gather_sparse_256", read_bf16_buf(out_hys_b)[: 4 * 4 * 512], [exp_mla_v] * (4 * 4 * 512), atol=2e-2, rtol=2e-2)
+
+    out_mop_b, out_mop_p = make_bf16_buf([-99.0] * (3 * 1 * 512))
+    pos_mop_b, pos_mop_p = make_u32_buf([6, 7, 8])
+    w41fns["motif_mla_local_prefill_256"](
+        1, 1, 1, 98304, q_mla_p, kv_mla_p, kv_mla_p, pos_mop_p, 3, 1, 0, 6, 0, 0.0, out_mop_p,
+    )
+    assert_close("w41_motif_mla_local_prefill_256", read_bf16_buf(out_mop_b), [1.5] * (3 * 512), atol=2e-2, rtol=2e-2)
+
+    pt_dec_b, pt_dec_p = make_u32_buf([0])
+    err_dec_b, err_dec_p = make_u32_buf([0] * 16)
+    c_dec = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIQIII", c_dec, 0, kv_mla_p, pt_dec_p, 1, 1, 1, 0, err_dec_p, 1, 0, 1)
+    out_dec_b, out_dec_p = make_bf16_buf([-99.0] * 512)
+    w41fns["sh_attn_decode_256"](
+        1, 1, 1, 0, q_mla_p, ctypes.byref(c_dec), sor_mla_p, ctx_mla_p, upos_p, 6, 1, 0.0,
+        out_dec_p, 0, 0, 0, 64, 64 * 1152, 1152,
+    )
+    assert_close("w41_sh_attn_decode_256", read_bf16_buf(out_dec_b), [exp_mla_v] * 512, atol=2e-2, rtol=2e-2)
+
+    print("  PASS wave41 branchless mimo_sigmoid + 40w lds128 glm52_idx + 16w multi_mxfp8 + 32w head_cert + 16w k3/hy4/motif MLA prefill + sh_attn_decode CPU-exec")
     return 10
 
 

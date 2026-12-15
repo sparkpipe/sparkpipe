@@ -11161,7 +11161,69 @@ def test_wave40_24warp_nvfp4_skinny_w1w3_unified_idx_topk_vec128_latent_partial_
                 assert len(secs[kn]) <= max_ins, f"{kn}: insns={len(secs[kn])} > {max_ins}"
 
 
+def test_wave41_16warp_mxfp_mla_32_40warp_idx_and_branchless_mimo_route():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest, sm121_active_warps
+
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        for rel, checks in (
+            (
+                "skl2/kernels/moe_route.skl2",
+                (
+                    ("mimo_sigmoid_topk_local_e384_256", 40, 0, 48, 860),
+                    ("mimo_sigmoid_route_small_e384_256", 40, 512, 48, 1060),
+                    ("mimo_sigmoid_topk_local_e256_256", 40, 0, 48, 620),
+                ),
+            ),
+            (
+                "skl2/kernels/indexer.skl2",
+                (
+                    ("glm52_index_score_skip_h32_r1", 48, 8192, 40, 700),
+                    ("glm52_index_score_skip_h64_r1", 64, 16384, 32, 790),
+                ),
+            ),
+            (
+                "skl2/kernels/mma_gemm.skl2",
+                (
+                    ("std_gemm_mxfp8_128x128", 128, 0, 16, 3050),
+                    ("std_gemm_mxfp4_128x128", 128, 0, 16, 3700),
+                    ("std_gemm_multi_mxfp8_128x128", 128, 0, 16, 3520),
+                    ("hy4_multi_linear_mxfp8_128x128", 128, 0, 16, 3520),
+                ),
+            ),
+            (
+                "skl2/kernels/head.skl2",
+                (
+                    ("head_certified_fp8_score_mma_64x64", 80, 32768, 24, 2200),
+                    ("head_certified_fp8_score_mma_32x64", 64, 18432, 32, 1280),
+                ),
+            ),
+            (
+                "skl2/kernels/attention.skl2",
+                (
+                    ("k3_mla_gather_prefill_sparse_256", 128, 0, 16, 1820),
+                    ("hy4_gather_prefill_dense_256", 128, 0, 16, 2550),
+                    ("hy4_gather_prefill_sparse_256", 128, 0, 16, 2600),
+                    ("motif_mla_local_prefill_256", 128, 0, 16, 1160),
+                ),
+            ),
+        ):
+            co, mo = p / "k41.cubin", p / "k41.manifest"
+            rk = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(co), "--manifest", str(mo)])
+            assert rk.returncode == 0, rk.stderr
+            secs = dict(parse_cubin_text_sections(co.read_bytes()))
+            km = parse_manifest(mo.read_text(encoding="utf-8"))
+            for kn, max_r, max_sm, min_w, max_ins in checks:
+                m = km[kn]
+                _, aw = sm121_active_warps(m["threads"], m["registers"], m["smem"])
+                assert m["registers"] <= max_r, f"{kn}: regs={m['registers']} > {max_r}"
+                assert m["smem"] <= max_sm, f"{kn}: smem={m['smem']} > {max_sm}"
+                assert aw >= min_w, f"{kn}: active_warps={aw} < {min_w}"
+                assert len(secs[kn]) <= max_ins, f"{kn}: insns={len(secs[kn])} > {max_ins}"
+
+
 def main():
+    test_wave41_16warp_mxfp_mla_32_40warp_idx_and_branchless_mimo_route()
     test_wave40_24warp_nvfp4_skinny_w1w3_unified_idx_topk_vec128_latent_partial_and_conv()
     test_wave39_28warp_delta_decode1_16warp_k3_expanded_24warp_gdn16_and_ldsm_mimo()
     test_wave38_12_16_32_48warp_occ_ink2_fa_mxfp_dense_hy4_m96_and_lds128_head()
