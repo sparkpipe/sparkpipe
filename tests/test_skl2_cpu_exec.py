@@ -5635,37 +5635,58 @@ def _test_wave39_delta_decode1_gdn16_mimo_ldsm_moe_bf16_ping_and_k3_expanded():
     assert_close("w39_qwen_gdn_chunk_16_vs_64_out", read_bf16_buf(go16_b), read_bf16_buf(go64_b), atol=1.5e-2, rtol=1.5e-2)
     assert_close("w39_qwen_gdn_chunk_16_vs_64_state", list(gsp16_b), list(gsp64_b), atol=5e-4, rtol=5e-3)
 
-    # 3. mimo_mxfp4_experts_m1_w13_256 and mimo_mxfp4_experts_m4_w2_256 (swizzled ldsm_x4 across sg=0..3 and a0/a1 K-halves, K=256):
+    # 3. mimo_mxfp4_experts_m1_w13_256 and mimo_mxfp4_experts_m4_w2_256 (per-K-element & per-neuron non-constant MXFP4 weights + swizzled ldsm_x4 across K=256):
     m_mm, n_w13, n_w2, k_mm = 20, 64, 128, 256
-    # Distinct activation values per 8-element K-chunk within each 128-element K-tile so every sg (0..3) and a0/a1 (0/32B) xor swizzle is tested!
-    act_row = [float(1 + ((k // 8) % 5)) * 0.25 for k in range(k_mm)]
+    e2m1_lut = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
+    act_row = [0.25 * (1 + ((k * 7 + 3) % 11)) for k in range(k_mm)]
     act_mm_b, act_mm_p = make_bf16_buf([x * (1.0 if (r & 1) == 0 else 0.5) for r in range(m_mm) for x in act_row])
-    # E2M1 nibble 0x2 = 1.0 (0x22 = two 1.0 weights), UE8M0 127 = 1.0 for w1, 126 = 0.5 for w3:
-    w1_mm_b, w1_mm_p = make_u8_buf([0x22] * (n_w13 * (k_mm // 2)))
-    s1_mm_b, s1_mm_p = make_u8_buf([127] * (n_w13 * (k_mm // 32)))
-    w3_mm_b, w3_mm_p = make_u8_buf([0x22] * (n_w13 * (k_mm // 2)))
-    s3_mm_b, s3_mm_p = make_u8_buf([126] * (n_w13 * (k_mm // 32)))
+
+    def build_mx4_mat(rows_n, seed):
+        w_bytes, s_bytes, f_mat = [], [], []
+        for n in range(rows_n):
+            s_row = [126 + ((n + sg + seed) % 3) for sg in range(k_mm // 32)]
+            s_bytes.extend(s_row)
+            f_row = []
+            for kp in range(k_mm // 2):
+                k0, k1 = 2 * kp, 2 * kp + 1
+                c0 = 1 + ((n + k0 * 3 + seed) % 4)
+                c1 = 1 + ((n * 5 + k1 * 7 + seed) % 4)
+                w_bytes.append(c0 | (c1 << 4))
+                sc = math.ldexp(1.0, s_row[k0 // 32] - 127)
+                f_row.append(e2m1_lut[c0] * sc)
+                f_row.append(e2m1_lut[c1] * sc)
+            f_mat.append(f_row)
+        return w_bytes, s_bytes, f_mat
+
+    w1_raw, s1_raw, w1_f = build_mx4_mat(n_w13, 0)
+    w3_raw, s3_raw, w3_f = build_mx4_mat(n_w13, 2)
+    w1_mm_b, w1_mm_p = make_u8_buf(w1_raw)
+    s1_mm_b, s1_mm_p = make_u8_buf(s1_raw)
+    w3_mm_b, w3_mm_p = make_u8_buf(w3_raw)
+    s3_mm_b, s3_mm_p = make_u8_buf(s3_raw)
     gro_mm_b, gro_mm_p = make_u32_buf([0, m_mm])
     rst_mm_b, rst_mm_p = make_u32_buf(list(range(m_mm)))
     out_w13_b, out_w13_p = make_bf16_buf([-77.0] * (m_mm * n_w13))
     w39fns["mimo_mxfp4_experts_m1_w13_256"](
         1, 1, 1, 32768, w1_mm_p, s1_mm_p, w3_mm_p, s3_mm_p, act_mm_p, out_w13_p, gro_mm_p, rst_mm_p, 1, k_mm, n_w13,
     )
-    base_sum = sum(act_row)
     exp_w13 = []
     for r in range(m_mm):
-        g_v = base_sum * (1.0 if (r & 1) == 0 else 0.5)
-        u_v = g_v * 0.5
-        exp_w13.extend([(g_v / (1.0 + math.exp(-g_v))) * u_v] * n_w13)
+        rf = 1.0 if (r & 1) == 0 else 0.5
+        for n in range(n_w13):
+            g_v = rf * sum(act_row[k] * w1_f[n][k] for k in range(k_mm))
+            u_v = rf * sum(act_row[k] * w3_f[n][k] for k in range(k_mm))
+            exp_w13.append((g_v / (1.0 + math.exp(-g_v))) * u_v)
     assert_close("w39_mimo_m1_w13_256", read_bf16_buf(out_w13_b), exp_w13, atol=2.5, rtol=1.5e-2)
 
-    w2_mm_b, w2_mm_p = make_u8_buf([0x22] * (n_w2 * (k_mm // 2)))
-    s2_mm_b, s2_mm_p = make_u8_buf([126] * (n_w2 * (k_mm // 32)))
+    w2_raw, s2_raw, w2_f = build_mx4_mat(n_w2, 1)
+    w2_mm_b, w2_mm_p = make_u8_buf(w2_raw)
+    s2_mm_b, s2_mm_p = make_u8_buf(s2_raw)
     out_w2_b, out_w2_p = make_bf16_buf([-77.0] * (m_mm * n_w2))
     w39fns["mimo_mxfp4_experts_m4_w2_256"](
         1, 1, 1, 65536, w2_mm_p, s2_mm_p, w2_mm_p, s2_mm_p, act_mm_p, out_w2_p, gro_mm_p, rst_mm_p, 1, k_mm, n_w2,
     )
-    exp_w2 = [base_sum * 0.5 * (1.0 if (r & 1) == 0 else 0.5) for r in range(m_mm) for _ in range(n_w2)]
+    exp_w2 = [(1.0 if (r & 1) == 0 else 0.5) * sum(act_row[k] * w2_f[n][k] for k in range(k_mm)) for r in range(m_mm) for n in range(n_w2)]
     assert_close("w39_mimo_m4_w2_256", read_bf16_buf(out_w2_b), exp_w2, atol=0.5, rtol=1e-2)
 
     # 4. 32-warp glm52_moe_mma_w2_k128_bf16_m32 (PING=1 jh_&1 bc_/bn_ ping-pong across distinct NF=4 column blocks):
