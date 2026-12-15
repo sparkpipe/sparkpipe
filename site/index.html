@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400..700&display=swap">
-<link rel="stylesheet" href="site.css?v=91e4a0e1">
+<link rel="stylesheet" href="site.css?v=91e4a0e2">
 <style>
 h1 { max-width: 15ch; }
 .company div { grid-template-columns: 200px minmax(0, 1fr); }
@@ -50,30 +50,33 @@ h1 { max-width: 15ch; }
 <header class="nav">
   <div class="wrap">
     <a class="brand" href="index.html"><picture class="logo"><img src="hyor-ai-logo-reversed.svg" width="144" height="20" alt="HYOR AI"></picture><img class="seal" src="hyor-seal.svg" width="28" height="28" alt="HYOR AI"><span class="product">SparkPipe</span><span class="tag">your own fleet</span></a>
-    <nav class="nav-links" aria-label="Sections">
-      <a href="#why">Why</a>
-      <a href="#fleet">Your fleet</a>
-      <a href="#functions">Functions</a>
-      <a href="#prices">Prices</a>
+    <nav class="nav-links" aria-label="Primary navigation">
+      <a href="fleets.html#models">Models</a>
+      <a href="fleets.html">Fleets</a>
       <a href="rais.html">RAIS</a>
+      <a href="index.html#prices">Prices</a>
       <a href="availability.html">Availability</a>
-      <a href="#setup">Setup</a>
-      <a href="market.html">Your account</a>
+      <a href="console.html">Console</a>
+      <a href="status.html">Status</a>
+      <a href="market.html">Account</a>
     </nav>
     <div class="nav-actions">
       <div class="lang" role="group" aria-label="Language / 언어"><a href="index.html?lang=en" hreflang="en" aria-current="true">EN</a><a href="index-ko.html?lang=ko" hreflang="ko" lang="ko">한국어</a></div>
-      <a class="btn small" href="#how">Demo day</a>
       <a class="btn small solid" href="buy.html">Book a week</a>
     </div>
   </div>
 </header>
+<nav class="subnav" aria-label="On this page">
+  <div class="wrap"><span class="subnav-label">On this page</span><a href="#why">Why a fleet</a><a href="#fleet">Your fleet</a><a href="#functions">Functions</a><a href="#models">Your own model</a><a href="#prices">Prices</a><a href="#setup">Setup</a><a href="#speed">Speed</a><a href="#technology">Technology</a><a href="fleets.html#models" class="hi">All 26 Models →</a></div>
+</nav>
 
 <main id="main">
-<aside class="rais-banner" aria-label="RAIS v1.1 Benchmark Announcement">
+<aside class="rais-banner" aria-label="RAIS Benchmark Announcement">
   <div class="wrap rais-banner-inner">
-    <span class="rais-badge">RAIS v1.1 · Pure C11 + skl2</span>
-    <p class="rais-banner-copy">Open five-pillar roofline &amp; systems-physics benchmark. Live certified RAIS v1.1: <b>1× DGX Spark</b> Zero-NVIDIA NVRM + skl2 <b class="num">90.12</b> VALID (beats CUDA 13.0 <span class="num">82.58</span> by +7.54), <b>4× DGX Spark TP4</b> <b class="num">68.45</b> VALID (beats vLLM SOTA <span class="num">65.91</span>), <b>16× DGX Spark</b> Pure C11 + Zero-NVIDIA NVRM + skl2 Wave-5S <b class="num">49.06</b> VALID (<b>19/19 VALID</b>, 100% coverage, Strict <b class="num">49.06</b> vs Wave-9 CUDA ref <b class="num">52.15</b> on 15/19 / Strict <span class="num">46.15</span>; <span class="mono">gemma-4-31b</span> <b class="num">46.2</b>, <span class="mono">ling-3.0-flash</span> <b class="num">49.8</b>, <span class="mono">mimo-v2.6-pro</span> <b class="num">44.0</b>, <span class="mono">solar-open-2</span> <b class="num">56.2</b> beat CUDA), and <b>Apple M5 Ultra</b> Metal 4.0 <b class="num">34.45</b> VALID (+88.7%).</p>
-    <a class="btn small solid rais-banner-cta" href="rais.html">View RAIS v1.1</a>
+    <span class="rais-badge">RAIS · Pure C11 + skl2</span>
+    <p class="rais-banner-copy">Live certified pure C11 + Zero-NVIDIA NVRM + skl2: <b>16× DGX Spark Wave-7B</b> <b class="num">51.66</b> VALID (<b>19/19 VALID</b>, 100% bit-invariant, 10 models beat CUDA incl. <span class="mono">DeepSeek-V4.1-Flash-1214</span> <b class="num">56.36</b> · <span class="mono">k-exaone-2.0</span> <b class="num">63.99</b> · <span class="mono">qwen3.8-max</span> <b class="num">60.25</b> · <span class="mono">kimi-k3.1-pro</span> <b class="num">59.28</b>), <b>1× DGX Spark</b> <b class="num">90.12</b> VALID, <b>4× TP4</b> <b class="num">68.45</b> VALID, and <b>56-model</b> catalog.</p>
+    <a class="btn small solid rais-banner-cta" href="fleets.html#models">Models &amp; Checkpoints</a>
+    <a class="btn small rais-banner-cta" href="rais.html#scorecard">RAIS Scorecard</a>
   </div>
 </aside>
 <section class="wrap hero">
@@ -85,9 +88,10 @@ h1 { max-width: 15ch; }
       <p class="price-line num"><b data-week="usd">$2,160</b> a week · 7 days for the price of 6 · about <span data-week="effective">$12.86</span>/h · plus VAT · up to <span data-off="max">20%</span> off for more weeks</p>
       <div class="actions">
         <a class="btn solid" href="buy.html">Book a fleet week</a>
+        <a class="btn" href="fleets.html#models">Supported models &amp; checkpoints</a>
         <a class="btn" href="#how">Try a demo day · <span data-hour="day">8</span> HC</a>
       </div>
-      <p class="more"><a href="#why">An API day against a fleet day</a> · <a href="compare.html">Check with your own session log</a></p>
+      <p class="more"><a href="rais.html#scorecard">56-model RAIS scorecard</a> · <a href="console.html">Live DC Console</a> · <a href="compare.html">Check with your own session log</a> · <a href="#why">API day vs fleet day</a></p>
       <p class="note">Launching <span data-start="weeks">4 January 2027</span>; no prelaunch bookings or active service before then. Try every step today without money in the <a href="market.html?sandbox">sandbox</a>. Sending a few prompts a day? A $20 plan serves you better: SparkPipe rents whole fleets to companies, professionals and independent developers who work all day with coding agents or run their own models, not household consumers.</p>
     </div>
     <figure class="screen">
@@ -114,7 +118,7 @@ h1 { max-width: 15ch; }
     <div><strong data-week="usd">$2,160</strong><span>a week for a whole fleet: <span data-week="hc">144</span> HC, seven days for the price of six, about <span data-week="effective">$12.86</span> an hour, plus VAT</span></div>
     <div><strong data-storage>56 TB</strong><span>of Customer storage on your fleet for the software you install and its cache, your repo and your models, kept from week to week while you hold it</span></div>
     <div><strong>Functions</strong><span>that come with our engine: they ingest your repo, refresh the cache, train a draft model on your code, and review and test the day's changes, when you start or schedule them</span></div>
-    <div><strong><span data-models="count">25</span> <em>+ yours</em></strong><span>open models our engine runs, from Kimi K3.1 Pro, Kimi K3, GLM 5.3 and DeepSeek V4.1 Flash to Korea's K-EXAONE 2.0, A.X K2, Solar Open 2 and Motif 3, plus precision variants and your own model, shown only to you</span></div>
+    <div><strong><span data-models="count">25</span> <em>+ yours</em></strong><span>open models our engine runs, including Kimi K3.1 Pro, Kimi K3, GLM 5.3, DeepSeek V4.1 Flash (<span class="mono">1214</span>), K-EXAONE 2.0, A.X K2, Solar Open 2 and Motif 3, plus your own model · <a href="fleets.html#models">Browse full list &amp; checkpoints →</a></span></div>
   </div>
 </section>
 
@@ -386,8 +390,17 @@ curl $OPENAI_BASE_URL/chat/completions \
 </main>
 <footer class="foot">
   <div class="wrap">
-    <a class="maker" href="https://hyor.io/"><img src="hyor-seal.svg" width="20" height="20" alt="">© 2026 HYOR AI Tech Ltd</a>
-    <nav aria-label="Footer"><a href="buy.html">Buy HC</a><a href="market.html">Your account</a><a href="fleets.html">Fleet List</a><a href="console.html">DC Console</a><a href="rais.html">RAIS v1.1</a><a href="availability.html">Availability</a><a href="terms.html">Terms</a><a href="security.html">Security</a><a href="privacy.html">Privacy</a><a href="compare.html">Cost check</a><a href="index-ko.html?lang=ko" hreflang="ko" lang="ko">한국어</a><a href="https://github.com/sparkpipe/sparkpipe">GitHub</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
+    <div class="foot-top">
+      <div class="foot-brand">
+        <a class="maker" href="https://hyor.io/"><img src="hyor-seal.svg" width="20" height="20" alt="">© 2026 HYOR AI Tech Ltd</a>
+        <span class="foot-note">Dedicated pure C + skl2 fleets in Seoul · <a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></span>
+      </div>
+      <div class="foot-cols">
+        <div class="foot-col"><span class="foot-h">Product</span><a href="index.html">Home</a><a href="fleets.html#models">Models &amp; Checkpoints</a><a href="fleets.html">Fleet List</a><a href="index.html#prices">Prices</a><a href="compare.html">Cost Calculator</a><a href="catalogue.html">Software Catalogue</a></div>
+        <div class="foot-col"><span class="foot-h">Live &amp; Benchmarks</span><a href="rais.html">RAIS Scorecard</a><a href="console.html">Datacenter Console</a><a href="status.html">SLA Status</a><a href="availability.html">Availability Board</a></div>
+        <div class="foot-col"><span class="foot-h">Account &amp; Legal</span><a href="market.html">Your Account</a><a href="buy.html">Book / Buy HC</a><a href="security.html">Security</a><a href="terms.html">All Terms</a><a href="privacy.html">Privacy</a><a href="dpa.html">DPA</a><a href="agreement.html">Agreement</a></div>
+      </div>
+    </div>
   </div>
 </footer>
 <script src="pricing.js?v=3"></script>

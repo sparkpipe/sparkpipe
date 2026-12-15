@@ -216,6 +216,12 @@
         publisher_ko: meta.publisher_ko || meta.publisher || "",
         license: meta.license || "",
         license_url: meta.license_url || null,
+        checkpoint: meta.checkpoint || null,
+        checkpoint_date: meta.checkpoint_date || null,
+        supported_checkpoints: meta.supported_checkpoints || [],
+        checkpoint_note: meta.checkpoint_note || null,
+        checkpoint_note_ko: meta.checkpoint_note_ko || null,
+        aliases: meta.aliases || [],
         context: meta.context || (m.context_tokens >= 1048576 ? Math.round(m.context_tokens / 1048576) + "M" : Math.round((m.context_tokens || 0) / 1024) + "K"),
         track: meta.track || "qualified",
         listing: meta.listing || "listed",
@@ -293,8 +299,13 @@
       if (state.track === "verifying" && m.track !== "verifying") return false;
       if (state.track === "staging" && m.track !== "staging") return false;
       if (q) {
-        var hay = [m.id, m.name, m.publisher, m.publisher_ko, m.precision, m.drafter, m.license, m.track].join(" ").toLowerCase();
-        if (hay.indexOf(q) < 0) return false;
+        var hay = [
+          m.id, m.name, m.publisher, m.publisher_ko, m.precision, m.drafter, m.license, m.track,
+          m.checkpoint, m.checkpoint_date, (m.supported_checkpoints || []).join(" "),
+          m.checkpoint_note, m.checkpoint_note_ko, (m.aliases || []).join(" ")
+        ].join(" ").toLowerCase();
+        var qNorm = q.replace(/dsv4\.?1/g, "deepseek-v4.1");
+        if (hay.indexOf(q) < 0 && hay.indexOf(qNorm) < 0) return false;
       }
       return true;
     });
@@ -458,6 +469,12 @@
     left.appendChild(h3);
     var sub = mk("p", "rais-detail-sub");
     var metaBits = [];
+    if (m.checkpoint) {
+      var ckTxt = m.checkpoint;
+      var other = (m.supported_checkpoints || []).filter(function (c) { return c !== m.checkpoint_date; });
+      if (other.length) ckTxt += (ko ? " (" + other.join(", ") + " 호환)" : " (also supports " + other.join(", ") + ")");
+      metaBits.push(ckTxt);
+    }
     if (m.publisher) metaBits.push(ko ? (m.publisher_ko || m.publisher) : m.publisher);
     if (m.context) metaBits.push(m.context + " ctx");
     if (m.precision) metaBits.push(m.precision);
@@ -689,6 +706,9 @@
       var nameWrap = mk("div", "rais-model-cell");
       nameWrap.appendChild(mk("span", "rais-chevron", "▸"));
       nameWrap.appendChild(mk("b", "", m.name));
+      if (m.checkpoint_date) {
+        nameWrap.appendChild(mk("span", "ckpt-badge", m.checkpoint_date));
+      }
       nameWrap.appendChild(mk("span", "mono muted", m.id));
       var tCls = m.track === "core" ? "rais-tier-pill tcore" : (m.track === "staging" ? "rais-tier-pill tstage" : "rais-tier-pill");
       nameWrap.appendChild(mk("span", tCls, (T.trackLabels[m.track] || m.track) + (m.tier ? (" · T" + m.tier) : "")));
@@ -696,7 +716,10 @@
         nameWrap.appendChild(mk("span", "rais-stack-badge compact", m.stack_badge));
       }
       tdModel.appendChild(nameWrap);
-      var metaLine = [ko ? (m.publisher_ko || m.publisher) : m.publisher, m.context, m.precision].filter(Boolean).join(" · ");
+      var ckMeta = m.checkpoint ? (m.checkpoint.indexOf("/") >= 0 ? m.checkpoint.split("/")[1] : m.checkpoint) : "";
+      var ckOther = (m.supported_checkpoints || []).filter(function (c) { return c !== m.checkpoint_date; });
+      if (ckMeta && ckOther.length) ckMeta += (ko ? " (" + ckOther.join(", ") + " 호환)" : " (also " + ckOther.join(", ") + ")");
+      var metaLine = [ckMeta, ko ? (m.publisher_ko || m.publisher) : m.publisher, m.context, m.precision].filter(Boolean).join(" · ");
       tdModel.appendChild(mk("div", "rais-model-meta mono", metaLine));
       tr.appendChild(tdModel);
 

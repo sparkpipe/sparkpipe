@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400..700&display=swap">
-<link rel="stylesheet" href="site.css?v=91e4a0e1">
+<link rel="stylesheet" href="site.css?v=91e4a0e2">
 <link rel="stylesheet" href="console.css?v=9">
 </head>
 <body>
@@ -24,20 +24,24 @@
 <header class="nav">
   <div class="wrap">
     <a class="brand" href="index-ko.html"><picture class="logo"><img src="hyor-ai-logo-reversed.svg" width="144" height="20" alt="HYOR AI"></picture><img class="seal" src="hyor-seal.svg" width="28" height="28" alt="HYOR AI"><span class="product">SparkPipe</span><span class="tag">console</span></a>
-    <nav class="nav-links" aria-label="섹션">
-      <a href="#overview">개요</a>
-      <a href="#floorplan">배치도</a>
-      <a href="#actions">조치 항목</a>
-      <a href="#mcp">MCP 모델</a>
-      <a href="status-ko.html">SLA 상태</a>
+    <nav class="nav-links" aria-label="주 메뉴">
+      <a href="fleets-ko.html#models">모델</a>
+      <a href="fleets-ko.html">플릿</a>
       <a href="rais-ko.html">RAIS</a>
-      <a href="index-ko.html">홈</a>
+      <a href="index-ko.html#prices">가격</a>
+      <a href="availability-ko.html">예약 현황</a>
+      <a href="console-ko.html" aria-current="page">콘솔</a>
+      <a href="status-ko.html">상태</a>
+      <a href="market.html" hreflang="en">내 계정</a>
     </nav>
     <div class="nav-actions">
       <div class="lang" role="group" aria-label="Language / 언어"><a href="console.html?lang=en" hreflang="en" lang="en">EN</a><a href="console-ko.html?lang=ko" hreflang="ko" aria-current="true">한국어</a></div>
     </div>
   </div>
 </header>
+<nav class="subnav" aria-label="페이지 내 이동">
+  <div class="wrap"><span class="subnav-label">DC 콘솔</span><a href="#overview">개요</a><a href="#floorplan" class="hi">배치도 & 스위치</a><a href="#actions">조치 항목</a><a href="#mcp">MCP 모델</a></div>
+</nav>
 
 <main id="main" class="dc-wrap dc-main">
   <section id="overview" class="dc-cmdbar" aria-label="데이터센터 텔레메트리 헤더">
@@ -98,8 +102,17 @@
 
 <footer class="foot">
   <div class="wrap">
-    <a class="maker" href="https://hyor.io/"><img src="hyor-seal.svg" width="20" height="20" alt="">© 2026 HYOR AI Tech Ltd</a>
-    <nav aria-label="바닥글"><a href="index-ko.html">홈</a><a href="status-ko.html">SLA 상태</a><a href="fleets-ko.html">플릿 목록</a><a href="rais-ko.html">RAIS</a><a href="terms-ko.html">약관</a><a href="privacy-ko.html">개인정보</a><a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></nav>
+    <div class="foot-top">
+      <div class="foot-brand">
+        <a class="maker" href="https://hyor.io/index-ko.html"><img src="hyor-seal.svg" width="20" height="20" alt="">© 2026 HYOR AI Tech Ltd</a>
+        <span class="foot-note">서울 전용 순수 C + skl2 플릿 · <a href="mailto:hyor@sparkpipe.ai">hyor@sparkpipe.ai</a></span>
+      </div>
+      <div class="foot-cols">
+        <div class="foot-col"><span class="foot-h">제품</span><a href="index-ko.html">홈</a><a href="fleets-ko.html#models">모델 &amp; 체크포인트</a><a href="fleets-ko.html">플릿 목록</a><a href="index-ko.html#prices">가격</a><a href="compare-ko.html">비용 비교</a><a href="catalogue-ko.html">소프트웨어 목록</a></div>
+        <div class="foot-col"><span class="foot-h">실시간 &amp; 벤치마크</span><a href="rais-ko.html">RAIS 스코어카드</a><a href="console-ko.html">데이터센터 콘솔</a><a href="status-ko.html">SLA 상태</a><a href="availability-ko.html">예약 현황</a></div>
+        <div class="foot-col"><span class="foot-h">계정 &amp; 약관</span><a href="market.html" hreflang="en">내 계정</a><a href="buy.html" hreflang="en">예약 / HC 구매</a><a href="security-ko.html">보안</a><a href="terms-ko.html">약관 목록</a><a href="privacy-ko.html">개인정보처리방침</a><a href="dpa-ko.html">DPA</a><a href="agreement-ko.html">고객 계약</a></div>
+      </div>
+    </div>
   </div>
 </footer>
 <script src="console.js?v=10"></script>
