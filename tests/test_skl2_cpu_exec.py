@@ -697,6 +697,7 @@ def main():
     checked += _test_wave41_16warp_mxfp_mla_32_40warp_idx_and_branchless_mimo_route()
     checked += _test_wave42_16_24_32warp_prefill_delta_index_hc_moe_and_conv()
     checked += _test_wave43_idx_unroll_skinny_r16_sparse_union_and_norm_rope()
+    checked += _test_wave44_qstream_d41_mla_48warp_conv_split_and_24warp_gdn32()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -6359,6 +6360,243 @@ def _test_wave43_idx_unroll_skinny_r16_sparse_union_and_norm_rope():
 
     print("  PASS wave43 4x-HMMA idx_score_{bf16,fp8} + 32w skinny_multi_fp8_r16 + sts128 sparse_union + fused_res_rmsnorm & g5n_kda_norm_gate CPU-exec")
     return 6
+
+
+def _test_wave44_qstream_d41_mla_48warp_conv_split_and_24warp_gdn32():
+    rng44 = random.Random(20261244)
+    _, w44fns, _ = skl2_ast_c99.compile_and_load([
+        (
+            "skl2/kernels/recurrent.skl2",
+            [
+                "gdn_conv_split_tiled_4_128_pdl",
+                "ling_kda_conv_split_tiled_256",
+                "sh_causal_conv_tiled_4_swish_f32",
+                "qwen_gdn_scalar_chunk_128_128_16_pdl",
+                "qwen_gdn_scalar_chunk_128_128_32_pdl",
+                "qwen_gdn_scalar_chunk_128_128_64_pdl",
+            ],
+        ),
+        (
+            "skl2/kernels/attention.skl2",
+            [
+                "d41_attend_tree_qt1_256",
+                "d41_attend_qt1_freq_256",
+                "d41_attend_qt1_table_256",
+                "d41_attend_qt2_freq_256",
+                "d41_attend_qt2_table_256",
+                "g5n_mla_gather_prefill_dense_256",
+                "g5n_mla_gather_prefill_sparse_256",
+                "hy4_gather_prefill_dense_256",
+                "draft_k31_ctx_attn_256",
+            ],
+        ),
+    ])
+
+    # 1. 48-warp gdn_conv_split_tiled_4_128_pdl (repeat=2 Q/K + 1x V + replay_qkv), ling_kda_conv_split_tiled_256, and sh_causal_conv_tiled_4_swish_f32 across 83 rows (64 full + 19 tail):
+    rows_cv = 83
+    gdn_qk, gdn_v, gdn_heads = 128, 128, 2
+    gdn_ch = 2 * gdn_qk + gdn_v
+    win_g_b, win_g_p = make_bf16_buf([0.25] * (gdn_ch * 4))
+    si_c_b, si_c_p = make_u32_buf([0])
+    srb_c_b, srb_c_p = make_u32_buf([0, rows_cv])
+    src_c_b, src_c_p = make_u32_buf([rows_cv])
+    in_vals = [0.5 if ((r * 7) % 5 < 3) else -0.25 for r in range(rows_cv) for _ in range(gdn_ch)]
+    in_g_b, in_g_p = make_bf16_buf(in_vals)
+    w_bf_b, w_bf_p = make_bf16_buf([0.25, 0.5, 0.25, 1.0] * gdn_ch)
+    qh_g_b, qh_g_p = make_bf16_buf([-99.0] * (rows_cv * gdn_heads * 128))
+    kh_g_b, kh_g_p = make_bf16_buf([-99.0] * (rows_cv * gdn_heads * 128))
+    vh_g_b, vh_g_p = make_bf16_buf([-99.0] * (rows_cv * gdn_v))
+    rep_g_b, rep_g_p = make_bf16_buf([-99.0] * (rows_cv * gdn_ch))
+    w44fns["gdn_conv_split_tiled_4_128_pdl"](
+        1, gdn_ch // 32, 1, 0, win_g_p, si_c_p, srb_c_p, src_c_p, in_g_p, w_bf_p,
+        qh_g_p, kh_g_p, vh_g_p, rep_g_p, gdn_qk, gdn_v, gdn_heads, gdn_ch, 1, 1, 0,
+    )
+    taps_ref = [0.25, 0.25, 0.25] + [0.5 if ((r * 7) % 5 < 3) else -0.25 for r in range(rows_cv)]
+    exp_row_sw = []
+    for r in range(rows_cv):
+        sl = 0.25 * taps_ref[r] + 0.5 * taps_ref[r + 1] + 0.25 * taps_ref[r + 2] + 1.0 * taps_ref[r + 3]
+        exp_row_sw.append(sl / (1.0 + math.exp(-sl)))
+    assert_close("w44_gdn_conv_split_qh_rep2", read_bf16_buf(qh_g_b), [v for v in exp_row_sw for _ in range(gdn_heads * 128)], atol=2e-2, rtol=2e-2)
+    assert_close("w44_gdn_conv_split_kh_rep2", read_bf16_buf(kh_g_b), [v for v in exp_row_sw for _ in range(gdn_heads * 128)], atol=2e-2, rtol=2e-2)
+    assert_close("w44_gdn_conv_split_vh", read_bf16_buf(vh_g_b), [v for v in exp_row_sw for _ in range(gdn_v)], atol=2e-2, rtol=2e-2)
+    assert_close("w44_gdn_conv_split_replay", read_bf16_buf(rep_g_b), in_vals, atol=1e-3, rtol=1e-3)
+
+    kda_w, kda_ch = 32, 96
+    win_l_b, win_l_p = make_bf16_buf([0.25] * (kda_ch * 4))
+    in_l_b, in_l_p = make_bf16_buf([0.5 if ((r * 7) % 5 < 3) else -0.25 for r in range(rows_cv) for _ in range(kda_ch)])
+    w_l_b, w_l_p = make_bf16_buf([0.25, 0.5, 0.25, 1.0] * kda_ch)
+    ql_b, ql_p = make_bf16_buf([-99.0] * (rows_cv * kda_w))
+    kl_b, kl_p = make_bf16_buf([-99.0] * (rows_cv * kda_w))
+    vl_b, vl_p = make_bf16_buf([-99.0] * (rows_cv * kda_w))
+    repl_b, repl_p = make_bf16_buf([-99.0] * (rows_cv * kda_ch))
+    w44fns["ling_kda_conv_split_tiled_256"](
+        1, 3, 1, 0, win_l_p, si_c_p, srb_c_p, src_c_p, in_l_p, w_l_p,
+        ql_p, kl_p, vl_p, repl_p, kda_ch, kda_w, 1, 1, 1, 0,
+    )
+    assert_close("w44_ling_kda_conv_q", read_bf16_buf(ql_b), [v for v in exp_row_sw for _ in range(kda_w)], atol=2e-2, rtol=2e-2)
+    assert_close("w44_ling_kda_conv_k", read_bf16_buf(kl_b), [v for v in exp_row_sw for _ in range(kda_w)], atol=2e-2, rtol=2e-2)
+    assert_close("w44_ling_kda_conv_v", read_bf16_buf(vl_b), [v for v in exp_row_sw for _ in range(kda_w)], atol=2e-2, rtol=2e-2)
+    assert_close("w44_ling_kda_conv_window", read_bf16_buf(win_l_b)[:4], taps_ref[-4:], atol=1e-3, rtol=1e-3)
+
+    f32_ch = 32
+    win_f_b, win_f_p = make_bf16_buf([0.25] * (f32_ch * 4))
+    in_f_b, in_f_p = make_bf16_buf([0.5 if ((r * 7) % 5 < 3) else -0.25 for r in range(rows_cv) for _ in range(f32_ch)])
+    w_f32_b, w_f32_p = make_f32_buf([0.25, 0.5, 0.25, 1.0] * f32_ch)
+    out_f_b, out_f_p = make_bf16_buf([-99.0] * (rows_cv * f32_ch))
+    w44fns["sh_causal_conv_tiled_4_swish_f32"](
+        1, 1, 1, 0, win_f_p, si_c_p, srb_c_p, src_c_p, in_f_p, w_f32_p, out_f_p, f32_ch, 1, 1, 0,
+    )
+    assert_close("w44_sh_causal_conv_f32_83rows", read_bf16_buf(out_f_b), [v for v in exp_row_sw for _ in range(f32_ch)], atol=2e-2, rtol=2e-2)
+
+    # 2. 24-warp qwen_gdn_scalar_chunk_128_128_32_pdl & 96-reg 64_pdl vs 16_pdl across 2 chunks (64 rows) + commit=1 state:
+    g_rows = 64
+    gst0 = [rng44.uniform(-0.05, 0.05) for _ in range(128 * 128)]
+    gsp16_b, gsp16_p = make_f32_buf(gst0)
+    gsp32_b, gsp32_p = make_f32_buf(gst0)
+    gsp64_b, gsp64_p = make_f32_buf(gst0)
+    gsrb_b, gsrb_p = make_u32_buf([0, g_rows])
+    gsrc_b, gsrc_p = make_u32_buf([g_rows])
+    gq_b, gq_p = make_bf16_buf([rng44.uniform(-0.25, 0.25) for _ in range(g_rows * 128)])
+    gk_b, gk_p = make_bf16_buf([rng44.uniform(-0.25, 0.25) for _ in range(g_rows * 128)])
+    gv_b, gv_p = make_bf16_buf([rng44.uniform(-0.25, 0.25) for _ in range(g_rows * 128)])
+    gba_b, gba_p = make_bf16_buf([rng44.uniform(-0.4, 0.4) for _ in range(g_rows * 2)])
+    gal_b, gal_p = make_f32_buf([-1.2])
+    gdt_b, gdt_p = make_f32_buf([0.1])
+    go16_b, go16_p = make_bf16_buf([0.0] * (g_rows * 128))
+    go32_b, go32_p = make_bf16_buf([0.0] * (g_rows * 128))
+    go64_b, go64_p = make_bf16_buf([0.0] * (g_rows * 128))
+    w44fns["qwen_gdn_scalar_chunk_128_128_16_pdl"](1, 1, 8, 98304, gsp16_p, 65536, si_c_p, gsrb_p, gsrc_p, 0, gq_p, gk_p, gv_p, gba_p, gal_p, gdt_p, go16_p, 1, 1, 1, 1, 0)
+    w44fns["qwen_gdn_scalar_chunk_128_128_32_pdl"](1, 1, 4, 86016, gsp32_p, 65536, si_c_p, gsrb_p, gsrc_p, 0, gq_p, gk_p, gv_p, gba_p, gal_p, gdt_p, go32_p, 1, 1, 1, 1, 0)
+    w44fns["qwen_gdn_scalar_chunk_128_128_64_pdl"](1, 1, 2, 70656, gsp64_p, 65536, si_c_p, gsrb_p, gsrc_p, 0, gq_p, gk_p, gv_p, gba_p, gal_p, gdt_p, go64_p, 1, 1, 1, 1, 0)
+    assert_close("w44_gdn_chunk_32_vs_16_out", read_bf16_buf(go32_b), read_bf16_buf(go16_b), atol=1.5e-2, rtol=1.5e-2)
+    assert_close("w44_gdn_chunk_32_vs_16_state", list(gsp32_b), list(gsp16_b), atol=6e-4, rtol=5e-3)
+    assert_close("w44_gdn_chunk_64_vs_16_out", read_bf16_buf(go64_b), read_bf16_buf(go16_b), atol=1.5e-2, rtol=1.5e-2)
+    assert_close("w44_gdn_chunk_64_vs_16_state", list(gsp64_b), list(gsp16_b), atol=6e-4, rtol=5e-3)
+
+    # 3. Q-streamed g5n_mla_gather_prefill_{dense,sparse}_256 (16w), hy4_gather_prefill_dense_256 (24w, odd rows=3), and draft_k31_ctx_attn_256 (16w, 45 keys = 2 tiles):
+    kv_g5 = ([1.5] * 512) * 4 + ([-0.5] * 512) * 4
+    kv_g5_b, kv_g5_p = make_bf16_buf(kv_g5)
+    q_g5_b, q_g5_p = make_bf16_buf([0.0] * (5 * 4 * 512))
+    sor_g5_b, sor_g5_p = make_u32_buf([0] * 5)
+    ctx_g5_b, ctx_g5_p = make_u32_buf([8])
+    rp_g5_b, rp_g5_p = make_u32_buf([7] * 5)
+    up_g5_b, up_g5_p = make_u32_buf(list(range(8)))
+    um_g5_b, um_g5_p = make_u8_buf([0xFF] * 8)
+    uc_g5_b, uc_g5_p = make_u32_buf([8])
+    out_g5d_b, out_g5d_p = make_bf16_buf([-99.0] * (5 * 4 * 512))
+    out_g5s_b, out_g5s_p = make_bf16_buf([-99.0] * (5 * 4 * 512))
+    w44fns["g5n_mla_gather_prefill_dense_256"](1, 1, 1, 98304, q_g5_p, kv_g5_p, sor_g5_p, ctx_g5_p, rp_g5_p, 0.125, out_g5d_p, 5, 8, up_g5_p, um_g5_p, uc_g5_p, 8)
+    w44fns["g5n_mla_gather_prefill_sparse_256"](1, 1, 1, 98304, q_g5_p, kv_g5_p, sor_g5_p, ctx_g5_p, rp_g5_p, 0.125, out_g5s_p, 5, 8, up_g5_p, um_g5_p, uc_g5_p, 8)
+    assert_close("w44_g5n_mla_gather_dense_5rows", read_bf16_buf(out_g5d_b), [0.5] * (5 * 4 * 512), atol=2e-2, rtol=2e-2)
+    assert_close("w44_g5n_mla_gather_sparse_vs_dense", read_bf16_buf(out_g5s_b), read_bf16_buf(out_g5d_b), atol=1e-3, rtol=1e-3)
+
+    kv_hy_b, kv_hy_p = make_bf16_buf(([1.5] * 512 + [0.0] * 64) * 2 + ([-0.6] * 512 + [0.0] * 64))
+    q_hy_b, q_hy_p = make_bf16_buf([0.0] * (3 * 4 * 576))
+    rp_hy_b, rp_hy_p = make_u32_buf([0, 1, 2])
+    sinks_hy_b, sinks_hy_p = make_f32_buf([-1e30] * 4)
+    c_hy = (ctypes.c_ubyte * 104)()
+    out_hyd_b, out_hyd_p = make_bf16_buf([-77.0] * (3 * 4 * 512))
+    w44fns["hy4_gather_prefill_dense_256"](
+        1, 1, 1, 98304, q_hy_p, ctypes.byref(c_hy), kv_hy_p, 0, sor_g5_p, rp_hy_p,
+        sinks_hy_p, 0.125, out_hyd_p, 3, up_g5_p, um_g5_p, uc_g5_p, 3,
+    )
+    exp_hyd = [1.5] * (4 * 512) + [1.5] * (4 * 512) + [0.8] * (4 * 512)
+    assert_close("w44_hy4_gather_dense_odd3rows", read_bf16_buf(out_hyd_b), exp_hyd, atol=2e-2, rtol=2e-2)
+
+    held_k31 = 45
+    pg_k31_b, pg_k31_p = make_bf16_buf(([2.0] * 512 + [0.0] * 64) * 30 + ([-1.0] * 512 + [0.0] * 64) * 15)
+    pages_k31 = (ctypes.c_uint64 * 1)(pg_k31_p)
+    q_k31_b, q_k31_p = make_bf16_buf([0.0] * (32 * 576))
+    held_b, held_p = make_u32_buf([held_k31])
+    srows_b, srows_p = make_u32_buf([64])
+    runs_b, runs_p = make_u32_buf([1])
+    rf_b, rf_p = make_u32_buf([0])
+    rpos_b, rpos_p = make_u32_buf([0])
+    part_k31_b, part_k31_p = make_f32_buf([-99.0] * (32 * 512))
+    stat_k31_b, stat_k31_p = make_f32_buf([0.0] * 64)
+    w44fns["draft_k31_ctx_attn_256"](
+        1, 1, 1, 98304, q_k31_p, ctypes.addressof(pages_k31), held_p, srows_p, runs_p,
+        rf_p, rpos_p, part_k31_p, stat_k31_p, 0, 0.125,
+    )
+    for q_i in range(32):
+        rsum_q = stat_k31_b[2 * q_i + 1]
+        assert_close(f"w44_draft_k31_ctx_attn_q{q_i}", [part_k31_b[q_i * 512 + c] / rsum_q for c in range(512)], [1.0] * 512, atol=2e-2, rtol=2e-2)
+
+    # 4. 24-warp d41_attend_{tree_qt1,qt1_freq,qt1_table}_256 & 16-warp d41_attend_{qt2_freq,qt2_table}_256 (compressed=1 paged tile t==4 + multi-group group_heads=4 + codes==NULL BF16 fallback):
+    win_pos, ring_rows, pg_keys = 15, 128, 12
+    pg_pool_vals = [rng44.uniform(-0.25, 0.25) for _ in range(16 * 512)]
+    pg_pool_b, pg_pool_p = make_bf16_buf(pg_pool_vals)
+    pt_d41_b, pt_d41_p = make_u32_buf([0])
+    err_d41_b, err_d41_p = make_u32_buf([0] * 16)
+    cache56 = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIQIII", cache56, 0, pg_pool_p, pt_d41_p, 1, 1, 1, 0, err_d41_p, 1, 0, 1)
+    q32_b, q32_p = make_bf16_buf([rng44.uniform(-0.3, 0.3) for _ in range(32 * 512)])
+    ring_b, ring_p = make_bf16_buf([rng44.uniform(-0.25, 0.25) if r < win_pos else 0.0 for r in range(ring_rows) for _ in range(512)])
+    wkv_b, wkv_p = make_bf16_buf([rng44.uniform(-0.25, 0.25) for _ in range(512)])
+    pos_b, pos_p = make_u32_buf([win_pos])
+    len_b, len_p = make_u32_buf([pg_keys])
+    bnd_b, bnd_p = make_u32_buf([pg_keys - 1])
+    z_b, z_p = make_u32_buf([0])
+    sink32_b, sink32_p = make_f32_buf([-3.0] * 32)
+    freq_vals = [0.01 * (i + 1) for i in range(32)]
+    freq_b, freq_p = make_f32_buf(freq_vals)
+    rope_tbl = []
+    for fv in freq_vals:
+        ang = win_pos * fv
+        rope_tbl.extend([math.sin(ang), math.cos(ang)])
+    rope_b, rope_p = make_f32_buf(rope_tbl)
+    qk_sc = 1.0 / math.sqrt(512.0)
+
+    out_tree_b, out_tree_p = make_bf16_buf([-99.0] * (16 * 512))
+    out_qt2_bf_b, out_qt2_bf_p = make_bf16_buf([-99.0] * (32 * 512))
+    c_qt1_fr_b, c_qt1_fr_p = make_u8_buf([0] * 8448)
+    c_qt1_tb_b, c_qt1_tb_p = make_u8_buf([0] * 8448)
+    c_qt2_fr_b, c_qt2_fr_p = make_u8_buf([0] * (2 * 8448))
+    c_qt2_tb_b, c_qt2_tb_p = make_u8_buf([0] * (2 * 8448))
+
+    w44fns["d41_attend_tree_qt1_256"](
+        1, 1, 1, 77632, ctypes.byref(cache56), 1, q32_p, 8192, z_p, len_p, bnd_p, 0, 0,
+        wkv_p, ring_p, ring_rows * 512, ring_rows, pos_p, z_p, z_p, z_p,
+        z_p, sink32_p, qk_sc, out_tree_p, 8192, 0, 0, 448, 4, 0, 0, 1, 1, 0, 0, 0, 0, 16, 1024,
+    )
+    w44fns["d41_attend_qt2_table_256"](
+        1, 1, 1, 77632, ctypes.byref(cache56), 1, q32_p, 8192, z_p, len_p, bnd_p, 0, 0,
+        wkv_p, ring_p, ring_rows * 512, ring_rows, pos_p, z_p, z_p, z_p,
+        z_p, sink32_p, qk_sc, out_qt2_bf_p, 8192, 0, rope_p, 448, 4, 0, 0, 1, 1, 0, 0, 0, 0, 16, 1024,
+    )
+    assert_close("w44_d41_tree_qt1_vs_qt2_bf16_paged", read_bf16_buf(out_tree_b), read_bf16_buf(out_qt2_bf_b)[: 16 * 512], atol=1e-2, rtol=1e-2)
+
+    for kname, f_p, r_p, cb_p in (
+        ("d41_attend_qt1_freq_256", freq_p, 0, c_qt1_fr_p),
+        ("d41_attend_qt1_table_256", 0, rope_p, c_qt1_tb_p),
+        ("d41_attend_qt2_freq_256", freq_p, 0, c_qt2_fr_p),
+        ("d41_attend_qt2_table_256", 0, rope_p, c_qt2_tb_p),
+    ):
+        w44fns[kname](
+            1, 1, 1, 77632, ctypes.byref(cache56), 1, q32_p, 8192, z_p, len_p, bnd_p, 0, 0,
+            wkv_p, ring_p, ring_rows * 512, ring_rows, pos_p, z_p, z_p, z_p,
+            z_p, sink32_p, qk_sc, 0, 0, f_p, r_p, 448, 4, cb_p, 8448, 1, 1, 0, 0, 0, 0, 16, 1024,
+        )
+
+    def dec_mxfp8_part(raw_u8):
+        return [
+            e4m3_u8_to_f32(raw_u8[i]) * (0.0 if raw_u8[8192 + (i >> 5)] == 0 else math.ldexp(1.0, raw_u8[8192 + (i >> 5)] - 127))
+            for i in range(8192)
+        ]
+
+    d_qt1_fr = dec_mxfp8_part(list(c_qt1_fr_b))
+    d_qt1_tb = dec_mxfp8_part(list(c_qt1_tb_b))
+    d_qt2_fr0 = dec_mxfp8_part(list(c_qt2_fr_b)[:8448])
+    d_qt2_fr1 = dec_mxfp8_part(list(c_qt2_fr_b)[8448:])
+    d_qt2_tb0 = dec_mxfp8_part(list(c_qt2_tb_b)[:8448])
+    d_qt2_tb1 = dec_mxfp8_part(list(c_qt2_tb_b)[8448:])
+    assert_close("w44_d41_qt1_freq_vs_table", d_qt1_fr, d_qt1_tb, atol=2e-2, rtol=2e-2)
+    assert_close("w44_d41_qt1_vs_qt2_part0", d_qt1_fr, d_qt2_fr0, atol=2e-2, rtol=2e-2)
+    assert_close("w44_d41_qt2_freq_vs_table_p0", d_qt2_fr0, d_qt2_tb0, atol=2e-2, rtol=2e-2)
+    assert_close("w44_d41_qt2_freq_vs_table_p1", d_qt2_fr1, d_qt2_tb1, atol=2e-2, rtol=2e-2)
+
+    print("  PASS wave44 48w conv_split/swish_f32 (83 rows) + 24w gdn_chunk_32 (64 rows) + Q-streamed g5n/hy4/draft_k31 + 24w/16w d41_attend_{tree,qt1,qt2} paged CPU-exec")
+    return 15
 
 
 if __name__ == "__main__":

@@ -1779,9 +1779,12 @@ CEILING = 381715
 # DRY RAIS v1.2 all-weights scorer (tools/rais_score.py, 977; tools/site_models.py +17;
 # tools/ci_lanes.py +3) derives all 60 model roofline geometries and baskets from
 # site/models-catalog.json with zero duplicated ModelSpec tables in Python.
-CEILING = 235689
+# Wave 44 promotes 12 MLA/d41 attention kernels to 24/16 SM121 warps via Q-streaming,
+# all 6 causal/GDN/KDA conv split kernels to 48 warps/SM (<=40 regs), and
+# qwen_gdn_scalar_chunk_128_128_32_pdl to 24 warps/SM (<=80 regs) (-87 skl2).
+CEILING = 235602
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 32915
+SKL2_CEILING = 32828
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 41466
 
