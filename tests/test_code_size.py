@@ -1758,9 +1758,12 @@ CEILING = 381715
 # 16-warp k3_expanded_gather_prefill_256 (128 regs), 24-warp qwen_gdn_scalar_chunk_128_128_16_pdl
 # (80 regs), swizzled ldsm_x4 mimo/ergo MXFP4 MoE experts (-500+ MOVs), ping-ponged
 # g5n/glm52_moe_mma_w2_k128_bf16_m{32,64,128}, and 48-reg draft_markov_pick_1024 (-13 skl2).
-CEILING = 234728
+# Wave 40 (cmetric 96.57 -> 96.77): 24-warp pipeline(2) moe_nvfp4_skinny_w1w3_batched_l{8,16,32}
+# (80 regs via nvfp4_dot16_lowreg), unified 16-pass idx_merge_topk + lds128 radix16_hist_reduce,
+# 2x/4x unrolled causal_conv_{tiled,serial}, 128-bit sh_attn_latent_partial, and ureg sh_gqa_*_p (-12 skl2).
+CEILING = 234716
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 32955
+SKL2_CEILING = 32943
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

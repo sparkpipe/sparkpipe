@@ -693,6 +693,7 @@ def main():
     checked += _test_wave37_vec128_bf16_linear_32warp_ling_route_ldsm_bf16_mma_and_head_norm()
     checked += _test_wave38_16warp_mxfp_dense_cell_exp_c4_hy4_m96_and_topk_gather()
     checked += _test_wave39_delta_decode1_gdn16_mimo_ldsm_moe_bf16_ping_and_k3_expanded()
+    checked += _test_wave40_nvfp4_w1w3_batched_idx_topk_conv_unroll_and_vec128_latent()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -5707,6 +5708,173 @@ def _test_wave39_delta_decode1_gdn16_mimo_ldsm_moe_bf16_ping_and_k3_expanded():
 
     print("  PASS wave39 28w delta_rule_decode1 + 24w qwen_gdn_chunk_16 + swizzled ldsm mimo_mxfp4 + 32w glm52_w2_bf16_m32 + 16w k3_expanded_gather_prefill CPU-exec")
     return 6
+
+
+def _test_wave40_nvfp4_w1w3_batched_idx_topk_conv_unroll_and_vec128_latent():
+    rng40 = random.Random(20261240)
+    _, w40fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/moe_mma.skl2", [
+            "moe_nvfp4_skinny_w1w3_batched_l16",
+            "moe_nvfp4_skinny_w1w3_single_l16",
+        ]),
+        ("skl2/kernels/indexer.skl2", [
+            "idx_shard_topk_256",
+            "idx_select_merge_256",
+        ]),
+        ("skl2/kernels/recurrent.skl2", [
+            "causal_conv_tiled_4_swish_bf16_pdl",
+            "causal_conv_serial_256_4_swish_bf16_pdl",
+            "sh_causal_conv_tiled_4_d3_swish_bf16",
+            "sh_causal_conv_serial_4_d3_swish_bf16",
+        ]),
+        ("skl2/kernels/attention.skl2", [
+            "sh_attn_latent_partial_512_64_h1",
+            "sh_gqa_shard_tiled_128_128_p",
+        ]),
+    ])
+
+    # 1. 24-warp moe_nvfp4_skinny_w1w3_batched_l16 (5 rows = batch4 + cnt==1 tail, scattered row_map) vs single_l16:
+    k_nv, n_nv, m_nv = 128, 12, 5
+    chunks_nv = k_nv // 32
+    w1_nv_b, w1_nv_p = make_u32_buf([0x32222322] * (n_nv * chunks_nv * 4))
+    w3_nv_b, w3_nv_p = make_u32_buf([0x22322232] * (n_nv * chunks_nv * 4))
+    s1_nv_b, s1_nv_p = make_u8_buf([0, 0, 0x80, 0x3F] + [0x38, 0x30] * (n_nv * chunks_nv))
+    s3_nv_b, s3_nv_p = make_u8_buf([0, 0, 0x00, 0x3F] + [0x38, 0x38] * (n_nv * chunks_nv))
+    act_nv_b, act_nv_p = make_bf16_buf([((r * 7 + c) % 9 - 4) * 0.25 for r in range(m_nv + 2) for c in range(k_nv)])
+    pw_nv_b, pw_nv_p = make_f32_buf([0.5 + 0.125 * p for p in range(m_nv)])
+    gro_nv_b, gro_nv_p = make_u32_buf([0, m_nv])
+    rm_b_b, rm_b_p = make_u32_buf([4, 1, 6, 0, 3])
+    out_bat_b, out_bat_p = make_bf16_buf([-99.0] * (m_nv * n_nv))
+    w40fns["moe_nvfp4_skinny_w1w3_batched_l16"](
+        1, 1, 1, 0, w1_nv_p, s1_nv_p, w3_nv_p, s3_nv_p, act_nv_p, pw_nv_p, gro_nv_p, rm_b_p, out_bat_p, k_nv, n_nv, 1,
+    )
+    exp_bat = []
+    for p_idx, src_r in enumerate([4, 1, 6, 0, 3]):
+        a1r_b, a1r_p = make_bf16_buf(read_bf16_buf(act_nv_b)[src_r * k_nv : (src_r + 1) * k_nv])
+        pw1_b, pw1_p = make_f32_buf([0.5 + 0.125 * p_idx])
+        gro1_b, gro1_p = make_u32_buf([0, 1])
+        rm1_b, rm1_p = make_u32_buf([0])
+        o1_b, o1_p = make_bf16_buf([-99.0] * n_nv)
+        w40fns["moe_nvfp4_skinny_w1w3_single_l16"](
+            1, 1, 1, 0, w1_nv_p, s1_nv_p, w3_nv_p, s3_nv_p, a1r_p, pw1_p, gro1_p, rm1_p, o1_p, k_nv, n_nv, 1,
+        )
+        exp_bat.extend(read_bf16_buf(o1_b))
+    assert_close("w40_moe_nvfp4_w1w3_batched_vs_single", read_bf16_buf(out_bat_b), exp_bat, atol=1e-3, rtol=1e-3)
+
+    # 2. Unified 16-pass idx_shard_topk_256 (with ties + fill=1 + odd keep=19) & idx_select_merge_256 (lds128 radix16_hist_reduce):
+    deg_i, keep_i, k_i, pos_i = 2, 19, 12, 40
+    cand_u32 = []
+    valid_pairs = []
+    for d in range(deg_i):
+        for j in range(keep_i):
+            pos = d * keep_i + j
+            # Include ties (same score 1.5 across multiple positions) and negative scores + 2 invalid entries:
+            if j >= 5:
+                sc_f, p_u = -1e30, 0xFFFFFFFF
+            else:
+                sc_f = 1.5 if (pos in (1, 3, 19, 21)) else float((pos * 17) % 29 - 10) * 0.25
+                p_u = pos
+                valid_pairs.append((sc_f, p_u))
+            sc_u = struct.unpack("<I", struct.pack("<f", sc_f))[0]
+            cand_u32.extend([sc_u, p_u])
+    gath_b, gath_p = make_u32_buf(cand_u32)
+    sel0_b, sel0_p = make_u32_buf([999] * k_i)
+    # Only 10 valid items < k_i=12 with fill=1 -> exercises sort -> idx_merge_fill_missing -> second sort!
+    w40fns["idx_shard_topk_256"](1, 1, 1, 0, gath_p, sel0_p, keep_i * 1, deg_i, keep_i, pos_i, k_i, 1)
+    chosen_set = {p for _, p in valid_pairs}
+    missing_fill = [v for v in range(pos_i) if v not in chosen_set][: k_i - len(valid_pairs)]
+    exp_fill = sorted(list(chosen_set) + missing_fill)
+    assert list(sel0_b) == exp_fill, f"idx_shard_topk_256 fill mismatch: {list(sel0_b)} vs {exp_fill}"
+
+    # Tie-broken top-k=6 (6 < 10 valid items -> exercises score radix + tie-break pos radix + collect + sort):
+    k_t = 6
+    seq_i_b, seq_i_p = make_u32_buf([0])
+    ctx_i_b, ctx_i_p = make_u32_buf([pos_i])
+    rp_i_b, rp_i_p = make_u32_buf([pos_i - 1])
+    err_i_b, err_i_p = make_u32_buf([0] * 8)
+    sel1_b, sel1_p = make_u32_buf([999] * k_t)
+    w40fns["idx_select_merge_256"](
+        1, 1, 1, 0, gath_p, sel1_p, seq_i_p, ctx_i_p, rp_i_p, err_i_p, keep_i, deg_i, 1, keep_i, k_t, 4, 2,
+    )
+    exp_tie = sorted([p for _, p in sorted(valid_pairs, key=lambda x: (-x[0], x[1]))[:k_t]])
+    assert list(sel1_b) == exp_tie, f"idx_select_merge_256 tie mismatch: {list(sel1_b)} vs {exp_tie}"
+
+    # 3. 2x/4x unrolled causal_conv_tiled vs causal_conv_serial for DIL=1 (71 rows) and DIL=3 (71 rows) + committed state:
+    for dil, fn_tiled, fn_serial in (
+        (1, "causal_conv_tiled_4_swish_bf16_pdl", "causal_conv_serial_256_4_swish_bf16_pdl"),
+        (3, "sh_causal_conv_tiled_4_d3_swish_bf16", "sh_causal_conv_serial_4_d3_swish_bf16"),
+    ):
+        n_r, n_ch = 71, 35
+        span_w = 3 * dil + 1
+        w_init = [rng40.uniform(-0.4, 0.4) for _ in range(n_ch * span_w)]
+        win_t_b, win_t_p = make_bf16_buf(w_init)
+        win_s_b, win_s_p = make_bf16_buf(w_init)
+        si_c_b, si_c_p = make_u32_buf([0])
+        srb_c_b, srb_c_p = make_u32_buf([0, n_r])
+        src_c_b, src_c_p = make_u32_buf([n_r])
+        inp_c_b, inp_c_p = make_bf16_buf([rng40.uniform(-0.5, 0.5) for _ in range(n_r * n_ch)])
+        wt_c_b, wt_c_p = make_bf16_buf([rng40.uniform(-0.4, 0.4) for _ in range(n_ch * 4)])
+        out_t_b, out_t_p = make_bf16_buf([-55.0] * (n_r * n_ch))
+        out_s_b, out_s_p = make_bf16_buf([-66.0] * (n_r * n_ch))
+        w40fns[fn_tiled](1, 2, 1, 0, win_t_p, si_c_p, srb_c_p, src_c_p, inp_c_p, wt_c_p, out_t_p, n_ch, 1, 1, 0)
+        w40fns[fn_serial](1, 1, 1, 0, win_s_p, si_c_p, srb_c_p, src_c_p, inp_c_p, wt_c_p, out_s_p, n_ch, 1, 1, 0, 0)
+        assert_close(f"w40_conv_d{dil}_tiled_vs_serial_out", read_bf16_buf(out_t_b), read_bf16_buf(out_s_b), atol=1e-3, rtol=1e-3)
+        assert_close(f"w40_conv_d{dil}_tiled_vs_serial_win", read_bf16_buf(win_t_b), read_bf16_buf(win_s_b), atol=1e-3, rtol=1e-3)
+
+    # 4. 128-bit sh_attn_latent_partial_512_64_h1 with distinct per-channel values across all 512 latent + 64 rope dims:
+    n_k = 11
+    q_lat = [((c * 13 + 5) % 31 - 15) * 0.05 for c in range(576)]
+    kv_lat = [(((t * 7 + c * 3) % 29) - 14) * 0.05 for t in range(n_k) for c in range(576)]
+    ql_b, ql_p = make_bf16_buf(q_lat)
+    kvl_b, kvl_p = make_bf16_buf(kv_lat)
+    ptl_b, ptl_p = make_u32_buf([0])
+    errl_b, errl_p = make_u32_buf([0] * 16)
+    c_lat = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", c_lat, 0, kvl_p, ptl_p, 1, 1, 1, 0, errl_p, 1, 0, 1)
+    sor_l_b, sor_l_p = make_u32_buf([0])
+    ctx_l_b, ctx_l_p = make_u32_buf([n_k])
+    part_l_b, part_l_p = make_f32_buf([0.0] * 514)
+    qks = 0.0625
+    w40fns["sh_attn_latent_partial_512_64_h1"](
+        1, 1, 1, 0, ctypes.byref(c_lat), ql_p, 576, 1, sor_l_p, ctx_l_p, 0, 0, 0, 1024,
+        qks, part_l_p, 514, 1, 1, 0, 0, 0, 0, 64, 64 * 1152, 1152,
+    )
+    qb_f = read_bf16_buf(ql_b)
+    kvb_f = read_bf16_buf(kvl_b)
+    scs = [sum(qb_f[c] * kvb_f[t * 576 + c] for c in range(576)) * qks for t in range(n_k)]
+    mx_s = max(scs)
+    wts = [math.exp(s - mx_s) for s in scs]
+    sm_s = sum(wts)
+    exp_lat = [sum(bf16_u16_to_f32(f32_to_bf16_u16(wts[t])) * kvb_f[t * 576 + c] for t in range(n_k)) for c in range(512)]
+    got_lat = list(part_l_b)
+    assert_close("w40_latent_partial_h1_max_sum", got_lat[:2], [mx_s, sm_s], atol=2e-3, rtol=2e-3)
+    assert_close("w40_latent_partial_h1_512ch", got_lat[2:514], exp_lat, atol=2e-2, rtol=2e-2)
+
+    # 5. Branchless prefetched sh_gqa_shard_tiled_128_128_p across 3 query rows (1 partial tail warp lane) and 70 keys:
+    n_qr, n_kv = 3, 70
+    q_gp_b, q_gp_p = make_bf16_buf([0.125 * (1 + (r % 3)) for r in range(n_qr) for _ in range(128)])
+    kv_gp_b, kv_gp_p = make_bf16_buf(([0.0] * 128 + [2.5] * 128) * 64 + ([0.0] * 128 + [-1.5] * 128) * 64)
+    pt_gp_b, pt_gp_p = make_u32_buf([0, 1])
+    err_gp_b, err_gp_p = make_u32_buf([0] * 16)
+    c_gp = (ctypes.c_ubyte * 112)()
+    struct.pack_into("<QQIIIIQIII", c_gp, 0, kv_gp_p, pt_gp_p, 2, 1, 2, 0, err_gp_p, 1, 0, 1)
+    sor_gp_b, sor_gp_p = make_u32_buf([0] * n_qr)
+    ctx_gp_b, ctx_gp_p = make_u32_buf([n_kv])
+    rp_gp_b, rp_gp_p = make_u32_buf([n_kv - 1] * n_qr)
+    send_gp_b, send_gp_p = make_f32_buf([0.0] * (n_qr * 132))
+    w40fns["sh_gqa_shard_tiled_128_128_p"](
+        1, 1, 1, 49152, ctypes.byref(c_gp), q_gp_p, 1, 1, sor_gp_p, ctx_gp_p, rp_gp_p,
+        0.125, send_gp_p, n_qr * 132, n_qr, 0, 0, 0, 0, 0, 0, 64, 64 * 512, 512,
+    )
+    sgp = list(send_gp_b)
+    exp_v_gp = (64.0 * 2.5 + 6.0 * (-1.5)) / 70.0
+    for r in range(n_qr):
+        den_r = sgp[r * 132 + 129]
+        assert_close(f"w40_sh_gqa_128_128_p_r{r}_den", [den_r], [70.0], atol=5e-2, rtol=2e-3)
+        assert_close(f"w40_sh_gqa_128_128_p_r{r}_val", [sgp[r * 132 + d] / den_r for d in range(128)], [exp_v_gp] * 128, atol=2e-2, rtol=2e-2)
+
+    print("  PASS wave40 24w moe_nvfp4_w1w3_batched + unified 16-pass idx_topk + 2x/4x causal_conv_d1/d3 + 128b sh_attn_latent_partial + prefetched sh_gqa_128_128_p CPU-exec")
+    return 10
 
 
 if __name__ == "__main__":
