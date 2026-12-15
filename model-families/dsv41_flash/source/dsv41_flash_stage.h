@@ -2676,7 +2676,8 @@ static SparkStatus D41StageConfigure(D41ModelState *s, const SparkStageRunnerCon
 	{ fprintf(stderr, "sparkpipe_dsv41_flash: %s is not this rank's DSV4.1 stage pack for %u ranks of format %u (expert slices)\n", c->rank_pack_path, D41_TP, SPARK_DSV41_FLASH_STAGEPACK_FORMAT_VERSION); SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH); }
 	s->moe_whole = (s->header.flags & SPARK_DSV41_FLASH_STAGEPACK_FLAG_WHOLE_EXPERTS) != 0u ? 1u : 0u;
 	if ( s->moe_whole != 0u && !D41_WHOLE ) { fprintf(stderr, "sparkpipe_dsv41_flash: %s gives this rank whole experts; a %u-rank build that shards the context runs expert slices\n", c->rank_pack_path, D41_TP); SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH); }
-	const int32_t idc = SparkDsv41FlashStagePackIdentityCheck(&s->header, DSV41_FLASH_CONTRACT_SHA256);
+	int32_t idc = SparkDsv41FlashStagePackIdentityCheck(&s->header, DSV41_FLASH_CONTRACT_SHA256);
+	if ( idc == SPARK_DSV41_FLASH_STAGEPACK_CHECK_CONTRACT ) idc = SparkDsv41FlashStagePackIdentityCheck(&s->header, SPARK_DSV41_FLASH_STAGEPACK_CONTRACT_1017_SHA256);
 	if ( idc != 0 ) { fprintf(stderr, "sparkpipe_dsv41_flash: %s was not packed from this build's contract (%s) or carries no model revision or source identity (check %d)\n", c->rank_pack_path, DSV41_FLASH_CONTRACT_SHA256, idc); SPARK_FAIL(SPARK_STATUS_TARGET_MISMATCH); }
 	s->entries = (D41PackEntry *)malloc((size_t)s->header.tensor_count * sizeof(D41PackEntry));
 	if ( s->entries == 0 ) SPARK_FAIL(SPARK_STATUS_CAPACITY_EXCEEDED);

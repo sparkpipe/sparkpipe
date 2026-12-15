@@ -20,8 +20,8 @@
     {
       "lane": "deepseek-v4.1-flash",
       "drafter_id": "dsv41dspark",
-      "upstream_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-      "revision": "1017",
+      "upstream_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "revision": "1214",
       "license": "MIT",
       "verified_pack_format": "DRPK v1 (dsv41dspark.mxfp4.tp1.rank0.sp)"
     },

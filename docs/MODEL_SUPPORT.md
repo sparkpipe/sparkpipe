@@ -13,7 +13,7 @@ tree contains. A family is identified by its exact checkpoint contract in
 
 | Family | Checkpoint served | Contract |
 | --- | --- | --- |
-| DeepSeek V4.1 Flash | deepseek-ai/DeepSeek-V4.1-Flash-1017 | `dsv41_flash_authoritative.json` |
+| DeepSeek V4.1 Flash | deepseek-ai/DeepSeek-V4.1-Flash-1214 | `dsv41_flash_authoritative.json` |
 | GLM 5.3 Flash | zai-org/GLM-5.3-Flash | `glm53_flash_authoritative.json` |
 | GLM 5.3 Full (glm52 family) | zai-org/GLM-5.3 (FP8 release) | `glm53_full_authoritative.json` |
 | Kimi K3 | moonshotai/Kimi-K3 | `k3_authoritative.json` |

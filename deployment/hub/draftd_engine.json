@@ -63,7 +63,7 @@
     "module": "/srv/workspace/sparkpipe/draftd-engine/modules/dsv41_dspark_draft_stage.so",
     "pack": "/srv/workspace/sparkpipe/draftd-engine/packs/dsv41dspark.mxfp4.tp1.rank0.sp",
     "model": "dsv41dspark",
-    "revision": "1017",
+    "revision": "1214",
     "context_bytes": 1073741824,
     "wait_ms": 30
    }
