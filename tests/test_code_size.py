@@ -1770,9 +1770,15 @@ CEILING = 381715
 # and qwen_local_prefill_attn_gen_256 to 12 warps/SM (<=160 regs), glm52/hy4_index_q_exact_skip_*_128
 # and sh_delta_rule_chunk_{64,128} to 24 warps/SM (<=80 regs), moe_nvfp4_skinny_w1w3_batched_{l8,l16,l32}
 # to 32 warps/SM (<=64 regs), and cyclic-rotates causal_conv_serial_tpl (-10 skl2).
-CEILING = 234698
+# Wave 43 unrolls idx_score_* HMMA inner loops (+3.23..+5.70) and head_candidate_256_1024_pdl_bf16 /
+# head_logits_rows_pdl_bf16, promotes d41_mx_gemm_small_16x32_{bf16,f32} to 16 warps/SM and
+# std_linear_skinny_multi_fp8_r16 to 32 warps/SM (<=64 regs), removes redundant barriers in
+# sh_delta_rule_column_128, unrolls 1-trip wy_merge stages in sh_delta_rule_chunk_{16,32,64,128},
+# and optimizes sh_attn_latent_partial_512_*_h1, sh_attn_prefill_sparse_union_256,
+# sh_gqa_shard_tiled_{128_128,192_128}_{p,d}, d41_attend_*, and norm_rope kernels (-10 skl2).
+CEILING = 234688
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 32925
+SKL2_CEILING = 32915
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 

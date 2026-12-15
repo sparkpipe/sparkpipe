@@ -11292,7 +11292,87 @@ def test_wave42_16_24_32warp_prefill_delta_index_hc_moe_and_conv():
                 assert len(secs[kn]) <= max_ins, f"{kn}: insns={len(secs[kn])} > {max_ins}"
 
 
+def test_wave43_idx_unroll_16w_mxfp_small_32w_skinny_multi_delta_and_attn():
+    from cmetric_lib import parse_cubin_text_sections, parse_manifest, sm121_active_warps
+
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        for rel, checks in (
+            (
+                "skl2/kernels/indexer.skl2",
+                (
+                    ("idx_score_bf16_packed_f32_w16", 48, 0, 40, 640),
+                    ("idx_score_bf16_packed_r16_w16", 48, 0, 40, 650),
+                    ("idx_score_fp8_256", 48, 0, 40, 1100),
+                    ("idx_score_bf16_paged_f32_w16", 64, 0, 32, 880),
+                ),
+            ),
+            (
+                "skl2/kernels/mxfp_gemm.skl2",
+                (
+                    ("d41_mx_gemm_small_16x32_bf16", 80, 12672, 16, 730),
+                    ("d41_mx_gemm_small_16x32_f32", 80, 12672, 16, 720),
+                ),
+            ),
+            (
+                "skl2/kernels/linear.skl2",
+                (
+                    ("std_linear_skinny_multi_fp8_r16", 64, 8192, 32, 3560),
+                ),
+            ),
+            (
+                "skl2/kernels/head.skl2",
+                (
+                    ("head_candidate_256_1024_pdl_bf16", 72, 33344, 24, 840),
+                    ("head_logits_rows_pdl_bf16", 64, 33792, 24, 500),
+                ),
+            ),
+            (
+                "skl2/kernels/norm_rope.skl2",
+                (
+                    ("fused_residual_rmsnorm_bf16x8", 40, 32, 48, 305),
+                    ("g5n_kda_norm_gate_prefill_256", 40, 0, 48, 240),
+                ),
+            ),
+            (
+                "skl2/kernels/recurrent.skl2",
+                (
+                    ("sh_delta_rule_column_128", 80, 16016, 24, 945),
+                    ("sh_delta_rule_chunk_16", 80, 102400, 24, 2765),
+                    ("sh_delta_rule_chunk_32", 80, 102400, 24, 2760),
+                    ("sh_delta_rule_chunk_64", 80, 102400, 24, 3350),
+                    ("sh_delta_rule_chunk_128", 80, 102400, 24, 3360),
+                ),
+            ),
+            (
+                "skl2/kernels/attention.skl2",
+                (
+                    ("sh_attn_prefill_sparse_union_256", 40, 16520, 48, 410),
+                    ("sh_attn_latent_partial_512_64_h1", 64, 8304, 32, 1530),
+                    ("sh_attn_latent_partial_512_0_h1", 64, 8304, 32, 1510),
+                    ("sh_gqa_shard_tiled_128_128_p", 128, 4160, 16, 4310),
+                    ("sh_gqa_shard_tiled_192_128_p", 128, 4160, 16, 4475),
+                    ("sh_gqa_shard_tiled_128_128_d", 128, 4160, 16, 3220),
+                    ("sh_gqa_shard_tiled_192_128_d", 128, 6208, 16, 3335),
+                ),
+            ),
+        ):
+            co, mo = p / "k43.cubin", p / "k43.manifest"
+            rk = run_skl2c(["--arch", "sm121", str(ROOT / rel), "-o", str(co), "--manifest", str(mo)])
+            assert rk.returncode == 0, rk.stderr
+            secs = dict(parse_cubin_text_sections(co.read_bytes()))
+            km = parse_manifest(mo.read_text(encoding="utf-8"))
+            for kn, max_r, max_sm, min_w, max_ins in checks:
+                m = km[kn]
+                _, aw = sm121_active_warps(m["threads"], m["registers"], m["smem"])
+                assert m["registers"] <= max_r, f"{kn}: regs={m['registers']} > {max_r}"
+                assert m["smem"] <= max_sm, f"{kn}: smem={m['smem']} > {max_sm}"
+                assert aw >= min_w, f"{kn}: active_warps={aw} < {min_w}"
+                assert len(secs[kn]) <= max_ins, f"{kn}: insns={len(secs[kn])} > {max_ins}"
+
+
 def main():
+    test_wave43_idx_unroll_16w_mxfp_small_32w_skinny_multi_delta_and_attn()
     test_wave42_16_24_32warp_prefill_delta_index_hc_moe_and_conv()
     test_wave41_16warp_mxfp_mla_32_40warp_idx_and_branchless_mimo_route()
     test_wave40_24warp_nvfp4_skinny_w1w3_unified_idx_topk_vec128_latent_partial_and_conv()

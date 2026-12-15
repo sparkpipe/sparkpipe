@@ -696,6 +696,7 @@ def main():
     checked += _test_wave40_nvfp4_w1w3_batched_idx_topk_conv_unroll_and_vec128_latent()
     checked += _test_wave41_16warp_mxfp_mla_32_40warp_idx_and_branchless_mimo_route()
     checked += _test_wave42_16_24_32warp_prefill_delta_index_hc_moe_and_conv()
+    checked += _test_wave43_idx_unroll_skinny_r16_sparse_union_and_norm_rope()
     print(f"PASS test_skl2_cpu_exec: executed and verified {checked} real shipped production skl2 kernels on CPU")
 
 
@@ -6231,6 +6232,133 @@ def _test_wave42_16_24_32warp_prefill_delta_index_hc_moe_and_conv():
 
     print("  PASS wave42 16w qwen_hc_up_mix_128 + 16w glm52_moe_w1_m64 + 24w glm52/hy4_idx_fp8 + 12w qwen_local_prefill_gen + 12/16w Q-streamed g4_local_prefill_{128,256,512} CPU-exec")
     return 8
+
+
+def _test_wave43_idx_unroll_skinny_r16_sparse_union_and_norm_rope():
+    _, w43fns, _ = skl2_ast_c99.compile_and_load([
+        ("skl2/kernels/indexer.skl2", ["idx_score_bf16_packed_f32_w16", "idx_score_fp8_256"]),
+        ("skl2/kernels/linear.skl2", ["std_linear_skinny_multi_fp8_r16"]),
+        ("skl2/kernels/attention.skl2", ["sh_attn_prefill_sparse_union_256"]),
+        ("skl2/kernels/norm_rope.skl2", ["fused_residual_rmsnorm_bf16x8", "g5n_kda_norm_gate_prefill_256"]),
+    ])
+
+    # 1. 4-way HMMA-unrolled idx_score_bf16_packed_f32_w16 & idx_score_fp8_256 across 11 keys (1 full all_ok==1 warp tile of 8 + 3-key partial all_ok==0 tail):
+    n_k43, str_k43, nh_k43, hd_k43 = 11, 16, 32, 96
+    iq_bf_vals = [((h * 5 + d * 3) % 11 - 5) * 0.125 for h in range(nh_k43) for d in range(hd_k43)]
+    ik_bf_vals = [((t * 7 + d * 2) % 9 - 4) * 0.25 for t in range(str_k43) for d in range(hd_k43)]
+    hw_bf_vals = [0.25 * (1 + (h & 3)) for h in range(nh_k43)]
+    iq_bf_b, iq_bf_p = make_bf16_buf(iq_bf_vals)
+    ik_bf_b, ik_bf_p = make_bf16_buf(ik_bf_vals)
+    hw_bf_b, hw_bf_p = make_bf16_buf(hw_bf_vals)
+    pt_43_b, pt_43_p = make_u32_buf([0])
+    err_43_b, err_43_p = make_u32_buf([0] * 16)
+    iv_43 = (ctypes.c_ubyte * 56)()
+    struct.pack_into("<QQIIIIQIII", iv_43, 0, ik_bf_p, pt_43_p, 1, 1, 1, 0, err_43_p, 1, 0, 1)
+    sor_43_b, sor_43_p = make_u32_buf([0])
+    ctx_43_b, ctx_43_p = make_u32_buf([n_k43])
+    rp_43_b, rp_43_p = make_u32_buf([n_k43 - 1])
+    sc_bf_b, sc_bf_p = make_f32_buf([-99.0] * str_k43)
+    w43fns["idx_score_bf16_packed_f32_w16"](
+        1, 1, 1, 0, iq_bf_p, hw_bf_p, ctypes.byref(iv_43), ik_bf_p, sor_43_p, ctx_43_p, rp_43_p,
+        1, str_k43, 0.5, sc_bf_p, 0, 0, 0, nh_k43, hd_k43, 16, hd_k43 * 2,
+    )
+    iq_f43, ik_f43, hw_f43 = read_bf16_buf(iq_bf_b), read_bf16_buf(ik_bf_b), read_bf16_buf(hw_bf_b)
+    exp_idx_bf = [
+        sum(hw_f43[h] * max(sum(iq_f43[h * hd_k43 + d] * ik_f43[t * hd_k43 + d] for d in range(hd_k43)), 0.0) for h in range(nh_k43)) * 0.5
+        for t in range(n_k43)
+    ]
+    assert err_43_b[0] == 0
+    assert_close("w43_idx_score_bf16_packed_f32_w16", list(sc_bf_b)[:n_k43], exp_idx_bf, atol=2e-2, rtol=1e-2)
+    assert all(math.isinf(x) and x < 0.0 for x in list(sc_bf_b)[n_k43:str_k43])
+
+    iq_e4_b, iq_e4_p = make_u8_buf([0x38 if ((h + (d >> 4)) & 1) == 0 else 0xB8 for h in range(nh_k43) for d in range(hd_k43)])
+    ik_e4_b, ik_e4_p = make_u8_buf([0x38 if ((t + (d >> 4)) & 1) == 0 else 0x40 for t in range(str_k43) for d in range(hd_k43)])
+    ksc_b, ksc_p = make_f32_buf([0.25 + 0.125 * (t & 3) for t in range(str_k43)])
+    hw_f32_b, hw_f32_p = make_f32_buf(hw_bf_vals)
+    sc_e4_b, sc_e4_p = make_f32_buf([-99.0] * str_k43)
+    w43fns["idx_score_fp8_256"](
+        1, 1, 1, 0, iq_e4_p, hw_f32_p, ctypes.byref(iv_43), ik_e4_p, ksc_p, sor_43_p, ctx_43_p, rp_43_p,
+        1, str_k43, sc_e4_p, nh_k43, hd_k43,
+    )
+    exp_idx_fp8 = []
+    for t in range(n_k43):
+        acc_t = 0.0
+        for h in range(nh_k43):
+            dot_h = 0.0
+            for d in range(hd_k43):
+                qv = 1.0 if ((h + (d >> 4)) & 1) == 0 else -1.0
+                kv = 1.0 if ((t + (d >> 4)) & 1) == 0 else 2.0
+                dot_h += qv * kv
+            acc_t += hw_bf_vals[h] * max(dot_h, 0.0)
+        exp_idx_fp8.append(acc_t * (0.25 + 0.125 * (t & 3)))
+    assert_close("w43_idx_score_fp8_256", list(sc_e4_b)[:n_k43], exp_idx_fp8, atol=2e-2, rtol=1e-2)
+    assert all(math.isinf(x) and x < 0.0 for x in list(sc_e4_b)[n_k43:str_k43])
+
+    # 2. 32-warp std_linear_skinny_multi_fp8_r16 (ureg cnt, 13 rows across 2 parts):
+    r_m16, k_m16 = 13, 32
+    wm0_b, wm0_p = make_u8_buf([0x38] * (4 * k_m16))
+    wm1_b, wm1_p = make_u8_buf([0x40] * (3 * k_m16))
+    sm0_b, sm0_p = make_f32_buf([1.0] * 4)
+    sm1_b, sm1_p = make_f32_buf([0.5] * 3)
+    am16_b, am16_p = make_bf16_buf([0.25 * (r + 1) for r in range(r_m16) for _ in range(k_m16)])
+    om0_b, om0_p = make_bf16_buf([-777.0] * (r_m16 * 4))
+    om1_b, om1_p = make_bf16_buf([-777.0] * (r_m16 * 3))
+    mdesc16 = (ctypes.c_ubyte * 216)()
+    struct.pack_into("<QQ", mdesc16, 0, wm0_p, wm1_p)
+    struct.pack_into("<QQ", mdesc16, 32, om0_p, om1_p)
+    struct.pack_into("<QQ", mdesc16, 96, sm0_p, sm1_p)
+    struct.pack_into("<II", mdesc16, 128, 4, 3)
+    struct.pack_into("<II", mdesc16, 144, 4, 3)
+    struct.pack_into("<II", mdesc16, 176, 1, 1)
+    struct.pack_into("<II", mdesc16, 192, 0, 1)
+    struct.pack_into("<II", mdesc16, 208, 2, 0)
+    w43fns["std_linear_skinny_multi_fp8_r16"](2, 1, 1, 0, ctypes.byref(mdesc16), am16_p, 0, 0, 0, 0, r_m16, k_m16)
+    assert_close("w43_multi_fp8_r16_p0", read_bf16_buf(om0_b), [32.0 * 0.25 * (r + 1) for r in range(r_m16) for _ in range(4)], atol=1e-2, rtol=1e-3)
+    assert_close("w43_multi_fp8_r16_p1", read_bf16_buf(om1_b), [32.0 * 0.25 * (r + 1) for r in range(r_m16) for _ in range(3)], atol=1e-2, rtol=1e-3)
+
+    # 3. sh_attn_prefill_sparse_union_256 (sts128 zeroing + 2-deep ballot + unroll prefix across odd chunks_=3 & 2nd 4096-window):
+    sel_r0 = [5, 260, 519, 4110]
+    sel_r1 = [5, 519, 600, 4110]
+    sel_r2 = [12, 260, 4200, 9999]
+    sel_u_b, sel_u_p = make_u32_buf(sel_r0 + sel_r1 + sel_r2)
+    rpos_u_b, rpos_u_p = make_u32_buf([5000, 5000, 4500])
+    upos_b, upos_p = make_u32_buf([0] * 32)
+    umsk_b, umsk_p = make_u8_buf([0] * 32)
+    ucnt_b, ucnt_p = make_u32_buf([0])
+    w43fns["sh_attn_prefill_sparse_union_256"](1, 1, 1, 0, sel_u_p, rpos_u_p, 3, 0, 32, upos_p, umsk_p, ucnt_p, 4, 4)
+    exp_map = {}
+    for r_i, (s_list, rp) in enumerate(((sel_r0, 5000), (sel_r1, 5000), (sel_r2, 4500))):
+        for p_v in s_list:
+            if p_v <= rp:
+                exp_map[p_v] = exp_map.get(p_v, 0) | (1 << r_i)
+    exp_pos = sorted(exp_map.keys())
+    assert ucnt_b[0] == len(exp_pos) and list(upos_b)[: len(exp_pos)] == exp_pos, (ucnt_b[0], list(upos_b)[:10], exp_pos)
+    assert [umsk_b[i] for i in range(len(exp_pos))] == [exp_map[p_v] for p_v in exp_pos]
+
+    # 4. fused_residual_rmsnorm_bf16x8 (2 rows x chunks16=4 = 64 dims) & g5n_kda_norm_gate_prefill_256 (19 tasks across 2 CTAs):
+    rows_nr, ch16_nr = 2, 4
+    dim_nr = ch16_nr * 16
+    x_nr = [0.25 * (1 + (r & 1)) for r in range(rows_nr) for _ in range(dim_nr)]
+    res_nr = [0.75 * (1 + (r & 1)) for r in range(rows_nr) for _ in range(dim_nr)]
+    w_nr = [0.5 + 0.5 * (c & 1) for c in range(dim_nr)]
+    x_nr_b, x_nr_p = make_bf16_buf(x_nr)
+    res_nr_b, res_nr_p = make_bf16_buf(res_nr)
+    w_nr_b, w_nr_p = make_bf16_buf(w_nr)
+    out_nr_b, out_nr_p = make_bf16_buf([-99.0] * (rows_nr * dim_nr))
+    w43fns["fused_residual_rmsnorm_bf16x8"](rows_nr, 1, 1, 0, x_nr_p, res_nr_p, w_nr_p, out_nr_p, rows_nr, ch16_nr, 0.0, 1.0 / dim_nr)
+    assert_close("w43_fused_res_rmsnorm_res", read_bf16_buf(res_nr_b), [1.0 * (1 + (r & 1)) for r in range(rows_nr) for _ in range(dim_nr)], atol=1e-2, rtol=1e-2)
+    assert_close("w43_fused_res_rmsnorm_out", read_bf16_buf(out_nr_b), w_nr * rows_nr, atol=1e-2, rtol=1e-2)
+
+    tasks_g5 = 19
+    in_g5_b, in_g5_p = make_bf16_buf([2.0] * (tasks_g5 * 128))
+    gt_g5_b, gt_g5_p = make_bf16_buf([0.0] * (tasks_g5 * 128))
+    wt_g5_b, wt_g5_p = make_f32_buf([1.5 if (d & 1) == 0 else 0.5 for d in range(128)])
+    out_g5_b, out_g5_p = make_bf16_buf([-77.0] * (tasks_g5 * 128))
+    w43fns["g5n_kda_norm_gate_prefill_256"](2, 1, 1, 0, in_g5_p, gt_g5_p, wt_g5_p, out_g5_p, 0.0, tasks_g5)
+    assert_close("w43_g5n_kda_norm_gate_prefill_256", read_bf16_buf(out_g5_b), [0.75 if (d & 1) == 0 else 0.25 for _ in range(tasks_g5) for d in range(128)], atol=1e-2, rtol=1e-2)
+
+    print("  PASS wave43 4x-HMMA idx_score_{bf16,fp8} + 32w skinny_multi_fp8_r16 + sts128 sparse_union + fused_res_rmsnorm & g5n_kda_norm_gate CPU-exec")
+    return 6
 
 
 if __name__ == "__main__":
