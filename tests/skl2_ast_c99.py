@@ -194,11 +194,13 @@ RUNTIME_HEADER = r'''
 static inline uint32_t skl2_chk_smem_align(uint32_t off, uint32_t align, uint32_t limit, const char *op) {
     if ((off & (align - 1u)) != 0u) {
         fprintf(stderr, "SKL2 misaligned shared memory in %s: offset 0x%x is not %u-byte aligned\n", op, off, align);
-        abort();
+        fflush(stderr);
+        _Exit(1);
     }
     if (off > limit || limit - off < align) {
         fprintf(stderr, "SKL2 out-of-bounds shared memory in %s: offset 0x%x + %u > 0x%x\n", op, off, align, limit);
-        abort();
+        fflush(stderr);
+        _Exit(1);
     }
     return off;
 }
