@@ -189,7 +189,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
       </div>
       <div class="screen-read">
         <div><small>Five physical pillars</small><strong>22.5%×4 + 10%</strong></div>
-        <div><small>Fleet model catalog</small><strong>19 models</strong></div>
+        <div><small>Fleet model catalog</small><strong data-rais-basket-count>56 models</strong></div>
         <div><small>Correctness contract</small><strong>4 hard gates</strong></div>
       </div>
     </figure>
@@ -325,7 +325,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
         </dl>
       </div>
     </div>
-    <p class="prose">Alongside standalone <b>RAIS</b>, every scorecard reports <b>Base Roofline R = (P1 + P3 + P4) / 3</b> (unchanged pure non-speculative kernel efficiency), speculation tuple <b>(α, 1/V<sub>B1</sub>, 1/V<sub>B8</sub>)</b>, display-only <b>Stack Badges</b> (<span class="rais-stack-badge compact">Zero-NVIDIA NVRM + skl2</span> <span class="rais-stack-badge compact">CUDA 13.0</span> <span class="rais-stack-badge compact">Apple Metal 4.0</span> — zero impact on numeric score), and fleet-weighted aggregates across all 19 canonical basket models (<b>Tier 1 = 55%</b>, <b>Tier 2 = 25%</b>, <b>Tier 3 = 20%</b>).</p>
+    <p class="prose">Alongside standalone <b>RAIS</b>, every scorecard reports <b>Base Roofline R = (P1 + P3 + P4) / 3</b> (unchanged pure non-speculative kernel efficiency), speculation tuple <b>(α, 1/V<sub>B1</sub>, 1/V<sub>B8</sub>)</b>, display-only <b>Stack Badges</b> (<span class="rais-stack-badge compact">Zero-NVIDIA NVRM + skl2</span> <span class="rais-stack-badge compact">CUDA 13.0</span> <span class="rais-stack-badge compact">Apple Metal 4.0</span> — zero impact on numeric score), and strict fleet-weighted aggregates across all 56 canonical LLM/VLM models with weights on disk (<b>Tier 1 = 3.0×</b>, <b>Tier 2 = 1.5×</b>, <b>Tier 3 = 1.0×</b> normalized unit shares; unrun models contribute <b>0</b> until brought up to <span class="mono">VALID</span> inference).</p>
   </div>
 </section>
 
@@ -421,7 +421,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
         <div class="rais-pills" role="group" aria-label="Filter models by track">
           <button type="button" class="rais-pill" data-rais-track="all" aria-pressed="true">All Supported</button>
           <button type="button" class="rais-pill" data-rais-track="scored" aria-pressed="false">Scored (24)</button>
-          <button type="button" class="rais-pill" data-rais-track="basket" aria-pressed="false">Index Basket (19)</button>
+          <button type="button" class="rais-pill" data-rais-track="basket" aria-pressed="false">Index Basket (56)</button>
           <button type="button" class="rais-pill" data-rais-track="core" aria-pressed="false">Core</button>
           <button type="button" class="rais-pill" data-rais-track="qualified" aria-pressed="false">Qualified</button>
           <button type="button" class="rais-pill" data-rais-track="verifying" aria-pressed="false">Verifying</button>
@@ -488,7 +488,7 @@ td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabu
       </table>
     </div>
 
-    <p class="caption">Scores reflect verbatim live measurements on the selected profile: missing sub-metrics (including Pillar 5 operational physics on v1.0 sweeps) contribute 0 until measured, and scores marked with <span class="mono">*</span> failed a binary gate (<span class="mono">INVALID</span>). While the RAIS v1.1 composite index basket stays fixed at 19 canonical models for longitudinal continuity, additional listed models and precision variants (<span class="mono">hy4-fp8</span>, <span class="mono">ling-3.0-flash-fin</span>, <span class="mono">ling-3.1-flash</span>, <span class="mono">ling-3.2-air</span>, <span class="mono">sage-s2.1-flash</span>, <span class="mono">qwen3.8-27b-fp8</span>) score standalone without double-counting in the 19-model aggregate. See the <a href="fleets.html">Fleet List</a> for all 25 listed open models, their licenses and served context windows.</p>
+    <p class="caption">Scores reflect verbatim live measurements on the selected profile from a single DRY catalog (<span class="mono">site/models-catalog.json</span>): missing sub-metrics and any weight-backed basket model not yet running <span class="mono">VALID</span> inference contribute <b>0</b> to <b>Strict Fleet RAIS</b>, giving first-light inference bring-up a disproportional positive impact on the fleet score. Precision A/B variants (<span class="mono">glm-5.3-fp8</span>, <span class="mono">glm-5.3-flash-fp8</span>, <span class="mono">qwen3.8-27b-fp8</span>, <span class="mono">hy4-fp8</span>) resolve via <span class="mono">canonical_model</span> without double-counting, while historical 19-model <span class="mono">v1.0-initial</span> wave snapshots remain preserved verbatim in the longitudinal ledger. See the <a href="fleets.html">Fleet List</a> for all listed open models, their licenses and served context windows.</p>
   </div>
 </section>
 

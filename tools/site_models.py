@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Single-source-of-truth website model & RAIS generator (3 views, zero drift).
 
-Reads site/models-catalog.json, PERFORMANCE_STATUS.md, qualification/rais_history.jsonl,
-Wave-6 extended receipts, and site/rais-data.json; updates site/pricing.js,
-site/fleets.html, site/fleets-ko.html, and site/rais-data.json (`catalog`).
+Reads site/models-catalog.json (via tools/rais_score.py), PERFORMANCE_STATUS.md,
+qualification/rais_history.jsonl, and qualification receipts; updates site/pricing.js,
+site/fleets.html, site/fleets-ko.html, and site/rais-data.json.
 """
 
 import html
@@ -12,7 +12,12 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+import rais_score  # noqa: E402
+
+ROOT = TOOLS_DIR.parents[0]
 SITE = ROOT / "site"
 CATALOG_PATH = SITE / "models-catalog.json"
 PRICING_PATH = SITE / "pricing.js"
@@ -57,9 +62,7 @@ def parse_perf_status():
 
 
 def load_jsonl(path):
-    if not path.is_file():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.is_file() else []
 
 
 def wave6_raw_metrics(rec):
@@ -81,6 +84,20 @@ def wave6_raw_metrics(rec):
         "prefill_8k_tok_s": m.get("prefill_8k_tok_s"), "prefill_32k_tok_s": m.get("prefill_32k_tok_s"),
         "warm_ttft_ms": m.get("warm_8k_ttft_ms"), "cold_boot_s": m.get("cold_boot_s"),
         "usable_kv_gib_per_rank": m.get("usable_kv_gib_per_rank"), "batch_invariant_exact": m.get("batch_invariant_exact"),
+    }
+
+
+def model_rooflines(mid, hw_name="16x-gb10-1x100g"):
+    spec = rais_score.MODEL_SPECS.get(mid)
+    if spec is None:
+        return None
+    hw = rais_score.HARDWARE_PROFILES[hw_name]
+    rf1 = rais_score.compute_roofline(spec, hw, batch=1, ctx=256)
+    rfp = rais_score.compute_roofline(spec, hw, batch=1, ctx=8192, rows_per_seq=8192, is_prefill=True)
+    return {
+        "b1_floor_tok_s": rf1.floor_tok_s, "b1_bottleneck": rf1.binding_bottleneck,
+        "b1_t_c_ms": round(rf1.t_compute_ms, 2), "b1_t_m_ms": round(rf1.t_memory_ms, 2), "b1_t_n_ms": round(rf1.t_network_ms, 2),
+        "pf8k_floor_tok_s": rfp.floor_tok_s, "pf8k_bottleneck": rfp.binding_bottleneck, "pf8k_overlap_max": round(rfp.overlap_gain_max, 2),
     }
 
 
@@ -108,88 +125,86 @@ def build_unified_catalog(catalog_src, perf_map, rais_data, history_snaps, wave6
     basket_by_id = {m["model"]: m for m in rais_data.get("models", [])}
     latest_hist = (history_snaps[-1].get("models") if history_snaps else {}) or {}
     entries = []
-    for fm in catalog_src["fleet_models"]:
-        mid = fm["id"]
-        perf, basket, hist = perf_map.get(mid), basket_by_id.get(mid), build_model_history(mid, history_snaps)
-        entry = {
-            "id": mid, "name": fm["name"], "publisher": fm["publisher"],
-            "publisher_ko": fm.get("publisher_ko", fm["publisher"]),
-            "license": fm["license"], "license_url": fm["license_url"], "context": fm["context"],
-            "track": fm["track"], "listing": fm["listing"], "in_basket": bool(fm.get("in_basket")),
-            "precision": fm.get("precision", ""), "drafter": fm.get("drafter", ""),
-            "perf_decode": perf["decode"] if perf else None, "perf_prefill": perf["prefill"] if perf else None,
-            "perf_rais": perf["perf_rais"] if perf else None, "swap_s": perf["swap_s"] if perf else None,
-            "history": hist, "status": "PENDING", "rais": None, "raw_rais": None, "base_r": None,
-            "delta_vs_base": None, "peak_rais": None, "pillars": None, "submetric_scores": None,
-            "submetric_bottlenecks": None, "measured_submetrics": [], "measured_count": 0,
-            "rooflines": None, "raw_metrics": {}, "gates": None, "failed_gates": [],
-            "tier": None, "fleet_weight_pct": None, "active_params_b": None,
-            "dtype": fm.get("precision", ""), "stack_badge": "Zero-NVIDIA NVRM + skl2", "receipt": None,
-        }
-        if basket:
-            raw = dict(basket.get("raw_metrics") or {})
-            lh_raw = (latest_hist.get(mid) or {}).get("raw") or {}
-            for k in RAW_KEYS:
-                if k not in raw and lh_raw.get(k) is not None:
-                    raw[k] = lh_raw[k]
-            if "warm_ttft_ms" not in raw and raw.get("warm_8k_ttft_ms") is not None:
-                raw["warm_ttft_ms"] = raw["warm_8k_ttft_ms"]
-            cur = basket.get("rais") if basket.get("rais") is not None else basket.get("raw_rais")
-            base = hist[0]["rais"] if hist and hist[0].get("rais") is not None else None
-            fg = basket.get("failed_gates") or []
-            entry.update({
-                "status": basket.get("status", "PENDING"), "rais": cur, "raw_rais": basket.get("raw_rais"),
-                "base_r": basket.get("base_r"),
-                "delta_vs_base": round(cur - base, 2) if (cur is not None and base is not None) else None,
-                "peak_rais": max((p["rais"] for p in hist if p.get("rais") is not None), default=cur),
-                "pillars": basket.get("pillars"), "submetric_scores": basket.get("submetric_scores"),
-                "submetric_bottlenecks": basket.get("submetric_bottlenecks"),
-                "measured_submetrics": basket.get("measured_submetrics", []),
-                "measured_count": basket.get("measured_count", 0), "rooflines": basket.get("rooflines"),
-                "raw_metrics": raw, "failed_gates": fg,
-                "gates": {
-                    "prose_exact": "prose_exact" not in fg, "code_exact": "code_exact" not in fg,
-                    "prefix_exact": "prefix_exact" not in fg, "errors": 0 if "errors" not in fg else 1,
-                },
-                "tier": basket.get("tier"), "fleet_weight_pct": basket.get("fleet_weight_pct"),
-                "active_params_b": basket.get("active_params_b"), "dtype": basket.get("dtype"),
-                "stack_badge": basket.get("stack_badge") or (rais_data.get("fleet") or {}).get("stack_badge"),
-                "receipt": basket.get("receipt"),
-            })
-        elif mid in wave6_map:
-            w6 = wave6_map[mid]
-            raw, gates = wave6_raw_metrics(w6), w6.get("gates") or {}
-            ok = all(gates.get(g) for g in ("prose_exact", "code_exact", "prefix_exact")) and gates.get("errors", 0) == 0
-            score = perf["perf_rais"] if perf else None
-            entry.update({
-                "status": "VALID" if ok else "INVALID", "rais": score, "raw_rais": score, "peak_rais": score,
-                "measured_count": 15, "raw_metrics": raw, "gates": gates,
-                "stack_badge": w6.get("stack_badge") or "CUDA 13.0", "receipt": "wave6-ededce093",
-            })
-            if not entry["history"] and score is not None:
-                entry["history"] = [{
-                    "label": "Wave-6", "release": "wave6-ededce093", "utc": w6.get("utc"),
-                    "stack": entry["stack_badge"], "status": entry["status"], "rais": score,
-                    "base_r": None, "pillars": None, "b1_short_tok_s": raw.get("b1_short_tok_s"),
-                    "b1_spec_tok_s": raw.get("b1_spec_tok_s"), "prefill_8k_tok_s": raw.get("prefill_8k_tok_s"),
-                    "b8_tok_s": raw.get("b8_tok_s"), "b64_tok_s": raw.get("b64_tok_s"),
-                }]
-        entries.append(entry)
-
-    for sm in catalog_src.get("staging_models", []):
-        entries.append({
-            "id": sm["id"], "name": sm["name"], "publisher": sm.get("publisher", ""),
-            "publisher_ko": sm.get("publisher", ""), "license": "Open weights (qualifying)", "license_url": None,
-            "context": sm.get("context", "256K"), "track": "staging", "listing": "staging", "in_basket": False,
-            "precision": sm.get("precision", ""), "drafter": sm.get("drafter", ""),
-            "status_note": sm.get("status", ""), "status_note_ko": sm.get("status_ko", sm.get("status", "")),
-            "perf_decode": None, "perf_prefill": None, "perf_rais": None, "swap_s": None,
-            "status": "STAGING", "rais": None, "raw_rais": None, "base_r": None, "delta_vs_base": None,
-            "peak_rais": None, "pillars": None, "submetric_scores": None, "submetric_bottlenecks": None,
-            "measured_submetrics": [], "measured_count": 0, "rooflines": None, "raw_metrics": {}, "gates": None,
-            "failed_gates": [], "tier": None, "fleet_weight_pct": None, "active_params_b": None,
-            "dtype": sm.get("precision", ""), "stack_badge": "Zero-NVIDIA NVRM + skl2", "receipt": None, "history": [],
-        })
+    for group, is_staging in (("fleet_models", False), ("staging_models", True)):
+        for fm in catalog_src.get(group, []):
+            mid = fm["id"]
+            spec = rais_score.MODEL_SPECS.get(mid)
+            perf, basket, hist = perf_map.get(mid), basket_by_id.get(mid), build_model_history(mid, history_snaps)
+            rf = model_rooflines(mid)
+            in_b = bool(spec and spec.fleet_weight > 0.0)
+            entry = {
+                "id": mid, "name": fm["name"], "publisher": fm.get("publisher", ""),
+                "publisher_ko": fm.get("publisher_ko", fm.get("publisher", "")),
+                "license": fm.get("license", "Open weights (qualifying)"),
+                "license_url": fm.get("license_url"), "context": fm.get("context", "256K"),
+                "track": "staging" if is_staging else fm["track"],
+                "listing": "staging" if is_staging else fm["listing"],
+                "in_basket": in_b, "precision": fm.get("precision", ""), "drafter": fm.get("drafter", ""),
+                "perf_decode": perf["decode"] if perf else None, "perf_prefill": perf["prefill"] if perf else None,
+                "perf_rais": perf["perf_rais"] if perf else None, "swap_s": perf["swap_s"] if perf else None,
+                "history": hist, "status": "STAGING" if is_staging else "PENDING",
+                "rais": None, "raw_rais": None, "base_r": None, "delta_vs_base": None, "peak_rais": None,
+                "pillars": None, "submetric_scores": None, "submetric_bottlenecks": None,
+                "measured_submetrics": [], "measured_count": 0, "rooflines": rf,
+                "raw_metrics": {}, "gates": None, "failed_gates": [],
+                "tier": spec.tier if spec else None,
+                "fleet_weight_pct": round(spec.fleet_weight * 100.0, 2) if spec and spec.fleet_weight > 0 else None,
+                "active_params_b": round(spec.active_params_b, 2) if spec else None,
+                "dtype": spec.dtype if spec else fm.get("precision", ""),
+                "stack_badge": "Zero-NVIDIA NVRM + skl2", "receipt": None,
+            }
+            if is_staging:
+                entry["status_note"] = fm.get("status", "")
+                entry["status_note_ko"] = fm.get("status_ko", fm.get("status", ""))
+            if basket:
+                raw = dict(basket.get("raw_metrics") or {})
+                lh_raw = (latest_hist.get(mid) or {}).get("raw") or {}
+                for k in RAW_KEYS:
+                    if k not in raw and lh_raw.get(k) is not None:
+                        raw[k] = lh_raw[k]
+                if "warm_ttft_ms" not in raw and raw.get("warm_8k_ttft_ms") is not None:
+                    raw["warm_ttft_ms"] = raw["warm_8k_ttft_ms"]
+                cur = basket.get("rais") if basket.get("rais") is not None else basket.get("raw_rais")
+                base = hist[0]["rais"] if hist and hist[0].get("rais") is not None else None
+                fg = basket.get("failed_gates") or []
+                entry.update({
+                    "status": basket.get("status", entry["status"]), "rais": cur, "raw_rais": basket.get("raw_rais"),
+                    "base_r": basket.get("base_r"),
+                    "delta_vs_base": round(cur - base, 2) if (cur is not None and base is not None) else None,
+                    "peak_rais": max((p["rais"] for p in hist if p.get("rais") is not None), default=cur),
+                    "pillars": basket.get("pillars"), "submetric_scores": basket.get("submetric_scores"),
+                    "submetric_bottlenecks": basket.get("submetric_bottlenecks"),
+                    "measured_submetrics": basket.get("measured_submetrics", []),
+                    "measured_count": basket.get("measured_count", 0), "rooflines": basket.get("rooflines") or rf,
+                    "raw_metrics": raw, "failed_gates": fg,
+                    "gates": {
+                        "prose_exact": "prose_exact" not in fg and "spec_exact_prose" not in fg,
+                        "code_exact": "code_exact" not in fg and "spec_exact_code" not in fg,
+                        "prefix_exact": "prefix_exact" not in fg and "prefix_exact_gx" not in fg,
+                        "errors": 0 if not any(g.startswith("errors") for g in fg) else 1,
+                    },
+                    "stack_badge": basket.get("stack_badge") or (rais_data.get("fleet") or {}).get("stack_badge"),
+                    "receipt": basket.get("receipt"),
+                })
+            elif mid in wave6_map:
+                w6 = wave6_map[mid]
+                raw, gates = wave6_raw_metrics(w6), w6.get("gates") or {}
+                ok = all(gates.get(g) for g in ("prose_exact", "code_exact", "prefix_exact")) and gates.get("errors", 0) == 0
+                score = perf["perf_rais"] if perf else None
+                entry.update({
+                    "status": "VALID" if ok else "INVALID", "rais": score, "raw_rais": score, "peak_rais": score,
+                    "measured_count": 15, "raw_metrics": raw, "gates": gates,
+                    "stack_badge": w6.get("stack_badge") or "CUDA 13.0", "receipt": "wave6-ededce093",
+                })
+                if not entry["history"] and score is not None:
+                    entry["history"] = [{
+                        "label": "Wave-6", "release": "wave6-ededce093", "utc": w6.get("utc"),
+                        "stack": entry["stack_badge"], "status": entry["status"], "rais": score,
+                        "base_r": None, "pillars": None, "b1_short_tok_s": raw.get("b1_short_tok_s"),
+                        "b1_spec_tok_s": raw.get("b1_spec_tok_s"), "prefill_8k_tok_s": raw.get("prefill_8k_tok_s"),
+                        "b8_tok_s": raw.get("b8_tok_s"), "b64_tok_s": raw.get("b64_tok_s"),
+                    }]
+            entries.append(entry)
     return entries
 
 
@@ -214,11 +229,11 @@ def render_fleet_models_table(catalog_src, catalog_by_id, lang):
     header = (
         '      <tr><th>모델</th><th>배포자</th><th>라이선스</th><th class="num">컨텍스트 창</th>'
         '<th class="num">디코드, 단일 요청</th><th class="num">프리필, 7K 프롬프트</th>'
-        '<th class="num">RAIS v1.1</th><th>분류</th><th>게시 여부</th></tr>'
+        '<th class="num">RAIS</th><th>분류</th><th>게시 여부</th></tr>'
     ) if ko else (
         '      <tr><th>Model</th><th>Publisher</th><th>License</th><th class="num">Context window</th>'
         '<th class="num">Decode, one request</th><th class="num">Prefill, 7K prompt</th>'
-        '<th class="num">RAIS v1.1</th><th>Track</th><th>Listing</th></tr>'
+        '<th class="num">RAIS</th><th>Track</th><th>Listing</th></tr>'
     )
     rows = [header]
     for fm in catalog_src["fleet_models"]:
@@ -229,13 +244,11 @@ def render_fleet_models_table(catalog_src, catalog_by_id, lang):
         dec = "–" if e["perf_decode"] is None else f"{e['perf_decode']:.1f} tok/s{' ¹' if fm.get('decode_footnote') else ''}"
         pf = "–" if e["perf_prefill"] is None else f"{e['perf_prefill']:,} tok/s"
         rais = f'<a href="{rais_page}?model={mid}#scorecard">{e["rais"]:.2f}</a>' if e["rais"] is not None else "–"
-        track = (TRACK_KO if ko else TRACK_EN)[fm["track"]]
-        listing = (LISTING_KO if ko else LISTING_EN)[fm["listing"]]
         rows.append(
             f'      <tr><td><b>{name}</b><br><span class="mono">{mid}</span></td><td>{pub}</td>'
             f'<td><a href="{url}">{lic}</a></td><td class="num">{html.escape(fm["context"])}</td>'
             f'<td class="num">{dec}</td><td class="num">{pf}</td><td class="num">{rais}</td>'
-            f'<td>{track}</td><td>{listing}</td></tr>'
+            f'<td>{(TRACK_KO if ko else TRACK_EN)[fm["track"]]}</td><td>{(LISTING_KO if ko else LISTING_EN)[fm["listing"]]}</td></tr>'
         )
     return "    <table>\n" + "\n".join(rows) + "\n    </table>"
 
@@ -262,11 +275,30 @@ def replace_marker_block(text, start_marker, end_marker, replacement):
     return updated
 
 
+def refresh_rais_scorecard(rais_data, history_snaps):
+    out_obj = dict(rais_data)
+    if not history_snaps:
+        return out_obj
+    latest = history_snaps[-1]
+    rec_rel = latest.get("receipt")
+    rec_path = ROOT / rec_rel if rec_rel else None
+    if rec_path and rec_path.is_file():
+        rep = rais_score.score_fleet(
+            rais_score.load_jsonl(rec_path), "16x-gb10-1x100g",
+            stack_badge_override=(rais_data.get("fleet") or {}).get("stack_badge") or "Pure C11 + SKL2",
+            expected_commit=latest.get("release"), require_commit=bool(latest.get("release")),
+        )
+        scored_html = json.loads(rais_score.render_html_data(rep, receipt_label=rec_rel))
+        for k in ("rais_version", "basket_id", "index_divisor", "hardware", "fleet", "models", "roi_top", "submetrics_meta"):
+            out_obj[k] = scored_html[k]
+    return out_obj
+
+
 def expected_outputs():
     catalog_src = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
     perf_map = parse_perf_status()
-    rais_data = json.loads(RAIS_DATA_PATH.read_text(encoding="utf-8"))
     history_snaps = load_jsonl(RAIS_HISTORY_PATH)
+    rais_data = refresh_rais_scorecard(json.loads(RAIS_DATA_PATH.read_text(encoding="utf-8")), history_snaps)
     wave6_map = {r["model"]: r for r in load_jsonl(WAVE6_JSONL_PATH) if r.get("model")}
     catalog_entries = build_unified_catalog(catalog_src, perf_map, rais_data, history_snaps, wave6_map)
     catalog_by_id = {e["id"]: e for e in catalog_entries}

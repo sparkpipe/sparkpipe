@@ -109,7 +109,7 @@
     <div class="scroll" tabindex="0" role="region" aria-label="Models our engine runs">
     <!-- DRY:MODELS:START -->
     <table>
-      <tr><th>Model</th><th>Publisher</th><th>License</th><th class="num">Context window</th><th class="num">Decode, one request</th><th class="num">Prefill, 7K prompt</th><th class="num">RAIS v1.1</th><th>Track</th><th>Listing</th></tr>
+      <tr><th>Model</th><th>Publisher</th><th>License</th><th class="num">Context window</th><th class="num">Decode, one request</th><th class="num">Prefill, 7K prompt</th><th class="num">RAIS</th><th>Track</th><th>Listing</th></tr>
       <tr><td><b>Kimi K3.1 Pro</b><br><span class="mono">kimi-k3.1-pro</span></td><td>Moonshot AI</td><td><a href="https://huggingface.co/moonshotai/Kimi-K3.1-Pro">Kimi K3 License</a></td><td class="num">1M</td><td class="num">13.1 tok/s</td><td class="num">556 tok/s</td><td class="num"><a href="rais.html?model=kimi-k3.1-pro#scorecard">59.28</a></td><td>Core</td><td>Listed</td></tr>
       <tr><td><b>Kimi K3</b><br><span class="mono">kimi-k3</span></td><td>Moonshot AI</td><td><a href="https://huggingface.co/moonshotai/Kimi-K3">Kimi K3 License</a></td><td class="num">1M</td><td class="num">16.5 tok/s</td><td class="num">770 tok/s</td><td class="num"><a href="rais.html?model=kimi-k3#scorecard">57.96</a></td><td>Core</td><td>Listed</td></tr>
       <tr><td><b>GLM 5.3</b><br><span class="mono">glm-5.3</span></td><td>Z.AI</td><td><a href="https://huggingface.co/zai-org/GLM-5.3">GLM-5.3 License</a></td><td class="num">1M</td><td class="num">24.2 tok/s</td><td class="num">1,139 tok/s</td><td class="num"><a href="rais.html?model=glm-5.3#scorecard">40.74</a></td><td>Core</td><td>Listed</td></tr>
@@ -252,19 +252,33 @@
       <tr><td><b>Meta Muse Spark Open</b></td><td>816B/42B NVFP4 (<span class="mono">muse_spark.nvfp4.tp16</span>)</td><td>DFlash2 / DSpark</td><td>Driver + Packer Ready · Packed</td></tr>
       <tr><td><b>MiniMax M3.1-Flash</b></td><td>NVFP4 (<span class="mono">minimax_m31_flash.nvfp4.tp16</span>)</td><td>DFlash2</td><td>Driver + Packer Ready · Packed</td></tr>
       <tr><td><b>Step 5 Preview</b></td><td>FP8 + CSA (<span class="mono">step5_preview.fp8.tp16</span>)</td><td>3× MTP</td><td>Driver + Packer Ready · Packed</td></tr>
-      <tr><td><b>NVIDIA Nemotron-3.5 Super VL &amp; Nemotron-3 Nano Omni</b></td><td>120B/12B NVFP4 &amp; 30B/3B BF16</td><td>Nemotron-Labs-Sigma (3B &amp; 8B block-diffusion)</td><td>Driver + Packer Ready · Packed</td></tr>
+      <tr><td><b>NVIDIA Nemotron-3.5 Super VL</b></td><td>120B/12B NVFP4 (<span class="mono">nemotron_35_super_vl.nvfp4.tp16</span>)</td><td>Nemotron-Labs-Sigma (8B block-diffusion)</td><td>Driver + Packer Ready · Packed</td></tr>
+      <tr><td><b>NVIDIA Nemotron-3 Nano Omni</b></td><td>30B/3B BF16 (<span class="mono">nemotron_3_nano_omni.bf16.tp16</span>)</td><td>Nemotron-Labs-Sigma (3B block-diffusion)</td><td>Driver + Packer Ready · Packed</td></tr>
       <tr><td><b>Qwen4-35B-A3B</b></td><td>NVFP4 + FP8-PLE (<span class="mono">qwen4_35b.nvfp4.tp16</span>)</td><td>DFlash2 (<span class="mono">qwen4_35b_dflash2.bf16.tp1</span>)</td><td>Driver + Packer Ready · Packed</td></tr>
-      <tr><td><b>Krafton Raon-1-Mini &amp; Raon-1-Nano</b></td><td>MXFP8 MoE &amp; BF16 + PLE</td><td>4-stream DFlash2</td><td>Live on 16× GB10 (Verified) · Mini + DFlash2 + Nano Packed</td></tr>
-      <tr><td><b>Inkling-2-Small &amp; Inkling-2-Mini DFlash2</b></td><td>594B/17B NVFP4 + MXFP8</td><td>Inkling-2-Mini DFlash2</td><td>Driver + Packer Ready · Drafter Packed</td></tr>
-      <tr><td><b>Mistral Large 4 1T-A52B</b></td><td>1T/52B NVFP4 + MXFP4</td><td>3-layer DSpark MTP</td><td>Driver + Packer Ready</td></tr>
+      <tr><td><b>Krafton Raon-1-Mini</b></td><td>MXFP8 MoE (<span class="mono">raon1_mini.mxfp8.tp16</span>)</td><td>4-stream DFlash2</td><td>Live on 16× GB10 (Verified) · Packed + DFlash2</td></tr>
+      <tr><td><b>Krafton Raon-1-Nano</b></td><td>BF16 + PLE (<span class="mono">raon1_nano.bf16.tp1</span>)</td><td>Context lookup</td><td>Driver + Packer Ready · Packed</td></tr>
+      <tr><td><b>Inkling-2-Small</b></td><td>594B/17B NVFP4 + MXFP8</td><td>Inkling-2-Mini DFlash2</td><td>Driver + Packer Ready · Packed</td></tr>
+      <tr><td><b>Mistral Large 4 1T-A52B</b></td><td>1T/52B NVFP4 + MXFP4</td><td>3-layer DSpark MTP</td><td>Driver + Packer Ready · Packed</td></tr>
       <tr><td><b>ERNIE 5.5 Flash Preview</b></td><td>280B/14B MXFP4 + FP8, 4-stream mHC</td><td>3-layer DSpark MTP</td><td>Live on 16× GB10 (Verified) · Packed + DSpark</td></tr>
-      <tr><td><b>GigaChat4-37B-A4B &amp; GigaChat4-708B-A41B</b></td><td>FP8/BF16 (37B-A4B) &amp; FP8 (708B-A41B)</td><td>1-layer MTP</td><td>Driver + Packer Ready · 37B-A4B + MTP Packed</td></tr>
+      <tr><td><b>GigaChat4-37B-A4B</b></td><td>FP8/BF16 (<span class="mono">gigachat4_37b.fp8.tp16</span>)</td><td>1-layer MTP</td><td>Driver + Packer Ready · Packed + MTP</td></tr>
+      <tr><td><b>GigaChat4-708B-A41B</b></td><td>708B/41B FP8 MLA + GDN MoE</td><td>1-layer MTP</td><td>Driver + Packer Ready · Weights on RAID</td></tr>
       <tr><td><b>HY4-Flash</b></td><td>FP8/BF16, Compressed Indexer + SWA MLA + IHC + Engram</td><td>Context lookup</td><td>Live on 16× GB10 (Verified) · Packed</td></tr>
-      <tr><td><b>Beam-1.0-501B-A23B</b></td><td>BF16/FP8, 5:1 SWA-512 + NoPE scalable-softmax + 256E MoE</td><td>Context lookup</td><td>Driver + Packer Ready</td></tr>
-      <tr><td><b>Keye-VL-671B-A37B</b></td><td>FP8, 61L Dense MLA + 256E MoE</td><td>Context lookup</td><td>Driver + Packer Ready</td></tr>
-      <tr><td><b>LingSante-3.1</b></td><td>BF16/FP8 Ling MoE family</td><td>Context lookup</td><td>Driver + Packer Ready</td></tr>
-      <tr><td><b>DaisyRose-27B</b></td><td>BF16/FP8 Qwen3.8 hybrid family</td><td>DSpine + lookup</td><td>Driver + Packer Ready</td></tr>
-      <tr><td><b>Intern-S2-397B</b></td><td>FP8/BF16 Qwen3.8 MoE family</td><td>Context lookup</td><td>Driver + Packer Ready</td></tr>
+      <tr><td><b>Beam-1.0-501B-A23B</b></td><td>BF16/FP8, 5:1 SWA-512 + NoPE scalable-softmax + 256E MoE</td><td>Context lookup</td><td>Driver + Packer Ready · Weights on RAID</td></tr>
+      <tr><td><b>Keye-VL-671B-A37B</b></td><td>FP8, 61L Dense MLA + 256E MoE</td><td>Context lookup</td><td>Driver + Packer Ready · Weights on RAID</td></tr>
+      <tr><td><b>LingSante-3.1-Flash</b></td><td>MXFP4 / BF16 72L Ling MoE</td><td>1-layer MTP</td><td>Driver + Packer Ready · Weights on RAID</td></tr>
+      <tr><td><b>LingSante-3.1-Air-VL</b></td><td>MXFP4 / BF16 42L Ling VL MoE</td><td>Context lookup</td><td>Driver + Packer Ready · Weights on RAID</td></tr>
+      <tr><td><b>Ling 3.2 Flash</b></td><td>BF16 / NVFP4 72L Ling VL MoE</td><td>Context lookup</td><td>Family Driver Ready · Weights on RAID</td></tr>
+      <tr><td><b>DaisyRose-27B</b></td><td>FP8 / BF16 Qwen3.8 hybrid family</td><td>DSpine + lookup</td><td>Driver + Packer Ready · Weights on RAID</td></tr>
+      <tr><td><b>Intern-S2-397B</b></td><td>BF16 60L Qwen3.8 MoE family</td><td>1-layer MTP</td><td>Driver + Packer Ready · Weights on RAID</td></tr>
+      <tr><td><b>DeepSeek V4 Pro</b></td><td>FP8 + MXFP4/NVFP4 61L CSA/HCA + 384E MoE</td><td>3-layer DSpark</td><td>Weights on RAID · Qualifying</td></tr>
+      <tr><td><b>DeepSeek-Prover-V2 671B</b></td><td>FP8 61L MLA + 256E MoE</td><td>1-layer MTP</td><td>Weights on RAID · Qualifying</td></tr>
+      <tr><td><b>DeepSeek-Prover-V2 7B</b></td><td>BF16 30L Dense</td><td>Context lookup</td><td>Weights on RAID · Qualifying</td></tr>
+      <tr><td><b>Gemma 4 12B</b></td><td>BF16 48L Dense SWA + Global</td><td>Context lookup</td><td>Family Driver Ready · Weights on RAID</td></tr>
+      <tr><td><b>Gemma 4 E4B</b></td><td>BF16 42L Dense + PLE</td><td>Context lookup</td><td>Family Driver Ready · Weights on RAID</td></tr>
+      <tr><td><b>MiMo V2.6 Distill Qwen 9B</b></td><td>BF16 32L Qwen3.8 GDN + GQA Dense</td><td>1-layer MTP</td><td>Family Driver Ready · Weights on RAID</td></tr>
+      <tr><td><b>LongCat-Flash-Omni</b></td><td>BF16 560B/27B MLA + Zero-Expert MoE</td><td>Context lookup</td><td>Weights on RAID · Qualifying</td></tr>
+      <tr><td><b>JoyAI-VL-Interaction</b></td><td>BF16 36L Qwen3-VL Dense</td><td>Context lookup</td><td>Weights on RAID · Qualifying</td></tr>
+      <tr><td><b>Aion-1.0-Instruct 2.3B</b></td><td>BF16 28L Dense SWA</td><td>Context lookup</td><td>Weights on RAID · Qualifying</td></tr>
     </table>
     <!-- DRY:NEXT_MODELS:END -->
     </div>
