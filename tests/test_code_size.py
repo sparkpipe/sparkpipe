@@ -1765,9 +1765,14 @@ CEILING = 381715
 # hy4_multi_linear_mxfp8_128x128, k3_mla_gather_prefill_sparse_256, hy4_gather_prefill_{dense,sparse}_256,
 # and motif_mla_local_prefill_256 (<=128 regs), 32/40-warp lds128 glm52_index_score_skip_h{64,32}_r1,
 # branchless mimo_sigmoid_{topk_local,route_small}_e{256,384}_256, and 1-bar-fewer sh_attn_latent_prefill (-8 skl2).
-CEILING = 234708
+# Wave 42 promotes qwen_hc_up_mix_mma_128, glm52_moe_mma_w1_act_nvfp4_m64, and all 10
+# g4_local_prefill_attn_{256,512}_* kernels to 16 warps/SM (<=128 regs), g4_local_prefill_attn_128_q4{,_c}
+# and qwen_local_prefill_attn_gen_256 to 12 warps/SM (<=160 regs), glm52/hy4_index_q_exact_skip_*_128
+# and sh_delta_rule_chunk_{64,128} to 24 warps/SM (<=80 regs), moe_nvfp4_skinny_w1w3_batched_{l8,l16,l32}
+# to 32 warps/SM (<=64 regs), and cyclic-rotates causal_conv_serial_tpl (-10 skl2).
+CEILING = 234698
 INFERENCE_CEILING = 161308
-SKL2_CEILING = 32935
+SKL2_CEILING = 32925
 SKL2_TRAIN_CEILING = 1800
 TOOLS_CEILING = 40469
 
