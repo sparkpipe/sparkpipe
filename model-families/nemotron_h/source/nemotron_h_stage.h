@@ -356,7 +356,7 @@ static inline SparkStatus NemRunMamba(NemState *s, const NemLayer *L, const Spar
 				s->mamba_y_f32, s->mamba_proj_bf16, s->mamba_y_f32, s->mamba_sq_local,
 				rows, c->local_d_inner, c->local_proj_dim) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( CudaStageRound(b, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, 8u, s->mamba_sq_local, s->mamba_sq_all) != SPARK_STATUS_OK )
+		if ( CudaStageRoundNoWire(b, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows, 8u, s->mamba_sq_local, s->mamba_sq_all) != SPARK_STATUS_OK )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( NemotronHSkl2_nem_mamba_norm_gated_apply_256(rows, 1u, 1u, 0u, 1u, stream,
 				s->mamba_y_f32, s->mamba_sq_all, L->mamba_norm, s->mamba_ng_bf16,

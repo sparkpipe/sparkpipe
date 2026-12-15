@@ -249,7 +249,7 @@ static inline SparkStatus M4Attention(M4State *s, const M4Frame *f, const M4Laye
 					SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL, 2u * select_slice, 2u * keep, s->received, s->send)) != SPARK_STATUS_OK ) return status;
 				if ( (status = M4MergeChunked(s, iv->shard, s->send, (uint64_t)select_slice * keep, keep, step, own_first, own_rows, s->split_positions, stream)) != SPARK_STATUS_OK ) return status;
-				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, select_slice, 2u * M4_INDEX_TOPK, s->split_positions, s->selected)) != SPARK_STATUS_OK ) return status;
+				if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, select_slice, 2u * M4_INDEX_TOPK, s->split_positions, s->selected)) != SPARK_STATUS_OK ) return status;
 			}
 			else if ( (status = M4MergeChunked(s, iv->shard, cand_local, (uint64_t)rows * keep, keep, step, 0u, rows, s->selected, stream)) != SPARK_STATUS_OK ) return status;
 			if ( Mistral4Skl2_hy4_split_selected_256(rows, 1u, 1u, 0u, 1u, stream, iv->shard.degree, iv->shard.rank, iv->shard.grain, s->selected, step->sequence_of_row, step->context_length, step->positions, M4_INDEX_TOPK, s->split_positions, s->split_offsets) != SPARK_GPU_SUCCESS )
@@ -260,7 +260,7 @@ static inline SparkStatus M4Attention(M4State *s, const M4Frame *f, const M4Laye
 		if ( Mistral4Skl2_g5n_gather_meta_32(1u, 1u, 1u, 0u, 1u, stream, step->sequence_of_row, gather_ctx, s->gather_seq, s->gather_offset, s->gather_context) != SPARK_GPU_SUCCESS ||
 			LmKvShardGatherPackRangeLaunchC(*kv_view, s->gather_seq, s->gather_offset, s->gather_context, 1u, 0u, LM_KV_SHARD_KEYS_ALL, local_kv_keys, (uint8_t *)s->send, M4_PAGE_SLOTS, M4_KV_PAGE_BYTES, M4_KV_SLOT_BYTES, stream) != SPARK_GPU_SUCCESS )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-		if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pack_units, 0u, s->send, s->gathered)) != SPARK_STATUS_OK ) return status;
+		if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, kv_pack_units, 0u, s->send, s->gathered)) != SPARK_STATUS_OK ) return status;
 		if ( LmKvShardGatherAllViewInitC(&all_view, M4_PAGE_SLOTS, 1u, kv_view->pages, kv_view->shard, (const uint8_t *)s->gathered, kv_rank_stride, s->gather_offset, s->gather_context) != 0 )
 			SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
 		if ( LmLatentShardAttendHeadsLaunchC(M4_PAGE_SLOTS, M4_KV_PAGE_BYTES, M4_KV_SLOT_BYTES, M4_LATENT, rope_dim, LmKvShardGatherAllToAnyView(all_view), s->query, (uint64_t)rows * M4_LOCAL_HEADS * q_slot, M4_LOCAL_HEADS, M4_LOCAL_HEADS, step->sequence_of_row, step->context_length, step->positions, host_dense ? 0 : s->selected, M4_INDEX_TOPK, M4_INDEX_TOPK, M4_QK_SCALE, s->send, (uint64_t)rows * M4_LOCAL_HEADS * LM_LATENT_SHARD_RECORD_FLOATS(M4_LATENT), M4_LOCAL_HEADS, 1u, rows, stream, host_dense ? 0 : s->split_positions, host_dense ? 0 : s->split_offsets, 4u, 0, 0) != SPARK_GPU_SUCCESS ||
@@ -289,7 +289,7 @@ static inline SparkStatus M4Attention(M4State *s, const M4Frame *f, const M4Laye
 			if ( serr != SPARK_GPU_SUCCESS ||
 				LmIndexSelectLocalLaunchC(iv->shard, s->idx_scores, score_stride, step->sequence_of_row, step->context_length, step->positions, keep, M4_INDEX_TOPK, rows, (uint8_t *)s->query + cand_offset, M4Base(s)->kv_error, stream) != SPARK_GPU_SUCCESS )
 				SPARK_FAIL(SPARK_STATUS_INTERNAL_ERROR);
-			if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, gather_units, 0u, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
+			if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, gather_units, 0u, s->query, s->gathered)) != SPARK_STATUS_OK ) return status;
 			query_stride = (uint64_t)gather_units * M4_HIDDEN;
 			if ( (status = M4MergeChunked(s, iv->shard, (const uint8_t *)s->gathered + cand_offset, (uint64_t)gather_units * (unit_bytes / LM_INDEX_SHARD_CANDIDATE_BYTES), keep, step, 0u, rows, s->selected, stream)) != SPARK_STATUS_OK ) return status;
 			if ( Mistral4Skl2_hy4_split_selected_256(rows, 1u, 1u, 0u, 1u, stream, iv->shard.degree, iv->shard.rank, iv->shard.grain, s->selected, step->sequence_of_row, step->context_length, step->positions, M4_INDEX_TOPK, s->split_positions, s->split_offsets) != SPARK_GPU_SUCCESS )

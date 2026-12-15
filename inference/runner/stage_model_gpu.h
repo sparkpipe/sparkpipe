@@ -279,6 +279,7 @@ static inline SparkStatus CudaStageRound(const CudaStageState *state, SparkGpuSt
 {
 	return state->services->round(state->services->context, (void *)stream, operation, SPARK_STAGE_RUNNER_ROUND_ALL, rows, row_elements, local, full);
 }
+static inline SparkStatus CudaStageRoundNoWire(const CudaStageState *state, SparkGpuStream stream, uint32_t operation, uint32_t rows, uint32_t row_elements, const void *local, void *full) { return state->services->round(state->services->context, (void *)stream, operation, SPARK_STAGE_RUNNER_ROUND_ALL | SPARK_STAGE_RUNNER_ROUND_NO_WIRE, rows, row_elements, local, full); }
 static inline SparkStatus CudaStageAllGather(const CudaStageState *state, SparkGpuStream stream, uint32_t rows, uint32_t width, uint32_t limit, const void *local, void *full)
 { const uint32_t parts = SparkStageGatherParts(state->tp_degree, width, limit); return CudaStageRound(state, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, rows * parts, width / parts, local, full); }
 static inline SparkStatus CudaStageAllReduceSum(const CudaStageState *state, SparkGpuStream stream, uint16_t *rows_ptr, uint32_t rows)

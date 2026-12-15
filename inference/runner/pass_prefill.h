@@ -87,8 +87,8 @@ static inline void LmPassRound(void *ctx, void *sm, uint32_t op, uint32_t rows, 
 		uint8_t *stg = rd->send_stage[ring], *land = rd->receive_stage[ring];
 		if ( SparkGpuMemcpy2DAsync(stg, (size_t)w, (const uint8_t *)send + (uint64_t)f * rb, (size_t)pitch, (size_t)w, peers, SPARK_GPU_COPY_DEVICE_TO_DEVICE, (SparkGpuStream)sm) != SPARK_GPU_SUCCESS ) { rd->status = SPARK_STATUS_IO_ERROR; return; }
 		if ( AllReduceSkl2_runner_pass_sum_u64(peers, 1u, 1u, 0u, 1u, (SparkGpuStream)sm, stg, w, w, rd->sums) != SPARK_GPU_SUCCESS ) { rd->status = SPARK_STATUS_INTERNAL_ERROR; return; }
-		st = rd->services->round(rd->services->context, sm, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_ALL, 1u, 4u * LM_PASS_RANKS, rd->sums, rd->sums + LM_PASS_RANKS);
-		if ( st == SPARK_STATUS_OK ) st = rd->services->round(rd->services->context, sm, op, SPARK_STAGE_RUNNER_ROUND_ALL, cnt, row_e, stg, land);
+		st = rd->services->round(rd->services->context, sm, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, SPARK_STAGE_RUNNER_ROUND_ALL | SPARK_STAGE_RUNNER_ROUND_NO_WIRE, 1u, 4u * LM_PASS_RANKS, rd->sums, rd->sums + LM_PASS_RANKS);
+		if ( st == SPARK_STATUS_OK ) st = rd->services->round(rd->services->context, sm, op, SPARK_STAGE_RUNNER_ROUND_ALL | SPARK_STAGE_RUNNER_ROUND_NO_WIRE, cnt, row_e, stg, land);
 		for ( uint32_t att = 0u; st == SPARK_STATUS_OK; att++ )
 		{
 			uint32_t peer, bad = UINT32_MAX;

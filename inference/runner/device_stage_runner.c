@@ -107,6 +107,7 @@ static SparkStatus RunnerRound(void *context, SparkDeviceQueue *queue, uint32_t 
 		operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_TO_ALL ? (uint64_t)degree * lane_bytes : wide != 0u ? elements * 2u : lane_bytes;
 	SparkDeviceRange source, destination;
 	SparkStatus status;
+	stage &= ~SPARK_STAGE_RUNNER_ROUND_NO_WIRE;
 	if ( degree < 2u || runner->config.collective == 0 || stage != SPARK_STAGE_RUNNER_ROUND_ALL || rows == 0u || queue != runner->queue ||
 		(operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_REDUCE_SCATTER_SUM_BF16 && elements % degree != 0u) ||
 		operation == SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_GATHER || (operation > SPARK_TP_DEVICE_COLLECTIVE_OPERATION_PAIR_GATHER && wide == 0u) )

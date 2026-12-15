@@ -210,7 +210,7 @@ static inline SparkStatus MotifAttention(MotifState *state, MotifFrame *frame, u
 			{
 				if ( MotifSkl2_motif_prior_kv_pack_128(max_peer_keys, 1u, 1u, 0u, 1u, stream, &state->views[layer], step->sequence_of_row, win_begin, old_ctx, b0, max_peer_keys, kv_prior) != SPARK_GPU_SUCCESS )
 					return MotifCheck(LM_LAUNCH_ERR_LAUNCH, "prior kv pack", layer);
-				if ( (status = CudaStageRound(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, ag_units, 0u, state->partials, state->received)) != SPARK_STATUS_OK ) return status;
+				if ( (status = CudaStageRoundNoWire(base, stream, SPARK_TP_DEVICE_COLLECTIVE_OPERATION_ALL_GATHER, ag_units, 0u, state->partials, state->received)) != SPARK_STATUS_OK ) return status;
 				if ( MotifSkl2_motif_prior_kv_unpack_128(max_peer_keys, state->views[layer].shard.degree, 1u, 0u, 1u, stream, state->views[layer].shard.degree, state->views[layer].shard.grain, (const uint8_t *)state->received, ag_stride_bytes, win_begin, old_ctx, b0, max_peer_keys, kv_prior) != SPARK_GPU_SUCCESS )
 					return MotifCheck(LM_LAUNCH_ERR_LAUNCH, "prior kv unpack", layer);
 			}
